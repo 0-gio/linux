@@ -23,21 +23,12 @@
 
 #include <linux/module.h>
 #include <linux/moduleparam.h>
-#include <linux/types.h>
-#include <linux/errno.h>
-#include <linux/proc_fs.h>
 #include <linux/init.h>
+#include <linux/proc_fs.h>
 #include <linux/ioctl.h>
-#include <linux/fs.h>
-#include <linux/kernel.h>
-#include <linux/semaphore.h>
-#include <asm/uaccess.h>
-#include <linux/time.h>
-#include <linux/timer.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
 #include <ifx_types.h>
-#include <ifx_regs.h>
 #include <ifx_pmcu.h>
 #include "ifxmips_pmcu.h"
 
@@ -79,7 +70,7 @@
 #define IFX_PMCU_DEVICE_NAME  "ifx_pmcu"
 
 /* PMCU driver version  */
-#define IFX_PMCU_DRV_VERSION  "2.0.16.0"
+#define IFX_PMCU_DRV_VERSION  "2.1.1.0"
 
 /* size of request ringbuffer */
 #define IFX_REQ_BUFFER_SIZE 5
@@ -103,33 +94,29 @@
 #define NORMAL  "\033[0m"
 
 #define PMCU_EMERG(module,fmt,arg...)\
-        if(log_level_g >= 0){\
+        if(log_level_g > 0){\
         printk(KERN_EMERG RED #module NORMAL ": " fmt,##arg);\
         }
 
 #define PMCU_ERR(module,fmt,arg...)\
-        if(log_level_g >= 0){\
+        if(log_level_g > 0){\
         printk(KERN_ERR RED #module NORMAL ": " fmt,##arg);\
         }
 
 #define PMCU_WARNING(module,fmt,arg...)\
-        if(log_level_g >= 0){\
+        if(log_level_g > 0){\
         printk(KERN_WARNING YELLOW #module NORMAL ": " fmt,##arg);\
         }
 
 #define PMCU_INFO(module,fmt,arg...)\
-        if(log_level_g >= 1){\
+        if(log_level_g > 1){\
         printk(KERN_INFO GREEN #module NORMAL ": " fmt,##arg);\
         }
 
-#if 0
 #define PMCU_DEBUG(module,fmt,arg...)\
-        if(log_level_g >= 2){\
+        if(log_level_g > 2){\
         printk(KERN_DEBUG CYAN #module NORMAL ": " fmt,##arg);\
         }
-#else /*--- #if 0 ---*/
-#define PMCU_DEBUG(module,fmt,arg...)
-#endif /*--- #else ---*/ /*--- #if 0 ---*/
 /******************************************************************************/
 
 #undef PMCU_DEBUG_ENABLE
@@ -201,7 +188,8 @@ static IFX_int_t ifx_pmcu_major = 243;
     \brief  The ifx_pmcu_lock is used to protect all data structures accessed from Interrupt- AND 
             Process-Context.
 */
-static spinlock_t ifx_pmcu_lock = SPIN_LOCK_UNLOCKED;
+static DEFINE_SPINLOCK(ifx_pmcu_lock);
+//static spinlock_t ifx_pmcu_lock = SPIN_LOCK_UNLOCKED;
 
 /** \ingroup LQ_PMCU
     \brief  The ifx_pmcu_map_mutex is used to protect all data structures accessed from several threads
@@ -216,12 +204,12 @@ static wait_queue_head_t ifx_pmcu_wait_q;
 
 /** \ingroup LQ_PMCU
     \brief  Control the  garrulity of the PMCU module 
-            - <0 = quiet
-            - 0  = ERRORS, WARNINGS (default)
-            - 1  = + INFOs
-            - 2  = ALL
+            - 0  = quiet
+            - 1  = EMERG, ERRORS, WARNINGS (default)
+            - 2  = + INFOs
+            - 3  = + DEBUG
 */
-int log_level_g         = 0;
+int log_level_g         = 1;
 
 /** \ingroup LQ_PMCU
     \brief  Control the  powerstate request acceptance of the
@@ -365,7 +353,6 @@ static IFX_uint_t ifx_pmcu_poll(struct file *filp, poll_table *wait);
 #ifdef CONFIG_PROC_FS
    static IFX_int_t ifx_pmcu_proc_device_list(IFX_char_t *buf, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
    static IFX_int_t ifx_pmcu_proc_version(IFX_char_t *buf, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
-   static IFX_int_t ifx_pmcu_proc_chipid(IFX_char_t *buf, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
    static IFX_int_t ifx_pmcu_proc_get_internal_map(IFX_char_t *buf, IFX_char_t **start, off_t offset, IFX_int_t count, IFX_int_t *eof, IFX_void_t *data);
 #endif
 
@@ -381,14 +368,29 @@ DECLARE_TASKLET(ifx_pmcu_tasklet,ifx_pmcu_process_req_tasklet,0);
 /*=============================================================================*/
 static IFX_PMCU_RETURN_t ifx_pmcu_put_req( IFX_PMCU_REQ_STATE_t req )
 {
-   IFX_uint32_t iflags;
-   
+   IFX_uint32_t i;
+   IFX_ulong_t iflags;
+
    if ( ifx_pmcu_reqBufferSize >= IFX_REQ_BUFFER_SIZE ){
       return IFX_PMCU_RETURN_ERROR;
    }
 
    spin_lock_irqsave(&ifx_pmcu_lock, iflags);
    
+   /* first check if there is already a request for this module pending.
+      If this is the case, reject the actual one. */
+   for(i=0;i<IFX_REQ_BUFFER_SIZE;i++) {
+       if(ifx_pmcu_reqBuffer[i].reqId == IFX_PMCU_NO_PENDING_REQ){
+           continue;
+       }
+       if((ifx_pmcu_reqBuffer[i].moduleState.pmcuModule == req.moduleState.pmcuModule) &&
+          (ifx_pmcu_reqBuffer[i].moduleState.pmcuModuleNr == req.moduleState.pmcuModuleNr) && 
+          (ifx_pmcu_reqBuffer[i].moduleState.pmcuState == req.moduleState.pmcuState) ){
+           spin_unlock_irqrestore(&ifx_pmcu_lock, iflags);
+           return IFX_PMCU_RETURN_SUCCESS;
+       }
+   }
+
    req.reqId = IFX_PMCU_PENDING_REQ;
    memcpy(&ifx_pmcu_reqBuffer[ ifx_pmcu_reqPutIndex ], &req, sizeof(req));
    ifx_pmcu_reqPutIndex++;
@@ -434,74 +436,79 @@ static IFX_void_t ifx_pmcu_process_req_tasklet(unsigned long data)
    IFX_int8_t pmcuPreCallIndex = -1;
    
    PMCU_DEBUG(PMCU, "ifx_pmcu_process_req_tasklet() is called\n");
-   /* init ifx_pmcu_preCall[][] array */
-   memset(ifx_pmcu_accuDepList, 0, sizeof(ifx_pmcu_accuDepList));
-   /* init accumulated dependency list */
-   memset(ifx_pmcu_preCall, 0, sizeof(ifx_pmcu_preCall));
-   /* init memory to process modules only once. */
-   memset(ifx_pmcu_ModMem, 0, sizeof(ifx_pmcu_ModMem));
-   /* fetch request from ringBuffer */
-   /* init index of the ifx_pmcu_accuDepList */
-   ifx_pmcu_indexAccuDepL = 0;
-   
-   reqState = ifx_pmcu_get_req();
-   if(reqState.reqId == IFX_PMCU_PENDING_REQ_ERROR){
-      PMCU_ERR(PMCU, "PMCU Request Buffer overflow\n");
-      return;
-   }
-   if(reqState.reqId == IFX_PMCU_NO_PENDING_REQ){
-      PMCU_ERR(PMCU, "No valid PMCU Request in buffer, but tasklet is scheduled!!!!!\n");
-      return;
-   }
-   /* handle PMCU request */
-   PMCU_DEBUG(PMCU, "REQ: pmcuModule=%s, pmcuModuleNr=%d, pmcuState=%s\n", ifx_pmcu_mod[reqState.moduleState.pmcuModule],
-                                                                           reqState.moduleState.pmcuModuleNr,
-                                                                           ifx_pmcu_ps[reqState.moduleState.pmcuState]);
 
-   /* parse the dependency list and all nested dependencies */
-   memcpy(&pmcuModuleState, &reqState.moduleState, sizeof(pmcuModuleState));
-   if(ifx_pmcu_parse_deplist(pmcuModuleState) == IFX_PMCU_RETURN_ERROR){
-      PMCU_ERR(PMCU, "Error occured during dependencyList parsing\n");
-      return;
+   while(ifx_pmcu_reqBufferSize > 0) {
+       pmcuPreCallIndex = -1;
+       /* init ifx_pmcu_preCall[][] array */
+       memset(ifx_pmcu_accuDepList, 0, sizeof(ifx_pmcu_accuDepList));
+       /* init accumulated dependency list */
+       memset(ifx_pmcu_preCall, 0, sizeof(ifx_pmcu_preCall));
+       /* init memory to process modules only once. */
+       memset(ifx_pmcu_ModMem, 0, sizeof(ifx_pmcu_ModMem));
+       /* fetch request from ringBuffer */
+       /* init index of the ifx_pmcu_accuDepList */
+       ifx_pmcu_indexAccuDepL = 0;
+       
+       reqState = ifx_pmcu_get_req();
+       if(reqState.reqId == IFX_PMCU_PENDING_REQ_ERROR){
+          PMCU_ERR(PMCU, "PMCU Request Buffer underflow\n");
+          return;
+       }
+       if(reqState.reqId == IFX_PMCU_NO_PENDING_REQ){
+          PMCU_ERR(PMCU, "No valid PMCU Request in buffer, but tasklet is scheduled!!!!!\n");
+          return;
+       }
+       /* handle PMCU request */
+       PMCU_DEBUG(PMCU, "REQ: pmcuModule=%s, pmcuModuleNr=%d, pmcuState=%s\n", ifx_pmcu_mod[reqState.moduleState.pmcuModule],
+                                                                               reqState.moduleState.pmcuModuleNr,
+                                                                               ifx_pmcu_ps[reqState.moduleState.pmcuState]);
+    
+       /* parse the dependency list and all nested dependencies */
+       memcpy(&pmcuModuleState, &reqState.moduleState, sizeof(pmcuModuleState));
+       if(ifx_pmcu_parse_deplist(pmcuModuleState) == IFX_PMCU_RETURN_ERROR){
+          PMCU_ERR(PMCU, "Error occured during dependencyList parsing\n");
+          continue;//return;
+       }
+       //PMCU_DEBUG_PRINT_ACCU_DEPLIST(IFX_PMCU_ACCU_DEPLIST_MAX); /* IFX_PMCU_ACCU_DEPLIST_MAX, ifx_pmcu_indexAccuDepL */
+       //PMCU_DEBUG_PRINT_MOD_MEM();
+    
+       /* prepare pmcuModuleState for pre step */
+       /* --> start pre processing by calling preCallBack functions of all affected modules */
+       ret = ifx_pmcu_prechange(&pmcuPreCallIndex);
+       //PMCU_DEBUG_PRINT_PRECALL(); /* printout after pre processing */
+    
+       if (ret == IFX_PMCU_RETURN_SUCCESS) {
+          /* --> start processing state change by calling callBack functions of all affected modules */
+          ret = ifx_pmcu_statechange(pmcuModuleState, &pmcuPreCallIndex);
+          if (ret != IFX_PMCU_RETURN_SUCCESS) {
+             /* error during ifx_pmcu_state_change() is not allowed! Report FatalError to the application*/
+             PMCU_ERR(PMCU, "Error was returned from ifx_pmcu_state_change()\n");
+          }
+          //PMCU_DEBUG_PRINT_PRECALL(); /* printout after statechange */
+       }
+    
+       /* --> start post processing by calling postCallBack functions of all affected modules */
+       /* if any error occur during pre or statechange processing set new PowerState to old PowerState, to signalize no change */
+       if(ret != IFX_PMCU_RETURN_SUCCESS){
+          pmcuModuleState.pmcuState = ifx_pmcu_map[pmcuModuleState.pmcuModule].pmcuOldState[pmcuModuleState.pmcuModuleNr];
+          PMCU_DEBUG(PMCU, "Error/Denied was returned from prechange/statechange\n");
+       }
+       ret = ifx_pmcu_postchange(pmcuModuleState, &pmcuPreCallIndex);
+       if (ret != IFX_PMCU_RETURN_SUCCESS) {
+          /* error during ifx_pmcu_postchange() is not allowed! Report FatalError to the application*/
+          PMCU_ERR(PMCU, "Error was returned from ifx_pmcu_postchange()\n");
+       }
+       //PMCU_DEBUG_PRINT_PRECALL(); /* printout after post processing */
    }
-   //PMCU_DEBUG_PRINT_ACCU_DEPLIST(IFX_PMCU_ACCU_DEPLIST_MAX); /* IFX_PMCU_ACCU_DEPLIST_MAX, ifx_pmcu_indexAccuDepL */
-   //PMCU_DEBUG_PRINT_MOD_MEM();
-
-   /* prepare pmcuModuleState for pre step */
-   /* --> start pre processing by calling preCallBack functions of all affected modules */
-   ret = ifx_pmcu_prechange(&pmcuPreCallIndex);
-   //PMCU_DEBUG_PRINT_PRECALL(); /* printout after pre processing */
-
-   if (ret == IFX_PMCU_RETURN_SUCCESS) {
-      /* --> start processing state change by calling callBack functions of all affected modules */
-      ret = ifx_pmcu_statechange(pmcuModuleState, &pmcuPreCallIndex);
-      if (ret != IFX_PMCU_RETURN_SUCCESS) {
-         /* error during ifx_pmcu_state_change() is not allowed! Report FatalError to the application*/
-         PMCU_ERR(PMCU, "Error was returned from ifx_pmcu_state_change()\n");
-      }
-      //PMCU_DEBUG_PRINT_PRECALL(); /* printout after statechange */
-   }
-
-   /* --> start post processing by calling postCallBack functions of all affected modules */
-   /* if any error occur during pre or statechange processing set new PowerState to old PowerState, to signalize no change */
-   if(ret != IFX_PMCU_RETURN_SUCCESS){
-      pmcuModuleState.pmcuState = ifx_pmcu_map[pmcuModuleState.pmcuModule].pmcuOldState[pmcuModuleState.pmcuModuleNr];
-      PMCU_DEBUG(PMCU, "Error/Denied was returned from prechange/statechange\n");
-   }
-   ret = ifx_pmcu_postchange(pmcuModuleState, &pmcuPreCallIndex);
-   if (ret != IFX_PMCU_RETURN_SUCCESS) {
-      /* error during ifx_pmcu_postchange() is not allowed! Report FatalError to the application*/
-      PMCU_ERR(PMCU, "Error was returned from ifx_pmcu_postchange()\n");
-   }
-   //PMCU_DEBUG_PRINT_PRECALL(); /* printout after post processing */
 }
 
 
 IFX_PMCU_RETURN_t ifx_pmcu_state_req (IFX_PMCU_MODULE_t pmcuModule, IFX_uint8_t pmcuModuleNr, IFX_PMCU_STATE_t newState)
 {
    IFX_PMCU_REQ_STATE_t reqState;
-   IFX_int32_t chipId;
+   IFX_int32_t ret;
    
+   PMCU_DEBUG(PMCU, "ifx_pmcu_state_req() is called\n");
    /* check if the acception of the powerstate request is enabled */
    if (request_control_g == 0) {
        PMCU_INFO(PMCU, "The Powerstate request feature is disabled. All requests are rejected\n");
@@ -512,16 +519,19 @@ IFX_PMCU_RETURN_t ifx_pmcu_state_req (IFX_PMCU_MODULE_t pmcuModule, IFX_uint8_t 
    reqState.moduleState.pmcuModuleNr = pmcuModuleNr;
    reqState.moduleState.pmcuState = newState;
    reqState.reqId = IFX_PMCU_NO_PENDING_REQ;
-   
-   /* check the current hardware to decide if the requested power state is supported.
-      If this isn't the case request the next valid power state for this chip. */
-   chipId = (IFX_REG_R32(IFX_MPS_CHIPID) & 0x0FFFF000) >> 12;
-   if ((chipId == ARX168) || (chipId == ARX182) || (chipId == ARX182_2) || (chipId == ARX188) || (chipId == GRX188) || (chipId == VRX268)) {
-      if ((reqState.moduleState.pmcuState == IFX_PMCU_STATE_D1) && (reqState.moduleState.pmcuModule == IFX_PMCU_MODULE_CPU)) {
-         reqState.moduleState.pmcuState = IFX_PMCU_STATE_D2;
-         PMCU_INFO(PMCU, "Requested Powerstate D1 is not supported by the current hardware. Changed to D2\n");
-      }
+
+   /* check if the requested power state is supported for the HW.
+      If this isn't the case request is rejected.
+      Ask the cpu frequency driver if this Powerstate is supported by the HW */
+   if(ifx_pmcu_map[IFX_PMCU_MODULE_CPU].pmcuRegister[0].pre == NULL){
+	   PMCU_DEBUG(PMCU, "Frequency driver has no valid preCallback defined\n");
+	   return IFX_PMCU_RETURN_DENIED;
    }
+   ret = ifx_pmcu_map[IFX_PMCU_MODULE_CPU].pmcuRegister[0].pre(IFX_PMCU_MODULE_CPU, newState, IFX_PMCU_STATE_INVALID);
+   if(ret != IFX_PMCU_RETURN_SUCCESS){
+	  PMCU_DEBUG(PMCU, "Requested Powerstate %s is not supported by HW\n",ifx_pmcu_ps[newState]);
+	  return IFX_PMCU_RETURN_DENIED;
+   }   
          
    /* put new powerState request into request buffer */
    if(ifx_pmcu_put_req(reqState) == IFX_PMCU_RETURN_ERROR){
@@ -553,7 +563,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
    IFX_PMCU_RETURN_t retVal = IFX_PMCU_RETURN_ERROR;
    IFX_PMCU_MODULE_DEP_t *pmcuModuleDep;
    size_t depSize;
-   IFX_uint32_t iflags;
+   IFX_ulong_t iflags;
    
    down(&ifx_pmcu_map_mutex);
    spin_lock_irqsave(&ifx_pmcu_lock, iflags);
@@ -636,7 +646,7 @@ IFX_PMCU_RETURN_t ifx_pmcu_register (IFX_PMCU_REGISTER_t* pmcuRegister)
 IFX_PMCU_RETURN_t ifx_pmcu_unregister (IFX_PMCU_REGISTER_t* pmcuUnregister)
 {
    IFX_PMCU_MAP_t *entry = NULL;
-   IFX_uint32_t iflags;
+   IFX_ulong_t iflags;
    
    down(&ifx_pmcu_map_mutex);
    spin_lock_irqsave(&ifx_pmcu_lock, iflags);
@@ -993,7 +1003,7 @@ static unsigned int ifx_pmcu_poll(struct file *filp, poll_table *wait)
 static int ifx_pmcu_ioctl(struct inode *inode, struct file *file, unsigned int cmd, unsigned long arg)
 {
    int ret = IFX_ERROR;
-
+   int retValue;
    IFX_PMCU_MODULE_STATE_t usrModuleState;
    IFX_PMCU_STATE_t moduleState = IFX_PMCU_STATE_INVALID;
    IFX_int32_t llevel = 0;
@@ -1022,9 +1032,9 @@ static int ifx_pmcu_ioctl(struct inode *inode, struct file *file, unsigned int c
       {
          PMCU_DEBUG(PMCU, "ifx_pmcu_ioctl IFX_PMCU_STATE_REQ is called\n");
          copy_from_user(&usrModuleState, (IFX_PMCU_MODULE_STATE_t *)arg, sizeof(IFX_PMCU_MODULE_STATE_t));
-         ret = ifx_pmcu_state_req (usrModuleState.pmcuModule, usrModuleState.pmcuModuleNr, usrModuleState.pmcuState);
-         if(ret == IFX_PMCU_RETURN_ERROR){
-            ret = IFX_ERROR;
+         retValue = ifx_pmcu_state_req (usrModuleState.pmcuModule, usrModuleState.pmcuModuleNr, usrModuleState.pmcuState);
+         if(retValue == IFX_PMCU_RETURN_SUCCESS){
+            ret = IFX_SUCCESS;
          }
          break;
       }
@@ -1122,51 +1132,6 @@ static int ifx_pmcu_proc_version(char *buf, char **start, off_t offset, int coun
    return len;
 }
 
-static int ifx_pmcu_proc_chipid(char *buf, char **start, off_t offset, int count, int *eof, void *data)
-{
-   int len = 0;
-   int chipId;
-
-   chipId = IFX_REG_R32(IFX_MPS_CHIPID);
-   len += sprintf(buf+len, "CHIP_ID_REG = %08x\n",chipId);
-   chipId = (chipId & 0x0FFFF000) >> 12;
-   switch (chipId) {
-      case ARX188:
-         len += sprintf(buf+len, "CHIP_ID = ARX188\n");
-         break;
-      case ARX168:
-         len += sprintf(buf+len, "CHIP_ID = ARX168\n");
-         break;
-      case ARX182:
-      case ARX182_2:
-         len += sprintf(buf+len, "CHIP_ID = ARX182\n");
-         break;
-      case GRX188:
-         len += sprintf(buf+len, "CHIP_ID = GRX188\n");
-         break;
-      case GRX168:
-         len += sprintf(buf+len, "CHIP_ID = GRX168\n");
-         break;
-      case VRX288:
-         len += sprintf(buf+len, "CHIP_ID = VRX288\n");
-         break;
-      case VRX268:
-         len += sprintf(buf+len, "CHIP_ID = VRX268\n");
-         break;
-      case VRX282:
-         len += sprintf(buf+len, "CHIP_ID = VRX282\n");
-         break;
-      case GRX288:
-         len += sprintf(buf+len, "CHIP_ID = GRX288\n");
-         break;
-      default:
-         len += sprintf(buf+len, "CHIP_ID = undefined\n");
-         break;
-   }
-
-   return len;
-}
-
 static int ifx_pmcu_proc_get_internal_map(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
    int len = 0;
@@ -1232,7 +1197,6 @@ static int ifx_pmcu_proc_EntriesInstall(void)
    g_ifx_pmcu_dir_pmcu = proc_mkdir("pmcu", NULL);
    create_proc_read_entry("device_list", 0, g_ifx_pmcu_dir_pmcu, ifx_pmcu_proc_device_list, NULL);
    create_proc_read_entry("version", 0, g_ifx_pmcu_dir_pmcu, ifx_pmcu_proc_version, NULL);
-   create_proc_read_entry("chipid", 0, g_ifx_pmcu_dir_pmcu, ifx_pmcu_proc_chipid, NULL);
    g_ifx_pmcu_dir_debug = proc_mkdir("pmcu/debug", NULL);
    create_proc_read_entry("cpu", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_CPU);
    create_proc_read_entry("eth", 0, g_ifx_pmcu_dir_debug, ifx_pmcu_proc_get_internal_map, (void*)IFX_PMCU_MODULE_ETH);
@@ -1292,7 +1256,6 @@ static int ifx_pmcu_proc_EntriesRemove(void)
    remove_proc_entry("cpu", g_ifx_pmcu_dir_debug);
    remove_proc_entry(g_ifx_pmcu_dir_debug->name, NULL);
    g_ifx_pmcu_dir_debug = NULL;
-   remove_proc_entry("chipid", g_ifx_pmcu_dir_pmcu);
    remove_proc_entry("version", g_ifx_pmcu_dir_pmcu);
    remove_proc_entry("device_list", g_ifx_pmcu_dir_pmcu);
    remove_proc_entry(g_ifx_pmcu_dir_pmcu->name, NULL);
@@ -1306,7 +1269,7 @@ static int __init ifx_pmcu_init(void)
 {
    int err = 0;
    int i = 0;
-   IFX_uint32_t iflags;
+   IFX_ulong_t iflags;
 
    PMCU_DEBUG(PMCU, "ifx_pmcu_init is called\n");
    /* PMCU device map table is initialized during declaration */
@@ -1355,7 +1318,7 @@ static int __init ifx_pmcu_init(void)
 static void __exit ifx_pmcu_exit (void)
 {
    int i = 0, j = 0;
-   IFX_uint32_t iflags;
+   IFX_ulong_t iflags;
 
    PMCU_DEBUG(PMCU, "ifx_pmcu_exit is called\n");
    down(&ifx_pmcu_map_mutex);

@@ -37,9 +37,47 @@
 #include <ifx_gpio.h>
 
 
+/*== AVM/BC 20120130 Workaround: Some USB devices need a short port-reset before system reboot ==*/
+
+#if defined(CONFIG_USB_ARCH_HAS_HCD)
+
+#include <linux/delay.h>
+
+#if defined(CONFIG_VR9) || defined(CONFIG_AR9)
+#define IFXUSB1_IOMEM_BASE  0x1E101000
+#define IFXUSB2_IOMEM_BASE  0x1E106000
+#else
+#error unknown machine type
+#endif
+
+#define IFXUSB1_HOST_PORT  (volatile u32*)(CKSEG1ADDR(IFXUSB1_IOMEM_BASE + 0x440))
+#define IFXUSB2_HOST_PORT  (volatile u32*)(CKSEG1ADDR(IFXUSB2_IOMEM_BASE + 0x440))
+
+#define IFXUSB_PORT_RESET_BIT 8
+#define IFXUSB_PORT_CONNECT_STATUS 0
+
+#define reset_usb_ports() do {     \
+    if (test_bit(IFXUSB_PORT_CONNECT_STATUS, IFXUSB2_HOST_PORT)       \
+        || test_bit(IFXUSB_PORT_CONNECT_STATUS, IFXUSB2_HOST_PORT)) { \
+        set_bit(IFXUSB_PORT_RESET_BIT, IFXUSB1_HOST_PORT);            \
+        set_bit(IFXUSB_PORT_RESET_BIT, IFXUSB2_HOST_PORT);            \
+        mdelay(100);                                                  \
+        printk(KERN_ERR "usb reset workaround\n");                    \
+    }                                                                 \
+} while (0)
+
+#else /*-- CONFIG_USB_ARCH_HAS_HCD --*/
+
+#define reset_usb_ports() do { } while (0)
+
+#endif /*-- CONFIG_USB_ARCH_HAS_HCD --*/
+
+
 static void ifx_machine_restart(char *command)
 {
     local_irq_disable();
+
+    reset_usb_ports();
 
 #if defined(CONFIG_AR9)
     *IFX_RCU_PPE_CONF &= ~(3 << 30);   //  workaround for AFE (enable_afe) abnormal behavior
@@ -55,6 +93,7 @@ static void ifx_machine_halt(void)
     /* Disable interrupts and loop forever */
     printk(KERN_NOTICE "System halted.\n");
     local_irq_disable();
+    reset_usb_ports();
     for (;;) {
         ; /* Do nothing */
     }
@@ -67,6 +106,7 @@ static void ifx_machine_power_off(void)
 {
     /* We can't power off without the user's assistance */
     local_irq_disable();
+    reset_usb_ports();
     printk(KERN_NOTICE "Power is turned off now.\n");
     if(ifx_gpio_output_set(POWER_OFF_GPIO, IFX_GPIO_MODULE_SYSTEM) == IFX_ERROR) {
         printk(KERN_ERR "Power off failed.\n");

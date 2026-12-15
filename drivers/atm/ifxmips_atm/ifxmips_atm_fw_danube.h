@@ -31,6 +31,8 @@
 
 #define ATM_FW_VER_MAJOR        0
 #define ATM_FW_VER_MINOR        17
+//  fix 1 upstream packet stuck in TX queue issue
+//  add multiple queue per PVC feature
 
 
 static unsigned int firmware_binary_code[] = {

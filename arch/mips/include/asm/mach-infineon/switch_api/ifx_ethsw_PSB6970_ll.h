@@ -1,15 +1,15 @@
 /****************************************************************************
 
-                              Copyright (c) 2010
-                            Lantiq Deutschland GmbH
-                     Am Campeon 3; 85579 Neubiberg, Germany
+                               Copyright 2010
+                          Lantiq Deutschland GmbH
+                   Am Campeon 3; 85579 Neubiberg, Germany
 
   For licensing information, see the file 'LICENSE' in the root folder of
   this software module.
 
 *****************************************************************************/
-#ifndef _IFX_ETHSW_PSB6970_LL_H
-#define _IFX_ETHSW_PSB6970_LL_H
+#ifndef ____INCLUDE_IFX_ETHSW_PSB6970_LL_H
+#define ____INCLUDE_IFX_ETHSW_PSB6970_LL_H
 
 #include "ifx_ethsw.h"
 #include "ifx_ethsw_PSB6970.h"
@@ -20,7 +20,7 @@
     configure the services of the switch module in OS kernel space. */
 /*@{*/
 /** \defgroup PSB6970_LL_BRIDGE Ethernet Bridging Functions
-    Ethernet bridging (or Switching) is the basic task of the device. It
+    Ethernet bridging (or switching) is the basic task of the device. It
     provides individual configurations per port and standard global
     switch features.
 */
@@ -33,7 +33,7 @@
 */
 /** \defgroup PSB6970_LL_OAM Operation, Administration, and Management Functions
     This chapter summarizes the functions that are provided to monitor the
-    data traffic through the device.
+    data traffic passing through the device.
 */
 /** \defgroup PSB6970_LL_POWER Power Management
     Configure the TANTOS hardware specific power management.
@@ -42,7 +42,7 @@
     Switch and port configuration for Quality of Service (QoS).
 */
 /** \defgroup PSB6970_LL_VLAN VLAN Functions
-    This chapter describes VLAN Bridging functionality.
+    This chapter describes VLAN bridging functionality.
 */
 /*@}*/
 
@@ -54,17 +54,89 @@
 /*@{*/
 /**
    This is the switch API low-level function for
+   the \ref IFX_ETHSW_8021X_EAPOL_RULE_GET command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to \ref IFX_ETHSW_8021X_EAPOL_Rule_t.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_8021X_EAPOL_RuleGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_EAPOL_Rule_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_8021X_EAPOL_RULE_SET command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to \ref IFX_ETHSW_8021X_EAPOL_Rule_t.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_8021X_EAPOL_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_EAPOL_Rule_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_8021X_PORT_CFG_GET command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to a
+      802.1x port authorized state port
+      configuration \ref IFX_ETHSW_8021X_portCfg_t
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_8021X_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_portCfg_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_8021X_PORT_CFG_SET command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to a
+      802.1x port authorized state port
+      configuration \ref IFX_ETHSW_8021X_portCfg_t
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_8021X_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_portCfg_t *pPar);
+
+/**
+   This is the switch API low-level function for
    the \ref IFX_ETHSW_MAC_TABLE_CLEAR command.
 
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MAC_TableClear(IFX_void_t *pDevCtx);
 
@@ -77,14 +149,33 @@ IFX_return_t IFX_PSB6970_MAC_TableClear(IFX_void_t *pDevCtx);
    \param pPar Pointer to a MAC table entry
    \ref IFX_ETHSW_MAC_tableAdd_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MAC_TableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableAdd_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_MAC_TABLE_ENTRY_QUERY command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to a MAC table entry
+   \ref IFX_ETHSW_MAC_tableQuery_t structure that is filled out by the switch
+   implementation.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_MAC_TableEntryQuery(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableQuery_t *pPar);
 
 /**
    This is the switch API low-level function for
@@ -96,12 +187,12 @@ IFX_return_t IFX_PSB6970_MAC_TableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_ta
    \ref IFX_ETHSW_MAC_tableRead_t structure that is filled out by the switch
    implementation.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRead_t *pPar);
 
@@ -114,51 +205,14 @@ IFX_return_t IFX_PSB6970_MAC_TableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_t
    \param pPar Pointer to a MAC table entry
    \ref IFX_ETHSW_MAC_tableRemove_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MAC_TableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_MAC_tableRemove_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_PORT_CFG_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to a port configuration
-   \ref IFX_ETHSW_portCfg_t structure to fill out by the driver.
-   The parameter 'nPortId' tells the driver which port parameter is requested.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_PORT_CFG_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to an \ref IFX_ETHSW_portCfg_t structure
-   to configure the switch port hardware.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar);
 
 /**
    This is the switch API low-level function for
@@ -168,12 +222,12 @@ IFX_return_t IFX_PSB6970_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pP
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_STP_BPDU_Rule_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_STP_BPDU_RuleGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPDU_Rule_t *pPar);
 
@@ -185,12 +239,12 @@ IFX_return_t IFX_PSB6970_STP_BPDU_RuleGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPD
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_STP_BPDU_Rule_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_STP_BPDU_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPDU_Rule_t *pPar);
 
@@ -202,12 +256,12 @@ IFX_return_t IFX_PSB6970_STP_BPDU_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_BPD
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_STP_portCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_STP_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portCfg_t *pPar);
 
@@ -219,12 +273,12 @@ IFX_return_t IFX_PSB6970_STP_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portC
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_STP_portCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_STP_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portCfg_t *pPar);
 
@@ -238,14 +292,14 @@ IFX_return_t IFX_PSB6970_STP_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_STP_portC
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_VLAN_IdCreate_t structure element.
+      an \ref IFX_ETHSW_VLAN_IdCreate_t structure element.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_IdCreate(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdCreate_t *pPar);
 
@@ -260,14 +314,14 @@ IFX_return_t IFX_PSB6970_VLAN_IdCreate(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdCre
 
    \remarks A VLAN ID can only be removed in case it was created by
          \ref IFX_ETHSW_VLAN_ID_CREATE and is currently not assigned
-         to any Ethernet port (done by \ref IFX_ETHSW_VLAN_PORT_MEMBER_ADD).
+         to any Ethernet port (done using \ref IFX_ETHSW_VLAN_PORT_MEMBER_ADD).
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_IdDelete(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdDelete_t *pPar);
 
@@ -279,12 +333,12 @@ IFX_return_t IFX_PSB6970_VLAN_IdDelete(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdDel
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_VLAN_IdGet_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_IdGet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdGet_t *pPar);
 
@@ -299,12 +353,12 @@ IFX_return_t IFX_PSB6970_VLAN_IdGet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_IdGet_t 
       'nPortId', the switch API implementation fills out the remaining structure
       elements.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portCfg_t *pPar);
 
@@ -317,12 +371,12 @@ IFX_return_t IFX_PSB6970_VLAN_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_por
    \param pPar Pointer to an \ref IFX_ETHSW_VLAN_portCfg_t
       structure element.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portCfg_t *pPar);
 
@@ -333,16 +387,34 @@ IFX_return_t IFX_PSB6970_VLAN_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_por
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_VLAN_portMemberAdd_t structure element.
+      an \ref IFX_ETHSW_VLAN_portMemberAdd_t structure element.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_PortMemberAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portMemberAdd_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_VLAN_PORT_MEMBER_READ command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to
+      an \ref IFX_ETHSW_VLAN_portMemberRead_t structure element.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_VLAN_PortMemberRead(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portMemberRead_t *pPar);
 
 /**
    This is the switch API low-level function for
@@ -351,14 +423,14 @@ IFX_return_t IFX_PSB6970_VLAN_PortMemberAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_VLAN_portMemberRemove_t structure element.
+      an \ref IFX_ETHSW_VLAN_portMemberRemove_t structure element.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_PortMemberRemove(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_portMemberRemove_t *pPar);
 
@@ -369,14 +441,14 @@ IFX_return_t IFX_PSB6970_VLAN_PortMemberRemove(IFX_void_t *pDevCtx, IFX_ETHSW_VL
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_VLAN_reserved_t structure element.
+      an \ref IFX_ETHSW_VLAN_reserved_t structure element.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_ReservedAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_reserved_t *pPar);
 
@@ -387,92 +459,20 @@ IFX_return_t IFX_PSB6970_VLAN_ReservedAdd(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_re
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_VLAN_reserved_t structure element.
+      an \ref IFX_ETHSW_VLAN_reserved_t structure element.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_VLAN_ReservedRemove(IFX_void_t *pDevCtx, IFX_ETHSW_VLAN_reserved_t *pPar);
 
 /*@}*/ /* PSB6970_LL_VLAN */
 /** \addtogroup PSB6970_LL_QOS */
 /*@{*/
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_CLASS_DSCP_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the DSCP priority mapping parameter
-   \ref IFX_ETHSW_QoS_ClassDSCP_Cfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ClassDSCP_Get(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ClassDSCP_Cfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_CLASS_DSCP_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the DSCP priority mapping parameter
-   \ref IFX_ETHSW_QoS_ClassDSCP_Cfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ClassDSCP_Set(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ClassDSCP_Cfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_CLASS_PCP_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the PCP priority mapping parameter
-   \ref IFX_ETHSW_QoS_ClassPCP_Cfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ClassPCP_Get(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ClassPCP_Cfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_CLASS_PCP_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the PCP priority mapping parameter
-   \ref IFX_ETHSW_QoS_ClassPCP_Cfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ClassPCP_Set(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ClassPCP_Cfg_t *pPar);
-
 /**
    This is the switch API low-level function for
    the \ref IFX_ETHSW_QOS_DSCP_CLASS_GET command.
@@ -482,12 +482,12 @@ IFX_return_t IFX_PSB6970_QoS_ClassPCP_Set(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_Cla
    \param pPar Pointer to the QoS filter parameters
    \ref IFX_ETHSW_QoS_DSCP_ClassCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_DSCP_ClassGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_ClassCfg_t *pPar);
 
@@ -500,127 +500,14 @@ IFX_return_t IFX_PSB6970_QoS_DSCP_ClassGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DS
    \param pPar Pointer to the QoS filter parameters
    \ref IFX_ETHSW_QoS_DSCP_ClassCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_DSCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_ClassCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_DSCP_DROP_PRECEDENCE_CFG_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the QoS
-   DSCP drop precedence parameters
-   \ref IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_DSCP_DropPrecedenceCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_DSCP_DROP_PRECEDENCE_CFG_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the QoS
-   DSCP drop precedence parameters
-   \ref IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_DSCP_DropPrecedenceCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_DSCP_DropPrecedenceCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_METER_CFG_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_meterCfg_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_MeterCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_METER_CFG_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_meterCfg_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_MeterCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_METER_PORT_ASSIGN command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_meterPort_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_MeterPortAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterPort_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_METER_PORT_DEASSIGN command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_meterPort_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_MeterPortDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterPort_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_METER_PORT_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_meterPortGet_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_MeterPortGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_meterPortGet_t *pPar);
 
 /**
    This is the switch API low-level function for
@@ -631,12 +518,12 @@ IFX_return_t IFX_PSB6970_QoS_MeterPortGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_met
    \param pPar Pointer to the QoS filter parameters
    \ref IFX_ETHSW_QoS_PCP_ClassCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PCP_ClassGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP_ClassCfg_t *pPar);
 
@@ -649,12 +536,12 @@ IFX_return_t IFX_PSB6970_QoS_PCP_ClassGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP
    \param pPar Pointer to the QoS filter parameters
    \ref IFX_ETHSW_QoS_PCP_ClassCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP_ClassCfg_t *pPar);
 
@@ -667,12 +554,12 @@ IFX_return_t IFX_PSB6970_QoS_PCP_ClassSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_PCP
    \param pPar Pointer to a
       QOS port priority control configuration \ref IFX_ETHSW_QoS_portCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_t *pPar);
 
@@ -685,140 +572,14 @@ IFX_return_t IFX_PSB6970_QoS_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portC
    \param pPar Pointer to a
       QOS port priority control configuration \ref IFX_ETHSW_QoS_portCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_PORT_REMARKING_CFG_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the QoS filter parameters
-   \ref IFX_ETHSW_QoS_portRemarkingCfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_PortRemarkingCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portRemarkingCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_PORT_REMARKING_CFG_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the remarking configuration
-   \ref IFX_ETHSW_QoS_portRemarkingCfg_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_PortRemarkingCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_portRemarkingCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_SHAPER_CFG_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_ShaperCfg_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ShaperCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ShaperCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_SHAPER_CFG_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_ShaperCfg_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ShaperCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ShaperCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_SHAPER_QUEUE_ASSIGN command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_ShaperQueue_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ShaperQueueAssign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ShaperQueue_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_SHAPER_QUEUE_DEASSIGN command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_ShaperQueue_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_ShaperQueueDeassign(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_ShaperQueue_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_STORM_ADD command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_stormCfg_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_StormAdd(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stormCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_QOS_STORM_REMOVE command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the parameters
-   structure \ref IFX_ETHSW_QoS_stormCfg_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_QoS_StormRemove(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stormCfg_t *pPar);
 
 /*@}*/ /* PSB6970_LL_QOS */
 /** \addtogroup PSB6970_LL_MULTICAST */
@@ -831,12 +592,12 @@ IFX_return_t IFX_PSB6970_QoS_StormRemove(IFX_void_t *pDevCtx, IFX_ETHSW_QoS_stor
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_multicastRouter_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MulticastRouterPortAdd(IFX_void_t *pDevCtx, IFX_ETHSW_multicastRouter_t *pPar);
 
@@ -848,13 +609,12 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortAdd(IFX_void_t *pDevCtx, IFX_ETHSW_m
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_multicastRouterRead_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-      Ethernet port parameter out of range, etc.).
+   - An error code in case an error occurs (e.g. Ethernet port parameter out of range)
 */
 IFX_return_t IFX_PSB6970_MulticastRouterPortRead(IFX_void_t *pDevCtx, IFX_ETHSW_multicastRouterRead_t *pPar);
 
@@ -866,13 +626,12 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortRead(IFX_void_t *pDevCtx, IFX_ETHSW_
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_multicastRouter_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-      Ethernet port parameter out of range, etc.).
+   - An error code in case an error occurs (e.g. Ethernet port parameter out of range)
 */
 IFX_return_t IFX_PSB6970_MulticastRouterPortRemove(IFX_void_t *pDevCtx, IFX_ETHSW_multicastRouter_t *pPar);
 
@@ -889,12 +648,12 @@ IFX_return_t IFX_PSB6970_MulticastRouterPortRemove(IFX_void_t *pDevCtx, IFX_ETHS
    'eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_SNOOPFORWARD'.
    Then all other structure parameters are unused.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MulticastSnoopCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_multicastSnoopCfg_t *pPar);
 
@@ -911,12 +670,12 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
    'eIGMP_Mode = IFX_ETHSW_MULTICAST_SNOOP_MODE_SNOOPFORWARD'.
    Then all other structure parameters are unused.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_multicastSnoopCfg_t *pPar);
 
@@ -930,14 +689,14 @@ IFX_return_t IFX_PSB6970_MulticastSnoopCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_mul
       to \ref IFX_ETHSW_multicastTable_t.
 
    \remarks The Source IP parameter is ignored in case IGMPv3 support is
-      not enabled in hardware.
+      not enabled in the hardware.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MulticastTableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTable_t *pPar);
 
@@ -950,14 +709,14 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryAdd(IFX_void_t *pDevCtx, IFX_ETHSW_m
    \param pPar Pointer
       to \ref IFX_ETHSW_multicastTableRead_t.
 
-   \remarks The 'bInitial' parameter is reseted during the read operation.
+   \remarks The 'bInitial' parameter is reset during the read operation.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MulticastTableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTableRead_t *pPar);
 
@@ -971,14 +730,14 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryRead(IFX_void_t *pDevCtx, IFX_ETHSW_
       to \ref IFX_ETHSW_multicastTable_t.
 
    \remarks The Source IP parameter is ignored in case IGMPv3 support is
-      not enabled in hardware.
+      not enabled in the hardware.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHSW_multicastTable_t *pPar);
 
@@ -987,91 +746,19 @@ IFX_return_t IFX_PSB6970_MulticastTableEntryRemove(IFX_void_t *pDevCtx, IFX_ETHS
 /*@{*/
 /**
    This is the switch API low-level function for
-   the \ref IFX_ETHSW_8021X_EAPOL_RULE_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to \ref IFX_ETHSW_8021X_EAPOL_Rule_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_8021X_EAPOL_RuleGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_EAPOL_Rule_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_8021X_EAPOL_RULE_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to \ref IFX_ETHSW_8021X_EAPOL_Rule_t.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_8021X_EAPOL_RuleSet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_EAPOL_Rule_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_8021X_PORT_CFG_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to a
-      802.1x port authorized state port
-      configuration \ref IFX_ETHSW_8021X_portCfg_t
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_8021X_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_portCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_ETHSW_8021X_PORT_CFG_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to a
-      802.1x port authorized state port
-      configuration \ref IFX_ETHSW_8021X_portCfg_t
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_status_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-IFX_return_t IFX_PSB6970_8021X_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_8021X_portCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
    the \ref IFX_ETHSW_CPU_PORT_CFG_GET command.
 
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_CPU_PortCfg_t structure.
+      an \ref IFX_ETHSW_CPU_PortCfg_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_CPU_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_t *pPar);
 
@@ -1082,14 +769,14 @@ IFX_return_t IFX_PSB6970_CPU_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortC
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_CPU_PortCfg_t structure.
+      an \ref IFX_ETHSW_CPU_PortCfg_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_CPU_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortCfg_t *pPar);
 
@@ -1100,14 +787,14 @@ IFX_return_t IFX_PSB6970_CPU_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortC
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_CPU_PortExtendCfg_t structure.
+      an \ref IFX_ETHSW_CPU_PortExtendCfg_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 
 */
 IFX_return_t IFX_PSB6970_CPU_PortExtendCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortExtendCfg_t *pPar);
@@ -1119,14 +806,14 @@ IFX_return_t IFX_PSB6970_CPU_PortExtendCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_CPU_PortExtendCfg_t structure.
+      an \ref IFX_ETHSW_CPU_PortExtendCfg_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_CPU_PortExtendCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU_PortExtendCfg_t *pPar);
 
@@ -1141,12 +828,12 @@ IFX_return_t IFX_PSB6970_CPU_PortExtendCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_CPU
       The switch API implementation fills out the structure with the supported
       features, based on the provided 'nCapType' parameter.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 
 */
 IFX_return_t IFX_PSB6970_CapGet(IFX_void_t *pDevCtx, IFX_ETHSW_cap_t *pPar);
@@ -1160,12 +847,12 @@ IFX_return_t IFX_PSB6970_CapGet(IFX_void_t *pDevCtx, IFX_ETHSW_cap_t *pPar);
    \param pPar Pointer to an \ref IFX_ETHSW_cfg_t structure.
       The structure is filled out by the switch implementation.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar);
 
@@ -1177,12 +864,12 @@ IFX_return_t IFX_PSB6970_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar);
    which contains all information related to this special instance of the device.
    \param pPar Pointer to an \ref IFX_ETHSW_cfg_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar);
 
@@ -1193,12 +880,12 @@ IFX_return_t IFX_PSB6970_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_cfg_t *pPar);
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_Disable(IFX_void_t *pDevCtx);
 
@@ -1209,12 +896,12 @@ IFX_return_t IFX_PSB6970_Disable(IFX_void_t *pDevCtx);
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_Enable(IFX_void_t *pDevCtx);
 
@@ -1227,12 +914,12 @@ IFX_return_t IFX_PSB6970_Enable(IFX_void_t *pDevCtx);
    \param pPar Pointer to pre-allocated initialization structure
    \ref IFX_ETHSW_HW_Init_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_HW_Init(IFX_void_t *pDevCtx, IFX_ETHSW_HW_Init_t *pPar);
 
@@ -1244,12 +931,12 @@ IFX_return_t IFX_PSB6970_HW_Init(IFX_void_t *pDevCtx, IFX_ETHSW_HW_Init_t *pPar)
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_MDIO_cfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MDIO_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *pPar);
 
@@ -1261,12 +948,12 @@ IFX_return_t IFX_PSB6970_MDIO_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_MDIO_cfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MDIO_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *pPar);
 
@@ -1278,12 +965,12 @@ IFX_return_t IFX_PSB6970_MDIO_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_cfg_t *
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_MDIO_data_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MDIO_DataRead(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data_t *pPar);
 
@@ -1295,12 +982,12 @@ IFX_return_t IFX_PSB6970_MDIO_DataRead(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data_
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_MDIO_data_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 
 */
 IFX_return_t IFX_PSB6970_MDIO_DataWrite(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data_t *pPar);
@@ -1314,12 +1001,12 @@ IFX_return_t IFX_PSB6970_MDIO_DataWrite(IFX_void_t *pDevCtx, IFX_ETHSW_MDIO_data
    \param pPar Pointer
           to \ref IFX_ETHSW_monitorPortCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MonitorPortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_monitorPortCfg_t *pPar);
 
@@ -1332,14 +1019,51 @@ IFX_return_t IFX_PSB6970_MonitorPortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_monito
    \param pPar Pointer
           to \ref IFX_ETHSW_monitorPortCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_MonitorPortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_monitorPortCfg_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_PORT_CFG_GET command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to a port configuration
+   \ref IFX_ETHSW_portCfg_t structure to fill out by the driver.
+   The parameter 'nPortId' tells the driver which port parameter is requested.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar);
+
+/**
+   This is the switch API low-level function for
+   the \ref IFX_ETHSW_PORT_CFG_SET command.
+
+   \param pDevCtx This parameter is a pointer to the device context
+   which contains all information related to this special instance of the device.
+   \param pPar Pointer to an \ref IFX_ETHSW_portCfg_t structure
+   to configure the switch port hardware.
+
+   \remarks The function returns an error code in case an error occurs.
+            The error code is described in \ref IFX_ETHSW_status_t.
+
+   \return Return value as follows:
+   - IFX_SUCCESS: if successful
+   - An error code in case an error occurs
+*/
+IFX_return_t IFX_PSB6970_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portCfg_t *pPar);
 
 /**
    This is the switch API low-level function for
@@ -1348,14 +1072,14 @@ IFX_return_t IFX_PSB6970_MonitorPortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_monito
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_portLinkCfg_t structure to read out the port status.
+      an \ref IFX_ETHSW_portLinkCfg_t structure to read out the port status.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_t *pPar);
 
@@ -1366,14 +1090,14 @@ IFX_return_t IFX_PSB6970_PortLinkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_portLinkCfg_t structure to set the port configuration.
+      an \ref IFX_ETHSW_portLinkCfg_t structure to set the port configuration.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkCfg_t *pPar);
 
@@ -1385,12 +1109,12 @@ IFX_return_t IFX_PSB6970_PortLinkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portLinkC
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_portPHY_Addr_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortPHY_AddrGet(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_Addr_t *pPar);
 
@@ -1401,14 +1125,14 @@ IFX_return_t IFX_PSB6970_PortPHY_AddrGet(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_portPHY_Query_t structure to set the port configuration.
+      an \ref IFX_ETHSW_portPHY_Query_t structure to set the port configuration.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortPHY_Query(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_Query_t *pPar);
 
@@ -1419,14 +1143,14 @@ IFX_return_t IFX_PSB6970_PortPHY_Query(IFX_void_t *pDevCtx, IFX_ETHSW_portPHY_Qu
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_portRGMII_ClkCfg_t structure to set the port configuration.
+      an \ref IFX_ETHSW_portRGMII_ClkCfg_t structure to set the port configuration.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortRGMII_ClkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_portRGMII_ClkCfg_t *pPar);
 
@@ -1437,14 +1161,14 @@ IFX_return_t IFX_PSB6970_PortRGMII_ClkCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_port
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
    \param pPar Pointer to
-      a \ref IFX_ETHSW_portRGMII_ClkCfg_t structure to set the port configuration.
+      an \ref IFX_ETHSW_portRGMII_ClkCfg_t structure to set the port configuration.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortRGMII_ClkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_portRGMII_ClkCfg_t *pPar);
 
@@ -1457,14 +1181,14 @@ IFX_return_t IFX_PSB6970_PortRGMII_ClkCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_port
    \param pPar Pointer
           to \ref IFX_ETHSW_portRedirectCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
    \remarks Not all hardware platforms support this feature. The function
             returns an error if this feature is not supported.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortRedirectGet(IFX_void_t *pDevCtx, IFX_ETHSW_portRedirectCfg_t *pPar);
 
@@ -1477,14 +1201,14 @@ IFX_return_t IFX_PSB6970_PortRedirectGet(IFX_void_t *pDevCtx, IFX_ETHSW_portRedi
    \param pPar Pointer
           to \ref IFX_ETHSW_portRedirectCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
    \remarks Not all hardware platforms support this feature. The function
             returns an error if this feature is not supported.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PortRedirectSet(IFX_void_t *pDevCtx, IFX_ETHSW_portRedirectCfg_t *pPar);
 
@@ -1494,19 +1218,19 @@ IFX_return_t IFX_PSB6970_PortRedirectSet(IFX_void_t *pDevCtx, IFX_ETHSW_portRedi
 
    \param pDevCtx This parameter is a pointer to the device context
    which contains all information related to this special instance of the device.
-   \param pPar  Pointer to pre-allocated
+   \param pPar  Pointer to a pre-allocated
    \ref IFX_ETHSW_RMON_clear_t structure. The structure element 'nPortId' is
-   an input parameter on which port to clear all RMON counter.
+   an input parameter stating on which port to clear all RMON counters.
 
    \remarks The function returns an error in case the given 'nPortId' is
    out of range.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_RMON_Clear(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_clear_t *pPar);
 
@@ -1524,12 +1248,12 @@ IFX_return_t IFX_PSB6970_RMON_Clear(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_clear_t 
    \remarks The function returns an error in case the given 'nPortId' is
    out of range.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_RMON_Get(IFX_void_t *pDevCtx, IFX_ETHSW_RMON_cnt_t *pPar);
 
@@ -1557,12 +1281,12 @@ IFX_return_t IFX_PSB6970_VersionGet(IFX_void_t *pDevCtx, IFX_ETHSW_version_t *pP
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_WoL_Cfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_WoL_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pPar);
 
@@ -1574,12 +1298,12 @@ IFX_return_t IFX_PSB6970_WoL_CfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pP
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_WoL_Cfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_WoL_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pPar);
 
@@ -1591,12 +1315,12 @@ IFX_return_t IFX_PSB6970_WoL_CfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_Cfg_t *pP
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_WoL_PortCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_WoL_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_PortCfg_t *pPar);
 
@@ -1608,17 +1332,17 @@ IFX_return_t IFX_PSB6970_WoL_PortCfgGet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_PortC
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_ETHSW_WoL_PortCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_WoL_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_PortCfg_t *pPar);
 
 /*@}*/ /* PSB6970_LL_OAM */
-/** \addtogroup PSB6970_LL_MISC */
+/** \addtogroup PSB6970_LL_OAM */
 /*@{*/
 /**
    This is the switch API low-level function for
@@ -1628,18 +1352,18 @@ IFX_return_t IFX_PSB6970_WoL_PortCfgSet(IFX_void_t *pDevCtx, IFX_ETHSW_WoL_PortC
    which contains all information related to this special instance of the device.
    \param pPar Pointer to an \ref IFX_PSB6970_reset_t structure.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 
    \remarks Not supported for all devices
 */
 IFX_return_t IFX_PSB6970_Reset(IFX_void_t *pDevCtx, IFX_PSB6970_reset_t *pPar);
 
-/*@}*/ /* PSB6970_LL_MISC */
+/*@}*/ /* PSB6970_LL_OAM */
 /** \addtogroup PSB6970_LL_QOS */
 /*@{*/
 /**
@@ -1651,12 +1375,12 @@ IFX_return_t IFX_PSB6970_Reset(IFX_void_t *pDevCtx, IFX_PSB6970_reset_t *pPar);
    \param pPar Pointer to a QOS Multi-field
       classification rule \ref IFX_PSB6970_QoS_MfcCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_MfcAdd(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcCfg_t *pPar);
 
@@ -1669,12 +1393,12 @@ IFX_return_t IFX_PSB6970_QoS_MfcAdd(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcCfg_
    \param pPar Pointer to a
       QOS Multi-field classification rule \ref IFX_PSB6970_QoS_MfcMatchField_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_MfcDel(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcMatchField_t *pPar);
 
@@ -1687,12 +1411,12 @@ IFX_return_t IFX_PSB6970_QoS_MfcDel(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcMatc
    \param pPar Pointer to a
       QOS Multi-field classification rule \ref IFX_PSB6970_QoS_MfcEntryRead_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_MfcEntryRead(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcEntryRead_t *pPar);
 
@@ -1705,12 +1429,12 @@ IFX_return_t IFX_PSB6970_QoS_MfcEntryRead(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_M
    \param pPar Pointer to a QOS Multi-field
       classification rule \ref IFX_PSB6970_QoS_MfcPortCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_MfcPortCfgGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcPortCfg_t *pPar);
 
@@ -1723,12 +1447,12 @@ IFX_return_t IFX_PSB6970_QoS_MfcPortCfgGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_
    \param pPar Pointer to a QOS Multi-field
       classification rule \ref IFX_PSB6970_QoS_MfcPortCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_MfcPortCfgSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_MfcPortCfg_t *pPar);
 
@@ -1742,12 +1466,12 @@ IFX_return_t IFX_PSB6970_QoS_MfcPortCfgSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_
       policing parameter \ref IFX_PSB6970_QoS_portPolicerCfg_t for
       the port.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortPolicerGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portPolicerCfg_t *pPar);
 
@@ -1761,12 +1485,12 @@ IFX_return_t IFX_PSB6970_QoS_PortPolicerGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS
       policing parameter \ref IFX_PSB6970_QoS_portPolicerCfg_t for
       the port.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortPolicerSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portPolicerCfg_t *pPar);
 
@@ -1778,14 +1502,14 @@ IFX_return_t IFX_PSB6970_QoS_PortPolicerSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS
    which contains all information related to this special instance of the device.
    \param pPar Pointer to the rate
    shaping parameter \ref IFX_PSB6970_QoS_portShaperCfg_t for
-   the port specific priority queue.
+   the port-specific priority queue.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortShaperCfgGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShaperCfg_t *pPar);
 
@@ -1797,14 +1521,14 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperCfgGet(IFX_void_t *pDevCtx, IFX_PSB6970_Q
    which contains all information related to this special instance of the device.
    \param pPar Pointer to the rate
    shaping parameter \ref IFX_PSB6970_QoS_portShaperCfg_t for
-   the port specific priority queue.
+   the port-specific priority queue.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortShaperCfgSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShaperCfg_t *pPar);
 
@@ -1816,14 +1540,14 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperCfgSet(IFX_void_t *pDevCtx, IFX_PSB6970_Q
    which contains all information related to this special instance of the device.
    \param pPar Pointer to the rate
    shaping parameter \ref IFX_PSB6970_QoS_portShaperStrictCfg_t for
-   the port specific priority queue.
+   the port-specific priority queue.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortShaperStrictGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShaperStrictCfg_t *pPar);
 
@@ -1835,14 +1559,14 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperStrictGet(IFX_void_t *pDevCtx, IFX_PSB697
    which contains all information related to this special instance of the device.
    \param pPar Pointer to the rate
    shaping parameter \ref IFX_PSB6970_QoS_portShaperStrictCfg_t for
-   the port specific priority queue.
+   the port-specific priority queue.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortShaperStrictSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShaperStrictCfg_t *pPar);
 
@@ -1854,14 +1578,14 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperStrictSet(IFX_void_t *pDevCtx, IFX_PSB697
    which contains all information related to this special instance of the device.
    \param pPar Pointer to the rate
    shaping parameter \ref IFX_PSB6970_QoS_portShaperWFQ_Cfg_t for
-   the port specific priority queue.
+   the port-specific priority queue.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortShaperWfqGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShaperWFQ_Cfg_t *pPar);
 
@@ -1873,53 +1597,16 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperWfqGet(IFX_void_t *pDevCtx, IFX_PSB6970_Q
    which contains all information related to this special instance of the device.
    \param pPar Pointer to the rate
    shaping parameter \ref IFX_PSB6970_QoS_portShaperWFQ_Cfg_t for
-   the port specific priority queue.
+   the port-specific priority queue.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_PortShaperWfqSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShaperWFQ_Cfg_t *pPar);
-/**
-   This is the switch API low-level function for
-   the \ref IFX_PSB6970_QOS_PORT_SHAPER_GET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the rate
-   shaping parameter \ref IFX_PSB6970_QoS_portShapterCfg_t for
-   the port specific priority queue.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_STATUS_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-//IFX_return_t IFX_PSB6970_QoS_PortShaperGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShapterCfg_t *pPar);
-
-/**
-   This is the switch API low-level function for
-   the \ref IFX_PSB6970_QOS_PORT_SHAPER_SET command.
-
-   \param pDevCtx This parameter is a pointer to the device context
-   which contains all information related to this special instance of the device.
-   \param pPar Pointer to the rate
-   shaping parameter \ref IFX_PSB6970_QoS_portShapterCfg_t for
-   the port specific priority queue.
-
-   \remarks The function returns an error code in case an error occurred.
-            The error code is described in \ref IFX_ETHSW_STATUS_t.
-
-   \return Return value as follows:
-   - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
-*/
-//IFX_return_t IFX_PSB6970_QoS_PortShaperSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_portShapterCfg_t *pPar);
 
 /**
    This is the switch API low-level function for
@@ -1930,12 +1617,12 @@ IFX_return_t IFX_PSB6970_QoS_PortShaperWfqSet(IFX_void_t *pDevCtx, IFX_PSB6970_Q
    \param pPar Pointer to a
    QOS storm control configuration \ref IFX_PSB6970_QoS_stormCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_StormGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_stormCfg_t *pPar);
 
@@ -1948,12 +1635,12 @@ IFX_return_t IFX_PSB6970_QoS_StormGet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_storm
    \param pPar Pointer to a
       QOS storm control configuration \ref IFX_PSB6970_QoS_stormCfg_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_QoS_StormSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_stormCfg_t *pPar);
 
@@ -1968,12 +1655,12 @@ IFX_return_t IFX_PSB6970_QoS_StormSet(IFX_void_t *pDevCtx, IFX_PSB6970_QoS_storm
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_PSB6970_powerManagement_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PowerManagementGet(IFX_void_t *pDevCtx, IFX_PSB6970_powerManagement_t *pPar);
 
@@ -1985,12 +1672,12 @@ IFX_return_t IFX_PSB6970_PowerManagementGet(IFX_void_t *pDevCtx, IFX_PSB6970_pow
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_PSB6970_powerManagement_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_STATUS_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_PowerManagementSet(IFX_void_t *pDevCtx, IFX_PSB6970_powerManagement_t *pPar);
 
@@ -2005,12 +1692,12 @@ IFX_return_t IFX_PSB6970_PowerManagementSet(IFX_void_t *pDevCtx, IFX_PSB6970_pow
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_PSB6970_register_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_RegisterGet(IFX_void_t *pDevCtx, IFX_PSB6970_register_t *pPar);
 
@@ -2022,14 +1709,14 @@ IFX_return_t IFX_PSB6970_RegisterGet(IFX_void_t *pDevCtx, IFX_PSB6970_register_t
    which contains all information related to this special instance of the device.
    \param pPar Pointer to \ref IFX_PSB6970_register_t.
 
-   \remarks The function returns an error code in case an error occurred.
+   \remarks The function returns an error code in case an error occurs.
             The error code is described in \ref IFX_ETHSW_status_t.
 
    \return Return value as follows:
    - IFX_SUCCESS: if successful
-   - An error code in case an error occurred.
+   - An error code in case an error occurs
 */
 IFX_return_t IFX_PSB6970_RegisterSet(IFX_void_t *pDevCtx, IFX_PSB6970_register_t *pPar);
 
 /*@}*/ /* PSB6970_LL_DEBUG */
-#endif /* _IFX_ETHSW_PSB6970_LL_H */
+#endif /* ____INCLUDE_IFX_ETHSW_PSB6970_LL_H */

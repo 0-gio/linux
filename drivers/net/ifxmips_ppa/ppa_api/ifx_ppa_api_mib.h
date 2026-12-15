@@ -59,6 +59,9 @@
 extern int32_t ifx_ppa_get_dsl_mib(PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
 extern int32_t ppa_ioctl_get_dsl_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
 extern int32_t ppa_ioctl_clear_dsl_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
+extern int32_t ifx_ppa_get_port_mib(PPA_PORT_MIB *mib, uint32_t flag);
+extern int32_t ppa_ioctl_get_port_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info);
+extern int32_t ppa_ioctl_clear_port_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA * cmd_info);
 
 #endif  //  __IFX_PPA_API_MIB_20100828_1920__
 /* @} */

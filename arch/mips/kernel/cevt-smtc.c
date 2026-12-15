@@ -10,6 +10,7 @@
 #include <linux/clockchips.h>
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
+#include <linux/smp.h>
 
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
@@ -185,37 +186,37 @@ repeat:
 	     */
 	    local_irq_save(flags);
 	    mtflags = dmt();
-        if (cpu_data[cpu].vpe_id == vpe &&
-                ISVALID(smtc_nexttime[vpe][cpu])) {
-            reference = (unsigned long)read_c0_count();
-            if ((smtc_nexttime[vpe][cpu] - reference)
-                    > (unsigned long)LONG_MAX) {
-                smtc_nexttime[vpe][cpu] = 0L;
-                emt(mtflags);
-                local_irq_restore(flags);
-                /*
-                 * We don't send IPIs to ourself.
-                 */
-                if (cpu != smp_processor_id()) {
-                    smtc_send_ipi(cpu, SMTC_CLOCK_TICK, 0);
-                } else {
-                    cd = &per_cpu(mips_clockevent_device, cpu);
-                    cd->event_handler(cd);
-                }
-            } else {
-                /* Local to VPE but Valid Time not yet reached. */
-                if (!ISVALID(nextstamp) ||
-                        IS_SOONER(smtc_nexttime[vpe][cpu], nextstamp,
-                            reference)) {
-                    smtc_nextinvpe[vpe] = cpu;
-                    nextstamp = smtc_nexttime[vpe][cpu];
-                }
-                emt(mtflags);
-                local_irq_restore(flags);
-            }
-        } else {
-            emt(mtflags);
-            local_irq_restore(flags);
+	    if (cpu_data[cpu].vpe_id == vpe &&
+		ISVALID(smtc_nexttime[vpe][cpu])) {
+		reference = (unsigned long)read_c0_count();
+		if ((smtc_nexttime[vpe][cpu] - reference)
+			 > (unsigned long)LONG_MAX) {
+			    smtc_nexttime[vpe][cpu] = 0L;
+			    emt(mtflags);
+			    local_irq_restore(flags);
+			    /*
+			     * We don't send IPIs to ourself.
+			     */
+			    if (cpu != smp_processor_id()) {
+				smtc_send_ipi(cpu, SMTC_CLOCK_TICK, 0);
+			    } else {
+				cd = &per_cpu(mips_clockevent_device, cpu);
+				cd->event_handler(cd);
+			    }
+		} else {
+			/* Local to VPE but Valid Time not yet reached. */
+			if (!ISVALID(nextstamp) ||
+			    IS_SOONER(smtc_nexttime[vpe][cpu], nextstamp,
+			    reference)) {
+				smtc_nextinvpe[vpe] = cpu;
+				nextstamp = smtc_nexttime[vpe][cpu];
+			}
+			emt(mtflags);
+			local_irq_restore(flags);
+		}
+	    } else {
+		emt(mtflags);
+		local_irq_restore(flags);
 
 	    }
 	}
@@ -246,7 +247,7 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 }
 
 
-int __cpuinit mips_clockevent_init(void)
+int __cpuinit smtc_clockevent_init(void)
 {
 	uint64_t mips_freq = mips_hpt_frequency;
 	unsigned int cpu = smp_processor_id();
@@ -276,7 +277,6 @@ int __cpuinit mips_clockevent_init(void)
 	 * get_c0_compare_int is a hook to allow a platform to return the
 	 * interrupt number of it's liking.
 	 */
-
 	irq = MIPS_CPU_IRQ_BASE + cp0_compare_irq;
 	if (get_c0_compare_int)
 		irq = get_c0_compare_int();
@@ -294,7 +294,7 @@ int __cpuinit mips_clockevent_init(void)
 
 	cd->rating		= 300;
 	cd->irq			= irq;
-	cd->cpumask		= cpumask_of_cpu(cpu);
+	cd->cpumask		= cpumask_of(cpu);
 	cd->set_next_event	= mips_next_event;
 	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
@@ -312,10 +312,10 @@ int __cpuinit mips_clockevent_init(void)
 	 * vector to be initialized.
 	 */
 	irq_hwmask[irq] = (0x100 << cp0_compare_irq);
-	if (cp0_timer_irq_installed)
+	if (cp0_timer_irq_installed[cpu])
 		return 0;
 
-	cp0_timer_irq_installed = 1;
+	cp0_timer_irq_installed[cpu] = 1;
 
 	setup_irq(irq, &c0_compare_irqaction);
 

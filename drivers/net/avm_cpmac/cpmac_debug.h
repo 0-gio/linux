@@ -15,6 +15,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
 
+
 #ifndef _CPMAC_DEBUG_H_
 #define _CPMAC_DEBUG_H_
 
@@ -23,10 +24,6 @@
 #undef  CPMAC_DMA_TX_PRIOQUEUE_DEBUG
 #undef  CPMAC_SCHED_PRIOQUEUE_DEBUG
 #undef  CPMAC_EXTERNAL_COMMAND_DEBUG /* Enable command to call test functions */
-
-/* Use regular debug work item */
-#undef  CPMAC_USE_DEBUG_WORK
-#define CPMAC_DEBUG_INTERVAL (1 * HZ)
 
 /* Use the following debug levels (these defines exist only in this file!) */
 #define CPMAC_USE_DEBUG_LEVEL_SUPPORT   1u
@@ -51,7 +48,6 @@
 #define CPMAC_DEBUG_LEVEL_TRACE     0x20u
 #define CPMAC_DEBUG_LEVEL_TEST      0x40u
 #define CPMAC_DEBUG_LEVEL_DEBUG     0x80u
-
 
 
 
@@ -99,7 +95,7 @@
 
 /* Clear perhaps existing external defines */
 #if defined(DEB_SUPPORT)
-#  undef DEB_SUPPORT
+#  undef DEB_ERR
 #endif
 #if defined(DEB_ERR)
 #  undef DEB_ERR
@@ -134,7 +130,7 @@
 #  define DEB_WARN(a...) printk(KERN_WARNING "[cpmac] " a);
 #endif
 #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_INFO
-#  define DEB_INFO(a...) printk(KERN_ERR "[cpmac] " a);
+#  define DEB_INFO(a...) printk (KERN_ERR "[cpmac] " a);
 #endif
 #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_INFOTRACE
 #  define DEB_INFOTRC(a...) printk(KERN_ERR "[cpmac] " a);

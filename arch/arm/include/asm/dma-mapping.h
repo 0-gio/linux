@@ -15,20 +15,27 @@
  * must not be used by drivers.
  */
 #ifndef __arch_page_to_dma
-static inline dma_addr_t page_to_dma(struct device *dev __attribute__ ((unused)),
-                                     struct page *page)
+
+#if !defined(CONFIG_HIGHMEM)
+static inline dma_addr_t page_to_dma(struct device *dev, struct page *page)
 {
 	return (dma_addr_t)__virt_to_bus((unsigned long)page_address(page));
 }
+#elif defined(__pfn_to_bus)
+static inline dma_addr_t page_to_dma(struct device *dev, struct page *page)
+{
+	return (dma_addr_t)__pfn_to_bus(page_to_pfn(page));
+}
+#else
+#error "this machine class needs to define __arch_page_to_dma to use HIGHMEM"
+#endif
 
-static inline void *dma_to_virt(struct device *dev __attribute__ ((unused)),
-                                dma_addr_t addr)
+static inline void *dma_to_virt(struct device *dev, dma_addr_t addr)
 {
 	return (void *)__bus_to_virt(addr);
 }
 
-static inline dma_addr_t virt_to_dma(struct device *dev __attribute__ ((unused)),
-                                     void *addr)
+static inline dma_addr_t virt_to_dma(struct device *dev, void *addr)
 {
 	return (dma_addr_t)__virt_to_bus((unsigned long)(addr));
 }
@@ -60,6 +67,8 @@ static inline dma_addr_t virt_to_dma(struct device *dev, void *addr)
  * Use the driver DMA support - see dma-mapping.h (dma_sync_*)
  */
 extern void dma_cache_maint(const void *kaddr, size_t size, int rw);
+extern void dma_cache_maint_page(struct page *page, unsigned long offset,
+				 size_t size, int rw);
 
 /*
  * Return whether the given device DMA address mask can be supported
@@ -70,9 +79,11 @@ extern void dma_cache_maint(const void *kaddr, size_t size, int rw);
  * FIXME: This should really be a platform specific issue - we should
  * return false if GFP_DMA allocations may not satisfy the supplied 'mask'.
  */
-static inline int dma_supported(struct device *dev, u64 mask __attribute__ ((unused)))
+static inline int dma_supported(struct device *dev, u64 mask)
 {
-	return dev->dma_mask && *dev->dma_mask != 0;
+	if (mask < ISA_DMA_THRESHOLD)
+		return 0;
+	return 1;
 }
 
 static inline int dma_set_mask(struct device *dev, u64 dma_mask)
@@ -90,8 +101,7 @@ static inline int dma_get_cache_alignment(void)
 	return 32;
 }
 
-static inline int dma_is_consistent(struct device *dev __attribute__ ((unused)),
-                                    dma_addr_t handle __attribute__ ((unused)))
+static inline int dma_is_consistent(struct device *dev, dma_addr_t handle)
 {
 	return !!arch_is_coherent();
 }
@@ -99,28 +109,23 @@ static inline int dma_is_consistent(struct device *dev __attribute__ ((unused)),
 /*
  * DMA errors are defined by all-bits-set in the DMA address.
  */
-static inline int dma_mapping_error(struct device *dev __attribute__ ((unused)),
-                                    dma_addr_t dma_addr)
+static inline int dma_mapping_error(struct device *dev, dma_addr_t dma_addr)
 {
-	return dma_addr == (dma_addr_t) ~0;
+	return dma_addr == ~0;
 }
 
 /*
  * Dummy noncoherent implementation.  We don't provide a dma_cache_sync
  * function so drivers using this API are highlighted with build warnings.
  */
-static inline void *dma_alloc_noncoherent(struct device *dev __attribute__ ((unused)),
-                                          size_t size __attribute__ ((unused)),
-                                          dma_addr_t *handle __attribute__ ((unused)),
-                                          gfp_t gfp __attribute__ ((unused)))
+static inline void *dma_alloc_noncoherent(struct device *dev, size_t size,
+		dma_addr_t *handle, gfp_t gfp)
 {
 	return NULL;
 }
 
-static inline void dma_free_noncoherent(struct device *dev __attribute__ ((unused)),
-                                        size_t size __attribute__ ((unused)),
-                                        void *cpu_addr __attribute__ ((unused)),
-                                        dma_addr_t handle __attribute__ ((unused)))
+static inline void dma_free_noncoherent(struct device *dev, size_t size,
+		void *cpu_addr, dma_addr_t handle)
 {
 }
 
@@ -265,20 +270,14 @@ int dmabounce_sync_for_cpu(struct device *, dma_addr_t, unsigned long,
 int dmabounce_sync_for_device(struct device *, dma_addr_t, unsigned long,
 		size_t, enum dma_data_direction);
 #else
-static inline int dmabounce_sync_for_cpu(struct device *d __attribute__ ((unused)),
-                                         dma_addr_t addr __attribute__ ((unused)),
-                                         unsigned long offset __attribute__ ((unused)),
-                                         size_t size __attribute__ ((unused)),
-                                         enum dma_data_direction dir __attribute__ ((unused)))
+static inline int dmabounce_sync_for_cpu(struct device *d, dma_addr_t addr,
+	unsigned long offset, size_t size, enum dma_data_direction dir)
 {
 	return 1;
 }
 
-static inline int dmabounce_sync_for_device(struct device *d __attribute__ ((unused)),
-                                            dma_addr_t addr __attribute__ ((unused)),
-                                            unsigned long offset __attribute__ ((unused)),
-                                            size_t size __attribute__ ((unused)),
-                                            enum dma_data_direction dir __attribute__ ((unused)))
+static inline int dmabounce_sync_for_device(struct device *d, dma_addr_t addr,
+	unsigned long offset, size_t size, enum dma_data_direction dir)
 {
 	return 1;
 }
@@ -329,7 +328,7 @@ static inline dma_addr_t dma_map_page(struct device *dev, struct page *page,
 	BUG_ON(!valid_dma_direction(dir));
 
 	if (!arch_is_coherent())
-		dma_cache_maint(page_address(page) + offset, size, dir);
+		dma_cache_maint_page(page, offset, size, dir);
 
 	return page_to_dma(dev, page) + offset;
 }
@@ -348,10 +347,8 @@ static inline dma_addr_t dma_map_page(struct device *dev, struct page *page,
  * After this call, reads by the CPU to the buffer are guaranteed to see
  * whatever the device wrote there.
  */
-static inline void dma_unmap_single(struct device *dev __attribute__ ((unused)),
-                                    dma_addr_t handle __attribute__ ((unused)),
-                                    size_t size __attribute__ ((unused)),
-                                    enum dma_data_direction dir __attribute__ ((unused)))
+static inline void dma_unmap_single(struct device *dev, dma_addr_t handle,
+		size_t size, enum dma_data_direction dir)
 {
 	/* nothing to do */
 }

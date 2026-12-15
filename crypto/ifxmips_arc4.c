@@ -62,22 +62,14 @@
 #ifdef CONFIG_CRYPTO_DEV_ARC4_AR9
 #include "ifxmips_deu_ar9.h"
 #endif
-
 #ifdef CONFIG_CRYPTO_DEV_ARC4_VR9
 #include "ifxmips_deu_vr9.h"
 #endif
  
-
-#if 0
-     #define CRTCL_SECT_INIT        
-     #define CRTCL_SECT_START       local_irq_save(flag)
-     #define CRTCL_SECT_END         local_irq_restore(flag)
-#else
-     static spinlock_t lock;
-     #define CRTCL_SECT_INIT        spin_lock_init(&lock)
-     #define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
-     #define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
-#endif
+static spinlock_t lock;
+#define CRTCL_SECT_INIT        spin_lock_init(&lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&lock, flag)
 
 /* Preprocessor declerations */
 #define ARC4_MIN_KEY_SIZE       1
@@ -120,9 +112,10 @@ extern int disable_deudma;
 extern int disable_multiblock;
 #endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 
+
 /*! \fn static void _deu_arc4 (void *ctx_arg, u8 *out_arg, const u8 *in_arg, u8 *iv_arg, u32 nbytes, int encdec, int mode)
     \ingroup IFX_ARC4_FUNCTIONS
-    \brief main interface to AES hardware   
+    \brief main interface to ARC4 hardware   
     \param ctx_arg crypto algo context  
     \param out_arg output bytestream  
     \param in_arg input bytestream   
@@ -135,8 +128,9 @@ static void _deu_arc4 (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
             u8 *iv_arg, u32 nbytes, int encdec, int mode)
 {
         volatile struct arc4_t *arc4 = (struct arc4_t *) ARC4_START;
+        
         int i = 0;
-        u32 flag;
+        unsigned long flag;
         
 #if 1 // need to handle nbytes not multiple of 16       
         volatile u32 tmp_array32[4];
@@ -186,7 +180,6 @@ static void _deu_arc4 (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         }
 #else // dma
 
-
 #endif // dma
 
         CRTCL_SECT_END;
@@ -219,8 +212,8 @@ static int arc4_set_key(struct crypto_tfm *tfm, const u8 *inkey,
 #endif
                 
         // must program all bits at one go?!!!
-#if 1
-//#ifndef CONFIG_CRYPTO_DEV_VR9_DMA
+//#if 1
+#ifndef CONFIG_CRYPTO_DEV_DMA
         *IFX_ARC4_CON = ( (1<<31) | ((key_len - 1)<<27) | (1<<26) | (3<<16) );
         //NDC=1,ENDI=1,GO=0,KSAE=1,SM=0
 
@@ -229,15 +222,15 @@ static int arc4_set_key(struct crypto_tfm *tfm, const u8 *inkey,
         arc4->K1R = *((u32 *) in_key + 2);
         arc4->K0R = *((u32 *) in_key + 3);
 #else //dma
-        *AMAZONS_ARC4_CON = ( (1<<31) | ((key_len - 1)<<27) | (1<<26) | (3<<16) | (1<<4) );
+        *IFX_ARC4_CON = ( (1<<31) | ((key_len - 1)<<27) | (1<<26) | (3<<16) | (1<<4) );
         //NDC=1,ENDI=1,GO=0,KSAE=1,SM=1
 
+#if 1
         arc4->K3R = *((u32 *) in_key + 0);
         arc4->K2R = *((u32 *) in_key + 1);
         arc4->K1R = *((u32 *) in_key + 2);
         arc4->K0R = *((u32 *) in_key + 3);
-
-#if 0
+#else
         arc4->K3R = endian_swap(*((u32 *) in_key + 0));
         arc4->K2R = endian_swap(*((u32 *) in_key + 1));
         arc4->K1R = endian_swap(*((u32 *) in_key + 2));
@@ -284,7 +277,7 @@ static void arc4_crypt(struct crypto_tfm *tfm, u8 *out, const u8 *in)
         struct arc4_ctx *ctx = crypto_tfm_ctx(tfm);
 
         _deu_arc4 (ctx, out, in, NULL, ARC4_BLOCK_SIZE,
-                    CRYPTO_DIR_DECRYPT, CRYPTO_TFM_MODE_ECB);
+                    CRYPTO_DIR_DECRYPT, 0);
 
 }
 
@@ -408,7 +401,7 @@ int __init ifxdeu_init_arc4(void)
     int ret = -ENOSYS;
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
-#define IFX_DEU_DRV_VERSION         "1.0.1"
+#define IFX_DEU_DRV_VERSION         "2.0.0"
     printk(KERN_INFO "Infineon Technologies DEU driver version %s \n", IFX_DEU_DRV_VERSION);
 
 
@@ -452,7 +445,6 @@ void __exit ifxdeu_fini_arc4(void)
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #if defined(CONFIG_CRYPTO_DEV_DMA)
-        ifxdeu_fini_dma();
         printk("DMA has deregistered successfully\n");
 #endif
 #endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */

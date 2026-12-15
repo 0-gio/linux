@@ -7,10 +7,6 @@
 #define irq_canonicalize(i)	(i)
 #endif
 
-#ifndef NR_IRQS
-#define NR_IRQS	128u
-#endif
-
 /*
  * Use this value to indicate lack of interrupt
  * capability

@@ -51,7 +51,7 @@
 #include <linux/tffs.h>
 #endif
 
-#define IFX_MTD_DEBUG
+/*--- #define IFX_MTD_DEBUG ---*/
 
 #if defined(IFX_MTD_DEBUG)
     #define DEBUG_MTD(fmt, arg...) printk(KERN_ERR "[%d:%s/%d] " fmt "\n", smp_processor_id(), __func__, __LINE__, ##arg);
@@ -289,9 +289,9 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
             }
         }
 
-        while(pos < (*p_mtd_pat)[1].offset + (*p_mtd_pat)[count].size) {
+        while(pos < ((*p_mtd_pat)[1].offset + (*p_mtd_pat)[count].size)) {
             mtd->read(mtd, (loff_t)pos, sizeof(unsigned int), &readlen, (u_char*)&magic);
-            //printk("[%s] read %u bytes, magic = 0x%08x index %u pos 0x%x\n", __FUNCTION__, readlen, magic, mtd->index, (unsigned int)pos);
+            /*--- printk(KERN_ERR "[%s] read %u bytes, magic = 0x%08x index %u pos 0x%x\n", __FUNCTION__, readlen, magic, mtd->index, (unsigned int)pos); ---*/
             if(magic == 0x73717368) {
                 /*-------------------------------------------------------------------------------------*\
                  *
@@ -311,13 +311,13 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                  *
                 \*-------------------------------------------------------------------------------------*/
                 (*p_mtd_pat)[0].offset = pos;
-                (*p_mtd_pat)[0].size   = (u_int32_t)start_offset + (u_int32_t)(*p_mtd_pat)[1].size - (u_int32_t)pos;
-                (*p_mtd_pat)[1].size   = (u_int32_t)pos - (u_int32_t)start_offset;
+                (*p_mtd_pat)[0].size   = ((u_int32_t)start_offset + (u_int32_t)(*p_mtd_pat)[1].size - (u_int32_t)pos);
+                (*p_mtd_pat)[1].size   = ((u_int32_t)pos - (u_int32_t)start_offset);
                 /*--- if(0 == (*p_mtd_pat)[1].size) { ---*/
                     /*--- (*p_mtd_pat)[1].size = 1; ---*/
                 /*--- } ---*/
 
-                printk(KERN_ERR "[%s:%d] pos: 0x%x | offs[0]: 0x%x | size[0]: %u | offs[1]: 0x%x | size[1]: %u\n", __FUNCTION__, __LINE__,
+                printk(KERN_ERR "[%s:%d] pos: 0x%x | offs[0]: 0x%llx | size[0]: %llu | offs[1]: 0x%llx | size[1]: %llu\n", __FUNCTION__, __LINE__,
                         (unsigned int)pos,
                         (*p_mtd_pat)[0].offset,
                         (*p_mtd_pat)[0].size,
@@ -400,7 +400,7 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                         ifx_nor_partitions[5].offset = jffs2_start;
                         ifx_nor_partitions[5].name   = "jffs2";
                         ifx_nor_partitions[5].size   = jffs2_size * 0x10000;
-                        (*p_mtd_pat)[0].size	    -= jffs2_size * 0x10000;  /*--- File System partition verkleinern ---*/
+                        (*p_mtd_pat)[0].size	     -= jffs2_size * 0x10000;  /*--- File System partition verkleinern ---*/
                         printk("[%s] jffs2_start@%x size: %d\n", __FUNCTION__, jffs2_start, jffs2_size); 
                         if(jffs_size_changed) {
                             struct erase_info instr;
@@ -425,7 +425,6 @@ static int ifx_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
             }
             pos += 256;
         }
-        
     }
     return maxcount;
 }
@@ -468,18 +467,19 @@ static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                 maxcount = ARRAY_SIZE(ifx_nor_partitions);
                 break;
             case MAP_RAM:
+                return 0;   /* nicht im RAM suchen */
                 count = 2;
                 if(*p_mtd_pat == NULL) {
                     *p_mtd_pat = ifx_ram_partitions;
                 }
                 maxcount = ARRAY_SIZE(ifx_ram_partitions);
-                /*--- return 0; ---*/   /* nicht im RAM suchen */
                 break;
             default:
                 break;
         }
 
-        printk("[ifx_jffs2_parser_function] try partition %s (offset 0x%x len %u)\n", 
+        printk("[%s] try partition %s (offset 0x%llx len %llu)\n", 
+                __func__,
                 (*p_mtd_pat)[count].name,
                 (*p_mtd_pat)[count].offset,
                 (*p_mtd_pat)[count].size);
@@ -499,14 +499,14 @@ static int ifx_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                         (*p_mtd_pat)[5].offset   = pos;
                         (*p_mtd_pat)[5].name	 = "jffs2";
                         /*--- printk("mtd1: size %d\n", (*p_mtd_pat)[1].size); ---*/
-                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %d\n", magic, (unsigned int)pos, (*p_mtd_pat)[5].size);
+                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %llu\n", magic, (unsigned int)pos, (*p_mtd_pat)[5].size);
                         break;
                     case MAP_RAM:
                         (*p_mtd_pat)[2].size	 = (*p_mtd_pat)[count].offset + (*p_mtd_pat)[count].size - pos;
                         (*p_mtd_pat)[2].offset   = pos;
                         (*p_mtd_pat)[2].name	 = "ram-jffs2";
                         /*--- printk("mtd1: size %d\n", (*p_mtd_pat)[1].size); ---*/
-                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %d\n", magic, (unsigned int)pos, (*p_mtd_pat)[2].size);
+                        printk("[ifx_jffs2_parser_function] magic %04x found @pos 0x%x, size %llu\n", magic, (unsigned int)pos, (*p_mtd_pat)[2].size);
                         break;
                     default:
                         break;
@@ -558,6 +558,51 @@ void ifx_ram_mtd_set_rw(struct device *pdev, int mode) {
     } else if(mode == PLATRAM_RW) {
         DEBUG_MTD("PLATRAM_RW");
     }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned int get_erase_block_size_on_ram_device(struct mtd_info *mtd) {
+    unsigned int readlen = 0;
+    loff_t pos = 0;
+    unsigned int value1, value2;
+
+    mtd->read(mtd, pos, sizeof(unsigned int), &readlen, (u_char*)&value1);
+    if(readlen != sizeof(unsigned int))
+        return 0;
+    /*--- DEBUG_MTD("name=%s pos=0x%x value=0x%x" , mtd->name, pos, value1); ---*/
+
+    pos += 0x10000ULL;
+    mtd->read(mtd, pos, sizeof(unsigned int), &readlen, (u_char*)&value2);
+    if(readlen != sizeof(unsigned int))
+        return 0;
+    /*--- DEBUG_MTD("name=%s pos=0x%x value2=0x%x" , mtd->name, pos, value2); ---*/
+
+    if(value1 == value2) {
+        pos += 0x10000ULL;
+        mtd->read(mtd, pos, sizeof(unsigned int), &readlen, (u_char*)&value2);
+        if(readlen != sizeof(unsigned int))
+            return 0;
+        /*--- DEBUG_MTD("name=%s pos=0x%x value2=0x%x (check)" , mtd->name, pos, value2); ---*/
+
+        if(value1 == value2) {
+            DEBUG_MTD("eraseblocksize=0x10000");
+            return 0x10000;
+        }
+        return 0;
+    }
+
+    pos += 0x10000ULL;
+    mtd->read(mtd, pos, sizeof(unsigned int), &readlen, (u_char*)&value2);
+    if(readlen != sizeof(unsigned int))
+        return 0;
+    DEBUG_MTD("name=%s pos=0x%Lx value2=0x%x", mtd->name, pos, value2);
+
+    if(value1 == value2) {
+        DEBUG_MTD("eraseblocksize=0x20000" );
+        return 0x20000;
+    }
+    return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -654,8 +699,8 @@ struct mtd_notifier ifx_mtd_notifier = {
 \*------------------------------------------------------------------------------------------*/
 int __init ifx_mtd_init(void) {
 
-    register_mtd_user(&ifx_mtd_notifier);
     ifx_init_platform_devices();
+    register_mtd_user(&ifx_mtd_notifier);
     register_mtd_parser(&ifx_squashfs_parser);
     register_mtd_parser(&ifx_jffs2_parser);
 
@@ -1013,7 +1058,7 @@ static int __init mtdspi_setup(char *p) {
     {
         int i;
         for(i = 0 ; i < IFX_MTD_SPI_PARTS ; i++)
-            DEBUG_MTD("mtd%d: %20s: 0x%08x - 0x%08x (size 0x%x)",
+            DEBUG_MTD("mtd%d: %20s: 0x%08llx - 0x%08llx (size 0x%llx)",
                     i + IFX_MTD_NAND_PARTS,
                     ifx_spi_partitions[i].name,
                     ifx_spi_partitions[i].offset,

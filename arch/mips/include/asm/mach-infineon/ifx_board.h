@@ -36,6 +36,8 @@
 #  include "ar9/ar9_ref_board.h"
 #elif defined(CONFIG_VR9_REF_BOARD)
 #  include "vr9/vr9_ref_board.h"
+#elif defined(CONFIG_AR10_REF_BOARD)
+#  include "ar10/ar10_ref_board.h"
 #elif defined(CONFIG_AR9_AVM_FRITZ_BOX)
 #  include "ar9/ar9_avm_fritz_box.h"
 #elif defined(CONFIG_VR9_AVM_FRITZ_BOX)

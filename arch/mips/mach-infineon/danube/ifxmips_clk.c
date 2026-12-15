@@ -132,11 +132,13 @@ static struct file_operations cgu_fops = {
     release:    cgu_release
 };
 
+#if 0
 static struct miscdevice cgu_miscdev = {
     MISC_DYNAMIC_MINOR,
     "danube_cgu_dev",
     &cgu_fops
 };
+#endif
 
 static ssize_t cgu_read(struct file *file, char *buf, size_t count, loff_t *ppos)
 {
@@ -465,7 +467,7 @@ static inline u32 cgu_get_pll0_fosc(void)
 //    printk("get_input_clock(0) = %d, CGU_PLL0_CFG_PLLN = %d, CGU_PLL0_CFG_PLLM = %d, CGU_PLL0_CFG_PLLK = %d, CGU_PLL0_CFG_DSMSEL = %d\n", get_input_clock(0), CGU_PLL0_CFG_PLLN, CGU_PLL0_CFG_PLLM, CGU_PLL0_CFG_PLLK, CGU_PLL0_CFG_DSMSEL >> 28);
 
     if ( CGU_PLL0_BYPASS )
-        get_input_clock(0);
+        return get_input_clock(0);
     else
         return !CGU_PLL0_CFG_FRAC_EN
                ? dsm(0, CGU_PLL0_CFG_PLLM, CGU_PLL0_CFG_PLLN, 0, CGU_PLL0_CFG_DSMSEL, CGU_PLL0_PHASE_DIVIDER_ENABLE)
@@ -526,7 +528,7 @@ static u32 cgu_get_pll0_fdiv(void)
 static inline u32 cgu_get_pll1_fosc(void)
 {
     if ( CGU_PLL1_BYPASS )
-        get_input_clock(1);
+        return get_input_clock(1);
     else
         return !CGU_PLL1_CFG_FRAC_EN
                ? dsm(1, CGU_PLL1_CFG_PLLM, CGU_PLL1_CFG_PLLN, 0, CGU_PLL1_CFG_DSMSEL, 0)
@@ -999,7 +1001,14 @@ static void __exit cgu_exit(void)
 {
     proc_file_delete();
 
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+    if ( unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu") ) {
+        printk(KERN_ERR "Can not unregister CGU device.");
+        return;
+    }
+  #else
     unregister_chrdev(IFX_CGU_MAJOR, "ifx_cgu");
+  #endif
 }
 
 #else

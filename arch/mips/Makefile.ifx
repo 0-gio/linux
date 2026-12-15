@@ -1,41 +1,45 @@
 # Danube/Amazon-SE/AR9/VR9 Reference board
 
 core-$(CONFIG_DANUBE)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/danube/
-cflags-$(CONFIG_DANUBE)	+= -I$(srctree)/arch/mips/include/asm/mach-infineon
-load-$(CONFIG_DANUBE)	+= 0x80002000
+cflags-$(CONFIG_DANUBE)	+= -Iarch/mips/include/asm/mach-infineon
+load-$(CONFIG_DANUBE)	+= 0xFFFFFFFF80002000
 
 core-$(CONFIG_AMAZON_SE)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/amazon_se/
-cflags-$(CONFIG_AMAZON_SE)	+= -I$(srctree)/arch/mips/include/asm/mach-infineon
-load-$(CONFIG_AMAZON_SE)	+= 0x80002000
+cflags-$(CONFIG_AMAZON_SE)	+= -Iarch/mips/include/asm/mach-infineon
+load-$(CONFIG_AMAZON_SE)	+= 0xFFFFFFFF80002000
 
 core-$(CONFIG_AR9)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/ar9/
-cflags-$(CONFIG_AR9)	+= -I$(srctree)/arch/mips/include/asm/mach-infineon #-save-temps -v
-load-$(CONFIG_AR9)	+= 0x80002000
+cflags-$(CONFIG_AR9)	+= -Iarch/mips/include/asm/mach-infineon
+load-$(CONFIG_AR9)	+= 0xFFFFFFFF80002000
 
 core-$(CONFIG_VR9)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/vr9/
-cflags-$(CONFIG_VR9)	+= -I$(srctree)/arch/mips/include/asm/mach-infineon -mtune=34kc #-save-temps -v
-load-$(CONFIG_VR9)	+= 0x80002000
+cflags-$(CONFIG_VR9)	+= -Iarch/mips/include/asm/mach-infineon
+load-$(CONFIG_VR9)	+= 0xFFFFFFFF80002000
+
+core-$(CONFIG_AR10)	+= arch/mips/mach-infineon/common/ arch/mips/mach-infineon/ar10/
+cflags-$(CONFIG_AR10)	+= -Iarch/mips/include/asm/mach-infineons/ifx
+load-$(CONFIG_AR10)	+= 0xFFFFFFFF80002000
 
 ikos : $(vmlinux-32)
 	rm -f vmlinux.bin vmlinux.bin.*
 	$(OBJCOPY) -O binary $< vmlinux.bin
-	$(TOPDIR)/scripts/ikos_files_gen vmlinux.bin 1000
+	$(srctree)/scripts/ikos_files_gen vmlinux.bin 1000
 
 palladium: $(vmlinux-32)
 	rm -f vmlinux.bin vmlinux.bin.*
 	$(OBJCOPY) -O binary -R .note -R .comment -S $< vmlinux.bin
-	$(TOPDIR)/scripts/palladium_ddr_files_gen vmlinux.bin 1000
+	$(srctree)/scripts/palladium_ddr_files_gen vmlinux.bin 1000
 	mv vmlinux.bin.txt.00 vr9_test_h.asc 
 	mv vmlinux.bin.txt.01 vr9_test_l.asc
 # Only VR9 needs the following two lines	
-	$(TOPDIR)/scripts/vr9_ddr.pl vr9_test_h.asc vr9_img_h.asc
-	$(TOPDIR)/scripts/vr9_ddr.pl vr9_test_l.asc vr9_img_l.asc
+	$(srctree)/scripts/vr9_ddr.pl vr9_test_h.asc vr9_img_h.asc
+	$(srctree)/scripts/vr9_ddr.pl vr9_test_l.asc vr9_img_l.asc
 	grep kernel_entry System.map
 
 venus: $(vmlinux-32)
 	rm -f vmlinux.bin vmlinux.bin.*
 	$(OBJCOPY) -O binary $< vmlinux.bin
-	$(TOPDIR)/scripts/swap_bin vmlinux.bin vmlinux.v.bin
-	$(TOPDIR)/scripts/venus_ddr vmlinux.v.bin vr9.vmlinux.v.bin
+	$(srctree)/scripts/swap_bin vmlinux.bin vmlinux.v.bin
+	chmod 755 vmlinux.v.bin
 	grep kernel_entry System.map
 
