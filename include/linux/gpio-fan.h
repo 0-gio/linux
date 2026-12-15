@@ -16,13 +16,6 @@ struct gpio_fan_alarm {
 	unsigned	active_low;
 };
 
-struct gpio_fan_rpm {
-	unsigned	gpio;
-	atomic_t	count;
-	atomic_t	agg_times;
-	unsigned long	t1;
-};
-
 struct gpio_fan_speed {
 	int rpm;
 	int ctrl_val;
@@ -32,7 +25,6 @@ struct gpio_fan_platform_data {
 	int			num_ctrl;
 	unsigned		*ctrl;	/* fan control GPIOs. */
 	struct gpio_fan_alarm	*alarm;	/* fan alarm GPIO. */
-	struct gpio_fan_rpm	*rpm;	/* fan rpm GPIO. */
 	/*
 	 * Speed conversion array: rpm from/to GPIO bit field.
 	 * This array _must_ be sorted in ascending rpm order.

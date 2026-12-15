@@ -33,7 +33,6 @@
 #include <stddef.h>
 #include <sys/time.h>
 #include <sys/types.h>
-#include <sys/sysmacros.h>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -3341,7 +3340,7 @@ struct inode_info *lookup_inode(struct stat *buf)
 }
 
 
-void add_dir_entry(char *name, char *pathname, struct dir_info *sub_dir,
+inline void add_dir_entry(char *name, char *pathname, struct dir_info *sub_dir,
 	struct inode_info *inode_info, struct dir_info *dir)
 {
 	if((dir->count % DIR_ENTRIES) == 0) {

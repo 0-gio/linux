@@ -31,16 +31,12 @@
 #include <linux/hwmon.h>
 #include <linux/gpio.h>
 #include <linux/gpio-fan.h>
-#include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/of_gpio.h>
-#include <linux/thermal.h>
 
 struct gpio_fan_data {
 	struct platform_device	*pdev;
 	struct device		*hwmon_dev;
-	/* Cooling device if any */
-	struct thermal_cooling_device *cdev;
 	struct mutex		lock; /* lock GPIOs operations. */
 	int			num_ctrl;
 	unsigned		*ctrl;
@@ -53,8 +49,6 @@ struct gpio_fan_data {
 	bool			pwm_enable;
 	struct gpio_fan_alarm	*alarm;
 	struct work_struct	alarm_work;
-	struct gpio_fan_rpm	*rpm;
-	struct timer_list	rpm_timer;
 };
 
 /*
@@ -84,7 +78,7 @@ static ssize_t show_fan_alarm(struct device *dev,
 {
 	struct gpio_fan_data *fan_data = dev_get_drvdata(dev);
 	struct gpio_fan_alarm *alarm = fan_data->alarm;
-	int value = gpio_get_value_cansleep(alarm->gpio);
+	int value = gpio_get_value(alarm->gpio);
 
 	if (alarm->active_low)
 		value = !value;
@@ -126,81 +120,6 @@ static int fan_alarm_init(struct gpio_fan_data *fan_data,
 	return err;
 }
 
-/* RPM GPIO. */
-#define CALC_RPM_INTERVAL	(5 * HZ)
-
-static void rpm_timer_func(unsigned long dev_id)
-{
-	struct gpio_fan_data *fan_data = (struct gpio_fan_data *) dev_id;
-	struct gpio_fan_rpm *rpm = fan_data->rpm;
-	int c;
-	unsigned long dt, ts;
-
-
-	c = atomic_xchg(&rpm->count, 0);
-	dt = jiffies - rpm->t1;
-	rpm->t1 = jiffies;
-	fan_data->speed[fan_data->speed_index].rpm = 30 * c * HZ / dt;
-	ts = jiffies + CALC_RPM_INTERVAL;
-	if (atomic_read(&rpm->agg_times)) {
-		atomic_dec(&rpm->agg_times);
-		ts = jiffies + HZ;
-	}
-	mod_timer(&fan_data->rpm_timer, ts);
-}
-
-static irqreturn_t fan_rpm_irq_handler(int irq, void *dev_id)
-{
-	struct gpio_fan_data *fan_data = dev_id;
-	struct gpio_fan_rpm *rpm = fan_data->rpm;
-
-	BUG_ON(!rpm);
-	atomic_inc(&rpm->count);
-
-	return IRQ_HANDLED;
-}
-
-static int fan_rpm_init(struct gpio_fan_data *fan_data, struct gpio_fan_rpm *rpm)
-{
-	int err;
-	int rpm_irq;
-	struct platform_device *pdev = fan_data->pdev;
-
-	fan_data->rpm = rpm;
-
-	err = devm_gpio_request(&pdev->dev, rpm->gpio, "GPIO fan rpm");
-	if (err)
-		return err;
-
-	err = gpio_direction_input(rpm->gpio);
-	if (err)
-		return err;
-
-	/*
-	 * If the rpm GPIO don't support interrupts, just leave
-	 * without initializing the fail notification support.
-	 */
-	rpm_irq = gpio_to_irq(rpm->gpio);
-	if (rpm_irq < 0)
-		return 0;
-
-	irq_set_irq_type(rpm_irq, IRQ_TYPE_EDGE_RISING);
-	err = devm_request_irq(&pdev->dev, rpm_irq, fan_rpm_irq_handler, IRQF_SHARED, "GPIO fan rpm", fan_data);
-	if (err) {
-		dev_err(&pdev->dev, "Request IRQ%d (GPIO#%d) failed.", rpm_irq, rpm->gpio);
-		goto exit_fan_rpm_init1;
-	}
-
-	setup_timer(&fan_data->rpm_timer, &rpm_timer_func, (unsigned long) fan_data);
-	atomic_set(&rpm->count, 0);
-	rpm->t1 = jiffies;
-	mod_timer(&fan_data->rpm_timer, jiffies + CALC_RPM_INTERVAL);
-
- exit_fan_rpm_init1:
-
-	return err;
-}
-
 /*
  * Control GPIOs.
  */
@@ -211,7 +130,7 @@ static void __set_fan_ctrl(struct gpio_fan_data *fan_data, int ctrl_val)
 	int i;
 
 	for (i = 0; i < fan_data->num_ctrl; i++)
-		gpio_set_value_cansleep(fan_data->ctrl[i], (ctrl_val >> i) & 1);
+		gpio_set_value(fan_data->ctrl[i], (ctrl_val >> i) & 1);
 }
 
 static int __get_fan_ctrl(struct gpio_fan_data *fan_data)
@@ -222,7 +141,7 @@ static int __get_fan_ctrl(struct gpio_fan_data *fan_data)
 	for (i = 0; i < fan_data->num_ctrl; i++) {
 		int value;
 
-		value = gpio_get_value_cansleep(fan_data->ctrl[i]);
+		value = gpio_get_value(fan_data->ctrl[i]);
 		ctrl_val |= (value << i);
 	}
 	return ctrl_val;
@@ -235,19 +154,6 @@ static void set_fan_speed(struct gpio_fan_data *fan_data, int speed_index)
 		return;
 
 	__set_fan_ctrl(fan_data, fan_data->speed[speed_index].ctrl_val);
-
-	/* If FAN state changed, calculate RPM again in 1 second. */
-	if (fan_data->rpm) {
-		struct gpio_fan_rpm *rpm = fan_data->rpm;
-
-		del_timer_sync(&fan_data->rpm_timer);
-		atomic_set(&rpm->count, 0);
-		rpm->t1 = jiffies;
-		if (speed_index) {
-			atomic_set(&rpm->agg_times, 3);
-			mod_timer(&fan_data->rpm_timer, jiffies + HZ);
-		}
-	}
 	fan_data->speed_index = speed_index;
 }
 
@@ -263,10 +169,10 @@ static int get_fan_speed_index(struct gpio_fan_data *fan_data)
 	dev_warn(&fan_data->pdev->dev,
 		 "missing speed array entry for GPIO value 0x%x\n", ctrl_val);
 
-	return -ENODEV;
+	return -EINVAL;
 }
 
-static int rpm_to_speed_index(struct gpio_fan_data *fan_data, unsigned long rpm)
+static int rpm_to_speed_index(struct gpio_fan_data *fan_data, int rpm)
 {
 	struct gpio_fan_speed *speed = fan_data->speed;
 	int i;
@@ -299,11 +205,6 @@ static ssize_t set_pwm(struct device *dev, struct device_attribute *attr,
 		return -EINVAL;
 
 	mutex_lock(&fan_data->lock);
-
-	if (fan_data->rpm) {
-		ret = -EPERM;
-		goto exit_unlock;
-	}
 
 	if (!fan_data->pwm_enable) {
 		ret = -EPERM;
@@ -408,6 +309,12 @@ exit_unlock:
 	return ret;
 }
 
+static ssize_t show_name(struct device *dev,
+			 struct device_attribute *attr, char *buf)
+{
+	return sprintf(buf, "gpio-fan\n");
+}
+
 static DEVICE_ATTR(pwm1, S_IRUGO | S_IWUSR, show_pwm, set_pwm);
 static DEVICE_ATTR(pwm1_enable, S_IRUGO | S_IWUSR,
 		   show_pwm_enable, set_pwm_enable);
@@ -417,23 +324,26 @@ static DEVICE_ATTR(fan1_max, S_IRUGO, show_rpm_max, NULL);
 static DEVICE_ATTR(fan1_input, S_IRUGO, show_rpm, NULL);
 static DEVICE_ATTR(fan1_target, S_IRUGO | S_IWUSR, show_rpm, set_rpm);
 
+static DEVICE_ATTR(name, S_IRUGO, show_name, NULL);
+
 static umode_t gpio_fan_is_visible(struct kobject *kobj,
 				   struct attribute *attr, int index)
 {
 	struct device *dev = container_of(kobj, struct device, kobj);
 	struct gpio_fan_data *data = dev_get_drvdata(dev);
 
-	if (index == 0 && !data->alarm)
+	if (index == 1 && !data->alarm)
 		return 0;
-	if (index > 0 && !data->ctrl)
+	if (index > 1 && !data->ctrl)
 		return 0;
 
 	return attr->mode;
 }
 
 static struct attribute *gpio_fan_attributes[] = {
-	&dev_attr_fan1_alarm.attr,		/* 0 */
-	&dev_attr_pwm1.attr,			/* 1 */
+	&dev_attr_name.attr,
+	&dev_attr_fan1_alarm.attr,		/* 1 */
+	&dev_attr_pwm1.attr,			/* 2 */
 	&dev_attr_pwm1_enable.attr,
 	&dev_attr_pwm1_mode.attr,
 	&dev_attr_fan1_input.attr,
@@ -446,11 +356,6 @@ static struct attribute *gpio_fan_attributes[] = {
 static const struct attribute_group gpio_fan_group = {
 	.attrs = gpio_fan_attributes,
 	.is_visible = gpio_fan_is_visible,
-};
-
-static const struct attribute_group *gpio_fan_groups[] = {
-	&gpio_fan_group,
-	NULL
 };
 
 static int fan_ctrl_init(struct gpio_fan_data *fan_data,
@@ -467,8 +372,7 @@ static int fan_ctrl_init(struct gpio_fan_data *fan_data,
 		if (err)
 			return err;
 
-		err = gpio_direction_output(ctrl[i],
-					    gpio_get_value_cansleep(ctrl[i]));
+		err = gpio_direction_output(ctrl[i], gpio_get_value(ctrl[i]));
 		if (err)
 			return err;
 	}
@@ -480,52 +384,10 @@ static int fan_ctrl_init(struct gpio_fan_data *fan_data,
 	fan_data->pwm_enable = true; /* Enable manual fan speed control. */
 	fan_data->speed_index = get_fan_speed_index(fan_data);
 	if (fan_data->speed_index < 0)
-		return fan_data->speed_index;
+		return -ENODEV;
 
 	return 0;
 }
-
-static int gpio_fan_get_max_state(struct thermal_cooling_device *cdev,
-				  unsigned long *state)
-{
-	struct gpio_fan_data *fan_data = cdev->devdata;
-
-	if (!fan_data)
-		return -EINVAL;
-
-	*state = fan_data->num_speed - 1;
-	return 0;
-}
-
-static int gpio_fan_get_cur_state(struct thermal_cooling_device *cdev,
-				  unsigned long *state)
-{
-	struct gpio_fan_data *fan_data = cdev->devdata;
-
-	if (!fan_data)
-		return -EINVAL;
-
-	*state = fan_data->speed_index;
-	return 0;
-}
-
-static int gpio_fan_set_cur_state(struct thermal_cooling_device *cdev,
-				  unsigned long state)
-{
-	struct gpio_fan_data *fan_data = cdev->devdata;
-
-	if (!fan_data)
-		return -EINVAL;
-
-	set_fan_speed(fan_data, state);
-	return 0;
-}
-
-static const struct thermal_cooling_device_ops gpio_fan_cool_ops = {
-	.get_max_state = gpio_fan_get_max_state,
-	.get_cur_state = gpio_fan_get_cur_state,
-	.set_cur_state = gpio_fan_set_cur_state,
-};
 
 #ifdef CONFIG_OF_GPIO
 /*
@@ -544,49 +406,10 @@ static int gpio_fan_get_of_pdata(struct device *dev,
 
 	node = dev->of_node;
 
-	/* Alarm GPIO if one exists */
-	if (of_gpio_named_count(node, "alarm-gpios") > 0) {
-		struct gpio_fan_alarm *alarm;
-		int val;
-		enum of_gpio_flags flags;
-
-		alarm = devm_kzalloc(dev, sizeof(struct gpio_fan_alarm),
-					GFP_KERNEL);
-		if (!alarm)
-			return -ENOMEM;
-
-		val = of_get_named_gpio_flags(node, "alarm-gpios", 0, &flags);
-		if (val < 0)
-			return val;
-		alarm->gpio = val;
-		alarm->active_low = flags & OF_GPIO_ACTIVE_LOW;
-
-		pdata->alarm = alarm;
-	}
-
-	/* RPM GPIO if one exists */
-	if (of_gpio_named_count(node, "rpm-gpios") > 0) {
-		struct gpio_fan_rpm *rpm;
-		int val;
-		enum of_gpio_flags flags;
-
-		rpm = devm_kzalloc(dev, sizeof(struct gpio_fan_rpm), GFP_KERNEL);
-		if (!rpm)
-			return -ENOMEM;
-
-		val = of_get_named_gpio_flags(node, "rpm-gpios", 0, &flags);
-		if (val < 0)
-			return val;
-		rpm->gpio = val;
-		pdata->rpm = rpm;
-	}
-
 	/* Fill GPIO pin array */
 	pdata->num_ctrl = of_gpio_count(node);
 	if (pdata->num_ctrl <= 0) {
-		if (pdata->alarm)
-			return 0;
-		dev_err(dev, "DT properties empty / missing");
+		dev_err(dev, "gpios DT property empty / missing");
 		return -ENODEV;
 	}
 	ctrl = devm_kzalloc(dev, pdata->num_ctrl * sizeof(unsigned),
@@ -639,26 +462,40 @@ static int gpio_fan_get_of_pdata(struct device *dev,
 	}
 	pdata->speed = speed;
 
+	/* Alarm GPIO if one exists */
+	if (of_gpio_named_count(node, "alarm-gpios") > 0) {
+		struct gpio_fan_alarm *alarm;
+		int val;
+		enum of_gpio_flags flags;
+
+		alarm = devm_kzalloc(dev, sizeof(struct gpio_fan_alarm),
+					GFP_KERNEL);
+		if (!alarm)
+			return -ENOMEM;
+
+		val = of_get_named_gpio_flags(node, "alarm-gpios", 0, &flags);
+		if (val < 0)
+			return val;
+		alarm->gpio = val;
+		alarm->active_low = flags & OF_GPIO_ACTIVE_LOW;
+
+		pdata->alarm = alarm;
+	}
+
 	return 0;
 }
 
-static const struct of_device_id of_gpio_fan_match[] = {
+static struct of_device_id of_gpio_fan_match[] = {
 	{ .compatible = "gpio-fan", },
 	{},
 };
-MODULE_DEVICE_TABLE(of, of_gpio_fan_match);
 #endif /* CONFIG_OF_GPIO */
 
 static int gpio_fan_probe(struct platform_device *pdev)
 {
 	int err;
 	struct gpio_fan_data *fan_data;
-	struct gpio_fan_platform_data *pdata = dev_get_platdata(&pdev->dev);
-
-	fan_data = devm_kzalloc(&pdev->dev, sizeof(struct gpio_fan_data),
-				GFP_KERNEL);
-	if (!fan_data)
-		return -ENOMEM;
+	struct gpio_fan_platform_data *pdata = pdev->dev.platform_data;
 
 #ifdef CONFIG_OF_GPIO
 	if (!pdata) {
@@ -677,6 +514,11 @@ static int gpio_fan_probe(struct platform_device *pdev)
 		return -EINVAL;
 #endif /* CONFIG_OF_GPIO */
 
+	fan_data = devm_kzalloc(&pdev->dev, sizeof(struct gpio_fan_data),
+				GFP_KERNEL);
+	if (!fan_data)
+		return -ENOMEM;
+
 	fan_data->pdev = pdev;
 	platform_set_drvdata(pdev, fan_data);
 	mutex_init(&fan_data->lock);
@@ -684,13 +526,6 @@ static int gpio_fan_probe(struct platform_device *pdev)
 	/* Configure alarm GPIO if available. */
 	if (pdata->alarm) {
 		err = fan_alarm_init(fan_data, pdata->alarm);
-		if (err)
-			return err;
-	}
-
-	/* Configure RPM GPIO if available. */
-	if (pdata->rpm) {
-		err = fan_rpm_init(fan_data, pdata->rpm);
 		if (err)
 			return err;
 	}
@@ -704,53 +539,34 @@ static int gpio_fan_probe(struct platform_device *pdev)
 			return err;
 	}
 
+	err = sysfs_create_group(&pdev->dev.kobj, &gpio_fan_group);
+	if (err)
+		return err;
+
 	/* Make this driver part of hwmon class. */
-	fan_data->hwmon_dev =
-		devm_hwmon_device_register_with_groups(&pdev->dev,
-						       "gpio_fan", fan_data,
-						       gpio_fan_groups);
-	if (IS_ERR(fan_data->hwmon_dev))
-		return PTR_ERR(fan_data->hwmon_dev);
-#ifdef CONFIG_OF_GPIO
-	/* Optional cooling device register for Device tree platforms */
-	fan_data->cdev = thermal_of_cooling_device_register(pdev->dev.of_node,
-							    "gpio-fan",
-							    fan_data,
-							    &gpio_fan_cool_ops);
-#else /* CONFIG_OF_GPIO */
-	/* Optional cooling device register for non Device tree platforms */
-	fan_data->cdev = thermal_cooling_device_register("gpio-fan", fan_data,
-							 &gpio_fan_cool_ops);
-#endif /* CONFIG_OF_GPIO */
+	fan_data->hwmon_dev = hwmon_device_register(&pdev->dev);
+	if (IS_ERR(fan_data->hwmon_dev)) {
+		err = PTR_ERR(fan_data->hwmon_dev);
+		goto err_remove;
+	}
 
 	dev_info(&pdev->dev, "GPIO fan initialized\n");
 
 	return 0;
+
+err_remove:
+	sysfs_remove_group(&pdev->dev.kobj, &gpio_fan_group);
+	return err;
 }
 
 static int gpio_fan_remove(struct platform_device *pdev)
 {
 	struct gpio_fan_data *fan_data = platform_get_drvdata(pdev);
 
-	if (!fan_data->rpm) {
-		struct gpio_fan_rpm *rpm = fan_data->rpm;
-
-		del_timer_sync(&fan_data->rpm_timer);
-		devm_free_irq(&pdev->dev, gpio_to_irq(rpm->gpio), fan_data);
-	}
-
-	if (!IS_ERR(fan_data->cdev))
-		thermal_cooling_device_unregister(fan_data->cdev);
-
-	if (fan_data->ctrl)
-		set_fan_speed(fan_data, 0);
+	hwmon_device_unregister(fan_data->hwmon_dev);
+	sysfs_remove_group(&pdev->dev.kobj, &gpio_fan_group);
 
 	return 0;
-}
-
-static void gpio_fan_shutdown(struct platform_device *pdev)
-{
-	gpio_fan_remove(pdev);
 }
 
 #ifdef CONFIG_PM_SLEEP
@@ -785,7 +601,6 @@ static SIMPLE_DEV_PM_OPS(gpio_fan_pm, gpio_fan_suspend, gpio_fan_resume);
 static struct platform_driver gpio_fan_driver = {
 	.probe		= gpio_fan_probe,
 	.remove		= gpio_fan_remove,
-	.shutdown	= gpio_fan_shutdown,
 	.driver	= {
 		.name	= "gpio-fan",
 		.pm	= GPIO_FAN_PM,

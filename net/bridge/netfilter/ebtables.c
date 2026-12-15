@@ -6,7 +6,7 @@
  *
  *  ebtables.c,v 2.0, July, 2002
  *
- *  This code is strongly inspired by the iptables code which is
+ *  This code is stongly inspired on the iptables code which is
  *  Copyright (C) 1999 Paul `Rusty' Russell & Michael J. Neuling
  *
  *  This program is free software; you can redistribute it and/or
@@ -26,14 +26,7 @@
 #include <asm/uaccess.h>
 #include <linux/smp.h>
 #include <linux/cpumask.h>
-#include <linux/audit.h>
 #include <net/sock.h>
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP)
-#include <linux/netfilter_bridge/ebt_arp.h>
-#endif
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-#include <linux/netfilter_bridge/ebt_ip.h>
-#endif
 /* needed for logical [in,out]-dev filtering */
 #include "../br_private.h"
 
@@ -57,59 +50,6 @@
 
 
 static DEFINE_MUTEX(ebt_mutex);
-
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP) || IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-#define	MAX_IP_MAC_MAPCNT	5
-#define	IPMAC_DST_MAGIC_BYTE	0x77
-typedef struct {
-	__be32 saddr;
-	unsigned char mac[ETH_ALEN];
-} ip_mac_record_t;
-static ip_mac_record_t ip_records[MAX_IP_MAC_MAPCNT] = { 0 };
-
-static void record_ip_mac(__be32 saddr, const unsigned char *macpt) {
-	int i;
-	if (!macpt || saddr == 0)
-		return;
-	for (i = 0; i < MAX_IP_MAC_MAPCNT; i++) {
-		if (ip_records[i].saddr == saddr) {
-			if (memcmp(ip_records[i].mac, macpt, ETH_ALEN)!=0)
-				memcpy(ip_records[i].mac, macpt, ETH_ALEN);
-			break;
-		}
-		if (ip_records[i].saddr == 0) { // empty slot
-			ip_records[i].saddr = saddr;
-			memcpy(ip_records[i].mac, macpt, ETH_ALEN);
-			break;
-		}
-	}
-	if (i == MAX_IP_MAC_MAPCNT)
-		printk_ratelimited(KERN_CRIT "[%s] slots full!!\n", __func__);
-}
-
-static ssize_t ipmac_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
-{
-	int i;
-	int len = 0;
-	for (i = 0; i < MAX_IP_MAC_MAPCNT; i++) {
-		if (ip_records[i].saddr != 0)
-			len += sprintf(buf+len, "%pI4,%pM\n", &ip_records[i].saddr, ip_records[i].mac);
-	}
-	return len;
-}
-
-static ssize_t ipmac_store(struct kobject *kobj, struct kobj_attribute *attr, const char *buf, size_t len)
-{
-        if (len && buf[0] == 'c') {
-		int i;
-		for (i = 0; i < MAX_IP_MAC_MAPCNT; i++)
-			ip_records[i].saddr = 0;
-	}
-        return len;
-}
-
-static struct kobj_attribute ipmac_attr = __ATTR(ipmac, 0644, ipmac_show, ipmac_store);
-#endif
 
 #ifdef CONFIG_COMPAT
 static void ebt_standard_compat_from_user(void *dst, const void *src)
@@ -178,28 +118,27 @@ ebt_dev_check(const char *entry, const struct net_device *device)
 	/* 1 is the wildcard token */
 	while (entry[i] != '\0' && entry[i] != 1 && entry[i] == devname[i])
 		i++;
-	return devname[i] != entry[i] && entry[i] != 1;
+	return (devname[i] != entry[i] && entry[i] != 1);
 }
 
-#define FWINV2(bool, invflg) ((bool) ^ !!(e->invflags & invflg))
+#define FWINV2(bool,invflg) ((bool) ^ !!(e->invflags & invflg))
 /* process standard matches */
 static inline int
 ebt_basic_match(const struct ebt_entry *e, const struct sk_buff *skb,
-		const struct net_device *in, const struct net_device *out, __be16 *pt_proto)
+                const struct net_device *in, const struct net_device *out)
 {
 	const struct ethhdr *h = eth_hdr(skb);
 	const struct net_bridge_port *p;
 	__be16 ethproto;
 	int verdict, i;
 
-	if (skb_vlan_tag_present(skb))
+	if (vlan_tx_tag_present(skb))
 		ethproto = htons(ETH_P_8021Q);
 	else
 		ethproto = h->h_proto;
-	*pt_proto = ethproto;
 
 	if (e->bitmask & EBT_802_3) {
-		if (FWINV2(eth_proto_is_802_3(ethproto), EBT_IPROTO))
+		if (FWINV2(ntohs(ethproto) >= ETH_P_802_3_MIN, EBT_IPROTO))
 			return 1;
 	} else if (!(e->bitmask & EBT_NOPROTO) &&
 	   FWINV2(e->ethproto != ethproto, EBT_IPROTO))
@@ -223,11 +162,7 @@ ebt_basic_match(const struct ebt_entry *e, const struct sk_buff *skb,
 			verdict |= (h->h_source[i] ^ e->sourcemac[i]) &
 			   e->sourcemsk[i];
 		if (FWINV2(verdict != 0, EBT_ISOURCE) )
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP) || IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-			return 3; // special handle
-#else
 			return 1;
-#endif
 	}
 	if (e->bitmask & EBT_DESTMAC) {
 		verdict = 0;
@@ -240,18 +175,17 @@ ebt_basic_match(const struct ebt_entry *e, const struct sk_buff *skb,
 	return 0;
 }
 
-static inline
+static inline __pure
 struct ebt_entry *ebt_next_entry(const struct ebt_entry *entry)
 {
 	return (void *)entry + entry->next_offset;
 }
 
 /* Do some firewalling */
-unsigned int ebt_do_table(struct sk_buff *skb,
-			  const struct nf_hook_state *state,
-			  struct ebt_table *table)
+unsigned int ebt_do_table (unsigned int hook, struct sk_buff *skb,
+   const struct net_device *in, const struct net_device *out,
+   struct ebt_table *table)
 {
-	unsigned int hook = state->hook;
 	int i, nentries;
 	struct ebt_entry *point;
 	struct ebt_counter *counter_base, *cb_base;
@@ -264,9 +198,8 @@ unsigned int ebt_do_table(struct sk_buff *skb,
 	struct xt_action_param acpar;
 
 	acpar.family  = NFPROTO_BRIDGE;
-	acpar.net     = state->net;
-	acpar.in      = state->in;
-	acpar.out     = state->out;
+	acpar.in      = in;
+	acpar.out     = out;
 	acpar.hotdrop = false;
 	acpar.hooknum = hook;
 
@@ -286,40 +219,8 @@ unsigned int ebt_do_table(struct sk_buff *skb,
 	base = private->entries;
 	i = 0;
 	while (i < nentries) {
-		int basic_match_ret;
-		__be16 proto;
-		basic_match_ret = ebt_basic_match(point, skb, state->in, state->out, &proto);
-		if (basic_match_ret == 1)
+		if (ebt_basic_match(point, skb, in, out))
 			goto letscontinue;
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP) || IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-		else if (basic_match_ret == 3) { // eth src doesn't match
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP)
-			if (proto == htons(ETH_P_ARP)) {
-				if (!(point->bitmask & EBT_DESTMAC) && point->destmac[0] == IPMAC_DST_MAGIC_BYTE) { /// special rule
-					if (EBT_MATCH_ITERATE(point, ebt_do_match, skb, &acpar) == 0) { // IP matched!
-						const struct ethhdr *h = eth_hdr(skb);
-						struct ebt_entry_match *__match = (void *)point + sizeof(struct ebt_entry);
-						const struct ebt_arp_info *info = (void *)(__match->data);
-						record_ip_mac(info->saddr, h->h_source);
-					}
-				}
-			}
-#endif
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-			if (proto == htons(ETH_P_IP)) {
-				if (!(point->bitmask & EBT_DESTMAC) && point->destmac[0] == IPMAC_DST_MAGIC_BYTE) { /// special rule
-					if (EBT_MATCH_ITERATE(point, ebt_do_match, skb, &acpar) == 0) { // IP matched!
-						const struct ethhdr *h = eth_hdr(skb);
-						struct ebt_entry_match *__match = (void *)point + sizeof(struct ebt_entry);
-						const struct ebt_ip_info *info = (void *)(__match->data);
-						record_ip_mac(info->saddr, h->h_source);
-					}
-				}
-			}
-#endif
-			goto letscontinue;
-		}
-#endif
 
 		if (EBT_MATCH_ITERATE(point, ebt_do_match, skb, &acpar) != 0)
 			goto letscontinue;
@@ -426,7 +327,10 @@ find_inlist_lock_noload(struct list_head *head, const char *name, int *error,
 		char name[EBT_FUNCTION_MAXNAMELEN];
 	} *e;
 
-	mutex_lock(mutex);
+	*error = mutex_lock_interruptible(mutex);
+	if (*error != 0)
+		return NULL;
+
 	list_for_each_entry(e, head, list) {
 		if (strcmp(e->name, name) == 0)
 			return e;
@@ -805,30 +709,6 @@ ebt_check_entry(struct ebt_entry *e, struct net *net,
 	ret = EBT_MATCH_ITERATE(e, ebt_check_match, &mtpar, &i);
 	if (ret != 0)
 		goto cleanup_matches;
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP) || IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-	if ((e->bitmask & (EBT_SOURCEMAC|EBT_DESTMAC)) == EBT_SOURCEMAC) { /// special handle
-		/// find out arp -p ARP --arp-ip-src OR -p IPv4 --ip-src
-		if ( e->watchers_offset > sizeof(struct ebt_entry) ) {
-			struct ebt_entry_match *__match = (void *)e + sizeof(struct ebt_entry);
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP)
-			if (ntohs(e->ethproto) == ETH_P_ARP) {
-				const struct ebt_arp_info *info =  (void *)(__match->data);
-				if (info && info->bitmask == EBT_ARP_SRC_IP) {
-					e->destmac[0] = IPMAC_DST_MAGIC_BYTE; // magic number
-				}
-			}
-#endif
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-			if (ntohs(e->ethproto) == ETH_P_IP) {
-				const struct ebt_ip_info *info = (void *)(__match->data);
-				if (info && info->bitmask == EBT_IP_SOURCE) {
-					e->destmac[0] = IPMAC_DST_MAGIC_BYTE; // magic number
-				}
-			}
-#endif
-		}
-	}
-#endif
 	j = 0;
 	ret = EBT_WATCHER_ITERATE(e, ebt_check_watcher, &tgpar, &j);
 	if (ret != 0)
@@ -1164,9 +1044,10 @@ static int do_replace_finish(struct net *net, struct ebt_replace *repl,
 	if (repl->num_counters &&
 	   copy_to_user(repl->counters, counterstmp,
 	   repl->num_counters * sizeof(struct ebt_counter))) {
-		/* Silent error, can't fail, new table is already in place */
-		net_warn_ratelimited("ebtables: counters copy to user failed while replacing table\n");
+		ret = -EFAULT;
 	}
+	else
+		ret = 0;
 
 	/* decrease module count and free resources */
 	EBT_ENTRY_ITERATE(table->entries, table->entries_size,
@@ -1181,20 +1062,6 @@ static int do_replace_finish(struct net *net, struct ebt_replace *repl,
 	vfree(table);
 
 	vfree(counterstmp);
-
-#ifdef CONFIG_AUDIT
-	if (audit_enabled) {
-		struct audit_buffer *ab;
-
-		ab = audit_log_start(current->audit_context, GFP_KERNEL,
-				     AUDIT_NETFILTER_CFG);
-		if (ab) {
-			audit_log_format(ab, "table=%s family=%u entries=%u",
-					 repl->name, AF_BRIDGE, repl->nentries);
-			audit_log_end(ab);
-		}
-	}
-#endif
 	return ret;
 
 free_unlock:
@@ -1337,7 +1204,10 @@ ebt_register_table(struct net *net, const struct ebt_table *input_table)
 
 	table->private = newinfo;
 	rwlock_init(&table->lock);
-	mutex_lock(&ebt_mutex);
+	ret = mutex_lock_interruptible(&ebt_mutex);
+	if (ret != 0)
+		goto free_chainstack;
+
 	list_for_each_entry(t, &net->xt.tables[NFPROTO_BRIDGE], list) {
 		if (strcmp(t->name, table->name) == 0) {
 			ret = -EEXIST;
@@ -1469,7 +1339,7 @@ static inline int ebt_make_matchname(const struct ebt_entry_match *m,
 
 	/* ebtables expects 32 bytes long names but xt_match names are 29 bytes
 	   long. Copy 29 bytes and fill remaining bytes with zeroes. */
-	strlcpy(name, m->u.match->name, sizeof(name));
+	strncpy(name, m->u.match->name, sizeof(name));
 	if (copy_to_user(hlp, name, EBT_FUNCTION_MAXNAMELEN))
 		return -EFAULT;
 	return 0;
@@ -1481,7 +1351,7 @@ static inline int ebt_make_watchername(const struct ebt_entry_watcher *w,
 	char __user *hlp = ubase + ((char *)w - base);
 	char name[EBT_FUNCTION_MAXNAMELEN] = {};
 
-	strlcpy(name, w->u.watcher->name, sizeof(name));
+	strncpy(name, w->u.watcher->name, sizeof(name));
 	if (copy_to_user(hlp , name, EBT_FUNCTION_MAXNAMELEN))
 		return -EFAULT;
 	return 0;
@@ -1507,7 +1377,7 @@ ebt_make_names(struct ebt_entry *e, const char *base, char __user *ubase)
 	ret = EBT_WATCHER_ITERATE(e, ebt_make_watchername, base, ubase);
 	if (ret != 0)
 		return ret;
-	strlcpy(name, t->u.target->name, sizeof(name));
+	strncpy(name, t->u.target->name, sizeof(name));
 	if (copy_to_user(hlp, name, EBT_FUNCTION_MAXNAMELEN))
 		return -EFAULT;
 	return 0;
@@ -1571,7 +1441,7 @@ static int copy_everything_to_user(struct ebt_table *t, void __user *user,
 		return -EFAULT;
 
 	if (*len != sizeof(struct ebt_replace) + entries_size +
-	   (tmp.num_counters ? nentries * sizeof(struct ebt_counter) : 0))
+	   (tmp.num_counters? nentries * sizeof(struct ebt_counter): 0))
 		return -EINVAL;
 
 	if (tmp.nentries != nentries) {
@@ -1607,7 +1477,7 @@ static int do_ebt_set_ctl(struct sock *sk,
 	if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 		return -EPERM;
 
-	switch (cmd) {
+	switch(cmd) {
 	case EBT_SO_SET_ENTRIES:
 		ret = do_replace(net, user, len);
 		break;
@@ -1637,10 +1507,10 @@ static int do_ebt_get_ctl(struct sock *sk, int cmd, void __user *user, int *len)
 	if (!t)
 		return ret;
 
-	switch (cmd) {
+	switch(cmd) {
 	case EBT_SO_GET_INFO:
 	case EBT_SO_GET_INIT_INFO:
-		if (*len != sizeof(struct ebt_replace)) {
+		if (*len != sizeof(struct ebt_replace)){
 			ret = -EINVAL;
 			mutex_unlock(&ebt_mutex);
 			break;
@@ -1655,7 +1525,7 @@ static int do_ebt_get_ctl(struct sock *sk, int cmd, void __user *user, int *len)
 			tmp.valid_hooks = t->table->valid_hooks;
 		}
 		mutex_unlock(&ebt_mutex);
-		if (copy_to_user(user, &tmp, *len) != 0) {
+		if (copy_to_user(user, &tmp, *len) != 0){
 			BUGPRINT("c2u Didn't work\n");
 			ret = -EFAULT;
 			break;
@@ -2505,7 +2375,8 @@ static int compat_do_ebt_get_ctl(struct sock *sk, int cmd,
 }
 #endif
 
-static struct nf_sockopt_ops ebt_sockopts = {
+static struct nf_sockopt_ops ebt_sockopts =
+{
 	.pf		= PF_INET,
 	.set_optmin	= EBT_BASE_CTL,
 	.set_optmax	= EBT_SO_SET_MAX + 1,
@@ -2534,21 +2405,13 @@ static int __init ebtables_init(void)
 		xt_unregister_target(&ebt_standard_target);
 		return ret;
 	}
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP) || IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-	sysfs_create_file(kernel_kobj, &ipmac_attr.attr);
-#endif
 
 	printk(KERN_INFO "Ebtables v2.0 registered\n");
-	brnf_call_ebtables = 1;
 	return 0;
 }
 
 static void __exit ebtables_fini(void)
 {
-	brnf_call_ebtables = 0;
-#if IS_ENABLED(CONFIG_BRIDGE_EBT_ARP) || IS_ENABLED(CONFIG_BRIDGE_EBT_IP)
-	sysfs_remove_file(kernel_kobj, &ipmac_attr.attr);
-#endif
 	nf_unregister_sockopt(&ebt_sockopts);
 	xt_unregister_target(&ebt_standard_target);
 	printk(KERN_INFO "Ebtables v2.0 unregistered\n");

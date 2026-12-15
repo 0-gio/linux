@@ -25,9 +25,6 @@ menuconfig NETDEVICES
 # that for each of the symbols.
 if NETDEVICES
 
-config MII
-	tristate
-
 config NET_CORE
 	default y
 	bool "Network core driver support"
@@ -103,6 +100,13 @@ config NET_FC
 	  adaptor below. You also should have said Y to "SCSI support" and
 	  "SCSI generic support".
 
+config MII
+	tristate "Generic Media Independent Interface device support"
+	help
+	  Most ethernet controllers have MII transceiver either as an external
+	  or internal device.  It is safe to say Y or M here even if your
+	  ethernet card lacks MII.
+
 config IFB
 	tristate "Intermediate Functional Block support"
 	depends on NET_CLS_ACT
@@ -135,40 +139,19 @@ config MACVLAN
 config MACVTAP
 	tristate "MAC-VLAN based tap driver"
 	depends on MACVLAN
-	depends on INET
 	help
 	  This adds a specialized tap character device driver that is based
 	  on the MAC-VLAN network interface, called macvtap. A macvtap device
 	  can be added in the same way as a macvlan device, using 'type
-	  macvtap', and then be accessed through the tap user space interface.
+	  macvlan', and then be accessed through the tap user space interface.
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called macvtap.
 
-
-config IPVLAN
-    tristate "IP-VLAN support"
-    depends on INET
-    depends on IPV6
-    ---help---
-      This allows one to create virtual devices off of a main interface
-      and packets will be delivered based on the dest L3 (IPv6/IPv4 addr)
-      on packets. All interfaces (including the main interface) share L2
-      making it transparent to the connected L2 switch.
-
-      Ipvlan devices can be added using the "ip" command from the
-      iproute2 package starting with the iproute2-3.19 release:
-
-      "ip link add link <main-dev> [ NAME ] type ipvlan"
-
-      To compile this driver as a module, choose M here: the module
-      will be called ipvlan.
-
-
 config VXLAN
        tristate "Virtual eXtensible Local Area Network (VXLAN)"
        depends on INET
-       select NET_UDP_TUNNEL
+       select NET_IP_TUNNEL
        ---help---
 	  This allows one to create vxlan virtual interfaces that provide
 	  Layer 2 Networks over Layer 3 Networks. VXLAN is often used
@@ -178,20 +161,6 @@ config VXLAN
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called vxlan.
-
-config GENEVE
-       tristate "Generic Network Virtualization Encapsulation"
-       depends on INET && NET_UDP_TUNNEL
-       select NET_IP_TUNNEL
-       ---help---
-	  This allows one to create geneve virtual interfaces that provide
-	  Layer 2 Networks over Layer 3 Networks. GENEVE is often used
-	  to tunnel virtual network infrastructure in virtualized environments.
-	  For more information see:
-	    http://tools.ietf.org/html/draft-gross-geneve-02
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called geneve.
 
 config NETCONSOLE
 	tristate "Network console logging support"
@@ -211,14 +180,18 @@ config NETCONSOLE_DYNAMIC
 
 config NETPOLL
 	def_bool NETCONSOLE
-	select SRCU
+
+config NETPOLL_TRAP
+	bool "Netpoll traffic trapping"
+	default n
+	depends on NETPOLL
 
 config NET_POLL_CONTROLLER
 	def_bool NETPOLL
 
 config NTB_NETDEV
-	tristate "Virtual Ethernet over NTB Transport"
-	depends on NTB_TRANSPORT
+	tristate "Virtual Ethernet over NTB"
+	depends on NTB
 
 config RIONET
 	tristate "RapidIO Ethernet over messaging driver support"
@@ -245,7 +218,7 @@ config IMQ
 	  and distribute bandwidth among them. Iptables is used to specify
 	  through which IMQ device, if any, packets travel.
 
-	  More information at: https://github.com/imq/linuximq
+	  More information at: http://www.linuximq.net/
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called imq.  If unsure, say N.
@@ -273,7 +246,7 @@ choice
 	  This settings are specially usefull when trying to use IMQ
 	  to shape NATed clients.
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -288,7 +261,7 @@ config IMQ_BEHAVIOR_AA
 	  PREROUTING:   After NAT
 	  POSTROUTING:  After NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -303,7 +276,7 @@ config IMQ_BEHAVIOR_AB
 	  PREROUTING:   After NAT
 	  POSTROUTING:  Before NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -318,7 +291,7 @@ config IMQ_BEHAVIOR_BA
 	  PREROUTING:   Before NAT
 	  POSTROUTING:  After NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -333,7 +306,7 @@ config IMQ_BEHAVIOR_BB
 	  PREROUTING:   Before NAT
 	  POSTROUTING:  Before NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -349,13 +322,16 @@ config IMQ_NUM_DEVS
 
 	  The default value is 16.
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
+
+
+
+
 config TUN
 	tristate "Universal TUN/TAP device driver support"
-	depends on INET
 	select CRC32
 	---help---
 	  TUN/TAP provides packet reception and transmission for user space
@@ -377,20 +353,6 @@ config TUN
 
 	  If you don't know what to use this for, you don't need it.
 
-config TUN_VNET_CROSS_LE
-	bool "Support for cross-endian vnet headers on little-endian kernels"
-	default n
-	---help---
-	  This option allows TUN/TAP and MACVTAP device drivers in a
-	  little-endian kernel to parse vnet headers that come from a
-	  big-endian legacy virtio device.
-
-	  Userspace programs can control the feature using the TUNSETVNETBE
-	  and TUNGETVNETBE ioctls.
-
-	  Unless you have a little-endian system hosting a big-endian virtual
-	  machine with a legacy virtio NIC, you should say N.
-
 config VETH
 	tristate "Virtual ethernet pair device"
 	---help---
@@ -404,26 +366,6 @@ config VIRTIO_NET
 	---help---
 	  This is the virtual network driver for virtio.  It can be used with
 	  lguest or QEMU based VMMs (like KVM or Xen).  Say Y or M.
-
-config NLMON
-	tristate "Virtual netlink monitoring device"
-	---help---
-	  This option enables a monitoring net device for netlink skbs. The
-	  purpose of this is to analyze netlink messages with packet sockets.
-	  Thus applications like tcpdump will be able to see local netlink
-	  messages if they tap into the netlink device, record pcaps for further
-	  diagnostics, etc. This is mostly intended for developers or support
-	  to debug netlink issues. If unsure, say N.
-
-config NET_VRF
-	tristate "Virtual Routing and Forwarding (Lite)"
-	depends on IP_MULTIPLE_TABLES
-	depends on NET_L3_MASTER_DEV
-	depends on IPV6 || IPV6=n
-	depends on IPV6_MULTIPLE_TABLES || IPV6=n
-	---help---
-	  This option enables the support for mapping interfaces into VRF's. The
-	  support enables VRF devices.
 
 endif # NET_CORE
 
@@ -534,13 +476,6 @@ config VMXNET3
 	  This driver supports VMware's vmxnet3 virtual ethernet NIC.
 	  To compile this driver as a module, choose M here: the
 	  module will be called vmxnet3.
-
-config FUJITSU_ES
-	tristate "FUJITSU Extended Socket Network Device driver"
-	depends on ACPI
-	help
-	  This driver provides support for Extended Socket network device
-          on Extended Partitioning of FUJITSU PRIMEQUEST 2000 E2 series.
 
 source "drivers/net/hyperv/Kconfig"
 

@@ -1002,12 +1002,18 @@ static int __init init(void)
 
 #ifdef CONFIG_PROC_FS
 	{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,14)
+		struct proc_dir_entry *proc_webmon_recent_domains = proc_create_data("webmon_recent_domains", 0, NULL, &webmon_proc_domain_fops, NULL);
+		struct proc_dir_entry *proc_webmon_recent_searches = proc_create_data("webmon_recent_searches", 0, NULL, &webmon_proc_search_fops, NULL);
+#else
 		struct proc_dir_entry *proc_webmon_recent_domains = create_proc_entry("webmon_recent_domains", 0, NULL);
 		struct proc_dir_entry *proc_webmon_recent_searches = create_proc_entry("webmon_recent_searches", 0, NULL);
+
 		if (proc_webmon_recent_domains)
 			proc_webmon_recent_domains->proc_fops = &webmon_proc_domain_fops;
 		if (proc_webmon_recent_searches)
 			proc_webmon_recent_searches->proc_fops = &webmon_proc_search_fops;
+#endif
 	}
 #endif
 

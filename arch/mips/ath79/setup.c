@@ -17,23 +17,18 @@
 #include <linux/bootmem.h>
 #include <linux/err.h>
 #include <linux/clk.h>
-#include <linux/of_platform.h>
-#include <linux/of_fdt.h>
 
 #include <asm/bootinfo.h>
 #include <asm/idle.h>
 #include <asm/time.h>		/* for mips_hpt_frequency */
 #include <asm/reboot.h>		/* for _machine_{restart,halt} */
 #include <asm/mips_machine.h>
-#include <asm/prom.h>
-#include <asm/fw/fw.h>
 
 #include <asm/mach-ath79/ath79.h>
 #include <asm/mach-ath79/ar71xx_regs.h>
 #include "common.h"
 #include "dev-common.h"
 #include "machtypes.h"
-#include <linux/ath79_wlan.h>
 
 #define ATH79_SYS_TYPE_LEN	64
 
@@ -42,11 +37,9 @@
 #define AR913X_BASE_FREQ	5000000
 
 static char ath79_sys_type[ATH79_SYS_TYPE_LEN];
-extern char __owrt_dtb[];
 
 static void ath79_restart(char *command)
 {
-	local_irq_disable();
 	ath79_device_reset_set(AR71XX_RESET_FULL_CHIP);
 	for (;;)
 		if (cpu_wait)
@@ -66,7 +59,6 @@ static void __init ath79_detect_sys_type(void)
 	u32 major;
 	u32 minor;
 	u32 rev = 0;
-	u32 ver = 1;
 
 	id = ath79_reset_rr(AR71XX_RESET_REG_REV_ID);
 	major = id & REV_ID_MAJOR_MASK;
@@ -159,17 +151,6 @@ static void __init ath79_detect_sys_type(void)
 		rev = id & AR934X_REV_ID_REVISION_MASK;
 		break;
 
-	case REV_ID_MAJOR_QCA9533_V2:
-		ver = 2;
-		ath79_soc_rev = 2;
-		/* drop through */
-
-	case REV_ID_MAJOR_QCA9533:
-		ath79_soc = ATH79_SOC_QCA9533;
-		chip = "9533";
-		rev = id & QCA953X_REV_ID_REVISION_MASK;
-		break;
-
 	case REV_ID_MAJOR_QCA9556:
 		ath79_soc = ATH79_SOC_QCA9556;
 		chip = "9556";
@@ -182,41 +163,17 @@ static void __init ath79_detect_sys_type(void)
 		rev = id & QCA955X_REV_ID_REVISION_MASK;
 		break;
 
-	case REV_ID_MAJOR_QCA956X:
-		ath79_soc = ATH79_SOC_QCA956X;
-		chip = "956X";
-		rev = id & QCA956X_REV_ID_REVISION_MASK;
-		break;
-
-	case REV_ID_MAJOR_TP9343:
-		ath79_soc = ATH79_SOC_TP9343;
-		chip = "9343";
-		rev = id & QCA956X_REV_ID_REVISION_MASK;
-		break;
-
-	case REV_ID_MAJOR_QCN5502:
-		ath79_soc = ATH79_SOC_QCN5502;
-		chip = "5502";
-		rev = id & QCN550X_REV_ID_REVISION_MASK;
-		break;
-
 	default:
 		panic("ath79: unknown SoC, id:0x%08x", id);
 	}
 
-	if (ver == 1)
-		ath79_soc_rev = rev;
+	ath79_soc_rev = rev;
 
-	if (soc_is_qca953x() || soc_is_qca955x() || soc_is_qca956x() ||
-		soc_is_qcn550x())
-		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
-			"Qualcomm Atheros QCA%s ver %u rev %u", chip, ver, rev);
-	else if (soc_is_tp9343())
-		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
-			"Qualcomm Atheros TP%s rev %u", chip, rev);
+	if (soc_is_qca955x())
+		sprintf(ath79_sys_type, "Qualcomm Atheros QCA%s rev %u",
+			chip, rev);
 	else
-		snprintf(ath79_sys_type, sizeof(ath79_sys_type),
-			"Atheros AR%s rev %u", chip, rev);
+		sprintf(ath79_sys_type, "Atheros AR%s rev %u", chip, rev);
 	pr_info("SoC: %s\n", ath79_sys_type);
 }
 
@@ -225,46 +182,25 @@ const char *get_system_type(void)
 	return ath79_sys_type;
 }
 
-int get_c0_perfcount_int(void)
-{
-	return ATH79_MISC_IRQ(5);
-}
-EXPORT_SYMBOL_GPL(get_c0_perfcount_int);
-
-unsigned int get_c0_compare_int(void)
+unsigned int __cpuinit get_c0_compare_int(void)
 {
 	return CP0_LEGACY_COMPARE_IRQ;
 }
 
 void __init plat_mem_setup(void)
 {
-	unsigned long fdt_start;
-
 	set_io_port_base(KSEG1);
-
-	/* Get the position of the FDT passed by the bootloader */
-	fdt_start = fw_getenvl("fdt_start");
-	if (fdt_start)
-		__dt_setup_arch((void *)KSEG0ADDR(fdt_start));
-#ifdef CONFIG_BUILTIN_DTB
-	else
-		__dt_setup_arch(__dtb_start);
-#else
-	else {
-		__dt_setup_arch(__owrt_dtb);
-		initial_boot_params = (void *)__owrt_dtb;
-	}
-#endif
 
 	ath79_reset_base = ioremap_nocache(AR71XX_RESET_BASE,
 					   AR71XX_RESET_SIZE);
 	ath79_pll_base = ioremap_nocache(AR71XX_PLL_BASE,
 					 AR71XX_PLL_SIZE);
-	ath79_detect_sys_type();
-	ath79_ddr_ctrl_init();
+	ath79_ddr_base = ioremap_nocache(AR71XX_DDR_CTRL_BASE,
+					 AR71XX_DDR_CTRL_SIZE);
 
-	if (mips_machtype != ATH79_MACH_GENERIC_OF)
-		detect_memory_region(0, ATH79_MEM_SIZE_MIN, ATH79_MEM_SIZE_MAX);
+	ath79_detect_sys_type();
+	detect_memory_region(0, ATH79_MEM_SIZE_MIN, ATH79_MEM_SIZE_MAX);
+	ath79_clocks_init();
 
 	_machine_restart = ath79_restart;
 	_machine_halt = ath79_halt;
@@ -273,37 +209,17 @@ void __init plat_mem_setup(void)
 
 void __init plat_time_init(void)
 {
-	unsigned long cpu_clk_rate;
-	unsigned long ahb_clk_rate;
-	unsigned long ddr_clk_rate;
-	unsigned long ref_clk_rate;
+	struct clk *clk;
 
-	ath79_clocks_init();
+	clk = clk_get(NULL, "cpu");
+	if (IS_ERR(clk))
+		panic("unable to get CPU clock, err=%ld", PTR_ERR(clk));
 
-	cpu_clk_rate = ath79_get_sys_clk_rate("cpu");
-	ahb_clk_rate = ath79_get_sys_clk_rate("ahb");
-	ddr_clk_rate = ath79_get_sys_clk_rate("ddr");
-	ref_clk_rate = ath79_get_sys_clk_rate("ref");
-
-	pr_info("Clocks: CPU:%lu.%03luMHz, DDR:%lu.%03luMHz, AHB:%lu.%03luMHz, Ref:%lu.%03luMHz\n",
-		cpu_clk_rate / 1000000, (cpu_clk_rate / 1000) % 1000,
-		ddr_clk_rate / 1000000, (ddr_clk_rate / 1000) % 1000,
-		ahb_clk_rate / 1000000, (ahb_clk_rate / 1000) % 1000,
-		ref_clk_rate / 1000000, (ref_clk_rate / 1000) % 1000);
-
-	mips_hpt_frequency = cpu_clk_rate / 2;
+	mips_hpt_frequency = clk_get_rate(clk) / 2;
 }
-
-__setup("board=", mips_machtype_setup);
 
 static int __init ath79_setup(void)
 {
-	of_platform_populate(NULL, of_default_bus_match_table, NULL, NULL);
-	if (mips_machtype == ATH79_MACH_GENERIC_OF) {
-		ath79_init_wlan_fw_dump_buffer();
-		return 0;
-	}
-
 	ath79_gpio_init();
 	ath79_register_uart();
 	ath79_register_wdt();
@@ -315,11 +231,6 @@ static int __init ath79_setup(void)
 
 arch_initcall(ath79_setup);
 
-void __init device_tree_init(void)
-{
-	unflatten_and_copy_device_tree();
-}
-
 static void __init ath79_generic_init(void)
 {
 	/* Nothing to do */
@@ -329,8 +240,3 @@ MIPS_MACHINE(ATH79_MACH_GENERIC,
 	     "Generic",
 	     "Generic AR71XX/AR724X/AR913X based board",
 	     ath79_generic_init);
-
-MIPS_MACHINE(ATH79_MACH_GENERIC_OF,
-	     "DTB",
-	     "Generic AR71XX/AR724X/AR913X based board (DT)",
-	     NULL);

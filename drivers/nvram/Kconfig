@@ -6,9 +6,9 @@ config	ASUS_NVRAM_API
 	---help---
 	ASUS NVRAM R/W API
 
-config NVRAM_SIZE
-	hex "Specify nvram size on Ralink/MTK/QCA platform. First 4KB is reserved to U-Boot environment."
+config NVRAM_64K
+	bool "Support nvram 64K. In fact, only 60KB for Ralink platfrom and the first 4KB is used by uboot."
 	depends on ASUS_NVRAM_API
-	default 0x10000
+	default n
 
 endmenu

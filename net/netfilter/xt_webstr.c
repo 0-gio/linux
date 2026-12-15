@@ -123,7 +123,7 @@ static int find_pattern2(const char *data, size_t dlen,
 	return 0;
 
     if (dlen <= plen) {	/* Short packet: try for partial? */
-	if (strncasecmp(data, pattern, dlen) == 0)
+	if (strnicmp(data, pattern, dlen) == 0)
 	    return -1;
 	else
 	    return 0;
@@ -348,7 +348,7 @@ static char *search_linear (char *needle, char *haystack, int needle_len, int ha
 	SPARQ_LOG("%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
 	for(; t <= k; t++) {
 		//SPARQ_LOG("%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
-		if (strncasecmp(t, needle, needle_len) == 0) return t;
+		if (strnicmp(t, needle, needle_len) == 0) return t;
 		//if ( memcmp(t, needle, needle_len) == 0 ) return t;
 	}
 
@@ -442,13 +442,13 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 
 	    if (opt & BLK_JAVA) {
 		vicelen = sizeof(".js") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".class") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -456,20 +456,20 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 	    }
 	    if (opt & BLK_ACTIVE){
 		vicelen = sizeof(".ocx") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".cab") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 	    }
 	    if (opt & BLK_PROXY){
-		if (strncasecmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
+		if (strnicmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
 		    SPARQ_LOG("%s: MATCH....proxy\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -570,13 +570,13 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 
 	    if (opt & BLK_JAVA) {
 		vicelen = sizeof(".js") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".class") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -584,20 +584,20 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 	    }
 	    if (opt & BLK_ACTIVE){
 		vicelen = sizeof(".ocx") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".cab") - 1;
-		if (strncasecmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
+		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 	    }
 	    if (opt & BLK_PROXY){
-		if (strncasecmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
+		if (strnicmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
 		    SPARQ_LOG("%s: MATCH....proxy\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;

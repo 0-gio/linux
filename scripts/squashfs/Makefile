@@ -4,21 +4,7 @@
 #
 SRCBASE ?= $(shell pwd)/../../../../../src/
 CC = gcc
-LD=ld
-AS=as
-AR=ar
-NM=nm
-OBJDUMP=objdump
-RANLIB=ranlib
-STRIP=strip
 export CC
-export LD
-export AS
-export AR
-export NM
-export OBJDUMP
-export RANLIB
-export STRIP
 #
 ############# Building gzip support ###########
 #
@@ -104,7 +90,7 @@ XATTR_SUPPORT = 1
 #
 # If unselected, Mksquashfs/Unsquashfs won't store and extract xattrs by
 # default.  Users can enable xattrs by using the -xattrs option.
-XATTR_DEFAULT = 0
+XATTR_DEFAULT = 1
 
 
 ###############################################
@@ -119,7 +105,7 @@ MKSQUASHFS_OBJS = mksquashfs.o read_fs.o sort.o swap.o pseudo.o compressor.o
 UNSQUASHFS_OBJS = unsquashfs.o unsquash-1.o unsquash-2.o unsquash-3.o \
 	unsquash-4.o swap.o compressor.o
 
-CFLAGS = -O2
+CFLAGS ?= -O2
 CFLAGS += $(EXTRA_CFLAGS) $(INCLUDEDIR) -D_FILE_OFFSET_BITS=64 \
 	-D_LARGEFILE_SOURCE -D_GNU_SOURCE -DCOMP_DEFAULT=\"$(COMP_DEFAULT)\" \
 	-Wall

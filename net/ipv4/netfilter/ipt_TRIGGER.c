@@ -41,11 +41,7 @@
 #include <net/netfilter/nf_conntrack_expect.h>
 
 #ifdef CONFIG_NF_NAT_NEEDED
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
-# include <net/netfilter/nf_nat.h>
-#else
-# include <net/netfilter/nf_nat_rule.h>
-#endif
+#include <net/netfilter/nf_nat_rule.h>
 #else
 #include <linux/netfilter_ipv4/ip_nat_rule.h>
 #endif
@@ -140,7 +136,7 @@ static void trigger_timeout(unsigned long ul_trig)
 
 	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
 
-	nf_ct_iterate_cleanup(&init_net, ip_ct_kill_triggered, (void *)trig, 0, 0);
+	nf_ct_iterate_cleanup(&init_net, ip_ct_kill_triggered, (void *)trig);
 
 	write_lock_bh(&trigger_lock);
 	__del_trigger(trig);
@@ -158,7 +154,7 @@ static void trigger_flush(void)
 
 		DEBUGP("%s: list_for_each_safe(): %p.\n", __FUNCTION__, trig);
 		del_timer(&trig->timeout);
-		nf_ct_iterate_cleanup(trig->net, ip_ct_kill_triggered, (void *)trig, 0, 0);
+		nf_ct_iterate_cleanup(trig->net, ip_ct_kill_triggered, (void *)trig);
 		__del_trigger(trig);
 	}
 	write_unlock_bh(&trigger_lock);
@@ -305,7 +301,8 @@ static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
 	struct tcphdr *tcph;
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
-	struct nf_nat_range range;
+	//struct nf_nat_ipv4_multi_range_compat newrange;
+	struct nf_nat_range newrange;
 
 	iph = ip_hdr(*pskb);
 	tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
@@ -325,14 +322,23 @@ static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
 	nf_ct_dump_tuple_ip(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
 
 	/* Alter the destination of imcoming packet. */
-	memset(&range, 0, sizeof(range));
-	range.flags = NF_NAT_RANGE_MAP_IPS;
-	range.min_addr.ip = range.max_addr.ip = trig->srcip;
+	/*newrange = ((struct nf_nat_ipv4_multi_range_compat) {
+		    1, { {
+		    NF_NAT_RANGE_MAP_IPS, trig->srcip, trig->srcip, {
+		    0}, {
+		    0}
+		    }}});*/
+	newrange.flags       = NF_NAT_RANGE_MAP_IPS;
+	newrange.min_addr.ip = trig->srcip;
+	newrange.max_addr.ip = trig->srcip;
+	//newrange.min_proto   = 0;
+	//newrange.max_proto   = 0;
 
 	ct->status |= IPS_TRIGGER;
 
 	/* Hand modified range to generic setup. */
-	return nf_nat_setup_info(ct, &range, NF_NAT_MANIP_DST);
+	//return nf_nat_setup_info(ct, &newrange.range[0], NF_NAT_MANIP_DST);
+	return nf_nat_setup_info(ct, &newrange, NF_NAT_MANIP_DST);
 }
 
 static inline int trigger_refresh_matched(const struct ipt_trigger *i, u_int16_t proto, u_int16_t sport)
