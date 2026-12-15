@@ -35,7 +35,6 @@ unsigned int avmnet_swi_ar9_reg_read(avmnet_module_t *this, unsigned int addr, u
 int avmnet_swi_ar9_reg_write(avmnet_module_t *this, unsigned int addr, unsigned int reg, unsigned int val);
 int avmnet_swi_ar9_lock(avmnet_module_t *this);
 void avmnet_swi_ar9_unlock(avmnet_module_t *this);
-int avmnet_swi_ar9_trylock(avmnet_module_t *this);
 void avmnet_swi_ar9_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_swi_ar9_poll(avmnet_module_t *this);
 int avmnet_swi_ar9_setup_irq(avmnet_module_t *this, unsigned int on);

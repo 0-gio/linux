@@ -1,4 +1,4 @@
-#define AVM_PA_VERSION "4.3.14 2015-10-21"
+#define AVM_PA_VERSION "4.3.12 2015-11-11"
 /*
  * Packet Accelerator Interface
  *
@@ -83,18 +83,7 @@
  *   ACTIVE -> pa_kill_session()     -> DEAD
  *   DEAD   -> pa_session_gc()       -> FREE
  *
- * Changes for 4.3.14:
- *
- * - Support for bridged sessions with more than one egress (multicast)
- *   (Defect 16314).
-
- * Changes for 4.3.13:
- *
- * - On Kernel 3.10 for acceleration to local sockets skb->skb_iif
- *   must be set (Defect 14356).
- *
  * Changes for 4.3.12:
- *
  * - New Funktions: avm_pa_register_recvhook(),
  *                  avm_pa_unregister_recvhook().
  *
@@ -177,10 +166,6 @@
 #endif
 #include <linux/kallsyms.h> // sprint_symbol()
 #include <linux/miscdevice.h>
-#include <linux/skbuff.h>
-#include <linux/netdevice.h>
-#include <linux/workqueue.h>
-#include <linux/cpumask.h>
 
 /* ------------------------------------------------------------------------ */
 
@@ -206,15 +191,8 @@
 #ifndef cputime64_zero
 #define cputime64_zero 0ULL
 #endif
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 #define PDE_DATA(_inode) (PDE(_inode)->data)
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-#define SKB_IFF(skb) ((skb)->skb_iif)
-#else
-#define SKB_IFF(skb) ((skb)->iif)
 #endif
 
 /* ------------------------------------------------------------------------ */
@@ -229,23 +207,6 @@ static inline void skb_dst_set(struct sk_buff *skb, struct dst_entry *dst)
 {
    skb->dst = dst;
 }
-
-static inline int kstrtol(const char *s, unsigned int base, long *res)
-{
-    if (isdigit(*s)) {
-       *res = simple_strtol(s, 0, base);
-       return 0;
-    }
-    return -EINVAL;
-}
-static inline int kstrtoul(const char *s, unsigned int base, unsigned long *res)
-{
-    if (isdigit(*s)) {
-       *res = simple_strtoul(s, 0, base);
-       return 0;
-    }
-    return -EINVAL;
-}
 #endif
 
 /* ------------------------------------------------------------------------ */
@@ -255,9 +216,6 @@ static inline int kstrtoul(const char *s, unsigned int base, unsigned long *res)
 #define AVM_PA_UNALIGNED_CHECK    0
 
 #define AVM_PA_AVOID_UNALIGNED    1
-
-#define TX_NAPI_MAXQUEUE        512
-#define TX_NAPI_BUDGET           64
 
 #if AVM_PA_AVOID_UNALIGNED
 #define PA_IPHLEN(iph)          (((((u8 *)iph)[0])&0xf)<<2)
@@ -442,14 +400,6 @@ static DEFINE_RWLOCK(avm_pa_lock);
 /* ------------------------------------------------------------------------ */
 
 struct avm_pa_pid {
-#ifdef CONFIG_AVM_PA_TX_NAPI
-   struct napi_struct         tx_napi;
-   struct sk_buff_head        tx_napi_pkts;
-#ifdef CONFIG_SMP
-   /* the tasklet is used to switch cores for the napi_poll */
-   struct tasklet_struct      tx_napi_tsk;
-#endif
-#endif
    struct avm_pa_pid_cfg      cfg;
    struct avm_pa_pid_ecfg     ecfg;
    avm_pid_handle             pid_handle;
@@ -1999,58 +1949,6 @@ static u8 casttype2pkt_type[] = {
    PACKET_BROADCAST
 };
 
-#ifdef CONFIG_AVM_PA_TX_NAPI
-
-static int pa_dev_tx_napi_poll(struct napi_struct *napi, int budget)
-{
-   int done;
-   struct avm_pa_pid *pid = container_of(napi, struct avm_pa_pid, tx_napi);
-
-   for (done = 0; done < budget; done++) {
-      PKT *pkt = skb_dequeue_tail(&pid->tx_napi_pkts);
-      if (!pkt) break;
-      pid->cfg.tx_func(pid->cfg.tx_arg, pkt);
-   }
-
-   if (done < budget)
-      napi_complete(napi);
-
-   return done;
-}
-
-#ifdef CONFIG_SMP
-static void __do_schedule_napi(struct napi_struct *napi)
-{
-   int cpu = smp_processor_id();
-   int tcpu = cpumask_any_but(cpu_online_mask, cpu);
-   if (tcpu >= nr_cpumask_bits)
-      tcpu = cpu;
-   /* This runs in a tasklet because we want to run the "core transition" per
-    * packet burst, and not per packet. Both napi_schedule_prep() and IPIs (via
-    * smp_call_function_single()) on a per packet basis would be too expensive in this
-    * smp scenario. (napi_schedule_prep() does atomic accesses which requires snooping
-    * the other cores caches, and the napi_poll runs one of the other cores).
-    *
-    * Furthermore, guarding the IPI with napi_schedule_prep() has been found to
-    * perform a bit better than doing the IPI straight in this tasklet. */
-   if (napi_schedule_prep(napi))
-      smp_call_function_single(tcpu, (void*)__napi_schedule, napi, 0);
-}
-
-static void do_schedule_napi(struct avm_pa_pid *pid)
-{
-   tasklet_schedule(&pid->tx_napi_tsk);
-}
-#else
-static void do_schedule_napi(struct avm_pa_pid *pid)
-{
-   /* On UP the atomic access is a no-op */
-   napi_schedule(&pid->tx_napi);
-}
-#endif
-
-#endif
-
 /* we dont want 0 as a valid timestamp */
 static unsigned long NOT_ZERO(unsigned long n)
 {
@@ -2058,21 +1956,13 @@ static unsigned long NOT_ZERO(unsigned long n)
 	return n;
 }
 
-static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_hw)
+static inline void _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_hw)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *pid = PA_PID(ctx, egress->pid_handle);
    struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
 
-#ifdef CONFIG_AVM_PA_TX_NAPI
-   /* A non-NULL dev indicates avm_pa_dev_pid_register_tx_napi() was used */
-   if (pid->tx_napi.dev && (skb_queue_len(&pid->tx_napi_pkts) >= TX_NAPI_MAXQUEUE)) {
-      PKT_FREE(pkt); /* drop packet, wouldn't fit anyway */
-      return NET_XMIT_DROP;
-   }
-#endif
-
-   if (egress->type == avm_pa_egresstype_output) {
+   if (egress->not_local) {
       if (pid->prioack_enabled) {
          if (info->match.ack_only) {
             egress->tcpack_pkts++;
@@ -2098,7 +1988,7 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_hw)
       }
    }
    if (egress->vpid_handle) {
-      unsigned int prio  = egress->type == avm_pa_egresstype_output ? pkt->priority : egress->output.priority;
+      unsigned int prio  = egress->not_local ? pkt->priority : egress->output.priority;
       struct avm_pa_vpid *vpid = PA_VPID(ctx, egress->vpid_handle);
       prio = (prio & TC_H_MIN_MASK);
       if (prio >= AVM_PA_MAX_PRIOS) prio = AVM_PA_MAX_PRIOS - 1;
@@ -2113,84 +2003,44 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt, int in_hw)
    egress->tx_pkts++;
    pid->tx_pkts++;
 
-   switch (egress->type) {
-      case avm_pa_egresstype_output:
-         if (egress->push_l2_len) {
-            memcpy(PKT_PUSH(pkt, egress->push_l2_len),
-                   HDRCOPY(&egress->match), egress->push_l2_len);
-            if (egress->pppoe_offset != AVM_PA_OFFSET_NOT_SET) {
-               unsigned char *data = PKT_DATA(pkt) + egress->pppoe_offset;
-               struct pppoehdr *pppoehdr = (struct pppoehdr *)data;
-               pppoehdr->length = htons(PKT_LEN(pkt) - egress->pppoe_hdrlen);
-            }
+   if (egress->not_local) {
+      if (egress->push_l2_len) {
+         memcpy(PKT_PUSH(pkt, egress->push_l2_len),
+                HDRCOPY(&egress->match), egress->push_l2_len);
+         if (egress->pppoe_offset != AVM_PA_OFFSET_NOT_SET) {
+            unsigned char *data = PKT_DATA(pkt) + egress->pppoe_offset;
+            struct pppoehdr *pppoehdr = (struct pppoehdr *)data;
+            pppoehdr->length = htons(PKT_LEN(pkt) - egress->pppoe_hdrlen);
          }
-         pkt->tc_index = egress->output.tc_index;
-         if (pid->ecfg.cb_len) {
-            memcpy(&pkt->cb[pid->ecfg.cb_start],
-                   egress->output.cb, pid->ecfg.cb_len);
-         }
-         SKB_IFF(pkt) = egress->output.skb_iif;
-         pkt->uniq_id &= 0xffffff;
-         pkt->uniq_id |= ((unsigned long)egress->output.cpmac_prio) << 24;
+      }
+      pkt->tc_index = egress->output.tc_index;
+      if (pid->ecfg.cb_len) {
+         memcpy(&pkt->cb[pid->ecfg.cb_start],
+                egress->output.cb, pid->ecfg.cb_len);
+      }
+      pkt->uniq_id &= 0xffffff;
+      pkt->uniq_id |= ((unsigned long)egress->output.cpmac_prio) << 24;
 
-         pkt->pkt_type = PACKET_OUTGOING;
-         pkt->ip_summed = CHECKSUM_NONE;
-         skb_reset_mac_header(pkt);
-         skb_set_network_header(pkt, egress->push_l2_len);
+      pkt->pkt_type = PACKET_OUTGOING;
+      pkt->ip_summed = CHECKSUM_NONE;
+      skb_reset_mac_header(pkt);
+      skb_set_network_header(pkt, egress->push_l2_len);
 #if AVM_PA_TRACE
-         if (ctx->dbgtrace)
-            pa_printk(KERN_DEBUG, "avm_pa: %lu - _pa_transmit(%s), prio=0x%X, info->match.ack_only=%d\n",
-                                  pkt->uniq_id & 0xffffff, pid->cfg.name, pkt->priority, info->match.ack_only);
+      if (ctx->dbgtrace)
+         pa_printk(KERN_DEBUG, "avm_pa: %lu - _pa_transmit(%s), prio=0x%X, info->match.ack_only=%d\n",
+                               pkt->uniq_id & 0xffffff, pid->cfg.name, pkt->priority, info->match.ack_only);
 #endif
-#ifdef CONFIG_AVM_PA_TX_NAPI
-         if (pid->tx_napi.dev) {
-            skb_queue_tail(&pid->tx_napi_pkts, pkt);
-            do_schedule_napi(pid);
-         }
-         else
-#endif
-            (*pid->cfg.tx_func)(pid->cfg.tx_arg, pkt);
-         ctx->stats.fw_output++;
-         return NET_XMIT_SUCCESS;
-
-      case avm_pa_egresstype_local:
-         {
-            struct packet_type *ptype = pid->cfg.ptype;
-            skb_set_network_header(pkt, 0);
-            pkt->pkt_type = casttype2pkt_type[egress->match.casttype];
-            if (egress->local.dst)
-               skb_dst_set(pkt, dst_clone(egress->local.dst));
-            pkt->dev = egress->local.dev;
-            SKB_IFF(pkt) = egress->local.skb_iif;
-            ctx->stats.fw_local++;
-            (*ptype->func)(pkt, pkt->dev, ptype, 0);
-            return NET_XMIT_SUCCESS;
-         }
-
-      case avm_pa_egresstype_rtp:
-         {
-            size_t hsize;
-            skb_set_network_header(pkt, 0);
-            if (pkt->protocol == constant_htons(ETH_P_IP)) {
-               struct iphdr *iph = (struct iphdr *)pkt->data;
-               hsize = iph->ihl*4;
-            } else {
-               hsize = sizeof(struct ipv6hdr);
-            }
-            skb_pull(pkt, hsize); /* skb->data points to udphdr */
-            skb_set_transport_header(pkt, 0);
-            pkt->pkt_type = casttype2pkt_type[egress->match.casttype];
-            pkt->dev = egress->rtp.dev;
-            SKB_IFF(pkt) = egress->rtp.skb_iif;
-            ctx->stats.fw_rtp++;
-            (*egress->rtp.transmit)(egress->rtp.sk, pkt);
-            return NET_XMIT_SUCCESS;
-         }
+      (*pid->cfg.tx_func)(pid->cfg.tx_arg, pkt);
+   } else {
+      struct packet_type *ptype = pid->cfg.ptype;
+      skb_set_network_header(pkt, 0);
+      pkt->pkt_type = casttype2pkt_type[egress->match.casttype];
+      if (egress->local.dst)
+         skb_dst_set(pkt, dst_clone(egress->local.dst));
+      pkt->dev = egress->local.dev;
+      ctx->stats.fw_local++;
+      (*ptype->func)(pkt, pkt->dev, ptype, 0);
    }
-
-   ctx->stats.fw_ill++;
-   kfree_skb(pkt);
-   return NET_XMIT_SUCCESS;
 }
 
 static inline u16 calc_frag_size(u16 mtu, u16 len)
@@ -2256,8 +2106,9 @@ static void pa_fragment_ipv4(struct avm_pa_egress *egress, u16 omtu, PKT *pkt, i
       if (left > mtu) len = frag_size; /* prevent to small fragments */
       else len = left;
       if ((npkt = PKT_ALLOC(iphlen+len)) == 0) {
+         PKT_FREE(pkt);
          ctx->stats.fw_frag_fail++;
-         break;
+         return;
       }
       npkt->protocol = pkt->protocol;
       memcpy(PKT_DATA(npkt), PKT_DATA(pkt), iphlen);
@@ -2272,12 +2123,8 @@ static void pa_fragment_ipv4(struct avm_pa_egress *egress, u16 omtu, PKT *pkt, i
       offset += len;
       niph->tot_len = htons((u16)(iphlen+len));
       set_ip_checksum(niph);
-      if (_pa_transmit(egress, npkt, in_hw) == NET_XMIT_DROP) {
-         ctx->stats.fw_frag_fail++;
-         break;
-      }
-      else
-         ctx->stats.fw_frags++;
+      ctx->stats.fw_frags++;
+      _pa_transmit(egress, npkt, in_hw);
    }
    PKT_FREE(pkt);
 }
@@ -2334,12 +2181,8 @@ static void pa_fragment_ipv6(struct avm_pa_egress *egress, u16 omtu, PKT *pkt, i
       data += len;
       offset += len;
       nipv6h->payload_len = htons((u16)(sizeof(struct ipv6fraghdr)+len));
-      if (_pa_transmit(egress, npkt, in_hw) == NET_XMIT_DROP) {
-         ctx->stats.fw_frag_fail++;
-         break;
-      }
-      else
-         ctx->stats.fw_frags++;
+      ctx->stats.fw_frags++;
+      _pa_transmit(egress, npkt, in_hw);
    }
    PKT_FREE(pkt);
 }
@@ -2386,10 +2229,8 @@ static void pa_transmit(struct avm_pa_egress *egress,
          }
       }
    }
-   if (_pa_transmit(egress, pkt, in_hw) == NET_XMIT_DROP)
-      ctx->stats.fw_drop++;
-   else
-      ctx->stats.fw_pkts++;
+   ctx->stats.fw_pkts++;
+   _pa_transmit(egress, pkt, in_hw);
 }
 
 static void
@@ -3121,55 +2962,43 @@ static void pa_show_session(struct avm_pa_session *session,
       if (egress->destmac)
          pa_show_macaddr(egress->destmac, fprintffunc, arg);
 
-      switch (egress->type) {
-         case avm_pa_egresstype_output:
-            {
-               struct avm_pa_pid *pid = PA_PID(ctx, egress->pid_handle);
-               prompt = "Prio";
-               snprintf(buf, sizeof(buf), "%hx:%hx",
-                                          TC_H_MAJ(egress->output.priority)>>16,
-                                          TC_H_MIN(egress->output.priority));
-               (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-               prompt = "HW-Prio";
-               snprintf(buf, sizeof(buf), "%hx:%hx",
-                                          TC_H_MAJ(egress->output.hw_priority)>>16,
-                                          TC_H_MIN(egress->output.hw_priority));
-               (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-               prompt = "TC index";
-               snprintf(buf, sizeof(buf), "%u", (unsigned)egress->output.tc_index);
-               (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-               prompt = "cpmac prio";
-               snprintf(buf, sizeof(buf), "%u", (unsigned)egress->output.cpmac_prio);
-               (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-               if (pid->prioack_enabled) {
-                  /*--- prompt = "ack prio pkts"; ---*/
-                  snprintf(buf, sizeof(buf), "%u (accl acks %u)", pid->prioack_acks, pid->prioack_accl_acks);
-                  (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-               }
-               if (pid->tget_enabled) {
-                  /*--- prompt = "ack prio pkts"; ---*/
-                  snprintf(buf, sizeof(buf), "accl %u", pid->tget_accl);
-                  (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-               }
-            }
-            break;
-
-         case avm_pa_egresstype_local:
-            prompt = "Dest";
-            sprint_symbol(buf, (unsigned long)egress->local.dst->input);
+      if (egress->not_local) {
+         struct avm_pa_pid *pid = PA_PID(ctx, egress->pid_handle);
+         prompt = "Prio";
+         snprintf(buf, sizeof(buf), "%hx:%hx",
+                                    TC_H_MAJ(egress->output.priority)>>16,
+                                    TC_H_MIN(egress->output.priority));
+         (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         prompt = "HW-Prio";
+         snprintf(buf, sizeof(buf), "%hx:%hx",
+                                    TC_H_MAJ(egress->output.hw_priority)>>16,
+                                    TC_H_MIN(egress->output.hw_priority));
+         (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         prompt = "TC index";
+         snprintf(buf, sizeof(buf), "%u", (unsigned)egress->output.tc_index);
+         (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         prompt = "cpmac prio";
+         snprintf(buf, sizeof(buf), "%u", (unsigned)egress->output.cpmac_prio);
+         (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         if (pid->prioack_enabled) {
+            /*--- prompt = "ack prio pkts"; ---*/
+            snprintf(buf, sizeof(buf), "%u (accl acks %u)", pid->prioack_acks, pid->prioack_accl_acks);
             (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         }
+         if (pid->tget_enabled) {
+            /*--- prompt = "ack prio pkts"; ---*/
+            snprintf(buf, sizeof(buf), "accl %u", pid->tget_accl);
+            (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         }
+      } else {
+         prompt = "Dest";
+         sprint_symbol(buf, (unsigned long)egress->local.dst->input);
+         (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
+         if (egress->local.dev) {
             prompt = "Input Dev";
             snprintf(buf, sizeof(buf), "%s", egress->local.dev->name);
             (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
-            break;
-         case avm_pa_egresstype_rtp:
-            sprint_symbol(buf, (unsigned long)egress->rtp.transmit);
-            (*fprintffunc)(arg, "transmitfunc   : %s\n", buf);
-            if (egress->rtp.dev) {
-               (*fprintffunc)(arg, "Input Dev      : %s\n",
-                              egress->rtp.dev->name);
-            }
-            break;
+         }
       }
       prompt = "tx pkts";
       snprintf(buf, sizeof(buf), "%lu/%lu", (unsigned long)egress->tx_pkts, (unsigned long)egress->tcpack_pkts);
@@ -3214,16 +3043,10 @@ static void pa_delete_session(struct avm_pa_session *session)
          pa_macaddr_unlink(egress->destmac);
          egress->destmac = 0;
       }
-      if (egress->type == avm_pa_egresstype_local) {
+      if (egress->not_local == 0) {
          if (egress->local.dst) {
             dst_release(egress->local.dst);
             egress->local.dst = 0;
-         }
-      }
-      if (egress->type == avm_pa_egresstype_rtp) {
-         if (egress->rtp.sk) {
-            sock_put(egress->rtp.sk);
-            egress->rtp.sk = 0;
          }
       }
    }
@@ -3262,13 +3085,6 @@ static void pa_kill_session_unlocked(struct avm_pa_session *session, const char 
       (*ctx->hardware_pa.remove_session)(session);
       session->in_hw = 0;
       session->hw_session = 0;
-   }
-
-   if (   session->negress == 1
-       && session->egress[0].type == avm_pa_egresstype_rtp
-       && session->egress[0].rtp.sk) {
-       sock_put(session->egress[0].rtp.sk);
-       session->egress[0].rtp.sk = 0;
    }
 
 #ifdef CONFIG_GENERIC_CONNTRACK
@@ -3473,14 +3289,8 @@ static void pa_show_stats(pa_fprintf fprintffunc, void *arg)
                        (unsigned long)ctx->stats.rx_realloc_headroom_failed);
    (*fprintffunc)(arg, "Fw pakets      : %lu\n",
                        (unsigned long)ctx->stats.fw_pkts);
-   (*fprintffunc)(arg, "Fw output      : %lu\n",
-                       (unsigned long)ctx->stats.fw_output);
    (*fprintffunc)(arg, "Fw local       : %lu\n",
                        (unsigned long)ctx->stats.fw_local);
-   (*fprintffunc)(arg, "Fw rtp         : %lu\n",
-                       (unsigned long)ctx->stats.fw_rtp);
-   (*fprintffunc)(arg, "Fw illegal     : %lu\n",
-                       (unsigned long)ctx->stats.fw_ill);
    (*fprintffunc)(arg, "Fw frags       : %lu\n",
                        (unsigned long)ctx->stats.fw_frags);
    (*fprintffunc)(arg, "Fw drop        : %lu\n",
@@ -3516,13 +3326,6 @@ static void pa_show_stats(pa_fprintf fprintffunc, void *arg)
                        (unsigned long)ctx->stats.local_sess_ok);
    (*fprintffunc)(arg, "Loc sess exists: %lu\n",
                        (unsigned long)ctx->stats.local_sess_exists);
-
-   (*fprintffunc)(arg, "RTP sess error : %lu\n",
-                       (unsigned long)ctx->stats.rtp_sess_error);
-   (*fprintffunc)(arg, "RTP sess ok    : %lu\n",
-                       (unsigned long)ctx->stats.rtp_sess_ok);
-   (*fprintffunc)(arg, "RTP sess exists: %lu\n",
-                       (unsigned long)ctx->stats.rtp_sess_exists);
 
    (*fprintffunc)(arg, "TBF schedule   : %lu\n",
                        (unsigned long)ctx->stats.tbf_schedule);
@@ -3810,7 +3613,6 @@ void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle,
       for (i = 0; i < session->negress; i++) {
          struct avm_pa_egress *egress = &session->egress[i];
          if (egress->pid_handle == pid_handle) {
-            skb->protocol = session->mod.protocol; // 2016-03-01, calle
             skb_reset_mac_header(skb);
             if (session->bsession == 0)
                skb_pull(skb, ETH_HLEN);
@@ -4363,13 +4165,8 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
 
       if ((ethh = pa_get_ethhdr(epid->egress_framing, pkt)) != 0) {
          hash = ethh_hash(ethh);
-         if ((session = pa_bsession_search(ipid, hash, ethh)) != 0) {
-            /* maybe it's multicast */
-            if (pa_egress_precheck(epid, pkt, &info->match, &match) < 0)
-               return AVM_PA_TX_SESSION_EXISTS;
-            pa_change_to_bridge_match(&match);
-            goto add_egress;
-         }
+         if ((session = pa_bsession_search(ipid, hash, ethh)) != 0)
+            return AVM_PA_TX_SESSION_EXISTS;
       }
    }
 
@@ -4434,17 +4231,15 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       if (sk) {
          if (avm_pa_sock_is_realtime(sk))
             session->realtime = 1;
-         egress->type = avm_pa_egresstype_local;
+         egress->not_local = 0;
          egress->local.dev = pkt->dev;
          egress->local.dst = dst_clone(skb_dst(pkt));
-         egress->local.skb_iif = SKB_IFF(pkt);
       } else {
-         egress->type = avm_pa_egresstype_output;
+         egress->not_local = 1;
          egress->output.priority = orig_packet_prio;
          egress->output.hw_priority = orig_packet_prio;
          egress->output.tc_index = pkt->tc_index;
          egress->output.cpmac_prio = (u8)(pkt->uniq_id >> 24);
-         egress->output.skb_iif = SKB_IFF(pkt);
          if (epid->ecfg.cb_len) {
             memcpy(egress->output.cb,
                    &pkt->cb[epid->ecfg.cb_start], epid->ecfg.cb_len);
@@ -4509,9 +4304,8 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       }
 #endif
       if (!ctx->hw_ppa_disabled && ctx->hardware_pa.add_session) {
-         if (   epid->prioack_enabled
-             && egress->type == avm_pa_egresstype_output
-             && (session->mod.pkttype & AVM_PA_PKTTYPE_PROTO_MASK) == IPPROTO_TCP) {
+         if (epid->prioack_enabled && egress->not_local 
+               && (session->mod.pkttype & AVM_PA_PKTTYPE_PROTO_MASK) == IPPROTO_TCP) {
             session->prioack_check = 1; /* add to HW after TCP-ACK-Check */
          } else if ((*ctx->hardware_pa.add_session)(session) == AVM_PA_TX_SESSION_ADDED) {
             session->in_hw = 1;
@@ -4524,8 +4318,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       info->session_handle = session->session_handle;
       return AVM_PA_TX_SESSION_ADDED;
    }
-   
-add_egress:
    info->session_handle = session->session_handle;
    for (negress = 0; negress < session->negress; negress++) {
       egress = &session->egress[negress];
@@ -4549,17 +4341,15 @@ add_egress:
       if (sk) {
          if (avm_pa_sock_is_realtime(sk))
             session->realtime = 1;
-         egress->type = avm_pa_egresstype_local;
+         egress->not_local = 0;
          egress->local.dev = pkt->dev;
          egress->local.dst = dst_clone(skb_dst(pkt));
-         egress->local.skb_iif = SKB_IFF(pkt);
       } else {
-         egress->type = avm_pa_egresstype_output;
+         egress->not_local = 1;
          egress->output.priority = orig_packet_prio;
          egress->output.hw_priority = orig_packet_prio;
          egress->output.tc_index = pkt->tc_index;
          egress->output.cpmac_prio = (u8)(pkt->uniq_id >> 24);
-         egress->output.skb_iif = SKB_IFF(pkt);
       }
       if (ethh)
          egress->destmac = pa_macaddr_link(ethh->h_dest, pid_handle);
@@ -4574,37 +4364,19 @@ add_egress:
                egress->mtu = evpid->cfg.v6_mtu;
          }
       }
-      if (session->bsession) {
-         egress->pppoe_offset = AVM_PA_OFFSET_NOT_SET;
-         egress->push_l2_len = 0;
-         egress->mtu = 0xffff;
-      } else {
-         if (match.encap_offset == AVM_PA_OFFSET_NOT_SET)
-            egress->push_l2_len = match.ip_offset;
-         else egress->push_l2_len = match.encap_offset;
-         headroom =   (session->mod.push_encap_len + egress->push_l2_len)
-                    - (session->mod.pull_l2_len + session->mod.pull_encap_len);
-         if (headroom > 0 && headroom > session->needed_headroom)
-            session->needed_headroom = headroom;
-         egress->pppoe_offset = match.pppoe_offset;
-         if (egress->pppoe_offset != AVM_PA_OFFSET_NOT_SET)
-            egress->pppoe_hdrlen = egress->pppoe_offset + sizeof(struct pppoehdr);
-         egress->mtu = epid->cfg.default_mtu;
-      }
+      if (match.encap_offset == AVM_PA_OFFSET_NOT_SET)
+         egress->push_l2_len = match.ip_offset;
+      else egress->push_l2_len = match.encap_offset;
+      headroom =   (session->mod.push_encap_len + egress->push_l2_len)
+                 - (session->mod.pull_l2_len + session->mod.pull_encap_len);
+      if (headroom > 0 && headroom > session->needed_headroom)
+         session->needed_headroom = headroom;
+      egress->pppoe_offset = match.pppoe_offset;
+      if (egress->pppoe_offset != AVM_PA_OFFSET_NOT_SET)
+         egress->pppoe_hdrlen = egress->pppoe_offset + sizeof(struct pppoehdr);
+      egress->mtu = epid->cfg.default_mtu;
       if (session->in_hw) {
-         /* 
-          * bridge sessions with more than one egress (multicast)
-          * are not supported by hw-acc. 
-          * So we remove the hw-session and only use sw-acc.
-          *
-          * local session are not supported in hw
-          *
-          * 2015-11-23 c.paeth@avm.de
-          *
-          */
-         if (   ctx->hardware_pa.change_session
-             && session->bsession == 0
-             && egress->type == avm_pa_egresstype_output) {
+         if (ctx->hardware_pa.change_session) {
             if ((*ctx->hardware_pa.change_session)(session) != AVM_PA_TX_EGRESS_ADDED)
                session->in_hw = 0;
          } else {
@@ -4645,42 +4417,6 @@ void _avm_pa_add_local_session(PKT *pkt, struct sock *sk)
    (void)avm_pa_pid_snoop_transmit(AVM_PKT_INFO(pkt)->ptype_pid_handle, pkt, sk);
 }
 EXPORT_SYMBOL(_avm_pa_add_local_session);
-
-void avm_pa_add_rtp_session(PKT *pkt,
-                            struct sock *sk,
-                            void (*transmit)(struct sock *sk, PKT *pkt))
-{ 
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pkt_info *info = AVM_PKT_INFO(pkt);
-   struct avm_pa_session *session;
-   struct avm_pa_egress *egress;
-   AVM_PA_LOCK_DECLARE;
-
-   AVM_PA_WRITE_LOCK();
-   session = pa_session_get_unlocked(info->session_handle);
-   if (session == 0 || session->negress != 1) 
-      goto unlock;
-   egress = &session->egress[0];
-   if (egress->type != avm_pa_egresstype_local) {
-      if (egress->type == avm_pa_egresstype_rtp)
-         ctx->stats.rtp_sess_exists++;
-      else
-         ctx->stats.rtp_sess_error++;
-      goto unlock;
-   }
-   session->realtime = 1;
-   egress->type = avm_pa_egresstype_rtp;
-   egress->rtp.dev = pkt->dev;
-   egress->rtp.skb_iif = SKB_IFF(pkt);
-   sock_hold(sk);
-   egress->rtp.sk = sk;
-   egress->rtp.transmit = transmit;
-   ctx->stats.rtp_sess_ok++;
-unlock:
-   AVM_PA_WRITE_UNLOCK();
-
-}
-EXPORT_SYMBOL(avm_pa_add_rtp_session);
 
 void avm_pa_filter_packet(PKT *pkt)
 {
@@ -4750,20 +4486,6 @@ slot_found:
    }
    PA_PID(ctx, n)->hw = 0;
    devinfo->pid_handle = n;
-   /*
-    * JZ-34538:
-    * AR9: no hardware acceleration for local sessions (avm_pa_framing_ptype)
-    *
-    * 2017-04-28, SKJ
-    *
-    * JZ-35121:
-    * VR9+AR10: no hardware acceleration for local sessions (avm_pa_framing_ptype)
-    *
-    */
-#if !(defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10))
-   if (PA_PID(ctx, n)->egress_framing == avm_pa_framing_ptype)
-      avm_pa_pid_activate_hw_accelaration(n);
-#endif
 
    return 0;
 }
@@ -4793,32 +4515,6 @@ int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
    return avm_pa_dev_pidhandle_register_with_ingress(devinfo, 0, cfg, 0);
 }
 EXPORT_SYMBOL(avm_pa_dev_pid_register);
-
-#ifdef CONFIG_AVM_PA_TX_NAPI
-int avm_pa_dev_pid_register_tx_napi(struct avm_pa_dev_info *devinfo,
-                                   struct avm_pa_pid_cfg *cfg,
-                                   struct net_device *dev)
-{
-   int ret;
-
-   ret = avm_pa_dev_pidhandle_register_with_ingress(devinfo, 0, cfg, 0);
-
-   if (!ret) {
-      struct avm_pa_global *ctx = &pa_glob;
-      struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
-
-      netif_napi_add(dev, &pid->tx_napi, pa_dev_tx_napi_poll, TX_NAPI_BUDGET);
-      napi_enable(&pid->tx_napi);
-      skb_queue_head_init(&pid->tx_napi_pkts);
-#ifdef CONFIG_SMP
-      tasklet_init(&pid->tx_napi_tsk, (void *) __do_schedule_napi, (unsigned long) &pid->tx_napi);
-#endif
-   }
-
-   return ret;
-}
-EXPORT_SYMBOL(avm_pa_dev_pid_register_tx_napi);
-#endif
 
 int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
                         struct avm_pa_pid_ecfg *ecfg)
@@ -4913,6 +4609,10 @@ static void pa_show_pids(pa_fprintf fprintffunc, void *arg)
                              (unsigned long)pid->tx_pkts,
                              pid->cfg.name,
                              pidflags2str(pid->ecfg.flags, buf, sizeof(buf)));
+         if (pid->prioack_enabled)
+            (*fprintffunc)(arg, " ack prio 0x%x (tget=%d, tget prio 0x%x)\n", pid->prioack_priority, pid->tget_enabled, pid->tget_priority);
+         else
+            (*fprintffunc)(arg, "\n");
       } else {
          (*fprintffunc)(arg, "PID%-3d: (%5d) %-5s %-5s %10lu %s (ingress %d %s) %s", 
                              pid->pid_handle,
@@ -4924,16 +4624,10 @@ static void pa_show_pids(pa_fprintf fprintffunc, void *arg)
                              pid->ingress_pid_handle,
                              PA_PID(ctx, pid->ingress_pid_handle)->cfg.name,
                              pidflags2str(pid->ecfg.flags, buf, sizeof(buf)));
-      }
-
-      if (pid->prioack_enabled)
-         (*fprintffunc)(arg, " ack prio 0x%x (tget=%d, tget prio 0x%x)\n", pid->prioack_priority, pid->tget_enabled, pid->tget_priority);
-      else
-         (*fprintffunc)(arg, "\n");
-      if (pid->rx_channel_activated || pid->tx_channel_activated) {
-         (*fprintffunc)(arg, "      rx_channel %d tx_channel %d\n",
-                             pid->rx_channel_activated ? 1 : 0,
-                             pid->tx_channel_activated ? 1 : 0);
+         if (pid->prioack_enabled)
+            (*fprintffunc)(arg, " ack prio 0x%x (tget=%d, tget prio 0x%x)\n", pid->prioack_priority, pid->tget_enabled, pid->tget_priority);
+         else
+            (*fprintffunc)(arg, "\n");
       }
    }
 }
@@ -4996,11 +4690,11 @@ void avm_pa_dev_unregister(struct avm_pa_dev_info *devinfo)
          struct avm_hardware_pa *hwpa = &ctx->hardware_pa;
          avm_pid_handle n;
          /* free virtual channels */
-         if (pid->tx_channel_activated && hwpa->free_tx_channel) {
+         if (pid->tx_channel_activated && hwpa && hwpa->free_tx_channel) {
              hwpa->free_tx_channel( pid->pid_handle );
              pid->tx_channel_activated = 0;
          }
-         if (pid->rx_channel_activated && hwpa->free_rx_channel) {
+         if (pid->rx_channel_activated && hwpa && hwpa->free_rx_channel) {
              hwpa->free_rx_channel( pid->pid_handle );
              pid->rx_channel_activated = 0;
          }
@@ -5078,34 +4772,21 @@ int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle)
                       pid_handle);
       return -1;
    }
-   printk(KERN_INFO "avm_pa: try to activate hw accelaration for pid %u (%s)\n",
-                    pid_handle, pid->cfg.name);
    hwpa = &ctx->hardware_pa;
    if (   pid->rx_channel_activated == 0
        && pid->ingress_framing == avm_pa_framing_ether
        && pid->ecfg.rx_slow
        && hwpa->alloc_rx_channel) {
-      if ((*hwpa->alloc_rx_channel)(pid_handle) < 0) {
-         printk(KERN_ERR "avm_pa: can't activate rx channel, pid %u (%s)\n",
-                          pid_handle, pid->cfg.name);
-   }else {
+      if ((*hwpa->alloc_rx_channel)(pid_handle) == 0)
          pid->rx_channel_activated = 1;
-         printk(KERN_INFO "avm_pa: rx channel activated, pid %u (%s)\n",
-                          pid_handle, pid->cfg.name);
-      }
+   }else {
+       printk(KERN_ERR "don_t alloc_rx_channel: %d, %d, %pF, %pF\n", pid->rx_channel_activated, pid->ingress_framing,pid->ecfg.rx_slow, hwpa->alloc_rx_channel );
    }
    if (   pid->tx_channel_activated == 0
-       && (   pid->egress_framing == avm_pa_framing_ether
-           || pid->egress_framing == avm_pa_framing_ptype)
+       && pid->ingress_framing == avm_pa_framing_ether
        && hwpa->alloc_tx_channel) {
-      if ((*hwpa->alloc_tx_channel)(pid_handle) < 0) {
-         printk(KERN_ERR "avm_pa: can't activate tx channel, pid %u (%s)\n",
-                          pid_handle, pid->cfg.name);
-      } else {
+      if ((*hwpa->alloc_tx_channel)(pid_handle) == 0)
          pid->tx_channel_activated = 1;
-         printk(KERN_INFO "avm_pa: tx channel activated, pid %u (%s)\n",
-                          pid_handle, pid->cfg.name);
-      }
    }
    return 0;
 }
@@ -5205,31 +4886,9 @@ EXPORT_SYMBOL(avm_pa_hardware_session_report);
 void avm_pa_register_hardware_pa(struct avm_hardware_pa *pa_functions)
 {
    struct avm_pa_global *ctx = &pa_glob;
-   if (pa_functions) {
+   if (pa_functions)
       ctx->hardware_pa = *pa_functions;
-      /*
-       * JZ-34538:
-       * AR9: no hardware acceleration for local sessions (avm_pa_framing_ptype)
-       *
-       * 2017-04-28, SKJ
-       *
-       * JZ-35121:
-       * VR9+AR10: no hardware acceleration for local sessions (avm_pa_framing_ptype)
-       *
-       */
-#if !(defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10))
-      if (pa_functions->alloc_tx_channel || pa_functions->alloc_rx_channel) {
-         avm_pid_handle n;
-         for (n=1; n < CONFIG_AVM_PA_MAX_PID; n++) {
-            struct avm_pa_pid *pid = PA_PID(ctx, n);
-            if (   pid->pid_handle == n
-                && pid->egress_framing == avm_pa_framing_ptype) {
-               avm_pa_pid_activate_hw_accelaration(n);
-            }
-         }
-      }
-#endif
-   } else {
+   else {
       struct avm_pa_global *ctx = &pa_glob;
       struct avm_pa_session *session, *next;
       AVM_PA_LOCK_DECLARE;
@@ -5530,30 +5189,6 @@ void avm_pa_flush_lispencap_sessions(void)
    AVM_PA_WRITE_UNLOCK();
 }
 EXPORT_SYMBOL(avm_pa_flush_lispencap_sessions);
-
-void avm_pa_flush_rtp_session(struct sock *sk)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_session *session, *next;
-   AVM_PA_LOCK_DECLARE;
-
-   AVM_PA_WRITE_LOCK();
-
-   session = ctx->sess_lru[AVM_PA_LRU_ACTIVE].lru_head;
-   while (session) {
-      next = session->lru_next;
-      if (   session->negress == 1
-          && session->egress[0].type == avm_pa_egresstype_rtp
-          && session->egress[0].rtp.sk == sk) {
-         pa_kill_session_unlocked(session, "rtp flush");
-         ctx->stats.sess_flushed++;
-      }
-      session = next;
-   }
-
-   AVM_PA_WRITE_UNLOCK();
-}
-EXPORT_SYMBOL(avm_pa_flush_rtp_session);
 
 void avm_pa_flush_multicast_sessions(void)
 {
@@ -6255,7 +5890,7 @@ static const struct file_operations brief_show_fops = {
     .open    = brief_show_open,
     .read    = seq_read,
     .llseek  = seq_lseek,
-    .release = single_release,
+    .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6278,7 +5913,7 @@ static const struct file_operations status_show_fops = {
     .open    = status_show_open,
     .read    = seq_read,
     .llseek  = seq_lseek,
-    .release = single_release,
+    .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6301,7 +5936,7 @@ static const struct file_operations stats_show_fops = {
     .open    = stats_show_open,
     .read    = seq_read,
     .llseek  = seq_lseek,
-    .release = single_release,
+    .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6324,7 +5959,7 @@ static const struct file_operations pids_show_fops = {
     .open    = pids_show_open,
     .read    = seq_read,
     .llseek  = seq_lseek,
-    .release = single_release,
+    .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6347,7 +5982,7 @@ static const struct file_operations vpids_show_fops = {
     .open    = vpids_show_open,
     .read    = seq_read,
     .llseek  = seq_lseek,
-    .release = single_release,
+    .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6499,7 +6134,7 @@ static const struct file_operations bsess_show_fops = {
     .open    = bsess_show_open,
     .read    = seq_read,
     .llseek  = seq_lseek,
-    .release = seq_release_private,
+    .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6581,7 +6216,7 @@ static const struct file_operations macaddr_show_fops = {
    .open    = macaddr_show_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = seq_release_private,
+   .release = seq_release,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6704,7 +6339,7 @@ static const struct file_operations prioack_show_fops = {
    .open    = prioack_show_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release_private,
 };
 
 /* ------------------------------------------------------------------------ */
@@ -6728,7 +6363,7 @@ static const struct file_operations tstats_show_fops = {
    .open    = tstats_show_open,
    .read    = seq_read,
    .llseek  = seq_lseek,
-   .release = single_release,
+   .release = seq_release,
 };
 #endif
 

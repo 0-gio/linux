@@ -36,11 +36,8 @@
 #include <linux/ar7wdt.h>
 #include "avm_sammel.h"
 
-#ifdef CONFIG_MACH_AR7240
-#include <ar7240.h>
-#else
+#include <asm/mach_avm.h>
 #include <atheros.h>
-#endif
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -54,26 +51,23 @@
 #define DBG_INFO(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
-#ifdef CONFIG_MACH_AR7240
-extern uint32_t ar7240_ahb_freq;
-uint32_t ath_ahb_freq = ar7240_ahb_freq;
-#else
-extern uint32_t ath_ahb_freq;
-#endif
+uint32_t ahb_freq; 
 
 #define TIME_OUT_SECS   10
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
     DBG_ERR( "[ath:watchdog] start ...\n");
+    ahb_freq = avm_get_clock(avm_clock_id_ahb);
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
     if(nmi_workaround_func.cb_ath_workaround_watchdog) {
         ath_workaround_watchdog(TIME_OUT_SECS);
     } else 
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
     {
-        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ath_ahb_freq));
-#if defined(CONFIG_MACH_AR724x)
+        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ahb_freq));
+        wmb();
+#if defined(CONFIG_MACH_AR724x) || defined(CONFIG_SOC_AR724X)
         ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET); 
 #else
         ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NMI);
@@ -81,8 +75,8 @@ void ar7wdt_hw_init(void) {
     }
     DBG_ERR( "[ath:watchdog] action: %u (hardware reset) - ticks: %u (= %u seconds * %u hz)\n", 
             ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL), 
-            TIME_OUT_SECS * ath_ahb_freq, 
-            TIME_OUT_SECS, ath_ahb_freq);
+            TIME_OUT_SECS * ahb_freq, 
+            TIME_OUT_SECS, ahb_freq);
     return;
 }
 
@@ -122,9 +116,9 @@ void ar7wdt_hw_trigger(void) {
         DBG_ERR( "[ath:watchdog] %x %x triggered %u.%u secs before reset\n", 
                 ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL), 
                 ath_reg_rd(ATH_WATCHDOG_TMR), 
-                ticks_left / ath_ahb_freq, (((ticks_left%ath_ahb_freq)*10U) / ath_ahb_freq) % 10);
+                ticks_left / ahb_freq, (((ticks_left%ahb_freq)*10U) / ahb_freq) % 10);
 #endif
-        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ath_ahb_freq));
+        ath_reg_wr(ATH_WATCHDOG_TMR, (TIME_OUT_SECS * ahb_freq));
     }
 }
 

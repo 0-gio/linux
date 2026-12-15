@@ -33,10 +33,7 @@
 #include <linux/fs.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,6,39)
 #include <linux/smp_lock.h>
-#endif
 #if defined(CONFIG_PROC_FS)
 #include <linux/proc_fs.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -56,8 +53,8 @@ MODULE_PARM_DESC (tffs_mtd, "MTD device used for tiny flash file system with dou
 MODULE_DESCRIPTION("TFFS 'tiny flash file system with double buffering' driver version 2.2");
 MODULE_SUPPORTED_DEVICE("MTD[0..n]");
 MODULE_LICENSE("GPL");
-#define TFFS_VERSION "2.0"
-MODULE_VERSION(TFFS_VERSION);
+#define TFFS_MODULE_VERSION "2.0"
+MODULE_VERSION(TFFS_MODULE_VERSION);
 
 #ifdef CONFIG_PROC_FS
 static struct proc_dir_entry *tffs_proc;
@@ -83,11 +80,7 @@ struct file_operations tffs_fops = {
     release: tffs_release,
     read:    tffs_read,
     write:   tffs_write,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,6,36)
     ioctl:   tffs_ioctl,
-#else
-    unlocked_ioctl: tffs_ioctl,
-#endif
 };
 
 
@@ -101,6 +94,7 @@ int tffs_thread_event;
 enum _tffs_thread_state tffs_thread_state;
 unsigned int tffs_request_count = 0;
 char *panic_log_buf = NULL;
+static unsigned int tffs2_start = 1;
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -190,25 +184,17 @@ static void tffs_init_cleanup(void) {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int tffs_proc_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, tffs_proc_read, inode);
-}
-
-static struct file_operations tffs_proc_fops = {
-	.open = tffs_proc_open,
-	.read = seq_read,
-	.write = tffs_proc_write,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
 int
 #if defined(CONFIG_TFFS_MODULE)
     __init 
 #endif
            tffs_init(void) {
     int reason;
+
+    if(tffs2_start == 0){
+        printk(KERN_INFO "[%s] different tffs version requested, version 2 not starting\n", __FUNCTION__);
+        return 0;
+    }
 
     DBG((KERN_INFO "[tffs] alloc_chrdev_region() param=mtd%u\n", tffs_mtd[0]));
     DBG((KERN_INFO "[tffs] CONFIG_TFFS_MTD_DEVICE_0=%u CONFIG_TFFS_MTD_DEVICE_1=%u\n", CONFIG_TFFS_MTD_DEVICE_0, CONFIG_TFFS_MTD_DEVICE_1));
@@ -284,14 +270,16 @@ int
     DBG((KERN_INFO "[tffs] Character device init successfull \n"));
 
 #   ifdef CONFIG_PROC_FS
-    proc_create("tffs", 0, NULL, &tffs_proc_fops);
+	if ((tffs_proc = create_proc_entry( "tffs", 0, 0 ))) {
+	  tffs_proc->read_proc = tffs_read_proc;
+	  tffs_proc->write_proc = tffs_write_proc;
+    }
 #   endif
-    tffs_debugfs_init();
 
     tffs_thread_state = tffs_thread_state_off;
     tffs_kthread = kthread_run(tffs_thread, &tffs_thread_event, "tffsd");
-
-    printk("TFFS: tiny flash file system driver. GPL (c) AVM Berlin (Version %s)\n", TFFS_VERSION);
+	BUG_ON((tffs_kthread == NULL) || IS_ERR((void *)tffs_kthread));
+    printk("TFFS: tiny flash file system driver. GPL (c) AVM Berlin (Version %s)\n", TFFS_MODULE_VERSION);
     if(!tffs_bdev.use_bdev) {
         printk("      mount on mtd%u and mtd%u (double buffering)\n", tffs_mtd[0], tffs_mtd[1]);
     }
@@ -319,7 +307,7 @@ late_initcall(tffs_init);
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 static void tffs_cleanup(void) {
-#if defined(MODLE)
+#if defined(CONFIG_TFFS_MODULE)
     DBG((KERN_INFO "%s: unregister_chrdev(%u)\n", MODULE_NAME, tffs.major));
     if(down_interruptible(&tffs_sema)) {
         DBG((KERN_ERR "%s: tffs_cleanup: down_interruptible() failed\n", MODULE_NAME));
@@ -329,10 +317,10 @@ static void tffs_cleanup(void) {
     avm_urlader_env_exit();
 #endif /* CONFIG_SYSCTL */
 
-    if (probe_kthread_data(tffs_kthread)) {
-	    DBG((KERN_INFO "%s: Terminating thread ", MODULE_NAME));
-	    kthread_stop(tffs_kthread);
-	    DBG(("done.\n"));
+    if (tffs_kthread) {
+        DBG((KERN_INFO "%s: Terminating thread ", MODULE_NAME));
+	    kthread_stop((struct task_struct *)tffs_kthread);
+		DBG(("done.\n"));
     }
 
     TFFS_Deinit();
@@ -376,3 +364,28 @@ static int __init tffs_setup_partition(char *p) {
 }
 __setup("tffs=", tffs_setup_partition);
 #endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
+
+#if defined(CONFIG_TFFS3)
+static int __init tffs_setup_version(char *p)
+{
+    char *pp;
+    unsigned long ver;
+
+    if(p){
+        ver = simple_strtoul(p, &pp, 0);
+        if(p != pp && *pp == '\0' && ver > 2){
+            printk(KERN_INFO "[%s] tffs version %ld requested\n", __FUNCTION__, ver);
+            tffs2_start = 0;
+        }
+    }
+
+    return 0;
+}
+__setup("tffsver=", tffs_setup_version);
+
+#endif // CONFIG_TFFS3
+
+int tffs2_active(void){
+    return tffs2_start;
+}
+EXPORT_SYMBOL(tffs2_active);

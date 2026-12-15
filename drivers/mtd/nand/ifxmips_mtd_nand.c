@@ -22,9 +22,9 @@
 ** 7  Aug 2009  Yin Elaine   1.1        Modification for UEIP project
 *******************************************************************************/
 
-#include <linux/bug.h>
-#include <linux/version.h>
-#include <linux/kconfig.h>
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
 
 /*!
   \defgroup IFX_NAND_DRV UEIP Project - nand flash driver
@@ -59,11 +59,11 @@
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/mtd/mtd.h>
+#include <linux/mtd/nand.h>
 #include <linux/mtd/partitions.h>
 #include <linux/delay.h>
 #include <linux/version.h>
 #include <asm/io.h>
-#include "../mtdcore.h"
 
 
 /* Project header */
@@ -75,10 +75,6 @@
 
 
 #include "ifxmips_mtd_nand.h"
-
-#if defined(CONFIG_TFFS_DEV_MTDNAND)
-#include <linux/tffs.h>
-#endif
 
 /*--- #define DBG_NAND(args...)            printk(args) ---*/
 #define DBG_NAND(args...)
@@ -92,9 +88,11 @@
 static struct mtd_info *ifx_nand_mtd = NULL;
 static u32 latchcmd=0;
 
+#ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS
 static const char *part_probes[] = { "cmdlinepart", NULL };
 #endif //ifdef CONFIG_MTD_CMDLINE_PARTS
+#endif //ifdef CONFIG_MTD_PARTITIONS
 
 /* Partition table, defined in platform_board.c */
 extern struct mtd_partition ifx_nand_partitions[IFX_MTD_NAND_PARTS];
@@ -190,6 +188,27 @@ static void ifx_nand_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len
 }
 
 
+ /*!
+  \fn int ifx_nand_verify_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
+  \ingroup  IFX_NAND_DRV
+  \brief  Verify chip data against buffer
+  \param  mtd   MTD device structure
+  \param  buf   buffer containing the data to compare
+  \param  len   number of bytes to compare
+  \return none
+*/   
+static int ifx_nand_verify_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
+{
+        int i;
+
+        for (i = 0; i < len; i++)
+                if (buf[i] != READ_NAND())
+                        return -EFAULT;
+        return 0;
+}
+
+
+
 /*!
   \fn void ifx_nand_cmd_ctrl(struct mtd_info *mtd, int data, unsigned int ctrl)
   \ingroup  IFX_NAND_DRV
@@ -281,12 +300,18 @@ static void ifx_nand_command_hwecc(struct mtd_info *mtd, unsigned int command, i
 	case NAND_CMD_SEQIN:
 	case NAND_CMD_RNDIN:
 	case NAND_CMD_STATUS:
+	case NAND_CMD_DEPLETE1:
 		return;
 
 		/*
 		 * read error status commands require only a short delay
 		 */
-	case NAND_CMD_READID:
+	case NAND_CMD_STATUS_ERROR:
+	case NAND_CMD_STATUS_ERROR0:
+	case NAND_CMD_STATUS_ERROR1:
+	case NAND_CMD_STATUS_ERROR2:
+	case NAND_CMD_STATUS_ERROR3:
+    case NAND_CMD_READID:
 		udelay(chip->chip_delay);
 		return;
 
@@ -355,34 +380,24 @@ static void ifx_nand_command_hwecc(struct mtd_info *mtd, unsigned int command, i
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ifx_nand_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip,
-				  uint8_t *buf, int page, int oob_required)
+static int ifx_nand_read_page_raw(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page)
 {
-	chip->read_buf(mtd, buf, mtd->writesize);
-	if (oob_required)
-		chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
+    chip->read_buf(mtd, buf, mtd->writesize);
+	chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
 	return 0;
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ifx_nand_write_page_raw(struct mtd_info *mtd,
-				   struct nand_chip *chip, const uint8_t *buf,
-				   int oob_required)
+static void ifx_nand_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip, const uint8_t *buf)
 {
 	chip->write_buf(mtd, buf, mtd->writesize);
-	if (oob_required)
-		chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
-
-	return 0;
+	chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ifx_nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
-			       uint32_t offset, int data_len,
-			       const uint8_t *buf, int oob_required, int page,
-			       int cached, int raw)
+static int ifx_nand_write_page(struct mtd_info *mtd, struct nand_chip *chip, const uint8_t *buf, int page, int cached, int raw)
 {
 	int status;
 
@@ -392,31 +407,17 @@ static int ifx_nand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
 verify_retry:
 #endif /*--- #ifdef CONFIG_MTD_NAND_VERIFY_WRITE ---*/
 
-	if (offset) {
-		WARN(1, "%s: Don't know how to handle offset %u\n",
-		     __func__, offset);
-		dump_stack();
-	}
-
-	if (offset) {
-		WARN(1, "%s: Don't know how to handle data_len %d\n",
-		     __func__, data_len);
-		dump_stack();
-	}
-
 	chip->cmdfunc(mtd, NAND_CMD_SEQIN, 0x00, page);
 
 	if (unlikely(raw))
-		chip->ecc.write_page_raw(mtd, chip, buf, 1);
+		chip->ecc.write_page_raw(mtd, chip, buf);
 	else
-		chip->ecc.write_page(mtd, chip, buf, 1);
+		chip->ecc.write_page(mtd, chip, buf);
 
 	/*
 	 * Cached progamming disabled for now, Not sure if its worth the
 	 * trouble. The speed gain is not very impressive. (2.3->2.6Mib/s)
 	 */
-	WARN_ONCE(cached, "%s: Ignoring request for cached page write",
-		     __func__);
 	cached = 0;
 
 	if (!cached || !(chip->options & NAND_CACHEPRG)) {
@@ -668,7 +669,6 @@ try_again:
                 this->ecc.layout = &nand_oob_64_NANDwithHWEcc;
 		        this->ecc.size = 1024 << (extid & 0x3);   /*--- die ecc.size muss gleich der mtd->write_size sein! ---*/
                 this->ecc.mode = NAND_ECC_HW;
-                this->ecc.strength = 4;
 
                 this->ecc.read_page = ifx_nand_read_page_raw;
                 this->ecc.write_page = ifx_nand_write_page_raw;
@@ -697,70 +697,6 @@ static inline void ifx_nand_cleanup(void)
 /*------------------------------------------------------------------------------------------*\
  * hbl: end
 \*------------------------------------------------------------------------------------------*/
-#if defined (CONFIG_TFFS_DEV_MTDNAND)
-static int panic_wait(struct mtd_info *mtd, struct nand_chip *chip)
-{
-    unsigned long timeo = jiffies;
-    int status, state = chip->state;
-
-    if (state == FL_ERASING)
-        timeo += (HZ * 400) / 1000;
-    else
-        timeo += (HZ * 20) / 1000;
-
-    /* Apply this short delay always to ensure that we do wait tWB in
-     * any case on any machine. */
-    ndelay(100);
-
-    chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
-
-    while (time_before(jiffies, timeo)) {
-        if (chip->dev_ready) {
-            if (chip->dev_ready(mtd))
-                break;
-        } else {
-            if (chip->read_byte(mtd) & NAND_STATUS_READY)
-                break;
-        }
-        udelay(chip->chip_delay);
-    }
-
-    status = (int)chip->read_byte(mtd);
-
-    return status;
-}
-
-
-static struct mtd_info *panic_reinit(struct mtd_info *mtd)
-{
-    struct mtd_info *tmp, *master;
-    struct nand_chip *chip;
-
-    if(mtd == NULL)
-        return NULL;
-
-    pr_err("[%s] Called for mtd %s\n", __func__, mtd->name);
-
-    tmp = mtd;
-    do {
-        master = tmp;
-        tmp = get_mtd_part_master(master);
-    } while(tmp != NULL);
-
-    if(master == NULL || master != ifx_nand_mtd){
-        return NULL;
-    }
-
-    chip = (struct nand_chip *) master->priv;
-
-    chip->read_buf = ifx_nand_read_buf;
-    chip->write_buf = ifx_nand_write_buf;
-    chip->waitfunc = panic_wait;
-
-    return mtd;
-}
-
-#endif
 
 /*
  * Main initialization routine
@@ -776,7 +712,7 @@ static struct mtd_info *panic_reinit(struct mtd_info *mtd)
 static int __init ifx_nand_init(void)
 {
         struct nand_chip *this;
-#if defined(CONFIG_MTD_CMDLINE_PARTS)
+#if defined(CONFIG_MTD_PARTITIONS) && defined(CONFIG_MTD_CMDLINE_PARTS)
         struct mtd_partition *mtd_parts = 0;
 #endif 
 
@@ -834,6 +770,7 @@ static int __init ifx_nand_init(void)
         this->read_byte=ifx_nand_read_byte;
         this->read_buf=ifx_nand_read_buf;
         this->write_buf=ifx_nand_write_buf;
+        this->verify_buf=ifx_nand_verify_buf;
 #if !defined(RDBY_NOT_USED)	    
         this->dev_ready=ifx_nand_ready;
 #endif  
@@ -848,6 +785,7 @@ static int __init ifx_nand_init(void)
                 goto out;
         }
 
+#ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS 
     int n=0;
     struct mtd_partition *mtd_parts=NULL;
@@ -865,10 +803,9 @@ static int __init ifx_nand_init(void)
 #else
      retval=add_mtd_partitions(ifx_nand_mtd, ifx_nand_partitions, IFX_MTD_NAND_PARTS);
 #endif //  CONFIG_MTD_CMDLINE_PARTS  	 
-
-#if defined(CONFIG_TFFS_DEV_MTDNAND)
-    TFFS3_Register_Panic_CB(ifx_nand_mtd, panic_reinit);
-#endif
+#else
+       retval=add_mtd_device(ifx_nand_mtd);
+#endif //CONFIG_MTD_PARTITIONS
 
 out:
     if(retval < 0) {

@@ -19,35 +19,9 @@
 #ifndef _MDIO_H_
 #define _MDIO_H_
 
-/* avmnet convenience functions */
-
-static inline unsigned int avmnet_mdio_read(avmnet_module_t *this,
-                                            unsigned int reg) __maybe_unused;
-static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
-                                    unsigned int value) __maybe_unused;
-
-
-static inline unsigned int avmnet_mdio_read(avmnet_module_t *this,
-                                            unsigned int reg)
-{
-        BUG_ON(!this || !this->parent);
-        BUG_ON(!this->parent->reg_read);
-
-        return this->parent->reg_read(this->parent,
-                                      this->initdata.phy.mdio_addr, reg);
-}
-
-static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
-                                    unsigned int value)
-{
-        BUG_ON(!this || !this->parent);
-        BUG_ON(!this->parent->reg_write);
-
-        return this->parent->reg_write(this->parent,
-                                       this->initdata.phy.mdio_addr, reg,
-                                       value);
-}
-
+/* avmnet convenience macros */
+#define MDIO_READ(a)        (this->parent->reg_read(this->parent, this->initdata.phy.mdio_addr, a))
+#define MDIO_WRITE(a, b)    (this->parent->reg_write(this->parent, this->initdata.phy.mdio_addr, a, b))
 
 /* PHY control */
 #define MDIO_CONTROL                     0x00u
@@ -126,12 +100,6 @@ static inline int avmnet_mdio_write(avmnet_module_t *this, unsigned int reg,
 #  define MDIO_EXT_STATUS_1000_X_HD      (1u << 14)
 #  define MDIO_EXT_STATUS_1000_T2_FD     (1u << 13)
 #  define MDIO_EXT_STATUS_1000_T2_HD     (1u << 12)
-
-/*--- depend on manufacturer ---*/
-#define MDIO_PHY_CONTROL                0x10u
-#define     MDIO_PHY_CONTRL_MDI_MANUAL      (0<<5)
-#define     MDIO_PHY_CONTRL_MDX_MANUAL      (1<<5)
-#define     MDIO_PHY_CONTRL_MDX_AUTO        (3<<5)
 
 #define MDIO_PHY_SPECIFIC               0x11u
 #  define MDIO_PHY_SPECIFIC_FC_TX       (1u <<  3)

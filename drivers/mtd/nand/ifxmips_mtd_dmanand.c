@@ -29,17 +29,18 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
-#include <linux/platform_device.h>
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
 #include <linux/mtd/nand_ecc.h>
 #include <linux/mtd/partitions.h>
-#include <linux/mtd/physmap.h>
 #include <linux/delay.h>
 #include <linux/version.h>
 #include <linux/sched.h>
 #include <linux/kernel.h>
+#include <linux/smp_lock.h>
 #include <asm/io.h>
+#include <asm/system.h>
+#include <asm/prom.h>
 
 /* Project header */
 #include <ifx_types.h>
@@ -51,10 +52,10 @@
 #include <ifx_dma_core.h>
 
 #include "ifxmips_mtd_nand.h"
-#include "../mtdcore.h"
 
 #if defined(CONFIG_VR9)
 #include <linux/avm_hw_config.h>
+#include <ifx_gpio.h>
 #endif
 
 #if defined(CONFIG_TFFS_DEV_MTDNAND)
@@ -85,7 +86,7 @@ static void init_nandstat(struct _nand_avm_statistic *pnand_stat);
 #define IFX_MTD_NAND_BANK_NAME   "ifx_nand"
 #define HSNAND_DMA_BURST_LEN    DMA_BURSTL_8DW
 
-/*--- #define HSNAND_DEBUG            1 ---*/
+#define DEBUG_HSNAND
 #define HSNAND_EVENT		    1
 #define HSNAND_CURRENT_DMA_CH   0
 #define HSNAND_MAX_HWECC_ERROR  3       /*--- erst 3 Fehler werden nach oben gemeldet ---*/
@@ -119,7 +120,6 @@ static const char *part_probes[] = { "cmdlinepart", NULL };
 #endif /*  CONFIG_MTD_CMDLINE_PARTS */
 
 /* Partition table, defined in platform_board.c */
-extern struct platform_device ifx_nand_device;
 extern struct mtd_partition ifx_nand_partitions[IFX_MTD_NAND_PARTS];
 
 static struct dma_device_info *dma_device = NULL;
@@ -194,25 +194,24 @@ static int ifx_hsnand_dma_intr_handler(struct dma_device_info *dma_dev, int stat
 void debug_nand(void) {   
 
     printk("\n**** Dumping HSNAND/EBU Registers *****\n");
-    printk("EBU_CLC:   	  0x%08x\n", IFX_REG_R32(IFX_EBU_CLC));
-    printk("IEN_ECC:      0x%08x\n", IFX_REG_R32(IFX_EBU_ECC_IEN));
-    printk("EBU CON:	  0x%08x\n", IFX_REG_R32(IFX_EBU_CON));
-    printk("ADDRSEL1:     0x%08x\n", IFX_REG_R32(IFX_EBU_ADDSEL1));
-    printk("EBU_NAND_CON: 0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_CON));
-    printk("EBU_BUSCON:   0x%08x\n", IFX_REG_R32(IFX_EBU_BUSCON1));
-    printk("CS_BASE_A:    0x%08x\n", IFX_REG_R32(IFX_CS_BASE_A));
-    printk("HSNAND_DEV:	  0x%08x\n", IFX_REG_R32(IFX_NAND_INFO));
-    printk("NDAC_CTL1: 	  0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL1));
-    printk("NDAC_CTL2: 	  0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL2));
-    printk("HSMD_CTL:  	  0x%08x\n", IFX_REG_R32(IFX_HSMD_CTRL));
-    printk("RX_CNT:    	  0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
-    printk("NAND_ECC_CR:  0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC_CR));
-    printk("INTR_MSK_CTRL: 0x%08x\n",IFX_REG_R32(IFX_HSNAND_INTR_MASK_CTRL));
-    printk("INTR_STAT: 	  0x%08x\n", IFX_REG_R32(IFX_HSNAND_INTR_STAT));
-    printk("ECC CR:	  0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC_CR));
-    printk("ECC0 :	  0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC0));
-    printk("RX_CNT:	  0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
-    printk("DX_PLUS:	  0x%08x\n", IFX_REG_R32(IFX_DPLUS_CTRL));
+    printk("EBU_CLC:        0x%08x\n", IFX_REG_R32(IFX_EBU_CLC));
+    printk("IEN_ECC:        0x%08x\n", IFX_REG_R32(IFX_EBU_ECC_IEN));
+    printk("ECC CR:         0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC_CR));
+    printk("ECC0:           0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_ECC0));
+    printk("EBU CON:        0x%08x\n", IFX_REG_R32(IFX_EBU_CON));
+    printk("ADDRSEL1:       0x%08x\n", IFX_REG_R32(IFX_EBU_ADDSEL1));
+    printk("EBU_NAND_CON:   0x%08x\n", IFX_REG_R32(IFX_EBU_NAND_CON));
+    printk("EBU_BUSCON:     0x%08x\n", IFX_REG_R32(IFX_EBU_BUSCON1));
+    printk("CS_BASE_A:      0x%08x\n", IFX_REG_R32(IFX_CS_BASE_A));
+    printk("HSNAND_DEV:     0x%08x\n", IFX_REG_R32(IFX_NAND_INFO));
+    printk("NDAC_CTL1:      0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL1));
+    printk("NDAC_CTL2:      0x%08x\n", IFX_REG_R32(IFX_NDAC_CTL2));
+    printk("HSMD_CTL:       0x%08x\n", IFX_REG_R32(IFX_HSMD_CTRL));
+    printk("RX_CNT:         0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
+    printk("INTR_MSK_CTRL:  0x%08x\n",IFX_REG_R32(IFX_HSNAND_INTR_MASK_CTRL));
+    printk("INTR_STAT:      0x%08x\n", IFX_REG_R32(IFX_HSNAND_INTR_STAT));
+    printk("RX_CNT:         0x%08x\n", IFX_REG_R32(IFX_RX_CNT));
+    printk("DX_PLUS:        0x%08x\n", IFX_REG_R32(IFX_DPLUS_CTRL));
 }
 
 void debug_dma(int channel)
@@ -357,26 +356,36 @@ static enum chip_ecc ifx_hsnand_toshiba_read_eccstatus(struct mtd_info *mtd, uns
  * param  mtd  MTD device structure
  * param  chip Nand chip device structure
  * param  buf  memory location to get write data from
- * param  oob_required  OOB required
- * return 0
+ * return none
 \*------------------------------------------------------------------------------------------*/
-static int ifx_hsnand_write_page_raw(struct mtd_info *mtd,
-				     struct nand_chip *chip,
-				     const uint8_t *buf, int oob_required)
+static void ifx_hsnand_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip, const u8 *buf)
 {
 
     if (mtd->writesize == 4096) {           /*--- der VR9 kann keine 4k Pages schreiben ---*/
         chip->write_buf(mtd, buf, 2048);
         chip->write_buf(mtd, &buf[2048], 2048);
     } else 
-	chip->write_buf(mtd, buf, mtd->writesize);
-	if (oob_required)
-		chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
+        chip->write_buf(mtd, buf, mtd->writesize);
+
+	chip->write_buf(mtd, chip->oob_poi, mtd->oobsize);
 #if defined(AVM_NAND_STATISTIC)
 	hsnand_dev.nandstat.writepages_raw++;
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
-    return 0;
+    return;
 }
+
+#if 0 
+#if defined(CONFIG_AR10)
+static void ifx_hsnand_ar10_write_page_raw(struct mtd_info *mtd, struct nand_chip *chip, const u8 *buf)
+{
+    struct hsnand_info *hsnand = &hsnand_dev;
+
+    chip->write_buf(mtd, buf, mtd->writesize);
+	chip->ecc.write_oob(mtd, chip, hsnand->current_page);
+    return;
+}
+#endif
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -408,26 +417,22 @@ static unsigned int ifx_hsnand_verify_hwecc(unsigned char *buf, unsigned char *t
 /*------------------------------------------------------------------------------------------*\
  * read page with internal micron-nandchip ecc
 \*------------------------------------------------------------------------------------------*/
-static int ifx_hsnand_micron_read_page_hwecc(struct mtd_info *mtd,
-				      struct nand_chip *chip, uint8_t *buf,
-				      int oob_required __attribute__((unused)), int page)
+static int ifx_hsnand_micron_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page)
 {
     struct hsnand_info *hsnand = &hsnand_dev;
     unsigned int i, biterror, biterror_oob, biterror_oob_ecc;
     unsigned int oob_offset, oob_len;
 
     chip->read_buf(mtd, buf, mtd->writesize);
-
 #if defined(CONFIG_VR9)
-    chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
+	chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
 #else
-    chip->ecc.read_oob(mtd, chip, page);
+    chip->ecc.read_oob(mtd, chip, page, 1);
 #endif
 
 #if defined(AVM_NAND_STATISTIC)
 	hsnand->nandstat.readpages_ecc++;
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
-
     switch (hsnand->ecc_error) {
         case correctable:
             ifx_hsnand_setup_chipecc(chip_disable_hwecc);     /*--- noch mal lesen ohne HWECC ---*/
@@ -439,7 +444,7 @@ static int ifx_hsnand_micron_read_page_hwecc(struct mtd_info *mtd,
 #else
             ifx_hsnand_ar10_update_addr(mtd, NAND_CMD_READ0, 0, page);
             chip->read_buf(mtd, hsnand->hwecc_buffer, mtd->writesize);  
-            chip->ecc.read_oob(mtd, chip, page);
+            chip->ecc.read_oob(mtd, chip, page, 1);
 #endif
 
             ifx_hsnand_setup_chipecc(chip_enable_hwecc);
@@ -459,7 +464,7 @@ static int ifx_hsnand_micron_read_page_hwecc(struct mtd_info *mtd,
                 if (biterror_oob) {
                     int j;
                     for (j=0;j<mtd->oobsize;j++) {
-                        printk(" 0x%x 0x%x\n", chip->oob_poi[j], hsnand->hwecc_buffer[mtd->writesize + j]);
+                        printk("  0x%x 0x%x", chip->oob_poi[j], hsnand->hwecc_buffer[mtd->writesize + j]);
                     }
                 }
 #endif
@@ -490,8 +495,7 @@ static int ifx_hsnand_micron_read_page_hwecc(struct mtd_info *mtd,
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ifx_hsnand_toshiba_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip, 
-        uint8_t *buf, int oob_required, int page)
+static int ifx_hsnand_toshiba_read_page_hwecc(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page)
 {
     struct hsnand_info *hsnand = &hsnand_dev;
 
@@ -502,14 +506,12 @@ static int ifx_hsnand_toshiba_read_page_hwecc(struct mtd_info *mtd, struct nand_
         chip->read_buf(mtd, buf, 2048);
         chip->read_buf(mtd, &buf[2048], 2048);
     } else 
-    chip->read_buf(mtd, buf, mtd->writesize);
-    if (oob_required) {
+        chip->read_buf(mtd, buf, mtd->writesize);
 #if defined(CONFIG_VR9)
-        chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
+	chip->read_buf(mtd, chip->oob_poi, mtd->oobsize);
 #else
-        chip->ecc.read_oob(mtd, chip, page, 1);
+    chip->ecc.read_oob(mtd, chip, page, 1);
 #endif
-    }
     switch (hsnand->ecc_error) {
         case correctable:
             mtd->ecc_stats.corrected++;
@@ -532,32 +534,20 @@ static int ifx_hsnand_toshiba_read_page_hwecc(struct mtd_info *mtd, struct nand_
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define CONFIG_MTD_NAND_VERIFY_WRITE
-static int ifx_hsnand_write_page(struct mtd_info *mtd, struct nand_chip *chip,
-				 uint32_t offset, int data_len,
-				 const uint8_t *buf, int oob_required,
-				 int page, int cached, int raw)
+static int ifx_hsnand_write_page(struct mtd_info *mtd, struct nand_chip *chip, const uint8_t *buf, int page, int cached __attribute__((unused)), int raw)
 {
 	int status;
 
 #ifdef CONFIG_MTD_NAND_VERIFY_WRITE
     unsigned char no_of_verify_retries = 0;
+
+verify_retry:
 #endif /*--- #ifdef CONFIG_MTD_NAND_VERIFY_WRITE ---*/
 
-#if 0
-	if (!(chip->options & NAND_NO_SUBPAGE_WRITE) && chip->ecc.write_subpage)
-		subpage = offset || (data_len < mtd->writesize);
-	else
-		subpage = 0;
-#endif
-
-#ifdef CONFIG_MTD_NAND_VERIFY_WRITE
-verify_retry:
-#endif
     /*--- printk(KERN_ERR "{%s} page 0x%x raw %d\n", __func__, page, raw); ---*/
 	chip->cmdfunc(mtd, NAND_CMD_SEQIN, 0x00, page);
 
-    chip->ecc.write_page(mtd, chip, buf, oob_required);
+    chip->ecc.write_page(mtd, chip, buf);
 
     chip->cmdfunc(mtd, NAND_CMD_PAGEPROG, -1, -1);
     status = chip->waitfunc(mtd, chip);
@@ -585,43 +575,41 @@ verify_retry:
         chip->cmdfunc(mtd, NAND_CMD_READ0, 0, page);
 
         if ((no_of_verify_retries == 0) && (hsnand->ecc_error == correctable)) {
-            printk(KERN_ERR "VERIFY-ERROR on page: 0x%x: rewrite...\n", page);
+            printk(KERN_ERR "VERIFY-ERROR on page: %d: rewrite...\n", page);
 
             no_of_verify_retries++;
             chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
 
             goto verify_retry;
-        } 
-
+        }
 #if defined(AVM_NAND_STATISTIC)
-        hsnand->nandstat.writepages_ecc++;
+		hsnand->nandstat.writepages_ecc++;
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
-        
         switch (hsnand->ecc_error) {
             case no_error:
                 break;
             case correctable:
-                printk(KERN_ERR "VERIFY-ERROR page: 0x%x: readwrite results correctable errors\n", page);
-                chip->ecc.read_page_raw(mtd, chip, hsnand->tmp_buffer, oob_required, page);   /*--- ifx_hsnand_read_page_hwecc(mtd, chip, hsnand->tmp_buffer, page); ---*/
+                printk(KERN_ERR "VERIFY-ERROR page: %d: readwrite results correctable errors\n", page);
+                chip->ecc.read_page_raw(mtd, chip, hsnand->tmp_buffer, page);   /*--- ifx_hsnand_read_page_hwecc(mtd, chip, hsnand->tmp_buffer, page); ---*/
                 if(mtd->ecc_stats.failed - stats.failed) {
-                    printk(KERN_ERR "VERIFY-ERROR on page: 0x%x: too many biterrors\n", page);
+                    printk(KERN_ERR "VERIFY-ERROR on page: %d: too many biterrors\n", page);
 #if defined(AVM_NAND_STATISTIC)
-                    hsnand->nandstat.writepages_ecc_uncorrectable++;
+					hsnand->nandstat.writepages_ecc_uncorrectable++;
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
                     return -EIO;
                 }
                 if (mtd->ecc_stats.corrected - stats.corrected) {
-                    printk(KERN_ERR "VERIFY-ERROR on page: 0x%x: verify OK with %d biterrors\n", page, mtd->ecc_stats.corrected - stats.corrected);
+                    printk(KERN_ERR "VERIFY-ERROR on page: %d: verify OK with %d biterrors\n", page, mtd->ecc_stats.corrected - stats.corrected);
                 }
 #if defined(AVM_NAND_STATISTIC)
-                hsnand->nandstat.writepages_ecc_corrected++;
+				hsnand->nandstat.writepages_ecc_corrected++;
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
                 break;
             case uncorrectable:
-                printk(KERN_ERR "VERIFY-ERROR on page: 0x%x: non correctable error detected\n", page);
+                printk(KERN_ERR "VERIFY-ERROR on page: %d: non correctable error detected\n", page);
                 mtd->ecc_stats.failed++;
 #if defined(AVM_NAND_STATISTIC)
-                hsnand->nandstat.writepages_ecc_uncorrectable++;
+				hsnand->nandstat.writepages_ecc_uncorrectable++;
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
                 return -EIO;
         }
@@ -675,6 +663,28 @@ static void ifx_nand_write_buf(struct mtd_info *mtd, const uint8_t *buf, int len
 }
 
 /*------------------------------------------------------------------------------------------*\
+ * fn static int ifx_nand_verify_buf(struct mtd_info *mtd, const u8 *buf, int len)
+ * ingroup  IFX_HSNAND_DRV
+ * brief Function to verify buffer after a write
+ * param  mtd MTD device structure
+ * param buf Buffer to be verified
+ * param len Length of buffer to be verified 
+ * return none
+
+\*------------------------------------------------------------------------------------------*/
+static int ifx_nand_verify_buf(struct mtd_info *mtd, const uint8_t *buf, int len)
+{
+    int i;
+
+    for (i = 0; i < len; i++)
+        if (buf[i] != READ_NAND()) {
+            printk(KERN_ERR "<%s> failed\n", __func__);
+            return -EFAULT;
+        }
+    return 0;
+}
+
+/*------------------------------------------------------------------------------------------*\
  * fn static void ifx_nand_select_chip(struct mtd_info *mtd, int chip)
  * ingroup  IFX_HSNAND_DRV
  * brief Selects NAND chip to enable/disable
@@ -714,13 +724,7 @@ static void ifx_hsnand_read_buf(struct mtd_info *mtd, u8 *buf, int len)
 {
     struct dma_device_info *dma_dev = dma_device;
     struct hsnand_info *hsnand = &hsnand_dev;
-    u8 *tmp = NULL;
    
-    if ((int)buf % (dma_dev->rx_burst_len * 4)) {
-        printk(KERN_ERR "{%s} mtd %s buf 0x%p\n", __func__, mtd->name, buf);
-        tmp = buf;
-        buf = hsnand->tmp_buffer;
-    }
     *IFX_RX_CNT = len;
     dma_device_desc_setup(dma_dev, buf, len, HSNAND_CURRENT_DMA_CH);
     dma_dev->rx_chan[HSNAND_CURRENT_DMA_CH]->open(dma_dev->rx_chan[HSNAND_CURRENT_DMA_CH]);
@@ -728,10 +732,6 @@ static void ifx_hsnand_read_buf(struct mtd_info *mtd, u8 *buf, int len)
     *IFX_DPLUS_CTRL = IFX_START_HSDMA_RX;
 
     wait_event(hsnand->hsnand_wait, test_and_clear_bit(HSNAND_EVENT, &hsnand->wait_flag));
-    if (tmp) {
-        buf = tmp;
-        memcpy(buf, hsnand->tmp_buffer, len);
-    }
 
     return;
 }
@@ -780,13 +780,6 @@ static void ifx_hsnand_ar10_read_buf(struct mtd_info *mtd, u8 *buf, int len)
 {
     struct dma_device_info *dma_dev = dma_device;
     struct hsnand_info *hsnand = &hsnand_dev;
-    u8 *tmp = NULL;
-   
-    if ((int)buf % (dma_dev->rx_burst_len * 4)) {
-        printk(KERN_ERR "{%s} mtd %s buf 0x%p\n", __func__, mtd->name, buf);
-        tmp = buf;
-        buf = hsnand->tmp_buffer;
-    }
 
     dma_device_desc_setup(dma_dev, buf, len, HSNAND_CURRENT_DMA_CH);
     dma_dev->rx_chan[HSNAND_CURRENT_DMA_CH]->open(dma_dev->rx_chan[HSNAND_CURRENT_DMA_CH]);
@@ -804,10 +797,6 @@ static void ifx_hsnand_ar10_read_buf(struct mtd_info *mtd, u8 *buf, int len)
 
     wait_event(hsnand->hsnand_wait, test_and_clear_bit(HSNAND_EVENT, &hsnand->wait_flag));
 
-    if (tmp) {
-        buf = tmp;
-        memcpy(buf, hsnand->tmp_buffer, len);
-    }
     return;
 }
 
@@ -1020,8 +1009,15 @@ static void ifx_hsnand_command(struct mtd_info *mtd, unsigned int command, int c
         case NAND_CMD_SEQIN:
         case NAND_CMD_RNDIN:
         case NAND_CMD_STATUS:
+        case NAND_CMD_DEPLETE1:
             return;
 
+        /*--- read error status commands require only a short delay ---*/
+        case NAND_CMD_STATUS_ERROR:
+        case NAND_CMD_STATUS_ERROR0:
+        case NAND_CMD_STATUS_ERROR1:
+        case NAND_CMD_STATUS_ERROR2:
+        case NAND_CMD_STATUS_ERROR3:
         case NAND_CMD_READID:
             udelay(chip->chip_delay);
             return;
@@ -1368,38 +1364,11 @@ unsigned int getChipID(void) {
 }
 
 #if defined (CONFIG_TFFS_DEV_MTDNAND)
-static int panic_wait(struct mtd_info *mtd, struct nand_chip *chip)
-{
-    unsigned long timeo = jiffies;
-    int status, state = chip->state;
-
-    if (state == FL_ERASING)
-        timeo += (HZ * 400) / 1000;
-    else
-        timeo += (HZ * 20) / 1000;
-
-    /* Apply this short delay always to ensure that we do wait tWB in
-     * any case on any machine. */
-    ndelay(100);
-
-    chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
-
-    while (time_before(jiffies, timeo)) {
-        if (chip->dev_ready) {
-            if (chip->dev_ready(mtd))
-                break;
-        } else {
-            if (chip->read_byte(mtd) & NAND_STATUS_READY)
-                break;
-        }
-        udelay(chip->chip_delay);
-    }
-
-    status = (int)chip->read_byte(mtd);
-
-    return status;
-}
-
+static int panic_wait(struct mtd_info *mtd, struct nand_chip *chip);
+static int panic_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const uint8_t *buf);
+static int panic_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oob_ops *ops);
+static int panic_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, uint8_t *buf);
+static int panic_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops);
 
 static struct mtd_info *panic_reinit(struct mtd_info *mtd)
 {
@@ -1408,8 +1377,6 @@ static struct mtd_info *panic_reinit(struct mtd_info *mtd)
 
     if(mtd == NULL)
         return NULL;
-
-    pr_err("[%s] Called for mtd %s\n", __func__, mtd->name);
 
     tmp = mtd;
     do {
@@ -1426,10 +1393,15 @@ static struct mtd_info *panic_reinit(struct mtd_info *mtd)
     chip->read_buf = ifx_nand_read_buf;
     chip->write_buf = ifx_nand_write_buf;
     chip->waitfunc = panic_wait;
+    master->write = panic_write;
+    master->write_oob = panic_write_oob;
+    master->read = panic_read;
+    master->read_oob = panic_read_oob;
 
     return mtd;
 }
 
+union tffs3_panic_funcs panic_funcs;
 #endif
 
 /*------------------------------------------------------------------------------------------*\
@@ -1446,7 +1418,7 @@ static int __init ifx_hsnand_init(void)
     struct hsnand_info *hsnand = &hsnand_dev;
     unsigned int i, ChipID;
     int err = 0;
-    
+
     if(ifxmips_flashsize_nand == 0ULL) {
         printk(KERN_ERR "[%s]: no NAND\n", __func__);
         return -ENXIO;
@@ -1467,7 +1439,7 @@ static int __init ifx_hsnand_init(void)
  
     ifx_hsnand_mtd = kmalloc(sizeof(struct mtd_info) + sizeof (struct nand_chip), GFP_KERNEL);
     if (!ifx_hsnand_mtd) {
-        printk(KERN_ERR "Unable to allocate HSNAND MTD device structure\n");
+        printk("Unable to allocate HSNAND MTD device structure\n");
         err = -ENOMEM;
         return err;
     }
@@ -1478,7 +1450,7 @@ static int __init ifx_hsnand_init(void)
  
     ifx_hsnand_mtd->name = kmalloc(16, GFP_KERNEL);
     if (ifx_hsnand_mtd->name == NULL) {
-        printk(KERN_ERR "Unable to allocate HSNAND MTD device name\n");
+        printk("Unable to allocate HSNAND MTD device name\n");
         err = -ENOMEM;
         goto out;
     }
@@ -1498,8 +1470,9 @@ static int __init ifx_hsnand_init(void)
     this->select_chip  = ifx_nand_select_chip;
 
     this->read_byte    = ifx_nand_read_byte;
+    this->verify_buf   = ifx_nand_verify_buf;
 
-    this->options = NAND_SKIP_BBTSCAN | NAND_NO_SUBPAGE_WRITE;
+    this->options = NAND_SKIP_BBTSCAN;
 
     ChipID = getChipID();
 
@@ -1514,7 +1487,7 @@ static int __init ifx_hsnand_init(void)
     this->ecc.bytes    = ifx_chip_info[i].eccbytes;
     this->ecc.layout   = ifx_chip_info[i].chip_ecclayout;
     this->ecc.mode     = ifx_chip_info[i].ecc_mode;
-    this->ecc.strength = ifx_chip_info[i].eccstrength;
+
     this->cmdfunc      = ifx_hsnand_command; 
 
 #if defined(CONFIG_VR9)
@@ -1529,13 +1502,13 @@ static int __init ifx_hsnand_init(void)
 	init_nandstat(&hsnand->nandstat);
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
     if (ifx_nand_avm_check_for_hweccnand(this, ChipID)) {
-        printk(KERN_ERR "[HSNAND] Hardware-ECC activated\n");
+        printk("[HSNAND] Hardware-ECC activated\n");
         /*------------------------------------------------------------------------------------------*\
          * wir nutzen die HWECC des NAND-Chip
         \*------------------------------------------------------------------------------------------*/
         hsnand->read_eccstatus = ifx_hsnand_read_eccstatus;
         this->write_page   = ifx_hsnand_write_page;
-   
+       
         this->ecc.write_page = ifx_hsnand_write_page_raw;
         this->ecc.write_page_raw = ifx_hsnand_write_page_raw;
 
@@ -1547,7 +1520,7 @@ static int __init ifx_hsnand_init(void)
 #endif
 
     } else if (((ChipID & 0xFFFF) == 0x98f1) || ((ChipID & 0xFFFF) == 0x98dc)) {
-        printk(KERN_ERR "[HSNAND] Toshiba-BENAND\n");
+        printk("[HSNAND] Toshiba-BENAND\n");
         /*------------------------------------------------------------------------------------------*\
          * Toshiba- BENAND wir nutzen die HWECC des NAND-Chip
          * schreiben aber mit ECC1 per Hardware in den Flash und nutzen die Standartfunktion
@@ -1582,7 +1555,6 @@ static int __init ifx_hsnand_init(void)
         this->ecc.mode      = NAND_ECC_SOFT;
         this->read_buf      = ifx_nand_read_buf;
         this->write_buf     = ifx_nand_write_buf;
-		this->ecc.strength  = 1;
     }
 
     /*--- wir nutzen auf jeden Fall den DMA ---*/
@@ -1594,33 +1566,33 @@ static int __init ifx_hsnand_init(void)
 
     init_waitqueue_head(&hsnand->hsnand_wait);	
 
-    /*--- NAND_MAX_PAGESIZE + NAND_MAX_OOBSIZE ist etwas viel aber writesize + oobsize sind nicht bekannt ---*/
-    hsnand->hwecc_buffer = kmalloc(NAND_MAX_PAGESIZE + NAND_MAX_OOBSIZE, GFP_KERNEL | GFP_DMA);
-    if ( ! hsnand->hwecc_buffer) {
-        err = -ENOMEM;
-        goto out;
-    }
-    hsnand->tmp_buffer = kmalloc(NAND_MAX_PAGESIZE + NAND_MAX_OOBSIZE, GFP_KERNEL | GFP_DMA);
-    if ( ! hsnand->tmp_buffer) {
-        err = -ENOMEM;
-        goto out;
-    }
-
     if (nand_scan(ifx_hsnand_mtd, 1)) {
         printk(KERN_ERR "[%s] Probing for NAND flash failed, flash not found!\n", __func__);
         err = -ENXIO;
         goto out;
     }
-    
+
+    hsnand->hwecc_buffer = kmalloc(ifx_hsnand_mtd->writesize + ifx_hsnand_mtd->oobsize, GFP_KERNEL | GFP_DMA);
+    if ( ! hsnand->hwecc_buffer) {
+        err = -ENOMEM;
+        goto out;
+    }
+    hsnand->tmp_buffer = kmalloc(ifx_hsnand_mtd->writesize + ifx_hsnand_mtd->oobsize, GFP_KERNEL | GFP_DMA);
+    if ( ! hsnand->tmp_buffer) {
+        err = -ENOMEM;
+        goto out;
+    }
+     
     this->badblock_pattern = &largepage_memorybased;
 
     /*--- vor scan_bbt muss hwecc_buffer gesetzt sein ---*/
-	if (( ! this->scan_bbt) || this->scan_bbt(ifx_hsnand_mtd)) {
+	if (this->scan_bbt(ifx_hsnand_mtd)) {
         printk(KERN_ERR "[%s] scan NAND BBT failed!\n", __func__);
         err = -ENXIO;
         goto out;
     }
 
+#ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS
     struct mtd_partition *mtd_parts = NULL;
 
@@ -1630,17 +1602,15 @@ static int __init ifx_hsnand_init(void)
     }
     add_mtd_partitions(ifx_hsnand_mtd, mtd_parts, n);
 #else
-    {
-        /*--- TODO: den Treiber auf Plaformdevice umstellen, dann sind diese und andere unschoenen Stellen weg ---*/
-        struct device *dev = &ifx_nand_device.dev;
-        struct physmap_flash_data *platform_data = (struct physmap_flash_data *)dev->platform_data;
-
-        add_mtd_partitions(ifx_hsnand_mtd, ifx_nand_partitions, platform_data->nr_parts);
-    }
+    err = add_mtd_partitions(ifx_hsnand_mtd, ifx_nand_partitions, IFX_MTD_NAND_PARTS);
 #endif //  CONFIG_MTD_CMDLINE_PARTS  	 
+#else
+    err = add_mtd_device(ifx_hsnand_mtd);
+#endif /* CONFIG_MTD_PARTITIONS */
 
 #if defined(CONFIG_TFFS_DEV_MTDNAND)
-    TFFS3_Register_Panic_CB(ifx_hsnand_mtd, panic_reinit);
+    panic_funcs.nand.panic_setup = panic_reinit;
+    TFFS3_Register_Panic(tffs3_type_mtdnand, &panic_funcs);
 #endif
 
     return 0;
@@ -1675,16 +1645,15 @@ static void __exit ifx_hsnand_exit(void) {
     dma_device = NULL;
 
     /* Release resources, unregister device */
-    if (ifx_hsnand_mtd) {
-        nand_release(ifx_hsnand_mtd);
-
-        /* Free the MTD device structure */
-        if (ifx_hsnand_mtd->name)
-            kfree(ifx_hsnand_mtd->name);
-        kfree(ifx_hsnand_mtd);
-    }
+    nand_release(ifx_hsnand_mtd);
 
     ifx_gpio_deregister(IFX_GPIO_MODULE_NAND);
+
+    /* Free the MTD device structure */
+    if (ifx_hsnand_mtd->name)
+        kfree(ifx_hsnand_mtd->name);
+    if (ifx_hsnand_mtd)
+        kfree(ifx_hsnand_mtd);
     if (hsnand->hwecc_buffer)
         kfree(hsnand->hwecc_buffer);
     if (hsnand->tmp_buffer)
@@ -1694,6 +1663,798 @@ static void __exit ifx_hsnand_exit(void) {
 module_init(ifx_hsnand_init);
 module_exit(ifx_hsnand_exit);
 
+#if defined(CONFIG_TFFS_DEV_MTDNAND)
+/**
+ * nand_wait - [DEFAULT]  wait until the command is done
+ * @mtd:    MTD device structure
+ * @chip:   NAND chip structure
+ *
+ * Wait for command done. This applies to erase and program only
+ * Erase can take up to 400ms and program up to 20ms according to
+ * general NAND and SmartMedia specs
+ */
+static int panic_wait(struct mtd_info *mtd, struct nand_chip *chip)
+{
+
+    unsigned long timeo = jiffies;
+    int status, state = chip->state;
+
+    if (state == FL_ERASING)
+        timeo += (HZ * 400) / 1000;
+    else
+        timeo += (HZ * 20) / 1000;
+
+//    led_trigger_event(nand_led_trigger, LED_FULL);
+
+    /* Apply this short delay always to ensure that we do wait tWB in
+     * any case on any machine. */
+    ndelay(100);
+
+    if ((state == FL_ERASING) && (chip->options & NAND_IS_AND))
+        chip->cmdfunc(mtd, NAND_CMD_STATUS_MULTI, -1, -1);
+    else
+        chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+
+    while (time_before(jiffies, timeo)) {
+        if (chip->dev_ready) {
+            if (chip->dev_ready(mtd))
+                break;
+        } else {
+            if (chip->read_byte(mtd) & NAND_STATUS_READY)
+                break;
+        }
+        udelay(chip->chip_delay);
+//        cond_resched();
+    }
+//    led_trigger_event(nand_led_trigger, LED_OFF);
+
+    status = (int)chip->read_byte(mtd);
+    return status;
+}
+
+/**
+ * nand_release_device - [GENERIC] release chip
+ * @mtd:    MTD device structure
+ *
+ * Deselect, release chip lock and wake up anyone waiting on the device
+ */
+static void panic_release_device(struct mtd_info *mtd)
+{
+    struct nand_chip *chip = mtd->priv;
+#if 0
+    /* De-select the NAND device */
+    chip->select_chip(mtd, -1);
+
+    /* Release the controller and the chip */
+    spin_lock(&chip->controller->lock);
+    chip->controller->active = NULL;
+    chip->state = FL_READY;
+    wake_up(&chip->controller->wq);
+    spin_unlock(&chip->controller->lock);
+#endif
+    chip->select_chip(mtd, -1);
+    chip->controller->active = NULL;
+    chip->state = FL_READY;
+}
+
+/**
+ * nand_get_device - [GENERIC] Get chip for selected access
+ * @chip:   the nand chip descriptor
+ * @mtd:    MTD device structure
+ * @new_state:  the state which is requested
+ *
+ * Get the device and lock it for exclusive access
+ */
+static int
+panic_get_device(struct nand_chip *chip, struct mtd_info *mtd, int new_state)
+{
+#if 0
+    spinlock_t *lock = &chip->controller->lock;
+    wait_queue_head_t *wq = &chip->controller->wq;
+    DECLARE_WAITQUEUE(wait, current);
+ retry:
+    spin_lock(lock);
+
+    /* Hardware controller shared among independent devices */
+    if (!chip->controller->active)
+        chip->controller->active = chip;
+
+    if (chip->controller->active == chip && chip->state == FL_READY) {
+        chip->state = new_state;
+        spin_unlock(lock);
+        return 0;
+    }
+
+    if (new_state == FL_PM_SUSPENDED) {
+        spin_unlock(lock);
+        return (chip->state == FL_PM_SUSPENDED) ? 0 : -EAGAIN;
+    }
+    set_current_state(TASK_UNINTERRUPTIBLE);
+    add_wait_queue(wq, &wait);
+    spin_unlock(lock);
+    schedule();
+    remove_wait_queue(wq, &wait);
+    goto retry;
+#endif
+
+    chip->controller->active = chip;
+    chip->state = new_state;
+    return 0;
+}
+
+static uint8_t *panic_transfer_oob(struct nand_chip *chip, uint8_t *oob,
+                  struct mtd_oob_ops *ops, size_t len)
+{
+    switch(ops->mode) {
+
+    case MTD_OOB_PLACE:
+    case MTD_OOB_RAW:
+        memcpy(oob, chip->oob_poi + ops->ooboffs, len);
+        return oob + len;
+
+    case MTD_OOB_AUTO: {
+        struct nand_oobfree *free = chip->ecc.layout->oobfree;
+        uint32_t boffs = 0, roffs = ops->ooboffs;
+        size_t bytes = 0;
+
+        for(; free->length && len; free++, len -= bytes) {
+            /* Read request not from offset 0 ? */
+            if (unlikely(roffs)) {
+                if (roffs >= free->length) {
+                    roffs -= free->length;
+                    continue;
+                }
+                boffs = free->offset + roffs;
+                bytes = min_t(size_t, len,
+                          (free->length - roffs));
+                roffs = 0;
+            } else {
+                bytes = min_t(size_t, len, free->length);
+                boffs = free->offset;
+            }
+            memcpy(oob, chip->oob_poi + boffs, bytes);
+            oob += bytes;
+        }
+        return oob;
+    }
+    default:
+        BUG();
+    }
+    return NULL;
+}
+
+/**
+ * nand_do_read_ops - [Internal] Read data with ECC
+ *
+ * @mtd:    MTD device structure
+ * @from:   offset to read from
+ * @ops:    oob ops structure
+ *
+ * Internal function. Called with chip held.
+ */
+static int panic_do_read_ops(struct mtd_info *mtd, loff_t from,
+                struct mtd_oob_ops *ops)
+{
+    int chipnr, page, realpage, col, bytes, aligned;
+    struct nand_chip *chip = mtd->priv;
+    struct mtd_ecc_stats stats;
+    int blkcheck = (1 << (chip->phys_erase_shift - chip->page_shift)) - 1;
+    int sndcmd = 1;
+    int ret = 0;
+    uint32_t readlen = ops->len;
+    uint32_t oobreadlen = ops->ooblen;
+    uint8_t *bufpoi, *oob, *buf;
+
+    stats = mtd->ecc_stats;
+
+    chipnr = (int)(from >> chip->chip_shift);
+    chip->select_chip(mtd, chipnr);
+
+    realpage = (int)(from >> chip->page_shift);
+    page = realpage & chip->pagemask;
+
+    col = (int)(from & (mtd->writesize - 1));
+
+    buf = ops->datbuf;
+    oob = ops->oobbuf;
+
+    while(1) {
+        bytes = min(mtd->writesize - col, readlen);
+        aligned = (bytes == mtd->writesize);
+
+        /* Is the current page in the buffer ? */
+        if (realpage != chip->pagebuf || oob) {
+            bufpoi = aligned ? buf : chip->buffers->databuf;
+
+            if (likely(sndcmd)) {
+                chip->cmdfunc(mtd, NAND_CMD_READ0, 0x00, page);
+                sndcmd = 0;
+            }
+
+            /* Now read the page into the buffer */
+            if (unlikely(ops->mode == MTD_OOB_RAW))
+                ret = chip->ecc.read_page_raw(mtd, chip,
+                                  bufpoi, page);
+            else if (!aligned && NAND_SUBPAGE_READ(chip) && !oob)
+                ret = chip->ecc.read_subpage(mtd, chip, col, bytes, bufpoi);
+            else
+                ret = chip->ecc.read_page(mtd, chip, bufpoi,
+                              page);
+            if (ret < 0)
+                break;
+
+            /* Transfer not aligned data */
+            if (!aligned) {
+                if (!NAND_SUBPAGE_READ(chip) && !oob)
+                    chip->pagebuf = realpage;
+                memcpy(buf, chip->buffers->databuf + col, bytes);
+            }
+
+            buf += bytes;
+
+            if (unlikely(oob)) {
+                /* Raw mode does data:oob:data:oob */
+                if (ops->mode != MTD_OOB_RAW) {
+                    int toread = min(oobreadlen,
+                        chip->ecc.layout->oobavail);
+                    if (toread) {
+                        oob = panic_transfer_oob(chip,
+                            oob, ops, toread);
+                        oobreadlen -= toread;
+                    }
+                } else
+                    buf = panic_transfer_oob(chip,
+                        buf, ops, mtd->oobsize);
+            }
+
+            if (!(chip->options & NAND_NO_READRDY)) {
+                /*
+                 * Apply delay or wait for ready/busy pin. Do
+                 * this before the AUTOINCR check, so no
+                 * problems arise if a chip which does auto
+                 * increment is marked as NOAUTOINCR by the
+                 * board driver.
+                 */
+//                if (!chip->dev_ready)
+                    udelay(chip->chip_delay);
+//                else
+//                    nand_wait_ready(mtd);
+            }
+        } else {
+            memcpy(buf, chip->buffers->databuf + col, bytes);
+            buf += bytes;
+        }
+
+        readlen -= bytes;
+
+        if (!readlen)
+            break;
+
+        /* For subsequent reads align to page boundary. */
+        col = 0;
+        /* Increment page address */
+        realpage++;
+
+        page = realpage & chip->pagemask;
+        /* Check, if we cross a chip boundary */
+        if (!page) {
+            chipnr++;
+            chip->select_chip(mtd, -1);
+            chip->select_chip(mtd, chipnr);
+        }
+
+        /* Check, if the chip supports auto page increment
+         * or if we have hit a block boundary.
+         */
+        if (!NAND_CANAUTOINCR(chip) || !(page & blkcheck))
+            sndcmd = 1;
+    }
+
+    ops->retlen = ops->len - (size_t) readlen;
+    if (oob)
+        ops->oobretlen = ops->ooblen - oobreadlen;
+
+    if (ret)
+        return ret;
+
+    if (mtd->ecc_stats.failed - stats.failed)
+        return -EBADMSG;
+
+    return  mtd->ecc_stats.corrected - stats.corrected ? -EUCLEAN : 0;
+}
+
+/**
+ * nand_do_read_oob - [Intern] NAND read out-of-band
+ * @mtd:    MTD device structure
+ * @from:   offset to read from
+ * @ops:    oob operations description structure
+ *
+ * NAND read out-of-band data from the spare area
+ */
+static int panic_do_read_oob(struct mtd_info *mtd, loff_t from,
+                struct mtd_oob_ops *ops)
+{
+    int page, realpage, chipnr, sndcmd = 1;
+    struct nand_chip *chip = mtd->priv;
+    int blkcheck = (1 << (chip->phys_erase_shift - chip->page_shift)) - 1;
+    int readlen = ops->ooblen;
+    int len;
+    uint8_t *buf = ops->oobbuf;
+
+
+    if (ops->mode == MTD_OOB_AUTO)
+        len = chip->ecc.layout->oobavail;
+    else
+        len = mtd->oobsize;
+
+    if (unlikely(ops->ooboffs >= len)) {
+        return -EINVAL;
+    }
+
+    /* Do not allow reads past end of device */
+    if (unlikely(from >= mtd->size ||
+             ops->ooboffs + readlen > ((mtd->size >> chip->page_shift) -
+                    (from >> chip->page_shift)) * len))
+    {
+        return -EINVAL;
+    }
+
+    chipnr = (int)(from >> chip->chip_shift);
+    chip->select_chip(mtd, chipnr);
+
+    /* Shift to get page */
+    realpage = (int)(from >> chip->page_shift);
+    page = realpage & chip->pagemask;
+
+    while(1) {
+        sndcmd = chip->ecc.read_oob(mtd, chip, page, sndcmd);
+
+        len = min(len, readlen);
+        buf = panic_transfer_oob(chip, buf, ops, len);
+
+        if (!(chip->options & NAND_NO_READRDY)) {
+            /*
+             * Apply delay or wait for ready/busy pin. Do this
+             * before the AUTOINCR check, so no problems arise if a
+             * chip which does auto increment is marked as
+             * NOAUTOINCR by the board driver.
+             */
+//            if (!chip->dev_ready)
+                udelay(chip->chip_delay);
+//            else
+//                nand_wait_ready(mtd);
+        }
+
+        readlen -= len;
+        if (!readlen)
+            break;
+
+        /* Increment page address */
+        realpage++;
+
+        page = realpage & chip->pagemask;
+        /* Check, if we cross a chip boundary */
+        if (!page) {
+            chipnr++;
+            chip->select_chip(mtd, -1);
+            chip->select_chip(mtd, chipnr);
+        }
+
+        /* Check, if the chip supports auto page increment
+         * or if we have hit a block boundary.
+         */
+        if (!NAND_CANAUTOINCR(chip) || !(page & blkcheck))
+            sndcmd = 1;
+    }
+
+    ops->oobretlen = ops->ooblen;
+    return 0;
+}
+
+/**
+ * nand_read_oob - [MTD Interface] NAND read data and/or out-of-band
+ * @mtd:    MTD device structure
+ * @from:   offset to read from
+ * @ops:    oob operation description structure
+ *
+ * NAND read data and/or out-of-band data
+ */
+static int panic_read_oob(struct mtd_info *mtd, loff_t from,
+             struct mtd_oob_ops *ops)
+{
+    struct nand_chip *chip = mtd->priv;
+    int ret = -ENOTSUPP;
+
+    pr_err("[%s] Called\n", __func__);
+
+    ops->retlen = 0;
+
+    /* Do not allow reads past end of device */
+    if (ops->datbuf && (from + ops->len) > mtd->size) {
+        return -EINVAL;
+    }
+
+    panic_get_device(chip, mtd, FL_READING);
+
+    switch(ops->mode) {
+    case MTD_OOB_PLACE:
+    case MTD_OOB_AUTO:
+    case MTD_OOB_RAW:
+        break;
+
+    default:
+        goto out;
+    }
+
+    if (!ops->datbuf)
+        ret = panic_do_read_oob(mtd, from, ops);
+    else
+        ret = panic_do_read_ops(mtd, from, ops);
+
+ out:
+    panic_release_device(mtd);
+    return ret;
+}
+
+/**
+ * nand_read - [MTD Interface] MTD compability function for nand_do_read_ecc
+ * @mtd:    MTD device structure
+ * @from:   offset to read from
+ * @len:    number of bytes to read
+ * @retlen: pointer to variable to store the number of read bytes
+ * @buf:    the databuffer to put data
+ *
+ * Get hold of the chip and call nand_do_read
+ */
+static int panic_read(struct mtd_info *mtd, loff_t from, size_t len,
+             size_t *retlen, uint8_t *buf)
+{
+    struct nand_chip *chip = mtd->priv;
+    int ret;
+
+    pr_err("[%s] Called\n", __func__);
+
+    /* Do not allow reads past end of device */
+    if ((from + len) > mtd->size)
+        return -EINVAL;
+    if (!len)
+        return 0;
+
+    panic_get_device(chip, mtd, FL_READING);
+
+    chip->ops.len = len;
+    chip->ops.datbuf = buf;
+    chip->ops.oobbuf = NULL;
+
+    ret = panic_do_read_ops(mtd, from, &chip->ops);
+
+    *retlen = chip->ops.retlen;
+
+    panic_release_device(mtd);
+
+    return ret;
+}
+
+/**
+ * nand_check_wp - [GENERIC] check if the chip is write protected
+ * @mtd:    MTD device structure
+ * Check, if the device is write protected
+ *
+ * The function expects, that the device is already selected
+ */
+static int panic_check_wp(struct mtd_info *mtd)
+{
+    struct nand_chip *chip = mtd->priv;
+    /* Check the WP bit */
+    chip->cmdfunc(mtd, NAND_CMD_STATUS, -1, -1);
+    return (chip->read_byte(mtd) & NAND_STATUS_WP) ? 0 : 1;
+}
+
+/**
+ * nand_fill_oob - [Internal] Transfer client buffer to oob
+ * @chip:   nand chip structure
+ * @oob:    oob data buffer
+ * @ops:    oob ops structure
+ */
+static uint8_t *panic_fill_oob(struct nand_chip *chip, uint8_t *oob,
+                  struct mtd_oob_ops *ops)
+{
+    size_t len = ops->ooblen;
+
+    switch(ops->mode) {
+
+    case MTD_OOB_PLACE:
+    case MTD_OOB_RAW:
+        memcpy(chip->oob_poi + ops->ooboffs, oob, len);
+        return oob + len;
+
+    case MTD_OOB_AUTO: {
+        struct nand_oobfree *free = chip->ecc.layout->oobfree;
+        uint32_t boffs = 0, woffs = ops->ooboffs;
+        size_t bytes = 0;
+
+        for(; free->length && len; free++, len -= bytes) {
+            /* Write request not from offset 0 ? */
+            if (unlikely(woffs)) {
+                if (woffs >= free->length) {
+                    woffs -= free->length;
+                    continue;
+                }
+                boffs = free->offset + woffs;
+                bytes = min_t(size_t, len,
+                          (free->length - woffs));
+                woffs = 0;
+            } else {
+                bytes = min_t(size_t, len, free->length);
+                boffs = free->offset;
+            }
+            memcpy(chip->oob_poi + boffs, oob, bytes);
+            oob += bytes;
+        }
+        return oob;
+    }
+    default:
+        BUG();
+    }
+    return NULL;
+}
+
+#define NOTALIGNED(x)   (x & (chip->subpagesize - 1)) != 0
+
+/**
+ * nand_do_write_ops - [Internal] NAND write with ECC
+ * @mtd:    MTD device structure
+ * @to:     offset to write to
+ * @ops:    oob operations description structure
+ *
+ * NAND write with ECC
+ */
+static int panic_do_write_ops(struct mtd_info *mtd, loff_t to,
+                 struct mtd_oob_ops *ops)
+{
+    int chipnr, realpage, page, blockmask, column;
+    struct nand_chip *chip = mtd->priv;
+    uint32_t writelen = ops->len;
+    uint8_t *oob = ops->oobbuf;
+    uint8_t *buf = ops->datbuf;
+    int ret, subpage;
+
+    ops->retlen = 0;
+    if (!writelen)
+        return 0;
+
+    /* reject writes, which are not page aligned */
+    if (NOTALIGNED(to) || NOTALIGNED(ops->len)) {
+        printk(KERN_NOTICE "%s: Attempt to write not "
+                "page aligned data\n", __func__);
+        return -EINVAL;
+    }
+
+    column = to & (mtd->writesize - 1);
+    subpage = column || (writelen & (mtd->writesize - 1));
+
+    if (subpage && oob)
+        return -EINVAL;
+
+    chipnr = (int)(to >> chip->chip_shift);
+    chip->select_chip(mtd, chipnr);
+
+    /* Check, if it is write protected */
+    if (panic_check_wp(mtd))
+        return -EIO;
+
+    realpage = (int)(to >> chip->page_shift);
+    page = realpage & chip->pagemask;
+    blockmask = (1 << (chip->phys_erase_shift - chip->page_shift)) - 1;
+
+    /* Invalidate the page cache, when we write to the cached page */
+    if (to <= (chip->pagebuf << chip->page_shift) &&
+        (chip->pagebuf << chip->page_shift) < (to + ops->len))
+        chip->pagebuf = -1;
+
+    /* If we're not given explicit OOB data, let it be 0xFF */
+    if (likely(!oob))
+        memset(chip->oob_poi, 0xff, mtd->oobsize);
+
+    while(1) {
+        int bytes = mtd->writesize;
+        int cached = writelen > bytes && page != blockmask;
+        uint8_t *wbuf = buf;
+
+        /* Partial page write ? */
+        if (unlikely(column || writelen < (mtd->writesize - 1))) {
+            cached = 0;
+            bytes = min_t(int, bytes - column, (int) writelen);
+            chip->pagebuf = -1;
+            memset(chip->buffers->databuf, 0xff, mtd->writesize);
+            memcpy(&chip->buffers->databuf[column], buf, bytes);
+            wbuf = chip->buffers->databuf;
+        }
+
+        if (unlikely(oob))
+            oob = panic_fill_oob(chip, oob, ops);
+
+        ret = chip->write_page(mtd, chip, wbuf, page, cached,
+                       (ops->mode == MTD_OOB_RAW));
+        if (ret)
+            break;
+
+        writelen -= bytes;
+        if (!writelen)
+            break;
+
+        column = 0;
+        buf += bytes;
+        realpage++;
+
+        page = realpage & chip->pagemask;
+        /* Check, if we cross a chip boundary */
+        if (!page) {
+            chipnr++;
+            chip->select_chip(mtd, -1);
+            chip->select_chip(mtd, chipnr);
+        }
+    }
+
+    ops->retlen = ops->len - writelen;
+    if (unlikely(oob))
+        ops->oobretlen = ops->ooblen;
+    return ret;
+}
+
+/**
+ * nand_write - [MTD Interface] NAND write with ECC
+ * @mtd:    MTD device structure
+ * @to:     offset to write to
+ * @len:    number of bytes to write
+ * @retlen: pointer to variable to store the number of written bytes
+ * @buf:    the data to write
+ *
+ * NAND write with ECC
+ */
+static int panic_write(struct mtd_info *mtd, loff_t to, size_t len,
+              size_t *retlen, const uint8_t *buf)
+{
+    struct nand_chip *chip = mtd->priv;
+    int ret;
+
+    pr_err("[%s] Called\n", __func__);
+
+    /* Do not allow reads past end of device */
+    if ((to + len) > mtd->size)
+        return -EINVAL;
+    if (!len)
+        return 0;
+
+    panic_get_device(chip, mtd, FL_WRITING);
+
+    chip->ops.len = len;
+    chip->ops.datbuf = (uint8_t *)buf;
+    chip->ops.oobbuf = NULL;
+
+    ret = panic_do_write_ops(mtd, to, &chip->ops);
+
+    *retlen = chip->ops.retlen;
+
+    panic_release_device(mtd);
+
+    return ret;
+}
+
+/**
+ * nand_do_write_oob - [MTD Interface] NAND write out-of-band
+ * @mtd:    MTD device structure
+ * @to:     offset to write to
+ * @ops:    oob operation description structure
+ *
+ * NAND write out-of-band
+ */
+static int panic_do_write_oob(struct mtd_info *mtd, loff_t to,
+                 struct mtd_oob_ops *ops)
+{
+    int chipnr, page, status, len;
+    struct nand_chip *chip = mtd->priv;
+
+    if (ops->mode == MTD_OOB_AUTO)
+        len = chip->ecc.layout->oobavail;
+    else
+        len = mtd->oobsize;
+
+    /* Do not allow write past end of page */
+    if ((ops->ooboffs + ops->ooblen) > len) {
+        return -EINVAL;
+    }
+
+    if (unlikely(ops->ooboffs >= len)) {
+        return -EINVAL;
+    }
+
+    /* Do not allow reads past end of device */
+    if (unlikely(to >= mtd->size ||
+             ops->ooboffs + ops->ooblen >
+            ((mtd->size >> chip->page_shift) -
+             (to >> chip->page_shift)) * len))
+    {
+        return -EINVAL;
+    }
+
+    chipnr = (int)(to >> chip->chip_shift);
+    chip->select_chip(mtd, chipnr);
+
+    /* Shift to get page */
+    page = (int)(to >> chip->page_shift);
+
+    /*
+     * Reset the chip. Some chips (like the Toshiba TC5832DC found in one
+     * of my DiskOnChip 2000 test units) will clear the whole data page too
+     * if we don't do this. I have no clue why, but I seem to have 'fixed'
+     * it in the doc2000 driver in August 1999.  dwmw2.
+     */
+    chip->cmdfunc(mtd, NAND_CMD_RESET, -1, -1);
+
+    /* Check, if it is write protected */
+    if (panic_check_wp(mtd))
+        return -EROFS;
+
+    /* Invalidate the page cache, if we write to the cached page */
+    if (page == chip->pagebuf)
+        chip->pagebuf = -1;
+
+    memset(chip->oob_poi, 0xff, mtd->oobsize);
+    panic_fill_oob(chip, ops->oobbuf, ops);
+    status = chip->ecc.write_oob(mtd, chip, page & chip->pagemask);
+    memset(chip->oob_poi, 0xff, mtd->oobsize);
+
+    if (status)
+        return status;
+
+    ops->oobretlen = ops->ooblen;
+
+    return 0;
+}
+
+/**
+ * nand_write_oob - [MTD Interface] NAND write data and/or out-of-band
+ * @mtd:    MTD device structure
+ * @to:     offset to write to
+ * @ops:    oob operation description structure
+ */
+static int panic_write_oob(struct mtd_info *mtd, loff_t to,
+              struct mtd_oob_ops *ops)
+{
+    struct nand_chip *chip = mtd->priv;
+    int ret = -ENOTSUPP;
+
+    pr_err("[%s] Called\n", __func__);
+
+    ops->retlen = 0;
+
+    /* Do not allow writes past end of device */
+    if (ops->datbuf && (to + ops->len) > mtd->size) {
+        return -EINVAL;
+    }
+
+    panic_get_device(chip, mtd, FL_WRITING);
+
+    switch(ops->mode) {
+    case MTD_OOB_PLACE:
+    case MTD_OOB_AUTO:
+    case MTD_OOB_RAW:
+        break;
+
+    default:
+        goto out;
+    }
+
+    if (!ops->datbuf)
+        ret = panic_do_write_oob(mtd, to, ops);
+    else
+        ret = panic_do_write_ops(mtd, to, ops);
+
+ out:
+    panic_release_device(mtd);
+    return ret;
+}
 #if defined(AVM_NAND_STATISTIC)
 #define PROC_NAND_PATH	"avm/nandstat"
 /*--------------------------------------------------------------------------------*\
@@ -1741,3 +2502,4 @@ static void init_nandstat(struct _nand_avm_statistic *pnand_stat){
 }
 #endif/*--- #if defined(AVM_NAND_STATISTIC) ---*/
 
+#endif // defined(CONFIG_TFFS_DEV_MTDNAND)

@@ -54,6 +54,8 @@
 #define VER_MID         1
 #define VER_MINOR       1
 
+#define DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE  3
+#define DMA_CHAN_NR_DEFAULT_CPU_TX         2
 #define PTM_DATAPATH 1
 #ifdef CONFIG_IFX_ETHSW_API
 // #define AVM_DOESNT_USE_IFX_ETHSW_API 1
@@ -670,6 +672,7 @@ static void dma_inactivate_poll(struct dma_device_info *);
 #endif
 #endif
 static int dma_int_handler(struct dma_device_info *, int, int);
+static INLINE int dma_rx_int_handler(struct dma_device_info *, int);
 static INLINE int handle_skb_e5(struct sk_buff *skb);
 static int process_backlog_e5(struct napi_struct *napi, int quota);
 
@@ -907,6 +910,9 @@ static void *g_data_led_trigger = NULL;
 #endif
 
 static struct net_device *g_ptm_net_dev[1]= {0};
+#if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
+static struct net_device *g_ethoam_net_dev = NULL;
+#endif
 
 static int g_ptm_prio_queue_map[MAX_WAN_QOS_QUEUES];
 
@@ -929,10 +935,8 @@ static int g_pmac_ewan = 0;
 static int g_napi_enable = 1;
 #endif
 
-#ifdef CONFIG_AVM_PA
 static int g_directpath_dma_full = 0;
 static DEFINE_SPINLOCK(g_directpath_tx_spinlock);
-#endif /* CONFIG_AVM_PA */
 
 static struct notifier_block g_netdev_event_handler_nb = { 0 };
 
@@ -1684,26 +1688,29 @@ void ifx_ppa_eth_tx_timeout_e5(struct net_device *dev) {
 }
 
 static INLINE int eth_xmit(struct sk_buff *skb, int dpid, int ch,
-		int spid, int prio __attribute__ ((unused))) {
+		int spid __attribute__ ((unused)), int prio __attribute__ ((unused))) {
 	struct sw_eg_pkt_header pkth = { 0 };
+	int len;
+	unsigned int headroom;
 	avmnet_netdev_priv_t *priv = NULL;
 	avmnet_device_t *avm_dev = NULL;
     struct skb_shared_info *shinfo;
-    int len;
 
 	if (g_stop_datapath != 0)
 		goto ETH_XMIT_DROP;
 
-    len = skb->len;
+
 	if (skb->len <= ETH_MIN_TX_PACKET_LENGTH ){
 		/*--- 0byte padding behind skb->len, skb->len is not increased, this function linearizes our skb ---*/
 		if ( skb_pad(skb, ETH_MIN_TX_PACKET_LENGTH - skb->len )){
 			skb = NULL;
 			goto ETH_XMIT_DROP;
 		}
-	    len = ETH_MIN_TX_PACKET_LENGTH;
+		len = ETH_MIN_TX_PACKET_LENGTH;
 		padded_frame_count++;
-	} 
+	} else {
+		len = skb->len;
+	}
 
 #if defined (CONFIG_AVM_SCATTER_GATHER)
     /* If packet is not checksummed and device does not support
@@ -1743,9 +1750,6 @@ static INLINE int eth_xmit(struct sk_buff *skb, int dpid, int ch,
                 priv = netdev_priv(g_eth_net_dev[dpid]);
                 g_eth_net_dev[dpid]->trans_start = jiffies;
                 avm_dev = priv->avm_dev;
-                if ( ! avm_dev)
-                    goto ETH_XMIT_DROP;
-
                 avm_dev->device_stats.tx_packets++;
                 avm_dev->device_stats.tx_bytes += len;
 #if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
@@ -1761,7 +1765,9 @@ static INLINE int eth_xmit(struct sk_buff *skb, int dpid, int ch,
 	}
 	//TODO add directpath traffic statistics
 
-	if (skb_headroom(skb) < sizeof(struct sw_eg_pkt_header)) {
+	headroom = sizeof(struct sw_eg_pkt_header);
+
+	if (skb_headroom(skb) < headroom) {
 		struct sk_buff *new_skb;
 
 		dma_alignment_eth_bad_count++;
@@ -1784,7 +1790,6 @@ static INLINE int eth_xmit(struct sk_buff *skb, int dpid, int ch,
 	}
 
 	len += sizeof(struct sw_eg_pkt_header);
-
 #if 0
 // AVMCCB UGW54 vs AVM-Concept
     pkth.spid           = spid;
@@ -2209,6 +2214,98 @@ static int dma_buffer_free(u8 *dataptr __attribute__((unused)), void *opt) {
 	return 0;
 }
 
+static int dma_int_handler(struct dma_device_info *dma_dev, int status, int dma_chan_no) {
+	int ret = 0;
+	unsigned long sys_flag;
+	unsigned int i;
+	dbg_dma("[%s] stat=%d s\n", __FUNCTION__, status);
+
+	switch (status) {
+	case RCV_INT:
+		ret = dma_rx_int_handler(dma_dev, dma_chan_no);
+		break;
+	case TX_BUF_FULL_INT:
+		if (dma_chan_no == 2) {
+			unsigned int dev_nr;
+			dbg("eth0/1 TX buffer full!");
+			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
+
+            /*
+             * TODO vgl. UGW - hier wurden trans_start Zeiten geswapt - warum? -
+             * bei mehr als 2 devices ist das nicht mehr trivial -
+             */
+
+            for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
+                struct net_device *dev = g_eth_net_dev[dev_nr];
+                avmnet_netdev_priv_t *priv = netdev_priv(dev);
+            	avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
+            	avm_dev->flags |= AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
+            	netif_stop_queue(dev);
+            	AVMNET_DBG_TX_QUEUE_RATE("TX_BUF_FULL_INT stop device %s" ,dev->name);
+            }
+
+			if (g_dma_device_ppe->tx_chan[2]->control == IFX_DMA_CH_ON)
+				g_dma_device_ppe->tx_chan[2]->enable_irq(
+						g_dma_device_ppe->tx_chan[2]);
+		} else if (dma_chan_no == DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE ) {
+			dbg("directpath TX (CPU->PPE) buffer full!");
+			spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
+			if (!g_directpath_dma_full) {
+				g_directpath_dma_full = 1;
+				if (g_dma_device_ppe->tx_chan[3]->control == IFX_DMA_CH_ON)
+					g_dma_device_ppe->tx_chan[3]->enable_irq( g_dma_device_ppe->tx_chan[3]);
+				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
+					if ( ppa_virt_rx_devs[i] )
+					    avm_pa_rx_channel_suspend( ppa_virt_rx_devs[i]->pid_handle );
+			}
+
+		} else {
+			err( "incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)", dma_chan_no);
+		}
+		break;
+	case TRANSMIT_CPT_INT:
+		if (dma_chan_no == 2) {
+			unsigned int dev_nr;
+			dbg("eth0/1 TX buffer released!");
+            spin_lock_irqsave(&g_eth_tx_spinlock, sys_flag);
+			g_dma_device_ppe->tx_chan[2]->disable_irq(
+					g_dma_device_ppe->tx_chan[2]);
+            for (dev_nr = 0; dev_nr < num_registered_eth_dev; dev_nr++){
+                struct net_device *dev = g_eth_net_dev[dev_nr];
+                avmnet_netdev_priv_t *priv = netdev_priv(dev);
+            	avmnet_device_t *avm_dev = avm_dev = priv->avm_dev;
+            	avm_dev->flags &= ~AVMNET_DEVICE_FLAG_DMA_TX_QUEUE_FULL;
+            	netif_wake_queue( dev );
+            	AVMNET_DBG_TX_QUEUE_RATE("TRANSMIT_CPT_INT wake device %s" ,dev->name);
+            }
+
+            spin_unlock_irqrestore(&g_eth_tx_spinlock, sys_flag);
+		} else if (dma_chan_no == 3) {
+			dbg("directpath TX (CPU->PPE) buffer released");
+            spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
+			if (g_directpath_dma_full) {
+				g_directpath_dma_full = 0;
+				g_dma_device_ppe->tx_chan[3]->disable_irq(
+						g_dma_device_ppe->tx_chan[3]);
+				for (i = 0; i < push_through_devs_supported_by_datapath; i++)
+					if ( ppa_virt_rx_devs[i] )
+					    avm_pa_rx_channel_resume( ppa_virt_rx_devs[i]->pid_handle );
+			}
+            spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
+		} else {
+			err(
+					"incorrect DMA TX channel: %d (0 - 1 is reserved for fast path)",
+					dma_chan_no);
+		}
+		break;
+	default:
+		err("unkown DMA interrupt event - %d", status);
+	}
+
+	dbg_dma("[%s] exit function with %d\n", __FUNCTION__, ret);
+	return ret;
+}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(DEBUG_DMA_RX_CHANNEL_COUNTER)
@@ -2216,6 +2313,125 @@ static int dma_buffer_free(u8 *dataptr __attribute__((unused)), void *opt) {
 int dma_rx_chan_count[MAX_DMA_CHAN];
 #endif
 
+static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev, int dma_chan_no)
+{
+	struct sk_buff *skb = NULL;
+	u8 *buf;
+	int len;
+    struct softnet_data *queue;
+    unsigned long flags;
+
+#if defined(DEBUG_DMA_RX_CHANNEL_COUNTER)
+	if ( dma_chan_no < MAX_DMA_CHAN && dma_chan_no >= 0)
+		dma_rx_chan_count[dma_chan_no] += 1;
+#endif
+
+#if defined(TRACE_RX_PATH)
+	static int once = 5;
+	dbg(KERN_ERR "[%s] g_napi_enable=%d\n", __FUNCTION__, g_napi_enable);
+	if (once) {
+		dump_stack();
+		once--;
+	}
+#endif
+
+	len = dma_device_read(dma_dev, &buf, (void **) &skb, dma_chan_no);
+	if (len < 0 || !skb ){
+		err( "dma_device_read len=%d, skb=%p\n", len, skb);
+		return 0;
+	}
+
+    get_skb_from_dbg_pool(skb);
+
+    ASSERT( (dma_chan_no == 0)||
+    		(dma_chan_no == 3)||
+    		(dma_chan_no == 4)||
+    		(dma_chan_no == 5)
+    		, "rx_chan = %d", dma_chan_no );
+    ASSERT( buf != NULL, "skb = %08x, buf = %08x", (unsigned int)skb, (unsigned int)buf);
+    ASSERT( (u32)skb >= 0x80000000, "can not restore skb pointer (ch %d) --- skb = 0x%08X", dma_chan_no, (u32)skb);
+    ASSERT( skb->data == buf && skb->tail == buf, "skb->data (%08X) or skb->tail (%08X) is corrupted, buf=%08X, rx_ch=%d, dmalen=%d", (u32)skb->data, (u32)skb->tail, (u32)buf, dma_chan_no, len);
+    DUBIOUS_ASSERT( len <= (u32)skb->end - (u32)skb->data, "packet is too large: %d", len);
+    ASSERT( *(struct sk_buff **)((((u32)buf | KSEG1) & ~0x1F) - 4) == skb,
+    		"address is not match: skb = %08X, *(struct sk_buff **)((((u32)buf | KSEG1) & ~0x0F) - 4) = %08X",
+    		(u32)skb, *(u32 *)((((u32)buf | KSEG1) & ~0x1F) - 4));
+
+#if 0
+    if( ( dma_chan_no != 5)  || ( skb->data != buf ) || ( skb->tail != buf) ){
+    	err( "HACK: rx_chan = %d --> discard it", dma_chan_no );
+    	if ( len > 0 && buf ){
+#if defined( AVM_NET_TRACE_DUMP ) && AVM_NET_TRACE_DUMP && defined( CONFIG_AVM_NET_TRACE )
+    		struct sk_buff *trace_skbuff = alloc_skb( len + 1024, GFP_ATOMIC );
+    		if (trace_skbuff){
+    			memcpy( trace_skbuff->data, buf , len );
+    			trace_skbuff->tail = skb->data + len;
+    			trace_skbuff->len = len;
+    			avm_net_trace_func( &ifx_ant_e5 , skb, AVM_NET_TRACE_COPY_SKB, AVM_NET_TRACE_DIRECTION_HOST );
+    			dev_kfree_skb_any( trace_skbuff );
+
+    		}
+#endif
+			if (g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_PRINT ) {
+				int i;
+				for ( i = 1; i <= len ; i++ ) {
+					if ( i % 16 == 1 )
+						printk("  %4d:", i - 1);
+					printk(" %02X", (int)(*((char*)buf + i - 1) & 0xFF));
+					if ( i % 16 == 0 )
+						printk("\n");
+				}
+				if ( (i - 1) % 16 != 0 )
+					printk("\n");
+			}
+
+    	}
+    	dev_kfree_skb_any(skb);
+    	return 0;
+    }
+#endif
+
+    if(unlikely(g_stop_datapath)){
+        dbg("[%s]: datapath to be stopped, dropping skb.\n", __func__);
+        dev_kfree_skb_any(skb);
+        return 0;
+    }
+
+    if(unlikely((len > (skb->end - skb->data)) || (len < 64))){
+        err( "%s[%d]: Packet is too large/small (%d)!!!\n", __func__,__LINE__,len);
+        dev_kfree_skb_any(skb);
+        return 0;
+    }
+
+    if(unlikely(len > (skb->end - skb->tail))){
+        err( "%s[%d]: len:%d end:%p tail:%p Err!!!\n", __func__,__LINE__,(len+4), skb->end, skb->tail);
+        dev_kfree_skb_any(skb);
+        return 0;
+    }
+
+    skb_put(skb, len);
+
+    if(buf){
+        // dbg("rx len:%d\n",len);
+        dump_skb(skb, DUMP_SKB_LEN, "switch_hw_receive raw", 0, dma_chan_no, 0, 0);
+    }
+
+    local_irq_save(flags);
+    queue = &__get_cpu_var(g_7port_eth_queue);
+
+    if(likely(queue->input_pkt_queue.qlen <= 1000)){
+        if(unlikely(queue->input_pkt_queue.qlen == 0)){
+            napi_schedule(&queue->backlog);
+        }
+
+        __skb_queue_tail(&queue->input_pkt_queue, skb);
+    } else {
+        dev_kfree_skb_any(skb);
+    }
+
+    local_irq_restore(flags);
+
+    return 0;
+}
 
 static int process_backlog_e5(struct napi_struct *napi, int quota)
 {
@@ -2246,47 +2462,45 @@ static int process_backlog_e5(struct napi_struct *napi, int quota)
 
 static INLINE int handle_skb_e5(struct sk_buff *skb)
 {
-	struct flag_header *fheader;
-	struct pmac_header *pheader;
-	avmnet_netdev_priv_t *priv;
-	avmnet_device_t *avm_dev = NULL;
-	unsigned int exp_len;
-#ifdef CONFIG_AVM_PA
-	unsigned int hw_dev_id;
-#endif
+    struct flag_header *fheader;
+    struct pmac_header *pheader;
+    avmnet_netdev_priv_t *priv;
+    avmnet_device_t *avm_dev = NULL;
+    unsigned int exp_len, hw_dev_id;
 
 	dump_skb( skb, DUMP_SKB_LEN, "handle_skb_e5 raw data", 0, -1, 0, 0);
 	dump_flag_header(g_fwcode, (struct flag_header *) skb->data, __FUNCTION__, 0);
 
 	// fetch flag_header from skb
-	fheader = (struct flag_header *) skb->data;
+    fheader = (struct flag_header *) skb->data;
 
-	// fetch pmac_header from skb
-	pheader = (struct pmac_header *) (skb->data + fheader->pl_byteoff);
+    // fetch pmac_header from skb
+    pheader = (struct pmac_header *) (skb->data + fheader->pl_byteoff);
 
-	dump_pmac_header(pheader, __FUNCTION__);
+    dump_pmac_header(pheader, __FUNCTION__);
 
-	/* 
-	 * in indirect fast path pheader->len and fheader->len doesn't contain valid packet length, 
-	 * so we can do PMAC header check only in unaccelerated packets.
-	 */
-	if ( ! fheader->acc_done ) {
+    
+    /* 
+     * in indirect fast path pheader->len and fheader->len doesn't contain valid packet length, 
+     * so we can do PMAC header check only in unaccelerated packets.
+     */
+    if ( ! fheader->acc_done ) {
+       
+       /*
+        * calculate expected SKB len.
+        * Payload offset from fheader + packet length from PMAC header + 4 bytes for frame crc
+        */
+        exp_len = fheader->pl_byteoff + (pheader->PKT_LEN_HI << 8) + pheader->PKT_LEN_LO + 4u;
 
-		/*
-		 * calculate expected SKB len.
-		 * Payload offset from fheader + packet length from PMAC header + 4 bytes for frame crc
-		 */
-		exp_len = fheader->pl_byteoff + (pheader->PKT_LEN_HI << 8) + pheader->PKT_LEN_LO + 4u;
+        if(exp_len != skb->len ){
+            printk(KERN_ERR "[%s] Malformed PMAC header: exp_len=%d, real_len=%d\n", __func__,exp_len,skb->len );
+            dump_skb( skb, DUMP_SKB_LEN, "handle_skb_e5", 0, -1, 0, 1);
+            dev_kfree_skb_any(skb);
+            return 0;
+        }
+    }
 
-		if(exp_len != skb->len ){
-			printk(KERN_ERR "[%s] Malformed PMAC header: exp_len=%d, real_len=%d\n", __func__,exp_len,skb->len );
-			dump_skb( skb, DUMP_SKB_LEN, "handle_skb_e5", 0, -1, 0, 1);
-			dev_kfree_skb_any(skb);
-			return 0;
-		}
-	}
-
-	skb_pull(skb, fheader->pl_byteoff + sizeof(struct pmac_header));
+    skb_pull(skb, fheader->pl_byteoff + sizeof(struct pmac_header));
 
 	ASSERT(skb->len >= 60, "packet is too small: %d", skb->len);
 
@@ -2296,7 +2510,6 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 
 	dump_skb(skb, DUMP_SKB_LEN, "handle_skb_e5 packet data", fheader->src_itf, 0, 0, 0);
 
-#ifdef CONFIG_AVM_PA
 	//  implement indirect fast path
 	if (fheader->acc_done && fheader->dest_list) //  acc_done == 1 && dest_list != 0
 	{
@@ -2325,44 +2538,44 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 
 					if ( ifx_lookup_routing_entry && ppa_virt_tx_devs[ if_id ] ){
 
-						int rout_index;
-						avm_session_handle avm_pa_session;
+					    int rout_index;
+					    avm_session_handle avm_pa_session;
 
-						dbg_trace_ppa_data("ACC-Done: ifid=%d, avm_rout_index=%d, is_mc=%d, is_lan=%d, is_coll=%d",
-								   if_id,
-								   fheader->avm_rout_index,
-								   fheader->avm_is_mc,
-								   fheader->avm_is_lan,
-								   fheader->avm_is_coll );
-						ppa_virt_tx_devs[ if_id ]->hw_pkt_tx ++;
+    					dbg_trace_ppa_data("ACC-Done: ifid=%d, avm_rout_index=%d, is_mc=%d, is_lan=%d, is_coll=%d",
+    					        if_id,
+    					        fheader->avm_rout_index,
+    					        fheader->avm_is_mc,
+    					        fheader->avm_is_lan,
+    					        fheader->avm_is_coll );
+    					ppa_virt_tx_devs[ if_id ]->hw_pkt_tx ++;
 
-						rout_index = fheader->avm_rout_index;
-						if ( fheader->avm_is_coll && !fheader->avm_is_mc){
+    					rout_index = fheader->avm_rout_index;
+    					if ( fheader->avm_is_coll && !fheader->avm_is_mc){
 
-							/*
-							 * coll_entry numbers start directly after hash_table numbers
-							 * the following should be the same as rout_index |= (1 << 7);
-							 */
-							rout_index += (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
+    					   /*
+    					    * coll_entry numbers start directly after hash_table numbers
+    					    * the following should be the same as rout_index |= (1 << 7);
+    					    */
+    					   rout_index += (MAX_ROUTING_ENTRIES_PER_HASH_BLOCK * MAX_HASH_BLOCK);
 
-						}
+    					}
 
-						avm_pa_session = ifx_lookup_routing_entry(rout_index, fheader->avm_is_lan, fheader->avm_is_mc);
+                    	avm_pa_session = ifx_lookup_routing_entry(rout_index, fheader->avm_is_lan, fheader->avm_is_mc);
 
-						if (avm_pa_session != INVALID_SESSION ){
-							avm_pa_tx_channel_accelerated_packet( ppa_virt_tx_devs[ if_id ]->pid_handle, avm_pa_session, skb );
-						}
-						else{
-							ppa_virt_tx_devs[ if_id ]->hw_pkt_tx_session_lookup_failed ++;
+                    	if (avm_pa_session != INVALID_SESSION ){
+						    avm_pa_tx_channel_accelerated_packet( ppa_virt_tx_devs[ if_id ]->pid_handle, avm_pa_session, skb );
+                    	}
+                    	else{
+        					ppa_virt_tx_devs[ if_id ]->hw_pkt_tx_session_lookup_failed ++;
 #if defined(CONFIG_AVMNET_DEBUG) 
-							if ( g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_VDEV ){
-								// unsigned int src_ip =  (skb->data[26] << 24) | (skb->data[27] << 16) | (skb->data[28] << 8) | (skb->data[29] << 0);
-								// dump_sessions_with_src_ip( src_ip );
-								dump_skb(skb, unknown_session_dump_len, "unknown session", fheader->src_itf, -1, 0, 1);
-							}
+        					if ( g_dbg_datapath & DBG_ENABLE_MASK_DEBUG_VDEV ){
+                        	    // unsigned int src_ip =  (skb->data[26] << 24) | (skb->data[27] << 16) | (skb->data[28] << 8) | (skb->data[29] << 0);
+                                // dump_sessions_with_src_ip( src_ip );
+                        	    dump_skb(skb, unknown_session_dump_len, "unknown session", fheader->src_itf, -1, 0, 1);
+        					}
 #endif
-							dev_kfree_skb_any(skb);
-						}
+        					dev_kfree_skb_any(skb);
+                    	}
 
 						return 0;
 
@@ -2373,7 +2586,6 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 			return 0;
 		}
 	}
-#endif /* #ifdef CONFIG_AVM_PA */
 
 	switch (fheader->src_itf) {
 	case 0: //  incomming LAN IF ( vom Switch klassifizerit )
@@ -2387,16 +2599,17 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 			//skb->len  -= ETH_CRC_LENGTH;
 			unsigned int keep_len = 0;
 
-			dbg_dma("got receive if: avm_name:%s ifname:%s\n", avm_dev->device_name, avm_dev->device->name);
+			dbg_dma("got receive if: avm_name:%s ifname:%s\n",
+					avm_dev->device_name, avm_dev->device->name);
 			skb->dev = avm_dev->device;
 #           if defined(CONFIG_IP_MULTICAST_FASTFORWARD)
-			{
-				avmnet_netdev_priv_t *priv = netdev_priv(avm_dev->device);
+            {
+                avmnet_netdev_priv_t *priv = netdev_priv(avm_dev->device);
 
-				if(likely(priv->mcfw_used)) {
-					mcfw_snoop_recv(&priv->mcfw_netdrv, 0, skb);
-				}
-			}
+                if(likely(priv->mcfw_used)) {
+                    mcfw_snoop_recv(&priv->mcfw_netdrv, 0, skb);
+                }
+            }
 #           endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) ---*/
 			skb->protocol = eth_type_trans(skb, avm_dev->device);
 
@@ -2406,12 +2619,10 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 			avm_dev->device_stats.rx_packets++;
 			avm_dev->device_stats.rx_bytes += keep_len;
 
-#ifdef CONFIG_AVM_PA
 			if(likely(avm_pa_dev_receive(AVM_PA_DEVINFO(avm_dev->device), skb) == AVM_PA_RX_ACCELERATED)) {
-				avm_dev->device->last_rx = jiffies;
-				return 0;
-			}
-#endif
+                avm_dev->device->last_rx = jiffies;
+                return 0;
+            }
 
 			netif_receive_skb(skb);
 
@@ -2439,7 +2650,7 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 		break;
 	case 7: //  PTM
 		if (!g_ptm_net_dev[0]) {
-			//in Ethernet WAN mode, ptm device not initialized, but it might get packet for it.
+		    //in Ethernet WAN mode, ptm device not initialized, but it might get packet for it.
 			dbg_dma(KERN_ERR "[%s] ptm netif down drop packet\n", __FUNCTION__);
 			break; //just drop this packet
 		}
@@ -2457,14 +2668,11 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 
 			avm_dev->device_stats.rx_packets++;
 			avm_dev->device_stats.rx_bytes += keep_len;
-#ifdef CONFIG_AVM_PA
-			if(likely(
-				  avm_pa_dev_receive(AVM_PA_DEVINFO(avm_dev->device), skb) 
-				  == AVM_PA_RX_ACCELERATED)) {
-				avm_dev->device->last_rx = jiffies;
-				return 0;
-			}
-#endif
+
+            if(likely(avm_pa_dev_receive(AVM_PA_DEVINFO(avm_dev->device), skb) == AVM_PA_RX_ACCELERATED)) {
+                avm_dev->device->last_rx = jiffies;
+                return 0;
+            }
 			netif_receive_skb(skb);
 
 
@@ -2474,22 +2682,18 @@ static INLINE int handle_skb_e5(struct sk_buff *skb)
 		break;
 	default: //  other interface receive (z.b. WLAN )
 		// check constraints: fheader->src_itf in HW_DEV_ID
-#ifdef CONFIG_AVM_PA
-		hw_dev_id = HW_DEV_ID(fheader->src_itf);
+   	    hw_dev_id = HW_DEV_ID(fheader->src_itf);
 
 		if (hw_dev_id < ARRAY_SIZE(ppa_virt_rx_devs) && ppa_virt_rx_devs[hw_dev_id]){
 			dbg_trace_ppa_data("PPE_DIRECTPATH_DATA_RX_ENABLE: src_itf=%d", fheader->src_itf );
 
 			//TODO skb->dev muss von AVM_PA gesetzt werden
-			ppa_virt_rx_devs[hw_dev_id]->hw_pkt_slow_cnt ++;
-			avm_pa_rx_channel_packet_not_accelerated(ppa_virt_rx_devs[hw_dev_id]->pid_handle, skb);
+            ppa_virt_rx_devs[hw_dev_id]->hw_pkt_slow_cnt ++;
+            avm_pa_rx_channel_packet_not_accelerated(ppa_virt_rx_devs[hw_dev_id]->pid_handle, skb);
 			return 0;
 		}else {
 			dbg_trace_ppa_data("!PPE_DIRECTPATH_DATA_RX_ENABLE: src_itf=%d", fheader->src_itf );
 		}
-#else
-		BUG();
-#endif
 	}
 
 	dbg(KERN_ERR "[%s] netif down drop packet\n", __FUNCTION__);
@@ -4321,6 +4525,7 @@ static INLINE void free_dma(void)
         }
 #endif
 }
+
 
 
 
@@ -6194,6 +6399,65 @@ static int avm_get_ptm_qid(unsigned int skb_priority){
     return g_ptm_prio_queue_map[priority >= NUM_ENTITY(g_ptm_prio_queue_map) ? NUM_ENTITY(g_ptm_prio_queue_map) - 1 : priority];
 }
 
+
+int ppe_directpath_send(uint32_t off, struct sk_buff *skb,
+        int32_t len __attribute__ ((unused)),
+        uint32_t flags __attribute__ ((unused))) {
+
+    unsigned long sys_flag;
+    uint32_t if_id = PPA_VDEV_ID(off);
+
+    //  Careful, no any safety check here.
+    //  Parameters must be correct.
+
+    dbg_trace_ppa_data("directpath send if:%d", if_id);
+    if ( skb_headroom(skb) < sizeof(struct sw_eg_pkt_header) )
+    {
+        struct sk_buff *new_skb;
+
+        new_skb = alloc_skb_tx(skb->len + sizeof(struct sw_eg_pkt_header));
+        if ( !new_skb )
+        {
+            dev_kfree_skb_any(skb);
+            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
+            return -1;
+        }
+        else
+        {
+            skb_reserve(new_skb, sizeof(struct sw_eg_pkt_header));
+            skb_put(new_skb, skb->len);
+            memcpy(new_skb->data, skb->data, skb->len);
+            dev_kfree_skb_any(skb);
+            skb = new_skb;
+        }
+    }
+
+    spin_lock_irqsave(&g_directpath_tx_spinlock, sys_flag);
+    if (eth_xmit(skb, if_id /* dummy */, DMA_CHAN_NR_DIRECTPATH_CPU_TO_PPE, if_id /* spid */, 0 /* lowest priority */)) {
+        if ( ppa_virt_rx_devs[ off ] ){
+            ppa_virt_rx_devs[ off ]->hw_pkt_try_to_acc_dropped++;
+        }
+        spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
+        return -1;
+    } else {
+        spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
+        return 0;
+    }
+    spin_unlock_irqrestore(&g_directpath_tx_spinlock, sys_flag);
+
+    return 0;
+}
+
+int ppe_directpath_rx_stop(uint32_t if_id __attribute__ ((unused)),
+		uint32_t flags __attribute__ ((unused))) {
+	return 0;
+}
+
+int ppe_directpath_rx_start(uint32_t if_id __attribute__ ((unused)),
+		uint32_t flags __attribute__ ((unused))) {
+	return 0;
+}
+
 static int ppe_clk_change(unsigned int arg, unsigned int flags ) {
 	unsigned long sys_flag;
 	unsigned int ppe_cfg_bit = ( arg == IFX_PPA_PWM_LEVEL_D0 ) ? (1 << 16) : (2 << 16);
@@ -6496,6 +6760,13 @@ static int ppe_e5_init(void) {
 
 	ppa_pushthrough_hook = ppe_directpath_send;
 
+
+#ifdef CONFIG_IFX_PPA_API_DIRECTPATH
+	ifx_ppa_drv_g_ppe_directpath_data = ppa_pushthrough_data;
+	ifx_ppa_drv_directpath_send_hook = ppe_directpath_send;
+	ifx_ppa_drv_directpath_rx_start_hook = ppe_directpath_rx_start;
+	ifx_ppa_drv_directpath_rx_stop_hook = ppe_directpath_rx_stop;
+#endif //CONFIG_IFX_PPA_API_DIRECTPATH
 	ifx_ppa_drv_datapath_generic_hook = ppa_datapath_generic_hook;
 #ifdef AVM_DOESNT_USE_IFX_ETHSW_API
 	ifx_ppa_drv_datapath_mac_entry_setting = mac_entry_setting;
@@ -6909,4 +7180,8 @@ __setup("queue_gamma_map=", queue_gamma_map_setup);
 #endif
 
 MODULE_LICENSE("GPL");
+
+/*------------------------------------------------------------------------------------------*\
+ * Not Merged so far:
+ \*------------------------------------------------------------------------------------------*/
 

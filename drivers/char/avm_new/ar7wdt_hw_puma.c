@@ -48,7 +48,7 @@
 \*-----------------------------------------------------------------------------------------------*/
 int ar7wdt_hw_is_wdt_running(void)
 {
-    volatile PAL_SYS_WDTIMER_STRUCT_T *p_wdtimer = (volatile PAL_SYS_WDTIMER_STRUCT_T *)AVALANCHE_WATCHDOG_TIMER_BASE;
+    volatile PAL_SYS_WDTIMER_STRUCT_T *p_wdtimer = AVALANCHE_WATCHDOG_TIMER_BASE;
 
     return p_wdtimer->disable != 0;
 }

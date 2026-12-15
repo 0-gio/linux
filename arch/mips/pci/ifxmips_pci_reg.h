@@ -1,5 +1,5 @@
 /*************************************************************************
- *
+ * 
  * FILE NAME    : ifxmips_pci_reg.h
  * PROJECT      : IFX UEIP
  * MODULES      : PCI
@@ -156,10 +156,10 @@
 #define IFX_PCI_FPI_WR_BURST_LEN_S              8
 
 enum {
-	IFX_PCI_FPI_BURST_LEN1 = 0,
-	IFX_PCI_FPI_BURST_LEN2,
-	IFX_PCI_FPI_BURST_LEN4,
-	IFX_PCI_FPI_BURST_LEN8,
+    IFX_PCI_FPI_BURST_LEN1 = 0,
+    IFX_PCI_FPI_BURST_LEN2,
+    IFX_PCI_FPI_BURST_LEN4,
+    IFX_PCI_FPI_BURST_LEN8,
 };
 
 #define IFX_PCI_PCI_SET_SERR                    (volatile u32*)(IFX_PCI_CTRL_BASE + 0x00EC)
@@ -209,3 +209,4 @@ enum {
 
 #define IFX_PCI_CARDBUS_FRAME_MASK_EN           0x00000001
 #endif /* IFXMIPS_PCI_REG_H */
+

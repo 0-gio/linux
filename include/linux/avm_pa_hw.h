@@ -97,12 +97,6 @@ struct avm_pa_macaddr {
    unsigned long          refcount;
 };
 
-enum avm_pa_egresstype {
-   avm_pa_egresstype_output,
-   avm_pa_egresstype_local,
-   avm_pa_egresstype_rtp
-} __attribute__((packed));
-
 #define AVM_PA_SESSION_STATS_VALID_HIT      0x01
 #define AVM_PA_SESSION_STATS_VALID_PKTS     0x02
 #define AVM_PA_SESSION_STATS_VALID_BYTES    0x04
@@ -119,7 +113,7 @@ struct avm_pa_egress {
    unsigned char                   push_l2_len;
    unsigned char                   pppoe_offset;
    unsigned char                   pppoe_hdrlen; /* L2 up to PPPoE payload */
-   enum avm_pa_egresstype          type;
+   u8                              not_local;
    u16                             mtu;
    union {
       struct avm_pa_outputinfo {
@@ -127,23 +121,13 @@ struct avm_pa_egress {
          u16                       tc_index;
          u32                       priority;
          u32                       hw_priority;
-         u8                        cb[48];
-         int                       skb_iif;
+		 u8                        cb[48];
       } output;
       struct avm_pa_localinfo {
          struct net_device        *dev;
          struct dst_entry         *dst;
-         int                       skb_iif;
       } local;
-      struct avm_pa_rtpinfo {
-         struct net_device        *dev;
-         int                       skb_iif;
-         struct sock              *sk;
-         void                    (*transmit)(struct sock *sk,
-                                             struct sk_buff *skb);
-      } rtp;
    };
-
    struct avm_pa_macaddr          *destmac;
    /* statistic */
    u32                             tx_pkts;

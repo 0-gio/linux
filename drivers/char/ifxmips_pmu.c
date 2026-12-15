@@ -49,12 +49,13 @@
   \ingroup IFX_PMU
   \brief PMU driver source file
 */
-#include <linux/kconfig.h>
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
 #include<linux/module.h>
 #include <linux/version.h>
 #include<linux/init.h>
 #include<linux/proc_fs.h>
-#include <linux/seq_file.h>
 #include<linux/kdev_t.h>
 #include<linux/fs.h>
 
@@ -128,7 +129,8 @@ ifx_pmu_clk_idx_to_module(u32 module_idx, u32 *real_module)
  * \return  0             Successfully get power state
  * \ingroup IFX_PMU_INTERNAL 
  */
-int ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
+int
+ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
 {
     u32 reg;
     int regidx; /* Register index in array */
@@ -147,6 +149,7 @@ int ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
     *state = (reg & regbit) > 0 ? 1: 0;
     return 0;
 }
+EXPORT_SYMBOL(ifx_pmu_clk_get_state);
 
 #ifdef CONFIG_AR10
 static inline int
@@ -1174,60 +1177,88 @@ static struct file_operations ifx_pmu_fops = {
 #endif
 };
 
-static int ifx_pmu_drv_ver(char *buf, size_t n)
+/**
+ * \fn static inline int ifx_pmu_drv_ver(char *buf)
+ * \brief Display PMU driver version after initilazation succeeds
+ * 
+ * \param buf  version string buffer 
+ * \return number of bytes will be printed
+ * \ingroup IFX_PMU_INTERNAL 
+ */
+static inline int 
+ifx_pmu_drv_ver(char *buf)
 {
-	return ifx_driver_version(buf, n, "PMU", IFX_PMU_VER_MAJOR,
-				  IFX_PMU_VER_MID, IFX_PMU_VER_MINOR);
+    return ifx_drv_ver(buf, "PMU", IFX_PMU_VER_MAJOR, IFX_PMU_VER_MID, IFX_PMU_VER_MINOR);
 }
 
-static int ifx_pmu_proc_version_show(struct seq_file *m, void *data)
+/**
+ * \fn static inline int ifx_pmu_proc_version(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+ *
+ * \brief  This function is used read the proc entries used by PMU.
+ *         Here, the proc entry is used to read version number
+ *
+ * \param  buf    Proc buffer
+ * \param  start  start of the proc entry
+ * \param  offset if set to zero, do not proceed to print proc data
+ * \param  count  Maximum proc print size
+ * \param  eof    end of the proc entry
+ * \param  data   unused
+ *
+ * \return len    Lenght of data in buffer            
+ *
+ * \ingroup IFX_PMU_INTERNAL
+ */
+static inline int 
+ifx_pmu_proc_version(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
-	char buf[256];
+    int len = 0;
 
-	ifx_pmu_drv_ver(buf, sizeof(buf));
-	seq_puts(m, buf);
-
-	return 0;
+    /* No sanity check cos length is smaller than one page */
+    len += ifx_pmu_drv_ver(buf + len);
+    *eof = 1;
+    return len;
 } 
 
-static int ifx_pmu_proc_version_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, ifx_pmu_proc_version_show, NULL);
-}
-
-static const struct file_operations ifx_pmu_proc_version_fops = {
-	.open = ifx_pmu_proc_version_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
-
-static int ifx_pmu_proc_show(struct seq_file *m, void *data)
+/**
+ * \fn static int ifx_pmu_proc_read(char *buf, char **start, off_t offset, int count, int *eof, void *data)
+ *
+ * \brief  This function is used read the proc entries used by PMU.
+ *         Here, the proc entry is used to register status and module
+ *         reference number.
+ *
+ * \param  buf    Proc buffer
+ * \param  start  start of the proc entry
+ * \param  offset if set to zero, do not proceed to print proc data
+ * \param  count  Maximum proc print size
+ * \param  eof    end of the proc entry
+ * \param  data   unused
+ *
+ * \return Lenght of data in buffer            
+ *
+ * \ingroup IFX_PMU_INTERNAL
+ */
+static int 
+ifx_pmu_proc_read(char *buf, char **start, off_t offset, int count, int *eof, void *data)
 {
     int i;
+    int len = 0;
     int reg_num = 3; /* Maximum register number */
 
-	seq_puts(m, "PMU Register Dump\n");
-
+    len += sprintf(buf + len, "PMU Register Dump\n");
     for (i = 0; i < reg_num; i++) {
         /* No more register existing for particular platforms */
         if (g_ifx_pmu.pmu_sr[i] == NULL) {
             break;
         }
-
-		seq_printf(m, "PMU_SR%d(%p)    : 0x%08x\n",
-			   i, g_ifx_pmu.pmu_sr[i],
-			   IFX_REG_R32(g_ifx_pmu.pmu_sr[i]));
+        len += sprintf(buf + len, "PMU_SR%d(%p)    : 0x%08x\n", 
+                i, g_ifx_pmu.pmu_sr[i], IFX_REG_R32(g_ifx_pmu.pmu_sr[i]));
+        
     }
-
-	seq_printf(m, "Max module number %d\n", IFX_PMU_MAX_MODULE);
-
+    len += sprintf(buf + len,"Max module number %d\n", IFX_PMU_MAX_MODULE);
     for (i = 0; i < IFX_PMU_MAX_MODULE; i++) {
         if (g_ifx_pmu.module[i].module_idx != -1) {
-			seq_printf(m, "Module %-2d %-12s refcnt %-4d\n",
-				   i, g_ifx_pmu.module[i].name,
-				   g_ifx_pmu.module[i].refcnt);
+            len += sprintf(buf + len, "Module %-2d %-12s refcnt %-4d\n",
+                i, g_ifx_pmu.module[i].name, g_ifx_pmu.module[i].refcnt);
         }
     }
 
@@ -1240,46 +1271,40 @@ static int ifx_pmu_proc_show(struct seq_file *m, void *data)
         }
         ifx_pmu_pg_get_state(g_ifx_pmu_pg[i].pg.power_domain, &state);
        
-		seq_printf(m, "Power Domain %s is %s\n",
-			   g_ifx_pmu_pg[i].domain_name,
-			   state == 0 ? "OFF" : "ON");
+        len += sprintf(buf + len, "Power Domain %s is %s\n", g_ifx_pmu_pg[i].domain_name, 
+            state == 0 ? "OFF" : "ON");
     }
 #endif /* CONFIG_IFX_PMU_POWER_GATING */
-
-	return 0;
+    *eof = 1;
+    return len;
 }
-
-static int ifx_pmu_proc_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, ifx_pmu_proc_show, NULL);
-}
-
-static const struct file_operations ifx_pmu_proc_fops = {
-	.open = ifx_pmu_proc_open,
-	.read = seq_read,
-	.llseek = seq_lseek,
-	.release = single_release,
-};
-
 
 static void 
 ifx_pmu_proc_create(void)
 {
-	ifx_pmu_proc = proc_mkdir("driver/ifx_pmu", NULL);
-	if (!ifx_pmu_proc) {
-		pr_err("ifx_pmu: %s: Unable to create proc dir\n", __func__);
-		return;
-	}
+    ifx_pmu_proc = proc_mkdir("driver/ifx_pmu", NULL);
 
-	proc_create("version", S_IRUGO, ifx_pmu_proc,
-		    &ifx_pmu_proc_version_fops);
-	proc_create("pmu", S_IRUGO, ifx_pmu_proc, &ifx_pmu_proc_fops);
+    create_proc_read_entry("version",
+                            0,
+                            ifx_pmu_proc,
+                            ifx_pmu_proc_version,
+                            NULL);
+
+    create_proc_read_entry("pmu",
+                            0,
+                            ifx_pmu_proc,
+                            ifx_pmu_proc_read,
+                            NULL);
 }
 
 static void 
 ifx_pmu_proc_delete(void)
 {
-	remove_proc_subtree("driver/ifx_pmu", NULL);
+    remove_proc_entry("version", ifx_pmu_proc);
+
+    remove_proc_entry("pmu", ifx_pmu_proc);
+
+    remove_proc_entry("driver/ifx_pmu", NULL);
 }
 
 /**
@@ -1313,9 +1338,8 @@ ifx_pmu_init(void)
     }
     printk(KERN_INFO "%s: Major %d\n",  __func__, result);
     
-	ifx_pmu_drv_ver(ver_str, sizeof(ver_str));
-	pr_info("%s\n", ver_str);
-
+    ifx_pmu_drv_ver(ver_str);
+    printk(KERN_INFO "%s", ver_str);
     ifx_pmu_proc_create();
     return 0;
 }

@@ -641,8 +641,7 @@ ifx_add_dataflash(char *name,
     index = ifx_data_flash_size_to_index(device->size);
     
     IFX_DATA_FLASH_PRINT("%s (%d KBytes)\n", name, device->size/1024);
-    mtd_device_register(device, ifx_spi_atmel_partitions[index],
-			ARRAY_SIZE(ifx_spi_atmel_partitions[index]));
+    add_mtd_partitions(device, ifx_spi_atmel_partitions[index], ARRAY_SIZE(ifx_spi_atmel_partitions[index]));
     return 0;
 }
 
@@ -817,3 +816,4 @@ ifx_dataflash_exit(void)
 module_init(ifx_dataflash_init);
 
 module_exit(ifx_dataflash_exit);
+

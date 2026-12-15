@@ -229,7 +229,7 @@ static void add_tunnel_6rd_header(volatile struct iphdr *iph, __be32 saddr, __be
 
 //const static int dest_list_map[] = {0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x00, 0x00, 0x80};
 
-static uint16_t g_ipv6_ip_counter[MAX_IPV6_IP_ENTRIES * 2] = {0};
+static uint16_t g_ipv6_ip_counter[MAX_IPV6_IP_ENTRIES] = {0};
 static PPE_LOCK g_ipv6_ip_lock;
 
 static uint16_t g_lan_routing_entry_occupation[(MAX_LAN_ROUTING_ENTRIES + BITSIZEOF_UINT16 - 1) / BITSIZEOF_UINT16] = {0};

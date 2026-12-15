@@ -24,7 +24,7 @@
 \*------------------------------------------------------------------------------------------*/
 /*--- #define AVM_LED_DEBUG ---*/
 /*--- #define AVM_WATCHDOG_DEBUG ---*/
-#define AVM_EVENT_DEBUG
+/*--- #define AVM_EVENT_DEBUG ---*/
 
 
 #endif /*--- #ifmdef _AVM_SAMMEL_H_ ---*/

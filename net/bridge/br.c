@@ -31,8 +31,6 @@ static void __net_exit br_net_exit(struct net *net)
 	for_each_netdev(net, dev)
 		if (dev->priv_flags & IFF_EBRIDGE)
 			br_dev_delete(dev, &list);
-
-	unregister_netdevice_many(&list);
 	rtnl_unlock();
 
 }
@@ -77,7 +75,7 @@ static int __init br_init(void)
 
 	brioctl_set(br_ioctl_deviceless_stub);
 
-#if IS_ENABLED(CONFIG_ATM_LANE)
+#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
@@ -108,7 +106,7 @@ static void __exit br_deinit(void)
 	rcu_barrier(); /* Wait for completion of call_rcu()'s */
 
 	br_netfilter_fini();
-#if IS_ENABLED(CONFIG_ATM_LANE)
+#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
 	br_fdb_test_addr_hook = NULL;
 #endif
 

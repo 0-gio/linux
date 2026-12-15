@@ -43,7 +43,7 @@
 
 /*--- #define DEBUG_SPI ---*/
 #ifdef DEBUG_SPI
-#define DBG_SPI(...)        printk_linux(__VA_ARGS__)
+#define DBG_SPI(...)        printk(__VA_ARGS__)
 #else
 #define DBG_SPI(...) 
 #endif

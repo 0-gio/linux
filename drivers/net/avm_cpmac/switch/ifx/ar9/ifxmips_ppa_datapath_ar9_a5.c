@@ -115,7 +115,6 @@
 #include "ifxmips_ppa_datapath_fw_ar9_a5.h"
 
 #include <avmnet_config.h>
-#include "avmnet_debug.h"
 
 #include "../common/swi_ifx_common.h"
 #include "../common/ifx_ppa_datapath.h"
@@ -1552,7 +1551,7 @@ static int dma_alignment_eth_bad_count = 0;
  *  External Functions
  */
 extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
-#if defined(CONFIG_LTQ_OAM) || defined(CONFIG_LTQ_OAM_MODULE)
+#if defined(CONFIG_IFX_OAM) || defined(CONFIG_IFX_OAM_MODULE)
   extern void ifx_push_oam(unsigned char *);
 #else
   static inline void ifx_push_oam(unsigned char *dummy) {}
@@ -4922,17 +4921,17 @@ static INLINE int handle_skb_a5(struct sk_buff *skb)
 							*(u16 *) skb->data = (u16) proto_type;
 							break;
 						case 3: //  IPoA oder RAW-Packet fuer kdsld-probe
-							if ( fheader->ip_outer_offset ) {
-								skb->data += fheader->ip_outer_offset ;
-								skb->len -= fheader->ip_outer_offset ;
+							if ( fheader->ip_inner_offset ) {
+								skb->data += fheader->ip_inner_offset ;
+								skb->len -= fheader->ip_inner_offset ;
 								//skb->tail -= ETH_CRC_LENGTH;
-								//skb->len  -= header->ip_outer_offset + ETH_CRC_LENGTH;
+								//skb->len  -= header->ip_inner_offset + ETH_CRC_LENGTH;
 							} else {
 								int default_raw_offset = 14;
 								skb->data += default_raw_offset;
 								skb->len -= default_raw_offset;
 								ASSERT( (skb->len == fheader->pkt_len - 4), "raw offset does not fit to packet length" );
-								dbg("seems to be raw packet, default_raw_offset=%d (current ip_inner_offset = %d, ip_outer_offset=%d)", default_raw_offset, fheader->ip_inner_offset, fheader->ip_outer_offset);
+								dbg("seems to be raw packet, default_raw_offset=%d (current_ip_inner_offset = %d)", default_raw_offset, fheader->ip_inner_offset);
 							}
 							break;
 						}
@@ -7134,19 +7133,19 @@ int ppe_clk_change(unsigned int arg, unsigned int flags) {
 void avmnet_swi_ar9_a5_register_xmit (void) {
 	struct net_device *dev;
 	int i;
-    AVMNET_DEBUG("[%s] setup new xmit function for %d devices \n", __FUNCTION__ , num_ar9_eth_devs);
+    printk(KERN_ERR "[%s] setup new xmit function for %d devices \n", __FUNCTION__ , num_ar9_eth_devs);
 	for ( i = 0; i < num_ar9_eth_devs; i++) {
 		struct net_device_ops * ops;
 		dev = g_eth_net_dev[i];
 
-        AVMNET_DEBUG("[%s] dev=%p \n", __FUNCTION__, dev);
+		printk(KERN_ERR "[%s] dev=%p \n", __FUNCTION__, dev);
 		ops = dev->netdev_ops;
-        AVMNET_DEBUG("[%s] ops=%p \n", __FUNCTION__, ops);
+		printk(KERN_ERR "[%s] ops=%p \n", __FUNCTION__, ops);
 		ops->ndo_start_xmit = &ifx_ppa_eth_hard_start_xmit_a5;
 		ops->ndo_tx_timeout = &ifx_ppa_eth_tx_timeout_a5;
 		ops->ndo_do_ioctl = &ifx_ppa_eth_ioctl_a5;
 	}
-    AVMNET_DEBUG("[%s] done \n", __FUNCTION__);
+    printk(KERN_ERR "[%s] done \n", __FUNCTION__);
 }
 
 
@@ -7160,6 +7159,7 @@ int a5_in_avm_ata_mode(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+
 static int __init ppe_a5_init(void)
 {
     int ret;
@@ -7234,10 +7234,9 @@ static int __init ppe_a5_init(void)
 
     printk("[%s] reached line=%d\n", __FUNCTION__, __LINE__);
     ppa_hook_mpoa_setup = mpoa_setup;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = vcc_map_skb_prio_qos_queue_datapath;
     vcc_set_nr_qos_queues = vcc_set_nr_qos_queues_datapath;
-#endif
+
 
     for ( i = 0; i < ATM_PORT_NUMBER; i++ )
     {
@@ -7444,10 +7443,8 @@ ATM_DEV_REGISTER_FAIL:
     while ( i-- )
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
     ppa_hook_mpoa_setup = NULL;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
-#endif
 
     free_dma();
 ALLOC_DMA_FAIL:
@@ -7559,10 +7556,8 @@ static void __exit ppe_a5_exit(void)
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
 
     ppa_hook_mpoa_setup = NULL;
-#ifdef AVMNET_VCC_QOS
     vcc_map_skb_prio_qos_queue = NULL;
     vcc_set_nr_qos_queues = NULL;
-#endif
 
 
     free_dma();

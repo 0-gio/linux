@@ -1,69 +1,82 @@
-#
-# LANTIQ USB Host Controller Driver
-#
-comment "LANTIQ USB Host Controller Driver"
 
-config USB_HOST_LTQ
-	tristate "Lantiq USB Host Controller Driver"
+config USB_HOST_IFX
+	tristate "Infineon USB Host Controller Driver"
 	depends on USB
 	default n
 	help
-	Lantiq USB Host Controller
+	Infineon USB Host Controller
 
-config USB_HOST_LTQ_FORCE_USB11
-	boolean "Forced USB1.1"
-	depends on USB_HOST_LTQ
+choice 
+	prompt "Infineon USB Host Controller Driver Operation mode"
+	depends on USB_HOST_IFX && ( AMAZON_S || AR9 || VR9 || AR10 || MIPS_AMAZON_S || MIPS_AR9 || MIPS_VR9 || MIPS_AR10 )
+	help
+	   The IFX USB core can be configured as dual-host and single host.
+	   The unused core can be set as Device-mode.
+
+config USB_HOST_IFX_B
+	bool "USB host mode on core 1 and 2"
+	help
+	Both cores run as host
+
+config USB_HOST_IFX_1
+	bool "USB host mode on core 1 only"
+	help
+	Core #1 runs as host
+
+config USB_HOST_IFX_2
+	bool "USB host mode on core 2 only"
+	help
+	Core #2 runs as host
+
+endchoice
+
+config USB_HOST_IFX_FORCE_USB11
+	bool "Forced USB1.1"
+	depends on USB_HOST_IFX
 	default n
 	help
 	force to be USB 1.1
 
-config USB_HOST_LTQ_WITH_HS_ELECT_TST
-	boolean "With HS_Electrical Test"
-	depends on USB_HOST_LTQ
+config USB_HOST_IFX_WITH_HS_ELECT_TST
+	bool "With HS_Electrical Test"
+	depends on USB_HOST_IFX
 	default n
 	help
 	With USBIF HSET routines
 
-config USB_HOST_LTQ_WITH_ISO
-	boolean "With ISO transfer"
-	depends on USB_HOST_LTQ
+config USB_HOST_IFX_WITH_ISO
+	bool "With ISO transfer"
+	depends on USB_HOST_IFX
 	default n
 	help
 	With USBIF ISO transfer
 
-config USB_HOST_LTQ_COC
-	boolean "CoC in USB Host"
-	depends on USB_HOST_LTQ
-	default n
-	help
-	With CoC on Host
-
 choice
-	prompt "Lantiq unaligned buffer policy"
-	depends on USB_HOST_LTQ
+	prompt "IFX unaligned buffer policy"
+	depends on USB_HOST_IFX
 	help
-	   Lantiq unaligned buffer policy
+	   IFX unaligned buffer policy
 
-config USB_HOST_LTQ_UNALIGNED_ADJ
-	boolean "Adjust"
+config USB_HOST_IFX_UNALIGNED_ADJ
+	bool "Adjust"
 	help
-	USB_HOST_LTQ_UNALIGNED_ADJ
+	USB_HOST_IFX_UNALIGNED_ADJ
 
-config USB_HOST_LTQ_UNALIGNED_CHK
-	boolean "Check-only"
+config USB_HOST_IFX_UNALIGNED_CHK
+	bool "Check-only"
 	help
-	USB_HOST_LTQ_UNALIGNED_CHK
+	USB_HOST_IFX_UNALIGNED_CHK
 
-config USB_HOST_LTQ_UNALIGNED_NONE
-	boolean "No process"
+config USB_HOST_IFX_UNALIGNED_NONE
+	bool "No process"
 	help
-	USB_HOST_LTQ_UNALIGNED_NONE
+	USB_HOST_IFX_UNALIGNED_NONE
 
 endchoice
 
 config USB_HOST_IFX_AVM_YIELD
-	bool "use AVM YIELD context with Lantiq USB HOST"
-	depends on USB_HOST_LTQ && SMP && VR9
-	default y
+	bool "use AVM YIELD context with IFX USB HOST"
+	depends on USB_HOST_IFX && SMP && (VR9 || AR10)
+	default n
 	help
-
+	With AVM YIELD on VR9 or AR10

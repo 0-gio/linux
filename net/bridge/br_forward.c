@@ -11,26 +11,18 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/kernel.h>
-#include <linux/kconfig.h>
 #include <linux/netdevice.h>
 #include <linux/netpoll.h>
 #include <linux/skbuff.h>
 #include <linux/if_vlan.h>
 #include <linux/netfilter_bridge.h>
-#include "br_private.h"
-#ifdef CONFIG_AVM_PA
-#include <linux/avm_pa.h>
-#include <net/addrconf.h>
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+#include <net/ipv6.h>
 #endif
+#include "br_private.h"
 
 static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb,
@@ -41,22 +33,12 @@ static int deliver_clone(const struct net_bridge_port *prev,
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
-#ifdef CONFIG_MACH_FUSIV
-	if (skb->dev == p->dev || p->state != BR_STATE_FORWARDING)
-		return 0;
-	if (skb->dev && p->dev) {
-		if ((strncmp(skb->dev->name, "nas", 3) == 0) &&
-			(strncmp(p->dev->name, "nas", 3) == 0)) {
-			return 0;
-		}
-	}
-	return 1;
-#endif
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
 		br_allowed_egress(p->br, nbp_get_vlan_info(p), skb) &&
 		p->state == BR_STATE_FORWARDING;
 }
 
+ 
 #ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
 static inline int br_forward_as_unicast(struct sk_buff *skb)
 {
@@ -158,6 +140,7 @@ int br_dev_queue_push_xmit(struct sk_buff *skb)
 
 int br_forward_finish(struct sk_buff *skb)
 {
+	skb_mark_priority(skb);
 	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
@@ -311,7 +294,6 @@ out:
 void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, bool unicast)
 {
 #ifdef CONFIG_AVM_PA
-	/* FIXME: Try to accelerate */
 	avm_pa_do_not_accelerate(skb);
 #endif
 	br_flood(br, skb, NULL, __br_deliver, unicast);
@@ -322,7 +304,6 @@ void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
 		      struct sk_buff *skb2, bool unicast)
 {
 #ifdef CONFIG_AVM_PA
-	/* FIXME: Try to accelerate */
 	avm_pa_do_not_accelerate(skb);
 #endif
 	br_flood(br, skb, skb2, __br_forward, unicast);
@@ -341,35 +322,6 @@ static void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 	struct net_bridge_port *prev = NULL;
 	struct net_bridge_port_group *p;
 	struct hlist_node *rp;
-	
-#ifdef CONFIG_AVM_PA
-	int acceleration_possible = 0;
-	/* Fix: JZ-16314: Only avm_pa-sessions for none-local multicast packets possible */
-	if (mdst) {
-		switch (skb->protocol) {
-			case htons(ETH_P_IP):
-#define NETORDER_IS_LOCAL_MCAST(i)    (((i) & htonl(0xFFFFFF00)) == htonl(0xE0000000)) /* 224.0.0.0/8 */
-#define NETORDER_IS_INETCTL_MCAST(i)  (((i) & htonl(0xFFFFFF00)) == htonl(0xE0000100)) /* 224.0.1.0/24 */
-#define NETORDER_IS_UPNP_MCAST(i)     (((i) & htonl(0xFFFF0000)) == htonl(0xEFFF0000)) /* 239.255.0.0/16 */
-				if (!NETORDER_IS_LOCAL_MCAST(mdst->addr.u.ip4) && 
-				    !NETORDER_IS_INETCTL_MCAST(mdst->addr.u.ip4) &&
-				    !NETORDER_IS_UPNP_MCAST(mdst->addr.u.ip4)) {
-					acceleration_possible = 1;
-				}
-				break;
-#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
-			case htons(ETH_P_IPV6):
-#if 0 /* TODO: Check IPv6-Multicast */
-				if (IPV6_ADDR_MC_SCOPE(&mdst->addr.u.ip6) > IPV6_ADDR_SCOPE_SITELOCAL)
-					acceleration_possible = 1;
-#endif
-				break;
-#endif
-		}
-	}
-	if (acceleration_possible == 0)
-		avm_pa_do_not_accelerate(skb);
-#endif /* CONFIG_AVM_PA */
 
 	rp = rcu_dereference(hlist_first_rcu(&br->router_list));
 	p = mdst ? rcu_dereference(mdst->ports) : NULL;
@@ -378,8 +330,8 @@ static void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 		struct net_bridge_port *port, *lport, *rport;
 
 		lport = p ? p->port : NULL;
-		rport = rp ? hlist_entry(rp, struct net_bridge_port, rlist) :
-			     NULL;
+        /*--- hlist_entry does not return 0, if rp is set ---*/
+		rport = rp ? hlist_entry(rp, struct net_bridge_port, rlist) : NULL;
 
 		port = (unsigned long)lport > (unsigned long)rport ?
 		       lport : rport;
@@ -423,6 +375,10 @@ out:
 void br_multicast_deliver(struct net_bridge_mdb_entry *mdst,
 			  struct sk_buff *skb)
 {
+#ifdef CONFIG_AVM_PA
+	/* Check if acceleration is possible here */
+	avm_pa_do_not_accelerate(skb);
+#endif
 	br_multicast_flood(mdst, skb, NULL, __br_deliver);
 }
 
@@ -430,15 +386,10 @@ void br_multicast_deliver(struct net_bridge_mdb_entry *mdst,
 void br_multicast_forward(struct net_bridge_mdb_entry *mdst,
 			  struct sk_buff *skb, struct sk_buff *skb2)
 {
+#ifdef CONFIG_AVM_PA
+	/* Check if acceleration is possible here */
+	avm_pa_do_not_accelerate(skb);
+#endif
 	br_multicast_flood(mdst, skb, skb2, __br_forward);
 }
 #endif
-
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_IGMP_SNOOP)
-EXPORT_SYMBOL(br_flood_forward);
-EXPORT_SYMBOL(br_forward_finish);
-#endif
-#if IS_ENABLED(CONFIG_MCAST_AP_SUPPORT)
-EXPORT_SYMBOL(br_forward);
-#endif
-

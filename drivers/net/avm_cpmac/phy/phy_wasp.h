@@ -21,7 +21,6 @@ int avmnet_phy_wasp_reg_write(avmnet_module_t *this, unsigned int addr, unsigned
 
 int avmnet_phy_wasp_lock(avmnet_module_t *this);
 void avmnet_phy_wasp_unlock(avmnet_module_t *this);
-int avmnet_phy_wasp_trylock(avmnet_module_t *this);
 void avmnet_phy_wasp_status_changed(avmnet_module_t *this, avmnet_module_t *child);
 int avmnet_phy_wasp_poll(avmnet_module_t *this);
 int avmnet_phy_wasp_setup_irq(avmnet_module_t *this, unsigned int on);
@@ -34,7 +33,6 @@ int avmnet_phy_wasp_powerdown(avmnet_module_t *this);
 void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value);
 unsigned int cpmac_magpie_mdio_read(unsigned short regadr, unsigned short phyadr);
 void cpmac_magpie_mdio_write(unsigned short regadr, unsigned short phyadr, unsigned short data);
-extern void (*cpmac_magpie_reset_cb_hook)(void); /*--- wird aufgerufen, 10 ms nachdem die WLan-CPU aus dem Reset geholt wurde ---*/
 
 typedef struct _phy_wasp_heartbeat_work
 {

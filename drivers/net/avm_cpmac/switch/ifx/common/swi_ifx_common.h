@@ -141,19 +141,19 @@
 #define DBG_ENABLE_MASK_ASSERT                  (1 << 2)
 #define DBG_ENABLE_MASK_DUMP_ATM_TX             (1 << 3)
 #define DBG_ENABLE_MASK_DUMP_ATM_RX             (1 << 4)
-#define DBG_ENABLE_MASK_DUMP_SKB_RX             (1 << 5)
-#define DBG_ENABLE_MASK_DUMP_SKB_TX             (1 << 6)
-#define DBG_ENABLE_MASK_DUMP_FLAG_HEADER        (1 << 7)
-#define DBG_ENABLE_MASK_DUMP_EG_HEADER          (1 << 8)
-#define DBG_ENABLE_MASK_DUMP_INIT               (1 << 9)
-#define DBG_ENABLE_MASK_MAC_SWAP                (1 << 10)
-#define DBG_ENABLE_MASK_DUMP_PMAC_HEADER        (1 << 11)
-#define DBG_ENABLE_MASK_DUMP_QOS                (1 << 12)
-#define DBG_ENABLE_MASK_DEBUG_DMA               (1 << 13)
-#define DBG_ENABLE_MASK_DEBUG_MAILBOX           (1 << 14)
-#define DBG_ENABLE_MASK_DEBUG_ALIGNMENT         (1 << 15)
-#define DBG_ENABLE_MASK_DEBUG_TRACE_PPA_DATA    (1 << 16)
-#define DBG_ENABLE_MASK_DEBUG_VDEV              (1 << 17)
+#define DBG_ENABLE_MASK_DUMP_SKB_RX             (1 << 8)
+#define DBG_ENABLE_MASK_DUMP_SKB_TX             (1 << 9)
+#define DBG_ENABLE_MASK_DUMP_FLAG_HEADER        (1 << 10)
+#define DBG_ENABLE_MASK_DUMP_EG_HEADER          (1 << 11)
+#define DBG_ENABLE_MASK_DUMP_INIT               (1 << 12)
+#define DBG_ENABLE_MASK_MAC_SWAP                (1 << 13)
+#define DBG_ENABLE_MASK_DUMP_PMAC_HEADER        (1 << 14)
+#define DBG_ENABLE_MASK_DUMP_QOS                (1 << 15)
+#define DBG_ENABLE_MASK_DEBUG_DMA               (1 << 16)
+#define DBG_ENABLE_MASK_DEBUG_MAILBOX           (1 << 17)
+#define DBG_ENABLE_MASK_DEBUG_ALIGNMENT         (1 << 18)
+#define DBG_ENABLE_MASK_DEBUG_TRACE_PPA_DATA    (1 << 19)
+#define DBG_ENABLE_MASK_DEBUG_VDEV              (1 << 20)
 #define DBG_ENABLE_MASK_ALL                     (DBG_ENABLE_MASK_ERR | DBG_ENABLE_MASK_DEBUG_PRINT | DBG_ENABLE_MASK_ASSERT \
                                                 | DBG_ENABLE_MASK_DUMP_SKB_RX | DBG_ENABLE_MASK_DUMP_SKB_TX                 \
                                                 | DBG_ENABLE_MASK_DUMP_PMAC_HEADER | DBG_ENABLE_MASK_DUMP_FLAG_HEADER \
@@ -225,7 +225,6 @@ extern struct avm_pa_virt_tx_dev *ppa_virt_tx_devs[MAX_PPA_PUSHTHROUGH_DEVICES];
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-#ifdef CONFIG_AVM_PA
 extern int ifx_ppa_try_to_accelerate( avm_pid_handle pid_handle, struct sk_buff *skb );
 
 extern int ifx_ppa_alloc_virtual_rx_device( avm_pid_handle pid_handle );
@@ -234,9 +233,6 @@ extern int ifx_ppa_free_virtual_rx_device( avm_pid_handle pid_handle );
 extern int ifx_ppa_free_virtual_tx_device( avm_pid_handle pid_handle );
 
 extern void ifx_ppa_show_virtual_devices(struct seq_file *seq);
-
-#endif /* CONFIG_AVM_PA */
-
 
 extern int (*ppa_pushthrough_hook)(uint32_t, struct sk_buff*, int32_t , uint32_t);
 /*------------------------------------------------------------------------------------------*\
@@ -279,18 +275,16 @@ extern int check_if_avmnet_enables_ppa(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-void init_avm_dev_lookup(void);
-avmnet_device_t *mac_nr_to_avm_dev(int mac_nr);
-avmnet_device_t *macvlan2avm_dev(int mac_nr, unsigned short vlanID);
 int avm_dev_to_mac_nr(avmnet_device_t *avm_dev);
-unsigned int speed_on_mac_nr( int mac_nr );
+avmnet_device_t *mac_nr_to_avm_dev(int mac_nr);
 
 /*------------------------------------------------------------------------------------------*\
  * some static functions for all datapath drivers...
 \*------------------------------------------------------------------------------------------*/
 
 static inline int get_eth_port(struct net_device *dev) {
-    avmnet_netdev_priv_t *priv = netdev_priv( dev );
+    avmnet_netdev_priv_t *priv = NULL;
+    priv = netdev_priv( dev );
 	return priv->lantiq_device_index;
 }
 

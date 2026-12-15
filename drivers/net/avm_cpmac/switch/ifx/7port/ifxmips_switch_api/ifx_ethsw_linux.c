@@ -215,13 +215,11 @@ static long ifx_ethsw_ioctl(struct file *file, unsigned int cmd, unsigned long a
 */
 static int IFX_ETHSW_Open( struct inode *inode, struct file *filp )
 {
+	unsigned int minorNum, majorNum;
 	IFX_ETHSW_devoneData_t *p;
-	unsigned int minorNum;
-    /*--- unsigned int majorNum; ---*/
 
-	/*--- majorNum = MAJOR(inode->i_rdev); ---*/
 	minorNum = MINOR(inode->i_rdev);
-	/*--- majorNum = MAJOR(inode->i_rdev); ---*/
+	majorNum = MAJOR(inode->i_rdev);
 	p = kmalloc(sizeof(IFX_ETHSW_devoneData_t), GFP_KERNEL);
     if (!p) {
     	IFXOS_PRINT_INT_RAW(KERN_INFO "IFX_ETHSW_Open: kmalloc failed\n\r");
@@ -301,7 +299,8 @@ IFX_void_t *IFX_ETHSW_IOCTL_WrapperInit(IFX_ETHSW_IOCTL_wrapperInit_t *pInit)
     if (!pDev->pIoctlHandle) {
     	IFXOS_PRINT_INT_RAW(KERN_INFO "IFX_ETHSW_Open: kmalloc failed\n\r");
     	if(pDev) kfree(pDev);
-    	return NULL;
+    	pDev = IFX_NULL;
+    	return (pDev->pIoctlHandle);
     }
     pDev->pIoctlHandle->pLlTable = pInit->pLlTable;
  	pDev->pIoctlHandle->default_handler = pInit->default_handler;
@@ -323,20 +322,20 @@ IFX_void_t *IFX_ETHSW_IOCTL_WrapperInit(IFX_ETHSW_IOCTL_wrapperInit_t *pInit)
 */
 IFX_return_t IFX_ETHSW_IOCTL_WrapperDeviceAdd(IFX_ETHSW_IOCTL_WRAPPER_CTX_t *pIoctlDev, IFX_void_t *pCoreDev, IFX_uint8_t nMinorNum)
 {
-    if ( nMinorNum < IFX_ETHSW_DEV_MAX ) {
-        pIoctlDev->pEthSWDev[nMinorNum] = pCoreDev;
-        if ( !nMinorNum )
-            pIoctlDev->bInternalSwitch = IFX_TRUE;
-        else /* other than 0 means external switch */
-            pIoctlDev->nExternalSwitchNum++;
-
+	if ( nMinorNum > IFX_ETHSW_DEV_MAX ) {
+		IFXOS_PRINT_INT_RAW("ERROR: (Device number: %d) %s:%s:%d \n",nMinorNum, __FILE__, __FUNCTION__, __LINE__);
+		return IFX_ERROR;
+	}
+	pIoctlDev->pEthSWDev[nMinorNum] = pCoreDev;
+	if ( !nMinorNum )
+		pIoctlDev->bInternalSwitch = IFX_TRUE;
+	else /* other than 0 means external switch */
+		pIoctlDev->nExternalSwitchNum++;
+    
 #ifdef DEBUG_LINUX_WRAPPER
-        IFXOS_PRINT_INT_RAW("\n Device Number  = %d\n\n", nMinorNum);
+    IFXOS_PRINT_INT_RAW("\n Device Number  = %d\n\n", nMinorNum);
 #endif
-        return IFX_SUCCESS;
-    }
-    IFXOS_PRINT_INT_RAW("ERROR: (Device number: %d) %s:%s:%d \n",nMinorNum, __FILE__, __FUNCTION__, __LINE__);
-    return IFX_ERROR;
+    return IFX_SUCCESS;
 }
 
 /**
@@ -354,7 +353,7 @@ IFX_return_t IFX_ETHSW_IOCTL_WrapperCleanUp(IFX_void_t)
 			pDev->pIoctlHandle = IFX_NULL;
 		}
 		kfree(pDev);
-		pIOCTL_Wrapper_Ctx = IFX_NULL;
+		pDev = IFX_NULL;
 	}
     return IFX_SUCCESS;
 }

@@ -24,7 +24,6 @@
 #if defined(CONFIG_LANTIQ)
 #include <ifx_yield.h>
 #endif/*--- #if defined(CONFIG_LANTIQ) ---*/
-#if !defined(CONFIG_MACH_FUSIV)
 #define YIELD_MAX_TC            2
 
 #define YIELD_HANDLED           1
@@ -43,10 +42,8 @@ int free_yield_handler(int signal, void *ref);
 
 /*--------------------------------------------------------------------------------*\
  * tell me if we in any yield instead linux context
- * ret: 0 no yield-context
- *      <any> - 1: thread-number
 \*--------------------------------------------------------------------------------*/
-extern int is_yield_context(void);
+int is_yield_context(void);
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -66,8 +63,4 @@ int yield_context_init_on(int cpu, unsigned int yield_tc, unsigned int yield_mas
  * same as cat /proc/yield/stat - but dump as printk
 \*--------------------------------------------------------------------------------*/
 void yield_context_dump(void);
-#else // !defined(CONFIG_MACH_FUSIV)
-#define is_yield_context() (0)
-
-#endif // !defined(CONFIG_MACH_FUSIV)
 #endif/*--- #ifndef __yield_context_h__ ---*/

@@ -10,7 +10,7 @@
 #
 # $Id: Makefile 1.4 2003/12/16 08:28:16Z mpommerenke Exp $
 
-EXTRA_CFLAGS += -DFLASH_FS_INDEX -fno-inline
+EXTRA_CFLAGS += -DFLASH_FS_INDEX
 
 # Each configuration option enables a list of files.
 
@@ -19,8 +19,6 @@ obj-$(CONFIG_TFFS3)	+= tffs_init.o tffs_fops.o \
 
 obj-$(CONFIG_TFFS_DEV_MTDNAND) += tffs_nand.o
 obj-$(CONFIG_TFFS_DEV_LEGACY) += tffs_legacy.o
-obj-$(CONFIG_TFFS_DEV_REMOTE) += tffs_remote.o tffs_remote_srv.o
-obj-$(CONFIG_TFFS_DEV_CACHE) += tffs_cache.o
 obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o
 
 #obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o
@@ -31,19 +29,3 @@ endif
 ifdef CONFIG_AR10
 #obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_lantiq.o
 endif
-
-extra-y         += supportdata
-
-quiet_cmd_install = INSTALL $< -> $@
-      cmd_install = ( test -d $(dir $@) || mkdir -p $(dir $@) ) && cp -p $< $@
-
-quiet_cmd_set_executable = CHMOD+x $@
-      cmd_set_executable = chmod +x $@
-      
-$(INSTALL_MOD_PATH)/bin/supportdata.tffs: $(src)/supportdata.tffs
-	$(call if_changed,install)
-	$(call if_changed,set_executable)
-
-PHONY+=$(obj)/supportdata
-$(obj)/supportdata: $(INSTALL_MOD_PATH)/bin/supportdata.tffs
-      

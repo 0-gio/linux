@@ -6,13 +6,14 @@
 #include <linux/device.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/security.h>
 
 #include <asm/cpu.h>
 #include <asm/processor.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
+#include <asm/system.h>
 #include <asm/hardirq.h>
 #include <asm/mmu_context.h>
 #include <asm/mipsmtregs.h>
@@ -30,11 +31,7 @@ static int __init maxvpes(char *str)
 
 __setup("maxvpes=", maxvpes);
 
-#ifdef CONFIG_MIPS_MT_TC_LIMIT
-int tclimit = CONFIG_MIPS_MT_TC_LIMIT;
-#else
 int tclimit;
-#endif
 
 static int __init maxtcs(char *str)
 {
@@ -44,6 +41,92 @@ static int __init maxtcs(char *str)
 }
 
 __setup("maxtcs=", maxtcs);
+
+#ifdef CONFIG_IFX_VPE_EXT
+int stlb;
+
+static int __init istlbshared(char *str)
+{
+       get_option(&str, &stlb);
+
+       return 1;
+}
+
+__setup("vpe_tlb_shared=", istlbshared);
+
+int vpe0_wired;
+
+static int __init vpe0wired(char *str)
+{
+       get_option(&str, &vpe0_wired);
+
+       return 1;
+}
+
+__setup("vpe0_wired_tlb_entries=", vpe0wired);
+
+int vpe1_wired;
+
+static int __init vpe1wired(char *str)
+{
+       get_option(&str, &vpe1_wired);
+
+       return 1;
+}
+
+__setup("vpe1_wired_tlb_entries=", vpe1wired);
+
+#ifdef CONFIG_MIPS_MT_SMTC
+extern int nostlb;
+#endif
+void configure_tlb(void)
+{
+               int vpeflags, tcflags, tlbsiz;
+        unsigned int config1val;
+       vpeflags = dvpe();
+       tcflags = dmt();
+       write_c0_vpeconf0((read_c0_vpeconf0() | VPECONF0_MVP));
+       write_c0_mvpcontrol((read_c0_mvpcontrol() | MVPCONTROL_VPC));
+       mips_ihb();
+       //printk("stlb = %d, vpe0_wired = %d vpe1_wired=%d\n", stlb,vpe0_wired, vpe1_wired);
+       if (stlb) {
+                if (!(read_c0_mvpconf0() & MVPCONF0_TLBS)) {
+                       emt(tcflags);
+                        evpe(vpeflags);
+                        return;
+                }
+
+               write_c0_mvpcontrol(read_c0_mvpcontrol() | MVPCONTROL_STLB);
+               write_c0_wired(vpe0_wired + vpe1_wired);
+                if (((read_vpe_c0_config() & MIPS_CONF_MT) >> 7) == 1) {
+                        config1val = read_vpe_c0_config1();
+                        tlbsiz = (((config1val >> 25) & 0x3f) + 1);
+                        if (tlbsiz > 64)
+                                tlbsiz = 64;
+                        cpu_data[0].tlbsize = current_cpu_data.tlbsize = tlbsiz;
+                }
+
+       }
+       else {
+               write_c0_mvpcontrol(read_c0_mvpcontrol() & ~MVPCONTROL_STLB);
+               write_c0_wired(vpe0_wired);
+       }
+
+       ehb();
+       write_c0_mvpcontrol((read_c0_mvpcontrol() & ~MVPCONTROL_VPC));
+       ehb();
+        local_flush_tlb_all();
+
+       printk("Wired TLB entries for Linux read_c0_wired() = %d\n", read_c0_wired());
+#ifdef CONFIG_MIPS_MT_SMTC
+       nostlb = !stlb;
+#endif
+       emt(tcflags);
+       evpe(vpeflags);
+}
+
+#endif
+
 
 /*
  * Dump new MIPS MT state for the core. Does not leave TCs halted.
@@ -67,74 +150,124 @@ void mips_mt_regdump(unsigned long mvpctl)
 
 	local_irq_save(flags);
 	vpflags = dvpe();
-	printk(KERN_EMERG"=== MIPS MT State Dump ===\n");
-	printk(KERN_EMERG"-- Global State --\n");
-	printk(KERN_EMERG"   MVPControl Passed: %08lx\n", mvpctl);
-	printk(KERN_EMERG"   MVPControl Read: %08lx\n", vpflags);
-	printk(KERN_EMERG"   MVPConf0 : %08lx\n", (mvpconf0 = read_c0_mvpconf0()));
+	printk("=== MIPS MT State Dump ===\n");
+	printk("-- Global State --\n");
+	printk("   MVPControl Passed: %08lx\n", mvpctl);
+	printk("   MVPControl Read: %08lx\n", vpflags);
+	printk("   MVPConf0 : %08lx\n", (mvpconf0 = read_c0_mvpconf0()));
 	nvpe = ((mvpconf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1;
 	ntc = ((mvpconf0 & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1;
-	printk(KERN_EMERG"-- per-VPE State --\n");
+	printk("-- per-VPE State --\n");
 	for (i = 0; i < nvpe; i++) {
 		for (tc = 0; tc < ntc; tc++) {
 			settc(tc);
 			if ((read_tc_c0_tcbind() & TCBIND_CURVPE) == i) {
-				printk(KERN_EMERG"  VPE %d\n", i);
-				printk(KERN_EMERG"   VPEControl : %08lx\n",
+				printk("  VPE %d\n", i);
+				printk("   VPEControl : %08lx\n",
 				       read_vpe_c0_vpecontrol());
-				printk(KERN_EMERG"   VPEConf0 : %08lx\n",
+				printk("   VPEConf0 : %08lx\n",
 				       read_vpe_c0_vpeconf0());
-				printk(KERN_EMERG"   VPE%d.Status : %08lx\n",
+				printk("   VPE%d.Status : %08lx\n",
 				       i, read_vpe_c0_status());
-				printk(KERN_EMERG"   VPE%d.EPC : %08lx %pS\n",
+				printk("   VPE%d.EPC : %08lx %pS\n",
 				       i, read_vpe_c0_epc(),
 				       (void *) read_vpe_c0_epc());
-				printk(KERN_EMERG"   VPE%d.Cause : %08lx\n",
+				printk("   VPE%d.Cause : %08lx\n",
 				       i, read_vpe_c0_cause());
-				printk(KERN_EMERG"   VPE%d.Config7 : %08lx\n",
+				printk("   VPE%d.Config7 : %08lx\n",
 				       i, read_vpe_c0_config7());
 				break; /* Next VPE */
 			}
 		}
 	}
-	printk(KERN_EMERG"-- per-TC State --\n");
+	printk("-- per-TC State --\n");
 	for (tc = 0; tc < ntc; tc++) {
 		settc(tc);
 		if (read_tc_c0_tcbind() == read_c0_tcbind()) {
 			/* Are we dumping ourself?  */
 			haltval = 0; /* Then we're not halted, and mustn't be */
 			tcstatval = flags; /* And pre-dump TCStatus is flags */
-			printk(KERN_EMERG"  TC %d (current TC with VPE EPC above)\n", tc);
+			printk("  TC %d (current TC with VPE EPC above)\n", tc);
 		} else {
 			haltval = read_tc_c0_tchalt();
 			write_tc_c0_tchalt(1);
 			tcstatval = read_tc_c0_tcstatus();
-			printk(KERN_EMERG"  TC %d\n", tc);
+			printk("  TC %d\n", tc);
 		}
-		printk(KERN_EMERG"   TCStatus : %08lx\n", tcstatval);
-		printk(KERN_EMERG"   TCBind : %08lx\n", read_tc_c0_tcbind());
-		printk(KERN_EMERG"   TCRestart : %08lx %pS\n",
+		printk("   TCStatus:  %08lx\n", tcstatval);
+		printk("   TCBind:    %08lx\n", read_tc_c0_tcbind());
+		printk("   TCRestart: %08lx %pS\n",
 		       read_tc_c0_tcrestart(), (void *) read_tc_c0_tcrestart());
-		printk(KERN_EMERG"   TCHalt : %08lx\n", haltval);
-		printk(KERN_EMERG"   TCContext : %08lx\n", read_tc_c0_tccontext());
-#if defined(CONFIG_AVM_ENHANCED)
+		printk("   TCHalt:    %08lx\n", haltval);
+		printk("   TCContext: %08lx\n", read_tc_c0_tccontext());
         if(!haltval) {
-            printk(KERN_EMERG"   SP:        %08lx\n", read_tc_gpr_sp());
-            printk(KERN_EMERG"   GP:        %08lx\n", read_tc_gpr_gp());
-            printk(KERN_EMERG"   RA:        %08lx %pS\n", read_tc_gpr_ra(), (void *)read_tc_gpr_ra());
+            printk("   SP:        %08lx\n", read_tc_gpr_sp());
+            printk("   GP:        %08lx\n", read_tc_gpr_gp());
+            printk("   RA:        %08lx %pS\n", read_tc_gpr_ra(), (void *)read_tc_gpr_ra());
         }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 		if (!haltval)
 			write_tc_c0_tchalt(0);
 	}
 #ifdef CONFIG_MIPS_MT_SMTC
-/*--- 	smtc_soft_dump(); ---*/
+	smtc_soft_dump();
 #endif /* CONFIG_MIPT_MT_SMTC */
-	printk(KERN_EMERG"===========================\n");
+	printk("===========================\n");
 	evpe(vpflags);
 	local_irq_restore(flags);
 }
 
+/*--------------------------------------------------------------------------------*\
+ * ret: -1 invalid tc
+ *       1 tc is halted
+\*--------------------------------------------------------------------------------*/
+int mips_mt_prepare_frametrace(unsigned int tc, struct pt_regs *regs) {
+	unsigned long flags;
+	unsigned long vpflags;
+	unsigned long mvpconf0;
+	int ntc;
+	int ret = 0;
+	unsigned long haltval;
+#ifdef CONFIG_MIPS_MT_SMTC
+	void smtc_soft_dump(void);
+#endif /* CONFIG_MIPT_MT_SMTC */
+
+    memset(regs, 0, sizeof(*regs));
+	local_irq_save(flags);
+	vpflags = dvpe();
+	mvpconf0 = read_c0_mvpconf0();
+	ntc = ((mvpconf0 & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1;
+    if(tc >= ntc) {
+        ret = -1;
+        goto end_mt_prepare_registers;
+    }
+    settc(tc);
+	if (read_tc_c0_tcbind() == read_c0_tcbind()) {
+        /*--- printk(KERN_ERR "[%s]: read_tc_c0_tcbind() == read_c0_tcbind()\n", __FUNCTION__); ---*/
+        /* Are we dumping ourself?  */
+		haltval = 0; /* Then we're not halted, and mustn't be */
+        /*--- goto end_mt_prepare_registers; ---*/
+    } else {
+        haltval = read_tc_c0_tchalt();
+        /*--- printk(KERN_ERR "[%s]: %ld = read_tc_c0_tchalt()\n", __FUNCTION__, read_tc_c0_tchalt()); ---*/
+        write_tc_c0_tchalt(1);
+        ret = haltval;
+    }
+    /*--- regs->regs[28] = read_tc_gpr_gp(); ---*/
+    regs->regs[29] = read_tc_gpr_sp();
+    regs->regs[31] = read_tc_gpr_ra();
+    regs->cp0_epc =  read_tc_c0_tcrestart();  /*--- pc ---*/
+    /*--- printk("%s: $28 %08lx $29 %08lx $31 %08lx PC=%08lx\n", __func__, regs->regs[28], regs->regs[29], regs->regs[31], regs->cp0_epc); ---*/
+	if (!haltval) {
+        write_tc_c0_tchalt(0);
+    }
+end_mt_prepare_registers:
+#ifdef CONFIG_MIPS_MT_SMTC
+	smtc_soft_dump();
+#endif /* CONFIG_MIPT_MT_SMTC */
+	evpe(vpflags);
+	local_irq_restore(flags);
+    return ret;
+}
 static int mt_opt_norps;
 static int mt_opt_rpsctl = -1;
 static int mt_opt_nblsu = -1;
@@ -297,6 +430,9 @@ void mips_mt_set_cpuoptions(void)
 		printk("Mapped %ld ITC cells starting at 0x%08x\n",
 			((itcblkgrn & 0x7fe00000) >> 20), itc_base);
 	}
+#ifdef CONFIG_IFX_VPE_EXT
+        configure_tlb();
+#endif
 }
 
 /*

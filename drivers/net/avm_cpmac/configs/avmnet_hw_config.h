@@ -29,11 +29,6 @@
 #include "config_HW185.h"
 #include "config_HW202.h"
 #include "config_HW209.h"
-#include "config_HW218.h"
-#endif
-
-#if defined(CONFIG_VR9) && defined(CONFIG_ATHRS17_PHY)
-#include "config_HW223.h"
 #endif
 
 #if defined(CONFIG_AR9)
@@ -45,6 +40,7 @@
 #if defined(CONFIG_AR10)
 #include "config_HW192.h"
 #include "config_HW198.h"
+#include "config_HW211.h"
 #endif
 
 #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR724x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_AR724X)) 
@@ -67,20 +63,8 @@
 #endif
 
 #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X))
-#define WLAN_PROD_TEST 254
 #include "config_HW215.h"
 #include "config_HW216.h"
-#include "config_HW222.h"
-#include "config_HW222wtest.h"
-#endif
-
-#if (defined(CONFIG_ARCH_QCOM))
-#include "config_HW211.h"
-#endif
-
-#if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA956x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA956X))
-/*--- #include "config_HW217.h" ---*/
-#include "config_HW219.h"
 #endif
 
 #ifndef NUM_ENTITY
@@ -136,6 +120,12 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .config = &hw198_avmnet,
         .nr_avm_devices = NUM_ENTITY( hw198_avmnet_avm_devices ),
         .avm_devices = hw198_avmnet_avm_devices
+    },
+    {
+        .hw_id = 211,
+        .config = &hw211_avmnet,
+        .nr_avm_devices = NUM_ENTITY( hw211_avmnet_avm_devices ),
+        .avm_devices = hw211_avmnet_avm_devices
     },
 #endif // defined(CONFIG_AR10)
 
@@ -223,23 +213,7 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .nr_avm_devices = NUM_ENTITY( hw185_avmnet_avm_devices ),
         .avm_devices = hw185_avmnet_avm_devices
     },
-    {
-         // 7430
-        .hw_id = 218,
-        .config = &hw218_avmnet,
-        .nr_avm_devices = NUM_ENTITY( hw218_avmnet_avm_devices ),
-        .avm_devices = hw218_avmnet_avm_devices
-    },
 #endif // defined(CONFIG_VR9)
-#if defined(CONFIG_VR9) && defined(CONFIG_ATHRS17_PHY)
-    {
-         // 7490-Fiber
-        .hw_id = 223,
-        .config = &hw223_avmnet,
-        .nr_avm_devices = NUM_ENTITY( hw223_avmnet_avm_devices ),
-        .avm_devices = hw223_avmnet_avm_devices
-    },
-#endif
 #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_AR724x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_AR724X))
     {
         // 300E
@@ -324,11 +298,11 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .avm_devices = avmnet_hw205_avm_devices
     },
     {
-        // Repeater AC (wie Repeater DVBC) 
+        // Repeater AC (wie Repeater 450) 
         .hw_id = 206,
-        .config = &avmnet_hw205,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw205_avm_devices ),
-        .avm_devices = avmnet_hw205_avm_devices
+        .config = &avmnet_hw200,
+        .nr_avm_devices = NUM_ENTITY( avmnet_hw200_avm_devices ),
+        .avm_devices = avmnet_hw200_avm_devices
     },
     {
         // 6820 LTE (qca9558 rgmii)
@@ -353,51 +327,8 @@ struct avmnet_hw_config_entry_struct avmnet_hw_config_table[] =
         .nr_avm_devices = NUM_ENTITY( avmnet_hw216_avm_devices ),
         .avm_devices = avmnet_hw216_avm_devices
     },
-    {
-        // Powerline 1240
-        .hw_id = 222,
-        .config = &avmnet_HW222,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw222_avm_devices ),
-        .avm_devices = avmnet_hw222_avm_devices
-    },
-    {
-        // Powerline 1240 WLAN_PROD_TEST
-        .hw_id = 222,
-        .hw_sub_id = WLAN_PROD_TEST,
-        .config = &avmnet_HW222_wlanprodtest,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw222_wlanprodtest_avm_devices ),
-        .avm_devices = avmnet_hw222_wlanprodtest_avm_devices
-    },
+
 #endif /*--- #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA953x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA953X)) ---*/
-
-#if (defined(CONFIG_ARCH_QCOM)) /* includes Akronite-based FB4080 */
-    {
-        /* F!B 4080 */
-        .hw_id = 211,
-        .config = &avmnet_hw211,
-        .nr_avm_devices = NUM_ENTITY(avmnet_hw211_avm_devices),
-        .avm_devices = avmnet_hw211_avm_devices,
-    },
-#endif
-
-#if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA956x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA956X))
-#if 0
-    {
-        // Fritzbox 4020
-        .hw_id = 217,
-        .config = &avmnet_HW217,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw217_avm_devices ),
-        .avm_devices = avmnet_hw217_avm_devices
-    },
-#endif
-    {
-        // Fritzbox 4020
-        .hw_id = 219,
-        .config = &avmnet_HW219,
-        .nr_avm_devices = NUM_ENTITY( avmnet_hw219_avm_devices ),
-        .avm_devices = avmnet_hw219_avm_devices
-    },
-#endif /*--- #if (defined(CONFIG_MACH_ATHEROS) && defined(CONFIG_MACH_QCA956x)) || (defined(CONFIG_ATH79) && defined(CONFIG_SOC_QCA956X)) ---*/
 };
 
 #endif

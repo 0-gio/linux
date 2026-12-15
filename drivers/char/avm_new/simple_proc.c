@@ -17,7 +17,6 @@ static void *PDE_DATA(const struct inode *inode)
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#ifndef CONFIG_MACH_BCM963138
 static int single_open_size(struct file *file, int (*show)(struct seq_file *, void *),
                 void *data, size_t size)
 {
@@ -34,7 +33,6 @@ static int single_open_size(struct file *file, int (*show)(struct seq_file *, vo
         ((struct seq_file *)file->private_data)->size = size;
         return 0;
 }
-#endif
 #endif
 /* ----------------------------------------------------------------- */
 

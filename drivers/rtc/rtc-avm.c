@@ -390,7 +390,7 @@ static int avm_rtc_probe(struct platform_device *plat_dev) {
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int avm_rtc_remove(struct platform_device *plat_dev) {
+static int __devexit avm_rtc_remove(struct platform_device *plat_dev) {
 	struct rtc_device *rtc = platform_get_drvdata(plat_dev);
 
     if(avm_rtc_timer_inuse) {
@@ -409,7 +409,7 @@ static int avm_rtc_remove(struct platform_device *plat_dev) {
 \*--------------------------------------------------------------------------------*/
 static struct platform_driver avm_driver = {
 	.probe	= avm_rtc_probe,
-	.remove = avm_rtc_remove,
+	.remove = __devexit_p(avm_rtc_remove),
 	.driver = {
 		.name = "rtc-avm",
 		.owner = THIS_MODULE,

@@ -28,20 +28,15 @@
 
 #define IFX_EBU_ENABLE 		1 
 
-#ifdef CONFIG_AR10 
 #if defined (CONFIG_NAND_CS0) 
 #define NAND_PHYS_BASE_CS0          0x10000000 
 #define NAND_BASE_ADDRESS_CS0       (NAND_PHYS_BASE_CS0 | KSEG1) 
 #define NAND_BASE_ADDRESS 	        NAND_BASE_ADDRESS_CS0 
-#elif defined (CONFIG_NAND_CS1) 
+#else
 #define NAND_PHYS_BASE_CS1	        0x14000000	 
 #define NAND_BASE_ADDRESS_CS1       (NAND_PHYS_BASE_CS1 | KSEG1) 
 #define NAND_BASE_ADDRESS	        NAND_BASE_ADDRESS_CS1 
 #endif  /* CONFIG_NAND_CSx */ 
-#else 
-#define NAND_PHYS_BASE              0x14000000 
-#define NAND_BASE_ADDRESS           (NAND_PHYS_BASE | KSEG1) 
-#endif /* CONFIG_AR10 */ 
 
 #define NAND_WRITE(addr, val)     *((volatile u8*)(NAND_BASE_ADDRESS | (addr))) = val; mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0)
 #define NAND_READ(addr, val)      val = *((volatile u8*)(NAND_BASE_ADDRESS | (addr))); mb(); while((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_WR_C) == 0) 
@@ -54,8 +49,7 @@
 #define RESET_CHIP()            { \
                                     NAND_READY_CLEAR; \
                                     WRITE_NAND_COMMAND(NAND_CMD_RESET); \
-                                    while( ! NAND_READY_BY_E); \
-                                    while( ! NAND_READY); \
+                                    while( ! (*IFX_EBU_NAND_WAIT & IFX_EBU_NAND_WAIT_BY_E)); \
                                 }
 
 #define NAND_READY        ((IFX_REG_R32(IFX_EBU_NAND_WAIT) & IFX_EBU_NAND_WAIT_RD) == IFX_EBU_NAND_WAIT_RD)
@@ -133,7 +127,7 @@ u8 ifx_hsnand_512_bbt_pattern[] = {0xff};
 
 #if defined(CONFIG_MTD_IFX_MLCNAND)
 struct nand_bbt_descr ifx_nand_main_desc_8192 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_LASTBLOCK, 
     .offs = 264, 
     .len = 4, 
@@ -143,7 +137,7 @@ struct nand_bbt_descr ifx_nand_main_desc_8192 = {
 }; 
  
 struct nand_bbt_descr ifx_nand_mirror_desc_8192 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_LASTBLOCK, 
     .offs = 264, 
     .len = 4, 
@@ -153,7 +147,7 @@ struct nand_bbt_descr ifx_nand_mirror_desc_8192 = {
 }; 
  
 struct nand_bbt_descr ifx_nand_main_desc_4096 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_LASTBLOCK, 
     .offs = 136, 
     .len = 4, 
@@ -163,7 +157,7 @@ struct nand_bbt_descr ifx_nand_main_desc_4096 = {
 }; 
  
 struct nand_bbt_descr ifx_nand_mirror_desc_4096 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_LASTBLOCK, 
     .offs = 136, 
     .len = 4, 
@@ -175,7 +169,7 @@ struct nand_bbt_descr ifx_nand_mirror_desc_4096 = {
 #endif /* CONFIG_MTD_IFX_MLCNAND */
 
 struct nand_bbt_descr ifx_hsnand_main_desc_2048 = {
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH
                | NAND_BBT_VERSION,
     .offs = 0,
     .len = 1,
@@ -185,7 +179,7 @@ struct nand_bbt_descr ifx_hsnand_main_desc_2048 = {
 };
 
 struct nand_bbt_descr ifx_hsnand_mirror_desc_2048 = {
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH
                | NAND_BBT_VERSION,
     .offs = 0,
     .len = 1,
@@ -195,7 +189,7 @@ struct nand_bbt_descr ifx_hsnand_mirror_desc_2048 = {
 };
 
 struct nand_bbt_descr ifx_hsnand_main_desc_512 = {
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH
                | NAND_BBT_ABSPAGE | NAND_BBT_VERSION,
     .offs = 15,
     .len = 1,
@@ -206,7 +200,7 @@ struct nand_bbt_descr ifx_hsnand_main_desc_512 = {
 };
 
 struct nand_bbt_descr ifx_hsnand_mirror_desc_512 = {
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH
                | NAND_BBT_ABSPAGE | NAND_BBT_VERSION,
     .offs = 15,
     .len = 1,
@@ -217,7 +211,7 @@ struct nand_bbt_descr ifx_hsnand_mirror_desc_512 = {
 };
 
 struct nand_bbt_descr ifx_nand_main_desc_2048 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_LASTBLOCK, 
     .offs = 59, 
     .len = 4, 
@@ -227,7 +221,7 @@ struct nand_bbt_descr ifx_nand_main_desc_2048 = {
 }; 
  
 struct nand_bbt_descr ifx_nand_mirror_desc_2048 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_VERSION | NAND_BBT_LASTBLOCK, 
     .offs = 59, 
     .len = 4, 
@@ -237,7 +231,7 @@ struct nand_bbt_descr ifx_nand_mirror_desc_2048 = {
 }; 
  
 struct nand_bbt_descr ifx_nand_main_desc_512 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_ABSPAGE | NAND_BBT_LASTBLOCK, 
     .offs = 15, 
     .len = 1, 
@@ -248,7 +242,7 @@ struct nand_bbt_descr ifx_nand_main_desc_512 = {
 }; 
  
 struct nand_bbt_descr ifx_nand_mirror_desc_512 = { 
-    .options = NAND_BBT_CREATE | NAND_BBT_WRITE 
+    .options = NAND_BBT_CREATE | NAND_BBT_WRITE | NAND_BBT_SEARCH 
                | NAND_BBT_2BIT | NAND_BBT_ABSPAGE | NAND_BBT_LASTBLOCK, 
     .offs = 15, 
     .len = 1, 
@@ -487,8 +481,8 @@ struct nand_ecclayout oobinfo_512_generic  = {
         .eccbytes = 6,
         .eccpos = {0, 1, 2, 3, 6, 7},
         .oobfree = {
-                {.offset = 8,
-                 .length = 8}}
+                { .offset = 8, . length = 8 }
+        }
 };
 
 struct nand_ecclayout oobinfo_2048_generic = {
@@ -576,15 +570,14 @@ struct ifx_nand_info {
     unsigned int eccsize;
     unsigned int eccbytes;
     struct nand_ecclayout *chip_ecclayout;
-    unsigned int eccstrength;
 };
 
 struct ifx_nand_info ifx_chip_info[] = {
-    { 0x2cf1, 5, NAND_ECC_HW,   512, 0, &nand_oob_64_NANDwithHWEcc, 4 }, /*--- Micron ---*/
-    { 0x2cdc, 5, NAND_ECC_HW,   512, 0, &nand_oob_64_NANDwithHWEcc, 4 }, /*--- Micron ---*/
-    { 0x98f1, 5, NAND_ECC_HW,   256, 3, &oobinfo_2048_generic,      4 }, /*--- Toshiba ---*/
-    { 0x98dc, 5, NAND_ECC_HW,   256, 3, &oobinfo_4096_generic,      4 }, /*--- Toshiba 512MB 4k Page ---*/
-    {      0, 0, NAND_ECC_SOFT, 256, 3, &oobinfo_2048_generic,      1 }, /*--- wird als default gesetzt ---*/
+    { 0x2cf1, 5, NAND_ECC_HW,   512, 0, &nand_oob_64_NANDwithHWEcc },   /*--- Micron ---*/
+    { 0x2cdc, 5, NAND_ECC_HW,   512, 0, &nand_oob_64_NANDwithHWEcc },   /*--- Micron ---*/
+    { 0x98f1, 5, NAND_ECC_HW,   256, 3, &oobinfo_2048_generic },        /*--- Toshiba ---*/
+    { 0x98dc, 5, NAND_ECC_HW,   256, 3, &oobinfo_4096_generic },        /*--- Toshiba 512MB 4k Page ---*/
+    {      0, 0, NAND_ECC_SOFT, 256, 3, &oobinfo_2048_generic },        /*--- wird als default gesetzt ---*/
 };
 
 #endif /* IFXMIPS_NAND_H */

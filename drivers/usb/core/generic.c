@@ -18,8 +18,9 @@
  */
 
 #include <linux/usb.h>
-#include <linux/usb/hcd.h>
 #include "usb.h"
+#include "hcd.h"
+
 #ifdef CONFIG_AVM_POWERMETER
 #include <linux/avm_power.h>
 #include <linux/avm_hw_config.h>
@@ -50,9 +51,6 @@ int usb_choose_configuration(struct usb_device *udev)
 	int num_configs;
 	int insufficient_power = 0;
 	struct usb_host_config *c, *best;
-
-	if (usb_device_is_owned(udev))
-		return 0;
 
 	best = NULL;
 	c = udev->config;
@@ -104,7 +102,7 @@ int usb_choose_configuration(struct usb_device *udev)
 		 */
 
 		/* Rule out configs that draw too much bus current */
-		if (usb_get_max_power(udev, c) > udev->bus_mA) {
+		if (c->desc.bMaxPower * 2 > udev->bus_mA) {
 			insufficient_power++;
 			continue;
 		}
@@ -120,31 +118,56 @@ int usb_choose_configuration(struct usb_device *udev)
 			if (1) {
 #endif
 				if (udev->level == 1) {
-					unsigned nextmA;
-					unsigned avm_powerdevice;
+					unsigned nextmA = (c->desc.bMaxPower * 2);
 
-					if (udev->speed == USB_SPEED_SUPER) {
-						nextmA = (c->desc.bMaxPower * 8);
-						if (nextmA <= 150) { 
-							nextmA = 150;
-						}
-					} else {
-						nextmA = (c->desc.bMaxPower * 2);
-						/* A device should display at least 100 mA in AVM_POWERMETER */
-						if (nextmA < 100) {
-							nextmA = 100;
-						}
+					/* A device should display at least 100 mA in AVM_POWERMETER */
+					if (nextmA < 100) {
+						nextmA = 100;
 					}
 
+					{
+#if defined(CONFIG_AR9)
+						unsigned totalmA;
+						unsigned avm_powerdevice;
+						/* set minimum power (100mA) first, then query power for both ports */
+						avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+						printk (KERN_INFO "Bus#%u config: AVM Powermeter biased to 100 mA\n", udev->bus->busnum);
+						PowerManagmentRessourceInfo(avm_powerdevice, 100);
 
-					if (udev->parent->maxchild > 1) {
-						avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
-						printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-					} else {
-						avm_powerdevice = ((udev->bus->busnum &1) == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-						printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+						/* fix: 100 mA off for this very port */
+						totalmA = PowerManagmentActivatePowerMode("usb_current_req") - 100;
+						if ((nextmA + totalmA) > 600) {
+							if (le16_to_cpu(udev->descriptor.idVendor) != 0x057C) {
+								printk (KERN_INFO "AVM: rejecting new USB device with %u mA; old power was %u mA!\n", nextmA, totalmA);
+								insufficient_power++;
+								continue;
+							}
+						} else
+#endif // CONFIG_AR9
+						{
+							unsigned avm_powerdevice;
+#if defined (CONFIG_FUSIV_VX180)
+							if (1) {
+#elif defined(CONFIG_VR9)
+							if (bus_to_hcd(udev->bus)->driver->flags & HCD_USB3) {
+								if (udev->portnum <= 2) {
+									nextmA = (c->desc.bMaxPower * 8);
+									if (nextmA <= 150) { 
+										nextmA = 150;
+									}
+								}
+#else
+							if (0) {
+#endif
+								avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host : powerdevice_usb_host2;
+								printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
+							} else {
+								avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
+								printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+							}
+							PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
+						}
 					}
-					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 				}
 			} else {
 				if (udev->level == 2) {
@@ -173,14 +196,11 @@ int usb_choose_configuration(struct usb_device *udev)
 		}
 #endif // CONFIG_AVM_POWERMETER
 
-
 		/* When the first config's first interface is one of Microsoft's
 		 * pet nonstandard Ethernet-over-USB protocols, ignore it unless
 		 * this kernel has enabled the necessary host side driver.
-		 * But: Don't ignore it if it's the only config.
 		 */
-		if (i == 0 && num_configs > 1 && desc &&
-				(is_rndis(desc) || is_activesync(desc))) {
+		if (i == 0 && desc && (is_rndis(desc) || is_activesync(desc))) {
 #if !defined(CONFIG_USB_NET_RNDIS_HOST) && !defined(CONFIG_USB_NET_RNDIS_HOST_MODULE)
 			continue;
 #else
@@ -213,7 +233,7 @@ int usb_choose_configuration(struct usb_device *udev)
 
 	if (best) {
 		i = best->desc.bConfigurationValue;
-		dev_dbg(&udev->dev,
+		dev_info(&udev->dev,
 			"configuration #%d chosen from %d choice%s\n",
 			i, num_configs, plural(num_configs));
 	} else {
@@ -232,9 +252,11 @@ static int generic_probe(struct usb_device *udev)
 	/* Choose and set the configuration.  This registers the interfaces
 	 * with the driver core and lets interface drivers bind to them.
 	 */
-	if (udev->authorized == 0)
+	if (usb_device_is_owned(udev))
+		;		/* Don't configure if the device is owned */
+	else if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
-#if 1 /* == 20150309 AVM/WK Extension  == */
+#if 1 /* == 20101129 AVM/WK Extension  == */
 	else if (udev->noprobe)
 		dev_err(&udev->dev, "Probing is disabled for this device\n");
 #endif
@@ -242,7 +264,7 @@ static int generic_probe(struct usb_device *udev)
 		c = usb_choose_configuration(udev);
 		if (c >= 0) {
 			err = usb_set_configuration(udev, c);
-			if (err && err != -ENODEV) {
+			if (err) {
 				dev_err(&udev->dev, "can't set config #%d, error %d\n",
 					c, err);
 				/* This need not be fatal.  The user can try to

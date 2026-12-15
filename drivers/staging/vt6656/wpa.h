@@ -31,7 +31,10 @@
 #ifndef __WPA_H__
 #define __WPA_H__
 
+#include "ttype.h"
 #include "80211hdr.h"
+
+/*---------------------  Export Definitions -------------------------*/
 
 #define WPA_NONE            0
 #define WPA_WEP40           1
@@ -46,27 +49,36 @@
 #define WPA_REPLAYBITSSHIFT 2
 #define WPA_REPLAYBITS      0x03
 
-void
+/*---------------------  Export Classes  ----------------------------*/
+
+/*---------------------  Export Variables  --------------------------*/
+
+/*---------------------  Export Types  ------------------------------*/
+
+
+/*---------------------  Export Functions  --------------------------*/
+
+VOID
 WPA_ClearRSN(
-     PKnownBSS        pBSSList
+    IN PKnownBSS        pBSSList
     );
 
-void
+VOID
 WPA_ParseRSN(
-     PKnownBSS        pBSSList,
-     PWLAN_IE_RSN_EXT pRSN
+    IN PKnownBSS        pBSSList,
+    IN PWLAN_IE_RSN_EXT pRSN
     );
 
-bool
+BOOL
 WPA_SearchRSN(
-    u8                byCmd,
-    u8                byEncrypt,
-     PKnownBSS        pBSSList
+    BYTE                byCmd,
+    BYTE                byEncrypt,
+    IN PKnownBSS        pBSSList
     );
 
-bool
+BOOL
 WPAb_Is_RSN(
-     PWLAN_IE_RSN_EXT pRSN
+    IN PWLAN_IE_RSN_EXT pRSN
     );
 
-#endif /* __WPA_H__ */
+#endif // __WPA_H__

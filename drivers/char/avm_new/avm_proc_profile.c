@@ -46,27 +46,6 @@
 #include <linux/proc_fs.h>
 #include <linux/file.h>
 #include <linux/simple_proc.h>
-
-#if defined(CONFIG_SOC_GRX500)
-static const struct _cpucore_profile cpu_config[2] = {
-    { cpu_nr_offset: 0, vpe_nr: 2 },
-    { cpu_nr_offset: 2, vpe_nr: 2 },
-};
-#elif defined(CONFIG_LANTIQ) && defined(CONFIG_MIPS_MT_SMTC)/*--- #if defined(CONFIG_SOC_GRX500) ---*/
-static const struct _cpucore_profile cpu_config[1] = {
-    { cpu_nr_offset: 0, vpe_nr: 2 },
-};
-#elif defined(CONFIG_ARCH_GEN3) || defined(CONFIG_ARCH_IPQ806X_DT) /*--- #elif defined(CONFIG_LANTIQ) && defined(CONFIG_MIPS_MT_SMTC) ---*//*--- #if defined(CONFIG_SOC_GRX500) ---*/
-static const struct _cpucore_profile cpu_config[2] = {
-    { cpu_nr_offset: 0, vpe_nr: 1 },
-    { cpu_nr_offset: 1, vpe_nr: 1 },
-};
-#else /*--- if defined(CONFIG_ARCH_GEN3)  ---*//*--- #elif defined(CONFIG_LANTIQ) && defined(CONFIG_MIPS_MT_SMTC) ---*//*--- #if defined(CONFIG_SOC_GRX500) ---*/
-static const struct _cpucore_profile cpu_config[1] = {
-    { cpu_nr_offset: 0, vpe_nr: 1 },
-};
-#endif/*--- #else  ---*//*--- if defined(CONFIG_ARCH_GEN3)  ---*//*--- #elif defined(CONFIG_LANTIQ) && defined(CONFIG_MIPS_MT_SMTC) ---*//*--- #if defined(CONFIG_SOC_GRX500) ---*/
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _pid_field {
@@ -593,28 +572,6 @@ char *perfomance_counter_options[4][64] = {
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm, unsigned long addr) {
-    struct vm_area_struct *vm;
-    unsigned int i = 0;
-    if(mmm == NULL) {
-        return 1;
-    }
-    vm = mmm->mmap;
-    while(vm) {
-        /*--- printk(KERN_INFO"%s[%x]:%p %x -%x\n", __func__, addr, vm, vm->vm_start, vm->vm_end); ---*/
-        if((addr >= vm->vm_start) && (addr < vm->vm_end)) {
-            snprintf(buf, maxbuflen,"seg=%3u of=0x%08lx [%s]", i, addr - (unsigned long)vm->vm_start, 
-                         (vm->vm_file && vm->vm_file->f_path.dentry) ? (char *)vm->vm_file->f_path.dentry->d_name.name : "");
-            /*--- printk(KERN_INFO"%s", buf); ---*/
-            return 0;
-        }
-        vm = vm->vm_next;
-        i++;
-    }
-    return 1;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid, unsigned long addr) {
     struct pid *ppid;
     unsigned int pc_value __attribute__((unused)), ret = 1;
@@ -644,14 +601,8 @@ int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid, unsigned long ad
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 unsigned int format_profile_header(char *p, unsigned long timediff) {
-    unsigned int i, len;
-    len = sprintf(p, "# measure time %lu msec, real cpu-cores %d", timediff, ARRAY_SIZE(cpu_config));
-    p += len;
-    for( i = 0 ; i < ARRAY_SIZE(cpu_config); i++) {
-        len = sprintf(p," [%u] cpu_ofs %u vpes %u", i, cpu_config[i].cpu_nr_offset, cpu_config[i].vpe_nr);
-        p += len;
-    }
-    sprintf(p, " \n");
+    unsigned int len;
+    len = sprintf(p, "# measure time %lu msec\n", timediff);
 #if defined(CONFIG_MIPS) && !defined(CONFIG_MIPS_UR8)
     {
     unsigned int i;
@@ -705,18 +656,7 @@ unsigned int format_profile_line(char *p, struct _avm_profile_data *data, struct
                     }
                     put_pid(pid);
                 } else {
-                    unsigned int destsize =sizeof(act_pid_percpu[data->cpu_id].comm);
-#if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-                    unsigned int comm_size  = min(destsize, sizeof(data->comm));
-                    memcpy(comm, data->comm, comm_size); 
-                    comm[comm_size] = 0;
-                    if(act_pid) {
-                        comm_size = strlen(comm);
-                        strncat(comm, " (fin)", destsize - comm_size);
-                    }
-#else
-                    snprintf(comm, destsize, "PID_%u", act_pid);
-#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
+                    snprintf(comm, sizeof(act_pid_percpu[data->cpu_id].comm), "PID_%u", act_pid);
                 }
             }
             act_pid_percpu[data->cpu_id].pid = act_pid;
@@ -1528,10 +1468,8 @@ static int profilestat_show(struct seq_file *seq, void *data __attribute__((unus
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int profilestat_open(struct inode *inode __attribute__((unused)), struct file *file) {
-    unsigned int i;
     unsigned int bufsize = PROFILE_BUF_SIZE;
     unsigned int full = 0;
-    int totalcall = -1;
     char *filename;
     char *buf;
 	buf = kmalloc(bufsize, GFP_KERNEL);
@@ -1541,28 +1479,24 @@ static int profilestat_open(struct inode *inode __attribute__((unused)), struct 
     buf[0] = 0;
     filename = file->f_path.dentry ? (char *)file->f_path.dentry->d_name.name : "";
     if(strcmp(filename, "statistic") == 0) {
+#if defined(CONFIG_MIPS)
+        /*--- vpes ---*/
+        profilestat_category(buf, bufsize, 0, VPE_NR_CPUS, full);
+#else/*--- #if defined(CONFIG_LANTIQ) ---*/
+        unsigned int cpu;
         unsigned char *pbuf = buf;
-        for(i = 0 ; i < ARRAY_SIZE(cpu_config); i++) {
-            unsigned int txtlen = profilestat_category(pbuf, bufsize, cpu_config[i].cpu_nr_offset, cpu_config[i].vpe_nr, full);
+        for(cpu = 0; cpu < NR_CPUS; cpu++) {
+            unsigned int txtlen = profilestat_category(pbuf, bufsize, cpu, 1, full);
             pbuf    += txtlen;
             bufsize -= txtlen; 
         }
+#endif/*--- #else ---*//*--- #if defined(CONFIG_LANTIQ) ---*/
     } else if(strcmp(filename, "totalcall") == 0) {
-        totalcall = 0;
+        profilestat_totalcall(buf, bufsize, 0, NR_CPUS, 0);
     } else if(strcmp(filename, "totalweight") == 0) {
-        totalcall = 1;
         profilestat_totalcall(buf, bufsize, 0, NR_CPUS, 1);
     /*--- } else if(strcmp(filename, "totalweight2") == 0) { ---*/
-        /*--- totalcall = 2; ---*/
-        /*--- } ---*/
-    }
-    if(totalcall >= 0) {
-        unsigned char *pbuf = buf;
-        for(i = 0 ; i < ARRAY_SIZE(cpu_config); i++) {
-            unsigned int txtlen = profilestat_totalcall(pbuf, bufsize, cpu_config[i].cpu_nr_offset, cpu_config[i].vpe_nr, totalcall);
-            pbuf    += txtlen;
-            bufsize -= txtlen; 
-        }
+    /*---     profilestat_totalcall(buf, PROFILE_BUF_SIZE, 0, NR_CPUS, 2); ---*/
     }
     avm_simple_profiling_unset_busy();
     /*--- printk("%s %p\n", __func__, buf); ---*/
@@ -1736,7 +1670,7 @@ static int proc_write_profiler_action(char *buffer, void *priv) {
     }
     /*--- printk(KERN_INFO"%s %x %x\n", __func__, mode, tracemask); ---*/
     avm_simple_profiling_enable(mode, tracemask, NULL, NULL, 0);
-    return 0;
+	return 0;
 }
 
 static struct proc_dir_entry *profileprocdir;

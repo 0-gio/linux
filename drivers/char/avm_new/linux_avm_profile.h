@@ -24,11 +24,7 @@
 #define CONFIG_AVM_PROFILING_TRACE_MODE         50
 #endif /*--- #ifndef CONFIG_AVM_PROFILING_TRACE_MODE ---*/ 
 
-#if defined(CONFIG_MIPS) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #define AVM_PROFILE_ACTIVITY_INCLUDED
-#endif/*--- #if defined(CONFIG_MIPS) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) ---*/
-
-#define AVM_PROFILE_CURRENT_COMM_INCLUDED           8   /*--- max len of comm ---*/
 
 #define AVM_PROFILE_PAGE_FAULT_ID                   ((0x1 << 16) -2)
 #define AVM_PROFILE_IDLE_ID                         ((0x1 << 16) -1)
@@ -67,34 +63,17 @@ struct _avm_profile_data {
     unsigned int total_access;
     unsigned int total_activate;
 #endif/*--- #if defined(AVM_PROFILE_ACTIVITY_INCLUDED) ---*/
-#if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-    char comm[AVM_PROFILE_CURRENT_COMM_INCLUDED];       /*--- short current name ---*/
-#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 } __attribute__((packed));
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
 
 #include <linux/skbuff.h>
 #include <linux/version.h>
-#include <asm/mach_avm.h>
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int avm_profile_counter(void ) {
-    return avm_get_cycles();
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
-#include <asm/mipsregs.h>
-static inline unsigned int avm_profile_sdramacess(void) {
-    return read_c0_perfcntr0();
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned int avm_profile_sdramactivate(void) {
-    return read_c0_perfcntr1();
-}
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
+
+#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #include <asm/performance.h>
+static inline unsigned int avm_profile_counter(void) {
+    return read_p15_cycle_counter() << 5; /*--- / 64 * 32 = takt / 2 ->  wie get_cycle() auf dem MIPS ---*/
+}
 
 static inline unsigned int avm_profile_sdramacess(void) {
     return read_p15_performance_counter_0();
@@ -104,16 +83,7 @@ static inline unsigned int avm_profile_sdramactivate(void) {
     return read_p15_performance_counter_1();
 }
 
-#else
-static inline unsigned int avm_profile_sdramacess(void) {
-    return 0;
-}
-static inline unsigned int avm_profile_sdramactivate(void) {
-    return 0;
-}
-#endif
 static inline void avm_profile_counter_init(void) {
-#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
     union __performance_monitor_control C;
 
     write_secure_debug_enable_register(0, 1);
@@ -123,12 +93,38 @@ static inline void avm_profile_counter_init(void) {
     C.Bits.EvtCount1 = 0x0;  /*--- Instruction cache miss ---*/
     C.Bits.EnableCounters      = 1;
     write_p15_performance_monitor_control(C.Register);
-#endif/*--- #if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) ---*/
 }
 
 static inline void avm_profile_counter_exit(void) {
+#if 0
+    union __performance_monitor_control C;
+    C.Register = read_p15_performance_monitor_control();
+    C.Bits.EvtCount0 = 0xB;  /*--- Data  cache miss ---*/
+    C.Bits.EvtCount1 = 0x0;  /*--- Instuction cache miss ---*/
+    write_p15_performance_monitor_control(C.Register);
+#endif
 }
 
+#include <linux/skbuff.h>
+#endif
+#if defined(CONFIG_MIPS)
+#define avm_profile_counter()   read_c0_count()
+
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
+#include <asm/mipsregs.h>
+static inline void avm_profile_counter_init(void) { }
+static inline void avm_profile_counter_exit(void) { }
+static inline unsigned int avm_profile_sdramacess(void) {
+    return read_c0_perfcntr0();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline unsigned int avm_profile_sdramactivate(void) {
+    return read_c0_perfcntr1();
+}
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -154,6 +150,7 @@ static inline unsigned int avm_profile_sdramactivate(void) {
     return UR8_EMIF_register_memory_map->TotalActivate; 
 }
 #endif 
+#endif /*--- #if defined(CONFIG_MIPS) ---*/
 
 
 #define profile_DataSetsPerBlock        ((1 << PAGE_SHIFT) / sizeof(struct _avm_profile_data))
@@ -162,7 +159,7 @@ extern unsigned int profile_BlockNeeded;
 #if defined(AVM_PROFILING_VERSION)
 struct _simple_profiling {
     void **data;
-    atomic_t pos;
+    volatile unsigned int pos;
     unsigned int len;
     unsigned int enabled;
     unsigned int mask;
@@ -210,22 +207,6 @@ static inline unsigned int avm_simple_profiling_enter_irqcontext(unsigned int ep
         return __avm_simple_profiling_irqcontext(epc);
     }
     return 0;
-}
-extern void __avm_simple_profiling_enter_irq(unsigned int irq);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline void avm_simple_profiling_enter_irq(unsigned int irq){
-    if(avm_simple_profiling_is_enabled()) {
-        __avm_simple_profiling_enter_irq(irq);
-    }
-}
-extern void __avm_simple_profiling_leave_irq(unsigned int irq);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline void avm_simple_profiling_leave_irq(unsigned int irq){
-    if(avm_simple_profiling_is_enabled()) {
-        __avm_simple_profiling_leave_irq(irq);
-    }
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

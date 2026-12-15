@@ -11,47 +11,71 @@
 # Some DECstations need all possible sections of an ECOFF executable
 #
 ifdef CONFIG_MACH_DECSTATION
-  e2eflag := -a
+  E2EFLAGS = -a
+else
+  E2EFLAGS =
 endif
 
 #
 # Drop some uninteresting sections in the kernel.
 # This is only relevant for ELF kernels but doesn't hurt a.out
 #
-drop-sections := .reginfo .mdebug .comment .note .pdr .options .MIPS.options
-strip-flags   := $(addprefix --remove-section=,$(drop-sections))
+drop-sections	= .reginfo .mdebug .comment .note .pdr .options .MIPS.options
+strip-flags	= $(addprefix --remove-section=,$(drop-sections))
 
-hostprogs-y := elf2ecoff
+VMLINUX = vmlinux
 
-targets := vmlinux.ecoff
-quiet_cmd_ecoff = ECOFF	  $@
-      cmd_ecoff = $(obj)/elf2ecoff $(VMLINUX) $@ $(e2eflag)
-$(obj)/vmlinux.ecoff: $(obj)/elf2ecoff $(VMLINUX) FORCE
-	$(call if_changed,ecoff)
+all: vmlinux.ecoff vmlinux.srec addinitrd
 
-targets += vmlinux.bin
-quiet_cmd_bin = OBJCOPY $@
-      cmd_bin = $(OBJCOPY) -O binary $(strip-flags) $(VMLINUX) $@
-$(obj)/vmlinux.bin: $(VMLINUX) FORCE
-	$(call if_changed,bin)
+TOPDIR ?= $(srctree)
 
-targets += vmlinux.srec
-quiet_cmd_srec = OBJCOPY $@
-      cmd_srec = $(OBJCOPY) -S -O srec $(strip-flags) $(VMLINUX) $@
-$(obj)/vmlinux.srec: $(VMLINUX) FORCE
-	$(call if_changed,srec)
+piggy.gzip: $(CONFIGURE) $(VMLINUX)
+	$(Q)$(OBJCOPY) -O binary -R .note -R .comment -S $(TOPDIR)/vmlinux piggy
+	$(Q)gzip -9 < piggy > piggy.gzip
 
-UIMAGE_LOADADDR  = $(VMLINUX_LOAD_ADDRESS)
-UIMAGE_ENTRYADDR = $(VMLINUX_ENTRY_ADDRESS)
+piggy.bz2: $(CONFIGURE) $(VMLINUX)
+	$(Q)$(OBJCOPY) -O binary -R .note -R .comment -S $(TOPDIR)/vmlinux piggy
+	$(Q)bzip2 -9 < piggy > piggy.bz2
 
-$(obj)/vmlinux.bin.gz: $(obj)/vmlinux.bin FORCE
-	$(call if_changed,gzip)
+piggy.lzma: $(CONFIGURE) $(VMLINUX)
+	$(Q)$(OBJCOPY) -O binary -R .note -R .comment -S $(TOPDIR)/vmlinux piggy
+	$(Q)lzma e piggy piggy.lzma
 
-targets += uImage.gz
-$(obj)/uImage.gz: $(obj)/vmlinux.bin.gz FORCE
-	$(call if_changed,uimage,gzip)
+uImage.gzip : piggy.gzip
+	$(Q)mkimage -A mips -O linux -T kernel -C gzip -a $(LOADADDR) -e \
+	0x$(shell grep kernel_entry $(TOPDIR)/System.map | awk '{ printf "%s", $$1 }') \
+	-n 'MIPS Linux-$(VERSION).$(PATCHLEVEL).$(SUBLEVEL)$(EXTRAVERSION)' \
+	-d piggy.gzip uImage
 
-targets += uImage
-$(obj)/uImage: $(obj)/uImage.gz FORCE
-	@ln -sf $(notdir $<) $@
-	@echo '  Image $@ is ready'
+uImage.bzip2 : piggy.bz2
+	$(Q)mkimage -A mips -O linux -T kernel -C bzip2 -a $(LOADADDR) -e \
+	0x$(shell grep kernel_entry $(TOPDIR)/System.map | awk '{ printf "%s", $$1 }') \
+	-n 'MIPS Linux-$(VERSION).$(PATCHLEVEL).$(SUBLEVEL)$(EXTRAVERSION)' \
+	-d piggy.bz2 uImage
+
+uImage.lzma : piggy.lzma
+	$(Q)mkimage -A mips -O linux -T kernel -C lzma -a $(LOADADDR) -e \
+	0x$(shell grep kernel_entry $(TOPDIR)/System.map | awk '{ printf "%s", $$1 }') \
+	-n 'MIPS Linux-$(VERSION).$(PATCHLEVEL).$(SUBLEVEL)$(EXTRAVERSION)' \
+	-d piggy.lzma uImage
+
+vmlinux.ecoff: $(obj)/elf2ecoff $(VMLINUX)
+	$(obj)/elf2ecoff $(VMLINUX) vmlinux.ecoff $(E2EFLAGS)
+
+$(obj)/elf2ecoff: $(obj)/elf2ecoff.c
+	$(HOSTCC) -o $@ $^
+
+vmlinux.bin: $(VMLINUX)
+	$(OBJCOPY) -O binary $(strip-flags) $(VMLINUX) $(obj)/vmlinux.bin
+
+vmlinux.srec: $(VMLINUX)
+	$(OBJCOPY) -S -O srec $(strip-flags) $(VMLINUX) $(obj)/vmlinux.srec
+
+$(obj)/addinitrd: $(obj)/addinitrd.c
+	$(HOSTCC) -o $@ $^
+
+clean-files += addinitrd \
+	       elf2ecoff \
+	       vmlinux.bin \
+	       vmlinux.ecoff \
+	       vmlinux.srec

@@ -18,13 +18,16 @@
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
 #include <linux/kernel.h>
+#include <linux/version.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
 #include <linux/slab.h>
+#include <linux/reboot.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
+#include <asm/io.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/semaphore.h>
 #include <asm/errno.h>
@@ -33,8 +36,9 @@
 #include <linux/zlib.h>
 #include <linux/vmalloc.h>
 #include <linux/rtc.h>
-#include <linux/kmsg_dump.h>
 #if defined(CONFIG_PROC_FS)
+#include <linux/file.h>
+#include <linux/fs.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
@@ -49,21 +53,29 @@
 extern int ath_restore_log_from_ram(char *txtbuf, unsigned int txtlen);
 extern void ath_inval_log_from_ram(void);
 #endif/*--- #if defined(CONFIG_MACH_AR934x) ---*/
-unsigned int tffs_spi_mode = 0;
 
+unsigned int tffs_spi_mode = 0;
 unsigned int tffs_panic_log_suppress = 0;
 EXPORT_SYMBOL(tffs_panic_log_suppress);
+
 #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
 static struct file tffs_panic_file;
 static struct inode tffs_panic_inode;
 #endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 static unsigned int tffs_panic_open_flag;
-
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
 static void tffs_panic_log_open(void) {
     int ret __attribute__((unused));
+
+    if(tffs2_active() == 0){
+#if defined(CONFIG_TFFS3)
+        tffs3_panic_log_open();
+#endif
+        return;
+    }
+
     if(tffs_panic_open_flag == 1)
         return;
 #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
@@ -80,27 +92,39 @@ static void tffs_panic_log_open(void) {
 #endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     tffs_panic_open_flag = 1;
 }
-
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
 static void tffs_panic_log_write(char *buffer, unsigned int len) {
     static loff_t off __attribute__((unused));
+
+    if(tffs2_active() == 0){
+#if defined(CONFIG_TFFS3)
+        tffs3_panic_log_write(buffer, len);
+#endif
+        return;
+    }
+
     if(tffs_panic_open_flag == 0)
         return;
-
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
     avm_event_send_log(remote_panic, FLAG_REMOTELOG_APPEND, buffer, len);
 #else /*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     tffs_write(&tffs_panic_file, buffer, len, &off);
 #endif/*--- #else  ---*//*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 }
-
-
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
 static void tffs_panic_log_close(void) {
+
+    if(tffs2_active() == 0){
+#if defined(CONFIG_TFFS3)
+        tffs3_panic_log_close();
+#endif
+        return;
+    }
+
     if(tffs_panic_open_flag == 0)
         return;
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
@@ -146,37 +170,39 @@ static char *human_readable_time(char *buf, unsigned long buf_size, unsigned lon
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper) {
+void tffs_panic_log_printkbuf(void) {
     if(tffs_panic_log_suppress == 0) {
-        size_t towrite;
+        unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);
+        char *buf;
+        unsigned long end;
+        unsigned long anzahl;
+        unsigned long len = printk_get_buffer(&buf, &end, &anzahl);
         struct timespec uptime;
-        char htime[32], huptime[128];
-        char time_stamp_buf[sizeof(" UPTIME: \n") + sizeof(htime) + sizeof(huptime) + 10 + 128 + sizeof("\n( - panic on )\nPANIC LOG VERSION 2.1\n")];
-        static char panic_log_buf[1 << CONFIG_LOG_BUF_SHIFT];
+		char htime[32], huptime[128];
+        char time_stamp_buf[sizeof("UPTIME: \n") + sizeof(htime) + sizeof(huptime) + 10 + sizeof("\n( - panic on )\nPANIC LOG VERSION 2.0\n")];
         unsigned long time_stamp_buf_len;
 
         tffs_panic_log_suppress = 1;
         tffs_panic_log_open();
         do_posix_clock_monotonic_gettime(&uptime);
         monotonic_to_bootbased(&uptime);
-        time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), "UPTIME: %lu\n(%s - panic on %s)\nFW: %s\nPANIC LOG VERSION 2.1\n",  
-                (unsigned long)uptime.tv_sec, 
-                human_readable_time(huptime, sizeof(huptime), (unsigned long)uptime.tv_sec),
-                time_to_ascii((unsigned long)get_act_time(), htime, sizeof(htime), "")
-                avm_kernel_version_info ? avm_kernel_version_info->firmwarestring : "",
-                );
+        time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), "UPTIME: %lu\n(%s - panic on %s)\nPANIC LOG VERSION 2.0\n",  
+																			(unsigned long)uptime.tv_sec, 
+																			human_readable_time(huptime, sizeof(huptime), (unsigned long)uptime.tv_sec),
+																			time_to_ascii((unsigned long)get_act_time(), htime, sizeof(htime), "")
+																			);
         tffs_panic_log_write(time_stamp_buf, time_stamp_buf_len);
 #if defined(CONFIG_AVM_WATCHDOG)
         AVM_WATCHDOG_emergency_retrigger();
 #endif
-        if(kmsg_dump_get_buffer(dumper, 0, panic_log_buf, sizeof(panic_log_buf), &towrite) == false) { 
-            towrite = 0;
-        }
+        if(anzahl < len) {  /*--- alles im Buffer ---*/
+            tffs_panic_log_write(buf, anzahl);
+        } else {
+            tffs_panic_log_write(buf + end, len - end);
 #if defined(CONFIG_AVM_WATCHDOG)
-        AVM_WATCHDOG_emergency_retrigger();
+            AVM_WATCHDOG_emergency_retrigger();
 #endif
-        if(towrite > 0) {
-            tffs_panic_log_write(panic_log_buf, towrite);
+            tffs_panic_log_write(buf, end);
         }
         tffs_panic_log_close();
     }
@@ -186,6 +212,7 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper) {
 void tffs_panic_log_register_spi(void) {
     tffs_spi_mode = 1;
 }
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static unsigned int calc_sum_and_correct(unsigned char *buf, int buf_len, int correct) {
@@ -284,13 +311,18 @@ static void remote_log_sink(void *private __attribute__((unused)), unsigned char
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void remote_log_register_sink(void *private __attribute__((unused)), unsigned int param1 __attribute__((unused)), unsigned int param2 __attribute__((unused))){ 
+#if AVM_DIST_EVENT_VERSION > 0x10000
 	struct _avm_event_id_mask id_mask;
+#endif
     if(remote_log_event_sink_handle) {
         return;
     }
     remote_log_event_sink_handle = avm_event_sink_register("log_remote_sink",
-														   avm_event_build_id_mask(&id_mask, 1, avm_event_id_log),
-                                                           0,
+#if AVM_DIST_EVENT_VERSION > 0x10000
+   													       avm_event_build_id_mask(&id_mask, 1, avm_event_id_log),
+#else
+						                                   1ULL << avm_event_id_log,
+#endif
                                                            remote_log_sink,
                                                            NULL
                                                           );
@@ -400,6 +432,7 @@ void parse_crash_env(const char *crashp, struct _time_checksum checksum[]) {
 				if(count >= 2) {
 					checksum[id].readmask = val2;
 				}
+				/*--- printk(KERN_INFO"%s: %d(count=%d): %x %x %x\n", __func__, id, count, checksum[id].cs, checksum[id].ts,checksum[id].readmask); ---*/
             }
 			SKIP_UNTIL_CHAR(crashp, '[');
         } else {
@@ -430,6 +463,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
 	unsigned int new_read_mask = 0;
     unsigned int map_idx = map_log_id_to_index(id);
     char *buf;
+
     /*--- printk(KERN_ERR"%s: id=%d map_idx=%x %s\n", __func__, id, map_idx, crashreport ? "cr" : "sd"); ---*/
     if(map_idx >= MAX_LOG_IDS) {
         /*--- printk("%s: error: id=%d too big\n", __func__, map_idx); ---*/
@@ -480,7 +514,6 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
             new_sram_sum = calc_sum_and_correct(buf, len, 1);
             /*--- printk(KERN_INFO"%s: prefer sram-trace len=%d", __func__, sram_len); ---*/
             if(new_sram_sum != saved_checksum[map_idx].cs) {
-                struct timeval now;
                 /*--- new sram-panic-log: clear counter ---*/
 				new_read_mask					 = crashreport ? READ_BY_CR : (READ_BY_SD | FIRST_READ_BY_SD);
 				saved_checksum[map_idx].readmask = 0;
@@ -505,6 +538,7 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
 	}
     sprintf(&buf[len], "-----\n(first) sent on: %s\n", timestart);
     set_crash_env(crashenv, sizeof(crashenv), saved_checksum);
+/*--- 	printk(KERN_INFO"%s: '%s'\n", __func__, crashenv); ---*/
     TFFS_Write(NULL, FLASH_FS_CRASH, crashenv, strlen(crashenv) + 1, 0);
 
     return single_open(file, paniclog_show, buf);
@@ -593,6 +627,9 @@ static struct _logproc {
     { dir: "avm/log_sd", name: "panic2", fops: {open: panic2log_open_sd, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
     { dir: "avm/log_sd", name: "crash2", fops: {open: crash2log_open_sd, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }},
 #endif/*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK) ---*/
+    /*--- compatible to the "old" solution: ---*/
+    { dir: NULL, name: "avm_panic_cr",  fops: {open: paniclog_open_cr,  write: log_proc_write, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
+    { dir: NULL, name: "avm_panic_sd",  fops: {open: paniclog_open_sd,  write: log_proc_write, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
 };
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -600,6 +637,11 @@ static int __init prepare_log_proc(void) {
     struct proc_dir_entry *dir_entry = NULL;
     const char *lastdir = "";
     unsigned int i;
+
+    if(tffs2_active() == 0){
+        pr_info("[%s] TFFS version 2 not running\n", __func__);
+        return 0;
+    }
 
     /*--- printk(KERN_ERR"%s\n", __FUNCTION__); ---*/
     for(i = 0; i < ARRAY_EL(logproc); i++) {
@@ -626,50 +668,3 @@ static int __init prepare_log_proc(void) {
     return 0;
 }
 late_initcall(prepare_log_proc);
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason){
-	static bool panicking = false;
-	static DEFINE_SPINLOCK(lock);
-	unsigned long flags;
-
-    /*--- printk_linux("%s(%d)\n", __func__, reason); ---*/
-	switch (reason) {
-        case KMSG_DUMP_RESTART:
-        case KMSG_DUMP_HALT:
-        case KMSG_DUMP_POWEROFF:
-            /* These are almost always orderly shutdowns. */
-            return;
-        case KMSG_DUMP_OOPS:
-        case KMSG_DUMP_PANIC:
-            panicking = true;
-            break;
-        case KMSG_DUMP_EMERG:
-            if (panicking)
-                /* Panic report already captured. */
-                return;
-            break;
-        default:
-            printk(KERN_ERR"%s: ignoring unrecognized KMSG_DUMP_* reason %d\n", __func__, (int) reason);
-            return;
-	}
-	if (!spin_trylock_irqsave(&lock, flags)) {
-		return;
-    }
-	tffs_panic_log_printkbuf(dumper);
-	spin_unlock_irqrestore(&lock, flags);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static struct kmsg_dumper panic_log_dumper = {
-	.dump = panic_log
-};
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int __init install_panic_log_dumper(void) {
-    /*--- printk("%s\n", __func__); ---*/
-	return kmsg_dump_register(&panic_log_dumper);
-}
-late_initcall(install_panic_log_dumper);

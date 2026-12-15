@@ -94,9 +94,11 @@ static unsigned long start_scan_addr;
  */
 static int ifx_mtd_probing = 0;
 
+#ifdef CONFIG_MTD_PARTITIONS
 #ifdef CONFIG_MTD_CMDLINE_PARTS
 static const char *part_probes[] = { "cmdlinepart", NULL };
 #endif 
+#endif
 
 /*
  * NOR flash base address and size, defined in ifxmips_prom.c
@@ -445,6 +447,7 @@ ifx_mtd_init(void)
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if 0
+#ifdef CONFIG_MTD_PARTITIONS    
     for (idx = 0; idx < ifx_mtd_num_banks; idx++) {
     #ifdef CONFIG_MTD_CMDLINE_PARTS
         /* Select dynamic from cmdline partition definitions */
@@ -474,6 +477,14 @@ ifx_mtd_init(void)
                 ifx_part_banks[idx].nums);
         }
     }
+#else
+    printk(KERN_INFO "%s flash: registering %d whole flash banks at once\n", 
+        __func__, ifx_mtd_num_banks);
+
+    for (idx = 0; idx < ifx_mtd_num_banks; idx++) {
+        add_mtd_device(ifx_mtd_banks[idx]);
+    }
+#endif /* CONFIG_MTD_PARTITIONS */
 #endif
 
     ifx_mtd_show_version();

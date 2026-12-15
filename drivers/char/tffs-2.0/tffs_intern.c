@@ -32,15 +32,14 @@
 #include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
-#define TFFS_NAME_TABLE
 #include "tffs_local.h"
+#define TFFS_NAME_TABLE
 #include <linux/tffs.h>
 
 static void *avm_urlader_handle;
 static void *avm_urlader_open(void);
 
 /*--- #define TFFS_CONFIG ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(TFFS_CONFIG)
@@ -293,7 +292,6 @@ int avm_urlader_env_set_variable(char *var, char *val) {
 
     if(val == NULL)
         return TFFS_Clear(avm_urlader_handle, id);
-
     return TFFS_Write(avm_urlader_handle, id, val, strlen(val) + 1, 0);
 }
 

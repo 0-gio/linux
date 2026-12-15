@@ -29,8 +29,6 @@
 #include <linux/mtd/nand.h>
 #include <linux/sched.h>
 #include <linux/err.h>
-#include <linux/slab.h>
-#include <linux/tffs.h>
 #include "tffs_local.h"
 #include "tffs_nand.h"
 
@@ -58,7 +56,6 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
 static int clean_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk);
 static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async);
 static void free_entry(struct TFFS_NAND_Entry *entry);
-
 
 static inline int put_chain(struct TFFS_NAND_SegChain *chain)
 {
@@ -130,7 +127,7 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
     }
 
     stats = ctx->mtd->ecc_stats;
-    result = mtd_write_oob(ctx->mtd, blk->blk_addr + page_off, oob_ops);
+    result = ctx->mtd->write_oob(ctx->mtd, blk->blk_addr + page_off, oob_ops);
 
     // skip block and index management in panic mode
     if(ctx->in_panic_mode){
@@ -145,7 +142,7 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
     if(result == -EIO){
         // Toshiba BeNAND seems to have internal bad block management.
         // Check if it has been triggered
-        blk_bad = mtd_block_isbad(ctx->mtd, blk->blk_addr);
+        blk_bad = ctx->mtd->block_isbad(ctx->mtd, blk->blk_addr);
         blk_bad = blk_bad != 0 ? -EIO : 0;
         pr_debug("[%s] mtd->block_isbad(0x%llx): %d\n", __func__, blk->blk_addr, blk_bad);
 
@@ -165,7 +162,7 @@ static int write_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, lof
         // if the block is unusable, write marker and mark all chains containing entries from
         // this block as corrupted.
         if(blk_bad == -EIO){
-            mtd_block_markbad(ctx->mtd, blk->blk_addr);
+            ctx->mtd->block_markbad(ctx->mtd, blk->blk_addr);
             handle_corrupted_block(ctx, blk);
             blk->state = tffs_blk_bad;
         }
@@ -185,7 +182,7 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
     }
 
     stats = ctx->mtd->ecc_stats;
-    result = mtd_read_oob(ctx->mtd, blk->blk_addr + page_off, oob_ops);
+    result = ctx->mtd->read_oob(ctx->mtd, blk->blk_addr + page_off, oob_ops);
 
     // skip block and index management in panic mode
     if(ctx->in_panic_mode){
@@ -200,7 +197,7 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
     if(result == -EIO){
         // Toshiba BeNAND seems to have internal bad block management.
         // Check if it has been triggered
-        blk_bad = mtd_block_isbad(ctx->mtd, blk->blk_addr);
+        blk_bad = ctx->mtd->block_isbad(ctx->mtd, blk->blk_addr);
         blk_bad = blk_bad != 0 ? -EIO : 0;
         pr_debug("[%s] mtd->block_isbad(0x%llx): %d\n", __func__, blk->blk_addr, blk_bad);
 
@@ -216,7 +213,7 @@ static int read_oob(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk, loff
         // if the block is unusable, write marker and mark all chains containing entries from
         // this block as corrupted.
         if(blk_bad == -EIO){
-            mtd_block_markbad(ctx->mtd, blk->blk_addr);
+            ctx->mtd->block_markbad(ctx->mtd, blk->blk_addr);
             handle_corrupted_block(ctx, blk);
             blk->state = tffs_blk_bad;
         }
@@ -227,7 +224,7 @@ err_out:
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void* TFFS3_NAND_Open(struct tffs_module *this, struct tffs_core_handle *handle)
+static void* TFFS3_NAND_Open(tffs_device *tffs_dev, struct _tffs_open *open_data)
 {
     struct tffs_nand_ctx *ctx;
     struct TFFS_NAND_State *state;
@@ -235,15 +232,23 @@ static void* TFFS3_NAND_Open(struct tffs_module *this, struct tffs_core_handle *
     //pr_err("[%s] called\n", __func__);
 
     state = NULL;
-    ctx = (struct tffs_nand_ctx *) this->priv;
+    ctx = (struct tffs_nand_ctx *) tffs_dev->priv;
     if(ctx == NULL){
         pr_err("[TFFS3-NAND] TFFS device not initialised\n");
         goto err_out;
     }
 
-    // when opened in panic mode, use static state struct
-    if(handle->mode == tffs3_mode_panic){
+    // when opened in panic mode, use static state struct and if there is a special panic
+    // mtd_info set up, use that one
+    if(open_data->mode == tffs3_mode_panic){
         if(ctx->in_panic_mode == 0){
+            if(tffs_dev->nand_fn.panic_setup != NULL){
+                ctx->panic_mtd = tffs_dev->nand_fn.panic_setup(ctx->mtd);
+                if(ctx->panic_mtd == NULL){
+                    pr_err("[TFFS3-NAND] Setting mtd to panic mode failed.\n");
+                    goto err_out;
+                }
+            }
             state = &(ctx->panic_state);
             ctx->in_panic_mode = 1;
         }
@@ -257,9 +262,8 @@ static void* TFFS3_NAND_Open(struct tffs_module *this, struct tffs_core_handle *
     }
 
     memset(state, 0x0, sizeof(*state));
-    state->id = handle->id;
 
-    handle->max_segment_size = ctx->sector_size - sizeof(struct _TFFS_NAND_Entry); //max_block_space(ctx) - sizeof(struct _TFFS_NAND_Entry);
+    open_data->max_segment_size = ctx->sector_size - sizeof(struct _TFFS_NAND_Entry); //max_block_space(ctx) - sizeof(struct _TFFS_NAND_Entry);
 //    open_data->max_segment_size = max_block_space(ctx) - sizeof(struct _TFFS_NAND_Entry);
 
 #if 0
@@ -280,7 +284,7 @@ err_out:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Close(struct tffs_module *this, void *handle)
+static int TFFS3_NAND_Close(tffs_device *tffs_dev, void *handle)
 {
     struct tffs_nand_ctx *ctx;
     struct TFFS_NAND_State *state;
@@ -289,7 +293,7 @@ static int TFFS3_NAND_Close(struct tffs_module *this, void *handle)
     // pr_err("[%s] called\n", __func__);
 
     result = 0;
-    ctx = (struct tffs_nand_ctx *) this->priv;
+    ctx = (struct tffs_nand_ctx *) tffs_dev->priv;
     if(ctx == NULL){
         pr_err("[TFFS3-NAND] TFFS device not initialised\n");
         result = -ENODEV;
@@ -309,10 +313,9 @@ static int TFFS3_NAND_Close(struct tffs_module *this, void *handle)
         state->curr_entry = NULL;
         state->chain = NULL;
         kfree(state);
-    } else {
-        ctx->in_panic_mode = 0;
     }
-    mtd_sync(ctx->mtd);
+
+    ctx->mtd->sync(ctx->mtd);
 
 err_out:
     return result;
@@ -494,9 +497,7 @@ static int do_write(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry,
         // copy data to the right place in the write buffer
         to_copy = min(buffer_len, data_len - data_written);
         to_write += to_copy;
-        if(to_copy > 0 && data_ptr != NULL){
-            memcpy(write_ptr, data_ptr, to_copy);
-        }
+        memcpy(write_ptr, data_ptr, to_copy);
 
         num_sect = DIV_ROUND_UP(to_write, ctx->sector_size);
         end_sect = min(start_sect + num_sect, ctx->sectors_per_page) - 1;
@@ -520,7 +521,7 @@ static int do_write(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry,
 
         oob_ops.datbuf = write_buf + (start_sect * ctx->sector_size);
         oob_ops.len = num_sect * ctx->sector_size;
-        oob_ops.mode = MTD_OPS_AUTO_OOB;
+        oob_ops.mode = MTD_OOB_AUTO;
         oob_ops.oobbuf = (uint8_t *)&(oob_hdrs[start_sect]);
         oob_ops.ooblen = num_sect * sizeof(oob_hdrs[0]);
         oob_ops.ooboffs = start_sect * sizeof(oob_hdrs[0]);
@@ -573,7 +574,7 @@ err_out:
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Write(struct tffs_module *this, void *handle,
+static int TFFS3_NAND_Write(tffs_device *tffs_dev, void *handle, enum _tffs_id Id,
                             uint8_t *data_buf, size_t data_len, size_t *retlen, unsigned int final)
 {
     struct tffs_nand_ctx *ctx;
@@ -593,7 +594,7 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle,
     *retlen = 0;
     entry = NULL;
     state = (struct TFFS_NAND_State *) handle;
-    ctx = (struct tffs_nand_ctx *)this->priv;
+    ctx = (struct tffs_nand_ctx *)tffs_dev->priv;
 
     if(ctx == NULL) {
         return -EBADF;
@@ -610,7 +611,7 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle,
      */
     idx = NULL;
     if(state->chain == NULL || ctx->in_panic_mode){
-        idx = get_index(ctx, state->id);
+        idx = get_index(ctx, Id);
     } else {
         // no point in going on if previous parts of the chain were lost to a bad block
         if(state->chain->corrupt_cnt == state->corrupt_cnt){
@@ -644,7 +645,7 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle,
     INIT_LIST_HEAD(&(entry->entry_list));
     INIT_LIST_HEAD(&(entry->blk_entry_list));
     INIT_LIST_HEAD(&(entry->segment_list));
-    entry->ID = state->id;
+    entry->ID = Id;
     entry->Length = data_len;
     entry->padded_len = padded_entry_len(entry->Length, ctx);
     entry->timestamp = timestamp.tv_sec;
@@ -745,7 +746,7 @@ static int TFFS3_NAND_Write(struct tffs_module *this, void *handle,
             recycle_blocks(ctx, 0);
         } else if(blk->needs_rewrite){
             // block is degrading, trigger asynchronous cleanup
-            tffs_send_event(TFFS_EVENT_CLEANUP);
+            tffs3_send_event(TFFS_EVENT_CLEANUP);
         }
     }
 
@@ -844,7 +845,7 @@ static int do_read(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, lof
 
         oob_ops.datbuf = read_buf;
         oob_ops.len = ctx->mtd->writesize;
-        oob_ops.mode = MTD_OPS_AUTO_OOB;
+        oob_ops.mode = MTD_OOB_AUTO;
         oob_ops.oobbuf = (uint8_t *)&(oob_hdrs[0]);
         oob_ops.ooblen = ctx->sectors_per_page * sizeof(oob_hdrs[0]);
         oob_ops.ooboffs = 0;
@@ -941,7 +942,7 @@ err_out:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Read(struct tffs_module *this, void *handle,
+static int TFFS3_NAND_Read(tffs_device *tffs_dev, void *handle, enum _tffs_id Id,
                            uint8_t *read_buffer, size_t *read_length)
 {
     struct tffs_nand_ctx *ctx;
@@ -951,7 +952,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle,
 
     result = 0;
 
-    ctx = (struct tffs_nand_ctx *)this->priv;
+    ctx = (struct tffs_nand_ctx *)tffs_dev->priv;
 
     if(ctx == NULL) {
         pr_debug("[%s] ctx == NULL\n", __func__);
@@ -965,7 +966,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle,
     }
 
     if(state->chain == NULL){
-        idx = get_index(ctx, state->id);
+        idx = get_index(ctx, Id);
         if(idx == NULL || idx->chain_ptr == NULL || idx->chain_ptr->complete == 0){
             result = -ENOENT;
             goto err_out;
@@ -1030,7 +1031,7 @@ static int TFFS3_NAND_Read(struct tffs_module *this, void *handle,
          */
         if(state->curr_entry->block_ptr->needs_rewrite){
             // block is degrading, trigger asynchronous cleanup
-            tffs_send_event(TFFS_EVENT_CLEANUP);
+            tffs3_send_event(TFFS_EVENT_CLEANUP);
         }
     }
 
@@ -1220,7 +1221,7 @@ static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
 
     // if we are still below optimal free block count, trigger async recycle (again)
     if(num_free_blocks(ctx) < OPT_FREE_BLOCKS){
-        tffs_send_event(TFFS_EVENT_CLEANUP);
+        tffs3_send_event(TFFS_EVENT_CLEANUP);
     }
 
 err_out:
@@ -1229,7 +1230,7 @@ err_out:
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Cleanup(struct tffs_module *this, void *handle)
+static int TFFS3_NAND_Cleanup(tffs_device *tffs_dev, void *handle)
 {
     struct tffs_nand_ctx *ctx;
     struct TFFS_NAND_State *state;
@@ -1238,7 +1239,7 @@ static int TFFS3_NAND_Cleanup(struct tffs_module *this, void *handle)
 
     result = 0;
     state = (struct TFFS_NAND_State *) handle;
-    ctx = (struct tffs_nand_ctx *)this->priv;
+    ctx = (struct tffs_nand_ctx *)tffs_dev->priv;
 
     if(ctx == NULL) {
         return -ENODEV;
@@ -1292,14 +1293,14 @@ static int scan_page(struct tffs_nand_ctx *ctx, loff_t addr, unsigned int *blk_b
     *blk_bad = 0;
     *page_bad = 0;
 
-    oob_ops.mode = MTD_OPS_PLACE_OOB;
+    oob_ops.mode = MTD_OOB_PLACE;
     oob_ops.datbuf = NULL;
     oob_ops.len = 0;
     oob_ops.oobbuf = &bb_marker[0];
     oob_ops.ooboffs = 0;
     oob_ops.ooblen = 2;
 
-    result = mtd_read_oob(ctx->mtd, addr, &oob_ops);
+    result = ctx->mtd->read_oob(ctx->mtd, addr, &oob_ops);
     if(result != 0){
         pr_debug("[%s] read failed\n", __func__);
         goto err_out;
@@ -1318,14 +1319,14 @@ static int scan_page(struct tffs_nand_ctx *ctx, loff_t addr, unsigned int *blk_b
     }
 
     if(*blk_bad == 0 && *page_bad == 0 && &oob_hdrs[0] != NULL){
-            oob_ops.mode = MTD_OPS_AUTO_OOB;
+            oob_ops.mode = MTD_OOB_AUTO;
             oob_ops.datbuf = NULL;
             oob_ops.len = 0;
             oob_ops.oobbuf = (uint8_t *) &oob_hdrs[0];
             oob_ops.ooboffs = 0;
             oob_ops.ooblen = ctx->sectors_per_page * sizeof(oob_hdrs[0]);
 
-            result = mtd_read_oob(ctx->mtd, addr, &oob_ops);
+            result = ctx->mtd->read_oob(ctx->mtd, addr, &oob_ops);
     }
 
 err_out:
@@ -1516,7 +1517,7 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
     erase->next     = NULL;
 
     pr_debug("[%s] erasing block at address 0x%llx\n", __func__, block->blk_addr);
-    result = mtd_erase(ctx->mtd, erase);
+    result = ctx->mtd->erase(ctx->mtd, erase);
     if(result == 0){
         set_current_state(TASK_UNINTERRUPTIBLE);
         add_wait_queue(&wait_q, &wait);
@@ -1581,7 +1582,7 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
 
     // write TFFS header
     pr_info("[TFFS3-NAND] writing TFFS header to address 0x%llx. SeqNr: 0x%x EraseCnt: 0x%x \n", block->blk_addr, block->blkseq_nr, block->erase_cnt);
-    result = mtd_write(ctx->mtd, block->blk_addr, ctx->mtd->writesize,
+    result = ctx->mtd->write(ctx->mtd, block->blk_addr, ctx->mtd->writesize,
                              &retlen, (const u_char *) new_hdr);
 
     // reset management data and block state
@@ -1619,14 +1620,14 @@ static struct TFFS_NAND_Entry *parse_entry_oob(struct tffs_nand_ctx *ctx, struct
     new_entry = NULL;
     end_page = mtd_mod_by_eb(end_page, ctx->mtd);
 
-    oob_ops.mode = MTD_OPS_AUTO_OOB;
+    oob_ops.mode = MTD_OOB_AUTO;
     oob_ops.datbuf = NULL;
     oob_ops.len = 0;
     oob_ops.oobbuf = (uint8_t *) &oob_hdr;
     oob_ops.ooboffs = end_sector * sizeof(oob_hdr);
     oob_ops.ooblen = sizeof(oob_hdr);
 
-    result = mtd_read_oob(ctx->mtd, blk->blk_addr + end_page, &oob_ops);
+    result = ctx->mtd->read_oob(ctx->mtd, blk->blk_addr + end_page, &oob_ops);
     if(result != 0){
         pr_err("[%s] error reading oob entry at address 0x%llx\n", __func__, blk->blk_addr + end_page);
         goto err_out;
@@ -1656,7 +1657,7 @@ static struct TFFS_NAND_Entry *parse_entry_oob(struct tffs_nand_ctx *ctx, struct
         goto err_out;
     }
 
-    result = mtd_read(ctx->mtd, entry_addr, sizeof(entry_hdr), &retlen, (uint8_t *) &entry_hdr);
+    result = ctx->mtd->read(ctx->mtd, entry_addr, sizeof(entry_hdr), &retlen, (uint8_t *) &entry_hdr);
     if(result != 0){
         pr_debug("[%s] error reading entry header at address 0x%llx\n", __func__, entry_addr);
         goto err_out;
@@ -1839,7 +1840,7 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
     blk_bad = 0;
     page_bad = 0;
 
-    if(mtd_block_isbad(ctx->mtd, block->blk_addr)){
+    if(ctx->mtd->block_isbad(ctx->mtd, block->blk_addr)){
         block->state = tffs_blk_bad;
         result = -EIO;
         goto err_out;
@@ -1865,7 +1866,7 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
                 if(result != 0){
                     pr_warning("[TFFS3-NAND] Block at address 0x%llx contains too many bad pages.\n", block->blk_addr);
                     block->state = tffs_blk_bad;
-                    mtd_block_markbad(ctx->mtd, block->blk_addr);
+                    ctx->mtd->block_markbad(ctx->mtd, block->blk_addr);
 
                     result = -EIO;
                     goto err_out;
@@ -1884,7 +1885,7 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
             case tffs_blk_raw:
             case tffs_blk_rescan:
                 // look for TFFS3 header
-                result = mtd_read(ctx->mtd, block->blk_addr + offset, sizeof(blk_hdr), &retlen, (u_char *)&blk_hdr);
+                result = ctx->mtd->read(ctx->mtd, block->blk_addr + offset, sizeof(blk_hdr), &retlen, (u_char *)&blk_hdr);
                 if(result == 0){
                     if(be64_to_cpu(blk_hdr.magic) == TFFS3_HDR_MAGIC){
                         pr_info("[TFFS3-NAND] found TFFS header magic at address 0x%llx, version 0x%x\n", block->blk_addr + offset, be32_to_cpu(blk_hdr.version));
@@ -1893,7 +1894,7 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
                         block->sect_per_pg = be32_to_cpu(blk_hdr.mtdnand.sect_per_pg);
                         first_free = offset + ctx->mtd->writesize;
                         ctx->max_block_seq = max(ctx->max_block_seq, block->blkseq_nr);
-#if 1
+#if 0
                         pr_err("[%s] blk_addr: 0x%llx blkseq_nr: 0x%x sect_per_pg: 0x%x num_bad_pages: 0x%x erase_cnt: 0x%x\n",
                                 __func__,
                                 block->blk_addr,
@@ -2278,11 +2279,6 @@ static void validate_segment_chain(struct tffs_nand_ctx *ctx, struct TFFS_NAND_S
             // if there was a previously active chain, decrease its refcount
             if(prev_chain != NULL){
                 put_chain(prev_chain);
-
-                // if notification call back is registered, inform it about update
-                if(ctx->notify_cb != NULL && ctx->in_panic_mode == 0){
-                    ctx->notify_cb(ctx->notify_priv, chain->ID, tffs3_notify_update);
-                }
             }
         }
     }
@@ -2424,7 +2420,7 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
         if(result == 0){
             list_add_tail(&(nand_blk->blk_list), &(ctx->blk_list));
         } else {
-            pr_warn("[TFFS3-NAND] Error scanning block at address 0x%llx\n", blk_addr);
+            pr_warning("[TFFS3-NAND] Error scanning block at address 0x%llx\n", blk_addr);
             kfree(nand_blk);
         }
 
@@ -2484,7 +2480,6 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
         }
     }
 
-
     return result;
 
 err_out:
@@ -2498,7 +2493,7 @@ err_out:
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Reindex(struct tffs_module *this)
+static int TFFS3_NAND_Reindex(tffs_device *tffs_dev)
 {
     struct tffs_nand_ctx *ctx;
     struct TFFS_NAND_Block *blk, *blk_tmp;
@@ -2506,7 +2501,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 
     int result;
 
-    ctx = (struct tffs_nand_ctx *) this->priv;
+    ctx = (struct tffs_nand_ctx *) tffs_dev->priv;
     if(ctx == NULL){
         pr_debug("[%s] Context not initialised\n", __func__);
         return -ENODEV;
@@ -2596,7 +2591,7 @@ static int TFFS3_NAND_Reindex(struct tffs_module *this)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Info(struct tffs_module *this, unsigned int *Fill)
+static int TFFS3_NAND_Info(tffs_device *tffs_dev, unsigned int *Fill)
 {
     struct tffs_nand_ctx *ctx;
     struct TFFS_NAND_Block *blk;
@@ -2605,7 +2600,7 @@ static int TFFS3_NAND_Info(struct tffs_module *this, unsigned int *Fill)
 
     pr_debug("[%s] Called\n", __func__);
 
-    ctx = (struct tffs_nand_ctx *) this->priv;
+    ctx = (struct tffs_nand_ctx *) tffs_dev->priv;
     if(ctx == NULL){
         pr_debug("[%s] Context not initialised\n", __func__);
         return -ENODEV;
@@ -2632,47 +2627,7 @@ static int TFFS3_NAND_Info(struct tffs_module *this, unsigned int *Fill)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Register_Notify(struct tffs_module *this, void *notify_priv, tffs3_notify_fn notify_cb)
-{
-    struct tffs_nand_ctx *ctx;
-    int result;
-
-    ctx = (struct tffs_nand_ctx *) this->priv;
-
-    result = 0;
-    if(ctx->notify_cb == NULL){
-        ctx->notify_priv = notify_priv;
-        ctx->notify_cb = notify_cb;
-    } else {
-        result = -EEXIST;
-    }
-
-
-    return result;
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Remove_Notify(struct tffs_module *this, void *notify_priv, tffs3_notify_fn notify_cb)
-{
-    struct tffs_nand_ctx *ctx;
-    int result;
-
-    ctx = (struct tffs_nand_ctx *) this->priv;
-
-    result = -EINVAL;
-    if(ctx->notify_priv == notify_priv && ctx->notify_cb == notify_cb){
-        ctx->notify_cb = NULL;
-        ctx->notify_priv = NULL;
-        result = 0;
-    }
-
-    return result;
-}
-
-/*-----------------------------------------------------------------------------------------------*\
-\*-----------------------------------------------------------------------------------------------*/
-static int TFFS3_NAND_Setup(struct tffs_module *this)
+static int TFFS3_NAND_Setup(tffs_device *tffs_dev)
 {
     struct tffs_nand_ctx *ctx;
     struct mtd_info *mtd;
@@ -2684,18 +2639,19 @@ static int TFFS3_NAND_Setup(struct tffs_module *this)
 
     result = -EINVAL;
 
-    ctx = (struct tffs_nand_ctx *) this->priv;
+    ctx = (struct tffs_nand_ctx *) tffs_dev->priv;
     BUG_ON(ctx == NULL);
 
-    mtd = get_mtd_device(ctx->mtd, -1);
+    mtd = get_mtd_device(NULL, ctx->mtd_num);
     if(IS_ERR(mtd)){
-        pr_err("[TFFS3-NAND] Unable to get MTD device %s\n", ctx->mtd->name);
+        pr_err("[TFFS3-NAND] Unable to get MTD device no. %d\n", ctx->mtd_num);
         result = -ENODEV;
         goto err_out;
     }
 
-    if(mtd->type != MTD_NANDFLASH){
-        pr_err("[TFFS3-NAND] MTD %s not NAND type\n", mtd->name);
+    ctx->mtd = mtd;
+    if(ctx->mtd->type != MTD_NANDFLASH){
+        pr_err("[TFFS3-NAND] MTD %s not NAND type\n", ctx->mtd->name);
         result = -EINVAL;
         goto err_out;
     }
@@ -2717,7 +2673,7 @@ static int TFFS3_NAND_Setup(struct tffs_module *this)
     up(&(ctx->lock));
 
     if(result == 0){
-        TFFS3_NAND_Info(this, &fill);
+        TFFS3_NAND_Info(tffs_dev, &fill);
 
         blk_cnt = 0;
         blk_act = 0;
@@ -2728,7 +2684,7 @@ static int TFFS3_NAND_Setup(struct tffs_module *this)
             }
         }
 
-        pr_info("[TFFS3-NAND] Initialisation successful, %d/%d/%lld NAND blocks active, fill rate %d%%\n", blk_act, blk_cnt, ctx->block_cnt, fill);
+        pr_info("[TFFS3-NAND] Initialisation successful, %d/%d NAND blocks active, fill rate %d%%\n", blk_act, blk_cnt, fill);
     }
 
 err_out:
@@ -2736,7 +2692,7 @@ err_out:
         pr_info("[TFFS3-NAND] Initialisation failed!\n");
 
         if(ctx != NULL){
-	        this->priv = NULL;
+	        tffs_dev->priv = NULL;
 	        kfree(ctx);
 	    }
 	    if(mtd != NULL && !IS_ERR(mtd)){
@@ -2749,7 +2705,7 @@ err_out:
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-int TFFS3_NAND_Configure(struct tffs_module *this, struct mtd_info *mtd)
+int TFFS3_NAND_Configure(tffs_device *tffs_dev, unsigned int mtd_num, loff_t raw_offset)
 {
     struct tffs_nand_ctx *ctx;
     int result;
@@ -2765,29 +2721,19 @@ int TFFS3_NAND_Configure(struct tffs_module *this, struct mtd_info *mtd)
         goto err_out;
     }
 
-    if(IS_ERR_OR_NULL(mtd)){
-        pr_err("[TFFS3-NAND] Invalid pointer to mtd: %p\n", mtd);
-        result = -ENODEV;
-        goto err_out;
-    }
-
-    ctx->mtd = mtd;
-
-//    ctx->mtd_num = mtd_num;
-    this->priv = ctx;
+    ctx->mtd_num = mtd_num;
+    ctx->panic_offset = raw_offset;
+    tffs_dev->priv = ctx;
     sema_init(&(ctx->lock), 1);
 
-    this->name = "nand";
-    this->setup = TFFS3_NAND_Setup;
-    this->open = TFFS3_NAND_Open;
-    this->close = TFFS3_NAND_Close;
-    this->read = TFFS3_NAND_Read;
-    this->write = TFFS3_NAND_Write;
-    this->cleanup = TFFS3_NAND_Cleanup;
-    this->reindex = TFFS3_NAND_Reindex;
-    this->info = TFFS3_NAND_Info;
-    this->register_notify = TFFS3_NAND_Register_Notify;
-    this->remove_notify = TFFS3_NAND_Remove_Notify;
+    tffs_dev->setup = TFFS3_NAND_Setup;
+    tffs_dev->open = TFFS3_NAND_Open;
+    tffs_dev->close = TFFS3_NAND_Close;
+    tffs_dev->read = TFFS3_NAND_Read;
+    tffs_dev->write = TFFS3_NAND_Write;
+    tffs_dev->cleanup = TFFS3_NAND_Cleanup;
+    tffs_dev->reindex = TFFS3_NAND_Reindex;
+    tffs_dev->info = TFFS3_NAND_Info;
 
     result = 0;
 

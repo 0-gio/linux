@@ -19,8 +19,6 @@
 #ifndef _tffs_local_h_
 #define _tffs_local_h_
 
-#include <linux/version.h>
-
 #define TFFS_BLOCK_MTD
 
 #ifdef TFFS_BLOCK_MTD
@@ -139,11 +137,7 @@ char *avm_urlader_env_get_variable(int idx);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,6,36)
 int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv);
-#else
-long tffs_ioctl(struct file *filp, unsigned int ioctl_param, unsigned long argv);
-#endif
 ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
 ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
 int tffs_open(struct inode *inode, struct file *filp);
@@ -151,14 +145,14 @@ int tffs_flush(struct file *filp, fl_owner_t id);
 int tffs_release(struct inode *inode, struct file *filp);
 int tffs_lock(void);
 void tffs_unlock(void);
-
-extern void *TFFS_Open(void);
+int tffs2_active(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_PROC_FS
-int tffs_proc_read(struct seq_file *seq, void *offset);
-ssize_t tffs_proc_write(struct file *, const char __user *, size_t, loff_t *);
+int tffs_read_proc ( char *page, char **start, off_t off,int count, int *eof, void *data_unused);
+int tffs_write_proc(struct file *file, const char *buffer, unsigned long count, void *data);
+
 /*--------------------------------------------------------------------------------*\
  * collect statistic value
  * id:  TFFS-ID
@@ -166,12 +160,7 @@ ssize_t tffs_proc_write(struct file *, const char __user *, size_t, loff_t *);
  * mode: 0: read 1: write
 \*--------------------------------------------------------------------------------*/
 void tffs_write_statistic(unsigned int id, unsigned int len, unsigned int mode);
-
 #endif /*--- #ifdef CONFIG_PROC_FS ---*/
-
-extern int tffs_debugfs_init(void);
-extern u32 tffs_debug_mtd_reread_after_write;
-extern u32 tffs_debug_auto_enable_ssc_fifo_debug;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -190,8 +179,6 @@ struct _tffs_bdev {
 };
 #endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
-extern struct _TFFS_Entry *TFFS_Global_Index[];
-
 #include <linux/mtd/mtd.h>
 struct tffs_info {
     uint8_t              use_bdev;
@@ -201,18 +188,5 @@ struct tffs_info {
         struct file         *file;
     } tffs;
 };
-
-
-#ifdef CONFIG_TFFS_DEBUGFS
-static const int tffs_debugfs_is_enabled = 1;
-#else
-static const int tffs_debugfs_is_enabled = 0;
-#endif
-
-#ifdef TFFS_DEBUG
-static const int tffs_debug_is_enabled = 1;
-#else
-static const int tffs_debug_is_enabled = 0;
-#endif
 
 #endif /*--- #ifndef _tffs_local_h_ ---*/

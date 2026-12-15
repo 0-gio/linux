@@ -108,7 +108,7 @@ static int proc_read_temp(char *, char **, off_t, int, int *, void *);
 /*
  *  Init Help Functions
  */
-static INLINE int ifx_ts_version(char *, size_t);
+static INLINE int ifx_ts_version(char *);
 static INLINE int print_temp(char *);
 
 
@@ -126,7 +126,7 @@ static struct file_operations g_ts_fops = {
     .owner      = THIS_MODULE,
     .open       = ts_open,
     .release    = ts_release,
-    .compat_ioctl = ts_ioctl,
+    .ioctl      = ts_ioctl,
 };
 
 static unsigned int g_dbg_enable = DBG_ENABLE_MASK_ERR;
@@ -176,7 +176,6 @@ static INLINE void proc_file_create(void)
 {
     g_proc_dir = proc_mkdir("driver/ifx_ts", NULL);
 
-#ifdef TODO
     create_proc_read_entry("version",
                             0,
                             g_proc_dir,
@@ -188,14 +187,8 @@ static INLINE void proc_file_create(void)
                             g_proc_dir,
                             proc_read_temp,
                             NULL);
-#endif
 }
 
-static INLINE void proc_file_delete(void)
-{
-}
-
-#ifdef TODO
 static INLINE void proc_file_delete(void)
 {
     remove_proc_entry("temp", g_proc_dir);
@@ -224,11 +217,10 @@ static int proc_read_temp(char *buf, char **start, off_t off, int count, int *eo
 
     return len - off;
 }
-#endif
 
-static INLINE int ifx_ts_version(char *buf, size_t n)
+static INLINE int ifx_ts_version(char *buf)
 {
-    return ifx_driver_version(buf, n, "Thermal Sensor", VER_MAJOR, VER_MID, VER_MINOR);
+    return ifx_drv_ver(buf, "Thermal Sensor", VER_MAJOR, VER_MID, VER_MINOR);
 }
 
 static INLINE int print_temp(char *buf)
@@ -290,7 +282,7 @@ EXPORT_SYMBOL(ifx_ts_get_temp);
  * ####################################
  */
 
-static int __init ts_init(void)
+static int __devinit ts_init(void)
 {
     int ret;
     ifx_chipid_t chipid = {0};
@@ -328,7 +320,7 @@ static int __init ts_init(void)
 
     proc_file_create();
 
-    ifx_ts_version(ver_str, sizeof(ver_str));
+    ifx_ts_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
 
     /*--- print_temp(ver_str); ---*/

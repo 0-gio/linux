@@ -91,10 +91,6 @@ avmnet_module_t avmnet_HW190 ____cacheline_aligned =
     .setup          = athmac_setup,
     .exit           = athmac_exit,
 
-    .lock           = athmac_lock,
-    .unlock         = athmac_unlock,
-    .trylock        = athmac_trylock,
-
     .status_changed = athmac_status_changed,
     .poll           = athmac_poll,
     .set_status     = athmac_set_status,
@@ -119,17 +115,14 @@ avmnet_module_t HW190_gmac1 ____cacheline_aligned =
     .setup          = athmac_gmac_setup,
     .exit           = athmac_gmac_exit,
 
-    .lock           = athmac_gmac_lock,
-    .unlock         = athmac_gmac_unlock,
-    .trylock        = athmac_trylock,
-
     .reg_read       = athmac_reg_read,
     .reg_write      = athmac_reg_write,
+    .lock           = athmac_lock,
+    .unlock         = athmac_unlock,
     .status_changed = athmac_status_changed,
     .poll           = athmac_poll,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
-    .setup_special_hw = wasp_virian_setup_hw,
 
     .parent         = &avmnet_HW190,
     .num_children   = 1,
@@ -151,7 +144,6 @@ avmnet_module_t HW190_ath_switch ____cacheline_aligned =
     .reg_write      = avmnet_s27_wr_phy,
     .lock           = avmnet_s27_lock,
     .unlock         = avmnet_s27_unlock,
-    .trylock        = avmnet_s27_trylock,
     .status_changed = avmnet_ar8326_status_changed,
     .poll           = avmnet_ar8326_status_poll,
     .set_status     = avmnet_ar8326_set_status,
@@ -210,7 +202,6 @@ avmnet_module_t HW190_module_plc ____cacheline_aligned =
     .reg_write          = avmnet_phy_plc_reg_write,
     .lock               = avmnet_phy_plc_lock,
     .unlock             = avmnet_phy_plc_unlock,
-    .trylock            = avmnet_phy_plc_trylock,
     .status_changed     = avmnet_phy_plc_status_changed,
     .set_status         = avmnet_phy_plc_set_status,
     .poll               = avmnet_phy_plc_poll,

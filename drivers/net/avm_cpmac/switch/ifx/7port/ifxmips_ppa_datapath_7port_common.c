@@ -14,7 +14,6 @@
 #include <linux/ethtool.h>      /*  ethtool_cmd     */
 #include <linux/if_ether.h>
 #include <linux/if_arp.h>
-#include <linux/if_vlan.h>
 #include <asm/uaccess.h>
 #include <asm/addrspace.h>
 #include <asm/unistd.h>
@@ -149,9 +148,113 @@ static inline void init_hw(void);
 
 
 
-int ifx_ppa_eth_init(struct net_device *dev __attribute__((unused))) {
+/*------------------------------------------------------------------------------------------*\
+ * Set the MAC address
+\*------------------------------------------------------------------------------------------*/
+
+int ifx_ppa_eth_set_mac_address(struct net_device *dev, void *p __attribute__ ((unused))) {
+    struct sockaddr addr;
+    unsigned int a[6];
+    char *urlader_name = NULL;
+    int number;
+    char *env;
+#ifdef ROUT_MAC_CFG_TBL
+    u32 addr1, addr2;
+    int i;
+#endif
+
+    if (netif_running(dev)) {
+		dbg("[%s] net device '%s' busy\n", __FUNCTION__, dev->name);
+		return -EBUSY;
+	}dbg( "[%s] %d\n", __FUNCTION__, __LINE__);
+
+	number = get_eth_port(dev);
+	switch (number) {
+	case 0:
+		urlader_name = "maca";
+		env = prom_getenv(urlader_name);
+		if (env == NULL) {
+			return -EINVAL;
+		}
+		break;
+	case 1:
+		urlader_name = "macb";
+		env = prom_getenv(urlader_name);
+		if (env == NULL) {
+			return -EINVAL;
+		}
+		break;
+	case 2:
+		urlader_name = "usb_board_mac";
+		env = prom_getenv(urlader_name);
+		if (env == NULL) {
+			return -EINVAL;
+		}
+		break;
+	case 3:
+		urlader_name = "usb_rndis_mac";
+		env = prom_getenv(urlader_name);
+		if (env == NULL) {
+			return -EINVAL;
+		}
+		break;
+	case 4:
+		// WASP <-> VR9 internal MII
+		env = "00:de:ad:be:ef:ca";
+		break;
+	default:
+		return -EINVAL;
+	}
+
+    sscanf(env, "%x:%x:%x:%x:%x:%x", &a[0], &a[1], &a[2], &a[3], &a[4], &a[5]);
+    addr.sa_data[0] = a[0];
+    addr.sa_data[1] = a[1];
+    addr.sa_data[2] = a[2];
+    addr.sa_data[3] = a[3];
+    addr.sa_data[4] = a[4];
+    addr.sa_data[5] = a[5];
+
+    if (!is_valid_ether_addr(addr.sa_data)) {
+        dbg("[%s] invalid addr %2x:%2x:%2x:%2x:%2x:%2x (%s) for device '%s'\n", __FUNCTION__, 
+                (unsigned int)addr.sa_data[0],
+                (unsigned int)addr.sa_data[1],
+                (unsigned int)addr.sa_data[2],
+                (unsigned int)addr.sa_data[3],
+                (unsigned int)addr.sa_data[4],
+                (unsigned int)addr.sa_data[5],
+                urlader_name, dev->name);
+        return -EINVAL;
+    }
+
+#ifdef ROUT_MAC_CFG_TBL
+    addr1 = (((u32)dev->dev_addr[0] & 0xFF) << 24) | (((u32)dev->dev_addr[1] & 0xFF) << 16) | (((u32)dev->dev_addr[2] & 0xFF) << 8) | ((u32)dev->dev_addr[3] & 0xFF);
+    addr2 = (((u32)dev->dev_addr[4] & 0xFF) << 24) | (((u32)dev->dev_addr[5] & 0xFF) << 16);
+    for ( i = 0; i < 16; i++ ) {
+        if ( ROUT_MAC_CFG_TBL(i)[0] == addr1 && ROUT_MAC_CFG_TBL(i)[1] == addr2 ) {
+            ROUT_MAC_CFG_TBL(i)[0] = (((u32)addr.sa_data[0] & 0xFF) << 24) | (((u32)addr.sa_data[1] & 0xFF) << 16) | (((u32)addr.sa_data[2] & 0xFF) << 8) | ((u32)addr.sa_data[3] & 0xFF);
+            ROUT_MAC_CFG_TBL(i)[1] = (((u32)addr.sa_data[4] & 0xFF) << 24) | (((u32)addr.sa_data[5] & 0xFF) << 16);
+            break;
+        }
+    }
+#endif
+    memcpy(dev->dev_addr, addr.sa_data, dev->addr_len);
+
+    dbg( "[%s] set addr %2x:%2x:%2x:%2x:%2x:%2x (%s) to device '%s'\n", __FUNCTION__, 
+            (unsigned int)addr.sa_data[0],
+            (unsigned int)addr.sa_data[1],
+            (unsigned int)addr.sa_data[2],
+            (unsigned int)addr.sa_data[3],
+            (unsigned int)addr.sa_data[4],
+            (unsigned int)addr.sa_data[5],
+            urlader_name, dev->name);
+    return 0;
+}
+EXPORT_SYMBOL(ifx_ppa_eth_set_mac_address);
+
+int ifx_ppa_eth_init(struct net_device *dev) {
 	dbg( "[%s] %d\n", __FUNCTION__, __LINE__);
 
+	ether_setup(dev); /*  assign some members */
 
 #if 0
 	printk(KERN_ERR "[%s] hard_header_len before: %d\n", __func__, dev->hard_header_len);
@@ -159,6 +262,7 @@ int ifx_ppa_eth_init(struct net_device *dev __attribute__((unused))) {
 	printk(KERN_ERR "[%s] hard_header_len changed: %d\n", __func__, dev->hard_header_len);
 #endif
 
+	ifx_ppa_eth_set_mac_address(dev, NULL);
 	dbg("[%s] %d hard_header_len = %d\n", __FUNCTION__, __LINE__, dev->hard_header_len);
 
 	dbg("Activating DMA rx channels\n");
@@ -170,36 +274,23 @@ int ifx_ppa_eth_init(struct net_device *dev __attribute__((unused))) {
 	return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void hw223_late_init(avmnet_device_t *avm_dev __maybe_unused) {
-
-#if defined(AVM_REGISTER_VLAN_DEVICE)
-    rtnl_lock();
-    avm_register_vlan_device(avm_dev->device, 2, "eth2");
-    rtnl_unlock();
-
-    rtnl_lock();
-    avm_register_vlan_device(avm_dev->device, 3, "eth3");
-    rtnl_unlock();
-#endif
-    return;
-}
 
 /*--------------------------------------------------*\
- * wird von alloc_netdev ausgefuert, dev->name ist zu
+* wird von alloc_netdev ausgefuert, dev->name ist zu
  * diesem Zeitpunkt leider noch nicht gesetzt
-\*--------------------------------------------------*/
+ \*--------------------------------------------------*/
 void ifx_ppa_setup_eth(struct net_device* dev) {
 
-	AVMNET_INFO("[%s] dev=%p (%s)\n", __func__, dev, dev->name);
-	ether_setup(dev); /*  assign some members */
+	dbg("[%s] dev=%p (%s) setup_dev_nr=%d\n", __FUNCTION__, dev,
+			dev->name, num_registered_eth_dev);
+
 	if (num_registered_eth_dev < MAX_ETH_INF) {
 	    //TODO evtl besser ueber eth namen und dafuer in ifx_ppa_setup_priv?!
 		g_eth_net_dev[num_registered_eth_dev++] = dev;
+
 	} else {
 		err("[%s] ERROR setup_dev_nr=%d  number supported devices by driver =%d\n",
-				__func__, num_registered_eth_dev, MAX_ETH_INF);
+				__FUNCTION__,num_registered_eth_dev, MAX_ETH_INF);
 	}
 	return;
 }
@@ -208,84 +299,30 @@ void ifx_ppa_setup_eth(struct net_device* dev) {
 * wird von alloc_netdev ausgefuert, dev->name ist zu
  * diesem Zeitpunkt leider noch nicht gesetzt
  \*--------------------------------------------------*/
-int avmnet_set_macaddr(int device_nr, struct net_device *dev);
 void ifx_ppa_setup_priv(avmnet_device_t *avm_dev) {
 
 	avmnet_netdev_priv_t *priv = NULL;
 	struct net_device *dev = avm_dev->device;
 
 	priv = netdev_priv(dev);
-	dbg("[%s] '%s' priv = %p  avm_dev =%p \n", __FUNCTION__, dev->name, priv, avm_dev);
+	dbg( "[%s] '%s' priv = %p  avm_dev =%p \n", __FUNCTION__,
+			dev->name, priv, avm_dev);
 
-	if (priv) {
-		priv->avm_dev = avm_dev;
+	if (priv){
+		unsigned char i;
 		priv->lantiq_device_index = -1;
-    } else {
-        AVMNET_ERR("[%s] ERROR: %s avm_dev = %p\n", __func__, avm_dev->device_name, avm_dev);
-        panic("no priv");
-    }
+		priv->avm_dev = avm_dev;
+		for (i = 0; i < num_registered_eth_dev; i++)
+			if (g_eth_net_dev[i] == dev)
+				priv->lantiq_device_index = i;
 
-    if (avm_dev->vlanID) {
-        AVMNET_ERR("[%s] VlanID no realdev %s\n" , __func__, avm_dev->device_name);
-        return;
-    }
-
-    if ( ! strncmp("eth0", avm_dev->device_name, sizeof("eth0")-1)) {
-        if (avmnet_set_macaddr(0, dev)) {
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
-    if ( ! strncmp("eth1", avm_dev->device_name, sizeof("eth1")-1)) {
-        if (avmnet_set_macaddr(1, dev)) {
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
-    if ( ! strncmp("eth2", avm_dev->device_name, sizeof("eth2")-1)) {
-        if (avmnet_set_macaddr(2, dev)) {
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
-    if ( ! strncmp("eth3", avm_dev->device_name, sizeof("eth3")-1)) {
-        if (avmnet_set_macaddr(3, dev)) {
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
-    if ( ! strncmp("wan", avm_dev->device_name, sizeof("wan")-1)) {
-        if (avmnet_set_macaddr(4, dev)) {
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
-    if ( ! strncmp("wasp", avm_dev->device_name, sizeof("wasp")-1)) {
-        if (avmnet_set_macaddr(-1, dev)) {
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
-    if ( ! strncmp("switch", avm_dev->device_name, sizeof("switch")-1)) {
-        if (avmnet_set_macaddr(2, dev)) {   /*--- bekommt MAC von eth2 ---*/
-            AVMNET_ERR("[%s] ERROR: %s set mac-Address\n" , __func__, avm_dev->device_name);
-            goto bug_set_mac;
-        }
-    }
- 
-    {
-        unsigned char i;
-        for (i = 0; i < num_registered_eth_dev; i++) {
-            if (g_eth_net_dev[i] == dev)
-                priv->lantiq_device_index = i;
-        }
-    }
-
-    netif_napi_add(dev, &priv->avm_dev->napi, eth_poll, 64);
+		dbg( "[%s] priv=%p setup napi \n", __FUNCTION__, priv);
+	    netif_napi_add(dev, &priv->avm_dev->napi, eth_poll, 64);
+	}
+	else {
+		err( "ERROR: priv = %p  avm_dev =%p\n", priv, avm_dev);
+	}
 	return;
-
-bug_set_mac:
-    panic("set mac-Address");
 }
 
 
@@ -773,12 +810,12 @@ static void switch_hw_receive(struct dma_device_info* dma_dev, int dma_chan_no)
 
 	len = dma_device_read(dma_dev, &buf, (void**)&skb, dma_chan_no);
 
+	dbg_dma( "[%s] dma_device_read len:%d, skb->len:%d\n",__func__,len, skb->len);
+
     if(unlikely(skb == NULL)){
         err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
         return;
     }
-
-	dbg_dma( "[%s] dma_device_read len:%d, skb->len:%d\n",__func__,len, skb->len);
 
     if(unlikely(g_stop_datapath)){
         dbg("[%s]: datapath to be stopped, dropping skb.\n", __func__);
@@ -911,9 +948,10 @@ static int process_backlog_common(struct napi_struct *napi, int quota)
         sourcePortId = (pheader->SPPID) & 0x7;
 
         // remove PMAC header
-        skb_pull(skb, sizeof(struct pmac_header));
+        skb_pull(skb, 8);
 
-        avm_dev = mac_nr_to_avm_dev(sourcePortId);      /*--- kein avm_dev gefunden - nach einem VLAN-TAG suchen ---*/
+        avm_dev = mac_nr_to_avm_dev(sourcePortId);
+
         if (avm_dev){
             ifx_eth_rx(avm_dev, skb);
         } else {
@@ -933,9 +971,8 @@ static int eth_poll(struct napi_struct *napi __attribute__ ((unused)), int work_
 	return 0;
 }
 
-/*------------------------------------------------------------------------------------------*\
- * Trasmit timeout
-\*------------------------------------------------------------------------------------------*/
+
+/* Trasmit timeout */
 void ifx_ppa_eth_tx_timeout(struct net_device *dev) {
     struct dma_device_info* dma_dev = g_dma_device_ppe;
     unsigned int i;
@@ -950,6 +987,7 @@ void ifx_ppa_eth_tx_timeout(struct net_device *dev) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+
 int ifx_ppa_eth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev) {
     int if_id;
     int qid = 0;
@@ -965,37 +1003,21 @@ int ifx_ppa_eth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ifx_ppa_eth_tx_timeout_HW223(struct net_device *dev) {
 
-    AVMNET_ERR("[%s] not used tx_timeout wake device %s", __func__, dev->name);
-}
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int ifx_ppa_eth_hard_start_xmit_HW223(struct sk_buff *skb, struct net_device *dev __attribute__((unused))) {
-
-    AVMNET_INFO("[%s] not used\n", __func__);
-    if(skb)
-        dev_kfree_skb_any(skb);
-
-    return -1;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static inline int eth_xmit(struct sk_buff *skb,
                            unsigned int eth_ifid,
                            int ch,
                            int spid __attribute__ ((unused)),
                            int prio __attribute__ ((unused))) {
     struct sw_eg_pkt_header pkth = {0};
+    int len;
+    unsigned int headroom;
     avmnet_netdev_priv_t *priv = NULL;
     avmnet_device_t *avm_dev = NULL;
-    int len;
 
     struct skb_shared_info *shinfo;
 
-    len = skb->len;
 	if (unlikely(skb->len <= ETH_MIN_TX_PACKET_LENGTH )){
 
 		/*--- 0byte padding behind skb->len, skb->len is not increased ---*/
@@ -1004,8 +1026,12 @@ static inline int eth_xmit(struct sk_buff *skb,
 			skb = NULL;
 			goto ETH_XMIT_DROP;
 		}
+
 		len = ETH_MIN_TX_PACKET_LENGTH;
-	} 
+
+	} else {
+		len = skb->len;
+	}
 
 #if defined(DEBUG_MIRROR_PROC) && DEBUG_MIRROR_PROC
     if ( g_mirror_netdev != NULL && (g_wan_itf & (1 << eth_ifid)) )
@@ -1041,6 +1067,7 @@ static inline int eth_xmit(struct sk_buff *skb,
 	if(unlikely( g_stop_datapath ))
         goto ETH_XMIT_DROP;
 
+
 #if defined (CONFIG_AVM_SCATTER_GATHER)
     /* If packet is not checksummed and device does not support
     * checksumming for this protocol, complete checksumming here.
@@ -1053,14 +1080,16 @@ static inline int eth_xmit(struct sk_buff *skb,
     }
 #endif
 
-    if (unlikely( skb_headroom(skb) < sizeof(struct sw_eg_pkt_header) )) {
+    headroom = sizeof(struct sw_eg_pkt_header);
+
+    if (unlikely( skb_headroom(skb) < headroom )) {
         struct sk_buff *new_skb;
 
         new_skb = alloc_skb_tx(len);
         if ( !new_skb )
             goto ETH_XMIT_DROP;
         else {
-        	dbg_dma("headroom-bedarf:%d, headroom: %d, headroom_new_skb: %d, length of new skb: %d ", sizeof(struct sw_eg_pkt_header),  skb_headroom(skb), skb_headroom(new_skb),  len);
+        	dbg_dma("headroom-bedarf:%d, headroom: %d, headroom_new_skb: %d, length of new skb: %d", headroom,  skb_headroom(skb), skb_headroom(new_skb),  len);
             skb_put(new_skb, len + sizeof(struct sw_eg_pkt_header));
             memcpy(new_skb->data + sizeof(struct sw_eg_pkt_header), skb->data, len);
             dev_kfree_skb_any(skb);
@@ -1143,7 +1172,13 @@ static inline int eth_xmit(struct sk_buff *skb,
 
         // this skb is not scattered
         dbg_trace_ppa_data("send complete packet as one fragment");
-        if (unlikely( dma_device_write(g_dma_device_ppe, skb->data, len, skb, ch) != len )) {
+        if (unlikely( dma_device_write(g_dma_device_ppe,
+                              skb->data,
+                              len,
+                              skb,
+                              ch)
+            != len )){
+
             dbg("dma write failed");
             goto ETH_XMIT_DROP;
         }
@@ -2036,7 +2071,7 @@ void proc_pp32_output(struct seq_file *m, void *data __maybe_unused){
     int cur_context;
     int f_stopped;
     char str[256];
-    int strlength;
+    char strlength;
     unsigned int i;
     unsigned int j;
 
@@ -2064,7 +2099,7 @@ void proc_pp32_output(struct seq_file *m, void *data __maybe_unused){
             if ( PP32_CPU_USER_BREAKPOINT_MET(pp32) )
                 strlength += sprintf(str + strlength, strlength ? " | breakpoint" : "breakpoint");
             if ( PP32_CPU_USER_BREAKIN_RCV(pp32) )
-                sprintf(str + strlength, strlength ? " | breakin" : "breakin");
+                strlength += sprintf(str + strlength, strlength ? " | breakin" : "breakin");
             f_stopped = 1;
         }
         else if ( PP32_CPU_CUR_PC(pp32) == PP32_CPU_CUR_PC(pp32) )
@@ -2157,12 +2192,12 @@ void proc_pp32_output(struct seq_file *m, void *data __maybe_unused){
                 if ( PP32_BRK_DATA_VALUE_WR_LO_EQ(pp32, 1) )
                 {
                     if ( PP32_BRK_DATA_VALUE_WR_GT_EQ(pp32, 1) )
-                        sprintf(str + strlength, " ==");
+                        strlength += sprintf(str + strlength, " ==");
                     else
-                        sprintf(str + strlength, " <=");
+                        strlength += sprintf(str + strlength, " <=");
                 }
                 else if ( PP32_BRK_DATA_VALUE_WR_GT_EQ(pp32, 1) )
-                    sprintf(str + strlength, " >=");
+                    strlength += sprintf(str + strlength, " >=");
             }
             seq_printf(m,  "break reason: %s\n", str);
         }

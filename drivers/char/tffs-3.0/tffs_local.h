@@ -23,11 +23,10 @@
 #include <linux/fs.h>
 #include <linux/zlib.h>
 #include <linux/tffs.h>
-#include <linux/version.h>
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-//#define TFFS_DEBUG
+/*--- #define TFFS_DEBUG ---*/
 
 #if defined(TFFS_DEBUG)
 #define DBG(a)       printk a
@@ -37,7 +36,7 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#define MODULE_NAME             "tffs"
+#define MODULE_NAME             "tffs3"
 #define MAX_ENV_ENTRY           256
 #if defined(FLASH_ENV_ENTRY_SIZE)
     #undef FLASH_ENV_ENTRY_SIZE
@@ -56,7 +55,7 @@ enum _tffs3_thread_state {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-struct tffs_cdev {
+struct _tffs {
     int                          major;
     int                          minor;
     int                          count;
@@ -70,148 +69,126 @@ struct tffs_cdev {
     unsigned int                 request_count;
 };
 
+extern struct _tffs tffs3;
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-extern int tffs_thread_event;
-extern enum _tffs3_thread_state tffs_thread_state;
-extern unsigned int tffs_request_count;
+extern struct semaphore tffs3_sema;
+extern int tffs3_thread_event;
+extern enum _tffs3_thread_state tffs3_thread_state;
+extern unsigned int tffs3_request_count;
 extern int tffs_mtd[2];
+extern unsigned int tffs3_spi_mode;
 
 #define PANIC_LOG_WRKSPC_SIZE 268000
 extern char *panic_log_workspace;
 
+enum tffs3_handle_mode;
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-struct tffs_fops_handle {
-    struct tffs_core_handle *core_handle;
+struct _tffs_open {
+    void *core_priv;
     unsigned int init_flag;
+    unsigned int id;
+    enum tffs3_handle_mode mode;
     unsigned char *z_Buffer;
     unsigned int z_length;
     z_stream stream;
+    size_t max_segment_size;
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_value(char *var);
-int avm_urlader_env_unset_variable(char *var);
-int avm_urlader_env_set_variable(char *var, char *val);
-int avm_urlader_env_defrag(void);
-char *avm_urlader_env_get_value_by_id(unsigned int id);
-char *avm_urlader_env_get_variable(int idx);
-size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len);
+char *avm_urlader_env_get_value3(char *var);
+int avm_urlader_env_unset_variable3(char *var);
+int avm_urlader_env_set_variable3(char *var, char *val);
+int avm_urlader_env_defrag3(void);
+char *avm_urlader_env_get_value_by_id3(unsigned int id);
+char *avm_urlader_env_get_variable3(int idx);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int tffs_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv);
-long tffs_unlocked_ioctl(struct file *filp, unsigned int ioctl_param, unsigned long argv);
-ssize_t tffs_write_kern(struct tffs_fops_handle *handle, const char *write_buffer, size_t write_length, loff_t *offp);
-ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
-ssize_t tffs_read_kern(struct tffs_fops_handle *handle, char *read_buffer, size_t max_read_length, loff_t *offp);
-ssize_t tffs_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
-struct tffs_fops_handle *tffs_open_kern(unsigned int id, unsigned int wr_mode);
-struct tffs_fops_handle *tffs_open_panic(void);
-int tffs_open(struct inode *inode, struct file *filp);
-int tffs_flush(struct file *filp, fl_owner_t id);
-int tffs_release_kern(struct tffs_fops_handle *handle);
-int tffs_release(struct inode *inode, struct file *filp);
+int tffs3_ioctl(struct inode *inode, struct file *filp, unsigned int ioctl_param, unsigned long argv);
+ssize_t tffs3_write_kern(struct _tffs_open *handle, const char *write_buffer, size_t write_length, loff_t *offp);
+ssize_t tffs3_write(struct file *filp, const char *write_buffer, size_t write_length, loff_t *offp);
+ssize_t tffs3_read_kern(struct _tffs_open *handle, char *read_buffer, size_t max_read_length, loff_t *offp);
+ssize_t tffs3_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *offp);
+struct _tffs_open *tffs3_open_kern(unsigned int id, unsigned int wr_mode);
+struct _tffs_open *tffs3_open_panic(void);
+int tffs3_open(struct inode *inode, struct file *filp);
+int tffs3_flush(struct file *filp, fl_owner_t id);
+int tffs3_release_kern(struct _tffs_open *handle);
+int tffs3_release(struct inode *inode, struct file *filp);
+int tffs3_lock(void);
+void tffs3_unlock(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_PROC_FS
-extern void tffs_proc_init(struct tffs_cdev *tffs);
-extern void tffs_proc_remove(struct tffs_cdev *tffs);
+int tffs3_read_proc ( char *page, char **start, off_t off,int count, int *eof, void *data_unused);
+int tffs3_write_proc(struct file *file, const char *buffer, unsigned long count, void *data);
 
 /*--------------------------------------------------------------------------------*\
  * collect statistic value
  * id:  TFFS-ID
  * len: written/read len
  * mode: 0: read 1: write
- * cached: 0: uncached 1: cached
 \*--------------------------------------------------------------------------------*/
-void tffs_write_statistic(unsigned int id, unsigned int len, unsigned int mode, unsigned int cached);
+void tffs3_write_statistic(unsigned int id, unsigned int len, unsigned int mode);
 #else
-#define tffs_write_statistic(x, y, z)
+#define tffs3_write_statistic(x, y, z)
 #endif /*--- #ifdef CONFIG_PROC_FS ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #ifdef CONFIG_SYSCTL
-int avm_urlader_env_init(void);
+int avm_urlader_env_init3(void);
 #endif /* CONFIG_SYSCTL */
 
 #include <linux/mtd/mtd.h>
-
+struct tffs_info {
+    size_t               size;
+    union {
+        struct mtd_info     *mtd;
+        struct file         *file;
+    } tffs;
+};
 
 #define TFFS3_HDR_MAGIC     0x41564d5f54464653ULL // AVM_TFFS
 #define TFFS3_MAX_BADPAGES  0x4U
 #define TFFS3_VERSION       TFFS_VERSION(3, 0)
 
-enum tffs3_notify_event {
-    tffs3_notify_clear,
-    tffs3_notify_update,
-    tffs3_notify_reinit
-};
+typedef struct __tffs_device tffs_device;
 
-enum tffs3_module_state {
-    tffs3_module_init,
-    tffs3_module_configured,
-    tffs3_module_running,
-    tffs3_module_error,
-};
 
-typedef struct _tffs_device tffs_device;
-typedef void (*tffs3_notify_fn)(void *priv, unsigned int id, enum tffs3_notify_event event);
-
-struct tffs_module {
-    void *priv;
-    char *name;
-    int (*setup)(struct tffs_module *this);
-    int (*read)(struct tffs_module *this, void *handle, uint8_t *read_buffer, size_t *read_length);
-    int (*write)(struct tffs_module *this, void *handle, uint8_t *write_buffer, size_t write_length, size_t *retlen, unsigned int level);
-    void *(*open)(struct tffs_module *this, struct tffs_core_handle *core_handle);
-    int (*close)(struct tffs_module *this, void *handle);
-    int (*cleanup)(struct tffs_module *this, void *handle);
-    int (*reindex)(struct tffs_module *this);
-    int (*info)(struct tffs_module *this, unsigned int *Fill);
-    int (*register_notify)(struct tffs_module *this, void *priv, tffs3_notify_fn notify_cb);
-    int (*remove_notify)(struct tffs_module *this, void *priv, tffs3_notify_fn notify_cb);
-};
-
-struct tffs_server {
-    // server interface
-    void *priv;
-    int (*setup)(struct tffs_server *this);
-    tffs3_notify_fn notify;
-};
-
-struct _tffs_device {
+struct __tffs_device {
     unsigned int initialised;
-    struct semaphore outer_lock;
-    struct semaphore inner_lock;
-    volatile unsigned long panic_mode;
-    struct tffs_core_handle panic_handle;
-
-    enum tffs3_module_state backend_state;
-    struct tffs_module backend;
-
-    enum tffs3_module_state cache_state;
-    struct tffs_module cache;
-
-    enum tffs3_module_state server_state;
-    struct tffs_server server;
-
-    struct list_head panic_cb_list;
+    unsigned int config_done;
+    unsigned int setup_done;
+    struct semaphore lock;
+    unsigned int in_panic_mode;
+    struct _tffs_open panic_handle;
+    struct tffs3_nand_funcs nand_fn;
+    struct tffs3_spinor_funcs mtdnor_fn;
+    void *priv;
+    int (*setup)(tffs_device *this);
+    int (*read)(tffs_device *this, void *handle, enum _tffs_id Id, uint8_t *read_buffer, size_t *read_length);
+    int (*write)(tffs_device *this, void *handle, enum _tffs_id Id, uint8_t *write_buffer, size_t write_length, size_t *retlen, unsigned int level);
+    void *(*open)(tffs_device *this, struct _tffs_open *handle);
+    int (*close)(tffs_device *this, void *handle);
+    int (*cleanup)(tffs_device *this, void *handle);
+    int (*reindex)(tffs_device *this);
+    int (*info)(tffs_device *this, unsigned int *Fill);
 };
 
 
-struct tffs3_cfg_funcs {
-    int (*legacy)(struct tffs_module *this, int mtd_num0, int mtd_num1);
-    int (*mtdnor)(struct tffs_module *this, unsigned int mtd_number);
-    int (*bdev)(struct tffs_module *this, char *path);
-    int (*mtdnand)(struct tffs_module *this, struct mtd_info *mtd);
-    int (*cache)(struct tffs_module *this, struct tffs_module *backend);
-    int (*remote)(struct tffs_module *this, unsigned int node_id);
-    int (*server)(struct tffs_server *this, unsigned int node_id);
+struct _tffs3_cfg_funcs {
+    int (*legacy)(tffs_device *dev, int mtd_num0, int mtd_num1);
+    int (*mtdnor)(tffs_device *dev, unsigned int mtd_number);
+    int (*bdev)(tffs_device *dev, char *path);
+    int (*mtdnand)(tffs_device *dev, unsigned int mtd_number, loff_t raw_offset);
+    int (*cache)(tffs_device *dev);
+    int (*remote)(tffs_device *dev);
 };
 
 
@@ -232,55 +209,39 @@ struct _TFFS_Block_Hdr {
     };
 } __attribute__((packed));
 
-extern int TFFS3_Init(void);
-extern void TFFS3_Deinit(void);
-extern int TFFS3_Werkseinstellungen(struct tffs_core_handle *);
-extern int TFFS3_Clear(struct tffs_core_handle *);
-extern int TFFS3_Cleanup(struct tffs_core_handle *);
-extern int TFFS3_Create_Index(void);
-extern int TFFS3_Info(struct tffs_core_handle *, unsigned int *);
-extern void TFFS3_Panic_Lock(void);
-extern void tffs_send_event(unsigned int event);
-
 #if defined(CONFIG_TFFS_DEV_MTDNOR)
-extern int TFFS3_NOR_Configure(struct tffs_module *this, unsigned int mtd_num);
+extern int TFFS3_NOR_Configure(tffs_device *tffs_dev, unsigned int mtd_num);
 #endif
 
 #if defined(CONFIG_TFFS_DEV_MTDNAND)
-extern int TFFS3_NAND_Configure(struct tffs_module *this, struct mtd_info *mtd);
+extern int TFFS3_NAND_Configure(tffs_device *tffs_dev, unsigned int mtd_num, loff_t raw_offset);
 #endif
 
 #if defined(CONFIG_TFFS_DEV_BDEV)
-extern int TFFS3_BDEV_Configure(struct tffs_module *this, char *path);
+extern int TFFS3_BDEV_Configure(tffs_device *tffs_dev, char *path);
 #endif
 
 #if defined(CONFIG_TFFS_DEV_CACHE)
-extern int TFFS3_CACHE_Configure(struct tffs_module *this, struct tffs_module *backend);
+extern int TFFS3_CACHE_Configure(tffs_device *tffs_dev);
 #endif
 
 #if defined(CONFIG_TFFS_DEV_REMOTE)
-extern int TFFS3_REMOTE_Configure(struct tffs_module *this, unsigned int node_id);
-extern int TFFS3_SERVER_Configure(struct tffs_server *this, unsigned int node_id);
+extern int TFFS3_REMOTE_Configure(tffs_device *tffs_dev);
 #endif
 
 #if defined(CONFIG_TFFS_DEV_LEGACY)
-extern int TFFS3_LGCY_Configure(struct tffs_module *this, int mtd_num1, int mtd_num2);
+extern int TFFS3_LGCY_Configure(tffs_device *tffs_dev, int mtd_num1, int mtd_num2);
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)
-#define mtd_read(mtd, from, len, retlen, buf) (mtd)->read((mtd), (from), (len), (retlen), (buf))
-#define mtd_write(mtd, to, len, retlen, buf)  (mtd)->write((mtd), (to), (len), (retlen), (buf))
-#define mtd_read_oob(mtd, from, ops)          (mtd)->read_oob((mtd), (from), (ops))
-#define mtd_write_oob(mtd, to, ops)           (mtd)->write_oob((mtd), (to), (ops))
-#define mtd_block_isbad(mtd, addr)            (mtd)->block_isbad((mtd), (addr))
-#define mtd_block_markbad(mtd, addr)          (mtd)->block_markbad((mtd), (addr))
-#define mtd_erase(mtd, erase)                 (mtd)->erase((mtd), (erase))
+extern struct _tffs3_cfg_funcs tffs3_cfg_funcs;
 
-static inline void mtd_sync(struct mtd_info *mtd)
+#if defined(CONFIG_TFFS)
+int tffs2_active(void);
+#else
+static inline int tffs2_active(void)
 {
-    if (mtd->sync)
-        mtd->sync(mtd);
+    return 0;
 }
+#endif
 
-#endif // LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)
 #endif /*--- #ifndef _tffs_local_h_ ---*/

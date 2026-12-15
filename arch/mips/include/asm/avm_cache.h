@@ -42,9 +42,6 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 156, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7390 ---*/
     { 165, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7541 vDSL ---*/
     { 171, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7340 ---*/
-    /*--- IKS34 ---*/
-    // AVM/TKL: MERGE FIXME
-    { 191, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 7369 ---*/
 /*--- AR9 ---*/
     { 161, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Bene ---*/
     { 172, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7320 ---*/
@@ -86,11 +83,14 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 205, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater DVB-C ---*/
     { 206, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 11ac ---*/
     { 207, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box AVM 6842 LTE ---*/
-/*--- Honey Bee --- */
+    { 214, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box AVM 6820 LTE ---*/
+/*--- Honeybee ---*/
     { 215, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 310 II ---*/
-/*--- Dragonfly --- */
-    { 217, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box HW217 (formerly 4020) ---*/
-    { 219, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 4020 (formerly 4010) ---*/
+    { 216, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 1160 ---*/
+    { 222, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Powerline 1240 ---*/
+/*--- Dragonfly ---*/
+    { 217, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 4020 ---*/
+    { 219, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 4010 ---*/
 };
 
 

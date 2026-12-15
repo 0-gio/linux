@@ -32,7 +32,7 @@
 #include <asm/mach_avm.h>
 
 #if defined(CONFIG_TFFS_ENV)
-#define TFFS_NAME_TABLE
+#define TFFS3_NAME_TABLE
 #include <linux/tffs.h>
 #include "tffs_local.h"
 
@@ -55,44 +55,44 @@ static void avm_urlader_extract_name_table(unsigned char *buffer, int len)
 {
     unsigned int index = 0;
     unsigned int name_len;
-    memset(&TFFS_Name_Table[0], 0, sizeof(TFFS_Name_Table));
+    memset(&TFFS3_Name_Table[0], 0, sizeof(TFFS3_Name_Table));
 
     DBG_TRC("avm_urlader_extract_name_table(buffer=%x, len=%x)\n", (unsigned int)buffer, len);
     while(len > 0 && index < MAX_ENV_ENTRY){
-        TFFS_Name_Table[index].id = be32_to_cpu(*(unsigned int *) buffer);
-        buffer   += sizeof(unsigned int);
-        len      -= sizeof(unsigned int);
-        name_len  = strlen(buffer) + 1;
-        name_len  = (name_len + 3) & ~0x03;
+        TFFS3_Name_Table[index].id = *(unsigned int *) buffer;
+        buffer += sizeof(unsigned int);
+        len -= sizeof(unsigned int);
+        name_len = strlen(buffer) + 1;
+        name_len = (name_len + 3) & ~0x03;
 
-        memcpy(TFFS_Name_Table[index].Name, buffer, name_len);
-        len      -= name_len;
-        buffer   += name_len;
+        memcpy(TFFS3_Name_Table[index].Name, buffer, name_len);
+        len -= name_len;
+        buffer += name_len;
         index++;
     }
 }
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len)
+static size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len)
 {
     unsigned int index = 0;
     size_t name_len, output_len = 0;
 
-    memset(&TFFS_Name_Table[0], 0, sizeof(TFFS_Name_Table));
-    memcpy(&TFFS_Name_Table[0], &T_Init[0], sizeof(T_Init));
+    memset(&TFFS3_Name_Table[0], 0, sizeof(TFFS3_Name_Table));
+    memcpy(&TFFS3_Name_Table[0], &T3_Init[0], sizeof(T3_Init));
 
     DBG_TRC("avm_urlader_build_name_table(buffer=%x, max_len=%x)\n", (unsigned int)buffer, max_len);
-    while(index < MAX_ENV_ENTRY && TFFS_Name_Table[index].id && output_len + 64 < max_len){
-        if(TFFS_Name_Table[index].Name && TFFS_Name_Table[index].Name[0]){
-            *(unsigned int *) buffer = cpu_to_be32(TFFS_Name_Table[index].id);
-            buffer      += sizeof(unsigned int);
-            output_len  += sizeof(unsigned int);
-            name_len     = strlen(TFFS_Name_Table[index].Name) + 1;
-            name_len     = (name_len + 3) & ~0x03;
-            memcpy(buffer, TFFS_Name_Table[index].Name, name_len);
-            output_len  += name_len;
-            buffer      += name_len;
+    while(index < MAX_ENV_ENTRY && TFFS3_Name_Table[index].id && output_len + 64 < max_len){
+        if(TFFS3_Name_Table[index].Name && TFFS3_Name_Table[index].Name[0]){
+            *(unsigned int *) buffer = TFFS3_Name_Table[index].id;
+            buffer += sizeof(unsigned int);
+            output_len += sizeof(unsigned int);
+            name_len = strlen(TFFS3_Name_Table[index].Name) + 1;
+            name_len = (name_len + 3) & ~0x03;
+            memcpy(buffer, TFFS3_Name_Table[index].Name, name_len);
+            output_len += name_len;
+            buffer += name_len;
         }
         index++;
     }
@@ -103,7 +103,7 @@ size_t avm_urlader_build_name_table(unsigned char *buffer, size_t max_len)
 \*-----------------------------------------------------------------------------------------------*/
 static unsigned int avm_urlader_get_name(char *Name)
 {
-    struct _TFFS_Name_Table *T = &TFFS_Name_Table[0];
+    struct _TFFS_Name_Table *T = &TFFS3_Name_Table[0];
     DBG_TRC("avm_urlader_get_name(%s)\n", Name);
 
     while(T->id){
@@ -127,9 +127,10 @@ static unsigned int avm_urlader_get_name(char *Name)
  *
  * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_variable(int idx)
+char *avm_urlader_env_get_variable3(int idx)
 {
     char *buffer, *result;
+    struct _tffs_open *handle;
     int status;
 
     DBG_TRC("avm_urlader_env_get_variable(%u)\n", idx);
@@ -149,15 +150,20 @@ char *avm_urlader_env_get_variable(int idx)
         return NULL ;
     }
 
+    handle = TFFS3_Open(tffs3_mode_read);
+    if(handle == NULL ){
+        return NULL ;
+    }
+
     result = NULL;
-    if(idx < ARRAY_SIZE(TFFS_Name_Table) - 1){
-        if(TFFS_Name_Table[idx].Name && TFFS_Name_Table[idx].Name[0]){
-            buffer = kmalloc(strlen(TFFS_Name_Table[idx].Name) + 1, GFP_KERNEL);
+    if(idx < ARRAY_SIZE(TFFS3_Name_Table) - 1){
+        if(TFFS3_Name_Table[idx].Name && TFFS3_Name_Table[idx].Name[0]){
+            buffer = kmalloc(strlen(TFFS3_Name_Table[idx].Name) + 1, GFP_KERNEL);
             if(buffer == NULL ){
                 DBG_TRC("avm_urlader_env_get_variable(%u) found, but no memory\n", idx);
                 goto err_out;
             }
-            strcpy(buffer, TFFS_Name_Table[idx].Name);
+            strcpy(buffer, TFFS3_Name_Table[idx].Name);
             result = buffer;
         }
     }
@@ -165,6 +171,7 @@ char *avm_urlader_env_get_variable(int idx)
     /*--- DBG_TRC("avm_urlader_env_get_variable(%u) not found\n", idx); ---*/
 
 err_out:
+    TFFS3_Close(handle);
     return result;
 }
 
@@ -175,7 +182,7 @@ static int avm_urlader_init(void)
     unsigned char *buffer;
     unsigned int need_rebuild;
     size_t ret_length, total_len, written;
-    struct tffs_core_handle *handle;
+    struct _tffs_open *handle;
     int result;
 
     buffer = NULL;
@@ -183,10 +190,10 @@ static int avm_urlader_init(void)
         return 1;
     }
 
-    handle = TFFS3_Open(FLASH_FS_NAME_TABLE, tffs3_mode_read);
-    if(IS_ERR_OR_NULL(handle)){
+    handle = TFFS3_Open(tffs3_mode_read);
+    if(handle == NULL ){
         DBG_TRC("avm_urlader_open(): open TFFS failed\n");
-        result = (handle == NULL) ? -ENOMEM : PTR_ERR(handle);
+        result = -EIO;
         goto err_out;
     }
 
@@ -201,7 +208,7 @@ static int avm_urlader_init(void)
     total_len = 0;
     do{
         ret_length = (FLASH_ENV_ENTRY_SIZE * MAX_ENV_ENTRY) - total_len;
-        result = TFFS3_Read(handle, buffer, &ret_length);
+        result = TFFS3_Read(handle, FLASH_FS_NAME_TABLE, buffer, &ret_length);
         total_len += ret_length;
     }while(result == 0 && ret_length > 0);
 
@@ -211,32 +218,27 @@ static int avm_urlader_init(void)
 
     // need to re-open the handle for write access
     TFFS3_Close(handle);
-    handle = NULL;
-    need_rebuild = 1;
+    handle = TFFS3_Open(tffs3_mode_write);
+    if(handle == NULL ){
+        DBG_TRC("avm_urlader_open(): open TFFS failed\n");
+        result = -EIO;
+        goto err_out;
+    }
 
-    if(result == 0){
-        DBG_TRC("avm_urlader_open(): read name table success (%u bytes)\n", ret_length);
-        avm_urlader_extract_name_table(buffer, total_len);
-        DBG_TRC("avm_urlader_open(): extract name table success\n");
+    DBG_TRC("avm_urlader_open(): read name table success (%u bytes)\n", ret_length);
+    avm_urlader_extract_name_table(buffer, total_len);
+    DBG_TRC("avm_urlader_open(): extract name table success\n");
 
-        if(   (T_Init[0].id == TFFS_Name_Table[0].id)
-           && (T_Init[0].Name[1] == TFFS_Name_Table[0].Name[1]))
-        {
-            pr_info("TFFS Name Table %c\n", TFFS_Name_Table[0].Name[1]);
-            need_rebuild = 0;
-        }else{
-            pr_warn("WARNING: TFFS Name Table update ! (current %s new %s)\n", TFFS_Name_Table[0].Name, T_Init[0].Name);
-        }
+    need_rebuild = 0;
+    if((T3_Init[0].id != TFFS3_Name_Table[0].id)
+            || (T3_Init[0].Name[1] != TFFS3_Name_Table[0].Name[1])){
+        printk("WARNING: TFFS Name Table update ! (current %s new %s)\n", TFFS3_Name_Table[0].Name, T3_Init[0].Name);
+        need_rebuild = 1; /*--- rebuild name table ---*/
+    }else{
+        printk("TFFS Name Table %c\n", TFFS3_Name_Table[0].Name[1]);
     }
 
     if(need_rebuild != 0){
-        handle = TFFS3_Open(FLASH_FS_NAME_TABLE, tffs3_mode_write);
-        if(IS_ERR_OR_NULL(handle)){
-            DBG_TRC("avm_urlader_open(): open TFFS failed\n");
-            result = (handle == NULL) ? -ENOMEM : PTR_ERR(handle);
-            goto err_out;
-        }
-
         DBG_TRC("avm_urlader_open(): read name table failed\n");
         total_len = avm_urlader_build_name_table(buffer, FLASH_ENV_ENTRY_SIZE * MAX_ENV_ENTRY);
         DBG_TRC("avm_urlader_open(): build name table success (%u bytes)\n", ret_length);
@@ -244,7 +246,7 @@ static int avm_urlader_init(void)
         written = 0;
         do{
             ret_length = min(total_len - written, handle->max_segment_size);
-            result = TFFS3_Write(handle, buffer + written,
+            result = TFFS3_Write(handle, FLASH_FS_NAME_TABLE, buffer + written,
                                  ret_length, (written + ret_length >= total_len));
             written += ret_length;
         }while(result == 0 && total_len > written);
@@ -264,7 +266,7 @@ err_out:
         kfree(buffer);
     }
 
-    if(!IS_ERR_OR_NULL(handle)){
+    if(handle != NULL ){
         TFFS3_Close(handle);
     }
 
@@ -278,9 +280,9 @@ err_out:
  *
  * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_value_by_id(unsigned int id)
+char *avm_urlader_env_get_value_by_id3(unsigned int id)
 {
-    struct tffs_core_handle *handle;
+    struct _tffs_open *handle;
     unsigned int length, total_len;
     unsigned char *buffer;
     int result;
@@ -303,15 +305,15 @@ char *avm_urlader_env_get_value_by_id(unsigned int id)
         goto err_out;
     }
 
-    handle = TFFS3_Open(id, tffs3_mode_read);
-    if(IS_ERR_OR_NULL(handle)){
+    handle = TFFS3_Open(tffs3_mode_read);
+    if(handle == NULL ){
         goto err_out;
     }
 
     total_len = 0;
     do{
         length = FLASH_ENV_ENTRY_SIZE - total_len;
-        result = TFFS3_Read(handle, buffer + total_len, &length);
+        result = TFFS3_Read(handle, id, buffer + total_len, &length);
         total_len += length;
     }while(result == 0 && length > 0);
 
@@ -329,7 +331,7 @@ err_out:
     if(buffer != NULL ){
         kfree(buffer);
     }
-    if(!IS_ERR_OR_NULL(handle)){
+    if(handle != NULL ){
         TFFS3_Close(handle);
     }
 
@@ -343,7 +345,7 @@ err_out:
  *
  * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
-char *avm_urlader_env_get_value(char *var)
+char *avm_urlader_env_get_value3(char *var)
 {
     unsigned int id;
     int result;
@@ -365,7 +367,7 @@ char *avm_urlader_env_get_value(char *var)
 
     DBG_TRC("avm_urlader_env_get_value(%s) id=%u\n", var, id);
 
-    return avm_urlader_env_get_value_by_id(id);
+    return avm_urlader_env_get_value_by_id3(id);
 }
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -374,9 +376,9 @@ char *avm_urlader_env_get_value(char *var)
  * NOTE: If the value is NULL, the variable will be unset. Otherwise, the
  * variable-value pair will be written to flash.
  \*-----------------------------------------------------------------------------------------------*/
-int avm_urlader_env_set_variable(char *var, char *val)
+int avm_urlader_env_set_variable3(char *var, char *val)
 {
-    struct tffs_core_handle *handle;
+    struct _tffs_open *handle;
     unsigned int id;
     size_t written, seg_len, total_len;
     int result;
@@ -397,25 +399,20 @@ int avm_urlader_env_set_variable(char *var, char *val)
         return -ENOENT;
     }
 
-    pr_err("[%s] opening ID 0x%x for writing\n", __func__, id);
-    handle = TFFS3_Open(id, tffs3_mode_write);
-    if(IS_ERR_OR_NULL(handle)){
-        pr_err("[%s] TFFS3_Open returned %ld\n", __func__, PTR_ERR(handle));
-        return (handle == NULL) ? -ENOMEM : PTR_ERR(handle);
+    handle = TFFS3_Open(tffs3_mode_write);
+    if(handle == NULL){
+        return -EIO;
     }
 
     if(val == NULL ){
-        result = TFFS3_Clear(handle);
+        result = TFFS3_Clear(handle, id);
     } else {
         total_len = strlen(val) + 1;
         written = 0;
         do{
             seg_len = min(total_len - written, handle->max_segment_size);
-            result = TFFS3_Write(handle, val + written, seg_len,
+            result = TFFS3_Write(handle, id, val + written, seg_len,
                                  (written + seg_len >=total_len));
-            if(result != 0){
-                pr_err("[%s] TFFS3_Write() returned %d\n", __func__, result);
-            }
             written += seg_len;
         }while(result == 0 && total_len > written);
     }
@@ -427,22 +424,22 @@ int avm_urlader_env_set_variable(char *var, char *val)
 /*-----------------------------------------------------------------------------------------------*\
  * Unset the variable to a specific value.
  \*-----------------------------------------------------------------------------------------------*/
-int avm_urlader_env_unset_variable(char *var)
+int avm_urlader_env_unset_variable3(char *var)
 {
-    return avm_urlader_env_set_variable(var, NULL );
+    return avm_urlader_env_set_variable3(var, NULL );
 }
 
 /*-----------------------------------------------------------------------------------------------*\
  * Defrag the block associated with the Adam2 environment variables.
  \*-----------------------------------------------------------------------------------------------*/
-int avm_urlader_env_defrag(void)
+int avm_urlader_env_defrag3(void)
 {
-    struct tffs_core_handle *handle;
+    struct _tffs_open *handle;
     int result;
 
-    handle = TFFS3_Open(0, tffs3_mode_write);
-    if(IS_ERR_OR_NULL(handle)){
-        return (handle == NULL) ? -ENOMEM : PTR_ERR(handle);
+    handle = TFFS3_Open(tffs3_mode_write);
+    if(handle == NULL){
+        return -EIO;
     }
 
     result = TFFS3_Cleanup(handle);
@@ -454,8 +451,8 @@ int avm_urlader_env_defrag(void)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-EXPORT_SYMBOL(avm_urlader_env_get_value);
-EXPORT_SYMBOL(avm_urlader_env_unset_variable);
-EXPORT_SYMBOL(avm_urlader_env_set_variable);
+EXPORT_SYMBOL(avm_urlader_env_get_value3);
+EXPORT_SYMBOL(avm_urlader_env_unset_variable3);
+EXPORT_SYMBOL(avm_urlader_env_set_variable3);
 
 #endif /*--- #if defined(CONFIG_TFFS_ENV) ---*/

@@ -72,7 +72,7 @@ static int ppe_setup_qos_open(struct inode *inode __attribute__((unused)), struc
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static ssize_t ppe_setup_qos_write(struct file *filp __maybe_unused, const char __user *buff,
+static ssize_t ppe_setup_qos_write(struct file *filp, const char __user *buff,
                                     size_t len, loff_t *offset __attribute__ ((unused)) ) {
     char mybuff[128], switchit[8];
     unsigned int port, overhd_bytes, qid, rate, weight;

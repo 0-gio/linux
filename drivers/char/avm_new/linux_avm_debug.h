@@ -3,7 +3,6 @@
 /*--------------------------------------------------------------------------------*\
  * die /dev/debug-Schnittstelle
 \*--------------------------------------------------------------------------------*/
-#include <linux/kernel.h>
 #include <linux/types.h>
 #include <linux/version.h>
 #include <stdarg.h>
@@ -12,32 +11,22 @@
  * alle Daten koennen mit cat /dev/debug abgeholt werden
 \*--------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...);
-void avm_DebugvPrintf(const char *format, va_list args);
+int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker);
 
-#if defined(CONFIG_AVM_DEBUG)
+extern __printf(1, 2) __cold
+int printk_avm(const char *format, ...);
+
+extern __printf(1, 0) __cold
+int vprintk_avm(const char *format, va_list args);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
+static __printf(1, 2)
+int (*printk_linux)(const char *format, ...)
+	__attribute__((weakref, alias("__printk")));
+#endif
+
 extern void avm_debug_disable_avm_printk(void);
 extern void avm_debug_enable_avm_printk(void);
-#else/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-#define  avm_debug_disable_avm_printk()
-#define  avm_debug_enable_avm_printk()
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-
-/*--------------------------------------------------------------------------------*\
- * console-output from printk to debug-device
- * ret: 0  consumed
- *      1: Ausgabe ueber Standardkonsole
-\*--------------------------------------------------------------------------------*/
-int avm_debug_console_write(const char *text, int len);
-
-/*--------------------------------------------------------------------------------*\
- * fuer printk-Spezialfaelle:
- * printk_linux():
- * FORCE_PRINTK_LINUX_FACILITIES_VALUE verodert mit facilitie-Value in vprintk_emit()
- * avm_DebugPrintf():
- * FORCE_PRINTK_AVM_FACILITIES_VALUE verodert mit facilitie-Value in vprintk_emit()        
-\*--------------------------------------------------------------------------------*/
-#define FORCE_PRINTK_LINUX_FACILITIES_VALUE         0x100
-#define FORCE_PRINTK_AVM_FACILITIES_VALUE           0x200
 
 /*-------------------------------------------------------------------------------------*\
  * Debug-Funktion am Treiber anmelden

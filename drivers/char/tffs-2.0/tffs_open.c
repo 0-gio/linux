@@ -82,21 +82,20 @@ void tffs_dump_block(unsigned char *p, unsigned int len) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void tffs_debug_dump_buffer(const char *text, const size_t len,
-				   unsigned char *buffer)
-{
-	const size_t dump_buffer_block_size = 32;
-	size_t i;
-
-	if (!tffs_debug_is_enabled)
-		return;
-
-	for (i = 0 ; i < len ; i += dump_buffer_block_size)
-		pr_debug("%s (%u bytes): 0x%x: %*ph\n",
-			 text, len, i,
-			 len - i > dump_buffer_block_size ? dump_buffer_block_size : len - i,
-			 buffer + i);
+#if defined(TFFS_DEBUG)
+static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
+    int i;
+#define dump_buffer_block_size      128
+    for(i = 0 ; i < len ; i += dump_buffer_block_size) {
+        printk("%s(%u bytes): 0x%x: % *B\n", 
+            text,
+            len, 
+            len, 
+            len - i > dump_buffer_block_size ? dump_buffer_block_size : len - i,
+            buffer + i);
+    }
 }
+#endif /*--- #if defined(TFFS_DEBUG) ---*/
 
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -196,9 +195,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         if(open_data->panic_mode) {
             static unsigned char static_z_Buffer[(32 * 1024) + 16];
             open_data->z_Buffer = static_z_Buffer;
-#ifdef CONFIG_PRINTK
-            printk_avm_console_bend(0); /* force serial-output */
-#endif
+            restore_printk();
         } else 
 #endif /*--- #ifdef CONFIG_TFFS_PANIC_LOG ---*/
             open_data->z_Buffer = vmalloc(open_data->z_length);
@@ -217,13 +214,7 @@ int tffs_open(struct inode *inode, struct file *filp) {
         /*----------------------------------------------------------------------------------*\
         \*----------------------------------------------------------------------------------*/
         if(filp->f_flags & O_WRONLY) {
-	    #if LINUX_VERSION_CODE < KERNEL_VERSION(3,6,39)
             int workspacesize = zlib_deflate_workspacesize();
-            #else /* linux >= 3.6.39 */
-	    int workspacesize = zlib_deflate_workspacesize(MAX_WBITS,
-							   MAX_MEM_LEVEL);
-            #endif /* linux >= 3.6.39 */
-
             if(open_data->panic_mode) {
                 if(panic_log_buf == NULL) {
                     printk("[%s] ERROR - no panic log buffer reserved\n", __FUNCTION__); 
@@ -342,8 +333,9 @@ int tffs_open(struct inode *inode, struct file *filp) {
                 DBG((KERN_INFO "%s: read failed, no file\n", MODULE_NAME));
                 return status;
             }
-	    tffs_debug_dump_buffer(__func__, open_data->z_length,
-				   open_data->z_Buffer);
+#if defined(TFFS_DEBUG)
+            dump_buffer("TFFS", open_data->z_length, open_data->z_Buffer);
+#endif /*--- #if defined(TFFS_DEBUG) ---*/
 
             open_data->stream.next_in   = open_data->z_Buffer;
             open_data->stream.avail_in  = open_data->z_length;
@@ -448,9 +440,9 @@ int tffs_release(struct inode *inode, struct file *filp) {
                 } else {
                     DBG((KERN_INFO "%s: tffs_release: write %u bytes for id 0x%x\n", MODULE_NAME, (int)open_data->stream.total_out, open_data->id));
 
-		    tffs_debug_dump_buffer(__func__,
-					   open_data->stream.total_out,
-					   open_data->z_Buffer);
+#if defined(TFFS_DEBUG)
+                    dump_buffer("TFFS", open_data->stream.total_out, open_data->z_Buffer);
+#endif /*--- #if defined(TFFS_DEBUG) ---*/
 
 #if defined(CONFIG_TFFS_CRYPT)
                     {

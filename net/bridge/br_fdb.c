@@ -11,13 +11,6 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
-#include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/rculist.h>
@@ -28,16 +21,30 @@
 #include <linux/jhash.h>
 #include <linux/random.h>
 #include <linux/slab.h>
-#include <linux/atomic.h>
 #include <asm/unaligned.h>
 #include <linux/if_vlan.h>
 #include "br_private.h"
 
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-void (*ap2apBridgeFlowDelete_ptr)(struct net_bridge_fdb_entry *src)= NULL;
-int  (*Isap2apBridgeTraffic_ptr)(struct net_bridge_fdb_entry *fdb) = NULL;
-short (*apAddBridgePortNewHWaddr_ptr)( struct net_bridge_port* p) = NULL;
+#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && ( defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+  #include <net/ifx_ppa_api.h>
 #endif
+
+/* +++
+ * AVM: Imported from v3.15
+ */
+#include <asm/bitops.h>
+
+#define for_each_set_bit(bit, addr, size) \
+        for ((bit) = find_first_bit((addr), (size));            \
+             (bit) < (size);                                    \
+             (bit) = find_next_bit((addr), (size), (bit) + 1))
+
+/* same as for_each_set_bit() but use bit as value to start with */
+#define for_each_set_bit_from(bit, addr, size) \
+        for ((bit) = find_next_bit((addr), (size), (bit));      \
+             (bit) < (size);                                    \
+             (bit) = find_next_bit((addr), (size), (bit) + 1))
+/* +++ */
 
 static struct kmem_cache *br_fdb_cache __read_mostly;
 static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
@@ -108,7 +115,7 @@ static void fdb_delete_recipient(struct net_bridge *br, struct net_bridge_fdb_en
 	 * might be walked concurrently in br_forward_as_unicast(). the pg_list updaters
 	 * operate so under the br->multicast_lock so sync with that*/
 	spin_lock_bh(&br->multicast_lock);
-	hlist_for_each_entry_safe(pos, temp, &f->pg_list, fdb_list)
+	hlist_for_each_entry_safe_v3_15(pos, temp, &f->pg_list, fdb_list)
 		br_multicast_delete_recipient(pos);
 	spin_unlock_bh(&br->multicast_lock);
 #endif
@@ -116,19 +123,16 @@ static void fdb_delete_recipient(struct net_bridge *br, struct net_bridge_fdb_en
 
 static void fdb_delete(struct net_bridge *br, struct net_bridge_fdb_entry *f)
 {
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-	if(ap2apBridgeFlowDelete_ptr != NULL)
-        {
-		(*ap2apBridgeFlowDelete_ptr)(f);
-        } else
-		printk("\nbr_fdb_put: ap2ap_lkm not initialized properly...\n");
+#if !defined(CONFIG_IFX_PPA_AVM_USAGE) && ( defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+    if ( ppa_hook_bridge_entry_delete_fn != NULL )
+        ppa_hook_bridge_entry_delete_fn(f->addr.addr, 0);
 #endif
 	hlist_del_rcu(&f->hlist);
 	fdb_notify(br, f, RTM_DELNEIGH);
 	fdb_delete_recipient(br, f);
 	call_rcu(&f->rcu, fdb_rcu_free);
 }
-
+ 
 /* Delete a local entry if no other port had the same address. */
 static void fdb_delete_local(struct net_bridge *br,
 			     const struct net_bridge_port *p,
@@ -190,15 +194,11 @@ void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
 			struct net_bridge_fdb_entry *f;
 
 			f = hlist_entry(h, struct net_bridge_fdb_entry, hlist);
+
 			if (f->dst == p && f->is_local && !f->added_by_user) {
 				/* delete old one */
 				fdb_delete_local(br, p, f);
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-				if(apAddBridgePortNewHWaddr_ptr != NULL)
-				{
-					(*apAddBridgePortNewHWaddr_ptr)(p);
-				}
-#endif	
+
 				/* if this port has no vlan information
 				 * configured, we can safely be done at
 				 * this point.
@@ -208,7 +208,6 @@ void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
 			}
 		}
 	}
-
 insert:
 	/* insert new address,  may fail if invalid address or dup. */
 	fdb_insert(br, p, newaddr, 0);
@@ -272,17 +271,16 @@ void br_fdb_cleanup(unsigned long _data)
 		struct net_bridge_fdb_entry *f;
 		struct hlist_node *n;
 
-		hlist_for_each_entry_safe(f, n, &br->hash[i], hlist) {
+		hlist_for_each_entry_safe_v3_15(f, n, &br->hash[i], hlist) {
 			unsigned long this_timer;
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-			if(Isap2apBridgeTraffic_ptr != NULL)
-			{
-				if (!(*Isap2apBridgeTraffic_ptr)((void *)f))
-					continue;
-			} else
-				printk("\n ap2ap module must required\n");
-#endif
+#if (!defined(CONFIG_IFX_PPA_AVM_USAGE)) && (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+			if ( ppa_hook_bridge_entry_hit_time_fn != NULL && !f->is_local ) {
+				u32 last_hit_time;
 
+				if ( ppa_hook_bridge_entry_hit_time_fn(f->addr.addr, &last_hit_time) == IFX_PPA_HIT )
+				f->updated = last_hit_time * HZ;
+			}
+#endif
 			if (f->is_static)
 				continue;
 			this_timer = f->updated + delay;
@@ -294,7 +292,9 @@ void br_fdb_cleanup(unsigned long _data)
 	}
 	spin_unlock(&br->hash_lock);
 
-	mod_timer(&br->gc_timer, round_jiffies_up(next_timer));
+	/* Add HZ/4 to ensure we round the jiffies upwards to be after the next
+	 * timer, otherwise we might round down and will have no-op run. */
+	mod_timer(&br->gc_timer, round_jiffies(next_timer + HZ/4));
 }
 
 /* Completely flush all dynamic entries in forwarding database.*/
@@ -306,7 +306,7 @@ void br_fdb_flush(struct net_bridge *br)
 	for (i = 0; i < BR_HASH_SIZE; i++) {
 		struct net_bridge_fdb_entry *f;
 		struct hlist_node *n;
-		hlist_for_each_entry_safe(f, n, &br->hash[i], hlist) {
+		hlist_for_each_entry_safe_v3_15(f, n, &br->hash[i], hlist) {
 			if (!f->is_static)
 				fdb_delete(br, f);
 		}
@@ -352,7 +352,7 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 {
 	struct net_bridge_fdb_entry *fdb;
 
-	hlist_for_each_entry_rcu(fdb,
+	hlist_for_each_entry_rcu_v3_15(fdb,
 				&br->hash[br_mac_hash(addr, vid)], hlist) {
 		if (ether_addr_equal(fdb->addr.addr, addr) &&
 		    fdb->vlan_id == vid) {
@@ -365,7 +365,7 @@ struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 	return NULL;
 }
 
-#if IS_ENABLED(CONFIG_ATM_LANE)
+#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
 /* Interface used by ATM LANE hook to test
  * if an addr is on some other bridge port */
 int br_fdb_test_addr(struct net_device *dev, unsigned char *addr)
@@ -389,23 +389,6 @@ int br_fdb_test_addr(struct net_device *dev, unsigned char *addr)
 }
 #endif /* CONFIG_ATM_LANE */
 
-// AVM/TKL: MERGE from Ikanos 
-#if 0
-/* Set entry up for deletion with RCU  */
-void br_fdb_put(struct net_bridge_fdb_entry *ent)
-{
-	if (atomic_dec_and_test(&ent->use_count)) {
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-		if(ap2apBridgeFlowDelete_ptr != NULL)
-        	{
-			(*ap2apBridgeFlowDelete_ptr)(ent);
-        	} else
-			printk("\nbr_fdb_put: ap2ap_lkm not initialized properly...\n");
-#endif
-		call_rcu(&ent->rcu, fdb_rcu_free);
-	}
-}
-#endif
 /*
  * Fill buffer with forwarding table records in
  * the API format.
@@ -421,7 +404,7 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 
 	rcu_read_lock();
 	for (i = 0; i < BR_HASH_SIZE; i++) {
-		hlist_for_each_entry_rcu(f, &br->hash[i], hlist) {
+		hlist_for_each_entry_rcu_v3_15(f, &br->hash[i], hlist) {
 			if (num >= maxnum)
 				goto out;
 
@@ -464,7 +447,7 @@ static struct net_bridge_fdb_entry *fdb_find(struct hlist_head *head,
 {
 	struct net_bridge_fdb_entry *fdb;
 
-	hlist_for_each_entry(fdb, head, hlist) {
+	hlist_for_each_entry_v3_15(fdb, head, hlist) {
 		if (ether_addr_equal(fdb->addr.addr, addr) &&
 		    fdb->vlan_id == vid)
 			return fdb;
@@ -478,7 +461,7 @@ static struct net_bridge_fdb_entry *fdb_find_rcu(struct hlist_head *head,
 {
 	struct net_bridge_fdb_entry *fdb;
 
-	hlist_for_each_entry_rcu(fdb, head, hlist) {
+	hlist_for_each_entry_rcu_v3_15(fdb, head, hlist) {
 		if (ether_addr_equal(fdb->addr.addr, addr) &&
 		    fdb->vlan_id == vid)
 			return fdb;
@@ -495,9 +478,6 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-		memset(fdb, 0, sizeof(*fdb));
-#endif
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
 		fdb->dst = source;
 		fdb->vlan_id = vid;
@@ -505,9 +485,7 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 		fdb->is_static = 0;
 		fdb->added_by_user = 0;
 		fdb->updated = fdb->used = jiffies;
-#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
 		INIT_HLIST_HEAD(&fdb->pg_list);
-#endif
 		hlist_add_head_rcu(&fdb->hlist, head);
 	}
 	return fdb;
@@ -605,9 +583,17 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 		/* else  we lose race and someone else inserts
 		 * it first, don't bother updating
 		 */
+#if (!defined(CONFIG_IFX_PPA_AVM_USAGE)) && (defined(CONFIG_IFX_PPA_API) || defined(CONFIG_IFX_PPA_API_MODULE))
+        if ( ppa_hook_bridge_entry_add_fn != NULL && source->dev )
+            ppa_hook_bridge_entry_add_fn((unsigned char *)addr, source->dev, 0);
+#endif
 		spin_unlock(&br->hash_lock);
 	}
 }
+#if defined(CONFIG_IFX_PPA_API_MODULE)
+  EXPORT_SYMBOL(__br_fdb_get);
+  EXPORT_SYMBOL(br_dev_xmit);
+#endif
 
 static int fdb_to_nud(const struct net_bridge_fdb_entry *fdb)
 {
@@ -651,9 +637,15 @@ static int fdb_fill_info(struct sk_buff *skb, const struct net_bridge *br,
 	ci.ndm_refcnt	 = 0;
 	if (nla_put(skb, NDA_CACHEINFO, sizeof(ci), &ci))
 		goto nla_put_failure;
-
+#if 0
+	/* AVM: not present in 2.6.32, added around 3.8
+	 *
+	 * commits:
+	 * 1690be63a27b20ae65c792729a44f5970561ffa4 bridge: Add vlan support to static neighbors
+	 */
 	if (nla_put(skb, NDA_VLAN, sizeof(u16), &fdb->vlan_id))
 		goto nla_put_failure;
+#endif
 
 	return nlmsg_end(skb, nlh);
 
@@ -666,7 +658,14 @@ static inline size_t fdb_nlmsg_size(void)
 {
 	return NLMSG_ALIGN(sizeof(struct ndmsg))
 		+ nla_total_size(ETH_ALEN) /* NDA_LLADDR */
+#if 0
+	/* AVM: not present in 2.6.32, added around 3.8
+	 *
+	 * commits:
+	 * 1690be63a27b20ae65c792729a44f5970561ffa4 bridge: Add vlan support to static neighbors
+	 */
 		+ nla_total_size(sizeof(u16)) /* NDA_VLAN */
+#endif
 		+ nla_total_size(sizeof(struct nda_cacheinfo));
 }
 
@@ -694,6 +693,11 @@ errout:
 	rtnl_set_sk_err(net, RTNLGRP_NEIGH, err);
 }
 
+#if 1
+	/* AVM: not present in 2.6.32; added around 3.4, commits:
+	 *
+	 * 77162022ab26a1f99d3af30c03760a76f86e193d net: add generic PF_BRIDGE:RTM_ FDB hooks
+	 **/
 /* Dump information about entries, in response to GETNEIGH */
 int br_fdb_dump(struct sk_buff *skb,
 		struct netlink_callback *cb,
@@ -709,12 +713,21 @@ int br_fdb_dump(struct sk_buff *skb,
 	for (i = 0; i < BR_HASH_SIZE; i++) {
 		struct net_bridge_fdb_entry *f;
 
-		hlist_for_each_entry_rcu(f, &br->hash[i], hlist) {
+		hlist_for_each_entry_rcu_v3_15(f, &br->hash[i], hlist) {
 			if (idx < cb->args[0])
 				goto skip;
 
 			if (fdb_fill_info(skb, br, f,
+#if 0
+/*
+ * AVM: pid was renamed to port id, around v3.6
+ *
+ * commit: 15e473046cb6e5d18a4d0057e61d76315230382b
+ */
 					  NETLINK_CB(cb->skb).portid,
+#else
+					  NETLINK_CB(cb->skb).pid,
+#endif
 					  cb->nlh->nlmsg_seq,
 					  RTM_NEWNEIGH,
 					  NLM_F_MULTI) < 0)
@@ -799,20 +812,30 @@ static int __br_fdb_add(struct ndmsg *ndm, struct net_bridge_port *p,
 }
 
 /* Add new permanent fdb entry with RTM_NEWNEIGH */
+#if 0
+/* AVM: not present in 2.6.32 */
 int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
+#else
+int br_fdb_add(struct ndmsg *ndm,
+#endif
 	       struct net_device *dev,
-	       const unsigned char *addr, u16 nlh_flags)
+	       unsigned char *addr, u16 nlh_flags)
 {
 	struct net_bridge_port *p;
+#if 0
+/* AVM: not present in 2.6.32 */
 	int err = 0;
 	struct net_port_vlans *pv;
 	unsigned short vid = VLAN_N_VID;
+#endif
 
 	if (!(ndm->ndm_state & (NUD_PERMANENT|NUD_NOARP|NUD_REACHABLE))) {
 		pr_info("bridge: RTM_NEWNEIGH with invalid state %#x\n", ndm->ndm_state);
 		return -EINVAL;
 	}
 
+#if 0
+/* AVM: not present in 2.6.32 */
 	if (tb[NDA_VLAN]) {
 		if (nla_len(tb[NDA_VLAN]) != sizeof(unsigned short)) {
 			pr_info("bridge: RTM_NEWNEIGH with invalid vlan\n");
@@ -827,7 +850,7 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 			return -EINVAL;
 		}
 	}
-
+#endif
 	if (is_zero_ether_addr(addr)) {
 		pr_info("bridge: RTM_NEWNEIGH with invalid ether address\n");
 		return -EINVAL;
@@ -840,6 +863,8 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 		return -EINVAL;
 	}
 
+#if 0
+/* AVM: not present in 2.6.32 */
 	pv = nbp_get_vlan_info(p);
 	if (vid != VLAN_N_VID) {
 		if (!pv || !test_bit(vid, pv->vlan_bitmap)) {
@@ -869,6 +894,9 @@ int br_fdb_add(struct ndmsg *ndm, struct nlattr *tb[],
 
 out:
 	return err;
+#else
+	return __br_fdb_add(ndm, p, addr, nlh_flags, 0);
+#endif
 }
 
 static int fdb_delete_by_addr(struct net_bridge *br, const u8 *addr, u16 vlan)
@@ -897,11 +925,18 @@ static int __br_fdb_delete(struct net_bridge_port *p,
 }
 
 /* Remove neighbor entry with RTM_DELNEIGH */
+#if 0
+/* AVM: not present in 2.6.32 */
 int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
+#else
+int br_fdb_delete(struct ndmsg *ndm,
+#endif
 		  struct net_device *dev,
-		  const unsigned char *addr)
+		  unsigned char *addr)
 {
 	struct net_bridge_port *p;
+#if 0
+	/* AVM: not present in 2.6.32 */
 	int err;
 	struct net_port_vlans *pv;
 	unsigned short vid = VLAN_N_VID;
@@ -920,6 +955,7 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 			return -EINVAL;
 		}
 	}
+#endif
 	p = br_port_get_rtnl(dev);
 	if (p == NULL) {
 		pr_info("bridge: RTM_DELNEIGH %s not a bridge port\n",
@@ -927,6 +963,8 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 		return -EINVAL;
 	}
 
+#if 0
+/* AVM: not present in 2.6.32 */
 	pv = nbp_get_vlan_info(p);
 	if (vid != VLAN_N_VID) {
 		if (!pv || !test_bit(vid, pv->vlan_bitmap)) {
@@ -953,25 +991,8 @@ int br_fdb_delete(struct ndmsg *ndm, struct nlattr *tb[],
 	}
 out:
 	return err;
+#else
+	return __br_fdb_delete(p, addr, 0);
+#endif
 }
-#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
-struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br,
-                                        unsigned char *addr)
-{
-        struct net_bridge_fdb_entry *fdb;
-
-        rcu_read_lock();
-        fdb = __br_fdb_get(br, addr,0); //Modified for 3.10.28
-        /*if (fdb && !atomic_inc_not_zero(&fdb->use_count))
-                fdb = NULL;*/
-        rcu_read_unlock();
-        return fdb;
-}
-EXPORT_SYMBOL(br_fdb_get);
-EXPORT_SYMBOL(br_mac_hash);
-EXPORT_SYMBOL(br_fdb_update);
-EXPORT_SYMBOL(ap2apBridgeFlowDelete_ptr);
-EXPORT_SYMBOL(Isap2apBridgeTraffic_ptr);
-EXPORT_SYMBOL(fdb_delete);
-EXPORT_SYMBOL(apAddBridgePortNewHWaddr_ptr);
 #endif

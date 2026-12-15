@@ -49,11 +49,10 @@ static unsigned int lavm_simple_profiling_incpos(unsigned int *time) {
     if(simple_profiling.enabled == 1) {
         spin_lock_irqsave(&simple_profiling.lock, flags);
         *time = avm_profile_counter();
-         pos  = atomic_read(&simple_profiling.pos);
-         atomic_inc(&simple_profiling.pos);
-        if(pos >= simple_profiling.len) {
+         pos  = simple_profiling.pos++;
+        if(pos >= simple_profiling.len - 1) {
             simple_profiling.enabled  = 0;
-            atomic_set(&simple_profiling.pos, simple_profiling.len - 1);
+            simple_profiling.pos      = simple_profiling.len - 1;
             spin_unlock_irqrestore(&simple_profiling.lock, flags);
             simple_profiling.end_time = jiffies | 1;
             printk(KERN_INFO"[simple_profiling] buffer full: %u entries recorded\n", simple_profiling.len);
@@ -64,12 +63,12 @@ static unsigned int lavm_simple_profiling_incpos(unsigned int *time) {
     } else if(simple_profiling.enabled == 2) {
         spin_lock_irqsave(&simple_profiling.lock, flags);
         *time = avm_profile_counter();
-         pos  = atomic_read(&simple_profiling.pos);
-         atomic_inc(&simple_profiling.pos);
-         if(pos >= simple_profiling.len - 1) {
+         pos  = simple_profiling.pos++;
+         if(pos >= simple_profiling.len) {        
             if(simple_profiling.end_time == 0) simple_profiling.end_time = jiffies | 1;
             simple_profiling.wraparround = 1;
-            atomic_set(&simple_profiling.pos, 0);
+            pos                          = 0;
+            simple_profiling.pos         = 0;
             spin_unlock_irqrestore(&simple_profiling.lock, flags);
             printk(KERN_INFO"[simple_profiling] wraparround: %u entries recorded\n", simple_profiling.len);
         } else {
@@ -92,11 +91,8 @@ unsigned int __avm_simple_profiling_irqcontext(unsigned int epc) {
 
     data = &((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]))[pos % profile_DataSetsPerBlock];
     data->id             = task_pid_nr(current) & 0xFFFF;
-#if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-    strncpy(data->comm, current->comm, sizeof(data->comm));
-#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
     data->type           = avm_profile_data_type_code_address_info;
-    data->cpu_id         = raw_smp_processor_id();
+    data->cpu_id         = smp_processor_id();
     data->addr           = epc;
     data->time           = time;
 #if defined(AVM_PROFILE_ACTIVITY_INCLUDED)
@@ -124,9 +120,6 @@ unsigned int avm_simple_profiling_yield(unsigned int epc, unsigned int cpu_id, u
     data = &((struct _avm_profile_data *)(simple_profiling.data[pos / profile_DataSetsPerBlock]))[pos % profile_DataSetsPerBlock];
     /*--- data->curr_pid = task_pid_nr(current); ---*/
     data->id     = task_pid_nr(current) & 0XFFFF;
-#if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-    strncpy(data->comm, current->comm, sizeof(data->comm));
-#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
     data->cpu_id = cpu_id;
     data->type   = avm_profile_data_type_code_address_info;
     data->addr   = epc;
@@ -145,7 +138,7 @@ unsigned int avm_simple_profiling_yield(unsigned int epc, unsigned int cpu_id, u
 #endif
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void __avm_simple_profiling_skb(unsigned int addr, unsigned int where __maybe_unused, struct sk_buff *skb) {
+void __avm_simple_profiling_skb(unsigned int addr, unsigned int where, struct sk_buff *skb) {
     unsigned int pos, time;
     struct _avm_profile_data *data;
     if(!(simple_profiling.mask & (1 << avm_profile_data_type_trace_skb))) return;
@@ -157,7 +150,7 @@ void __avm_simple_profiling_skb(unsigned int addr, unsigned int where __maybe_un
     /*--- data->curr_pid = task_pid_nr(current); ---*/
 
     data->id     = skb_cloned(skb) & 0xFFFF;
-    data->cpu_id = raw_smp_processor_id();
+    data->cpu_id = smp_processor_id();
     data->type   = avm_profile_data_type_trace_skb;
     data->addr   = addr;
     data->time   = time;
@@ -180,20 +173,7 @@ void avm_simple_profiling_irq_onoff(unsigned int switch_on __attribute__((unused
 }
 EXPORT_SYMBOL(avm_simple_profiling_irq_onoff);
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void __avm_simple_profiling_enter_irq(unsigned int irq){
-    struct irq_desc *desc;
-    desc = irq_to_desc(irq);
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)desc, irq);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void __avm_simple_profiling_leave_irq(unsigned int irq){
-    struct irq_desc *desc;
-    desc = irq_to_desc(irq);
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)desc, irq);
-}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void __avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int addr, unsigned int id) {
@@ -217,11 +197,6 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int a
             if(id != AVM_PROFILE_IDLE_ID) {
                 /*--- if no reserved id used - remark with pid ---*/
                 id = task_pid_nr(current);
-#if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-                strncpy(data->comm, current->comm, sizeof(data->comm));
-            } else {
-                data->comm[0] = 0;
-#endif/*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
             }
             /*--- kein break; ---*/
         case avm_profile_data_type_hw_irq_begin:
@@ -243,7 +218,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type, unsigned int a
         case avm_profile_data_type_trigger_user_begin:
         case avm_profile_data_type_trigger_user_end:
             data->id             = id & 0xFFFF;
-            data->cpu_id         = raw_smp_processor_id();
+            data->cpu_id         = smp_processor_id();
             data->type           = type;
             data->addr           = addr;
             data->time           = time;
@@ -449,7 +424,7 @@ int avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int
                 return -1;
             }
         }
-        atomic_set(&simple_profiling.pos, 0);
+        simple_profiling.pos         = 0;
         simple_profiling.start_time  = jiffies;
         simple_profiling.end_time    = 0;
         simple_profiling.wraparround = 0;
@@ -457,7 +432,7 @@ int avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int
         atomic_set(&simple_profiling.busy, 0);
         switch (on) {
             default:
-                printk(KERN_ERR "[%s]Unknown profiling mode. Assuming normal profiling without wraparround.\n", __func__);
+                printk(KERN_ERR "[%s]Unknown profiling mode. Assuming normal profiling without waparound.\n", __func__);
             case 1:
                 simple_profiling.enabled = 1;
                 break;
@@ -486,7 +461,7 @@ int avm_simple_profiling_enable(unsigned int on, unsigned int mask, unsigned int
 
     if(simple_profiling.end_time  == 0) simple_profiling.end_time = jiffies;
     if(simple_profiling.wraparround == 0) {
-        _count = atomic_read(&simple_profiling.pos);
+        _count = simple_profiling.pos;
     } else {
         _count = simple_profiling.len;
     }
@@ -523,16 +498,16 @@ struct _avm_profile_data *avm_simple_profiling_by_idx(unsigned int idx) {
     unsigned int pos;
     struct _avm_profile_data *data;
     if(simple_profiling.wraparround == 0) {
-        if(idx < (unsigned int)atomic_read(&simple_profiling.pos)) {
+        if(idx < simple_profiling.pos) {
             data = ((struct _avm_profile_data *)(simple_profiling.data[idx / profile_DataSetsPerBlock]) + (idx % profile_DataSetsPerBlock));
             return data;
         }
         return NULL;
     }
-    pos = atomic_read(&simple_profiling.pos) + idx;
+    pos = simple_profiling.pos + idx;
     if(pos >= simple_profiling.len) {
         pos -= simple_profiling.len;
-        if(pos >= (unsigned int)atomic_read(&simple_profiling.pos)) {
+        if(pos >= simple_profiling.pos) {
             return NULL;
         }
     }
@@ -545,10 +520,12 @@ int avm_simple_profiling_init(void) {
     spin_lock_init(&simple_profiling.lock);
     simple_profiling.len     = 0;
     simple_profiling.enabled = 0;
-    atomic_set(&simple_profiling.pos, 0);
+    simple_profiling.pos     = 0;
     atomic_set(&simple_profiling.busy, 0);
-    gCycle_per_usec = avm_get_cyclefreq() / (1000 * 1000);
-
+    gCycle_per_usec = avm_get_clock(avm_clock_id_cpu) / 1000000;
+#if !defined(CONFIG_X86)
+    gCycle_per_usec /= 2;
+#endif/*--- #if !defined(CONFIG_X86)  ---*/
     /*--- printk(KERN_INFO "[simple_profiling] %u entries %u min\n", simple_profiling.len, CONFIG_AVM_PROFILING_TRACE_MODE); ---*/
     return 0;
 }

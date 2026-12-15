@@ -114,346 +114,389 @@
 
 static inline int pcie_rc_fused(int rc_port)
 {
-	u32 reg = IFX_REG_R32(IFX_FUSE_ID_CFG);
-	if (rc_port == IFX_PCIE_PORT0) {
-		return (reg & 0x00000400) ? 1 : 0;	/* Bit 10 */
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		return (reg & 0x00000200) ? 1 : 0;	/* Bit 9 */
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		return (reg & 0x00010000) ? 1 : 0;	/* Bit 16 */
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    u32 reg = IFX_REG_R32(IFX_FUSE_ID_CFG);
+    if (rc_port == IFX_PCIE_PORT0) {
+        return (reg & 0x00000400)? 1 : 0; /* Bit 10 */
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        return (reg & 0x00000200)? 1 : 0; /* Bit 9 */
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        return (reg & 0x00010000)? 1 : 0; /* Bit 16 */
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_ahb_arbiter_setup(void)
 {
-	u32 reg;
-	ifx_chipid_t chipid;
-
-	reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
-	reg &= ~IFX_RCU_PCIE_ARBITER_MASK;
-	ifx_get_chipid(&chipid);
-	switch (chipid.part_number) {
-	case IFX_PARTNUM_GRX383:
-		reg |= IFX_RCU_PCIE_ARBITER_RC0;
-		break;
-	case IFX_PARTNUM_GRX369:
-	case IFX_PARTNUM_GRX389:
-		reg |= IFX_RCU_PCIE_ARBITER_RC0_RC1_RC2;
-		break;
-	case IFX_PARTNUM_GRX387:
-		reg |= IFX_RCU_PCIE_ARBITER_RC0_RC1;
-		break;
-	default:
-		reg |= IFX_RCU_PCIE_ARBITER_RC0_RC1;
-		break;
-	}
-	IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
+    u32 reg;
+    ifx_chipid_t chipid;
+    
+    reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
+    reg &= ~IFX_RCU_PCIE_ARBITER_MASK;
+    ifx_get_chipid(&chipid);
+    switch(chipid.part_number) {
+        case IFX_PARTNUM_GRX383:
+            reg |= IFX_RCU_PCIE_ARBITER_RC0;
+            break;
+        case IFX_PARTNUM_GRX369:
+        case IFX_PARTNUM_GRX389:
+            reg |= IFX_RCU_PCIE_ARBITER_RC0_RC1_RC2;
+            break;
+        case IFX_PARTNUM_GRX387:
+            reg |= IFX_RCU_PCIE_ARBITER_RC0_RC1;
+            break;
+        default:
+            reg |= IFX_RCU_PCIE_ARBITER_RC0_RC1;
+            break;
+    }
+    IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
 }
 
 static inline void pcie_rcu_endian_setup(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
+    reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
 #if defined(CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP) \
     && defined(CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP) \
     && defined(CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP)
-	/* Both inbound swap disabled */
-	reg &= ~IFX_RCU_BE_AHB4S;
+    /* Both inbound swap disabled */    
+    reg &= ~IFX_RCU_BE_AHB4S;
 #else
-	/* Otherwise, we try to keep compatibility */
-	reg |= IFX_RCU_BE_AHB4S;
+    /* Otherwise, we try to keep compatibility */
+    reg |= IFX_RCU_BE_AHB4S;
 #endif
-	/*
-	 * Outbound, common setting is little endian, PCI_S can be controlled seperately
-	 * according to sw swap requirement.
-	 */
-	reg &= ~IFX_RCU_BE_AHB3M;
-	if (rc_port == IFX_PCIE_PORT0) {
-#ifdef CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP
-		reg &= ~IFX_RCU_BE_PCIE0M;
-#else
-		reg |= IFX_RCU_BE_PCIE0M;
-#endif /* CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP */
+    /*
+     * Outbound, common setting is little endian, PCI_S can be controlled seperately
+     * according to sw swap requirement.
+     */
+    reg &= ~IFX_RCU_BE_AHB3M;
+    if (rc_port == IFX_PCIE_PORT0) {
+    #ifdef CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP
+        reg &= ~IFX_RCU_BE_PCIE0M;
+    #else
+        reg |= IFX_RCU_BE_PCIE0M;
+    #endif /* CONFIG_IFX_PCIE_INBOUND_NO_HW_SWAP */
 
-#ifdef CONFIG_IFX_PCIE_HW_SWAP
-		/* Outbound, software swap needed */
-		reg |= IFX_RCU_BE_PCIE0S;
-#else
-		/* Outbound converteded to little endian, no swap needed */
-		reg &= ~IFX_RCU_BE_PCIE0S;
-#endif
-	} else if (rc_port == IFX_PCIE_PORT1) {
-#ifdef CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP
-		reg &= ~IFX_RCU_BE_PCIE1M;
-#else
-		reg |= IFX_RCU_BE_PCIE1M;
-#endif /* IFX_PCIE1_INBOUND_NO_HW_SWAP */
+    #ifdef CONFIG_IFX_PCIE_HW_SWAP
+        /* Outbound, software swap needed */
+        reg |= IFX_RCU_BE_PCIE0S;
+    #else
+        /* Outbound converteded to little endian, no swap needed */
+        reg &= ~IFX_RCU_BE_PCIE0S;
+    #endif
+    }
+    else if (rc_port == IFX_PCIE_PORT1){
+    #ifdef CONFIG_IFX_PCIE1_INBOUND_NO_HW_SWAP
+        reg &= ~IFX_RCU_BE_PCIE1M;
+    #else
+        reg |= IFX_RCU_BE_PCIE1M;
+    #endif /* IFX_PCIE1_INBOUND_NO_HW_SWAP */
+    
+    #ifdef CONFIG_IFX_PCIE1_HW_SWAP
+        /* Outbound, software swap needed */
+        reg |= IFX_RCU_BE_PCIE1S;
+    #else
+        /* Outbound converteded to little endian, no swap needed */
+        reg &= ~IFX_RCU_BE_PCIE1S;
+    #endif /* CONFIG_IFX_PCIE1_HW_SWAP */
+    }
+    else if (rc_port == IFX_PCIE_PORT2){
+    #ifdef CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP
+        reg &= ~IFX_RCU_BE_PCIE2M;
+    #else
+        reg |= IFX_RCU_BE_PCIE2M;
+    #endif /* CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP */
+    
+    #ifdef CONFIG_IFX_PCIE2_HW_SWAP
+        /* Outbound, software swap needed */
+        reg |= IFX_RCU_BE_PCIE2S;
+    #else
+        /* Outbound converteded to little endian, no swap needed */
+        reg &= ~IFX_RCU_BE_PCIE2S;
+    #endif /* CONFIG_IFX_PCIE2_HW_SWAP */
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 
-#ifdef CONFIG_IFX_PCIE1_HW_SWAP
-		/* Outbound, software swap needed */
-		reg |= IFX_RCU_BE_PCIE1S;
-#else
-		/* Outbound converteded to little endian, no swap needed */
-		reg &= ~IFX_RCU_BE_PCIE1S;
-#endif /* CONFIG_IFX_PCIE1_HW_SWAP */
-	} else if (rc_port == IFX_PCIE_PORT2) {
-#ifdef CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP
-		reg &= ~IFX_RCU_BE_PCIE2M;
-#else
-		reg |= IFX_RCU_BE_PCIE2M;
-#endif /* CONFIG_IFX_PCIE2_INBOUND_NO_HW_SWAP */
-
-#ifdef CONFIG_IFX_PCIE2_HW_SWAP
-		/* Outbound, software swap needed */
-		reg |= IFX_RCU_BE_PCIE2S;
-#else
-		/* Outbound converteded to little endian, no swap needed */
-		reg &= ~IFX_RCU_BE_PCIE2S;
-#endif /* CONFIG_IFX_PCIE2_HW_SWAP */
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
-
-	IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
-	IFX_PCIE_PRINT(PCIE_MSG_REG, "%s port %d IFX_RCU_AHB_ENDIAN: 0x%08x\n",
-		       __func__, rc_port, IFX_REG_R32(IFX_RCU_AHB_ENDIAN));
+    IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
+    IFX_PCIE_PRINT(PCIE_MSG_REG, "%s port %d IFX_RCU_AHB_ENDIAN: 0x%08x\n",
+        __func__, rc_port, IFX_REG_R32(IFX_RCU_AHB_ENDIAN));
 }
 
 static inline void pcie_phy_pmu_enable(int rc_port)
 {
-	if (rc_port == IFX_PCIE_PORT0) {	/* XXX, should use macro */
-		PCIE0_PHY_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		PCIE1_PHY_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		PCIE2_PHY_PMU_SETUP(IFX_PMU_ENABLE);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) { /* XXX, should use macro*/
+        PCIE0_PHY_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        PCIE1_PHY_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        PCIE2_PHY_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_phy_pmu_disable(int rc_port)
 {
-	if (rc_port == IFX_PCIE_PORT0) {	/* XXX, should use macro */
-		PCIE0_PHY_PMU_SETUP(IFX_PMU_DISABLE);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		PCIE1_PHY_PMU_SETUP(IFX_PMU_DISABLE);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		PCIE2_PHY_PMU_SETUP(IFX_PMU_DISABLE);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) { /* XXX, should use macro*/
+        PCIE0_PHY_PMU_SETUP(IFX_PMU_DISABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        PCIE1_PHY_PMU_SETUP(IFX_PMU_DISABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        PCIE2_PHY_PMU_SETUP(IFX_PMU_DISABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_pdi_big_endian(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
-	if (rc_port == IFX_PCIE_PORT0) {
-		/* Config AHB->PCIe and PDI endianness */
-		reg |= IFX_RCU_BE_PCIE0_PDI;
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		/* Config AHB->PCIe and PDI endianness */
-		reg |= IFX_RCU_BE_PCIE1_PDI;
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		/* Config AHB->PCIe and PDI endianness */
-		reg |= IFX_RCU_BE_PCIE2_PDI;
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
-	IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
+    reg = IFX_REG_R32(IFX_RCU_AHB_ENDIAN);
+    if (rc_port == IFX_PCIE_PORT0) {
+        /* Config AHB->PCIe and PDI endianness */
+        reg |= IFX_RCU_BE_PCIE0_PDI;
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        /* Config AHB->PCIe and PDI endianness */
+        reg |= IFX_RCU_BE_PCIE1_PDI;
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        /* Config AHB->PCIe and PDI endianness */
+        reg |= IFX_RCU_BE_PCIE2_PDI;
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
+    IFX_REG_W32(reg, IFX_RCU_AHB_ENDIAN);
 }
 
 static inline void pcie_pdi_pmu_enable(int rc_port)
 {
-	if (rc_port == IFX_PCIE_PORT0) {
-		/* Enable PDI to access PCIe PHY register */
-		PDI0_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		PDI1_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		PDI2_PMU_SETUP(IFX_PMU_ENABLE);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) {
+        /* Enable PDI to access PCIe PHY register */
+        PDI0_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        PDI1_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        PDI2_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_core_rst_assert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	/* Reset Core, bit 22 */
-	if (rc_port == IFX_PCIE_PORT0) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg |= 0x00400000;
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg |= 0x08000000;	/* Bit 27 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
-		reg |= 0x10000000;	/* Bit 28 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    /* Reset Core, bit 22 */
+    if (rc_port == IFX_PCIE_PORT0) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg |= 0x00400000;
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg |= 0x08000000; /* Bit 27 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
+        reg |= 0x10000000; /* Bit 28 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_core_rst_deassert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	/* Make sure one micro-second delay */
-	udelay(1);
+    /* Make sure one micro-second delay */
+    udelay(1);
 
-	if (rc_port == IFX_PCIE_PORT0) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg &= ~0x00400000;	/* Bit 22 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg &= ~0x08000000;	/* Bit 27 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
-		reg &= ~0x10000000;	/* Bit 28 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg &= ~0x00400000; /* Bit 22 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg &= ~0x08000000; /* Bit 27 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
+        reg &= ~0x10000000; /* Bit 28 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_phy_rst_assert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	if (rc_port == IFX_PCIE_PORT0) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg |= 0x00001000;	/* Bit 12 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg |= 0x00002000;	/* Bit 13 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
-		reg |= 0x20000000;	/* Bit 29 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg |= 0x00001000; /* Bit 12 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg |= 0x00002000; /* Bit 13 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
+        reg |= 0x20000000; /* Bit 29 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_phy_rst_deassert(int rc_port)
 {
-	u32 reg;
+    u32 reg;
 
-	/* Make sure one micro-second delay */
-	udelay(1);
+    /* Make sure one micro-second delay */
+    udelay(1);
 
-	reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-	if (rc_port == IFX_PCIE_PORT0) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg &= ~0x00001000;	/* Bit 12 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ);
-		reg &= ~0x00002000;	/* Bit 13 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
-		reg &= ~0x20000000;	/* Bit 29 */
-		IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+    if (rc_port == IFX_PCIE_PORT0) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg &= ~0x00001000; /* Bit 12 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ);
+        reg &= ~0x00002000; /* Bit 13 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        reg = IFX_REG_R32(IFX_RCU_RST_REQ2);
+        reg &= ~0x20000000; /* Bit 29 */
+        IFX_REG_W32(reg, IFX_RCU_RST_REQ2);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 #if 0
 static inline void pcie_device_rst_assert(int rc_port)
 {
-	if (rc_port == IFX_PCIE_PORT0) {
-#ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
-#else
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
-#endif
-	} else if (rc_port == IFX_PCIE_PORT1) {
-#ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
-#else
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
-#endif
-	} else if (rc_port == IFX_PCIE_PORT2) {
-#ifdef CONFIG_IFX_PCIE2_RST_EP_ACTIVE_HIGH
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
-#else
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
-#endif
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) {
+    #ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
+    #endif
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+    #ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
+    #endif
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+    #ifdef CONFIG_IFX_PCIE2_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
+    #endif
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_device_rst_deassert(int rc_port)
 {
-	/* Some devices need more than 200ms reset time */
-	mdelay(200);
-	if (rc_port == IFX_PCIE_PORT0) {
-#ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
-#else
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
-#endif
-	} else if (rc_port == IFX_PCIE_PORT1) {
-#ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
-#else
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
-#endif
-	} else if (rc_port == IFX_PCIE_PORT2) {
-#ifdef CONFIG_IFX_PCIE2_RST_EP_ACTIVE_HIGH
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
-#else
-		ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
-#endif
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    /* Some devices need more than 200ms reset time */
+    mdelay(200);
+    if (rc_port == IFX_PCIE_PORT0) {
+    #ifdef CONFIG_IFX_PCIE_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
+    #endif
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+    #ifdef CONFIG_IFX_PCIE1_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
+    #endif
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+    #ifdef CONFIG_IFX_PCIE2_RST_EP_ACTIVE_HIGH
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 0);
+    #else
+        ifx_ledc_set_data(pcie_port_to_rst_pin[rc_port], 1);
+    #endif
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 #endif
 
 static inline void pcie_core_pmu_setup(int rc_port)
 {
-	if (rc_port == IFX_PCIE_PORT0) {
-		PCIE0_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		PCIE1_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		PCIE2_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
+    if (rc_port == IFX_PCIE_PORT0) {
+        PCIE0_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT1) {
+        PCIE1_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT2) {
+        PCIE2_CTRL_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
 }
 
 static inline void pcie_msi_init(int pcie_port)
 {
-	int rc_port = pcie_port_idx_to_rc_port(pcie_port);
+    int rc_port = pcie_port_idx_to_rc_port(pcie_port);
 
-	if (rc_port == IFX_PCIE_PORT0) {
-		MSI0_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT1) {
-		MSI1_PMU_SETUP(IFX_PMU_ENABLE);
-	} else if (rc_port == IFX_PCIE_PORT2) {
-		MSI2_PMU_SETUP(IFX_PMU_ENABLE);
-	} else {
-		IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
-	}
-	pcie_msi_pic_init(pcie_port);
+    if (rc_port == IFX_PCIE_PORT0) {
+        MSI0_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT1){
+        MSI1_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else if (rc_port == IFX_PCIE_PORT2){
+        MSI2_PMU_SETUP(IFX_PMU_ENABLE);
+    }
+    else {
+        IFX_KASSERT(0, ("%s invalid port %d\n", __func__, rc_port));
+    }
+    pcie_msi_pic_init(pcie_port);
 }
 #endif /* IFXMIPS_PCIE_AR10_H */
+

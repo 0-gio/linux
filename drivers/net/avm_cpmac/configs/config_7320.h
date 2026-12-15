@@ -81,7 +81,6 @@ avmnet_module_t hw172_avmnet =
     .reg_write          = avmnet_swi_ar9_reg_write,
     .lock               = avmnet_swi_ar9_lock,
     .unlock             = avmnet_swi_ar9_unlock,
-    .trylock            = avmnet_swi_ar9_trylock,
     .status_changed     = avmnet_swi_ar9_status_changed,
     .set_status         = avmnet_swi_ar9_set_status,
     .poll               = avmnet_swi_ar9_poll,

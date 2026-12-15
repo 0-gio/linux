@@ -142,7 +142,7 @@ static int tffs_cache_read(unsigned int id, char *buf, unsigned int *maxlength){
 			/*--- DBG_TRC("%s: id=%u length=%u\n", __func__, id, pe->length); ---*/
 			*maxlength = min(*maxlength, (unsigned int)pe->length);
 			 memcpy(buf, pe + 1, *maxlength);
-         return 0;
+			 return 0;
 		}
 		pe = pe->next;
     }
@@ -160,11 +160,12 @@ static int tffs_cache_write(unsigned int id, char *buf, unsigned int length){
     if(id >=  FLASH_FS_ID_LAST) {
         return -ENOENT;
     }
+
 	while(pe) {
 		if(pe->id == id) {
             DBG_TRC("%s: id=%u found pre=%d\n", __func__, id, pre->id);
 			break;	
-    }
+		}
 		pre = pe;
 		pe  = pe->next;
 	}
@@ -209,6 +210,7 @@ void tffs_cache_check(int dirtyonly){
 	}
 }
 #endif/*--- #if defined(TFFS_ENV_CACHED) ---*/
+
 extern unsigned int tffs_panic_mode;
 
 #ifdef SPI_PANIC_LOG
@@ -232,7 +234,7 @@ static unsigned int TFFS_mtd_number2 = (unsigned int)-1;
 
 #define MAX_PAR 8
 
-struct _TFFS_Entry *TFFS_Global_Index[FLASH_FS_ID_LAST];
+static struct _TFFS_Entry *TFFS_Global_Index[FLASH_FS_ID_LAST];
 static unsigned int TFFS_Global_Index_created = 0;
 struct tffs_info TFFS_mtd;
 unsigned int current_mtd = 0;
@@ -249,14 +251,7 @@ static DEFINE_MUTEX(create_index_lock);
 __inline int MTD_READ(struct tffs_info *local_TFFS, loff_t from, size_t len, size_t *retlen, u_char *buf) {
 #ifdef TFFS_BLOCK_MTD
 	mm_segment_t fs;
-#endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
-    if (local_TFFS == NULL) {
-        printk("[MTD_READ] mtd_info/mtd_info->read is NULL\n");
-        return -EFAULT;
-    }
-
-#ifdef TFFS_BLOCK_MTD
     if(local_TFFS->use_bdev) {
         if(!local_TFFS->tffs.file) {
             printk(KERN_ERR "[MTD_READ] filep is NULL\n");
@@ -277,33 +272,28 @@ __inline int MTD_READ(struct tffs_info *local_TFFS, loff_t from, size_t len, siz
     }
 #endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
+    if((local_TFFS == NULL) || local_TFFS->tffs.mtd->read == NULL) {
+        printk("[MTD_READ] mtd_info/mtd_info->read is NULL\n");
+        return -EFAULT;
+    }
 #ifdef SPI_PANIC_LOG
     if(SPI_PANIC_MODE) {
         *retlen = tffs_spi_read((unsigned int)from, ((current_mtd == avail_mtd[0]) ? 0 : 1), buf, len);
         return 0;
     }
 #endif
-    return mtd_read(local_TFFS->tffs.mtd, from, len, retlen, buf);
+    return (*local_TFFS->tffs.mtd->read)(local_TFFS->tffs.mtd, from, len, retlen, buf);
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int MTD_WRITE(struct tffs_info *local_TFFS, loff_t from, size_t len, size_t *retlen, u_char *buf)
-{
-	static int retry = 3;
-	int ret;
-
+__inline int MTD_WRITE(struct tffs_info *local_TFFS, loff_t from, size_t len, size_t *retlen, u_char *buf) {
 #ifdef SPI_PANIC_LOG
     if(SPI_PANIC_MODE) {
         *retlen = tffs_spi_write((unsigned int)from, ((current_mtd == avail_mtd[0]) ? 0 : 1), buf, len);
         return 0;
     }
 #endif /*--- #ifdef SPI_PANIC_LOG ---*/
-
-    if (local_TFFS == NULL) {
-        printk(KERN_ERR "[MTD_WRITE] mtd_info is NULL\n");
-        return -EFAULT;
-    }
 
 #ifdef TFFS_BLOCK_MTD
     {
@@ -332,44 +322,11 @@ int MTD_WRITE(struct tffs_info *local_TFFS, loff_t from, size_t len, size_t *ret
     }
 #endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
 
-    ret = mtd_write(local_TFFS->tffs.mtd, from, len, retlen, buf);
-
-    if ((ret >= 0) &&
-	tffs_debug_mtd_reread_after_write) {
-	    unsigned char *read_buffer;
-	    size_t read_retlen;
-	    int ok;
-
-	    read_buffer = kmalloc(len, GFP_KERNEL);
-	    if (!read_buffer) {
-		    pr_err("%s: Unable to allocate re-read buffer (%zu bytes)!\n",
-			   __func__, len);
-		    return ret;
-	    }
-	    memset(read_buffer, 0x5a, len);
-
-	    pr_err("%s: re-reading...\n", __func__);
-	    mtd_read(local_TFFS->tffs.mtd, from, len, &read_retlen, read_buffer);
-
-	    ok = memcmp(buf, read_buffer, len);
-	    kfree(read_buffer);
-
-	    if (ok) {
-		    if (--retry) {
-			    pr_err("%s: verification failed, retrying...\n",
-				   __func__);
-			    return MTD_WRITE(local_TFFS, from, len, retlen, buf);
-		    }
-		    pr_err("%s: verification failed, even after 3 retries!\n",
-			   __func__);
-		    return -EINVAL;
-	    } else {
-		    pr_info("%s: Verification success\n", __func__);
-		    retry = 3;
-	    }
+    if((local_TFFS == NULL) || (local_TFFS->tffs.mtd->write == NULL)) {
+        printk(KERN_ERR "[MTD_WRITE] mtd_info/mtd_info->write is NULL\n");
+        return -EFAULT;
     }
-
-    return ret;
+	return (*local_TFFS->tffs.mtd->write)(local_TFFS->tffs.mtd, from, len, retlen, buf);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -462,7 +419,6 @@ unsigned int TFFS_Init(unsigned int mtd_number, unsigned int mtd_number2) {
         if(ret) {
             DBG((KERN_ERR "MTD read failed on [%s:%d] could not read a complete _tffs_segment_entry\n", __func__, __LINE__ - 2));
         }
-
 #ifdef CONFIG_PROC_FS
 		tffs_write_statistic(u.Entry.ID, retlen, 0);
 #endif/*--- #ifdef CONFIG_PROC_FS ---*/
@@ -581,22 +537,6 @@ void *TFFS_Open(void) {
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#ifdef TFFS_BLOCK_MTD
-static inline int tffs_bdev_fsync(struct file *fp)
-{
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,35)
-        return fp->f_op->fsync(fp, fp->f_dentry, 0xff);
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(3,1,0)
-        return fp->f_op->fsync(fp, 0xff);
-#else /* linux >= 3.1.0 */
-#ifdef TODO
-#warning Prüfen, ob fsync(..., 0, 0, ...) Sinn macht!  Wie kann man hier sinnvolle Werte für die loff_t angeben?
-#endif
-        return fp->f_op->fsync(fp, 0, 0, 0xff);
-#endif /* linux >= 3.1.0 */
-}
-#endif /* TFFS_BLOCK_MTD */
-
 void TFFS_Close(void *handle) {
     struct _tffs_open *TFFS = (struct _tffs_open *)handle;
     DBG((KERN_INFO "TFFS_Close(0x%x):", (int)handle));
@@ -608,12 +548,14 @@ void TFFS_Close(void *handle) {
             kfree(TFFS);
             return;
         }
-	tffs_bdev_fsync(tffs_bdev.filep[0]);
-	tffs_bdev_fsync(tffs_bdev.filep[1]);
+        tffs_bdev.filep[0]->f_op->fsync(tffs_bdev.filep[0], tffs_bdev.filep[0]->f_dentry, 0xff);
+        tffs_bdev.filep[1]->f_op->fsync(tffs_bdev.filep[1], tffs_bdev.filep[1]->f_dentry, 0xff);
     }
     else 
 #endif /*--- #ifdef TFFS_BLOCK_MTD ---*/
-        mtd_sync(TFFS_mtd.tffs.mtd);
+        if( TFFS_mtd.tffs.mtd && TFFS_mtd.tffs.mtd->sync ) 
+            TFFS_mtd.tffs.mtd->sync(TFFS_mtd.tffs.mtd);
+    
 
     kfree(TFFS);
     DBG((KERN_INFO " success\n"));
@@ -697,7 +639,7 @@ unsigned int TFFS_Format(void *handle, struct tffs_info *mtd) {
 
         DBG((KERN_INFO "TFFS_Format(handle=0x%x): erase: addr %llx len %llx\n", (unsigned int)handle, erase->addr, erase->len));
 
-        ret = mtd_erase(mtd->tffs.mtd, erase);
+        ret = mtd->tffs.mtd->erase(mtd->tffs.mtd, erase);
 
         DBG((KERN_INFO "TFFS_Format(handle=0x%x): erase: ret 0x%x\n", (unsigned int)handle, ret));
         if( !ret ) {
@@ -809,7 +751,6 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
             if(!tffs_panic_mode) up(&tffs_mtd_sema);
             return ret;
         }
-
 #ifdef CONFIG_PROC_FS
 		tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 0); /*--- internal read ---*/
 #endif/*--- #ifdef CONFIG_PROC_FS ---*/
@@ -878,7 +819,6 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                     if(!tffs_panic_mode) up(&tffs_mtd_sema);
                     return ret || (unsigned int)-EIO;
                 }
-
 #ifdef CONFIG_PROC_FS
 				tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 1); /*--- internal write ---*/
 #endif/*--- #ifdef CONFIG_PROC_FS ---*/
@@ -943,7 +883,6 @@ unsigned int TFFS_Write(void *handle, enum _tffs_id Id, unsigned char *write_buf
                     if(!tffs_panic_mode) up(&tffs_mtd_sema);
                     return ret ? ret : (unsigned int)-EIO;
                 }
-
 #ifdef CONFIG_PROC_FS
 				tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 1); /*--- internal write ---*/
 #endif/*--- #ifdef CONFIG_PROC_FS ---*/
@@ -1061,7 +1000,6 @@ unsigned int TFFS_Create_Index(void) {
         if(ret) {
             return ret;
         }
-
 #ifdef CONFIG_PROC_FS
 		tffs_write_statistic(FLASH_FS_ID_SKIP, retlen, 0); /*--- internal read ---*/
 #endif/*--- #ifdef CONFIG_PROC_FS ---*/
@@ -1160,7 +1098,6 @@ unsigned int TFFS_Cleanup(void *handle) {
     unsigned int other;
 
     DBG((KERN_INFO "TFFS_Cleanup(handle=%x): ", (unsigned int)handle));
-
 #if defined(TFFS_ENV_CACHED)
     if(tffs_cache_buf) {
         return 0;
@@ -1293,7 +1230,7 @@ unsigned int TFFS_Info(void *handle, unsigned int *Fill) {
 
     DBG((KERN_INFO "TFFS_Info(handle=%x): ", (unsigned int)handle));
 
-    for(Count = 0; Count < FLASH_FS_ID_LAST ; Count++) {
+    for(Count = 0 ; Count < FLASH_FS_ID_LAST ; Count++) {
         E = TFFS_Global_Index[Count];
         if(E != (struct _TFFS_Entry *)FLASH_FS_ID_FREE) {
             DBG((KERN_INFO "E = 0x%x", (unsigned int)E));

@@ -38,18 +38,13 @@ avmnet_device_t *avmnet_hw205_avm_devices[] = {
 avmnet_module_t avmnet_hw205 ____cacheline_aligned =
 {
     .name           = "athmac",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata       = { .mac = { .flags = 0 }},
 
     .init           = athmac_init,
     .setup          = athmac_setup,
     .exit           = athmac_exit,
-
-    .lock           = athmac_lock,
-    .unlock         = athmac_unlock,
-    .trylock        = athmac_trylock,
-    
     .poll           = athmac_poll,
     
     .parent         = NULL,
@@ -60,13 +55,10 @@ avmnet_module_t avmnet_hw205 ____cacheline_aligned =
 avmnet_module_t hw205_gmac0 ____cacheline_aligned =
 {
     .name           = "gmac0",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
                                  AVMNET_CONFIG_FLAG_IRQ | 
-                                 AVMNET_CONFIG_FLAG_SGMII_ENABLE |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM |
                                  AVMNET_CONFIG_FLAG_BASEADDR_MDIO,
                         .base_addr = ATH_GE0_BASE, 
                         .base_mdio = ATH_GE1_BASE,
@@ -79,16 +71,13 @@ avmnet_module_t hw205_gmac0 ____cacheline_aligned =
     .exit           = athmac_gmac_exit,
     .poll           = athmac_poll,
 
-    .lock           = athmac_gmac_lock,
-    .unlock         = athmac_gmac_unlock,
-    .trylock        = athmac_gmac_trylock,
-
     .reg_read       = athmac_reg_read,
     .reg_write      = athmac_reg_write,
+    .lock           = athmac_lock,
+    .unlock         = athmac_unlock,
     .status_changed = athmac_status_changed,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
-    .setup_special_hw = scorpion_setup_hw,
 
     .reinit         = athgmac_reinit,   /*--- wird beim AR8033 für fast_reset bei Linkup genutzt ---*/
 
@@ -106,15 +95,27 @@ avmnet_module_t hw205_module_eth0 ____cacheline_aligned =
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
                                  | AVMNET_CONFIG_FLAG_IRQ
-                                 | AVMNET_CONFIG_FLAG_MDIOADDR
-                                 | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                 | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX,
+                                 | AVMNET_CONFIG_FLAG_MDIOADDR,
                                  .mdio_addr = 0, 
                                  .irq = ATH_MISC_IRQ_ENET_LINK,
                                  .reset = 11
                       },
 
-    AR8033_STDFUNCS,
+    .init               = avmnet_ar8033_init,            
+    .setup              = avmnet_ar8033_setup,           
+    .exit               = avmnet_ar8033_exit,            
+    .reg_read           = avmnet_ar8033_reg_read,        
+    .reg_write          = avmnet_ar8033_reg_write,       
+    .lock               = avmnet_ar8033_lock,            
+    .unlock             = avmnet_ar8033_unlock,          
+    .status_changed     = avmnet_ar8033_status_changed,  
+    .poll               = avmnet_ar8033_status_poll,     
+    .setup_irq          = avmnet_ar8033_setup_interrupt, 
+    .powerup            = avmnet_ar8033_powerup,         
+    .powerdown          = avmnet_ar8033_powerdown,       
+    .suspend            = avmnet_ar8033_suspend,         
+    .resume             = avmnet_ar8033_resume,          
+    .reinit             = avmnet_ar8033_reinit,
 
     .set_gpio           = avmnet_ar8033_gpio_set,
 

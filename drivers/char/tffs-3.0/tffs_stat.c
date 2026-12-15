@@ -31,8 +31,6 @@ struct _tffs_stat {
     unsigned long firstaccess_jiffies;
     unsigned long lastaccess_jiffies;
     unsigned long long size;
-    unsigned long cached_acc;
-    unsigned long cached_size;
     struct _tffs_stat *next;
 };
 static struct _tffs_stat *tffsstat_readanchor;
@@ -40,7 +38,7 @@ static struct _tffs_stat *tffsstat_writeanchor;
 /*--------------------------------------------------------------------------------*\
  * access_inc: add one to access and sort in list
 \*--------------------------------------------------------------------------------*/
-static struct _tffs_stat *tffsstat_process(unsigned int id, struct _tffs_stat **anchor, unsigned access_inc, unsigned int cached) {
+static struct _tffs_stat *tffsstat_process(unsigned int id, struct _tffs_stat **anchor, unsigned access_inc) {
     struct _tffs_stat *act, *tmpact = NULL, *lastact = NULL;
     unsigned long access = 0;
     act = *anchor;
@@ -52,11 +50,7 @@ static struct _tffs_stat *tffsstat_process(unsigned int id, struct _tffs_stat **
         }
         if(act->id == id) {
             if(access_inc) {
-                if(cached){
-                    act->cached_acc++;
-                } else {
-                    act->access++;
-                }
+                act->access++;
                 if(act->access > access) {
                     /*--- printk(KERN_INFO"resort id=%u access=%lu\n", act->id, act->access); ---*/
                     /*--- resort ---*/
@@ -80,7 +74,7 @@ static struct _tffs_stat *tffsstat_process(unsigned int id, struct _tffs_stat **
     if(access_inc == 0) {
         return act;
     }
-    act = kzalloc(sizeof(struct _tffs_stat), GFP_ATOMIC);
+    act = kzalloc(sizeof(struct _tffs_stat), GFP_KERNEL);
     if(act == NULL) {
         return act;
     }
@@ -100,33 +94,24 @@ static struct _tffs_stat *tffsstat_process(unsigned int id, struct _tffs_stat **
  * len: written/read len
  * mode: 0: read 1: write
 \*--------------------------------------------------------------------------------*/
-void tffs_write_statistic(unsigned int id, unsigned int len, unsigned int mode, unsigned int cached) {
+void tffs3_write_statistic(unsigned int id, unsigned int len, unsigned int mode) {
     struct _tffs_stat *ptffsstat_per_id;
         
-    ptffsstat_per_id = tffsstat_process(id, mode == 0 ? &tffsstat_readanchor : &tffsstat_writeanchor, 1, cached);
+    ptffsstat_per_id = tffsstat_process(id, mode == 0 ? &tffsstat_readanchor : &tffsstat_writeanchor, 1);
     if(ptffsstat_per_id == NULL) {
         return;
     }
-    if(cached){
-        ptffsstat_per_id->cached_size += len;
-    } else {
-        ptffsstat_per_id->size += len;
-    }
-
-    if((ptffsstat_per_id->access == 1 || ptffsstat_per_id->cached_acc == 1)
-        && ptffsstat_per_id->access != ptffsstat_per_id->cached_acc)
-    {
+    if(ptffsstat_per_id->access == 1) {
         ptffsstat_per_id->firstaccess_jiffies = jiffies;
     }
+    ptffsstat_per_id->size += len;
     ptffsstat_per_id->lastaccess_jiffies = jiffies;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void fill_sum(struct _tffs_stat *psum, struct _tffs_stat *pact) {
     psum->access += pact->access;
-    psum->cached_acc += pact->cached_acc;
     psum->size   += pact->size;
-    psum->cached_size   += pact->cached_size;
     if((psum->firstaccess_jiffies == 0) || (psum->firstaccess_jiffies > pact->firstaccess_jiffies)) {
         psum->firstaccess_jiffies = pact->firstaccess_jiffies;
     }
@@ -154,23 +139,19 @@ static char *human_time(char *buf, long timediff) {
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static char *human_bytes(char *buf, unsigned long long uncached, unsigned long long cached) {
+static char *human_bytes(char *buf, unsigned long long bytes) {
     static const char *tab[] = {"  B", "kiB", "MiB", "GiB", "TiB" };
-    unsigned long long bytes;
-    unsigned int i = 0, rest = 0, rest_cached = 0;
-
-    bytes = max(uncached, cached);
+    unsigned int i = 0, rest = 0;
     while((bytes > (1 << 10)) && i < (size_t)(sizeof(tab) / sizeof(tab[0]) ) - 1) {
-        rest  = ((unsigned int)uncached & ((1 << 10) -1));
-        rest_cached  = ((unsigned int)cached & ((1 << 10) -1));
-        uncached >>= 10;
-        cached >>= 10;
+        rest  = ((unsigned int)bytes & ((1 << 10) -1));
         bytes >>= 10;
         i++;
     }
-
-    sprintf(buf, "%03u.%03u/%3u.%03u %s", (unsigned) uncached, (rest * 1000) >> 10, (unsigned) cached, (rest_cached * 1000) >> 10, tab[i]);
-
+    if(rest) {
+        sprintf(buf, "%3u.%03u %s", (unsigned) bytes, (rest * 1000) >> 10, tab[i]); 
+    } else {
+        sprintf(buf, "    %3u %s", (unsigned) bytes, tab[i]); 
+    }
     return buf;
 }
 /*--------------------------------------------------------------------------------*\
@@ -179,8 +160,8 @@ static char *human_bytes(char *buf, unsigned long long uncached, unsigned long l
 static inline int print_entry(char *buf, int buflen, const char *prefix, struct _tffs_stat *pact, int sum) {
    unsigned long timediff;
    int len, start_buflen = buflen;
-   unsigned long long bytes_per_sec, bytes_per_sec_cached;
-   char txtbuf[3][64];
+   unsigned long long bytes_per_sec;
+   char txtbuf[3][32];
     if(buflen <= 0) {
         return 0;
     }
@@ -188,10 +169,8 @@ static inline int print_entry(char *buf, int buflen, const char *prefix, struct 
     if(timediff) {
         bytes_per_sec = pact->size;
         do_div(bytes_per_sec, timediff);
-        bytes_per_sec_cached = pact->cached_size;
-        do_div(bytes_per_sec_cached, timediff);
     } else {
-        bytes_per_sec = bytes_per_sec_cached = 0;
+        bytes_per_sec = 0;
     }
     if(!sum) {
 		if(pact->id == FLASH_FS_ID_SKIP) {
@@ -204,12 +183,11 @@ static inline int print_entry(char *buf, int buflen, const char *prefix, struct 
         }
     }
     if(buflen) {
-        len = snprintf(buf, buflen, "%s access %8lu/%-8lu - %s (%s/s) last access before %s\n",
+        len = snprintf(buf, buflen, "%s access %8lu - %s (%s/s) last access before %s\n",
                                                         prefix,
                                                         pact->access, 
-                                                        pact->cached_acc,
-                                                        human_bytes(txtbuf[0], pact->size, pact->cached_size),
-                                                        human_bytes(txtbuf[1], bytes_per_sec, bytes_per_sec_cached),
+                                                        human_bytes(txtbuf[0], pact->size), 
+                                                        human_bytes(txtbuf[1], bytes_per_sec),
                                                         human_time(txtbuf[2], jiffies - pact->lastaccess_jiffies));
         if(len > 0) {
             buflen -= len;
@@ -233,7 +211,7 @@ static void tffs_statistic(char *buf, unsigned int buflen, unsigned int reset) {
         buflen -= len, buf += len;
         fill_sum(&readsum, act);
         if(reset) {
-            act->size = act->cached_size = act->access = act->cached_acc = act->firstaccess_jiffies =  act->lastaccess_jiffies = 0;
+            act->size = act->access = act->firstaccess_jiffies =  act->lastaccess_jiffies = 0;
         }
         act = act->next;
     }
@@ -253,7 +231,7 @@ static void tffs_statistic(char *buf, unsigned int buflen, unsigned int reset) {
         buflen -= len, buf += len;
         fill_sum(&writesum, act);
         if(reset) {
-            act->size = act->cached_size = act->access = act->cached_acc = act->firstaccess_jiffies =  act->lastaccess_jiffies = 0;
+            act->size = act->access = act->firstaccess_jiffies =  act->lastaccess_jiffies = 0;
         }
         act = act->next;
     }
@@ -313,6 +291,11 @@ static const struct file_operations tffsstat_fops = {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int tffs_procstat_init(void) {
+    if(tffs2_active()){
+        pr_info("[%s] TFFS version 2 running, not starting up version 3\n", __func__);
+        return 0;
+    }
+
     proc_create("tffs_stat", 0444, NULL, &tffsstat_fops);
     return 0;
 }

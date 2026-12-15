@@ -23,7 +23,6 @@
 #include <common_routines.h>
 
 #include "ifxmips_mtd_nor.h"
-#include "../mtdcore.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -81,7 +80,6 @@ static void plat_nor_mtd_map_write(struct map_info *map, const map_word datum, u
 	/*--- printk("map_bankwidth_is_2 w16: [0x%08x + 0x%lx] <== %x\n", (unsigned int)map->virt, ofs, (u16)datum.x[0]); ---*/
 }
 
-#ifdef TODO
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void plat_nor_mtd_map_cmd_write(struct map_info *map, const map_word datum, unsigned long ofs) {
@@ -93,24 +91,53 @@ static void plat_nor_mtd_map_cmd_write(struct map_info *map, const map_word datu
 static map_word plat_nor_mtd_map_cmd_read(struct map_info * map, unsigned long ofs) {
 	return plat_nor_mtd_map_read(map, ofs ^0x02);
 }
-#endif /* TODO */
+
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void copy_u8vals(u16 data, u8 *val1, u8 *val2) {
+#ifdef __BIG_ENDIAN
+        if(val1) *val1 = (unsigned char)(data >> 8);
+        if(val2) *val2 = (unsigned char)(data & 0xFF);
+#endif 
+#ifdef __LITTLE_ENDIAN
+        if(val1) *val1 = (unsigned char)(data & 0xFF);
+        if(val2) *val2 = (unsigned char)(data >> 8);
+#endif
+}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void plat_nor_mtd_map_copy_from(struct map_info *map, void *to, unsigned long from, ssize_t len) {
+    u16 *src;
+    u8  *dest8;
+    u16 data;
 
-    unsigned char *src, *dest;
-    
-    src  = (unsigned char *)(from + map->virt);
-    dest = (unsigned char *)to;
+    src   = (u16 *)(from + map->virt);
+    dest8 = (unsigned char*)to;
 
     ifx_enable_ebu();
-    
-    while (len--)
-        *dest++ = *src++
+    if ((unsigned long)src & 0x1) {
+        u16* ptr;
 
+        ptr = (u16*)(((unsigned long)src) & ~0x1);
+        data = *ptr;
+        src = ptr + 1;
+
+        copy_u8vals(data, NULL, dest8);
+        dest8++, len-= 1;
+    }
+    while (len > 1) {
+        data = *src++;
+        copy_u8vals(data, dest8, dest8 + 1);
+        dest8 += 2, len -= 2;
+    }
+    if (len > 0) {
+        data = *src;
+        copy_u8vals(data, dest8, NULL);
+    }
     ifx_disable_ebu();
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -165,6 +192,14 @@ static void plat_nor_mtd_map_copy_to(struct map_info *map, unsigned long to, con
 }
 
 /*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline void plat_nor_mtd_show_version(void) {
+    char ver_buf[128] = {0};
+    ifx_drv_ver(ver_buf, "MTD NOR", IFX_MTD_NOR_VER_MAJOR, IFX_MTD_NOR_VER_MID, IFX_MTD_NOR_VER_MINOR);
+    printk(KERN_INFO "%s", ver_buf);
+}
+
+/*------------------------------------------------------------------------------------------*\
  * to_plat_nor_info()
  *
  * device private data to struct plat_nor_info conversion
@@ -189,12 +224,13 @@ static int plat_nor_remove(struct platform_device *pdev) {
 		return 0;
 
 	if (info->mtd) {
+#ifdef CONFIG_MTD_PARTITIONS
 		if (info->partitions) {
 			del_mtd_partitions(info->mtd);
 			if (info->free_partitions)
 				kfree(info->partitions);
 		}
-
+#endif
 		del_mtd_device(info->mtd);
 		map_destroy(info->mtd);
 	}
@@ -326,12 +362,10 @@ static int plat_nor_probe(struct platform_device *pdev) {
     info->map.bankwidth  = IFX_MTD_NOR_DATAWIDTH;
 #if defined(CONFIG_MTD_COMPLEX_MAPPINGS)
     info->map.read       = plat_nor_mtd_map_read;
+    info->map.cmd_read   = plat_nor_mtd_map_cmd_read;
     info->map.copy_from  = plat_nor_mtd_map_copy_from;
     info->map.write      = plat_nor_mtd_map_write;
-#ifdef TODO
-    info->map.cmd_read   = plat_nor_mtd_map_cmd_read;
     info->map.cmd_write  = plat_nor_mtd_map_cmd_write;
-#endif /* TODO */
     info->map.copy_to    = plat_nor_mtd_map_copy_to;
 #endif /*--- #if defined(CONFIG_MTD_COMPLEX_MAPPINGS) ---*/
     /*--- info->map.map_priv_1 = (unsigned long)info->map.virt; ---*/
@@ -354,14 +388,13 @@ static int plat_nor_probe(struct platform_device *pdev) {
 	/* check to see if there are any available partitions, or wether
 	 * to add this device whole */
 
-	if (!pdata->nr_parts || pdata->part_probe_types) {
+#ifdef CONFIG_MTD_PARTITIONS
+	if (!pdata->nr_parts || pdata->probes) {
 		/* try to probe using the supplied probe type */
     /*--- printk(KERN_ERR "[%s/%s] creating partitions\n", __FUNCTION__, pdev->name); ---*/
-		if (pdata->part_probe_types) {
+		if (pdata->probes) {
     /*--- printk(KERN_ERR "[%s/%s] parsing partitions\n", __FUNCTION__, pdev->name); ---*/
-			err = parse_mtd_partitions(info->mtd,
-						   pdata->part_probe_types,
-						   &info->partitions, 0);
+			err = parse_mtd_partitions(info->mtd, pdata->probes, &info->partitions, 0);
 			info->free_partitions = 1;
 			if (err > 0) {
     /*--- printk(KERN_ERR "[%s/%s] %d partitions found\n", __FUNCTION__, pdev->name, err); ---*/
@@ -372,6 +405,7 @@ static int plat_nor_probe(struct platform_device *pdev) {
 	    /* use the static mapping */
 		err = add_mtd_partitions(info->mtd, pdata->parts, pdata->nr_parts);
     }
+#endif /* CONFIG_MTD_PARTITIONS */
 
 	if (add_mtd_device(info->mtd)) {
 		dev_err(&pdev->dev, "add_mtd_device() failed\n");

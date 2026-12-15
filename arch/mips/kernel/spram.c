@@ -15,6 +15,7 @@
 
 #include <asm/fpu.h>
 #include <asm/mipsregs.h>
+#include <asm/system.h>
 #include <asm/r4kcache.h>
 #include <asm/hazards.h>
 
@@ -204,12 +205,8 @@ void __cpuinit spram_config(void)
 	switch (c->cputype) {
 	case CPU_24K:
 	case CPU_34K:
-	case CPU_1004K:
 	case CPU_74K:
-	case CPU_1074K:
-	case CPU_PROAPTIV:
-	case CPU_P5600:
-	case CPU_INTERAPTIV:
+	case CPU_1004K:
 		config0 = read_c0_config();
 		/* FIXME: addresses are Malta specific */
 		if (config0 & (1<<24)) {

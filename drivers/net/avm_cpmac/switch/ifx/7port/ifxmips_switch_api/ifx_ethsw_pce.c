@@ -30,78 +30,76 @@ IFX_FLOW_PCE_MICROCODE pce_mc_max_ifx_tag_m = {
     //------------------------------------------------------------------------------------------
     //                value    mask   ns  out_fields   L  type     flags       ipv4_len
     //------------------------------------------------------------------------------------------
-     
-    IFX_FLOW_PCE_MC_M(0x88c3 , 0xFFFF , 1 , OUT_ITAG0 , 4 , INSTR , FLAG_ITAG , 0),
-    IFX_FLOW_PCE_MC_M(0x8100 , 0xFFFF , 2 , OUT_VTAG0 , 2 , INSTR , FLAG_VLAN , 0),
-    IFX_FLOW_PCE_MC_M(0x88A8 , 0xFFFF , 1 , OUT_VTAG0 , 2 , INSTR , FLAG_VLAN , 0),
-    IFX_FLOW_PCE_MC_M(0x8100 , 0xFFFF , 1 , OUT_VTAG0 , 2 , INSTR , FLAG_VLAN , 0),
-    IFX_FLOW_PCE_MC_M(0x8864 , 0xFFFF , 17 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0800 , 0xFFFF , 21 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x86DD , 0xFFFF , 22 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x8863 , 0xFFFF , 16 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0xF800 , 10 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0600 , 0x0600 , 40 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 12 , OUT_NONE , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0xAAAA , 0xFFFF , 14 , OUT_NONE , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0300 , 0xFF00 , 43 , OUT_NONE , 0 , INSTR , FLAG_SNAP , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_DIP7 , 3 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 18 , OUT_DIP7 , 3 , INSTR , FLAG_PPPOE , 0),
-    IFX_FLOW_PCE_MC_M(0x0021 , 0xFFFF , 21 , OUT_NONE , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0057 , 0xFFFF , 22 , OUT_NONE , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x4000 , 0xF000 , 24 , OUT_IP0 , 4 , INSTR , FLAG_IPV4 , 1),
-    IFX_FLOW_PCE_MC_M(0x6000 , 0xF000 , 27 , OUT_IP0 , 3 , INSTR , FLAG_IPV6 , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 25 , OUT_IP3 , 2 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 26 , OUT_SIP0 , 4 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_NONE , 0 , LENACCU , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x1100 , 0xFF00 , 39 , OUT_PROT , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0600 , 0xFF00 , 39 , OUT_PROT , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0xFF00 , 33 , OUT_IP3 , 17 , INSTR , FLAG_HOP , 0),
-    IFX_FLOW_PCE_MC_M(0x2B00 , 0xFF00 , 33 , OUT_IP3 , 17 , INSTR , FLAG_NN1 , 0),
-    IFX_FLOW_PCE_MC_M(0x3C00 , 0xFF00 , 33 , OUT_IP3 , 17 , INSTR , FLAG_NN2 , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_PROT , 1 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x00E0 , 35 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_NONE , 0 , INSTR , FLAG_NO , 0), // HDR_EXT_LEN FIX
-    IFX_FLOW_PCE_MC_M(0x0000 , 0xFF00 , 33 , OUT_NONE , 0 , IPV6 , FLAG_HOP , 0),
-    IFX_FLOW_PCE_MC_M(0x2B00 , 0xFF00 , 33 , OUT_NONE , 0 , IPV6 , FLAG_NN1 , 0),
-    IFX_FLOW_PCE_MC_M(0x3C00 , 0xFF00 , 33 , OUT_NONE , 0 , IPV6 , FLAG_NN2 , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_PROT , 1 , IPV6 , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_SIP0 , 16 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_APP0 , 4 , INSTR , FLAG_IGMP , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 42 , OUT_NONE , 2 , INSTR , FLAG_NO , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_APP0 , 2 , INSTR , FLAG_NO , 0), //AVM COPY TCP FLAGS
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0),
-    IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 43 , OUT_NONE , 0 , INSTR , FLAG_END , 0)
+	IFX_FLOW_PCE_MC_M(0x88c3 , 0xFFFF , 1 , OUT_ITAG0 , 4 , INSTR , FLAG_ITAG , 0),
+	IFX_FLOW_PCE_MC_M(0x8100 , 0xFFFF , 2 , OUT_VTAG0 , 2 , INSTR , FLAG_VLAN , 0),
+	IFX_FLOW_PCE_MC_M(0x88A8 , 0xFFFF , 1 , OUT_VTAG0 , 2 , INSTR , FLAG_VLAN , 0),
+	IFX_FLOW_PCE_MC_M(0x8100 , 0xFFFF , 1 , OUT_VTAG0 , 2 , INSTR , FLAG_VLAN , 0),
+	IFX_FLOW_PCE_MC_M(0x8864 , 0xFFFF , 17 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0800 , 0xFFFF , 21 , OUT_ETHTYP ,	1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x86DD , 0xFFFF , 22 , OUT_ETHTYP ,	1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x8863 , 0xFFFF , 16 , OUT_ETHTYP , 1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0xF800 , 10 , OUT_NONE , 0 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 38 , OUT_ETHTYP ,	1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0600 , 0x0600 , 38 , OUT_ETHTYP ,	1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 12 , OUT_NONE , 1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0xAAAA , 0xFFFF , 14 , OUT_NONE , 1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_NONE ,		0 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0300 , 0xFF00 , 39 , OUT_NONE ,		0 , INSTR , FLAG_SNAP , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_NONE ,		0 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_DIP7 ,		3 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 18 , OUT_DIP7 , 3 , INSTR , FLAG_PPPOE , 0),
+	IFX_FLOW_PCE_MC_M(0x0021 , 0xFFFF , 21 , OUT_NONE ,		1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0057 , 0xFFFF , 22 , OUT_NONE ,		1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_NONE ,		0 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x4000 , 0xF000 , 24 , OUT_IP0 ,		4 , INSTR , FLAG_IPV4 , 1),
+	IFX_FLOW_PCE_MC_M(0x6000 , 0xF000 , 27 , OUT_IP0 ,		3 , INSTR , FLAG_IPV6 , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_NONE ,		0 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 25 , OUT_IP3 ,		2 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 26 , OUT_SIP0 ,		4 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 38 , OUT_NONE ,		0 , LENACCU , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x1100 , 0xFF00 , 37 , OUT_PROT ,		1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0600 , 0xFF00 , 37 , OUT_PROT ,		1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0xFF00 , 33 , OUT_IP3 ,		17, INSTR , FLAG_HOP , 0),
+	IFX_FLOW_PCE_MC_M(0x2B00 , 0xFF00 , 33 , OUT_IP3 ,		17, INSTR , FLAG_NN1 , 0),
+	IFX_FLOW_PCE_MC_M(0x3C00 , 0xFF00 , 33 , OUT_IP3 ,		17, INSTR , FLAG_NN2 , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 37 , OUT_PROT ,		1 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0xFF00 , 33 , OUT_NONE ,		0 , IPV6 ,  FLAG_HOP , 0),
+	IFX_FLOW_PCE_MC_M(0x2B00 , 0xFF00 , 33 , OUT_NONE ,		0 , IPV6 ,  FLAG_NN1 , 0),
+	IFX_FLOW_PCE_MC_M(0x3C00 , 0xFF00 , 33 , OUT_NONE ,		0 , IPV6 ,  FLAG_NN2 , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 38 , OUT_PROT ,		1 , IPV6 ,  FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 38 , OUT_SIP0 ,		16, INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 39 , OUT_APP0 ,		4 , INSTR , FLAG_IGMP , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 40 , OUT_NONE ,		2 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_APP0 ,		2 , INSTR , FLAG_NO , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
+	IFX_FLOW_PCE_MC_M(0x0000 , 0x0000 , 41 , OUT_NONE ,		0 , INSTR , FLAG_END , 0),
 };
 
 /* Static Function Declaration */
 static IFX_int32_t tbl_write(void *pTblStart,IFX_uint16_t *pRefCnt,	\
 			void *pPar, IFX_uint32_t TblEntrySize,IFX_uint32_t TblEntryNum)
 {
-	IFX_uint32_t i;
+	IFX_int32_t i;
 	/* search if the entry is already available and can be re-used */
 	for (i = 0; i < TblEntryNum; i++) {
 		if (pRefCnt[i] > 0) {
@@ -359,7 +357,7 @@ IFX_int32_t ifx_pce_tm_ip_dasa_msb_tbl_read(IFX_PCE_HANDLE_t *pTmHandle,IFX_int3
 
 static IFX_int32_t get_tbl_index(void *pTblStart, void *pPar, IFX_uint32_t TblEntrySize,IFX_uint32_t TblEntryNum)
 {
-	IFX_uint32_t i;
+	IFX_int32_t i;
 	/* search if the entry is already available and can be re-used */
 	for (i = 0; i < TblEntryNum; i++) {
 		/* entry is used, check if the entry content fits */
@@ -956,9 +954,9 @@ IFX_int32_t ifx_pce_action_delete(IFX_PCE_t *pHandle, IFX_uint32_t index)
 	ifx_ethsw_xwayflow_pce_table_read(pDevCtx, &pcetable);
 	if (pcetable.valid == IFX_TRUE) {
 		if ( ( (pcetable.val[0] >> 1) & 0x1 ) == IFX_TRUE) {
-			IFX_uint32_t idx =(pcetable.val[2] & 0x3F) ;
-			if (pHandle->pce_sub_tbl.vlan_act_tbl_cnt[idx] > 0)
-				pHandle->pce_sub_tbl.vlan_act_tbl_cnt[idx]--;
+			IFX_uint32_t index =(pcetable.val[2] & 0x3F) ;
+			if (pHandle->pce_sub_tbl.vlan_act_tbl_cnt[index] > 0)
+				pHandle->pce_sub_tbl.vlan_act_tbl_cnt[index]--;
 		}
 	}
 	pcetable.valid = 0;
@@ -1679,6 +1677,7 @@ IFX_int32_t ifx_pce_rule_write(IFX_PCE_t *pHandle, IFX_FLOW_PCE_rule_t *pPar)
 		}
 	}
 
+	tab_index = 0x7F;
 	/** Action "VLAN" Group. VLAN action enable */
 	pcetable.val[2] = 0;
 	pcetable.val[0] &= ~(1 << 13 );  /* for IFX_FLOW_PCE_ACTION_VLAN_REGULAR  also*/
@@ -2007,20 +2006,32 @@ IFX_int32_t ifx_pce_tm_print_tables(IFX_PCE_HANDLE_t *pTmHandle)
       }
    }
 
-   table_printed = 0;
-    for (i = 0; i < IFX_PCE_PTCL_TBL_SIZE ; i++) {
-        if (pTmHandle->ptcl_tbl_cnt[i]) {
-            if (table_printed == 0) {
-                table_printed = 1;
-                IFXOS_PRINT_INT_RAW("\nContent Protocl Table\n=====================\n");
-            }
-            IFXOS_PRINT_INT_RAW("\t%d: Eth 0x%04X, Eth Mask 0x%04X, Prot 0x%02X, Prot Flags 0x%02X, \
-                Prot Mask %d, Prot Flag Mask %d\n", i,pTmHandle->ptcl_tbl[i].key.ethertype, \
-                pTmHandle->ptcl_tbl[i].mask.ethertype_mask, pTmHandle->ptcl_tbl[i].key.prot.protocol,   \
-                pTmHandle->ptcl_tbl[i].key.prot.protocol_flags, pTmHandle->ptcl_tbl[i].mask.prot.protocol_mask, \
-            pTmHandle->ptcl_tbl[i].mask.prot.protocol_flag_mask);
-      }
-   }
+	table_printed = 0;
+	for (i = 0; i < IFX_PCE_PTCL_TBL_SIZE; i++) {
+		IFX_PCE_PTCL_TBL_t *tbl;
+
+		if (!pTmHandle->ptcl_tbl_cnt[i])
+			continue;
+
+		if (table_printed == 0) {
+			table_printed = 1;
+			IFXOS_PRINT_INT_RAW("\nContent Protocol Table\n");
+			IFXOS_PRINT_INT_RAW("======================\n");
+		}
+
+		tbl = &pTmHandle->ptcl_tbl[i];
+
+		IFXOS_PRINT_INT_RAW("\t%d: Eth 0x%04X, Eth Mask 0x%04X, ", i,
+				    tbl->key.ethertype,
+				    tbl->mask.ethertype_mask);
+		IFXOS_PRINT_INT_RAW("Prot 0x%02X, Prot Flags 0x%02X, ",
+				    tbl->key.prot.protocol,
+				    tbl->key.prot.protocol_flags);
+		IFXOS_PRINT_INT_RAW("Prot Mask %d, Prot Flag Mask %d\n",
+				    tbl->mask.prot.protocol_mask,
+				    tbl->mask.prot.protocol_flag_mask);
+	}
+
     table_printed = 0;
     for (i = 0; i < IFX_PCE_PPPOE_TBL_SIZE; i++) {
         if (pTmHandle->pppoe_tbl_cnt[i]) {

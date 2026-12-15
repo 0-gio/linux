@@ -32,31 +32,25 @@ struct tffs_mtd {
     unsigned int        mtd_idx;
     unsigned int        segment_id;
     size_t              size;
-    loff_t              start_bad;
+    loff_t              raw_offset;
     struct mtd_info     *mtd;
 };
 
 struct TFFS_LGCY_State {
-    enum _tffs_id id;
-    unsigned int segment_id;
-    loff_t start;
-    size_t len;
     size_t offset;
 };
-
-#define PANIC_MODE_BIT   0
-#define PANIC_MODE       (1 << PANIC_MODE_BIT)
 
 struct tffs_lgcy_ctx {
     int                     mtd_num[2];
     struct tffs_mtd         avail_mtd[2];
     struct tffs_mtd         *active_mtd;
+    struct semaphore        lock;
     unsigned int            idx_created;
-    volatile unsigned long  panic_mode;
+    unsigned int            in_panic_mode;
     struct TFFS_LGCY_State  panic_state;
-
-    void                    *notify_priv;
-    tffs3_notify_fn         notify_cb;
 };
+
+
+
 
 #endif /*--- #ifndef _tffs_legacy_h_ ---*/

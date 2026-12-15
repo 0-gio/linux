@@ -1,1 +1,6 @@
-# CRISv10 arch
+header-y += elf.h
+header-y += ptrace.h
+header-y += user.h
+header-y += svinto.h
+header-y += sv_addr_ag.h
+header-y += sv_addr.agh

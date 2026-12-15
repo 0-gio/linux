@@ -131,7 +131,6 @@ struct TFFS_Entry_Index {
 struct TFFS_NAND_State {
     struct TFFS_NAND_Entry *curr_entry;
     struct TFFS_NAND_SegChain *chain;
-    enum _tffs_id id;
     uint32_t corrupt_cnt;
     uint32_t finished;
     loff_t offset;
@@ -164,8 +163,6 @@ struct tffs_nand_ctx {
     struct list_head blk_list;
     struct list_head entry_list;
     struct list_head index_list;
-    void *notify_priv;
-    tffs3_notify_fn notify_cb;
 };
 
 

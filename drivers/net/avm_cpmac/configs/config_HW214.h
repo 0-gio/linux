@@ -38,18 +38,13 @@ avmnet_device_t *avmnet_hw214_avm_devices[] = {
 avmnet_module_t avmnet_hw214 ____cacheline_aligned =
 {
     .name           = "athmac",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata       = { .mac = { .flags = 0 }},
 
     .init           = athmac_init,
     .setup          = athmac_setup,
     .exit           = athmac_exit,
-
-    .lock           = athmac_lock,
-    .unlock         = athmac_unlock,
-    .trylock        = athmac_trylock,
-
     .poll           = athmac_poll,
     
     .parent         = NULL,
@@ -60,7 +55,7 @@ avmnet_module_t avmnet_hw214 ____cacheline_aligned =
 avmnet_module_t hw214_gmac0 ____cacheline_aligned =
 {
     .name           = "gmac0",
-    .type           = avmnet_modtype_mac,
+    .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
                                  AVMNET_CONFIG_FLAG_IRQ | 
@@ -74,18 +69,15 @@ avmnet_module_t hw214_gmac0 ____cacheline_aligned =
     .init           = athmac_gmac_init,
     .setup          = athmac_gmac_setup,
     .exit           = athmac_gmac_exit,
-
-    .lock           = athmac_gmac_lock,
-    .unlock         = athmac_gmac_unlock,
-    .trylock        = athmac_gmac_trylock,
-
     .poll           = athmac_poll,
+
     .reg_read       = athmac_reg_read,
     .reg_write      = athmac_reg_write,
+    .lock           = athmac_lock,
+    .unlock         = athmac_unlock,
     .status_changed = athmac_status_changed,
     .set_status     = athgmac_set_status,
     .setup_irq      = athmac_setup_irq,
-    .setup_special_hw = scorpion_setup_hw,
 
     .reinit         = athgmac_reinit,   /*--- wird beim AR8033 für fast_reset bei Linkup genutzt ---*/
 
@@ -102,16 +94,30 @@ avmnet_module_t hw214_module_eth0 ____cacheline_aligned =
     .priv           = NULL,
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
-                                 /*--- | AVMNET_CONFIG_FLAG_IRQ ---*/
+                                 | AVMNET_CONFIG_FLAG_IRQ
                                  | AVMNET_CONFIG_FLAG_MDIOADDR
                                  | AVMNET_CONFIG_FLAG_TX_DELAY,
                                  .mdio_addr = 0, 
                                  .tx_delay = 0x2d47,
-                                 /*--- .irq = ATH_GPIO_IRQn(18), ---*/
+                                 .irq = ATH_GPIO_IRQn(18),
                                  .reset = 17
                       },
 
-    AR803X_STDFUNCS,
+    .init               = avmnet_ar803x_init,            
+    .setup              = avmnet_ar803x_setup,           
+    .exit               = avmnet_ar803x_exit,            
+    .reg_read           = avmnet_ar803x_reg_read,        
+    .reg_write          = avmnet_ar803x_reg_write,       
+    .lock               = avmnet_ar803x_lock,            
+    .unlock             = avmnet_ar803x_unlock,          
+    .status_changed     = avmnet_ar803x_status_changed,  
+    .poll               = avmnet_ar803x_status_poll,     
+    .setup_irq          = avmnet_ar803x_setup_interrupt, 
+    .powerup            = avmnet_ar803x_powerup,         
+    .powerdown          = avmnet_ar803x_powerdown,       
+    .suspend            = avmnet_ar803x_suspend,         
+    .resume             = avmnet_ar803x_resume,          
+    .reinit             = avmnet_ar803x_reinit,
 
     .ethtool_ops    = AR803X_ETHOPS,
 

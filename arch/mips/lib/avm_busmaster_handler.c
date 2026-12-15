@@ -70,7 +70,7 @@ typedef struct busmaster_key {
 }busmaster_key_t;
 
 busmaster_key_t *first_registered_busmaster;
-DEFINE_SEMAPHORE(bm_mutex);
+DECLARE_MUTEX(bm_mutex);
 
 /*-Functions--------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -104,12 +104,10 @@ void avm_register_busmaster(char *name, int (*callback)(enum _avm_busmaster_cmd 
     memset(bm, 0, sizeof(busmaster_key_t));
 
     strncpy(bm->name, name, 31);
-    bm->name[31] = 0;
     bm->callback = callback;
 
     if(down_interruptible(&bm_mutex)) {
         AVM_BMASTER_DBG_ERROR("failed. Interrupted from waiting semaphore. (name: '%s')", name);
-        vfree(bm);
         goto err;
     }
 
@@ -140,11 +138,6 @@ void avm_release_busmaster(char *name) {
         goto err;
     }
 
-    if(down_interruptible(&bm_mutex)) {
-        AVM_BMASTER_DBG_ERROR("failed. Interrupted from waiting semaphore. (name: '%s')", name);
-        goto err;
-    }
-
     //---
     bm = first_registered_busmaster;
     while(bm) {
@@ -169,30 +162,22 @@ void avm_release_busmaster(char *name) {
         if(bm->next != NULL) {
             bm->next->prev = prev;
         }
-        vfree(bm);
 
     } else {
         AVM_BMASTER_DBG_INFO("No registered busmaster found with name: '%s'.", name);
     }
 
     AVM_BMASTER_DBG_INFO("Released busmaster device: %s", name);
-    up(&bm_mutex);
 
     return;
 err:
     AVM_BMASTER_DBG_ERROR("failed. Device is not released.");
 }
 
-#if 0
 //---------
 int avm_send_cmd_to_all_busmaster(enum _avm_busmaster_cmd cmd) {
     busmaster_key_t *bm;
     uint8_t retry = 0;
-
-    if(down_interruptible(&bm_mutex)) {
-        AVM_BMASTER_DBG_ERROR("failed. Interrupted from waiting semaphore.)");
-        goto err;
-    }
 
     bm = first_registered_busmaster;
     while(bm) {
@@ -263,10 +248,8 @@ int avm_send_cmd_to_all_busmaster(enum _avm_busmaster_cmd cmd) {
         }
     }
 
-    up(&bm_mutex);
     return 0;
 err:
-    up(&bm_mutex);
     return -EFAULT;
 }
 
@@ -284,4 +267,4 @@ int avm_prepare_busmaster_stop(void) {
 int avm_stop_busmaster(void) {
     return avm_send_cmd_to_all_busmaster(avm_busmaster_stop);
 }
-#endif
+

@@ -10,10 +10,6 @@
 #ifndef __ASM_PROC_DOMAIN_H
 #define __ASM_PROC_DOMAIN_H
 
-#ifndef __ASSEMBLY__
-#include <asm/barrier.h>
-#endif
-
 /*
  * Domain numbers
  *
@@ -49,24 +45,20 @@
  */
 #define DOMAIN_NOACCESS	0
 #define DOMAIN_CLIENT	1
-#ifdef CONFIG_CPU_USE_DOMAINS
 #define DOMAIN_MANAGER	3
-#else
-#define DOMAIN_MANAGER	1
-#endif
 
 #define domain_val(dom,type)	((type) << (2*(dom)))
 
 #ifndef __ASSEMBLY__
 
-#ifdef CONFIG_CPU_USE_DOMAINS
-static inline void set_domain(unsigned val)
-{
-	asm volatile(
-	"mcr	p15, 0, %0, c3, c0	@ set domain"
-	  : : "r" (val));
-	isb();
-}
+#ifdef CONFIG_MMU
+#define set_domain(x)					\
+	do {						\
+	__asm__ __volatile__(				\
+	"mcr	p15, 0, %0, c3, c0	@ set domain"	\
+	  : : "r" (x));					\
+	isb();						\
+	} while (0)
 
 #define modify_domain(dom,type)					\
 	do {							\
@@ -78,33 +70,9 @@ static inline void set_domain(unsigned val)
 	} while (0)
 
 #else
-static inline void set_domain(unsigned val __maybe_unused) { }
-static inline void modify_domain(unsigned dom __maybe_unused,
-				 unsigned type __maybe_unused) { }
+#define set_domain(x)		do { } while (0)
+#define modify_domain(dom,type)	do { } while (0)
 #endif
 
-/*
- * Generate the T (user) versions of the LDR/STR and related
- * instructions (inline assembly)
- */
-#ifdef CONFIG_CPU_USE_DOMAINS
-#define TUSER(instr)	#instr "t"
-#else
-#define TUSER(instr)	#instr
 #endif
-
-#else /* __ASSEMBLY__ */
-
-/*
- * Generate the T (user) versions of the LDR/STR and related
- * instructions
- */
-#ifdef CONFIG_CPU_USE_DOMAINS
-#define TUSER(instr)	instr ## t
-#else
-#define TUSER(instr)	instr
-#endif
-
-#endif /* __ASSEMBLY__ */
-
-#endif /* !__ASM_PROC_DOMAIN_H */
+#endif /* !__ASSEMBLY__ */

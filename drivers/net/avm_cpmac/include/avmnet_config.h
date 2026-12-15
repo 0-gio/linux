@@ -68,7 +68,6 @@ avmnet_device_t *avmnet_cfg_get_netdev(avmnet_module_t *module);
 avmnet_module_t *avmnet_cfg_get_module(struct net_device *device);
 avmnet_module_t *get_mac_by_netdev(const struct net_device *dev);
 avmnet_module_t *get_phy_by_netdev(const struct net_device *dev);
-avmnet_module_t *get_switch_by_netdev(const struct net_device *dev);
 avmnet_device_t *get_avmdev_by_name(const char *dev_name);
 int avmnet_netdev_open(struct net_device *dev);
 int avmnet_netdev_stop(struct net_device *dev);

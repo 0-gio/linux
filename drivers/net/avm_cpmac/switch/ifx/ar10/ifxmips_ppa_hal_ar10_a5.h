@@ -91,7 +91,7 @@
 #define MAX_CLASSIFICATION_ENTRIES              32
 #define MAX_6RD_TUNNEL_ENTRIES                  4
 #define MAX_DSLITE_TUNNEL_ENTRIES               4
-#define MAX_WAN_QOS_QUEUES                      8
+
 
 /*
  *  DWORD-Length of Memory Blocks

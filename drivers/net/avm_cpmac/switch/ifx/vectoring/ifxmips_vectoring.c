@@ -153,7 +153,7 @@ static int g_dbg_enable = 0;
 static struct sk_buff_head 	 vector_irq_queue;
 static struct tasklet_struct vector_irq_tasklet;
 
-static void vector_irq_tasklet_fn(unsigned long data __attribute__((unused)))
+static void vector_irq_tasklet_fn(unsigned long data)
 {
    int count = MAX_TASKLET_PACKETS;
    struct sk_buff *skb;
@@ -334,7 +334,7 @@ static void unregister_netdev_event_handler(void)
     unregister_netdevice_notifier(&g_netdev_event_handler_nb);
 }
 
-static int netdev_event_handler(struct notifier_block *nb __attribute__((unused)), unsigned long event, void *netdev)
+static int netdev_event_handler(struct notifier_block *nb, unsigned long event, void *netdev)
 {
     struct net_device *netif;
 
@@ -351,7 +351,6 @@ static int netdev_event_handler(struct notifier_block *nb __attribute__((unused)
     return NOTIFY_OK;
 }
 
-#if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK    
 static void ignore_space(char **p, int *len)
 {
     while ( *len > 0 && (**p <= ' ' || **p == ':' || **p == '.' || **p == ',') )
@@ -401,7 +400,7 @@ static unsigned int get_number(char **p, int *len, int is_hex)
 
     return ret;
 }
-#endif /*--- #if defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK ---*/    
+
 
 static void proc_output(struct seq_file *m, void *data __maybe_unused){ 
 
@@ -473,7 +472,7 @@ static int proc_input(char *line, void *data __maybe_unused){
     int rlen;
 
     int f_enable = 0;
-    unsigned int i;
+    int i;
 
     rlen = strlen(line);
     
@@ -586,7 +585,7 @@ static int proc_input(char *line, void *data __maybe_unused){
 
 static void dump_data(void *data, unsigned int len, char *title)
 {
-    unsigned int i;
+    int i;
 
     if ( title )
         printk("%s\n", title);
@@ -634,8 +633,10 @@ static void dump_skb(struct sk_buff *skb, u32 len, char *title, int port, int ch
 
 static int __init vectoring_init(void)
 {
+    struct proc_dir_entry *res;
 
 #if defined(VECTOR_QUEUE_XMIT)
+
     skb_queue_head_init(&vector_irq_queue);
     tasklet_init(&vector_irq_tasklet, vector_irq_tasklet_fn, 0);
 #endif

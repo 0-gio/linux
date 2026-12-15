@@ -33,7 +33,6 @@
 #define _LINUX_AVM_PA_H
 
 #include <linux/types.h>
-#include <linux/kconfig.h>
 
 #ifdef __KERNEL__
 struct sk_buff;
@@ -43,7 +42,6 @@ struct sk_buff;
 /* ------------------------------------------------------------------------ */
 #define AVM_PA_HAS_LISP_SUPPORT
 #define AVM_PA_RECVHOOK_AVAILABLE
-#define AVM_PA_RTP_SESSION_AVAILABLE
 /* ------------------------------------------------------------------------ */
 
 typedef unsigned char  avm_pid_handle;     /* 1 - AVM_PA_MAX_PID */
@@ -80,10 +78,7 @@ struct avm_pa_stats {
    u32 rx_irqdropped;
    u32 rx_headroom_too_small;
    u32 rx_realloc_headroom_failed;
-   u32 fw_output;
    u32 fw_local;
-   u32 fw_rtp;
-   u32 fw_ill;
    /* in avm_pa_pid_snoop_transmit */
    u32 tx_accelerated;
    u32 tx_local;
@@ -98,10 +93,6 @@ struct avm_pa_stats {
    u32 local_sess_error;
    u32 local_sess_ok;
    u32 local_sess_exists;
-   /* in avm_pa_add_rtp_session */
-   u32 rtp_sess_error;
-   u32 rtp_sess_ok;
-   u32 rtp_sess_exists;
    /* in pa_transmit() */
    u32 fw_pkts;
    u32 fw_frags;
@@ -258,23 +249,6 @@ int avm_pa_dev_pid_register_with_ingress(struct avm_pa_dev_info *devinfo,
 int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
                         struct avm_pa_pid_cfg *cfg);
 
-
-#ifdef CONFIG_AVM_PA_TX_NAPI
-/*
- * avm_pa_dev_pid_register_tx_napi()
- *    register a pid for dev. in contrast to avm_pa_dev_pid_register() it will
- *    use NAPI for calling the tx_func(), for this reason the net_device pointer must
- *    be given.
- * returns:
- *    0: pid_handle registered
- *   <0: no handle left to register pid
- */
-struct net_device;
-int avm_pa_dev_pid_register_tx_napi(struct avm_pa_dev_info *devinfo,
-                                    struct avm_pa_pid_cfg *cfg,
-                                    struct net_device *dev);
-#endif
-
 /*
  * avm_pa_dev_pidhandle_register_with_ingress()
  *    register a pid for dev, with an other pid that will be used on ingress
@@ -333,15 +307,15 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
  *    <0: pid not registered
  */
 
-//#if defined (CONFIG_IFX_PPA) || defined (CONFIG_AVM_CPMAC_ATH_PPA)
-#define AVMNET_DEVICE_IFXPPA_ETH_WAN 				 (1 << 10)
-#define AVMNET_DEVICE_IFXPPA_ETH_LAN 				 (1 << 11)
-#define AVMNET_DEVICE_IFXPPA_PTM_WAN 				 (1 << 12)
-#define AVMNET_DEVICE_IFXPPA_ATM_WAN			     (1 << 13)
-#define AVMNET_DEVICE_IFXPPA_VIRT_RX 			     (1 << 14)
-#define AVMNET_DEVICE_IFXPPA_VIRT_TX 			     (1 << 15)
-#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL         (1 << 16)
-//#endif
+#if defined(CONFIG_IFX_PPA) || defined(CONFIG_AVM_CPMAC_ATH_PPA)
+#define AVMNET_DEVICE_IFXPPA_ETH_WAN         (1 << 10)
+#define AVMNET_DEVICE_IFXPPA_ETH_LAN         (1 << 11)
+#define AVMNET_DEVICE_IFXPPA_PTM_WAN         (1 << 12)
+#define AVMNET_DEVICE_IFXPPA_ATM_WAN         (1 << 13)
+#define AVMNET_DEVICE_IFXPPA_VIRT_RX         (1 << 14)
+#define AVMNET_DEVICE_IFXPPA_VIRT_TX         (1 << 15)
+#define AVMNET_DEVICE_IFXPPA_DISABLE_TX_ACL  (1 << 16)
+#endif
 
 #ifdef CONFIG_MACH_FUSIV
 #define AVM_PA_HWINFO_HAS_APID
@@ -507,12 +481,6 @@ void avm_pa_flush_sessions(void);
  *    flushes lisp encap sessions
  */
 void avm_pa_flush_lispencap_sessions(void);
-
-/*
- * avm_pa_flush_rtp_session()
- *    flushes a rtp session
- */
-void avm_pa_flush_rtp_session(struct sock *sk);
 
 /*
  * avm_pa_flush_multicast_sessions()
@@ -772,15 +740,6 @@ void avm_pa_dev_vpid_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt);
  * - in net/ipv6/udp.c: __udp6_lib_lookup_skb()
  */
 void _avm_pa_add_local_session(PKT *pkt, struct sock *sk);
-
-/*
- * avm_pa_add_rtp_session()
- *   local session for this packet must exist.
- * session is rewritten to rtp session
- */
-void avm_pa_add_rtp_session(PKT *pkt,
-                            struct sock *sk,
-                            void (*transmit)(struct sock *sk, PKT *pkt));
 
 void avm_pa_filter_packet(PKT *pkt);
 

@@ -11,12 +11,6 @@
  *	2 of the License, or (at your option) any later version.
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */ 
-
 #include <linux/kernel.h>
 #include <linux/netdevice.h>
 #include <linux/etherdevice.h>
@@ -32,26 +26,6 @@
 #include <linux/if_vlan.h>
 
 #include "br_private.h"
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-char (*get_apid_by_name_ptr)(char *name) = NULL;
-void (*apResetBridgePorts_ptr)(struct net_device *dev) = NULL;
-int (*apBridgeTable_ptr)( unsigned char, unsigned char, unsigned long) = NULL;
-short (*apAddNewBridgePort_ptr)( struct net_bridge_port* p) = NULL;
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
-void (*br_dev_mcast_cleanup)(struct net_bridge* br, struct net_device* dev) =
-                                                                NULL;
-void (*br_mcast_cleanup)(struct net_bridge* br) = NULL;
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_PASSTHROUGH) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-int (*checkPPPoERelayIf_ptr)(struct net_bridge *br, struct net_device *dev) = NULL;
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-int (*check_PPPoERelay_bridge_if_ptr)(struct net_bridge *br) = NULL;
-#endif
 
 /*
  * Determine initial path cost based on speed.
@@ -63,7 +37,7 @@ static int port_cost(struct net_device *dev)
 {
 	struct ethtool_cmd ecmd;
 
-	if (!__ethtool_get_settings(dev, &ecmd)) {
+	if (!dev_ethtool_get_settings(dev, &ecmd)) {
 		switch (ethtool_cmd_speed(&ecmd)) {
 		case SPEED_10000:
 			return 2;
@@ -156,18 +130,8 @@ static void del_nbp(struct net_bridge_port *p)
 {
 	struct net_bridge *br = p->br;
 	struct net_device *dev = p->dev;
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	char apId = -1;
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	if(apResetBridgePorts_ptr != NULL)
-		(*apResetBridgePorts_ptr)(dev);
-#endif
 
 	sysfs_remove_link(br->ifobj, p->dev->name);
-
-	br_isol_remove_port(p); /* expects to be called with br->lock held */
 
 	dev_set_promiscuity(dev, -1);
 
@@ -186,7 +150,17 @@ static void del_nbp(struct net_bridge_port *p)
 
 	netdev_rx_handler_unregister(dev);
 
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 *
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
 	netdev_upper_dev_unlink(dev, br->dev);
+#endif
 
 	br_multicast_del_port(p);
 
@@ -196,20 +170,6 @@ static void del_nbp(struct net_bridge_port *p)
 	br_netpoll_disable(p);
 
 	call_rcu(&p->rcu, destroy_nbp_rcu);
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	if(get_apid_by_name_ptr != NULL) {
-		apId = (*get_apid_by_name_ptr)(dev->name);
-	} else
-		printk("\nbr_del_if: ap2ap_lkm not initialized properly...\n");
-
-	if(apId != -1) {
-		if(apBridgeTable_ptr != NULL) {
-			(*apBridgeTable_ptr)(apId, 0xDD, 0xff);
-		} else
-			printk("\nbr_del_if: ap2ap_lkm not initialized properly. ..\n");
-        }
-        printk("br_del_if() : is called with apId %d -> %s\n",apId,dev->name);
-#endif
 }
 
 /* Delete bridge device */
@@ -218,20 +178,6 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 	struct net_bridge *br = netdev_priv(dev);
 	struct net_bridge_port *p, *n;
 
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_PASSTHROUGH) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-
-	/* Check if any of the bridge interfaces are part of PPPoE Relay
-		configuration, if yes, then return */
-
-	if (checkPPPoERelayIf_ptr) {
-		if (!checkPPPoERelayIf_ptr(br, NULL)) {
-			printk("PPPoE Relay/Passthrough is configured on this bridge...." \
-				"First delete PPPoE Relay/Passthrough and then delete the " \
-				"bridge configuration....\r\n");
-			return;
-		}
-	}
-#endif
 	list_for_each_entry_safe(p, n, &br->port_list, list) {
 		del_nbp(p);
 	}
@@ -241,16 +187,8 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 	br_vlan_flush(br);
 	del_timer_sync(&br->gc_timer);
 
-#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
-        // For IGMP Snoop cleanup
-	if (br->mfdb) {
-		if(br_mcast_cleanup)
-		br_mcast_cleanup(br);
-	}
-#endif
-
 	br_sysfs_delbr(br->dev);
-	unregister_netdevice_queue(br->dev, head);
+	unregister_netdevice(br->dev);
 }
 
 /* find an available port number */
@@ -317,7 +255,14 @@ int br_add_bridge(struct net *net, const char *name)
 		return -ENOMEM;
 
 	dev_net_set(dev, net);
+#if 0
+	/* AVM: not present in 2.6.32, added around 3.5
+	 *
+	 * commit:
+	 * 149ddd83a92b02c658d6c61f3276eb6500d585e8 bridge: Assign rtnl_link_ops to bridge devices created via ioctl (v2)
+	 */
 	dev->rtnl_link_ops = &br_link_ops;
+#endif
 
 	res = register_netdev(dev);
 	if (res)
@@ -374,16 +319,15 @@ int br_min_mtu(const struct net_bridge *br)
 /*
  * Recomputes features using slave's features
  */
-netdev_features_t br_features_recompute(struct net_bridge *br,
-	netdev_features_t features)
+void br_features_recompute(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
-	netdev_features_t mask;
+	unsigned long features, mask;
 
+	features = mask = br->feature_mask;
 	if (list_empty(&br->port_list))
-		return features;
+		goto done;
 
-	mask = features;
 	features &= ~NETIF_F_ONE_FOR_ALL;
 
 	list_for_each_entry(p, &br->port_list, list) {
@@ -391,7 +335,8 @@ netdev_features_t br_features_recompute(struct net_bridge *br,
 						     p->dev->features, mask);
 	}
 
-	return features;
+done:
+	br->dev->features = netdev_fix_features(features, NULL);
 }
 
 /* called with RTNL */
@@ -415,29 +360,25 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (br_port_exists(dev))
 		return -EBUSY;
 
+#if 0
+	/* AVM: IFF_DONT_BRIDGE is not present in 2.6.32, added in 2.6.33, commit:
+	 * ad4bb6f8883a13bb0f65b194dae36c62a02ac779 cfg80211: disallow bridging managed/adhoc interfaces*/
 	/* No bridging devices that dislike that (e.g. wireless) */
 	if (dev->priv_flags & IFF_DONT_BRIDGE)
 		return -EOPNOTSUPP;
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-	/* Check if any of the bridge interfaces are part of PPPoE Relay
-	   configuration, if yes, then return */
-	if (check_PPPoERelay_bridge_if_ptr) {
-		if (!check_PPPoERelay_bridge_if_ptr(br)) {
-			printk("PPPoE Relay is configured on this bridge [%s]....\n" \
-				"First delete PPPoE Relay and then add the " \
-				"interface %s to bridge....\r\n",br->dev->name, dev->name);
-			/* returning 0 even on a failure case, as the function
-                           is getting called twice if FAILURE is returned...*/
-			return 0;
-           }
-       }
 #endif
 
 	p = new_nbp(br, dev);
 	if (IS_ERR(p))
 		return PTR_ERR(p);
 
+#if 0
+	/* AVM: NETDEV_JOIN not present in 2.6.32, added around 2.6.39, commits:
+	 * 8d8fc29d02a33e4bd5f4fa47823c1fd386346093 netpoll: disable netpoll when enslave a device
+	 * bb8ed6302b0613339c1a5f0a2cb0b3807c0af611 bridge: call NETDEV_JOIN notifiers when add a slave
+	 */
 	call_netdevice_notifiers(NETDEV_JOIN, dev);
+#endif
 
 	err = dev_set_promiscuity(dev, 1);
 	if (err)
@@ -456,9 +397,19 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (err)
 		goto err3;
 
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 *
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
 	err = netdev_master_upper_dev_link(dev, br->dev);
 	if (err)
 		goto err4;
+#endif
 
 	err = netdev_rx_handler_register(dev, br_handle_frame, p);
 	if (err)
@@ -470,7 +421,9 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 
 	list_add_rcu(&p->list, &br->port_list);
 
-	netdev_update_features(br->dev);
+	spin_lock_bh(&br->lock);
+	br_features_recompute(br);
+	spin_unlock_bh(&br->lock);
 
 	if (br->dev->needed_headroom < dev->needed_headroom)
 		br->dev->needed_headroom = dev->needed_headroom;
@@ -494,15 +447,22 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-	if(apAddNewBridgePort_ptr != NULL)
-		(*apAddNewBridgePort_ptr)(p);
-#endif
+
 	return 0;
 
 err5:
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 * 
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
 	netdev_upper_dev_unlink(dev, br->dev);
 err4:
+#endif
 	br_netpoll_disable(p);
 err3:
 	sysfs_remove_link(br->ifobj, p->dev->name);
@@ -523,33 +483,9 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	struct net_bridge_port *p;
 	bool changed_addr;
 
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_PASSTHROUGH) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-
-	/* Check if any of the bridge interfaces are part of PPPoE Relay
-	   configuration, if yes, then return */
-	if (checkPPPoERelayIf_ptr) {
-		if (!checkPPPoERelayIf_ptr(br, dev)) {
-			printk("PPPoE Relay/Passthrough is configured on this interface...." \
-				"First delete PPPoE Relay/Passthrough and then delete the " \
-				"bridge configuration....\r\n");
-			/* returning 0 even on a failure case, as the function
-				is getting called twice if FAILURE is returned...*/
-			return 0;
-           }
-       }
-#endif
-
 	p = br_port_get_rtnl(dev);
 	if (!p || p->br != br)
 		return -EINVAL;
-
-#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
-	// Cleaning for IGMP Snooping
-	if (br->mfdb) {
-		if (br_dev_mcast_cleanup)
-		br_dev_mcast_cleanup(br , dev);
-	} 
-#endif
 
 	/* Since more than one interface can be attached to a bridge,
 	 * there still maybe an alternate path for netconsole to use;
@@ -564,43 +500,9 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
-	netdev_update_features(br->dev);
+	spin_lock_bh(&br->lock);
+	br_features_recompute(br);
+	spin_unlock_bh(&br->lock);
 
 	return 0;
 }
-
-void __net_exit br_net_exit(struct net *net)
-{
-	struct net_device *dev;
-	LIST_HEAD(list);
-
-	rtnl_lock();
-	for_each_netdev(net, dev)
-		if (dev->priv_flags & IFF_EBRIDGE)
-			br_dev_delete(dev, &list);
-
-	unregister_netdevice_many(&list);
-	rtnl_unlock();
-
-}
-
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_PASSTHROUGH) || defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-EXPORT_SYMBOL(checkPPPoERelayIf_ptr);
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_PPPOE_RELAY_FASTPATH)
-EXPORT_SYMBOL(check_PPPoERelay_bridge_if_ptr);
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP) || defined(CONFIG_FUSIV_KERNEL_IGMP_SNOOP_MODULE)
-EXPORT_SYMBOL(br_dev_mcast_cleanup);
-EXPORT_SYMBOL(br_mcast_cleanup);
-#endif
-
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-EXPORT_SYMBOL(apResetBridgePorts_ptr);
-EXPORT_SYMBOL(get_apid_by_name_ptr);
-EXPORT_SYMBOL(apBridgeTable_ptr);
-EXPORT_SYMBOL(apAddNewBridgePort_ptr);
-#endif
-
