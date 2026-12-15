@@ -530,6 +530,7 @@ enum avm_pa_session_flags {
    PA_S_HW_UNBOUND,   /* Only if PA_S_IN_HW is set */
    PA_S_HW_VOID,      /* Only if PA_S_IN_HW is set */
    PA_S_HW_REM_ASYNC, /* Only if PA_S_IN_HW is set */
+   PA_S_HW_LOCAL,     /* Only if PA_S_IN_HW is set */
    PA_S_NO_HW,
    PA_S_ROUTED,
    PA_S_REALTIME,
