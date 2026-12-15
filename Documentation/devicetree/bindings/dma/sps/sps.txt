@@ -4,7 +4,7 @@ Peripheral-to-Memory (a.k.a. BAM-System) mode. SPS includes BAM (Bus
 Access Module) hardware block, BAM DMA peripheral, and pipe memory.
 
 Required property:
-  - compatible: should be "qcom,msm_sps" or "qcom,msm_sps_4k"
+  - compatible: should be "qti,msm-sps" or "qti,msm-sps-4k"
 
 Optional properties:
   - reg: offset and size for the memory mapping, including maps for
@@ -13,12 +13,12 @@ Optional properties:
     property) by name. "reg-names" examples are "bam_mem", "core_mem"
     , "pipe_mem" and "res_mem".
   - interrupts: IRQ line
-  - qcom,device-type: specify the device configuration of BAM DMA and
+  - qti,device-type: specify the device configuration of BAM DMA and
     pipe memory. Can be one of
         1 - With BAM DMA and without pipe memory
         2 - With BAM DMA and with pipe memory
         3 - Without BAM DMA and without pipe memory
-  - qcom,pipe-attr-ee: BAM pipes are attributed to a specific EE, with
+  - qti,pipe-attr-ee: BAM pipes are attributed to a specific EE, with
     which we can know the pipes belong to apps side and can have the
     error interrupts at the pipe level.
   - clocks: This property shall provide a list of entries each of which
@@ -33,14 +33,14 @@ Optional properties:
 
 Example:
 
-	qcom,sps@f9980000 {
-		compatible = "qcom,msm_sps";
+	qti,sps@f9980000 {
+		compatible = "qti,msm-sps";
 		reg = <0xf9984000 0x15000>,
 		      <0xf9999000 0xb000>,
 		      <0xfe803000 0x4800>;
 		interrupts = <0 94 0>;
-		qcom,device-type = <2>;
-		qcom,pipe-attr-ee;
+		qti,device-type = <2>;
+		qti,pipe-attr-ee;
 		clocks = <&clock_rpm clk_pnoc_sps_clk>,
 			 <&clock_gcc clk_gcc_bam_dma_ahb_clk>;
 		clock-names = "dfab_clk", "dma_bam_pclk";

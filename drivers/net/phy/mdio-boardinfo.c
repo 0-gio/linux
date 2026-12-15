@@ -1,58 +1,79 @@
+// SPDX-License-Identifier: GPL-2.0+
 /*
- * mdio-boardinfo.c - collect pre-declarations of PHY devices
- *
- * This program is free software; you can redistribute  it and/or modify it
- * under  the terms of  the GNU General  Public License as published by the
- * Free Software Foundation;  either version 2 of the  License, or (at your
- * option) any later version.
- *
+ * mdio-boardinfo - Collect pre-declarations for MDIO devices
  */
 
 #include <linux/kernel.h>
-#include <linux/phy.h>
 #include <linux/slab.h>
 #include <linux/export.h>
 #include <linux/mutex.h>
-#include <linux/phy.h>
+#include <linux/list.h>
 
 #include "mdio-boardinfo.h"
 
-/*
- * These symbols are exported ONLY FOR the mdio_bus component.
- * No other users will be supported.
- */
-
-LIST_HEAD(__mdio_board_list);
-EXPORT_SYMBOL_GPL(__mdio_board_list);
-
-DEFINE_MUTEX(__mdio_board_lock);
-EXPORT_SYMBOL_GPL(__mdio_board_lock);
+static LIST_HEAD(mdio_board_list);
+static DEFINE_MUTEX(mdio_board_lock);
 
 /**
- * mdio_register_board_info - register PHY devices for a given board
- * @info: array of chip descriptors
- * @n: how many descriptors are provided
+ * mdiobus_setup_mdiodev_from_board_info - create and setup MDIO devices
+ * from pre-collected board specific MDIO information
+ * @mdiodev: MDIO device pointer
  * Context: can sleep
- *
- * The board info passed can safely be __initdata ... but be careful of
- * any embedded pointers (platform_data, etc), they're copied as-is.
  */
-int __init
-mdiobus_register_board_info(struct mdio_board_info const *info, unsigned n)
+void mdiobus_setup_mdiodev_from_board_info(struct mii_bus *bus,
+					   int (*cb)
+					   (struct mii_bus *bus,
+					    struct mdio_board_info *bi))
 {
 	struct mdio_board_entry *be;
-	int i;
+	struct mdio_board_entry *tmp;
+	struct mdio_board_info *bi;
+	int ret;
 
-	be = kzalloc(n * sizeof(*be), GFP_KERNEL);
+	mutex_lock(&mdio_board_lock);
+	list_for_each_entry_safe(be, tmp, &mdio_board_list, list) {
+		bi = &be->board_info;
+
+		if (strcmp(bus->id, bi->bus_id))
+			continue;
+
+		mutex_unlock(&mdio_board_lock);
+		ret = cb(bus, bi);
+		mutex_lock(&mdio_board_lock);
+		if (ret)
+			continue;
+
+	}
+	mutex_unlock(&mdio_board_lock);
+}
+EXPORT_SYMBOL(mdiobus_setup_mdiodev_from_board_info);
+
+/**
+ * mdio_register_board_info - register MDIO devices for a given board
+ * @info: array of devices descriptors
+ * @n: number of descriptors provided
+ * Context: can sleep
+ *
+ * The board info passed can be marked with __initdata but be pointers
+ * such as platform_data etc. are copied as-is
+ */
+int mdiobus_register_board_info(const struct mdio_board_info *info,
+				unsigned int n)
+{
+	struct mdio_board_entry *be;
+	unsigned int i;
+
+	be = kcalloc(n, sizeof(*be), GFP_KERNEL);
 	if (!be)
 		return -ENOMEM;
 
 	for (i = 0; i < n; i++, be++, info++) {
 		memcpy(&be->board_info, info, sizeof(*info));
-		mutex_lock(&__mdio_board_lock);
-		list_add_tail(&be->list, &__mdio_board_list);
-		mutex_unlock(&__mdio_board_lock);
+		mutex_lock(&mdio_board_lock);
+		list_add_tail(&be->list, &mdio_board_list);
+		mutex_unlock(&mdio_board_lock);
 	}
 
 	return 0;
 }
+EXPORT_SYMBOL(mdiobus_register_board_info);

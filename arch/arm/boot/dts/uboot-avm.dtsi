@@ -1,4 +1,10 @@
 // SPDX-License-Identifier: (GPL-2.0+)
+
+/*
+ * This Device-Tree may be included from a Device-Specific Device Tree to introduce uboot support
+ * for a device. This file may be used as a template as many configurations, especially urlader
+ * variables are very device-specific.
+ */
 / {
 	reserved-memory {
 		/* this address is not general appliable for all products,
@@ -10,14 +16,39 @@
 		};
 	};
 
+	/* normally urlader inserts this node, so we removed it from the root dt. For uboot we
+	 * need it again. Eventually the size needs an adaption. This one is valid for 512M RAM.
+	 */
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x20000000>;
+	};
+
 	chosen {
-		maca = "3C:FD:6A:B4:F1:16";
-		HWRevision = "???";
-		HWSubRevision = "?";
-		ProductID = "Fritz_Box_HW???";
+		maca = "0C:72:74:22:7E:91";
+		HWRevision = "<TODO>";
+		HWSubRevision = "<TODO>";
+		ProductID = "Fritz_Box_HW<TODO>";
 		firmware_info = "";
 		wlan_key = "31482753001726876991";
 		wlan_ssid = "FRITZ!Box@UBOOT";
+		SerialNumber = "T31498430000005";
+		annex = "B";
+		firmware_version = "avm";
+		flash_size = "nor_size=0MB sflash_size=0KB nand_size=256MB emmc_size=0MB"; // probably needs adaption
+		tr069_passphrase = "CLDbHDjQZkKm";
+		tr069_serial = "00040E-34E1A9D3475F";
+		memsize = "0x20000000";
+		/* required for nand */
+		mtd0 = "0x0,0x3C00000";
+		mtd1 = "0xE00000,0x1600000";
+		mtd2 = "0x0,0x600000";
+		mtd3 = "0x600000,0xE00000";
+		mtd4 = "0x1600000,0x1E00000";
+		mtd5 = "0x1E00000,0x10000000";
+		webgui_pass = "avm";
+		SoftwareFeatures = "Cntry=049,Lng=de,CntryAsk=n,LngAsk=n";
+		DMC = "SL1";
 	};
 
 	dt-urlader-env {
@@ -26,6 +57,83 @@
 		avm,urlader-env-names = "HWRevision", "HWSubRevision",
 					"bootloaderVersion", "firmware_info",
 					"annex", "maca", "wlan_key",
-					"wlan_ssid";
+					"wlan_ssid",
+					"SerialNumber", "annex", firmware_version,
+					"flash_size", "tr069_passphrase", "tr069_serial",
+					"memsize", "mtd0", "mtd1", "mtd2",
+					"mtd3", "mtd4", "mtd5", "webgui_pass",
+					"SoftwareFeatures", "DMC";
 	};
 };
+
+&avm_mac_addr_macwifi_0 {
+	mac-address = [0C7274227E80];
+};
+&avm_mac_addr_macwifi_1 {
+	mac-address = [0C7274227E81];
+};
+&avm_mac_addr_macwifi_2 {
+	mac-address = [0C7274227E82];
+};
+&avm_mac_addr_macwifi_3 {
+	mac-address = [0C7274227E83];
+};
+&avm_mac_addr_macwifi_4 {
+	mac-address = [0C7274227E84];
+};
+&avm_mac_addr_macwifi_5 {
+	mac-address = [0C7274227E85];
+};
+&avm_mac_addr_macwifi_6 {
+	mac-address = [0C7274227E86];
+};
+&avm_mac_addr_macwifi_7 {
+	mac-address = [0C7274227E87];
+};
+&avm_mac_addr_macwifi_8 {
+	mac-address = [0C7274227E88];
+};
+&avm_mac_addr_macwifi_9 {
+	mac-address = [0C7274227E89];
+};
+&avm_mac_addr_macwifi_10 {
+	mac-address = [0C7274227E8A];
+};
+&avm_mac_addr_macwifi_11 {
+	mac-address = [0C7274227E8B];
+};
+&avm_mac_addr_macwifi_12 {
+	mac-address = [0C7274227E8C];
+};
+&avm_mac_addr_macwifi_13 {
+	mac-address = [0C7274227E8D];
+};
+&avm_mac_addr_macwifi_14 {
+	mac-address = [0C7274227E8E];
+};
+&avm_mac_addr_macwifi_15 {
+	mac-address = [0C7274227E8F];
+};
+&avm_mac_addr_maca {
+	mac-address = [0C7274227E91];
+};
+&avm_mac_addr_macb {
+	mac-address = [0C7274227E92];
+};
+&avm_mac_addr_macrouter_0 {
+	mac-address = [0C7274227E93];
+};
+&avm_mac_addr_macrouter_1 {
+	mac-address = [0C7274227E94];
+};
+&avm_mac_addr_macrouter_2 {
+	mac-address = [0C7274227E95];
+};
+&avm_mac_addr_macvoip_0 {
+	mac-address = [0C7274227E96];
+};
+/* Usually not required
+&avm_mac_addr_macrouter_3 {
+	mac-address = [0C7274227E97];
+};
+*/

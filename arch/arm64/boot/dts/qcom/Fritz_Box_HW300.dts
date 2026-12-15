@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/dts-v1/;
+
+/* HW300 is a HW291 with an additional 2.5G port on the Manhattan switch */
+#include "Fritz_Box_HW291_HW300.dtsi"
+
+/ {
+	model = "FRITZ!Box 4690 10G Tester";
+
+	avm-portinfo {
+		/*
+		 * Testing Board makes no use of guest- or ata/wan-port
+		 * features, so do not set the corresponding flags.
+		 */
+		p1 {
+			/delete-property/ wanport;
+			description = "cux_10G_m8";
+		};
+		p2 {
+			description = "cux_10G_m0";
+		};
+		p5 {
+			/delete-property/ guestport;
+		};
+		p6 {
+			ifname = "eth4";
+			case_label = "LAN5";
+			description = "qca8084_2.5G_p1";
+		};
+	};
+};
+
+&avm_mac_addr_maceth_5 {
+	status = "ok";
+};

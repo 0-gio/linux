@@ -1,9 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * arch/mips/boot/compressed/string.c
  *
  * Very small subset of simple string routines
  */
 
+#include <linux/compiler_attributes.h>
 #include <linux/types.h>
 
 void *memcpy(void *dest, const void *src, size_t n)
@@ -27,18 +29,18 @@ void *memset(void *s, int c, size_t n)
 	return s;
 }
 
-void *memmove(void *__dest, __const void *__src, size_t count)
+void * __weak memmove(void *dest, const void *src, size_t n)
 {
-	unsigned char *d = __dest;
-	const unsigned char *s = __src;
+	unsigned int i;
+	const char *s = src;
+	char *d = dest;
 
-	if (__dest == __src)
-		return __dest;
-
-	if (__dest < __src)
-		return memcpy(__dest, __src, count);
-
-	while (count--)
-		d[count] = s[count];
-	return __dest;
+	if ((uintptr_t)dest < (uintptr_t)src) {
+		for (i = 0; i < n; i++)
+			d[i] = s[i];
+	} else {
+		for (i = n; i > 0; i--)
+			d[i - 1] = s[i - 1];
+	}
+	return dest;
 }
