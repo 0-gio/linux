@@ -3,15 +3,13 @@
 # subsystems should select the appropriate symbols.
 
 config REGMAP
+	select LZO_COMPRESS
+	select LZO_DECOMPRESS
 	select IRQ_DOMAIN if REGMAP_IRQ
 	tristate "Regmap"
 
-config REGCACHE_COMPRESSED
-	select LZO_COMPRESS
-	select LZO_DECOMPRESS
-	bool
-
 config REGMAP_AC97
+	select REGMAP
 	tristate
 
 config REGMAP_I2C
@@ -37,3 +35,7 @@ config REGMAP_MMIO
 config REGMAP_IRQ
 	select REGMAP
 	bool
+
+config REGMAP_ALLOW_WRITE_DEBUGFS
+	depends on REGMAP && DEBUG_FS
+	bool "Allow REGMAP debugfs write"

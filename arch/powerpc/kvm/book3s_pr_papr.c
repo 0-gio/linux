@@ -50,9 +50,7 @@ static int kvmppc_h_pr_enter(struct kvm_vcpu *vcpu)
 	pteg_addr = get_pteg_addr(vcpu, pte_index);
 
 	mutex_lock(&vcpu->kvm->arch.hpt_mutex);
-	ret = H_FUNCTION;
-	if (copy_from_user(pteg, (void __user *)pteg_addr, sizeof(pteg)))
-		goto done;
+	copy_from_user(pteg, (void __user *)pteg_addr, sizeof(pteg));
 	hpte = pteg;
 
 	ret = H_PTEG_FULL;
@@ -73,9 +71,7 @@ static int kvmppc_h_pr_enter(struct kvm_vcpu *vcpu)
 	hpte[0] = cpu_to_be64(kvmppc_get_gpr(vcpu, 6));
 	hpte[1] = cpu_to_be64(kvmppc_get_gpr(vcpu, 7));
 	pteg_addr += i * HPTE_SIZE;
-	ret = H_FUNCTION;
-	if (copy_to_user((void __user *)pteg_addr, hpte, HPTE_SIZE))
-		goto done;
+	copy_to_user((void __user *)pteg_addr, hpte, HPTE_SIZE);
 	kvmppc_set_gpr(vcpu, 4, pte_index | i);
 	ret = H_SUCCESS;
 
@@ -97,9 +93,7 @@ static int kvmppc_h_pr_remove(struct kvm_vcpu *vcpu)
 
 	pteg = get_pteg_addr(vcpu, pte_index);
 	mutex_lock(&vcpu->kvm->arch.hpt_mutex);
-	ret = H_FUNCTION;
-	if (copy_from_user(pte, (void __user *)pteg, sizeof(pte)))
-		goto done;
+	copy_from_user(pte, (void __user *)pteg, sizeof(pte));
 	pte[0] = be64_to_cpu((__force __be64)pte[0]);
 	pte[1] = be64_to_cpu((__force __be64)pte[1]);
 
@@ -109,9 +103,7 @@ static int kvmppc_h_pr_remove(struct kvm_vcpu *vcpu)
 	    ((flags & H_ANDCOND) && (pte[0] & avpn) != 0))
 		goto done;
 
-	ret = H_FUNCTION;
-	if (copy_to_user((void __user *)pteg, &v, sizeof(v)))
-		goto done;
+	copy_to_user((void __user *)pteg, &v, sizeof(v));
 
 	rb = compute_tlbie_rb(pte[0], pte[1], pte_index);
 	vcpu->arch.mmu.tlbie(vcpu, rb, rb & 1 ? true : false);
@@ -179,10 +171,7 @@ static int kvmppc_h_pr_bulk_remove(struct kvm_vcpu *vcpu)
 		}
 
 		pteg = get_pteg_addr(vcpu, tsh & H_BULK_REMOVE_PTEX);
-		if (copy_from_user(pte, (void __user *)pteg, sizeof(pte))) {
-			ret = H_FUNCTION;
-			break;
-		}
+		copy_from_user(pte, (void __user *)pteg, sizeof(pte));
 		pte[0] = be64_to_cpu((__force __be64)pte[0]);
 		pte[1] = be64_to_cpu((__force __be64)pte[1]);
 
@@ -195,10 +184,7 @@ static int kvmppc_h_pr_bulk_remove(struct kvm_vcpu *vcpu)
 			tsh |= H_BULK_REMOVE_NOT_FOUND;
 		} else {
 			/* Splat the pteg in (userland) hpt */
-			if (copy_to_user((void __user *)pteg, &v, sizeof(v))) {
-				ret = H_FUNCTION;
-				break;
-			}
+			copy_to_user((void __user *)pteg, &v, sizeof(v));
 
 			rb = compute_tlbie_rb(pte[0], pte[1],
 					      tsh & H_BULK_REMOVE_PTEX);
@@ -225,9 +211,7 @@ static int kvmppc_h_pr_protect(struct kvm_vcpu *vcpu)
 
 	pteg = get_pteg_addr(vcpu, pte_index);
 	mutex_lock(&vcpu->kvm->arch.hpt_mutex);
-	ret = H_FUNCTION;
-	if (copy_from_user(pte, (void __user *)pteg, sizeof(pte)))
-		goto done;
+	copy_from_user(pte, (void __user *)pteg, sizeof(pte));
 	pte[0] = be64_to_cpu((__force __be64)pte[0]);
 	pte[1] = be64_to_cpu((__force __be64)pte[1]);
 
@@ -250,9 +234,7 @@ static int kvmppc_h_pr_protect(struct kvm_vcpu *vcpu)
 	vcpu->arch.mmu.tlbie(vcpu, rb, rb & 1 ? true : false);
 	pte[0] = (__force u64)cpu_to_be64(pte[0]);
 	pte[1] = (__force u64)cpu_to_be64(pte[1]);
-	ret = H_FUNCTION;
-	if (copy_to_user((void __user *)pteg, pte, sizeof(pte)))
-		goto done;
+	copy_to_user((void __user *)pteg, pte, sizeof(pte));
 	ret = H_SUCCESS;
 
  done:
@@ -298,37 +280,6 @@ static int kvmppc_h_pr_logical_ci_store(struct kvm_vcpu *vcpu)
 	return EMULATE_DONE;
 }
 
-static int kvmppc_h_pr_put_tce_indirect(struct kvm_vcpu *vcpu)
-{
-	unsigned long liobn = kvmppc_get_gpr(vcpu, 4);
-	unsigned long ioba = kvmppc_get_gpr(vcpu, 5);
-	unsigned long tce = kvmppc_get_gpr(vcpu, 6);
-	unsigned long npages = kvmppc_get_gpr(vcpu, 7);
-	long rc;
-
-	rc = kvmppc_h_put_tce_indirect(vcpu, liobn, ioba,
-			tce, npages);
-	if (rc == H_TOO_HARD)
-		return EMULATE_FAIL;
-	kvmppc_set_gpr(vcpu, 3, rc);
-	return EMULATE_DONE;
-}
-
-static int kvmppc_h_pr_stuff_tce(struct kvm_vcpu *vcpu)
-{
-	unsigned long liobn = kvmppc_get_gpr(vcpu, 4);
-	unsigned long ioba = kvmppc_get_gpr(vcpu, 5);
-	unsigned long tce_value = kvmppc_get_gpr(vcpu, 6);
-	unsigned long npages = kvmppc_get_gpr(vcpu, 7);
-	long rc;
-
-	rc = kvmppc_h_stuff_tce(vcpu, liobn, ioba, tce_value, npages);
-	if (rc == H_TOO_HARD)
-		return EMULATE_FAIL;
-	kvmppc_set_gpr(vcpu, 3, rc);
-	return EMULATE_DONE;
-}
-
 static int kvmppc_h_pr_xics_hcall(struct kvm_vcpu *vcpu, u32 cmd)
 {
 	long rc = kvmppc_xics_hcall(vcpu, cmd);
@@ -355,10 +306,6 @@ int kvmppc_h_pr(struct kvm_vcpu *vcpu, unsigned long cmd)
 		return kvmppc_h_pr_bulk_remove(vcpu);
 	case H_PUT_TCE:
 		return kvmppc_h_pr_put_tce(vcpu);
-	case H_PUT_TCE_INDIRECT:
-		return kvmppc_h_pr_put_tce_indirect(vcpu);
-	case H_STUFF_TCE:
-		return kvmppc_h_pr_stuff_tce(vcpu);
 	case H_CEDE:
 		kvmppc_set_msr_fast(vcpu, kvmppc_get_msr(vcpu) | MSR_EE);
 		kvm_vcpu_block(vcpu);

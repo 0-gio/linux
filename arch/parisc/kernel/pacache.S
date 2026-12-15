@@ -36,13 +36,12 @@
 #include <asm/assembly.h>
 #include <asm/pgtable.h>
 #include <asm/cache.h>
-#include <asm/ldcw.h>
 #include <linux/linkage.h>
 
 	.text
 	.align	128
 
-ENTRY_CFI(flush_tlb_all_local)
+ENTRY(flush_tlb_all_local)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -191,11 +190,11 @@ fdtdone:
 
 	.exit
 	.procend
-ENDPROC_CFI(flush_tlb_all_local)
+ENDPROC(flush_tlb_all_local)
 
 	.import cache_info,data
 
-ENTRY_CFI(flush_instruction_cache_local)
+ENTRY(flush_instruction_cache_local)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -258,11 +257,11 @@ fisync:
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_instruction_cache_local)
+ENDPROC(flush_instruction_cache_local)
 
 
 	.import cache_info, data
-ENTRY_CFI(flush_data_cache_local)
+ENTRY(flush_data_cache_local)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -326,7 +325,7 @@ fdsync:
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_data_cache_local)
+ENDPROC(flush_data_cache_local)
 
 	.align	16
 
@@ -334,12 +333,8 @@ ENDPROC_CFI(flush_data_cache_local)
 
 	.macro	tlb_lock	la,flags,tmp
 #ifdef CONFIG_SMP
-#if __PA_LDCW_ALIGNMENT > 4
-	load32		pa_tlb_lock + __PA_LDCW_ALIGNMENT-1, \la
-	depi		0,31,__PA_LDCW_ALIGN_ORDER, \la
-#else
-	load32		pa_tlb_lock, \la
-#endif
+	ldil		L%pa_tlb_lock,%r1
+	ldo		R%pa_tlb_lock(%r1),\la
 	rsm		PSW_SM_I,\flags
 1:	LDCW		0(\la),\tmp
 	cmpib,<>,n	0,\tmp,3f
@@ -354,7 +349,6 @@ ENDPROC_CFI(flush_data_cache_local)
 	.macro	tlb_unlock	la,flags,tmp
 #ifdef CONFIG_SMP
 	ldi		1,\tmp
-	sync
 	stw		\tmp,0(\la)
 	mtsm		\flags
 #endif
@@ -362,7 +356,7 @@ ENDPROC_CFI(flush_data_cache_local)
 
 /* Clear page using kernel mapping.  */
 
-ENTRY_CFI(clear_page_asm)
+ENTRY(clear_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -428,11 +422,11 @@ ENTRY_CFI(clear_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(clear_page_asm)
+ENDPROC(clear_page_asm)
 
 /* Copy page using kernel mapping.  */
 
-ENTRY_CFI(copy_page_asm)
+ENTRY(copy_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -546,7 +540,7 @@ ENTRY_CFI(copy_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(copy_page_asm)
+ENDPROC(copy_page_asm)
 
 /*
  * NOTE: Code in clear_user_page has a hard coded dependency on the
@@ -579,17 +573,11 @@ ENDPROC_CFI(copy_page_asm)
 	.endm
 
 	/*
-	 * copy_user_page_asm() performs a page copy using mappings
-	 * equivalent to the user page mappings.  It can be used to
-	 * implement copy_user_page() but unfortunately both the `from'
-	 * and `to' pages need to be flushed through mappings equivalent
-	 * to the user mappings after the copy because the kernel accesses
-	 * the `from' page through the kmap kernel mapping and the `to'
-	 * page needs to be flushed since code can be copied.  As a
-	 * result, this implementation is less efficient than the simpler
-	 * copy using the kernel mapping.  It only needs the `from' page
-	 * to flushed via the user mapping.  The kunmap routines handle
-	 * the flushes needed for the kernel mapping.
+	 * We can't do this since copy_user_page is used to bring in
+	 * file data that might have instructions. Since the data would
+	 * then need to be flushed out so the i-fetch can see it, it
+	 * makes more sense to just copy through the kernel translation
+	 * and flush it.
 	 *
 	 * I'm still keeping this around because it may be possible to
 	 * use it if more information is passed into copy_user_page().
@@ -598,7 +586,7 @@ ENDPROC_CFI(copy_page_asm)
 	 *
 	 */
 
-ENTRY_CFI(copy_user_page_asm)
+ENTRY(copy_user_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -754,9 +742,9 @@ ENTRY_CFI(copy_user_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(copy_user_page_asm)
+ENDPROC(copy_user_page_asm)
 
-ENTRY_CFI(clear_user_page_asm)
+ENTRY(clear_user_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -840,9 +828,9 @@ ENTRY_CFI(clear_user_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(clear_user_page_asm)
+ENDPROC(clear_user_page_asm)
 
-ENTRY_CFI(flush_dcache_page_asm)
+ENTRY(flush_dcache_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -907,9 +895,9 @@ ENTRY_CFI(flush_dcache_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_dcache_page_asm)
+ENDPROC(flush_dcache_page_asm)
 
-ENTRY_CFI(flush_icache_page_asm)
+ENTRY(flush_icache_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -981,9 +969,9 @@ ENTRY_CFI(flush_icache_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_icache_page_asm)
+ENDPROC(flush_icache_page_asm)
 
-ENTRY_CFI(flush_kernel_dcache_page_asm)
+ENTRY(flush_kernel_dcache_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1024,9 +1012,9 @@ ENTRY_CFI(flush_kernel_dcache_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_kernel_dcache_page_asm)
+ENDPROC(flush_kernel_dcache_page_asm)
 
-ENTRY_CFI(purge_kernel_dcache_page_asm)
+ENTRY(purge_kernel_dcache_page_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1066,9 +1054,9 @@ ENTRY_CFI(purge_kernel_dcache_page_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(purge_kernel_dcache_page_asm)
+ENDPROC(purge_kernel_dcache_page_asm)
 
-ENTRY_CFI(flush_user_dcache_range_asm)
+ENTRY(flush_user_dcache_range_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1087,9 +1075,9 @@ ENTRY_CFI(flush_user_dcache_range_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_user_dcache_range_asm)
+ENDPROC(flush_user_dcache_range_asm)
 
-ENTRY_CFI(flush_kernel_dcache_range_asm)
+ENTRY(flush_kernel_dcache_range_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1109,31 +1097,9 @@ ENTRY_CFI(flush_kernel_dcache_range_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_kernel_dcache_range_asm)
+ENDPROC(flush_kernel_dcache_range_asm)
 
-ENTRY_CFI(purge_kernel_dcache_range_asm)
-	.proc
-	.callinfo NO_CALLS
-	.entry
-
-	ldil		L%dcache_stride, %r1
-	ldw		R%dcache_stride(%r1), %r23
-	ldo		-1(%r23), %r21
-	ANDCM		%r26, %r21, %r26
-
-1:      cmpb,COND(<<),n	%r26, %r25,1b
-	pdc,m		%r23(%r26)
-
-	sync
-	syncdma
-	bv		%r0(%r2)
-	nop
-	.exit
-
-	.procend
-ENDPROC_CFI(purge_kernel_dcache_range_asm)
-
-ENTRY_CFI(flush_user_icache_range_asm)
+ENTRY(flush_user_icache_range_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1152,9 +1118,9 @@ ENTRY_CFI(flush_user_icache_range_asm)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_user_icache_range_asm)
+ENDPROC(flush_user_icache_range_asm)
 
-ENTRY_CFI(flush_kernel_icache_page)
+ENTRY(flush_kernel_icache_page)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1195,9 +1161,9 @@ ENTRY_CFI(flush_kernel_icache_page)
 	.exit
 
 	.procend
-ENDPROC_CFI(flush_kernel_icache_page)
+ENDPROC(flush_kernel_icache_page)
 
-ENTRY_CFI(flush_kernel_icache_range_asm)
+ENTRY(flush_kernel_icache_range_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1215,13 +1181,13 @@ ENTRY_CFI(flush_kernel_icache_range_asm)
 	nop
 	.exit
 	.procend
-ENDPROC_CFI(flush_kernel_icache_range_asm)
+ENDPROC(flush_kernel_icache_range_asm)
 
 	/* align should cover use of rfi in disable_sr_hashing_asm and
 	 * srdis_done.
 	 */
 	.align	256
-ENTRY_CFI(disable_sr_hashing_asm)
+ENTRY(disable_sr_hashing_asm)
 	.proc
 	.callinfo NO_CALLS
 	.entry
@@ -1310,6 +1276,6 @@ srdis_done:
 	.exit
 
 	.procend
-ENDPROC_CFI(disable_sr_hashing_asm)
+ENDPROC(disable_sr_hashing_asm)
 
 	.end

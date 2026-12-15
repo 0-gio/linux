@@ -914,7 +914,8 @@ int avm_debug_console_write(const char *text, int len)
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 asmlinkage int vprintk_avm(const char *format, va_list args)
 {
-	return vprintk_emit(0, -1, NULL, 0, format, args);
+	return vprintk_emit(FORCE_PRINTK_AVM_FACILITIES_VALUE, -1, NULL, 0,
+			    format, args);
 }
 EXPORT_SYMBOL(vprintk_avm);
 #endif

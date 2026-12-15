@@ -7,10 +7,6 @@
 #include <asm/asm-offsets.h>
 #include <asm/thread_info.h>
 
-#ifdef CONFIG_CPU_V7M
-#include <asm/v7m.h>
-#endif
-
 /*
  * vma_vm_mm - get mm pointer from vma pointer (vma->vm_mm)
  */
@@ -36,6 +32,9 @@
 	.macro	act_mm, rd
 	bic	\rd, sp, #8128
 	bic	\rd, \rd, #63
+#ifdef CONFIG_KASAN
+	bic	\rd, \rd, #8192
+#endif
 	ldr	\rd, [\rd, #TI_TASK]
 	ldr	\rd, [\rd, #TSK_ACTIVE_MM]
 	.endm
@@ -74,13 +73,7 @@
  * on ARMv7.
  */
 	.macro	dcache_line_size, reg, tmp
-#ifdef CONFIG_CPU_V7M
-	movw	\tmp, #:lower16:BASEADDR_V7M_SCB + V7M_SCB_CTR
-	movt	\tmp, #:upper16:BASEADDR_V7M_SCB + V7M_SCB_CTR
-	ldr     \tmp, [\tmp]
-#else
 	mrc	p15, 0, \tmp, c0, c0, 1		@ read ctr
-#endif
 	lsr	\tmp, \tmp, #16
 	and	\tmp, \tmp, #0xf		@ cache line size encoding
 	mov	\reg, #4			@ bytes per word
@@ -92,13 +85,7 @@
  * on ARMv7.
  */
 	.macro	icache_line_size, reg, tmp
-#ifdef CONFIG_CPU_V7M
-	movw	\tmp, #:lower16:BASEADDR_V7M_SCB + V7M_SCB_CTR
-	movt	\tmp, #:upper16:BASEADDR_V7M_SCB + V7M_SCB_CTR
-	ldr     \tmp, [\tmp]
-#else
 	mrc	p15, 0, \tmp, c0, c0, 1		@ read ctr
-#endif
 	and	\tmp, \tmp, #0xf		@ cache line size encoding
 	mov	\reg, #4			@ bytes per word
 	mov	\reg, \reg, lsl \tmp		@ actual cache line size
@@ -274,21 +261,13 @@
 	mcr	p15, 0, ip, c7, c10, 4		@ data write barrier
 	.endm
 
-.macro define_processor_functions name:req, dabort:req, pabort:req, nommu=0, suspend=0, bugs=0
-/*
- * If we are building for big.Little with branch predictor hardening,
- * we need the processor function tables to remain available after boot.
- */
-#if defined(CONFIG_BIG_LITTLE) && defined(CONFIG_HARDEN_BRANCH_PREDICTOR)
-	.section ".rodata"
-#endif
+.macro define_processor_functions name:req, dabort:req, pabort:req, nommu=0, suspend=0
 	.type	\name\()_processor_functions, #object
 	.align 2
 ENTRY(\name\()_processor_functions)
 	.word	\dabort
 	.word	\pabort
 	.word	cpu_\name\()_proc_init
-	.word	\bugs
 	.word	cpu_\name\()_proc_fin
 	.word	cpu_\name\()_reset
 	.word	cpu_\name\()_do_idle
@@ -317,9 +296,6 @@ ENTRY(\name\()_processor_functions)
 	.endif
 
 	.size	\name\()_processor_functions, . - \name\()_processor_functions
-#if defined(CONFIG_BIG_LITTLE) && defined(CONFIG_HARDEN_BRANCH_PREDICTOR)
-	.previous
-#endif
 .endm
 
 .macro define_cache_functions name:req
@@ -336,6 +312,8 @@ ENTRY(\name\()_cache_fns)
 	.long	\name\()_flush_kern_dcache_area
 	.long	\name\()_dma_map_area
 	.long	\name\()_dma_unmap_area
+	.long   \name\()_dma_inv_range
+	.long   \name\()_dma_clean_range
 	.long	\name\()_dma_flush_range
 	.size	\name\()_cache_fns, . - \name\()_cache_fns
 .endm

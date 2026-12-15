@@ -15,41 +15,67 @@
 #include <linux/radix-tree.h>
 #include <linux/bitmap.h>
 #include <linux/irqdomain.h>
-#include <linux/sysfs.h>
+#include <linux/module.h>
+#ifdef CONFIG_STOPWATCH_HARD_IRQ
+#define __STOPWATCH_USE__
+#endif
+#include <linux/stopwatch.h>
 
 #include "internals.h"
 
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-#include <linux/avm_profile.h>
-#endif
+DEFINE_STOPWATCH_ARRAY(hardirq, NR_IRQS + 2);
 
 /*
  * lockdep: we want to handle all irq_desc locks as a single lock-class:
  */
 static struct lock_class_key irq_desc_lock_class;
 
-#if defined(CONFIG_SMP)
-static int __init irq_affinity_setup(char *str)
+#ifdef __STOPWATCH_USE__
+int stopwatch_hardirq_show(struct seq_file *f, void *v)
 {
-	zalloc_cpumask_var(&irq_default_affinity, GFP_NOWAIT);
-	cpulist_parse(str, irq_default_affinity);
-	/*
-	 * Set at least the boot cpu. We don't want to end up with
-	 * bugreports caused by random comandline masks
-	 */
-	cpumask_set_cpu(smp_processor_id(), irq_default_affinity);
-	return 1;
-}
-__setup("irqaffinity=", irq_affinity_setup);
+	struct irqaction *ap;
+	int irq = *((loff_t *) v);
+	struct irq_desc *desc = irq_to_desc(irq);
+	int cpu;
 
+	if (irq == 0)
+		seq_printf(f, "%20s\tCPU\tmin(us)\tavg(us)\tmax(us)\n\n", "");
+
+	if (irq == (NR_IRQS + 1))
+		seq_printf(f, "%-20s", "softirq");
+	else {
+		ap = desc->action;
+		if (!ap || (desc->handle_irq == handle_bad_irq))
+			return 0;
+		else
+			seq_printf(f, "%3d:%-17s", irq, ap->name);
+	}
+
+	for_each_cpu(cpu, cpu_online_mask) {
+		if (!cpu)
+			seq_printf(f, "\t%d", cpu);
+		else
+			seq_printf(f, "%20s\t%d", "", cpu);
+		stopwatch_show(&STOPWATCH_INSTANCE_CPU(hardirq[irq], cpu), f, STOPWATCH_MICRO);
+		seq_printf(f, "\n");
+	}
+	seq_printf(f, "\n");
+	return 0;
+}
+
+static int __init hardirq_stopwatch_init(void)
+{
+	INIT_STOPWATCH_ARRAY(hardirq, NR_IRQS + 2);
+	return stopwatch_register("hardirq", NR_IRQS + 2, stopwatch_hardirq_show);
+}
+module_init(hardirq_stopwatch_init)
+#endif
+
+#if defined(CONFIG_SMP)
 static void __init init_irq_default_affinity(void)
 {
-#ifdef CONFIG_CPUMASK_OFFSTACK
-	if (!irq_default_affinity)
-		zalloc_cpumask_var(&irq_default_affinity, GFP_NOWAIT);
-#endif
-	if (cpumask_empty(irq_default_affinity))
-		cpumask_setall(irq_default_affinity);
+	alloc_cpumask_var(&irq_default_affinity, GFP_NOWAIT);
+	cpumask_setall(irq_default_affinity);
 }
 #else
 static void __init init_irq_default_affinity(void)
@@ -73,13 +99,9 @@ static int alloc_masks(struct irq_desc *desc, gfp_t gfp, int node)
 	return 0;
 }
 
-static void desc_smp_init(struct irq_desc *desc, int node,
-			  const struct cpumask *affinity)
+static void desc_smp_init(struct irq_desc *desc, int node)
 {
-	if (!affinity)
-		affinity = irq_default_affinity;
-	cpumask_copy(desc->irq_common_data.affinity, affinity);
-
+	cpumask_copy(desc->irq_common_data.affinity, irq_default_affinity);
 #ifdef CONFIG_GENERIC_PENDING_IRQ
 	cpumask_clear(desc->pending_mask);
 #endif
@@ -91,12 +113,11 @@ static void desc_smp_init(struct irq_desc *desc, int node,
 #else
 static inline int
 alloc_masks(struct irq_desc *desc, gfp_t gfp, int node) { return 0; }
-static inline void
-desc_smp_init(struct irq_desc *desc, int node, const struct cpumask *affinity) { }
+static inline void desc_smp_init(struct irq_desc *desc, int node) { }
 #endif
 
 static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
-			      const struct cpumask *affinity, struct module *owner)
+		struct module *owner)
 {
 	int cpu;
 
@@ -113,12 +134,11 @@ static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
 	desc->depth = 1;
 	desc->irq_count = 0;
 	desc->irqs_unhandled = 0;
-	desc->tot_count = 0;
 	desc->name = NULL;
 	desc->owner = owner;
 	for_each_possible_cpu(cpu)
 		*per_cpu_ptr(desc->kstat_irqs, cpu) = 0;
-	desc_smp_init(desc, node, affinity);
+	desc_smp_init(desc, node);
 }
 
 int nr_irqs = NR_IRQS;
@@ -128,194 +148,6 @@ static DEFINE_MUTEX(sparse_irq_lock);
 static DECLARE_BITMAP(allocated_irqs, IRQ_BITMAP_BITS);
 
 #ifdef CONFIG_SPARSE_IRQ
-
-static void irq_kobj_release(struct kobject *kobj);
-
-#ifdef CONFIG_SYSFS
-static struct kobject *irq_kobj_base;
-
-#define IRQ_ATTR_RO(_name) \
-static struct kobj_attribute _name##_attr = __ATTR_RO(_name)
-
-static ssize_t per_cpu_count_show(struct kobject *kobj,
-				  struct kobj_attribute *attr, char *buf)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-	int cpu, irq = desc->irq_data.irq;
-	ssize_t ret = 0;
-	char *p = "";
-
-	for_each_possible_cpu(cpu) {
-		unsigned int c = kstat_irqs_cpu(irq, cpu);
-
-		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%s%u", p, c);
-		p = ",";
-	}
-
-	ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\n");
-	return ret;
-}
-IRQ_ATTR_RO(per_cpu_count);
-
-static ssize_t chip_name_show(struct kobject *kobj,
-			      struct kobj_attribute *attr, char *buf)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-	ssize_t ret = 0;
-
-	raw_spin_lock_irq(&desc->lock);
-	if (desc->irq_data.chip && desc->irq_data.chip->name) {
-		ret = scnprintf(buf, PAGE_SIZE, "%s\n",
-				desc->irq_data.chip->name);
-	}
-	raw_spin_unlock_irq(&desc->lock);
-
-	return ret;
-}
-IRQ_ATTR_RO(chip_name);
-
-static ssize_t hwirq_show(struct kobject *kobj,
-			  struct kobj_attribute *attr, char *buf)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-	ssize_t ret = 0;
-
-	raw_spin_lock_irq(&desc->lock);
-	if (desc->irq_data.domain)
-		ret = sprintf(buf, "%d\n", (int)desc->irq_data.hwirq);
-	raw_spin_unlock_irq(&desc->lock);
-
-	return ret;
-}
-IRQ_ATTR_RO(hwirq);
-
-static ssize_t type_show(struct kobject *kobj,
-			 struct kobj_attribute *attr, char *buf)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-	ssize_t ret = 0;
-
-	raw_spin_lock_irq(&desc->lock);
-	ret = sprintf(buf, "%s\n",
-		      irqd_is_level_type(&desc->irq_data) ? "level" : "edge");
-	raw_spin_unlock_irq(&desc->lock);
-
-	return ret;
-
-}
-IRQ_ATTR_RO(type);
-
-static ssize_t name_show(struct kobject *kobj,
-			 struct kobj_attribute *attr, char *buf)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-	ssize_t ret = 0;
-
-	raw_spin_lock_irq(&desc->lock);
-	if (desc->name)
-		ret = scnprintf(buf, PAGE_SIZE, "%s\n", desc->name);
-	raw_spin_unlock_irq(&desc->lock);
-
-	return ret;
-}
-IRQ_ATTR_RO(name);
-
-static ssize_t actions_show(struct kobject *kobj,
-			    struct kobj_attribute *attr, char *buf)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-	struct irqaction *action;
-	ssize_t ret = 0;
-	char *p = "";
-
-	raw_spin_lock_irq(&desc->lock);
-	for (action = desc->action; action != NULL; action = action->next) {
-		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%s%s",
-				 p, action->name);
-		p = ",";
-	}
-	raw_spin_unlock_irq(&desc->lock);
-
-	if (ret)
-		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\n");
-
-	return ret;
-}
-IRQ_ATTR_RO(actions);
-
-static struct attribute *irq_attrs[] = {
-	&per_cpu_count_attr.attr,
-	&chip_name_attr.attr,
-	&hwirq_attr.attr,
-	&type_attr.attr,
-	&name_attr.attr,
-	&actions_attr.attr,
-	NULL
-};
-
-static struct kobj_type irq_kobj_type = {
-	.release	= irq_kobj_release,
-	.sysfs_ops	= &kobj_sysfs_ops,
-	.default_attrs	= irq_attrs,
-};
-
-static void irq_sysfs_add(int irq, struct irq_desc *desc)
-{
-	if (irq_kobj_base) {
-		/*
-		 * Continue even in case of failure as this is nothing
-		 * crucial.
-		 */
-		if (kobject_add(&desc->kobj, irq_kobj_base, "%d", irq))
-			pr_warn("Failed to add kobject for irq %d\n", irq);
-	}
-}
-
-static void irq_sysfs_del(struct irq_desc *desc)
-{
-	/*
-	 * If irq_sysfs_init() has not yet been invoked (early boot), then
-	 * irq_kobj_base is NULL and the descriptor was never added.
-	 * kobject_del() complains about a object with no parent, so make
-	 * it conditional.
-	 */
-	if (irq_kobj_base)
-		kobject_del(&desc->kobj);
-}
-
-static int __init irq_sysfs_init(void)
-{
-	struct irq_desc *desc;
-	int irq;
-
-	/* Prevent concurrent irq alloc/free */
-	irq_lock_sparse();
-
-	irq_kobj_base = kobject_create_and_add("irq", kernel_kobj);
-	if (!irq_kobj_base) {
-		irq_unlock_sparse();
-		return -ENOMEM;
-	}
-
-	/* Add the already allocated interrupts */
-	for_each_irq_desc(irq, desc)
-		irq_sysfs_add(irq, desc);
-	irq_unlock_sparse();
-
-	return 0;
-}
-postcore_initcall(irq_sysfs_init);
-
-#else /* !CONFIG_SYSFS */
-
-static struct kobj_type irq_kobj_type = {
-	.release	= irq_kobj_release,
-};
-
-static void irq_sysfs_add(int irq, struct irq_desc *desc) {}
-static void irq_sysfs_del(struct irq_desc *desc) {}
-
-#endif /* CONFIG_SYSFS */
 
 static RADIX_TREE(irq_desc_tree, GFP_KERNEL);
 
@@ -357,9 +189,7 @@ void irq_unlock_sparse(void)
 	mutex_unlock(&sparse_irq_lock);
 }
 
-static struct irq_desc *alloc_desc(int irq, int node, unsigned int flags,
-				   const struct cpumask *affinity,
-				   struct module *owner)
+static struct irq_desc *alloc_desc(int irq, int node, struct module *owner)
 {
 	struct irq_desc *desc;
 	gfp_t gfp = GFP_KERNEL;
@@ -377,11 +207,8 @@ static struct irq_desc *alloc_desc(int irq, int node, unsigned int flags,
 
 	raw_spin_lock_init(&desc->lock);
 	lockdep_set_class(&desc->lock, &irq_desc_lock_class);
-	init_rcu_head(&desc->rcu);
 
-	desc_set_defaults(irq, desc, node, affinity, owner);
-	irqd_set(&desc->irq_data, flags);
-	kobject_init(&desc->kobj, &irq_kobj_type);
+	desc_set_defaults(irq, desc, node, owner);
 
 	return desc;
 
@@ -390,22 +217,6 @@ err_kstat:
 err_desc:
 	kfree(desc);
 	return NULL;
-}
-
-static void irq_kobj_release(struct kobject *kobj)
-{
-	struct irq_desc *desc = container_of(kobj, struct irq_desc, kobj);
-
-	free_masks(desc);
-	free_percpu(desc->kstat_irqs);
-	kfree(desc);
-}
-
-static void delayed_free_desc(struct rcu_head *rhp)
-{
-	struct irq_desc *desc = container_of(rhp, struct irq_desc, rcu);
-
-	kobject_put(&desc->kobj);
 }
 
 static void free_desc(unsigned int irq)
@@ -419,58 +230,39 @@ static void free_desc(unsigned int irq)
 	 * kstat_irq_usr(). Once we deleted the descriptor from the
 	 * sparse tree we can free it. Access in proc will fail to
 	 * lookup the descriptor.
-	 *
-	 * The sysfs entry must be serialized against a concurrent
-	 * irq_sysfs_init() as well.
 	 */
-	irq_sysfs_del(desc);
+	mutex_lock(&sparse_irq_lock);
 	delete_irq_desc(irq);
+	mutex_unlock(&sparse_irq_lock);
 
-	/*
-	 * We free the descriptor, masks and stat fields via RCU. That
-	 * allows demultiplex interrupts to do rcu based management of
-	 * the child interrupts.
-	 */
-	call_rcu(&desc->rcu, delayed_free_desc);
+	free_masks(desc);
+	free_percpu(desc->kstat_irqs);
+	kfree(desc);
 }
 
 static int alloc_descs(unsigned int start, unsigned int cnt, int node,
-		       const struct cpumask *affinity, struct module *owner)
+		       struct module *owner)
 {
-	const struct cpumask *mask = NULL;
 	struct irq_desc *desc;
-	unsigned int flags;
 	int i;
 
-	/* Validate affinity mask(s) */
-	if (affinity) {
-		for (i = 0, mask = affinity; i < cnt; i++, mask++) {
-			if (cpumask_empty(mask))
-				return -EINVAL;
-		}
-	}
-
-	flags = affinity ? IRQD_AFFINITY_MANAGED : 0;
-	mask = NULL;
-
 	for (i = 0; i < cnt; i++) {
-		if (affinity) {
-			node = cpu_to_node(cpumask_first(affinity));
-			mask = affinity;
-			affinity++;
-		}
-		desc = alloc_desc(start + i, node, flags, mask, owner);
+		desc = alloc_desc(start + i, node, owner);
 		if (!desc)
 			goto err;
+		mutex_lock(&sparse_irq_lock);
 		irq_insert_desc(start + i, desc);
-		irq_sysfs_add(start + i, desc);
+		mutex_unlock(&sparse_irq_lock);
 	}
-	bitmap_set(allocated_irqs, start, cnt);
 	return start;
 
 err:
 	for (i--; i >= 0; i--)
 		free_desc(start + i);
+
+	mutex_lock(&sparse_irq_lock);
+	bitmap_clear(allocated_irqs, start, cnt);
+	mutex_unlock(&sparse_irq_lock);
 	return -ENOMEM;
 }
 
@@ -503,7 +295,7 @@ int __init early_irq_init(void)
 		nr_irqs = initcnt;
 
 	for (i = 0; i < initcnt; i++) {
-		desc = alloc_desc(i, node, 0, NULL, NULL);
+		desc = alloc_desc(i, node, NULL);
 		set_bit(i, allocated_irqs);
 		irq_insert_desc(i, desc);
 	}
@@ -537,7 +329,7 @@ int __init early_irq_init(void)
 		alloc_masks(&desc[i], GFP_KERNEL, node);
 		raw_spin_lock_init(&desc[i].lock);
 		lockdep_set_class(&desc[i].lock, &irq_desc_lock_class);
-		desc_set_defaults(i, &desc[i], node, NULL, NULL);
+		desc_set_defaults(i, &desc[i], node, NULL);
 	}
 	return arch_early_irq_init();
 }
@@ -554,12 +346,11 @@ static void free_desc(unsigned int irq)
 	unsigned long flags;
 
 	raw_spin_lock_irqsave(&desc->lock, flags);
-	desc_set_defaults(irq, desc, irq_desc_get_node(desc), NULL, NULL);
+	desc_set_defaults(irq, desc, irq_desc_get_node(desc), NULL);
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
 }
 
 static inline int alloc_descs(unsigned int start, unsigned int cnt, int node,
-			      const struct cpumask *affinity,
 			      struct module *owner)
 {
 	u32 i;
@@ -569,7 +360,6 @@ static inline int alloc_descs(unsigned int start, unsigned int cnt, int node,
 
 		desc->owner = owner;
 	}
-	bitmap_set(allocated_irqs, start, cnt);
 	return start;
 }
 
@@ -605,14 +395,7 @@ int generic_handle_irq(unsigned int irq)
 
 	if (!desc)
 		return -EINVAL;
-
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_enter_irq(irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	generic_handle_irq_desc(desc);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-	avm_simple_profiling_leave_irq(irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 	return 0;
 }
 EXPORT_SYMBOL_GPL(generic_handle_irq);
@@ -649,10 +432,24 @@ int __handle_domain_irq(struct irq_domain *domain, unsigned int hwirq,
 		ack_bad_irq(irq);
 		ret = -EINVAL;
 	} else {
+#ifndef __STOPWATCH_USE__
 		generic_handle_irq(irq);
+#else
+		if (irq > NR_IRQS) {
+			STOPWATCH_START(hardirq[NR_IRQS]);
+			generic_handle_irq(irq);
+			STOPWATCH_STOP(hardirq[NR_IRQS]);
+		} else {
+			STOPWATCH_START(hardirq[irq]);
+			generic_handle_irq(irq);
+			STOPWATCH_STOP(hardirq[irq]);
+		}
+#endif
 	}
 
+	STOPWATCH_START(hardirq[NR_IRQS + 1]);
 	irq_exit();
+	STOPWATCH_STOP(hardirq[NR_IRQS + 1]);
 	set_irq_regs(old_regs);
 	return ret;
 }
@@ -672,10 +469,10 @@ void irq_free_descs(unsigned int from, unsigned int cnt)
 	if (from >= nr_irqs || (from + cnt) > nr_irqs)
 		return;
 
-	mutex_lock(&sparse_irq_lock);
 	for (i = 0; i < cnt; i++)
 		free_desc(from + i);
 
+	mutex_lock(&sparse_irq_lock);
 	bitmap_clear(allocated_irqs, from, cnt);
 	mutex_unlock(&sparse_irq_lock);
 }
@@ -688,15 +485,12 @@ EXPORT_SYMBOL_GPL(irq_free_descs);
  * @cnt:	Number of consecutive irqs to allocate.
  * @node:	Preferred node on which the irq descriptor should be allocated
  * @owner:	Owning module (can be NULL)
- * @affinity:	Optional pointer to an affinity mask array of size @cnt which
- *		hints where the irq descriptors should be allocated and which
- *		default affinities to use
  *
  * Returns the first irq number or error code
  */
 int __ref
 __irq_alloc_descs(int irq, unsigned int from, unsigned int cnt, int node,
-		  struct module *owner, const struct cpumask *affinity)
+		  struct module *owner)
 {
 	int start, ret;
 
@@ -722,15 +516,19 @@ __irq_alloc_descs(int irq, unsigned int from, unsigned int cnt, int node,
 					   from, cnt, 0);
 	ret = -EEXIST;
 	if (irq >=0 && start != irq)
-		goto unlock;
+		goto err;
 
 	if (start + cnt > nr_irqs) {
 		ret = irq_expand_nr_irqs(start + cnt);
 		if (ret)
-			goto unlock;
+			goto err;
 	}
-	ret = alloc_descs(start, cnt, node, affinity, owner);
-unlock:
+
+	bitmap_set(allocated_irqs, start, cnt);
+	mutex_unlock(&sparse_irq_lock);
+	return alloc_descs(start, cnt, node, owner);
+
+err:
 	mutex_unlock(&sparse_irq_lock);
 	return ret;
 }
@@ -746,7 +544,7 @@ EXPORT_SYMBOL_GPL(__irq_alloc_descs);
  */
 unsigned int irq_alloc_hwirqs(int cnt, int node)
 {
-	int i, irq = __irq_alloc_descs(-1, 0, cnt, node, NULL, NULL);
+	int i, irq = __irq_alloc_descs(-1, 0, cnt, node, NULL);
 
 	if (irq < 0)
 		return 0;
@@ -829,8 +627,7 @@ void __irq_put_desc_unlock(struct irq_desc *desc, unsigned long flags, bool bus)
 		chip_bus_sync_unlock(desc);
 }
 
-int irq_set_percpu_devid_partition(unsigned int irq,
-				   const struct cpumask *affinity)
+int irq_set_percpu_devid(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
 
@@ -845,30 +642,7 @@ int irq_set_percpu_devid_partition(unsigned int irq,
 	if (!desc->percpu_enabled)
 		return -ENOMEM;
 
-	if (affinity)
-		desc->percpu_affinity = affinity;
-	else
-		desc->percpu_affinity = cpu_possible_mask;
-
 	irq_set_percpu_devid_flags(irq);
-	return 0;
-}
-
-int irq_set_percpu_devid(unsigned int irq)
-{
-	return irq_set_percpu_devid_partition(irq, NULL);
-}
-
-int irq_get_percpu_devid_partition(unsigned int irq, struct cpumask *affinity)
-{
-	struct irq_desc *desc = irq_to_desc(irq);
-
-	if (!desc || !desc->percpu_enabled)
-		return -EINVAL;
-
-	if (affinity)
-		cpumask_copy(affinity, desc->percpu_affinity);
-
 	return 0;
 }
 
@@ -905,15 +679,11 @@ unsigned int kstat_irqs_cpu(unsigned int irq, int cpu)
 unsigned int kstat_irqs(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
-	unsigned int sum = 0;
 	int cpu;
+	unsigned int sum = 0;
 
 	if (!desc || !desc->kstat_irqs)
 		return 0;
-	if (!irq_settings_is_per_cpu_devid(desc) &&
-	    !irq_settings_is_per_cpu(desc))
-	    return desc->tot_count;
-
 	for_each_possible_cpu(cpu)
 		sum += *per_cpu_ptr(desc->kstat_irqs, cpu);
 	return sum;

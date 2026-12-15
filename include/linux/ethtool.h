@@ -12,7 +12,6 @@
 #ifndef _LINUX_ETHTOOL_H
 #define _LINUX_ETHTOOL_H
 
-#include <linux/bitmap.h>
 #include <linux/compat.h>
 #include <uapi/linux/ethtool.h>
 
@@ -40,6 +39,9 @@ struct compat_ethtool_rxnfc {
 #endif /* CONFIG_COMPAT */
 
 #include <linux/rculist.h>
+
+extern int __ethtool_get_settings(struct net_device *dev,
+				  struct ethtool_cmd *cmd);
 
 /**
  * enum ethtool_phys_id_state - indicator state for physical identification
@@ -95,77 +97,13 @@ static inline u32 ethtool_rxfh_indir_default(u32 index, u32 n_rx_rings)
 	return index % n_rx_rings;
 }
 
-/* number of link mode bits/ulongs handled internally by kernel */
-#define __ETHTOOL_LINK_MODE_MASK_NBITS			\
-	(__ETHTOOL_LINK_MODE_LAST + 1)
-
-/* declare a link mode bitmap */
-#define __ETHTOOL_DECLARE_LINK_MODE_MASK(name)		\
-	DECLARE_BITMAP(name, __ETHTOOL_LINK_MODE_MASK_NBITS)
-
-/* drivers must ignore base.cmd and base.link_mode_masks_nwords
- * fields, but they are allowed to overwrite them (will be ignored).
- */
-struct ethtool_link_ksettings {
-	struct ethtool_link_settings base;
-	struct {
-		__ETHTOOL_DECLARE_LINK_MODE_MASK(supported);
-		__ETHTOOL_DECLARE_LINK_MODE_MASK(advertising);
-		__ETHTOOL_DECLARE_LINK_MODE_MASK(lp_advertising);
-	} link_modes;
-};
-
-/**
- * ethtool_link_ksettings_zero_link_mode - clear link_ksettings link mode mask
- *   @ptr : pointer to struct ethtool_link_ksettings
- *   @name : one of supported/advertising/lp_advertising
- */
-#define ethtool_link_ksettings_zero_link_mode(ptr, name)		\
-	bitmap_zero((ptr)->link_modes.name, __ETHTOOL_LINK_MODE_MASK_NBITS)
-
-/**
- * ethtool_link_ksettings_add_link_mode - set bit in link_ksettings
- * link mode mask
- *   @ptr : pointer to struct ethtool_link_ksettings
- *   @name : one of supported/advertising/lp_advertising
- *   @mode : one of the ETHTOOL_LINK_MODE_*_BIT
- * (not atomic, no bound checking)
- */
-#define ethtool_link_ksettings_add_link_mode(ptr, name, mode)		\
-	__set_bit(ETHTOOL_LINK_MODE_ ## mode ## _BIT, (ptr)->link_modes.name)
-
-/**
- * ethtool_link_ksettings_test_link_mode - test bit in ksettings link mode mask
- *   @ptr : pointer to struct ethtool_link_ksettings
- *   @name : one of supported/advertising/lp_advertising
- *   @mode : one of the ETHTOOL_LINK_MODE_*_BIT
- * (not atomic, no bound checking)
- *
- * Returns true/false.
- */
-#define ethtool_link_ksettings_test_link_mode(ptr, name, mode)		\
-	test_bit(ETHTOOL_LINK_MODE_ ## mode ## _BIT, (ptr)->link_modes.name)
-
-extern int
-__ethtool_get_link_ksettings(struct net_device *dev,
-			     struct ethtool_link_ksettings *link_ksettings);
-
-void ethtool_convert_legacy_u32_to_link_mode(unsigned long *dst,
-					     u32 legacy_u32);
-
-/* return false if src had higher bits set. lower bits always updated. */
-bool ethtool_convert_link_mode_to_legacy_u32(u32 *legacy_u32,
-				     const unsigned long *src);
-
 /**
  * struct ethtool_ops - optional netdev operations
- * @get_settings: DEPRECATED, use %get_link_ksettings/%set_link_ksettings
- *	API. Get various device settings including Ethernet link
+ * @get_settings: Get various device settings including Ethernet link
  *	settings. The @cmd parameter is expected to have been cleared
- *	before get_settings is called. Returns a negative error code
- *	or zero.
- * @set_settings: DEPRECATED, use %get_link_ksettings/%set_link_ksettings
- *	API. Set various device settings including Ethernet link
+ *	before get_settings is called. Returns a negative error code or
+ *	zero.
+ * @set_settings: Set various device settings including Ethernet link
  *	settings.  Returns a negative error code or zero.
  * @get_drvinfo: Report driver/device information.  Should only set the
  *	@driver, @version, @fw_version and @bus_info fields.  If not
@@ -263,29 +201,6 @@ bool ethtool_convert_link_mode_to_legacy_u32(u32 *legacy_u32,
  * @get_module_eeprom: Get the eeprom information from the plug-in module
  * @get_eee: Get Energy-Efficient (EEE) supported and status.
  * @set_eee: Set EEE status (enable/disable) as well as LPI timers.
- * @get_per_queue_coalesce: Get interrupt coalescing parameters per queue.
- *	It must check that the given queue number is valid. If neither a RX nor
- *	a TX queue has this number, return -EINVAL. If only a RX queue or a TX
- *	queue has this number, set the inapplicable fields to ~0 and return 0.
- *	Returns a negative error code or zero.
- * @set_per_queue_coalesce: Set interrupt coalescing parameters per queue.
- *	It must check that the given queue number is valid. If neither a RX nor
- *	a TX queue has this number, return -EINVAL. If only a RX queue or a TX
- *	queue has this number, ignore the inapplicable fields.
- *	Returns a negative error code or zero.
- * @get_link_ksettings: When defined, takes precedence over the
- *	%get_settings method. Get various device settings
- *	including Ethernet link settings. The %cmd and
- *	%link_mode_masks_nwords fields should be ignored (use
- *	%__ETHTOOL_LINK_MODE_MASK_NBITS instead of the latter), any
- *	change to them will be overwritten by kernel. Returns a
- *	negative error code or zero.
- * @set_link_ksettings: When defined, takes precedence over the
- *	%set_settings method. Set various device settings including
- *	Ethernet link settings. The %cmd and %link_mode_masks_nwords
- *	fields should be ignored (use %__ETHTOOL_LINK_MODE_MASK_NBITS
- *	instead of the latter), any change to them will be overwritten
- *	by kernel. Returns a negative error code or zero.
  *
  * All operations are optional (i.e. the function pointer may be set
  * to %NULL) and callers must take this into account.  Callers must
@@ -364,13 +279,54 @@ struct ethtool_ops {
 			       const struct ethtool_tunable *, void *);
 	int	(*set_tunable)(struct net_device *,
 			       const struct ethtool_tunable *, const void *);
-	int	(*get_per_queue_coalesce)(struct net_device *, u32,
-					  struct ethtool_coalesce *);
-	int	(*set_per_queue_coalesce)(struct net_device *, u32,
-					  struct ethtool_coalesce *);
-	int	(*get_link_ksettings)(struct net_device *,
-				      struct ethtool_link_ksettings *);
-	int	(*set_link_ksettings)(struct net_device *,
-				      const struct ethtool_link_ksettings *);
+
+
 };
+
+struct avm_hw_rmon_counter {
+	u64 rx_pkts_good;
+	u64 tx_pkts_good;
+	u64 rx_bytes_good;
+	u64 tx_bytes_good;
+	u64 rx_pkts_pause;
+	u64 tx_pkts_pause;
+	u64 rx_pkts_dropped;
+	u64 tx_pkts_dropped;
+	u64 rx_bytes_error;
+};
+
+enum etht_stat_type {
+	ADAPTER_NETDEV_STATS_64,
+	EDMA_STATS,
+	HW_RMON_STATS
+};
+
+struct etht_stat_offset {
+	char stat_string[ETH_GSTRING_LEN];
+	enum etht_stat_type type;
+	int sizeof_stat;
+	int stat_offset;
+};
+
+#define ADAPTER_NETDEV_STAT_64(str, m) { \
+		.stat_string = str, \
+		.type = ADAPTER_NETDEV_STATS_64, \
+		.sizeof_stat = sizeof(((struct rtnl_link_stats64*)0)->m), \
+		.stat_offset = offsetof(struct rtnl_link_stats64, m) }
+
+#define HW_RMON_STAT(str, m) { \
+		.stat_string = str, \
+		.type = HW_RMON_STATS, \
+		.sizeof_stat = sizeof(((struct avm_hw_rmon_counter*)0)->m), \
+		.stat_offset = offsetof(struct avm_hw_rmon_counter, m) }
+
+#define EDMA_STAT(str, m) { \
+		.stat_string = str, \
+		.type = EDMA_STATS, \
+		.sizeof_stat = sizeof(((struct edma_ethtool_statistics*)0)->m), \
+		.stat_offset = offsetof(struct edma_ethtool_statistics, m) }
+
+extern void (*ssdk_update_rmon_cnt_hook)
+	(struct avm_hw_rmon_counter *res, u32 devid, u32 port);
+
 #endif /* _LINUX_ETHTOOL_H */
