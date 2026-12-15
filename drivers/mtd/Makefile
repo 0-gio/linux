@@ -30,10 +30,8 @@ obj-$(CONFIG_MTD_SWAP)		+= mtdswap.o
 nftl-objs		:= nftlcore.o nftlmount.o
 inftl-objs		:= inftlcore.o inftlmount.o
 
-obj-y		+= chips/ lpddr/ maps/ devices/ nand/ onenand/ tests/
+obj-y		+= chips/ lpddr/ maps/ devices/ nand/ onenand/ tests/ avm/
 
+obj-$(CONFIG_MTD_SPI_NOR)	+= spi-nor/
 obj-$(CONFIG_MTD_UBI)		+= ubi/
-
-ifeq ($(CONFIG_LANTIQ),y)
-include $(srctree)/drivers/mtd/Makefile.ifx
-endif #ifeq ($(CONFIG_LANTIQ),y)
+obj-$(CONFIG_MTD_LTQ_SPINAND)	+= ltq-spinand/

@@ -33,12 +33,6 @@
  * These hooks are not yet available in ppp_generic
  */
 
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */  
-
 #define pr_fmt(fmt) KBUILD_MODNAME ":%s: " fmt, __func__
 
 #include <linux/module.h>
@@ -55,14 +49,6 @@
 #include <linux/atmppp.h>
 
 #include "common.h"
-
-#if defined(CONFIG_MACH_FUSIV)
-#define LLC_PPPOA_OVERHEAD 6
-#define VC_PPPOA_OVERHEAD 2
-extern int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname);
-extern int (*AtmDeleteVCInfo_ptr)(short vpi,int vci);
-extern int get_PPPOAOverhead(struct ppp_channel *ppp_chan);
-#endif
 
 enum pppoatm_encaps {
 	e_autodetect = PPPOATM_ENCAPS_AUTODETECT,
@@ -102,6 +88,39 @@ struct pppoatm_vcc {
  */
 static const unsigned char pppllc[6] = { 0xFE, 0xFE, 0x03, 0xCF, 0xC0, 0x21 };
 #define LLC_LEN		(4)
+
+#ifdef CONFIG_PPA
+enum {
+	PPA_PPPOA_GET_VCC = 1,
+	PPA_PPPOA_CHECK_IFACE,
+};
+
+extern int32_t (*ppa_get_pppoa_info_fn)(struct net_device *dev,
+					void *pvcc, uint32_t pppoa_id, void *value);
+
+static int get_pppoa_info(struct net_device *dev, void *pvcc,
+			  unsigned int pppoa_id, void *value)
+{
+	struct atm_vcc **patmvcc = (struct atm_vcc **)value;
+	struct pppoatm_vcc *p_atm_vcc = (struct pppoatm_vcc *)pvcc;
+
+	if (!p_atm_vcc)
+		return -1;
+
+	if (p_atm_vcc->chan.private != pvcc)
+		return -1;
+
+	switch (pppoa_id) {
+	case PPA_PPPOA_GET_VCC:
+		*patmvcc = p_atm_vcc->atmvcc;
+		break;
+	default:
+		break;
+	}
+
+	return 0;
+}
+#endif /* CONFIG_PPA */
 
 static inline struct pppoatm_vcc *atmvcc_to_pvcc(const struct atm_vcc *atmvcc)
 {
@@ -183,10 +202,6 @@ static void pppoatm_unassign_vcc(struct atm_vcc *atmvcc)
 {
 	struct pppoatm_vcc *pvcc;
 	pvcc = atmvcc_to_pvcc(atmvcc);
-
-#if defined(CONFIG_MACH_FUSIV)
-	(*AtmDeleteVCInfo_ptr)(atmvcc->vpi,atmvcc->vci);
-#endif
 	atmvcc->push = pvcc->old_push;
 	atmvcc->pop = pvcc->old_pop;
 	atmvcc->release_cb = pvcc->old_release_cb;
@@ -214,12 +229,10 @@ static void pppoatm_push(struct atm_vcc *atmvcc, struct sk_buff *skb)
 	atm_return(atmvcc, skb->truesize);
 	switch (pvcc->encaps) {
 	case e_llc:
-#if !defined(CONFIG_MACH_FUSIV)
 		if (skb->len < LLC_LEN ||
 		    memcmp(skb->data, pppllc, LLC_LEN))
 			goto error;
 		skb_pull(skb, LLC_LEN);
-#endif
 		break;
 	case e_autodetect:
 		if (pvcc->chan.ppp == NULL) {	/* Not bound yet! */
@@ -272,7 +285,7 @@ static int pppoatm_may_send(struct pppoatm_vcc *pvcc, int size)
 	 * we need to ensure there's a memory barrier after it. The bit
 	 * *must* be set before we do the atomic_inc() on pvcc->inflight.
 	 * There's no smp_mb__after_set_bit(), so it's this or abuse
-	 * smp_mb__after_clear_bit().
+	 * smp_mb__after_atomic().
 	 */
 	test_and_set_bit(BLOCKED, &pvcc->blocked);
 
@@ -405,22 +418,7 @@ static int pppoatm_devppp_ioctl(struct ppp_channel *chan, unsigned int cmd,
 	return -ENOTTY;
 }
 
-#if defined(CONFIG_MACH_FUSIV)
-int getInfaceUnit(void* atmVCC)
-{
-        int unit = -1;
-        struct atm_vcc *atmvcc = (struct atm_vcc *)atmVCC;
-        struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
-        unit = ppp_unit_number(&(pvcc->chan));
-        return unit;
-}
-#endif
-
-#if defined(CONFIG_MACH_FUSIV)
-static /*const*/ struct ppp_channel_ops pppoatm_ops = {
-#else
 static const struct ppp_channel_ops pppoatm_ops = {
-#endif
 	.start_xmit = pppoatm_send,
 	.ioctl = pppoatm_devppp_ioctl,
 };
@@ -466,12 +464,16 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	atmvcc->user_back = pvcc;
 	atmvcc->push = pppoatm_push;
 	atmvcc->pop = pppoatm_pop;
+#if (ATM_MPOA_INTEL_DSL_PHY_SUPPORT == 1)
+	if (atm_hook_mpoa_setup) /* PPPoA */
+		atm_hook_mpoa_setup(atmvcc, 2,
+				    pvcc->encaps == e_llc ? 1 : 0,
+				    ppp_device(&pvcc->chan));
+#endif
 	atmvcc->release_cb = pppoatm_release_cb;
 	__module_get(THIS_MODULE);
 	atmvcc->owner = THIS_MODULE;
-#if defined(CONFIG_MACH_FUSIV)
-        (*AtmUpdateNewVCInfo_ptr)(be.encaps, atmvcc, ADI_PPPOA_MODULE, "ppp0");
-#endif
+
 	/* re-process everything received between connection setup and
 	   backend setup */
 	vcc_process_recv_queue(atmvcc);
@@ -503,22 +505,6 @@ static int pppoatm_ioctl(struct socket *sock, unsigned int cmd,
 			return -EINVAL;
 		return pppoatm_assign_vcc(atmvcc, argp);
 		}
-#if defined(CONFIG_MACH_FUSIV)
-          case ATM_DEL_INTERFACE:
-                {
-                atm_backend_t b;
-                if (get_user(b, (atm_backend_t *) arg))
-                        return -EFAULT;
-                if (b != ATM_BACKEND_PPP)
-                        return -ENOIOCTLCMD;
-                if (!capable(CAP_NET_ADMIN))
-                        return -EPERM;
-                pppoatm_unassign_vcc(atmvcc);
-
-                }
-
-                return 0;
-#endif
 	case PPPIOCGCHAN:
 		return put_user(ppp_channel_index(&atmvcc_to_pvcc(atmvcc)->
 		    chan), (int __user *) argp) ? -EFAULT : 0;
@@ -529,32 +515,6 @@ static int pppoatm_ioctl(struct socket *sock, unsigned int cmd,
 	return -ENOIOCTLCMD;
 }
 
-#if defined(CONFIG_MACH_FUSIV)
-int isPPPModTypePPPoA(struct ppp_channel *pppchan)
-{
-    if ((pppchan->ops) &&
-        (pppchan->ops->start_xmit) &&
-        (pppchan->ops->start_xmit == pppoatm_send))
-        return 1;
-
-    return 0;
-}
-
-
-int get_PPPOAOverhead(struct ppp_channel *pppchan)
-{
-  struct pppoatm_vcc *pvcc = chan_to_pvcc(pppchan);
-  if (pvcc->encaps == e_llc)
-   {
-     return LLC_PPPOA_OVERHEAD; 
-   }
-  else
-   {
-     return VC_PPPOA_OVERHEAD;
-   }
-}
-#endif
-
 static struct atm_ioctl pppoatm_ioctl_ops = {
 	.owner	= THIS_MODULE,
 	.ioctl	= pppoatm_ioctl,
@@ -563,23 +523,22 @@ static struct atm_ioctl pppoatm_ioctl_ops = {
 static int __init pppoatm_init(void)
 {
 	register_atm_ioctl(&pppoatm_ioctl_ops);
+#ifdef CONFIG_PPA
+	ppa_get_pppoa_info_fn = get_pppoa_info;
+#endif
 	return 0;
 }
 
 static void __exit pppoatm_exit(void)
 {
+#ifdef CONFIG_PPA
+	ppa_get_pppoa_info_fn = NULL;
+#endif
 	deregister_atm_ioctl(&pppoatm_ioctl_ops);
 }
 
 module_init(pppoatm_init);
 module_exit(pppoatm_exit);
-
-#if defined(CONFIG_MACH_FUSIV)
-EXPORT_SYMBOL(isPPPModTypePPPoA);
-EXPORT_SYMBOL(getInfaceUnit);
-
-EXPORT_SYMBOL(get_PPPOAOverhead);
-#endif
 
 MODULE_AUTHOR("Mitchell Blank Jr <mitch@sfgoth.com>");
 MODULE_DESCRIPTION("RFC2364 PPP over ATM/AAL5");

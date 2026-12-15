@@ -20,9 +20,11 @@
 
 #undef DEBUG
 
+#include <linux/extable.h>
 #include <linux/moduleloader.h>
 #include <linux/elf.h>
 #include <linux/mm.h>
+#include <linux/numa.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/fs.h>
@@ -35,8 +37,7 @@
 #if defined(CONFIG_AVM_ENHANCED)
 #include <avm/capi_oslib/zugriff.h>
 #include <asm/avm_enh/avm_enh.h>
-#include <linux/avm_kernel_config.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 struct mips_hi16 {
 	struct mips_hi16 *next;
@@ -47,51 +48,16 @@ struct mips_hi16 {
 static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
 
-#if !defined(CONFIG_AVM_ENHANCED)
 #ifdef MODULE_START
+
 void *module_alloc(unsigned long size)
 {
 	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
-			GFP_KERNEL, PAGE_KERNEL, -1,
+				GFP_KERNEL, PAGE_KERNEL, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
 }
+
 #endif
-#else /*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type __attribute__ ((unused))) {
-    void *ptr;
-    switch(type) {
-        case module_alloc_type_init:
-            ptr = vmalloc(size);
-            break;
-        case module_alloc_type_core:
-            ptr = (void *)module_alloc_size_list_alloc(size, name, type);
-            if(ptr == NULL)
-                ptr = vmalloc_exec(size);
-            break;
-        default:
-        case module_alloc_type_page:
-            ptr = vmalloc_exec(size);
-            break;
-    }
-    /*--- do_memory_check(); ---*/
-    return ptr;
-}
-
-/* Free memory returned from module_alloc */
-void module_free(struct module *mod, void *module_region) {
-    if(module_alloc_size_list_free((unsigned long)module_region) == 0) {
-        return;
-    }
-    if((((unsigned long)module_region) & 0xE0000000) == 0xC0000000) {
-        vfree(module_region);
-        return;
-    }
-    return;
-}
-#endif/*--- #else  ---*//*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
-
 
 int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 {
@@ -101,13 +67,13 @@ int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 #if defined(CONFIG_AVM_ENHANCED)
-    if((u32)location & 0x3) {
-        /*--- supress unaligned trap-handling ---*/
-        u32 tmp = extract_unaligned_dword(location);
-        set_unaligned_dword(location, tmp + v);
-    } else 
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-        *location += v;
+	if ((u32)location & 0x3) {
+		/*--- supress unaligned trap-handling ---*/
+		u32 tmp = extract_unaligned_dword(location);
+		set_unaligned_dword(location, tmp + v);
+	} else
+#endif /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+		*location += v;
 	return 0;
 }
 
@@ -120,9 +86,8 @@ static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 	}
 
 	if ((v & 0xf0000000) != (((unsigned long)location + 4) & 0xf0000000)) {
-		printk(KERN_ERR
-		       "module %s: addr 0x%08lx relocation overflow at location 0x%08lx\n",
-		       me->name, (unsigned long)v, (unsigned long)location);
+		pr_err("module %s: relocation overflow\n",
+		       me->name);
 		return -ENOEXEC;
 	}
 
@@ -230,13 +195,62 @@ out_danger:
 	return -ENOEXEC;
 }
 
+static int apply_r_mips_pc_rel(struct module *me, u32 *location, Elf_Addr v,
+			       unsigned bits)
+{
+	unsigned long mask = GENMASK(bits - 1, 0);
+	unsigned long se_bits;
+	long offset;
+
+	if (v % 4) {
+		pr_err("module %s: dangerous R_MIPS_PC%u REL relocation\n",
+		       me->name, bits);
+		return -ENOEXEC;
+	}
+
+	/* retrieve & sign extend implicit addend */
+	offset = *location & mask;
+	offset |= (offset & BIT(bits - 1)) ? ~mask : 0;
+
+	offset += ((long)v - (long)location) >> 2;
+
+	/* check the sign bit onwards are identical - ie. we didn't overflow */
+	se_bits = (offset & BIT(bits - 1)) ? ~0ul : 0;
+	if ((offset & ~mask) != (se_bits & ~mask)) {
+		pr_err("module %s: relocation overflow\n", me->name);
+		return -ENOEXEC;
+	}
+
+	*location = (*location & ~mask) | (offset & mask);
+
+	return 0;
+}
+
+static int apply_r_mips_pc16_rel(struct module *me, u32 *location, Elf_Addr v)
+{
+	return apply_r_mips_pc_rel(me, location, v, 16);
+}
+
+static int apply_r_mips_pc21_rel(struct module *me, u32 *location, Elf_Addr v)
+{
+	return apply_r_mips_pc_rel(me, location, v, 21);
+}
+
+static int apply_r_mips_pc26_rel(struct module *me, u32 *location, Elf_Addr v)
+{
+	return apply_r_mips_pc_rel(me, location, v, 26);
+}
+
 static int (*reloc_handlers_rel[]) (struct module *me, u32 *location,
 				Elf_Addr v) = {
 	[R_MIPS_NONE]		= apply_r_mips_none,
 	[R_MIPS_32]		= apply_r_mips_32_rel,
 	[R_MIPS_26]		= apply_r_mips_26_rel,
 	[R_MIPS_HI16]		= apply_r_mips_hi16_rel,
-	[R_MIPS_LO16]		= apply_r_mips_lo16_rel
+	[R_MIPS_LO16]		= apply_r_mips_lo16_rel,
+	[R_MIPS_PC16]		= apply_r_mips_pc16_rel,
+	[R_MIPS_PC21_S2]	= apply_r_mips_pc21_rel,
+	[R_MIPS_PC26_S2]	= apply_r_mips_pc26_rel,
 };
 
 int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
@@ -244,9 +258,10 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		   struct module *me)
 {
 	Elf_Mips_Rel *rel = (void *) sechdrs[relsec].sh_addr;
+	int (*handler)(struct module *me, u32 *location, Elf_Addr v);
 	Elf_Sym *sym;
 	u32 *location;
-	unsigned int i;
+	unsigned int i, type;
 	Elf_Addr v;
 	int res;
 
@@ -261,23 +276,32 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (IS_ERR_VALUE(sym->st_value)) {
+		if (sym->st_value >= -MAX_ERRNO) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;
-			printk(KERN_WARNING "%s: Unknown symbol %s\n",
-			       me->name, strtab + sym->st_name);
+			pr_warn("%s: Unknown symbol %s\n",
+				me->name, strtab + sym->st_name);
 			return -ENOENT;
 		}
 
-		v = sym->st_value;
+		type = ELF_MIPS_R_TYPE(rel[i]);
 
-		res = reloc_handlers_rel[ELF_MIPS_R_TYPE(rel[i])](me, location, v);
-		if (res) {
-            printk(KERN_ERR "failed on symbol %s\n",
-                    strtab + sym->st_name);
+		if (type < ARRAY_SIZE(reloc_handlers_rel))
+			handler = reloc_handlers_rel[type];
+		else
+			handler = NULL;
+
+		if (!handler) {
+			pr_err("%s: Unknown relocation type %u\n",
+			       me->name, type);
+			return -EINVAL;
+		}
+
+		v = sym->st_value;
+		res = handler(me, location, v);
+		if (res)
 			return res;
-        }
 	}
 
 	/*

@@ -10,12 +10,6 @@
 #ifndef _LINUX_GENERIC_CT_H
 #define _LINUX_GENERIC_CT_H
 
-#include <linux/kconfig.h>
-#ifdef CONFIG_AVM_GENERIC_CONNTRACK
-/* temporary compat define for old network source */
-#define CONFIG_GENERIC_CONNTRACK
-#endif
-
 enum generic_ct_dir {
 	GENERIC_CT_DIR_ORIGINAL = 0,
 	GENERIC_CT_DIR_REPLY = 1,
@@ -27,9 +21,12 @@ struct generic_ct;
 struct generic_ct_ops {
 	void (*destroy)(struct generic_ct *);
 	/* set session id, NULL means: clear session id */
-	void (*sessionid_set)(struct generic_ct *, enum generic_ct_dir,  void *);
+	void (*sessionid_set)(struct generic_ct *,
+			      enum generic_ct_dir,
+			      void *);
 	/* get session id, NULL means: no session id */
-	void *(*sessionid_get)(struct generic_ct *, enum generic_ct_dir);
+	void *(*sessionid_get)(struct generic_ct *,
+			       enum generic_ct_dir);
 };
 
 struct generic_ct {
@@ -40,8 +37,8 @@ struct generic_ct {
 
 extern void generic_ct_init(void);
 extern struct generic_ct *generic_ct_create(void *ct,
-                                            struct generic_ct_ops *ops,
-                                            gfp_t gfp_mask);
+					    struct generic_ct_ops *ops,
+					    gfp_t gfp_mask);
 extern void generic_ct_destroy(struct generic_ct *ct);
 
 static inline void generic_ct_put(struct generic_ct *ct)
@@ -61,15 +58,15 @@ static inline struct generic_ct *generic_ct_get(struct generic_ct *ct)
  * wrapper for ops
  */
 static inline void generic_ct_sessionid_set(struct generic_ct *ct,
-                                            enum generic_ct_dir dir,
-                                            void *sessid)
+					    enum generic_ct_dir dir,
+					    void *sessid)
 {
 	if (ct->ops && ct->ops->sessionid_set)
 		(*ct->ops->sessionid_set)(ct, dir, sessid);
 }
 
 static inline void *generic_ct_sessionid_get(struct generic_ct *ct,
-                                             enum generic_ct_dir dir)
+					     enum generic_ct_dir dir)
 {
 	if (ct->ops && ct->ops->sessionid_get)
 		return (*ct->ops->sessionid_get)(ct, dir);

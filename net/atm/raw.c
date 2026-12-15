@@ -25,7 +25,7 @@ static void atm_push_raw(struct atm_vcc *vcc, struct sk_buff *skb)
 		struct sock *sk = sk_atm(vcc);
 
 		skb_queue_tail(&sk->sk_receive_queue, skb);
-		sk->sk_data_ready(sk, skb->len);
+		sk->sk_data_ready(sk);
 	}
 }
 
@@ -60,8 +60,8 @@ int atm_init_aal0(struct atm_vcc *vcc)
 {
 	vcc->push = atm_push_raw;
 	vcc->pop = atm_pop_raw;
-#ifdef CONFIG_LTQ_OAM
-	vcc->push_oam = ifx_push_oam;
+#ifdef CONFIG_ATM_OAM
+	vcc->push_oam = push_oam;
 #else
 	vcc->push_oam = NULL;
 #endif
@@ -73,8 +73,8 @@ int atm_init_aal34(struct atm_vcc *vcc)
 {
 	vcc->push = atm_push_raw;
 	vcc->pop = atm_pop_raw;
-#ifdef CONFIG_LTQ_OAM
-	vcc->push_oam = ifx_push_oam;
+#ifdef CONFIG_ATM_OAM
+	vcc->push_oam = push_oam;
 #else
 	vcc->push_oam = NULL;
 #endif
@@ -86,8 +86,8 @@ int atm_init_aal5(struct atm_vcc *vcc)
 {
 	vcc->push = atm_push_raw;
 	vcc->pop = atm_pop_raw;
-#ifdef CONFIG_LTQ_OAM
-	vcc->push_oam = ifx_push_oam;
+#ifdef CONFIG_ATM_OAM
+	vcc->push_oam = push_oam;
 #else
 	vcc->push_oam = NULL;
 #endif
