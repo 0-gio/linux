@@ -2,10 +2,10 @@
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <net/sock.h>
-#include <linux/avm_pa.h>
 #include <linux/spinlock.h>
-#include <linux/avm_pa_hw.h>
-#include <linux/avm_pa_ifx_multiplexer.h>
+#include <avm/pa/avm_pa.h>
+#include <avm/pa/avm_pa_hw.h>
+#include <avm/net/ifx_avm_pa_multiplexer.h>
 
 #include <avmnet_config.h>
 
@@ -25,7 +25,7 @@ struct avm_pa_multiplexer_session {
 };
 
 
-static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session);
+static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session, struct sk_buff *skb);
 static int avm_pa_multiplexer_remove_one_session(struct avm_pa_session *avm_session);
 static int avm_pa_multiplexer_change_session(struct avm_pa_session *avm_session);
 static void avm_pa_multiplexer_remove_all_sessions( struct avm_hardware_pa_instance *hw_pa_instance );
@@ -41,7 +41,7 @@ static void check_stat(unsigned long dummy __attribute__((unused)));
 #endif
 
 static struct avm_hardware_pa avm_pa_multiplexer = {
-   .add_session               = avm_pa_multiplexer_add_session,
+   .add_session_skb           = avm_pa_multiplexer_add_session,
    .remove_session            = avm_pa_multiplexer_remove_one_session,
    .change_session            = avm_pa_multiplexer_change_session,
    .try_to_accelerate         = ifx_ppa_try_to_accelerate,
@@ -194,7 +194,7 @@ EXPORT_SYMBOL( filter_session_hook );
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session) {
+static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session, struct sk_buff *skb) {
     unsigned long hlock_flags;
     int i, res = AVM_PA_TX_ERROR_SESSION;
 
@@ -210,7 +210,7 @@ static int avm_pa_multiplexer_add_session(struct avm_pa_session *avm_session) {
         hw_pa_instance = pa_instance_array[i];
 
         if ( hw_pa_instance && hw_pa_instance->enabled && 
-           ( hw_pa_instance->add_session( avm_session ) == AVM_PA_TX_SESSION_ADDED )) {
+           ( hw_pa_instance->add_session( avm_session, skb ) == AVM_PA_TX_SESSION_ADDED )) {
 
             if ( atomic_add_return( 1, &multiplexer_session_array[ avm_session->session_handle ].valid) == 1) {
                 multiplexer_session_array[ avm_session->session_handle ].hw_pa_instance = hw_pa_instance;

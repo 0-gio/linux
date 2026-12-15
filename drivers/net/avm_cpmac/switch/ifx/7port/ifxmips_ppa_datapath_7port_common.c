@@ -25,6 +25,8 @@
 #include <asm/string.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
+#include <linux/mii.h>
+#include <avm/net/net.h>
 
 /*
  *  Chip Specific Head File
@@ -42,15 +44,16 @@
 #include <switch_api/ifx_ethsw_api.h>
 #include <switch_api/ifx_ethsw_flow_core.h>
 
-#include <net/ifx_ppa_api.h>
-#include <net/ifx_ppa_stack_al.h>
-#include <net/ifx_ppa_api_directpath.h>
-#include <net/ifx_ppa_ppe_hal.h>
+#include <avm/net/ifx_ppa_api.h>
+#include <avm/net/ifx_ppa_stack_al.h>
+#include <avm/net/ifx_ppa_api_directpath.h>
+#include <avm/net/ifx_ppa_ppe_hal.h>
 
 #include <avmnet_config.h>
 
 #include "../common/swi_ifx_common.h"
 #include "../common/ifx_ppe_drv_wrapper.h"
+#include "../common/ifx_ppa_datapath.h"
 #include "swi_7port.h"
 #include "swi_7port.h"
 #include "ifxmips_ppa_datapath_7port_common.h"
@@ -1178,6 +1181,28 @@ int ifx_ppa_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
     {
     case SIOCETHTOOL:
         return ethtool_ioctl(dev, ifr);
+
+    /* IOCTLs to control WLAN-Offload-Target (Reset/MDIO) */
+    case SIOCGMIIREG: {
+        unsigned int cpmac_magpie_mdio_read(unsigned short regadr, unsigned short phyadr);
+        struct mii_ioctl_data *mii_data = if_mii(ifr);
+
+        mii_data->val_out = cpmac_magpie_mdio_read(mii_data->reg_num, mii_data->phy_id);
+    }
+        break;
+    case SIOCSMIIREG: {
+        void cpmac_magpie_mdio_write(unsigned short regadr, unsigned short phyadr, unsigned short data);
+        struct mii_ioctl_data *mii_data = if_mii(ifr);
+
+        cpmac_magpie_mdio_write(mii_data->reg_num, mii_data->phy_id, mii_data->val_in);
+    }
+        break;
+    case SCORPION_RESET: {
+        void cpmac_magpie_reset(enum avm_cpmac_magpie_reset value);
+        cpmac_magpie_reset(CPMAC_MAGPIE_RESET_PULSE);
+    }
+        break;
+
     default:
         return -EOPNOTSUPP;
     }

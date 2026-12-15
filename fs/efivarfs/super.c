@@ -1,19 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2012 Red Hat, Inc.
  * Copyright (C) 2012 Jeremy Kerr <jeremy.kerr@canonical.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/ctype.h>
 #include <linux/efi.h>
 #include <linux/fs.h>
-#include <linux/fs_context.h>
 #include <linux/module.h>
 #include <linux/pagemap.h>
 #include <linux/ucs2_string.h>
 #include <linux/slab.h>
 #include <linux/magic.h>
-#include <linux/printk.h>
 
 #include "internal.h"
 
@@ -28,7 +29,10 @@ static const struct super_operations efivarfs_ops = {
 	.statfs = simple_statfs,
 	.drop_inode = generic_delete_inode,
 	.evict_inode = efivarfs_evict_inode,
+	.show_options = generic_show_options,
 };
+
+static struct super_block *efivarfs_sb;
 
 /*
  * Compare two efivarfs file names.
@@ -41,7 +45,8 @@ static const struct super_operations efivarfs_ops = {
  * So we need to perform a case-sensitive match on part 1 and a
  * case-insensitive match on part 2.
  */
-static int efivarfs_d_compare(const struct dentry *dentry,
+static int efivarfs_d_compare(const struct dentry *parent,
+			      const struct dentry *dentry,
 			      unsigned int len, const char *str,
 			      const struct qstr *name)
 {
@@ -60,7 +65,7 @@ static int efivarfs_d_compare(const struct dentry *dentry,
 
 static int efivarfs_d_hash(const struct dentry *dentry, struct qstr *qstr)
 {
-	unsigned long hash = init_name_hash(dentry);
+	unsigned long hash = init_name_hash();
 	const unsigned char *s = qstr->name;
 	unsigned int len = qstr->len;
 
@@ -93,7 +98,7 @@ static struct dentry *efivarfs_alloc_dentry(struct dentry *parent, char *name)
 	q.name = name;
 	q.len = strlen(name);
 
-	err = efivarfs_d_hash(parent, &q);
+	err = efivarfs_d_hash(NULL, &q);
 	if (err)
 		return ERR_PTR(err);
 
@@ -156,18 +161,16 @@ static int efivarfs_callback(efi_char16_t *name16, efi_guid_t vendor,
 		goto fail_inode;
 	}
 
-	efivar_entry_size(entry, &size);
-	err = efivar_entry_add(entry, &efivarfs_list);
-	if (err)
-		goto fail_inode;
-
 	/* copied by the above to local storage in the dentry. */
 	kfree(name);
 
-	inode_lock(inode);
+	efivar_entry_size(entry, &size);
+	efivar_entry_add(entry, &efivarfs_list);
+
+	mutex_lock(&inode->i_mutex);
 	inode->i_private = entry;
 	i_size_write(inode, size + sizeof(entry->var.Attributes));
-	inode_unlock(inode);
+	mutex_unlock(&inode->i_mutex);
 	d_add(dentry, inode);
 
 	return 0;
@@ -183,30 +186,26 @@ fail:
 
 static int efivarfs_destroy(struct efivar_entry *entry, void *data)
 {
-	int err = efivar_entry_remove(entry);
-
-	if (err)
-		return err;
+	efivar_entry_remove(entry);
 	kfree(entry);
 	return 0;
 }
 
-static int efivarfs_fill_super(struct super_block *sb, struct fs_context *fc)
+static int efivarfs_fill_super(struct super_block *sb, void *data, int silent)
 {
 	struct inode *inode = NULL;
 	struct dentry *root;
 	int err;
 
+	efivarfs_sb = sb;
+
 	sb->s_maxbytes          = MAX_LFS_FILESIZE;
-	sb->s_blocksize         = PAGE_SIZE;
-	sb->s_blocksize_bits    = PAGE_SHIFT;
+	sb->s_blocksize         = PAGE_CACHE_SIZE;
+	sb->s_blocksize_bits    = PAGE_CACHE_SHIFT;
 	sb->s_magic             = EFIVARFS_MAGIC;
 	sb->s_op                = &efivarfs_ops;
 	sb->s_d_op		= &efivarfs_d_ops;
 	sb->s_time_gran         = 1;
-
-	if (!efivar_supports_writes())
-		sb->s_flags |= SB_RDONLY;
 
 	inode = efivarfs_get_inode(sb, NULL, S_IFDIR | 0755, 0, true);
 	if (!inode)
@@ -220,42 +219,24 @@ static int efivarfs_fill_super(struct super_block *sb, struct fs_context *fc)
 
 	INIT_LIST_HEAD(&efivarfs_list);
 
-	err = efivar_init(efivarfs_callback, (void *)sb, true, &efivarfs_list);
+	err = efivar_init(efivarfs_callback, (void *)sb, false,
+			  true, &efivarfs_list);
 	if (err)
 		__efivar_entry_iter(efivarfs_destroy, &efivarfs_list, NULL, NULL);
 
 	return err;
 }
 
-static int efivarfs_get_tree(struct fs_context *fc)
+static struct dentry *efivarfs_mount(struct file_system_type *fs_type,
+				    int flags, const char *dev_name, void *data)
 {
-	return get_tree_single(fc, efivarfs_fill_super);
-}
-
-static int efivarfs_reconfigure(struct fs_context *fc)
-{
-	if (!efivar_supports_writes() && !(fc->sb_flags & SB_RDONLY)) {
-		pr_err("Firmware does not support SetVariableRT. Can not remount with rw\n");
-		return -EINVAL;
-	}
-
-	return 0;
-}
-
-static const struct fs_context_operations efivarfs_context_ops = {
-	.get_tree	= efivarfs_get_tree,
-	.reconfigure	= efivarfs_reconfigure,
-};
-
-static int efivarfs_init_fs_context(struct fs_context *fc)
-{
-	fc->ops = &efivarfs_context_ops;
-	return 0;
+	return mount_single(fs_type, flags, data, efivarfs_fill_super);
 }
 
 static void efivarfs_kill_sb(struct super_block *sb)
 {
 	kill_litter_super(sb);
+	efivarfs_sb = NULL;
 
 	/* Remove all entries and destroy */
 	__efivar_entry_iter(efivarfs_destroy, &efivarfs_list, NULL, NULL);
@@ -264,12 +245,15 @@ static void efivarfs_kill_sb(struct super_block *sb)
 static struct file_system_type efivarfs_type = {
 	.owner   = THIS_MODULE,
 	.name    = "efivarfs",
-	.init_fs_context = efivarfs_init_fs_context,
+	.mount   = efivarfs_mount,
 	.kill_sb = efivarfs_kill_sb,
 };
 
 static __init int efivarfs_init(void)
 {
+	if (!efi_enabled(EFI_RUNTIME_SERVICES))
+		return -ENODEV;
+
 	if (!efivars_kobject())
 		return -ENODEV;
 

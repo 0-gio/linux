@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * zfcp device driver
  *
@@ -27,8 +26,7 @@ void zfcp_unit_scsi_scan(struct zfcp_unit *unit)
 	lun = scsilun_to_int((struct scsi_lun *) &unit->fcp_lun);
 
 	if (rport && rport->port_state == FC_PORTSTATE_ONLINE)
-		scsi_scan_target(&rport->dev, 0, rport->scsi_target_id, lun,
-				 SCSI_SCAN_MANUAL);
+		scsi_scan_target(&rport->dev, 0, rport->scsi_target_id, lun, 1);
 }
 
 static void zfcp_unit_scsi_scan_work(struct work_struct *work)
@@ -111,9 +109,9 @@ static void zfcp_unit_release(struct device *dev)
 }
 
 /**
- * zfcp_unit_add - add unit to unit list of a port.
+ * zfcp_unit_enqueue - enqueue unit to unit list of a port.
  * @port: pointer to port where unit is added
- * @fcp_lun: FCP LUN of unit to be added
+ * @fcp_lun: FCP LUN of unit to be enqueued
  * Returns: 0 success
  *
  * Sets up some unit internal structures and creates sysfs entry.
@@ -255,9 +253,9 @@ int zfcp_unit_remove(struct zfcp_port *port, u64 fcp_lun)
 		scsi_device_put(sdev);
 	}
 
-	device_unregister(&unit->dev);
+	put_device(&unit->dev);
 
-	put_device(&unit->dev); /* undo _zfcp_unit_find() */
+	device_unregister(&unit->dev);
 
 	return 0;
 }

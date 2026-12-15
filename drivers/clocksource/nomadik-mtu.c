@@ -1,8 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2008 STMicroelectronics
  * Copyright (C) 2010 Alessandro Rubini
  * Copyright (C) 2010 Linus Walleij for ST-Ericsson
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2, as
+ * published by the Free Software Foundation.
  */
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -66,6 +69,7 @@ static u32 clk_prescale;
 static u32 nmdk_cycle;		/* write-once */
 static struct delay_timer mtu_delay_timer;
 
+#ifdef CONFIG_CLKSRC_NOMADIK_MTU_SCHED_CLOCK
 /*
  * Override the global weak sched_clock symbol with this
  * local implementation which uses the clocksource to get some
@@ -78,6 +82,7 @@ static u64 notrace nomadik_read_sched_clock(void)
 
 	return -readl(mtu_base + MTU_VAL(0));
 }
+#endif
 
 static unsigned long nmdk_timer_read_current_timer(void)
 {
@@ -181,12 +186,17 @@ static irqreturn_t nmdk_timer_interrupt(int irq, void *dev_id)
 	return IRQ_HANDLED;
 }
 
-static int __init nmdk_timer_init(void __iomem *base, int irq,
+static struct irqaction nmdk_timer_irq = {
+	.name		= "Nomadik Timer Tick",
+	.flags		= IRQF_TIMER,
+	.handler	= nmdk_timer_interrupt,
+	.dev_id		= &nmdk_clkevt,
+};
+
+static void __init nmdk_timer_init(void __iomem *base, int irq,
 				   struct clk *pclk, struct clk *clk)
 {
 	unsigned long rate;
-	int ret;
-	int min_ticks;
 
 	mtu_base = base;
 
@@ -195,8 +205,7 @@ static int __init nmdk_timer_init(void __iomem *base, int irq,
 
 	/*
 	 * Tick rate is 2.4MHz for Nomadik and 2.4Mhz, 100MHz or 133 MHz
-	 * for ux500, and in one specific Ux500 case 32768 Hz.
-	 *
+	 * for ux500.
 	 * Use a divide-by-16 counter if the tick rate is more than 32MHz.
 	 * At 32 MHz, the timer (with 32 bit counter) can be programmed
 	 * to wake-up at a max 127s a head in time. Dividing a 2.4 MHz timer
@@ -217,36 +226,27 @@ static int __init nmdk_timer_init(void __iomem *base, int irq,
 	/* Timer 0 is the free running clocksource */
 	nmdk_clksrc_reset();
 
-	ret = clocksource_mmio_init(mtu_base + MTU_VAL(0), "mtu_0",
-				    rate, 200, 32, clocksource_mmio_readl_down);
-	if (ret) {
-		pr_err("timer: failed to initialize clock source %s\n", "mtu_0");
-		return ret;
-	}
+	if (clocksource_mmio_init(mtu_base + MTU_VAL(0), "mtu_0",
+			rate, 200, 32, clocksource_mmio_readl_down))
+		pr_err("timer: failed to initialize clock source %s\n",
+		       "mtu_0");
 
+#ifdef CONFIG_CLKSRC_NOMADIK_MTU_SCHED_CLOCK
 	sched_clock_register(nomadik_read_sched_clock, 32, rate);
+#endif
 
 	/* Timer 1 is used for events, register irq and clockevents */
-	if (request_irq(irq, nmdk_timer_interrupt, IRQF_TIMER,
-			"Nomadik Timer Tick", &nmdk_clkevt))
-		pr_err("%s: request_irq() failed\n", "Nomadik Timer Tick");
+	setup_irq(irq, &nmdk_timer_irq);
 	nmdk_clkevt.cpumask = cpumask_of(0);
 	nmdk_clkevt.irq = irq;
-	if (rate < 100000)
-		min_ticks = 5;
-	else
-		min_ticks = 2;
-	clockevents_config_and_register(&nmdk_clkevt, rate, min_ticks,
-					0xffffffffU);
+	clockevents_config_and_register(&nmdk_clkevt, rate, 2, 0xffffffffU);
 
 	mtu_delay_timer.read_current_timer = &nmdk_timer_read_current_timer;
 	mtu_delay_timer.freq = rate;
 	register_current_timer_delay(&mtu_delay_timer);
-
-	return 0;
 }
 
-static int __init nmdk_timer_of_init(struct device_node *node)
+static void __init nmdk_timer_of_init(struct device_node *node)
 {
 	struct clk *pclk;
 	struct clk *clk;
@@ -254,30 +254,22 @@ static int __init nmdk_timer_of_init(struct device_node *node)
 	int irq;
 
 	base = of_iomap(node, 0);
-	if (!base) {
-		pr_err("Can't remap registers\n");
-		return -ENXIO;
-	}
+	if (!base)
+		panic("Can't remap registers");
 
 	pclk = of_clk_get_by_name(node, "apb_pclk");
-	if (IS_ERR(pclk)) {
-		pr_err("could not get apb_pclk\n");
-		return PTR_ERR(pclk);
-	}
+	if (IS_ERR(pclk))
+		panic("could not get apb_pclk");
 
 	clk = of_clk_get_by_name(node, "timclk");
-	if (IS_ERR(clk)) {
-		pr_err("could not get timclk\n");
-		return PTR_ERR(clk);
-	}
+	if (IS_ERR(clk))
+		panic("could not get timclk");
 
 	irq = irq_of_parse_and_map(node, 0);
-	if (irq <= 0) {
-		pr_err("Can't parse IRQ\n");
-		return -EINVAL;
-	}
+	if (irq <= 0)
+		panic("Can't parse IRQ");
 
-	return nmdk_timer_init(base, irq, pclk, clk);
+	nmdk_timer_init(base, irq, pclk, clk);
 }
-TIMER_OF_DECLARE(nomadik_mtu, "st,nomadik-mtu",
+CLOCKSOURCE_OF_DECLARE(nomadik_mtu, "st,nomadik-mtu",
 		       nmdk_timer_of_init);

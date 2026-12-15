@@ -32,10 +32,6 @@ static struct notifier_block vlan_notifier_block __read_mostly = {
     .notifier_call = vlan_device_event,
 };
 
-#define MAX_PORTS 10
-unsigned int port_open[MAX_PORTS];
-DEFINE_SPINLOCK(port_open_lock);
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_vlan_master_init(avmnet_module_t *this)
@@ -54,9 +50,6 @@ int avmnet_vlan_master_init(avmnet_module_t *this)
     sema_init(&(my_ctx->lock), 1);
 
     this->priv = my_ctx;
-    for(i = 0; i < ARRAY_SIZE(port_open); ++i){
-        port_open[i] = 0;
-    }
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->init(this->children[i]);
@@ -75,7 +68,6 @@ int avmnet_vlan_master_init(avmnet_module_t *this)
 static int setup_children(avmnet_module_t *this)
 {
     int i, result;
-    bool was_up;
     struct avmnet_vlan_master_context *ctx;
 
     ctx = (struct avmnet_vlan_master_context *) this->priv;
@@ -95,19 +87,10 @@ static int setup_children(avmnet_module_t *this)
     ctx->setup_done = 1;
 
     /* change name of master device */
-    rtnl_lock();
     memcpy(ctx->oldname, ctx->master->master_dev->name, IFNAMSIZ);
-    was_up = false;
-    if(ctx->master->master_dev->flags & IFF_UP){
-        was_up = true;
-        (void) dev_close(ctx->master->master_dev);
-    }
 
+    rtnl_lock();
     result = dev_change_name(ctx->master->master_dev, "vlan_master%d");
-
-    if(was_up){
-        (void) dev_open(ctx->master->master_dev);
-    }
     rtnl_unlock();
 
     if(result != 0){
@@ -124,7 +107,7 @@ static int setup_children(avmnet_module_t *this)
         }
     }
 
-    result = avmnet_create_netdevices(avmnet_create_vlan);
+    result = avmnet_create_netdevices();
     if(result != 0){
         /* FIXME: BUG()? */
         goto err_out;
@@ -331,65 +314,6 @@ void avmnet_vlan_master_status_changed(avmnet_module_t *this, avmnet_module_t *c
 
     return;
 }
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int __maybe_unused get_port_idx(avmnet_device_t *avm_dev)
-{
-    int idx;
-
-    for(idx = 0; idx < avmnet_hw_config_entry->nr_avm_devices; ++idx){
-        if(avm_dev == avmnet_hw_config_entry->avm_devices[idx]){
-            break;
-        }
-    }
-
-    if(idx >= avmnet_hw_config_entry->nr_avm_devices){
-        idx = -1;
-    }
-
-    return idx;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static void check_port_states(avmnet_module_t *this __maybe_unused)
-{
-    unsigned int idx;
-    avmnet_module_t *phy;
-    avmnet_device_t *avm_dev;
-
-    for(idx = 0; idx < avmnet_hw_config_entry->nr_avm_devices; ++idx){
-        avm_dev = avmnet_hw_config_entry->avm_devices[idx];
-
-        BUG_ON(avm_dev == NULL);
-
-        if(avm_dev->device == NULL){
-            AVMNET_TRC("[%s] avm_device %s has no device\n",
-                       __func__, avm_dev->device_name);
-            continue;
-        }
-
-        mb();
-        if(avm_dev->status.Details.powerup == port_open[idx]){
-            continue;
-        }
-
-        phy = get_phy_by_netdev(avm_dev->device);
-        if(phy == NULL){
-            AVMNET_ERR("[%s] No PHY module for avm_device %s(%s)\n",
-                       __func__, avm_dev->device_name, avm_dev->device->name);
-            continue;
-        }
-
-        if(port_open[idx] != 0){
-            phy->powerup(phy);
-        } else {
-            phy->powerdown(phy);
-        }
-    }
-}
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_vlan_master_set_status(avmnet_module_t *this,
@@ -417,11 +341,6 @@ int avmnet_vlan_master_set_status(avmnet_module_t *this,
 
     old = device_id->status;
 
-    if (this->parent && this->parent->set_status)
-        this->parent->set_status(this->parent, device_id, status);
-    else
-        device_id->status = status;
-
     if(old.Status != status.Status){
         AVMNET_INFOTRC("[%s] status change for device %s\n",
                        __func__, device_id->device_name);
@@ -436,6 +355,7 @@ int avmnet_vlan_master_set_status(avmnet_module_t *this,
                 status.Details.flowcontrol, status.Details.fullduplex,
                 status.Details.speed);
 
+        device_id->status = status;
         avmnet_links_port_update(device_id);
     }
 
@@ -479,9 +399,6 @@ int avmnet_vlan_master_poll(avmnet_module_t *this)
             goto err_out;
         }
     }
-
-    /* check if LAN ports need to be powered up or down */
-    check_port_states(this);
 
     for(i = 0; i < this->num_children; ++i){
         if(this->children[i]->poll){
@@ -543,24 +460,40 @@ int avmnet_vlan_master_reinit(avmnet_module_t *this __maybe_unused)
 
     return 0;
 }
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int avmnet_vlan_child_handle_notifier(struct net_device *dev, bool up)
+{
+    avmnet_device_t *avm_dev;
+    avmnet_module_t *phy;
 
+    avm_dev = get_avmdev_by_netdev(dev);
+    phy = get_phy_by_netdev(dev);
+
+    if (!avm_dev) {
+        return -ENODEV;
+    }
+
+    if (!phy) {
+        AVMNET_WARN("[%s] No phy module found for dev %s", __func__, dev->name);
+        return -ENODEV;
+    }
+
+    if (up) {
+        return phy->powerup(phy);
+    } else {
+        return phy->powerdown(phy);
+    }
+}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int vlan_device_event(struct notifier_block *unused __maybe_unused,
                              unsigned long event,
                              void *ptr)
 {
-    struct net_device *dev;
+    struct net_device *dev = ptr;
     unsigned int idx;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,11,0)
-    struct netdev_notifier_info *info = ptr;
 
-    dev = info->dev;
-#else
-    dev = (struct net_device *) ptr;
-#endif
-
-    AVMNET_TRC("[%s] Event for device %s %p\n", __func__, dev->name, dev);
     for(idx = 0; idx < avmnet_hw_config_entry->nr_avm_devices; ++idx){
         if(dev == avmnet_hw_config_entry->avm_devices[idx]->device){
             break;
@@ -576,14 +509,12 @@ static int vlan_device_event(struct notifier_block *unused __maybe_unused,
 
     switch(event){
     case NETDEV_PRE_UP:
-        AVMNET_TRC("[%s] vlan port %d going up\n", __func__, idx);
-        port_open[idx] = 1;
-        mb();
+        AVMNET_TRC("[%s] vlan port %d (%s) going up\n", __func__, idx, dev->name);
+        avmnet_vlan_child_handle_notifier(dev, true);
         break;
     case NETDEV_DOWN:
-        AVMNET_TRC("[%s] vlan port %d going down\n", __func__, idx);
-        port_open[idx] = 0;
-        mb();
+        AVMNET_TRC("[%s] vlan port %d (%s) going down\n", __func__, idx, dev->name);
+        avmnet_vlan_child_handle_notifier(dev, false);
         break;
     default:
         break;

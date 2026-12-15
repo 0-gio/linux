@@ -42,16 +42,10 @@ int avmnet_set_macaddr(int device_nr, struct net_device *dev) {
 
     switch (device_nr) {
         case 0:
-            urlader_name = "maca";
-            break;
         case 1:
-            urlader_name = "macb";
-            break;
         case 2:
-            urlader_name = "usb_board_mac";
-            break;
         case 3:
-            urlader_name = "usb_rndis_mac";
+            urlader_name = "maca";
             break;
         case 4:
             urlader_name = "macdsl";
