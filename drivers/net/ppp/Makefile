@@ -2,6 +2,11 @@
 # Makefile for the Linux PPP network device drivers.
 #
 
+# AVM/TKL: MERGE fixed relative include paths
+LINUXINCLUDE +=  -Ifusiv_src/ikanos/fusiv_include/ap_code/inc \
+                -Ifusiv_src/ikanos/fusiv_include/drivers/inc \
+                -Ifusiv_src/ikanos/fusiv_drivers/ap_code 
+
 obj-$(CONFIG_PPP) += ppp_generic.o
 obj-$(CONFIG_PPP_ASYNC) += ppp_async.o
 obj-$(CONFIG_PPP_BSDCOMP) += bsd_comp.o
