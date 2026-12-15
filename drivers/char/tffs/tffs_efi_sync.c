@@ -1,6 +1,6 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
-#include <avm/tffs/tffs.h>
+#include <linux/tffs.h>
 #include <linux/efi.h>
 #include <linux/env.h>
 

@@ -30,12 +30,12 @@
 #include <linux/resource.h>
 #include <linux/device.h>
 #include <linux/platform_device.h>
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 #include <linux/spi/spi.h>
 #include <linux/spi/avalanche_spi.h>
 #include <linux/spi/spi_ticodec.h>
-#include <asm-arm/arch-avalanche/puma5/puma5_hardware.h>
-#include <asm-arm/arch-avalanche/puma5/puma5_spi.h>
+#include <arch-avalanche/puma5/puma5_hardware.h>
+#include <arch-avalanche/puma5/puma5_spi.h>
 
 #define MAX_PUMA5_SFI_CLIENTS 	4
 
@@ -79,7 +79,6 @@ struct avalanche_spi_platform_data puma5_spi_platform_data = {
         .deactivate_cs          = NULL, 
 		/* four our controller cs is taken care by framelength */
         .sysclk                 = AVALANCHE_DEFAULT_SYS_CLK,
-        .addr_mode              = AVALANCHE_SPI_3_BYTE_ADDR_MODE,
 };
 
 static struct resource puma5_spi_resources[] = {
@@ -183,7 +182,8 @@ static struct spi_board_info puma5_spi_board_info[] = {
  	/* This name is very important becoz the protocol or slave driver will probe
      * only using this name for hooking the driver to the corresponding device
 	 */
-        .modalias        = "spansion",
+        /*--- .modalias        = "spansion", ---*/
+        .modalias        = "macronix",
         .platform_data   = (void*)NULL,
 		.controller_data = &spansion_sfi_info, 
         .mode            = SPI_MODE_0,
@@ -196,7 +196,8 @@ static struct spi_board_info puma5_spi_board_info[] = {
  	/* This name is very important becoz the protocol or slave driver will probe
      * only using this name for hooking the driver to the corresponding device
 	 */
-        .modalias        = "spansion1",
+        /*--- .modalias        = "spansion1", ---*/
+        .modalias        = "macronix1",
         .platform_data   = (void*)NULL,
 		.controller_data = &spansion1_sfi_info, 
         .mode            = SPI_MODE_0,
@@ -250,7 +251,7 @@ static struct platform_device *spi_controller_devices[] __initdata = {
 
 
 
-static int puma5_spi_init(void)
+static __init int puma5_spi_init(void)
 {
 
 #ifdef CONFIG_SPI_TI_CODEC

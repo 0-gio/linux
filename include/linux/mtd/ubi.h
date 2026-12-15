@@ -21,19 +21,9 @@
 #ifndef __LINUX_UBI_H__
 #define __LINUX_UBI_H__
 
-#include <linux/ioctl.h>
+#include <asm/ioctl.h>
 #include <linux/types.h>
-#include <linux/scatterlist.h>
 #include <mtd/ubi-user.h>
-
-/* All voumes/LEBs */
-#define UBI_ALL -1
-
-/*
- * Maximum number of scatter gather list entries,
- * we use only 64 to have a lower memory foot print.
- */
-#define UBI_MAX_SG_COUNT 64
 
 /*
  * enum ubi_open_mode - UBI volume open mode constants.
@@ -41,14 +31,11 @@
  * UBI_READONLY: read-only mode
  * UBI_READWRITE: read-write mode
  * UBI_EXCLUSIVE: exclusive mode
- * UBI_METAONLY: modify only the volume meta-data,
- *  i.e. the data stored in the volume table, but not in any of volume LEBs.
  */
 enum {
 	UBI_READONLY = 1,
 	UBI_READWRITE,
-	UBI_EXCLUSIVE,
-	UBI_METAONLY
+	UBI_EXCLUSIVE
 };
 
 /**
@@ -100,7 +87,7 @@ enum {
  * physical eraseblock size and on how much bytes UBI headers consume. But
  * because of the volume alignment (@alignment), the usable size of logical
  * eraseblocks if a volume may be less. The following equation is true:
- *	@usable_leb_size = LEB size - (LEB size mod @alignment),
+ * 	@usable_leb_size = LEB size - (LEB size mod @alignment),
  * where LEB size is the logical eraseblock size defined by the UBI device.
  *
  * The alignment is multiple to the minimal flash input/output unit size or %1
@@ -124,35 +111,6 @@ struct ubi_volume_info {
 	const char *name;
 	dev_t cdev;
 };
-
-/**
- * struct ubi_sgl - UBI scatter gather list data structure.
- * @list_pos: current position in @sg[]
- * @page_pos: current position in @sg[@list_pos]
- * @sg: the scatter gather list itself
- *
- * ubi_sgl is a wrapper around a scatter list which keeps track of the
- * current position in the list and the current list item such that
- * it can be used across multiple ubi_leb_read_sg() calls.
- */
-struct ubi_sgl {
-	int list_pos;
-	int page_pos;
-	struct scatterlist sg[UBI_MAX_SG_COUNT];
-};
-
-/**
- * ubi_sgl_init - initialize an UBI scatter gather list data structure.
- * @usgl: the UBI scatter gather struct itself
- *
- * Please note that you still have to use sg_init_table() or any adequate
- * function to initialize the unterlaying struct scatterlist.
- */
-static inline void ubi_sgl_init(struct ubi_sgl *usgl)
-{
-	usgl->list_pos = 0;
-	usgl->page_pos = 0;
-}
 
 /**
  * struct ubi_device_info - UBI device description data structure.
@@ -197,14 +155,12 @@ struct ubi_device_info {
 };
 
 /*
- * Volume notification types.
- * @UBI_VOLUME_ADDED: a volume has been added (an UBI device was attached or a
- *                    volume was created)
- * @UBI_VOLUME_REMOVED: a volume has been removed (an UBI device was detached
- *			or a volume was removed)
- * @UBI_VOLUME_RESIZED: a volume has been re-sized
- * @UBI_VOLUME_RENAMED: a volume has been re-named
- * @UBI_VOLUME_UPDATED: data has been written to a volume
+ * enum - volume notification types.
+ * @UBI_VOLUME_ADDED: volume has been added
+ * @UBI_VOLUME_REMOVED: start volume volume
+ * @UBI_VOLUME_RESIZED: volume size has been re-sized
+ * @UBI_VOLUME_RENAMED: volume name has been re-named
+ * @UBI_VOLUME_UPDATED: volume name has been updated
  *
  * These constants define which type of event has happened when a volume
  * notification function is invoked.
@@ -249,18 +205,15 @@ int ubi_unregister_volume_notifier(struct notifier_block *nb);
 void ubi_close_volume(struct ubi_volume_desc *desc);
 int ubi_leb_read(struct ubi_volume_desc *desc, int lnum, char *buf, int offset,
 		 int len, int check);
-int ubi_leb_read_sg(struct ubi_volume_desc *desc, int lnum, struct ubi_sgl *sgl,
-		   int offset, int len, int check);
 int ubi_leb_write(struct ubi_volume_desc *desc, int lnum, const void *buf,
-		  int offset, int len);
+		  int offset, int len, int dtype);
 int ubi_leb_change(struct ubi_volume_desc *desc, int lnum, const void *buf,
-		   int len);
+		   int len, int dtype);
 int ubi_leb_erase(struct ubi_volume_desc *desc, int lnum);
 int ubi_leb_unmap(struct ubi_volume_desc *desc, int lnum);
-int ubi_leb_map(struct ubi_volume_desc *desc, int lnum);
+int ubi_leb_map(struct ubi_volume_desc *desc, int lnum, int dtype);
 int ubi_is_mapped(struct ubi_volume_desc *desc, int lnum);
 int ubi_sync(int ubi_num);
-int ubi_flush(int ubi_num, int vol_id, int lnum);
 
 /*
  * This function is the same as the 'ubi_leb_read()' function, but it does not
@@ -273,12 +226,23 @@ static inline int ubi_read(struct ubi_volume_desc *desc, int lnum, char *buf,
 }
 
 /*
- * This function is the same as the 'ubi_leb_read_sg()' function, but it does
- * not provide the checking capability.
+ * This function is the same as the 'ubi_leb_write()' functions, but it does
+ * not have the data type argument.
  */
-static inline int ubi_read_sg(struct ubi_volume_desc *desc, int lnum,
-			      struct ubi_sgl *sgl, int offset, int len)
+static inline int ubi_write(struct ubi_volume_desc *desc, int lnum,
+			    const void *buf, int offset, int len)
 {
-	return ubi_leb_read_sg(desc, lnum, sgl, offset, len, 0);
+	return ubi_leb_write(desc, lnum, buf, offset, len, UBI_UNKNOWN);
 }
+
+/*
+ * This function is the same as the 'ubi_leb_change()' functions, but it does
+ * not have the data type argument.
+ */
+static inline int ubi_change(struct ubi_volume_desc *desc, int lnum,
+				    const void *buf, int len)
+{
+	return ubi_leb_change(desc, lnum, buf, len, UBI_UNKNOWN);
+}
+
 #endif /* !__LINUX_UBI_H__ */

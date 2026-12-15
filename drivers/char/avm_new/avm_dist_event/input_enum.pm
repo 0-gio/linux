@@ -469,7 +469,6 @@ $enum{wlan_info_special} = {
 		{ "name" => "STATUS_WPS_START", "value" => "4" },
 		{ "name" => "STATUS_WPS_DISCOVERY", "value" => "5" },
 		{ "name" => "STATUS_WPS_OVERLAP", "value" => "6" },
-		{ "name" => "STATUS_WPS_STOP", "value" => "7" },
         ]
 };
 $enum{wlan_sm_states} = {

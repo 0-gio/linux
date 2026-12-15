@@ -47,7 +47,7 @@
  * 
  *******************************************************************************/
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 /* If PAL_SYS_WDT_NO_DEFAULT is defined then we should not use 
  * macros defined below. Instead use the macros defined in
@@ -197,36 +197,27 @@ INT32 PAL_sysWdtimerKick(void)
  ***************************************************************************/ 
 static INT32 write_kick_reg(UINT32 kick_value)
 {
-    unsigned long flags;
-    int ret = WDTIMER_RET_ERR;
-    unsigned int stage = 1;
-
-    local_irq_save(flags);
-
     p_wdtimer->kick_lock = PAL_SYS_WDT_KICK_LOCK_1ST_STAGE;      /* Unlocking 1st stage. */
 
     if( (p_wdtimer->kick_lock & PAL_SYS_WDT_KICK_LOCK_STATE) == 0x1) 
     {
-        ++stage;
         p_wdtimer->kick_lock = PAL_SYS_WDT_KICK_LOCK_2ND_STAGE; /* Unlocking 2nd stage. */
 
         if( (p_wdtimer->kick_lock & PAL_SYS_WDT_KICK_LOCK_STATE) == 0x3)
         {
-            p_wdtimer->kick  = kick_value;
-            ret = WDTIMER_RET_OK;
+               p_wdtimer->kick  = kick_value;
+               return WDTIMER_RET_OK;
+        }
+        else
+        {
+            return WDTIMER_RET_ERR; /*2nd stage unlocking failed. */
         }
     }
-
-    if (ret != WDTIMER_RET_OK) {
-        pr_err("[%lu]%s kick %x failed prescale=%x change=%x (%ust-stage unlocking failed)\n",
-                jiffies, __func__, p_wdtimer->kick, p_wdtimer->prescale,
-                p_wdtimer->change, stage);
+    else
+    {
+        return WDTIMER_RET_ERR; /*1st  stage unlocking failed. */
     }
-
-    local_irq_restore(flags);
-
-    return ret;
-}
+}   
 
 
 /****************************************************************************
@@ -236,33 +227,27 @@ static INT32 write_kick_reg(UINT32 kick_value)
  ***************************************************************************/ 
 static INT32 write_prescale_reg(UINT32 prescale_value)
 {
-    unsigned long flags;
-    int ret = WDTIMER_RET_ERR;
-    unsigned int stage = 1;
-
-    local_irq_save(flags);
-
     p_wdtimer->prescale_lock = PAL_SYS_WDT_PRESCALE_LOCK_1ST_STAGE;      /* Unlocking 1st stage. */
 
-    if( (p_wdtimer->prescale_lock & PAL_SYS_WDT_PRESCALE_LOCK_STATE) == 0x1)
-    {
-        ++stage;
+    if( (p_wdtimer->prescale_lock & PAL_SYS_WDT_PRESCALE_LOCK_STATE) == 0x1) 
+    {       
         p_wdtimer->prescale_lock = PAL_SYS_WDT_PRESCALE_LOCK_2ND_STAGE; /* Unlocking 2nd stage. */
 
         if( (p_wdtimer->prescale_lock & PAL_SYS_WDT_PRESCALE_LOCK_STATE) == 0x3)
         {
                p_wdtimer->prescale  = prescale_value;
-               ret = WDTIMER_RET_OK;
+               return WDTIMER_RET_OK;
+        }
+        else
+        {
+            return WDTIMER_RET_ERR; /*2nd stage unlocking failed. */
         }
     }
-
-    if (ret != WDTIMER_RET_OK)
-        pr_err("[%lu]%s failed (%ust-stage unlocking failed)\n", jiffies, __func__, stage);
-
-    local_irq_restore(flags);
-
-    return ret;
-}
+    else
+    {
+        return WDTIMER_RET_ERR; /*1st  stage unlocking failed. */
+    }
+}   
 
 /****************************************************************************
  * FUNCTION: write_change_reg
@@ -271,33 +256,27 @@ static INT32 write_prescale_reg(UINT32 prescale_value)
  ***************************************************************************/ 
 static INT32 write_change_reg(UINT32 initial_timer_value)
 {
-    unsigned long flags;
-    int ret = WDTIMER_RET_ERR;
-    unsigned int stage = 1;
-
-    local_irq_save(flags);
-
     p_wdtimer->change_lock = PAL_SYS_WDT_CHANGE_LOCK_1ST_STAGE;      /* Unlocking 1st stage. */
 
     if( (p_wdtimer->change_lock & PAL_SYS_WDT_CHANGE_LOCK_STATE) == 0x1) 
     {
-        ++stage;
         p_wdtimer->change_lock = PAL_SYS_WDT_CHANGE_LOCK_2ND_STAGE; /* Unlocking 2nd stage. */
 
         if( (p_wdtimer->change_lock & PAL_SYS_WDT_CHANGE_LOCK_STATE) == 0x3)
         {
                p_wdtimer->change    = initial_timer_value;
-               ret = WDTIMER_RET_OK;
+               return WDTIMER_RET_OK;
+        }   
+        else
+        {
+            return WDTIMER_RET_ERR; /*2nd stage unlocking failed. */
         }
     }
-    if (ret != WDTIMER_RET_OK)
-		pr_err("[%lu]%s failed (%ust-stage unlocking failed)\n",
-                jiffies, __func__, stage);
-
-    local_irq_restore(flags);
-
-    return ret;
-}
+    else
+    {
+        return WDTIMER_RET_ERR; /*1st stage unlocking failed. */
+    }
+}   
 
 
 /****************************************************************************
@@ -307,37 +286,36 @@ static INT32 write_change_reg(UINT32 initial_timer_value)
  ***************************************************************************/ 
 static INT32 write_disable_reg(UINT32 disable_value)
 {
-    unsigned long flags;
-    int ret = WDTIMER_RET_ERR;
-    unsigned int stage = 1;
-
-    local_irq_save(flags);
 
     p_wdtimer->disable_lock = PAL_SYS_WDT_DISABLE_LOCK_1ST_STAGE;        /* Unlocking 1st stage. */
 
     if( (p_wdtimer->disable_lock & PAL_SYS_WDT_DISABLE_LOCK_STATE) == 0x1) 
     {
-        ++stage;
         p_wdtimer->disable_lock = PAL_SYS_WDT_DISABLE_LOCK_2ND_STAGE;   /* Unlocking 2nd stage. */
 
         if( (p_wdtimer->disable_lock & PAL_SYS_WDT_DISABLE_LOCK_STATE) == 0x2)
         {
-             ++stage;
              p_wdtimer->disable_lock = PAL_SYS_WDT_DISABLE_LOCK_3RD_STAGE;  /* Unlocking 3rd stage. */
 
              if( (p_wdtimer->disable_lock & PAL_SYS_WDT_DISABLE_LOCK_STATE) == 0x3)
              {
                   p_wdtimer->disable    = disable_value;
-                  ret = WDTIMER_RET_OK;
+                  return WDTIMER_RET_OK;
+             }    
+             else
+             {
+                 return WDTIMER_RET_ERR; /*3rd stage unlocking failed. */
              }
         }
+        else
+        {
+            return WDTIMER_RET_ERR; /* 2nd stage unlocking failed */
+        }
     }
-    if (ret != WDTIMER_RET_OK)
-		pr_err("[%lu]%s failed (%ust-stage unlocking failed)\n",
-                jiffies, __func__, stage);
+    else
+    {
+        return WDTIMER_RET_ERR; /*1st stage unlocking failed. */
+    }
 
-    local_irq_restore(flags);
-
-    return ret;
-}
+}   
 

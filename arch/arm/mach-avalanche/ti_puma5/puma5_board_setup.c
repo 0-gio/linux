@@ -21,20 +21,14 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 #include <asm/arch/hardware.h>
 #ifdef CONFIG_ARM_AVALANCHE_VLYNQ
 #include <asm/arch/generic/avalanche_vlynq_config.h>
 #include <asm/arch/generic/pal_vlynq.h>
 #endif
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
-#include <linux/uaccess.h>
-#include <asm/system_misc.h>
+#include <asm/uaccess.h>
 
 #if defined(CONFIG_PUMA5_USBPHY_BYPASS_POR)
 extern unsigned int system_rev;
@@ -60,8 +54,6 @@ typedef enum AVL_NS_REMAP_SIZE_tag
 }AVL_NS_REMAP_SIZE_T;
 
 #define AVL_NS_REMAP_BASE_MASK 0xFFFFF000
-
-void avalanche_restart(char mode, const char *cmd);
 
 /* This routine remaps the peripheral port remap register to the specified physical address*/
 /* argument base should be aligned to the size of remapped region */
@@ -102,7 +94,7 @@ extern PAL_Result switch_reset(int init);
 static int __init set_boardtype_str (char *str)
 {
     puma5_boardtype = &str[0];
-    return 0;
+    return 1;
 }
 
 early_param("boardtype", set_boardtype_str);
@@ -110,7 +102,6 @@ early_param("boardtype", set_boardtype_str);
 
 static int __init set_ext_switch_reset_gpio (char *str)
 {
-
     if (!str)
     {
         return 0;
@@ -120,7 +111,8 @@ static int __init set_ext_switch_reset_gpio (char *str)
     {
         ext_switch_reset_gpio = simple_strtoul(str,NULL,0);
     }
-    return 0;
+
+    return 1;
 }
 
 early_param("ext_switch_reset_gpio", set_ext_switch_reset_gpio);
@@ -361,14 +353,19 @@ late_initcall(vlynq_create_pwr_state_proc);
 #endif /* CONFIG_ARM_AVALANCHE_VLYNQ */
 
 static int arm_pwr_state = 0;
-static ssize_t arm_proc_read_state(struct seq_file *m, void *v)
+static int arm_proc_read_state (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
-    seq_printf(m, "%d\n", arm_pwr_state);
-    return 0;
+    int len;
+    if (count < 3 || !buf)
+        return -1;
+
+    len = sprintf (buf, "%d\n", arm_pwr_state);
+
+    *peof = 1;
+    return len;
 }
 
-static ssize_t arm_proc_write_state (struct file *fp, const char __user *buf,
-                                     size_t count, loff_t *f_pos)
+static int arm_proc_write_state (struct file *fp, const char *buf, unsigned long count, void *data)
 {
     char local_buf[2+1];
     if (count > 3)
@@ -382,27 +379,20 @@ static ssize_t arm_proc_write_state (struct file *fp, const char __user *buf,
         if (!PAL_sysClkcSetFreq (PAL_SYS_CLKC_ARM, 200000000))
             arm_pwr_state = 1;
     }
+
     return count;
 }
 
 static struct proc_dir_entry *gp_arm_pwr_state_file;
-
-static int arm_proc_read_state_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, arm_proc_read_state, NULL); 
-}
-
-static const struct file_operations arm_pwr_state_ops = {
-    .open     = arm_proc_read_state_open,
-    .read     = seq_read,
-    .llseek   = seq_lseek,
-    .release  = single_release,
-    .write    = arm_proc_write_state
-};
 int arm_create_pwr_state_proc (void)
 {
     gp_arm_pwr_state_file =
-        proc_create("avalanche/arm_state", 0644, NULL, &arm_pwr_state_ops);
+        create_proc_entry("avalanche/arm_state", 0644, NULL);
+    if (gp_arm_pwr_state_file) {
+        gp_arm_pwr_state_file->read_proc = arm_proc_read_state;
+        gp_arm_pwr_state_file->write_proc = arm_proc_write_state;
+    }
+
     return 0;
 }
 
@@ -418,28 +408,45 @@ void puma5_set_ddr_selfrefresh (int self_refresh)
 }
 
 static int ddr_pwr_state = 0;
-static int ddr_pwr_state_verbose_show (struct seq_file *m, void *v)
+static int ddr_proc_read_state_verbose (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
-    seq_printf(m, "Power state: %s (%d)\nDDR ASYNCH refresh: %s\n",
-               ddr_pwr_state ? "Self refresh" : "Normal", ddr_pwr_state,
-               IS_DDR_ASYNCH ? "Enabled" : "Disabled");
-    return 0;
+    int len;
+    if (count < 64 || !buf)
+        return -1;
+
+    len = sprintf (buf, "Power state: %s (%d)\nDDR ASYNCH refresh: %s\n",
+                   ddr_pwr_state ? "Self refresh" : "Normal", ddr_pwr_state,
+                   IS_DDR_ASYNCH ? "Enabled" : "Disabled");
+
+    *peof = 1;
+    return len;
 }
 
-static int ddr_sync_state_show (struct seq_file *m, void *v)
+static int ddr_proc_read_sync_state (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
-    seq_printf(m, "%s\n", IS_DDR_ASYNCH ? "Async" : "Sync");
-    return 0;
+    int len;
+    if (count < 8 || !buf)
+        return -1;
+
+    len = sprintf (buf, "%s\n", IS_DDR_ASYNCH ? "Async" : "Sync");
+
+    *peof = 1;
+    return len;
 }
 
-static int ddr_pwr_state_show (struct seq_file *m, void *v)
+static int ddr_proc_read_state (char *buf, char **start, off_t offset, int count, int *peof, void *data)
 {
-    seq_printf(m, "%d\n", ddr_pwr_state);
-    return 0;
+    int len;
+    if (count < 3 || !buf)
+        return -1;
+
+    len = sprintf (buf, "%d\n", ddr_pwr_state);
+
+    *peof = 1;
+    return len;
 }
 
-static int ddr_pwr_state_write (struct file *filp, const char __user *buf,
-                                 size_t count, loff_t *f_pos)
+static int ddr_proc_write_state (struct file *fp, const char *buf, unsigned long count, void *data)
 {
     char local_buf[2+1];
     if (count > 3)
@@ -455,63 +462,34 @@ static int ddr_pwr_state_write (struct file *filp, const char __user *buf,
         puma5_set_ddr_selfrefresh (1);
         ddr_pwr_state = 1;
     }
+
     return count;
 }
 
 static struct proc_dir_entry *gp_ddr_pwr_state_file;
 static struct proc_dir_entry *gp_ddr_sync_state_file;
 static struct proc_dir_entry *gp_ddr_pwr_state_verbose_file;
-
-static int ddr_pwr_state_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, ddr_pwr_state_show, NULL); 
-}
-
-static const struct file_operations ddr_pwr_state_ops = {
-    .open    = ddr_pwr_state_open,
-    .read    = seq_read,
-    .llseek  = seq_lseek,
-    .release = seq_release,
-    .write   = ddr_pwr_state_write
-};
-
-static int ddr_sync_state_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, ddr_sync_state_show, NULL); 
-}
-
-static const struct file_operations ddr_sync_state_ops = {
-    .open    = ddr_sync_state_open,
-    .read    = seq_read,
-    .llseek  = seq_lseek,
-    .release = seq_release,
-};
-
-static int ddr_pwr_state_verbose_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, ddr_pwr_state_verbose_show, NULL); 
-}
-
-static const struct file_operations ddr_pwr_state_verbose_ops = {
-    .open    = ddr_pwr_state_verbose_open,
-    .read    = seq_read,
-    .llseek  = seq_lseek,
-    .release = seq_release,
-};
-
 int ddr_create_pwr_state_proc (void)
 {
     gp_ddr_pwr_state_file =
-        proc_create("avalanche/ddr_state", 0644, NULL,
-                    &ddr_pwr_state_ops);
+        create_proc_entry("avalanche/ddr_state", 0644, NULL);
+    if (gp_ddr_pwr_state_file) {
+        gp_ddr_pwr_state_file->read_proc = ddr_proc_read_state;
+        gp_ddr_pwr_state_file->write_proc = ddr_proc_write_state;
+    }
 
     gp_ddr_pwr_state_verbose_file =
-        proc_create("avalanche/ddr_state_verbose", 0444, NULL,
-                    &ddr_pwr_state_verbose_ops);
+        create_proc_entry("avalanche/ddr_state_verbose", 0444, NULL);
+    if (gp_ddr_pwr_state_verbose_file) {
+        gp_ddr_pwr_state_verbose_file->read_proc = ddr_proc_read_state_verbose;
+    }
 
     gp_ddr_sync_state_file =
-        proc_create("avalanche/ddr_sync_state", 0444, NULL,
-                    &ddr_sync_state_ops);
+        create_proc_entry("avalanche/ddr_sync_state", 0444, NULL);
+    if (gp_ddr_sync_state_file) {
+        gp_ddr_sync_state_file->read_proc = ddr_proc_read_sync_state;
+    }
+
     return 0;
 }
 
@@ -700,8 +678,8 @@ void avalanche_soc_platform_init(void)
             if(eth_reset_gpio_num == -1)
             {
                 printk ("WARN: boardtype variable was %s [%s], using default (%s)\n", "set incorrectly", puma5_boardtype, gmii_gpio[EXTPHY_RESET_DEFAULT_INDEX].boardtype );
-                eth_reset_gpio_num  = gmii_gpio[EXTPHY_RESET_DEFAULT_INDEX].eth_reset_gpio_num;
-                puma5_boardtype     = gmii_gpio[EXTPHY_RESET_DEFAULT_INDEX].boardtype;
+                eth_reset_gpio_num = gmii_gpio[EXTPHY_RESET_DEFAULT_INDEX].eth_reset_gpio_num;
+                puma5_boardtype = gmii_gpio[EXTPHY_RESET_DEFAULT_INDEX].boardtype;
             }
         }
 
@@ -773,7 +751,6 @@ void avalanche_soc_platform_init(void)
     PAL_sysGpioCtrl( 0, GPIO_PIN, GPIO_OUTPUT_PIN);
 
 
-    arm_pm_restart = avalanche_restart;
 }
 
 #ifdef CONFIG_AVALANCHE_INTC_PACING
@@ -805,7 +782,7 @@ void avalanche_system_reset(PAL_SYS_SYSTEM_RST_MODE_T mode)
  */
 #if !defined(CONFIG_ARM_AVALANCHE_WDTIMER)
     /* get the Watchdog timer module out of reset */
-    PAL_sysResetCtrl(AVALANCHE_WDT_RESET, OUT_OF_RESET);
+    PAL_sysResetCtrl(AVALANCHE_WDT_RESET_BIT, OUT_OF_RESET);
 
     /* Initialize watchdog timer */
     PAL_sysWdtimerInit(AVALANCHE_WATCHDOG_TIMER_BASE,
@@ -831,10 +808,4 @@ void avalanche_system_reset(PAL_SYS_SYSTEM_RST_MODE_T mode)
     PAL_sysSystemReset(RESET_SOC_WITH_MEMCTRL);
 #endif
     return ;
-}
-
-void avalanche_restart(char mode, const char *cmd)
-{
-    local_irq_disable();
-    avalanche_system_reset((PAL_SYS_SYSTEM_RST_MODE_T)0);
 }

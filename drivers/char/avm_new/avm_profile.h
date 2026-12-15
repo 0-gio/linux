@@ -22,9 +22,6 @@ struct _cpucore_profile {
 	const struct _cpucore_profile *next_core;
 };
 #if defined(__KERNEL__)
-
-#include <linux/seq_file.h>
-
 /**
  */
 enum _simple_profile_enable_mode;

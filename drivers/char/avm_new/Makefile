@@ -101,7 +101,6 @@ endif
 
 ### AVM Debug
 avm-objs-$(CONFIG_AVM_DEBUG) += avm_debug.o avm_logger.o
-avm-objs-$(CONFIG_AVM_DEBUG_CONSOLE) += avm_console.o
 
 
 ### AVM Net Event

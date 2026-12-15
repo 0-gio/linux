@@ -44,7 +44,7 @@
 #include "ddc_cpgmac_f_Drv.h"
 #ifdef CONFIG_ARM_AVALANCHE_PPD
 
-#include <asm-arm/arch-avalanche/puma5/puma5_pp.h>
+#include <arch-avalanche/puma5/puma5_pp.h>
 #endif
 /* Version macro */
 #define CPMAC_DDC_MAJOR_VERSION         0

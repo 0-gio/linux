@@ -22,9 +22,9 @@
 
 /*#include <pal_cppi41.h> Needed for header pointer ops like cache, phys */
 
-#include <asm-arm/arch-avalanche/generic/pal_cppi41.h>
+#include <arch-avalanche/generic/pal_cppi41.h>
 
-#include <asm-arm/arch-avalanche/generic/ti_ppd.h>
+#include <arch-avalanche/generic/ti_ppd.h>
 #include "ppd_pvt.h"
 #include "ppd_os.h"
 

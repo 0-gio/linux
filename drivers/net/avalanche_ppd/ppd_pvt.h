@@ -20,11 +20,11 @@
 #define _INCLUDE_PPD_PVT_H
 
 #if defined (CONFIG_MACH_PUMA6)
-    #include <puma6_cppi.h>
+    #include <arch-avalanche/puma6/puma6_cppi.h>
 #endif
 
 #if defined (CONFIG_MACH_PUMA5)
-    #include <puma5_cppi.h>
+    #include <arch-avalanche/puma5/puma5_cppi.h>
 #endif
 
 #define PPD_ENABLE_LUT_DUMP
@@ -139,12 +139,14 @@
 
 /* Egress Flags */
 #ifdef CONFIG_MACH_PUMA5
-#define TI_PP_EGR_FLAG_DSLITE_US               (1 << 0)
-#define TI_PP_EGR_FLAG_DSLITE_DS               (1 << 1)
-#define TI_PP_EGR_FLAG_GRE_US                  (1 << 2)
-#define TI_PP_EGR_FLAG_GRE_DS                  (1 << 3)
-#define TI_PP_EGR_FLAG_NEW_HEADER_HAS_IPV6     (1 << 4)
+#define TI_PP_EGR_FLAG_DSLITE_US        (1<<0)
+#define TI_PP_EGR_FLAG_DSLITE_DS        (1<<1)
+#define TI_PP_EGR_FLAG_GRE_US           (1<<2)
+#define TI_PP_EGR_FLAG_GRE_DS           (1<<3)
+#define TI_PP_EGR_FLAG_NEW_HEADER_HAS_IPV6  (1 << 4)
 #define TI_PP_EGR_FLAG_SESS_MAPPED_TO_LOW_PRIO (1 << 5) 
+#define TI_PP_EGR_FLAG_TUNNEL_BP		       (1 << 6)
+#define TI_PP_EGR_FLAG_STRIP_L2_EXT            (1 << 7)
 #else
 #define TI_PP_EGR_FLAG_NEW_HEADER_HAS_IPV4  (1 << 2)
 #define TI_PP_EGR_FLAG_NEW_HEADER_HAS_IPV6  (1 << 3)
@@ -156,26 +158,26 @@
 typedef Uint8 TI_PP_ses_id_t;
 
 /* Base Session */
-#define TI_PP_SES_FLAG_IDLE_TMOUT           (1 << 0)
+#define TI_PP_SES_FLAG_IDLE_TMOUT           (1 <<  0)
 #ifdef CONFIG_MACH_PUMA5
-#define TI_PP_SES_FLAG_PASS_AFTER_TMOUT     (1 << 1)
+#define TI_PP_SES_FLAG_PASS_AFTER_TMOUT     (1 <<  1)
 #else
 #define TI_PP_SES_FLAG_TCP_CONTROL          (1 << 1)
 #endif
-#define TI_PP_SES_FLAG_NO_INGRESS_STATS     (1 << 2)
-#define TI_PP_SES_FLAG_NO_EGRESS_STATS      (1 << 3)
-#define TI_PP_SES_FLAG_XLUDE_ETH_HDR_STATS  (1 << 4)
-#define TI_PP_SES_FLAG_UPDATE_TTL           (1 << 5)
-#define TI_PP_SES_FLAG_PROC_TTL_EXP         (1 << 6)
-#define TI_PP_SES_FLAG_IP_FRAG              (1 << 7)
-#define TI_PP_SES_FLAG_PROC_IP_OPTS         (1 << 8)
-#define TI_PP_SES_FLAG_IPV6_CLASS_MASK      (3 << 8)
+#define TI_PP_SES_FLAG_NO_INGRESS_STATS     (1 <<  2)
+#define TI_PP_SES_FLAG_NO_EGRESS_STATS      (1 <<  3)
+#define TI_PP_SES_FLAG_XLUDE_ETH_HDR_STATS  (1 <<  4)
+#define TI_PP_SES_FLAG_UPDATE_TTL           (1 <<  5)
+#define TI_PP_SES_FLAG_PROC_TTL_EXP         (1 <<  6)
+#define TI_PP_SES_FLAG_IP_FRAG              (1 <<  7)
+#define TI_PP_SES_FLAG_PROC_IP_OPTS         (1 <<  8)
+#define TI_PP_SES_FLAG_IPV6_CLASS_MASK      (3 <<  8)
 #define TI_PP_SES_FLAG_IPV6_CLASS_SET(x)    \
     (((x) <<  8) & TI_PP_SES_FLAG_IPV6_CLASS_MASK)
 #ifdef CONFIG_MACH_PUMA5
-#define TI_PP_SES_FLAG_USE_FULL_SRC_IPV6    (1 << 10)
-#define TI_PP_SES_FLAG_USE_FULL_DST_IPV6    (1 << 11)
-#define TI_PP_SES_FLAG_TCP_CONTROL          (1 << 12)
+#define TI_PP_SES_FLAG_USE_FULL_SRC_IPV6    (1 <<  10)
+#define TI_PP_SES_FLAG_USE_FULL_DST_IPV6    (1 <<  11)
+#define TI_PP_SES_FLAG_TCP_CONTROL          (1 <<  12)
 #else
 #define TI_PP_SES_TUNNEL                    (1 << 10)
 #define TI_PP_SES_TUNNEL_DS                 (0 << 11)
@@ -235,45 +237,45 @@ typedef Uint8 TI_PP_ses_id_t;
 #endif
 
 /* PDSP commands */
-#define SRPDSP_SR_OPEN                  0x80
+#define SRPDSP_SR_OPEN              0x80
 #define SRPDSP_SR_FLUSH_ALL             0x81
 #define SRPDSP_SR_FLUSH_MANY            0x82
 
 #ifdef CONFIG_MACH_PUMA6
 
 #else
-#define SRPDSP_SR_CLOSE                 0x81
-#define SRPDSP_SR_STATS_GET             0x82
-#define SRPDSP_SR_STATS_CLEAR           0x83
-    #define STATS_TYPE_SRGLOBAL             0x01
-    #define STATS_TYPE_VPID                 0x02
-    #define STATS_TYPE_SESSION              0x03
+#define SRPDSP_SR_CLOSE             0x81
+#define SRPDSP_SR_STATS_GET         0x82
+#define SRPDSP_SR_STATS_CLEAR       0x83
+    #define STATS_TYPE_SRGLOBAL 0x01
+    #define STATS_TYPE_VPID     0x02
+    #define STATS_TYPE_SESSION  0x03
 #endif
 
-#define SRPDSP_PID_COMMAND              0x84
-    #define PID_ADD                         0x01    
-    #define PID_REMOVE                      0x02    
-    #define PID_CHANGE_FLAGS                0x03    
+#define SRPDSP_PID_COMMAND          0x84
+    #define PID_ADD             0x01
+    #define PID_REMOVE          0x02
+    #define PID_CHANGE_FLAGS    0x03
     #define PID_INSTALL_CONFIG_RANGE        0x04
     #define PID_REMOVE_CONFIG_RANGE         0x05
-#define SRPDSP_VPID_COMMAND             0x85
-    #define VPID_ADD                        0x01    
-    #define VPID_REMOVE                     0x02    
-    #define VPID_CHANGE_FLAGS               0x03    
-#define SRPDSP_SESSION_COMMAND          0x86
-#define SRPDSP_SR_STATUS                0x87
-#define SRPDSP_QOS_CLUSTER              0xA0
-    #define QOS_CLUSTER_ENABLE              0x01    
-    #define QOS_CLUSTER_DISABLE             0x00    
-#define SRPDSP_SR_SETPSM                0x88
-#define SRPDSP_SR_VERSION               0x89
+#define SRPDSP_VPID_COMMAND         0x85
+    #define VPID_ADD            0x01
+    #define VPID_REMOVE         0x02
+    #define VPID_CHANGE_FLAGS   0x03
+#define SRPDSP_SESSION_COMMAND      0x86
+#define SRPDSP_SR_STATUS            0x87
+#define SRPDSP_QOS_CLUSTER          0xA0
+    #define QOS_CLUSTER_ENABLE  0x01
+    #define QOS_CLUSTER_DISABLE 0x00
+#define SRPDSP_SR_SETPSM            0x88
+#define SRPDSP_SR_VERSION           0x89
 
 #ifdef CONFIG_MACH_PUMA5
-#define SRPDSP_SR_TUNNEL_MODE           0x8A
-#define SRPDSP_SR_CM_ADDR               0x8B
+#define SRPDSP_SR_TUNNEL_MODE       0x8A
+#define SRPDSP_SR_CM_ADDR           0x8B
 #endif
 
-#define SRPDSP_SR_ACK_SUPPRESS          0x8C
+#define SRPDSP_SR_ACK_SUPPRESS      0x8C
 
 /* Success Code */
 #define SR_RETCODE_SUCCESS          1

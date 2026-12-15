@@ -514,14 +514,13 @@ void avm_event_sink_release(void *handle)
 		DBG_ERR("%s: invalid handle\n", __func__);
 		return;
 	}
-
-	avm_event_release(open_data, NULL);
-
 	pwq_sh = (struct workqueue_struct *)open_data->pwq_sink_handle;
+	open_data->pwq_sink_handle = NULL;
 
 	if (pwq_sh) {
 		destroy_workqueue(pwq_sh);
 	}
+	avm_event_release(open_data, NULL);
 	kfree(open_data);
 }
 EXPORT_SYMBOL(avm_event_sink_release);

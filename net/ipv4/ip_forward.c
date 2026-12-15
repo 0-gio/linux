@@ -39,55 +39,31 @@
 #include <net/route.h>
 #include <net/xfrm.h>
 
-static bool ip_exceeds_mtu(const struct sk_buff *skb, unsigned int mtu)
+static int ip_forward_finish(struct sk_buff *skb)
 {
-	if (skb->len <= mtu)
-		return false;
+	struct ip_options * opt	= &(IPCB(skb)->opt);
 
-	if (unlikely((ip_hdr(skb)->frag_off & htons(IP_DF)) == 0))
-		return false;
-
-	/* original fragment exceeds mtu and DF is set */
-	if (unlikely(IPCB(skb)->frag_max_size > mtu))
-		return true;
-
-	if (skb->ignore_df)
-		return false;
-
-	if (skb_is_gso(skb) && skb_gso_validate_mtu(skb, mtu))
-		return false;
-
-	return true;
-}
-
-
-static int ip_forward_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
-{
-	struct ip_options *opt	= &(IPCB(skb)->opt);
-
-	__IP_INC_STATS(net, IPSTATS_MIB_OUTFORWDATAGRAMS);
-	__IP_ADD_STATS(net, IPSTATS_MIB_OUTOCTETS, skb->len);
+	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTFORWDATAGRAMS);
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
 
-	return dst_output(net, sk, skb);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+	skb->pp_packet_info.flags |= TI_HIL_PACKET_FLAG_PP_SESSION_ROUTED;
+#endif
+
+#ifdef CONFIG_AVM_PA
+	avm_pa_mark_routed(skb);
+#endif
+
+	return dst_output(skb);
 }
 
 int ip_forward(struct sk_buff *skb)
 {
-	u32 mtu;
 	struct iphdr *iph;	/* Our header */
 	struct rtable *rt;	/* Route we use */
-	struct ip_options *opt	= &(IPCB(skb)->opt);
-	struct net *net;
-
-	/* that should never happen */
-	if (skb->pkt_type != PACKET_HOST)
-		goto drop;
-
-	if (unlikely(skb->sk))
-		goto drop;
+	struct ip_options * opt	= &(IPCB(skb)->opt);
 
 	if (skb_warn_if_lro(skb))
 		goto drop;
@@ -98,8 +74,10 @@ int ip_forward(struct sk_buff *skb)
 	if (IPCB(skb)->opt.router_alert && ip_call_ra_chain(skb))
 		return NET_RX_SUCCESS;
 
+	if (skb->pkt_type != PACKET_HOST)
+		goto drop;
+
 	skb_forward_csum(skb);
-	net = dev_net(skb->dev);
 
 	/*
 	 *	According to the RFC, we must first decrease the TTL field. If
@@ -114,15 +92,14 @@ int ip_forward(struct sk_buff *skb)
 
 	rt = skb_rtable(skb);
 
-	if (opt->is_strictroute && rt->rt_uses_gateway)
+	if (opt->is_strictroute && rt->rt_dst != rt->rt_gateway)
 		goto sr_failed;
 
-	IPCB(skb)->flags |= IPSKB_FORWARDED;
-	mtu = ip_dst_mtu_maybe_forward(&rt->dst, true);
-	if (ip_exceeds_mtu(skb, mtu)) {
-		IP_INC_STATS(net, IPSTATS_MIB_FRAGFAILS);
+	if (unlikely(skb->len > dst_mtu(&rt->dst) && !skb_is_gso(skb) &&
+		     (ip_hdr(skb)->frag_off & htons(IP_DF))) && !skb->local_df) {
+		IP_INC_STATS(dev_net(rt->dst.dev), IPSTATS_MIB_FRAGFAILS);
 		icmp_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
-			  htonl(mtu));
+			  htonl(dst_mtu(&rt->dst)));
 		goto drop;
 	}
 
@@ -138,15 +115,13 @@ int ip_forward(struct sk_buff *skb)
 	 *	We now generate an ICMP HOST REDIRECT giving the route
 	 *	we calculated.
 	 */
-	if (IPCB(skb)->flags & IPSKB_DOREDIRECT && !opt->srr &&
-	    !skb_sec_path(skb))
+	if (rt->rt_flags&RTCF_DOREDIRECT && !opt->srr && !skb_sec_path(skb))
 		ip_rt_send_redirect(skb);
 
 	skb->priority = rt_tos2priority(iph->tos);
 
-	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD,
-		       net, NULL, skb, skb->dev, rt->dst.dev,
-		       ip_forward_finish);
+	return NF_HOOK(NFPROTO_IPV4, NF_INET_FORWARD, skb, skb->dev,
+		       rt->dst.dev, ip_forward_finish);
 
 sr_failed:
 	/*
@@ -157,7 +132,7 @@ sr_failed:
 
 too_many_hops:
 	/* Tell the sender its packet died... */
-	__IP_INC_STATS(net, IPSTATS_MIB_INHDRERRORS);
+	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_INHDRERRORS);
 	icmp_send(skb, ICMP_TIME_EXCEEDED, ICMP_EXC_TTL, 0);
 drop:
 	kfree_skb(skb);

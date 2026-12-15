@@ -35,7 +35,7 @@
 #define CPMAC_DDC
 
 
-#include <asm-arm/arch-avalanche/generic/pal.h> /* PAL SYS/OS services required */
+#include <arch-avalanche/generic/pal.h> /* PAL SYS/OS services required */
 #include "ddc_netdev.h"         /* DDC Network Device Interface header */
 #include "ddc_cpgmac_f_Drv.h"   /* CPMAC Driver DDC Internal Data Structures */
 

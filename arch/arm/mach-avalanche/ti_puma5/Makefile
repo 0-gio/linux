@@ -23,9 +23,8 @@
 #*/
 
 EXTRA_CFLAGS += -I$(srctree)/include/asm/arch/generic -I$(srctree)/include/linux
-EXTRA_CFLAGS += -I$(srctree)/include/asm/arch/puma5  -I$(srctree)/include/asm-arm/arch-avalanche/generic
 
-obj-y := puma5_core.o puma5_board_setup.o pal_sysGpioCtrl.o pal_sysHw.o puma5_cppi.o pal_sysPscResetCtrl.o pal_sysPscPowerCtrl.o pal_sysPsc.o 
+obj-y := puma5_core.o puma5_board_setup.o pal_sysGpioCtrl.o pal_sysHw.o puma5_cppi.o puma5_intd.o puma_clk.o avm_hw_config.o puma_gpio.o prom.o
 
 ifeq ($(CONFIG_MACH_PUMA5_VOLCANO), y)
 obj-y += puma5_emu_clk_cntl.o

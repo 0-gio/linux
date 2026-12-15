@@ -950,7 +950,7 @@ static void tffs_panic_log_printkbuf(struct kmsg_dumper *dumper)
 
 /**
  */
-static __attribute__((unused)) void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
+static void panic_log(struct kmsg_dumper *dumper, enum kmsg_dump_reason reason)
 {
 	static bool panicking;
 	static DEFINE_SPINLOCK(lock);

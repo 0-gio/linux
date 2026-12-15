@@ -1,1 +1,1 @@
-obj-$(CONFIG_AVM_ENHANCED) += bthelper.o
+lib-$(CONFIG_AVM_ENHANCED) += bthelper.o

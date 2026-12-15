@@ -12,6 +12,7 @@
 
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/init.h>
 #include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/string.h>
@@ -23,7 +24,7 @@
 
 #define VENDOR_ID	0x0fc5
 #define PRODUCT_ID	0x1227
-#define MAXLEN		8
+#define MAXLEN		6
 
 /* table of devices that work with this driver */
 static const struct usb_device_id id_table[] = {
@@ -56,7 +57,7 @@ struct usb_sevsegdev {
  * if str commands are used, we would assume the end of string
  * so mem commands are used.
  */
-static inline size_t my_memlen(const char *buf, size_t count)
+inline size_t my_memlen(const char *buf, size_t count)
 {
 	if (count > 0 && buf[count-1] == '\n')
 		return count - 1;
@@ -128,8 +129,10 @@ static void update_display_visual(struct usb_sevsegdev *mydev, gfp_t mf)
 		return;
 
 	buffer = kzalloc(MAXLEN, mf);
-	if (!buffer)
+	if (!buffer) {
+		dev_err(&mydev->udev->dev, "out of memory\n");
 		return;
+	}
 
 	/* The device is right to left, where as you write left to right */
 	for (i = 0; i < mydev->textlength; i++)
@@ -344,8 +347,10 @@ static int sevseg_probe(struct usb_interface *interface,
 	int rc = -ENOMEM;
 
 	mydev = kzalloc(sizeof(struct usb_sevsegdev), GFP_KERNEL);
-	if (!mydev)
+	if (mydev == NULL) {
+		dev_err(&interface->dev, "Out of memory\n");
 		goto error_mem;
+	}
 
 	mydev->udev = usb_get_dev(udev);
 	mydev->intf = interface;
@@ -432,7 +437,23 @@ static struct usb_driver sevseg_driver = {
 	.supports_autosuspend = 1,
 };
 
-module_usb_driver(sevseg_driver);
+static int __init usb_sevseg_init(void)
+{
+	int rc = 0;
+
+	rc = usb_register(&sevseg_driver);
+	if (rc)
+		err("usb_register failed. Error number %d", rc);
+	return rc;
+}
+
+static void __exit usb_sevseg_exit(void)
+{
+	usb_deregister(&sevseg_driver);
+}
+
+module_init(usb_sevseg_init);
+module_exit(usb_sevseg_exit);
 
 MODULE_AUTHOR(DRIVER_AUTHOR);
 MODULE_DESCRIPTION(DRIVER_DESC);

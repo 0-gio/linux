@@ -52,7 +52,7 @@ struct avalanche_mmc_platform_data {
 /* Platform specifc information, can be changed from platform to platform */
 struct avalanche_mmc_platform_data puma6_mmc_platform_data = {
     .temp = 0, /* for future usage */
-	};
+};
 
 
 
@@ -93,7 +93,7 @@ static struct platform_device *mmc_controller_devices[] __initdata = {
 
 
 
-static int puma6_mmc_init(void)
+static int __init puma6_mmc_init(void)
 {
 
     /* Register the mmc controller with platform bus*/

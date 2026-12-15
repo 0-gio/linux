@@ -568,7 +568,6 @@ uint32_t avm_event_check_enum_range_wlan_info_special(enum wlan_info_special E) 
 		case STATUS_WPS_START:
 		case STATUS_WPS_DISCOVERY:
 		case STATUS_WPS_OVERLAP:
-		case STATUS_WPS_STOP:
 			return 0;
 		default:
 			return 1;

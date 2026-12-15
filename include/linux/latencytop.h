@@ -10,8 +10,6 @@
 #define _INCLUDE_GUARD_LATENCYTOP_H_
 
 #include <linux/compiler.h>
-struct task_struct;
-
 #ifdef CONFIG_LATENCYTOP
 
 #define LT_SAVECOUNT		32
@@ -25,6 +23,7 @@ struct latency_record {
 };
 
 
+struct task_struct;
 
 extern int latencytop_enabled;
 void __account_scheduler_latency(struct task_struct *task, int usecs, int inter);
@@ -37,17 +36,14 @@ account_scheduler_latency(struct task_struct *task, int usecs, int inter)
 
 void clear_all_latency_tracing(struct task_struct *p);
 
-extern int sysctl_latencytop(struct ctl_table *table, int write,
-			void __user *buffer, size_t *lenp, loff_t *ppos);
-
 #else
 
 static inline void
-account_scheduler_latency(struct task_struct *task __maybe_unused, int usecs __maybe_unused, int inter __maybe_unused)
+account_scheduler_latency(struct task_struct *task __attribute__((unused)), int usecs __attribute__((unused)), int inter __attribute__((unused)))
 {
 }
 
-static inline void clear_all_latency_tracing(struct task_struct *p __maybe_unused)
+static inline void clear_all_latency_tracing(struct task_struct *p __attribute__((unused)))
 {
 }
 

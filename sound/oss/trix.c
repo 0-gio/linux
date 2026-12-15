@@ -31,7 +31,7 @@
 
 static int mpu;
 
-static bool joystick;
+static int joystick;
 
 static unsigned char trix_read(int addr)
 {
@@ -487,7 +487,7 @@ static int __init init_trix(void)
 
 static void __exit cleanup_trix(void)
 {
-	if (fw_load)
+	if (fw_load && trix_boot)
 		vfree(trix_boot);
 	if (sb)
 		unload_trix_sb(&cfg2);

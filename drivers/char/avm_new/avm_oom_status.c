@@ -494,7 +494,7 @@ void avm_oom_show_memstat(unsigned int force)
 			"-------------------- memory-situation --------------------\n");
 		show_mem(0);
 		atomic_notifier_call_chain(&oom_info_chain, 0, &data);
-		if (!IS_ERR_OR_NULL(&show_slab)) {
+		if (!IS_ERR(&show_slab)) {
 			show_slab();
 		}
 	}

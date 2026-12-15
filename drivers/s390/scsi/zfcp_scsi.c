@@ -3,18 +3,17 @@
  *
  * Interface to Linux SCSI midlayer.
  *
- * Copyright IBM Corp. 2002, 2018
+ * Copyright IBM Corporation 2002, 2010
  */
 
 #define KMSG_COMPONENT "zfcp"
 #define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
 
-#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/slab.h>
 #include <scsi/fc/fc_fcp.h>
 #include <scsi/scsi_eh.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include "zfcp_ext.h"
 #include "zfcp_dbf.h"
 #include "zfcp_fc.h"
@@ -25,20 +24,38 @@ module_param_named(queue_depth, default_depth, uint, 0600);
 MODULE_PARM_DESC(queue_depth, "Default queue depth for new SCSI devices");
 
 static bool enable_dif;
-module_param_named(dif, enable_dif, bool, 0400);
+
+#ifdef CONFIG_ZFCP_DIF
+module_param_named(dif, enable_dif, bool, 0600);
 MODULE_PARM_DESC(dif, "Enable DIF/DIX data integrity support");
+#endif
 
 static bool allow_lun_scan = 1;
 module_param(allow_lun_scan, bool, 0600);
 MODULE_PARM_DESC(allow_lun_scan, "For NPIV, scan and attach all storage LUNs");
 
+static int zfcp_scsi_change_queue_depth(struct scsi_device *sdev, int depth,
+					int reason)
+{
+	switch (reason) {
+	case SCSI_QDEPTH_DEFAULT:
+		scsi_adjust_queue_depth(sdev, scsi_get_tag_type(sdev), depth);
+		break;
+	case SCSI_QDEPTH_QFULL:
+		scsi_track_queue_full(sdev, depth);
+		break;
+	case SCSI_QDEPTH_RAMP_UP:
+		scsi_adjust_queue_depth(sdev, scsi_get_tag_type(sdev), depth);
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+	return sdev->queue_depth;
+}
+
 static void zfcp_scsi_slave_destroy(struct scsi_device *sdev)
 {
 	struct zfcp_scsi_dev *zfcp_sdev = sdev_to_zfcp(sdev);
-
-	/* if previous slave_alloc returned early, there is nothing to do */
-	if (!zfcp_sdev->port)
-		return;
 
 	zfcp_erp_lun_shutdown_wait(sdev, "scssd_1");
 	put_device(&zfcp_sdev->port->dev);
@@ -47,7 +64,9 @@ static void zfcp_scsi_slave_destroy(struct scsi_device *sdev)
 static int zfcp_scsi_slave_configure(struct scsi_device *sdp)
 {
 	if (sdp->tagged_supported)
-		scsi_change_queue_depth(sdp, default_depth);
+		scsi_adjust_queue_depth(sdp, MSG_SIMPLE_TAG, default_depth);
+	else
+		scsi_adjust_queue_depth(sdp, 0, 1);
 	return 0;
 }
 
@@ -88,7 +107,9 @@ int zfcp_scsi_queuecommand(struct Scsi_Host *shost, struct scsi_cmnd *scpnt)
 	}
 
 	if (unlikely(!(status & ZFCP_STATUS_COMMON_UNBLOCKED))) {
-		/* This could be
+		/* This could be either
+		 * open LUN pending: this is temporary, will result in
+		 *	open LUN or ERP_FAILED, so retry command
 		 * call to rport_delete pending: mimic retry from
 		 * 	fc_remote_port_chkready until rport is BLOCKED
 		 */
@@ -115,23 +136,9 @@ static int zfcp_scsi_slave_alloc(struct scsi_device *sdev)
 	struct zfcp_unit *unit;
 	int npiv = adapter->connection_features & FSF_FEATURE_NPIV_MODE;
 
-	zfcp_sdev->erp_action.adapter = adapter;
-	zfcp_sdev->erp_action.sdev = sdev;
-
 	port = zfcp_get_port_by_wwpn(adapter, rport->port_name);
 	if (!port)
 		return -ENXIO;
-
-	zfcp_sdev->erp_action.port = port;
-
-	mutex_lock(&zfcp_sysfs_port_units_mutex);
-	if (zfcp_sysfs_port_is_removing(port)) {
-		/* port is already gone */
-		mutex_unlock(&zfcp_sysfs_port_units_mutex);
-		put_device(&port->dev); /* undo zfcp_get_port_by_wwpn() */
-		return -ENXIO;
-	}
-	mutex_unlock(&zfcp_sysfs_port_units_mutex);
 
 	unit = zfcp_unit_find(port, zfcp_scsi_dev_lun(sdev));
 	if (unit)
@@ -189,7 +196,6 @@ static int zfcp_scsi_eh_abort_handler(struct scsi_cmnd *scpnt)
 		if (abrt_req)
 			break;
 
-		zfcp_dbf_scsi_abort("abrt_wt", scpnt, NULL);
 		zfcp_erp_wait(adapter);
 		ret = fc_block_scsi_eh(scpnt);
 		if (ret) {
@@ -222,57 +228,6 @@ static int zfcp_scsi_eh_abort_handler(struct scsi_cmnd *scpnt)
 	return retval;
 }
 
-struct zfcp_scsi_req_filter {
-	u8 tmf_scope;
-	u32 lun_handle;
-	u32 port_handle;
-};
-
-static void zfcp_scsi_forget_cmnd(struct zfcp_fsf_req *old_req, void *data)
-{
-	struct zfcp_scsi_req_filter *filter =
-		(struct zfcp_scsi_req_filter *)data;
-
-	/* already aborted - prevent side-effects - or not a SCSI command */
-	if (old_req->data == NULL || old_req->fsf_command != FSF_QTCB_FCP_CMND)
-		return;
-
-	/* (tmf_scope == FCP_TMF_TGT_RESET || tmf_scope == FCP_TMF_LUN_RESET) */
-	if (old_req->qtcb->header.port_handle != filter->port_handle)
-		return;
-
-	if (filter->tmf_scope == FCP_TMF_LUN_RESET &&
-	    old_req->qtcb->header.lun_handle != filter->lun_handle)
-		return;
-
-	zfcp_dbf_scsi_nullcmnd((struct scsi_cmnd *)old_req->data, old_req);
-	old_req->data = NULL;
-}
-
-static void zfcp_scsi_forget_cmnds(struct zfcp_scsi_dev *zsdev, u8 tm_flags)
-{
-	struct zfcp_adapter *adapter = zsdev->port->adapter;
-	struct zfcp_scsi_req_filter filter = {
-		.tmf_scope = FCP_TMF_TGT_RESET,
-		.port_handle = zsdev->port->handle,
-	};
-	unsigned long flags;
-
-	if (tm_flags == FCP_TMF_LUN_RESET) {
-		filter.tmf_scope = FCP_TMF_LUN_RESET;
-		filter.lun_handle = zsdev->lun_handle;
-	}
-
-	/*
-	 * abort_lock secures against other processings - in the abort-function
-	 * and normal cmnd-handler - of (struct zfcp_fsf_req *)->data
-	 */
-	write_lock_irqsave(&adapter->abort_lock, flags);
-	zfcp_reqlist_apply_for_all(adapter->req_list, zfcp_scsi_forget_cmnd,
-				   &filter);
-	write_unlock_irqrestore(&adapter->abort_lock, flags);
-}
-
 static int zfcp_task_mgmt_function(struct scsi_cmnd *scpnt, u8 tm_flags)
 {
 	struct zfcp_scsi_dev *zfcp_sdev = sdev_to_zfcp(scpnt->device);
@@ -286,34 +241,27 @@ static int zfcp_task_mgmt_function(struct scsi_cmnd *scpnt, u8 tm_flags)
 		if (fsf_req)
 			break;
 
-		zfcp_dbf_scsi_devreset("wait", scpnt, tm_flags, NULL);
 		zfcp_erp_wait(adapter);
 		ret = fc_block_scsi_eh(scpnt);
-		if (ret) {
-			zfcp_dbf_scsi_devreset("fiof", scpnt, tm_flags, NULL);
+		if (ret)
 			return ret;
-		}
 
 		if (!(atomic_read(&adapter->status) &
 		      ZFCP_STATUS_COMMON_RUNNING)) {
-			zfcp_dbf_scsi_devreset("nres", scpnt, tm_flags, NULL);
+			zfcp_dbf_scsi_devreset("nres", scpnt, tm_flags);
 			return SUCCESS;
 		}
 	}
-	if (!fsf_req) {
-		zfcp_dbf_scsi_devreset("reqf", scpnt, tm_flags, NULL);
+	if (!fsf_req)
 		return FAILED;
-	}
 
 	wait_for_completion(&fsf_req->completion);
 
 	if (fsf_req->status & ZFCP_STATUS_FSFREQ_TMFUNCFAILED) {
-		zfcp_dbf_scsi_devreset("fail", scpnt, tm_flags, fsf_req);
+		zfcp_dbf_scsi_devreset("fail", scpnt, tm_flags);
 		retval = FAILED;
-	} else {
-		zfcp_dbf_scsi_devreset("okay", scpnt, tm_flags, fsf_req);
-		zfcp_scsi_forget_cmnds(zfcp_sdev, tm_flags);
-	}
+	} else
+		zfcp_dbf_scsi_devreset("okay", scpnt, tm_flags);
 
 	zfcp_fsf_req_free(fsf_req);
 	return retval;
@@ -333,20 +281,15 @@ static int zfcp_scsi_eh_host_reset_handler(struct scsi_cmnd *scpnt)
 {
 	struct zfcp_scsi_dev *zfcp_sdev = sdev_to_zfcp(scpnt->device);
 	struct zfcp_adapter *adapter = zfcp_sdev->port->adapter;
-	int ret = SUCCESS, fc_ret;
+	int ret;
 
-	if (!(adapter->connection_features & FSF_FEATURE_NPIV_MODE)) {
-		zfcp_erp_port_forced_reopen_all(adapter, 0, "schrh_p");
-		zfcp_erp_wait(adapter);
-	}
 	zfcp_erp_adapter_reopen(adapter, 0, "schrh_1");
 	zfcp_erp_wait(adapter);
-	fc_ret = fc_block_scsi_eh(scpnt);
-	if (fc_ret)
-		ret = fc_ret;
+	ret = fc_block_scsi_eh(scpnt);
+	if (ret)
+		return ret;
 
-	zfcp_dbf_scsi_eh("schrh_r", adapter, ~0, ret);
-	return ret;
+	return SUCCESS;
 }
 
 struct scsi_transport_template *zfcp_scsi_transport_template;
@@ -362,21 +305,17 @@ static struct scsi_host_template zfcp_scsi_host_template = {
 	.slave_alloc		 = zfcp_scsi_slave_alloc,
 	.slave_configure	 = zfcp_scsi_slave_configure,
 	.slave_destroy		 = zfcp_scsi_slave_destroy,
-	.change_queue_depth	 = scsi_change_queue_depth,
+	.change_queue_depth	 = zfcp_scsi_change_queue_depth,
 	.proc_name		 = "zfcp",
 	.can_queue		 = 4096,
 	.this_id		 = -1,
-	.sg_tablesize		 = (((QDIO_MAX_ELEMENTS_PER_BUFFER - 1)
-				     * ZFCP_QDIO_MAX_SBALS_PER_REQ) - 2),
-				   /* GCD, adjusted later */
-	.max_sectors		 = (((QDIO_MAX_ELEMENTS_PER_BUFFER - 1)
-				     * ZFCP_QDIO_MAX_SBALS_PER_REQ) - 2) * 8,
-				   /* GCD, adjusted later */
+	.sg_tablesize		 = ZFCP_QDIO_MAX_SBALES_PER_REQ,
+	.max_sectors		 = (ZFCP_QDIO_MAX_SBALES_PER_REQ * 8),
 	.dma_boundary		 = ZFCP_QDIO_SBALE_LEN - 1,
+	.cmd_per_lun		 = 1,
 	.use_clustering		 = 1,
 	.shost_attrs		 = zfcp_sysfs_shost_attrs,
 	.sdev_attrs		 = zfcp_sysfs_sdev_attrs,
-	.track_queue_depth	 = 1,
 };
 
 /**
@@ -616,11 +555,6 @@ static void zfcp_scsi_terminate_rport_io(struct fc_rport *rport)
 	if (port) {
 		zfcp_erp_port_forced_reopen(port, 0, "sctrpi1");
 		put_device(&port->dev);
-	} else {
-		zfcp_erp_port_forced_no_port_dbf(
-			"sctrpin", adapter,
-			rport->port_name /* zfcp_scsi_rport_register */,
-			rport->port_id /* zfcp_scsi_rport_register */);
 	}
 }
 
@@ -637,9 +571,6 @@ static void zfcp_scsi_rport_register(struct zfcp_port *port)
 	ids.port_id = port->d_id;
 	ids.roles = FC_RPORT_ROLE_FCP_TARGET;
 
-	zfcp_dbf_rec_trig_lock("scpaddy", port->adapter, port, NULL,
-			       ZFCP_PSEUDO_ERP_ACTION_RPORT_ADD,
-			       ZFCP_PSEUDO_ERP_ACTION_RPORT_ADD);
 	rport = fc_remote_port_add(port->adapter->scsi_host, 0, &ids);
 	if (!rport) {
 		dev_err(&port->adapter->ccw_device->dev,
@@ -661,9 +592,6 @@ static void zfcp_scsi_rport_block(struct zfcp_port *port)
 	struct fc_rport *rport = port->rport;
 
 	if (rport) {
-		zfcp_dbf_rec_trig_lock("scpdely", port->adapter, port, NULL,
-				       ZFCP_PSEUDO_ERP_ACTION_RPORT_DEL,
-				       ZFCP_PSEUDO_ERP_ACTION_RPORT_DEL);
 		fc_remote_port_delete(rport);
 		port->rport = NULL;
 	}
@@ -740,9 +668,9 @@ void zfcp_scsi_set_prot(struct zfcp_adapter *adapter)
 	    adapter->adapter_features & FSF_FEATURE_DIX_PROT_TCPIP) {
 		mask |= SHOST_DIX_TYPE1_PROTECTION;
 		scsi_host_set_guard(shost, SHOST_DIX_GUARD_IP);
-		shost->sg_prot_tablesize = adapter->qdio->max_sbale_per_req / 2;
-		shost->sg_tablesize = adapter->qdio->max_sbale_per_req / 2;
-		shost->max_sectors = shost->sg_tablesize * 8;
+		shost->sg_prot_tablesize = ZFCP_QDIO_MAX_SBALES_PER_REQ / 2;
+		shost->sg_tablesize = ZFCP_QDIO_MAX_SBALES_PER_REQ / 2;
+		shost->max_sectors = ZFCP_QDIO_MAX_SBALES_PER_REQ * 8 / 2;
 	}
 
 	scsi_host_set_prot(shost, mask);

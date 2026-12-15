@@ -37,7 +37,6 @@
 #include <linux/net.h>
 #include <linux/delay.h>
 #include <linux/kallsyms.h>
-#include <linux/sysrq.h>
 #pragma GCC pop_options
 
 #include <avm/sammel/debug.h>
@@ -194,17 +193,6 @@ static const struct file_operations avm_debug_fops = {
 	.poll =    avm_debug_poll,
 };
 
-static void sysrq_handle_avm_printk(int key){
-	avm_debug_disable_avm_printk();
-}
-
-static struct sysrq_key_op sysrq_std_printk_op = {
-	.handler	= sysrq_handle_avm_printk,
-	.help_msg	= "disable avm printk buffer(a)",
-	.action_msg	= "Standard printk",
-	.enable_mask	= SYSRQ_ENABLE_LOG,
-};
-
 /**
  */
 static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags,
@@ -336,9 +324,6 @@ int __init avm_debug_init(void)
 		DBG_ERR("[avm_debug] cdev_add failed!\n");
 		return -ERESTARTSYS;
 	}
-
-	register_sysrq_key('a', &sysrq_std_printk_op);
-
 	/*--- Geraetedatei anlegen: ---*/
 	avm_debug.osclass = class_create(THIS_MODULE, "debug");
 	device_create(avm_debug.osclass, NULL, 1, NULL, "%s%d", "debug", 0);

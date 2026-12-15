@@ -10,12 +10,35 @@
 #include <linux/i2c.h>
 #include <linux/module.h>
 #include <linux/types.h>
-#include <linux/of.h>
 #include <linux/pm.h>
 
 #include "ad7879.h"
 
 #define AD7879_DEVID		0x79	/* AD7879-1/AD7889-1 */
+
+#ifdef CONFIG_PM
+static int ad7879_i2c_suspend(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct ad7879 *ts = i2c_get_clientdata(client);
+
+	ad7879_suspend(ts);
+
+	return 0;
+}
+
+static int ad7879_i2c_resume(struct device *dev)
+{
+	struct i2c_client *client = to_i2c_client(dev);
+	struct ad7879 *ts = i2c_get_clientdata(client);
+
+	ad7879_resume(ts);
+
+	return 0;
+}
+
+static SIMPLE_DEV_PM_OPS(ad7879_i2c_pm, ad7879_i2c_suspend, ad7879_i2c_resume);
+#endif
 
 /* All registers are word-sized.
  * AD7879 uses a high-byte first convention.
@@ -24,7 +47,7 @@ static int ad7879_i2c_read(struct device *dev, u8 reg)
 {
 	struct i2c_client *client = to_i2c_client(dev);
 
-	return i2c_smbus_read_word_swapped(client, reg);
+	return swab16(i2c_smbus_read_word_data(client, reg));
 }
 
 static int ad7879_i2c_multi_read(struct device *dev,
@@ -45,7 +68,7 @@ static int ad7879_i2c_write(struct device *dev, u8 reg, u16 val)
 {
 	struct i2c_client *client = to_i2c_client(dev);
 
-	return i2c_smbus_write_word_swapped(client, reg, val);
+	return i2c_smbus_write_word_data(client, reg, swab16(val));
 }
 
 static const struct ad7879_bus_ops ad7879_i2c_bus_ops = {
@@ -55,7 +78,7 @@ static const struct ad7879_bus_ops ad7879_i2c_bus_ops = {
 	.write		= ad7879_i2c_write,
 };
 
-static int ad7879_i2c_probe(struct i2c_client *client,
+static int __devinit ad7879_i2c_probe(struct i2c_client *client,
 				      const struct i2c_device_id *id)
 {
 	struct ad7879 *ts;
@@ -76,7 +99,7 @@ static int ad7879_i2c_probe(struct i2c_client *client,
 	return 0;
 }
 
-static int ad7879_i2c_remove(struct i2c_client *client)
+static int __devexit ad7879_i2c_remove(struct i2c_client *client)
 {
 	struct ad7879 *ts = i2c_get_clientdata(client);
 
@@ -92,27 +115,32 @@ static const struct i2c_device_id ad7879_id[] = {
 };
 MODULE_DEVICE_TABLE(i2c, ad7879_id);
 
-#ifdef CONFIG_OF
-static const struct of_device_id ad7879_i2c_dt_ids[] = {
-	{ .compatible = "adi,ad7879-1", },
-	{ }
-};
-MODULE_DEVICE_TABLE(of, ad7879_i2c_dt_ids);
-#endif
-
 static struct i2c_driver ad7879_i2c_driver = {
 	.driver = {
 		.name	= "ad7879",
-		.pm	= &ad7879_pm_ops,
-		.of_match_table = of_match_ptr(ad7879_i2c_dt_ids),
+		.owner	= THIS_MODULE,
+#ifdef CONFIG_PM
+		.pm	= &ad7879_i2c_pm,
+#endif
 	},
 	.probe		= ad7879_i2c_probe,
-	.remove		= ad7879_i2c_remove,
+	.remove		= __devexit_p(ad7879_i2c_remove),
 	.id_table	= ad7879_id,
 };
 
-module_i2c_driver(ad7879_i2c_driver);
+static int __init ad7879_i2c_init(void)
+{
+	return i2c_add_driver(&ad7879_i2c_driver);
+}
+module_init(ad7879_i2c_init);
+
+static void __exit ad7879_i2c_exit(void)
+{
+	i2c_del_driver(&ad7879_i2c_driver);
+}
+module_exit(ad7879_i2c_exit);
 
 MODULE_AUTHOR("Michael Hennerich <hennerich@blackfin.uclinux.org>");
 MODULE_DESCRIPTION("AD7879(-1) touchscreen I2C bus driver");
 MODULE_LICENSE("GPL");
+MODULE_ALIAS("i2c:ad7879");

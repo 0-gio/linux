@@ -21,10 +21,6 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 
 /*****************************************************************************
@@ -41,7 +37,7 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 
 #include <linux/module.h>
 #include <asm/uaccess.h>
-#include <linux/proc_fs_macros.h>
+#include <linux/proc_fs.h>
 #include <linux/version.h>
 
 #include "dda_switch.h"
@@ -66,7 +62,7 @@ static struct proc_dir_entry *port_lan_status_file[LAN6_PORT + 1];
 static int switch_reset_config(ctl_table *table, int write, void __user *buffer, size_t *lenp, loff_t *ppos);
 static int switch_port_read_config(char* buf, int PortNum, loff_t *ppos);
 static int switch_port_config(ctl_table *table, int write, void __user *buffer, size_t *lenp, loff_t *ppos);
-static ssize_t switch_port_status(struct seq_file *m, void *v);
+static int switch_port_status(char* buf, char **start, off_t offset, int count, int *eof, void *data);
 
 static struct ctl_table ext_switch_instance_sysctl_table[] = {
     {
@@ -146,9 +142,6 @@ static struct ctl_table ext_switch_sysctl_dev[] = {
 	{ }
 };
 
-DECLARE_PROCFS_READ_ENTRY(switch_port_status, switch_port_status)
-
-
 /*****************************************************************************************************/
 /*                                    PROC FUNCTIONS                                                 */
 /*****************************************************************************************************/
@@ -174,8 +167,10 @@ void switch_create_proc_entry(void)
 
       sprintf(str,"%d",index);
 
-      port_lan_status_file[index] = proc_create_data(str, 0444, port_status_dir, &switch_port_status_proc_fops, (void*) index);
-      
+      port_lan_status_file[index] = create_proc_entry(str, 0444, port_status_dir);
+      port_lan_status_file[index]->data = (void * ) (index);
+      port_lan_status_file[index]->read_proc = switch_port_status;
+
    }
    return;
 }
@@ -546,10 +541,11 @@ static int switch_port_config(ctl_table *table, int write, void __user *buffer, 
 /*                              4 - Full Duplex 100 Mbps.                                            */
 /*                              5 - Link is Down.                                                    */
 /******************************************************************************************************/
-static ssize_t switch_port_status(struct seq_file *m, void *v)
+static int switch_port_status(char* buf, char **start, off_t offset, int count, int *eof, void *data)
 {
+    int len;
     unsigned int port_status = 0,Duplex,Speed;
-    int PortNum = (int)m->private;
+    int PortNum = (int)data;
 
     procPrint("read ....\n");
     if(switch_portLinkGet(PortNum) == PORT_LINK_DOWN)
@@ -594,9 +590,9 @@ static ssize_t switch_port_status(struct seq_file *m, void *v)
         }
     }
 
-    seq_printf(m, "%d\n", port_status);
+    len = sprintf(buf,"%d\n",port_status);
 
-    return 0;
+    return len;
 }
 
 

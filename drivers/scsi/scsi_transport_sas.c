@@ -151,7 +151,6 @@ static struct {
 	{ SAS_LINK_RATE_1_5_GBPS,	"1.5 Gbit" },
 	{ SAS_LINK_RATE_3_0_GBPS,	"3.0 Gbit" },
 	{ SAS_LINK_RATE_6_0_GBPS,	"6.0 Gbit" },
-	{ SAS_LINK_RATE_12_0_GBPS,	"12.0 Gbit" },
 };
 sas_bitfield_name_search(linkspeed, sas_linkspeed_names)
 sas_bitfield_name_set(linkspeed, sas_linkspeed_names)
@@ -365,20 +364,6 @@ void sas_remove_host(struct Scsi_Host *shost)
 	sas_remove_children(&shost->shost_gendev);
 }
 EXPORT_SYMBOL(sas_remove_host);
-
-/**
- * sas_get_address - return the SAS address of the device
- * @sdev: scsi device
- *
- * Returns the SAS address of the scsi device
- */
-u64 sas_get_address(struct scsi_device *sdev)
-{
-	struct sas_end_device *rdev = sas_sdev_to_rdev(sdev);
-
-	return rdev->rphy.identify.sas_address;
-}
-EXPORT_SYMBOL(sas_get_address);
 
 /**
  * sas_tlr_supported - checking TLR bit in vpd 0x90
@@ -630,7 +615,6 @@ do_sas_phy_reset(struct device *dev, size_t count, int hard_reset)
 	error = i->f->phy_reset(phy, hard_reset);
 	if (error)
 		return error;
-	phy->enabled = 1;
 	return count;
 };
 
@@ -668,21 +652,9 @@ sas_phy_linkerror_attr(running_disparity_error_count);
 sas_phy_linkerror_attr(loss_of_dword_sync_count);
 sas_phy_linkerror_attr(phy_reset_problem_count);
 
-static int sas_phy_setup(struct transport_container *tc, struct device *dev,
-			 struct device *cdev)
-{
-	struct sas_phy *phy = dev_to_phy(dev);
-	struct Scsi_Host *shost = dev_to_shost(phy->dev.parent);
-	struct sas_internal *i = to_sas_internal(shost->transportt);
-
-	if (i->f->phy_setup)
-		i->f->phy_setup(phy);
-
-	return 0;
-}
 
 static DECLARE_TRANSPORT_CLASS(sas_phy_class,
-		"sas_phy", sas_phy_setup, NULL, NULL);
+		"sas_phy", NULL, NULL, NULL);
 
 static int sas_phy_match(struct attribute_container *cont, struct device *dev)
 {
@@ -706,11 +678,7 @@ static int sas_phy_match(struct attribute_container *cont, struct device *dev)
 static void sas_phy_release(struct device *dev)
 {
 	struct sas_phy *phy = dev_to_phy(dev);
-	struct Scsi_Host *shost = dev_to_shost(phy->dev.parent);
-	struct sas_internal *i = to_sas_internal(shost->transportt);
 
-	if (i->f->phy_release)
-		i->f->phy_release(phy);
 	put_device(dev->parent);
 	kfree(phy);
 }
@@ -1076,29 +1044,6 @@ int scsi_is_sas_port(const struct device *dev)
 EXPORT_SYMBOL(scsi_is_sas_port);
 
 /**
- * sas_port_get_phy - try to take a reference on a port member
- * @port: port to check
- */
-struct sas_phy *sas_port_get_phy(struct sas_port *port)
-{
-	struct sas_phy *phy;
-
-	mutex_lock(&port->phy_list_mutex);
-	if (list_empty(&port->phy_list))
-		phy = NULL;
-	else {
-		struct list_head *ent = port->phy_list.next;
-
-		phy = list_entry(ent, typeof(*phy), port_siblings);
-		get_device(&phy->dev);
-	}
-	mutex_unlock(&port->phy_list_mutex);
-
-	return phy;
-}
-EXPORT_SYMBOL(sas_port_get_phy);
-
-/**
  * sas_port_add_phy - add another phy to a port to form a wide port
  * @port:	port to add the phy to
  * @phy:	phy to add
@@ -1236,6 +1181,13 @@ show_sas_rphy_enclosure_identifier(struct device *dev,
 	u64 identifier;
 	int error;
 
+	/*
+	 * Only devices behind an expander are supported, because the
+	 * enclosure identifier is a SMP feature.
+	 */
+	if (scsi_is_sas_phy_local(phy))
+		return -EINVAL;
+
 	error = i->f->get_enclosure_identifier(rphy, &identifier);
 	if (error)
 		return error;
@@ -1255,6 +1207,9 @@ show_sas_rphy_bay_identifier(struct device *dev,
 	struct sas_internal *i = to_sas_internal(shost->transportt);
 	int val;
 
+	if (scsi_is_sas_phy_local(phy))
+		return -EINVAL;
+
 	val = i->f->get_bay_identifier(rphy);
 	if (val < 0)
 		return val;
@@ -1270,7 +1225,6 @@ sas_rphy_protocol_attr(identify.target_port_protocols, target_port_protocols);
 sas_rphy_simple_attr(identify.sas_address, sas_address, "0x%016llx\n",
 		unsigned long long);
 sas_rphy_simple_attr(identify.phy_identifier, phy_identifier, "%d\n", u8);
-sas_rphy_simple_attr(scsi_target_id, scsi_target_id, "%d\n", u32);
 
 /* only need 8 bytes of data plus header (4 or 8) */
 #define BUF_SIZE 64
@@ -1591,15 +1545,8 @@ int sas_rphy_add(struct sas_rphy *rphy)
 
 	if (identify->device_type == SAS_END_DEVICE &&
 	    rphy->scsi_target_id != -1) {
-		int lun;
-
-		if (identify->target_port_protocols & SAS_PROTOCOL_SSP)
-			lun = SCAN_WILD_CARD;
-		else
-			lun = 0;
-
-		scsi_scan_target(&rphy->dev, 0, rphy->scsi_target_id, lun,
-				 SCSI_SCAN_INITIAL);
+		scsi_scan_target(&rphy->dev, 0,
+				rphy->scsi_target_id, SCAN_WILD_CARD, 0);
 	}
 
 	return 0;
@@ -1627,6 +1574,8 @@ void sas_rphy_free(struct sas_rphy *rphy)
 	list_del(&rphy->list);
 	mutex_unlock(&sas_host->lock);
 
+	sas_bsg_remove(shost, rphy);
+
 	transport_destroy_device(dev);
 
 	put_device(dev);
@@ -1648,20 +1597,6 @@ sas_rphy_delete(struct sas_rphy *rphy)
 EXPORT_SYMBOL(sas_rphy_delete);
 
 /**
- * sas_rphy_unlink  -  unlink SAS remote PHY
- * @rphy:	SAS remote phy to unlink from its parent port
- *
- * Removes port reference to an rphy
- */
-void sas_rphy_unlink(struct sas_rphy *rphy)
-{
-	struct sas_port *parent = dev_to_sas_port(rphy->dev.parent);
-
-	parent->rphy = NULL;
-}
-EXPORT_SYMBOL(sas_rphy_unlink);
-
-/**
  * sas_rphy_remove  -  remove SAS remote PHY
  * @rphy:	SAS remote phy to remove
  *
@@ -1671,6 +1606,7 @@ void
 sas_rphy_remove(struct sas_rphy *rphy)
 {
 	struct device *dev = &rphy->dev;
+	struct sas_port *parent = dev_to_sas_port(dev->parent);
 
 	switch (rphy->identify.device_type) {
 	case SAS_END_DEVICE:
@@ -1684,10 +1620,10 @@ sas_rphy_remove(struct sas_rphy *rphy)
 		break;
 	}
 
-	sas_rphy_unlink(rphy);
-	sas_bsg_remove(NULL, rphy);
 	transport_remove_device(dev);
 	device_del(dev);
+
+	parent->rphy = NULL;
 }
 EXPORT_SYMBOL(sas_rphy_remove);
 
@@ -1711,7 +1647,7 @@ EXPORT_SYMBOL(scsi_is_sas_rphy);
  */
 
 static int sas_user_scan(struct Scsi_Host *shost, uint channel,
-		uint id, u64 lun)
+		uint id, uint lun)
 {
 	struct sas_host_attrs *sas_host = to_sas_host_attrs(shost);
 	struct sas_rphy *rphy;
@@ -1724,8 +1660,8 @@ static int sas_user_scan(struct Scsi_Host *shost, uint channel,
 
 		if ((channel == SCAN_WILD_CARD || channel == 0) &&
 		    (id == SCAN_WILD_CARD || id == rphy->scsi_target_id)) {
-			scsi_scan_target(&rphy->dev, 0, rphy->scsi_target_id,
-					 lun, SCSI_SCAN_MANUAL);
+			scsi_scan_target(&rphy->dev, 0,
+					 rphy->scsi_target_id, lun, 1);
 		}
 	}
 	mutex_unlock(&sas_host->lock);
@@ -1872,7 +1808,6 @@ sas_attach_transport(struct sas_function_template *ft)
 	SETUP_RPORT_ATTRIBUTE(rphy_device_type);
 	SETUP_RPORT_ATTRIBUTE(rphy_sas_address);
 	SETUP_RPORT_ATTRIBUTE(rphy_phy_identifier);
-	SETUP_RPORT_ATTRIBUTE(rphy_scsi_target_id);
 	SETUP_OPTIONAL_RPORT_ATTRIBUTE(rphy_enclosure_identifier,
 				       get_enclosure_identifier);
 	SETUP_OPTIONAL_RPORT_ATTRIBUTE(rphy_bay_identifier,

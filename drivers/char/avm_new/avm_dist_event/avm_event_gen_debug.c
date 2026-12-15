@@ -509,7 +509,6 @@ char *get_enum_wlan_info_special_name (enum wlan_info_special value) {
 		case STATUS_WPS_START: return("STATUS_WPS_START");
 		case STATUS_WPS_DISCOVERY: return("STATUS_WPS_DISCOVERY");
 		case STATUS_WPS_OVERLAP: return("STATUS_WPS_OVERLAP");
-		case STATUS_WPS_STOP: return("STATUS_WPS_STOP");
 	}
 }
 

@@ -24,15 +24,12 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  *
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
-#include <asm-arm/arch-avalanche/generic/pal.h>
-#include <asm-arm/arch-avalanche/puma5/puma5_cppi.h>
+
+#include <arch-avalanche/generic/pal.h>
+#include <arch-avalanche/puma5/puma5_cppi.h>
 #include <linux/proc_fs.h>
-#include <linux/seq_file.h>
+
 
 /* FIXME : uncomment line below to enable debug prints */
 //#define DEBUG_PAL(fmt,arg...)  printk(KERN_EMERG fmt , ##arg);
@@ -117,7 +114,11 @@ static Cppi4InitCfg cppi4InitCfg_g =
     /* Reserve region with following specifics for Embedded */
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[3].base     = 0,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[3].szDesc   = 64,
-    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[3].numDesc  = 2496 + PPFW_EVENT_DESC_NUM /* !@@ Use as per PP system req */,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[3].numDesc  = 2496 + PPFW_EVENT_DESC_NUM /* !@@ Use as per PP system req */
+#ifdef CONFIG_AVM_WLANNI
+                   + WLAN_RX_EMBEDDED_BD_NUM + WLAN_TX_EMBEDDED_BD_NUM
+#endif
+                   ,
 
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[4].base     = 0,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[4].szDesc   = USB_CPPI4x_USB_BD_SIZE,
@@ -139,7 +140,7 @@ static Cppi4InitCfg cppi4InitCfg_g =
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[8].szDesc   = sizeof(Cppi4TeardownDesc), /* 32 byte sized */
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[8].numDesc  = PAL_CPPI41_NUM_TD_DESC * 2,
 
-    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[9].base    = 0,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[9].base     = 0,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[9].szDesc  = CPPI4x_CNI_RX_INFRA_FD_HOST_DESC_SIZE,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[9].numDesc = CPPI4x_CNI_RX_INFRA_FD_HOST_DESC_NUM,
 
@@ -147,7 +148,7 @@ static Cppi4InitCfg cppi4InitCfg_g =
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[10].szDesc  = PPFW_HOST_BD_SIZE,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[10].numDesc = PPFW_HOST_BD_NUM,
 
-    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[11].base     = 0,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[11].base    = 0,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[11].szDesc   = MPEG_BD_SIZE,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[11].numDesc  = DMAC_MPEG_RX_EMBEDDED_BD_NUM,
 
@@ -159,6 +160,16 @@ static Cppi4InitCfg cppi4InitCfg_g =
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[13].szDesc   = PAL_CPPI41_VOICE_DSP_C55_EMB_BD_SIZE, /* 64 byte sized */
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[13].numDesc  = PAL_CPPI41_VOICE_DSP_C55_EMB_BD_COUNT,
 
+#ifdef CONFIG_AVM_WLANNI
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[14].base     = 0,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[14].szDesc   = MPEG_BD_SIZE,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[14].numDesc  = DMAC_MPEG_RX_EMBEDDED_BD_NUM,
+    
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[15].base     = 0,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[15].szDesc   = MPEG_ENCAP_BD_SIZE,
+    .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].descRegion[15].numDesc  = DMAC_MPEG_ENCAP_RX_EMBEDDED_BD_NUM,
+#endif
+   
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].basefdQNum              = PAL_CPPI41_FD_Q_BASE,
     .queueMgrInfo[PAL_CPPI41_QUEUE_MGR_PARTITION_SR].basefdbQNum             = PAL_CPPI41_FBD_Q_BASE,
 
@@ -172,17 +183,21 @@ static Cppi4InitCfg cppi4InitCfg_g =
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, CPMAC_CPPI4x_TX_DMA_CHNUM(0) ),
     },
 
-    .dmaBlock[PAL_CPPI41_DMA_BLOCK1].schedTable.numEntries  = 39,
-    .dmaBlock[PAL_CPPI41_DMA_BLOCK1].schedTable.entry =
-    {
+    .dmaBlock[PAL_CPPI41_DMA_BLOCK1].schedTable.numEntries  = 37
+#ifdef CONFIG_AVM_WLANNI
+                               + 4 /* WLAN */
+#endif
+                               ,
+    .dmaBlock[PAL_CPPI41_DMA_BLOCK1].schedTable.entry = 
+    {   
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_DMA1_RX_ETH2HOST_CHN_NUM ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, PAL_CPPI41_DMA1_TX_ETH2HOST_CHN_NUM ),
 
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_DMA1_RX_RECYCLING_INFRA_CHN_NUM ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, PAL_CPPI41_DMA1_TX_RECYCLING_INFRA_CHN_NUM ),
 
-        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_VOICE_DSP_C55_INFRA_CHN ),
-        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, PAL_CPPI41_DMA1_TX_VOICE_DSP_C55_INFRA_CHN ),
+ //       PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, PAL_CPPI41_VOICE_DSP_C55_INFRA_CHN ),
+ //       PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, PAL_CPPI41_DMA1_TX_VOICE_DSP_C55_INFRA_CHN ),
 
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, USB_CPPI4x_RX_DMA_CHNUM(0)  ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, USB_CPPI4x_TX_DMA_CHNUM(0)  ),
@@ -221,8 +236,15 @@ static Cppi4InitCfg cppi4InitCfg_g =
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, CPPI4x_PPFW_TX_INFRA_CHNUM(0)   ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, CPPI4x_PPFW_RX_INFRA_CHNUM(1)   ),
         PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, CPPI4x_PPFW_TX_INFRA_CHNUM(1)   ),
+#ifdef CONFIG_AVM_WLANNI
+        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, WLAN_CPPI4x_WLAN_TO_HOST_PROXY_CHNUM  ),
+        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, WLAN_CPPI4x_WLAN_TO_HOST_PROXY_CHNUM  ),
+
+        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_RX_CH, WLAN_CPPI4x_IN_PROXY_CHNUM  ),
+        PAL_CPPI41_DMA_CH_CONFIG( PAL_CPPI41_DMA_TX_CH, WLAN_CPPI4x_IN_PROXY_CHNUM  ),
+#endif
     },
-    .apdspInfo.pdspCmdBase      = (Ptr)     AVALANCHE_NWSS_APDSP_CMD_BASE,
+    .apdspInfo.pdspCmdBase      = (Ptr)     AVALANCHE_NWSS_APDSP_CMD_BASE, 
 	.debugToolBind = puma5_cppi_proc_init,
 };
 
@@ -265,64 +287,82 @@ FDqueue_t gFDqueues[] =
 /* proc interface  */
 static PAL_Handle puma5palHnd;
 
-int puma5_cppi_sr_dump_all_stats(struct seq_file *m, void *v)
+#define PUMA5_PROC_FS_BUFF_SZ   (512*128)
+static char puma5_proc_fs_buffer[ PUMA5_PROC_FS_BUFF_SZ ];
+
+
+int puma5_cppi_sr_dump_all_stats(char* buf, char **start, off_t offset, int count, int *eof, void *data)                                           
 {                                                                                                                                                  
     int queue = 0;                                                                                                                                 
+    int len = 0;                                                                                                                                   
     int i;                                                                                                                                         
     unsigned int pktCount;                                                                                                                         
     unsigned int expectedCount;                                                                                                                    
     Cppi4Queue  cppiQueue;                                                                                                                         
+    static   int buff_size;                                                                                                                        
                                                                                                                                                    
-    for (queue = 0; queue < PAL_CPPI41_SR_QMGR_TOTAL_Q_COUNT; queue++)                                                                         
-    {                                                                                                                                          
-        cppiQueue.qMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;                                                                                    
-        cppiQueue.qNum = queue ;                                                                                                               
-                                                                                                                                               
-        PAL_cppi4Control(puma5palHnd, PAL_CPPI41_IOCTL_GET_QUEUE_ENTRY_COUNT, &cppiQueue, &pktCount);                                        
-                                                                                                                                               
-        expectedCount = 0;                                                                                                                     
-                                                                                                                                               
-        for (i=0; i<ARRAY_SIZE(gFDqueues); i++)                                                                                                
-        {                                                                                                                                      
-            if (gFDqueues[i].id == queue)                                                                                                      
-            {                                                                                                                                  
-                expectedCount = gFDqueues[i].amount;                                                                                           
-                break;                                                                                                                         
-            }                                                                                                                                  
-        }                                                                                                                                      
+    if (0 == offset)                                                                                                                               
+    {                                                                                                                                              
+        for (queue = 0; queue < PAL_CPPI41_SR_QMGR_TOTAL_Q_COUNT; queue++)                                                                         
+        {                                                                                                                                          
+            cppiQueue.qMgr = PAL_CPPI41_QUEUE_MGR_PARTITION_SR;                                                                                    
+            cppiQueue.qNum = queue ;                                                                                                               
+                                                                                                                                                   
+            PAL_cppi4Control(puma5palHnd, PAL_CPPI41_IOCTL_GET_QUEUE_ENTRY_COUNT, &cppiQueue, &pktCount);                                        
+                                                                                                                                                   
+            expectedCount = 0;                                                                                                                     
+                                                                                                                                                   
+            for (i=0; i<ARRAY_SIZE(gFDqueues); i++)                                                                                                
+            {                                                                                                                                      
+                if (gFDqueues[i].id == queue)                                                                                                      
+                {                                                                                                                                  
+                    expectedCount = gFDqueues[i].amount;                                                                                           
+                    break;                                                                                                                         
+                }                                                                                                                                  
+            }                                                                                                                                      
 
-        if (pktCount != expectedCount )                                                                                                         
-        {                                                                                                                                      
-            // TBD: need to revert change of shorter output                                                                                    
-            seq_printf (m, "%4d %-27s : %4d [%d]\n", queue, PAL_CPPI41_GET_QNAME(queue), pktCount, expectedCount);
-        }                                                                                                                                      
-    }                                                                                                                                          
- 
-    return 0; 
-}
-
-
-static int puma5_cppi_sr_dump_all_stats_open(struct inode *inode, struct file *file)
-{
-    return single_open(file, puma5_cppi_sr_dump_all_stats, NULL); 
-}
-
-static const struct file_operations puma5_cppi_sr_dump_all_stats_ops = {
-    .open    = puma5_cppi_sr_dump_all_stats_open,
-    .read    = seq_read,
-    .llseek  = seq_lseek,
-    .release = single_release,
-};
+            if (pktCount != expectedCount )                                                                                                         
+            {                                                                                                                                      
+                // TBD: need to revert change of shorter output                                                                                    
+                len += sprintf (&puma5_proc_fs_buffer[len], "%4d %-27s : %4d [%d]\n", queue, PAL_CPPI41_GET_QNAME(queue), pktCount, expectedCount);
+            }                                                                                                                                      
+                                                                                                                                                   
+            if (len + 128 > PUMA5_PROC_FS_BUFF_SZ)                                                                                                 
+            {                                                                                                                                      
+                sprintf(&puma5_proc_fs_buffer[len - 6],"\n...\n");                                                                                 
+                break ;                                                                                                                            
+            }                                                                                                                                      
+        }                                                                                                                                          
+                                                                                                                                                   
+        buff_size = len;                                                                                                                           
+    }                                                                                                                                              
+    else                                                                                                                                           
+    {                                                                                                                                              
+        len = buff_size - offset;                                                                                                                  
+    }                                                                                                                                              
+                                                                                                                                                   
+    if (len > count)                                                                                                                               
+    {                                                                                                                                              
+        len = count;                                                                                                                               
+    }                                                                                                                                              
+                                                                                                                                                   
+    memcpy(buf, &puma5_proc_fs_buffer[offset], len);                                                                                               
+                                                                                                                                                   
+    return len;                                                                                                                                    
+}                                                                                                                                                  
+                                                                                                                                                   
 
 static PAL_Result puma5_cppi_proc_init (Ptr hnd, Ptr param)                                                                                                            
 {                                                                                                                                                                      
     struct proc_dir_entry * dir_1 = (struct proc_dir_entry *)param;                                                                                                    
                                                                                                                                                                        
-    puma5palHnd = (PAL_Handle)hnd;
-    if (NULL == (dir_1 = proc_mkdir("sr",       dir_1))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
-    if (NULL == (dir_1 = proc_mkdir("stats",    dir_1))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
-    if (NULL == (proc_create( "all" , 0, dir_1, &puma5_cppi_sr_dump_all_stats_ops))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
-    return (0);
+    puma5palHnd = (PAL_Handle)hnd;                                                                                                                                     
+                                                                                                                                                                       
+    if (NULL == (dir_1 = proc_mkdir("sr",       dir_1))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }                                         
+    if (NULL == (dir_1 = proc_mkdir("stats",    dir_1))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }                                         
+    if (NULL == (create_proc_read_entry( "all" , 0, dir_1, puma5_cppi_sr_dump_all_stats, NULL ))) {   printk("%s:%d ERROR ....\n",__FUNCTION__,__LINE__); return -1;  }
+                                                                                                                                                                       
+    return (0);                                                                                                                                                        
 }                                                                                                                                                                      
 
 int avalanche_cppi_init(void)
@@ -350,11 +390,11 @@ int avalanche_cppi_init(void)
     }
 #endif
 
-    if(PAL_cppi4Init(&cppi4InitCfg_g, NULL) != NULL)
+    if(PAL_cppi4Init(&cppi4InitCfg_g, NULL) != NULL) 
     {
         printk("PAL_cppi4Init: CPPI 4.1 API initialized successfully.\n");
-    }
-    else
+    } 
+    else 
     {
         printk("PAL_cppi4Init: ERROR: CPPI 4.1 API initialization failed!\n");
     }

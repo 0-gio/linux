@@ -31,8 +31,8 @@
  */
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <aep.h>
-#include "aep_gpio.h"
+#include <puma6_aep.h>
+#include "puma6_aep_gpio.h"
 
 #define AEP_IPC_GPIO_WRITE    0
 #define AEP_IPC_GPIO_READ     1

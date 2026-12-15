@@ -69,6 +69,7 @@ static const enum kpi_reducer kpi_temp_reducers[] = {
  */
 int avm_power_temperature(void)
 {
+	static atomic_t last_val = ATOMIC_INIT(0);
 	int err, val;
 	const char *name;
 
@@ -82,7 +83,11 @@ int avm_power_temperature(void)
 		pr_err_once("avm_power: [%s] No cpu sensor registered\n",
 			__func__);
 
+	if (err)
+		return atomic_read(&last_val);
+
 	val = val / 10;
+	atomic_set(&last_val, val);
 	return val;
 }
 
@@ -334,7 +339,6 @@ int TemperatureSensorGetCurrentTemp(int index, const char **name,
 	if (value == NULL)
 		return -EINVAL;
 
-	*value = 0;
 	rcu_read_lock();
 	list_for_each_entry_rcu(ptsensor, &gTemperaturSensor_list, list) {
 		if (idx_cnt--)
@@ -345,6 +349,7 @@ int TemperatureSensorGetCurrentTemp(int index, const char **name,
 
 		ret = atomic_read(&ptsensor->cached_value);
 		if (ret == TEMPERATURE_SENSOR_POISON) {
+			*value = 0;
 			ret = -EIO;
 		} else {
 			*value = ret;

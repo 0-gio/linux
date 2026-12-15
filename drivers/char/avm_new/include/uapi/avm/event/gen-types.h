@@ -28,7 +28,7 @@
 #define MAX_AVM_EVENT_SOURCES 32
 #define MAX_AVM_EVENT_NODES 32
 #define AVM_LED_STATUS_MAX_PARAMLEN 245
-#define AVM_DIST_EVENT_VERSION 0x1001b
+#define AVM_DIST_EVENT_VERSION 0x1001a
 #define AVM_DIST_EVENT_VERSION__GET_MAJOR(v) ((v >> 16) & 0xffff)
 #define AVM_DIST_EVENT_VERSION__GET_MINOR(v) (v & 0xffff)
 #define AVM_EVENT_ETH_MAXPORTS 7U
@@ -990,7 +990,6 @@ enum wlan_info_special {
 	STATUS_WPS_START = 4,
 	STATUS_WPS_DISCOVERY = 5,
 	STATUS_WPS_OVERLAP = 6,
-	STATUS_WPS_STOP = 7,
 };
 
 #ifdef WIRESHARK_PLUGIN
@@ -1001,7 +1000,6 @@ struct enumInformation enum_table_wlan_info_special[] = {
 	{ .name = "STATUS_WPS_START", .value = 4 },
 	{ .name = "STATUS_WPS_DISCOVERY", .value = 5 },
 	{ .name = "STATUS_WPS_OVERLAP", .value = 6 },
-	{ .name = "STATUS_WPS_STOP", .value = 7 },
 	{0} // last element
 };
 #endif /*--- #ifdef WIRESHARK_PLUGIN ---*/

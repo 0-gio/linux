@@ -92,9 +92,8 @@ struct tasklet_struct scheduler_tasklet;
 struct tasklet_struct *p_scheduler_tasklet = NULL;
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-static atomic_t scheduler_workqueue_trigger_busy = ATOMIC_INIT(0);
-static struct workqueue_struct *p_scheduler_workqueue = NULL;
-static struct work_struct scheduler_work;
+struct workqueue_struct *p_scheduler_workqueue = NULL;
+struct work_struct scheduler_work;
 #elif defined(USE_THREAD)
 static struct _capi_scheduler {
 	struct task_struct *thread_pid;
@@ -149,32 +148,24 @@ static void capi_oslib_scheduler_timer_retrigger(void)
 \*------------------------------------------------------------------------------------------*/
 void capi_oslib_trigger_scheduler(void) {
 #if defined(CAPIOSLIB_CHECK_LATENCY)
-	/*--- capi_check_latency(0, (char *)__func__, 1); ---*/
+		/*--- capi_check_latency(0, (char *)__func__, 1); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 #if defined(USE_TASKLETS)
 /*--- DEB_INFO("%s %p\n", __func__, p_scheduler_tasklet); ---*/
-	if(p_scheduler_tasklet)
-		pcmlink_ul_tasklet_hi_schedule(p_scheduler_tasklet);
+		if(p_scheduler_tasklet)
+			pcmlink_ul_tasklet_hi_schedule(p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-	struct workqueue_struct *p_local_scheduler_workqueue;
-
-	atomic_inc(&scheduler_workqueue_trigger_busy);
-	p_local_scheduler_workqueue = p_scheduler_workqueue;
-	rmb();
-	if(p_local_scheduler_workqueue) {
-		/* yield/firq-context asynchron: see special handling before destroy_workqueue() */
-		pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
-	}
-	atomic_dec(&scheduler_workqueue_trigger_busy);
+		if(p_scheduler_workqueue)
+			pcmlink_ul_queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
-	{
-	struct _capi_scheduler *pcapi_sched = &capi_sched;
-	pcapi_sched->trigger++;
-	/*--- DBG_TRC("<trigger: %d>", pcapi_sched->trigger); ---*/
-	pcmlink_ul_wake_up_interruptible(&pcapi_sched->wait_queue);
-	}
+		{
+		struct _capi_scheduler *pcapi_sched = &capi_sched;
+		pcapi_sched->trigger++;
+		/*--- DBG_TRC("<trigger: %d>", pcapi_sched->trigger); ---*/
+		pcmlink_ul_wake_up_interruptible(&pcapi_sched->wait_queue);
+		}
 #endif/*--- #if defined(USE_THREAD) ---*/
 }
 
@@ -236,13 +227,14 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 			p_scheduler_tasklet = &scheduler_tasklet;
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
+			if(p_scheduler_workqueue == NULL) {
+				p_scheduler_workqueue = alloc_workqueue("capi_schedw", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
 #pragma GCC push_options
 #pragma GCC diagnostic ignored "-Wpragmas"
 #pragma GCC diagnostic ignored "-Wcast-function-type"
-			INIT_WORK(&scheduler_work, (work_func_t)scheduler_tasklet_func);
-			wmb();
+				INIT_WORK(&scheduler_work, (work_func_t)scheduler_tasklet_func);
 #pragma GCC pop_options
-			p_scheduler_workqueue = alloc_workqueue("capi_schedw", WQ_MEM_RECLAIM | WQ_HIGHPRI, 1);
+			}
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
 			{
@@ -263,31 +255,19 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 		}
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-		do {
-			struct workqueue_struct *p_local_scheduler_workqueue;
-
-			p_local_scheduler_workqueue = xchg(&p_scheduler_workqueue, NULL);
-			if (p_local_scheduler_workqueue) {
-				/* be sure that we not inside [pcmlink_ul_]queue_work_on()-area: */
-				while(atomic_read(&scheduler_workqueue_trigger_busy))
-					schedule();
-				/* be sure that queue_work_on() not in yield/linux-ipi-queue pending,
-				 * because pcmlink_ul_queue_work_on() works asynchron:
-				 */
-				if (pcmlink_ul_to_linux_sync_ipi(HZ) == 0)
-					pr_err("%s: no ipi-sync possible - strange\n", __func__);
-				destroy_workqueue(p_local_scheduler_workqueue);
-			}
-		} while(0);
+		if(p_scheduler_workqueue) {
+			destroy_workqueue(p_scheduler_workqueue);
+			p_scheduler_workqueue = NULL;
+		}
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
-			{
-			struct _capi_scheduler *pcapi_sched = &capi_sched;
-			if(pcapi_sched->thread_pid) {
-				send_sig(SIGTERM, pcapi_sched->thread_pid, 1);
-				pcapi_sched->thread_pid = NULL;
-				wait_for_completion(&pcapi_sched->on_exit);
-			}
+		{
+		struct _capi_scheduler *pcapi_sched = &capi_sched;
+		if(pcapi_sched->thread_pid) {
+			send_sig(SIGTERM, pcapi_sched->thread_pid, 1);
+			pcapi_sched->thread_pid = NULL;
+			wait_for_completion(&pcapi_sched->on_exit);
+		}
 		}
 #endif/*--- #if defined(USE_THREAD) ---*/
 	}
@@ -389,14 +369,8 @@ static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void
 				tasklet_hi_schedule (p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-			struct workqueue_struct *p_local_scheduler_workqueue;
-
-			atomic_inc(&scheduler_workqueue_trigger_busy);
-			p_local_scheduler_workqueue = p_scheduler_workqueue;
-			rmb();
-			if(p_local_scheduler_workqueue)
-				queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_local_scheduler_workqueue, &scheduler_work);
-			atomic_dec(&scheduler_workqueue_trigger_busy);
+			if(p_scheduler_workqueue)
+				queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
 			capi_oslib_trigger_scheduler();

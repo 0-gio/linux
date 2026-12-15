@@ -1,13 +1,12 @@
 /*
  * apei-internal.h - ACPI Platform Error Interface internal
- * definitions.
+ * definations.
  */
 
 #ifndef APEI_INTERNAL_H
 #define APEI_INTERNAL_H
 
 #include <linux/cper.h>
-#include <linux/acpi.h>
 
 struct apei_exec_context;
 
@@ -51,33 +50,12 @@ static inline u64 apei_exec_ctx_get_output(struct apei_exec_context *ctx)
 	return ctx->value;
 }
 
-int __apei_exec_run(struct apei_exec_context *ctx, u8 action, bool optional);
-
-static inline int apei_exec_run(struct apei_exec_context *ctx, u8 action)
-{
-	return __apei_exec_run(ctx, action, 0);
-}
-
-/* It is optional whether the firmware provides the action */
-static inline int apei_exec_run_optional(struct apei_exec_context *ctx, u8 action)
-{
-	return __apei_exec_run(ctx, action, 1);
-}
+int apei_exec_run(struct apei_exec_context *ctx, u8 action);
 
 /* Common instruction implementation */
 
 /* IP has been set in instruction function */
 #define APEI_EXEC_SET_IP	1
-
-int apei_map_generic_address(struct acpi_generic_address *reg);
-
-static inline void apei_unmap_generic_address(struct acpi_generic_address *reg)
-{
-	acpi_os_unmap_generic_address(reg);
-}
-
-int apei_read(u64 *val, struct acpi_generic_address *reg);
-int apei_write(u64 val, struct acpi_generic_address *reg);
 
 int __apei_exec_read_register(struct acpi_whea_header *entry, u64 *val);
 int __apei_exec_write_register(struct acpi_whea_header *entry, u64 val);
@@ -106,9 +84,6 @@ static inline void apei_resources_init(struct apei_resources *resources)
 }
 
 void apei_resources_fini(struct apei_resources *resources);
-int apei_resources_add(struct apei_resources *resources,
-		       unsigned long start, unsigned long size,
-		       bool iomem);
 int apei_resources_sub(struct apei_resources *resources1,
 		       struct apei_resources *resources2);
 int apei_resources_request(struct apei_resources *resources,
@@ -125,7 +100,7 @@ struct dentry *apei_get_debugfs_dir(void);
 	     (void *)section - (void *)estatus < estatus->data_length;	\
 	     section = (void *)(section+1) + section->error_data_length)
 
-static inline u32 cper_estatus_len(struct acpi_hest_generic_status *estatus)
+static inline u32 apei_estatus_len(struct acpi_hest_generic_status *estatus)
 {
 	if (estatus->raw_data_length)
 		return estatus->raw_data_offset + \
@@ -134,10 +109,8 @@ static inline u32 cper_estatus_len(struct acpi_hest_generic_status *estatus)
 		return sizeof(*estatus) + estatus->data_length;
 }
 
-void cper_estatus_print(const char *pfx,
+void apei_estatus_print(const char *pfx,
 			const struct acpi_hest_generic_status *estatus);
-int cper_estatus_check_header(const struct acpi_hest_generic_status *estatus);
-int cper_estatus_check(const struct acpi_hest_generic_status *estatus);
-
-int apei_osc_setup(void);
+int apei_estatus_check_header(const struct acpi_hest_generic_status *estatus);
+int apei_estatus_check(const struct acpi_hest_generic_status *estatus);
 #endif

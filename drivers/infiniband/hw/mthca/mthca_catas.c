@@ -31,7 +31,6 @@
  */
 
 #include <linux/jiffies.h>
-#include <linux/module.h>
 #include <linux/timer.h>
 #include <linux/workqueue.h>
 
@@ -187,7 +186,7 @@ int __init mthca_catas_init(void)
 {
 	INIT_WORK(&catas_work, catas_reset);
 
-	catas_wq = alloc_ordered_workqueue("mthca_catas", WQ_MEM_RECLAIM);
+	catas_wq = create_singlethread_workqueue("mthca_catas");
 	if (!catas_wq)
 		return -ENOMEM;
 

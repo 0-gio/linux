@@ -41,7 +41,7 @@
 #include <linux/wait.h>
 #include <asm/irq.h>
 #include <asm/io.h>
-#include <asm-arm/arch-avalanche/generic/sram_api.h>
+#include <arch-avalanche/puma6/sram_api.h>
 #include <linux/i2c.h>
 #include <linux/i2c-algo-avalanche.h>
 #include "i2c-avalanche.h"

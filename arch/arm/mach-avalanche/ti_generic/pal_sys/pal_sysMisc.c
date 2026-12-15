@@ -29,7 +29,7 @@
     \author     Mansoor (mansoor.ahamed@ti.com)
     \version    0.1
  */
-#include <asm-arm/arch-avalanche/generic/pal.h>
+#include <arch-avalanche/generic/pal.h>
 
 unsigned int PAL_sysGetChipVersionInfo(void)
 {
