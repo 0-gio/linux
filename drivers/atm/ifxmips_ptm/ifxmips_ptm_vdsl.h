@@ -26,13 +26,21 @@
 
 
 
-#include <linux/version.h>
 #include <linux/netdevice.h>
 #include <ifx_ptm.h>
 #include "ifxmips_ptm_common.h"
 #include "ifxmips_ptm_ppe_common.h"
 #include "ifxmips_ptm_fw_regs_vdsl.h"
 
+/*
+ *  ###################################
+ *              Kernel Adaption
+ *  ###################################
+ */
+#undef NEW_NAPI
+#if KERNEL_VERSION(2,6,28)
+#define NEW_NAPI 1
+#endif
 
 
 /*
@@ -88,14 +96,15 @@ struct ptm_itf {
     unsigned int                    tx_swap_desc_pos;
 
     struct net_device_stats         stats;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_IFX_PTM_RX_NAPI)
-    struct napi_struct              napi;
-#endif
 };
 
 struct ptm_priv_data {
     struct ptm_itf                  itf[MAX_ITF_NUMBER];
+
+#ifdef NEW_NAPI
+    struct napi_struct				napi;
+    struct net_device				*netdev;
+#endif
 };
 
 

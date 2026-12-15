@@ -26,7 +26,7 @@
 #include <asm/uaccess.h>
 #include <asm/io.h>
 #include <asm/irq.h>
-#include <plat/regs-rtc.h>
+#include <asm/plat-s3c/regs-rtc.h>
 
 /* I have yet to find an S3C implementation with more than one
  * of these rtc blocks in */
@@ -93,9 +93,6 @@ static int s3c_rtc_setpie(struct device *dev, int enabled)
 static int s3c_rtc_setfreq(struct device *dev, int freq)
 {
 	unsigned int tmp;
-
-	if (!is_power_of_2(freq))
-		return -EINVAL;
 
 	spin_lock_irq(&s3c_rtc_pie_lock);
 
@@ -456,6 +453,8 @@ static int __devinit s3c_rtc_probe(struct platform_device *pdev)
  	pr_debug("s3c2410_rtc: RTCCON=%02x\n",
 		 readb(s3c_rtc_base + S3C2410_RTCCON));
 
+	s3c_rtc_setfreq(&pdev->dev, 1);
+
 	device_init_wakeup(&pdev->dev, 1);
 
 	/* register RTC and exit */
@@ -472,9 +471,6 @@ static int __devinit s3c_rtc_probe(struct platform_device *pdev)
 	rtc->max_user_freq = 128;
 
 	platform_set_drvdata(pdev, rtc);
-
-	s3c_rtc_setfreq(&pdev->dev, 1);
-
 	return 0;
 
  err_nortc:

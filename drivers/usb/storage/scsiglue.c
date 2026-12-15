@@ -68,7 +68,7 @@
 #define VENDOR_ID_MOTOROLA	0x22b8
 
 /***********************************************************************
- * Host functions 
+ * Host functions
  ***********************************************************************/
 
 static const char* host_info(struct Scsi_Host *host)
@@ -132,7 +132,7 @@ static int slave_configure(struct scsi_device *sdev)
 
 		if (us->fflags & US_FL_MAX_SECTORS_MIN)
 			max_sectors = PAGE_CACHE_SIZE >> 9;
-		if (queue_max_sectors(sdev->request_queue) > max_sectors)
+		if (sdev->request_queue->max_sectors > max_sectors)
 			blk_queue_max_sectors(sdev->request_queue,
 					      max_sectors);
 	} else if (sdev->type == TYPE_TAPE) {
@@ -142,14 +142,6 @@ static int slave_configure(struct scsi_device *sdev)
 		 */
 		blk_queue_max_sectors(sdev->request_queue, 0x7FFFFF);
 	}
-
-	/* Some USB host controllers can't do DMA; they have to use PIO.
-	 * They indicate this by setting their dma_mask to NULL.  For
-	 * such controllers we need to make sure the block layer sets
-	 * up bounce buffers in addressable memory.
-	 */
-	if (!us->pusb_dev->bus->controller->dma_mask)
-		blk_queue_bounce_limit(sdev->request_queue, BLK_BOUNCE_HIGH);
 
 	/* We can't put these settings in slave_alloc() because that gets
 	 * called before the device type is known.  Consequently these
@@ -183,6 +175,10 @@ static int slave_configure(struct scsi_device *sdev)
 		 * 192 bytes (that's what Windows uses). */
 		sdev->use_192_bytes_for_3f = 1;
 
+		/* AVM/BC 20100330: Patch from AVM Kernel 2.6.19
+		 * AVM/WK 20091026 
+		 * Allow spindown disks to restart automatically */
+		sdev->allow_restart = 1;
 		/* Some devices don't like MODE SENSE with page=0x3f,
 		 * which is the command used for checking if a device
 		 * is write-protected.  Now that we tell the sd driver
@@ -208,10 +204,6 @@ static int slave_configure(struct scsi_device *sdev)
 		 * The sd driver has to guess which is the case. */
 		if (us->fflags & US_FL_CAPACITY_HEURISTICS)
 			sdev->guess_capacity = 1;
-
-		/* assume SPC3 or latter devices support sense size > 18 */
-		if (sdev->scsi_level > SCSI_SPC_2)
-			us->fflags |= US_FL_SANE_SENSE;
 
 		/* Some devices report a SCSI revision level above 2 but are
 		 * unable to handle the REPORT LUNS command (for which
@@ -270,7 +262,7 @@ static int slave_configure(struct scsi_device *sdev)
 	if (us->fflags & US_FL_NOT_LOCKABLE)
 		sdev->lockable = 0;
 
-	/* this is to satisfy the compiler, tho I don't think the 
+	/* this is to satisfy the compiler, tho I don't think the
 	 * return code is ever checked anywhere. */
 	return 0;
 }
@@ -461,6 +453,17 @@ US_DO_ALL_FLAGS
 		*(pos++) = '\n';
 	}
 
+    /*
+     * AVM/BC 20100330: Patch from AVM Kernel 2.6.19
+     * AVM/WK 20070710: Patch from AVM Kernel 2.6.13
+     * Help the hotplug machinery to work properly... =OS= 20051201
+     */
+    if (us->pusb_dev != NULL) {
+        SPRINTF("         Path: %03d/%03d\n", us->pusb_dev->bus->busnum, us->pusb_dev->devnum);
+    } else {
+        SPRINTF("         Path: -\n");
+    }
+
 	/*
 	 * Calculate start of next buffer, and return value.
 	 */
@@ -483,7 +486,7 @@ static ssize_t show_max_sectors(struct device *dev, struct device_attribute *att
 {
 	struct scsi_device *sdev = to_scsi_device(dev);
 
-	return sprintf(buf, "%u\n", queue_max_sectors(sdev->request_queue));
+	return sprintf(buf, "%u\n", sdev->request_queue->max_sectors);
 }
 
 /* Input routine for the sysfs max_sectors file */
@@ -497,7 +500,7 @@ static ssize_t store_max_sectors(struct device *dev, struct device_attribute *at
 		blk_queue_max_sectors(sdev->request_queue, ms);
 		return strlen(buf);
 	}
-	return -EINVAL;	
+	return -EINVAL;
 }
 
 static DEVICE_ATTR(max_sectors, S_IRUGO | S_IWUSR, show_max_sectors,
@@ -541,11 +544,7 @@ struct scsi_host_template usb_stor_host_template = {
 	.sg_tablesize =			SG_ALL,
 
 	/* limit the total size of a transfer to 120 KB */
-	#ifdef CONFIG_AMAZON_SE
-	.max_sectors =                  64,
-	#else
-	.max_sectors =                  256,
-	#endif
+	.max_sectors =                  240,
 
 	/* merge commands... this seems to help performance, but
 	 * periodically someone should test to see which setting is more
@@ -573,4 +572,4 @@ unsigned char usb_stor_sense_invalidCDB[18] = {
 	[7]	= 0x0a,			    /* additional length */
 	[12]	= 0x24			    /* Invalid Field in CDB */
 };
-EXPORT_SYMBOL_GPL(usb_stor_sense_invalidCDB);
+

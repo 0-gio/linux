@@ -551,7 +551,9 @@ word api_put(APPL   * appl, CAPI_MSG   * msg)
   dbug(1,dprintf("com=%x",msg->header.command));
 
   for(j=0;j<MAX_MSG_PARMS+1;j++) msg_parms[j].length = 0;
-  for(i=0, ret = _BAD_MSG; i < ARRAY_SIZE(ftable); i++) {
+  for(i=0, ret = _BAD_MSG;
+      i<(sizeof(ftable)/sizeof(struct _ftable));
+      i++) {
 
     if(ftable[i].command==msg->header.command) {
       /* break loop if the message is correct, otherwise continue scan  */
@@ -590,7 +592,7 @@ word api_put(APPL   * appl, CAPI_MSG   * msg)
 /* api_parse function, check the format of api messages             */
 /*------------------------------------------------------------------*/
 
-static word api_parse(byte *msg, word length, byte *format, API_PARSE *parms)
+word api_parse(byte   * msg, word length, byte * format, API_PARSE * parms)
 {
   word i;
   word p;
@@ -629,7 +631,7 @@ static word api_parse(byte *msg, word length, byte *format, API_PARSE *parms)
   return false;
 }
 
-static void api_save_msg(API_PARSE *in, byte *format, API_SAVE *out)
+void api_save_msg(API_PARSE   *in, byte *format, API_SAVE   *out)
 {
   word i, j, n = 0;
   byte   *p;
@@ -661,7 +663,7 @@ static void api_save_msg(API_PARSE *in, byte *format, API_SAVE *out)
   out->parms[i].length = 0;
 }
 
-static void api_load_msg(API_SAVE *in, API_PARSE *out)
+void api_load_msg(API_SAVE   *in, API_PARSE   *out)
 {
   word i;
 
@@ -1192,8 +1194,7 @@ static char hex_digit_table[0x10] =
 /* translation function for each message                            */
 /*------------------------------------------------------------------*/
 
-static byte connect_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			PLCI *plci, APPL *appl, API_PARSE *parms)
+byte connect_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word ch;
   word i;
@@ -1410,8 +1411,7 @@ static byte connect_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return 2;
 }
 
-static byte connect_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			PLCI *plci, APPL *appl, API_PARSE *parms)
+byte connect_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word i, Info;
   word Reject;
@@ -1567,15 +1567,13 @@ static byte connect_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return 1;
 }
 
-static byte connect_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			  PLCI *plci, APPL *appl, API_PARSE *msg)
+byte connect_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   dbug(1,dprintf("connect_a_res"));
   return false;
 }
 
-static byte disconnect_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			   PLCI *plci, APPL *appl, API_PARSE *msg)
+byte disconnect_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   word Info;
   word i;
@@ -1630,8 +1628,7 @@ static byte disconnect_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte disconnect_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			   PLCI *plci, APPL *appl, API_PARSE *msg)
+byte disconnect_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   dbug(1,dprintf("disconnect_res"));
   if(plci)
@@ -1658,8 +1655,7 @@ static byte disconnect_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return 0;
 }
 
-static byte listen_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-		       PLCI *plci, APPL *appl, API_PARSE *parms)
+byte listen_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word Info;
   byte i;
@@ -1708,8 +1704,7 @@ static byte listen_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte info_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-		     PLCI *plci, APPL *appl, API_PARSE *msg)
+byte info_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   word i;
   API_PARSE * ai;
@@ -1818,15 +1813,13 @@ static byte info_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte info_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-		     PLCI *plci, APPL *appl, API_PARSE *msg)
+byte info_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   dbug(1,dprintf("info_res"));
   return false;
 }
 
-static byte alert_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-		      PLCI *plci, APPL *appl, API_PARSE *msg)
+byte alert_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   word Info;
   byte ret;
@@ -1856,8 +1849,7 @@ static byte alert_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return ret;
 }
 
-static byte facility_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			 PLCI *plci, APPL *appl, API_PARSE *msg)
+byte facility_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   word Info = 0;
   word i    = 0;
@@ -2607,15 +2599,13 @@ static byte facility_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte facility_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			 PLCI *plci, APPL *appl, API_PARSE *msg)
+byte facility_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   dbug(1,dprintf("facility_res"));
   return false;
 }
 
-static byte connect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			   PLCI *plci, APPL *appl, API_PARSE *parms)
+byte connect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word Info = 0;
   byte req;
@@ -2692,7 +2682,7 @@ static byte connect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
           if (!(fax_control_bits & T30_CONTROL_BIT_MORE_DOCUMENTS)
            || (fax_feature_bits & T30_FEATURE_BIT_MORE_DOCUMENTS))
           {
-            len = offsetof(T30_INFO, universal_6);
+            len = (byte)(&(((T30_INFO *) 0)->universal_6));
             fax_info_change = false;
             if (ncpi->length >= 4)
             {
@@ -2754,7 +2744,7 @@ static byte connect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
                     for (i = 0; i < w; i++)
                       ((T30_INFO   *)(plci->fax_connect_info_buffer))->station_id[i] = fax_parms[4].info[1+i];
                     ((T30_INFO   *)(plci->fax_connect_info_buffer))->head_line_len = 0;
-                    len = offsetof(T30_INFO, station_id) + 20;
+                    len = (byte)(((T30_INFO *) 0)->station_id + 20);
                     w = fax_parms[5].length;
                     if (w > 20)
                       w = 20;
@@ -2788,7 +2778,7 @@ static byte connect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
                 }
                 else
                 {
-                  len = offsetof(T30_INFO, universal_6);
+                  len = (byte)(&(((T30_INFO *) 0)->universal_6));
                 }
                 fax_info_change = true;
 
@@ -2849,8 +2839,7 @@ static byte connect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte connect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			   PLCI *plci, APPL *appl, API_PARSE *parms)
+byte connect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word ncci;
   API_PARSE * ncpi;
@@ -2892,7 +2881,7 @@ static byte connect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
     && (plci->nsf_control_bits & T30_NSF_CONTROL_BIT_ENABLE_NSF)
     && (plci->nsf_control_bits & T30_NSF_CONTROL_BIT_NEGOTIATE_RESP))
    {
-            len = offsetof(T30_INFO, station_id) + 20;
+            len = ((byte)(((T30_INFO *) 0)->station_id + 20));
             if (plci->fax_connect_info_length < len)
             {
               ((T30_INFO *)(plci->fax_connect_info_buffer))->station_id_len = 0;
@@ -2965,8 +2954,7 @@ static byte connect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte connect_b3_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			     PLCI *plci, APPL *appl, API_PARSE *parms)
+byte connect_b3_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word ncci;
 
@@ -2986,8 +2974,7 @@ static byte connect_b3_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte disconnect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			      PLCI *plci, APPL *appl, API_PARSE *parms)
+byte disconnect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word Info;
   word ncci;
@@ -3043,8 +3030,7 @@ static byte disconnect_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte disconnect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			      PLCI *plci, APPL *appl, API_PARSE *parms)
+byte disconnect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word ncci;
   word i;
@@ -3100,8 +3086,7 @@ static byte disconnect_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte data_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			PLCI *plci, APPL *appl, API_PARSE *parms)
+byte data_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   NCCI   *ncci_ptr;
   DATA_B3_DESC   *data;
@@ -3178,8 +3163,7 @@ static byte data_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte data_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			PLCI *plci, APPL *appl, API_PARSE *parms)
+byte data_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word n;
   word ncci;
@@ -3212,8 +3196,7 @@ static byte data_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte reset_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			 PLCI *plci, APPL *appl, API_PARSE *parms)
+byte reset_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word Info;
   word ncci;
@@ -3254,8 +3237,7 @@ static byte reset_b3_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte reset_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			 PLCI *plci, APPL *appl, API_PARSE *parms)
+byte reset_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word ncci;
 
@@ -3279,8 +3261,7 @@ static byte reset_b3_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte connect_b3_t90_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-				 PLCI *plci, APPL *appl, API_PARSE *parms)
+byte connect_b3_t90_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word ncci;
   API_PARSE * ncpi;
@@ -3314,8 +3295,7 @@ static byte connect_b3_t90_a_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
 }
 
 
-static byte select_b_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			 PLCI *plci, APPL *appl, API_PARSE *msg)
+byte select_b_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   word Info=0;
   word i;
@@ -3434,8 +3414,7 @@ static byte select_b_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
   return false;
 }
 
-static byte manufacturer_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			     PLCI *plci, APPL *appl, API_PARSE *parms)
+byte manufacturer_req(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * parms)
 {
   word command;
   word i;
@@ -3763,8 +3742,7 @@ static byte manufacturer_req(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
 }
 
 
-static byte manufacturer_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
-			     PLCI *plci, APPL *appl, API_PARSE *msg)
+byte manufacturer_res(dword Id, word Number, DIVA_CAPI_ADAPTER   * a, PLCI   * plci, APPL   * appl, API_PARSE * msg)
 {
   word indication;
 
@@ -3802,7 +3780,7 @@ static byte manufacturer_res(dword Id, word Number, DIVA_CAPI_ADAPTER *a,
       break;
     }
     ncpi = &m_parms[1];
-    len = offsetof(T30_INFO, station_id) + 20;
+    len = ((byte)(((T30_INFO *) 0)->station_id + 20));
     if (plci->fax_connect_info_length < len)
     {
       ((T30_INFO *)(plci->fax_connect_info_buffer))->station_id_len = 0;
@@ -4096,8 +4074,7 @@ capi_callback_suffix:
 }
 
 
-static void control_rc(PLCI *plci, byte req, byte rc, byte ch, byte global_req,
-		       byte nl_rc)
+void control_rc(PLCI   * plci, byte req, byte rc, byte ch, byte global_req, byte nl_rc)
 {
   dword Id;
   dword rId;
@@ -4763,7 +4740,7 @@ static void control_rc(PLCI *plci, byte req, byte rc, byte ch, byte global_req,
   }
 }
 
-static void data_rc(PLCI *plci, byte ch)
+void data_rc(PLCI   * plci, byte ch)
 {
   dword Id;
   DIVA_CAPI_ADAPTER   * a;
@@ -4799,7 +4776,7 @@ static void data_rc(PLCI *plci, byte ch)
   }
 }
 
-static void data_ack(PLCI *plci, byte ch)
+void data_ack(PLCI   * plci, byte ch)
 {
   dword Id;
   DIVA_CAPI_ADAPTER   * a;
@@ -4825,7 +4802,7 @@ static void data_ack(PLCI *plci, byte ch)
   }
 }
 
-static void sig_ind(PLCI *plci)
+void sig_ind(PLCI   * plci)
 {
   dword x_Id;
   dword Id;
@@ -6193,7 +6170,7 @@ static void SendSetupInfo(APPL   * appl, PLCI   * plci, dword Id, byte   * * par
 }
 
 
-static void SendInfo(PLCI *plci, dword Id, byte **parms, byte iesent)
+void SendInfo(PLCI   * plci, dword Id, byte   * * parms, byte iesent)
 {
   word i;
   word j;
@@ -6369,8 +6346,7 @@ static void SendInfo(PLCI *plci, dword Id, byte **parms, byte iesent)
 }
 
 
-static byte SendMultiIE(PLCI *plci, dword Id, byte **parms, byte ie_type,
-			dword info_mask, byte setupParse)
+byte SendMultiIE(PLCI   * plci, dword Id, byte   * * parms, byte ie_type, dword info_mask, byte setupParse)
 {
   word i;
   word j;
@@ -6489,7 +6465,7 @@ static void SendSSExtInd(APPL   * appl, PLCI   * plci, dword Id, byte   * * parm
     }
 };
 
-static void nl_ind(PLCI *plci)
+void nl_ind(PLCI   * plci)
 {
   byte ch;
   word ncci;
@@ -6844,7 +6820,7 @@ static void nl_ind(PLCI *plci)
         if ((plci->requested_options_conn | plci->requested_options | a->requested_options_table[plci->appl->Id-1])
           & ((1L << PRIVATE_FAX_SUB_SEP_PWD) | (1L << PRIVATE_FAX_NONSTANDARD)))
         {
-          i = offsetof(T30_INFO, station_id) + 20 + ((T30_INFO   *)plci->NL.RBuffer->P)->head_line_len;
+          i = ((word)(((T30_INFO *) 0)->station_id + 20)) + ((T30_INFO   *)plci->NL.RBuffer->P)->head_line_len;
           while (i < plci->NL.RBuffer->length)
             plci->ncpi_buffer[++len] = plci->NL.RBuffer->P[i++];
         }
@@ -7236,7 +7212,7 @@ static void nl_ind(PLCI *plci)
     {
       plci->RData[1].P = plci->RData[0].P;
       plci->RData[1].PLength = plci->RData[0].PLength;
-      plci->RData[0].P = v120_header_buffer + (-((unsigned long)v120_header_buffer) & 3);
+      plci->RData[0].P = v120_header_buffer + (-((int) v120_header_buffer) & 3);
       if ((plci->NL.RBuffer->P[0] & V120_HEADER_EXTEND_BIT) || (plci->NL.RLength == 1))
         plci->RData[0].PLength = 1;
       else
@@ -7271,7 +7247,7 @@ static void nl_ind(PLCI *plci)
 /* find a free PLCI                                                 */
 /*------------------------------------------------------------------*/
 
-static word get_plci(DIVA_CAPI_ADAPTER *a)
+word get_plci(DIVA_CAPI_ADAPTER   * a)
 {
   word i,j;
   PLCI   * plci;
@@ -7430,7 +7406,7 @@ static void add_ie(PLCI   * plci, byte code, byte   * p, word p_length)
 /* put a unstructured data into the buffer                          */
 /*------------------------------------------------------------------*/
 
-static void add_d(PLCI *plci, word length, byte *p)
+void add_d(PLCI   * plci, word length, byte   * p)
 {
   word i;
 
@@ -7448,7 +7424,7 @@ static void add_d(PLCI *plci, word length, byte *p)
 /* parameter buffer                                                 */
 /*------------------------------------------------------------------*/
 
-static void add_ai(PLCI *plci, API_PARSE *ai)
+void add_ai(PLCI   * plci, API_PARSE * ai)
 {
   word i;
     API_PARSE ai_parms[5];
@@ -7469,8 +7445,7 @@ static void add_ai(PLCI *plci, API_PARSE *ai)
 /* put parameter for b1 protocol in the parameter buffer            */
 /*------------------------------------------------------------------*/
 
-static word add_b1(PLCI *plci, API_PARSE *bp, word b_channel_info,
-		   word b1_facilities)
+word add_b1(PLCI   * plci, API_PARSE * bp, word b_channel_info, word b1_facilities)
 {
     API_PARSE bp_parms[8];
     API_PARSE mdm_cfg[9];
@@ -7934,7 +7909,7 @@ static word add_b1(PLCI *plci, API_PARSE *bp, word b_channel_info,
 /* put parameter for b2 and B3  protocol in the parameter buffer    */
 /*------------------------------------------------------------------*/
 
-static word add_b23(PLCI *plci, API_PARSE *bp)
+word add_b23(PLCI   * plci, API_PARSE * bp)
 {
   word i, fax_control_bits;
   byte pos, len;
@@ -8473,7 +8448,7 @@ static word add_b23(PLCI *plci, API_PARSE *bp)
             fax_control_bits |= T30_CONTROL_BIT_ACCEPT_SEL_POLLING;
           }
             len = nlc[0];
-          pos = offsetof(T30_INFO, station_id) + 20;
+          pos = ((byte)(((T30_INFO *) 0)->station_id + 20));
    if (pos < plci->fax_connect_info_length)
    {
      for (i = 1 + plci->fax_connect_info_buffer[pos]; i != 0; i--)
@@ -8525,7 +8500,7 @@ static word add_b23(PLCI *plci, API_PARSE *bp)
       }
 
       PUT_WORD(&(((T30_INFO *)&nlc[1])->control_bits_low), fax_control_bits);
-      len = offsetof(T30_INFO, station_id) + 20;
+      len = ((byte)(((T30_INFO *) 0)->station_id + 20));
       for (i = 0; i < len; i++)
         plci->fax_connect_info_buffer[i] = nlc[1+i];
       ((T30_INFO   *) plci->fax_connect_info_buffer)->head_line_len = 0;
@@ -8709,7 +8684,7 @@ static word add_modem_b23 (PLCI  * plci, API_PARSE* bp_parms)
 /* send a request for the signaling entity                          */
 /*------------------------------------------------------------------*/
 
-static void sig_req(PLCI *plci, byte req, byte Id)
+void sig_req(PLCI   * plci, byte req, byte Id)
 {
   if(!plci) return;
   if(plci->adapter->adapter_disabled) return;
@@ -8731,7 +8706,7 @@ static void sig_req(PLCI *plci, byte req, byte Id)
 /* send a request for the network layer entity                      */
 /*------------------------------------------------------------------*/
 
-static void nl_req_ncci(PLCI *plci, byte req, byte ncci)
+void nl_req_ncci(PLCI   * plci, byte req, byte ncci)
 {
   if(!plci) return;
   if(plci->adapter->adapter_disabled) return;
@@ -8753,7 +8728,7 @@ static void nl_req_ncci(PLCI *plci, byte req, byte ncci)
   plci->req_in_start = plci->req_in;
 }
 
-static void send_req(PLCI *plci)
+void send_req(PLCI   * plci)
 {
   ENTITY   * e;
   word l;
@@ -8809,7 +8784,7 @@ static void send_req(PLCI *plci)
   dbug(1,dprintf("send_ok"));
 }
 
-static void send_data(PLCI *plci)
+void send_data(PLCI   * plci)
 {
   DIVA_CAPI_ADAPTER   * a;
   DATA_B3_DESC   * data;
@@ -8888,7 +8863,7 @@ static void send_data(PLCI *plci)
   }
 }
 
-static void listen_check(DIVA_CAPI_ADAPTER *a)
+void listen_check(DIVA_CAPI_ADAPTER   * a)
 {
   word i,j;
   PLCI   * plci;
@@ -8931,7 +8906,7 @@ static void listen_check(DIVA_CAPI_ADAPTER *a)
 /* functions for all parameters sent in INDs                        */
 /*------------------------------------------------------------------*/
 
-static void IndParse(PLCI *plci, word *parms_id, byte **parms, byte multiIEsize)
+void IndParse(PLCI   * plci, word * parms_id, byte   ** parms, byte multiIEsize)
 {
   word ploc;            /* points to current location within packet */
   byte w;
@@ -9016,7 +8991,7 @@ static void IndParse(PLCI *plci, word *parms_id, byte **parms, byte multiIEsize)
 /* try to match a cip from received BC and HLC                      */
 /*------------------------------------------------------------------*/
 
-static byte ie_compare(byte *ie1, byte *ie2)
+byte ie_compare(byte   * ie1, byte * ie2)
 {
   word i;
   if(!ie1 || ! ie2) return false;
@@ -9025,7 +9000,7 @@ static byte ie_compare(byte *ie1, byte *ie2)
   return true;
 }
 
-static word find_cip(DIVA_CAPI_ADAPTER *a, byte *bc, byte *hlc)
+word find_cip(DIVA_CAPI_ADAPTER   * a, byte   * bc, byte   * hlc)
 {
   word i;
   word j;
@@ -9093,7 +9068,7 @@ static byte AddInfo(byte   **add_i,
 /* voice and codec features                                         */
 /*------------------------------------------------------------------*/
 
-static void SetVoiceChannel(PLCI *plci, byte *chi, DIVA_CAPI_ADAPTER *a)
+void SetVoiceChannel(PLCI   *plci, byte   *chi, DIVA_CAPI_ADAPTER   * a)
 {
   byte voice_chi[] = "\x02\x18\x01";
   byte channel;
@@ -9111,7 +9086,7 @@ static void SetVoiceChannel(PLCI *plci, byte *chi, DIVA_CAPI_ADAPTER *a)
   }
 }
 
-static void VoiceChannelOff(PLCI *plci)
+void VoiceChannelOff(PLCI   *plci)
 {
   dbug(1,dprintf("ExtDevOFF"));
   add_p(plci,FTY,"\x02\x01\x08");             /* B Off */
@@ -9124,8 +9099,7 @@ static void VoiceChannelOff(PLCI *plci)
 }
 
 
-static word AdvCodecSupport(DIVA_CAPI_ADAPTER *a, PLCI *plci, APPL *appl,
-			    byte hook_listen)
+word AdvCodecSupport(DIVA_CAPI_ADAPTER   *a, PLCI   *plci, APPL   *appl, byte hook_listen)
 {
   word j;
   PLCI   *splci;
@@ -9221,7 +9195,7 @@ static word AdvCodecSupport(DIVA_CAPI_ADAPTER *a, PLCI *plci, APPL *appl,
 }
 
 
-static void CodecIdCheck(DIVA_CAPI_ADAPTER *a, PLCI *plci)
+void CodecIdCheck(DIVA_CAPI_ADAPTER   *a, PLCI   *plci)
 {
 
   dbug(1,dprintf("CodecIdCheck"));

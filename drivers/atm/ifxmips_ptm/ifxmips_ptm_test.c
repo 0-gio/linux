@@ -611,10 +611,11 @@ static int proc_write_pp32(struct file *file, const char *buf, unsigned long cou
 {
     char str[2048];
     char *p;
+    u32 addr;
+
     int len, rlen;
 
     int pp32 = 0;
-    u32 addr;
 
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
@@ -650,36 +651,24 @@ static int proc_write_pp32(struct file *file, const char *buf, unsigned long cou
     }
 
     if ( stricmp(p, "start") == 0 )
-    {
   #ifdef CONFIG_AMAZON_SE
-        *PP32_CTRL_CMD(pp32) = 0;
-  #endif
+        *PP32_DBG_CTRL(pp32) = DBG_CTRL_RESTART;
+  #else
         *PP32_CTRL_CMD(pp32) = PP32_CTRL_CMD_RESTART;
-    }
+  #endif
     else if ( stricmp(p, "stop") == 0 )
-    {
   #ifdef CONFIG_AMAZON_SE
-        *PP32_CTRL_CMD(pp32) = 0;
-  #endif
+        *PP32_DBG_CTRL(pp32) = DBG_CTRL_STOP;
+  #else
         *PP32_CTRL_CMD(pp32) = PP32_CTRL_CMD_STOP;
-    }
-    else if ( stricmp(p, "step") == 0 )
-    {
-  #ifdef CONFIG_AMAZON_SE
-        *PP32_CTRL_CMD(pp32) = 0;
   #endif
+    else if ( stricmp(p, "step") == 0 )
         *PP32_CTRL_CMD(pp32) = PP32_CTRL_CMD_STEP;
-    }
   #ifdef CONFIG_VR9
-    else if ( stricmp(p, "unfreeze") == 0 )
+    else if ( stricmp(p, "restart") == 0 )
         *PP32_FREEZE &= ~(1 << (pp32 << 4));
     else if ( stricmp(p, "freeze") == 0 )
         *PP32_FREEZE |= 1 << (pp32 << 4);
-  #else
-    else if ( stricmp(p, "unfreeze") == 0 )
-        *PP32_DBG_CTRL(pp32) = DBG_CTRL_RESTART;
-    else if ( stricmp(p, "freeze") == 0 )
-        *PP32_DBG_CTRL(pp32) = DBG_CTRL_STOP;
   #endif
     else if ( strincmp(p, "pc0 ", 4) == 0 )
     {
@@ -758,16 +747,14 @@ static int proc_write_pp32(struct file *file, const char *buf, unsigned long cou
 
         printk("echo \"<command>\" > /proc/driver/ifx_ptm/pp32\n");
         printk("  command:\n");
-        printk("    unfreeze - unfreeze pp32\n");
-        printk("    freeze   - freeze pp32\n");
-        printk("    start    - run pp32\n");
-        printk("    stop     - stop pp32\n");
-        printk("    step     - run pp32 with one step only\n");
-        printk("    pc0      - pc0 <addr>/off, set break point PC0\n");
-        printk("    pc1      - pc1 <addr>/off, set break point PC1\n");
-        printk("    daddr0   - daddr0 <addr>/off, set break point data address 0\n");
-        printk("    daddr1   - daddr1 <addr>/off, set break point data address 1\n");
-        printk("    help     - print this screen\n");
+        printk("    start  - run pp32\n");
+        printk("    stop   - stop pp32\n");
+        printk("    step   - run pp32 with one step only\n");
+        printk("    pc0    - pc0 <addr>/off, set break point PC0\n");
+        printk("    pc1    - pc1 <addr>/off, set break point PC1\n");
+        printk("    daddr0 - daddr0 <addr>/off, set break point data address 0\n");
+        printk("    daddr1 - daddr1 <addr>/off, set break point data address 1\n");
+        printk("    help   - print this screen\n");
     }
 
     if ( *PP32_BRK_TRIG(pp32) )

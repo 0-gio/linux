@@ -1,1 +1,1 @@
-../../drivers/char/avm_new/linux_avm_led.h
+/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/drivers/char/avm_new/linux_avm_led.h

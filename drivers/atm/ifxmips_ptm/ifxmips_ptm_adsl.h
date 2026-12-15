@@ -27,13 +27,21 @@
 
 
 
-#include <linux/version.h>
 #include <linux/netdevice.h>
 #include <asm/mach-infineon/ifx_ptm.h>
 #include "ifxmips_ptm_common.h"
 #include "ifxmips_ptm_ppe_common.h"
 #include "ifxmips_ptm_fw_regs_adsl.h"
 
+/*
+ *  ###################################
+ *              Kernel Adaption
+ *  ###################################
+ */
+#undef NEW_NAPI
+#if KERNEL_VERSION(2,6,28)
+#define NEW_NAPI 1
+#endif
 
 
 /*
@@ -45,7 +53,7 @@
 /*
  *  Constant Definition
  */
-#define ETH_WATCHDOG_TIMEOUT            (2 * HZ)
+#define ETH_WATCHDOG_TIMEOUT            (10 * HZ)
 
 /*
  *  DMA RX/TX Channel Parameters
@@ -89,10 +97,6 @@ struct ptm_itf {
     struct sk_buff                **tx_skb;
 
     struct net_device_stats         stats;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_IFX_PTM_RX_NAPI)
-    struct napi_struct              napi;
-#endif
 };
 
 struct ptm_priv_data {
@@ -101,6 +105,11 @@ struct ptm_priv_data {
     void                           *rx_desc_base;
     void                           *tx_desc_base;
     void                           *tx_skb_base;
+
+#ifdef NEW_NAPI
+    struct napi_struct				napi;
+    struct net_device				*netdev;
+#endif
 };
 
 

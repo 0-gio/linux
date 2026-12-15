@@ -2584,7 +2584,7 @@ static INLINE int print_route(char *buf, int i, int f_is_lan, struct rout_forwar
     len += sprintf(buf + len,          "      tcp:         %s\n", pwaction->protocol ? "yes" : "no (UDP)");
     len += sprintf(buf + len,          "      entry valid: %s\n", pwaction->entry_vld ? "yes" : "no");
         len += sprintf(buf + len,      "      dest qid (dslwan qid): %d\n", pwaction->dest_qid);
-    len += sprintf(buf + len,          "      accl bytes: %u\n", pwaction->bytes);
+    len += sprintf(buf + len,          "      accl bytes: %d\n", pwaction->bytes);
 
     return len;
 }

@@ -28,7 +28,6 @@
 */
 
 #include <ifx_gpio.h>
-#include <linux/sched.h>
 
 static const int eth_gpio_module_id = IFX_GPIO_MODULE_INTERNAL_SWITCH;
 extern int eth1_up;
@@ -52,9 +51,6 @@ extern int eth1_up;
   #define MII1_MODE_SETUP                       RGMII_MODE
 #elif defined(CONFIG_MII1_AUTONEG)
   #define MII1_MODE_SETUP                       RGMII_MODE_100MB  //  default setting before auto-negotiate
-
-  #define GPHY_VSC								0
-  #define GPHY_LANTIQ_11G						1
   #if MII1_GPHY_INT_EXT_INT_NO == 0
     #define MII1_GPHY_INT                       INT_NUM_IM4_IRL30
     #define GPIO_EXT_INT                        0
@@ -165,6 +161,7 @@ typedef struct
 }cpu_egress_pkt_header_t;
 /* @} */
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void inline ifx_mdelay( int delay){
@@ -172,6 +169,7 @@ void inline ifx_mdelay( int delay){
 	for ( i=delay; i > 0; i--)
 		udelay(1000);
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -223,11 +221,6 @@ void ar9_setup_ext_phy_reset(int gpio, unsigned char en)
         ifx_gpio_dir_out_set(gpio, eth_gpio_module_id);
         ifx_gpio_open_drain_set(gpio, eth_gpio_module_id);
         ifx_gpio_output_set(gpio, eth_gpio_module_id);
-        ifx_mdelay(100);
-        ifx_gpio_output_clear(gpio, eth_gpio_module_id);
-        ifx_mdelay(100);
-        ifx_gpio_output_set(gpio, eth_gpio_module_id);
-        ifx_mdelay(100);
     } else {
         ifx_gpio_pin_free(gpio, eth_gpio_module_id);
     }
@@ -272,6 +265,7 @@ static void reserve_gpiopins_for_mdio(int en)
         ifx_gpio_pin_free(GPIO_MDC, eth_gpio_module_id);
     }
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -322,6 +316,7 @@ static u16 ar9_smi_reg_read(u16 reg_addr)
     return(IFX_REG_R32(IFX_AR9_ETH_MDIO_DATA) & MDIO_CTL_RD_MASK);
 }
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void ar9_smi_reg_write(u16 reg_addr, u16 data)
@@ -352,7 +347,7 @@ void ar9_switch_write_mdio(unsigned int uPhyAddr, unsigned int uRegAddr,unsigned
 
     if(unlikely(in_atomic())) {
         dump_stack();
-        return;
+        return 0;
     }
     reg = IFX_REG_R32(IFX_AR9_ETH_MDIO_CTL);
     while (reg & MDIO_CTL_MBUSY ) {
@@ -559,6 +554,7 @@ void switch_hw_init(int mode, int port)
        IFX_REG_W32( reg, IFX_AR9_ETH_P0_CTL);
 }
 
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined (CONFIG_MII1_AUTONEG) && CONFIG_MII1_AUTONEG
@@ -571,13 +567,13 @@ struct mii1_gphy_status {
 static struct mii1_gphy_status gphy_status;
 
 /*Used for Interrupt Handler */
-static irqreturn_t mii1_gphy_VSC_int_handler (int irq, void *dev_id)
+static irqreturn_t mii1_gphy_int_handler (int irq, void *dev_id)
 {
     unsigned short  status, linkReg, speedReg;
     unsigned int reg_rgmii, reg_port1;
     struct mii1_gphy_status *phy_status  = (struct mii1_gphy_status *)dev_id;
     /*read data from phy register to clear phy interrupts */
-    /*printk("%s: Got interrupt\n",__func__);*/
+    /* printk("%s: Got interrupt\n",__func__);*/
 
     status=ar9_switch_read_mdio(0x11,0x1a); 
     /*interrupt status bit */
@@ -655,88 +651,6 @@ static irqreturn_t mii1_gphy_VSC_int_handler (int irq, void *dev_id)
     return IRQ_HANDLED;
 }
 
-static irqreturn_t mii1_gphy_11G_int_handler (int irq, void *dev_id)
-{
-    unsigned short  status, linkReg, speedReg;
-    unsigned int reg_rgmii, reg_port1;
-    struct mii1_gphy_status *phy_status  = (struct mii1_gphy_status *)dev_id;
-    /*read data from phy register to clear phy interrupts */
-    /*printk("%s: Got interrupt\n",__func__);*/
-    
-    status=ar9_switch_read_mdio(0x11,0x1a); 
-    /*cause the interrupt due to link status, speed & FDX */
-        if( (status & 0x0007)) {
-            linkReg=ar9_switch_read_mdio(0x11,0x01);
-            /*Link on PHY is down */
-            reg_port1 = IFX_REG_R32(IFX_AR9_ETH_P1_CTL);
-            if((linkReg&0x04)==0) {
-               
-                reg_port1 &= ~(PX_CTL_FLD|PX_CTL_FLP);
-                /*Port1 force link down */
-                reg_port1 |= PX_CTL_FLD;
-                phy_status->link = 0x0; /*LINK DOWN */
-            } else {
-                speedReg=ar9_switch_read_mdio(0x11,0x18);
-                 reg_rgmii = IFX_REG_R32(IFX_AR9_ETH_RGMII_CTL);
-                if(speedReg & 0x08) {
-                    reg_rgmii |= RGMII_CTL_DUP_SET(1,1);
-                    phy_status->duplex = DUPLEX_FULL;
-                }else {
-                    reg_rgmii |= RGMII_CTL_DUP_SET(1,1);
-                    phy_status->duplex = DUPLEX_HALF;
-                }
-                switch ((speedReg & 0x18) >> 3 ) {
-                    case 0 :  /*speed 10BASE-T */
-                        reg_rgmii &= ~RGMII_CTL_P1SPD_MASK;
-                        reg_rgmii |= RGMII_CTL_P1SPD_10;
-                        reg_port1 &= ~(PX_CTL_FLD|PX_CTL_FLP);
-                        /*Port1 force link up*/
-#if defined(CONFIG_PMAC_DMA_ENABLE) && CONFIG_PMAC_DMA_ENABLE
-                        if(eth1_up)
-                            reg_port1 |= PX_CTL_FLP;
-#else
-                        reg_port1 |= PX_CTL_FLP;
-#endif 
-                        phy_status->speed = SPEED_10;
-                        phy_status->link = 0x1; /*LINK UP */
-                        break;
-                    case 1:	  /*speed 100BASE-TX*/
-                        reg_rgmii &= ~RGMII_CTL_P1SPD_MASK;
-                        reg_rgmii |= RGMII_CTL_P1SPD_100;
-                        reg_port1 &= ~(PX_CTL_FLD|PX_CTL_FLP);
-                        /*Port1 force link up*/
-#if defined(CONFIG_PMAC_DMA_ENABLE) && CONFIG_PMAC_DMA_ENABLE
-                        if(eth1_up)
-                            reg_port1 |= PX_CTL_FLP;
-#else
-                        reg_port1 |= PX_CTL_FLP;
-#endif 
-                        phy_status->speed = SPEED_100;
-                        phy_status->link = 0x1; /*LINK UP */
-                        break;
-                    case 2:	  /*speed 1000BASE-T*/
-                        reg_rgmii &= ~RGMII_CTL_P1SPD_MASK;
-                        reg_rgmii |= RGMII_CTL_P1SPD_1000;
-                        reg_port1 &= ~(PX_CTL_FLD|PX_CTL_FLP);
-                        /*Port1 force link up*/
-#if defined(CONFIG_PMAC_DMA_ENABLE) && CONFIG_PMAC_DMA_ENABLE
-                        if(eth1_up)
-                            reg_port1 |= PX_CTL_FLP;
-#else
-                        reg_port1 |= PX_CTL_FLP;
-#endif 
-                        phy_status->speed = SPEED_1000;
-                        phy_status->link = 0x1; /*LINK UP */
-                        break;
-                }
-                IFX_REG_W32( reg_rgmii, IFX_AR9_ETH_RGMII_CTL);
-            }
-            IFX_REG_W32( reg_port1, IFX_AR9_ETH_P1_CTL);
-        }
-    
-    return IRQ_HANDLED;
-}
-
 #endif /*CONFIG_MII1_AUTONEG*/
 
 /* Init of the 3 port switch */
@@ -762,14 +676,8 @@ void ar9_3port_sw_hw_uninit(void)
 /* Init of the 3 port switch */
 int ar9_3port_sw_hw_init(void)
 {
-#if defined (CONFIG_MII1_AUTONEG) && CONFIG_MII1_AUTONEG   
-    unsigned int id,g_id = 0;
-#endif
     unsigned int reg;
     int result = 0;
-    
-    PPE_TOP_PMU_SETUP(IFX_PMU_ENABLE);
-    PPE_DPLUS_PMU_SETUP(IFX_PMU_ENABLE);
 
     SWITCH_PMU_SETUP(IFX_PMU_ENABLE);
     /**Enable Switch  */
@@ -852,31 +760,12 @@ int ar9_3port_sw_hw_init(void)
 #if defined (CONFIG_MII1_AUTONEG) && CONFIG_MII1_AUTONEG   
 #if 0
     config_gphy_gpio(1);
-    
-	id = ar9_switch_read_mdio(0x11, 0x3);
-	switch ((id >> 4) & 0xf)
-	{
-		case 2:
-    			ar9_switch_write_mdio(0x11, 0x19, 0xf000);
-				g_id = GPHY_VSC;
-				printk("\n GPHY_VSC ");
-				break;
-		case 13:
-				ar9_switch_write_mdio(0x11, 0x19, 0x0007);
-				g_id = GPHY_LANTIQ_11G;
-				printk("\n GPHY_LANTIQ ");
-				break;
-		default:
-				printk("\n unknown ID!");
-	}
-	if (g_id == GPHY_VSC)	
-    	result = request_irq(MII1_GPHY_INT, mii1_gphy_VSC_int_handler, IRQF_DISABLED, "ifx_mii1_gphy", (void*)&gphy_status);
-    else
-		result = request_irq(MII1_GPHY_INT, mii1_gphy_11G_int_handler, IRQF_DISABLED, "ifx_mii1_gphy", (void*)&gphy_status);
+    result = request_irq(MII1_GPHY_INT, mii1_gphy_int_handler, IRQF_DISABLED, "ifx_mii1_gphy", (void*)&gphy_status);
     if ( result ){
         printk("*error, cannot get ext int3 irq!\n");
         return -EFAULT;
     }
+    ar9_switch_write_mdio(0x11, 0x19, 0xf000);
     /*Falling edge */
     reg = IFX_REG_R32(IFX_ICU_EIU_EXIN_C );
     reg |= (0x2 << (MII1_GPHY_INT_EXT_INT_NO * 4) );

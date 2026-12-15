@@ -20,9 +20,8 @@ static inline phys_t fixup_bigphys_addr(phys_t phys_addr, phys_t size __attribut
 	return phys_addr;
 }
 
-static inline void __iomem *plat_ioremap(phys_t offset __attribute__ ((unused)),
-                                         unsigned long size __attribute__ ((unused)),
-                                         unsigned long flags __attribute__ ((unused)))
+static inline void __iomem *plat_ioremap(phys_t offset __attribute__ ((unused)), unsigned long size __attribute__ ((unused)),
+	unsigned long flags __attribute__ ((unused)))
 {
 	return NULL;
 }

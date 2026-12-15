@@ -1,6 +1,6 @@
 
 /*------------------------------------------------------------------------------------------*\
- * Copyright (C) 2006,2007,...,2012 AVM GmbH <fritzbox_info@avm.de>                         *
+ * Copyright (C) 2006,2007,...,2011 AVM GmbH <fritzbox_info@avm.de>                         *
  *                                                                                          *
  * All rights reserved.                                                                     *
  *                                                                                          *
@@ -63,7 +63,6 @@ char *usage[] = {
     "  cpmacconfig <device> setphy <hex phy> <hex register> <hex value>",
     "  cpmacconfig <device> getphy <hex phy> <hex register>",
     "  cpmacconfig <device> regdump",
-    "  cpmacconfig <device> set_igmp_fwd <portmask>",
     "  cpmacconfig <device> support",
     "  cpmacconfig <device> test <value>",
     "  cpmacconfig <device> peek <location> [length [size]]",
@@ -353,7 +352,7 @@ int main(int argc, char** argv) {
         if(argc != 4)
             goto usage_error;
         config.type = AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD;
-        sscanf(argv[3], "%x", &config.u.igmp_fwd_portmap);
+        sscanf(argv[3], "%x", &config.u.value);
 
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;

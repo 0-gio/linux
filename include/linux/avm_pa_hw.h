@@ -1,6 +1,6 @@
 /*
- *     Definitions for AVM packet acceleration needed for 
- *     hardware support
+ * Definitions for AVM packet acceleration needed for 
+ * hardware support
  *
  * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
  * All rights reserved.
@@ -54,7 +54,7 @@
 
 struct avm_pa_v4_mod_rec {
     u16 flags;
-    u32 saddr; /* saddr + daddr must have same order as in ip header */
+    u32 saddr;
     u32 daddr;
     u8  tos;
     u16 l3crc_update;  /* iphdr checksum */
@@ -69,7 +69,6 @@ struct avm_pa_v4_mod_rec {
 
 struct avm_pa_mod_rec {
    u8                       hdrcopy[AVM_PA_MAX_HEADER];
-   unsigned char            hdroff; /* where hdrcopy starts (alignment) */
    unsigned char            hdrlen;
    unsigned char            pull_l2_len;     /* to strip l2 header */
    unsigned char            pull_encap_len;  /* to strip tunnel header */
