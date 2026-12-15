@@ -48,7 +48,7 @@
 
 /*-Debugging--------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define AVM_BMASTER_DBG
+/*--- #define AVM_BMASTER_DBG ---*/
 
 #define AVM_BMASTER_DBG_ERROR(...)      printk(KERN_ERR "E[%s:%u]: ", __FUNCTION__, __LINE__); printk(__VA_ARGS__); printk("\n");
 #ifdef AVM_BMASTER_DBG
@@ -103,8 +103,7 @@ void avm_register_busmaster(char *name, int (*callback)(enum _avm_busmaster_cmd 
     }
     memset(bm, 0, sizeof(busmaster_key_t));
 
-    strncpy(bm->name, name, 32);
-    bm->name[31] = 0;
+    strncpy(bm->name, name, 31);
     bm->callback = callback;
 
     if(down_interruptible(&bm_mutex)) {

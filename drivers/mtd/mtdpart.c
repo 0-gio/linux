@@ -855,3 +855,18 @@ int parse_mtd_partitions(struct mtd_info *master, const char **types,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(parse_mtd_partitions);
+
+// AVM/TKL: needed for setting up panic mode
+struct mtd_info *get_mtd_part_master(struct mtd_info *mtd)
+{
+    struct mtd_info *master = NULL;
+    struct mtd_part *part;
+
+    if(IS_PART(mtd)){
+        part = PART(mtd);
+        master = part->master;
+    }
+
+    return master;
+}
+EXPORT_SYMBOL(get_mtd_part_master);

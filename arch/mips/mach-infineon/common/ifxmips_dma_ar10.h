@@ -53,7 +53,7 @@ typedef struct ifx_dma_chan_map{
 } _dma_chan_map;
 
 /* AR10 Supported Devices */
-static char dma_device_name[5][20] = {{"PPE"},{"DEU" },{"USIF" },{"HSNAND"},{"MCTRL0"}};
+static char dma_device_name[5][20] = {{"PPE"},{"DEU" },{"USIF" },{"HSNAND"},{"PCM"}};
 static _dma_chan_map ifx_default_dma_map[24] = {
     /* portnum, device name, channel direction, class value, IRQ number, relative channel number */
     {0, "PPE",      IFX_DMA_RX_CH,  0,  IFX_DMA_CH0_INT,    0},
@@ -68,14 +68,17 @@ static _dma_chan_map ifx_default_dma_map[24] = {
     {1, "DEU",      IFX_DMA_TX_CH,  0,  IFX_DMA_CH9_INT,    0},
     {1, "DEU",      IFX_DMA_RX_CH,  1,  IFX_DMA_CH10_INT,   1},
     {1, "DEU",      IFX_DMA_TX_CH,  1,  IFX_DMA_CH11_INT,   1},
+
     {2, "USIF",     IFX_DMA_RX_CH,  0,  IFX_DMA_CH12_INT,   0},
     {2, "USIF",     IFX_DMA_TX_CH,  0,  IFX_DMA_CH13_INT,   0},
     {3, "HSNAND",   IFX_DMA_RX_CH,  0,  IFX_DMA_CH14_INT,   0},
     {3, "HSNAND",   IFX_DMA_TX_CH,  0,  IFX_DMA_CH15_INT,   0},
-    {4, "MCTRL0",   IFX_DMA_RX_CH,  0,  IFX_DMA_CH16_INT,   0},
-    {4, "MCTRL0",   IFX_DMA_TX_CH,  0,  IFX_DMA_CH17_INT,   0},
-    {4, "MCTRL1",   IFX_DMA_RX_CH,  1,  IFX_DMA_CH18_INT,   1},
-    {4, "MCTRL1",   IFX_DMA_TX_CH,  1,  IFX_DMA_CH19_INT,   1},
+
+    {4, "PCM",      IFX_DMA_RX_CH,  0,  IFX_DMA_CH16_INT,   0},
+    {4, "PCM",      IFX_DMA_TX_CH,  0,  IFX_DMA_CH17_INT,   0},
+    {4, "PCM",      IFX_DMA_RX_CH,  0,  IFX_DMA_CH18_INT,   0},
+    {4, "PCM",      IFX_DMA_TX_CH,  0,  IFX_DMA_CH19_INT,   0},
+
     {0, "PPE",      IFX_DMA_RX_CH,  4,  IFX_DMA_CH20_INT,   4},
     {0, "PPE",      IFX_DMA_RX_CH,  5,  IFX_DMA_CH21_INT,   5},
     {0, "PPE",      IFX_DMA_RX_CH,  6,  IFX_DMA_CH22_INT,   6},

@@ -38,6 +38,7 @@
 
 #include <crypto/algapi.h>
 #include <linux/interrupt.h>
+#include <linux/workqueue.h>
 
 #define IFXDEU_ALIGNMENT 16
 
@@ -45,12 +46,12 @@
 #define CLC_START IFX_DEU_CLK
 #define IFXDEU_CRA_PRIORITY	300
 #define IFXDEU_COMPOSITE_PRIORITY 400
-//#define KSEG1                         0xA0000000
 #define IFX_PMU_ENABLE 1
 #define IFX_PMU_DISABLE 0
 
 #define CRYPTO_DIR_ENCRYPT 1
 #define CRYPTO_DIR_DECRYPT 0
+
 
 #define AES_IDLE 0
 #define AES_BUSY 1
@@ -134,6 +135,7 @@ void __exit deu_fini (void);
 int deu_dma_init (void);
 
 
+extern spinlock_t global_deu_lock;
 extern spinlock_t pwr_lock;
 void powerup_deu(int crypto);
 void powerdown_deu(int crypto);
@@ -141,9 +143,9 @@ void powerdown_deu(int crypto);
 #define CRYPTO_STARTED 0x20
 #define CRYPTO_IDLE    0x21
 
-#define PWR_CRTCL_SECT_INIT  spin_lock_init(&pwr_lock)
-#define PWR_CRTCL_SECT_START spin_lock_irqsave(&pwr_lock, flag)
-#define PWR_CRTCL_SECT_END   spin_unlock_irqrestore(&pwr_lock, flag)
+#define CRTCL_SECT_INIT        spin_lock_init(&global_deu_lock)
+#define CRTCL_SECT_START       spin_lock_irqsave(&global_deu_lock, flag)
+#define CRTCL_SECT_END         spin_unlock_irqrestore(&global_deu_lock, flag)
 
 #define DEU_WAKELIST_INIT(queue) \
     init_waitqueue_head(&queue)
@@ -178,9 +180,12 @@ typedef struct deu_drv_priv {
     volatile long      aes_event_flags;
     volatile long      deu_event_flags;
     int                event_src;
+	int 			   mode;
+	u8 				   *iv_arg;
     u32                *deu_rx_buf;
     u32                *outcopy;
     u32                deu_rx_len;
+	u32				   rx_aligned_len;
 
     struct aes_priv    *aes_dataptr;
     struct des_priv    *des_dataptr;

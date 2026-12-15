@@ -56,7 +56,7 @@ typedef struct ifx_pmu {
     volatile u32 *pmu_pwdcrb[3];
     volatile u32 *pmu_sr[3];
     u32      version; /* version leads to different register set */
-    ifx_pmu_clk_priv_t module[40]; /* Subject to change */
+    ifx_pmu_clk_priv_t module[IFX_PMU_MODULE_LAST_ENTRY]; /* Subject to change */
 } ifx_pmu_t;
 
 #ifdef CONFIG_IFX_PMU_POWER_GATING

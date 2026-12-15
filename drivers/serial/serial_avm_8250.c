@@ -104,24 +104,28 @@ int uart_avm_8250_setup_port(struct uart_port *port, int *is_console) {
 static void uart_avm_8250_enable_tx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier |= UART_IER_THRI; /* Enable Transmitter Holding Register Empty Interrupt */
+    wmb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_8250_disable_tx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier &= ~UART_IER_THRI; /* Disable Transmitter Holding Register Empty Interrupt */
+    wmb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_8250_enable_rx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier |= (UART_IER_RLSI | UART_IER_RDI); /* 0x04 Enable RX Interrupt */
+    wmb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_8250_disable_rx_irq(struct avm_serial_priv *port_priv_data) {
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
     base_8250->ier &= ~(UART_IER_RLSI | UART_IER_RDI); /* 0x04 Disable RX Interrupt */
+    wmb();
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -186,9 +190,7 @@ void uart_avm_8250_rx_chars(struct uart_port *port , unsigned int *lsrp){
 ignore_char:
 		lsr = base_8250->lsr; 
 	}
-	spin_unlock(&port->lock);
 	tty_flip_buffer_push(tty);
-	spin_lock(&port->lock);
 	*lsrp = lsr;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -235,26 +237,28 @@ static irqreturn_t uart_avm_8250_irq(int irq, void *dev_id) {
 	struct uart_port *port = dev_id;
 	struct avm_serial_priv *port_priv_data = port->private_data;
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
-	unsigned int handled = 0;
+	enum irqreturn handled = IRQ_NONE;
 	unsigned int iir;
 
 	iir = base_8250->iir_fcr;
 
+	spin_lock(&port->lock);
 	/* Vorsicht invers: letztes bit ist '0' falls Interrupt anliegt */
 	if (!(iir & UART_IIR_NO_INT)) {
 		unsigned int lsr;
 		lsr = base_8250->lsr; 
 
-		if ( rx_enabled(port) && (lsr & (UART_LSR_DR | UART_LSR_BI))){
+		if ( port_priv_data->rx_enabled && (lsr & (UART_LSR_DR | UART_LSR_BI))){
 			uart_avm_8250_rx_chars(port, &lsr);
-			handled = 1;
+			handled = IRQ_HANDLED;
 		}
-		if ( tx_enabled(port) && (lsr & UART_LSR_THRE)) { 
+		if ( port_priv_data->tx_enabled && (lsr & UART_LSR_THRE)) { 
             /* tx_fifo komplett leer */
             uart_avm_8250_tx_chars(port);
-            handled = 1;
+            handled = IRQ_HANDLED;
         }
     }
+	spin_unlock(&port->lock);
 	return IRQ_RETVAL(handled);
 }
 /*--------------------------------------------------------------------------------*\
@@ -287,11 +291,8 @@ void *uart_avm_8250_base(struct uart_port *port, unsigned int *basesize){
 static unsigned int uart_avm_8250_tx_empty(struct uart_port *port) {
 	struct avm_serial_priv *port_priv_data = port->private_data;
     struct avm_8250_regs *base_8250 = ((struct _port8250_priv *)(port_priv_data->port_specificdata))->regs;
-	unsigned long flags;
 	unsigned int lsr;
-	spin_lock_irqsave(&port->lock, flags);
 	lsr = base_8250->lsr; 
-	spin_unlock_irqrestore(&port->lock, flags);
 	return ((lsr & BOTH_EMPTY) == BOTH_EMPTY ) ? 1 : 0;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -348,8 +349,7 @@ void uart_avm_8250_console_putchar(struct uart_port *port, int ch) {
 	} while ((status & UART_LSR_THRE ) != UART_LSR_THRE );
 }
 
-#ifdef CONFIG_CONSOLE_POLL
-/*--------------------------------------------------------------------------------*\
+#ifdef CONFIG_CONSOLE_POLL /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int uart_avm_8250_get_poll_char(struct uart_port *port) {
 	struct avm_serial_priv *port_priv_data = port->private_data;
@@ -361,49 +361,7 @@ int uart_avm_8250_get_poll_char(struct uart_port *port) {
 	return base_8250->rbr_thr;
 }
 #endif
-#if 0
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void uart_avm_console_write(struct console *co, const char *s, unsigned int count) {
-    struct uart_port *port = &uart_avm_port[avm_console_uart];
-	struct avm_serial_priv *port_priv_data = port->private_data;
-    if(port_priv_data == NULL) {  /* HACK fuer early console */
-	    uart_console_write(port, s, count, uart_avm_8250_console_putchar); 
-    } else {
-	    uart_console_write(port, s, count, port_priv_data->uart_avm_console_putchar); 
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int __init uart_avm_console_setup(struct console *co, char *options) {
-	struct uart_port *port = &uart_avm_port[avm_console_uart];
-	int baud = 38400;
-	int bits = 8;
-	int parity = 'n';
-	int flow = 'n';
 
-	/*
-	 * Check whether an invalid uart number has been specified, and
-	 * if so, search for the first available port that does have
-	 * console support.
-	 */
-	if (options)
-		uart_parse_options(options, &baud, &parity, &bits, &flow);
-	return uart_set_options(port, co, baud, parity, bits, flow);
-}
-static struct uart_driver uart_avm_driver;
-
-static struct console uart_avm_console =
-{
-	.name		= SERIAL_UART_AVM_NAME,
-	.write		= uart_avm_console_write,
-	.device		= uart_console_device,
-	.setup		= uart_avm_console_setup,
-	.flags		= CON_PRINTBUFFER,
-	.index		= -1,
-	.data		= &uart_avm_driver,
-};
-#endif
 #if defined(CONFIG_CPU_FREQ) && defined(CONFIG_MIPS_UR8)
 static int __init _avmserial_cpufreq_register_init(void) {
     /*--- printk("[%s]\n", __func__); ---*/

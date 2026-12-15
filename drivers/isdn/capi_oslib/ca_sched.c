@@ -10,14 +10,75 @@
 #include <linux/capi_oslib.h>
 #include <linux/ioport.h>
 #include <linux/workqueue.h>
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_LANTIQ)
 #include <irq.h>
-#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
+#endif /*--- #if defined(CONFIG_LANTIQ) ---*/
 #include "debug.h"
 #include "host.h"
 #include "ca.h"
 
+/*--- #define OSLIB_STAT ---*/
+#if defined(OSLIB_STAT)
+#define CLK_TO_USEC(a) ((a) / 250)
+DEFINE_SPINLOCK(stat_lock);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+struct _generic_stat {
+    signed long cnt; 
+    signed long avg;
+    signed long min;
+    signed long max;
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void init_generic_stat(struct _generic_stat *pgstat) {
+    pgstat->min = LONG_MAX;
+    pgstat->max = LONG_MIN;
+    pgstat->cnt = 0;
+    pgstat->avg = 0;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void generic_stat(struct _generic_stat *pgstat, signed long val) {
+    if(pgstat->cnt == 0) {
+        init_generic_stat(pgstat);
+    }
+    if(val > pgstat->max) pgstat->max = val;
+    if(val < pgstat->min) pgstat->min = val;
+    pgstat->avg += val;
+    pgstat->cnt++;
+}
+/*--------------------------------------------------------------------------------*\
+ * reset: Statistik ruecksetzen
+ * mode: 0 in msec 
+ *       1 nur Wert
+ *       2 in usec
+\*--------------------------------------------------------------------------------*/
+void display_generic_stat(char *prefix, struct _generic_stat *pgstat, unsigned int mode, unsigned int reset) {
+    struct _generic_stat gstat;
+    signed long cnt;
+    unsigned long flags;
 
+    spin_lock_irqsave(&stat_lock, flags);
+    cnt = pgstat->cnt;
+    if(cnt == 0) {
+        spin_unlock_irqrestore(&stat_lock, flags);
+        return;
+    }
+    memcpy(&gstat, pgstat, sizeof(gstat));
+    if(reset) {
+        pgstat->cnt = 0;
+    }
+    spin_unlock_irqrestore(&stat_lock, flags);
+    printk("%s[%ld] min=%ld max=%ld avg=%ld %s\n", prefix, cnt, gstat.min, gstat.max, gstat.avg / cnt, mode == 0 ? "msec" : 
+                                                                                                                   mode == 2 ? "usec" : "");
+}
+struct _generic_stat sched_latency;
+struct _generic_stat sched_consumption;
+struct _generic_stat sched_trigger_latency;
+volatile unsigned int trigger_cycle;
+unsigned int schedstart_cycle;
+#endif/*--- #if defined(OSLIB_STAT) ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #if defined(USE_TASKLETS)
@@ -46,8 +107,6 @@ void (*delic_disable_irq)( void );
 struct tasklet_struct delic_tasklet;
 struct tasklet_struct *p_delic_tasklet = NULL;
 
-static atomic_t capi_oslib_scheduler_enabled;
-static atomic_t	capi_oslib_triggered;
 static atomic_t capi_oslib_crit_level;
 static void capi_oslib_scheduler (unsigned long data);
 
@@ -75,16 +134,13 @@ void capi_oslib_scheduler_timer_start(void) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void capi_oslib_trigger_scheduler(void) {
-	if (atomic_read (&capi_oslib_scheduler_enabled)) {
-        if(atomic_inc_return(&capi_oslib_triggered) != 1) {
-            return;
-        }
 #if defined(CAPIOSLIB_CHECK_LATENCY)
         /*--- capi_check_latency(0, (char *)__func__, 1); ---*/
 #endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
 #if defined(USE_TASKLETS)
+/*--- DEB_INFO("%s %p\n", __func__, p_scheduler_tasklet); ---*/
         if(p_scheduler_tasklet)
-            tasklet_schedule(p_scheduler_tasklet);
+            tasklet_hi_schedule(p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
         if(p_scheduler_workqueue)
@@ -98,12 +154,16 @@ void capi_oslib_trigger_scheduler(void) {
         wake_up_interruptible(&pcapi_sched->wait_queue);
         }
 #endif/*--- #if defined(USE_THREAD) ---*/
-    }
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void os_trigger_scheduler(void) {
+#if defined(OSLIB_STAT)
+    if(trigger_cycle == 0) {
+        trigger_cycle = get_cycles();
+    }
+#endif/*--- #if defined(OSLIB_STAT) ---*/
     /*--- DEB_TRACE("os_trigger_scheduler\n"); ---*/
     capi_oslib_trigger_scheduler();
 }
@@ -203,31 +263,11 @@ void capi_oslib_scheduler_tasklet_init(void (*scheduler_tasklet_func) (unsigned 
 #endif/*--- #if defined(USE_THREAD) ---*/
     }
 }
-
-/*---------------------------------------------------------------------------*\
-\*---------------------------------------------------------------------------*/
-static inline void capi_oslib_enable_scheduler (void) {
-
-	/*--- DEB_INFO("Enabling scheduler...\n"); ---*/
-#if defined(USE_TASKLETS)
-    if(p_scheduler_tasklet)
-	    tasklet_enable (p_scheduler_tasklet);
-#endif /*--- #if defined(USE_TASKLETS) ---*/
-	atomic_set (&capi_oslib_scheduler_enabled, 1);
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void os_enable_scheduler (void) {
-    capi_oslib_enable_scheduler();
-}
-EXPORT_SYMBOL(os_enable_scheduler);
-
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
 static inline void capi_oslib_disable_scheduler (void) {
 
-	/*--- DEB_INFO("Disabling scheduler...\n"); ---*/
-	atomic_set (&capi_oslib_scheduler_enabled, 0);
+	DEB_INFO("Disabling scheduler...\n");
 #if defined(USE_TASKLETS)
     if(p_scheduler_tasklet)
 	    tasklet_disable(p_scheduler_tasklet);
@@ -268,33 +308,43 @@ static void capi_oslib_scheduler (unsigned long data __attribute__((unused))) {
             break;
         }
         pcapi_sched->trigger = 0;
-        atomic_inc(&capi_oslib_triggered); /*--- (mindestens einmal durch Timer) ---*/
-        while(atomic_read(&capi_oslib_triggered)) {
-            if(atomic_read (&capi_oslib_scheduler_enabled)) {
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-                /*--- capi_check_latency(0, (char *)__func__, 0); ---*/
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
-                CA_TIMER_POLL();
-                (void)(*capi_oslib_stack->cm_schedule)();
-            }
-            atomic_dec(&capi_oslib_triggered);
-        }
+        CA_TIMER_POLL();
+        (void)(*capi_oslib_stack->cm_schedule)();
     }
     pcapi_sched->thread_pid = NULL;
     printk("[%s] exit\n", __func__);
     complete_and_exit(&pcapi_sched->on_exit, 0 );
 #else/*--- #if defined(USE_THREAD) ---*/
-#if defined(CAPIOSLIB_CHECK_LATENCY)
-    /*--- capi_check_latency(0, (char *)__func__, 0); ---*/
-#endif/*--- #if defined(CAPIOSLIB_CHECK_LATENCY) ---*/
-    while(atomic_read(&capi_oslib_triggered)) {
-		CA_TIMER_POLL();
-		(void)(*capi_oslib_stack->cm_schedule)();
-        /*--- if(!atomic_dec_and_test(&capi_oslib_triggered)) { ---*/
-        /*---     printk("capi_oslib_scheduler retrigger %d\n", atomic_read(&capi_oslib_triggered));    ---*/
-        /*--- } ---*/
-		atomic_dec(&capi_oslib_triggered);
+#if defined(OSLIB_STAT)
+    unsigned int act_cycles = get_cycles();
+
+    if(trigger_cycle) {
+        unsigned int trigger_diff = get_cycles() - trigger_cycle;
+        trigger_cycle = 0;
+        generic_stat(&sched_trigger_latency, CLK_TO_USEC(trigger_diff));
     }
+    generic_stat(&sched_latency, CLK_TO_USEC(act_cycles - schedstart_cycle));
+#endif/*--- #if defined(OSLIB_STAT) ---*/
+    
+    CA_TIMER_POLL();
+    (void)(*capi_oslib_stack->cm_schedule)();
+
+#if defined(OSLIB_STAT)
+    generic_stat(&sched_consumption, CLK_TO_USEC(get_cycles() - act_cycles));
+    schedstart_cycle = act_cycles;
+    {
+        static int last;
+        if(last == 0) {
+            last = jiffies;
+        }
+        if(jiffies - last > 10 * HZ) {
+            last = jiffies;
+            display_generic_stat("sched-latency",&sched_latency, 2, 1);
+            display_generic_stat("trigger-to-sched-latency",&sched_trigger_latency, 2, 1);
+            display_generic_stat("sched-consumption",&sched_consumption, 2, 1);
+        }
+    }
+#endif/*--- #if defined(OSLIB_STAT) ---*/
 #endif/*--- #else ---*//*--- #if defined(USE_THREAD) ---*/
 } 
 
@@ -309,19 +359,17 @@ static irqreturn_t capi_oslib_irq_handler (int irq __attribute__((unused)), void
 
 	if (args != NULL) {
 		if ((*capi_oslib_stack->cm_handle_events) ()) {
-			if (atomic_read (&capi_oslib_scheduler_enabled)) {
 #if defined(USE_TASKLETS)
-                if(p_scheduler_tasklet)
-				    tasklet_schedule (p_scheduler_tasklet);
+            if(p_scheduler_tasklet)
+                tasklet_hi_schedule (p_scheduler_tasklet);
 #endif /*--- #if defined(USE_TASKLETS) ---*/
 #if defined(USE_WORKQUEUES)
-        		if(p_scheduler_workqueue)
-	        	    queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
+            if(p_scheduler_workqueue)
+                queue_work_on(PCMLINK_TASKLET_CONTROL_CPU, p_scheduler_workqueue, &scheduler_work);
 #endif /*--- #if defined(USE_WORKQUEUES) ---*/
 #if defined(USE_THREAD)
-                capi_oslib_trigger_scheduler();
+            capi_oslib_trigger_scheduler();
 #endif/*--- #if defined(USE_THREAD) ---*/
-			}
             if(p_delic_tasklet)
                 tasklet_schedule(p_delic_tasklet);
             return IRQ_HANDLED;
@@ -411,6 +459,7 @@ void capi_oslib_remove_card (struct _stack_init_params* card) {
         release_mem_region (card->io_addr, IO_RANGE);
     }
 } /* remove_card */
+#if 1
 /*--------------------------------------------------------------------------------*\
  * not used: direct setting in isdn_fonx
 \*--------------------------------------------------------------------------------*/
@@ -473,7 +522,7 @@ void LeaveCritical (void) {
     if(capi_oslib_stack->cm_ctrl_tasklet)
         (*capi_oslib_stack->cm_ctrl_tasklet)(tasklet_control_leave_critical);
     /*--- printk("4\n"); ---*/
-} 
+}
 EXPORT_SYMBOL(LeaveCritical);
 
 /*------------------------------------------------------------------------------------------*\
@@ -482,6 +531,52 @@ void _LeaveCritical (char *File __attribute__((unused)), int Line __attribute__(
     LeaveCritical();
 }
 EXPORT_SYMBOL(_LeaveCritical);
+#else
+static volatile unsigned int per_cpu_recursion_level[NR_CPUS];
+static DEFINE_SPINLOCK(critical_section);
+/*---------------------------------------------------------------------------*\
+ * recursion allowed
+\*---------------------------------------------------------------------------*/
+unsigned long  __attribute__((warn_unused_result)) EnterCritical (void) {
+    int cpu;
+    unsigned long flags;
+	preempt_disable();
+    cpu = smp_processor_id();
+    local_irq_save(flags); /*--- be sure that not interrupted on this cpu ---*/
+    if(per_cpu_recursion_level[cpu] == 0) {
+        spin_lock(&critical_section); /*--- per-cpu-protect ---*/
+    }
+    per_cpu_recursion_level[cpu]++;
+	preempt_enable();
+    return flags;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned long __attribute__((warn_unused_result)) _EnterCritical (char *File __attribute__((unused)), int Line __attribute__((unused))) {
+    return EnterCritical();
+}
+/*---------------------------------------------------------------------------*\
+\*---------------------------------------------------------------------------*/
+void LeaveCritical(unsigned long flags) {
+    int cpu;
+	preempt_disable();
+    int cpu = smp_processor_id();
+    BUG_ON(per_cpu_recursion_level[cpu] <= 0); 
+    per_cpu_recursion_level[cpu]--;
+    if(per_cpu_recursion_level[cpu] == 0) {
+        spin_unlock(&critical_section);
+    }
+    local_irq_restore(flags);
+	preempt_enable();
+}
+EXPORT_SYMBOL(LeaveCritical);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void _LeaveCritical (unsigned long flags, char *File __attribute__((unused)), int Line __attribute__((unused))) {
+    LeaveCritical(flags);
+}
+EXPORT_SYMBOL(_LeaveCritical);
+#endif
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/

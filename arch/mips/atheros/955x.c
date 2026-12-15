@@ -15,8 +15,11 @@
 #ifndef CONFIG_ATH_HS_UART
 #include <linux/serial_8250.h>
 #endif
+#include <asm/mach_avm.h>
 
 #include <atheros.h>
+#include <atheros_i2c.h>
+#include <linux/i2c.h>
 
 void ath_sys_frequency(void);
 void UartInit(void);
@@ -210,6 +213,26 @@ ath_sys_frequency(void)
 		ath_ahb_freq / 1000000);
 }
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+unsigned int ath_get_clock(enum _avm_clock_id id) {
+    switch(id) {
+        case avm_clock_id_cpu:
+            return ath_cpu_freq;
+        case avm_clock_id_peripheral:
+            return ath_uart_freq;
+        case avm_clock_id_ahb:
+            return ath_ahb_freq;
+        case avm_clock_id_ddr:
+            return ath_ddr_freq;
+        case avm_clock_id_ref:
+            return ath_ref_freq;
+        default:
+            break;
+    }
+    return 0;
+}
+EXPORT_SYMBOL(ath_get_clock);
 /*
  * EHCI (USB full speed host controller)
  */
@@ -309,9 +332,41 @@ static struct platform_device ath_uart = {
 };
 #endif
 
+#if defined(CONFIG_I2C_ATH)
+static struct ath_i2c_port ath_i2c_port[] = {
+    {
+	    .i2c_clock	= IC_SS_MODE_40MHZ,
+    },
+    {},
+};
+
+static struct resource ath_i2c_res[] = {
+	{
+		.start	= ATH_I2C_BASE,
+		.end	= ATH_I2C_BASE + 0xFF,
+		.flags	= IORESOURCE_MEM,
+	}, {
+		.start	= ATH_MISC_IRQ_I2C,
+		.end	= ATH_MISC_IRQ_I2C,
+		.flags	= IORESOURCE_IRQ,
+	},
+};
+
+static struct platform_device ath_i2c_dev = {
+    .dev.platform_data  = ath_i2c_port,
+	.name		        = "ath-i2c",
+	.id		            = 0,
+	.resource	        = ath_i2c_res,
+	.num_resources	    = ARRAY_SIZE(ath_i2c_res),
+};
+#endif
+
 static struct platform_device *ath_platform_devices[] __initdata = {
 #ifndef CONFIG_ATH_HS_UART
 	&ath_uart,
+#endif
+#if defined(CONFIG_I2C_ATH)
+	&ath_i2c_dev,
 #endif
 	&ath_usb_ehci_device_1,
 	&ath_usb_ehci_device_2
@@ -343,13 +398,14 @@ int ath_platform_init(void)
 	ath_uart_data[0].uartclk = ath_uart_freq;
 #endif
 
-	ret = platform_add_devices(ath_platform_devices,
-				ARRAY_SIZE(ath_platform_devices));
+	ret = platform_add_devices(ath_platform_devices, ARRAY_SIZE(ath_platform_devices));
 
 	if (ret < 0) {
 		printk("%s: failed %d\n", __func__, ret);
 		return ret;
 	}
+
+	ath_reg_rmw_set(ATH_RESET, ATH_RESET_USB_PHY | ATH_RESET_USB_HOST | ATH_RESET_USB_PHY_ANALOG | ATH_RESET_USB_PHY_PLL_PWD_EXT);
 
 	return 0;
 }

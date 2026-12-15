@@ -185,7 +185,7 @@ static void inc_enq(struct xhci_hcd *xhci, struct xhci_ring *ring, bool consumer
 
 	chain = SWAP32(ring->enqueue->generic.field[3]) & TRB_CHAIN;
 	next = ++(ring->enqueue);
-
+	
 	ring->enq_updates++;
 	/* Update the dequeue pointer further if that was a link TRB or we're at
 	 * the end of an event ring segment (which doesn't have link TRBS)
@@ -612,13 +612,7 @@ static void handle_stopped_endpoint(struct xhci_hcd *xhci,
 		/* Doesn't matter what we pass for status, since the core will
 		 * just overwrite it (because the URB has been unlinked).
 		 */
-		#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-			cur_td->urb->status = 0;
-			usb_hcd_giveback_urb(xhci_to_hcd(xhci), cur_td->urb);
-		#else
-			usb_hcd_giveback_urb(xhci_to_hcd(xhci), cur_td->urb,0);
-		#endif
-
+		usb_hcd_giveback_urb(xhci_to_hcd(xhci), cur_td->urb, 0);
 		kfree(cur_td);
 
 		spin_lock(&xhci->lock);
@@ -855,6 +849,18 @@ static void handle_cmd_completion(struct xhci_hcd *xhci,
 		break;
 	case TRB_TYPE(TRB_RESET_EP):
 		handle_reset_ep_completion(xhci, event, xhci->cmd_ring->dequeue);
+		break;
+/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
+	case TRB_TYPE(TRB_RESET_DEV):
+		xhci_dbg(xhci, "Completed reset device command.\n");
+		slot_id = TRB_TO_SLOT_ID(SWAP32(
+				xhci->cmd_ring->dequeue->generic.field[3]));
+		virt_dev = xhci->devs[slot_id];
+		if (virt_dev)
+			handle_cmd_in_cmd_wait_list(xhci, virt_dev, event);
+		else
+			xhci_warn(xhci, "Reset device command completion "
+					"for disabled slot %u\n", slot_id);
 		break;
 	default:
 		/* Skip over unknown commands on the event ring */
@@ -1187,7 +1193,6 @@ static int handle_tx_event(struct xhci_hcd *xhci,
 			/* Others already handled above */
 			break;
 		}
-
 		dev_dbg(&td->urb->dev->dev,
 				"ep %#x - asked for %d bytes, "
 				"%d bytes untransferred\n",
@@ -1329,12 +1334,7 @@ cleanup:
 				urb, urb->actual_length, status);
 		spin_unlock(&xhci->lock);
 		urb->hcpriv = NULL;
-		#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-			urb->status = status;
-			usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb);
-		#else
-			usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb,status);
-		#endif
+		usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb, status);
 		spin_lock(&xhci->lock);
 	}
 	return 0;
@@ -1479,7 +1479,6 @@ static int prepare_transfer(struct xhci_hcd *xhci,
 {
 	int ret;
 	struct xhci_ep_ctx *ep_ctx = xhci_get_ep_ctx(xhci, xdev->out_ctx, ep_index);
-
 	ret = prepare_ring(xhci, xdev->eps[ep_index].ring,
 			SWAP32(ep_ctx->ep_info) & EP_STATE_MASK,
 			num_trbs, mem_flags);
@@ -1503,7 +1502,7 @@ static int prepare_transfer(struct xhci_hcd *xhci,
 	list_add_tail(&(*td)->td_list, &xdev->eps[ep_index].ring->td_list);
 	(*td)->start_seg = xdev->eps[ep_index].ring->enq_seg;
 	(*td)->first_trb = xdev->eps[ep_index].ring->enqueue;
-
+	
 	return 0;
 }
 
@@ -1543,14 +1542,12 @@ static unsigned int count_sg_trbs_needed(struct xhci_hcd *xhci, struct urb *urb)
 		if (temp == 0)
 			break;
 	}
-
 	xhci_dbg(xhci, "\n");
 	if (!in_interrupt())
 		dev_dbg(&urb->dev->dev, "ep %#x - urb len = %d, sglist used, num_trbs = %d\n",
 				urb->ep->desc.bEndpointAddress,
 				urb->transfer_buffer_length,
 				num_trbs);
-
 	return num_trbs;
 }
 
@@ -1560,7 +1557,6 @@ static void check_trb_math(struct urb *urb, int num_trbs, int running_total)
 		dev_dbg(&urb->dev->dev, "%s - ep %#x - Miscalculated number of "
 				"TRBs, %d left\n", __func__,
 				urb->ep->desc.bEndpointAddress, num_trbs);
-
 	if (running_total != urb->transfer_buffer_length)
 		dev_dbg(&urb->dev->dev, "%s - ep %#x - Miscalculated tx length, "
 				"queued %#x (%d), asked for %#x (%d)\n",
@@ -1703,7 +1699,6 @@ static int queue_bulk_sg_tx(struct xhci_hcd *xhci, gfp_t mem_flags,
 				(unsigned int) addr, trb_buff_len, trb_buff_len,
 				(unsigned int) (addr + TRB_MAX_BUFF_SIZE) & ~(TRB_MAX_BUFF_SIZE - 1),
 				(unsigned int) addr + trb_buff_len);
-
 		if (TRB_MAX_BUFF_SIZE -
 				(addr & (TRB_MAX_BUFF_SIZE - 1)) < trb_buff_len) {
 			xhci_warn(xhci, "WARN: sg dma xfer crosses 64KB boundaries!\n");
@@ -1980,7 +1975,6 @@ static int queue_command(struct xhci_hcd *xhci, u32 field1, u32 field2,
 		u32 field3, u32 field4, bool command_must_succeed)
 {
 	int reserved_trbs = xhci->cmd_ring_reserved_trbs;
-
 	if (!command_must_succeed)
 		reserved_trbs++;
 
@@ -2029,6 +2023,15 @@ int xhci_queue_address_device(struct xhci_hcd *xhci, dma_addr_t in_ctx_ptr,
 	return queue_command(xhci, lower_32_bits(in_ctx_ptr),
 			upper_32_bits(in_ctx_ptr), 0,
 			TRB_TYPE(TRB_ADDR_DEV) | SLOT_ID_FOR_TRB(slot_id),
+			false);
+}
+
+/* -- 20140828 AVM/WK XHCI reset patch from newer kernel --*/
+/* Queue a reset device command TRB */
+int xhci_queue_reset_device(struct xhci_hcd *xhci, u32 slot_id)
+{
+	return queue_command(xhci, 0, 0, 0,
+			TRB_TYPE(TRB_RESET_DEV) | SLOT_ID_FOR_TRB(slot_id),
 			false);
 }
 

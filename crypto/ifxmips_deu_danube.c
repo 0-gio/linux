@@ -95,6 +95,8 @@ void deu_dma_priv_init(void)
     deu_dma_priv.event_src = 0;
     deu_dma_priv.deu_rx_buf = NULL;
     deu_dma_priv.deu_rx_len = 0;
+    deu_dma_priv.iv_arg = NULL;
+    deu_dma_priv.mode = 0;
 }
 
 /*! \fn int deu_dma_init (void)

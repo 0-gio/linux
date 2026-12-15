@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.9 ***/
+/*** LED-Events Version 2.13 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 9
+#define LED_EVENT_SUBVERSION 13
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -16,6 +16,8 @@ enum _led_event {
 	event_update_fw_available = 6,
 	event_update_running = 7,
 	event_update_error = 8,
+	event_ipclient_disable = 9,
+	event_ipclient_enable = 10,
 	event_ata_disable = 11,
 	event_ata_enable = 12,
 	event_tr69_no_message = 13,
@@ -115,6 +117,7 @@ enum _led_event {
 	event_wlan_stopping = 153,
 	event_wlan_configuring = 154,
 	event_wlan_dfs_starting = 155,
+	event_wlan_error = 156,
 	event_wlan_device_init = 157,
 	event_wlan_device_present = 158,
 	event_wlan_device_gone = 159,
@@ -175,6 +178,10 @@ enum _led_event {
 	event_lan3_inactive = 243,
 	event_lan4_active = 244,
 	event_lan4_inactive = 245,
+	event_lan5_active = 370,
+	event_lan5_inactive = 371,
+	event_wan_active = 374,
+	event_wan_inactive = 375,
 	event_device_init_start = 247,
 	event_device_init_end = 248,
 	event_device_reset = 249,
@@ -235,7 +242,19 @@ enum _led_event {
 	event_acmeter_ctrl_prog_run = 343,
 	event_lte_antenna_external = 350,
 	event_lte_antenna_internal = 351,
-	LastEvent = 352
+	event_lte_power = 352,
+	event_lte_disable = 353,
+	event_lte_map_info_on = 345,
+	event_lte_map_info_off = 346,
+	event_lte_map_mode_rssi = 347,
+	event_lte_map_mode_type = 348,
+	event_lte_map_mode_rssi_all_leds = 349,
+	event_lte_type_2g = 357,
+	event_lte_type_3g = 358,
+	event_lte_type_4g = 359,
+	event_button_events_enable = 360,
+	event_button_events_disable = 361,
+	LastEvent = 376
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

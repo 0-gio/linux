@@ -43,7 +43,7 @@ struct resource nwss_tx_queue_resource = {
     .name   = "NWSS Tx Queue",
     .start  = 0,
     .end    = 17,
-	.flags	= IORESOURCE_DMA
+    .flags  = IORESOURCE_DMA
 };
 EXPORT_SYMBOL(nwss_tx_queue_resource);
 
@@ -51,7 +51,7 @@ struct resource nwss_tx_completion_queue_resource = {
     .name   = "NWSS Tx Completion Queue",
     .start  = 0,
     .end    = 3,
-	.flags	= IORESOURCE_DMA
+    .flags  = IORESOURCE_DMA
 };
 EXPORT_SYMBOL(nwss_tx_completion_queue_resource);
 
@@ -59,7 +59,7 @@ struct resource nwss_rx_queue_resource = {
     .name   = "NWSS Rx Queue",
     .start  = 0,
     .end    = 7,
-	.flags	= IORESOURCE_DMA
+    .flags  = IORESOURCE_DMA
 };
 EXPORT_SYMBOL(nwss_rx_queue_resource);
 
@@ -67,7 +67,7 @@ struct resource nwss_free_buffer_queue_resource = {
     .name   = "NWSS Free Buffer Descriptor Queue",
     .start  = 0,
     .end    = 3,
-	.flags	= IORESOURCE_DMA
+    .flags  = IORESOURCE_DMA
 };
 EXPORT_SYMBOL(nwss_free_buffer_queue_resource);
 
@@ -75,7 +75,7 @@ struct resource nwss_free_packet_queue_resource = {
     .name   = "NWSS Free Packet Descriptor Queue",
     .start  = 0,
     .end    = 1,
-	.flags	= IORESOURCE_DMA
+    .flags  = IORESOURCE_DMA
 };
 EXPORT_SYMBOL(nwss_free_packet_queue_resource);
 
@@ -83,25 +83,35 @@ struct resource timer_resource = {
     .name   = "timer",
     .start  = 0,
     .end    = 3,
-	.flags	= IORESOURCE_IO
+    .flags  = IORESOURCE_IO
 };
 EXPORT_SYMBOL(timer_resource);
 #endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
 
 struct resource sflash_resource = {
-	.name	= "SFLASH",
-	.start	= 0,
-	.end	= 1024*1024,
-	.flags	= IORESOURCE_MEM,
+    .name   = "SFLASH",
+    .start  = 0,
+    .end    = 1024*1024,
+    .flags  = IORESOURCE_MEM,
 };
 EXPORT_SYMBOL(sflash_resource);
 
+#if defined (CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x) 
+#include "atheros.h"
 struct resource nand_flash_resource = {
-	.name	= "NAND",
-	.start	= 0,
-	.end	= 1024*1024, /*--- Angaben in MByte ---*/ 
-	.flags	= IORESOURCE_MEM,
+    .name   = "NAND",
+    .start  = ATH_NAND_FLASH_BASE,
+    .end    = ATH_NAND_FLASH_BASE + 0x300,
+    .flags  = IORESOURCE_MEM,
 };
+#else
+struct resource nand_flash_resource = {
+    .name   = "NAND",
+    .start  = 0,
+    .end    = 1024*1024,
+    .flags  = IORESOURCE_MEM,
+};
+#endif
 EXPORT_SYMBOL(nand_flash_resource);
 
 struct resource gpio_resource = {
@@ -111,12 +121,12 @@ struct resource gpio_resource = {
     .end    = 31,
 #   elif defined (CONFIG_MIPS_UR8)
     .end    = 43,
-#   elif defined (CONFIG_MACH_AR934x)
+#   elif defined (CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA955x) || defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x) 
     .end    = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
 #   else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
     .end    = 64,
 #   endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-	.flags	= IORESOURCE_IO
+    .flags  = IORESOURCE_IO
 };
 EXPORT_SYMBOL(gpio_resource);
 
@@ -209,41 +219,41 @@ static const struct file_operations proc_ioports_operations = {
 
 static const struct file_operations proc_iomem_operations = {
 	.open		= iomem_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= seq_release,
+    .read       = seq_read,
+    .llseek     = seq_lseek,
+    .release    = seq_release,
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int iogpio_open(struct inode *inode, struct file *file)
 {
-	int res = seq_open(file, &resource_op);
-	if (!res) {
-		struct seq_file *m = file->private_data;
-		m->private = &gpio_resource;
-	}
-	return res;
+    int res = seq_open(file, &resource_op);
+    if (!res) {
+        struct seq_file *m = file->private_data;
+        m->private = &gpio_resource;
+    }
+    return res;
 }
 
 static struct file_operations proc_gpio_operations = {
-    .open		= iogpio_open,
-    .read		= seq_read,
-    .llseek		= seq_lseek,
-    .release	= seq_release,
+    .open       = iogpio_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= seq_release,
 };
 
 static int __init ioresources_init(void)
 {
 	proc_create("ioports", 0, NULL, &proc_ioports_operations);
 	proc_create("iomem", 0, NULL, &proc_iomem_operations);
-	proc_create("gpio", 0, NULL, &proc_gpio_operations);
+    proc_create("gpio", 0, NULL, &proc_gpio_operations);
 	return 0;
 }
 __initcall(ioresources_init);
 
 #endif /* CONFIG_PROC_FS */
-
+/*--- #define DEBUG_RESOURCE ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void print_resource_tree(struct resource *root __attribute__ ((unused)), unsigned int level __attribute__ ((unused))) {
@@ -270,7 +280,6 @@ void print_resource_tree(struct resource *root __attribute__ ((unused)), unsigne
 #endif /*--- #if defined(DEBUG_RESOURCE) ---*/
 }
 
-
 /* Return the conflict entry if you can't request it */
 static struct resource * __request_resource(struct resource *root, struct resource *new)
 {
@@ -278,19 +287,19 @@ static struct resource * __request_resource(struct resource *root, struct resour
 	resource_size_t end = new->end;
 	struct resource *tmp, **p;
 
-	if (end < start) {
+    if (end < start) {
 #if defined(DEBUG_RESOURCE)
         printk(KERN_ERR "[request_resource] %s: end 0x%x < start 0x%x\n", new->name, end, start);
 #endif /*--- #if defined(DEBUG_RESOURCE) ---*/
 		return root;
     }
-	if (start < root->start) {
+    if (start < root->start) {
 #if defined(DEBUG_RESOURCE)
         printk(KERN_ERR "[request_resource] %s: start 0x%x < root->start 0x%x\n", new->name, start, root->start);
 #endif /*--- #if defined(DEBUG_RESOURCE) ---*/
 		return root;
     }
-	if (end > root->end) {
+    if (end > root->end) {
 #if defined(DEBUG_RESOURCE)
         printk(KERN_ERR "[request_resource] %s: end 0x%x > root->end 0x%x\n", new->name, end, root->end);
 #endif /*--- #if defined(DEBUG_RESOURCE) ---*/
@@ -310,7 +319,7 @@ static struct resource * __request_resource(struct resource *root, struct resour
 		}
         /*--- printk(KERN_ERR " tmp->start(0x%x) - tmp->end(0x%x) ", tmp->start, tmp->end); ---*/
 		p = &tmp->sibling;
-		if (tmp->end < start) {
+        if (tmp->end < start) {
             /*--- printk(KERN_ERR "tmp->start(0x%x) - tmp->end(0x%x): continue\n", tmp->start, tmp->end); ---*/
 			continue;
         }
@@ -684,6 +693,7 @@ static void __init __reserve_region_with_split(struct resource *root,
 	struct resource *parent = root;
 	struct resource *conflict;
 	struct resource *res = kzalloc(sizeof(*res), GFP_ATOMIC);
+	struct resource *next_res = NULL;
 
 	if (!res)
 		return;
@@ -693,21 +703,46 @@ static void __init __reserve_region_with_split(struct resource *root,
 	res->end = end;
 	res->flags = IORESOURCE_BUSY;
 
-	conflict = __request_resource(parent, res);
-	if (!conflict)
-		return;
+	while (1) {
 
-	/* failed, split and try again */
-	kfree(res);
+		conflict = __request_resource(parent, res);
+		if (!conflict) {
+			if (!next_res)
+				break;
+			res = next_res;
+			next_res = NULL;
+			continue;
+		}
 
-	/* conflict covered whole area */
-	if (conflict->start <= start && conflict->end >= end)
-		return;
+		/* conflict covered whole area */
+		if (conflict->start <= res->start &&
+				conflict->end >= res->end) {
+			kfree(res);
+			WARN_ON(next_res);
+			break;
+		}
 
-	if (conflict->start > start)
-		__reserve_region_with_split(root, start, conflict->start-1, name);
-	if (conflict->end < end)
-		__reserve_region_with_split(root, conflict->end+1, end, name);
+		/* failed, split and try again */
+		if (conflict->start > res->start) {
+			end = res->end;
+			res->end = conflict->start - 1;
+			if (conflict->end < end) {
+				next_res = kzalloc(sizeof(*next_res),
+						GFP_ATOMIC);
+				if (!next_res) {
+					kfree(res);
+					break;
+				}
+				next_res->name = name;
+				next_res->start = conflict->end + 1;
+				next_res->end = end;
+				next_res->flags = IORESOURCE_BUSY;
+			}
+		} else {
+			res->start = conflict->end + 1;
+		}
+	}
+
 }
 
 void __init reserve_region_with_split(struct resource *root,

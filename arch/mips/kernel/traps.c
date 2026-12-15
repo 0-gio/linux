@@ -49,10 +49,9 @@
 #include <asm/stacktrace.h>
 #include <asm/irq.h>
 #include <asm/watch.h>
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
+#if defined(CONFIG_MACH_ATHEROS)
 #include <atheros.h>
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-
+#endif /*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
 extern void check_wait(void);
 extern asmlinkage void r4k_wait(void);
 extern asmlinkage void rollback_handle_int(void);
@@ -82,13 +81,14 @@ extern asmlinkage void handle_reserved(void);
 
 extern int fpu_emulator_cop1Handler(struct pt_regs *xcp,
 	struct mips_fpu_struct *ctx, int has_fpu);
+extern int print_mem_config(struct mm_struct *mmm, unsigned long addr);
+extern int print_code_range(const char *prefix, unsigned int __user *pc, unsigned int mips16, unsigned int usermode, int left_offset, int right_offset, unsigned long *badaddr);
 
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
 extern asmlinkage void octeon_cop2_restore(struct octeon_cop2_state *task);
 #endif
 
-static unsigned int error_epc;
-
+unsigned int avm_nmi_taken;
 void (*board_be_init)(void);
 int (*board_be_handler)(struct pt_regs *regs, int is_fixup);
 void (*board_nmi_handler_setup)(void);
@@ -101,21 +101,26 @@ static void show_raw_backtrace(unsigned long reg29)
 	unsigned long *sp = (unsigned long *)(reg29 & ~3);
 	unsigned long addr;
 
-	printk("Call Trace:");
-#ifdef CONFIG_KALLSYMS
-	printk("\n");
-#endif
+			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
+	printk(KERN_ERR "Call Trace:\n");
 	while (!kstack_end(sp)) {
 		unsigned long __user *p =
 			(unsigned long __user *)(unsigned long)sp++;
 		if (__get_user(addr, p)) {
-			printk(" (Bad stack address)");
+			printk("\n");
+			printk(KERN_ERR " (Bad stack address)");
 			break;
 		}
-		if (__kernel_text_address(addr))
-			print_ip_sym(addr);
+		if (__kernel_text_address(addr)) {
+			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
+            /*--- printk(KERN_ERR); ---*/
+            printk(KERN_ERR "[<%p>] %pS\n", (void *)addr, (void *)addr);
+			/*--- print_ip_sym(addr); ---*/
+        }
+			/*--- printk("\n"); ---*/
+			/*--- printk(KERN_ERR " %s/%d", __FUNCTION__, __LINE__); ---*/
 	}
-	printk("\n");
+	/*--- printk("\n"); ---*/
 }
 
 #ifdef CONFIG_KALLSYMS
@@ -134,11 +139,13 @@ static void show_backtrace(struct task_struct *task, const struct pt_regs *regs)
 	unsigned long ra = regs->regs[31];
 	unsigned long pc = regs->cp0_epc;
 
+	if (!task)
+		task = current;
 	if (raw_show_trace || !__kernel_text_address(pc)) {
 		show_raw_backtrace(sp);
 		return;
 	}
-	printk("Call Trace:\n");
+	printk(KERN_ERR"Call Trace:\n");
 	do {
 		print_ip_sym(pc);
 		pc = unwind_stack(task, &sp, pc, &ra);
@@ -162,7 +169,7 @@ static void show_stacktrace(struct task_struct *task,
 	i = 0;
 	while ((unsigned long) sp & (PAGE_SIZE - 1)) {
 		if (i && ((i % (64 / field)) == 0))
-			printk("\n       ");
+			printk("\n	 ");
 		if (i > 39) {
 			printk(" ...");
 			break;
@@ -192,6 +199,11 @@ void show_stack(struct task_struct *task, unsigned long *sp)
 			regs.regs[29] = task->thread.reg29;
 			regs.regs[31] = 0;
 			regs.cp0_epc = task->thread.reg31;
+#ifdef CONFIG_KGDB_KDB
+		} else if (atomic_read(&kgdb_active) != -1 &&
+			   kdb_current_regs) {
+			memcpy(&regs, kdb_current_regs, sizeof(regs));
+#endif /* CONFIG_KGDB_KDB */
 		} else {
 			prepare_frametrace(&regs);
 		}
@@ -217,7 +229,7 @@ static void show_code(unsigned int __user *pc)
 	long i;
 	unsigned short __user *pc16 = NULL;
 
-	printk("\nCode:");
+	printk(KERN_EMERG"\nCode:");
 
 	if ((unsigned long)pc & 1)
 		pc16 = (unsigned short __user *)((unsigned long)pc & ~1);
@@ -318,7 +330,7 @@ static void __show_regs(const struct pt_regs *regs)
 	printk("\n");
 
 	exc_code = (cause & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE;
-	printk("Cause : %08x exc_code:%d %s\n", cause, exc_code,
+	printk(KERN_ERR"Cause : %08x exc_code:%d %s\n", cause, exc_code,
                 exc_code == 1 ? "Mod"  :
                 exc_code == 2 ? "TLBL" :
                 exc_code == 3 ? "TLBS" :
@@ -334,10 +346,10 @@ static void __show_regs(const struct pt_regs *regs)
 	if (1 <= exc_code && exc_code <= 5) {
 		printk("BadVA : %0*lx\n", field, regs->cp0_badvaddr);
     }
-	printk("epc   : %0*lx %pS\n", field, regs->cp0_epc, (void *) regs->cp0_epc);
-	printk("errepc: %08lx %pS\n", error_epc ? error_epc : read_c0_errorepc(), (void *)(error_epc ? error_epc : read_c0_errorepc()));
-	printk("    %s\n", print_tainted());
-	printk("ra    : %0*lx %pS\n", field, regs->regs[31], (void *) regs->regs[31]);
+	printk(KERN_ERR"epc   : %0*lx %pS\n", field, regs->cp0_epc, (void *) regs->cp0_epc);
+	printk(KERN_ERR"errepc: %08lx %pS\n", read_c0_errorepc(), (void *)read_c0_errorepc());
+	printk(KERN_ERR"    %s\n", print_tainted());
+	printk(KERN_ERR"ra    : %0*lx %pS\n", field, regs->regs[31], (void *) regs->regs[31]);
 
 	printk("PrId  : %08x (%s)\n", read_c0_prid(),
 	       cpu_name_string());
@@ -375,6 +387,21 @@ void show_registers(const struct pt_regs *regs)
 
 static DEFINE_SPINLOCK(die_lock);
 
+bool arch_trigger_all_cpu_backtrace(void) {
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+    struct pt_regs regs;
+    int tc = 0, cur_tc;
+    while((cur_tc = mips_mt_prepare_frametrace(tc, &regs)) != -1) {
+        if(cur_tc == 0) {
+            printk("TC %x:\n", tc);
+            show_backtrace(NULL, &regs);
+        }
+        tc++;
+    }
+    return 1;
+#endif /*--- #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC) ---*/
+    return 0;
+}
 void __noreturn die(const char * str, const struct pt_regs * regs)
 {
 	static int die_counter;
@@ -383,6 +410,8 @@ void __noreturn die(const char * str, const struct pt_regs * regs)
 #endif /*--- #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC) ---*/
 
 	console_verbose();
+    restore_printk();
+
 	spin_lock_irq(&die_lock);
 	bust_spinlocks(1);
 #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
@@ -392,6 +421,9 @@ void __noreturn die(const char * str, const struct pt_regs * regs)
 #ifndef        CONFIG_MAPPING
 	show_registers(regs);
 #endif
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+	arch_trigger_all_cpu_backtrace();
+#endif /*--- #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC) ---*/
 	add_taint(TAINT_DIE);
 	spin_unlock_irq(&die_lock);
 
@@ -403,9 +435,102 @@ void __noreturn die(const char * str, const struct pt_regs * regs)
 		ssleep(5);
 		panic("Fatal exception");
 	}
-
 	do_exit(SIGSEGV);
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_BUG_EXTRA_INFO
+extern unsigned long __start___bug_debug_table;
+extern unsigned long __stop___bug_debug_table;
+
+#define MAX_BUG_TABLES  20
+struct bug_debug_tables { 
+    char *name;
+    struct bug_debug_table_entry *start;
+    struct bug_debug_table_entry *stop;
+} bug_debug_table[MAX_BUG_TABLES] = {
+    [0] = { 
+            .name  = "kernel", 
+            .start = (struct bug_debug_table_entry *)&__start___bug_debug_table, 
+            .stop  = (struct bug_debug_table_entry *)&__stop___bug_debug_table
+    }
+};
+
+__asm__(
+"	.section	__bug_debug_table, \"a\"\n"
+"	.previous			\n");
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void register_bug_debug_table(char *name, unsigned long start, unsigned long end) {
+    unsigned int i;
+    for(i = 0 ; i < MAX_BUG_TABLES ; i++) {
+        struct bug_debug_tables *T = &bug_debug_table[i];
+        if(T->name == NULL) {
+            printk("[%s] name='%s' 0x%lx - 0x%lx\n", __FUNCTION__, name, start, end);
+            T->name = name;
+            T->start = (struct bug_debug_table_entry *)start;
+            T->stop  = (struct bug_debug_table_entry *)end;
+            return;
+        }
+    }
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void release_bug_debug_table(char *name) {
+    unsigned int i;
+    for(i = 0 ; i < MAX_BUG_TABLES ; i++) {
+        struct bug_debug_tables *T = &bug_debug_table[i];
+        if(T->name == name) {
+            T->name = NULL;
+            T->start = (struct bug_debug_table_entry *)0UL;
+            T->stop  = (struct bug_debug_table_entry *)0UL;
+            return;
+        }
+    }
+}
+
+
+EXPORT_SYMBOL(register_bug_debug_table);
+EXPORT_SYMBOL(release_bug_debug_table);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static const struct bug_debug_table_entry *search_bug_debug_tables(unsigned long addr)
+{
+	const struct bug_debug_table_entry *e;
+    unsigned int i;
+
+    /*--- printk(KERN_ERR "[%s] addr 0x%lx %s", __FUNCTION__, addr, addr & 0x1 ? "(mips16)" : ""); ---*/
+
+    addr &= ~0x1;
+
+
+    for(i = 0 ; i < MAX_BUG_TABLES ; i++) {
+        struct bug_debug_tables *T = &bug_debug_table[i];
+        /*--- printk(KERN_ERR "[%s] '%s' search from 0x%p to 0x%p\n", __FUNCTION__, T->name, T->start, T->stop); ---*/
+
+        if(T->name == NULL)
+            continue;
+
+        for(e = T->start ; e < T->stop ; e++) {
+            /*--- if(i == 1) ---*/
+                /*--- printk(KERN_ERR "[%s] '%s' addr 0x%lx  e->addr 0x%lx\n", __FUNCTION__, T->name, addr, e->addr); ---*/
+            if(e->addr + 4 == addr) {
+                /*--- printk(KERN_ERR "[%s] found: '%s' addr 0x%lx + 4 == e->addr 0x%lx\n", __FUNCTION__, T->name, addr, e->addr); ---*/
+                return e;
+            }
+            if(e->addr == addr) {
+                /*--- printk(KERN_ERR "[%s] found: '%s' addr 0x%lx == e->addr 0x%lx\n", __FUNCTION__, T->name, addr, e->addr); ---*/
+                return e;
+            }
+        }
+    }
+    return NULL;
+}
+#endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
 
 extern struct exception_table_entry __start___dbe_table[];
 extern struct exception_table_entry __stop___dbe_table[];
@@ -473,6 +598,7 @@ asmlinkage void do_be(struct pt_regs *regs)
 	    == NOTIFY_STOP)
 		return;
 
+    avm_nmi_taken = ~0xdeadbabe;
 	die_if_kernel("Oops", regs);
 	force_sig(SIGBUS, current);
 }
@@ -650,17 +776,31 @@ static int simulate_sync(struct pt_regs *regs, unsigned int opcode)
 	return -1;			/* Must be something else ... */
 }
 
-asmlinkage void do_ov(struct pt_regs *regs)
-{
-	siginfo_t info;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+asmlinkage void do_ov(struct pt_regs *regs) {
+    siginfo_t info;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
 
-	die_if_kernel("Integer overflow", regs);
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-integer-overflow] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-integer-overflow", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
-	info.si_code = FPE_INTOVF;
-	info.si_signo = SIGFPE;
-	info.si_errno = 0;
-	info.si_addr = (void __user *) regs->cp0_epc;
-	force_sig_info(SIGFPE, &info, current);
+    die_if_kernel("Integer overflow", regs);
+
+    info.si_code = FPE_INTOVF;
+    info.si_signo = SIGFPE;
+    info.si_errno = 0;
+    info.si_addr = (void __user *) regs->cp0_epc;
+    force_sig_info(SIGFPE, &info, current);
 }
 
 /*
@@ -669,6 +809,19 @@ asmlinkage void do_ov(struct pt_regs *regs)
 asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 {
 	siginfo_t info;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
+
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-floatingpoint-exception] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-floatingpoint-exception", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
 	if (notify_die(DIE_FP, "FP exception", regs, SIGFPE, 0, 0)
 	    == NOTIFY_STOP)
@@ -756,8 +909,21 @@ static void do_trap_or_bp(struct pt_regs *regs, unsigned int code,
 		force_sig_info(SIGFPE, &info, current);
 		break;
 	case BRK_BUG:
-		die_if_kernel("Kernel bug detected", regs);
-		force_sig(SIGTRAP, current);
+        {
+#ifdef CONFIG_BUG_EXTRA_INFO
+            const struct bug_debug_table_entry *bug_info = search_bug_debug_tables(regs->cp0_epc);
+            if(bug_info) {
+                printk(KERN_ERR "BUG%s(%s) at function '%s' line: %d file: %s\n",
+                        bug_info->condition ? "_ON" : "",
+                        bug_info->condition ? bug_info->condition : "",
+                        bug_info->functionname, bug_info->line, bug_info->filename);
+            } else {
+                printk(KERN_ERR "BUG() no bug_debug_table_entry found\n");
+            }
+#endif /*--- #ifdef CONFIG_BUG_EXTRA_INFO ---*/
+            die_if_kernel("Kernel bug detected", regs);
+            force_sig(SIGTRAP, current);
+        }
 		break;
 	case BRK_MEMU:
 		/*
@@ -784,6 +950,19 @@ static void do_trap_or_bp(struct pt_regs *regs, unsigned int code,
 asmlinkage void do_bp(struct pt_regs *regs)
 {
 	unsigned int opcode, bcode;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
+
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-breakpoint] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-breakpoint", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
 	if (__get_user(opcode, (unsigned int __user *) exception_epc(regs)))
 		goto out_sigsegv;
@@ -808,6 +987,19 @@ out_sigsegv:
 asmlinkage void do_tr(struct pt_regs *regs)
 {
 	unsigned int opcode, tcode = 0;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
+
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-trap] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-trap", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
 	if (__get_user(opcode, (unsigned int __user *) exception_epc(regs)))
 		goto out_sigsegv;
@@ -1066,7 +1258,7 @@ asmlinkage void do_mt(struct pt_regs *regs)
 		printk(KERN_DEBUG "YIELD Scheduler Exception\n");
 		break;
 	case 5:
-		printk(KERN_DEBUG "Gating Storage Schedulier Exception\n");
+		printk(KERN_DEBUG "Gating Storage Scheduler Exception\n");
 		break;
 	default:
 		printk(KERN_DEBUG "*** UNKNOWN THREAD EXCEPTION %d ***\n",
@@ -1204,22 +1396,26 @@ asmlinkage void cache_parity_error(void)
 	unsigned int reg_val;
 
 	/* For the moment, report the problem and hang. */
-	printk("Cache error exception:\n");
+	printk("Cache error exception, cp0_ecc=0x%08x:\n",read_c0_ecc());
 	printk("cp0_errorepc == %0*lx\n", field, read_c0_errorepc());
 	reg_val = read_c0_cacheerr();
 	printk("c0_cacheerr == %08x\n", reg_val);
 
+	if ((reg_val & 0xc0000000) == 0xc0000000)
+		printk("Decoded c0_cacheerr: FTLB parity error\n");
+	else
 	printk("Decoded c0_cacheerr: %s cache fault in %s reference.\n",
 	       reg_val & (1<<30) ? "secondary" : "primary",
 	       reg_val & (1<<31) ? "data" : "insn");
-	printk("Error bits: %s%s%s%s%s%s%s\n",
+	printk("Error bits: %s%s%s%s%s%s%s%s\n",
 	       reg_val & (1<<29) ? "ED " : "",
 	       reg_val & (1<<28) ? "ET " : "",
+	       reg_val & (1<<27) ? "ES " : "",
 	       reg_val & (1<<26) ? "EE " : "",
 	       reg_val & (1<<25) ? "EB " : "",
-	       reg_val & (1<<24) ? "EI " : "",
-	       reg_val & (1<<23) ? "E1 " : "",
-	       reg_val & (1<<22) ? "E0 " : "");
+	       reg_val & (1<<24) ? "EI/EF " : "",
+	       reg_val & (1<<23) ? "E1/SP " : "",
+	       reg_val & (1<<22) ? "E0/EW " : "");
 	printk("IDX: 0x%08x\n", reg_val & ((1<<22)-1));
 
 #if defined(CONFIG_CPU_MIPS32) || defined(CONFIG_CPU_MIPS64)
@@ -1274,83 +1470,74 @@ void ejtag_exception_handler(struct pt_regs *regs)
  */
 #include <asm/current.h>
 #include <linux/sched.h>
-/*--- extern void ar7wdt_hw_deinit(void); ---*/
+
+extern void set_reboot_status_to_NMI(void);
 /*--------------------------------------------------------------------------------*\
 Atheros: Exception 0xbfc00380 wird auch auf nmi_exception_handler gelegt
 \*--------------------------------------------------------------------------------*/
-void nmi_exception_handler(struct pt_regs *regs) {
-    static struct pt_regs tmp_regs;
-    struct task_struct *curr __attribute__ ((unused));
-    int status __attribute__ ((unused));
-
-#ifdef CONFIG_SMP
-	dvpe();
+void __noreturn nmi_exception_handler(struct pt_regs *regs) {
+	struct task_struct *curr __attribute__ ((unused));
+	int status __attribute__ ((unused));
+	char str[100];
+#if !defined(CONFIG_MIPS_UR8) && !defined(CONFIG_MIPS_FUSIV)
+	set_reboot_status_to_NMI();
+#endif
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+	{
+	unsigned long vpe_status = 0;
+    vpe_status = dvpe();
 #endif/*--- #ifdef CONFIG_SMP ---*/
-	bust_spinlocks(1);
-#if defined(CONFIG_VR9) 
-    *(volatile unsigned int *)(0xbf101000 + 0xF0) = (1<<31);
+#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
+    do {
+        ath_reg_wr(ATH_WATCHDOG_TMR, 0x1000 << 16);
+        wmb();
+    } while(ath_reg_rd(ATH_WATCHDOG_TMR));
+    ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_RESET);
+    wmb();
+    memset(&nmi_workaround_func, 0, sizeof(struct _nmi_workaround_func));
+#elif defined(CONFIG_MACH_ATHEROS)
+    printk(KERN_ERR"nmi_wd-register tmr %x tmr_control %x\n", ath_reg_rd(ATH_WATCHDOG_TMR), ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL));
+#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
+    *(volatile unsigned int *)(0xbf101000 + 0xF0) = (1<<31);    /*--- clear NMI-IrqStatus ---*/
 #endif /*--- #if defined(CONFIG_VR9) ---*/ 
     status = read_c0_status();
     status &= ~(1 << 0);  /* disable all interrupts */
     status &= ~(1 << 19); /* reset NMI status */
-    status &= ~(1 << 22); /* bootstap bit BEV zurücksetzen */
+    status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
+    /*--------------------------------------------------------------------------------*\
+     * mbahr:
+       Doku MIPS32 4KE Processor Cores Software User's Manual:
+        Operation:
+        // If StatusEXL is 1, all exceptions go through the general exception vector !!!
+        // and neither EPC nor CauseBD nor SRSCtl are modified
+            if StatusEXL = 1 then
+                vectorOffset ← 16#180
+            else
+                if InstructionInBranchDelaySlot then
+                EPC ← restartPC // PC of branch/jump
+                CauseBD ← 1
+            else
+                EPC ← restartPC //PC of instruction
+                CauseBD ← 0
+            endif
+            ....
+            -> NMI setzt EXL!!!!!!
+    \*--------------------------------------------------------------------------------*/
+    status &= ~(1 << 1);  /* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher)*/
     write_c0_status(status);
 
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
-    /*--------------------------------------------------------------------------------*\
-    da die Funktionen im virtuellen Speicher liegen koennen (Piglet-Treiber) -> hier kein Zugriff moeglich: 
-    Watchdog aus und dann Fkt-Struktur reseten
-    \*--------------------------------------------------------------------------------*/
-    ath_reg_wr(ATH_WATCHDOG_TMR_CONTROL, ATH_WD_ACT_NONE);
-    memset(&nmi_workaround_func, 0, sizeof(struct _nmi_workaround_func));
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
-
-
-    if(error_epc == 0) {
-        printk(KERN_EMERG"\nHardwareWatchDog - NMI taken!!!!\n");
-        /*--------------------------------------------------------------------------------*\
-        im NMI-Kontext funktionieren Symbolausfloesungen auf virtuelle Adressen nicht 
-        (ausser sie stehen bereits im TLB):
-        -> NMI verlassen und error_epc=nmi_exception_handler -> retrigger im normalen Kontext 
-        \*--------------------------------------------------------------------------------*/
-        error_epc = read_c0_errorepc();
-        memcpy(&tmp_regs, regs, sizeof(tmp_regs));
-        write_c0_errorepc(nmi_exception_handler);
-        write_c0_epc(nmi_exception_handler);  /*--- eigentlich nicht notwendig, sollte aber auch nicht schaden ... ---*/
-        return;
-#if defined(CONFIG_MACH_ATHEROS)
-    } else {
-        unsigned int status = read_c0_status();
-        regs          = &tmp_regs;
-		if ((status & ST0_ERL)) {
-            return;
-        }
-		if ((status & ST0_EXL) && (((read_c0_cause() & CAUSEF_EXCCODE) >> CAUSEB_EXCCODE) == 7)) {
-            /*--------------------------------------------------------------------------------*\
-             * DBE-Error: EXL ist noch gesetzt
-             * fuehrt u.U. auch nochmal zur fehlenden Symbolaufloesung - fuer 2. Versuch dann 
-             * deshalb Register lokal in aus tmp_regs verwenden 
-            \*--------------------------------------------------------------------------------*/
-            printk(KERN_EMERG"\nDBE-Fault: status=%08x cause=%08x epc=%08lx error_epc =%08x!!!!\n", status, read_c0_cause(), regs->cp0_epc, error_epc);
-        }
-#endif/*--- #else ---*//*--- #if defined(CONFIG_MACH_ATHEROS) ---*/
-    }
-    regs = &tmp_regs;
-#if defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS)
-    /*--- ar7wdt_hw_deinit(); ---*/
-    show_registers(regs);
-    curr = get_current();
-    if (curr) {
-	    printk(KERN_EMERG"<current pid %d name %s>\n", curr->pid, curr->comm);
-    } else {
-        printk(KERN_EMERG"<no current found>\n");
-    }
+	bust_spinlocks(1);
+	console_verbose();
     restore_printk();
 
-    panic("HardwareWatchDog");
-#endif /*--- #if defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) ---*/
 
-	die("NMI", regs);
+    printk(KERN_EMERG"\nHardwareWatchDog - NMI taken !!!!\n");
+#if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
+	evpe(vpe_status);
+	}
+#endif
+	snprintf(str, sizeof(str), "CPU%d NMI taken epc=%pF",smp_processor_id(), (void *)read_c0_errorepc());
+	die(str, regs);
 }
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
 EXPORT_SYMBOL(nmi_exception_handler);

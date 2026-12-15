@@ -92,22 +92,52 @@ static map_word plat_nor_mtd_map_cmd_read(struct map_info * map, unsigned long o
 	return plat_nor_mtd_map_read(map, ofs ^0x02);
 }
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void copy_u8vals(u16 data, u8 *val1, u8 *val2) {
+#ifdef __BIG_ENDIAN
+        if(val1) *val1 = (unsigned char)(data >> 8);
+        if(val2) *val2 = (unsigned char)(data & 0xFF);
+#endif 
+#ifdef __LITTLE_ENDIAN
+        if(val1) *val1 = (unsigned char)(data & 0xFF);
+        if(val2) *val2 = (unsigned char)(data >> 8);
+#endif
+}
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void plat_nor_mtd_map_copy_from(struct map_info *map, void *to, unsigned long from, ssize_t len) {
+    u16 *src;
+    u8  *dest8;
+    u16 data;
 
-    unsigned char *src, *dest;
-    
-    src  = (unsigned char *)(from + map->virt);
-    dest = (unsigned char *)to;
+    src   = (u16 *)(from + map->virt);
+    dest8 = (unsigned char*)to;
 
     ifx_enable_ebu();
-    
-    while (len--)
-        *dest++ = *src++
+    if ((unsigned long)src & 0x1) {
+        u16* ptr;
 
+        ptr = (u16*)(((unsigned long)src) & ~0x1);
+        data = *ptr;
+        src = ptr + 1;
+
+        copy_u8vals(data, NULL, dest8);
+        dest8++, len-= 1;
+    }
+    while (len > 1) {
+        data = *src++;
+        copy_u8vals(data, dest8, dest8 + 1);
+        dest8 += 2, len -= 2;
+    }
+    if (len > 0) {
+        data = *src;
+        copy_u8vals(data, dest8, NULL);
+    }
     ifx_disable_ebu();
 }
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

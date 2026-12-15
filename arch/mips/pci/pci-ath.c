@@ -1,3 +1,21 @@
+/*
+ *  Copyright (c) 2013 Qualcomm Atheros, Inc.
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ */
+
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/types.h>
@@ -10,6 +28,8 @@
 #include <asm/irq.h>
 
 #include <atheros.h>
+#include <atheros_gpio.h>
+#include <linux/avm_hw_config.h>
 /*
  * Support for Atheros pci interrupt and core pci initialization
  */
@@ -48,6 +68,11 @@ ath_pci_irq_disable(unsigned int irq)
 
 	ath_reg_rmw_clear(r1[irq - ATH_PCI_IRQ_BASE], PCIE_INT_MASK_INTAL_MASK);
 	ath_reg_rmw_clear(r2[irq - ATH_PCI_IRQ_BASE], PCIE_INT_STATUS_INTAL_MASK);
+
+#ifdef CONFIG_MACH_QCA956x
+    ath_reg_rmw_clear(r1[irq - ATH_PCI_IRQ_BASE], PCIE_INT_MASK_INTA_MASK);
+	ath_reg_rmw_clear(r2[irq - ATH_PCI_IRQ_BASE], PCIE_INT_STATUS_INTA_MASK);
+#endif
 }
 
 static unsigned int
@@ -163,42 +188,112 @@ int ath_pci_link[ATH_NUM_PCI_CONTROLLER];
 \*------------------------------------------------------------------------------------------*/
 void __init ath_pci_init_board (void){
     uint32_t cmd, i;
-	unsigned int pcie_pll_div = 5; /*--- MULT ---*/
-	unsigned int pcie_pll_revdif = 2;
+    int gpio_pcie_reset = 0;
 
-
-	printk("[%s] pci_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
-	printk("[%s] pci_pll_dither_max_limit=%#x\n", __FUNCTION__, ath_reg_rd(0x18050014));
-	/*----------------------------------------------------------------------*\
-	 * PCIE aus dem Reset holen 
-	\*----------------------------------------------------------------------*/
-    printk("[%s]\n", __FUNCTION__);
-    
-	ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE_PHY_SHIFT); /*--- reg=0x1806001C  bit 10 ---*/
-    mdelay(100);
-
-    ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE_PHY); /*--- reg=0x1806001C  bit 7 ---*/
-    ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE);     /*--- reg=0x1806001C  bit 6 ---*/
-    ath_reg_wr_nf(ATH_PCI_LCL_RESET, 0);
-    mdelay(100);
-	
 	/*----------------------------------------------------------------------*\
 	 * Initialize PCIE PLL and get it out of RESET
 	 * reg = 0x18050010
 	\*----------------------------------------------------------------------*/
+#if defined(CONFIG_MACH_AR724x)
+   	unsigned int pcie_pll_div = 5; /*--- MULT ---*/
+	unsigned int pcie_pll_revdif = 2;
 
     ath_reg_wr(ATH_PCIE_PLL_CONFIG, (0x02050000 | pcie_pll_div | (pcie_pll_revdif << 10)));
     mdelay(100);
     ath_reg_wr(ATH_PCIE_PLL_CONFIG, (0x00050000 | pcie_pll_div | (pcie_pll_revdif << 10)));
     mdelay(100);
 
-    printk("[%s]write pll_config %#x\n", __FUNCTION__,(0x00040000 | pcie_pll_div | (pcie_pll_revdif << 10)));
     ath_reg_wr(ATH_PCIE_PLL_CONFIG, (0x00040000 | pcie_pll_div | (pcie_pll_revdif << 10)));
-    /*--- ath_reg_wr(ATH_PCIE_PLL_CONFIG,0x00040800); ---*/
     mdelay(100);
+#else /*--- #if defined(CONFIG_MACH_AR724x) ---*/
 
-    ath_reg_wr_nf(ATH_PCI_LCL_RESET, 4);
+    avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_avm_pcie_reset", &gpio_pcie_reset, NULL);
+
+	// common for rc1 and rc2
+#if defined(CONFIG_MACH_QCA953x) || defined(CONFIG_MACH_QCA956x)
+#if defined(CONFIG_MACH_QCA956x)
+    ath_reg_rmw_set(PCIE_PHY_REG_1_ADDRESS, PCIE_PHY_REG_1_S_SET(PCIE_PHY_REG_1_S_RESET));
+#endif
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MAX,
+#if ! defined(CONFIG_MACH_QCA956x)
+		PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_SET(0x1) |
+#endif
+		PCIE_PLL_DITHER_DIV_MAX_USE_MAX_SET(0x1) |
+		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_SET(0x17) |
+		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(0x3fff));
+
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MIN, PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_SET(0x3f84)|
+            PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_SET(0x17));
+#else
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MAX,
+		PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_SET(0x1) |
+		PCIE_PLL_DITHER_DIV_MAX_USE_MAX_SET(0x1) |
+		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_SET(0x14) |
+		PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(0x3ff));
+
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_DITHER_DIV_MIN, PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_SET(0x14));
+#endif
+
+	ath_reg_wr_nf(ATH_PLL_PCIE_PLL_CONFIG,
+		PCIE_PLL_CONFIG_REFDIV_SET(1) |
+		PCIE_PLL_CONFIG_BYPASS_SET(1) |
+		PCIE_PLL_CONFIG_PLLPWD_SET(1));
+	mdelay(10);
+
+	ath_reg_rmw_clear(ATH_PLL_PCIE_PLL_CONFIG, PCIE_PLL_CONFIG_PLLPWD_SET(1));
+	mdelay(1);
+	ath_reg_rmw_clear(ATH_PLL_PCIE_PLL_CONFIG, PCIE_PLL_CONFIG_BYPASS_SET(1));
+	mdelay(1);
+
+#if defined(CONFIG_ATH_HAS_PCI_RC2)
+	if (!(ath_reg_rd(RST_BOOTSTRAP_ADDRESS) & RST_BOOTSTRAP_PCIE_RC_EP_SELECT_MASK)) {
+		pci_rc2_init_board();
+		return;
+	}
+#endif
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MACH_AR724x) ---*/
+	/*----------------------------------------------------------------------*\
+	 * PCIE aus dem Reset holen 
+	\*----------------------------------------------------------------------*/
+#if defined(CONFIG_MACH_AR724x)
+	ath_reg_rmw_set(ATH_RESET,RST_RESET_PCIE_PHY_SERIAL_SET(1));
     mdelay(100);
+#endif
+
+	ath_reg_rmw_set(ATH_RESET, RST_RESET_PCIE_PHY_RESET_SET(1));
+	mdelay(10);
+
+	ath_reg_rmw_set(ATH_RESET, RST_RESET_PCIE_RESET_SET(1));
+	mdelay(10);
+
+#if ! defined(CONFIG_MACH_AR724x)
+	ath_reg_rmw_clear(RST_MISC2_ADDRESS, RST_MISC2_PERSTN_RCPHY_SET(1));
+	mdelay(10);
+
+	ath_reg_wr_nf(PCIE_RESET_ADDRESS, 0);	// Put endpoint in reset
+    if (gpio_pcie_reset)
+        ath_avm_gpio_out_bit(gpio_pcie_reset, 0);
+	mdelay(100);
+
+	ath_reg_rmw_set(RST_MISC2_ADDRESS, RST_MISC2_PERSTN_RCPHY_SET(1));
+	mdelay(10);
+#endif
+
+#if defined(CONFIG_MACH_AR724x)
+	ath_reg_rmw_clear(ATH_RESET,RST_RESET_PCIE_PHY_SERIAL_SET(1)); 
+    mdelay(10);
+#endif
+
+	ath_reg_rmw_clear(ATH_RESET, RST_RESET_PCIE_PHY_RESET_SET(1));
+	mdelay(10);
+
+	ath_reg_rmw_clear(ATH_RESET, RST_RESET_PCIE_RESET_SET(1));
+	mdelay(10);
+
+	ath_reg_wr_nf(PCIE_APP_ADDRESS, PCIE_APP_PCIE_BAR_MSN_SET(1) |
+					PCIE_APP_CFG_BE_SET(0xf) |
+					PCIE_APP_SLV_RESP_ERR_MAP_SET(0x3f) |
+					PCIE_APP_LTSSM_ENABLE_SET(1));
 
     cmd = PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER | PCI_COMMAND_INVALIDATE |
           PCI_COMMAND_PARITY|PCI_COMMAND_SERR|PCI_COMMAND_FAST_BACK;
@@ -209,29 +304,19 @@ void __init ath_pci_init_board (void){
         ath_local_write_config(i, 0x24, 4, 0x1ff01000);
     }
 
-    ath_reg_wr(0x180f0000, 0x1ffc1);
-	mdelay(10);
-    
-	printk("[%s] cpu_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
-	printk("[%s] pci_pll_dither_max_limit=%#x\n", __FUNCTION__, ath_reg_rd(0x18050014));
-	printk("[%s] pci_lcl_reset=%#x\n", __FUNCTION__, ath_reg_rd(ATH_PCI_LCL_RESET));
-	if (((ath_reg_rd(ATH_PCI_LCL_RESET)) & 0x1) == 0x0) {
-        printk("[%s]*** Warning *** : PCIe WLAN Module not found !!!\n", __FUNCTION__);
-        return;
+    ath_reg_wr_nf(PCIE_RESET_ADDRESS, 4);
+    if (gpio_pcie_reset)
+        ath_avm_gpio_out_bit(gpio_pcie_reset, 1);
+    mdelay(100);
+
+	/*
+	 * Check if the WLAN PCI-E H/W is present, If the
+	 * WLAN H/W is not present, skip the PCI platform
+	 * initialization code and return
+	 */
+	if (((ath_reg_rd(PCIE_RESET_ADDRESS)) & 0x1) == 0x0) {
+		printk(KERN_ERR "<Warning : PCIe WLAN Module not found !!!>\n");
     }
-	//TODO PLATDEV-INIT?!
-
-#if 0
-	ath_reg_rmw_clear(0x1806001C, 0xC0);
-	mdelay(300);
-	printk("[%s] cpu_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
-	mdelay(300);
-
-	ath_reg_wr(ATH_PCI_LCL_RESET, (1 << 1));
-	mdelay(300);
-	ath_reg_wr(ATH_PCI_LCL_RESET, 0);
-	mdelay(300);
-#endif
 
 }
 
@@ -281,10 +366,9 @@ static int __init ath_pcibios_init(void)
 		return 0;
 	}
 #endif
-    printk(KERN_ERR "[%s] start\n", __FUNCTION__);
+    printk("[%s] ", __FUNCTION__);
     ath_pci_init_board();
-
-    printk(KERN_ERR "[%s] init done\n", __FUNCTION__);
+    printk(" done\n");
 
 	for (i = 0; i < ATH_NUM_PCI_CONTROLLER; i++) {
 		printk("%s: bus %d\n", __func__, i);
@@ -294,7 +378,19 @@ static int __init ath_pcibios_init(void)
 		 * initialization code and just return.
 		 */
 		if (!(ath_reg_rd(pcie_reset[i]) & PCIE_RESET_LINK_UP_MASK)) {
+
 			printk("***** Warning PCIe %d H/W not found !!!\n", i);
+
+#if defined(CONFIG_MACH_QCA955x)
+            ath_reg_wr(0x18116dc0, 0x1061060e);     /*--- change PCIE to reduce power about 18mA ---*/
+#endif
+            ath_reg_wr_nf(ATH_PLL_PCIE_PLL_CONFIG,
+                PCIE_PLL_CONFIG_REFDIV_SET(1)  |
+#if ! defined(CONFIG_MACH_AR724x)
+                PCIE_PLL_CONFIG_PLLPWD_SET(1) |
+#endif
+                PCIE_PLL_CONFIG_BYPASS_SET(1)); 
+
             return 0;
 		} else {
 			ath_pci_link[i] = 1;

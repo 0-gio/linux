@@ -1,6 +1,8 @@
+#define KSPEEDTEST_VERSION "2.0.0 2014-20-03"
+
 /*-------------------------------------------------------------------------------
  *
- *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006-2014 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -29,14 +31,19 @@
  *
  * - start tcp [port] 	- Start TCP server (default Port 4711)
  * - start udp [port] 	- Start UDP server (default Port 4711)
+ * - start speedtest [port] [download_duration (seconds)] [upload_duration (seconds)] 
+ *                      - Starts a complete speed-test procedure 
+ *                        (defaults: Port 4712, downstream duration 20 (sec), upstream duration 10 (sec))
  * - stop tcp			- Stop TCP server
  * - stop udp			- Stop UDP server
+ * - stop speedtest		- Stops the speed-test procedure (just to interrupt, regularly a speed-test procedure finishes automatically).
  * - stop all			- Stop all servers
  * - verbose			- Print stats periodically as kernel message
  * - noverbose  		- Turn off verbose
  * - bidirect [port]    - Bidirect UDP traffic (default Port 4712)
  * - nobidirect         - Stop bidirectional traffic
  * - reset              - Reset stats
+ *
  * 
  * Show stats (Received Bytes, BPS, AVG BPS):
  *
@@ -66,7 +73,6 @@
 #include <linux/inet.h>
 #include <linux/in6.h>
 #include <linux/proc_fs.h>
-#include <linux/smp_lock.h>
 
 #include <linux/delay.h>
 #include <linux/socket.h>
@@ -74,8 +80,17 @@
 #include <net/sock.h>
 #include <net/tcp_states.h>
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#include <linux/ti_hil.h>
+#endif
+
 #define DEFAULT_UDP_PORT 4711
 #define DEFAULT_UDP_BIDIRECT_PORT 4712
+#define DEFAULT_SPEEDTEST_PORT 4712
+#define DEFAULT_SPEEDTEST_DURATION_DOWN 20
+#define DEFAULT_SPEEDTEST_DURATION_UP 10
+#define MAXIMUM_SPEEDTEST_DURATION 120
+#define MAXIMUM_TCP_PARALLEL_CONNECTIONS 8
 #define DEFAULT_TCP_PORT 4711
 #define MODULE_NAME "kspeedtest"
 
@@ -84,6 +99,8 @@
 const struct in6_addr in6addr_any = IN6ADDR_ANY_INIT;
 
 MODULE_LICENSE("GPL");
+
+static DEFINE_MUTEX(kspeedtest_mutex);
 
 static struct timer_list ktimer;
 
@@ -110,6 +127,14 @@ static struct kspeedtest {
    unsigned int udp_bidirect_received;
    unsigned long last_udp_timestamp;
    unsigned long last_udp_bidirect_timestamp;
+   unsigned test_port;
+   unsigned int test_duration_download;
+   unsigned int test_duration_upload;
+   int test_calculation_seconds;
+   char test_state[20];
+   unsigned long test_kbits_avg;
+   unsigned long test_kbits_min;
+   unsigned long test_kbits_max;
 } kspeedtest;
 
 enum client_state {
@@ -140,6 +165,7 @@ struct kthread_t
 struct kthread_t *udp_thread = NULL;
 struct kthread_t *udp_bidirect_thread = NULL;
 struct kthread_t *tcp_thread = NULL;
+struct kthread_t *speedtest_thread = NULL;
 
 /* function prototypes */
 static int udp_receive(struct socket *sock, struct sockaddr_in6 *addr, unsigned char *buf, int len, int bidirect);
@@ -165,6 +191,9 @@ static void reset_stats(void)
 	 kspeedtest.current_pps = 0;
 	 kspeedtest.avg_bps = 0;
 	 kspeedtest.avg_pps = 0;
+	 kspeedtest.test_kbits_avg = 0;
+	 kspeedtest.test_kbits_max = 0;
+	 kspeedtest.test_kbits_min = 0;
 }
 
 
@@ -196,7 +225,34 @@ static void Second(unsigned long param)
 	kspeedtest.avg_bps = x64;
 	kspeedtest.current_pps = kspeedtest.packets;
 	kspeedtest.avg_pps = kspeedtest.total_packets / kspeedtest.seconds;
-    ktimer.expires = jiffies + HZ;
+    
+	// Speedtest (kbit/s) calculation
+	if (speedtest_thread && kspeedtest.test_calculation_seconds >= 0) {
+		if (kspeedtest.test_calculation_seconds == 0) {
+			reset_stats();	
+		}
+		else {			
+			// MIN / MAX Calculation
+			x64 = kspeedtest.bytes;
+			do_div(x64, 128);	
+			if (x64 < kspeedtest.test_kbits_min || kspeedtest.test_kbits_min == 0)
+			{
+				kspeedtest.test_kbits_min = x64;
+			}
+			if (x64 > kspeedtest.test_kbits_max || kspeedtest.test_kbits_max == 0)
+			{
+				kspeedtest.test_kbits_max = x64;
+			}
+			
+			// AVG calculation
+			x64 = kspeedtest.total_bytes;
+			do_div(x64, (128 * kspeedtest.test_calculation_seconds));
+			kspeedtest.test_kbits_avg = x64;
+		}
+		kspeedtest.test_calculation_seconds++;
+	}
+	
+	ktimer.expires = jiffies + HZ;
 	add_timer(&ktimer);
 
 	if (kspeedtest.verbose && kspeedtest.bytes)
@@ -222,10 +278,16 @@ static void Second(unsigned long param)
 
 static void kspeedtest_show_stats(my_fprintf fprintffunc, void *arg)
 {
-	(*fprintffunc)(arg, "Bytes %llu \t BPS %u \t AVG %u Packets %lu PPS %u AVG %u\n",
+	if (kspeedtest.test_kbits_avg) {
+		(*fprintffunc)(arg, "Downstream (kbit/s)\tAVG %lu\tMIN %lu\tMAX %lu\n",
+			kspeedtest.test_kbits_avg, kspeedtest.test_kbits_min, kspeedtest.test_kbits_max);
+	}
+	else {
+		(*fprintffunc)(arg, "Bytes %llu \t BPS %u \t AVG %u Packets %lu PPS %u AVG %u\n",
 			kspeedtest.total_bytes, kspeedtest.current_bps, 
 			kspeedtest.avg_bps,	kspeedtest.total_packets, 
 			kspeedtest.current_pps, kspeedtest.avg_pps);
+	}
 }
 
 /***************************************************************************/
@@ -377,6 +439,184 @@ out:
 	return 0;
 }
 
+static int kspeedtest_speedtest_thread(void)
+{	
+	int size, err;
+	int bufsize = 1500;
+	unsigned char buf[bufsize+1];
+	struct sockaddr_in6 sendaddr;			
+	unsigned long milliseconds = 0;
+	unsigned long first_timestamp = 0;
+	
+	// Check test duration times.
+	if (kspeedtest.test_duration_download > MAXIMUM_SPEEDTEST_DURATION || (kspeedtest.test_duration_download < 5 && kspeedtest.test_duration_download != 0)) {
+		kspeedtest.test_duration_download = 0;
+		if (kspeedtest.verbose) 
+			printk(KERN_INFO MODULE_NAME": Download duration was invalid. Disable downstream test.\n");
+	}	
+	if (kspeedtest.test_duration_upload > MAXIMUM_SPEEDTEST_DURATION || (kspeedtest.test_duration_upload < 5 && kspeedtest.test_duration_upload != 0)) {
+		kspeedtest.test_duration_upload = 0;
+		if (kspeedtest.verbose) 
+			printk(KERN_INFO MODULE_NAME": Upload duration was invalid. Disable upstream test.\n");
+	}	
+	if (kspeedtest.test_duration_download == 0 && kspeedtest.test_duration_upload == 0)	{
+		printk(KERN_ERR MODULE_NAME": Please specify an upload- or a download duration between 5 and %u seconds. Speedtest not started.\n", MAXIMUM_SPEEDTEST_DURATION);
+		goto out;
+	}
+	
+	kspeedtest.test_port = kspeedtest.test_port ? kspeedtest.test_port : DEFAULT_SPEEDTEST_PORT;	
+		
+	speedtest_thread->running = 1;
+	current->flags |= PF_NOFREEZE;
+
+	daemonize(MODULE_NAME);
+	allow_signal(SIGKILL);
+
+	if ((err = sock_create_kern(AF_INET6, SOCK_DGRAM, IPPROTO_UDP, &speedtest_thread->sock)) < 0) {
+		printk(KERN_ERR MODULE_NAME": Could not create a datagram socket, error = %d\n", -ENXIO);
+		goto out;
+	}
+
+	memset(&speedtest_thread->addr, 0, sizeof(struct sockaddr));
+	speedtest_thread->addr.sin6_family = AF_INET6;
+	speedtest_thread->addr.sin6_addr   = in6addr_any;
+	speedtest_thread->addr.sin6_port   = htons(kspeedtest.test_port);
+
+	if ( (err = speedtest_thread->sock->ops->bind(speedtest_thread->sock, 
+					(struct sockaddr *)&speedtest_thread->addr, sizeof(struct sockaddr_in6) ) ) < 0) {
+		printk(KERN_ERR MODULE_NAME": Could not bind or connect to udp socket, error = %d\n", -err);
+		goto close_and_out;
+	}
+	
+	printk(KERN_INFO MODULE_NAME": listening on port %d\n", 
+			ntohs(speedtest_thread->addr.sin6_port));
+
+	memset(&buf, 0, bufsize+1);	
+		
+	// Receive address of measurement server (necessary for upstream test)
+	sprintf(kspeedtest.test_state, "Ready");
+	if (kspeedtest.test_duration_upload > 0) {		
+		if (kspeedtest.verbose) 
+			printk(KERN_INFO MODULE_NAME": Wait for the first udp package to resolve the host address (upstream measurement).\n");
+		size = udp_receive(speedtest_thread->sock, &speedtest_thread->addr, buf, bufsize, 1);
+		if (size < 0) {
+			printk(KERN_ERR MODULE_NAME": sock_recvmsg error = %d\n", size);
+		}
+		else if (kspeedtest.verbose) {				
+				printk(KERN_INFO MODULE_NAME": Got udp package. Continue.\n");
+		}
+		
+		if (signal_pending(current))
+			goto close_and_out;
+	}
+		
+	// Downstream test...
+	if (kspeedtest.test_duration_download > 0)
+	{	
+		sprintf(kspeedtest.test_state, "Downloading");
+		
+		if (kspeedtest.verbose)	
+			printk(KERN_INFO MODULE_NAME": Starting downstream test (%u sec).\n", kspeedtest.test_duration_download);			
+		while (first_timestamp == 0 || (((kspeedtest.last_udp_timestamp-first_timestamp)/HZ) < kspeedtest.test_duration_download)) {
+		
+			if (signal_pending(current))
+				goto close_and_out;
+			
+			size = udp_receive(speedtest_thread->sock, &speedtest_thread->addr, buf, bufsize, 0);
+			if (size < 0) {
+				printk(KERN_ERR MODULE_NAME": sock_recvmsg error = %d\n", size);
+			} 
+			else if (size > 0) {
+		    					
+				kspeedtest.udp_received = 1;
+				kspeedtest.last_udp_timestamp = jiffies;
+				kspeedtest.bytes += size;
+				kspeedtest.packets++;
+				
+				if (kspeedtest.verbose > 1) 
+					printk(KERN_ERR "udp receive: got %d bytes\n", size);
+			  
+				if (first_timestamp == 0) {
+					first_timestamp = kspeedtest.last_udp_timestamp;
+					if (kspeedtest.verbose)	
+						printk(KERN_INFO MODULE_NAME": Downstream test started.\n");
+				}
+				
+				// Start speed-test calculation in thread "Second"...
+				if (kspeedtest.test_calculation_seconds < 0) {
+					kspeedtest.test_calculation_seconds = 0;
+				}
+				
+				udelay(kspeedtest.sleepdelay ? kspeedtest.sleepdelay : 10);
+			}
+			
+			if (size <= 0) {
+				msleep(10);
+			}
+		}
+		kspeedtest.test_calculation_seconds = -1;
+			
+		if (kspeedtest.verbose)
+			printk(KERN_INFO MODULE_NAME": Downstream(kbit/s) AVG %lu\tMAX %lu\tMIN %lu\n", kspeedtest.test_kbits_avg, kspeedtest.test_kbits_max, kspeedtest.test_kbits_min);
+	}
+	
+	// Upstream test...
+	if (kspeedtest.test_duration_upload > 0) {
+	
+		// Sleep some seconds - server has to be started on the client side after the client finishes the download test.
+		sprintf(kspeedtest.test_state, "Waiting(4s)");
+		for (milliseconds = 0;milliseconds< 4000;milliseconds+=200) {			
+			if (signal_pending(current))
+				goto close_and_out;			
+			msleep(200);
+		}
+			
+		sprintf(kspeedtest.test_state, "Uploading");
+
+		// Set the buffer size to maximum - with ip v6 support (no fragmentation, ipv4 is 1470).
+		size = 1450;
+	
+		sendaddr.sin6_addr = speedtest_thread->addr.sin6_addr;
+		sendaddr.sin6_family = AF_INET6;
+		sendaddr.sin6_port = htons(kspeedtest.test_port);	
+		first_timestamp = 0;	
+	
+		if (kspeedtest.verbose)
+			printk(KERN_INFO MODULE_NAME": Starting upstream test (%u sec).\n", kspeedtest.test_duration_upload);
+		while (first_timestamp == 0 || (((jiffies-first_timestamp)/HZ) < kspeedtest.test_duration_upload)) {
+	
+			if (signal_pending(current))
+				break;
+		
+			size = udp_send(speedtest_thread->sock, &sendaddr, buf, size);
+			if (size < 0)
+				printk(KERN_ERR MODULE_NAME": sock_sendmsg error = %d\n", size);
+			else {		
+				if (kspeedtest.verbose > 1) 
+					printk(KERN_ERR "udp_send: sent %d bytes\n", size);			
+				if (first_timestamp == 0) {
+					first_timestamp = jiffies;					
+					if (kspeedtest.verbose)
+						printk(KERN_INFO MODULE_NAME": Upstream started.\n");
+				}			
+			}		
+			udelay(kspeedtest.sleepdelay ? kspeedtest.sleepdelay : 10);		
+		}
+	
+		if (kspeedtest.verbose)
+			printk(KERN_INFO MODULE_NAME": Upstream test finished.\n");
+	}
+	
+close_and_out:	
+	kspeedtest.test_calculation_seconds = -1;
+	sock_release(speedtest_thread->sock);
+	speedtest_thread->sock = NULL;
+out:
+	speedtest_thread->thread = NULL;
+	speedtest_thread->running = 0;
+	
+	return 0;
+}
 
 static int udp_send(struct socket *sock, struct sockaddr_in6 *addr, unsigned char *buf, int len)
 {
@@ -447,6 +687,19 @@ static int udp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 	  while ((skb = skb_peek(rcvq)) != NULL) {
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 		   // create null vpid
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
+		   struct net_device* dev = __dev_get_by_index (&init_net,skb->skb_iif);
+		   if (kspeedtest.null_vpid == -1
+				 && dev && dev->vpid_handle != -1) {
+			   kspeedtest.null_vpid = 
+				  ti_ppm_create_vpid(&dev->vpid_block);
+			   if (kspeedtest.null_vpid < 0)
+				  printk(KERN_ERR "creating null vpid failed \n");
+			   else {
+				  ti_ppm_set_vpid_flags( kspeedtest.null_vpid, TI_PP_VPID_FLG_RX_DISBL );
+			   }
+		   }
+#else
 		   if (kspeedtest.null_vpid == -1
 				 && skb->input_dev->vpid_handle != -1) {
 			   kspeedtest.null_vpid = 
@@ -457,6 +710,7 @@ static int udp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 				  ti_ppm_set_vpid_flags( kspeedtest.null_vpid, TI_PP_VPID_FLG_RX_DISBL );
 			   }
 		   }
+#endif
 		   if (kspeedtest.null_vpid != -1) {
 			   skb->pp_packet_info.ti_pp_flags |= TI_PPM_SESSION_ROUTED;
 			   ti_hil_null_hook(skb, kspeedtest.null_vpid);
@@ -480,6 +734,10 @@ static int start_udp_thread(void)
 	if (udp_thread) kfree(udp_thread);
 
 	udp_thread = kmalloc(sizeof(struct kthread_t), GFP_KERNEL);
+	if (!udp_thread) {
+		printk(KERN_ERR MODULE_NAME": unable to allocate memory for udp_thread.\n");	  
+		return -ENOMEM;
+	}
 	memset(udp_thread, 0, sizeof(struct kthread_t));
 	udp_thread->thread = kthread_run((void *)kspeedtest_udp_thread, NULL, MODULE_NAME);
 
@@ -502,6 +760,10 @@ static int start_udp_bidirect_thread(void)
 	if (udp_bidirect_thread) kfree(udp_bidirect_thread);
 
 	udp_bidirect_thread = kmalloc(sizeof(struct kthread_t), GFP_KERNEL);
+	if (!udp_bidirect_thread) {
+		printk(KERN_ERR MODULE_NAME": unable to allocate memory for udp_bidirect_thread.\n");	  
+		return -ENOMEM;
+	}
 	memset(udp_bidirect_thread, 0, sizeof(struct kthread_t));
 	udp_bidirect_thread->thread = kthread_run((void *)kspeedtest_udp_bidirect_thread, NULL, MODULE_NAME);
 
@@ -512,6 +774,32 @@ static int start_udp_bidirect_thread(void)
 	  return -ENOMEM;
 	}
 	printk(KERN_INFO MODULE_NAME": kspeedtest_init: udp bidirect thread started \n");
+	return 0;
+}
+
+static int start_speedtest_thread(void)
+{
+	if (speedtest_thread != NULL && speedtest_thread->thread != NULL) {
+	   printk(KERN_ERR MODULE_NAME": speedtest thread already started!\n");
+	   return -1;
+	}
+	if (speedtest_thread) kfree(speedtest_thread);
+
+	speedtest_thread = kmalloc(sizeof(struct kthread_t), GFP_KERNEL);
+	if (!speedtest_thread) {
+		printk(KERN_ERR MODULE_NAME": unable to allocate memory for speedtest_thread.\n");	  
+		return -ENOMEM;
+	}
+	memset(speedtest_thread, 0, sizeof(struct kthread_t));
+	speedtest_thread->thread = kthread_run((void *)kspeedtest_speedtest_thread, NULL, MODULE_NAME);
+
+	if (IS_ERR(speedtest_thread->thread)) {
+	  printk(KERN_ERR MODULE_NAME": unable to start kernel thread\n");
+	  kfree(speedtest_thread);
+	  speedtest_thread = NULL;
+	  return -ENOMEM;
+	}
+	printk(KERN_INFO MODULE_NAME": kspeedtest_init: speedtest thread started \n");
 	return 0;
 }
 
@@ -553,6 +841,25 @@ static int stop_udp_bidirect_thread(void)
 	return 0;
 }
 
+static int stop_speedtest_thread(void)
+{
+	if (speedtest_thread == NULL) return 0;
+
+	if (speedtest_thread->thread) {
+	   (void)send_sig(SIGKILL, speedtest_thread->thread, 1);
+	}
+	if (speedtest_thread->thread==NULL)
+		printk(KERN_ERR MODULE_NAME": no kernel thread to kill\n");
+	else 
+	{
+		while(speedtest_thread->running) msleep(10);
+		printk(KERN_INFO MODULE_NAME": successfully killed kernel speedtest thread\n");
+	}
+	kfree(speedtest_thread);
+	speedtest_thread = NULL;
+	return 0;
+}
+
 /***************************************************************************/
 /*                             TCP                                         */
 /***************************************************************************/
@@ -569,7 +876,7 @@ static int tcp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 	iov.iov_base = buf;
 	iov.iov_len = len;
 
-	msg.msg_flags = MSG_MORE;
+	msg.msg_flags = MSG_MORE | MSG_DONTWAIT;
 	msg.msg_name = addr;
 	msg.msg_namelen  = sizeof(struct sockaddr_in);
 	msg.msg_control = NULL;
@@ -588,7 +895,8 @@ static int tcp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 
 static int tcp_handle_data(struct kthread_t *kthread, struct socket *client)
 {
-   int size;
+   int size = 0;
+   int cnt = 0;
    int bufsize = 1500;
    unsigned char buf[bufsize+1];
 
@@ -637,15 +945,22 @@ static int tcp_handle_data(struct kthread_t *kthread, struct socket *client)
 		   printk(KERN_INFO MODULE_NAME": client connection closed\n");
 		   return -1;
 	   } else {
-		   size = tcp_receive(client, &kthread->addr, buf, bufsize);
-
-		   if (size < 0) {
-			   printk(KERN_ERR MODULE_NAME": error getting bytes, sock_recvmsg error = %d\n", size);
-		       printk(KERN_INFO MODULE_NAME": client connection closed\n");
-		   } else {
-			   kspeedtest.bytes += size;
-			   kspeedtest.packets++;
+		   // tcp_receive is non-blocking now - realize a timeout of 1,5 seconds instead.
+		   while (size == 0) {
+		      size = tcp_receive(client, &kthread->addr, buf, bufsize);
+		      if (cnt < 3000 && size == -11) {
+		         cnt++; size = 0;
+		         udelay(500);
+		      }
 		   }
+	   }
+	   if (size < 0) {
+			printk(KERN_ERR MODULE_NAME": error getting bytes, sock_recvmsg error = %d\n", size);
+		    printk(KERN_INFO MODULE_NAME": client connection closed\n");
+	   } else {
+		   kspeedtest.bytes += size;
+		   kspeedtest.packets++;
+		   udelay(5);
 	   }
    return size;
 }
@@ -656,14 +971,14 @@ int kspeedtest_tcp_worker(void)
    printk(KERN_ERR "kspeedtest_tcp_worker fired\n");
 
 
-   lock_kernel();
+   mutex_lock(&kspeedtest_mutex);
    {
 		tcp_thread->running = 1;
 		current->flags |= PF_NOFREEZE;
 		daemonize("kspeedtest_tcp");
 		allow_signal(SIGKILL);
    }
-   unlock_kernel();
+   mutex_unlock(&kspeedtest_mutex);
 
 
    while (tcp_thread && tcp_thread->running == 1) {
@@ -702,7 +1017,7 @@ static int kspeedtest_tcp_thread(void)
 
 	DECLARE_WAITQUEUE(wait, current);
 
-	lock_kernel();
+    mutex_lock(&kspeedtest_mutex);
 	{
 		/* kernel thread initialization */
 		tcp_thread->running = 1;
@@ -711,7 +1026,7 @@ static int kspeedtest_tcp_thread(void)
 		daemonize(MODULE_NAME);
 		allow_signal(SIGKILL);
 	}
-	unlock_kernel();
+    mutex_unlock(&kspeedtest_mutex);
 
 	/* create a tcp socket */
 	if ((err = sock_create_kern(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &tcp_thread->sock)) < 0) {
@@ -748,39 +1063,62 @@ static int kspeedtest_tcp_thread(void)
 	isock = inet_csk(tcp_thread->sock->sk);
 
 	while (err >= 0) {
+		int clientCnt = 0;
 	    struct socket *client_sock;
-		struct socket_list **pp;
+		struct socket_list **pp, *p;
 
 		if (signal_pending(current)) 
 			break;
 
+		// count sockets first - there is a maximum
+		for (pp = &tcp_thread->clients; *pp; pp = &(*pp)->next) clientCnt++;
+		if (clientCnt >= MAXIMUM_TCP_PARALLEL_CONNECTIONS) {
+			msleep(300);
+			continue;
+		}
+
 		if (reqsk_queue_empty(&isock->icsk_accept_queue)) {
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
+			add_wait_queue(sk_sleep(tcp_thread->sock->sk), &wait);
+#else
 			add_wait_queue(tcp_thread->sock->sk->sk_sleep, &wait);
+#endif
 			__set_current_state(TASK_INTERRUPTIBLE);
 			schedule_timeout(HZ);
 			__set_current_state(TASK_RUNNING);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 39)
+			remove_wait_queue(sk_sleep(tcp_thread->sock->sk), &wait);
+#else
 			remove_wait_queue(tcp_thread->sock->sk->sk_sleep, &wait);
+#endif
 			continue;
 		}
         err = sock_create_lite(AF_INET6, SOCK_STREAM, IPPROTO_TCP, &client_sock);
 
-        client_sock->type = tcp_thread->sock->type;
-        client_sock->ops  = tcp_thread->sock->ops;
-
-        if (err || !client_sock) {
+		if (err || !client_sock) {
 	       printk(KERN_ERR MODULE_NAME"(tcp_thread): error creating client socket");
 		   break;
         }
+		
+        client_sock->type = tcp_thread->sock->type;
+        client_sock->ops  = tcp_thread->sock->ops;
+        
 		for (pp = &tcp_thread->clients; *pp; pp = &(*pp)->next)
 		   ;
 
-	    *pp = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
-		(*pp)->sock = client_sock;
-		(*pp)->next = 0;
+	    p = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
+		if (!p) {
+			printk(KERN_ERR MODULE_NAME"(tcp_thread): couldn't allocate memory for socket_list.");
+			break;	
+		}
+		
+		p->sock = client_sock;
+		p->next = 0;
 
 		printk(KERN_ERR MODULE_NAME"(tcp_thread): accept new connection \n");
 		err = tcp_thread->sock->ops->accept(tcp_thread->sock, client_sock, O_NONBLOCK);
 
+		*pp = p;
 	}
 
 close_and_out:
@@ -800,6 +1138,10 @@ static int start_tcp_thread(void)
 	}
 	if (tcp_thread) kfree(tcp_thread);
 	tcp_thread = kmalloc(sizeof(struct kthread_t), GFP_KERNEL);
+	if (!tcp_thread) {
+		printk(KERN_ERR MODULE_NAME": unable to allocate memory for tcp_thread.\n");	  
+		return -ENOMEM;
+	}
 	memset(tcp_thread, 0, sizeof(struct kthread_t));
 	tcp_thread->thread = kthread_run((void *)kspeedtest_tcp_thread, 
 			                         NULL, MODULE_NAME);
@@ -862,6 +1204,7 @@ static int __init kspeedtest_init(void)
 	add_timer(&ktimer);
 	printk(KERN_INFO MODULE_NAME": kspeedtest_init: second timer started \n"); 
 	kspeedtest.null_vpid = -1;
+	kspeedtest.test_calculation_seconds = -1;
 	reset_stats();
 
 #ifdef CONFIG_PROC_FS
@@ -879,6 +1222,7 @@ static void __exit kspeedtest_exit(void)
 
 	stop_udp_thread();
 	stop_udp_bidirect_thread();
+	stop_speedtest_thread();
 	stop_tcp_thread();
 
 #ifdef CONFIG_PROC_FS
@@ -943,6 +1287,15 @@ static int connections_show(struct seq_file *m, void *v)
 	} else {
 		seq_printf(m, "UDP bidirect off\n");
 	}
+	
+	if (speedtest_thread && speedtest_thread->running) {
+		seq_printf(m, "Speedtest %s %d\n", 
+			  kspeedtest.test_state,
+			  kspeedtest.test_port ? kspeedtest.test_port : DEFAULT_SPEEDTEST_PORT);
+	} else {
+		seq_printf(m, "Speedtest off\n");
+	}
+	
 	return 0;
 }
 
@@ -995,9 +1348,7 @@ static int kspeedtest_write_cmds (struct file *file, const char *buffer,
 
 		ptr_cmd = strsep(&ptr_next_tok, delimitters);
 	} while (ptr_cmd != NULL);
-
-	argc--;
-
+	
 	if (strcmp(argv[0], "start") == 0) {
 	   if (argv[1] && strcmp(argv[1], "tcp") == 0) {
 		   start_tcp_thread();
@@ -1008,6 +1359,11 @@ static int kspeedtest_write_cmds (struct file *file, const char *buffer,
 	   } else if (argv[1] && strcmp(argv[1], "udp_bidirect") == 0) {
            kspeedtest.udp_bidirect_port = simple_strtoul(argv[2], 0, 10);
 		   start_udp_bidirect_thread();
+	   } else if (argv[1] && strcmp(argv[1], "speedtest") == 0) {
+		   kspeedtest.test_port = argv[2] ? simple_strtoul(argv[2], 0, 10) : DEFAULT_SPEEDTEST_PORT;
+		   kspeedtest.test_duration_download = argv[3] ? simple_strtoul(argv[3], 0, 10) : DEFAULT_SPEEDTEST_DURATION_DOWN;
+		   kspeedtest.test_duration_upload = argv[4] ? simple_strtoul(argv[4], 0, 10) : DEFAULT_SPEEDTEST_DURATION_UP;
+		   start_speedtest_thread();
 	   } else {
 		   printk(KERN_ERR MODULE_NAME": command wrong or incomplete (usage example: 'start tcp 4711'\n");
 	   }
@@ -1018,10 +1374,13 @@ static int kspeedtest_write_cmds (struct file *file, const char *buffer,
 		   stop_udp_thread();
 	   } else if (argv[1] && strcmp(argv[1], "udp_bidirect") == 0) {
 		   stop_udp_bidirect_thread();
+	   } else if (argv[1] && strcmp(argv[1], "speedtest") == 0) {
+           stop_speedtest_thread();
 	   } else if (argv[1] && strcmp(argv[1], "all") == 0) {
 		   stop_tcp_thread();
 		   stop_udp_thread();
 		   stop_udp_bidirect_thread();
+		   stop_speedtest_thread();
 	   } else {
 		   printk(KERN_ERR MODULE_NAME": command wrong or incomplete (usage example: 'stop tcp'\n");
 	   }
@@ -1063,9 +1422,8 @@ static void __init kspeedtest_proc_init(void)
 		file_entry->owner      = THIS_MODULE;
 #endif
 	}
-	file_entry = proc_create("stats", S_IRUGO, dir_entry, &stats_show_fops);
-	file_entry = proc_create("connections", S_IRUGO, dir_entry, 
-			&connections_show_fops);
+	proc_create("stats", S_IRUGO, dir_entry, &stats_show_fops);
+	proc_create("connections", S_IRUGO, dir_entry, &connections_show_fops);
 }
 
 static void __init kspeedtest_proc_exit(void)

@@ -479,10 +479,27 @@
 /*
  * PLL block/CPU
  */
+#define ATH_PLL_CONFIG                             (ATH_PLL_BASE + CPU_PLL_CONFIG_OFFSET)               /*--- 0x0000 ---*/
+#define ATH_PLL_DDR_CONFIG                         (ATH_PLL_BASE + DDR_PLL_CONFIG_OFFSET)               /*--- 0x0004 ---*/
+#define ATH_PLL_DDR_CLK_CTRL                       (ATH_PLL_BASE + CPU_DDR_CLOCK_CONTROL_OFFSET)        /*--- 0x0008 ---*/
+#define ATH_PLL_PCIE_PLL_CONFIG                    (ATH_PLL_BASE + PCIE_PLL_CONFIG_OFFSET)              /*--- 0x0010 ---*/
+#define ATH_PLL_PCIE_PLL_DITHER_DIV_MAX            (ATH_PLL_BASE + PCIE_PLL_DITHER_DIV_MAX_OFFSET)      /*--- 0x0014 ---*/
+#define ATH_PLL_PCIE_PLL_DITHER_DIV_MIN            (ATH_PLL_BASE + PCIE_PLL_DITHER_DIV_MIN_OFFSET)      /*--- 0x0018 ---*/
+#define ATH_PLL_PCIE_PLL_DITHER_STEP               (ATH_PLL_BASE + PCIE_PLL_DITHER_STEP_OFFSET)         /*--- 0x001c ---*/
+#define ATH_PLL_LDO_POWER_CONTROL                  (ATH_PLL_BASE + LDO_POWER_CONTROL_OFFSET)            /*--- 0x0020 ---*/
+#define ATH_PLL_SWITCH_CLOCK_SPARE                 (ATH_PLL_BASE + SWITCH_CLOCK_SPARE_OFFSET)           /*--- 0x0024 ---*/
+#define ATH_PLL_CURRENT_PCIE_PLL_DITHER            (ATH_PLL_BASE + CURRENT_PCIE_PLL_DITHER_OFFSET)      /*--- 0x0028 ---*/
+#define ATH_PLL_ETH_XMII                           (ATH_PLL_BASE + ETH_XMII_OFFSET)                     /*--- 0x002c ---*/
+#define ATH_PLL_AUDIO_PLL_CONFIG                   (ATH_PLL_BASE + AUDIO_PLL_CONFIG_OFFSET)             /*--- 0x0030 ---*/
+#define ATH_PLL_AUDIO_PLL_MODULATION               (ATH_PLL_BASE + AUDIO_PLL_MODULATION_OFFSET)         /*--- 0x0034 ---*/
+#define ATH_PLL_AUDIO_PLL_MOD_STEP                 (ATH_PLL_BASE + AUDIO_PLL_MOD_STEP_OFFSET)           /*--- 0x0038 ---*/
+#define ATH_PLL_CURRENT_AUDIO_PLL_MODULATION       (ATH_PLL_BASE + CURRENT_AUDIO_PLL_MODULATION_OFFSET) /*--- 0x003c ---*/
+#define ATH_PLL_BB_PLL_CONFIG                      (ATH_PLL_BASE + BB_PLL_CONFIG_OFFSET)                /*--- 0x0040 ---*/
+#define ATH_PLL_DDR_PLL_DITHER                     (ATH_PLL_BASE + DDR_PLL_DITHER_OFFSET)               /*--- 0x0044 ---*/
+#define ATH_PLL_CPU_PLL_DITHER                     (ATH_PLL_BASE + CPU_PLL_DITHER_OFFSET)               /*--- 0x0048 ---*/
 
-#define ATH_PLL_CONFIG			ATH_PLL_BASE+0x0
-#define ATH_DDR_CLK_CTRL		ATH_PLL_BASE+0x8
-
+#define ATH_PCIE_PLL_CONFIG         ATH_PLL_PCIE_PLL_CONFIG
+#define ATH_DDR_CLK_CTRL            ATH_PLL_DDR_CLK_CTRL
 
 #define PLL_DIV_SHIFT			0
 #define PLL_DIV_MASK			0x3ff
@@ -495,6 +512,7 @@
 #define ATH_DDR_PLL_CONFIG		ATH_PLL_BASE+0x4
 #define ATH_SWITCH_CLK_CONFIG		ATH_PLL_BASE+0x24
 #define ATH_ETH_XMII_CONFIG		ATH_PLL_BASE+0x2c
+#define ATH_AUDIO_PLL_CONFIG		ATH_PLL_BASE+0x30
 #define ATH_FRAC_FREQ_CONFIG		ATH_PLL_BASE+0x34
 
 #define ATH_AUDIO_PLL_CFG_PWR_DWN   (1ul << 5)
@@ -1156,6 +1174,7 @@ for WASP -- START */
 #define ATH_WATCHDOG_TMR		    ATH_RESET_BASE+0xc
 #define ATH_MISC_INT_STATUS		    ATH_RESET_BASE+0x10
 #define ATH_MISC_INT_MASK		    ATH_RESET_BASE+0x14
+#define ATH_RESET			        ATH_RESET_BASE+0x1c
 #define ATH_SPARE_STICKY		    ATH_RESET_BASE+0xb8
 
 
@@ -2086,6 +2105,7 @@ for WASP -- START */
 #define ATH_RESET_SLIC			(1 << 30)
 #define ATH_RESET_EXTERNAL		(1 << 28)
 #define ATH_RESET_FULL_CHIP		(1 << 24)
+#define ATH_RESET_GE1_MDIO		(1 << 23)
 #define ATH_RESET_GE0_MDIO		(1 << 22)
 #define ATH_RESET_CPU_NMI		(1 << 21)
 #define ATH_RESET_CPU_COLD_RESET_MASK	(1 << 20)
@@ -2306,7 +2326,6 @@ for WASP -- START */
 #define RST_RESET_I2S_RESET_RESET                                    0x0 // 0
 #define RST_RESET_ADDRESS                                            0x1806001c
 
-#define ATH_RESET			RST_RESET_ADDRESS
 
 #define RST_REVISION_ID_ADDRESS                                      0x18060090
 
@@ -2329,6 +2348,9 @@ for WASP -- START */
 #define ATH_AR9341_1_1			0x0121
 
 #define ATH_AR9344_1_2			0x2122
+
+#define ATH_QCA9531_1_0         0x0141
+#define ATH_QCA9531_1_x         0x0140
 
 #undef is_ar934x
 #undef is_wasp
@@ -2368,14 +2390,9 @@ for WASP -- START */
 #define is_ar934x_13_or_later()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) >= 3)
 #define is_ar934x_11_or_later() ((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) >= 1)
 
+
 #define ATH_WMAC_BASE		ATH_APB_BASE + 0x100000
 #define ATH_WMAC_LEN		0x1ffff /* XXX:Check this */
-
-/*
- * Mii block
- */
-#define ATH_MII0_CTRL		0x18070000
-#define ATH_MII1_CTRL		0x18070004
 
 #define ath_flush_ge(_unit) /* Not required for WASP */
 
@@ -2450,7 +2467,6 @@ for WASP -- START */
 #define CPU_PLL_CONFIG_NFRAC_GET(x)                                  (((x) & CPU_PLL_CONFIG_NFRAC_MASK) >> CPU_PLL_CONFIG_NFRAC_LSB)
 #define CPU_PLL_CONFIG_NFRAC_SET(x)                                  (((x) << CPU_PLL_CONFIG_NFRAC_LSB) & CPU_PLL_CONFIG_NFRAC_MASK)
 #define CPU_PLL_CONFIG_NFRAC_RESET                                   16
-#define CPU_PLL_CONFIG_ADDRESS                                       0x0000
 #define CPU_PLL_CONFIG_OFFSET                                        0x0000
 // SW modifiable bits
 #define CPU_PLL_CONFIG_SW_MASK                                       0xffffffff
@@ -2508,7 +2524,6 @@ for WASP -- START */
 #define DDR_PLL_CONFIG_NFRAC_GET(x)                                  (((x) & DDR_PLL_CONFIG_NFRAC_MASK) >> DDR_PLL_CONFIG_NFRAC_LSB)
 #define DDR_PLL_CONFIG_NFRAC_SET(x)                                  (((x) << DDR_PLL_CONFIG_NFRAC_LSB) & DDR_PLL_CONFIG_NFRAC_MASK)
 #define DDR_PLL_CONFIG_NFRAC_RESET                                   512
-#define DDR_PLL_CONFIG_ADDRESS                                       0x0004
 #define DDR_PLL_CONFIG_OFFSET                                        0x0004
 // SW modifiable bits
 #define DDR_PLL_CONFIG_SW_MASK                                       0xffffffff
@@ -2623,7 +2638,6 @@ for WASP -- START */
 #define CPU_SYNC_PATTERN_GET(x)                                      (((x) & CPU_SYNC_PATTERN_MASK) >> CPU_SYNC_PATTERN_LSB)
 #define CPU_SYNC_PATTERN_SET(x)                                      (((x) << CPU_SYNC_PATTERN_LSB) & CPU_SYNC_PATTERN_MASK)
 #define CPU_SYNC_PATTERN_RESET                                       65535
-#define CPU_SYNC_ADDRESS                                             0x000c
 #define CPU_SYNC_OFFSET                                              0x000c
 // SW modifiable bits
 #define CPU_SYNC_SW_MASK                                             0x000fffff
@@ -2657,7 +2671,6 @@ for WASP -- START */
 #define PCIE_PLL_CONFIG_REFDIV_GET(x)                                (((x) & PCIE_PLL_CONFIG_REFDIV_MASK) >> PCIE_PLL_CONFIG_REFDIV_LSB)
 #define PCIE_PLL_CONFIG_REFDIV_SET(x)                                (((x) << PCIE_PLL_CONFIG_REFDIV_LSB) & PCIE_PLL_CONFIG_REFDIV_MASK)
 #define PCIE_PLL_CONFIG_REFDIV_RESET                                 1
-#define PCIE_PLL_CONFIG_ADDRESS                                      0x0010
 #define PCIE_PLL_CONFIG_OFFSET                                       0x0010
 // SW modifiable bits
 #define PCIE_PLL_CONFIG_SW_MASK                                      0xc0017c00
@@ -2691,7 +2704,6 @@ for WASP -- START */
 #define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_GET(x)                  (((x) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MASK) >> PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_LSB)
 #define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(x)                  (((x) << PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_LSB) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MASK)
 #define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_RESET                   16383
-#define PCIE_PLL_DITHER_DIV_MAX_ADDRESS                              0x0014
 #define PCIE_PLL_DITHER_DIV_MAX_OFFSET                               0x0014
 // SW modifiable bits
 #define PCIE_PLL_DITHER_DIV_MAX_SW_MASK                              0xc01ffffe
@@ -2699,9 +2711,6 @@ for WASP -- START */
 #define PCIE_PLL_DITHER_DIV_MAX_RSTMASK                              0xffffffff
 // reset value (ignore bits undefined at reset)
 #define PCIE_PLL_DITHER_DIV_MAX_RESET                                0xc009fffe
-
-// 32'h0010 (PCIE_PLL_CONFIG)
-#define ATH_PCIE_PLL_CONFIG                                          (ATH_PLL_BASE + 0x10)
 
 // 32'h0018 (PCIE_PLL_DITHER_DIV_MIN)
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_MSB                      20
@@ -2716,7 +2725,6 @@ for WASP -- START */
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_GET(x)                  (((x) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MASK) >> PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_LSB)
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_SET(x)                  (((x) << PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_LSB) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MASK)
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_RESET                   14749
-#define PCIE_PLL_DITHER_DIV_MIN_ADDRESS                              0x0018
 #define PCIE_PLL_DITHER_DIV_MIN_OFFSET                               0x0018
 // SW modifiable bits
 #define PCIE_PLL_DITHER_DIV_MIN_SW_MASK                              0x001ffffe
@@ -2744,7 +2752,6 @@ for WASP -- START */
 #define PCIE_PLL_DITHER_STEP_STEP_FRAC_GET(x)                        (((x) & PCIE_PLL_DITHER_STEP_STEP_FRAC_MASK) >> PCIE_PLL_DITHER_STEP_STEP_FRAC_LSB)
 #define PCIE_PLL_DITHER_STEP_STEP_FRAC_SET(x)                        (((x) << PCIE_PLL_DITHER_STEP_STEP_FRAC_LSB) & PCIE_PLL_DITHER_STEP_STEP_FRAC_MASK)
 #define PCIE_PLL_DITHER_STEP_STEP_FRAC_RESET                         10
-#define PCIE_PLL_DITHER_STEP_ADDRESS                                 0x001c
 #define PCIE_PLL_DITHER_STEP_OFFSET                                  0x001c
 // SW modifiable bits
 #define PCIE_PLL_DITHER_STEP_SW_MASK                                 0xf1fffffe
@@ -2784,7 +2791,6 @@ for WASP -- START */
 #define LDO_POWER_CONTROL_SELECT_DDR1_GET(x)                         (((x) & LDO_POWER_CONTROL_SELECT_DDR1_MASK) >> LDO_POWER_CONTROL_SELECT_DDR1_LSB)
 #define LDO_POWER_CONTROL_SELECT_DDR1_SET(x)                         (((x) << LDO_POWER_CONTROL_SELECT_DDR1_LSB) & LDO_POWER_CONTROL_SELECT_DDR1_MASK)
 #define LDO_POWER_CONTROL_SELECT_DDR1_RESET                          0
-#define LDO_POWER_CONTROL_ADDRESS                                    0x0020
 #define LDO_POWER_CONTROL_OFFSET                                     0x0020
 // SW modifiable bits
 #define LDO_POWER_CONTROL_SW_MASK                                    0x0000003f
@@ -2880,7 +2886,6 @@ for WASP -- START */
 #define CURRENT_PCIE_PLL_DITHER_FRAC_GET(x)                          (((x) & CURRENT_PCIE_PLL_DITHER_FRAC_MASK) >> CURRENT_PCIE_PLL_DITHER_FRAC_LSB)
 #define CURRENT_PCIE_PLL_DITHER_FRAC_SET(x)                          (((x) << CURRENT_PCIE_PLL_DITHER_FRAC_LSB) & CURRENT_PCIE_PLL_DITHER_FRAC_MASK)
 #define CURRENT_PCIE_PLL_DITHER_FRAC_RESET                           0
-#define CURRENT_PCIE_PLL_DITHER_ADDRESS                              0x0028
 #define CURRENT_PCIE_PLL_DITHER_OFFSET                               0x0028
 // SW modifiable bits
 #define CURRENT_PCIE_PLL_DITHER_SW_MASK                              0x001fbfff
@@ -2944,7 +2949,6 @@ for WASP -- START */
 #define ETH_XMII_PHASE0_COUNT_GET(x)                                 (((x) & ETH_XMII_PHASE0_COUNT_MASK) >> ETH_XMII_PHASE0_COUNT_LSB)
 #define ETH_XMII_PHASE0_COUNT_SET(x)                                 (((x) << ETH_XMII_PHASE0_COUNT_LSB) & ETH_XMII_PHASE0_COUNT_MASK)
 #define ETH_XMII_PHASE0_COUNT_RESET                                  1
-#define ETH_XMII_ADDRESS                                             0x002c
 #define ETH_XMII_OFFSET                                              0x002c
 // SW modifiable bits
 #define ETH_XMII_SW_MASK                                             0xffffffff
@@ -2998,6 +3002,7 @@ for WASP -- START */
 #define AUDIO_PLL_CONFIG_RSTMASK                                     0xffffffff
 // reset value (ignore bits undefined at reset)
 #define AUDIO_PLL_CONFIG_RESET                                       0x800010b3
+
 
 // 32'h0034 (AUDIO_PLL_MODULATION)
 #define AUDIO_PLL_MODULATION_TGT_DIV_FRAC_MSB                        28
@@ -3068,7 +3073,6 @@ for WASP -- START */
 #define CURRENT_AUDIO_PLL_MODULATION_INT_GET(x)                      (((x) & CURRENT_AUDIO_PLL_MODULATION_INT_MASK) >> CURRENT_AUDIO_PLL_MODULATION_INT_LSB)
 #define CURRENT_AUDIO_PLL_MODULATION_INT_SET(x)                      (((x) << CURRENT_AUDIO_PLL_MODULATION_INT_LSB) & CURRENT_AUDIO_PLL_MODULATION_INT_MASK)
 #define CURRENT_AUDIO_PLL_MODULATION_INT_RESET                       0
-#define CURRENT_AUDIO_PLL_MODULATION_ADDRESS                         0x003c
 #define CURRENT_AUDIO_PLL_MODULATION_OFFSET                          0x003c
 // SW modifiable bits
 #define CURRENT_AUDIO_PLL_MODULATION_SW_MASK                         0x0ffffc7e
@@ -3114,7 +3118,6 @@ for WASP -- START */
 #define BB_PLL_CONFIG_NFRAC_GET(x)                                   (((x) & BB_PLL_CONFIG_NFRAC_MASK) >> BB_PLL_CONFIG_NFRAC_LSB)
 #define BB_PLL_CONFIG_NFRAC_SET(x)                                   (((x) << BB_PLL_CONFIG_NFRAC_LSB) & BB_PLL_CONFIG_NFRAC_MASK)
 #define BB_PLL_CONFIG_NFRAC_RESET                                    3276
-#define BB_PLL_CONFIG_ADDRESS                                        0x0040
 #define BB_PLL_CONFIG_OFFSET                                         0x0040
 // SW modifiable bits
 #define BB_PLL_CONFIG_SW_MASK                                        0xff3f3fff
@@ -3154,7 +3157,6 @@ for WASP -- START */
 #define DDR_PLL_DITHER_NFRAC_MAX_GET(x)                              (((x) & DDR_PLL_DITHER_NFRAC_MAX_MASK) >> DDR_PLL_DITHER_NFRAC_MAX_LSB)
 #define DDR_PLL_DITHER_NFRAC_MAX_SET(x)                              (((x) << DDR_PLL_DITHER_NFRAC_MAX_LSB) & DDR_PLL_DITHER_NFRAC_MAX_MASK)
 #define DDR_PLL_DITHER_NFRAC_MAX_RESET                               1000
-#define DDR_PLL_DITHER_ADDRESS                                       0x0044
 #define DDR_PLL_DITHER_OFFSET                                        0x0044
 // SW modifiable bits
 #define DDR_PLL_DITHER_SW_MASK                                       0xffffffff
@@ -3194,7 +3196,6 @@ for WASP -- START */
 #define CPU_PLL_DITHER_NFRAC_MAX_GET(x)                              (((x) & CPU_PLL_DITHER_NFRAC_MAX_MASK) >> CPU_PLL_DITHER_NFRAC_MAX_LSB)
 #define CPU_PLL_DITHER_NFRAC_MAX_SET(x)                              (((x) << CPU_PLL_DITHER_NFRAC_MAX_LSB) & CPU_PLL_DITHER_NFRAC_MAX_MASK)
 #define CPU_PLL_DITHER_NFRAC_MAX_RESET                               60
-#define CPU_PLL_DITHER_ADDRESS                                       0x0048
 #define CPU_PLL_DITHER_OFFSET                                        0x0048
 // SW modifiable bits
 #define CPU_PLL_DITHER_SW_MASK                                       0x80ffffff
@@ -3919,17 +3920,24 @@ for WASP -- START */
 		ATH_PCI_CTRL_DESCRIPTOR(0)
 #	undef ATH_PCI_RC2_IRQ
 
-#if defined(CONFIG_NMI_ARBITER_WORKAROUND)
+#define ATH_PCIE_PHY_REG1        0x18116CC0
+#define ATH_PCIE_PHY_REG2        0x18116CC4
+#define ATH_PCIE_PHY_REG3        0x18116CC8
+
+#define ATH_PCIE_EP_PHY_REG1     0x18116D00
+#define ATH_PCIE_EP_PHY_REG2     0x18116D04
+#define ATH_PCIE_EP_PHY_REG3     0x18116D08
+
 
 #define	ATH_SRAM_BASE_UNCACHED	0xbd000000
 #define	ATH_SRAM_BASE_CACHED	0x9d000000
-#define	ATH_NMI_VECTOR_ADDR	0x80000380
-#define	ATH_SRAM_SIZE	(1 << 15)
+#define	ATH_NMI_VECTOR_ADDR	    0x80000380
+
+#define	ATH_SRAM_SIZE	        (1 << 15)
+#define	ATH_SRAM_SIZE_HBEE      (1 << 13)
 
 
 #define	ATH_NMI_TRIGGER_USEC		(ATH_NMI_TRIGGER / 40)       /*--- Komaptibiltaet ---*/
-
 #define	ATH_NMI_TRIGGER			160     /*--- 40 MHZ-cycles (1 us == 40)  ---*/
-#endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
 
 #endif /* _934x_H */

@@ -32,6 +32,7 @@
 #include <linux/zugriff.h>
 #include <linux/spinlock.h>
 #include <asm/pgtable.h>	/* MODULE_START */
+#include <linux/avm_kernel_config.h>
 
 #define CONFIG_INSMOD_KSEG0 1
 
@@ -61,6 +62,28 @@ unsigned int module_alloc_size_list_size;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr) {
+    unsigned int i;
+    unsigned int len;
+    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
+        if(module_alloc_size_list[i].alloc == 0)
+            continue;
+        if(addr < module_alloc_size_list[i].addr)
+            continue;
+        if(addr > module_alloc_size_list[i].size + module_alloc_size_list[i].addr)
+            continue;
+        len = snprintf(buff, end - buff, "0x%08lx (%s + 0x%lx)   [%s]", addr, 
+                    module_alloc_size_list[i].name,
+                    addr - module_alloc_size_list[i].addr,
+                    module_alloc_size_list[i].name);
+        return buff + len;
+    }
+    len = snprintf(buff, end - buff, "0x%08lx", addr);
+    return buff + len;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void module_alloc_size_list_free(unsigned long addr) {
     unsigned int i;
     for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
@@ -74,6 +97,30 @@ void module_alloc_size_list_free(unsigned long addr) {
     /*--- printk(KERN_ERR "[module-alloc-by-name] pointer 0x%lx isn't in kseg0-module-list\n", addr); ---*/
     return;
 }
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE)
+int module_alloc_check_pointer(unsigned long addr, char **name) {
+    unsigned int i;
+    *name = NULL;
+    for(i = 0 ; i < sizeof(module_alloc_size_list) / sizeof(module_alloc_size_list[0]) ; i++) {
+        if(module_alloc_size_list[i].addr > addr) {
+            continue;
+        }
+        if(module_alloc_size_list[i].addr + module_alloc_size_list[i].size <= addr) {
+            continue;
+        }
+        if(module_alloc_size_list[i].alloc == 1) {
+            return 0;
+        }
+        *name = module_alloc_size_list[i].name;
+        return -1;
+    }
+    /*--- printk(KERN_ERR "[module-alloc-by-name] pointer 0x%lx isn't in kseg0-module-list\n", addr); ---*/
+    return 1;
+}
+#endif /*--- #if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE) ---*/
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -141,17 +188,31 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
             return 0UL;
         }
         module_alloc_size_list[i].addr = module_alloc_size_list_base;
-        printk(KERN_ERR "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s'\n", 
-            module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name);
 
         module_alloc_size_list_size -= size;
         module_alloc_size_list_base += size;
         module_alloc_size_list[i].alloc = 1;
+
+        printk(KERN_ERR "[module-alloc-by-name] give 0x%lx bytes at 0x%lx to module '%s' (0x%x bytes left)\n", 
+            module_alloc_size_list[i].size, module_alloc_size_list[i].addr, module_alloc_size_list[i].name,
+            module_alloc_size_list_size 
+            );
+        if(kernel_modulmemory_config) {
+            struct _kernel_modulmemory_config *C = kernel_modulmemory_config;
+            while(C->name) {
+                if(!strcmp(C->name, module_alloc_size_list[i].name)) {
+                    printk(KERN_ERR "[module-alloc-by-name] 0x%lx bytes used, 0x%x bytes expected\n", 
+                        module_alloc_size_list[i].size, C->size);
+                    break;
+                }
+                C++;
+            }
+        }
     }
 
     /*--- segment groesse überprüfen ---*/
-    if(module_alloc_size_list[i].size != size) {
-        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes != 0x%lx bytes (module '%s')\n", 
+    if(module_alloc_size_list[i].size < size) {
+        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes < 0x%lx bytes (module '%s')\n", 
             module_alloc_size_list[i].size, size, module_alloc_size_list[i].name);
 
         if(module_alloc_size_list[i].size < size) {

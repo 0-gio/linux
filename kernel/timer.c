@@ -39,7 +39,9 @@
 #include <linux/kallsyms.h>
 #include <linux/perf_event.h>
 #include <linux/sched.h>
+#if defined(CONFIG_AVM_SIMPLE_PROFILING)
 #include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -63,6 +65,10 @@ EXPORT_SYMBOL(jiffies_64);
 #define TVR_SIZE (1 << TVR_BITS)
 #define TVN_MASK (TVN_SIZE - 1)
 #define TVR_MASK (TVR_SIZE - 1)
+
+#if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE)
+extern int module_alloc_check_pointer(unsigned long addr, char **name) __attribute__ ((weak));
+#endif
 
 struct tvec {
 	struct list_head vec[TVN_SIZE];
@@ -1028,6 +1034,16 @@ static inline void __run_timers(struct tvec_base *base)
                 avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)data);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
 		
+#if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE)
+                if(!IS_ERR(module_alloc_check_pointer)) {
+                    char *name;
+                    int ret = module_alloc_check_pointer((unsigned long)fn, &name);
+                    if(ret == -1) {
+                        panic("TIMER: call pointer from freed module '%s' \n", name ? name: "unbekannt");
+                    }
+                }
+#endif /*--- #if defined(CONFIG_CHECK_TIMER_ON_FREED_MODULE) ---*/
+
 				fn(data);
 #if defined(CONFIG_AVM_SIMPLE_PROFILING)
                 avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)data);
@@ -1562,12 +1578,12 @@ static int __cpuinit init_timers_cpu(int cpu)
 			boot_done = 1;
 			base = &boot_tvec_bases;
 		}
+		spin_lock_init(&base->lock);
 		tvec_base_done[cpu] = 1;
 	} else {
 		base = per_cpu(tvec_bases, cpu);
 	}
 
-	spin_lock_init(&base->lock);
 
 	for (j = 0; j < TVN_SIZE; j++) {
 		INIT_LIST_HEAD(base->tv5.vec + j);

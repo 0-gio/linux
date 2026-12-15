@@ -55,6 +55,13 @@ menu "Networking options"
 source "net/avm_pa/Kconfig"
 source "net/avm_rtp_timestamp/Kconfig"
 source "net/kspeedtest/Kconfig"
+
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		"Track last user of the SKBs"
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
@@ -246,6 +253,7 @@ source "net/sctp/Kconfig"
 source "net/rds/Kconfig"
 source "net/tipc/Kconfig"
 source "net/atm/Kconfig"
+source "net/l2tp/Kconfig"
 source "net/802/Kconfig"
 source "net/bridge/Kconfig"
 source "net/dsa/Kconfig"

@@ -13,7 +13,7 @@
 #endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2.6.28) ---*/
 #include "i2c.h"
 
-/*--- #define DBG_TRC(arg...)  __printk(arg) ---*/
+/*--- #define DBG_TRC(arg...)  printk_sync(arg) ---*/
 #define DBG_TRC(arg...)
 
 /*-------------------------------------------------------------------------------------*\

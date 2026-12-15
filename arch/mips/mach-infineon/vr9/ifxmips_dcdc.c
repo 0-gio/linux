@@ -3,7 +3,7 @@
 #include <linux/init.h>
 #include <asm/prom.h>
 
-#define DEBUG_IFX_DCDC(x)   prom_printf(x)
+#define DEBUG_IFX_DCDC(x)   /*--- prom_printf(x) ---*/
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 extern void prom_printf(const char * fmt, ...);

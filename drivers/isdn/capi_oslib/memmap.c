@@ -4,6 +4,7 @@
 #include <linux/init.h>
 #include <linux/mm.h>
 #include <linux/vmalloc.h>
+#include <linux/hardirq.h>
 #include <asm/uaccess.h>
 #include <asm/errno.h>
 
@@ -80,6 +81,7 @@ static int capi_oslib_map_register_block(struct _adr_map *map) {
     struct page *P[size];
     int ret;
 
+    BUG_ON(in_softirq());
     down_read(&current->mm->mmap_sem);
     ret = get_user_pages(
             current, /*--- struct task_struct *tsk, ---*/ 

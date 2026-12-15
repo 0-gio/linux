@@ -363,6 +363,32 @@ config AVM_CPMAC_SWITCH
     help
       Code for the ADMtek switch family ADM6996 (L, LC, FC)
 
+config AVM_CPMAC_ATH_PPA
+    bool "Support PPA like functions for Atheros hardware"
+    depends on AVM_CPMAC && ATHRS17_PHY && AVM_PA
+    default n
+    help
+      Supports direct MAC routing in the switch
+
+config AVM_SCATTER_GATHER
+    bool "Scatter Gather DMA-TX Support for AVMNET"
+    depends on AVM_CPMAC && LANTIQ
+    default n
+
+config AVMNET_DEBUG
+    bool "AVMNET IFX Debug"
+    depends on AVM_CPMAC && LANTIQ
+    default n
+    help
+      Enable Debug-Proc-Interface /proc/eth/dbg for Lantiq CPUs"
+      
+config AVMNET_DEBUG_HAL
+    bool "AVMNET HAL Debug"
+    depends on AVM_CPMAC && LANTIQ
+    default n
+    help
+      Enable HAL Debug for Lantiq Datapath Drivers"
+
 config AX88796
 	tristate "ASIX AX88796 NE2000 clone support"
 	depends on ARM || MIPS || SUPERH
@@ -2748,8 +2774,19 @@ config AR7240_S26_PHY
 config ATHRS27_PHY
 	bool "Atheros S27 internal Phy"
 
+config AR8033_PHY
+	bool "Atheros AR8033 external SGMII Phy"
+
 config LANTIQ_11G_PHY
 	bool "Lantiq 11G Phy"
+
+config WLAN_OFFLOAD_PHY
+    bool "WLAN Offload Phy"
+    depends on LANTIQ
+
+config ATH_PLC_PHY
+    bool "PLC Phy"
+    depends on MACH_ATHEROS
 
 ######################################################################
 config ATHR_PHY_SWAP

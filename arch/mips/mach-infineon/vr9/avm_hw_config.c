@@ -13,6 +13,11 @@
 #include "avm_hw_config_hw183.h"
 #include "avm_hw_config_hw185.h"
 #include "avm_hw_config_hw193.h"
+#include "avm_hw_config_hw202.h"
+#include "avm_hw_config_hw203.h"
+#include "avm_hw_config_hw209.h"
+#include "avm_hw_config_hw212.h"
+#include "avm_hw_config_hw218.h"
 
 
 extern void prom_printf(const char * fmt, ...);
@@ -26,9 +31,14 @@ struct _avm_hw_config_table avm_hw_config_tables[] = {
     { .hwrev = 177,                .table = avm_hardware_config_hw177 },          /*--- FRITZ!Box 6840 LTE ---*/
     { .hwrev = 181,                .table = avm_hardware_config_hw181 },          /*--- FRITZ!Box Fon 7360 SL ---*/
     { .hwrev = 183,                .table = avm_hardware_config_hw183 },          /*--- FRITZ!Box Fon 7360 ---*/
-    { .hwrev = 185,                .table = avm_hardware_config_hw185 },          /*--- FRITZ!Box Fon 7391 ---*/
+    { .hwrev = 185,                .table = avm_hardware_config_hw185 },          /*--- FRITZ!Box Fon 7490 ---*/
     { .hwrev = 193,                .table = avm_hardware_config_hw193 },          /*--- FRITZ!Box Fon 3390 ---*/
     { .hwrev = 196,                .table = avm_hardware_config_hw183 },          /*--- FRITZ!Box Fon 7360v2 ---*/
+    { .hwrev = 202,                .table = avm_hardware_config_hw202 },          /*--- FRITZ!Box Fon 7362 ---*/
+    { .hwrev = 203,                .table = avm_hardware_config_hw203 },          /*--- FRITZ!Box Fon 7362 SL (identische GPIOs zur 7362) ---*/
+    { .hwrev = 209,                .table = avm_hardware_config_hw209 },          /*--- FRITZ!Box Fon 7412 ---*/
+    { .hwrev = 212,                .table = avm_hardware_config_hw212 },          /*--- FRITZ!Box Fon 3490 ---*/
+    { .hwrev = 218,                .table = avm_hardware_config_hw218 },          /*--- FRITZ!Box Fon 7430 ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 

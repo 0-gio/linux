@@ -1,6 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
  *
- * Hardware Config für FRITZ!Box Italo R
+ * Hardware Config für FRITZ!Box 3272 (Italo R)
  *
 \*------------------------------------------------------------------------------------------*/
 
@@ -23,7 +23,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
     \*------------------------------------------------------------------------------------------*/
     {
         .name   = "gpio_avm_led_power", /* LED 1 */
-        .value  = 25,
+        .value  = 5,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
@@ -32,7 +32,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
     },
     {
         .name   = "gpio_avm_led_lan_all",
-        .value  = 27,
+        .value  = 4,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
@@ -50,7 +50,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
     },
     {
         .name   = "gpio_avm_led_pppoe",
-        .value  = 4,
+        .value  = 27,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
@@ -59,7 +59,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
     },
     {
         .name   = "gpio_avm_led_info",
-        .value  = 5,
+        .value  = 25,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
@@ -75,6 +75,16 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OUTPUT_SET
         }
     },
+    /*--- WPS button connected to EXTIN 0 ---*/
+    {
+        .name   = "gpio_avm_button_wps",
+        .value  = 0,
+        .param  = avm_hw_param_gpio_in_active_low,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_LED,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR 
+        }
+    },
     /*--- WLAN button connected to EXTIN 1 ---*/
     {
         .name   = "gpio_avm_button_wlan",
@@ -82,7 +92,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .param  = avm_hw_param_gpio_in_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_LED,
-            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET 
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN  | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR   | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET 
         }
     },
 
@@ -277,7 +287,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .name   = "gpio_avm_usb_pwr_en0",
         .value  =  10,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB,
+            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },
@@ -309,7 +319,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
      * PCIE / WLAN / Ext. WASP
     \*--------------------------------------------------------------------------------------*/
     {
-        .name   = "gpio_avm_pcie_reset",
+        .name   = "gpio_avm_pcie_reset0",
         .value  = 36,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -318,13 +328,17 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_pcie_chip_reset",
+        .name   = "gpio_avm_pcie_chip_reset0",
         .value  = 61,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
             .module_id = IFX_GPIO_MODULE_PCIE,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET 
         }
+    },
+    {   /* PCIe Interface 1 deaktivieren */
+        .name   = "pcie_disable_interface_1",
+        .value  = 1
     },
     /*--------------------------------------------------------------------------------------*\
      * System / DSL

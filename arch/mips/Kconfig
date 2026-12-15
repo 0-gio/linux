@@ -708,17 +708,6 @@ config CAVIUM_OCTEON_REFERENCE_BOARD
 		Hikari
 	  Say Y here for most Octeon reference boards.
 
-config  MACH_AR7100
-	bool "Support for Atheros ar7100 based boards"
-	select DMA_NONCOHERENT
-	select IRQ_CPU
-	select CEVT_R4K
-	select CSRC_R4K
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-	select HW_HAS_PCI
-
 config  MACH_AR7240
 	bool "Support for Atheros ar7240 based board"
 	select DMA_NONCOHERENT
@@ -733,10 +722,6 @@ config  MACH_AR7240
 	select HAVE_KERNEL_LZMA
     select MACH_ATHEROS
 	select HAVE_OPROFILE
-
-config AR7240_EMULATION
-	bool "build system for AR7240 emulation board?"
-	depends on MACH_AR7240
 
 config WASP_SUPPORT
 	bool "build system for WASP based board"
@@ -774,7 +759,7 @@ config  MACH_AR933x
     select MACH_ATHEROS
 
 config  MACH_AR934x
-	bool "Support for Atheros ar934x based board"
+	bool "Support for Atheros AR934x based board"
 	select DMA_NONCOHERENT
 	select IRQ_CPU
 	select CEVT_R4K
@@ -790,7 +775,39 @@ config  MACH_AR934x
 	select GENERIC_HARDIRQS_NO__DO_IRQ
 
 config  MACH_QCA955x
-	bool "Support for Atheros ar955x based board"
+	bool "Support for Atheros QCA955x based board"
+	select DMA_NONCOHERENT
+	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select HW_HAS_PCI
+	select HAVE_KERNEL_LZMA
+	select ATH_BSP
+    select MACH_ATHEROS
+	select GENERIC_HARDIRQS_NO__DO_IRQ
+
+config MACH_QCA953x
+	bool "Support for Atheros QCA953x based board"
+	select DMA_NONCOHERENT
+	select IRQ_CPU
+	select CEVT_R4K
+	select CSRC_R4K
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_HAS_CPU_MIPS32_R2
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_SUPPORTS_BIG_ENDIAN
+	select HW_HAS_PCI
+	select HAVE_KERNEL_LZMA
+	select ATH_BSP
+    select MACH_ATHEROS
+	select GENERIC_HARDIRQS_NO__DO_IRQ
+
+config  MACH_QCA956x
+	bool "Support for Atheros QCA956x based board"
 	select DMA_NONCOHERENT
 	select IRQ_CPU
 	select CEVT_R4K
@@ -826,15 +843,15 @@ config  NMI_ARBITER_WORKAROUND
 
 config ATH_DDR_RELEASE_TIMER
 	int "Use RST Timer 2 to prevent CPU hogging the DDR"
-	depends on MACH_AR934x || MACH_QCA955x
-	default 0 if MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR934x || MACH_QCA955x || MACH_QCA953x
+	default 0 if MACH_AR934x || MACH_QCA955x || MACH_QCA953x
 	help
 	  Use the second RST Timer to prevent CPU from hogging the DDR
 	  Set this to zero to turn off this feature
 
 config ATH_TURN_ON_DDR_HOG
 	bool "DDR Hog code [Debug helpers]"
-	depends on MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR934x || MACH_QCA955x || MACH_QCA953x
 	default n
 	help
 	  DDR Hogging code snippets. This is used while testing
@@ -842,35 +859,34 @@ config ATH_TURN_ON_DDR_HOG
 
 config ATH_TEST_TIMER
 	bool "Validate WDT and other timers"
-	depends on MACH_QCA955x
+	depends on MACH_QCA955x || MACH_QCA953x
 	default n
-
 
 config ATH_EMULATION
 	bool "Build for Atheros emulation boards"
-	depends on MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x
 
 config INSMOD_KSEG0
 	bool "Allocation of code segment when inserting module from KSEG0"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x || MACH_QCA956x
 
 config PERICOM
 	bool "Pericom Switch support"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x || MACH_QCA956x
 
 config I2S
 	bool "I2s support"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x || MACH_QCA956x
 	default n
 
 config KMALLOC_MINALIGN_64BYTE
 	bool "64 byte min alignment for kmalloc"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x || MACH_QCA956x
 	default n
 
 config PRIV_SKB_MEM
 	bool "Use contiguous fixed memory pool for SKBs of size less than 4KB"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR933x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x
 	default n
 
 config PRIV_SKB_MEM_2K
@@ -885,35 +901,18 @@ config PRIV_SKB_MEM_4K
 
 config WLAN_4K_SKB_OPT
 	bool "Allocate 4K-SKB with separate SKB shinfo to save memory"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x || MACH_QCA956x
 	default n
 
 config ATH_PERF
 	bool "Try to improve Performance"
-	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x
+	depends on MACH_AR7240 || MACH_AR724x || MACH_AR934x || MACH_QCA955x || MACH_QCA953x
 	default n
 
 config ATH_HWCS
 	bool "Enable Atheros H/W Checksum Engine"
 	depends on MACH_AR934x || MACH_QCA955x
 	default n
-
-config MACH_HORNET
-    bool "Support for Atheros HORNET based board"
-    select DMA_NONCOHERENT
-	select IRQ_CPU
-	select CEVT_R4K
-	select CSRC_R4K
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_CPU_MIPS32_R2
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_BIG_ENDIAN
-    select HAVE_KERNEL_LZMA
-
-config HORNET_EMULATION
-    bool "build system for Hornet emulation board?"
-    depends on MACH_HORNET
-
 
 if LANTIQ
 #IFX platform specific
@@ -950,6 +949,8 @@ config ATH_SYS_TYPE
 	default "Atheros AR9330 (Hornet)" if MACH_AR933x
 	default "Atheros AR934x" if MACH_AR934x
 	default "QCA955x" if MACH_QCA955x
+	default "QCA953x" if MACH_QCA953x 
+	default "QCA956x" if MACH_QCA956x 
 
 config ATH_MACH_TYPE
 	int "Atheros MIPS Mach type"
@@ -958,6 +959,8 @@ config ATH_MACH_TYPE
 	default 2 if MACH_AR933x
 	default 3 if MACH_AR934x
 	default 4 if MACH_QCA955x
+	default 5 if MACH_QCA953x
+	default 6 if MACH_QCA956x
 
 config RWSEM_GENERIC_SPINLOCK
 	bool
@@ -1337,8 +1340,8 @@ config CPU_HAS_DSP_ASE
 	bool "MIPS DSP Extension"
 	default n
 	help
-	  Enable this option for the mips dsp application specific extension 
-	  support in the cpu
+	  Enable this option for the MIPS DSP Application Specific Extension
+	  support in the CPU
 
 #
 # Endianess selection.  Sufficiently obscure so many users don't know what to
@@ -1544,6 +1547,7 @@ config CPU_LOONGSON2E
 config CPU_MIPS32_R1
 	bool "MIPS32 Release 1"
 	depends on SYS_HAS_CPU_MIPS32_R1
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_HIGHMEM
@@ -1561,6 +1565,7 @@ config CPU_MIPS32_R1
 config CPU_MIPS32_R2
 	bool "MIPS32 Release 2"
 	depends on SYS_HAS_CPU_MIPS32_R2
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 #	select CPU_SUPPORTS_HIGHMEM
@@ -1574,6 +1579,7 @@ config CPU_MIPS32_R2
 config CPU_MIPS_24K
 	bool "MIPS24Kc"
 	depends on SYS_HAS_CPU_MIPS32_R2
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 #	select CPU_SUPPORTS_HIGHMEM
@@ -1584,6 +1590,7 @@ config CPU_MIPS_24K
 config CPU_MIPS_34K
 	bool "MIPS34Kc"
 	depends on SYS_HAS_CPU_MIPS32_R2
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 #	select CPU_SUPPORTS_HIGHMEM
@@ -1594,6 +1601,7 @@ config CPU_MIPS_34K
 config CPU_MIPS_74K
 	bool "MIPS74Kc"
 	depends on SYS_HAS_CPU_MIPS32_R2
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 #	select CPU_SUPPORTS_HIGHMEM
@@ -1604,6 +1612,7 @@ config CPU_MIPS_74K
 config CPU_MIPS64_R1
 	bool "MIPS64 Release 1"
 	depends on SYS_HAS_CPU_MIPS64_R1
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
@@ -1623,6 +1632,7 @@ config CPU_MIPS64_R1
 config CPU_MIPS64_R2
 	bool "MIPS64 Release 2"
 	depends on SYS_HAS_CPU_MIPS64_R2
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
@@ -1668,6 +1678,7 @@ config CPU_VR41XX
 config CPU_R4300
 	bool "R4300"
 	depends on SYS_HAS_CPU_R4300
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	help
@@ -1676,6 +1687,7 @@ config CPU_R4300
 config CPU_R4X00
 	bool "R4x00"
 	depends on SYS_HAS_CPU_R4X00
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	help
@@ -1685,6 +1697,7 @@ config CPU_R4X00
 config CPU_TX49XX
 	bool "R49XX"
 	depends on SYS_HAS_CPU_TX49XX
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
@@ -1692,6 +1705,7 @@ config CPU_TX49XX
 config CPU_R5000
 	bool "R5000"
 	depends on SYS_HAS_CPU_R5000
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	help
@@ -1700,12 +1714,14 @@ config CPU_R5000
 config CPU_R5432
 	bool "R5432"
 	depends on SYS_HAS_CPU_R5432
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 
 config CPU_R5500
 	bool "R5500"
 	depends on SYS_HAS_CPU_R5500
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	select CPU_SUPPORTS_HUGEPAGES
@@ -1716,6 +1732,7 @@ config CPU_R5500
 config CPU_R6000
 	bool "R6000"
 	depends on EXPERIMENTAL
+	select CPU_HAS_LLSC
 	depends on SYS_HAS_CPU_R6000
 	select CPU_SUPPORTS_32BIT_KERNEL
 	help
@@ -1725,6 +1742,7 @@ config CPU_R6000
 config CPU_NEVADA
 	bool "RM52xx"
 	depends on SYS_HAS_CPU_NEVADA
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	help
@@ -1734,6 +1752,7 @@ config CPU_R8000
 	bool "R8000"
 	depends on EXPERIMENTAL
 	depends on SYS_HAS_CPU_R8000
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_64BIT_KERNEL
 	help
@@ -1743,6 +1762,7 @@ config CPU_R8000
 config CPU_R10000
 	bool "R10000"
 	depends on SYS_HAS_CPU_R10000
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
@@ -1753,6 +1773,7 @@ config CPU_R10000
 config CPU_RM7000
 	bool "RM7000"
 	depends on SYS_HAS_CPU_RM7000
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
@@ -1761,6 +1782,7 @@ config CPU_RM7000
 config CPU_RM9000
 	bool "RM9000"
 	depends on SYS_HAS_CPU_RM9000
+	select CPU_HAS_LLSC
 	select CPU_HAS_PREFETCH
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
@@ -1770,6 +1792,7 @@ config CPU_RM9000
 config CPU_SB1
 	bool "SB1"
 	depends on SYS_HAS_CPU_SB1
+	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	select CPU_SUPPORTS_HIGHMEM
@@ -2290,6 +2313,12 @@ config SB1_PASS_2_1_WORKAROUNDS
 	default y
 
 config 64BIT_PHYS_ADDR
+	bool
+
+config CPU_HAS_LLSC
+	bool
+
+config MIPS_74K_KERNEL_OPTIMIZATION
 	bool
 
 config CPU_HAS_SMARTMIPS

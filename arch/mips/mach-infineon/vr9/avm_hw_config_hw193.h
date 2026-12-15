@@ -198,7 +198,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .name   = "gpio_avm_usb_pwr_en0",
         .value  =  IFX_GPIO_USB_VBUS2,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
-            .module_id = IFX_GPIO_MODULE_USB,
+            .module_id = IFX_GPIO_MODULE_USB | IFX_GPIO_MODULE_EARLY_REGISTER,
             .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET
         }
     },
@@ -268,7 +268,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
      * PCIE / WLAN / Ext. WASP
     \*--------------------------------------------------------------------------------------*/
     {
-        .name   = "gpio_avm_pcie_reset",
+        .name   = "gpio_avm_pcie_reset0",
         .value  = 21,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -277,7 +277,7 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         }
     },
     {
-        .name   = "gpio_avm_pcie_chip_reset",
+        .name   = "gpio_avm_pcie_chip_reset0",
         .value  = 22,
         .param  = avm_hw_param_gpio_out_active_low,
         .manufactor_hw_config.manufactor_lantiq_gpio_config = {
@@ -324,6 +324,28 @@ struct _avm_hw_config AVM_HARDWARE_CONFIG[] = {
         .param  = avm_hw_param_gpio_in_active_high,
     },
 
+
+    /*--------------------------------------------------------------------------------------*\
+     * UART fix 3390 UART-Verbindung zum WASP
+    \*--------------------------------------------------------------------------------------*/
+    {
+        .name   = "gpio_avm_uart_tx",
+        .value  =  11,
+        .param  = avm_hw_param_no_param,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_USIF_UART,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR 
+        }
+    },
+    {
+        .name   = "gpio_avm_uart_rx",
+        .value  =  12,
+        .param  = avm_hw_param_no_param,
+        .manufactor_hw_config.manufactor_lantiq_gpio_config = {
+            .module_id = IFX_GPIO_MODULE_USIF_UART,
+            .config    = IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET | IFX_GPIO_IOCTL_PIN_CONFIG_PUDEN_CLEAR 
+        }
+    },
 
 
     {   .name   = NULL }

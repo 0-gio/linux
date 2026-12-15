@@ -9,6 +9,7 @@ obj-y := 	prom.o \
 			vbus.o \
 			ur8_mtd.o \
 			avm_hw_config.o \
+			ur8_cppi.o \
 			ur8_reset.o
 
 obj-$(CONFIG_PCI) +=  ur8_pci.o \
@@ -16,3 +17,5 @@ obj-$(CONFIG_PCI) +=  ur8_pci.o \
 				ur8_pci_generic.o
 
 EXTRA_CFLAGS += -Werror
+ur8_cppi.o: EXTRA_CFLAGS += -Wall -Wextra -Werror
+

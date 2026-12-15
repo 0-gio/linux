@@ -129,6 +129,8 @@ config AR9
 	select CSRC_R4K
 	select HW_HAS_PCI
 #	select SWAP_IO_SPACE	# Atheros driver need turn on, USB driver need turn off, after discuss with Mars, disable this item, and Atheros promise to fix it in WLAN driver
+	select WEAK_ORDERING
+    select WEAK_REORDERING_BEYOND_LLSC
 	select USB_ARCH_HAS_HCD
 	help
 	  This enables support for the Infineon Technologies AR9 chip family.
@@ -216,6 +218,8 @@ config VR9
 	select HW_HAS_PCI
 #	select SWAP_IO_SPACE
 	select USB_ARCH_HAS_HCD
+	select WEAK_ORDERING
+    select WEAK_REORDERING_BEYOND_LLSC
 	help
 	  This enables support for the Infineon Technologies VR9 chip family.
 
@@ -301,6 +305,8 @@ config HN1
 	select CSRC_R4K
 	select HW_HAS_PCI
 	select USB_ARCH_HAS_HCD
+	select WEAK_ORDERING
+    select WEAK_REORDERING_BEYOND_LLSC
 	help
 	  This enables the support for the Lantiq HNX100 chip family.
 
@@ -374,6 +380,8 @@ config AR10
 	select CSRC_R4K
 	select HW_HAS_PCI
 	select USB_ARCH_HAS_HCD
+	select WEAK_ORDERING
+    select WEAK_REORDERING_BEYOND_LLSC
 	help
 	  This enables support for the Infineon Technologies AR10 chip family.
 
@@ -480,14 +488,14 @@ config AR9VR9_C55_MEMORY_START
 
 config AR9VR9_AVM_CPUFREQ
     bool "CPUFREQ interface support"
-    depends on AR9 || VR9
+    depends on AR9 || VR9 || AR10
     default no
 	help
 	  This option will enable CPUFREQ interface support on AR)/VR9
 
 config AR9VR9_AVM_CPUIDLE
     bool "CPUIDLE interface support"
-    depends on AR9 || VR9
+    depends on AR9 || VR9 || AR10
     default no
 	help
 	  This option will enable CPUIDLE interface support on AR)/VR9

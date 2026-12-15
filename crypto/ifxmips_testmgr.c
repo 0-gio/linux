@@ -3771,7 +3771,7 @@ static int __init tcrypt_mod_init(void)
 	int err = -ENOMEM;
 	int i;
 
-	printk("Starting Lantiq DEU Crypto TESTS . . . . . . .\n");
+	printk(KERN_INFO "Starting Lantiq DEU Crypto TESTS . . . . . . .\n");
 
 	for (i = 0; i < TVMEMSIZE; i++) {
 		tvmem[i] = (void *)__get_free_page(GFP_KERNEL);

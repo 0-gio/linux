@@ -63,10 +63,12 @@
  * ####################################
  */
 
-#define IFX_GPIO_PIN_NUMBER_PER_PORT    16
-#define IFX_GPIO_PIN_ID(port, pin)      ((port) * IFX_GPIO_PIN_NUMBER_PER_PORT + (pin))
-#define IFX_GPIO_PIN_ID_TO_PORT(pin_id) (pin_id >> 4)
-#define IFX_GPIO_PIN_ID_TO_PIN(pin_id)  (pin_id & 0x0F)
+#define IFX_GPIO_PIN_NUMBER_PER_PORT_BITS   4
+#define IFX_GPIO_PIN_NUMBER_PER_PORT        (1 << IFX_GPIO_PIN_NUMBER_PER_PORT_BITS)
+#define IFX_GPIO_PIN_ID(port, pin)          ((port) * IFX_GPIO_PIN_NUMBER_PER_PORT + (pin))
+#define IFX_GPIO_PIN_ID_TO_PORT(pin_id)     (pin_id >> IFX_GPIO_PIN_NUMBER_PER_PORT_BITS)
+#define IFX_GPIO_PIN_ID_TO_PIN(pin_id)      (pin_id & (IFX_GPIO_PIN_NUMBER_PER_PORT - 1))
+#define IFX_GPIO_PIN_IS_SHIFT_PIN(pin_id)   (pin_id & (0x10 << IFX_GPIO_PIN_NUMBER_PER_PORT_BITS))
 
 enum {
     IFX_GPIO_PIN_AVAILABLE  = 0,
@@ -115,6 +117,8 @@ enum {
     IFX_GPIO_MODULE_WLAN_OFFLOAD_WASP_RESET,
     IFX_GPIO_MODULE_WLAN_PEACOCK_RESET,
     IFX_GPIO_MODULE_PLL,
+    IFX_GPIO_MODULE_SHIFT_REG,
+    IFX_GPIO_MODULE_WLAN_OFFLOAD_SCRPN_UART,
     //  add more component in the future
     IFX_GPIO_MODULE_MAX,
     //  flag to init module during system bootup no matter whether this module is loaded or not
@@ -166,7 +170,9 @@ enum {
         "FPGA",                             \
         "WLAN_OFFLOAD_WASP_RESET",          \
         "WLAN_PEACOCK_RESET",               \
-        "PLL"                               \
+        "PLL",                              \
+        "SHIFT_REG",                        \
+        "WLAN_OFFLOAD_SCRPN_UART"           \
     }
 
 
@@ -429,6 +435,14 @@ struct ifx_gpio_ioctl_pin_query {
   int ifx_gpio_output_set(int pin, int module_id);
   int ifx_gpio_output_clear(int pin, int module_id);
   int ifx_gpio_input_get(int pin, int module_id, int *input);
+
+  /*--------------------------------------------------------------------------------*\
+   * function for quick change of GPIO-Configuration in yield
+   * do not call with function outside yield without disabled irqs!!!
+  \*--------------------------------------------------------------------------------*/
+  void ifx_gpio_fastoutput_in_yield(int gpio, int val);
+  unsigned int ifx_gpio_save_gpio_config(int gpio, int include_out);
+  void ifx_gpio_restore_gpio_config(int gpio, unsigned int config);
   /*
    *    Pin Operation Functions (Backward Compatible)
    */

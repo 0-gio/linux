@@ -14,7 +14,6 @@
 struct capi_pipe {
     char *Name;
     unsigned char *Buffer;
-    volatile unsigned int Free;
     volatile unsigned int ReadPos;
     volatile unsigned int WritePos;
     unsigned int BufferLen;
@@ -29,7 +28,7 @@ struct capi_pipe {
     struct completion complete;
     wait_queue_head_t *rx_wait_queue;
     wait_queue_head_t *tx_wait_queue;
-    struct work_struct *scheduler_rx_work;
+    void *Conn;
 };
 
 #define CAPI_VARIABLE_SIZE           0

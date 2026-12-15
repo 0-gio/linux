@@ -97,9 +97,41 @@
 /*
  * PLL block/CPU
  */
+#define ATH_PLL_CONFIG                             (ATH_PLL_BASE + CPU_PLL_CONFIG_OFFSET)               /*--- 0x0000 ---*/
+#define ATH_PLL_ETH_USB_CONFIG                     (ATH_PLL_BASE + ETH_USB_PLL_CONFIG_OFFSET)           /*--- 0x0004 ---*/
+#define ATH_PLL_DDR_CLK_CTRL                       (ATH_PLL_BASE + CPU_DDR_CLOCK_CONTROL_OFFSET)        /*--- 0x0008 ---*/
+#define ATH_PLL_PCIE_PLL_CONFIG                    (ATH_PLL_BASE + PCIE_PLL_CONFIG_OFFSET)              /*--- 0x0010 ---*/
+#define ATH_PLL_PCIE_PLL_DITHER_DIV_MAX            (ATH_PLL_BASE + PCIE_PLL_DITHER_DIV_MAX_OFFSET)      /*--- 0x0014 ---*/
+#define ATH_PLL_PCIE_PLL_DITHER_DIV_MIN            (ATH_PLL_BASE + PCIE_PLL_DITHER_DIV_MIN_OFFSET)      /*--- 0x0018 ---*/
+#define ATH_PLL_PCIE_PLL_DITHER_STEP               (ATH_PLL_BASE + PCIE_PLL_DITHER_STEP_OFFSET)         /*--- 0x001c ---*/
+#define ATH_PLL_LDO_POWER_CONTROL                  (ATH_PLL_BASE + LDO_POWER_CONTROL_OFFSET)            /*--- 0x0020 ---*/
+#define ATH_PLL_CURRENT_PCIE_PLL_DITHER            (ATH_PLL_BASE + CURRENT_PCIE_PLL_DITHER_OFFSET)      /*--- 0x0028 ---*/
+#define ATH_PLL_ETH_XMII                           (ATH_PLL_BASE + ETH_XMII_OFFSET)                     /*--- 0x002c ---*/
+#define ATH_PLL_AUDIO_PLL_CONFIG                   (ATH_PLL_BASE + AUDIO_PLL_CONFIG_OFFSET)             /*--- 0x0030 ---*/
+#define ATH_PLL_AUDIO_PLL_MODULATION               (ATH_PLL_BASE + AUDIO_PLL_MODULATION_OFFSET)         /*--- 0x0034 ---*/
+#define ATH_PLL_AUDIO_PLL_MOD_STEP                 (ATH_PLL_BASE + AUDIO_PLL_MOD_STEP_OFFSET)           /*--- 0x0038 ---*/
+#define ATH_PLL_CURRENT_AUDIO_PLL_MODULATION       (ATH_PLL_BASE + CURRENT_AUDIO_PLL_MODULATION_OFFSET) /*--- 0x003c ---*/
 
-#define ATH_PLL_CONFIG			ATH_PLL_BASE+0x0
+#define ATH_DDR_CLK_CTRL		        ATH_PLL_DDR_CLK_CTRL
+#define ATH_PCIE_PLL_CONFIG             ATH_PLL_PCIE_PLL_CONFIG
+#define ATH_PCIE_DITHER_DIV_MAX         ATH_PLL_PCIE_PLL_DITHER_DIV_MAX
+#define ATH_PCIE_DITHER_DIV_MIN         ATH_PLL_PCIE_PLL_DITHER_DIV_MIN
 
+#define ATH_SWITCH_CLK_CONFIG		    ATH_PLL_SWITCH_CLOCK_SPARE
+#define ATH_ETH_XMII_CONFIG		        ATH_PLL_ETH_XMII
+#define ATH_AUDIO_PLL_CONFIG		    ATH_PLL_AUDIO_PLL_CONFIG
+
+#define CPU_PLL_CONFIG_OFFSET                   0x0000
+#define ETH_USB_PLL_CONFIG_OFFSET               0x0004
+#define CPU_DDR_CLOCK_CONTROL_OFFSET            0x0008
+#define PCIE_PLL_DITHER_STEP_OFFSET             0x001c
+#define LDO_POWER_CONTROL_OFFSET                0x0020
+#define CURRENT_PCIE_PLL_DITHER_OFFSET          0x0028
+#define ETH_XMII_OFFSET                         0x002c
+#define AUDIO_PLL_CONFIG_OFFSET                 0x0030
+#define AUDIO_PLL_MODULATION_OFFSET             0x0034
+#define AUDIO_PLL_MOD_STEP_OFFSET               0x0038
+#define CURRENT_AUDIO_PLL_MODULATION_OFFSET     0x003c
 
 #define PLL_DIV_SHIFT			0
 #define PLL_DIV_MASK			0x3ff
@@ -109,14 +141,110 @@
 #define AHB_DIV_MASK			0x1
 #define DDR_DIV_SHIFT			22
 #define DDR_DIV_MASK			0x1
-#define ATH_ETH_PLL_CONFIG		ATH_PLL_BASE+0x4
-#define ATH_PCIE_PLL_CONFIG		ATH_PLL_BASE+0x10
-#define ATH_ETH_XMII_CONFIG		ATH_PLL_BASE+0x2c
-#define ATH_AUDIO_PLL_CONFIG		ATH_PLL_BASE+0x30
 
 #define ATH_ETH_INT0_CLK		ATH_PLL_BASE+0x14
 #define ATH_ETH_INT1_CLK		ATH_PLL_BASE+0x18
 
+// 32'h0010 (PCIE_PLL_CONFIG)
+#define PCIE_PLL_CONFIG_RESET_MSB                                    25
+#define PCIE_PLL_CONFIG_RESET_LSB                                    25
+#define PCIE_PLL_CONFIG_RESET_MASK                                   0x02000000
+#define PCIE_PLL_CONFIG_RESET_GET(x)                                 (((x) & PCIE_PLL_CONFIG_RESET_MASK) >> PCIE_PLL_CONFIG_RESET_LSB)
+#define PCIE_PLL_CONFIG_RESET_SET(x)                                 (((x) << PCIE_PLL_CONFIG_RESET_LSB) & PCIE_PLL_CONFIG_RESET_MASK)
+#define PCIE_PLL_CONFIG_RESET_RESET                                  1
+#define PCIE_PLL_CONFIG_NOPWD_MSB                                    18
+#define PCIE_PLL_CONFIG_NOPWD_LSB                                    18
+#define PCIE_PLL_CONFIG_NOPWD_MASK                                   0x00040000
+#define PCIE_PLL_CONFIG_NOPWD_GET(x)                                 (((x) & PCIE_PLL_CONFIG_NOPWD_MASK) >> PCIE_PLL_CONFIG_NOPWD_LSB)
+#define PCIE_PLL_CONFIG_NOPWD_SET(x)                                 (((x) << PCIE_PLL_CONFIG_NOPWD_LSB) & PCIE_PLL_CONFIG_NOPWD_MASK)
+#define PCIE_PLL_CONFIG_NOPWD_RESET                                  0
+#define PCIE_PLL_CONFIG_UPDATING_MSB                                 17
+#define PCIE_PLL_CONFIG_UPDATING_LSB                                 17
+#define PCIE_PLL_CONFIG_UPDATING_MASK                                0x00020000
+#define PCIE_PLL_CONFIG_UPDATING_GET(x)                              (((x) & PCIE_PLL_CONFIG_UPDATING_MASK) >> PCIE_PLL_CONFIG_UPDATING_LSB)
+#define PCIE_PLL_CONFIG_UPDATING_SET(x)                              (((x) << PCIE_PLL_CONFIG_UPDATING_LSB) & PCIE_PLL_CONFIG_UPDATING_MASK)
+#define PCIE_PLL_CONFIG_UPDATING_RESET                               0
+#define PCIE_PLL_CONFIG_BYPASS_MSB                                   16
+#define PCIE_PLL_CONFIG_BYPASS_LSB                                   16
+#define PCIE_PLL_CONFIG_BYPASS_MASK                                  0x00010000
+#define PCIE_PLL_CONFIG_BYPASS_GET(x)                                (((x) & PCIE_PLL_CONFIG_BYPASS_MASK) >> PCIE_PLL_CONFIG_BYPASS_LSB)
+#define PCIE_PLL_CONFIG_BYPASS_SET(x)                                (((x) << PCIE_PLL_CONFIG_BYPASS_LSB) & PCIE_PLL_CONFIG_BYPASS_MASK)
+#define PCIE_PLL_CONFIG_BYPASS_RESET                                 1
+#define PCIE_PLL_CONFIG_REFDIV_MSB                                   13
+#define PCIE_PLL_CONFIG_REFDIV_LSB                                   10
+#define PCIE_PLL_CONFIG_REFDIV_MASK                                  0x00007c00
+#define PCIE_PLL_CONFIG_REFDIV_GET(x)                                (((x) & PCIE_PLL_CONFIG_REFDIV_MASK) >> PCIE_PLL_CONFIG_REFDIV_LSB)
+#define PCIE_PLL_CONFIG_REFDIV_SET(x)                                (((x) << PCIE_PLL_CONFIG_REFDIV_LSB) & PCIE_PLL_CONFIG_REFDIV_MASK)
+#define PCIE_PLL_CONFIG_REFDIV_RESET                                 5
+#define PCIE_PLL_CONFIG_DIV_MSB                                      9
+#define PCIE_PLL_CONFIG_DIV_LSB                                      0
+#define PCIE_PLL_CONFIG_DIV_MASK                                     0x000003FF
+#define PCIE_PLL_CONFIG_DIV_GET(x)                                   (((x) & PCIE_PLL_CONFIG_DIV_MASK) >> PCIE_PLL_CONFIG_DIV_LSB)
+#define PCIE_PLL_CONFIG_DIV_SET(x)                                   (((x) << PCIE_PLL_CONFIG_DIV_LSB) & PCIE_PLL_CONFIG_DIV_MASK)
+#define PCIE_PLL_CONFIG_DIV_RESET                                    0x50
+
+#define PCIE_PLL_CONFIG_OFFSET                                       0x0010
+
+// SW modifiable bits
+#define PCIE_PLL_CONFIG_SW_MASK                                      0xc0017c00
+// bits defined at reset
+#define PCIE_PLL_CONFIG_RSTMASK                                      0xffffffff
+// reset value (ignore bits undefined at reset)
+#define PCIE_PLL_CONFIG_RESET                                        0x40010400
+
+// 32'h0014 (PCIE_PLL_DITHER_DIV_MAX)
+#define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_MSB                        31
+#define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_LSB                        31
+#define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_MASK                       0x80000000
+#define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_GET(x)                     (((x) & PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_MASK) >> PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_LSB)
+#define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_SET(x)                     (((x) << PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_LSB) & PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_MASK)
+#define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_RESET                      1
+#define PCIE_PLL_DITHER_DIV_MAX_USE_MAX_MSB                          30
+#define PCIE_PLL_DITHER_DIV_MAX_USE_MAX_LSB                          30
+#define PCIE_PLL_DITHER_DIV_MAX_USE_MAX_MASK                         0x40000000
+#define PCIE_PLL_DITHER_DIV_MAX_USE_MAX_GET(x)                       (((x) & PCIE_PLL_DITHER_DIV_MAX_USE_MAX_MASK) >> PCIE_PLL_DITHER_DIV_MAX_USE_MAX_LSB)
+#define PCIE_PLL_DITHER_DIV_MAX_USE_MAX_SET(x)                       (((x) << PCIE_PLL_DITHER_DIV_MAX_USE_MAX_LSB) & PCIE_PLL_DITHER_DIV_MAX_USE_MAX_MASK)
+#define PCIE_PLL_DITHER_DIV_MAX_USE_MAX_RESET                        1
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_MSB                      24
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_LSB                      15
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_MASK                     0x01ff8000
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_GET(x)                   (((x) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_MASK) >> PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_LSB)
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_SET(x)                   (((x) << PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_LSB) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_MASK)
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_INT_RESET                    19
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MSB                     14
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_LSB                     0
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MASK                    0x00007fff
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_GET(x)                  (((x) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MASK) >> PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_LSB)
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(x)                  (((x) << PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_LSB) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MASK)
+#define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_RESET                   16383
+#define PCIE_PLL_DITHER_DIV_MAX_OFFSET                               0x0014
+// SW modifiable bits
+#define PCIE_PLL_DITHER_DIV_MAX_SW_MASK                              0xc01ffffe
+// bits defined at reset
+#define PCIE_PLL_DITHER_DIV_MAX_RSTMASK                              0xffffffff
+// reset value (ignore bits undefined at reset)
+#define PCIE_PLL_DITHER_DIV_MAX_RESET                                0xc009fffe
+
+// 32'h0018 (PCIE_PLL_DITHER_DIV_MIN)
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_MSB                      23
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_LSB                      16
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_MASK                     0x00ff0000
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_GET(x)                   (((x) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_MASK) >> PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_LSB)
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_SET(x)                   (((x) << PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_LSB) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_MASK)
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_RESET                    19
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MSB                     15
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_LSB                     0
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MASK                    0x0000ffff
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_GET(x)                  (((x) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MASK) >> PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_LSB)
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_SET(x)                  (((x) << PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_LSB) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MASK)
+#define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_RESET                   29498
+#define PCIE_PLL_DITHER_DIV_MIN_OFFSET                               0x0018
+// SW modifiable bits
+#define PCIE_PLL_DITHER_DIV_MIN_SW_MASK                              0x001ffffe
+// bits defined at reset
+#define PCIE_PLL_DITHER_DIV_MIN_RSTMASK                              0xffffffff
+// reset value (ignore bits undefined at reset)
+#define PCIE_PLL_DITHER_DIV_MIN_RESET                                0x0009f33a
 
 /*
  * USB block
@@ -412,6 +540,7 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 #define ATH_WATCHDOG_TMR		ATH_RESET_BASE+0xc
 #define ATH_MISC_INT_STATUS		ATH_RESET_BASE+0x10
 #define ATH_MISC_INT_MASK		ATH_RESET_BASE+0x14
+#define ATH_RESET               ATH_RESET_BASE+0x1c
 
 #define ATH_PCI_INT_STATUS		ATH_PCI_CTLR_BASE+0x4c
 #define ATH_PCI_INT_MASK		ATH_PCI_CTLR_BASE+0x50
@@ -841,6 +970,7 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 #define ATH_RESET_SLIC			(1 << 30)
 #define ATH_RESET_EXTERNAL		(1 << 28)
 #define ATH_RESET_FULL_CHIP		(1 << 24)
+#define ATH_RESET_GE1_MDIO	    (1 << 23)	
 #define ATH_RESET_GE0_MDIO		(1 << 22)
 #define ATH_RESET_CPU_NMI		(1 << 21)
 #define ATH_RESET_CPU_COLD_RESET_MASK	(1 << 20)
@@ -863,7 +993,80 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 #define ATH_RESET_PCI_CORE		(1 << 0)
 #define ATH_RESET_I2S			(1 << 0)
 
-#define RST_RESET_FULL_CHIP_RESET_MASK     ATH_RESET_FULL_CHIP
+#define RST_RESET_EXTERNAL_RESET_MSB                                 28
+#define RST_RESET_EXTERNAL_RESET_LSB                                 28
+#define RST_RESET_EXTERNAL_RESET_MASK                                0x10000000
+#define RST_RESET_EXTERNAL_RESET_GET(x)                              (((x) & RST_RESET_EXTERNAL_RESET_MASK) >> RST_RESET_EXTERNAL_RESET_LSB)
+#define RST_RESET_EXTERNAL_RESET_SET(x)                              (((x) << RST_RESET_EXTERNAL_RESET_LSB) & RST_RESET_EXTERNAL_RESET_MASK)
+#define RST_RESET_EXTERNAL_RESET_RESET                               0x0 // 0
+#define RST_RESET_CHKSUM_ACC_RESET_MSB                               25
+#define RST_RESET_CHKSUM_ACC_RESET_LSB                               25
+#define RST_RESET_CHKSUM_ACC_RESET_MASK                              0x02000000
+#define RST_RESET_CHKSUM_ACC_RESET_GET(x)                            (((x) & RST_RESET_CHKSUM_ACC_RESET_MASK) >> RST_RESET_CHKSUM_ACC_RESET_LSB)
+#define RST_RESET_CHKSUM_ACC_RESET_SET(x)                            (((x) << RST_RESET_CHKSUM_ACC_RESET_LSB) & RST_RESET_CHKSUM_ACC_RESET_MASK)
+#define RST_RESET_CHKSUM_ACC_RESET_RESET                             0x0 // 0
+#define RST_RESET_FULL_CHIP_RESET_MSB                                24
+#define RST_RESET_FULL_CHIP_RESET_LSB                                24
+#define RST_RESET_FULL_CHIP_RESET_MASK                               0x01000000
+#define RST_RESET_FULL_CHIP_RESET_GET(x)                             (((x) & RST_RESET_FULL_CHIP_RESET_MASK) >> RST_RESET_FULL_CHIP_RESET_LSB)
+#define RST_RESET_FULL_CHIP_RESET_SET(x)                             (((x) << RST_RESET_FULL_CHIP_RESET_LSB) & RST_RESET_FULL_CHIP_RESET_MASK)
+#define RST_RESET_FULL_CHIP_RESET_RESET                              0x0 // 0
+#define RST_RESET_CPU_NMI_MSB                                        21
+#define RST_RESET_CPU_NMI_LSB                                        21
+#define RST_RESET_CPU_NMI_MASK                                       0x00200000
+#define RST_RESET_CPU_NMI_GET(x)                                     (((x) & RST_RESET_CPU_NMI_MASK) >> RST_RESET_CPU_NMI_LSB)
+#define RST_RESET_CPU_NMI_SET(x)                                     (((x) << RST_RESET_CPU_NMI_LSB) & RST_RESET_CPU_NMI_MASK)
+#define RST_RESET_CPU_NMI_RESET                                      0x0 // 0
+#define RST_RESET_CPU_COLD_RESET_MSB                                 20
+#define RST_RESET_CPU_COLD_RESET_LSB                                 20
+#define RST_RESET_CPU_COLD_RESET_MASK                                0x00100000
+#define RST_RESET_CPU_COLD_RESET_GET(x)                              (((x) & RST_RESET_CPU_COLD_RESET_MASK) >> RST_RESET_CPU_COLD_RESET_LSB)
+#define RST_RESET_CPU_COLD_RESET_SET(x)                              (((x) << RST_RESET_CPU_COLD_RESET_LSB) & RST_RESET_CPU_COLD_RESET_MASK)
+#define RST_RESET_CPU_COLD_RESET_RESET                               0x0 // 0
+#define RST_RESET_GE1_MAC_RESET_MSB                                  13
+#define RST_RESET_GE1_MAC_RESET_LSB                                  13
+#define RST_RESET_GE1_MAC_RESET_MASK                                 0x00002000
+#define RST_RESET_GE1_MAC_RESET_GET(x)                               (((x) & RST_RESET_GE1_MAC_RESET_MASK) >> RST_RESET_GE1_MAC_RESET_LSB)
+#define RST_RESET_GE1_MAC_RESET_SET(x)                               (((x) << RST_RESET_GE1_MAC_RESET_LSB) & RST_RESET_GE1_MAC_RESET_MASK)
+#define RST_RESET_GE1_MAC_RESET_RESET                                0x1 // 1
+#define RST_RESET_PCIE_PHY_SERIAL                                    10
+#define RST_RESET_PCIE_PHY_SERIAL_LSB                                10
+#define RST_RESET_PCIE_PHY_SERIAL_MASK                               0x00000400
+#define RST_RESET_PCIE_PHY_SERIAL_GET(x)                             (((x) & RST_RESET_PCIE_PHY_SERIAL_MASK) >> RST_RESET_PCIE_PHY_SERIAL_LSB)
+#define RST_RESET_PCIE_PHY_SERIAL_SET(x)                             (((x) << RST_RESET_PCIE_PHY_SERIAL_LSB) & RST_RESET_PCIE_PHY_SERIAL_MASK)
+#define RST_RESET_PCIE_PHY_SERIAL_RESET                              0x0 // 0
+#define RST_RESET_GE0_MAC_RESET_MSB                                  9
+#define RST_RESET_GE0_MAC_RESET_LSB                                  9
+#define RST_RESET_GE0_MAC_RESET_MASK                                 0x00000200
+#define RST_RESET_GE0_MAC_RESET_GET(x)                               (((x) & RST_RESET_GE0_MAC_RESET_MASK) >> RST_RESET_GE0_MAC_RESET_LSB)
+#define RST_RESET_GE0_MAC_RESET_SET(x)                               (((x) << RST_RESET_GE0_MAC_RESET_LSB) & RST_RESET_GE0_MAC_RESET_MASK)
+#define RST_RESET_GE0_MAC_RESET_RESET                                0x1 // 1
+#define RST_RESET_ETH_SWITCH_RESET_MSB                               8
+#define RST_RESET_ETH_SWITCH_RESET_LSB                               8
+#define RST_RESET_ETH_SWITCH_RESET_MASK                              0x00000100
+#define RST_RESET_ETH_SWITCH_RESET_GET(x)                            (((x) & RST_RESET_ETH_SWITCH_RESET_MASK) >> RST_RESET_ETH_SWITCH_RESET_LSB)
+#define RST_RESET_ETH_SWITCH_RESET_SET(x)                            (((x) << RST_RESET_ETH_SWITCH_RESET_LSB) & RST_RESET_ETH_SWITCH_RESET_MASK)
+#define RST_RESET_ETH_SWITCH_RESET_RESET                             0x1 // 1
+#define RST_RESET_PCIE_PHY_RESET_MSB                                 7
+#define RST_RESET_PCIE_PHY_RESET_LSB                                 7
+#define RST_RESET_PCIE_PHY_RESET_MASK                                0x00000080
+#define RST_RESET_PCIE_PHY_RESET_GET(x)                              (((x) & RST_RESET_PCIE_PHY_RESET_MASK) >> RST_RESET_PCIE_PHY_RESET_LSB)
+#define RST_RESET_PCIE_PHY_RESET_SET(x)                              (((x) << RST_RESET_PCIE_PHY_RESET_LSB) & RST_RESET_PCIE_PHY_RESET_MASK)
+#define RST_RESET_PCIE_PHY_RESET_RESET                               0x1 // 1
+#define RST_RESET_PCIE_RESET_MSB                                     6
+#define RST_RESET_PCIE_RESET_LSB                                     6
+#define RST_RESET_PCIE_RESET_MASK                                    0x00000040
+#define RST_RESET_PCIE_RESET_GET(x)                                  (((x) & RST_RESET_PCIE_RESET_MASK) >> RST_RESET_PCIE_RESET_LSB)
+#define RST_RESET_PCIE_RESET_SET(x)                                  (((x) << RST_RESET_PCIE_RESET_LSB) & RST_RESET_PCIE_RESET_MASK)
+#define RST_RESET_PCIE_RESET_RESET                                   0x1 // 1
+#define RST_RESET_USB_HOST_RESET_MSB                                 5
+#define RST_RESET_USB_HOST_RESET_LSB                                 5
+#define RST_RESET_USB_HOST_RESET_MASK                                0x00000020
+#define RST_RESET_USB_HOST_RESET_GET(x)                              (((x) & RST_RESET_USB_HOST_RESET_MASK) >> RST_RESET_USB_HOST_RESET_LSB)
+#define RST_RESET_USB_HOST_RESET_SET(x)                              (((x) << RST_RESET_USB_HOST_RESET_LSB) & RST_RESET_USB_HOST_RESET_MASK)
+#define RST_RESET_USB_HOST_RESET_RESET                               0x1 // 1
+#define RST_RESET_ADDRESS                                            0x1806001c
+
 
 /*
  * Mii block
@@ -893,6 +1096,72 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 	while((ath_reg_rd(ATH_DDR_USB_FLUSH) & 0x1)); \
 } while(0)
 
+/*------------------------------------------------------------------------------------------*\
+ * Register Definitions
+\*------------------------------------------------------------------------------------------*/
+// 32'h002c (ETH_XMII)
+#define ETH_XMII_TX_INVERT_MSB                                       31
+#define ETH_XMII_TX_INVERT_LSB                                       31
+#define ETH_XMII_TX_INVERT_MASK                                      0x80000000
+#define ETH_XMII_TX_INVERT_GET(x)                                    (((x) & ETH_XMII_TX_INVERT_MASK) >> ETH_XMII_TX_INVERT_LSB)
+#define ETH_XMII_TX_INVERT_SET(x)                                    (((x) << ETH_XMII_TX_INVERT_LSB) & ETH_XMII_TX_INVERT_MASK)
+#define ETH_XMII_TX_INVERT_RESET                                     0
+#define ETH_XMII_GIGE_QUAD_MSB                                       30
+#define ETH_XMII_GIGE_QUAD_LSB                                       30
+#define ETH_XMII_GIGE_QUAD_MASK                                      0x40000000
+#define ETH_XMII_GIGE_QUAD_GET(x)                                    (((x) & ETH_XMII_GIGE_QUAD_MASK) >> ETH_XMII_GIGE_QUAD_LSB)
+#define ETH_XMII_GIGE_QUAD_SET(x)                                    (((x) << ETH_XMII_GIGE_QUAD_LSB) & ETH_XMII_GIGE_QUAD_MASK)
+#define ETH_XMII_GIGE_QUAD_RESET                                     0
+#define ETH_XMII_RX_DELAY_MSB                                        29
+#define ETH_XMII_RX_DELAY_LSB                                        28
+#define ETH_XMII_RX_DELAY_MASK                                       0x30000000
+#define ETH_XMII_RX_DELAY_GET(x)                                     (((x) & ETH_XMII_RX_DELAY_MASK) >> ETH_XMII_RX_DELAY_LSB)
+#define ETH_XMII_RX_DELAY_SET(x)                                     (((x) << ETH_XMII_RX_DELAY_LSB) & ETH_XMII_RX_DELAY_MASK)
+#define ETH_XMII_RX_DELAY_RESET                                      0
+#define ETH_XMII_TX_DELAY_MSB                                        27
+#define ETH_XMII_TX_DELAY_LSB                                        26
+#define ETH_XMII_TX_DELAY_MASK                                       0x0c000000
+#define ETH_XMII_TX_DELAY_GET(x)                                     (((x) & ETH_XMII_TX_DELAY_MASK) >> ETH_XMII_TX_DELAY_LSB)
+#define ETH_XMII_TX_DELAY_SET(x)                                     (((x) << ETH_XMII_TX_DELAY_LSB) & ETH_XMII_TX_DELAY_MASK)
+#define ETH_XMII_TX_DELAY_RESET                                      0
+#define ETH_XMII_GIGE_MSB                                            25
+#define ETH_XMII_GIGE_LSB                                            25
+#define ETH_XMII_GIGE_MASK                                           0x02000000
+#define ETH_XMII_GIGE_GET(x)                                         (((x) & ETH_XMII_GIGE_MASK) >> ETH_XMII_GIGE_LSB)
+#define ETH_XMII_GIGE_SET(x)                                         (((x) << ETH_XMII_GIGE_LSB) & ETH_XMII_GIGE_MASK)
+#define ETH_XMII_GIGE_RESET                                          0
+#define ETH_XMII_OFFSET_PHASE_MSB                                    24
+#define ETH_XMII_OFFSET_PHASE_LSB                                    24
+#define ETH_XMII_OFFSET_PHASE_MASK                                   0x01000000
+#define ETH_XMII_OFFSET_PHASE_GET(x)                                 (((x) & ETH_XMII_OFFSET_PHASE_MASK) >> ETH_XMII_OFFSET_PHASE_LSB)
+#define ETH_XMII_OFFSET_PHASE_SET(x)                                 (((x) << ETH_XMII_OFFSET_PHASE_LSB) & ETH_XMII_OFFSET_PHASE_MASK)
+#define ETH_XMII_OFFSET_PHASE_RESET                                  0
+#define ETH_XMII_OFFSET_COUNT_MSB                                    23
+#define ETH_XMII_OFFSET_COUNT_LSB                                    16
+#define ETH_XMII_OFFSET_COUNT_MASK                                   0x00ff0000
+#define ETH_XMII_OFFSET_COUNT_GET(x)                                 (((x) & ETH_XMII_OFFSET_COUNT_MASK) >> ETH_XMII_OFFSET_COUNT_LSB)
+#define ETH_XMII_OFFSET_COUNT_SET(x)                                 (((x) << ETH_XMII_OFFSET_COUNT_LSB) & ETH_XMII_OFFSET_COUNT_MASK)
+#define ETH_XMII_OFFSET_COUNT_RESET                                  0
+#define ETH_XMII_PHASE1_COUNT_MSB                                    15
+#define ETH_XMII_PHASE1_COUNT_LSB                                    8
+#define ETH_XMII_PHASE1_COUNT_MASK                                   0x0000ff00
+#define ETH_XMII_PHASE1_COUNT_GET(x)                                 (((x) & ETH_XMII_PHASE1_COUNT_MASK) >> ETH_XMII_PHASE1_COUNT_LSB)
+#define ETH_XMII_PHASE1_COUNT_SET(x)                                 (((x) << ETH_XMII_PHASE1_COUNT_LSB) & ETH_XMII_PHASE1_COUNT_MASK)
+#define ETH_XMII_PHASE1_COUNT_RESET                                  1
+#define ETH_XMII_PHASE0_COUNT_MSB                                    7
+#define ETH_XMII_PHASE0_COUNT_LSB                                    0
+#define ETH_XMII_PHASE0_COUNT_MASK                                   0x000000ff
+#define ETH_XMII_PHASE0_COUNT_GET(x)                                 (((x) & ETH_XMII_PHASE0_COUNT_MASK) >> ETH_XMII_PHASE0_COUNT_LSB)
+#define ETH_XMII_PHASE0_COUNT_SET(x)                                 (((x) << ETH_XMII_PHASE0_COUNT_LSB) & ETH_XMII_PHASE0_COUNT_MASK)
+#define ETH_XMII_PHASE0_COUNT_RESET                                  1
+#define ETH_XMII_ADDRESS                                             0x002c
+#define ETH_XMII_OFFSET                                              0x002c
+// SW modifiable bits
+#define ETH_XMII_SW_MASK                                             0xffffffff
+// bits defined at reset
+#define ETH_XMII_RSTMASK                                             0xffffffff
+// reset value (ignore bits undefined at reset)
+#define ETH_XMII_RESET                                               0x00000101
 
 
 #define PCIE_RC_REG_ADDRESS                                          0x180c0000

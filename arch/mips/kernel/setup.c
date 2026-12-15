@@ -21,6 +21,7 @@
 #include <linux/console.h>
 #include <linux/pfn.h>
 #include <linux/debugfs.h>
+#include <linux/avm_kernel_config.h>
 
 #include <asm/addrspace.h>
 #include <asm/bootinfo.h>
@@ -595,28 +596,35 @@ static void __init resource_init(void)
                     extern unsigned int module_alloc_size_list_size;
                     static struct resource module_param;
                     char *arg;
-                    if((arg = prom_getenv("modulemem")) != NULL) {
+                    if(kernel_modulmemory_config) {
+                        struct _kernel_modulmemory_config *C = kernel_modulmemory_config;
+                        module_alloc_size_list_size = 0;
+                        while(C->name) {
+                            module_alloc_size_list_size += (C->size + 4096) & ~(4096 - 1);
+                            C++;
+                        }
+                        printk("[module-alloc-by-name] 'modulemem' not in use, use AVM Kernel Config (%d bytes, reserved for module mem)\n", module_alloc_size_list_size );
+                    } else if((arg = prom_getenv("modulemem")) != NULL) {
                         module_alloc_size_list_size = simple_strtoul(arg, NULL, 0);
                     }
                     if(module_alloc_size_list_size == 0UL) {
                         printk("[module-alloc-by-name] 'modulemem' not set, function disabled\n");
                     } else {
-                        module_alloc_size_list_base = (unsigned long)alloc_bootmem_pages((module_alloc_size_list_size >> PAGE_SHIFT) + 1);
+                        module_alloc_size_list_base = (unsigned long)alloc_bootmem_pages(module_alloc_size_list_size + (1 << PAGE_SHIFT));
                         module_param.start = CPHYSADDR(module_alloc_size_list_base);
                         module_param.end = CPHYSADDR(module_alloc_size_list_base + module_alloc_size_list_size);
                         module_param.name  = "module memory";
                         module_param.flags = IORESOURCE_MEM | IORESOURCE_BUSY;
                         if(request_resource(res, &module_param)) {
-                            printk(KERN_ERR "[module-alloc] use 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
-                        } else {
                             printk(KERN_ERR "[module-alloc] failed 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
+                        } else {
+                            printk(KERN_ERR "[module-alloc] use 0x%x bytes at 0x%lx\n", module_alloc_size_list_size, module_alloc_size_list_base);
                         }
                         if(reserve_bootmem(module_param.start, module_param.end - module_param.start + 1, BOOTMEM_DEFAULT)) {
                             printk(KERN_ERR "[module-alloc] reserve memory for module-load failed (start 0x%x end 0x%x)\n",
                                     module_param.start, module_param.end);
                         }
                     }
-
                 }
                 run_once = 1;
             }
@@ -628,6 +636,8 @@ void __init setup_arch(char **cmdline_p)
 {
 	cpu_probe();
 	prom_init();
+
+    init_avm_kernel_config();  /* init avm kernel config */
 
 #ifdef CONFIG_EARLY_PRINTK
 	setup_early_printk();

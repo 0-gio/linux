@@ -297,7 +297,8 @@
 /*! \def IFX_PMU_MODULE_USB1_PHY 
     \brief USB 1 PHY module
  */
-#define IFX_PMU_MODULE_USB1_PHY   (26)
+#define IFX_PMU_MODULE_USB1_PHY     (26)
+#define IFX_PMU_MODULE_GPHY3   (26)
 
 /*! \def IFX_PMU_MODULE_USB1_CTRL 
     \brief USB1 Controller module
@@ -411,11 +412,32 @@
  */
 #define IFX_PMU_MODULE_DDR_CKE    (38)
 
-
 /*! \def IFX_PMU_MODULE_MSI1 
     \brief PCIe MSI 1 module
  */
 #define IFX_PMU_MODULE_MSI1       (39)
+
+/*! \def IFX_PMU_MODULE_MSI2 
+    \brief PCIe MSI 1 module
+ */
+#define IFX_PMU_MODULE_MSI2       (40)
+
+/*! \def IFX_PMU_MODULE_PCIE2_PDI 
+    \brief PCIe PDI 2 module
+ */
+#define IFX_PMU_MODULE_PDI2  (41)
+
+/*! \def IFX_PMU_MODULE_PCIE2_PHY 
+    \brief PCIe PHY 2 module
+ */
+#define IFX_PMU_MODULE_PCIE2_PHY   (42)
+
+/*! \def IFX_PMU_MODULE_PCIE2_PHY 
+    \brief PCIe PHY 2 module
+ */
+#define IFX_PMU_MODULE_PCIE2_CTRL  (43)
+
+#define IFX_PMU_MODULE_LAST_ENTRY   (44)
 
 /* Will be exported to user space, __ prefix is used, see linux/types.h */
 typedef struct ifx_pmu_clk {
@@ -613,6 +635,8 @@ typedef struct ifx_pmu_pg {
 #define PCIE_L0_CLK_PMU_SETUP(__x) ifx_pmu_set(IFX_PMU_MODULE_PCIE_L0_CLK, (__x))
 #define GPHY2_PMU_SETUP(__x)       PCIE_L0_CLK_PMU_SETUP((__x))
 
+#define GPHY3_PMU_SETUP(__x)      ifx_pmu_set(IFX_PMU_MODULE_GPHY3, (__x))
+
 #define PCIE_PHY_PMU_SETUP(__x)   ifx_pmu_set(IFX_PMU_MODULE_PCIE_PHY, (__x))
 #define PCIE0_PHY_PMU_SETUP(__x)  PCIE_PHY_PMU_SETUP((__x))
 
@@ -635,6 +659,15 @@ typedef struct ifx_pmu_pg {
 
 #define MSI1_PMU_SETUP(__x)       ifx_pmu_set(IFX_PMU_MODULE_MSI1, (__x))
 
+#define PDI2_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_PDI2, (__x))
+
+#define PCIE2_PHY_PMU_SETUP(__x)   ifx_pmu_set(IFX_PMU_MODULE_PCIE2_PHY, (__x))
+
+#define PCIE2_CTRL_PMU_SETUP(__x)  ifx_pmu_set(IFX_PMU_MODULE_PCIE2_CTRL, (__x))
+
+#define MSI2_PMU_SETUP(__x)        ifx_pmu_set(IFX_PMU_MODULE_MSI2, (__x))
+
+extern int ifx_pmu_clk_get_state(u32 module_idx, u32 *state);
 extern int ifx_pmu_set(int module, int value);
 extern void ifx_pmu_enable_all_modules(void);
 extern void ifx_pmu_disable_all_modules(void);

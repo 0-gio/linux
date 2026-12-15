@@ -38,6 +38,8 @@
 
 #include <asm/io.h>
 
+/*--- #define DEBUG_PLAT_RAM ---*/
+
 /* private structure for each mtd platform ram device created */
 
 struct platram_info {
@@ -206,13 +208,16 @@ static int platram_probe(struct platform_device *pdev)
 	info->map.bankwidth = pdata->bankwidth;
 
 	/* register our usage of the memory area */
-
+#if defined(DEBUG_PLAT_RAM)
 	debug_print_memmaps( &iomem_resource, 0);
+#endif
 
 	info->area = request_mem_region(res->start, info->map.size, pdev->name);
 	if (info->area == NULL) {
 		dev_err(&pdev->dev, "failed to request memory region\n");
+#if defined(DEBUG_PLAT_RAM)
 		debug_print_memmaps( &iomem_resource, 0);
+#endif
 		err = -EIO;
 		goto exit_free;
 	}

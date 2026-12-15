@@ -19,7 +19,7 @@ config MTD_IFX_NAND_FLASH_SIZE
 
 config MTD_IFX_HSNAND
     tristate "IFX MTD HSNAND Flash Driver"
-	depends on MTD_NAND &&  VR9
+	depends on MTD_NAND && (VR9 || AR10)
 #    select MTD_NAND_ECC_SMC 
 	default n
 
@@ -97,15 +97,15 @@ endchoice
 
 endif
 
-if AR10 && (MTD_IFX_MLCNAND || MTD_IFX_NAND)
+if AR10 && (MTD_IFX_MLCNAND || MTD_IFX_NAND || MTD_IFX_HSNAND)
 
 choice 	
-	prompt "Chip select for MLC Nand flash"
+	prompt "Chip select for IFX Nand flash"
 
 config NAND_CS0
-        bool "MLC NAND connected to CS0"
+        bool "NAND connected to CS0"
 config NAND_CS1
-        bool "MLC NAND connected to CS1"
+        bool "NAND connected to CS1"
 
 endchoice
 endif

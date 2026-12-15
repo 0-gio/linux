@@ -20,9 +20,10 @@
 
 #define IFX_DMA_FCC_CONTROL_BASE               (KSEG1 | 0x1F203000)
 
+#define IFX_DMA_FCC_XXX_DW0_OWN                (0x1 << 31)
+#define IFX_DMA_FCC_XXX_DW0_DATALENGTH(len)    ((len) & 0xFFFF)
+
 #define IFX_DMA_FCC_RXI_DW0                    (IFX_DMA_FCC_CONTROL_BASE + 0x60)
-#define IFX_DMA_FCC_RXI_DW0_OWN                (0x1 << 31)
-#define IFX_DMA_FCC_RXI_DW0_DATALENGTH(len)    ((len) & 0xFFFF)
 
 #define IFX_DMA_FCC_RXI_DW1                    (IFX_DMA_FCC_CONTROL_BASE + 0x64)
 
@@ -30,8 +31,6 @@
 #define IFX_DMA_FCC_RXI_SH_DW1                 (IFX_DMA_FCC_CONTROL_BASE + 0x6C)
 
 #define IFX_DMA_FCC_TXI_DW0                    (IFX_DMA_FCC_CONTROL_BASE + 0x70)
-#define IFX_DMA_FCC_TXI_DW0_OWN                (0x1 << 31)
-#define IFX_DMA_FCC_TXI_DW0_DATALENGTH(len)    ((len) & 0xFFFF)
 
 #define IFX_DMA_FCC_TXI_DW1                    (IFX_DMA_FCC_CONTROL_BASE + 0x74)
 
@@ -45,10 +44,14 @@
 #define IFX_DMA_FCC_RXE_SH_DW1                 (IFX_DMA_FCC_CONTROL_BASE + 0x8C)
 
 #define IFX_DMA_FCC_TXE_DW0                    (IFX_DMA_FCC_CONTROL_BASE + 0x90)
+
 #define IFX_DMA_FCC_TXE_DW1                    (IFX_DMA_FCC_CONTROL_BASE + 0x94)
 
 #define IFX_DMA_FCC_TXE_SH_DW0                 (IFX_DMA_FCC_CONTROL_BASE + 0x98)
 #define IFX_DMA_FCC_TXE_SH_DW1                 (IFX_DMA_FCC_CONTROL_BASE + 0x9C)
+
+#define IFX_DMA_ING_CH_SEL                     (IFX_DMA_FCC_CONTROL_BASE + 0xA0)
+#define IFX_DMA_EG_CH_SEL                      (IFX_DMA_FCC_CONTROL_BASE + 0xA4)
 
 /*--- FCC Interrupt Node Enable Register ---*/
 #define IFX_DMA_FCC_IRNEN                      (IFX_DMA_FCC_CONTROL_BASE + 0xF4)
@@ -74,5 +77,6 @@
 #define IFX_DMA_FCC_IRNSR_BIT_PCMI              (0x1 << 2)
 /* Egress Pending (Bit1) */
 #define IFX_DMA_FCC_IRNSR_BIT_PCME              (0x1 << 1)
+
 
 #endif/*--- #ifndef __ifxmips_pcmdma_h__ ---*/

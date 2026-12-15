@@ -25,6 +25,7 @@
 #include <linux/types.h>
 #include <linux/pci.h>
 #include <linux/interrupt.h>
+#include <linux/spinlock.h>
 
 #include <ifx_pcie.h>
 #include "ifxmips_pci_common.h"
@@ -49,7 +50,7 @@
 
 /* Debug option, more will be coming */
 
-#define IFX_PCIE_DBG
+/*--- #define IFX_PCIE_DBG ---*/
 
 /* Reuse kernel stuff, but we need to differentiate baseline error reporting and AEE */
 #ifdef CONFIG_PCIEAER
@@ -84,8 +85,11 @@
 #define PCIE_MSG_ANY        0x000001ff
 
 /* Port number definition */
-#define IFX_PCIE_PORT0      0
-#define IFX_PCIE_PORT1      1
+enum {
+    IFX_PCIE_PORT0 = 0,
+    IFX_PCIE_PORT1,
+    IFX_PCIE_PORT2,
+};
 
 #if defined(IFX_PCIE_DBG)
 #define IFX_PCIE_PRINT(_m, _fmt, args...) do {   \
@@ -139,6 +143,7 @@ typedef struct ifx_msi_irq {
     const volatile ifx_msi_pic_t msi_pic_p;
     const u32 msi_phy_base;
     const ifx_msi_irq_idx_t msi_irq_idx[IFX_MSI_IRQ_NUM];
+    spinlock_t msi_lock;
     /*
      * Each bit in msi_free_irq_bitmask represents a MSI interrupt that is 
      * in use.
@@ -174,12 +179,16 @@ typedef struct ifx_pcie_port {
     ifx_pci_ctrl_t controller;
     ifx_pcie_irq_t legacy_irqs;
     ifx_msi_irq_t msi_irqs;
+    int rc_physical_port;
 } ifx_pcie_port_t;
 
 extern u32 g_pcie_debug_flag;
 extern void ifx_pcie_debug(const char *fmt, ...);
+extern int pcie_phy_clock_ppm_enabled(void);
 extern int pcie_phy_clock_mode_setup(int pcie_port);
 extern void pcie_msi_pic_init(int pcie_port);
+extern int pcie_rc_port_to_pcie_port(int rc_port, int *pcie_port);
+extern int pcie_port_idx_to_rc_port(int pcie_port);
 
 #if defined (CONFIG_VR9) || defined (CONFIG_HN1)
 #include "ifxmips_pcie_vr9.h"
@@ -190,7 +199,7 @@ extern void pcie_msi_pic_init(int pcie_port);
 #endif /* CONFIG_VR9 */
 
 /* Port number defined in platform specific file */
-extern ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_CORE_NR];
+extern ifx_pcie_port_t g_pcie_port_defs[IFX_PCIE_PORT_MAX];
 
 #endif  /* IFXMIPS_PCIE_H */
 

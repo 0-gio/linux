@@ -754,7 +754,7 @@ sigill:
 #define IS_MIPS16_EXTEND_OR_JAL(a) ((((a) >> (27 - 16)) == 30) | (((a) >> (27 - 16)) == 3))  /*--- Opcode EXTEND oder JAL ---*/
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int print_code_range(unsigned int __user *pc, unsigned int mips16, unsigned int usermode, int left_offset, int right_offset, unsigned long *badaddr) {
+int print_code_range(const char *prefix, unsigned int __user *pc, unsigned int mips16, unsigned int usermode, int left_offset, int right_offset, unsigned long *badaddr) {
 
     if(!mips16) {
         signed int i;
@@ -765,12 +765,12 @@ static int print_code_range(unsigned int __user *pc, unsigned int mips16, unsign
 
             access_addr = (unsigned long)pc + sizeof(unsigned int) * i;
             if(usermode && !unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
-                printk(KERN_ERR "[unaligned-handler] illegal address 0x%lx (sigill)\n", access_addr);
+                printk(KERN_ERR "[%s] illegal address 0x%lx (sigill)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -1; /*--- sigill; ---*/
             }
             if(__get_user(pc_value, (unsigned int __user *)access_addr)) {
-                printk(KERN_ERR "[unaligned-handler] load from address 0x%lx failed (sigbus)\n", access_addr);
+                printk(KERN_ERR "[%s] load from address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
@@ -785,17 +785,17 @@ static int print_code_range(unsigned int __user *pc, unsigned int mips16, unsign
     
         while(left_offset < 0) {
             if(usermode && !unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
-                printk(KERN_ERR "[unaligned-handler] illegal address 0x%lx (sigill)\n", access_addr);
+                printk(KERN_ERR "[%s] illegal address 0x%lx (sigill)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -1; /*--- sigill; ---*/
             }
             if(__get_user(code1, (unsigned short __user *)(access_addr - sizeof(short)))) {
-                printk(KERN_ERR "[unaligned-handler] load from 16 bit address 0x%lx failed (sigbus)\n", access_addr);
+                printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
             if(__get_user(code0, (unsigned short __user *)(access_addr - 2 * sizeof(short)))) {
-                printk(KERN_ERR "[unaligned-handler] load from 16 bit address 0x%lx failed (sigbus)\n", access_addr);
+                printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
@@ -809,7 +809,7 @@ static int print_code_range(unsigned int __user *pc, unsigned int mips16, unsign
         printk(KERN_ERR"Code(0x%08lx):", access_addr);
         while(access_addr < end_addr) {
             if(__get_user(code0, (unsigned short __user *)(access_addr))) {
-                printk(KERN_ERR "[unaligned-handler] load from 16 bit address 0x%lx failed (sigbus)\n", access_addr);
+                printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                 *badaddr = (unsigned long)access_addr;
                 return -2; /*--- sigbus; ---*/
             }
@@ -817,7 +817,7 @@ static int print_code_range(unsigned int __user *pc, unsigned int mips16, unsign
                 if(IS_MIPS16_EXTEND_OR_JAL(code0)) {
                     access_addr += sizeof(short);
                     if(__get_user(code1, (unsigned short __user *)(access_addr))) {
-                        printk(KERN_ERR "[unaligned-handler] load from 16 bit address 0x%lx failed (sigbus)\n", access_addr);
+                        printk(KERN_ERR "[%s] load from 16 bit address 0x%lx failed (sigbus)\n", prefix, access_addr);
                         *badaddr = (unsigned long)access_addr;
                         return -2; /*--- sigbus; ---*/
                     }
@@ -834,6 +834,7 @@ static int print_code_range(unsigned int __user *pc, unsigned int mips16, unsign
     printk("\n");
     return 0;
 }
+
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int print_mem_config(struct mm_struct *mmm, unsigned long addr) {
@@ -884,7 +885,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
                   ai_sys, pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
                   regs->regs[31], (void *)regs->regs[31]
             );
-            ret = print_code_range(pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+            ret = print_code_range("kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
             if(ret == -1) {
                 goto sigill;
             } else if(ret == -2) {
@@ -898,7 +899,7 @@ asmlinkage void do_ade(struct pt_regs *regs)
         if(unaligned_action & UNALIGNED_WARN) {
             int ret;
             printk(KERN_ERR"Alignment trap: %s (%d) PC=0x%p Address=0x%08lx\n", current->comm, task_pid_nr(current), pc, regs->cp0_badvaddr);
-            ret = print_code_range(pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+            ret = print_code_range("kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
             if(ret == -1) {
                 goto sigill;
             } else if(ret == -2) {

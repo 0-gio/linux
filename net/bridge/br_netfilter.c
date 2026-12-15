@@ -48,15 +48,6 @@
 #include <linux/sysctl.h>
 #endif
 
-#ifdef CONFIG_LTQ_NETFILTER_PROCFS
-int brnf_filter_pre_routing_enable = 1;
-int brnf_filter_local_in_enable = 1;
-int brnf_filter_forward_enable = 1;
-int brnf_filter_local_out_enable = 1;
-int brnf_filter_post_routing_enable = 1;
-#endif
-
-
 #define skb_origaddr(skb)	 (((struct bridge_skb_cb *) \
 				 (skb->nf_bridge->data))->daddr.ipv4)
 #define store_orig_dstaddr(skb)	 (skb_origaddr(skb) = ip_hdr(skb)->daddr)
@@ -142,15 +133,17 @@ void br_netfilter_rtable_init(struct net_bridge *br)
 
 static inline struct rtable *bridge_parent_rtable(const struct net_device *dev)
 {
-	struct net_bridge_port *port = rcu_dereference(dev->br_port);
-
+	struct net_bridge_port *port;
+	
+	port = br_port_get_rcu(dev);
 	return port ? &port->br->fake_rtable : NULL;
 }
 
 static inline struct net_device *bridge_parent(const struct net_device *dev)
 {
-	struct net_bridge_port *port = rcu_dereference(dev->br_port);
+	struct net_bridge_port *port;
 
+	port = br_port_get_rcu(dev);
 	return port ? port->br->dev : NULL;
 }
 
@@ -613,10 +606,14 @@ static unsigned int br_nf_pre_routing(unsigned int hook, struct sk_buff *skb,
 	memset(IPCB(skb), 0, sizeof(struct inet_skb_parm));
 
 	nf_bridge_put(skb->nf_bridge);
-	if (!nf_bridge_alloc(skb))
+	if (!nf_bridge_alloc(skb)) {
+	printk(KERN_DEBUG "br_nf_pre_routing: !nf_bridge_alloc(skb)\n");
 		return NF_DROP;
-	if (!setup_pre_routing(skb))
+	}
+	if (!setup_pre_routing(skb)) {
+		printk(KERN_DEBUG "br_nf_pre_routing: !setup_pre_routing(skb)\n");
 		return NF_DROP;
+	}
 	store_orig_dstaddr(skb);
 
 	NF_HOOK(PF_INET, NF_INET_PRE_ROUTING, skb, skb->dev, NULL,
@@ -627,6 +624,7 @@ static unsigned int br_nf_pre_routing(unsigned int hook, struct sk_buff *skb,
 inhdr_error:
 //      IP_INC_STATS_BH(IpInHdrErrors);
 out:
+	printk(KERN_DEBUG "br_nf_pre_routing: out");
 	return NF_DROP;
 }
 
@@ -1027,43 +1025,6 @@ static ctl_table brnf_table[] = {
 		.mode		= 0644,
 		.proc_handler	= brnf_sysctl_call_tables,
 	},
-#ifdef CONFIG_LTQ_NETFILTER_PROCFS
-       {
-               .procname   = "bridge-nf-pre-routing-enable",
-               .data       = &brnf_filter_pre_routing_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-local-in-enable",
-               .data       = &brnf_filter_local_in_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-forward-enable",
-               .data       = &brnf_filter_forward_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-local-out-enable",
-               .data       = &brnf_filter_local_out_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-       {
-               .procname   = "bridge-nf-post-routing-enable",
-               .data       = &brnf_filter_post_routing_enable,
-               .maxlen     = sizeof(int),
-               .mode       = 0644,
-               .proc_handler   = proc_dointvec,
-       },
-#endif
 	{ .ctl_name = 0 }
 };
 

@@ -79,7 +79,7 @@ static unsigned int avm_event_poll(struct file *filp, poll_table *wait);
 \*------------------------------------------------------------------------------------------*/
 struct _avm_event avm_event;
 struct semaphore avm_event_sema;
-unsigned long long avm_event_source_mask;
+unsigned long long avm_event_source_mask; /*--- globale Maske zur Konfliktermittlung bei doppelter Sourceanmeldung ---*/
 #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE 
 DEFINE_SPINLOCK(avm_event_lock);
 #endif /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/ 
@@ -167,6 +167,7 @@ int __init avm_event_init(void) {
     avm_event_push_button_init();
 #endif /*--- #if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) && defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 
+    avm_event_proc_init();
     return 0;
 }
 
@@ -177,6 +178,7 @@ int __init avm_event_init(void) {
 #if defined(AVM_EVENT_MODULE)
 void avm_event_cleanup(void) {
     DEB_INFO("[%s]: unregister_chrdev(%u)\n", "avm_event", avm_event.major);
+    avm_event_proc_exit();
 #if defined(CONFIG_AVM_PUSH_BUTTON)
     avm_event_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
@@ -386,7 +388,7 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
             break;
 
         case avm_event_cmd_trigger:
-            DEB_INFO("[%s]: avm_event_cmd_release\n", "avm_event_write");
+            DEB_INFO("[%s]: avm_event_cmd_trigger\n", "avm_event_write");
             status = avm_event_trigger(open_data, &Buffer.param.avm_event_cmd_param_trigger);
             break;
 
@@ -429,6 +431,7 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
                 break;
             }
             if(copy_from_user(data, write_buffer + sizeof(struct _avm_event_cmd), data_length)) {
+				kfree(data);
                 DEB_ERR("%s: avm_event_write: copy_from_user failed\n", "avm_event_write");
                 return -EFAULT;
             }
@@ -451,7 +454,6 @@ static ssize_t avm_event_write(struct file *filp, const char *write_buffer, size
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_event_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
-    int status;
     unsigned int event_pos;
     unsigned int copy_length = 0;
     unsigned int rx_buffer_length = 0;
@@ -466,7 +468,7 @@ avm_event_read_retry:
         DEB_ERR("%s down_interruptible() failed\n", "avm_event_read");
         return -ERESTARTSYS;
     }
-    status = avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
+    avm_event_get(open_data, &rx_buffer, &rx_buffer_length, &event_pos);
     /*--------------------------------------------------------------------------------------*\
      * sind überhaupt Daten vorhanden
     \*--------------------------------------------------------------------------------------*/

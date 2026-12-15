@@ -30,6 +30,7 @@
 #include <linux/fs.h>
 #include <linux/io.h>
 #include <linux/delay.h>
+#include <linux/semaphore.h>
 #include <ifx_clk.h>
 
 #include <ifx_types.h>
@@ -77,24 +78,26 @@ struct tffs_spi_flash_device tffs_spi_device;
 
 
 extern int tffs_mtd_offset[2];
+extern struct semaphore	ifx_sflash_sem;
+
 static DEFINE_SPINLOCK(spi_locking);
 #define SPI_BIG_ENDIAN
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void spi_lock(unsigned long *flags, unsigned long *cpuflag __attribute__((unused))) {
+    spin_lock_irqsave(&spi_locking, *flags);
 #if defined(CONFIG_SMP)
     *cpuflag = dvpe();
 #endif/*--- #if defined(CONFIG_SMP) ---*/
-    spin_lock_irqsave(&spi_locking, *flags);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static inline void spi_unlock(unsigned long flags, unsigned long cpuflag __attribute__((unused))) {
-    spin_unlock_irqrestore(&spi_locking, flags);
 #if defined(CONFIG_SMP)
     evpe(cpuflag);
 #endif/*--- #if defined(CONFIG_SMP) ---*/
+    spin_unlock_irqrestore(&spi_locking, flags);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -509,6 +512,11 @@ void spi_init(unsigned int baudrate) {
 	/* enable SSC1 */
 	//*AMAZON_S_PMU_PM_GEN |= AMAZON_S_PMU_PM_GEN_EN11;
 
+    if(down_trylock(&ifx_sflash_sem)) {
+        return;
+    }
+
+
 	/* SSC0 Ports */
 	/* P0.10/P0.15 as CS4/CS1 for flash or eeprom depends on jumper */
     /* P0.10 ALT0= 0, ALT1=1, DIR=1 */
@@ -575,7 +583,7 @@ void spi_init(unsigned int baudrate) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-unsigned int tffs_spi_init(void) {
+int tffs_spi_init(void) {
     unsigned long flags, cpuflags;
     unsigned int flash_data;
 
@@ -620,7 +628,7 @@ unsigned int tffs_spi_init(void) {
             break;
         default:
             DBG_SPI(KERN_ERR"[init_spi] <no valid flash detected>\n");
-            return FLASH_ID_FAILED;
+            return -FLASH_ID_FAILED;
     }
     return FLASH_SUCCESS;
 

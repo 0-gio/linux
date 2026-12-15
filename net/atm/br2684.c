@@ -932,6 +932,8 @@ static int br2684_regvcc(struct atm_vcc *atmvcc, void __user * arg)
 
 	rq = &sk_atm(atmvcc)->sk_receive_queue;
 
+	__skb_queue_head_init(&queue);
+
 	spin_lock_irqsave(&rq->lock, flags);
 	skb_queue_splice_init(rq, &queue);
 	spin_unlock_irqrestore(&rq->lock, flags);

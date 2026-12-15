@@ -40,6 +40,7 @@
 #define GFS_ADD1					(VRX_RCU_BASE_ADDR + 0x58)
 /* GPHY2 Firmware Base Address Register			 */
 #define GFS_ADD2					(VRX_RCU_BASE_ADDR + 0xAC)
+#define GFS_ADD3					(VRX_RCU_BASE_ADDR + 0x264)
 #endif /*CONFIG_AR10 */
 /* Chip Identification Register  */
 #define MPS_CHIPID					(VRX_INT_BASE_ADDR + 0x344)

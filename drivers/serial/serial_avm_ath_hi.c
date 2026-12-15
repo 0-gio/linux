@@ -160,9 +160,7 @@ void uart_avm_ath_hi_rx_chars(struct uart_port *port, unsigned int *drop_char){
 
 
             uart_insert_char(port, 0, 0, ch, flag);
-            spin_unlock(&port->lock);
             tty_flip_buffer_push(tty);
-            spin_lock(&port->lock);
         }
 
 ignore_char:
@@ -238,12 +236,12 @@ static irqreturn_t uart_avm_ath_hi_irq(int irq, void *dev_id) {
 	struct uart_port *port = dev_id;
 	struct avm_serial_priv *port_priv_data = port->private_data;
     struct avm_ath_hi_regs *base_ath_hi = ((struct _portath_hi_priv *)(port_priv_data->port_specificdata))->regs;
-	unsigned int handled = 0;
     union avm_ath_hi_regs_irq_status status = base_ath_hi->status;
     /*--- union avm_ath_hi_regs_config config; ---*/
 
     /*--- printk(KERN_ERR "--------------------------------------\n"); ---*/
 
+	spin_lock(&port->lock);
     while(status.Register & base_ath_hi->enable.Register) {
 
         /*--- printk(KERN_ERR "[%s] interrupt status 0x%x\n", __FUNCTION__, status.Register); ---*/
@@ -360,13 +358,11 @@ static irqreturn_t uart_avm_ath_hi_irq(int irq, void *dev_id) {
             printk(KERN_ERR "[%s] unhandle irq 0x%x\n", __FUNCTION__, status.Register);
 
         status = base_ath_hi->status;
-        handled = 1;
         /*--- printk(KERN_ERR "[%s] uart (end) config 0x%x\n", __FUNCTION__, base_ath_hi->config.Register); ---*/
     }
 
-    /*--- printk(KERN_ERR "[%s] handled %d \n", __FUNCTION__, handled); ---*/
-        handled = 1;
-	return IRQ_RETVAL(handled);
+	spin_unlock(&port->lock);
+	return IRQ_RETVAL(IRQ_HANDLED);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -376,12 +372,12 @@ static unsigned int uart_avm_ath_hi_tx_empty(struct uart_port *port) {
 	unsigned long flags;
 	unsigned int status;
     /*--- printk(KERN_ERR "[%s] \n", __FUNCTION__); ---*/
-	spin_lock_irqsave(port->lock, flags);
+	spin_lock_irqsave(&port->lock, flags);
     /*--- if(base_ath_hi->status.Bits.tx_empty || base_ath_hi->status.Bits.tx_ready_int) { ---*/
     if(base_ath_hi->status.Bits.tx_empty) {
         status = 1;
     }
-	spin_unlock_irqrestore(port->lock, flags);
+	spin_unlock_irqrestore(&port->lock, flags);
 	return status;
 }
 
@@ -409,8 +405,8 @@ static unsigned int uart_avm_ath_hi_get_serial_clock(void) {
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void uart_avm_ath_hi_set_wordsize(struct uart_port *port, int wordsize) {
-	struct avm_serial_priv *port_priv_data = port->private_data;
+static void uart_avm_ath_hi_set_wordsize(struct uart_port *port __attribute__((unused)), int wordsize __attribute__((unused))) {
+/*--- 	struct avm_serial_priv *port_priv_data = port->private_data; ---*/
 }
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -420,7 +416,7 @@ static void uart_avm_ath_hi_set_baudrate(struct uart_port *port) {
     int baudClockFreq = port_priv_data->baudval;
     int serialClockFreq = uart_avm_ath_hi_get_serial_clock();
 
-    printk(KERN_ERR "[%s/%d] set baudrate to '%d' baud clock '%d' serial clock '%d'\n", __FUNCTION__, __LINE__, port_priv_data->baudval, baudClockFreq, serialClockFreq );
+    printk(KERN_INFO "[%s/%d] set baudrate to '%d' baud clock '%d' serial clock '%d'\n", __FUNCTION__, __LINE__, port_priv_data->baudval, baudClockFreq, serialClockFreq );
     base_ath_hi->clock.Bits.clock_scale = ((serialClockFreq >> 17) * 1310) / baudClockFreq;
     base_ath_hi->clock.Bits.clock_step = ((128 * (baudClockFreq / 100) * (base_ath_hi->clock.Bits.clock_scale + 1)) << 10) / (serialClockFreq / 100);
     /*--- printk(KERN_ERR "[%s/%d] scale %d step %d\n", __FUNCTION__, __LINE__, base_ath_hi->clock.Bits.clock_scale, base_ath_hi->clock.Bits.clock_step); ---*/

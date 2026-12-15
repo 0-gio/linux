@@ -84,7 +84,7 @@ config IFX_DCDC
 
 config IFX_TS
 	tristate "Thermal Sensor Driver"
-	depends on VR9
+	depends on VR9 || AR10
 	default n
 	---help---
 	  Turn on this option to enable thermal sensor feature.

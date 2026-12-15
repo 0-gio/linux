@@ -705,10 +705,8 @@ retry:
 	}
 #if ATH_NF_HW_ECC
 	else {
-#define DDR_WB_FLUSH_USB_ADDRESS		0x180000a4
-
-		ath_reg_wr(DDR_WB_FLUSH_USB_ADDRESS, 1);
-		while (ath_reg_rd(DDR_WB_FLUSH_USB_ADDRESS) & 1);
+		ath_reg_wr(ATH_DDR_USB_FLUSH, 1);
+		while (ath_reg_rd(ATH_DDR_USB_FLUSH) & 1);
 		udelay(50);
 
 		if (ecc_needed && (ecc & ATH_NF_ECC_ERROR)) {
@@ -1480,7 +1478,8 @@ ath_nand_hw_init(ath_nand_sc_t *sc, void *p)
  * FS Spare -> bytes available for jffs2
  */
 static struct nand_ecclayout ath_nand_oob = {
-	.oobfree = { {	.offset = ATH_NAND_JFFS2_ECC_OFF,
+	.oobfree = {
+        {	.offset = ATH_NAND_JFFS2_ECC_OFF,
 			.length = ATH_NAND_JFFS2_ECC_LEN } }
 };
 
@@ -1491,8 +1490,7 @@ ath_nand_ecc_init(struct mtd_info *mtd)
 	ath_nand_sc_t		*sc = mtd->priv;
 	int			i, off;
 
-	for (off = i = 0; ath_nand_oob.oobfree[i].length
-                	&& i < ARRAY_SIZE(ath_nand_oob.oobfree); i++) {
+	for (off = i = 0; ath_nand_oob.oobfree[i].length && i < ARRAY_SIZE(ath_nand_oob.oobfree); i++) {
 		ath_nand_oob.oobavail += ath_nand_oob.oobfree[i].length;
 		off += ath_nand_oob.oobfree[i].offset;
 	}

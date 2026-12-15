@@ -44,9 +44,9 @@ void mips_set_clock_mode(enum clock_event_mode mode,
 }
 
 DEFINE_PER_CPU(struct clock_event_device, mips_clockevent_device);
-int cp0_timer_irq_installed[2];
 
 #ifndef CONFIG_MIPS_MT_SMTC
+int cp0_timer_irq_installed[NR_CPUS];
 
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 {
@@ -180,7 +180,7 @@ int __cpuinit r4k_clockevent_init(void)
 		return -ENXIO;
 
 	if (!c0_compare_int_usable())
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_AR7100)
+#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_AR7100) || defined(CONFIG_MACH_QCA956x)
 		/*
 		 * The above test seems to randomly fail on Wasp. This
 		 * results in timer isr not getting registered. Later,

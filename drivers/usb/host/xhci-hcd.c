@@ -23,6 +23,12 @@
 #include <linux/irq.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
+#ifdef CONFIG_VR9
+#include <linux/avm_hw_config.h>
+#include <ifx_gpio.h>
+
+static int usb_power_gpio = -1;
+#endif
 
 #include "xhci.h"
 
@@ -33,6 +39,44 @@
 static int link_quirk;
 module_param(link_quirk, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(link_quirk, "Don't clear the chain bit on a link TRB");
+
+/* 20130808 AVM/WK USB3 ports switchable */ 
+int usb3port_config=3;
+module_param(usb3port_config, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(usb3port_config, "Bitmask of allowed USB3 ports");
+
+static ssize_t sysfs_portmode_store( struct device *_dev, struct device_attribute *attr,const char *buffer, size_t count) {
+	u32 value;
+	u32 port;
+	struct usb_hcd *hcd;
+
+	value = simple_strtoul(buffer, NULL, 10);
+	hcd = bus_to_hcd(dev_get_drvdata(_dev));
+
+	for (port = 1; port <= 2; port ++) {
+		u32 mask = 1<<(port-1);
+
+		if ((usb3port_config & mask) != (value & mask)) {
+			if (value & mask) {
+				printk (KERN_INFO "activate usb3 port %u\n", port);
+				usb3port_config |= mask;
+				xhci_hub_control(hcd, SetPortFeature, USB_PORT_FEAT_POWER, port, NULL,0);   //USB 3 power on 
+				xhci_hub_control(hcd, ClearPortFeature, USB_PORT_FEAT_POWER, port+2, NULL,0); //USB 2 power off
+				xhci_hub_control(hcd, SetPortFeature, USB_PORT_FEAT_POWER, port+2, NULL,0);   //USB 2 power on (as trigger)
+			} else  {
+				printk (KERN_INFO "deactivate usb3 port %u\n", port);
+				usb3port_config &= ~mask;
+				xhci_hub_control(hcd, ClearPortFeature, USB_PORT_FEAT_ENABLE, port, NULL,0); //USB 3 disable
+				xhci_hub_control(hcd, ClearPortFeature, USB_PORT_FEAT_POWER, port, NULL,0); //USB 3 pow off
+			}
+		}
+	}
+	printk (KERN_INFO "usb3port_config set to %u\n", usb3port_config);
+	
+	return count;
+}
+DEVICE_ATTR(usb3portmode, S_IWUSR, NULL, sysfs_portmode_store);
+
 
 /* TODO: copied from ehci-hcd.c - can this be refactored? */
 /*
@@ -150,7 +194,7 @@ int xhci_reset(struct xhci_hcd *xhci)
 	xhci_to_hcd(xhci)->state = HC_STATE_HALT;
 
 	ret = handshake(xhci, &xhci->op_regs->command,
-			CMD_RESET, 0, 250 * 1000);
+			CMD_RESET, 0, 10 * 1000 * 1000);
 	if (ret)
 		return ret;
 
@@ -440,6 +484,15 @@ int xhci_run(struct usb_hcd *hcd)
 	hcd->poll_rh = 0;
 
 	xhci_dbg(xhci, "xhci_run\n");
+
+#ifdef CONFIG_VR9
+	if(usb_power_gpio > 0) {
+		ifx_gpio_output_set(usb_power_gpio, IFX_GPIO_MODULE_USB);
+		printk(KERN_INFO "xHCI: PORT POWER on, delay 200ms");
+		msleep (200);
+	}
+#endif
+
 #if 0	/* FIXME: MSI not setup yet */
 	/* Do this at the very last minute */
 	ret = xhci_setup_msix(xhci);
@@ -507,6 +560,9 @@ int xhci_run(struct usb_hcd *hcd)
 		(*doorbell)(xhci);
 
 	xhci_dbg(xhci, "Finished xhci_run\n");
+
+	temp = device_create_file(hcd->self.controller, &dev_attr_usb3portmode);
+
 	return 0;
 }
 
@@ -552,6 +608,15 @@ void xhci_stop(struct usb_hcd *hcd)
 	xhci_mem_cleanup(xhci);
 	xhci_dbg(xhci, "xhci_stop completed - status = %x\n",
 		    xhci_readl(xhci, &xhci->op_regs->status));
+
+#ifdef CONFIG_VR9
+	if(usb_power_gpio > 0) {
+		ifx_gpio_output_clear(usb_power_gpio, IFX_GPIO_MODULE_USB);
+		printk(KERN_INFO "xHCI: PORT POWER off");
+	}
+#endif
+	device_remove_file(hcd->self.controller, &dev_attr_usb3portmode);
+
 }
 
 /*
@@ -592,7 +657,6 @@ void xhci_shutdown(struct usb_hcd *hcd)
 unsigned int xhci_get_endpoint_index(struct usb_endpoint_descriptor *desc)
 {
 	unsigned int index;
-
 	if (usb_endpoint_xfer_control(desc))
 		index = (unsigned int) (usb_endpoint_num(desc)*2);
 	else
@@ -635,7 +699,6 @@ unsigned int xhci_last_valid_endpoint(u32 added_ctxs)
  */
 int xhci_check_args(struct usb_hcd *hcd, struct usb_device *udev,
 		struct usb_host_endpoint *ep, int check_ep, const char *func) {
-
 	if (!hcd || (check_ep && !ep) || !udev) {
 		printk(KERN_DEBUG "xHCI %s called with invalid args\n",
 				func);
@@ -723,32 +786,19 @@ static int xhci_check_maxpacket(struct xhci_hcd *xhci, unsigned int slot_id,
  * non-error returns are a promise to giveback() the urb later
  * we drop ownership so next owner (or urb unlink) can get it
  */
-int xhci_urb_enqueue(
-	struct usb_hcd *hcd,
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-	struct usb_host_endpoint *ep,
-#endif
-	struct urb *urb,
-	gfp_t mem_flags
-){
+int xhci_urb_enqueue(struct usb_hcd *hcd, struct urb *urb, gfp_t mem_flags)
+{
 	struct xhci_hcd *xhci = hcd_to_xhci(hcd);
 	unsigned long flags;
 	int ret = 0;
 	unsigned int slot_id, ep_index;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-	struct usb_host_endpoint *ep;
-#endif
 
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-	ep=urb->ep;
-#endif
-
-	if (!urb || xhci_check_args(hcd, urb->dev, ep, true, __func__) <= 0)
+	if (!urb || xhci_check_args(hcd, urb->dev, urb->ep, true, __func__) <= 0)
 		return -EINVAL;
 
 	slot_id = urb->dev->slot_id;
-	ep_index = xhci_get_endpoint_index(&ep->desc);
+	ep_index = xhci_get_endpoint_index(&urb->ep->desc);
 
 	if (!xhci->devs || !xhci->devs[slot_id]) {
 		if (!in_interrupt())
@@ -762,7 +812,7 @@ int xhci_urb_enqueue(
 		ret = -ESHUTDOWN;
 		goto exit;
 	}
-	if (usb_endpoint_xfer_control(&ep->desc)) {
+	if (usb_endpoint_xfer_control(&urb->ep->desc)) {
 		/* Check to see if the max packet size for the default control
 		 * endpoint changed during FS device enumeration
 		 */
@@ -780,12 +830,12 @@ int xhci_urb_enqueue(
 		ret = xhci_queue_ctrl_tx(xhci, GFP_ATOMIC, urb,
 				slot_id, ep_index);
 		spin_unlock_irqrestore(&xhci->lock, flags);
-	} else if (usb_endpoint_xfer_bulk(&ep->desc)) {
+	} else if (usb_endpoint_xfer_bulk(&urb->ep->desc)) {
 		spin_lock_irqsave(&xhci->lock, flags);
 		ret = xhci_queue_bulk_tx(xhci, GFP_ATOMIC, urb,
 				slot_id, ep_index);
 		spin_unlock_irqrestore(&xhci->lock, flags);
-	} else if (usb_endpoint_xfer_int(&ep->desc)) {
+	} else if (usb_endpoint_xfer_int(&urb->ep->desc)) {
 		spin_lock_irqsave(&xhci->lock, flags);
 		ret = xhci_queue_intr_tx(xhci, GFP_ATOMIC, urb,
 				slot_id, ep_index);
@@ -828,15 +878,10 @@ exit:
  * Note that this function can be called in any context, or so says
  * usb_hcd_unlink_urb()
  */
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb)
-#else
 int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
-#endif
 {
 	unsigned long flags;
-	//int ret;
+	int ret;
 	u32 temp;
 	struct xhci_hcd *xhci;
 	struct xhci_td *td;
@@ -846,29 +891,26 @@ int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 
 	xhci = hcd_to_xhci(hcd);
 	spin_lock_irqsave(&xhci->lock, flags);
-
+	/* Make sure the URB hasn't completed or been unlinked already */
+	ret = usb_hcd_check_unlink_urb(hcd, urb, status);
+	if (ret || !urb->hcpriv)
+		goto done;
 	temp = xhci_readl(xhci, &xhci->op_regs->status);
 	if (temp == 0xffffffff) {
 		xhci_dbg(xhci, "HW died, freeing TD.\n");
 		td = (struct xhci_td *) urb->hcpriv;
 
+		usb_hcd_unlink_urb_from_ep(hcd, urb);
 		spin_unlock_irqrestore(&xhci->lock, flags);
-		#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-			urb->status=-ETIMEDOUT;
-			usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb);
-		#else
-//			usb_hcd_giveback_urb(_syshcd, _urb,-ETIMEDOUT);
-			usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb,status);
-		#endif
+		usb_hcd_giveback_urb(xhci_to_hcd(xhci), urb, -ESHUTDOWN);
 		kfree(td);
-		return 0;
+		return ret;
 	}
 
 	xhci_dbg(xhci, "Cancel URB %p\n", urb);
 	xhci_dbg(xhci, "Event ring:\n");
 	xhci_debug_ring(xhci, xhci->event_ring);
 	ep_index = xhci_get_endpoint_index(&urb->ep->desc);
-
 	ep = &xhci->devs[urb->dev->slot_id]->eps[ep_index];
 	ep_ring = ep->ring;
 	xhci_dbg(xhci, "Endpoint ring:\n");
@@ -884,9 +926,9 @@ int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status)
 		xhci_queue_stop_endpoint(xhci, urb->dev->slot_id, ep_index);
 		xhci_ring_cmd_db(xhci);
 	}
-
+done:
 	spin_unlock_irqrestore(&xhci->lock, flags);
-	return 0;
+	return ret;
 }
 
 /* Drop an endpoint from a new bandwidth configuration for this device.
@@ -1001,6 +1043,7 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 	u32 added_ctxs;
 	unsigned int last_ctx;
 	u32 new_add_flags, new_drop_flags, new_slot_info;
+	struct xhci_virt_device *virt_dev;
 	int ret = 0;
 
 	ret = xhci_check_args(hcd, udev, ep, 1, __func__);
@@ -1029,11 +1072,25 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 		return -EINVAL;
 	}
 
-	in_ctx = xhci->devs[udev->slot_id]->in_ctx;
-	out_ctx = xhci->devs[udev->slot_id]->out_ctx;
+	virt_dev = xhci->devs[udev->slot_id];
+	in_ctx = virt_dev->in_ctx;
+	out_ctx = virt_dev->out_ctx;
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, in_ctx);
 	ep_index = xhci_get_endpoint_index(&ep->desc);
 	ep_ctx = xhci_get_ep_ctx(xhci, out_ctx, ep_index);
+
+	/* If this endpoint is already in use, and the upper layers are trying
+	 * to add it again without dropping it, reject the addition.
+	 */
+	if (virt_dev->eps[ep_index].ring &&
+			!(le32_to_cpu(ctrl_ctx->drop_flags) &
+				xhci_get_endpoint_flag(&ep->desc))) {
+		xhci_warn(xhci, "Trying to add endpoint 0x%x "
+				"without dropping it.\n",
+				(unsigned int) ep->desc.bEndpointAddress);
+		return -EINVAL;
+	}
+
 	/* If the HCD has already noted the endpoint is enabled,
 	 * ignore this request.
 	 */
@@ -1048,8 +1105,7 @@ int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev,
 	 * process context, not interrupt context (or so documenation
 	 * for usb_set_interface() and usb_set_configuration() claim).
 	 */
-	if (xhci_endpoint_init(xhci, xhci->devs[udev->slot_id],
-				udev, ep, GFP_KERNEL) < 0) {
+	if (xhci_endpoint_init(xhci, virt_dev, udev, ep, GFP_NOIO) < 0) {
 		dev_dbg(&udev->dev, "%s - could not initialize ep %#x\n",
 				__func__, ep->desc.bEndpointAddress);
 		return -ENOMEM;
@@ -1101,6 +1157,7 @@ static void xhci_zero_in_ctx(struct xhci_hcd *xhci, struct xhci_virt_device *vir
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, virt_dev->in_ctx);
 	ctrl_ctx->drop_flags = 0;
 	ctrl_ctx->add_flags = 0;
+
 	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->in_ctx);
 	slot_ctx->dev_info &= SWAP32(~LAST_CTX_MASK);
 	/* Endpoint 0 is always valid */
@@ -1209,12 +1266,23 @@ static int xhci_configure_endpoint(struct xhci_hcd *xhci,
 		cmd_completion = command->completion;
 		cmd_status = &command->status;
 		command->command_trb = xhci->cmd_ring->enqueue;
+
+/* -- 20140828 AVM/WK XHCI patch from new kernel --*/
+		/* Enqueue pointer can be left pointing to the link TRB,
+		 * we must handle that
+		 */
+		if ((SWAP32(command->command_trb->link.control) & TRB_TYPE_BITMASK)
+				== TRB_TYPE(TRB_LINK))
+			command->command_trb =
+				xhci->cmd_ring->enq_seg->next->trbs;
+
 		list_add_tail(&command->cmd_list, &virt_dev->cmd_list);
 	} else {
 		in_ctx = virt_dev->in_ctx;
 		cmd_completion = &virt_dev->cmd_completion;
 		cmd_status = &virt_dev->cmd_status;
 	}
+	init_completion(cmd_completion);
 
 	if (!ctx_change)
 		ret = xhci_queue_configure_endpoint(xhci, in_ctx->dma,
@@ -1303,6 +1371,16 @@ int xhci_check_bandwidth(struct usb_hcd *hcd, struct usb_device *udev)
 	xhci_dbg_ctx(xhci, virt_dev->out_ctx,
 			LAST_CTX_TO_EP_NUM(SWAP32(slot_ctx->dev_info)));
 
+	/* -- 20140828 AVM/WK XHCI patch from new kernel --*/
+	for (i = 1; i < 31; ++i) {
+		if (virt_dev->eps[i].ring) {
+			if (xhci_get_endpoint_flag_from_index(i) & SWAP32(ctrl_ctx->drop_flags)) {
+				xhci_ring_free(xhci, virt_dev->eps[i].ring);
+				virt_dev->eps[i].ring = NULL;
+			}
+		}
+	}
+	
 	xhci_zero_in_ctx(xhci, virt_dev);
 	/* Free any old rings */
 	for (i = 1; i < 31; ++i) {
@@ -1350,7 +1428,6 @@ static void xhci_setup_input_ctx_for_config_ep(struct xhci_hcd *xhci,
 		u32 add_flags, u32 drop_flags)
 {
 	struct xhci_input_control_ctx *ctrl_ctx;
-
 	ctrl_ctx = xhci_get_input_control_ctx(xhci, in_ctx);
 	ctrl_ctx->add_flags = SWAP32(add_flags);
 	ctrl_ctx->drop_flags = SWAP32(drop_flags);
@@ -1480,8 +1557,173 @@ void xhci_endpoint_reset(struct usb_hcd *hcd,
 		xhci_warn(xhci, "FIXME allocate a new ring segment\n");
 }
 
+/* -- 20140828 AVM/WK XHCI patch from newer kernel --*/
+
+static inline char *xhci_get_slot_state(struct xhci_hcd *xhci,
+		struct xhci_container_ctx *ctx)
+{
+	struct xhci_slot_ctx *slot_ctx = xhci_get_slot_ctx(xhci, ctx);
+
+	switch (GET_SLOT_STATE(slot_ctx->dev_state)) {
+	case 0:
+		return "enabled/disabled";
+	case 1:
+		return "default";
+	case 2:
+		return "addressed";
+	case 3:
+		return "configured";
+	default:
+		return "reserved";
+	}
+} 
+
+/* -- 20140828 AVM/WK XHCI patch from newer kernel --*/
+
 /*
- * At this point, the struct usb_device is about to go away, the device has
+ * This submits a Reset Device Command, which will set the device state to 0,
+ * set the device address to 0, and disable all the endpoints except the default
+ * control endpoint.  The USB core should come back and call
+ * xhci_address_device(), and then re-set up the configuration.  If this is
+ * called because of a usb_reset_and_verify_device(), then the old alternate
+ * settings will be re-installed through the normal bandwidth allocation
+ * functions.
+ *
+ * Wait for the Reset Device command to finish.  Remove all structures
+ * associated with the endpoints that were disabled.  Clear the input device
+ * structure?  Cache the rings?  Reset the control endpoint 0 max packet size?
+ */
+int xhci_reset_device(struct usb_hcd *hcd, struct usb_device *udev)
+{
+	int ret, i;
+	unsigned long flags;
+	struct xhci_hcd *xhci;
+	unsigned int slot_id;
+	struct xhci_virt_device *virt_dev;
+	struct xhci_command *reset_device_cmd;
+	struct xhci_slot_ctx *slot_ctx;
+	
+	int timeleft;
+	int last_freed_endpoint;
+
+	ret = xhci_check_args(hcd, udev, NULL, 0, __func__);
+	if (ret <= 0)
+		return ret;
+	xhci = hcd_to_xhci(hcd);
+	slot_id = udev->slot_id;
+	virt_dev = xhci->devs[slot_id];
+	if (!virt_dev) {
+		xhci_dbg(xhci, "%s called with invalid slot ID %u\n",
+				__func__, slot_id);
+		return -EINVAL;
+	}
+
+	/* If device is not setup, there is no point in resetting it */
+	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->out_ctx);
+	if (GET_SLOT_STATE(le32_to_cpu(slot_ctx->dev_state)) ==
+						0 /*SLOT_STATE_DISABLED*/)
+		return 0;
+
+	xhci_dbg(xhci, "Resetting device with slot ID %u\n", slot_id);
+	/* Allocate the command structure that holds the struct completion.
+	 * Assume we're in process context, since the normal device reset
+	 * process has to wait for the device anyway.  Storage devices are
+	 * reset as part of error handling, so use GFP_NOIO instead of
+	 * GFP_KERNEL.
+	 */
+	reset_device_cmd = xhci_alloc_command(xhci, true, GFP_NOIO);
+	if (!reset_device_cmd) {
+		xhci_dbg(xhci, "Couldn't allocate command structure.\n");
+		return -ENOMEM;
+	}
+
+	/* Attempt to submit the Reset Device command to the command ring */
+	spin_lock_irqsave(&xhci->lock, flags);
+	reset_device_cmd->command_trb = xhci->cmd_ring->enqueue;
+	/* Enqueue pointer can be left pointing to the link TRB,
+	 * we must handle that
+	 */
+	if ((SWAP32(reset_device_cmd->command_trb->link.control) & TRB_TYPE_BITMASK)
+			== TRB_TYPE(TRB_LINK))
+		reset_device_cmd->command_trb =
+			xhci->cmd_ring->enq_seg->next->trbs;
+
+	list_add_tail(&reset_device_cmd->cmd_list, &virt_dev->cmd_list);
+	ret = xhci_queue_reset_device(xhci, slot_id);
+	if (ret) {
+		xhci_dbg(xhci, "FIXME: allocate a command ring segment\n");
+		list_del(&reset_device_cmd->cmd_list);
+		spin_unlock_irqrestore(&xhci->lock, flags);
+		goto command_cleanup;
+	}
+	xhci_ring_cmd_db(xhci);
+	spin_unlock_irqrestore(&xhci->lock, flags);
+
+	/* Wait for the Reset Device command to finish */
+	timeleft = wait_for_completion_interruptible_timeout(
+			reset_device_cmd->completion,
+			USB_CTRL_SET_TIMEOUT);
+	if (timeleft <= 0) {
+		xhci_warn(xhci, "%s while waiting for reset device command\n",
+				timeleft == 0 ? "Timeout" : "Signal");
+		spin_lock_irqsave(&xhci->lock, flags);
+		/* The timeout might have raced with the event ring handler, so
+		 * only delete from the list if the item isn't poisoned.
+		 */
+		if (reset_device_cmd->cmd_list.next != LIST_POISON1)
+			list_del(&reset_device_cmd->cmd_list);
+		spin_unlock_irqrestore(&xhci->lock, flags);
+		ret = -ETIME;
+		goto command_cleanup;
+	}
+
+	/* The Reset Device command can't fail, according to the 0.95/0.96 spec,
+	 * unless we tried to reset a slot ID that wasn't enabled,
+	 * or the device wasn't in the addressed or configured state.
+	 */
+	ret = reset_device_cmd->status;
+	switch (ret) {
+	case COMP_EBADSLT: /* 0.95 completion code for bad slot ID */
+	case COMP_CTX_STATE: /* 0.96 completion code for same thing */
+		xhci_warn(xhci, "Can't reset device (slot ID %u) in %s state\n",
+				slot_id,
+				xhci_get_slot_state(xhci, virt_dev->out_ctx));
+		xhci_info(xhci, "Not freeing device rings.\n");
+		/* Don't treat this as an error.  May change my mind later. */
+		ret = 0;
+		goto command_cleanup;
+	case COMP_SUCCESS:
+		xhci_warn(xhci, "Successful reset device command.\n");
+		break;
+	default:
+		//if (xhci_is_vendor_info_code(xhci, ret))
+		//	break;
+		xhci_warn(xhci, "Unknown completion code %u for "
+				"reset device command.\n", ret);
+		ret = -EINVAL;
+		goto command_cleanup;
+	}
+
+	/* Everything but endpoint 0 is disabled, so free or cache the rings. */
+	last_freed_endpoint = 1;
+	for (i = 1; i < 31; ++i) {
+		if (!virt_dev->eps[i].ring)
+			continue;
+			xhci_warn(xhci, "reset_dev:free ring#%u=%p\n",i,virt_dev->eps[i].ring);
+		xhci_ring_free(xhci, virt_dev->eps[i].ring);
+		virt_dev->eps[i].ring = NULL;
+		last_freed_endpoint = i;
+	}
+	xhci_dbg(xhci, "Output context after successful reset device cmd:\n");
+	xhci_dbg_ctx(xhci, virt_dev->out_ctx, last_freed_endpoint);
+	ret = 0;
+
+command_cleanup:
+	xhci_free_command(xhci, reset_device_cmd);
+	return ret;
+}
+
+/* At this point, the struct usb_device is about to go away, the device has
  * disconnected, and all traffic has been stopped and the endpoints have been
  * disabled.  Free any HC data structures associated with that device.
  */
@@ -1592,12 +1834,23 @@ int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev)
 		return -EINVAL;
 	}
 
+/* -- 20140828 AVM/WK XHCI patches from newer kernel --*/
 	virt_dev = xhci->devs[udev->slot_id];
+	slot_ctx = xhci_get_slot_ctx(xhci, virt_dev->in_ctx);
+
 
 	/* If this is a Set Address to an unconfigured device, setup ep 0 */
-	if (!udev->config)
+	if (!slot_ctx->dev_info)
 		xhci_setup_addressable_virt_dev(xhci, udev);
-	/* Otherwise, assume the core has the device configured how it wants */
+	/* Otherwise, update the control endpoint ring enqueue pointer. */
+	else
+		xhci_copy_ep0_dequeue_into_input_ctx(xhci, udev);
+		
+	ctrl_ctx = xhci_get_input_control_ctx(xhci, virt_dev->in_ctx);
+	ctrl_ctx->add_flags = cpu_to_le32(SLOT_FLAG | EP0_FLAG);
+	ctrl_ctx->drop_flags = 0;
+	
+		
 	xhci_dbg(xhci, "Slot ID %d Input Context:\n", udev->slot_id);
 	xhci_dbg_ctx(xhci, virt_dev->in_ctx, 2);
 
@@ -1767,7 +2020,6 @@ int xhci_update_hub_device(struct usb_hcd *hcd, struct usb_device *hdev,
 int xhci_get_frame(struct usb_hcd *hcd)
 {
 	struct xhci_hcd *xhci = hcd_to_xhci(hcd);
-
 	/* EHCI mods by the periodic size.  Why? */
 	return xhci_readl(xhci, &xhci->run_regs->microframe_index) >> 3;
 }
@@ -1781,14 +2033,30 @@ static int __init xhci_hcd_init(void)
 #ifdef CONFIG_PCI
 	int retval = 0;
 
+#ifdef CONFIG_VR9
+	retval = ifx_gpio_register(IFX_GPIO_MODULE_USB);
+	if (retval < 0) {
+		printk(KERN_ERR "Problem registering GPIO module.");
+		return retval;
+	}	
+	retval = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_usb_power_enable", &usb_power_gpio, NULL);
+	if (retval < 0) {
+		printk(KERN_DEBUG "Problem getting GPIO pin.");
+		ifx_gpio_deregister(IFX_GPIO_MODULE_USB);
+		return retval;
+	}
+
+#endif
 	retval = xhci_register_pci();
 
 	if (retval < 0) {
 		printk(KERN_DEBUG "Problem registering PCI driver.");
+#ifdef CONFIG_VR9
+		ifx_gpio_deregister(IFX_GPIO_MODULE_USB);
+#endif
 		return retval;
 	}
 #endif
-
 	/*
 	 * Check the compiler generated sizes of structures that must be laid
 	 * out in specific ways for hardware access.
@@ -1815,6 +2083,9 @@ static void __exit xhci_hcd_cleanup(void)
 {
 #ifdef CONFIG_PCI
 	xhci_unregister_pci();
+#ifdef CONFIG_VR9
+	ifx_gpio_deregister(IFX_GPIO_MODULE_USB);
+#endif
 #endif
 }
 module_exit(xhci_hcd_cleanup);

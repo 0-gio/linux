@@ -175,6 +175,12 @@ int mcfw_multicast_forward_ethernet_add(int sourceid,
 									    unsigned short pppoesid,
 										void *iface);
 
+#ifdef CONFIG_AVM_PA
+#define MCFW_SET_AVM_PA_DEV_INFO
+int mcfw_set_avm_pa_dev_info(int id, struct avm_pa_dev_info *devinfo);
+#endif
+
+
 /*
  * returns:
  *   0 - not handled

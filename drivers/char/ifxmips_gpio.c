@@ -74,8 +74,11 @@
  */
 #include <ifx_types.h>
 #include <ifx_regs.h>
+#include <ifx_pmu.h>
+#include <ifxmips_pmu_reg.h>
 #include <common_routines.h>
 #include "ifxmips_gpio.h"
+#include "ifxmips_ledc.h"
 
 /*
  * ####################################
@@ -216,6 +219,8 @@ static struct proc_dir_entry* g_gpio_dir = NULL;
 static struct proc_dir_entry* g_gpio_slewrate_dir = NULL;
 
 
+static unsigned int ifx_gpio_shift_regs = 0;
+
 
 /*
  * ####################################
@@ -223,6 +228,7 @@ static struct proc_dir_entry* g_gpio_slewrate_dir = NULL;
  * ####################################
  */
 
+static int ifx_gpio_pin_reserve_nolock(int pin, int module_id);
 
 static int ifx_gpio_open(struct inode *inode, struct file *filep)
 {
@@ -344,6 +350,9 @@ static int ifx_gpio_ioctl(struct inode *inode, struct file *filp, unsigned int c
             int i;
 
             ret = copy_from_user((void *)&config, (void *)arg, sizeof(config));
+            if(IFX_GPIO_PIN_IS_SHIFT_PIN(config.pin)) {
+                break;
+            }
             if ( ret == IFX_SUCCESS ) {
                 config.module_id |= GPIO_PIN_STATUS_APP_MASK;
                 for ( bit = IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET, i = 0; bit <= IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR; bit <<= 1, i++ )
@@ -757,7 +766,7 @@ static int proc_write_module(struct file *file, const char *buf, unsigned long c
     int colon = 1;
 
     unsigned int cmd = 0;
-    char *str_cmd[] = {"register", "reg", "deregister", "dereg", "unreg"};
+    char *str_cmd[] = {"register", "reg", "deregister", "dereg", "unreg", "modify"};
 #define PROC_GPIO_REGISTER_MODULE       1
 #define PROC_GPIO_DEREGISTER_MODULE     2
     unsigned int str_to_cmd_map[] = {PROC_GPIO_REGISTER_MODULE, PROC_GPIO_REGISTER_MODULE, PROC_GPIO_DEREGISTER_MODULE, PROC_GPIO_DEREGISTER_MODULE, PROC_GPIO_DEREGISTER_MODULE};
@@ -774,6 +783,43 @@ static int proc_write_module(struct file *file, const char *buf, unsigned long c
     local_buf[len] = 0;
 
     p1 = local_buf;
+
+    if(buf == strstr(buf, "modify")) {
+#define SKIP_SPACES(p) while((p) && *(p) && ((*(p) == ' ') || (*(p) == '\t'))) (p)++;
+        int gpionmb, dir, altsel, port, pin;
+        buf += sizeof("modify") -1;
+        /*--- <gpionmb> <dir> <altsel> ---*/
+        SKIP_SPACES(buf); 
+        sscanf(buf, "%d %d %d", &gpionmb, &dir, &altsel);
+        port = gpionmb / 16;
+        pin  = gpionmb % 16;
+
+        if(port < 4) {
+            if ( g_gpio_port_priv[port].reg.gpio_dir ) {
+                if(dir){
+                    IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_dir); /*--- out---*/
+                } else { 
+                    IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_dir); /*--- in ---*/
+                }
+            }
+            if ( g_gpio_port_priv[port].reg.gpio_altsel0 ) {
+                if(altsel & 0x1) {
+                    IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_altsel0); /*--- set  ---*/
+                } else {
+                    IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_altsel0); /*--- clear ---*/
+                }
+            }
+            if ( g_gpio_port_priv[port].reg.gpio_altsel1 ) {
+                if(altsel & 0x2) {
+                    IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_altsel1); /*--- set  ---*/
+                } else {
+                    IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_altsel1); /*--- clear ---*/
+                }
+            }
+            printk("set P%x.%d: %s altsel=%x\n", port, pin, dir ? "out" : "in", altsel & 0x3);
+        }
+        return count;
+    }
     while ( get_token(&p1, &p2, &len, &colon) )
     {
         for ( i = 0; i < NUM_ENTITY(str_cmd); i++ )
@@ -805,6 +851,7 @@ PROC_WRITE_MODULE_CONTINUE_LOOP:
     if ( !cmd ) {
         printk("Usage:\n");
         printk("  echo <register|deregister> <module name> > /proc/driver/ifx_gpio/module\n");
+        printk("  echo modify gpionr dir altsel > /proc/driver/ifx_gpio/module\n");
         printk("Module Name List:\n");
         for ( i = IFX_GPIO_MODULE_MIN + 1; i < NUM_ENTITY(g_gpio_module_name); i++ )
             printk("  %s\n", g_gpio_module_name[i]);
@@ -888,7 +935,7 @@ static int proc_read_slewrate(char *buf, char **start, off_t offset, int count, 
 
 static int proc_write_slewrate(struct file *file, const char *buf, unsigned long count, void *data)
 {
-    char local_buf[2048];
+    char local_buf[1024];
     int len;
     char *p1, *p2;
     int colon = 1;
@@ -1048,6 +1095,108 @@ static inline void ifx_gpio_early_register(void)
 }
 
 
+/*------------------------------------------------------------------------------------------*\
+ * dump shift registers
+\*------------------------------------------------------------------------------------------*/
+#if 0
+static void avm_dump_shift_registers(const char *prefix)
+{
+    printk("[%s] LED_CON0 - 0x%08x\n", prefix, IFX_REG_R32(IFX_LED_CON0));
+    printk("[%s] LED_CON1 - 0x%08x\n", prefix, IFX_REG_R32(IFX_LED_CON1));
+    printk("[%s] LED_CPU0 - 0x%08x\n", prefix, IFX_REG_R32(IFX_LED_CPU0));
+    printk("[%s] LED_CPU1 - 0x%08x\n", prefix, IFX_REG_R32(IFX_LED_CPU1));
+    printk("[%s] LED_AR   - 0x%08x\n", prefix, IFX_REG_R32(IFX_LED_AR));
+    printk("[%s] GPIO_P0_ALTSEL0 - 0x%08x\n", prefix, IFX_REG_R32(IFX_GPIO_P0_ALTSEL0));
+    printk("[%s] GPIO_P0_ALTSEL1 - 0x%08x\n", prefix, IFX_REG_R32(IFX_GPIO_P0_ALTSEL1));
+    printk("[%s] GPIO_P0_DIR     - 0x%08x\n", prefix, IFX_REG_R32(IFX_GPIO_P0_DIR));
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+    printk("[%s] IFX_PMU_SR      - 0x%08x\n", prefix, IFX_REG_R32(IFX_PMU_SR));
+#else
+    printk("[%s] IFX_PMU_CLKGSR1 - 0x%08x\n", prefix, IFX_REG_R32(IFX_PMU_CLKGSR1));
+#endif
+    /*--- printk("[%s] RESET_STAT      - 0x%08x\n", prefix, IFX_REG_R32(IFX_RCU_RST_STAT)); ---*/
+    /*--- printk("[%s] RESET_STAT2     - 0x%08x\n", prefix, IFX_REG_R32(IFX_RCU_RST_STAT2)); ---*/
+}
+#endif
+
+/*------------------------------------------------------------------------------------------*\
+ * Config shift register
+\*------------------------------------------------------------------------------------------*/
+void avm_shift_reg_config(int pin) {
+    unsigned long sys_flags;
+
+    static unsigned int shift_reg_pmu_enabled = 0;
+
+    /*--- get shift-number ---*/
+    pin &= (IFX_GPIO_PIN_NUMBER_PER_PORT - 1);
+
+    if(ifx_gpio_shift_regs & 0xff) {
+        /*--- lowest shift register group already registered ---*/
+        ifx_gpio_shift_regs |= 1 << pin;
+        /*--- printk(KERN_ERR "     already registered (0x%x)\n", ifx_gpio_shift_regs); ---*/
+        return;
+    }
+
+    /*--- first set shift reg gpios to function ---*/
+    if(ifx_gpio_register(IFX_GPIO_MODULE_SHIFT_REG) == IFX_ERROR) {
+        printk(KERN_ERR "[%s] Error: failed setting shift reg GPIOs to function mode\n", __FUNCTION__);
+        return;
+    }
+
+    ifx_gpio_shift_regs |= 1 << pin;
+
+    if(shift_reg_pmu_enabled == 0) {
+        int i;
+        /*--- LEDC_PMU_SETUP(IFX_PMU_ENABLE); ---*/
+        shift_reg_pmu_enabled = 1;
+        spin_lock_irqsave(&g_gpio_lock, sys_flags);
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+        IFX_REG_W32_MASK(0, 1 << 11, IFX_PMU_PWDCR);
+#else
+        IFX_REG_W32_MASK(1 << 11, 1 << 11, IFX_PMU_CLKGCR1_A);
+#endif
+        spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
+        for(i = 0; i < 1000; i++) i = (i*2+1)/2+1;
+    }
+
+
+    spin_lock_irqsave(&g_gpio_lock, sys_flags);
+
+    /*--- IFX_REG_W32(0, IFX_LED_CON0); ---*/
+    IFX_REG_W32(1 << 26, IFX_LED_CON0); /* faling edge data clock */
+    /*--- IFX_REG_W32(1 << 18, IFX_LED_CON1); ---*/  /* set Data Offset to 1 */
+    IFX_REG_W32(0, IFX_LED_CON1);  /* set Data Offset to 0 */
+    IFX_REG_W32(0, IFX_LED_AR);   /* CPU0 hat Zugriff auf LEDs */
+
+    /*--- single store mode ---*/
+    LED_CON1_UPDATE_SRC_SET(0);
+
+    /*--- LED_CON1_CLOCK_STORE_SET(0); ---*/
+    /*--- LED_CON1_FPIS_SET(0); ---*/
+    /*--- LED_CON1_DATA_OFFSET_SET(0); ---*/
+
+    /*--- enable lowest shift register group (0..7) ---*/
+    LED_CON1_GROUP_SET(LED_CON1_GROUP0 /* | LED_CON1_GROUP1 | LED_CON1_GROUP2 */ );
+
+    spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
+}
+
+/*
+ * AVM/TKL: helper function to fetch owning module ID for a pin
+ */
+static unsigned int ifx_gpio_pin_get_status(int pin)
+{
+    int port;
+    int module_id = IFX_GPIO_MODULE_MAX;
+
+    if(g_max_pin_id >= 0 && pin >= 0 && pin <= g_max_pin_id){
+        GPIO_FUNC_PIN_ID_BREAKDOWN(pin, port, pin);
+
+        module_id = g_gpio_port_priv[port].pin_status[pin];
+    }
+
+    return module_id;
+}
 
 /*
  * ####################################
@@ -1090,18 +1239,103 @@ int ifx_gpio_register(int module_id)
     struct ifx_gpio_ioctl_pin_config *p = g_board_gpio_pin_map;
     int tmp_module_id = module_id & (GPIO_PIN_STATUS_MODULE_ID_MASK | IFX_GPIO_MODULE_EARLY_REGISTER);
     int early_register_mask = (module_id & IFX_GPIO_MODULE_EARLY_REGISTER) ? ~0 : ~IFX_GPIO_MODULE_EARLY_REGISTER;
-    int p_module_id;
+    int p_module_id, owner;
 
     int ret;
-    unsigned int bit;
-    int i;
+    unsigned int bit, pin_status;
+    int i, all_free;
+    unsigned long sys_flags;
 
+    /*
+     * AVM/TKL: changed function to first check if a module's pins are either all available or
+     *          already owned by the module to be registered. The original function would
+     *          abort and deconfigure all the pins if the same module was registered twice.
+     *          Ugly code, but it works.
+     */
+
+    /*
+     * until ifx_gpio_pre_init() is done, reservation is a no-op, so we don't even try
+     */
+    if(g_max_pin_id >= 0){
+
+        /*
+         * make sure that checking for availability and reservation are atomic
+         */
+        spin_lock_irqsave(&g_gpio_lock, sys_flags);
+
+        /*
+         * first we check if the module's pins are either available or are already
+         * owned by the module
+         */
+        p = g_board_gpio_pin_map;
+        all_free = 1;
+        ret = IFX_SUCCESS;
+        while(p->module_id != IFX_GPIO_PIN_AVAILABLE){
+            p_module_id = p->module_id & early_register_mask;
+            if(tmp_module_id == p_module_id && !IFX_GPIO_PIN_IS_SHIFT_PIN(p->pin)){
+                owner = ifx_gpio_pin_get_status(p->pin) & GPIO_PIN_STATUS_MODULE_ID_MASK;
+                if(owner != IFX_GPIO_PIN_AVAILABLE && owner != (module_id & GPIO_PIN_STATUS_MODULE_ID_MASK)){
+                    all_free = 0;
+                    break;
+                }
+            }
+
+            ++p;
+        }
+
+        /*
+         * if all pins are available, reserve them
+         */
+        if(all_free){
+            p = g_board_gpio_pin_map;
+
+            while(p->module_id != IFX_GPIO_PIN_AVAILABLE && ret == IFX_SUCCESS){
+                p_module_id = p->module_id & early_register_mask;
+                if(tmp_module_id == p_module_id && !IFX_GPIO_PIN_IS_SHIFT_PIN(p->pin)){
+                    ret = ifx_gpio_pin_reserve_nolock(p->pin, module_id);
+                }
+
+                ++p;
+            }
+        }
+        spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
+
+        /*
+         * at least one pin was already reserved by some other module. Abort.
+         */
+        if(all_free == 0){
+            pin_status = ifx_gpio_pin_get_status(p->pin);
+            err("Pin ID %d has been reserved by module %s from %s!",
+                p->pin,
+                g_gpio_module_name[pin_status & GPIO_PIN_STATUS_MODULE_ID_MASK],
+                (pin_status & GPIO_PIN_STATUS_APP_MASK) ? "user level application" : ((pin_status & IFX_GPIO_MODULE_EARLY_REGISTER) ? "kernel init" : "kernel module"));
+
+            return IFX_ERROR;
+        }
+
+        /*
+         * something went wrong during registration. Since we checked the availability
+         * of all pins beforehand, we can free up all pins without pulling the rug from under
+         * some other module's feet.
+         */
+        if(ret != IFX_SUCCESS){
+            goto IFX_GPIO_REGISTER_FAIL;
+        }
+    }
+
+    /*
+     * finally, set up all the pins' configurations
+     */
+    p = g_board_gpio_pin_map;
     while ( p->module_id != IFX_GPIO_PIN_AVAILABLE ) {
         p_module_id = p->module_id & early_register_mask;
         if ( tmp_module_id == p_module_id ) {
-            ret = ifx_gpio_pin_reserve(p->pin, module_id);
-            if ( ret != IFX_SUCCESS )
-                goto IFX_GPIO_REGISTER_FAIL;
+            if(IFX_GPIO_PIN_IS_SHIFT_PIN(p->pin)) {
+                avm_shift_reg_config(p->pin);
+                p++;
+                continue;
+            }
+
             for ( bit = IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET, i = 0; bit <= IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR; bit <<= 1, i++ )
                 if ( (p->config & bit) ) {
                     ret = func[i](p->pin, module_id);
@@ -1149,6 +1383,40 @@ int ifx_gpio_deregister(int module_id)
 }
 EXPORT_SYMBOL(ifx_gpio_deregister);
 
+/*
+ * AVM/TKL: moved function logic without spinlocking from ifx_gpio_pin_reserve() here
+ */
+static int ifx_gpio_pin_reserve_nolock(int pin, int module_id)
+{
+    int port;
+
+    if ( g_max_pin_id >= 0 ) {
+        GPIO_FUNC_PIN_ID_CHECK(pin);
+        GPIO_FUNC_MODULE_ID_CHECK(module_id);
+        GPIO_FUNC_PIN_ID_BREAKDOWN(pin, port, pin);
+
+        if (  (g_gpio_port_priv[port].pin_status[pin] == IFX_GPIO_PIN_AVAILABLE)
+            ||((g_gpio_port_priv[port].pin_status[pin] & GPIO_PIN_STATUS_MODULE_ID_MASK) == (module_id & GPIO_PIN_STATUS_MODULE_ID_MASK)) )
+        {
+            g_gpio_port_priv[port].pin_status[pin] = module_id;
+            return IFX_SUCCESS;
+        } else {
+            module_id = g_gpio_port_priv[port].pin_status[pin];
+        }
+    } else {
+        //GPIO_FUNC_PIN_ID_BREAKDOWN(pin, port, pin);
+        //g_gpio_port_priv[port].pin_status[pin] = module_id;
+        return IFX_SUCCESS;
+    }
+
+    err("Pin ID %d (port %d, pin %d) has been reserved by module %s from %s!",
+        IFX_GPIO_PIN_ID(port, pin), port, pin,
+        g_gpio_module_name[module_id & GPIO_PIN_STATUS_MODULE_ID_MASK],
+        (module_id & GPIO_PIN_STATUS_APP_MASK) ? "user level application" : ((module_id & IFX_GPIO_MODULE_EARLY_REGISTER) ? "kernel init" : "kernel module"));
+
+    return IFX_ERROR;
+}
+
 /*!
   \fn       int ifx_gpio_pin_reserve(int pin, int module_id)
   \brief    Reserve pin for usage.
@@ -1164,36 +1432,14 @@ EXPORT_SYMBOL(ifx_gpio_deregister);
 */
 int ifx_gpio_pin_reserve(int pin, int module_id)
 {
-    int port;
+    int status;
     unsigned long sys_flags;
 
-    if ( g_max_pin_id >= 0 ) {
-        GPIO_FUNC_PIN_ID_CHECK(pin);
-        GPIO_FUNC_MODULE_ID_CHECK(module_id);
-        GPIO_FUNC_PIN_ID_BREAKDOWN(pin, port, pin);
+    spin_lock_irqsave(&g_gpio_lock, sys_flags);
+    status = ifx_gpio_pin_reserve_nolock(pin, module_id);
+    spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
 
-        spin_lock_irqsave(&g_gpio_lock, sys_flags);
-        if ( g_gpio_port_priv[port].pin_status[pin] == IFX_GPIO_PIN_AVAILABLE ) {
-            g_gpio_port_priv[port].pin_status[pin] = module_id;
-            spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
-            return IFX_SUCCESS;
-        }
-        else
-            module_id = g_gpio_port_priv[port].pin_status[pin];
-        spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
-    }
-    else {
-        //GPIO_FUNC_PIN_ID_BREAKDOWN(pin, port, pin);
-        //g_gpio_port_priv[port].pin_status[pin] = module_id;
-        return IFX_SUCCESS;
-    }
-
-    err("Pin ID %d (port %d, pin %d) has been reserved by module %s from %s!",
-        IFX_GPIO_PIN_ID(port, pin), port, pin,
-        g_gpio_module_name[module_id & GPIO_PIN_STATUS_MODULE_ID_MASK],
-        (module_id & GPIO_PIN_STATUS_APP_MASK) ? "user level application" : ((module_id & IFX_GPIO_MODULE_EARLY_REGISTER) ? "kernel init" : "kernel module"));
-
-    return IFX_ERROR;
+    return status;
 }
 EXPORT_SYMBOL(ifx_gpio_pin_reserve);
 
@@ -1439,6 +1685,31 @@ int ifx_gpio_dir_in_set(int pin, int module_id)
 }
 EXPORT_SYMBOL(ifx_gpio_dir_in_set);
 
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+int avm_set_shift_val(int pin, int value) {
+    unsigned long sys_flags;
+    int i;
+
+    pin &= (IFX_GPIO_PIN_NUMBER_PER_PORT - 1);
+
+    /*--- spin_lock_irqsave(&g_gpio_lock, sys_flags); ---*/
+    LED_CPU0_LEDn_ON_SET(pin, value);
+    /*--- spin_unlock_irqrestore(&g_gpio_lock, sys_flags); ---*/
+
+    if ( LED_CON1_UPDATE_SRC != 0x00 )
+        return IFX_SUCCESS; /* kein single store mode => nicht weiter zu tun */
+
+    spin_lock_irqsave(&g_gpio_lock, sys_flags);
+    for ( i = 1000; LED_CON0_SW_UPDATE && i > 0; i-- );  /* prevent conflict of two consecutive updates */
+    LED_CON0_SW_UPDATE_SET(1);
+    spin_unlock_irqrestore(&g_gpio_lock, sys_flags);
+
+    return i == 0 ? IFX_ERROR : IFX_SUCCESS;
+}
+
+
 /*!
   \fn       int ifx_gpio_output_set(int pin, int module_id)
   \brief    Configure given pin to output 1 (high level).
@@ -1454,6 +1725,10 @@ EXPORT_SYMBOL(ifx_gpio_dir_in_set);
  */
 int ifx_gpio_output_set(int pin, int module_id)
 {
+    if(IFX_GPIO_PIN_IS_SHIFT_PIN(pin)) {
+        return avm_set_shift_val(pin, 1);
+    }
+
     GPIO_FUNC_OPR(
         if ( g_gpio_port_priv[port].reg.gpio_out )
             IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_out);
@@ -1461,6 +1736,84 @@ int ifx_gpio_output_set(int pin, int module_id)
 }
 EXPORT_SYMBOL(ifx_gpio_output_set);
 
+/*--------------------------------------------------------------------------------*\
+ * You have to know what you do!
+ * take it only for special use in yield !
+ * do not call with function outside yield without disabled irqs!
+\*--------------------------------------------------------------------------------*/
+void ifx_gpio_fastoutput_in_yield(int gpio, int val) {
+    unsigned int pin, port;
+
+    pin  = gpio & 0xF;
+    port = gpio >> 4;
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
+    if(val) {
+        IFX_REG_W32_MASK(0, 1 << pin, g_gpio_port_priv[port].reg.gpio_out);
+    } else {
+        IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_out);
+    }
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
+}
+EXPORT_SYMBOL(ifx_gpio_fastoutput_in_yield);
+
+#define READ_GPIO_VALUE(gpio_reg, _pin, _port, shift)  (IFX_REG_R32(g_gpio_port_priv[_port].reg.gpio_reg) & (0x1 << _pin)) ? (1 << shift) : 0
+#define WRITE_GPIO_VALUE(gpio_reg, _pin, _port, status, shift) {\
+                unsigned int val = IFX_REG_R32(g_gpio_port_priv[_port].reg.gpio_reg); \
+                if(status & (1 << shift)) val |= (1 << _pin);  else val &= ~(1 << _pin); \
+                IFX_REG_W32(val, g_gpio_port_priv[_port].reg.gpio_reg); }
+/*--------------------------------------------------------------------------------*\
+ * function for quick save of GPIO-Configuration in yield
+ * do not call with function outside yield without disabled irqs!
+ * include_output: inklusive OUTPUT-Status 
+ * ret: summarized config of gpio
+\*--------------------------------------------------------------------------------*/
+unsigned int ifx_gpio_save_gpio_config(int gpio, int include_output) {
+    unsigned int val = 0;
+    unsigned int pin, port;
+
+    pin  = gpio & 0xF;
+    port = gpio >> 4;
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
+    if(include_output) {
+        val |= 0x1;
+        val |= READ_GPIO_VALUE(gpio_out,   pin, port, 1);
+    }
+    val |=  READ_GPIO_VALUE(gpio_dir,      pin, port, 2);
+    val |=  READ_GPIO_VALUE(gpio_altsel0,  pin, port, 3);
+    val |=  READ_GPIO_VALUE(gpio_altsel1,  pin, port, 4);
+    val |=  READ_GPIO_VALUE(gpio_puden,    pin, port, 5);
+    val |=  READ_GPIO_VALUE(gpio_pudsel,   pin, port, 6);
+    val |=  READ_GPIO_VALUE(gpio_od,       pin, port, 7);
+    val |=  READ_GPIO_VALUE(gpio_stoff,    pin, port, 8);
+    
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
+    return val;
+}
+EXPORT_SYMBOL(ifx_gpio_save_gpio_config);
+/*--------------------------------------------------------------------------------*\
+ * function for quick change of GPIO-Configuration in yield
+ * do not call with function outside yield without disabled irqs!
+\*--------------------------------------------------------------------------------*/
+void ifx_gpio_restore_gpio_config(int gpio, unsigned int config) {
+    unsigned int pin, port;
+
+    pin  = gpio & 0xF;
+    port = gpio >> 4;
+    __raw_spin_lock(&g_gpio_lock.raw_lock);
+    if(config & 0x1) {
+        WRITE_GPIO_VALUE(gpio_out,  pin, port, config, 1);
+    }
+    WRITE_GPIO_VALUE(gpio_dir,      pin, port, config, 2);
+    WRITE_GPIO_VALUE(gpio_altsel0,  pin, port, config, 3);
+    WRITE_GPIO_VALUE(gpio_altsel1,  pin, port, config, 4);
+    WRITE_GPIO_VALUE(gpio_puden,    pin, port, config, 5);
+    WRITE_GPIO_VALUE(gpio_pudsel,   pin, port, config, 6);
+    WRITE_GPIO_VALUE(gpio_od,       pin, port, config, 7);
+    WRITE_GPIO_VALUE(gpio_stoff,    pin, port, config, 8);
+
+    __raw_spin_unlock(&g_gpio_lock.raw_lock);
+}
+EXPORT_SYMBOL(ifx_gpio_restore_gpio_config);
 /*!
   \fn       int ifx_gpio_output_clear(int pin, int module_id)
   \brief    Configure given pin to output 0 (low level).
@@ -1476,6 +1829,10 @@ EXPORT_SYMBOL(ifx_gpio_output_set);
  */
 int ifx_gpio_output_clear(int pin, int module_id)
 {
+    if(IFX_GPIO_PIN_IS_SHIFT_PIN(pin)) {
+        return avm_set_shift_val(pin, 0);
+    }
+
     GPIO_FUNC_OPR(
         if ( g_gpio_port_priv[port].reg.gpio_out )
             IFX_REG_W32_MASK(1 << pin, 0, g_gpio_port_priv[port].reg.gpio_out);
@@ -1608,10 +1965,16 @@ EXPORT_SYMBOL(ifx_gpio_altsel1_clear);
 static int __init ifx_gpio_pre_init(void)
 {
     int max_port;
+    char ver_str[128] = {0};
 
     spin_lock_init(&g_gpio_lock);
     max_port = NUM_ENTITY(g_gpio_port_priv);
     g_max_pin_id = (max_port - 1) * IFX_GPIO_PIN_NUMBER_PER_PORT + g_gpio_port_priv[max_port - 1].pin_num - 1;
+
+    ifx_gpio_early_register();
+
+    ifx_gpio_version(ver_str);
+    printk(KERN_INFO "%s", ver_str);
 
     return 0;
 }
@@ -1628,7 +1991,6 @@ static int __init ifx_gpio_pre_init(void)
 static int __init ifx_gpio_init(void)
 {
     int ret;
-    char ver_str[128] = {0};
 
     /* register port device */
     ret = register_chrdev(IFX_GPIO_MAJOR, "ifx_gpio", &g_gpio_fops);
@@ -1638,11 +2000,6 @@ static int __init ifx_gpio_init(void)
     }
 
     proc_file_create();
-
-    ifx_gpio_early_register();
-
-    ifx_gpio_version(ver_str);
-    printk(KERN_INFO "%s", ver_str);
 
     return IFX_SUCCESS;
 }

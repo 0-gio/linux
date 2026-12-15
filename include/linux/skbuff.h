@@ -568,6 +568,9 @@ struct sk_buff {
 #ifdef CONFIG_GENERIC_CONNTRACK
 	struct generic_ct *generic_ct;
 #endif
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
+    void *last_user;
+#endif
     void *destructor_info;
 
 	__u32			mark;
@@ -624,6 +627,14 @@ static inline struct rtable *skb_rtable(const struct sk_buff *skb)
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
 extern int skb_save_cb(struct sk_buff *skb);
 extern int skb_restore_cb(struct sk_buff *skb);
+#endif
+#ifdef CONFIG_NET_DEBUG_SKBUFF_LEAK
+static inline void skb_track_caller(struct sk_buff *skb)
+{
+	skb->last_user = __builtin_return_address(0);
+}
+#else
+#define	skb_track_caller(skb)	do { } while (0)
 #endif
 
 extern void kfree_skb(struct sk_buff *skb);
@@ -1047,6 +1058,7 @@ static inline void __skb_insert(struct sk_buff *newsk,
 				struct sk_buff *prev, struct sk_buff *next,
 				struct sk_buff_head *list)
 {
+	skb_track_caller(newsk);
 	newsk->next = next;
 	newsk->prev = prev;
 	next->prev  = prev->next = newsk;
@@ -1201,6 +1213,7 @@ static inline void __skb_unlink(struct sk_buff *skb, struct sk_buff_head *list)
 {
 	struct sk_buff *next, *prev;
 
+	skb_track_caller(skb);
 	list->qlen--;
 	next	   = skb->next;
 	prev	   = skb->prev;
@@ -1401,6 +1414,7 @@ static inline int skb_tailroom(const struct sk_buff *skb)
  */
 static inline void skb_reserve(struct sk_buff *skb, int len)
 {
+	skb_track_caller(skb);
 	skb->data += len;
 	skb->tail += len;
 }
@@ -1513,6 +1527,16 @@ static inline void skb_set_mac_header(struct sk_buff *skb, const int offset)
 	skb->mac_header = skb->data + offset;
 }
 #endif /* NET_SKBUFF_DATA_USES_OFFSET */
+
+static inline void skb_mac_header_rebuild(struct sk_buff *skb)
+{
+	if (skb_mac_header_was_set(skb)) {
+		const unsigned char *old_mac = skb_mac_header(skb);
+
+		skb_set_mac_header(skb, -skb->mac_len);
+		memmove(skb_mac_header(skb), old_mac, skb->mac_len);
+	}
+}
 
 static inline int skb_transport_offset(const struct sk_buff *skb)
 {
@@ -1635,6 +1659,7 @@ static inline void pskb_trim_unique(struct sk_buff *skb, unsigned int len)
  */
 static inline void skb_orphan(struct sk_buff *skb)
 {
+	skb_track_caller(skb);
 	if (skb->destructor)
 		skb->destructor(skb);
 	skb->destructor = NULL;
@@ -2072,6 +2097,7 @@ static inline void skb_get_timestampns(const struct sk_buff *skb,
 static inline void __net_timestamp(struct sk_buff *skb)
 {
 	skb->tstamp = ktime_get_real();
+	skb_track_caller(skb);
 }
 
 static inline ktime_t net_timedelta(ktime_t t)

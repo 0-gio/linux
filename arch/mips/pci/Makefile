@@ -25,6 +25,8 @@ endif
 obj-$(CONFIG_MACH_AR724x)	+= fixup-ath.o ops-ath.o pci-ath.o
 obj-$(CONFIG_MACH_AR934x)	+= fixup-ath.o ops-ath.o pci-ath.o
 obj-$(CONFIG_MACH_QCA955x)	+= fixup-ath.o ops-ath.o pci-ath.o
+obj-$(CONFIG_MACH_QCA953x)      += fixup-ath.o ops-ath.o pci-ath.o
+obj-$(CONFIG_MACH_QCA956x)	+= fixup-ath.o ops-ath.o pci-ath.o
 obj-$(CONFIG_MACH_AR7100)   += fixup-ar7100.o ops-ar7100.o pci-ar7100.o
 
 #

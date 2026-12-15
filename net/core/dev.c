@@ -997,6 +997,7 @@ rollback:
  */
 int dev_set_alias(struct net_device *dev, const char *alias, size_t len)
 {
+    char *new_ifalias;
 	ASSERT_RTNL();
 
 	if (len >= IFALIASZ)
@@ -1010,9 +1011,10 @@ int dev_set_alias(struct net_device *dev, const char *alias, size_t len)
 		return 0;
 	}
 
-	dev->ifalias = krealloc(dev->ifalias, len + 1, GFP_KERNEL);
-	if (!dev->ifalias)
+	new_ifalias= krealloc(dev->ifalias, len + 1, GFP_KERNEL);
+	if (!new_ifalias)
 		return -ENOMEM;
+    dev->ifalias = new_ifalias;
 
 	strlcpy(dev->ifalias, alias, len+1);
 	return len;
@@ -1165,6 +1167,7 @@ int dev_open(struct net_device *dev)
 		/*
 		 *	... and announce new interface.
 		 */
+		add_device_randomness(dev->dev_addr, dev->addr_len);
 		call_netdevice_notifiers(NETDEV_UP, dev);
 	}
 
@@ -1369,6 +1372,12 @@ int call_netdevice_notifiers(unsigned long val, struct net_device *dev)
 {
 	return raw_notifier_call_chain(&netdev_chain, val, dev);
 }
+/* AVM: not exported in 2.6.32, exported since around 2.6.38
+ *
+ * commit:
+ * edf947f10074fea27fdb1730524dca59355a1c40 bridge: notify applications if address of bridge device changes
+ */
+EXPORT_SYMBOL(call_netdevice_notifiers);
 
 /* When > 0 there are consumers of rx skb time stamps */
 static atomic_t netstamp_needed = ATOMIC_INIT(0);
@@ -1925,6 +1934,8 @@ int dev_queue_xmit(struct sk_buff *skb)
 	struct Qdisc *q;
 	int rc = -ENOMEM;
 
+	skb_track_caller(skb);
+
 	/* GSO will handle the following emulations directly. */
 	if (netif_needs_gso(dev, skb))
 		goto gso;
@@ -2061,10 +2072,12 @@ int netif_rx(struct sk_buff *skb)
 {
 	struct softnet_data *queue;
 	unsigned long flags;
+
+	skb_track_caller(skb);
+
 #ifdef	CONFIG_MAPPING
 	if (skb->dev != NULL)
 #endif
-
 	/* if netpoll wants it, pretend we never saw it */
 	if (netpoll_rx(skb))
 		return NET_RX_DROP;
@@ -2181,64 +2194,12 @@ static inline int deliver_skb(struct sk_buff *skb,
 	return pt_prev->func(skb, skb->dev, pt_prev, orig_dev);
 }
 
-#if defined(CONFIG_BRIDGE) || defined (CONFIG_BRIDGE_MODULE)
-
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
+#if (defined(CONFIG_BRIDGE) || defined(CONFIG_BRIDGE_MODULE)) && \
+    (defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE))
 /* This hook is defined here for ATM LANE */
 int (*br_fdb_test_addr_hook)(struct net_device *dev,
 			     unsigned char *addr) __read_mostly;
 EXPORT_SYMBOL_GPL(br_fdb_test_addr_hook);
-#endif
-
-/*
- * If bridge module is loaded call bridging hook.
- *  returns NULL if packet was consumed.
- */
-struct sk_buff *(*br_handle_frame_hook)(struct net_bridge_port *p,
-					struct sk_buff *skb) __read_mostly;
-EXPORT_SYMBOL_GPL(br_handle_frame_hook);
-
-static inline struct sk_buff *handle_bridge(struct sk_buff *skb,
-					    struct packet_type **pt_prev, int *ret,
-					    struct net_device *orig_dev)
-{
-	struct net_bridge_port *port;
-
-	if (skb->pkt_type == PACKET_LOOPBACK ||
-	    (port = rcu_dereference(skb->dev->br_port)) == NULL)
-		return skb;
-
-	if (*pt_prev) {
-		*ret = deliver_skb(skb, *pt_prev, orig_dev);
-		*pt_prev = NULL;
-	}
-
-	return br_handle_frame_hook(port, skb);
-}
-#else
-#define handle_bridge(skb, pt_prev, ret, orig_dev)	(skb)
-#endif
-
-#if defined(CONFIG_MACVLAN) || defined(CONFIG_MACVLAN_MODULE)
-struct sk_buff *(*macvlan_handle_frame_hook)(struct sk_buff *skb) __read_mostly;
-EXPORT_SYMBOL_GPL(macvlan_handle_frame_hook);
-
-static inline struct sk_buff *handle_macvlan(struct sk_buff *skb,
-					     struct packet_type **pt_prev,
-					     int *ret,
-					     struct net_device *orig_dev)
-{
-	if (skb->dev->macvlan_port == NULL)
-		return skb;
-
-	if (*pt_prev) {
-		*ret = deliver_skb(skb, *pt_prev, orig_dev);
-		*pt_prev = NULL;
-	}
-	return macvlan_handle_frame_hook(skb);
-}
-#else
-#define handle_macvlan(skb, pt_prev, ret, orig_dev)	(skb)
 #endif
 
 #ifdef CONFIG_NET_CLS_ACT
@@ -2337,6 +2298,53 @@ void netif_nit_deliver(struct sk_buff *skb)
 }
 
 /**
+ *	netdev_rx_handler_register - register receive handler
+ *	@dev: device to register a handler for
+ *	@rx_handler: receive handler to register
+ *	@rx_handler_data: data pointer that is used by rx handler
+ *
+ *	Register a receive hander for a device. This handler will then be
+ *	called from netif_receive_skb. A negative errno code is returned
+ *	on a failure.
+ *
+ *	The caller must hold the rtnl_mutex.
+ */
+int netdev_rx_handler_register(struct net_device *dev,
+			       rx_handler_func_t *rx_handler,
+			       void *rx_handler_data)
+{
+	ASSERT_RTNL();
+
+	if (dev->rx_handler)
+		return -EBUSY;
+
+	rcu_assign_pointer(dev->rx_handler_data, rx_handler_data);
+	rcu_assign_pointer(dev->rx_handler, rx_handler);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(netdev_rx_handler_register);
+
+/**
+ *	netdev_rx_handler_unregister - unregister receive handler
+ *	@dev: device to unregister a handler from
+ *
+ *	Unregister a receive hander from a device.
+ *
+ *	The caller must hold the rtnl_mutex.
+ */
+void netdev_rx_handler_unregister(struct net_device *dev)
+{
+
+	ASSERT_RTNL();
+	rcu_assign_pointer(dev->rx_handler, NULL);
+	rcu_assign_pointer(dev->rx_handler_data, NULL);
+}
+EXPORT_SYMBOL_GPL(netdev_rx_handler_unregister);
+
+
+
+/**
  *	netif_receive_skb - process receive buffer from network
  *	@skb: buffer to process
  *
@@ -2359,6 +2367,7 @@ int netif_receive_skb(struct sk_buff *skb)
 #endif
 {
 	struct packet_type *ptype, *pt_prev;
+	rx_handler_func_t *rx_handler;
 	struct net_device *orig_dev;
 	struct net_device *null_or_orig;
 	int ret = NET_RX_DROP;
@@ -2439,10 +2448,18 @@ ncls:
 		goto out;
 	}
 
-	skb = handle_bridge(skb, &pt_prev, &ret, orig_dev);
-	if (!skb)
-		goto out;
-
+	/* Handle special case of bridge or macvlan */
+	rx_handler = rcu_dereference(skb->dev->rx_handler);
+	if (rx_handler) {
+		if (pt_prev) {
+			ret = deliver_skb(skb, pt_prev, orig_dev);
+			pt_prev = NULL;
+		}
+		skb = rx_handler(skb);
+		if (!skb)
+			goto out;
+	}
+ 
 	if (avm_recvhook && (*avm_recvhook)(skb)) {
 		/*
 		 * paket consumed by hook
@@ -2450,10 +2467,6 @@ ncls:
 		ret = NET_RX_SUCCESS;
 		goto out;
 	}
-
-	skb = handle_macvlan(skb, &pt_prev, &ret, orig_dev);
-	if (!skb)
-		goto out;
 
 	type = skb->protocol;
 	list_for_each_entry_rcu(ptype,
@@ -2702,6 +2715,7 @@ void napi_reuse_skb(struct napi_struct *napi, struct sk_buff *skb)
 {
 	__skb_pull(skb, skb_headlen(skb));
 	skb_reserve(skb, NET_IP_ALIGN - skb_headroom(skb));
+	skb->vlan_tci = 0;
 	skb->dev = napi->dev;
 	skb->iif = 0;
 
@@ -2935,7 +2949,7 @@ static void net_rx_action(struct softirq_action *h)
 		 * Allow this to run for 2 jiffies since which will allow
 		 * an average latency of 1.5/HZ.
 		 */
-		if (unlikely(budget <= 0 || time_after(jiffies, time_limit)))
+		if (unlikely(budget <= 0 || time_after_eq(jiffies, time_limit)))
 			goto softnet_break;
 
 		local_irq_enable();
@@ -4357,9 +4371,15 @@ int dev_set_mac_address(struct net_device *dev, struct sockaddr *sa)
 	if (!netif_device_present(dev))
 		return -ENODEV;
 	err = ops->ndo_set_mac_address(dev, sa);
-	if (!err)
-		call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
-	return err;
+	/* AVM: backport: fbdeca2d7753aa1ab929aeb77ccc46489eed02b9
+	 *
+	 * net: add address assign type "SET" */
+	if (err)
+		return err;
+	dev->addr_assign_type = NET_ADDR_SET;
+	call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
+	add_device_randomness(dev->dev_addr, dev->addr_len);
+	return 0;
 }
 EXPORT_SYMBOL(dev_set_mac_address);
 
@@ -4544,6 +4564,33 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
  *	This function handles all "interface"-type I/O control requests. The actual
  *	'doing' part of this is dev_ifsioc above.
  */
+static void release_offload_lock(int in_offload_lock){
+    if (in_offload_lock)
+        rtnl_offload_read_unlock();
+}
+
+static int acquire_offload_lock(struct net *net, const char *name){
+	struct net_device *dev;
+	int need_lock;
+
+    read_lock(&dev_base_lock);
+    dev = __dev_get_by_name(net, name);
+    need_lock = ( dev && (dev->priv_flags & IFF_AVM_WLAN_OFFLOAD_DEVICE));
+    read_unlock(&dev_base_lock);
+
+    if (need_lock){
+        rtnl_offload_read_lock();
+        /*
+         * now we have to wait for for wasp device to become completely functional
+         * queue_state:
+         * - dev->flags: IFF_MULTICAST, IFF_BROADCAST, IFF_UP
+         * - dev->state: __LINK_STATE_START, __LINK_STATE_PRESENT
+         */
+        wait_for_link_to_offload_cpu();
+    }
+
+    return need_lock;
+}
 
 /**
  *	dev_ioctl	-	network device ioctl
@@ -4562,6 +4609,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	struct ifreq ifr;
 	int ret;
 	char *colon;
+	int in_offload_lock = 0;
 
 	/* One special case: SIOCGIFCONF takes ifconf argument
 	   and requires shared lock, because it sleeps writing
@@ -4606,9 +4654,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCGIFINDEX:
 	case SIOCGIFTXQLEN:
 		dev_load(net, ifr.ifr_name);
+		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		read_lock(&dev_base_lock);
 		ret = dev_ifsioc_locked(net, &ifr, cmd);
 		read_unlock(&dev_base_lock);
+		release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -4620,9 +4670,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 
 	case SIOCETHTOOL:
 		dev_load(net, ifr.ifr_name);
+		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ethtool(net, &ifr);
 		rtnl_unlock();
+		release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -4644,9 +4696,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
 		dev_load(net, ifr.ifr_name);
+		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ifsioc(net, &ifr, cmd);
 		rtnl_unlock();
+        release_offload_lock(in_offload_lock);
 		if (!ret) {
 			if (colon)
 				*colon = ':';
@@ -4691,9 +4745,11 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBONDSLAVEINFOQUERY:
 	case SIOCBONDINFOQUERY:
 		dev_load(net, ifr.ifr_name);
+		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 		rtnl_lock();
 		ret = dev_ifsioc(net, &ifr, cmd);
 		rtnl_unlock();
+        release_offload_lock(in_offload_lock);
 		return ret;
 
 	case SIOCGIFMEM:
@@ -4713,17 +4769,23 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 		    (cmd >= SIOCDEVPRIVATE &&
 		     cmd <= SIOCDEVPRIVATE + 15)) {
 			dev_load(net, ifr.ifr_name);
+    		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
 			rtnl_lock();
 			ret = dev_ifsioc(net, &ifr, cmd);
 			rtnl_unlock();
+            release_offload_lock(in_offload_lock);
 			if (!ret && copy_to_user(arg, &ifr,
 						 sizeof(struct ifreq)))
 				ret = -EFAULT;
 			return ret;
 		}
 		/* Take care of Wireless Extensions */
-		if (cmd >= SIOCIWFIRST && cmd <= SIOCIWLAST)
-			return wext_handle_ioctl(net, &ifr, cmd, arg);
+		if (cmd >= SIOCIWFIRST && cmd <= SIOCIWLAST){
+    		in_offload_lock = acquire_offload_lock(net, ifr.ifr_name);
+		    ret = wext_handle_ioctl(net, &ifr, cmd, arg);
+            release_offload_lock(in_offload_lock);
+			return ret;
+		}
 		return -EINVAL;
 	}
 }
@@ -4979,6 +5041,7 @@ int register_netdevice(struct net_device *dev)
 	dev_init_scheduler(dev);
 	dev_hold(dev);
 	list_netdevice(dev);
+	add_device_randomness(dev->dev_addr, dev->addr_len);
 
 	/* Notify protocols, that a new device appeared. */
 	ret = call_netdevice_notifiers(NETDEV_REGISTER, dev);

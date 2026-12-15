@@ -155,8 +155,12 @@ extern NORET_TYPE void die(const char *, const struct pt_regs *) ATTRIB_NORET;
 
 static inline void die_if_kernel(const char *str, const struct pt_regs *regs)
 {
-	if (unlikely(!user_mode(regs)))
+	if (unlikely(!user_mode(regs))) {
+        extern unsigned int avm_nmi_taken __attribute__ ((weak));
+        if(&avm_nmi_taken)
+            avm_nmi_taken = ~0xdeadbabe;
 		die(str, regs);
+    }
 }
 
 #endif

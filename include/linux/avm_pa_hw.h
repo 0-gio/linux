@@ -2,7 +2,7 @@
  *     Definitions for AVM packet acceleration needed for 
  *     hardware support
  *
- * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
+ * Copyright (c) 2011-2013 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -54,9 +54,11 @@
 
 struct avm_pa_v4_mod_rec {
     u16 flags;
+	/* 2 bytes hole */
     u32 saddr; /* saddr + daddr must have same order as in ip header */
     u32 daddr;
     u8  tos;
+	/* 1 byte hole */
     u16 l3crc_update;  /* iphdr checksum */
     union {
        u16 sport;
@@ -74,12 +76,15 @@ struct avm_pa_mod_rec {
    unsigned char            pull_l2_len;     /* to strip l2 header */
    unsigned char            pull_encap_len;  /* to strip tunnel header */
    unsigned char            ipversion;
-   struct avm_pa_v4_mod_rec v4_mod;
    unsigned char            v6_decrease_hop_limit;
+   u16                      pkttype;         /* for pa_show_session */
+   struct avm_pa_v4_mod_rec v4_mod;
    unsigned char            push_encap_len;  /* to add tunnel header */
    unsigned char            push_ipversion;
+   unsigned char            push_udpoffset;  /* if lisp */
    unsigned char            push_l2_len;
    u16                      protocol;
+   /* 2 byte padding */
 };
 
 /* ------------------------------------------------------------------------ */
@@ -88,6 +93,7 @@ struct avm_pa_macaddr {
    struct avm_pa_macaddr *link;
    unsigned char          mac[ETH_ALEN]; 
    avm_pid_handle         pid_handle;
+   /* 1 byte hole */
    unsigned long          refcount;
 };
 
@@ -105,6 +111,7 @@ struct avm_pa_egress {
          u8                        cpmac_prio;
          u16                       tc_index;
          u32                       priority;
+         u32                       hw_priority;
 		 u8                        cb[48];
       } output;
       struct avm_pa_localinfo {
@@ -115,6 +122,7 @@ struct avm_pa_egress {
    struct avm_pa_macaddr          *destmac;
    /* statistic */
    u32                             tx_pkts;
+   u32                             tcpack_pkts;
 };
 
 struct avm_pa_session_lru {
@@ -140,21 +148,24 @@ struct avm_pa_session {
    struct avm_pa_session          *link;
    struct avm_pa_session          *lru_next;
    struct avm_pa_session          *lru_prev;
+   avm_session_handle              session_handle;
    u8                              routed:1,
                                    hashed:1,
                                    is_on_lru:1,
                                    in_hw:1,
-                                   realtime:1;
+                                   realtime:1,
+                                   prioack_check:1;
+   /* 3 bits hole */
    u8                              lru; /* valid if is_on_lru == 1 */
    u8                              needed_headroom;
-   avm_session_handle              session_handle;
+   /* 3 byte hole */
    atomic_t                        transmit_in_progress;
    atomic_t                        skb_in_tbfqueue;
    atomic_t                        skb_in_irqqueue;
-   unsigned short                  timeout;
-   unsigned long                   endtime;
    avm_pid_handle                  ingress_pid_handle;
    avm_vpid_handle                 ingress_vpid_handle;
+   unsigned short                  timeout;
+   unsigned long                   endtime;
    struct avm_pa_pkt_match         ingress;  /* key */
    struct avm_pa_mod_rec           mod;
    struct avm_pa_egress            egress[AVM_PA_MAX_EGRESS];
@@ -172,6 +183,8 @@ struct avm_pa_session {
 
 #define AVM_PA_HW_FEATURE_DSLITE    0x00000001
 #define AVM_PA_HW_FEATURE_6TO4      0x00000002
+#define AVM_PA_HW_FEATURE_L2TP      0x00000004
+#define AVM_PA_HW_FEATURE_GRE       0x00000008
 
 #define ALLOC_VIRT_DEV_FAILED         -1
 #define FREE_VIRT_DEV_FAILED          -1
@@ -183,6 +196,7 @@ void avm_pa_tx_channel_accelerated_packet(avm_pid_handle pid_handle, avm_session
 
 struct avm_pa_virt_rx_dev {
    avm_pid_handle   pid_handle;
+   /* 3 bytes hole */
 
    /* HW Accelerator private */
    unsigned long  hw_dev_id;
@@ -194,6 +208,7 @@ struct avm_pa_virt_rx_dev {
 
 struct avm_pa_virt_tx_dev {
    avm_pid_handle   pid_handle;
+   /* 3 bytes hole */
 
    /* HW Accelerator private */
    unsigned long    hw_dev_id;
@@ -213,6 +228,9 @@ struct avm_hardware_pa {
     int  (*free_rx_channel)(avm_pid_handle pid_handle);
     int  (*free_tx_channel)(avm_pid_handle pid_handle);
     int  (*try_to_accelerate)(avm_pid_handle pid_handle, struct sk_buff *skb);
+
+    /* telephon state */
+    void (*telephony_state)(int active);
 };
 
 void avm_pa_register_hardware_pa( struct avm_hardware_pa *pa_functions );

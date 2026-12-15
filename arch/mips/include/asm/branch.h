@@ -23,7 +23,6 @@ static inline unsigned long exception_epc(struct pt_regs *regs)
 		return regs->cp0_epc;
 
     if(regs->cp0_epc & 0x1) {
-        printk(KERN_ERR "[%s]\n", __FUNCTION__);
         return regs->cp0_epc + compute_mips16_insn_size(regs->cp0_epc);
     }
 

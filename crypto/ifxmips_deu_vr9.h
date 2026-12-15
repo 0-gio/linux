@@ -130,7 +130,7 @@ void md5_init_registers(void);
 #define FIND_DEU_CHIP_VERSION    chip_version() 
 
 #if defined (CONFIG_AR10)
-#define DELAY_PERIOD    30
+#define DELAY_PERIOD    10
 #else
 #define DELAY_PERIOD    10
 #endif

@@ -30,30 +30,7 @@
 #include <asm/bugs.h>
 #include <asm/prom.h>
 
-#if 0				/* For WLAN debug */
-u_int32_t wasp_loop = 0;
-EXPORT_SYMBOL(wasp_loop);
-
-u_int32_t g_rxbuf_cnt = 0;
-u_int32_t g_rxadded = 0;
-u_int32_t g_rxdepth = 0;
-u_int32_t g_rxtail = 0;
-u_int32_t g_rxhead = 0;
-u_int32_t g_rxbuf[512];
-u_int32_t g_rxdp[512];
-u_int32_t g_rxfifodepth[512];
-EXPORT_SYMBOL(g_rxbuf_cnt);
-EXPORT_SYMBOL(g_rxadded);
-EXPORT_SYMBOL(g_rxdepth);
-EXPORT_SYMBOL(g_rxtail);
-EXPORT_SYMBOL(g_rxhead);
-EXPORT_SYMBOL(g_rxbuf);
-EXPORT_SYMBOL(g_rxdp);
-EXPORT_SYMBOL(g_rxfifodepth);
-#endif
-
-uint32_t ath_cpu_freq, ath_ahb_freq, ath_ddr_freq,
-	ath_ref_freq, ath_uart_freq;
+uint32_t ath_cpu_freq, ath_ahb_freq, ath_ddr_freq, ath_ref_freq, ath_uart_freq;
 uint32_t serial_inited;
 
 static int __init ath_init_ioc(void);
@@ -72,22 +49,41 @@ EXPORT_SYMBOL(ath_ahb_freq);
  * Export Ref freq value to be used by I2S module.
  */
 EXPORT_SYMBOL(ath_ref_freq);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+extern void ath_savelog_to_ram(void);
+extern void set_reboot_status_to_NMI(void);
+extern void set_reboot_status_to_NMI_WA(void);
+extern void set_reboot_status_to_BusError(void);
+extern void set_reboot_status_to_SoftReboot(void);
 
-void ath_restart(char *command)
-{
-#if !defined(CONFIG_MACH_AR724x)
-    unsigned int val = 0;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void ath_restart(char *command) {
+    unsigned int val = (1<<0);
 
     if (command) {
         if ( ! strncmp(command, "watchdog", sizeof("watchdog") - 1)) {
             val = (1<<1);
+            set_reboot_status_to_NMI();
+            ath_savelog_to_ram();
         } else if ( ! strncmp(command, "nmi_workaround", sizeof("nmi_workaround") - 1)) {
             val = (1<<2);
+            set_reboot_status_to_NMI_WA();
+            ath_savelog_to_ram();
+        } else if ( ! strncmp(command, "bus_error", sizeof("bus_error") - 1)) {
+            set_reboot_status_to_BusError();
+            ath_savelog_to_ram();
         }
-    } 
-    if ( ! val) {
-        ath_reg_wr(ATH_SPARE_STICKY, (1<<0));   /*--- Software-Reboot ---*/
+    } else {
+        set_reboot_status_to_SoftReboot();
+        if(oops_in_progress) {
+            /*--- wir kommen aus panic() ---*/
+            ath_savelog_to_ram();
+        }
     }
+#if !defined(CONFIG_MACH_AR724x)
+    ath_reg_wr(ATH_SPARE_STICKY, val);   /*--- save-Rebootstatus ---*/
 #endif/*--- #if !defined(CONFIG_MACH_AR724x) ---*/
 
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
@@ -106,21 +102,26 @@ void ath_restart(char *command)
 }
 EXPORT_SYMBOL(ath_restart);
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void ath_halt(void)
 {
 	printk(KERN_NOTICE "\n** You can safely turn off the power\n");
 	while (1) ;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void ath_power_off(void)
 {
 	ath_halt();
 }
 
-const char
-*get_system_type(void)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+const char *get_system_type(void) 
 {
-	extern uint32_t ath_otp_read(uint32_t addr);
+    extern uint32_t ath_otp_read(uint32_t addr);
 #ifdef CONFIG_ATH_EMULATION
 #	define	ath_sys_type(x)	x " emu"
 #else
@@ -128,48 +129,50 @@ const char
 #	define	ath_sys_type_otp(x)	x " wmac not present"
 #endif
 
-	/*
-	 * Make sure WMAC is enabled.
-	 * Read Memory Address 0 of OTP and Check if WMAC is Disabled
-	 * If Disabled, do not initialize WMAC
-	 */
-/*--- #ifdef ATH_OTP_MEM_0FFSET_ZERO ---*/
+    /*
+     * Make sure WMAC is enabled.
+     * Read Memory Address 0 of OTP and Check if WMAC is Disabled
+     * If Disabled, do not initialize WMAC
+     */
+    /*--- #ifdef ATH_OTP_MEM_0FFSET_ZERO ---*/
 #if 0
-	if (ath_otp_read(ATH_OTP_MEM_0FFSET_ZERO) & ATH_OTP_WMAC_DISABLED) {
-		return ath_sys_type_otp(CONFIG_ATH_SYS_TYPE);
-	} else
+    if (ath_otp_read(ATH_OTP_MEM_0FFSET_ZERO) & ATH_OTP_WMAC_DISABLED) {
+        return ath_sys_type_otp(CONFIG_ATH_SYS_TYPE);
+    } else
 #endif
-	{
-	return ath_sys_type(CONFIG_ATH_SYS_TYPE);
-}
+    {
+        return ath_sys_type(CONFIG_ATH_SYS_TYPE);
+    }
 }
 EXPORT_SYMBOL(get_system_type);
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #ifndef CONFIG_MACH_AR724x
-int
-valid_wmac_num(u_int16_t wmac_num)
+int valid_wmac_num(u_int16_t wmac_num)
 {
 	return (wmac_num == 0);
 }
 
-/*
+/*------------------------------------------------------------------------------------------*\
  * HOWL has only one wmac device, hence the following routines
  * ignore the wmac_num parameter
- */
-int
-get_wmac_irq(u_int16_t wmac_num)
+\*------------------------------------------------------------------------------------------*/
+int get_wmac_irq(u_int16_t wmac_num)
 {
 	return ATH_CPU_IRQ_WLAN;
 }
 
-unsigned long
-get_wmac_base(u_int16_t wmac_num)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned long get_wmac_base(u_int16_t wmac_num)
 {
 	return KSEG1ADDR(ATH_WMAC_BASE);
 }
 
-unsigned long
-get_wmac_mem_len(u_int16_t wmac_num)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+unsigned long get_wmac_mem_len(u_int16_t wmac_num)
 {
 	return ATH_WMAC_LEN;
 }
@@ -180,6 +183,8 @@ EXPORT_SYMBOL(get_wmac_base);
 EXPORT_SYMBOL(get_wmac_mem_len);
 #endif /*--- #ifndef CONFIG_MACH_AR724x ---*/
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #if !defined(CONFIG_ATH_HS_UART) && defined(CONFIG_SERIAL_8250)
 void __init ath_serial_setup(void)
 {
@@ -203,54 +208,72 @@ void __init ath_serial_setup(void)
 }
 #endif /*--- #if !defined(CONFIG_ATH_HS_UART) && defined(CONFIG_SERIAL_8250) ---*/
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 unsigned int __cpuinit get_c0_compare_int(void)
 {
 	//printk("%s: returning timer irq : %d\n",__func__, ATH_CPU_IRQ_TIMER);
 	return ATH_CPU_IRQ_TIMER;
 }
 
+#ifdef CONFIG_MACH_QCA956x
+static void __init fix_ev124229(void)
+{
+	ath_reg_rmw_set(RST_MISC_INTERRUPT_MASK_ADDRESS, RST_MISC_INTERRUPT_MASK_MIPS_SI_TimerInt_MASK_MASK);
+}
+#endif
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void __init plat_time_init(void)
 {
 	mips_hpt_frequency = ath_cpu_freq / 2;
+#ifdef CONFIG_MACH_QCA956x
+	late_time_init = fix_ev124229;
+#endif
+
 	printk("%s: plat time init done\n", __func__);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 int ath_be_handler(struct pt_regs *regs, int is_fixup)
 {
-#ifdef CONFIG_MACH_AR934x
+#if defined(CONFIG_MACH_AR934x)
 	printk("ath data bus error: cause %#x epc %#lx\nrebooting...", read_c0_cause(), read_c0_epc());
-	ath_restart(NULL);
+	ath_restart("bus_error");
 #else
 	printk("ath data bus error: cause %#x\n", read_c0_cause());
 #endif
 	return (is_fixup ? MIPS_BE_FIXUP : MIPS_BE_FATAL);
 }
 
+extern int ath_restore_log_from_dumpregister(char *txtbuf, unsigned int txtlen);
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void __init plat_mem_setup(void)
 {
     char *s, *p;
-    unsigned int memsize;
+    unsigned int memsize = 0;
 
-    serial_print("[plat_mem_setup]:\n");
+    /*--- serial_print("[plat_mem_setup]:\n"); ---*/
 
-#if 1
 	board_be_handler = ath_be_handler;
-#endif
 	_machine_restart = ath_restart;
 	_machine_halt = ath_halt;
 	pm_power_off = ath_power_off;
 
     s = prom_getenv("memsize");
-    serial_print("[plat_mem_setup]: \"memsize\" \"%s\"\n", s);
+    /*--- serial_print("[plat_mem_setup]: \"memsize\" \"%s\"\n", s); ---*/
     if (s) {
 		memsize = simple_strtoul(s, &p, 16);
 	} else {
-	  printk("[%s] memsize konnte nicht aus env ermittelt werden\n",__FUNCTION__);
+	  serial_print("[%s] memsize konnte nicht aus env ermittelt werden\n",__FUNCTION__);
 	  BUG_ON(1);
 	}
 
     printk("[%s] memsize 0x%x\n", __FUNCTION__, memsize);
-    serial_print("[plat_mem_setup]: memsize 0x%x\n", memsize);
+    /*--- serial_print("[plat_mem_setup]: memsize 0x%x\n", memsize); ---*/
 
     add_memory_region(PHYS_OFFSET, memsize, BOOT_MEM_RAM);
 
@@ -269,23 +292,22 @@ void __init plat_mem_setup(void)
 
 #ifdef CONFIG_MACH_AR933x
 	/* clear wmac reset */
-	ath_reg_wr(ATH_RESET,
-		      (ath_reg_rd(ATH_RESET) & (~ATH_RESET_WMAC)));
+	ath_reg_wr(ATH_RESET, (ath_reg_rd(ATH_RESET) & (~ATH_RESET_WMAC)));
 #endif
-	serial_print("Booting %s\n", get_system_type());
+	serial_print("\n\rBooting %s\n", get_system_type());
 #ifdef CONFIG_SERIAL_8250
     ath_serial_setup();
 #endif /*--- #ifdef CONFIG_SERIAL_8250 ---*/
+    ath_restore_log_from_dumpregister(NULL, 0);
 }
 
-/*
- * -------------------------------------------------
+/*------------------------------------------------------------------------------------------*\
  * Early printk hack
- */
+\*------------------------------------------------------------------------------------------*/
 u8 UartGetPoll(void) __attribute__ ((weak));
 void UartPut(u8 byte) __attribute__ ((weak));
 
-u8 UartGetPoll()
+u8 UartGetPoll(void)
 {
 #if defined(CONFIG_ATH_HS_UART)   /*--- nicht als Modul und nicht als Console ---*/
 	char ch;
@@ -304,6 +326,8 @@ u8 UartGetPoll()
 #endif
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void UartPut(u8 byte)
 {
 #ifdef CONFIG_ATH_HS_UART
@@ -329,6 +353,8 @@ void UartPut(u8 byte)
 #endif
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 extern int vsprintf(char *buf, const char *fmt, va_list args);
 static char sprint_buf[1024];
 
@@ -343,10 +369,12 @@ void serial_print(const char *fmt, ...)
 	writeserial(sprint_buf, n);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void writeserial(char *str, int count)
 {
 	int i;
-	for (i = 0; i <= count; i++)
+	for (i = 0; i < count; i++)
 		UartPut(str[i]);
 
 	UartPut('\r');
@@ -354,16 +382,22 @@ void writeserial(char *str, int count)
 	return;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 unsigned int ath_serial_in(int offset)
 {
 	return UART_READ(offset);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void ath_serial_out(int offset, int value)
 {
 	UART_WRITE(offset, (u8) value);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #include <asm/uaccess.h>
 #define M_PERFCTL_EVENT(event)          ((event) << 5)
 unsigned int clocks_at_start;
@@ -379,25 +413,32 @@ void start_cntrs(unsigned int event0, unsigned int event1)
 	write_c0_perfctrl1(0x00000000 | M_PERFCTL_EVENT(event1) | 0xf);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void stop_cntrs(void)
 {
 	write_c0_perfctrl0(0);
 	write_c0_perfctrl1(0);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 void read_cntrs(unsigned int *c0, unsigned int *c1)
 {
 	*c0 = read_c0_perfcntr0();
 	*c1 = read_c0_perfcntr1();
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int ath_ioc_open(struct inode *inode, struct file *file)
 {
 	return 0;
 }
 
-static ssize_t
-ath_ioc_read(struct file *file, char *buf, size_t count, loff_t * ppos)
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static ssize_t ath_ioc_read(struct file *file, char *buf, size_t count, loff_t * ppos)
 {
 #ifdef CONFIG_ATH_HS_UART
 	extern void ath_hs_uart_init(void);
@@ -430,8 +471,9 @@ static void ath_dcache_test(void)
 }
 #endif
 
-static ssize_t
-ath_ioc_write(struct file *file, const char *buf, size_t count,
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static ssize_t ath_ioc_write(struct file *file, const char *buf, size_t count,
 		 loff_t * ppos)
 {
 	int event0, event1;
@@ -451,9 +493,9 @@ struct file_operations ath_ioc_fops = {
       write:ath_ioc_write,
 };
 
-/*
+/*------------------------------------------------------------------------------------------*\
  * General purpose ioctl i/f
- */
+\*------------------------------------------------------------------------------------------*/
 static int __init ath_init_ioc()
 {
 	static int _mymajor;
@@ -470,29 +512,6 @@ static int __init ath_init_ioc()
 }
 
 device_initcall(ath_init_ioc);
-
-unsigned int avm_reset_status(void) {
-    unsigned int val = ath_reg_rd(ATH_WATCHDOG_TMR_CONTROL);
-    if(val & (0x1 << 31)) {
-        return 2; /*--- Watchdog Reset ---*/
-    }
-
-#if !defined(CONFIG_MACH_AR724x)
-    val = (ath_reg_rd(ATH_SPARE_STICKY) & 0x3);
-    switch (val) {
-        case 0:
-        case 1:
-        case 2:
-        case 4:
-            return val;
-    }
-#endif/*--- #if !defined(CONFIG_MACH_AR724x) ---*/
-    
-    return 0xff;
-
-}
-
-EXPORT_SYMBOL(avm_reset_status);
 
 /*--- Kernel-Schnittstelle für das LED-Modul ---*/
 enum _led_event { /* DUMMY DEFINITION */ LastEvent = 0 };

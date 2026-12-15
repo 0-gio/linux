@@ -55,11 +55,18 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 181, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360 SL ---*/
     { 183, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360 ---*/
     { 185, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7391 ---*/
-    { 193, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 3390 ---*/
+    { 193, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box WLAN 3390 ---*/
     { 196, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360v2 ---*/
+    { 202, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7362 ---*/
+    { 203, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7362 SL ---*/
+    { 209, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7412 ---*/
+    { 212, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box WLAN 3490 ---*/
+    { 218, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7430 ---*/
 /*--- AR10 ---*/
     { 198, CONF_CM_CACHABLE_NONCOHERENT }, /*--- Italo-R ---*/
     { 192, CONF_CM_CACHABLE_NONCOHERENT }, /*--- Italo ---*/
+    { 210, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 4040 ---*/
+    { 211, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 4080 ---*/
 /*--- VIRIAN ---*/
     { 173, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!WLAN Repeater 300E ---*/
 /*--- WASP ---*/
@@ -69,8 +76,20 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 194, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 310 ---*/
     { 195, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6842 LTE ---*/
     { 96,  CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box ATH DB120 ---*/
-/*--- Scorpian ---*/
+    { 201, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Powerline 546E ---*/
+/*--- Scorpion ---*/
     { 200, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 450 ---*/
+    { 205, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater DVB-C ---*/
+    { 206, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 11ac ---*/
+    { 207, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box AVM 6842 LTE ---*/
+    { 214, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box AVM 6820 LTE ---*/
+/*--- Honeybee ---*/
+    { 215, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 310 II ---*/
+    { 216, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Repeater 1160 ---*/
+    { 222, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Powerline 1240 ---*/
+/*--- Dragonfly ---*/
+    { 217, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 4020 ---*/
+    { 219, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 4010 ---*/
 };
 
 

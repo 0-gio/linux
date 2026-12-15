@@ -77,12 +77,15 @@ static const char *probes[] = { "find_jffs2", "find_squashfs", NULL };
 
 void ifx_ram_mtd_set_rw(struct device *pdev, int);
 extern int __init root_dev_setup(char *line);
+static int __init mtdnand_setup_parts(void);
 static unsigned int flash_erase_block_size = (1U << 16);
 static unsigned int ifx_nor_flashsize;
 extern unsigned long g_ifx_nor_flash_start;
 extern unsigned long g_ifx_nor_flash_size;
 unsigned long long ifxmips_flashsize_nand;
 
+unsigned int use_nor = 0;
+unsigned int use_spi = 0;
 
 /*------------------------------------------------------------------------------------------*\
  * NOR
@@ -123,6 +126,7 @@ struct platform_device ifx_nor_device[] = {
  * NAND
 \*------------------------------------------------------------------------------------------*/
 struct mtd_partition ifx_nand_partitions[IFX_MTD_NAND_PARTS]; /*--- wird in ifxmips_mtd_nand.c genutzt ---*/
+loff_t tffs_nand_offset;
 
 static struct resource ifx_nand_resource[] = {
     {
@@ -539,14 +543,19 @@ struct mtd_part_parser ifx_jffs2_parser = {
 struct platform_device *ifx_platform_devices[20];
 unsigned int ifx_platform_devices_count = 0;
 
-void add_to_platform_device_list(struct platform_device *device, char *name __attribute__ ((unused))) {
+void add_to_platform_device_list(struct platform_device *device, char *name __attribute__ ((unused)))
+{
+
     /*--- printk(KERN_INFO "[IFX] add %s to the platform device list\n", name); ---*/
     ifx_platform_devices[ifx_platform_devices_count++] = device;
 }
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-void ifx_init_platform_devices(void) {
+void ifx_init_platform_devices(void)
+{
+    mtdnand_setup_parts();
+
     /*--- printk(KERN_INFO "[IFX] register %d platform device(s)\n", ifx_platform_devices_count); ---*/
 	platform_add_devices(ifx_platform_devices, ifx_platform_devices_count);
 }
@@ -631,7 +640,7 @@ static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info *ifx_urlader_mtd;
 
-void __init ifx_mtd_add_notifier(struct mtd_info *mtd) {
+void ifx_mtd_add_notifier(struct mtd_info *mtd) {
 
     int i, index;
 
@@ -639,7 +648,8 @@ void __init ifx_mtd_add_notifier(struct mtd_info *mtd) {
         DEBUG_MTD("Leeres MTD übergeben!");
         return;
     }
-    DEBUG_MTD("name %s" , mtd->name);
+    /*--- DEBUG_MTD("name %s" , mtd->name); ---*/
+    printk(KERN_ERR "{%s} name %s\n", __func__, mtd->name);
 
     for (i = 0; i < sizeof(str_rootfs) / sizeof(char*) ; i++) {
         if (!strcmp(mtd->name, str_rootfs[i])) {
@@ -682,12 +692,21 @@ void __init ifx_mtd_add_notifier(struct mtd_info *mtd) {
             DEBUG_MTD("tffs (2) on Index %d", index);
         }
 #endif /*--- #if defined(CONFIG_TFFS) ---*/
+#if defined(CONFIG_TFFS3)
+    } else if(!strcmp(mtd->name, "nand-tffs")) {
+        index = get_partition_index(mtd);
+
+        if (index >= 0 && mtd->size > 0) {
+            TFFS3_Register_NAND(index, tffs_nand_offset);
+            DEBUG_MTD("tffs3 on Index %d, raw offset 0x%llx", index, tffs_nand_offset);
+        }
+#endif /*--- #if defined(CONFIG_TFFS) ---*/
     } else {
         DEBUG_MTD("skip %s" , mtd->name);
     }
 }
 
-void __init ifx_mtd_rm_notifier(struct mtd_info *mtd) {
+void  ifx_mtd_rm_notifier(struct mtd_info *mtd) {
     DEBUG_MTD("ignore %s", mtd->name);
 }
 
@@ -695,6 +714,35 @@ struct mtd_notifier ifx_mtd_notifier_ops = {
     add: ifx_mtd_add_notifier,
     remove: ifx_mtd_rm_notifier
 };
+
+/*------------------------------------------------------------------------------------------*\
+ * disable AUTO precharge im Urlader (SPI-Flash)
+\*------------------------------------------------------------------------------------------*/
+int __init ifx_fix_timing(void) {
+
+    unsigned int buffer[2];
+    unsigned int readlen, writelen;
+
+    if (ifx_urlader_mtd && ifx_spi_partitions[0].name && ifx_spi_partitions[0].size) {
+        printk("<%s>\n", __func__);
+        ifx_urlader_mtd->read(ifx_urlader_mtd, 0x40, 2 * sizeof(unsigned int), &readlen, (unsigned char *)buffer);
+
+        if (readlen == (2 * sizeof(unsigned int))) {
+            if ((buffer[0] == 0xbf401000) && (buffer[1] == 0x10101)) {
+                buffer[1] &= ~(1<<16);
+                printk(KERN_ERR "{%s} try to fix 0x%x = 0x%x\n", __func__, buffer[0], buffer[1]);
+                ifx_urlader_mtd->write(ifx_urlader_mtd, 0x44, sizeof(unsigned int), &writelen, (unsigned char *)&buffer[1]);
+                if (writelen != sizeof(unsigned int)) {
+                    printk(KERN_ERR "{%s} failed to write\n", __func__);
+                }
+            }
+        } else {
+            printk(KERN_ERR "{%s} failed to read\n", __func__);
+        }
+    }
+    return 0;
+}
+late_initcall(ifx_fix_timing);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -735,7 +783,6 @@ unsigned long long parse_mtd_size(char *p) {
 
     return size; 
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int __init mtdram_setup(char *p) {
@@ -777,14 +824,20 @@ __setup("mtdram1=", mtdram_setup);
 /*------------------------------------------------------------------------------------------*\
      * NAND Parameter parsen
 \*------------------------------------------------------------------------------------------*/
-static int __init mtdnand_setup(char *p) {
+static int __init mtdnand_setup_parts(void)
+{
     unsigned long mtd_start, mtd_end;
+    char *_start, *p;
+    unsigned int i, config_size = 0, kernel_size = 0, filesystem_size = 0, tffs_size = 0, urlader_size = 0;
+    unsigned long long flash_end;
 
-    char *_start = prom_getenv("linux_fs_start");
-    unsigned int config_size = 0, kernel_size = 0, filesystem_size = 0;
-
-    if(!p)
+    if(ifxmips_flashsize_nand == 0) {
         return 0;
+    }
+
+    flash_end = ifxmips_flashsize_nand;
+
+    _start = prom_getenv("linux_fs_start");
 
     if (!_start)
         _start = "0";       /*--- default setzen ---*/
@@ -795,6 +848,8 @@ static int __init mtdnand_setup(char *p) {
     ifx_nand_partitions[3].name = (char *)"filesystem (2)";
     ifx_nand_partitions[4].name = (char *)"config";
     ifx_nand_partitions[5].name = (char *)"nand-filesystem";
+    ifx_nand_partitions[6].name = (char *)"nand-urlader";
+    ifx_nand_partitions[7].name = (char *)"nand-tffs";
 
     if(_start[0] == '0') {
         ifx_nand_partitions[0].name = (char *)"kernel";
@@ -809,17 +864,74 @@ static int __init mtdnand_setup(char *p) {
         ifx_nand_partitions[3].name = (char *)"filesystem";
     }
 
-    ifxmips_flashsize_nand = parse_mtd_size(p);
-    DEBUG_MTD("nand_size = 0x%llx" , ifxmips_flashsize_nand);
-    printk(KERN_ERR "[NAND] nand_size = 0x%llx" , ifxmips_flashsize_nand);
-
-    if(ifxmips_flashsize_nand == 0) {
-        return 0;
-    }
-
     /*--------------------------------------------------------------------------------------*\
      * Größen ermitteln
     \*--------------------------------------------------------------------------------------*/
+    if(use_spi == 0 && use_nor == 0){
+        p = prom_getenv("mtd2");
+        if(p) {
+            DEBUG_MTD("mtd2 = %s", p);
+            mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+            p = strchr(p, ',');
+            if(p) {
+                p++;
+                mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+                urlader_size = mtd_end - mtd_start;
+            }
+        }
+        ifx_nand_partitions[6].name = (char *)"urlader";
+
+        p = prom_getenv("mtd3");
+        if(p) {
+            DEBUG_MTD("mtd3 = %s", p);
+            mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+            p = strchr(p, ',');
+            if(p) {
+                p++;
+                mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+                tffs_size = mtd_end - mtd_start;
+            }
+        }
+        
+        p = prom_getenv("mtd4");
+        if(p) {
+            DEBUG_MTD("mtd4 = %s", p);
+            mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+            p = strchr(p, ',');
+            if(p) {
+                p++;
+                mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+                config_size = mtd_end - mtd_start;
+            }
+        }
+
+    } else {
+        p = prom_getenv("mtd5");
+        if(p) {
+            DEBUG_MTD("mtd5 = %s", p);
+            mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+            p = strchr(p, ',');
+            if(p) {
+                p++;
+                mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+                config_size = mtd_end - mtd_start;
+            }
+        }
+    }
+#if 0
+    p = prom_getenv("mtd6");
+    if(p) {
+        DEBUG_MTD("mtd6 = %s", p);
+        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
+        p = strchr(p, ',');
+        if(p) {
+            p++;
+            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
+            tffs_size = mtd_end - mtd_start;
+        }
+    }
+#endif
+
     p = prom_getenv("mtd1");
     if(p) {
         DEBUG_MTD("mtd1 = %s", p);
@@ -842,54 +954,69 @@ static int __init mtdnand_setup(char *p) {
             filesystem_size = mtd_end - mtd_start;
         }
     }
-    p = prom_getenv("mtd5");
-    if(p) {
-        DEBUG_MTD("mtd5 = %s", p);
-        mtd_start  = (unsigned int)simple_strtoul(p, NULL, 16);
-        p = strchr(p, ',');
-        if(p) {
-            p++;
-            mtd_end  = (unsigned int)simple_strtoul(p, NULL, 16);
-            config_size = mtd_end - mtd_start;
-        }
-    }
+
+
     /*--------------------------------------------------------------------------------------*\
      * prüfen ob die einzelnen Teile in das Flash passen
     \*--------------------------------------------------------------------------------------*/
-    if(filesystem_size  * 2 + kernel_size * 2 > ifxmips_flashsize_nand) {
-        panic("Filesystem and Kernel dont fit in to NAND device\n");
+    if(filesystem_size  * 2 + kernel_size * 2 + urlader_size + config_size + tffs_size > ifxmips_flashsize_nand) {
+        panic("NAND device too small\n");
     }
 
     /*--------------------------------------------------------------------------------------*\
      * Groesen aufsetzen
     \*--------------------------------------------------------------------------------------*/
+    ifx_nand_partitions[6].size       = urlader_size;
+    ifx_nand_partitions[6].offset     = 0;
+    ifxmips_flashsize_nand -= urlader_size;
+
+    ifx_nand_partitions[7].size       = tffs_size;
+    ifx_nand_partitions[7].offset     = ifx_nand_partitions[6].offset + ifx_nand_partitions[6].size;
+    tffs_nand_offset = ifx_nand_partitions[7].offset;
+    ifxmips_flashsize_nand -= tffs_size;
+    
     ifx_nand_partitions[0].size       = kernel_size;
-    ifx_nand_partitions[0].offset     = 0;
+    ifx_nand_partitions[0].offset     = ifx_nand_partitions[7].offset + ifx_nand_partitions[7].size;
     ifxmips_flashsize_nand -= kernel_size;
 
     ifx_nand_partitions[1].size       = filesystem_size;
-    ifx_nand_partitions[1].offset     = kernel_size;
+    ifx_nand_partitions[1].offset     = ifx_nand_partitions[0].offset + ifx_nand_partitions[0].size;
     ifxmips_flashsize_nand -= filesystem_size;
 
     ifx_nand_partitions[2].size       = kernel_size;
-    ifx_nand_partitions[2].offset     = kernel_size + filesystem_size;
+    ifx_nand_partitions[2].offset     = ifx_nand_partitions[1].offset + ifx_nand_partitions[1].size;
     ifxmips_flashsize_nand -= kernel_size;
 
     ifx_nand_partitions[3].size       = filesystem_size;
-    ifx_nand_partitions[3].offset     = kernel_size + kernel_size + filesystem_size;
+    ifx_nand_partitions[3].offset     = ifx_nand_partitions[2].offset + ifx_nand_partitions[2].size;
     ifxmips_flashsize_nand -= filesystem_size;
 
-    if(config_size) {
-        ifx_nand_partitions[4].size   = config_size;
-        ifx_nand_partitions[4].offset = kernel_size + kernel_size + filesystem_size + filesystem_size;
-        ifxmips_flashsize_nand -= config_size;
+    ifx_nand_partitions[4].size       = config_size;
+    ifx_nand_partitions[4].offset     = ifx_nand_partitions[3].offset + ifx_nand_partitions[3].size;
+    ifxmips_flashsize_nand -= config_size;
+
+    ifx_nand_partitions[5].size   = ifxmips_flashsize_nand;
+    ifx_nand_partitions[5].offset = ifx_nand_partitions[4].offset + ifx_nand_partitions[4].size;
+
+
+    // move empty partitions' offsets to end of flash, otherwise the mtd layer will make them
+    // use the whole device
+    for(i = 0; i < IFX_MTD_NAND_PARTS; ++i){
+        if(ifx_nand_partitions[i].size == 0){
+            ifx_nand_partitions[i].offset = flash_end;
+        }
     }
 
-    if(ifxmips_flashsize_nand) {
-        ifx_nand_partitions[5].size   = ifxmips_flashsize_nand;
-        ifx_nand_partitions[5].offset = kernel_size + kernel_size + filesystem_size + filesystem_size + config_size;
-    }
     add_to_platform_device_list(&ifx_nand_device[0], "mtd-nand");
+
+    return 0;
+}
+
+static int __init mtdnand_setup(char *p)
+{
+    ifxmips_flashsize_nand = parse_mtd_size(p);
+    DEBUG_MTD("nand_size = 0x%llx" , ifxmips_flashsize_nand);
+    printk(KERN_ERR "[NAND] nand_size = 0x%llx" , ifxmips_flashsize_nand);
 
     return 0;
 }
@@ -1003,6 +1130,9 @@ static int __init mtdnor_setup(char *p) {
     ifx_nor_flashsize = flashsize_nor;
     g_ifx_nor_flash_size = flashsize_nor;
     add_to_platform_device_list(&ifx_nor_device[0], "mtd-nor");
+
+    use_nor = 1;
+
     return 0;
 }
 __setup("nor_size=", mtdnor_setup);
@@ -1052,7 +1182,7 @@ static int __init mtdspi_setup(char *p) {
         }
     }
 
-    /*--- MTD-Offsets für Adressierung = MTD-Offset[3/4] - Urlader-Offset ---*/ 
+    /*--- MTD-Offsets für Adressierung = MTD-Offset[3/4] - Urlader-Offset ---*/
     tffs_mtd_offset[0] = ifx_spi_partitions[1].offset;
     tffs_mtd_offset[1] = ifx_spi_partitions[2].offset;
 
@@ -1071,6 +1201,9 @@ static int __init mtdspi_setup(char *p) {
 #if defined(CONFIG_TFFS) && defined(CONFIG_TFFS_PANIC_LOG) && (defined(CONFIG_VR9) || defined(CONFIG_AR10))
     tffs_panic_log_register_spi();
 #endif
+
+    use_spi = 1;
+
     return 0;
 }
 __setup("sflash_size=", mtdspi_setup);

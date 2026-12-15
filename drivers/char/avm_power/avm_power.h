@@ -17,8 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 #ifndef _AVM_POWER_H_
 #define _AVM_POWER_H_
 
@@ -45,25 +43,6 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #include <asm/atomic.h>
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _avm_power {
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-    struct class *osclass;
-#endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
-    dev_t         device;
-    struct cdev  *cdev;
-    void         *event_handle;
-};
-extern struct _avm_power avm_power;
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-struct _avm_power_open_data {
-    unsigned int reserved;
-};
-
 /*-------------------------------------------------------------------------------------*\
  * Eintrag in _power_managment
 \*-------------------------------------------------------------------------------------*/
@@ -76,6 +55,8 @@ struct _power_managment_dest_entry {
 #define AVM_PM_CB_UNINSTALLED_OR_FAILED        2
     /*--- 4: locke Operation ab hier ---*/
 #define AVM_PM_LOCK                            4
+    /*--- 8: ab hier asynchron ausfuehren (im Workerthread)  ---*/
+#define AVM_PM_ASYNC                           8
     int  mandatory;     
     int  state;         /*--- Übergabeparameter der fuer CallBackPowerManagmentControl ---*/
 };
@@ -99,19 +80,9 @@ struct _power_managment_clients {
     struct _power_managment_clients *next;
     char *client_name;
     int (*CallBackPowerManagmentControl)(int state);
+    atomic_t link;
 };
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-enum _load_control_set {
-    load_control_auto = 0x0,
-    load_control_off  = 0x1,
-    load_control_manu = 0x2 /*--- (+ Offset fuer welcher Mode) ---*/
-};
-void avm_powermanager_load_control_set(enum _load_control_set mode, int scale);
-int avm_powermanager_load_control_handler(int run);
-
-#ifdef CONFIG_AVM_POWERMETER
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _power_managment_device_info {
@@ -138,6 +109,8 @@ struct _power_managment_cum_info {
     unsigned long rate_dect;
     unsigned long rate_battcharge;
     unsigned long rate_usbhost;
+    unsigned long rate_lte;
+    unsigned long rate_dvbc;
     long messure_count; /*--- Anzahl der Messungen ---*/
     signed long rate_temp;
     signed char min_temp;
@@ -150,12 +123,10 @@ struct _power_managment_cum_info {
 struct _power_managment_ressource_info {
     struct _power_managment_device_info deviceinfo[powerdevice_maxdevices];
     unsigned int NormP;             /*--- Norm-Leistungsverbrauch (entspricht 100 %) ---*/
-    int thread_id;
+    volatile struct task_struct *kthread;
     struct completion on_exit;
     wait_queue_head_t wait_queue;
     void *event_handle;
-    void  *temperature_eventhandle;
-    void  *cpu_idle_eventhandle;
     unsigned int Changes;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     struct _avm_event_pm_info_stat stat;
@@ -165,10 +136,203 @@ struct _power_managment_ressource_info {
 #define AVMPOWER_MAX_ETHERNETPORTS   8 
     unsigned char eth_status[AVMPOWER_MAX_ETHERNETPORTS];
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
-    int speedstep_sema;      
-    volatile unsigned int speedstep_state;      
-    volatile unsigned int act_gov_cpufreqstate; /*--- Kontext des Threads ---*/
     volatile unsigned int loadcntrl; /*--- Kontext des Threads ---*/
 };
-#endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
+/*--- ueber die Console: ---*/
+#define ETH_THROTTLE_DEMAND_POLICY  (0x1 << 2)
+#define ETH_NORMAL_DEMAND_POLICY    (0x1 << 3)
+#define ETH_THROTTLE_ACTIVE_POLICY  (0x1 << 4)
+/*--- per Policy: ---*/
+#define ETH_THROTTLE_DEMAND_CON     (0x1 << 5)
+#define ETH_NORMAL_DEMAND_CON       (0x1 << 6)
+#define ETH_THROTTLE_ACTIVE_CON     (0x1 << 7)
+
+#define ETH_THROTTLE_DEMAND(a) ((a) & (ETH_THROTTLE_DEMAND_POLICY | ETH_THROTTLE_DEMAND_CON)) ? 1 : 0
+#define ETH_NORMAL_DEMAND(a)   ((a) & (ETH_NORMAL_DEMAND_POLICY | ETH_NORMAL_DEMAND_CON)) ? 1 : 0
+
+#define ETH_THROTTLE_ACTIVE(a) ((a) & (ETH_THROTTLE_ACTIVE_POLICY | ETH_THROTTLE_ACTIVE_CON)) ? 1 : 0
+
+#define ETH_MASK_BITS(a, clearmask, setmask) (((a) & ~(clearmask)) | (setmask))
+
+#if defined(CONFIG_AR10)
+/*--------------------------------------------------------------------------------*\
+ * temperature_policy.c
+\*--------------------------------------------------------------------------------*/
+unsigned int temperature_policy(signed int temperature);
+#else/*--- #if defined(CONFIG_AR10) ---*/
+#define temperature_policy(a) 0
+#endif/*--- #else ---*//*--- #if defined(CONFIG_AR10) ---*/
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
+extern void get_avenrun(unsigned long *loads, unsigned long offset, int shift);
+#endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32) ---*/
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_loadcontrol.c
+\*--------------------------------------------------------------------------------*/
+enum _load_control_set {
+    load_control_auto = 0x0,
+    load_control_off  = 0x1,
+    load_control_manu = 0x2 /*--- (+ Offset fuer welcher Mode) ---*/
+};
+void avm_powermanager_load_control_set(enum _load_control_set mode, int scale);
+int avm_powermanager_load_control_handler(int run);
+void avm_powermanager_load_control_setflags(unsigned int value, unsigned int mask);
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_if.c
+\*--------------------------------------------------------------------------------*/
+struct _power_managment_dest_entry *find_powermode(char *powermode_name, unsigned int access);
+struct _power_managment_clients *find_pwclient_by_name(char *client_name);
+int powermode_action(struct _power_managment_dest_entry *powermodetab, unsigned int async_context);
+int powermode_action_nolist(char *client_name, int State);
+void avm_power_writeformaterror(char *text);
+
+#define MODULE_NAME     "avm_power"
+/*--------------------------------------------------------------------------------*\
+ * avm_power_remote_sink.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_remote_sink_init(void);
+void avm_power_remote_sink_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_file.c
+\*--------------------------------------------------------------------------------*/
+extern unsigned int avm_power_disp_loadrate; 
+extern int avm_power_file_init(void);
+extern void avm_power_file_exit(void);
+unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen);
+
+/*--------------------------------------------------------------------------------*\
+ * pm_info-Thread
+ * avm_power_pminfo.c
+\*--------------------------------------------------------------------------------*/
+int pm_ressourceinfo_init(void);
+void pm_ressourceinfo_exit(void);
+int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_info, unsigned int eth_idx, unsigned int force);
+void pm_ressourceinfo_parse(char *line);
+void pm_ressourceinfo_scriptparse(char *line);
+void display_pminfostat(char *prefix);
+
+extern struct _power_managment_ressource_info pm_ressourceinfo;
+/*--------------------------------------------------------------------------------*\
+ * kind of cpu
+\*--------------------------------------------------------------------------------*/
+enum _avm_cpu_mode {
+    cpu_mode_default = 0,        /*--- no Remote-CPU exist - only Host-CPU ---*/
+    cpu_mode_host    = 1,        /*--- Remote-CPU exist - Host-CPU ---*/  
+    cpu_mode_remote  = 2         /*--- Remote-CPU exist - Remote-CPU ---*/
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+extern enum _avm_cpu_mode avm_power_cpu_mode(void);
+
+/*--------------------------------------------------------------------------------*\
+ * notifier for avm_power_speedstep.c
+\*--------------------------------------------------------------------------------*/
+void avm_power_speedstep_mode(void);
+int avm_power_speedstep_init(void);
+void avm_power_speedstep_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * notifier for avm_power_temperature.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_temperature(void);
+int avm_power_temperature_init(void);
+void avm_power_temperature_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * notifier for avm_power_cpudidle.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_cpuidle_init(void);
+void avm_power_cpuidle_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * notifier for avm_power_telefon.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_telefon_init(void);
+void avm_power_telefon_exit(void);
+void avm_power_dect_syncmode(unsigned int mode);
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_usb.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_usb_init(void);
+void avm_power_usb_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_dsl.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_dsl_init(void);
+void avm_power_dsl_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_wlan.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_wlan_init(void);
+void avm_power_wlan_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+ * avm_power_remote_source.c
+\*--------------------------------------------------------------------------------*/
+int avm_power_remote_source_init(void);
+void avm_power_remote_source_exit(void);
+
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline const char *pm_name_device(enum  _powermanagment_device device) {
+    switch(device) {
+        case powerdevice_none:          return "powerdevice_none";
+        case powerdevice_cpuclock:      return "powerdevice_cpuclock";
+        case powerdevice_dspclock:      return "powerdevice_dspclock";
+        case powerdevice_systemclock:   return "powerdevice_systemclock";
+        case powerdevice_wlan:          return "powerdevice_wlan";
+        case powerdevice_isdnnt:        return "powerdevice_isdnnt";
+        case powerdevice_isdnte:        return "powerdevice_isdnte";
+        case powerdevice_analog:        return "powerdevice_analog";
+        case powerdevice_dect:          return "powerdevice_dect";
+        case powerdevice_ethernet:      return "powerdevice_ethernet";
+        case powerdevice_dsl:           return "powerdevice_dsl";
+        case powerdevice_usb_host:      return "powerdevice_usb_host";
+        case powerdevice_usb_client:    return "powerdevice_usb_client";
+        case powerdevice_charge:        return "powerdevice_charge";
+        case powerdevice_loadrate:      return "powerdevice_loadrate";
+        case powerdevice_temperature:   return "powerdevice_temperature";
+        case powerdevice_dectsync:      return "powerdevice_dectsync";
+        case powerdevice_usb_host2:     return "powerdevice_usb_host2";
+        case powerdevice_usb_host3:     return "powerdevice_usb_host3";
+        case powerdevice_dsp_loadrate:  return "powerdevice_dsp_loadrate";
+        case powerdevice_vdsp_loadrate: return "powerdevice_vdsp_loadrate";
+        case powerdevice_lte:           return "powerdevice_lte";
+        case powerdevice_loadrate2:     return "powerdevice_loadrate2";
+        case powerdevice_dvbc:          return "powerdevice_dvbc";
+        case powerdevice_maxdevices:    return "powerdevice_maxdevices";
+    }
+    return "powerdevice_unknown";
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline int avm_power_write_find_special_char(char **p, char check_char) {
+    while(**p && **p != check_char) {
+        (*p)++;
+    }
+    if(**p != check_char) 
+        return 1;
+    (*p)++;
+    return 0;
+}
+extern spinlock_t avmpower_lock;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline unsigned long avm_power_lock(void) {
+    unsigned long flags;
+    spin_lock_irqsave(&avmpower_lock, flags);
+    return flags;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static inline void avm_power_unlock(unsigned long flags) {
+	spin_unlock_irqrestore(&avmpower_lock, flags);
+}
 #endif /*--- #ifndef _AVM_POWER_H_ ---*/
