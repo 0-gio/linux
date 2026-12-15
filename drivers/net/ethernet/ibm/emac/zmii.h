@@ -1,5 +1,5 @@
 /*
- * drivers/net/ethernet/ibm/emac/zmii.h
+ * drivers/net/ibm_newemac/zmii.h
  *
  * Driver for PowerPC 4xx on-chip ethernet controller, ZMII bridge support.
  *

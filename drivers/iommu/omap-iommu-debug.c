@@ -18,11 +18,11 @@
 #include <linux/uaccess.h>
 #include <linux/platform_device.h>
 #include <linux/debugfs.h>
-#include <linux/omap-iommu.h>
-#include <linux/platform_data/iommu-omap.h>
 
-#include "omap-iopgtable.h"
-#include "omap-iommu.h"
+#include <plat/iommu.h>
+#include <plat/iovmm.h>
+
+#include <plat/iopgtable.h>
 
 #define MAXCOLUMN 100 /* for short messages */
 
@@ -323,9 +323,15 @@ err_out:
 	return count;
 }
 
+static int debug_open_generic(struct inode *inode, struct file *file)
+{
+	file->private_data = inode->i_private;
+	return 0;
+}
+
 #define DEBUG_FOPS(name)						\
 	static const struct file_operations debug_##name##_fops = {	\
-		.open = simple_open,					\
+		.open = debug_open_generic,				\
 		.read = debug_read_##name,				\
 		.write = debug_write_##name,				\
 		.llseek = generic_file_llseek,				\
@@ -333,7 +339,7 @@ err_out:
 
 #define DEBUG_FOPS_RO(name)						\
 	static const struct file_operations debug_##name##_fops = {	\
-		.open = simple_open,					\
+		.open = debug_open_generic,				\
 		.read = debug_read_##name,				\
 		.llseek = generic_file_llseek,				\
 	};

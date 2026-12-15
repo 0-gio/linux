@@ -46,6 +46,7 @@
 #include <pcmcia/cisreg.h>
 
 #include <asm/io.h>
+#include <asm/system.h>
 #include <asm/byteorder.h>
 #include <asm/uaccess.h>
 
@@ -191,7 +192,7 @@ static int get_prom(struct pcmcia_device *link)
     unsigned int ioaddr = dev->base_addr;
     int i, j;
 
-    /* This is based on drivers/net/ethernet/8390/ne.c */
+    /* This is based on drivers/net/ne.c */
     struct {
 	u_char value, offset;
     } program_seq[] = {
@@ -728,7 +729,19 @@ static struct pcmcia_driver axnet_cs_driver = {
 	.suspend	= axnet_suspend,
 	.resume		= axnet_resume,
 };
-module_pcmcia_driver(axnet_cs_driver);
+
+static int __init init_axnet_cs(void)
+{
+	return pcmcia_register_driver(&axnet_cs_driver);
+}
+
+static void __exit exit_axnet_cs(void)
+{
+	pcmcia_unregister_driver(&axnet_cs_driver);
+}
+
+module_init(init_axnet_cs);
+module_exit(exit_axnet_cs);
 
 /*====================================================================*/
 
@@ -1395,7 +1408,7 @@ static void ei_receive(struct net_device *dev)
 		{
 			struct sk_buff *skb;
 			
-			skb = netdev_alloc_skb(dev, pkt_len + 2);
+			skb = dev_alloc_skb(pkt_len+2);
 			if (skb == NULL) 
 			{
 				if (ei_debug > 1)

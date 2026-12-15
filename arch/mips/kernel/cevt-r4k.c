@@ -15,7 +15,6 @@
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
 #include <asm/cevt-r4k.h>
-#include <asm/gic.h>
 
 /*
  * The SMTC Kernel for the 34K, 1004K, et. al. replaces several
@@ -23,8 +22,9 @@
  */
 
 #ifndef CONFIG_MIPS_MT_SMTC
+
 static int mips_next_event(unsigned long delta,
-			   struct clock_event_device *evt)
+                           struct clock_event_device *evt)
 {
 	unsigned int cnt;
 	int res;
@@ -49,18 +49,6 @@ int cp0_timer_irq_installed;
 
 #ifndef CONFIG_MIPS_MT_SMTC
 
-#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
-void ra_percpu_event_handler(void)
-{
-	struct clock_event_device *cd;
-	int cpu = smp_processor_id();
-
-	cd = &per_cpu(mips_clockevent_device, cpu);
-	cd->event_handler(cd);
-}
-#endif
-
-
 irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 {
 	const int r2 = cpu_has_mips_r2;
@@ -77,7 +65,7 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 		goto out;
 
 	/*
-	 * The same applies to performance counter interrupts.	But with the
+	 * The same applies to performance counter interrupts.  But with the
 	 * above we now know that the reason we got here must be a timer
 	 * interrupt.  Being the paranoiacs we are we check anyway.
 	 */
@@ -85,9 +73,6 @@ irqreturn_t c0_compare_interrupt(int irq, void *dev_id)
 		/* Clear Count/Compare Interrupt */
 		write_c0_compare(read_c0_compare());
 		cd = &per_cpu(mips_clockevent_device, cpu);
-#ifdef CONFIG_CEVT_GIC
-		if (!gic_present)
-#endif
 		cd->event_handler(cd);
 	}
 
@@ -113,10 +98,6 @@ void mips_event_handler(struct clock_event_device *dev)
  */
 static int c0_compare_int_pending(void)
 {
-#ifdef CONFIG_IRQ_GIC
-	if (cpu_has_veic)
-		return gic_get_timer_pending();
-#endif
 	return (read_c0_cause() >> cp0_compare_irq_shift) & (1ul << CAUSEB_IP);
 }
 
@@ -132,12 +113,8 @@ int c0_compare_int_usable(void)
 	unsigned int delta;
 	unsigned int cnt;
 
-#ifdef CONFIG_KVM_GUEST
-    return 1;
-#endif
-
 	/*
-	 * IP7 already pending?	 Try to clear it by acking the timer.
+	 * IP7 already pending?  Try to clear it by acking the timer.
 	 */
 	if (c0_compare_int_pending()) {
 		cnt = read_c0_count();
@@ -185,10 +162,6 @@ int c0_compare_int_usable(void)
 
 #ifndef CONFIG_MIPS_MT_SMTC
 
-#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
-extern void ra_systick_event_broadcast(const struct cpumask *mask);
-#endif
-
 int __cpuinit r4k_clockevent_init(void)
 {
 	unsigned int cpu = smp_processor_id();
@@ -215,11 +188,6 @@ int __cpuinit r4k_clockevent_init(void)
 	cd->name		= "MIPS";
 	cd->features		= CLOCK_EVT_FEAT_ONESHOT;
 
-#if defined(CONFIG_RALINK_SYSTICK) && defined(CONFIG_RALINK_MT7621)
-	cd->features		= cd->features | CLOCK_EVT_FEAT_DUMMY;
-	cd->broadcast		= ra_systick_event_broadcast;
-#endif
-
 	clockevent_set_clock(cd, mips_hpt_frequency);
 
 	/* Calculate the min / max delta */
@@ -233,9 +201,6 @@ int __cpuinit r4k_clockevent_init(void)
 	cd->set_mode		= mips_set_clock_mode;
 	cd->event_handler	= mips_event_handler;
 
-#ifdef CONFIG_CEVT_GIC
-	if (!gic_present)
-#endif
 	clockevents_register_device(cd);
 
 	if (cp0_timer_irq_installed)

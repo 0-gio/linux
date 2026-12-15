@@ -18,16 +18,10 @@
 #include <linux/spinlock.h>
 #include <net/dst.h>
 #include <net/xfrm.h>
-#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-#include "../nat/hw_nat/ra_nat.h"
-#endif
 
 static int xfrm_output2(struct sk_buff *skb);
-#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
-int xfrm_skb_check_space(struct sk_buff *skb)
-#else
-static int xfrm_skb_check_space(struct sk_buff *skb)
-#endif
+
+static int xfrm_state_check_space(struct xfrm_state *x, struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb_dst(skb);
 	int nhead = dst->header_len + LL_RESERVED_SPACE(dst->dev)
@@ -54,7 +48,7 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		goto resume;
 
 	do {
-		err = xfrm_skb_check_space(skb);
+		err = xfrm_state_check_space(x, skb);
 		if (err) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
 			goto error_nolock;
@@ -67,13 +61,6 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		}
 
 		spin_lock_bh(&x->lock);
-
-		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
-			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEINVALID);
-			err = -EINVAL;
-			goto error;
-		}
-
 		err = xfrm_state_check_expire(x);
 		if (err) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEEXPIRED);
@@ -91,39 +78,18 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 
 		spin_unlock_bh(&x->lock);
 
-#if  defined(CONFIG_RA_HW_NAT) || defined(CONFIG_RA_HW_NAT_MODULE)
-                if( IS_SPACE_AVAILABLED(skb)  &&
-                        ((FOE_MAGIC_TAG(skb) == FOE_MAGIC_PCI) ||
-                        (FOE_MAGIC_TAG(skb) == FOE_MAGIC_WLAN) ||
-                        (FOE_MAGIC_TAG(skb) == FOE_MAGIC_GE))){
-                        FOE_ALG(skb)=1;
-                }
-#endif
-
 		skb_dst_force(skb);
 
 		err = x->type->output(x, skb);
-#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
-		if (skb->protocol == htons(ETH_P_IP))
-		{	
-			if (err == 1)
-				return err;
-		}		
-#endif	
 		if (err == -EINPROGRESS)
 			goto out_exit;
 
 resume:
-#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
-		if (skb->protocol == htons(ETH_P_IPV6))
-#else	
-		{
 		if (err) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEPROTOERROR);
 			goto error_nolock;
 		}
-		}
-#endif
+
 		dst = skb_dst_pop(skb);
 		if (!dst) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
@@ -166,10 +132,7 @@ int xfrm_output_resume(struct sk_buff *skb, int err)
 
 	if (err == -EINPROGRESS)
 		err = 0;
-#if defined (CONFIG_RALINK_HWCRYPTO) || defined (CONFIG_RALINK_HWCRYPTO_MODULE)
-	if (skb->protocol = htons(ETH_P_IP))
-		return 0;
-#endif	
+
 out:
 	return err;
 }

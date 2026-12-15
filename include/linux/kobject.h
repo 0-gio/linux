@@ -31,9 +31,7 @@
 #define UEVENT_NUM_ENVP			32	/* number of env pointers */
 #define UEVENT_BUFFER_SIZE		2048	/* buffer for the variables */
 
-#if defined(CONFIG_SUPPORT_OPENWRT)
 struct sk_buff;
-#endif
 
 /* path to the userspace helper executed on an event */
 extern char uevent_helper[];
@@ -207,6 +205,7 @@ extern struct kobject *power_kobj;
 /* The global /sys/firmware/ kobject for people to chain off of */
 extern struct kobject *firmware_kobj;
 
+#if defined(CONFIG_HOTPLUG)
 int kobject_uevent(struct kobject *kobj, enum kobject_action action);
 int kobject_uevent_env(struct kobject *kobj, enum kobject_action action,
 			char *envp[]);
@@ -217,9 +216,35 @@ int add_uevent_var(struct kobj_uevent_env *env, const char *format, ...);
 int kobject_action_type(const char *buf, size_t count,
 			enum kobject_action *type);
 
-#if defined(CONFIG_SUPPORT_OPENWRT)
 int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
 		     gfp_t allocation);
+
+#else
+static inline int kobject_uevent(struct kobject *kobj,
+				 enum kobject_action action)
+{ return 0; }
+static inline int kobject_uevent_env(struct kobject *kobj,
+				      enum kobject_action action,
+				      char *envp[])
+{ return 0; }
+
+static inline __printf(2, 3)
+int add_uevent_var(struct kobj_uevent_env *env, const char *format, ...)
+{ return 0; }
+
+static inline int kobject_action_type(const char *buf, size_t count,
+				      enum kobject_action *type)
+{ return -EINVAL; }
+
+void kfree_skb(struct sk_buff *);
+
+static inline int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
+				   gfp_t allocation)
+{
+	kfree_skb(skb);
+	return 0;
+}
+
 #endif
 
 #endif /* _KOBJECT_H_ */

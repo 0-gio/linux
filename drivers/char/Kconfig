@@ -4,260 +4,6 @@
 
 menu "Character devices"
 
-config RALINK_GPIO
-	bool "Ralink GPIO Support"
-	default y
-
-config RALINK_GPIO_LED
-	bool "Ralink GPIO LED Support"
-	depends on RALINK_GPIO
-	default y
-	
-config RALINK_HSDMA
-  tristate "Ralink HSDMA Support"
-  depends on RALINK_MT7621
-	default n
-
-config RALINK_GDMA
-	tristate "Ralink GDMA Support"
-	default n
-choice
-        prompt "GDMA Channel Allocation Mode"
-	depends on RALINK_GDMA
-	default GDMA_EVERYBODY
-
-	config GDMA_PCM_ONLY
-	        bool "PCM/Others"
-		---help---
-		   RT305x/RT3350/RT2883=>Ch0-Ch7:PCM0/PCM1 
-		   RT3352/RT5350/RT3883/RT6855=>Ch0-Ch7:PCM0/PCM1, Ch8-Ch15:others
-	
-	config GDMA_PCM_I2S_OTHERS
-	        bool "PCM/I2S/Others"
-		---help---
-		   RT305x/RT3350/RT2883=>4Ch:PCM0 / 2Ch:I2S / 2Ch:Others
-		   RT3352/RT5350/RT3883/RT6855=>4Ch:PCM0 / 2Ch:I2S_Tx / 2Ch:I2S_Rx / 8Ch:Others
-
-	config GDMA_EVERYBODY
-	        bool "All for Everybody"
-	
-	config GDMA_DEBUG
-	        bool "Debug Mode 0->1..7->0->1..7.."
-endchoice
-
-config RALINK_SPI
-	tristate "Ralink RT2880 SPI Support"
-	default n
-
-config RALINK_SPI_CS0_HIGH_ACTIVE
-	depends on RALINK_SPI
-	bool "SPI CS0(Chip Select) is high active"
-	default n
-	
-config RALINK_SPI_CS1_HIGH_ACTIVE
-	depends on RALINK_SPI
-	depends on RALINK_RT3883 || RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-	bool "SPI CS1(Chip Select) is high active"
-	default n
-
-config RALINK_VITESSE_SWITCH_CONNECT_SPI_CS1
-	depends on RALINK_SPI
-	depends on RALINK_RT3883 || RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-	bool "Vitess Switch CS Pin Connects to SPI CS1"
-	default n
-
-config RALINK_SLIC_CONNECT_SPI_CS1
-        depends on RALINK_SPI
-	depends on RALINK_RT3883 || RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-        bool "SLIC CS Pin Connects to SPI CS1"
-	default n	
-	
-config RALINK_I2C
-	tristate "Ralink RT2880 I2C Support"
-	default n
-
-config MTK_NFC_SUPPORT
-        depends on RALINK_I2C
-        depends on RALINK_RT3883 || RALINK_MT7621
-        bool "NFC Support"
-        default n
-
-config MTK_NFC_MT6605_SIM
-	depends on MTK_NFC_SUPPORT
-	bool "MT6605 NFC Simulation"
-	default n
-
-config RALINK_PCM
-	tristate "Ralink PCM Support"
-	default n
-
-config RALINK_PCM_SPICH
-	int "PCM use SPI CH"
-	depends on RALINK_PCM
-	range 0 1
-	default "1"
-	---help---
-	PCM use SPI channel number.
-config RALINK_PCMRST_GPIO
-        int "PCM SLIC Reset pin map to GPIO Number"
-        depends on RALINK_PCM
-        range 0 95
-        default "0"
-        ---help---
-        Apply a gpio pin for SLIC RST.
-
-config RALINK_PCMCHNUM
-	int "PCM Total Channel Number Supported"
-	depends on RALINK_PCM
-	range 1 4
-	default "2"
-	---help---
-	Input PCM total channel number that we want to support. 
-
-
-config RALINK_PCMEXTCLK
-        bool "PCM Clock Dividor Source From external OSC"
-	depends on RALINK_PCM
-	depends on RALINK_RT3052
-	default n
-	---help---
-	Select PCM clock dividor source from SoC internal or external OSC.
-
-config RALINK_PCMDIV
-	int "PCM Clock Dividor Value"
-	depends on RALINK_PCM
-	depends on RALINK_RT3052
-	range 0 63
-	default "60"
-	---help---
-	Set PCM clock dividor value based on SoC internal clock (15.625Mhz) or external OSC (eg. 12.288Mhz).
-
-config RALINK_PCMINTDIV
-        int "PCM Clock Dividor Interger Part Value"
-        depends on RALINK_PCM
-        depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT3883 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7628
-	range 0 1024
-	default "117"
-	---help---
-	Set PCM clock dividor interger part value based on SoC internal clock.
-
-
-config RALINK_PCMCOMPDIV
-        int "PCM Clock Dividor Fraction Part Value"
-	depends on RALINK_PCM
-	depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT3883 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7628
-	range 0 512
-	default "48"
-	---help---
-	Set PCM clock dividor fraction part value based on SoC internal clock.
-
-config RALINK_PCMSLOTMODE
-	int "PCM slot mode"
-	depends on RALINK_PCM
-	range 0 5
-	default "3"
-	---help---
-	PCM slot mode : 0 for 4 slots, 1 for 8 slots, 2 for 16 slots, 3 for 32 slots, 4 for 64 slots, and 5 for 128 slots.
-
-choice 
-	prompt "UARTF_SHARE_MODE Setting"
-	depends on RALINK_PCM
-	default RALINK_PCMGPIO
-	
-	config RALINK_PCMGPIO
-		bool "PCM+GPIO mode"
-	config RALINK_PCMUARTF
-		bool "PCM+UARTF mode"
-	config RALINK_PCMI2S
-		bool "PCM+I2S mode"
-endchoice
-config RALINK_I2S
-	tristate "Ralink I2S Support"
-	select RALINK_I2C
-	select RALINK_GDMA
-	default n
-
-config I2S_IN_CLK
-        bool "Use Internal Reference Clock"
-	depends on RALINK_I2S
-	depends on RALINK_RT3052
-	default n
-
-config I2S_MS_MODE
-        bool "Ralink SoC as I2S Master Device"
-	depends on RALINK_I2S
-        depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855
-	default n
-choice
-	prompt "Audio Code Selection"
-	depends on RALINK_I2S
-	depends on RALINK_RT3883 || RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-	default I2S_WM8960
-
-	config I2S_WM8750
-		bool "Select WM8750"
-	config I2S_WM8960
-		bool "Select WM8960"
-	config I2S_192KHZ_CODEC
-		bool "Select 192KHz codec (WM8524 for Tx; WM8782 for RX)"
-		depends on RALINK_MT7628
-endchoice
-
-config I2S_WM8751
-	bool "Select Audio Codec WM8751  -- Support TX only"
-	depends on RALINK_I2S
-	depends on RALINK_RT3052 || RALINK_RT2883 || RALINK_RT3350
-	default y
-
-config I2S_IN_MCLK
-	bool "Use Internal REFCLK As MCLK Source"
-	depends on RALINK_I2S
-	depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-	depends on !I2S_192KHZ_CODEC
-	default y
-
-choice
-	prompt	"Selection For MCLK"
-	depends on RALINK_I2S
-	
-	config I2S_MCLK_12MHZ
-		bool "Select 12MHz Internal REFCLK"
-		depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7628 || RALINK_MT7621
-		depends on I2S_IN_MCLK
-		depends on !I2S_192KHZ_CODEC
-
-#	config I2S_MCLK_12P288MHZ
-#		bool "Select 12.288MHz/11.289MHz Internal REFCLK as MCLK"
-#		depends on RALINK_MT7621
-#		depends on I2S_IN_MCLK
-#		depends on !I2S_192KHZ_CODEC
-
-	config I2S_MCLK_12MHZ
-		bool "Select 12MHz External Xtal"
-		depends on RALINK_I2S
-		depends on !I2S_IN_MCLK
-		depends on !I2S_192KHZ_CODEC
-
-	config I2S_MCLK_12P288MHZ
-		bool "Select 12.288MHz External Xtal"
-		depends on RALINK_I2S
-		depends on !I2S_IN_MCLK
-		depends on !I2S_192KHZ_CODEC
-
-	config I2S_MCLK_24P576MHZ
-		bool "Select 24.576MHz External Xtal"
-		depends on RALINK_I2S
-		depends on !I2S_IN_MCLK
-		depends on I2S_192KHZ_CODEC
-
-endchoice
-
-
-config RALINK_SPDIF
-        tristate "Ralink SPDIF Support"
-        depends on RALINK_MT7621
-        default n
-
 source "drivers/tty/Kconfig"
 
 config DEVKMEM
@@ -307,7 +53,7 @@ source "drivers/tty/serial/Kconfig"
 
 config TTY_PRINTK
 	bool "TTY driver to output user messages via printk"
-	depends on EXPERT && TTY
+	depends on EXPERT
 	default n
 	---help---
 	  If you say Y here, the support for writing user messages (i.e.
@@ -319,6 +65,21 @@ config TTY_PRINTK
 	  to /dev/ttyprintk or redirect console to this TTY.
 
 	  If unsure, say N.
+
+config BRIQ_PANEL
+	tristate 'Total Impact briQ front panel driver'
+	depends on PPC_CHRP
+	---help---
+	  The briQ is a small footprint CHRP computer with a frontpanel VFD, a
+	  tristate led and two switches. It is the size of a CDROM drive.
+
+	  If you have such one and want anything showing on the VFD then you
+	  must answer Y here.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called briq_panel.
+
+	  It's safe to say N here.
 
 config BFIN_OTP
 	tristate "Blackfin On-Chip OTP Memory Support"
@@ -413,7 +174,7 @@ source "drivers/tty/hvc/Kconfig"
 
 config VIRTIO_CONSOLE
 	tristate "Virtio console"
-	depends on VIRTIO && TTY
+	depends on VIRTIO
 	select HVC_DRIVER
 	help
 	  Virtio console for use with lguest and other hypervisors.
@@ -646,7 +407,6 @@ config XILINX_HWICAP
 
 config R3964
 	tristate "Siemens R3964 line discipline"
-	depends on TTY
 	---help---
 	  This driver allows synchronous communication with devices using the
 	  Siemens R3964 packet protocol. Unless you are dealing with special
@@ -673,8 +433,8 @@ config APPLICOM
 	  If unsure, say N.
 
 config SONYPI
-	tristate "Sony Vaio Programmable I/O Control Device support"
-	depends on X86 && PCI && INPUT && !64BIT
+	tristate "Sony Vaio Programmable I/O Control Device support (EXPERIMENTAL)"
+	depends on EXPERIMENTAL && X86 && PCI && INPUT && !64BIT
 	---help---
 	  This driver enables access to the Sony Programmable I/O Control
 	  Device which can be found in many (all ?) Sony Vaio laptops.
@@ -694,7 +454,7 @@ source "drivers/char/pcmcia/Kconfig"
 
 config MWAVE
 	tristate "ACP Modem (Mwave) support"
-	depends on X86 && TTY
+	depends on X86
 	select SERIAL_8250
 	---help---
 	  The ACP modem (Mwave) for Linux is a WinModem. It is composed of a
@@ -750,6 +510,14 @@ config NSC_GPIO
 	  Common support used (and needed) by scx200_gpio and
 	  pc8736x_gpio drivers.  If those drivers are built as
 	  modules, this one will be too, named nsc_gpio
+
+config GPIO_DEVICE
+	tristate "GPIO device support"
+	depends on GENERIC_GPIO
+	help
+	  Say Y to enable Linux GPIO device support.  This allows control of
+	  GPIO pins using a character device
+
 
 config RAW_DRIVER
 	tristate "RAW driver (/dev/raw/rawN)"
@@ -821,7 +589,7 @@ source "drivers/char/tpm/Kconfig"
 
 config TELCLOCK
 	tristate "Telecom clock driver for ATCA SBC"
-	depends on X86
+	depends on EXPERIMENTAL && X86
 	default n
 	help
 	  The telecom clock device is specific to the MPCBL0010 and MPCBL0050
@@ -839,6 +607,14 @@ config DEVPORT
 	default y
 
 source "drivers/s390/char/Kconfig"
+
+config RAMOOPS
+	tristate "Log panic/oops to a RAM buffer"
+	depends on HAS_IOMEM
+	default n
+	help
+	  This enables panic and oops messages to be logged to a circular
+	  buffer in RAM where it can be read back at some later point.
 
 config MSM_SMD_PKT
 	bool "Enable device interface for some SMD packet ports"

@@ -36,16 +36,11 @@
 #include <linux/idr.h>
 #include <linux/backing-dev.h>
 #include <linux/gfp.h>
-#include <linux/slab.h>
 
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 
 #include "mtdcore.h"
-
-#include <linux/vmalloc.h>
-#include "crc32.c"
-
 /*
  * backing device capabilities for non-mappable devices (such as NAND flash)
  * - permits private mappings, copies are taken of the data
@@ -101,14 +96,18 @@ EXPORT_SYMBOL_GPL(__mtd_next_device);
 static LIST_HEAD(mtd_notifiers);
 
 
+#if defined(CONFIG_MTD_CHAR) || defined(CONFIG_MTD_CHAR_MODULE)
 #define MTD_DEVT(index) MKDEV(MTD_CHAR_MAJOR, (index)*2)
+#else
+#define MTD_DEVT(index) 0
+#endif
 
 /* REVISIT once MTD uses the driver model better, whoever allocates
  * the mtd_info will probably want to use the release() hook...
  */
 static void mtd_release(struct device *dev)
 {
-	struct mtd_info __maybe_unused *mtd = dev_get_drvdata(dev);
+	struct mtd_info *mtd = dev_get_drvdata(dev);
 	dev_t index = MTD_DEVT(mtd->index);
 
 	/* remove /dev/mtdXro node if needed */
@@ -127,7 +126,7 @@ static int mtd_cls_resume(struct device *dev)
 {
 	struct mtd_info *mtd = dev_get_drvdata(dev);
 
-	if (mtd)
+	if (mtd && mtd->resume)
 		mtd_resume(mtd);
 	return 0;
 }
@@ -251,43 +250,6 @@ static ssize_t mtd_name_show(struct device *dev,
 }
 static DEVICE_ATTR(name, S_IRUGO, mtd_name_show, NULL);
 
-static ssize_t mtd_ecc_strength_show(struct device *dev,
-				     struct device_attribute *attr, char *buf)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "%u\n", mtd->ecc_strength);
-}
-static DEVICE_ATTR(ecc_strength, S_IRUGO, mtd_ecc_strength_show, NULL);
-
-static ssize_t mtd_bitflip_threshold_show(struct device *dev,
-					  struct device_attribute *attr,
-					  char *buf)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-
-	return snprintf(buf, PAGE_SIZE, "%u\n", mtd->bitflip_threshold);
-}
-
-static ssize_t mtd_bitflip_threshold_store(struct device *dev,
-					   struct device_attribute *attr,
-					   const char *buf, size_t count)
-{
-	struct mtd_info *mtd = dev_get_drvdata(dev);
-	unsigned int bitflip_threshold;
-	int retval;
-
-	retval = kstrtouint(buf, 0, &bitflip_threshold);
-	if (retval)
-		return retval;
-
-	mtd->bitflip_threshold = bitflip_threshold;
-	return count;
-}
-static DEVICE_ATTR(bitflip_threshold, S_IRUGO | S_IWUSR,
-		   mtd_bitflip_threshold_show,
-		   mtd_bitflip_threshold_store);
-
 static struct attribute *mtd_attrs[] = {
 	&dev_attr_type.attr,
 	&dev_attr_flags.attr,
@@ -298,8 +260,6 @@ static struct attribute *mtd_attrs[] = {
 	&dev_attr_oobsize.attr,
 	&dev_attr_numeraseregions.attr,
 	&dev_attr_name.attr,
-	&dev_attr_ecc_strength.attr,
-	&dev_attr_bitflip_threshold.attr,
 	NULL,
 };
 
@@ -350,16 +310,17 @@ int add_mtd_device(struct mtd_info *mtd)
 	BUG_ON(mtd->writesize == 0);
 	mutex_lock(&mtd_table_mutex);
 
-	i = idr_alloc(&mtd_idr, mtd, 0, 0, GFP_KERNEL);
-	if (i < 0)
+	do {
+		if (!idr_pre_get(&mtd_idr, GFP_KERNEL))
+			goto fail_locked;
+		error = idr_get_new(&mtd_idr, mtd, &i);
+	} while (error == -EAGAIN);
+
+	if (error)
 		goto fail_locked;
 
 	mtd->index = i;
 	mtd->usecount = 0;
-
-	/* default value if not set by driver */
-	if (mtd->bitflip_threshold == 0)
-		mtd->bitflip_threshold = mtd->ecc_strength;
 
 	if (is_power_of_2(mtd->erasesize))
 		mtd->erasesize_shift = ffs(mtd->erasesize) - 1;
@@ -493,7 +454,7 @@ out_error:
  *
  * Returns zero in case of success and a negative error code in case of failure.
  */
-int mtd_device_parse_register(struct mtd_info *mtd, const char * const *types,
+int mtd_device_parse_register(struct mtd_info *mtd, const char **types,
 			      struct mtd_part_parser_data *parser_data,
 			      const struct mtd_partition *parts,
 			      int nr_parts)
@@ -649,8 +610,8 @@ int __get_mtd_device(struct mtd_info *mtd)
 	if (!try_module_get(mtd->owner))
 		return -ENODEV;
 
-	if (mtd->_get_device) {
-		err = mtd->_get_device(mtd);
+	if (mtd->get_device) {
+		err = mtd->get_device(mtd);
 
 		if (err) {
 			module_put(mtd->owner);
@@ -714,460 +675,12 @@ void __put_mtd_device(struct mtd_info *mtd)
 	--mtd->usecount;
 	BUG_ON(mtd->usecount < 0);
 
-	if (mtd->_put_device)
-		mtd->_put_device(mtd);
+	if (mtd->put_device)
+		mtd->put_device(mtd);
 
 	module_put(mtd->owner);
 }
 EXPORT_SYMBOL_GPL(__put_mtd_device);
-
-/*
- * Erase is an asynchronous operation.  Device drivers are supposed
- * to call instr->callback() whenever the operation completes, even
- * if it completes with a failure.
- * Callers are supposed to pass a callback function and wait for it
- * to be called before writing to the block.
- */
-int mtd_erase(struct mtd_info *mtd, struct erase_info *instr)
-{
-	if (instr->addr > mtd->size || instr->len > mtd->size - instr->addr)
-		return -EINVAL;
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	instr->fail_addr = MTD_FAIL_ADDR_UNKNOWN;
-	if (!instr->len) {
-		instr->state = MTD_ERASE_DONE;
-		mtd_erase_callback(instr);
-		return 0;
-	}
-	return mtd->_erase(mtd, instr);
-}
-EXPORT_SYMBOL_GPL(mtd_erase);
-
-/*
- * This stuff for eXecute-In-Place. phys is optional and may be set to NULL.
- */
-int mtd_point(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
-	      void **virt, resource_size_t *phys)
-{
-	*retlen = 0;
-	*virt = NULL;
-	if (phys)
-		*phys = 0;
-	if (!mtd->_point)
-		return -EOPNOTSUPP;
-	if (from < 0 || from > mtd->size || len > mtd->size - from)
-		return -EINVAL;
-	if (!len)
-		return 0;
-	return mtd->_point(mtd, from, len, retlen, virt, phys);
-}
-EXPORT_SYMBOL_GPL(mtd_point);
-
-/* We probably shouldn't allow XIP if the unpoint isn't a NULL */
-int mtd_unpoint(struct mtd_info *mtd, loff_t from, size_t len)
-{
-	if (!mtd->_point)
-		return -EOPNOTSUPP;
-	if (from < 0 || from > mtd->size || len > mtd->size - from)
-		return -EINVAL;
-	if (!len)
-		return 0;
-	return mtd->_unpoint(mtd, from, len);
-}
-EXPORT_SYMBOL_GPL(mtd_unpoint);
-
-/*
- * Allow NOMMU mmap() to directly map the device (if not NULL)
- * - return the address to which the offset maps
- * - return -ENOSYS to indicate refusal to do the mapping
- */
-unsigned long mtd_get_unmapped_area(struct mtd_info *mtd, unsigned long len,
-				    unsigned long offset, unsigned long flags)
-{
-	if (!mtd->_get_unmapped_area)
-		return -EOPNOTSUPP;
-	if (offset > mtd->size || len > mtd->size - offset)
-		return -EINVAL;
-	return mtd->_get_unmapped_area(mtd, len, offset, flags);
-}
-EXPORT_SYMBOL_GPL(mtd_get_unmapped_area);
-
-int mtd_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
-	     u_char *buf)
-{
-	int ret_code;
-	*retlen = 0;
-	if (from < 0 || from > mtd->size || len > mtd->size - from)
-		return -EINVAL;
-	if (!len)
-		return 0;
-
-	/*
-	 * In the absence of an error, drivers return a non-negative integer
-	 * representing the maximum number of bitflips that were corrected on
-	 * any one ecc region (if applicable; zero otherwise).
-	 */
-	ret_code = mtd->_read(mtd, from, len, retlen, buf);
-	if (unlikely(ret_code < 0))
-		return ret_code;
-	if (mtd->ecc_strength == 0)
-		return 0;	/* device lacks ecc */
-	return ret_code >= mtd->bitflip_threshold ? -EUCLEAN : 0;
-}
-EXPORT_SYMBOL_GPL(mtd_read);
-
-#ifdef CONFIG_MTK_MTD_NAND	//ASUS_EXT
-#define FLASH_BLOCK_SIZE			(128 * 1024U)
-#define EEPROM_SET_HEADER_OFFSET	(FLASH_BLOCK_SIZE - 2 * 1024U)
-#define MAX_EEPROM_SET_LENGTH		EEPROM_SET_HEADER_OFFSET
-#define FACTORY_MTD_NAME	"Factory"
-#define FACTORY2_MTD_NAME	"Factory2"
-
-#define FACTORY_IMAGE_MAGIC	0x46545259	/* 'F', 'T', 'R', 'Y' */
-typedef struct eeprom_set_hdr_s {
-	uint32_t ih_magic;	/* Image Header Magic Number = 'F', 'T', 'R', 'Y' */
-	uint32_t ih_hcrc;	/* Image Header CRC Checksum    */
-	uint32_t ih_hdr_ver;	/* Image Header Version Number  */
-	uint32_t ih_write_ver;	/* Number of writes             */
-	uint32_t ih_dcrc;	/* Image Data CRC Checksum      */
-} eeprom_set_hdr_t;
-
-/* Update header checksum, data checksum, write times, etc.
- * Caller must hold act_set->mutex
- * @buf:	pointer to a EEPROM set
- * @return:
- * 	0:	Success
- * 	-1:	Invalid parameter.
- */
-static int __update_eeprom_checksum(unsigned char *buf)
-{
-	eeprom_set_hdr_t *hdr;
-	unsigned long checksum, dcrc;
-
-	if (!buf)
-		return -1;
-
-	/* calculate image checksum */
-	dcrc = crc32(0, buf, MAX_EEPROM_SET_LENGTH);
-
-	hdr = (eeprom_set_hdr_t *)(buf + EEPROM_SET_HEADER_OFFSET);
-	/* reset write version to 0 if header magic number is incorrect or wrap */
-	if (hdr->ih_magic != htonl(FACTORY_IMAGE_MAGIC) ||
-	    ntohl(hdr->ih_write_ver) >= 0x7FFFFFFFU)
-		hdr->ih_write_ver = htonl(0);
-
-	/* Build new header */
-	hdr->ih_magic = htonl(FACTORY_IMAGE_MAGIC);
-	hdr->ih_hcrc = 0;
-	hdr->ih_hdr_ver = htonl(1);
-	hdr->ih_write_ver = htonl(ntohl(hdr->ih_write_ver) + 1);
-	hdr->ih_dcrc = htonl(dcrc);
-
-	checksum = crc32(0, (const char *)hdr, sizeof(*hdr));
-	hdr->ih_hcrc = htonl(checksum);
-
-	printk(KERN_DEBUG "header/data checksum: 0x%08x/0x%08x (ver: %d)\n",
-		ntohl(hdr->ih_hcrc), ntohl(hdr->ih_dcrc), ntohl(hdr->ih_write_ver));
-
-	return 0;
-}
-
-/* Write EEPROM set in RAM to all factory volume except active EEPROM set.
- * Caller must hod act_set->mutex
- * @buf:	pointer to active EEPROM set in RAM
- * @return:
- *     >0:	number erase/write to EEPROM set is failed.
- * 	0:	Success.
- *     -1:	Invalid parameter.
- *     -2:	Read header from active EEPROM set fail.
- */
-static int __sync_factory2_eeprom(unsigned char *buf)
-{
-	int err = 0, err1 = 0, ret = 0;
-	size_t wrlen = 0;
-	struct mtd_info *mtd;
-	struct erase_info instr;
-	unsigned int erase_offset = 0;
-
-	if (!buf)
-		return -1;
-
-	mtd = get_mtd_device_nm(FACTORY2_MTD_NAME);
-	if (IS_ERR(mtd)) {
-		printk("%s: Can't get mtd_info of %s\n", __func__, "Factory2");
-	}
-
-	for (erase_offset = 0; erase_offset < mtd->size; erase_offset += mtd->erasesize) {	
-		memset(&instr, 0, sizeof(instr));
-		instr.mtd = mtd;
-		instr.addr = erase_offset;
-		instr.len = mtd->erasesize;
-		//printk("erase_offset(%x), erase_size(%x)\n", erase_offset, mtd->erasesize);
-		err = mtd_erase(mtd, &instr);
-		if (err) {
-			printk("%s: erase [%s] fail! (err %d)\n",
-				__func__, mtd->name, err);
-		}
-	}
-	
-	err1 = mtd_write(mtd, 0, mtd->erasesize, &wrlen, buf);
-	if (err1 || wrlen != mtd->erasesize) {
-		printk("%s: write to [%s] fail!. (err %d)\n",
-			__func__, mtd->name, err1);
-	}		
-
-	if (!err && !err1)
-		printk("Sync %s's EEPROM to [%s] OK.\n", FACTORY_MTD_NAME, mtd->name);
-
-	put_mtd_device(mtd);
-
-	return ret;
-}
-
-int mtd_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
-	      const u_char *buf)
-{
-	size_t ret_len = 0;
-
-	*retlen = 0;
-	if (to < 0 || to > mtd->size || len > mtd->size - to)
-		return -EINVAL;
-	if (!mtd->_write || !(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (!len)
-		return 0;
-
-	if (!strcmp(mtd->name, FACTORY_MTD_NAME)) {
-		int alloc_type = 0;
-		unsigned char *p = NULL;
-
-		//printk("%s: name-%s, to-0x%llx, len-0x%llx\n", __func__, mtd->name, to, len);
-
-		p = kmalloc(mtd->erasesize, GFP_KERNEL);
-		if (!p) {
-			if ((p = vmalloc(mtd->erasesize)) != NULL)
-				alloc_type = 1;
-			else {
-				printk(KERN_ERR "%s: allocate 0x%x bytes fail!\n",
-					__func__, mtd->erasesize);
-				return -ENOMEM;
-			}
-		}
-
-		memcpy(p, buf, len);
-
-		/* update checksum */
-		__update_eeprom_checksum(p);
-
-		ret_len = mtd->_write(mtd, to, len, retlen, p);
-
-		/* sync to factory2's EEPROM */
-		__sync_factory2_eeprom(p);
-
-		if (!alloc_type)
-			kfree(p);
-		else
-			vfree(p);
-	}
-	else
-		ret_len = mtd->_write(mtd, to, len, retlen, buf);
-
-	return ret_len;
-}
-#else
-int mtd_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
-	      const u_char *buf)
-{
-	//printk("%s: name-%s, to-0x%llx, len-0x%llx\n", __func__, mtd->name, to, len);
-
-	*retlen = 0;
-	if (to < 0 || to > mtd->size || len > mtd->size - to)
-		return -EINVAL;
-	if (!mtd->_write || !(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (!len)
-		return 0;
-	return mtd->_write(mtd, to, len, retlen, buf);
-}
-#endif
-EXPORT_SYMBOL_GPL(mtd_write);
-
-/*
- * In blackbox flight recorder like scenarios we want to make successful writes
- * in interrupt context. panic_write() is only intended to be called when its
- * known the kernel is about to panic and we need the write to succeed. Since
- * the kernel is not going to be running for much longer, this function can
- * break locks and delay to ensure the write succeeds (but not sleep).
- */
-int mtd_panic_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen,
-		    const u_char *buf)
-{
-	*retlen = 0;
-	if (!mtd->_panic_write)
-		return -EOPNOTSUPP;
-	if (to < 0 || to > mtd->size || len > mtd->size - to)
-		return -EINVAL;
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (!len)
-		return 0;
-	return mtd->_panic_write(mtd, to, len, retlen, buf);
-}
-EXPORT_SYMBOL_GPL(mtd_panic_write);
-
-int mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oob_ops *ops)
-{
-	int ret_code;
-	ops->retlen = ops->oobretlen = 0;
-	if (!mtd->_read_oob)
-		return -EOPNOTSUPP;
-	/*
-	 * In cases where ops->datbuf != NULL, mtd->_read_oob() has semantics
-	 * similar to mtd->_read(), returning a non-negative integer
-	 * representing max bitflips. In other cases, mtd->_read_oob() may
-	 * return -EUCLEAN. In all cases, perform similar logic to mtd_read().
-	 */
-	ret_code = mtd->_read_oob(mtd, from, ops);
-	if (unlikely(ret_code < 0))
-		return ret_code;
-	if (mtd->ecc_strength == 0)
-		return 0;	/* device lacks ecc */
-	return ret_code >= mtd->bitflip_threshold ? -EUCLEAN : 0;
-}
-EXPORT_SYMBOL_GPL(mtd_read_oob);
-
-/*
- * Method to access the protection register area, present in some flash
- * devices. The user data is one time programmable but the factory data is read
- * only.
- */
-int mtd_get_fact_prot_info(struct mtd_info *mtd, struct otp_info *buf,
-			   size_t len)
-{
-	if (!mtd->_get_fact_prot_info)
-		return -EOPNOTSUPP;
-	if (!len)
-		return 0;
-	return mtd->_get_fact_prot_info(mtd, buf, len);
-}
-EXPORT_SYMBOL_GPL(mtd_get_fact_prot_info);
-
-int mtd_read_fact_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
-			   size_t *retlen, u_char *buf)
-{
-	*retlen = 0;
-	if (!mtd->_read_fact_prot_reg)
-		return -EOPNOTSUPP;
-	if (!len)
-		return 0;
-	return mtd->_read_fact_prot_reg(mtd, from, len, retlen, buf);
-}
-EXPORT_SYMBOL_GPL(mtd_read_fact_prot_reg);
-
-int mtd_get_user_prot_info(struct mtd_info *mtd, struct otp_info *buf,
-			   size_t len)
-{
-	if (!mtd->_get_user_prot_info)
-		return -EOPNOTSUPP;
-	if (!len)
-		return 0;
-	return mtd->_get_user_prot_info(mtd, buf, len);
-}
-EXPORT_SYMBOL_GPL(mtd_get_user_prot_info);
-
-int mtd_read_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len,
-			   size_t *retlen, u_char *buf)
-{
-	*retlen = 0;
-	if (!mtd->_read_user_prot_reg)
-		return -EOPNOTSUPP;
-	if (!len)
-		return 0;
-	return mtd->_read_user_prot_reg(mtd, from, len, retlen, buf);
-}
-EXPORT_SYMBOL_GPL(mtd_read_user_prot_reg);
-
-int mtd_write_user_prot_reg(struct mtd_info *mtd, loff_t to, size_t len,
-			    size_t *retlen, u_char *buf)
-{
-	*retlen = 0;
-	if (!mtd->_write_user_prot_reg)
-		return -EOPNOTSUPP;
-	if (!len)
-		return 0;
-	return mtd->_write_user_prot_reg(mtd, to, len, retlen, buf);
-}
-EXPORT_SYMBOL_GPL(mtd_write_user_prot_reg);
-
-int mtd_lock_user_prot_reg(struct mtd_info *mtd, loff_t from, size_t len)
-{
-	if (!mtd->_lock_user_prot_reg)
-		return -EOPNOTSUPP;
-	if (!len)
-		return 0;
-	return mtd->_lock_user_prot_reg(mtd, from, len);
-}
-EXPORT_SYMBOL_GPL(mtd_lock_user_prot_reg);
-
-/* Chip-supported device locking */
-int mtd_lock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
-{
-	if (!mtd->_lock)
-		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs > mtd->size || len > mtd->size - ofs)
-		return -EINVAL;
-	if (!len)
-		return 0;
-	return mtd->_lock(mtd, ofs, len);
-}
-EXPORT_SYMBOL_GPL(mtd_lock);
-
-int mtd_unlock(struct mtd_info *mtd, loff_t ofs, uint64_t len)
-{
-	if (!mtd->_unlock)
-		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs > mtd->size || len > mtd->size - ofs)
-		return -EINVAL;
-	if (!len)
-		return 0;
-	return mtd->_unlock(mtd, ofs, len);
-}
-EXPORT_SYMBOL_GPL(mtd_unlock);
-
-int mtd_is_locked(struct mtd_info *mtd, loff_t ofs, uint64_t len)
-{
-	if (!mtd->_is_locked)
-		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs > mtd->size || len > mtd->size - ofs)
-		return -EINVAL;
-	if (!len)
-		return 0;
-	return mtd->_is_locked(mtd, ofs, len);
-}
-EXPORT_SYMBOL_GPL(mtd_is_locked);
-
-int mtd_block_isbad(struct mtd_info *mtd, loff_t ofs)
-{
-	if (!mtd->_block_isbad)
-		return 0;
-	if (ofs < 0 || ofs > mtd->size)
-		return -EINVAL;
-	return mtd->_block_isbad(mtd, ofs);
-}
-EXPORT_SYMBOL_GPL(mtd_block_isbad);
-
-int mtd_block_markbad(struct mtd_info *mtd, loff_t ofs)
-{
-	if (!mtd->_block_markbad)
-		return -EOPNOTSUPP;
-	if (ofs < 0 || ofs > mtd->size)
-		return -EINVAL;
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	return mtd->_block_markbad(mtd, ofs);
-}
-EXPORT_SYMBOL_GPL(mtd_block_markbad);
 
 /*
  * default_mtd_writev - the default writev method
@@ -1216,11 +729,9 @@ int mtd_writev(struct mtd_info *mtd, const struct kvec *vecs,
 	       unsigned long count, loff_t to, size_t *retlen)
 {
 	*retlen = 0;
-	if (!(mtd->flags & MTD_WRITEABLE))
-		return -EROFS;
-	if (!mtd->_writev)
+	if (!mtd->writev)
 		return default_mtd_writev(mtd, vecs, count, to, retlen);
-	return mtd->_writev(mtd, vecs, count, to, retlen);
+	return mtd->writev(mtd, vecs, count, to, retlen);
 }
 EXPORT_SYMBOL_GPL(mtd_writev);
 
@@ -1279,6 +790,8 @@ EXPORT_SYMBOL_GPL(mtd_kmalloc_up_to);
 /*====================================================================*/
 /* Support for /proc/mtd */
 
+static struct proc_dir_entry *proc_mtd;
+
 static int mtd_proc_show(struct seq_file *m, void *v)
 {
 	struct mtd_info *mtd;
@@ -1324,8 +837,6 @@ static int __init mtd_bdi_init(struct backing_dev_info *bdi, const char *name)
 	return ret;
 }
 
-static struct proc_dir_entry *proc_mtd;
-
 static int __init init_mtd(void)
 {
 	int ret;
@@ -1346,17 +857,11 @@ static int __init init_mtd(void)
 	if (ret)
 		goto err_bdi3;
 
+#ifdef CONFIG_PROC_FS
 	proc_mtd = proc_create("mtd", 0, NULL, &mtd_proc_ops);
-
-	ret = init_mtdchar();
-	if (ret)
-		goto out_procfs;
-
+#endif /* CONFIG_PROC_FS */
 	return 0;
 
-out_procfs:
-	if (proc_mtd)
-		remove_proc_entry("mtd", NULL);
 err_bdi3:
 	bdi_destroy(&mtd_bdi_ro_mappable);
 err_bdi2:
@@ -1370,9 +875,10 @@ err_reg:
 
 static void __exit cleanup_mtd(void)
 {
-	cleanup_mtdchar();
+#ifdef CONFIG_PROC_FS
 	if (proc_mtd)
-		remove_proc_entry("mtd", NULL);
+		remove_proc_entry( "mtd", NULL);
+#endif /* CONFIG_PROC_FS */
 	class_unregister(&mtd_class);
 	bdi_destroy(&mtd_bdi_unmappable);
 	bdi_destroy(&mtd_bdi_ro_mappable);

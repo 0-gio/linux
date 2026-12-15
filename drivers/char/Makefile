@@ -16,6 +16,7 @@ obj-$(CONFIG_UV_MMTIMER)	+= uv_mmtimer.o
 obj-$(CONFIG_VIOTAPE)		+= viotape.o
 obj-$(CONFIG_IBM_BSR)		+= bsr.o
 obj-$(CONFIG_SGI_MBCS)		+= mbcs.o
+obj-$(CONFIG_BRIQ_PANEL)	+= briq_panel.o
 obj-$(CONFIG_BFIN_OTP)		+= bfin-otp.o
 
 obj-$(CONFIG_PRINTER)		+= lp.o
@@ -46,29 +47,20 @@ obj-$(CONFIG_NWFLASH)		+= nwflash.o
 obj-$(CONFIG_SCx200_GPIO)	+= scx200_gpio.o
 obj-$(CONFIG_PC8736x_GPIO)	+= pc8736x_gpio.o
 obj-$(CONFIG_NSC_GPIO)		+= nsc_gpio.o
+obj-$(CONFIG_GPIO_DEVICE)	+= gpio_dev.o
 obj-$(CONFIG_GPIO_TB0219)	+= tb0219.o
 obj-$(CONFIG_TELCLOCK)		+= tlclk.o
 
 obj-$(CONFIG_MWAVE)		+= mwave/
 obj-$(CONFIG_AGP)		+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
+obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
 
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
-obj-$(CONFIG_RALINK_GPIO)	+= ralink_gpio.o
-obj-$(CONFIG_RALINK_HSDMA)	+= hs_dma.o
-obj-$(CONFIG_RALINK_HSDMA)	+= hs_dma_test.o
-#obj-$(CONFIG_RALINK_HSDMA)	+= mem_test.o
-obj-$(CONFIG_RALINK_GDMA)	+= ralink_gdma.o 
-#obj-$(CONFIG_RALINK_GDMA)	+= gdma_test.o
-obj-$(CONFIG_RALINK_SPI) 	+= spi_drv.o 
-obj-$(CONFIG_RALINK_I2C) 	+= i2c_drv.o
-obj-$(CONFIG_MTK_NFC_MT6605_SIM)+= mt6605_sim.o
-obj-$(CONFIG_RALINK_PCM)	+= pcm/
-obj-$(CONFIG_RALINK_I2S)	+= i2s/
-obj-$(CONFIG_RALINK_SPDIF)      += spdif/
+obj-$(CONFIG_RAMOOPS)		+= ramoops.o
 
 obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o

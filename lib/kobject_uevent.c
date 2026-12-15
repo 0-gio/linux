@@ -17,8 +17,7 @@
 #include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/kobject.h>
-#include <linux/export.h>
-#include <linux/kmod.h>
+#include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/user_namespace.h>
 #include <linux/socket.h>
@@ -51,19 +50,17 @@ static const char *kobject_actions[] = {
 	[KOBJ_OFFLINE] =	"offline",
 };
 
-#if defined(CONFIG_SUPPORT_OPENWRT)
 u64 uevent_next_seqnum(void)
 {
 	u64 seq;
+
 	mutex_lock(&uevent_sock_mutex);
 	seq = ++uevent_seqnum;
 	mutex_unlock(&uevent_sock_mutex);
 
 	return seq;
 }
-
 EXPORT_SYMBOL_GPL(uevent_next_seqnum);
-#endif
 
 /**
  * kobject_action_type - translate action string to numeric type
@@ -383,7 +380,6 @@ int add_uevent_var(struct kobj_uevent_env *env, const char *format, ...)
 }
 EXPORT_SYMBOL_GPL(add_uevent_var);
 
-#if defined(CONFIG_SUPPORT_OPENWRT)
 #if defined(CONFIG_NET)
 int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
 		     gfp_t allocation)
@@ -420,22 +416,18 @@ int broadcast_uevent(struct sk_buff *skb, __u32 pid, __u32 group,
 }
 #endif
 EXPORT_SYMBOL_GPL(broadcast_uevent);
-#endif
 
 #if defined(CONFIG_NET)
 static int uevent_net_init(struct net *net)
 {
 	struct uevent_sock *ue_sk;
-	struct netlink_kernel_cfg cfg = {
-		.groups	= 1,
-		.flags	= NL_CFG_F_NONROOT_RECV,
-	};
 
 	ue_sk = kzalloc(sizeof(*ue_sk), GFP_KERNEL);
 	if (!ue_sk)
 		return -ENOMEM;
 
-	ue_sk->sk = netlink_kernel_create(net, NETLINK_KOBJECT_UEVENT, &cfg);
+	ue_sk->sk = netlink_kernel_create(net, NETLINK_KOBJECT_UEVENT,
+					  1, NULL, NULL, THIS_MODULE);
 	if (!ue_sk->sk) {
 		printk(KERN_ERR
 		       "kobject_uevent: unable to create netlink socket!\n");
@@ -475,6 +467,7 @@ static struct pernet_operations uevent_net_ops = {
 
 static int __init kobject_uevent_init(void)
 {
+	netlink_set_nonroot(NETLINK_KOBJECT_UEVENT, NL_NONROOT_RECV);
 	return register_pernet_subsys(&uevent_net_ops);
 }
 

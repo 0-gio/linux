@@ -41,10 +41,9 @@
 
 static int ip_forward_finish(struct sk_buff *skb)
 {
-	struct ip_options *opt	= &(IPCB(skb)->opt);
+	struct ip_options * opt	= &(IPCB(skb)->opt);
 
 	IP_INC_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTFORWDATAGRAMS);
-	IP_ADD_STATS_BH(dev_net(skb_dst(skb)->dev), IPSTATS_MIB_OUTOCTETS, skb->len);
 
 	if (unlikely(opt->optlen))
 		ip_forward_options(skb);
@@ -56,7 +55,7 @@ int ip_forward(struct sk_buff *skb)
 {
 	struct iphdr *iph;	/* Our header */
 	struct rtable *rt;	/* Route we use */
-	struct ip_options *opt	= &(IPCB(skb)->opt);
+	struct ip_options * opt	= &(IPCB(skb)->opt);
 
 	if (skb_warn_if_lro(skb))
 		goto drop;
@@ -78,14 +77,27 @@ int ip_forward(struct sk_buff *skb)
 	 *	that the packet's lifetime expired.
 	 */
 	if (ip_hdr(skb)->ttl <= 1)
-		goto too_many_hops;
+    {
+        /* When skb with TTL <= 1 send to wan, forward to lan, we need to set TTL = 128 */
+        if (strncmp(skb->dev->name, "br", 2))
+		{
+			ip_hdr(skb)->ttl = 128;	/* set ttl back to 128 */
+
+			ip_hdr(skb)->check = 0x0000;
+			ip_hdr(skb)->check = ip_fast_csum((u8 *)(ip_hdr(skb)), ip_hdr(skb)->ihl);
+		}
+		else
+		{
+		    goto too_many_hops;
+		}
+    }
 
 	if (!xfrm4_route_forward(skb))
 		goto drop;
 
 	rt = skb_rtable(skb);
 
-	if (opt->is_strictroute && rt->rt_uses_gateway)
+	if (opt->is_strictroute && opt->nexthop != rt->rt_gateway)
 		goto sr_failed;
 
 	if (unlikely(skb->len > dst_mtu(&rt->dst) && !skb_is_gso(skb) &&

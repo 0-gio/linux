@@ -12,6 +12,12 @@
 #ifndef _ATH79_DEV_USB_H
 #define _ATH79_DEV_USB_H
 
+#include <linux/usb/ehci_pdriver.h>
+
+extern struct usb_ehci_pdata ath79_ehci0_pdata_v2;
+extern struct usb_ehci_pdata ath79_ehci1_pdata_v2;
+
 void ath79_register_usb(void);
+void ath79_init_usb_pdata(void);
 
 #endif /* _ATH79_DEV_USB_H */

@@ -32,7 +32,7 @@
 #include <linux/poll.h>
 #include <linux/ppp_defs.h>
 #include <linux/filter.h>
-#include <linux/ppp-ioctl.h>
+#include <linux/if_ppp.h>
 #include <linux/ppp_channel.h>
 #include <linux/ppp-comp.h>
 #include <linux/skbuff.h>
@@ -70,12 +70,6 @@
 #define MPHDRLEN	6	/* multilink protocol header length */
 #define MPHDRLEN_SSN	4	/* ditto with short sequence numbers */
 
-#define LCP_ECHO_DEBUG
-#define LCP_CONF_ACK	2	/* PPP LCP configure acknowledge */
-#define LCP_ECHO_REQ	9	/* PPP LCP echo request */
-#define LCP_ECHO_REPLY	10	/* PPP LCP echo reply */
-#define LCP_OPT_MAGIC	5	/* magic number */
-
 /*
  * An instance of /dev/ppp can be associated with either a ppp
  * interface unit or a ppp channel.  In both cases, file->private_data
@@ -98,18 +92,6 @@ struct ppp_file {
 
 #define PF_TO_PPP(pf)		PF_TO_X(pf, struct ppp)
 #define PF_TO_CHANNEL(pf)	PF_TO_X(pf, struct channel)
-
-/*
- * Data structure to hold primary network stats for which
- * we want to use 64 bit storage.  Other network stats
- * are stored in dev->stats of the ppp strucute.
- */
-struct ppp_link_stats {
-	u64 rx_packets;
-	u64 tx_packets;
-	u64 rx_bytes;
-	u64 tx_bytes;
-};
 
 /*
  * Data structure describing one ppp unit.
@@ -154,7 +136,6 @@ struct ppp {
 	unsigned pass_len, active_len;
 #endif /* CONFIG_PPP_FILTER */
 	struct net	*ppp_net;	/* the net we belong to */
-	struct ppp_link_stats stats64;	/* 64 bit network stats */
 };
 
 /*
@@ -188,7 +169,6 @@ struct channel {
 	u32		lastseq;	/* MP: last sequence # received */
 	int		speed;		/* speed of the corresponding ppp channel*/
 #endif /* CONFIG_PPP_MULTILINK */
-	__be32		magic;		/* channel magic number */
 };
 
 /*
@@ -1041,49 +1021,16 @@ ppp_net_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	return err;
 }
 
-static struct rtnl_link_stats64*
-ppp_get_stats64(struct net_device *dev, struct rtnl_link_stats64 *stats64)
-{
-	struct ppp *ppp = netdev_priv(dev);
-
-	ppp_recv_lock(ppp);
-	stats64->rx_packets = ppp->stats64.rx_packets;
-	stats64->rx_bytes   = ppp->stats64.rx_bytes;
-	ppp_recv_unlock(ppp);
-
-	ppp_xmit_lock(ppp);
-	stats64->tx_packets = ppp->stats64.tx_packets;
-	stats64->tx_bytes   = ppp->stats64.tx_bytes;
-	ppp_xmit_unlock(ppp);
-
-	stats64->rx_errors        = dev->stats.rx_errors;
-	stats64->tx_errors        = dev->stats.tx_errors;
-	stats64->rx_dropped       = dev->stats.rx_dropped;
-	stats64->tx_dropped       = dev->stats.tx_dropped;
-	stats64->rx_length_errors = dev->stats.rx_length_errors;
-
-	return stats64;
-}
-
-static struct lock_class_key ppp_tx_busylock;
-static int ppp_dev_init(struct net_device *dev)
-{
-	dev->qdisc_tx_busylock = &ppp_tx_busylock;
-	return 0;
-}
-
 static const struct net_device_ops ppp_netdev_ops = {
-	.ndo_init	 = ppp_dev_init,
-	.ndo_start_xmit  = ppp_start_xmit,
-	.ndo_do_ioctl    = ppp_net_ioctl,
-	.ndo_get_stats64 = ppp_get_stats64,
+	.ndo_start_xmit = ppp_start_xmit,
+	.ndo_do_ioctl   = ppp_net_ioctl,
 };
 
 static void ppp_setup(struct net_device *dev)
 {
 	dev->netdev_ops = &ppp_netdev_ops;
 	dev->hard_header_len = PPP_HDRLEN;
-	dev->mtu = PPP_MRU;
+	dev->mtu = PPP_MTU;
 	dev->addr_len = 0;
 	dev->tx_queue_len = 3;
 	dev->type = ARPHRD_PPP;
@@ -1145,13 +1092,13 @@ pad_compress_skb(struct ppp *ppp, struct sk_buff *skb)
 				   new_skb->data, skb->len + 2,
 				   compressor_skb_size);
 	if (len > 0 && (ppp->flags & SC_CCP_UP)) {
-		consume_skb(skb);
+		kfree_skb(skb);
 		skb = new_skb;
 		skb_put(skb, len);
 		skb_pull(skb, 2);	/* pull off A/C bytes */
 	} else if (len == 0) {
 		/* didn't compress, or CCP not up yet */
-		consume_skb(new_skb);
+		kfree_skb(new_skb);
 		new_skb = skb;
 	} else {
 		/*
@@ -1165,7 +1112,7 @@ pad_compress_skb(struct ppp *ppp, struct sk_buff *skb)
 		if (net_ratelimit())
 			netdev_err(ppp->dev, "ppp: compressor dropped pkt\n");
 		kfree_skb(skb);
-		consume_skb(new_skb);
+		kfree_skb(new_skb);
 		new_skb = NULL;
 	}
 	return new_skb;
@@ -1210,8 +1157,8 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 #endif /* CONFIG_PPP_FILTER */
 	}
 
-	++ppp->stats64.tx_packets;
-	ppp->stats64.tx_bytes += skb->len - 2;
+	++ppp->dev->stats.tx_packets;
+	ppp->dev->stats.tx_bytes += skb->len - 2;
 
 	switch (proto) {
 	case PPP_IP:
@@ -1231,7 +1178,7 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 				    !(ppp->flags & SC_NO_TCP_CCID));
 		if (cp == skb->data + 2) {
 			/* didn't compress */
-			consume_skb(new_skb);
+			kfree_skb(new_skb);
 		} else {
 			if (cp[0] & SL_TYPE_COMPRESSED_TCP) {
 				proto = PPP_VJC_COMP;
@@ -1240,7 +1187,7 @@ ppp_send_frame(struct ppp *ppp, struct sk_buff *skb)
 				proto = PPP_VJC_UNCOMP;
 				cp[0] = skb->data[2];
 			}
-			consume_skb(skb);
+			kfree_skb(skb);
 			skb = new_skb;
 			cp = skb_put(skb, len + 2);
 			cp[0] = 0;
@@ -1653,75 +1600,6 @@ ppp_input(struct ppp_channel *chan, struct sk_buff *skb)
 	}
 
 	proto = PPP_PROTO(skb);
-
-	/* lcp echo snooping */
-	if (proto == PPP_LCP && pskb_may_pull(skb, 6)) {
-		unsigned char *opt, *lcp = skb->data + 2;
-		int len;
-		__be32 magic;
-
-		switch (lcp[0]) {
-		case LCP_ECHO_REQ:
-			len = get_unaligned_be16(lcp + 2) - 4;
-			if (len < sizeof(__be32) || !pskb_may_pull(skb, 6 + len))
-				break;
-			magic = get_unaligned((__be32 *)(lcp + 4));
-#ifdef LCP_ECHO_DEBUG
-			if (!pch->ppp || pch->ppp->debug & 1) {
-				netdev_printk(KERN_DEBUG, pch->ppp->dev,
-					      "PPP: rcvd "
-					      "[LCP EchoReq id=0x%d <magic 0x%x>]\n",
-					      lcp[1], be32_to_cpu(magic));
-			}
-#endif
-			if (pch->magic && pch->magic == magic)
-				break;
-			spin_lock_bh(&pch->downl);
-			if (!pch->chan || !pch->ppp) {
-				spin_unlock_bh(&pch->downl);
-				break;
-			}
-			lcp[0] = LCP_ECHO_REPLY;
-			put_unaligned(pch->magic, (__be32 *)(lcp + 4));
-			if (!pch->chan->ops->start_xmit(pch->chan, skb))
-				skb_queue_head(&pch->file.xq, skb);
-			spin_unlock_bh(&pch->downl);
-#ifdef LCP_ECHO_DEBUG
-			if (!pch->ppp || pch->ppp->debug & 1) {
-				netdev_printk(KERN_DEBUG, pch->ppp->dev,
-					      "PPP: sent "
-					      "[LCP EchoRep id=0x%d <magic 0x%x>]\n",
-					      lcp[1], be32_to_cpu(pch->magic));
-			}
-#endif
-			goto done;
-
-		case LCP_CONF_ACK:
-			len = get_unaligned_be16(lcp + 2) - 4;
-			if (len < 2 + sizeof(__be32) || !pskb_may_pull(skb, 6 + len))
-				break;
-			opt = lcp + 4;
-			while (len >= 2 && opt[1] <= len) {
-				if (opt[0] == LCP_OPT_MAGIC &&
-				    opt[1] >= 2 + sizeof(__be32)) {
-					pch->magic = get_unaligned((__be32 *)(opt + 2));
-#ifdef LCP_ECHO_DEBUG
-					if (!pch->ppp || pch->ppp->debug & 1) {
-						netdev_printk(KERN_DEBUG, pch->ppp->dev,
-							      "PPP: rcvd "
-							      "[LCP ConfAck id=0x%d <magic 0x%x>]\n",
-							      lcp[1], be32_to_cpu(pch->magic));
-					}
-#endif
-					break;
-				}
-				len -= opt[1];
-				opt += opt[1];
-			}
-			break;
-		}
-	}
-
 	if (!pch->ppp || proto >= 0xc000 || proto == PPP_CCPFRAG) {
 		/* put it on the channel queue */
 		skb_queue_tail(&pch->file.rq, skb);
@@ -1825,7 +1703,7 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 			}
 			skb_reserve(ns, 2);
 			skb_copy_bits(skb, 0, skb_put(ns, skb->len), skb->len);
-			consume_skb(skb);
+			kfree_skb(skb);
 			skb = ns;
 		}
 		else
@@ -1867,8 +1745,8 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 		break;
 	}
 
-	++ppp->stats64.rx_packets;
-	ppp->stats64.rx_bytes += skb->len - 2;
+	++ppp->dev->stats.rx_packets;
+	ppp->dev->stats.rx_bytes += skb->len - 2;
 
 	npi = proto_to_npindex(proto);
 	if (npi < 0) {
@@ -1889,7 +1767,8 @@ ppp_receive_nonmp_frame(struct ppp *ppp, struct sk_buff *skb)
 		/* the filter instructions are constructed assuming
 		   a four-byte PPP header on each packet */
 		if (ppp->pass_filter || ppp->active_filter) {
-			if (skb_unclone(skb, GFP_ATOMIC))
+			if (skb_cloned(skb) &&
+			    pskb_expand_head(skb, 0, 0, GFP_ATOMIC))
 				goto err;
 
 			*skb_push(skb, 2) = 0;
@@ -1972,7 +1851,7 @@ ppp_decompress_frame(struct ppp *ppp, struct sk_buff *skb)
 			goto err;
 		}
 
-		consume_skb(skb);
+		kfree_skb(skb);
 		skb = ns;
 		skb_put(skb, len);
 		skb_pull(skb, 2);	/* pull off the A/C bytes */
@@ -2258,7 +2137,7 @@ ppp_mp_reconstruct(struct ppp *ppp)
 
 				skb->len += p->len;
 				skb->data_len += p->len;
-				skb->truesize += p->truesize;
+				skb->truesize += p->len;
 
 				if (p == tail)
 					break;
@@ -2691,12 +2570,12 @@ ppp_get_stats(struct ppp *ppp, struct ppp_stats *st)
 	struct slcompress *vj = ppp->vj;
 
 	memset(st, 0, sizeof(*st));
-	st->p.ppp_ipackets = ppp->stats64.rx_packets;
+	st->p.ppp_ipackets = ppp->dev->stats.rx_packets;
 	st->p.ppp_ierrors = ppp->dev->stats.rx_errors;
-	st->p.ppp_ibytes = ppp->stats64.rx_bytes;
-	st->p.ppp_opackets = ppp->stats64.tx_packets;
+	st->p.ppp_ibytes = ppp->dev->stats.rx_bytes;
+	st->p.ppp_opackets = ppp->dev->stats.tx_packets;
 	st->p.ppp_oerrors = ppp->dev->stats.tx_errors;
-	st->p.ppp_obytes = ppp->stats64.tx_bytes;
+	st->p.ppp_obytes = ppp->dev->stats.tx_bytes;
 	if (!vj)
 		return;
 	st->vj.vjs_packets = vj->sls_o_compressed + vj->sls_o_uncompressed;
@@ -3029,21 +2908,46 @@ static void __exit ppp_cleanup(void)
  * by holding all_ppp_mutex
  */
 
+static int __unit_alloc(struct idr *p, void *ptr, int n)
+{
+	int unit, err;
+
+again:
+	if (!idr_pre_get(p, GFP_KERNEL)) {
+		pr_err("PPP: No free memory for idr\n");
+		return -ENOMEM;
+	}
+
+	err = idr_get_new_above(p, ptr, n, &unit);
+	if (err < 0) {
+		if (err == -EAGAIN)
+			goto again;
+		return err;
+	}
+
+	return unit;
+}
+
 /* associate pointer with specified number */
 static int unit_set(struct idr *p, void *ptr, int n)
 {
 	int unit;
 
-	unit = idr_alloc(p, ptr, n, n + 1, GFP_KERNEL);
-	if (unit == -ENOSPC)
-		unit = -EINVAL;
+	unit = __unit_alloc(p, ptr, n);
+	if (unit < 0)
+		return unit;
+	else if (unit != n) {
+		idr_remove(p, unit);
+		return -EINVAL;
+	}
+
 	return unit;
 }
 
 /* get new free unit number and associate pointer with it */
 static int unit_get(struct idr *p, void *ptr)
 {
-	return idr_alloc(p, ptr, 0, 0, GFP_KERNEL);
+	return __unit_alloc(p, ptr, 0);
 }
 
 /* put unit number back to a pool */

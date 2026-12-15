@@ -23,15 +23,13 @@
  * MA 02111-1307 USA
  */
 #include <linux/linkage.h>
-
 #include <asm/assembler.h>
+#include <plat/sram.h>
+#include <mach/io.h>
 
-#include "omap34xx.h"
-#include "iomap.h"
-#include "cm3xxx.h"
-#include "prm3xxx.h"
+#include "cm2xxx_3xxx.h"
+#include "prm2xxx_3xxx.h"
 #include "sdrc.h"
-#include "sram.h"
 #include "control.h"
 
 /*

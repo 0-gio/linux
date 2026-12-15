@@ -17,9 +17,10 @@
 #include <linux/bootmem.h>
 #include <linux/err.h>
 #include <linux/clk.h>
+#include <linux/module.h>
+#include <linux/mtd/mtd.h>
 
 #include <asm/bootinfo.h>
-#include <asm/idle.h>
 #include <asm/time.h>		/* for mips_hpt_frequency */
 #include <asm/reboot.h>		/* for _machine_{restart,halt} */
 #include <asm/mips_machine.h>
@@ -50,6 +51,20 @@ static void ath79_halt(void)
 {
 	while (1)
 		cpu_wait();
+}
+
+static void __init ath79_detect_mem_size(void)
+{
+	unsigned long size;
+
+	for (size = ATH79_MEM_SIZE_MIN; size < ATH79_MEM_SIZE_MAX;
+	     size <<= 1) {
+		if (!memcmp(ath79_detect_mem_size,
+			    ath79_detect_mem_size + size, 1024))
+			break;
+	}
+
+	add_memory_region(0, size, BOOT_MEM_RAM);
 }
 
 static void __init ath79_detect_sys_type(void)
@@ -151,25 +166,32 @@ static void __init ath79_detect_sys_type(void)
 		rev = id & AR934X_REV_ID_REVISION_MASK;
 		break;
 
-	case REV_ID_MAJOR_QCA9556:
-		ath79_soc = ATH79_SOC_QCA9556;
-		chip = "9556";
-		rev = id & QCA955X_REV_ID_REVISION_MASK;
-		break;
-
 	case REV_ID_MAJOR_QCA9558:
 		ath79_soc = ATH79_SOC_QCA9558;
 		chip = "9558";
-		rev = id & QCA955X_REV_ID_REVISION_MASK;
+		rev = id & AR944X_REV_ID_REVISION_MASK;
 		break;
 
-	default:
+	case REV_ID_MAJOR_QCA9531_V1:
+	case REV_ID_MAJOR_QCA9531_V2:
+		ath79_soc = ATH79_SOC_QCA9531;
+		chip = "9531";
+		rev = id & QCA953X_REV_ID_REVISION_MASK;
+		if (major == REV_ID_MAJOR_QCA9531_V2)
+			rev = 2;
+		break;
+	case REV_ID_MAJOR_QCA956X:
+		ath79_soc = ATH79_SOC_QCA956X;
+		chip = "956X";
+		rev = id & QCA956X_REV_ID_REVISION_MASK;
+		break;
+    default:
 		panic("ath79: unknown SoC, id:0x%08x", id);
 	}
 
 	ath79_soc_rev = rev;
 
-	if (soc_is_qca955x())
+	if (soc_is_qca955x() || soc_is_qca953x() || soc_is_qca956x())
 		sprintf(ath79_sys_type, "Qualcomm Atheros QCA%s rev %u",
 			chip, rev);
 	else
@@ -199,7 +221,7 @@ void __init plat_mem_setup(void)
 					 AR71XX_DDR_CTRL_SIZE);
 
 	ath79_detect_sys_type();
-	detect_memory_region(0, ATH79_MEM_SIZE_MIN, ATH79_MEM_SIZE_MAX);
+	ath79_detect_mem_size();
 	ath79_clocks_init();
 
 	_machine_restart = ath79_restart;
@@ -217,6 +239,8 @@ void __init plat_time_init(void)
 
 	mips_hpt_frequency = clk_get_rate(clk) / 2;
 }
+
+__setup("board=", mips_machtype_setup);
 
 static int __init ath79_setup(void)
 {
@@ -240,3 +264,29 @@ MIPS_MACHINE(ATH79_MACH_GENERIC,
 	     "Generic",
 	     "Generic AR71XX/AR724X/AR913X based board",
 	     ath79_generic_init);
+		 
+#ifdef CONFIG_MTD
+/*
+ * NAND Read API for Calibration data
+ *
+ */
+int
+ath_nand_local_read(u_char *cal_part,loff_t from, size_t len,
+ size_t *retlen, u_char *buf)
+{
+ int ret;
+ struct mtd_info *mtd;
+
+ if (!len || !retlen) return (0);
+
+ mtd = get_mtd_device_nm(cal_part);
+ if (mtd == ERR_PTR(-ENODEV)) {
+ printk("MTD partition doesn't exist \n");
+ ret = -EIO;
+ return ret;
+ }
+ ret = mtd->read(mtd, from, len, retlen, buf);
+ return ret;
+}
+EXPORT_SYMBOL(ath_nand_local_read);
+#endif

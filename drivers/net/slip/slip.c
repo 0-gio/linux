@@ -64,6 +64,7 @@
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 
+#include <asm/system.h>
 #include <asm/uaccess.h>
 #include <linux/bitops.h>
 #include <linux/sched.h>
@@ -390,10 +391,10 @@ static void sl_encaps(struct slip *sl, unsigned char *icp, int len)
 #endif
 #ifdef CONFIG_SLIP_MODE_SLIP6
 	if (sl->mode & SL_MODE_SLIP6)
-		count = slip_esc6(p, sl->xbuff, len);
+		count = slip_esc6(p, (unsigned char *) sl->xbuff, len);
 	else
 #endif
-		count = slip_esc(p, sl->xbuff, len);
+		count = slip_esc(p, (unsigned char *) sl->xbuff, len);
 
 	/* Order of next two lines is *very* important.
 	 * When we are sending a little amount of data,
@@ -1295,8 +1296,10 @@ static int __init slip_init(void)
 
 	slip_devs = kzalloc(sizeof(struct net_device *)*slip_maxdev,
 								GFP_KERNEL);
-	if (!slip_devs)
+	if (!slip_devs) {
+		printk(KERN_ERR "SLIP: Can't allocate slip devices array.\n");
 		return -ENOMEM;
+	}
 
 	/* Fill in our line protocol discipline, and register it */
 	status = tty_register_ldisc(N_SLIP, &sl_ldisc);

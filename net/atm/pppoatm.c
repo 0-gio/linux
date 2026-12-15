@@ -44,7 +44,7 @@
 #include <linux/atmdev.h>
 #include <linux/capability.h>
 #include <linux/ppp_defs.h>
-#include <linux/ppp-ioctl.h>
+#include <linux/if_ppp.h>
 #include <linux/ppp_channel.h>
 #include <linux/atmppp.h>
 
@@ -329,7 +329,7 @@ static int pppoatm_send(struct ppp_channel *chan, struct sk_buff *skb)
 				kfree_skb(n);
 				goto nospace;
 			}
-			consume_skb(skb);
+			kfree_skb(skb);
 			skb = n;
 			if (skb == NULL) {
 				bh_unlock_sock(sk_atm(vcc));

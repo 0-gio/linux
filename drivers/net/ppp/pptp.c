@@ -23,7 +23,7 @@
 #include <linux/ppp_channel.h>
 #include <linux/ppp_defs.h>
 #include <linux/if_pppox.h>
-#include <linux/ppp-ioctl.h>
+#include <linux/if_ppp.h>
 #include <linux/notifier.h>
 #include <linux/file.h>
 #include <linux/in.h>
@@ -40,14 +40,6 @@
 #include <net/route.h>
 #include <net/gre.h>
 
-#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
-/*for FP*/
-uint32_t sync_tx_sequence = 0;
-uint32_t pptp_fast_path = 0;
-EXPORT_SYMBOL(sync_tx_sequence); 
-EXPORT_SYMBOL(pptp_fast_path); 
-extern uint32_t l2tp_fast_path;
-#endif
 #include <linux/uaccess.h>
 
 #define PPTP_DRIVER_VERSION "0.8.5"
@@ -124,8 +116,8 @@ static int lookup_chan_dst(u16 call_id, __be32 d_addr)
 	int i;
 
 	rcu_read_lock();
-	i = 1;
-	for_each_set_bit_from(i, callid_bitmap, MAX_CALLID) {
+	for (i = find_next_bit(callid_bitmap, MAX_CALLID, 1); i < MAX_CALLID;
+	     i = find_next_bit(callid_bitmap, MAX_CALLID, i + 1)) {
 		sock = rcu_dereference(callid_sock[i]);
 		if (!sock)
 			continue;
@@ -197,11 +189,11 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	if (sk_pppox(po)->sk_state & PPPOX_DEAD)
 		goto tx_error;
 
-	rt = ip_route_output_ports(sock_net(sk), &fl4, NULL,
+	rt = ip_route_output_ports(&init_net, &fl4, NULL,
 				   opt->dst_addr.sin_addr.s_addr,
 				   opt->src_addr.sin_addr.s_addr,
 				   0, 0, IPPROTO_GRE,
-				   RT_TOS(0), 0);
+				   RT_TOS(0), sk->sk_bound_dev_if);
 	if (IS_ERR(rt))
 		goto tx_error;
 
@@ -217,7 +209,7 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 		}
 		if (skb->sk)
 			skb_set_owner_w(new_skb, skb->sk);
-		consume_skb(skb);
+		kfree_skb(skb);
 		skb = new_skb;
 	}
 
@@ -252,12 +244,7 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	hdr->call_id     = htons(opt->dst_addr.call_id);
 
 	hdr->flags      |= PPTP_GRE_FLAG_S;
-#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
-	hdr->seq    = htonl(++sync_tx_sequence);
-	opt->seq_sent = sync_tx_sequence;
-#else
 	hdr->seq         = htonl(++opt->seq_sent);
-#endif
 	if (opt->ack_sent != seq_recv)	{
 		/* send ack with this message */
 		hdr->ver |= PPTP_GRE_FLAG_A;
@@ -356,19 +343,11 @@ static int pptp_rcv_core(struct sock *sk, struct sk_buff *skb)
 
 	payload = skb->data + headersize;
 	/* check for expected sequence number */
-#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
-	if ( time_before(seq , opt->seq_recv + 1) || WRAPPED(opt->seq_recv, seq) ){
-#else
 	if (seq < opt->seq_recv + 1 || WRAPPED(opt->seq_recv, seq)) {
-#endif
 		if ((payload[0] == PPP_ALLSTATIONS) && (payload[1] == PPP_UI) &&
 				(PPP_PROTOCOL(payload) == PPP_LCP) &&
-		     ((payload[4] == PPP_LCP_ECHOREQ) || (payload[4] == PPP_LCP_ECHOREP)) ){
-#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
-			opt->seq_recv = seq; //set sequence back.
-#endif
+				((payload[4] == PPP_LCP_ECHOREQ) || (payload[4] == PPP_LCP_ECHOREP)))
 			goto allow_packet;
-		}
 	} else {
 		opt->seq_recv = seq;
 allow_packet:
@@ -489,7 +468,7 @@ static int pptp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	po->chan.private = sk;
 	po->chan.ops = &pptp_chan_ops;
 
-	rt = ip_route_output_ports(sock_net(sk), &fl4, sk,
+	rt = ip_route_output_ports(&init_net, &fl4, sk,
 				   opt->dst_addr.sin_addr.s_addr,
 				   opt->src_addr.sin_addr.s_addr,
 				   0, 0,
@@ -502,7 +481,7 @@ static int pptp_connect(struct socket *sock, struct sockaddr *uservaddr,
 
 	po->chan.mtu = dst_mtu(&rt->dst);
 	if (!po->chan.mtu)
-		po->chan.mtu = PPP_MRU;
+		po->chan.mtu = PPP_MTU;
 	ip_rt_put(rt);
 	po->chan.mtu -= PPTP_HEADER_OVERHEAD;
 
@@ -561,9 +540,6 @@ static int pptp_release(struct socket *sock)
 
 	pppox_unbind_sock(sk);
 	sk->sk_state = PPPOX_DEAD;
-#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
-	pptp_fast_path = 0;
-#endif
 
 	sock_orphan(sk);
 	sock->sk = NULL;
@@ -611,12 +587,7 @@ static int pptp_create(struct net *net, struct socket *sock)
 
 	opt->seq_sent = 0; opt->seq_recv = 0xffffffff;
 	opt->ack_recv = 0; opt->ack_sent = 0xffffffff;
-#if defined (CONFIG_RA_HW_NAT_PPTP_L2TP)
-       sync_tx_sequence = 0;
-       pptp_fast_path = 1;
-       l2tp_fast_path = 0;
-       printk("set pptp_fast_path = 1\n!!");
-#endif
+
 	error = 0;
 out:
 	return error;
@@ -699,8 +670,10 @@ static int __init pptp_init_module(void)
 	pr_info("PPTP driver version " PPTP_DRIVER_VERSION "\n");
 
 	callid_sock = vzalloc((MAX_CALLID + 1) * sizeof(void *));
-	if (!callid_sock)
+	if (!callid_sock) {
+		pr_err("PPTP: cann't allocate memory\n");
 		return -ENOMEM;
+	}
 
 	err = gre_add_protocol(&gre_pptp_protocol, GREPROTO_PPTP);
 	if (err) {

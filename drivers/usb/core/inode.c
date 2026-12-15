@@ -464,14 +464,13 @@ static int usbfs_fill_super(struct super_block *sb, void *data, int silent)
 	inode = usbfs_get_inode(sb, S_IFDIR | 0755, 0);
 
 	if (!inode) {
-		//dbg("%s: could not get inode!",__func__);
+		dbg("%s: could not get inode!",__func__);
 		return -ENOMEM;
 	}
 
-	root = d_make_root(inode);
-
+	root = d_alloc_root(inode);
 	if (!root) {
-		//dbg("%s: could not get root dentry!",__func__);
+		dbg("%s: could not get root dentry!",__func__);
 		iput(inode);
 		return -ENOMEM;
 	}
@@ -504,7 +503,7 @@ static int fs_create_by_name (const char *name, umode_t mode,
 	}
 
 	if (!parent) {
-		//dbg("Ah! can not find a parent!");
+		dbg("Ah! can not find a parent!");
 		return -EFAULT;
 	}
 
@@ -531,7 +530,7 @@ static struct dentry *fs_create_file (const char *name, umode_t mode,
 	struct dentry *dentry;
 	int error;
 
-	//dbg("creating file '%s'",name);
+	dbg("creating file '%s'",name);
 
 	error = fs_create_by_name (name, mode, parent, &dentry);
 	if (error) {

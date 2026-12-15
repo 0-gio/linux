@@ -1,5 +1,5 @@
 /*
- * drivers/net/ethernet/ibm/emac/rgmii.h
+ * drivers/net/ibm_newemac/rgmii.h
  *
  * Driver for PowerPC 4xx on-chip ethernet controller, RGMII bridge support.
  *

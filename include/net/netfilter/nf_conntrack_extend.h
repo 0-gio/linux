@@ -20,11 +20,10 @@ enum nf_ct_ext_id {
 #ifdef CONFIG_NF_CONNTRACK_TIMESTAMP
 	NF_CT_EXT_TSTAMP,
 #endif
-#ifdef CONFIG_NF_CONNTRACK_TIMEOUT
-	NF_CT_EXT_TIMEOUT,
-#endif
-#ifdef CONFIG_NF_CONNTRACK_LABELS
-	NF_CT_EXT_LABELS,
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+	NF_CT_EXT_APP,
+	NF_CT_EXT_APP_ANALYSIS,
+    NF_CT_EXT_SPF,
 #endif
 	NF_CT_EXT_NUM,
 };
@@ -35,8 +34,9 @@ enum nf_ct_ext_id {
 #define NF_CT_EXT_ECACHE_TYPE struct nf_conntrack_ecache
 #define NF_CT_EXT_ZONE_TYPE struct nf_conntrack_zone
 #define NF_CT_EXT_TSTAMP_TYPE struct nf_conn_tstamp
-#define NF_CT_EXT_TIMEOUT_TYPE struct nf_conn_timeout
-#define NF_CT_EXT_LABELS_TYPE struct nf_conn_labels
+#define NF_CT_EXT_APP_TYPE struct nf_conntrack_app
+#define NF_CT_EXT_APP_ANALYSIS_TYPE struct _nf_app_log
+#define NF_CT_EXT_SPF_TYPE struct nf_conntrack_spf
 
 /* Extensions: optional stuff which isn't permanently in struct. */
 struct nf_ct_ext {
@@ -84,13 +84,10 @@ static inline void nf_ct_ext_free(struct nf_conn *ct)
 }
 
 /* Add this type, returns pointer to data or NULL. */
-void *__nf_ct_ext_add_length(struct nf_conn *ct, enum nf_ct_ext_id id,
-			     size_t var_alloc_len, gfp_t gfp);
-
+void *
+__nf_ct_ext_add(struct nf_conn *ct, enum nf_ct_ext_id id, gfp_t gfp);
 #define nf_ct_ext_add(ct, id, gfp) \
-	((id##_TYPE *)__nf_ct_ext_add_length((ct), (id), 0, (gfp)))
-#define nf_ct_ext_add_length(ct, id, len, gfp) \
-	((id##_TYPE *)__nf_ct_ext_add_length((ct), (id), (len), (gfp)))
+	((id##_TYPE *)__nf_ct_ext_add((ct), (id), (gfp)))
 
 #define NF_CT_EXT_F_PREALLOC	0x0001
 

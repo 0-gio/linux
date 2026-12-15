@@ -179,36 +179,32 @@ static ssize_t rate_show(struct ib_port *p, struct port_attribute *unused,
 {
 	struct ib_port_attr attr;
 	char *speed = "";
-	int rate;		/* in deci-Gb/sec */
+	int rate;
 	ssize_t ret;
 
 	ret = ib_query_port(p->ibdev, p->port_num, &attr);
 	if (ret)
 		return ret;
 
+	rate = (25 * attr.active_speed) / 10;
+
 	switch (attr.active_speed) {
-	case IB_SPEED_DDR:
+	case 2:
 		speed = " DDR";
-		rate = 50;
 		break;
-	case IB_SPEED_QDR:
+	case 4:
 		speed = " QDR";
-		rate = 100;
 		break;
-	case IB_SPEED_FDR10:
+	case 8:
 		speed = " FDR10";
-		rate = 100;
+		rate = 10;
 		break;
-	case IB_SPEED_FDR:
+	case 16:
 		speed = " FDR";
-		rate = 140;
+		rate = 14;
 		break;
-	case IB_SPEED_EDR:
+	case 32:
 		speed = " EDR";
-		rate = 250;
-		break;
-	case IB_SPEED_SDR:
-	default:		/* default to SDR for invalid rates */
 		rate = 25;
 		break;
 	}
@@ -218,7 +214,7 @@ static ssize_t rate_show(struct ib_port *p, struct port_attribute *unused,
 		return -EINVAL;
 
 	return sprintf(buf, "%d%s Gb/sec (%dX%s)\n",
-		       rate / 10, rate % 10 ? ".5" : "",
+		       rate, (attr.active_speed == 1) ? ".5" : "",
 		       ib_width_enum_to_int(attr.active_width), speed);
 }
 

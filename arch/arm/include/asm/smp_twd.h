@@ -18,20 +18,18 @@
 #define TWD_TIMER_CONTROL_PERIODIC	(1 << 1)
 #define TWD_TIMER_CONTROL_IT_ENABLE	(1 << 2)
 
-#include <linux/ioport.h>
+#define TWD_WDOG_CONTROL_ENABLE		(1 << 0)
+#define TWD_WDOG_CONTROL_PERIODIC	(1 << 1)
+#define TWD_WDOG_CONTROL_IT_ENABLE	(1 << 2)
+#define TWD_WDOG_CONTROL_TIMER_MODE	(0 << 3)
+#define TWD_WDOG_CONTROL_WATCHDOG_MODE	(1 << 3)
 
-struct twd_local_timer {
-	struct resource	res[2];
-};
+struct clock_event_device;
 
-#define DEFINE_TWD_LOCAL_TIMER(name,base,irq)	\
-struct twd_local_timer name __initdata = {	\
-	.res	= {				\
-		DEFINE_RES_MEM(base, 0x10),	\
-		DEFINE_RES_IRQ(irq),		\
-	},					\
-};
+extern void __iomem *twd_base;
 
-int twd_local_timer_register(struct twd_local_timer *);
+void twd_timer_setup(struct clock_event_device *);
+void twd_timer_stop(struct clock_event_device *);
+unsigned long twd_timer_get_rate(void);
 
 #endif

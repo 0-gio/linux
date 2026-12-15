@@ -41,9 +41,7 @@ int ieee754dp_isnan(ieee754dp x)
 int ieee754dp_issnan(ieee754dp x)
 {
 	assert(ieee754dp_isnan(x));
-	if (ieee754_csr.nan2008)
-		return !(DPMANT(x) & DP_MBIT(DP_MBITS-1));
-	return (DPMANT(x) & DP_MBIT(DP_MBITS-1));
+	return ((DPMANT(x) & DP_MBIT(DP_MBITS-1)) == DP_MBIT(DP_MBITS-1));
 }
 
 
@@ -118,7 +116,7 @@ static u64 get_rounding(int sn, u64 xm)
 				xm += 0x8;
 			break;
 		case IEEE754_RD:	/* toward -Infinity */
-			if (sn) /* ?? */
+			if (sn)	/* ?? */
 				xm += 0x8;
 			break;
 		}

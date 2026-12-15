@@ -1,5 +1,5 @@
 /*
- * drivers/net/ethernet/ibm/emac/debug.h
+ * drivers/net/ibm_newemac/debug.h
  *
  * Driver for PowerPC 4xx on-chip ethernet controller, debug print routines.
  *

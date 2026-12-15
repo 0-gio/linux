@@ -10,8 +10,6 @@
  * of the GNU Public License, incorporated herein by reference.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/fs.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -32,6 +30,8 @@ enum {
 	ASMTYPE_JUNIPER,
 	ASMTYPE_SPRUCE,
 };
+
+#define PFX "ibmasr: "
 
 #define TOPAZ_ASR_REG_OFFSET	4
 #define TOPAZ_ASR_TOGGLE	0x40
@@ -60,7 +60,7 @@ enum {
 #define SPRUCE_ASR_TOGGLE_MASK	0x02	/* bit 0: 0, then 1, then 0 */
 
 
-static bool nowayout = WATCHDOG_NOWAYOUT;
+static int nowayout = WATCHDOG_NOWAYOUT;
 
 static unsigned long asr_is_open;
 static char asr_expect_close;
@@ -234,11 +234,12 @@ static int __init asr_get_base_address(void)
 	}
 
 	if (!request_region(asr_base, asr_length, "ibmasr")) {
-		pr_err("address %#x already in use\n", asr_base);
+		printk(KERN_ERR PFX "address %#x already in use\n",
+			asr_base);
 		return -EBUSY;
 	}
 
-	pr_info("found %sASR @ addr %#x\n", type, asr_base);
+	printk(KERN_INFO PFX "found %sASR @ addr %#x\n", type, asr_base);
 
 	return 0;
 }
@@ -331,7 +332,8 @@ static int asr_release(struct inode *inode, struct file *file)
 	if (asr_expect_close == 42)
 		asr_disable();
 	else {
-		pr_crit("unexpected close, not stopping watchdog!\n");
+		printk(KERN_CRIT PFX
+				"unexpected close, not stopping watchdog!\n");
 		asr_toggle();
 	}
 	clear_bit(0, &asr_is_open);
@@ -391,7 +393,7 @@ static int __init ibmasr_init(void)
 	rc = misc_register(&asr_miscdev);
 	if (rc < 0) {
 		release_region(asr_base, asr_length);
-		pr_err("failed to register misc device\n");
+		printk(KERN_ERR PFX "failed to register misc device\n");
 		return rc;
 	}
 
@@ -411,7 +413,7 @@ static void __exit ibmasr_exit(void)
 module_init(ibmasr_init);
 module_exit(ibmasr_exit);
 
-module_param(nowayout, bool, 0);
+module_param(nowayout, int, 0);
 MODULE_PARM_DESC(nowayout,
 	"Watchdog cannot be stopped once started (default="
 				__MODULE_STRING(WATCHDOG_NOWAYOUT) ")");
