@@ -19,13 +19,9 @@
 #include <net/dst.h>
 #include <net/xfrm.h>
 
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-  #include <net/ppa_api.h>
-#endif
-
 static int xfrm_output2(struct sk_buff *skb);
 
-static int xfrm_skb_check_space(struct sk_buff *skb)
+static int xfrm_state_check_space(struct xfrm_state *x, struct sk_buff *skb)
 {
 	struct dst_entry *dst = skb_dst(skb);
 	int nhead = dst->header_len + LL_RESERVED_SPACE(dst->dev)
@@ -52,7 +48,7 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		goto resume;
 
 	do {
-		err = xfrm_skb_check_space(skb);
+		err = xfrm_state_check_space(x, skb);
 		if (err) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTERROR);
 			goto error_nolock;
@@ -65,13 +61,6 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 		}
 
 		spin_lock_bh(&x->lock);
-
-		if (unlikely(x->km.state != XFRM_STATE_VALID)) {
-			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEINVALID);
-			err = -EINVAL;
-			goto error;
-		}
-
 		err = xfrm_state_check_expire(x);
 		if (err) {
 			XFRM_INC_STATS(net, LINUX_MIB_XFRMOUTSTATEEXPIRED);
@@ -125,49 +114,8 @@ error_nolock:
 int xfrm_output_resume(struct sk_buff *skb, int err)
 {
 	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
-#if !defined(CONFIG_LTQ_PPA_MPE_IP97)
-		nf_reset_no_generic_ct(skb);
-#endif
+		nf_reset(skb);
 
-
-#if defined(CONFIG_LTQ_PPA_MPE_IP97)
-		struct net_device *dev_org = skb->dev;
-		skb->dev = skb_dst(skb)->dev;
-
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-        if ( ppa_hook_session_add_fn != NULL )
-        {
-#if defined(CONFIG_LANTIQ_IPQOS_CLASS_ACCELERATION_DISABLE)
-	   /* check for 13th bit in NFMARK set by IPQOS classifier */
-          /* If this bit is set, dont call PPA session add fn*/
-          bool accel_st;
-#ifdef CONFIG_NETWORK_EXTMARK
-          GET_DATA_FROM_MARK_OPT(skb->extmark, ACCELSEL_MASK, ACCELSEL_START_BIT_POS, accel_st);
-#endif
-          if (accel_st == 0) {
-#endif
-
-            struct nf_conn *ct;
-
-            enum ip_conntrack_info ctinfo;
-            uint32_t flags;
-    
-            ct = nf_ct_get(skb, &ctinfo);
-    
-            flags = 0;  //  post routing
-            flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;
-    
-            ppa_hook_session_add_fn(skb, ct, flags);
-#if defined(CONFIG_LANTIQ_IPQOS_CLASS_ACCELERATION_DISABLE)
-	   }
-#endif
-
-        }
-	
-#endif
-		skb->dev = dev_org;
-		nf_reset_no_generic_ct(skb);
-#endif
 		err = skb_dst(skb)->ops->local_out(skb);
 		if (unlikely(err != 1))
 			goto out;

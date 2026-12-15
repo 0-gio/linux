@@ -1,3 +1,12 @@
+/* Kernel module to match a string into a packet.
+ *
+ * Copyright (C) 2000 Emmanuel Roger  <winfield@freegates.be>
+ * Kernel module to match a http header string into a packet.
+ *
+ * Copyright (C) 2003, CyberTAN Corporation
+ * All Rights Reserved.
+
+ */ 
 #ifndef _IPT_WEBSTR_H
 #define _IPT_WEBSTR_H
 

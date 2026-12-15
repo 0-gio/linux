@@ -1,8 +1,3 @@
-/*
- * Rusty Russell (C)2000 -- This code is GPL.
- * Patrick McHardy (c) 2006-2012
- */
-
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/init.h>
@@ -15,54 +10,90 @@
 #include <net/protocol.h>
 #include <net/netfilter/nf_queue.h>
 #include <net/dst.h>
+#include <linux/ti_hil.h>
 
 #include "nf_internals.h"
 
 /*
- * Hook for nfnetlink_queue to register its queue handler.
- * We do this so that most of the NFQUEUE code can be modular.
- *
- * Once the queue is registered it must reinject all packets it
- * receives, no matter what.
+ * A queue handler may be registered for each protocol.  Each is protected by
+ * long term mutex.  The handler must provide an an outfn() to accept packets
+ * for queueing and must reinject all packets it receives, no matter what.
  */
-static const struct nf_queue_handler __rcu *queue_handler __read_mostly;
+static const struct nf_queue_handler __rcu *queue_handler[NFPROTO_NUMPROTO] __read_mostly;
 
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-static const struct nf_queue_handler __rcu *queue_imq_handler __read_mostly;
-
-void nf_register_queue_imq_handler(const struct nf_queue_handler *qh)
-{
-	rcu_assign_pointer(queue_imq_handler, qh);
-}
-EXPORT_SYMBOL_GPL(nf_register_queue_imq_handler);
-
-void nf_unregister_queue_imq_handler(void)
-{
-	RCU_INIT_POINTER(queue_imq_handler, NULL);
-	synchronize_rcu();
-}
-EXPORT_SYMBOL_GPL(nf_unregister_queue_imq_handler);
-#endif
+static DEFINE_MUTEX(queue_handler_mutex);
 
 /* return EBUSY when somebody else is registered, return EEXIST if the
  * same handler is registered, return 0 in case of success. */
-void nf_register_queue_handler(const struct nf_queue_handler *qh)
+int nf_register_queue_handler(u_int8_t pf, const struct nf_queue_handler *qh)
 {
-	/* should never happen, we only have one queueing backend in kernel */
-	WARN_ON(rcu_access_pointer(queue_handler));
-	rcu_assign_pointer(queue_handler, qh);
+	int ret;
+	const struct nf_queue_handler *old;
+
+	if (pf >= ARRAY_SIZE(queue_handler))
+		return -EINVAL;
+
+	mutex_lock(&queue_handler_mutex);
+	old = rcu_dereference_protected(queue_handler[pf],
+					lockdep_is_held(&queue_handler_mutex));
+	if (old == qh)
+		ret = -EEXIST;
+	else if (old)
+		ret = -EBUSY;
+	else {
+		rcu_assign_pointer(queue_handler[pf], qh);
+		ret = 0;
+	}
+	mutex_unlock(&queue_handler_mutex);
+
+	return ret;
 }
 EXPORT_SYMBOL(nf_register_queue_handler);
 
 /* The caller must flush their queue before this */
-void nf_unregister_queue_handler(void)
+int nf_unregister_queue_handler(u_int8_t pf, const struct nf_queue_handler *qh)
 {
-	RCU_INIT_POINTER(queue_handler, NULL);
+	const struct nf_queue_handler *old;
+
+	if (pf >= ARRAY_SIZE(queue_handler))
+		return -EINVAL;
+
+	mutex_lock(&queue_handler_mutex);
+	old = rcu_dereference_protected(queue_handler[pf],
+					lockdep_is_held(&queue_handler_mutex));
+	if (old && old != qh) {
+		mutex_unlock(&queue_handler_mutex);
+		return -EINVAL;
+	}
+
+	rcu_assign_pointer(queue_handler[pf], NULL);
+	mutex_unlock(&queue_handler_mutex);
+
 	synchronize_rcu();
+
+	return 0;
 }
 EXPORT_SYMBOL(nf_unregister_queue_handler);
 
-void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
+void nf_unregister_queue_handlers(const struct nf_queue_handler *qh)
+{
+	u_int8_t pf;
+
+	mutex_lock(&queue_handler_mutex);
+	for (pf = 0; pf < ARRAY_SIZE(queue_handler); pf++)  {
+		if (rcu_dereference_protected(
+				queue_handler[pf],
+				lockdep_is_held(&queue_handler_mutex)
+				) == qh)
+			rcu_assign_pointer(queue_handler[pf], NULL);
+	}
+	mutex_unlock(&queue_handler_mutex);
+
+	synchronize_rcu();
+}
+EXPORT_SYMBOL_GPL(nf_unregister_queue_handlers);
+
+static void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 {
 	/* Release those devices we held, or Alexey will kill me. */
 	if (entry->indev)
@@ -82,81 +113,32 @@ void nf_queue_entry_release_refs(struct nf_queue_entry *entry)
 	/* Drop reference to owner of hook which queued us. */
 	module_put(entry->elem->owner);
 }
-EXPORT_SYMBOL_GPL(nf_queue_entry_release_refs);
-
-/* Bump dev refs so they don't vanish while packet is out */
-bool nf_queue_entry_get_refs(struct nf_queue_entry *entry)
-{
-	if (!try_module_get(entry->elem->owner))
-		return false;
-
-	if (entry->indev)
-		dev_hold(entry->indev);
-	if (entry->outdev)
-		dev_hold(entry->outdev);
-#ifdef CONFIG_BRIDGE_NETFILTER
-	if (entry->skb->nf_bridge) {
-		struct nf_bridge_info *nf_bridge = entry->skb->nf_bridge;
-		struct net_device *physdev;
-
-		physdev = nf_bridge->physindev;
-		if (physdev)
-			dev_hold(physdev);
-		physdev = nf_bridge->physoutdev;
-		if (physdev)
-			dev_hold(physdev);
-	}
-#endif
-
-	return true;
-}
-EXPORT_SYMBOL_GPL(nf_queue_entry_get_refs);
-
-#ifdef CONFIG_LTQ_IPQOS_BRIDGE_EBT_IMQ
-int  nf_ebt_queue(struct sk_buff *skb)
-{
-	int retval = -1;
-	const struct nf_queue_handler *qih = rcu_dereference(queue_imq_handler);
-	if(qih) {
-		retval = qih->ebt_imq(skb);
-	}
-	return retval;
-}
-EXPORT_SYMBOL(nf_ebt_queue);
-#endif
 
 /*
  * Any packet that leaves via this function must come back
  * through nf_reinject().
  */
-int nf_queue(struct sk_buff *skb,
-		      struct nf_hook_ops *elem,
+static int __nf_queue(struct sk_buff *skb,
+		      struct list_head *elem,
 		      u_int8_t pf, unsigned int hook,
 		      struct net_device *indev,
 		      struct net_device *outdev,
 		      int (*okfn)(struct sk_buff *),
-		      unsigned int queuenum,
-		      unsigned int queuetype)
+		      unsigned int queuenum)
 {
 	int status = -ENOENT;
 	struct nf_queue_entry *entry = NULL;
+#ifdef CONFIG_BRIDGE_NETFILTER
+	struct net_device *physindev;
+	struct net_device *physoutdev;
+#endif
 	const struct nf_afinfo *afinfo;
 	const struct nf_queue_handler *qh;
 
 	/* QUEUE == DROP if no one is waiting, to be safe. */
 	rcu_read_lock();
 
-	if (queuetype == NF_IMQ_QUEUE) {
-#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-		qh = rcu_dereference(queue_imq_handler);
-#else
-		BUG();
-		goto err_unlock;
-#endif
-	} else {
-		qh = rcu_dereference(queue_handler);
-	}
-
+	qh = rcu_dereference(queue_handler[pf]);
 	if (!qh) {
 		status = -ESRCH;
 		goto err_unlock;
@@ -174,19 +156,34 @@ int nf_queue(struct sk_buff *skb,
 
 	*entry = (struct nf_queue_entry) {
 		.skb	= skb,
-		.elem	= elem,
+		.elem	= list_entry(elem, struct nf_hook_ops, list),
 		.pf	= pf,
 		.hook	= hook,
 		.indev	= indev,
 		.outdev	= outdev,
 		.okfn	= okfn,
-		.size	= sizeof(*entry) + afinfo->route_key_size,
 	};
 
-	if (!nf_queue_entry_get_refs(entry)) {
+	/* If it's going away, ignore hook. */
+	if (!try_module_get(entry->elem->owner)) {
 		status = -ECANCELED;
 		goto err_unlock;
 	}
+	/* Bump dev refs so they don't vanish while packet is out */
+	if (indev)
+		dev_hold(indev);
+	if (outdev)
+		dev_hold(outdev);
+#ifdef CONFIG_BRIDGE_NETFILTER
+	if (skb->nf_bridge) {
+		physindev = skb->nf_bridge->physindev;
+		if (physindev)
+			dev_hold(physindev);
+		physoutdev = skb->nf_bridge->physoutdev;
+		if (physoutdev)
+			dev_hold(physoutdev);
+	}
+#endif
 	skb_dst_force(skb);
 	afinfo->saveroute(skb, entry);
 	status = qh->outfn(entry, queuenum);
@@ -207,10 +204,67 @@ err:
 	return status;
 }
 
+int nf_queue(struct sk_buff *skb,
+	     struct list_head *elem,
+	     u_int8_t pf, unsigned int hook,
+	     struct net_device *indev,
+	     struct net_device *outdev,
+	     int (*okfn)(struct sk_buff *),
+	     unsigned int queuenum)
+{
+	struct sk_buff *segs;
+	int err;
+	unsigned int queued;
+
+	if (!skb_is_gso(skb))
+		return __nf_queue(skb, elem, pf, hook, indev, outdev, okfn,
+				  queuenum);
+
+	switch (pf) {
+	case NFPROTO_IPV4:
+		skb->protocol = htons(ETH_P_IP);
+		break;
+	case NFPROTO_IPV6:
+		skb->protocol = htons(ETH_P_IPV6);
+		break;
+	}
+
+	segs = skb_gso_segment(skb, 0);
+	/* Does not use PTR_ERR to limit the number of error codes that can be
+	 * returned by nf_queue.  For instance, callers rely on -ECANCELED to mean
+	 * 'ignore this hook'.
+	 */
+	if (IS_ERR(segs))
+		return -EINVAL;
+
+	queued = 0;
+	err = 0;
+	do {
+		struct sk_buff *nskb = segs->next;
+
+		segs->next = NULL;
+		if (err == 0)
+			err = __nf_queue(segs, elem, pf, hook, indev,
+					   outdev, okfn, queuenum);
+		if (err == 0)
+			queued++;
+		else
+			kfree_skb(segs);
+		segs = nskb;
+	} while (segs);
+
+	/* also free orig skb if only some segments were queued */
+	if (unlikely(err && queued))
+		err = 0;
+	if (err == 0)
+		kfree_skb(skb);
+	return err;
+}
+
 void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 {
 	struct sk_buff *skb = entry->skb;
-	struct nf_hook_ops *elem = entry->elem;
+	struct list_head *elem = &entry->elem->list;
 	const struct nf_afinfo *afinfo;
 	int err;
 
@@ -220,7 +274,7 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 
 	/* Continue traversal iff userspace said ok... */
 	if (verdict == NF_REPEAT) {
-		elem = list_entry(elem->list.prev, struct nf_hook_ops, list);
+		elem = elem->prev;
 		verdict = NF_ACCEPT;
 	}
 
@@ -246,11 +300,9 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 		local_bh_enable();
 		break;
 	case NF_QUEUE:
-	case NF_IMQ_QUEUE:
-		err = nf_queue(skb, elem, entry->pf, entry->hook,
-				entry->indev, entry->outdev, entry->okfn,
-				verdict >> NF_VERDICT_QBITS,
-				verdict & NF_VERDICT_MASK);
+		err = __nf_queue(skb, elem, entry->pf, entry->hook,
+				 entry->indev, entry->outdev, entry->okfn,
+				 verdict >> NF_VERDICT_QBITS);
 		if (err < 0) {
 			if (err == -ECANCELED)
 				goto next_hook;
@@ -261,11 +313,118 @@ void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict)
 		}
 		break;
 	case NF_STOLEN:
-		break;
 	default:
-		kfree_skb(skb);
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+		{
+			int skip_pp_discard=0;
+			struct ethhdr* ptr_ethhdr = NULL;
+
+#define MAC_ISMULTICAST( pa, hw )    ( ((pa)->hw[0] & 0x01)  ) 
+#define MAC_ISBROADCAST( pa, hw ) ( ~0xFF ==( (~(pa)->hw[0]) | \
+                                              (~(pa)->hw[1]) | \
+                                              (~(pa)->hw[2]) | \
+                                              (~(pa)->hw[3]) | \
+                                              (~(pa)->hw[4]) | \
+                                              (~(pa)->hw[5]) ))
+
+			ptr_ethhdr = eth_hdr(skb);
+
+			if (  ptr_ethhdr)
+			{
+				/* Check if the package is the multicast type, but not a broadcast */
+				if (  ( ! (MAC_ISBROADCAST (ptr_ethhdr, h_dest)) )  &&
+					  (   MAC_ISMULTICAST (ptr_ethhdr, h_dest))  )
+				{
+					skip_pp_discard=1;
+					printk(KERN_DEBUG "NF_DROP :Multicast pkg, Do not create PP drop session\n" );
+				}
+			}
+
+			if ( ! skip_pp_discard )
+			{
+				ti_hil_pp_event (TI_CT_NETFILTER_DISCARD_PKT, (void *)skb);
+			}
+		}       
+
+#endif //CONFIG_TI_PACKET_PROCESSOR	
+
+	      kfree_skb(skb);
 	}
 	rcu_read_unlock();
 	kfree(entry);
 }
 EXPORT_SYMBOL(nf_reinject);
+
+#ifdef CONFIG_PROC_FS
+static void *seq_start(struct seq_file *seq, loff_t *pos)
+{
+	if (*pos >= ARRAY_SIZE(queue_handler))
+		return NULL;
+
+	return pos;
+}
+
+static void *seq_next(struct seq_file *s, void *v, loff_t *pos)
+{
+	(*pos)++;
+
+	if (*pos >= ARRAY_SIZE(queue_handler))
+		return NULL;
+
+	return pos;
+}
+
+static void seq_stop(struct seq_file *s, void *v)
+{
+
+}
+
+static int seq_show(struct seq_file *s, void *v)
+{
+	int ret;
+	loff_t *pos = v;
+	const struct nf_queue_handler *qh;
+
+	rcu_read_lock();
+	qh = rcu_dereference(queue_handler[*pos]);
+	if (!qh)
+		ret = seq_printf(s, "%2lld NONE\n", *pos);
+	else
+		ret = seq_printf(s, "%2lld %s\n", *pos, qh->name);
+	rcu_read_unlock();
+
+	return ret;
+}
+
+static const struct seq_operations nfqueue_seq_ops = {
+	.start	= seq_start,
+	.next	= seq_next,
+	.stop	= seq_stop,
+	.show	= seq_show,
+};
+
+static int nfqueue_open(struct inode *inode, struct file *file)
+{
+	return seq_open(file, &nfqueue_seq_ops);
+}
+
+static const struct file_operations nfqueue_file_ops = {
+	.owner	 = THIS_MODULE,
+	.open	 = nfqueue_open,
+	.read	 = seq_read,
+	.llseek	 = seq_lseek,
+	.release = seq_release,
+};
+#endif /* PROC_FS */
+
+
+int __init netfilter_queue_init(void)
+{
+#ifdef CONFIG_PROC_FS
+	if (!proc_create("nf_queue", S_IRUGO,
+			 proc_net_netfilter, &nfqueue_file_ops))
+		return -1;
+#endif
+	return 0;
+}
+

@@ -592,7 +592,8 @@ static netdev_tx_t mpc_send_packet(struct sk_buff *skb,
 		goto non_ip;
 
 	while (i < mpc->number_of_mps_macs) {
-		if (ether_addr_equal(eth->h_dest, mpc->mps_macs + i * ETH_ALEN))
+		if (!compare_ether_addr(eth->h_dest,
+					(mpc->mps_macs + i*ETH_ALEN)))
 			if (send_via_shortcut(skb, mpc) == 0) /* try shortcut */
 				return NETDEV_TX_OK;
 		i++;
@@ -601,13 +602,6 @@ static netdev_tx_t mpc_send_packet(struct sk_buff *skb,
 non_ip:
 	return mpc->old_ops->ndo_start_xmit(skb, dev);
 }
-
-#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
-	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE)
-extern void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *);
-#else
-extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
-#endif
 
 static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 {
@@ -651,14 +645,7 @@ static int atm_mpoa_vcc_attach(struct atm_vcc *vcc, void __user *arg)
 
 	vcc->proto_data = mpc->dev;
 	vcc->push = mpc_push;
-#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
-	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE)
-	if (atm_hook_mpoa_setup) /* IPoA, LLC */
-		atm_hook_mpoa_setup(vcc, 3, 1, mpc->dev);
-#else
-	if (ppa_hook_mpoa_setup) /* IPoA, LLC */
-		ppa_hook_mpoa_setup(vcc, 3, 1);
-#endif
+
 	return 0;
 }
 
@@ -1018,7 +1005,7 @@ static int mpoa_event_listener(struct notifier_block *mpoa_notifier,
 	struct mpoa_client *mpc;
 	struct lec_priv *priv;
 
-	dev = dev_ptr;
+	dev = (struct net_device *)dev_ptr;
 
 	if (!net_eq(dev_net(dev), &init_net))
 		return NOTIFY_DONE;
@@ -1495,7 +1482,7 @@ static __init int atm_mpoa_init(void)
 	if (mpc_proc_init() != 0)
 		pr_info("failed to initialize /proc/mpoa\n");
 
-	pr_info("mpc.c: initialized\n");
+	pr_info("mpc.c: " __DATE__ " " __TIME__ " initialized\n");
 
 	return 0;
 }

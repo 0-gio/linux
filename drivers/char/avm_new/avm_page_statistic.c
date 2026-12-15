@@ -25,6 +25,13 @@ static inline bool pgdat_is_empty(pg_data_t *pgdat) {
 }
 #endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
+static inline int page_ref_count(struct page *page) {
+	return atomic_read(&page->_count);
+}
+#endif
+
+
 /*--- #define DEBUG_PAGE_STATISTIC ---*/
 #if defined(DEBUG_PAGE_STATISTIC)
 #define DBG_TRC(args...)    pr_info(args)
@@ -350,7 +357,7 @@ static void dislay_page_all_scorelist(struct avm_oom_info_data *info) {
 static inline int is_free_page(struct page *page) {
 	if ((page_mapcount(page) |
 		(page->mapping != NULL)  |
-		(atomic_read(&page->_count) != 0) |
+		(page_ref_count(page) != 0) |
 		(page->flags & PAGE_FLAGS_CHECK_AT_FREE))) {
 		return 0;
 	}
@@ -378,7 +385,7 @@ int save_page_cmp(struct page *dst __maybe_unused, unsigned long *last_pc __mayb
 	unsigned long act_pc = avm_get_page_current_pc(act);
 	if((dst->flags == act->flags) &&
 	   (compound_order(dst) == compound_order(act)) &&
-	   (atomic_read(&dst->_count) == atomic_read(&act->_count)) &&
+	   (page_ref_count(dst) == page_ref_count(act)) &&
 	   (*last_pc == act_pc)) {
 		   ret = 0;
 	}
@@ -550,7 +557,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 								page_flags);
 					continue;
 				}
-				if((_count = atomic_read(&page->_count)) == 0) {
+				if((_count = page_ref_count(page)) == 0) {
 					pr_info("obscure head: page=0x%p pfn=%lu (addr=0x%p) order %2u invalid _count=%u %s (0x%08x) %pS\n",
 								page,
 								page_to_pfn(page),
@@ -560,7 +567,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 								(void *)current_pc);
 				}
 			}
-			if((_count = atomic_read(&page->_count))) {
+			if((_count = page_ref_count(page))) {
 				order = compound_order(page);
 				/*--- hier alle nicht klassifizierten Pages tracen: ---*/
 				if(point_flag == 0) {
@@ -579,7 +586,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 			}
 			if(PageReserved(page)) {
 				order = compound_order(page);
-				_count = atomic_read(&page->_count);
+				_count = page_ref_count(page);
 				spin_unlock_irqrestore(&zone->lock, flags);
 				if(point_flag == 0) {
 					DBG_TRC("reserved: page=0x%p pfn=%lu (addr=0x%p) order=%2u _count=%u %s (0x%08x) %pS\n",
@@ -601,7 +608,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 
 			if(PageHead(page)) {
 				order = compound_order(page);
-				_count = atomic_read(&page->_count);
+				_count = page_ref_count(page);
 				spin_unlock_irqrestore(&zone->lock, flags);
 				DBG_TRC("head: page=%p pfn=%lu (addr=0x%p) order=%2u _count=%u %s (0x%08x) %pS\n",
 								page,
@@ -616,7 +623,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 				continue;
 			}
 			if(is_free_page(page)) {
-				_count = atomic_read(&page->_count);
+				_count = page_ref_count(page);
 				spin_unlock_irqrestore(&zone->lock, flags);
 				if(point_flag == 0) {
 					DBG_TRC("free-page: page=0x%p pfn=%lu (addr=0x%p) _count=%u %s (0x%08x) %pS\n",
@@ -719,7 +726,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int oom_printf(struct avm_oom_info_data *data, const char *f, ...) {
+static int oom_printf(struct avm_oom_info_data *data __always_unused, const char *f, ...) {
 	int ret;
 	va_list args;
 	struct va_format fmt;
@@ -734,7 +741,8 @@ static int oom_printf(struct avm_oom_info_data *data, const char *f, ...) {
 
 void show_avm_page_statistic(int complete) {
 	struct avm_oom_info_data data = {
-		.printf = oom_printf
+		.printf = oom_printf,
+		.flags  = GFP_ATOMIC
 	};
 
 	avm_page_statistic_print(&data, (void *)complete);
@@ -775,16 +783,17 @@ static int file_printf(struct avm_oom_info_data *_data, const char *f, ...) {
 	return 0;
 }
 
-static void avm_proc_page_statistic(struct seq_file *file, void *priv) {
+static void avm_proc_page_statistic(struct seq_file *file, void *priv __always_unused) {
 	struct avm_oom_file_info_data data = {
 		.data.printf = file_printf,
+		.data.flags  = GFP_KERNEL,
 		.file = file
 	};
 
 	avm_page_statistic_print(&data.data, (void*)1);
 }
 
-static int dump_task_memory(struct notifier_block *block, unsigned long event, void *_data) {
+static int dump_task_memory(struct notifier_block *block __always_unused, unsigned long event __always_unused, void *_data) {
 	struct avm_oom_info_data *oom_data = _data;
 
 	avm_page_statistic_print(oom_data, (void*)0);

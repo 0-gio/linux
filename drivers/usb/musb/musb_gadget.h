@@ -117,5 +117,6 @@ extern void musb_gadget_cleanup(struct musb *);
 extern void musb_g_giveback(struct musb_ep *, struct usb_request *, int);
 
 extern void musb_ep_restart(struct musb *, struct musb_request *);
+extern int musb_gadget_set_halt(struct usb_ep *ep, int value);
 
 #endif		/* __MUSB_GADGET_H */

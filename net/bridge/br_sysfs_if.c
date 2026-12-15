@@ -20,57 +20,49 @@
 
 #include "br_private.h"
 
+#if IS_ENABLED(CONFIG_AVM_PA)
+#include <linux/avm_pa.h>
+#endif
+
 struct brport_attribute {
 	struct attribute	attr;
 	ssize_t (*show)(struct net_bridge_port *, char *);
-	int (*store)(struct net_bridge_port *, unsigned long);
+	ssize_t (*store)(struct net_bridge_port *, unsigned long);
 };
 
 #define BRPORT_ATTR(_name,_mode,_show,_store)		        \
-const struct brport_attribute brport_attr_##_name = { 	        \
+struct brport_attribute brport_attr_##_name = { 	        \
 	.attr = {.name = __stringify(_name), 			\
 		 .mode = _mode },				\
 	.show	= _show,					\
 	.store	= _store,					\
 };
 
-#define BRPORT_ATTR_FLAG(_name, _mask)				\
-static ssize_t show_##_name(struct net_bridge_port *p, char *buf) \
-{								\
-	return sprintf(buf, "%d\n", !!(p->flags & _mask));	\
-}								\
-static int store_##_name(struct net_bridge_port *p, unsigned long v) \
-{								\
-	unsigned long flags = p->flags;				\
-	if (v)							\
-		flags |= _mask;					\
-	else							\
-		flags &= ~_mask;				\
-	if (flags != p->flags) {				\
-		p->flags = flags;				\
-		br_ifinfo_notify(RTM_NEWLINK, p);		\
-	}							\
-	return 0;						\
-}								\
-static BRPORT_ATTR(_name, S_IRUGO | S_IWUSR,			\
-		   show_##_name, store_##_name)
-
-
 static ssize_t show_path_cost(struct net_bridge_port *p, char *buf)
 {
 	return sprintf(buf, "%d\n", p->path_cost);
 }
-
+static ssize_t store_path_cost(struct net_bridge_port *p, unsigned long v)
+{
+	br_stp_set_path_cost(p, v);
+	return 0;
+}
 static BRPORT_ATTR(path_cost, S_IRUGO | S_IWUSR,
-		   show_path_cost, br_stp_set_path_cost);
+		   show_path_cost, store_path_cost);
 
 static ssize_t show_priority(struct net_bridge_port *p, char *buf)
 {
 	return sprintf(buf, "%d\n", p->priority);
 }
-
+static ssize_t store_priority(struct net_bridge_port *p, unsigned long v)
+{
+	if (v >= (1<<(16-BR_PORT_BITS)))
+		return -ERANGE;
+	br_stp_set_port_priority(p, v);
+	return 0;
+}
 static BRPORT_ATTR(priority, S_IRUGO | S_IWUSR,
-			 show_priority, br_stp_set_port_priority);
+			 show_priority, store_priority);
 
 static ssize_t show_designated_root(struct net_bridge_port *p, char *buf)
 {
@@ -148,32 +140,55 @@ static ssize_t show_hold_timer(struct net_bridge_port *p,
 }
 static BRPORT_ATTR(hold_timer, S_IRUGO, show_hold_timer, NULL);
 
-static int store_flush(struct net_bridge_port *p, unsigned long v)
+static ssize_t store_flush(struct net_bridge_port *p, unsigned long v)
 {
 	br_fdb_delete_by_port(p->br, p, 0); // Don't delete local entry
 	return 0;
 }
 static BRPORT_ATTR(flush, S_IWUSR, NULL, store_flush);
 
-BRPORT_ATTR_FLAG(hairpin_mode, BR_HAIRPIN_MODE);
-BRPORT_ATTR_FLAG(bpdu_guard, BR_BPDU_GUARD);
-BRPORT_ATTR_FLAG(root_block, BR_ROOT_BLOCK);
-
-static ssize_t show_isolate_mode(struct net_bridge_port *p, char *buf)
+static ssize_t show_hairpin_mode(struct net_bridge_port *p, char *buf)
 {
-	int isolate_mode = (p->flags & BR_ISOLATE_MODE) ? 1 : 0;
-	return sprintf(buf, "%d\n", isolate_mode);
+	int hairpin_mode = (p->flags & BR_HAIRPIN_MODE) ? 1 : 0;
+	return sprintf(buf, "%d\n", hairpin_mode);
 }
-static ssize_t store_isolate_mode(struct net_bridge_port *p, unsigned long v)
+static ssize_t store_hairpin_mode(struct net_bridge_port *p, unsigned long v)
 {
 	if (v)
-		p->flags |= BR_ISOLATE_MODE;
+		p->flags |= BR_HAIRPIN_MODE;
 	else
-		p->flags &= ~BR_ISOLATE_MODE;
+		p->flags &= ~BR_HAIRPIN_MODE;
 	return 0;
 }
-static BRPORT_ATTR(isolate_mode, S_IRUGO | S_IWUSR,
-		   show_isolate_mode, store_isolate_mode);
+static BRPORT_ATTR(hairpin_mode, S_IRUGO | S_IWUSR,
+		   show_hairpin_mode, store_hairpin_mode);
+
+static ssize_t show_isolated_mode(struct net_bridge_port *p, char *buf)
+{
+	return sprintf(buf, "%d\n", (p->flags & BR_ISOLATED) != 0);
+}
+static ssize_t store_isolated_mode(struct net_bridge_port *p, unsigned long v)
+{
+	if (v)
+		p->flags |= BR_ISOLATED;
+	else
+		p->flags &= ~BR_ISOLATED;
+
+#if IS_ENABLED(CONFIG_AVM_PA)
+	{
+		struct avm_pa_dev_info *devinfo = AVM_PA_DEVINFO(p->dev);
+
+		if (devinfo->pid_handle)
+			avm_pa_flush_sessions_for_pid(devinfo->pid_handle);
+		if (devinfo->vpid_handle)
+			avm_pa_flush_sessions_for_vpid(devinfo->vpid_handle);
+	}
+#endif
+
+	return 0;
+}
+static BRPORT_ATTR(isolated, S_IRUGO | S_IWUSR,
+		   show_isolated_mode, store_isolated_mode);
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 static ssize_t show_multicast_router(struct net_bridge_port *p, char *buf)
@@ -181,109 +196,16 @@ static ssize_t show_multicast_router(struct net_bridge_port *p, char *buf)
 	return sprintf(buf, "%d\n", p->multicast_router);
 }
 
-static int store_multicast_router(struct net_bridge_port *p,
+static ssize_t store_multicast_router(struct net_bridge_port *p,
 				      unsigned long v)
 {
 	return br_multicast_set_port_router(p, v);
 }
 static BRPORT_ATTR(multicast_router, S_IRUGO | S_IWUSR, show_multicast_router,
 		   store_multicast_router);
-
-BRPORT_ATTR_FLAG(multicast_fast_leave, BR_MULTICAST_FAST_LEAVE);
-
-#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
-
-BRPORT_ATTR_FLAG(avm_multicast_to_unicast, BR_MULTICAST_TO_UNICAST);
-
-static ssize_t show_multicast_to_unicast_threshold(struct net_bridge_port *p, char *buf)
-{
-	return sprintf(buf, "%d\n", p->multicast_to_unicast_threshold);
-}
-
-static int store_multicast_to_unicast_threshold(struct net_bridge_port *p, unsigned long v)
-{
-	p->multicast_to_unicast_threshold = v;
-	return 0;
-}
-static BRPORT_ATTR(avm_multicast_to_unicast_threshold, S_IRUGO | S_IWUSR,
-		   show_multicast_to_unicast_threshold,
-		   store_multicast_to_unicast_threshold);
-
-static ssize_t show_recipients(struct net_bridge_port *p, char *buf)
-{
-	int i;
-	struct net_bridge *br = p->br;
-	struct net_bridge_mdb_htable *mdb;
-	char line[128];
-
-	if (!netif_running(br->dev) || (p->state == BR_STATE_DISABLED))
-		return -EBUSY;
-
-	buf[0] = '\0';
-
-	spin_lock_irq(&br->multicast_lock);
-	rcu_read_lock();
-
-	mdb = rcu_dereference(br->mdb);
-	if (!mdb)
-		goto out;
-
-	for (i = 0; i < mdb->max; i++) {
-		struct net_bridge_mdb_entry *mp;
-		struct net_bridge_port_group *pg;
-		struct net_bridge_group_recipient *recp;
-		struct net_bridge_fdb_entry *fdb;
-
-		hlist_for_each_entry_rcu(mp, &mdb->mhash[i], hlist[mdb->ver]) {
-
-			for (pg = mlock_dereference(mp->ports, br);
-			     pg != NULL;
-			     pg = mlock_dereference(pg->next, br)) {
-				if (pg->port != p)
-					continue;
-
-				list_for_each_entry_rcu(recp, &pg->recipients, list) {
-					fdb = rcu_dereference(recp->recipient);
-
-					switch (mp->addr.proto) {
-						case htons(ETH_P_IP):
-							snprintf(line, sizeof(line),
-							         "%pI4: %pM\n", &mp->addr.u.ip4, &fdb->addr.addr);
-							break;
-#if IS_ENABLED(CONFIG_IPV6)
-						case htons(ETH_P_IPV6):
-							snprintf(line, sizeof(line),
-							         "%pI6: %pM\n", &mp->addr.u.ip6, &fdb->addr.addr);
-							break;
-#endif
-						default:
-							/* unreachable */
-							continue;
-					}
-					if (strlcat(buf, line, PAGE_SIZE) >= PAGE_SIZE)
-						goto out;
-				}
-			}
-		}
-	}
-
-out:
-	rcu_read_unlock();
-	spin_unlock_irq(&br->multicast_lock);
-
-	return strlen(buf);
-}
-
-static BRPORT_ATTR(avm_multicast_recipients, S_IRUGO, show_recipients, NULL);
-
-#endif
 #endif
 
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION
-static BRPORT_ATTR(avm_isolated, S_IRUGO | S_IWUSR, br_isol_show, br_isol_store);
-#endif
-
-static const struct brport_attribute *brport_attrs[] = {
+static struct brport_attribute *brport_attrs[] = {
 	&brport_attr_path_cost,
 	&brport_attr_priority,
 	&brport_attr_port_id,
@@ -300,21 +222,10 @@ static const struct brport_attribute *brport_attrs[] = {
 	&brport_attr_hold_timer,
 	&brport_attr_flush,
 	&brport_attr_hairpin_mode,
-	&brport_attr_bpdu_guard,
-	&brport_attr_root_block,
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	&brport_attr_multicast_router,
-	&brport_attr_multicast_fast_leave,
-#ifdef CONFIG_AVM_BRIDGE_MULTICAST_TO_UNICAST
-	&brport_attr_avm_multicast_to_unicast,
-	&brport_attr_avm_multicast_to_unicast_threshold,
-	&brport_attr_avm_multicast_recipients,
 #endif
-#endif
-#ifdef CONFIG_AVM_BRIDGE_ISOLATION
-	&brport_attr_avm_isolated,
-#endif
-	&brport_attr_isolate_mode,
+	&brport_attr_isolated,
 	NULL
 };
 
@@ -340,7 +251,7 @@ static ssize_t brport_store(struct kobject * kobj,
 	char *endp;
 	unsigned long val;
 
-	if (!ns_capable(dev_net(p->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -372,7 +283,7 @@ const struct sysfs_ops brport_sysfs_ops = {
 int br_sysfs_addif(struct net_bridge_port *p)
 {
 	struct net_bridge *br = p->br;
-	const struct brport_attribute **a;
+	struct brport_attribute **a;
 	int err;
 
 	err = sysfs_create_link(&p->kobj, &br->dev->dev.kobj,

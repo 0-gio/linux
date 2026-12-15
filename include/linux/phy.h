@@ -19,13 +19,14 @@
 #define __PHY_H
 
 #include <linux/spinlock.h>
+#include <linux/device.h>
 #include <linux/ethtool.h>
 #include <linux/mii.h>
 #include <linux/timer.h>
 #include <linux/workqueue.h>
 #include <linux/mod_devicetable.h>
 
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #define PHY_BASIC_FEATURES	(SUPPORTED_10baseT_Half | \
 				 SUPPORTED_10baseT_Full | \
@@ -52,7 +53,6 @@
 
 /* Interface Mode definitions */
 typedef enum {
-	PHY_INTERFACE_MODE_NA,
 	PHY_INTERFACE_MODE_MII,
 	PHY_INTERFACE_MODE_GMII,
 	PHY_INTERFACE_MODE_SGMII,
@@ -62,8 +62,7 @@ typedef enum {
 	PHY_INTERFACE_MODE_RGMII_ID,
 	PHY_INTERFACE_MODE_RGMII_RXID,
 	PHY_INTERFACE_MODE_RGMII_TXID,
-	PHY_INTERFACE_MODE_RTBI,
-	PHY_INTERFACE_MODE_SMII,
+	PHY_INTERFACE_MODE_RTBI
 } phy_interface_t;
 
 
@@ -87,9 +86,6 @@ typedef enum {
    IEEE 802.3ae clause 45 addressing mode used by 10GIGE phy chips. */
 #define MII_ADDR_C45 (1<<30)
 
-struct device;
-struct sk_buff;
-
 /*
  * The Bus class for PHYs.  Devices which provide access to
  * PHYs should register using this structure
@@ -101,8 +97,7 @@ struct mii_bus {
 	int (*read)(struct mii_bus *bus, int phy_id, int regnum);
 	int (*write)(struct mii_bus *bus, int phy_id, int regnum, u16 val);
 	int (*reset)(struct mii_bus *bus);
-	int (*mmd_read)(struct mii_bus *bus, int prtad, int devad, int addr);
-	void (*mmd_write)(struct mii_bus *bus, int prtad, int devad,int addr, u32 data);
+
 	/*
 	 * A lock to ensure that only one thing can read/write
 	 * the MDIO bus at a time
@@ -132,12 +127,7 @@ struct mii_bus {
 };
 #define to_mii_bus(d) container_of(d, struct mii_bus, dev)
 
-struct mii_bus *mdiobus_alloc_size(size_t);
-static inline struct mii_bus *mdiobus_alloc(void)
-{
-	return mdiobus_alloc_size(0);
-}
-
+struct mii_bus *mdiobus_alloc(void);
 int mdiobus_register(struct mii_bus *bus);
 void mdiobus_unregister(struct mii_bus *bus);
 void mdiobus_free(struct mii_bus *bus);
@@ -244,15 +234,7 @@ enum phy_state {
 	PHY_RESUMING
 };
 
-/**
- * struct phy_c45_device_ids - 802.3-c45 Device Identifiers
- * @devices_in_package: Bit vector of devices present.
- * @device_ids: The device identifer for each present device.
- */
-struct phy_c45_device_ids {
-	u32 devices_in_package;
-	u32 device_ids[8];
-};
+struct sk_buff;
 
 /* phy_device: An instance of a PHY
  *
@@ -260,8 +242,6 @@ struct phy_c45_device_ids {
  * bus: Pointer to the bus this PHY is on
  * dev: driver model device structure for this PHY
  * phy_id: UID for this device found during discovery
- * c45_ids: 802.3-c45 Device Identifers if is_c45.
- * is_c45:  Set to true if this phy uses clause 45 addressing.
  * state: state of the PHY for management purposes
  * dev_flags: Device-specific flags used by the PHY driver.
  * addr: Bus address of PHY
@@ -297,9 +277,6 @@ struct phy_device {
 
 	u32 phy_id;
 
-	struct phy_c45_device_ids c45_ids;
-	bool is_c45;
-	bool no_auto_carrier_off;
 	enum phy_state state;
 
 	u32 dev_flags;
@@ -409,17 +386,8 @@ struct phy_driver {
 	 */
 	int (*config_aneg)(struct phy_device *phydev);
 
-	/* Determine if autonegotiation is done */
-	int (*aneg_done)(struct phy_device *phydev);
-
 	/* Determines the negotiated speed and duplex */
 	int (*read_status)(struct phy_device *phydev);
-
-	/* 
-	 * Update the value in phydev->link to reflect the 
-	 * current link value
-	 */
-	int (*update_link)(struct phy_device *phydev);
 
 	/* Clears any pending interrupts */
 	int (*ack_interrupt)(struct phy_device *phydev);
@@ -433,23 +401,8 @@ struct phy_driver {
 	 */
 	int (*did_interrupt)(struct phy_device *phydev);
 
-	/*
-	 * Called before an ethernet device is detached
-	 * from the PHY.
-	 */
-	void (*detach)(struct phy_device *phydev);
-
 	/* Clears up any memory if needed */
 	void (*remove)(struct phy_device *phydev);
-
-	/* Returns true if this is a suitable driver for the given
-	 * phydev.  If NULL, matching is based on phy_id and
-	 * phy_id_mask.
-	 */
-	int (*match_phy_device)(struct phy_device *phydev);
-
-	/* Handles ethtool queries for hardware time stamping. */
-	int (*ts_info)(struct phy_device *phydev, struct ethtool_ts_info *ti);
 
 	/* Handles SIOCSHWTSTAMP ioctl for hardware time stamping. */
 	int  (*hwtstamp)(struct phy_device *phydev, struct ifreq *ifr);
@@ -465,19 +418,11 @@ struct phy_driver {
 
 	/*
 	 * Requests a Tx timestamp for 'skb'. The phy driver promises
-	 * to deliver it using skb_complete_tx_timestamp() as soon as a
+	 * to deliver it to the socket's error queue as soon as a
 	 * timestamp becomes available. One of the PTP_CLASS_ values
 	 * is passed in 'type'.
 	 */
 	void (*txtstamp)(struct phy_device *dev, struct sk_buff *skb, int type);
-
-	/* Some devices (e.g. qnap TS-119P II) require PHY register changes to
-	 * enable Wake on LAN, so set_wol is provided to be called in the
-	 * ethernet driver's set_wol function. */
-	int (*set_wol)(struct phy_device *dev, struct ethtool_wolinfo *wol);
-
-	/* See set_wol, but for checking whether Wake on LAN is enabled. */
-	void (*get_wol)(struct phy_device *dev, struct ethtool_wolinfo *wol);
 
 	struct device_driver driver;
 };
@@ -524,19 +469,18 @@ static inline int phy_write(struct phy_device *phydev, u32 regnum, u16 val)
 	return mdiobus_write(phydev->bus, phydev->addr, regnum, val);
 }
 
-struct phy_device *phy_device_create(struct mii_bus *bus, int addr, int phy_id,
-		bool is_c45, struct phy_c45_device_ids *c45_ids);
-struct phy_device *get_phy_device(struct mii_bus *bus, int addr, bool is_c45);
+int get_phy_id(struct mii_bus *bus, int addr, u32 *phy_id);
+struct phy_device* get_phy_device(struct mii_bus *bus, int addr);
 int phy_device_register(struct phy_device *phy);
 int phy_init_hw(struct phy_device *phydev);
 struct phy_device * phy_attach(struct net_device *dev,
-		const char *bus_id, phy_interface_t interface);
+		const char *bus_id, u32 flags, phy_interface_t interface);
 struct phy_device *phy_find_first(struct mii_bus *bus);
 int phy_connect_direct(struct net_device *dev, struct phy_device *phydev,
-		void (*handler)(struct net_device *),
+		void (*handler)(struct net_device *), u32 flags,
 		phy_interface_t interface);
 struct phy_device * phy_connect(struct net_device *dev, const char *bus_id,
-		void (*handler)(struct net_device *),
+		void (*handler)(struct net_device *), u32 flags,
 		phy_interface_t interface);
 void phy_disconnect(struct phy_device *phydev);
 void phy_detach(struct phy_device *phydev);
@@ -557,16 +501,13 @@ int genphy_read_status(struct phy_device *phydev);
 int genphy_suspend(struct phy_device *phydev);
 int genphy_resume(struct phy_device *phydev);
 void phy_driver_unregister(struct phy_driver *drv);
-void phy_drivers_unregister(struct phy_driver *drv, int n);
 int phy_driver_register(struct phy_driver *new_driver);
-int phy_drivers_register(struct phy_driver *new_driver, int n);
 void phy_state_machine(struct work_struct *work);
 void phy_start_machine(struct phy_device *phydev,
 		void (*handler)(struct net_device *));
 void phy_stop_machine(struct phy_device *phydev);
 int phy_ethtool_sset(struct phy_device *phydev, struct ethtool_cmd *cmd);
 int phy_ethtool_gset(struct phy_device *phydev, struct ethtool_cmd *cmd);
-int phy_ethtool_ioctl(struct phy_device *phydev, void *useraddr);
 int phy_mii_ioctl(struct phy_device *phydev,
 		struct ifreq *ifr, int cmd);
 int phy_start_interrupts(struct phy_device *phydev);
@@ -581,33 +522,8 @@ int phy_register_fixup_for_uid(u32 phy_uid, u32 phy_uid_mask,
 		int (*run)(struct phy_device *));
 int phy_scan_fixups(struct phy_device *phydev);
 
-int phy_init_eee(struct phy_device *phydev, bool clk_stop_enable);
-int phy_get_eee_err(struct phy_device *phydev);
-int phy_ethtool_set_eee(struct phy_device *phydev, struct ethtool_eee *data);
-int phy_ethtool_get_eee(struct phy_device *phydev, struct ethtool_eee *data);
-int phy_ethtool_set_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol);
-void phy_ethtool_get_wol(struct phy_device *phydev, struct ethtool_wolinfo *wol);
-
 int __init mdio_bus_init(void);
 void mdio_bus_exit(void);
 
 extern struct bus_type mdio_bus_type;
-
-struct mdio_board_info {
-	const char	*bus_id;
-	int		phy_addr;
-
-	const void	*platform_data;
-};
-
-#ifdef CONFIG_MDIO_BOARDINFO
-int mdiobus_register_board_info(const struct mdio_board_info *info, unsigned n);
-#else
-static inline int
-mdiobus_register_board_info(const struct mdio_board_info *info, unsigned n)
-{
-	return 0;
-}
-#endif
-
 #endif /* __PHY_H */

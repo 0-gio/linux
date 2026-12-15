@@ -3,7 +3,7 @@
 
 #include <linux/timer.h>
 #include <linux/types.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #include "localpara.h"
 #include "mac_structures.h"
@@ -40,7 +40,7 @@ enum {
 
 /*
  * ================================================================
- * Configuration default value
+ * Configration default value
  * ================================================================
  */
 #define DEFAULT_MULTICASTLISTMAX	32	/* standard */

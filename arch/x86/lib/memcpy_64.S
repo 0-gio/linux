@@ -4,7 +4,6 @@
 
 #include <asm/cpufeature.h>
 #include <asm/dwarf2.h>
-#include <asm/alternative-asm.h>
 
 /*
  * memcpy - Copy a memory block.
@@ -27,8 +26,9 @@
 	.section .altinstr_replacement, "ax", @progbits
 .Lmemcpy_c:
 	movq %rdi, %rax
-	movq %rdx, %rcx
-	shrq $3, %rcx
+
+	movl %edx, %ecx
+	shrl $3, %ecx
 	andl $7, %edx
 	rep movsq
 	movl %edx, %ecx
@@ -37,37 +37,24 @@
 .Lmemcpy_e:
 	.previous
 
-/*
- * memcpy_c_e() - enhanced fast string memcpy. This is faster and simpler than
- * memcpy_c. Use memcpy_c_e when possible.
- *
- * This gets patched over the unrolled variant (below) via the
- * alternative instructions framework:
- */
-	.section .altinstr_replacement, "ax", @progbits
-.Lmemcpy_c_e:
-	movq %rdi, %rax
-	movq %rdx, %rcx
-	rep movsb
-	ret
-.Lmemcpy_e_e:
-	.previous
-
 ENTRY(__memcpy)
 ENTRY(memcpy)
 	CFI_STARTPROC
 	movq %rdi, %rax
 
-	cmpq $0x20, %rdx
+	/*
+	 * Use 32bit CMP here to avoid long NOP padding.
+	 */
+	cmp  $0x20, %edx
 	jb .Lhandle_tail
 
 	/*
-	 * We check whether memory false dependence could occur,
+	 * We check whether memory false dependece could occur,
 	 * then jump to corresponding copy mode.
 	 */
 	cmp  %dil, %sil
 	jl .Lcopy_backward
-	subq $0x20, %rdx
+	subl $0x20, %edx
 .Lcopy_forward_loop:
 	subq $0x20,	%rdx
 
@@ -86,7 +73,7 @@ ENTRY(memcpy)
 	movq %r11,	3*8(%rdi)
 	leaq 4*8(%rdi),	%rdi
 	jae  .Lcopy_forward_loop
-	addl $0x20,	%edx
+	addq $0x20,	%rdx
 	jmp  .Lhandle_tail
 
 .Lcopy_backward:
@@ -98,7 +85,7 @@ ENTRY(memcpy)
 	subq $0x20,	%rdx
 	/*
 	 * At most 3 ALU operations in one cycle,
-	 * so append NOPS in the same 16 bytes trunk.
+	 * so append NOPS in the same 16bytes trunk.
 	 */
 	.p2align 4
 .Lcopy_backward_loop:
@@ -118,11 +105,11 @@ ENTRY(memcpy)
 	/*
 	 * Calculate copy position to head.
 	 */
-	addl $0x20,	%edx
+	addq $0x20,	%rdx
 	subq %rdx,	%rsi
 	subq %rdx,	%rdi
 .Lhandle_tail:
-	cmpl $16,	%edx
+	cmpq $16,	%rdx
 	jb   .Lless_16bytes
 
 	/*
@@ -139,7 +126,7 @@ ENTRY(memcpy)
 	retq
 	.p2align 4
 .Lless_16bytes:
-	cmpl $8,	%edx
+	cmpq $8,	%rdx
 	jb   .Lless_8bytes
 	/*
 	 * Move data from 8 bytes to 15 bytes.
@@ -151,7 +138,7 @@ ENTRY(memcpy)
 	retq
 	.p2align 4
 .Lless_8bytes:
-	cmpl $4,	%edx
+	cmpq $4,	%rdx
 	jb   .Lless_3bytes
 
 	/*
@@ -164,19 +151,18 @@ ENTRY(memcpy)
 	retq
 	.p2align 4
 .Lless_3bytes:
-	subl $1, %edx
-	jb .Lend
+	cmpl $0, %edx
+	je .Lend
 	/*
 	 * Move data from 1 bytes to 3 bytes.
 	 */
-	movzbl (%rsi), %ecx
-	jz .Lstore_1byte
-	movzbq 1(%rsi), %r8
-	movzbq (%rsi, %rdx), %r9
-	movb %r8b, 1(%rdi)
-	movb %r9b, (%rdi, %rdx)
-.Lstore_1byte:
-	movb %cl, (%rdi)
+.Lloop_1:
+	movb (%rsi), %r8b
+	movb %r8b, (%rdi)
+	incq %rdi
+	incq %rsi
+	decl %edx
+	jnz .Lloop_1
 
 .Lend:
 	retq
@@ -185,22 +171,21 @@ ENDPROC(memcpy)
 ENDPROC(__memcpy)
 
 	/*
-	 * Some CPUs are adding enhanced REP MOVSB/STOSB feature
-	 * If the feature is supported, memcpy_c_e() is the first choice.
-	 * If enhanced rep movsb copy is not available, use fast string copy
-	 * memcpy_c() when possible. This is faster and code is simpler than
-	 * original memcpy().
-	 * Otherwise, original memcpy() is used.
-	 * In .altinstructions section, ERMS feature is placed after REG_GOOD
-         * feature to implement the right patch order.
-	 *
+	 * Some CPUs run faster using the string copy instructions.
+	 * It is also a lot simpler. Use this when possible:
+	 */
+
+	.section .altinstructions, "a"
+	.align 8
+	.quad memcpy
+	.quad .Lmemcpy_c
+	.word X86_FEATURE_REP_GOOD
+
+	/*
 	 * Replace only beginning, memcpy is used to apply alternatives,
 	 * so it is silly to overwrite itself with nops - reboot is the
 	 * only outcome...
 	 */
-	.section .altinstructions, "a"
-	altinstruction_entry memcpy,.Lmemcpy_c,X86_FEATURE_REP_GOOD,\
-			     .Lmemcpy_e-.Lmemcpy_c,.Lmemcpy_e-.Lmemcpy_c
-	altinstruction_entry memcpy,.Lmemcpy_c_e,X86_FEATURE_ERMS, \
-			     .Lmemcpy_e_e-.Lmemcpy_c_e,.Lmemcpy_e_e-.Lmemcpy_c_e
+	.byte .Lmemcpy_e - .Lmemcpy_c
+	.byte .Lmemcpy_e - .Lmemcpy_c
 	.previous

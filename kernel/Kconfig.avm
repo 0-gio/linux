@@ -5,35 +5,16 @@ if AVM_KERNEL
 
 config AVM_ENHANCED
 	bool "AVM collection of various enhanced kernel-features"
-	select BUG_EXTRA_INFO if MIPS
-	select AVM_PROM_ENVIRONMENT
-	select AVM_RTNETLINK_ENHANCEMENT
-	select AVM_NET_SKB_INPUT_DEV
 	help
-	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
-	  list of other (smaller) AVM kernel enhancements.
+	  Be aware: For compatibility reasons AVM_ENHANCED currently might
+	  select a list of other (smaller) AVM kernel enhancements.
 
-
-config AVM_PROM_ENVIRONMENT
-	bool "Enable AVM EVA prom environment support"
-	help
-	  Adds support to access AVM's EVA environment variables.
-
-
-
-config OF_AVM_DT
-	bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
-	help
-	  This option enables the generation of the avm_hw_config_table out of
-	  the device tree and generation of AVM device tree blobs.
-
-config OF_AVM_DT_ENV
-   	bool "prom_getenv reads environment from the chosen node of the device tree"
-	depends on OF_AVM_DT 
-	default n   	
-	help
-     	  This option enables the reading of the environment via prom_getenv from the 
-	  device tree. This option may only be enabled if the environment is passed via
-	  the device tree. (e.g. 4080)
+if ARM && DOCSIS_MODEM
+config INTEL_UDP_FRAGMENT_FIX
+       bool "Enable fix for PUMA6 for accelerating fragmented UDP packets"
+       help
+        Enables acceleration of fragmented UDP packets with the Packet Processor.
+        Fix was provided by Intel but not integrated into the mainline DOCSIS SDK.
+endif # ARM && DOCSIS_MODEM
 
 endif # AVM_KERNEL

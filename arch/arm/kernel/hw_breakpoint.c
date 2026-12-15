@@ -28,15 +28,14 @@
 #include <linux/perf_event.h>
 #include <linux/hw_breakpoint.h>
 #include <linux/smp.h>
-#include <linux/cpu_pm.h>
 
 #include <asm/cacheflush.h>
 #include <asm/cputype.h>
 #include <asm/current.h>
 #include <asm/hw_breakpoint.h>
 #include <asm/kdebug.h>
+#include <asm/system.h>
 #include <asm/traps.h>
-#include <asm/hardware/coresight.h>
 
 /* Breakpoint currently in use for each BRP. */
 static DEFINE_PER_CPU(struct perf_event *, bp_on_reg[ARM_MAX_BRP]);
@@ -46,25 +45,23 @@ static DEFINE_PER_CPU(struct perf_event *, wp_on_reg[ARM_MAX_WRP]);
 
 /* Number of BRP/WRP registers on this CPU. */
 static int core_num_brps;
+static int core_num_reserved_brps;
 static int core_num_wrps;
 
 /* Debug architecture version. */
 static u8 debug_arch;
 
-/* Does debug architecture support OS Save and Restore? */
-static bool has_ossr;
-
 /* Maximum supported watchpoint length. */
 static u8 max_watchpoint_len;
 
-#define READ_WB_REG_CASE(OP2, M, VAL)			\
-	case ((OP2 << 4) + M):				\
-		ARM_DBG_READ(c0, c ## M, OP2, VAL);	\
+#define READ_WB_REG_CASE(OP2, M, VAL)		\
+	case ((OP2 << 4) + M):			\
+		ARM_DBG_READ(c ## M, OP2, VAL); \
 		break
 
-#define WRITE_WB_REG_CASE(OP2, M, VAL)			\
-	case ((OP2 << 4) + M):				\
-		ARM_DBG_WRITE(c0, c ## M, OP2, VAL);	\
+#define WRITE_WB_REG_CASE(OP2, M, VAL)		\
+	case ((OP2 << 4) + M):			\
+		ARM_DBG_WRITE(c ## M, OP2, VAL);\
 		break
 
 #define GEN_READ_WB_REG_CASES(OP2, VAL)		\
@@ -140,13 +137,12 @@ static u8 get_debug_arch(void)
 	u32 didr;
 
 	/* Do we implement the extended CPUID interface? */
-	if (((read_cpuid_id() >> 16) & 0xf) != 0xf) {
-		pr_warn_once("CPUID feature registers not supported. "
-			     "Assuming v6 debug is present.\n");
+	if (WARN_ONCE((((read_cpuid_id() >> 16) & 0xf) != 0xf),
+	    "CPUID feature registers not supported. "
+	    "Assuming v6 debug is present.\n"))
 		return ARM_DEBUG_ARCH_V6;
-	}
 
-	ARM_DBG_READ(c0, c0, 0, didr);
+	ARM_DBG_READ(c0, 0, didr);
 	return (didr >> 16) & 0xf;
 }
 
@@ -158,31 +154,14 @@ u8 arch_get_debug_arch(void)
 static int debug_arch_supported(void)
 {
 	u8 arch = get_debug_arch();
-
-	/* We don't support the memory-mapped interface. */
-	return (arch >= ARM_DEBUG_ARCH_V6 && arch <= ARM_DEBUG_ARCH_V7_ECP14) ||
-		arch >= ARM_DEBUG_ARCH_V7_1;
+	return arch >= ARM_DEBUG_ARCH_V6 && arch <= ARM_DEBUG_ARCH_V7_ECP14;
 }
 
-/* Can we determine the watchpoint access type from the fsr? */
-static int debug_exception_updates_fsr(void)
-{
-	return 0;
-}
-
-/* Determine number of WRP registers available. */
-static int get_num_wrp_resources(void)
-{
-	u32 didr;
-	ARM_DBG_READ(c0, c0, 0, didr);
-	return ((didr >> 28) & 0xf) + 1;
-}
-
-/* Determine number of BRP registers available. */
+/* Determine number of BRP register available. */
 static int get_num_brp_resources(void)
 {
 	u32 didr;
-	ARM_DBG_READ(c0, c0, 0, didr);
+	ARM_DBG_READ(c0, 0, didr);
 	return ((didr >> 24) & 0xf) + 1;
 }
 
@@ -197,10 +176,9 @@ static int core_has_mismatch_brps(void)
 static int get_num_wrps(void)
 {
 	/*
-	 * On debug architectures prior to 7.1, when a watchpoint fires, the
-	 * only way to work out which watchpoint it was is by disassembling
-	 * the faulting instruction and working out the address of the memory
-	 * access.
+	 * FIXME: When a watchpoint fires, the only way to work out which
+	 * watchpoint it was is by disassembling the faulting instruction
+	 * and working out the address of the memory access.
 	 *
 	 * Furthermore, we can only do this if the watchpoint was precise
 	 * since imprecise watchpoints prevent us from calculating register
@@ -214,17 +192,36 @@ static int get_num_wrps(void)
 	 * [the ARM ARM states that the DFAR is UNKNOWN, but experience shows
 	 * that it is set on some implementations].
 	 */
-	if (get_debug_arch() < ARM_DEBUG_ARCH_V7_1)
-		return 1;
 
-	return get_num_wrp_resources();
+#if 0
+	int wrps;
+	u32 didr;
+	ARM_DBG_READ(c0, 0, didr);
+	wrps = ((didr >> 28) & 0xf) + 1;
+#endif
+	int wrps = 1;
+
+	if (core_has_mismatch_brps() && wrps >= get_num_brp_resources())
+		wrps = get_num_brp_resources() - 1;
+
+	return wrps;
+}
+
+/* We reserve one breakpoint for each watchpoint. */
+static int get_num_reserved_brps(void)
+{
+	if (core_has_mismatch_brps())
+		return get_num_wrps();
+	return 0;
 }
 
 /* Determine number of usable BRPs available. */
 static int get_num_brps(void)
 {
 	int brps = get_num_brp_resources();
-	return core_has_mismatch_brps() ? brps - 1 : brps;
+	if (core_has_mismatch_brps())
+		brps -= get_num_reserved_brps();
+	return brps;
 }
 
 /*
@@ -233,17 +230,19 @@ static int get_num_brps(void)
  * be put into halting debug mode at any time by an external debugger
  * but there is nothing we can do to prevent that.
  */
-static int monitor_mode_enabled(void)
-{
-	u32 dscr;
-	ARM_DBG_READ(c0, c1, 0, dscr);
-	return !!(dscr & ARM_DSCR_MDBGEN);
-}
-
 static int enable_monitor_mode(void)
 {
 	u32 dscr;
-	ARM_DBG_READ(c0, c1, 0, dscr);
+	int ret = 0;
+
+	ARM_DBG_READ(c1, 0, dscr);
+
+	/* Ensure that halting mode is disabled. */
+	if (WARN_ONCE(dscr & ARM_DSCR_HDBGEN,
+			"halting debug mode enabled. Unable to access hardware resources.\n")) {
+		ret = -EPERM;
+		goto out;
+	}
 
 	/* If monitor mode is already enabled, just return. */
 	if (dscr & ARM_DSCR_MDBGEN)
@@ -253,27 +252,23 @@ static int enable_monitor_mode(void)
 	switch (get_debug_arch()) {
 	case ARM_DEBUG_ARCH_V6:
 	case ARM_DEBUG_ARCH_V6_1:
-		ARM_DBG_WRITE(c0, c1, 0, (dscr | ARM_DSCR_MDBGEN));
+		ARM_DBG_WRITE(c1, 0, (dscr | ARM_DSCR_MDBGEN));
 		break;
 	case ARM_DEBUG_ARCH_V7_ECP14:
-	case ARM_DEBUG_ARCH_V7_1:
-		ARM_DBG_WRITE(c0, c2, 2, (dscr | ARM_DSCR_MDBGEN));
-		isb();
+		ARM_DBG_WRITE(c2, 2, (dscr | ARM_DSCR_MDBGEN));
 		break;
 	default:
-		return -ENODEV;
+		ret = -ENODEV;
+		goto out;
 	}
 
 	/* Check that the write made it through. */
-	ARM_DBG_READ(c0, c1, 0, dscr);
-	if (!(dscr & ARM_DSCR_MDBGEN)) {
-		pr_warn_once("Failed to enable monitor mode on CPU %d.\n",
-				smp_processor_id());
-		return -EPERM;
-	}
+	ARM_DBG_READ(c1, 0, dscr);
+	if (!(dscr & ARM_DSCR_MDBGEN))
+		ret = -EPERM;
 
 out:
-	return 0;
+	return ret;
 }
 
 int hw_breakpoint_slots(int type)
@@ -334,8 +329,13 @@ int arch_install_hw_breakpoint(struct perf_event *bp)
 {
 	struct arch_hw_breakpoint *info = counter_arch_bp(bp);
 	struct perf_event **slot, **slots;
-	int i, max_slots, ctrl_base, val_base;
+	int i, max_slots, ctrl_base, val_base, ret = 0;
 	u32 addr, ctrl;
+
+	/* Ensure that we are in monitor mode and halting mode is disabled. */
+	ret = enable_monitor_mode();
+	if (ret)
+		goto out;
 
 	addr = info->address;
 	ctrl = encode_ctrl_reg(info->ctrl) | 0x1;
@@ -346,10 +346,24 @@ int arch_install_hw_breakpoint(struct perf_event *bp)
 		val_base = ARM_BASE_BVR;
 		slots = (struct perf_event **)__get_cpu_var(bp_on_reg);
 		max_slots = core_num_brps;
+		if (info->step_ctrl.enabled) {
+			/* Override the breakpoint data with the step data. */
+			addr = info->trigger & ~0x3;
+			ctrl = encode_ctrl_reg(info->step_ctrl);
+		}
 	} else {
 		/* Watchpoint */
-		ctrl_base = ARM_BASE_WCR;
-		val_base = ARM_BASE_WVR;
+		if (info->step_ctrl.enabled) {
+			/* Install into the reserved breakpoint region. */
+			ctrl_base = ARM_BASE_BCR + core_num_brps;
+			val_base = ARM_BASE_BVR + core_num_brps;
+			/* Override the watchpoint data with the step data. */
+			addr = info->trigger & ~0x3;
+			ctrl = encode_ctrl_reg(info->step_ctrl);
+		} else {
+			ctrl_base = ARM_BASE_WCR;
+			val_base = ARM_BASE_WVR;
+		}
 		slots = (struct perf_event **)__get_cpu_var(wp_on_reg);
 		max_slots = core_num_wrps;
 	}
@@ -363,20 +377,9 @@ int arch_install_hw_breakpoint(struct perf_event *bp)
 		}
 	}
 
-	if (i == max_slots) {
-		pr_warning("Can't find any breakpoint slot\n");
-		return -EBUSY;
-	}
-
-	/* Override the breakpoint data with the step data. */
-	if (info->step_ctrl.enabled) {
-		addr = info->trigger & ~0x3;
-		ctrl = encode_ctrl_reg(info->step_ctrl);
-		if (info->ctrl.type != ARM_BREAKPOINT_EXECUTE) {
-			i = 0;
-			ctrl_base = ARM_BASE_BCR + core_num_brps;
-			val_base = ARM_BASE_BVR + core_num_brps;
-		}
+	if (WARN_ONCE(i == max_slots, "Can't find any breakpoint slot\n")) {
+		ret = -EBUSY;
+		goto out;
 	}
 
 	/* Setup the address register. */
@@ -384,7 +387,9 @@ int arch_install_hw_breakpoint(struct perf_event *bp)
 
 	/* Setup the control register. */
 	write_wb_reg(ctrl_base + i, ctrl);
-	return 0;
+
+out:
+	return ret;
 }
 
 void arch_uninstall_hw_breakpoint(struct perf_event *bp)
@@ -400,7 +405,10 @@ void arch_uninstall_hw_breakpoint(struct perf_event *bp)
 		max_slots = core_num_brps;
 	} else {
 		/* Watchpoint */
-		base = ARM_BASE_WCR;
+		if (info->step_ctrl.enabled)
+			base = ARM_BASE_BCR + core_num_brps;
+		else
+			base = ARM_BASE_WCR;
 		slots = (struct perf_event **)__get_cpu_var(wp_on_reg);
 		max_slots = core_num_wrps;
 	}
@@ -415,17 +423,8 @@ void arch_uninstall_hw_breakpoint(struct perf_event *bp)
 		}
 	}
 
-	if (i == max_slots) {
-		pr_warning("Can't find any breakpoint slot\n");
+	if (WARN_ONCE(i == max_slots, "Can't find any breakpoint slot\n"))
 		return;
-	}
-
-	/* Ensure that we disable the mismatch breakpoint. */
-	if (info->ctrl.type != ARM_BREAKPOINT_EXECUTE &&
-	    info->step_ctrl.enabled) {
-		i = 0;
-		base = ARM_BASE_BCR + core_num_brps;
-	}
 
 	/* Reset the control register. */
 	write_wb_reg(base + i, 0);
@@ -597,10 +596,6 @@ int arch_validate_hwbkpt_settings(struct perf_event *bp)
 	int ret = 0;
 	u32 offset, alignment_mask = 0x3;
 
-	/* Ensure that we are in monitor debug mode. */
-	if (!monitor_mode_enabled())
-		return -ENODEV;
-
 	/* Build the arch_hw_breakpoint. */
 	ret = arch_build_bp_info(bp);
 	if (ret)
@@ -615,13 +610,12 @@ int arch_validate_hwbkpt_settings(struct perf_event *bp)
 		/* Aligned */
 		break;
 	case 1:
+		/* Allow single byte watchpoint. */
+		if (info->ctrl.len == ARM_BREAKPOINT_LEN_1)
+			break;
 	case 2:
 		/* Allow halfword watchpoints and breakpoints. */
 		if (info->ctrl.len == ARM_BREAKPOINT_LEN_2)
-			break;
-	case 3:
-		/* Allow single byte watchpoint. */
-		if (info->ctrl.len == ARM_BREAKPOINT_LEN_1)
 			break;
 	default:
 		ret = -EINVAL;
@@ -631,35 +625,19 @@ int arch_validate_hwbkpt_settings(struct perf_event *bp)
 	info->address &= ~alignment_mask;
 	info->ctrl.len <<= offset;
 
-	if (!bp->overflow_handler) {
-		/*
-		 * Mismatch breakpoints are required for single-stepping
-		 * breakpoints.
-		 */
-		if (!core_has_mismatch_brps())
-			return -EINVAL;
-
-		/* We don't allow mismatch breakpoints in kernel space. */
-		if (arch_check_bp_in_kernelspace(bp))
-			return -EPERM;
-
-		/*
-		 * Per-cpu breakpoints are not supported by our stepping
-		 * mechanism.
-		 */
-		if (!bp->hw.bp_target)
-			return -EINVAL;
-
-		/*
-		 * We only support specific access types if the fsr
-		 * reports them.
-		 */
-		if (!debug_exception_updates_fsr() &&
-		    (info->ctrl.type == ARM_BREAKPOINT_LOAD ||
-		     info->ctrl.type == ARM_BREAKPOINT_STORE))
-			return -EINVAL;
+	/*
+	 * Currently we rely on an overflow handler to take
+	 * care of single-stepping the breakpoint when it fires.
+	 * In the case of userspace breakpoints on a core with V7 debug,
+	 * we can use the mismatch feature as a poor-man's hardware
+	 * single-step, but this only works for per-task breakpoints.
+	 */
+	if (WARN_ONCE(!bp->overflow_handler &&
+		(arch_check_bp_in_kernelspace(bp) || !core_has_mismatch_brps()
+		 || !bp->hw.bp_target),
+			"overflow handler required but none found\n")) {
+		ret = -EINVAL;
 	}
-
 out:
 	return ret;
 }
@@ -688,64 +666,34 @@ static void disable_single_step(struct perf_event *bp)
 	arch_install_hw_breakpoint(bp);
 }
 
-static void watchpoint_handler(unsigned long addr, unsigned int fsr,
-			       struct pt_regs *regs)
+static void watchpoint_handler(unsigned long unknown, struct pt_regs *regs)
 {
-	int i, access;
-	u32 val, ctrl_reg, alignment_mask;
+	int i;
 	struct perf_event *wp, **slots;
 	struct arch_hw_breakpoint *info;
-	struct arch_hw_breakpoint_ctrl ctrl;
 
 	slots = (struct perf_event **)__get_cpu_var(wp_on_reg);
+
+	/* Without a disassembler, we can only handle 1 watchpoint. */
+	BUG_ON(core_num_wrps > 1);
 
 	for (i = 0; i < core_num_wrps; ++i) {
 		rcu_read_lock();
 
 		wp = slots[i];
 
-		if (wp == NULL)
-			goto unlock;
-
-		info = counter_arch_bp(wp);
-		/*
-		 * The DFAR is an unknown value on debug architectures prior
-		 * to 7.1. Since we only allow a single watchpoint on these
-		 * older CPUs, we can set the trigger to the lowest possible
-		 * faulting address.
-		 */
-		if (debug_arch < ARM_DEBUG_ARCH_V7_1) {
-			BUG_ON(i > 0);
-			info->trigger = wp->attr.bp_addr;
-		} else {
-			if (info->ctrl.len == ARM_BREAKPOINT_LEN_8)
-				alignment_mask = 0x7;
-			else
-				alignment_mask = 0x3;
-
-			/* Check if the watchpoint value matches. */
-			val = read_wb_reg(ARM_BASE_WVR + i);
-			if (val != (addr & ~alignment_mask))
-				goto unlock;
-
-			/* Possible match, check the byte address select. */
-			ctrl_reg = read_wb_reg(ARM_BASE_WCR + i);
-			decode_ctrl_reg(ctrl_reg, &ctrl);
-			if (!((1 << (addr & alignment_mask)) & ctrl.len))
-				goto unlock;
-
-			/* Check that the access type matches. */
-			if (debug_exception_updates_fsr()) {
-				access = (fsr & ARM_FSR_ACCESS_MASK) ?
-					  HW_BREAKPOINT_W : HW_BREAKPOINT_R;
-				if (!(access & hw_breakpoint_type(wp)))
-					goto unlock;
-			}
-
-			/* We have a winner. */
-			info->trigger = addr;
+		if (wp == NULL) {
+			rcu_read_unlock();
+			continue;
 		}
 
+		/*
+		 * The DFAR is an unknown value. Since we only allow a
+		 * single watchpoint, we can set the trigger to the lowest
+		 * possible faulting address.
+		 */
+		info = counter_arch_bp(wp);
+		info->trigger = wp->attr.bp_addr;
 		pr_debug("watchpoint fired: address = 0x%x\n", info->trigger);
 		perf_bp_event(wp, regs);
 
@@ -757,7 +705,6 @@ static void watchpoint_handler(unsigned long addr, unsigned int fsr,
 		if (!wp->overflow_handler)
 			enable_single_step(wp, instruction_pointer(regs));
 
-unlock:
 		rcu_read_unlock();
 	}
 }
@@ -770,7 +717,7 @@ static void watchpoint_single_step_handler(unsigned long pc)
 
 	slots = (struct perf_event **)__get_cpu_var(wp_on_reg);
 
-	for (i = 0; i < core_num_wrps; ++i) {
+	for (i = 0; i < core_num_reserved_brps; ++i) {
 		rcu_read_lock();
 
 		wp = slots[i];
@@ -849,7 +796,7 @@ unlock:
 
 /*
  * Called from either the Data Abort Handler [watchpoint] or the
- * Prefetch Abort Handler [breakpoint] with interrupts disabled.
+ * Prefetch Abort Handler [breakpoint] with preemption disabled.
  */
 static int hw_breakpoint_pending(unsigned long addr, unsigned int fsr,
 				 struct pt_regs *regs)
@@ -857,13 +804,11 @@ static int hw_breakpoint_pending(unsigned long addr, unsigned int fsr,
 	int ret = 0;
 	u32 dscr;
 
-	preempt_disable();
-
-	if (interrupts_enabled(regs))
-		local_irq_enable();
+	/* We must be called with preemption disabled. */
+	WARN_ON(preemptible());
 
 	/* We only handle watchpoints and hardware breakpoints. */
-	ARM_DBG_READ(c0, c1, 0, dscr);
+	ARM_DBG_READ(c1, 0, dscr);
 
 	/* Perform perf callbacks. */
 	switch (ARM_DSCR_MOE(dscr)) {
@@ -873,12 +818,16 @@ static int hw_breakpoint_pending(unsigned long addr, unsigned int fsr,
 	case ARM_ENTRY_ASYNC_WATCHPOINT:
 		WARN(1, "Asynchronous watchpoint exception taken. Debugging results may be unreliable\n");
 	case ARM_ENTRY_SYNC_WATCHPOINT:
-		watchpoint_handler(addr, fsr, regs);
+		watchpoint_handler(addr, regs);
 		break;
 	default:
 		ret = 1; /* Unhandled fault. */
 	}
 
+	/*
+	 * Re-enable preemption after it was disabled in the
+	 * low-level exception handling code.
+	 */
 	preempt_enable();
 
 	return ret;
@@ -887,48 +836,11 @@ static int hw_breakpoint_pending(unsigned long addr, unsigned int fsr,
 /*
  * One-time initialisation.
  */
-static cpumask_t debug_err_mask;
-
-static int debug_reg_trap(struct pt_regs *regs, unsigned int instr)
+static void reset_ctrl_regs(void *info)
 {
-	int cpu = smp_processor_id();
-
-	pr_warning("Debug register access (0x%x) caused undefined instruction on CPU %d\n",
-		   instr, cpu);
-
-	/* Set the error flag for this CPU and skip the faulting instruction. */
-	cpumask_set_cpu(cpu, &debug_err_mask);
-	instruction_pointer(regs) += 4;
-	return 0;
-}
-
-static struct undef_hook debug_reg_hook = {
-	.instr_mask	= 0x0fe80f10,
-	.instr_val	= 0x0e000e10,
-	.fn		= debug_reg_trap,
-};
-
-/* Does this core support OS Save and Restore? */
-static bool core_has_os_save_restore(void)
-{
-	u32 oslsr;
-
-	switch (get_debug_arch()) {
-	case ARM_DEBUG_ARCH_V7_1:
-		return true;
-	case ARM_DEBUG_ARCH_V7_ECP14:
-		ARM_DBG_READ(c1, c1, 4, oslsr);
-		if (oslsr & ARM_OSLSR_OSLM0)
-			return true;
-	default:
-		return false;
-	}
-}
-
-static void reset_ctrl_regs(void *unused)
-{
-	int i, raw_num_brps, err = 0, cpu = smp_processor_id();
-	u32 val;
+	int i, cpu = smp_processor_id();
+	u32 dbg_power;
+	cpumask_t *cpumask = info;
 
 	/*
 	 * v7 debug contains save and restore registers so that debug state
@@ -938,65 +850,38 @@ static void reset_ctrl_regs(void *unused)
 	 * Access Register to avoid taking undefined instruction exceptions
 	 * later on.
 	 */
-	switch (debug_arch) {
-	case ARM_DEBUG_ARCH_V6:
-	case ARM_DEBUG_ARCH_V6_1:
-		/* ARMv6 cores clear the registers out of reset. */
-		goto out_mdbgen;
-	case ARM_DEBUG_ARCH_V7_ECP14:
+	if (debug_arch >= ARM_DEBUG_ARCH_V7_ECP14) {
 		/*
 		 * Ensure sticky power-down is clear (i.e. debug logic is
 		 * powered up).
 		 */
-		ARM_DBG_READ(c1, c5, 4, val);
-		if ((val & 0x1) == 0)
-			err = -EPERM;
+		asm volatile("mrc p14, 0, %0, c1, c5, 4" : "=r" (dbg_power));
+		if ((dbg_power & 0x1) == 0) {
+			pr_warning("CPU %d debug is powered down!\n", cpu);
+			cpumask_or(cpumask, cpumask, cpumask_of(cpu));
+			return;
+		}
 
-		if (!has_ossr)
-			goto clear_vcr;
-		break;
-	case ARM_DEBUG_ARCH_V7_1:
 		/*
-		 * Ensure the OS double lock is clear.
+		 * Unconditionally clear the lock by writing a value
+		 * other than 0xC5ACCE55 to the access register.
 		 */
-		ARM_DBG_READ(c1, c3, 4, val);
-		if ((val & 0x1) == 1)
-			err = -EPERM;
-		break;
+		asm volatile("mcr p14, 0, %0, c1, c0, 4" : : "r" (0));
+		isb();
+
+		/*
+		 * Clear any configured vector-catch events before
+		 * enabling monitor mode.
+		 */
+		asm volatile("mcr p14, 0, %0, c0, c7, 0" : : "r" (0));
+		isb();
 	}
 
-	if (err) {
-		pr_warn_once("CPU %d debug is powered down!\n", cpu);
-		cpumask_or(&debug_err_mask, &debug_err_mask, cpumask_of(cpu));
+	if (enable_monitor_mode())
 		return;
-	}
 
-	/*
-	 * Unconditionally clear the OS lock by writing a value
-	 * other than CS_LAR_KEY to the access register.
-	 */
-	ARM_DBG_WRITE(c1, c0, 4, ~CS_LAR_KEY);
-	isb();
-
-	/*
-	 * Clear any configured vector-catch events before
-	 * enabling monitor mode.
-	 */
-clear_vcr:
-	ARM_DBG_WRITE(c0, c7, 0, 0);
-	isb();
-
-	if (cpumask_intersects(&debug_err_mask, cpumask_of(cpu))) {
-		pr_warn_once("CPU %d failed to disable vector catch\n", cpu);
-		return;
-	}
-
-	/*
-	 * The control/value register pairs are UNKNOWN out of reset so
-	 * clear them to avoid spurious debug events.
-	 */
-	raw_num_brps = get_num_brp_resources();
-	for (i = 0; i < raw_num_brps; ++i) {
+	/* We must also reset any reserved registers. */
+	for (i = 0; i < core_num_brps + core_num_reserved_brps; ++i) {
 		write_wb_reg(ARM_BASE_BCR + i, 0UL);
 		write_wb_reg(ARM_BASE_BVR + i, 0UL);
 	}
@@ -1005,27 +890,13 @@ clear_vcr:
 		write_wb_reg(ARM_BASE_WCR + i, 0UL);
 		write_wb_reg(ARM_BASE_WVR + i, 0UL);
 	}
-
-	if (cpumask_intersects(&debug_err_mask, cpumask_of(cpu))) {
-		pr_warn_once("CPU %d failed to clear debug register pairs\n", cpu);
-		return;
-	}
-
-	/*
-	 * Have a crack at enabling monitor mode. We don't actually need
-	 * it yet, but reporting an error early is useful if it fails.
-	 */
-out_mdbgen:
-	if (enable_monitor_mode())
-		cpumask_or(&debug_err_mask, &debug_err_mask, cpumask_of(cpu));
 }
 
 static int __cpuinit dbg_reset_notify(struct notifier_block *self,
 				      unsigned long action, void *cpu)
 {
-	if ((action & ~CPU_TASKS_FROZEN) == CPU_ONLINE)
+	if (action == CPU_ONLINE)
 		smp_call_function_single((int)cpu, reset_ctrl_regs, NULL, 1);
-
 	return NOTIFY_OK;
 }
 
@@ -1033,32 +904,11 @@ static struct notifier_block __cpuinitdata dbg_reset_nb = {
 	.notifier_call = dbg_reset_notify,
 };
 
-#ifdef CONFIG_CPU_PM
-static int dbg_cpu_pm_notify(struct notifier_block *self, unsigned long action,
-			     void *v)
-{
-	if (action == CPU_PM_EXIT)
-		reset_ctrl_regs(NULL);
-
-	return NOTIFY_OK;
-}
-
-static struct notifier_block dbg_cpu_pm_nb = {
-	.notifier_call = dbg_cpu_pm_notify,
-};
-
-static void __init pm_init(void)
-{
-	cpu_pm_register_notifier(&dbg_cpu_pm_nb);
-}
-#else
-static inline void pm_init(void)
-{
-}
-#endif
-
 static int __init arch_hw_breakpoint_init(void)
 {
+	u32 dscr;
+	cpumask_t cpumask = { CPU_BITS_NONE };
+
 	debug_arch = get_debug_arch();
 
 	if (!debug_arch_supported()) {
@@ -1066,49 +916,50 @@ static int __init arch_hw_breakpoint_init(void)
 		return 0;
 	}
 
-	has_ossr = core_has_os_save_restore();
-
 	/* Determine how many BRPs/WRPs are available. */
 	core_num_brps = get_num_brps();
+	core_num_reserved_brps = get_num_reserved_brps();
 	core_num_wrps = get_num_wrps();
 
-	/*
-	 * We need to tread carefully here because DBGSWENABLE may be
-	 * driven low on this core and there isn't an architected way to
-	 * determine that.
-	 */
-	register_undef_hook(&debug_reg_hook);
+	pr_info("found %d breakpoint and %d watchpoint registers.\n",
+		core_num_brps + core_num_reserved_brps, core_num_wrps);
+
+	if (core_num_reserved_brps)
+		pr_info("%d breakpoint(s) reserved for watchpoint "
+				"single-step.\n", core_num_reserved_brps);
 
 	/*
 	 * Reset the breakpoint resources. We assume that a halting
 	 * debugger will leave the world in a nice state for us.
 	 */
-	on_each_cpu(reset_ctrl_regs, NULL, 1);
-	unregister_undef_hook(&debug_reg_hook);
-	if (!cpumask_empty(&debug_err_mask)) {
+	on_each_cpu(reset_ctrl_regs, &cpumask, 1);
+	if (!cpumask_empty(&cpumask)) {
 		core_num_brps = 0;
+		core_num_reserved_brps = 0;
 		core_num_wrps = 0;
 		return 0;
 	}
 
-	pr_info("found %d " "%s" "breakpoint and %d watchpoint registers.\n",
-		core_num_brps, core_has_mismatch_brps() ? "(+1 reserved) " :
-		"", core_num_wrps);
-
-	/* Work out the maximum supported watchpoint length. */
-	max_watchpoint_len = get_max_wp_len();
-	pr_info("maximum watchpoint size is %u bytes.\n",
-			max_watchpoint_len);
+	ARM_DBG_READ(c1, 0, dscr);
+	if (dscr & ARM_DSCR_HDBGEN) {
+		max_watchpoint_len = 4;
+		pr_warning("halting debug mode enabled. Assuming maximum watchpoint size of %u bytes.\n",
+			   max_watchpoint_len);
+	} else {
+		/* Work out the maximum supported watchpoint length. */
+		max_watchpoint_len = get_max_wp_len();
+		pr_info("maximum watchpoint size is %u bytes.\n",
+				max_watchpoint_len);
+	}
 
 	/* Register debug fault handler. */
-	hook_fault_code(FAULT_CODE_DEBUG, hw_breakpoint_pending, SIGTRAP,
-			TRAP_HWBKPT, "watchpoint debug exception");
-	hook_ifault_code(FAULT_CODE_DEBUG, hw_breakpoint_pending, SIGTRAP,
-			TRAP_HWBKPT, "breakpoint debug exception");
+	hook_fault_code(2, hw_breakpoint_pending, SIGTRAP, TRAP_HWBKPT,
+			"watchpoint debug exception");
+	hook_ifault_code(2, hw_breakpoint_pending, SIGTRAP, TRAP_HWBKPT,
+			"breakpoint debug exception");
 
-	/* Register hotplug and PM notifiers. */
+	/* Register hotplug notifier. */
 	register_cpu_notifier(&dbg_reset_nb);
-	pm_init();
 	return 0;
 }
 arch_initcall(arch_hw_breakpoint_init);

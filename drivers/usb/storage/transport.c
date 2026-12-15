@@ -46,8 +46,6 @@
 #include <linux/sched.h>
 #include <linux/gfp.h>
 #include <linux/errno.h>
-#include <linux/export.h>
-#include <linux/moduleparam.h>
 
 #include <linux/usb/quirks.h>
 
@@ -64,10 +62,7 @@
 #include <linux/blkdev.h>
 #include "../../scsi/sd.h"
 
-/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */	
-#include "../core/usb.h"
-
-/* 20170227 AVM/VGJ USB KPI */ 
+/* 20170405 AVM/VGJ USB KPI */ 
 #if defined (CONFIG_AVM_KERNEL)
 
 #define BYTES_PER_GB (1024*1024*1024)
@@ -83,89 +78,9 @@ MODULE_PARM_DESC(gb_transferred, "Count of gigabytes transferred");
 int bytes_transferred = 0;
 module_param(bytes_transferred, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(bytes_transferred, "Count of bytes transferred since last GB");
-#endif //(CONFIG_AVM_KERNEL)
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
-int max_spinup_ms = 0;
-module_param(max_spinup_ms, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(max_spinup_ms, "Maximum Spin Up time in ms");
+#endif
 
-int spinup_error_count = 0;
-module_param(spinup_error_count, int, S_IRUGO | S_IWUSR);
-MODULE_PARM_DESC(spinup_error_count, "Count of failed spinups");
-
-
-/*== 201701110 AVM/WKR - Inc use counter and resume device if it is suspended ==*/
-static int avm_usb_suspend_get_storage(struct us_data *us)
-{
-	int ret;
-
-	mutex_unlock(&us->dev_mutex);
-	ret = avm_usb_suspend_get(us->pusb_dev);
-	mutex_lock(&us->dev_mutex);
-
-	return ret;
-}
-
-/*== 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
-static void avm_usb_suspend_put_storage(struct us_data *us)
-{
-	mutex_unlock(&us->dev_mutex);
-	avm_usb_suspend_put(us->pusb_dev);
-	mutex_lock(&us->dev_mutex);
-}
-
-/*== 20171120 AVM/VGJ - Calculates spinup time for USB KPIs and optimizes autosuspend_delay ==*/
-static void avm_usb_suspend_check_spinup_ms(struct us_data *us)
-{
-	if (us->resume_start > 0) {
-		unsigned int spinup_ms = jiffies_to_msecs(jiffies-us->resume_start);
-		us->resume_start = 0;
-
-		printk(KERN_ERR "%s - spin up time %u ms\n", us->scsi_name, spinup_ms);
-
-		/* == 20180219 AVM/VGJ - update device's and global max spin up time ==*/
-		if (spinup_ms > us->max_spinup_ms) {
-			us->max_spinup_ms = spinup_ms;
-
-			if (spinup_ms > max_spinup_ms) {
-				max_spinup_ms = spinup_ms;
-				printk(KERN_ERR "new max spin up time %u ms\n", max_spinup_ms);
-			}
-
-			/* == 20171017 AVM/WKR - optimize suspend_delay ==*/
-			if (us->max_spinup_ms > 5000) {
-				avm_usb_suspend_min_delay(us->pusb_dev, AVM_USB_SUSPEND_SPINDOWN_DELAY);
-			} else if (us->max_spinup_ms < 2000) {
-				avm_usb_suspend_max_delay(us->pusb_dev, AVM_USB_SUSPEND_FLASH_DELAY);
-			}
-		}
-	}
-}
-
-/* == 20180215 AVM/VGJ Some HDDs are disconnected during spin up == */
-static void avm_usb_suspend_check_spinup_error(struct us_data *us)
-{
-	if (us->resume_start > 0) {
-		if (us->pusb_dev->state == USB_STATE_NOTATTACHED) {
-			unsigned int spinup_ms = jiffies_to_msecs(jiffies - us->resume_start);
-
-			/* == 20180405 AVM/VGJ - ignore spin up time of disconnected devices ==*/
-			us->resume_start = 0;
-
-			printk(KERN_ERR "device disconnected on spin up after %d ms\n", spinup_ms);
-
-			if (spinup_ms < 3000) {
-				spinup_error_count++;
-				avm_usb_suspend_add_to_blacklist(us->pusb_dev);
-			}
-		} else {
-			/* == 20180216 AVM/WKR A USB reset after next resume might prevent storage errors == */
-			us->pusb_dev->reset_resume = 1;
-		}
-	}
-}
-#endif //(CONFIG_AVM_USB_SUSPEND)
 
 /***********************************************************************
  * Data transfer routines
@@ -269,7 +184,7 @@ static int usb_stor_msg_common(struct us_data *us, int timeout)
 
 		/* cancel the URB, if it hasn't been cancelled already */
 		if (test_and_clear_bit(US_FLIDX_URB_ACTIVE, &us->dflags)) {
-			usb_stor_dbg(us, "-- cancelling URB\n");
+			US_DEBUGP("-- cancelling URB\n");
 			usb_unlink_urb(us->current_urb);
 		}
 	}
@@ -281,8 +196,8 @@ static int usb_stor_msg_common(struct us_data *us, int timeout)
 	clear_bit(US_FLIDX_URB_ACTIVE, &us->dflags);
 
 	if (timeleft <= 0) {
-		usb_stor_dbg(us, "%s -- cancelling URB\n",
-			     timeleft == 0 ? "Timeout" : "Signal");
+		US_DEBUGP("%s -- cancelling URB\n",
+			  timeleft == 0 ? "Timeout" : "Signal");
 		usb_kill_urb(us->current_urb);
 	}
 
@@ -300,8 +215,9 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 {
 	int status;
 
-	usb_stor_dbg(us, "rq=%02x rqtype=%02x value=%04x index=%02x len=%u\n",
-		     request, requesttype, value, index, size);
+	US_DEBUGP("%s: rq=%02x rqtype=%02x value=%04x index=%02x len=%u\n",
+			__func__, request, requesttype,
+			value, index, size);
 
 	/* fill in the devrequest structure */
 	us->cr->bRequestType = requesttype;
@@ -310,16 +226,12 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 	us->cr->wIndex = cpu_to_le16(index);
 	us->cr->wLength = cpu_to_le16(size);
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
-	WARN_ON(avm_usb_suspend_is_idle(us->pusb_dev));
-#endif
-
 	/* fill and submit the URB */
 	usb_fill_control_urb(us->current_urb, us->pusb_dev, pipe, 
 			 (unsigned char*) us->cr, data, size, 
 			 usb_stor_blocking_completion, NULL);
 	status = usb_stor_msg_common(us, timeout);
-	
+
 	/* return the actual length of the data transferred if no error */
 	if (status == 0)
 		status = us->current_urb->actual_length;
@@ -355,7 +267,7 @@ int usb_stor_clear_halt(struct us_data *us, unsigned int pipe)
 	if (result >= 0)
 		usb_reset_endpoint(us->pusb_dev, endp);
 
-	usb_stor_dbg(us, "result = %d\n", result);
+	US_DEBUGP("%s: result = %d\n", __func__, result);
 	return result;
 }
 EXPORT_SYMBOL_GPL(usb_stor_clear_halt);
@@ -371,18 +283,18 @@ EXPORT_SYMBOL_GPL(usb_stor_clear_halt);
 static int interpret_urb_result(struct us_data *us, unsigned int pipe,
 		unsigned int length, int result, unsigned int partial)
 {
-	usb_stor_dbg(us, "Status code %d; transferred %u/%u\n",
-		     result, partial, length);
+	US_DEBUGP("Status code %d; transferred %u/%u\n",
+			result, partial, length);
 	switch (result) {
 
 	/* no error code; did we send all the data? */
 	case 0:
 		if (partial != length) {
-			usb_stor_dbg(us, "-- short transfer\n");
+			US_DEBUGP("-- short transfer\n");
 			return USB_STOR_XFER_SHORT;
 		}
 
-		usb_stor_dbg(us, "-- transfer complete\n");
+		US_DEBUGP("-- transfer complete\n");
 		return USB_STOR_XFER_GOOD;
 
 	/* stalled */
@@ -390,40 +302,39 @@ static int interpret_urb_result(struct us_data *us, unsigned int pipe,
 		/* for control endpoints, (used by CB[I]) a stall indicates
 		 * a failed command */
 		if (usb_pipecontrol(pipe)) {
-			usb_stor_dbg(us, "-- stall on control pipe\n");
+			US_DEBUGP("-- stall on control pipe\n");
 			return USB_STOR_XFER_STALLED;
 		}
 
 		/* for other sorts of endpoint, clear the stall */
-		usb_stor_dbg(us, "clearing endpoint halt for pipe 0x%x\n",
-			     pipe);
+		US_DEBUGP("clearing endpoint halt for pipe 0x%x\n", pipe);
 		if (usb_stor_clear_halt(us, pipe) < 0)
 			return USB_STOR_XFER_ERROR;
 		return USB_STOR_XFER_STALLED;
 
 	/* babble - the device tried to send more than we wanted to read */
 	case -EOVERFLOW:
-		usb_stor_dbg(us, "-- babble\n");
+		US_DEBUGP("-- babble\n");
 		return USB_STOR_XFER_LONG;
 
 	/* the transfer was cancelled by abort, disconnect, or timeout */
 	case -ECONNRESET:
-		usb_stor_dbg(us, "-- transfer cancelled\n");
+		US_DEBUGP("-- transfer cancelled\n");
 		return USB_STOR_XFER_ERROR;
 
 	/* short scatter-gather read transfer */
 	case -EREMOTEIO:
-		usb_stor_dbg(us, "-- short read transfer\n");
+		US_DEBUGP("-- short read transfer\n");
 		return USB_STOR_XFER_SHORT;
 
 	/* abort or disconnect in progress */
 	case -EIO:
-		usb_stor_dbg(us, "-- abort or disconnect in progress\n");
+		US_DEBUGP("-- abort or disconnect in progress\n");
 		return USB_STOR_XFER_ERROR;
 
 	/* the catch-all error case */
 	default:
-		usb_stor_dbg(us, "-- unknown error\n");
+		US_DEBUGP("-- unknown error\n");
 		return USB_STOR_XFER_ERROR;
 	}
 }
@@ -438,8 +349,9 @@ int usb_stor_ctrl_transfer(struct us_data *us, unsigned int pipe,
 {
 	int result;
 
-	usb_stor_dbg(us, "rq=%02x rqtype=%02x value=%04x index=%02x len=%u\n",
-		     request, requesttype, value, index, size);
+	US_DEBUGP("%s: rq=%02x rqtype=%02x value=%04x index=%02x len=%u\n",
+			__func__, request, requesttype,
+			value, index, size);
 
 	/* fill in the devrequest structure */
 	us->cr->bRequestType = requesttype;
@@ -473,7 +385,7 @@ static int usb_stor_intr_transfer(struct us_data *us, void *buf,
 	unsigned int pipe = us->recv_intr_pipe;
 	unsigned int maxp;
 
-	usb_stor_dbg(us, "xfer %u bytes\n", length);
+	US_DEBUGP("%s: xfer %u bytes\n", __func__, length);
 
 	/* calculate the max packet size */
 	maxp = usb_maxpacket(us->pusb_dev, pipe, usb_pipeout(pipe));
@@ -500,7 +412,7 @@ int usb_stor_bulk_transfer_buf(struct us_data *us, unsigned int pipe,
 {
 	int result;
 
-	usb_stor_dbg(us, "xfer %u bytes\n", length);
+	US_DEBUGP("%s: xfer %u bytes\n", __func__, length);
 
 	/* fill and submit the URB */
 	usb_fill_bulk_urb(us->current_urb, us->pusb_dev, pipe, buf, length,
@@ -532,11 +444,12 @@ static int usb_stor_bulk_transfer_sglist(struct us_data *us, unsigned int pipe,
 		return USB_STOR_XFER_ERROR;
 
 	/* initialize the scatter-gather request block */
-	usb_stor_dbg(us, "xfer %u bytes, %d entries\n", length, num_sg);
+	US_DEBUGP("%s: xfer %u bytes, %d entries\n", __func__,
+			length, num_sg);
 	result = usb_sg_init(&us->current_sg, us->pusb_dev, pipe, 0,
 			sg, num_sg, length, GFP_NOIO);
 	if (result) {
-		usb_stor_dbg(us, "usb_sg_init returned %d\n", result);
+		US_DEBUGP("usb_sg_init returned %d\n", result);
 		return USB_STOR_XFER_ERROR;
 	}
 
@@ -549,7 +462,7 @@ static int usb_stor_bulk_transfer_sglist(struct us_data *us, unsigned int pipe,
 
 		/* cancel the request, if it hasn't been cancelled already */
 		if (test_and_clear_bit(US_FLIDX_SG_ACTIVE, &us->dflags)) {
-			usb_stor_dbg(us, "-- cancelling sg request\n");
+			US_DEBUGP("-- cancelling sg request\n");
 			usb_sg_cancel(&us->current_sg);
 		}
 	}
@@ -706,24 +619,6 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	int need_auto_sense;
 	int result;
 
-#if defined (CONFIG_AVM_USB_SUSPEND)
-	unsigned int stop_unit_idle_ms = 0;
-
-	if(us->pusb_dev->port_is_suspended) {
-		us->resume_start = jiffies;
-	}
-
-	/* == 20180213 AVM/VGJ - check whether the command is Stop Unit and store idle time ==*/
-	if ((srb->cmnd[0] == START_STOP) && !(srb->cmnd[4] & 0x01)) {
-		stop_unit_idle_ms = avm_usb_suspend_get_idle_ms(us->pusb_dev);
-	}
-
-	/*== 201701110 AVM/WKR - Inc use counter and resume device if it is suspended ==*/
-	if (avm_usb_suspend_get_storage(us) < 0) {
-		return;
-	}
-#endif
-
 	/* send the command to the transport layer */
 	scsi_set_resid(srb, 0);
 	result = us->transport(srb, us);
@@ -732,14 +627,14 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 * short-circuit all other processing
 	 */
 	if (test_bit(US_FLIDX_TIMED_OUT, &us->dflags)) {
-		usb_stor_dbg(us, "-- command was aborted\n");
+		US_DEBUGP("-- command was aborted\n");
 		srb->result = DID_ABORT << 16;
 		goto Handle_Errors;
 	}
 
 	/* if there is a transport error, reset and don't auto-sense */
 	if (result == USB_STOR_TRANSPORT_ERROR) {
-		usb_stor_dbg(us, "-- transport indicates error, resetting\n");
+		US_DEBUGP("-- transport indicates error, resetting\n");
 		srb->result = DID_ERROR << 16;
 		goto Handle_Errors;
 	}
@@ -748,10 +643,6 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if (result == USB_STOR_TRANSPORT_NO_SENSE) {
 		srb->result = SAM_STAT_CHECK_CONDITION;
 		last_sector_hacks(us, srb);
-#if defined (CONFIG_AVM_USB_SUSPEND)
-		/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
-		avm_usb_suspend_put_storage(us);
-#endif
 		return;
 	}
 
@@ -772,7 +663,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 */
 	if ((us->protocol == USB_PR_CB || us->protocol == USB_PR_DPCM_USB) &&
 			srb->sc_data_direction != DMA_FROM_DEVICE) {
-		usb_stor_dbg(us, "-- CB transport device requiring auto-sense\n");
+		US_DEBUGP("-- CB transport device requiring auto-sense\n");
 		need_auto_sense = 1;
 	}
 
@@ -782,7 +673,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 * "failure" and an "error" in the transport mechanism.
 	 */
 	if (result == USB_STOR_TRANSPORT_FAILED) {
-		usb_stor_dbg(us, "-- transport indicates command failure\n");
+		US_DEBUGP("-- transport indicates command failure\n");
 		need_auto_sense = 1;
 	}
 
@@ -797,7 +688,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	    !(us->fflags & US_FL_SANE_SENSE) &&
 	    !(us->fflags & US_FL_BAD_SENSE) &&
 	    !(srb->cmnd[2] & 0x20))) {
-		usb_stor_dbg(us, "-- SAT supported, increasing auto-sense\n");
+		US_DEBUGP("-- SAT supported, increasing auto-sense\n");
 		us->fflags |= US_FL_SANE_SENSE;
 	}
 
@@ -811,7 +702,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	      (srb->cmnd[0] == MODE_SENSE) ||
 	      (srb->cmnd[0] == LOG_SENSE) ||
 	      (srb->cmnd[0] == MODE_SENSE_10))) {
-		usb_stor_dbg(us, "-- unexpectedly short transfer\n");
+		US_DEBUGP("-- unexpectedly short transfer\n");
 	}
 
 	/* Now, if we need to do the auto-sense, let's do it */
@@ -819,15 +710,12 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 		int temp_result;
 		struct scsi_eh_save ses;
 		int sense_size = US_SENSE_SIZE;
-		struct scsi_sense_hdr sshdr;
-		const u8 *scdd;
-		u8 fm_ili;
 
 		/* device supports and needs bigger sense buffer */
 		if (us->fflags & US_FL_SANE_SENSE)
 			sense_size = ~0;
 Retry_Sense:
-		usb_stor_dbg(us, "Issuing auto-REQUEST_SENSE\n");
+		US_DEBUGP("Issuing auto-REQUEST_SENSE\n");
 
 		scsi_eh_prep_cmnd(srb, &ses, NULL, 0, sense_size);
 
@@ -846,7 +734,7 @@ Retry_Sense:
 		scsi_eh_restore_cmnd(srb, &ses);
 
 		if (test_bit(US_FLIDX_TIMED_OUT, &us->dflags)) {
-			usb_stor_dbg(us, "-- auto-sense aborted\n");
+			US_DEBUGP("-- auto-sense aborted\n");
 			srb->result = DID_ABORT << 16;
 
 			/* If SANE_SENSE caused this problem, disable it */
@@ -864,7 +752,7 @@ Retry_Sense:
 		 */
 		if (temp_result == USB_STOR_TRANSPORT_FAILED &&
 				sense_size != US_SENSE_SIZE) {
-			usb_stor_dbg(us, "-- auto-sense failure, retry small sense\n");
+			US_DEBUGP("-- auto-sense failure, retry small sense\n");
 			sense_size = US_SENSE_SIZE;
 			us->fflags &= ~US_FL_SANE_SENSE;
 			us->fflags |= US_FL_BAD_SENSE;
@@ -873,7 +761,7 @@ Retry_Sense:
 
 		/* Other failures */
 		if (temp_result != USB_STOR_TRANSPORT_GOOD) {
-			usb_stor_dbg(us, "-- auto-sense failure\n");
+			US_DEBUGP("-- auto-sense failure\n");
 
 			/* we skip the reset if this happens to be a
 			 * multi-target device, since failure of an
@@ -882,10 +770,6 @@ Retry_Sense:
 			srb->result = DID_ERROR << 16;
 			if (!(us->fflags & US_FL_SCM_MULT_TARG))
 				goto Handle_Errors;
-#if defined (CONFIG_AVM_USB_SUSPEND)
-			/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
-			avm_usb_suspend_put_storage(us);
-#endif
 			return;
 		}
 
@@ -897,43 +781,44 @@ Retry_Sense:
 		    !(us->fflags & US_FL_SANE_SENSE) &&
 		    !(us->fflags & US_FL_BAD_SENSE) &&
 		    (srb->sense_buffer[0] & 0x7C) == 0x70) {
-			usb_stor_dbg(us, "-- SANE_SENSE support enabled\n");
+			US_DEBUGP("-- SANE_SENSE support enabled\n");
 			us->fflags |= US_FL_SANE_SENSE;
 
 			/* Indicate to the user that we truncated their sense
 			 * because we didn't know it supported larger sense.
 			 */
-			usb_stor_dbg(us, "-- Sense data truncated to %i from %i\n",
-				     US_SENSE_SIZE,
-				     srb->sense_buffer[7] + 8);
+			US_DEBUGP("-- Sense data truncated to %i from %i\n",
+			          US_SENSE_SIZE,
+			          srb->sense_buffer[7] + 8);
 			srb->sense_buffer[7] = (US_SENSE_SIZE - 8);
 		}
 
-		scsi_normalize_sense(srb->sense_buffer, SCSI_SENSE_BUFFERSIZE,
-				     &sshdr);
-
-		usb_stor_dbg(us, "-- Result from auto-sense is %d\n",
-			     temp_result);
-		usb_stor_dbg(us, "-- code: 0x%x, key: 0x%x, ASC: 0x%x, ASCQ: 0x%x\n",
-			     sshdr.response_code, sshdr.sense_key,
-			     sshdr.asc, sshdr.ascq);
+		US_DEBUGP("-- Result from auto-sense is %d\n", temp_result);
+		US_DEBUGP("-- code: 0x%x, key: 0x%x, ASC: 0x%x, ASCQ: 0x%x\n",
+			  srb->sense_buffer[0],
+			  srb->sense_buffer[2] & 0xf,
+			  srb->sense_buffer[12], 
+			  srb->sense_buffer[13]);
 #ifdef CONFIG_USB_STORAGE_DEBUG
-		usb_stor_show_sense(us, sshdr.sense_key, sshdr.asc, sshdr.ascq);
+		usb_stor_show_sense(
+			  srb->sense_buffer[2] & 0xf,
+			  srb->sense_buffer[12], 
+			  srb->sense_buffer[13]);
 #endif
 
 		/* set the result so the higher layers expect this data */
 		srb->result = SAM_STAT_CHECK_CONDITION;
 
-		scdd = scsi_sense_desc_find(srb->sense_buffer,
-					    SCSI_SENSE_BUFFERSIZE, 4);
-		fm_ili = (scdd ? scdd[3] : srb->sense_buffer[2]) & 0xA0;
-
 		/* We often get empty sense data.  This could indicate that
 		 * everything worked or that there was an unspecified
 		 * problem.  We have to decide which.
 		 */
-		if (sshdr.sense_key == 0 && sshdr.asc == 0 && sshdr.ascq == 0 &&
-		    fm_ili == 0) {
+		if (	/* Filemark 0, ignore EOM, ILI 0, no sense */
+				(srb->sense_buffer[2] & 0xaf) == 0 &&
+			/* No ASC or ASCQ */
+				srb->sense_buffer[12] == 0 &&
+				srb->sense_buffer[13] == 0) {
+
 			/* If things are really okay, then let's show that.
 			 * Zero out the sense buffer so the higher layers
 			 * won't realize we did an unsolicited auto-sense.
@@ -948,10 +833,7 @@ Retry_Sense:
 			 */
 			} else {
 				srb->result = DID_ERROR << 16;
-				if ((sshdr.response_code & 0x72) == 0x72)
-					srb->sense_buffer[1] = HARDWARE_ERROR;
-				else
-					srb->sense_buffer[2] = HARDWARE_ERROR;
+				srb->sense_buffer[2] = HARDWARE_ERROR;
 			}
 		}
 	}
@@ -991,26 +873,6 @@ Retry_Sense:
 		srb->result = DID_ERROR << 16;
 
 	last_sector_hacks(us, srb);
-#if defined (CONFIG_AVM_USB_SUSPEND)
-	/* == 20171120 AVM/VGJ - check spin up time ==*/
-	if (!need_auto_sense) {
-		avm_usb_suspend_check_spinup_ms(us);
-	}
-
-	/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
-	avm_usb_suspend_put_storage(us);
-
-	/* == 20180214 AVM/VGJ - schedule suspend if unit is stopped ==*/
-	if (stop_unit_idle_ms) {
-		unsigned int delay = AVM_USB_SUSPEND_MIN_DELAY;
-		/* == 20180214 AVM/VGJ - ensure 10 min of idle time if stop unit failed ==*/
-		if (need_auto_sense && (stop_unit_idle_ms < AVM_USB_SUSPEND_SPINDOWN_DELAY)) {
-			delay = AVM_USB_SUSPEND_SPINDOWN_DELAY - stop_unit_idle_ms;
-			printk(KERN_ERR "stop unit failed, suspending in %u ms\n", delay);
-		}
-		avm_usb_suspend_schedule(us->pusb_dev, delay);
-	}
-#endif
 	return;
 
 	/* Error and abort processing: try to resynchronize with the device
@@ -1037,39 +899,33 @@ Retry_Sense:
 		scsi_unlock(us_to_host(us));
 		us->transport_reset(us);
 	} else {
-/* 20170227 AVM/VGJ Increment reset counter */ 
+/* 20170405 AVM/VGJ Increment reset counter */ 
 #if defined (CONFIG_AVM_KERNEL)
 		printk(KERN_ERR "USB Storage device reset\n");
 		reset_count++;
 #endif
 	}
-	
 	clear_bit(US_FLIDX_RESETTING, &us->dflags);
 	last_sector_hacks(us, srb);
-#ifdef CONFIG_AVM_USB_SUSPEND
-	/* == 20180215 AVM/VGJ Some HDDs are disconnected during spin up == */
-	avm_usb_suspend_check_spinup_error(us);
-
-	/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
-	avm_usb_suspend_put_storage(us);
-#endif
 }
 
 /* Stop the current URB transfer */
 void usb_stor_stop_transport(struct us_data *us)
 {
+	US_DEBUGP("%s called\n", __func__);
+
 	/* If the state machine is blocked waiting for an URB,
 	 * let's wake it up.  The test_and_clear_bit() call
 	 * guarantees that if a URB has just been submitted,
 	 * it won't be cancelled more than once. */
 	if (test_and_clear_bit(US_FLIDX_URB_ACTIVE, &us->dflags)) {
-		usb_stor_dbg(us, "-- cancelling URB\n");
+		US_DEBUGP("-- cancelling URB\n");
 		usb_unlink_urb(us->current_urb);
 	}
 
 	/* If we are waiting for a scatter-gather operation, cancel it. */
 	if (test_and_clear_bit(US_FLIDX_SG_ACTIVE, &us->dflags)) {
-		usb_stor_dbg(us, "-- cancelling sg request\n");
+		US_DEBUGP("-- cancelling sg request\n");
 		usb_sg_cancel(&us->current_sg);
 	}
 }
@@ -1092,8 +948,7 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 				      us->ifnum, srb->cmnd, srb->cmd_len);
 
 	/* check the return code for the command */
-	usb_stor_dbg(us, "Call to usb_stor_ctrl_transfer() returned %d\n",
-		     result);
+	US_DEBUGP("Call to usb_stor_ctrl_transfer() returned %d\n", result);
 
 	/* if we stalled the command, it means command failed */
 	if (result == USB_STOR_XFER_STALLED) {
@@ -1111,7 +966,7 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 		pipe = srb->sc_data_direction == DMA_FROM_DEVICE ? 
 				us->recv_bulk_pipe : us->send_bulk_pipe;
 		result = usb_stor_bulk_srb(us, pipe, srb);
-		usb_stor_dbg(us, "CBI data stage result is 0x%x\n", result);
+		US_DEBUGP("CBI data stage result is 0x%x\n", result);
 
 		/* if we stalled the data transfer it means command failed */
 		if (result == USB_STOR_XFER_STALLED)
@@ -1129,8 +984,8 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 		return USB_STOR_TRANSPORT_GOOD;
 
 	result = usb_stor_intr_transfer(us, us->iobuf, 2);
-	usb_stor_dbg(us, "Got interrupt data (0x%x, 0x%x)\n",
-		     us->iobuf[0], us->iobuf[1]);
+	US_DEBUGP("Got interrupt data (0x%x, 0x%x)\n", 
+			us->iobuf[0], us->iobuf[1]);
 	if (result != USB_STOR_XFER_GOOD)
 		return USB_STOR_TRANSPORT_ERROR;
 
@@ -1157,8 +1012,8 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 * into the first byte -- so if it's non-zero, call it a failure.
 	 */
 	if (us->iobuf[0]) {
-		usb_stor_dbg(us, "CBI IRQ data showed reserved bType 0x%x\n",
-			     us->iobuf[0]);
+		US_DEBUGP("CBI IRQ data showed reserved bType 0x%x\n",
+				us->iobuf[0]);
 		goto Failed;
 
 	}
@@ -1199,8 +1054,8 @@ int usb_stor_Bulk_max_lun(struct us_data *us)
 				 USB_RECIP_INTERFACE,
 				 0, us->ifnum, us->iobuf, 1, 10*HZ);
 
-	usb_stor_dbg(us, "GetMaxLUN command result is %d, data is %d\n",
-		     result, us->iobuf[0]);
+	US_DEBUGP("GetMaxLUN command result is %d, data is %d\n", 
+		  result, us->iobuf[0]);
 
 	/* if we have a successful request, return the result */
 	if (result > 0)
@@ -1236,8 +1091,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	/* set up the command wrapper */
 	bcb->Signature = cpu_to_le32(US_BULK_CB_SIGN);
 	bcb->DataTransferLength = cpu_to_le32(transfer_length);
-	bcb->Flags = srb->sc_data_direction == DMA_FROM_DEVICE ?
-		US_BULK_FLAG_IN : 0;
+	bcb->Flags = srb->sc_data_direction == DMA_FROM_DEVICE ? 1 << 7 : 0;
 	bcb->Tag = ++us->tag;
 	bcb->Lun = srb->device->lun;
 	if (us->fflags & US_FL_SCM_MULT_TARG)
@@ -1249,14 +1103,14 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	memcpy(bcb->CDB, srb->cmnd, bcb->Length);
 
 	/* send it to out endpoint */
-	usb_stor_dbg(us, "Bulk Command S 0x%x T 0x%x L %d F %d Trg %d LUN %d CL %d\n",
-		     le32_to_cpu(bcb->Signature), bcb->Tag,
-		     le32_to_cpu(bcb->DataTransferLength), bcb->Flags,
-		     (bcb->Lun >> 4), (bcb->Lun & 0x0F),
-		     bcb->Length);
+	US_DEBUGP("Bulk Command S 0x%x T 0x%x L %d F %d Trg %d LUN %d CL %d\n",
+			le32_to_cpu(bcb->Signature), bcb->Tag,
+			le32_to_cpu(bcb->DataTransferLength), bcb->Flags,
+			(bcb->Lun >> 4), (bcb->Lun & 0x0F), 
+			bcb->Length);
 	result = usb_stor_bulk_transfer_buf(us, us->send_bulk_pipe,
 				bcb, cbwlen, NULL);
-	usb_stor_dbg(us, "Bulk command transfer result=%d\n", result);
+	US_DEBUGP("Bulk command transfer result=%d\n", result);
 	if (result != USB_STOR_XFER_GOOD)
 		return USB_STOR_TRANSPORT_ERROR;
 
@@ -1273,7 +1127,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 		unsigned int pipe = srb->sc_data_direction == DMA_FROM_DEVICE ? 
 				us->recv_bulk_pipe : us->send_bulk_pipe;
 		result = usb_stor_bulk_srb(us, pipe, srb);
-		usb_stor_dbg(us, "Bulk data transfer result 0x%x\n", result);
+		US_DEBUGP("Bulk data transfer result 0x%x\n", result);
 		if (result == USB_STOR_XFER_ERROR)
 			return USB_STOR_TRANSPORT_ERROR;
 
@@ -1285,44 +1139,6 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 		 */
 		if (result == USB_STOR_XFER_LONG)
 			fake_sense = 1;
-
-		/*
-		 * Sometimes a device will mistakenly skip the data phase
-		 * and go directly to the status phase without sending a
-		 * zero-length packet.  If we get a 13-byte response here,
-		 * check whether it really is a CSW.
-		 */
-		if (result == USB_STOR_XFER_SHORT &&
-				srb->sc_data_direction == DMA_FROM_DEVICE &&
-				transfer_length - scsi_get_resid(srb) ==
-					US_BULK_CS_WRAP_LEN) {
-			struct scatterlist *sg = NULL;
-			unsigned int offset = 0;
-
-			if (usb_stor_access_xfer_buf((unsigned char *) bcs,
-					US_BULK_CS_WRAP_LEN, srb, &sg,
-					&offset, FROM_XFER_BUF) ==
-						US_BULK_CS_WRAP_LEN &&
-					bcs->Signature ==
-						cpu_to_le32(US_BULK_CS_SIGN)) {
-				usb_stor_dbg(us, "Device skipped data phase\n");
-				scsi_set_resid(srb, transfer_length);
-				goto skipped_data_phase;
-			}
-		}
-
-		/* == 20171116 == AVM/WK detect read error faster, skip 30s timeout == */
-		if (result == USB_STOR_XFER_SHORT &&
-				srb->sc_data_direction == DMA_FROM_DEVICE &&
-				(transfer_length > 512) &&
-				((transfer_length % 512) == 0)) {
-			printk(KERN_ERR "%s(): Storage READ Error len=%u , res=%u \n", __func__, transfer_length , scsi_get_resid(srb));
-			/* == 20180604 == AVM/VGJ Reset only if CSW was already received == */
-			if (((scsi_get_resid(srb) + US_BULK_CS_WRAP_LEN) % 512) == 0) {
-				printk(KERN_ERR "%s(): triggering reset\n", __func__);
-				return USB_STOR_TRANSPORT_ERROR;
-			}
-		}
 	}
 
 	/* See flow chart on pg 15 of the Bulk Only Transport spec for
@@ -1330,7 +1146,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 */
 
 	/* get CSW for device status */
-	usb_stor_dbg(us, "Attempting to get CSW...\n");
+	US_DEBUGP("Attempting to get CSW...\n");
 	result = usb_stor_bulk_transfer_buf(us, us->recv_bulk_pipe,
 				bcs, US_BULK_CS_WRAP_LEN, &cswlen);
 
@@ -1339,7 +1155,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 * CSWs.  If we encounter such a thing, try to read the CSW again.
 	 */
 	if (result == USB_STOR_XFER_SHORT && cswlen == 0) {
-		usb_stor_dbg(us, "Received 0-length CSW; retrying...\n");
+		US_DEBUGP("Received 0-length CSW; retrying...\n");
 		result = usb_stor_bulk_transfer_buf(us, us->recv_bulk_pipe,
 				bcs, US_BULK_CS_WRAP_LEN, &cswlen);
 	}
@@ -1348,25 +1164,24 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if (result == USB_STOR_XFER_STALLED) {
 
 		/* get the status again */
-		usb_stor_dbg(us, "Attempting to get CSW (2nd try)...\n");
+		US_DEBUGP("Attempting to get CSW (2nd try)...\n");
 		result = usb_stor_bulk_transfer_buf(us, us->recv_bulk_pipe,
 				bcs, US_BULK_CS_WRAP_LEN, NULL);
 	}
 
 	/* if we still have a failure at this point, we're in trouble */
-	usb_stor_dbg(us, "Bulk status result = %d\n", result);
+	US_DEBUGP("Bulk status result = %d\n", result);
 	if (result != USB_STOR_XFER_GOOD)
 		return USB_STOR_TRANSPORT_ERROR;
 
- skipped_data_phase:
 	/* check bulk status */
 	residue = le32_to_cpu(bcs->Residue);
-	usb_stor_dbg(us, "Bulk Status S 0x%x T 0x%x R %u Stat 0x%x\n",
-		     le32_to_cpu(bcs->Signature), bcs->Tag,
-		     residue, bcs->Status);
+	US_DEBUGP("Bulk Status S 0x%x T 0x%x R %u Stat 0x%x\n",
+			le32_to_cpu(bcs->Signature), bcs->Tag, 
+			residue, bcs->Status);
 	if (!(bcs->Tag == us->tag || (us->fflags & US_FL_BULK_IGNORE_TAG)) ||
 		bcs->Status > US_BULK_STAT_PHASE) {
-		usb_stor_dbg(us, "Bulk logical error\n");
+		US_DEBUGP("Bulk logical error\n");
 		return USB_STOR_TRANSPORT_ERROR;
 	}
 
@@ -1377,12 +1192,12 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if (!us->bcs_signature) {
 		us->bcs_signature = bcs->Signature;
 		if (us->bcs_signature != cpu_to_le32(US_BULK_CS_SIGN))
-			usb_stor_dbg(us, "Learnt BCS signature 0x%08X\n",
-				     le32_to_cpu(us->bcs_signature));
+			US_DEBUGP("Learnt BCS signature 0x%08X\n",
+					le32_to_cpu(us->bcs_signature));
 	} else if (bcs->Signature != us->bcs_signature) {
-		usb_stor_dbg(us, "Signature mismatch: got %08X, expecting %08X\n",
-			     le32_to_cpu(bcs->Signature),
-			     le32_to_cpu(us->bcs_signature));
+		US_DEBUGP("Signature mismatch: got %08X, expecting %08X\n",
+			  le32_to_cpu(bcs->Signature),
+			  le32_to_cpu(us->bcs_signature));
 		return USB_STOR_TRANSPORT_ERROR;
 	}
 
@@ -1420,7 +1235,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				return USB_STOR_TRANSPORT_NO_SENSE;
 			}
 
-/* 20170227 AVM/VGJ Increment bytes transferred counters */ 
+/* 20170405 AVM/VGJ Increment bytes transferred counters */ 
 #if defined (CONFIG_AVM_KERNEL)
 			bytes_transferred += transfer_length;
 			if(bytes_transferred > BYTES_PER_GB) {
@@ -1428,7 +1243,6 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				bytes_transferred -= BYTES_PER_GB;
 			}
 #endif
-
 			/* command good -- note that data could be short */
 			return USB_STOR_TRANSPORT_GOOD;
 
@@ -1468,7 +1282,7 @@ static int usb_stor_reset_common(struct us_data *us,
 	int result2;
 
 	if (test_bit(US_FLIDX_DISCONNECTING, &us->dflags)) {
-		usb_stor_dbg(us, "No reset during disconnect\n");
+		US_DEBUGP("No reset during disconnect\n");
 		return -EIO;
 	}
 
@@ -1476,7 +1290,7 @@ static int usb_stor_reset_common(struct us_data *us,
 			request, requesttype, value, index, data, size,
 			5*HZ);
 	if (result < 0) {
-		usb_stor_dbg(us, "Soft reset failed: %d\n", result);
+		US_DEBUGP("Soft reset failed: %d\n", result);
 		return result;
 	}
 
@@ -1486,23 +1300,23 @@ static int usb_stor_reset_common(struct us_data *us,
 			test_bit(US_FLIDX_DISCONNECTING, &us->dflags),
 			HZ*6);
 	if (test_bit(US_FLIDX_DISCONNECTING, &us->dflags)) {
-		usb_stor_dbg(us, "Reset interrupted by disconnect\n");
+		US_DEBUGP("Reset interrupted by disconnect\n");
 		return -EIO;
 	}
 
-	usb_stor_dbg(us, "Soft reset: clearing bulk-in endpoint halt\n");
+	US_DEBUGP("Soft reset: clearing bulk-in endpoint halt\n");
 	result = usb_stor_clear_halt(us, us->recv_bulk_pipe);
 
-	usb_stor_dbg(us, "Soft reset: clearing bulk-out endpoint halt\n");
+	US_DEBUGP("Soft reset: clearing bulk-out endpoint halt\n");
 	result2 = usb_stor_clear_halt(us, us->send_bulk_pipe);
 
 	/* return a result code based on the result of the clear-halts */
 	if (result >= 0)
 		result = result2;
 	if (result < 0)
-		usb_stor_dbg(us, "Soft reset failed\n");
+		US_DEBUGP("Soft reset failed\n");
 	else
-		usb_stor_dbg(us, "Soft reset done\n");
+		US_DEBUGP("Soft reset done\n");
 	return result;
 }
 
@@ -1512,6 +1326,8 @@ static int usb_stor_reset_common(struct us_data *us,
 
 int usb_stor_CB_reset(struct us_data *us)
 {
+	US_DEBUGP("%s called\n", __func__);
+
 	memset(us->iobuf, 0xFF, CB_RESET_CMD_SIZE);
 	us->iobuf[0] = SEND_DIAGNOSTIC;
 	us->iobuf[1] = 4;
@@ -1526,6 +1342,8 @@ EXPORT_SYMBOL_GPL(usb_stor_CB_reset);
  */
 int usb_stor_Bulk_reset(struct us_data *us)
 {
+	US_DEBUGP("%s called\n", __func__);
+
 	return usb_stor_reset_common(us, US_BULK_RESET_REQUEST, 
 				 USB_TYPE_CLASS | USB_RECIP_INTERFACE,
 				 0, us->ifnum, NULL, 0);
@@ -1540,22 +1358,21 @@ int usb_stor_port_reset(struct us_data *us)
 	int result;
 
 	/*for these devices we must use the class specific method */
-	if (us->pusb_dev->quirks & USB_QUIRK_RESET)
+	if (us->pusb_dev->quirks & USB_QUIRK_RESET_MORPHS)
 		return -EPERM;
 
 	result = usb_lock_device_for_reset(us->pusb_dev, us->pusb_intf);
 	if (result < 0)
-		usb_stor_dbg(us, "unable to lock device for reset: %d\n",
-			     result);
+		US_DEBUGP("unable to lock device for reset: %d\n", result);
 	else {
 		/* Were we disconnected while waiting for the lock? */
 		if (test_bit(US_FLIDX_DISCONNECTING, &us->dflags)) {
 			result = -EIO;
-			usb_stor_dbg(us, "No reset during disconnect\n");
+			US_DEBUGP("No reset during disconnect\n");
 		} else {
 			result = usb_reset_device(us->pusb_dev);
-			usb_stor_dbg(us, "usb_reset_device returns %d\n",
-				     result);
+			US_DEBUGP("usb_reset_device returns %d\n",
+					result);
 		}
 		usb_unlock_device(us->pusb_dev);
 	}

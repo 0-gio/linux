@@ -5,7 +5,6 @@
 /* (C) 1999-2001 Paul `Rusty' Russell
  * (C) 2002-2006 Netfilter Core Team <coreteam@netfilter.org>
  * (C) 2003,2004 USAGI/WIDE Project <http://www.linux-ipv6.org>
- * (C) 2005-2012 Patrick McHardy <kaber@trash.net>
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
@@ -40,24 +39,15 @@
 #include <net/netfilter/nf_conntrack_expect.h>
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_conntrack_core.h>
-#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS /* [ */
-#include <net/netfilter/nf_conntrack_session_limit.h>
-#endif
 #include <net/netfilter/nf_conntrack_extend.h>
 #include <net/netfilter/nf_conntrack_acct.h>
 #include <net/netfilter/nf_conntrack_ecache.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <net/netfilter/nf_conntrack_timestamp.h>
-#include <net/netfilter/nf_conntrack_timeout.h>
-#include <net/netfilter/nf_conntrack_labels.h>
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_core.h>
-#include <net/netfilter/nf_nat_helper.h>
 
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-  #include <net/ppa_api.h>
-  static atomic_t g_ppa_force_timeout = {0};
-#endif
+#include <linux/ti_hil.h>
 
 #define NF_CONNTRACK_VERSION	"0.5.0"
 
@@ -65,12 +55,6 @@ int (*nfnetlink_parse_nat_setup_hook)(struct nf_conn *ct,
 				      enum nf_nat_manip_type manip,
 				      const struct nlattr *attr) __read_mostly;
 EXPORT_SYMBOL_GPL(nfnetlink_parse_nat_setup_hook);
-
-int (*nf_nat_seq_adjust_hook)(struct sk_buff *skb,
-			      struct nf_conn *ct,
-			      enum ip_conntrack_info ctinfo,
-			      unsigned int protoff);
-EXPORT_SYMBOL_GPL(nf_nat_seq_adjust_hook);
 
 DEFINE_SPINLOCK(nf_conntrack_lock);
 EXPORT_SYMBOL_GPL(nf_conntrack_lock);
@@ -84,9 +68,7 @@ EXPORT_SYMBOL_GPL(nf_conntrack_max);
 DEFINE_PER_CPU(struct nf_conn, nf_conntrack_untracked);
 EXPORT_PER_CPU_SYMBOL(nf_conntrack_untracked);
 
-#define LTQ_IP_CONNTRACK_REPLACEMENT
 unsigned int nf_conntrack_hash_rnd __read_mostly;
-EXPORT_SYMBOL_GPL(nf_conntrack_hash_rnd);
 
 static u32 hash_conntrack_raw(const struct nf_conntrack_tuple *tuple, u16 zone)
 {
@@ -198,12 +180,6 @@ static void
 clean_from_lists(struct nf_conn *ct)
 {
 	pr_debug("clean_from_lists(%p)\n", ct);
-#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
-    if ( ppa_hook_session_del_fn != NULL )
-    {
-        ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
-    }
-#endif
 	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
 	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_REPLY].hnnode);
 
@@ -211,11 +187,7 @@ clean_from_lists(struct nf_conn *ct)
 	nf_ct_remove_expectations(ct);
 }
 
-#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS /* [ */
-void
-#else
 static void
-#endif
 destroy_conntrack(struct nf_conntrack *nfct)
 {
 	struct nf_conn *ct = (struct nf_conn *)nfct;
@@ -226,12 +198,6 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	NF_CT_ASSERT(atomic_read(&nfct->use) == 0);
 	NF_CT_ASSERT(!timer_pending(&ct->timeout));
 
-#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
-    if ( ppa_hook_session_del_fn != NULL )
-    {
-        ppa_hook_session_del_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR);
-    }
-#endif
 	/* To make sure we don't get any weird locking issues here:
 	 * destroy_conntrack() MUST NOT be called with a write lock
 	 * to nf_conntrack_lock!!! -HW */
@@ -249,16 +215,11 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	 * too. */
 	nf_ct_remove_expectations(ct);
 
-#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
-	if(ct->layer7.app_proto)
-		kfree(ct->layer7.app_proto);
-	if(ct->layer7.app_data)
-		kfree(ct->layer7.app_data);
-#endif
-
-	/* We overload first tuple to link into unconfirmed or dying list.*/
-	BUG_ON(hlist_nulls_unhashed(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode));
-	hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
+	/* We overload first tuple to link into unconfirmed list. */
+	if (!nf_ct_is_confirmed(ct)) {
+		BUG_ON(hlist_nulls_unhashed(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode));
+		hlist_nulls_del_rcu(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
+	}
 
 	NF_CT_STAT_INC(net, delete);
 	spin_unlock_bh(&nf_conntrack_lock);
@@ -269,9 +230,6 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	pr_debug("destroy_conntrack: returning ct=%p to slab\n", ct);
 	nf_conntrack_free(ct);
 }
-#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS 
-EXPORT_SYMBOL(destroy_conntrack);
-#endif
 
 void nf_ct_delete_from_lists(struct nf_conn *ct)
 {
@@ -283,9 +241,6 @@ void nf_ct_delete_from_lists(struct nf_conn *ct)
 	 * Otherwise we can get spurious warnings. */
 	NF_CT_STAT_INC(net, delete_list);
 	clean_from_lists(ct);
-	/* add this conntrack to the dying list */
-	hlist_nulls_add_head(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode,
-			     &net->ct.dying);
 	spin_unlock_bh(&nf_conntrack_lock);
 }
 EXPORT_SYMBOL_GPL(nf_ct_delete_from_lists);
@@ -294,65 +249,52 @@ static void death_by_event(unsigned long ul_conntrack)
 {
 	struct nf_conn *ct = (void *)ul_conntrack;
 	struct net *net = nf_ct_net(ct);
-	struct nf_conntrack_ecache *ecache = nf_ct_ecache_find(ct);
-
-	BUG_ON(ecache == NULL);
 
 	if (nf_conntrack_event(IPCT_DESTROY, ct) < 0) {
 		/* bad luck, let's retry again */
-		ecache->timeout.expires = jiffies +
-			(prandom_u32() % net->ct.sysctl_events_retry_timeout);
-		add_timer(&ecache->timeout);
+		ct->timeout.expires = jiffies +
+			(random32() % net->ct.sysctl_events_retry_timeout);
+		add_timer(&ct->timeout);
 		return;
 	}
 	/* we've got the event delivered, now it's dying */
 	set_bit(IPS_DYING_BIT, &ct->status);
+	spin_lock(&nf_conntrack_lock);
+	hlist_nulls_del(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode);
+	spin_unlock(&nf_conntrack_lock);
 	nf_ct_put(ct);
 }
 
-void nf_ct_dying_timeout(struct nf_conn *ct)
+void nf_ct_insert_dying_list(struct nf_conn *ct)
 {
 	struct net *net = nf_ct_net(ct);
-	struct nf_conntrack_ecache *ecache = nf_ct_ecache_find(ct);
 
-	BUG_ON(ecache == NULL);
-
+	/* add this conntrack to the dying list */
+	spin_lock_bh(&nf_conntrack_lock);
+	hlist_nulls_add_head(&ct->tuplehash[IP_CT_DIR_ORIGINAL].hnnode,
+			     &net->ct.dying);
+	spin_unlock_bh(&nf_conntrack_lock);
 	/* set a new timer to retry event delivery */
-	setup_timer(&ecache->timeout, death_by_event, (unsigned long)ct);
-	ecache->timeout.expires = jiffies +
-		(prandom_u32() % net->ct.sysctl_events_retry_timeout);
-	add_timer(&ecache->timeout);
+	setup_timer(&ct->timeout, death_by_event, (unsigned long)ct);
+	ct->timeout.expires = jiffies +
+		(random32() % net->ct.sysctl_events_retry_timeout);
+	add_timer(&ct->timeout);
 }
-EXPORT_SYMBOL_GPL(nf_ct_dying_timeout);
+EXPORT_SYMBOL_GPL(nf_ct_insert_dying_list);
 
 static void death_by_timeout(unsigned long ul_conntrack)
 {
 	struct nf_conn *ct = (void *)ul_conntrack;
 	struct nf_conn_tstamp *tstamp;
+	
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Generate an event indicating the connection tracking entry is being deleted. */
+    ti_hil_pp_event (TI_CT_DEATH_BY_TIMEOUT, (void *)ct);
 
-#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
-      /* if this function is called from within a timer interrupt then the timer
-         has actually expired. We need to make this distinction since this function 
-         is also called to remove conntrack's for various reasons other than inactivity
-         timeout */
-         
-    if ( !atomic_read(&g_ppa_force_timeout) && ppa_hook_inactivity_status_fn != NULL)
-    {
-        if ( ppa_hook_inactivity_status_fn((PPA_U_SESSION *)ct) == PPA_HIT )
-        {
-            nf_ct_refresh(ct, 0, 60 * HZ); //to check again after default seconds
-
-            if( !timer_pending(&ct->timeout) )
-            {
-                ct->timeout.expires = jiffies + 60 * HZ;
-                add_timer(&ct->timeout);
-            }
-            return;
-        }
-    }
+    /* Did the HIL profile take over or not? */
+    if ((ct->ti_pp_status_flag & TI_PP_KILL_CONNTRACK) == 0)
+        return;  /* HIL Profile took over... */
 #endif
-
-
 	tstamp = nf_conn_tstamp_find(ct);
 	if (tstamp && tstamp->stop == 0)
 		tstamp->stop = ktime_to_ns(ktime_get_real());
@@ -361,27 +303,12 @@ static void death_by_timeout(unsigned long ul_conntrack)
 	    unlikely(nf_conntrack_event(IPCT_DESTROY, ct) < 0)) {
 		/* destroy event was not delivered */
 		nf_ct_delete_from_lists(ct);
-		nf_ct_dying_timeout(ct);
+		nf_ct_insert_dying_list(ct);
 		return;
 	}
 	set_bit(IPS_DYING_BIT, &ct->status);
 	nf_ct_delete_from_lists(ct);
 	nf_ct_put(ct);
-}
-
-static inline bool
-nf_ct_key_equal(struct nf_conntrack_tuple_hash *h,
-			const struct nf_conntrack_tuple *tuple,
-			u16 zone)
-{
-	struct nf_conn *ct = nf_ct_tuplehash_to_ctrack(h);
-
-	/* A conntrack can be recreated with the equal tuple,
-	 * so we need to check that the conntrack is confirmed
-	 */
-	return nf_ct_tuple_equal(tuple, &h->tuple) &&
-		nf_ct_zone(ct) == zone &&
-		nf_ct_is_confirmed(ct);
 }
 
 /*
@@ -405,7 +332,8 @@ ____nf_conntrack_find(struct net *net, u16 zone,
 	local_bh_disable();
 begin:
 	hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[bucket], hnnode) {
-		if (nf_ct_key_equal(h, tuple, zone)) {
+		if (nf_ct_tuple_equal(tuple, &h->tuple) &&
+		    nf_ct_zone(nf_ct_tuplehash_to_ctrack(h)) == zone) {
 			NF_CT_STAT_INC(net, found);
 			local_bh_enable();
 			return h;
@@ -452,7 +380,8 @@ begin:
 			     !atomic_inc_not_zero(&ct->ct_general.use)))
 			h = NULL;
 		else {
-			if (unlikely(!nf_ct_key_equal(h, tuple, zone))) {
+			if (unlikely(!nf_ct_tuple_equal(tuple, &h->tuple) ||
+				     nf_ct_zone(ct) != zone)) {
 				nf_ct_put(ct);
 				goto begin;
 			}
@@ -484,49 +413,19 @@ static void __nf_conntrack_hash_insert(struct nf_conn *ct,
 			   &net->ct.hash[repl_hash]);
 }
 
-int
-nf_conntrack_hash_check_insert(struct nf_conn *ct)
+void nf_conntrack_hash_insert(struct nf_conn *ct)
 {
 	struct net *net = nf_ct_net(ct);
 	unsigned int hash, repl_hash;
-	struct nf_conntrack_tuple_hash *h;
-	struct hlist_nulls_node *n;
 	u16 zone;
 
 	zone = nf_ct_zone(ct);
-	hash = hash_conntrack(net, zone,
-			      &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
-	repl_hash = hash_conntrack(net, zone,
-				   &ct->tuplehash[IP_CT_DIR_REPLY].tuple);
+	hash = hash_conntrack(net, zone, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
+	repl_hash = hash_conntrack(net, zone, &ct->tuplehash[IP_CT_DIR_REPLY].tuple);
 
-	spin_lock_bh(&nf_conntrack_lock);
-
-	/* See if there's one in the list already, including reverse */
-	hlist_nulls_for_each_entry(h, n, &net->ct.hash[hash], hnnode)
-		if (nf_ct_tuple_equal(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
-				      &h->tuple) &&
-		    zone == nf_ct_zone(nf_ct_tuplehash_to_ctrack(h)))
-			goto out;
-	hlist_nulls_for_each_entry(h, n, &net->ct.hash[repl_hash], hnnode)
-		if (nf_ct_tuple_equal(&ct->tuplehash[IP_CT_DIR_REPLY].tuple,
-				      &h->tuple) &&
-		    zone == nf_ct_zone(nf_ct_tuplehash_to_ctrack(h)))
-			goto out;
-
-	add_timer(&ct->timeout);
-	nf_conntrack_get(&ct->ct_general);
 	__nf_conntrack_hash_insert(ct, hash, repl_hash);
-	NF_CT_STAT_INC(net, insert);
-	spin_unlock_bh(&nf_conntrack_lock);
-
-	return 0;
-
-out:
-	NF_CT_STAT_INC(net, insert_failed);
-	spin_unlock_bh(&nf_conntrack_lock);
-	return -EEXIST;
 }
-EXPORT_SYMBOL_GPL(nf_conntrack_hash_check_insert);
+EXPORT_SYMBOL_GPL(nf_conntrack_hash_insert);
 
 /* Confirm a connection given skb; places it in hash table */
 int
@@ -610,7 +509,7 @@ __nf_conntrack_confirm(struct sk_buff *skb)
 	tstamp = nf_conn_tstamp_find(ct);
 	if (tstamp) {
 		if (skb->tstamp.tv64 == 0)
-			__net_timestamp(skb);
+			__net_timestamp((struct sk_buff *)skb);
 
 		tstamp->start = ktime_to_ns(skb->tstamp);
 	}
@@ -684,41 +583,23 @@ static noinline int early_drop(struct net *net, unsigned int hash)
 	struct hlist_nulls_node *n;
 	unsigned int i, cnt = 0;
 	int dropped = 0;
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
-	int recheck  = 1;
-redo:
-#endif
 
 	rcu_read_lock();
 	for (i = 0; i < net->ct.htable_size; i++) {
 		hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[hash],
 					 hnnode) {
 			tmp = nf_ct_tuplehash_to_ctrack(h);
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
-			if (recheck) {
-				if (!test_bit(IPS_CONFIRMED_BIT, &tmp->status))
-					ct = tmp;
-			} else {
-				ct = tmp;
-			}
-#else
 			if (!test_bit(IPS_ASSURED_BIT, &tmp->status))
 				ct = tmp;
-#endif
 			cnt++;
 		}
+
 		if (ct != NULL) {
-                        if (likely(!nf_ct_is_dying(ct) && atomic_inc_not_zero(&ct->ct_general.use))
-#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS
-#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
-                                  && (ppa_hook_session_add_fn == NULL || ppa_hook_session_prio_fn(ct, PPA_F_SESSION_ORG_DIR | PPA_F_SESSION_REPLY_DIR) <= nf_conntrack_default_prio_thresh)
-#endif
-#endif
-                        ){
+			if (likely(!nf_ct_is_dying(ct) &&
+				   atomic_inc_not_zero(&ct->ct_general.use)))
 				break;
-			} else {
+			else
 				ct = NULL;
-			}
 		}
 
 		if (cnt >= NF_CT_EVICTION_RANGE)
@@ -728,33 +609,13 @@ redo:
 	}
 	rcu_read_unlock();
 
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
-	if (!ct) {
-		if ( recheck ) {
-			recheck = 0;
-			goto redo;
-		}
+	if (!ct)
 		return dropped;
-	}
-#else
-	if (!ct) 
-		return dropped;
-#endif
 
 	if (del_timer(&ct->timeout)) {
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-        atomic_inc(&g_ppa_force_timeout);
-#endif
 		death_by_timeout((unsigned long)ct);
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-      atomic_dec(&g_ppa_force_timeout);
-#endif
-		/* Check if we indeed killed this entry. Reliable event
-		   delivery may have inserted it into the dying list. */
-		if (test_bit(IPS_DYING_BIT, &ct->status)) {
-			dropped = 1;
-			NF_CT_STAT_INC_ATOMIC(net, early_drop);
-		}
+		dropped = 1;
+		NF_CT_STAT_INC_ATOMIC(net, early_drop);
 	}
 	nf_ct_put(ct);
 	return dropped;
@@ -774,82 +635,6 @@ void init_nf_conntrack_hash_rnd(void)
 	} while (!rand);
 	cmpxchg(&nf_conntrack_hash_rnd, 0, rand);
 }
-
-#undef LTQ_IP_CONNTRACK_REPLACEMENT_DEBUG
-
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT
-static inline int drop_decision(void)
-{ /*return value: 1-drop currnet nf_conn, 0-not drop current nf_conntrack */
-
-               /*Later we need to optimize here, like how to keep sip ALG,
-                * voice RTP and so on */
-               return 1;
-}
-
-
-/* Enhance : need to traverse reverse in the list , right now implementation is
- * similiar as early_drop*/
-static int FindReplacement(struct net *net)
-{
-       /* Traverse backwards: gives us oldest, which is roughly LRU */
-       struct nf_conntrack_tuple_hash *h;
-       int dropped = 0;
-	unsigned int i;
-	struct hlist_nulls_node *n;
-       static unsigned int hash_next=0 ; //save for next replacement
-       struct nf_conn *ct = NULL, *tmp;
-
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT_DEBUG
-	printk(KERN_WARNING "iptables full:ip_conntrack_max(%d)_ip_conntrack_count(%d)_hash_next(%d)\n", nf_conntrack_max, atomic_read(&net->ct.count),hash_next );
-#endif
-       rcu_read_lock();
-
-       for (i=0; i < net->ct.htable_size; i++)  /*control loop times*/ {
-                hash_next =  (hash_next + 1) % net->ct.htable_size;
-               hlist_nulls_for_each_entry_rcu(h, n, &net->ct.hash[hash_next],hnnode)
-               {
-                       tmp = nf_ct_tuplehash_to_ctrack(h);
-                       if ((tmp != NULL) && drop_decision() && (atomic_read(&tmp->ct_general.use) == 1)) {
-                                       ct = tmp;
-                       		break;
-                       }
-		}
-
-		if (ct != NULL) 
-			break;
-        }
-
-	rcu_read_unlock();
-
-        if (!ct) {
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT_DEBUG
-                printk(KERN_WARNING "Not found replacemnet ???\n");
-#endif
-                return dropped;
-        }
-#ifdef LTQ_IP_CONNTRACK_REPLACEMENT_DEBUG
-        printk(KERN_WARNING "replace ok:%d\n", hash_next);
-#endif
-        if (del_timer(&ct->timeout)) {
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-                atomic_inc(&g_ppa_force_timeout);
-#endif
-                death_by_timeout((unsigned long)ct);
-
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-                atomic_dec(&g_ppa_force_timeout);
-#endif
-		if (test_bit(IPS_DYING_BIT, &ct->status)) {
-               		dropped = 1;
-			NF_CT_STAT_INC_ATOMIC(net, early_drop);
-		}
-        }
-       nf_ct_put(ct);
-        return dropped;
-}
-
-#endif
-
 
 static struct nf_conn *
 __nf_conntrack_alloc(struct net *net, u16 zone,
@@ -872,7 +657,10 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	    unlikely(atomic_read(&net->ct.count) > nf_conntrack_max)) {
 		if (!early_drop(net, hash_bucket(hash, net))) {
 			atomic_dec(&net->ct.count);
-//			net_warn_ratelimited("nf_conntrack: table full, dropping packet\n");
+			if (net_ratelimit())
+				printk(KERN_WARNING
+				       "nf_conntrack: table full, dropping"
+				       " packet.\n");
 			return ERR_PTR(-ENOMEM);
 		}
 	}
@@ -883,6 +671,7 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	 */
 	ct = kmem_cache_alloc(net->ct.nf_conntrack_cachep, gfp);
 	if (ct == NULL) {
+		pr_debug("nf_conntrack_alloc: Can't alloc conntrack.\n");
 		atomic_dec(&net->ct.count);
 		return ERR_PTR(-ENOMEM);
 	}
@@ -912,6 +701,15 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 		nf_ct_zone->id = zone;
 	}
 #endif
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Initialize the session handle in the ORIGINAL and REPLY Tuple.  */
+    ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_session_handle = TI_PP_SESSION_CT_IDLE;
+    ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_session_handle = TI_PP_SESSION_CT_IDLE;
+    ct->ti_pp_status_flag = 0;
+    ct->tuplehash[IP_CT_DIR_ORIGINAL].ti_pp_sessions_count = 0;
+    ct->tuplehash[IP_CT_DIR_REPLY   ].ti_pp_sessions_count = 0;
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
+
 	/*
 	 * changes to lookup keys must be done before setting refcnt to 1
 	 */
@@ -921,7 +719,6 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 out_free:
-	atomic_dec(&net->ct.count);
 	kmem_cache_free(net->ct.nf_conntrack_cachep, ct);
 	return ERR_PTR(-ENOMEM);
 #endif
@@ -947,7 +744,6 @@ void nf_conntrack_free(struct nf_conn *ct)
 }
 EXPORT_SYMBOL_GPL(nf_conntrack_free);
 
-
 /* Allocate a new conntrack: we return -ENOMEM if classification
    failed due to stress.  Otherwise it really is unclassifiable. */
 static struct nf_conntrack_tuple_hash *
@@ -963,9 +759,10 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 	struct nf_conntrack_tuple repl_tuple;
 	struct nf_conntrack_ecache *ecache;
 	struct nf_conntrack_expect *exp;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    struct ct_entry_created_t entry_info;
+#endif
 	u16 zone = tmpl ? nf_ct_zone(tmpl) : NF_CT_DEFAULT_ZONE;
-	struct nf_conn_timeout *timeout_ext;
-	unsigned int *timeouts;
 
 	if (!nf_ct_invert_tuple(&repl_tuple, tuple, l3proto, l4proto)) {
 		pr_debug("Can't invert tuple.\n");
@@ -974,27 +771,19 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 
 	ct = __nf_conntrack_alloc(net, zone, tuple, &repl_tuple, GFP_ATOMIC,
 				  hash);
-	if (IS_ERR(ct))
+	if (IS_ERR(ct)) {
+		pr_debug("Can't allocate conntrack.\n");
 		return (struct nf_conntrack_tuple_hash *)ct;
+	}
 
-	timeout_ext = tmpl ? nf_ct_timeout_find(tmpl) : NULL;
-	if (timeout_ext)
-		timeouts = NF_CT_TIMEOUT_EXT_DATA(timeout_ext);
-	else
-		timeouts = l4proto->get_timeouts(net);
-
-	if (!l4proto->new(ct, skb, dataoff, timeouts)) {
+	if (!l4proto->new(ct, skb, dataoff)) {
 		nf_conntrack_free(ct);
 		pr_debug("init conntrack: can't track with proto module\n");
 		return NULL;
 	}
 
-	if (timeout_ext)
-		nf_ct_timeout_ext_add(ct, timeout_ext->timeout, GFP_ATOMIC);
-
 	nf_ct_acct_ext_add(ct, GFP_ATOMIC);
 	nf_ct_tstamp_ext_add(ct, GFP_ATOMIC);
-	nf_ct_labels_ext_add(ct);
 
 	ecache = tmpl ? nf_ct_ecache_find(tmpl) : NULL;
 	nf_ct_ecache_ext_add(ct, ecache ? ecache->ctmask : 0,
@@ -1010,8 +799,7 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 		__set_bit(IPS_EXPECTED_BIT, &ct->status);
 		ct->master = exp->master;
 		if (exp->helper) {
-			help = nf_ct_helper_ext_add(ct, exp->helper,
-						    GFP_ATOMIC);
+			help = nf_ct_helper_ext_add(ct, GFP_ATOMIC);
 			if (help)
 				rcu_assign_pointer(help->helper, exp->helper);
 		}
@@ -1022,10 +810,6 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
 		ct->secmark = exp->master->secmark;
 #endif
-#ifdef CONFIG_NF_CONNTRACK_EXTMARK
-		ct->extmark = exp->master->extmark;
-#endif
-
 		nf_conntrack_get(&ct->master->ct_general);
 		NF_CT_STAT_INC(net, expect_new);
 	} else {
@@ -1044,7 +828,12 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 			exp->expectfn(ct, exp);
 		nf_ct_expect_put(exp);
 	}
-
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Generate an event indicating that a connection tracking entry has been created. */
+    entry_info.skb  = skb;
+    entry_info.ct   = ct;
+    ti_hil_pp_event(TI_CT_ENTRY_CREATED, (void *)(&entry_info));
+#endif //CONFIG_TI_PACKET_PROCESSOR	
 	return &ct->tuplehash[IP_CT_DIR_ORIGINAL];
 }
 
@@ -1088,7 +877,7 @@ resolve_normal_ct(struct net *net, struct nf_conn *tmpl,
 
 	/* It exists; we have (non-exclusive) reference. */
 	if (NF_CT_DIRECTION(h) == IP_CT_DIR_REPLY) {
-		*ctinfo = IP_CT_ESTABLISHED_REPLY;
+		*ctinfo = IP_CT_ESTABLISHED + IP_CT_IS_REPLY;
 		/* Please set reply bit if this packet OK */
 		*set_reply = 1;
 	} else {
@@ -1119,7 +908,6 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	enum ip_conntrack_info ctinfo;
 	struct nf_conntrack_l3proto *l3proto;
 	struct nf_conntrack_l4proto *l4proto;
-	unsigned int *timeouts;
 	unsigned int dataoff;
 	u_int8_t protonum;
 	int set_reply = 0;
@@ -1161,9 +949,6 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 			ret = -ret;
 			goto out;
 		}
-		/* ICMP[v6] protocol trackers may assign one conntrack. */
-		if (skb->nfct)
-			goto out;
 	}
 
 	ct = resolve_normal_ct(net, tmpl, skb, dataoff, pf, protonum,
@@ -1182,12 +967,17 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 		goto out;
 	}
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* Check if the packet belongs to a connection which has not been acclerated? 
+     * For all packets matching the connection make sure the BYPASS flag is set. */
+    if (ct->ti_pp_status_flag & TI_PP_BYPASS)
+    {
+        skb->pp_packet_info.flags |= TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS;
+    }
+#endif
 	NF_CT_ASSERT(skb->nfct);
 
-	/* Decide what timeout policy we want to apply to this flow. */
-	timeouts = nf_ct_timeout_lookup(net, ct, l4proto);
-
-	ret = l4proto->packet(ct, skb, dataoff, ctinfo, pf, hooknum, timeouts);
+	ret = l4proto->packet(ct, skb, dataoff, ctinfo, pf, hooknum);
 	if (ret <= 0) {
 		/* Invalid: inverse of the return code tells
 		 * the netfilter core what to do */
@@ -1203,19 +993,6 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 
 	if (set_reply && !test_and_set_bit(IPS_SEEN_REPLY_BIT, &ct->status))
 		nf_conntrack_event_cache(IPCT_REPLY, ct);
-
-#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
-        if ( ret == NF_ACCEPT && ct != NULL && ppa_hook_session_add_fn != NULL )
-        {
-            uint32_t flags;
-    
-            flags = PPA_F_BEFORE_NAT_TRANSFORM;
-            flags |= CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL ? PPA_F_SESSION_ORG_DIR : PPA_F_SESSION_REPLY_DIR;
-    
-            ppa_hook_session_add_fn(skb, ct, flags);
-        }
-#endif
-
 out:
 	if (tmpl) {
 		/* Special case: we have to repeat this hook, assign the
@@ -1302,18 +1079,12 @@ acct:
 
 		acct = nf_conn_acct_find(ct);
 		if (acct) {
-			atomic64_inc(&acct[CTINFO2DIR(ctinfo)].packets);
-			atomic64_add(skb->len, &acct[CTINFO2DIR(ctinfo)].bytes);
+			spin_lock_bh(&ct->lock);
+			acct[CTINFO2DIR(ctinfo)].packets++;
+			acct[CTINFO2DIR(ctinfo)].bytes += skb->len;
+			spin_unlock_bh(&ct->lock);
 		}
 	}
-
-#if !defined(CONFIG_AVM_PA) && (defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE))
-    if ( ppa_hook_set_inactivity_fn != NULL )
-    {
-        ppa_hook_set_inactivity_fn((PPA_U_SESSION *)ct, extra_jiffies / HZ);
-    }
-#endif
-
 }
 EXPORT_SYMBOL_GPL(__nf_ct_refresh_acct);
 
@@ -1327,9 +1098,11 @@ bool __nf_ct_kill_acct(struct nf_conn *ct,
 
 		acct = nf_conn_acct_find(ct);
 		if (acct) {
-			atomic64_inc(&acct[CTINFO2DIR(ctinfo)].packets);
-			atomic64_add(skb->len - skb_network_offset(skb),
-				     &acct[CTINFO2DIR(ctinfo)].bytes);
+			spin_lock_bh(&ct->lock);
+			acct[CTINFO2DIR(ctinfo)].packets++;
+			acct[CTINFO2DIR(ctinfo)].bytes +=
+				skb->len - skb_network_offset(skb);
+			spin_unlock_bh(&ct->lock);
 		}
 	}
 
@@ -1349,7 +1122,7 @@ static struct nf_ct_ext_type nf_ct_zone_extend __read_mostly = {
 };
 #endif
 
-#if IS_ENABLED(CONFIG_NF_CT_NETLINK)
+#if defined(CONFIG_NF_CT_NETLINK) || defined(CONFIG_NF_CT_NETLINK_MODULE)
 
 #include <linux/netfilter/nfnetlink.h>
 #include <linux/netfilter/nfnetlink_conntrack.h>
@@ -1361,9 +1134,8 @@ static struct nf_ct_ext_type nf_ct_zone_extend __read_mostly = {
 int nf_ct_port_tuple_to_nlattr(struct sk_buff *skb,
 			       const struct nf_conntrack_tuple *tuple)
 {
-	if (nla_put_be16(skb, CTA_PROTO_SRC_PORT, tuple->src.u.tcp.port) ||
-	    nla_put_be16(skb, CTA_PROTO_DST_PORT, tuple->dst.u.tcp.port))
-		goto nla_put_failure;
+	NLA_PUT_BE16(skb, CTA_PROTO_SRC_PORT, tuple->src.u.tcp.port);
+	NLA_PUT_BE16(skb, CTA_PROTO_DST_PORT, tuple->dst.u.tcp.port);
 	return 0;
 
 nla_put_failure:
@@ -1406,7 +1178,7 @@ static void nf_conntrack_attach(struct sk_buff *nskb, struct sk_buff *skb)
 	/* This ICMP is in reverse direction to the packet which caused it */
 	ct = nf_ct_get(skb, &ctinfo);
 	if (CTINFO2DIR(ctinfo) == IP_CT_DIR_ORIGINAL)
-		ctinfo = IP_CT_RELATED_REPLY;
+		ctinfo = IP_CT_RELATED + IP_CT_IS_REPLY;
 	else
 		ctinfo = IP_CT_RELATED;
 
@@ -1428,8 +1200,6 @@ get_next_corpse(struct net *net, int (*iter)(struct nf_conn *i, void *data),
 	spin_lock_bh(&nf_conntrack_lock);
 	for (; *bucket < net->ct.htable_size; (*bucket)++) {
 		hlist_nulls_for_each_entry(h, n, &net->ct.hash[*bucket], hnnode) {
-			if (NF_CT_DIRECTION(h) != IP_CT_DIR_ORIGINAL)
-				continue;
 			ct = nf_ct_tuplehash_to_ctrack(h);
 			if (iter(ct, data))
 				goto found;
@@ -1455,10 +1225,6 @@ void nf_ct_iterate_cleanup(struct net *net,
 	struct nf_conn *ct;
 	unsigned int bucket = 0;
 
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-        atomic_inc(&g_ppa_force_timeout);
-#endif
-
 	while ((ct = get_next_corpse(net, iter, data, &bucket)) != NULL) {
 		/* Time to push up daises... */
 		if (del_timer(&ct->timeout))
@@ -1467,15 +1233,11 @@ void nf_ct_iterate_cleanup(struct net *net,
 
 		nf_ct_put(ct);
 	}
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-        atomic_dec(&g_ppa_force_timeout);
-#endif
-
 }
 EXPORT_SYMBOL_GPL(nf_ct_iterate_cleanup);
 
 struct __nf_ct_flush_report {
-	u32 portid;
+	u32 pid;
 	int report;
 };
 
@@ -1490,7 +1252,7 @@ static int kill_report(struct nf_conn *i, void *data)
 
 	/* If we fail to deliver the event, death_by_timeout() will retry */
 	if (nf_conntrack_event_report(IPCT_DESTROY, i,
-				      fr->portid, fr->report) < 0)
+				      fr->pid, fr->report) < 0)
 		return 1;
 
 	/* Avoid the delivery of the destroy event in death_by_timeout(). */
@@ -1513,10 +1275,10 @@ void nf_ct_free_hashtable(void *hash, unsigned int size)
 }
 EXPORT_SYMBOL_GPL(nf_ct_free_hashtable);
 
-void nf_conntrack_flush_report(struct net *net, u32 portid, int report)
+void nf_conntrack_flush_report(struct net *net, u32 pid, int report)
 {
 	struct __nf_ct_flush_report fr = {
-		.portid	= portid,
+		.pid 	= pid,
 		.report = report,
 	};
 	nf_ct_iterate_cleanup(net, kill_report, &fr);
@@ -1550,77 +1312,55 @@ static int untrack_refs(void)
 	return cnt;
 }
 
-void nf_conntrack_cleanup_start(void)
+static void nf_conntrack_cleanup_init_net(void)
 {
-	RCU_INIT_POINTER(ip_ct_attach, NULL);
-}
-
-void nf_conntrack_cleanup_end(void)
-{
-	RCU_INIT_POINTER(nf_ct_destroy, NULL);
 	while (untrack_refs() > 0)
 		schedule();
 
+	nf_conntrack_helper_fini();
+	nf_conntrack_proto_fini();
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	nf_ct_extend_unregister(&nf_ct_zone_extend);
 #endif
-	nf_conntrack_proto_fini();
-	nf_conntrack_labels_fini();
-	nf_conntrack_helper_fini();
-	nf_conntrack_timeout_fini();
-	nf_conntrack_ecache_fini();
-	nf_conntrack_tstamp_fini();
-	nf_conntrack_acct_fini();
-	nf_conntrack_expect_fini();
 }
 
-/*
- * Mishearing the voices in his head, our hero wonders how he's
- * supposed to kill the mall.
- */
-void nf_conntrack_cleanup_net(struct net *net)
+static void nf_conntrack_cleanup_net(struct net *net)
 {
-	LIST_HEAD(single);
-
-	list_add(&net->exit_list, &single);
-	nf_conntrack_cleanup_net_list(&single);
-}
-
-void nf_conntrack_cleanup_net_list(struct list_head *net_exit_list)
-{
-	int busy;
-	struct net *net;
-
-	/*
-	 * This makes sure all current packets have passed through
-	 *  netfilter framework.  Roll on, two-stage module
-	 *  delete...
-	 */
-	synchronize_net();
-i_see_dead_people:
-	busy = 0;
-	list_for_each_entry(net, net_exit_list, exit_list) {
-		nf_ct_iterate_cleanup(net, kill_all, NULL);
-		nf_ct_release_dying_list(net);
-		if (atomic_read(&net->ct.count) != 0)
-			busy = 1;
-	}
-	if (busy) {
+ i_see_dead_people:
+	nf_ct_iterate_cleanup(net, kill_all, NULL);
+	nf_ct_release_dying_list(net);
+	if (atomic_read(&net->ct.count) != 0) {
 		schedule();
 		goto i_see_dead_people;
 	}
 
-	list_for_each_entry(net, net_exit_list, exit_list) {
-		nf_ct_free_hashtable(net->ct.hash, net->ct.htable_size);
-		nf_conntrack_proto_pernet_fini(net);
-		nf_conntrack_helper_pernet_fini(net);
-		nf_conntrack_ecache_pernet_fini(net);
-		nf_conntrack_tstamp_pernet_fini(net);
-		nf_conntrack_acct_pernet_fini(net);
-		nf_conntrack_expect_pernet_fini(net);
-		kmem_cache_destroy(net->ct.nf_conntrack_cachep);
-		kfree(net->ct.slabname);
-		free_percpu(net->ct.stat);
+	nf_ct_free_hashtable(net->ct.hash, net->ct.htable_size);
+	nf_conntrack_ecache_fini(net);
+	nf_conntrack_tstamp_fini(net);
+	nf_conntrack_acct_fini(net);
+	nf_conntrack_expect_fini(net);
+	kmem_cache_destroy(net->ct.nf_conntrack_cachep);
+	kfree(net->ct.slabname);
+	free_percpu(net->ct.stat);
+}
+
+/* Mishearing the voices in his head, our hero wonders how he's
+   supposed to kill the mall. */
+void nf_conntrack_cleanup(struct net *net)
+{
+	if (net_eq(net, &init_net))
+		rcu_assign_pointer(ip_ct_attach, NULL);
+
+	/* This makes sure all current packets have passed through
+	   netfilter framework.  Roll on, two-stage module
+	   delete... */
+	synchronize_net();
+
+	nf_conntrack_cleanup_net(net);
+
+	if (net_eq(net, &init_net)) {
+		rcu_assign_pointer(nf_ct_destroy, NULL);
+		nf_conntrack_cleanup_init_net();
 	}
 }
 
@@ -1637,7 +1377,8 @@ void *nf_ct_alloc_hashtable(unsigned int *sizep, int nulls)
 					get_order(sz));
 	if (!hash) {
 		printk(KERN_WARNING "nf_conntrack: falling back to vmalloc.\n");
-		hash = vzalloc(sz);
+		hash = __vmalloc(sz, GFP_KERNEL | __GFP_HIGHMEM | __GFP_ZERO,
+				 PAGE_KERNEL);
 	}
 
 	if (hash && nulls)
@@ -1650,7 +1391,7 @@ EXPORT_SYMBOL_GPL(nf_ct_alloc_hashtable);
 
 int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp)
 {
-	int i, bucket, rc;
+	int i, bucket;
 	unsigned int hashsize, old_size;
 	struct hlist_nulls_head *hash, *old_hash;
 	struct nf_conntrack_tuple_hash *h;
@@ -1663,9 +1404,7 @@ int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp)
 	if (!nf_conntrack_htable_size)
 		return param_set_uint(val, kp);
 
-	rc = kstrtouint(val, 0, &hashsize);
-	if (rc)
-		return rc;
+	hashsize = simple_strtoul(val, NULL, 0);
 	if (!hashsize)
 		return -EINVAL;
 
@@ -1714,7 +1453,7 @@ void nf_ct_untracked_status_or(unsigned long bits)
 }
 EXPORT_SYMBOL_GPL(nf_ct_untracked_status_or);
 
-int nf_conntrack_init_start(void)
+static int nf_conntrack_init_init_net(void)
 {
 	int max_factor = 8;
 	int ret, cpu;
@@ -1742,43 +1481,19 @@ int nf_conntrack_init_start(void)
 	       NF_CONNTRACK_VERSION, nf_conntrack_htable_size,
 	       nf_conntrack_max);
 
-	ret = nf_conntrack_expect_init();
+	ret = nf_conntrack_proto_init();
 	if (ret < 0)
-		goto err_expect;
-
-	ret = nf_conntrack_acct_init();
-	if (ret < 0)
-		goto err_acct;
-
-	ret = nf_conntrack_tstamp_init();
-	if (ret < 0)
-		goto err_tstamp;
-
-	ret = nf_conntrack_ecache_init();
-	if (ret < 0)
-		goto err_ecache;
-
-	ret = nf_conntrack_timeout_init();
-	if (ret < 0)
-		goto err_timeout;
+		goto err_proto;
 
 	ret = nf_conntrack_helper_init();
 	if (ret < 0)
 		goto err_helper;
-
-	ret = nf_conntrack_labels_init();
-	if (ret < 0)
-		goto err_labels;
 
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	ret = nf_ct_extend_register(&nf_ct_zone_extend);
 	if (ret < 0)
 		goto err_extend;
 #endif
-	ret = nf_conntrack_proto_init();
-	if (ret < 0)
-		goto err_proto;
-
 	/* Set up fake conntrack: to never be deleted, not in any hashes */
 	for_each_possible_cpu(cpu) {
 		struct nf_conn *ct = &per_cpu(nf_conntrack_untracked, cpu);
@@ -1789,36 +1504,14 @@ int nf_conntrack_init_start(void)
 	nf_ct_untracked_status_or(IPS_CONFIRMED | IPS_UNTRACKED);
 	return 0;
 
-err_proto:
 #ifdef CONFIG_NF_CONNTRACK_ZONES
-	nf_ct_extend_unregister(&nf_ct_zone_extend);
 err_extend:
-#endif
-	nf_conntrack_labels_fini();
-err_labels:
 	nf_conntrack_helper_fini();
+#endif
 err_helper:
-	nf_conntrack_timeout_fini();
-err_timeout:
-	nf_conntrack_ecache_fini();
-err_ecache:
-	nf_conntrack_tstamp_fini();
-err_tstamp:
-	nf_conntrack_acct_fini();
-err_acct:
-	nf_conntrack_expect_fini();
-err_expect:
+	nf_conntrack_proto_fini();
+err_proto:
 	return ret;
-}
-
-void nf_conntrack_init_end(void)
-{
-	/* For use by REJECT target */
-	RCU_INIT_POINTER(ip_ct_attach, nf_conntrack_attach);
-	RCU_INIT_POINTER(nf_ct_destroy, destroy_conntrack);
-
-	/* Howto get NAT offsets */
-	RCU_INIT_POINTER(nf_ct_nat_offset, NULL);
 }
 
 /*
@@ -1826,16 +1519,14 @@ void nf_conntrack_init_end(void)
  */
 #define UNCONFIRMED_NULLS_VAL	((1<<30)+0)
 #define DYING_NULLS_VAL		((1<<30)+1)
-#define TEMPLATE_NULLS_VAL	((1<<30)+2)
 
-int nf_conntrack_init_net(struct net *net)
+static int nf_conntrack_init_net(struct net *net)
 {
 	int ret;
 
 	atomic_set(&net->ct.count, 0);
 	INIT_HLIST_NULLS_HEAD(&net->ct.unconfirmed, UNCONFIRMED_NULLS_VAL);
 	INIT_HLIST_NULLS_HEAD(&net->ct.dying, DYING_NULLS_VAL);
-	INIT_HLIST_NULLS_HEAD(&net->ct.tmpl, TEMPLATE_NULLS_VAL);
 	net->ct.stat = alloc_percpu(struct ip_conntrack_stat);
 	if (!net->ct.stat) {
 		ret = -ENOMEM;
@@ -1864,36 +1555,27 @@ int nf_conntrack_init_net(struct net *net)
 		printk(KERN_ERR "Unable to create nf_conntrack_hash\n");
 		goto err_hash;
 	}
-	ret = nf_conntrack_expect_pernet_init(net);
+	ret = nf_conntrack_expect_init(net);
 	if (ret < 0)
 		goto err_expect;
-	ret = nf_conntrack_acct_pernet_init(net);
+	ret = nf_conntrack_acct_init(net);
 	if (ret < 0)
 		goto err_acct;
-	ret = nf_conntrack_tstamp_pernet_init(net);
+	ret = nf_conntrack_tstamp_init(net);
 	if (ret < 0)
 		goto err_tstamp;
-	ret = nf_conntrack_ecache_pernet_init(net);
+	ret = nf_conntrack_ecache_init(net);
 	if (ret < 0)
 		goto err_ecache;
-	ret = nf_conntrack_helper_pernet_init(net);
-	if (ret < 0)
-		goto err_helper;
-	ret = nf_conntrack_proto_pernet_init(net);
-	if (ret < 0)
-		goto err_proto;
+
 	return 0;
 
-err_proto:
-	nf_conntrack_helper_pernet_fini(net);
-err_helper:
-	nf_conntrack_ecache_pernet_fini(net);
 err_ecache:
-	nf_conntrack_tstamp_pernet_fini(net);
+	nf_conntrack_tstamp_fini(net);
 err_tstamp:
-	nf_conntrack_acct_pernet_fini(net);
+	nf_conntrack_acct_fini(net);
 err_acct:
-	nf_conntrack_expect_pernet_fini(net);
+	nf_conntrack_expect_fini(net);
 err_expect:
 	nf_ct_free_hashtable(net->ct.hash, net->ct.htable_size);
 err_hash:
@@ -1911,71 +1593,32 @@ s16 (*nf_ct_nat_offset)(const struct nf_conn *ct,
 			u32 seq);
 EXPORT_SYMBOL_GPL(nf_ct_nat_offset);
 
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-uint32_t get_hash_from_ct(const struct nf_conn *ct, uint8_t dir, struct nf_conntrack_tuple* tuple)
+int nf_conntrack_init(struct net *net)
 {
-  *tuple = ct->tuplehash[dir].tuple;
-  return hash_conntrack_raw(tuple, nf_ct_zone(ct));
-}
-EXPORT_SYMBOL(get_hash_from_ct);
-
-int get_hash_from_skb(struct sk_buff *skb, 
-                      unsigned char pf, 
-                      uint32_t * u32_hash, 
-                      struct nf_conntrack_tuple *tuple)
-{
-	u_int8_t protonum;
-	unsigned int dataoff;
-	enum ip_conntrack_info ctinfo;
-  struct nf_conn *tmpl = NULL; 
-  struct nf_conntrack_l3proto *l3proto;
-	struct nf_conntrack_l4proto *l4proto;
-  struct net_device *netdev=skb->dev;
-  u16 zone;
 	int ret;
- 
-	if (skb->nfct) {
-		tmpl = (struct nf_conn *)skb->nfct;
+
+	if (net_eq(net, &init_net)) {
+		ret = nf_conntrack_init_init_net();
+		if (ret < 0)
+			goto out_init_net;
 	}
-	zone = tmpl ? nf_ct_zone(tmpl) : NF_CT_DEFAULT_ZONE;
+	ret = nf_conntrack_init_net(net);
+	if (ret < 0)
+		goto out_net;
 
- if( pf == 0 ) {  
-	if (skb->protocol == htons(ETH_P_IP)) {
-		  pf = PF_INET;
-	} else if (skb->protocol == htons(ETH_P_IPV6)) {
-		  pf = PF_INET6;
-	} //else - hanlde PPPoE 
-	
-  if( pf == 0 ) return -1;
- }
+	if (net_eq(net, &init_net)) {
+		/* For use by REJECT target */
+		rcu_assign_pointer(ip_ct_attach, nf_conntrack_attach);
+		rcu_assign_pointer(nf_ct_destroy, destroy_conntrack);
 
-	l3proto = __nf_ct_l3proto_find(pf);
-	ret = l3proto->get_l4proto(skb, skb_network_offset(skb), &dataoff, &protonum);
-	if (ret <= 0) {
-		return -1;
-  }
-
-	l4proto = __nf_ct_l4proto_find(pf, protonum);
-	if (l4proto->error != NULL) { 
-    //TODO: Pass pre routing/post routing hooknum
-		//ret = l4proto->error(dev_net(netdev), tmpl, skb, dataoff, &ctinfo, pf, NF_INET_PRE_ROUTING); 
-		ret = l4proto->error(dev_net(netdev), tmpl, skb, dataoff, &ctinfo, pf, NF_INET_POST_ROUTING); 
-		if (ret <= 0) {
-			return -1;
-		}
+		/* Howto get NAT offsets */
+		rcu_assign_pointer(nf_ct_nat_offset, NULL);
 	}
+	return 0;
 
-	if (!nf_ct_get_tuple(skb, skb_network_offset(skb),
-			     dataoff, pf, protonum, tuple, l3proto,
-			     l4proto)) {
-		pr_debug("Can't get tuple\n");
-		return -1;
-	}
-
-  *u32_hash = hash_conntrack_raw(tuple, zone);
-
-  return 0;
+out_net:
+	if (net_eq(net, &init_net))
+		nf_conntrack_cleanup_init_net();
+out_init_net:
+	return ret;
 }
-EXPORT_SYMBOL(get_hash_from_skb);
-#endif
-

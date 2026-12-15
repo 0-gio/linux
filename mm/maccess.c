@@ -1,7 +1,7 @@
 /*
  * Access kernel memory without faulting.
  */
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/mm.h>
 #include <linux/uaccess.h>
 
@@ -15,18 +15,13 @@
  * happens, handle that and return -EFAULT.
  */
 
-long __weak probe_kernel_read(void *dst, const void *src, size_t size)
+long __weak probe_kernel_read(void *dst, void *src, size_t size)
     __attribute__((alias("__probe_kernel_read")));
 
-long __probe_kernel_read(void *dst, const void *src, size_t size)
+long __probe_kernel_read(void *dst, void *src, size_t size)
 {
 	long ret;
 	mm_segment_t old_fs = get_fs();
-
-#if defined(CONFIG_LTQ) && defined(CONFIG_EVA_2GB)
-	if ((unsigned long)src < CAC_BASE)
-		return -EFAULT;
-#endif
 
 	set_fs(KERNEL_DS);
 	pagefault_disable();
@@ -48,10 +43,10 @@ EXPORT_SYMBOL_GPL(probe_kernel_read);
  * Safely write to address @dst from the buffer at @src.  If a kernel fault
  * happens, handle that and return -EFAULT.
  */
-long __weak probe_kernel_write(void *dst, const void *src, size_t size)
+long __weak probe_kernel_write(void *dst, void *src, size_t size)
     __attribute__((alias("__probe_kernel_write")));
 
-long __probe_kernel_write(void *dst, const void *src, size_t size)
+long __probe_kernel_write(void *dst, void *src, size_t size)
 {
 	long ret;
 	mm_segment_t old_fs = get_fs();

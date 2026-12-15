@@ -18,12 +18,12 @@
 #include <linux/errno.h>
 #include <linux/slab.h>
 
-#include <asm/setup.h>  /* for COMMAND_LINE_SIZE */
 #ifdef CONFIG_PPC
 #include <asm/machdep.h>
 #endif /* CONFIG_PPC */
 
 #include <asm/page.h>
+
 char *of_fdt_get_string(struct boot_param_header *blob, u32 offset)
 {
 	return ((char *)blob) +
@@ -71,59 +71,6 @@ void *of_fdt_get_property(struct boot_param_header *blob,
 		p = ALIGN(p, 4);
 	} while (1);
 }
-/*
- * of_fdt_get_next_property - Given a node in the given flat blob, return
- * the property pointer to the first property, if a property is specified,
- * return the next property within the node
- */
-void *of_fdt_get_next_property(struct boot_param_header *blob,
-		       unsigned long node, unsigned long prop,
-		       unsigned long *size, unsigned char **prop_name)
-{
-	unsigned long p;
-    unsigned char skip = 0;
-    if(prop){
-        p = prop;
-        p += *size;
-		p = ALIGN(p, 4);
-    }
-    else{
-        p = node;
-    }
-	do {
-		u32 tag = be32_to_cpup((__be32 *)p);
-		u32 sz, noff;
-
-		p += 4;
-		if (tag == OF_DT_NOP)
-			continue;
-		if (tag != OF_DT_PROP){
-			return NULL;
-        }
-		sz = be32_to_cpup((__be32 *)p);
-		noff = be32_to_cpup((__be32 *)(p + 4));
-		p += 8;
-		if (be32_to_cpu(blob->version) < 0x10)
-			p = ALIGN(p, sz >= 8 ? 8 : 4);
-
-		*prop_name = of_fdt_get_string(blob, noff);
-		if (*prop_name == NULL) {
-			pr_warning("Can't find property index name !\n");
-			return NULL;
-		}
-		if (size)
-			*size = sz;
-        if(!skip){
-		    return (void *)p;
-        }
-        else{
-            skip = 0;
-        }
-		p += sz;
-		p = ALIGN(p, 4);
-	} while (1);
-}
-
 
 /**
  * of_fdt_is_compatible - Return true if given node from the given blob has
@@ -160,7 +107,7 @@ int of_fdt_is_compatible(struct boot_param_header *blob,
  * of_fdt_match - Return true if node matches a list of compatible values
  */
 int of_fdt_match(struct boot_param_header *blob, unsigned long node,
-                 const char *const *compat)
+                 const char **compat)
 {
 	unsigned int tmp, score = 0;
 
@@ -238,8 +185,6 @@ static unsigned long unflatten_dt_node(struct boot_param_header *blob,
 			 */
 			fpsize = 1;
 			allocl = 2;
-			l = 1;
-			*pathp = '\0';
 		} else {
 			/* account for '/' and path size minus terminal 0
 			 * already in 'l'
@@ -252,10 +197,10 @@ static unsigned long unflatten_dt_node(struct boot_param_header *blob,
 	np = unflatten_dt_alloc(&mem, sizeof(struct device_node) + allocl,
 				__alignof__(struct device_node));
 	if (allnextpp) {
-		char *fn;
 		memset(np, 0, sizeof(*np));
-		np->full_name = fn = ((char *)np) + sizeof(*np);
+		np->full_name = ((char *)np) + sizeof(struct device_node);
 		if (new_format) {
+			char *fn = np->full_name;
 			/* rebuild full path for new format */
 			if (dad && dad->parent) {
 				strcpy(fn, dad->full_name);
@@ -269,9 +214,9 @@ static unsigned long unflatten_dt_node(struct boot_param_header *blob,
 				fn += strlen(fn);
 			}
 			*(fn++) = '/';
-		}
-		memcpy(fn, pathp, l);
-
+			memcpy(fn, pathp, l);
+		} else
+			memcpy(np->full_name, pathp, l);
 		prev_pp = &np->properties;
 		**allnextpp = np;
 		*allnextpp = &np->allnext;
@@ -313,13 +258,8 @@ static unsigned long unflatten_dt_node(struct boot_param_header *blob,
 		if (strcmp(pname, "name") == 0)
 			has_name = 1;
 		l = strlen(pname) + 1;
-#ifndef CONFIG_MIPS_MALTA
 		pp = unflatten_dt_alloc(&mem, sizeof(struct property),
 					__alignof__(struct property));
-#else
-		pp = unflatten_dt_alloc(&mem, sizeof(struct property)+sz,
-					__alignof__(struct property));
-#endif
 		if (allnextpp) {
 			/* We accept flattened tree phandles either in
 			 * ePAPR-style "phandle" properties, or the
@@ -338,17 +278,9 @@ static unsigned long unflatten_dt_node(struct boot_param_header *blob,
 				np->phandle = be32_to_cpup((__be32 *)*p);
 			pp->name = pname;
 			pp->length = sz;
-#ifndef CONFIG_MIPS_MALTA
 			pp->value = (void *)*p;
-#else
-			pp->value = pp+1;
-#endif
 			*prev_pp = pp;
 			prev_pp = &pp->next;
-#ifdef CONFIG_MIPS_MALTA
-			memcpy(pp->value,*p, sz - 1);
-			((char *)pp->value)[sz - 1] = 0;
-#endif
 		}
 		*p = ALIGN((*p) + sz, 4);
 	}
@@ -457,8 +389,6 @@ static void __unflatten_device_tree(struct boot_param_header *blob,
 	mem = (unsigned long)
 		dt_alloc(size + 4, __alignof__(struct device_node));
 
-	memset((void *)mem, 0, size);
-
 	((__be32 *)mem)[size / 4] = cpu_to_be32(0xdeadbeef);
 
 	pr_debug("  unflattening %lx...\n", mem);
@@ -528,7 +458,7 @@ int __init of_scan_flat_dt(int (*it)(unsigned long node,
 
 	do {
 		u32 tag = be32_to_cpup((__be32 *)p);
-		const char *pathp;
+		char *pathp;
 
 		p += 4;
 		if (tag == OF_DT_END_NODE) {
@@ -555,8 +485,14 @@ int __init of_scan_flat_dt(int (*it)(unsigned long node,
 		depth++;
 		pathp = (char *)p;
 		p = ALIGN(p + strlen(pathp) + 1, 4);
-		if (*pathp == '/')
-			pathp = kbasename(pathp);
+		if ((*pathp) == '/') {
+			char *lp, *np;
+			for (lp = NULL, np = pathp; *np; np++)
+				if ((*np) == '/')
+					lp = np+1;
+			if (lp != NULL)
+				pathp = lp;
+		}
 		rc = it(p, pathp, depth, data);
 		if (rc != 0)
 			break;
@@ -591,19 +527,6 @@ void *__init of_get_flat_dt_prop(unsigned long node, const char *name,
 {
 	return of_fdt_get_property(initial_boot_params, node, name, size);
 }
-/**
- * of_get_flat_dt_prop - Given a node in the flat blob, return the property ptr
- * If a prop is specified, return the next property within the node
- * The property name pointer is 'returned' in prop_name
- * This function can be used within scan_flattened_dt callback to get
- * access to properties
- */
-void *__init of_get_flat_dt_next_prop(unsigned long node, unsigned long prop,
-				 unsigned long *size, unsigned char **prop_name)
-{
-	return of_fdt_get_next_property(initial_boot_params, node, prop, size, prop_name);
-}
-
 
 /**
  * of_flat_dt_is_compatible - Return true if given node has compat in compatible list
@@ -618,7 +541,7 @@ int __init of_flat_dt_is_compatible(unsigned long node, const char *compat)
 /**
  * of_flat_dt_match - Return true if node matches a list of compatible values
  */
-int __init of_flat_dt_match(unsigned long node, const char *const *compat)
+int __init of_flat_dt_match(unsigned long node, const char **compat)
 {
 	return of_fdt_match(initial_boot_params, node, compat);
 }
@@ -689,30 +612,6 @@ u64 __init dt_mem_next_cell(int s, __be32 **cellp)
 	*cellp = p + s;
 	return of_read_number(p, s);
 }
-void __init dt_mem_write_next_cell(int s, __be32 **cellp, u64 val)
-{
-	__be32 *p = *cellp;
-
-	*cellp = p + s;
-	of_write_number(p, s, val);
-}
-
-/* From bootcore point of view the physical memory begins at 0x00000000 and not
- * 0x20000000 as for the interaptiv. To allow specifying the memory and
- * reserved addresses for both CPUs in a uniform way we delete the MSB 4 bit
- * from device tree specified addresses. The bootcore can only address 256MB
- * of memory and therefore should not specify any address where the first nibble
- * is non zero.
- */
-#ifdef CONFIG_SOC_GRX500_BOOTCORE
-static phys_addr_t __init remap_to_bootcore_range(phys_addr_t address)
-{
-	const u32 nibble = address >> 28;
-
-	BUG_ON(!(nibble == 0x0 || nibble == 0x2));
-	return address & 0x0FFFFFFF;
-}
-#endif
 
 /**
  * early_init_dt_scan_memory - Look for an parse memory nodes
@@ -752,11 +651,6 @@ int __init early_init_dt_scan_memory(unsigned long node, const char *uname,
 		base = dt_mem_next_cell(dt_root_addr_cells, &reg);
 		size = dt_mem_next_cell(dt_root_size_cells, &reg);
 
-#ifdef CONFIG_SOC_GRX500_BOOTCORE
-		base = remap_to_bootcore_range(base);
-#endif
-
-		pr_err("Base is 0x%Lx size 0x%Lx\n", base, size);
 		if (size == 0)
 			continue;
 		pr_debug(" - %llx ,  %llx\n", (unsigned long long)base,
@@ -767,47 +661,7 @@ int __init early_init_dt_scan_memory(unsigned long node, const char *uname,
 
 	return 0;
 }
-/**
- * early_init_dt_scan_reserved_memory - Look for reserved memory nodes
- */
-int __init early_init_dt_scan_reserved_memory(unsigned long node, const char *uname,
-					      int depth, void *data)
-{
-	unsigned long l = 0;
-	unsigned long prop = 0;
-	unsigned char* prop_name;
 
-	/* We are scanning "reserved-memory" node only */
-	if (strcmp(uname, "reserved-memory") != 0)
-		return 0;
-	prop = (unsigned long)of_get_flat_dt_next_prop(node, 0, &l, &prop_name);
-	while (prop) {
-		u64 base, size;
-		unsigned long prop2 = prop;
-
-		base = dt_mem_next_cell(dt_root_addr_cells, (__be32 **) &prop2);
-		size = dt_mem_next_cell(dt_root_size_cells, (__be32 **) &prop2);
-
-#ifdef CONFIG_SOC_GRX500_BOOTCORE
-		base = remap_to_bootcore_range(base);
-#endif
-		if (size == 0)
-			continue;
-
-		pr_err("Adding Reserved Memory %s - %llx ,  %llx \n", prop_name, (unsigned long long)base,
-			(unsigned long long)size);
-
-		/* AVM|ATH:
-		 * Custom function that allows to store the name of reserved
-		 * memory area to the bootmem structure.
-		*/
-		add_memory_reserved(base, size + 1, prop_name);
-
-		prop = (unsigned long) of_get_flat_dt_next_prop(node, prop, &l, &prop_name);
-	}
-
-	return 0;
-}
 int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 				     int depth, void *data)
 {
@@ -816,7 +670,7 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 
 	pr_debug("search \"chosen\", depth: %d, uname: %s\n", depth, uname);
 
-	if (depth != 1 || !data ||
+	if (depth != 1 ||
 	    (strcmp(uname, "chosen") != 0 && strcmp(uname, "chosen@0") != 0))
 		return 0;
 
@@ -825,25 +679,16 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
 	/* Retrieve command line */
 	p = of_get_flat_dt_prop(node, "bootargs", &l);
 	if (p != NULL && l > 0)
-		strlcpy(data, p, min((int)l, COMMAND_LINE_SIZE));
-	p = of_get_flat_dt_prop(node, "bootargs-append", &l);
-	if (p != NULL && l > 0)
-		strlcat(data, p, min(strlen(data) + l,
-				     (unsigned long)COMMAND_LINE_SIZE));
+		strlcpy(cmd_line, p, min((int)l, COMMAND_LINE_SIZE));
 
-	/*
-	 * CONFIG_CMDLINE is meant to be a default in case nothing else
-	 * managed to set the command line, unless CONFIG_CMDLINE_FORCE
-	 * is set in which case we override whatever was found earlier.
-	 */
 #ifdef CONFIG_CMDLINE
 #ifndef CONFIG_CMDLINE_FORCE
-	if (!((char *)data)[0])
+	if (p == NULL || l == 0 || (l == 1 && (*p) == 0))
 #endif
-		strlcpy(data, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
+		strlcpy(cmd_line, CONFIG_CMDLINE, COMMAND_LINE_SIZE);
 #endif /* CONFIG_CMDLINE */
 
-	pr_debug("Command line is: %s\n", (char*)data);
+	pr_debug("Command line is: %s\n", cmd_line);
 
 	/* break now */
 	return 1;
@@ -859,11 +704,13 @@ int __init early_init_dt_scan_chosen(unsigned long node, const char *uname,
  */
 void __init unflatten_device_tree(void)
 {
-	__unflatten_device_tree(initial_boot_params, &of_allnodes,
+	__unflatten_device_tree(initial_boot_params, &allnodes,
 				early_init_dt_alloc_memory_arch);
 
-	/* Get pointer to "/chosen" and "/aliasas" nodes for use everywhere */
-	of_alias_scan(early_init_dt_alloc_memory_arch);
+	/* Get pointer to OF "/chosen" node for use everywhere */
+	of_chosen = of_find_node_by_path("/chosen");
+	if (of_chosen == NULL)
+		of_chosen = of_find_node_by_path("/chosen@0");
 }
 
 #endif /* CONFIG_OF_EARLY_FLATTREE */

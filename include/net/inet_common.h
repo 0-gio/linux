@@ -1,8 +1,6 @@
 #ifndef _INET_COMMON_H
 #define _INET_COMMON_H
 
-#include <net/sock.h>
-
 extern const struct proto_ops inet_stream_ops;
 extern const struct proto_ops inet_dgram_ops;
 
@@ -15,14 +13,10 @@ struct sock;
 struct sockaddr;
 struct socket;
 
-extern int inet_create(struct net *net, struct socket *sock, int protocol, int kern);
-extern int inet6_create(struct net *net, struct socket *sock, int protocol, int kern);
 extern int inet_release(struct socket *sock);
-extern int inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
+extern int inet_stream_connect(struct socket *sock, struct sockaddr * uaddr,
 			       int addr_len, int flags);
-extern int __inet_stream_connect(struct socket *sock, struct sockaddr *uaddr,
-				 int addr_len, int flags);
-extern int inet_dgram_connect(struct socket *sock, struct sockaddr *uaddr,
+extern int inet_dgram_connect(struct socket *sock, struct sockaddr * uaddr,
 			      int addr_len, int flags);
 extern int inet_accept(struct socket *sock, struct socket *newsock, int flags);
 extern int inet_sendmsg(struct kiocb *iocb, struct socket *sock,
@@ -44,8 +38,7 @@ extern int inet_ctl_sock_create(struct sock **sk, unsigned short family,
 
 static inline void inet_ctl_sock_destroy(struct sock *sk)
 {
-	if (sk)
-		sk_release_kernel(sk);
+	sk_release_kernel(sk);
 }
 
 #endif

@@ -22,7 +22,7 @@
 
 static void *factory_reset_kernel_handle;
 
-static void factory_reset_received(void *context, unsigned char *buf, unsigned int len)
+static void factory_reset_received(void *context __always_unused, unsigned char *buf, unsigned int len __always_unused)
 {
 	struct _avm_event_push_button *event = (struct _avm_event_push_button *)buf;
 

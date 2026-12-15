@@ -1,5 +1,5 @@
 # auto generated file ./Makefile
 
-CAPI_CODEC_TOP=/home/mchrobok/build/gu/7580-07.12-71795-gu_Version_70351_MESH18NL2_756080zzr-grx5/GPL/RELEASE_KERNEL_grx5_build/linux/drivers/isdn/capi_codec
+CAPI_CODEC_TOP=/home/mchrobok/build/gu/6490-07.10-68739-gu_Version_68733_MESH18_6490provider-x86/GPL/RELEASE_KERNEL_x86_build/linux/drivers/isdn/capi_codec
 
 #

@@ -12,4 +12,3 @@ obj-y += avm_pa.o
 obj-y += avm_pa_selector.o
 
 obj-$(CONFIG_AVM_PA_FUSIV) += avm_pa_fusiv.o
-obj-$(CONFIG_NET_SCH_TACK) += sch_tack.o

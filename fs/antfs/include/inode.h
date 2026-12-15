@@ -53,12 +53,6 @@ enum ntfs_inode_state_bits {
 	NI_Collided,		/* 1: We collided with another ino. Use extra
 				 *    care with cleanup.
 				 */
-	NI_WritePending,        /* 1: We are currently writing to the inode
-				 * set in antfs_write_begin
-				 * unset in antfs_write_end
-				 * antfs_write_inode will look at this flag
-				 * to see if it can write back the inode
-				 */
 };
 
 #define  test_nino_flag(ni, flag)	   test_bit(NI_##flag, (&(ni)->state))
@@ -117,13 +111,6 @@ test_and_clear_nino_flag(ni, index_modified)
 #define NInoTestAndClearCollided(ni) \
 test_and_clear_nino_flag(ni, Collided)
 
-#define NInoWritePending(ni)                    test_nino_flag(ni, WritePending)
-#define NInoSetWritePending(ni)                  set_nino_flag(ni, WritePending)
-#define NInoClearWritePending(ni)              clear_nino_flag(ni, WritePending)
-#define NInoTestAndSetWritePending(ni) \
-	test_and_set_nino_flag(ni, WritePending)
-#define NInoTestAndClearWritePending(ni) \
-	test_and_clear_nino_flag(ni, WritePending)
 /**
 * struct _ntfs_inode - The NTFS in-memory inode structure.
 *

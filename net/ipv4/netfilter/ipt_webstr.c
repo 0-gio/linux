@@ -15,6 +15,8 @@
  * 		alongside the existing linear search based on memcmp().
  * 		Also a quick check to decide which method to use on a per
  * 		packet basis.
+ * Download location
+ *               http://svn.dd-wrt.com:8000/browser//src/linux/xscale/linux-2.6.34.6/net/ipv4/netfilter
  */
 
 /* Kernel module to match a http header string into a packet.
@@ -28,20 +30,34 @@
  *
  *   The module follows the Netfilter framework, called extended packet 
  *   matching modules. 
+ * Restriction:
+ *            Can not search https headers, higly recomended to use  tinyproxy server to block contents
+ ******************************************************************************************************
+ Includes Intel Corporation's changes/modifications dated: 02.11.2011
+ Changed/modified portions :   
+ * -  X-tables API adapted for kernel 2.6.39
+ * - added, improved Debug prints
+ * - Kernel warning /complains of a too big stack size in the ipt_webstr_match() function fixed
+ * - copy from packet sk_buff removed, search is done directly in the tcp payload (optimization)
+ * Copyright © 2011, Intel Corporation.
+ ******************************************************************************************************
+
  */
+
 
 
 #include <linux/module.h>
 #include <linux/skbuff.h>
-#include <net/sock.h>
-#include <net/tcp.h>
-#include <net/udp.h>
-#include <linux/string.h>
-/*#include <linux/ctype.h>*/
+#include <linux/ip.h>
+#include <linux/tcp.h>
 
+#include <linux/netfilter/x_tables.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
 #include <linux/netfilter_ipv4/ipt_webstr.h>
 
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("Gianni Tedesco <gianni@ecsc.co.uk>");
+//MODULE_DESCRIPTION("Xtables: match --url or --host parameter in http header IPv4");
 #define	isdigit(x) ((x) >= '0' && (x) <= '9')
 #define	isupper(x) (((unsigned)(x) >= 'A') && ((unsigned)(x) <= 'Z'))
 #define	islower(x) (((unsigned)(x) >= 'a') && ((unsigned)(x) <= 'z'))
@@ -51,34 +67,42 @@
 
 #define split(word, wordlist, next, delim) \
     for (next = wordlist, \
-	snprintf(word, sizeof(word), "%s", next), \
+	strncpy(word, next, sizeof(word)), \
 	word[(next=strstr(next, delim)) ? strstr(word, delim) - word : sizeof(word) - 1] = '\0', \
 	next = next ? next + sizeof(delim) - 1 : NULL ; \
 	strlen(word); \
 	next = next ? : "", \
-	snprintf(word, sizeof(word), "%s",  next), \
+	strncpy(word, next, sizeof(word)), \
 	word[(next=strstr(next, delim)) ? strstr(word, delim) - word : sizeof(word) - 1] = '\0', \
 	next = next ? next + sizeof(delim) - 1 : NULL)
 
-#define BUFSIZE 	1024
+#define URLSIZE 	1024
+#define WORDSIZE 	256
+#define HOSTSIZE 	256
+
 
 /* Flags for get_http_info() */
 #define HTTP_HOST	0x01
 #define HTTP_URL	0x02
 /* Flags for mangle_http_header() */
 #define HTTP_COOKIE	0x04
-#if 0
-#define SPARQ_LOG       printk
+
+//#define DEBUG
+#ifdef DEBUG
+#define DEBUGP printk
+#define PRINTK_LEVEL KERN_CRIT
 #else
-#define SPARQ_LOG(format, args...)
+#define PRINTK_LEVEL
+#define DEBUGP( PRINTK_LEVEL, format, args...)
 #endif
 
 typedef struct httpinfo {
-    char host[BUFSIZE + 1];
+    char  host[HOSTSIZE];
     int hostlen;
-    char url[BUFSIZE + 1];
+    char  url[URLSIZE];
     int urllen;
 } httpinfo_t;
+static httpinfo_t htinfo;
 
 /* Return 1 for match, 0 for accept, -1 for partial. */
 static int find_pattern2(const char *data, size_t dlen,
@@ -91,7 +115,7 @@ static int find_pattern2(const char *data, size_t dlen,
     int state = 0;
     *numoff = *numlen = 0;
 
-    SPARQ_LOG("%s: pattern = '%s', dlen = %u\n",__FUNCTION__, pattern, dlen);
+    DEBUGP( PRINTK_LEVEL "%s: pattern = '%s', dlen = %u\n",__FUNCTION__, pattern, dlen);
     if (dlen == 0)
 	return 0;
 
@@ -133,106 +157,135 @@ static int find_pattern2(const char *data, size_t dlen,
 
 static int mangle_http_header(const struct sk_buff *skb, int flags)
 {
-	struct iphdr *iph = ip_hdr(skb);
-	struct tcphdr *tcph = (void *)iph + iph->ihl*4;
-	unsigned char *data = (void *)tcph + tcph->doff*4;
-	unsigned int datalen = (skb)->len - (iph->ihl*4) - (tcph->doff*4);
-	int found, offset, len;
-	int ret = 0;
+    struct iphdr *iph = ip_hdr(skb);
+    struct tcphdr *tcph = (void *)iph + iph->ihl*4;
+    unsigned char *data = (void *)tcph + tcph->doff*4;
+    unsigned int datalen = (skb)->len - (iph->ihl*4) - (tcph->doff*4);
 
-	SPARQ_LOG("%s: seq=%u\n", __FUNCTION__, ntohl(tcph->seq));
-	/* Basic checking, is it HTTP packet? */
-	if (datalen < 10)
-		return ret;	/* Not enough length, ignore it */
-	if (memcmp(data, "GET ", sizeof("GET ") - 1) != 0 &&
-			memcmp(data, "POST ", sizeof("POST ") - 1) != 0 &&
-			memcmp(data, "HEAD ", sizeof("HEAD ") - 1) != 0)
-		return ret;	/* Pass it */
+    int found, offset, len;
+    int ret = 0;
 
-	/* COOKIE modification */
-	if (flags & HTTP_COOKIE) {
-		found = find_pattern2(data, datalen, "Cookie: ",
-			sizeof("Cookie: ")-1, '\r', &offset, &len);
-		if (found) {
-			char c;
-			offset -= (sizeof("Cookie: ") - 1);
-			/* Swap the 2rd and 4th bit */
-			c = *(data + offset + 2);
-			*(data + offset + 2) = *(data + offset + 4);
-			*(data + offset + 4) = c;
-			ret++;
-		}
+
+    DEBUGP( PRINTK_LEVEL "%s: seq=%u\n", __FUNCTION__, ntohl(tcph->seq));
+
+    /* Basic checking, is it HTTP packet? */
+    if (datalen < 10)
+	return ret;	/* Not enough length, ignore it */
+    if (memcmp(data, "GET ", sizeof("GET ") - 1) != 0 &&
+        memcmp(data, "POST ", sizeof("POST ") - 1) != 0)
+	return ret;	/* Pass it */
+
+    /* COOKIE modification */
+    if (flags & HTTP_COOKIE) {
+	found = find_pattern2(data, datalen, "Cookie: ", 
+		sizeof("Cookie: ")-1, '\r', &offset, &len);
+	if (found) {
+	    char c;
+	    offset -= (sizeof("Cookie: ") - 1);
+	    /* Swap the 2rd and 4th bit */
+	    c = *(data + offset + 2) ;
+	    *(data + offset + 2) = *(data + offset + 4) ;
+	    *(data + offset + 4) = c ;
+	    ret++;
 	}
+    }
 
-	return ret;
+    return ret;
 }
 
 static int get_http_info(const struct sk_buff *skb, int flags, httpinfo_t *info)
 {
-	struct iphdr *iph = ip_hdr(skb);
-	struct tcphdr *tcph = (void *)iph + iph->ihl*4;
-	unsigned char *data = (void *)tcph + tcph->doff*4;
-	unsigned int datalen = (skb)->len - (iph->ihl*4) - (tcph->doff*4);
+    struct iphdr *iph = ip_hdr(skb);
+    struct tcphdr *tcph = (void *)iph + iph->ihl*4;
+    unsigned char *data = (void *)tcph + tcph->doff*4;
+    unsigned int datalen = (skb)->len - (iph->ihl*4) - (tcph->doff*4);
 
-	int found, offset;
-	int hostlen, pathlen;
-	int ret = 0;
+    int found, offset;
+    int hostlen, pathlen;
+    int ret = 0;
 
-	SPARQ_LOG("%s: seq=%u\n", __func__, ntohl(tcph->seq));
 
-	/* Basic checking, is it HTTP packet? */
-	if (datalen < 10)
-		return ret;	/* Not enough length, ignore it */
-	if (memcmp(data, "GET ", sizeof("GET ") - 1) != 0 &&
-			memcmp(data, "POST ", sizeof("POST ") - 1) != 0 &&
-			memcmp(data, "HEAD ", sizeof("HEAD ") - 1) != 0)
-		return ret;	/* Pass it */
+    DEBUGP( PRINTK_LEVEL "%s:, skb->len=%d, datalen=%d seq=%u\n", __FUNCTION__,skb->len, datalen, ntohl(tcph->seq));
 
-	if (!(flags & (HTTP_HOST | HTTP_URL)))
-		return ret;
+    /* Basic checking, is it HTTP packet? */
+    if (datalen < 10)
+    {
+        #ifdef DEBUG
+            DEBUGP( PRINTK_LEVEL "%s: Error ?SYN? datalen <10 datalen=%d\n", __FUNCTION__ ,datalen);
+        #endif
+	return ret;	/* Not enough length, ignore it */
+    }
+    if (memcmp(data, "GET ", sizeof("GET ") - 1) != 0 &&
+        memcmp(data, "POST ", sizeof("POST ") - 1) != 0 &&
+        memcmp(data, "HEAD ", sizeof("HEAD ") - 1) != 0)
+    {
+        #ifdef DEBUG
+            DEBUGP( PRINTK_LEVEL "%s: Error no GET/POST clause\n", __FUNCTION__ );
+        #endif
+	    return ret;	/* Pass it */
+    }
+    if (!(flags & (HTTP_HOST | HTTP_URL)))
+    {
+        #ifdef DEBUG
+            DEBUGP( PRINTK_LEVEL "%s: Error nor HOST nor URL match\n", __FUNCTION__ );
+        #endif
+	    return ret;
+    }
 
-	/* find the 'Host: ' value */
-	found = find_pattern2(data, datalen, "Host: ",
-		sizeof("Host: ") - 1, '\r', &offset, &hostlen);
-	SPARQ_LOG("Host found=%d\n", found);
+    if ( flags & HTTP_HOST )  /* it is always true because MATCH parameter parser adds HTTP__HOST when HTTP_URL is specified */ 
+    {
+        /* find the 'Host: ' value */
+         found = find_pattern2(data, datalen, "Host: ", 
+        	    sizeof("Host: ") - 1, '\r', &offset, &hostlen);
+        #ifdef DEBUG
+        if (found )
+            DEBUGP( PRINTK_LEVEL "Host found at offset=%d, with hostlen=%d\n", offset, hostlen);
+        #endif
 
-	if (!found || !hostlen)
-		return ret;
+        if (!found || !hostlen)
+        	return ret;
 
-	ret++;	/* Host found, increase the return value */
-	hostlen = (hostlen < BUFSIZE) ? hostlen : BUFSIZE;
-	strncpy(info->host, data + offset, hostlen);
-	*(info->host + hostlen) = 0;		/* null-terminated */
-	info->hostlen = hostlen;
-	SPARQ_LOG("HOST=%s, hostlen=%d\n", info->host, info->hostlen);
+        ret++;	/* Host found, increase the return value */
+		hostlen = (hostlen < HOSTSIZE) ? hostlen : HOSTSIZE;
+        strncpy(info->host, data + offset, hostlen);
+		 *(info->host + hostlen) = 0;		/* null-terminated */
+        info->hostlen = hostlen;
+        DEBUGP( PRINTK_LEVEL "HOST=%s, hostlen=%d\n", info->host, info->hostlen);
+    }
 
-	if (!(flags & HTTP_URL))
-		return ret;
-
-	/* find the 'GET ' or 'POST ' or 'HEAD 'value */
-	found = find_pattern2(data, datalen, "GET ",
-			sizeof("GET ") - 1, '\r', &offset, &pathlen);
-	if (!found)
-		found = find_pattern2(data, datalen, "POST ",
-				sizeof("POST ") - 1, '\r', &offset, &pathlen);
-	if (!found)
-		found = find_pattern2(data, datalen, "HEAD ",
-				sizeof("HEAD ") - 1, '\r', &offset, &pathlen);
-	SPARQ_LOG("GET/POST/HEAD found=%d\n", found);
-	
-	/* ignor this field */
-	if (!found || (pathlen -= (sizeof(" HTTP/x.x") - 1)) <= 0)
-		return ret;
-
-	ret++;	/* GET/POST found, increase the return value */
-	pathlen = ((pathlen + hostlen) < BUFSIZE) ? pathlen : BUFSIZE - hostlen;
-	strncpy(info->url, info->host, hostlen);
-	strncpy(info->url + hostlen, data + offset, pathlen);
-	*(info->url + hostlen + pathlen) = 0;	/* null-terminated */
-	info->urllen = hostlen + pathlen;
-	SPARQ_LOG("URL=%s, urllen=%d\n", info->url, info->urllen);
-
+    if (!(flags & HTTP_URL))
 	return ret;
+
+    /* find the ['GET ' | 'POST ' | 'HEAD'] parameter value, i.e find url */
+    found = find_pattern2(data, datalen, "GET ",
+	    sizeof("GET ") - 1, '\r', &offset, &pathlen);
+    DEBUGP( PRINTK_LEVEL "HTTP GET found=%d\n", found);
+    if (!found)
+	found = find_pattern2(data, datalen, "POST ",
+		sizeof("POST ") - 1, '\r', &offset, &pathlen);
+    if (!found) 
+        found = find_pattern2(data, datalen, "HEAD ", 
+                sizeof("HEAD ") - 1, '\r', &offset, &pathlen);      
+    DEBUGP( PRINTK_LEVEL "HTTP POST found=%d\n", found);
+
+    if (!found || (pathlen -= (sizeof(" HTTP/x.x") - 1)) <= 0) /* ignore this field */
+	   return ret;
+    DEBUGP( PRINTK_LEVEL " pathlen - (sizeof(' HTTP/x.x') %d\n", pathlen - (sizeof(" HTTP/x.x") - 1));
+
+    ret++;	/* GET/POST found, increase the return value */
+    pathlen = ((pathlen + hostlen) < URLSIZE) ? pathlen : URLSIZE - hostlen;
+	DEBUGP( PRINTK_LEVEL " Make url start from host hostlen %d\n", hostlen);
+	strncpy(info->url, info->host, hostlen);
+	
+	
+    strncpy(info->url + hostlen, data + offset, pathlen);
+    *(info->url + hostlen + pathlen) = 0;	/* null-terminated */
+	/* in a regular http reguest, host is after url */
+    DEBUGP( PRINTK_LEVEL " Append Url  to host sits at address of %p, offset=%d from tcp payload to \n", data + offset, offset);
+    info->urllen = hostlen + pathlen;
+    DEBUGP( PRINTK_LEVEL "URL=%s, urllen=%d\n", info->url, info->urllen);
+
+    return ret;
 }
 
 /* Linear string search based on memcmp() */
@@ -241,9 +294,9 @@ static char *search_linear (char *needle, char *haystack, int needle_len, int ha
 	char *k = haystack + (haystack_len-needle_len);
 	char *t = haystack;
 	
-	SPARQ_LOG("%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
+	DEBUGP( PRINTK_LEVEL "%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
 	for(; t <= k; t++) {
-		//SPARQ_LOG("%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
+		DEBUGP( PRINTK_LEVEL "%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
 		if (strnicmp(t, needle, needle_len) == 0) return t;
 		//if ( memcmp(t, needle, needle_len) == 0 ) return t;
 	}
@@ -251,17 +304,14 @@ static char *search_linear (char *needle, char *haystack, int needle_len, int ha
 	return NULL;
 }
 
+#define TOKEN   "<&nbsp;>" 
 
-static bool
-match(const struct sk_buff *skb, struct xt_action_param *par)
+static bool ipt_webstr_match(const struct sk_buff *skb,  struct xt_action_param *par)
 {
 	const struct ipt_webstr_info *info = par->matchinfo;
-	struct iphdr *ip = ip_hdr(skb); //skb->nh.iph;
-	proc_ipt_search search=search_linear;
+	struct iphdr *ip = ip_hdr(skb);
 
-	char token[] = "<&nbsp;>";
 	char *wordlist = (char *)&info->string;
-	httpinfo_t htinfo;
 	int flags = 0;
 	int found = 0;
 	long int opt = 0;
@@ -270,7 +320,7 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	if (!ip || info->len < 1)
 	    return 0;
 
-	SPARQ_LOG("\n************************************************\n"
+	DEBUGP( PRINTK_LEVEL "\n************************************************\n"
 		"%s: type=%s\n", __FUNCTION__, (info->type == IPT_WEBSTR_URL) 
 		? "IPT_WEBSTR_URL"  : (info->type == IPT_WEBSTR_HOST) 
 		? "IPT_WEBSTR_HOST" : "IPT_WEBSTR_CONTENT" );
@@ -279,16 +329,17 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	 * if needed. */
 	switch(info->type)
 	{
-	    case IPT_WEBSTR_URL:	/* fall through */
+	    case IPT_WEBSTR_URL:
 		flags |= HTTP_URL;
-
+       /* add both flags because we construct url from host name first, then url
+       adds HTTP__HOST when HTTP_URL is specified */
 	    case IPT_WEBSTR_HOST:
 		flags |= HTTP_HOST;
 		break;
 
 	    case IPT_WEBSTR_CONTENT:
 		opt = simple_strtol(wordlist, (char **)NULL, 10);
-		SPARQ_LOG("%s: string=%s, opt=%#lx\n", __FUNCTION__, wordlist, opt);
+		DEBUGP( PRINTK_LEVEL "%s: string=%s, opt=%#lx\n", __FUNCTION__, wordlist, opt);
 
 		if (opt & (BLK_JAVA | BLK_ACTIVE | BLK_PROXY))
 		    flags |= HTTP_URL;
@@ -299,7 +350,7 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 		break;
 
 	    default:
-		printk("%s: Sorry! Cannot find this match option.\n", __FILE__);
+		printk( KERN_ERR "%s: Sorry! Cannot find  match type.\n", __FILE__);
 		return 0;
 	}
 
@@ -310,7 +361,7 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	/* Check if the http header content contains the forbidden keyword */
 	if (info->type == IPT_WEBSTR_HOST || info->type == IPT_WEBSTR_URL) {
 	    int nlen = 0, hlen = 0;
-	    char needle[BUFSIZE], *haystack = NULL;
+	    char needle[WORDSIZE], *haystack = NULL;
 	    char *next;
 
 	    if (info->type == IPT_WEBSTR_HOST) {
@@ -321,11 +372,11 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 		haystack = htinfo.url;
 		hlen = htinfo.urllen;
 	    }
-	    split(needle, wordlist, next, token) {
+	    split(needle, wordlist, next, TOKEN) {
 		nlen = strlen(needle);
-		SPARQ_LOG("keyword=%s, nlen=%d, hlen=%d\n", needle, nlen, hlen);
+		DEBUGP( PRINTK_LEVEL "keyword=%s, nlen=%d, hlen=%d\n", needle, nlen, hlen);
 		if (!nlen || !hlen || nlen > hlen) continue;
-		if (search(needle, haystack, nlen, hlen) != NULL) {
+		if (search_linear(needle, haystack, nlen, hlen) != NULL) {
 		    found = 1;
 		    break;
 		}
@@ -337,13 +388,13 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	    if (opt & BLK_JAVA) {
 		vicelen = sizeof(".js") - 1;
 		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
-		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
+		    DEBUGP( PRINTK_LEVEL "%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".class") - 1;
 		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
-		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
+		    DEBUGP( PRINTK_LEVEL "%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
@@ -351,20 +402,20 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	    if (opt & BLK_ACTIVE){
 		vicelen = sizeof(".ocx") - 1;
 		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
-		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
+		    DEBUGP( PRINTK_LEVEL "%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".cab") - 1;
 		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
-		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
+		    DEBUGP( PRINTK_LEVEL "%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 	    }
 	    if (opt & BLK_PROXY){
 		if (strnicmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
-		    SPARQ_LOG("%s: MATCH....proxy\n", __FUNCTION__);
+		    DEBUGP( PRINTK_LEVEL "%s: MATCH....proxy\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
@@ -372,38 +423,31 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	}
 
 match_ret:
-	SPARQ_LOG("%s: Verdict =======> %s \n",__FUNCTION__
-		, found ? "DROP" : "ACCEPT");
+	DEBUGP( PRINTK_LEVEL "%s: Verdict =======> %s \n",__FUNCTION__
+		, found ? "MATCH FOUND" : "MATCH NOT FOUND");
 
 	return (found ^ info->invert);
 }
 
-static int
-checkentry(const struct xt_mtchk_param *par)
-{
-	return 1;
-}
 
-static struct xt_match webstr_match = {
-	.list			= { NULL, NULL },
-	.name			= "webstr",
-	.family 		= NFPROTO_IPV4,
-	.match			= match,
-	.checkentry		= checkentry,
-	.matchsize		= sizeof(struct ipt_webstr_info),
-	.destroy		= NULL,
-	.me				= THIS_MODULE
+static struct xt_match webstr_match __read_mostly = {
+	.name		= "webstr",
+	.family		= NFPROTO_IPV4,
+	.match		= ipt_webstr_match,
+	.matchsize      = sizeof(struct ipt_webstr_info),
+	.me		= THIS_MODULE,
 };
 
-static int __init init(void)
+
+static int __init ipt_webstr_init(void)
 {
 	return xt_register_match(&webstr_match);
 }
 
-static void __exit fini(void)
+static void __exit ipt_webstr_fini(void)
 {
 	xt_unregister_match(&webstr_match);
 }
 
-module_init(init);
-module_exit(fini);
+module_init(ipt_webstr_init);
+module_exit(ipt_webstr_fini);

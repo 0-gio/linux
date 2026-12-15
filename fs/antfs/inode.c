@@ -754,17 +754,10 @@ static int antfs_write_inode(struct inode *inode,
 	antfs_log_enter();
 	if (is_bad_inode(inode))
 		goto out_unlocked;
-
-	if (NInoWritePending(ni)) {
-		err = -EAGAIN;
-		goto out_unlocked;
-	}
-
 	if (mutex_lock_interruptible_nested(&ni->ni_lock, NI_MUTEX_NORMAL)) {
 		err = -ERESTARTSYS;
 		goto out_unlocked;
 	}
-
 	if (!IS_ERR_OR_NULL(na)
 		&& NAttrNonResident(na)) {
 		err = ntfs_attr_truncate(na, inode->i_size);

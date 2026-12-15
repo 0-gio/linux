@@ -14,9 +14,10 @@
 
 #include <linux/netfilter/nf_conntrack_common.h>
 
+#ifdef __KERNEL__
 #include <linux/bitops.h>
 #include <linux/compiler.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 
 #include <linux/netfilter/nf_conntrack_tcp.h>
 #include <linux/netfilter/nf_conntrack_dccp.h>
@@ -26,21 +27,27 @@
 
 #include <net/netfilter/nf_conntrack_tuple.h>
 
-#ifdef CONFIG_LANTIQ_ALG_QOS
-#define LANTIQ_ALG_APP_ICMP        0x01000000
-#define LANTIQ_ALG_APP_FTP         0x02000000
-#define LANTIQ_ALG_APP_PPTP        0x03000000
-#define LANTIQ_ALG_APP_SIP         0x04000000
-#define LANTIQ_ALG_APP_CUSEEME     0x05000000
-#define LANTIQ_ALG_APP_H323        0x06000000
-#define LANTIQ_ALG_APP_RTSP        0x07000000
-#define LANTIQ_ALG_APP_IPSEC       0x08000000
+#ifdef CONFIG_TI_PACKET_PROCESSOR
 
-#define LANTIQ_ALG_PROTO_CTRL      0x00
-#define LANTIQ_ALG_PROTO_RTP       0x00010000
-#define LANTIQ_ALG_PROTO_RTCP      0x00020000
-#define LANTIQ_ALG_PROTO_DATA      0x00030000
-#endif  //CONFIG_LANTIQ_ALG_QOS
+/* Flag definitions that are carried in the PP status flag in the connection tracking
+ * structure. */
+
+/* Set the flag to indicate that the connection tacking timeout code should execute as
+ * such and the entry will be deleted. */
+#define TI_PP_KILL_CONNTRACK       0x1
+
+/* Set the flag to 1 indicates that all packets flowing through the box matching the 
+ * connection will have their BYPASS flag set. */
+#define TI_PP_BYPASS               0x2
+
+/* Set the flag to 1 indicates that this conntrack connection is upstream */ 
+#define TI_PP_US_CONNECTION             0x4
+
+/* Set the flag to 1 indicates that all packets flowing through the box matching the 
+ * connection will have their BYPASS flag set. */
+#define TI_PP_DS_RESPONSE_HASH_VALID    0x8
+
+#endif /*CONFIG_TI_PACKET_PROCESSOR */
 
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
@@ -53,6 +60,36 @@ union nf_conntrack_proto {
 
 union nf_conntrack_expect_proto {
 	/* insert expect proto private data here */
+};
+
+/* Add protocol helper include file here */
+#include <linux/netfilter/nf_conntrack_ftp.h>
+#include <linux/netfilter/nf_conntrack_pptp.h>
+#include <linux/netfilter/nf_conntrack_h323.h>
+#include <linux/netfilter/nf_conntrack_sane.h>
+#include <linux/netfilter/nf_conntrack_sip.h>
+
+/* per conntrack: application helper private data */
+union nf_conntrack_help {
+	/* insert conntrack helper private data (master) here */
+#if defined(CONFIG_NF_CONNTRACK_FTP) || defined(CONFIG_NF_CONNTRACK_FTP_MODULE)
+	struct nf_ct_ftp_master ct_ftp_info;
+#endif
+#if defined(CONFIG_NF_CONNTRACK_PPTP) || \
+    defined(CONFIG_NF_CONNTRACK_PPTP_MODULE)
+	struct nf_ct_pptp_master ct_pptp_info;
+#endif
+#if defined(CONFIG_NF_CONNTRACK_H323) || \
+    defined(CONFIG_NF_CONNTRACK_H323_MODULE)
+	struct nf_ct_h323_master ct_h323_info;
+#endif
+#if defined(CONFIG_NF_CONNTRACK_SANE) || \
+    defined(CONFIG_NF_CONNTRACK_SANE_MODULE)
+	struct nf_ct_sane_master ct_sane_info;
+#endif
+#if defined(CONFIG_NF_CONNTRACK_SIP) || defined(CONFIG_NF_CONNTRACK_SIP_MODULE)
+	struct nf_ct_sip_master ct_sip_info;
+#endif
 };
 
 #include <linux/types.h>
@@ -75,13 +112,12 @@ struct nf_conn_help {
 	/* Helper. if any */
 	struct nf_conntrack_helper __rcu *helper;
 
+	union nf_conntrack_help help;
+
 	struct hlist_head expectations;
 
 	/* Current number of expected connections */
 	u8 expecting[NF_CT_MAX_EXPECT_CLASSES];
-
-	/* private helper information. */
-	char data[];
 };
 
 #include <net/netfilter/ipv4/nf_conntrack_ipv4.h>
@@ -106,11 +142,6 @@ struct nf_conn {
 
 	/* Timer function; drops refcnt when it goes off. */
 	struct timer_list timeout;
-	
-#ifdef CONFIG_LANTIQ_ALG_QOS
-	int lantiq_alg_qos_mark;
-	int rtcp_expect_registered;
-#endif
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
 	u_int32_t mark;
@@ -119,10 +150,6 @@ struct nf_conn {
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
 	u_int32_t secmark;
 #endif
-#ifdef CONFIG_NF_CONNTRACK_EXTMARK
-	u_int32_t extmark;
-#endif
-
 
 	/* Extensions */
 	struct nf_ct_ext *ext;
@@ -130,20 +157,11 @@ struct nf_conn {
 	struct net *ct_net;
 #endif
 
-#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || \
-    defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
-	struct {
-		/*
-		 * e.g. "http". NULL before decision. "unknown" after decision
-		 * if no match.
-		 */
-		char *app_proto;
-		/*
-		 * application layer data so far. NULL after match decision.
-		 */
-		char *app_data;
-		unsigned int app_data_len;
-	} layer7;
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    unsigned int    ti_pp_status_flag;
+    unsigned int    ti_pp_scb_id;
+    u_int16_t       ti_pp_ds_response_hash;
+    u_int16_t       ti_reserved;
 #endif
 
 	/* Storage reserved for other modules, must be the last member */
@@ -221,11 +239,11 @@ extern struct nf_conntrack_tuple_hash *
 __nf_conntrack_find(struct net *net, u16 zone,
 		    const struct nf_conntrack_tuple *tuple);
 
-extern int nf_conntrack_hash_check_insert(struct nf_conn *ct);
+extern void nf_conntrack_hash_insert(struct nf_conn *ct);
 extern void nf_ct_delete_from_lists(struct nf_conn *ct);
-extern void nf_ct_dying_timeout(struct nf_conn *ct);
+extern void nf_ct_insert_dying_list(struct nf_conn *ct);
 
-extern void nf_conntrack_flush_report(struct net *net, u32 portid, int report);
+extern void nf_conntrack_flush_report(struct net *net, u32 pid, int report);
 
 extern bool nf_ct_get_tuplepr(const struct sk_buff *skb,
 			      unsigned int nhoff, u_int16_t l3num,
@@ -319,33 +337,23 @@ static inline int nf_ct_is_untracked(const struct nf_conn *ct)
 	return test_bit(IPS_UNTRACKED_BIT, &ct->status);
 }
 
-/* Packet is received from loopback */
-static inline bool nf_is_loopback_packet(const struct sk_buff *skb)
-{
-	return skb->dev && skb->skb_iif && skb->dev->flags & IFF_LOOPBACK;
-}
-
-struct kernel_param;
-
 extern int nf_conntrack_set_hashsize(const char *val, struct kernel_param *kp);
 extern unsigned int nf_conntrack_htable_size;
 extern unsigned int nf_conntrack_max;
 extern unsigned int nf_conntrack_hash_rnd;
 void init_nf_conntrack_hash_rnd(void);
 
-#if defined(CONFIG_LTQ_PPA_API) || defined(CONFIG_LTQ_PPA_API_MODULE)
-uint32_t get_hash_from_ct(const struct nf_conn *ct, uint8_t dir, struct nf_conntrack_tuple* tuple);
-int get_hash_from_skb(struct sk_buff *skb, 
-                      unsigned char pf, 
-                      uint32_t *u32_hash, 
-                      struct nf_conntrack_tuple* tuple );
-#endif
-
-
-#define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)
-#define NF_CT_STAT_INC_ATOMIC(net, count) this_cpu_inc((net)->ct.stat->count)
+#define NF_CT_STAT_INC(net, count)	\
+	__this_cpu_inc((net)->ct.stat->count)
+#define NF_CT_STAT_INC_ATOMIC(net, count)		\
+do {							\
+	local_bh_disable();				\
+	__this_cpu_inc((net)->ct.stat->count);		\
+	local_bh_enable();				\
+} while (0)
 
 #define MODULE_ALIAS_NFCT_HELPER(helper) \
         MODULE_ALIAS("nfct-helper-" helper)
 
+#endif /* __KERNEL__ */
 #endif /* _NF_CONNTRACK_H */

@@ -1,6 +1,0 @@
-/{
-reserved-memory {
-		avm_cpunet_tep = <0x2c000000 0x3ffff>;
-		avm_cpunet_int = <0x2c040000 0x3ffff>;
-	};
-};
