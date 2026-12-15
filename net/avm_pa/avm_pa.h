@@ -477,12 +477,12 @@ struct avm_pa_mod_rec {
 /* ------------------------------------------------------------------------ */
 
 struct avm_pa_macaddr {
-   struct avm_pa_macaddr *link;
-   unsigned char          mac[ETH_ALEN];
-   u16                    vlan_id;
-   avm_pid_handle         pid_handle;
-   /* 1 byte hole */
+   struct hlist_node      macaddr_list;
    unsigned long          refcount;
+   unsigned char          mac[ETH_ALEN];
+   u16                    vlan; /* Can be 0 or (VLAN_TAG_PRESENT | vid) */
+   avm_pid_handle         pid_handle;
+   /* 3 byte pad */
 };
 
 #define AVM_PA_SESSION_STATS_VALID_HIT      0x01
@@ -578,6 +578,7 @@ struct avm_pa_bsession {
    struct hlist_node       hash_list;
    struct vlan_ethhdr     *hdr;
    u32                     hash;
+   u32                     key; /* actually hdr->h_dest + hdr->h_src + key forms the complete key */
    avm_session_handle      session_handle;
 };
 

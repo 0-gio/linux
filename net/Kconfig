@@ -5,8 +5,6 @@
 menuconfig NET
 	bool "Networking support"
 	select NLATTR
-	select GENERIC_NET_UTILS
-	select BPF
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -24,6 +22,13 @@ menuconfig NET
 	  <http://www.tldp.org/docs.html#howto>.
 
 if NET
+
+config NET_DEV_LOAD
+	bool "Automatic load of network device modules"
+	help
+	  When this option is set access to a not existing network device,
+	  will trigger automatic module load for the network device.
+	  For desktop systems: say Y.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -45,41 +50,24 @@ config COMPAT_NETLINK_MESSAGES
 	  Newly written code should NEVER need this option but do
 	  compat-independent messages instead!
 
-config NET_INGRESS
-	bool
-
-config NET_EGRESS
-	bool
-
 menu "Networking options"
 
+config NET_DEBUG_SKBUFF_LEAK
+	bool "SKB leak debugging"
+	default n
+	help
+		"Track last user of the SKBs"
+
 source "net/avm_pa/Kconfig"
+source "net/avm_rtp_timestamp/Kconfig"
+
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-source "net/lantiq/Kconfig"
-
-config AVM_RECV_HOOKS
-	bool "Module hooks in for received packets (AVM)"
-	depends on AVM_ENHANCED
-	default y
-	help
-	  This option enables the receive and early receive hooks for incoming
-	  packets (in netif_receive_skb()). These are required for kdsldsmod to
-	  do anything useful.
-
-config AVM_NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging (AVM)"
-	depends on AVM_ENHANCED
-	default n
-	help
-	  Track last user of the SKBs, by looking into /proc/skbuff_last_user
 
 config INET
 	bool "TCP/IP networking"
-	select CRYPTO
-	select CRYPTO_AES
 	---help---
 	  These are the protocols used on the Internet and on most local
 	  Ethernets. It is highly recommended to say Y here (this will enlarge
@@ -107,6 +95,28 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
+config AVM_GENERIC_CONNTRACK
+	bool "Generic connection tracking interface (AVM)"
+	help
+	  This allows the use of a connection tracking with
+	  a generic interface to access the connection tracking
+	  entries. Do not use together with NETFILTER connection
+	  tracking.
+
+config AVM_NAPI_DRIVER_REGULATION
+	bool "Dynamically regulate NAPI drivers (AVM)"
+	depends on AVM_ENHANCED
+	default y
+	help
+	  This enables dynamic regulation of NAPI instances in case
+	  single instances consume to much CPU load. This tries to avoid
+	  softirq starvation by a single NAPI-enabled driver, by regulating
+	  the weight that is allocated for that driver.
+
+	  This also adds the sysctl knobs net.core.netdev_min_weight[=4] and
+	  net.core.netdev_max_weight[=128] to restrict the applicable weight window
+	  for drivers.
+
 config NETWORK_SECMARK
 	bool "Security Marking"
 	help
@@ -114,38 +124,15 @@ config NETWORK_SECMARK
 	  to nfmark, but designated for security purposes.
 	  If you are unsure how to answer this question, answer N.
 
-config NET_PTP_CLASSIFY
-	def_bool n
-
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
-	select NET_PTP_CLASSIFY
+	depends on EXPERIMENTAL
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
-
-config AVM_GENERIC_CONNTRACK
-	bool "Generic connection tracking interface (AVM)"
-	depends on AVM_ENHANCED
-	default y
-	help
-	  This allows the use of a connection tracking with
-	  a generic interface to access the connection tracking
-	  entries. Do not use together with NETFILTER connection
-	  tracking.
-
-config AVM_GENERIC_CONNTRACK_PP_SUPPORT
-	bool "Generic connection tracking support for Vendor PP (e.g. Puma7 PP)"
-	depends on AVM_GENERIC_CONNTRACK
-	default n
-	help
-	   Enable if you have AVM PA and Vendor PP (e.g. Puma7 PP)
-	   running together to allow the connection tracking with
-	   generic interface to distinguish between AVM PA and
-	   Vendor PP sessions.
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -221,11 +208,10 @@ config NETFILTER_ADVANCED
 	  If unsure, say Y.
 
 config BRIDGE_NETFILTER
-	tristate "Bridged IP/ARP packets filtering"
-	depends on BRIDGE
-	depends on NETFILTER && INET
+	bool "Bridged IP/ARP packets filtering"
+	depends on BRIDGE && NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default m
+	default n
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -259,104 +245,36 @@ source "net/ipx/Kconfig"
 source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
+source "net/econet/Kconfig"
+source "net/wanrouter/Kconfig"
 source "net/phonet/Kconfig"
-source "net/6lowpan/Kconfig"
 source "net/ieee802154/Kconfig"
-source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
 source "net/dcb/Kconfig"
 source "net/dns_resolver/Kconfig"
 source "net/batman-adv/Kconfig"
-source "net/openvswitch/Kconfig"
-source "net/vmw_vsock/Kconfig"
-source "net/netlink/Kconfig"
-source "net/mpls/Kconfig"
-source "net/hsr/Kconfig"
-source "net/switchdev/Kconfig"
-source "net/l3mdev/Kconfig"
-source "net/qrtr/Kconfig"
-source "net/ncsi/Kconfig"
 
 config RPS
-	bool
-	depends on SMP && SYSFS
+	boolean
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
 
 config RFS_ACCEL
-	bool
-	depends on RPS
+	boolean
+	depends on RPS && GENERIC_HARDIRQS
 	select CPU_RMAP
 	default y
 
 config XPS
-	bool
-	depends on SMP
+	boolean
+	depends on SMP && SYSFS && USE_GENERIC_SMP_HELPERS
 	default y
-
-config HWBM
-       bool
-
-config SOCK_CGROUP_DATA
-	bool
-	default n
-
-config CGROUP_NET_PRIO
-	bool "Network priority cgroup"
-	depends on CGROUPS
-	select SOCK_CGROUP_DATA
-	---help---
-	  Cgroup subsystem for use in assigning processes to network priorities on
-	  a per-interface basis.
-
-config CGROUP_NET_CLASSID
-	bool "Network classid cgroup"
-	depends on CGROUPS
-	select SOCK_CGROUP_DATA
-	---help---
-	  Cgroup subsystem for use as general purpose socket classid marker that is
-	  being used in cls_cgroup and for netfilter matching.
-
-config NET_RX_BUSY_POLL
-	bool
-	default y
-
-config BQL
-	bool
-	depends on SYSFS
-	select DQL
-	default y
-
-config BPF_JIT
-	bool "enable BPF Just In Time compiler"
-	depends on HAVE_CBPF_JIT || HAVE_EBPF_JIT
-	depends on MODULES
-	---help---
-	  Berkeley Packet Filter filtering capabilities are normally handled
-	  by an interpreter. This option allows kernel to generate a native
-	  code when filter is loaded in memory. This should speedup
-	  packet sniffing (libpcap/tcpdump).
-
-	  Note, admin should enable this feature changing:
-	  /proc/sys/net/core/bpf_jit_enable
-	  /proc/sys/net/core/bpf_jit_harden (optional)
-
-config NET_FLOW_LIMIT
-	bool
-	depends on RPS
-	default y
-	---help---
-	  The network stack has to drop packets when a receive processing CPU's
-	  backlog reaches netdev_max_backlog. If a few out of many active flows
-	  generate the vast majority of load, drop their traffic earlier to
-	  maintain capacity for the other flows. This feature provides servers
-	  with many clients some protection against DoS by a single (spoofed)
-	  flow that greatly exceeds average workload.
 
 menu "Network testing"
 
 config NET_PKTGEN
 	tristate "Packet Generator (USE WITH CAUTION)"
-	depends on INET && PROC_FS
+	depends on PROC_FS
 	---help---
 	  This module will inject preconfigured packets, at a configurable
 	  rate, out of a given interface.  It is used for network interface
@@ -371,7 +289,7 @@ config NET_PKTGEN
 
 config NET_TCPPROBE
 	tristate "TCP connection probing"
-	depends on INET && PROC_FS && KPROBES
+	depends on INET && EXPERIMENTAL && PROC_FS && KPROBES
 	---help---
 	This module allows for capturing the changes to TCP connection
 	state in response to incoming packets. It is used for debugging
@@ -387,8 +305,8 @@ config NET_TCPPROBE
 	module will be called tcp_probe.
 
 config NET_DROP_MONITOR
-	tristate "Network packet drop alerting service"
-	depends on INET && TRACEPOINTS
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
 	---help---
 	This feature provides an alerting service to userspace in the
 	event that packets are discarded in the network stack.  Alerts
@@ -401,42 +319,19 @@ endmenu
 
 endmenu
 
-config APPCPU_GW_PP_HANDLE
-	bool "Enable packet processor handling for GW on ATOM"
-	depends on TI_PACKET_PROCESSOR
-	default n
-
-config INTEL_NF_GWMETA_SUPPORT
-        bool "Intel Gateway Packet Meta Data"
-        default y
-        help
-        This feature allows to label skb data of ip packets (GWMETA module of iptables/Netfilter )
-
-config INTEL_NF_TRIGGER_SUPPORT
-        bool "Intel Netfilter Port Trigger"
-    default y
-        help
-        This feature allows to use Port Trigger module of iptables/Netfilter
-
-config INTEL_NF_WEBSTR_SUPPORT
-        bool "WEBSTR match support"
-        default y
-        help
-        This option allows to match string in http web header
-
 source "net/ax25/Kconfig"
 source "net/can/Kconfig"
 source "net/irda/Kconfig"
 source "net/bluetooth/Kconfig"
 source "net/rxrpc/Kconfig"
-source "net/kcm/Kconfig"
-source "net/strparser/Kconfig"
 
 config FIB_RULES
 	bool
 
 # TI Specific Networking Extensions
 source "net/ti.Kconfig"
+
+
 menuconfig WIRELESS
 	bool "Wireless"
 	depends on !S390
@@ -455,57 +350,6 @@ source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
 source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
-source "net/nfc/Kconfig"
 
-config LWTUNNEL
-	bool "Network light weight tunnels"
-	---help---
-	  This feature provides an infrastructure to support light weight
-	  tunnels like mpls. There is no netdevice associated with a light
-	  weight tunnel endpoint. Tunnel encapsulation parameters are stored
-	  with light weight tunnel state associated with fib routes.
-
-config DST_CACHE
-	bool
-	default n
-
-config NET_DEVLINK
-	tristate "Network physical/parent device Netlink interface"
-	help
-	  Network physical/parent device Netlink interface provides
-	  infrastructure to support access to physical chip-wide config and
-	  monitoring.
-
-config MAY_USE_DEVLINK
-	tristate
-	default m if NET_DEVLINK=m
-	default y if NET_DEVLINK=y || NET_DEVLINK=n
-	help
-	  Drivers using the devlink infrastructure should have a dependency
-	  on MAY_USE_DEVLINK to ensure they do not cause link errors when
-	  devlink is a loadable module and the driver using it is built-in.
-
-config AVM_SK_TC_INDEX
-	bool "Store tc_index in struct sock"
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	This allows application to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	Skbs arriving on this socket will inherit this.
-	We need this to automatically give voice traffic better priority.
-
-	Say y
 
 endif   # if NET
-
-# Used by archs to tell that they support BPF JIT compiler plus which flavour.
-# Only one of the two can be selected for a specific arch since eBPF JIT supersedes
-# the cBPF JIT.
-
-# Classic BPF JIT (cBPF)
-config HAVE_CBPF_JIT
-	bool
-
-# Extended BPF JIT (eBPF)
-config HAVE_EBPF_JIT
-	bool

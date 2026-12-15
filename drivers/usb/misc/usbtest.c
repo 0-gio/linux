@@ -7,57 +7,25 @@
 #include <linux/moduleparam.h>
 #include <linux/scatterlist.h>
 #include <linux/mutex.h>
-#include <linux/timer.h>
+
 #include <linux/usb.h>
 
-#define SIMPLE_IO_TIMEOUT	10000	/* in milliseconds */
-
-/*-------------------------------------------------------------------------*/
-
-static int override_alt = -1;
-module_param_named(alt, override_alt, int, 0644);
-MODULE_PARM_DESC(alt, ">= 0 to override altsetting selection");
-static void complicated_callback(struct urb *urb);
 
 /*-------------------------------------------------------------------------*/
 
 /* FIXME make these public somewhere; usbdevfs.h? */
-
-/* Parameter for usbtest driver. */
-struct usbtest_param_32 {
+struct usbtest_param {
 	/* inputs */
-	__u32		test_num;	/* 0..(TEST_CASES-1) */
-	__u32		iterations;
-	__u32		length;
-	__u32		vary;
-	__u32		sglen;
+	unsigned		test_num;	/* 0..(TEST_CASES-1) */
+	unsigned		iterations;
+	unsigned		length;
+	unsigned		vary;
+	unsigned		sglen;
 
 	/* outputs */
-	__s32		duration_sec;
-	__s32		duration_usec;
+	struct timeval		duration;
 };
-
-/*
- * Compat parameter to the usbtest driver.
- * This supports older user space binaries compiled with 64 bit compiler.
- */
-struct usbtest_param_64 {
-	/* inputs */
-	__u32		test_num;	/* 0..(TEST_CASES-1) */
-	__u32		iterations;
-	__u32		length;
-	__u32		vary;
-	__u32		sglen;
-
-	/* outputs */
-	__s64		duration_sec;
-	__s64		duration_usec;
-};
-
-/* IOCTL interface to the driver. */
-#define USBTEST_REQUEST_32    _IOWR('U', 100, struct usbtest_param_32)
-/* COMPAT IOCTL interface to the driver. */
-#define USBTEST_REQUEST_64    _IOWR('U', 100, struct usbtest_param_64)
+#define USBTEST_REQUEST	_IOWR('U', 100, struct usbtest_param)
 
 /*-------------------------------------------------------------------------*/
 
@@ -79,7 +47,6 @@ struct usbtest_info {
 	unsigned		autoconf:1;
 	unsigned		ctrl_out:1;
 	unsigned		iso:1;		/* try iso in/out */
-	unsigned		intr:1;		/* try interrupt in/out */
 	int			alt;
 };
 
@@ -96,10 +63,7 @@ struct usbtest_dev {
 	int			out_pipe;
 	int			in_iso_pipe;
 	int			out_iso_pipe;
-	int			in_int_pipe;
-	int			out_int_pipe;
 	struct usb_endpoint_descriptor	*iso_in, *iso_out;
-	struct usb_endpoint_descriptor	*int_in, *int_out;
 	struct mutex		lock;
 
 #define TBUF_SIZE	256
@@ -120,7 +84,6 @@ static struct usb_device *testdev_to_usbdev(struct usbtest_dev *test)
 	dev_warn(&(tdev)->intf->dev , fmt , ## args)
 
 #define GUARD_BYTE	0xA5
-#define MAX_SGLEN	128
 
 /*-------------------------------------------------------------------------*/
 
@@ -131,7 +94,6 @@ get_endpoints(struct usbtest_dev *dev, struct usb_interface *intf)
 	struct usb_host_interface	*alt;
 	struct usb_host_endpoint	*in, *out;
 	struct usb_host_endpoint	*iso_in, *iso_out;
-	struct usb_host_endpoint	*int_in, *int_out;
 	struct usb_device		*udev;
 
 	for (tmp = 0; tmp < intf->num_altsetting; tmp++) {
@@ -139,27 +101,18 @@ get_endpoints(struct usbtest_dev *dev, struct usb_interface *intf)
 
 		in = out = NULL;
 		iso_in = iso_out = NULL;
-		int_in = int_out = NULL;
 		alt = intf->altsetting + tmp;
 
-		if (override_alt >= 0 &&
-				override_alt != alt->desc.bAlternateSetting)
-			continue;
-
 		/* take the first altsetting with in-bulk + out-bulk;
-		 * ignore other endpoints and altsettings.
+		 * ignore other endpoints and altsetttings.
 		 */
 		for (ep = 0; ep < alt->desc.bNumEndpoints; ep++) {
 			struct usb_host_endpoint	*e;
 
 			e = alt->endpoint + ep;
-			switch (usb_endpoint_type(&e->desc)) {
+			switch (e->desc.bmAttributes) {
 			case USB_ENDPOINT_XFER_BULK:
 				break;
-			case USB_ENDPOINT_XFER_INT:
-				if (dev->info->intr)
-					goto try_intr;
-				continue;
 			case USB_ENDPOINT_XFER_ISOC:
 				if (dev->info->iso)
 					goto try_iso;
@@ -175,15 +128,6 @@ get_endpoints(struct usbtest_dev *dev, struct usb_interface *intf)
 					out = e;
 			}
 			continue;
-try_intr:
-			if (usb_endpoint_dir_in(&e->desc)) {
-				if (!int_in)
-					int_in = e;
-			} else {
-				if (!int_out)
-					int_out = e;
-			}
-			continue;
 try_iso:
 			if (usb_endpoint_dir_in(&e->desc)) {
 				if (!iso_in)
@@ -193,14 +137,13 @@ try_iso:
 					iso_out = e;
 			}
 		}
-		if ((in && out)  ||  iso_in || iso_out || int_in || int_out)
+		if ((in && out)  ||  iso_in || iso_out)
 			goto found;
 	}
 	return -EINVAL;
 
 found:
 	udev = testdev_to_usbdev(dev);
-	dev->info->alt = alt->desc.bAlternateSetting;
 	if (alt->desc.bAlternateSetting != 0) {
 		tmp = usb_set_interface(udev,
 				alt->desc.bInterfaceNumber,
@@ -209,13 +152,12 @@ found:
 			return tmp;
 	}
 
-	if (in)
+	if (in) {
 		dev->in_pipe = usb_rcvbulkpipe(udev,
 			in->desc.bEndpointAddress & USB_ENDPOINT_NUMBER_MASK);
-	if (out)
 		dev->out_pipe = usb_sndbulkpipe(udev,
 			out->desc.bEndpointAddress & USB_ENDPOINT_NUMBER_MASK);
-
+	}
 	if (iso_in) {
 		dev->iso_in = &iso_in->desc;
 		dev->in_iso_pipe = usb_rcvisocpipe(udev,
@@ -227,20 +169,6 @@ found:
 		dev->iso_out = &iso_out->desc;
 		dev->out_iso_pipe = usb_sndisocpipe(udev,
 				iso_out->desc.bEndpointAddress
-					& USB_ENDPOINT_NUMBER_MASK);
-	}
-
-	if (int_in) {
-		dev->int_in = &int_in->desc;
-		dev->in_int_pipe = usb_rcvintpipe(udev,
-				int_in->desc.bEndpointAddress
-					& USB_ENDPOINT_NUMBER_MASK);
-	}
-
-	if (int_out) {
-		dev->int_out = &int_out->desc;
-		dev->out_int_pipe = usb_sndintpipe(udev,
-				int_out->desc.bEndpointAddress
 					& USB_ENDPOINT_NUMBER_MASK);
 	}
 	return 0;
@@ -265,32 +193,20 @@ static struct urb *usbtest_alloc_urb(
 	int			pipe,
 	unsigned long		bytes,
 	unsigned		transfer_flags,
-	unsigned		offset,
-	u8			bInterval,
-	usb_complete_t		complete_fn)
+	unsigned		offset)
 {
 	struct urb		*urb;
 
 	urb = usb_alloc_urb(0, GFP_KERNEL);
 	if (!urb)
 		return urb;
-
-	if (bInterval)
-		usb_fill_int_urb(urb, udev, pipe, NULL, bytes, complete_fn,
-				NULL, bInterval);
-	else
-		usb_fill_bulk_urb(urb, udev, pipe, NULL, bytes, complete_fn,
-				NULL);
-
+	usb_fill_bulk_urb(urb, udev, pipe, NULL, bytes, simple_callback, NULL);
 	urb->interval = (udev->speed == USB_SPEED_HIGH)
 			? (INTERRUPT_RATE << 3)
 			: INTERRUPT_RATE;
 	urb->transfer_flags = transfer_flags;
 	if (usb_pipein(pipe))
 		urb->transfer_flags |= URB_SHORT_NOT_OK;
-
-	if ((bytes + offset) == 0)
-		return urb;
 
 	if (urb->transfer_flags & URB_NO_TRANSFER_DMA_MAP)
 		urb->transfer_buffer = usb_alloc_coherent(udev, bytes + offset,
@@ -323,21 +239,9 @@ static struct urb *usbtest_alloc_urb(
 static struct urb *simple_alloc_urb(
 	struct usb_device	*udev,
 	int			pipe,
-	unsigned long		bytes,
-	u8			bInterval)
+	unsigned long		bytes)
 {
-	return usbtest_alloc_urb(udev, pipe, bytes, URB_NO_TRANSFER_DMA_MAP, 0,
-			bInterval, simple_callback);
-}
-
-static struct urb *complicated_alloc_urb(
-	struct usb_device	*udev,
-	int			pipe,
-	unsigned long		bytes,
-	u8			bInterval)
-{
-	return usbtest_alloc_urb(udev, pipe, bytes, URB_NO_TRANSFER_DMA_MAP, 0,
-			bInterval, complicated_callback);
+	return usbtest_alloc_urb(udev, pipe, bytes, URB_NO_TRANSFER_DMA_MAP, 0);
 }
 
 static unsigned pattern;
@@ -345,20 +249,11 @@ static unsigned mod_pattern;
 module_param_named(pattern, mod_pattern, uint, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(mod_pattern, "i/o pattern (0 == zeroes)");
 
-static unsigned get_maxpacket(struct usb_device *udev, int pipe)
-{
-	struct usb_host_endpoint	*ep;
-
-	ep = usb_pipe_endpoint(udev, pipe);
-	return le16_to_cpup(&ep->desc.wMaxPacketSize);
-}
-
-static void simple_fill_buf(struct urb *urb)
+static inline void simple_fill_buf(struct urb *urb)
 {
 	unsigned	i;
 	u8		*buf = urb->transfer_buffer;
 	unsigned	len = urb->transfer_buffer_length;
-	unsigned	maxpacket;
 
 	switch (pattern) {
 	default:
@@ -367,16 +262,15 @@ static void simple_fill_buf(struct urb *urb)
 		memset(buf, 0, len);
 		break;
 	case 1:			/* mod63 */
-		maxpacket = get_maxpacket(urb->dev, urb->pipe);
 		for (i = 0; i < len; i++)
-			*buf++ = (u8) ((i % maxpacket) % 63);
+			*buf++ = (u8) (i % 63);
 		break;
 	}
 }
 
-static inline unsigned long buffer_offset(void *buf)
+static inline unsigned buffer_offset(void *buf)
 {
-	return (unsigned long)buf & (ARCH_KMALLOC_MINALIGN - 1);
+	return (unsigned)buf & (ARCH_KMALLOC_MINALIGN - 1);
 }
 
 static int check_guard_bytes(struct usbtest_dev *tdev, struct urb *urb)
@@ -401,7 +295,6 @@ static int simple_check_buf(struct usbtest_dev *tdev, struct urb *urb)
 	u8		expected;
 	u8		*buf = urb->transfer_buffer;
 	unsigned	len = urb->actual_length;
-	unsigned	maxpacket = get_maxpacket(urb->dev, urb->pipe);
 
 	int ret = check_guard_bytes(tdev, urb);
 	if (ret)
@@ -419,7 +312,7 @@ static int simple_check_buf(struct usbtest_dev *tdev, struct urb *urb)
 		 * with set_interface or set_config.
 		 */
 		case 1:			/* mod63 */
-			expected = (i % maxpacket) % 63;
+			expected = i % 63;
 			break;
 		/* always fail unsupported patterns */
 		default:
@@ -436,7 +329,7 @@ static int simple_check_buf(struct usbtest_dev *tdev, struct urb *urb)
 
 static void simple_free_urb(struct urb *urb)
 {
-	unsigned long offset = buffer_offset(urb->transfer_buffer);
+	unsigned offset = buffer_offset(urb->transfer_buffer);
 
 	if (urb->transfer_flags & URB_NO_TRANSFER_DMA_MAP)
 		usb_free_coherent(
@@ -462,28 +355,19 @@ static int simple_io(
 	int			max = urb->transfer_buffer_length;
 	struct completion	completion;
 	int			retval = 0;
-	unsigned long		expire;
 
 	urb->context = &completion;
 	while (retval == 0 && iterations-- > 0) {
 		init_completion(&completion);
-		if (usb_pipeout(urb->pipe)) {
+		if (usb_pipeout(urb->pipe))
 			simple_fill_buf(urb);
-			urb->transfer_flags |= URB_ZERO_PACKET;
-		}
 		retval = usb_submit_urb(urb, GFP_KERNEL);
 		if (retval != 0)
 			break;
 
-		expire = msecs_to_jiffies(SIMPLE_IO_TIMEOUT);
-		if (!wait_for_completion_timeout(&completion, expire)) {
-			usb_kill_urb(urb);
-			retval = (urb->status == -ENOENT ?
-				  -ETIMEDOUT : urb->status);
-		} else {
-			retval = urb->status;
-		}
-
+		/* NOTE:  no timeouts; can't be broken out of by interrupt */
+		wait_for_completion(&completion);
+		retval = urb->status;
 		urb->dev = udev;
 		if (retval == 0 && usb_pipein(urb->pipe))
 			retval = simple_check_buf(tdev, urb);
@@ -531,19 +415,13 @@ static void free_sglist(struct scatterlist *sg, int nents)
 }
 
 static struct scatterlist *
-alloc_sglist(int nents, int max, int vary, struct usbtest_dev *dev, int pipe)
+alloc_sglist(int nents, int max, int vary)
 {
 	struct scatterlist	*sg;
-	unsigned int		n_size = 0;
 	unsigned		i;
 	unsigned		size = max;
-	unsigned		maxpacket =
-		get_maxpacket(interface_to_usbdev(dev->intf), pipe);
 
-	if (max == 0)
-		return NULL;
-
-	sg = kmalloc_array(nents, sizeof(*sg), GFP_KERNEL);
+	sg = kmalloc(nents * sizeof *sg, GFP_KERNEL);
 	if (!sg)
 		return NULL;
 	sg_init_table(sg, nents);
@@ -567,8 +445,7 @@ alloc_sglist(int nents, int max, int vary, struct usbtest_dev *dev, int pipe)
 			break;
 		case 1:
 			for (j = 0; j < size; j++)
-				*buf++ = (u8) (((j + n_size) % maxpacket) % 63);
-			n_size += size;
+				*buf++ = (u8) (j % 63);
 			break;
 		}
 
@@ -583,13 +460,6 @@ alloc_sglist(int nents, int max, int vary, struct usbtest_dev *dev, int pipe)
 	return sg;
 }
 
-static void sg_timeout(unsigned long _req)
-{
-	struct usb_sg_request	*req = (struct usb_sg_request *) _req;
-
-	usb_sg_cancel(req);
-}
-
 static int perform_sglist(
 	struct usbtest_dev	*tdev,
 	unsigned		iterations,
@@ -601,9 +471,6 @@ static int perform_sglist(
 {
 	struct usb_device	*udev = testdev_to_usbdev(tdev);
 	int			retval = 0;
-	struct timer_list	sg_timer;
-
-	setup_timer_on_stack(&sg_timer, sg_timeout, (unsigned long) req);
 
 	while (retval == 0 && iterations-- > 0) {
 		retval = usb_sg_init(req, udev, pipe,
@@ -614,13 +481,8 @@ static int perform_sglist(
 
 		if (retval)
 			break;
-		mod_timer(&sg_timer, jiffies +
-				msecs_to_jiffies(SIMPLE_IO_TIMEOUT));
 		usb_sg_wait(req);
-		if (!del_timer_sync(&sg_timer))
-			retval = -ETIMEDOUT;
-		else
-			retval = req->status;
+		retval = req->status;
 
 		/* FIXME check resulting data pattern */
 
@@ -695,7 +557,7 @@ static int is_good_config(struct usbtest_dev *tdev, int len)
 {
 	struct usb_config_descriptor	*config;
 
-	if (len < sizeof(*config))
+	if (len < sizeof *config)
 		return 0;
 	config = (struct usb_config_descriptor *) tdev->buf;
 
@@ -726,76 +588,6 @@ static int is_good_config(struct usbtest_dev *tdev, int len)
 		return 1;
 	ERROR(tdev, "bogus config descriptor read size\n");
 	return 0;
-}
-
-static int is_good_ext(struct usbtest_dev *tdev, u8 *buf)
-{
-	struct usb_ext_cap_descriptor *ext;
-	u32 attr;
-
-	ext = (struct usb_ext_cap_descriptor *) buf;
-
-	if (ext->bLength != USB_DT_USB_EXT_CAP_SIZE) {
-		ERROR(tdev, "bogus usb 2.0 extension descriptor length\n");
-		return 0;
-	}
-
-	attr = le32_to_cpu(ext->bmAttributes);
-	/* bits[1:15] is used and others are reserved */
-	if (attr & ~0xfffe) {	/* reserved == 0 */
-		ERROR(tdev, "reserved bits set\n");
-		return 0;
-	}
-
-	return 1;
-}
-
-static int is_good_ss_cap(struct usbtest_dev *tdev, u8 *buf)
-{
-	struct usb_ss_cap_descriptor *ss;
-
-	ss = (struct usb_ss_cap_descriptor *) buf;
-
-	if (ss->bLength != USB_DT_USB_SS_CAP_SIZE) {
-		ERROR(tdev, "bogus superspeed device capability descriptor length\n");
-		return 0;
-	}
-
-	/*
-	 * only bit[1] of bmAttributes is used for LTM and others are
-	 * reserved
-	 */
-	if (ss->bmAttributes & ~0x02) {	/* reserved == 0 */
-		ERROR(tdev, "reserved bits set in bmAttributes\n");
-		return 0;
-	}
-
-	/* bits[0:3] of wSpeedSupported is used and others are reserved */
-	if (le16_to_cpu(ss->wSpeedSupported) & ~0x0f) {	/* reserved == 0 */
-		ERROR(tdev, "reserved bits set in wSpeedSupported\n");
-		return 0;
-	}
-
-	return 1;
-}
-
-static int is_good_con_id(struct usbtest_dev *tdev, u8 *buf)
-{
-	struct usb_ss_container_id_descriptor *con_id;
-
-	con_id = (struct usb_ss_container_id_descriptor *) buf;
-
-	if (con_id->bLength != USB_DT_USB_SS_CONTN_ID_SIZE) {
-		ERROR(tdev, "bogus container id descriptor length\n");
-		return 0;
-	}
-
-	if (con_id->bReserved) {	/* reserved == 0 */
-		ERROR(tdev, "reserved bits set\n");
-		return 0;
-	}
-
-	return 1;
 }
 
 /* sanity test for standard requests working with usb_control_mesg() and some
@@ -875,94 +667,10 @@ static int ch9_postconfig(struct usbtest_dev *dev)
 
 	/* there's always [9.4.3] a device descriptor [9.6.1] */
 	retval = usb_get_descriptor(udev, USB_DT_DEVICE, 0,
-			dev->buf, sizeof(udev->descriptor));
-	if (retval != sizeof(udev->descriptor)) {
+			dev->buf, sizeof udev->descriptor);
+	if (retval != sizeof udev->descriptor) {
 		dev_err(&iface->dev, "dev descriptor --> %d\n", retval);
 		return (retval < 0) ? retval : -EDOM;
-	}
-
-	/*
-	 * there's always [9.4.3] a bos device descriptor [9.6.2] in USB
-	 * 3.0 spec
-	 */
-	if (le16_to_cpu(udev->descriptor.bcdUSB) >= 0x0210) {
-		struct usb_bos_descriptor *bos = NULL;
-		struct usb_dev_cap_header *header = NULL;
-		unsigned total, num, length;
-		u8 *buf;
-
-		retval = usb_get_descriptor(udev, USB_DT_BOS, 0, dev->buf,
-				sizeof(*udev->bos->desc));
-		if (retval != sizeof(*udev->bos->desc)) {
-			dev_err(&iface->dev, "bos descriptor --> %d\n", retval);
-			return (retval < 0) ? retval : -EDOM;
-		}
-
-		bos = (struct usb_bos_descriptor *)dev->buf;
-		total = le16_to_cpu(bos->wTotalLength);
-		num = bos->bNumDeviceCaps;
-
-		if (total > TBUF_SIZE)
-			total = TBUF_SIZE;
-
-		/*
-		 * get generic device-level capability descriptors [9.6.2]
-		 * in USB 3.0 spec
-		 */
-		retval = usb_get_descriptor(udev, USB_DT_BOS, 0, dev->buf,
-				total);
-		if (retval != total) {
-			dev_err(&iface->dev, "bos descriptor set --> %d\n",
-					retval);
-			return (retval < 0) ? retval : -EDOM;
-		}
-
-		length = sizeof(*udev->bos->desc);
-		buf = dev->buf;
-		for (i = 0; i < num; i++) {
-			buf += length;
-			if (buf + sizeof(struct usb_dev_cap_header) >
-					dev->buf + total)
-				break;
-
-			header = (struct usb_dev_cap_header *)buf;
-			length = header->bLength;
-
-			if (header->bDescriptorType !=
-					USB_DT_DEVICE_CAPABILITY) {
-				dev_warn(&udev->dev, "not device capability descriptor, skip\n");
-				continue;
-			}
-
-			switch (header->bDevCapabilityType) {
-			case USB_CAP_TYPE_EXT:
-				if (buf + USB_DT_USB_EXT_CAP_SIZE >
-						dev->buf + total ||
-						!is_good_ext(dev, buf)) {
-					dev_err(&iface->dev, "bogus usb 2.0 extension descriptor\n");
-					return -EDOM;
-				}
-				break;
-			case USB_SS_CAP_TYPE:
-				if (buf + USB_DT_USB_SS_CAP_SIZE >
-						dev->buf + total ||
-						!is_good_ss_cap(dev, buf)) {
-					dev_err(&iface->dev, "bogus superspeed device capability descriptor\n");
-					return -EDOM;
-				}
-				break;
-			case CONTAINER_ID_TYPE:
-				if (buf + USB_DT_USB_SS_CONTN_ID_SIZE >
-						dev->buf + total ||
-						!is_good_con_id(dev, buf)) {
-					dev_err(&iface->dev, "bogus container id descriptor\n");
-					return -EDOM;
-				}
-				break;
-			default:
-				break;
-			}
-		}
 	}
 
 	/* there's always [9.4.3] at least one config descriptor [9.6.3] */
@@ -1023,9 +731,9 @@ static int ch9_postconfig(struct usbtest_dev *dev)
 
 	/* [9.4.5] get_status always works */
 	retval = usb_get_status(udev, USB_RECIP_DEVICE, 0, dev->buf);
-	if (retval) {
+	if (retval != 2) {
 		dev_err(&iface->dev, "get dev status --> %d\n", retval);
-		return retval;
+		return (retval < 0) ? retval : -EDOM;
 	}
 
 	/* FIXME configuration.bmAttributes says if we could try to set/clear
@@ -1034,9 +742,9 @@ static int ch9_postconfig(struct usbtest_dev *dev)
 
 	retval = usb_get_status(udev, USB_RECIP_INTERFACE,
 			iface->altsetting[0].desc.bInterfaceNumber, dev->buf);
-	if (retval) {
+	if (retval != 2) {
 		dev_err(&iface->dev, "get interface status --> %d\n", retval);
-		return retval;
+		return (retval < 0) ? retval : -EDOM;
 	}
 	/* FIXME get status for each endpoint in the interface */
 
@@ -1062,11 +770,11 @@ struct ctrl_ctx {
 	unsigned		pending;
 	int			status;
 	struct urb		**urb;
-	struct usbtest_param_32	*param;
+	struct usbtest_param	*param;
 	int			last;
 };
 
-#define NUM_SUBCASES	16		/* how many test subcases here? */
+#define NUM_SUBCASES	15		/* how many test subcases here? */
 
 struct subcase {
 	struct usb_ctrlrequest	setup;
@@ -1187,15 +895,12 @@ error:
 }
 
 static int
-test_ctrl_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param)
+test_ctrl_queue(struct usbtest_dev *dev, struct usbtest_param *param)
 {
 	struct usb_device	*udev = testdev_to_usbdev(dev);
 	struct urb		**urb;
 	struct ctrl_ctx		context;
 	int			i;
-
-	if (param->sglen == 0 || param->iterations > UINT_MAX / param->sglen)
-		return -EOPNOTSUPP;
 
 	spin_lock_init(&context.lock);
 	context.dev = dev;
@@ -1230,7 +935,7 @@ test_ctrl_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param)
 		 * device, but some are chosen to trigger protocol stalls
 		 * or short reads.
 		 */
-		memset(&req, 0, sizeof(req));
+		memset(&req, 0, sizeof req);
 		req.bRequest = USB_REQ_GET_DESCRIPTOR;
 		req.bRequestType = USB_DIR_IN|USB_RECIP_DEVICE;
 
@@ -1318,18 +1023,13 @@ test_ctrl_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param)
 		case 13:	/* short read, resembling case 10 */
 			req.wValue = cpu_to_le16((USB_DT_CONFIG << 8) | 0);
 			/* last data packet "should" be DATA1, not DATA0 */
-			if (udev->speed == USB_SPEED_SUPER)
-				len = 1024 - 512;
-			else
-				len = 1024 - udev->descriptor.bMaxPacketSize0;
+			len = 1024 - udev->descriptor.bMaxPacketSize0;
 			expected = -EREMOTEIO;
 			break;
 		case 14:	/* short read; try to fill the last packet */
 			req.wValue = cpu_to_le16((USB_DT_DEVICE << 8) | 0);
 			/* device descriptor size == 18 bytes */
 			len = udev->descriptor.bMaxPacketSize0;
-			if (udev->speed == USB_SPEED_SUPER)
-				len = 512;
 			switch (len) {
 			case 8:
 				len = 24;
@@ -1340,26 +1040,17 @@ test_ctrl_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param)
 			}
 			expected = -EREMOTEIO;
 			break;
-		case 15:
-			req.wValue = cpu_to_le16(USB_DT_BOS << 8);
-			if (udev->bos)
-				len = le16_to_cpu(udev->bos->desc->wTotalLength);
-			else
-				len = sizeof(struct usb_bos_descriptor);
-			if (le16_to_cpu(udev->descriptor.bcdUSB) < 0x0201)
-				expected = -EPIPE;
-			break;
 		default:
 			ERROR(dev, "bogus number of ctrl queue testcases!\n");
 			context.status = -EINVAL;
 			goto cleanup;
 		}
 		req.wLength = cpu_to_le16(len);
-		urb[i] = u = simple_alloc_urb(udev, pipe, len, 0);
+		urb[i] = u = simple_alloc_urb(udev, pipe, len);
 		if (!u)
 			goto cleanup;
 
-		reqp = kmalloc(sizeof(*reqp), GFP_KERNEL);
+		reqp = kmalloc(sizeof *reqp, GFP_KERNEL);
 		if (!reqp)
 			goto cleanup;
 		reqp->setup = req;
@@ -1428,16 +1119,11 @@ static int unlink1(struct usbtest_dev *dev, int pipe, int size, int async)
 	int			retval = 0;
 
 	init_completion(&completion);
-	urb = simple_alloc_urb(testdev_to_usbdev(dev), pipe, size, 0);
+	urb = simple_alloc_urb(testdev_to_usbdev(dev), pipe, size);
 	if (!urb)
 		return -ENOMEM;
 	urb->context = &completion;
 	urb->complete = unlink1_callback;
-
-	if (usb_pipeout(urb->pipe)) {
-		simple_fill_buf(urb);
-		urb->transfer_flags |= URB_ZERO_PACKET;
-	}
 
 	/* keep the endpoint busy.  there are lots of hc/hcd-internal
 	 * states, and testing should get to all of them over time.
@@ -1458,9 +1144,6 @@ static int unlink1(struct usbtest_dev *dev, int pipe, int size, int async)
 	if (async) {
 		while (!completion_done(&completion)) {
 			retval = usb_unlink_urb(urb);
-
-			if (retval == 0 && usb_pipein(urb->pipe))
-				retval = simple_check_buf(dev, urb);
 
 			switch (retval) {
 			case -EBUSY:
@@ -1512,109 +1195,6 @@ static int unlink_simple(struct usbtest_dev *dev, int pipe, int len)
 
 /*-------------------------------------------------------------------------*/
 
-struct queued_ctx {
-	struct completion	complete;
-	atomic_t		pending;
-	unsigned		num;
-	int			status;
-	struct urb		**urbs;
-};
-
-static void unlink_queued_callback(struct urb *urb)
-{
-	int			status = urb->status;
-	struct queued_ctx	*ctx = urb->context;
-
-	if (ctx->status)
-		goto done;
-	if (urb == ctx->urbs[ctx->num - 4] || urb == ctx->urbs[ctx->num - 2]) {
-		if (status == -ECONNRESET)
-			goto done;
-		/* What error should we report if the URB completed normally? */
-	}
-	if (status != 0)
-		ctx->status = status;
-
- done:
-	if (atomic_dec_and_test(&ctx->pending))
-		complete(&ctx->complete);
-}
-
-static int unlink_queued(struct usbtest_dev *dev, int pipe, unsigned num,
-		unsigned size)
-{
-	struct queued_ctx	ctx;
-	struct usb_device	*udev = testdev_to_usbdev(dev);
-	void			*buf;
-	dma_addr_t		buf_dma;
-	int			i;
-	int			retval = -ENOMEM;
-
-	init_completion(&ctx.complete);
-	atomic_set(&ctx.pending, 1);	/* One more than the actual value */
-	ctx.num = num;
-	ctx.status = 0;
-
-	buf = usb_alloc_coherent(udev, size, GFP_KERNEL, &buf_dma);
-	if (!buf)
-		return retval;
-	memset(buf, 0, size);
-
-	/* Allocate and init the urbs we'll queue */
-	ctx.urbs = kcalloc(num, sizeof(struct urb *), GFP_KERNEL);
-	if (!ctx.urbs)
-		goto free_buf;
-	for (i = 0; i < num; i++) {
-		ctx.urbs[i] = usb_alloc_urb(0, GFP_KERNEL);
-		if (!ctx.urbs[i])
-			goto free_urbs;
-		usb_fill_bulk_urb(ctx.urbs[i], udev, pipe, buf, size,
-				unlink_queued_callback, &ctx);
-		ctx.urbs[i]->transfer_dma = buf_dma;
-		ctx.urbs[i]->transfer_flags = URB_NO_TRANSFER_DMA_MAP;
-
-		if (usb_pipeout(ctx.urbs[i]->pipe)) {
-			simple_fill_buf(ctx.urbs[i]);
-			ctx.urbs[i]->transfer_flags |= URB_ZERO_PACKET;
-		}
-	}
-
-	/* Submit all the URBs and then unlink URBs num - 4 and num - 2. */
-	for (i = 0; i < num; i++) {
-		atomic_inc(&ctx.pending);
-		retval = usb_submit_urb(ctx.urbs[i], GFP_KERNEL);
-		if (retval != 0) {
-			dev_err(&dev->intf->dev, "submit urbs[%d] fail %d\n",
-					i, retval);
-			atomic_dec(&ctx.pending);
-			ctx.status = retval;
-			break;
-		}
-	}
-	if (i == num) {
-		usb_unlink_urb(ctx.urbs[num - 4]);
-		usb_unlink_urb(ctx.urbs[num - 2]);
-	} else {
-		while (--i >= 0)
-			usb_unlink_urb(ctx.urbs[i]);
-	}
-
-	if (atomic_dec_and_test(&ctx.pending))		/* The extra count */
-		complete(&ctx.complete);
-	wait_for_completion(&ctx.complete);
-	retval = ctx.status;
-
- free_urbs:
-	for (i = 0; i < num; i++)
-		usb_free_urb(ctx.urbs[i]);
-	kfree(ctx.urbs);
- free_buf:
-	usb_free_coherent(udev, size, buf, buf_dma);
-	return retval;
-}
-
-/*-------------------------------------------------------------------------*/
-
 static int verify_not_halted(struct usbtest_dev *tdev, int ep, struct urb *urb)
 {
 	int	retval;
@@ -1649,6 +1229,7 @@ static int verify_halted(struct usbtest_dev *tdev, int ep, struct urb *urb)
 				ep, retval);
 		return retval;
 	}
+	le16_to_cpus(&status);
 	if (status != 1) {
 		ERROR(tdev, "ep %02x bogus status: %04x != 1\n", ep, status);
 		return -EINVAL;
@@ -1681,17 +1262,8 @@ static int test_halt(struct usbtest_dev *tdev, int ep, struct urb *urb)
 		return retval;
 	}
 	retval = verify_halted(tdev, ep, urb);
-	if (retval < 0) {
-		int ret;
-
-		/* clear halt anyways, else further tests will fail */
-		ret = usb_clear_halt(urb->dev, urb->pipe);
-		if (ret)
-			ERROR(tdev, "ep %02x couldn't clear halt, %d\n",
-			      ep, ret);
-
+	if (retval < 0)
 		return retval;
-	}
 
 	/* clear halt (tests API + protocol), verify it worked */
 	retval = usb_clear_halt(urb->dev, urb->pipe);
@@ -1710,15 +1282,11 @@ static int test_halt(struct usbtest_dev *tdev, int ep, struct urb *urb)
 
 static int halt_simple(struct usbtest_dev *dev)
 {
-	int			ep;
-	int			retval = 0;
-	struct urb		*urb;
-	struct usb_device	*udev = testdev_to_usbdev(dev);
+	int		ep;
+	int		retval = 0;
+	struct urb	*urb;
 
-	if (udev->speed == USB_SPEED_SUPER)
-		urb = simple_alloc_urb(udev, 0, 1024, 0);
-	else
-		urb = simple_alloc_urb(udev, 0, 512, 0);
+	urb = simple_alloc_urb(testdev_to_usbdev(dev), 0, 512);
 	if (urb == NULL)
 		return -ENOMEM;
 
@@ -1777,7 +1345,7 @@ static int ctrl_out(struct usbtest_dev *dev,
 	for (i = 0; i < count; i++) {
 		/* write patterned data */
 		for (j = 0; j < len; j++)
-			buf[j] = (u8)(i + j);
+			buf[j] = i + j;
 		retval = usb_control_msg(udev, usb_sndctrlpipe(udev, 0),
 				0x5b, USB_DIR_OUT|USB_TYPE_VENDOR,
 				0, 0, buf, len, USB_CTRL_SET_TIMEOUT);
@@ -1807,9 +1375,9 @@ static int ctrl_out(struct usbtest_dev *dev,
 
 		/* fail if we can't verify */
 		for (j = 0; j < len; j++) {
-			if (buf[j] != (u8)(i + j)) {
+			if (buf[j] != (u8) (i + j)) {
 				ERROR(dev, "ctrl_out, byte %d is %d not %d\n",
-					j, buf[j], (u8)(i + j));
+					j, buf[j], (u8) i + j);
 				retval = -EBADMSG;
 				break;
 			}
@@ -1839,12 +1407,12 @@ static int ctrl_out(struct usbtest_dev *dev,
 
 /*-------------------------------------------------------------------------*/
 
-/* ISO/BULK tests ... mimics common usage
+/* ISO tests ... mimics common usage
  *  - buffer length is split into N packets (mostly maxpacket sized)
  *  - multi-buffers according to sglen
  */
 
-struct transfer_context {
+struct iso_context {
 	unsigned		count;
 	unsigned		pending;
 	spinlock_t		lock;
@@ -1853,12 +1421,11 @@ struct transfer_context {
 	unsigned long		errors;
 	unsigned long		packet_count;
 	struct usbtest_dev	*dev;
-	bool			is_iso;
 };
 
-static void complicated_callback(struct urb *urb)
+static void iso_callback(struct urb *urb)
 {
-	struct transfer_context	*ctx = urb->context;
+	struct iso_context	*ctx = urb->context;
 
 	spin_lock(&ctx->lock);
 	ctx->count--;
@@ -1867,7 +1434,7 @@ static void complicated_callback(struct urb *urb)
 	if (urb->error_count > 0)
 		ctx->errors += urb->error_count;
 	else if (urb->status != 0)
-		ctx->errors += (ctx->is_iso ? urb->number_of_packets : 1);
+		ctx->errors += urb->number_of_packets;
 	else if (urb->actual_length != urb->transfer_buffer_length)
 		ctx->errors++;
 	else if (check_guard_bytes(ctx->dev, urb) != 0)
@@ -1881,7 +1448,7 @@ static void complicated_callback(struct urb *urb)
 			goto done;
 		default:
 			dev_err(&ctx->dev->intf->dev,
-					"resubmit err %d\n",
+					"iso resubmit err %d\n",
 					status);
 			/* FALLTHROUGH */
 		case -ENODEV:			/* disconnected */
@@ -1895,7 +1462,7 @@ static void complicated_callback(struct urb *urb)
 	if (ctx->pending == 0) {
 		if (ctx->errors)
 			dev_err(&ctx->dev->intf->dev,
-				"during the test, %lu errors out of %lu\n",
+				"iso test, %lu errors out of %lu\n",
 				ctx->errors, ctx->packet_count);
 		complete(&ctx->done);
 	}
@@ -1916,8 +1483,8 @@ static struct urb *iso_alloc_urb(
 
 	if (bytes < 0 || !desc)
 		return NULL;
-	maxp = 0x7ff & usb_endpoint_maxp(desc);
-	maxp *= 1 + (0x3 & (usb_endpoint_maxp(desc) >> 11));
+	maxp = 0x7ff & le16_to_cpu(desc->wMaxPacketSize);
+	maxp *= 1 + (0x3 & (le16_to_cpu(desc->wMaxPacketSize) >> 11));
 	packets = DIV_ROUND_UP(bytes, maxp);
 
 	urb = usb_alloc_urb(packets, GFP_KERNEL);
@@ -1954,7 +1521,7 @@ static struct urb *iso_alloc_urb(
 		urb->iso_frame_desc[i].offset = maxp * i;
 	}
 
-	urb->complete = complicated_callback;
+	urb->complete = iso_callback;
 	/* urb->context = SET BY CALLER */
 	urb->interval = 1 << (desc->bInterval - 1);
 	urb->transfer_flags = URB_ISO_ASAP | URB_NO_TRANSFER_DMA_MAP;
@@ -1962,33 +1529,36 @@ static struct urb *iso_alloc_urb(
 }
 
 static int
-test_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param,
+test_iso_queue(struct usbtest_dev *dev, struct usbtest_param *param,
 		int pipe, struct usb_endpoint_descriptor *desc, unsigned offset)
 {
-	struct transfer_context	context;
+	struct iso_context	context;
 	struct usb_device	*udev;
 	unsigned		i;
 	unsigned long		packets = 0;
 	int			status = 0;
-	struct urb		*urbs[param->sglen];
+	struct urb		*urbs[10];	/* FIXME no limit */
 
-	memset(&context, 0, sizeof(context));
+	if (param->sglen > 10)
+		return -EDOM;
+
+	memset(&context, 0, sizeof context);
 	context.count = param->iterations * param->sglen;
 	context.dev = dev;
-	context.is_iso = !!desc;
 	init_completion(&context.done);
 	spin_lock_init(&context.lock);
 
+	memset(urbs, 0, sizeof urbs);
 	udev = testdev_to_usbdev(dev);
+	dev_info(&dev->intf->dev,
+		"... iso period %d %sframes, wMaxPacket %04x\n",
+		1 << (desc->bInterval - 1),
+		(udev->speed == USB_SPEED_HIGH) ? "micro" : "",
+		le16_to_cpu(desc->wMaxPacketSize));
 
 	for (i = 0; i < param->sglen; i++) {
-		if (context.is_iso)
-			urbs[i] = iso_alloc_urb(udev, pipe, desc,
+		urbs[i] = iso_alloc_urb(udev, pipe, desc,
 					param->length, offset);
-		else
-			urbs[i] = complicated_alloc_urb(udev, pipe,
-					param->length, 0);
-
 		if (!urbs[i]) {
 			status = -ENOMEM;
 			goto fail;
@@ -1997,21 +1567,11 @@ test_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param,
 		urbs[i]->context = &context;
 	}
 	packets *= param->iterations;
-
-	if (context.is_iso) {
-		dev_info(&dev->intf->dev,
-			"iso period %d %sframes, wMaxPacket %d, transactions: %d\n",
-			1 << (desc->bInterval - 1),
-			(udev->speed == USB_SPEED_HIGH) ? "micro" : "",
-			usb_endpoint_maxp(desc) & 0x7ff,
-			1 + (0x3 & (usb_endpoint_maxp(desc) >> 11)));
-
-		dev_info(&dev->intf->dev,
-			"total %lu msec (%lu packets)\n",
-			(packets * (1 << (desc->bInterval - 1)))
-				/ ((udev->speed == USB_SPEED_HIGH) ? 8 : 1),
-			packets);
-	}
+	dev_info(&dev->intf->dev,
+		"... total %lu msec (%lu packets)\n",
+		(packets * (1 << (desc->bInterval - 1)))
+			/ ((udev->speed == USB_SPEED_HIGH) ? 8 : 1),
+		packets);
 
 	spin_lock_irq(&context.lock);
 	for (i = 0; i < param->sglen; i++) {
@@ -2048,8 +1608,7 @@ test_queue(struct usbtest_dev *dev, struct usbtest_param_32 *param,
 		;
 	else if (context.submit_error)
 		status = -EACCES;
-	else if (context.errors >
-			(context.is_iso ? context.packet_count / 10 : 0))
+	else if (context.errors > context.packet_count / 10)
 		status = -EIO;
 	return status;
 
@@ -2070,8 +1629,8 @@ static int test_unaligned_bulk(
 	const char *label)
 {
 	int retval;
-	struct urb *urb = usbtest_alloc_urb(testdev_to_usbdev(tdev),
-			pipe, length, transfer_flags, 1, 0, simple_callback);
+	struct urb *urb = usbtest_alloc_urb(
+		testdev_to_usbdev(tdev), pipe, length, transfer_flags, 1);
 
 	if (!urb)
 		return -ENOMEM;
@@ -2081,20 +1640,79 @@ static int test_unaligned_bulk(
 	return retval;
 }
 
-/* Run tests. */
+/*-------------------------------------------------------------------------*/
+
+/* We only have this one interface to user space, through usbfs.
+ * User mode code can scan usbfs to find N different devices (maybe on
+ * different busses) to use when testing, and allocate one thread per
+ * test.  So discovery is simplified, and we have no device naming issues.
+ *
+ * Don't use these only as stress/load tests.  Use them along with with
+ * other USB bus activity:  plugging, unplugging, mousing, mp3 playback,
+ * video capture, and so on.  Run different tests at different times, in
+ * different sequences.  Nothing here should interact with other devices,
+ * except indirectly by consuming USB bandwidth and CPU resources for test
+ * threads and request completion.  But the only way to know that for sure
+ * is to test when HC queues are in use by many devices.
+ *
+ * WARNING:  Because usbfs grabs udev->dev.sem before calling this ioctl(),
+ * it locks out usbcore in certain code paths.  Notably, if you disconnect
+ * the device-under-test, khubd will wait block forever waiting for the
+ * ioctl to complete ... so that usb_disconnect() can abort the pending
+ * urbs and then call usbtest_disconnect().  To abort a test, you're best
+ * off just killing the userspace task and waiting for it to exit.
+ */
+
+/* No BKL needed */
 static int
-usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
+usbtest_ioctl(struct usb_interface *intf, unsigned int code, void *buf)
 {
 	struct usbtest_dev	*dev = usb_get_intfdata(intf);
 	struct usb_device	*udev = testdev_to_usbdev(dev);
+	struct usbtest_param	*param = buf;
+	int			retval = -EOPNOTSUPP;
 	struct urb		*urb;
 	struct scatterlist	*sg;
 	struct usb_sg_request	req;
+	struct timeval		start;
 	unsigned		i;
-	int	retval = -EOPNOTSUPP;
+
+	/* FIXME USBDEVFS_CONNECTINFO doesn't say how fast the device is. */
+
+	pattern = mod_pattern;
+
+	if (code != USBTEST_REQUEST)
+		return -EOPNOTSUPP;
 
 	if (param->iterations <= 0)
 		return -EINVAL;
+
+	if (mutex_lock_interruptible(&dev->lock))
+		return -ERESTARTSYS;
+
+	/* FIXME: What if a system sleep starts while a test is running? */
+
+	/* some devices, like ez-usb default devices, need a non-default
+	 * altsetting to have any active endpoints.  some tests change
+	 * altsettings; force a default so most tests don't need to check.
+	 */
+	if (dev->info->alt >= 0) {
+		int	res;
+
+		if (intf->altsetting->desc.bInterfaceNumber) {
+			mutex_unlock(&dev->lock);
+			return -ENODEV;
+		}
+		res = set_altsetting(dev, dev->info->alt);
+		if (res) {
+			dev_err(&intf->dev,
+					"set altsetting to %d failed, %d\n",
+					dev->info->alt, res);
+			mutex_unlock(&dev->lock);
+			return res;
+		}
+	}
+
 	/*
 	 * Just a bunch of test cases that every HCD is expected to handle.
 	 *
@@ -2104,6 +1722,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 	 * FIXME add more tests!  cancel requests, verify the data, control
 	 * queueing, concurrent read+write threads, and so on.
 	 */
+	do_gettimeofday(&start);
 	switch (param->test_num) {
 
 	case 0:
@@ -2118,7 +1737,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 		dev_info(&intf->dev,
 				"TEST 1:  write %d bytes %u times\n",
 				param->length, param->iterations);
-		urb = simple_alloc_urb(udev, dev->out_pipe, param->length, 0);
+		urb = simple_alloc_urb(udev, dev->out_pipe, param->length);
 		if (!urb) {
 			retval = -ENOMEM;
 			break;
@@ -2133,7 +1752,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 		dev_info(&intf->dev,
 				"TEST 2:  read %d bytes %u times\n",
 				param->length, param->iterations);
-		urb = simple_alloc_urb(udev, dev->in_pipe, param->length, 0);
+		urb = simple_alloc_urb(udev, dev->in_pipe, param->length);
 		if (!urb) {
 			retval = -ENOMEM;
 			break;
@@ -2148,7 +1767,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 		dev_info(&intf->dev,
 				"TEST 3:  write/%d 0..%d bytes %u times\n",
 				param->vary, param->length, param->iterations);
-		urb = simple_alloc_urb(udev, dev->out_pipe, param->length, 0);
+		urb = simple_alloc_urb(udev, dev->out_pipe, param->length);
 		if (!urb) {
 			retval = -ENOMEM;
 			break;
@@ -2164,7 +1783,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 		dev_info(&intf->dev,
 				"TEST 4:  read/%d 0..%d bytes %u times\n",
 				param->vary, param->length, param->iterations);
-		urb = simple_alloc_urb(udev, dev->in_pipe, param->length, 0);
+		urb = simple_alloc_urb(udev, dev->in_pipe, param->length);
 		if (!urb) {
 			retval = -ENOMEM;
 			break;
@@ -2183,8 +1802,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 			"TEST 5:  write %d sglists %d entries of %d bytes\n",
 				param->iterations,
 				param->sglen, param->length);
-		sg = alloc_sglist(param->sglen, param->length,
-				0, dev, dev->out_pipe);
+		sg = alloc_sglist(param->sglen, param->length, 0);
 		if (!sg) {
 			retval = -ENOMEM;
 			break;
@@ -2202,8 +1820,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 			"TEST 6:  read %d sglists %d entries of %d bytes\n",
 				param->iterations,
 				param->sglen, param->length);
-		sg = alloc_sglist(param->sglen, param->length,
-				0, dev, dev->in_pipe);
+		sg = alloc_sglist(param->sglen, param->length, 0);
 		if (!sg) {
 			retval = -ENOMEM;
 			break;
@@ -2220,8 +1837,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 			"TEST 7:  write/%d %d sglists %d entries 0..%d bytes\n",
 				param->vary, param->iterations,
 				param->sglen, param->length);
-		sg = alloc_sglist(param->sglen, param->length,
-				param->vary, dev, dev->out_pipe);
+		sg = alloc_sglist(param->sglen, param->length, param->vary);
 		if (!sg) {
 			retval = -ENOMEM;
 			break;
@@ -2238,8 +1854,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 			"TEST 8:  read/%d %d sglists %d entries 0..%d bytes\n",
 				param->vary, param->iterations,
 				param->sglen, param->length);
-		sg = alloc_sglist(param->sglen, param->length,
-				param->vary, dev, dev->in_pipe);
+		sg = alloc_sglist(param->sglen, param->length, param->vary);
 		if (!sg) {
 			retval = -ENOMEM;
 			break;
@@ -2265,6 +1880,8 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 
 	/* queued control messaging */
 	case 10:
+		if (param->sglen == 0)
+			break;
 		retval = 0;
 		dev_info(&intf->dev,
 				"TEST 10:  queue %d control calls, %d times\n",
@@ -2336,7 +1953,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 				param->iterations,
 				param->sglen, param->length);
 		/* FIRMWARE:  iso sink */
-		retval = test_queue(dev, param,
+		retval = test_iso_queue(dev, param,
 				dev->out_iso_pipe, dev->iso_out, 0);
 		break;
 
@@ -2349,9 +1966,11 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 				param->iterations,
 				param->sglen, param->length);
 		/* FIRMWARE:  iso source */
-		retval = test_queue(dev, param,
+		retval = test_iso_queue(dev, param,
 				dev->in_iso_pipe, dev->iso_in, 0);
 		break;
+
+	/* FIXME unlink from queue (ring with N urbs) */
 
 	/* FIXME scatterlist cancel (needs helper thread) */
 
@@ -2430,7 +2049,7 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 			"TEST 22:  write %d iso odd, %d entries of %d bytes\n",
 				param->iterations,
 				param->sglen, param->length);
-		retval = test_queue(dev, param,
+		retval = test_iso_queue(dev, param,
 				dev->out_iso_pipe, dev->iso_out, 1);
 		break;
 
@@ -2441,193 +2060,18 @@ usbtest_do_ioctl(struct usb_interface *intf, struct usbtest_param_32 *param)
 			"TEST 23:  read %d iso odd, %d entries of %d bytes\n",
 				param->iterations,
 				param->sglen, param->length);
-		retval = test_queue(dev, param,
+		retval = test_iso_queue(dev, param,
 				dev->in_iso_pipe, dev->iso_in, 1);
 		break;
 
-	/* unlink URBs from a bulk-OUT queue */
-	case 24:
-		if (dev->out_pipe == 0 || !param->length || param->sglen < 4)
-			break;
-		retval = 0;
-		dev_info(&intf->dev, "TEST 24:  unlink from %d queues of "
-				"%d %d-byte writes\n",
-				param->iterations, param->sglen, param->length);
-		for (i = param->iterations; retval == 0 && i > 0; --i) {
-			retval = unlink_queued(dev, dev->out_pipe,
-						param->sglen, param->length);
-			if (retval) {
-				dev_err(&intf->dev,
-					"unlink queued writes failed %d, "
-					"iterations left %d\n", retval, i);
-				break;
-			}
-		}
-		break;
-
-	/* Simple non-queued interrupt I/O tests */
-	case 25:
-		if (dev->out_int_pipe == 0)
-			break;
-		dev_info(&intf->dev,
-				"TEST 25: write %d bytes %u times\n",
-				param->length, param->iterations);
-		urb = simple_alloc_urb(udev, dev->out_int_pipe, param->length,
-				dev->int_out->bInterval);
-		if (!urb) {
-			retval = -ENOMEM;
-			break;
-		}
-		/* FIRMWARE: interrupt sink (maybe accepts short writes) */
-		retval = simple_io(dev, urb, param->iterations, 0, 0, "test25");
-		simple_free_urb(urb);
-		break;
-	case 26:
-		if (dev->in_int_pipe == 0)
-			break;
-		dev_info(&intf->dev,
-				"TEST 26: read %d bytes %u times\n",
-				param->length, param->iterations);
-		urb = simple_alloc_urb(udev, dev->in_int_pipe, param->length,
-				dev->int_in->bInterval);
-		if (!urb) {
-			retval = -ENOMEM;
-			break;
-		}
-		/* FIRMWARE: interrupt source (maybe generates short writes) */
-		retval = simple_io(dev, urb, param->iterations, 0, 0, "test26");
-		simple_free_urb(urb);
-		break;
-	case 27:
-		/* We do performance test, so ignore data compare */
-		if (dev->out_pipe == 0 || param->sglen == 0 || pattern != 0)
-			break;
-		dev_info(&intf->dev,
-			"TEST 27: bulk write %dMbytes\n", (param->iterations *
-			param->sglen * param->length) / (1024 * 1024));
-		retval = test_queue(dev, param,
-				dev->out_pipe, NULL, 0);
-		break;
-	case 28:
-		if (dev->in_pipe == 0 || param->sglen == 0 || pattern != 0)
-			break;
-		dev_info(&intf->dev,
-			"TEST 28: bulk read %dMbytes\n", (param->iterations *
-			param->sglen * param->length) / (1024 * 1024));
-		retval = test_queue(dev, param,
-				dev->in_pipe, NULL, 0);
-		break;
 	}
-	return retval;
-}
-
-/*-------------------------------------------------------------------------*/
-
-/* We only have this one interface to user space, through usbfs.
- * User mode code can scan usbfs to find N different devices (maybe on
- * different busses) to use when testing, and allocate one thread per
- * test.  So discovery is simplified, and we have no device naming issues.
- *
- * Don't use these only as stress/load tests.  Use them along with with
- * other USB bus activity:  plugging, unplugging, mousing, mp3 playback,
- * video capture, and so on.  Run different tests at different times, in
- * different sequences.  Nothing here should interact with other devices,
- * except indirectly by consuming USB bandwidth and CPU resources for test
- * threads and request completion.  But the only way to know that for sure
- * is to test when HC queues are in use by many devices.
- *
- * WARNING:  Because usbfs grabs udev->dev.sem before calling this ioctl(),
- * it locks out usbcore in certain code paths.  Notably, if you disconnect
- * the device-under-test, hub_wq will wait block forever waiting for the
- * ioctl to complete ... so that usb_disconnect() can abort the pending
- * urbs and then call usbtest_disconnect().  To abort a test, you're best
- * off just killing the userspace task and waiting for it to exit.
- */
-
-static int
-usbtest_ioctl(struct usb_interface *intf, unsigned int code, void *buf)
-{
-
-	struct usbtest_dev	*dev = usb_get_intfdata(intf);
-	struct usbtest_param_64 *param_64 = buf;
-	struct usbtest_param_32 temp;
-	struct usbtest_param_32 *param_32 = buf;
-	struct timespec64 start;
-	struct timespec64 end;
-	struct timespec64 duration;
-	int retval = -EOPNOTSUPP;
-
-	/* FIXME USBDEVFS_CONNECTINFO doesn't say how fast the device is. */
-
-	pattern = mod_pattern;
-
-	if (mutex_lock_interruptible(&dev->lock))
-		return -ERESTARTSYS;
-
-	/* FIXME: What if a system sleep starts while a test is running? */
-
-	/* some devices, like ez-usb default devices, need a non-default
-	 * altsetting to have any active endpoints.  some tests change
-	 * altsettings; force a default so most tests don't need to check.
-	 */
-	if (dev->info->alt >= 0) {
-		if (intf->altsetting->desc.bInterfaceNumber) {
-			retval = -ENODEV;
-			goto free_mutex;
-		}
-		retval = set_altsetting(dev, dev->info->alt);
-		if (retval) {
-			dev_err(&intf->dev,
-					"set altsetting to %d failed, %d\n",
-					dev->info->alt, retval);
-			goto free_mutex;
-		}
+	do_gettimeofday(&param->duration);
+	param->duration.tv_sec -= start.tv_sec;
+	param->duration.tv_usec -= start.tv_usec;
+	if (param->duration.tv_usec < 0) {
+		param->duration.tv_usec += 1000 * 1000;
+		param->duration.tv_sec -= 1;
 	}
-
-	switch (code) {
-	case USBTEST_REQUEST_64:
-		temp.test_num = param_64->test_num;
-		temp.iterations = param_64->iterations;
-		temp.length = param_64->length;
-		temp.sglen = param_64->sglen;
-		temp.vary = param_64->vary;
-		param_32 = &temp;
-		break;
-
-	case USBTEST_REQUEST_32:
-		break;
-
-	default:
-		retval = -EOPNOTSUPP;
-		goto free_mutex;
-	}
-
-	ktime_get_ts64(&start);
-
-	retval = usbtest_do_ioctl(intf, param_32);
-	if (retval < 0)
-		goto free_mutex;
-
-	ktime_get_ts64(&end);
-
-	duration = timespec64_sub(end, start);
-
-	temp.duration_sec = duration.tv_sec;
-	temp.duration_usec = duration.tv_nsec/NSEC_PER_USEC;
-
-	switch (code) {
-	case USBTEST_REQUEST_32:
-		param_32->duration_sec = temp.duration_sec;
-		param_32->duration_usec = temp.duration_usec;
-		break;
-
-	case USBTEST_REQUEST_64:
-		param_64->duration_sec = temp.duration_sec;
-		param_64->duration_usec = temp.duration_usec;
-		break;
-	}
-
-free_mutex:
 	mutex_unlock(&dev->lock);
 	return retval;
 }
@@ -2656,7 +2100,6 @@ usbtest_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	struct usbtest_info	*info;
 	char			*rtest, *wtest;
 	char			*irtest, *iwtest;
-	char			*intrtest, *intwtest;
 
 	udev = interface_to_usbdev(intf);
 
@@ -2697,7 +2140,6 @@ usbtest_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	 */
 	rtest = wtest = "";
 	irtest = iwtest = "";
-	intrtest = intwtest = "";
 	if (force_interrupt || udev->speed == USB_SPEED_LOW) {
 		if (info->ep_in) {
 			dev->in_pipe = usb_rcvintpipe(udev, info->ep_in);
@@ -2708,15 +2150,13 @@ usbtest_probe(struct usb_interface *intf, const struct usb_device_id *id)
 			wtest = " intr-out";
 		}
 	} else {
-		if (override_alt >= 0 || info->autoconf) {
+		if (info->autoconf) {
 			int status;
 
 			status = get_endpoints(dev, intf);
 			if (status < 0) {
 				WARNING(dev, "couldn't get endpoints, %d\n",
 						status);
-				kfree(dev->buf);
-				kfree(dev);
 				return status;
 			}
 			/* may find bulk or ISO pipes */
@@ -2736,20 +2176,29 @@ usbtest_probe(struct usb_interface *intf, const struct usb_device_id *id)
 			irtest = " iso-in";
 		if (dev->out_iso_pipe)
 			iwtest = " iso-out";
-		if (dev->in_int_pipe)
-			intrtest = " int-in";
-		if (dev->out_int_pipe)
-			intwtest = " int-out";
 	}
 
 	usb_set_intfdata(intf, dev);
 	dev_info(&intf->dev, "%s\n", info->name);
-	dev_info(&intf->dev, "%s {control%s%s%s%s%s%s%s} tests%s\n",
-			usb_speed_string(udev->speed),
+	dev_info(&intf->dev, "%s speed {control%s%s%s%s%s} tests%s\n",
+			({ char *tmp;
+			switch (udev->speed) {
+			case USB_SPEED_LOW:
+				tmp = "low";
+				break;
+			case USB_SPEED_FULL:
+				tmp = "full";
+				break;
+			case USB_SPEED_HIGH:
+				tmp = "high";
+				break;
+			default:
+				tmp = "unknown";
+				break;
+			}; tmp; }),
 			info->ctrl_out ? " in/out" : "",
 			rtest, wtest,
 			irtest, iwtest,
-			intrtest, intwtest,
 			info->alt >= 0 ? " (+alt)" : "");
 	return 0;
 }
@@ -2771,7 +2220,6 @@ static void usbtest_disconnect(struct usb_interface *intf)
 
 	usb_set_intfdata(intf, NULL);
 	dev_dbg(&intf->dev, "disconnect\n");
-	kfree(dev->buf);
 	kfree(dev);
 }
 
@@ -2823,8 +2271,6 @@ static struct usbtest_info gz_info = {
 	.name		= "Linux gadget zero",
 	.autoconf	= 1,
 	.ctrl_out	= 1,
-	.iso		= 1,
-	.intr		= 1,
 	.alt		= 0,
 };
 

@@ -19,33 +19,36 @@ static struct kmem_cache *generic_ct_cache __read_mostly;
 struct generic_ct *
 generic_ct_create(void *ct_ptr, struct generic_ct_ops *ops, gfp_t gfp_mask)
 {
-	struct generic_ct *ct = kmem_cache_alloc(generic_ct_cache, gfp_mask);
+	struct generic_ct *ct;
 
-	if (!ct)
-		return NULL;
-
-	memset(ct, 0, sizeof(struct generic_ct));
-	ct->ct = ct_ptr;
-	ct->ops = ops;
-	return generic_ct_get(ct);
+    ct = kmem_cache_alloc(generic_ct_cache, gfp_mask);
+	if (ct) {
+	   memset(ct, 0, sizeof(struct generic_ct));
+	   ct->ct = ct_ptr;
+	   ct->ops = ops;
+	   return generic_ct_get(ct);
+    }
+	return 0;
 }
 EXPORT_SYMBOL(generic_ct_create);
 
 void generic_ct_destroy(struct generic_ct *ct)
 {
+	void (*destroy)(struct generic_ct *) = 0;
 	if (ct) {
-		if (ct->ops && ct->ops->destroy)
-			(*ct->ops->destroy)(ct);
-		WARN_ON(ct->ct);
-		kmem_cache_free(generic_ct_cache, ct);
-	}
+	   if (ct->ops) destroy = ct->ops->destroy;
+	   if (destroy) (*destroy)(ct);
+	   WARN_ON(ct->ct);
+	   kmem_cache_free(generic_ct_cache, ct);
+    }
 }
 EXPORT_SYMBOL(generic_ct_destroy);
 
 void __init generic_ct_init(void)
 {
 	generic_ct_cache = kmem_cache_create("generic_ct",
-	                                     sizeof(struct generic_ct),
-	                                     0, SLAB_HWCACHE_ALIGN|SLAB_PANIC,
-	                                     NULL);
+					                     sizeof(struct generic_ct),
+					                     0,
+					                     SLAB_HWCACHE_ALIGN|SLAB_PANIC,
+					                     NULL);
 }

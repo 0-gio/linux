@@ -279,7 +279,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     avmnet_linkstatus_t status;
-    uint16_t phyStatus, phyHwStatus, phyControl, phyResolve; 
+    uint32_t phyStatus, phyHwStatus, phyControl, phyResolve; 
     uint32_t sgmii_status;
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_DEBUG
     uint16_t irqStatus;

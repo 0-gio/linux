@@ -457,8 +457,8 @@ struct avm_pa_global {
    struct avm_pa_vpid        vpid_array[CONFIG_AVM_PA_MAX_VPID];
    struct avm_pa_session_list sess_list[AVM_PA_LIST_MAX];
    struct avm_pa_bsession    bsess_array[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_macaddr     macaddr_array[CONFIG_AVM_PA_MAX_SESSION];
-   struct avm_pa_macaddr    *macaddr_hash[CONFIG_AVM_PA_MAX_SESSION];
+   struct avm_pa_macaddr     macaddr_array[AVM_PA_MAX_MACADDR];
+   struct hlist_head         macaddr_hashtab[AVM_PA_MAX_MACADDR];
    struct avm_pa_stats       stats, stats_copy;
    struct hlist_head         egress_freelist;
    u32                       next_session_uniq_id;
@@ -1673,182 +1673,6 @@ pa_match_bridged(struct avm_pa_pkt_match *a1, struct avm_pa_pkt_match *a2)
    return pa_match_cmp(a1, p1 - a1->match, a2, p2 - a2->match) == 0;
 }
 
-static void pa_show_vlan_match(struct avm_pa_pkt_match *match,
-                               struct avm_pa_match_info *info,
-                               pa_fprintf fprintffunc, void *arg)
-{
-   hdrunion_t *hdr = NULL;
-
-   if (!info) {
-      info = pa_find_eth_match(match);
-      if (!info || (++info)->type != AVM_PA_VLAN)
-         return;
-   }
-
-   /* At this time, AVM_PA_OFFSET_NOT_SET is only possible for type == AVM_PA_VLAN.
-    * Do not use hdr in this case (it's NULL)! */
-   if (info->offset != AVM_PA_OFFSET_NOT_SET)
-      hdr = (hdrunion_t *) (HDRCOPY(match) + info->offset);
-   if (hdr) {
-      (*fprintffunc)(arg, "Vlan ID        : %d\n", VLAN_ID(&hdr->vlanh));
-      (*fprintffunc)(arg, "Vlan prio      : %u\n", VLAN_PRIO(&hdr->vlanh));
-      (*fprintffunc)(arg, "Vlan proto     : 0x%04x\n", ntohs(hdr->vlanh.vlan_proto));
-   } else {
-      struct vlanhdr v = { .vlan_tci = htons(match->vlan_tci) };
-      (*fprintffunc)(arg, "Vlan* ID       : %d\n", VLAN_ID(&v));
-      (*fprintffunc)(arg, "Vlan* prio     : %u\n", VLAN_PRIO(&v));
-      (*fprintffunc)(arg, "Vlan* proto    : 0x%04x\n", ntohs(PA_VLAN_PROTO(match)));
-   }
-}
-
-
-static void pa_show_pkt_match(struct avm_pa_pkt_match *match,
-                              int is_bridged, u16 egress_pkttype,
-                              pa_fprintf fprintffunc, void *arg)
-
-{
-   char buf[128];
-   const char *prompt = "PktType";
-   unsigned n;
-   int s;
-
-   if (is_bridged) {
-      pkttype2str(match->pkttype & AVM_PA_PKTTYPE_IP_MASK, buf, sizeof(buf));
-      (*fprintffunc)(arg, "%-15s: %s\n", prompt, buf);
-   } else {
-      if (egress_pkttype && egress_pkttype != match->pkttype) {
-         size_t half = sizeof(buf)/2;
-         pkttype2str(match->pkttype, buf, half);
-         pkttype2str(egress_pkttype, buf+half, half);
-         (*fprintffunc)(arg, "%-15s: %s -> %s\n", prompt, buf, buf+half);
-      } else {
-         pkttype2str(match->pkttype, buf, sizeof(buf));
-         (*fprintffunc)(arg, "%-15s: %s\n", prompt, buf);
-      }
-   }
-
-   if (match->nmatch && !is_bridged) {
-      (*fprintffunc)(arg, "FragOk         : %u\n", match->fragok);
-      (*fprintffunc)(arg, "Syn, Fin       : %u, %u\n", match->syn, match->fin);
-      (*fprintffunc)(arg, "Ack w/o data   : %u\n", match->ack_only);
-   }
-
-   for (n=0; n < match->nmatch; n++) {
-      struct avm_pa_match_info *p = match->match+n;
-      hdrunion_t *hdr = (hdrunion_t *) (HDRCOPY(match) + p->offset);
-      switch (p->type) {
-         case AVM_PA_ETH:
-            s = mac2str(&hdr->ethh.h_dest, buf, sizeof(buf));
-            buf[s++] = ' ';
-            mac2str(&hdr->ethh.h_source, &buf[s], sizeof(buf) - s);
-            (*fprintffunc)(arg, "Eth Hdr        : %s proto %04X\n", buf,
-                           ntohs(hdr->ethh.h_proto));
-            break;
-         case AVM_PA_VLAN:
-            /* VLAN match can come from the payload or skb->vlan_tci */
-            pa_show_vlan_match(match, p, fprintffunc, arg);
-            break;
-         case AVM_PA_PPPOE:
-            (*fprintffunc)(arg, "PPPoE Sid      : %04X\n", ntohs(hdr->pppoeh.sid));
-            break;
-         case AVM_PA_PPP:
-            (*fprintffunc)(arg, "PPP Proto      : %02X\n", hdr->ppph[0]);
-            break;
-         case AVM_PA_IPV4:
-            s = in_addr2str(&hdr->iph.saddr, buf, sizeof(buf));
-            buf[s++] = ' ';
-            in_addr2str(&hdr->iph.daddr, &buf[s], sizeof(buf) - s);
-            (*fprintffunc)(arg, "IPv4 Hdr       : %s proto %d tos %02X\n", buf, hdr->iph.protocol, hdr->iph.tos);
-            break;
-         case AVM_PA_IPV6:
-            s = in6_addr2str(&hdr->ipv6h.saddr, buf, sizeof(buf));
-            buf[s++] = ' ';
-            in6_addr2str(&hdr->ipv6h.daddr, &buf[s], sizeof(buf) - s);
-            (*fprintffunc)(arg, "IPv6 Hdr       : %s proto %d\n", buf, hdr->ipv6h.nexthdr);
-            break;
-         case AVM_PA_PORTS:
-            (*fprintffunc)(arg, "Ports          : %d -> %d\n",
-                     ntohs(hdr->ports[0]), ntohs(hdr->ports[1]));
-            break;
-         case AVM_PA_ICMPV4:
-            prompt = "ICMPv4";
-            switch (hdr->icmph.type) {
-               case ICMP_ECHOREPLY:
-                  (*fprintffunc)(arg, "%-15s: echo reply id=%hu\n",  prompt,
-                           hdr->icmph.un.echo.id);
-                  break;
-               case ICMP_ECHO:
-                  (*fprintffunc)(arg, "%-15s: echo request id=%hu\n",  prompt,
-                           hdr->icmph.un.echo.id);
-                  break;
-               default:
-                  (*fprintffunc)(arg, "??????\n");
-                  break;
-            }
-            break;
-         case AVM_PA_ICMPV6:
-            prompt = "ICMPv6";
-            switch (hdr->icmpv6h.icmp6_type) {
-               case ICMPV6_ECHO_REQUEST:
-                  (*fprintffunc)(arg, "%-15s: echo request id=%hu\n", prompt,
-                           hdr->icmpv6h.icmp6_identifier);
-                  break;
-               case ICMPV6_ECHO_REPLY:
-                  (*fprintffunc)(arg, "%-15s: echo reply id=%hu\n", prompt,
-                           hdr->icmpv6h.icmp6_identifier);
-                  break;
-               default:
-                  (*fprintffunc)(arg, "??????\n");
-                  break;
-            }
-            break;
-         case AVM_PA_LLC_SNAP:
-            (*fprintffunc)(arg, "LLC SNAP       : %04X\n", ntohs(hdr->llcsnap.type));
-            break;
-         case AVM_PA_LISP:
-            (*fprintffunc)(arg, "LISP           : data header\n");
-            break;
-         case AVM_PA_L2TP:
-            (*fprintffunc)(arg, "L2TP Sess      : %lu\n", (unsigned long)ntohl(hdr->l2tp.session_id));
-            break;
-         case AVM_PA_GRE:
-            (*fprintffunc)(arg, "GRE Proto      : %04X\n", ntohs(hdr->greh.protocol));
-            break;
-         case AVM_PA_ESP:
-            (*fprintffunc)(arg, "ESP SPI        : 0x%08X\n", ntohl(hdr->esph.spi));
-            break;
-      }
-   }
-}
-
-static void pa_show_pkt_info(struct avm_pa_pkt_info *info,
-                             pa_fprintf fprintffunc, void *arg)
-{
-   struct avm_pa_global *ctx = &pa_glob;
-
-   (*fprintffunc)(arg, "In Pid         : %d (%s)\n",
-                  info->ingress_pid_handle,
-                  PA_PID(ctx, info->ingress_pid_handle)->cfg.name);
-
-   if (info->ingress_vpid_handle) {
-      (*fprintffunc)(arg, "In VPid        : %d (%s)\n",
-                     info->ingress_vpid_handle,
-                     PA_VPID(ctx, info->ingress_vpid_handle)->cfg.name);
-   }
-   if (info->egress_vpid_handle) {
-      (*fprintffunc)(arg, "Out VPid       : %d (%s)\n",
-                     info->egress_vpid_handle,
-                     PA_VPID(ctx, info->egress_vpid_handle)->cfg.name);
-   }
-
-   if (info->routed)
-      (*fprintffunc)(arg, "Routed         : yes\n");
-
-   if (info->shaped)
-      (*fprintffunc)(arg, "Shaped         : yes\n");
-
-   pa_show_pkt_match(&info->match, 0, 0, fprintffunc, arg);
-}
 
 /* ------------------------------------------------------------------------ */
 /* -------- mod rec ------------------------------------------------------- */
@@ -3025,6 +2849,47 @@ static int pa_egress_size_check(struct avm_pa_session *session, PKT *pkt)
 /* -------- macaddr management -------------------------------------------- */
 /* ------------------------------------------------------------------------ */
 
+/* There are two forms of macaddrs, pvid and non-pvid.
+ *
+ * pvid macaddrs are the common ones. They are used when sessions when
+ * VLAN changes between ingress and egress or if no vlan is involved at all.
+ *
+ * non-pvid macaddrs are used only if the vlan between ingress and egress
+ * does not change.
+ *
+ * The purpose of non-pvid macaddrs is to avoid flushing sessions in
+ * the ingress pid change logic when a known ethernet address is observed
+ * in a different vlan. As long as the vlan is known by the means of
+ * a non-pvid macaddr (which means: there is a related session with
+ * the same vlan on egress) then the packet is accepted and maybe accelerated.
+ *
+ * Otherwise, when an ethernet address is seen with a unknown vlan, then
+ * we assume that the host has been moved to a different PID, i.e. one
+ * that is based on virtual vlan interface. Then we flush
+ * all sessions that hold the corresponding pvid session. This part is
+ * crucial for bridging sessions.
+ *
+ * macaddrs are allocated for each egress per session. But multiple egress
+ * may share macaddrs and therefore macaddrs are reference counted.
+ * pvid and non-pvid macaddrs do not share refcounts, i.e. both can exist
+ * without the other. But there is one catch: non-pvid macaddrs are only
+ * fully deleted when there is no corresponding pvid macaddr, so that
+ * we don't forget about "proper vlans" as long as there are pvid macaddrs
+ * present (otherwise we would flush too early when a vlan packet
+ * is observed again). These zero-reference non-pvid macaddrs are deleted
+ * when there is no pvid macaddrs left. In the meantime they can
+ * be looked up by the pid change logic (and also new egress for new sessions).
+ *
+ * Internally, pvid and non-pvid share the same hash bucket, because
+ * only the address is hashed. However, pvid macaddrs are head-inserted
+ * while non-pvid macaddrs are tail-inserted. This allows for quick
+ * decision whether pvid macaddrs exist at all for a given address.
+ */
+
+#define PA_MACADDR_NON_PVID_OFFSET 0x1000000
+#define PA_MACADDR_IS_PVID(macaddr) (!(macaddr->refcount & PA_MACADDR_NON_PVID_OFFSET))
+#define PA_MACADDR_REFCOUNT(macaddr) (macaddr->refcount & ~PA_MACADDR_NON_PVID_OFFSET)
+
 static struct vlan_ethhdr *
 pa_get_ethhdr(enum avm_pa_framing framing, struct sk_buff *skb)
 {
@@ -3051,22 +2916,51 @@ pa_get_vlan_tag(enum avm_pa_framing framing, struct sk_buff *skb)
       return 0;
 }
 
+static u16
+pa_get_vlan_match(struct avm_pa_pkt_match *match)
+{
+   struct avm_pa_match_info *info = pa_find_eth_match(match);
+   struct vlanhdr *vlanh;
+
+   if (!info)
+      return 0;
+   /* vlan follows ethernet */
+   info += 1;
+   if (info->type != AVM_PA_VLAN)
+      return 0;
+
+   if (info->offset == AVM_PA_OFFSET_NOT_SET)
+      return match->vlan_tci & (VLAN_VID_MASK|VLAN_TAG_PRESENT);
+
+   vlanh = (struct vlanhdr *) (HDRCOPY(match) + info->offset);
+   return VLAN_ID(vlanh) | VLAN_TAG_PRESENT;
+}
+
+static size_t pa_macaddr2str(struct avm_pa_macaddr *macaddr,
+                             char *buf, size_t sz)
+{
+   struct avm_pa_global *ctx = &pa_glob;
+   struct avm_pa_pid *pid = PA_PID(ctx, macaddr->pid_handle);
+   char vlan_buf[16] = "";
+
+   if (macaddr->vlan & VLAN_TAG_PRESENT)
+      sprintf(vlan_buf, " vlan %u", macaddr->vlan&VLAN_VID_MASK);
+
+   return snprintf(buf, sz, "%pM%s%s ref %3lu pid %2d (%s)",
+                   macaddr->mac, vlan_buf,
+                   PA_MACADDR_IS_PVID(macaddr) ? " pvid" : "",
+                   PA_MACADDR_REFCOUNT(macaddr),
+                   pid->pid_handle, pid->cfg.name);
+}
+
 static void pa_show_macaddr(struct avm_pa_macaddr *macaddr,
                             pa_fprintf fprintffunc, void *arg)
 
 {
-   struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_pid *pid = PA_PID(ctx, macaddr->pid_handle);
-   char vlan_buf[32] = "";
-   char buf[32];
+   char buf[128];
 
-   if (macaddr->vlan_id & VLAN_TAG_PRESENT) {
-      snprintf(vlan_buf, sizeof(vlan_buf), " vlan id %d", macaddr->vlan_id & VLAN_VID_MASK);
-   }
-
-   mac2str(&macaddr->mac, buf, sizeof(buf));
-   (*fprintffunc)(arg, "Macaddr        : %s%s ref %3lu Pid %2d (%s)\n", buf, vlan_buf,
-                      macaddr->refcount, macaddr->pid_handle, pid->cfg.name);
+   pa_macaddr2str(macaddr, buf, sizeof(buf));
+   (*fprintffunc)(arg, "Macaddr        : %s\n", buf);
 }
 
 static inline u32 macaddr_hash(const unsigned char mac[ETH_ALEN])
@@ -3082,82 +2976,132 @@ static inline u32 macaddr_hash(const unsigned char mac[ETH_ALEN])
 }
 
 static struct avm_pa_macaddr *
-_pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle, u16 vlan_id)
+pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle, bool is_pvid, u16 vlan_id)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_macaddr *p;
    u32 hash;
    int i;
 
-   vlan_id &= VLAN_TAG_PRESENT|VLAN_VID_MASK;
-   hash = macaddr_hash(mac);
+    /* No macaddr for broadcast or multicast as we don't expect those on
+     * ingress and therefore don't need them in the pid change logic.
+     */
+   if (mac[0] & 1)
+      return NULL;
+
+   /* The hash covers only the ethernet addresses so that
+    * avm_pa_macaddrs that differ only in vlan share the same bucket.
+    */
+   hash = macaddr_hash(mac) % AVM_PA_MAX_MACADDR;
 
    spin_lock(&avm_pa_lock);
 
-   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
-      if (memcmp(p->mac, mac, ETH_ALEN) == 0) {
-         p->refcount++;
-         p->pid_handle = pid_handle;
-         p->vlan_id = vlan_id;
-         goto unlock;
+   /* First, try to locate existing entries. For pvid entries, the actual
+    * vlan id doesn't matter. For non-pvid entries, the vlan id must match
+    */
+   hlist_for_each_entry_rcu(p, &ctx->macaddr_hashtab[hash], macaddr_list) {
+      if (ether_addr_equal(p->mac, mac)) {
+         if (is_pvid && PA_MACADDR_IS_PVID(p))
+            goto out;
+         else if (!is_pvid && !PA_MACADDR_IS_PVID(p) && vlan_id == p->vlan)
+            goto out;
       }
    }
 
-   for (i=0; i < CONFIG_AVM_PA_MAX_SESSION; i++) {
+   for (i=0; i < ARRAY_SIZE(ctx->macaddr_array); i++) {
       p = &ctx->macaddr_array[i];
       if (p->refcount == 0) {
          memcpy(p->mac, mac, ETH_ALEN);
-         p->pid_handle = pid_handle;
-         p->vlan_id = vlan_id;
-         p->refcount++;
-         p->link = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION];
-         ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION] = p;
+         /* pvid macaddrs are always added to the head so that they come before
+          * non-pvid macaddrs for the same address. Allows to cancel lookups
+          * for pvid macaddrs early.
+          */
+         if (is_pvid) {
+            hlist_add_head_rcu(&p->macaddr_list, &ctx->macaddr_hashtab[hash]);
+         } else {
+            p->refcount = PA_MACADDR_NON_PVID_OFFSET;
+            hlist_add_tail_rcu(&p->macaddr_list, &ctx->macaddr_hashtab[hash]);
+         }
          if (ctx->dbgsession) {
             pa_printk(KERN_DEBUG, "\navm_pa: new macaddr:\n");
             pa_show_macaddr(p, pa_printk, KERN_DEBUG);
          }
-         goto unlock;
+         goto out;
       }
    }
 
-unlock:
+out:
+   /* Don't record pid_handle for multicast:
+    * 1) multicast address may not appear as source (so no relation to a pid)
+    * 2) one multicast address is usually transmitted on multiple egress pids
+    */
+   p->pid_handle = pid_handle;
+   p->vlan = vlan_id;
+   p->refcount++;
+
    spin_unlock(&avm_pa_lock);
    return p;
-}
-
-static inline struct avm_pa_macaddr *
-pa_macaddr_link(unsigned char mac[ETH_ALEN], avm_pid_handle pid_handle, u16 vlan_id)
-{
-   if (mac[0] & 1)
-      return 0;
-   return _pa_macaddr_link(mac, pid_handle, vlan_id);
 }
 
 static void pa_macaddr_unlink(struct avm_pa_macaddr *destmac)
 {
    struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_macaddr *p, **pp;
+   struct avm_pa_macaddr *p;
    u32 hash;
 
    spin_lock(&avm_pa_lock);
 
-   if (--destmac->refcount > 0)
+   destmac->refcount--;
+   if (PA_MACADDR_REFCOUNT(destmac) > 0)
       goto unlock;
 
-   hash = macaddr_hash(destmac->mac);
-   pp = &ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION];
-   while ((p = *pp) != 0) {
-      if (p == destmac) {
-         *pp = p->link;
-         if (ctx->dbgsession) {
-            pa_printk(KERN_DEBUG, "\navm_pa: delete macaddr:\n");
-            pa_show_macaddr(p, pa_printk, KERN_DEBUG);
+   hash = macaddr_hash(destmac->mac) % AVM_PA_MAX_MACADDR;
+   /* This is a non-pvid macaddr that isn't referenced by sessions anymore.
+    * Unlink only if there is no corresponding pvid macaddr.
+    * If it's not unlinked, then the macaddr remains valid for lookup,
+    * and will prevent erroneous "pid change" events when the same
+    * address+vlan id pair appears on ingress again.
+    */
+   if (PA_MACADDR_IS_PVID(destmac)) {
+      hlist_for_each_entry_rcu(p, &ctx->macaddr_hashtab[hash], macaddr_list) {
+         if (ether_addr_equal(p->mac, destmac->mac)) {
+            if (!PA_MACADDR_IS_PVID(destmac)) {
+               /* Found a non-pvid macaddr, keep destmac alive with zero references. */
+               goto unlock;
+            }
+            /* There is no pvid macaddrs if this isn't one (pvid macaddrs always
+             * come first in the list). We may proceed with unlinking.
+             * Prevent lookup but don't clear other fields, destmac might be
+             * currently used in an RCU read side.
+             */
+            p->refcount = 0;
+            break;
          }
-         memset(p, 0, sizeof(struct avm_pa_macaddr));
-         goto unlock;
       }
-      pp = &p->link;
+   } else {
+      /* Because pvid macaddrs are kept alive in presence of non-pvid macaddrs,
+       * we need to unlink them now (unless they are now referenced by new sessions)
+       * or they would live indefinitely.
+       */
+      p = destmac;
+      hlist_for_each_entry_continue_rcu(p, macaddr_list) {
+         if (ether_addr_equal(p->mac, destmac->mac)) {
+            if (PA_MACADDR_IS_PVID(destmac)) {
+               p->refcount = 0;
+               hlist_del_rcu(&p->macaddr_list);
+               /* Because of the _rcu semantics of the traversal we can delete
+                * and still continue traversal because next pointer remains intact.
+                */
+            }
+         }
+      }
    }
+
+   if (ctx->dbgsession) {
+      pa_printk(KERN_DEBUG, "\navm_pa: delete macaddr:\n");
+      pa_show_macaddr(destmac, pa_printk, KERN_DEBUG);
+   }
+   hlist_del_rcu(&destmac->macaddr_list);
 
 unlock:
    spin_unlock(&avm_pa_lock);
@@ -3165,47 +3109,82 @@ unlock:
 
 static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
                                                    avm_pid_handle pid_handle,
-                                                   u16 vlan_id)
+                                                   u16 vlan_tci)
 {
+   u16 vlan_id;
+   struct avm_pa_macaddr *p, *p_pvid;
    struct avm_pa_global *ctx = &pa_glob;
-   u32 hash = macaddr_hash(mac);
-   struct avm_pa_macaddr *p;
+   u32 hash;
    int pid_group = PA_PID(ctx, pid_handle)->ecfg.pid_group;
-   int pid_changed = 0;
+   bool pid_changed = false;
+   bool vlan_found = false;
 
-   vlan_id &= VLAN_TAG_PRESENT|VLAN_VID_MASK;
+   if (vlan_tci & VLAN_TAG_PRESENT)
+      vlan_id = vlan_tci & (VLAN_VID_MASK|VLAN_TAG_PRESENT);
+   else
+      vlan_id = 0;
 
+   hash = macaddr_hash(mac) % AVM_PA_MAX_MACADDR;
    rcu_read_lock();
 
-   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
-      if (memcmp(mac, &p->mac, ETH_ALEN) == 0) {
+   /* Look first if the low-level pid has changed. The pid is the same
+    * for related pvid and non-pvid macaddrs, so the first mismatch is
+    * sufficient to to trigger pid change.
+    * If the pid has not changed, then we check vlan to detect
+    * changes between vlan interfaces that use the same low-level pid.
+    * We can stop looking if we find a macaddrs with the same vlan whether
+    * this is a pvid macaddr or non-pvid. If we don't find a matching vlan
+    * (and also no pid mismatch), then the vlan has changed and we must
+    * flush all sessions that belong to the pvid macaddrs. non-pvid
+    * macaddrs are not considered for flushing in that case because we assume
+    * that only the "primary vlan" has changed and all other vlans are intact.
+    */
+   p_pvid = NULL;
+   hlist_for_each_entry_rcu(p, &ctx->macaddr_hashtab[hash], macaddr_list) {
+      if (ether_addr_equal(p->mac, mac)) {
          if (p->pid_handle != pid_handle) {
             struct avm_pa_pid *pid = PA_PID(ctx, p->pid_handle);
             if (pid->ingress_pid_handle != pid_handle) {
-               if (pid_group == 0 || pid_group != pid->ecfg.pid_group)
-                  pid_changed = 1;
+               if (pid_group == 0 || pid_group != pid->ecfg.pid_group) {
+                  pid_changed = true;
+                  break;
+               }
             }
          }
-         if (p->vlan_id != vlan_id)
-            pid_changed = 1;
-         break;
+         /* If vlan_id matches the vlan of the macaddr then it's alright. */
+         if (p->vlan == vlan_id) {
+            vlan_found = true;
+            break;
+         }
+         if (PA_MACADDR_IS_PVID(p)) {
+            p_pvid = p;
+         }
       }
    }
 
    rcu_read_unlock();
 
-   if (pid_changed) {
+   if (pid_changed || !vlan_found) {
       int old = ctx->stats.sess_flushed;
 
-      if (net_ratelimit()) {
-         char buf[128];
-         mac2str(mac, buf, sizeof(buf));
-         pr_info("avm_pa: pid changed for %s (%s(%d) vlan id %d -> %s(%d) vlan id %d)\n",
-                 buf,
-                 PA_PID(ctx, p->pid_handle)->cfg.name, p->pid_handle, p->vlan_id & VLAN_VID_MASK,
-                 PA_PID(ctx, pid_handle)->cfg.name, pid_handle, vlan_id & VLAN_VID_MASK);
+      if (pid_changed) {
+         net_info_ratelimited("avm_pa: pid change (pid) for %pM (%s(%d) -> %s(%d))\n",
+                 p->mac,
+                 PA_PID(ctx, p->pid_handle)->cfg.name, p->pid_handle,
+                 PA_PID(ctx, pid_handle)->cfg.name, pid_handle);
+         avm_pa_flush_sessions_for_mac(p->mac);
+      } else if (p_pvid) {
+         char vlan1[16] = "none";
+         char vlan2[16] = "none";
+         if (p_pvid->vlan)
+            snprintf(vlan1, sizeof(vlan1), "%d", p_pvid->vlan & VLAN_VID_MASK);
+         if (vlan_id)
+            snprintf(vlan2, sizeof(vlan2), "%d", vlan_id & VLAN_VID_MASK);
+         net_info_ratelimited("avm_pa: pid change (pvid) for %pM (%s -> %s)\n",
+                 p_pvid->mac, vlan1, vlan2);
+         avm_pa_flush_sessions_with_destmac(p_pvid);
       }
-      avm_pa_flush_sessions_with_destmac(p);
+
       ctx->stats.sess_pidchanged += ctx->stats.sess_flushed - old;
    }
 }
@@ -3471,8 +3450,8 @@ avm_pa_vpid_put(avm_vpid_handle vpid_handle)
 /* -------- bsession management ------------------------------------------- */
 /* ------------------------------------------------------------------------ */
 
-static __be16
-pa_ethh_l3proto(struct vlan_ethhdr *ethh)
+static inline __be16
+pa_vlanh_l3proto(struct vlan_ethhdr *ethh)
 {
    if (  ethh->h_vlan_proto == __constant_htons(ETH_P_8021Q)
       || ethh->h_vlan_proto == __constant_htons(ETH_P_8021AD))
@@ -3481,101 +3460,95 @@ pa_ethh_l3proto(struct vlan_ethhdr *ethh)
       return ethh->h_vlan_proto;
 }
 
+static inline u16
+pa_vlanh_vid(struct vlan_ethhdr *ethh)
+{
+   if (  ethh->h_vlan_proto == __constant_htons(ETH_P_8021Q)
+      || ethh->h_vlan_proto == __constant_htons(ETH_P_8021AD))
+      return (ntohs(ethh->h_vlan_TCI) & VLAN_VID_MASK) | VLAN_TAG_PRESENT;
+   else
+      return 0;
+}
 
-static inline u32 ethh_hash(struct vlan_ethhdr *ethh)
+static inline u32
+pa_bkey(struct vlan_ethhdr *ethh, u16 vlan_tci)
+{
+   u16 vid;
+   if (vlan_tci & VLAN_TAG_PRESENT)
+      vid = vlan_tci & (VLAN_VID_MASK|VLAN_TAG_PRESENT);
+   else
+      vid = pa_vlanh_vid(ethh);
+
+   return pa_vlanh_l3proto(ethh) | vid << 16;
+}
+
+
+static inline u32
+pa_bhash(struct vlan_ethhdr *ethh, u16 vlan_tci)
 {
    return jhash_3words(get_unaligned((u32 *)(&ethh->h_source[2])),
                        get_unaligned((u32 *)(&ethh->h_dest[2])),
-                       (u32) pa_ethh_l3proto(ethh), 0);
+                       pa_bkey(ethh, vlan_tci), 0);
 }
 
 
 static inline struct avm_pa_session *
-pa_bsession_search(struct avm_pa_pid *pid, u32 hash, struct vlan_ethhdr *ethh)
+pa_bsession_hash_search(struct avm_pa_pid *pid, u32 hash, struct vlan_ethhdr *ethh, u32 key)
 {
    struct avm_pa_data     *pd = &pa_data;
    struct avm_pa_bsession *p  = NULL;
-   __be16 l3proto             = pa_ethh_l3proto(ethh);
    u32 h                      = hash%AVM_PA_MAX_HASH;
 
    rcu_read_lock();
-
-   /* bsessions are identified by the client's MAC addresses and the l3 protocol.
-    * So ARP won't be accelerated via bsessions. The vlan id is not relevant
-    * here because they are tightly coupled to the MAC address, i.e. we don't support
-    * MAC addresses appearing in multiple VLANs (changes in VLAN invalidate all
-    * corresponding bsessions). */
+   /* The primary identifier for bsessions is the MAC address pair. The ingress vlan id
+    * and l3 protocol are additonal keys that must match. MAC addresses and l3 protocol
+    * are fixed for a given bsession and cannot change. Vlan id may change between
+    * ingress and egress iff the packet data is not modified, i.e. vlan is
+    * signalled out-of-bad via skb->vlan_tci.
+    */
    hlist_for_each_entry_rcu(p, &pid->hash_bsess[h], hash_list) {
       /* Don't consider flushed sessions */
-      if (!memcmp(ethh, p->hdr, ETH_ALEN*2) && l3proto == pa_ethh_l3proto(p->hdr)) {
+      if (!memcmp(ethh, p->hdr, ETH_ALEN*2) && key == p->key) {
          if (!PA_SESSION(pd, p->session_handle)->flushed)
             break;
       }
    }
-
    rcu_read_unlock();
 
    return p ? PA_SESSION(pd, p->session_handle) : NULL;
 }
 
+static inline struct avm_pa_session *
+pa_bsession_search(struct avm_pa_pid *pid, struct vlan_ethhdr *ethh, u16 vlan_tci)
+{
+   return pa_bsession_hash_search(pid, pa_bhash(ethh, vlan_tci), ethh, pa_bkey(ethh, vlan_tci));
+}
 
-static struct avm_pa_bsession *
-pa_bsession_alloc(struct avm_pa_pkt_match *match, avm_session_handle session_handle)
+
+static void
+pa_change_to_bridge_session(struct avm_pa_session *session)
 {
    struct avm_pa_global     *ctx  = &pa_glob;
-   struct avm_pa_bsession   *p    = &ctx->bsess_array[session_handle];
+   struct avm_pa_bsession   *p    = &ctx->bsess_array[session->session_handle];
+   struct avm_pa_pkt_match  *match = &session->ingress;
    struct avm_pa_match_info *info = pa_find_eth_match(match);
 
    BUG_ON(!info);
 
    INIT_HLIST_NODE(&p->hash_list);
-   p->hdr = (struct vlan_ethhdr *)HDRCOPY(match) + info->offset;
-   p->hash = ethh_hash(p->hdr);
-   p->session_handle = session_handle;
+   p->hdr = (struct vlan_ethhdr *) (HDRCOPY(match) + info->offset);
+   p->hash = pa_bhash(p->hdr, match->vlan_tci);
+   p->key = pa_bkey(p->hdr, match->vlan_tci);
+   p->session_handle = session->session_handle;
    ctx->stats.nbsessions++;
 
-   return p;
+   pa_change_to_bridge_match(match);
+   pa_change_to_bridge_match(&avm_pa_first_egress(session)->match);
+   /* VLAN protocol must be preserved, don't think of storing h_vlan_encapsulated_proto */
+   session->mod.protocol = p->hdr->h_vlan_proto;
+   session->timeout = ctx->bridge_timeout_secs*HZ;
+   session->bsession = p;
 }
-
-
-static void pa_show_bsession(struct avm_pa_bsession *bsession,
-                             pa_fprintf fprintffunc, void *arg)
-
-{
-   struct avm_pa_global    *ctx = &pa_glob;
-   struct avm_pa_session   *session = PA_SESSION(&pa_data, bsession->session_handle);
-   struct avm_pa_egress    *egress;
-   unsigned negress;
-
-   (*fprintffunc)(arg, "Session        : %d\n", bsession->session_handle);
-   (*fprintffunc)(arg, "In Pid         : %d (%s)\n",
-                  session->ingress_pid_handle,
-                  PA_PID(ctx, session->ingress_pid_handle)->cfg.name);
-   (*fprintffunc)(arg, "Hash           : %lu\n", (unsigned long)bsession->hash);
-
-   pa_show_pkt_match(&session->ingress, 1, session->mod.pkttype, fprintffunc, arg);
-
-   /* In practice, negress is always 1, since multicast uses normal sessions */
-   negress = 0;
-   avm_pa_for_each_egress(egress, session) {
-      (*fprintffunc)(arg, "Egress         : %d of %d\n", ++negress, session->negress);
-      if (egress->pid_handle) {
-         (*fprintffunc)(arg, "Out Pid        : %d (%s)\n",
-                        egress->pid_handle,
-                        PA_PID(ctx, egress->pid_handle)->cfg.name);
-      }
-      if (egress->vpid_handle) {
-         (*fprintffunc)(arg, "Out VPid       : %d (%s)\n",
-                        egress->vpid_handle,
-                        PA_VPID(ctx, egress->vpid_handle)->cfg.name);
-      }
-      if (egress->destmac)
-         pa_show_macaddr(egress->destmac, fprintffunc, arg);
-
-      pa_show_vlan_match(&egress->match, NULL, fprintffunc, arg);
-   }
-}
-
 
 /* ------------------------------------------------------------------------ */
 /* -------- session management -------------------------------------------- */
@@ -3675,6 +3648,7 @@ pa_session_activate(struct avm_pa_session *session)
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *ipid, *epid;
    struct avm_pa_session *s = NULL;
+   struct avm_pa_bsession *bs = NULL;
 
    ipid = PA_PID(ctx, session->ingress_pid_handle);
    epid = PA_PID(ctx, session->static_egress.pid_handle);
@@ -3689,8 +3663,8 @@ pa_session_activate(struct avm_pa_session *session)
     * check if pid->pid_handle is still valid (inside the lock). We don't
     * need a full reference because they are hold by the session.
     */
-   if (session->bsession)
-      s = pa_bsession_search(ipid, session->bsession->hash, session->bsession->hdr);
+   if ((bs = session->bsession))
+      s = pa_bsession_hash_search(ipid, bs->hash, bs->hdr, bs->key);
    else
       s = pa_session_hash_search(ipid, &session->ingress);
 
@@ -3851,6 +3825,243 @@ avm_pa_unset_associated_session_handle(struct avm_pa_session *session)
       session->associated_session_handle = 0;
    }
 }
+
+static void
+pa_show_vlan_match(struct avm_pa_pkt_match *match,
+                   struct avm_pa_match_info *info,
+                   pa_fprintf fprintffunc, void *arg)
+{
+   if (!info) {
+      info = pa_find_eth_match(match);
+      if (!info || (++info)->type != AVM_PA_VLAN)
+         return;
+   }
+
+   /* At this time, AVM_PA_OFFSET_NOT_SET is only possible for type == AVM_PA_VLAN.
+    * Do not use hdr in this case (it's NULL)! */
+   if (info->offset != AVM_PA_OFFSET_NOT_SET) {
+      hdrunion_t *hdr = (hdrunion_t *) (HDRCOPY(match) + info->offset);
+      (*fprintffunc)(arg, "Vlan ID        : %d\n", VLAN_ID(&hdr->vlanh));
+   } else {
+      (*fprintffunc)(arg, "Vlan* ID       : %d\n", match->vlan_tci&VLAN_VID_MASK);
+   }
+}
+
+
+static void
+pa_show_pkt_bridge_match(struct avm_pa_pkt_match *match,
+                         pa_fprintf fprintffunc, void *arg)
+
+{
+   char buf[128];
+   struct avm_pa_match_info *p;
+   struct vlan_ethhdr *ethh;
+
+   pkttype2str(match->pkttype & AVM_PA_PKTTYPE_IP_MASK, buf, sizeof(buf));
+   (*fprintffunc)(arg, "%-15s: %s\n", "PktType", buf);
+
+   if ((p = pa_find_eth_match(match)) == NULL)
+      return;
+
+   ethh = (struct vlan_ethhdr *) (HDRCOPY(match) + p->offset);
+   (*fprintffunc)(arg, "%-15s: %pM %pM\n", "Eth Addr", ethh->h_dest, ethh->h_source);
+   (*fprintffunc)(arg, "%-15s: %08x\n", "Key", pa_bkey(ethh, match->vlan_tci));
+}
+
+
+static void
+pa_show_pkt_full_match(struct avm_pa_pkt_match *match, u16 egress_pkttype,
+                       pa_fprintf fprintffunc, void *arg)
+{
+   char buf[128];
+   const char *prompt = "PktType";
+   unsigned n;
+   int s;
+
+   if (egress_pkttype && egress_pkttype != match->pkttype) {
+      size_t half = sizeof(buf)/2;
+      pkttype2str(match->pkttype, buf, half);
+      pkttype2str(egress_pkttype, buf+half, half);
+      (*fprintffunc)(arg, "%-15s: %s -> %s\n", prompt, buf, buf+half);
+   } else {
+      pkttype2str(match->pkttype, buf, sizeof(buf));
+      (*fprintffunc)(arg, "%-15s: %s\n", prompt, buf);
+   }
+
+   (*fprintffunc)(arg, "FragOk         : %u\n", match->fragok);
+   (*fprintffunc)(arg, "Syn, Fin       : %u, %u\n", match->syn, match->fin);
+   (*fprintffunc)(arg, "Ack w/o data   : %u\n", match->ack_only);
+
+   for (n=0; n < match->nmatch; n++) {
+      struct avm_pa_match_info *p = match->match+n;
+      hdrunion_t *hdr = (hdrunion_t *) (HDRCOPY(match) + p->offset);
+      switch (p->type) {
+         case AVM_PA_ETH:
+            s = mac2str(&hdr->ethh.h_dest, buf, sizeof(buf));
+            buf[s++] = ' ';
+            mac2str(&hdr->ethh.h_source, &buf[s], sizeof(buf) - s);
+            (*fprintffunc)(arg, "Eth Hdr        : %s proto %04X\n", buf,
+                           ntohs(hdr->ethh.h_proto));
+            break;
+         case AVM_PA_VLAN:
+            /* VLAN match can come from the payload or skb->vlan_tci */
+            pa_show_vlan_match(match, p, fprintffunc, arg);
+            break;
+         case AVM_PA_PPPOE:
+            (*fprintffunc)(arg, "PPPoE Sid      : %04X\n", ntohs(hdr->pppoeh.sid));
+            break;
+         case AVM_PA_PPP:
+            (*fprintffunc)(arg, "PPP Proto      : %02X\n", hdr->ppph[0]);
+            break;
+         case AVM_PA_IPV4:
+            s = in_addr2str(&hdr->iph.saddr, buf, sizeof(buf));
+            buf[s++] = ' ';
+            in_addr2str(&hdr->iph.daddr, &buf[s], sizeof(buf) - s);
+            (*fprintffunc)(arg, "IPv4 Hdr       : %s proto %d tos %02X\n", buf, hdr->iph.protocol, hdr->iph.tos);
+            break;
+         case AVM_PA_IPV6:
+            s = in6_addr2str(&hdr->ipv6h.saddr, buf, sizeof(buf));
+            buf[s++] = ' ';
+            in6_addr2str(&hdr->ipv6h.daddr, &buf[s], sizeof(buf) - s);
+            (*fprintffunc)(arg, "IPv6 Hdr       : %s proto %d\n", buf, hdr->ipv6h.nexthdr);
+            break;
+         case AVM_PA_PORTS:
+            (*fprintffunc)(arg, "Ports          : %d -> %d\n",
+                     ntohs(hdr->ports[0]), ntohs(hdr->ports[1]));
+            break;
+         case AVM_PA_ICMPV4:
+            prompt = "ICMPv4";
+            switch (hdr->icmph.type) {
+               case ICMP_ECHOREPLY:
+                  (*fprintffunc)(arg, "%-15s: echo reply id=%hu\n",  prompt,
+                           hdr->icmph.un.echo.id);
+                  break;
+               case ICMP_ECHO:
+                  (*fprintffunc)(arg, "%-15s: echo request id=%hu\n",  prompt,
+                           hdr->icmph.un.echo.id);
+                  break;
+               default:
+                  (*fprintffunc)(arg, "??????\n");
+                  break;
+            }
+            break;
+         case AVM_PA_ICMPV6:
+            prompt = "ICMPv6";
+            switch (hdr->icmpv6h.icmp6_type) {
+               case ICMPV6_ECHO_REQUEST:
+                  (*fprintffunc)(arg, "%-15s: echo request id=%hu\n", prompt,
+                           hdr->icmpv6h.icmp6_identifier);
+                  break;
+               case ICMPV6_ECHO_REPLY:
+                  (*fprintffunc)(arg, "%-15s: echo reply id=%hu\n", prompt,
+                           hdr->icmpv6h.icmp6_identifier);
+                  break;
+               default:
+                  (*fprintffunc)(arg, "??????\n");
+                  break;
+            }
+            break;
+         case AVM_PA_LLC_SNAP:
+            (*fprintffunc)(arg, "LLC SNAP       : %04X\n", ntohs(hdr->llcsnap.type));
+            break;
+         case AVM_PA_LISP:
+            (*fprintffunc)(arg, "LISP           : data header\n");
+            break;
+         case AVM_PA_L2TP:
+            (*fprintffunc)(arg, "L2TP Sess      : %lu\n", (unsigned long)ntohl(hdr->l2tp.session_id));
+            break;
+         case AVM_PA_GRE:
+            (*fprintffunc)(arg, "GRE Proto      : %04X\n", ntohs(hdr->greh.protocol));
+            break;
+         case AVM_PA_ESP:
+            (*fprintffunc)(arg, "ESP SPI        : 0x%08X\n", ntohl(hdr->esph.spi));
+            break;
+      }
+   }
+}
+
+
+static void
+pa_show_pkt_match(struct avm_pa_pkt_match *match,
+                  bool bridged, u16 egress_pkttype,
+                  pa_fprintf fprintffunc, void *arg)
+{
+   if (bridged)
+      pa_show_pkt_bridge_match(match, fprintffunc, arg);
+   else
+      pa_show_pkt_full_match(match, egress_pkttype, fprintffunc, arg);
+}
+
+
+static void
+pa_show_pkt_info(struct avm_pa_pkt_info *info,
+                 pa_fprintf fprintffunc, void *arg)
+{
+   struct avm_pa_global *ctx = &pa_glob;
+
+   (*fprintffunc)(arg, "In Pid         : %d (%s)\n",
+                  info->ingress_pid_handle,
+                  PA_PID(ctx, info->ingress_pid_handle)->cfg.name);
+
+   if (info->ingress_vpid_handle) {
+      (*fprintffunc)(arg, "In VPid        : %d (%s)\n",
+                     info->ingress_vpid_handle,
+                     PA_VPID(ctx, info->ingress_vpid_handle)->cfg.name);
+   }
+   if (info->egress_vpid_handle) {
+      (*fprintffunc)(arg, "Out VPid       : %d (%s)\n",
+                     info->egress_vpid_handle,
+                     PA_VPID(ctx, info->egress_vpid_handle)->cfg.name);
+   }
+
+   if (info->routed)
+      (*fprintffunc)(arg, "Routed         : yes\n");
+
+   if (info->shaped)
+      (*fprintffunc)(arg, "Shaped         : yes\n");
+
+   pa_show_pkt_match(&info->match, 0, 0, fprintffunc, arg);
+}
+
+
+static void pa_show_bsession(struct avm_pa_bsession *bsession,
+                             pa_fprintf fprintffunc, void *arg)
+
+{
+   struct avm_pa_global    *ctx = &pa_glob;
+   struct avm_pa_session   *session = PA_SESSION(&pa_data, bsession->session_handle);
+   struct avm_pa_egress    *egress;
+   unsigned negress;
+
+   (*fprintffunc)(arg, "Session        : %d\n", bsession->session_handle);
+   (*fprintffunc)(arg, "In Pid         : %d (%s)\n",
+                  session->ingress_pid_handle,
+                  PA_PID(ctx, session->ingress_pid_handle)->cfg.name);
+   (*fprintffunc)(arg, "Hash           : %lu\n", (unsigned long)bsession->hash);
+
+   pa_show_pkt_bridge_match(&session->ingress, fprintffunc, arg);
+
+   /* In practice, negress is always 1, since multicast uses normal sessions */
+   negress = 0;
+   avm_pa_for_each_egress(egress, session) {
+      (*fprintffunc)(arg, "Egress         : %d of %d\n", ++negress, session->negress);
+      if (egress->pid_handle) {
+         (*fprintffunc)(arg, "Out Pid        : %d (%s)\n",
+                        egress->pid_handle,
+                        PA_PID(ctx, egress->pid_handle)->cfg.name);
+      }
+      if (egress->vpid_handle) {
+         (*fprintffunc)(arg, "Out VPid       : %d (%s)\n",
+                        egress->vpid_handle,
+                        PA_VPID(ctx, egress->vpid_handle)->cfg.name);
+      }
+      if (egress->destmac)
+         pa_show_macaddr(egress->destmac, fprintffunc, arg);
+
+      pa_show_vlan_match(&egress->match, NULL, fprintffunc, arg);
+   }
+}
+
 
 static void pa_show_session(struct avm_pa_session *session,
                             pa_fprintf fprintffunc, void *arg)
@@ -5074,7 +5285,7 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
 #endif
 
    if ((ethh = pa_get_ethhdr(pid->ingress_framing, pkt)) != 0) {
-      if ((session = pa_bsession_search(pid, ethh_hash(ethh), ethh)) != 0)
+      if ((session = pa_bsession_search(pid, ethh, pkt->vlan_tci)) != 0)
          goto accelerate;
       if ((pid->ecfg.flags & AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK) == 0) {
          u16 vlan_tci = pa_get_vlan_tag(pid->ingress_framing, pkt);
@@ -5114,13 +5325,6 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
 #endif
             info->do_not_accelerate = 1;
          }
-         rc = AVM_PA_RX_OK;
-         goto out_unlock;
-      }
-
-      if (   avm_pa_first_egress(session)->type == avm_pa_egresstype_xfrm
-          && avm_pa_first_egress(session)->xfrm.x->km.state != XFRM_STATE_VALID) {
-         pa_session_flush(session, "xfrm state invalid");
          rc = AVM_PA_RX_OK;
          goto out_unlock;
       }
@@ -5495,6 +5699,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    int ret;
    struct sock *sk = NULL;
    struct xfrm_state *x = NULL;
+   u16 vlan_id, ingress_vlan_id, is_pvid;
 
 #if AVM_PA_TRACE
    if (ctx->dbgtrace) {
@@ -5620,7 +5825,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          pa_printk(KERN_DEBUG, "<- pkt_info  ->\n");
          pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
          pa_printk(KERN_DEBUG, "<- pkt_match ->\n");
-         pa_show_pkt_match(&match, 0, 0, pa_printk, KERN_DEBUG);
+         pa_show_pkt_full_match(&match, 0, pa_printk, KERN_DEBUG);
          pa_printk(KERN_DEBUG, "---------------\n");
       }
       goto tx_bypass;
@@ -5651,6 +5856,16 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          ctx->stats.tx_already++;
          goto tx_bypass;
       }
+   }
+   
+   vlan_id = pa_get_vlan_match(&match);
+   ingress_vlan_id = pa_get_vlan_match(&info->match);
+   if (vlan_id & ingress_vlan_id & VLAN_TAG_PRESENT) {
+      /* tagged in and out => non-pvid iff vlan id does not change */
+      is_pvid = vlan_id != ingress_vlan_id;
+   } else {
+      /* one (or both) of ingress and egress is untagged => pvid */
+      is_pvid = 1;
    }
 
    /* This won't find bridge sessions which will create duplicate sessions.
@@ -5741,10 +5956,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
             }
             break;
       }
-      if (ethh) {
-         u16 vlan_tag = pa_get_vlan_tag(epid->egress_framing, pkt);
-         egress->destmac = pa_macaddr_link(ethh->h_dest, pid_handle, vlan_tag);
-      }
 #ifdef CONFIG_AVM_PA_RPS
       /* For local sessions we try to keep it on the same CPU as the receiving
        * process. For now we assume the kernel has already selected the best cpu
@@ -5792,12 +6003,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
           && info->use_protocol_specific == 0
           && (ctx->hw_ppa_disabled || !(ctx->hardware_pa.flags & AVM_HW_F_NO_BSESSION))
           && pa_match_bridged(&info->match, &egress->match)) {
-         pa_change_to_bridge_match(&session->ingress);
-         pa_change_to_bridge_match(&egress->match);
-         session->timeout = ctx->bridge_timeout_secs*HZ;
-         session->bsession = pa_bsession_alloc(&egress->match, session->session_handle);
-         /* VLAN protocol must be preserved, don't think of storing h_vlan_encapsulated_proto */
-         session->mod.protocol = ethh->h_vlan_proto;
+         pa_change_to_bridge_session(session);
          egress->pppoe_offset = AVM_PA_OFFSET_NOT_SET;
          egress->push_l2_len = 0;
          egress->mtu = 0xffff;
@@ -5840,6 +6046,8 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
             }
          }
       }
+      if (ethh)
+         egress->destmac = pa_macaddr_link(ethh->h_dest, egress_pid_handle, is_pvid, vlan_id);
 
 #ifdef CONFIG_AVM_GENERIC_CONNTRACK
       if (pkt->generic_ct) {
@@ -5999,10 +6207,11 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          egress->output.puma_pktinfo = *SKB_GET_PP_INFO_P(pkt);
 #endif
       }
-      if (ethh) {
-         u16 vlan_tag = pa_get_vlan_tag(epid->egress_framing, pkt);
-         egress->destmac = pa_macaddr_link(ethh->h_dest, pid_handle, vlan_tag);
-      }
+      /* multi-egress sessions (multicast) are always full sessions,
+       * i.e. vlan info is regular part of the session.
+       */
+      if (ethh)
+         egress->destmac = pa_macaddr_link(ethh->h_dest, egress->pid_handle, is_pvid, vlan_id);
       mtu = epid->cfg.default_mtu;
       if (egress->vpid_handle) {
          evpid = PA_VPID(ctx, egress->vpid_handle);
@@ -6974,7 +7183,7 @@ static void pa_show_brief_status_header(pa_fprintf fprintffunc, void *arg)
       (*fprintffunc)(arg, "HW State       : %s\n", mode);
    }
 
-   if (pa_hw_pa_valid(&ctx->hardware_pa) && (ctx->hardware_pa.flags & AVM_HW_F_NO_BSESSION))
+   if ((pa_hw_pa_valid(&ctx->hardware_pa) && (ctx->hardware_pa.flags & AVM_HW_F_NO_BSESSION)))
       mode = "no (by hw)";
    else if (!ctx->bsession_allowed)
       mode = "no";
@@ -7779,17 +7988,17 @@ void
 avm_pa_flush_sessions_for_mac(const unsigned char mac[ETH_ALEN])
 {
    struct avm_pa_global *ctx = &pa_glob;
-   u32 hash = macaddr_hash(mac);
+   u32 hash;
    struct avm_pa_macaddr *p;
 
-   rcu_read_lock();
-   for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
-      if (memcmp(mac, &p->mac, ETH_ALEN) == 0) {
+   hash = macaddr_hash(mac) % AVM_PA_MAX_MACADDR;
+   rcu_read_lock_bh();
+   hlist_for_each_entry_rcu_bh(p, &ctx->macaddr_hashtab[hash], macaddr_list) {
+      if (ether_addr_equal(mac, p->mac)) {
          avm_pa_flush_sessions_with_destmac(p);
-         break;
       }
    }
-   rcu_read_unlock();
+   rcu_read_unlock_bh();
 }
 EXPORT_SYMBOL(avm_pa_flush_sessions_for_mac);
 
@@ -8700,8 +8909,8 @@ static const struct file_operations bsess_show_fops = {
 static inline int
 next_macaddrhash(struct avm_pa_global *ctx, int idx)
 {
-   while (++idx < CONFIG_AVM_PA_MAX_SESSION) {
-      if (ctx->macaddr_hash[idx])
+   while (++idx < ARRAY_SIZE(ctx->macaddr_hashtab)) {
+      if (!hlist_empty(&ctx->macaddr_hashtab[idx]))
          return idx;
    }
    return 0;
@@ -8719,7 +8928,7 @@ static void *macaddr_show_seq_start(struct seq_file *seq, loff_t *pos)
       if ((it->handle = next_macaddrhash(ctx, it->handle)) == 0)
          return 0;
    }
-   return ctx->macaddr_hash[it->handle];
+   return &ctx->macaddr_hashtab[it->handle];
 }
 
 static void *macaddr_show_seq_next(struct seq_file *seq, void *v, loff_t *pos)
@@ -8729,7 +8938,7 @@ static void *macaddr_show_seq_next(struct seq_file *seq, void *v, loff_t *pos)
    ++*pos;
    if ((it->handle = next_macaddrhash(ctx, it->handle)) == 0)
       return 0;
-   return ctx->macaddr_hash[it->handle];
+   return &ctx->macaddr_hashtab[it->handle];
 }
 
 static void macaddr_show_seq_stop(struct seq_file *seq, void *v)
@@ -8742,23 +8951,14 @@ static int macaddr_show_seq_show(struct seq_file *seq, void *v)
    const struct handle_iter *it = seq->private;
    struct avm_pa_macaddr *p;
    char buf[128];
-   char vlan_buf[32];
 
-
-   seq_printf(seq, "%3d: ", it->handle);
-   for (p = ctx->macaddr_hash[it->handle]; p; p = p->link) {
-      vlan_buf[0] = '\0';
-      if (p->vlan_id & VLAN_TAG_PRESENT) {
-         snprintf(vlan_buf, sizeof(vlan_buf), " vlan id %d", p->vlan_id & VLAN_VID_MASK);
-      }
-      mac2str(&p->mac, buf, sizeof(buf));
-      seq_printf(seq, " %s%s (%lu %d/%s)",
-                      buf, vlan_buf,
-                      p->refcount,
-                      p->pid_handle,
-                      PA_PID(ctx, p->pid_handle)->cfg.name);
+   rcu_read_lock_bh();
+   seq_printf(seq, "%04x:", it->handle);
+   hlist_for_each_entry_rcu_bh(p, &ctx->macaddr_hashtab[it->handle], macaddr_list) {
+      (void) pa_macaddr2str(p, buf, sizeof(buf));
+      seq_printf(seq, "\t%s\n", buf);
    }
-   seq_printf(seq, "\n");
+   rcu_read_unlock_bh();
    return 0;
 }
 
@@ -9402,12 +9602,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
       } else if (strcmp(argv[0], "prioack") == 0) {
          unsigned val = 0;
 
-         /* With add_session_skb it's impossible to do prioack_check */
-         if (pa_hw_pa_valid(&ctx->hardware_pa) && ctx->hardware_pa.add_session_skb) {
-            pr_warn_once("prioack interface not supported, request ignored\n");
-            return -ENOTSUPP;
-         }
-
          if (argv[1]) {
             pr_debug("avm_pa: prioack %s %s %s\n",
                      argv[1], argv[2] ? argv[2] : "", argv[3] ? argv[3] : "");
@@ -9469,13 +9663,6 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          }
       /* The priomap interface supersedes the old prioack interface. */
       } else if (strcmp(argv[0], "priomap") == 0) {
-
-         /* With add_session_skb it's impossible to do prioack_check */
-         if (pa_hw_pa_valid(&ctx->hardware_pa) && ctx->hardware_pa.add_session_skb) {
-            pr_warn_once("priomap interface not supported, request ignored\n");
-            return -ENOTSUPP;
-         }
-
          if (argv[1] && argv[2] && argv[3]) {
             unsigned short prio_map = simple_strtoul(argv[1], 0, 0);
             if ((pid_handle = pa_find_pid_by_name(argv[2])) != 0) {
@@ -9565,6 +9752,39 @@ static ssize_t avm_pa_write_cmds(struct file *file,
                pr_err("avm_pa: re-register hardware_pa failed: %d\n", ret);
                return ret;
             }
+         } else if (argv[1] && !strcmp(argv[1], "non-pvid-macaddr")) {
+            unsigned long val;
+            char mac[ETH_ALEN];
+            struct avm_pa_macaddr *p;
+            avm_pid_handle pid_handle;
+
+            if (!argv[2] || !argv[3] || !argv[4])
+               return -EINVAL;
+
+            if ((pid_handle = pa_find_pid_by_name(argv[2])) == 0) {
+               pr_err("err pid_handle %s\n", argv[2]);
+               return -EINVAL;
+            }
+            if (!mac_pton(argv[3], mac)) {
+               pr_err("err mac %s\n", argv[3]);
+               return -EINVAL;
+            }
+            if ((val = simple_strtoul(argv[4], 0, 0)) > 4095) {
+               pr_err("err vlan %s\n", argv[4]);
+               return -EINVAL;
+            }
+
+            /* If there is a suitable pvid macaddr, then this new macaddrs
+             * should be visible in /proc/net/avm_pa/macaddrs even after unlinking
+             * (with 0 references) and should disappear after flushing all sessions.
+             */
+            local_bh_disable();
+            p = pa_macaddr_link(mac, pid_handle, 0, val | VLAN_TAG_PRESENT);
+            if (p)
+               pa_macaddr_unlink(p);
+            local_bh_enable();
+            if (!p)
+               return -EIO;
          }
       } else {
          pr_err("avm_pa_write_cmds: %s: unknown command\n", argv[0]);
@@ -9748,6 +9968,10 @@ int __init avm_pa_early_init(void)
 
    for (i = 0; i < AVM_PA_LIST_MAX; i++)
       INIT_LIST_HEAD(&ctx->sess_list[i].sessions);
+
+   for (i = 0; i < AVM_PA_MAX_MACADDR; i++) {
+      INIT_HLIST_HEAD(&ctx->macaddr_hashtab[i]);
+   }
 
    INIT_HLIST_HEAD(&ctx->egress_freelist);
 
