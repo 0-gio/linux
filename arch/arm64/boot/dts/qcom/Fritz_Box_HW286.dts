@@ -58,6 +58,7 @@
 			mac-address = [000000000000];
 			qcom,phy-mdio-addr = <4>;
 			avm,mac-name = "maceth_3";
+			qcom,mactype = <1>;
 		};
 		avm_mac_addr_maceth_2: dp3 {
 			status = "ok";
@@ -65,6 +66,7 @@
 			mac-address = [000000000000];
 			qcom,phy-mdio-addr = <3>;
 			avm,mac-name = "maceth_2";
+			qcom,mactype = <1>;
 		};
 		avm_mac_addr_maceth_1: dp2 {
 			status = "ok";
@@ -72,6 +74,7 @@
 			mac-address = [000000000000];
 			qcom,phy-mdio-addr = <2>;
 			avm,mac-name = "maceth_1";
+			qcom,mactype = <1>;
 		};
 		avm_mac_addr_maceth_0: dp1 {
 			status = "ok";
@@ -79,6 +82,7 @@
 			mac-address = [000000000000];
 			qcom,phy-mdio-addr = <1>;
 			avm,mac-name = "maceth_0";
+			qcom,mactype = <1>;
 		};
 
 		mdio@90000 {

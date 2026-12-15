@@ -11,17 +11,17 @@
 
 	avm-hui {
 		box-power {
-			gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+			gpios = <&tlmm 38 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
 			led-type = "box-power";
 		};
 
 		box-wlan-connect {
-			gpios = <&tlmm 39 GPIO_ACTIVE_LOW>;
+			gpios = <&tlmm 39 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
 			led-type = "box-wlan-connect";
 		};
 
 		lte-rssi1 {
-			gpios = <&tlmm 17 GPIO_ACTIVE_LOW>, <&tlmm 28 GPIO_ACTIVE_LOW>;
+			gpios = <&tlmm 17 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>, <&tlmm 28 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
 			led-type = "rssi-info_6825";
 
 			colors {
@@ -31,12 +31,12 @@
 		};
 
 		lte-rssi2 {
-			gpios = <&tlmm 27 GPIO_ACTIVE_LOW>;
+			gpios = <&tlmm 27 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
 			led-type = "lte-rssi_6820";
 		};
 
 		lte-rssi3 {
-			gpios = <&tlmm 24 GPIO_ACTIVE_LOW>;
+			gpios = <&tlmm 24 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
 			led-type = "lte-rssi_6820";
 		};
 

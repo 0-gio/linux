@@ -480,6 +480,7 @@
 						port_id = <1>;
 						forced-speed = <2500>;
 						forced-duplex = <1>;
+						avm,no-forced-fc;
 					};
 					port@1 {
 						port_id = <2>;

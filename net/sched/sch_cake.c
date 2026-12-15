@@ -408,6 +408,7 @@ static const u8 besteffort[] = {
 /* tin priority order for stats dumping */
 
 static const u8 normal_order[] = {0, 1, 2, 3, 4, 5, 6, 7};
+static const u8 inverse_order[] = {7, 6, 5, 4, 3, 2, 1, 0};
 static const u8 bulk_order[] = {1, 0, 2, 3};
 
 #define REC_INV_SQRT_CACHE (16)
@@ -1519,7 +1520,7 @@ static u32 cake_calc_overhead(struct cake_sched_data *q, u32 len, u32 off)
 	if (q->min_netlen > len)
 		q->min_netlen = len;
 
-	len += q->rate_overhead;
+	len = clamp((int)len + q->rate_overhead, 0, 0xFFFF);
 
 	if (len < q->rate_mpu)
 		len = q->rate_mpu;
@@ -2608,7 +2609,7 @@ static int cake_config_precedence(struct Qdisc *sch)
  *	Total 12 traffic classes.
  */
 
-static int cake_config_diffserv8(struct Qdisc *sch)
+static int cake_config_diffserv8(struct Qdisc *sch, const u8 *order)
 {
 /*	Pruned list of traffic classes for typical applications:
  *
@@ -2634,7 +2635,7 @@ static int cake_config_diffserv8(struct Qdisc *sch)
 
 	/* codepoint to class mapping */
 	q->tin_index = diffserv8;
-	q->tin_order = normal_order;
+	q->tin_order = order;
 
 	/* class characteristics */
 	for (i = 0; i < q->tin_cnt; i++) {
@@ -2747,7 +2748,26 @@ static void cake_reconfigure(struct Qdisc *sch)
 		break;
 
 	case CAKE_DIFFSERV_DIFFSERV8:
-		ft = cake_config_diffserv8(sch);
+		ft = cake_config_diffserv8(sch, normal_order);
+		break;
+
+	/* AVM Changeset
+	 * Prioritizes packets according to the AVM packet priority, i.e.:
+	 * skb->priority	tin_index
+	 *	1		    7
+	 *	2		    6
+	 *	3		    5
+	 *	4		    4
+	 *	5		    3
+	 *	6		    2
+	 *	7		    1
+	 *	8		    0
+	 *
+	 * NOTE: this yields an inconsistency with the output of qdisc stats.
+	 * There, the tin corresponds to the skb->priority-1
+	 */
+	case CAKE_DIFFSERV_FRITZSERV8:
+		ft = cake_config_diffserv8(sch, inverse_order);
 		break;
 
 	case CAKE_DIFFSERV_DIFFSERV4:

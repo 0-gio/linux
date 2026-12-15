@@ -9,7 +9,3 @@
 &pcie2 {
 	avm,host_magic;
 };
-
-&pcie2_rp {
-	avm,pebble-vrx518-interop-hack;
-};

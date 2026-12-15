@@ -140,6 +140,19 @@
 		minidump_mem: minidump_mem@0 {
 			no-map;
 		};
+
+		wlan_cma_2G: wlan_cma_2G@0 {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0 0xC00000>;
+		};
+
+		wlan_cma_5G_0: wlan_cma_5G_0@1 {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0 0xC00000>;
+			status = "disabled";
+		};
 	/*                      512 MB Profile
 	 * +=========+==============+========================+
 	 * |        |              |                         |
@@ -251,19 +264,19 @@
 		minidump_mem: minidump_mem@0 {
 			no-map;
 		};
-	#endif
 
 		wlan_cma_2G: wlan_cma_2G@0 {
 			compatible = "shared-dma-pool";
 			reusable;
-			size = <0x0 0x1400000>;
+			size = <0x0 0x1000000>;
 		};
 
 		wlan_cma_5G_0: wlan_cma_5G_0@1 {
 			compatible = "shared-dma-pool";
 			reusable;
-			size = <0x0 0x1800000>;
+			size = <0x0 0x1000000>;
 			status = "disabled";
 		};
+	#endif
 	};
 };

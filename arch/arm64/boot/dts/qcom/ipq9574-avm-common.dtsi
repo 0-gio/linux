@@ -362,3 +362,7 @@
 };
 
 /delete-node/ &qseecom;
+
+&sdhc_1 {
+	/delete-property/ mmc-hs400-enhanced-strobe;
+};

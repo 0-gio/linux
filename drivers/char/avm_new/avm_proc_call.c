@@ -39,8 +39,10 @@
 #endif
 #define DEBUG_FIQ_PIN 254
 
+#if !defined(CONFIG_AVM_GENERIC_RTE)
 #if defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
 #define avm_free_fiq_on(cpu, pin, dev) avm_free_fiq_on((cpu), (pin), 0, (dev))
+#endif
 #endif
 
 #endif
