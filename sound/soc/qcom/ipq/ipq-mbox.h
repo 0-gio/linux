@@ -93,6 +93,9 @@ struct ipq_mbox_desc {
 	unsigned int	vuc_dword[36];
 };
 
+#define IPQ_MBOX_IRQ_ACK(status, mask, hw)	\
+	(hw == IPQ4019 ? (status & ~mask) : mask)
+
 struct ipq_mbox_rt_dir_priv {
 	/* Desc array in virtual space */
 	struct ipq_mbox_desc *dma_virt_head;

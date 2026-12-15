@@ -1,11 +1,20 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2010-2014, 2021 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2010-2014, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #ifndef _CORE_H_
 #define _CORE_H_
 
+#include <linux/kobject.h>
 #include <linux/interrupt.h>
 #include "dma.h"
 
@@ -71,9 +80,6 @@ struct qce_stat {
  * @qce_debug_read_buf: buffer to store the qce stats
  * @async_req_enqueue: invoked by every algorithm to enqueue a request
  * @async_req_done: invoked by every algorithm to finish its request
- * @use_fixed_key: bool variable to generate key from TZ
- * @kobj pointer to sysfs entry
- * @kobj_parent partent sysfs entry
  */
 struct qce_device {
 	struct crypto_queue queue;
@@ -94,14 +100,12 @@ struct qce_device {
 	int (*async_req_enqueue)(struct qce_device *qce,
 				 struct crypto_async_request *req);
 	void (*async_req_done)(struct qce_device *qce, int ret);
-	bool use_fixed_key;
+	struct kset *parent_kset;
 	struct kobject kobj;
-	struct kobject *kobj_parent;
-
-	/* cmd desc support*/
-	bool qce_cmd_desc_enable;
+	int fixed_key;
 	__le32 *reg_read_buf;
 	dma_addr_t reg_read_buf_phys;
+	bool qce_cmd_desc_enable;
 };
 
 /**
@@ -117,21 +121,19 @@ struct qce_algo_ops {
 	void (*unregister_algs)(struct qce_device *qce);
 	int (*async_req_handle)(struct crypto_async_request *async_req);
 };
-
 int qce_write_reg_dma(struct qce_device *qce, unsigned int offset, u32 val,
-			int cnt);
-
+		int cnt, int flag);
 int qce_read_reg_dma(struct qce_device *qce, unsigned int offset, void *buff,
-			int cnt);
-
+		int cnt, int flag);
 void qce_clear_bam_transaction(struct qce_device *qce);
 
-int qce_submit_cmd_desc(struct qce_device *qce, unsigned long flags);
+int qce_submit_cmd_desc(struct qce_device *qce);
 
 int qce_read_dma_get_lock(struct qce_device *qce);
 
 int qce_unlock_reg_dma(struct qce_device *qce);
 
-int qce_start_dma(struct crypto_async_request *async_req, u32 type);
+int qce_start_dma(struct crypto_async_request *async_req,
+		u32 type, u32 totallen, u32 offset);
 
 #endif /* _CORE_H_ */

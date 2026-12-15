@@ -1,6 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
- * Copyright (c) 2014-2016, 2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2014-2016, 2020 The Linux Foundation.
+ * All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #include <linux/module.h>
@@ -8,18 +17,14 @@
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/clk.h>
+#include <linux/clk/msm-clk.h>
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/usb/phy.h>
 #include <linux/reset.h>
-#include <linux/of_device.h>
-
-enum clk_reset_action {
-	CLK_RESET_DEASSERT	= 0,
-	CLK_RESET_ASSERT	= 1
-};
+#include <linux/usb/msm_hsusb.h>
 
 #define USB2PHY_PORT_POWERDOWN		0xA4
 #define POWER_UP			BIT(0)
@@ -42,18 +47,6 @@ enum clk_reset_action {
 #define USB_PHY_REFCLK_CTRL		0xA0
 #define USB_PHY_HS_PHY_CTRL2		0x64
 #define USB_PHY_UTMI_CTRL0		0x3c
-#define USB2PHY_USB_PHY_M31_XCFGI_1	0xBC
-#define USB2PHY_USB_PHY_M31_XCFGI_4	0xC8
-#define USB2PHY_USB_PHY_M31_XCFGI_5	0xCC
-#define USB2PHY_USB_PHY_M31_XCFGI_9	0xDC
-#define USB2PHY_USB_PHY_M31_XCFGI_11	0xE4
-
-#define USB2_0_TX_ENABLE		BIT(2)
-#define HSTX_SLEW_RATE_400PS		7
-#define PLL_CHARGING_PUMP_CURRENT_35UA	(3 << 3)
-#define ODT_VALUE_38_02_OHM		(3 << 6)
-#define HSTX_PRE_EMPHASIS_LEVEL_0_55MA	(1)
-#define HSTX_CURRENT_17_1MA_385MV	BIT(1)
 
 #define UTMI_PHY_OVERRIDE_EN		BIT(1)
 #define POR_EN				BIT(1)
@@ -66,10 +59,6 @@ enum clk_reset_action {
 #define USB2_UTMI_CLK_EN		BIT(1)
 #define CLKCORE				BIT(1)
 #define ATERESET			~BIT(0)
-#define FREQ_24MHZ			(5 << 4)
-#define XCFG_COARSE_TUNE_NUM		(2 << 0)
-#define XCFG_FINE_TUNE_NUM		(1 << 3)
-
 static void m31usb_write_readback(void *base, u32 offset,
 					const u32 mask, u32 val);
 
@@ -119,55 +108,9 @@ static void m31usb_phy_enable_clock(struct m31usb_phy *qphy)
 	writel(0x0, qphy->base + USB_PHY_CFG0);
 }
 
-static void ipq5332_m31usb_phy_enable_clock(struct m31usb_phy *qphy)
-{
-	/* Enable override ctrl */
-	writel(UTMI_PHY_OVERRIDE_EN, qphy->base + USB_PHY_CFG0);
-	/* Enable POR*/
-	writel(POR_EN, qphy->base + USB_PHY_UTMI_CTRL5);
-	udelay(15);
-	/* Configure frequency select value*/
-	writel(FREQ_SEL, qphy->base + USB_PHY_FSEL_SEL);
-	/* Configure refclk frequency */
-	writel(COMMONONN | FREQ_24MHZ | RETENABLEN,
-		qphy->base + USB_PHY_HS_PHY_CTRL_COMMON0);
-	/* select ATERESET*/
-	writel(POR_EN & ATERESET, qphy->base + USB_PHY_UTMI_CTRL5);
-	writel(USB2_SUSPEND_N_SEL | USB2_SUSPEND_N | USB2_UTMI_CLK_EN,
-		qphy->base + USB_PHY_HS_PHY_CTRL2);
-	writel(XCFG_COARSE_TUNE_NUM  | XCFG_FINE_TUNE_NUM,
-				qphy->base + USB2PHY_USB_PHY_M31_XCFGI_11);
-	/* Adjust HSTX slew rate to 400 ps*/
-	/* Adjust PLL lock Time counter for release clock to 35uA */
-	/* Adjust Manual control ODT value to 38.02 Ohm */
-	writel(HSTX_SLEW_RATE_400PS | PLL_CHARGING_PUMP_CURRENT_35UA |
-		ODT_VALUE_38_02_OHM, qphy->base + USB2PHY_USB_PHY_M31_XCFGI_4);
-	/*
-	* Enable to always turn on USB 2.0 TX driver
-	* when system is in USB 2.0 HS mode
-	*/
-	writel(USB2_0_TX_ENABLE, qphy->base + USB2PHY_USB_PHY_M31_XCFGI_1);
-
-	/* Adjust HSTX Pre-emphasis level to 0.55mA */
-	writel(HSTX_PRE_EMPHASIS_LEVEL_0_55MA,
-		qphy->base + USB2PHY_USB_PHY_M31_XCFGI_5);
-	/*
-	* Adjust HSTX Current of current-mode driver,
-	* default 18.5mA * 22.5ohm = 416mV
-	* 17.1mA * 22.5ohm = 385mV
-	*/
-	writel(HSTX_CURRENT_17_1MA_385MV,
-		qphy->base + USB2PHY_USB_PHY_M31_XCFGI_9);
-	udelay(4);
-	writel(0x0, qphy->base + USB_PHY_UTMI_CTRL5);
-	writel(USB2_SUSPEND_N | USB2_UTMI_CLK_EN,
-		qphy->base + USB_PHY_HS_PHY_CTRL2);
-}
-
 static int m31usb_phy_init(struct usb_phy *phy)
 {
 	struct m31usb_phy *qphy = container_of(phy, struct m31usb_phy, phy);
-
 	dev_dbg(phy->dev, "%s\n", __func__);
 
 	/* Perform phy reset */
@@ -186,11 +129,7 @@ static int m31usb_phy_init(struct usb_phy *phy)
 	wmb();
 
 	/* Turn on phy ref clock*/
-	if (of_device_is_compatible(phy->dev->of_node,
-					"qca,ipq5332-m31-usb-hsphy"))
-		ipq5332_m31usb_phy_enable_clock(qphy);
-	else
-		m31usb_phy_enable_clock(qphy);
+	m31usb_phy_enable_clock(qphy);
 
 	/* Set OTG VBUS Valid from HSPHY to controller */
 	m31usb_write_readback(qphy->qscratch_base, HS_PHY_CTRL_REG,
@@ -301,7 +240,7 @@ static int m31usb_phy_probe(struct platform_device *pdev)
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 							"qscratch_base");
 	if (res) {
-		qphy->qscratch_base = devm_ioremap(dev, res->start,
+		qphy->qscratch_base = devm_ioremap_nocache(dev, res->start,
 							resource_size(res));
 		if (IS_ERR(qphy->qscratch_base)) {
 			dev_dbg(dev, "couldn't ioremap qscratch_base\n");
@@ -350,8 +289,7 @@ static int m31usb_phy_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id m31usb_phy_id_table[] = {
-	{ .compatible = "qca,m31-usb-hsphy",},
-	{ .compatible = "qca,ipq5332-m31-usb-hsphy",},
+	{ .compatible = "qca,m31-usb-hsphy", },
 	{ },
 };
 MODULE_DEVICE_TABLE(of, m31usb_phy_id_table);
@@ -367,5 +305,5 @@ static struct platform_driver m31usb_phy_driver = {
 
 module_platform_driver(m31usb_phy_driver);
 
-MODULE_DESCRIPTION("USB2 QTI M31 HSPHY driver");
+MODULE_DESCRIPTION("USB2 QCA M31 HSPHY driver");
 MODULE_LICENSE("GPL v2");

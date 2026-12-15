@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
+// SPDX-License-Identifier: GPL-2.0+
 #pragma GCC push_options
 #include <linux/init.h>
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -12,9 +12,7 @@
 #include <linux/device.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
-#include <linux/pinctrl/consumer.h>
-#include <linux/pinctrl/pinctrl.h>
-#include <linux/gpio.h>
+#include <linux/bootmem.h>
 #include <linux/reset.h>
 #include <linux/delay.h>
 #include <asm/io.h>
@@ -37,9 +35,6 @@
 #include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq.h>
 
-#include <asm/avm_enh/avm_fiq_os.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
-
 #define avm_rte_local_irq_save(flags)     firq_local_irq_save(flags)
 #define avm_rte_local_irq_restore(flags)  firq_local_irq_restore(flags)
 #else
@@ -49,16 +44,41 @@
 
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
+#include <asm/avm_enh/avm_fiq_os.h>
+#include <asm/avm_enh/avm_gic_fiq.h>
 
 static void __iomem *avm_adss_audio_local_base;
 static void __iomem *adss_pcm_base;
 static struct reset_control *audio_blk_rst;
-static struct gpio_chip *avm_adss_tdm_check_gpiochip; /* setting like lpass - todo! */
 static struct clk *pcm_clk;
 
 static void *DebugHandle;
-static void cmdlineparse(char *cmdline, void *dummy __maybe_unused);
+static void cmdlineparse(char *cmdline, void *dummy __attribute__((unused)));
 static unsigned int snprint_all_register(char **txt, unsigned int tx_size, unsigned int id_mask);
+
+static struct ipq_configs ipq4019_cfgs = {
+	.txd_oe = {
+		.reg = ADSS_GLB_AUDIO_MODE_REG,
+		.mask = GLB_AUDIO_MODE_I2S0_TXD_OE,
+	},
+	.rxd_oe = {
+		.reg = ADSS_GLB_AUDIO_MODE_REG,
+		.mask = GLB_AUDIO_MODE_I2S3_RXD_OE,
+	},
+	.i2s0_fs_oe = {
+		.reg = ADSS_GLB_AUDIO_MODE_REG,
+		.mask = GLB_AUDIO_MODE_I2S0_FS_OE,
+	},
+	.i2s3_fs_oe = {
+		.reg = ADSS_GLB_AUDIO_MODE_REG,
+		.mask = GLB_AUDIO_MODE_I2S3_FS_OE,
+	},
+	.i2s_reset_val = {
+		.reg = ADSS_GLB_I2S_RST_REG,
+		.mask = GLB_I2S_RESET_VAL_4019,
+	},
+	.spdif_enable = 1,
+};
 
 static struct ipq_configs ipq8074_cfgs = {
 	.txd_oe = {
@@ -81,21 +101,22 @@ static struct ipq_configs ipq8074_cfgs = {
 		.reg = ADSS_GLB_I2S_RST_REG,
 		.mask = GLB_I2S_RESET_VAL_8074,
 	},
+	.spdif_enable = 0,
 };
 static struct ipq_configs *ipq_cfgs;
 
-#define MBOX_PHYS_DMA_ADDRESS(pmbox, a) (((phys_addr_t)(a)) & pmbox->mbox_mask)
+#define MBOX_PHYS_DMA_ADDRESS(pmbox, a) (((dma_addr_t)(a)) & pmbox->mbox_mask)
 
-/* #define DBG_REGISTER */
-/* #define DBG_IRQ_MEASURE */
+/*--- #define DBG_REGISTER ---*/
+/*--- #define DBG_IRQ_MEASURE ---*/
 
-/* #define DBG_TRC_API(args...) pr_info(args) */
+/*--- #define DBG_TRC_API(args...) pr_info(args) ---*/
 #define DBG_TRC_API(args...)	   no_printk(args)
 
-/* #define DBG_TRC(args...) pr_info(args) */
+/*--- #define DBG_TRC(args...) pr_info(args) ---*/
 #define DBG_TRC(args...)	   no_printk(args)
 
-/* #define DBG_TRC_DESC(args...) pr_info(args) */
+/*--- #define DBG_TRC_DESC(args...) pr_info(args) ---*/
 #define DBG_TRC_DESC(args...)	    no_printk(args)
 
 #if defined(DBG_REGISTER)
@@ -120,8 +141,8 @@ struct _mbox_desc {
 struct _mbox_dma {
 	/*--- dma-alloc-stuff ---*/
 	void *dma_pool;
-	phys_addr_t phys_desc;
-	phys_addr_t phys_buf[2];
+	dma_addr_t phys_desc;
+	dma_addr_t phys_buf[2];
 
 	/* Desc array in virtual space */
 	struct _mbox_desc *virt_desc;
@@ -188,6 +209,7 @@ enum _trace_mode {
 	trace_stereo  = (1 << 3),
 	trace_mbox    = (1 << 4),
 	trace_glb     = (1 << 5),
+	trace_ipq4019 = (1 << 30), /* dem 4019 (dakota) vorbehalten */
 	trace_enh     = (1 << 31), /*--- include bit-data ---*/
 };
 
@@ -223,10 +245,10 @@ static void mbox_dma_exit(struct _mbox_dma *pmbox_dma);
 			pr_err(args);						\
 	} while (0)
 
-#define ADSS_AUDIO_PCM_REGS(off)           ((volatile unsigned int *)(adss_pcm_base + off))
-#define ADSS_AUDIO_GLB_REGS(off)           ((volatile unsigned int *)(avm_adss_audio_local_base + off))
-#define ADSS_AUDIO_MBOX_REGS(idx, off)     ((volatile unsigned int *)(mbox_data[idx].reg_base + off))
-#define ADSS_AUDIO_STEREO_REGS(idx, off)   ((volatile unsigned int *)(stereo_base[idx] + off))
+#define ADSS_AUDIO_PCM_REGS(off)            (volatile unsigned int *)(adss_pcm_base + off)
+#define ADSS_AUDIO_GLB_REGS(off)            (volatile unsigned int *)(avm_adss_audio_local_base + off)
+#define ADSS_AUDIO_MBOX_REGS(idx, off)      (volatile unsigned int *)(mbox_data[idx].reg_base + off)
+#define ADSS_AUDIO_STEREO_REGS(idx, off)    (volatile unsigned int *)(stereo_base[idx] + off)
 
 /**
  * Hawkeye
@@ -234,6 +256,13 @@ static void mbox_dma_exit(struct _mbox_dma *pmbox_dma);
 int is_IPQ807x(void)
 {
 	return ipq_cfgs == &ipq8074_cfgs;
+}
+/*
+ * Dakota
+ */
+int is_IPQ4019(void)
+{
+	return ipq_cfgs == &ipq4019_cfgs;
 }
 
 /**
@@ -325,26 +354,14 @@ static unsigned int _adss_stereo_read(int stereo_id, unsigned int off, const cha
 	return val;
 }
 
-/* Wrapper for ipq-adss.h API */
-void ipq_audio_adss_writel(uint32_t val, uint32_t offset)
-{
-	_adss_audio_write(val, offset, 0);
-}
-EXPORT_SYMBOL(ipq_audio_adss_writel);
-
-/* Wrapper for ipq-adss.h API */
-uint32_t ipq_audio_adss_readl(uint32_t offset)
-{
-	return _adss_audio_read(offset, 0);
-}
-EXPORT_SYMBOL(ipq_audio_adss_readl);
-
 #define PCM_IO(off, flag, format)    { trace_flag:flag, regname:#off, offset:off, write:_adss_pcm_write, read:_adss_pcm_read, bitformat:format }
 #define GLB_IO(off, flag, format)    { trace_flag:flag, regname:#off, offset:off, write:_adss_audio_write, read:_adss_audio_read, bitformat:format }
 #define STEREO_IO(off, flag, format) { trace_flag:flag, regname:#off, offset:off, stereo_write:_adss_stereo_write, stereo_read:_adss_stereo_read, bitformat:format }
 #define MBOX_IO(off, flag, format)   { trace_flag:flag, regname:#off, offset:off, _mbox_write:_mbox_write, _mbox_read:_mbox_read, bitformat:format }
 
 /**
+ * wenn trace_flag mit trace_ipq4019 verodert:  nur bei Dakota auslesen
+ * anhand des Prefixes "8074_" bzw.  "4019_" werden die Bitfelder entsprechend anders ausgewertet
  */
 static const struct _debug_register_tab {
 	enum _trace_mode trace_flag;
@@ -375,30 +392,36 @@ static const struct _debug_register_tab {
 	GLB_IO(ADSS_GLB_PCM_RST_REG,                         trace_glb,     NULL),
 	GLB_IO(ADSS_GLB_PCM_MBOX_CTRL_REG,                   trace_glb,     NULL),
 	GLB_IO(ADSS_GLB_CHIP_CTRL_I2S_REG,                   trace_glb,     "I2S_STEREO2_GLB_EN(3)I2S_STEREO1_GLB_EN(2)I2S_STEREO0_GLB_EN(1)I2S_INTERFACE_EN(0)"),
-	GLB_IO(ADSS_GLB_I2S_RST_REG,			     trace_glb,     "RXBCLK(7)RXMCLK(6)TXBCLK(5)TXMCLK(4)I2S3(3)MBOX3(2)I2S0(1)MBOX0(0)"),
-	GLB_IO(ADSS_GLB_CLK_I2S_CTRL_REG,                    trace_glb,     "TX_BCLK_OE(28)RX_BCLK_OE(27)TX_MCLK_OE(17)RX_MCLK_OE(16)I2S3_FS_OE(15)I2S0_FS_OE(14)I2S3_D_OE(13)I2S0_D_OE(12)"),
+	GLB_IO(ADSS_GLB_I2S_RST_REG,			     trace_glb,     "8074_RXBCLK(7)8074_RXMCLK(6)8074_TXBCLK(5)8074_TXMCLK(4)I2S3(3)MBOX3(2)I2S0(1)MBOX0(0)"),
+	GLB_IO(ADSS_GLB_CLK_I2S_CTRL_REG,                    trace_glb,     "TX_BCLK_OE(28)RX_BCLK_OE(27)TX_MCLK_OE(17)RX_MCLK_OE(16)8074_I2S3_FS_OE(15)8074_I2S0_FS_OE(14)8074_I2S3_D_OE(13)8074_I2S0_D_OE(12)"),
 	GLB_IO(ADSS_GLB_TDM_CTRL_REG,                        trace_glb,     "RX_DELAY(26)TX_DELAY(25)RX_SYNC_NUM(20,24)RX_CHAN_NUM(16,19)TX_SYNC_NUM(4,8)TX_CHAN_NUM(0,3)"),
 	GLB_IO(ADSS_GLB_PWM0_CTRL_REG,                       trace_glb,     NULL),
 	GLB_IO(ADSS_GLB_PWM1_CTRL_REG,                       trace_glb,     NULL),
 	GLB_IO(ADSS_GLB_PWM2_CTRL_REG,                       trace_glb,     NULL),
 	GLB_IO(ADSS_GLB_PWM3_CTRL_REG,                       trace_glb,     NULL),
-	GLB_IO(ADSS_GLB_AUDIO_MODE_REG,                      trace_glb,     "B1K(28)I2S3_WR_SWAP(23)I2S3_RD_SWAP(22)I2S0_WR_SWAP(17)I2S0_RD_SWAP(16)RECV_TDM(2)RECV_I2S(~2)XMIT_TDM(0)XMIT_I2S(~0)"),
-	GLB_IO(ADSS_GLB_AUDIO_MODE2_REG,                     trace_glb,     "LOOPBACK_EN(30)RD_ADDR_MAP(2,3)WR_ADDR_MAP(0,1)"),
-	GLB_IO(ADSS_AUDIO_ATB_SETTING_REG,                   trace_audio,   "ATB_ID(8,14)ATB_SEL(0,7)"),
+	GLB_IO(ADSS_GLB_AUDIO_MODE_REG,                      trace_glb,     "B1K(28)8074_I2S3_WR_SWAP(23)8074_I2S3_RD_SWAP(22)8074_I2S0_WR_SWAP(17)8074_I2S0_RD_SWAP(16)4019_SPDIF_OUT_OE(10)4019_I2S3_RXD_OE(9)4019_I2S3_FS_OE(8)4019_I2S0_FS_OE(7)4019_I2S0_TXD_OE(4)RECV_TDM(2)RECV_I2S(~2)XMIT_TDM(0)XMIT_I2S(~0)"),
+	GLB_IO(ADSS_GLB_AUDIO_MODE2_REG,                     trace_glb,     "8074_LOOPBACK_EN(30)8074_RD_ADDR_MAP(2,3)8074_WR_ADDR_MAP(0,1)"),
+	GLB_IO(ADSS_AUDIO_PLL_CONFIG_REG,                    trace_audio | trace_ipq4019, "POSTPLLDIV(7,9)PLL_PWD(5)REFDIV(0,2)"),
+	GLB_IO(ADSS_AUDIO_PLL_MODULATION_REG,                trace_audio | trace_ipq4019, "INT_DIV(1,10)FRAC_DIV(11,29)"),
+	GLB_IO(ADSS_AUDIO_PLL_MOD_STEP_REG,                  trace_audio | trace_ipq4019, NULL),
+	GLB_IO(ADSS_CURRENT_AUDIO_PLL_MODULATION_REG,        trace_audio | trace_ipq4019, NULL),
+	GLB_IO(ADSS_AUDIO_PLL_CONFIG1_REG,                   trace_audio | trace_ipq4019, NULL),
+	GLB_IO(ADSS_AUDIO_ATB_SETTING_REG,                   trace_audio,   "8074_ATB_ID(8,14)8074_ATB_SEL(0,7)"),
 	GLB_IO(ADSS_AUDIO_RXB_CFG_MUXR_REG,                  trace_audio,   "MUXR_SRC_SEL(8,16)"),
 	GLB_IO(ADSS_AUDIO_RXB_MISC_REG,                      trace_audio,   "B_MDIV(1,31)"),
-	GLB_IO(ADSS_AUDIO_RXB_CBCR_REG,                      trace_audio,   "CLK_OFF(31)ENABLE(0)"),
-	GLB_IO(ADSS_AUDIO_RXM_CMD_RCGR_REG,                  trace_audio,   "ROOT_OFF(31)DIRTY_CFG(4)ROOT_EN(1)UPDATE(0)"),
-	GLB_IO(ADSS_AUDIO_RXM_CFG_RCGR_REG,                  trace_audio,   "M_RDIV(0,7)SRC_SEL(8,10)SRC_DIV(0,4)"),
-	GLB_IO(ADSS_AUDIO_RXM_MISC_REG,                      trace_audio,   "AUTO_SCALE_DIV(0,8)"),
-	GLB_IO(ADSS_AUDIO_RXM_CBCR_REG,                      trace_audio,   "CLK_OFF(31)ENABLE(0)"),
+	GLB_IO(ADSS_AUDIO_RXB_CBCR_REG,                      trace_audio,   "8074_CLK_OFF(31)ENABLE(0)"),
+	GLB_IO(ADSS_AUDIO_RXM_CMD_RCGR_REG,                  trace_audio,   "8074_ROOT_OFF(31)8074_DIRTY_CFG(4)ROOT_EN(1)UPDATE(0)"),
+	GLB_IO(ADSS_AUDIO_RXM_CFG_RCGR_REG,                  trace_audio,   "M_RDIV(0,7)SRC_SEL(8,10)8074_SRC_DIV(0,4)"),
+	GLB_IO(ADSS_AUDIO_RXM_MISC_REG,                      trace_audio,   "4019_M_MDIV(4,31)AUTO_SCALE_DIV(0,8)"),
+	GLB_IO(ADSS_AUDIO_RXM_CBCR_REG,                      trace_audio,   "8074_CLK_OFF(31)ENABLE(0)"),
 	GLB_IO(ADSS_AUDIO_TXB_CFG_MUXR_REG,                  trace_audio,   "MUXR_SRC_SEL(8,16)"),
 	GLB_IO(ADSS_AUDIO_TXB_MISC_REG,                      trace_audio,   "B_MDIV(1,31)"),
-	GLB_IO(ADSS_AUDIO_TXB_CBCR_REG,                      trace_audio,   "CLK_OFF(31)ENABLE(0)"),
-	GLB_IO(ADSS_AUDIO_TXM_CMD_RCGR_REG,                  trace_audio,   "ROOT_OFF(31)DIRTY_CFG(4)ROOT_EN(1)UPDATE(0)"),
+	GLB_IO(ADSS_AUDIO_TXB_CBCR_REG,                      trace_audio,   "8074_CLK_OFF(31)ENABLE(0)"),
+	GLB_IO(ADSS_AUDIO_TXM_CMD_RCGR_REG,                  trace_audio,   "8074_ROOT_OFF(31)8074_DIRTY_CFG(4)ROOT_EN(1)UPDATE(0)"),
 	GLB_IO(ADSS_AUDIO_TXM_CFG_RCGR_REG,                  trace_audio,   "M_RDIV(0,7)SRC_SEL(8,10)"),
 	GLB_IO(ADSS_AUDIO_TXM_MISC_REG,                      trace_audio,   "M_MDIV(4,31)"),
-	GLB_IO(ADSS_AUDIO_TXM_CBCR_REG,                      trace_audio,   "CLK_OFF(31)ENABLE(0)"),
+	GLB_IO(ADSS_AUDIO_TXM_CBCR_REG,                      trace_audio,   "8074_CLK_OFF(31)ENABLE(0)"),
+	GLB_IO(ADSS_AUDIO_SAMPLE_CBCR_REG,                   trace_audio | trace_ipq4019, "ENABLE(0)"),
 	STEREO_IO(ADSS_STEREOn_STEREO0_CONFIG_REG,           trace_stereo,  "MIC_SWAP(24)SPDIF_ENA(23)ENA(21)MIC_RESET(19)RESET(20)I2S_DELAY(~18)PCM_SWAP(17)MIC_W32(16)MIC_W16(~16)MONO(14)STEREO(~14)WS(12,13)I2S_W32(11)I2S_W16(~11)MCK_SEL(10)CLR_CNT(9)MASTER(8)"),
 	/*--- STEREO_IO(ADSS_STEREOn_STEREO0_VOLUME_REG,            trace_stereo,  "CHAN1(8,12)CHAN0(0,4))"), ---*/
 	STEREO_IO(ADSS_STEREOn_STEREO0_MASTER_CLOCK_REG,      trace_stereo,  NULL),
@@ -419,8 +442,8 @@ static const struct _debug_register_tab {
 	MBOX_IO(ADSS_MBOXn_MBOXn_DMA_TX_CONTROL_REG,         trace_mbox,    "RESUME(2)START(1)STOP(0)"),
 	MBOX_IO(ADSS_MBOXn_MBOX_FRAME_REG,                   trace_mbox,    NULL),
 	MBOX_IO(ADSS_MBOXn_FIFO_TIMEOUT_REG,                 trace_mbox,    NULL),
-	MBOX_IO(ADSS_MBOXn_MBOX_INT_STATUS_REG,              trace_mbox,    "ERROR_RESP(15)BI_TX_RX(14)TX_FIFO_OVERFLOW(13)RX_FIFO_UNDERFLOW(12)OUT_OF_FSYNC(11)RX_DMA_COMPLETE(10)DMA_EOM_COMPLETE(8)TX_DMA_COMPLETE(6)TX_OVERFLOW(5)RX_UNDERFLOW(4)TX_NOT_EMPTY(2)RX_NOT_FULL(0)"),
-	MBOX_IO(ADSS_MBOXn_MBOX_INT_ENABLE_REG,              trace_mbox,    "ERROR_RESP(15)BI_TX_RX(14)TX_FIFO_OVERFLOW(13)RX_FIFO_UNDERFLOW(12)OUT_OF_FSYNC(11)RX_DMA_COMPLETE(10)DMA_EOM_COMPLETE(8)TX_DMA_COMPLETE(6)TX_OVERFLOW(5)RX_UNDERFLOW(4)TX_NOT_EMPTY(2)RX_NOT_FULL(0)"),
+	MBOX_IO(ADSS_MBOXn_MBOX_INT_STATUS_REG,              trace_mbox,    "8074_ERROR_RESP(15)8074_BI_TX_RX(14)TX_FIFO_OVERFLOW(13)RX_FIFO_UNDERFLOW(12)8074_OUT_OF_FSYNC(11)RX_DMA_COMPLETE(10)8074_DMA_EOM_COMPLETE(8)TX_DMA_COMPLETE(6)TX_OVERFLOW(5)RX_UNDERFLOW(4)8074_TX_NOT_EMPTY(2)8074_RX_NOT_FULL(0)"),
+	MBOX_IO(ADSS_MBOXn_MBOX_INT_ENABLE_REG,              trace_mbox,    "8074_ERROR_RESP(15)8074_BI_TX_RX(14)TX_FIFO_OVERFLOW(13)RX_FIFO_UNDERFLOW(12)8074_OUT_OF_FSYNC(11)RX_DMA_COMPLETE(10)8074_DMA_EOM_COMPLETE(8)TX_DMA_COMPLETE(6)TX_OVERFLOW(5)RX_UNDERFLOW(4)8074_TX_NOT_EMPTY(2)8074_RX_NOT_FULL(0)"),
 	MBOX_IO(ADSS_MBOXn_MBOX_FIFO_RESET_REG,              0,             NULL),
 };
 #if defined(DBG_REGISTER)
@@ -491,6 +514,7 @@ static void trace_reg(const char *basename, const char *regname, int id, unsigne
 /**
  */
 enum _interface_id {
+	intf_audio_adss_ipq4019,
 	intf_audio_adss_ipq8074,
 	intf_pcm,
 	intf_mbox,
@@ -502,6 +526,12 @@ enum _interface_id {
 /**
  */
 static const struct of_device_id pcm_avm_id_table[] = {
+		{ .compatible = "qca,ipq4019-audio-adss", .data = (void *)intf_audio_adss_ipq4019},
+		{ .compatible = "qca,ipq4019-pcm",        .data = (void *)intf_pcm        },
+		{ .compatible = "qca,ipq4019-mbox",       .data = (void *)intf_mbox       },
+		{ .compatible = "qca,ipq4019-tdm",        .data = (void *)intf_tdm        },
+		{ .compatible = "qca,ipq4019-stereo",     .data = (void *)intf_stereo     },
+
 		{ .compatible = "qca,ipq8074-audio-adss", .data = (void *)intf_audio_adss_ipq8074},
 		{ .compatible = "qca,ipq8074-pcm",        .data = (void *)intf_pcm        },
 		{ .compatible = "qca,ipq8074-mbox",       .data = (void *)intf_mbox       },
@@ -546,17 +576,8 @@ static int intf_audio_adss_probe(struct platform_device *pdev)
 
 	adss_glb_i2s_interface_en(ENABLE);
 	adss_glb_audio_mode_B1K();
-	DBG_TRC("%s: adss_audio_local_base=%p(%pa-%pa)\n", __func__, avm_adss_audio_local_base, &res->start, &res->end);
+	DBG_TRC("%s: adss_audio_local_base=%p(%x-%x)\n", __func__, avm_adss_audio_local_base, res->start, res->end);
 	return 0;
-}
-
-/**
- */
-static int gpiochip_match_name(struct gpio_chip *chip, void *data)
-{
-	const char *name = data;
-
-	return !strcmp(chip->label, name);
 }
 
 /**
@@ -566,14 +587,9 @@ static int intf_tdm_pins_probe(struct platform_device *pdev, int slave)
 	struct dev_pin_info *pins;
 	struct pinctrl_state *pin_state;
 
-	avm_adss_tdm_check_gpiochip = gpiochip_find((void *)"tdmclkfs-gpio", gpiochip_match_name);
-	if (avm_adss_tdm_check_gpiochip  == NULL) {
-		dev_err(&pdev->dev, "Failed to get '%s'\n", "tdmclkfs-gpio");
-		return -ENOENT;
-	}
 	pins = pdev->dev.pins;
 
-	pr_err("%s: %p slave=%u\n", __func__, pins, slave);
+	pr_err("%s: %p\n", __func__, pins);
 
 	if (slave)
 		pin_state = pinctrl_lookup_state(pins->p, "audio_slave");
@@ -630,11 +646,11 @@ static int intf_pcm_driver_probe(struct platform_device *pdev)
 
 	pcm_clk = devm_clk_get(&pdev->dev, "audio_pcm_clk");
 	if (IS_ERR(pcm_clk)) {
-		pr_err("%s: Error in getting pcm_clk err=%ld\n", __func__, PTR_ERR(pcm_clk));
+		pr_err("%s: Error in getting PCM Clk\n", __func__);
 		return PTR_ERR(pcm_clk);
 	}
-	DBG_TRC("%s: adss_pcm_base=%p(%pa-%pa) tx_channel=%u rx_channel=%u\n", __func__, adss_pcm_base,
-		&res->start, &res->end, tx_channel, rx_channel);
+	DBG_TRC("%s: adss_pcm_base=%p(%x-%x) tx_channel=%u rx_channel=%u\n", __func__, adss_pcm_base,
+		res->start, res->end, tx_channel, rx_channel);
 	return 0;
 }
 
@@ -654,7 +670,11 @@ static uint32_t mbox_get_desc_size(void)
 	struct _mbox_desc *desc;
 	uint32_t ipq_desc_size;
 
-	ipq_desc_size = sizeof(desc[0]) - sizeof(desc[0].vuc_dword);
+	if (is_IPQ4019())
+		ipq_desc_size = sizeof(desc[0]);
+	else
+		ipq_desc_size = sizeof(desc[0]) - sizeof(desc[0].vuc_dword);
+
 	return L1_CACHE_ALIGN(ipq_desc_size);
 }
 
@@ -669,7 +689,10 @@ struct _mbox_desc *ipq_desc_ptr(struct _mbox_dma *pmbox_dma, void *desc_ptr, int
  */
 static uint32_t mbox_get_mask(void)
 {
-	return DMA_BIT_MASK(32);
+	if (is_IPQ4019())
+		return DMA_BIT_MASK(28);
+	else
+		return DMA_BIT_MASK(32);
 }
 /**
  */
@@ -1299,8 +1322,6 @@ static void mbox_dma_prepare_desc(struct _mbox_dma *pmbox_dma)
 	phys_desc = (struct _mbox_desc *)pmbox_dma->phys_desc;
 	virt_desc = pmbox_dma->virt_desc;
 	for (i = 0; i < pmbox_dma->ndescs; i++) {
-		phys_addr_t BufPtr;
-
 		virt_desc->OWN     = 1;
 		virt_desc->ei      = 1;
 		virt_desc->rsvd1   = virt_desc->EOM = 0;
@@ -1308,13 +1329,12 @@ static void mbox_dma_prepare_desc(struct _mbox_dma *pmbox_dma)
 		virt_desc->NextPtr = MBOX_PHYS_DMA_ADDRESS(pmbox_dma, ipq_desc_ptr(pmbox_dma, phys_desc, (i + 1) % pmbox_dma->ndescs));
 		virt_desc->size    = pmbox_dma->size;
 		virt_desc->length  = virt_desc->size;
-		BufPtr = MBOX_PHYS_DMA_ADDRESS(pmbox_dma, virt_desc->BufPtr);
-		DBG_TRC_DESC("[%u]desc[%p] BufPtr=%pa size=%u length=%u next_desc[%pa]\n", i,
+		DBG_TRC_DESC("[%u]desc[%p] BufPtr=%08x size=%u length=%u next_desc[%08x]\n", i,
 				&phys_desc[i],
-				&BufPtr,
+				MBOX_PHYS_DMA_ADDRESS(pmbox_dma, virt_desc->BufPtr),
 				virt_desc->size,
 				virt_desc->length,
-				&virt_desc->NextPtr);
+				virt_desc->NextPtr);
 		virt_desc  = ipq_desc_ptr(pmbox_dma, virt_desc, 1);
 	}
 	dmac_flush_range(pmbox_dma->virt_desc, ((unsigned char *)virt_desc) - 1);
@@ -1441,8 +1461,8 @@ static int intf_mbox_probe(struct platform_device *pdev)
 		of_node_put(pdev->dev.of_node);
 		return PTR_ERR(reg_base);
 	}
-	DBG_TRC("%s: reg_base=%p(%pa-%pa) irq=%u tx_channel=%u rx_channel=%u dma_id=%u\n", __func__,
-		reg_base, &res->start, &res->end, irq, tx_channel, rx_channel, id);
+	DBG_TRC("%s: reg_base=%p(%x-%x) irq=%u tx_channel=%u rx_channel=%u dma_id=%u\n", __func__,
+		reg_base, res->start, res->end, irq, tx_channel, rx_channel, id);
 
 	mbox_data[id].reg_base = reg_base;
 	mbox_data[id].irq      = irq;
@@ -1602,8 +1622,7 @@ static int intf_stereo_remove(struct platform_device *pdev)
 static int qca_pcm_avm_probe(struct platform_device *pdev)
 {
 	const struct of_device_id *match;
-	enum _interface_id intf;
-	int ret = -EINVAL;
+	int intf, ret = -EINVAL;
 
 	DBG_TRC("%s\n", __func__);
 	match = of_match_device(pcm_avm_id_table, &pdev->dev);
@@ -1611,9 +1630,13 @@ static int qca_pcm_avm_probe(struct platform_device *pdev)
 		pr_err("%s: match error\n", __func__);
 		return -ENODEV;
 	}
-	intf = (enum _interface_id)match->data;
+	intf = (uint32_t)match->data;
 	DBG_TRC("%s %u\n", __func__, intf);
 	switch (intf) {
+	case intf_audio_adss_ipq4019:
+		ret = intf_audio_adss_probe(pdev);
+		ipq_cfgs = &ipq4019_cfgs;
+		break;
 	case intf_audio_adss_ipq8074:
 		ret = intf_audio_adss_probe(pdev);
 		ipq_cfgs = &ipq8074_cfgs;
@@ -1648,8 +1671,7 @@ static int qca_pcm_avm_probe(struct platform_device *pdev)
 static int qca_pcm_avm_remove(struct platform_device *pdev)
 {
 	const struct of_device_id *match;
-	unsigned long intf;
-	int ret = -EINVAL;
+	int intf, ret = -EINVAL;
 
 	if (DebugHandle) {
 		avm_DebugCallUnRegister(DebugHandle);
@@ -1660,9 +1682,10 @@ static int qca_pcm_avm_remove(struct platform_device *pdev)
 		pr_err("%s: match error\n", __func__);
 		return -ENODEV;
 	}
-	intf = (unsigned long)match->data;
-	/*--- DBG_TRC("%s %lu\n", __func__, intf); ---*/
+	intf = (uint32_t)match->data;
+	/*--- DBG_TRC("%s %u\n", __func__, intf); ---*/
 	switch (intf) {
+	case intf_audio_adss_ipq4019:
 	case intf_audio_adss_ipq8074:
 		ret = intf_audio_adss_remove(pdev);
 		break;
@@ -1884,6 +1907,7 @@ static void adss_glb_i2s_interface_en(int enable)
 	adss_audio_write(cfg, ADSS_GLB_CHIP_CTRL_I2S_REG);
 	usleep_range(4000, 5000);
 }
+EXPORT_SYMBOL(adss_glb_i2s_interface_en);
 
 /**
  *	Cross 1K Boundary
@@ -1942,12 +1966,41 @@ static void adss_config_clk(unsigned int ext_clk,
 	DBG_TRC("%s(ext_clk=%u bclk=%u mclk=%u)\n", __func__, ext_clk, bclk, mclk);
 
 	adss_glb_i2s_reset();
-	tdm_priv.clk_set = 1; /*--- workarround  da __clk_is_enabled() inkonsistent! ---*/
-	_clk_set(tdm_priv.audio_tx_mclk, &tdm_priv.pdev->dev, mclk);
-	_clk_set(tdm_priv.audio_tx_bclk, &tdm_priv.pdev->dev, bclk);
-	_clk_set(tdm_priv.audio_rx_mclk, &tdm_priv.pdev->dev, mclk);
-	_clk_set(tdm_priv.audio_rx_bclk, &tdm_priv.pdev->dev, bclk);
-	usleep_range(12000, 16000);
+	if (is_IPQ4019()) {
+		/**
+		 * JZ-73366: funktioniert bei Dakota zuverlaessiger ?
+		 */
+		if (ext_clk == 0) {
+			tdm_priv.clk_set = 1; /*--- workarround  da __clk_is_enabled() inkonsistent! ---*/
+			_clk_set(tdm_priv.audio_tx_bclk, &tdm_priv.pdev->dev, bclk);
+			_clk_set(tdm_priv.audio_tx_mclk, &tdm_priv.pdev->dev, mclk);
+			_clk_set(tdm_priv.audio_rx_bclk, &tdm_priv.pdev->dev, bclk);
+			_clk_set(tdm_priv.audio_rx_mclk, &tdm_priv.pdev->dev, mclk);
+
+			usleep_range(8000, 10000);
+			/*--- Workaround bad clk-interface ? ---*/
+			if (mclk == 4096000) {
+				if (adss_audio_read(ADSS_AUDIO_PLL_CONFIG_REG) != 0x85) {
+					adss_audio_write(0x85, ADSS_AUDIO_PLL_CONFIG_REG);
+					usleep_range(8000, 10000);
+				}
+				if (adss_audio_read(ADSS_AUDIO_PLL_MODULATION_REG) != 0x04dd3062) {
+					adss_audio_write(0x04dd3062, ADSS_AUDIO_PLL_MODULATION_REG);
+					usleep_range(8000, 10000);
+				}
+			}
+			usleep_range(12000, 16000);
+		} else {
+			adss_config_clksel(2);
+		}
+	} else {
+		tdm_priv.clk_set = 1; /*--- workarround  da __clk_is_enabled() inkonsistent! ---*/
+		_clk_set(tdm_priv.audio_tx_mclk, &tdm_priv.pdev->dev, mclk);
+		_clk_set(tdm_priv.audio_tx_bclk, &tdm_priv.pdev->dev, bclk);
+		_clk_set(tdm_priv.audio_rx_mclk, &tdm_priv.pdev->dev, mclk);
+		_clk_set(tdm_priv.audio_rx_bclk, &tdm_priv.pdev->dev, bclk);
+		usleep_range(12000, 16000);
+	}
 }
 
 /**
@@ -2269,15 +2322,6 @@ void tdm_if_adss_dma_irqcnt_reset(void)
 
 /**
  * \brief:
- * get gpio_chip for fs-pin and clk-pin
- */
-struct gpio_chip *tdm_if_adss_get_gpio_chip(void)
-{
-	return avm_adss_tdm_check_gpiochip;
-}
-
-/**
- * \brief:
  * print tdm-interface registers
  *
  * txt: NULL -> use printk
@@ -2400,6 +2444,9 @@ static unsigned int snprint_all_register(char **_ptxt, unsigned int txt_size, un
 		if ((preg->trace_flag & trace_mode) == 0) {
 			continue;
 		}
+		if (!is_IPQ4019() && (preg->trace_flag & trace_ipq4019)) {
+			continue;
+		}
 		if (preg->read) {
 			unsigned int val = preg->read(preg->offset, NULL);
 
@@ -2418,6 +2465,9 @@ static unsigned int snprint_all_register(char **_ptxt, unsigned int txt_size, un
 			const struct _debug_register_tab *preg = &gReg[i];
 
 			if ((preg->trace_flag & trace_mode) == 0) {
+				continue;
+			}
+			if (!is_IPQ4019() && (preg->trace_flag & trace_ipq4019)) {
 				continue;
 			}
 			if (preg->stereo_read) {
@@ -2440,6 +2490,9 @@ static unsigned int snprint_all_register(char **_ptxt, unsigned int txt_size, un
 			const struct _debug_register_tab *preg = &gReg[i];
 
 			if ((preg->trace_flag & trace_mode) == 0) {
+				continue;
+			}
+			if (!is_IPQ4019() && (preg->trace_flag & trace_ipq4019)) {
 				continue;
 			}
 			if (preg->_mbox_read) {
@@ -2471,7 +2524,9 @@ static void write_register(char *name, unsigned int val, unsigned int id)
 			old_trace_mode = trace_mode;
 			trace_mode = preg->trace_flag | trace_enh;
 
-			if (preg->write) {
+			if (!is_IPQ4019() && (preg->trace_flag & trace_ipq4019)) {
+				/*--- do nothing ---*/
+			} else if (preg->write) {
 				preg->write(val, preg->offset, preg->regname);
 			} else if (preg->_mbox_write) {
 				preg->_mbox_write(id, val, preg->offset, preg->regname);
@@ -2487,15 +2542,15 @@ static void write_register(char *name, unsigned int val, unsigned int id)
 #define SKIP_UNTIL_SPACE(a) { while (*(a) && *(a) != ' ' && *(a) != '\t') (a)++; }
 /**
  */
-const char *cpy_name(char *name, size_t name_len, const char *cmd)
+const char *cpy_name(char *name, int name_len, const char *cmd)
 {
 	const char *cmd_end;
-	size_t len;
+	int len;
 
 	SKIP_SPACE(cmd);
 	cmd_end = cmd;
 	SKIP_UNTIL_SPACE(cmd_end);
-	len = min_t(size_t, name_len - 1, cmd_end - cmd);
+	len = min(name_len - 1, cmd_end - cmd);
 
 	if (len == 0) {
 		return NULL;
@@ -2551,12 +2606,11 @@ int TestTxData(void *refhandle, void *buf)
 	p = (unsigned short *)buf;
 	if (jiffies - start_j > 5 * HZ) {
 		unsigned short *p = (unsigned short *)buf;
-		phys_addr_t pa = virt_to_phys(p);
 
-		pr_info("tx:%p(%pa) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
+		pr_info("tx:%p(%x) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x "
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x\n",
-			buf, &pa,
+			buf, virt_to_phys(buf),
 			pmbox_dma->irq_cnt, pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
 			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
 			p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23], p[24],
@@ -2578,12 +2632,11 @@ int TestRxData(void *refhandle, void *buf)
 
 	if (jiffies - start_j > 5 * HZ) {
 		unsigned short *p = (unsigned short *)buf;
-		phys_addr_t pa = virt_to_phys(p);
 
-		pr_info("rx:%p(%pa) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
+		pr_info("rx:%p(%x) (irqs=%lu/err=%u udr=%u ovr=%u):\n"
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x "
 			"%04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x %04x\n",
-			buf, &pa,
+			buf, virt_to_phys(buf),
 			pmbox_dma->irq_cnt, pmbox_dma->err_cnt, pmbox_dma->own_udr, pmbox_dma->own_ovr,
 			p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
 			p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20], p[21], p[22], p[23], p[24],
@@ -2719,7 +2772,7 @@ static const struct _debugcmd_profile debug_cmd[] = {
 
 /**
  */
-static void cmdlineparse(char *cmdline, void *dummy __maybe_unused)
+static void cmdlineparse(char *cmdline, void *dummy __attribute__((unused)))
 {
 	char name[64];
 	unsigned int arg[3], scanned;

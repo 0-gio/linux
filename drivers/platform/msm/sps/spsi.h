@@ -1,7 +1,15 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
-/*
- * Copyright (c) 2011-2020, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2011-2017, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
+
 /**
  * Smart-Peripheral-Switch (SPS) internal API.
  */
@@ -109,120 +117,116 @@ extern u8 logging_option;
 extern u8 debug_level_option;
 extern u8 print_limit_option;
 
-#define SPS_IPC(idx, dev, msg, ...) do { \
+#define SPS_IPC(idx, dev, msg, args...) do { \
 		if (dev) { \
-			if (idx == 0) \
+			if ((idx == 0) && (dev)->ipc_log0) \
 				ipc_log_string((dev)->ipc_log0, \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
-			else if (idx == 1) \
+					"%s: " msg, __func__, args); \
+			else if ((idx == 1) && (dev)->ipc_log1) \
 				ipc_log_string((dev)->ipc_log1, \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
-			else if (idx == 2) \
+					"%s: " msg, __func__, args); \
+			else if ((idx == 2) && (dev)->ipc_log2) \
 				ipc_log_string((dev)->ipc_log2, \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
-			else if (idx == 3) \
+					"%s: " msg, __func__, args); \
+			else if ((idx == 3) && (dev)->ipc_log3) \
 				ipc_log_string((dev)->ipc_log3, \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
-			else if (idx == 4) \
+					"%s: " msg, __func__, args); \
+			else if ((idx == 4) && (dev)->ipc_log4) \
 				ipc_log_string((dev)->ipc_log4, \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
+					"%s: " msg, __func__, args); \
+			else \
+				pr_debug("sps: no such IPC logging index!\n"); \
 		} \
 	} while (0)
-#define SPS_DUMP(msg, ...) do {					\
-		SPS_IPC(4, sps, msg, ##__VA_ARGS__); \
+#define SPS_DUMP(msg, args...) do {					\
+		SPS_IPC(4, sps, msg, args); \
 		if (sps) { \
 			if (sps->ipc_log4 == NULL) \
-				pr_info("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info(msg, ##args);	\
 		} \
 	} while (0)
-#define SPS_ERR(dev, msg, ...) do {					\
+#define SPS_ERR(dev, msg, args...) do {					\
 		if (logging_option != 1) {	\
 			if (unlikely(print_limit_option > 2))	\
-				pr_err_ratelimited( \
-				"%s: " msg, __func__, ##__VA_ARGS__);	\
+				pr_err_ratelimited(msg, ##args);	\
 			else	\
-				pr_err("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_err(msg, ##args);	\
 		}	\
-		SPS_IPC(3, dev, msg, ##__VA_ARGS__); \
+		SPS_IPC(3, dev, msg, args); \
 	} while (0)
-#define SPS_INFO(dev, msg, ...) do {				\
+#define SPS_INFO(dev, msg, args...) do {				\
 		if (logging_option != 1) {	\
 			if (unlikely(print_limit_option > 1))	\
-				pr_info_ratelimited( \
-				"%s: " msg, __func__, ##__VA_ARGS__);	\
+				pr_info_ratelimited(msg, ##args);	\
 			else	\
-				pr_info("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info(msg, ##args);	\
 		}	\
-		SPS_IPC(3, dev, msg, ##__VA_ARGS__); \
+		SPS_IPC(3, dev, msg, args); \
 	} while (0)
-#define SPS_DBG(dev, msg, ...) do {					\
+#define SPS_DBG(dev, msg, args...) do {					\
 		if ((unlikely(logging_option > 1))	\
 			&& (unlikely(debug_level_option > 3))) {\
 			if (unlikely(print_limit_option > 0))	\
-				pr_info_ratelimited( \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info_ratelimited(msg, ##args);	\
 			else	\
-				pr_info("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info(msg, ##args);	\
 		} else	\
-			pr_debug("%s: " msg, __func__, ##__VA_ARGS__);	\
+			pr_debug(msg, ##args);	\
 		if (dev) { \
 			if ((dev)->ipc_loglevel <= 0)	\
-				SPS_IPC(0, dev, msg, ##__VA_ARGS__); \
+				SPS_IPC(0, dev, msg, args); \
 		}	\
 	} while (0)
-#define SPS_DBG1(dev, msg, ...) do {				\
+#define SPS_DBG1(dev, msg, args...) do {				\
 		if ((unlikely(logging_option > 1))	\
 			&& (unlikely(debug_level_option > 2))) {\
 			if (unlikely(print_limit_option > 0))	\
-				pr_info_ratelimited( \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info_ratelimited(msg, ##args);	\
 			else	\
-				pr_info("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info(msg, ##args);	\
 		} else	\
-			pr_debug("%s: " msg, __func__, ##__VA_ARGS__);	\
+			pr_debug(msg, ##args);	\
 		if (dev) { \
 			if ((dev)->ipc_loglevel <= 1)	\
-				SPS_IPC(1, dev, msg, ##__VA_ARGS__);	\
+				SPS_IPC(1, dev, msg, args);	\
 		}	\
 	} while (0)
-#define SPS_DBG2(dev, msg, ...) do {				\
+#define SPS_DBG2(dev, msg, args...) do {				\
 		if ((unlikely(logging_option > 1))	\
 			&& (unlikely(debug_level_option > 1))) {\
 			if (unlikely(print_limit_option > 0))	\
-				pr_info_ratelimited( \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info_ratelimited(msg, ##args);	\
 			else	\
-				pr_info("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info(msg, ##args);	\
 		} else	\
-			pr_debug("%s: " msg, __func__, ##__VA_ARGS__);	\
+			pr_debug(msg, ##args);	\
 		if (dev) { \
 			if ((dev)->ipc_loglevel <= 2)	\
-				SPS_IPC(2, dev, msg, ##__VA_ARGS__); \
+				SPS_IPC(2, dev, msg, args); \
 		}	\
 	} while (0)
-#define SPS_DBG3(dev, msg, ...) do {				\
+#define SPS_DBG3(dev, msg, args...) do {				\
 		if ((unlikely(logging_option > 1))	\
 			&& (unlikely(debug_level_option > 0))) {\
 			if (unlikely(print_limit_option > 0))	\
-				pr_info_ratelimited( \
-					"%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info_ratelimited(msg, ##args);	\
 			else	\
-				pr_info("%s: " msg, __func__, ##__VA_ARGS__); \
+				pr_info(msg, ##args);	\
 		} else	\
-			pr_debug("%s: " msg, __func__, ##__VA_ARGS__);	\
+			pr_debug(msg, ##args);	\
 		if (dev) { \
 			if ((dev)->ipc_loglevel <= 3)	\
-				SPS_IPC(3, dev, msg, ##__VA_ARGS__); \
+				SPS_IPC(3, dev, msg, args); \
 		}	\
 	} while (0)
 #else
-#define SPS_DBG3(dev, msg, args...)             pr_debug(msg, ##args)
-#define SPS_DBG2(dev, msg, args...)             pr_debug(msg, ##args)
-#define SPS_DBG1(dev, msg, args...)             pr_debug(msg, ##args)
-#define SPS_DBG(dev, msg, args...)              pr_debug(msg, ##args)
-#define SPS_INFO(dev, msg, args...)             pr_info(msg, ##args)
-#define SPS_ERR(dev, msg, args...)              pr_err(msg, ##args)
-#define SPS_DUMP(msg, args...)                  pr_info(msg, ##args)
+#define	SPS_DBG3(x...)		pr_debug(x)
+#define	SPS_DBG2(x...)		pr_debug(x)
+#define	SPS_DBG1(x...)		pr_debug(x)
+#define	SPS_DBG(x...)		pr_debug(x)
+#define	SPS_INFO(x...)		pr_info(x)
+#define	SPS_ERR(x...)		pr_err(x)
+#define	SPS_DUMP(x...)		pr_info(x)
 #endif
 
 /* End point parameters */
@@ -255,7 +259,7 @@ struct sps_connection {
 	void *client_dest;
 	int refs;		/* Reference counter */
 
-	/* Dynamically allocated resources, if required */
+	/* Dynamically allocated resouces, if required */
 	u32 alloc_src_pipe;	/* Source pipe index */
 	u32 alloc_dest_pipe;	/* Destination pipe index */
 	/* Physical address of descriptor FIFO */
@@ -287,29 +291,29 @@ enum sps_bam_type {
 
 #ifdef CONFIG_DEBUG_FS
 /* record debug info for debugfs */
-void sps_debugfs_record(const char *msg);
+void sps_debugfs_record(const char *);
 #endif
 
 /* output the content of BAM-level registers */
-void print_bam_reg(void *virt_addr);
+void print_bam_reg(void *);
 
 /* output the content of BAM pipe registers */
-void print_bam_pipe_reg(void *virt_addr, u32 pipe_index);
+void print_bam_pipe_reg(void *, u32);
 
 /* output the content of selected BAM-level registers */
-void print_bam_selected_reg(void *virt_addr, u32 pipe_index);
+void print_bam_selected_reg(void *, u32);
 
 /* output the content of selected BAM pipe registers */
-void print_bam_pipe_selected_reg(void *virt_addr, u32 pipe_index);
+void print_bam_pipe_selected_reg(void *, u32);
 
 /* output descriptor FIFO of a pipe */
-void print_bam_pipe_desc_fifo(void *virt_addr, u32 pipe_index, u32 option);
+void print_bam_pipe_desc_fifo(void *, u32, u32);
 
 /* output BAM_TEST_BUS_REG */
-void print_bam_test_bus_reg(void *base, u32 tb_sel);
+void print_bam_test_bus_reg(void *, u32);
 
 /* halt and un-halt a pipe */
-void bam_pipe_halt(void *base, u32 pipe, bool halt);
+void bam_pipe_halt(void *, u32, bool);
 
 /**
  * Translate physical to virtual address

@@ -1,16 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0
-/*
- * Released under the GPLv2 only.
- */
-
 #include <linux/pm.h>
 #include <linux/acpi.h>
 
-#if defined CONFIG_AVM_USB_PM && !defined(CONFIG_PM)
+#if defined CONFIG_AVM_USB_PM && !defined (CONFIG_PM)
 #error CONFIG_AVM_USB_PM needs CONFIG_PM
 #endif
 
-#if defined(CONFIG_AVM_USB_PM)
+#if defined (CONFIG_AVM_USB_PM)
 #define AVM_USB_PM_MAX_BLACKLIST_SIZE 8
 #define AVM_USB_PM_SPINDOWN_DELAY (630*1000) // 10.5 min in ms
 #define AVM_USB_PM_FLASH_DELAY    (20*1000)  // 20 s in ms
@@ -53,7 +48,6 @@ extern void usb_deauthorize_interface(struct usb_interface *);
 extern void usb_authorize_interface(struct usb_interface *);
 extern void usb_detect_quirks(struct usb_device *udev);
 extern void usb_detect_interface_quirks(struct usb_device *udev);
-extern void usb_release_quirk_list(void);
 extern bool usb_endpoint_is_blacklisted(struct usb_device *udev,
 		struct usb_host_interface *intf,
 		struct usb_endpoint_descriptor *epd);
@@ -61,7 +55,6 @@ extern int usb_remove_device(struct usb_device *udev);
 
 extern int usb_get_device_descriptor(struct usb_device *dev,
 		unsigned int size);
-extern int usb_set_isoch_delay(struct usb_device *dev);
 extern int usb_get_bos_descriptor(struct usb_device *dev);
 extern void usb_release_bos_descriptor(struct usb_device *dev);
 extern char *usb_cache_string(struct usb_device *udev, int index);
@@ -95,7 +88,6 @@ extern void usb_hub_cleanup(void);
 extern int usb_major_init(void);
 extern void usb_major_cleanup(void);
 extern int usb_device_supports_lpm(struct usb_device *udev);
-extern int usb_port_disable(struct usb_device *udev);
 
 #ifdef	CONFIG_PM
 
@@ -115,28 +107,25 @@ extern int usb_runtime_idle(struct device *dev);
 extern int usb_enable_usb2_hardware_lpm(struct usb_device *udev);
 extern int usb_disable_usb2_hardware_lpm(struct usb_device *udev);
 
-extern void usbfs_notify_suspend(struct usb_device *udev);
-extern void usbfs_notify_resume(struct usb_device *udev);
-
-#if defined(CONFIG_AVM_USB_PM)
+#if defined (CONFIG_AVM_USB_PM)
 extern int suspend_error_count;
 
 extern int avm_usb_pm_is_blacklisted(struct usb_device *udev);
 extern void avm_usb_pm_add_to_blacklist(struct usb_device *udev);
 
-static inline void avm_usb_pm_min_delay(struct usb_device *udev, unsigned int msecs)
+static inline void avm_usb_pm_min_delay(struct usb_device *udev, unsigned msecs)
 {
 	if ((udev->dev.power.autosuspend_delay > 0) && (udev->dev.power.autosuspend_delay < msecs)) {
 		pm_runtime_set_autosuspend_delay(&udev->dev, msecs);
-		pr_info("set suspend delay %u ms\n", msecs);
+		printk(KERN_INFO "set suspend delay %u ms\n", msecs);
 	}
 }
 
-static inline void avm_usb_pm_max_delay(struct usb_device *udev, unsigned int msecs)
+static inline void avm_usb_pm_max_delay(struct usb_device *udev, unsigned msecs)
 {
 	if (udev->dev.power.autosuspend_delay > msecs) {
 		pm_runtime_set_autosuspend_delay(&udev->dev, msecs);
-		pr_info("set suspend delay %u ms\n", msecs);
+		printk(KERN_INFO "set suspend delay %u ms\n", msecs);
 	}
 }
 
@@ -146,13 +135,13 @@ static inline unsigned int avm_usb_pm_get_idle_ms(struct usb_device *udev)
 		return 0;
 	}
 
-	return jiffies_to_msecs(jiffies - READ_ONCE(udev->dev.power.last_busy));
+	return jiffies_to_msecs(jiffies - ACCESS_ONCE(udev->dev.power.last_busy));
 }
 
 #else
 
-#define avm_usb_pm_min_delay(udev_p, delay) do {} while (0)
-#define avm_usb_pm_max_delay(udev_p, delay) do {} while (0)
+#define avm_usb_pm_min_delay(udev_p,delay) do {} while (0)
+#define avm_usb_pm_max_delay(udev_p,delay) do {} while (0)
 #define avm_usb_pm_get_idle_ms(udev_p) (0)
 
 #endif
@@ -215,11 +204,6 @@ static inline int is_usb_port(const struct device *dev)
 	return dev->type == &usb_port_device_type;
 }
 
-static inline int is_root_hub(struct usb_device *udev)
-{
-	return (udev->parent == NULL);
-}
-
 /* Do the same for device drivers and interface drivers. */
 
 static inline int is_usb_device_driver(struct device_driver *drv)
@@ -236,6 +220,7 @@ extern const struct attribute_group *usb_device_groups[];
 extern const struct attribute_group *usb_interface_groups[];
 
 /* usbfs stuff */
+extern struct mutex usbfs_mutex;
 extern struct usb_driver usbfs_driver;
 extern const struct file_operations usbfs_devices_fops;
 extern const struct file_operations usbdev_file_operations;
