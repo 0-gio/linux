@@ -3,7 +3,7 @@
  *		(C) Copyright IBM 2012
  *		Licensed under the GPLv2
  *
- *  NOTE: This is a meta-test which quickly changes the clocksource and
+ *  NOTE: This is a meta-test which quickly changes the clocksourc and
  *  then uses other tests to detect problems. Thus this test requires
  *  that the inconsistency-check and nanosleep tests be present in the
  *  same directory it is run from.
@@ -110,10 +110,10 @@ int run_tests(int secs)
 
 	sprintf(buf, "./inconsistency-check -t %i", secs);
 	ret = system(buf);
-	if (WIFEXITED(ret) && WEXITSTATUS(ret))
-		return WEXITSTATUS(ret);
+	if (ret)
+		return ret;
 	ret = system("./nanosleep");
-	return WIFEXITED(ret) ? WEXITSTATUS(ret) : 0;
+	return ret;
 }
 
 
@@ -134,7 +134,7 @@ int main(int argv, char **argc)
 		return -1;
 	}
 
-	/* Check everything is sane before we start switching asynchronously */
+	/* Check everything is sane before we start switching asyncrhonously */
 	for (i = 0; i < count; i++) {
 		printf("Validating clocksource %s\n", clocksource_list[i]);
 		if (change_clocksource(clocksource_list[i])) {

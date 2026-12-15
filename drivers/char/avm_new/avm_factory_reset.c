@@ -25,7 +25,7 @@ static void factory_reset_received(void *context,
 		pr_info("Trigger factory reset using usermodehelper\n");
 
 		call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
-		console_verbose();
+		printk_avm_console_bend(0);
 		pr_emerg("Restart for factory reset\n");
 		kernel_restart(NULL);
 	}

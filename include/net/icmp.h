@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0-or-later */
 /*
  * INET		An implementation of the TCP/IP protocol suite for the LINUX
  *		operating system.  INET is implemented using the  BSD Socket
@@ -10,6 +9,11 @@
  *
  * Authors:	Ross Biro
  *		Fred N. van Kempen, <waltje@uWalt.NL.Mugnet.ORG>
+ *
+ *		This program is free software; you can redistribute it and/or
+ *		modify it under the terms of the GNU General Public License
+ *		as published by the Free Software Foundation; either version
+ *		2 of the License, or (at your option) any later version.
  */
 #ifndef _ICMP_H
 #define	_ICMP_H
@@ -19,6 +23,9 @@
 #include <net/inet_sock.h>
 #include <net/snmp.h>
 #include <net/ip.h>
+#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
+#include <net/bcm_icmp.h>
+#endif
 
 struct icmp_err {
   int		errno;
@@ -54,9 +61,8 @@ static inline void icmp_ndo_send(struct sk_buff *skb_in, int type, int code, __b
 #endif
 
 int icmp_rcv(struct sk_buff *skb);
-int icmp_err(struct sk_buff *skb, u32 info);
+void icmp_err(struct sk_buff *skb, u32 info);
 int icmp_init(void);
 void icmp_out_count(struct net *net, unsigned char type);
-bool icmp_build_probe(struct sk_buff *skb, struct icmphdr *icmphdr);
 
 #endif	/* _ICMP_H */

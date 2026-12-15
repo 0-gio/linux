@@ -8,7 +8,6 @@
  * Copyright 2018 Nick Piggin, Michael Ellerman, IBM Corp.
  */
 
-#include <linux/delay.h>
 #include <linux/export.h>
 #include <linux/kallsyms.h>
 #include <linux/module.h>
@@ -24,56 +23,89 @@
 
 #include <asm/paca.h>
 
-void __no_sanitize_address arch_stack_walk(stack_trace_consume_fn consume_entry, void *cookie,
-					   struct task_struct *task, struct pt_regs *regs)
+/*
+ * Save stack-backtrace addresses into a stack_trace buffer.
+ */
+static void save_context_stack(struct stack_trace *trace, unsigned long sp,
+			struct task_struct *tsk, int savesched)
 {
-	unsigned long sp;
-
-	if (regs && !consume_entry(cookie, regs->nip))
-		return;
-
-	if (regs)
-		sp = regs->gpr[1];
-	else if (task == current)
-		sp = current_stack_frame();
-	else
-		sp = task->thread.ksp;
-
 	for (;;) {
 		unsigned long *stack = (unsigned long *) sp;
 		unsigned long newsp, ip;
 
-		if (!validate_sp(sp, task, STACK_FRAME_OVERHEAD))
+		if (!validate_sp(sp, tsk, STACK_FRAME_OVERHEAD))
 			return;
 
 		newsp = stack[0];
 		ip = stack[STACK_FRAME_LR_SAVE];
 
-		if (!consume_entry(cookie, ip))
+		if (savesched || !in_sched_functions(ip)) {
+			if (!trace->skip)
+				trace->entries[trace->nr_entries++] = ip;
+			else
+				trace->skip--;
+		}
+
+		if (trace->nr_entries >= trace->max_entries)
 			return;
 
 		sp = newsp;
 	}
 }
 
-/*
- * This function returns an error if it detects any unreliable features of the
- * stack.  Otherwise it guarantees that the stack trace is reliable.
- *
- * If the task is not 'current', the caller *must* ensure the task is inactive.
- */
-int __no_sanitize_address arch_stack_walk_reliable(stack_trace_consume_fn consume_entry,
-						   void *cookie, struct task_struct *task)
+void save_stack_trace(struct stack_trace *trace)
 {
 	unsigned long sp;
-	unsigned long newsp;
-	unsigned long stack_page = (unsigned long)task_stack_page(task);
+
+	sp = current_stack_pointer();
+
+	save_context_stack(trace, sp, current, 1);
+}
+EXPORT_SYMBOL_GPL(save_stack_trace);
+
+void save_stack_trace_tsk(struct task_struct *tsk, struct stack_trace *trace)
+{
+	unsigned long sp;
+
+	if (tsk == current)
+		sp = current_stack_pointer();
+	else
+		sp = tsk->thread.ksp;
+
+	save_context_stack(trace, sp, tsk, 0);
+}
+EXPORT_SYMBOL_GPL(save_stack_trace_tsk);
+
+void
+save_stack_trace_regs(struct pt_regs *regs, struct stack_trace *trace)
+{
+	save_context_stack(trace, regs->gpr[1], current, 0);
+}
+EXPORT_SYMBOL_GPL(save_stack_trace_regs);
+
+#ifdef CONFIG_HAVE_RELIABLE_STACKTRACE
+int
+save_stack_trace_tsk_reliable(struct task_struct *tsk,
+				struct stack_trace *trace)
+{
+	unsigned long sp;
+	unsigned long stack_page = (unsigned long)task_stack_page(tsk);
 	unsigned long stack_end;
 	int graph_idx = 0;
-	bool firstframe;
+
+	/*
+	 * The last frame (unwinding first) may not yet have saved
+	 * its LR onto the stack.
+	 */
+	int firstframe = 1;
+
+	if (tsk == current)
+		sp = current_stack_pointer();
+	else
+		sp = tsk->thread.ksp;
 
 	stack_end = stack_page + THREAD_SIZE;
-	if (!is_idle_task(task)) {
+	if (!is_idle_task(tsk)) {
 		/*
 		 * For user tasks, this is the SP value loaded on
 		 * kernel entry, see "PACAKSAVE(r13)" in _switch() and
@@ -97,73 +129,72 @@ int __no_sanitize_address arch_stack_walk_reliable(stack_trace_consume_fn consum
 		stack_end -= STACK_FRAME_OVERHEAD;
 	}
 
-	if (task == current)
-		sp = current_stack_frame();
-	else
-		sp = task->thread.ksp;
-
 	if (sp < stack_page + sizeof(struct thread_struct) ||
 	    sp > stack_end - STACK_FRAME_MIN_SIZE) {
-		return -EINVAL;
+		return 1;
 	}
 
-	for (firstframe = true; sp != stack_end;
-	     firstframe = false, sp = newsp) {
+	for (;;) {
 		unsigned long *stack = (unsigned long *) sp;
-		unsigned long ip;
+		unsigned long newsp, ip;
 
 		/* sanity check: ABI requires SP to be aligned 16 bytes. */
 		if (sp & 0xF)
-			return -EINVAL;
-
-		newsp = stack[0];
-		/* Stack grows downwards; unwinder may only go up. */
-		if (newsp <= sp)
-			return -EINVAL;
-
-		if (newsp != stack_end &&
-		    newsp > stack_end - STACK_FRAME_MIN_SIZE) {
-			return -EINVAL; /* invalid backlink, too far up. */
-		}
-
-		/*
-		 * We can only trust the bottom frame's backlink, the
-		 * rest of the frame may be uninitialized, continue to
-		 * the next.
-		 */
-		if (firstframe)
-			continue;
+			return 1;
 
 		/* Mark stacktraces with exception frames as unreliable. */
 		if (sp <= stack_end - STACK_INT_FRAME_SIZE &&
 		    stack[STACK_FRAME_MARKER] == STACK_FRAME_REGS_MARKER) {
-			return -EINVAL;
+			return 1;
+		}
+
+		newsp = stack[0];
+		/* Stack grows downwards; unwinder may only go up. */
+		if (newsp <= sp)
+			return 1;
+
+		if (newsp != stack_end &&
+		    newsp > stack_end - STACK_FRAME_MIN_SIZE) {
+			return 1; /* invalid backlink, too far up. */
 		}
 
 		/* Examine the saved LR: it must point into kernel code. */
 		ip = stack[STACK_FRAME_LR_SAVE];
-		if (!__kernel_text_address(ip))
-			return -EINVAL;
+		if (!firstframe && !__kernel_text_address(ip))
+			return 1;
+		firstframe = 0;
 
 		/*
 		 * FIXME: IMHO these tests do not belong in
 		 * arch-dependent code, they are generic.
 		 */
-		ip = ftrace_graph_ret_addr(task, &graph_idx, ip, stack);
+		ip = ftrace_graph_ret_addr(tsk, &graph_idx, ip, NULL);
 #ifdef CONFIG_KPROBES
 		/*
 		 * Mark stacktraces with kretprobed functions on them
 		 * as unreliable.
 		 */
 		if (ip == (unsigned long)kretprobe_trampoline)
-			return -EINVAL;
+			return 1;
 #endif
 
-		if (!consume_entry(cookie, ip))
-			return -EINVAL;
+		if (!trace->skip)
+			trace->entries[trace->nr_entries++] = ip;
+		else
+			trace->skip--;
+
+		if (newsp == stack_end)
+			break;
+
+		if (trace->nr_entries >= trace->max_entries)
+			return -E2BIG;
+
+		sp = newsp;
 	}
 	return 0;
 }
+EXPORT_SYMBOL_GPL(save_stack_trace_tsk_reliable);
+#endif /* CONFIG_HAVE_RELIABLE_STACKTRACE */
 
 #if defined(CONFIG_PPC_BOOK3S_64) && defined(CONFIG_NMI_IPI)
 static void handle_backtrace_ipi(struct pt_regs *regs)
@@ -173,31 +204,17 @@ static void handle_backtrace_ipi(struct pt_regs *regs)
 
 static void raise_backtrace_ipi(cpumask_t *mask)
 {
-	struct paca_struct *p;
 	unsigned int cpu;
-	u64 delay_us;
 
 	for_each_cpu(cpu, mask) {
-		if (cpu == smp_processor_id()) {
+		if (cpu == smp_processor_id())
 			handle_backtrace_ipi(NULL);
-			continue;
-		}
+		else
+			smp_send_safe_nmi_ipi(cpu, handle_backtrace_ipi, 5 * USEC_PER_SEC);
+	}
 
-		delay_us = 5 * USEC_PER_SEC;
-
-		if (smp_send_safe_nmi_ipi(cpu, handle_backtrace_ipi, delay_us)) {
-			// Now wait up to 5s for the other CPU to do its backtrace
-			while (cpumask_test_cpu(cpu, mask) && delay_us) {
-				udelay(1);
-				delay_us--;
-			}
-
-			// Other CPU cleared itself from the mask
-			if (delay_us)
-				continue;
-		}
-
-		p = paca_ptrs[cpu];
+	for_each_cpu(cpu, mask) {
+		struct paca_struct *p = paca_ptrs[cpu];
 
 		cpumask_clear_cpu(cpu, mask);
 
@@ -217,7 +234,7 @@ static void raise_backtrace_ipi(cpumask_t *mask)
 			pr_cont(" current pointer corrupt? (%px)\n", p->__current);
 
 		pr_warn("Back trace of paca->saved_r1 (0x%016llx) (possibly stale):\n", p->saved_r1);
-		show_stack(p->__current, (unsigned long *)p->saved_r1, KERN_WARNING);
+		show_stack(p->__current, (unsigned long *)p->saved_r1);
 	}
 }
 

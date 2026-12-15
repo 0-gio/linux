@@ -19,7 +19,6 @@
 #include <asm/cacheflush.h>
 #include <linux/list.h>
 #include <linux/crc32.h>
-#include <avm/sammel/helpers.h>
 #include "local.h"
 #include "remote.h"
 
@@ -85,7 +84,6 @@ struct tffs_remote_ctx {
 	atomic_t handle_seq;
 	void *notify_priv;
 	tffs3_notify_fn notify_cb;
-	struct device dev;
 };
 
 #if 0
@@ -706,8 +704,8 @@ static int write_paniclog(struct tffs_remote_ctx *ctx, const uint8_t *data_buf, 
 	memcpy(ctx->panic_buff, data_buf, data_len);
 
 	flush_cache(ctx->panic_buff, data_len, flush_write);
-	dma_addr = dma_map_single(&ctx->dev, ctx->panic_buff, data_len, DMA_TO_DEVICE);
-	if (unlikely(dma_mapping_error(&ctx->dev, dma_addr))) {
+	dma_addr = dma_map_single(NULL, ctx->panic_buff, data_len, DMA_TO_DEVICE);
+	if (unlikely(dma_mapping_error(NULL, dma_addr))) {
 		pr_err("[%s] mapping data buffer failed!\n", __func__);
 		result = -EIO;
 		goto err_out;
@@ -814,8 +812,8 @@ static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, const uint
 
 		dma_buf = (void *)data_buf;
 		flush_cache(dma_buf, data_len, flush_write);
-		dma_addr = dma_map_single(&ctx->dev, dma_buf, data_len, DMA_TO_DEVICE);
-		if (unlikely(dma_mapping_error(&ctx->dev, dma_addr))) {
+		dma_addr = dma_map_single(NULL, dma_buf, data_len, DMA_TO_DEVICE);
+		if (unlikely(dma_mapping_error(NULL, dma_addr))) {
 			pr_err("[%s] mapping data buffer failed!\n", __func__);
 			dma_addr = 0;
 			result	 = -EIO;
@@ -865,7 +863,7 @@ static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, const uint
 
 err_out:
 	if (dma_addr != 0) {
-		dma_unmap_single(&ctx->dev, dma_addr, data_len, DMA_TO_DEVICE);
+		dma_unmap_single(NULL, dma_addr, data_len, DMA_TO_DEVICE);
 	}
 
 	up(&conn->lock);
@@ -940,8 +938,8 @@ static int TFFS3_REMOTE_Read(struct tffs_module *this, void *handle, uint8_t *re
 
 	buffer_len = *read_length;
 	flush_cache(read_buffer, buffer_len, flush_write);
-	dma_addr = dma_map_single(&ctx->dev, read_buffer, buffer_len, DMA_FROM_DEVICE);
-	if (unlikely(dma_mapping_error(&ctx->dev, dma_addr))) {
+	dma_addr = dma_map_single(NULL, read_buffer, buffer_len, DMA_FROM_DEVICE);
+	if (unlikely(dma_mapping_error(NULL, dma_addr))) {
 		pr_err("[%s] mapping data buffer failed!\n", __func__);
 		dma_addr = 0;
 		result	 = -EIO;
@@ -1011,7 +1009,7 @@ err_out:
 	}
 
 	if (dma_addr != 0) {
-		dma_unmap_single(&ctx->dev, dma_addr, buffer_len, DMA_FROM_DEVICE);
+		dma_unmap_single(NULL, dma_addr, buffer_len, DMA_FROM_DEVICE);
 		flush_cache(read_buffer, buffer_len, flush_read);
 	}
 
@@ -1370,13 +1368,6 @@ int TFFS3_REMOTE_Configure(struct tffs_module *this, unsigned int node_id)
 		pr_err("[TFFS3-REMOTE] Out of memory during configuration\n");
 		result = -ENOMEM;
 		goto err_out;
-	}
-
-	result = register_simple_dma_device(&ctx->dev, "tffs_remote_client");
-	if (result) {
-		pr_err("Error registering dma device: %d\n", result);
-		kfree(ctx);
-		return result;
 	}
 
 	this->priv = ctx;

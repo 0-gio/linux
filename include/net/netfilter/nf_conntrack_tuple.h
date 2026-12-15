@@ -8,13 +8,6 @@
  * Derived from include/linux/netfiter_ipv4/ip_conntrack_tuple.h
  */
 
-/*
-* Includes MaxLinear's changes dated: 2021.
-* Changed portions - Copyright 2020-2021, MaxLinear, Inc.
-* Includes Intel Corporation's changes dated: 2017/
-* Changed portions - Copyright 2017, IntelCorporation.
-*/
-
 #ifndef _NF_CONNTRACK_TUPLE_H
 #define _NF_CONNTRACK_TUPLE_H
 
@@ -69,6 +62,12 @@ struct nf_conntrack_tuple {
 			struct {
 				__be16 key;
 			} gre;
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && \
+	(defined(CONFIG_NF_CT_PROTO_ESP) || defined(CONFIG_NF_CT_PROTO_ESP_MODULE))
+			struct {
+				__be16 spi;
+			} esp;
+#endif
 		} u;
 
 		/* The protocol. */
@@ -125,18 +124,12 @@ static inline void nf_ct_dump_tuple(const struct nf_conntrack_tuple *t)
 /* Connections have two entries in the hash table: one for each way */
 struct nf_conntrack_tuple_hash {
 	struct hlist_nulls_node hnnode;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	struct list_head pp_session_list_head;
-	int              rst_tcp_win;
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-
 	struct nf_conntrack_tuple tuple;
 };
 
 static inline bool __nf_ct_tuple_src_equal(const struct nf_conntrack_tuple *t1,
 					   const struct nf_conntrack_tuple *t2)
-{
+{ 
 	return (nf_inet_addr_cmp(&t1->src.u3, &t2->src.u3) &&
 		t1->src.u.all == t2->src.u.all &&
 		t1->src.l3num == t2->src.l3num);

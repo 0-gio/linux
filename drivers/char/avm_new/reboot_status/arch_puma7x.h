@@ -7,11 +7,52 @@
 #include <linux/string.h>
 #include <linux/env.h>
 #include <asm/avm_enh/avm_enh.h>
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
-#include <linux/sched/debug.h>
-#endif
 
-#define MAILBOX_STRING_YEAR "2017"
+#define _repeat3concat(a, b) a a a b
+
+#define UPDATE_REBOOT_STATUS_TEXT                                              \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Firmware-Update", "")
+#define NMI_REBOOT_STATUS_TEXT                                                 \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: NMI-Watchdog", "")
+#define SOFTWATCHDOG_REBOOT_STATUS_TEXT                                        \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Watchdog", "")
+#define POWERON_REBOOT_STATUS_TEXT                                             \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Power-On-Reboot", "")
+#define TEMP_REBOOT_STATUS_TEXT                                                \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Temperature-Reboot", "")
+#define SOFT_REBOOT_STATUS_TEXT_PANIC                                          \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(PANIC)")
+#define SOFT_REBOOT_STATUS_TEXT_OOM                                            \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(OOM)")
+#define SOFT_REBOOT_STATUS_TEXT_OOPS                                           \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(OOPS)")
+#define SOFT_REBOOT_STATUS_TEXT_BE                                             \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(BE)")
+#define SOFT_REBOOT_STATUS_TEXT_UPDATE                                         \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(RESET-FOR-UPDATE)")
+#define SOFT_REBOOT_STATUS_TEXT_DOCSIS_LOCAL                                   \
+        _repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+                       "\0(DOCSIS_LOCAL)")
+#define SOFT_REBOOT_STATUS_TEXT_DOCSIS_OPERATOR                                \
+        _repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+                       "\0(DOCSIS_OPERATOR)")
+#define SOFT_REBOOT_STATUS_TEXT_BOXCHANGE                                      \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(BOXCHANGE)")
+#define SOFT_REBOOT_STATUS_TEXT_OPERATOR                                       \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot",      \
+		       "\0(OPERATOR)")
+
+/*--- Achtung! Untermenge von obigen Einträgen: ---*/
+#define SOFT_REBOOT_STATUS_TEXT                                                \
+	_repeat3concat("(c) AVM 2017, Reboot Status is: Software-Reboot", "")
+
+
 #define EFIVAR_REBOOTSTATUS "reboot_status"
 
 
@@ -32,10 +73,10 @@ static int puma7_read_mailbox(char *mbox, size_t size)
 		size = MAILBOX_SIZE;
 
 	mblen = avm_efivar_get_one(EFIVAR_REBOOTSTATUS, mbox, size);
-	if (mblen < 0)
-		return mblen;
 	if (mblen > size)
 		return -ERANGE;
+	if (mblen < 0)
+		return mblen;
 
 	static_mbox = arch_get_mailbox();
 	memcpy(static_mbox, mbox, mblen);

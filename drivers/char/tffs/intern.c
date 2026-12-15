@@ -24,7 +24,8 @@ static struct _TFFS_Name_Table TFFS_Name_Table[TFFS_MAX_ENV_ENTRY];
 static struct _TFFS_Name_Table *current_nametable = T_Init;
 
 static int avm_urlader_init(void);
-static int avm_urlader_env_defrag(void);
+
+static int initialised = 0;
 
 // #define TFFS_CONFIG
 /*------------------------------------------------------------------------------------------*\
@@ -135,7 +136,7 @@ static unsigned int avm_urlader_get_name(const char *Name)
  *
  * Get the variable referenced by index
  *
- * NOTE: Caller is responsible for freeing the memory.
+ * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_variable(int idx)
 {
@@ -150,7 +151,11 @@ char *avm_urlader_env_get_variable(int idx)
 		return NULL;
 	}
 
-	status = avm_urlader_init();
+	status = 0;
+	if (initialised == 0) {
+		status = avm_urlader_init();
+	}
+
 	if (status != 0) {
 		pr_err("[%s-%d] avm_urlader_env_get_variable(%u) failed, not initialised\n",
 		       __func__, __LINE__, idx);
@@ -182,7 +187,7 @@ err_out:
  *
  * Get the variable referenced by id
  *
- * NOTE: Caller is responsible for freeing the memory.
+ * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_id_name(unsigned int id)
 {
@@ -192,7 +197,10 @@ char *avm_urlader_env_get_id_name(unsigned int id)
 
 	DBG_TRC("%s(%u)\n", __func__, idx);
 
-	status = avm_urlader_init();
+	status = 0;
+	if (initialised == 0) {
+		status = avm_urlader_init();
+	}
 
 	if (status != 0) {
 		pr_err("[%s-%d] %s(%u) failed, not initialised\n", __func__, __LINE__, __func__,
@@ -295,8 +303,6 @@ err_out:
 \*-----------------------------------------------------------------------------------------------*/
 static int avm_urlader_init(void)
 {
-	static DEFINE_MUTEX(init_mutex);
-	static bool initialised;
 	unsigned char *buffer;
 	unsigned int need_rebuild;
 	size_t ret_length, total_len, written;
@@ -305,13 +311,11 @@ static int avm_urlader_init(void)
 
 	buffer = NULL;
 	handle = NULL;
+	result = 0;
 
-	result = mutex_lock_killable(&init_mutex);
-	if (result)
-		return result;
-
-	if (initialised)
-		goto err_out;
+	if (initialised) {
+		return 0;
+	}
 
 	/* is nametable present and up to date? */
 	need_rebuild = nametable_current();
@@ -364,8 +368,6 @@ err_out:
 		TFFS3_Close(handle);
 	}
 
-	mutex_unlock(&init_mutex);
-
 	return result;
 }
 
@@ -374,12 +376,12 @@ err_out:
  *
  * Get the value associated with an environment variable
  *
- * NOTE: Caller is responsible for freeing the memory.
+ * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_value_by_id(unsigned int id)
 {
 	struct tffs_core_handle *handle;
-	size_t length, total_len;
+	unsigned int length, total_len;
 	unsigned char *buffer;
 	int result;
 
@@ -389,8 +391,10 @@ char *avm_urlader_env_get_value_by_id(unsigned int id)
 	buffer = NULL;
 	handle = NULL;
 
-	result = avm_urlader_init();
-	if (result) {
+	if (!initialised) {
+		result = avm_urlader_init();
+	}
+	if (result != 0) {
 		goto err_out;
 	}
 
@@ -461,7 +465,7 @@ char *__avm_urlader_env_get_value(const char *var)
  *
  * Get the value associated with an environment variable
  *
- * NOTE: Caller is responsible for freeing the memory.
+ * NOTE: Caller is responsibe for freeing the memory. 
  \*-----------------------------------------------------------------------------------------------*/
 char *avm_urlader_env_get_value(const char *var)
 {
@@ -475,13 +479,35 @@ char *avm_urlader_env_get_value(const char *var)
 }
 EXPORT_SYMBOL(avm_urlader_env_get_value);
 
-int avm_urlader_env_set_variable_by_id(int id, const char *val)
+/*-----------------------------------------------------------------------------------------------*\
+ * Set the variable to a specific value.
+ *
+ * NOTE: If the value is NULL, the variable will be unset. Otherwise, the
+ * variable-value pair will be written to flash.
+ \*-----------------------------------------------------------------------------------------------*/
+int avm_urlader_env_set_variable(const char *var,const char *val)
 {
 	struct tffs_core_handle *handle;
+	unsigned int id;
 	size_t written, seg_len, total_len;
-	int result, defragged = 0;
+	int result;
 
-retry:
+	DBG_TRC("[%s] %s=%s\n", __func__, var, val);
+
+	result = 0;
+	if (!initialised) {
+		result = avm_urlader_init();
+	}
+	if (result != 0) {
+		return result;
+	}
+
+	id = avm_urlader_get_name(var);
+
+	if (id == (unsigned int)-1) {
+		return -ENOENT;
+	}
+
 	pr_debug("[%s] opening ID 0x%x for writing\n", __func__, id);
 	handle = TFFS3_Open(id, tffs3_mode_write);
 	if (IS_ERR_OR_NULL(handle)) {
@@ -506,33 +532,7 @@ retry:
 	}
 	TFFS3_Close(handle);
 
-	if (result && val && !defragged++ && !avm_urlader_env_defrag())
-		goto retry;
-
 	return result;
-}
-
-/*-----------------------------------------------------------------------------------------------*\
- * Set the variable to a specific value.
- *
- * NOTE: If the value is NULL, the variable will be unset. Otherwise, the
- * variable-value pair will be written to flash.
- \*-----------------------------------------------------------------------------------------------*/
-int avm_urlader_env_set_variable(const char *var, const char *val)
-{
-	unsigned int id;
-	int result;
-
-	result = avm_urlader_init();
-	if (result)
-		return result;
-
-	id = avm_urlader_get_name(var);
-	if ((int)id < 0)
-		return -ENOENT;
-
-	return avm_urlader_env_set_variable_by_id(id, val);
-
 }
 EXPORT_SYMBOL(avm_urlader_env_set_variable);
 
@@ -545,20 +545,13 @@ int avm_urlader_env_unset_variable(const char *var)
 }
 EXPORT_SYMBOL(avm_urlader_env_unset_variable);
 
-int avm_urlader_env_unset_variable_by_id(unsigned int id)
-{
-	return avm_urlader_env_set_variable_by_id(id, NULL);
-}
-
 /*-----------------------------------------------------------------------------------------------*\
  * Defrag the block associated with the Adam2 environment variables.
  \*-----------------------------------------------------------------------------------------------*/
-static int avm_urlader_env_defrag(void)
+int avm_urlader_env_defrag(void)
 {
 	struct tffs_core_handle *handle;
 	int result;
-
-	pr_notice("Defragging the environment variable region.\n");
 
 	handle = TFFS3_Open(0, tffs3_mode_write);
 	if (IS_ERR_OR_NULL(handle)) {
@@ -568,9 +561,6 @@ static int avm_urlader_env_defrag(void)
 	result = TFFS3_Cleanup(handle);
 
 	TFFS3_Close(handle);
-
-	if (result)
-		pr_warn("Defragging the environment variable region failed.\n");
 
 	return result;
 }

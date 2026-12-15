@@ -1,6 +1,5 @@
 menuconfig AVM_KERNEL
 	bool "AVM kernel enhancements"
-
 if AVM_KERNEL
 
 config AVM_ENHANCED
@@ -13,20 +12,52 @@ config AVM_ENHANCED
 	  Be aware: For compatibility reasons AVM_ENHANCED currently selects a
 	  list of other (smaller) AVM kernel enhancements.
 
-config AVM_WORKAROUND_DATAPIPE_PROBLEM
-	bool "Workaround for Intel Datapipe Driver problems"
-	default y
+config THREAD_SIZE_ORDER
+	int "Kernel stack size order (2^n)"
+	default 2
 	help
-	  When transfering local pakets from ATOM to ARM, packets with
-	  skb->sk != 0 (pushed to High Priority Queue) arrive on ARM,
-	  with cookie_desc->hw_nextBDPtr == 0. Also there are crashes
-	  on ATOM in "Invalidate Cache" because of illegal values in
-	  cookie_desc->hw_nextBDPtr (0x8.....).
+	  Kernel stack size order (usually 1)
+	  On 4K page size:
+	    1 ==>  8K stack
+	    2 ==> 16K stack
+	    3 ==> 32K stack
 
-	  Solution is the use of __GFP_ZERO in __alloc_skb_intel_cookie().
+config AVM_PROM_ENVIRONMENT
+	bool "Enable AVM EVA prom environment support"
+	help
+	  Adds support to access AVM's EVA environment variables.
 
-endif # AVM_KERNEL
+config OF_AVM_DT
+	bool "AVM Device Tree support (avm_hw_config table conversion and dtb build)"
+	help
+	  This option enables the generation of the avm_hw_config_table out of
+	  the device tree and generation of AVM device tree blobs.
+
+config OF_AVM_DT_ENV
+	bool "prom_getenv reads environment from the chosen node of the device tree"
+	depends on OF_AVM_DT
+	default n
+	help
+	  This option enables the reading of the environment via prom_getenv from the
+	  device tree. This option may only be enabled if the environment is passed via
+	  the device tree. (e.g. 4080)
+
+config AVM_WP
+	bool "AVM Watchpoint Handler"
+	default n
+	help
+	  Simple interface to configure ARM watchpoints
 
 source "kernel/rte/Kconfig"
 
-# vim: set ts=8 sw=8 ft=kconfig:
+endif # AVM_KERNEL
+
+config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
+	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
+	range 0 NR_CPUS
+	default 1
+	help
+	  Specify the CPU to be used by the ISDN-Stack of ubik2.  Note that the
+	  range maximum specified here is one too big, due to kconfig
+	  constraints, and must not be given here as value for
+	  PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU.

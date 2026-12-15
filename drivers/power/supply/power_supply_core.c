@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  Universal power supply monitor class
  *
@@ -7,6 +6,8 @@
  *  Copyright © 2003  Ian Molton <spyro@f2s.com>
  *
  *  Modified: 2004, Oct     Szabolcs Gyurko
+ *
+ *  You may use this code as per GPL version 2
  */
 
 #include <linux/module.h>
@@ -155,6 +156,8 @@ static void power_supply_deferred_register_work(struct work_struct *work)
 }
 
 #ifdef CONFIG_OF
+#include <linux/of.h>
+
 static int __power_supply_populate_supplied_from(struct device *dev,
 						 void *data)
 {
@@ -169,7 +172,7 @@ static int __power_supply_populate_supplied_from(struct device *dev,
 			break;
 
 		if (np == epsy->of_node) {
-			dev_dbg(&psy->dev, "%s: Found supply : %s\n",
+			dev_info(&psy->dev, "%s: Found supply : %s\n",
 				psy->desc->name, epsy->desc->name);
 			psy->supplied_from[i-1] = (char *)epsy->desc->name;
 			psy->num_supplies++;
@@ -565,35 +568,17 @@ EXPORT_SYMBOL_GPL(devm_power_supply_get_by_phandle);
 int power_supply_get_battery_info(struct power_supply *psy,
 				  struct power_supply_battery_info *info)
 {
-	struct power_supply_resistance_temp_table *resist_table;
 	struct device_node *battery_np;
 	const char *value;
-	int err, len, index;
-	const __be32 *list;
+	int err;
 
-	info->technology                     = POWER_SUPPLY_TECHNOLOGY_UNKNOWN;
 	info->energy_full_design_uwh         = -EINVAL;
 	info->charge_full_design_uah         = -EINVAL;
 	info->voltage_min_design_uv          = -EINVAL;
-	info->voltage_max_design_uv          = -EINVAL;
 	info->precharge_current_ua           = -EINVAL;
 	info->charge_term_current_ua         = -EINVAL;
 	info->constant_charge_current_max_ua = -EINVAL;
 	info->constant_charge_voltage_max_uv = -EINVAL;
-	info->temp_ambient_alert_min         = INT_MIN;
-	info->temp_ambient_alert_max         = INT_MAX;
-	info->temp_alert_min                 = INT_MIN;
-	info->temp_alert_max                 = INT_MAX;
-	info->temp_min                       = INT_MIN;
-	info->temp_max                       = INT_MAX;
-	info->factory_internal_resistance_uohm  = -EINVAL;
-	info->resist_table = NULL;
-
-	for (index = 0; index < POWER_SUPPLY_OCV_TEMP_MAX; index++) {
-		info->ocv_table[index]       = NULL;
-		info->ocv_temp[index]        = -EINVAL;
-		info->ocv_table_size[index]  = -EINVAL;
-	}
 
 	if (!psy->of_node) {
 		dev_warn(&psy->dev, "%s currently only supports devicetree\n",
@@ -607,35 +592,15 @@ int power_supply_get_battery_info(struct power_supply *psy,
 
 	err = of_property_read_string(battery_np, "compatible", &value);
 	if (err)
-		goto out_put_node;
+		return err;
 
-	if (strcmp("simple-battery", value)) {
-		err = -ENODEV;
-		goto out_put_node;
-	}
+	if (strcmp("simple-battery", value))
+		return -ENODEV;
 
 	/* The property and field names below must correspond to elements
 	 * in enum power_supply_property. For reasoning, see
-	 * Documentation/power/power_supply_class.rst.
+	 * Documentation/power/power_supply_class.txt.
 	 */
-
-	if (!of_property_read_string(battery_np, "device-chemistry", &value)) {
-		if (!strcmp("nickel-cadmium", value))
-			info->technology = POWER_SUPPLY_TECHNOLOGY_NiCd;
-		else if (!strcmp("nickel-metal-hydride", value))
-			info->technology = POWER_SUPPLY_TECHNOLOGY_NiMH;
-		else if (!strcmp("lithium-ion", value))
-			/* Imprecise lithium-ion type */
-			info->technology = POWER_SUPPLY_TECHNOLOGY_LION;
-		else if (!strcmp("lithium-ion-polymer", value))
-			info->technology = POWER_SUPPLY_TECHNOLOGY_LIPO;
-		else if (!strcmp("lithium-ion-iron-phosphate", value))
-			info->technology = POWER_SUPPLY_TECHNOLOGY_LiFe;
-		else if (!strcmp("lithium-ion-manganese-oxide", value))
-			info->technology = POWER_SUPPLY_TECHNOLOGY_LiMn;
-		else
-			dev_warn(&psy->dev, "%s unknown battery type\n", value);
-	}
 
 	of_property_read_u32(battery_np, "energy-full-design-microwatt-hours",
 			     &info->energy_full_design_uwh);
@@ -643,251 +608,18 @@ int power_supply_get_battery_info(struct power_supply *psy,
 			     &info->charge_full_design_uah);
 	of_property_read_u32(battery_np, "voltage-min-design-microvolt",
 			     &info->voltage_min_design_uv);
-	of_property_read_u32(battery_np, "voltage-max-design-microvolt",
-			     &info->voltage_max_design_uv);
-	of_property_read_u32(battery_np, "trickle-charge-current-microamp",
-			     &info->tricklecharge_current_ua);
 	of_property_read_u32(battery_np, "precharge-current-microamp",
 			     &info->precharge_current_ua);
-	of_property_read_u32(battery_np, "precharge-upper-limit-microvolt",
-			     &info->precharge_voltage_max_uv);
 	of_property_read_u32(battery_np, "charge-term-current-microamp",
 			     &info->charge_term_current_ua);
-	of_property_read_u32(battery_np, "re-charge-voltage-microvolt",
-			     &info->charge_restart_voltage_uv);
-	of_property_read_u32(battery_np, "over-voltage-threshold-microvolt",
-			     &info->overvoltage_limit_uv);
-	of_property_read_u32(battery_np, "constant-charge-current-max-microamp",
+	of_property_read_u32(battery_np, "constant_charge_current_max_microamp",
 			     &info->constant_charge_current_max_ua);
-	of_property_read_u32(battery_np, "constant-charge-voltage-max-microvolt",
+	of_property_read_u32(battery_np, "constant_charge_voltage_max_microvolt",
 			     &info->constant_charge_voltage_max_uv);
-	of_property_read_u32(battery_np, "factory-internal-resistance-micro-ohms",
-			     &info->factory_internal_resistance_uohm);
 
-	of_property_read_u32_index(battery_np, "ambient-celsius",
-				   0, &info->temp_ambient_alert_min);
-	of_property_read_u32_index(battery_np, "ambient-celsius",
-				   1, &info->temp_ambient_alert_max);
-	of_property_read_u32_index(battery_np, "alert-celsius",
-				   0, &info->temp_alert_min);
-	of_property_read_u32_index(battery_np, "alert-celsius",
-				   1, &info->temp_alert_max);
-	of_property_read_u32_index(battery_np, "operating-range-celsius",
-				   0, &info->temp_min);
-	of_property_read_u32_index(battery_np, "operating-range-celsius",
-				   1, &info->temp_max);
-
-	len = of_property_count_u32_elems(battery_np, "ocv-capacity-celsius");
-	if (len < 0 && len != -EINVAL) {
-		err = len;
-		goto out_put_node;
-	} else if (len > POWER_SUPPLY_OCV_TEMP_MAX) {
-		dev_err(&psy->dev, "Too many temperature values\n");
-		err = -EINVAL;
-		goto out_put_node;
-	} else if (len > 0) {
-		of_property_read_u32_array(battery_np, "ocv-capacity-celsius",
-					   info->ocv_temp, len);
-	}
-
-	for (index = 0; index < len; index++) {
-		struct power_supply_battery_ocv_table *table;
-		char *propname;
-		int i, tab_len, size;
-
-		propname = kasprintf(GFP_KERNEL, "ocv-capacity-table-%d", index);
-		if (!propname) {
-			power_supply_put_battery_info(psy, info);
-			err = -ENOMEM;
-			goto out_put_node;
-		}
-		list = of_get_property(battery_np, propname, &size);
-		if (!list || !size) {
-			dev_err(&psy->dev, "failed to get %s\n", propname);
-			kfree(propname);
-			power_supply_put_battery_info(psy, info);
-			err = -EINVAL;
-			goto out_put_node;
-		}
-
-		kfree(propname);
-		tab_len = size / (2 * sizeof(__be32));
-		info->ocv_table_size[index] = tab_len;
-
-		table = info->ocv_table[index] =
-			devm_kcalloc(&psy->dev, tab_len, sizeof(*table), GFP_KERNEL);
-		if (!info->ocv_table[index]) {
-			power_supply_put_battery_info(psy, info);
-			err = -ENOMEM;
-			goto out_put_node;
-		}
-
-		for (i = 0; i < tab_len; i++) {
-			table[i].ocv = be32_to_cpu(*list);
-			list++;
-			table[i].capacity = be32_to_cpu(*list);
-			list++;
-		}
-	}
-
-	list = of_get_property(battery_np, "resistance-temp-table", &len);
-	if (!list || !len)
-		goto out_put_node;
-
-	info->resist_table_size = len / (2 * sizeof(__be32));
-	resist_table = info->resist_table = devm_kcalloc(&psy->dev,
-							 info->resist_table_size,
-							 sizeof(*resist_table),
-							 GFP_KERNEL);
-	if (!info->resist_table) {
-		power_supply_put_battery_info(psy, info);
-		err = -ENOMEM;
-		goto out_put_node;
-	}
-
-	for (index = 0; index < info->resist_table_size; index++) {
-		resist_table[index].temp = be32_to_cpu(*list++);
-		resist_table[index].resistance = be32_to_cpu(*list++);
-	}
-
-out_put_node:
-	of_node_put(battery_np);
-	return err;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(power_supply_get_battery_info);
-
-void power_supply_put_battery_info(struct power_supply *psy,
-				   struct power_supply_battery_info *info)
-{
-	int i;
-
-	for (i = 0; i < POWER_SUPPLY_OCV_TEMP_MAX; i++) {
-		if (info->ocv_table[i])
-			devm_kfree(&psy->dev, info->ocv_table[i]);
-	}
-
-	if (info->resist_table)
-		devm_kfree(&psy->dev, info->resist_table);
-}
-EXPORT_SYMBOL_GPL(power_supply_put_battery_info);
-
-/**
- * power_supply_temp2resist_simple() - find the battery internal resistance
- * percent
- * @table: Pointer to battery resistance temperature table
- * @table_len: The table length
- * @temp: Current temperature
- *
- * This helper function is used to look up battery internal resistance percent
- * according to current temperature value from the resistance temperature table,
- * and the table must be ordered descending. Then the actual battery internal
- * resistance = the ideal battery internal resistance * percent / 100.
- *
- * Return: the battery internal resistance percent
- */
-int power_supply_temp2resist_simple(struct power_supply_resistance_temp_table *table,
-				    int table_len, int temp)
-{
-	int i, resist;
-
-	for (i = 0; i < table_len; i++)
-		if (temp > table[i].temp)
-			break;
-
-	if (i > 0 && i < table_len) {
-		int tmp;
-
-		tmp = (table[i - 1].resistance - table[i].resistance) *
-			(temp - table[i].temp);
-		tmp /= table[i - 1].temp - table[i].temp;
-		resist = tmp + table[i].resistance;
-	} else if (i == 0) {
-		resist = table[0].resistance;
-	} else {
-		resist = table[table_len - 1].resistance;
-	}
-
-	return resist;
-}
-EXPORT_SYMBOL_GPL(power_supply_temp2resist_simple);
-
-/**
- * power_supply_ocv2cap_simple() - find the battery capacity
- * @table: Pointer to battery OCV lookup table
- * @table_len: OCV table length
- * @ocv: Current OCV value
- *
- * This helper function is used to look up battery capacity according to
- * current OCV value from one OCV table, and the OCV table must be ordered
- * descending.
- *
- * Return: the battery capacity.
- */
-int power_supply_ocv2cap_simple(struct power_supply_battery_ocv_table *table,
-				int table_len, int ocv)
-{
-	int i, cap, tmp;
-
-	for (i = 0; i < table_len; i++)
-		if (ocv > table[i].ocv)
-			break;
-
-	if (i > 0 && i < table_len) {
-		tmp = (table[i - 1].capacity - table[i].capacity) *
-			(ocv - table[i].ocv);
-		tmp /= table[i - 1].ocv - table[i].ocv;
-		cap = tmp + table[i].capacity;
-	} else if (i == 0) {
-		cap = table[0].capacity;
-	} else {
-		cap = table[table_len - 1].capacity;
-	}
-
-	return cap;
-}
-EXPORT_SYMBOL_GPL(power_supply_ocv2cap_simple);
-
-struct power_supply_battery_ocv_table *
-power_supply_find_ocv2cap_table(struct power_supply_battery_info *info,
-				int temp, int *table_len)
-{
-	int best_temp_diff = INT_MAX, temp_diff;
-	u8 i, best_index = 0;
-
-	if (!info->ocv_table[0])
-		return NULL;
-
-	for (i = 0; i < POWER_SUPPLY_OCV_TEMP_MAX; i++) {
-		/* Out of capacity tables */
-		if (!info->ocv_table[i])
-			break;
-
-		temp_diff = abs(info->ocv_temp[i] - temp);
-
-		if (temp_diff < best_temp_diff) {
-			best_temp_diff = temp_diff;
-			best_index = i;
-		}
-	}
-
-	*table_len = info->ocv_table_size[best_index];
-	return info->ocv_table[best_index];
-}
-EXPORT_SYMBOL_GPL(power_supply_find_ocv2cap_table);
-
-int power_supply_batinfo_ocv2cap(struct power_supply_battery_info *info,
-				 int ocv, int temp)
-{
-	struct power_supply_battery_ocv_table *table;
-	int table_len;
-
-	table = power_supply_find_ocv2cap_table(info, temp, &table_len);
-	if (!table)
-		return -EINVAL;
-
-	return power_supply_ocv2cap_simple(table, table_len, ocv);
-}
-EXPORT_SYMBOL_GPL(power_supply_batinfo_ocv2cap);
 
 int power_supply_get_property(struct power_supply *psy,
 			    enum power_supply_property psp,
@@ -986,7 +718,7 @@ static struct thermal_zone_device_ops psy_tzd_ops = {
 
 static int psy_register_thermal(struct power_supply *psy)
 {
-	int i, ret;
+	int i;
 
 	if (psy->desc->no_thermal)
 		return 0;
@@ -996,12 +728,7 @@ static int psy_register_thermal(struct power_supply *psy)
 		if (psy->desc->properties[i] == POWER_SUPPLY_PROP_TEMP) {
 			psy->tzd = thermal_zone_device_register(psy->desc->name,
 					0, 0, psy, &psy_tzd_ops, NULL, 0, 0);
-			if (IS_ERR(psy->tzd))
-				return PTR_ERR(psy->tzd);
-			ret = thermal_zone_device_enable(psy->tzd);
-			if (ret)
-				thermal_zone_device_unregister(psy->tzd);
-			return ret;
+			return PTR_ERR_OR_ZERO(psy->tzd);
 		}
 	}
 	return 0;
@@ -1014,6 +741,87 @@ static void psy_unregister_thermal(struct power_supply *psy)
 	thermal_zone_device_unregister(psy->tzd);
 }
 
+/* thermal cooling device callbacks */
+static int ps_get_max_charge_cntl_limit(struct thermal_cooling_device *tcd,
+					unsigned long *state)
+{
+	struct power_supply *psy;
+	union power_supply_propval val;
+	int ret;
+
+	psy = tcd->devdata;
+	ret = power_supply_get_property(psy,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT_MAX, &val);
+	if (ret)
+		return ret;
+
+	*state = val.intval;
+
+	return ret;
+}
+
+static int ps_get_cur_chrage_cntl_limit(struct thermal_cooling_device *tcd,
+					unsigned long *state)
+{
+	struct power_supply *psy;
+	union power_supply_propval val;
+	int ret;
+
+	psy = tcd->devdata;
+	ret = power_supply_get_property(psy,
+			POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+	if (ret)
+		return ret;
+
+	*state = val.intval;
+
+	return ret;
+}
+
+static int ps_set_cur_charge_cntl_limit(struct thermal_cooling_device *tcd,
+					unsigned long state)
+{
+	struct power_supply *psy;
+	union power_supply_propval val;
+	int ret;
+
+	psy = tcd->devdata;
+	val.intval = state;
+	ret = psy->desc->set_property(psy,
+		POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT, &val);
+
+	return ret;
+}
+
+static const struct thermal_cooling_device_ops psy_tcd_ops = {
+	.get_max_state = ps_get_max_charge_cntl_limit,
+	.get_cur_state = ps_get_cur_chrage_cntl_limit,
+	.set_cur_state = ps_set_cur_charge_cntl_limit,
+};
+
+static int psy_register_cooler(struct power_supply *psy)
+{
+	int i;
+
+	/* Register for cooling device if psy can control charging */
+	for (i = 0; i < psy->desc->num_properties; i++) {
+		if (psy->desc->properties[i] ==
+				POWER_SUPPLY_PROP_CHARGE_CONTROL_LIMIT) {
+			psy->tcd = thermal_cooling_device_register(
+							(char *)psy->desc->name,
+							psy, &psy_tcd_ops);
+			return PTR_ERR_OR_ZERO(psy->tcd);
+		}
+	}
+	return 0;
+}
+
+static void psy_unregister_cooler(struct power_supply *psy)
+{
+	if (IS_ERR_OR_NULL(psy->tcd))
+		return;
+	thermal_cooling_device_unregister(psy->tcd);
+}
 #else
 static int psy_register_thermal(struct power_supply *psy)
 {
@@ -1021,6 +829,15 @@ static int psy_register_thermal(struct power_supply *psy)
 }
 
 static void psy_unregister_thermal(struct power_supply *psy)
+{
+}
+
+static int psy_register_cooler(struct power_supply *psy)
+{
+	return 0;
+}
+
+static void psy_unregister_cooler(struct power_supply *psy)
 {
 }
 #endif
@@ -1063,7 +880,6 @@ __power_supply_register(struct device *parent,
 	dev_set_drvdata(dev, psy);
 	psy->desc = desc;
 	if (cfg) {
-		dev->groups = cfg->attr_grp;
 		psy->drv_data = cfg->drv_data;
 		psy->of_node =
 			cfg->fwnode ? to_of_node(cfg->fwnode) : cfg->of_node;
@@ -1081,7 +897,7 @@ __power_supply_register(struct device *parent,
 
 	rc = power_supply_check_supplies(psy);
 	if (rc) {
-		dev_dbg(dev, "Not all required supplies found, defer probe\n");
+		dev_info(dev, "Not all required supplies found, defer probe\n");
 		goto check_supplies_failed;
 	}
 
@@ -1098,13 +914,13 @@ __power_supply_register(struct device *parent,
 	if (rc)
 		goto register_thermal_failed;
 
+	rc = psy_register_cooler(psy);
+	if (rc)
+		goto register_cooler_failed;
+
 	rc = power_supply_create_triggers(psy);
 	if (rc)
 		goto create_triggers_failed;
-
-	rc = power_supply_add_hwmon_sysfs(psy);
-	if (rc)
-		goto add_hwmon_sysfs_failed;
 
 	/*
 	 * Update use_cnt after any uevents (most notably from device_add()).
@@ -1124,13 +940,13 @@ __power_supply_register(struct device *parent,
 
 	return psy;
 
-add_hwmon_sysfs_failed:
-	power_supply_remove_triggers(psy);
 create_triggers_failed:
+	psy_unregister_cooler(psy);
+register_cooler_failed:
 	psy_unregister_thermal(psy);
 register_thermal_failed:
-wakeup_init_failed:
 	device_del(dev);
+wakeup_init_failed:
 device_add_failed:
 check_supplies_failed:
 dev_set_name_failed:
@@ -1276,8 +1092,8 @@ void power_supply_unregister(struct power_supply *psy)
 	cancel_work_sync(&psy->changed_work);
 	cancel_delayed_work_sync(&psy->deferred_register_work);
 	sysfs_remove_link(&psy->dev.kobj, "powers");
-	power_supply_remove_hwmon_sysfs(psy);
 	power_supply_remove_triggers(psy);
+	psy_unregister_cooler(psy);
 	psy_unregister_thermal(psy);
 	device_init_wakeup(&psy->dev, false);
 	device_unregister(&psy->dev);

@@ -22,14 +22,8 @@
 static int avm_power_pm_qos_latency_invariable(int latency_req_ms);
 static int avm_power_pm_qos_latency(int latency_req);
 #define TELEFON_LATENCY_REQ_USEC    20 /* usec */
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
-#define cpu_latency_qos_request_active pm_qos_request_active
-#define cpu_latency_qos_remove_request pm_qos_remove_request
-#define cpu_latency_qos_add_request(req, val) \
-	pm_qos_add_request(req, PM_QOS_CPU_DMA_LATENCY, val)
-#endif
-
+/**
+ */
 static struct _avm_pm_qos {
 	struct mutex lock;
 	struct pm_qos_request latency_pm_qos_req;
@@ -52,12 +46,12 @@ static int _avm_power_pm_qos_latency(struct _avm_pm_qos *ppm_qos, int latency_re
 	mutex_lock(&ppm_qos->lock);
 	if (!ppm_qos->handle)
 		goto out;
-	if (cpu_latency_qos_request_active(&ppm_qos->latency_pm_qos_req))
-		cpu_latency_qos_remove_request(&ppm_qos->latency_pm_qos_req);
+	if (pm_qos_request_active(&ppm_qos->latency_pm_qos_req))
+		pm_qos_remove_request(&ppm_qos->latency_pm_qos_req);
 
 	if (latency_req_usec) {
 		DBG_TRC("[avm_power]%s: set latency to %u us\n", __func__, latency_req_usec);
-		cpu_latency_qos_add_request(&ppm_qos->latency_pm_qos_req, latency_req_usec);
+		pm_qos_add_request(&ppm_qos->latency_pm_qos_req, PM_QOS_CPU_DMA_LATENCY, latency_req_usec);
 	} else {
 		DBG_TRC("[avm_power]%s: reset latency\n", __func__);
 	}
@@ -130,8 +124,8 @@ void avm_power_pm_qos_exit(void)
 			PowerManagmentRelease(ppm_qos->handle);
 			ppm_qos->handle = NULL;
 		}
-		if (cpu_latency_qos_request_active(&ppm_qos->latency_pm_qos_req))
-			cpu_latency_qos_remove_request(&ppm_qos->latency_pm_qos_req);
+		if (pm_qos_request_active(&ppm_qos->latency_pm_qos_req))
+			pm_qos_remove_request(&ppm_qos->latency_pm_qos_req);
 		mutex_unlock(&ppm_qos->lock);
 	}
 }

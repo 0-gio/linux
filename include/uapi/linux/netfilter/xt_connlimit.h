@@ -10,6 +10,9 @@ struct xt_connlimit_data;
 enum {
 	XT_CONNLIMIT_INVERT = 1 << 0,
 	XT_CONNLIMIT_DADDR  = 1 << 1,
+#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
+	XT_CONNLIMIT_DADDR_DPORT  = 1 << 2,
+#endif
 };
 
 struct xt_connlimit_info {

@@ -55,8 +55,8 @@ export CXXFLAGS =
 export CPPFLAGS =
 export LDFLAGS =
 
-avm-subprojects = $(sort $(patsubst %/avm/conf/compat,%,\
-	$(shell find $(patsubst $(CURDIR)/%/.,%,$(wildcard $(CURDIR)/*/.)) -type f -regex '.*/avm/conf/compat$$')))
+avm-subprojects = $(patsubst %/avm/conf/compat,%,\
+	$(shell find $(patsubst $(CURDIR)/%/.,%,$(wildcard $(CURDIR)/*/.)) -type f -regex '.*/avm/conf/compat$$'))
 export AVM_SUBPROJECTS_PATHS = $(avm-subprojects)
 
 USERINCLUDE_AVM_SUBPROJECTS = \
@@ -74,11 +74,6 @@ non-default-targets += $(KCONFIG_CONFIG)
 no-config-diff-targets += help
 no-config-diff-targets += mrproper
 no-config-diff-targets += distclean
-no-config-diff-targets += config
-no-config-diff-targets += nconfig
-no-config-diff-targets += menuconfig
-no-config-diff-targets += xconfig
-no-config-diff-targets += gconfig
 no-config-diff-targets += kernelrelease
 no-config-diff-targets += kernelversion
 no-config-diff-targets += tags TAGS
@@ -99,21 +94,7 @@ no-config-diff-targets += kselftest-merge
 no-config-diff-targets += installmandocs
 no-config-diff-targets += cleandocs
 
-kbuild-extmod = $(KBUILD_EXTMOD)$(M)
-
-# Special handling for out-of-tree kernel modules
-ifneq ($(kbuild-extmod),)
-
-# Abort iff KBUILD_EXTMOD and M are given and both are not equal.
-ifneq ($(sort $(M) $(KBUILD_EXTMOD)), $(kbuild-extmod))
-$(error Only one of KBUILD_EXTMOD and M should be used (KBUILD_EXTMOD=$(KBUILD_EXTMOD), M=$(M)))
-endif
-
-# Check against multiple kextmod dirs, taken from upstream commit bcf637f54f6d
-# ("kbuild: parse C= and M= before changing the working directory", 2021-02-22)
-$(if $(word 2, $(kbuild-extmod)), \
-	$(error building multiple external modules is not supported))
-
+ifneq ($(KBUILD_EXTMOD)$(M),)
 # Disable depmod for oot modules, may be overridden.
 DEPMOD = true
 endif
@@ -121,10 +102,10 @@ export DEPMOD
 
 
 # When installing out-of-tree modules, move lib/modules/modules.* to
-# lib/modules/modules.*.d/PROJECT/$(notdir $(kbuild-extmod)); but not
+# lib/modules/modules.*.d/PROJECT/$(notdir $(M)$(KBUILD_EXTMOD)); but not
 # modules.builtin{,.bin}.
 kmod-ddir-target = $(1).d/$(2)$(suffix $(1))
-kmod-name = $(addsuffix /,$(GU_PROJECT_NAME))$(notdir $(kbuild-extmod))
+kmod-name = $(addsuffix /,$(GU_PROJECT_NAME))$(notdir $(M)$(KBUILD_EXTMOD))
 cmd-move-to-dot-d-dir = ( mkdir -p $(dir $(2)) && mv -v $(1) $(2) )
 move-to-dot-d-dir = \
 	$(call cmd-move-to-dot-d-dir,\
@@ -153,9 +134,7 @@ define __kbuild
 		$(2)
 endef
 
-is-oot-kmod = $(if $(KBUILD_EXTMOD)$(M),1)
-
-stage-hash := $(if $(is-oot-kmod),$(firstword $(shell echo "$(kbuild-extmod)" | md5sum)))
+stage-hash := $(firstword $(shell echo "$(KBUILD_EXTMOD)$(M)" | md5sum))
 kmod-debug-install-dir = $(INSTALL_MOD_PATH)/usr/lib/debug
 kmod-debug-install-staged = $(kmod-debug-install-dir)/.tmp.stage.$(stage-hash)
 
@@ -166,7 +145,7 @@ _modlib = $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
 
 non-default-targets += modules_install.post
 .PHONY: modules_install.post
-modules_install.post: FORCE modules_install
+modules_install.post: force
 ifneq ($(GU_PROJECT_NAME),)
 	# modules_install.post: Rename $(MODLIB)/modules.* only for GU-API2 projects
 	$(call kmod-move-files-to-dot-dir,\
@@ -178,6 +157,7 @@ endif
 	$(Q)mkdir -p $(kmod-debug-install-staged)
 	echo $(call __kbuild,$@,INSTALL_MOD_PATH=$(kmod-debug-install-staged) INSTALL_MOD_STRIP= DEPMOD=true)
 	+$(call __kbuild,modules_install,INSTALL_MOD_PATH=$(kmod-debug-install-staged) INSTALL_MOD_STRIP= DEPMOD=true)
+	find $(INSTALL_MOD_PATH) -name 004-build-external-module-against-avm_pa.ko -ls
 	@echo '  OBJCOPY adding debug links to stripped kernel modules'
 	@# Install unstripped kmods into stage dir to be able to process each
 	@# module without accidentially catching something different from
@@ -198,13 +178,13 @@ endif
         fi
 
 
-recurse-wo-goal $(filter-out $(non-default-targets),$(MAKECMDGOALS)): $(KCONFIG_CONFIG) FORCE
+recurse-wo-goal $(filter-out $(non-default-targets),$(MAKECMDGOALS)): $(KCONFIG_CONFIG) force
 	$(if $(filter mrproper,$@),\
 		@rm -f .kernelvariables .kernelvariables.old)
 	+@$(call __kbuild,$(and $(MAKECMDGOALS),$@))
 
-ifeq ($(is-oot-kmod),)
 	@# Skip config diff for out-of-tree module builds
+ifeq ($(KBUILD_EXTMOD)$(M),)
     ifeq ($(words $(wildcard $(sort $(AVM_KCONFIG_CONFIG) $(KCONFIG_CONFIG)))),2)
 	$(if $(filter-out $(no-config-diff-targets),$@),\
 		@scripts/diffconfig $(AVM_KCONFIG_CONFIG) $(KCONFIG_CONFIG) | \
@@ -216,17 +196,12 @@ else
 endif
 
 
-ifeq ($(is-oot-kmod),)
-$(KCONFIG_CONFIG): $(if $(filter kernel%, $(MAKECMDGOALS)), $(wildcard $(AVM_KCONFIG_CONFIG)), $(AVM_KCONFIG_CONFIG))
-	@echo "UPD $< -> $@"
-	@mkdir -p $(@D)
-	@cat </dev/null $< >$@
-endif
+$(KCONFIG_CONFIG): $(wildcard $(AVM_KCONFIG_CONFIG))
+	$(if $<,@echo "UPD $< -> $@")
+	$(if $<,@mkdir -p $(@D))
+	$(if $<,@cat </dev/null $< >$@)
 
-_kernelrelease = $(shell cat include/config/kernel.release 2> /dev/null)
-_modlib	= $(INSTALL_MOD_PATH)/lib/modules/$(_kernelrelease)
-
-ifneq ($(kbuild-extmod),)
+ifneq ($(M)$(KBUILD_EXTMOD),)
 # Install Module.symvers from out-of-tree modules into
 # $(_modlib)/build/$(project)-$(target).symvers where it can be found and used
 # by scripts/add-file-helpers/check-abi-compat.
@@ -237,7 +212,7 @@ ifneq ($(kbuild-extmod),)
 # their symvers file.
 project = $(or $(SYMVERS_NAME),$(or $(GU_PROJECT_NAME),$(GENERIC_NAME))$(and $(GU_TARGET),-$(GU_TARGET)))
 
-$(_modlib)/build/$(project).symvers: $(kbuild-extmod)/Module.symvers
+$(_modlib)/build/$(project).symvers: $(firstword $(M) $(KBUILD_EXTMOD))/Module.symvers
 	@echo "  APPEND $< -> $@"
 	@# When sponge becomes available, possibly switch to something like
 	@# flock --exclusive $@ sh -c '(sort -u $@ $< | sponge)'
@@ -247,7 +222,6 @@ $(_modlib)/build/$(project).symvers: $(kbuild-extmod)/Module.symvers
 modules_install: $(_modlib)/build/$(project).symvers
 endif
 
-.PHONY: FORCE
-FORCE: ;
+force: ;
 
 # vim: set ft=make:

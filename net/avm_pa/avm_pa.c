@@ -143,14 +143,6 @@
 #include "../l2tp/l2tp_core.h"
 #endif
 
-#include <linux/smp.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0)
-#define INIT_CSD(_csd, _func, _info) {*(_csd) = (call_single_data_t){ .func = (_func), .info = (_info), };}
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
-typedef struct call_single_data call_single_data_t;
-#endif
-#endif
-
 /* ------------------------------------------------------------------------ */
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
 /* Until 5.0, call_rcu() call_rcu_bh() were semantically different.
@@ -216,6 +208,9 @@ static inline void skb_vlan_tag_clear(struct sk_buff *skb)
 #define kref_read(r) atomic_read(&(r)->refcount)
 #endif
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 14, 0)
+typedef struct call_single_data call_single_data_t;
+#endif
 
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
 /* See mainline commits:
@@ -241,6 +236,9 @@ static inline void skb_reset_mac_len(struct sk_buff *skb)
 #define AVM_PA_TRACE              1  /* 0: off */
 #define AVM_PA_UNALIGNED_CHECK    0
 #define AVM_PA_REF_DEBUG          0  /* 0: off */
+
+#define TX_NAPI_MAXQUEUE        512
+#define TX_NAPI_BUDGET           64
 
 #ifndef ETH_P_8021AD
 #define ETH_P_8021AD	0x88A8
@@ -351,6 +349,8 @@ static int pa_printk(void *type, const char *format, ...)
 
 /* ------------------------------------------------------------------------ */
 
+#define AVM_PA_MAX_IRQ_QUEUE_LEN      64
+
 #define AVM_PA_EST_DEFAULT_IDX                0 /* 0 - 5 => 0.25sec - 8sec */
 #define AVM_PA_EST_DEFAULT_EWMA_LOG           3 /* 1 - 31 */
 
@@ -377,24 +377,6 @@ struct avm_pa_est {
    u32                       last_packets;
    u32                       avpps;
 };
-
-struct avm_pa_rxq {
-   struct napi_struct     napi;
-   struct sk_buff        *rq; /* reverse queue, lockless enqueue/dequeue */
-   struct sk_buff_head    lq; /* local queue (in order), limited number of packets */
-   struct tasklet_struct  sched_task;
-#ifdef CONFIG_AVM_PA_RPS
-   call_single_data_t     csd;
-#endif
-   unsigned long          rx_enqueued;
-   unsigned long          rx_napi_sched;
-   unsigned long          rx_process;
-   unsigned long          rx_rps_isr;
-   unsigned long          rx_dropped;
-   unsigned               cpu;
-};
-
-DEFINE_PER_CPU(struct avm_pa_rxq, pa_rxq);
 
 struct avm_pa_global {
    int                       disabled;
@@ -425,6 +407,8 @@ struct avm_pa_global {
    atomic_t                  ingress_uniq_id;
 
    struct timer_list         tick_timer;
+   struct sk_buff_head       irqqueue;
+   struct tasklet_struct     irqtasklet;
 
    /* packet rate estimater */
    char                      est_start[0];
@@ -435,8 +419,21 @@ struct avm_pa_global {
    struct avm_pa_est         fw_est;
    struct avm_pa_est         overlimit_est;
    char                      est_end[0];
-   bool                      rxq_enabled;
-   bool                      rps_enabled;
+   int                       rps_enabled;
+#ifdef CONFIG_AVM_PA_RPS
+#define PA_RPS_REVERSE_SIZE  256 /* 256 * sizeof(struct sk_buff *) */
+   struct avm_pa_rps {
+      struct sk_buff        *q; /* lockless enqueue/dequeue (in reverse order) */
+      struct sk_buff       **r; /* Array for reverse, grows dynamically */
+      size_t                 r_sz;
+      struct tasklet_struct  dequeue_task;
+      struct tasklet_struct  ipi_task;
+      call_single_data_t     csd;
+      unsigned long          rx_enqueued;
+      unsigned long          rx_rps_ipis;
+      unsigned long          rx_dequeued;
+   } rps[CONFIG_AVM_PA_RPS_QUEUES];
+#endif
    /* ... */
    char                      tok_start[0];
    struct task_struct       *tok_task;
@@ -481,7 +478,6 @@ struct avm_pa_global {
    .prioack_thresh_packets = AVM_PA_PRIOACK_THRESH_PKTS,
    .prioack_ratio = AVM_PA_PRIOACK_RATIO,
    .filter_enabled = 1,
-   .rxq_enabled = 1,
 #ifdef CONFIG_AVM_PA_RPS
    .rps_enabled = 1,
 #endif
@@ -895,9 +891,9 @@ static int set_pkt_match(enum avm_pa_framing framing,
    int state = 0;
    u8 *data, *p, *end;
    u32 daddr;
-   u16 ethproto = 0;
-   u16 ipproto = 0;
-   int ttl = 0;
+   u16 uninitialized_var(ethproto); /* not used uninitialized */
+   u16 uninitialized_var(ipproto); /* not used uninitialized */
+   int uninitialized_var(ttl); /* not used uninitialized */
    int full_hdrlen = 0;
 
    data = PKT_DATA(pkt);
@@ -2077,7 +2073,7 @@ static int _pa_transmit(struct avm_pa_egress *egress, PKT *pkt)
 
 #ifdef CONFIG_AVM_PA_TX_NAPI
    /* A non-NULL dev indicates avm_pa_dev_pid_register_tx_napi() was used */
-   if (pid->tx_napi.dev && (skb_queue_len(&pid->tx_napi_pkts) >= CONFIG_AVM_PA_NAPI_MAX_BACKLOG)) {
+   if (pid->tx_napi.dev && (skb_queue_len(&pid->tx_napi_pkts) >= TX_NAPI_MAXQUEUE)) {
       PKT_FREE(pkt); /* drop packet, wouldn't fit anyway */
       return NET_XMIT_DROP;
    }
@@ -3314,8 +3310,41 @@ pa_session_update(struct avm_pa_session *session)
    session->endtime = jiffies + session->timeout;
 }
 
+/**
+ * @brief Broadcom only function
+ *
+ * @param session session which is activated and must possess nf_conn entry
+ * @param pkt     struct sk_buff * with set nf_conn entry
+ */
+static inline void
+pa_brcm_conntrack(struct avm_pa_session *session __maybe_unused, PKT *pkt __maybe_unused)
+{
+#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK) && defined(CONFIG_AVM_PA_GENERIC_CT_PP_SUPPORT))
+   /*
+    * If the hw_pa in this case flow cache is turned on:
+    * - register the struct generic_ct * of the datapipe flow
+    *   at the struct nf_conn * of the netfilter connection
+    * - save the struct nf_conn * in the avm_pa session
+    *
+    * Note: struct nf_conn* allocated in nf_conntrack_in()
+    */
+   if (skb_nfct(pkt) && (AVM_PA_PKTTYPE_IPPROTO(AVM_PKT_INFO(pkt)->match.pkttype) == IPPROTO_TCP
+      ||   AVM_PA_PKTTYPE_IPPROTO(AVM_PKT_INFO(pkt)->match.pkttype) == IPPROTO_UDP)) {
+      struct nf_conn *ctrack;
+      nf_conntrack_get(skb_nfct(pkt));
+      ctrack = (struct nf_conn *) skb_nfct(pkt);
+      /* another session may set it, check if it belongs to an old datapipe flow*/
+      if (ctrack->generic_ct == NULL || ctrack->generic_ct != session->generic_ct) {
+         generic_ct_put(ctrack->generic_ct);
+         ctrack->generic_ct = generic_ct_get(session->generic_ct);
+      }
+      session->ct = ctrack;
+   }
+#endif
+}
+
 static int
-pa_session_activate(struct avm_pa_session *session)
+pa_session_activate(struct avm_pa_session *session, PKT *pkt)
 {
    struct avm_pa_global *ctx = &pa_glob;
    struct avm_pa_pid *ipid, *epid;
@@ -3350,6 +3379,8 @@ pa_session_activate(struct avm_pa_session *session)
       if (session->generic_ct) {
          u32 session_handle = (u32)session->session_handle;
          generic_ct_sessionid_set(session->generic_ct, session->generic_ct_dir, (void *)session_handle);
+         if (!ctx->hw_ppa_disabled)
+            pa_brcm_conntrack(session, pkt);
       }
 #endif
       /* The sessions is now permanent, so are the sessions references to the pids. */
@@ -4409,193 +4440,208 @@ static inline void pa_tbf_forward(struct avm_pa_session *session, PKT *pkt)
 
 /* ------------------------------------------------------------------------ */
 
-static void pa_napi_schedule(void *data)
-{
-   struct avm_pa_rxq *rxq = data;
+#ifdef CONFIG_AVM_PA_RPS
 
-   rxq->rx_rps_isr++;
-   __napi_schedule(&rxq->napi);
+static bool
+pa_rps_reverse_array_grow(struct avm_pa_rps *rps, size_t new_size)
+{
+   struct sk_buff **p;
+
+   p = kmalloc_array(new_size, sizeof(struct sk_buff *), GFP_ATOMIC);
+   if (!p)
+      return false;
+
+   /* Replace the reverse array with the larger one. The content is maintained
+    * but towards the end of the new array as the array is filled from top to
+    * bottom.
+    */
+   memcpy(&p[rps->r_sz], &rps->r[0], rps->r_sz * sizeof(struct sk_buff *));
+   rps->r_sz = new_size;
+   kfree(rps->r);
+   rps->r = p;
+   return true;
 }
 
-static int
-pa_rxq_process(struct avm_pa_rxq *rxq, int budget)
+static void
+pa_rps_dequeue_task(unsigned long data)
 {
-   struct sk_buff       *skb, *nskb, *tail;
-   int i;
+   struct avm_pa_rps    *rps = (struct avm_pa_rps *) data;
+   struct sk_buff       *skb, *nskb;
+   int                   i;
 
-   rxq->rx_process++;
-   /* Atomically clear the skb queue to allow for concurrent enqueue
+   rps->rx_dequeued++;
+   /* atomically clear the skb queue to allow for concurrent enqueue
     * on the emptied queue (again, based on llist).
     *
     * Afterwards, the skb queue must be reversed because enqueue has "add_head"
-    * semantics.
+    * semantics. We use an array instead of reversing the linked list because that
+    * was found to be faster (260 vs 295 Mbps on a 7590 with wireguard traffic).
     */
-   skb = xchg(&rxq->rq, NULL);
-
-    /* skb_queue_peek() may return NULL but for __skb_queue_after() we need *something*.
-     * For an empty list the list itself can be used which makes __skb_queue_after()
-     * behave as skb_queue_head().
-     */
-   tail = rxq->lq.prev;
-   while (skb) {
+   skb = xchg(&rps->q, NULL);
+   i = rps->r_sz - 1;
+more:
+   while (skb && i >= 0) {
       nskb = skb->next;
-      /* lq is in-order. By queing after the old tail we do a "add_tail" while also
-       * reversing the rq.
-       */
-      __skb_queue_after(&rxq->lq, tail, skb);
+      skb->next = NULL;
+      rps->r[i--] = skb;
       skb = nskb;
+   }
+
+   /* Array too short, try to resize and continue filling the larger array.
+    * Send and restart anew if allocation fails.
+    */
+   if (unlikely(skb)) {
+      size_t new_size = rps->r_sz * 2;
+      if (pa_rps_reverse_array_grow(rps, new_size)) {
+         /* invariant: i == -1. We continue the loop at the half of the grown array. */
+         i += new_size/2;
+         goto more;
+      } else {
+         net_crit_ratelimited("%s realloc failed for %d bytes\n",
+                              __func__, new_size * sizeof(struct sk_buff *));
+      }
    }
 
    /* Now walk the reversed list that is back in the order of received skbs */
    rcu_read_lock();
-   for (i = 0; i < budget && (skb = __skb_dequeue(&rxq->lq)); i++) {
-      pa_do_modify_and_send(NULL, skb);
+   while (++i < rps->r_sz) {
+      pa_do_modify_and_send(NULL, rps->r[i]);
    }
    rcu_read_unlock();
 
-   return i;
-}
-
-static int
-pa_napi_process(struct napi_struct *napi, int budget)
-{
-   struct avm_pa_rxq *rxq;
-   int ret;
-
-   rxq = container_of(napi, struct avm_pa_rxq, napi);
-   ret = pa_rxq_process(rxq, budget);
-
-   /* Only if we depleted the input queue (rxq->rq) we want to stop,
-    * otherwise continue running for so long.
-    *
-    * If we consume the entire budget we'll be scheduled by the core.
-    */
-   if (ret == 0)
-      clear_bit(NAPI_STATE_SCHED, &napi->state);
-   else if (ret != budget)
-      __napi_schedule(napi);
-
-   return ret;
+   if (unlikely(skb)) {
+      /* Handle allocation failure above simply by restarting with the smaller reverse
+       * array. This leads to packet reordering and should be avoided if possible.
+       */
+      i = rps->r_sz-1;
+      goto more;
+   }
 }
 
 static void
-pa_napi_sched_task(unsigned long data)
+pa_rps_ipi_task(unsigned long data)
 {
-   struct avm_pa_rxq    *rxq = (struct avm_pa_rxq *) data;
+   struct avm_pa_global *ctx = &pa_glob;
+   struct avm_pa_rps    *rps = (struct avm_pa_rps *) data;
+   int                   tcpu = rps - ctx->rps;
 
-   rxq->rx_napi_sched++;
-   /* NAPI scheduling is two-fold and we can execute the first part here
-    * to evade an IPI.
-    * Actually raising the softirq must be done on the target cpu
-    * and is done by __napi_schedule().
-    */
-   if (test_and_set_bit(NAPI_STATE_SCHED, &rxq->napi.state))
-      return;
-
-#ifdef CONFIG_AVM_PA_RPS
-   /* This eventually calls pa_napi_process() above through NAPI on another CPU.
-    *
-    * On older kernels, carefully avoid issuing an ipi if there is one in-flight
-    * already. In this case the async call would block, risking a dead lock.
+   rps->rx_rps_ipis++;
+   /* This eventually calls pa_rps_dequeue_task() above through a
+    * tasklet on another CPU.
+    * Carefully avoid issuing an ipi if there is one in-flight already,
+    * in this case the async call would block, risking a dead lock.
     * smp_call_function_single_async() sets csd.flags to CSD_FLAG_LOCK
     * internally to detect repeated calls itself, so we just re-use that
-    * instead of maintaining our own guard.
-    *
-    * Beginning with 5.7 the kernel checks this on its own and indicates
-    * in-flight ipi requests by returning -EBUSY.
-    */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
-   if (rxq->csd.flags)
-      return;
-#endif
-
-   smp_call_function_single_async(rxq->cpu, &rxq->csd);
-#else
-   __napi_schedule(&rxq->napi);
-#endif
+    * instead of maintaining our own guard. */
+   if (rps->csd.flags == 0)
+      smp_call_function_single_async(tcpu, &rps->csd);
 }
 
 static inline void
-pa_rxq_forward(struct avm_pa_session *session, struct sk_buff *skb)
+pa_rps_forward(struct avm_pa_session *session, struct sk_buff *skb)
 {
-   struct avm_pa_global __maybe_unused *ctx = &pa_glob;
-   struct avm_pa_rxq    *rxq;
+   struct avm_pa_global *ctx = &pa_glob;
+   struct avm_pa_rps    *rps;
+   u32                   tcpu;
    struct sk_buff       *qhead;
 
-   /* Set the session_handle to be sure, although it's not always used during transmit. */
-   AVM_PKT_INFO(skb)->session_handle  = session->session_handle;
-   AVM_PKT_INFO(skb)->session_uniq_id = session->uniq_id;
-
-#ifdef CONFIG_AVM_PA_RPS
-   /* rps is done only in certain conditions. It's not done when
+   /* RPS is done only in certain conditions. It's not done when
     * 1) rps globally disabled
     * 2) the session is a bridged session:
     *    - no true flow hash recorded in the session
     *    - questionable effect since bsessions are so cheap
-    * 3) rps already done once
+    * 3) realtime session
+    *    - no queueing allowed
+    * 4) rps already done once
     *    - in dual session data paths rps may be done in the first
     *      session already
     */
-   if (ctx->rps_enabled && !session->bsession && !AVM_PKT_INFO(skb)->rps_done) {
-      u32 tcpu;
-      /* Don't do rxq twice, e.g. if there are two sessions for a packet. */
-      AVM_PKT_INFO(skb)->rps_done = 1;
-      /* Select CPU via session hash, giving good enough distribution (hopefully) */
-      if (!session->rps_cpu)
-         tcpu = session->ingress.hash & (CONFIG_AVM_PA_RPS_QUEUES-1);
-      else
-         tcpu = session->rps_cpu - 1;
-      /* Ensure new CPU is online and usable. */
-      tcpu = cpumask_next(tcpu-1, cpu_online_mask);
-      if (unlikely(tcpu >= min_t(u32, CONFIG_AVM_PA_RPS_QUEUES, nr_cpu_ids)))
-         tcpu = cpumask_first(cpu_online_mask);
-
-      BUG_ON(tcpu >= CONFIG_AVM_PA_RPS_QUEUES);
-      rxq = per_cpu_ptr(&pa_rxq, tcpu);
-   } else
-#endif
-      /* No RPS, just the queue */
-      rxq = this_cpu_ptr(&pa_rxq);
-
-   if (unlikely(skb_queue_len_lockless(&rxq->lq) >= CONFIG_AVM_PA_NAPI_MAX_BACKLOG)) {
-      rxq->rx_dropped++;
-      kfree_skb(skb);
+   if (!ctx->rps_enabled
+      || session->bsession
+      || AVM_PKT_INFO(skb)->rps_done
+      || test_bit(PA_S_REALTIME, &session->flags)) {
+      pa_tbf_forward(session, skb);
       return;
    }
+
+   /* Set the session_handle to be sure, although it's not always used during transmit. */
+   AVM_PKT_INFO(skb)->session_handle  = session->session_handle;
+   AVM_PKT_INFO(skb)->session_uniq_id = session->uniq_id;
+   /* Don't do RPS twice, e.g. if there are two sessions for a packet. */
+   AVM_PKT_INFO(skb)->rps_done        = 1;
+
+   /* Select CPU via session hash, giving good enough distribution (hopefully) */
+   if (!session->rps_cpu)
+      tcpu = session->ingress.hash & (CONFIG_AVM_PA_RPS_QUEUES-1);
+   else
+      tcpu = session->rps_cpu - 1;
+   /* Ensure new CPU is online and usable. */
+   tcpu = cpumask_next(tcpu-1, cpu_online_mask);
+   if (unlikely(tcpu >= min(CONFIG_AVM_PA_RPS_QUEUES, nr_cpu_ids)))
+      tcpu = cpumask_first(cpu_online_mask);
+
+   BUG_ON(tcpu >= CONFIG_AVM_PA_RPS_QUEUES);
+   rps = &ctx->rps[tcpu];
+
+   rps->rx_enqueued++;
 
    /* Based on llist_add_batch, inline for performance. As this has
     * add_head semantics the consumer must reverse the list to avoid
     * packet reordering.
     */
    do {
-      skb->next = qhead = READ_ONCE(rxq->rq);
-   } while (cmpxchg(&rxq->rq, qhead, skb) != qhead);
-
-   rxq->rx_enqueued++;
-   /* We're typically (though not always) in NAPI context here, thus the
-    * tasklet deferall allows to complete the current batch first.
-    *
-    * Especially in the RPS case, which involves an ipi (a hardirq on the other CPU,
-    * followed immediately by sofitrqs including NAPI), a __napi_schedule() here
-    * would result in the NAPI callback more often than necessary. By deferring that
-    * through a tasklet we allow the current batch of packets to complete before
-    * triggering an expensive ipi.
-    */
-   tasklet_schedule(&rxq->sched_task);
+      skb->next = qhead = READ_ONCE(rps->q);
+   } while (cmpxchg(&rps->q, qhead, skb) != qhead);
+   /* IPIs are relatively expensive. Hold IPIs up until there is
+    * a sufficient number of packets queued up. This comes automatically
+    * by deferring via tasklet. */
+   tasklet_schedule(&rps->ipi_task);
 }
+#endif
 
 /* must be called inside rcu read side */
 static inline void
 pa_forward(struct avm_pa_session *session, struct sk_buff *skb)
 {
-   struct avm_pa_global *ctx = &pa_glob;
-
-   if (!ctx->rxq_enabled || (test_bit(PA_S_REALTIME, &session->flags) && !in_irq()))
-      pa_tbf_forward(session, skb);
-   else
-      pa_rxq_forward(session, skb);
+#ifdef CONFIG_AVM_PA_RPS
+   pa_rps_forward(session, skb);
+#else
+   pa_tbf_forward(session, skb);
+#endif
 }
 
+
+/* ------------------------------------------------------------------------ */
+
+#define MAX_TASKLET_PACKETS 32
+static void avm_pa_irq_tasklet(unsigned long data)
+{
+   struct avm_pa_global *ctx = &pa_glob;
+   int count = MAX_TASKLET_PACKETS;
+   struct sk_buff *skb;
+
+   rcu_read_lock();
+   while (count-- > 0 && (skb = skb_dequeue(&ctx->irqqueue)) != 0) {
+      struct avm_pa_session *session;
+      session = pa_session_get(AVM_PKT_INFO(skb)->session_handle);
+      /* Shouldn't happen but better play safe. */
+      if (session && session->uniq_id == AVM_PKT_INFO(skb)->session_uniq_id) {
+         pa_forward(session, skb);
+      } else {
+         ctx->stats.fw_drop_gone++;
+         PKT_FREE(skb);
+      }
+      if (AVM_PKT_INFO(skb)->l2tp_session_id != 0) {
+         /* Just populate the cache, don't inspect packet again */
+         pa_l2tp_session_alloc(AVM_PKT_INFO(skb)->l2tp_session_id);
+         AVM_PKT_INFO(skb)->l2tp_session_id = 0;
+      }
+   }
+   rcu_read_unlock();
+
+   if (skb_queue_len(&ctx->irqqueue))
+      tasklet_schedule(&ctx->irqtasklet);
+}
 /* ------------------------------------------------------------------------ */
 /* ------------------------------------------------------------------------ */
 /* ------------------------------------------------------------------------ */
@@ -4823,7 +4869,20 @@ bridged:
    /* The packet is finally ours and we are free to move skb->data */
    __skb_push(skb, header_offset);
 
-   pa_forward(session, skb);
+   if (in_irq() || irqs_disabled()) {
+      if (skb_queue_len(&ctx->irqqueue) > AVM_PA_MAX_IRQ_QUEUE_LEN) {
+         ctx->stats.rx_irqdropped++;
+         PKT_FREE(skb);
+      } else {
+         info->session_handle  = session->session_handle;
+         info->session_uniq_id = session->uniq_id;
+         skb_queue_tail(&ctx->irqqueue, skb);
+         ctx->stats.rx_irq++;
+         tasklet_schedule(&ctx->irqtasklet);
+      }
+   } else {
+      pa_forward(session, skb);
+   }
 
    return AVM_PA_RX_ACCELERATED;
 }
@@ -5613,25 +5672,6 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          session->generic_ct_dir = SKB_GENERIC_CT_DIR(pkt);
          /* don't do generic_ct_sessionid_set() yet because the session is not
           * activated yet, so don't use the session_handle yet */
-
-#if (defined(CONFIG_BLOG) && IS_ENABLED(CONFIG_NF_CONNTRACK) && defined(CONFIG_AVM_PA_GENERIC_CT_PP_SUPPORT))
-         /*
-          * If the hw_pa in this case flow cache is turned on:
-          * - register the struct generic_ct * of the datapipe flow
-          *   at the struct nf_conn * of the netfilter connection
-          * - save the struct nf_conn * in the avm_pa session
-          *
-          * Note: struct nf_conn* allocated in nf_conntrack_in()
-          */
-         if (!ctx->hw_ppa_disabled && skb_nfct(pkt) && (AVM_PA_PKTTYPE_IPPROTO(info->match.pkttype) == IPPROTO_TCP
-            ||   AVM_PA_PKTTYPE_IPPROTO(info->match.pkttype) == IPPROTO_UDP)) {
-            struct nf_conn *ctrack;
-            nf_conntrack_get(skb_nfct(pkt));
-            ctrack = (struct nf_conn *) skb_nfct(pkt);
-            ctrack->generic_ct = generic_ct_get(SKB_GENERIC_CT(pkt));
-            session->ct = (struct nf_conn *) skb_nfct(pkt);
-         }
-#endif
       }
 #endif
 
@@ -5720,7 +5760,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       /* activate guarantees that only one session of a kind exists but it also
        * hands over the session to the lookup so that newer packets (perhaps
        * on another CPU) can already use this session before we return */
-      ret = pa_session_activate(session);
+      ret = pa_session_activate(session, pkt);
       if (ret != AVM_PA_TX_SESSION_ADDED)
          goto out;
 
@@ -6190,7 +6230,7 @@ int avm_pa_dev_pid_register_tx_napi(struct avm_pa_dev_info *devinfo,
       struct avm_pa_global *ctx = &pa_glob;
       struct avm_pa_pid *pid = PA_PID(ctx, devinfo->pid_handle);
 
-      netif_napi_add(dev, &pid->tx_napi, pa_dev_tx_napi_poll, CONFIG_AVM_PA_NAPI_WEIGHT);
+      netif_napi_add(dev, &pid->tx_napi, pa_dev_tx_napi_poll, TX_NAPI_BUDGET);
       napi_enable(&pid->tx_napi);
       skb_queue_head_init(&pid->tx_napi_pkts);
 #ifdef CONFIG_SMP
@@ -6326,8 +6366,6 @@ static void pa_show_pids(pa_fprintf fprintffunc, void *arg)
                              pid->tx_channel_activated ? 1 : 0);
       }
 
-      if (!pid->bridging_ok)
-         (*fprintffunc)(arg, INDENT "bridging disabled\n");
       if (ecfg->pid_group)
          (*fprintffunc)(arg, INDENT "pid_group %d\n", ecfg->pid_group);
       if (ecfg->rx_slow)
@@ -6541,7 +6579,6 @@ bool
 avm_pa_pid_set_bridging(avm_pid_handle pid_handle, bool bridging_ok)
 {
    struct avm_pa_pid *pid = pa_pid_get_pid(pid_handle);
-   struct avm_pa_pid *ingress_pid;
    bool ret;
 
    if (!pid) {
@@ -6549,24 +6586,9 @@ avm_pa_pid_set_bridging(avm_pid_handle pid_handle, bool bridging_ok)
       return false;
    }
 
-   /* Usually the same pid (pid->ingress_pid_handle == pid->pid_handle) */
-   ingress_pid = pa_pid_get_pid(pid->ingress_pid_handle);
-   if (!ingress_pid) {
-      pr_err("%s: ingress pid %u not registered\n", __func__, pid->ingress_pid_handle);
-      pa_pid_put(pid_handle);
-      return false;
-   }
-
-   /* Set on the ingress pid as well. We don't want the ingress_pid to create
-    * bridging sessions if we disallow it here. The ingress_pid machanism is an
-    * optimization (for larger bypass and to allow for HW offloading) and shouldn't
-    * create different types of session.
-    */
    ret = pid->bridging_ok;
-   pid->bridging_ok = bridging_ok;
-   ingress_pid->bridging_ok = bridging_ok;
 
-   pa_pid_put(ingress_pid->pid_handle);
+   pid->bridging_ok = bridging_ok;
    pa_pid_put(pid_handle);
 
    return ret;
@@ -6979,7 +7001,7 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
    unsigned free_egress = 0;
    struct hlist_node *node;
 
-   (*fprintffunc)(arg, "Version        :  " AVM_PA_VERSION " on ");
+   (*fprintffunc)(arg, "Version        : For ");
    pa_show_linux_banner(fprintffunc, arg);
 
    pa_show_brief_status_header(fprintffunc, arg);
@@ -6988,7 +7010,7 @@ static void pa_show_brief(pa_fprintf fprintffunc, void *arg)
    hlist_for_each(node, &ctx->egress_freelist)
       ++free_egress;
 
-   (*fprintffunc)(arg, "Egress pool    : %u/%zd\n",
+   (*fprintffunc)(arg, "Egress pool    : %u/%u\n",
                        free_egress, ARRAY_SIZE(pa_data.egress_pool));
    (*fprintffunc)(arg, "Rx pkts/secs   : %lu\n",
                        (unsigned long)ctx->stats.rx_pps);
@@ -7024,7 +7046,7 @@ pa_show_memory(pa_fprintf fprintffunc, void *arg)
 
    pa_show_brief_status_header(fprintffunc, arg);
 
-#define FMT "%4zd.%02zd KB"
+#define FMT "%4zd.%02d KB"
 #define ARG(x) (x)/1000, ((x)%1000)/10
 
    (*fprintffunc)(arg, "avm_pa_global  : " FMT "\n", ARG(sizeof(struct avm_pa_global)));
@@ -7078,6 +7100,8 @@ pa_show_stats(pa_fprintf fprintffunc, void *arg)
    PRINT_STAT("Rx modified",     rx_mod);
    PRINT_STAT("Rx overlimit",    rx_overlimit);
    PRINT_STAT("Rx dropped",      rx_dropped);
+   PRINT_STAT("Rx irq",          rx_irq);
+   PRINT_STAT("Rx irq dropped",  rx_irqdropped);
    PRINT_STAT("Rx size",         rx_too_small);
    PRINT_STAT("Rx hroom",        rx_headroom_too_small);
    PRINT_STAT("Fw pakets",       fw_pkts);
@@ -7112,20 +7136,17 @@ pa_show_stats(pa_fprintf fprintffunc, void *arg)
    PRINT_STAT("RTP sess exists", rtp_sess_exists);
    PRINT_STAT("TBF schedule",    tbf_schedule);
    PRINT_STAT("TBF reschedule",  tbf_reschedule);
+#ifdef CONFIG_AVM_PA_RPS
    {
       int i;
-      for (i = 0; i < nr_cpu_ids; i++) {
-         struct avm_pa_rxq *rxq = per_cpu_ptr(&pa_rxq, i);
-
-         (*fprintffunc)(arg, "RXQ enqueue %2d : %9lu\n", i, rxq->rx_enqueued);
-         (*fprintffunc)(arg, "RXQ sched   %2d : %9lu\n", i, rxq->rx_napi_sched);
-#ifdef CONFIG_AVM_PA_RPS
-         (*fprintffunc)(arg, "RXQ rps isr %2d : %9lu\n", i, rxq->rx_rps_isr);
-#endif
-         (*fprintffunc)(arg, "RXQ process %2d : %9lu\n", i, rxq->rx_process);
-         (*fprintffunc)(arg, "RXQ dropped %2d : %9lu\n", i, rxq->rx_dropped);
+      for (i = 0; i < CONFIG_AVM_PA_RPS_QUEUES; i++) {
+         (*fprintffunc)(arg, "RPS enqueue %2d : %9lu\n", i, ctx->rps[i].rx_enqueued);
+         (*fprintffunc)(arg, "RPS ipis    %2d : %9lu\n", i, ctx->rps[i].rx_rps_ipis);
+         (*fprintffunc)(arg, "RPS dequeue %2d : %9lu\n", i, ctx->rps[i].rx_dequeued);
+         (*fprintffunc)(arg, "RPS rv size %2d : %9zu\n", i, ctx->rps[i].r_sz * sizeof(struct sk_buff *));
       }
    }
+#endif
    PRINT_STAT("sess flushed",    sess_flushed);
    PRINT_STAT("sess timedout",   sess_timedout);
    PRINT_STAT("sess pid change", sess_pidchanged);
@@ -7445,6 +7466,25 @@ void avm_pa_telefon_state(int state)
    pr_info("avm_pa: avm_pa_telefon_state\n");
 }
 EXPORT_SYMBOL(avm_pa_telefon_state);
+
+bool avm_pa_rtp_running(void)
+{
+   struct avm_pa_global *ctx = &pa_glob;
+   struct avm_pa_session *session;
+   struct avm_pa_session_list *list = &ctx->sess_list[AVM_PA_LIST_ACTIVE];
+
+   /* called from process context */
+   rcu_read_lock_bh();
+   list_for_each_entry_rcu(session, &list->sessions, session_list) {
+      if (avm_pa_first_egress(session)->type == avm_pa_egresstype_rtp) {
+         rcu_read_unlock_bh();
+         return true;
+      }
+   }
+   rcu_read_unlock_bh();
+   return false;
+}
+EXPORT_SYMBOL(avm_pa_rtp_running);
 
 /* ------------------------------------------------------------------------ */
 /* ------- packet rate estimater ------------------------------------------ */
@@ -8168,33 +8208,18 @@ static ssize_t avm_pa_write_cmds(struct file *file,
             avm_pa_flush_sessions();
             pr_debug("avm_pa: flush\n");
          }
-      /* rps (enable|disable) */
-      } else if (!strcmp(argv[0], "rps")) {
-            if (!argv[1])
-               return -EINVAL;
-
+      /* rpsenable | rpsdisable */
+      } else if (strcmp(argv[0], "rpsenable") == 0) {
 #ifdef CONFIG_AVM_PA_RPS
-            if (!strncmp(argv[1], "en", 2)) /* short for enable */
-               ctx->rps_enabled = 1;
-            else if (!strncmp(argv[1], "di", 2)) /* short for disable */
-               ctx->rps_enabled = 0;
-            else
-               return -EINVAL;
-            pr_info("avm_pa: rps %s\n", ctx->rps_enabled ? "enabled":"disabled");
+         ctx->rps_enabled = 1;
+         pr_debug("avm_pa: rps enabled\n");
 #else
-            return -ENOSYS;
+         pr_debug("avm_pa: rps support not built-in\n");
 #endif
-      /* rxq (enable|disable) */
-      } else if (!strcmp(argv[0], "rxq")) {
-         if (!argv[1])
-            return -EINVAL;
+      } else if (strcmp(argv[0], "rpsdisable") == 0) {
+         ctx->rps_enabled = 0;
+         pr_debug("avm_pa: rps disabled\n");
 
-         if (!strncmp(argv[1], "en", 2)) /* short for enable */
-            ctx->rxq_enabled = 1;
-         else if (!strncmp(argv[1], "di", 2)) /* short for disable */
-            ctx->rxq_enabled = 0;
-         else
-            return -EINVAL;
       /* nodbg */
       } else if (strcmp(argv[0], "nodbg") == 0) {
          ctx->dbgcapture = 0;
@@ -8693,6 +8718,8 @@ int __init avm_pa_early_init(void)
    timer_setup(&ctx->tick_timer, pa_session_tick, 0);
    timer_setup(&ctx->est_timer, avm_pa_est_timer, 0);
 #endif
+   skb_queue_head_init(&ctx->irqqueue);
+   tasklet_init(&ctx->irqtasklet, avm_pa_irq_tasklet, 0);
 
    avm_pa_init_freelist();
    avm_pa_sg_init();
@@ -8738,19 +8765,23 @@ int __init avm_pa_init(void)
    avm_pa_proc_init();
 #endif
 
-   for (i = 0; i < nr_cpu_ids; i++) {
-      struct avm_pa_rxq *rxq = per_cpu_ptr(&pa_rxq, i);
-
-      memset(rxq, 0, sizeof(*rxq));
-      __skb_queue_head_init(&rxq->lq);
-      rxq->napi.poll = pa_napi_process;
-      rxq->napi.weight = CONFIG_AVM_PA_NAPI_WEIGHT;
 #ifdef CONFIG_AVM_PA_RPS
-      INIT_CSD(&rxq->csd, (smp_call_func_t) pa_napi_schedule, rxq);
-#endif
-      tasklet_init(&rxq->sched_task, pa_napi_sched_task, (unsigned long) rxq);
-      rxq->cpu = i;
+   for (i = 0; i < CONFIG_AVM_PA_RPS_QUEUES; i++) {
+      ctx->rps[i].q = NULL;
+      ctx->rps[i].r_sz = PA_RPS_REVERSE_SIZE;
+      ctx->rps[i].r = kmalloc_array(PA_RPS_REVERSE_SIZE, sizeof(struct sk_buff *), GFP_KERNEL);
+      tasklet_init(&ctx->rps[i].ipi_task, pa_rps_ipi_task, (unsigned long) &ctx->rps[i]);
+      tasklet_init(&ctx->rps[i].dequeue_task, pa_rps_dequeue_task, (unsigned long) &ctx->rps[i]);
+      ctx->rps[i].csd.func = (smp_call_func_t) tasklet_schedule;
+      ctx->rps[i].csd.info = &ctx->rps[i].dequeue_task;
+      ctx->rps[i].csd.flags = 0;
+
+      if (!ctx->rps[i].r) {
+         pr_crit("RPS disabled due to kmalloc failure");
+         ctx->rps_enabled = 0;
+      }
    }
+#endif
 
    avm_pa_netdev_init();
 
@@ -8762,16 +8793,27 @@ int __init avm_pa_init(void)
 void __exit avm_pa_exit(void)
 {
    struct avm_pa_global *ctx = &pa_glob;
+   struct sk_buff *skb;
+   int __maybe_unused i;
 
    ctx->disabled = 1;
    ctx->fw_disabled = 1;
    avm_pa_disable();
+   tasklet_kill(&ctx->irqtasklet);
+   while ((skb = skb_dequeue(&ctx->irqqueue)) != 0)
+      kfree_skb(skb);
 
    del_timer_sync(&ctx->tick_timer);
    pa_session_gc_once();
    pa_session_gc_once();
 
    avm_pa_sg_exit();
+
+#ifdef CONFIG_AVM_PA_RPS
+   for (i = 0; i < CONFIG_AVM_PA_RPS_QUEUES; i++) {
+      kfree(ctx->rps[i].r);
+   }
+#endif
 
 #ifdef CONFIG_PROC_FS
    avm_pa_proc_exit();
