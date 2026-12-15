@@ -175,3 +175,8 @@ obj-$(CONFIG_STM)		+= hwtracing/stm/
 obj-$(CONFIG_ANDROID)		+= android/
 obj-$(CONFIG_NVMEM)		+= nvmem/
 obj-$(CONFIG_FPGA)		+= fpga/
+obj-$(CONFIG_MRPC)		+= mrpc/
+
+# AVM extensions
+obj-$(CONFIG_AVM_PROM_ENVIRONMENT) += avm-prom/
+obj-$(CONFIG_AVM_HW_CONFIG)	+= avm-hw-config/

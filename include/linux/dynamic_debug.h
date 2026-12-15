@@ -159,13 +159,13 @@ do {								\
 #include <linux/string.h>
 #include <linux/errno.h>
 
-static inline int ddebug_remove_module(const char *mod)
+static inline int ddebug_remove_module(const char *mod __maybe_unused)
 {
 	return 0;
 }
 
-static inline int ddebug_dyndbg_module_param_cb(char *param, char *val,
-						const char *modname)
+static inline int ddebug_dyndbg_module_param_cb(char *param, char *val __maybe_unused,
+						const char *modname __maybe_unused)
 {
 	if (strstr(param, "dyndbg")) {
 		/* avoid pr_warn(), which wants pr_fmt() fully defined */

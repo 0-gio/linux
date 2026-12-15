@@ -8,11 +8,41 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
+/*
+Includes Intel Corporation's changes/modifications dated: 2014.
+Changed/modified portions - Copyright © 2014, Intel Corporation.
+*/
+
+/* Copyright 2008, Texas Instruments Incorporated
+ *
+ * This program has been modified from its original operation by 
+ * Texas Instruments to do the following:
+ * 
+ * Explanation of modification:
+ *  Increased stack size for lzma support
+ *  
+ *
+ * THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
+ * "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
+ * OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+ * TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
+ * PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
+ * DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
+ * COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+ * See The GNU General Public License for more details.
+ *
+ * These changes are covered under version 2 of the GNU General Public License,
+ * dated June 1991.
+ */ 
+
 #include <linux/linkage.h>
 #include <asm/assembler.h>
 #include <asm/v7m.h>
 
 #include "efi-header.S"
+
+#define ATAG_CORE 0x54410001
+#define ATAG_MEM 0x54410002
 
  AR_CLASS(	.arch	armv7-a	)
  M_CLASS(	.arch	armv7-m	)
@@ -130,19 +160,22 @@ start:
 		.rept	7
 		__nop
 		.endr
-   ARM(		mov	r0, r0		)
-   ARM(		b	1f		)
- THUMB(		badr	r12, 1f		)
- THUMB(		bx	r12		)
+#ifndef CONFIG_THUMB2_KERNEL
+		mov	r0, r0
+#else
+ AR_CLASS(	sub	pc, pc, #3	)	@ A/R: switch to Thumb2 mode
+  M_CLASS(	nop.w			)	@ M: already in Thumb2 mode
+		.thumb
+#endif
+		W(b)	1f
 
 		.word	_magic_sig	@ Magic numbers to help the loader
 		.word	_magic_start	@ absolute load/run zImage address
 		.word	_magic_end	@ zImage end address
 		.word	0x04030201	@ endianness flag
 
- THUMB(		.thumb			)
-1:		__EFI_HEADER
-
+		__EFI_HEADER
+1:
  ARM_BE8(	setend	be		)	@ go BE8 if compiled for BE8
  AR_CLASS(	mrs	r9, cpsr	)
 #ifdef CONFIG_ARM_VIRT_EXT
@@ -181,6 +214,34 @@ not_angel:
 		.text
 
 #ifdef CONFIG_AUTO_ZRELADDR
+#ifdef CONFIG_ARM_PATCH_PHYS_VIRT
+		@ try get from atags first
+		ldr r0, [r8, #4]
+		ldr r1, =ATAG_CORE
+		cmp r0, r1
+		bne 4f	@ atag_core not found. not a atags list
+		mov r0, r8  @ atags pointer. r0 = current atag pointer
+		mov r1, #-1	@ keeps minimal address from all mem atags
+1:		ldr r2, [r0, #4]	@ atag.hdr.tag
+		cmp r2, #0	@ atag_none
+		beq 3f
+		ldr r3, =ATAG_MEM
+		cmp r2, r3
+		bne 2f
+		ldr r2, [r0, #0xc]	@ mem start (skip hdr + mem.size)
+		cmp r2, r1
+		bhi 2f
+		mov r1, r2
+2:		ldr r3, [r0, #0]	@ atag size
+		mov r3, r3, LSL#2
+		add r0, r0, r3
+		b 1b
+3:		mov r4, r1
+		adds r1, r1, #1	@ check if it's still -1
+		bne 1f
+
+		@ so we have failed to take start mem from atags, try mask
+#endif
 		/*
 		 * Find the start of physical memory.  As we are executing
 		 * without the MMU on, we are in the physical address space.
@@ -198,10 +259,10 @@ not_angel:
 		 * are already placing their zImage in (eg) the top 64MB
 		 * of this range.
 		 */
-		mov	r4, pc
+4:		mov	r4, pc
 		and	r4, r4, #0xf8000000
 		/* Determine final kernel image address. */
-		add	r4, r4, #TEXT_OFFSET
+1:		add	r4, r4, #TEXT_OFFSET
 #else
 		ldr	r4, =zreladdr
 #endif
@@ -1380,7 +1441,21 @@ ENTRY(efi_stub_entry)
 
 		@ Preserve return value of efi_entry() in r4
 		mov	r4, r0
-		bl	cache_clean_flush
+
+		@ our cache maintenance code relies on CP15 barrier instructions
+		@ but since we arrived here with the MMU and caches configured
+		@ by UEFI, we must check that the CP15BEN bit is set in SCTLR.
+		@ Note that this bit is RAO/WI on v6 and earlier, so the ISB in
+		@ the enable path will be executed on v7+ only.
+		mrc	p15, 0, r1, c1, c0, 0	@ read SCTLR
+		tst	r1, #(1 << 5)		@ CP15BEN bit set?
+		bne	0f
+		orr	r1, r1, #(1 << 5)	@ CP15 barrier instructions
+		mcr	p15, 0, r1, c1, c0, 0	@ write SCTLR
+ ARM(		.inst	0xf57ff06f		@ v7+ isb	)
+ THUMB(		isb						)
+
+0:		bl	cache_clean_flush
 		bl	cache_off
 
 		@ Set parameters for booting zImage according to boot protocol
@@ -1405,5 +1480,9 @@ ENDPROC(efi_stub_entry)
 
 		.align
 		.section ".stack", "aw", %nobits
+#ifndef CONFIG_KERNEL_COMPRESS_7ZIP
 .L_user_stack:	.space	4096
+#else
+.L_user_stack:	.space	8192
+#endif
 .L_user_stack_end:

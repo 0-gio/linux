@@ -10,6 +10,12 @@
  * Detailed information is available in Documentation/DocBook/genericirq
  */
 
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2012.
+ * Changed/modified portions - Copyright © 2012 , Intel Corporation.
+ */
+
+
 #include <linux/irq.h>
 #include <linux/msi.h>
 #include <linux/module.h>
@@ -257,6 +263,14 @@ void irq_disable(struct irq_desc *desc)
 	} else if (irq_settings_disable_unlazy(desc)) {
 		mask_irq(desc);
 	}
+}
+
+void irq_ack(struct irq_desc *desc)
+{
+    if (desc->irq_data.chip->irq_ack)
+    {
+        desc->irq_data.chip->irq_ack(&desc->irq_data);
+    }
 }
 
 void irq_percpu_enable(struct irq_desc *desc, unsigned int cpu)
@@ -729,7 +743,11 @@ void handle_percpu_irq(struct irq_desc *desc)
 {
 	struct irq_chip *chip = irq_desc_get_chip(desc);
 
-	kstat_incr_irqs_this_cpu(desc);
+	/*
+	 * PER CPU interrupts are not serialized. Do not touch
+	 * desc->tot_count.
+	 */
+	__kstat_incr_irqs_this_cpu(desc);
 
 	if (chip->irq_ack)
 		chip->irq_ack(&desc->irq_data);
@@ -758,7 +776,11 @@ void handle_percpu_devid_irq(struct irq_desc *desc)
 	unsigned int irq = irq_desc_get_irq(desc);
 	irqreturn_t res;
 
-	kstat_incr_irqs_this_cpu(desc);
+	/*
+	 * PER CPU interrupts are not serialized. Do not touch
+	 * desc->tot_count.
+	 */
+	__kstat_incr_irqs_this_cpu(desc);
 
 	if (chip->irq_ack)
 		chip->irq_ack(&desc->irq_data);
@@ -1134,6 +1156,10 @@ int irq_chip_set_vcpu_affinity_parent(struct irq_data *data, void *vcpu_info)
 int irq_chip_set_wake_parent(struct irq_data *data, unsigned int on)
 {
 	data = data->parent_data;
+
+	if (data->chip->flags & IRQCHIP_SKIP_SET_WAKE)
+		return 0;
+
 	if (data->chip->irq_set_wake)
 		return data->chip->irq_set_wake(data, on);
 
