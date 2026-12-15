@@ -38,6 +38,106 @@
 #define RT5640_PR_SPACING 0x100
 
 #define RT5640_PR_BASE (RT5640_PR_RANGE_BASE + (0 * RT5640_PR_SPACING))
+#define ALC_DRC_FUNC
+static int eq_drc_mode_glb;
+
+struct rt5640_drc_reg {
+	u8 reg;
+	u16 val;
+};
+
+#ifdef ALC_DRC_FUNC
+static struct rt5640_drc_reg alc_drc_list_a[] = {
+	{ RT5640_DRC_AGC_2	, 0x1ea7 }, //MX-B5
+	{ RT5640_DRC_AGC_3	, 0x001f }, //MX-B6
+	{ RT5640_DRC_AGC_1	, 0x4622 }, //MX-B4
+};
+static struct rt5640_drc_reg alc_drc_list_b[] = {
+	{ RT5640_DRC_AGC_2	, 0x1f00 },
+	{ RT5640_DRC_AGC_3	, 0x0000 },
+	{ RT5640_DRC_AGC_1	, 0x0206 },
+};
+#define RT5640_ALC_DRC_REG_LEN ARRAY_SIZE(alc_drc_list_a)
+#endif
+
+static int rt5640_index_write(struct snd_soc_codec *codec,
+		unsigned int reg, unsigned int value)
+{
+	int ret;
+
+	ret = snd_soc_write(codec, RT5640_PRIV_INDEX, reg);
+	if (ret < 0) {
+		dev_err(codec->dev, "Failed to set private addr: %d\n", ret);
+		goto err;
+	}
+	ret = snd_soc_write(codec, RT5640_PRIV_DATA, value);
+	if (ret < 0) {
+		dev_err(codec->dev, "Failed to set private value: %d\n", ret);
+		goto err;
+	}
+	return 0;
+
+err:
+	return ret;
+}
+
+static hweq_t hweq_param[] = {
+	{/* NORMAL */
+		{0},
+		{0},
+		0x0000,
+	},
+	{/* SPKA */
+		{0xa0,	0xa1,	0xa2,	0xa3,	0xa4,	0xa5,	0xa6,	0xa7,	0xa8,	0xa9,	
+		0xaa,	0xab,	0xac,	0xad,	0xae,	0xaf,	0xb0,	0xb1,	0xb2,	0xb3,
+		0xb4},
+		{0x1fb5,0x0000,	0xc020,	0x1fe5,	0xfcb6,	0xc0cb,	0x1f68,	0xf6c0,	0xc168,	0x1f05,
+		0xf6c0, 0xc03b,	0x1fd9,	0xfd77,	0x1dd2,	0xf483,	0x1fd2,	0x002d,	0x1fd2,0x050c,
+		0x0b4c},
+		0x007f,
+	},
+	{/* SPKB */
+		{0xa0,	0xa1,	0xa2,	0xa3,	0xa4,	0xa5,	0xa6,	0xa7,	0xa8,	0xa9,	
+		0xaa,	0xab,	0xac,	0xad,	0xae,	0xaf,	0xb0,	0xb1,	0xb2,	0xb3,
+		0xb4},
+		{0x1c10,0x0000,	0xc883,	0x1c10,	0x0000,	0xd588,	0x1c10,	0x0000,	0xe904,	0x1c10,
+		0x0000, 0x0000,	0x1c10,	0x0000,	0x0436,	0x0000,	0x1d0b,	0x02b4,	0x1d2b,0x0800,
+		0x0800},
+		0x0000,
+	},
+};
+#define RT5640_HWEQ_LEN ARRAY_SIZE(hweq_param)
+
+int rt5640_update_eqmode(
+	struct snd_soc_codec *codec, int mode)
+{
+	int i;
+	static int eqmode;
+
+	if(codec == NULL ||  mode >= RT5640_HWEQ_LEN)
+		return -EINVAL;
+
+	dev_dbg(codec->dev, "%s(): mode=%d\n", __func__, mode);
+	if(mode == eqmode)
+		return 0;
+
+	for(i = 0; i <= EQ_REG_NUM; i++) {
+		if(hweq_param[mode].reg[i])
+			rt5640_index_write(codec, hweq_param[mode].reg[i],
+					hweq_param[mode].value[i]);
+		else
+			break;
+	}
+	snd_soc_update_bits(codec, RT5640_EQ_CTRL2, RT5640_EQ_CTRL_MASK,
+					hweq_param[mode].ctrl);
+	snd_soc_update_bits(codec, RT5640_EQ_CTRL1,
+		RT5640_EQ_UPD, RT5640_EQ_UPD);
+	snd_soc_update_bits(codec, RT5640_EQ_CTRL1, RT5640_EQ_UPD, 0);
+	
+	eqmode = mode;
+
+	return 0;
+}
 
 static const struct regmap_range_cfg rt5640_ranges[] = {
 	{ .name = "PR", .range_min = RT5640_PR_BASE,
@@ -88,11 +188,11 @@ static const struct reg_default rt5640_reg[RT5640_VENDOR_ID2 + 1] = {
 	{ 0x3d, 0x0000 },
 	{ 0x3e, 0x007f },
 	{ 0x45, 0xe000 },
-	{ 0x46, 0x003e },
-	{ 0x47, 0x003e },
-	{ 0x48, 0xf800 },
-	{ 0x49, 0x3800 },
-	{ 0x4a, 0x0004 },
+	{ 0x46, 0x0836 },
+	{ 0x47, 0x0836 },
+	{ 0x48, 0xe800 },
+	{ 0x49, 0x2800 },
+	{ 0x4a, 0x0000 },
 	{ 0x4c, 0xfc00 },
 	{ 0x4d, 0x0000 },
 	{ 0x4f, 0x01ff },
@@ -100,12 +200,12 @@ static const struct reg_default rt5640_reg[RT5640_VENDOR_ID2 + 1] = {
 	{ 0x51, 0x0000 },
 	{ 0x52, 0x01ff },
 	{ 0x53, 0xf000 },
-	{ 0x61, 0x0000 },
+	{ 0x61, 0x9801 },
 	{ 0x62, 0x0000 },
-	{ 0x63, 0x00c0 },
-	{ 0x64, 0x0000 },
-	{ 0x65, 0x0000 },
-	{ 0x66, 0x0000 },
+	{ 0x63, 0xe81c },
+	{ 0x64, 0x0200 },
+	{ 0x65, 0x3c00 },
+	{ 0x66, 0xc000 },
 	{ 0x6a, 0x0000 },
 	{ 0x6c, 0x0000 },
 	{ 0x70, 0x8000 },
@@ -131,8 +231,8 @@ static const struct reg_default rt5640_reg[RT5640_VENDOR_ID2 + 1] = {
 	{ 0x91, 0x0c00 },
 	{ 0x92, 0x0000 },
 	{ 0x93, 0x3000 },
-	{ 0xb0, 0x2080 },
-	{ 0xb1, 0x0000 },
+	{ 0xb0, 0x2000 },
+	{ 0xb1, 0x007f },
 	{ 0xb4, 0x2206 },
 	{ 0xb5, 0x1f00 },
 	{ 0xb6, 0x0000 },
@@ -381,10 +481,36 @@ static const SOC_ENUM_SINGLE_DECL(
 	rt5640_clsd_spk_ratio_enum, RT5640_CLS_D_OUT,
 	RT5640_CLSD_RATIO_SFT, rt5640_clsd_spk_ratio);
 
+static int rt5640_eq_drc_mode_get(struct snd_kcontrol *kcontrol,
+		struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct rt5640_priv *rt5640 = snd_soc_codec_get_drvdata(codec);
+	// mode A:0 ,  mode B:1
+	ucontrol->value.integer.value[0] = rt5640->eq_drc_mode;
+
+	return 0;
+}
+
+static int rt5640_eq_drc_mode_put(struct snd_kcontrol *kcontrol,
+		struct snd_ctl_elem_value *ucontrol)
+{
+	struct snd_soc_codec *codec = snd_kcontrol_chip(kcontrol);
+	struct rt5640_priv *rt5640 = snd_soc_codec_get_drvdata(codec);
+	int erase_status;
+	// mode A:0 ,  mode B:1
+	rt5640->eq_drc_mode = ucontrol->value.integer.value[0];
+	printk("EQ_DRC mode is %s\n",(rt5640->eq_drc_mode?"Mode B":"Mode A"));
+
+	return 0;
+}
+	
 static const struct snd_kcontrol_new rt5640_snd_controls[] = {
 	/* Speaker Output Volume */
 	SOC_DOUBLE("Speaker Channel Switch", RT5640_SPK_VOL,
 		RT5640_VOL_L_SFT, RT5640_VOL_R_SFT, 1, 1),
+	SOC_DOUBLE("Speaker Playback Switch", RT5640_SPK_VOL,
+		RT5640_L_MUTE_SFT, RT5640_R_MUTE_SFT, 1, 1),
 	SOC_DOUBLE_TLV("Speaker Playback Volume", RT5640_SPK_VOL,
 		RT5640_L_VOL_SFT, RT5640_R_VOL_SFT, 39, 1, out_vol_tlv),
 	/* Headphone Output Volume */
@@ -440,6 +566,8 @@ static const struct snd_kcontrol_new rt5640_snd_controls[] = {
 	SOC_ENUM("DAC IF1 Data Switch", rt5640_if1_dac_enum),
 	SOC_ENUM("ADC IF2 Data Switch", rt5640_if2_adc_enum),
 	SOC_ENUM("DAC IF2 Data Switch", rt5640_if2_dac_enum),
+	SOC_SINGLE_EXT("EQ DRC Mode Sel", SND_SOC_NOPM, 0, 2, 0,
+		rt5640_eq_drc_mode_get, rt5640_eq_drc_mode_put),
 };
 
 /**
@@ -733,11 +861,11 @@ static const struct snd_kcontrol_new rt5640_mono_mix[] = {
 };
 
 static const struct snd_kcontrol_new spk_l_enable_control =
-	SOC_DAPM_SINGLE_AUTODISABLE("Switch", RT5640_SPK_VOL,
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM,
 		RT5640_L_MUTE_SFT, 1, 1);
 
 static const struct snd_kcontrol_new spk_r_enable_control =
-	SOC_DAPM_SINGLE_AUTODISABLE("Switch", RT5640_SPK_VOL,
+	SOC_DAPM_SINGLE("Switch", SND_SOC_NOPM,
 		RT5640_R_MUTE_SFT, 1, 1);
 
 static const struct snd_kcontrol_new hp_l_enable_control =
@@ -878,6 +1006,54 @@ static const SOC_ENUM_SINGLE_DECL(
 
 static const struct snd_kcontrol_new rt5640_sdi_mux =
 	SOC_DAPM_ENUM("SDI select", rt5640_sdi_sel_enum);
+
+int unmute_by_soc = 0;
+
+static int rt5640_spk_event(struct snd_soc_dapm_widget *w,
+	struct snd_kcontrol *kcontrol, int event)
+{
+	struct snd_soc_codec *codec = w->codec;
+	struct rt5640_priv *rt5640 = snd_soc_codec_get_drvdata(codec);
+
+	switch (event) {
+	case SND_SOC_DAPM_POST_PMU:
+		if(rt5640->eq_drc_mode == 0){
+			// if(eq_drc_mode_glb == EQ_DRC_B){
+				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
+					RT5640_DRC_AGC_P_MASK | RT5640_DRC_AGC_MASK,
+					RT5640_DRC_AGC_P_DAC | RT5640_DRC_AGC_DIS);
+				rt5640_drc_init(codec);
+				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
+					RT5640_DRC_AGC_UPD, RT5640_DRC_AGC_UPD);
+			// }
+			rt5640_update_eqmode(codec,SPKA);
+		}
+		else{
+			// if(eq_drc_mode_glb == EQ_DRC_A){
+				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
+					RT5640_DRC_AGC_P_MASK | RT5640_DRC_AGC_MASK,
+					RT5640_DRC_AGC_P_DAC | RT5640_DRC_AGC_DIS);
+				rt5640_drc_modeB(codec);
+				snd_soc_update_bits(codec, RT5640_DRC_AGC_1,
+					RT5640_DRC_AGC_UPD, RT5640_DRC_AGC_UPD);
+			// }
+			rt5640_update_eqmode(codec,SPKB);
+		}
+		snd_soc_update_bits(codec, RT5640_PWR_DIG1, RT5640_PWR_CLS_D, 1<<RT5640_PWR_CLS_D_BIT);
+		snd_soc_update_bits(codec, RT5640_SPK_VOL, RT5640_L_MUTE, 0);
+		unmute_by_soc = 1;
+		break;
+	case SND_SOC_DAPM_PRE_PMD:
+		unmute_by_soc = 0;
+		rt5640_update_eqmode(codec,NORMAL);
+		break;
+
+	default:
+		return 0;
+	}
+
+	return 0;
+}
 
 static int rt5640_set_dmic1_event(struct snd_soc_dapm_widget *w,
 	struct snd_kcontrol *kcontrol, int event)
@@ -1213,10 +1389,14 @@ static const struct snd_soc_dapm_widget rt5640_dapm_widgets[] = {
 	SND_SOC_DAPM_PGA("HPOVOL R", RT5640_PWR_VOL,
 		RT5640_PWR_HV_R_BIT, 0, NULL, 0),
 	/* SPO/HPO/LOUT/Mono Mixer */
-	SND_SOC_DAPM_MIXER("SPOL MIX", SND_SOC_NOPM, 0,
-		0, rt5640_spo_l_mix, ARRAY_SIZE(rt5640_spo_l_mix)),
-	SND_SOC_DAPM_MIXER("SPOR MIX", SND_SOC_NOPM, 0,
-		0, rt5640_spo_r_mix, ARRAY_SIZE(rt5640_spo_r_mix)),
+	SND_SOC_DAPM_MIXER_E("SPOL MIX", SND_SOC_NOPM, 0,
+		0, rt5640_spo_l_mix, ARRAY_SIZE(rt5640_spo_l_mix),
+		rt5640_spk_event, SND_SOC_DAPM_PRE_PMD |
+		SND_SOC_DAPM_POST_PMU),
+	SND_SOC_DAPM_MIXER_E("SPOR MIX", SND_SOC_NOPM, 0,
+		0, rt5640_spo_r_mix, ARRAY_SIZE(rt5640_spo_r_mix),
+		rt5640_spk_event, SND_SOC_DAPM_PRE_PMD |
+		SND_SOC_DAPM_POST_PMU),
 	SND_SOC_DAPM_MIXER("HPO MIX L", SND_SOC_NOPM, 0, 0,
 		rt5640_hpo_mix, ARRAY_SIZE(rt5640_hpo_mix)),
 	SND_SOC_DAPM_MIXER("HPO MIX R", SND_SOC_NOPM, 0, 0,
@@ -1236,7 +1416,7 @@ static const struct snd_soc_dapm_widget rt5640_dapm_widgets[] = {
 		RT5640_PWR_HP_L_BIT, 0, NULL, 0),
 	SND_SOC_DAPM_SUPPLY("HP R Amp", RT5640_PWR_ANLG1,
 		RT5640_PWR_HP_R_BIT, 0, NULL, 0),
-	SND_SOC_DAPM_SUPPLY("Improve SPK Amp Drv", RT5640_PWR_DIG1,
+	SND_SOC_DAPM_SUPPLY("Improve SPK Amp Drv", SND_SOC_NOPM,
 		RT5640_PWR_CLS_D_BIT, 0, NULL, 0),
 
 	/* Output Switch */
@@ -1509,12 +1689,10 @@ static const struct snd_soc_dapm_route rt5640_dapm_routes[] = {
 	{"HP Amp", NULL, "HPO MIX L"},
 	{"HP Amp", NULL, "HPO MIX R"},
 
-	{"Speaker L Playback", "Switch", "SPOL MIX"},
-	{"Speaker R Playback", "Switch", "SPOR MIX"},
-	{"SPOLP", NULL, "Speaker L Playback"},
-	{"SPOLN", NULL, "Speaker L Playback"},
-	{"SPORP", NULL, "Speaker R Playback"},
-	{"SPORN", NULL, "Speaker R Playback"},
+	{"SPOLP", NULL, "SPOL MIX"},
+	{"SPOLN", NULL, "SPOL MIX"},
+	{"SPORP", NULL, "SPOR MIX"},
+	{"SPORN", NULL, "SPOR MIX"},
 
 	{"SPOLP", NULL, "Improve SPK Amp Drv"},
 	{"SPOLN", NULL, "Improve SPK Amp Drv"},
@@ -1940,9 +2118,32 @@ static int rt5640_set_bias_level(struct snd_soc_codec *codec,
 	return 0;
 }
 
+int rt5640_drc_init(struct snd_soc_codec *codec)
+{
+	int i;
+#ifdef ALC_DRC_FUNC
+	for (i = 0; i < RT5640_ALC_DRC_REG_LEN; i++)
+		snd_soc_write(codec, alc_drc_list_a[i].reg, alc_drc_list_a[i].val);
+	eq_drc_mode_glb = EQ_DRC_A;
+#endif
+	return 0;
+}
+
+int rt5640_drc_modeB(struct snd_soc_codec *codec)
+{
+	int i;
+#ifdef ALC_DRC_FUNC
+	for (i = 0; i < RT5640_ALC_DRC_REG_LEN; i++)
+		snd_soc_write(codec, alc_drc_list_b[i].reg, alc_drc_list_b[i].val);
+	eq_drc_mode_glb = EQ_DRC_B;
+#endif
+	return 0;
+}
+
 static int rt5640_probe(struct snd_soc_codec *codec)
 {
 	struct rt5640_priv *rt5640 = snd_soc_codec_get_drvdata(codec);
+	struct snd_soc_dapm_context *dapm = &codec->dapm;
 	int ret;
 
 	rt5640->codec = codec;
@@ -1960,7 +2161,9 @@ static int rt5640_probe(struct snd_soc_codec *codec)
 	snd_soc_update_bits(codec, RT5640_DUMMY1, 0x0301, 0x0301);
 	snd_soc_update_bits(codec, RT5640_MICBIAS, 0x0030, 0x0030);
 	snd_soc_update_bits(codec, RT5640_DSP_PATH2, 0xfc00, 0x0c00);
-
+	snd_soc_dapm_force_enable_pin(dapm, "Improve SPK Amp Drv");
+	snd_soc_dapm_force_enable_pin(dapm, "Stereo Filter");
+	snd_soc_dapm_sync(dapm);
 	return 0;
 }
 
@@ -2195,6 +2398,9 @@ static int rt5640_i2c_probe(struct i2c_client *i2c,
 	if (rt5640->pdata.in2_diff)
 		regmap_update_bits(rt5640->regmap, RT5640_IN3_IN4,
 					RT5640_IN_DF2, RT5640_IN_DF2);
+					
+	regmap_update_bits(rt5640->regmap, RT5640_DUMMY1,
+					(0x1 << 11), (0x1 << 11));
 
 	rt5640->hp_mute = 1;
 
@@ -2230,3 +2436,4 @@ module_i2c_driver(rt5640_i2c_driver);
 MODULE_DESCRIPTION("ASoC RT5640 driver");
 MODULE_AUTHOR("Johnny Hsu <johnnyhsu@realtek.com>");
 MODULE_LICENSE("GPL v2");
+

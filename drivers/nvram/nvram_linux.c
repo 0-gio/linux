@@ -22,10 +22,10 @@
 #if defined(CONFIG_RTAC58U) || defined(CONFIG_4GAC53U)
 #define RESERVED_BLOCK_SIZE	0
 #define SPI_NAND
-#elif defined(CONFIG_RTAC82U) || defined(CONFIG_MAPAC2200) || defined(CONFIG_RTAC92U)
+#elif defined(CONFIG_RTAC82U) || defined(CONFIG_MAPAC2200) || defined(CONFIG_RTAC92U) || defined(CONFIG_MAPAC2200V)
 #define RESERVED_BLOCK_SIZE	0
 #undef SPI_NAND
-#elif defined(CONFIG_MAPAC1300) || defined(CONFIG_VZWAC1300)
+#elif defined(CONFIG_MAPAC1300) || defined(CONFIG_VZWAC1300) || defined(CONFIG_MAPAC1300V)
 #define RESERVED_BLOCK_SIZE	0
 #define SPI_NAND
 #else

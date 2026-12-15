@@ -36,5 +36,11 @@ config MAPAC2200
 config RTAC92U
 	bool "RT-AC92U (IPQ4019 + QCA9984 + QCA8075)"
 
+config MAPAC2200V
+	bool "MAP-AC2200V (initial porting product)"
+
+config MAPAC1300V
+	bool "MAP-AC1300V (initial porting product)"
+
 endchoice
 

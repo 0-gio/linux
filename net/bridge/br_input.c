@@ -127,7 +127,7 @@ static void br_do_proxy_arp(struct sk_buff *skb, struct net_bridge *br,
 	}
 }
 
-#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U)
+#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U) || defined(CONFIG_MAPAC2200V) || defined(CONFIG_MAPAC1300V)
 extern char brnf_lan_nic[IFNAMSIZ];
 #endif
 /* note: already called with rcu_read_lock */
@@ -178,7 +178,7 @@ int br_handle_frame_finish(struct sk_buff *skb)
 	if (is_broadcast_ether_addr(dest)) {
 		skb2 = skb;
 		unicast = false;
-#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U)
+#if defined(CONFIG_MAPAC1300) || defined(CONFIG_MAPAC2200) || defined(CONFIG_VZWAC1300) || defined(CONFIG_RTAC92U) || defined(CONFIG_MAPAC2200V) || defined(CONFIG_MAPAC1300V)
 		if (brnf_lan_nic[0]!='\0') {
 			/* const unsigned char *ssrc = eth_hdr(skb)->h_source; */
 			if (/* (ssrc[0]==0x02) && (ssrc[1]==0x03) && */ strcmp(skb->dev->name, brnf_lan_nic)==0) {

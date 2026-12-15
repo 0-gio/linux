@@ -287,6 +287,8 @@ dtb-$(CONFIG_ARCH_QCOM) += \
 	qcom-ipq40xx-map-ac1300.dtb \
 	qcom-ipq40xx-vzw-ac1300.dtb \
 	qcom-ipq40xx-map-ac2200.dtb \
+	qcom-ipq40xx-map-ac1300v.dtb \
+	qcom-ipq40xx-map-ac2200v.dtb \
 	qcom-ipq40xx-rt-ac92u.dtb
 dtb-$(CONFIG_ARCH_U8500) += ste-snowball.dtb \
 	ste-hrefprev60-stuib.dtb \
