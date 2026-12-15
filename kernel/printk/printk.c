@@ -45,7 +45,6 @@
 #include <linux/poll.h>
 #include <linux/irq_work.h>
 #include <linux/utsname.h>
-#include <linux/ctype.h>
 
 #include <asm/uaccess.h>
 
@@ -251,94 +250,6 @@ static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
 static char *log_buf = __log_buf;
 static u32 log_buf_len = __LOG_BUF_LEN;
 
-#ifdef CONFIG_DUMP_PREV_OOPS_MSG
-struct oopsbuf_s {
-	char sig[8];
-	uint32_t len;
-	char buf[0];
-};
-
-#define OOPSBUF_SIG	"OopsBuf"
-#define MAX_PREV_OOPS_MSG_LEN	(CONFIG_DUMP_PREV_OOPS_MSG_BUF_LEN - sizeof(struct oopsbuf_s))
-
-static struct oopsbuf_s *oopsbuf = NULL;
-static int save_oopsmsg = 0;
-
-void enable_oopsbuf(int onoff)
-{
-	save_oopsmsg = !!onoff;
-}
-
-static void copy_msg_to_oopsbuf(const char *msg, unsigned int len)
-{
-	char *p;
-
-	if (likely(!save_oopsmsg))
-		return;
-	else if (unlikely(!msg || len <= 0))
-		return;
-
-	if ((oopsbuf->len + len + 1) >= MAX_PREV_OOPS_MSG_LEN)
-		len = MAX_PREV_OOPS_MSG_LEN - (oopsbuf->len + len + 1);
-	p = oopsbuf->buf + oopsbuf->len;
-	memcpy(p, (void*) msg, len);
-	p += len;
-	*p = '\0';
-	oopsbuf->len += len;
-}
-
-int __init prepare_and_dump_previous_oops(void)
-{
-	int len;
-	unsigned char *u;
-	char *p, *q, log_prefix[] = "<?>>>>XXXXXX";
-
-	oopsbuf = (struct oopsbuf_s *) phys_to_virt(CONFIG_DUMP_PREV_OOPS_MSG_BUF_ADDR);
-	if (strncmp(oopsbuf->sig, OOPSBUF_SIG, strlen(OOPSBUF_SIG))) {
-		u = oopsbuf->sig;
-		printk("Invalid signature of oopsbuf: %02X-%02X-%02X-%02X-%02X-%02X-%02X-%02X (len %d)\n",
-			u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
-			oopsbuf->len);
-	}
-
-	if (oopsbuf->len > 0 && oopsbuf->len < MAX_PREV_OOPS_MSG_LEN) {
-		/* Fix-up oops message.
-		 * If message is broken by NULL character, use space character instead.
-		 * If character is not printable, use the '.' character instead.
-		 */
-		for (p = oopsbuf->buf, len = oopsbuf->len; len > 0; len--, p++) {
-			if (*p == '\0')
-				*p = ' ';
-			else if (!isprint(*p) && *p != '\n')
-				*p = '.';
-		}
-		*p = '\0';
-
-		p = oopsbuf->buf;
-		printk("_ Reboot message ... _______________________________________________________\n");
-		while ((q = strsep(&p, "\n"))) {
-			if (q[0] == '<' && q[2] == '>' && q[1] >= '0' && q[1] <= '9') {
-				strncpy(log_prefix, q, 3);
-				log_prefix[3] = '\0';
-				q += 3;
-			} else {
-				log_prefix[0] = '\0';
-			}
-			printk("%s>>> %s\n", log_prefix, q);
-		}
-		printk("____________________________________________________________________________\n");
-	}
-
-	/* Initialize oopsbuf */
-	strcpy(oopsbuf->sig, OOPSBUF_SIG);
-	oopsbuf->len = 0;
-	memset(oopsbuf->buf, 0, MAX_PREV_OOPS_MSG_LEN);
-	return 0;
-}
-#else
-static inline void copy_msg_to_oopsbuf(char *msg, unsigned int len) { }
-#endif
-
 /* cpu currently holding logbuf_lock */
 static volatile unsigned int logbuf_cpu = UINT_MAX;
 
@@ -429,10 +340,8 @@ static void log_store(int facility, int level,
 	/* fill message */
 	msg = (struct printk_log *)(log_buf + log_next_idx);
 	memcpy(log_text(msg), text, text_len);
-	copy_msg_to_oopsbuf(text, text_len);
 	msg->text_len = text_len;
 	memcpy(log_dict(msg), dict, dict_len);
-	copy_msg_to_oopsbuf(dict, dict_len);
 	msg->dict_len = dict_len;
 	msg->facility = facility;
 	msg->level = level & 7;
@@ -447,7 +356,6 @@ static void log_store(int facility, int level,
 	/* insert message */
 	log_next_idx += msg->len;
 	log_next_seq++;
-	copy_msg_to_oopsbuf("\n", 1);
 }
 
 #ifdef CONFIG_SECURITY_DMESG_RESTRICT
@@ -475,11 +383,11 @@ static int check_syslog_permissions(int type, bool from_file)
 	 * already done the capabilities checks at open time.
 	 */
 	if (from_file && type != SYSLOG_ACTION_OPEN)
-		goto ok;
+		return 0;
 
 	if (syslog_action_restricted(type)) {
 		if (capable(CAP_SYSLOG))
-			goto ok;
+			return 0;
 		/*
 		 * For historical reasons, accept CAP_SYS_ADMIN too, with
 		 * a warning.
@@ -489,11 +397,10 @@ static int check_syslog_permissions(int type, bool from_file)
 				     "CAP_SYS_ADMIN but no CAP_SYSLOG "
 				     "(deprecated).\n",
 				 current->comm, task_pid_nr(current));
-			goto ok;
+			return 0;
 		}
 		return -EPERM;
 	}
-ok:
 	return security_syslog(type);
 }
 
@@ -1218,6 +1125,10 @@ int do_syslog(int type, char __user *buf, int len, bool from_file)
 	error = check_syslog_permissions(type, from_file);
 	if (error)
 		goto out;
+
+	error = security_syslog(type);
+	if (error)
+		return error;
 
 	switch (type) {
 	case SYSLOG_ACTION_CLOSE:	/* Close log */
@@ -2103,24 +2014,13 @@ void console_unlock(void)
 	static u64 seen_seq;
 	unsigned long flags;
 	bool wake_klogd = false;
-	bool do_cond_resched, retry;
+	bool retry;
 
 	if (console_suspended) {
 		up(&console_sem);
 		return;
 	}
 
-	/*
-	 * Console drivers are called under logbuf_lock, so
-	 * @console_may_schedule should be cleared before; however, we may
-	 * end up dumping a lot of lines, for example, if called from
-	 * console registration path, and should invoke cond_resched()
-	 * between lines if allowable.  Not doing so can cause a very long
-	 * scheduling stall on a slow console leading to RCU stall and
-	 * softlockup warnings which exacerbate the issue with more
-	 * messages practically incapacitating the system.
-	 */
-	do_cond_resched = console_may_schedule;
 	console_may_schedule = 0;
 
 	/* flush buffered message fragment immediately to console */
@@ -2177,9 +2077,6 @@ skip:
 		call_console_drivers(level, text, len);
 		start_critical_timings();
 		local_irq_restore(flags);
-
-		if (do_cond_resched)
-			cond_resched();
 	}
 	console_locked = 0;
 	mutex_release(&console_lock_dep_map, 1, _RET_IP_);
@@ -2245,25 +2142,6 @@ void console_unblank(void)
 	for_each_console(c)
 		if ((c->flags & CON_ENABLED) && c->unblank)
 			c->unblank();
-	console_unlock();
-}
-
-/**
- * console_flush_on_panic - flush console content on panic
- *
- * Immediately output all pending messages no matter what.
- */
-void console_flush_on_panic(void)
-{
-	/*
-	 * If someone else is holding the console lock, trylock will fail
-	 * and may_schedule may be set.  Ignore and proceed to unlock so
-	 * that messages are flushed out.  As this can be called from any
-	 * context and we don't want to get preempted while flushing,
-	 * ensure may_schedule is cleared.
-	 */
-	console_trylock();
-	console_may_schedule = 0;
 	console_unlock();
 }
 

@@ -364,22 +364,6 @@ struct l2tp_tunnel *l2tp_tunnel_find_nth(struct net *net, int nth)
 }
 EXPORT_SYMBOL_GPL(l2tp_tunnel_find_nth);
 
-void l2tp_stats_update(struct l2tp_tunnel *tunnel,
-				struct l2tp_session *session,
-				struct l2tp_stats *stats)
-{
-	atomic_long_add(atomic_long_read(&stats->rx_packets), &tunnel->stats.rx_packets);
-	atomic_long_add(atomic_long_read(&stats->rx_bytes), &tunnel->stats.rx_bytes);
-	atomic_long_add(atomic_long_read(&stats->tx_packets), &tunnel->stats.tx_packets);
-	atomic_long_add(atomic_long_read(&stats->tx_bytes), &tunnel->stats.tx_bytes);
-
-	atomic_long_add(atomic_long_read(&stats->rx_packets), &session->stats.rx_packets);
-	atomic_long_add(atomic_long_read(&stats->rx_bytes), &session->stats.rx_bytes);
-	atomic_long_add(atomic_long_read(&stats->tx_packets), &session->stats.tx_packets);
-	atomic_long_add(atomic_long_read(&stats->tx_bytes), &session->stats.tx_bytes);
-}
-EXPORT_SYMBOL_GPL(l2tp_stats_update);
-
 /*****************************************************************************
  * Receive data handling
  *****************************************************************************/
@@ -1330,6 +1314,7 @@ static void l2tp_tunnel_destruct(struct sock *sk)
 
 	l2tp_info(tunnel, L2TP_MSG_CONTROL, "%s: closing...\n", tunnel->name);
 
+
 	/* Disable udp encapsulation */
 	switch (tunnel->encap) {
 	case L2TP_ENCAPTYPE_UDP:
@@ -1450,7 +1435,7 @@ static void l2tp_tunnel_del_work(struct work_struct *work)
 	tunnel = container_of(work, struct l2tp_tunnel, del_work);
 	sk = l2tp_tunnel_sock_lookup(tunnel);
 	if (!sk)
-		goto out;
+		return;
 
 	sock = sk->sk_socket;
 
@@ -1471,8 +1456,6 @@ static void l2tp_tunnel_del_work(struct work_struct *work)
 	}
 
 	l2tp_tunnel_sock_put(sk);
-out:
-	l2tp_tunnel_dec_refcount(tunnel);
 }
 
 /* Create a socket for the tunnel, if one isn't set up by
@@ -1802,13 +1785,8 @@ EXPORT_SYMBOL_GPL(l2tp_tunnel_create);
  */
 int l2tp_tunnel_delete(struct l2tp_tunnel *tunnel)
 {
-	l2tp_tunnel_inc_refcount(tunnel);
 	l2tp_tunnel_closeall(tunnel);
-	if (false == queue_work(l2tp_wq, &tunnel->del_work)) {
-		l2tp_tunnel_dec_refcount(tunnel);
-		return 1;
-	}
-	return 0;
+	return (false == queue_work(l2tp_wq, &tunnel->del_work));
 }
 EXPORT_SYMBOL_GPL(l2tp_tunnel_delete);
 

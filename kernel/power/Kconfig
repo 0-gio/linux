@@ -191,7 +191,7 @@ config DPM_WATCHDOG
 config DPM_WATCHDOG_TIMEOUT
 	int "Watchdog timeout in seconds"
 	range 1 120
-	default 60
+	default 12
 	depends on DPM_WATCHDOG
 
 config PM_TRACE
@@ -252,6 +252,9 @@ config APM_EMULATION
 	  random kernel OOPSes or reboots that don't seem to be related to
 	  anything, try disabling/enabling this option (or disabling/enabling
 	  APM in your BIOS).
+
+config ARCH_HAS_OPP
+	bool
 
 config PM_OPP
 	bool "Operating Performance Point (OPP) Layer library"

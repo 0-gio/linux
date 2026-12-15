@@ -12,9 +12,7 @@ menuconfig ETHERNET
 if ETHERNET
 
 config MDIO
-	tristate "MDIO IOCTL support"
-	---help---
-	  This section contains the generic MDIO support.
+	tristate
 
 config SUNGEM_PHY
 	tristate

@@ -316,13 +316,6 @@ struct tcp_splice_state {
 	unsigned int flags;
 };
 
-#ifdef CONFIG_IP_NF_LFP
-extern unsigned int  lfp_ip;
-extern int lfp_add_port(unsigned int port);
-extern int lfp_del_port(unsigned int port);
-extern int lfp_query_port(unsigned int port);
-#endif
-
 /*
  * Pressure flag: try to collapse.
  * Technical note: it is used by multiple contexts non atomically.
@@ -2131,10 +2124,6 @@ void tcp_close(struct sock *sk, long timeout)
 	struct sk_buff *skb;
 	int data_was_unread = 0;
 	int state;
-#ifdef CONFIG_IP_NF_LFP
-	struct inet_sock *inet = inet_sk(sk);
-	unsigned int port = 0;
-#endif
 
 	lock_sock(sk);
 	sk->sk_shutdown = SHUTDOWN_MASK;
@@ -2282,18 +2271,6 @@ adjudge_to_death:
 					LINUX_MIB_TCPABORTONMEMORY);
 		}
 	}
-
-#ifdef CONFIG_IP_NF_LFP
-	if (lfp_ip) {
-		if (inet->inet_saddr == lfp_ip)
-			port = ntohs(inet->inet_sport);
-		else if (inet->inet_daddr == lfp_ip)
-			port = ntohs(inet->inet_dport);
-
-		if (port)
-			lfp_del_port(port);
-	}
-#endif
 
 	if (sk->sk_state == TCP_CLOSE) {
 		struct request_sock *req = tcp_sk(sk)->fastopen_rsk;
@@ -2457,12 +2434,10 @@ static int tcp_repair_options_est(struct tcp_sock *tp,
 static int do_tcp_setsockopt(struct sock *sk, int level,
 		int optname, char __user *optval, unsigned int optlen)
 {
-	struct inet_sock *inet = inet_sk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	int val;
 	int err = 0;
-	unsigned int port = 0;
 
 	/* These are data/string values, all the others are ints */
 	switch (optname) {
@@ -2709,13 +2684,10 @@ static int do_tcp_setsockopt(struct sock *sk, int level,
 
 	case TCP_FASTOPEN:
 		if (val >= 0 && ((1 << sk->sk_state) & (TCPF_CLOSE |
-		    TCPF_LISTEN))) {
-			tcp_fastopen_init_key_once(true);
-
+		    TCPF_LISTEN)))
 			err = fastopen_init_queue(sk, val);
-		} else {
+		else
 			err = -EINVAL;
-		}
 		break;
 	case TCP_TIMESTAMP:
 		if (!tp->repair)
@@ -2727,25 +2699,6 @@ static int do_tcp_setsockopt(struct sock *sk, int level,
 		tp->notsent_lowat = val;
 		sk->sk_write_space(sk);
 		break;
-#ifdef CONFIG_IP_NF_LFP
-	case TCP_LFP:
-		if (!lfp_ip)
-			break;
-
-		if (lfp_ip == inet->inet_saddr)
-			port = ntohs(inet->inet_sport);
-		else if (lfp_ip == inet->inet_daddr)
-			port = ntohs(inet->inet_dport);
-
-		if (!port)
-			break;
-
-		if (val)
-			lfp_add_port(port);
-		else
-			lfp_del_port(port);
-		break;
-#endif
 	default:
 		err = -ENOPROTOOPT;
 		break;
@@ -2852,10 +2805,6 @@ static int do_tcp_getsockopt(struct sock *sk, int level,
 {
 	struct inet_connection_sock *icsk = inet_csk(sk);
 	struct tcp_sock *tp = tcp_sk(sk);
-#ifdef CONFIG_IP_NF_LFP
-	struct inet_sock *inet = inet_sk(sk);
-	unsigned int port = 0;
-#endif
 	int val, len;
 
 	if (get_user(len, optlen))
@@ -2969,16 +2918,6 @@ static int do_tcp_getsockopt(struct sock *sk, int level,
 	case TCP_NOTSENT_LOWAT:
 		val = tp->notsent_lowat;
 		break;
-#ifdef CONFIG_IP_NF_LFP
-	case TCP_LFP:
-		val = 0;
-		if (lfp_ip == inet->inet_saddr)
-			port = ntohs(inet->inet_sport);
-		else if (lfp_ip == inet->inet_daddr)
-			port = ntohs(inet->inet_dport);
-		if (port && lfp_query_port(port) == 1)
-			val = 1;
-#endif
 	default:
 		return -ENOPROTOOPT;
 	}
@@ -3197,7 +3136,6 @@ void __init tcp_init(void)
 	int max_rshare, max_wshare, cnt;
 	unsigned int i;
 
-	BUILD_BUG_ON(TCP_MIN_SND_MSS <= MAX_TCP_OPTION_SPACE);
 	BUILD_BUG_ON(sizeof(struct tcp_skb_cb) > sizeof(skb->cb));
 
 	percpu_counter_init(&tcp_sockets_allocated, 0);

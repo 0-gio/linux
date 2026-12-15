@@ -7,13 +7,6 @@ if TTY
 menu "Serial drivers"
 	depends on HAS_IOMEM
 
-config SERIAL_EARLYCON
-	bool
-	help
-	  Support for early consoles with the earlycon parameter. This enables
-	  the console before standard serial driver is probed. The console is
-	  enabled when early_param is processed.
-
 source "drivers/tty/serial/8250/Kconfig"
 
 comment "Non-8250 serial port support"
@@ -1031,34 +1024,17 @@ config SERIAL_SGI_IOC3
 
 config SERIAL_MSM
 	bool "MSM on-chip serial port support"
-	depends on ARCH_MSM || ARCH_QCOM
+	depends on ARCH_MSM
 	select SERIAL_CORE
 
 config SERIAL_MSM_CONSOLE
 	bool "MSM serial console support"
 	depends on SERIAL_MSM=y
 	select SERIAL_CORE_CONSOLE
-	select SERIAL_EARLYCON
-
-config SERIAL_MSM_HSL
-	tristate "MSM UART High Speed : Legacy mode Serial Driver"
-	depends on ARCH_MSM || ARCH_QCOM
-	select SERIAL_CORE
-	default n
-	help
-		Select this module to enable MSM high speed UART driver.
-
-config SERIAL_MSM_HSL_CONSOLE
-	bool "MSM High speed serial legacy mode console support"
-	depends on SERIAL_MSM_HSL=y
-	select SERIAL_CORE_CONSOLE
-	default n
-	help
-		Select this option to use msm_hsl serial port as console.
 
 config SERIAL_MSM_HS
 	tristate "MSM UART High Speed: Serial Driver"
-	depends on ARCH_MSM7X00A || ARCH_MSM7X30 || ARCH_QSD8X50 || ARCH_QCOM
+	depends on ARCH_MSM7X00A || ARCH_MSM7X30 || ARCH_QSD8X50
 	select SERIAL_CORE
 	help
 	  If you have a machine based on MSM family of SoCs, you
@@ -1067,18 +1043,6 @@ config SERIAL_MSM_HS
 
 	  Choose M here to compile it as a module. The module will be
 	  called msm_serial_hs.
-
-config SERIAL_QCA_HS
-	tristate "MSM UART High Speed: Serial Driver BAM Mode"
-	depends on ARCH_QCOM
-	select SERIAL_CORE
-	help
-	  If you have a machine based on MSM family of SoCs, you
-	  can enable its onboard high speed serial port by enabling
-	  this option.
-
-	  Choose M here to compile it as a module. The module will be
-	  called qca_serial_hs.
 
 config SERIAL_VT8500
 	bool "VIA VT8500 on-chip serial port support"

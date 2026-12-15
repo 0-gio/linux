@@ -702,7 +702,7 @@ void neigh_destroy(struct neighbour *neigh)
 	NEIGH_CACHE_STAT_INC(neigh->tbl, destroys);
 
 	if (!neigh->dead) {
-		pr_warn("Destroying alive neighbour %pK\n", neigh);
+		pr_warn("Destroying alive neighbour %p\n", neigh);
 		dump_stack();
 		return;
 	}
@@ -976,8 +976,6 @@ int __neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 	rc = 0;
 	if (neigh->nud_state & (NUD_CONNECTED | NUD_DELAY | NUD_PROBE))
 		goto out_unlock_bh;
-	if (neigh->dead)
-		goto out_dead;
 
 	if (!(neigh->nud_state & (NUD_STALE | NUD_INCOMPLETE))) {
 		if (NEIGH_VAR(neigh->parms, MCAST_PROBES) +
@@ -1034,13 +1032,6 @@ out_unlock_bh:
 		write_unlock(&neigh->lock);
 	local_bh_enable();
 	return rc;
-
-out_dead:
-	if (neigh->nud_state & NUD_STALE)
-		goto out_unlock_bh;
-	write_unlock_bh(&neigh->lock);
-	kfree_skb(skb);
-	return 1;
 }
 EXPORT_SYMBOL(__neigh_event_send);
 
@@ -1063,19 +1054,7 @@ static void neigh_update_hhs(struct neighbour *neigh)
 	}
 }
 
-ATOMIC_NOTIFIER_HEAD(neigh_mac_update_notifier_list);
 
-void neigh_mac_update_register_notify(struct notifier_block *nb)
-{
-	atomic_notifier_chain_register(&neigh_mac_update_notifier_list, nb);
-}
-EXPORT_SYMBOL_GPL(neigh_mac_update_register_notify);
-
-void neigh_mac_update_unregister_notify(struct notifier_block *nb)
-{
-	atomic_notifier_chain_unregister(&neigh_mac_update_notifier_list, nb);
-}
-EXPORT_SYMBOL_GPL(neigh_mac_update_unregister_notify);
 
 /* Generic update routine.
    -- lladdr is new lladdr or NULL, if it is not supplied.
@@ -1106,7 +1085,6 @@ int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new,
 	int notify = 0;
 	struct net_device *dev;
 	int update_isrouter = 0;
-	struct neigh_mac_update nmu;
 
 	write_lock_bh(&neigh->lock);
 
@@ -1114,12 +1092,8 @@ int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new,
 	old    = neigh->nud_state;
 	err    = -EPERM;
 
-	memset(&nmu, 0, sizeof(struct neigh_mac_update));
-
 	if (!(flags & NEIGH_UPDATE_F_ADMIN) &&
 	    (old & (NUD_NOARP | NUD_PERMANENT)))
-		goto out;
-	if (neigh->dead)
 		goto out;
 
 	if (!(new & NUD_VALID)) {
@@ -1146,11 +1120,7 @@ int neigh_update(struct neighbour *neigh, const u8 *lladdr, u8 new,
 		   and a new address is proposed:
 		   - compare new & old
 		   - if they are different, check override flag
-		   - copy old and new addresses for neigh update notification
 		 */
-		memcpy(nmu.old_mac, neigh->ha, dev->addr_len);
-		memcpy(nmu.update_mac, lladdr, dev->addr_len);
-
 		if ((old & NUD_VALID) &&
 		    !memcmp(lladdr, neigh->ha, dev->addr_len))
 			lladdr = neigh->ha;
@@ -1262,11 +1232,8 @@ out:
 	}
 	write_unlock_bh(&neigh->lock);
 
-	if (notify) {
+	if (notify)
 		neigh_update_notify(neigh);
-		atomic_notifier_call_chain(&neigh_mac_update_notifier_list, 0,
-					   (struct neigh_mac_update *)&nmu);
-	}
 
 	return err;
 }
@@ -1277,8 +1244,6 @@ EXPORT_SYMBOL(neigh_update);
  */
 void __neigh_set_probe_once(struct neighbour *neigh)
 {
-	if (neigh->dead)
-		return;
 	neigh->updated = jiffies;
 	if (!(neigh->nud_state & NUD_FAILED))
 		return;
@@ -1373,7 +1338,7 @@ int neigh_resolve_output(struct neighbour *neigh, struct sk_buff *skb)
 out:
 	return rc;
 discard:
-	neigh_dbg(1, "%s: dst=%pK neigh=%pK\n", __func__, dst, neigh);
+	neigh_dbg(1, "%s: dst=%p neigh=%p\n", __func__, dst, neigh);
 out_kfree_skb:
 	rc = -EINVAL;
 	kfree_skb(skb);

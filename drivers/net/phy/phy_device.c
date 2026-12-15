@@ -539,16 +539,13 @@ int phy_init_hw(struct phy_device *phydev)
 	if (!phydev->drv || !phydev->drv->config_init)
 		return 0;
 
-	/* Reset PHYs that are not C45 */
-	if (!phydev->is_c45) {
-		ret = phy_write(phydev, MII_BMCR, BMCR_RESET);
-		if (ret < 0)
-			return ret;
+	ret = phy_write(phydev, MII_BMCR, BMCR_RESET);
+	if (ret < 0)
+		return ret;
 
-		ret = phy_poll_reset(phydev);
-		if (ret < 0)
-			return ret;
-	}
+	ret = phy_poll_reset(phydev);
+	if (ret < 0)
+		return ret;
 
 	ret = phy_scan_fixups(phydev);
 	if (ret < 0)
@@ -665,9 +662,6 @@ EXPORT_SYMBOL(phy_attach);
 void phy_detach(struct phy_device *phydev)
 {
 	int i;
-	if (phydev->drv && phydev->drv->detach)
-		phydev->drv->detach(phydev);
-
 	phydev->attached_dev->phydev = NULL;
 	phydev->attached_dev = NULL;
 	phy_suspend(phydev);
@@ -771,10 +765,9 @@ static int genphy_config_advert(struct phy_device *phydev)
 	if (phydev->supported & (SUPPORTED_1000baseT_Half |
 				 SUPPORTED_1000baseT_Full)) {
 		adv |= ethtool_adv_to_mii_ctrl1000_t(advertise);
+		if (adv != oldadv)
+			changed = 1;
 	}
-
-	if (adv != oldadv)
-		changed = 1;
 
 	err = phy_write(phydev, MII_CTRL1000, adv);
 	if (err < 0)
@@ -887,9 +880,6 @@ static int gen10g_config_aneg(struct phy_device *phydev)
 int genphy_update_link(struct phy_device *phydev)
 {
 	int status;
-
-	if (phydev->drv->update_link)
-		return phydev->drv->update_link(phydev);
 
 	/* Do a fake read */
 	status = phy_read(phydev, MII_BMSR);

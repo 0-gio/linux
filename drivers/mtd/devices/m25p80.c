@@ -34,50 +34,6 @@
 
 #include <linux/spi/spi.h>
 #include <linux/spi/flash.h>
-#include <asus-firmware.h>
-
-extern long int rfs_offset;
-extern int is_norplusnand;
-static struct mtd_partition msm_nor_partitions[] = {
-	{
-		name:           "Bootloader",
-		size:           MTD_BOOT_PART_SIZE,
-		offset:         0,
-	}, {
-		name:           "nvram",
-		size:           MTD_CONFIG_PART_SIZE,
-		offset:         MTDPART_OFS_APPEND
-	}, {
-		name:           "Factory",
-		size:           MTD_FACTORY_PART_SIZE,
-		offset:         MTDPART_OFS_APPEND
-	}, {
-		name:           "linux",
-		size:           MTD_KERN_PART_SIZE,
-		offset:         MTDPART_OFS_APPEND,
-	}, {
-		name:           "rootfs",
-		size:           MTD_ROOTFS_PART_SIZE,
-		offset:         MTDPART_OFS_APPEND,
-	}, {
-		name:           "jffs2",
-		size:           MTD_JFFS2_PART_SIZE,
-		offset:         MTDPART_OFS_APPEND,
-	}, {
-		name:           "ALL",
-		size:           MTDPART_SIZ_FULL,
-		offset:         0,
-	}
-};
-
-static struct mtd_partition msm_norplusnand_partitions[] = {
-	{
-		name:           "Bootloader",
-		size:           MTD_NOR_PLUS_NAND_BOOT_SIZE,
-		offset:         0,
-	}
-};
-
 
 /* Flash opcodes. */
 #define	OPCODE_WREN		0x06	/* Write enable */
@@ -133,12 +89,6 @@ static struct mtd_partition msm_norplusnand_partitions[] = {
 #define	MAX_CMD_SIZE		6
 
 #define JEDEC_MFR(_jedec_id)	((_jedec_id) >> 16)
-
-#ifdef CONFIG_M25PXX_PREFER_SMALL_SECTOR_ERASE
-#define PREFER_SMALL_SECTOR_ERASE 1
-#else
-#define PREFER_SMALL_SECTOR_ERASE 0
-#endif
 
 /****************************************************************************/
 
@@ -931,7 +881,6 @@ struct flash_info {
  * more flash chips.  This current list focusses on newer chips, which
  * have been converging on command sets which including JEDEC ID.
  */
-static struct spi_device_id def_id;
 static const struct spi_device_id m25p_ids[] = {
 	/* Atmel -- some are (confusingly) marketed as "DataFlash" */
 	{ "at25fs010",  INFO(0x1f6601, 0, 32 * 1024,   4, SECT_4K) },
@@ -966,9 +915,6 @@ static const struct spi_device_id m25p_ids[] = {
 	/* GigaDevice */
 	{ "gd25q32", INFO(0xc84016, 0, 64 * 1024,  64, SECT_4K) },
 	{ "gd25q64", INFO(0xc84017, 0, 64 * 1024, 128, SECT_4K) },
-	{ "gd25q16", INFO(0xc84015, 0, 64 * 1024, 32, SECT_4K) },
-	{ "gd25q128", INFO(0xc84018, 0, 64 * 1024, 256, SECT_4K) },
-	{ "gd25q256", INFO(0xc84019, 0, 64 * 1024, 512, SECT_4K) },
 
 	/* Intel/Numonyx -- xxxs33b */
 	{ "160s33b",  INFO(0x898911, 0, 64 * 1024,  32, 0) },
@@ -988,10 +934,6 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "mx25l25635e", INFO(0xc22019, 0, 64 * 1024, 512, 0) },
 	{ "mx25l25655e", INFO(0xc22619, 0, 64 * 1024, 512, 0) },
 	{ "mx66l51235l", INFO(0xc2201a, 0, 64 * 1024, 1024, M25P80_QUAD_READ) },
-	{ "mx25u12835f", INFO(0xc22538, 0, 64 * 1024, 256, 0) },
-	{ "mx25u25635f", INFO(0xc22539, 0, 64 * 1024, 512, 0) },
-	{ "mx25u3235f",  INFO(0xc22536, 0, 64 * 1024, 64, 0) },
-	{ "mx25u6435f",  INFO(0xc22537, 0, 64 * 1024, 128, 0) },
 
 	/* Micron */
 	{ "n25q064",     INFO(0x20ba17, 0, 64 * 1024,  128, 0) },
@@ -1025,7 +967,6 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "s25sl064a",  INFO(0x010216,      0,  64 * 1024, 128, 0) },
 	{ "s25fl016k",  INFO(0xef4015,      0,  64 * 1024,  32, SECT_4K) },
 	{ "s25fl064k",  INFO(0xef4017,      0,  64 * 1024, 128, SECT_4K) },
-	{ "s25fl128s",  INFO(0x012018, 0x4d01,  64 * 1024, 256, 0) },
 
 	/* SST -- large erase sizes are "overlays", "sectors" are 4K */
 	{ "sst25vf040b", INFO(0xbf258d, 0, 64 * 1024,  8, SECT_4K | SST_WRITE) },
@@ -1075,7 +1016,6 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "m25px64",    INFO(0x207117,  0, 64 * 1024, 128, 0) },
 
 	/* Winbond -- w25x "blocks" are 64K, "sectors" are 4KiB */
-	{ "w25x05", INFO(0xef3010, 0, 64 * 1024,  1,  SECT_4K) },
 	{ "w25x10", INFO(0xef3011, 0, 64 * 1024,  2,  SECT_4K) },
 	{ "w25x20", INFO(0xef3012, 0, 64 * 1024,  4,  SECT_4K) },
 	{ "w25x40", INFO(0xef3013, 0, 64 * 1024,  8,  SECT_4K) },
@@ -1090,7 +1030,6 @@ static const struct spi_device_id m25p_ids[] = {
 	{ "w25q80", INFO(0xef5014, 0, 64 * 1024,  16, SECT_4K) },
 	{ "w25q80bl", INFO(0xef4014, 0, 64 * 1024,  16, SECT_4K) },
 	{ "w25q128", INFO(0xef4018, 0, 64 * 1024, 256, SECT_4K) },
-	{ "w25q128fw", INFO(0xef6018, 0, 64 * 1024, 256, SECT_4K) },
 	{ "w25q256", INFO(0xef4019, 0, 64 * 1024, 512, SECT_4K) },
 
 	/* Catalyst / On Semiconductor -- non-JEDEC */
@@ -1103,8 +1042,7 @@ static const struct spi_device_id m25p_ids[] = {
 };
 MODULE_DEVICE_TABLE(spi, m25p_ids);
 
-static const struct spi_device_id *jedec_probe(struct spi_device *spi,
-						struct device_node *np)
+static const struct spi_device_id *jedec_probe(struct spi_device *spi)
 {
 	int			tmp;
 	u8			code = OPCODE_RDID;
@@ -1112,10 +1050,6 @@ static const struct spi_device_id *jedec_probe(struct spi_device *spi,
 	u32			jedec;
 	u16                     ext_jedec;
 	struct flash_info	*info;
-	u32			sector_size_def = 0;
-	u32			num_sectors_def = 0;
-	u32			density_def = 0;
-	bool			use_def_sizes;
 
 	/* JEDEC also defines an optional "extended device information"
 	 * string for after vendor-specific data, after the three bytes
@@ -1143,31 +1077,8 @@ static const struct spi_device_id *jedec_probe(struct spi_device *spi,
 			return &m25p_ids[tmp];
 		}
 	}
-
-	use_def_sizes = of_property_read_bool(np, "use-default-sizes");
-
-	if (!use_def_sizes) {
-		dev_err(&spi->dev, "unrecognized JEDEC id %06x\n", jedec);
-		return ERR_PTR(-ENODEV);
-	} else {
-		if (of_property_read_u32(np, "sector-size",
-					&sector_size_def) < 0) {
-			dev_err(&spi->dev, "Failed to find sector-size\n");
-			return ERR_PTR(-ENODEV);
-		}
-
-		if (of_property_read_u32(np, "density", &density_def) < 0) {
-			dev_err(&spi->dev, "Failed to find density\n");
-			return ERR_PTR(-ENODEV);
-		}
-
-		num_sectors_def = (u32) (density_def/sector_size_def);
-		/* Fall back to Default Configuration */
-		def_id.driver_data = (INFO(jedec, 0, sector_size_def,
-						num_sectors_def, 0));
-		strlcpy(def_id.name, "default", SPI_NAME_SIZE);
-		return &def_id;
-	}
+	dev_err(&spi->dev, "unrecognized JEDEC id %06x\n", jedec);
+	return ERR_PTR(-ENODEV);
 }
 
 
@@ -1186,14 +1097,6 @@ static int m25p_probe(struct spi_device *spi)
 	struct mtd_part_parser_data	ppdata;
 	struct device_node *np = spi->dev.of_node;
 	int ret;
-	size_t jffs2_size = MTD_JFFS2_PART_SIZE;
-	struct mtd_partition *parts = msm_nor_partitions;
-	struct flash_platform_data fake_data = {
-		.name = "msm-nor0",
-		.parts = msm_nor_partitions,
-		.nr_parts = ARRAY_SIZE(msm_nor_partitions),
-	};
-	unsigned long offs;
 
 	/* Platform data helps sort out which chip type we have, as
 	 * well as how this board partitions it.  If we don't have
@@ -1222,7 +1125,7 @@ static int m25p_probe(struct spi_device *spi)
 	if (info->jedec_id) {
 		const struct spi_device_id *jid;
 
-		jid = jedec_probe(spi, np);
+		jid = jedec_probe(spi);
 		if (IS_ERR(jid)) {
 			return PTR_ERR(jid);
 		} else if (jid != id) {
@@ -1289,7 +1192,7 @@ static int m25p_probe(struct spi_device *spi)
 		flash->mtd._write = m25p80_write;
 
 	/* prefer "small sector" erase if possible */
-	if (PREFER_SMALL_SECTOR_ERASE && (info->flags & SECT_4K)) {
+	if (info->flags & SECT_4K) {
 		flash->erase_opcode = OPCODE_BE_4K;
 		flash->mtd.erasesize = 4096;
 	} else if (info->flags & SECT_4K_PMC) {
@@ -1356,9 +1259,7 @@ static int m25p_probe(struct spi_device *spi)
 	else if (flash->mtd.size > 0x1000000) {
 		/* enable 4-byte addressing if the device exceeds 16MiB */
 		flash->addr_width = 4;
-		if ((JEDEC_MFR(info->jedec_id) == CFI_MFR_AMD) ||
-		    (JEDEC_MFR(info->jedec_id) == CFI_MFR_MACRONIX) ||
-		    (JEDEC_MFR(info->jedec_id) == CFI_MFR_ST)) {
+		if (JEDEC_MFR(info->jedec_id) == CFI_MFR_AMD) {
 			/* Dedicated 4-byte command set */
 			switch (flash->flash_read) {
 			case M25P80_QUAD:
@@ -1401,54 +1302,15 @@ static int m25p_probe(struct spi_device *spi)
 				flash->mtd.eraseregions[i].erasesize / 1024,
 				flash->mtd.eraseregions[i].numblocks);
 
-#if 0
+
 	/* partitions should match sector boundaries; and it may be good to
 	 * use readonly partitions for writeprotected sectors (BP2..BP0).
 	 */
 	return mtd_device_parse_register(&flash->mtd, NULL, &ppdata,
 			data ? data->parts : NULL,
 			data ? data->nr_parts : 0);
-#else
-	data = &fake_data;
-	flash->mtd.name = data->name;
-	if ( is_norplusnand == 2 )
-		; // nothing
-	else if ( is_norplusnand == 1 ) {
-		/* Register the partitions */
-		mtd_device_register(&flash->mtd, &msm_norplusnand_partitions, ARRAY_SIZE(msm_norplusnand_partitions));
-	} else {
-		offs = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
-
-		if (flash->mtd.size < 0x800000)
-			jffs2_size = 0;
-
-		parts[2].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE;
-		parts[2].size = MTD_CONFIG_PART_SIZE;
-		parts[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + jffs2_size);
-		parts[3].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
-		parts[4].size = parts[3].size - rfs_offset;
-		parts[4].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + rfs_offset;
-		parts[4].mask_flags |= MTD_WRITEABLE;
-
-		if (jffs2_size > 0) {
-			parts[5].offset = flash->mtd.size - jffs2_size;
-			parts[5].size = jffs2_size;
-		} else {
-			parts[5].name = parts[6].name;
-			parts[5].size = parts[6].size;
-			parts[5].offset = parts[6].offset;
-		}
-
-		if (flash->mtd.size < 0x800000)
-			data->nr_parts -= 1;
-
-		/* Register the partitions */
-		mtd_device_register(&flash->mtd, parts, ARRAY_SIZE(msm_nor_partitions));
-	}
-
-	return 0;
-#endif
 }
+
 
 static int m25p_remove(struct spi_device *spi)
 {
@@ -1458,13 +1320,6 @@ static int m25p_remove(struct spi_device *spi)
 	return mtd_device_unregister(&flash->mtd);
 }
 
-static void m25p_shutdown(struct spi_device *spi)
-{
-	struct m25p	*flash = spi_get_drvdata(spi);
-
-	/* Ensure no pending flash operation in progress */
-	wait_till_ready(flash);
-}
 
 static struct spi_driver m25p80_driver = {
 	.driver = {
@@ -1474,7 +1329,6 @@ static struct spi_driver m25p80_driver = {
 	.id_table	= m25p_ids,
 	.probe	= m25p_probe,
 	.remove	= m25p_remove,
-	.shutdown	= m25p_shutdown,
 
 	/* REVISIT: many of these chips have deep power-down modes, which
 	 * should clearly be entered on suspend() to minimize power use.

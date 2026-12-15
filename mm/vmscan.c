@@ -55,9 +55,6 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/vmscan.h>
 
-
-extern int check_pagecache_overlimit(void);
-
 struct scan_control {
 	/* Incremented by the number of inactive pages that were scanned */
 	unsigned long nr_scanned;
@@ -85,10 +82,6 @@ struct scan_control {
 
 	/* Scan (total_size >> priority) pages at once */
 	int priority;
-
-
-	int reclaim_pagecache_only;  /* Set when called from
-					pagecache controller */
 
 	/*
 	 * The memory cgroup that hit its limit and as a result is the
@@ -823,16 +816,6 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 		VM_BUG_ON_PAGE(PageActive(page), page);
 		VM_BUG_ON_PAGE(page_zone(page) != zone, page);
 
-		/* Take it easy if we are doing only pagecache pages */
-		if (sc->reclaim_pagecache_only) {
-			/* Check if this is a pagecache page they are not mapped */
-			if (page_mapped(page))
-				goto keep_locked;
-			/* Check if pagecache limit is exceeded */
-			if (!check_pagecache_overlimit())
-				goto keep_locked;
-		}
-
 		sc->nr_scanned++;
 
 		if (unlikely(!page_evictable(page)))
@@ -888,16 +871,20 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 		 *
 		 * 2) Global reclaim encounters a page, memcg encounters a
 		 *    page that is not marked for immediate reclaim or
-		 *    the caller does not have __GFP_FS (or __GFP_IO if it's
-		 *    simply going to swap, not to fs). In this case mark
+		 *    the caller does not have __GFP_IO. In this case mark
 		 *    the page for immediate reclaim and continue scanning.
 		 *
-		 *    Require may_enter_fs because we would wait on fs, which
-		 *    may not have submitted IO yet. And the loop driver might
+		 *    __GFP_IO is checked  because a loop driver thread might
 		 *    enter reclaim, and deadlock if it waits on a page for
 		 *    which it is needed to do the write (loop masks off
 		 *    __GFP_IO|__GFP_FS for this reason); but more thought
 		 *    would probably show more reasons.
+		 *
+		 *    Don't require __GFP_FS, since we're not going into the
+		 *    FS, just waiting on its writeback completion. Worryingly,
+		 *    ext4 gfs2 and xfs allocate pages with
+		 *    grab_cache_page_write_begin(,,AOP_FLAG_NOFS), so testing
+		 *    may_enter_fs here is liable to OOM on them.
 		 *
 		 * 3) memcg encounters a page that is not already marked
 		 *    PageReclaim. memcg does not have any dirty pages
@@ -915,7 +902,7 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 
 			/* Case 2 above */
 			} else if (global_reclaim(sc) ||
-			    !PageReclaim(page) || !may_enter_fs) {
+			    !PageReclaim(page) || !(sc->gfp_mask & __GFP_IO)) {
 				/*
 				 * This is slightly racy - end_page_writeback()
 				 * might have just cleared PageReclaim, then
@@ -1004,8 +991,7 @@ static unsigned long shrink_page_list(struct list_head *page_list,
 				goto keep_locked;
 			}
 
-			/* Reclaim even referenced pagecache pages if over limit */
-			if (!check_pagecache_overlimit() && references == PAGEREF_RECLAIM_CLEAN)
+			if (references == PAGEREF_RECLAIM_CLEAN)
 				goto keep_locked;
 			if (!may_enter_fs)
 				goto keep_locked;
@@ -1105,7 +1091,7 @@ cull_mlocked:
 		if (PageSwapCache(page))
 			try_to_free_swap(page);
 		unlock_page(page);
-		list_add(&page->lru, &ret_pages);
+		putback_lru_page(page);
 		continue;
 
 activate_locked:
@@ -1698,14 +1684,6 @@ static void shrink_active_list(unsigned long nr_to_scan,
 				if (page_has_private(page))
 					try_to_release_page(page, 0);
 				unlock_page(page);
-			}
-		}
-
-		/* While reclaiming pagecache make it easy */
-		if (sc->reclaim_pagecache_only) {
-			if (page_mapped(page) || !check_pagecache_overlimit()) {
-				list_add(&page->lru, &l_active);
-				continue;
 			}
 		}
 
@@ -2699,37 +2677,6 @@ unsigned long try_to_free_pages(struct zonelist *zonelist, int order,
 	return nr_reclaimed;
 }
 
-unsigned long shrink_all_pagecache_memory(unsigned long nr_pages)
-{
-	unsigned long ret = 0;
-	struct reclaim_state reclaim_state;
-	struct scan_control sc = {
-		.gfp_mask = GFP_KERNEL,
-		.nr_to_reclaim = nr_pages,
-		.may_swap = 0,
-		.may_writepage = 1,
-		.reclaim_pagecache_only = 1, /* Flag it */
-	};
-	struct shrink_control shrink = {
-		.gfp_mask = sc.gfp_mask,
-	};
-	struct zonelist *zonelist = node_zonelist(numa_node_id(), sc.gfp_mask);
-	struct task_struct *p = current;
-
-	p->flags |= PF_MEMALLOC;
-	lockdep_set_current_reclaim_state(sc.gfp_mask);
-	reclaim_state.reclaimed_slab = 0;
-	p->reclaim_state = &reclaim_state;
-
-	ret = do_try_to_free_pages(zonelist, &sc, &shrink);
-
-	p->reclaim_state = NULL;
-	lockdep_clear_current_reclaim_state();
-	p->flags &= ~PF_MEMALLOC;
-
-	return ret;
-}
-
 #ifdef CONFIG_MEMCG
 
 unsigned long mem_cgroup_shrink_node_zone(struct mem_cgroup *memcg,
@@ -3057,7 +3004,6 @@ static unsigned long balance_pgdat(pg_data_t *pgdat, int order,
 		.may_swap = 1,
 		.may_writepage = !laptop_mode,
 		.order = order,
-		.reclaim_pagecache_only = 0,
 		.target_mem_cgroup = NULL,
 	};
 	count_vm_event(PAGEOUTRUN);

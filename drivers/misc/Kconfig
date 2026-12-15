@@ -438,7 +438,7 @@ config ARM_CHARLCD
 	  still useful.
 
 config BMP085
-	tristate
+	bool
 	depends on SYSFS
 
 config BMP085_I2C
@@ -514,31 +514,6 @@ config SRAM
 	  This driver allows you to declare a memory region to be managed by
 	  the genalloc API. It is supposed to be used for small on-chip SRAM
 	  areas found on many SoCs.
-
-config QSEECOM
-	tristate "QSEECOM Client Driver"
-	default m
-	---help---
-	  This is client test driver that demonstrates a communication interface
-	  between userspace and Qualcomm Secure Execution Environment (QSEE)
-	  using Secure Channel Manager (SCM) interface.
-
-config FW_AUTH
-	bool "Authentication Support for RSA signed binaries"
-	depends on ASYMMETRIC_KEY_TYPE
-	default n
-	---help---
-	  This driver provides API to authenticate binaries signed using
-	  RSA PKCS signature scheme with public key embedded in X.509 certificate.
-
-config FW_AUTH_TEST
-	tristate "Test module for FW authentication API"
-	depends on FW_AUTH
-	default m
-	---help---
-	  This kernel module provides an interface through sysfs to test
-	  the firmware authentication API defined under FW_AUTH config.
-
 
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"

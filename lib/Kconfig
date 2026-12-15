@@ -193,16 +193,16 @@ config RANDOM32_SELFTEST
 # compression support is select'ed if needed
 #
 config ZLIB_INFLATE
-	tristate "ZLIB inflate support"
+	tristate
 
 config ZLIB_DEFLATE
-	tristate "ZLIB deflate support"
+	tristate
 
 config LZO_COMPRESS
-	tristate "LZO compress support"
+	tristate
 
 config LZO_DECOMPRESS
-	tristate "LZO decompress support"
+	tristate
 
 config LZ4_COMPRESS
 	tristate
@@ -214,12 +214,6 @@ config LZ4_DECOMPRESS
 	tristate
 
 source "lib/xz/Kconfig"
-
-config LZMA_COMPRESS
-    tristate
-
-config LZMA_DECOMPRESS
-    tristate
 
 #
 # These all provide a common interface (hence the apparent duplication with
@@ -314,16 +308,16 @@ config BCH_CONST_T
 # Textsearch support is select'ed if needed
 #
 config TEXTSEARCH
-	boolean	"Textsearch support"
+	boolean
 
 config TEXTSEARCH_KMP
-	tristate "Textsearch KMP"
+	tristate
 
 config TEXTSEARCH_BM
-	tristate "Textsearch BM"
+	tristate
 
 config TEXTSEARCH_FSM
-	tristate "Textsearch FSM"
+	tristate
 
 config BTREE
 	boolean

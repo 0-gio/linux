@@ -1311,7 +1311,7 @@ out:
 	return ret;
 }
 
-static int __ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
+int ipv6_dev_get_saddr(struct net *net, const struct net_device *dst_dev,
 		       const struct in6_addr *daddr, unsigned int prefs,
 		       struct in6_addr *saddr)
 {
@@ -1436,6 +1436,7 @@ try_nextdev:
 	in6_ifa_put(hiscore->ifa);
 	return 0;
 }
+EXPORT_SYMBOL(ipv6_dev_get_saddr);
 
 int __ipv6_get_lladdr(struct inet6_dev *idev, struct in6_addr *addr,
 		      u32 banned_flags)
@@ -1600,32 +1601,6 @@ struct inet6_ifaddr *ipv6_get_ifaddr(struct net *net, const struct in6_addr *add
 
 	return result;
 }
-
-/*
- * ipv6_dev_find()
- *	Find (and hold) net device that has the given address.  Or NULL on failure.
- */
-struct net_device *ipv6_dev_find(struct net *net, struct in6_addr *addr, int strict)
-{
-	struct inet6_ifaddr *ifp;
-	struct net_device *dev;
-
-	ifp = ipv6_get_ifaddr(net, addr, NULL, strict);
-	if (!ifp) {
-		return NULL;
-	}
-	if (!ifp->idev) {
-		in6_ifa_put(ifp);
-		return NULL;
-	}
-	dev = ifp->idev->dev;
-	if (dev) {
-		dev_hold(dev);
-	}
-	in6_ifa_put(ifp);
-	return dev;
-}
-EXPORT_SYMBOL(ipv6_dev_find);
 
 /* Gets referenced address, destroys ifaddr */
 
@@ -4818,21 +4793,6 @@ int addrconf_sysctl_forward(struct ctl_table *ctl, int write,
 	return ret;
 }
 
-static
-int addrconf_sysctl_mtu(struct ctl_table *ctl, int write,
-			void __user *buffer, size_t *lenp, loff_t *ppos)
-{
-	struct inet6_dev *idev = ctl->extra1;
-	int min_mtu = IPV6_MIN_MTU;
-	struct ctl_table lctl;
-
-	lctl = *ctl;
-	lctl.extra1 = &min_mtu;
-	lctl.extra2 = idev ? &idev->dev->mtu : NULL;
-
-	return proc_dointvec_minmax(&lctl, write, buffer, lenp, ppos);
-}
-
 static void dev_disable_change(struct inet6_dev *idev)
 {
 	struct netdev_notifier_info info;
@@ -4984,7 +4944,7 @@ static struct addrconf_sysctl_table
 			.data		= &ipv6_devconf.mtu6,
 			.maxlen		= sizeof(int),
 			.mode		= 0644,
-			.proc_handler	= addrconf_sysctl_mtu,
+			.proc_handler	= proc_dointvec,
 		},
 		{
 			.procname	= "accept_ra",
@@ -5420,9 +5380,6 @@ int __init addrconf_init(void)
 
 	ipv6_addr_label_rtnl_register();
 
-	BUG_ON(ipv6_dev_get_saddr_hook != NULL);
-	rcu_assign_pointer(ipv6_dev_get_saddr_hook, __ipv6_dev_get_saddr);
-
 	return 0;
 errout:
 	rtnl_af_unregister(&inet6_ops);
@@ -5441,9 +5398,6 @@ void addrconf_cleanup(void)
 {
 	struct net_device *dev;
 	int i;
-
-	rcu_assign_pointer(ipv6_dev_get_saddr_hook, NULL);
-	synchronize_rcu();
 
 	unregister_netdevice_notifier(&ipv6_dev_notf);
 	unregister_pernet_subsys(&addrconf_ops);
