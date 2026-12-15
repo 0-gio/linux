@@ -55,9 +55,11 @@ choice
 
 config TFFS_DEV_EFI
 	bool "Store TFFS environment as EFI variables"
+	default n
 
 config TFFS_EFI_SYNC
 	bool "Sync TFFS environment to EFI variables"
+	default n
 endchoice
 endif
 

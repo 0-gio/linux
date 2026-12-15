@@ -1,10 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0+ */
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-parameter"
-#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/seq_file.h>
-#pragma GCC pop_options
 
 #define SP_MAX_INPUT_BUF 8192
 #define SP_MAX_PATH_LEN 4096

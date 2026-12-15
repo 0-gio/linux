@@ -42,14 +42,16 @@
 #include <linux/mm.h>
 #include <linux/dma-mapping.h>
 
+#include <linux/usb/quirks.h>
+
 #include "usb.h"
 
 
 const char *usbcore_name = "usbcore";
 
-static int nousb;	/* Disable USB when built into kernel image */
+static bool nousb;	/* Disable USB when built into kernel image */
 
-#ifdef	CONFIG_USB_SUSPEND
+#ifdef	CONFIG_PM_RUNTIME
 static int usb_autosuspend_delay = 2;		/* Default delay value,
 						 * in seconds */
 module_param_named(autosuspend, usb_autosuspend_delay, int, 0644);
@@ -57,6 +59,18 @@ MODULE_PARM_DESC(autosuspend, "default autosuspend delay");
 
 #else
 #define usb_autosuspend_delay		0
+#endif
+
+#if defined (CONFIG_AVM_USB_SUSPEND)
+static struct avm_usb_suspend_blacklist avm_usb_suspend_blacklist_devs[AVM_USB_SUSPEND_MAX_BLACKLIST_SIZE];
+
+static unsigned int avm_usb_suspend_blacklist_size = 0;
+module_param_named(suspend_blacklist_size, avm_usb_suspend_blacklist_size, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(suspend_blacklist_size, "Count of blacklisted devices");
+
+int suspend_error_count = 0;
+module_param(suspend_error_count, int, S_IRUGO | S_IWUSR);
+MODULE_PARM_DESC(suspend_error_count, "Count of failed suspends");
 #endif
 
 
@@ -225,6 +239,7 @@ static void usb_release_dev(struct device *dev)
 	hcd = bus_to_hcd(udev->bus);
 
 	usb_destroy_configuration(udev);
+	usb_release_bos_descriptor(udev);
 	usb_put_hcd(hcd);
 	kfree(udev->product);
 	kfree(udev->manufacturer);
@@ -232,7 +247,6 @@ static void usb_release_dev(struct device *dev)
 	kfree(udev);
 }
 
-#ifdef	CONFIG_HOTPLUG
 static int usb_dev_uevent(struct device *dev, struct kobj_uevent_env *env)
 {
 	struct usb_device *usb_dev;
@@ -247,14 +261,6 @@ static int usb_dev_uevent(struct device *dev, struct kobj_uevent_env *env)
 
 	return 0;
 }
-
-#else
-
-static int usb_dev_uevent(struct device *dev, struct kobj_uevent_env *env)
-{
-	return -ENODEV;
-}
-#endif	/* CONFIG_HOTPLUG */
 
 #ifdef	CONFIG_PM
 
@@ -273,7 +279,7 @@ static int usb_dev_prepare(struct device *dev)
 static void usb_dev_complete(struct device *dev)
 {
 	/* Currently used only for rebinding interfaces */
-	usb_resume(dev, PMSG_ON);	/* FIXME: change to PMSG_COMPLETE */
+	usb_resume_complete(dev);
 }
 
 static int usb_dev_suspend(struct device *dev)
@@ -315,7 +321,7 @@ static const struct dev_pm_ops usb_device_pm_ops = {
 	.thaw =		usb_dev_thaw,
 	.poweroff =	usb_dev_poweroff,
 	.restore =	usb_dev_restore,
-#ifdef CONFIG_USB_SUSPEND
+#ifdef CONFIG_PM_RUNTIME
 	.runtime_suspend =	usb_runtime_suspend,
 	.runtime_resume =	usb_runtime_resume,
 	.runtime_idle =		usb_runtime_idle,
@@ -324,8 +330,262 @@ static const struct dev_pm_ops usb_device_pm_ops = {
 
 #endif	/* CONFIG_PM */
 
+#ifdef CONFIG_AVM_USB_SUSPEND
+/* == 20170208 AVM/VGJ - Schedules suspend if device is idle == */
+/* == 20171110 AVM/WKR - Must be called with device lock held == */
+int __avm_usb_suspend_start_timer(struct usb_device *udev)
+{
+	unsigned long delay;
 
-static char *usb_devnode(struct device *dev, mode_t *mode)
+	if (udev->state == USB_STATE_NOTATTACHED) {
+		return -1;
+	}
+
+	if (!udev->avm_usb_suspend_enable || atomic_read(&udev->avm_use_count)) {
+		return -1;
+	}
+
+	delay = udev->avm_usb_suspend_delay;
+
+	if (delay > 0) {
+		mod_timer(&udev->suspend_timer, jiffies + delay);
+	}
+
+	return 0;
+}
+
+/* == 20180214 AVM/VGJ - Schedules suspend after delay (in ms) ==
+ *      Must not be called with device lock held == */
+void avm_usb_suspend_schedule(struct usb_device *udev, unsigned int delay)
+{
+	usb_lock_device(udev);
+	if (!udev->avm_usb_suspend_enable || atomic_read(&udev->avm_use_count)) {
+		usb_unlock_device(udev);
+		return;
+	}
+
+	mod_timer(&udev->suspend_timer, jiffies + msecs_to_jiffies(delay));
+	usb_unlock_device(udev);
+}
+EXPORT_SYMBOL_GPL(avm_usb_suspend_schedule);
+
+/* == 20171117 AVM/WKR - modifies delay for suspend timer ==
+ *      Must not be called with device lock held == */
+void avm_usb_suspend_set_delay(struct usb_device *udev, unsigned msecs)
+{
+		printk (KERN_INFO "set suspend delay %u ms\n", msecs);
+		usb_lock_device(udev);
+		udev->avm_usb_suspend_delay = msecs_to_jiffies(msecs);
+		usb_unlock_device(udev);
+}
+EXPORT_SYMBOL_GPL(avm_usb_suspend_set_delay);
+
+/* == 20170208 AVM/VGJ - Suspends a device. Always called with a work_queue == */
+static void avm_usb_suspend_work_fn(struct work_struct *ws)
+{
+	struct usb_device *udev =
+		container_of(ws, struct usb_device, avm_usb_suspend_ws);
+
+	if (udev->state == USB_STATE_NOTATTACHED) {
+		return;
+	}
+
+	/* == 20171113 AVM/VGJ Prevent freeing of device during suspension == */
+	usb_get_dev(udev);
+	usb_lock_device(udev);
+
+	if (atomic_read(&udev->avm_use_count) > 0 || !udev->avm_usb_suspend_enable) {
+		usb_unlock_device(udev);
+		usb_put_dev(udev);
+		return;
+	}
+	__avm_usb_suspend_do_suspend(udev);
+
+	usb_unlock_device(udev);
+	usb_put_dev(udev);
+}
+
+/* == 20170208 AVM/VGJ - schedules a work_queue to suspend a device == */
+static void avm_usb_suspend_timer_fn(unsigned long data)
+{
+	struct usb_device *udev = (struct usb_device *)data;
+
+	// Only schedule suspend if the device is idle
+	if (atomic_read(&udev->avm_use_count) == 0) {
+		schedule_work(&udev->avm_usb_suspend_ws);
+	}
+}
+
+/* == 20170208 AVM/VGJ - Inits suspend work_queue, timer and variables == */
+void avm_usb_suspend_init(struct usb_device *udev)
+{
+	udev->avm_usb_suspend_delay = msecs_to_jiffies(AVM_USB_SUSPEND_DELAY*1000);
+	setup_timer(&udev->suspend_timer, avm_usb_suspend_timer_fn, (unsigned long)udev);
+	INIT_WORK(&udev->avm_usb_suspend_ws, avm_usb_suspend_work_fn);
+#ifdef AVM_USB_SUSPEND_DEBUG
+	printk(KERN_ERR "suspend_timer set up\n");
+#endif
+}
+
+/* == 20170208 AVM/VGJ - Deletes suspend timer and disables suspend == */
+void avm_usb_suspend_stop(struct usb_device *udev)
+{
+	del_timer(&udev->suspend_timer);
+	udev->avm_usb_suspend_enable = 0;
+#ifdef AVM_USB_SUSPEND_DEBUG
+	printk(KERN_ERR "%s(): suspend_timer deleted\n", __func__);
+#endif
+}
+
+/* == 20171113 AVM/VGJ - Checks whether a device is blacklisted for suspension == */
+int avm_usb_suspend_is_blacklisted(struct usb_device *udev)
+{
+	int i;
+
+	if (avm_usb_suspend_blacklist_size > AVM_USB_SUSPEND_MAX_BLACKLIST_SIZE) {
+		avm_usb_suspend_blacklist_size = 0;
+		return 0;
+	}
+
+	for (i = 0; i < avm_usb_suspend_blacklist_size; i++) {
+		if (udev->descriptor.idVendor != avm_usb_suspend_blacklist_devs[i].idVendor) {
+			continue;
+		}
+		if (udev->descriptor.idProduct != avm_usb_suspend_blacklist_devs[i].idProduct) {
+			continue;
+		}
+		if (udev->descriptor.bcdDevice != avm_usb_suspend_blacklist_devs[i].bcdDevice) {
+			continue;
+		}
+
+		return 1;
+	}
+
+	return 0;
+}
+
+/* == 20171113 AVM/VGJ - Adds a device to the suspension blacklist == */
+void avm_usb_suspend_add_to_blacklist(struct usb_device *udev)
+{
+	// Check whether device is already blacklisted
+	if (avm_usb_suspend_is_blacklisted(udev)) {
+		return;
+	}
+
+	mutex_lock(&usb_bus_list_lock);
+
+	// Add device to blacklist
+	if (avm_usb_suspend_blacklist_size < AVM_USB_SUSPEND_MAX_BLACKLIST_SIZE) {
+		avm_usb_suspend_blacklist_devs[avm_usb_suspend_blacklist_size].idVendor  = udev->descriptor.idVendor;
+		avm_usb_suspend_blacklist_devs[avm_usb_suspend_blacklist_size].idProduct = udev->descriptor.idProduct;
+		avm_usb_suspend_blacklist_devs[avm_usb_suspend_blacklist_size].bcdDevice = udev->descriptor.bcdDevice;
+
+		avm_usb_suspend_blacklist_size++;
+	}
+
+	mutex_unlock(&usb_bus_list_lock);
+
+	printk (KERN_INFO "USB device %04x:%04x:%04x added to suspend blacklist\n",
+						le16_to_cpu(udev->descriptor.idVendor),
+						le16_to_cpu(udev->descriptor.idProduct),
+						le16_to_cpu(udev->descriptor.bcdDevice));
+}
+EXPORT_SYMBOL_GPL(avm_usb_suspend_add_to_blacklist);
+
+/* == 20170208 AVM/VGJ - Incs use counter and resumes device if it is suspended
+ * Must be called with device lock held == */
+int __avm_usb_suspend_get(struct usb_device *udev)
+{
+	int ret;
+
+	if (udev->state == USB_STATE_NOTATTACHED) {
+		return -1;
+	}
+
+	if (atomic_inc_return(&udev->avm_use_count) > 1) {
+		return 0;
+	}
+
+	del_timer(&udev->suspend_timer);
+	ret = __avm_usb_suspend_do_resume(udev);
+
+	if(ret < 0) {
+		atomic_dec(&udev->avm_use_count);
+	}
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(__avm_usb_suspend_get);
+
+/* == 20170208 AVM/VGJ - Decs use counter and schedules a suspend if device is idle == */
+/* == 20171110 AVM/WKR - Must be called with device lock held == */
+void __avm_usb_suspend_put(struct usb_device *udev)
+{
+	if (udev->state == USB_STATE_NOTATTACHED) {
+		return;
+	}
+
+	// Use counter should not be negative. It must be bigger than zero before dec
+	BUG_ON(atomic_read(&udev->avm_use_count) <= 0);
+
+	// Schedule suspend if device is idle
+	if (atomic_dec_return(&udev->avm_use_count) == 0) {
+		udev->avm_usb_suspend_last_busy = jiffies;
+		__avm_usb_suspend_start_timer(udev);
+	}
+}
+EXPORT_SYMBOL_GPL(__avm_usb_suspend_put);
+
+/* == 20170208 AVM/VGJ - Resumes a device and updates Powermeter info
+ * == 20171110 AVM/WKR - Must be called with device lock held == */
+int __avm_usb_suspend_do_resume(struct usb_device *udev)
+{
+	int ret;
+
+	// Only do resume if device is suspended
+	if (!udev->port_is_suspended) {
+		return 0;
+	}
+
+	/* == 20171116 AVM/WKR - use quirk for known buggy devices == */
+	if (udev->quirks & USB_QUIRK_RESET_RESUME)
+		udev->reset_resume = 1;
+
+	usb_unlock_device(udev);
+	ret = usb_port_resume(udev, PMSG_AUTO_RESUME);
+	usb_lock_device(udev);
+	if (ret < 0) {
+		return ret;
+	}
+
+	return 0;
+}
+
+/* == 20170208 AVM/VGJ - Suspends a device and updates Powermeter info == */
+/* == 20171110 AVM/WKR - Must be called with device lock held == */
+void __avm_usb_suspend_do_suspend(struct usb_device *udev)
+{
+	BUG_ON(atomic_read(&udev->avm_use_count) != 0);
+
+	// Only do suspend if device is active
+	if (udev->port_is_suspended) {
+		return;
+	}
+
+	usb_unlock_device(udev);
+	usb_port_suspend(udev, PMSG_AUTO_SUSPEND);
+	usb_lock_device(udev);
+
+	/* == 20171113 AVM/VGJ Some devices are disconnected while suspending == */
+	if (udev->state == USB_STATE_NOTATTACHED) {
+		suspend_error_count++;
+		avm_usb_suspend_add_to_blacklist(udev);
+	}
+}
+#endif
+
+static char *usb_devnode(struct device *dev,
+			 umode_t *mode, kuid_t *uid, kgid_t *gid)
 {
 	struct usb_device *usb_dev;
 
@@ -369,14 +629,14 @@ struct usb_device *usb_alloc_dev(struct usb_device *parent,
 				 struct usb_bus *bus, unsigned port1)
 {
 	struct usb_device *dev;
-	struct usb_hcd *usb_hcd = container_of(bus, struct usb_hcd, self);
+	struct usb_hcd *usb_hcd = bus_to_hcd(bus);
 	unsigned root_hub = 0;
 
 	dev = kzalloc(sizeof(*dev), GFP_KERNEL);
 	if (!dev)
 		return NULL;
 
-	if (!usb_get_hcd(bus_to_hcd(bus))) {
+	if (!usb_get_hcd(usb_hcd)) {
 		kfree(dev);
 		return NULL;
 	}
@@ -395,6 +655,7 @@ struct usb_device *usb_alloc_dev(struct usb_device *parent,
 	dev->dev.dma_mask = bus->controller->dma_mask;
 	set_dev_node(&dev->dev, dev_to_node(bus->controller));
 	dev->state = USB_STATE_ATTACHED;
+	dev->lpm_disable_count = 1;
 	atomic_set(&dev->urbnum, 0);
 
 	INIT_LIST_HEAD(&dev->ep0.urb_list);
@@ -455,6 +716,12 @@ struct usb_device *usb_alloc_dev(struct usb_device *parent,
 	dev->connect_time = jiffies;
 	dev->active_duration = -jiffies;
 #endif
+
+/* == 20170209 AVM/VGJ - Prepares device for AVM USB Suspend Feature == */
+#ifdef CONFIG_AVM_USB_SUSPEND
+	avm_usb_suspend_init(dev);
+#endif
+
 	if (root_hub)	/* Root hub always ok [and always wired] */
 		dev->authorized = 1;
 	else {
@@ -953,8 +1220,7 @@ static int usb_bus_notify(struct notifier_block *nb, unsigned long action,
 		if (dev->type == &usb_device_type)
 			(void) usb_create_sysfs_dev_files(to_usb_device(dev));
 		else if (dev->type == &usb_if_device_type)
-			(void) usb_create_sysfs_intf_files(
-					to_usb_interface(dev));
+			usb_create_sysfs_intf_files(to_usb_interface(dev));
 		break;
 
 	case BUS_NOTIFY_DEL_DEVICE:
@@ -1010,11 +1276,13 @@ static int __init usb_init(void)
 		pr_info("%s: USB support disabled\n", usbcore_name);
 		return 0;
 	}
+	usb_init_pool_max();
 
 	retval = usb_debugfs_init();
 	if (retval)
 		goto out;
 
+	usb_acpi_register();
 	retval = bus_register(&usb_bus_type);
 	if (retval)
 		goto bus_register_failed;
@@ -1030,9 +1298,6 @@ static int __init usb_init(void)
 	retval = usb_devio_init();
 	if (retval)
 		goto usb_devio_init_failed;
-	retval = usbfs_init();
-	if (retval)
-		goto fs_init_failed;
 	retval = usb_hub_init();
 	if (retval)
 		goto hub_init_failed;
@@ -1042,8 +1307,6 @@ static int __init usb_init(void)
 
 	usb_hub_cleanup();
 hub_init_failed:
-	usbfs_cleanup();
-fs_init_failed:
 	usb_devio_cleanup();
 usb_devio_init_failed:
 	usb_deregister(&usbfs_driver);
@@ -1054,6 +1317,7 @@ major_init_failed:
 bus_notifier_failed:
 	bus_unregister(&usb_bus_type);
 bus_register_failed:
+	usb_acpi_unregister();
 	usb_debugfs_cleanup();
 out:
 	return retval;
@@ -1070,12 +1334,12 @@ static void __exit usb_exit(void)
 
 	usb_deregister_device_driver(&usb_generic_driver);
 	usb_major_cleanup();
-	usbfs_cleanup();
 	usb_deregister(&usbfs_driver);
 	usb_devio_cleanup();
 	usb_hub_cleanup();
 	bus_unregister_notifier(&usb_bus_type, &usb_bus_nb);
 	bus_unregister(&usb_bus_type);
+	usb_acpi_unregister();
 	usb_debugfs_cleanup();
 }
 

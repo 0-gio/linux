@@ -1,8 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0+ */
 /* Copyright (c) 2017-2019 AVM GmbH <fritzbox_info@avm.de> */
 
-#include <linux/mm.h>
-
 #ifndef __arch_avm_reboot_status_puma7_h__
 #define __arch_avm_reboot_status_puma7_h__
 #if __has_include(<avm/tffs/tffs.h>)
@@ -69,9 +67,6 @@ static int puma7_arch_reboot_handler(struct notifier_block *nb, unsigned long ev
 	static int is_recursion;
 
 	if (!is_recursion++ && should_report_reset(avm_next_reset_status())) {
-		pr_notice("Reboot pending, dumping context of current (pid %d):\n",
-			  task_pid_nr(current));
-		show_parent_tasks_cmdlines(current);
 		pr_emerg("calling panic() instead of \"silent\" reboot\n");
 		panic("panic prevents \"silent\" reboot");
 	}

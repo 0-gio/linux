@@ -34,7 +34,7 @@
 #pragma GCC pop_options
 #include <linux/avm_hw_config.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-#include <uapi/avm/enh/fw_info.h>
+#include <linux/avm_kernel_config.h>
 #endif
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/simple_proc.h>
@@ -275,7 +275,7 @@ static void prepare_firmware_info(void)
 	unsigned int i;
 
 	for (i = 0; (i < ARRAY_SIZE(prepare_fw_info)); i++) {
-		const char *p = prom_getenv(prepare_fw_info[i].env_name);
+		char *p = prom_getenv(prepare_fw_info[i].env_name);
 
 		/*--- f**cking special case ---*/
 		if (strcmp(prepare_fw_info[i].mb_name, MB_FW_PREFIX) == 0) {
@@ -532,23 +532,20 @@ static void set_reboot_status(int nofix, enum _avm_reset_status status)
 	const char *text = "-----";
 	unsigned int len = strlen(text) + 1;
 	static const char *reboot_cause_written;
-	char *mailbox;
+	char *mailbox = get_mailbox();
 	char *reboot_counters_str;
 
-	/*--- only if not valid set before: ---*/
-	if (reboot_cause_written != NULL) {
-		return;
-	}
-
-	mailbox = get_mailbox();
 	if (IS_ERR(mailbox)) {
 		pr_err("Error saving reboot status to mailbox: %ld\n",
-			PTR_ERR(mailbox));
+				PTR_ERR(mailbox));
 		return;
 	}
 	if (!mailbox && !IGNORE_MISSING_MAILBOX)
 		goto out;
-
+	/*--- only if not valid set before: ---*/
+	if (reboot_cause_written != NULL) {
+		goto out;
+	}
 	if ((status == RS_REBOOT) && oops_in_progress) {
 		status = RS_OOPS;
 	}

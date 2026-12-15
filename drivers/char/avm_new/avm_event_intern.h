@@ -48,9 +48,17 @@ static inline void atomic_add_value(unsigned int *addr, signed int value)
 /**
  */
 struct _avm_event {
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
 	dev_t device;
 	struct cdev *cdev;
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
 	struct class *osclass;
+#endif /*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
+#else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+	devfs_handle_t devfs_handle;
+	unsigned int major;
+	unsigned int minor;
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 };
 #endif /*--- #if defined(__KERNEL__) ---*/
 

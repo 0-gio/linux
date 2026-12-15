@@ -32,42 +32,6 @@
 #include <asm/atomic.h>
 #include <asm/mach_avm.h>
 
-#define LOAD_CONTROL_REDUCEMASK  0xF
-#define LOAD_CONTROL_REDUCE(a)  ((a) & LOAD_CONTROL_REDUCEMASK)
-#define LOAD_CONTROL_VOIPCALL   (0x1 << 8)
-#define LOAD_CONTROL_MULTICAST  (0x1 << 9)
-
-/*!
- * \brief
- * Callback für Load-Control
- * \param[in] load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung)
- *			   verodert:  LOAD_CONTROL_VOIPCALL
- *				      LOAD_CONTROL_MULTICAST
- * \param[in] context:     context
- */
-typedef void (*load_control_callback_t)(int load_reduce, void *context);
-
-/*!
- * \brief
- * Load-Control-Callback-Schnittstelle
- * \param[in]	name des Treibers/Instanz
- * \param[in]	load_control_callback Callback
- * \param[in]	context
- *
- * \return Handle der Registrierung
- *
- * \retval handle NULL: Fehler
- *
- */
-void *avm_powermanager_load_control_register(char *name, load_control_callback_t load_control_callback, void *context) __attribute__ ((weak));
-
-/*! \brief
- * Load-Control-Callback abmelden
- * \param[in] handle von avm_powermanager_load_control_register
- */
-void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
-
-#if defined(CONFIG_AVM_POWER)
 /*!
  * \brief
  * Im power-Treiber sind 'vordefinierte Powermode-Skripts' (siehe avm_power_if.c) vermerkt, die es ermöglichen
@@ -167,6 +131,41 @@ void *PowerManagmentRegister(char *client_name, int (*CallBackPowerManagmentCont
  */
 void PowerManagmentRelease(void *Handle);
 
+#define LOAD_CONTROL_REDUCEMASK  0xF
+#define LOAD_CONTROL_REDUCE(a)  ((a) & LOAD_CONTROL_REDUCEMASK)
+#define LOAD_CONTROL_VOIPCALL   (0x1 << 8)
+#define LOAD_CONTROL_MULTICAST  (0x1 << 9)
+
+/*!
+ * \brief
+ * Callback für Load-Control
+ * \param[in] load_reduce: 0 - 10 (0 keine Lastreduzierung, 10 max. Lastreduzierung)
+ *			   verodert:  LOAD_CONTROL_VOIPCALL
+ *				      LOAD_CONTROL_MULTICAST
+ * \param[in] context:     context
+ */
+typedef void (*load_control_callback_t)(int load_reduce, void *context);
+
+/*!
+ * \brief
+ * Load-Control-Callback-Schnittstelle
+ * \param[in]	name des Treibers/Instanz
+ * \param[in]	load_control_callback Callback
+ * \param[in]	context
+ *
+ * \return Handle der Registrierung
+ *
+ * \retval handle NULL: Fehler
+ *
+ */
+void *avm_powermanager_load_control_register(char *name, load_control_callback_t load_control_callback, void *context) __attribute__ ((weak));
+
+/*! \brief
+ * Load-Control-Callback abmelden
+ * \param[in] handle von avm_powermanager_load_control_register
+ */
+void avm_powermanager_load_control_release(void *handle) __attribute__ ((weak));
+
 #define POWERMANAGEMENT_THROTTLE_ETH
 
 union  _powermanagment_ethernet_state {
@@ -226,18 +225,8 @@ union  _powermanagment_ethernet_state {
  * * "e1_inactive"
  */
 int PowerManagmentActivatePowerMode(char *powermodename);
-#else /*--- CONFIG_AVM_POWER ---*/
-static inline int PowerManagmentActivatePowerMode(char *powermodename)
-{
-	return -ENODEV;
-}
-static inline void *PowerManagmentRegister(char *client_name __maybe_unused,
-					   int (*CallBackPowerManagmentControl)(int state) __maybe_unused)
-{
-	return NULL;
-}
-static inline void PowerManagmentRelease(void *Handle __maybe_unused) {}
-#endif /*--- CONFIG_AVM_POWER ---*/
+
+#ifdef CONFIG_AVM_POWERMETER
 
 /*! \def PM_WLAN_PARAM
  *  \brief
@@ -295,7 +284,6 @@ static inline void PowerManagmentRelease(void *Handle __maybe_unused) {}
 #define PM_ETHERNET_PARAM(devicemask, rate) ((((devicemask) & 0xFF) << 24) | (rate))
 #define PM_ETHERNET_GET_DEVICEMASK(param)   (((param) >> 24) & 0xFF)
 
-#if defined(CONFIG_AVM_POWERMETER)
 /*!
  * \brief
  * entsprechendes Device liefert geänderte power_rate
@@ -312,13 +300,24 @@ static inline void PowerManagmentRelease(void *Handle __maybe_unused) {}
  */
 int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_rate);
 #else
-
-static inline int PowerManagmentRessourceInfo(int device __maybe_unused,
-					      int power_rate __maybe_unused)
+static int PowerManagmentRessourceInfo(enum _powermanagment_device device,
+				       int power_rate)
 {
 	return -ENODEV;
 }
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/
+
+/*!
+ * \brief
+ * Callback für Temperatursensor
+ * \param[in]  handle
+ * \param[in]  context
+ * \param[out] value Temperaturwert in 1/10 °C
+ *
+ * \retval Returnstatus 0: ok
+ *
+ */
+typedef int (*TemperaturSensorReadTemperatureCallback_t)(void *handle, void *context, int *value);
 
 #ifdef CONFIG_AVM_POWER
 /*!
@@ -330,7 +329,8 @@ void avm_cpu_wait_start(void);
 
 /*!
  * \brief
- * depreceated
+ * Hook für Kernel: nach Aufwachen aus idle-mode (idle_irq_off-Mode) ansonsten im Irq-Kontext.
+ * Triggere PowerManagmentRessourceInfo(powerdevice_loadrate, <powerrate>)
  */
 void avm_cpu_wait_info(void);
 
@@ -346,9 +346,6 @@ struct _avm_pagefault {
 	atomic_t faultlink;
 	int faultlink_max;
 };
-/**
- * \private
- */
 extern DEFINE_PER_CPU(struct _avm_pagefault, avm_pagefault);
 
 /*!
@@ -383,17 +380,169 @@ static inline void avm_page_statistic_fault_put(void)
 	put_cpu();
 }
 
-/*!
+/**
+ * some lifetime tasklet-statistic
+ */
+struct _runtime_stat {
+	unsigned long start_time;
+	unsigned long count;
+	unsigned long max_runtime;
+	unsigned long long sum_runtime;
+	int vec_nr;
+	void *caller;
+};
+#define MAX_TASKLET_TRACE_FUNCS		10
+struct _softirq_stat {
+	unsigned int reset_flag;
+	unsigned long last_reset_jiffies;
+	struct _runtime_stat sum_softirq;
+	struct _runtime_stat softirq[NR_SOFTIRQS];
+	struct _runtime_stat func[MAX_TASKLET_TRACE_FUNCS];
+	unsigned int func_array_full;
+};
+
+#if defined(CONFIG_AVM_SOFTIRQ_STATISTIC)
+extern DEFINE_PER_CPU(struct _softirq_stat, avm_softirqstat);
+
+/**
+ */
+static void __avm_softirq_set_runtime(struct _runtime_stat *pts)
+{
+	unsigned long diff;
+
+	diff = avm_get_cycles() - pts->start_time;
+	pts->count++;
+	pts->sum_runtime += diff;
+	if (diff > pts->max_runtime) {
+		pts->max_runtime = diff;
+	}
+}
+
+/**
  * \brief
- * Callback für Temperatursensor
- * \param[in]  handle
- * \param[in]  context
- * \param[out] value Temperaturwert in 1/10 °C
+ * Hook for softirq.c
+ */
+static inline void avm_sum_softirq_enter(void)
+{
+	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
+
+	if (unlikely(pss->reset_flag)) {
+		memset(pss, 0, sizeof(*pss));
+		pss->last_reset_jiffies = jiffies;
+	}
+	pss->sum_softirq.start_time = avm_get_cycles();
+}
+
+/**
+ * \brief
+ * Hook for softirq.c
+ */
+static inline void avm_sum_softirq_leave(void)
+{
+	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
+
+	__avm_softirq_set_runtime(&pss->sum_softirq);
+}
+
+/**
+ * \brief
+ * Hook for softirq.c
  *
- * \retval Returnstatus 0: ok
+ * Enter softirq
+ *
+ * \param[in]  vec_nr
+ * \retval pts for avm_softirq_leave()
+ */
+static inline struct _runtime_stat *avm_softirq_enter(unsigned int vec_nr)
+{
+	struct _runtime_stat *pts = &(this_cpu_ptr(&avm_softirqstat)->softirq[vec_nr]);
+
+	pts->start_time = avm_get_cycles();
+	return pts;
+}
+
+/**
+ * \brief
+ * Hook for softirq.c
+ *
+ * Leave softirq
+ * \param[in]  pts  from avm_softirq_enter()
  *
  */
-typedef int (*TemperaturSensorReadTemperatureCallback_t)(void *handle, void *context, int *value);
+static inline void avm_softirq_leave(struct _runtime_stat *pts)
+{
+	__avm_softirq_set_runtime(pts);
+}
+
+/**
+ */
+static struct _runtime_stat *__avm_get_tasklet_func(struct _softirq_stat *pss, void *caller, int vec_nr)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(pss->func); i++) {
+		struct _runtime_stat *pts = &pss->func[i];
+
+		if (pts->caller == NULL) {
+			pts->caller = caller; /* new entry */
+			pts->vec_nr = vec_nr;
+			return pts;
+		}
+		if (pts->caller == caller) {
+			return pts;
+		}
+	}
+	return NULL;
+}
+
+/**
+ * \brief
+ * Hook for softirq.c
+ *
+ * Enter tasklet or hi_tasklet-function
+ * \param[in]  caller
+ * \param[in]  vec_nr
+ *
+ * \retval pts for avm_taskletfunc_leave()
+ */
+static inline struct _runtime_stat *avm_taskletfunc_enter(void *caller, int vec_nr)
+{
+	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
+	struct _runtime_stat *pfunc_stat = __avm_get_tasklet_func(pss, caller, vec_nr);
+
+	if (pfunc_stat) {
+		pfunc_stat->start_time = avm_get_cycles();
+	} else {
+		pss->func_array_full = 1;
+	}
+	return pfunc_stat;
+}
+
+/**
+ * \brief
+ * Hook for softirq.c
+ *
+ * Leave tasklet or hi_tasklet-function
+ * \param[in]  pts from avm_taskletfunc_enter()
+ *
+ */
+static inline void avm_taskletfunc_leave(struct _runtime_stat *pfunc_stat)
+{
+	if (pfunc_stat) {
+		__avm_softirq_set_runtime(pfunc_stat);
+	}
+}
+#else/*--- #if defined(CONFIG_AVM_SOFTIRQ_STATISTIC) ---*/
+static inline void avm_sum_softirq_enter(void) {}
+static inline void avm_sum_softirq_leave(void) {}
+
+static inline struct _runtime_stat *avm_softirq_enter(unsigned int vec_nr __maybe_unused) { return NULL; }
+static inline void avm_softirq_leave(struct _runtime_stat *pts __maybe_unused) {}
+
+static inline struct _runtime_stat *avm_taskletfunc_enter(void *caller __maybe_unused, int vec_nr __maybe_unused) { return NULL; }
+static inline void avm_taskletfunc_leave(struct _runtime_stat *pfunc_stat __maybe_unused) {}
+
+#endif /*--- #else ---*//*--- #if defined(CONFIG_AVM_SOFTIRQ_STATISTIC) ---*/
 
 /*!
  * \brief
@@ -426,209 +575,18 @@ void TemperaturSensorDeregister(void *handle);
  * \retval Returnstatus 0: ok sonst -errno
  */
 int TemperatureSensorGetCurrentTemp(int index, const char **name, int *value);
-
-#else /* CONFIG_AVM_POWER */
-static inline void avm_cpu_wait_start(void) { }
-static inline void avm_cpu_wait_info(void) { }
-static inline int avm_cpu_wait_end(void)
-{
-	return -ENODEV;
-}
+#else
+static void avm_cpu_wait_start(void) { }
+static void avm_cpu_wait_info(void) { }
+static int avm_cpu_wait_end(void) { return -ENODEV; }
 static inline void avm_page_statistic_fault_get(void) { }
 static inline void avm_page_statistic_fault_put(void) { }
-static inline void *TemperaturSensorRegister(const char *name __maybe_unused,
-					     void *callback __maybe_unused,
-					     void *context __maybe_unused)
-{
-	return NULL;
-}
-
-static inline void TemperaturSensorDeregister(void *handle) { }
-static inline int TemperatureSensorGetCurrentTemp(int index __maybe_unused, const char **name __maybe_unused,
-						  int *value __maybe_unused)
-{
-	return -ENODEV;
-}
+static void *TemperaturSensorRegister(const char *name,
+				      TemperaturSensorReadTemperatureCallback_t callback,
+				      void *context) { return NULL; }
+static void TemperaturSensorDeregister(void *handle) { }
+static int TemperatureSensorGetCurrentTemp(int index, const char **name,
+					   int *value) { return -ENODEV; }
 #endif /* CONFIG_AVM_POWER */
-
-#if defined(CONFIG_AVM_SOFTIRQ_STATISTIC)
-/**
- * \private
- * some lifetime tasklet-statistic
- */
-struct _runtime_stat {
-	unsigned long start_time;
-	unsigned long count;
-	unsigned long max_runtime;
-	unsigned long long sum_runtime;
-	unsigned short vec_nr;
-	unsigned short pending;
-	void *caller;
-};
-#define MAX_TASKLET_TRACE_FUNCS		10
-/**
- * \private
- * some lifetime tasklet-statistic
- */
-struct _softirq_stat {
-	unsigned int reset_flag;
-	unsigned long last_reset_jiffies;
-	struct _runtime_stat sum_softirq;
-	struct _runtime_stat softirq[NR_SOFTIRQS];
-	struct _runtime_stat func[MAX_TASKLET_TRACE_FUNCS];
-	unsigned int func_array_full;
-};
-/**
- * \private
- */
-extern DEFINE_PER_CPU(struct _softirq_stat, avm_softirqstat);
-
-/**
- * \private
- */
-static void __avm_softirq_set_runtime(struct _runtime_stat *pts)
-{
-	unsigned long diff;
-
-	diff = avm_get_cycles() - pts->start_time;
-	pts->count++;
-	pts->sum_runtime += diff;
-	if (diff > pts->max_runtime) {
-		pts->max_runtime = diff;
-	}
-}
-
-/**
- * \brief
- * Hook for kernel/softirq.c
- */
-static inline void avm_sum_softirq_enter(void)
-{
-	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
-
-	if (unlikely(pss->reset_flag)) {
-		memset(pss, 0, sizeof(*pss));
-		pss->last_reset_jiffies = jiffies;
-	}
-	pss->sum_softirq.start_time = avm_get_cycles();
-}
-
-/**
- * \brief
- * Hook for kernel/softirq.c
- */
-static inline void avm_sum_softirq_leave(void)
-{
-	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
-
-	__avm_softirq_set_runtime(&pss->sum_softirq);
-}
-
-/**
- * \brief
- * Hook for kernel/softirq.c
- *
- * Enter softirq
- *
- * \param[in]  vec_nr
- * \retval pts for avm_softirq_leave()
- */
-static inline struct _runtime_stat *avm_softirq_enter(unsigned int vec_nr)
-{
-	struct _runtime_stat *pts = &(this_cpu_ptr(&avm_softirqstat)->softirq[vec_nr]);
-
-	pts->start_time = avm_get_cycles();
-	pts->pending    = 1;
-	return pts;
-}
-
-/**
- * \brief
- * Hook for softirq.c
- *
- * Leave softirq
- * \param[in]  pts  from avm_softirq_enter()
- *
- */
-static inline void avm_softirq_leave(struct _runtime_stat *pts)
-{
-	__avm_softirq_set_runtime(pts);
-	pts->pending    = 0;
-}
-
-/**
- * \private
- */
-static struct _runtime_stat *__avm_get_tasklet_func(struct _softirq_stat *pss, void *caller, unsigned short vec_nr)
-{
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(pss->func); i++) {
-		struct _runtime_stat *pts = &pss->func[i];
-
-		if (pts->caller == NULL) {
-			pts->caller = caller; /* new entry */
-			pts->vec_nr = vec_nr;
-			return pts;
-		}
-		if (pts->caller == caller) {
-			return pts;
-		}
-	}
-	return NULL;
-}
-
-/**
- * \brief
- * Hook for kernel/softirq.c
- *
- * Enter tasklet or hi_tasklet-function
- * \param[in]  caller
- * \param[in]  vec_nr
- *
- * \retval pts for avm_taskletfunc_leave()
- */
-static inline struct _runtime_stat *avm_taskletfunc_enter(void *caller, int vec_nr)
-{
-	struct _softirq_stat *pss = this_cpu_ptr(&avm_softirqstat);
-	struct _runtime_stat *pfunc_stat = __avm_get_tasklet_func(pss, caller, (unsigned short)vec_nr);
-
-	if (pfunc_stat) {
-		pfunc_stat->start_time = avm_get_cycles();
-		pfunc_stat->pending = 1;
-	} else {
-		pss->func_array_full = 1;
-	}
-	return pfunc_stat;
-}
-
-/**
- * \brief
- * Hook for kernel/softirq.c
- *
- * Leave tasklet or hi_tasklet-function
- * \param[in]  pfunc_stat from avm_taskletfunc_enter()
- *
- */
-static inline void avm_taskletfunc_leave(struct _runtime_stat *pfunc_stat)
-{
-	if (pfunc_stat) {
-		__avm_softirq_set_runtime(pfunc_stat);
-		pfunc_stat->pending = 0;
-	}
-}
-#else/* CONFIG_AVM_SOFTIRQ_STATISTIC */
-struct _runtime_stat;
-
-static inline void avm_sum_softirq_enter(void) {}
-static inline void avm_sum_softirq_leave(void) {}
-
-static inline struct _runtime_stat *avm_softirq_enter(unsigned int vec_nr __maybe_unused) { return NULL; }
-static inline void avm_softirq_leave(struct _runtime_stat *pts __maybe_unused) {}
-
-static inline struct _runtime_stat *avm_taskletfunc_enter(void *caller __maybe_unused, int vec_nr __maybe_unused) { return NULL; }
-static inline void avm_taskletfunc_leave(struct _runtime_stat *pfunc_stat __maybe_unused) {}
-
-#endif /* CONFIG_AVM_SOFTIRQ_STATISTIC */
 
 #endif/*--- #ifndef __linux_avm_power_h__ ---*/

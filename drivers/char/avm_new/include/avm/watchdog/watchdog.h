@@ -8,16 +8,17 @@
 
 #if defined(CONFIG_GRX5) || defined(CONFIG_MACH_PUMA7)
 #define WDT_DEFAULT_TIME 2
-#elif defined(CONFIG_LANTIQ) ||                                                \
+#elif defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) ||                  \
 	defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX)
 #define WDT_DEFAULT_TIME 5
-#elif defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7) ||              \
+#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) ||              \
+	defined(CONFIG_MACH_PUMA7) || \
 	defined(CONFIG_X86) || defined(CONFIG_MACH_BCM963138) ||               \
 	defined(CONFIG_BCM963178) || defined(CONFIG_ARCH_AVALANCHE)
 #define WDT_DEFAULT_TIME 10
-#else
+#else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #define WDT_DEFAULT_TIME 20
-#endif
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 struct _ar7wdt_command_queue {
 	unsigned int rd, wr;

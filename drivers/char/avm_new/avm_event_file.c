@@ -30,8 +30,24 @@
 #include "avm_dist_event/endian.h"
 #include "avm_dist_event/avm_event_gen_types.h"
 
+/**
+ *  2.6 Kernel H-Files
+ */
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
 #include <linux/cdev.h>
 #include <asm/mach_avm.h>
+#endif
+
+#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
+#define AVM_EVENT_UDEV
+#endif /*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 19) ---*/
+
+/**
+ *  2.4 Kernel H-Files
+ */
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+#include <asm/smplock.h>
+#endif
 
 /**
  */
@@ -66,7 +82,9 @@ static void dump_data(const char *prefix, const unsigned char *data,
 struct _avm_event avm_event;
 struct semaphore avm_event_sema;
 
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
 DEFINE_SPINLOCK(avm_event_lock);
+#endif /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 
 /**
  */
@@ -85,10 +103,16 @@ struct file_operations avm_event_fops = {
  */
 int __init avm_event_init(void)
 {
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
 	int reason;
 
 	DBG_TRC("%s: register_chrdev_region()\n", __func__);
+#if (defined(AVM_EVENT_UDEV))
 	reason = alloc_chrdev_region(&avm_event.device, 0, 1, "avm_event");
+#else /*--- #if defined(AVM_EVENT_UDEV) ---*/
+	avm_event.device = MKDEV(AVM_EVENT_MAJOR, 0);
+	reason = register_chrdev_region(avm_event.device, 1, "avm_event");
+#endif
 	if (reason) {
 		DBG_ERR("%s: register_chrdev_region failed: reason %d!\n",
 			__func__, reason);
@@ -106,21 +130,50 @@ int __init avm_event_init(void)
 	avm_event.cdev->ops = &avm_event_fops;
 	kobject_set_name(&(avm_event.cdev->kobj), "avm_event");
 	spin_lock_init(&avm_event_lock);
+#else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+	DBG_TRC("%s: register_chrdev()\n", __func__);
+	avm_event.major = register_chrdev(0 /*--- dynamic major ---*/,
+					  "avm_event", &avm_event_fops);
+	if (avm_event.major < 1) {
+		DBG_ERR("%s: register_chrdrv failed: reason %d\n", __func__,
+			avm_event.major);
+		return -ERESTARTSYS;
+	}
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 	sema_init(&avm_event_sema, 1);
 
 	avm_event_init2(512 /* max_items */, 512 /* max_datas */);
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0)
 	if (cdev_add(avm_event.cdev, avm_event.device, 1)) {
 		kobject_put(&avm_event.cdev->kobj);
 		unregister_chrdev_region(avm_event.device, 1);
 		DBG_ERR("%s: cdev_add failed!\n", __func__);
 		return -ERESTARTSYS;
 	}
+#if defined(AVM_EVENT_UDEV)
 	/*--- Geraetedatei anlegen: ---*/
 	avm_event.osclass = class_create(THIS_MODULE, "avm_event");
 	device_create(avm_event.osclass, NULL, 1, NULL, "%s%d", "avm_event", 0);
+#endif /*--- #if defined(AVM_EVENT_UDEV) ---*/
+#else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 0) ---*/
+	avm_event.minor = 0;
+	avm_event.devfs_handle =
+		devfs_register(NULL, "avm_event", DEVFS_FL_DEFAULT,
+			       avm_event.major, avm_event.minor,
+			       S_IFCHR | S_IRUGO | S_IWUSR, &avm_event_fops,
+			       NULL);
 
+	DBG_TRC("%s: major %d (success)\n", __func__, avm_event.major);
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+#if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) &&                         \
+	defined(CONFIG_AVM_PUSH_BUTTON)
+	avm_event_push_button_init();
+#endif /*--- #if (LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 0)) && defined(CONFIG_AVM_PUSH_BUTTON) ---*/
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32)
 	avm_event_proc_init();
+#endif /*--- #if LINUX_VERSION_CODE == KERNEL_VERSION(2, 6, 32) ---*/
 	return 0;
 }
 
@@ -136,11 +189,19 @@ void avm_event_cleanup(void)
 	avm_event_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 	avm_event_deinit2();
+#if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE
+#if defined(AVM_EVENT_UDEV)
 	device_destroy(avm_event.osclass, 1);
 	class_destroy(avm_event.osclass);
+#endif /*--- #if defined(AVM_EVENT_UDEV) ---*/
 	cdev_del(avm_event.cdev); /* Delete char device */
 	avm_event_deinit2();
 	unregister_chrdev_region(avm_event.device, 1);
+#else /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
+	if (avm_event.devfs_handle)
+		devfs_unregister(avm_event.devfs_handle);
+	devfs_unregister_chrdev(avm_event.major, "avm_event");
+#endif /*--- #else ---*/ /*--- #if KERNEL_VERSION(2, 6, 0) < LINUX_VERSION_CODE ---*/
 }
 
 /*--- module_exit(avm_event_cleanup); ---*/
@@ -202,6 +263,9 @@ static int avm_event_open(struct inode *inode, struct file *filp)
 	open_data->pf_owner = &(filp->f_owner);
 	filp->private_data = (void *)open_data;
 
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+	MOD_INC_USE_COUNT;
+#endif
 	up(&avm_event_sema);
 	DBG_TRC("%s: open success flags=0x%x\n", __func__, filp->f_flags);
 	return 0;
@@ -241,6 +305,9 @@ static int avm_event_close(struct inode *inode, struct file *filp)
 		kfree(filp->private_data);
 		filp->private_data = NULL;
 	}
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+	MOD_DEC_USE_COUNT;
+#endif
 	up(&avm_event_sema);
 	return 0;
 }
@@ -479,3 +546,7 @@ avm_event_read_retry:
 	up(&avm_event_sema);
 	return copy_length;
 }
+
+#if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE
+EXPORT_NO_SYMBOLS;
+#endif /*--- #if KERNEL_VERSION(2, 6, 0) > LINUX_VERSION_CODE ---*/

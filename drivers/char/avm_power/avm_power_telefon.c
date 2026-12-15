@@ -17,8 +17,8 @@
 
 #include "avm_power.h"
 #if defined(CONFIG_AVM_PA)
-#if __has_include(<avm/pa/avm_pa.h>)
-#include <avm/pa/avm_pa.h>
+#if __has_include(<avm/pa/pa.h>)
+#include <avm/pa/pa.h>
 #else
 #include <linux/avm_pa.h>
 #endif

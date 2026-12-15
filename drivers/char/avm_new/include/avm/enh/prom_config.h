@@ -33,74 +33,6 @@ enum avm_prom_config_type {
 	AVM_PROM_NUM_TYPES
 };
 
-extern const char *const avm_prom_config_type_name[AVM_PROM_NUM_TYPES];
-
-struct avm_prom_config_device;
-struct avm_prom_mtd_device;
-struct avm_prom_block_device;
-
-/**
- * Set the prom config storage device.
- *
- * @param prom_dev	The device
- * @return 0 on success
- */
-extern int avm_prom_config_add_device(struct avm_prom_config_device *prom_dev);
-
-/**
- * Set an mtd device as the prom config storage device.
- *
- * @param prom_mtd	The prom mtd device
- * @return 0 on success
- */
-extern int avm_prom_config_add_mtd_device(struct avm_prom_mtd_device *prom_mtd);
-
-/**
- * Set a block device as the prom config storage device.
- *
- * @param prom_bdev	The prom block device
- * @return 0 on success
- */
-extern int avm_prom_config_add_blkdev(struct avm_prom_block_device *prom_bdev);
-
-struct avm_prom_config_device_ops {
-	ssize_t (*read)(struct avm_prom_config_device *prom_dev,
-			loff_t offset, void *buf, size_t len);
-	loff_t (*lba_to_ofs)(struct avm_prom_config_device *prom_dev, u32 lba);
-};
-
-struct avm_prom_config_loc {
-	u32	offset;
-	u32	len;
-	u32	align_at;
-};
-
-struct avm_prom_config_device {
-	const struct avm_prom_config_device_ops *ops;
-	struct avm_prom_config_loc loc;
-};
-
-struct avm_prom_mtd_device {
-	struct avm_prom_config_device prom_dev;
-	struct mtd_info *mtd;
-};
-
-struct avm_prom_block_device {
-	struct avm_prom_config_device prom_dev;
-	struct block_device *bdev;
-};
-
-/**
- * Raw reading of the config storage device.
- *
- * @param offset	The offset to read from.
- * @param buf		The buffer to read into.
- * @param len		The number of bytes to read.
- * @return		The number of bytes read if successful,
- *			else a negative error code
- */
-extern ssize_t avm_prom_raw_read_config(loff_t offset, void *buf, size_t len);
-
 /**
  * Load one config entry header at the specified offset.
  *
@@ -111,12 +43,14 @@ extern ssize_t avm_prom_raw_read_config(loff_t offset, void *buf, size_t len);
 extern int avm_prom_load_config_entry(loff_t offset);
 
 /**
- * Load all config entries.
+ * Load multiple config entries at the specified offset.
  *
  * @note This only loads meta data and creates procfs files for the entries.
+ * @param offset Offset into the mtd/block device
+ * @param len Len of the config area
  * @return 0 on success
  */
-extern int avm_prom_load_config_entries(void);
+extern int avm_prom_load_config_entries(loff_t offset, size_t len);
 
 /**
  * Checks if a config with the given type is available.
