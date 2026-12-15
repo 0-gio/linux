@@ -19,7 +19,6 @@
 #include <asm/page.h>
 #include <asm/cacheasm.h>
 
-#include <linux/init.h>
 #include <linux/linkage.h>
 
 /*
@@ -46,7 +45,7 @@
 	 * instruction.
 	 */
 
-	__HEAD
+	.section .head.text, "ax"
 	.globl _start
 _start:	_j	2f
 	.align	4
@@ -54,7 +53,7 @@ _start:	_j	2f
 2:	l32r	a0, 1b
 	jx	a0
 
-	.section .init.text, "ax"
+	.text
 	.align 4
 _startup:
 
@@ -235,10 +234,9 @@ should_never_return:
  * BSS section
  */
 	
-__PAGE_ALIGNED_BSS
-#ifdef CONFIG_MMU
+.section ".bss.page_aligned", "w"
 ENTRY(swapper_pg_dir)
 	.fill	PAGE_SIZE, 1, 0
-#endif
 ENTRY(empty_zero_page)
 	.fill	PAGE_SIZE, 1, 0
+

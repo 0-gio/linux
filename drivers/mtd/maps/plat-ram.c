@@ -173,11 +173,11 @@ static int platram_probe(struct platform_device *pdev)
 		(unsigned long long)res->start);
 
 	/* setup map parameters */
+    /*--- printk("[%s] map.name %s res.start 0x%x res.end 0x%x\n", __FUNCTION__, pdata->mapname, res->start, res->end); ---*/
 
 	info->map.phys = res->start;
-	info->map.size = resource_size(res);
-	info->map.name = pdata->mapname != NULL ?
-			(char *)pdata->mapname : (char *)pdev->name;
+	info->map.size = (res->end - res->start) + 1;
+	info->map.name = pdata->mapname != NULL ? (char *)pdata->mapname : (char *)pdev->name;
 	info->map.bankwidth = pdata->bankwidth;
 
 	/* register our usage of the memory area */
@@ -210,12 +210,14 @@ static int platram_probe(struct platform_device *pdev)
 	if (pdata->map_probes) {
 		const char **map_probes = pdata->map_probes;
 
-		for ( ; !info->mtd && *map_probes; map_probes++)
+		for ( ; !info->mtd && *map_probes; map_probes++) {
 			info->mtd = do_map_probe(*map_probes , &info->map);
+        }
 	}
 	/* fallback to map_ram */
-	else
+	else {
 		info->mtd = do_map_probe("map_ram", &info->map);
+    }
 
 	if (info->mtd == NULL) {
 		dev_err(&pdev->dev, "failed to probe for map_ram\n");
@@ -224,7 +226,6 @@ static int platram_probe(struct platform_device *pdev)
 	}
 
 	info->mtd->owner = THIS_MODULE;
-	info->mtd->dev.parent = &pdev->dev;
 
 	platram_setrw(info, PLATRAM_RW);
 

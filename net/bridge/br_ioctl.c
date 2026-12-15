@@ -10,6 +10,24 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
+/*----------------------------------------------------------------------------
+// Copyright 2007, Texas Instruments Incorporated
+//
+// This program has been modified from its original operation by Texas Instruments
+// to do the following:
+//
+// 1. HIL Event generation to support TI Packet Processor
+//
+// THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
+// "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
+// OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+// TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
+// PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
+// DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
+// COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
+//
+// These changes are covered as per original license
+//-----------------------------------------------------------------------------*/
 
 #include <linux/capability.h>
 #include <linux/kernel.h>
@@ -18,6 +36,7 @@
 #include <linux/times.h>
 #include <net/net_namespace.h>
 #include <asm/uaccess.h>
+#include <linux/ti_hil.h>
 #include "br_private.h"
 
 /* called with RTNL */
@@ -96,7 +115,10 @@ static int add_del_if(struct net_bridge *br, int ifindex, int isadd)
 	if (isadd)
 		ret = br_add_if(br, dev);
 	else
+    {
 		ret = br_del_if(br, dev);
+        ti_hil_pp_event (TI_BRIDGE_PORT_DELETE, (void *)dev);
+    }
 
 	dev_put(dev);
 	return ret;

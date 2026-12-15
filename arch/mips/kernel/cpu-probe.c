@@ -14,7 +14,6 @@
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/ptrace.h>
-#include <linux/smp.h>
 #include <linux/stddef.h>
 
 #include <asm/bugs.h>
@@ -23,7 +22,11 @@
 #include <asm/mipsregs.h>
 #include <asm/system.h>
 #include <asm/watch.h>
-#include <asm/spram.h>
+
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+#include <adi6843.h>
+#endif
+
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
  * the implementation of the "wait" feature differs between CPU families. This
@@ -31,7 +34,7 @@
  * The wait instruction stops the pipeline and reduces the power consumption of
  * the CPU very much.
  */
-void (*cpu_wait)(void);
+void (*cpu_wait)(void) = NULL;
 
 static void r3081_wait(void)
 {
@@ -91,13 +94,13 @@ static void rm7k_wait_irqoff(void)
 	local_irq_enable();
 }
 
-/*
- * The Au1xxx wait is available only if using 32khz counter or
- * external timer source, but specifically not CP0 Counter.
- * alchemy/common/time.c may override cpu_wait!
- */
+/* The Au1xxx wait is available only if using 32khz counter or
+ * external timer source, but specifically not CP0 Counter. */
+int allow_au1k_wait;
+
 static void au1k_wait(void)
 {
+	/* using the wait instruction makes CP0 counter unusable */
 	__asm__("	.set	mips3			\n"
 		"	cache	0x14, 0(%0)		\n"
 		"	cache	0x14, 32(%0)		\n"
@@ -112,7 +115,7 @@ static void au1k_wait(void)
 		: : "r" (au1k_wait));
 }
 
-static int __initdata nowait;
+static int __initdata nowait = 0;
 
 static int __init wait_disable(char *s)
 {
@@ -147,7 +150,6 @@ void __init check_wait(void)
 	case CPU_R4650:
 	case CPU_R4700:
 	case CPU_R5000:
-	case CPU_R5500:
 	case CPU_NEVADA:
 	case CPU_4KC:
 	case CPU_4KEC:
@@ -156,10 +158,6 @@ void __init check_wait(void)
 	case CPU_25KF:
 	case CPU_PR4450:
 	case CPU_BCM3302:
-	case CPU_BCM6338:
-	case CPU_BCM6348:
-	case CPU_BCM6358:
-	case CPU_CAVIUM_OCTEON:
 		cpu_wait = r4k_wait;
 		break;
 
@@ -170,9 +168,14 @@ void __init check_wait(void)
 	case CPU_24K:
 	case CPU_34K:
 	case CPU_1004K:
-		cpu_wait = r4k_wait;
-		if (read_c0_config7() & MIPS_CONF7_WII)
-			cpu_wait = r4k_wait_irqoff;
+        if(cpu_wait == NULL) {
+            if (read_c0_config7() & MIPS_CONF7_WII)
+                cpu_wait = r4k_wait_irqoff;
+            else
+                cpu_wait = r4k_wait;
+        } else {
+            printk(KERN_ERR "[%s] cpu_wait already set up %pF\n", __FUNCTION__, cpu_wait);
+        }
 		break;
 
 	case CPU_74K:
@@ -184,8 +187,15 @@ void __init check_wait(void)
 	case CPU_TX49XX:
 		cpu_wait = r4k_wait_irqoff;
 		break;
-	case CPU_ALCHEMY:
-		cpu_wait = au1k_wait;
+	case CPU_AU1000:
+	case CPU_AU1100:
+	case CPU_AU1500:
+	case CPU_AU1550:
+	case CPU_AU1200:
+	case CPU_AU1210:
+	case CPU_AU1250:
+		if (allow_au1k_wait)
+			cpu_wait = au1k_wait;
 		break;
 	case CPU_20KC:
 		/*
@@ -580,6 +590,17 @@ static inline void cpu_probe_legacy(struct cpuinfo_mips *c, unsigned int cpu)
 			     MIPS_CPU_32FPR;
 		c->tlbsize = 64;
 		break;
+#ifdef CONFIG_MACH_FUSIV_MIPS1
+	case PRID_IMP_FUSIV_MIPS1:
+		/* CPU ID for Fusiv MIPS1 Lexra */ 
+		c->processor_id = (FUSIV_PRID << 16 )| PRID_IMP_FUSIV_MIPS1;
+		__cpu_name[cpu] = "Fusiv MIPS1";
+		c->cputype = CPU_R3000;
+		c->isa_level = MIPS_CPU_ISA_I;
+		c->options = MIPS_CPU_TLB;
+		c->tlbsize = 64;
+		break;
+#endif
 	}
 }
 
@@ -711,6 +732,12 @@ static void __cpuinit decode_configs(struct cpuinfo_mips *c)
 	mips_probe_watch_registers(c);
 }
 
+#ifdef CONFIG_CPU_MIPSR2
+extern void spram_config(void);
+#else
+static inline void spram_config(void) {}
+#endif
+
 static inline void cpu_probe_mips(struct cpuinfo_mips *c, unsigned int cpu)
 {
 	decode_configs(c);
@@ -772,30 +799,37 @@ static inline void cpu_probe_alchemy(struct cpuinfo_mips *c, unsigned int cpu)
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_AU1_REV1:
 	case PRID_IMP_AU1_REV2:
-		c->cputype = CPU_ALCHEMY;
 		switch ((c->processor_id >> 24) & 0xff) {
 		case 0:
+			c->cputype = CPU_AU1000;
 			__cpu_name[cpu] = "Au1000";
 			break;
 		case 1:
+			c->cputype = CPU_AU1500;
 			__cpu_name[cpu] = "Au1500";
 			break;
 		case 2:
+			c->cputype = CPU_AU1100;
 			__cpu_name[cpu] = "Au1100";
 			break;
 		case 3:
+			c->cputype = CPU_AU1550;
 			__cpu_name[cpu] = "Au1550";
 			break;
 		case 4:
+			c->cputype = CPU_AU1200;
 			__cpu_name[cpu] = "Au1200";
-			if ((c->processor_id & 0xff) == 2)
+			if ((c->processor_id & 0xff) == 2) {
+				c->cputype = CPU_AU1250;
 				__cpu_name[cpu] = "Au1250";
+			}
 			break;
 		case 5:
+			c->cputype = CPU_AU1210;
 			__cpu_name[cpu] = "Au1210";
 			break;
 		default:
-			__cpu_name[cpu] = "Au1xxx";
+			panic("Unknown Au Core!");
 			break;
 		}
 		break;
@@ -851,53 +885,12 @@ static inline void cpu_probe_broadcom(struct cpuinfo_mips *c, unsigned int cpu)
 	decode_configs(c);
 	switch (c->processor_id & 0xff00) {
 	case PRID_IMP_BCM3302:
-	 /* same as PRID_IMP_BCM6338 */
 		c->cputype = CPU_BCM3302;
 		__cpu_name[cpu] = "Broadcom BCM3302";
 		break;
 	case PRID_IMP_BCM4710:
 		c->cputype = CPU_BCM4710;
 		__cpu_name[cpu] = "Broadcom BCM4710";
-		break;
-	case PRID_IMP_BCM6345:
-		c->cputype = CPU_BCM6345;
-		__cpu_name[cpu] = "Broadcom BCM6345";
-		break;
-	case PRID_IMP_BCM6348:
-		c->cputype = CPU_BCM6348;
-		__cpu_name[cpu] = "Broadcom BCM6348";
-		break;
-	case PRID_IMP_BCM4350:
-		switch (c->processor_id & 0xf0) {
-		case PRID_REV_BCM6358:
-			c->cputype = CPU_BCM6358;
-			__cpu_name[cpu] = "Broadcom BCM6358";
-			break;
-		default:
-			c->cputype = CPU_UNKNOWN;
-			break;
-		}
-		break;
-	}
-}
-
-static inline void cpu_probe_cavium(struct cpuinfo_mips *c, unsigned int cpu)
-{
-	decode_configs(c);
-	switch (c->processor_id & 0xff00) {
-	case PRID_IMP_CAVIUM_CN38XX:
-	case PRID_IMP_CAVIUM_CN31XX:
-	case PRID_IMP_CAVIUM_CN30XX:
-	case PRID_IMP_CAVIUM_CN58XX:
-	case PRID_IMP_CAVIUM_CN56XX:
-	case PRID_IMP_CAVIUM_CN50XX:
-	case PRID_IMP_CAVIUM_CN52XX:
-		c->cputype = CPU_CAVIUM_OCTEON;
-		__cpu_name[cpu] = "Cavium Octeon";
-		break;
-	default:
-		printk(KERN_INFO "Unknown Octeon chip!\n");
-		c->cputype = CPU_UNKNOWN;
 		break;
 	}
 }
@@ -935,9 +928,6 @@ __cpuinit void cpu_probe(void)
 		break;
 	case PRID_COMP_NXP:
 		cpu_probe_nxp(c, cpu);
-		break;
-	case PRID_COMP_CAVIUM:
-		cpu_probe_cavium(c, cpu);
 		break;
 	}
 

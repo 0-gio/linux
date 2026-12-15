@@ -1,8 +1,6 @@
 #ifndef __LINUX_PKT_SCHED_H
 #define __LINUX_PKT_SCHED_H
 
-#include <linux/types.h>
-
 /* Logical priority bands not depending on specific packet scheduler.
    Every scheduler will map them to real traffic classes, if it has
    no more precise mechanism to classify packets.
@@ -502,20 +500,32 @@ struct tc_netem_corrupt
 
 #define NETEM_DIST_SCALE	8192
 
-/* DRR */
+/* LLQ section */
 
-enum
-{
-	TCA_DRR_UNSPEC,
-	TCA_DRR_QUANTUM,
-	__TCA_DRR_MAX
+enum {
+	TCA_LLQ_UNSPEC,
+	TCA_LLQ_OPTIONS,
+	__TCA_LLQ_MAX,
 };
 
-#define TCA_DRR_MAX	(__TCA_DRR_MAX - 1)
+#define TCA_LLQ_MAX	(__TCA_LLQ_MAX - 1)
 
-struct tc_drr_stats
-{
-	__u32	deficit;
+struct tc_llq_copt {
+	__u8 priority;
+	__u8 weight;
+};
+
+struct tc_llq_cinfo {
+	__u8 priority;
+	__u8 weight;
+    long deficit;
+	long quantum;
+};
+
+struct tc_llq_qopt {
+	__s32			       maxq; /* biggest possible quantum in classes */
+	__s32			       minq; /* smallest possible quantum in classes */ 
+	__u32		           defaultclass;
 };
 
 #endif

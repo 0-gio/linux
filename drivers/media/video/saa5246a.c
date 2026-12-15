@@ -15,7 +15,7 @@
  * <richard.guenther@student.uni-tuebingen.de>
  *
  * with changes by
- * Alan Cox <alan@lxorguk.ukuu.org.uk>
+ * Alan Cox <Alan.Cox@linux.org>
  *
  * and
  *
@@ -43,13 +43,13 @@
 #include <linux/mm.h>
 #include <linux/init.h>
 #include <linux/i2c.h>
+#include <linux/smp_lock.h>
 #include <linux/mutex.h>
 #include <linux/videotext.h>
-#include <linux/videodev2.h>
-#include <media/v4l2-device.h>
-#include <media/v4l2-chip-ident.h>
+#include <linux/videodev.h>
+#include <media/v4l2-common.h>
 #include <media/v4l2-ioctl.h>
-#include <media/v4l2-i2c-drv.h>
+#include <media/v4l2-i2c-drv-legacy.h>
 
 MODULE_AUTHOR("Michael Geng <linux@MichaelGeng.de>");
 MODULE_DESCRIPTION("Philips SAA5246A, SAA5281 Teletext decoder driver");
@@ -388,18 +388,12 @@ MODULE_LICENSE("GPL");
 
 struct saa5246a_device
 {
-	struct v4l2_subdev sd;
-	struct video_device *vdev;
 	u8     pgbuf[NUM_DAUS][VTX_VIRTUALSIZE];
 	int    is_searching[NUM_DAUS];
+	struct i2c_client *client;
 	unsigned long in_use;
 	struct mutex lock;
 };
-
-static inline struct saa5246a_device *to_dev(struct v4l2_subdev *sd)
-{
-	return container_of(sd, struct saa5246a_device, sd);
-}
 
 static struct video_device saa_template;	/* Declared near bottom */
 
@@ -409,13 +403,12 @@ static struct video_device saa_template;	/* Declared near bottom */
 
 static int i2c_sendbuf(struct saa5246a_device *t, int reg, int count, u8 *data)
 {
-	struct i2c_client *client = v4l2_get_subdevdata(&t->sd);
 	char buf[64];
 
 	buf[0] = reg;
 	memcpy(buf+1, data, count);
 
-	if (i2c_master_send(client, buf, count + 1) == count + 1)
+	if(i2c_master_send(t->client, buf, count+1)==count+1)
 		return 0;
 	return -1;
 }
@@ -443,9 +436,7 @@ static int i2c_senddata(struct saa5246a_device *t, ...)
  */
 static int i2c_getdata(struct saa5246a_device *t, int count, u8 *buf)
 {
-	struct i2c_client *client = v4l2_get_subdevdata(&t->sd);
-
-	if (i2c_master_recv(client, buf, count) != count)
+	if(i2c_master_recv(t->client, buf, count)!=count)
 		return -1;
 	return 0;
 }
@@ -813,7 +804,8 @@ static inline int saa5246a_stop_dau(struct saa5246a_device *t,
  *
  *  Returns 0 if successful
  */
-static long do_saa5246a_ioctl(struct file *file, unsigned int cmd, void *arg)
+static int do_saa5246a_ioctl(struct inode *inode, struct file *file,
+			    unsigned int cmd, void *arg)
 {
 	struct saa5246a_device *t = video_drvdata(file);
 
@@ -953,22 +945,25 @@ static inline unsigned int vtx_fix_command(unsigned int cmd)
 /*
  *	Handle the locking
  */
-static long saa5246a_ioctl(struct file *file,
+static int saa5246a_ioctl(struct inode *inode, struct file *file,
 			 unsigned int cmd, unsigned long arg)
 {
 	struct saa5246a_device *t = video_drvdata(file);
-	long err;
+	int err;
 
 	cmd = vtx_fix_command(cmd);
 	mutex_lock(&t->lock);
-	err = video_usercopy(file, cmd, arg, do_saa5246a_ioctl);
+	err = video_usercopy(inode, file, cmd, arg, do_saa5246a_ioctl);
 	mutex_unlock(&t->lock);
 	return err;
 }
 
-static int saa5246a_open(struct file *file)
+static int saa5246a_open(struct inode *inode, struct file *file)
 {
 	struct saa5246a_device *t = video_drvdata(file);
+
+	if (t->client == NULL)
+		return -ENODEV;
 
 	if (test_and_set_bit(0, &t->in_use))
 		return -EBUSY;
@@ -1005,7 +1000,7 @@ static int saa5246a_open(struct file *file)
 	return 0;
 }
 
-static int saa5246a_release(struct file *file)
+static int saa5246a_release(struct inode *inode, struct file *file)
 {
 	struct saa5246a_device *t = video_drvdata(file);
 
@@ -1024,11 +1019,12 @@ static int saa5246a_release(struct file *file)
 	return 0;
 }
 
-static const struct v4l2_file_operations saa_fops = {
+static const struct file_operations saa_fops = {
 	.owner	 = THIS_MODULE,
 	.open	 = saa5246a_open,
 	.release = saa5246a_release,
 	.ioctl	 = saa5246a_ioctl,
+	.llseek	 = no_llseek,
 };
 
 static struct video_device saa_template =
@@ -1039,29 +1035,18 @@ static struct video_device saa_template =
 	.minor    = -1,
 };
 
-static int saa5246a_g_chip_ident(struct v4l2_subdev *sd, struct v4l2_dbg_chip_ident *chip)
-{
-	struct i2c_client *client = v4l2_get_subdevdata(sd);
+/* Addresses to scan */
+static unsigned short normal_i2c[] = { 0x22 >> 1, I2C_CLIENT_END };
 
-	return v4l2_chip_ident_i2c_client(client, chip, V4L2_IDENT_SAA5246A, 0);
-}
-
-static const struct v4l2_subdev_core_ops saa5246a_core_ops = {
-	.g_chip_ident = saa5246a_g_chip_ident,
-};
-
-static const struct v4l2_subdev_ops saa5246a_ops = {
-	.core = &saa5246a_core_ops,
-};
-
+I2C_CLIENT_INSMOD;
 
 static int saa5246a_probe(struct i2c_client *client,
 			const struct i2c_device_id *id)
 {
 	int pgbuf;
 	int err;
+	struct video_device *vd;
 	struct saa5246a_device *t;
-	struct v4l2_subdev *sd;
 
 	v4l_info(client, "chip found @ 0x%x (%s)\n",
 			client->addr << 1, client->adapter->name);
@@ -1070,42 +1055,40 @@ static int saa5246a_probe(struct i2c_client *client,
 	t = kzalloc(sizeof(*t), GFP_KERNEL);
 	if (t == NULL)
 		return -ENOMEM;
-	sd = &t->sd;
-	v4l2_i2c_subdev_init(sd, client, &saa5246a_ops);
 	mutex_init(&t->lock);
 
 	/* Now create a video4linux device */
-	t->vdev = video_device_alloc();
-	if (t->vdev == NULL) {
+	vd = video_device_alloc();
+	if (vd == NULL) {
 		kfree(t);
 		return -ENOMEM;
 	}
-	memcpy(t->vdev, &saa_template, sizeof(*t->vdev));
+	i2c_set_clientdata(client, vd);
+	memcpy(vd, &saa_template, sizeof(*vd));
 
 	for (pgbuf = 0; pgbuf < NUM_DAUS; pgbuf++) {
 		memset(t->pgbuf[pgbuf], ' ', sizeof(t->pgbuf[0]));
 		t->is_searching[pgbuf] = false;
 	}
-	video_set_drvdata(t->vdev, t);
+	video_set_drvdata(vd, t);
 
 	/* Register it */
-	err = video_register_device(t->vdev, VFL_TYPE_VTX, -1);
+	err = video_register_device(vd, VFL_TYPE_VTX, -1);
 	if (err < 0) {
-		video_device_release(t->vdev);
 		kfree(t);
+		video_device_release(vd);
 		return err;
 	}
+	t->client = client;
 	return 0;
 }
 
 static int saa5246a_remove(struct i2c_client *client)
 {
-	struct v4l2_subdev *sd = i2c_get_clientdata(client);
-	struct saa5246a_device *t = to_dev(sd);
+	struct video_device *vd = i2c_get_clientdata(client);
 
-	video_unregister_device(t->vdev);
-	v4l2_device_unregister_subdev(sd);
-	kfree(t);
+	video_unregister_device(vd);
+	kfree(video_get_drvdata(vd));
 	return 0;
 }
 
@@ -1117,6 +1100,7 @@ MODULE_DEVICE_TABLE(i2c, saa5246a_id);
 
 static struct v4l2_i2c_driver_data v4l2_i2c_data = {
 	.name = "saa5246a",
+	.driverid = I2C_DRIVERID_SAA5249,
 	.probe = saa5246a_probe,
 	.remove = saa5246a_remove,
 	.id_table = saa5246a_id,

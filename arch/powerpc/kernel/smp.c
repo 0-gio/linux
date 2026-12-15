@@ -57,19 +57,23 @@
 #define DBG(fmt...)
 #endif
 
+int smp_hw_index[NR_CPUS];
 struct thread_info *secondary_ti;
 
+cpumask_t cpu_possible_map = CPU_MASK_NONE;
+cpumask_t cpu_online_map = CPU_MASK_NONE;
 DEFINE_PER_CPU(cpumask_t, cpu_sibling_map) = CPU_MASK_NONE;
 DEFINE_PER_CPU(cpumask_t, cpu_core_map) = CPU_MASK_NONE;
 
+EXPORT_SYMBOL(cpu_online_map);
+EXPORT_SYMBOL(cpu_possible_map);
 EXPORT_PER_CPU_SYMBOL(cpu_sibling_map);
 EXPORT_PER_CPU_SYMBOL(cpu_core_map);
 
 /* SMP operations for this machine */
 struct smp_ops_t *smp_ops;
 
-/* Can't be static due to PowerMac hackery */
-volatile unsigned int cpu_callin_map[NR_CPUS];
+static volatile unsigned int cpu_callin_map[NR_CPUS];
 
 int smt_enabled_at_boot = 1;
 
@@ -119,65 +123,6 @@ void smp_message_recv(int msg)
 	}
 }
 
-static irqreturn_t call_function_action(int irq, void *data)
-{
-	generic_smp_call_function_interrupt();
-	return IRQ_HANDLED;
-}
-
-static irqreturn_t reschedule_action(int irq, void *data)
-{
-	/* we just need the return path side effect of checking need_resched */
-	return IRQ_HANDLED;
-}
-
-static irqreturn_t call_function_single_action(int irq, void *data)
-{
-	generic_smp_call_function_single_interrupt();
-	return IRQ_HANDLED;
-}
-
-static irqreturn_t debug_ipi_action(int irq, void *data)
-{
-	smp_message_recv(PPC_MSG_DEBUGGER_BREAK);
-	return IRQ_HANDLED;
-}
-
-static irq_handler_t smp_ipi_action[] = {
-	[PPC_MSG_CALL_FUNCTION] =  call_function_action,
-	[PPC_MSG_RESCHEDULE] = reschedule_action,
-	[PPC_MSG_CALL_FUNC_SINGLE] = call_function_single_action,
-	[PPC_MSG_DEBUGGER_BREAK] = debug_ipi_action,
-};
-
-const char *smp_ipi_name[] = {
-	[PPC_MSG_CALL_FUNCTION] =  "ipi call function",
-	[PPC_MSG_RESCHEDULE] = "ipi reschedule",
-	[PPC_MSG_CALL_FUNC_SINGLE] = "ipi call function single",
-	[PPC_MSG_DEBUGGER_BREAK] = "ipi debugger",
-};
-
-/* optional function to request ipi, for controllers with >= 4 ipis */
-int smp_request_message_ipi(int virq, int msg)
-{
-	int err;
-
-	if (msg < 0 || msg > PPC_MSG_DEBUGGER_BREAK) {
-		return -EINVAL;
-	}
-#if !defined(CONFIG_DEBUGGER) && !defined(CONFIG_KEXEC)
-	if (msg == PPC_MSG_DEBUGGER_BREAK) {
-		return 1;
-	}
-#endif
-	err = request_irq(virq, smp_ipi_action[msg], IRQF_DISABLED|IRQF_PERCPU,
-			  smp_ipi_name[msg], 0);
-	WARN(err < 0, "unable to request_irq %d for %s (rc %d)\n",
-		virq, smp_ipi_name[msg], err);
-
-	return err;
-}
-
 void smp_send_reschedule(int cpu)
 {
 	if (likely(smp_ops))
@@ -189,11 +134,11 @@ void arch_send_call_function_single_ipi(int cpu)
 	smp_ops->message_pass(cpu, PPC_MSG_CALL_FUNC_SINGLE);
 }
 
-void arch_send_call_function_ipi_mask(const struct cpumask *mask)
+void arch_send_call_function_ipi(cpumask_t mask)
 {
 	unsigned int cpu;
 
-	for_each_cpu(cpu, mask)
+	for_each_cpu_mask(cpu, mask)
 		smp_ops->message_pass(cpu, PPC_MSG_CALL_FUNCTION);
 }
 
@@ -269,10 +214,7 @@ void __init smp_prepare_cpus(unsigned int max_cpus)
 	cpu_callin_map[boot_cpuid] = 1;
 
 	if (smp_ops)
-		if (smp_ops->probe)
-			max_cpus = smp_ops->probe();
-		else
-			max_cpus = NR_CPUS;
+		max_cpus = smp_ops->probe();
 	else
 		max_cpus = 1;
  
@@ -287,7 +229,7 @@ void __devinit smp_prepare_boot_cpu(void)
 {
 	BUG_ON(smp_processor_id() != boot_cpuid);
 
-	set_cpu_online(boot_cpuid, true);
+	cpu_set(boot_cpuid, cpu_online_map);
 	cpu_set(boot_cpuid, per_cpu(cpu_sibling_map, boot_cpuid));
 	cpu_set(boot_cpuid, per_cpu(cpu_core_map, boot_cpuid));
 #ifdef CONFIG_PPC64
@@ -307,7 +249,7 @@ int generic_cpu_disable(void)
 	if (cpu == boot_cpuid)
 		return -EBUSY;
 
-	set_cpu_online(cpu, false);
+	cpu_clear(cpu, cpu_online_map);
 #ifdef CONFIG_PPC64
 	vdso_data->processorCount--;
 	fixup_irqs(cpu_online_map);
@@ -361,7 +303,7 @@ void generic_mach_cpu_die(void)
 	smp_wmb();
 	while (__get_cpu_var(cpu_state) != CPU_UP_PREPARE)
 		cpu_relax();
-	set_cpu_online(cpu, true);
+	cpu_set(cpu, cpu_online_map);
 	local_irq_enable();
 }
 #endif
@@ -415,8 +357,9 @@ int __cpuinit __cpu_up(unsigned int cpu)
 		 * CPUs can take much longer to come up in the
 		 * hotplug case.  Wait five seconds.
 		 */
-		for (c = 5000; c && !cpu_callin_map[cpu]; c--)
-			msleep(1);
+		for (c = 25; c && !cpu_callin_map[cpu]; c--) {
+			msleep(200);
+		}
 #endif
 
 	if (!cpu_callin_map[cpu]) {
@@ -465,7 +408,8 @@ out:
 static struct device_node *cpu_to_l2cache(int cpu)
 {
 	struct device_node *np;
-	struct device_node *cache;
+	const phandle *php;
+	phandle ph;
 
 	if (!cpu_present(cpu))
 		return NULL;
@@ -474,11 +418,13 @@ static struct device_node *cpu_to_l2cache(int cpu)
 	if (np == NULL)
 		return NULL;
 
-	cache = of_find_next_cache_node(np);
-
+	php = of_get_property(np, "l2-cache", NULL);
+	if (php == NULL)
+		return NULL;
+	ph = *php;
 	of_node_put(np);
 
-	return cache;
+	return of_find_node_by_phandle(ph);
 }
 
 /* Activate a secondary processor. */
@@ -496,8 +442,7 @@ int __devinit start_secondary(void *unused)
 	preempt_disable();
 	cpu_callin_map[cpu] = 1;
 
-	if (smp_ops->setup_cpu)
-		smp_ops->setup_cpu(cpu);
+	smp_ops->setup_cpu(cpu);
 	if (smp_ops->take_timebase)
 		smp_ops->take_timebase();
 
@@ -508,7 +453,7 @@ int __devinit start_secondary(void *unused)
 
 	ipi_call_lock();
 	notify_cpu_starting(cpu);
-	set_cpu_online(cpu, true);
+	cpu_set(cpu, cpu_online_map);
 	/* Update sibling maps */
 	base = cpu_first_thread_in_core(cpu);
 	for (i = 0; i < threads_per_core; i++) {
@@ -560,7 +505,7 @@ void __init smp_cpus_done(unsigned int max_cpus)
 	old_mask = current->cpus_allowed;
 	set_cpus_allowed(current, cpumask_of_cpu(boot_cpuid));
 	
-	if (smp_ops && smp_ops->setup_cpu)
+	if (smp_ops)
 		smp_ops->setup_cpu(boot_cpuid);
 
 	set_cpus_allowed(current, old_mask);
