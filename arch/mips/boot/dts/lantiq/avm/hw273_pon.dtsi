@@ -1,0 +1,32 @@
+#include <dt-bindings/net/lantiq,prx300-eth.h>
+
+#include "hw273.dtsi"
+#include "../prx300-pon.dtsi"
+
+&eth {
+	interface@1 {
+		ethernet@2 {
+			compatible = "avm,xrx500-pdi-subif";
+			reg = <2>;
+			avm,shared-deq-port;
+			avm,name = "eth0_2";
+			mxl,bridge-domain = <UNI_BR_DOMAIN_MC>;
+		};
+
+		ethernet@3 {
+			compatible = "avm,xrx500-pdi-subif";
+			reg = <3>;
+			avm,shared-deq-port;
+			avm,name = "eth0_3";
+			mxl,bridge-domain = <UNI_BR_DOMAIN_BC1>;
+		};
+
+		ethernet@4 {
+			compatible = "avm,xrx500-pdi-subif";
+			reg = <4>;
+			avm,shared-deq-port;
+			avm,name = "eth0_us";
+			mxl,bridge-domain = <UNI_BR_DOMAIN_US>;
+		};
+	};
+};

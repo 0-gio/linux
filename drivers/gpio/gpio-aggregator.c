@@ -21,7 +21,7 @@
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
-
+#include <linux/slab.h>
 
 /*
  * GPIO Aggregator sysfs interface
@@ -340,78 +340,11 @@ static int gpio_fwd_get(struct gpio_chip *chip, unsigned int offset)
 	return gpiod_get_value(fwd->descs[offset]);
 }
 
-static int gpio_fwd_get_multiple(struct gpio_chip *chip, unsigned long *mask,
-				 unsigned long *bits)
-{
-	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
-	unsigned long *values, flags = 0;
-	struct gpio_desc **descs;
-	unsigned int i, j = 0;
-	int error;
-
-	if (chip->can_sleep)
-		mutex_lock(&fwd->mlock);
-	else
-		spin_lock_irqsave(&fwd->slock, flags);
-
-	/* Both values bitmap and desc pointers are stored in tmp[] */
-	values = &fwd->tmp[0];
-	descs = (void *)&fwd->tmp[BITS_TO_LONGS(fwd->chip.ngpio)];
-
-	bitmap_clear(values, 0, fwd->chip.ngpio);
-	for_each_set_bit(i, mask, fwd->chip.ngpio)
-		descs[j++] = fwd->descs[i];
-
-	error = gpiod_get_array_value(j, descs, NULL, values);
-	if (!error) {
-		j = 0;
-		for_each_set_bit(i, mask, fwd->chip.ngpio)
-			__assign_bit(i, bits, test_bit(j++, values));
-	}
-
-	if (chip->can_sleep)
-		mutex_unlock(&fwd->mlock);
-	else
-		spin_unlock_irqrestore(&fwd->slock, flags);
-
-	return error;
-}
-
 static void gpio_fwd_set(struct gpio_chip *chip, unsigned int offset, int value)
 {
 	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
 
 	gpiod_set_value(fwd->descs[offset], value);
-}
-
-static void gpio_fwd_set_multiple(struct gpio_chip *chip, unsigned long *mask,
-				  unsigned long *bits)
-{
-	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
-	unsigned long *values, flags = 0;
-	struct gpio_desc **descs;
-	unsigned int i, j = 0;
-
-	if (chip->can_sleep)
-		mutex_lock(&fwd->mlock);
-	else
-		spin_lock_irqsave(&fwd->slock, flags);
-
-	/* Both values bitmap and desc pointers are stored in tmp[] */
-	values = &fwd->tmp[0];
-	descs = (void *)&fwd->tmp[BITS_TO_LONGS(fwd->chip.ngpio)];
-
-	for_each_set_bit(i, mask, fwd->chip.ngpio) {
-		__assign_bit(j, values, test_bit(i, bits));
-		descs[j++] = fwd->descs[i];
-	}
-
-	gpiod_set_array_value(j, descs, NULL, values);
-
-	if (chip->can_sleep)
-		mutex_unlock(&fwd->mlock);
-	else
-		spin_unlock_irqrestore(&fwd->slock, flags);
 }
 
 static int gpio_fwd_to_irq(struct gpio_chip *chip, unsigned int offset)
@@ -420,22 +353,6 @@ static int gpio_fwd_to_irq(struct gpio_chip *chip, unsigned int offset)
 
 	return gpiod_to_irq(fwd->descs[offset]);
 }
-
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
-static int gpio_fwd_get_function(struct gpio_chip *chip, unsigned int offset)
-{
-	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
-
-	return gpiod_get_gpio_function(fwd->descs[offset]);
-}
-
-static int gpio_fwd_set_function(struct gpio_chip *chip, unsigned int offset, unsigned int function)
-{
-	struct gpiochip_fwd *fwd = gpiochip_get_data(chip);
-
-	return gpiod_set_gpio_function(fwd->descs[offset], function);
-}
-#endif
 
 /**
  * gpiochip_fwd_create() - Create a new GPIO forwarder
@@ -488,16 +405,10 @@ static struct gpiochip_fwd *gpiochip_fwd_create(struct device *dev,
 	chip->direction_input = gpio_fwd_direction_input;
 	chip->direction_output = gpio_fwd_direction_output;
 	chip->get = gpio_fwd_get;
-	chip->get_multiple = gpio_fwd_get_multiple;
 	chip->set = gpio_fwd_set;
-	chip->set_multiple = gpio_fwd_set_multiple;
 	chip->base = -1;
 	chip->ngpio = ngpios;
 	chip->to_irq = gpio_fwd_to_irq;
-#ifdef CONFIG_GPIOLIB_AVM_EXTENSION
-	chip->get_function = gpio_fwd_get_function;
-	chip->set_function = gpio_fwd_set_function;
-#endif
 	fwd->descs = descs;
 
 	if (chip->can_sleep)

@@ -1,8 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/mm/proc-syms.c
  *
  *  Copyright (C) 2000-2002 Russell King
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 #include <linux/module.h>
 #include <linux/mm.h>
@@ -27,12 +30,6 @@ EXPORT_SYMBOL(__cpuc_flush_user_all);
 EXPORT_SYMBOL(__cpuc_flush_user_range);
 EXPORT_SYMBOL(__cpuc_coherent_kern_range);
 EXPORT_SYMBOL(__cpuc_flush_dcache_area);
-EXPORT_SYMBOL(dmac_inv_range);
-EXPORT_SYMBOL(dmac_inv_range_no_dsb);
-EXPORT_SYMBOL(dmac_clean_range);
-EXPORT_SYMBOL(dmac_clean_range_no_dsb);
-EXPORT_SYMBOL(dmac_flush_range);
-EXPORT_SYMBOL(dmac_flush_range_no_dsb);
 #else
 EXPORT_SYMBOL(cpu_cache);
 #endif

@@ -1,0 +1,5 @@
+dtb-$(CONFIG_PRX_AVM_FRITZ_BOX) += Fritz_Box_HW273-0-aon.dtb
+dtb-$(CONFIG_PRX_AVM_FRITZ_BOX) += Fritz_Box_HW273-0-pon.dtb
+dtb-$(CONFIG_PRX_AVM_FRITZ_BOX) += Fritz_Box_HW0273.dtb
+
+obj-$(CONFIG_BUILTIN_DTB)	+= $(addsuffix .o, $(dtb-y))

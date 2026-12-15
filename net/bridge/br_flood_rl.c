@@ -1,12 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
- *	Rate limiting for flooding
- *	Linux ethernet bridge
+ * Linux ethernet bridge, flood rate limiting
  *
- * 	Copyright (C) 2024 AVM GmbH (www.avm.de)
+ * Copyright (c) 2016 AVM GmbH (www.avm.de)
+ * Author: Thomas Martitz (t.martitz@avm.de)
  *
- *	Authors:
- *	Thomas Martitz <tmartitz-oss@avm.de>
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * as published by the Free Software Foundation; either version
+ * 2 of the License, or (at your option) any later version.
  */
 
 #include <linux/module.h>
@@ -32,11 +33,11 @@
  * the recovery timer is started. After HZ/4 the credit is balanced again.
  *
  * Now if a Packet storm commences (caused by loop): A single packet is
- * forwarded on one port (starting the recovery timer) and immediately
+ * forwarded one one port (starting the recovery timer) and immediately
  * received on another bridge port, and forwarded again (and so on). Each
  * received packet takes one credit but the packet rate is too high for the
  * recovery timer to balance the credit. Once the credit reaches zero, the
- * packet is simply dropped which immediately stops the packet storm.
+ * packet is simly dropped which immediately stops the packet storm.
  *
  * For example, if the packet rate during the storm is 2 packet/ms:
  * The first packet starts the recovery timer. The balance after each
@@ -56,16 +57,14 @@
  * packet credits.
  */
 
-static void br_flood_rl_timer(struct timer_list *t)
+static void br_flood_rl_timer(unsigned long data)
 {
-	struct net_bridge *br = from_timer(br, t, avm_flood_rl_timer);
+	struct net_bridge *br = (struct net_bridge *) data;
 
-	unsigned long tdiff = jiffies - br->avm_flood_last_tick;
 	int curr = atomic_read(&br->avm_flood_credits);
 	int diff = br->avm_flood_credits_max - curr;
-	int rate = br->avm_flood_credits_recov_rate * tdiff / HZ;
+	int rate = br->avm_flood_credits_recov_rate * RECOVER_TICK / HZ;
 
-	br->avm_flood_last_tick = jiffies;
 	/* Reaching the maximum suspends the timer */
 	if (diff > rate)
 		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
@@ -96,31 +95,27 @@ unsigned int br_flood_rl(struct net_bridge *br,
 
 static int br_flood_rl_dev_event(struct notifier_block *nb,
 				 unsigned long event,
-				 void *ptr)
+				 void *netdev)
 {
 	struct net_bridge *br;
 	struct net_device *dev;
 
 	/* not a bridge device? */
-	dev = netdev_notifier_info_to_dev(ptr);
-	if (!netif_is_bridge_master(dev))
+	dev = netdev_notifier_info_to_dev((const struct netdev_notifier_info *)netdev);
+	if ((dev->priv_flags & IFF_EBRIDGE) == 0)
 		return NOTIFY_DONE;
 
 	br = netdev_priv(dev);
 
 	/* Don't run timers for down bridges */
 	switch (event) {
-	case NETDEV_REGISTER:
-		timer_setup(&br->avm_flood_rl_timer, br_flood_rl_timer, TIMER_DEFERRABLE);
-		break;
 	case NETDEV_UP:
-		br->avm_flood_last_tick = jiffies;
 		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
-		break;
+	break;
 	case NETDEV_DOWN:
 		del_timer_sync(&br->avm_flood_rl_timer);
 		atomic_set(&br->avm_flood_credits, br->avm_flood_credits_max);
-		break;
+	break;
 	}
 	return NOTIFY_DONE;
 }
@@ -131,8 +126,14 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 
 int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
+	int err;
+
 	if (v > INT_MAX)
 		return -EINVAL;
+
+	err = nbp_switchdev_avm_flood_ratelimit_set(br, v);
+	if (err)
+		return err;
 
 	del_timer_sync(&br->avm_flood_rl_timer);
 	/* The maximum can be higher than the recovery rate. This allows for
@@ -140,13 +141,18 @@ int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 	 */
 	br->avm_flood_credits_max = v;
 
-	if (v) {
-		br->avm_flood_last_tick = jiffies;
+	if (v)
 		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
-	}
 
 	br_notice(br, "Bridge flood ratelimiter new credits %d\n", (int) v);
 	return 0;
+}
+
+void br_flood_rl_setup(struct net_bridge *br)
+{
+	unsigned long data = (unsigned long) br;
+
+	setup_timer(&br->avm_flood_rl_timer, br_flood_rl_timer, data);
 }
 
 int __init br_flood_rl_init(void)

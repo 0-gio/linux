@@ -72,28 +72,17 @@ static struct xfrm_if *xfrmi_lookup(struct net *net, struct xfrm_state *x)
 	return NULL;
 }
 
-static struct xfrm_if *xfrmi_decode_session(struct sk_buff *skb,
-					    unsigned short family)
+static struct xfrm_if *xfrmi_decode_session(struct sk_buff *skb)
 {
 	struct xfrmi_net *xfrmn;
+	int ifindex;
 	struct xfrm_if *xi;
-	int ifindex = 0;
 
-	if (!secpath_exists(skb) || !skb->dev)
+	if (!skb->dev)
 		return NULL;
 
-	switch (family) {
-	case AF_INET6:
-		ifindex = inet6_sdif(skb);
-		break;
-	case AF_INET:
-		ifindex = inet_sdif(skb);
-		break;
-	}
-	if (!ifindex)
-		ifindex = skb->dev->ifindex;
-
-	xfrmn = net_generic(xs_net(xfrm_input_state(skb)), xfrmi_net_id);
+	xfrmn = net_generic(dev_net(skb->dev), xfrmi_net_id);
+	ifindex = skb->dev->ifindex;
 
 	for_each_xfrmi_rcu(xfrmn->xfrmi[0], xi) {
 		if (ifindex == xi->dev->ifindex &&
@@ -182,12 +171,12 @@ static void xfrmi_dev_uninit(struct net_device *dev)
 
 static void xfrmi_scrub_packet(struct sk_buff *skb, bool xnet)
 {
-	skb->tstamp = 0;
+	skb->tstamp.tv64 = 0;
 	skb->pkt_type = PACKET_HOST;
 	skb->skb_iif = 0;
 	skb->ignore_df = 0;
 	skb_dst_drop(skb);
-	nf_reset_ct(skb);
+	nf_reset(skb);
 	nf_reset_trace(skb);
 
 	if (!xnet)
@@ -201,14 +190,14 @@ static void xfrmi_scrub_packet(struct sk_buff *skb, bool xnet)
 
 static int xfrmi_rcv_cb(struct sk_buff *skb, int err)
 {
-	const struct xfrm_mode *inner_mode;
 	struct pcpu_sw_netstats *tstats;
+	struct xfrm_mode *inner_mode;
 	struct net_device *dev;
 	struct xfrm_state *x;
 	struct xfrm_if *xi;
 	bool xnet;
 
-	if (err && !secpath_exists(skb))
+	if (err && !skb->sp)
 		return 0;
 
 	x = xfrm_input_state(skb);
@@ -230,7 +219,7 @@ static int xfrmi_rcv_cb(struct sk_buff *skb, int err)
 	xnet = !net_eq(xi->net, dev_net(skb->dev));
 
 	if (xnet) {
-		inner_mode = &x->inner_mode;
+		inner_mode = x->inner_mode;
 
 		if (x->sel.family == AF_UNSPEC) {
 			inner_mode = xfrm_ip2inner_mode(x, XFRM_MODE_SKB_CB(skb)->protocol);
@@ -242,7 +231,7 @@ static int xfrmi_rcv_cb(struct sk_buff *skb, int err)
 		}
 
 		if (!xfrm_policy_check(NULL, XFRM_POLICY_IN, skb,
-				       inner_mode->family))
+				       inner_mode->afinfo->family))
 			return -EPERM;
 	}
 
@@ -270,8 +259,10 @@ xfrmi_xmit2(struct sk_buff *skb, struct net_device *dev, struct flowi *fl)
 	int err = -1;
 	int mtu;
 
+	fl->flowi_xfrm.if_id = xi->p.if_id;
+
 	dst_hold(dst);
-	dst = xfrm_lookup_with_ifid(xi->net, dst, fl, NULL, 0, xi->p.if_id);
+	dst = xfrm_lookup(xi->net, dst, fl, NULL, 0);
 	if (IS_ERR(dst)) {
 		err = PTR_ERR(dst);
 		dst = NULL;
@@ -295,29 +286,23 @@ xfrmi_xmit2(struct sk_buff *skb, struct net_device *dev, struct flowi *fl)
 	}
 
 	mtu = dst_mtu(dst);
-	if (skb->len > mtu) {
-		skb_dst_update_pmtu_no_confirm(skb, mtu);
+	if (!skb->ignore_df && skb->len > mtu) {
+		skb_dst_update_pmtu(skb, mtu);
 
 		if (skb->protocol == htons(ETH_P_IPV6)) {
 			if (mtu < IPV6_MIN_MTU)
 				mtu = IPV6_MIN_MTU;
 
-			if (skb->len > 1280)
-				icmpv6_ndo_send(skb, ICMPV6_PKT_TOOBIG, 0, mtu);
-			else
-				goto xmit;
+			icmpv6_send(skb, ICMPV6_PKT_TOOBIG, 0, mtu);
 		} else {
-			if (!(ip_hdr(skb)->frag_off & htons(IP_DF)))
-				goto xmit;
-			icmp_ndo_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
-				      htonl(mtu));
+			icmp_send(skb, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED,
+				  htonl(mtu));
 		}
 
 		dst_release(dst);
 		return -EMSGSIZE;
 	}
 
-xmit:
 	xfrmi_scrub_packet(skb, !net_eq(xi->net, dev_net(dev)));
 	skb_dst_set(skb, dst);
 	skb->dev = tdev;
@@ -456,9 +441,9 @@ static int xfrmi4_err(struct sk_buff *skb, u32 info)
 	}
 
 	if (icmp_hdr(skb)->type == ICMP_DEST_UNREACH)
-		ipv4_update_pmtu(skb, net, info, 0, protocol);
+		ipv4_update_pmtu(skb, net, info, 0, 0, protocol, 0);
 	else
-		ipv4_redirect(skb, net, 0, protocol);
+		ipv4_redirect(skb, net, 0, 0, protocol, 0);
 	xfrm_state_put(x);
 
 	return 0;
@@ -543,10 +528,13 @@ static int xfrmi_update(struct xfrm_if *xi, struct xfrm_if_parms *p)
 	return err;
 }
 
-static void xfrmi_get_stats64(struct net_device *dev,
+static struct rtnl_link_stats64 *xfrmi_get_stats64(struct net_device *dev,
 			       struct rtnl_link_stats64 *s)
 {
 	int cpu;
+
+	if (!dev->tstats)
+		return s;
 
 	for_each_possible_cpu(cpu) {
 		struct pcpu_sw_netstats *stats;
@@ -570,6 +558,8 @@ static void xfrmi_get_stats64(struct net_device *dev,
 
 	s->rx_dropped = dev->stats.rx_dropped;
 	s->tx_dropped = dev->stats.tx_dropped;
+
+	return s;
 }
 
 static int xfrmi_get_iflink(const struct net_device *dev)
@@ -590,17 +580,40 @@ static const struct net_device_ops xfrmi_netdev_ops = {
 
 static void xfrmi_dev_setup(struct net_device *dev)
 {
-	dev->netdev_ops 	= &xfrmi_netdev_ops;
+	dev->netdev_ops		= &xfrmi_netdev_ops;
 	dev->type		= ARPHRD_NONE;
 	dev->mtu		= ETH_DATA_LEN;
-	dev->min_mtu		= ETH_MIN_MTU;
-	dev->max_mtu		= IP_MAX_MTU;
-	dev->flags 		= IFF_NOARP;
-	dev->needs_free_netdev	= true;
-	dev->priv_destructor	= xfrmi_dev_free;
+	dev->flags		= IFF_NOARP;
+	dev->destructor		= xfrmi_dev_free;
 	netif_keep_dst(dev);
 
 	eth_broadcast_addr(dev->broadcast);
+}
+
+static void xfrmi_avm_pa_transmit(void *arg, struct sk_buff *skb)
+{
+	struct net_device *dev = arg;
+	int err;
+
+	skb->dev = dev;
+	err = dev_queue_xmit(skb);
+	if (err)
+		net_err_ratelimited("%s: %d", __func__, err);
+}
+
+static void xfrmi_avm_pa_register(struct net_device *dev)
+{
+	struct avm_pa_pid_cfg cfg = {0};
+	int err;
+
+	strlcpy(cfg.name, dev->name, sizeof(cfg.name));
+	cfg.tx_func = &xfrmi_avm_pa_transmit;
+	cfg.tx_arg = dev;
+	cfg.default_mtu = ETH_DATA_LEN;
+	cfg.framing = avm_pa_framing_ip;
+	err = avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg);
+	if (err < 0)
+		pr_err("%s: register failed: %d\n", __func__, err);
 }
 
 static int xfrmi_dev_init(struct net_device *dev)
@@ -635,13 +648,11 @@ static int xfrmi_dev_init(struct net_device *dev)
 		eth_broadcast_addr(dev->broadcast);
 	}
 
-	avm_pa_dev_register(dev);
-
+	xfrmi_avm_pa_register(dev);
 	return 0;
 }
 
-static int xfrmi_validate(struct nlattr *tb[], struct nlattr *data[],
-			 struct netlink_ext_ack *extack)
+static int xfrmi_validate(struct nlattr *tb[], struct nlattr *data[])
 {
 	return 0;
 }
@@ -662,20 +673,14 @@ static void xfrmi_netlink_parms(struct nlattr *data[],
 }
 
 static int xfrmi_newlink(struct net *src_net, struct net_device *dev,
-			struct nlattr *tb[], struct nlattr *data[],
-			struct netlink_ext_ack *extack)
+			struct nlattr *tb[], struct nlattr *data[])
 {
 	struct net *net = dev_net(dev);
-	struct xfrm_if_parms p = {};
+	struct xfrm_if_parms p;
 	struct xfrm_if *xi;
 	int err;
 
 	xfrmi_netlink_parms(data, &p);
-	if (!p.if_id) {
-		NL_SET_ERR_MSG(extack, "if_id must be non zero");
-		return -EINVAL;
-	}
-
 	xi = xfrmi_locate(net, &p);
 	if (xi)
 		return -EEXIST;
@@ -695,19 +700,13 @@ static void xfrmi_dellink(struct net_device *dev, struct list_head *head)
 }
 
 static int xfrmi_changelink(struct net_device *dev, struct nlattr *tb[],
-			   struct nlattr *data[],
-			   struct netlink_ext_ack *extack)
+			   struct nlattr *data[])
 {
 	struct xfrm_if *xi = netdev_priv(dev);
 	struct net *net = xi->net;
-	struct xfrm_if_parms p = {};
+	struct xfrm_if_parms p;
 
 	xfrmi_netlink_parms(data, &p);
-	if (!p.if_id) {
-		NL_SET_ERR_MSG(extack, "if_id must be non zero");
-		return -EINVAL;
-	}
-
 	xi = xfrmi_locate(net, &p);
 	if (!xi) {
 		xi = netdev_priv(dev);
@@ -783,6 +782,11 @@ static void __net_exit xfrmi_destroy_interfaces(struct xfrmi_net *xfrmn)
 	unregister_netdevice_many(&list);
 }
 
+static int __net_init xfrmi_init_net(struct net *net)
+{
+	return 0;
+}
+
 static void __net_exit xfrmi_exit_net(struct net *net)
 {
 	struct xfrmi_net *xfrmn = net_generic(net, xfrmi_net_id);
@@ -792,28 +796,8 @@ static void __net_exit xfrmi_exit_net(struct net *net)
 	rtnl_unlock();
 }
 
-static void __net_exit xfrmi_exit_batch_net(struct list_head *net_exit_list)
-{
-	struct net *net;
-	LIST_HEAD(list);
-
-	rtnl_lock();
-	list_for_each_entry(net, net_exit_list, exit_list) {
-		struct xfrmi_net *xfrmn = net_generic(net, xfrmi_net_id);
-		struct xfrm_if __rcu **xip;
-		struct xfrm_if *xi;
-
-		for (xip = &xfrmn->xfrmi[0];
-		     (xi = rtnl_dereference(*xip)) != NULL;
-		     xip = &xi->next)
-			unregister_netdevice_queue(xi->dev, &list);
-	}
-	unregister_netdevice_many(&list);
-	rtnl_unlock();
-}
-
 static struct pernet_operations xfrmi_net_ops = {
-	.exit_batch = xfrmi_exit_batch_net,
+	.init = xfrmi_init_net,
 	.exit = xfrmi_exit_net,
 	.id   = &xfrmi_net_id,
 	.size = sizeof(struct xfrmi_net),
