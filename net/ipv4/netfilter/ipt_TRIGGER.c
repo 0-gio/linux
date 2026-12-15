@@ -25,7 +25,7 @@
  * -  Added, improved Debug prints
  * -  Formatting improvements and general code cleanup
  *
- * Copyright © 2011-2016, Intel Corporation.
+ * Copyright Â© 2011-2016, Intel Corporation.
  ******************************************************************************************************
  */
 

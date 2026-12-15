@@ -25,6 +25,7 @@
 
 #define CREATE_TRACE_POINTS
 #include <asm/trace/irq_vectors.h>
+#include <avm/profile/profile.h>
 
 DEFINE_PER_CPU_SHARED_ALIGNED(irq_cpustat_t, irq_stat);
 EXPORT_PER_CPU_SYMBOL(irq_stat);
@@ -246,6 +247,10 @@ DEFINE_IDTENTRY_IRQ(common_interrupt)
 	RCU_LOCKDEP_WARN(!rcu_is_watching(), "IRQ failed to wake up RCU");
 
 	desc = __this_cpu_read(vector_irq[vector]);
+
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
+			(unsigned long)desc, irq_desc_get_irq(desc));
+
 	if (likely(!IS_ERR_OR_NULL(desc))) {
 		handle_irq(desc, regs);
 	} else {
@@ -259,6 +264,9 @@ DEFINE_IDTENTRY_IRQ(common_interrupt)
 			__this_cpu_write(vector_irq[vector], VECTOR_UNUSED);
 		}
 	}
+
+	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
+			(unsigned long)desc, irq_desc_get_irq(desc));
 
 	set_irq_regs(old_regs);
 }

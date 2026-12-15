@@ -33,16 +33,6 @@
  *		David S. Miller	:	New socket lookup architecture.
  */
 
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
-/*
- * Includes Intel Corporation's changes/modifications dated: 2017.
- * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
- */
-
 #include <linux/types.h>
 #include <linux/atomic.h>
 #include <asm/byteorder.h>
@@ -574,15 +564,8 @@ static int raw_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 		ipc.protocol = IPPROTO_RAW;
 
 #ifdef CONFIG_TI_META_DATA
-    /* Initialize the meta-data field */
     ipc.ti_meta_info = 0;
-#endif 
-
-#ifdef CONFIG_TI_META_DATA
-    /* Initialize the meta-data field */
-    ipc.ti_meta_info = 0;
-#endif 
-
+#endif
 	if (msg->msg_controllen) {
 		err = ip_cmsg_send(sk, msg, &ipc, false);
 		if (unlikely(err)) {

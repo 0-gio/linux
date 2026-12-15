@@ -1423,5 +1423,14 @@ config REGULATOR_QCOM_LABIBB
 	  boost regulator and IBB can be used as a negative boost regulator
 	  for LCD display panel.
 
+config REGULATOR_INT34D9
+	tristate "Puma7 PMIC"
+	depends on X86_PUMA7
+	depends on I2C
+	default y
+	help
+	  This driver controls a Puma7 PMIC voltage output
+	  regulator via I2C bus.
+
 endif
 
