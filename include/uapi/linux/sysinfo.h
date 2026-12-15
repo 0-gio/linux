@@ -1,12 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 #ifndef _LINUX_SYSINFO_H
 #define _LINUX_SYSINFO_H
 
 #include <linux/types.h>
-
-#if !defined(CONFIG_MT7621_ASIC)
-#define __kernel_long_t         long
-#define __kernel_ulong_t        unsigned long
-#endif
 
 #define SI_LOAD_SHIFT	16
 struct sysinfo {

@@ -123,7 +123,7 @@ static int find_pattern2(const char *data, size_t dlen,
 	return 0;
 
     if (dlen <= plen) {	/* Short packet: try for partial? */
-	if (strnicmp(data, pattern, dlen) == 0)
+	if (strncasecmp(data, pattern, dlen) == 0)
 	    return -1;
 	else
 	    return 0;
@@ -348,7 +348,7 @@ static char *search_linear (char *needle, char *haystack, int needle_len, int ha
 	SPARQ_LOG("%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
 	for(; t <= k; t++) {
 		//SPARQ_LOG("%s: haystack=%s, needle=%s\n", __FUNCTION__, t, needle);
-		if (strnicmp(t, needle, needle_len) == 0) return t;
+		if (strncasecmp(t, needle, needle_len) == 0) return t;
 		//if ( memcmp(t, needle, needle_len) == 0 ) return t;
 	}
 
@@ -364,7 +364,7 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 
 	char token[] = "<&nbsp;>";
 	char *wordlist = (char *)&info->string;
-	httpinfo_t htinfo;
+	httpinfo_t *htinfo_pt = NULL;
 	int flags = 0;
 	int found = 0;
 	long int opt = 0;
@@ -409,9 +409,15 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 		return 0;
 	}
 
+	htinfo_pt = kmalloc(sizeof(httpinfo_t), GFP_KERNEL);
+	if (htinfo_pt == NULL)
+		return 0;
+
 	/* Get the http header info */
-	if (get_http_info(skb, flags, &htinfo) < 1)
-	    return 0;
+	if (get_http_info(skb, flags, htinfo_pt) < 1) {
+		kfree (htinfo_pt);
+		return 0;
+	}
 
 	/* Check if the http header content contains the forbidden keyword */
 	if (info->type == IPT_WEBSTR_HOST || info->type == IPT_WEBSTR_URL) {
@@ -420,12 +426,12 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 	    char *next;
 
 	    if (info->type == IPT_WEBSTR_HOST) {
-		haystack = htinfo.host;
-		hlen = htinfo.hostlen;
+		haystack = htinfo_pt->host;
+		hlen = htinfo_pt->hostlen;
 	    }
 	    else {
-		haystack = htinfo.url;
-		hlen = htinfo.urllen;
+		haystack = htinfo_pt->url;
+		hlen = htinfo_pt->urllen;
 	    }
 	    split(needle, wordlist, next, token) {
 		nlen = strlen(needle);
@@ -442,13 +448,13 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 
 	    if (opt & BLK_JAVA) {
 		vicelen = sizeof(".js") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".js", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".class") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".class", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -456,20 +462,20 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 	    }
 	    if (opt & BLK_ACTIVE){
 		vicelen = sizeof(".ocx") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".ocx", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".cab") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".cab", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 	    }
 	    if (opt & BLK_PROXY){
-		if (strnicmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->hostlen, "http://", sizeof("http://") - 1) == 0) {
 		    SPARQ_LOG("%s: MATCH....proxy\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -478,6 +484,7 @@ static bool match(const struct sk_buff *skb, struct xt_action_param *par)
 	}
 
 match_ret:
+	kfree (htinfo_pt);
 	SPARQ_LOG("%s: Verdict =======> %s \n",__FUNCTION__
 		, found ? "DROP" : "ACCEPT");
 
@@ -492,7 +499,7 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 
 	char token[] = "<&nbsp;>";
 	char *wordlist = (char *)&info->string;
-	httpinfo_t htinfo;
+	httpinfo_t *htinfo_pt = NULL;
 	int flags = 0;
 	int found = 0;
 	long int opt = 0;
@@ -537,9 +544,15 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 		return 0;
 	}
 
+	htinfo_pt = kmalloc(sizeof(httpinfo_t), GFP_KERNEL);
+	if (htinfo_pt == NULL)
+		return 0;
+
 	/* Get the http header info */
-	if (get_http_info6(skb, flags, &htinfo) < 1)
-	    return 0;
+	if (get_http_info6(skb, flags, htinfo_pt) < 1) {
+		kfree (htinfo_pt);
+		return 0;
+	}
 
 	/* Check if the http header content contains the forbidden keyword */
 	if (info->type == IPT_WEBSTR_HOST || info->type == IPT_WEBSTR_URL) {
@@ -548,12 +561,12 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 	    char *next;
 
 	    if (info->type == IPT_WEBSTR_HOST) {
-		haystack = htinfo.host;
-		hlen = htinfo.hostlen;
+		haystack = htinfo_pt->host;
+		hlen = htinfo_pt->hostlen;
 	    }
 	    else {
-		haystack = htinfo.url;
-		hlen = htinfo.urllen;
+		haystack = htinfo_pt->url;
+		hlen = htinfo_pt->urllen;
 	    }
 	    split(needle, wordlist, next, token) {
 		nlen = strlen(needle);
@@ -570,13 +583,13 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 
 	    if (opt & BLK_JAVA) {
 		vicelen = sizeof(".js") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".js", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".js", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".class") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".class", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".class", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....java\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -584,20 +597,20 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 	    }
 	    if (opt & BLK_ACTIVE){
 		vicelen = sizeof(".ocx") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".ocx", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".ocx", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 		vicelen = sizeof(".cab") - 1;
-		if (strnicmp(htinfo.url + htinfo.urllen - vicelen, ".cab", vicelen) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->urllen - vicelen, ".cab", vicelen) == 0) {
 		    SPARQ_LOG("%s: MATCH....activex\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
 		}
 	    }
 	    if (opt & BLK_PROXY){
-		if (strnicmp(htinfo.url + htinfo.hostlen, "http://", sizeof("http://") - 1) == 0) {
+		if (strncasecmp(htinfo_pt->url + htinfo_pt->hostlen, "http://", sizeof("http://") - 1) == 0) {
 		    SPARQ_LOG("%s: MATCH....proxy\n", __FUNCTION__);
 		    found = 1;
 		    goto match_ret;
@@ -606,6 +619,7 @@ static bool match6(const struct sk_buff *skb, struct xt_action_param *par)
 	}
 
 match_ret:
+	kfree (htinfo_pt);
 	SPARQ_LOG("%s: Verdict =======> %s \n",__FUNCTION__
 		, found ? "DROP" : "ACCEPT");
 
