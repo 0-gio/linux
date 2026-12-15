@@ -15,7 +15,6 @@
 #include <linux/init.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
-#include <linux/sysdev.h>
 #include <linux/ioport.h>
 #include <linux/io.h>
 #include <linux/gpio.h>
@@ -23,7 +22,6 @@
 #include <mach/gpio-core.h>
 #include <mach/hardware.h>
 #include <asm/irq.h>
-#include <plat/pm.h>
 
 #include <mach/regs-gpio.h>
 
@@ -79,10 +77,9 @@ static int s3c24xx_gpiolib_bankg_toirq(struct gpio_chip *chip, unsigned offset)
 
 struct s3c_gpio_chip s3c24xx_gpios[] = {
 	[0] = {
-		.base	= S3C2410_GPACON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_1bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPA0),
 		.chip	= {
-			.base			= S3C2410_GPA(0),
+			.base			= S3C2410_GPA0,
 			.owner			= THIS_MODULE,
 			.label			= "GPIOA",
 			.ngpio			= 24,
@@ -91,50 +88,45 @@ struct s3c_gpio_chip s3c24xx_gpios[] = {
 		},
 	},
 	[1] = {
-		.base	= S3C2410_GPBCON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPB0),
 		.chip	= {
-			.base			= S3C2410_GPB(0),
+			.base			= S3C2410_GPB0,
 			.owner			= THIS_MODULE,
 			.label			= "GPIOB",
 			.ngpio			= 16,
 		},
 	},
 	[2] = {
-		.base	= S3C2410_GPCCON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPC0),
 		.chip	= {
-			.base			= S3C2410_GPC(0),
+			.base			= S3C2410_GPC0,
 			.owner			= THIS_MODULE,
 			.label			= "GPIOC",
 			.ngpio			= 16,
 		},
 	},
 	[3] = {
-		.base	= S3C2410_GPDCON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPD0),
 		.chip	= {
-			.base			= S3C2410_GPD(0),
+			.base			= S3C2410_GPD0,
 			.owner			= THIS_MODULE,
 			.label			= "GPIOD",
 			.ngpio			= 16,
 		},
 	},
 	[4] = {
-		.base	= S3C2410_GPECON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPE0),
 		.chip	= {
-			.base			= S3C2410_GPE(0),
+			.base			= S3C2410_GPE0,
 			.label			= "GPIOE",
 			.owner			= THIS_MODULE,
 			.ngpio			= 16,
 		},
 	},
 	[5] = {
-		.base	= S3C2410_GPFCON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPF0),
 		.chip	= {
-			.base			= S3C2410_GPF(0),
+			.base			= S3C2410_GPF0,
 			.owner			= THIS_MODULE,
 			.label			= "GPIOF",
 			.ngpio			= 8,
@@ -142,23 +134,13 @@ struct s3c_gpio_chip s3c24xx_gpios[] = {
 		},
 	},
 	[6] = {
-		.base	= S3C2410_GPGCON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
+		.base	= S3C24XX_GPIO_BASE(S3C2410_GPG0),
 		.chip	= {
-			.base			= S3C2410_GPG(0),
+			.base			= S3C2410_GPG0,
 			.owner			= THIS_MODULE,
 			.label			= "GPIOG",
-			.ngpio			= 16,
+			.ngpio			= 10,
 			.to_irq			= s3c24xx_gpiolib_bankg_toirq,
-		},
-	}, {
-		.base	= S3C2410_GPHCON,
-		.pm	= __gpio_pm(&s3c_gpio_pm_2bit),
-		.chip	= {
-			.base			= S3C2410_GPH(0),
-			.owner			= THIS_MODULE,
-			.label			= "GPIOH",
-			.ngpio			= 11,
 		},
 	},
 };
@@ -174,4 +156,4 @@ static __init int s3c24xx_gpiolib_init(void)
 	return 0;
 }
 
-core_initcall(s3c24xx_gpiolib_init);
+arch_initcall(s3c24xx_gpiolib_init);

@@ -4,6 +4,9 @@ config MIPS
 	select HAVE_IDE
 	select HAVE_OPROFILE
 	select HAVE_ARCH_KGDB
+	select HAVE_FUNCTION_TRACER
+	select HAVE_FUNCTION_TRACE_MCOUNT_TEST
+	select HAVE_FUNCTION_GRAPH_TRACER
 	# Horrible source of confusion.  Die, die, die ...
 	select EMBEDDED
 	select RTC_LIB
@@ -14,6 +17,7 @@ menu "Machine selection"
 
 config ZONE_DMA
 	bool
+	default y
 
 choice
 	prompt "System type"
@@ -21,26 +25,6 @@ choice
 
 config MACH_ALCHEMY
 	bool "Alchemy processor based machines"
-
-config AR7
-	bool "Texas Instruments AR7"
-	select BOOT_ELF32
-	select DMA_NONCOHERENT
-	select CEVT_R4K
-	select CSRC_R4K
-	select IRQ_CPU
-	select NO_EXCEPT_FILL
-	select SWAP_IO_SPACE
-	select SYS_HAS_CPU_MIPS32_R1
-	select SYS_HAS_EARLY_PRINTK
-	select SYS_SUPPORTS_32BIT_KERNEL
-	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select GENERIC_GPIO
-	select GCD
-	select VLYNQ
-	help
-	  Support for the Texas Instruments AR7 System-on-a-Chip
-	  family: TNETD7100, 7200 and 7300.
 
 config BASLER_EXCITE
 	bool "Basler eXcite smart camera"
@@ -58,6 +42,21 @@ config BASLER_EXCITE
 	help
 	  The eXcite is a smart camera platform manufactured by
 	  Basler Vision Technologies AG.
+
+# CONFIG_MIPS_BRCM Begin Broadcom changed code
+config MIPS_BRCM
+	bool "Broadcom 963xx boards (kern)"
+	select MIPS_BCM
+	select CEVT_R4K
+	select CSRC_R4K
+	select IRQ_CPU
+	select DMA_NONCOHERENT
+	select SYS_SUPPORTS_32BIT_KERNEL
+	select SYS_HAS_CPU_MIPS32_R1
+	select SYS_SUPPORTS_BIG_ENDIAN
+	help
+	 Support for BCM963xx boards"
+# End Broadcom changed code
 
 config BCM47XX
 	bool "BCM47XX based boards"
@@ -229,7 +228,7 @@ config MIPS_MALTA
 	select SYS_SUPPORTS_64BIT_KERNEL
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select SYS_SUPPORTS_LITTLE_ENDIAN
-	select SYS_SUPPORTS_MIPS_CMP
+	select SYS_SUPPORTS_MIPS_CMP if BROKEN	# because SYNC_R4K is broken
 	select SYS_SUPPORTS_MULTITHREADING
 	select SYS_SUPPORTS_SMARTMIPS
 	help
@@ -267,7 +266,6 @@ config MACH_VR41XX
 	select CEVT_R4K
 	select CSRC_R4K
 	select SYS_HAS_CPU_VR41XX
-	select ARCH_REQUIRE_GPIOLIB
 
 config NXP_STB220
 	bool "NXP STB220 board"
@@ -622,7 +620,6 @@ config CAVIUM_OCTEON_SIMULATOR
 	select SYS_SUPPORTS_64BIT_KERNEL
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_HOTPLUG_CPU
 	select SYS_HAS_CPU_CAVIUM_OCTEON
 	help
 	  The Octeon simulator is software performance model of the Cavium
@@ -637,12 +634,9 @@ config CAVIUM_OCTEON_REFERENCE_BOARD
 	select SYS_SUPPORTS_64BIT_KERNEL
 	select SYS_SUPPORTS_BIG_ENDIAN
 	select SYS_SUPPORTS_HIGHMEM
-	select SYS_SUPPORTS_HOTPLUG_CPU
 	select SYS_HAS_EARLY_PRINTK
 	select SYS_HAS_CPU_CAVIUM_OCTEON
 	select SWAP_IO_SPACE
-	select HW_HAS_PCI
-	select ARCH_SUPPORTS_MSI
 	help
 	  This option supports all of the Octeon reference boards from Cavium
 	  Networks. It builds a kernel that dynamically determines the Octeon
@@ -668,6 +662,11 @@ source "arch/mips/sibyte/Kconfig"
 source "arch/mips/txx9/Kconfig"
 source "arch/mips/vr41xx/Kconfig"
 source "arch/mips/cavium-octeon/Kconfig"
+
+# CONFIG_MIPS_BRCM Begin Broadcom changed code
+source "arch/mips/bcm963xx/Kconfig"
+# End Broadcom changed code
+
 
 endmenu
 
@@ -807,17 +806,8 @@ config SYS_HAS_EARLY_PRINTK
 	bool
 
 config HOTPLUG_CPU
-	bool "Support for hot-pluggable CPUs"
-	depends on SMP && HOTPLUG && SYS_SUPPORTS_HOTPLUG_CPU
-	help
-	  Say Y here to allow turning CPUs off and on. CPUs can be
-	  controlled through /sys/devices/system/cpu.
-	  (Note: power management support will enable this option
-	    automatically on SMP systems. )
-	  Say N if you want to disable CPU hotplug.
-
-config SYS_SUPPORTS_HOTPLUG_CPU
 	bool
+	default n
 
 config I8259
 	bool
@@ -884,11 +874,6 @@ config SYS_SUPPORTS_BIG_ENDIAN
 
 config SYS_SUPPORTS_LITTLE_ENDIAN
 	bool
-
-config SYS_SUPPORTS_HUGETLBFS
-	bool
-	depends on CPU_SUPPORTS_HUGEPAGES && 64BIT
-	default y
 
 config IRQ_CPU
 	bool
@@ -1010,6 +995,9 @@ config BOOT_ELF32
 
 config MIPS_L1_CACHE_SHIFT
 	int
+# CONFIG_MIPS_BRCM Begin Broadcom changed code
+	default "4" if MIPS_BRCM
+# End Broadcom changed code
 	default "4" if MACH_DECSTATION || MIKROTIK_RB532
 	default "7" if SGI_IP22 || SGI_IP27 || SGI_IP28 || SNI_RM || CPU_CAVIUM_OCTEON
 	default "4" if PMC_MSP4200_EVAL
@@ -1094,7 +1082,6 @@ config CPU_MIPS64_R1
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	select CPU_SUPPORTS_HIGHMEM
-	select CPU_SUPPORTS_HUGEPAGES
 	help
 	  Choose this option to build a kernel for release 1 or later of the
 	  MIPS64 architecture.  Many modern embedded systems with a 64-bit
@@ -1114,7 +1101,6 @@ config CPU_MIPS64_R2
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
 	select CPU_SUPPORTS_HIGHMEM
-	select CPU_SUPPORTS_HUGEPAGES
 	help
 	  Choose this option to build a kernel for release 2 or later of the
 	  MIPS64 architecture.  Many modern embedded systems with a 64-bit
@@ -1201,7 +1187,6 @@ config CPU_R5500
 	select CPU_HAS_LLSC
 	select CPU_SUPPORTS_32BIT_KERNEL
 	select CPU_SUPPORTS_64BIT_KERNEL
-	select CPU_SUPPORTS_HUGEPAGES
 	help
 	  NEC VR5500 and VR5500A series processors implement 64-bit MIPS IV
 	  instruction set.
@@ -1287,7 +1272,6 @@ config CPU_CAVIUM_OCTEON
 	select WEAK_ORDERING
 	select WEAK_REORDERING_BEYOND_LLSC
 	select CPU_SUPPORTS_HIGHMEM
-	select CPU_SUPPORTS_HUGEPAGES
 	help
 	  The Cavium Octeon processor is a highly integrated chip containing
 	  many ethernet hardware widgets for networking tasks. The processor
@@ -1406,8 +1390,6 @@ config SYS_SUPPORTS_64BIT_KERNEL
 config CPU_SUPPORTS_32BIT_KERNEL
 	bool
 config CPU_SUPPORTS_64BIT_KERNEL
-	bool
-config CPU_SUPPORTS_HUGEPAGES
 	bool
 
 #
@@ -1656,7 +1638,7 @@ config MIPS_APSP_KSPD
 config MIPS_CMP
 	bool "MIPS CMP framework support"
 	depends on SYS_SUPPORTS_MIPS_CMP
-	select SYNC_R4K
+	select SYNC_R4K if BROKEN
 	select SYS_SUPPORTS_SMP
 	select SYS_SUPPORTS_SCHED_SMT if SMP
 	select WEAK_ORDERING
@@ -2053,6 +2035,8 @@ config PCI
 config PCI_DOMAINS
 	bool
 
+source "drivers/pci/pcie/Kconfig"
+
 source "drivers/pci/Kconfig"
 
 #
@@ -2162,17 +2146,28 @@ config BINFMT_ELF32
 	bool
 	default y if MIPS32_O32 || MIPS32_N32
 
+# Begin Broadcom changed code.
+#config BRCM_VMTOOLS
+#	bool "Broadcom MIPS memory diagnostic tools"
+#	help
+#	 provides proc/accumem, proc/brcm/pagewalk and proc/brcm/free_pagewalk
+
+config BRCM_CSTAT
+	bool "Broadcom MIPS cache stats tool"
+	help
+	 provides proc/brcm/cstat, get cache hits/misses using performance counter
+
+config BRCM_IKOS
+	bool "Build image for IKOS simulation"
+# End Broadcom changed code.
+
 endmenu
 
 menu "Power management options"
 
-config ARCH_HIBERNATION_POSSIBLE
-	def_bool y
-	depends on SYS_SUPPORTS_HOTPLUG_CPU || !SMP
-
 config ARCH_SUSPEND_POSSIBLE
 	def_bool y
-	depends on SYS_SUPPORTS_HOTPLUG_CPU || !SMP
+	depends on !SMP
 
 source "kernel/power/Kconfig"
 

@@ -101,7 +101,6 @@ struct lbs_mesh_stats {
 /** Private structure for the MV device */
 struct lbs_private {
 	int mesh_open;
-	int mesh_fw_ver;
 	int infra_open;
 	int mesh_autostart_enabled;
 
@@ -338,7 +337,7 @@ struct bss_descriptor {
 	u32 rssi;
 	u32 channel;
 	u16 beaconperiod;
-	__le16 atimwindow;
+	u32 atimwindow;
 
 	/* IW_MODE_AUTO, IW_MODE_ADHOC, IW_MODE_INFRA */
 	u8 mode;
@@ -348,10 +347,10 @@ struct bss_descriptor {
 
 	unsigned long last_scanned;
 
-	union ieee_phy_param_set phy;
-	union ieee_ss_param_set ss;
+	union ieeetypes_phyparamset phyparamset;
+	union IEEEtypes_ssparamset ssparamset;
 
-	struct ieee_ie_country_info_full_set countryinfo;
+	struct ieeetypes_countryinfofullset countryinfo;
 
 	u8 wpa_ie[MAX_WPA_IE_LEN];
 	size_t wpa_ie_len;

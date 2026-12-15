@@ -1495,8 +1495,13 @@ static int hp100_start_xmit_bm(struct sk_buff *skb, struct net_device *dev)
 	hp100_outw(0x4210, TRACE);
 	printk("hp100: %s: start_xmit_bm\n", dev->name);
 #endif
+
+	if (skb == NULL) {
+		return 0;
+	}
+
 	if (skb->len <= 0)
-		goto drop;
+		return 0;
 
 	if (lp->chip == HP100_CHIPID_SHASTA && skb_padto(skb, ETH_ZLEN))
 		return 0;
@@ -1509,10 +1514,10 @@ static int hp100_start_xmit_bm(struct sk_buff *skb, struct net_device *dev)
 #endif
 		/* not waited long enough since last tx? */
 		if (time_before(jiffies, dev->trans_start + HZ))
-			goto drop;
+			return -EAGAIN;
 
 		if (hp100_check_lan(dev))
-			goto drop;
+			return -EIO;
 
 		if (lp->lan_type == HP100_LAN_100 && lp->hub_status < 0) {
 			/* we have a 100Mb/s adapter but it isn't connected to hub */
@@ -1546,7 +1551,7 @@ static int hp100_start_xmit_bm(struct sk_buff *skb, struct net_device *dev)
 		}
 
 		dev->trans_start = jiffies;
-		goto drop;
+		return -EAGAIN;
 	}
 
 	/*
@@ -1586,10 +1591,6 @@ static int hp100_start_xmit_bm(struct sk_buff *skb, struct net_device *dev)
 	dev->trans_start = jiffies;
 
 	return 0;
-
-drop:
-	dev_kfree_skb(skb);
-	return NETDEV_TX_OK;
 }
 
 
@@ -1647,11 +1648,16 @@ static int hp100_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	hp100_outw(0x4212, TRACE);
 	printk("hp100: %s: start_xmit\n", dev->name);
 #endif
+
+	if (skb == NULL) {
+		return 0;
+	}
+
 	if (skb->len <= 0)
-		goto drop;
+		return 0;
 
 	if (hp100_check_lan(dev))
-		goto drop;
+		return -EIO;
 
 	/* If there is not enough free memory on the card... */
 	i = hp100_inl(TX_MEM_FREE) & 0x7fffffff;
@@ -1665,7 +1671,7 @@ static int hp100_start_xmit(struct sk_buff *skb, struct net_device *dev)
 			printk("hp100: %s: trans_start timing problem\n",
 			       dev->name);
 #endif
-			goto drop;
+			return -EAGAIN;
 		}
 		if (lp->lan_type == HP100_LAN_100 && lp->hub_status < 0) {
 			/* we have a 100Mb/s adapter but it isn't connected to hub */
@@ -1699,7 +1705,7 @@ static int hp100_start_xmit(struct sk_buff *skb, struct net_device *dev)
 			}
 		}
 		dev->trans_start = jiffies;
-		goto drop;
+		return -EAGAIN;
 	}
 
 	for (i = 0; i < 6000 && (hp100_inb(OPTION_MSW) & HP100_TX_CMD); i++) {
@@ -1753,11 +1759,6 @@ static int hp100_start_xmit(struct sk_buff *skb, struct net_device *dev)
 #endif
 
 	return 0;
-
-drop:
-	dev_kfree_skb(skb);
-	return NETDEV_TX_OK;
-
 }
 
 
@@ -2863,7 +2864,7 @@ static int __init hp100_eisa_probe (struct device *gendev)
 	printk("hp100: %s: EISA adapter found at 0x%x\n", dev->name,
 	       dev->base_addr);
 #endif
-	dev_set_drvdata(gendev, dev);
+	gendev->driver_data = dev;
 	return 0;
  out1:
 	free_netdev(dev);
@@ -2872,7 +2873,7 @@ static int __init hp100_eisa_probe (struct device *gendev)
 
 static int __devexit hp100_eisa_remove (struct device *gendev)
 {
-	struct net_device *dev = dev_get_drvdata(gendev);
+	struct net_device *dev = gendev->driver_data;
 	cleanup_dev(dev);
 	return 0;
 }

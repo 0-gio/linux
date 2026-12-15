@@ -21,6 +21,17 @@
 #include <net/stp.h>
 
 #include "br_private.h"
+#if defined(CONFIG_MIPS_BRCM)
+#if defined(CONFIG_BR_IGMP_SNOOP)
+#include "br_igmp.h"
+#endif
+#if defined(CONFIG_BR_MLD_SNOOP)
+#include "br_mld.h"
+#endif
+#if defined(CONFIG_BLOG) && (defined(CONFIG_BR_IGMP_SNOOP) || defined(CONFIG_BR_MLD_SNOOP))
+#include "br_mcast.h"
+#endif
+#endif
 
 int (*br_should_route_hook)(struct sk_buff *skb);
 
@@ -65,8 +76,25 @@ static int __init br_init(void)
 	brioctl_set(br_ioctl_deviceless_stub);
 	br_handle_frame_hook = br_handle_frame;
 
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-	br_fdb_test_addr_hook = br_fdb_test_addr;
+	br_fdb_get_hook = br_fdb_get;
+	br_fdb_put_hook = br_fdb_put;
+
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
+	err = br_igmp_snooping_init();
+    if(err)
+        goto err_out4;
+#endif
+
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
+	err = br_mld_snooping_init();
+    if(err)
+        goto err_out4;
+#endif
+
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BR_IGMP_SNOOP) || defined(CONFIG_BR_MLD_SNOOP)
+    blogRuleVlanNotifyHook = br_mcast_vlan_notify_for_blog_update;
+#endif
 #endif
 
 	return 0;
@@ -78,6 +106,12 @@ err_out2:
 	unregister_pernet_subsys(&br_net_ops);
 err_out1:
 	br_fdb_fini();
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_IGMP_SNOOP)
+    br_igmp_snooping_fini();
+#endif
+#if defined(CONFIG_MIPS_BRCM) && defined(CONFIG_BR_MLD_SNOOP)
+    br_mld_snooping_fini();
+#endif
 err_out:
 	stp_proto_unregister(&br_stp_proto);
 	return err;
@@ -93,12 +127,11 @@ static void __exit br_deinit(void)
 
 	unregister_pernet_subsys(&br_net_ops);
 
-	rcu_barrier(); /* Wait for completion of call_rcu()'s */
+	synchronize_net();
 
 	br_netfilter_fini();
-#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
-	br_fdb_test_addr_hook = NULL;
-#endif
+	br_fdb_get_hook = NULL;
+	br_fdb_put_hook = NULL;
 
 	br_handle_frame_hook = NULL;
 	br_fdb_fini();

@@ -373,11 +373,11 @@ void print_deps(void)
 void traps(void)
 {
 	static char test[] __attribute__((aligned(sizeof(int)))) = "CONF";
-	int *p = (int *)test;
+	int *test_intptr = (int *) test;  //BRCM: do cast in 2 steps to fix compiler warning
 
-	if (*p != INT_CONF) {
+	if (*test_intptr != INT_CONF) {
 		fprintf(stderr, "fixdep: sizeof(int) != 4 or wrong endianess? %#x\n",
-			*p);
+			*test_intptr);
 		exit(2);
 	}
 }

@@ -59,7 +59,11 @@ static inline int is_in_rom(unsigned long addr)
 #ifndef CONFIG_ACCESS_CHECK
 static inline int _access_ok(unsigned long addr, unsigned long size) { return 1; }
 #else
+#ifdef CONFIG_ACCESS_OK_L1
+extern int _access_ok(unsigned long addr, unsigned long size)__attribute__((l1_text));
+#else
 extern int _access_ok(unsigned long addr, unsigned long size);
+#endif
 #endif
 
 /*
@@ -78,6 +82,9 @@ extern int _access_ok(unsigned long addr, unsigned long size);
 struct exception_table_entry {
 	unsigned long insn, fixup;
 };
+
+/* Returns 0 if exception not found and fixup otherwise.  */
+extern unsigned long search_exception_table(unsigned long);
 
 /*
  * These are the main single-value transfer routines.  They automatically
@@ -226,29 +233,16 @@ strncpy_from_user(char *dst, const char *src, long count)
 }
 
 /*
- * Get the size of a string in user space.
- *   src: The string to measure
- *     n: The maximum valid length
+ * Return the size of a string (including the ending 0)
  *
- * Get the size of a NUL-terminated string in user space.
- *
- * Returns the size of the string INCLUDING the terminating NUL.
- * On exception, returns 0.
- * If the string is too long, returns a value greater than n.
+ * Return 0 on exception, a value greater than N if too long
  */
-static inline long __must_check strnlen_user(const char *src, long n)
+static inline long strnlen_user(const char *src, long n)
 {
-	if (!access_ok(VERIFY_READ, src, 1))
-		return 0;
-	return strnlen(src, n) + 1;
+	return (strlen(src) + 1);
 }
 
-static inline long __must_check strlen_user(const char *src)
-{
-	if (!access_ok(VERIFY_READ, src, 1))
-		return 0;
-	return strlen(src) + 1;
-}
+#define strlen_user(str) strnlen_user(str, 32767)
 
 /*
  * Zero Userspace
@@ -257,34 +251,10 @@ static inline long __must_check strlen_user(const char *src)
 static inline unsigned long __must_check
 __clear_user(void *to, unsigned long n)
 {
-	if (!access_ok(VERIFY_WRITE, to, n))
-		return n;
 	memset(to, 0, n);
 	return 0;
 }
 
 #define clear_user(to, n) __clear_user(to, n)
-
-/* How to interpret these return values:
- *	CORE:      can be accessed by core load or dma memcpy
- *	CORE_ONLY: can only be accessed by core load
- *	DMA:       can only be accessed by dma memcpy
- *	IDMA:      can only be accessed by interprocessor dma memcpy (BF561)
- *	ITEST:     can be accessed by isram memcpy or dma memcpy
- */
-enum {
-	BFIN_MEM_ACCESS_CORE = 0,
-	BFIN_MEM_ACCESS_CORE_ONLY,
-	BFIN_MEM_ACCESS_DMA,
-	BFIN_MEM_ACCESS_IDMA,
-	BFIN_MEM_ACCESS_ITEST,
-};
-/**
- *	bfin_mem_access_type() - what kind of memory access is required
- *	@addr:   the address to check
- *	@size:   number of bytes needed
- *	@return: <0 is error, >=0 is BFIN_MEM_ACCESS_xxx enum (see above)
- */
-int bfin_mem_access_type(unsigned long addr, unsigned long size);
 
 #endif				/* _BLACKFIN_UACCESS_H */

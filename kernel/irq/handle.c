@@ -11,15 +11,14 @@
  */
 
 #include <linux/irq.h>
-#include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/random.h>
 #include <linux/interrupt.h>
 #include <linux/kernel_stat.h>
 #include <linux/rculist.h>
 #include <linux/hash.h>
+#include <trace/irq.h>
 #include <linux/bootmem.h>
-#include <trace/events/irq.h>
 
 #include "internals.h"
 
@@ -45,8 +44,12 @@ void handle_bad_irq(unsigned int irq, struct irq_desc *desc)
 #if defined(CONFIG_SMP) && defined(CONFIG_GENERIC_HARDIRQS)
 static void __init init_irq_default_affinity(void)
 {
-	alloc_cpumask_var(&irq_default_affinity, GFP_NOWAIT);
+	alloc_bootmem_cpumask_var(&irq_default_affinity);
+#if defined(CONFIG_MIPS_BRCM)
+	cpumask_set_cpu(0, (cpumask_t *)&irq_default_affinity);
+#else
 	cpumask_setall(irq_default_affinity);
+#endif
 }
 #else
 static void __init init_irq_default_affinity(void)
@@ -82,48 +85,45 @@ static struct irq_desc irq_desc_init = {
 	.lock       = __SPIN_LOCK_UNLOCKED(irq_desc_init.lock),
 };
 
-void __ref init_kstat_irqs(struct irq_desc *desc, int node, int nr)
+void init_kstat_irqs(struct irq_desc *desc, int cpu, int nr)
 {
+	int node;
 	void *ptr;
 
-	if (slab_is_available())
-		ptr = kzalloc_node(nr * sizeof(*desc->kstat_irqs),
-				   GFP_ATOMIC, node);
-	else
-		ptr = alloc_bootmem_node(NODE_DATA(node),
-				nr * sizeof(*desc->kstat_irqs));
+	node = cpu_to_node(cpu);
+	ptr = kzalloc_node(nr * sizeof(*desc->kstat_irqs), GFP_ATOMIC, node);
 
 	/*
 	 * don't overwite if can not get new one
 	 * init_copy_kstat_irqs() could still use old one
 	 */
 	if (ptr) {
-		printk(KERN_DEBUG "  alloc kstat_irqs on node %d\n", node);
+		printk(KERN_DEBUG "  alloc kstat_irqs on cpu %d node %d\n",
+			 cpu, node);
 		desc->kstat_irqs = ptr;
 	}
 }
 
-static void init_one_irq_desc(int irq, struct irq_desc *desc, int node)
+static void init_one_irq_desc(int irq, struct irq_desc *desc, int cpu)
 {
 	memcpy(desc, &irq_desc_init, sizeof(struct irq_desc));
 
 	spin_lock_init(&desc->lock);
 	desc->irq = irq;
 #ifdef CONFIG_SMP
-	desc->node = node;
+	desc->cpu = cpu;
 #endif
 	lockdep_set_class(&desc->lock, &irq_desc_lock_class);
-	init_kstat_irqs(desc, node, nr_cpu_ids);
+	init_kstat_irqs(desc, cpu, nr_cpu_ids);
 	if (!desc->kstat_irqs) {
 		printk(KERN_ERR "can not alloc kstat_irqs\n");
 		BUG_ON(1);
 	}
-	if (!alloc_desc_masks(desc, node, false)) {
+	if (!init_alloc_desc_masks(desc, cpu, false)) {
 		printk(KERN_ERR "can not alloc irq_desc cpumasks\n");
 		BUG_ON(1);
 	}
-	init_desc_masks(desc);
-	arch_init_chip_data(desc, node);
+	arch_init_chip_data(desc, cpu);
 }
 
 /*
@@ -150,7 +150,6 @@ int __init early_irq_init(void)
 {
 	struct irq_desc *desc;
 	int legacy_count;
-	int node;
 	int i;
 
 	init_irq_default_affinity();
@@ -161,21 +160,20 @@ int __init early_irq_init(void)
 
 	desc = irq_desc_legacy;
 	legacy_count = ARRAY_SIZE(irq_desc_legacy);
- 	node = first_online_node;
 
 	/* allocate irq_desc_ptrs array based on nr_irqs */
-	irq_desc_ptrs = kcalloc(nr_irqs, sizeof(void *), GFP_NOWAIT);
+	irq_desc_ptrs = alloc_bootmem(nr_irqs * sizeof(void *));
 
 	/* allocate based on nr_cpu_ids */
-	kstat_irqs_legacy = kzalloc_node(NR_IRQS_LEGACY * nr_cpu_ids *
-					  sizeof(int), GFP_NOWAIT, node);
+	/* FIXME: invert kstat_irgs, and it'd be a per_cpu_alloc'd thing */
+	kstat_irqs_legacy = alloc_bootmem(NR_IRQS_LEGACY * nr_cpu_ids *
+					  sizeof(int));
 
 	for (i = 0; i < legacy_count; i++) {
 		desc[i].irq = i;
 		desc[i].kstat_irqs = kstat_irqs_legacy + i * nr_cpu_ids;
 		lockdep_set_class(&desc[i].lock, &irq_desc_lock_class);
-		alloc_desc_masks(&desc[i], node, true);
-		init_desc_masks(&desc[i]);
+		init_alloc_desc_masks(&desc[i], 0, true);
 		irq_desc_ptrs[i] = desc + i;
 	}
 
@@ -193,10 +191,11 @@ struct irq_desc *irq_to_desc(unsigned int irq)
 	return NULL;
 }
 
-struct irq_desc * __ref irq_to_desc_alloc_node(unsigned int irq, int node)
+struct irq_desc *irq_to_desc_alloc_cpu(unsigned int irq, int cpu)
 {
 	struct irq_desc *desc;
 	unsigned long flags;
+	int node;
 
 	if (irq >= nr_irqs) {
 		WARN(1, "irq (%d) >= nr_irqs (%d) in irq_to_desc_alloc\n",
@@ -215,17 +214,15 @@ struct irq_desc * __ref irq_to_desc_alloc_node(unsigned int irq, int node)
 	if (desc)
 		goto out_unlock;
 
-	if (slab_is_available())
-		desc = kzalloc_node(sizeof(*desc), GFP_ATOMIC, node);
-	else
-		desc = alloc_bootmem_node(NODE_DATA(node), sizeof(*desc));
-
-	printk(KERN_DEBUG "  alloc irq_desc for %d on node %d\n", irq, node);
+	node = cpu_to_node(cpu);
+	desc = kzalloc_node(sizeof(*desc), GFP_ATOMIC, node);
+	printk(KERN_DEBUG "  alloc irq_desc for %d on cpu %d node %d\n",
+		 irq, cpu, node);
 	if (!desc) {
 		printk(KERN_ERR "can not alloc irq_desc\n");
 		BUG_ON(1);
 	}
-	init_one_irq_desc(irq, desc, node);
+	init_one_irq_desc(irq, desc, cpu);
 
 	irq_desc_ptrs[irq] = desc;
 
@@ -263,8 +260,7 @@ int __init early_irq_init(void)
 
 	for (i = 0; i < count; i++) {
 		desc[i].irq = i;
-		alloc_desc_masks(&desc[i], 0, true);
-		init_desc_masks(&desc[i]);
+		init_alloc_desc_masks(&desc[i], 0, true);
 		desc[i].kstat_irqs = kstat_irqs_all[i];
 	}
 	return arch_early_irq_init();
@@ -275,7 +271,7 @@ struct irq_desc *irq_to_desc(unsigned int irq)
 	return (irq < NR_IRQS) ? irq_desc + irq : NULL;
 }
 
-struct irq_desc *irq_to_desc_alloc_node(unsigned int irq, int node)
+struct irq_desc *irq_to_desc_alloc_cpu(unsigned int irq, int cpu)
 {
 	return irq_to_desc(irq);
 }
@@ -293,7 +289,6 @@ void clear_kstat_irqs(struct irq_desc *desc)
 static void ack_bad(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
-
 	print_irq_desc(irq, desc);
 	ack_bad_irq(irq);
 }
@@ -356,6 +351,78 @@ static void warn_no_thread(unsigned int irq, struct irqaction *action)
 	       "but no thread function available.", irq, action->name);
 }
 
+DEFINE_TRACE(irq_handler_entry);
+DEFINE_TRACE(irq_handler_exit);
+
+
+
+#ifdef CONFIG_BCM_HARDIRQ_COUNT_CYCLES
+/* see the description in arch/mips/bcm963xx/Kconfig */
+struct kernel_stat_shadow {
+	struct cpu_usage_stat last_cpustat;  /* cpustat when we started accumulating */
+	unsigned int start_cnt;            /**< c0 count when starting hardirq */
+	unsigned int accumulated_cnt;      /**< cycles accumulated so far */
+	unsigned int intrs;     /**< debug only, how many intrs accumulate whole tick */
+	/* we could even expand this structure to keep track of cycle counts on a
+	 * per interrupt basis and find out which interrupt is using too many
+	 * cycles.  Surprisingly, the timer interrupt seems to take about 10-15us.
+	 */
+};
+
+DEFINE_PER_CPU(struct kernel_stat_shadow, kstat_shadow);
+static unsigned int cycles_per_tick;
+extern unsigned int mips_hpt_frequency;
+
+static void start_hardirq_count(void)
+{
+	struct kernel_stat_shadow *ks_shadow = &per_cpu(kstat_shadow, smp_processor_id());
+	ks_shadow->start_cnt = read_c0_count();
+}
+
+static void stop_hardirq_count(void)
+{
+	unsigned int end_cnt = read_c0_count();
+	struct kernel_stat_shadow *ks_shadow;
+	ks_shadow = &per_cpu(kstat_shadow, smp_processor_id());
+	ks_shadow->intrs++;
+	if (end_cnt > ks_shadow->start_cnt)
+		ks_shadow->accumulated_cnt += end_cnt - ks_shadow->start_cnt;
+	else
+		//counter rolled over
+		ks_shadow->accumulated_cnt += (UINT_MAX - ks_shadow->start_cnt) + end_cnt;
+
+	if (cycles_per_tick == 0) {
+		cycles_per_tick = mips_hpt_frequency/HZ;
+	}
+
+	// See if we have accumulated a whole tick
+	if (ks_shadow->accumulated_cnt >= cycles_per_tick) {
+		struct cpu_usage_stat *cpustat = &kstat_this_cpu.cpustat;
+		cputime64_t user_delta = cpustat->user - ks_shadow->last_cpustat.user;
+		cputime64_t system_delta = cpustat->system - ks_shadow->last_cpustat.system;
+		cputime64_t softirq_delta = cpustat->softirq - ks_shadow->last_cpustat.softirq;
+		cputime64_t idle_delta = cpustat->idle - ks_shadow->last_cpustat.idle;
+
+//		printk("TICK on %d in %d intrs!\n", smp_processor_id(), ks_shadow->intrs);
+		cpustat->irq++;
+		// subtract 1 tick from the field that has incremented the most
+		if (user_delta > system_delta && user_delta > softirq_delta && user_delta > idle_delta)
+			cpustat->user--;
+		else if (system_delta > user_delta && system_delta > softirq_delta && system_delta > idle_delta)
+			cpustat->system--;
+		else if (softirq_delta > user_delta && softirq_delta > system_delta && softirq_delta > idle_delta)
+			cpustat->softirq--;
+		else
+			cpustat->idle--;
+
+		ks_shadow->accumulated_cnt -= cycles_per_tick;
+		ks_shadow->intrs = 0;
+		ks_shadow->last_cpustat = *cpustat;
+	}
+}
+#endif
+
+
 /**
  * handle_IRQ_event - irq action chain handler
  * @irq:	the interrupt number
@@ -367,7 +434,9 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 {
 	irqreturn_t ret, retval = IRQ_NONE;
 	unsigned int status = 0;
-
+#ifdef CONFIG_BCM_HARDIRQ_COUNT_CYCLES
+	start_hardirq_count();
+#endif
 	if (!(action->flags & IRQF_DISABLED))
 		local_irq_enable_in_hardirq();
 
@@ -424,6 +493,9 @@ irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action)
 		add_interrupt_randomness(irq);
 	local_irq_disable();
 
+#ifdef CONFIG_BCM_HARDIRQ_COUNT_CYCLES
+	stop_hardirq_count();
+#endif
 	return retval;
 }
 
@@ -458,8 +530,11 @@ unsigned int __do_IRQ(unsigned int irq)
 		/*
 		 * No locking required for CPU-local interrupts:
 		 */
-		if (desc->chip->ack)
+		if (desc->chip->ack) {
 			desc->chip->ack(irq);
+			/* get new one */
+			desc = irq_remap_to_desc(irq, desc);
+		}
 		if (likely(!(desc->status & IRQ_DISABLED))) {
 			action_ret = handle_IRQ_event(irq, desc->action);
 			if (!noirqdebug)
@@ -470,8 +545,10 @@ unsigned int __do_IRQ(unsigned int irq)
 	}
 
 	spin_lock(&desc->lock);
-	if (desc->chip->ack)
+	if (desc->chip->ack) {
 		desc->chip->ack(irq);
+		desc = irq_remap_to_desc(irq, desc);
+	}
 	/*
 	 * REPLAY is when Linux resends an IRQ that was dropped earlier
 	 * WAITING is used by probe to mark irqs that are being tested

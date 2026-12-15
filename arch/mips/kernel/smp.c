@@ -22,7 +22,6 @@
 #include <linux/delay.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
-#include <linux/smp.h>
 #include <linux/spinlock.h>
 #include <linux/threads.h>
 #include <linux/module.h>
@@ -45,7 +44,7 @@
 #include <asm/mipsmtregs.h>
 #endif /* CONFIG_MIPS_MT_SMTC */
 
-volatile cpumask_t cpu_callin_map;	/* Bitmask of started secondaries */
+static volatile cpumask_t cpu_callin_map;	/* Bitmask of started secondaries */
 int __cpu_number_map[NR_CPUS];		/* Map physical to logical */
 int __cpu_logical_map[NR_CPUS];		/* Map logical to physical */
 
@@ -153,8 +152,65 @@ void smp_call_function_interrupt(void)
 	irq_exit();
 }
 
+
+#ifdef CONFIG_MIPS_BRCM
+
+// yeah, I know, this won't work if numcpus>2, but its good enough for now
+int other_cpu_stopped=0;
+EXPORT_SYMBOL(other_cpu_stopped);
+
+void stop_other_cpu(void)
+{
+	int count=0;
+	smp_send_stop();
+
+	// make sure the other CPU is really stopped
+	do
+	{
+		udelay(1000);
+		count++;
+		if (count % 4000 == 0)
+		{
+			printk(KERN_WARNING "still waiting for other cpu to stop, "
+			                    "jiffies=%lu\n", jiffies);
+		}
+	} while (!other_cpu_stopped);
+}
+EXPORT_SYMBOL(stop_other_cpu);
+
+#endif /* CONFIG_MIPS_BRCM */
+
+
 static void stop_this_cpu(void *dummy)
 {
+#ifdef CONFIG_MIPS_BRCM
+	printk(KERN_INFO "\nstopping CPU %d\n", smp_processor_id());
+
+	/*
+	 * Do not allow any more processing of any kind on this CPU.
+	 * interrupts may trigger processing, so disable it.
+	 * Hmm, this may cause us problems.  If there are any threads on this
+	 * CPU which is holding a mutex or spinlock which does not block
+	 * interrupts, and this mutex or spinlock is needed by the other
+	 * processor (e.g. to write the firmware image), we will deadlock.
+	 * PROBABLY should be very rare.....
+	 */
+	local_irq_disable();
+
+	/*
+	 * Remove this CPU:
+	 */
+	cpu_clear(smp_processor_id(), cpu_online_map);
+
+	other_cpu_stopped=1;
+
+	/*
+	 * just spin, do not call cpu_wait because some implementations,
+	 * namely, brcm_wait, will re-enable interrupts.
+	 */
+	for (;;) {
+	}
+#else
 	/*
 	 * Remove this CPU:
 	 */
@@ -163,6 +219,7 @@ static void stop_this_cpu(void *dummy)
 		if (cpu_wait)
 			(*cpu_wait)();		/* Wait if available. */
 	}
+#endif /* CONFIG_MIPS_BRCM */
 }
 
 void smp_send_stop(void)
@@ -201,8 +258,6 @@ void __devinit smp_prepare_boot_cpu(void)
  * and keep control until "cpu_online(cpu)" is set.  Note: cpu is
  * physical, not logical.
  */
-static struct task_struct *cpu_idle_thread[NR_CPUS];
-
 int __cpuinit __cpu_up(unsigned int cpu)
 {
 	struct task_struct *idle;
@@ -212,16 +267,9 @@ int __cpuinit __cpu_up(unsigned int cpu)
 	 * The following code is purely to make sure
 	 * Linux can schedule processes on this slave.
 	 */
-	if (!cpu_idle_thread[cpu]) {
-		idle = fork_idle(cpu);
-		cpu_idle_thread[cpu] = idle;
-
-		if (IS_ERR(idle))
-			panic(KERN_ERR "Fork failed for CPU %d", cpu);
-	} else {
-		idle = cpu_idle_thread[cpu];
-		init_idle(idle, cpu);
-	}
+	idle = fork_idle(cpu);
+	if (IS_ERR(idle))
+		panic(KERN_ERR "Fork failed for CPU %d", cpu);
 
 	mp_ops->boot_secondary(cpu, idle);
 

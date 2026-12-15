@@ -33,8 +33,6 @@
 
 #include "jsm.h"
 
-static DECLARE_BITMAP(linemap, MAXLINES);
-
 static void jsm_carrier(struct jsm_channel *ch);
 
 static inline int jsm_get_mstat(struct jsm_channel *ch)
@@ -435,7 +433,6 @@ int __devinit jsm_tty_init(struct jsm_board *brd)
 int __devinit jsm_uart_port_init(struct jsm_board *brd)
 {
 	int i;
-	unsigned int line;
 	struct jsm_channel *ch;
 
 	if (!brd)
@@ -462,15 +459,9 @@ int __devinit jsm_uart_port_init(struct jsm_board *brd)
 		brd->channels[i]->uart_port.membase = brd->re_map_membase;
 		brd->channels[i]->uart_port.fifosize = 16;
 		brd->channels[i]->uart_port.ops = &jsm_ops;
-		line = find_first_zero_bit(linemap, MAXLINES);
-		if (line >= MAXLINES) {
-			printk(KERN_INFO "jsm: linemap is full, added device failed\n");
-			continue;
-		} else
-			set_bit(line, linemap);
-		brd->channels[i]->uart_port.line = line;
+		brd->channels[i]->uart_port.line = brd->channels[i]->ch_portnum + brd->boardnum * 2;
 		if (uart_add_one_port (&jsm_uart_driver, &brd->channels[i]->uart_port))
-			printk(KERN_INFO "jsm: add device failed\n");
+			printk(KERN_INFO "Added device failed\n");
 		else
 			printk(KERN_INFO "Added device \n");
 	}
@@ -503,7 +494,6 @@ int jsm_remove_uart_port(struct jsm_board *brd)
 
 		ch = brd->channels[i];
 
-		clear_bit(ch->uart_port.line, linemap);
 		uart_remove_one_port(&jsm_uart_driver, &brd->channels[i]->uart_port);
 	}
 

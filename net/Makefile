@@ -5,6 +5,12 @@
 # Rewritten to use lists instead of if-statements.
 #
 
+ifdef CONFIG_MIPS_BRCM
+ifdef CONFIG_BRCM_BOUNCE_DATAPATH
+EXTRA_CFLAGS	+= -O0 -finstrument-functions
+endif
+endif
+
 obj-y	:= nonet.o
 
 obj-$(CONFIG_NET)		:= socket.o core/
@@ -60,7 +66,6 @@ obj-$(CONFIG_NET_9P)		+= 9p/
 ifneq ($(CONFIG_DCB),)
 obj-y				+= dcb/
 endif
-obj-y				+= ieee802154/
 
 ifeq ($(CONFIG_NET),y)
 obj-$(CONFIG_SYSCTL)		+= sysctl_net.o

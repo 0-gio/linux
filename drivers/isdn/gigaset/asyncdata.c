@@ -174,8 +174,9 @@ byte_stuff:
 
 				if (unlikely(fcs != PPP_GOODFCS)) {
 					dev_err(cs->dev,
-				"Checksum failed, %u bytes corrupted!\n",
-						skb->len);
+					    "Packet checksum at %lu failed, "
+					    "packet is corrupted (%u bytes)!\n",
+					    bcs->rcvbytes, skb->len);
 					compskb = NULL;
 					gigaset_rcv_error(compskb, cs, bcs);
 					error = 1;

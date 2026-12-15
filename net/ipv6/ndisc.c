@@ -465,8 +465,8 @@ struct sk_buff *ndisc_build_skb(struct net_device *dev,
 				  1, &err);
 	if (!skb) {
 		ND_PRINTK0(KERN_ERR
-			   "ICMPv6 ND: %s() failed to allocate an skb, err=%d.\n",
-			   __func__, err);
+			   "ICMPv6 ND: %s() failed to allocate an skb.\n",
+			   __func__);
 		return NULL;
 	}
 
@@ -530,10 +530,10 @@ void ndisc_send_skb(struct sk_buff *skb,
 		return;
 	}
 
-	skb_dst_set(skb, dst);
+	skb->dst = dst;
 
 	idev = in6_dev_get(dst->dev);
-	IP6_UPD_PO_STATS(net, idev, IPSTATS_MIB_OUT, skb->len);
+	IP6_INC_STATS(net, idev, IPSTATS_MIB_OUTREQUESTS);
 
 	err = NF_HOOK(PF_INET6, NF_INET_LOCAL_OUT, skb, NULL, dst->dev,
 		      dst_output);
@@ -658,7 +658,6 @@ void ndisc_send_rs(struct net_device *dev, const struct in6_addr *saddr,
 		     &icmp6h, NULL,
 		     send_sllao ? ND_OPT_SOURCE_LL_ADDR : 0);
 }
-EXPORT_SYMBOL(ndisc_send_rs);
 
 
 static void ndisc_error_report(struct neighbour *neigh, struct sk_buff *skb)
@@ -1023,8 +1022,15 @@ static void ndisc_recv_rs(struct sk_buff *skb)
 		return;
 	}
 
-	/* Don't accept RS if we're not in router mode */
+	/* 
+	 * Don't accept RS if we're not in router mode.
+	 * However, WAN interface needs to act as a host.
+	 */
+#if defined(CONFIG_MIPS_BRCM)
+	if (!idev->cnf.forwarding  || (idev->dev->priv_flags & IFF_WANDEV))
+#else
 	if (!idev->cnf.forwarding)
+#endif
 		goto out;
 
 	/*
@@ -1151,7 +1157,16 @@ static void ndisc_router_discovery(struct sk_buff *skb)
 			   skb->dev->name);
 		return;
 	}
+#if defined(CONFIG_MIPS_BRCM)
+	/* WAN interface needs to act like a host. */
+	if (((in6_dev->cnf.forwarding) && 
+		(!(in6_dev->dev->priv_flags & IFF_WANDEV) || 
+		((in6_dev->dev->priv_flags & IFF_WANDEV) && 
+		!strchr(in6_dev->dev->name, '.'))))
+		|| (!in6_dev->cnf.accept_ra)) {
+#else
 	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_ra) {
+#endif
 		in6_dev_put(in6_dev);
 		return;
 	}
@@ -1448,7 +1463,13 @@ static void ndisc_redirect_rcv(struct sk_buff *skb)
 	in6_dev = in6_dev_get(skb->dev);
 	if (!in6_dev)
 		return;
+#if defined(CONFIG_MIPS_BRCM)
+	/* WAN interface needs to act like a host. */
+	if (((in6_dev->cnf.forwarding) && !(in6_dev->dev->priv_flags & IFF_WANDEV))
+		|| (!in6_dev->cnf.accept_redirects)) {
+#else
 	if (in6_dev->cnf.forwarding || !in6_dev->cnf.accept_redirects) {
+#endif
 		in6_dev_put(in6_dev);
 		return;
 	}
@@ -1562,8 +1583,8 @@ void ndisc_send_redirect(struct sk_buff *skb, struct neighbour *neigh,
 				   1, &err);
 	if (buff == NULL) {
 		ND_PRINTK0(KERN_ERR
-			   "ICMPv6 Redirect: %s() failed to allocate an skb, err=%d.\n",
-			   __func__, err);
+			   "ICMPv6 Redirect: %s() failed to allocate an skb.\n",
+			   __func__);
 		goto release;
 	}
 
@@ -1612,9 +1633,9 @@ void ndisc_send_redirect(struct sk_buff *skb, struct neighbour *neigh,
 					     len, IPPROTO_ICMPV6,
 					     csum_partial(icmph, len, 0));
 
-	skb_dst_set(buff, dst);
+	buff->dst = dst;
 	idev = in6_dev_get(dst->dev);
-	IP6_UPD_PO_STATS(net, idev, IPSTATS_MIB_OUT, skb->len);
+	IP6_INC_STATS(net, idev, IPSTATS_MIB_OUTREQUESTS);
 	err = NF_HOOK(PF_INET6, NF_INET_LOCAL_OUT, buff, NULL, dst->dev,
 		      dst_output);
 	if (!err) {

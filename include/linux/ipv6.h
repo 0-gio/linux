@@ -122,7 +122,7 @@ struct ipv6hdr {
 
 	struct	in6_addr	saddr;
 	struct	in6_addr	daddr;
-};
+} LINUX_NET_PACKED;
 
 #ifdef __KERNEL__
 /*
@@ -169,12 +169,6 @@ struct ipv6_devconf {
 	__s32		accept_dad;
 	void		*sysctl;
 };
-
-struct ipv6_params {
-	__s32 disable_ipv6;
-	__s32 autoconf;
-};
-extern struct ipv6_params ipv6_defaults;
 #endif
 
 /* index values for the variables in ipv6_devconf */

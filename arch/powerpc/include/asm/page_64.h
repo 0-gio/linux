@@ -180,6 +180,6 @@ do {						\
 	(test_thread_flag(TIF_32BIT) ? \
 	 VM_STACK_DEFAULT_FLAGS32 : VM_STACK_DEFAULT_FLAGS64)
 
-#include <asm-generic/getorder.h>
+#include <asm-generic/page.h>
 
 #endif /* _ASM_POWERPC_PAGE_64_H */

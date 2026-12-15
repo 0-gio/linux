@@ -30,7 +30,11 @@
 #define SIOCGETSGCNT_IN6	(SIOCPROTOPRIVATE+1)
 #define SIOCGETRPF	(SIOCPROTOPRIVATE+2)
 
+#if defined(CONFIG_MIPS_BRCM)
+#define MAXMIFS		128 /* this value should be same as MAX_MCPD_KRNL_IFS in mcpd.h */
+#else
 #define MAXMIFS		32
+#endif /* CONFIG_MIPS_BRCM */
 typedef unsigned long mifbitmap_t;	/* User mode code depends on this lot */
 typedef unsigned short mifi_t;
 #define ALL_MIFS	((mifi_t)(-1))
@@ -230,6 +234,14 @@ void mfc6_net_set(struct mfc6_cache *mfc, struct net *net)
 
 #define MFC6_LINES		64
 
+#if defined(CONFIG_MIPS_BRCM)
+#define MFC6_HASH(a, g) ((\
+           ((__force u32)((a)->s6_addr16[0] ^ (a)->s6_addr16[2] ^ \
+                          (a)->s6_addr16[4] ^ (a)->s6_addr16[6]) << 16) | \
+           ((__force u32)((a)->s6_addr16[1] ^ (a)->s6_addr16[3] ^ \
+                          (a)->s6_addr16[5] ^ (a)->s6_addr16[7]) <<  0)) \
+                          % MFC6_LINES)
+#else
 #define MFC6_HASH(a, g) (((__force u32)(a)->s6_addr32[0] ^ \
 			  (__force u32)(a)->s6_addr32[1] ^ \
 			  (__force u32)(a)->s6_addr32[2] ^ \
@@ -238,6 +250,8 @@ void mfc6_net_set(struct mfc6_cache *mfc, struct net *net)
 			  (__force u32)(g)->s6_addr32[1] ^ \
 			  (__force u32)(g)->s6_addr32[2] ^ \
 			  (__force u32)(g)->s6_addr32[3]) % MFC6_LINES)
+
+#endif
 
 #define MFC_ASSERT_THRESH (3*HZ)		/* Maximal freq. of asserts */
 

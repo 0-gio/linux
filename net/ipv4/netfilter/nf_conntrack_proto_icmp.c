@@ -82,10 +82,18 @@ static int icmp_packet(struct nf_conn *ct,
 		       u_int8_t pf,
 		       unsigned int hooknum)
 {
-	/* Do not immediately delete the connection after the first
-	   successful reply to avoid excessive conntrackd traffic
-	   and also to handle correctly ICMP echo reply duplicates. */
-	nf_ct_refresh_acct(ct, ctinfo, skb, nf_ct_icmp_timeout);
+	/* Try to delete connection immediately after all replies:
+	   won't actually vanish as we still have skb, and del_timer
+	   means this will only run once even if count hits zero twice
+	   (theoretically possible with SMP) */
+	if (CTINFO2DIR(ctinfo) == IP_CT_DIR_REPLY) {
+		if (atomic_dec_and_test(&ct->proto.icmp.count))
+			nf_ct_kill_acct(ct, ctinfo, skb);
+	} else {
+		atomic_inc(&ct->proto.icmp.count);
+		nf_conntrack_event_cache(IPCT_PROTOINFO_VOLATILE, ct);
+		nf_ct_refresh_acct(ct, ctinfo, skb, nf_ct_icmp_timeout);
+	}
 
 	return NF_ACCEPT;
 }
@@ -109,6 +117,7 @@ static bool icmp_new(struct nf_conn *ct, const struct sk_buff *skb,
 		nf_ct_dump_tuple_ip(&ct->tuplehash[0].tuple);
 		return false;
 	}
+	atomic_set(&ct->proto.icmp.count, 0);
 	return true;
 }
 
@@ -121,8 +130,22 @@ icmp_error_message(struct net *net, struct sk_buff *skb,
 	struct nf_conntrack_tuple innertuple, origtuple;
 	const struct nf_conntrack_l4proto *innerproto;
 	const struct nf_conntrack_tuple_hash *h;
+#ifdef CFG_LINUX_NET_PACKED
+	struct {
+		struct icmphdr icmp;
+		struct iphdr ip;
+	} _in, *inside;
+#endif
+
 
 	NF_CT_ASSERT(skb->nfct == NULL);
+
+#ifdef CFG_LINUX_NET_PACKED
+	/* Not enough header? */
+	inside = skb_header_pointer(skb, ip_hdrlen(skb), sizeof(_in), &_in);
+	if (inside == NULL)
+		return -NF_ACCEPT;
+#endif
 
 	/* Are they talking about one of our connections? */
 	if (!nf_ct_get_tuplepr(skb,
@@ -134,7 +157,13 @@ icmp_error_message(struct net *net, struct sk_buff *skb,
 	}
 
 	/* rcu_read_lock()ed by nf_hook_slow */
+#ifdef CFG_LINUX_NET_PACKED
+	innerproto = __nf_ct_l4proto_find(PF_INET, inside->ip.protocol);
+	origtuple.src.u3.ip = inside->ip.saddr;
+	origtuple.dst.u3.ip = inside->ip.daddr;
+#else
 	innerproto = __nf_ct_l4proto_find(PF_INET, origtuple.dst.protonum);
+#endif
 
 	/* Ordinarily, we'd expect the inverted tupleproto, but it's
 	   been preserved inside the ICMP. */
