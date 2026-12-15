@@ -2,6 +2,9 @@
 
 #include "avm_kpi.h"
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/kernel.h>
 #include <linux/kobject.h>
 #include <linux/sysfs.h>
@@ -12,6 +15,7 @@
 #include <linux/sort.h>
 #include <linux/version.h>
 #include <linux/module.h>
+#pragma GCC pop_options
 
 #define ILLEGAL_CHARACTERS "\r\n"
 #define NAME_PREFIX_LEN 30u
@@ -612,7 +616,7 @@ EXPORT_SYMBOL(destroy_kpi_node);
 static int init_attribute(struct kpi_attribute *attr, const char *name,
 			  struct kpi_node *parent, kpi_show_fn show_fn)
 {
-	strlcpy(attr->name, name, sizeof(attr->name));
+	strncpy(attr->name, name, sizeof(attr->name));
 
 	attr->node = parent;
 	attr->show = show_fn;

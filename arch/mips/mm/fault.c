@@ -18,6 +18,7 @@
 #include <linux/mman.h>
 #include <linux/mm.h>
 #include <linux/smp.h>
+#include <linux/module.h>
 #include <linux/kprobes.h>
 #include <linux/perf_event.h>
 #include <linux/uaccess.h>
@@ -27,9 +28,10 @@
 #include <asm/ptrace.h>
 #include <asm/highmem.h>		/* For VMALLOC_END */
 #include <linux/kdebug.h>
-#if defined(CONFIG_AVM_POWER)
-#include <avm/power/power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
+
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <avm/profile/profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
 int show_unhandled_signals = 1;
 
@@ -155,13 +157,13 @@ good_area:
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
-#if defined(CONFIG_AVM_POWER)
-	avm_page_statistic_fault_get();
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
-	fault = handle_mm_fault(vma, address, flags);
-#if defined(CONFIG_AVM_POWER)
-	avm_page_statistic_fault_put();
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)regs->cp0_epc, AVM_PROFILE_PAGE_FAULT_ID);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
+	fault = handle_mm_fault(mm, vma, address, flags);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, AVM_PROFILE_PAGE_FAULT_ID);
+#endif/*--- #endif ---*//*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	if ((fault & VM_FAULT_RETRY) && fatal_signal_pending(current))
 		return;
@@ -218,18 +220,17 @@ bad_area_nosemaphore:
 		if (show_unhandled_signals &&
 		    unhandled_signal(tsk, SIGSEGV) &&
 		    __ratelimit(&ratelimit_state)) {
-			pr_info("do_page_fault(): sending SIGSEGV to %s for invalid %s %0*lx\n",
+			pr_info("\ndo_page_fault(): sending SIGSEGV to %s for invalid %s %0*lx",
 				tsk->comm,
 				write ? "write access to" : "read access from",
 				field, address);
 			pr_info("epc = %0*lx in", field,
 				(unsigned long) regs->cp0_epc);
-			print_vma_addr(KERN_CONT " ", regs->cp0_epc);
-			pr_cont("\n");
+			print_vma_addr(" ", regs->cp0_epc);
 			pr_info("ra  = %0*lx in", field,
 				(unsigned long) regs->regs[31]);
-			print_vma_addr(KERN_CONT " ", regs->regs[31]);
-			pr_cont("\n");
+			print_vma_addr(" ", regs->regs[31]);
+			pr_info("\n");
 		}
 		current->thread.trap_nr = (regs->cp0_cause >> 2) & 0x1f;
 		info.si_signo = SIGSEGV;

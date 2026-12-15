@@ -45,16 +45,12 @@
 /*
  * Returns the kernel segment base of a given address
  */
-#ifndef KSEGX
-#define KSEGX(a)		((_ACAST32_(a)) & _ACAST32_(0xe0000000))
-#endif
+#define KSEGX(a)		((_ACAST32_ (a)) & 0xe0000000)
 
 /*
  * Returns the physical address of a CKSEGx / XKPHYS address
  */
-#ifndef CPHYSADDR
 #define CPHYSADDR(a)		((_ACAST32_(a)) & 0x1fffffff)
-#endif
 #define XPHYSADDR(a)		((_ACAST64_(a)) &			\
 				 _CONST64_(0x0000ffffffffffff))
 
@@ -81,40 +77,23 @@
 
 #else
 
-#ifndef CKSEG0ADDR
 #define CKSEG0ADDR(a)		(CPHYSADDR(a) | KSEG0)
-#endif
-#ifndef CKSEG1ADDR
 #define CKSEG1ADDR(a)		(CPHYSADDR(a) | KSEG1)
-#endif
-#ifndef CKSEG2ADDR
 #define CKSEG2ADDR(a)		(CPHYSADDR(a) | KSEG2)
-#endif
-#ifndef CKSEG3ADDR
 #define CKSEG3ADDR(a)		(CPHYSADDR(a) | KSEG3)
-#endif
 
 /*
  * Map an address to a certain kernel segment
  */
-#ifndef KSEG0ADDR
 #define KSEG0ADDR(a)		(CPHYSADDR(a) | KSEG0)
-#endif
-#ifndef KSEG1ADDR
 #define KSEG1ADDR(a)		(CPHYSADDR(a) | KSEG1)
-#endif
-#ifndef KSEG2ADDR
 #define KSEG2ADDR(a)		(CPHYSADDR(a) | KSEG2)
-#endif
-#ifndef KSEG3ADDR
 #define KSEG3ADDR(a)		(CPHYSADDR(a) | KSEG3)
-#endif
 
 /*
  * Memory segments (32bit kernel mode addresses)
  * These are the traditional names used in the 32-bit universe.
  */
-#ifndef KSEG
 #define KUSEG			0x00000000
 #define KSEG0			0x80000000
 #define KSEG1			0xa0000000
@@ -126,7 +105,6 @@
 #define CKSEG1			0xa0000000
 #define CKSEG2			0xc0000000
 #define CKSEG3			0xe0000000
-#endif
 
 #endif
 
@@ -148,7 +126,8 @@
 #define PHYS_TO_XKSEG_UNCACHED(p)	PHYS_TO_XKPHYS(K_CALG_UNCACHED, (p))
 #define PHYS_TO_XKSEG_CACHED(p)		PHYS_TO_XKPHYS(K_CALG_COH_SHAREABLE, (p))
 #define XKPHYS_TO_PHYS(p)		((p) & TO_PHYS_MASK)
-#define PHYS_TO_XKPHYS(cm, a)		(XKPHYS | (_ACAST64_(cm) << 59) | (a))
+#define PHYS_TO_XKPHYS(cm, a)		(_CONST64_(0x8000000000000000) | \
+					 (_CONST64_(cm) << 59) | (a))
 
 /*
  * The ultimate limited of the 64-bit MIPS architecture:  2 bits for selecting

@@ -10,6 +10,9 @@
 #define CLIENT_FIQ_PRIO FIQ_PRIO_MONITOR
 #endif
 
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -35,12 +38,21 @@
 #include <linux/delay.h>
 #include <linux/kallsyms.h>
 #include <linux/sysrq.h>
+#pragma GCC pop_options
 
 #include <avm/sammel/debug.h>
 
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
 #include <asm/yield_context.h>
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_SMP) && defined(CONFIG_MIPS) ---*/
+
+#if defined(CONFIG_AVM_FASTIRQ)
+#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#include <asm/avm_enh/avm_fiq_os.h>
+#else
+#include <mach/avm_fiq_os.h>
+#endif
+#endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 #include <linux/kthread.h>
 #include <linux/kmsg_dump.h>
@@ -202,11 +214,11 @@ static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags,
 	int try = 0;
 
 	if (force) {
-		rte_spin_lock_irqsave(lock, *flags);
+		__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(lock, *flags);
 		return 1;
 	}
 	/*--- if interrupted with a fatal error on this vpe (and the other vpe is already disabled) ---*/
-	while (!rte_spin_trylock_irqsave(lock, *flags)) {
+	while (!__BUILD_AVM_CONTEXT_FUNC(spin_trylock_irqsave)(lock, *flags)) {
 		if (try++ > 3) {
 			return 0;
 		}
@@ -222,7 +234,7 @@ static inline int avmdebug_lock(spinlock_t *lock, unsigned long *flags,
  */
 static inline void avmdebug_unlock(spinlock_t *lock, unsigned long flags)
 {
-	rte_spin_unlock_irqrestore(lock, flags);
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(lock, flags);
 }
 
 /**
@@ -893,20 +905,17 @@ int avm_debug_console_write(const char *text, int len)
 		}
 		atomic_set(&avm_debug.write, local_write);
 		avmdebug_unlock(&avm_debug.con_lock, flags);
-		rte_wake_up(&avm_debug.recvwait);
+		__BUILD_AVM_CONTEXT_FUNC(wake_up)(&avm_debug.recvwait);
 	}
 	return 0;
 }
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
-#  define LOGLEVEL_ERR 3
-#endif
-
 /**
  */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 asmlinkage int vprintk_avm(const char *format, va_list args)
 {
-	return vprintk_emit(0, LOGLEVEL_ERR, NULL, 0, format, args);
+	return vprintk_emit(FORCE_PRINTK_AVM_FACILITIES_VALUE, -1, NULL, 0,
+			    format, args);
 }
 EXPORT_SYMBOL(vprintk_avm);
 #endif
@@ -965,7 +974,8 @@ void avm_DebugSignal(unsigned int signal)
 		avmdebug_lock(&avm_debug.signallock, &flags, 1);
 		avm_debug.signal |= 0x1 << signal;
 		avmdebug_unlock(&avm_debug.signallock, flags);
-		rte_wake_up_interruptible(&avm_debug.wait_queue);
+		__BUILD_AVM_CONTEXT_FUNC(wake_up_interruptible)
+		(&avm_debug.wait_queue);
 	}
 }
 EXPORT_SYMBOL(avm_DebugSignal);
@@ -1040,19 +1050,9 @@ static struct _pushmsg {
  */
 static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 {
-	/*
-	 * unix_mkname() in the unix socket protocol layer assumes that unix
-	 * sockets are bound from userspace only, which is probably fair
-	 * enough.  It can therefore rely on extra room being available beyond
-	 * sizeof(struct sockaddr_un), since the generic socket syscall uses a
-	 * struct sockaddr_storage for the socket address.  Accommodate for
-	 * that by using a struct sockaddr_storage here as well.
-	 */
-	struct sockaddr_storage addr;
-	struct sockaddr_un *uaddr;
+	struct sockaddr_un addr;
 	int err;
 
-	uaddr = (struct sockaddr_un *)&addr;
 	if (pdbg->s_push == NULL) {
 		err = sock_create(AF_UNIX, SOCK_DGRAM, 0, &pdbg->s_push);
 		if (err < 0) {
@@ -1062,9 +1062,9 @@ static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 				__func__, err);
 			return;
 		}
-		uaddr->sun_family = AF_UNIX;
-		strlcpy(uaddr->sun_path, "/var/tmp/me_avmdebug.ctl",
-			sizeof(uaddr->sun_path));
+		addr.sun_family = AF_UNIX;
+		strlcpy(addr.sun_path, "/var/tmp/me_avmdebug.ctl",
+			sizeof(addr.sun_path));
 		if ((pdbg->s_push->ops == NULL) ||
 		    (pdbg->s_push->ops->bind == NULL)) {
 			avm_DebugPrintf(KERN_ERR
@@ -1075,7 +1075,7 @@ static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 			return;
 		}
 		err = pdbg->s_push->ops->bind(
-			pdbg->s_push, (struct sockaddr *)uaddr, sizeof(*uaddr));
+			pdbg->s_push, (struct sockaddr *)&addr, sizeof(addr));
 		if (err < 0) {
 			avm_DebugPrintf(KERN_ERR
 					"[avmdebug]%s:bind failed %d\n",
@@ -1090,9 +1090,9 @@ static void push_mail(struct _avm_debug *pdbg, unsigned int mode)
 	}
 	avm_DebugPrintf(KERN_ERR "[avmdebug] push: %s\n",
 			pushmsg[mode].str + 1);
-	uaddr->sun_family = AF_UNIX;
-	strlcpy(uaddr->sun_path, "/var/tmp/me_ctlmgr.ctl", sizeof(uaddr->sun_path));
-	err = send_buf(pdbg->s_push, uaddr, pushmsg[mode].str,
+	addr.sun_family = AF_UNIX;
+	strlcpy(addr.sun_path, "/var/tmp/me_ctlmgr.ctl", sizeof(addr.sun_path));
+	err = send_buf(pdbg->s_push, &addr, pushmsg[mode].str,
 		       pushmsg[mode].size, 1);
 	if (err != pushmsg[mode].size) {
 		avm_DebugPrintf(KERN_ERR "[avmdebug]%s: failed with ret=%d\n",

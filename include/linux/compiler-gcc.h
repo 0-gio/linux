@@ -65,40 +65,21 @@
 #endif
 
 /*
- * Feature detection for gnu_inline (gnu89 extern inline semantics). Either
- * __GNUC_STDC_INLINE__ is defined (not using gnu89 extern inline semantics,
- * and we opt in to the gnu89 semantics), or __GNUC_STDC_INLINE__ is not
- * defined so the gnu89 semantics are the default.
- */
-#ifdef __GNUC_STDC_INLINE__
-# define __gnu_inline	__attribute__((gnu_inline))
-#else
-# define __gnu_inline
-#endif
-
-/*
  * Force always-inline if the user requests it so via the .config,
- * or if gcc is too old.
- * GCC does not warn about unused static inline functions for
- * -Wunused-function.  This turns out to avoid the need for complex #ifdef
- * directives.  Suppress the warning in clang as well by using "unused"
- * function attribute, which is redundant but not harmful for gcc.
- * Prefer gnu_inline, so that extern inline functions do not emit an
- * externally visible function. This makes extern inline behave as per gnu89
- * semantics rather than c99. This prevents multiple symbol definition errors
- * of extern inline functions at link time.
- * A lot of inline functions can cause havoc with function tracing.
+ * or if gcc is too old:
  */
 #if !defined(CONFIG_ARCH_SUPPORTS_OPTIMIZED_INLINING) ||		\
     !defined(CONFIG_OPTIMIZE_INLINING) || (__GNUC__ < 4)
-#define inline \
-	inline __attribute__((always_inline, unused)) notrace __gnu_inline
+#define inline		inline		__attribute__((always_inline)) notrace
+#define __inline__	__inline__	__attribute__((always_inline)) notrace
+#define __inline	__inline	__attribute__((always_inline)) notrace
 #else
-#define inline inline		__attribute__((unused)) notrace __gnu_inline
+/* A lot of inline functions can cause havoc with function tracing */
+#define inline		inline		notrace
+#define __inline__	__inline__	notrace
+#define __inline	__inline	notrace
 #endif
 
-#define __inline__ inline
-#define __inline inline
 #define __always_inline	inline __attribute__((always_inline))
 #define  noinline	__attribute__((noinline))
 
@@ -106,10 +87,6 @@
 #define __packed	__attribute__((packed))
 #define __weak		__attribute__((weak))
 #define __alias(symbol)	__attribute__((alias(#symbol)))
-
-#ifdef RETPOLINE
-#define __noretpoline __attribute__((indirect_branch("keep")))
-#endif
 
 /*
  * it doesn't make sense on ARM (currently the only user of __naked)
@@ -165,7 +142,6 @@
 
 #if GCC_VERSION >= 30400
 #define __must_check		__attribute__((warn_unused_result))
-#define __malloc		__attribute__((__malloc__))
 #endif
 
 #if GCC_VERSION >= 40000
@@ -181,7 +157,7 @@
 #define __compiler_offsetof(a, b)					\
 	__builtin_offsetof(a, b)
 
-#if GCC_VERSION >= 40100
+#if GCC_VERSION >= 40100 && GCC_VERSION < 40600
 # define __compiletime_object_size(obj) __builtin_object_size(obj, 0)
 #endif
 
@@ -210,38 +186,7 @@
 #endif /* __CHECKER__ */
 #endif /* GCC_VERSION >= 40300 */
 
-#if GCC_VERSION >= 40400
-#define __optimize(level)	__attribute__((__optimize__(level)))
-#endif /* GCC_VERSION >= 40400 */
-
 #if GCC_VERSION >= 40500
-
-#ifndef __CHECKER__
-#ifdef LATENT_ENTROPY_PLUGIN
-#define __latent_entropy __attribute__((latent_entropy))
-#endif
-#endif
-
-#ifdef CONFIG_STACK_VALIDATION
-#define annotate_unreachable() ({					\
-	asm("1:\t\n"							\
-	    ".pushsection .discard.unreachable\t\n"			\
-	    ".long 1b\t\n"						\
-	    ".popsection\t\n");						\
-})
-#else
-#define annotate_unreachable()
-#endif
-
-/*
- * calling noreturn functions, __builtin_unreachable() and __builtin_trap()
- * confuse the stack allocation in gcc, leading to overly large stack
- * frames, see https://gcc.gnu.org/bugzilla/show_bug.cgi?id=82365
- *
- * Adding an empty inline assembly before it works around the problem
- */
-#define barrier_before_unreachable() asm volatile("")
-
 /*
  * Mark a position in code as unreachable.  This can be used to
  * suppress control flow warnings after asm blocks that transfer
@@ -251,12 +196,7 @@
  * this in the preprocessor, but we can live with this because they're
  * unreleased.  Really, we need to have autoconf for the kernel.
  */
-#define unreachable() \
-	do {					\
-		annotate_unreachable();		\
-		barrier_before_unreachable();	\
-		__builtin_unreachable();	\
-	} while (0)
+#define unreachable() __builtin_unreachable()
 
 /* Mark a function definition as prohibited from being cloned. */
 #define __noclone	__attribute__((__noclone__, __optimize__("no-tracer")))
@@ -301,19 +241,15 @@
  */
 #define asm_volatile_goto(x...)	do { asm goto(x); asm (""); } while (0)
 
-/*
- * sparse (__CHECKER__) pretends to be gcc, but can't do constant
- * folding in __builtin_bswap*() (yet), so don't set these for it.
- */
-#if defined(CONFIG_ARCH_USE_BUILTIN_BSWAP) && !defined(__CHECKER__)
+#ifdef CONFIG_ARCH_USE_BUILTIN_BSWAP
 #if GCC_VERSION >= 40400
 #define __HAVE_BUILTIN_BSWAP32__
 #define __HAVE_BUILTIN_BSWAP64__
 #endif
-#if GCC_VERSION >= 40800
+#if GCC_VERSION >= 40800 || (defined(__powerpc__) && GCC_VERSION >= 40600)
 #define __HAVE_BUILTIN_BSWAP16__
 #endif
-#endif /* CONFIG_ARCH_USE_BUILTIN_BSWAP && !__CHECKER__ */
+#endif /* CONFIG_ARCH_USE_BUILTIN_BSWAP */
 
 #if GCC_VERSION >= 70000
 #define KASAN_ABI_VERSION 5
@@ -347,47 +283,3 @@
  * code
  */
 #define uninitialized_var(x) x = x
-
-#if GCC_VERSION >= 50100
-#define COMPILER_HAS_GENERIC_BUILTIN_OVERFLOW 1
-#endif
-
-/*
- * Turn individual warnings and errors on and off locally, depending
- * on version.
- */
-#define __diag_GCC(version, severity, s) \
-	__diag_GCC_##version(__diag_GCC_##severity s)
-
-/* Severity used in pragma directives */
-#define __diag_GCC_ignore ignored
-#define __diag_GCC_warn warning
-#define __diag_GCC_error error
-
-/* Compilers before gcc-4.6 do not understand "#pragma GCC diagnostic push" */
-#if GCC_VERSION >= 40600
-#define __diag_str1(s) #s
-#define __diag_str(s) __diag_str1(s)
-#define __diag(s) _Pragma(__diag_str(GCC diagnostic s))
-#endif
-
-#if GCC_VERSION >= 80000
-#define __diag_GCC_8(s) __diag(s)
-#else
-#define __diag_GCC_8(s)
-#endif
-
-#if GCC_VERSION >= 80000
-/*
- * The nonstring variable attribute specifies that an object or member
- * declaration with type array of char, signed char, or unsigned char,
- * or pointer to such a type is intended to store character arrays that
- * do not necessarily contain a terminating NUL. This is useful in detecting
- * uses of such arrays or pointers with functions that expect NUL-terminated
- * strings, and to avoid warnings when such an array or pointer is used as
- * an argument to a bounded string manipulation function such as strncpy.
- *
- * https://gcc.gnu.org/onlinedocs/gcc/Common-Variable-Attributes.html
- */
-#define __nonstring __attribute__((nonstring))
-#endif

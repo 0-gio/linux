@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0+ */
 /* File: endian.h
  * Author: André Raupach
  * Beschreibung: Diese Datei beherbergt Funktionen um ein Datum von Little-Endian in den
@@ -9,10 +8,10 @@
  *  Name                Date            Beschreibung
  *  André Raupach       13.10.2008      Anlegen der Datei und schreiben der ersten konvertierungsfunktionen
  *                                      sowie deren Makros.
- */
+ *  */
 #ifdef __BE_ENDIAN
-#define li_set(x, y)    __machine_to_lien((unsigned long *)(x), sizeof(x), &(y))
-#define li_get(x)       ((typeof(x))__lien_to_machine_2(&(x), sizeof(x)))
+#define li_set(x, y)    __machine_to_lien((unsigned long int*)(x), sizeof(x), &(y))
+#define li_get(x)       (typeof(x))__lien_to_machine_2(&(x), sizeof(x))
 #else
 #define li_set(x, y)    x
 #define li_get(x)       x
@@ -27,18 +26,19 @@
  *
  * Rückgabe:    ist ein long int in dem das konvertierte Datum enthalten ist.
  */
-static inline unsigned long __lien_to_machine_2(void *ptr, unsigned int byte_count)
+static inline unsigned long __lien_to_machine_2(void *ptr, unsigned int byte_count) 
 {
 	unsigned long value = 0;
 	unsigned long tmp;
-	unsigned char *cptr = ptr;
-	unsigned int counter;
-
-	for (counter = 0; counter < byte_count; counter++) {
+	unsigned char *cptr = ptr;  
+	unsigned int counter;  
+ 
+	for (counter = 0; counter < byte_count; counter++)  
+	{  
 		tmp = cptr[counter];
-		value |= (tmp << ((counter & 0x07) << 3));
-	}
-	return value;
+		value |= (tmp << ((counter & 0x07) << 3));  
+	}  
+	return value;  
 }
 
 /* Name: __machine_to_lien
@@ -49,43 +49,45 @@ static inline unsigned long __lien_to_machine_2(void *ptr, unsigned int byte_cou
  *              value - Datum welches in Little-Endian konvertiert werden soll (Quelle der Konvertierung)
  *              byte_count - Ist die Anzahl der bytes des entsprechenden Typs des Datum das konvertiert werden soll (value)
  *
- * Rückgabe:    void *.
+ * Rückgabe:    void*.
  */
-static inline void *__machine_to_lien(unsigned long value, unsigned int byte_len, void *ptr)
+static inline void* __machine_to_lien(unsigned long value, unsigned int byte_len, void *ptr) 
 {
-	unsigned int counter;
+	unsigned int counter;  
 	unsigned char tmp;
 	unsigned char *cptr = ptr;
-
-	for (counter = 0; counter < byte_len; counter++) {
-		tmp = (value >> ((counter & 0x07) << 3)) & 0xFF;
-		cptr[counter] = tmp;
+	
+	for (counter = 0; counter < byte_len; counter++)  
+	{  
+		tmp = (value >> ((counter & 0x07) << 3)) & 0xFF;  
+		cptr[counter] = tmp;  
 	}
 	return ptr;
 }
 
-#if 0
-static inline unsigned int __lien_to_machine_1(unsigned char *ptr, unsigned int byte_len)
+
+/*static inline unsigned int __lien_to_machine_1(unsigned char *ptr, unsigned int byte_len) 
 {
 	unsigned int value = 0;
 
-	switch (byte_len) {
-	case 1:
-		value |= (*ptr >> 0);
-		break;
-	case 2:
-		value |= (*ptr >> 0);
-		value |= (*ptr >> 8);
-		break;
-	case 4:
-		value |= (*ptr >> 0);
-		value |= (*ptr >> 8);
-		value |= (*ptr >> 16);
-		value |= (*ptr >> 24);
-		break;
-	default:
-		break;
+	switch(byte_len) 
+	{
+		case 1:
+			value |= (*ptr >> 0);
+			break;
+		case 2:
+			value |= (*ptr >> 0);
+			value |= (*ptr >> 8);
+			break;
+		case 4:
+			value |= (*ptr >> 0);
+			value |= (*ptr >> 8);
+			value |= (*ptr >> 16);
+			value |= (*ptr >> 24);
+			break;
+		default:
+			break;
 	}
 	return value;
 }
-#endif
+*/

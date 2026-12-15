@@ -24,28 +24,17 @@
 #include <net/ip.h>
 #include <net/flow_dissector.h>
 
-#include <net/dst.h>
-#include <net/dst_metadata.h>
-
 struct fl_flow_key {
 	int	indev_ifindex;
 	struct flow_dissector_key_control control;
-	struct flow_dissector_key_control enc_control;
 	struct flow_dissector_key_basic basic;
 	struct flow_dissector_key_eth_addrs eth;
-	struct flow_dissector_key_vlan vlan;
-	struct flow_dissector_key_vlan cvlan;
+	struct flow_dissector_key_addrs ipaddrs;
 	union {
 		struct flow_dissector_key_ipv4_addrs ipv4;
 		struct flow_dissector_key_ipv6_addrs ipv6;
 	};
 	struct flow_dissector_key_ports tp;
-	struct flow_dissector_key_keyid enc_key_id;
-	union {
-		struct flow_dissector_key_ipv4_addrs enc_ipv4;
-		struct flow_dissector_key_ipv6_addrs enc_ipv6;
-	};
-	struct flow_dissector_key_ip ip;
 } __aligned(BITS_PER_LONG / 8); /* Ensure that we can do comparisons as longs. */
 
 struct fl_flow_mask_range {
@@ -81,7 +70,6 @@ struct cls_fl_filter {
 	struct fl_flow_key key;
 	struct list_head list;
 	u32 handle;
-	u32 flags;
 	struct rcu_head	rcu;
 };
 
@@ -138,36 +126,8 @@ static int fl_classify(struct sk_buff *skb, const struct tcf_proto *tp,
 	struct cls_fl_filter *f;
 	struct fl_flow_key skb_key;
 	struct fl_flow_key skb_mkey;
-	struct ip_tunnel_info *info;
 
-	if (!atomic_read(&head->ht.nelems))
-		return -1;
-
-	flow_dissector_init_keys(&skb_key.control, &skb_key.basic);
 	fl_clear_masked_range(&skb_key, &head->mask);
-
-	info = skb_tunnel_info(skb);
-	if (info) {
-		struct ip_tunnel_key *key = &info->key;
-
-		switch (ip_tunnel_info_af(info)) {
-		case AF_INET:
-			skb_key.enc_control.addr_type =
-				FLOW_DISSECTOR_KEY_IPV4_ADDRS;
-			skb_key.enc_ipv4.src = key->u.ipv4.src;
-			skb_key.enc_ipv4.dst = key->u.ipv4.dst;
-			break;
-		case AF_INET6:
-			skb_key.enc_control.addr_type =
-				FLOW_DISSECTOR_KEY_IPV6_ADDRS;
-			skb_key.enc_ipv6.src = key->u.ipv6.src;
-			skb_key.enc_ipv6.dst = key->u.ipv6.dst;
-			break;
-		}
-
-		skb_key.enc_key_id.keyid = tunnel_id_to_key32(key->tun_id);
-	}
-
 	skb_key.indev_ifindex = skb->skb_iif;
 	/* skb_flow_dissect() does not set n_proto in case an unknown protocol,
 	 * so do it rather here.
@@ -180,7 +140,7 @@ static int fl_classify(struct sk_buff *skb, const struct tcf_proto *tp,
 	f = rhashtable_lookup_fast(&head->ht,
 				   fl_key_get_start(&skb_mkey, &head->mask),
 				   head->ht_params);
-	if (f && !tc_skip_sw(f->flags)) {
+	if (f) {
 		*res = f->res;
 		return tcf_exts_exec(skb, &f->exts, res);
 	}
@@ -207,80 +167,6 @@ static void fl_destroy_filter(struct rcu_head *head)
 
 	tcf_exts_destroy(&f->exts);
 	kfree(f);
-}
-
-static void fl_hw_destroy_filter(struct tcf_proto *tp, unsigned long cookie)
-{
-	struct net_device *dev = tp->q->dev_queue->dev;
-	struct tc_cls_flower_offload offload = {0};
-	struct tc_to_netdev tc;
-
-	if (!tc_should_offload(dev, tp, 0))
-		return;
-	tc_cls_common_offload_init(&offload.common, tp);
-	offload.command = TC_CLSFLOWER_DESTROY;
-	offload.cookie = cookie;
-
-	tc.type = TC_SETUP_CLSFLOWER;
-	tc.cls_flower = &offload;
-
-	dev->netdev_ops->ndo_setup_tc(dev, tp->q->handle, tp->protocol, &tc);
-}
-
-static int fl_hw_replace_filter(struct tcf_proto *tp,
-				struct flow_dissector *dissector,
-				struct fl_flow_key *mask,
-				struct fl_flow_key *key,
-				struct tcf_exts *actions,
-				struct cls_fl_filter *f)
-{
-	struct net_device *dev = tp->q->dev_queue->dev;
-	struct tc_cls_flower_offload offload = {0};
-	struct tc_to_netdev tc;
-	int err;
-
-	if (!tc_should_offload(dev, tp, f->flags))
-		return tc_skip_sw(f->flags) ? -EINVAL : 0;
-
-	tc_cls_common_offload_init(&offload.common, tp);
-	offload.command = TC_CLSFLOWER_REPLACE;
-	offload.cookie = (unsigned long)f;
-	offload.dissector = dissector;
-	offload.mask = mask;
-	offload.key = key;
-	offload.exts = actions;
-	offload.classid = f->res.classid; /* classid = 8000:1 */
-
-	tc.type = TC_SETUP_CLSFLOWER;
-	tc.cls_flower = &offload;
-
-	err = dev->netdev_ops->ndo_setup_tc(dev, tp->q->handle, tp->protocol,
-					    &tc);
-
-	if (tc_skip_sw(f->flags))
-		return err;
-
-	return 0;
-}
-
-static void fl_hw_update_stats(struct tcf_proto *tp, struct cls_fl_filter *f)
-{
-	struct net_device *dev = tp->q->dev_queue->dev;
-	struct tc_cls_flower_offload offload = {0};
-	struct tc_to_netdev tc;
-
-	if (!tc_should_offload(dev, tp, 0))
-		return;
-
-	tc_cls_common_offload_init(&offload.common, tp);
-	offload.command = TC_CLSFLOWER_STATS;
-	offload.cookie = (unsigned long)f;
-	offload.exts = &f->exts;
-
-	tc.type = TC_SETUP_CLSFLOWER;
-	tc.cls_flower = &offload;
-
-	dev->netdev_ops->ndo_setup_tc(dev, tp->q->handle, tp->protocol, &tc);
 }
 
 static void fl_destroy_sleepable(struct work_struct *work)
@@ -310,7 +196,6 @@ static bool fl_destroy(struct tcf_proto *tp, bool force)
 		return false;
 
 	list_for_each_entry_safe(f, next, &head->filters, list) {
-		fl_hw_destroy_filter(tp, (unsigned long)f);
 		list_del_rcu(&f->list);
 		call_rcu(&f->rcu, fl_destroy_filter);
 	}
@@ -332,86 +217,28 @@ static unsigned long fl_get(struct tcf_proto *tp, u32 handle)
 }
 
 static const struct nla_policy fl_policy[TCA_FLOWER_MAX + 1] = {
-	[TCA_FLOWER_UNSPEC] = { .type = NLA_UNSPEC },
-	[TCA_FLOWER_CLASSID] = { .type = NLA_U32 },
-	[TCA_FLOWER_INDEV] = { .type = NLA_STRING,
-			       .len = IFNAMSIZ },
-	[TCA_FLOWER_KEY_ETH_DST] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ETH_DST_MASK] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ETH_SRC] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ETH_SRC_MASK] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ETH_TYPE] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_IP_PROTO] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_IPV4_SRC] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_IPV4_SRC_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_IPV4_DST] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_IPV4_DST_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_IPV6_SRC] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_IPV6_SRC_MASK] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_IPV6_DST] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_IPV6_DST_MASK] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_TCP_SRC] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_TCP_DST] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_UDP_SRC] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_UDP_DST] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_VLAN_ID] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_VLAN_PRIO] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_VLAN_ETH_TYPE] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_ENC_KEY_ID] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ENC_IPV4_SRC] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ENC_IPV4_SRC_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ENC_IPV4_DST] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ENC_IPV4_DST_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ENC_IPV6_SRC] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_ENC_IPV6_SRC_MASK] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_ENC_IPV6_DST] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_ENC_IPV6_DST_MASK] = { .len = sizeof(struct in6_addr) },
-	[TCA_FLOWER_KEY_TCP_SRC_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_TCP_DST_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_UDP_SRC_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_UDP_DST_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_FLAGS] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_SCTP_SRC_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_SCTP_DST_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_SCTP_SRC] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_SCTP_DST] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_ENC_UDP_SRC_PORT] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_ENC_UDP_SRC_PORT_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_ENC_UDP_DST_PORT] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_ENC_UDP_DST_PORT_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_FLAGS] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_FLAGS_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ICMPV4_TYPE] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV4_TYPE_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV4_CODE] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV4_CODE_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV6_TYPE] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV6_TYPE_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV6_CODE] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ICMPV6_CODE_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ARP_SIP] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ARP_SIP_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ARP_TIP] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ARP_TIP_MASK] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_ARP_OP] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ARP_OP_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_ARP_SHA] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ARP_SHA_MASK] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ARP_THA] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_ARP_THA_MASK] = { .len = ETH_ALEN },
-	[TCA_FLOWER_KEY_MPLS_TTL] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_MPLS_BOS] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_MPLS_TC] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_MPLS_LABEL] = { .type = NLA_U32 },
-	[TCA_FLOWER_KEY_TCP_FLAGS] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_TCP_FLAGS_MASK] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_IP_TOS] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_IP_TOS_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_IP_TTL] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_IP_TTL_MASK] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_CVLAN_ID] = { .type = NLA_U16 },
-	[TCA_FLOWER_KEY_CVLAN_PRIO] = { .type = NLA_U8 },
-	[TCA_FLOWER_KEY_CVLAN_ETH_TYPE] = { .type = NLA_U16 },
+	[TCA_FLOWER_UNSPEC]		= { .type = NLA_UNSPEC },
+	[TCA_FLOWER_CLASSID]		= { .type = NLA_U32 },
+	[TCA_FLOWER_INDEV]		= { .type = NLA_STRING,
+					    .len = IFNAMSIZ },
+	[TCA_FLOWER_KEY_ETH_DST]	= { .len = ETH_ALEN },
+	[TCA_FLOWER_KEY_ETH_DST_MASK]	= { .len = ETH_ALEN },
+	[TCA_FLOWER_KEY_ETH_SRC]	= { .len = ETH_ALEN },
+	[TCA_FLOWER_KEY_ETH_SRC_MASK]	= { .len = ETH_ALEN },
+	[TCA_FLOWER_KEY_ETH_TYPE]	= { .type = NLA_U16 },
+	[TCA_FLOWER_KEY_IP_PROTO]	= { .type = NLA_U8 },
+	[TCA_FLOWER_KEY_IPV4_SRC]	= { .type = NLA_U32 },
+	[TCA_FLOWER_KEY_IPV4_SRC_MASK]	= { .type = NLA_U32 },
+	[TCA_FLOWER_KEY_IPV4_DST]	= { .type = NLA_U32 },
+	[TCA_FLOWER_KEY_IPV4_DST_MASK]	= { .type = NLA_U32 },
+	[TCA_FLOWER_KEY_IPV6_SRC]	= { .len = sizeof(struct in6_addr) },
+	[TCA_FLOWER_KEY_IPV6_SRC_MASK]	= { .len = sizeof(struct in6_addr) },
+	[TCA_FLOWER_KEY_IPV6_DST]	= { .len = sizeof(struct in6_addr) },
+	[TCA_FLOWER_KEY_IPV6_DST_MASK]	= { .len = sizeof(struct in6_addr) },
+	[TCA_FLOWER_KEY_TCP_SRC]	= { .type = NLA_U16 },
+	[TCA_FLOWER_KEY_TCP_DST]	= { .type = NLA_U16 },
+	[TCA_FLOWER_KEY_UDP_SRC]	= { .type = NLA_U16 },
+	[TCA_FLOWER_KEY_UDP_DST]	= { .type = NLA_U16 },
 };
 
 static void fl_set_key_val(struct nlattr **tb,
@@ -427,46 +254,9 @@ static void fl_set_key_val(struct nlattr **tb,
 		memcpy(mask, nla_data(tb[mask_type]), len);
 }
 
-static void fl_set_key_vlan(struct nlattr **tb,
-			    __be16 ethertype,
-			    int vlan_id_key, int vlan_prio_key,
-			    struct flow_dissector_key_vlan *key_val,
-			    struct flow_dissector_key_vlan *key_mask)
-{
-#define VLAN_PRIORITY_MASK	0x7
-
-	if (tb[vlan_id_key]) {
-		key_val->vlan_id =
-			nla_get_u16(tb[vlan_id_key]) & VLAN_VID_MASK;
-		key_mask->vlan_id = VLAN_VID_MASK;
-	}
-	if (tb[vlan_prio_key]) {
-		key_val->vlan_priority =
-			nla_get_u8(tb[vlan_prio_key]) &
-			VLAN_PRIORITY_MASK;
-		key_mask->vlan_priority = VLAN_PRIORITY_MASK;
-	}
-	key_val->vlan_tpid = ethertype;
-	key_mask->vlan_tpid = cpu_to_be16(~0);
-}
-
-static void fl_set_key_ip(struct nlattr **tb,
-			  struct flow_dissector_key_ip *key,
-			  struct flow_dissector_key_ip *mask)
-{
-	fl_set_key_val(tb, &key->tos, TCA_FLOWER_KEY_IP_TOS,
-		       &mask->tos, TCA_FLOWER_KEY_IP_TOS_MASK,
-		       sizeof(key->tos));
-
-	fl_set_key_val(tb, &key->ttl, TCA_FLOWER_KEY_IP_TTL,
-		       &mask->ttl, TCA_FLOWER_KEY_IP_TTL_MASK,
-		       sizeof(key->ttl));
-}
-
 static int fl_set_key(struct net *net, struct nlattr **tb,
 		      struct fl_flow_key *key, struct fl_flow_key *mask)
 {
-	__be16 ethertype;
 #ifdef CONFIG_NET_CLS_IND
 	if (tb[TCA_FLOWER_INDEV]) {
 		int err = tcf_change_indev(net, tb[TCA_FLOWER_INDEV]);
@@ -484,43 +274,15 @@ static int fl_set_key(struct net *net, struct nlattr **tb,
 		       mask->eth.src, TCA_FLOWER_KEY_ETH_SRC_MASK,
 		       sizeof(key->eth.src));
 
-	if (tb[TCA_FLOWER_KEY_ETH_TYPE]) {
-		ethertype = nla_get_be16(tb[TCA_FLOWER_KEY_ETH_TYPE]);
-
-		if (eth_type_vlan(ethertype)) {
-			fl_set_key_vlan(tb, ethertype, TCA_FLOWER_KEY_VLAN_ID,
-					TCA_FLOWER_KEY_VLAN_PRIO, &key->vlan,
-					&mask->vlan);
-
-			if (tb[TCA_FLOWER_KEY_VLAN_ETH_TYPE]) {
-				ethertype = nla_get_be16(tb[TCA_FLOWER_KEY_VLAN_ETH_TYPE]);
-				if (eth_type_vlan(ethertype)) {
-					fl_set_key_vlan(tb, ethertype,
-							TCA_FLOWER_KEY_CVLAN_ID,
-							TCA_FLOWER_KEY_CVLAN_PRIO,
-							&key->cvlan, &mask->cvlan);
-					fl_set_key_val(tb, &key->basic.n_proto,
-						       TCA_FLOWER_KEY_CVLAN_ETH_TYPE,
-						       &mask->basic.n_proto,
-						       TCA_FLOWER_UNSPEC,
-						       sizeof(key->basic.n_proto));
-				} else {
-					key->basic.n_proto = ethertype;
-					mask->basic.n_proto = cpu_to_be16(~0);
-				}
-			}
-		} else {
-			key->basic.n_proto = ethertype;
-			mask->basic.n_proto = cpu_to_be16(~0);
-		}
-	}
+	fl_set_key_val(tb, &key->basic.n_proto, TCA_FLOWER_KEY_ETH_TYPE,
+		       &mask->basic.n_proto, TCA_FLOWER_UNSPEC,
+		       sizeof(key->basic.n_proto));
 
 	if (key->basic.n_proto == htons(ETH_P_IP) ||
 	    key->basic.n_proto == htons(ETH_P_IPV6)) {
 		fl_set_key_val(tb, &key->basic.ip_proto, TCA_FLOWER_KEY_IP_PROTO,
 			       &mask->basic.ip_proto, TCA_FLOWER_UNSPEC,
 			       sizeof(key->basic.ip_proto));
-		fl_set_key_ip(tb, &key->ip, &mask->ip);
 	}
 
 	if (tb[TCA_FLOWER_KEY_IPV4_SRC] || tb[TCA_FLOWER_KEY_IPV4_DST]) {
@@ -543,53 +305,19 @@ static int fl_set_key(struct net *net, struct nlattr **tb,
 
 	if (key->basic.ip_proto == IPPROTO_TCP) {
 		fl_set_key_val(tb, &key->tp.src, TCA_FLOWER_KEY_TCP_SRC,
-			       &mask->tp.src, TCA_FLOWER_KEY_TCP_SRC_MASK,
+			       &mask->tp.src, TCA_FLOWER_UNSPEC,
 			       sizeof(key->tp.src));
 		fl_set_key_val(tb, &key->tp.dst, TCA_FLOWER_KEY_TCP_DST,
-			       &mask->tp.dst, TCA_FLOWER_KEY_TCP_DST_MASK,
+			       &mask->tp.dst, TCA_FLOWER_UNSPEC,
 			       sizeof(key->tp.dst));
 	} else if (key->basic.ip_proto == IPPROTO_UDP) {
 		fl_set_key_val(tb, &key->tp.src, TCA_FLOWER_KEY_UDP_SRC,
-			       &mask->tp.src, TCA_FLOWER_KEY_UDP_SRC_MASK,
+			       &mask->tp.src, TCA_FLOWER_UNSPEC,
 			       sizeof(key->tp.src));
 		fl_set_key_val(tb, &key->tp.dst, TCA_FLOWER_KEY_UDP_DST,
-			       &mask->tp.dst, TCA_FLOWER_KEY_UDP_DST_MASK,
+			       &mask->tp.dst, TCA_FLOWER_UNSPEC,
 			       sizeof(key->tp.dst));
 	}
-
-	if (tb[TCA_FLOWER_KEY_ENC_IPV4_SRC] ||
-	    tb[TCA_FLOWER_KEY_ENC_IPV4_DST]) {
-		key->enc_control.addr_type = FLOW_DISSECTOR_KEY_IPV4_ADDRS;
-		fl_set_key_val(tb, &key->enc_ipv4.src,
-			       TCA_FLOWER_KEY_ENC_IPV4_SRC,
-			       &mask->enc_ipv4.src,
-			       TCA_FLOWER_KEY_ENC_IPV4_SRC_MASK,
-			       sizeof(key->enc_ipv4.src));
-		fl_set_key_val(tb, &key->enc_ipv4.dst,
-			       TCA_FLOWER_KEY_ENC_IPV4_DST,
-			       &mask->enc_ipv4.dst,
-			       TCA_FLOWER_KEY_ENC_IPV4_DST_MASK,
-			       sizeof(key->enc_ipv4.dst));
-	}
-
-	if (tb[TCA_FLOWER_KEY_ENC_IPV6_SRC] ||
-	    tb[TCA_FLOWER_KEY_ENC_IPV6_DST]) {
-		key->enc_control.addr_type = FLOW_DISSECTOR_KEY_IPV6_ADDRS;
-		fl_set_key_val(tb, &key->enc_ipv6.src,
-			       TCA_FLOWER_KEY_ENC_IPV6_SRC,
-			       &mask->enc_ipv6.src,
-			       TCA_FLOWER_KEY_ENC_IPV6_SRC_MASK,
-			       sizeof(key->enc_ipv6.src));
-		fl_set_key_val(tb, &key->enc_ipv6.dst,
-			       TCA_FLOWER_KEY_ENC_IPV6_DST,
-			       &mask->enc_ipv6.dst,
-			       TCA_FLOWER_KEY_ENC_IPV6_DST_MASK,
-			       sizeof(key->enc_ipv6.dst));
-	}
-
-	fl_set_key_val(tb, &key->enc_key_id.keyid, TCA_FLOWER_KEY_ENC_KEY_ID,
-		       &mask->enc_key_id.keyid, TCA_FLOWER_UNSPEC,
-		       sizeof(key->enc_key_id.keyid));
 
 	return 0;
 }
@@ -622,10 +350,12 @@ static int fl_init_hashtable(struct cls_fl_head *head,
 
 #define FL_KEY_MEMBER_OFFSET(member) offsetof(struct fl_flow_key, member)
 #define FL_KEY_MEMBER_SIZE(member) (sizeof(((struct fl_flow_key *) 0)->member))
+#define FL_KEY_MEMBER_END_OFFSET(member)					\
+	(FL_KEY_MEMBER_OFFSET(member) + FL_KEY_MEMBER_SIZE(member))
 
-#define FL_KEY_IS_MASKED(mask, member)						\
-	memchr_inv(((char *)mask) + FL_KEY_MEMBER_OFFSET(member),		\
-		   0, FL_KEY_MEMBER_SIZE(member))				\
+#define FL_KEY_IN_RANGE(mask, member)						\
+        (FL_KEY_MEMBER_OFFSET(member) <= (mask)->range.end &&			\
+         FL_KEY_MEMBER_END_OFFSET(member) >= (mask)->range.start)
 
 #define FL_KEY_SET(keys, cnt, id, member)					\
 	do {									\
@@ -634,9 +364,9 @@ static int fl_init_hashtable(struct cls_fl_head *head,
 		cnt++;								\
 	} while(0);
 
-#define FL_KEY_SET_IF_MASKED(mask, keys, cnt, id, member)			\
+#define FL_KEY_SET_IF_IN_RANGE(mask, keys, cnt, id, member)			\
 	do {									\
-		if (FL_KEY_IS_MASKED(mask, member))				\
+		if (FL_KEY_IN_RANGE(mask, member))				\
 			FL_KEY_SET(keys, cnt, id, member);			\
 	} while(0);
 
@@ -648,20 +378,14 @@ static void fl_init_dissector(struct cls_fl_head *head,
 
 	FL_KEY_SET(keys, cnt, FLOW_DISSECTOR_KEY_CONTROL, control);
 	FL_KEY_SET(keys, cnt, FLOW_DISSECTOR_KEY_BASIC, basic);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_ETH_ADDRS, eth);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_IPV4_ADDRS, ipv4);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_IPV6_ADDRS, ipv6);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_PORTS, tp);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_IP, ip);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_VLAN, vlan);
-	FL_KEY_SET_IF_MASKED(&mask->key, keys, cnt,
-			     FLOW_DISSECTOR_KEY_CVLAN, cvlan);
+	FL_KEY_SET_IF_IN_RANGE(mask, keys, cnt,
+			       FLOW_DISSECTOR_KEY_ETH_ADDRS, eth);
+	FL_KEY_SET_IF_IN_RANGE(mask, keys, cnt,
+			       FLOW_DISSECTOR_KEY_IPV4_ADDRS, ipv4);
+	FL_KEY_SET_IF_IN_RANGE(mask, keys, cnt,
+			       FLOW_DISSECTOR_KEY_IPV6_ADDRS, ipv6);
+	FL_KEY_SET_IF_IN_RANGE(mask, keys, cnt,
+			       FLOW_DISSECTOR_KEY_PORTS, tp);
 
 	skb_flow_dissector_init(&head->dissector, keys, cnt);
 }
@@ -700,12 +424,10 @@ static int fl_set_parms(struct net *net, struct tcf_proto *tp,
 	struct tcf_exts e;
 	int err;
 
-	err = tcf_exts_init(&e, TCA_FLOWER_ACT, 0);
-	if (err < 0)
-		return err;
+	tcf_exts_init(&e, TCA_FLOWER_ACT, 0);
 	err = tcf_exts_validate(net, tp, tb, est, &e, ovr);
 	if (err < 0)
-		goto errout;
+		return err;
 
 	if (tb[TCA_FLOWER_CLASSID]) {
 		f->res.classid = nla_get_u32(tb[TCA_FLOWER_CLASSID]);
@@ -774,9 +496,7 @@ static int fl_change(struct net *net, struct sk_buff *in_skb,
 	if (!fnew)
 		return -ENOBUFS;
 
-	err = tcf_exts_init(&fnew->exts, TCA_FLOWER_ACT, 0);
-	if (err < 0)
-		goto errout;
+	tcf_exts_init(&fnew->exts, TCA_FLOWER_ACT, 0);
 
 	if (!handle) {
 		handle = fl_grab_new_handle(tp, head);
@@ -787,15 +507,6 @@ static int fl_change(struct net *net, struct sk_buff *in_skb,
 	}
 	fnew->handle = handle;
 
-	if (tb[TCA_FLOWER_FLAGS]) {
-		fnew->flags = nla_get_u32(tb[TCA_FLOWER_FLAGS]);
-
-		if (!tc_flags_valid(fnew->flags)) {
-			err = -EINVAL;
-			goto errout;
-		}
-	}
-
 	err = fl_set_parms(net, tp, fnew, &mask, base, tb, tca[TCA_RATE], ovr);
 	if (err)
 		goto errout;
@@ -804,28 +515,13 @@ static int fl_change(struct net *net, struct sk_buff *in_skb,
 	if (err)
 		goto errout;
 
-	if (!tc_skip_sw(fnew->flags)) {
-		err = rhashtable_insert_fast(&head->ht, &fnew->ht_node,
-					     head->ht_params);
-		if (err)
-			goto errout;
-	}
-
-	err = fl_hw_replace_filter(tp,
-				   &head->dissector,
-				   &mask.key,
-				   &fnew->key,
-				   &fnew->exts,
-				   fnew);
+	err = rhashtable_insert_fast(&head->ht, &fnew->ht_node,
+				     head->ht_params);
 	if (err)
 		goto errout;
-
-	if (fold) {
-		if (!tc_skip_sw(fold->flags))
-			rhashtable_remove_fast(&head->ht, &fold->ht_node,
-					       head->ht_params);
-		fl_hw_destroy_filter(tp, (unsigned long)fold);
-	}
+	if (fold)
+		rhashtable_remove_fast(&head->ht, &fold->ht_node,
+				       head->ht_params);
 
 	*arg = (unsigned long) fnew;
 
@@ -840,7 +536,6 @@ static int fl_change(struct net *net, struct sk_buff *in_skb,
 	return 0;
 
 errout:
-	tcf_exts_destroy(&fnew->exts);
 	kfree(fnew);
 	return err;
 }
@@ -850,11 +545,9 @@ static int fl_delete(struct tcf_proto *tp, unsigned long arg)
 	struct cls_fl_head *head = rtnl_dereference(tp->root);
 	struct cls_fl_filter *f = (struct cls_fl_filter *) arg;
 
-	if (!tc_skip_sw(f->flags))
-		rhashtable_remove_fast(&head->ht, &f->ht_node,
-				       head->ht_params);
+	rhashtable_remove_fast(&head->ht, &f->ht_node,
+			       head->ht_params);
 	list_del_rcu(&f->list);
-	fl_hw_destroy_filter(tp, (unsigned long)f);
 	tcf_unbind_filter(tp, &f->res);
 	call_rcu(&f->rcu, fl_destroy_filter);
 	return 0;
@@ -896,43 +589,6 @@ static int fl_dump_key_val(struct sk_buff *skb,
 	return 0;
 }
 
-static int fl_dump_key_ip(struct sk_buff *skb,
-			  struct flow_dissector_key_ip *key,
-			  struct flow_dissector_key_ip *mask)
-{
-	if (fl_dump_key_val(skb, &key->tos, TCA_FLOWER_KEY_IP_TOS, &mask->tos,
-			    TCA_FLOWER_KEY_IP_TOS_MASK, sizeof(key->tos)) ||
-	    fl_dump_key_val(skb, &key->ttl, TCA_FLOWER_KEY_IP_TTL, &mask->ttl,
-			    TCA_FLOWER_KEY_IP_TTL_MASK, sizeof(key->ttl)))
-		return -1;
-
-	return 0;
-}
-
-static int fl_dump_key_vlan(struct sk_buff *skb,
-			    int vlan_id_key, int vlan_prio_key,
-			    struct flow_dissector_key_vlan *vlan_key,
-			    struct flow_dissector_key_vlan *vlan_mask)
-{
-	int err;
-
-	if (!memchr_inv(vlan_mask, 0, sizeof(*vlan_mask)))
-		return 0;
-	if (vlan_mask->vlan_id) {
-		err = nla_put_u16(skb, vlan_id_key,
-				  vlan_key->vlan_id);
-		if (err)
-			return err;
-	}
-	if (vlan_mask->vlan_priority) {
-		err = nla_put_u8(skb, vlan_prio_key,
-				 vlan_key->vlan_priority);
-		if (err)
-			return err;
-	}
-	return 0;
-}
-
 static int fl_dump(struct net *net, struct tcf_proto *tp, unsigned long fh,
 		   struct sk_buff *skb, struct tcmsg *t)
 {
@@ -965,46 +621,21 @@ static int fl_dump(struct net *net, struct tcf_proto *tp, unsigned long fh,
 			goto nla_put_failure;
 	}
 
-	fl_hw_update_stats(tp, f);
-
 	if (fl_dump_key_val(skb, key->eth.dst, TCA_FLOWER_KEY_ETH_DST,
 			    mask->eth.dst, TCA_FLOWER_KEY_ETH_DST_MASK,
 			    sizeof(key->eth.dst)) ||
 	    fl_dump_key_val(skb, key->eth.src, TCA_FLOWER_KEY_ETH_SRC,
 			    mask->eth.src, TCA_FLOWER_KEY_ETH_SRC_MASK,
-			    sizeof(key->eth.src)))
+			    sizeof(key->eth.src)) ||
+	    fl_dump_key_val(skb, &key->basic.n_proto, TCA_FLOWER_KEY_ETH_TYPE,
+			    &mask->basic.n_proto, TCA_FLOWER_UNSPEC,
+			    sizeof(key->basic.n_proto)))
 		goto nla_put_failure;
-
-	if (fl_dump_key_vlan(skb, TCA_FLOWER_KEY_VLAN_ID,
-			     TCA_FLOWER_KEY_VLAN_PRIO, &key->vlan, &mask->vlan))
-		goto nla_put_failure;
-
-	if (fl_dump_key_vlan(skb, TCA_FLOWER_KEY_CVLAN_ID,
-			     TCA_FLOWER_KEY_CVLAN_PRIO,
-			     &key->cvlan, &mask->cvlan) ||
-	    (mask->cvlan.vlan_tpid &&
-	     nla_put_be16(skb, TCA_FLOWER_KEY_VLAN_ETH_TYPE,
-			  key->cvlan.vlan_tpid)))
-		goto nla_put_failure;
-
-	if (mask->basic.n_proto) {
-		if (mask->cvlan.vlan_tpid) {
-			if (nla_put_be16(skb, TCA_FLOWER_KEY_CVLAN_ETH_TYPE,
-					 key->basic.n_proto))
-				goto nla_put_failure;
-		} else if (mask->vlan.vlan_tpid) {
-			if (nla_put_be16(skb, TCA_FLOWER_KEY_VLAN_ETH_TYPE,
-					 key->basic.n_proto))
-				goto nla_put_failure;
-		}
-	}
-
 	if ((key->basic.n_proto == htons(ETH_P_IP) ||
 	     key->basic.n_proto == htons(ETH_P_IPV6)) &&
-	    (fl_dump_key_val(skb, &key->basic.ip_proto, TCA_FLOWER_KEY_IP_PROTO,
-			     &mask->basic.ip_proto, TCA_FLOWER_UNSPEC,
-			     sizeof(key->basic.ip_proto)) ||
-	     fl_dump_key_ip(skb, &key->ip, &mask->ip)))
+	    fl_dump_key_val(skb, &key->basic.ip_proto, TCA_FLOWER_KEY_IP_PROTO,
+			    &mask->basic.ip_proto, TCA_FLOWER_UNSPEC,
+			    sizeof(key->basic.ip_proto)))
 		goto nla_put_failure;
 
 	if (key->control.addr_type == FLOW_DISSECTOR_KEY_IPV4_ADDRS &&
@@ -1026,49 +657,20 @@ static int fl_dump(struct net *net, struct tcf_proto *tp, unsigned long fh,
 
 	if (key->basic.ip_proto == IPPROTO_TCP &&
 	    (fl_dump_key_val(skb, &key->tp.src, TCA_FLOWER_KEY_TCP_SRC,
-			     &mask->tp.src, TCA_FLOWER_KEY_TCP_SRC_MASK,
+			     &mask->tp.src, TCA_FLOWER_UNSPEC,
 			     sizeof(key->tp.src)) ||
 	     fl_dump_key_val(skb, &key->tp.dst, TCA_FLOWER_KEY_TCP_DST,
-			     &mask->tp.dst, TCA_FLOWER_KEY_TCP_DST_MASK,
+			     &mask->tp.dst, TCA_FLOWER_UNSPEC,
 			     sizeof(key->tp.dst))))
 		goto nla_put_failure;
 	else if (key->basic.ip_proto == IPPROTO_UDP &&
 		 (fl_dump_key_val(skb, &key->tp.src, TCA_FLOWER_KEY_UDP_SRC,
-				  &mask->tp.src, TCA_FLOWER_KEY_UDP_SRC_MASK,
+				  &mask->tp.src, TCA_FLOWER_UNSPEC,
 				  sizeof(key->tp.src)) ||
 		  fl_dump_key_val(skb, &key->tp.dst, TCA_FLOWER_KEY_UDP_DST,
-				  &mask->tp.dst, TCA_FLOWER_KEY_UDP_DST_MASK,
+				  &mask->tp.dst, TCA_FLOWER_UNSPEC,
 				  sizeof(key->tp.dst))))
 		goto nla_put_failure;
-
-	if (key->enc_control.addr_type == FLOW_DISSECTOR_KEY_IPV4_ADDRS &&
-	    (fl_dump_key_val(skb, &key->enc_ipv4.src,
-			    TCA_FLOWER_KEY_ENC_IPV4_SRC, &mask->enc_ipv4.src,
-			    TCA_FLOWER_KEY_ENC_IPV4_SRC_MASK,
-			    sizeof(key->enc_ipv4.src)) ||
-	     fl_dump_key_val(skb, &key->enc_ipv4.dst,
-			     TCA_FLOWER_KEY_ENC_IPV4_DST, &mask->enc_ipv4.dst,
-			     TCA_FLOWER_KEY_ENC_IPV4_DST_MASK,
-			     sizeof(key->enc_ipv4.dst))))
-		goto nla_put_failure;
-	else if (key->enc_control.addr_type == FLOW_DISSECTOR_KEY_IPV6_ADDRS &&
-		 (fl_dump_key_val(skb, &key->enc_ipv6.src,
-			    TCA_FLOWER_KEY_ENC_IPV6_SRC, &mask->enc_ipv6.src,
-			    TCA_FLOWER_KEY_ENC_IPV6_SRC_MASK,
-			    sizeof(key->enc_ipv6.src)) ||
-		 fl_dump_key_val(skb, &key->enc_ipv6.dst,
-				 TCA_FLOWER_KEY_ENC_IPV6_DST,
-				 &mask->enc_ipv6.dst,
-				 TCA_FLOWER_KEY_ENC_IPV6_DST_MASK,
-			    sizeof(key->enc_ipv6.dst))))
-		goto nla_put_failure;
-
-	if (fl_dump_key_val(skb, &key->enc_key_id, TCA_FLOWER_KEY_ENC_KEY_ID,
-			    &mask->enc_key_id, TCA_FLOWER_UNSPEC,
-			    sizeof(key->enc_key_id)))
-		goto nla_put_failure;
-
-	nla_put_u32(skb, TCA_FLOWER_FLAGS, f->flags);
 
 	if (tcf_exts_dump(skb, &f->exts))
 		goto nla_put_failure;

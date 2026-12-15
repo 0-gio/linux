@@ -103,6 +103,10 @@ void interrupt_end(void)
 		tracehook_notify_resume(regs);
 }
 
+void exit_thread(void)
+{
+}
+
 int get_current_pid(void)
 {
 	return task_pid_nr(current);
@@ -128,7 +132,7 @@ void new_thread_handler(void)
 	 * callback returns only if the kernel thread execs a process
 	 */
 	n = fn(arg);
-	userspace(&current->thread.regs.regs, current_thread_info()->aux_fp_regs);
+	userspace(&current->thread.regs.regs);
 }
 
 /* Called magically, see new_thread_handler above */
@@ -147,7 +151,7 @@ void fork_handler(void)
 
 	current->thread.prev_sched = NULL;
 
-	userspace(&current->thread.regs.regs, current_thread_info()->aux_fp_regs);
+	userspace(&current->thread.regs.regs);
 }
 
 int copy_thread(unsigned long clone_flags, unsigned long sp,
@@ -398,6 +402,6 @@ int elf_core_copy_fpregs(struct task_struct *t, elf_fpregset_t *fpu)
 {
 	int cpu = current_thread_info()->cpu;
 
-	return save_i387_registers(userspace_pid[cpu], (unsigned long *) fpu);
+	return save_fp_registers(userspace_pid[cpu], (unsigned long *) fpu);
 }
 

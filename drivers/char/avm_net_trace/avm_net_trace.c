@@ -197,10 +197,16 @@ static long avm_net_device_ioctl(
 		unsigned int   cmd ,
 		unsigned long  arg )
 {
+	unsigned int           minor = 0;
 	struct avm_net_trace * ant   = NULL;
 	unsigned long          flags = 0;
 	int                    ret   = -EINVAL;
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
+	minor = MINOR(file->f_dentry->d_inode->i_rdev);
+#else
+	minor = MINOR(file_inode(file)->i_rdev);
+#endif
 	ant   = (struct avm_net_trace *) file->private_data;
 
 	switch (cmd)

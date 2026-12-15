@@ -18,6 +18,11 @@
  *
  */
 
+/**
+ */
+#pragma GCC push_options
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wsign-compare"
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -27,10 +32,19 @@
 #include <linux/rcupdate.h>
 #include <linux/kthread.h>
 #include <linux/delay.h>
+#pragma GCC pop_options
 
 #include <avm/power/power.h>
+#if __has_include(<avm/sammel/simple_proc.h>)
 #include <avm/sammel/simple_proc.h>
+#else
+#include <linux/simple_proc.h>
+#endif
+#if __has_include(<avm/sammel/kpi.h>)
 #include <avm/sammel/kpi.h>
+#else
+#include <linux/avm_kpi.h>
+#endif
 #include "avm_power.h"
 
 #define TEMPERATURE_SENSOR_POISON		INT_MAX
@@ -48,8 +62,6 @@ static const enum kpi_reducer kpi_temp_reducers[] = {
 	KPI_REDUCER_MIN,
 	KPI_REDUCER_MAX,
 	KPI_REDUCER_AVG,
-	KPI_REDUCER_VARIANCE,
-	KPI_REDUCER_MEDIAN,
 	_KPI_REDUCER_BOTTOM_,
 };
 

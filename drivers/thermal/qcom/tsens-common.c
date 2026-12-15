@@ -123,19 +123,19 @@ static const struct regmap_config tsens_config = {
 	.reg_stride	= 4,
 };
 
-int __init init_common(struct tsens_device *tmdev)
+void __iomem *init_common(struct tsens_device *tmdev)
 {
 	void __iomem *base;
 
 	base = of_iomap(tmdev->dev->of_node, 0);
 	if (!base)
-		return -EINVAL;
+		return NULL;
 
 	tmdev->map = devm_regmap_init_mmio(tmdev->dev, base, &tsens_config);
 	if (IS_ERR(tmdev->map)) {
 		iounmap(base);
-		return PTR_ERR(tmdev->map);
+		return NULL;
 	}
 
-	return 0;
+	return base;
 }

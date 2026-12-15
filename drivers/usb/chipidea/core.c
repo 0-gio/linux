@@ -23,6 +23,7 @@
  * - BUS:    bus glue code, bus abstraction layer
  *
  * Compile Options
+ * - CONFIG_USB_CHIPIDEA_DEBUG: enable debug facilities
  * - STALL_IN:  non-empty bulk-in pipes cannot be halted
  *              if defined mass storage compliance succeeds but with warnings
  *              => case 4: Hi >  Dn
@@ -70,6 +71,7 @@
 #include "udc.h"
 #include "bits.h"
 #include "host.h"
+#include "debug.h"
 #include "otg.h"
 #include "otg_fsm.h"
 
@@ -516,6 +518,38 @@ int hw_device_reset(struct ci_hdrc *ci)
 	return 0;
 }
 
+/**
+ * hw_wait_reg: wait the register value
+ *
+ * Sometimes, it needs to wait register value before going on.
+ * Eg, when switch to device mode, the vbus value should be lower
+ * than OTGSC_BSV before connects to host.
+ *
+ * @ci: the controller
+ * @reg: register index
+ * @mask: mast bit
+ * @value: the bit value to wait
+ * @timeout_ms: timeout in millisecond
+ *
+ * This function returns an error code if timeout
+ */
+int hw_wait_reg(struct ci_hdrc *ci, enum ci_hw_regs reg, u32 mask,
+				u32 value, unsigned int timeout_ms)
+{
+	unsigned long elapse = jiffies + msecs_to_jiffies(timeout_ms);
+
+	while (hw_read(ci, reg, mask) != value) {
+		if (time_after(jiffies, elapse)) {
+			dev_err(ci->dev, "timeout waiting for %08x in %d\n",
+					mask, reg);
+			return -ETIMEDOUT;
+		}
+		msleep(20);
+	}
+
+	return 0;
+}
+
 static irqreturn_t ci_irq(int irq, void *data)
 {
 	struct ci_hdrc *ci = data;
@@ -654,43 +688,53 @@ static int ci_get_platdata(struct device *dev,
 	if (usb_get_maximum_speed(dev) == USB_SPEED_FULL)
 		platdata->flags |= CI_HDRC_FORCE_FULLSPEED;
 
-	of_property_read_u32(dev->of_node, "phy-clkgate-delay-us",
+	if (of_find_property(dev->of_node, "phy-clkgate-delay-us", NULL))
+		of_property_read_u32(dev->of_node, "phy-clkgate-delay-us",
 				     &platdata->phy_clkgate_delay_us);
 
 	platdata->itc_setting = 1;
+	if (of_find_property(dev->of_node, "itc-setting", NULL)) {
+		ret = of_property_read_u32(dev->of_node, "itc-setting",
+			&platdata->itc_setting);
+		if (ret) {
+			dev_err(dev,
+				"failed to get itc-setting\n");
+			return ret;
+		}
+	}
 
-	of_property_read_u32(dev->of_node, "itc-setting",
-					&platdata->itc_setting);
-
-	ret = of_property_read_u32(dev->of_node, "ahb-burst-config",
-				&platdata->ahb_burst_config);
-	if (!ret) {
+	if (of_find_property(dev->of_node, "ahb-burst-config", NULL)) {
+		ret = of_property_read_u32(dev->of_node, "ahb-burst-config",
+			&platdata->ahb_burst_config);
+		if (ret) {
+			dev_err(dev,
+				"failed to get ahb-burst-config\n");
+			return ret;
+		}
 		platdata->flags |= CI_HDRC_OVERRIDE_AHB_BURST;
-	} else if (ret != -EINVAL) {
-		dev_err(dev, "failed to get ahb-burst-config\n");
-		return ret;
 	}
 
-	ret = of_property_read_u32(dev->of_node, "tx-burst-size-dword",
-				&platdata->tx_burst_size);
-	if (!ret) {
+	if (of_find_property(dev->of_node, "tx-burst-size-dword", NULL)) {
+		ret = of_property_read_u32(dev->of_node, "tx-burst-size-dword",
+			&platdata->tx_burst_size);
+		if (ret) {
+			dev_err(dev,
+				"failed to get tx-burst-size-dword\n");
+			return ret;
+		}
 		platdata->flags |= CI_HDRC_OVERRIDE_TX_BURST;
-	} else if (ret != -EINVAL) {
-		dev_err(dev, "failed to get tx-burst-size-dword\n");
-		return ret;
 	}
 
-	ret = of_property_read_u32(dev->of_node, "rx-burst-size-dword",
-				&platdata->rx_burst_size);
-	if (!ret) {
+	if (of_find_property(dev->of_node, "rx-burst-size-dword", NULL)) {
+		ret = of_property_read_u32(dev->of_node, "rx-burst-size-dword",
+			&platdata->rx_burst_size);
+		if (ret) {
+			dev_err(dev,
+				"failed to get rx-burst-size-dword\n");
+			return ret;
+		}
 		platdata->flags |= CI_HDRC_OVERRIDE_RX_BURST;
-	} else if (ret != -EINVAL) {
-		dev_err(dev, "failed to get rx-burst-size-dword\n");
-		return ret;
 	}
-
-	if (of_find_property(dev->of_node, "non-zero-ttctrl-ttha", NULL))
-		platdata->flags |= CI_HDRC_SET_NON_ZERO_TTHA;
 
 	ext_id = ERR_PTR(-ENODEV);
 	ext_vbus = ERR_PTR(-ENODEV);
@@ -839,7 +883,7 @@ static inline void ci_role_destroy(struct ci_hdrc *ci)
 {
 	ci_hdrc_gadget_destroy(ci);
 	ci_hdrc_host_destroy(ci);
-	if (ci->is_otg && ci->roles[CI_ROLE_GADGET])
+	if (ci->is_otg)
 		ci_hdrc_otg_destroy(ci);
 }
 
@@ -901,15 +945,8 @@ static int ci_hdrc_probe(struct platform_device *pdev)
 	} else if (ci->platdata->usb_phy) {
 		ci->usb_phy = ci->platdata->usb_phy;
 	} else {
-		ci->usb_phy = devm_usb_get_phy_by_phandle(dev->parent, "phys",
-							  0);
 		ci->phy = devm_phy_get(dev->parent, "usb-phy");
-
-		/* Fallback to grabbing any registered USB2 PHY */
-		if (IS_ERR(ci->usb_phy) &&
-		    PTR_ERR(ci->usb_phy) != -EPROBE_DEFER)
-			ci->usb_phy = devm_usb_get_phy(dev->parent,
-						       USB_PHY_TYPE_USB2);
+		ci->usb_phy = devm_usb_get_phy(dev->parent, USB_PHY_TYPE_USB2);
 
 		/* if both generic PHY and USB PHY layers aren't enabled */
 		if (PTR_ERR(ci->phy) == -ENOSYS &&
@@ -946,35 +983,27 @@ static int ci_hdrc_probe(struct platform_device *pdev)
 	/* initialize role(s) before the interrupt is requested */
 	if (dr_mode == USB_DR_MODE_OTG || dr_mode == USB_DR_MODE_HOST) {
 		ret = ci_hdrc_host_init(ci);
-		if (ret) {
-			if (ret == -ENXIO)
-				dev_info(dev, "doesn't support host\n");
-			else
-				goto deinit_phy;
-		}
+		if (ret)
+			dev_info(dev, "doesn't support host\n");
 	}
 
 	if (dr_mode == USB_DR_MODE_OTG || dr_mode == USB_DR_MODE_PERIPHERAL) {
 		ret = ci_hdrc_gadget_init(ci);
-		if (ret) {
-			if (ret == -ENXIO)
-				dev_info(dev, "doesn't support gadget\n");
-			else
-				goto deinit_host;
-		}
+		if (ret)
+			dev_info(dev, "doesn't support gadget\n");
 	}
 
 	if (!ci->roles[CI_ROLE_HOST] && !ci->roles[CI_ROLE_GADGET]) {
 		dev_err(dev, "no supported roles\n");
 		ret = -ENODEV;
-		goto deinit_gadget;
+		goto deinit_phy;
 	}
 
 	if (ci->is_otg && ci->roles[CI_ROLE_GADGET]) {
 		ret = ci_hdrc_otg_init(ci);
 		if (ret) {
 			dev_err(dev, "init otg fails, ret = %d\n", ret);
-			goto deinit_gadget;
+			goto stop;
 		}
 	}
 
@@ -1039,12 +1068,7 @@ static int ci_hdrc_probe(struct platform_device *pdev)
 
 	ci_extcon_unregister(ci);
 stop:
-	if (ci->is_otg && ci->roles[CI_ROLE_GADGET])
-		ci_hdrc_otg_destroy(ci);
-deinit_gadget:
-	ci_hdrc_gadget_destroy(ci);
-deinit_host:
-	ci_hdrc_host_destroy(ci);
+	ci_role_destroy(ci);
 deinit_phy:
 	ci_usb_phy_exit(ci);
 

@@ -1,11 +1,11 @@
-/*** LED-Events Version 2.36 ***/
+/*** LED-Events Version 2.34 ***/
 
 #ifndef _avm_led_event_h_
 #define _avm_led_event_h_
 
 #ifndef LED_EVENT_VERSION
 #define LED_EVENT_VERSION 2
-#define LED_EVENT_SUBVERSION 36
+#define LED_EVENT_SUBVERSION 34
 #endif
 
 #ifndef AVM_LED_INTERNAL
@@ -339,15 +339,7 @@ enum _led_event {
 	event_afb_aktiv = 472,
 	event_afb_inaktiv = 473,
 	event_plc_low_phyrate = 474,
-	event_lrwpan_pairing_start = 475,
-	event_lrwpan_pairing_error = 476,
-	event_lrwpan_pairing_timeout = 477,
-	event_lrwpan_pairing_success = 478,
-	event_lrwpan_pairing_done = 479,
-	event_zigbee_aktiv = 480,
-	event_zigbee_inaktiv = 481,
-	event_zigbee_error = 482,
-	LastEvent = 483
+	LastEvent = 475
 };
 #endif /*--- #ifndef AVM_LED_INTERNAL ---*/
 

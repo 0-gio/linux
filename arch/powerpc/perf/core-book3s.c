@@ -401,12 +401,8 @@ static __u64 power_pmu_bhrb_to(u64 addr)
 	int ret;
 	__u64 target;
 
-	if (is_kernel_addr(addr)) {
-		if (probe_kernel_read(&instr, (void *)addr, sizeof(instr)))
-			return 0;
-
-		return branch_target(&instr);
-	}
+	if (is_kernel_addr(addr))
+		return branch_target((unsigned int *)addr);
 
 	/* Userspace: need copy instruction here then translate it */
 	pagefault_disable();
@@ -446,16 +442,6 @@ static void power_pmu_bhrb_read(struct cpu_hw_events *cpuhw)
 
 			if (!addr)
 				/* invalid entry */
-				continue;
-
-			/*
-			 * BHRB rolling buffer could very much contain the kernel
-			 * addresses at this point. Check the privileges before
-			 * exporting it to userspace (avoid exposure of regions
-			 * where we could have speculative execution)
-			 */
-			if (perf_paranoid_kernel() && !capable(CAP_SYS_ADMIN) &&
-				is_kernel_addr(addr))
 				continue;
 
 			/* Branches are read most recent first (ie. mfbhrb 0 is
@@ -665,7 +651,7 @@ static void pmao_restore_workaround(bool ebb)
 
 	/*
 	 * We are already soft-disabled in power_pmu_enable(). We need to hard
-	 * disable to actually prevent the PMU exception from firing.
+	 * enable to actually prevent the PMU exception from firing.
 	 */
 	hard_irq_disable();
 
@@ -1006,7 +992,7 @@ static u64 check_and_compute_delta(u64 prev, u64 val)
 	 * than the previous value it will cause the delta and the counter to
 	 * have bogus values unless we rolled a counter over.  If a coutner is
 	 * rolled back, it will be smaller, but within 256, which is the maximum
-	 * number of events to rollback at once.  If we detect a rollback
+	 * number of events to rollback at once.  If we dectect a rollback
 	 * return 0.  This can lead to a small lack of precision in the
 	 * counters.
 	 */
@@ -1198,7 +1184,6 @@ static void power_pmu_disable(struct pmu *pmu)
 		 */
 		write_mmcr0(cpuhw, val);
 		mb();
-		isync();
 
 		/*
 		 * Disable instruction sampling if it was enabled
@@ -1207,26 +1192,12 @@ static void power_pmu_disable(struct pmu *pmu)
 			mtspr(SPRN_MMCRA,
 			      cpuhw->mmcr[2] & ~MMCRA_SAMPLE_ENABLE);
 			mb();
-			isync();
 		}
 
 		cpuhw->disabled = 1;
 		cpuhw->n_added = 0;
 
 		ebb_switch_out(mmcr0);
-
-#ifdef CONFIG_PPC64
-		/*
-		 * These are readable by userspace, may contain kernel
-		 * addresses and are not switched by context switch, so clear
-		 * them now to avoid leaking anything to userspace in general
-		 * including to another process.
-		 */
-		if (ppmu->flags & PPMU_ARCH_207S) {
-			mtspr(SPRN_SDAR, 0);
-			mtspr(SPRN_SIAR, 0);
-		}
-#endif
 	}
 
 	local_irq_restore(flags);
@@ -1406,7 +1377,7 @@ static int collect_events(struct perf_event *group, int max_count,
 	int n = 0;
 	struct perf_event *event;
 
-	if (group->pmu->task_ctx_nr == perf_hw_context) {
+	if (!is_software_event(group)) {
 		if (n >= max_count)
 			return -1;
 		ctrs[n] = group;
@@ -1414,7 +1385,7 @@ static int collect_events(struct perf_event *group, int max_count,
 		events[n++] = group->hw.config;
 	}
 	list_for_each_entry(event, &group->sibling_list, group_entry) {
-		if (event->pmu->task_ctx_nr == perf_hw_context &&
+		if (!is_software_event(event) &&
 		    event->state != PERF_EVENT_STATE_OFF) {
 			if (n >= max_count)
 				return -1;
@@ -1800,7 +1771,6 @@ static int power_pmu_event_init(struct perf_event *event)
 	int n;
 	int err;
 	struct cpu_hw_events *cpuhw;
-	u64 bhrb_filter;
 
 	if (!ppmu)
 		return -ENOENT;
@@ -1897,14 +1867,13 @@ static int power_pmu_event_init(struct perf_event *event)
 	err = power_check_constraints(cpuhw, events, cflags, n + 1);
 
 	if (has_branch_stack(event)) {
-		bhrb_filter = ppmu->bhrb_filter_map(
+		cpuhw->bhrb_filter = ppmu->bhrb_filter_map(
 					event->attr.branch_sample_type);
 
-		if (bhrb_filter == -1) {
+		if (cpuhw->bhrb_filter == -1) {
 			put_cpu_var(cpu_hw_events);
 			return -EOPNOTSUPP;
 		}
-		cpuhw->bhrb_filter = bhrb_filter;
 	}
 
 	put_cpu_var(cpu_hw_events);
@@ -2189,15 +2158,31 @@ static void perf_event_interrupt(struct pt_regs *regs)
 		irq_exit();
 }
 
-static int power_pmu_prepare_cpu(unsigned int cpu)
+static void power_pmu_setup(int cpu)
 {
 	struct cpu_hw_events *cpuhw = &per_cpu(cpu_hw_events, cpu);
 
-	if (ppmu) {
-		memset(cpuhw, 0, sizeof(*cpuhw));
-		cpuhw->mmcr[0] = MMCR0_FC;
+	if (!ppmu)
+		return;
+	memset(cpuhw, 0, sizeof(*cpuhw));
+	cpuhw->mmcr[0] = MMCR0_FC;
+}
+
+static int
+power_pmu_notifier(struct notifier_block *self, unsigned long action, void *hcpu)
+{
+	unsigned int cpu = (long)hcpu;
+
+	switch (action & ~CPU_TASKS_FROZEN) {
+	case CPU_UP_PREPARE:
+		power_pmu_setup(cpu);
+		break;
+
+	default:
+		break;
 	}
-	return 0;
+
+	return NOTIFY_OK;
 }
 
 int register_power_pmu(struct power_pmu *pmu)
@@ -2220,7 +2205,7 @@ int register_power_pmu(struct power_pmu *pmu)
 #endif /* CONFIG_PPC64 */
 
 	perf_pmu_register(&power_pmu, "cpu", PERF_TYPE_RAW);
-	cpuhp_setup_state(CPUHP_PERF_POWER, "PERF_POWER",
-			  power_pmu_prepare_cpu, NULL);
+	perf_cpu_notifier(power_pmu_notifier);
+
 	return 0;
 }

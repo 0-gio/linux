@@ -121,7 +121,7 @@ void core_tpg_add_node_to_devs(
 	struct se_portal_group *tpg,
 	struct se_lun *lun_orig)
 {
-	bool lun_access_ro = true;
+	u32 lun_access = 0;
 	struct se_lun *lun;
 	struct se_device *dev;
 
@@ -137,26 +137,27 @@ void core_tpg_add_node_to_devs(
 		 * demo_mode_write_protect is ON, or READ_ONLY;
 		 */
 		if (!tpg->se_tpg_tfo->tpg_check_demo_mode_write_protect(tpg)) {
-			lun_access_ro = false;
+			lun_access = TRANSPORT_LUNFLAGS_READ_WRITE;
 		} else {
 			/*
 			 * Allow only optical drives to issue R/W in default RO
 			 * demo mode.
 			 */
 			if (dev->transport->get_device_type(dev) == TYPE_DISK)
-				lun_access_ro = true;
+				lun_access = TRANSPORT_LUNFLAGS_READ_ONLY;
 			else
-				lun_access_ro = false;
+				lun_access = TRANSPORT_LUNFLAGS_READ_WRITE;
 		}
 
 		pr_debug("TARGET_CORE[%s]->TPG[%u]_LUN[%llu] - Adding %s"
 			" access for LUN in Demo Mode\n",
 			tpg->se_tpg_tfo->get_fabric_name(),
 			tpg->se_tpg_tfo->tpg_get_tag(tpg), lun->unpacked_lun,
-			lun_access_ro ? "READ-ONLY" : "READ-WRITE");
+			(lun_access == TRANSPORT_LUNFLAGS_READ_WRITE) ?
+			"READ-WRITE" : "READ-ONLY");
 
 		core_enable_device_list_for_node(lun, NULL, lun->unpacked_lun,
-						 lun_access_ro, acl, tpg);
+						 lun_access, acl, tpg);
 		/*
 		 * Check to see if there are any existing persistent reservation
 		 * APTPL pre-registrations that need to be enabled for this dynamic
@@ -168,25 +169,28 @@ void core_tpg_add_node_to_devs(
 	mutex_unlock(&tpg->tpg_lun_mutex);
 }
 
-static void
-target_set_nacl_queue_depth(struct se_portal_group *tpg,
-			    struct se_node_acl *acl, u32 queue_depth)
+/*      core_set_queue_depth_for_node():
+ *
+ *
+ */
+static int core_set_queue_depth_for_node(
+	struct se_portal_group *tpg,
+	struct se_node_acl *acl)
 {
-	acl->queue_depth = queue_depth;
-
 	if (!acl->queue_depth) {
-		pr_warn("Queue depth for %s Initiator Node: %s is 0,"
+		pr_err("Queue depth for %s Initiator Node: %s is 0,"
 			"defaulting to 1.\n", tpg->se_tpg_tfo->get_fabric_name(),
 			acl->initiatorname);
 		acl->queue_depth = 1;
 	}
+
+	return 0;
 }
 
 static struct se_node_acl *target_alloc_node_acl(struct se_portal_group *tpg,
 		const unsigned char *initiatorname)
 {
 	struct se_node_acl *acl;
-	u32 queue_depth;
 
 	acl = kzalloc(max(sizeof(*acl), tpg->se_tpg_tfo->node_acl_size),
 			GFP_KERNEL);
@@ -201,20 +205,24 @@ static struct se_node_acl *target_alloc_node_acl(struct se_portal_group *tpg,
 	spin_lock_init(&acl->nacl_sess_lock);
 	mutex_init(&acl->lun_entry_mutex);
 	atomic_set(&acl->acl_pr_ref_count, 0);
-
 	if (tpg->se_tpg_tfo->tpg_get_default_depth)
-		queue_depth = tpg->se_tpg_tfo->tpg_get_default_depth(tpg);
+		acl->queue_depth = tpg->se_tpg_tfo->tpg_get_default_depth(tpg);
 	else
-		queue_depth = 1;
-	target_set_nacl_queue_depth(tpg, acl, queue_depth);
-
+		acl->queue_depth = 1;
 	snprintf(acl->initiatorname, TRANSPORT_IQN_LEN, "%s", initiatorname);
 	acl->se_tpg = tpg;
 	acl->acl_index = scsi_get_new_index(SCSI_AUTH_INTR_INDEX);
 
 	tpg->se_tpg_tfo->set_default_node_attributes(acl);
 
+	if (core_set_queue_depth_for_node(tpg, acl) < 0)
+		goto out_free_acl;
+
 	return acl;
+
+out_free_acl:
+	kfree(acl);
+	return NULL;
 }
 
 static void target_add_node_acl(struct se_node_acl *acl)
@@ -223,6 +231,7 @@ static void target_add_node_acl(struct se_node_acl *acl)
 
 	mutex_lock(&tpg->acl_node_mutex);
 	list_add_tail(&acl->acl_list, &tpg->acl_node_list);
+	tpg->num_node_acls++;
 	mutex_unlock(&tpg->acl_node_mutex);
 
 	pr_debug("%s_TPG[%hu] - Added %s ACL with TCQ Depth: %d for %s"
@@ -336,39 +345,44 @@ struct se_node_acl *core_tpg_add_initiator_node_acl(
 	return acl;
 }
 
-static void target_shutdown_sessions(struct se_node_acl *acl)
-{
-	struct se_session *sess;
-	unsigned long flags;
-
-restart:
-	spin_lock_irqsave(&acl->nacl_sess_lock, flags);
-	list_for_each_entry(sess, &acl->acl_sess_list, sess_acl_list) {
-		if (sess->sess_tearing_down)
-			continue;
-
-		list_del_init(&sess->sess_acl_list);
-		spin_unlock_irqrestore(&acl->nacl_sess_lock, flags);
-
-		if (acl->se_tpg->se_tpg_tfo->close_session)
-			acl->se_tpg->se_tpg_tfo->close_session(sess);
-		goto restart;
-	}
-	spin_unlock_irqrestore(&acl->nacl_sess_lock, flags);
-}
-
 void core_tpg_del_initiator_node_acl(struct se_node_acl *acl)
 {
 	struct se_portal_group *tpg = acl->se_tpg;
+	LIST_HEAD(sess_list);
+	struct se_session *sess, *sess_tmp;
+	unsigned long flags;
+	int rc;
 
 	mutex_lock(&tpg->acl_node_mutex);
-	if (acl->dynamic_node_acl)
+	if (acl->dynamic_node_acl) {
 		acl->dynamic_node_acl = 0;
-	list_del_init(&acl->acl_list);
+	}
+	list_del(&acl->acl_list);
+	tpg->num_node_acls--;
 	mutex_unlock(&tpg->acl_node_mutex);
 
-	target_shutdown_sessions(acl);
+	spin_lock_irqsave(&acl->nacl_sess_lock, flags);
+	acl->acl_stop = 1;
 
+	list_for_each_entry_safe(sess, sess_tmp, &acl->acl_sess_list,
+				sess_acl_list) {
+		if (sess->sess_tearing_down != 0)
+			continue;
+
+		target_get_session(sess);
+		list_move(&sess->sess_acl_list, &sess_list);
+	}
+	spin_unlock_irqrestore(&acl->nacl_sess_lock, flags);
+
+	list_for_each_entry_safe(sess, sess_tmp, &sess_list, sess_acl_list) {
+		list_del(&sess->sess_acl_list);
+
+		rc = tpg->se_tpg_tfo->shutdown_session(sess);
+		target_put_session(sess);
+		if (!rc)
+			continue;
+		target_put_session(sess);
+	}
 	target_put_nacl(acl);
 	/*
 	 * Wait for last target_put_nacl() to complete in target_complete_nacl()
@@ -392,27 +406,107 @@ void core_tpg_del_initiator_node_acl(struct se_node_acl *acl)
  *
  */
 int core_tpg_set_initiator_node_queue_depth(
-	struct se_node_acl *acl,
-	u32 queue_depth)
+	struct se_portal_group *tpg,
+	unsigned char *initiatorname,
+	u32 queue_depth,
+	int force)
 {
-	struct se_portal_group *tpg = acl->se_tpg;
+	struct se_session *sess, *init_sess = NULL;
+	struct se_node_acl *acl;
+	unsigned long flags;
+	int dynamic_acl = 0;
+
+	mutex_lock(&tpg->acl_node_mutex);
+	acl = __core_tpg_get_initiator_node_acl(tpg, initiatorname);
+	if (!acl) {
+		pr_err("Access Control List entry for %s Initiator"
+			" Node %s does not exists for TPG %hu, ignoring"
+			" request.\n", tpg->se_tpg_tfo->get_fabric_name(),
+			initiatorname, tpg->se_tpg_tfo->tpg_get_tag(tpg));
+		mutex_unlock(&tpg->acl_node_mutex);
+		return -ENODEV;
+	}
+	if (acl->dynamic_node_acl) {
+		acl->dynamic_node_acl = 0;
+		dynamic_acl = 1;
+	}
+	mutex_unlock(&tpg->acl_node_mutex);
+
+	spin_lock_irqsave(&tpg->session_lock, flags);
+	list_for_each_entry(sess, &tpg->tpg_sess_list, sess_list) {
+		if (sess->se_node_acl != acl)
+			continue;
+
+		if (!force) {
+			pr_err("Unable to change queue depth for %s"
+				" Initiator Node: %s while session is"
+				" operational.  To forcefully change the queue"
+				" depth and force session reinstatement"
+				" use the \"force=1\" parameter.\n",
+				tpg->se_tpg_tfo->get_fabric_name(), initiatorname);
+			spin_unlock_irqrestore(&tpg->session_lock, flags);
+
+			mutex_lock(&tpg->acl_node_mutex);
+			if (dynamic_acl)
+				acl->dynamic_node_acl = 1;
+			mutex_unlock(&tpg->acl_node_mutex);
+			return -EEXIST;
+		}
+		/*
+		 * Determine if the session needs to be closed by our context.
+		 */
+		if (!tpg->se_tpg_tfo->shutdown_session(sess))
+			continue;
+
+		init_sess = sess;
+		break;
+	}
 
 	/*
 	 * User has requested to change the queue depth for a Initiator Node.
 	 * Change the value in the Node's struct se_node_acl, and call
-	 * target_set_nacl_queue_depth() to set the new queue depth.
+	 * core_set_queue_depth_for_node() to add the requested queue depth.
+	 *
+	 * Finally call  tpg->se_tpg_tfo->close_session() to force session
+	 * reinstatement to occur if there is an active session for the
+	 * $FABRIC_MOD Initiator Node in question.
 	 */
-	target_set_nacl_queue_depth(tpg, acl, queue_depth);
+	acl->queue_depth = queue_depth;
 
+	if (core_set_queue_depth_for_node(tpg, acl) < 0) {
+		spin_unlock_irqrestore(&tpg->session_lock, flags);
+		/*
+		 * Force session reinstatement if
+		 * core_set_queue_depth_for_node() failed, because we assume
+		 * the $FABRIC_MOD has already the set session reinstatement
+		 * bit from tpg->se_tpg_tfo->shutdown_session() called above.
+		 */
+		if (init_sess)
+			tpg->se_tpg_tfo->close_session(init_sess);
+
+		mutex_lock(&tpg->acl_node_mutex);
+		if (dynamic_acl)
+			acl->dynamic_node_acl = 1;
+		mutex_unlock(&tpg->acl_node_mutex);
+		return -EINVAL;
+	}
+	spin_unlock_irqrestore(&tpg->session_lock, flags);
 	/*
-	 * Shutdown all pending sessions to force session reinstatement.
+	 * If the $FABRIC_MOD session for the Initiator Node ACL exists,
+	 * forcefully shutdown the $FABRIC_MOD session/nexus.
 	 */
-	target_shutdown_sessions(acl);
+	if (init_sess)
+		tpg->se_tpg_tfo->close_session(init_sess);
 
 	pr_debug("Successfully changed queue depth to: %d for Initiator"
-		" Node: %s on %s Target Portal Group: %u\n", acl->queue_depth,
-		acl->initiatorname, tpg->se_tpg_tfo->get_fabric_name(),
+		" Node: %s on %s Target Portal Group: %u\n", queue_depth,
+		initiatorname, tpg->se_tpg_tfo->get_fabric_name(),
 		tpg->se_tpg_tfo->tpg_get_tag(tpg));
+
+	mutex_lock(&tpg->acl_node_mutex);
+	if (dynamic_acl)
+		acl->dynamic_node_acl = 1;
+	mutex_unlock(&tpg->acl_node_mutex);
 
 	return 0;
 }
@@ -492,7 +586,7 @@ int core_tpg_register(
 			return PTR_ERR(se_tpg->tpg_virt_lun0);
 
 		ret = core_tpg_add_lun(se_tpg, se_tpg->tpg_virt_lun0,
-				true, g_lun0_dev);
+				TRANSPORT_LUNFLAGS_READ_ONLY, g_lun0_dev);
 		if (ret < 0) {
 			kfree(se_tpg->tpg_virt_lun0);
 			return ret;
@@ -540,7 +634,8 @@ int core_tpg_deregister(struct se_portal_group *se_tpg)
 	 * in transport_deregister_session().
 	 */
 	list_for_each_entry_safe(nacl, nacl_tmp, &node_list, acl_list) {
-		list_del_init(&nacl->acl_list);
+		list_del(&nacl->acl_list);
+		se_tpg->num_node_acls--;
 
 		core_tpg_wait_for_nacl_pr_ref(nacl);
 		core_free_device_list_for_node(nacl, se_tpg);
@@ -587,7 +682,7 @@ struct se_lun *core_tpg_alloc_lun(
 int core_tpg_add_lun(
 	struct se_portal_group *tpg,
 	struct se_lun *lun,
-	bool lun_access_ro,
+	u32 lun_access,
 	struct se_device *dev)
 {
 	int ret;
@@ -615,9 +710,9 @@ int core_tpg_add_lun(
 	spin_unlock(&dev->se_port_lock);
 
 	if (dev->dev_flags & DF_READ_ONLY)
-		lun->lun_access_ro = true;
+		lun->lun_access = TRANSPORT_LUNFLAGS_READ_ONLY;
 	else
-		lun->lun_access_ro = lun_access_ro;
+		lun->lun_access = lun_access;
 	if (!(dev->se_hba->hba_flags & HBA_FLAGS_INTERNAL_USE))
 		hlist_add_head_rcu(&lun->link, &tpg->tpg_lun_hlist);
 	mutex_unlock(&tpg->tpg_lun_mutex);
@@ -640,8 +735,6 @@ void core_tpg_remove_lun(
 	 */
 	struct se_device *dev = rcu_dereference_raw(lun->lun_se_dev);
 
-	lun->lun_shutdown = true;
-
 	core_clear_lun_from_tpg(lun, tpg);
 	/*
 	 * Wait for any active I/O references to percpu se_lun->lun_ref to
@@ -663,8 +756,6 @@ void core_tpg_remove_lun(
 	}
 	if (!(dev->se_hba->hba_flags & HBA_FLAGS_INTERNAL_USE))
 		hlist_del_rcu(&lun->link);
-
-	lun->lun_shutdown = false;
 	mutex_unlock(&tpg->tpg_lun_mutex);
 
 	percpu_ref_exit(&lun->lun_ref);
