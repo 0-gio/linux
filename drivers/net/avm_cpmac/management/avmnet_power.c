@@ -16,20 +16,12 @@
 \*------------------------------------------------------------------------------------------*/
 
 #include <linux/mm.h>
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
 #if defined(CONFIG_AVM_POWER)
-#if __has_include(<avm/power/power.h>)
-#include <avm/power/power.h>
-#else
 #include <linux/avm_power.h>
-#endif
 #endif /*--- #if defined(CONFIG_AVM_POWER) ---*/
 
-#include <avm/net/net.h>
+#include <linux/avmnet.h>
 #include <avmnet_config.h>
 #include <avmnet_debug.h>
 #include "avmnet_mgmt.h"
@@ -127,6 +119,7 @@ static int avmnet_power_config(int state) {
             cmd.advertising |= ADVERTISED_1000baseT_Full;
         }
     }
+#if 0
     if(cmd.advertising != current_advertising) {
         AVMNET_INFO("[%s] %sctivating ethernet throttle for port %u\n", 
                  __FUNCTION__, pstate.Bits.throttle_eth ? "A" : "Dea", port);
@@ -136,6 +129,7 @@ static int avmnet_power_config(int state) {
             return -1;
         }
     }
+#endif
     return 0;
 }
 #endif /*--- #if defined(CONFIG_AVM_POWER) ---*/

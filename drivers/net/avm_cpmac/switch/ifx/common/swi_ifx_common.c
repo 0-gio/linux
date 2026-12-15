@@ -22,12 +22,8 @@
 #include <linux/moduleparam.h>
 #include <linux/workqueue.h>
 #include <linux/atmdev.h>
-#include <avm/net/net.h>
-#if __has_include(<avm/sammel/simple_proc.h>)
-#include <avm/sammel/simple_proc.h>
-#else
+#include <linux/avmnet.h>
 #include <linux/simple_proc.h>
-#endif
 
 #include <avmnet_debug.h>
 #include <avmnet_module.h>
@@ -35,13 +31,13 @@
 #include <avmnet_multicast.h>
 
 #ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#include <avm/pa/avm_pa_hw.h>
-#include <avm/net/ifx_avm_pa_multiplexer.h>
+#include <linux/avm_pa.h>
+#include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_ifx_multiplexer.h>
 #endif
 
-#include <avm/net/ifx_ppa_api.h>
-#include <avm/net/ifx_ppa_ppe_hal.h>
+#include <net/ifx_ppa_api.h>
+#include <net/ifx_ppa_ppe_hal.h>
 #include "swi_ifx_common.h"
 #include "ifx_ppe_drv_wrapper.h"
 
@@ -404,7 +400,7 @@ int avmnet_swi_ifx_common_set_ethwan_dev_by_name( const char *devname ) {
 #ifdef CONFIG_AVM_PA
         struct avm_pa_pid_hwinfo *hw_info = NULL;
         if (avmnet_hw_config_entry->avm_devices[i]->device)
-                hw_info = avm_pa_pid_get_hwinfo(AVM_PA_DEVINFO(avmnet_hw_config_entry->avm_devices[i]->device)->pid_handle);
+                hw_info = avm_pa_pid_get_hwinfo(avmnet_hw_config_entry->avm_devices[i]->device->avm_pa.devinfo.pid_handle);
 #endif
 
     	if (avmnet_hw_config_entry->avm_devices[i]->device_name &&
@@ -464,7 +460,7 @@ int avmnet_swi_ifx_common_get_ethwan_ata_devname( char *devname ) {
 			continue;
 
 		if (avmnet_hw_config_entry->avm_devices[i]->device)
-			hw_info = avm_pa_pid_get_hwinfo(AVM_PA_DEVINFO(avmnet_hw_config_entry->avm_devices[i]->device)->pid_handle);
+			hw_info = avm_pa_pid_get_hwinfo(avmnet_hw_config_entry->avm_devices[i]->device->avm_pa.devinfo.pid_handle);
 
 		if (hw_info && (hw_info->flags & AVMNET_DEVICE_IFXPPA_ETH_WAN)){
 
@@ -507,7 +503,7 @@ int ifx_ppa_try_to_accelerate( avm_pid_handle pid_handle, struct sk_buff *skb ){
         virtdev = hwinfo->virt_rx_dev;
 
     if ( !virtdev
-        || ( virtdev->hw_dev_id > MAX_PPA_PUSHTHROUGH_DEVICES - 1)
+        || ( virtdev->hw_dev_id > MAX_PPA_PUSHTHROUGH_DEVICES)
         || ( virtdev != ppa_virt_rx_devs[ virtdev->hw_dev_id ] )){
 
             dbg( "hw_dev_id is not registerd for avm_pid_handle=%d", pid_handle );
@@ -623,7 +619,7 @@ int ifx_ppa_alloc_virtual_tx_device(avm_pid_handle pid_handle){
         if ( (ppa_virt_tx_devs[i] == NULL) && (ppa_virt_rx_devs[i] != NULL) ){
             /*--- we only allow a tx-channel if a rx-channel exists ---*/
             if (ppa_virt_rx_devs[i]->pid_handle != pid_handle) {
-                goto failed;
+                i = MAX_PPA_PUSHTHROUGH_DEVICES;
             }
 
             ppa_virt_tx_devs[i] = virtdev;
@@ -649,7 +645,6 @@ int ifx_ppa_alloc_virtual_tx_device(avm_pid_handle pid_handle){
         }
     }
 
-failed:
     err("alloc virtual tx for pid %d FAILED ", pid_handle);
     if (virtdev)
         kfree(virtdev);
@@ -802,9 +797,9 @@ int avmnet_set_wan_tx_rate_shaping( unsigned int kbps ){
     PPE_QOS_ENABLE_CFG *enable_cfg;
     PPA_QOS_STATUS *qos_state;
 
-    rate_cfg = kzalloc(sizeof(PPE_QOS_RATE_SHAPING_CFG), GFP_ATOMIC);
-    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_ATOMIC);
-    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_ATOMIC);
+    rate_cfg = kzalloc(sizeof(PPE_QOS_RATE_SHAPING_CFG), GFP_KERNEL);
+    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_KERNEL);
+    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_KERNEL);
 
     if ((!rate_cfg ) || (!enable_cfg) || (!qos_state)){
         res = IFX_FAILURE;
@@ -889,8 +884,8 @@ int avmnet_disable_wan_tx_rate_shaping(void){
     unsigned int wan_portid = 0;
     int res = IFX_SUCCESS;
 
-    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_ATOMIC);
-    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_ATOMIC);
+    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_KERNEL);
+    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_KERNEL);
 
     if ((!enable_cfg) || (!qos_state)){
         res = IFX_FAILURE;

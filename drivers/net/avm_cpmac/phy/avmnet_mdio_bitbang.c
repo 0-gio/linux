@@ -35,11 +35,7 @@
 
 #if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 #include <asm/mach_avm.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros_gpio.h>
-#else
-#include <avm_atheros_gpio.h>
-#endif
 #endif
 
 /*------------------------------------------------------------------------------------------*\
