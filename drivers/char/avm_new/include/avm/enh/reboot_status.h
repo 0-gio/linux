@@ -2,12 +2,12 @@
 
 #ifndef __avm_reboot_status_h__
 #define __avm_reboot_status_h__
+#include <avm/sammel/helpers.h>
 #include <avm/enh/fw_info.h>
 
 /**
  */
 enum _avm_reset_status {
-	RS_UNSPECIFIED,
 	RS_POWERON,
 	RS_SOFTWATCHDOG,	/*--- Userland-Watchdog because Application do not trigger ---*/
 	RS_NMIWATCHDOG,		/*--- Watchdog over NMI ---*/
@@ -19,7 +19,7 @@ enum _avm_reset_status {
 	RS_PANIC,		/*--- panic occurred  ---*/
 	RS_OOM,			/*--- oom occurred  ---*/
 	RS_OOPS,		/*--- oops occurred  ---*/
-	RS_DYING_GASP,		/*    Voltage drop detected, maybe warm reset */
+	RS_REBOOT_FOR_UPDATE,	/*--- reboot for a clean system - then update ---*/
 	RS_DOCSIS_LOCAL,	/*    Reboot requested by local DOCSIS software  */
 	RS_DOCSIS_OPERATOR,	/*    Reboot requested by DOCSIS operator (provider) */
 	RS_BOXCHANGE,           /*    Reboot after user requested boxchange */
@@ -37,12 +37,6 @@ struct avm_reboot_info {
 	struct avm_firmware_info    fw;
 };
 
-struct avm_pltfm_reset_status {
-	enum _avm_reset_status status;
-	const char *message;
-};
-
-#if IS_ENABLED(CONFIG_AVM_REBOOT_STATUS)
 extern enum _avm_reset_status avm_reset_status(void);
 extern enum _avm_reset_status avm_next_reset_status(void);
 /**
@@ -50,34 +44,8 @@ extern enum _avm_reset_status avm_next_reset_status(void);
  */
 extern void avm_set_reset_status(enum _avm_reset_status status);
 
-#ifdef CONFIG_AVM_PLATFORM_RESET_STATUS
-extern void avm_pltfm_set_reset_status(const struct avm_pltfm_reset_status *prs);
-#endif
-
-extern bool rebooting_after_panic(void);
-
-/* sysctl access */
-extern int avm_sysctl_set_reset_status(const char *status);
-extern const char *avm_sysctl_reset_status(void);
-
 extern void avm_get_firmware_uptime(struct avm_firmware_uptime *tm);
 #define AVM_REBOOT_INFO_SIZE   400
 extern size_t avm_snprint_reboot_info(const struct avm_reboot_info *info,
 				      char *buf, size_t bufsiz);
-
-#else
-static inline enum _avm_reset_status avm_reset_status(void) { return RS_REBOOT; }
-static inline enum _avm_reset_status avm_next_reset_status(void) { return RS_REBOOT; }
-static inline void avm_set_reset_status(enum _avm_reset_status status) {}
-
-static inline bool rebooting_after_panic(void) { return false; }
-
-static inline int avm_sysctl_set_reset_status(const char *status) { return 0; }
-static inline const char *avm_sysctl_reset_status(void) { return ""; }
-
-static inline void avm_get_firmware_uptime(struct avm_firmware_uptime *tm) {};
-static inline size_t avm_snprint_reboot_info(const struct avm_reboot_info *info,
-					     char *buf, size_t bufsiz) { return 0; }
-#endif
-
 #endif /*--- #ifndef __avm_reboot_status_h__ ---*/

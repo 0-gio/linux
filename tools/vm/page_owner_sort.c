@@ -1,12 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * User-space helper to sort the output of /sys/kernel/debug/page_owner
  *
  * Example use:
  * cat /sys/kernel/debug/page_owner > page_owner_full.txt
- * ./page_owner_sort page_owner_full.txt sorted_page_owner.txt
- *
- * See Documentation/vm/page_owner.rst
+ * grep -v ^PFN page_owner_full.txt > page_owner.txt
+ * ./sort page_owner.txt sorted_page_owner.txt
 */
 
 #include <stdio.h>
@@ -37,8 +35,6 @@ int read_block(char *buf, int buf_size, FILE *fin)
 	while (buf_end - curr > 1 && fgets(curr, buf_end - curr, fin)) {
 		if (*curr == '\n') /* empty line */
 			return curr - buf;
-		if (!strncmp(curr, "PFN", 3))
-			continue;
 		curr += strlen(curr);
 	}
 
@@ -83,12 +79,12 @@ static void add_list(char *buf, int len)
 	}
 }
 
-#define BUF_SIZE	(128 * 1024)
+#define BUF_SIZE	1024
 
 int main(int argc, char **argv)
 {
 	FILE *fin, *fout;
-	char *buf;
+	char buf[BUF_SIZE];
 	int ret, i, count;
 	struct block_list *list2;
 	struct stat st;
@@ -111,11 +107,6 @@ int main(int argc, char **argv)
 	max_size = st.st_size / 100; /* hack ... */
 
 	list = malloc(max_size * sizeof(*list));
-	buf = malloc(BUF_SIZE);
-	if (!list || !buf) {
-		printf("Out of memory\n");
-		exit(1);
-	}
 
 	for ( ; ; ) {
 		ret = read_block(buf, BUF_SIZE, fin);
@@ -132,10 +123,6 @@ int main(int argc, char **argv)
 	qsort(list, list_size, sizeof(list[0]), compare_txt);
 
 	list2 = malloc(sizeof(*list) * list_size);
-	if (!list2) {
-		printf("Out of memory\n");
-		exit(1);
-	}
 
 	printf("culling\n");
 

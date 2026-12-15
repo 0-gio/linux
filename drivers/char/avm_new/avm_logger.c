@@ -15,7 +15,6 @@
 #endif
 
 #include <avm/sammel/debug.h>
-#include <avm/compat/proc_fs.h>
 #include "avm_sammel.h"
 
 #if defined(CONFIG_PROC_FS)
@@ -63,6 +62,34 @@ static LIST_HEAD(avm_logger_list);
 #define DBG_TRC(args...)
 #define DBG_LOG_TRC(args...)
 /*--- #define DBG_LOG_TRC(args...) printk(KERN_INFO"[avm_logger]"args) ---*/
+
+#if KERNEL_VERSION(3, 6, 0) > LINUX_VERSION_CODE
+#define KERN_SOH_ASCII ('\001')
+
+static inline int printk_get_level(const char *buffer)
+{
+	if (buffer[0] == KERN_SOH_ASCII && buffer[1]) {
+		switch (buffer[1]) {
+		case '0' ... '7':
+		case 'd': /* KERN_DEFAULT */
+			return buffer[1];
+		}
+	}
+	return 0;
+}
+
+static inline const char *printk_skip_level(const char *buffer)
+{
+	if (printk_get_level(buffer)) {
+		switch (buffer[1]) {
+		case '0' ... '7':
+		case 'd': /* KERN_DEFAULT */
+			return buffer + 2;
+		}
+	}
+	return buffer;
+}
+#endif /*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
 
 #define __get_logger_handle(p) atomic_inc(&(p)->ref_count)
 /**
@@ -411,8 +438,6 @@ static void s_stop(struct seq_file *m, void *p)
 
 /**
  */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wframe-larger-than="
 static int s_show(struct seq_file *m, void *p)
 {
 	struct _logger_priv *plogpriv = (struct _logger_priv *)m->private;
@@ -443,7 +468,6 @@ static int s_show(struct seq_file *m, void *p)
 	}
 	return 0;
 }
-#pragma GCC diagnostic pop
 
 /**
  */
@@ -536,11 +560,11 @@ static int proc_logger_close(struct inode *inode, struct file *file)
 
 /**
  */
-static const struct proc_ops avm_logger_stat_fops = {
-	.proc_open = proc_logger_open,
-	.proc_read = seq_read,
-	.proc_lseek = seq_lseek,
-	.proc_release = proc_logger_close,
+static const struct file_operations avm_logger_stat_fops = {
+	.open = proc_logger_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = proc_logger_close,
 };
 
 /**
@@ -706,8 +730,13 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs,
 	 * the entity that is holding the lock already:
 	 */
 
+#if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
+	if (!rte_spin_trylock_irqsave(&rs->lock, flags))
+		return 0;
+#else
 	if (!rte_raw_spin_trylock_irqsave(&rs->lock, flags))
 		return 0;
+#endif
 	if (!rs->begin)
 		rs->begin = jiffies;
 
@@ -728,7 +757,11 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs,
 		rs->missed++;
 		ret = 0;
 	}
+#if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
+	rte_spin_unlock_irqrestore(&rs->lock, flags);
+#else
 	rte_raw_spin_unlock_irqrestore(&rs->lock, flags);
+#endif
 	return ret;
 }
 EXPORT_SYMBOL(avm_logger_ratelimit);

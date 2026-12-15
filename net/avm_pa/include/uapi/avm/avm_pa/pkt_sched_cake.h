@@ -1,11 +1,6 @@
 #ifndef __LINUX_PKT_SCHED_CAKE_H
 #define __LINUX_PKT_SCHED_CAKE_H
 
-#include <linux/pkt_sched.h>
-
-/* Guard against newer kernels that have this stuff in pkt_sched.h. */
-#ifndef TCA_CAKE_MAX
-
 #include <linux/types.h>
 
 /* CAKE */
@@ -122,5 +117,4 @@ enum {
 	CAKE_ATM_MAX
 };
 
-#endif /* TCA_CAKE_MAX */
-#endif /* __LINUX_PKT_SCHED_CAKE_H */
+#endif

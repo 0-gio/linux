@@ -35,19 +35,16 @@ static int zero_ctr(struct dm_target *ti, unsigned int argc, char **argv)
  */
 static int zero_map(struct dm_target *ti, struct bio *bio)
 {
-	switch (bio_op(bio)) {
-	case REQ_OP_READ:
-		if (bio->bi_opf & REQ_RAHEAD) {
-			/* readahead of null bytes only wastes buffer cache */
-			return DM_MAPIO_KILL;
-		}
+	switch(bio_rw(bio)) {
+	case READ:
 		zero_fill_bio(bio);
 		break;
-	case REQ_OP_WRITE:
+	case READA:
+		/* readahead of null bytes only wastes buffer cache */
+		return -EIO;
+	case WRITE:
 		/* writes get silently dropped */
 		break;
-	default:
-		return DM_MAPIO_KILL;
 	}
 
 	bio_endio(bio);
@@ -59,7 +56,6 @@ static int zero_map(struct dm_target *ti, struct bio *bio)
 static struct target_type zero_target = {
 	.name   = "zero",
 	.version = {1, 1, 0},
-	.features = DM_TARGET_NOWAIT,
 	.module = THIS_MODULE,
 	.ctr    = zero_ctr,
 	.map    = zero_map,

@@ -4,6 +4,8 @@
 #include <avmnet_module.h>
 #include <linux/list.h>
 
+extern struct avmnet_hw_rmon_counter *create_7port_rmon_cnt(avmnet_device_t *avm_dev);
+
 int avmnet_mac_vr9_init(avmnet_module_t *this);
 int avmnet_mac_vr9_setup(avmnet_module_t *this);
 int avmnet_mac_vr9_exit(avmnet_module_t *this);

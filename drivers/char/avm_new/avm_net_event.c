@@ -26,7 +26,7 @@
 #endif
 
 #if defined(CONFIG_AVM_LED_EVENTS)
-#include <avm/event/led.h>
+#include <linux/avm_led_event.h>
 #if ((LED_EVENT_VERSION <= 2) && (LED_EVENT_SUBVERSION < 12))
 #error we dont support legacy led events
 #endif
@@ -188,7 +188,7 @@ static int avm_pwrmgmnt_set_phy_state(int state)
 	port = pstate.Bits.port;
 
 	if (port >= avmnet_linkstate_cache_size) {
-		pr_debug("port=%d, setup_ports=%zd\n", port,
+		pr_debug("port=%d, setup_ports=%d\n", port,
 			 avmnet_linkstate_cache_size);
 		return -ENXIO;
 	}
@@ -259,7 +259,7 @@ static struct _avmnet_linkstate_cache *lookup_cache(struct net_device *netdev)
 	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
 		if (strncmp(avmnet_linkstate_cache[i].netdev_name, netdev->name,
 			    IFNAMSIZ) == 0) {
-			pr_debug("setup cache for netdev \"%s\" on %zu\n",
+			pr_debug("setup cache for netdev \"%s\" on %d\n",
 				 netdev->name, i);
 			avmnet_linkstate_cache[i].netdev = netdev;
 			return &avmnet_linkstate_cache[i];
@@ -301,7 +301,7 @@ static void notify_avm_listeners(struct _avmnet_linkstate_cache *cache_entry)
 #endif
 
 #if defined(CONFIG_AVM_POWER)
-	pr_debug("reporting %u%% for port %zu\n", cache_entry->power_percent,
+	pr_debug("reporting %d%% for port %d\n", cache_entry->power_percent,
 		 cache_entry->avm_portnum);
 	PowerManagmentRessourceInfo(
 		powerdevice_ethernet,
@@ -435,14 +435,18 @@ static int
 avmnet_netdev_event_handler(struct notifier_block *ev_block,
 			    unsigned long event, void *ptr)
 {
+#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
+	struct net_device *dev = ptr;
+#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
+#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
 
-	pr_debug("[%s] called; event=0x%lx, dev: 0x%p; dev->name: \"%s\"\n",
-		 __func__, event, dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
+		 __func__, event, (unsigned int)dev, dev->name);
 
 	switch (event) {
 	case NETDEV_UP:
@@ -470,8 +474,12 @@ static int
 avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 				unsigned long event, void *ptr)
 {
+#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
+	struct net_device *dev = ptr;
+#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
+#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
@@ -479,8 +487,8 @@ avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 	if (strcmp(dev->name, "plc"))
 		return NOTIFY_DONE;
 
-	pr_debug("[%s] called; event=0x%lx, dev: 0x%p; dev->name: \"%s\"\n",
-		 __func__, event, dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
+		 __func__, event, (unsigned int)dev, dev->name);
 
 	if (plc_reset_gpio == -1) {
 		pr_err("[%s] Cannot reset plc as plc_reset_gpio is not set\n",

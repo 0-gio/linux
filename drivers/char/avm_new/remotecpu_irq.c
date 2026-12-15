@@ -26,11 +26,14 @@
 #if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 #include <linux/interrupt.h>
 #endif
-#if defined(CONFIG_X86_PUMA7)
+#if defined(CONFIG_X86_PUMA6) || defined(CONFIG_X86_PUMA7)
 #include <linux/ce_mailbox.h>
 #elif defined(CONFIG_MACH_PUMA7)
 #include <asm-arm/arch-avalanche/generic/arm_atom_mbx.h>
 #include <asm-arm/arch-avalanche/puma7/puma7_bootcfg_ctrl.h>
+#elif defined(CONFIG_MACH_PUMA6)
+#include <arch-avalanche/puma6/arm_atom_mbx.h>
+#include <arch-avalanche/puma6/puma6_bootcfg_ctrl.h>
 #endif
 #include <avm/event/event.h>
 #include <asm/atomic.h>
@@ -267,6 +270,7 @@ void trigger_remotecpuirq(unsigned int irq)
 	shift = ffs(INT_HOSTCPU_TO_REMOTECPU_MASK) - 1;
 	val = VAL_ENDIAN16(1U << (irq)) << shift;
 
+#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 	if (in_atomic()) {
 		/* im irq-context/ausgeschalteten irqs workqueue zum triggern verwenden */
 		if (test_and_set_bit(irq, &irq_bits) == 0) {
@@ -283,6 +287,22 @@ void trigger_remotecpuirq(unsigned int irq)
 						    &val);
 #else
 #  error Unknown platform.
+#endif
+#else
+	spin_lock_irqsave(&trigger_lock, flags);
+/*--- pr_err("%s: irq=%d val=%x mask=%x shift=%d\n", __func__, irq, val, INT_HOSTCPU_TO_REMOTECPU_MASK, shift); ---*/
+#if defined(CONFIG_X86_PUMA6)
+	npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_CLR, val);
+	wmb();
+	npcpu_bootcfg_ctrl_write_reg(BOOTCFG_REG_SW_INT_SET, val);
+#elif defined(CONFIG_MACH_PUMA6)
+	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_CLR, val);
+	wmb();
+	PAL_sysBootCfgCtrl_WriteReg(BOOTCFG_REG_SW_INT1_SET, val);
+#else
+#error REMOTE_... not defined
+#endif /*--- #else ---*/ /*--- #if defined(CONFIG_X86) ---*/
+	spin_unlock_irqrestore(&trigger_lock, flags);
 #endif
 }
 EXPORT_SYMBOL(trigger_remotecpuirq);

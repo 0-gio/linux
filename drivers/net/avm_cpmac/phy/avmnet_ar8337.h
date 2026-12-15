@@ -26,7 +26,12 @@ struct aths17_context {
     spinlock_t lock_free;
     spinlock_t lock_process;
     spinlock_t lock_active;
+#define AR8337_PORTS 6
+#define AR8337_RMON_COUNTER 42
+    u32 rmon_cache[AR8337_PORTS][AR8337_RMON_COUNTER];
 };
+
+extern struct avmnet_hw_rmon_counter *create_ar8337_rmon_cnt(avmnet_device_t *avm_dev);
 
 /*------------------------------------------------------------------------------------------*\
  * S17 CSR Registers

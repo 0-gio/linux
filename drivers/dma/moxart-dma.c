@@ -127,7 +127,7 @@ struct moxart_desc {
 	unsigned int			dma_cycles;
 	struct virt_dma_desc		vd;
 	uint8_t				es;
-	struct moxart_sg		sg[];
+	struct moxart_sg		sg[0];
 };
 
 struct moxart_chan {
@@ -148,7 +148,6 @@ struct moxart_chan {
 struct moxart_dmadev {
 	struct dma_device		dma_slave;
 	struct moxart_chan		slave_chans[APB_DMA_MAX_CHANNEL];
-	unsigned int			irq;
 };
 
 struct moxart_filter_data {
@@ -309,7 +308,7 @@ static struct dma_async_tx_descriptor *moxart_prep_slave_sg(
 		return NULL;
 	}
 
-	d = kzalloc(struct_size(d, sg, sg_len), GFP_ATOMIC);
+	d = kzalloc(sizeof(*d) + sg_len * sizeof(d->sg[0]), GFP_ATOMIC);
 	if (!d)
 		return NULL;
 
@@ -524,6 +523,7 @@ static irqreturn_t moxart_dma_interrupt(int irq, void *devid)
 	struct moxart_dmadev *mc = devid;
 	struct moxart_chan *ch = &mc->slave_chans[0];
 	unsigned int i;
+	unsigned long flags;
 	u32 ctrl;
 
 	dev_dbg(chan2dev(&ch->vc.chan), "%s\n", __func__);
@@ -540,14 +540,14 @@ static irqreturn_t moxart_dma_interrupt(int irq, void *devid)
 		if (ctrl & APB_DMA_FIN_INT_STS) {
 			ctrl &= ~APB_DMA_FIN_INT_STS;
 			if (ch->desc) {
-				spin_lock(&ch->vc.lock);
+				spin_lock_irqsave(&ch->vc.lock, flags);
 				if (++ch->sgidx < ch->desc->sglen) {
 					moxart_dma_start_sg(ch, ch->sgidx);
 				} else {
 					vchan_cookie_complete(&ch->desc->vd);
 					moxart_dma_start_desc(&ch->vc.chan);
 				}
-				spin_unlock(&ch->vc.lock);
+				spin_unlock_irqrestore(&ch->vc.lock, flags);
 			}
 		}
 
@@ -567,18 +567,20 @@ static int moxart_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct device_node *node = dev->of_node;
 	struct resource *res;
-	void __iomem *dma_base_addr;
+	static void __iomem *dma_base_addr;
 	int ret, i;
 	unsigned int irq;
 	struct moxart_chan *ch;
 	struct moxart_dmadev *mdc;
 
 	mdc = devm_kzalloc(dev, sizeof(*mdc), GFP_KERNEL);
-	if (!mdc)
+	if (!mdc) {
+		dev_err(dev, "can't allocate DMA container\n");
 		return -ENOMEM;
+	}
 
 	irq = irq_of_parse_and_map(node, 0);
-	if (!irq) {
+	if (irq == NO_IRQ) {
 		dev_err(dev, "no IRQ resource\n");
 		return -EINVAL;
 	}
@@ -615,7 +617,6 @@ static int moxart_probe(struct platform_device *pdev)
 		dev_err(dev, "devm_request_irq failed\n");
 		return ret;
 	}
-	mdc->irq = irq;
 
 	ret = dma_async_device_register(&mdc->dma_slave);
 	if (ret) {
@@ -638,8 +639,6 @@ static int moxart_probe(struct platform_device *pdev)
 static int moxart_remove(struct platform_device *pdev)
 {
 	struct moxart_dmadev *m = platform_get_drvdata(pdev);
-
-	devm_free_irq(&pdev->dev, m->irq, m);
 
 	dma_async_device_unregister(&m->dma_slave);
 

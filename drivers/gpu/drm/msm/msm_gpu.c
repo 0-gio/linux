@@ -1,24 +1,59 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2013 Red Hat
  * Author: Rob Clark <robdclark@gmail.com>
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 as published by
+ * the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT
+ * ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ * FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License for
+ * more details.
+ *
+ * You should have received a copy of the GNU General Public License along with
+ * this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
 #include "msm_gpu.h"
 #include "msm_gem.h"
 #include "msm_mmu.h"
-#include "msm_fence.h"
-#include "msm_gpu_trace.h"
-#include "adreno/adreno_gpu.h"
 
-#include <generated/utsrelease.h>
-#include <linux/string_helpers.h>
-#include <linux/devcoredump.h>
-#include <linux/sched/task.h>
 
 /*
  * Power Management:
  */
+
+#ifdef DOWNSTREAM_CONFIG_MSM_BUS_SCALING
+#include <mach/board.h>
+static void bs_init(struct msm_gpu *gpu)
+{
+	if (gpu->bus_scale_table) {
+		gpu->bsc = msm_bus_scale_register_client(gpu->bus_scale_table);
+		DBG("bus scale client: %08x", gpu->bsc);
+	}
+}
+
+static void bs_fini(struct msm_gpu *gpu)
+{
+	if (gpu->bsc) {
+		msm_bus_scale_unregister_client(gpu->bsc);
+		gpu->bsc = 0;
+	}
+}
+
+static void bs_set(struct msm_gpu *gpu, int idx)
+{
+	if (gpu->bsc) {
+		DBG("set bus scaling: %d", idx);
+		msm_bus_scale_client_update_request(gpu->bsc, idx);
+	}
+}
+#else
+static void bs_init(struct msm_gpu *gpu) {}
+static void bs_fini(struct msm_gpu *gpu) {}
+static void bs_set(struct msm_gpu *gpu, int idx) {}
+#endif
 
 static int enable_pwrrail(struct msm_gpu *gpu)
 {
@@ -28,7 +63,7 @@ static int enable_pwrrail(struct msm_gpu *gpu)
 	if (gpu->gpu_reg) {
 		ret = regulator_enable(gpu->gpu_reg);
 		if (ret) {
-			DRM_DEV_ERROR(dev->dev, "failed to enable 'gpu_reg': %d\n", ret);
+			dev_err(dev->dev, "failed to enable 'gpu_reg': %d\n", ret);
 			return ret;
 		}
 	}
@@ -36,7 +71,7 @@ static int enable_pwrrail(struct msm_gpu *gpu)
 	if (gpu->gpu_cx) {
 		ret = regulator_enable(gpu->gpu_cx);
 		if (ret) {
-			DRM_DEV_ERROR(dev->dev, "failed to enable 'gpu_cx': %d\n", ret);
+			dev_err(dev->dev, "failed to enable 'gpu_cx': %d\n", ret);
 			return ret;
 		}
 	}
@@ -55,51 +90,82 @@ static int disable_pwrrail(struct msm_gpu *gpu)
 
 static int enable_clk(struct msm_gpu *gpu)
 {
-	if (gpu->core_clk && gpu->fast_rate)
-		clk_set_rate(gpu->core_clk, gpu->fast_rate);
+	struct clk *rate_clk = NULL;
+	int i;
 
-	/* Set the RBBM timer rate to 19.2Mhz */
-	if (gpu->rbbmtimer_clk)
-		clk_set_rate(gpu->rbbmtimer_clk, 19200000);
+	/* NOTE: kgsl_pwrctrl_clk() ignores grp_clks[0].. */
+	for (i = ARRAY_SIZE(gpu->grp_clks) - 1; i > 0; i--) {
+		if (gpu->grp_clks[i]) {
+			clk_prepare(gpu->grp_clks[i]);
+			rate_clk = gpu->grp_clks[i];
+		}
+	}
 
-	return clk_bulk_prepare_enable(gpu->nr_clocks, gpu->grp_clks);
+	if (rate_clk && gpu->fast_rate)
+		clk_set_rate(rate_clk, gpu->fast_rate);
+
+	for (i = ARRAY_SIZE(gpu->grp_clks) - 1; i > 0; i--)
+		if (gpu->grp_clks[i])
+			clk_enable(gpu->grp_clks[i]);
+
+	return 0;
 }
 
 static int disable_clk(struct msm_gpu *gpu)
 {
-	clk_bulk_disable_unprepare(gpu->nr_clocks, gpu->grp_clks);
+	struct clk *rate_clk = NULL;
+	int i;
 
-	/*
-	 * Set the clock to a deliberately low rate. On older targets the clock
-	 * speed had to be non zero to avoid problems. On newer targets this
-	 * will be rounded down to zero anyway so it all works out.
-	 */
-	if (gpu->core_clk)
-		clk_set_rate(gpu->core_clk, 27000000);
+	/* NOTE: kgsl_pwrctrl_clk() ignores grp_clks[0].. */
+	for (i = ARRAY_SIZE(gpu->grp_clks) - 1; i > 0; i--) {
+		if (gpu->grp_clks[i]) {
+			clk_disable(gpu->grp_clks[i]);
+			rate_clk = gpu->grp_clks[i];
+		}
+	}
 
-	if (gpu->rbbmtimer_clk)
-		clk_set_rate(gpu->rbbmtimer_clk, 0);
+	if (rate_clk && gpu->slow_rate)
+		clk_set_rate(rate_clk, gpu->slow_rate);
+
+	for (i = ARRAY_SIZE(gpu->grp_clks) - 1; i > 0; i--)
+		if (gpu->grp_clks[i])
+			clk_unprepare(gpu->grp_clks[i]);
 
 	return 0;
 }
 
 static int enable_axi(struct msm_gpu *gpu)
 {
-	return clk_prepare_enable(gpu->ebi1_clk);
+	if (gpu->ebi1_clk)
+		clk_prepare_enable(gpu->ebi1_clk);
+	if (gpu->bus_freq)
+		bs_set(gpu, gpu->bus_freq);
+	return 0;
 }
 
 static int disable_axi(struct msm_gpu *gpu)
 {
-	clk_disable_unprepare(gpu->ebi1_clk);
+	if (gpu->ebi1_clk)
+		clk_disable_unprepare(gpu->ebi1_clk);
+	if (gpu->bus_freq)
+		bs_set(gpu, 0);
 	return 0;
 }
 
 int msm_gpu_pm_resume(struct msm_gpu *gpu)
 {
+	struct drm_device *dev = gpu->dev;
 	int ret;
 
-	DBG("%s", gpu->name);
-	trace_msm_gpu_resume(0);
+	DBG("%s: active_cnt=%d", gpu->name, gpu->active_cnt);
+
+	WARN_ON(!mutex_is_locked(&dev->struct_mutex));
+
+	if (gpu->active_cnt++ > 0)
+		return 0;
+
+	if (WARN_ON(gpu->active_cnt <= 0))
+		return -EINVAL;
 
 	ret = enable_pwrrail(gpu);
 	if (ret)
@@ -113,21 +179,23 @@ int msm_gpu_pm_resume(struct msm_gpu *gpu)
 	if (ret)
 		return ret;
 
-	msm_devfreq_resume(gpu);
-
-	gpu->needs_hw_init = true;
-
 	return 0;
 }
 
 int msm_gpu_pm_suspend(struct msm_gpu *gpu)
 {
+	struct drm_device *dev = gpu->dev;
 	int ret;
 
-	DBG("%s", gpu->name);
-	trace_msm_gpu_suspend(0);
+	DBG("%s: active_cnt=%d", gpu->name, gpu->active_cnt);
 
-	msm_devfreq_suspend(gpu);
+	WARN_ON(!mutex_is_locked(&dev->struct_mutex));
+
+	if (--gpu->active_cnt > 0)
+		return 0;
+
+	if (WARN_ON(gpu->active_cnt < 0))
+		return -EINVAL;
 
 	ret = disable_axi(gpu);
 	if (ret)
@@ -141,394 +209,127 @@ int msm_gpu_pm_suspend(struct msm_gpu *gpu)
 	if (ret)
 		return ret;
 
-	gpu->suspend_count++;
-
 	return 0;
 }
 
-int msm_gpu_hw_init(struct msm_gpu *gpu)
+/*
+ * Inactivity detection (for suspend):
+ */
+
+static void inactive_worker(struct work_struct *work)
 {
-	int ret;
+	struct msm_gpu *gpu = container_of(work, struct msm_gpu, inactive_work);
+	struct drm_device *dev = gpu->dev;
 
-	WARN_ON(!mutex_is_locked(&gpu->dev->struct_mutex));
-
-	if (!gpu->needs_hw_init)
-		return 0;
-
-	disable_irq(gpu->irq);
-	ret = gpu->funcs->hw_init(gpu);
-	if (!ret)
-		gpu->needs_hw_init = false;
-	enable_irq(gpu->irq);
-
-	return ret;
-}
-
-static void update_fences(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
-		uint32_t fence)
-{
-	struct msm_gem_submit *submit;
-	unsigned long flags;
-
-	spin_lock_irqsave(&ring->submit_lock, flags);
-	list_for_each_entry(submit, &ring->submits, node) {
-		if (submit->seqno > fence)
-			break;
-
-		msm_update_fence(submit->ring->fctx,
-			submit->hw_fence->seqno);
-		dma_fence_signal(submit->hw_fence);
-	}
-	spin_unlock_irqrestore(&ring->submit_lock, flags);
-}
-
-#ifdef CONFIG_DEV_COREDUMP
-static ssize_t msm_gpu_devcoredump_read(char *buffer, loff_t offset,
-		size_t count, void *data, size_t datalen)
-{
-	struct msm_gpu *gpu = data;
-	struct drm_print_iterator iter;
-	struct drm_printer p;
-	struct msm_gpu_state *state;
-
-	state = msm_gpu_crashstate_get(gpu);
-	if (!state)
-		return 0;
-
-	iter.data = buffer;
-	iter.offset = 0;
-	iter.start = offset;
-	iter.remain = count;
-
-	p = drm_coredump_printer(&iter);
-
-	drm_printf(&p, "---\n");
-	drm_printf(&p, "kernel: " UTS_RELEASE "\n");
-	drm_printf(&p, "module: " KBUILD_MODNAME "\n");
-	drm_printf(&p, "time: %lld.%09ld\n",
-		state->time.tv_sec, state->time.tv_nsec);
-	if (state->comm)
-		drm_printf(&p, "comm: %s\n", state->comm);
-	if (state->cmd)
-		drm_printf(&p, "cmdline: %s\n", state->cmd);
-
-	gpu->funcs->show(gpu, state, &p);
-
-	msm_gpu_crashstate_put(gpu);
-
-	return count - iter.remain;
-}
-
-static void msm_gpu_devcoredump_free(void *data)
-{
-	struct msm_gpu *gpu = data;
-
-	msm_gpu_crashstate_put(gpu);
-}
-
-static void msm_gpu_crashstate_get_bo(struct msm_gpu_state *state,
-		struct msm_gem_object *obj, u64 iova, u32 flags)
-{
-	struct msm_gpu_state_bo *state_bo = &state->bos[state->nr_bos];
-
-	/* Don't record write only objects */
-	state_bo->size = obj->base.size;
-	state_bo->iova = iova;
-
-	/* Only store data for non imported buffer objects marked for read */
-	if ((flags & MSM_SUBMIT_BO_READ) && !obj->base.import_attach) {
-		void *ptr;
-
-		state_bo->data = kvmalloc(obj->base.size, GFP_KERNEL);
-		if (!state_bo->data)
-			goto out;
-
-		msm_gem_lock(&obj->base);
-		ptr = msm_gem_get_vaddr_active(&obj->base);
-		msm_gem_unlock(&obj->base);
-		if (IS_ERR(ptr)) {
-			kvfree(state_bo->data);
-			state_bo->data = NULL;
-			goto out;
-		}
-
-		memcpy(state_bo->data, ptr, obj->base.size);
-		msm_gem_put_vaddr(&obj->base);
-	}
-out:
-	state->nr_bos++;
-}
-
-static void msm_gpu_crashstate_capture(struct msm_gpu *gpu,
-		struct msm_gem_submit *submit, char *comm, char *cmd)
-{
-	struct msm_gpu_state *state;
-
-	/* Check if the target supports capturing crash state */
-	if (!gpu->funcs->gpu_state_get)
+	if (gpu->inactive)
 		return;
 
-	/* Only save one crash state at a time */
-	if (gpu->crashstate)
-		return;
-
-	state = gpu->funcs->gpu_state_get(gpu);
-	if (IS_ERR_OR_NULL(state))
-		return;
-
-	/* Fill in the additional crash state information */
-	state->comm = kstrdup(comm, GFP_KERNEL);
-	state->cmd = kstrdup(cmd, GFP_KERNEL);
-	state->fault_info = gpu->fault_info;
-
-	if (submit) {
-		int i, nr = 0;
-
-		/* count # of buffers to dump: */
-		for (i = 0; i < submit->nr_bos; i++)
-			if (should_dump(submit, i))
-				nr++;
-		/* always dump cmd bo's, but don't double count them: */
-		for (i = 0; i < submit->nr_cmds; i++)
-			if (!should_dump(submit, submit->cmd[i].idx))
-				nr++;
-
-		state->bos = kcalloc(nr,
-			sizeof(struct msm_gpu_state_bo), GFP_KERNEL);
-
-		for (i = 0; state->bos && i < submit->nr_bos; i++) {
-			if (should_dump(submit, i)) {
-				msm_gpu_crashstate_get_bo(state, submit->bos[i].obj,
-					submit->bos[i].iova, submit->bos[i].flags);
-			}
-		}
-
-		for (i = 0; state->bos && i < submit->nr_cmds; i++) {
-			int idx = submit->cmd[i].idx;
-
-			if (!should_dump(submit, submit->cmd[i].idx)) {
-				msm_gpu_crashstate_get_bo(state, submit->bos[idx].obj,
-					submit->bos[idx].iova, submit->bos[idx].flags);
-			}
-		}
+	DBG("%s: inactive!\n", gpu->name);
+	mutex_lock(&dev->struct_mutex);
+	if (!(msm_gpu_active(gpu) || gpu->inactive)) {
+		disable_axi(gpu);
+		disable_clk(gpu);
+		gpu->inactive = true;
 	}
-
-	/* Set the active crash state to be dumped on failure */
-	gpu->crashstate = state;
-
-	/* FIXME: Release the crashstate if this errors out? */
-	dev_coredumpm(gpu->dev->dev, THIS_MODULE, gpu, 0, GFP_KERNEL,
-		msm_gpu_devcoredump_read, msm_gpu_devcoredump_free);
+	mutex_unlock(&dev->struct_mutex);
 }
-#else
-static void msm_gpu_crashstate_capture(struct msm_gpu *gpu,
-		struct msm_gem_submit *submit, char *comm, char *cmd)
+
+static void inactive_handler(unsigned long data)
 {
+	struct msm_gpu *gpu = (struct msm_gpu *)data;
+	struct msm_drm_private *priv = gpu->dev->dev_private;
+
+	queue_work(priv->wq, &gpu->inactive_work);
 }
-#endif
+
+/* cancel inactive timer and make sure we are awake: */
+static void inactive_cancel(struct msm_gpu *gpu)
+{
+	DBG("%s", gpu->name);
+	del_timer(&gpu->inactive_timer);
+	if (gpu->inactive) {
+		enable_clk(gpu);
+		enable_axi(gpu);
+		gpu->inactive = false;
+	}
+}
+
+static void inactive_start(struct msm_gpu *gpu)
+{
+	DBG("%s", gpu->name);
+	mod_timer(&gpu->inactive_timer,
+			round_jiffies_up(jiffies + DRM_MSM_INACTIVE_JIFFIES));
+}
 
 /*
  * Hangcheck detection for locked gpu:
  */
 
-static struct msm_gem_submit *
-find_submit(struct msm_ringbuffer *ring, uint32_t fence)
-{
-	struct msm_gem_submit *submit;
-	unsigned long flags;
+static void retire_submits(struct msm_gpu *gpu, uint32_t fence);
 
-	spin_lock_irqsave(&ring->submit_lock, flags);
-	list_for_each_entry(submit, &ring->submits, node) {
-		if (submit->seqno == fence) {
-			spin_unlock_irqrestore(&ring->submit_lock, flags);
-			return submit;
-		}
-	}
-	spin_unlock_irqrestore(&ring->submit_lock, flags);
-
-	return NULL;
-}
-
-static void retire_submits(struct msm_gpu *gpu);
-
-static void recover_worker(struct kthread_work *work)
+static void recover_worker(struct work_struct *work)
 {
 	struct msm_gpu *gpu = container_of(work, struct msm_gpu, recover_work);
 	struct drm_device *dev = gpu->dev;
-	struct msm_drm_private *priv = dev->dev_private;
-	struct msm_gem_submit *submit;
-	struct msm_ringbuffer *cur_ring = gpu->funcs->active_ring(gpu);
-	char *comm = NULL, *cmd = NULL;
-	int i;
+
+	dev_err(dev->dev, "%s: hangcheck recover!\n", gpu->name);
 
 	mutex_lock(&dev->struct_mutex);
-
-	DRM_DEV_ERROR(dev->dev, "%s: hangcheck recover!\n", gpu->name);
-
-	submit = find_submit(cur_ring, cur_ring->memptrs->fence + 1);
-	if (submit) {
-		struct task_struct *task;
-
-		/* Increment the fault counts */
-		gpu->global_faults++;
-		submit->queue->faults++;
-
-		task = get_pid_task(submit->pid, PIDTYPE_PID);
-		if (task) {
-			comm = kstrdup(task->comm, GFP_KERNEL);
-			cmd = kstrdup_quotable_cmdline(task, GFP_KERNEL);
-			put_task_struct(task);
-		}
-
-		if (comm && cmd) {
-			DRM_DEV_ERROR(dev->dev, "%s: offending task: %s (%s)\n",
-				gpu->name, comm, cmd);
-
-			msm_rd_dump_submit(priv->hangrd, submit,
-				"offending task: %s (%s)", comm, cmd);
-		} else {
-			msm_rd_dump_submit(priv->hangrd, submit, NULL);
-		}
-	}
-
-	/* Record the crash state */
-	pm_runtime_get_sync(&gpu->pdev->dev);
-	msm_gpu_crashstate_capture(gpu, submit, comm, cmd);
-	pm_runtime_put_sync(&gpu->pdev->dev);
-
-	kfree(cmd);
-	kfree(comm);
-
-	/*
-	 * Update all the rings with the latest and greatest fence.. this
-	 * needs to happen after msm_rd_dump_submit() to ensure that the
-	 * bo's referenced by the offending submit are still around.
-	 */
-	for (i = 0; i < gpu->nr_rings; i++) {
-		struct msm_ringbuffer *ring = gpu->rb[i];
-
-		uint32_t fence = ring->memptrs->fence;
-
-		/*
-		 * For the current (faulting?) ring/submit advance the fence by
-		 * one more to clear the faulting submit
-		 */
-		if (ring == cur_ring)
-			fence++;
-
-		update_fences(gpu, ring, fence);
-	}
-
 	if (msm_gpu_active(gpu)) {
+		struct msm_gem_submit *submit;
+		uint32_t fence = gpu->funcs->last_fence(gpu);
+
 		/* retire completed submits, plus the one that hung: */
-		retire_submits(gpu);
+		retire_submits(gpu, fence + 1);
 
-		pm_runtime_get_sync(&gpu->pdev->dev);
+		inactive_cancel(gpu);
 		gpu->funcs->recover(gpu);
-		pm_runtime_put_sync(&gpu->pdev->dev);
 
-		/*
-		 * Replay all remaining submits starting with highest priority
-		 * ring
-		 */
-		for (i = 0; i < gpu->nr_rings; i++) {
-			struct msm_ringbuffer *ring = gpu->rb[i];
-			unsigned long flags;
-
-			spin_lock_irqsave(&ring->submit_lock, flags);
-			list_for_each_entry(submit, &ring->submits, node)
-				gpu->funcs->submit(gpu, submit);
-			spin_unlock_irqrestore(&ring->submit_lock, flags);
+		/* replay the remaining submits after the one that hung: */
+		list_for_each_entry(submit, &gpu->submit_list, node) {
+			gpu->funcs->submit(gpu, submit, NULL);
 		}
 	}
-
 	mutex_unlock(&dev->struct_mutex);
 
 	msm_gpu_retire(gpu);
-}
-
-static void fault_worker(struct kthread_work *work)
-{
-	struct msm_gpu *gpu = container_of(work, struct msm_gpu, fault_work);
-	struct drm_device *dev = gpu->dev;
-	struct msm_gem_submit *submit;
-	struct msm_ringbuffer *cur_ring = gpu->funcs->active_ring(gpu);
-	char *comm = NULL, *cmd = NULL;
-
-	mutex_lock(&dev->struct_mutex);
-
-	submit = find_submit(cur_ring, cur_ring->memptrs->fence + 1);
-	if (submit && submit->fault_dumped)
-		goto resume_smmu;
-
-	if (submit) {
-		struct task_struct *task;
-
-		task = get_pid_task(submit->pid, PIDTYPE_PID);
-		if (task) {
-			comm = kstrdup(task->comm, GFP_KERNEL);
-			cmd = kstrdup_quotable_cmdline(task, GFP_KERNEL);
-			put_task_struct(task);
-		}
-
-		/*
-		 * When we get GPU iova faults, we can get 1000s of them,
-		 * but we really only want to log the first one.
-		 */
-		submit->fault_dumped = true;
-	}
-
-	/* Record the crash state */
-	pm_runtime_get_sync(&gpu->pdev->dev);
-	msm_gpu_crashstate_capture(gpu, submit, comm, cmd);
-	pm_runtime_put_sync(&gpu->pdev->dev);
-
-	kfree(cmd);
-	kfree(comm);
-
-resume_smmu:
-	memset(&gpu->fault_info, 0, sizeof(gpu->fault_info));
-	gpu->aspace->mmu->funcs->resume_translation(gpu->aspace->mmu);
-
-	mutex_unlock(&dev->struct_mutex);
 }
 
 static void hangcheck_timer_reset(struct msm_gpu *gpu)
 {
-	struct msm_drm_private *priv = gpu->dev->dev_private;
+	DBG("%s", gpu->name);
 	mod_timer(&gpu->hangcheck_timer,
-			round_jiffies_up(jiffies + msecs_to_jiffies(priv->hangcheck_period)));
+			round_jiffies_up(jiffies + DRM_MSM_HANGCHECK_JIFFIES));
 }
 
-static void hangcheck_handler(struct timer_list *t)
+static void hangcheck_handler(unsigned long data)
 {
-	struct msm_gpu *gpu = from_timer(gpu, t, hangcheck_timer);
+	struct msm_gpu *gpu = (struct msm_gpu *)data;
 	struct drm_device *dev = gpu->dev;
-	struct msm_ringbuffer *ring = gpu->funcs->active_ring(gpu);
-	uint32_t fence = ring->memptrs->fence;
+	struct msm_drm_private *priv = dev->dev_private;
+	uint32_t fence = gpu->funcs->last_fence(gpu);
 
-	if (fence != ring->hangcheck_fence) {
+	if (fence != gpu->hangcheck_fence) {
 		/* some progress has been made.. ya! */
-		ring->hangcheck_fence = fence;
-	} else if (fence < ring->seqno) {
+		gpu->hangcheck_fence = fence;
+	} else if (fence < gpu->submitted_fence) {
 		/* no progress and not done.. hung! */
-		ring->hangcheck_fence = fence;
-		DRM_DEV_ERROR(dev->dev, "%s: hangcheck detected gpu lockup rb %d!\n",
-				gpu->name, ring->id);
-		DRM_DEV_ERROR(dev->dev, "%s:     completed fence: %u\n",
+		gpu->hangcheck_fence = fence;
+		dev_err(dev->dev, "%s: hangcheck detected gpu lockup!\n",
+				gpu->name);
+		dev_err(dev->dev, "%s:     completed fence: %u\n",
 				gpu->name, fence);
-		DRM_DEV_ERROR(dev->dev, "%s:     submitted fence: %u\n",
-				gpu->name, ring->seqno);
-
-		kthread_queue_work(gpu->worker, &gpu->recover_work);
+		dev_err(dev->dev, "%s:     submitted fence: %u\n",
+				gpu->name, gpu->submitted_fence);
+		queue_work(priv->wq, &gpu->recover_work);
 	}
 
 	/* if still more pending work, reset the hangcheck timer: */
-	if (ring->seqno > ring->hangcheck_fence)
+	if (gpu->submitted_fence > gpu->hangcheck_fence)
 		hangcheck_timer_reset(gpu);
 
 	/* workaround for missing irq: */
-	msm_gpu_retire(gpu);
+	queue_work(priv->wq, &gpu->retire_work);
 }
 
 /*
@@ -584,8 +385,6 @@ void msm_gpu_perfcntr_start(struct msm_gpu *gpu)
 {
 	unsigned long flags;
 
-	pm_runtime_get_sync(&gpu->pdev->dev);
-
 	spin_lock_irqsave(&gpu->perf_lock, flags);
 	/* we could dynamically enable/disable perfcntr registers too.. */
 	gpu->last_sample.active = msm_gpu_active(gpu);
@@ -599,7 +398,6 @@ void msm_gpu_perfcntr_start(struct msm_gpu *gpu)
 void msm_gpu_perfcntr_stop(struct msm_gpu *gpu)
 {
 	gpu->perfcntr_active = false;
-	pm_runtime_put_sync(&gpu->pdev->dev);
 }
 
 /* returns -errno or # of cntrs sampled */
@@ -633,140 +431,124 @@ out:
  * Cmdstream submission/retirement:
  */
 
-static void retire_submit(struct msm_gpu *gpu, struct msm_ringbuffer *ring,
-		struct msm_gem_submit *submit)
+static void retire_submits(struct msm_gpu *gpu, uint32_t fence)
 {
-	int index = submit->seqno % MSM_GPU_SUBMIT_STATS_COUNT;
-	volatile struct msm_gpu_submit_stats *stats;
-	u64 elapsed, clock = 0;
-	unsigned long flags;
+	struct drm_device *dev = gpu->dev;
 
-	stats = &ring->memptrs->stats[index];
-	/* Convert 19.2Mhz alwayson ticks to nanoseconds for elapsed time */
-	elapsed = (stats->alwayson_end - stats->alwayson_start) * 10000;
-	do_div(elapsed, 192);
+	WARN_ON(!mutex_is_locked(&dev->struct_mutex));
 
-	/* Calculate the clock frequency from the number of CP cycles */
-	if (elapsed) {
-		clock = (stats->cpcycles_end - stats->cpcycles_start) * 1000;
-		do_div(clock, elapsed);
-	}
+	while (!list_empty(&gpu->submit_list)) {
+		struct msm_gem_submit *submit;
 
-	trace_msm_gpu_submit_retired(submit, elapsed, clock,
-		stats->alwayson_start, stats->alwayson_end);
+		submit = list_first_entry(&gpu->submit_list,
+				struct msm_gem_submit, node);
 
-	msm_submit_retire(submit);
-
-	pm_runtime_mark_last_busy(&gpu->pdev->dev);
-
-	spin_lock_irqsave(&ring->submit_lock, flags);
-	list_del(&submit->node);
-	spin_unlock_irqrestore(&ring->submit_lock, flags);
-
-	/* Update devfreq on transition from active->idle: */
-	mutex_lock(&gpu->active_lock);
-	gpu->active_submits--;
-	WARN_ON(gpu->active_submits < 0);
-	if (!gpu->active_submits)
-		msm_devfreq_idle(gpu);
-	mutex_unlock(&gpu->active_lock);
-
-	pm_runtime_put_autosuspend(&gpu->pdev->dev);
-
-	msm_gem_submit_put(submit);
-}
-
-static void retire_submits(struct msm_gpu *gpu)
-{
-	int i;
-
-	/* Retire the commits starting with highest priority */
-	for (i = 0; i < gpu->nr_rings; i++) {
-		struct msm_ringbuffer *ring = gpu->rb[i];
-
-		while (true) {
-			struct msm_gem_submit *submit = NULL;
-			unsigned long flags;
-
-			spin_lock_irqsave(&ring->submit_lock, flags);
-			submit = list_first_entry_or_null(&ring->submits,
-					struct msm_gem_submit, node);
-			spin_unlock_irqrestore(&ring->submit_lock, flags);
-
-			/*
-			 * If no submit, we are done.  If submit->fence hasn't
-			 * been signalled, then later submits are not signalled
-			 * either, so we are also done.
-			 */
-			if (submit && dma_fence_is_signaled(submit->hw_fence)) {
-				retire_submit(gpu, ring, submit);
-			} else {
-				break;
-			}
+		if (submit->fence <= fence) {
+			list_del(&submit->node);
+			kfree(submit);
+		} else {
+			break;
 		}
 	}
 }
 
-static void retire_worker(struct kthread_work *work)
+static void retire_worker(struct work_struct *work)
 {
 	struct msm_gpu *gpu = container_of(work, struct msm_gpu, retire_work);
+	struct drm_device *dev = gpu->dev;
+	uint32_t fence = gpu->funcs->last_fence(gpu);
 
-	retire_submits(gpu);
+	msm_update_fence(gpu->dev, fence);
+
+	mutex_lock(&dev->struct_mutex);
+
+	retire_submits(gpu, fence);
+
+	while (!list_empty(&gpu->active_list)) {
+		struct msm_gem_object *obj;
+
+		obj = list_first_entry(&gpu->active_list,
+				struct msm_gem_object, mm_list);
+
+		if ((obj->read_fence <= fence) &&
+				(obj->write_fence <= fence)) {
+			/* move to inactive: */
+			msm_gem_move_to_inactive(&obj->base);
+			msm_gem_put_iova(&obj->base, gpu->id);
+			drm_gem_object_unreference(&obj->base);
+		} else {
+			break;
+		}
+	}
+
+	mutex_unlock(&dev->struct_mutex);
+
+	if (!msm_gpu_active(gpu))
+		inactive_start(gpu);
 }
 
 /* call from irq handler to schedule work to retire bo's */
 void msm_gpu_retire(struct msm_gpu *gpu)
 {
-	int i;
-
-	for (i = 0; i < gpu->nr_rings; i++)
-		update_fences(gpu, gpu->rb[i], gpu->rb[i]->memptrs->fence);
-
-	kthread_queue_work(gpu->worker, &gpu->retire_work);
+	struct msm_drm_private *priv = gpu->dev->dev_private;
+	queue_work(priv->wq, &gpu->retire_work);
 	update_sw_cntrs(gpu);
 }
 
 /* add bo's to gpu's ring, and kick gpu: */
-void msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit)
+int msm_gpu_submit(struct msm_gpu *gpu, struct msm_gem_submit *submit,
+		struct msm_file_private *ctx)
 {
 	struct drm_device *dev = gpu->dev;
 	struct msm_drm_private *priv = dev->dev_private;
-	struct msm_ringbuffer *ring = submit->ring;
-	unsigned long flags;
+	int i, ret;
 
 	WARN_ON(!mutex_is_locked(&dev->struct_mutex));
 
-	pm_runtime_get_sync(&gpu->pdev->dev);
+	submit->fence = ++priv->next_fence;
 
-	msm_gpu_hw_init(gpu);
+	gpu->submitted_fence = submit->fence;
 
-	submit->seqno = ++ring->seqno;
+	inactive_cancel(gpu);
 
-	msm_rd_dump_submit(priv->rd, submit, NULL);
+	list_add_tail(&submit->node, &gpu->submit_list);
+
+	msm_rd_dump_submit(submit);
+
+	gpu->submitted_fence = submit->fence;
 
 	update_sw_cntrs(gpu);
 
-	/*
-	 * ring->submits holds a ref to the submit, to deal with the case
-	 * that a submit completes before msm_ioctl_gem_submit() returns.
-	 */
-	msm_gem_submit_get(submit);
+	for (i = 0; i < submit->nr_bos; i++) {
+		struct msm_gem_object *msm_obj = submit->bos[i].obj;
 
-	spin_lock_irqsave(&ring->submit_lock, flags);
-	list_add_tail(&submit->node, &ring->submits);
-	spin_unlock_irqrestore(&ring->submit_lock, flags);
+		/* can't happen yet.. but when we add 2d support we'll have
+		 * to deal w/ cross-ring synchronization:
+		 */
+		WARN_ON(is_active(msm_obj) && (msm_obj->gpu != gpu));
 
-	/* Update devfreq on transition from idle->active: */
-	mutex_lock(&gpu->active_lock);
-	if (!gpu->active_submits)
-		msm_devfreq_active(gpu);
-	gpu->active_submits++;
-	mutex_unlock(&gpu->active_lock);
+		if (!is_active(msm_obj)) {
+			uint32_t iova;
 
-	gpu->funcs->submit(gpu, submit);
-	priv->lastctx = submit->queue->ctx;
+			/* ring takes a reference to the bo and iova: */
+			drm_gem_object_reference(&msm_obj->base);
+			msm_gem_get_iova_locked(&msm_obj->base,
+					submit->gpu->id, &iova);
+		}
+
+		if (submit->bos[i].flags & MSM_SUBMIT_BO_READ)
+			msm_gem_move_to_active(&msm_obj->base, gpu, false, submit->fence);
+
+		if (submit->bos[i].flags & MSM_SUBMIT_BO_WRITE)
+			msm_gem_move_to_active(&msm_obj->base, gpu, true, submit->fence);
+	}
+
+	ret = gpu->funcs->submit(gpu, submit, ctx);
+	priv->lastctx = ctx;
 
 	hangcheck_timer_reset(gpu);
+
+	return ret;
 }
 
 /*
@@ -779,57 +561,17 @@ static irqreturn_t irq_handler(int irq, void *data)
 	return gpu->funcs->irq(gpu);
 }
 
-static int get_clocks(struct platform_device *pdev, struct msm_gpu *gpu)
-{
-	int ret = devm_clk_bulk_get_all(&pdev->dev, &gpu->grp_clks);
-
-	if (ret < 1) {
-		gpu->nr_clocks = 0;
-		return ret;
-	}
-
-	gpu->nr_clocks = ret;
-
-	gpu->core_clk = msm_clk_bulk_get_clock(gpu->grp_clks,
-		gpu->nr_clocks, "core");
-
-	gpu->rbbmtimer_clk = msm_clk_bulk_get_clock(gpu->grp_clks,
-		gpu->nr_clocks, "rbbmtimer");
-
-	return 0;
-}
-
-/* Return a new address space for a msm_drm_private instance */
-struct msm_gem_address_space *
-msm_gpu_create_private_address_space(struct msm_gpu *gpu, struct task_struct *task)
-{
-	struct msm_gem_address_space *aspace = NULL;
-	if (!gpu)
-		return NULL;
-
-	/*
-	 * If the target doesn't support private address spaces then return
-	 * the global one
-	 */
-	if (gpu->funcs->create_private_address_space) {
-		aspace = gpu->funcs->create_private_address_space(gpu);
-		if (!IS_ERR(aspace))
-			aspace->pid = get_pid(task_pid(task));
-	}
-
-	if (IS_ERR_OR_NULL(aspace))
-		aspace = msm_gem_address_space_get(gpu->aspace);
-
-	return aspace;
-}
+static const char *clk_names[] = {
+		"src_clk", "core_clk", "iface_clk", "mem_clk", "mem_iface_clk",
+		"alt_mem_iface_clk",
+};
 
 int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
 		struct msm_gpu *gpu, const struct msm_gpu_funcs *funcs,
-		const char *name, struct msm_gpu_config *config)
+		const char *name, const char *ioname, const char *irqname, int ringsz)
 {
-	int i, ret, nr_rings = config->nr_rings;
-	void *memptrs;
-	uint64_t memptrs_iova;
+	struct iommu_domain *iommu;
+	int i, ret;
 
 	if (WARN_ON(gpu->num_perfcntrs > ARRAY_SIZE(gpu->last_cntrs)))
 		gpu->num_perfcntrs = ARRAY_SIZE(gpu->last_cntrs);
@@ -837,54 +579,55 @@ int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
 	gpu->dev = drm;
 	gpu->funcs = funcs;
 	gpu->name = name;
-
-	gpu->worker = kthread_create_worker(0, "%s-worker", gpu->name);
-	if (IS_ERR(gpu->worker)) {
-		ret = PTR_ERR(gpu->worker);
-		gpu->worker = NULL;
-		goto fail;
-	}
-
-	sched_set_fifo_low(gpu->worker->task);
+	gpu->inactive = true;
 
 	INIT_LIST_HEAD(&gpu->active_list);
-	mutex_init(&gpu->active_lock);
-	kthread_init_work(&gpu->retire_work, retire_worker);
-	kthread_init_work(&gpu->recover_work, recover_worker);
-	kthread_init_work(&gpu->fault_work, fault_worker);
+	INIT_WORK(&gpu->retire_work, retire_worker);
+	INIT_WORK(&gpu->inactive_work, inactive_worker);
+	INIT_WORK(&gpu->recover_work, recover_worker);
 
-	timer_setup(&gpu->hangcheck_timer, hangcheck_handler, 0);
+	INIT_LIST_HEAD(&gpu->submit_list);
+
+	setup_timer(&gpu->inactive_timer, inactive_handler,
+			(unsigned long)gpu);
+	setup_timer(&gpu->hangcheck_timer, hangcheck_handler,
+			(unsigned long)gpu);
 
 	spin_lock_init(&gpu->perf_lock);
 
+	BUG_ON(ARRAY_SIZE(clk_names) != ARRAY_SIZE(gpu->grp_clks));
 
 	/* Map registers: */
-	gpu->mmio = msm_ioremap(pdev, config->ioname, name);
+	gpu->mmio = msm_ioremap(pdev, ioname, name);
 	if (IS_ERR(gpu->mmio)) {
 		ret = PTR_ERR(gpu->mmio);
 		goto fail;
 	}
 
 	/* Get Interrupt: */
-	gpu->irq = platform_get_irq(pdev, 0);
+	gpu->irq = platform_get_irq_byname(pdev, irqname);
 	if (gpu->irq < 0) {
 		ret = gpu->irq;
-		DRM_DEV_ERROR(drm->dev, "failed to get irq: %d\n", ret);
+		dev_err(drm->dev, "failed to get irq: %d\n", ret);
 		goto fail;
 	}
 
 	ret = devm_request_irq(&pdev->dev, gpu->irq, irq_handler,
 			IRQF_TRIGGER_HIGH, gpu->name, gpu);
 	if (ret) {
-		DRM_DEV_ERROR(drm->dev, "failed to request IRQ%u: %d\n", gpu->irq, ret);
+		dev_err(drm->dev, "failed to request IRQ%u: %d\n", gpu->irq, ret);
 		goto fail;
 	}
 
-	ret = get_clocks(pdev, gpu);
-	if (ret)
-		goto fail;
+	/* Acquire clocks: */
+	for (i = 0; i < ARRAY_SIZE(clk_names); i++) {
+		gpu->grp_clks[i] = devm_clk_get(&pdev->dev, clk_names[i]);
+		DBG("grp_clks[%s]: %p", clk_names[i], gpu->grp_clks[i]);
+		if (IS_ERR(gpu->grp_clks[i]))
+			gpu->grp_clks[i] = NULL;
+	}
 
-	gpu->ebi1_clk = msm_clk_get(pdev, "bus");
+	gpu->ebi1_clk = devm_clk_get(&pdev->dev, "bus_clk");
 	DBG("ebi1_clk: %p", gpu->ebi1_clk);
 	if (IS_ERR(gpu->ebi1_clk))
 		gpu->ebi1_clk = NULL;
@@ -900,94 +643,61 @@ int msm_gpu_init(struct drm_device *drm, struct platform_device *pdev,
 	if (IS_ERR(gpu->gpu_cx))
 		gpu->gpu_cx = NULL;
 
-	gpu->pdev = pdev;
-	platform_set_drvdata(pdev, &gpu->adreno_smmu);
-
-	msm_devfreq_init(gpu);
-
-
-	gpu->aspace = gpu->funcs->create_address_space(gpu, pdev);
-
-	if (gpu->aspace == NULL)
-		DRM_DEV_INFO(drm->dev, "%s: no IOMMU, fallback to VRAM carveout!\n", name);
-	else if (IS_ERR(gpu->aspace)) {
-		ret = PTR_ERR(gpu->aspace);
-		goto fail;
-	}
-
-	memptrs = msm_gem_kernel_new(drm,
-		sizeof(struct msm_rbmemptrs) * nr_rings,
-		check_apriv(gpu, MSM_BO_UNCACHED), gpu->aspace, &gpu->memptrs_bo,
-		&memptrs_iova);
-
-	if (IS_ERR(memptrs)) {
-		ret = PTR_ERR(memptrs);
-		DRM_DEV_ERROR(drm->dev, "could not allocate memptrs: %d\n", ret);
-		goto fail;
-	}
-
-	msm_gem_object_set_name(gpu->memptrs_bo, "memptrs");
-
-	if (nr_rings > ARRAY_SIZE(gpu->rb)) {
-		DRM_DEV_INFO_ONCE(drm->dev, "Only creating %zu ringbuffers\n",
-			ARRAY_SIZE(gpu->rb));
-		nr_rings = ARRAY_SIZE(gpu->rb);
-	}
-
-	/* Create ringbuffer(s): */
-	for (i = 0; i < nr_rings; i++) {
-		gpu->rb[i] = msm_ringbuffer_new(gpu, i, memptrs, memptrs_iova);
-
-		if (IS_ERR(gpu->rb[i])) {
-			ret = PTR_ERR(gpu->rb[i]);
-			DRM_DEV_ERROR(drm->dev,
-				"could not create ringbuffer %d: %d\n", i, ret);
+	/* Setup IOMMU.. eventually we will (I think) do this once per context
+	 * and have separate page tables per context.  For now, to keep things
+	 * simple and to get something working, just use a single address space:
+	 */
+	iommu = iommu_domain_alloc(&platform_bus_type);
+	if (iommu) {
+		dev_info(drm->dev, "%s: using IOMMU\n", name);
+		gpu->mmu = msm_iommu_new(&pdev->dev, iommu);
+		if (IS_ERR(gpu->mmu)) {
+			ret = PTR_ERR(gpu->mmu);
+			dev_err(drm->dev, "failed to init iommu: %d\n", ret);
+			gpu->mmu = NULL;
+			iommu_domain_free(iommu);
 			goto fail;
 		}
 
-		memptrs += sizeof(struct msm_rbmemptrs);
-		memptrs_iova += sizeof(struct msm_rbmemptrs);
+	} else {
+		dev_info(drm->dev, "%s: no IOMMU, fallback to VRAM carveout!\n", name);
+	}
+	gpu->id = msm_register_mmu(drm, gpu->mmu);
+
+
+	/* Create ringbuffer: */
+	mutex_lock(&drm->struct_mutex);
+	gpu->rb = msm_ringbuffer_new(gpu, ringsz);
+	mutex_unlock(&drm->struct_mutex);
+	if (IS_ERR(gpu->rb)) {
+		ret = PTR_ERR(gpu->rb);
+		gpu->rb = NULL;
+		dev_err(drm->dev, "could not create ringbuffer: %d\n", ret);
+		goto fail;
 	}
 
-	gpu->nr_rings = nr_rings;
+	bs_init(gpu);
 
 	return 0;
 
 fail:
-	for (i = 0; i < ARRAY_SIZE(gpu->rb); i++)  {
-		msm_ringbuffer_destroy(gpu->rb[i]);
-		gpu->rb[i] = NULL;
-	}
-
-	msm_gem_kernel_put(gpu->memptrs_bo, gpu->aspace);
-
-	platform_set_drvdata(pdev, NULL);
 	return ret;
 }
 
 void msm_gpu_cleanup(struct msm_gpu *gpu)
 {
-	int i;
-
 	DBG("%s", gpu->name);
 
 	WARN_ON(!list_empty(&gpu->active_list));
 
-	for (i = 0; i < ARRAY_SIZE(gpu->rb); i++) {
-		msm_ringbuffer_destroy(gpu->rb[i]);
-		gpu->rb[i] = NULL;
+	bs_fini(gpu);
+
+	if (gpu->rb) {
+		if (gpu->rb_iova)
+			msm_gem_put_iova(gpu->rb->bo, gpu->id);
+		msm_ringbuffer_destroy(gpu->rb);
 	}
 
-	msm_gem_kernel_put(gpu->memptrs_bo, gpu->aspace);
-
-	if (!IS_ERR_OR_NULL(gpu->aspace)) {
-		gpu->aspace->mmu->funcs->detach(gpu->aspace->mmu);
-		msm_gem_address_space_put(gpu->aspace);
-	}
-
-	if (gpu->worker) {
-		kthread_destroy_worker(gpu->worker);
-	}
-
-	msm_devfreq_cleanup(gpu);
+	if (gpu->mmu)
+		gpu->mmu->funcs->destroy(gpu->mmu);
 }

@@ -1,9 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /****************************************************************************
  * Driver for Solarflare network controllers and boards
  * Copyright 2015 Solarflare Communications Inc.
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License version 2 as published
+ * by the Free Software Foundation, incorporated herein by reference.
  */
-#include <linux/etherdevice.h>
 #include <linux/pci.h>
 #include <linux/module.h>
 #include "net_driver.h"
@@ -122,7 +124,8 @@ static void efx_ef10_sriov_free_vf_vports(struct efx_nic *efx)
 		struct ef10_vf *vf = nic_data->vf + i;
 
 		/* If VF is assigned, do not free the vport  */
-		if (vf->pci_dev && pci_is_dev_assigned(vf->pci_dev))
+		if (vf->pci_dev &&
+		    vf->pci_dev->dev_flags & PCI_DEV_FLAGS_ASSIGNED)
 			continue;
 
 		if (vf->vport_assigned) {
@@ -195,7 +198,7 @@ static int efx_ef10_sriov_alloc_vf_vswitching(struct efx_nic *efx)
 		return -ENOMEM;
 
 	for (i = 0; i < efx->vf_count; i++) {
-		eth_random_addr(nic_data->vf[i].mac);
+		random_ether_addr(nic_data->vf[i].mac);
 		nic_data->vf[i].efx = NULL;
 		nic_data->vf[i].vlan = EFX_EF10_NO_VLAN;
 
@@ -206,7 +209,9 @@ static int efx_ef10_sriov_alloc_vf_vswitching(struct efx_nic *efx)
 
 	return 0;
 fail:
-	efx_ef10_sriov_free_vf_vswitching(efx);
+	efx_ef10_sriov_free_vf_vports(efx);
+	kfree(nic_data->vf);
+	nic_data->vf = NULL;
 	return rc;
 }
 
@@ -227,34 +232,6 @@ fail:
 	return rc;
 }
 
-static int efx_ef10_vadaptor_alloc_set_features(struct efx_nic *efx)
-{
-	u32 port_flags;
-	int rc;
-
-	rc = efx_ef10_vadaptor_alloc(efx, efx->vport_id);
-	if (rc)
-		goto fail_vadaptor_alloc;
-
-	rc = efx_ef10_vadaptor_query(efx, efx->vport_id,
-				     &port_flags, NULL, NULL);
-	if (rc)
-		goto fail_vadaptor_query;
-
-	if (port_flags &
-	    (1 << MC_CMD_VPORT_ALLOC_IN_FLAG_VLAN_RESTRICT_LBN))
-		efx->fixed_features |= NETIF_F_HW_VLAN_CTAG_FILTER;
-	else
-		efx->fixed_features &= ~NETIF_F_HW_VLAN_CTAG_FILTER;
-
-	return 0;
-
-fail_vadaptor_query:
-	efx_ef10_vadaptor_free(efx, EVB_PORT_ID_ASSIGNED);
-fail_vadaptor_alloc:
-	return rc;
-}
-
 /* On top of the default firmware vswitch setup, create a VEB vswitch and
  * expansion vport for use by this function.
  */
@@ -266,7 +243,7 @@ int efx_ef10_vswitching_probe_pf(struct efx_nic *efx)
 
 	if (pci_sriov_get_totalvfs(efx->pci_dev) <= 0) {
 		/* vswitch not needed as we have no VFs */
-		efx_ef10_vadaptor_alloc_set_features(efx);
+		efx_ef10_vadaptor_alloc(efx, nic_data->vport_id);
 		return 0;
 	}
 
@@ -277,26 +254,26 @@ int efx_ef10_vswitching_probe_pf(struct efx_nic *efx)
 
 	rc = efx_ef10_vport_alloc(efx, EVB_PORT_ID_ASSIGNED,
 				  MC_CMD_VPORT_ALLOC_IN_VPORT_TYPE_NORMAL,
-				  EFX_EF10_NO_VLAN, &efx->vport_id);
+				  EFX_EF10_NO_VLAN, &nic_data->vport_id);
 	if (rc)
 		goto fail2;
 
-	rc = efx_ef10_vport_add_mac(efx, efx->vport_id, net_dev->dev_addr);
+	rc = efx_ef10_vport_add_mac(efx, nic_data->vport_id, net_dev->dev_addr);
 	if (rc)
 		goto fail3;
 	ether_addr_copy(nic_data->vport_mac, net_dev->dev_addr);
 
-	rc = efx_ef10_vadaptor_alloc_set_features(efx);
+	rc = efx_ef10_vadaptor_alloc(efx, nic_data->vport_id);
 	if (rc)
 		goto fail4;
 
 	return 0;
 fail4:
-	efx_ef10_vport_del_mac(efx, efx->vport_id, nic_data->vport_mac);
+	efx_ef10_vport_del_mac(efx, nic_data->vport_id, nic_data->vport_mac);
 	eth_zero_addr(nic_data->vport_mac);
 fail3:
-	efx_ef10_vport_free(efx, efx->vport_id);
-	efx->vport_id = EVB_PORT_ID_ASSIGNED;
+	efx_ef10_vport_free(efx, nic_data->vport_id);
+	nic_data->vport_id = EVB_PORT_ID_ASSIGNED;
 fail2:
 	efx_ef10_vswitch_free(efx, EVB_PORT_ID_ASSIGNED);
 fail1:
@@ -305,7 +282,9 @@ fail1:
 
 int efx_ef10_vswitching_probe_vf(struct efx_nic *efx)
 {
-	return efx_ef10_vadaptor_alloc_set_features(efx);
+	struct efx_ef10_nic_data *nic_data = efx->nic_data;
+
+	return efx_ef10_vadaptor_alloc(efx, nic_data->vport_id);
 }
 
 int efx_ef10_vswitching_restore_pf(struct efx_nic *efx)
@@ -351,22 +330,22 @@ void efx_ef10_vswitching_remove_pf(struct efx_nic *efx)
 
 	efx_ef10_sriov_free_vf_vswitching(efx);
 
-	efx_ef10_vadaptor_free(efx, efx->vport_id);
+	efx_ef10_vadaptor_free(efx, nic_data->vport_id);
 
-	if (efx->vport_id == EVB_PORT_ID_ASSIGNED)
+	if (nic_data->vport_id == EVB_PORT_ID_ASSIGNED)
 		return; /* No vswitch was ever created */
 
 	if (!is_zero_ether_addr(nic_data->vport_mac)) {
-		efx_ef10_vport_del_mac(efx, efx->vport_id,
+		efx_ef10_vport_del_mac(efx, nic_data->vport_id,
 				       efx->net_dev->dev_addr);
 		eth_zero_addr(nic_data->vport_mac);
 	}
-	efx_ef10_vport_free(efx, efx->vport_id);
-	efx->vport_id = EVB_PORT_ID_ASSIGNED;
+	efx_ef10_vport_free(efx, nic_data->vport_id);
+	nic_data->vport_id = EVB_PORT_ID_ASSIGNED;
 
 	/* Only free the vswitch if no VFs are assigned */
 	if (!pci_vfs_assigned(efx->pci_dev))
-		efx_ef10_vswitch_free(efx, efx->vport_id);
+		efx_ef10_vswitch_free(efx, nic_data->vport_id);
 }
 
 void efx_ef10_vswitching_remove_vf(struct efx_nic *efx)
@@ -399,18 +378,12 @@ fail1:
 	return rc;
 }
 
-/* Disable SRIOV and remove VFs
- * If some VFs are attached to a guest (using Xen, only) nothing is
- * done if force=false, and vports are freed if force=true (for the non
- * attachedc ones, only) but SRIOV is not disabled and VFs are not
- * removed in either case.
- */
 static int efx_ef10_pci_sriov_disable(struct efx_nic *efx, bool force)
 {
 	struct pci_dev *dev = efx->pci_dev;
-	struct efx_ef10_nic_data *nic_data = efx->nic_data;
-	unsigned int vfs_assigned = pci_vfs_assigned(dev);
-	int i, rc = 0;
+	unsigned int vfs_assigned = 0;
+
+	vfs_assigned = pci_vfs_assigned(dev);
 
 	if (vfs_assigned && !force) {
 		netif_info(efx, drv, efx->net_dev, "VFs are assigned to guests; "
@@ -418,17 +391,12 @@ static int efx_ef10_pci_sriov_disable(struct efx_nic *efx, bool force)
 		return -EBUSY;
 	}
 
-	if (!vfs_assigned) {
-		for (i = 0; i < efx->vf_count; i++)
-			nic_data->vf[i].pci_dev = NULL;
+	if (!vfs_assigned)
 		pci_disable_sriov(dev);
-	} else {
-		rc = -EBUSY;
-	}
 
 	efx_ef10_sriov_free_vf_vswitching(efx);
 	efx->vf_count = 0;
-	return rc;
+	return 0;
 }
 
 int efx_ef10_sriov_configure(struct efx_nic *efx, int num_vfs)
@@ -447,18 +415,24 @@ int efx_ef10_sriov_init(struct efx_nic *efx)
 void efx_ef10_sriov_fini(struct efx_nic *efx)
 {
 	struct efx_ef10_nic_data *nic_data = efx->nic_data;
+	unsigned int i;
 	int rc;
 
 	if (!nic_data->vf) {
-		/* Remove any un-assigned orphaned VFs. This can happen if the PF driver
-		 * was unloaded while any VF was assigned to a guest (using Xen, only).
-		 */
+		/* Remove any un-assigned orphaned VFs */
 		if (pci_num_vf(efx->pci_dev) && !pci_vfs_assigned(efx->pci_dev))
 			pci_disable_sriov(efx->pci_dev);
 		return;
 	}
 
-	/* Disable SRIOV and remove any VFs in the host */
+	/* Remove any VFs in the host */
+	for (i = 0; i < efx->vf_count; ++i) {
+		struct efx_nic *vf_efx = nic_data->vf[i].efx;
+
+		if (vf_efx)
+			vf_efx->pci_dev->driver->remove(vf_efx->pci_dev);
+	}
+
 	rc = efx_ef10_pci_sriov_disable(efx, true);
 	if (rc)
 		netif_dbg(efx, drv, efx->net_dev,
@@ -523,9 +497,10 @@ int efx_ef10_sriov_set_vf_mac(struct efx_nic *efx, int vf_i, u8 *mac)
 
 	if (!is_zero_ether_addr(mac)) {
 		rc = efx_ef10_vport_add_mac(efx, vf->vport_id, mac);
-		if (rc)
+		if (rc) {
+			eth_zero_addr(vf->mac);
 			goto fail;
-
+		}
 		if (vf->efx)
 			ether_addr_copy(vf->efx->net_dev->dev_addr, mac);
 	}
@@ -546,13 +521,13 @@ int efx_ef10_sriov_set_vf_mac(struct efx_nic *efx, int vf_i, u8 *mac)
 		vf->efx->type->filter_table_probe(vf->efx);
 		up_write(&vf->efx->filter_sem);
 		efx_net_open(vf->efx->net_dev);
-		efx_device_attach_if_not_resetting(vf->efx);
+		netif_device_attach(vf->efx->net_dev);
 	}
 
 	return 0;
 
 fail:
-	eth_zero_addr(vf->mac);
+	memset(vf->mac, 0, ETH_ALEN);
 	return rc;
 }
 
@@ -561,7 +536,7 @@ int efx_ef10_sriov_set_vf_vlan(struct efx_nic *efx, int vf_i, u16 vlan,
 {
 	struct efx_ef10_nic_data *nic_data = efx->nic_data;
 	struct ef10_vf *vf;
-	u16 new_vlan;
+	u16 old_vlan, new_vlan;
 	int rc = 0, rc2 = 0;
 
 	if (vf_i >= efx->vf_count)
@@ -579,7 +554,6 @@ int efx_ef10_sriov_set_vf_vlan(struct efx_nic *efx, int vf_i, u16 vlan,
 		efx_device_detach_sync(vf->efx);
 		efx_net_stop(vf->efx->net_dev);
 
-		mutex_lock(&vf->efx->mac_lock);
 		down_write(&vf->efx->filter_sem);
 		vf->efx->type->filter_table_remove(vf->efx);
 
@@ -616,6 +590,7 @@ int efx_ef10_sriov_set_vf_vlan(struct efx_nic *efx, int vf_i, u16 vlan,
 	}
 
 	/* Do the actual vlan change */
+	old_vlan = vf->vlan;
 	vf->vlan = new_vlan;
 
 	/* Restore everything in reverse order */
@@ -655,21 +630,21 @@ restore_filters:
 			goto reset_nic_up_write;
 
 		up_write(&vf->efx->filter_sem);
-		mutex_unlock(&vf->efx->mac_lock);
+
+		up_write(&vf->efx->filter_sem);
 
 		rc2 = efx_net_open(vf->efx->net_dev);
 		if (rc2)
 			goto reset_nic;
 
-		efx_device_attach_if_not_resetting(vf->efx);
+		netif_device_attach(vf->efx->net_dev);
 	}
 	return rc;
 
 reset_nic_up_write:
-	if (vf->efx) {
+	if (vf->efx)
 		up_write(&vf->efx->filter_sem);
-		mutex_unlock(&vf->efx->mac_lock);
-	}
+
 reset_nic:
 	if (vf->efx) {
 		netif_err(efx, drv, efx->net_dev,
@@ -686,70 +661,10 @@ reset_nic:
 	return rc ? rc : rc2;
 }
 
-static int efx_ef10_sriov_set_privilege_mask(struct efx_nic *efx, int vf_i,
-					     u32 mask, u32 value)
+int efx_ef10_sriov_set_vf_spoofchk(struct efx_nic *efx, int vf_i,
+				   bool spoofchk)
 {
-	MCDI_DECLARE_BUF(pm_outbuf, MC_CMD_PRIVILEGE_MASK_OUT_LEN);
-	MCDI_DECLARE_BUF(pm_inbuf, MC_CMD_PRIVILEGE_MASK_IN_LEN);
-	struct efx_ef10_nic_data *nic_data = efx->nic_data;
-	u32 old_mask, new_mask;
-	size_t outlen;
-	int rc;
-
-	EFX_WARN_ON_PARANOID((value & ~mask) != 0);
-
-	/* Get privilege mask */
-	MCDI_POPULATE_DWORD_2(pm_inbuf, PRIVILEGE_MASK_IN_FUNCTION,
-			      PRIVILEGE_MASK_IN_FUNCTION_PF, nic_data->pf_index,
-			      PRIVILEGE_MASK_IN_FUNCTION_VF, vf_i);
-
-	rc = efx_mcdi_rpc(efx, MC_CMD_PRIVILEGE_MASK,
-			  pm_inbuf, sizeof(pm_inbuf),
-			  pm_outbuf, sizeof(pm_outbuf), &outlen);
-
-	if (rc != 0)
-		return rc;
-	if (outlen != MC_CMD_PRIVILEGE_MASK_OUT_LEN)
-		return -EIO;
-
-	old_mask = MCDI_DWORD(pm_outbuf, PRIVILEGE_MASK_OUT_OLD_MASK);
-
-	new_mask = old_mask & ~mask;
-	new_mask |= value;
-
-	if (new_mask == old_mask)
-		return 0;
-
-	new_mask |= MC_CMD_PRIVILEGE_MASK_IN_DO_CHANGE;
-
-	/* Set privilege mask */
-	MCDI_SET_DWORD(pm_inbuf, PRIVILEGE_MASK_IN_NEW_MASK, new_mask);
-
-	rc = efx_mcdi_rpc(efx, MC_CMD_PRIVILEGE_MASK,
-			  pm_inbuf, sizeof(pm_inbuf),
-			  pm_outbuf, sizeof(pm_outbuf), &outlen);
-
-	if (rc != 0)
-		return rc;
-	if (outlen != MC_CMD_PRIVILEGE_MASK_OUT_LEN)
-		return -EIO;
-
-	return 0;
-}
-
-int efx_ef10_sriov_set_vf_spoofchk(struct efx_nic *efx, int vf_i, bool spoofchk)
-{
-	struct efx_ef10_nic_data *nic_data = efx->nic_data;
-
-	/* Can't enable spoofchk if firmware doesn't support it. */
-	if (!(nic_data->datapath_caps &
-	      BIT(MC_CMD_GET_CAPABILITIES_OUT_TX_MAC_SECURITY_FILTERING_LBN)) &&
-	    spoofchk)
-		return -EOPNOTSUPP;
-
-	return efx_ef10_sriov_set_privilege_mask(efx, vf_i,
-		MC_CMD_PRIVILEGE_MASK_IN_GRP_MAC_SPOOFING_TX,
-		spoofchk ? 0 : MC_CMD_PRIVILEGE_MASK_IN_GRP_MAC_SPOOFING_TX);
+	return spoofchk ? -EOPNOTSUPP : 0;
 }
 
 int efx_ef10_sriov_set_vf_link_state(struct efx_nic *efx, int vf_i,
@@ -812,6 +727,20 @@ int efx_ef10_sriov_get_vf_config(struct efx_nic *efx, int vf_i,
 	if (outlen < MC_CMD_LINK_STATE_MODE_OUT_LEN)
 		return -EIO;
 	ivf->linkstate = MCDI_DWORD(outbuf, LINK_STATE_MODE_OUT_OLD_MODE);
+
+	return 0;
+}
+
+int efx_ef10_sriov_get_phys_port_id(struct efx_nic *efx,
+				    struct netdev_phys_item_id *ppid)
+{
+	struct efx_ef10_nic_data *nic_data = efx->nic_data;
+
+	if (!is_valid_ether_addr(nic_data->port_id))
+		return -EOPNOTSUPP;
+
+	ppid->id_len = ETH_ALEN;
+	memcpy(ppid->id, nic_data->port_id, ppid->id_len);
 
 	return 0;
 }

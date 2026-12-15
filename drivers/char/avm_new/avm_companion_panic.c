@@ -175,4 +175,4 @@ module_platform_driver(plat_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Johannes Nixdorf <j.nixdorf@avm.de>");
-MODULE_DESCRIPTION("Synchronize panics between companion CPUs via GPIOs.");
+MODULE_DESCRIPTION("Synchroize panics between companion CPUs via GPIOs.");

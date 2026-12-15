@@ -53,7 +53,7 @@ config AVM_CPMAC_ATH_PPA
       Supports direct MAC routing in the switch
 
 config AVM_CPMAC_ATH_PPA_HNAT
-    bool "Support PPA like functions for Atheros hardware"
+    bool "Support PPA like functions for HNAT on Atheros hardware"
     depends on AVM_CPMAC_ATH_PPA
     default n
     help
@@ -114,22 +114,8 @@ config AVMNET_VLAN_MASTER
 
 config AVMNET_VLAN_MASTER_STAG_8021Q
        bool "uses VLAN-STAG 8021Q instead of 8021AD"
-       depends on AVM_CPMAC && AVMNET_VLAN_MASTER && (SOC_VR9 || ARCH_GEN3 || MACH_PUMA7)
+       depends on AVM_CPMAC && AVMNET_VLAN_MASTER && (SOC_VR9 || ARCH_GEN3)
        default n
-
-config AVMNET_SYNOPSYS
-       bool "Configure MDIO MUX on Synopsys GBE"
-       depends on AVM_CPMAC && MACH_PUMA7
-       default n
-
-config F24S_SWITCH
-    bool "Support for external F24S Switch (PEB708x)"
-    default n
-    help
-     Enable support for external version of Infineon/Lantiq/Intel switch
-
-config LANTIQ_11G_PHY
-	bool "Lantiq 11G Phy"
 
 source "drivers/net/avm_cpmac/switch/ifx/Kconfig"
 source "drivers/net/avm_cpmac/Kconfig.atheros"

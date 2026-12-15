@@ -1,7 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2013-2014 Renesas Electronics Europe Ltd.
  * Author: Guennadi Liakhovetski <g.liakhovetski@gmx.de>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of version 2 of the GNU General Public License as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/clk.h>
@@ -19,7 +22,6 @@
 #include <linux/mmc/sdio.h>
 #include <linux/module.h>
 #include <linux/pagemap.h>
-#include <linux/pinctrl/consumer.h>
 #include <linux/platform_device.h>
 #include <linux/scatterlist.h>
 #include <linux/string.h>
@@ -136,8 +138,6 @@
 
 #define USDHI6_MIN_DMA 64
 
-#define USDHI6_REQ_TIMEOUT_MS 4000
-
 enum usdhi6_wait_for {
 	USDHI6_WAIT_FOR_REQUEST,
 	USDHI6_WAIT_FOR_CMD,
@@ -198,10 +198,6 @@ struct usdhi6_host {
 	struct dma_chan *chan_rx;
 	struct dma_chan *chan_tx;
 	bool dma_active;
-
-	/* Pin control */
-	struct pinctrl *pinctrl;
-	struct pinctrl_state *pins_uhs;
 };
 
 /*			I/O primitives					*/
@@ -631,9 +627,9 @@ static void usdhi6_dma_kill(struct usdhi6_host *host)
 		__func__, data->sg_len, data->blocks, data->blksz);
 	/* Abort DMA */
 	if (data->flags & MMC_DATA_READ)
-		dmaengine_terminate_sync(host->chan_rx);
+		dmaengine_terminate_all(host->chan_rx);
 	else
-		dmaengine_terminate_sync(host->chan_tx);
+		dmaengine_terminate_all(host->chan_tx);
 }
 
 static void usdhi6_dma_check_error(struct usdhi6_host *host)
@@ -678,14 +674,12 @@ static void usdhi6_dma_request(struct usdhi6_host *host, phys_addr_t start)
 	};
 	int ret;
 
-	host->chan_tx = dma_request_chan(mmc_dev(host->mmc), "tx");
+	host->chan_tx = dma_request_slave_channel(mmc_dev(host->mmc), "tx");
 	dev_dbg(mmc_dev(host->mmc), "%s: TX: got channel %p\n", __func__,
 		host->chan_tx);
 
-	if (IS_ERR(host->chan_tx)) {
-		host->chan_tx = NULL;
+	if (!host->chan_tx)
 		return;
-	}
 
 	cfg.direction = DMA_MEM_TO_DEV;
 	cfg.dst_addr = start + USDHI6_SD_BUF0;
@@ -695,14 +689,12 @@ static void usdhi6_dma_request(struct usdhi6_host *host, phys_addr_t start)
 	if (ret < 0)
 		goto e_release_tx;
 
-	host->chan_rx = dma_request_chan(mmc_dev(host->mmc), "rx");
+	host->chan_rx = dma_request_slave_channel(mmc_dev(host->mmc), "rx");
 	dev_dbg(mmc_dev(host->mmc), "%s: RX: got channel %p\n", __func__,
 		host->chan_rx);
 
-	if (IS_ERR(host->chan_rx)) {
-		host->chan_rx = NULL;
+	if (!host->chan_rx)
 		goto e_release_tx;
-	}
 
 	cfg.direction = DMA_DEV_TO_MEM;
 	cfg.src_addr = cfg.dst_addr;
@@ -1155,54 +1147,12 @@ static void usdhi6_enable_sdio_irq(struct mmc_host *mmc, int enable)
 	}
 }
 
-static int usdhi6_set_pinstates(struct usdhi6_host *host, int voltage)
-{
-	if (IS_ERR(host->pins_uhs))
-		return 0;
-
-	switch (voltage) {
-	case MMC_SIGNAL_VOLTAGE_180:
-	case MMC_SIGNAL_VOLTAGE_120:
-		return pinctrl_select_state(host->pinctrl,
-					    host->pins_uhs);
-
-	default:
-		return pinctrl_select_default_state(mmc_dev(host->mmc));
-	}
-}
-
-static int usdhi6_sig_volt_switch(struct mmc_host *mmc, struct mmc_ios *ios)
-{
-	int ret;
-
-	ret = mmc_regulator_set_vqmmc(mmc, ios);
-	if (ret < 0)
-		return ret;
-
-	ret = usdhi6_set_pinstates(mmc_priv(mmc), ios->signal_voltage);
-	if (ret)
-		dev_warn_once(mmc_dev(mmc),
-			      "Failed to set pinstate err=%d\n", ret);
-	return ret;
-}
-
-static int usdhi6_card_busy(struct mmc_host *mmc)
-{
-	struct usdhi6_host *host = mmc_priv(mmc);
-	u32 tmp = usdhi6_read(host, USDHI6_SD_INFO2);
-
-	/* Card is busy if it is pulling dat[0] low */
-	return !(tmp & USDHI6_SD_INFO2_SDDAT0);
-}
-
-static const struct mmc_host_ops usdhi6_ops = {
+static struct mmc_host_ops usdhi6_ops = {
 	.request	= usdhi6_request,
 	.set_ios	= usdhi6_set_ios,
 	.get_cd		= usdhi6_get_cd,
 	.get_ro		= usdhi6_get_ro,
 	.enable_sdio_irq = usdhi6_enable_sdio_irq,
-	.start_signal_voltage_switch = usdhi6_sig_volt_switch,
-	.card_busy = usdhi6_card_busy,
 };
 
 /*			State machine handlers				*/
@@ -1353,7 +1303,7 @@ static int usdhi6_stop_cmd(struct usdhi6_host *host)
 			host->wait = USDHI6_WAIT_FOR_STOP;
 			return 0;
 		}
-		fallthrough;	/* Unsupported STOP command */
+		/* Unsupported STOP command */
 	default:
 		dev_err(mmc_dev(host->mmc),
 			"unsupported stop CMD%d for CMD%d\n",
@@ -1680,7 +1630,7 @@ static irqreturn_t usdhi6_cd(int irq, void *dev_id)
  */
 static void usdhi6_timeout_work(struct work_struct *work)
 {
-	struct delayed_work *d = to_delayed_work(work);
+	struct delayed_work *d = container_of(work, struct delayed_work, work);
 	struct usdhi6_host *host = container_of(d, struct usdhi6_host, timeout_work);
 	struct mmc_request *mrq = host->mrq;
 	struct mmc_data *data = mrq ? mrq->data : NULL;
@@ -1701,7 +1651,7 @@ static void usdhi6_timeout_work(struct work_struct *work)
 	switch (host->wait) {
 	default:
 		dev_err(mmc_dev(host->mmc), "Invalid state %u\n", host->wait);
-		fallthrough;	/* mrq can be NULL, but is impossible */
+		/* mrq can be NULL in this actually impossible case */
 	case USDHI6_WAIT_FOR_CMD:
 		usdhi6_error_code(host);
 		if (mrq)
@@ -1723,7 +1673,10 @@ static void usdhi6_timeout_work(struct work_struct *work)
 			host->offset, data->blocks, data->blksz, data->sg_len,
 			sg_dma_len(sg), sg->offset);
 		usdhi6_sg_unmap(host, true);
-		fallthrough;	/* page unmapped in USDHI6_WAIT_FOR_DATA_END */
+		/*
+		 * If USDHI6_WAIT_FOR_DATA_END times out, we have already unmapped
+		 * the page
+		 */
 	case USDHI6_WAIT_FOR_DATA_END:
 		usdhi6_error_code(host);
 		data->error = -ETIMEDOUT;
@@ -1765,7 +1718,7 @@ static int usdhi6_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	ret = mmc_regulator_get_supply(mmc);
-	if (ret)
+	if (ret == -EPROBE_DEFER)
 		goto e_free_mmc;
 
 	ret = mmc_of_parse(mmc);
@@ -1775,20 +1728,7 @@ static int usdhi6_probe(struct platform_device *pdev)
 	host		= mmc_priv(mmc);
 	host->mmc	= mmc;
 	host->wait	= USDHI6_WAIT_FOR_REQUEST;
-	host->timeout	= msecs_to_jiffies(USDHI6_REQ_TIMEOUT_MS);
-	/*
-	 * We use a fixed timeout of 4s, hence inform the core about it. A
-	 * future improvement should instead respect the cmd->busy_timeout.
-	 */
-	mmc->max_busy_timeout = USDHI6_REQ_TIMEOUT_MS;
-
-	host->pinctrl = devm_pinctrl_get(&pdev->dev);
-	if (IS_ERR(host->pinctrl)) {
-		ret = PTR_ERR(host->pinctrl);
-		goto e_free_mmc;
-	}
-
-	host->pins_uhs = pinctrl_lookup_state(host->pinctrl, "state_uhs");
+	host->timeout	= msecs_to_jiffies(4000);
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	host->base = devm_ioremap_resource(dev, res);
@@ -1811,7 +1751,6 @@ static int usdhi6_probe(struct platform_device *pdev)
 
 	version = usdhi6_read(host, USDHI6_VERSION);
 	if ((version & 0xfff) != 0xa0d) {
-		ret = -EPERM;
 		dev_err(dev, "Version not recognized %x\n", version);
 		goto e_clk_off;
 	}
@@ -1846,11 +1785,11 @@ static int usdhi6_probe(struct platform_device *pdev)
 
 	mmc->ops = &usdhi6_ops;
 	mmc->caps |= MMC_CAP_SD_HIGHSPEED | MMC_CAP_MMC_HIGHSPEED |
-		     MMC_CAP_SDIO_IRQ;
+		MMC_CAP_UHS_SDR50 | MMC_CAP_UHS_DDR50 | MMC_CAP_SDIO_IRQ;
 	/* Set .max_segs to some random number. Feel free to adjust. */
 	mmc->max_segs = 32;
 	mmc->max_blk_size = 512;
-	mmc->max_req_size = PAGE_SIZE * mmc->max_segs;
+	mmc->max_req_size = PAGE_CACHE_SIZE * mmc->max_segs;
 	mmc->max_blk_count = mmc->max_req_size / mmc->max_blk_size;
 	/*
 	 * Setting .max_seg_size to 1 page would simplify our page-mapping code,
@@ -1903,7 +1842,6 @@ static struct platform_driver usdhi6_driver = {
 	.remove		= usdhi6_remove,
 	.driver		= {
 		.name	= "usdhi6rol0",
-		.probe_type = PROBE_PREFER_ASYNCHRONOUS,
 		.of_match_table = usdhi6_of_match,
 	},
 };

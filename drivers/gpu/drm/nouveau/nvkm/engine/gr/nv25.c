@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: MIT
 #include "nv20.h"
 #include "regs.h"
 
@@ -129,7 +128,7 @@ nv25_gr = {
 };
 
 int
-nv25_gr_new(struct nvkm_device *device, enum nvkm_subdev_type type, int inst, struct nvkm_gr **pgr)
+nv25_gr_new(struct nvkm_device *device, int index, struct nvkm_gr **pgr)
 {
-	return nv20_gr_new_(&nv25_gr, device, type, inst, pgr);
+	return nv20_gr_new_(&nv25_gr, device, index, pgr);
 }

@@ -3,17 +3,24 @@ export INSTALL_MOD_PATH = $(realpath $(srctree)/../../filesystem)
 $(info avmnet/lib/notify: Guessing INSTALL_MOD_PATH: $(INSTALL_MOD_PATH))
 endif
 
+US_INCLUDE := \
+		-I$(srctree)/arch/$(SRCARCH)/include/uapi \
+		-Iarch/$(SRCARCH)/include/generated/uapi \
+		-I$(srctree)/include/uapi \
+		-Iinclude/generated/uapi \
+		$(USERINCLUDE_AVM_SUBPROJECTS)
+
 extra-y			+= notify_avmnet INSTALL_EXTRA_TARGETS
 clean-files		+= libtest libnotify_avmnet.so.0.1 libnotify_avmnet.so.0 libnotify_avmnet.so notify_avmnet.o
 
 quiet_cmd_target_cc_o_c = EXTRACC $@
-      cmd_target_cc_o_c = $(CC) $(CFLAGS) -c -o $@ $<
+      cmd_target_cc_o_c = $(CC) $(US_INCLUDE) $(CFLAGS) -c -o $@ $<
 
 quiet_cmd_target_ld = EXTRALD $@
       cmd_target_ld = $(CC) $(LDFLAGS) -o $@ $<
 
 quiet_cmd_dep = DEP     $@
-      cmd_dep = $(CC) $(CFLAGS) -M -MF $@ -MG -MP -MT $@ -MT $(dir $@)$*.o $<
+      cmd_dep = $(CC) $(US_INCLUDE) $(CFLAGS) -M -MF $@ -MG -MP -MT $@ -MT $(dir $@)$*.o $<
 
 quiet_cmd_lns = SYMLINK $(notdir $<) -> $@
       cmd_lns = ( test -d $(dir $@) || mkdir -p $(dir $@) ) && ln -sf $(notdir $<) $@
@@ -66,17 +73,17 @@ extra_install_headers := $(INSTALL_MOD_PATH)/usr/include/notify_avmnet.h
 extra_install_sbin_binaries := $(INSTALL_MOD_PATH)/sbin/notify_avmnet
 
 # Install and strip libraries (and symlinks)
-$(extra_install_libs): $(INSTALL_MOD_PATH)/lib/%: $(obj)/%
+$(extra_install_libs): $(INSTALL_MOD_PATH)/lib/%: $(obj)/% FORCE
 	$(call if_changed,install)
 	$(if $(shell test -L $< || echo not-a-symlink),$(call if_changed,strip))
 	$(if $(shell test -L $< || echo not-a-symlink),@echo "  INFO    $@: strip: $$(stat --printf='%s' $<) -> $$(stat --printf='%s' $@)")
 
 # Install header files
-$(extra_install_headers): $(INSTALL_MOD_PATH)/usr/include/%: $(src)/%
+$(extra_install_headers): $(INSTALL_MOD_PATH)/usr/include/%: $(src)/% FORCE
 	$(call if_changed,install)
 
 # Install and strip sbin binaries
-$(extra_install_sbin_binaries): $(INSTALL_MOD_PATH)/sbin/%: $(obj)/%
+$(extra_install_sbin_binaries): $(INSTALL_MOD_PATH)/sbin/%: $(obj)/% FORCE
 	$(call if_changed,install)
 	$(call if_changed,strip)
 

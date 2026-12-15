@@ -40,23 +40,6 @@
 				!!(gup_flags & FOLL_FORCE), pages, vmas)
 #endif
 
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 4, 208)
-/**
- */
-static inline void mmap_read_lock(struct mm_struct *mm)
-{
-	down_read(&mm->mmap_sem);
-}
-
-/**
- */
-static inline void mmap_read_unlock(struct mm_struct *mm)
-{
-	up_read(&mm->mmap_sem);
-}
-#endif
-
 /**
  */
 enum _user_space_block_action {
@@ -119,20 +102,19 @@ static int capi_oslib_map_register_block(struct _adr_map *map)
 	unsigned int size  = map->size;
 	unsigned int len   = map->len;
 	unsigned char *user_address = (unsigned char *)map->user;
-	struct page **P;
+	struct page *P[size];
 	int ret;
 
-	P = kmalloc(sizeof(struct page *) * size, GFP_KERNEL);
 	BUG_ON(in_softirq());
-	mmap_read_lock(current->mm);
+	down_read(&current->mm->mmap_sem);
 	ret = get_user_pages(
-				(unsigned long)user_address, /*--- unsigned long start, ---*/
-				size, /*--- int len, ---*/
-				FOLL_WRITE, /*--- unsigned int gup_flags ---*/
-				P, /*--- struct page **pages, ---*/
-				NULL /*--- struct vm_area_struct **vmas); ---*/
-				);
-	mmap_read_unlock(current->mm);
+			(unsigned long)user_address, /*--- unsigned long start, ---*/
+			size, /*--- int len, ---*/
+			FOLL_WRITE, /*--- unsigned int gup_flags ---*/
+			P, /*--- struct page **pages, ---*/
+			NULL /*--- struct vm_area_struct **vmas); ---*/
+	);
+	up_read(&current->mm->mmap_sem);
 
 	if (ret > 0) {
 		int i;
@@ -144,11 +126,9 @@ static int capi_oslib_map_register_block(struct _adr_map *map)
 			map->pages[i].len    = (1 << PAGE_SHIFT);
 			map->pages[i].P      = P[i];
 		}
-		kfree(P);
 		DEB_INFO("[%s] page array %u entries, %u used\n", __func__, map->size, ret);
 		return 0;
 	}
-	kfree(P);
 	DEB_ERR("[%s] could not map 0x%p (len %u, %u pages) to kernel memory\n",
 		__func__, user_address, len, size);
 	return ret;

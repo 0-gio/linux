@@ -80,9 +80,9 @@ int __init avm_sammel_init(void)
 		return ret;
 	}
 #endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
-#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
 	avm_checkpoint_init();
-#endif
+#endif /*--- defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
 	return 0;
 }
 
@@ -90,15 +90,13 @@ int __init avm_sammel_init(void)
 \*------------------------------------------------------------------------------------------*/
 module_init(avm_sammel_init);
 
-#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_ARCH_IPQ40XX) \
-	|| defined(CONFIG_ARCH_IPQ5018) || defined(CONFIG_ARCH_IPQ8074)
+#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018)
 // Dakota: Funktioniert nicht - cycle counter werden irgendwo wieder ausgeschaltet?
 /*--------------------------------------------------------------------------------*\
  * actually used for get_cycles()
 \*--------------------------------------------------------------------------------*/
 static void initialize_perfcounter(void *dummy)
 {
-#ifndef CONFIG_ARM64
 	unsigned int val;
 
 	/*---  initialize c9, Performance Monitor Control Register ---*/
@@ -118,7 +116,6 @@ static void initialize_perfcounter(void *dummy)
 	/*--- asm volatile("mrc p15, 0, %0, c9, c12, 1" : "=r"(val)); ---*/
 	val = 1 << 31; /* Enable cycle counter */
 	asm volatile("mcr p15, 0, %0, c9, c12, 1" : : "r"(val)); /* write */
-#endif
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

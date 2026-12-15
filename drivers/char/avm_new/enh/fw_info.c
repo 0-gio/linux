@@ -12,6 +12,13 @@
 # define debug_align(X) ALIGN(X, PAGE_SIZE)
 
 #include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
+#include <linux/bootmem.h>
+static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
+{
+	return memblock_virt_alloc(size, align);
+}
+#endif
 
 struct avm_firmware_build_info *avm_fw_build_info;
 static struct _avm_kernel_module_memory_config *fw_module_sizes;
@@ -30,25 +37,12 @@ static inline void fw_info_embed_load(void)
 #endif
 
 #if IS_ENABLED(CONFIG_AVM_FW_INFO_DT)
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 20, 289)
-#include <linux/memblock.h>
-static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
-{
-	return memblock_alloc(size, align);
-}
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)
-#include <linux/bootmem.h>
-static void *early_init_dt_alloc_memory_arch(u64 size, u64 align)
-{
-	return memblock_virt_alloc(size, align);
-}
-#endif
 static inline void fw_info_dt_load(void);
-#else /* CONFIG_AVM_FW_INFO_DT */
+#else
 static inline void fw_info_dt_load(void)
 {
 }
-#endif /* CONFIG_AVM_FW_INFO_DT */
+#endif
 
 struct _avm_kernel_module_memory_config *avm_fw_module_sizes(void)
 {
@@ -70,7 +64,7 @@ static __init int fw_info_print_banner(void)
 	if (avm_fw_buildnumber() == NULL)
 		pr_err("error: no buildnumber exists - Version %s\n", version);
 	else
-		pr_err("Version %s buildnr=%s buildtype=%d%s%s\n",
+		pr_info("Version %s buildnr=%s buildtype=%d%s%s\n",
 			version, avm_fw_buildnumber(),
 			avm_fw_buildtype(),
 			avm_fw_is_internal() ? " internal" : "",
@@ -236,9 +230,6 @@ static inline void fw_info_dt_load(void)
 		fw_module_sizes[i].symbol_text_size =
 			size + num * sizeof(Elf_Sym);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 1, 0)
-		fw_module_sizes[i].core_size = debug_align(fw_module_sizes[i].core_size + num);
-#endif
 		of_property_read_u32_index(np, "all-symbols", 0, &num);
 		of_property_read_u32_index(np, "all-symbols", 1, &size);
 		fw_module_sizes[i].symbol_size = size + num * sizeof(Elf_Sym);
