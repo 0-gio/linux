@@ -1,7 +1,7 @@
 /*
  * MTD partitioning layer definitions
  *
- * (C) 2000 Nicolas Pitre <nico@cam.org>
+ * (C) 2000 Nicolas Pitre <nico@fluxnic.net>
  *
  * This code is GPL
  */
@@ -39,7 +39,7 @@ struct mtd_partition {
 	uint64_t size;			/* partition size */
 	uint64_t offset;		/* offset within the master MTD space */
 	uint32_t mask_flags;		/* master MTD flags to mask out for this partition */
-	struct nand_ecclayout *ecclayout;	/* out of band layout for this partition (NAND only)*/
+	struct nand_ecclayout *ecclayout;	/* out of band layout for this partition (NAND only) */
 };
 
 #define MTDPART_OFS_NXTBLK	(-2)
@@ -87,6 +87,18 @@ static inline int mtd_has_partitions(void) { return 0; }
 static inline int mtd_has_cmdlinepart(void) { return 1; }
 #else
 static inline int mtd_has_cmdlinepart(void) { return 0; }
+#endif
+
+int mtd_is_partition(struct mtd_info *mtd);
+int mtd_add_partition(struct mtd_info *master, char *name,
+		      long long offset, long long length);
+int mtd_del_partition(struct mtd_info *master, int partno);
+
+// AVM/TKL: needed for setting up panic mode
+#ifdef CONFIG_MTD_PARTITIONS
+extern struct mtd_info *get_mtd_part_master(struct mtd_info *mtd);
+#else
+#define get_mtd_part_master(mtd) (NULL)
 #endif
 
 #endif

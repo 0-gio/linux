@@ -30,7 +30,6 @@
 #include <linux/fs.h>
 #include <linux/vfs.h>
 #include <linux/slab.h>
-#include <linux/zlib.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -75,7 +74,7 @@ static int get_dir_index_using_offset(struct super_block *sb,
 		if (err < 0)
 			break;
 
-		index = le32_to_cpu(dir_index.index);
+		index = sqsh32_to_cpu(dir_index.index);
 		if (index > f_pos)
 			/*
 			 * Found the index we're looking for.
@@ -83,12 +82,12 @@ static int get_dir_index_using_offset(struct super_block *sb,
 			break;
 
 		err = squashfs_read_metadata(sb, NULL, &index_start,
-				&index_offset, le32_to_cpu(dir_index.size) + 1);
+				&index_offset, sqsh32_to_cpu(dir_index.size) + 1);
 		if (err < 0)
 			break;
 
 		length = index;
-		*next_block = le32_to_cpu(dir_index.start_block) +
+		*next_block = sqsh32_to_cpu(dir_index.start_block) +
 					msblk->directory_table;
 	}
 
@@ -172,7 +171,12 @@ static int squashfs_readdir(struct file *file, void *dirent, filldir_t filldir)
 
 		length += sizeof(dirh);
 
-		dir_count = le32_to_cpu(dirh.count) + 1;
+		dir_count = sqsh32_to_cpu(dirh.count) + 1;
+
+		/* dir_count should never be larger than 256 */
+		if (dir_count > 256)
+			goto failed_read;
+
 		while (dir_count--) {
 			/*
 			 * Read directory entry.
@@ -182,7 +186,11 @@ static int squashfs_readdir(struct file *file, void *dirent, filldir_t filldir)
 			if (err < 0)
 				goto failed_read;
 
-			size = le16_to_cpu(dire->size) + 1;
+			size = sqsh16_to_cpu(dire->size) + 1;
+
+			/* size should never be larger than SQUASHFS_NAME_LEN */
+			if (size > SQUASHFS_NAME_LEN)
+				goto failed_read;
 
 			err = squashfs_read_metadata(inode->i_sb, dire->name,
 					&block, &offset, size);
@@ -195,15 +203,15 @@ static int squashfs_readdir(struct file *file, void *dirent, filldir_t filldir)
 				continue;
 
 			dire->name[size] = '\0';
-			inode_number = le32_to_cpu(dirh.inode_number) +
-				((short) le16_to_cpu(dire->inode_number));
-			type = le16_to_cpu(dire->type);
+			inode_number = sqsh32_to_cpu(dirh.inode_number) +
+				((short) sqsh16_to_cpu(dire->inode_number));
+			type = sqsh16_to_cpu(dire->type);
 
 			TRACE("Calling filldir(%p, %s, %d, %lld, %x:%x, %d, %d)"
 					"\n", dirent, dire->name, size,
 					file->f_pos,
-					le32_to_cpu(dirh.start_block),
-					le16_to_cpu(dire->offset),
+					sqsh32_to_cpu(dirh.start_block),
+					sqsh16_to_cpu(dire->offset),
 					inode_number,
 					squashfs_filetype_table[type]);
 
@@ -231,5 +239,6 @@ failed_read:
 
 const struct file_operations squashfs_dir_ops = {
 	.read = generic_read_dir,
-	.readdir = squashfs_readdir
+	.readdir = squashfs_readdir,
+	.llseek = default_llseek,
 };

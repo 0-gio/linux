@@ -23,6 +23,10 @@ struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
 
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
+
 /*
  * Handle changes in state of network devices enslaved to a bridge.
  *
@@ -32,11 +36,22 @@ struct notifier_block br_device_notifier = {
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
 	struct net_device *dev = ptr;
-	struct net_bridge_port *p = dev->br_port;
+	struct net_bridge_port *p;
 	struct net_bridge *br;
+	int err;
+
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+    /* Pass control to the unmanaged bridge handler. */
+    if (ti_unmanaged_bridge_handler(dev, event) == 0)
+    {
+        /* The event has been handled by the unmanaged bridge handler. */  
+        return NOTIFY_DONE;
+    }
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 	/* not a port of a bridge */
-	if (p == NULL)
+	p = br_port_get_rtnl(dev);
+	if (!p)
 		return NOTIFY_DONE;
 
 	br = p->br;
@@ -49,7 +64,8 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_CHANGEADDR:
 		spin_lock_bh(&br->lock);
 		br_fdb_changeaddr(p, dev->dev_addr);
-		br_stp_recalculate_bridge_id(br);
+		if (!p->br->automatic_mac_disabled)
+			br_stp_recalculate_bridge_id(br);
 		spin_unlock_bh(&br->lock);
 		break;
 
@@ -82,6 +98,16 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 	case NETDEV_UNREGISTER:
 		br_del_if(br, dev);
 		break;
+
+	case NETDEV_CHANGENAME:
+		err = br_sysfs_renameif(p);
+		if (err)
+			return notifier_from_errno(err);
+		break;
+
+	case NETDEV_PRE_TYPE_CHANGE:
+		/* Forbid underlaying device to change its type. */
+		return NOTIFY_BAD;
 	}
 
 	/* Events that may cause spanning tree to refresh */

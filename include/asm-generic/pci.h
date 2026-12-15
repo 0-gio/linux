@@ -15,7 +15,7 @@
  * Convert a resource to a PCI device bus address or bus window.
  */
 static inline void
-pcibios_resource_to_bus(struct pci_dev *dev, struct pci_bus_region *region,
+pcibios_resource_to_bus(struct pci_dev *dev __attribute__((unused)), struct pci_bus_region *region,
 			 struct resource *res)
 {
 	region->start = res->start;
@@ -23,17 +23,28 @@ pcibios_resource_to_bus(struct pci_dev *dev, struct pci_bus_region *region,
 }
 
 static inline void
-pcibios_bus_to_resource(struct pci_dev *dev, struct resource *res,
+pcibios_bus_to_resource(struct pci_dev *dev __attribute__((unused)), struct resource *res,
 			struct pci_bus_region *region)
 {
 	res->start = region->start;
 	res->end = region->end;
 }
 
-#define pcibios_scan_all_fns(a, b)	0
+static inline struct resource *
+pcibios_select_root(struct pci_dev *pdev __attribute__((unused)), struct resource *res)
+{
+	struct resource *root = NULL;
+
+	if (res->flags & IORESOURCE_IO)
+		root = &ioport_resource;
+	if (res->flags & IORESOURCE_MEM)
+		root = &iomem_resource;
+
+	return root;
+}
 
 #ifndef HAVE_ARCH_PCI_GET_LEGACY_IDE_IRQ
-static inline int pci_get_legacy_ide_irq(struct pci_dev *dev, int channel)
+static inline int pci_get_legacy_ide_irq(struct pci_dev *dev __attribute__((unused)), int channel)
 {
 	return channel ? 15 : 14;
 }

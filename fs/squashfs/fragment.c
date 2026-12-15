@@ -36,11 +36,9 @@
 #include <linux/fs.h>
 #include <linux/vfs.h>
 #include <linux/slab.h>
-#include <linux/zlib.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
-#include "squashfs_fs_i.h"
 #include "squashfs.h"
 
 /*
@@ -53,7 +51,7 @@ int squashfs_frag_lookup(struct super_block *sb, unsigned int fragment,
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	int block = SQUASHFS_FRAGMENT_INDEX(fragment);
 	int offset = SQUASHFS_FRAGMENT_INDEX_OFFSET(fragment);
-	u64 start_block = le64_to_cpu(msblk->fragment_index[block]);
+	u64 start_block = sqsh64_to_cpu(msblk->fragment_index[block]);
 	struct squashfs_fragment_entry fragment_entry;
 	int size;
 
@@ -62,8 +60,8 @@ int squashfs_frag_lookup(struct super_block *sb, unsigned int fragment,
 	if (size < 0)
 		return size;
 
-	*fragment_block = le64_to_cpu(fragment_entry.start_block);
-	size = le32_to_cpu(fragment_entry.size);
+	*fragment_block = sqsh64_to_cpu(fragment_entry.start_block);
+	size = sqsh32_to_cpu(fragment_entry.size);
 
 	return size;
 }

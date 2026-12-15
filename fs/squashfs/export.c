@@ -39,7 +39,6 @@
 #include <linux/vfs.h>
 #include <linux/dcache.h>
 #include <linux/exportfs.h>
-#include <linux/zlib.h>
 #include <linux/slab.h>
 
 #include "squashfs_fs.h"
@@ -55,7 +54,7 @@ static long long squashfs_inode_lookup(struct super_block *sb, int ino_num)
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	int blk = SQUASHFS_LOOKUP_BLOCK(ino_num - 1);
 	int offset = SQUASHFS_LOOKUP_BLOCK_OFFSET(ino_num - 1);
-	u64 start = le64_to_cpu(msblk->inode_lookup_table[blk]);
+	u64 start = sqsh64_to_cpu(msblk->inode_lookup_table[blk]);
 	__le64 ino;
 	int err;
 
@@ -66,9 +65,9 @@ static long long squashfs_inode_lookup(struct super_block *sb, int ino_num)
 		return err;
 
 	TRACE("squashfs_inode_lookup, inode = 0x%llx\n",
-		(u64) le64_to_cpu(ino));
+		(u64) sqsh64_to_cpu(ino));
 
-	return le64_to_cpu(ino);
+	return sqsh64_to_cpu(ino);
 }
 
 
