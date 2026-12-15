@@ -262,7 +262,7 @@ static void tffs_statistic(char *buf, unsigned int buflen, unsigned int reset)
 
 /**
  */
-static int tffsstat_show(struct seq_file *seq, void *data __attribute__((unused)))
+static int tffsstat_show(struct seq_file *seq, void *data)
 {
 
 	/*--- printk("%s %p %p\n", __func__, seq->private, data); ---*/
@@ -274,7 +274,7 @@ static int tffsstat_show(struct seq_file *seq, void *data __attribute__((unused)
 #define TFFSTSTAT_BUF_SIZE (64 << 10)
 /**
  */
-static int tffsstat_open(struct inode *inode __attribute__((unused)), struct file *file)
+static int tffsstat_open(struct inode *inode, struct file *file)
 {
 	unsigned int bufsize = TFFSTSTAT_BUF_SIZE;
 	char *buf;

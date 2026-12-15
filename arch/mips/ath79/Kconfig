@@ -329,6 +329,7 @@ config SOC_AR933X
 config SOC_AR934X
 	select HW_HAS_PCI
 	select PCI_AR724X if PCI
+	select AVM_ARCH_NMI_BROKEN
     select CPU_HAS_DSP_ASE
 	def_bool n
 
@@ -336,11 +337,13 @@ config SOC_QCA953X
 	select USB_ARCH_HAS_EHCI
 	select HW_HAS_PCI
 	select PCI_AR724X if PCI
+	select AVM_ARCH_NMI_BROKEN
 	def_bool n
 
 config SOC_QCA955X
 	select HW_HAS_PCI
 	select PCI_AR724X if PCI
+	select AVM_ARCH_NMI_BROKEN
     select CPU_HAS_DSP_ASE
 	def_bool n
 
@@ -411,6 +414,9 @@ config ATH79_PCI_ATH9K_FIXUP
 	def_bool n
 
 config ATH79_ROUTERBOOT
+	def_bool n
+
+config AVM_ARCH_NMI_BROKEN
 	def_bool n
 
 endif

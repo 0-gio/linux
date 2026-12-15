@@ -32,7 +32,9 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
      * Minor ID's  (0x0001 - 0x00FF)
     \*-------------------------------------------------------------------------------------*/
-        /*--- 0x0050 bis 0x005C ist reserviert ---*/
+        /*--- 0x0050 bis 0x005A ist reserviert ---*/
+    FLASH_FS_ID_USER2_LOG         = 0x005B,
+    FLASH_FS_ID_USER_LOG          = 0x005C,
     FLASH_FS_ID_CRASH2_LOG        = 0x005D,   
     FLASH_FS_ID_PANIC2_LOG        = 0x005E,   
     FLASH_FS_ID_CRASH_LOG         = 0x005F,   
@@ -85,6 +87,8 @@ enum _tffs_id {
     FLASH_FS_ID_CONFIG_14         = 0x007E,   /*--- /var/flash/hcid.conf ---*/
     FLASH_FS_ID_PROV_CONFIG_15    = 0x002F,   /*--- /var/flash/provider-default/link_key ---*/
     FLASH_FS_ID_CONFIG_15         = 0x007F,   /*--- /var/flash/link_key ---*/
+    FLASH_FS_ID_PROV_CONFIG_16    = 0x001C,   /*--- /var/flash/provider-default/tr369.cfg ---*/
+    FLASH_FS_ID_CONFIG_16         = 0x0092,   /*--- /var/flash/tr369.cfg ---*/
 
     /*-------------------------------------------------------------------------------------*\
      * Telefon Applikation
@@ -188,6 +192,9 @@ enum _tffs_id {
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
     FLASH_FS_ID_AVMNEXUS          = 0xCD,    /*--- /var/flash/avmnexus.cfg - config for avmnexusd ---*/
+    /*-------------------------------------------------------------------------------------*\
+    \*-------------------------------------------------------------------------------------*/
+    FLASH_FS_ID_MESHD             = 0xCE,    /*--- /var/flash/meshd.cfg - config for meshd ---*/
     
     /*-------------------------------------------------------------------------------------*\
     \*-------------------------------------------------------------------------------------*/
@@ -195,8 +202,8 @@ enum _tffs_id {
 	FLASH_FS_ID_CERTCFG             = 0xD0,   /* /var/flash/cert.cfg */
 	FLASH_FS_ID_PROV_USBCFG         = 0x4A,   /* /var/flash/provider-default/usb.cfg */
 	FLASH_FS_ID_USBCFG              = 0xD1,   /* /var/flash/usb.cfg */
-	FLASH_FS_ID_PROV_XDSLMODE       = 0x4B,   /* /var/flash/provider-default/xdslmode */
-	FLASH_FS_ID_XDSLMODE            = 0xD2,   /* /var/flash/xdslmode */
+	FLASH_FS_ID_PROV_XDSLMODE       = 0x4B,   /* /var/flash/provider-default/broadband.cfg, /var/flash/provider-default/xdslmode (alt) */
+	FLASH_FS_ID_XDSLMODE            = 0xD2,   /* /var/flash/broadband.cfg, /var/flash/xdslmode (alt) */
     FLASH_FS_ID_PROV_UMTSCFG        = 0x4C,   /* /var/flash/provider-default/umts.cfg */
     FLASH_FS_ID_UMTSCFG             = 0xD3,   /* /var/flash/umts.cfg */
     FLASH_FS_ID_PROV_MAILDXML       = 0x4D,   /* /var/flash/provider-default/maild.xml */
@@ -209,7 +216,7 @@ enum _tffs_id {
     FLASH_FS_ID_PLCPIB              = 0xD9,   /* /var/flash/plc.pib, Konfig fuer Produkte mit internem Powerline ohne eigenen Flash */
     FLASH_FS_ID_MODULE_MEMORY       = 0xDA,   /* /var/flash/modulemem, Modulspeicherinfo */
     FLASH_FS_ID_DVBCFG              = 0xDB,   /* /var/flash/dvb.cfg, Konfig fuer DVB: Senderliste und Konfig fuer TV */
-
+    FLASH_FS_ID_LRWPAN              = 0xDC,   /*  /var/flash/lrwpan.cfg Konfig SMART-HOME-Gateway */
 
 
     /*-------------------------------------------------------------------------------------*\

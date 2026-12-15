@@ -88,8 +88,10 @@ extern unsigned int puma_set_clock(enum _avm_clock_id clock_id, unsigned int clk
 
 /**
  * IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX IPQ40XX
+ *  and
+ * IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018 IPQ5018
  */
-#ifdef CONFIG_ARCH_IPQ40XX
+#if defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018)
 #include <linux/types.h>
 #include <clocksource/arm_arch_timer.h>
 
@@ -99,6 +101,8 @@ extern unsigned int ipq40xx_get_cyclefreq(void);
 #define avm_get_clock		avm_get_cyclefreq
 extern unsigned int ipq40xx_get_cycles(void);
 #define avm_get_cycles		ipq40xx_get_cycles
+extern unsigned long ipq40xx_cycles_to_usec(unsigned long cycle);
+#define avm_cycles_to_usec	ipq40xx_cycles_to_usec
 
 #define avm_get_profiling_clk()	(avm_get_profiling_clk_rate_MHzX10() / 10)
 
@@ -159,6 +163,8 @@ void tdm_if_dma_irqcnt_reset(void);
 void tdm_if_print_status(const char *prefix, char *txt, unsigned int txt_size);
 
 #endif/*--- #ifdef CONFIG_ARCH_IPQ40XX ---*/
+
+
 #ifdef CONFIG_ARM
 void avm_dma_pool_init(unsigned char *base, unsigned int size);
 void *avm_dma_pool_alloc(unsigned int size, dma_addr_t *physaddr);

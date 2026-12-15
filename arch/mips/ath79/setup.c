@@ -56,12 +56,6 @@
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-extern void ath_savelog_to_ram(void);
-extern void set_reboot_status_to_NMI(void);
-extern void set_reboot_status_to_NMI_WA(void);
-extern void set_reboot_status_to_BusError(void);
-extern void set_reboot_status_to_SoftReboot(void);
-
 extern void qca955x_setup(void);
 extern void ar934x_setup(void);
 extern void ar724x_setup(void);
@@ -72,37 +66,18 @@ static char ath79_sys_type[ATH79_SYS_TYPE_LEN];
 extern char __owrt_dtb[];
 
 void ath79_restart(char *command) {
-    unsigned int val = (1<<0);
+	unsigned int val = (1<<0);
 
-    if (command) {
-        if ( ! strncmp(command, "watchdog", sizeof("watchdog") - 1)) {
-            val = (1<<1);
-            set_reboot_status_to_NMI();
-            ath_savelog_to_ram();
-        } else if ( ! strncmp(command, "nmi_workaround", sizeof("nmi_workaround") - 1)) {
-            val = (1<<2);
-            set_reboot_status_to_NMI_WA();
-            ath_savelog_to_ram();
-        } else if ( ! strncmp(command, "bus_error", sizeof("bus_error") - 1)) {
-            set_reboot_status_to_BusError();
-            ath_savelog_to_ram();
-        }
-    } else {
-        set_reboot_status_to_SoftReboot();
-        if(oops_in_progress) {
-            /*--- wir kommen aus panic() ---*/
-            ath_savelog_to_ram();
-        }
-    }
+	avm_set_reset_status(RS_REBOOT);
 #if !defined(CONFIG_SOC_AR724X)
-    ath_reg_wr(ATH_RESET_BASE + ATH_RESET_REG_STICKY, val);   /*--- save-Rebootstatus ---*/
+	ath_reg_wr(ATH_RESET_BASE + ATH_RESET_REG_STICKY, val);   /*--- save-Rebootstatus ---*/
 #endif/*--- #if !defined(CONFIG_SOC_AR724X) ---*/
 
 	ath79_device_reset_set(ATH_RESET_FULL_CHIP);
-   	for (;;) {
+	for (;;) {
 		if (cpu_wait)
 			cpu_wait();
-    }
+	}
 }
 EXPORT_SYMBOL(ath79_restart);
 

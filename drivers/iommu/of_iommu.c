@@ -181,7 +181,7 @@ const struct iommu_ops *of_iommu_configure(struct device *dev,
 	struct of_phandle_args iommu_spec;
 	struct device_node *np;
 	const struct iommu_ops *ops = NULL;
-	int idx = 0, err;
+	int idx = 0;
 
 	if (dev_is_pci(dev))
 		return of_pci_iommu_configure(to_pci_dev(dev), master_np);
@@ -204,19 +204,6 @@ const struct iommu_ops *of_iommu_configure(struct device *dev,
 
 		of_node_put(np);
 		idx++;
-	}
-
-	/*
-	 * If we have reason to believe the IOMMU driver missed the initial
-	 * add_device callback for dev, replay it to get things in order.
-	 */
-	if (ops && ops->add_device && dev->bus && !dev->iommu_group) {
-		err = ops->add_device(dev);
-		if (err) {
-			pr_err("IOMMU add device failed for device %s, ret = %d\n",
-							dev_name(dev), err);
-			goto err_put_node;
-		}
 	}
 
 	return ops;

@@ -51,6 +51,7 @@ config ARM
 	select HAVE_FTRACE_MCOUNT_RECORD if (!XIP_KERNEL)
 	select HAVE_FUNCTION_GRAPH_TRACER if (!THUMB2_KERNEL)
 	select HAVE_FUNCTION_TRACER if (!XIP_KERNEL)
+	select HAVE_GCC_PLUGINS
 	select HAVE_GENERIC_DMA_COHERENT
 	select HAVE_HW_BREAKPOINT if (PERF_EVENTS && (CPU_V6 || CPU_V6K || CPU_V7))
 	select HAVE_IDE if PCI || ISA || PCMCIA
@@ -1218,6 +1219,16 @@ config ARM_ERRATA_764369
 	  system. This workaround adds a DSB instruction before the
 	  relevant cache maintenance functions and sets a specific bit
 	  in the diagnostic control register of the SCU.
+
+config ARM_ERRATA_764369_AVM_A53
+	bool "ARM errata: Special partial implementation of errata 764369 for Cortex-A53"
+	depends on CPU_V7 && SMP
+	help
+	  Despite not being mentioned in the errata notice for the Cortex-A53,
+	  parts of the implementation of erratum 764369 for Cortex-A9 have been
+	  found to be beneficial for Cortex-A53 devices as well, such as the
+	  Hawkeye-based 4060 (see JZ-93302 and #1229). This workaround adds a DSB
+	  instruction before relevant cache maintenance functions.
 
 config ARM_ERRATA_775420
        bool "ARM errata: A data cache maintenance operation which aborts, might lead to deadlock"

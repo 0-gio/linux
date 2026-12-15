@@ -7,6 +7,7 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/module.h>
+#include <linux/rtc.h>
 #pragma GCC pop_options
 #include <avm/sammel/helpers.h>
 
@@ -82,3 +83,15 @@ EXPORT_SYMBOL(avm_write_to_file);
  * here. Use the GPL variant unless the exported symbol is known to be non-GPL.
  */
 EXPORT_SYMBOL_GPL(func_ptr_is_kernel_text);
+
+ssize_t time_to_ascii(time64_t local_time, char *buf, int len)
+{
+	static const char * const month[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+	static const char * const day[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+	struct rtc_time tm;
+
+	rtc_time_to_tm(local_time, &tm);
+	return scnprintf(buf, len, "%s %s %02d %02d:%02d:%02d %02d UTC",
+		 day[tm.tm_wday], month[tm.tm_mon],
+		 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900);
+}

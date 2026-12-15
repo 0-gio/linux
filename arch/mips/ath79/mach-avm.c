@@ -182,21 +182,21 @@ static void __init avm_pmu_setup(void)
 	if (!node)
 		return;
 
-	ret = of_property_read_u32_index(node, "reg", 0, (u32 *)&base);
-	BUG_ON(ret < 0);
+	count = of_property_count_elems_of_size(node, "reg", 4);
 
-	count = of_property_count_elems_of_size(node, "val", 4);
 	/* Does not exist, therefore we don't want to set anything */
 	if (count == -EINVAL)
 		return;
 	BUG_ON(count < 0);
 
-	for (i = 0; i < count; i++) {
-		ret = of_property_read_u32_index(node, "val", i, &val);
+	for (i = 0; i < count; i += 2) {
+        ret = of_property_read_u32_index(node, "reg", i, (u32 *)&base);
+	    BUG_ON(ret < 0);
+		ret = of_property_read_u32_index(node, "reg", i + 1, &val);
 		BUG_ON(ret < 0);
 
-		pr_info("[avm_pmu] Set reg %p to 0x%08x\n", (base + i), val);
-		ath_reg_wr((base + i), val);
+		pr_info("[avm_pmu] Set reg %p to 0x%08x\n", base, val);
+		ath_reg_wr(base, val);
 	}
 }
 

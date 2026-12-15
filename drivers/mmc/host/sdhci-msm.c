@@ -2,7 +2,7 @@
  * drivers/mmc/host/sdhci-msm.c - Qualcomm MSM SDHCI Platform
  * driver source file
  *
- * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2016, 2020 The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -174,7 +174,7 @@
 #define SDHCI_BASE_SDCLK_FREQ		0xc800
 #define SDHCI_TIMEOUT_CLK_FREQ		0xb2
 
-#define SDHC_EMU_MAX_CLOCKS	4
+#define SDHC_EMU_MAX_CLOCKS	5
 
 struct sdhci_msm_offset {
 	u32 CORE_MCI_DATA_CNT;
@@ -385,44 +385,6 @@ static inline int msm_dll_poll_ck_out_en(struct sdhci_host *host,
 		ck_out_en = !!(readl_relaxed(host->ioaddr +
 			msm_host_offset->CORE_DLL_CONFIG) & CORE_CK_OUT_EN);
 	}
-out:
-	return rc;
-}
-
-/*
- * Enable CDR to track changes of DAT lines and adjust sampling
- * point according to voltage/temperature variations
- */
-static int msm_enable_cdr_cm_sdc4_dll(struct sdhci_host *host)
-{
-	int rc = 0;
-	u32 config;
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = pltfm_host->priv;
-	const struct sdhci_msm_offset *msm_host_offset =
-					msm_host->offset;
-
-	config = readl_relaxed(host->ioaddr +
-		msm_host_offset->CORE_DLL_CONFIG);
-	config |= CORE_CDR_EN;
-	config &= ~(CORE_CDR_EXT_EN | CORE_CK_OUT_EN);
-	writel_relaxed(config, host->ioaddr +
-		msm_host_offset->CORE_DLL_CONFIG);
-
-	rc = msm_dll_poll_ck_out_en(host, 0);
-	if (rc)
-		goto err;
-
-	writel_relaxed((readl_relaxed(host->ioaddr +
-		msm_host_offset->CORE_DLL_CONFIG) | CORE_CK_OUT_EN),
-		host->ioaddr + msm_host_offset->CORE_DLL_CONFIG);
-
-	rc = msm_dll_poll_ck_out_en(host, 1);
-	if (rc)
-		goto err;
-	goto out;
-err:
-	pr_err("%s: %s: failed\n", mmc_hostname(host->mmc), __func__);
 out:
 	return rc;
 }
@@ -3139,8 +3101,6 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 			goto vreg_deinit;
 		}
 		writel_relaxed(readl_relaxed(tlmm_mem) | 0x2, tlmm_mem);
-		dev_dbg(&pdev->dev, "tlmm reg %pa value 0x%08x\n",
-				&tlmm_memres->start, readl_relaxed(tlmm_mem));
 	}
 
 	/*
@@ -3170,6 +3130,9 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	host->caps1 = SDHCI_SUPPORT_SDR104 | SDHCI_SUPPORT_SDR50 |
 			SDHCI_SUPPORT_DDR50;
 	host->quirks  |= SDHCI_QUIRK_MISSING_CAPS;
+
+	if (msm_host->emulation)
+		host->quirks2 |= SDHCI_QUIRK2_BROKEN_HS200;
 
 	/*
 	 * Set the PAD_PWR_SWTICH_EN bit so that the PAD_PWR_SWITCH bit can
@@ -3329,7 +3292,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 				__func__, msm_host->pdata->sdiowakeup_irq, ret);
 			msm_host->pdata->sdiowakeup_irq = -1;
 			msm_host->is_sdiowakeup_enabled = false;
-			goto free_cd_gpio;
+			goto vreg_deinit;
 		} else {
 			spin_lock_irqsave(&host->lock, flags);
 			sdhci_msm_cfg_sdiowakeup_gpio_irq(host, false);
@@ -3342,7 +3305,7 @@ static int sdhci_msm_probe(struct platform_device *pdev)
 	ret = sdhci_add_host(host);
 	if (ret) {
 		dev_err(&pdev->dev, "Add host failed (%d)\n", ret);
-		goto free_cd_gpio;
+		goto vreg_deinit;
 	}
 
 	pm_runtime_set_active(&pdev->dev);
@@ -3380,9 +3343,6 @@ remove_host:
 	dead = (readl_relaxed(host->ioaddr + SDHCI_INT_STATUS) == 0xffffffff);
 	pm_runtime_disable(&pdev->dev);
 	sdhci_remove_host(host, dead);
-free_cd_gpio:
-	if (gpio_is_valid(msm_host->pdata->status_gpio))
-		sdhci_msm_gpio_free_cd(msm_host);
 vreg_deinit:
 	sdhci_msm_vreg_init(&pdev->dev, msm_host->pdata, false);
 sleep_clk_disable:

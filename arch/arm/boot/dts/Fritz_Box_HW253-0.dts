@@ -26,13 +26,6 @@
 		subrevision = "0";
 	};
 
-	avm-rt-framework {
-		compatible = "avm,rt_framework";
-		/* For now only the highest ascending number is used */
-		monitor = <472 473 474 475>;
-		ipi = <476 477 478 479>;
-	};
-
 	avm-dectstub-uart {
 		compatible = "avm,dectstub_uart";
 		/* ttyMSM1 */

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2016-2017, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2016-2020, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -18,15 +18,28 @@
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/of_address.h>
+#include <linux/clk.h>
 #include <linux/of_mdio.h>
+#include <linux/reset.h>
 #include <linux/phy.h>
 #include <linux/platform_device.h>
 #include <linux/of_gpio.h>
+#include <linux/debugfs.h>
 
 #if defined(CONFIG_AVM_KERNEL)
 #include <asm/mach_avm.h>
 #include <linux/avm_hw_config.h>
 #endif
+
+/* Uncomment this if PHYs should be reset during probe.
+ * This is disabled by default because we want to minimize the number of autoneg
+ * runs the PHY does during bootup.
+ * The PHYs are at least reset during initialization in the qca-ssdk driver.
+ * Unfortunately this driver uses the same dt property (phy-reset-gpio) as this
+ * driver does for running PHY reset.
+ * Because of this we use a define here until QCA sort's out this ambiguity.
+ */
+// #define DO_PHY_RST 1
 
 #define MDIO_CTRL_0_REG		0x40
 #define MDIO_CTRL_1_REG		0x44
@@ -40,18 +53,27 @@
 #define MDIO_CTRL_4_ACCESS_CODE_C45_ADDR	0
 #define MDIO_CTRL_4_ACCESS_CODE_C45_WRITE	1
 #define MDIO_CTRL_4_ACCESS_CODE_C45_READ	2
-#define CTRL_0_REG_DEFAULT_VALUE	0x1500F
-#define CTRL_0_REG_C45_DEFAULT_VALUE	0x1510F
+#define CTRL_0_REG_DEFAULT_VALUE	(0x1500F | am->speed_div)
+#define CTRL_0_REG_C45_DEFAULT_VALUE	(0x1510F | am->speed_div)
 
 #define QCA_MDIO_RETRY	1000
 #define QCA_MDIO_DELAY	10
 
 #define QCA_MAX_PHY_RESET	3
 
+#define QCA_MDIO_CLK_RATE	100000000
+
+#define TCSR_LDO_ADDR		0x19475C4
+#define GCC_GEPHY_ADDR	0x1856004
+#define REG_SIZE		4
+
 struct qca_mdio_data {
 	struct mii_bus *mii_bus;
+	struct clk *mdio_clk;
 	void __iomem *membase;
 	int phy_irq[PHY_MAX_ADDR];
+	unsigned int speed_div;
+	struct dentry *speed_file;
 };
 
 static int qca_mdio_wait_busy(struct qca_mdio_data *am)
@@ -171,6 +193,7 @@ static int qca_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 	return 0;
 }
 
+#if defined(DO_PHY_RST)
 static int qca_phy_gpio_set(struct platform_device *pdev, int number)
 {
 	int ret;
@@ -202,15 +225,9 @@ phy_reset_out:
 
 static int qca_phy_reset(struct platform_device *pdev)
 {
-	struct device_node *mdio_node;
+	struct device_node *mdio_node = pdev->dev.of_node;
 	int phy_reset_gpio_number;
 	int ret, i;
-
-	mdio_node = of_find_node_by_name(NULL, "mdio");
-	if (!mdio_node) {
-		dev_err(&pdev->dev, "Could not find mdio node\n");
-		return -ENOENT;
-	}
 
 	for (i = 0; i < QCA_MAX_PHY_RESET; i++) {
 		ret = of_get_named_gpio(mdio_node, "phy-reset-gpio", i);
@@ -228,43 +245,130 @@ static int qca_phy_reset(struct platform_device *pdev)
 
 	return 0;
 }
+#endif /*--- #if defined(DO_PHY_RST) ---*/
+
+static bool qca_mdio_clk_div_check(unsigned int val)
+{
+	return (val == 0 || val == 1 || val == 3 || val == 7 || val == 15);
+}
+
+static int qca_mdio_debug_speed_set(void *data, unsigned long long val)
+{
+	struct qca_mdio_data *am = data;
+
+	if (val & ~0xf || !qca_mdio_clk_div_check(val)) {
+		dev_warn(am->mii_bus->parent,
+			 "Invalid value %llx: Must be in 0x0, 0x1, 0x3, 0x7, 0xf\n",
+			 val);
+		return -EINVAL;
+	}
+
+	am->speed_div = (unsigned int)val << 4;
+
+	return 0;
+}
+
+static int qca_mdio_debug_speed_get(void *data, unsigned long long *val)
+{
+	struct qca_mdio_data *am = data;
+
+	*val = am->speed_div >> 4;
+	return 0;
+}
+DEFINE_SIMPLE_ATTRIBUTE(qca_mdio_debug_speed_fops, qca_mdio_debug_speed_get,
+			qca_mdio_debug_speed_set, "%llx\n");
+
+static void qca_mdio_debugfs_init(struct qca_mdio_data *am)
+{
+	am->speed_file = debugfs_create_file("qca_mdio_clk_div",
+					     0644, /* S_IRUGO | S_IWUSR,*/
+					     NULL,
+					     am,
+					     &qca_mdio_debug_speed_fops);
+
+	if (IS_ERR_OR_NULL(am->speed_file))
+		dev_err(am->mii_bus->parent,
+			"Cannot create qca_mdio_clk_div debug entry\n");
+}
+
+static void qca_tcsr_ldo_rdy_set(bool ready)
+{
+	void __iomem *tcsr_base = NULL;
+	u32 val;
+
+	tcsr_base = ioremap_nocache(TCSR_LDO_ADDR, REG_SIZE);
+	if (!tcsr_base)
+		return;
+
+	val = readl(tcsr_base);
+	if (ready)
+		val |= 1;
+	else
+		val &= ~1;
+	writel(val, tcsr_base);
+	usleep_range(100000, 110000);
+
+	iounmap(tcsr_base);
+}
 
 static int qca_mdio_probe(struct platform_device *pdev)
 {
 	struct qca_mdio_data *am;
 	struct resource *res;
 	int ret, i;
+	struct reset_control *rst = ERR_PTR(-EINVAL);
 
+	if (of_machine_is_compatible("qcom,ipq5018")) {
+		qca_tcsr_ldo_rdy_set(true);
+		rst = of_reset_control_get(pdev->dev.of_node, "gephy_mdc_rst");
+		if (!IS_ERR(rst)) {
+			reset_control_deassert(rst);
+			usleep_range(100000, 110000);
+		}
+	}
+
+#if defined(DO_PHY_RST)
 	ret = qca_phy_reset(pdev);
 	/* AVM/AMY: We don't exit when we did not find a reset GPIO since
 	 *          resetting PHY is not mandatory and for some products PHY
 	 *          reset is not connected at all.
 	 */
 	if (ret)
-		dev_warn(&pdev->dev, "Could not find qca8075 reset gpio\n");
+		dev_err(&pdev->dev, "Could not find reset gpio\n");
+#endif
 
 	am = devm_kzalloc(&pdev->dev, sizeof(*am), GFP_KERNEL);
 	if (!am)
 		return -ENOMEM;
 
+	am->mdio_clk = devm_clk_get(&pdev->dev, "gcc_mdio_ahb_clk");
+	if (!IS_ERR(am->mdio_clk)) {
+		ret = clk_set_rate(am->mdio_clk, QCA_MDIO_CLK_RATE);
+		if (ret)
+			goto err_out;
+		ret = clk_prepare_enable(am->mdio_clk);
+		if (ret)
+			goto err_out;
+	}
+
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res) {
 		dev_err(&pdev->dev, "no iomem resource found\n");
 		ret = -ENXIO;
-		goto err_free_mdio;
+		goto err_disable_clk;
 	}
 
 	am->membase = devm_ioremap_resource(&pdev->dev, res);
 	if (!am->membase) {
 		dev_err(&pdev->dev, "unable to ioremap registers\n");
 		ret = -ENOMEM;
-		goto err_free_mdio;
+		goto err_disable_clk;
 	}
 
 	am->mii_bus = mdiobus_alloc();
 	if (!am->mii_bus) {
 		ret = -ENOMEM;
-		goto err_iounmap;
+		goto err_disable_clk;
 	}
 
 	writel(CTRL_0_REG_DEFAULT_VALUE, am->membase + MDIO_CTRL_0_REG);
@@ -281,6 +385,17 @@ static int qca_mdio_probe(struct platform_device *pdev)
 		am->phy_irq[i] = PHY_POLL;
 
 	platform_set_drvdata(pdev, am);
+
+	of_property_read_u32(pdev->dev.of_node, "avm,speed_div",
+			     &am->speed_div);
+	if (!qca_mdio_clk_div_check(am->speed_div)) {
+		dev_warn(&pdev->dev,
+			 "avm,speed_dev=0x%x Invalid value: Must be in 0x0, 0x1, 0x3, 0x7, 0xf. Default to 0.\n",
+			 am->speed_div);
+		am->speed_div = 0;
+	} else {
+		am->speed_div <<= 4;
+	}
 
 	/* AVM: Get PLC out of reset. */
 #if defined(CONFIG_AVM_KERNEL)
@@ -301,16 +416,29 @@ static int qca_mdio_probe(struct platform_device *pdev)
 	if (ret)
 		goto err_free_bus;
 
+	qca_mdio_debugfs_init(am);
+
 	dev_info(&pdev->dev, "qca-mdio driver was registered\n");
+
+	if (of_machine_is_compatible("qcom,ipq5018")) {
+		qca_tcsr_ldo_rdy_set(false);
+		if (!IS_ERR(rst))
+			reset_control_assert(rst);
+	}
 
 	return 0;
 
 err_free_bus:
 	mdiobus_free(am->mii_bus);
-err_iounmap:
-	iounmap(am->membase);
-err_free_mdio:
-	kfree(am);
+err_disable_clk:
+	if (!IS_ERR(am->mdio_clk))
+		clk_disable_unprepare(am->mdio_clk);
+err_out:
+	if (of_machine_is_compatible("qcom,ipq5018")) {
+		qca_tcsr_ldo_rdy_set(false);
+		if (!IS_ERR(rst))
+			reset_control_assert(rst);
+	}
 	return ret;
 }
 
@@ -319,10 +447,11 @@ static int qca_mdio_remove(struct platform_device *pdev)
 	struct qca_mdio_data *am = platform_get_drvdata(pdev);
 
 	if (am) {
+		debugfs_remove(am->speed_file);
+		if (!IS_ERR(am->mdio_clk))
+			clk_disable_unprepare(am->mdio_clk);
 		mdiobus_unregister(am->mii_bus);
 		mdiobus_free(am->mii_bus);
-		iounmap(am->membase);
-		kfree(am);
 		platform_set_drvdata(pdev, NULL);
 	}
 

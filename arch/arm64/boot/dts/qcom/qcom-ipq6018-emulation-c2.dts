@@ -14,6 +14,9 @@
  * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 #include "qcom-ipq6018.dtsi"
+#include "qcom-ipq6018-rpm-regulator.dtsi"
+#include "qcom-ipq6018-cpr-regulator.dtsi"
+#include "qcom-ipq6018-cp-cpu.dtsi"
 
 / {
 	#address-cells = <0x2>;
@@ -53,26 +56,6 @@
 		};
 
 		qca,scm_restart_reason {
-			status = "disabled";
-		};
-
-		glink_adsp: qcom,glink-smem-native-xprt-adsp@48C00000 {
-			status = "disabled";
-		};
-
-		ipc_router_adsp: qcom,ipc_router_adsp_xprt {
-			status = "disabled";
-		};
-
-		adsp: smp2p-adsp {
-			status = "disabled";
-		};
-
-		q6v6_adsp: q6v6_adsp@AB00000 {
-			status = "disabled";
-		};
-
-		glink_adsp_ssr: qcom,glink-ssr-adsp {
 			status = "disabled";
 		};
 

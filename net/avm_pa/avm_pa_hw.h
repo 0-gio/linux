@@ -120,6 +120,8 @@ struct avm_hardware_pa {
 #define AVM_HW_CHK_FLUSH 0x1
 };
 
+#ifdef CONFIG_AVM_PA
+
 /**
  * Register a hardware_pa implementation.
  *
@@ -190,6 +192,10 @@ static inline void avm_pa_set_hw_session( struct avm_pa_session *session,
    session->hw_session = hw_session;
    smp_wmb();
 }
+
+#else
+/* TODO: add stubs for !CONFIG_AVM_PA when necessasry */
+#endif
 
 /* ------------------------------------------------------------------------ */
 

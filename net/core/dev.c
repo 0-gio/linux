@@ -97,9 +97,7 @@
 #include <net/net_namespace.h>
 #include <net/sock.h>
 #include <linux/rtnetlink.h>
-#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-#endif
 #include <linux/stat.h>
 #include <net/dst.h>
 #include <net/dst_metadata.h>
@@ -2752,6 +2750,11 @@ static int xmit_one(struct sk_buff *skb, struct net_device *dev,
 	unsigned int len;
 	int rc;
 
+	/* At this point all offload features are handled and the skb is
+	 * optimized for the driver.
+	 */
+	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
+
 	/* If this skb has been fast forwarded then we don't want it to
 	 * go to any taps (by definition we're trying to bypass them).
 	 */
@@ -2786,10 +2789,6 @@ struct sk_buff *dev_hard_start_xmit(struct sk_buff *first, struct net_device *de
 {
 	struct sk_buff *skb = first;
 	int rc = NETDEV_TX_OK;
-
-#ifdef CONFIG_AVM_PA
-	avm_pa_dev_snoop_transmit(AVM_PA_DEVINFO(dev), skb);
-#endif
 
 	while (skb) {
 		struct sk_buff *next = skb->next;
@@ -2977,9 +2976,7 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
 
 		rc = NET_XMIT_SUCCESS;
 	} else {
-#if defined(CONFIG_AVM_PA) && defined(AVM_PA_MARK_SHAPED)
 		avm_pa_mark_shaped(skb);
-#endif
 		rc = q->enqueue(skb, q) & NET_XMIT_MASK;
 		if (qdisc_run_begin(q)) {
 			if (unlikely(contended)) {
@@ -3991,15 +3988,14 @@ ncls:
 	if (pfmemalloc && !skb_pfmemalloc_protocol(skb))
 		goto drop;
 
-#ifdef CONFIG_AVM_PA
 #ifdef CONFIG_AVM_NET_DEBUG_SKBUFF_LEAK
 	skb_track_funccall(skb, avm_pa_dev_receive);
 #endif
+
 	if (avm_pa_dev_receive(AVM_PA_DEVINFO(skb->dev), skb) == 0) {
 		ret = NET_RX_SUCCESS;
 		goto out;
 	}
-#endif
 
 	if (avm_early_recvhook && (*avm_early_recvhook)(skb)) {
 		/*
@@ -6606,6 +6602,18 @@ static netdev_features_t netdev_fix_features(struct net_device *dev,
 #endif
 		features &= ~NETIF_F_BUSY_POLL;
 
+	if (!(features & NETIF_F_RXCSUM)) {
+		/* NETIF_F_GRO_HW implies doing RXCSUM since every packet
+		 * successfully merged by hardware must also have the
+		 * checksum verified by hardware.  If the user does not
+		 * want to enable RXCSUM, logically, we should disable GRO_HW.
+		 */
+		if (features & NETIF_F_GRO_HW) {
+			netdev_dbg(dev, "Dropping NETIF_F_GRO_HW since no RXCSUM feature.\n");
+			features &= ~NETIF_F_GRO_HW;
+		}
+	}
+
 	return features;
 }
 
@@ -7137,6 +7145,7 @@ void netdev_run_todo(void)
 		dev->reg_state = NETREG_UNREGISTERED;
 
 		netdev_wait_allrefs(dev);
+		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
 
 		/* paranoia */
 		BUG_ON(netdev_refcnt_read(dev));
@@ -7145,13 +7154,6 @@ void netdev_run_todo(void)
 		WARN_ON(rcu_access_pointer(dev->ip_ptr));
 		WARN_ON(rcu_access_pointer(dev->ip6_ptr));
 		WARN_ON(dev->dn_ptr);
-#ifdef CONFIG_AVM_PA
-#ifdef AVM_PA_DEV_UNREGISTER_SYNC
-		avm_pa_dev_unregister_sync(AVM_PA_DEVINFO(dev));
-#else
-		avm_pa_dev_unregister(AVM_PA_DEVINFO(dev));
-#endif
-#endif
 		if (dev->destructor)
 			dev->destructor(dev);
 
@@ -7333,9 +7335,7 @@ struct net_device *alloc_netdev_mqs(int sizeof_priv, const char *name,
 	INIT_LIST_HEAD(&dev->ptype_all);
 	INIT_LIST_HEAD(&dev->ptype_specific);
 	dev->priv_flags = IFF_XMIT_DST_RELEASE | IFF_XMIT_DST_RELEASE_PERM;
-#ifdef CONFIG_AVM_PA
 	avm_pa_dev_init(AVM_PA_DEVINFO(dev));
-#endif
 	setup(dev);
 
 	if (!dev->tx_queue_len) {

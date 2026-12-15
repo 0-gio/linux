@@ -129,6 +129,17 @@ config MTD_CMDLINE_PARTS
 
 	  If unsure, say 'N'.
 
+config MTD_CMDLINE_PARTS_EXT
+	bool "Support for multiple command line partition table arguments"
+	default y
+	depends on MTD_CMDLINE_PARTS
+	help
+	  Support a variant of the "mtdparts" command line argument,
+	  "mtdparts_ext" which can be specified multiple times, supporting the
+	  same syntax as the original.  Multiple arguments are aggregated.
+
+	  This is an AVM extension.
+
 config MTD_AFS_PARTS
 	tristate "ARM Firmware Suite partition parsing"
 	depends on ARM
@@ -391,5 +402,7 @@ source "drivers/mtd/lpddr/Kconfig"
 source "drivers/mtd/spi-nor/Kconfig"
 
 source "drivers/mtd/ubi/Kconfig"
+
+source "drivers/mtd/avm/Kconfig"
 
 endif # MTD

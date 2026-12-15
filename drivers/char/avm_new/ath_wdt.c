@@ -74,7 +74,7 @@ static struct notifier_block nmi_nb[2] = {
 };
 #define TIME_OUT_SECS 10
 
-#if defined(ATH_NO_NMI)
+#if defined(CONFIG_AVM_ARCH_NMI_BROKEN)
 /*--- wa wegen freezer ---*/
 static unsigned int ath_watchdog_mode = ATH_WD_ACT_RESET;
 #else
@@ -204,7 +204,6 @@ void ar7wdt_hw_trigger(void)
 	}
 }
 EXPORT_SYMBOL(ar7wdt_hw_trigger);
-extern void set_reboot_status_to_NMI(void);
 
 /**
 Atheros: Exception 0xbfc00380 wird auch auf nmi_exception_handler gelegt
@@ -261,7 +260,7 @@ static int nmi_notify_first(struct notifier_block *self,
 	status &= ~(1 << 1);
 
 	write_c0_status(status);
-	set_reboot_status_to_NMI();
+	avm_set_reset_status(RS_NMIWATCHDOG);
 	return NOTIFY_OK;
 }
 /**

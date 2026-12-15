@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (c) 2006-2019 AVM GmbH <fritzbox_info@avm.de> */
 
+#define pr_fmt(fmt) "[qcom_wdt] " fmt
+
 #include <linux/clk.h>
 #include <asm/delay.h>
 #include <linux/io.h>
@@ -23,12 +25,15 @@
 #include <linux/console.h>
 #include <linux/kmsg_dump.h>
 #include <avm/watchdog/watchdog.h>
+#include "../../firmware/qcom_scm.h"
 
 #if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 4, 0))
 #include <linux/qcom_scm.h>
 #else
 #include <soc/qcom/scm.h>
 #endif
+
+#include <asm/avm_enh/avm_crash_handling.h>
 
 #ifdef CONFIG_AVM_FASTIRQ
 #ifdef CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON
@@ -59,6 +64,7 @@
 #include <asm/mach/map.h>
 
 #define SCM_CMD_SET_REGSAVE 0x2
+#define PSHOLD_REGISTER     0x004AB000
 
 static uint32_t tz_version, modified;
 
@@ -100,6 +106,61 @@ int register_nmi_notifier(struct notifier_block *nb)
 {
 	return raw_notifier_chain_register(&avm_nmi_chain, nb);
 }
+
+static void __iomem *ps_hold_register;
+static struct notifier_block early_restart_nb;
+
+/**
+ * This is the restart handler that gets used before the qcom watchdog
+ * is initialized. Therefore it gets registered in early_initcall and
+ * unregistered when the watchdog is ready (see 'ar7wdt_hw_init').
+ */
+static int qcom_early_restart(struct notifier_block *nb,
+			      unsigned long action, void *data)
+{
+	pr_info("restart via ps hold\n");
+
+	/* Writing 0 to the PSHOLD-Register triggers a restart. */
+	iowrite32(0, ps_hold_register);
+
+	return NOTIFY_DONE;
+}
+
+static int __init qcom_early_init(void)
+{
+	int ret;
+
+	ps_hold_register = ioremap(PSHOLD_REGISTER, 4);
+
+	if (!ps_hold_register) {
+		pr_err("ERROR: failed mapping of ps hold register\n");
+		return -ENODEV;
+	}
+
+	early_restart_nb.notifier_call = qcom_early_restart;
+	ret = register_restart_handler(&early_restart_nb);
+
+	if (ret)
+		pr_err("ERROR: failed to register early restart handler\n");
+
+	return 0;
+}
+early_initcall(qcom_early_init);
+
+#if defined(CONFIG_ARCH_IPQ5018)
+
+static int __init qcom_disable_dload(void)
+{
+	unsigned int magic_cookie = CLEAR_MAGIC;
+
+	qcom_scm_sdi(QCOM_SCM_SVC_BOOT, SCM_CMD_TZ_CONFIG_HW_FOR_RAM_DUMP_ID);
+	qcom_scm_dload(QCOM_SCM_SVC_BOOT, SCM_CMD_TZ_FORCE_DLOAD_ID, &magic_cookie);
+
+	return 0;
+}
+fs_initcall(qcom_disable_dload);
+
+#endif
 
 /**
  */
@@ -350,7 +411,6 @@ void avm_finalize_session(void)
 		atomic_notifier_call_chain(&panic_notifier_list, 0, NULL);
 	}
 
-	avm_tz_log_print();
 	kmsg_dump(KMSG_DUMP_PANIC);
 
 	pr_emerg(
@@ -834,21 +894,30 @@ void ar7wdt_hw_secure_wdt_disable(void)
 #endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 }
 
+/* MODULE INFRASTRUCTURE */
+static const struct of_device_id wdt_ipq40xx_match_table[] = {
+	{ .compatible = "qcom,kpss-wdt-ipq40xx" },
+	{ .compatible = "qcom,kpss-wdt-ipq807x" },
+	{ .compatible = "qcom,kpss-wdt-ipq5018" },
+	{}
+};
+MODULE_DEVICE_TABLE(of, wdt_ipq40xx_match_table);
+
 /**
  */
 void ar7wdt_hw_init(void)
 {
-	struct device_node *np;
-	int ret, cpu;
+	struct device_node *np = NULL;
+	int ret, cpu, i;
 	uint32_t val;
 	struct resource irqres;
 
-	pr_info("[qcom:watchdog] %s...\n", __func__);
+	pr_info("%s...\n", __func__);
 
 	if (!wdt->initialized) {
 #if defined(CONFIG_AVM_FASTIRQ)
 		if (avm_get_tz_version(&tz_version, &modified)) {
-			pr_err("[qcom:%s] ERROR TZ version erroneous\n",
+			pr_err("[%s] ERROR TZ version erroneous\n",
 			       __func__);
 			goto err_out;
 		}
@@ -857,24 +926,22 @@ void ar7wdt_hw_init(void)
 		modified = 0;
 #endif
 
-		np = of_find_compatible_node(NULL, NULL,
-					     "qcom,kpss-wdt-ipq40xx");
-		if (!np) {
+		for (i = 0; !np && (i < ARRAY_SIZE(wdt_ipq40xx_match_table)); i++) {
 			np = of_find_compatible_node(NULL, NULL,
-						     "qcom,kpss-wdt-ipq807x");
+						     wdt_ipq40xx_match_table[i].compatible);
 		}
 		if (!np) {
-			pr_err("[qcom:%s] ERROR dt-entry\n", __func__);
+			pr_err("[%s] ERROR dt-entry\n", __func__);
 			goto err_out;
 		}
 
 		if (!wdt->base) {
-			pr_err("[qcom:%s] ERROR base\n", __func__);
+			pr_err("[%s] ERROR base\n", __func__);
 			goto err_out;
 		}
 
 		if (of_property_read_u32(np, "wdt_res", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_res not set in dt\n",
+			pr_err("[%s] ERROR wdt_res not set in dt\n",
 			       __func__);
 			goto err_out;
 		} else {
@@ -882,7 +949,7 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_en", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_en not set in dt\n",
+			pr_err("[%s] ERROR wdt_en not set in dt\n",
 			       __func__);
 			goto err_out;
 		} else {
@@ -890,7 +957,7 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_bark_time", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_bark_time not set in dt\n",
+			pr_err("[%s] ERROR wdt_bark_time not set in dt\n",
 			       __func__);
 			goto err_out;
 		} else {
@@ -898,7 +965,7 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_bite_time", &val)) {
-			pr_err("[qcom:%s] ERROR wdt_bite_time not set in dt\n",
+			pr_err("[%s] ERROR wdt_bite_time not set in dt\n",
 			       __func__);
 			goto err_out;
 		} else {
@@ -907,7 +974,7 @@ void ar7wdt_hw_init(void)
 
 		wdt->clk = of_clk_get_by_name(np, NULL);
 		if (IS_ERR(wdt->clk)) {
-			pr_err("[qcom:%s] ERROR failed to get input clock\n",
+			pr_err("[%s] ERROR failed to get input clock\n",
 			       __func__);
 			goto err_out;
 		}
@@ -918,7 +985,7 @@ void ar7wdt_hw_init(void)
 		}
 
 		if (of_property_read_u32(np, "wdt_secure_irq", &val)) {
-			pr_info("[qcom:%s] ERROR wdt_secure_irq not set in dt\n",
+			pr_info("[%s] ERROR wdt_secure_irq not set in dt\n",
 				__func__);
 		} else {
 			register_secure_wdt_bark_irq(val, wdt);
@@ -926,7 +993,7 @@ void ar7wdt_hw_init(void)
 
 		ret = clk_prepare_enable(wdt->clk);
 		if (ret) {
-			pr_err("[qcom:%s] ERROR failed to setup clock\n",
+			pr_err("[%s] ERROR failed to setup clock\n",
 			       __func__);
 			goto err_out;
 		}
@@ -941,16 +1008,11 @@ void ar7wdt_hw_init(void)
 		 */
 		wdt->rate = clk_get_rate(wdt->clk);
 		if (wdt->rate == 0 || wdt->rate > 0x10000000U) {
-			pr_err("[qcom:%s] ERROR invalid clock rate\n",
+			pr_err("[%s] ERROR invalid clock rate\n",
 			       __func__);
 			goto err_clk_unprepare;
 		}
 
-		/*
-		 * If 'timeout-sec' unspecified in devicetree, assume a 30 second
-		 * default, unless the max timeout is less than 30 seconds, then use
-		 * the max instead.
-		 */
 		if (of_property_read_u32(np, "timeout-sec", &val))
 			wdt->timeout = val;
 		else
@@ -962,8 +1024,12 @@ void ar7wdt_hw_init(void)
 		wdt->restart_nb.notifier_call = qcom_wdt_restart;
 		ret = register_restart_handler(&wdt->restart_nb);
 		if (ret)
-			pr_err("[qcom:%s] ERROR failed to setup restart handler\n",
+			pr_err("[%s] ERROR failed to setup restart handler\n",
 			       __func__);
+		else
+			unregister_restart_handler(&early_restart_nb);
+
+		avm_rte_mark_as_ready();
 
 		wdt->initialized = 1;
 	}
@@ -979,7 +1045,7 @@ void ar7wdt_hw_init(void)
 	work_on_cpu(0, qcom_wdt_configure_bark_dump, NULL);
 
 	qcom_wdt_start(wdt);
-	pr_info("[qcom:%s] Wdt bark time: %d, bite time: %d\n", __func__,
+	pr_info("[%s] Wdt bark time: %d, bite time: %d\n", __func__,
 		readl_relaxed(wdt->wdt_bark_time),
 		readl_relaxed(wdt->wdt_bite_time));
 
@@ -989,7 +1055,7 @@ void ar7wdt_hw_init(void)
 	/* Reconfigure Secure Watchdog */
 	if (avm_is_avm_tz()) {
 		avm_secure_wdt_config(1, 20000, 40000);
-		pr_info("[qcom:%s] Secure watchdog: bark: %ds, bite time: %ds\n",
+		pr_info("[%s] Secure watchdog: bark: %ds, bite time: %ds\n",
 			__func__, 20, 40);
 	}
 #endif
@@ -1007,28 +1073,18 @@ err_out:
 	return;
 }
 
-/* MODULE INFRASTRUCTURE */
-static const struct of_device_id wdt_ipq40xx_match_table[] = {
-	{ .compatible = "qcom,kpss-wdt-ipq40xx" },
-	{ .compatible = "qcom,kpss-wdt-ipq807x" },
-	{}
-};
-MODULE_DEVICE_TABLE(of, wdt_ipq40xx_match_table);
-
 static int wdt_ipq40xx_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	const struct of_device_id *id;
 	struct resource *mem;
 
-	pr_info("[qcom:watchdog] %s ...\n", __func__);
+	pr_info("%s ...\n", __func__);
 
 	if (!wdt) {
 		wdt = devm_kzalloc(&pdev->dev, sizeof(*wdt), GFP_KERNEL);
-		if (!wdt) {
-			pr_err("[qcom:%s] ERROR no memory\n", __func__);
+		if (!wdt)
 			return -ENOMEM;
-		}
 	}
 
 	id = of_match_device(wdt_ipq40xx_match_table, dev);
@@ -1055,8 +1111,6 @@ err_out:
 
 static int wdt_ipq40xx_remove(struct platform_device *pdev)
 {
-	struct qcom_wdt *wdt = platform_get_drvdata(pdev);
-
 	unregister_restart_handler(&wdt->restart_nb);
 	clk_disable_unprepare(wdt->clk);
 

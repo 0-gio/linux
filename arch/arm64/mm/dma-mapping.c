@@ -806,7 +806,7 @@ static LIST_HEAD(iommu_dma_masters);
 static DEFINE_MUTEX(iommu_dma_notifier_lock);
 
 /* fast mapping is always true for now */
-static bool fast = true;
+static bool fast;
 
 /*
  * Temporarily "borrow" a domain feature flag to to tell if we had to resort
@@ -860,6 +860,8 @@ static bool do_iommu_attach(struct device *dev, const struct iommu_ops *ops,
 		/* Detach the one to arm-smmu and attach to fast-smmu */
 		iommu_detach_device(domain, dev);
 		mapping = kzalloc(sizeof(struct dma_iommu_mapping), GFP_KERNEL);
+		if (!mapping)
+			goto out_put_domain;
 		kref_init(&mapping->kref);
 		mapping->base = dma_base;
 		mapping->bits = BITS_PER_BYTE * bitmap_size;
@@ -883,7 +885,7 @@ static bool do_iommu_attach(struct device *dev, const struct iommu_ops *ops,
 		if (iommu_dma_init_domain(domain, dma_base, size))
 			goto out_detach;
 
-		dev->archdata.dma_ops = &fast_smmu_dma_ops;
+		dev->archdata.dma_ops = &iommu_dma_ops;
 	}
 
 	return ret;

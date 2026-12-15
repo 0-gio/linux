@@ -1837,7 +1837,10 @@ extern void zone_pcp_reset(struct zone *zone);
 
 /* page_alloc.c */
 extern int min_free_kbytes;
-extern int low_free_kbytes_ratio;
+
+#ifndef CONFIG_NUMA
+extern int min_max_free_kbytes[2];
+#endif /* CONFIG_NUMA */
 
 /* nommu.c */
 extern atomic_long_t mmap_pages_allocated;
@@ -2334,6 +2337,16 @@ static inline bool page_is_guard(struct page *page) { return false; }
 void __init setup_nr_node_ids(void);
 #else
 static inline void setup_nr_node_ids(void) {}
+#endif
+
+#ifdef CONFIG_MTD_AVM_MTDRAM
+int __init avm_mtdram_mem_reserve(void);
+#else
+static inline int avm_mtdram_mem_reserve(void) { return 0; }
+#endif
+
+#ifdef CONFIG_DEBUG_MEM_USAGE
+extern int debug_mem_usage_enabled;
 #endif
 
 #endif /* __KERNEL__ */

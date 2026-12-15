@@ -38,6 +38,7 @@
 #endif
 #include <avm/enh/reboot_status.h>
 #include <avm/sammel/simple_proc.h>
+#include <avm/sammel/helpers.h>
 #include <asm/mach_avm.h>
 
 
@@ -82,6 +83,10 @@
 #include "arch_avm_reboot_status_ipq40xx.h"
 #endif /*--- #if defined(CONFIG_ARCH_IPQ40XX)  ---*/
 
+#if defined(CONFIG_ARCH_IPQ5018)
+#include "arch_avm_reboot_status_ipq5018.h"
+#endif
+
 #if defined(CONFIG_SOC_AR724X) || defined(CONFIG_SOC_AR934X) ||                \
 	defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCA953X) ||          \
 	defined(CONFIG_SOC_QCA956X)
@@ -92,63 +97,23 @@
 
 #define DEBUG_MAILBOX 0
 
-struct _avm_reboot_info {
-	enum _avm_reset_status status;
-	enum _avm_reset_status next_reboot_status;
-	unsigned long uptime;
-	unsigned long utc;
-	char fw_version[2][64];	// index: 0 prepared before crash for mailbox-write, index: 1 read from mailbox
-	char hw_version[2][32];
-	char hw_subversion[2][32];
-	char bootloaderVersion[2][32];
-};
+#define AVM_REBOOT_INFO_CURRENT 0
+#define AVM_REBOOT_INFO_NEXT    1
+static struct avm_reboot_info avm_reboot_info[2];
 
-static struct _avm_reboot_info avm_reboot_info;
-
-#define MB_SUM_PREFIX		"SUM("
-#define MB_UPTIME_PREFIX	"UP("
-#define MB_UTC_PREFIX		"UTC("
-#define MB_FW_PREFIX		"FW("
-#define MB_HW_PREFIX		"HW("
-#define MB_HWS_PREFIX		"HWS("
-#define MB_BV_PREFIX		"BV("
-
-#define FW_STRING(strname)  .str[0] = avm_reboot_info.strname[0], .str[1] = avm_reboot_info.strname[1], .str_len = sizeof(avm_reboot_info.strname[0])
-static const struct _prepare_fw_info {
-	char *env_name;
-	const char *mb_name;  // mailbox-name
-	char *str[2];
-	unsigned int str_len;
-} prepare_fw_info[] = {
-	{ .env_name = "firmware_info",     .mb_name = MB_FW_PREFIX,  FW_STRING(fw_version)		},
-	{ .env_name = "HWRevision",        .mb_name = MB_HW_PREFIX,  FW_STRING(hw_version)		},
-	{ .env_name = "HWSubRevision",     .mb_name = MB_HWS_PREFIX, FW_STRING(hw_subversion)		},
-	{ .env_name = "bootloaderVersion", .mb_name = MB_BV_PREFIX,  FW_STRING(bootloaderVersion)	},
-};
 
 /**
  * \brief Deliver last reboot-status
  */
 enum _avm_reset_status avm_reset_status(void)
 {
-	enum _avm_reset_status status;
-
-	switch (avm_reboot_info.status) {
-	case RS_PANIC:
-	case RS_OOM:
-	case RS_OOPS:
-		status = RS_REBOOT;
-		break;
-	default:
-		status = avm_reboot_info.status;
-	}
-	return status;
+	return avm_reboot_info[AVM_REBOOT_INFO_CURRENT].reboot_status;
 }
 EXPORT_SYMBOL(avm_reset_status);
 
 enum _avm_reset_status avm_next_reset_status(void)
 {
-	return avm_reboot_info.next_reboot_status;
+	return avm_reboot_info[AVM_REBOOT_INFO_NEXT].reboot_status;
 }
 EXPORT_SYMBOL(avm_next_reset_status);
 
@@ -189,103 +154,127 @@ static struct _reboot_info reboot_info[] = {
 };
 // clang-format on
 
-/**
- */
-static void read_reboot_counters(char *txt)
+static int mailbox_get_value(const char *mbox, const char *mbkey,
+			     char *buf, size_t bufsiz)
 {
-	char *p;
-	unsigned int i, control, sum = 0;
-	unsigned int counter[ARRAY_SIZE(reboot_info)];
+	const char *s, *e;
+	size_t len;
 
-	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
-		counter[i] = 0;
-		if (reboot_info[i].shortprintouttext &&
-		    (p = strstr(txt, reboot_info[i].shortprintouttext))) {
-			p += strlen(reboot_info[i].shortprintouttext) +
-			     1; /*--- inklusive ( ---*/
-			sscanf(p, "%u", &counter[i]);
-			sum += counter[i];
-		}
+	if (!bufsiz)
+		return 0;
+
+	s = mbox;
+	while ((s = strstr(s, mbkey))) {
+		s += strlen(mbkey);
+		if (*s++ == '(')
+			break;
 	}
-	p = strstr(txt, MB_SUM_PREFIX);
-	if (p) {
-		p += sizeof(MB_SUM_PREFIX) - 1;
-		sscanf(p, "%u", &control);
-		if (control == sum) {
-			for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
-				reboot_info[i].reboot_count = counter[i];
-			}
-		}
-	}
+
+	if (!s)
+		return -ENOENT;
+
+	e = strnchr(s, bufsiz, ')');
+	len = e ? e-s : bufsiz-1;
+
+	strlcpy(buf, s, len+1);
+
+	return 0;
 }
 
 /**
- * zero-terminate dest on ')'
  */
-static void copy_info_string(char *dest, const char *src, unsigned int len)
+static void read_reboot_counters(const char *mbox)
 {
-	strlcpy(dest, src, len);
-	while (*dest) {
-		if (*dest == ')') {
-			*dest = 0;
-			return;
+	unsigned int i, control, sum = 0;
+	unsigned int counter[ARRAY_SIZE(reboot_info)];
+	char val[32];
+	int err;
+
+	for (i = 0; i < ARRAY_SIZE(reboot_info); i++) {
+		const char *mbkey;
+
+		counter[i] = 0;
+
+		mbkey = reboot_info[i].shortprintouttext;
+		if (!mbkey)
+			continue;
+
+		err = mailbox_get_value(mbox, mbkey, val, sizeof(val));
+		if (err)
+			continue;
+
+		sscanf(val, "%u", &counter[i]);
+		sum += counter[i];
+	}
+
+	err = mailbox_get_value(mbox, "SUM", val, sizeof(val));
+	if (!err) {
+		sscanf(val, "%u", &control);
+		if (control == sum) {
+			for (i = 0; i < ARRAY_SIZE(reboot_info); i++)
+				reboot_info[i].reboot_count = counter[i];
 		}
-		dest++;
 	}
 }
 
 /**
  * read uptime and fw-info from mailbox
  * format UP(<time_sec>)UTC(<time>)FW(<version>)HW(<version>)HWS(<subversion>)BV(<version>)
- * seperate to avm_reset_info-stringfields -> index=1
  */
-static void read_firmware_info(char *txt)
+static void mailbox_get_reboot_info(const char *mbox, struct avm_reboot_info *info)
 {
-	unsigned int i;
-	char *p;
+	char val[32];
+	int err;
 
-	p = strstr(txt, MB_UPTIME_PREFIX);
-	if (p) {
-		p += sizeof(MB_UPTIME_PREFIX) - 1;
-		sscanf(p, "%lu", &avm_reboot_info.uptime);
-	}
-	p = strstr(txt, MB_UTC_PREFIX);
-	if (p) {
-		p += sizeof(MB_UTC_PREFIX) - 1;
-		sscanf(p, "%lu", &avm_reboot_info.utc);
-	}
-	/*--- read out from mailbox: ---*/
-	for (i = 0; i < ARRAY_SIZE(prepare_fw_info); i++) {
-		const char *pmb = prepare_fw_info[i].mb_name;
+	info->fw.fwinfo_version = AVM_FWINFO_VERSION(3, 0);
+	info->fw.src = AVM_FWINFO_SOURCE_MAILBOX;
 
-		p = strstr(txt, pmb);
-		if (p) {
-			p += strlen(prepare_fw_info[i].mb_name);
-			copy_info_string(prepare_fw_info[i].str[1], p, prepare_fw_info[i].str_len);
-		}
-	}
+	err = mailbox_get_value(mbox, "UP", val, sizeof(val));
+	if (!err)
+		sscanf(val, "%lu", &info->tm.uptime);
+
+	err = mailbox_get_value(mbox, "UTC", val, sizeof(val));
+	if (!err)
+		sscanf(val, "%lld", (long long *)&info->tm.time);
+
+	err = mailbox_get_value(mbox, "FW", val, sizeof(val));
+	if (!err)
+		strlcpy(info->fw.fw_version, val, sizeof(info->fw.fw_version));
+
+	err = mailbox_get_value(mbox, "HW", val, sizeof(val));
+	if (!err)
+		strlcpy(info->fw.hw_revision, val, sizeof(info->fw.hw_revision));
+
+	err = mailbox_get_value(mbox, "HWS", val, sizeof(val));
+	if (!err)
+		strlcpy(info->fw.hw_subrevision, val, sizeof(info->fw.hw_subrevision));
 }
 
-/**
- * read out from prom_getenv() for inescapably future crash
- * seperate to avm_reset_info-stringfields -> index=0
- */
-static void prepare_firmware_info(void)
+static bool strempty(const char *str)
 {
-	unsigned int i;
+	return str[0] == 0;
+}
 
-	for (i = 0; (i < ARRAY_SIZE(prepare_fw_info)); i++) {
-		const char *p = prom_getenv(prepare_fw_info[i].env_name);
+static void fixup_fwinfo_from_mailbox(struct avm_reboot_info info[])
+{
+	struct avm_firmware_info *prev, *cur;
 
-		/*--- f**cking special case ---*/
-		if (strcmp(prepare_fw_info[i].mb_name, MB_FW_PREFIX) == 0) {
-			p = avm_fw_version();
-		}
+	prev = &info[AVM_REBOOT_INFO_CURRENT].fw;
+	cur  = &info[AVM_REBOOT_INFO_NEXT].fw;
 
-		if (p) {
-			strlcpy(prepare_fw_info[i].str[0], p, prepare_fw_info[i].str_len);
-		}
+	if (strempty(prev->fw_version)) {
+		prev->src = AVM_FWINFO_SOURCE_CURRENTFW;
+		strcpy(prev->fw_version, cur->fw_version);
 	}
+
+	if (strempty(prev->hw_revision))
+		strcpy(prev->hw_revision, cur->hw_revision);
+
+	if (strempty(prev->hw_subrevision))
+		strcpy(prev->hw_subrevision, cur->hw_subrevision);
+
+	if (strempty(prev->bootloader_version))
+		strcpy(prev->bootloader_version, cur->bootloader_version);
 }
 
 /**
@@ -334,49 +323,46 @@ static size_t write_reboot_counters_array(char *str, size_t size)
 		if (len >= size)
 			return len;
 	}
-	str[--len] = '\0'; /* Strip final space */
+	if (len)
+		str[--len] = '\0'; /* Strip final space */
 
 	return len;
 }
 
-/**
- */
-static unsigned long get_act_time(void)
-{
-	struct timeval now;
-
-	do_gettimeofday(&now);
-	return (unsigned long)(now.tv_sec);
-}
-
-static size_t write_reboot_counters(char *txt, int maxlen)
+void get_avm_firmware_uptime(struct avm_firmware_uptime *tm)
 {
 	struct timespec uptime;
+
+	get_monotonic_boottime(&uptime);
+
+	tm->uptime = uptime.tv_sec;
+	tm->time = ktime_get_real_seconds();
+}
+
+static size_t write_reboot_counters(char *mbox, int maxlen)
+{
+	struct avm_reboot_info *info;
 	unsigned int sum;
 	size_t len;
 
-	len = write_reboot_counters_array(txt, maxlen);
+	len = write_reboot_counters_array(mbox, maxlen);
 	if (len >= (size_t)maxlen)
 		return len;
 
 	sum = sum_reboot_counters();
 	if (sum)
-		len += snprintf(&txt[len], maxlen - len, "SUM(%u)", sum);
+		len += snprintf(&mbox[len], maxlen - len, "SUM(%u)", sum);
 
-	get_monotonic_boottime(&uptime);
-	len += snprintf(&txt[len], maxlen - len, "%s%lu)%s%lu)%s%s)%s%s)%s%s)%s%s)",
-			MB_UPTIME_PREFIX,
-			(unsigned long)uptime.tv_sec,
-			MB_UTC_PREFIX,
-			get_act_time(),
-			MB_FW_PREFIX,
-			avm_reboot_info.fw_version[0],
-			MB_HW_PREFIX,
-			avm_reboot_info.hw_version[0],
-			MB_HWS_PREFIX,
-			avm_reboot_info.hw_subversion[0],
-			MB_BV_PREFIX,
-			avm_reboot_info.bootloaderVersion[0]);
+	info = &avm_reboot_info[AVM_REBOOT_INFO_NEXT];
+	get_avm_firmware_uptime(&info->tm);
+
+	len += snprintf(&mbox[len], maxlen - len, "%s(%lu)%s(%lld)%s(%s)%s(%s)%s(%s)%s(%s)",
+			"UP",  info->tm.uptime,
+			"UTC", info->tm.time,
+			"FW",  info->fw.fw_version,
+			"HW",  info->fw.hw_revision,
+			"HWS", info->fw.hw_subrevision,
+			"BV",  info->fw.bootloader_version);
 
 	return len;
 }
@@ -395,16 +381,7 @@ static int get_fieldindex_by_status(enum _avm_reset_status status)
 	return -1;
 }
 
-/**
- */
-void avm_rebootcounter_reset(void)
-{
-	clear_reboot_counters();
-}
-
-/**
- */
-char *avm_rebootcounter_string(char *txt, unsigned int maxlen)
+static char *avm_rebootcounter_string(char *txt, unsigned int maxlen)
 {
 	unsigned int len, sum;
 
@@ -582,7 +559,7 @@ static void set_reboot_status(int nofix, enum _avm_reset_status status)
 		}
 	}
 
-	avm_reboot_info.next_reboot_status = status;
+	avm_reboot_info[AVM_REBOOT_INFO_NEXT].reboot_status = status;
 
 	/* Without a mailbox, that's all we can do */
 	if (!mailbox)
@@ -755,9 +732,11 @@ static __init int get_reboot_status(void)
 		len = reboot_info[i].matchlen;
 		BUG_ON(len > MAILBOX_SIZE - 1);
 		if (memcmp(Buffer, reboot_info[i].matchtext, len) == 0) {
-			read_firmware_info(&Buffer[len]);
+			mailbox_get_reboot_info(&Buffer[len],
+				&avm_reboot_info[AVM_REBOOT_INFO_CURRENT]);
+
 			read_reboot_counters(&Buffer[len]);
-#if defined(ATH_NO_NMI)
+#if defined(CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET)
 			/*--- workarround - should be a nmi/freezer  ---*/
 			if (reboot_info[i].status == RS_SHORTREBOOT) {
 				int idx = get_fieldindex_by_status(RS_NMIWATCHDOG);
@@ -778,14 +757,14 @@ static __init int get_reboot_status(void)
 					TFFS3_panic_dummy_log(txt);
 				}
 			}
-#endif /*--- #if defined(ATH_NO_NMI) ---*/
+#endif
 			if (reboot_info[i].status == RS_SHORTREBOOT) {
 				reboot_info[i].reboot_count++;
 			}
 			break;
 		}
 	}
-	avm_reboot_info.status = reboot_info[i].status;
+	avm_reboot_info[AVM_REBOOT_INFO_CURRENT].reboot_status = reboot_info[i].status;
 	pr_err("Reboot Status is: %s%s%s%s%s\n",
 	       reboot_info[i].printouttext,
 	       reboot_info[i].shortprintouttext ? "(" : "",
@@ -794,11 +773,13 @@ static __init int get_reboot_status(void)
 		       "",
 	       reboot_info[i].shortprintouttext ? ") " : " ",
 	       avm_rebootcounter_string(Buffer, sizeof(Buffer)));
-#if defined(ATH_NO_NMI)
+#if defined(CONFIG_TFFS_DUMMY_PANIC_LOG_AFTER_RESET)
 	write_c0_errorepc(0x0);
 #endif
 no_mailbox:
-	prepare_firmware_info();
+	avm_get_firmware_info(&avm_reboot_info[AVM_REBOOT_INFO_NEXT].fw,
+			AVM_FWINFO_VERSION(3, 0));
+	fixup_fwinfo_from_mailbox(avm_reboot_info);
 	set_reboot_status(1, RS_SHORTREBOOT);
 	register_die_notifier(&die_nb);
 	atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier);
@@ -811,29 +792,43 @@ fs_initcall(get_reboot_status);
 arch_initcall(get_reboot_status);
 #endif
 
-static struct proc_dir_entry *rebootprocdir;
-#define PROC_REBOOTDIR "avm/reboot"
-
-/**
- */
-static char *time_to_ascii(unsigned long local_time, char *buf, int len, char *prefix)
+void avm_get_firmware_info(struct avm_firmware_info *fwinfo, unsigned int fwinfo_version)
 {
-	static const char * const month[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
-					      "Aug", "Sep", "Oct", "Nov", "Dec" };
-	static const char * const day[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
-	struct rtc_time tm;
+	const char *s;
 
-	rtc_time_to_tm(local_time, &tm);
-	snprintf(buf, len, "%s %s %02d %02d:%02d:%02d %02d UTC %s",
-		 day[tm.tm_wday], month[tm.tm_mon],
-		 tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900, prefix);
-	return buf;
+	fwinfo->fwinfo_version = fwinfo_version;
+	fwinfo->src = AVM_FWINFO_SOURCE_CURRENTFW;
+
+	if (fwinfo_version < AVM_FWINFO_VERSION(2, 1))
+		return;
+
+	s = avm_fw_version();
+	if (!s)
+		s = prom_getenv("firmware_info");
+	if (!s)
+		s = "";
+	strlcpy(fwinfo->fw_version, s, sizeof(fwinfo->fw_version));
+
+	s = prom_getenv("HWRevision");
+	if (!s)
+		s = "?";
+	strlcpy(fwinfo->hw_revision, s, sizeof(fwinfo->hw_revision));
+
+	s = prom_getenv("HWSubRevision");
+	if (!s)
+		s = "0";
+	strlcpy(fwinfo->hw_subrevision, s, sizeof(fwinfo->hw_subrevision));
+
+	s = prom_getenv("bootloaderVersion");
+	if (!s)
+		s = "0";
+	strlcpy(fwinfo->bootloader_version, s, sizeof(fwinfo->bootloader_version));
 }
 
 /**
  * maxsize of buf: 14 + 10 + 2 + 2 + 2  = 30
  */
-static char *human_readable_time(char *buf, unsigned long buf_size, unsigned long time)
+static char *human_readable_time(unsigned long time, char *buf, unsigned long buf_size)
 {
 	unsigned long seconds, minutes, hours, days;
 
@@ -848,41 +843,93 @@ static char *human_readable_time(char *buf, unsigned long buf_size, unsigned lon
 	return buf;
 }
 
-#define HEADER_FORMAT_A	"UPTIME: %lu\n"
-
-#define HEADER_FORMAT_B	"(%s - panic on %s)\n"
-
-#define HEADER_FORMAT_C "%s %s\n"\
-			"HW: %s.%s\n"\
-			"FW: %s%s\n"\
-			"Bootloader: %s\n"\
-			"PANIC LOG VERSION 3.0\n"
-
-#define HEADER_FORMAT       HEADER_FORMAT_A""HEADER_FORMAT_B""HEADER_FORMAT_C
-
-#define avm_reboot_info_str(a) (avm_reboot_info.a[1][0] ?  avm_reboot_info.a[1] : avm_reboot_info.a[0])
-#define avm_reboot_info_fwversion_from_mailbox() (avm_reboot_info.fw_version[1][0] ?  1 : 0)
-
-/**
- */
-static void proc_reboot_info(struct seq_file *seq, void *priv __maybe_unused)
+size_t format_paniclog_fwinfo_header(const struct avm_reboot_info *info,
+				     char *buf, size_t bufsiz)
 {
-	char reboot_txt[128], *reboot_post_txt = "";
-	char huptime[128];
-	char htime[32];
+	const struct avm_firmware_info *fwinfo = &info->fw;
+	char fwinfo_version_str[12];
+	size_t len = 0;
 
-	avm_rebootcounter_string(reboot_txt, sizeof(reboot_txt));
-	if (reboot_txt[0]) {
-		reboot_post_txt = "(since last regular reboot/power-cut)";
+	if (!bufsiz)
+		return 0;
+
+	if (!fwinfo->fwinfo_version) {
+		buf[0] = 0;
+		return 0;
 	}
-	seq_printf(seq, HEADER_FORMAT, avm_reboot_info.uptime,
-		   human_readable_time(huptime, sizeof(huptime), (unsigned long)avm_reboot_info.uptime),
-		   time_to_ascii(avm_reboot_info.utc, htime, sizeof(htime), ""),
-		   reboot_txt, reboot_post_txt,
-		   avm_reboot_info_str(hw_version), avm_reboot_info_str(hw_subversion),
-		   avm_reboot_info_str(fw_version),
-		   avm_reboot_info_fwversion_from_mailbox() ? "" : " (not from mailbox)",
-		   avm_reboot_info_str(bootloaderVersion));
+
+	if (info->tm.uptime) {
+		char htime[32], huptime[128];
+
+		len += scnprintf(buf, bufsiz, "UPTIME: %lu\n",
+				info->tm.uptime);
+
+		human_readable_time(info->tm.uptime, huptime, sizeof(huptime));
+		time_to_ascii(info->tm.time, htime, sizeof(htime));
+
+		len += scnprintf(&buf[len], bufsiz - len,
+				 "(%s - panic on %s)\n", huptime, htime);
+	} else {
+		len += scnprintf(buf, bufsiz, "UPTIME: %lu\n", 0UL);
+	}
+
+	if (fwinfo->fwinfo_version >= AVM_FWINFO_VERSION(2, 1)) {
+		const char *fw_version_note = "";
+		char reboot_counter_str[128] = "";
+
+		avm_rebootcounter_string(reboot_counter_str, sizeof(reboot_counter_str));
+		if (!strempty(reboot_counter_str))
+			len += scnprintf(&buf[len], bufsiz - len,
+					"%s %s\n",
+					reboot_counter_str,
+					"(since last regular reboot/power-cut)");
+
+		if (fwinfo->fwinfo_version >= AVM_FWINFO_VERSION(3, 0) &&
+		    fwinfo->src == AVM_FWINFO_SOURCE_CURRENTFW)
+			fw_version_note = " (not from mailbox)";
+
+		len += scnprintf(&buf[len], bufsiz - len,
+				"HW: %s.%s\n"
+				"FW: %s%s\n"
+				"Bootloader: %s\n",
+				 fwinfo->hw_revision, fwinfo->hw_subrevision,
+				 fwinfo->fw_version, fw_version_note,
+				 fwinfo->bootloader_version);
+	}
+
+	snprintf(fwinfo_version_str, sizeof(fwinfo_version_str), "%u.%u",
+			fwinfo->fwinfo_version >> 8,
+			fwinfo->fwinfo_version & 0xff);
+	len += scnprintf(&buf[len], bufsiz - len, "PANIC LOG VERSION %s\n",
+			fwinfo_version_str);
+
+	return len;
+}
+
+static struct proc_dir_entry *rebootprocdir;
+#define PROC_REBOOTDIR "avm/reboot"
+
+static void proc_reboot_info_read(struct seq_file *seq, void *priv)
+{
+	const struct avm_reboot_info *info;
+	char buf[AVM_REBOOT_INFO_SIZE];
+
+	info = &avm_reboot_info[AVM_REBOOT_INFO_CURRENT];
+
+	format_paniclog_fwinfo_header(info, buf, sizeof(buf));
+	seq_puts(seq, buf);
+}
+
+static int proc_reboot_info_write(char *buf, void *priv)
+{
+	if (strstr(buf, "clear_rebootcounter")) {
+		clear_reboot_counters();
+	} else {
+		pr_err("/proc/avm/reboot/info: invalid input (\"clear_rebootcounter\" resets counters)\n");
+		return -EINVAL;
+	}
+
+	return 0;
 }
 
 /**
@@ -893,9 +940,7 @@ static __init int proc_reboot_status(void)
 	if (rebootprocdir == NULL) {
 		return 0;
 	}
-	return add_simple_proc_file("avm/reboot/info", NULL, proc_reboot_info,
-				    NULL);
+	return add_simple_proc_file("avm/reboot/info",
+		proc_reboot_info_write, proc_reboot_info_read, NULL);
 }
 late_initcall(proc_reboot_status);
-
-/* vim: set ts=4 sw=4 noet: */

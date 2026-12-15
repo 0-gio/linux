@@ -21,9 +21,7 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
-#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-#endif
 
 static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb,
@@ -364,10 +362,8 @@ out:
 /* called with rcu_read_lock */
 void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, bool unicast)
 {
-#ifdef CONFIG_AVM_PA
 	/* FIXME: Try to accelerate */
 	avm_pa_do_not_accelerate(skb);
-#endif
 	br_flood(br, skb, NULL, __br_deliver, unicast, false);
 }
 EXPORT_SYMBOL_GPL(br_deliver);
@@ -376,10 +372,8 @@ EXPORT_SYMBOL_GPL(br_deliver);
 void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
 		      struct sk_buff *skb2, bool unicast)
 {
-#ifdef CONFIG_AVM_PA
 	/* FIXME: Try to accelerate */
 	avm_pa_do_not_accelerate(skb);
-#endif
 	if (br_flood_rl(br, skb, skb->dev))
 		br_flood(br, skb, skb2, __br_forward, unicast, true);
 	else if (!skb2)

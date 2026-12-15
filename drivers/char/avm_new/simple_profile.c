@@ -10,6 +10,10 @@
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <linux/mm.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/task_stack.h>
+#endif
 #include <linux/interrupt.h>
 #include <linux/skbuff.h>
 #ifdef CONFIG_MIPS
@@ -104,7 +108,7 @@ static inline unsigned int lavm_simple_profiling_incpos(
 		curr_param->lr = KSTK_RA(current);
 		curr_param->pc = KSTK_EIP(current);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(curr_param->comm, current->comm,
+		memcpy(curr_param->comm, current->comm,
 			sizeof(curr_param->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	}
@@ -150,7 +154,7 @@ void __avm_simple_profiling_irq_disabled(unsigned long epc, unsigned long ra,
 	data->type = mode & 0x1 ? avm_profile_data_type_irq_disable_begin : avm_profile_data_type_irq_disable_end;
 	data->id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-	strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+	memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	data->cpu_id = cpu_id;
 	data->core_id = cpu_nr_to_tc_and_core[cpu_id].core;
@@ -192,7 +196,7 @@ void __avm_simple_profiling_irqcontext(unsigned long epc,
 	data = profiling_data(pos);
 	data->id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-	strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+	memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 	data->type = avm_profile_data_type_code_address_info;
 	data->cpu_id = cpu_id;
@@ -337,7 +341,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 	case avm_profile_data_type_sched:
 		id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(data->comm, curr_param.comm, sizeof(data->comm));
+		memcpy(data->comm, curr_param.comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		lr = (unsigned int)curr_param.lr;
 		addr = (unsigned int)curr_param.pc;
@@ -351,7 +355,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 			lr = (unsigned int)KSTK_RA(tsk);
 			id = task_pid_nr(tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-			strncpy(data->comm, tsk->comm, sizeof(data->comm));
+			memcpy(data->comm, tsk->comm, sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 		}
 		break;
@@ -360,7 +364,7 @@ void __avm_simple_profiling_log(enum _avm_profile_data_type type,
 			/*--- if no reserved id used - remark with pid ---*/
 			id = curr_param.pid & 0xFFFF;
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-			strncpy(data->comm, curr_param.comm,
+			memcpy(data->comm, curr_param.comm,
 				sizeof(data->comm));
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
 			lr = (unsigned int)curr_param.lr;
@@ -429,7 +433,7 @@ void __avm_simple_profiling_code_from_other_context(unsigned long pc, unsigned l
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(data->comm, curr_tsk->comm, sizeof(data->comm));
+		memcpy(data->comm, curr_tsk->comm, sizeof(data->comm));
 	} else {
 		data->comm[0] = 0;
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
@@ -472,7 +476,7 @@ void __avm_simple_profiling_backtrace_from_other_context(unsigned long pc, unsig
 	if (curr_tsk) {
 		id = task_pid_nr(curr_tsk);
 #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED)
-		strncpy(data->comm, curr_tsk->comm, sizeof(data->comm));
+		memcpy(data->comm, curr_tsk->comm, sizeof(data->comm));
 	} else {
 		data->comm[0] = 0;
 #endif /*--- #if defined(AVM_PROFILE_CURRENT_COMM_INCLUDED) ---*/
@@ -598,7 +602,11 @@ unsigned long timediff_msec(unsigned int count)
 
 /**
  */
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 static void profilestatus_timerfunction(unsigned long context)
+#else
+static void profilestatus_timerfunction(struct timer_list *timer)
+#endif
 {
 	if (profilestatus_ena) {
 		if (simple_profiling.enabled == 0) {
@@ -683,9 +691,11 @@ int avm_simple_profiling_enable(enum _simple_profile_enable_mode on,
 		pr_info("[simple-profiling]profiler on %u free entries %s\n",
 			simple_profiling.len,
 			simple_profiling.enabled == 2 ? "(wrap-mode)" : "");
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 		profilestatus_timer.data = 0;
 
 		profilestatus_timer.function = profilestatus_timerfunction;
+#endif
 		profilestatus_timer.expires = jiffies + HZ;
 		profilestatus_ena = 1;
 		add_timer(&profilestatus_timer);
@@ -779,7 +789,11 @@ int avm_simple_profiling_init(void)
 	atomic_set(&simple_profiling.busy, 0);
 	gCycle_per_usec = avm_get_cyclefreq() / (1000 * 1000);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 15, 0)
 	init_timer(&profilestatus_timer);
+#else
+	timer_setup(&profilestatus_timer, profilestatus_timerfunction, 0);
+#endif
 	/*--- pr_info("[simple-profiling] %u entries %u min\n", simple_profiling.len, CONFIG_AVM_PROFILING_TRACE_MODE); ---*/
 	return 0;
 }

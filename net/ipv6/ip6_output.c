@@ -57,9 +57,7 @@
 #include <linux/mroute6.h>
 #include <net/l3mdev.h>
 
-#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-#endif
 
 static int ip6_finish_output2(struct net *net, struct sock *sk, struct sk_buff *skb)
 {
@@ -337,9 +335,7 @@ static inline int ip6_forward_finish(struct net *net, struct sock *sk,
 				     struct sk_buff *skb)
 {
 	skb_sender_cpu_clear(skb);
-#ifdef CONFIG_AVM_PA
 	avm_pa_mark_routed(skb);
-#endif
 	return dst_output(net, sk, skb);
 }
 

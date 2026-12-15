@@ -24,11 +24,13 @@ wil6210-y += p2p.o
 wil6210-y += wil_platform_ipq.o
 wil6210-y += ftm.o
 wil6210-y += umac.o
+wil6210-y += config.o
 
 # for tracing framework to find trace.h
 CFLAGS_trace.o := -I$(src)
 
 subdir-ccflags-y += -D__CHECK_ENDIAN__
+subdir-ccflags-y += -Werror
 
 # NSS Support
 ifeq (y, $(CONFIG_WIL6210_NSS_SUPPORT))

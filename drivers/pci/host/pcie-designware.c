@@ -75,23 +75,16 @@
 #define PCIE_PHY_DEBUG_R1		(PLR_OFFSET + 0x2c)
 #define PCIE_PHY_DEBUG_R1_LINK_UP	0x00000010
 
-#define PCIE_ATU_CR1_OUTBOUND_6_GEN3			0xC00
-#define PCIE_ATU_CR2_OUTBOUND_6_GEN3			0xC04
-#define PCIE_ATU_LOWER_BASE_OUTBOUND_6_GEN3		0xC08
-#define PCIE_ATU_UPPER_BASE_OUTBOUND_6_GEN3		0xC0C
-#define PCIE_ATU_LIMIT_OUTBOUND_6_GEN3			0xC10
-#define PCIE_ATU_LOWER_TARGET_OUTBOUND_6_GEN3		0xC14
-#define PCIE_ATU_UPPER_TARGET_OUTBOUND_6_GEN3		0xC18
+#define PCIE_IATU_BASE(n)	(n * 0x200)
 
-#define PCIE_ATU_CR1_OUTBOUND_7_GEN3			0xE00
-#define PCIE_ATU_CR2_OUTBOUND_7_GEN3			0xE04
-#define PCIE_ATU_LOWER_BASE_OUTBOUND_7_GEN3		0xE08
-#define PCIE_ATU_UPPER_BASE_OUTBOUND_7_GEN3		0xE0C
-#define PCIE_ATU_LIMIT_OUTBOUND_7_GEN3			0xE10
-#define PCIE_ATU_LOWER_TARGET_OUTBOUND_7_GEN3		0xE14
-#define PCIE_ATU_UPPER_TARGET_OUTBOUND_7_GEN3		0xE18
+#define PCIE_IATU_CTRL1(n)	(PCIE_IATU_BASE(n) + 0x00)
+#define PCIE_IATU_CTRL2(n)	(PCIE_IATU_BASE(n) + 0x04)
+#define PCIE_IATU_LBAR(n)	(PCIE_IATU_BASE(n) + 0x08)
+#define PCIE_IATU_UBAR(n)	(PCIE_IATU_BASE(n) + 0x0c)
+#define PCIE_IATU_LAR(n)	(PCIE_IATU_BASE(n) + 0x10)
+#define PCIE_IATU_LTAR(n)	(PCIE_IATU_BASE(n) + 0x14)
+#define PCIE_IATU_UTAR(n)	(PCIE_IATU_BASE(n) + 0x18)
 
-#
 static struct pci_ops dw_pcie_ops;
 
 int dw_pcie_cfg_read(void __iomem *addr, int size, u32 *val)
@@ -175,20 +168,23 @@ static void dw_pcie_prog_outbound_atu(struct pcie_port *pp, int index,
 		int type, u64 cpu_addr, u64 pci_addr, u32 size)
 {
 	if (pp->is_gen3) {
-		dw_pcie_writel_rc_gen3(pp, 0x4, PCIE_ATU_CR1_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x90000000, PCIE_ATU_CR2_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_LOWER_BASE_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_UPPER_BASE_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x00107FFFF, PCIE_ATU_LIMIT_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_LOWER_TARGET_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_UPPER_TARGET_OUTBOUND_6_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x5, PCIE_ATU_CR1_OUTBOUND_7_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x90000000, PCIE_ATU_CR2_OUTBOUND_7_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x200000, PCIE_ATU_LOWER_BASE_OUTBOUND_7_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_UPPER_BASE_OUTBOUND_7_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x7FFFFF, PCIE_ATU_LIMIT_OUTBOUND_7_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_LOWER_TARGET_OUTBOUND_7_GEN3);
-		dw_pcie_writel_rc_gen3(pp, 0x0, PCIE_ATU_UPPER_TARGET_OUTBOUND_7_GEN3);
+		dw_pcie_writel_rc_gen3(pp, 0, PCIE_IATU_CTRL2(index));
+		wmb();
+		dw_pcie_writel_rc_gen3(pp, type, PCIE_IATU_CTRL1(index));
+		dw_pcie_writel_rc_gen3(pp, lower_32_bits(cpu_addr),
+					PCIE_IATU_LBAR(index));
+		dw_pcie_writel_rc_gen3(pp, upper_32_bits(cpu_addr),
+					PCIE_IATU_UBAR(index));
+		dw_pcie_writel_rc_gen3(pp, lower_32_bits(cpu_addr + size - 1),
+					PCIE_IATU_LAR(index));
+		dw_pcie_writel_rc_gen3(pp, lower_32_bits(pci_addr),
+					PCIE_IATU_LTAR(index));
+		dw_pcie_writel_rc_gen3(pp, upper_32_bits(pci_addr),
+					PCIE_IATU_UTAR(index));
+		wmb();
+		dw_pcie_writel_rc_gen3(pp, BIT(31), PCIE_IATU_CTRL2(index));
+		wmb();
+
 	} else {
 		dw_pcie_writel_rc(pp, PCIE_ATU_REGION_OUTBOUND | index,
 				PCIE_ATU_VIEWPORT);
@@ -504,7 +500,7 @@ int qgic_setup_msi_irqs(struct pci_dev *dev, int nvec, int type)
 	 *          Warn if we ever use this.
 	 *          Otherwise wait for mainline patches.
 	 */
-	WARN_ONCE(true, "This code is broken. Fix it!\n");
+	pr_warn("This code is broken for non consecutive irq numbers!\n");
 	list_for_each_entry(entry, &dev->dev.msi_list, list) {
 		entry->nvec_used = nvec;
 		entry->msi_attrib.multiple = order_base_2(nvec);
@@ -580,15 +576,22 @@ static struct msi_controller dw_pcie_msi_chip = {
 
 int dw_pcie_wait_for_link(struct pcie_port *pp)
 {
-	int retries;
+	int retries, max_link_retries;
+
+	if(pp->link_retries_count != 0)
+		max_link_retries = pp->link_retries_count;
+	else
+		max_link_retries = LINK_WAIT_MAX_RETRIES;
 
 	/* check if the link is up or not */
-	for (retries = 0; retries < LINK_WAIT_MAX_RETRIES; retries++) {
+	for (retries = 0; retries < max_link_retries; retries++) {
 		if (dw_pcie_link_up(pp)) {
 			dev_info(pp->dev, "link up\n");
 			return 0;
 		}
 		usleep_range(LINK_WAIT_USLEEP_MIN, LINK_WAIT_USLEEP_MAX);
+		if(pp->use_delay)
+			mdelay(10000);
 	}
 
 	dev_err(pp->dev, "phy link never came up\n");
@@ -632,15 +635,17 @@ int dw_pcie_host_init(struct pcie_port *pp)
 
 	cfg_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "config");
 	if (cfg_res) {
-		pp->cfg0_size = resource_size(cfg_res)/2;
-		pp->cfg1_size = resource_size(cfg_res)/2;
+		pp->cfg0_size = resource_size(cfg_res);
 		pp->cfg0_base = cfg_res->start;
-		pp->cfg1_base = cfg_res->start + pp->cfg0_size;
 	} else if (!pp->va_cfg0_base) {
 		dev_err(pp->dev, "missing *config* reg space\n");
 	}
 
 	ret = of_pci_get_host_bridge_resources(np, 0, 0xff, &res, &pp->io_base);
+	if (ret)
+		return ret;
+
+	ret = devm_request_pci_bus_resources(pp->dev, &res);
 	if (ret)
 		return ret;
 
@@ -652,7 +657,7 @@ int dw_pcie_host_init(struct pcie_port *pp)
 			pp->io->name = "I/O";
 			pp->io_size = resource_size(pp->io);
 			pp->io_bus_addr = pp->io->start - win->offset;
-			ret = pci_remap_iospace(pp->io, pp->io_base);
+			ret = devm_pci_remap_iospace(pp->dev, pp->io, pp->io_base);
 			if (ret) {
 				dev_warn(pp->dev, "error %d: failed to map resource %pR\n",
 					 ret, pp->io);
@@ -667,10 +672,8 @@ int dw_pcie_host_init(struct pcie_port *pp)
 			break;
 		case 0:
 			pp->cfg = win->res;
-			pp->cfg0_size = resource_size(pp->cfg)/2;
-			pp->cfg1_size = resource_size(pp->cfg)/2;
+			pp->cfg0_size = resource_size(pp->cfg);
 			pp->cfg0_base = pp->cfg->start;
-			pp->cfg1_base = pp->cfg->start + pp->cfg0_size;
 			break;
 		case IORESOURCE_BUS:
 			pp->busn = win->res;
@@ -696,15 +699,6 @@ int dw_pcie_host_init(struct pcie_port *pp)
 						pp->cfg0_size);
 		if (!pp->va_cfg0_base) {
 			dev_err(pp->dev, "error with ioremap in function\n");
-			return -ENOMEM;
-		}
-	}
-
-	if (!pp->va_cfg1_base) {
-		pp->va_cfg1_base = devm_ioremap(pp->dev, pp->cfg1_base,
-						pp->cfg1_size);
-		if (!pp->va_cfg1_base) {
-			dev_err(pp->dev, "error with ioremap\n");
 			return -ENOMEM;
 		}
 	}
@@ -808,6 +802,7 @@ int dw_pcie_host_init_pm(struct pcie_port *pp)
 	val |= PORT_LOGIC_SPEED_CHANGE;
 	dw_pcie_wr_own_conf(pp, PCIE_LINK_WIDTH_SPEED_CONTROL, 4, val);
 
+	pp->root_bus_nr = pp->busn->start;
 	if (IS_ENABLED(CONFIG_PCI_MSI)) {
 		bus = pci_scan_root_bus_msi(pp->dev, pp->root_bus_nr,
 					    &dw_pcie_ops, pp, &res,
@@ -852,16 +847,13 @@ static int dw_pcie_rd_other_conf(struct pcie_port *pp, struct pci_bus *bus,
 	busdev = PCIE_ATU_BUS(bus->number) | PCIE_ATU_DEV(PCI_SLOT(devfn)) |
 		 PCIE_ATU_FUNC(PCI_FUNC(devfn));
 
+	cpu_addr = pp->cfg0_base;
+	cfg_size = pp->cfg0_size;
+	va_cfg_base = pp->va_cfg0_base;
 	if (bus->parent->number == pp->root_bus_nr) {
 		type = PCIE_ATU_TYPE_CFG0;
-		cpu_addr = pp->cfg0_base;
-		cfg_size = pp->cfg0_size;
-		va_cfg_base = pp->va_cfg0_base;
 	} else {
 		type = PCIE_ATU_TYPE_CFG1;
-		cpu_addr = pp->cfg1_base;
-		cfg_size = pp->cfg1_size;
-		va_cfg_base = pp->va_cfg1_base;
 	}
 
 	dw_pcie_prog_outbound_atu(pp, PCIE_ATU_REGION_INDEX0,
@@ -886,16 +878,13 @@ static int dw_pcie_wr_other_conf(struct pcie_port *pp, struct pci_bus *bus,
 	busdev = PCIE_ATU_BUS(bus->number) | PCIE_ATU_DEV(PCI_SLOT(devfn)) |
 		 PCIE_ATU_FUNC(PCI_FUNC(devfn));
 
+	cpu_addr = pp->cfg0_base;
+	cfg_size = pp->cfg0_size;
+	va_cfg_base = pp->va_cfg0_base;
 	if (bus->parent->number == pp->root_bus_nr) {
 		type = PCIE_ATU_TYPE_CFG0;
-		cpu_addr = pp->cfg0_base;
-		cfg_size = pp->cfg0_size;
-		va_cfg_base = pp->va_cfg0_base;
 	} else {
 		type = PCIE_ATU_TYPE_CFG1;
-		cpu_addr = pp->cfg1_base;
-		cfg_size = pp->cfg1_size;
-		va_cfg_base = pp->va_cfg1_base;
 	}
 
 	dw_pcie_prog_outbound_atu(pp, PCIE_ATU_REGION_INDEX0,

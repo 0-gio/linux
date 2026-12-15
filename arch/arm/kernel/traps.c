@@ -43,12 +43,11 @@
 
 #include <trace/events/exception.h>
 
-#if defined(CONFIG_AVM_FASTIRQ)
-int in_avm_wdt_handling(void);
-void avm_die_panic_handling(const char *str, struct pt_regs *regs);
-
 void avm_die(void);
 
+#include <asm/avm_enh/avm_crash_handling.h>
+
+#if defined(CONFIG_AVM_FASTIRQ)
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
@@ -286,15 +285,15 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 		pr_emerg("Internal error: %s: %x [#%d]" S_PREEMPT S_SMP S_ISA "\n",
 			str, err, ++die_counter);
 
-#if defined(CONFIG_AVM_FASTIRQ)
-		printk( KERN_ERR "FIQ watchdog handling, master CPU calls die notifier ...\n" );
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+		if (avm_is_rte_crash_handling_enabled())
+			pr_err("FIQ watchdog handling, master CPU calls die notifier ...\n");
+
 		/* trap and error numbers are mostly meaningless on ARM */
 		ret = notify_die(DIE_OOPS, str, regs, err, (tsk ? tsk->thread.trap_no : 0), SIGSEGV);
 
 		_BUILD_AVM_CONTEXT_FUNC(spin_unlock(&avm_recursive_die_lock));
 	} else {
-		printk( KERN_ERR "FIQ watchdog handling: recursion in __die ...\n" );
+		pr_err("FIQ watchdog handling: recursion in %s...\n", __func__);
 		ret = NOTIFY_STOP;
 	}
 
@@ -318,7 +317,6 @@ static int __die(const char *str, int err, struct pt_regs *regs)
 	return 0;
 }
 
-#if !defined(CONFIG_AVM_FASTIRQ)
 static arch_spinlock_t die_lock = __ARCH_SPIN_LOCK_UNLOCKED;
 static int die_owner = -1;
 static unsigned int die_nest_count;
@@ -348,9 +346,9 @@ static unsigned long oops_begin(void)
 
 static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 {
-    struct task_struct *tsk = current;
+	struct task_struct *tsk = current;
 #if defined(CONFIG_AVM_FASTIRQ)
-    tsk = current_thread_info_depend_on_context(regs)->task;
+	tsk = current_thread_info_depend_on_context(regs)->task;
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	if (regs && kexec_should_crash(tsk))
 		crash_kexec(regs);
@@ -366,10 +364,10 @@ static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 	oops_exit();
 
 #if defined(CONFIG_AVM_FASTIRQ)
-	if(panic_oops_on_fiq) {
+	if (avm_is_rte_crash_handling_enabled() && panic_oops_on_fiq)
 		panic("Fatal exception in fastirq");
-	}
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	if (in_interrupt())
 		panic("Fatal exception in interrupt");
 	if (panic_on_oops)
@@ -377,68 +375,63 @@ static void oops_end(unsigned long flags, struct pt_regs *regs, int signr)
 	if (signr)
 		do_exit(signr);
 }
-#endif
 
 /*
  * This function is protected against re-entrancy.
  */
 void die(const char *str, struct pt_regs *regs, int err)
 {
+	int sig = SIGSEGV;
+	unsigned long flags;
+	enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-	if( !in_avm_wdt_handling() ) {
-#ifdef CONFIG_AVM_DEBUG
-		printk_avm_console_bend(0);
+	if (avm_is_rte_crash_handling_enabled()) {
+		if (!in_avm_wdt_handling()) {
+#ifdef CONFIG_AVM_ENHANCED
+			printk_avm_console_bend(0);
 #endif
-		printk( KERN_INFO "Generic die() handling triggers AVM WD ...\n" );
-		avm_die_panic_handling(str, regs);
-	}
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-	{
-		enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
-#if !defined(CONFIG_AVM_FASTIRQ)
-		unsigned long flags = oops_begin();
-		int sig = SIGSEGV;
-#else
-		int sig = SIGSEGV;
+			pr_info("Generic die() handling triggers AVM WD ...\n");
+			avm_die_panic_handling(str, regs);
+
+			return; /* unreachable */
+		}
 
 		tracing_off();
 		/* Kernel Integritaet nicht mehr vertrauenswürdig */
 		debug_locks_off();
 
 		bust_spinlocks(1);
-#endif
-		if (!user_mode(regs))
-			bug_type = report_bug(regs->ARM_pc, regs);
-		if (bug_type != BUG_TRAP_TYPE_NONE)
-			str = "Oops - BUG";
-
-		if (__die(str, err, regs))
-			sig = 0;
-#if !defined(CONFIG_AVM_FASTIRQ)
-		oops_end(flags, regs, sig);
-#else
-		if( in_avm_wdt_handling() ) {
-			avm_die();
-			return;
-		}
-#endif
+	} else {
+		flags = oops_begin();
 	}
+
+	if (!user_mode(regs))
+		bug_type = report_bug(regs->ARM_pc, regs);
+	if (bug_type != BUG_TRAP_TYPE_NONE)
+		str = "Oops - BUG";
+
+	if (__die(str, err, regs))
+		sig = 0;
+
+	if (avm_is_rte_crash_handling_enabled())
+		avm_die();
+	else
+		oops_end(flags, regs, sig);
 }
 
 void arm_notify_die(const char *str, struct pt_regs *regs,
 		struct siginfo *info, unsigned long err, unsigned long trap)
 {
 	if (user_mode(regs)) {
-	struct task_struct *tsk = current;
+		struct task_struct *tsk = current;
 #if defined(CONFIG_AVM_FASTIRQ)
-	tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+		tsk = current_thread_info_depend_on_context(regs)->task;
+#endif
 		tsk->thread.error_code = err;
 		tsk->thread.trap_no = trap;
 
 		force_sig_info(info->si_signo, info, tsk);
-	} else {		
+	} else {
 		die(str, regs, err);
 	}
 }

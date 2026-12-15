@@ -20,7 +20,7 @@
 
 struct fab_scaling_info {
 	struct clk *clk;
-	u32 idle_freq;
+	unsigned int idle_freq;
 };
 
 /**

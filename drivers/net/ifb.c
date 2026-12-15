@@ -37,10 +37,6 @@
 #include <net/pkt_sched.h>
 #include <net/net_namespace.h>
 
-#if IS_ENABLED(CONFIG_AVM_PA)
-#include <avm/pa/avm_pa.h>
-#endif
-
 #define TX_Q_LIMIT    32
 struct ifb_q_private {
 	struct net_device	*dev;
@@ -109,11 +105,7 @@ static void ifb_ri_tasklet(unsigned long _txp)
 			dev_queue_xmit(skb);
 		} else if (from & AT_INGRESS) {
 			skb_pull(skb, skb->mac_len);
-#if IS_ENABLED(CONFIG_AVM_PA)
-			AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
-			if (avm_pa_dev_pid_receive(AVM_PA_DEVINFO(txp->dev), skb) != AVM_PA_RX_STOLEN)
-#endif
-				netif_receive_skb(skb);
+			netif_receive_skb(skb);
 		} else
 			BUG();
 	}
@@ -136,6 +128,31 @@ resched:
 	}
 
 }
+
+void ifb_update_offload_stats(struct net_device *dev, struct pcpu_sw_netstats *offload_stats)
+{
+	struct ifb_dev_private *dp;
+	struct ifb_q_private *txp;
+
+	if (!dev || !offload_stats) {
+		return;
+	}
+
+	if (!(dev->priv_flags_ext & IFF_EXT_IFB)) {
+		return;
+	}
+
+	dp = netdev_priv(dev);
+	txp = dp->tx_private;
+
+	u64_stats_update_begin(&txp->rsync);
+	txp->rx_packets += offload_stats->rx_packets;
+	txp->rx_bytes += offload_stats->rx_bytes;
+	txp->tx_packets += offload_stats->tx_packets;
+	txp->tx_bytes += offload_stats->tx_bytes;
+	u64_stats_update_end(&txp->rsync);
+}
+EXPORT_SYMBOL(ifb_update_offload_stats);
 
 static struct rtnl_link_stats64 *ifb_stats64(struct net_device *dev,
 					     struct rtnl_link_stats64 *stats)
@@ -238,6 +255,7 @@ static void ifb_setup(struct net_device *dev)
 	dev->flags |= IFF_NOARP;
 	dev->flags &= ~IFF_MULTICAST;
 	dev->priv_flags &= ~IFF_TX_SKB_SHARING;
+	dev->priv_flags_ext |= IFF_EXT_IFB;	/* Mark the device as an IFB device. */
 	netif_keep_dst(dev);
 	eth_hw_addr_random(dev);
 	dev->destructor = ifb_dev_free;
@@ -310,61 +328,6 @@ static int numifbs = 2;
 module_param(numifbs, int, 0);
 MODULE_PARM_DESC(numifbs, "Number of ifb devices");
 
-
-#if IS_ENABLED(CONFIG_AVM_PA)
-static void ifb_dev_transmit(void *arg, struct sk_buff *skb)
-{
-	int rc;
-	struct net_device *dev_ifb = (struct net_device *) arg;
-	struct net_device *orig_dev;
-
-	orig_dev = __dev_get_by_index(dev_net(dev_ifb), skb->skb_iif);
-	if (unlikely(!orig_dev)) {
-		printk(KERN_ERR "ifb_dev_transmit(%s) orig_dev not found\n",
-				 ((struct net_device *)arg)->name);
-		kfree_skb(skb);
-		return;
-	}
-	/* Clear pkt_info so that avm_pa can create one more session after
-	 * going through ifb_xmit() */
-	skb->dev = dev_ifb;
-	/* avm_pa already performs a push for certain ingress framing types */
-	if (skb_mac_header(skb) != skb->data)
-		skb_push(skb, orig_dev->hard_header_len);
-	skb->pkt_type = PACKET_HOST;
-	rc = dev_queue_xmit(skb);
-	if (rc != 0 && net_ratelimit()) {
-		printk(KERN_ERR "ifb_dev_transmit(%s) %d\n",
-				((struct net_device *)arg)->name, rc);
-	}
-}
-
-static void register_avm_pa_pid(struct net_device *dev_ifb)
-{
-	struct avm_pa_pid_cfg cfg = {
-		.framing     = avm_pa_framing_dev,
-		.default_mtu = 1500,
-		.tx_func     = ifb_dev_transmit,
-		.tx_arg      = dev_ifb,
-		0
-	};
-	struct avm_pa_pid_ecfg ecfg = {
-		.version     = AVM_PA_PID_ECFG_VERSION,
-		.flags       = AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK,
-		0,
-	};
-
-	strlcpy(cfg.name, dev_ifb->name, sizeof(cfg.name));
-	if (avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev_ifb), &cfg) < 0)
-		printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
-
-	if (avm_pa_pid_set_ecfg(AVM_PA_DEVINFO(dev_ifb)->pid_handle, &ecfg)) {
-		printk(KERN_ERR "%s: failed to set extended cfg for PA PID\n", cfg.name);
-	}
-}
-#endif
-
-
 static int __init ifb_init_one(int index)
 {
 	struct net_device *dev_ifb;
@@ -380,10 +343,6 @@ static int __init ifb_init_one(int index)
 	err = register_netdevice(dev_ifb);
 	if (err < 0)
 		goto err;
-
-#if IS_ENABLED(CONFIG_AVM_PA)
-	register_avm_pa_pid(dev_ifb);
-#endif
 
 	return 0;
 

@@ -39,12 +39,14 @@
 #include <linux/in6.h>
 #include <net/flow.h>
 
-#ifdef CONFIG_AVM_PA
-/* Cannot include avm_pa.h */
+/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
+ * the size here we reserve some space, including some extra space for future
+ * extensions without having to rebuild the world.
+ *
+ * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
+ */
+#define AVM_PA_PKT_INFO_SKB_RESERVE 256
 struct avm_pa_pkt_info;
-/* transitional define to allow older avm_pa tags, to be removed */
-#define SKBUFF_H_NO_AVM_PA_H 1
-#endif
 
 #ifdef CONFIG_AVM_GENERIC_CONNTRACK
 #include <linux/generic-ct.h>
@@ -413,6 +415,8 @@ enum {
 	SKB_GSO_UDP_TUNNEL_CSUM = 1 << 11,
 
 	SKB_GSO_TUNNEL_REMCSUM = 1 << 12,
+
+	SKB_GSO_UDP_L4 = 1 << 17,
 };
 
 #if BITS_PER_LONG > 32
@@ -485,7 +489,7 @@ static inline bool skb_mstamp_after(const struct skb_mstamp *t1,
 	return diff > 0;
 }
 
-/** 
+/**
  *	struct sk_buff - socket buffer
  *	@next: Next buffer in list
  *	@prev: Previous buffer in list
@@ -533,7 +537,7 @@ static inline bool skb_mstamp_after(const struct skb_mstamp *t1,
  *	@wifi_acked_valid: wifi_acked was set
  *	@wifi_acked: whether frame was acked on wifi or not
  *	@no_fcs:  Request NIC to treat last 4 bytes as Ethernet FCS
-  *	@napi_id: id of the NAPI struct this skb came from
+ *	@napi_id: id of the NAPI struct this skb came from
  *	@secmark: security marking
  *	@offload_fwd_mark: fwding offload mark
  *	@mark: Generic packet mark
@@ -566,8 +570,9 @@ struct sk_buff {
 				struct skb_mstamp skb_mstamp;
 			};
 		};
-		struct rb_node	rbnode; /* used in netem & tcp stack */
+		struct rb_node		rbnode; /* used in netem, ip4 defrag, and tcp stack */
 	};
+
 	struct sock		*sk;
 	struct net_device	*dev;
 #if IS_ENABLED(CONFIG_AVM_NET_SKB_INPUT_DEV)
@@ -721,8 +726,10 @@ struct sk_buff {
 	__u16			mac_header;
 
 #ifdef CONFIG_AVM_PA
-	__u8                    avm_pa[256];
+	__u8                    avm_pa[AVM_PA_PKT_INFO_SKB_RESERVE];
 #define AVM_PKT_INFO(skb)	((struct avm_pa_pkt_info *) (skb)->avm_pa)
+#else
+#define AVM_PKT_INFO(skb)	((struct avm_pa_pkt_info *) NULL)
 #endif
 #ifdef CONFIG_AVM_GENERIC_CONNTRACK
 	struct generic_ct *generic_ct;
@@ -779,7 +786,7 @@ static inline bool skb_pfmemalloc(const struct sk_buff *skb)
  */
 static inline struct dst_entry *skb_dst(const struct sk_buff *skb)
 {
-	/* If refdst was not refcounted, check we still are in a 
+	/* If refdst was not refcounted, check we still are in a
 	 * rcu_read_lock section
 	 */
 	WARN_ON((skb->_skb_refdst & SKB_DST_NOREF) &&
@@ -2383,6 +2390,8 @@ static inline void __skb_queue_purge(struct sk_buff_head *list)
 		kfree_skb(skb);
 }
 
+unsigned int skb_rbtree_purge(struct rb_root *root);
+
 void *netdev_alloc_frag(unsigned int fragsz);
 
 struct sk_buff *__netdev_alloc_skb(struct net_device *dev, unsigned int length,
@@ -2906,6 +2915,12 @@ static inline int pskb_trim_rcsum(struct sk_buff *skb, unsigned int len)
 		skb->ip_summed = CHECKSUM_NONE;
 	return __pskb_trim(skb, len);
 }
+
+#define rb_to_skb(rb) rb_entry_safe(rb, struct sk_buff, rbnode)
+#define skb_rb_first(root) rb_to_skb(rb_first(root))
+#define skb_rb_last(root)  rb_to_skb(rb_last(root))
+#define skb_rb_next(skb)   rb_to_skb(rb_next(&(skb)->rbnode))
+#define skb_rb_prev(skb)   rb_to_skb(rb_prev(&(skb)->rbnode))
 
 #define skb_queue_walk(queue, skb) \
 		for (skb = (queue)->next;					\
@@ -3536,6 +3551,13 @@ static inline void nf_reset_trace(struct sk_buff *skb)
 {
 #if IS_ENABLED(CONFIG_NETFILTER_XT_TARGET_TRACE) || defined(CONFIG_NF_TABLES)
 	skb->nf_trace = 0;
+#endif
+}
+
+static inline void ipvs_reset(struct sk_buff *skb)
+{
+#if IS_ENABLED(CONFIG_IP_VS)
+	skb->ipvs_property = 0;
 #endif
 }
 

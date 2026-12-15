@@ -148,9 +148,7 @@
 #include <linux/netlink.h>
 #include <net/dst_metadata.h>
 
-#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-#endif
 
 /*
  *	Process Router Attention IP option (RFC 2113)
@@ -312,7 +310,7 @@ drop:
 	return true;
 }
 
-int sysctl_ip_early_demux __read_mostly = 0;
+int sysctl_ip_early_demux __read_mostly = 1;
 EXPORT_SYMBOL(sysctl_ip_early_demux);
 
 static int ip_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
@@ -456,9 +454,6 @@ int ip_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, 
 	/* Must drop socket now because of tproxy. */
 	skb_orphan(skb);
 
-#ifdef CONFIG_AVM_PA
-	AVM_PKT_INFO(skb)->ptype_pid_handle = AVM_PA_PTYPE_DEVINFO(pt)->pid_handle;
-#endif
 	return NF_HOOK(NFPROTO_IPV4, NF_INET_PRE_ROUTING,
 		       net, NULL, skb, dev, NULL,
 		       ip_rcv_finish);
@@ -471,4 +466,35 @@ drop:
 	kfree_skb(skb);
 out:
 	return NET_RX_DROP;
+}
+
+static void ip_avm_pa_transmit(void *arg, struct sk_buff *skb)
+{
+	/* We can safely pass NULL as sk parameter, it is just required
+	 * to be a valid netfilter hook. The initiator, ip_local_deliver()
+	 * passes a NULL sock because it doesn't even know the socket yet.
+	 */
+	ip_local_deliver_finish((struct net *) arg, NULL, skb);
+}
+
+static void __init ip_avm_pa_register(void)
+{
+	struct avm_pa_dev_info *ip_dev = AVM_PA_NET_IP_DEVINFO(&init_net);
+	struct avm_pa_pid_cfg cfg = {0};
+
+	if (!ip_dev)
+		return;
+
+	strlcpy(cfg.name, "ipv4", sizeof(cfg.name));
+	cfg.framing = avm_pa_framing_ipdev;
+	cfg.default_mtu = 0xffff;
+	cfg.tx_func = ip_avm_pa_transmit;
+	cfg.tx_arg = &init_net;
+	if (avm_pa_dev_pid_register(ip_dev, &cfg) < 0)
+		pr_err("failed to register avm_pa pid %s\n", cfg.name);
+}
+
+void __init ip_input_init(void)
+{
+	ip_avm_pa_register();
 }

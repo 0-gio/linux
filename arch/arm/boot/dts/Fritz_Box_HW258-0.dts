@@ -286,44 +286,6 @@
 				< 710000 >;
 		};
 
-		/* Power up sequence of the RM500Q:
-		 *  1) set vctrl to high and wait 50ms
-		 *  2) set power to high and wait 70ms
-		 *  3) set reset to high
-		 */
-		lte_vctrl: fixedregulator@2 {
-			compatible = "regulator-fixed";
-			regulator-name = "lte-vctrl";
-			regulator-min-microvolt = <5000000>;
-			regulator-max-microvolt = <5000000>;
-			/* wait at least 50ms until we enable power */
-			startup-delay-us = <50000>;
-			enable-active-high;
-			gpio = <&tlmm 31 GPIO_ACTIVE_HIGH>;
-		};
-
-		lte_power: fixedregulator@1 {
-			compatible = "regulator-fixed";
-			regulator-name = "lte-power";
-			regulator-min-microvolt = <5000000>;
-			regulator-max-microvolt = <5000000>;
-			gpio = <&tlmm 9 GPIO_ACTIVE_HIGH>;
-			/* wait at least 70ms to enable reset */
-			startup-delay-us = <70000>;
-			enable-active-high;
-			vin-supply = <&lte_vctrl>;
-		};
-		lte_reset: fixedregulator@0 {
-			compatible = "regulator-fixed";
-			regulator-name = "lte-reset";
-			regulator-min-microvolt = <5000000>;
-			regulator-max-microvolt = <5000000>;
-			gpio = <&tlmm 10 GPIO_ACTIVE_HIGH>;
-			/* Also wait a bit here. */
-			startup-delay-us = <25000>;
-			enable-active-high;
-			vin-supply = <&lte_power>;
-		};
 	};
 
 	avm_gpio {
@@ -449,6 +411,5 @@
 
 &pcie0 {
 	perst-gpio = <&tlmm 50 GPIO_ACTIVE_LOW>;
-	vdda-supply = <&lte_reset>;
 	status = "ok";
 };

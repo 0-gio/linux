@@ -81,6 +81,7 @@ config SND_SOC_IPQ_MBOX
 
 config SND_SOC_IPQ_AVM
 	tristate "SoC AVM-PCM-TDM-Bus interface for IPQ based platforms (necessary for pcmlink)"
+	select SND_SOC_IPQ_LPASS
 
 config SND_SOC_IPQ_PCM_I2S
 	tristate
@@ -109,3 +110,11 @@ config SND_SOC_IPQ806X_PCM_RAW
 config SND_SOC_IPQ806X_LPAIF
 	tristate
 	depends on SND_SOC_QCOM
+
+config SND_SOC_IPQ_LPASS
+	tristate "IPQ_LPASS"
+	depends on SND_SOC_IPQ || SND_SOC_IPQ_AVM
+
+config SND_SOC_IPQ_LPASS_PCM_RAW
+	tristate "IPQ_LPASS"
+	depends on SND_SOC_IPQ && SND_SOC_IPQ_LPASS

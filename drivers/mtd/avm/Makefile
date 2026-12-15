@@ -1,6 +1,9 @@
-
 ifneq ($(CONFIG_ATH79),y)
-obj-$(CONFIG_AVM_KERNEL) += avm_mtd.o cmdline.o partparse.o
+
+obj-$(CONFIG_AVM_KERNEL) += avm_mtd.o
+obj-$(CONFIG_AVM_MTD_PARSER) += partparse.o
+obj-$(CONFIG_AVM_MTD_LEGACY_PLATRAM) += cmdline.o
+
 CFLAGS_partparse.o := -DDEBUG
 CFLAGS_avm_mtd.o := -DDEBUG
 else

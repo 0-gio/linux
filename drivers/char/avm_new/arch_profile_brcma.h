@@ -7,6 +7,12 @@
 #include <bcm_ext_timer.h>
 #include <asm/performance.h>
 
+/* INTERRUPT_ID_TIMER not defined anymore in 4.19 sdk */
+#ifndef INTERRUPT_ID_TIMER
+extern int timer_base_irq;
+#define INTERRUPT_ID_TIMER timer_base_irq
+#endif
+
 enum _norm_factor {
 	NORMED_BY_FREQUENCY = 0,
 	NORMED_BY_CYCLE,

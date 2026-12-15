@@ -281,6 +281,8 @@ enum _avm_event_push_button_key {
 	avm_event_push_button_connect_started = 112,
 	avm_event_push_button_lan_pairing = 113,
 	avm_event_push_button_lan_pairing_off = 114,
+	avm_event_push_button_lrwpan_pairing = 115,
+	avm_event_push_button_lrwpan_pairing_off = 116,
 	avm_event_push_button_last,
 };
 
@@ -327,6 +329,8 @@ struct enumInformation enum_table__avm_event_push_button_key[] = {
 	{ .name = "avm_event_push_button_connect_started", .value = 112 },
 	{ .name = "avm_event_push_button_lan_pairing", .value = 113 },
 	{ .name = "avm_event_push_button_lan_pairing_off", .value = 114 },
+	{ .name = "avm_event_push_button_lrwpan_pairing", .value = 115 },
+	{ .name = "avm_event_push_button_lrwpan_pairing_off", .value = 116 },
 	{ .name = "avm_event_push_button_last", .value = avm_event_push_button_last },
 	{0} // last element
 };

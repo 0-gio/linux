@@ -36,6 +36,13 @@ struct nand_flash_dev nand_flash_ids[] = {
 		{ .id = {0x98, 0xd1, 0x90, 0x15, 0x76, 0x14, 0x01, 0x00} },
 		  SZ_2K, SZ_128, SZ_128K, 0, 8, 64, NAND_ECC_INFO(1, SZ_512),
 		  2 },
+	{"TC58NYG0S3HBAI4 1.8V 1Gbit",
+		{ .id = {0x98, 0xa1, 0x80, 0x15} },
+		SZ_2K, SZ_128, SZ_128K, 0, 4, 128, NAND_ECC_INFO(8, SZ_512),
+		2 },
+	{"TH58NYG2S3HBAI4 1.8V 8-bit",
+                { .id = {0x98, 0xac, 0x91, 0x15} },
+                  SZ_2K, SZ_512, SZ_128K, 0, 4, 128, NAND_ECC_INFO(8, SZ_512),},
 	{"TC58NVG2S0F 4G 3.3V 8-bit",
 		{ .id = {0x98, 0xdc, 0x90, 0x26, 0x76, 0x15, 0x01, 0x08} },
 		  SZ_4K, SZ_512, SZ_256K, 0, 8, 224, NAND_ECC_INFO(4, SZ_512) },
@@ -58,7 +65,6 @@ struct nand_flash_dev nand_flash_ids[] = {
 	{"TH58NYG3S0H 8G 1.8V 8-bit",
 		{ .id = {0x98, 0xa3, 0x91, 0x26} },
 		  SZ_4K, SZ_1K, SZ_256K, 0, 4, 256, NAND_ECC_INFO(8, SZ_512) },
-
 	LEGACY_ID_NAND("NAND 4MiB 5V 8-bit",   0x6B, 4, SZ_8K, SP_OPTIONS),
 	LEGACY_ID_NAND("NAND 4MiB 3,3V 8-bit", 0xE3, 4, SZ_8K, SP_OPTIONS),
 	LEGACY_ID_NAND("NAND 4MiB 3,3V 8-bit", 0xE5, 4, SZ_8K, SP_OPTIONS),
@@ -190,6 +196,7 @@ struct nand_manufacturers nand_manuf_ids[] = {
 	{NAND_MFR_GIGA, "GigaDevice"},
 	{NAND_MFR_ATO, "ATO"},
 	{NAND_MFR_WINBOND, "Winbond"},
+	{NAND_MFR_FIDELIX, "Fidelix"},
 	{0x0, "Unknown"}
 };
 

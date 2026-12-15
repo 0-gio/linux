@@ -286,6 +286,10 @@ struct list_head *kdb_modules = &modules; /* kdb needs the list of modules */
 #ifdef CONFIG_CRASHLOG
 struct list_head *crashlog_modules = &modules;
 #endif
+#ifdef CONFIG_QCA_MINIDUMP
+struct list_head *minidump_modules = &modules;
+EXPORT_SYMBOL(minidump_modules);
+#endif
 
 static void module_assert_mutex(void)
 {
@@ -706,11 +710,7 @@ bool is_module_percpu_address(unsigned long addr)
 {
 	struct module *mod;
 	unsigned int cpu;
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return false;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	preempt_disable();
 
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -1290,6 +1290,7 @@ static struct module_attribute *modinfo_attrs[] = {
 
 static const char vermagic[] = VERMAGIC_STRING;
 
+#if defined (CONFIG_MODVERSIONS) || !defined (CONFIG_MODULE_STRIPPED)
 static int try_to_force_load(struct module *mod, const char *reason)
 {
 #ifdef CONFIG_MODULE_FORCE_LOAD
@@ -1301,6 +1302,7 @@ static int try_to_force_load(struct module *mod, const char *reason)
 	return -ENOEXEC;
 #endif
 }
+#endif
 
 #ifdef CONFIG_MODVERSIONS
 /* If the arch applies (non-zero) relocations to kernel kcrctab, unapply it. */
@@ -3839,12 +3841,6 @@ const char *module_address_lookup(unsigned long addr,
 	const char *ret = NULL;
 	struct module *mod;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return NULL;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-
 	preempt_disable();
 	mod = __module_address(addr);
 	if (mod) {
@@ -3865,12 +3861,6 @@ const char *module_address_lookup(unsigned long addr,
 int lookup_module_symbol_name(unsigned long addr, char *symname)
 {
 	struct module *mod;
-
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return -ERANGE;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3896,11 +3886,6 @@ int lookup_module_symbol_attrs(unsigned long addr, unsigned long *size,
 			unsigned long *offset, char *modname, char *name)
 {
 	struct module *mod;
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return -ERANGE;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3929,12 +3914,6 @@ int module_get_kallsym(unsigned int symnum, unsigned long *value, char *type,
 			char *name, char *module_name, int *exported)
 {
 	struct module *mod;
-
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return -ERANGE;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -3977,11 +3956,6 @@ unsigned long module_kallsyms_lookup_name(const char *name)
 	char *colon;
 	unsigned long ret = 0;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return ret;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	/* Don't lock: we're in enough trouble already. */
 	preempt_disable();
 	if ((colon = strchr(name, ':')) != NULL) {
@@ -4139,10 +4113,9 @@ const struct exception_table_entry *search_module_extables(unsigned long addr)
 	const struct exception_table_entry *e = NULL;
 	struct module *mod;
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return e;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+	if (firq_is_avm_rte_restricted_mem_access())
+		return e;
+#endif
 
 	preempt_disable();
 	list_for_each_entry_rcu(mod, &modules, list) {
@@ -4175,11 +4148,6 @@ bool is_module_address(unsigned long addr)
 {
 	bool ret;
 
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return false;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	preempt_disable();
 	ret = __module_address(addr) != NULL;
 	preempt_enable();
@@ -4198,6 +4166,10 @@ struct module *__module_address(unsigned long addr)
 {
 	struct module *mod;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+	if (firq_is_avm_rte_restricted_mem_access())
+		return NULL;
+#endif
 	if (addr < module_addr_min || addr > module_addr_max)
 		return NULL;
 
@@ -4224,11 +4196,7 @@ EXPORT_SYMBOL_GPL(__module_address);
 bool is_module_text_address(unsigned long addr)
 {
 	bool ret;
-#if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return false;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 	preempt_disable();
 	ret = __module_text_address(addr) != NULL;
 	preempt_enable();
@@ -4263,10 +4231,9 @@ void print_modules(void)
 	char buf[8];
 
 #if defined(CONFIG_AVM_FASTIRQ)
-    if(firq_is_avm_rte_restricted_mem_access()) {
-        return;
-    }
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+	if (firq_is_avm_rte_restricted_mem_access())
+		return;
+#endif
 
 	printk(KERN_DEFAULT "Modules linked in:");
 	/* Most callers should already have preempt disabled, but make sure */

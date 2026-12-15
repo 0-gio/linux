@@ -121,10 +121,6 @@
 #endif
 #include <net/l3mdev.h>
 
-#ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#endif
-
 /* The inetsw table contains everything that inet_create needs to
  * build a new socket.
  */
@@ -1770,6 +1766,8 @@ static int __init inet_init(void)
 
 	ip_init();
 
+	ip_input_init();
+
 	tcp_v4_init();
 
 	/* Setup TCP slab cache for open requests. */
@@ -1810,18 +1808,6 @@ static int __init inet_init(void)
 	ipv4_proc_init();
 
 	ipfrag_init();
-
-#ifdef CONFIG_AVM_PA
-	{
-		struct avm_pa_pid_cfg cfg;
-		snprintf(cfg.name, sizeof(cfg.name), "ipv4");
-		cfg.framing = avm_pa_framing_ptype;
-		cfg.default_mtu = 0xffff;
-		cfg.ptype = &ip_packet_type;
-		if(avm_pa_dev_pid_register(AVM_PA_PTYPE_DEVINFO(&ip_packet_type), &cfg) < 0)
-			printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
-	}
-#endif
 
 	dev_add_pack(&ip_packet_type);
 

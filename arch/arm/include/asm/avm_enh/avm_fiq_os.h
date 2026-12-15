@@ -29,13 +29,11 @@
 #include <asm/spinlock.h>
 #include <asm/mach_avm.h>
 
-#define firq_is_avm_rte()			(is_cpu_mode_fiq() || in_avm_wdt_handling())
-#define firq_is_avm_rte_restricted_mem_access()	(is_cpu_mode_fiq())
-#define firq_spin_lock_init(_lock)		spin_lock_init(_lock)
-#define firq_raw_spin_lock_init(_rlock)		raw_spin_lock_init(_rlock)
+#define firq_is_avm_rte()                           (is_cpu_mode_fiq() || in_avm_wdt_handling())
+#define firq_is_avm_rte_restricted_mem_access()     (is_cpu_mode_fiq())
+#define firq_spin_lock_init(_lock)                  spin_lock_init(_lock)
+#define firq_raw_spin_lock_init(_rlock)             raw_spin_lock_init(_rlock)
 
-/*--- #define firq_start_critical_timings()  { if (!firq_is_avm_rte()) start_critical_timings(); } ---*/
-/*--- #define firq_stop_critical_timings()   { if (!firq_is_avm_rte()) stop_critical_timings(); } ---*/
 extern unsigned int panic_oops_on_fiq;
 
 /**
@@ -326,6 +324,35 @@ static inline void firq_down(struct semaphore *sem)
 }
 
 /**
+ */
+static inline u64 firq_local_clock(void)
+{
+	unsigned long flags;
+	u64 clock;
+
+	firq_local_irq_save(flags);
+	clock = sched_clock_cpu(raw_smp_processor_id());
+	firq_local_irq_restore(flags);
+	return clock;
+}
+
+/**
+ */
+static inline void firq_start_critical_timings(void)
+{
+	if (!firq_is_avm_rte())
+		start_critical_timings();
+}
+
+/**
+ */
+static inline void firq_stop_critical_timings(void)
+{
+	if (!firq_is_avm_rte())
+		stop_critical_timings();
+}
+
+/**
  * bestimmte Linuxfunktionalitaeten vom FASTIRQ aus triggern
  */
 struct _firq_to_linux_ipi {
@@ -340,7 +367,6 @@ struct _firq_to_linux_ipi {
 		panic_type,
 		call_type,
 		wake_up_state_type,
-		up_type,
 		max_ipi_type
 	} ipi_func_type;
 	union  _firq_to_linux_ipi_params {
@@ -379,9 +405,6 @@ struct _firq_to_linux_ipi {
 			struct task_struct *tsk;
 			unsigned int state;
 		} wake_up_state_param;
-		struct _firq_up_param {
-			struct semaphore *sem;
-		} up_param;
 	} u;
 	unsigned long cycle;
 	unsigned long ts_jiffies;
@@ -603,15 +626,18 @@ static inline int firq_wake_up_process(struct task_struct *p)
  */
 static inline void firq_up(struct semaphore *sem)
 {
-	struct _firq_to_linux_ipi params;
+	unsigned long flags;
+	struct task_struct *waiter = NULL;
 
-	if (!firq_is_avm_rte()) {
-		up(sem);
-		return;
-	}
-	params.ipi_func_type     = up_type;
-	params.u.up_param.sem    = sem;
-	firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
+	firq_raw_spin_lock_irqsave(&sem->lock, flags);
+	if (likely(list_empty(&sem->wait_list)))
+		sem->count++;
+	else
+		waiter = __rte_sem_partial_wake(sem);
+	firq_raw_spin_unlock_irqrestore(&sem->lock, flags);
+
+	if (waiter)
+		firq_wake_up_process(waiter);
 }
 
 /**

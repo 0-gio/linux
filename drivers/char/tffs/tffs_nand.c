@@ -1157,12 +1157,14 @@ static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
     struct TFFS_NAND_Block *blk, *best_blk;
     uint32_t highest_ratio = 0, curr_ratio;
     size_t dead_space, live_space;
-    int result;
+    int result, num_before_recycle;
 
     result = 0;
     if(num_free_blocks(ctx) >= OPT_FREE_BLOCKS){
         goto err_out;
     }
+
+    num_before_recycle = num_free_blocks(ctx);
 
     while(num_free_blocks(ctx) < MIN_FREE_BLOCKS || async != 0){
         curr_ratio = 0;
@@ -1219,7 +1221,8 @@ static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
     }
 
     // if we are still below optimal free block count, trigger async recycle (again)
-    if(num_free_blocks(ctx) < OPT_FREE_BLOCKS){
+    // but only if we made progress...
+    if((num_free_blocks(ctx) < OPT_FREE_BLOCKS) && (num_free_blocks(ctx) > num_before_recycle)){
         tffs_send_event(TFFS_EVENT_CLEANUP);
     }
 
@@ -1302,6 +1305,7 @@ static int scan_page(struct tffs_nand_ctx *ctx, loff_t addr, unsigned int *blk_b
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
 static void format_callback(struct erase_info *instr)
 {
     switch(instr->state) {
@@ -1318,6 +1322,7 @@ static void format_callback(struct erase_info *instr)
     }
     return;
 }
+#endif
 
 /**
  * Sort list of known bad pages in block. Use simple bubble sort because
@@ -1438,8 +1443,10 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
     size_t retlen;
     unsigned int i;
     struct erase_info *erase;
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
     DECLARE_WAITQUEUE(wait, current);
     wait_queue_head_t wait_q;
+#endif
     uint8_t *write_buff;
 
     pr_debug("[%s] called\n", __func__);
@@ -1467,24 +1474,28 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
 
     block->state = tffs_blk_raw;
 
-    // erase block
-    init_waitqueue_head(&wait_q);
-
     erase = (struct erase_info *)kzalloc(sizeof(struct erase_info), GFP_KERNEL);
     if(erase == NULL) {
         result = -ENOMEM;
         goto err_out;
     }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
+    // erase block
+    init_waitqueue_head(&wait_q);
+
     erase->mtd      = ctx->mtd;
-    erase->addr     = block->blk_addr;
-    erase->len      = ctx->mtd->erasesize;
     erase->callback = format_callback;
     erase->priv     = (u_long)&wait_q;
     erase->next     = NULL;
+#endif
+    erase->addr     = block->blk_addr;
+    erase->len      = ctx->mtd->erasesize;
 
     pr_debug("[%s] erasing block at address 0x%llx\n", __func__, block->blk_addr);
     result = mtd_erase(ctx->mtd, erase);
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0)
     if(result == 0){
         set_current_state(TASK_UNINTERRUPTIBLE);
         add_wait_queue(&wait_q, &wait);
@@ -1499,6 +1510,8 @@ static int format_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block
     } else {
         result = -EIO;
     }
+#endif
+
     kfree(erase);
 
     if(result != 0){

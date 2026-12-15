@@ -367,7 +367,6 @@ static inline void cpufreq_resume(void) {}
 #define CPUFREQ_POSTCHANGE		(1)
 #define CPUFREQ_RESUMECHANGE		(8)
 #define CPUFREQ_SUSPENDCHANGE		(9)
-#define CPUFREQ_NOCHANGE		(10)
 
 /* Policy Notifiers  */
 #define CPUFREQ_ADJUST			(0)

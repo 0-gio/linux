@@ -71,20 +71,6 @@
 #include <asm/avm_enh/avm_fiq_os.h>
 #define __NONLINUX_CONTEXT_NAME    "FastIrq"
 #define _BUILD_AVM_CONTEXT_FUNC(func) firq_##func
-
-#define firq_start_critical_timings()  if (!firq_is_avm_rte()) start_critical_timings()
-#define firq_stop_critical_timings()   if (!firq_is_avm_rte()) stop_critical_timings()
-
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static u64 firq_local_clock(void) {
-	unsigned long flags;
-	u64 clock;
-	firq_local_irq_save(flags);
-	clock = sched_clock_cpu(raw_smp_processor_id());
-	firq_local_irq_restore(flags);
-	return clock;
-}
 #else
 #define _BUILD_AVM_CONTEXT_FUNC(func) func
 #define is_avm_rte()        0
@@ -323,7 +309,8 @@ static u32 clear_idx;
 #define __LOG_BUF_LEN (1 << CONFIG_LOG_BUF_SHIFT)
 static char __log_buf[__LOG_BUF_LEN] __aligned(LOG_ALIGN);
 static char *log_buf = __log_buf;
-static u32 log_buf_len = __LOG_BUF_LEN;
+u32 log_buf_len = __LOG_BUF_LEN;
+EXPORT_SYMBOL(log_buf_len);
 
 /* Return log buffer address */
 char *log_buf_addr_get(void)
@@ -1747,8 +1734,10 @@ asmlinkage int vprintk_emit(int facility, int level,
 	if (!_BUILD_AVM_CONTEXT_FUNC(is_avm_rte)()) {
 		boot_delay_msec(level);
 		printk_delay();
-	} else
+	} else {
 		this_cpu |= 0x80;
+		in_sched = true;
+	}
 
 	/* This stops the holder of console_sem just where we want him */
 	_BUILD_AVM_CONTEXT_FUNC(local_irq_save)(flags);
@@ -1988,7 +1977,7 @@ asmlinkage __visible int printk(const char *fmt, ...)
 EXPORT_SYMBOL(printk);
 
 #ifdef CONFIG_QCA_MINIDUMP
-void get_log_buf_info(uint64_t *plog_buf, uint64_t *plog_buf_len)
+void minidump_get_log_buf_info(uint64_t *plog_buf, uint64_t *plog_buf_len)
 {
        *plog_buf = (uint64_t)(uintptr_t)log_buf;
        *plog_buf_len = (uint64_t)__pa(&log_buf_len);

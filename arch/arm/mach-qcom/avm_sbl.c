@@ -12,7 +12,7 @@
 #include <asm/mach_avm.h>
 #include <linux/of_reserved_mem.h>
 #include <linux/avm_hw_config.h>
-#include "avm_sbl.h"
+#include <asm/avm_enh/avm_sbl.h>
 #if defined(CONFIG_OF_AVM_DT)
 #include <linux/of_fdt.h>
 #endif
@@ -20,7 +20,8 @@
 
 
 
-static struct sbl_boot_status * get_sbl_boot_status(void){
+struct sbl_boot_status *get_sbl_boot_status(void)
+{
 #if defined(CONFIG_OF_AVM_DT)
     struct sbl_boot_status * sbl_status;
     struct reserved_mem *rmem;

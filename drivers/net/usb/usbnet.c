@@ -46,9 +46,7 @@
 #include <linux/kernel.h>
 #include <linux/pm_runtime.h>
 
-#ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
-#endif
 
 #include <linux/usb/cdc.h>
 
@@ -332,10 +330,8 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 	dev->net->stats.rx_packets++;
 	dev->net->stats.rx_bytes += skb->len;
 
-#ifdef CONFIG_AVM_PA
 	if (avm_pa_dev_pid_receive(AVM_PA_DEVINFO(dev->net), skb) == AVM_PA_RX_ACCELERATED)
 		return;
-#endif
 
 	skb->protocol = eth_type_trans(skb, dev->net);
 	netif_dbg(dev, rx_status, dev->net, "< rx, len %zu, type 0x%x\n",
@@ -1780,9 +1776,13 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
 
-#ifdef CONFIG_AVM_PA
-	avm_pa_dev_register(dev->net);
-#endif
+	/* switch ingress framing to ether because avm_pa_dev_pid_receive()
+	 * is called with skb->data pointing to ether header
+	 */
+	if (avm_pa_dev_register(dev->net) == 0)
+		avm_pa_pid_set_framing(AVM_PA_DEVINFO(dev->net)->pid_handle,
+				       avm_pa_framing_ether,
+				       avm_pa_framing_dev);
 
 	return 0;
 

@@ -76,7 +76,7 @@ config TFFS_DEV_REMOTE
 	bool "Enable support for accessing TFFS on remote event node"
 	default n
 	depends on AVM_EVENT_20 && (AVM_EVENTNODE_PUMA6 || AVM_EVENTNODE_PUMA7)
-    
+
 config AVM_TFFS_REMOTE_RESET_STATUS_HACK
 	bool "Set AVM reboot_status when remote tffs panic log is written"
 	default n
@@ -86,6 +86,22 @@ config AVM_TFFS_REMOTE_RESET_STATUS_HACK
 	  reset status to "panic".  This guarantees that if e.g. a hardware
 	  watchdog resets the system after the panic, the error condition is
 	  present in the AVM reset status and will be detected when rebooting.
+
+config TFFS_USERLOG_TMPBUF_PSTORE
+	bool "Use PSTORE pmsg as temporary user log buffer"
+	depends on PSTORE
+	select PSTORE_PMSG
+	help
+	  Use pstore/pmsg as temporary buffer for the userlog.  Userspace can
+	  write to the buffer using the pstore device /dev/pmsg0.
+	  This requires a kernel patch extending the pstore API by adding
+	  the function pstore_copy().
+
+	  By default, a custom in-memory buffer is used, which userspace can
+	  write to by accessing the file /proc/avm/user.log.
+
+	  This affects only the temporary buffer, when preparing crashreports
+	  the data is always saved to tffs.
 
 config TFFS_DEV_REMOTE_LIMITED
 	bool "Limit remote write access to bootloader environment"
@@ -118,6 +134,10 @@ config TFFS_PANIC_LOG
 config TFFS_PANIC_LOG_ID
 	int "TFFS ID for TFFS panic log"
 	depends on TFFS_PANIC_LOG
+
+config TFFS_DUMMY_PANIC_LOG_AFTER_RESET
+	def_bool y
+	depends on TFFS_PANIC_LOG && AVM_ARCH_NMI_BROKEN
 
 config TFFS_DEBUGFS
 	bool "Enable TFFS debugfs interface"

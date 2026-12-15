@@ -47,9 +47,4 @@
 #define AVM_IRQ_WD 0x30
 #endif
 
-#define AVM_IRQ_MESSAGING_START (get_rt_nr_offset()   - NR_CPUS)
-#define AVM_IRQ_MONITOR_START   (AVM_IRQ_MESSAGING_START - NR_CPUS)
-
-
-
 #endif // #ifndef _AVM_GIC_H_

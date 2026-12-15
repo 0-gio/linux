@@ -285,6 +285,45 @@
 				< 500000 >,
 				< 710000 >;
 		};
+
+		/* Power up sequence of the RM500Q:
+		 *  1) set vctrl to high and wait 50ms
+		 *  2) set power to high and wait 70ms
+		 *  3) set reset to high
+		 */
+		lte_vctrl: fixedregulator@2 {
+			compatible = "regulator-fixed";
+			regulator-name = "lte-vctrl";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+			/* wait at least 50ms until we enable power */
+			startup-delay-us = <50000>;
+			enable-active-high;
+			gpio = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		};
+
+		lte_power: fixedregulator@1 {
+			compatible = "regulator-fixed";
+			regulator-name = "lte-power";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+			gpio = <&tlmm 9 GPIO_ACTIVE_HIGH>;
+			/* wait at least 70ms to enable reset */
+			startup-delay-us = <70000>;
+			enable-active-high;
+			vin-supply = <&lte_vctrl>;
+		};
+		lte_reset: fixedregulator@0 {
+			compatible = "regulator-fixed";
+			regulator-name = "lte-reset";
+			regulator-min-microvolt = <5000000>;
+			regulator-max-microvolt = <5000000>;
+			gpio = <&tlmm 10 GPIO_ACTIVE_HIGH>;
+			/* Also wait a bit here. */
+			startup-delay-us = <25000>;
+			enable-active-high;
+			vin-supply = <&lte_power>;
+		};
 	};
 
 	avm_gpio {
@@ -293,10 +332,12 @@
 		gpio_avm_led_info {
 			value = <633>;  /* LED2 */
 			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+			value_overwrite = <178>;
 		};
 		gpio_avm_led_info_red {
 			value = <632>;  /* LED3 */
 			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW>;
+			value_overwrite = <178>;
 		};
 		gpio_avm_led_wlan {
 			value = <34>;  /* LED1 */
@@ -382,20 +423,8 @@
 			value = <49>;
 			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
 		};
-		gpio_avm_lte_reset {
-			value = <10>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
 		gpio_avm_lte_disable {
 			value = <11>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
-		gpio_avm_lte_power{
-			value = <9>;
-			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
-		};
-		gpio_avm_lte_vctrl{
-			value = <31>;
 			param = <AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH>;
 		};
 	};
@@ -417,3 +446,4 @@
 		};
 	};
 };
+

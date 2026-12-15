@@ -44,6 +44,10 @@
 #include <asm/unwind.h>
 #include <asm/avm_enh/avm_enh.h>
 
+#include <avm/rte/ipi.h>
+
+static int rte_monitor_ipi;
+
 #define snprintf_add(ptxt, txtlen, args...)	do {					\
 	if (ptxt == NULL) {								\
 		pr_err(args);								\
@@ -87,7 +91,6 @@ struct _monitor_ipi {
 		struct _monitor_bt bt;
 	} buf;
 	unsigned int init;
-	unsigned int irq;
 	atomic_t     ready;
 	spinlock_t   lock;
 };
@@ -225,7 +228,7 @@ static noinline void monitor_ipi_firq_context(struct _monitor_ipi *m_ipi)
 	} else {
 		/* Nein, wir sind eine der drei im FIQ gefangenen ... */
 		pregs = get_fiq_regs();
-	pr_info("[%s] slave cpu#%d\n", __func__, raw_smp_processor_id());
+		pr_info("[%s] slave cpu#%d\n", __func__, raw_smp_processor_id());
 	}
 
 	switch (m_ipi->type) {
@@ -296,7 +299,7 @@ static void dump_instr(const char *lvl, struct pt_regs *regs)
 			break;
 		}
 	}
-	pr_err("%sCode: %s\n", lvl, str);
+	printk("%sCode: %s\n", lvl, str);
 
 	set_fs(fs);
 }
@@ -456,7 +459,7 @@ static void dump_mem(const char *lvl, const char *str, unsigned long bottom,
 	fs = get_fs();
 	set_fs(KERNEL_DS);
 
-	pr_err("%s%s(0x%08lx to 0x%08lx)\n", lvl, str, bottom, top);
+	printk("%s%s(0x%08lx to 0x%08lx)\n", lvl, str, bottom, top);
 
 	for (first = bottom & ~31; first < top; first += 32) {
 		unsigned long p;
@@ -475,7 +478,7 @@ static void dump_mem(const char *lvl, const char *str, unsigned long bottom,
 					sprintf(str + i * 9, " ????????");
 			}
 		}
-		pr_err("%s%04lx:%s\n", lvl, first & 0xffff, str);
+		printk("%s%04lx:%s\n", lvl, first & 0xffff, str);
 	}
 
 	set_fs(fs);
@@ -564,9 +567,9 @@ static void monitor_ipi_direct_context(struct _monitor_ipi *m_ipi, struct pt_reg
 /**
  * FAST-IRQ-Kontext
  */
-static irqreturn_t firq_monitor(int irq __attribute__((unused)), void *handle)
+static irqreturn_t firq_monitor(unsigned int ipi, struct pt_regs *regs, void *ctx)
 {
-	struct _monitor_ipi *m_ipi = (struct _monitor_ipi *)handle;
+	struct _monitor_ipi *m_ipi = &IPI_Monitor[raw_smp_processor_id()];
 
 	monitor_ipi_firq_context(m_ipi);
 	return IRQ_HANDLED;
@@ -603,7 +606,7 @@ static noinline int trigger_firq_monitor(unsigned int cpu, enum _monitor_ipi_typ
 			monitor_ipi_direct_context(m_ipi, exception_regs);
 		}
 	} else {
-		avm_gic_fiq_raise_irq(m_ipi->irq);/*--- trigger m_ipi irq ---*/
+		avm_rte_ipi_trigger_on(cpu, rte_monitor_ipi);
 	}
 	while (retry && atomic_read(&m_ipi->ready) == 0) {
 		udelay(1);
@@ -752,7 +755,12 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 {
 	struct _monitor_bt bt;
 	unsigned int cpu;
-	cpumask_t cpu_bt_stat = *cpu_mask;
+	cpumask_t cpu_bt_stat;
+
+	if (cpu_mask)
+		cpu_bt_stat = *cpu_mask;
+	else
+		cpumask_setall(&cpu_bt_stat);
 
 	if (atomic_add_return(1, &backtrace_busy) > 1) {
 		return 0;
@@ -783,7 +791,7 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 			_bt_show_regs(cpu, &bt, pthread, NULL);
 			pr_emerg("Backtrace: skipped ...\n");
 			if (virt_addr_valid(bt.ptregs.ARM_sp)) {
-				dump_mem(KERN_EMERG, "Stack: ", bt.ptregs.ARM_sp,
+				dump_mem(KERN_ERR, "Stack: ", bt.ptregs.ARM_sp,
 					min((bt.ptregs.ARM_sp & (~(THREAD_SIZE - 1))) + THREAD_SIZE,
 						(bt.ptregs.ARM_sp + (PAGE_SIZE >> 1))));
 			}
@@ -791,8 +799,8 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 		}
 		bt_show_regs(cpu, &bt, pthread);
 		if (!user_mode(&bt.ptregs) || in_interrupt()) {
-			pr_emerg("Backtrace:\n");
 #ifdef CONFIG_ARM_UNWIND
+			pr_emerg("Backtrace:\n");
 			unwind_backtrace(&bt.ptregs, NULL);
 #else
 			show_stack(curr_tsk, (void *)bt.ptregs.ARM_sp);
@@ -800,7 +808,7 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
 			if (!is_cpu_mode_fiq()) {
 				dump_instr(KERN_ERR, &bt.ptregs);
 			}
-			dump_mem(KERN_EMERG, "Stack: ", bt.ptregs.ARM_sp,
+			dump_mem(KERN_ERR, "Stack: ", bt.ptregs.ARM_sp,
 					min((bt.ptregs.ARM_sp & (~(THREAD_SIZE - 1))) + THREAD_SIZE,
 						(bt.ptregs.ARM_sp + (PAGE_SIZE >> 1))));
 #if defined(show_stacktrace_memoryclassifier)
@@ -817,24 +825,24 @@ bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs, cpumask_t *cp
  */
 static int monitor_ipi_init(void)
 {
-	char txt[64];
 	int cpu;
+	int ret;
 
 	for_each_cpu(cpu, cpu_online_mask) {
-		int monitor_irq = AVM_IRQ_MONITOR_START + cpu;
-
-		snprintf(txt, sizeof(txt), "monitor/%u", cpu);
 		spin_lock_init(&IPI_Monitor[cpu].lock);
 		IPI_Monitor[cpu].init = 0;
-		IPI_Monitor[cpu].irq  = monitor_irq;
-		if (avm_request_fiq_on(cpu, monitor_irq, firq_monitor, 0, txt, &IPI_Monitor[cpu]) >= 0) {
-			avm_gic_fiq_setup(monitor_irq, 1 << cpu, 0x00, 1, 0);
-			IPI_Monitor[cpu].init = 1;
-		} else {
-			pr_err("%s: error on cpu %d install irq=0x%x\n", __func__, cpu, monitor_irq);
-		}
-		/*--- pr_err("%s: cpu %d initialized\n", __func__, cpu); ---*/
 	}
+
+	ret = avm_rte_ipi_request(AVM_RTE_IPI_ALLOC_NR, firq_monitor, NULL, AVM_RTE_IPI_SECURE, 0x0, "RTE monitor");
+
+	if (ret)
+		rte_monitor_ipi = ret;
+	else
+		pr_err("Could not register sgi monitor ipi\n");
+
+	for_each_cpu(cpu, cpu_online_mask)
+		IPI_Monitor[cpu].init = 1;
+
 	atomic_set(&backtrace_busy, 0);
 	return 0;
 }

@@ -13,6 +13,10 @@
 #include <linux/uaccess.h>
 #include <linux/magic.h>
 #include <linux/seq_file.h>
+#include <linux/version.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 11, 0)
+#include <linux/sched/task_stack.h>
+#endif
 #pragma GCC pop_options
 
 #include <avm/sammel/simple_proc.h>

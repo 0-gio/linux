@@ -30,6 +30,7 @@ enum avm_prom_config_type {
 	WLAN3_ZIP = 18,
 	WLAN3 = 19,
 	AVMZERTIFIKATE = 20,
+	LRWPAN = 21,
 	AVM_PROM_NUM_TYPES
 };
 

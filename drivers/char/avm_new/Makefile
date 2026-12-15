@@ -20,14 +20,13 @@ avm-objs += prom_config_procfs.o
 avm-objs += prom_config.o
 avm-objs += $(avm-objs-y)
 
+IS_BRCM := $(if $(CONFIG_BCM_CHIP_NUMBER),y)
 
 ### AVM Simple Profiling
 ifeq ($(CONFIG_AVM_SIMPLE_PROFILING),y)
 avm-objs-y += avm_proc_profile.o
 avm-objs-y += simple_profile.o
 avm-objs-y += avm_profile_stat.o
-
-IS_BRCM := $(if $(CONFIG_BCM_CHIP_NUMBER),y)
 
 avm-objs-$(CONFIG_MIPS) += arch_mips_profile.o
 avm-objs-$(CONFIG_ARM) += arch_arm_profile.o
@@ -74,19 +73,11 @@ avm-objs-$(CONFIG_MACH_PUMA6) += ar7wdt_hw_puma.o checkpoint_proc.o
 # CONFIG_ARCH_AVALANCHE=y => Puma 7/ARM
 avm-objs-$(CONFIG_ARCH_AVALANCHE) += ar7wdt_hw_puma.o checkpoint_proc.o
 
-ifeq ($(CONFIG_LANTIQ),y)
-avm-objs-$(CONFIG_SOC_GRX500) += grx_wdt.o
+avm-objs-$(CONFIG_AVM_WATCHDOG_GRX500) += grx_wdt.o
 
-# CONFIG_LANTIQ && !CONFIG_SOC_GRX500
-avm-objs-$(if $(filter y,$(CONFIG_SOC_GRX500)),,y) += ifxmips_wdt.o
-endif
+avm-objs-$(CONFIG_AVM_WATCHDOG_IFXMIPS) += ifxmips_wdt.o
 
 avm-objs-$(CONFIG_ATH79) += ath_wdt.o
-# On Wasp, Honeybee and Scorpion access to invalid addresses may freeze the cpu
-# This makes using the nmi watchdog very unrelaiable, so we set this to reset.
-ccflags-$(CONFIG_SOC_AR934X) += -DATH_NO_NMI
-ccflags-$(CONFIG_SOC_QCA953X) += -DATH_NO_NMI
-ccflags-$(CONFIG_SOC_QCA955X) += -DATH_NO_NMI
 
 
 avm-objs-$(CONFIG_X86) += checkpoint_proc.o
@@ -96,6 +87,7 @@ endif
 
 avm-objs-$(IS_BRCM) += brcm_wdt.o
 avm-objs-$(CONFIG_ARCH_IPQ40XX) += qcom_wdt.o
+avm-objs-$(CONFIG_ARCH_IPQ5018) += qcom_wdt.o
 endif
 
 
@@ -110,6 +102,7 @@ avm-objs-$(CONFIG_AVM_NET_EVENT) += avm_net_event.o
 
 ### special compile flag handling
 ccflags-y	+= -Wall -Wextra -Wno-unused-parameter
+ccflags-$(CONFIG_AVM_EVENT_20) += -I$(objtree)/$(obj)/avm_dist_event/
 
 ### AVM KPI
 # Test module wird nur gebaut und kann zum testen auf die box geladen werden
@@ -123,5 +116,8 @@ endif
 ### AVM Core Debug
 avm_core_debug-objs = avm_proc_call.o
 obj-$(if $(CONFIG_AVM_SAMMEL),m) += avm_core_debug.o
+
+### AVM Companion CPU Panic via GPIO
+avm-objs-$(CONFIG_AVM_COMPANION_PANIC) += avm_companion_panic.o
 
 obj-y += enh/

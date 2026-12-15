@@ -164,6 +164,8 @@ enum tffs3_module_state {
 typedef struct _tffs_device tffs_device;
 typedef void (*tffs3_notify_fn)(void *priv, unsigned int id, enum tffs3_notify_event event);
 
+extern struct blocking_notifier_head tffs_state_notifier;
+
 struct tffs_module {
     void *priv;
     char *name;

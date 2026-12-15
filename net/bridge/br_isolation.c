@@ -46,12 +46,9 @@
 #include <linux/bitmap.h>
 #include <asm/bitops.h>
 #include <net/net_namespace.h>
+#include <avm/pa/avm_pa.h>
 
 #include "br_private.h"
-
-#ifdef CONFIG_AVM_PA
-#include <avm/pa/avm_pa.h>
-#endif
 
 /* 64 should be enough to completely avoid hash collisions in practice,
  * so lookup should be really fast */
@@ -148,10 +145,8 @@ int br_isol_store(struct net_bridge_port *p, unsigned long v)
 
 	if (v && !contains_if(ifindex, isolated)) {
 		err = add_if(ifindex, isolated);
-#ifdef CONFIG_AVM_PA
 		/* flush out avm_pa, otherwise the hook will see no packets */
 		avm_pa_flush_sessions_for_pid(AVM_PA_DEVINFO(p->dev)->pid_handle);
-#endif
 	}
 	else if (!v && contains_if(ifindex, isolated)) {
 		del_if(ifindex, isolated);

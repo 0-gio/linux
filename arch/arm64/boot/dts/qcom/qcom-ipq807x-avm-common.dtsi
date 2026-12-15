@@ -40,14 +40,27 @@
 	};
 
 	chosen {
-		bootargs-append = "console=ttyMSM0,115200,n8 swiotlb=1 audit=1";
+		bootargs-append = "console=ttyMSM0,115200,n8 swiotlb=1 audit=1 coherent_pool=2M vmalloc=400M";
+	};
+
+	/* AVM: It is a reference point to the boot shared memory (from SBL to Kernel).
+	 * Boot shared memory is declared in 'boot_ram_init.c' file of SBL.
+	 */
+	avm_boot_shared_imem {
+		base_reg = <0x08600000>;
+		sbl_version = <1213>;
+	};
+
+	avm-module-mem {
+		compatible = "avm,module-mem";
+		whitelist = "pcmlink", "avm_dect", "capi_codec", "isdn_fbox_fon5", "rtc_avm", "krtp", "ulpcmlink", "nlaudio";
 	};
 };
 
 
 &tlmm {
-	pinctrl-0 = <&btcoex_pins>;
-	pinctrl-names = "default";
+	/*--- pinctrl-0 = <&btcoex_pins>; ---*/
+	/*--- pinctrl-names = "default"; ---*/
 
 	btcoex_pins: btcoex_pins {
 		mux_0 {
@@ -107,6 +120,39 @@
 		mux {
 			pins = "gpio23", "gpio24";
 			function = "blsp4_uart1";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	uart3_pins: uart3_pins {
+		mux {
+			pins = "gpio52", "gpio53";
+			function = "blsp3_uart";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	uart5_rx_only_pins: uart5_rx_only_pins {
+		mux_rx {
+			pins = "gpio9";
+			function = "blsp5_uart";
+			drive-strength = <8>;
+			bias-disable;
+		};
+		mux_tx {
+			pins = "gpio16";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	uart5_pins: uart5_pins {
+		mux {
+			pins = "gpio9", "gpio16";
+			function = "blsp5_uart";
 			drive-strength = <8>;
 			bias-disable;
 		};
@@ -209,22 +255,26 @@
 		};
 	};
 
-	hsuart_pins: hsuart_pins {
+
+	uniphy_pins: uniphy_pinmux {
+/*
+IF we ever use this, activate it per device!
 		mux {
-			pins = "gpio46", "gpio47", "gpio48", "gpio49";
-			function = "blsp2_uart";
-			drive-strength = <8>;
+			pins = "gpio60";
+			function = "rx2";
 			bias-disable;
 		};
+
+		sfp_tx {
+			pins = "gpio59";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-down;
+			output-low;
+		};
+*/
 	};
 
-	pwm_pins: pwm_pinmux {
-		mux_1 {
-			pins = "gpio25";
-			function = "pwm02";
-			drive-strength = <8>;
-		};
-	};
 };
 
 &soc {
@@ -244,6 +294,11 @@
 	};
 
 	ess-switch@3a000000 {
+		/*
+		pinctrl-0 = <&uniphy_pins>;
+		pinctrl-names = "default";
+		*/
+
 		port_scheduler_resource {
 			port@0 {
 				port_id = <0>;

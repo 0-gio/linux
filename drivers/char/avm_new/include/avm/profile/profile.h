@@ -175,33 +175,6 @@ static inline void avm_simple_profiling_sched(void)
 	}
 }
 #define avm_simple_profiling_sched() avm_simple_profiling_sched()
-/**
- * obsolet - siehe avm_simple_profiling_sched()
- */
-static inline void  __attribute__ ((deprecated)) avm_simple_profiling_schedule_begin(void *task)
-{
-#if 0
-	if (avm_simple_profiling_is_enabled()) {
-		static unsigned int last_task[NR_CPUS];
-		int this_cpu = get_cpu();
-
-		put_cpu();
-		__avm_simple_profiling_log(avm_profile_data_type_code_end, last_task[this_cpu], 0);
-		__avm_simple_profiling_log(avm_profile_data_type_code_begin, (unsigned int)task, 0);
-		last_task[this_cpu] = (unsigned int)task;
-	}
-#endif
-}
-
-/**
- * obsolet - siehe avm_simple_profiling_sched()
- */
-static inline void __attribute__ ((deprecated)) avm_simple_profiling_schedule_end(void *task)
-{
-	/*--- if(avm_simple_profiling_is_enabled()) { ---*/
-	/*--- __avm_simple_profiling_log(avm_profile_data_type_code_end, (unsigned int)task, 0); ---*/
-	/*--- } ---*/
-}
 
 /**
  */

@@ -175,7 +175,7 @@ void avm_pwm_configure_channel(unsigned int channel, unsigned int duty_ns, unsig
     avm_pwm_period[channel] = period_ns;
 	/* config divider values for the closest possible frequency */
 
-	/* high duration = pwm duty * ( pwm_div +1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                           wm div + 1)
+    /* high duration = pwm duty * ( pwm_div +1)
 	 * pwm duty = duty_ns / period_ns
 	 */
 	hi_dur = ((avm_pwm_close_diff[channel] + 1) * duty_ns) / period_ns;
@@ -235,6 +235,16 @@ static uint32_t pwm_readl_v1(struct pwm_device *pwm, uint32_t cfg_reg)
 {
 	return ipq_audio_adss_readl(pwm_ctrl_register[pwm->hwpwm]);
 }
+#elif CONFIG_SND_SOC_IPQ_AVM
+static void pwm_writel_v1(struct pwm_device *pwm, uint32_t val, uint32_t cfg_reg)
+{
+	_adss_audio_write(val, pwm_ctrl_register[pwm->hwpwm], 0);
+}
+
+static uint32_t pwm_readl_v1(struct pwm_device *pwm, uint32_t cfg_reg)
+{
+	return _adss_audio_read(pwm_ctrl_register[pwm->hwpwm], 0);
+}
 #else
 static void pwm_writel_v1(struct pwm_device *pwm, uint32_t val, uint32_t cfg_reg)
 {
@@ -265,14 +275,69 @@ static uint32_t pwm_readl_v2(struct pwm_device *pwm, uint32_t cfg_reg)
 	return readl(ipq_chip->mem + offset);
 }
 
-static void config_div_and_duty(struct pwm_device *pwm, int pre_div,
-			unsigned long long pwm_div, unsigned long period_ns,
-			unsigned long long duty_ns)
+static void calc_div_and_duty(struct pwm_chip *chip, int32_t *close_pre_div_out,
+			      uint64_t *close_pwm_div_out,
+			      int32_t period_ns,
+			      int32_t duty_ns)
 {
-	unsigned long hi_dur;
-	unsigned long long quotient;
-	unsigned long ctrl_reg_val = 0;
+	struct ipq4019_pwm_chip *ipq4019_chip = to_ipq4019_pwm_chip(chip);
+	uint32_t freq;
+	int32_t pre_div, close_pre_div;
+	uint64_t close_pwm_div;
+	uint64_t pwm_div;
+	int64_t diff;
+	uint32_t rate = clk_get_rate(ipq4019_chip->clk);
+	uint32_t min_diff = rate;
+	uint64_t fin_ps;
+
+	/* freq in Hz for period in nano second*/
+	freq = NSEC_PER_SEC / period_ns;
+	fin_ps = (uint64_t)NSEC_PER_SEC * 1000;
+	do_div(fin_ps, rate);
+	close_pre_div = ipq4019_chip->ops->max_pre_div;
+	close_pwm_div = ipq4019_chip->ops->max_pwm_div;
+
+	pr_debug("pre_div: %x, pwm_div: %llx, period_ns: %ld, duty_ns: %ld\n", close_pre_div, close_pwm_div, period_ns, duty_ns);
+	for (pre_div = 0; pre_div <= ipq4019_chip->ops->max_pre_div;
+	     pre_div++) {
+		pwm_div = DIV_ROUND_CLOSEST_ULL((uint64_t)period_ns * 1000,
+						fin_ps * (pre_div + 1));
+		pwm_div--;
+		if (pwm_div <= ipq4019_chip->ops->max_pwm_div) {
+			diff = (uint64_t)rate -
+			       ((uint64_t)freq * (pre_div + 1) * (pwm_div + 1));
+
+			if (diff < 0)
+				diff = -diff;
+			if (!diff) {
+				close_pre_div = pre_div;
+				close_pwm_div = pwm_div;
+				break;
+			}
+			if (diff < min_diff) {
+				min_diff = diff;
+				close_pre_div = pre_div;
+				close_pwm_div = pwm_div;
+			}
+		}
+	}
+	*close_pre_div_out = close_pre_div;
+	*close_pwm_div_out = close_pwm_div;
+	pr_debug("pre_div: %x, pwm_div: %llx\n", *close_pre_div_out, *close_pwm_div_out);
+}
+
+static void config_div_and_duty(struct pwm_device *pwm, int32_t pre_div,
+			uint64_t pwm_div, int32_t period_ns,
+			int32_t duty_ns)
+{
+	uint32_t hi_dur;
+	uint64_t quotient;
+	uint32_t ctrl_reg_val = 0;
 	struct ipq4019_pwm_chip *ipq_chip = to_ipq4019_pwm_chip(pwm->chip);
+
+	pr_debug("pre_div: %x, pwm_div: %llx, period_ns: %d, duty_ns: %d\n", pre_div, pwm_div, period_ns, duty_ns);
+	if (pwm->polarity == PWM_POLARITY_INVERSED)
+		duty_ns = period_ns - duty_ns;
 
 	/* high duration = pwm duty * ( pwm div + 1)
 	 * pwm duty = duty_ns / period_ns
@@ -291,9 +356,21 @@ static void config_div_and_duty(struct pwm_device *pwm, int pre_div,
 		ctrl_reg_val |= ((hi_dur & MAX_PWM_CFG_V2)
 						<< PWM_CTRL_HI_SHIFT_V2);
 		ctrl_reg_val |= (pwm_div & ipq_chip->ops->max_pwm_div);
+		pr_debug("PWM_CFG_REG0: %x\n", ctrl_reg_val);
 		ipq_chip->ops->pwm_writel(pwm, ctrl_reg_val, PWM_CFG_REG0);
 		ctrl_reg_val = pre_div & ipq_chip->ops->max_pre_div;
+		pr_debug("PWM_CFG_REG1: %x\n", ctrl_reg_val);
 	}
+	ipq_chip->ops->pwm_writel(pwm, ctrl_reg_val, PWM_CFG_REG1);
+}
+
+static void set_update_and_enable(struct pwm_chip *chip, struct pwm_device *pwm)
+{
+	struct ipq4019_pwm_chip *ipq_chip = to_ipq4019_pwm_chip(pwm->chip);
+	unsigned long ctrl_reg_val;
+	ctrl_reg_val = ipq_chip->ops->pwm_readl(pwm, PWM_CFG_REG1);
+	ctrl_reg_val |= (PWM_ENABLE | PWM_UPDATE);
+	pr_debug("PWM_CFG_REG1: %lx\n", ctrl_reg_val);
 	ipq_chip->ops->pwm_writel(pwm, ctrl_reg_val, PWM_CFG_REG1);
 }
 
@@ -301,10 +378,25 @@ static int ipq4019_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
 {
 	struct ipq4019_pwm_chip *ipq_chip = to_ipq4019_pwm_chip(pwm->chip);
 	unsigned long ctrl_reg_val;
+	int32_t close_pre_div;
+	uint64_t close_pwm_div;
 
-	ctrl_reg_val = ipq_chip->ops->pwm_readl(pwm, PWM_CFG_REG1);
-	ctrl_reg_val |= (PWM_ENABLE | PWM_UPDATE);
-	ipq_chip->ops->pwm_writel(pwm, ctrl_reg_val, PWM_CFG_REG1);
+	pr_debug("%s\n", __func__);
+	set_update_and_enable(chip, pwm);
+
+	/* JZ-95202: to turn on LED on Maple after boot,
+	 * both config and enable need to be called again after an enable
+	 */
+	if (ipq_chip->ops->version == PWM_V2) {
+		calc_div_and_duty(chip, &close_pre_div, &close_pwm_div,
+				  pwm->period, pwm->duty_cycle);
+		pr_debug("pre_div: %x, pwm_div: %llx\n", close_pre_div, close_pwm_div);
+
+		/* config divider values for the closest possible frequency */
+		config_div_and_duty(pwm, close_pre_div, close_pwm_div,
+				    pwm->period, pwm->duty_cycle);
+		set_update_and_enable(chip, pwm);
+	}
 
 	return 0;
 }
@@ -314,6 +406,7 @@ static void ipq4019_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
 	struct ipq4019_pwm_chip *ipq_chip = to_ipq4019_pwm_chip(pwm->chip);
 	unsigned long ctrl_reg_val;
 
+	pr_debug("%s\n", __func__);
 	ctrl_reg_val = ipq_chip->ops->pwm_readl(pwm, PWM_CFG_REG1);
 	ctrl_reg_val &= ~PWM_ENABLE;
 	ipq_chip->ops->pwm_writel(pwm, ctrl_reg_val, PWM_CFG_REG1);
@@ -323,62 +416,38 @@ static int ipq4019_pwm_config(struct pwm_chip *chip, struct pwm_device *pwm,
 						int duty_ns, int period_ns)
 {
 	struct ipq4019_pwm_chip *ipq4019_chip = to_ipq4019_pwm_chip(chip);
-	unsigned long freq;
-	int pre_div, close_pre_div, close_pwm_div;
-	int pwm_div;
-	long long diff;
-	unsigned long rate = clk_get_rate(ipq4019_chip->clk);
-	unsigned long min_diff = rate;
-	uint64_t fin_ps;
+	int32_t close_pre_div;
+	uint64_t close_pwm_div;
+
+	pr_debug("%s called with period_ns %d and duty_ns %d\n", __func__, period_ns, duty_ns);
 
 	if (period_ns > ipq4019_chip->ops->max_period_ns ||
 			period_ns < ipq4019_chip->ops->min_period_ns) {
 		pr_err("PWM Frequency range supported is %dHz to %dHz\n"
 			"Switching to default configuration values\n",
-			NSEC_PER_SEC / ipq4019_chip->ops->max_period_ns,
-			NSEC_PER_SEC / ipq4019_chip->ops->min_period_ns);
+		       (int)NSEC_PER_SEC / ipq4019_chip->ops->max_period_ns,
+		       (int)NSEC_PER_SEC / ipq4019_chip->ops->min_period_ns);
 		period_ns = DEFAULT_PERIOD_NS;
 		duty_ns = DEFAULT_DUTY_CYCLE_NS;
-		pwm->period = period_ns;
-		pwm->duty_cycle = duty_ns;
 	}
+	pwm->period = period_ns;
+	pwm->duty_cycle = duty_ns;
+	pr_debug("period_ns %d and duty_ns %d\n", period_ns, duty_ns);
 
-	/* freq in Hz for period in nano second*/
-	freq = NSEC_PER_SEC / period_ns;
-	fin_ps = (uint64_t)NSEC_PER_SEC * 1000;
-	do_div(fin_ps, rate);
-	close_pre_div = ipq4019_chip->ops->max_pre_div;
-	close_pwm_div = ipq4019_chip->ops->max_pwm_div;
-
-	/* AVM */
-	/* ipq4019_pwm_disable(chip, pwm); */
-
-	for (pre_div = 0; pre_div <= ipq4019_chip->ops->max_pre_div ; pre_div++) {
-		pwm_div = DIV_ROUND_CLOSEST_ULL((uint64_t)period_ns * 1000,
-							fin_ps * (pre_div + 1));
-		pwm_div--;
-		if (pwm_div <= ipq4019_chip->ops->max_pwm_div) {
-			diff = (uint64_t)rate - ((uint64_t)freq * (pre_div + 1) * (pwm_div + 1));
-
-			if (diff < 0)
-				diff = -diff;
-			if (!diff) {
-				close_pre_div = pre_div;
-				close_pwm_div = pwm_div;
-				break;
-			}
-			if (diff < min_diff) {
-				min_diff = diff;
-				close_pre_div = pre_div;
-				close_pwm_div = pwm_div;
-			}
-		}
-	}
+	calc_div_and_duty(chip, &close_pre_div, &close_pwm_div, period_ns,
+			  duty_ns);
 
 	/* config divider values for the closest possible frequency */
 	config_div_and_duty(pwm, close_pre_div, close_pwm_div,
 					period_ns, duty_ns);
-	ipq4019_pwm_enable(chip, pwm);
+	pr_debug("testing if pwm %d should be enabled\n", pwm->hwpwm);
+	if (pwm_is_enabled(pwm)) {
+		pr_debug("pwm %d should be enabled\n", pwm->hwpwm);
+		ipq4019_pwm_enable(chip, pwm);
+	} else {
+		pr_debug("pwm %d should NOT be enabled\n", pwm->hwpwm);
+	}
+	pr_debug("%s finished\n", __func__);
 
 	return 0;
 }
@@ -388,11 +457,6 @@ static int ipq4019_pwm_request(struct pwm_chip *chip, struct pwm_device *pwm)
 	if (!used_pwm[pwm->hwpwm])
 		return -EINVAL;
 
-	pwm->period = DEFAULT_PERIOD_NS;
-	pwm->duty_cycle = DEFAULT_DUTY_CYCLE_NS;
-
-	ipq4019_pwm_config(chip, pwm, pwm->duty_cycle, pwm->period);
-
 	return 0;
 }
 
@@ -401,11 +465,27 @@ static void ipq4019_pwm_free(struct pwm_chip *chip, struct pwm_device *pwm)
 	ipq4019_pwm_disable(chip, pwm);
 }
 
+static int ipq4019_pwm_set_polarity(struct pwm_chip *chip, struct pwm_device *pwm,
+		enum pwm_polarity polarity)
+{
+	/*
+	 * The pwm-core will only set the polarity after we've returned, but we
+	 * do inversion in software, therefore we need to set it now.
+	 */
+	pwm->polarity = polarity;
+
+	/* Update the config with the new divider */
+	ipq4019_pwm_config(chip, pwm, pwm->duty_cycle, pwm->period);
+
+	return 0;
+}
+
 
 static struct pwm_ops ipq4019_pwm_ops = {
 	.request = ipq4019_pwm_request,
 	.free = ipq4019_pwm_free,
 	.config = ipq4019_pwm_config,
+	.set_polarity = ipq4019_pwm_set_polarity,
 	.enable = ipq4019_pwm_enable,
 	.disable = ipq4019_pwm_disable,
 	.owner = THIS_MODULE,
@@ -421,6 +501,7 @@ static int ipq4019_pwm_probe(struct platform_device *pdev)
 	unsigned long src_freq = SRC_FREQ;
 	struct resource *res = NULL;
 
+	dev_dbg(dev, "%s called\n", __func__);
 	dev = &pdev->dev;
 	pwm = devm_kzalloc(dev, sizeof(*pwm), GFP_KERNEL);
 	if (!pwm) {
@@ -436,7 +517,7 @@ static int ipq4019_pwm_probe(struct platform_device *pdev)
 	}
 
 	pwm->ops = (struct ipq_pwm_ops*) dev_data;
-	of_property_read_u64(dev->of_node, "src-freq", src_freq);
+	of_property_read_u64(dev->of_node, "src-freq", (u64 *)src_freq);
 
 	pwm->clk = devm_clk_get(dev, "core");
 	if (!IS_ERR(pwm->clk)) {
@@ -469,6 +550,8 @@ static int ipq4019_pwm_probe(struct platform_device *pdev)
 	pwm->chip.ops = &ipq4019_pwm_ops;
 	pwm->chip.base = base_index;
 	pwm->chip.npwm = count;
+	pwm->chip.of_xlate = of_pwm_xlate_with_flags;
+	pwm->chip.of_pwm_n_cells = 3;
 
 	ret = pwmchip_add(&pwm->chip);
 	if (ret < 0) {
@@ -476,6 +559,7 @@ static int ipq4019_pwm_probe(struct platform_device *pdev)
 		return ret;
 	}
 
+	dev_dbg(dev, "%s finished\n", __func__);
 	return 0;
 }
 

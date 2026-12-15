@@ -29,14 +29,18 @@
 #include <trace/events/exception.h>
 
 #if defined(CONFIG_AVM_FASTIRQ)
+
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
+#include <asm/avm_enh/avm_crash_handling.h>
 
-void avm_die_panic_handling(const char *str, struct pt_regs *regs);
 #endif
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
+
+// Enable for debugging...
+// #define AVM_PANIC_DEBUG
 
 int panic_on_oops = CONFIG_PANIC_ON_OOPS_VALUE;
 static unsigned long tainted_mask;
@@ -53,7 +57,6 @@ ATOMIC_NOTIFIER_HEAD(panic_notifier_list);
 
 EXPORT_SYMBOL(panic_notifier_list);
 
-#if !defined(CONFIG_AVM_FASTIRQ)
 static long no_blink(int state)
 {
 	return 0;
@@ -62,7 +65,6 @@ static long no_blink(int state)
 /* Returns how long it waited in ms */
 long (*panic_blink)(int state);
 EXPORT_SYMBOL(panic_blink);
-#endif
 
 /*
  * Stop ourself in panic -- architecture code may override this
@@ -81,25 +83,6 @@ void __weak panic_smp_self_stop(void)
  *
  *	This function never returns.
  */
-#if defined(CONFIG_AVM_FASTIRQ)
-void panic(const char *fmt, ...)
-{
-	static char buf[1024];
-	va_list args;
-
-#ifdef CONFIG_AVM_DEBUG
-	printk_avm_console_bend(0);
-#endif
-	va_start(args, fmt);
-	vsnprintf(buf, sizeof(buf), fmt, args);
-	va_end(args);
-	printk( KERN_INFO "Generic panic() handling triggers AVM WD ...\n" );
-	avm_die_panic_handling(buf, NULL);
-
-	while(1){
-        }
-}
-#else
 void panic(const char *fmt, ...)
 {
 	static DEFINE_SPINLOCK(panic_lock);
@@ -107,6 +90,27 @@ void panic(const char *fmt, ...)
 	va_list args;
 	long i, i_next = 0;
 	int state = 0;
+
+#ifdef CONFIG_AVM_ENHANCED
+	printk_avm_console_bend(0);
+#endif
+
+#if defined(CONFIG_AVM_FASTIRQ)
+	if (avm_is_rte_crash_handling_enabled()) {
+		va_start(args, fmt);
+		vsnprintf(buf, sizeof(buf), fmt, args);
+		va_end(args);
+		pr_info("Generic panic() handling triggers AVM WD ...\n");
+		avm_die_panic_handling(buf, NULL);
+
+		while (1)
+			;
+
+		/* unreachable */
+	}
+#endif
+
+	/* kernel crash handling */
 
 	trace_kernel_panic(0);
 	/*
@@ -153,8 +157,8 @@ void panic(const char *fmt, ...)
 	if (!crash_kexec_post_notifiers)
 		crash_kexec(NULL);
 
-#if defined(CONFIG_AVM_FASTIRQ)
-    /*--- der notifier will auch noch was dumpen! ---*/
+#if defined(AVM_PANIC_DEBUG)
+	/*--- der notifier will auch noch was dumpen! ---*/
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
 	kmsg_dump(KMSG_DUMP_PANIC);
 
@@ -179,7 +183,7 @@ void panic(const char *fmt, ...)
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
 
 	kmsg_dump(KMSG_DUMP_PANIC);
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+#endif/*--- #if defined(AVM_PANIC_DEBUG) ---*/
 
 	/*
 	 * If you doubt kdump always works fine in any situation,
@@ -199,7 +203,7 @@ void panic(const char *fmt, ...)
 	 * buffer.  Try to acquire the lock then release it regardless of the
 	 * result.  The release will also print the buffers out.  Locks debug
 	 * should be disabled to avoid reporting bad unlock balance when
-	 * panic() is not being callled from OOPS.
+	 * panic() is not being called from OOPS.
 	 */
 	debug_locks_off();
 	console_flush_on_panic();
@@ -261,7 +265,6 @@ void panic(const char *fmt, ...)
 		mdelay(PANIC_TIMER_STEP);
 	}
 }
-#endif
 
 EXPORT_SYMBOL(panic);
 
@@ -553,6 +556,9 @@ EXPORT_SYMBOL(warn_slowpath_null);
  */
 __visible void __stack_chk_fail(void)
 {
+#ifdef CONFIG_CC_STACKPROTECTOR_BUG_ON_FAIL
+	BUG();
+#endif
 	panic("stack-protector: Kernel stack is corrupted in: %p\n",
 		__builtin_return_address(0));
 }

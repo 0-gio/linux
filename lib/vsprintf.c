@@ -649,18 +649,15 @@ char *symbol_string(char *buf, char *end, void *ptr,
 		sprint_symbol_no_offset(sym, value);
 #else
 #if defined(CONFIG_AVM_BOOTMEM)
-    if(!IS_ERR(module_alloc_find_module_name)) {
-        char sym[KSYM_SYMBOL_LEN];
-        module_alloc_find_module_name(sym, sym + sizeof(sym), value);
-        return string(buf, end, sym, spec);
-    }
-#endif/*--- #if defined(CONFIG_AVM_BOOTMEM)  ---*/
+	module_alloc_find_module_name(sym, sym + sizeof(sym), value);
+#else
 	len = snprintf(sym, sizeof(sym), "0x%lx", value);
 
 	mod = __module_address(value);
 	if (mod)
 		snprintf(sym + len, sizeof(sym) - len, " [%s@%p+0x%x]",
 			 mod->name, mod->module_core, mod->core_size);
+#endif/*--- #if defined(CONFIG_AVM_BOOTMEM)  ---*/
 #endif
 	return string(buf, end, sym, spec);
 }

@@ -14,18 +14,28 @@
  *
  */
 
+#include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
+#include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/notifier.h>
 #include <linux/reboot.h>
+#include <soc/qcom/rpm-glink.h>
+#include <asm/system_misc.h>
 #include "qcom_scm.h"
 
 static int dload_dis;
+static int enable_coldboot;
+static void __iomem *restart_settings_regs;
+
+#define WARM_RST_OFFSET 0x10
+#define RPM_RESET_RESOURCE	0x747372	/*'rst' in little endian format*/
+#define RPM_COLD_RESET_KEY	0x646c6f63	/*'cold' in little endian format*/
 
 static void scm_restart_dload_mode_enable(void)
 {
@@ -34,6 +44,47 @@ static void scm_restart_dload_mode_enable(void)
 		qcom_scm_dload(QCOM_SCM_SVC_BOOT, SCM_CMD_TZ_FORCE_DLOAD_ID,
 				&magic_cookie);
 	}
+}
+
+static void scm_restart_reason_rpm_cold_restart (enum reboot_mode reboot_mode,
+			const char *cmd)
+{
+	struct msm_rpm_request *rpm_req;
+	uint32_t key, resource, value, msg_id;
+	int ret;
+
+	/*'rst' in little endian format*/
+	resource = RPM_RESET_RESOURCE;
+	rpm_req = msm_rpm_create_request(MSM_RPM_CTX_ACTIVE_SET,
+			resource, 0, 1);
+	if (IS_ERR_OR_NULL(rpm_req)) {
+		pr_err("%s RPM create request failed %p\n", __func__, rpm_req);
+		return;
+	}
+
+	/*'cold' as we are sending cold reset req*/
+	key = RPM_COLD_RESET_KEY;
+	value = 1;
+	ret = msm_rpm_add_kvp_data(rpm_req, key, (const uint8_t *)&value,
+							(int)4);
+	if (ret) {
+		pr_err("%s unable to add kvp data for device shutdown\n",
+				__func__);
+		return;
+	}
+
+	msg_id = msm_rpm_send_request(rpm_req);
+	if(!msg_id) {
+		pr_err("%s unable to send rpm message\n", __func__);
+		return;
+	}
+
+	ret = msm_rpm_wait_for_ack(msg_id);
+	if (ret)
+		pr_err("%s wait for rpm ack failed %d\n", __func__, ret);
+
+	/* Give a grace period for failure to restart of 1s */
+	mdelay(1000);
 }
 
 static void scm_restart_dload_mode_disable(void)
@@ -68,6 +119,13 @@ static int scm_restart_reason_reboot(struct notifier_block *nb,
 	scm_restart_sdi_disable();
 	scm_restart_dload_mode_disable();
 
+	if (enable_coldboot) {
+		if (IS_ERR_OR_NULL(restart_settings_regs))
+			pr_err("%s unable to get tcsr regs\n", __func__);
+		else if (!readl(restart_settings_regs + WARM_RST_OFFSET))
+			arm_pm_restart = scm_restart_reason_rpm_cold_restart;
+	}
+
 	return NOTIFY_DONE;
 }
 
@@ -76,16 +134,33 @@ static struct notifier_block reboot_nb = {
 	.priority = INT_MIN,
 };
 
+static const struct of_device_id scm_restart_reason_match_table[] = {
+	{ .compatible = "qca,scm_restart_reason",
+	  .data = (void *)CLEAR_MAGIC,
+	},
+	{ .compatible = "qca_ipq6018,scm_restart_reason",
+	  .data = (void *)ABNORMAL_MAGIC,
+	},
+	{}
+};
+MODULE_DEVICE_TABLE(of, scm_restart_reason_match_table);
+
 static int scm_restart_reason_probe(struct platform_device *pdev)
 {
+	const struct of_device_id *id;
 	int ret, dload_dis_sec;
 	struct device_node *np;
+	struct resource *resource;
 	unsigned int magic_cookie = SET_MAGIC_WARMRESET;
 	unsigned int dload_warm_reset = 0;
 
 	np = of_node_get(pdev->dev.of_node);
 	if (!np)
 		return 0;
+
+	id = of_match_device(scm_restart_reason_match_table, &pdev->dev);
+	if (!id)
+		return -ENODEV;
 
 	ret = of_property_read_u32(np, "dload_status", &dload_dis);
 	if (ret)
@@ -99,6 +174,16 @@ static int scm_restart_reason_probe(struct platform_device *pdev)
 	if (ret)
 		dload_dis_sec = 0;
 
+	if (!of_compat_cmp(id->compatible, "qca_ipq6018,scm_restart_reason",
+			   strlen(id->compatible))) {
+		enable_coldboot = of_property_read_bool(np, "qca,coldreboot-enabled");
+		if (enable_coldboot) {
+			resource = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+			restart_settings_regs =
+				devm_ioremap_resource(&pdev->dev, resource);
+		}
+	}
+
 	if (dload_dis_sec) {
 		qcom_scm_dload(QCOM_SCM_SVC_BOOT,
 			SCM_CMD_TZ_SET_DLOAD_FOR_SECURE_BOOT, NULL);
@@ -107,13 +192,12 @@ static int scm_restart_reason_probe(struct platform_device *pdev)
 	/* Ensure Disable before enabling the dload and sdi bits
 	 * to make sure they are disabled during boot */
 	if (dload_dis) {
-		if (!dload_warm_reset)
-			scm_restart_dload_mode_disable();
-		else
-			qcom_scm_dload(QCOM_SCM_SVC_BOOT,
-				       SCM_CMD_TZ_FORCE_DLOAD_ID,
-				       &magic_cookie);
 		scm_restart_sdi_disable();
+		if (!dload_warm_reset)
+			magic_cookie = (uintptr_t)id->data;
+		qcom_scm_dload(QCOM_SCM_SVC_BOOT,
+			       SCM_CMD_TZ_FORCE_DLOAD_ID,
+			       &magic_cookie);
 	} else {
 		scm_restart_dload_mode_enable();
 	}
@@ -142,12 +226,6 @@ static int scm_restart_reason_remove(struct platform_device *pdev)
 	unregister_reboot_notifier(&reboot_nb);
 	return 0;
 }
-
-static const struct of_device_id scm_restart_reason_match_table[] = {
-	{ .compatible = "qca,scm_restart_reason", },
-	{}
-};
-MODULE_DEVICE_TABLE(of, scm_restart_reason_match_table);
 
 static struct platform_driver scm_restart_reason_driver = {
 	.probe      = scm_restart_reason_probe,

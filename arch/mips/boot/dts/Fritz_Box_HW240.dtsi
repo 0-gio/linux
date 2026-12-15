@@ -28,7 +28,6 @@
 
 
 	chosen {
-		bootargs = "console=ttyS0,115200n8r nor_size=0 sflash_size=16MB nand_size=0MB";
 		bootargs-append = " audit=1";
 	};
 
@@ -145,8 +144,12 @@
 		#cooling-cells = <2>;
 	};
 
-	avm_pmu@18116CC0 {
-		reg = <0x18116cC0 0x8>;
+	avm_pmu@18116CC4 {
+        /*
+         * raise DDR-Voltage to 1.8V
+         * PMU2_LDO_TUNE_SET(2) | PMU2_PGM_SET(0x1)
+         */
+		reg = <0x18116cc4 0x300000>;
 	};
 
 	thermal-zones {

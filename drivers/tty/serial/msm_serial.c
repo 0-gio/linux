@@ -190,6 +190,10 @@ struct msm_port {
 	bool break_detected;
 	struct msm_dma tx_dma;
 	struct msm_dma rx_dma;
+	int pinctrl_rx_only_active;
+	struct pinctrl *pinctrl;
+	struct pinctrl_state *pinctrl_default;
+	struct pinctrl_state *pinctrl_rx_only;
 #if defined(CONFIG_AVM_ENHANCED)
 	atomic_t reflink;
 #endif
@@ -1625,14 +1629,41 @@ static struct msm_port msm_uart_ports[] = {
 		  },
 	 },
 	{
-	 .uart = {
-		  .iotype = UPIO_MEM,
-		  .ops = &msm_uart_pops,
-		  .flags = UPF_BOOT_AUTOCONF,
-		  .fifosize = 64,
-		  .line = 2,
-		  },
-	 },
+		.uart = {
+			.iotype = UPIO_MEM,
+			.ops = &msm_uart_pops,
+			.flags = UPF_BOOT_AUTOCONF,
+			.fifosize = 64,
+			.line = 2,
+		},
+	},
+	{
+		.uart = {
+			.iotype = UPIO_MEM,
+			.ops = &msm_uart_pops,
+			.flags = UPF_BOOT_AUTOCONF,
+			.fifosize = 64,
+			.line = 3,
+		},
+	},
+	{
+		.uart = {
+			.iotype = UPIO_MEM,
+			.ops = &msm_uart_pops,
+			.flags = UPF_BOOT_AUTOCONF,
+			.fifosize = 64,
+			.line = 4,
+		},
+	},
+	{
+		.uart = {
+			.iotype = UPIO_MEM,
+			.ops = &msm_uart_pops,
+			.flags = UPF_BOOT_AUTOCONF,
+			.fifosize = 64,
+			.line = 5,
+		},
+	},
 };
 
 #define UART_NR	ARRAY_SIZE(msm_uart_ports)
@@ -1871,6 +1902,97 @@ static void msm_dectuart_probe(struct uart_port *port, int line)
 }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
+static ssize_t avm_rx_only_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
+	struct uart_port *port = platform_get_drvdata(pdev);
+	struct msm_port *msm_port = UART_TO_MSM(port);
+
+	return sprintf(buf, "%d [0 1]\n", msm_port->pinctrl_rx_only_active);
+}
+
+static ssize_t avm_rx_only_store(struct device *dev,
+				 struct device_attribute *attr,
+				 const char *buf, size_t len)
+{
+	struct platform_device *pdev = container_of(dev, struct platform_device, dev);
+	struct uart_port *port = platform_get_drvdata(pdev);
+	struct msm_port *msm_port = UART_TO_MSM(port);
+	struct pinctrl_state *tgt;
+	long value;
+	int ret;
+
+	ret = kstrtol(buf, 0, &value);
+	if (ret != 0 || (value != 0 && value != 1))
+		return -EINVAL;
+
+	tgt = value ? msm_port->pinctrl_rx_only : msm_port->pinctrl_default;
+
+	ret = pinctrl_select_state(msm_port->pinctrl, tgt);
+	if (ret)
+		return ret;
+
+	msm_port->pinctrl_rx_only_active = value;
+
+	return len;
+}
+
+static DEVICE_ATTR_RW(avm_rx_only);
+
+static int avm_rx_only_setup(struct platform_device *pdev)
+{
+	struct uart_port *port = platform_get_drvdata(pdev);
+	struct msm_port *msm_port = UART_TO_MSM(port);
+	int ret = 0;
+
+	msm_port->pinctrl = devm_pinctrl_get(&pdev->dev);
+	if (IS_ERR(msm_port->pinctrl)) {
+		dev_info(&pdev->dev, "no pinctrl configured (%ld)\n",
+			 PTR_ERR(msm_port->pinctrl));
+		goto fail_null;
+	}
+
+	msm_port->pinctrl_default = pinctrl_lookup_state(msm_port->pinctrl, PINCTRL_STATE_DEFAULT);
+	if (IS_ERR(msm_port->pinctrl_default)) {
+		dev_info(&pdev->dev, "no default pinctrl configured (%ld)\n",
+			 PTR_ERR(msm_port->pinctrl_default));
+		goto fail_put;
+	}
+
+	msm_port->pinctrl_rx_only = pinctrl_lookup_state(msm_port->pinctrl, "avm,rx-only");
+	if (IS_ERR(msm_port->pinctrl_rx_only))
+		goto fail_put;
+
+	dev_info(&pdev->dev, "enabling support for the rx only pinctrl setting\n");
+
+	ret = sysfs_create_file(&pdev->dev.kobj, &dev_attr_avm_rx_only.attr);
+	if (ret)
+		goto fail_put;
+
+	msm_port->pinctrl_rx_only_active = 0;
+
+	return 0;
+
+fail_put:
+	devm_pinctrl_put(msm_port->pinctrl);
+fail_null:
+	msm_port->pinctrl = NULL;
+	msm_port->pinctrl_default = NULL;
+	msm_port->pinctrl_rx_only = NULL;
+	msm_port->pinctrl_rx_only_active = -1;
+	return ret;
+}
+
+static void avm_rx_only_cleanup(struct platform_device *pdev)
+{
+	struct uart_port *port = platform_get_drvdata(pdev);
+	struct msm_port *msm_port = UART_TO_MSM(port);
+
+	if (msm_port->pinctrl_rx_only_active >= 0)
+		sysfs_remove_file(&pdev->dev.kobj, &dev_attr_avm_rx_only.attr);
+}
+
 static int msm_serial_probe(struct platform_device *pdev)
 {
 	struct msm_port *msm_port;
@@ -1943,6 +2065,10 @@ static int msm_serial_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, port);
 
+	ret = avm_rx_only_setup(pdev);
+	if (ret < 0)
+		return ret;
+
 	return uart_add_one_port(&msm_uart_driver, port);
 }
 
@@ -1950,6 +2076,7 @@ static int msm_serial_remove(struct platform_device *pdev)
 {
 	struct uart_port *port = platform_get_drvdata(pdev);
 
+	avm_rx_only_cleanup(pdev);
 	uart_remove_one_port(&msm_uart_driver, port);
 
 	return 0;

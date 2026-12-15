@@ -138,6 +138,7 @@ union hdrunion {
    u8              ppph[1];
    struct iphdr    iph;
    struct ipv6hdr  ipv6h;
+   u32             ipv6_vpfl; /* Version, Priority and Flow Label */
    u16             ports[2];
    struct tcphdr   tcph;
    struct udphdr   udph;
@@ -154,6 +155,7 @@ typedef union hdrunion hdrunion_t;
 #define LISP_DATAHDR_SIZE     8
 
 #define AVM_PA_MAX_HASH (CONFIG_AVM_PA_MAX_SESSION > 2048 ? 2048 : CONFIG_AVM_PA_MAX_SESSION)
+#define AVM_PA_MAX_MACADDR (CONFIG_AVM_PA_MAX_SESSION)
 
 struct avm_pa_prio_map {
    int enabled;
@@ -347,7 +349,7 @@ struct avm_pa_l2tp {
    u16 hdr_len; /* includes optional cookie, l2specific length and pad (all optional) */
 };
 
-#define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 40 : 10)
+#define EGRESS_POOL_SIZE (CONFIG_AVM_PA_MAX_SESSION > 64 ? 256 : 16)
 
 /**
  * @internal
@@ -379,6 +381,16 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
 
    return (which != AVM_PA_LIST_FREE && which < AVM_PA_LIST_MAX) && session->session_handle != 0;
 }
+
+enum avm_pa_session_flags {
+   PA_S_FLUSHED,
+   PA_S_IN_HW,
+   PA_S_NO_HW,
+   PA_S_ROUTED,
+   PA_S_REALTIME,
+   PA_S_PRIOACK_CHECK,
+};
+
 
 /* ------------------------------------------------------------------------ */
 
@@ -450,14 +462,17 @@ void avm_pa_sg_exit(void);
 
 /* ------------------------------------------------------------------------ */
 
-#if LINUX_VERSION_CODE <= KERNEL_VERSION(2, 6, 32)
-int kstrtol(const char *s, unsigned int base, long *res);
-int kstrtoul(const char *s, unsigned int base, unsigned long *res);
-#endif
-
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
 #define file_inode(file) (file->f_path.dentry->d_inode)
 #define PDE_DATA(_inode) (PDE(_inode)->data)
+static inline void kfree_skb_list(struct sk_buff *skb)
+{
+   while (skb) {
+      struct sk_buff *nskb = skb->next;
+      kfree_skb(skb);
+      skb = nskb;
+   }
+}
 #endif
 
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
@@ -468,6 +483,47 @@ int kstrtoul(const char *s, unsigned int base, unsigned long *res);
  */
 #define hlist_add_behind_rcu(new, prev) hlist_add_after_rcu(prev, new)
 #endif
+
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 4, 178)
+/**
+ * hlist_add_tail_rcu
+ * @n: the element to add to the hash list.
+ * @h: the list to add to.
+ *
+ * Description:
+ * Adds the specified element to the specified hlist,
+ * while permitting racing traversals.
+ *
+ * The caller must take whatever precautions are necessary
+ * (such as holding appropriate locks) to avoid racing
+ * with another list-mutation primitive, such as hlist_add_head_rcu()
+ * or hlist_del_rcu(), running on this same list.
+ * However, it is perfectly legal to run concurrently with
+ * the _rcu list-traversal primitives, such as
+ * hlist_for_each_entry_rcu(), used to prevent memory-consistency
+ * problems on Alpha CPUs.  Regardless of the type of CPU, the
+ * list-traversal primitive must be guarded by rcu_read_lock().
+ */
+static inline void hlist_add_tail_rcu(struct hlist_node *n,
+                                     struct hlist_head *h)
+{
+       struct hlist_node *i, *last = NULL;
+
+       for (i = hlist_first_rcu(h); i; i = hlist_next_rcu(i))
+               last = i;
+
+       if (last) {
+               n->next = last->next;
+               n->pprev = &last->next;
+               rcu_assign_pointer(hlist_next_rcu(last), n);
+       } else {
+               hlist_add_head_rcu(n, h);
+       }
+}
+#endif
+
+
 
 /* See mainline commits:
  * commit b67bfe0d hlist: drop the node parameter from iterators

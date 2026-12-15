@@ -83,6 +83,12 @@ extern int parse_ofpart_partitions(struct mtd_info *master,
 				   struct mtd_partition **pparts,
 				   struct mtd_part_parser_data *data);
 
+#if IS_ENABLED(CONFIG_MTD_AVM_MTDRAM)
+#  define AVM_MTDRAM1_NAME "update-image.0"
+#else
+#  define AVM_MTDRAM1_NAME "ram-filesystem"
+#endif
+
 static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
                          struct mtd_partition **p_mtd_pat,
                          struct mtd_part_parser_data *parse_data)
@@ -96,7 +102,7 @@ static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
 			(unsigned int)mtd->size,
 			(unsigned int)(mtd->size >> 20));
 
-	if (strcmp(mtd->name, "ram-filesystem") == 0) {
+	if (strcmp(mtd->name, AVM_MTDRAM1_NAME) == 0) {
 		unsigned long int offset;
 		int tar_plugin_enabled;
 
@@ -110,10 +116,6 @@ static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
 		parts[0].mask_flags = 0;
 		parts[1].name = "kernel_ram";
 		parts[1].mask_flags = 0;
-		if (tar_plugin_enabled) {
-			parts[2].name = "tarplugin_ram";
-			parts[2].mask_flags = 0;
-		}
 		/* There is no kernel header in ram-filesystem
 		 * --> search RAM for squashfs magic */
 		offset = find_rootfs(mtd, 0);
@@ -123,10 +125,7 @@ static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
 			parts_n = 0;
 			pr_debug("no fs found\n");
 		} else if(offset == 0) {
-			/* there's no data in front of the fs, so we invalidate the
-			 * second partition*/
-			parts[1].offset = mtd->size + 1;
-			parts_n = 2;
+			parts_n = 1;
 			pr_debug("fs found at offset 0x%08x\n",
 					(unsigned int)parts[1].offset);
 		} else {
@@ -139,14 +138,20 @@ static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
 			pr_debug("fs found at offset 0x%08x\n",
 					(unsigned int)parts[1].offset);
 		}
+		if (offset >= mtd->size)
+			offset = 0;
 		/* tar plugin may be attached to the end here. */
 		offset = tar_plugin_enabled ?
 			find_tarplugin(mtd, offset) : mtd->size + 1;
 		if (offset < mtd->size) {
-			parts[2].offset = offset;
-			parts[2].size = mtd->size - offset;
-			parts[0].size = offset;
-			parts_n = 3;
+			if (parts_n > 0)
+				parts[0].size = offset - parts[0].offset;
+
+			parts[parts_n++] = (struct mtd_partition) {
+				.name   = "tarplugin_ram",
+				.offset = offset,
+				.size   = mtd->size - offset,
+			};
 		} else if (tar_plugin_enabled) {
 			pr_info("tarplugin not found.\n");
 		}
@@ -180,7 +185,7 @@ static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
 		bool found_jffs = false, found_rootfs = false;
 
 		parts_n = parse_ofpart_partitions(mtd, &tmp_ofparts, parse_data);
-		BUG_ON(!parts_n);
+		BUG_ON(parts_n <= 0);
 		pr_debug("%d Partitions found in device tree.\n", parts_n);
 		if (mtd->name[6] == 'n') {
 			*p_mtd_pat = tmp_ofparts;
@@ -452,7 +457,11 @@ static int mtd_parser_of_nor_spi(struct mtd_info *mtd,
 			/* TODO: Decide on a way to store partitioning for NAND! (And a layout) */
 		}
 
-		*p_mtd_pat = parts;
+		if (parts_n > 0)
+			*p_mtd_pat = parts;
+		else
+			kfree(parts);
+
 		return parts_n;
 }
 
@@ -462,3 +471,10 @@ struct mtd_part_parser avm_mtd_parser = {
 	.name = "avmpart_of_nor_spi",
 };
 
+static int __init avm_mtd_parser_init(void)
+{
+	register_mtd_parser(&avm_mtd_parser);
+
+	return 0;
+}
+subsys_initcall(avm_mtd_parser_init);

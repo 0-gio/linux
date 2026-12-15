@@ -58,6 +58,10 @@ static unsigned long membench_wortbreite = 16;
 static unsigned long membench_cpu_clock = 7100 * 100 * 1000;
 static unsigned long membench_bus_clock = 5376 * 100 * 1000 * 2;
 static unsigned long membench_wortbreite = 16;
+#elif defined(CONFIG_ARCH_IPQ5018)
+static unsigned long membench_cpu_clock = 1000 * 1000 * 1000;
+static unsigned long membench_bus_clock =  800 * 1000 * 1000 * 2;
+static unsigned long membench_wortbreite = 16;
 #else
 #warning "Unknown Architecture!!!"
 static unsigned long membench_cpu_clock = 0;
@@ -67,7 +71,7 @@ static unsigned long membench_wortbreite = 0;
 
 static uint32_t loops = 1;
 
-#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_MACH_BCM963138) | defined(CONFIG_ARCH_IPQ40XX)
+#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_MACH_BCM963138) || defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018)
 /*
 extern void v7_flush_kern_dcache_area(unsigned long page_address,
 				      ssize_t size);
@@ -138,7 +142,7 @@ static inline unsigned long long arm_cpu_cycles(void)
 	BUG_ON(membench_cpu_clock % timer_freq);
 	return ((unsigned long long)timer_ticks + timer_offset) * (membench_cpu_clock / timer_freq);
 }
-#elif defined(CONFIG_ARCH_IPQ40XX)
+#elif defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018)
 extern u32 arch_timer_get_rate(void);
 extern u64 (*arch_timer_read_counter)(void);
 static void arm_performance_counter_init(void)

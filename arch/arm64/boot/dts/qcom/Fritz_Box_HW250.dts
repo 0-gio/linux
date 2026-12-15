@@ -702,9 +702,11 @@
 	status = "ok";
 };
 
+#ifndef __IPQ_MEM_PROFILE_256_MB__
 &nss_crypto {
 	status = "ok";
 };
+#endif
 
 &msm_imem {
 	status = "disabled";

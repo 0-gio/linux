@@ -174,6 +174,51 @@ static int ramoops_read_kmsg_hdr(char *buffer, struct timespec *time,
 	return header_length;
 }
 
+static ssize_t ramoops_pstore_copy(enum pstore_type_id type, u64 id, void **buf,
+				   struct pstore_info *psinfo)
+{
+	struct ramoops_context *cxt = psinfo->data;
+	struct persistent_ram_zone *prz;
+	size_t size;
+
+	switch (type) {
+	case PSTORE_TYPE_DMESG:
+		if (id >= cxt->max_dump_cnt)
+			return -EINVAL;
+		prz = cxt->przs[id];
+		break;
+	case PSTORE_TYPE_CONSOLE:
+		prz = cxt->cprz;
+		break;
+	case PSTORE_TYPE_FTRACE:
+		prz = cxt->fprz;
+		break;
+	case PSTORE_TYPE_PMSG:
+		prz = cxt->mprz;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (!prz)
+		return -ENODEV;
+
+	persistent_ram_save_old(prz);
+
+	size = persistent_ram_old_size(prz);
+
+	if (size == 0) {
+		*buf = NULL;
+		return size;
+	}
+
+	*buf = kmemdup(persistent_ram_old(prz), size, GFP_KERNEL);
+	if (*buf == NULL)
+		return -ENOMEM;
+
+	return size;
+}
+
 static bool prz_ok(struct persistent_ram_zone *prz)
 {
 	return !!prz && !!(persistent_ram_old_size(prz) +
@@ -369,6 +414,7 @@ static struct ramoops_context oops_cxt = {
 		.open	= ramoops_pstore_open,
 		.read	= ramoops_pstore_read,
 		.write_buf	= ramoops_pstore_write_buf,
+		.copy   = ramoops_pstore_copy,
 		.erase	= ramoops_pstore_erase,
 	},
 };
