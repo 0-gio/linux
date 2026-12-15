@@ -149,13 +149,13 @@ int __init ar7wdt_init(void) {
     if(ar7wdt_no_reboot == 0) {
         char *argptr;
         argptr = prom_getcmdline();
-        /*--- printk_linux("kernel cmdline = %s\n", argptr); ---*/
+        /*--- __printk("kernel cmdline = %s\n", argptr); ---*/
         if(argptr) {
             argptr = strstr(argptr, "ar7wdt_no_reboot=");
-            /*--- printk_linux("kernel: \"%s\"\n", argptr); ---*/
+            /*--- __printk("kernel: \"%s\"\n", argptr); ---*/
         }
         if(argptr) {
-            /*--- printk_linux("kernel: switch: \"%c\"\n", argptr[sizeof("ar7wdt_no_reboot=") - 1]); ---*/
+            /*--- __printk("kernel: switch: \"%c\"\n", argptr[sizeof("ar7wdt_no_reboot=") - 1]); ---*/
             switch(argptr[sizeof("ar7wdt_no_reboot=") - 1]) {
                 default:
                 case '0': break;
@@ -165,11 +165,9 @@ int __init ar7wdt_init(void) {
                           break;
             }
         }
-        /*--- printk_linux("kernel: ar7wdt_no_reboot = %u\n", ar7wdt_no_reboot ); ---*/
+        /*--- __printk("kernel: ar7wdt_no_reboot = %u\n", ar7wdt_no_reboot ); ---*/
     }
 #endif /*--- #if defined(CONFIG_AVM_SAMMEL) ---*/
-	AVM_WATCHDOG_OOM_init();
-
     if(ar7wdt_no_reboot == 2) {
         printk("watchdog disabled\n");
         return 0;
@@ -375,7 +373,7 @@ static ssize_t ar7wdt_write(struct file *filp, const char *write_buffer, size_t 
     if(C->cmd == NULL) {
         /*--- io error ---*/
         DBG(KERN_INFO "ar7wdt_write: no support funktion\n");
-        return -EBADRQC; /*--- invalid request code ---*/
+        return -EBADRQC; /*--- invallid request code ---*/
     }
     *offp += write_length;
     return write_length;

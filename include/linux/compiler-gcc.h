@@ -9,11 +9,7 @@
 
 /* Optimization barrier */
 /* The "volatile" is due to gcc bugs */
-#ifdef CONFIG_MIPS
-#define barrier()   __sync_synchronize()
-#else
 #define barrier() __asm__ __volatile__("": : :"memory")
-#endif
 
 /*
  * This macro obfuscates arithmetic on a variable address so that gcc

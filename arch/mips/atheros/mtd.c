@@ -243,8 +243,6 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
 				/*--- printk("[%s] read %u bytes, magic = 0x%08x index %u pos 0x%x\n",__FUNCTION__, readlen, magic, mtd->index, (unsigned int)pos); ---*/
 			}
 			if(magic == 0x73717368 || DUMMY_MAGIC(pos, end_offset)) {
-                const char* hw_revision;
-
                 (*p_mtd_pat)[0].offset = pos;
                 (*p_mtd_pat)[0].size	 = (u_int32_t)start_offset + (u_int32_t)(*p_mtd_pat)[1].size - (u_int32_t)pos;
 				if(maptype == MAP_RAM) {
@@ -256,46 +254,14 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                 (*p_mtd_pat)[1].size	 = (u_int32_t)pos - (u_int32_t)start_offset;
                 (*p_mtd_pat)[1].name     = "kernel";
                 printk("[%s] magic found @pos 0x%x\n",__FUNCTION__, (unsigned int)pos);
-                hw_revision = prom_getenv("HWRevision");
-                if ((hw_revision != NULL) && (strcmp(hw_revision, "180") == 0) && (maptype == MAP_FLASH) && (memcmp(ath_partitions[5].name, "jffs2", 4) == 0)) {
-                    /* JFFS2 vorhanden, auf 6810 prüfen ob verfügbarer Platz > 6 Blöcke und */
-                    /* JFFS2 6 Blöcke groß. Dann haben wir eine Box mit fehlerhaft zu kleinem JFFS2. */
-                    /* Dann neu anlegen mit min(JFFS2_MAX_SIZE, verfügb. Platz) */
-
-                    u_int32_t   jffs2_size, jffs2_earliest_start;
-                    struct squashfs_super_block squashfs_sb;
-
-                    mtd->read(mtd, (loff_t)pos, sizeof(struct squashfs_super_block), &readlen, (u_char*)&squashfs_sb);
-                    jffs2_earliest_start = (u_int32_t)pos + (u_int32_t)squashfs_sb.bytes_used;
-                    /*--- printk("squashfs pos: %x\n", (u_int32_t)pos); ---*/
-                    /*--- printk("squashfs size: %x\n", (u_int32_t)squashfs_sb.bytes_used); ---*/
-                    /*--- printk("jffs2_start (squashfs pos + len) = %x\n", (u_int32_t)jffs2_earliest_start); ---*/
-                    if (jffs2_earliest_start & (mtd->erasesize-1)) {
-                        /*--- printk("align jffs: start: %x\n", jffs2_earliest_start); ---*/
-                        jffs2_earliest_start = (jffs2_earliest_start & ~(mtd->erasesize-1)) + mtd->erasesize;
-                    }
-                    /*--- printk("jffs2_earliest_start (aligned) = %x\n", jffs2_earliest_start); ---*/
-                    jffs2_size = ((*p_mtd_pat)[0].offset + (*p_mtd_pat)[0].size - jffs2_earliest_start) >> 16;
-                    /* jffs2_size in 64k Blöcken. Muss ggf. um 1 veringert werden für 128k Block Flash */
-                    /*--- printk("jffs2_size = %x\n", jffs2_size); ---*/
-                    jffs2_size = jffs2_size & ~((mtd->erasesize / 0x10000)-1);
-                    /*--- printk("jffs2_size = %x\n", jffs2_size); ---*/
-
-                    if (jffs2_size > JFFS2_MAX_SIZE) jffs2_size = JFFS2_MAX_SIZE;
-                    if (jffs2_size >= (JFFS2_MIN_SIZE * (mtd->erasesize/0x10000))) {
-                        u_int32_t current_jffs2_size = ath_partitions[5].size >> 16;
-                        if ((current_jffs2_size == 6) && (jffs2_size > 6)) {
-                            printk("resize jffs2\n");
-                            ath_partitions[5].name = (char *)"reserved";
-                        }
-                    }
-                }
                 if ((maptype == MAP_FLASH) && (memcmp(ath_partitions[5].name, "jffs2", 4) != 0)) {
                     /* JFFS2 nicht gefunden: Wenn jffs2_size gesetzt ist, ggf. verkleinern */
                     /* sonst anlegen mit der verbleibenden Flash Grösse nach Filesystem % 64k */
                     u_int32_t   jffs2_size, jffs2_start, jffs2_earliest_start;
                     struct squashfs_super_block squashfs_sb;
 
+                    prom_getenv((char*)"jffs2_size");
+                    /*--- printk("jffs2_size not set\n"); ---*/
                     mtd->read(mtd, (loff_t)pos, sizeof(struct squashfs_super_block), &readlen, (u_char*)&squashfs_sb);
                     jffs2_earliest_start = (u_int32_t)pos + (u_int32_t)squashfs_sb.bytes_used;
                     /*--- printk("squashfs pos: %x\n", (u_int32_t)pos); ---*/
@@ -311,19 +277,33 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                     /*--- printk("jffs2_size = %x\n", jffs2_size); ---*/
                     jffs2_size = jffs2_size & ~((mtd->erasesize / 0x10000)-1);
                     /*--- printk("jffs2_size = %x\n", jffs2_size); ---*/
-
                     if (jffs2_size < (JFFS2_MIN_SIZE * (mtd->erasesize/0x10000))) {
                         printk(KERN_WARNING "[%s]: not enough space for JFFS2!\n",__FUNCTION__);
                     } else {
-
-                        /*--- Größe auf JFFS2_MAX_SIZE begrenzen ---*/
-                        if (jffs2_size > JFFS2_MAX_SIZE) {
-                            jffs2_start = jffs2_earliest_start + (jffs2_size - JFFS2_MAX_SIZE) * 0x10000;
-                            jffs2_size = JFFS2_MAX_SIZE;
+                        char *p;
+                        int flashsize;
+                        p = prom_getenv((char*)"flashsize");
+                        if(p) {
+                            flashsize = my_atoi(p);
                         } else {
-                            jffs2_start = jffs2_earliest_start;
+                            flashsize = 0x800000;
                         }
-
+                        printk("[%s] flashsize=%x\n",__FUNCTION__, flashsize);
+                        if ((flashsize <= 0x800000) && (jffs2_size > (JFFS2_MIN_SIZE * (mtd->erasesize/0x10000)))) {
+                            /* Für 7270 und W920V mit nur 8MB Flash das JFFS2 auf Minimalgröße halten/verringern */
+                            jffs2_start = jffs2_earliest_start + ((jffs2_size - JFFS2_MIN_SIZE) * mtd->erasesize);
+                            jffs2_size = JFFS2_MIN_SIZE * (mtd->erasesize/0x10000);
+                        } else {
+                            /* Für 7270v3 mit vergeigter Produktion (ohne JFFS_SIZE im Urlader-Env.) die Größe
+                             * auf 50 begrenzen und nach hinten schieben, damit nicht bei jedem FW Update das
+                             * JFFS überschrieben wird */
+                            if (jffs2_size > JFFS2_MAX_SIZE) {
+                                jffs2_start = jffs2_earliest_start + (jffs2_size - JFFS2_MAX_SIZE) * 0x10000;
+                                jffs2_size = JFFS2_MAX_SIZE;
+                            } else {
+                                jffs2_start = jffs2_earliest_start;
+                            }
+                        }
                         ath_partitions[5].offset = jffs2_start;
                         ath_partitions[5].size   = jffs2_size * 0x10000;
                         ath_partitions[5].name   = "jffs2";
@@ -332,7 +312,6 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                             struct erase_info instr;
                             int ret;
 
-                            /*--- printk("erasing jffs2\n"); ---*/
                             memset(&instr, 0, sizeof(instr));
                             instr.mtd = mtd;
                             instr.addr = jffs2_start;
@@ -413,11 +392,7 @@ static int ath_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
         while(pos < (*p_mtd_pat)[count].offset + (*p_mtd_pat)[count].size) {
             mtd->read(mtd, (loff_t)pos, sizeof(unsigned int), &readlen, (u_char*)&magic);
             /*--- printk("[%s] read %u bytes, magic = 0x%08x index %u pos 0x%x\n",__FUNCTION__, readlen, magic, mtd->index, pos); ---*/
-#ifdef __LITTLE_ENDIAN
             if ((((magic >> 16) & ~JFFS_NODES) == 0) && ((magic & 0xFFFF) == JFFS2_MAGIC_BITMASK)) {
-#else
-            if (((magic >> 16) == JFFS2_MAGIC_BITMASK) && (((magic & 0xFFFF) & ~JFFS_NODES) == 0)) {
-#endif
                 switch (maptype) {
                     case MAP_FLASH:
                         (*p_mtd_pat)[5].size	 = (*p_mtd_pat)[1].offset + (*p_mtd_pat)[1].size - pos;
@@ -559,7 +534,7 @@ static int found_rootfs_ram = 0;
 char *str_rootfs[] = { "rootfs_ram", "rootfs", "filesystem" };
 struct mtd_info * ath_urlader_mtd;
 
-void ath_mtd_add_notifier(struct mtd_info *mtd) {
+void __init ath_mtd_add_notifier(struct mtd_info *mtd) {
 	extern int tffs_mtd[2];
 	extern struct mtd_info *mtd_table[MAX_MTD_DEVICES];
     int i, index;
@@ -623,11 +598,11 @@ void ath_mtd_add_notifier(struct mtd_info *mtd) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void ath_mtd_rm_notifier(struct mtd_info *mtd) {
+void __init ath_mtd_rm_notifier(struct mtd_info *mtd) {
     printk("[ath_mtd_rm_notifier] ignore %s\n", mtd->name);
 }
 
-struct mtd_notifier ath_mtd_notifier = {
+struct mtd_notifier __initdata ath_mtd_notifier = {
     add: ath_mtd_add_notifier,
     remove: ath_mtd_rm_notifier
 };

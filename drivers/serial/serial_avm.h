@@ -34,7 +34,6 @@ struct avm_serial_priv {
 	u32					 stop_tx_cnt;
 	u32					 start_tx_cnt;
 #endif
-	u32					 tx_irq_timeout;
     u32 baudval;
     void *port_specificdata;
     volatile int tx_enabled;
@@ -47,6 +46,4 @@ struct avm_serial_priv {
 void uart_avm_start_rx(struct uart_port *port);
 #define ARRAY_ELEMENTS(a) (sizeof(a) / sizeof((a)[0]))
 
-void uart_avm_console_start(void);
-void uart_avm_console_stop(void);
 #endif/*--- #ifndef __serial_avm_h__ ---*/

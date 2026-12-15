@@ -485,14 +485,6 @@ int xhci_run(struct usb_hcd *hcd)
 
 	xhci_dbg(xhci, "xhci_run\n");
 
-#ifdef CONFIG_VR9
-	if(usb_power_gpio > 0) {
-		ifx_gpio_output_set(usb_power_gpio, IFX_GPIO_MODULE_USB);
-		printk(KERN_INFO "xHCI: PORT POWER on, delay 200ms");
-		msleep (200);
-	}
-#endif
-
 #if 0	/* FIXME: MSI not setup yet */
 	/* Do this at the very last minute */
 	ret = xhci_setup_msix(xhci);
@@ -561,6 +553,12 @@ int xhci_run(struct usb_hcd *hcd)
 
 	xhci_dbg(xhci, "Finished xhci_run\n");
 
+#ifdef CONFIG_VR9
+	if(usb_power_gpio > 0) {
+		ifx_gpio_output_set(usb_power_gpio, IFX_GPIO_MODULE_USB);
+		xhci_dbg(xhci, "PORT POWER on");
+	}
+#endif
 	temp = device_create_file(hcd->self.controller, &dev_attr_usb3portmode);
 
 	return 0;
@@ -612,7 +610,7 @@ void xhci_stop(struct usb_hcd *hcd)
 #ifdef CONFIG_VR9
 	if(usb_power_gpio > 0) {
 		ifx_gpio_output_clear(usb_power_gpio, IFX_GPIO_MODULE_USB);
-		printk(KERN_INFO "xHCI: PORT POWER off");
+		xhci_dbg(xhci, "PORT POWER off");
 	}
 #endif
 	device_remove_file(hcd->self.controller, &dev_attr_usb3portmode);
@@ -1839,7 +1837,7 @@ static int __init xhci_hcd_init(void)
 #ifdef CONFIG_VR9
 	retval = ifx_gpio_register(IFX_GPIO_MODULE_USB);
 	if (retval < 0) {
-		printk(KERN_ERR "Problem registering GPIO module.");
+		printk(KERN_DEBUG "Problem registering GPIO module.");
 		return retval;
 	}	
 	retval = avm_get_hw_config(AVM_HW_CONFIG_VERSION, "gpio_usb_power_enable", &usb_power_gpio, NULL);

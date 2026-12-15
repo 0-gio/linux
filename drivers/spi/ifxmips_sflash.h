@@ -80,7 +80,7 @@
 #define IFX_SFLASH_MAX_WRITE_SIZE      (IFX_FLASH_PAGESIZE * 2)
 #define IFX_SFLASH_MAX_READ_SIZE       (IFX_FLASH_PAGESIZE * 8) /* Tunable */
 
-#define IFX_SFLASH_MAX_FLASH_TYPE 13  /* Per Vendor */
+#define IFX_SFLASH_MAX_FLASH_TYPE 12  /* Per Vendor */
 
 /* Define fast read/normal read, fast read for higher frequence*/
 #define CONFIG_SPI_FLASH_SLOW_READ

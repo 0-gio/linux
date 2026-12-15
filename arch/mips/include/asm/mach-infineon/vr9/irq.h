@@ -188,12 +188,6 @@
 #define IFX_USB_INT                     IFX_USB0_IR
 #define IFX_USB_OC_INT                  IFX_USB0_OCIR
 
-#if defined(CONFIG_SMP)
-#define IFX_USB0_IR_SOFT                INT_NUM_IM0_IRL11
-#define IFX_USB1_IR_SOFT                INT_NUM_IM0_IRL12
-#define IFX_USBX_IR_SOFT_CPU            0
-#endif
-
 #define IFX_WDT_AEIR                    INT_NUM_IM4_IRL24
 
 #define IFX_OVD_INT                     INT_NUM_IM3_IRL15

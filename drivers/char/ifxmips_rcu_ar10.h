@@ -309,26 +309,6 @@ static ifx_rcu_domain_t g_rcu_domains[IFX_RCU_DOMAIN_MAX] = {
         .udelay             = 0,
         .handlers           = NULL,
     },
-    {
-        //  IFX_RCU_DOMAIN_GPHY0
-        .affected_domains   = 1 << IFX_RCU_DOMAIN_GPHY2,
-        .rst_req_value      = 1 << 28,
-        .rst_req_mask       = 1 << 28,
-        .rst_stat_mask      = 1 << 13,
-        .latch              = 0,
-        .udelay             = 0,
-        .handlers           = NULL,
-    },
-    {
-        //  IFX_RCU_DOMAIN_GPHY1
-        .affected_domains   = 1 << IFX_RCU_DOMAIN_GPHY3,
-        .rst_req_value      = 1 << 10,
-        .rst_req_mask       = 1 << 10,
-        .rst_stat_mask      = 1 << 10,
-        .latch              = 0,
-        .udelay             = 0,
-        .handlers           = NULL,
-    },
 };
 
 

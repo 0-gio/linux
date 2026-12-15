@@ -644,15 +644,13 @@ void smtc_smp_finish(void)
 void smtc_cpus_done(void)
 {
 #if defined(CONFIG_LANTIQ)
-    if(NR_CPUS <= LANTIQ_YIELD_TC1) {
-#if LANTIQ_YIELD_MASK_TC1 > 0
-        yield_context_init_on(1, LANTIQ_YIELD_TC1, LANTIQ_YIELD_MASK_TC1);
-#endif
-#if LANTIQ_YIELD_MASK_TC2 > 0
-        yield_context_init_on(0, LANTIQ_YIELD_TC2, LANTIQ_YIELD_MASK_TC2);
-#endif
+    if(NR_CPUS <= LANTIQ_YIELD_TC) {
+        yield_context_init_on(1, LANTIQ_YIELD_TC, LANTIQ_YIELD_MASK);
+#if defined(CONFIG_VR9) && defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD)
+        yield_context_init_on(0, LANTIQ_YIELD_TC2, LANTIQ_YIELD_MASK2);
+#endif/*--- #if defined(CONFIG_VR9) ---*/
     }
-#endif/*--- #if defined(CONFIG_LANTIQ) ---*/
+#endif/*--- #if defined(CONFIG_YIELD_TC) ---*/
 }
 
 /*

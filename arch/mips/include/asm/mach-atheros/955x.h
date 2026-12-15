@@ -162,34 +162,16 @@
 /*
  * PLL block/CPU
  */
-#define ATH_PLL_CONFIG                             (ATH_PLL_BASE + CPU_PLL_CONFIG_OFFSET)               
-#define ATH_PLL_DDR_CONFIG                         (ATH_PLL_BASE + DDR_PLL_CONFIG_OFFSET)               
-#define ATH_PLL_DDR_CLK_CTRL                       (ATH_PLL_BASE + CPU_DDR_CLOCK_CONTROL_OFFSET)        
-#define ATH_PLL_PCIE_PLL_CONFIG                    (ATH_PLL_BASE + PCIE_PLL_CONFIG_OFFSET)              
-#define ATH_PLL_PCIE_PLL_DITHER_DIV_MAX            (ATH_PLL_BASE + PCIE_PLL_DITHER_DIV_MAX_OFFSET)      
-#define ATH_PLL_PCIE_PLL_DITHER_DIV_MIN            (ATH_PLL_BASE + PCIE_PLL_DITHER_DIV_MIN_OFFSET)      
-#define ATH_PLL_PCIE_PLL_DITHER_STEP               (ATH_PLL_BASE + PCIE_PLL_DITHER_STEP_OFFSET)         
-#define ATH_PLL_LDO_POWER_CONTROL                  (ATH_PLL_BASE + LDO_POWER_CONTROL_OFFSET)            
-#define ATH_PLL_SWITCH_CLOCK_SPARE                 (ATH_PLL_BASE + SWITCH_CLOCK_SPARE_OFFSET)           
-#define ATH_PLL_CURRENT_PCIE_PLL_DITHER            (ATH_PLL_BASE + CURRENT_PCIE_PLL_DITHER_OFFSET)      
-#define ATH_PLL_ETH_XMII                           (ATH_PLL_BASE + ETH_XMII_OFFSET)                     
-#define ATH_PLL_AUDIO_PLL_CONFIG                   (ATH_PLL_BASE + AUDIO_PLL_CONFIG_OFFSET)             
-#define ATH_PLL_AUDIO_PLL_MODULATION               (ATH_PLL_BASE + AUDIO_PLL_MODULATION_OFFSET)         
-#define ATH_PLL_AUDIO_PLL_MOD_STEP                 (ATH_PLL_BASE + AUDIO_PLL_MOD_STEP_OFFSET)           
-#define ATH_PLL_CURRENT_AUDIO_PLL_MODULATION       (ATH_PLL_BASE + CURRENT_AUDIO_PLL_MODULATION_OFFSET) 
-#define ATH_PLL_BB_PLL_CONFIG                      (ATH_PLL_BASE + BB_PLL_CONFIG_OFFSET)                
-#define ATH_PLL_DDR_PLL_DITHER                     (ATH_PLL_BASE + DDR_PLL_DITHER_OFFSET)               
-#define ATH_PLL_CPU_PLL_DITHER                     (ATH_PLL_BASE + CPU_PLL_DITHER_OFFSET)               
+#define ATH_PLL_CONFIG			        ATH_PLL_BASE+0x0
+#define ATH_DDR_PLL_CONFIG		        ATH_PLL_BASE+0x4
+#define ATH_DDR_CLK_CTRL		        ATH_PLL_BASE+0x8
+#define ATH_PCIE_PLL_CONFIG             ATH_PLL_BASE+0xc
+#define ATH_PCIE_DITHER_DIV_MAX         ATH_PLL_BASE+0x10
+#define ATH_PCIE_DITHER_DIV_MIN         ATH_PLL_BASE+0x14
 
-#define ATH_DDR_PLL_CONFIG		        ATH_PLL_DDR_CONFIG
-#define ATH_DDR_CLK_CTRL		        ATH_PLL_DDR_CLK_CTRL
-#define ATH_PCIE_PLL_CONFIG             ATH_PLL_PCIE_PLL_CONFIG
-#define ATH_PCIE_DITHER_DIV_MAX         ATH_PLL_PCIE_PLL_DITHER_DIV_MAX
-#define ATH_PCIE_DITHER_DIV_MIN         ATH_PLL_PCIE_PLL_DITHER_DIV_MIN
-
-#define ATH_SWITCH_CLK_CONFIG		    ATH_PLL_SWITCH_CLOCK_SPARE
-#define ATH_ETH_XMII_CONFIG		        ATH_PLL_ETH_XMII
-#define ATH_AUDIO_PLL_CONFIG		    ATH_PLL_AUDIO_PLL_CONFIG
+#define ATH_SWITCH_CLK_CONFIG		    ATH_PLL_BASE+0x20
+#define ATH_ETH_XMII_CONFIG		        ATH_PLL_BASE+0x28
+#define ATH_AUDIO_PLL_CONFIG		    ATH_PLL_BASE+0x2c
 
 #define PLL_DIV_SHIFT			0
 #define PLL_DIV_MASK			0x3ff
@@ -648,7 +630,6 @@
 #define ATH_WATCHDOG_TMR			ATH_RESET_BASE+0xc
 #define ATH_MISC_INT_STATUS			ATH_RESET_BASE+0x10
 #define ATH_MISC_INT_MASK			ATH_RESET_BASE+0x14
-#define ATH_RESET                   ATH_RESET_BASE+0x1c
 #define ATH_SPARE_STICKY		    ATH_RESET_BASE+0xb8
 
 #define ATH_REV_ID		            ATH_RESET_BASE+0x90
@@ -1418,7 +1399,6 @@
 #define CPU_PLL_CONFIG_NFRAC_SET(x)                                  (((x) << CPU_PLL_CONFIG_NFRAC_LSB) & CPU_PLL_CONFIG_NFRAC_MASK)
 #define CPU_PLL_CONFIG_NFRAC_RESET                                   16
 #define CPU_PLL_CONFIG_ADDRESS                                       0x18050000
-#define CPU_PLL_CONFIG_OFFSET                                        0x0000
 
 // 32'h0004 (DDR_PLL_CONFIG)
 #define DDR_PLL_CONFIG_UPDATING_MSB                                  31
@@ -1470,7 +1450,7 @@
 #define DDR_PLL_CONFIG_NFRAC_SET(x)                                  (((x) << DDR_PLL_CONFIG_NFRAC_LSB) & DDR_PLL_CONFIG_NFRAC_MASK)
 #define DDR_PLL_CONFIG_NFRAC_RESET                                   512
 #define DDR_PLL_CONFIG_ADDRESS                                       0x18050004
-#define DDR_PLL_CONFIG_OFFSET                                        0x0004
+
 
 // 32'h0008 (CPU_DDR_CLOCK_CONTROL)
 #define CPU_DDR_CLOCK_CONTROL_SPARE_MSB                              31
@@ -1558,7 +1538,6 @@
 #define CPU_DDR_CLOCK_CONTROL_CLOCK_SWITCH_SET(x)                    (((x) << CPU_DDR_CLOCK_CONTROL_CLOCK_SWITCH_LSB) & CPU_DDR_CLOCK_CONTROL_CLOCK_SWITCH_MASK)
 #define CPU_DDR_CLOCK_CONTROL_CLOCK_SWITCH_RESET                     0
 #define CPU_DDR_CLOCK_CONTROL_ADDRESS                                0x18050008
-#define CPU_DDR_CLOCK_CONTROL_OFFSET                                 0x0008
 
 // 32'h000c (PCIE_PLL_CONFIG)
 #define PCIE_PLL_CONFIG_UPDATING_MSB                                 31
@@ -1586,7 +1565,6 @@
 #define PCIE_PLL_CONFIG_REFDIV_SET(x)                                (((x) << PCIE_PLL_CONFIG_REFDIV_LSB) & PCIE_PLL_CONFIG_REFDIV_MASK)
 #define PCIE_PLL_CONFIG_REFDIV_RESET                                 1
 #define PCIE_PLL_CONFIG_ADDRESS                                      0x1805000c
-#define PCIE_PLL_CONFIG_OFFSET                                       0x000c
 
 // 32'h0014 (PCIE_PLL_DITHER_DIV_MAX)
 #define PCIE_PLL_DITHER_DIV_MAX_EN_DITHER_MSB                        31
@@ -1614,7 +1592,6 @@
 #define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_SET(x)                  (((x) << PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_LSB) & PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_MASK)
 #define PCIE_PLL_DITHER_DIV_MAX_DIV_MAX_FRAC_RESET                   16383
 #define PCIE_PLL_DITHER_DIV_MAX_ADDRESS                              0x18050010
-#define PCIE_PLL_DITHER_DIV_MAX_OFFSET                               0x0010
 
 // 32'h0018 (PCIE_PLL_DITHER_DIV_MIN)
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_INT_MSB                      20
@@ -1630,7 +1607,6 @@
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_SET(x)                  (((x) << PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_LSB) & PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_MASK)
 #define PCIE_PLL_DITHER_DIV_MIN_DIV_MIN_FRAC_RESET                   14749
 #define PCIE_PLL_DITHER_DIV_MIN_ADDRESS                              0x18050014
-#define PCIE_PLL_DITHER_DIV_MIN_OFFSET                               0x0014
 
 // 32'h001c (PCIE_PLL_DITHER_STEP)
 #define PCIE_PLL_DITHER_STEP_UPDATE_CNT_MSB                          31
@@ -1652,7 +1628,6 @@
 #define PCIE_PLL_DITHER_STEP_STEP_FRAC_SET(x)                        (((x) << PCIE_PLL_DITHER_STEP_STEP_FRAC_LSB) & PCIE_PLL_DITHER_STEP_STEP_FRAC_MASK)
 #define PCIE_PLL_DITHER_STEP_STEP_FRAC_RESET                         10
 #define PCIE_PLL_DITHER_STEP_ADDRESS                                 0x18050018
-#define PCIE_PLL_DITHER_STEP_OFFSET                                  0x0018
 
 // 32'h0020 (LDO_POWER_CONTROL)
 #define LDO_POWER_CONTROL_PKG_SEL_MSB                                5
@@ -1686,9 +1661,6 @@
 #define LDO_POWER_CONTROL_SELECT_DDR1_SET(x)                         (((x) << LDO_POWER_CONTROL_SELECT_DDR1_LSB) & LDO_POWER_CONTROL_SELECT_DDR1_MASK)
 #define LDO_POWER_CONTROL_SELECT_DDR1_RESET                          0
 #define LDO_POWER_CONTROL_ADDRESS                                    0x1805001c
-#define LDO_POWER_CONTROL_OFFSET                                     0x001c
-
-#define SWITCH_CLOCK_SPARE_OFFSET                                    0x0020
 
 // 32'h0028 (CURRENT_PCIE_PLL_DITHER)
 #define CURRENT_PCIE_PLL_DITHER_INT_MSB                              20
@@ -1704,7 +1676,6 @@
 #define CURRENT_PCIE_PLL_DITHER_FRAC_SET(x)                          (((x) << CURRENT_PCIE_PLL_DITHER_FRAC_LSB) & CURRENT_PCIE_PLL_DITHER_FRAC_MASK)
 #define CURRENT_PCIE_PLL_DITHER_FRAC_RESET                           0
 #define CURRENT_PCIE_PLL_DITHER_ADDRESS                              0x18050024
-#define CURRENT_PCIE_PLL_DITHER_OFFSET                               0x0024
 
 // 32'h002c (ETH_XMII)
 #define ETH_XMII_TX_INVERT_MSB                                       31
@@ -1762,7 +1733,6 @@
 #define ETH_XMII_PHASE0_COUNT_SET(x)                                 (((x) << ETH_XMII_PHASE0_COUNT_LSB) & ETH_XMII_PHASE0_COUNT_MASK)
 #define ETH_XMII_PHASE0_COUNT_RESET                                  1
 #define ETH_XMII_ADDRESS                                             0x18050028
-#define ETH_XMII_OFFSET                                              0x0028
 
 // 32'h0030 (AUDIO_PLL_CONFIG)
 #define AUDIO_PLL_CONFIG_UPDATING_MSB                                31
@@ -1802,7 +1772,6 @@
 #define AUDIO_PLL_CONFIG_REFDIV_SET(x)                               (((x) << AUDIO_PLL_CONFIG_REFDIV_LSB) & AUDIO_PLL_CONFIG_REFDIV_MASK)
 #define AUDIO_PLL_CONFIG_REFDIV_RESET                                3
 #define AUDIO_PLL_CONFIG_ADDRESS                                     0x1805002c
-#define AUDIO_PLL_CONFIG_OFFSET                                      0x002c
 
 // 32'h0034 (AUDIO_PLL_MODULATION)
 #define AUDIO_PLL_MODULATION_TGT_DIV_FRAC_MSB                        28
@@ -1824,7 +1793,6 @@
 #define AUDIO_PLL_MODULATION_START_SET(x)                            (((x) << AUDIO_PLL_MODULATION_START_LSB) & AUDIO_PLL_MODULATION_START_MASK)
 #define AUDIO_PLL_MODULATION_START_RESET                             0
 #define AUDIO_PLL_MODULATION_ADDRESS                                 0x18050030
-#define AUDIO_PLL_MODULATION_OFFSET                                  0x0030
 
 // 32'h0038 (AUDIO_PLL_MOD_STEP)
 #define AUDIO_PLL_MOD_STEP_FRAC_MSB                                  31
@@ -1846,7 +1814,6 @@
 #define AUDIO_PLL_MOD_STEP_UPDATE_CNT_SET(x)                         (((x) << AUDIO_PLL_MOD_STEP_UPDATE_CNT_LSB) & AUDIO_PLL_MOD_STEP_UPDATE_CNT_MASK)
 #define AUDIO_PLL_MOD_STEP_UPDATE_CNT_RESET                          0
 #define AUDIO_PLL_MOD_STEP_ADDRESS                                   0x18050034
-#define AUDIO_PLL_MOD_STEP_OFFSET                                    0x0034
 
 // 32'h003c (CURRENT_AUDIO_PLL_MODULATION)
 #define CURRENT_AUDIO_PLL_MODULATION_FRAC_MSB                        27
@@ -1862,7 +1829,6 @@
 #define CURRENT_AUDIO_PLL_MODULATION_INT_SET(x)                      (((x) << CURRENT_AUDIO_PLL_MODULATION_INT_LSB) & CURRENT_AUDIO_PLL_MODULATION_INT_MASK)
 #define CURRENT_AUDIO_PLL_MODULATION_INT_RESET                       0
 #define CURRENT_AUDIO_PLL_MODULATION_ADDRESS                         0x18050038
-#define CURRENT_AUDIO_PLL_MODULATION_OFFSET                          0x0038
 
 // 32'h0040 (BB_PLL_CONFIG)
 #define BB_PLL_CONFIG_UPDATING_MSB                                   31
@@ -1902,7 +1868,6 @@
 #define BB_PLL_CONFIG_NFRAC_SET(x)                                   (((x) << BB_PLL_CONFIG_NFRAC_LSB) & BB_PLL_CONFIG_NFRAC_MASK)
 #define BB_PLL_CONFIG_NFRAC_RESET                                    3276
 #define BB_PLL_CONFIG_ADDRESS                                        0x1805003c
-#define BB_PLL_CONFIG_OFFSET                                         0x003c
 
 // 32'h0044 (DDR_PLL_DITHER)
 #define DDR_PLL_DITHER_DITHER_EN_MSB                                 31
@@ -1936,7 +1901,6 @@
 #define DDR_PLL_DITHER_NFRAC_MAX_SET(x)                              (((x) << DDR_PLL_DITHER_NFRAC_MAX_LSB) & DDR_PLL_DITHER_NFRAC_MAX_MASK)
 #define DDR_PLL_DITHER_NFRAC_MAX_RESET                               1000
 #define DDR_PLL_DITHER_ADDRESS                                       0x18050040
-#define DDR_PLL_DITHER_OFFSET                                        0x0040
 
 // 32'h0048 (CPU_PLL_DITHER)
 #define CPU_PLL_DITHER_DITHER_EN_MSB                                 31
@@ -1970,7 +1934,6 @@
 #define CPU_PLL_DITHER_NFRAC_MAX_SET(x)                              (((x) << CPU_PLL_DITHER_NFRAC_MAX_LSB) & CPU_PLL_DITHER_NFRAC_MAX_MASK)
 #define CPU_PLL_DITHER_NFRAC_MAX_RESET                               60
 #define CPU_PLL_DITHER_ADDRESS                                       0x18050044
-#define CPU_PLL_DITHER_OFFSET                                        0x0044
 
 #define RST_RESET_HOST_RESET_MSB                                     31
 #define RST_RESET_HOST_RESET_LSB                                     31
@@ -2165,6 +2128,8 @@
 #define RST_RESET_I2S_RESET_SET(x)                                   (((x) << RST_RESET_I2S_RESET_LSB) & RST_RESET_I2S_RESET_MASK)
 #define RST_RESET_I2S_RESET_RESET                                    0x0 // 0
 #define RST_RESET_ADDRESS                                            0x1806001c
+
+#define ATH_RESET	RST_RESET_ADDRESS
 
 #define RST_RESET2_SPARE_MSB                                         31
 #define RST_RESET2_SPARE_LSB                                         19

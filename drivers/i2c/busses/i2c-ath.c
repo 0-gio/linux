@@ -51,9 +51,8 @@ module_param(ath_i2c_slave_index, int, S_IRUGO);
  * Issue a soft reset to reset the state machine
 \*------------------------------------------------------------------------------------------*/
 static void ath_i2c_soft_reset( void ) {
-	int timeout = 0;
 	ath_reg_wr(ATH_I2C_SRESET, I2C_SRESET);
-	while((ath_reg_rd(ATH_I2C_SRESET) & I2C_SRESET) && (timeout++ < ATH_I2C_MAX_TIMEOUT));
+	while(ath_reg_rd(ATH_I2C_SRESET) & I2C_SRESET);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -93,7 +92,6 @@ static int xfer_read(struct i2c_adapter *adap, unsigned char *buf, int length) {
 
     ath_i2c_dev_t *ath_i2c_device = adap->algo_data;
 	int i;
-	int timeout = 0;
 
     ath_i2c_device->buffer = buf;
     ath_i2c_device->bufferlen = length;
@@ -104,10 +102,7 @@ static int xfer_read(struct i2c_adapter *adap, unsigned char *buf, int length) {
 		ath_reg_wr(ATH_I2C_OFF_RX_TL, length);  /*--- read data on STOP-IRQ ---*/ 
     }
 
-	while((ath_reg_rd((ATH_I2C_STATUS)) & ATH_I2C_STAT_ACTIVITY) && (timeout++ < ATH_I2C_MAX_TIMEOUT));
-	if (timeout >= ATH_I2C_MAX_TIMEOUT) {
-		return -ETIMEDOUT;
-	}
+	while((ath_reg_rd((ATH_I2C_STATUS)) & ATH_I2C_STAT_ACTIVITY));
 
 	/*--- Write Read command 'n' number of times. ---*/
 	for ( i = 0; i < length; i++ ) {
@@ -121,21 +116,13 @@ static int xfer_read(struct i2c_adapter *adap, unsigned char *buf, int length) {
 \*------------------------------------------------------------------------------------------*/
 static int xfer_write(struct i2c_adapter *adap, unsigned char *buf, int length) {
 
-	int timeout = 0;
 	int i;
 
-	while((ath_reg_rd((ATH_I2C_STATUS)) & ATH_I2C_STAT_ACTIVITY) && (timeout++ < ATH_I2C_MAX_TIMEOUT));
-	if (timeout >= ATH_I2C_MAX_TIMEOUT) {
-		return -ETIMEDOUT;
-	}
+	while((ath_reg_rd((ATH_I2C_STATUS)) & ATH_I2C_STAT_ACTIVITY));
 
 	for (i = 0; i < length; i++) {
 		ath_reg_wr((ATH_I2C_OFF_DATA_CMD),  buf[i]);
-		timeout = 0;
-		while(!(ath_reg_rd((ATH_I2C_STATUS)) & ATH_I2C_STAT_TFNF) && (timeout++ < ATH_I2C_MAX_TIMEOUT));
-		if (timeout >= ATH_I2C_MAX_TIMEOUT) {
-			return -ETIMEDOUT;
-		}
+		while(!(ath_reg_rd((ATH_I2C_STATUS)) & ATH_I2C_STAT_TFNF));
 	}
 
     return 0;
@@ -148,7 +135,6 @@ static int ath_xfer(struct i2c_adapter *adap, struct i2c_msg *pmsg, int num) {
 
     ath_i2c_dev_t *ath_i2c_device = adap->algo_data;
 	int i;
-	unsigned long timeout;
 
 	dev_dbg(&adap->dev, "ath_xfer: processing %d messages:\n", num);
 	DBG_I2C("ath_xfer: processing %d messages:\n", num);
@@ -170,7 +156,7 @@ static int ath_xfer(struct i2c_adapter *adap, struct i2c_msg *pmsg, int num) {
 			pmsg->flags & I2C_M_RD ? "from" : "to",	pmsg->addr);
 
         if (pmsg->len > 0) {
-            INIT_COMPLETION(ath_i2c_device->wait);
+		    init_completion(&ath_i2c_device->wait);
 
             ath_i2c_disable();                              /*--- Disable I2C ---*/
 
@@ -188,10 +174,7 @@ static int ath_xfer(struct i2c_adapter *adap, struct i2c_msg *pmsg, int num) {
 			else
 				xfer_write(adap, pmsg->buf, pmsg->len);
 
-		    timeout = wait_for_completion_timeout(&ath_i2c_device->wait, msecs_to_jiffies(ATH_I2C_WAITQUEUE_TIMEOUT_MS));     /*--- Wait until transfer is finished ---*/
-		    if (timeout <= 0) {
-		        ath_i2c_device->error = _I2C_ERR;
-		    }
+		    wait_for_completion(&ath_i2c_device->wait);     /*--- Wait until transfer is finished ---*/
 
             if (ath_i2c_device->error) 
                 return ath_i2c_device->error;
@@ -390,8 +373,6 @@ static int __devinit ath_i2c_probe(struct platform_device *pdev)
 	ath_i2c_device->irq      = platform_get_irq(pdev, 0);
 	ath_i2c_device->rx_len   = 0;
 
-	init_completion(&ath_i2c_device->wait);
-
 	platform_set_drvdata(pdev, ath_i2c_device);
 
 	/* Establish ISR would take care of enabling the interrupt */
@@ -414,7 +395,7 @@ static int __devinit ath_i2c_probe(struct platform_device *pdev)
 	return 0;
 
 fail3:
-	free_irq(ath_i2c_device->irq, ath_i2c_device);
+	free_irq(ath_i2c_device->irq, NULL);
 fail2:
     iounmap(ath_i2c_device->iobase);
 	platform_set_drvdata(pdev, NULL);
@@ -438,7 +419,7 @@ static int __devexit ath_i2c_remove(struct platform_device *pdev)
 
 	ret = i2c_del_adapter(adapter);
 
-	free_irq(ath_i2c_device->irq, ath_i2c_device);
+	free_irq(ath_i2c_device->irq, NULL);
     iounmap(ath_i2c_device->iobase);
 
     release_resource(ath_i2c_device->ioarea);

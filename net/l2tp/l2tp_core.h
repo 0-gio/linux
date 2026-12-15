@@ -202,7 +202,6 @@ struct l2tp_tunnel {
 	int			fd;		/* Parent fd, if tunnel socket
 						 * was created by userspace */
 
-	int                 deleted;
 	struct work_struct	del_work;
 
 	uint8_t			priv[0];	/* private data */

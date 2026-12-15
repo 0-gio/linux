@@ -53,9 +53,6 @@
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-#if defined(CONFIG_AVM_POWER) 
-#include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #define IFX_ICU_VER_MAJOR               3
 #define IFX_ICU_VER_MID                 0
@@ -78,6 +75,7 @@
 unsigned int irq_hwmask[NR_IRQS];
 #endif
 
+extern int cpu_wait_end(void);
 /*--------------------------------------------------------------------------------*\
  *
  * Folgende Logik NIE verwenden:
@@ -210,6 +208,7 @@ static void __bsp_mask_irq(u32 cpu, u32 irq) {
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier &= ~(1 << IRQ2IMIRQ(irq));
     ehb();
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
+    ehb();
 }
 #if 0
 /*------------------------------------------------------------------------------------------*\
@@ -226,21 +225,22 @@ static int bsp_irq_is_set(u32 cpu, u32 irq) {
 
 #endif
 /*------------------------------------------------------------------------------------------*\
- * do not protect because classical set-register
+ * unprotected
 \*------------------------------------------------------------------------------------------*/
 static void __bsp_irq_set(u32 cpu, u32 irq) {
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr = (1 << IRQ2IMIRQ(irq));
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr |= (1 << IRQ2IMIRQ(irq));
     ehb();
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr;
     ehb();
 }
 /*------------------------------------------------------------------------------------------*\
- * do not protect because classical set-register
+ * unprotected
 \*------------------------------------------------------------------------------------------*/
 static void __bsp_irq_clr(u32 cpu, u32 irq) {
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr &= ~(1 << IRQ2IMIRQ(irq));
     ehb();      
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr;
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr;
+    ehb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -257,6 +257,7 @@ static void __bsp_ack_irq(u32 cpu, u32 irq) {
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
     ehb();
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr;
+    ehb();
 }
 /*--------------------------------------------------------------------------------*\
     clearing IM_ISR is done in unmask (enable) irq as well as this function
@@ -314,6 +315,7 @@ static void __bsp_enable_irq(u32 cpu, u32 irq) {
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier |= (1 << IRQ2IMIRQ(irq));
     ehb();
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
+    ehb();
 }
 /*--------------------------------------------------------------------------------*\
  * unprotected: Enable Irq depend on cpu
@@ -375,12 +377,12 @@ void bsp_disable_irq(u32 irq) {
  * unprotected
 \*--------------------------------------------------------------------------------*/
 static void __bsp_unmask_irq(u32 cpu, u32 irq) {
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr  = 1 << IRQ2IMIRQ(irq);   //  clear IM status
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier |= 1 << IRQ2IMIRQ(irq);
     ehb();
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr  = 1 << IRQ2IMIRQ(irq);   //  clear IM status of enabled IRQ
-    ehb();
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr;
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
+    ehb();
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -410,7 +412,9 @@ int bsp_retrigger_irq_on(u32 cpu, u32 irq) {
     BUG_ON(cpu > NR_CPUS);
     BUG_ON(irq > INT_NUM_IM4_IRL31);
     /*--- if(irq  != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
+    BEGIN_MT_PROT();
     __bsp_irq_set(cpu, irq);
+    END_MT_PROT();
     return 0;
 }
 /*--------------------------------------------------------------------------------*\
@@ -430,6 +434,8 @@ void ifx_icu_irsr_set(u32 irq) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void ifx_icu_irsr_set_on(u32 cpu, u32 irq) {
+    BUG_ON(cpu > NR_CPUS);
+    BUG_ON(irq > INT_NUM_IM4_IRL31);
     bsp_retrigger_irq_on(cpu, irq);
 }
 EXPORT_SYMBOL(ifx_icu_irsr_set_on);
@@ -439,7 +445,13 @@ EXPORT_SYMBOL(ifx_icu_irsr_set_on);
 void ifx_icu_irsr_clr(u32 irq) {
     int cpu = real_IFX_GET_CPU_ID(irq);
     BUG_ON(irq > INT_NUM_IM4_IRL31);
+
+    BEGIN_MT_PROT();
+    //  it seems no effect to write ZERO to IRSR
+    //  need double check
+    //
     __bsp_irq_clr(cpu, irq);
+    END_MT_PROT();
 }
 /*--- EXPORT_SYMBOL(ifx_icu_irsr_clr); ---*/
 /*--------------------------------------------------------------------------------*\
@@ -447,7 +459,11 @@ void ifx_icu_irsr_clr(u32 irq) {
 void ifx_icu_irsr_clr_on(u32 cpu, u32 irq) {
     BUG_ON(irq > INT_NUM_IM4_IRL31);
     BUG_ON(cpu > NR_CPUS);
+    BEGIN_MT_PROT();
+    //  it seems no effect to write ZERO to IRSR
+    //  need double check
     __bsp_irq_clr(cpu, irq);
+    END_MT_PROT();
 }
 EXPORT_SYMBOL(ifx_icu_irsr_clr_on);
 
@@ -979,14 +995,11 @@ static inline void ifx_enable_perf_counter(void)
 //  I use macro rather than inline function
 inline void IFX_HW_IRQDISPATCH(int im) /* __attribute__((always_inline)) */ {
     int __cpu = IFX_GET_CPU_ID();        
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_end();  /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
-#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
     do {    
         u32 __irq; 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+        struct pt_regs regs;
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
         ifx_enable_perf_counter();  
           
@@ -1005,6 +1018,7 @@ inline void IFX_HW_IRQDISPATCH(int im) /* __attribute__((always_inline)) */ {
             *IFX_EBU_PCC_ISTAT |= 0x10; 
         }
         if(ifx_low_level_interrupt[__irq]) {
+            /*--- Lowlevel-Irqs werden absichtlich mit Simple-Profiler NICHT erfasst! ---*/
             bsp_mask_irq(__irq);
             if(ifx_low_level_interrupt[__irq](__irq)){
                 kstat_incr_irqs_this_cpu(__irq, &irq_desc[__irq]);
@@ -1014,6 +1028,8 @@ inline void IFX_HW_IRQDISPATCH(int im) /* __attribute__((always_inline)) */ {
             }
         }
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+        regs.cp0_epc = read_c0_epc();
+        avm_simple_profiling(&regs, __irq);
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + __irq), __irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
                   
@@ -1085,11 +1101,10 @@ static void hw5_irqdispatch (void)
 {
     int cpu = IFX_GET_CPU_ID();
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_enter_irqcontext(read_c0_epc()); /*--- wakeup or interrupted code ---*/
+    struct pt_regs regs;
+    regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_end();  /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
-#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+    cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
 #ifdef CONFIG_PERFORMANCE_COUNTER
     {
         unsigned long c0_count;
@@ -1112,6 +1127,7 @@ static void hw5_irqdispatch (void)
     }
 #endif
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling(&regs, MIPS_CPU_TIMER_IRQ + cpu);
     avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + MIPS_CPU_TIMER_IRQ + cpu), MIPS_CPU_TIMER_IRQ + cpu);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 #if defined(CONFIG_MIPS_MT_SMP) 
@@ -1184,11 +1200,17 @@ extern int pci_bus_error_flag;
 
 int bus_error_handler(struct pt_regs *regs, int is_fixup)
 {
+/*--- #ifdef CONFIG_IFX_PCI ---*/
+    /*--- if ( pci_bus_error_flag ) { ---*/
+        /*--- return MIPS_BE_DISCARD; ---*/
+    /*--- } ---*/
+/*--- #endif ---*/
     if (is_fixup) {
+        /*--- printk(KERN_INFO "Fixed Bus Error!\n"); ---*/
         return MIPS_BE_FIXUP;
     } else {
 #ifdef CONFIG_IFX_PCI
-        printk(KERN_ERR "[%s] addr=%pF (MIPS_BE_DISCARD)\n", __FUNCTION__, (void *)regs->cp0_epc);
+        printk(KERN_ERR "[%s] addr=0x%pF (MIPS_BE_DISCARD)\n", __FUNCTION__, regs->cp0_epc);
         printk(KERN_INFO "Ignored Bus Error!\n");
         return MIPS_BE_DISCARD;
 #else

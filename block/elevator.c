@@ -479,10 +479,6 @@ int elv_merge(struct request_queue *q, struct request **req, struct bio *bio)
 	struct request *__rq;
 	int ret;
 
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return ELEVATOR_NO_MERGE;
-
 	/*
 	 * First try one-hit cache.
 	 */
@@ -516,10 +512,6 @@ void elv_merged_request(struct request_queue *q, struct request *rq, int type)
 {
 	struct elevator_queue *e = q->elevator;
 
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return;
-
 	if (e->ops->elevator_merged_fn)
 		e->ops->elevator_merged_fn(q, rq, type);
 
@@ -546,11 +538,6 @@ void elv_merge_requests(struct request_queue *q, struct request *rq,
 
 void elv_requeue_request(struct request_queue *q, struct request *rq)
 {
-
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return;
-
 	/*
 	 * it already went through dequeue, we need to decrement the
 	 * in_flight count again
@@ -569,11 +556,6 @@ void elv_requeue_request(struct request_queue *q, struct request *rq)
 void elv_drain_elevator(struct request_queue *q)
 {
 	static int printed;
-
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return;
-
 	while (q->elevator->ops->elevator_dispatch_fn(q, 1))
 		;
 	if (q->nr_sorted == 0)
@@ -618,10 +600,6 @@ void elv_insert(struct request_queue *q, struct request *rq, int where)
 	struct list_head *pos;
 	unsigned ordseq;
 	int unplug_it = 1;
-
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return;
 
 	trace_block_rq_insert(q, rq);
 
@@ -767,10 +745,6 @@ int elv_queue_empty(struct request_queue *q)
 {
 	struct elevator_queue *e = q->elevator;
 
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return 1;
-
 	if (!list_empty(&q->queue_head))
 		return 0;
 
@@ -785,10 +759,6 @@ struct request *elv_latter_request(struct request_queue *q, struct request *rq)
 {
 	struct elevator_queue *e = q->elevator;
 
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return NULL;
-
 	if (e->ops->elevator_latter_req_fn)
 		return e->ops->elevator_latter_req_fn(q, rq);
 	return NULL;
@@ -797,10 +767,6 @@ struct request *elv_latter_request(struct request_queue *q, struct request *rq)
 struct request *elv_former_request(struct request_queue *q, struct request *rq)
 {
 	struct elevator_queue *e = q->elevator;
-
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return NULL;
 
 	if (e->ops->elevator_former_req_fn)
 		return e->ops->elevator_former_req_fn(q, rq);
@@ -822,10 +788,6 @@ void elv_put_request(struct request_queue *q, struct request *rq)
 {
 	struct elevator_queue *e = q->elevator;
 
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return;
-
 	if (e->ops->elevator_put_req_fn)
 		e->ops->elevator_put_req_fn(rq);
 }
@@ -833,10 +795,6 @@ void elv_put_request(struct request_queue *q, struct request *rq)
 int elv_may_queue(struct request_queue *q, int rw)
 {
 	struct elevator_queue *e = q->elevator;
-
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return ELV_MQUEUE_NO;
 
 	if (e->ops->elevator_may_queue_fn)
 		return e->ops->elevator_may_queue_fn(q, rw);
@@ -865,10 +823,6 @@ EXPORT_SYMBOL(elv_abort_queue);
 void elv_completed_request(struct request_queue *q, struct request *rq)
 {
 	struct elevator_queue *e = q->elevator;
-
-	/*= AVM/WK 20140603:  Crash fix, don't access elevator of dead queue =*/
-	if (unlikely(test_bit(QUEUE_FLAG_DEAD, &q->queue_flags)))
-		return;
 
 	/*
 	 * request is released from the driver, io must be done

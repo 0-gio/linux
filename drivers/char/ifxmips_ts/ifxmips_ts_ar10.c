@@ -346,34 +346,22 @@ static int ifx_ts_config(void)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned int temperature_irq = 0;
 static int __devinit ts_init(void)
 {
     int ret;
-    ifx_chipid_t chipid = {0};
 
     err("%s\n", __FUNCTION__);
 
+#ifndef CONFIG_AR10
+    ifx_chipid_t chipid = {0};
     ifx_get_chipid(&chipid);
-    switch (chipid.family_id) {
-        case IFX_FAMILY_xRX390:
-            temperature_irq = INT_NUM_IM4_IRL7;
-            break;
-        case IFX_FAMILY_xRX300:
-            temperature_irq = INT_NUM_IM0_IRL19;
-            break;
-        case IFX_FAMILY_xRX200:
-            if (chipid.family_ver == IFX_FAMILY_xRX200_A2x)
-                temperature_irq = INT_NUM_IM3_IRL19;
-            break;
-        default:
-            break;
-    }
-
-    if ( ! temperature_irq) {
-        err("chipversion is not supported, family_id = %d, family_ver = %d\n", chipid.family_id, chipid.family_ver);
+    if ( chipid.family_id != IFX_FAMILY_xRX200
+        || chipid.family_ver != IFX_FAMILY_xRX200_A2x ) {
+        err("Only xRX200 A2x chip is supported, family_id = %d, family_ver = %d\n",
+            chipid.family_id, chipid.family_ver);
         return -EIO;
     }
+#endif
 
     ret = register_chrdev(IFX_TS_MAJOR, "ifx_ts", &g_ts_fops);
 #if IFX_TS_MAJOR == 0
@@ -392,7 +380,7 @@ static int __devinit ts_init(void)
     IFX_REG_W32_MASK(0, 0x00080000, IFX_TS_REG);    //  turn on Thermal Sensor
 #endif
 
-    ret = request_irq(temperature_irq, ts_irq_handler, IRQF_DISABLED, "ts_isr", NULL);
+    ret = request_irq(IFX_TS_INT, ts_irq_handler, IRQF_DISABLED, "ts_isr", NULL);
     if ( ret ) {
         err("Can not get IRQ - %d", ret);
         unregister_chrdev(g_ts_major, "ifx_ts");
@@ -411,7 +399,7 @@ static void __exit ts_exit(void)
 {
     proc_file_delete();
 
-    free_irq(temperature_irq, NULL);
+    free_irq(IFX_TS_INT, NULL);
 
     /*--- IFX_REG_W32_MASK(0x00080000, 0, IFX_TS_REG);    //  turn off Thermal Sensor ---*/
 

@@ -24,9 +24,6 @@
 #include <asm/system.h>
 #include <asm/watch.h>
 #include <asm/spram.h>
-#if defined(CONFIG_AVM_POWER) 
-#include <linux/avm_power.h>
-#endif /*--- #if defined(CONFIG_AVM_POWER) ---*/ 
 
 #ifdef CONFIG_MACH_FUSIV_MIPS1
 #include <adi6843.h>
@@ -55,6 +52,8 @@ static void r39xx_wait(void)
 	local_irq_enable();
 }
 
+extern void cpu_wait_start(void);
+extern int cpu_wait_end(void);
 extern void r4k_wait(void);
 
 /*
@@ -67,17 +66,13 @@ extern void r4k_wait(void);
 void r4k_wait_irqoff(void)
 {
 	local_irq_disable();
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_start();
-#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
+    cpu_wait_start();
 	if (!need_resched())
 		__asm__("	.set	push		\n"
 			"	.set	mips3		\n"
 			"	wait			\n"
 			"	.set	pop		\n");
-#if defined(CONFIG_AVM_POWER)
-    avm_cpu_wait_end();
-#endif/*--- #if defined(CONFIG_AVM_POWER)  ---*/
+    cpu_wait_end();
 	local_irq_enable();
 	__asm__(" 	.globl __pastwait	\n"
 		"__pastwait:			\n");

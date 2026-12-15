@@ -48,7 +48,7 @@
 
 /*-Debugging--------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #define AVM_BMASTER_DBG ---*/
+#define AVM_BMASTER_DBG
 
 #define AVM_BMASTER_DBG_ERROR(...)      printk(KERN_ERR "E[%s:%u]: ", __FUNCTION__, __LINE__); printk(__VA_ARGS__); printk("\n");
 #ifdef AVM_BMASTER_DBG

@@ -58,6 +58,7 @@
 #define MACH_GROUP_IFX MACH_GROUP_AR10
 #define MACH_TYPE_IFX  MACH_AR10
 
+
 /***********************************************************************/
 /*  Module      :  WDT register address and bits                       */
 /***********************************************************************/
@@ -101,6 +102,11 @@
 
 /* CPU0, CPU1, CPUSUB, HRST, WDT0, WDT1, DMA, ETHPHY1, ETHPHY0 */
 
+/*--- #define IFX_RCU_RST_REQ_AFE                     (1 << 11) ---*/
+/*--- #define IFX_RCU_RST_REQ_ARC_JTAG                (1 << 20) ---*/
+
+
+
 /* Reset Request Register */
 #define IFX_RCU_RST_REQ                         ((volatile u32*)(IFX_RCU + 0x0010))
 #define IFX_RCU_RST_REQ_GPHY0                   (1 << 31)  /*---    ---*/
@@ -128,8 +134,7 @@
 #define IFX_RCU_RST_REQ_PCIe_PHY2               (1 << 13)  /*---    ---*/
 #define IFX_RCU_RST_REQ_PCIe_PHY1               (1 << 12)  /*---    ---*/
 #define IFX_RCU_RST_REQ_BB_UART_EN              (1 << 11)  /*---    ---*/
-#define IFX_RCU_RST_REQ_AFE                     IFX_RCU_RST_REQ_BB_UART_EN
-#define IFX_RCU_RST_REQ_GPHY3                   (1 << 10)  /*---    ---*/
+#define IFX_RCU_RST_REQ_reserved                (1 << 10)  /*---    ---*/
 #define IFX_RCU_RST_REQ_DMA                     (1 <<  9)  /*---    ---*/
 #define IFX_RCU_RST_REQ_PPE                     (1 <<  8)  /*---    ---*/
 #define IFX_RCU_RST_REQ_DSL                     (1 <<  7)  /*---    ---*/
@@ -146,12 +151,11 @@
 /*--- #define IFX_RCU_RST_REQ_HOT_RST                 0x00000001 ---*/    /* Hot reset, domain 0*/
 #define IFX_RCU_RST_REQ_ALL                     IFX_RCU_RST_REQ_SRST
 
-
 #define IFX_RCU_RST_STAT                        ((volatile u32*)(IFX_RCU + 0x0014))
 #define IFX_RCU_USB0_CFG                        ((volatile u32*)(IFX_RCU + 0x0018))
 #define IFX_RCU_GPIO_STRAP                      ((volatile u32*)(IFX_RCU + 0x001C))
 #define IFX_RCU_GPHY0_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x0020))
-#define IFX_RCU_SLIC_USB_RST_STAT               ((volatile u32*)(IFX_RCU + 0x0024))
+#define IFX_RCU_RST_STAT2                       ((volatile u32*)(IFX_RCU + 0x0024))
 #define IFX_RCU_PCI_BOOT_READY                  ((volatile u32*)(IFX_RCU + 0x0028))
 #define IFX_RCU_PPE_CONF                        ((volatile u32*)(IFX_RCU + 0x002C))
 #define IFX_RCU_PPE_CONF_DFE_MEM                (1 <<  31)  /*---    ---*/
@@ -166,15 +170,8 @@
 #define IFX_RCU_USB_AFE_CFG_1B                  ((volatile u32*)(IFX_RCU + 0x003C))
 #define IFX_RCU_USB_AFE_CFG_2A                  ((volatile u32*)(IFX_RCU + 0x0040))
 #define IFX_RCU_USB_AFE_CFG_2B                  ((volatile u32*)(IFX_RCU + 0x0044))
-#define IFX_RCU_SLIC_USB_RST_REQ                ((volatile u32*)(IFX_RCU + 0x0048))
 
-#define IFX_RCU_RST_STAT2                       IFX_RCU_SLIC_USB_RST_STAT
-#define IFX_RCU_RST_REQ2                        IFX_RCU_SLIC_USB_RST_REQ
-#define IFX_RCU_PCIE_ARBITER_MASK               0x00000C00
-#define IFX_RCU_PCIE_ARBITER_RC0                0x00000000
-#define IFX_RCU_PCIE_ARBITER_RC0_RC1            0x00000800
-#define IFX_RCU_PCIE_ARBITER_RC0_RC1_RC2        0x00000400
-
+#define IFX_RCU_RST_REQ2                        ((volatile u32*)(IFX_RCU + 0x0048))
 #define IFX_RCU_RST_REQ2_AFE                    (1 << 16)  /*---    ---*/
 
 /* AHB Endian Register */
@@ -194,10 +191,6 @@
 #define IFX_RCU_BE_AHB1S                         0x00000800  /* Configure PCIE1 PDI module in big endian */
 #define IFX_RCU_BE_PCIE0M                        0x00001000  /* RC0 Master as big endian */
 #define IFX_RCU_BE_PCIE1M                        0x00002000  /* RC1 Master as big endian */
-#define IFX_RCU_BE_PCIE2M                        0x00004000  /* RC2 Master as big endian */
-#define IFX_RCU_BE_PCIE2_DBI                     0x00008000
-#define IFX_RCU_BE_PCIE2_PDI                     0x00010000
-#define IFX_RCU_BE_PCIE2S                        0x00020000  /* Configure AHB slave port */
 
 
 #define IFX_RCU_AHB_BE_PCIE_M                    IFX_RCU_BE_AHB4S     /*--- 0x00000001 ---*/  /* Configure AHB master port that connects to PCIe RC in big endian */
@@ -210,10 +203,10 @@
 #define IFX_RCU_AHB_BE_PCIE_PDI                  IFX_RCU_BE_PCIE0_PDI /*--- 0x00000080 ---*/  /* Configure PCIE PDI module in big endian*/
 
 
+
 #define IFX_RCU_CPU_CFG                         ((volatile u32*)(IFX_RCU + 0x0060))
-#define IFX_RCU_GPHY1_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x0058))
+#define IFX_RCU_GPHY1_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x0068))
 #define IFX_RCU_GPHY2_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x00AC))
-#define IFX_RCU_GPHY3_FW_ADDR                   ((volatile u32*)(IFX_RCU + 0x0264))
 
 /***********************************************************************/
 /*  Module      :  BCU  register address and bits                      */
@@ -513,7 +506,6 @@
 #define IFX_SSC_HIGH_BAUD_DELAY_THREE_HALF_CLOCK 0x00000060
 
 #define IFX_GPHY2_CFG                           ((volatile u32*)(IFX_CGU + 0x0044))
-#define IFX_GPHY3_CFG                           ((volatile u32*)(IFX_CGU + 0x0048))
 
 #define IFX_PCI_CLK_SHIFT			 20
 #define IFX_PCI_CLK_MASK			(0x1F << IFX_PCI_CLK_SHIFT)
@@ -917,7 +909,7 @@ enum {
 #define IFX_NDAC_CTL_2				(volatile u32 *)(IFX_NAND + 0x0014)
 #define EBU_INT_MSK_CTL				(volatile u32 *)(IFX_NAND + 0x0024)
 #define EBU_INT_STAT				(volatile u32 *)(IFX_NAND + 0x0028)
-#define IFX_ND_MDCTL				(volatile u32 *)(IFX_NAND + 0x0030)
+#define IFX_HSMD_CTL				(volatile u32 *)(IFX_NAND + 0x0030)
 #define IFX_ND_PARA0				(volatile u32 *)(IFX_NAND + 0x003C)
 #define IFX_ND_ODD_ECC				(volatile u32 *)(IFX_NAND + 0x0040)
 #define IFX_ND_ODD_ECC1				(volatile u32 *)(IFX_NAND + 0x0044)
@@ -940,27 +932,6 @@ enum {
 #define IFX_NAND_PIB				0x00000030
 #define IFX_NAND_PAGE_SIZE_S			0
 #define IFX_NAND_PAGE_SIZE			0x0000000F
-
-#define IFX_ND_PARA0_TYPE_ONFI     (1 << 18)
-#define IFX_ND_PARA0_PIB_32        (0 <<  4)
-#define IFX_ND_PARA0_PIB_64        (1 <<  4)
-#define IFX_ND_PARA0_PIB_128       (2 <<  4)
-#define IFX_ND_PARA0_PIB_256       (3 <<  4)
-#define IFX_ND_PARA0_PAGE_512      (0 <<  0)
-#define IFX_ND_PARA0_PAGE_2k       (1 <<  0)
-#define IFX_ND_PARA0_PAGE_4k       (2 <<  0)
-#define IFX_ND_PARA0_PAGE_8k       (3 <<  0)
-
-#define IFX_ND_MDCTL_MODE_ECC      (1 <<  0)
-#define IFX_ND_MDCTL_MODE_DMA      (3 <<  0)
-#define IFX_ND_MDCTL_GO            (1 <<  2)
-#define IFX_ND_MDCTL_CS0           (1 <<  3)
-#define IFX_ND_MDCTL_CS1           (2 <<  3)
-#define IFX_ND_MDCTL_WR            (1 << 10)
-
-#define IFX_ND_ADDR_CYL_4          (1 << 16)
-#define IFX_ND_ADDR_CYL_5          (2 << 16)
-
 #endif
 
 /***********************************************************************/
@@ -1459,8 +1430,6 @@ enum {
 
 #define IFX_MSI1_PIC_REG_BASE                   (KSEG1 | 0x1F500000)
 
-#define IFX_MSI2_PIC_REG_BASE                   (KSEG1 | 0x1F700600)
-
 #define IFX_MSI_PIC_BIG_ENDIAN                  1
 #define IFX_MSI_PIC_LITTLE_ENDIAN               0
 
@@ -1498,7 +1467,6 @@ enum {
 #define IFX_MPS                                 (KSEG1 | 0x1F107000)
 
 #define IFX_MPS_CHIPID                          ((volatile u32*)(IFX_MPS + 0x0344))
-#define IFX_MPS_GRX390_CHIPID                   ((volatile u32*)(IFX_MPS + 0x0348))
 #define IFX_MPS_CHIPID_VERSION_GET(value)       (((value) >> 28) & ((1 << 4) - 1))
 #define IFX_MPS_CHIPID_VERSION_SET(value)       (((( 1 << 4) - 1) & (value)) << 28)
 #define IFX_MPS_CHIPID_PARTNUM_GET(value)       (((value) >> 12) & ((1 << 16) - 1))

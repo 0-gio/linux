@@ -17,7 +17,6 @@
 #include <linux/llc.h>
 #include <net/net_namespace.h>
 #include <net/llc.h>
-#include <linux/pkt_sched.h>
 #include <net/llc_pdu.h>
 #include <net/stp.h>
 #include <asm/unaligned.h>
@@ -45,7 +44,6 @@ static void br_send_bpdu(struct net_bridge_port *p,
 
 	skb->dev = p->dev;
 	skb->protocol = htons(ETH_P_802_2);
-    skb->priority = TC_PRIO_CONTROL;
 
 	skb_reserve(skb, LLC_RESERVE);
 	memcpy(__skb_put(skb, length), data, length);

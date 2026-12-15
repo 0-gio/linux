@@ -29,8 +29,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#define BLOCK_ELEMENT_BYTE      64
-#define TOTAL_BLOCKS           (BLOCK_ELEMENT_BYTE * 1)            /*--- in KiB  ---*/
+#define TOTAL_BLOCKS        64
 
 #if defined(CONFIG_MACH_AR7240)
     extern unsigned int ar7240_cpu_freq, ar7240_ahb_freq, ar7240_ddr_freq;
@@ -43,12 +42,14 @@
     #define BUS_CLOCK           ath_ddr_freq
     #define WORTBREITE          16
 #elif defined(CONFIG_MACH_AR934x) 
+    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          (is_ar9341() ? 16 : 32)
 #elif defined(CONFIG_MACH_QCA955x)
-    #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
-    #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
+    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
+    #define CPU_CLOCK           500
+    #define BUS_CLOCK           250
     #define WORTBREITE          16
 #elif defined(CONFIG_MIPS_UR8)
     #define CPU_CLOCK           ur8_get_clock(avm_clock_id_cpu)
@@ -82,7 +83,9 @@
  *  -4 Register werden abwechselnd als Ziel genutzt -> kein unnoetiges Pipeline-Leeren wg. doppelt genutzter Register
 \*------------------------------------------------------------------------------------------*/
 static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
+    unsigned short j;
     int i;
+    register volatile int *__local_mem;
     unsigned long flags;
     unsigned long kb = 0;
 
@@ -97,11 +100,11 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
 		do {
             u32 tick_value;
             u32 tick_value_end;
-			register unsigned int p     = (unsigned int)mem;
-            register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
+			volatile int *local_mem = (volatile int *)mem;
 			tick_value = read_c0_count();
-            
-			for( ; p < p_end; p += BLOCK_ELEMENT_BYTE ) { /*--- 64 Byte pro Durchlauf ---*/
+
+			for(j = 0, __local_mem = local_mem; j < 1024 ; j ++ , __local_mem += 16) { /*--- 1024 durchlauefe ---*/
+				register int p = (int)__local_mem;
 				register int dummy0 asm("v0") ;
 				register int dummy1 asm("v1") ;
 				register int dummy2 asm("a0") ;
@@ -129,7 +132,11 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-			time_in_double_cpu_clocks += (tick_value_end - tick_value);
+            if(tick_value_end > tick_value) {
+			    time_in_double_cpu_clocks += (tick_value_end - tick_value);
+            } else {
+			    time_in_double_cpu_clocks += (tick_value_end + ((u32)0xFFFFFFFF - tick_value));
+            }
 
 			kb += TOTAL_BLOCKS;
 		} while(time_in_double_cpu_clocks < MESS_LAENGE);
@@ -150,9 +157,10 @@ static unsigned long do_measure__read_pipe(char *mem, int irqsave, int loops) {
 \*------------------------------------------------------------------------------------------*/
 //static unsigned long do_measure__read_extreme(int memsize_byte, int irqsave, int loops) {
 static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops) {
+    unsigned short j;
     int i;
     int x;
-    unsigned int *local_mem[4];
+    volatile int *local_mem[4];
 
     unsigned long flags;
     unsigned long kb = 0;
@@ -167,14 +175,13 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops)
             dma_cache_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
 		do {
-            unsigned int p_end;
 			for (i = 0; i < 4 ; i++) {
-				local_mem[i] = (unsigned int*)(mem + (i * (TOTAL_BLOCKS * 1024 / 4)));
+				//local_mem[i] =(volatile int*) (0x80000000 | (i * memsize_byte / 4) );
+				local_mem[i] = (volatile int*)(mem + (i*(16<<10)));
 			}
-            p_end  = (unsigned int)local_mem[1];
 
 			tick_value = read_c0_count();
-			for(; (unsigned int)local_mem[0] < p_end ; local_mem[0] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[1] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[2] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int), local_mem[3] += BLOCK_ELEMENT_BYTE / sizeof(unsigned int)) {
+			for(j = 0; j < 1024 ; j ++, local_mem[0] += 16, local_mem[1] += 16, local_mem[2] += 16, local_mem[3] += 16) { /*--- 1024 durchlauefe ---*/
 				register int dummy0 asm("v0");
 				register int dummy1 asm("v1");
 				register int dummy2 asm("a0");
@@ -268,9 +275,13 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops)
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-			time_in_double_cpu_clocks += ( tick_value_end - tick_value );
+            if(tick_value_end > tick_value) {
+			    time_in_double_cpu_clocks += ( tick_value_end - tick_value );
+            } else {
+			    time_in_double_cpu_clocks += ( tick_value_end + ((u32)0xFFFFFFFF - tick_value) );
+            }
 
-			kb += TOTAL_BLOCKS;
+			kb += 256 ; /*--- ( 1024 schleifendurchlauefe * 64 lwops/schleifendurchlauf * 4 byte / 1024 byte/kb ); ---*/ 
 		} while(time_in_double_cpu_clocks < MESS_LAENGE);
 		if(irqsave) { local_irq_restore(flags); }
 		printk(".");
@@ -287,7 +298,9 @@ static unsigned long do_measure__read_extreme(char *mem, int irqsave, int loops)
  *      -> 2 Zugriffe pro Schleifendurchlauf
 \*------------------------------------------------------------------------------------------*/
 static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops) {
+    unsigned short j;
     int i;
+    register volatile int *__local_mem;
     unsigned long flags;
     unsigned long kb = 0;
 
@@ -302,27 +315,28 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops)
         do {
             u32 tick_value;
             u32 tick_value_end;
-            register unsigned int p     = (unsigned int)mem;
-            register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
+            int temp;
+            volatile int *local_mem = (volatile int *)mem;
             tick_value = read_c0_count();
 
- 			for(; p < p_end ; p += sizeof(unsigned int) * 4) {
+            for(j = 0, __local_mem = local_mem; j < 1024 * 16; j ++ , __local_mem ++) { /*--- 1024 durchlauefe ---*/
+                register int p = (int)__local_mem;
                 register int dummy0 asm("v0") ;
+                register int *temp_p = &temp;
 
-                __asm__ __volatile__ ("  lw %0,  0(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0,  0(%1) \n" : :  "r" (dummy0), "r" (p));
-                __asm__ __volatile__ ("  lw %0,  4(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0,  4(%1) \n" : :  "r" (dummy0), "r" (p));
-                __asm__ __volatile__ ("  lw %0,  8(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0,  8(%1) \n" : :  "r" (dummy0), "r" (p));
-                __asm__ __volatile__ ("  lw %0, 12(%1) \n" : "=r" (dummy0) : "r" (p));
-                __asm__ __volatile__ ("  sw %0, 12(%1) \n" : :  "r" (dummy0), "r" (p));
+                __asm__ __volatile__ ("  lw %0, 0(%1) \n" : "=r" (dummy0) : "r" (p));
+                __asm__ __volatile__ ("  sw %0, 0(%1) \n" : :  "r" (dummy0), "r" ((unsigned int)temp_p) );
             }
+
             if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-            time_in_double_cpu_clocks += (tick_value_end - tick_value);
+            if(tick_value_end > tick_value) {
+                time_in_double_cpu_clocks += (tick_value_end - tick_value);
+            } else {
+                time_in_double_cpu_clocks += (tick_value_end + ((u32)0xFFFFFFFF - tick_value));
+            }
 
             kb += TOTAL_BLOCKS;
         } while(time_in_double_cpu_clocks < MESS_LAENGE);
@@ -342,7 +356,9 @@ static unsigned long do_measure__read_mixture(char *mem, int irqsave, int loops)
  *      -> 1 Zugriff pro Schleifendurchlauf
 \*------------------------------------------------------------------------------------------*/
 static unsigned long do_measure__write(char *mem, int irqsave, int loops) {
+    unsigned short j;
     int i;
+    register volatile int *__local_mem;
     unsigned long flags;
     unsigned long kb = 0;
 
@@ -357,11 +373,12 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops) {
         do {
             u32 tick_value;
             u32 tick_value_end;
-            register unsigned int p     = (unsigned int)mem;
-            register unsigned int p_end = p + (TOTAL_BLOCKS * 1024);
+            volatile int *local_mem = (volatile int *)mem;
             tick_value = read_c0_count();
 
-            for(; p < p_end; p += BLOCK_ELEMENT_BYTE) {
+            /*--- for(j = 0, __local_mem = local_mem; j < 1024 * 16; j ++ , __local_mem ++) { ---*/ /*--- 1024 durchlauefe ---*/
+            for(j = 0, __local_mem = local_mem; j < 1024; j ++ , __local_mem +=16) { /*--- 1024 durchlauefe ---*/
+                register int p = (int)__local_mem;
                 register int dummy0 = 23;
 
                 __asm__ __volatile__ ("  sw %0, 0(%1) \n" : :  "r" (dummy0), "r" (p) );
@@ -381,11 +398,17 @@ static unsigned long do_measure__write(char *mem, int irqsave, int loops) {
                 __asm__ __volatile__ ("  sw %0,56(%1) \n" : :  "r" (dummy0), "r" (p) );
                 __asm__ __volatile__ ("  sw %0,60(%1) \n" : :  "r" (dummy0), "r" (p) );
             }
+
             if(((unsigned long)mem & 0xE0000000UL) != 0xA0000000UL)
                 dma_cache_wback_inv((unsigned long)mem, TOTAL_BLOCKS * 1024);
 
             tick_value_end = read_c0_count();
-            time_in_double_cpu_clocks += (tick_value_end - tick_value);
+            if(tick_value_end > tick_value) {
+                time_in_double_cpu_clocks += (tick_value_end - tick_value);
+            } else {
+                time_in_double_cpu_clocks += (tick_value_end + ((u32)0xFFFFFFFF - tick_value));
+            }
+
             kb += TOTAL_BLOCKS;
         } while(time_in_double_cpu_clocks < MESS_LAENGE);
         if(irqsave) { local_irq_restore(flags); }
@@ -803,8 +826,8 @@ static void print_head(char *buf, off_t off, int *len, int loops, int wortbreite
 
     *len += sprintf(buf + off + *len,     " -- Results --\n");
     *len += sprintf(buf + off + *len,     "=============================================================================\n");
-    *len += sprintf(buf + off + *len,     " type             | total read | loops | DDR-Ticks | %2dBit     |\n", wortbreite);
-    *len += sprintf(buf + off + *len,     "                  |    in kb   |       | /%2dBit    | Worte/s   | kB/s\n", wortbreite);
+    *len += sprintf(buf + off + *len,     " type             | total read | loops | DDR-Ticks | %2dBit   |\n", wortbreite);
+    *len += sprintf(buf + off + *len,     "                  |    in kb   |       | /%2dBit    | Worte/s | kB/s\n", wortbreite);
     *len += sprintf(buf + off + *len,     "=============================================================================\n");
 	udelay(100);
 }
@@ -816,15 +839,15 @@ static void print_read_pipe(char *buf, off_t off, int *len, int loops, int wortb
 
     kb = do_measure__read_pipe(kmem, 1, loops);
     {
-        *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+        *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %7lu | %6lu\n", kb,
                                                                                                                       loops,
                                                                                                                       WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
                                                                                                                       WORTE_PRO_SEC(wortbreite),
                                                                                                                       KB_PRO_SEC);
-        *len += sprintf(buf + off + *len, "Pipeline-friendly |            |       |           |           |\n");
-        *len += sprintf(buf + off + *len, "Lesen aus dem RAM mit optimaler Unterstuetzung der Pipline.    |\n");
-        *len += sprintf(buf + off + *len, "D.h. der Code ist gewaehlt, dass die Pipeline nicht geleert    |\n");
-        *len += sprintf(buf + off + *len, "werden muss und so keine Zeit verschwendet wird.               |\n");
+        *len += sprintf(buf + off + *len, "Pipeline-friendly |            |       |           |         |\n");
+        *len += sprintf(buf + off + *len, "Lesen aus dem RAM mit optimaler Unterstuetzung der Pipline.  |\n");
+        *len += sprintf(buf + off + *len, "D.h. der Code ist gewaehlt, dass die Pipeline nicht geleert  |\n");
+        *len += sprintf(buf + off + *len, "werden muss und so keine Zeit verschwendet wird.             |\n");
         *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
     }
 }
@@ -837,14 +860,14 @@ static void print_read_extreme(char *buf, off_t off, int *len, int loops, int wo
     //kb = do_measure__read_extreme(64*1024*1024, 1, loops);
     kb = do_measure__read_extreme(kmem, 1, loops);
     {
-        *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+        *len += sprintf(buf + off + *len, "read              | %7lu    | %1d     | %5lu.%03lu | %7lu | %6lu\n", kb,
                                                                                                                       loops,
                                                                                                                       WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
                                                                                                                       WORTE_PRO_SEC(wortbreite),
                                                                                                                       KB_PRO_SEC);
-        *len += sprintf(buf + off + *len, "extrema           |            |       |           |           |\n");
-        *len += sprintf(buf + off + *len, "Die gelesenen Werte stehen im Speicher nicht hintereinander.   |\n");
-        *len += sprintf(buf + off + *len, "D.h. die CPU kann den Cache nicht nutzen.                      |\n");
+        *len += sprintf(buf + off + *len, "extrema           |            |       |           |         |\n");
+        *len += sprintf(buf + off + *len, "Die gelesenen Werte stehen im Speicher nicht hintereinander. |\n");
+        *len += sprintf(buf + off + *len, "D.h. die CPU kann den Cache nicht nutzen.                    |\n");
         *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
     }
 }
@@ -856,13 +879,13 @@ static void print_readwrite(char *buf, off_t off, int *len, int loops, int wortb
 
     kb = do_measure__read_mixture(kmem, 1, loops);
     {
-        *len += sprintf(buf + off + *len, "read/write        | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+        *len += sprintf(buf + off + *len, "read/write        | %7lu    | %1d     | %5lu.%03lu | %7lu | %6lu\n", kb,
                                                                                                                       loops,
                                                                                                                       WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
                                                                                                                       WORTE_PRO_SEC(wortbreite),
                                                                                                                       KB_PRO_SEC);
-        *len += sprintf(buf + off + *len, "                  |            |       |           |           |\n");
-        *len += sprintf(buf + off + *len, "Immer schoen im Wechsel 1x Lesen und 1x Schreiben.             |\n");
+        *len += sprintf(buf + off + *len, "                  |            |       |           |         |\n");
+        *len += sprintf(buf + off + *len, "Immer schoen im Wechsel 1x Lesen und 1x Schreiben.           |\n");
         *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
     }
 }
@@ -874,13 +897,13 @@ static void print_write(char *buf, off_t off, int *len, int loops, int wortbreit
 
     kb = do_measure__write(kmem, 1, loops);
     {
-        *len += sprintf(buf + off + *len, "write             | %7lu    | %1d     | %5lu.%03lu | %9lu | %6lu\n", kb,
+        *len += sprintf(buf + off + *len, "write             | %7lu    | %1d     | %5lu.%03lu | %7lu | %6lu\n", kb,
                                                                                                                       loops,
                                                                                                                       WORTE_PRO_CLOCK_1(wortbreite), WORTE_PRO_CLOCK_10(wortbreite),
                                                                                                                       WORTE_PRO_SEC(wortbreite),
                                                                                                                       KB_PRO_SEC);
-        *len += sprintf(buf + off + *len, "                  |            |       |           |           |\n");
-        *len += sprintf(buf + off + *len, "Einfaches Schreiben.                                           |\n");
+        *len += sprintf(buf + off + *len, "                  |            |       |           |         |\n");
+        *len += sprintf(buf + off + *len, "Einfaches Schreiben.                                         |\n");
         *len += sprintf(buf + off + *len, "-----------------------------------------------------------------------------\n");
     }
 }
@@ -921,22 +944,22 @@ static int do_help(char *buf, char **start, off_t off, int count, int *eof, void
     len += sprintf(buf + off + len, "\n");
     len += sprintf(buf + off + len, "AVM-RAM-Benchmark (HELP)\n");
     len += sprintf(buf + off + len, "=============================================\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/complete        -> Durchfuehrung aller Benchmarks\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/help            -> Anzeige dieser Hilfe\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/complete        -> Durchfuehrung aller Benchmarks\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/help            -> Anzeige dieser Hilfe\n");
     len += sprintf(buf + off + len, "\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_read_extreme -> Read Bench\n");
-    len += sprintf(buf + off + len, "                                           Lese benchmark fuer nicht-lineares Lesen.\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_read_pipe    -> Read Bench\n");
-    len += sprintf(buf + off + len, "                                           Pipeline orientierter Lese benchmark\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_read_write   -> Read/Schreib Bench\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_write        -> Schreib Bench\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_read_extreme -> Read Bench\n");
+    len += sprintf(buf + off + len, "                                 Lese benchmark fuer nicht-lineares Lesen.\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_read_pipe    -> Read Bench\n");
+    len += sprintf(buf + off + len, "                                 Pipeline orientierter Lese benchmark\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_read_write   -> Read/Schreib Bench\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_write        -> Schreib Bench\n");
     len += sprintf(buf + off + len, "\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_dettmer_read -> Lantiq Read Bench\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_dettmer_write-> Lantiq Schreib Bench\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_dettmer_read -> Lantiq Read Bench\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_dettmer_write-> Lantiq Schreib Bench\n");
     len += sprintf(buf + off + len, "\n");
 #ifdef CONFIG_MACH_AR934x
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_atheros_pctrace  ->  performance counter log (on idle)\n");
-    len += sprintf(buf + off + len, "cat /proc/avm/benchmark/do_atheros__hogging ->  ddr hogging test\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_atheros_pctrace                    ->  performance counter log (on idle)\n");
+    len += sprintf(buf + off + len, "cat /proc/avm/do_atheros__hogging                   ->  ddr hogging test\n");
 #endif /*--- #ifdef CONFIG_MACH_AR934x ---*/
     len += sprintf(buf + off + len, "\n");
 
@@ -1367,7 +1390,7 @@ static struct proc_dir_entry *ath_pctrace;
 
 int __init avm_membench_init(void) {
 
-	dir = proc_mkdir("avm/benchmark", NULL);
+	dir = proc_mkdir("avm", NULL);
 
 	printk("[%s]\n",__FUNCTION__);
 

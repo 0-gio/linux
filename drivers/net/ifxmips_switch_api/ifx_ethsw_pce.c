@@ -2007,7 +2007,7 @@ IFX_int32_t ifx_pce_tm_print_tables(IFX_PCE_HANDLE_t *pTmHandle)
    }
 
    table_printed = 0;
-    for (i = 0; i < IFX_PCE_PTCL_TBL_SIZE ; i++) {
+    for (i = 0; i < IFX_PCE_IP_DASA_LSB_TBL_SIZE; i++) {
         if (pTmHandle->ptcl_tbl_cnt[i]) {
             if (table_printed == 0) {
                 table_printed = 1;

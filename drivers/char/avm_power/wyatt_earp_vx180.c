@@ -68,7 +68,7 @@ static inline void sio_flush(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void sio_puts(char *chr __attribute__((unused))) {
+void sio_puts(char *chr) {
 #if defined(WE_DEBUG)
     while(*chr) {
         if (*chr == '\n')   /*--- um VT52 Mode benutzen zu können ---*/
@@ -102,7 +102,7 @@ struct _hw_gpio_irqhandle *Wyatt_Earp_Irq_Handle;
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int Wyatt_Earp_GPIO(unsigned int mask __attribute__((unused))) {
+static int Wyatt_Earp_GPIO(unsigned int mask) {
     Wyatt_Earp(0x7FF);
     return 0;
 }
@@ -130,6 +130,7 @@ void write_value(unsigned int base, unsigned int offset, unsigned int value) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void Wyatt_Earp(int Mask) {
+    int state = 0;
     unsigned reboot_count = 100;
     /*--- int i; ---*/
     /*--- unsigned long addr = (unsigned int)Wyatt_Earp & ~0xF; ---*/

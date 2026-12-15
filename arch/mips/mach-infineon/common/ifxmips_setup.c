@@ -139,11 +139,6 @@ void __init plat_mem_setup(void)
 }
 
 static int __init power_managment_setup(void) {
-
-    ifx_chipid_t    chipID;
-
-    ifx_get_chipid(&chipID);
-
     prom_printf("[%s] reset 'DSL, DFE, AFE, VOICE, DSLTC, ARC'\n", __FUNCTION__);
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLDFE, 0);
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLAFE, 0);
@@ -151,15 +146,8 @@ static int __init power_managment_setup(void) {
     ifx_rcu_rst(IFX_RCU_DOMAIN_DSLTC, 0);
     ifx_rcu_rst(IFX_RCU_DOMAIN_ARC, 0);
 
-#if defined(CONFIG_AR10)
-    if (chipID.part_number == IFX_PARTNUM_ARX388) {
-        prom_printf("[%s] reset 'LDO'\n", __FUNCTION__);
-        ifx_rcu_rst(IFX_RCU_DOMAIN_LDO, 0);
-    }
-#else
     prom_printf("[%s] reset 'LDO'\n", __FUNCTION__);
     ifx_rcu_rst(IFX_RCU_DOMAIN_LDO, 0);
-#endif
 
     prom_printf("[%s] power down 'PPE TC, PPE EMA, LEDC, DFEV1, DFEV0'\n", __FUNCTION__);
     ifx_pmu_set(IFX_PMU_MODULE_PPE_TC, 0);
@@ -173,29 +161,9 @@ static int __init power_managment_setup(void) {
     ifx_pmu_set(IFX_PMU_MODULE_MSI1, 0);
     ifx_pmu_set(IFX_PMU_MODULE_PCIE1_CTRL, 0);
     ifx_pmu_set(IFX_PMU_MODULE_PCIE1_PHY, 0);
-
-    prom_printf("[%s] power down 'USB CTRL'\n", __FUNCTION__);
-    ifx_pmu_set(IFX_PMU_MODULE_USB_CTRL, IFX_PMU_DISABLE);
-    ifx_pmu_set(IFX_PMU_MODULE_USB_PHY, IFX_PMU_DISABLE);
-    ifx_pmu_set(IFX_PMU_MODULE_USB1_CTRL, IFX_PMU_DISABLE);
-#if ! defined(CONFIG_AR10)
-    ifx_pmu_set(IFX_PMU_MODULE_USB1_PHY, IFX_PMU_DISABLE);
-#endif
-
-    prom_printf("[%s] power down 'GPHY'\n", __FUNCTION__);
-#if ! defined(CONFIG_AR9)
-    ifx_pmu_set(IFX_PMU_MODULE_GPHY0, IFX_PMU_DISABLE);
-    ifx_pmu_set(IFX_PMU_MODULE_GPHY1, IFX_PMU_DISABLE);
-#if defined(CONIFG_AR10)
-    ifx_pmu_set(IFX_PMU_MODULE_GPHY2, IFX_PMU_DISABLE);
-    if (chipID.part_number == IFX_PARTNUM_ARX388) {
-        ifx_pmu_set(IFX_PMU_MODULE_GPHY3, IFX_PMU_DISABLE);
-    }
-#endif /*--- #if defined(CONIFG_AR10) ---*/
-#endif /*--- #if ! defined(CONFIG_AR9) ---*/
-
-    prom_printf("[%s] disable power domain 'DSL + DFE'\n", __FUNCTION__);
+    
     ifx_pmu_set(IFX_PMU_MODULE_DSL_DFE, 0);
+    prom_printf("[%s] disable power domain 'DSL + DFE'\n", __FUNCTION__);
     ifx_pmu_pg_dsl_dfe_disable();
 
     return 0;

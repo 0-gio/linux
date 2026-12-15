@@ -211,8 +211,8 @@ unsigned long module_alloc_size_list_alloc(unsigned long size, char *name, enum 
     }
 
     /*--- segment groesse überprüfen ---*/
-    if(module_alloc_size_list[i].size < size) {
-        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes < 0x%lx bytes (module '%s')\n", 
+    if(module_alloc_size_list[i].size != size) {
+        printk(KERN_ERR "[module-alloc-by-name] invalid size change 0x%lx bytes != 0x%lx bytes (module '%s')\n", 
             module_alloc_size_list[i].size, size, module_alloc_size_list[i].name);
 
         if(module_alloc_size_list[i].size < size) {

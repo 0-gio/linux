@@ -21,15 +21,6 @@
 
 #include <ifx_regs.h>
 
-#if defined (CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT)
-#define LANTIQ_YIELD_MASK_PROFILE                  (0x1 << YIELD_SIGNAL_PERFORMANE_COUNTER)
-#else
-#define LANTIQ_YIELD_MASK_PROFILE                  0
-#endif
-
-/*--------------------------------------------------------------------------------*\
- * AR10  AR10  AR10  AR10  AR10  AR10  AR10  AR10  AR10  AR10  AR10  AR10  AR10  
-\*--------------------------------------------------------------------------------*/
 #if defined(CONFIG_AR10) 
 #define YIELD_SIGNAL_MPS_GI_VPE1_TO_VPE0            0x0
 #define YIELD_SIGNAL_MPS_GI_VPE0_TO_VPE1            0x1
@@ -48,19 +39,6 @@
 #define YIELD_SIGNAL_SI_PCINT                       0xE
 #define YIELD_SIGNAL_SI_TIMERINT                    0xF
 
-#define LANTIQ_YIELD_MASK_FON                      (0x1 << YIELD_SIGNAL_PCM_RI) 
-
-#if defined(CONFIG_USB_HOST_IFX_AVM_YIELD)
-#define LANTIQ_YIELD_MASK_USB                      (0x1 << YIELD_SIGNAL_USB0) | (0x1 << YIELD_SIGNAL_TIMER1A)
-#else 
-#define LANTIQ_YIELD_MASK_USB                      0
-#endif/*--- #if defined(CONFIG_USB_HOST_IFX_AVM_YIELD) ---*/
-
-#define LANTIQ_YIELD_MASK_TC1                      (LANTIQ_YIELD_MASK_FON | LANTIQ_YIELD_MASK_USB | LANTIQ_YIELD_MASK_PROFILE)
-
-/*--------------------------------------------------------------------------------*\
- * VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 VR9 
-\*--------------------------------------------------------------------------------*/
 #elif defined(CONFIG_VR9) 
 /*--- note: extra enable in IFX_YIELDEN for special irqline necessary (see below) ---*/
 #define YIELD_SIGNAL_MPS                            0x0
@@ -83,20 +61,11 @@
 #define YIELD_SIGNAL_USIF                           0xF
 #define YIELD_SIGNAL_TIR                            0xF
 
-
-#define LANTIQ_YIELD_MASK_FON                      ((0x1 << YIELD_SIGNAL_SPI) | (0x1 << YIELD_SIGNAL_PCM_RI))
-
-#if defined(CONFIG_USB_HOST_IFX_AVM_YIELD)
-#define LANTIQ_YIELD_MASK_USB                      ((0x1 << YIELD_SIGNAL_USB1_IR) | (0x1 << YIELD_SIGNAL_USB0_IR))
-#else 
-#define LANTIQ_YIELD_MASK_USB                      0
-#endif/*--- #if defined(CONFIG_USB_HOST_IFX_AVM_YIELD) ---*/
-
-
-#define LANTIQ_YIELD_MASK_TC1                      (LANTIQ_YIELD_MASK_USB | LANTIQ_YIELD_MASK_PROFILE)
-#define LANTIQ_YIELD_MASK_TC2                      (LANTIQ_YIELD_MASK_FON)
-
-extern int ifx_yield_en(unsigned int reg, unsigned int bit, unsigned int on);
+#define LANTIQ_YIELD_TC2                            3
+#define LANTIQ_YIELD_MASK2                          ( 0x1 << YIELD_SIGNAL_TIMER1 )
+                                                    
+                                                   
+extern void ifx_yield_en(unsigned int reg, unsigned int bit, unsigned int on);
 
 #define YIELDEN_USB0_IR(on)        ifx_yield_en(1,21,on)
 #define YIELDEN_USB1_IR(on)        ifx_yield_en(1,22,on)
@@ -110,25 +79,16 @@ extern int ifx_yield_en(unsigned int reg, unsigned int bit, unsigned int on);
 #define YIELDEN_GPCT_2B(on)        ifx_yield_en(2,8,on)
 #define YIELDEN_GPCT_3A(on)        ifx_yield_en(2,9,on)
 #define YIELDEN_GPCT_3B(on)        ifx_yield_en(2,10,on)
-#define YIELDEN_SPI_RIR(on)        ifx_yield_en(1,16,on)
-#define YIELDEN_SPI_TIR(on)        ifx_yield_en(1,17,on)
-#define YIELDEN_SPI_EIR(on)        ifx_yield_en(1,18,on)
-#define YIELDEN_SPI_FIR(on)        ifx_yield_en(1,19,on)
+#endif
+
+#define LANTIQ_YIELD_TC                             2
+
+#if defined (CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT)
+#define LANTIQ_YIELD_MASK                           ((0x1 << YIELD_SIGNAL_PCM_RI) | (0x1 << YIELD_SIGNAL_PERFORMANE_COUNTER))
 #else
-
+#define LANTIQ_YIELD_MASK                           (0x1 << YIELD_SIGNAL_PCM_RI) 
 #endif
 
-#ifndef LANTIQ_YIELD_MASK_TC1
-#define LANTIQ_YIELD_MASK_TC1       0
-#endif
-
-#ifndef LANTIQ_YIELD_MASK_TC2
-#define LANTIQ_YIELD_MASK_TC2       0
-#endif
-
-
-#define LANTIQ_YIELD_TC1                            2
-#define LANTIQ_YIELD_TC2                            3
 
 #endif/*--- #ifndef __ifx_yield_h__ ---*/
 
