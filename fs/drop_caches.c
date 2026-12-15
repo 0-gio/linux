@@ -53,7 +53,7 @@ restart:
 	spin_unlock(&sb_lock);
 }
 
-void drop_slab(void)
+static void drop_slab(void)
 {
 	int nr_objects;
 
@@ -74,61 +74,3 @@ int drop_caches_sysctl_handler(ctl_table *table, int write,
 	}
 	return 0;
 }
-
-
-#include <linux/kthread.h>
-#include <linux/syscalls.h>
-
-/*
- * display in kilobytes.
- */
-#define KB(x) ((x) << (PAGE_SHIFT - 10))
-
-#define MEM_THRESHOLD		20
-
-static int drop_cache_run(void *data)
-{
-	unsigned long threshold_mem = 0;
-	unsigned long freeram = 0;
-	
-	set_current_state(TASK_UNINTERRUPTIBLE);
-	schedule_timeout(HZ * 60);
-
-	threshold_mem = (KB(totalram_pages) * MEM_THRESHOLD) >> 7;
-	
-	while (!kthread_should_stop()) 
-	{
-		freeram = global_page_state(NR_FREE_PAGES);
-
-		if (KB(freeram) < threshold_mem)
-		{
-			sys_sync();
-			drop_pagecache();
-#if 0 /* Wu Zhiqin, 2012-10-31 */
-			drop_slab();
-#endif
-		}
-		
-		set_current_state(TASK_UNINTERRUPTIBLE);
-		schedule_timeout(HZ * 2);
-	}
-	return 0;
-}
-
-
-static int __init drop_cache_init(void)
-{
-	struct task_struct *p;
-	int error = 0;
-
-	p = kthread_run(drop_cache_run, NULL, "dropcache");
-	if (IS_ERR(p))
-	{
-		error = PTR_ERR(p);
-	}
-
-	return error;
-}
-
-module_init(drop_cache_init)
-

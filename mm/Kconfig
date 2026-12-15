@@ -225,12 +225,6 @@ config KSM
 	  until a program has madvised that an area is MADV_MERGEABLE, and
 	  root has set /sys/kernel/mm/ksm/run to 1 (if CONFIG_SYSFS is set).
 
-config KMALLOC_HIGH_ATHEROS
-	bool "Modify KMALLOC_HIGH for Atheros"
-	help
-	  Modify the KMALLOC_HIGH to 18
-
-
 config DEFAULT_MMAP_MIN_ADDR
         int "Low address space to protect from user allocation"
 	depends on MMU

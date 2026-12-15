@@ -94,6 +94,8 @@ void br_stp_disable_port(struct net_bridge_port *p)
 	int wasroot;
 
 	br = p->br;
+	printk(KERN_INFO "%s: port %i(%s) entering %s state\n",
+	       br->dev->name, p->port_no, p->dev->name, "disabled");
 
 	wasroot = br_is_root_bridge(br);
 	br_become_designated_port(p);
@@ -205,51 +207,26 @@ void br_stp_change_bridge_id(struct net_bridge *br, const unsigned char *addr)
 static const unsigned short br_mac_zero_aligned[ETH_ALEN >> 1];
 
 /* called under bridge lock */
-bool br_stp_recalculate_bridge_id(struct net_bridge *br)
+void br_stp_recalculate_bridge_id(struct net_bridge *br)
 {
 	const unsigned char *br_mac_zero =
 			(const unsigned char *)br_mac_zero_aligned;
 	const unsigned char *addr = br_mac_zero;
 	struct net_bridge_port *p;
 
-	/* changed by yangxv, 2012.3 
-	 * assume eth* has the same mac address
-	 */
-	const unsigned char *eth0_addr = br_mac_zero;
-
 	/* user has chosen a value so keep it */
 	if (br->flags & BR_SET_MAC_ADDR)
-		return false;
+		return;
 
 	list_for_each_entry(p, &br->port_list, list) {
-		if (!strncmp(p->dev->name, "eth", strlen("eth"))) /* record eth*'s mac */
-		{
-			eth0_addr = p->dev->dev_addr;
-		}
-		
 		if (addr == br_mac_zero ||
-			memcmp(p->dev->dev_addr, addr, ETH_ALEN) > 0)
-			addr = p->dev->dev_addr;
-	}
-
-	if (eth0_addr != br_mac_zero)	/* if eth* exists, use eth*'s mac */
-		addr = eth0_addr;
-	/* no eth*, use the max one */
-#if 0
-	list_for_each_entry(p, &br->port_list, list) {
-		if (addr == br_mac_zero ||
-			memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
+		    memcmp(p->dev->dev_addr, addr, ETH_ALEN) < 0)
 			addr = p->dev->dev_addr;
 
 	}
-#endif
-	/* end changed */
 
-	if (compare_ether_addr(br->bridge_id.addr, addr) == 0)
-		return false;
-	
-	br_stp_change_bridge_id(br, addr);
-	return true;
+	if (compare_ether_addr(br->bridge_id.addr, addr))
+		br_stp_change_bridge_id(br, addr);
 }
 
 /* called under bridge lock */

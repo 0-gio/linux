@@ -134,10 +134,9 @@ bad_area:
 bad_area_nosemaphore:
 	/* User mode accesses just cause a SIGSEGV */
 	if (user_mode(regs)) {
-        extern void show_registers(struct pt_regs *regs);
 		tsk->thread.cp0_badvaddr = address;
 		tsk->thread.error_code = write;
-#if 1
+#if 0
 		printk("do_page_fault() #2: sending SIGSEGV to %s for "
 		       "invalid %s\n%0*lx (epc == %0*lx, ra == %0*lx)\n",
 		       tsk->comm,
@@ -145,8 +144,6 @@ bad_area_nosemaphore:
 		       field, address,
 		       field, (unsigned long) regs->cp0_epc,
 		       field, (unsigned long) regs->regs[31]);
-        show_registers(regs);
-       	dump_stack();
 #endif
 		info.si_signo = SIGSEGV;
 		info.si_errno = 0;

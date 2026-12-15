@@ -1,1 +1,0 @@
-cmd_net/ipv6/netfilter/ip6t_mh.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/linux_lantiq_vr9IAD/lantiq.bak/UGW-5.4-SW-CD/Software/Sources/UGW-5.4/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o net/ipv6/netfilter/ip6t_mh.ko net/ipv6/netfilter/ip6t_mh.o net/ipv6/netfilter/ip6t_mh.mod.o

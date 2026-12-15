@@ -1,1 +1,0 @@
-cmd_drivers/usb/storage/ums-jumpshot.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/usb/storage/ums-jumpshot.o drivers/usb/storage/jumpshot.o ; scripts/mod/modpost drivers/usb/storage/ums-jumpshot.o

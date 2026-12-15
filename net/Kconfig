@@ -72,59 +72,10 @@ config INET
 
 	  Short answer: say Y.
 
-config IFX_IPQOS
-        tristate "IPQOS support"
-        help
-                Infineon IPQOS support
-
-config LTQ_IPQOS_MARK_SKBPRIO
-	bool "Will derive skb prio from nfmark(0-31) bits 6-9"
-	depends on IFX_IPQOS
-	help
-	Select this to to derive skb priority from nfmark.
-
-	If unsure, say N.
-
-config LTQ_IPQOS_CLASS_ACCELERATION_DISABLE
-	bool "IPQOS Accelration Disable Support"
-	depends on IFX_IPQOS
-	help
-	  Enables Enables check for 13th bit in NF-MARK and disables ppa add hook if this bit is set
-	  if unsure  say N
-
-
-config LTQ_ADDON
-       bool "LTQ Networking enhancements "
-       depends on LTQ && INET
-       help
-         Enables all network related config options and features added by LTQ.
-
-config LTQ_UDP_REDIRECT
-        bool "LTQ Kernel Packet Interface for UDP re-direction"
-        depends on LTQ_ADDON
-        help
-          You can say Y here if you want to use hooks from kernel for
-          UDP re-direction
-
-config LTQ_HANDLE_TORRENTS
-       bool "Restrict low priority torrents"
-       depends on LTQ && INET
-       help
-         This patch is to handle large quantity of low priority sessions like torrents
-         and restrict them to configured max threshold. Beyond this threshold,only
-         high priority sessions are admitted.
-
-config LTQ_ALG_QOS
-        bool "FTP connection tracking support"
-        help
-                FTP ALG support
-
-
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
-source "net/Kconfig.ifx"
 
 endif # if INET
 
@@ -205,17 +156,8 @@ config NETFILTER_ADVANCED
 	  If you say Y here you can select between all the netfilter modules.
 	  If you say N the more unusual ones will not be shown and the
 	  basic ones needed by most people will default to 'M'.
-	
+
 	  If unsure, say Y.
-
-config LTQ_NETFILTER_PROCFS
-       bool"LTQ netfilter procfs configurability"
-       depends on NETFILTER_ADVANCED && LTQ_ADDON && SYSCTL
-       help
-         If chosen, several hooks will be added to procfs for
-         selecting / deselecting netfilter chains at runtime.
-         It is recommended to be always on.
-
 
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
@@ -230,28 +172,6 @@ config BRIDGE_NETFILTER
 	  ebtables.
 
 	  If unsure, say N.
-
-config VLAN_8021Q
-        tristate "802.1Q VLAN Support"
-
-config VLAN_8021Q_UNTAG
-	bool "Will untag ingress vlans of routed traffics"
-	depends on VLAN_8021Q
-	help
-	Select this to accept unknown vlan as well as null vlan.
-
-	If unsure, say N.
-
-config VLAN_8021Q_GVRP
-	bool "GVRP (GARP VLAN Registration Protocol) support"
-	depends on VLAN_8021Q
-	select GARP
-	help
-	Select this to enable GVRP end-system support. GVRP is used for
-	automatic propagation of registered VLANs to switches.
-
-          If unsure, say N.
-
 
 source "net/netfilter/Kconfig"
 source "net/ipv4/netfilter/Kconfig"

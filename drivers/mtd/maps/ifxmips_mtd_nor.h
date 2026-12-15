@@ -1,1 +1,0 @@
-../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/mtd/maps/ifxmips_mtd_nor.h

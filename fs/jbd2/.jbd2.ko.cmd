@@ -1,1 +1,0 @@
-cmd_fs/jbd2/jbd2.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/linux_lantiq_vr9IAD/lantiq.bak/UGW-5.4-SW-CD/Software/Sources/UGW-5.4/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o fs/jbd2/jbd2.ko fs/jbd2/jbd2.o fs/jbd2/jbd2.mod.o

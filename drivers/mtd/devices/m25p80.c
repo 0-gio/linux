@@ -42,7 +42,6 @@
 #define	OPCODE_BE_4K		0x20	/* Erase 4KiB block */
 #define	OPCODE_BE_32K		0x52	/* Erase 32KiB block */
 #define	OPCODE_CHIP_ERASE	0xc7	/* Erase whole flash chip */
-#define	OPCODE_BE_4K_ALT	0xd7	/* Erase 4KiB block */
 #define	OPCODE_SE		0xd8	/* Sector erase (usually 64KiB) */
 #define	OPCODE_RDID		0x9f	/* Read JEDEC ID */
 
@@ -600,7 +599,6 @@ struct flash_info {
 
 	u16		flags;
 #define	SECT_4K		0x01		/* OPCODE_BE_4K works uniformly */
-#define	SECT_4K_ALT	0x02		/* OPCODE_BE_4K_ALT works uniformly */
 };
 
 
@@ -628,20 +626,6 @@ static struct flash_info __devinitdata m25p_data [] = {
 	{ "mx25l12805d", 0xc22018, 0, 64 * 1024, 256, },
 	{ "mx25l12855e", 0xc22618, 0, 64 * 1024, 256, },
 
-	/* EON -- en25xxx */
-	{ "en25f32", 0x1c3116, 0, 64 * 1024,  64, SECT_4K },
-	{ "en25p32", 0x1c2016, 0, 64 * 1024,  64, },
-	{ "en25p64", 0x1c2017, 0, 64 * 1024, 128, },
-
-	/* Numonyx -- xxxs33b */
-	{ "160s33b",  0x898911, 0, 64 * 1024,  32, },
-	{ "320s33b",  0x898912, 0, 64 * 1024,  64, },
-	{ "640s33b",  0x898913, 0, 64 * 1024, 128, },
-
-	/* PMC -- pm25x "blocks" are 32K, sectors are 4K */
-	{ "pm25lv512", 0, 0, 32 * 1024, 2, SECT_4K_ALT },
-	{ "pm25lv010", 0, 0, 32 * 1024, 4, SECT_4K_ALT },
-
 	/* Spansion -- single (large) sector size only, at least
 	 * for the chips listed here (without boot sectors).
 	 */
@@ -654,8 +638,6 @@ static struct flash_info __devinitdata m25p_data [] = {
 	{ "s25sl12801", 0x012018, 0x0301, 64 * 1024, 256, },
 	{ "s25fl129p0", 0x012018, 0x4d00, 256 * 1024, 64, },
 	{ "s25fl129p1", 0x012018, 0x4d01, 64 * 1024, 256, },
-	{ "s25fl016k", 0xef4015, 0, 64 * 1024, 32, SECT_4K },
-	{ "s25fl064k", 0xef4017, 0, 64 * 1024, 128, SECT_4K },
 
 	/* SST -- large erase sizes are "overlays", "sectors" are 4K */
 	{ "sst25vf040b", 0xbf258d, 0, 64 * 1024, 8, SECT_4K, },
@@ -692,9 +674,7 @@ static struct flash_info __devinitdata m25p_data [] = {
 	{ "w25x80", 0xef3014, 0, 64 * 1024, 16, SECT_4K, },
 	{ "w25x16", 0xef3015, 0, 64 * 1024, 32, SECT_4K, },
 	{ "w25x32", 0xef3016, 0, 64 * 1024, 64, SECT_4K, },
-	{ "w25q32", 0xef4016, 0, 64 * 1024, 64, SECT_4K, },
 	{ "w25x64", 0xef3017, 0, 64 * 1024, 128, SECT_4K, },
-	{ "w25q64", 0xef4017, 0, 64 * 1024, 128, SECT_4K, },
 };
 
 static struct flash_info *__devinit jedec_probe(struct spi_device *spi)
@@ -796,12 +776,11 @@ static int __devinit m25p_probe(struct spi_device *spi)
 	dev_set_drvdata(&spi->dev, flash);
 
 	/*
-	 * Atmel and Intel/Numonyx serial flash tend to power up
+	 * Atmel serial flash tend to power up
 	 * with the software protection bits set
 	 */
 
-	if (info->jedec_id >> 16 == 0x1f ||
-	    info->jedec_id >> 16 == 0x89) {
+	if (info->jedec_id >> 16 == 0x1f) {
 		write_enable(flash);
 		write_sr(flash, 0);
 	}
@@ -827,9 +806,6 @@ static int __devinit m25p_probe(struct spi_device *spi)
 	/* prefer "small sector" erase if possible */
 	if (info->flags & SECT_4K) {
 		flash->erase_opcode = OPCODE_BE_4K;
-		flash->mtd.erasesize = 4096;
-	} else if (info->flags & SECT_4K_ALT) {
-		flash->erase_opcode = OPCODE_BE_4K_ALT;
 		flash->mtd.erasesize = 4096;
 	} else {
 		flash->erase_opcode = OPCODE_SE;

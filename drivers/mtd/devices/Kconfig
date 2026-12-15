@@ -307,12 +307,5 @@ config MTD_DOCPROBE_55AA
 	  LinuxBIOS or if you need to recover a DiskOnChip Millennium on which
 	  you have managed to wipe the first block.
 
-config MTD_WAVE400_SPIFLASH
-      bool "Lantiq WAVE400 SPI flash support"
-      depends on MTD
-	  default n
-      help
-        Enable Lantiq WAVE400 SPI flash support
-
 endmenu
 

@@ -1,1 +1,0 @@
-cmd_drivers/net/ifxmips_ppa/ppa_api/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/net/ifxmips_ppa/ppa_api/built-in.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_hook.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppe_drv_wrapper.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_stack_al.o drivers/net/ifxmips_ppa/ppa_api/ifx_ppa_api_tools.o 

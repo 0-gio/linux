@@ -1,1 +1,0 @@
-../../../../../target/linux/ltqcpe/files-2.6.32/include/switch_api/ifxmips_sw_reg.h

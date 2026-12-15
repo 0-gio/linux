@@ -1,1 +1,0 @@
-cmd_drivers/net/ifxmips_ppa/platform/vr9/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/net/ifxmips_ppa/platform/vr9/built-in.o drivers/net/ifxmips_ppa/platform/vr9/a5/built-in.o drivers/net/ifxmips_ppa/platform/vr9/e5/built-in.o drivers/net/ifxmips_ppa/platform/vr9/d5/built-in.o 

@@ -1,1 +1,0 @@
-cmd_fs/mini_fo/mini_fo.o := mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o fs/mini_fo/mini_fo.o fs/mini_fo/meta.o fs/mini_fo/dentry.o fs/mini_fo/file.o fs/mini_fo/inode.o fs/mini_fo/main.o fs/mini_fo/super.o fs/mini_fo/state.o fs/mini_fo/aux.o 

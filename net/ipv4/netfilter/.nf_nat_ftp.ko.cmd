@@ -1,1 +1,0 @@
-cmd_net/ipv4/netfilter/nf_nat_ftp.ko := mips-openwrt-linux-uclibc-ld -r  -m elf32btsmip -T /home/dev/newUI_vr200v/lantiq/build_dir/linux-ltqcpe_AC750/linux-2.6.32.42/scripts/module-common.lds --build-id -o net/ipv4/netfilter/nf_nat_ftp.ko net/ipv4/netfilter/nf_nat_ftp.o net/ipv4/netfilter/nf_nat_ftp.mod.o

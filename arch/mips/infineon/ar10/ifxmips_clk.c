@@ -1,1 +1,0 @@
-../../../../../../../target/linux/ltqcpe/files-2.6.32/arch/mips/infineon/ar10/ifxmips_clk.c

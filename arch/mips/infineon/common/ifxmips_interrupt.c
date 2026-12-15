@@ -1,1 +1,0 @@
-../../../../../../../target/linux/ltqcpe/files-2.6.32/arch/mips/infineon/common/ifxmips_interrupt.c

@@ -1,1 +1,0 @@
-../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ptm/ifxmips_ptm_fw_regs_ar9.h

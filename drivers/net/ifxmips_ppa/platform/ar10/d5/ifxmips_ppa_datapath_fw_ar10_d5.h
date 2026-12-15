@@ -1,1 +1,0 @@
-../../../../../../../../../target/linux/ltqcpe/files-2.6.32/drivers/net/ifxmips_ppa/platform/ar10/d5/ifxmips_ppa_datapath_fw_ar10_d5.h

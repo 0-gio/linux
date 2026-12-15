@@ -1,1 +1,0 @@
-cmd_drivers/net/ifxmips_ppa/portmirror/built-in.o :=  mips-openwrt-linux-uclibc-ld  -m elf32btsmip   -r -o drivers/net/ifxmips_ppa/portmirror/built-in.o drivers/net/ifxmips_ppa/portmirror/ifxmips_portmirror.o 
