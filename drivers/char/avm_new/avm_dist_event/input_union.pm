@@ -223,7 +223,7 @@ $union{wlan_event_data} = {
 ##########################################################################################
 sub input_union_init {
     my $count = 0; 
-    foreach my $i ( keys %union ) {
+    foreach my $i ( sort keys %union ) {
         $count++;
     }
     print STDERR "[avm_event_input_union_init] " . $count . " unions defined\n";

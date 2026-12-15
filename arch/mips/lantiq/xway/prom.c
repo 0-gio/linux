@@ -4,13 +4,13 @@
  *  by the Free Software Foundation.
  *
  *  Copyright (C) 2010 John Crispin <blogic@openwrt.org>
- *  Copyright (C) 2013-2015 Lantiq Beteiligungs-GmbH & Co.KG
+ *  Copyright (C) 2013 Lei Chuanhua <Chuanhua.lei@lantiq.com>
  */
 
 #include <linux/export.h>
 #include <linux/clk.h>
 #include <asm/bootinfo.h>
-#include <asm/time.h>
+#include <linux/time.h>
 
 #include <lantiq_soc.h>
 
@@ -138,7 +138,6 @@ void __init ltq_soc_detect(struct ltq_soc_info *i)
 		i->type = SOC_TYPE_GRX390;
 		i->compatible = COMP_GRX390;
 		break;
-
 	default:
 		unreachable();
 		break;

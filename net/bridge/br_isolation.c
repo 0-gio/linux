@@ -3,7 +3,7 @@
  *
  * vim:set noexpandtab shiftwidth=8 softtabstop=8:
  * 
- * Copyright (c) 2015 AVM GmbH <info@avm.de>
+ * Copyright (c) 2015-2018 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -111,19 +111,19 @@ static int del_if(int ifindex, struct hlist_head *map)
 	return 0;
 }
 
-unsigned int br_isol_hook(void *priv, struct sk_buff *skb,
-			  const struct nf_hook_state *state)
-{
-	struct net_bridge_port *in = br_port_get_rcu(state->in);
-	struct net_bridge_port *out = br_port_get_rcu(state->out);
 
+static unsigned int br_isol_hook(unsigned int hook, struct sk_buff *skb,
+				 const struct net_device *in,
+				 const struct net_device *out,
+				 int (*okfn)(struct sk_buff *))
+{
 	if (!in || !out)
 		return NF_DROP;
 
 	/* Block traffic to/from isolated ports.
 	 * Only traffic between two isolated ports is blocked. Traffic flowing from/to
 	 * non-isolated ports flows normally. See JZ-5555, comment #53. */
-	if (contains_if(in->dev->ifindex, isolated) && contains_if(out->dev->ifindex, isolated))
+	if (contains_if(in->ifindex, isolated) && contains_if(out->ifindex, isolated))
 		return NF_DROP;
 
 	return NF_ACCEPT;
@@ -136,7 +136,7 @@ ssize_t br_isol_show(struct net_bridge_port *p, char *buf)
 	return sprintf(buf, "%d\n", contains_if(p->dev->ifindex, isolated));
 }
 
-/* Call with p->br->lock held  */
+/* called with RTNL (br_sysfs_if.c locks p->br->lock too) */
 int br_isol_store(struct net_bridge_port *p, unsigned long v)
 {
 	int err = 0;
@@ -155,9 +155,28 @@ int br_isol_store(struct net_bridge_port *p, unsigned long v)
 	return err;
 }
 
-/* Call with p->br->lock held  */
+/* called with RTNL */
 void br_isol_remove_port(struct net_bridge_port *p)
 {
 	/* this ensures that no reference to the ifindex is left in the hash tables */
 	br_isol_store(p, 0);
+}
+
+
+static struct nf_hook_ops br_isol_op __read_mostly = {
+	.hook = br_isol_hook,
+	.owner = THIS_MODULE,
+	.pf = NFPROTO_BRIDGE,
+	.hooknum = NF_BR_FORWARD,
+	.priority = NF_BR_PRI_FILTER_BRIDGED,
+};
+
+int __init br_isol_init(void)
+{
+	return nf_register_hook(&br_isol_op);
+}
+
+void br_isol_fini(void)
+{
+	nf_unregister_hook(&br_isol_op);
 }

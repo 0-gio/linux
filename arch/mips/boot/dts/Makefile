@@ -1,40 +1,50 @@
-ifeq ($(CONFIG_OF_AVM_DT),y)
-# AVM product specific
-dtb-$(CONFIG_OF_AVM_DT) += \
-	Fritz_Box_HW190-0.dtb \
-	Fritz_Box_HW194-0.dtb \
-	Fritz_Box_HW200-0.dtb \
-	Fritz_Box_HW201-1.dtb \
-	Fritz_Box_HW201-2.dtb \
-	Fritz_Box_HW205-0.dtb \
-	Fritz_Box_HW206-0.dtb \
-	Fritz_Box_HW206-1.dtb \
-	Fritz_Box_HW206-7.dtb \
-	Fritz_Box_HW214-0.dtb \
-	Fritz_Box_HW215-0.dtb \
-	Fritz_Box_HW216-0.dtb \
-	Fritz_Box_HW222-0.dtb \
-	Fritz_Box_HW238-0.dtb \
-	Fritz_Box_HW219-0.dtb \
-	Fritz_Box_HW240-0.dtb \
-	Fritz_Box_HW241-0.dtb
-else
-dts-dirs	+= brcm
-dts-dirs	+= cavium-octeon
-dts-dirs	+= ingenic
-dts-dirs	+= lantiq
-dts-dirs	+= mti
-dts-dirs	+= netlogic
-dts-dirs	+= qca
-dts-dirs	+= ralink
-dts-dirs	+= xilfpga
+
+ifdef CONFIG_SOC_GRX500
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW221.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW221-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW221-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW234.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW239.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW239-255.dtb
+$(wildcard $(obj)/*.dtb): $(src)/hw221.dtsi
+$(wildcard $(obj)/*.dtb): $(src)/grx_common.dtsi
+$(wildcard $(obj)/*.dtb): $(src)/chip-grx350.dtsi
+$(wildcard $(obj)/*.dtb): $(src)/xrx500_anywan_bc.dtsi
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-3.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-4.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-5.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW225-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226-1.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226-100.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW226-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW234-1.dtb
 endif
+ifdef CONFIG_SOC_GRX500_BOOTCORE
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0221.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0221-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0225.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0225-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0226.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0226-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0234.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0234-255.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0239.dtb
+dtb-$(CONFIG_OF_AVM_DT) += Fritz_Box_HW0239-255.dtb
+endif
+DTC_EXTRA_INCLUDE_PATH += arch/$(SRCARCH)/include
+DTC_EXTRA_INCLUDE_PATH += arch/$(SRCARCH)/include/uapi
+DTC_EXTRA_INCLUDE_PATH += include
+DTC_EXTRA_INCLUDE_PATH += include/uapi
 
-obj-y		:= $(addsuffix /, $(dts-dirs))
+targets += dtbs
+targets += $(dtb-y)
 
-dtstree		:= $(srctree)/$(src)
-dtb-$(CONFIG_OF_ALL_DTBS) := $(patsubst $(dtstree)/%.dts,%.dtb, $(foreach d,$(dts-dirs), $(wildcard $(dtstree)/$(d)/*.dts)))
+# *.dtb used to be generated in the directory above. Clean out the
+# old build results so people don't accidentally use them.
+dtbs: $(addprefix $(obj)/, $(dtb-y))
+	$(Q)rm -f $(obj)/../*.dtb
 
-always		:= $(dtb-y)
-subdir-y	:= $(dts-dirs)
-clean-files	:= *.dtb *.dtb.S
+clean-files := $(obj)/*.dtb

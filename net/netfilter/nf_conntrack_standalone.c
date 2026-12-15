@@ -17,7 +17,6 @@
 #include <linux/percpu.h>
 #include <linux/netdevice.h>
 #include <linux/security.h>
-#include <linux/inet.h>
 #include <net/net_namespace.h>
 #ifdef CONFIG_SYSCTL
 #include <linux/sysctl.h>
@@ -25,6 +24,9 @@
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_core.h>
+#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS
+#include <net/netfilter/nf_conntrack_session_limit.h>
+#endif
 #include <net/netfilter/nf_conntrack_l3proto.h>
 #include <net/netfilter/nf_conntrack_l4proto.h>
 #include <net/netfilter/nf_conntrack_expect.h>
@@ -37,13 +39,12 @@
 MODULE_LICENSE("GPL");
 
 #ifdef CONFIG_NF_CONNTRACK_PROCFS
-void
+int
 print_tuple(struct seq_file *s, const struct nf_conntrack_tuple *tuple,
             const struct nf_conntrack_l3proto *l3proto,
             const struct nf_conntrack_l4proto *l4proto)
 {
-	l3proto->print_tuple(s, tuple);
-	l4proto->print_tuple(s, tuple);
+	return l3proto->print_tuple(s, tuple) || l4proto->print_tuple(s, tuple);
 }
 EXPORT_SYMBOL_GPL(print_tuple);
 
@@ -103,7 +104,7 @@ static void *ct_seq_start(struct seq_file *seq, loff_t *pos)
 {
 	struct ct_iter_state *st = seq->private;
 
-	st->time_now = ktime_get_real_ns();
+	st->time_now = ktime_to_ns(ktime_get_real());
 	rcu_read_lock();
 	return ct_get_idx(seq, *pos);
 }
@@ -121,7 +122,7 @@ static void ct_seq_stop(struct seq_file *s, void *v)
 }
 
 #ifdef CONFIG_NF_CONNTRACK_SECMARK
-static void ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
+static int ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 {
 	int ret;
 	u32 len;
@@ -129,49 +130,22 @@ static void ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 
 	ret = security_secid_to_secctx(ct->secmark, &secctx, &len);
 	if (ret)
-		return;
+		return 0;
 
-	seq_printf(s, "secctx=%s ", secctx);
+	ret = seq_printf(s, "secctx=%s ", secctx);
 
 	security_release_secctx(secctx, len);
+	return ret;
 }
 #else
-static inline void ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
+static inline int ct_show_secctx(struct seq_file *s, const struct nf_conn *ct)
 {
-}
-#endif
-
-#ifdef CONFIG_NF_CONNTRACK_ZONES
-static void ct_show_zone(struct seq_file *s, const struct nf_conn *ct,
-			 int dir)
-{
-	const struct nf_conntrack_zone *zone = nf_ct_zone(ct);
-
-	if (zone->dir != dir)
-		return;
-	switch (zone->dir) {
-	case NF_CT_DEFAULT_ZONE_DIR:
-		seq_printf(s, "zone=%u ", zone->id);
-		break;
-	case NF_CT_ZONE_DIR_ORIG:
-		seq_printf(s, "zone-orig=%u ", zone->id);
-		break;
-	case NF_CT_ZONE_DIR_REPL:
-		seq_printf(s, "zone-reply=%u ", zone->id);
-		break;
-	default:
-		break;
-	}
-}
-#else
-static inline void ct_show_zone(struct seq_file *s, const struct nf_conn *ct,
-				int dir)
-{
+	return 0;
 }
 #endif
 
 #ifdef CONFIG_NF_CONNTRACK_TIMESTAMP
-static void ct_show_delta_time(struct seq_file *s, const struct nf_conn *ct)
+static int ct_show_delta_time(struct seq_file *s, const struct nf_conn *ct)
 {
 	struct ct_iter_state *st = s->private;
 	struct nf_conn_tstamp *tstamp;
@@ -185,15 +159,16 @@ static void ct_show_delta_time(struct seq_file *s, const struct nf_conn *ct)
 		else
 			delta_time = 0;
 
-		seq_printf(s, "delta-time=%llu ",
-			   (unsigned long long)delta_time);
+		return seq_printf(s, "delta-time=%llu ",
+				  (unsigned long long)delta_time);
 	}
-	return;
+	return 0;
 }
 #else
-static inline void
+static inline int
 ct_show_delta_time(struct seq_file *s, const struct nf_conn *ct)
 {
+	return 0;
 }
 #endif
 
@@ -220,54 +195,64 @@ static int ct_seq_show(struct seq_file *s, void *v)
 	NF_CT_ASSERT(l4proto);
 
 	ret = -ENOSPC;
-	seq_printf(s, "%-8s %u %-8s %u %ld ",
-		   l3proto->name, nf_ct_l3num(ct),
-		   l4proto->name, nf_ct_protonum(ct),
-		   timer_pending(&ct->timeout)
-		   ? (long)(ct->timeout.expires - jiffies)/HZ : 0);
+	if (seq_printf(s, "%-8s %u %-8s %u %ld ",
+		       l3proto->name, nf_ct_l3num(ct),
+		       l4proto->name, nf_ct_protonum(ct),
+		       timer_pending(&ct->timeout)
+		       ? (long)(ct->timeout.expires - jiffies)/HZ : 0) != 0)
+		goto release;
 
-	if (l4proto->print_conntrack)
-		l4proto->print_conntrack(s, ct);
+	if (l4proto->print_conntrack && l4proto->print_conntrack(s, ct))
+		goto release;
 
-	print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
-		    l3proto, l4proto);
-
-	ct_show_zone(s, ct, NF_CT_ZONE_DIR_ORIG);
-
-	if (seq_has_overflowed(s))
+	if (print_tuple(s, &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+			l3proto, l4proto))
 		goto release;
 
 	if (seq_print_acct(s, ct, IP_CT_DIR_ORIGINAL))
 		goto release;
 
 	if (!(test_bit(IPS_SEEN_REPLY_BIT, &ct->status)))
-		seq_printf(s, "[UNREPLIED] ");
+		if (seq_printf(s, "[UNREPLIED] "))
+			goto release;
 
-	print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
-		    l3proto, l4proto);
-
-	ct_show_zone(s, ct, NF_CT_ZONE_DIR_REPL);
+	if (print_tuple(s, &ct->tuplehash[IP_CT_DIR_REPLY].tuple,
+			l3proto, l4proto))
+		goto release;
 
 	if (seq_print_acct(s, ct, IP_CT_DIR_REPLY))
 		goto release;
 
 	if (test_bit(IPS_ASSURED_BIT, &ct->status))
-		seq_printf(s, "[ASSURED] ");
-
-	if (seq_has_overflowed(s))
-		goto release;
+		if (seq_printf(s, "[ASSURED] "))
+			goto release;
 
 #if defined(CONFIG_NF_CONNTRACK_MARK)
-	seq_printf(s, "mark=%u ", ct->mark);
+	if (seq_printf(s, "mark=%u ", ct->mark))
+		goto release;
 #endif
 
-	ct_show_secctx(s, ct);
-	ct_show_zone(s, ct, NF_CT_DEFAULT_ZONE_DIR);
-	ct_show_delta_time(s, ct);
+	if (ct_show_secctx(s, ct))
+		goto release;
+#if defined(CONFIG_NF_CONNTRACK_EXTMARK)
+	if (seq_printf(s, "extmark=%u ", ct->extmark))
+		goto release;
+#endif
+#ifdef CONFIG_NF_CONNTRACK_ZONES
+	if (seq_printf(s, "zone=%u ", nf_ct_zone(ct)))
+		goto release;
+#endif
 
-	seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use));
+	if (ct_show_delta_time(s, ct))
+		goto release;
 
-	if (seq_has_overflowed(s))
+#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto &&
+           seq_printf(s, "l7proto=%s ", ct->layer7.app_proto))
+		return -ENOSPC;
+#endif
+
+	if (seq_printf(s, "use=%u\n", atomic_read(&ct->ct_general.use)))
 		goto release;
 
 	ret = 0;
@@ -289,27 +274,9 @@ static int ct_open(struct inode *inode, struct file *file)
 			sizeof(struct ct_iter_state));
 }
 
-struct kill_request {
-	u16 family;
-	union nf_inet_addr addr;
-};
-
-static int kill_matching(struct nf_conn *i, void *data)
+static int kill_all(struct nf_conn *i, void *data)
 {
-	struct kill_request *kr = data;
-	struct nf_conntrack_tuple *t1 = &i->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
-	struct nf_conntrack_tuple *t2 = &i->tuplehash[IP_CT_DIR_REPLY].tuple;
-
-	if (!kr->family)
-		return 1;
-
-	if (t1->src.l3num != kr->family)
-		return 0;
-
-	return (nf_inet_addr_cmp(&kr->addr, &t1->src.u3) ||
-	        nf_inet_addr_cmp(&kr->addr, &t1->dst.u3) ||
-	        nf_inet_addr_cmp(&kr->addr, &t2->src.u3) ||
-	        nf_inet_addr_cmp(&kr->addr, &t2->dst.u3));
+    return 1;
 }
 
 static ssize_t ct_file_write(struct file *file, const char __user *buf,
@@ -317,30 +284,16 @@ static ssize_t ct_file_write(struct file *file, const char __user *buf,
 {
 	struct seq_file *seq = file->private_data;
 	struct net *net = seq_file_net(seq);
-	struct kill_request kr = { };
-	char req[INET6_ADDRSTRLEN] = { };
 
-	if (count == 0)
-		return 0;
+	if (count) {
+		char c;
 
-	if (count >= INET6_ADDRSTRLEN)
-		count = INET6_ADDRSTRLEN - 1;
+		if (get_user(c, buf))
+			return -EFAULT;
 
-	if (copy_from_user(req, buf, count))
-		return -EFAULT;
-
-	if (strnchr(req, count, ':')) {
-		kr.family = AF_INET6;
-		if (!in6_pton(req, count, (void *)&kr.addr, '\n', NULL))
-			return -EINVAL;
-	} else if (strnchr(req, count, '.')) {
-		kr.family = AF_INET;
-		if (!in4_pton(req, count, (void *)&kr.addr, '\n', NULL))
-			return -EINVAL;
+		if (c == 'f')
+			nf_ct_iterate_cleanup(net, kill_all, NULL);
 	}
-
-	nf_ct_iterate_cleanup(net, kill_matching, &kr, 0, 0);
-
 	return count;
 }
 
@@ -491,7 +444,7 @@ static int log_invalid_proto_max = 255;
 
 static struct ctl_table_header *nf_ct_netfilter_header;
 
-static struct ctl_table nf_ct_sysctl_table[] = {
+static ctl_table nf_ct_sysctl_table[] = {
 	{
 		.procname	= "nf_conntrack_max",
 		.data		= &nf_conntrack_max,
@@ -536,12 +489,84 @@ static struct ctl_table nf_ct_sysctl_table[] = {
 		.mode		= 0644,
 		.proc_handler	= proc_dointvec,
 	},
+#ifdef CONFIG_LTQ_HANDLE_CONNTRACK_SESSIONS
+	{
+		.procname       = "nf_conntrack_default_prio_max",
+		.data           = &nf_conntrack_default_prio_max,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_default_prio_thresh",
+		.data           = &nf_conntrack_default_prio_thresh,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_low_prio_max",
+		.data           = &nf_conntrack_low_prio_max,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+	{
+		.procname       = "nf_conntrack_low_prio_thresh",
+		.data           = &nf_conntrack_low_prio_thresh,
+		.maxlen         = sizeof(int),
+		.mode           = 0644,
+		.proc_handler   = proc_dointvec,
+	},
+       {
+                .procname       = "nf_conntrack_low_prio_data_rate",
+                .data           = &nf_conntrack_low_prio_data_rate,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_default_prio_data_rate",
+                .data           = &nf_conntrack_default_prio_data_rate,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_session_limit_enable",
+                .data           = &nf_conntrack_session_limit_enable,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_tcp_initial_offset",
+                .data           = &nf_conntrack_tcp_initial_offset,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+       {
+                .procname       = "nf_conntrack_tcp_steady_offset",
+                .data           = &nf_conntrack_tcp_steady_offset,
+                .maxlen         = sizeof(int),
+                .mode           = 0644,
+                .proc_handler   = proc_dointvec,
+       },
+	   {
+	   			.procname		= "nf_conntrack_sessionmgmt_add_time",
+				.data			= &nf_conntrack_sessionmgmt_add_time,
+	   			.maxlen			= sizeof(int),
+				.mode			= 0644,
+				.proc_handler	= proc_dointvec,
+	   },
+#endif
 	{ }
 };
 
 #define NET_NF_CONNTRACK_MAX 2089
 
-static struct ctl_table nf_ct_netfilter_table[] = {
+static ctl_table nf_ct_netfilter_table[] = {
 	{
 		.procname	= "nf_conntrack_max",
 		.data		= &nf_conntrack_max,

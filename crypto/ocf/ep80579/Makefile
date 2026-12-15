@@ -72,8 +72,10 @@
 ####################Common variables and definitions########################
 
 ifndef ICP_ROOT
+ifdef CONFIG_OCF_EP80579
 $(warning ICP_ROOT is undefined. Please set the path to EP80579 release package directory \
         "-> setenv ICP_ROOT <path>")
+endif
 all fastdep:
 	:
 else

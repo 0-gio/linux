@@ -4,30 +4,13 @@
 
 menu "Character devices"
 
-# AVM(begin)
-source "drivers/char/dect_io/Kconfig"
-source "drivers/char/avm_power/Kconfig"
-source "drivers/char/avm_new/Kconfig"
-source "drivers/char/avm_net_trace/Kconfig"
-source "drivers/char/Piglet_noemif/Kconfig"
-source "drivers/char/ubik2/Kconfig"
-source "drivers/char/tffs/Kconfig"
-# AVM(end)
-
-config AVM_FLASH_UPDATE
-	tristate "FLASH_UPDATE Driver Support (AVM)"
-	default n
-
 source "drivers/tty/Kconfig"
 
-config DEVMEM
-	bool "/dev/mem virtual device support"
-	default y
-	help
-	  Say Y here if you want to support the /dev/mem device.
-	  The /dev/mem device is used to access areas of physical
-	  memory.
-	  When in doubt, say "Y".
+config CPULOAD
+	tristate "LTQ cpuload tool support"
+	default n
+	help                                                           
+ 	   cpuload tool give's you vpe wise loading on the system.	
 
 config DEVKMEM
 	bool "/dev/kmem virtual device support"
@@ -37,6 +20,18 @@ config DEVKMEM
 	  /dev/kmem device is rarely used, but can be used for certain
 	  kind of kernel debugging operations.
 	  When in doubt, say "N".
+
+config STALDRV
+	bool "Stallion multiport serial support"
+	depends on SERIAL_NONSTANDARD
+	help
+	  Stallion cards give you many serial ports.  You would need something
+	  like this to connect more than two modems to your Linux box, for
+	  instance in order to become a dial-in server.  If you say Y here,
+	  you will be asked for your specific card model in the next
+	  questions.  Make sure to read <file:Documentation/serial/stallion.txt>
+	  in this case.  If you have never heard about all this, it's safe to
+	  say N.
 
 config SGI_SNSC
 	bool "SGI Altix system controller communication support"
@@ -62,10 +57,8 @@ config SGI_MBCS
 
 source "drivers/tty/serial/Kconfig"
 
-source "drivers/char/diag/Kconfig"
-
 config TTY_PRINTK
-	tristate "TTY driver to output user messages via printk"
+	bool "TTY driver to output user messages via printk"
 	depends on EXPERT && TTY
 	default n
 	---help---
@@ -433,7 +426,7 @@ config APPLICOM
 
 config SONYPI
 	tristate "Sony Vaio Programmable I/O Control Device support"
-	depends on X86_32 && PCI && INPUT
+	depends on X86 && PCI && INPUT && !64BIT
 	---help---
 	  This driver enables access to the Sony Programmable I/O Control
 	  Device which can be found in many (all ?) Sony Vaio laptops.
@@ -524,7 +517,6 @@ config RAW_DRIVER
 config MAX_RAW_DEVS
 	int "Maximum number of RAW devices to support (1-65536)"
 	depends on RAW_DRIVER
-	range 1 65536
 	default "256"
 	help
 	  The maximum number of RAW devices that are supported.
@@ -548,16 +540,10 @@ config HPET_MMAP
 	  If you say Y here, user applications will be able to mmap
 	  the HPET registers.
 
-config HPET_MMAP_DEFAULT
-	bool "Enable HPET MMAP access by default"
-	default y
-	depends on HPET_MMAP
-	help
 	  In some hardware implementations, the page containing HPET
 	  registers may also contain other things that shouldn't be
-	  exposed to the user.  This option selects the default (if
-	  kernel parameter hpet_mmap is not set) user access to the
-	  registers for applications that require it.
+	  exposed to the user.  If this applies to your hardware,
+	  say N here.
 
 config HANGCHECK_TIMER
 	tristate "Hangcheck timer"
@@ -604,15 +590,24 @@ config DEVPORT
 	depends on ISA || PCI
 	default y
 
+source "drivers/char/tffs/Kconfig"
+
+source "drivers/char/avm_net_trace/Kconfig"
+source "drivers/char/avm_new/Kconfig"
+source "drivers/char/avm_power/Kconfig"
+source "drivers/char/Piglet_noemif/Kconfig"
+source "drivers/char/ubik2/Kconfig"
+source "drivers/char/dect_io/Kconfig"
+
 source "drivers/s390/char/Kconfig"
 
-config RAMOOPS
-	tristate "Log panic/oops to a RAM buffer"
-	depends on HAS_IOMEM
+config MSM_SMD_PKT
+	bool "Enable device interface for some SMD packet ports"
 	default n
+	depends on MSM_SMD
 	help
-	  This enables panic and oops messages to be logged to a circular
-	  buffer in RAM where it can be read back at some later point.
+	  Enables userspace clients to read and write to some packet SMD
+	  ports via device interface for MSM chipset.
 
 config TILE_SROM
 	bool "Character-device access via hypervisor to the Tilera SPI ROM"
@@ -625,16 +620,64 @@ config TILE_SROM
 	  device appear much like a simple EEPROM, and knows
 	  how to partition a single ROM for multiple purposes.
 
-source "drivers/char/xillybus/Kconfig"
+config IFXMIPS_DSL_CPE_MEI
+	bool
+	depends on LTQ_DSL_CPE_MEI_ARX
+	default y
 
-config MSM_SMD_PKT
-	bool "Enable device interface for some SMD packet ports"
+config LTQ_DSL_CPE_MEI_ARX
+	tristate "DSL CPE MEI ARX Low Level Driver"
 	default n
-	depends on MSM_SMD
-	help
-	  Enables userspace clients to read and write to some packet SMD
-	  ports via device interface for MSM chipset.
+	---help---
+      This is the DSL low level driver for ARX platforms.
 
+config DSL_MEI_CPE_DRV
+	bool
+	depends on LTQ_DSL_CPE_MEI_VRX
+	default y
+
+config LTQ_DSL_CPE_MEI_VRX
+	tristate "DSL CPE MEI VRX Low Level Driver"
+	default n
+	---help---
+      This is the DSL low level driver for VRX platforms.
+
+config  LTQ_VOIP_TIMER
+	tristate "VoIP Timer Driver"
+	default m
+	---help---
+		Timer Driver used by ifxsip
+config LTQ_TEMP_SENSOR
+        tristate "Thermal Sensor Driver"
+	depends on SOC_XWAY
+        default n
+        ---help---
+          Turn on this option to enable thermal sensor feature.
+config LTQ_RCU
+        tristate "Lantiq reset control unit"
+        depends on SOC_GRX500 || SOC_GRX500_BOOTCORE
+        default y
+        ---help---
+          Turn on this option to enable reset control unit.
+menu "Lantiq reset control unit configure "
+	depends on LTQ_RCU
+config LTQ_RCU_PROC
+        tristate "Lantiq reset control unit proc file system"
+        default n
+        ---help---
+          Turn on this option to enable proc file system of reset control unit.
+endmenu
+config LTQ_SYSTEM_RESET
+        tristate "Lantiq system reset driver"
+		depends on LTQ_RCU && LTQ_ICC
+        default y
+        ---help---
+          Turn on this option to enable sytem reset driver.
+config LTQ_PMINGI
+        tristate "Performance monitor support"
+		default m
+		depends on SOC_GRX500
+		---help---
+		  Performance monitor of Lantiq NGI
 
 endmenu
-

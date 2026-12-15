@@ -65,7 +65,7 @@ static int get_taskstack_minfree(char *comm, int *pid, struct seq_file *seq __ma
 		stack_free =  stack_not_used(task);
 		if(seq) {
 			seq_printf(seq, "%-16s (%5d) stack depth: %5lu (%5u bytes left)\n", 
-								task->comm, task_pid_nr(task), THREAD_SIZE - stack_free, stack_free);
+					task->comm, task_pid_nr(task), THREAD_SIZE - stack_free, stack_free);
 		}
 		if(stack_free < min_stack_free) {
 			min_task	   = task;

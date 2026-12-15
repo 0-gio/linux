@@ -64,10 +64,10 @@
 #include <linux/blkdev.h>
 #include "../../scsi/sd.h"
 
-/* == 20171129 AVM/VGJ - Include AVM USB Suspend functions == */	
+/* == 20170208 AVM/VGJ - Include AVM USB Suspend functions == */	
 #include "../core/usb.h"
 
-/* 20171012 AVM/VGJ USB KPI */
+/* 20170227 AVM/VGJ USB KPI */ 
 #if defined (CONFIG_AVM_KERNEL)
 
 #define BYTES_PER_GB (1024*1024*1024)
@@ -85,7 +85,7 @@ module_param(bytes_transferred, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(bytes_transferred, "Count of bytes transferred since last GB");
 #endif //(CONFIG_AVM_KERNEL)
 
-#if defined (CONFIG_AVM_USB_PM)
+#if defined (CONFIG_AVM_USB_SUSPEND)
 int max_spinup_ms = 0;
 module_param(max_spinup_ms, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(max_spinup_ms, "Maximum Spin Up time in ms");
@@ -95,28 +95,28 @@ module_param(spinup_error_count, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(spinup_error_count, "Count of failed spinups");
 
 
-/* == 20171005 AVM/VGJ - gets interface and resumes device if it necessary == */
-static int avm_usb_pm_get_storage(struct us_data *us)
+/*== 201701110 AVM/WKR - Inc use counter and resume device if it is suspended ==*/
+static int avm_usb_suspend_get_storage(struct us_data *us)
 {
 	int ret;
 
 	mutex_unlock(&us->dev_mutex);
-	ret = usb_autopm_get_interface(us->pusb_intf);
+	ret = avm_usb_suspend_get(us->pusb_dev);
 	mutex_lock(&us->dev_mutex);
 
 	return ret;
 }
 
-/* == 20171005 AVM/VGJ - puts interface and schedules a suspend if necessary == */
-static void avm_usb_pm_put_storage(struct us_data *us)
+/*== 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
+static void avm_usb_suspend_put_storage(struct us_data *us)
 {
 	mutex_unlock(&us->dev_mutex);
-	usb_autopm_put_interface(us->pusb_intf);
+	avm_usb_suspend_put(us->pusb_dev);
 	mutex_lock(&us->dev_mutex);
 }
 
 /*== 20171120 AVM/VGJ - Calculates spinup time for USB KPIs and optimizes autosuspend_delay ==*/
-static void avm_usb_pm_check_spinup_ms(struct us_data *us)
+static void avm_usb_suspend_check_spinup_ms(struct us_data *us)
 {
 	if (us->resume_start > 0) {
 		unsigned int spinup_ms = jiffies_to_msecs(jiffies-us->resume_start);
@@ -135,24 +135,29 @@ static void avm_usb_pm_check_spinup_ms(struct us_data *us)
 
 			/* == 20171017 AVM/WKR - optimize suspend_delay ==*/
 			if (us->max_spinup_ms > 5000) {
-				avm_usb_pm_min_delay(us->pusb_dev, AVM_USB_PM_SPINDOWN_DELAY);
+				avm_usb_suspend_min_delay(us->pusb_dev, AVM_USB_SUSPEND_SPINDOWN_DELAY);
 			} else if (us->max_spinup_ms < 2000) {
-				avm_usb_pm_max_delay(us->pusb_dev, AVM_USB_PM_FLASH_DELAY);
+				avm_usb_suspend_max_delay(us->pusb_dev, AVM_USB_SUSPEND_FLASH_DELAY);
 			}
 		}
 	}
 }
 
 /* == 20180215 AVM/VGJ Some HDDs are disconnected during spin up == */
-static void avm_usb_pm_check_spinup_error(struct us_data *us)
+static void avm_usb_suspend_check_spinup_error(struct us_data *us)
 {
 	if (us->resume_start > 0) {
 		if (us->pusb_dev->state == USB_STATE_NOTATTACHED) {
 			unsigned int spinup_ms = jiffies_to_msecs(jiffies - us->resume_start);
+
+			/* == 20180405 AVM/VGJ - ignore spin up time of disconnected devices ==*/
+			us->resume_start = 0;
+
 			printk(KERN_ERR "device disconnected on spin up after %d ms\n", spinup_ms);
+
 			if (spinup_ms < 3000) {
 				spinup_error_count++;
-				avm_usb_pm_add_to_blacklist(us->pusb_dev);
+				avm_usb_suspend_add_to_blacklist(us->pusb_dev);
 			}
 		} else {
 			/* == 20180216 AVM/WKR A USB reset after next resume might prevent storage errors == */
@@ -160,7 +165,7 @@ static void avm_usb_pm_check_spinup_error(struct us_data *us)
 		}
 	}
 }
-#endif //(CONFIG_AVM_USB_PM)
+#endif //(CONFIG_AVM_USB_SUSPEND)
 
 /***********************************************************************
  * Data transfer routines
@@ -305,11 +310,8 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 	us->cr->wIndex = cpu_to_le16(index);
 	us->cr->wLength = cpu_to_le16(size);
 
-#ifdef CONFIG_AVM_USB_PM
-	/* == 20170929 AVM/VGJ - get interface and resume device if necessary ==*/
-	if (avm_usb_pm_get_storage(us) < 0) {
-		return -EIO;
-	}
+#if defined (CONFIG_AVM_USB_SUSPEND)
+	WARN_ON(avm_usb_suspend_is_idle(us->pusb_dev));
 #endif
 
 	/* fill and submit the URB */
@@ -317,12 +319,7 @@ int usb_stor_control_msg(struct us_data *us, unsigned int pipe,
 			 (unsigned char*) us->cr, data, size, 
 			 usb_stor_blocking_completion, NULL);
 	status = usb_stor_msg_common(us, timeout);
-
-#ifdef CONFIG_AVM_USB_PM
-	/* == 20170929 AVM/VGJ - put interface so device may be suspended ==*/
-	avm_usb_pm_put_storage(us);
-#endif
-
+	
 	/* return the actual length of the data transferred if no error */
 	if (status == 0)
 		status = us->current_urb->actual_length;
@@ -709,7 +706,7 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	int need_auto_sense;
 	int result;
 
-#ifdef CONFIG_AVM_USB_PM
+#if defined (CONFIG_AVM_USB_SUSPEND)
 	unsigned int stop_unit_idle_ms = 0;
 
 	if(us->pusb_dev->port_is_suspended) {
@@ -718,11 +715,11 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 
 	/* == 20180213 AVM/VGJ - check whether the command is Stop Unit and store idle time ==*/
 	if ((srb->cmnd[0] == START_STOP) && !(srb->cmnd[4] & 0x01)) {
-		stop_unit_idle_ms = avm_usb_pm_get_idle_ms(us->pusb_dev);
+		stop_unit_idle_ms = avm_usb_suspend_get_idle_ms(us->pusb_dev);
 	}
 
-	/* == 20170929 AVM/VGJ - get interface and resume device if necessary ==*/
-	if (avm_usb_pm_get_storage(us) < 0) {
+	/*== 201701110 AVM/WKR - Inc use counter and resume device if it is suspended ==*/
+	if (avm_usb_suspend_get_storage(us) < 0) {
 		return;
 	}
 #endif
@@ -751,9 +748,9 @@ void usb_stor_invoke_transport(struct scsi_cmnd *srb, struct us_data *us)
 	if (result == USB_STOR_TRANSPORT_NO_SENSE) {
 		srb->result = SAM_STAT_CHECK_CONDITION;
 		last_sector_hacks(us, srb);
-#ifdef CONFIG_AVM_USB_PM
-		/* == 20170929 AVM/VGJ - put interface so device may be suspended ==*/
-		avm_usb_pm_put_storage(us);
+#if defined (CONFIG_AVM_USB_SUSPEND)
+		/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
+		avm_usb_suspend_put_storage(us);
 #endif
 		return;
 	}
@@ -885,9 +882,9 @@ Retry_Sense:
 			srb->result = DID_ERROR << 16;
 			if (!(us->fflags & US_FL_SCM_MULT_TARG))
 				goto Handle_Errors;
-#ifdef CONFIG_AVM_USB_PM
-			/* == 20170929 AVM/VGJ - put interface so device may be suspended ==*/
-			avm_usb_pm_put_storage(us);
+#if defined (CONFIG_AVM_USB_SUSPEND)
+			/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
+			avm_usb_suspend_put_storage(us);
 #endif
 			return;
 		}
@@ -994,24 +991,24 @@ Retry_Sense:
 		srb->result = DID_ERROR << 16;
 
 	last_sector_hacks(us, srb);
-#ifdef CONFIG_AVM_USB_PM
+#if defined (CONFIG_AVM_USB_SUSPEND)
 	/* == 20171120 AVM/VGJ - check spin up time ==*/
 	if (!need_auto_sense) {
-		avm_usb_pm_check_spinup_ms(us);
+		avm_usb_suspend_check_spinup_ms(us);
 	}
 
-	/* == 20170929 AVM/VGJ - put interface so device may be suspended ==*/
-	avm_usb_pm_put_storage(us);
+	/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
+	avm_usb_suspend_put_storage(us);
 
 	/* == 20180214 AVM/VGJ - schedule suspend if unit is stopped ==*/
 	if (stop_unit_idle_ms) {
-		unsigned int delay = AVM_USB_PM_MIN_DELAY;
+		unsigned int delay = AVM_USB_SUSPEND_MIN_DELAY;
 		/* == 20180214 AVM/VGJ - ensure 10 min of idle time if stop unit failed ==*/
-		if (need_auto_sense && (stop_unit_idle_ms < AVM_USB_PM_SPINDOWN_DELAY)) {
-			delay = AVM_USB_PM_SPINDOWN_DELAY - stop_unit_idle_ms;
+		if (need_auto_sense && (stop_unit_idle_ms < AVM_USB_SUSPEND_SPINDOWN_DELAY)) {
+			delay = AVM_USB_SUSPEND_SPINDOWN_DELAY - stop_unit_idle_ms;
 			printk(KERN_ERR "stop unit failed, suspending in %u ms\n", delay);
 		}
-		pm_schedule_suspend(&us->pusb_dev->dev, delay);
+		avm_usb_suspend_schedule(us->pusb_dev, delay);
 	}
 #endif
 	return;
@@ -1040,21 +1037,21 @@ Retry_Sense:
 		scsi_unlock(us_to_host(us));
 		us->transport_reset(us);
 	} else {
-/* 20171012 AVM/VGJ Increment reset counter */
+/* 20170227 AVM/VGJ Increment reset counter */ 
 #if defined (CONFIG_AVM_KERNEL)
 		printk(KERN_ERR "USB Storage device reset\n");
 		reset_count++;
 #endif
 	}
-
+	
 	clear_bit(US_FLIDX_RESETTING, &us->dflags);
 	last_sector_hacks(us, srb);
-#ifdef CONFIG_AVM_USB_PM
+#ifdef CONFIG_AVM_USB_SUSPEND
 	/* == 20180215 AVM/VGJ Some HDDs are disconnected during spin up == */
-	avm_usb_pm_check_spinup_error(us);
+	avm_usb_suspend_check_spinup_error(us);
 
-	/* == 20170929 AVM/VGJ - put interface so device may be suspended ==*/
-	avm_usb_pm_put_storage(us);
+	/* == 20171110 AVM/WKR - Dec use counter so device may be suspended ==*/
+	avm_usb_suspend_put_storage(us);
 #endif
 }
 
@@ -1089,15 +1086,10 @@ int usb_stor_CB_transport(struct scsi_cmnd *srb, struct us_data *us)
 
 	/* COMMAND STAGE */
 	/* let's send the command via the control pipe */
-	/*
-	 * Command is sometime (f.e. after scsi_eh_prep_cmnd) on the stack.
-	 * Stack may be vmallocated.  So no DMA for us.  Make a copy.
-	 */
-	memcpy(us->iobuf, srb->cmnd, srb->cmd_len);
 	result = usb_stor_ctrl_transfer(us, us->send_ctrl_pipe,
 				      US_CBI_ADSC, 
 				      USB_TYPE_CLASS | USB_RECIP_INTERFACE, 0, 
-				      us->ifnum, us->iobuf, srb->cmd_len);
+				      us->ifnum, srb->cmnd, srb->cmd_len);
 
 	/* check the return code for the command */
 	usb_stor_dbg(us, "Call to usb_stor_ctrl_transfer() returned %d\n",
@@ -1210,20 +1202,9 @@ int usb_stor_Bulk_max_lun(struct us_data *us)
 	usb_stor_dbg(us, "GetMaxLUN command result is %d, data is %d\n",
 		     result, us->iobuf[0]);
 
-	/*
-	 * If we have a successful request, return the result if valid. The
-	 * CBW LUN field is 4 bits wide, so the value reported by the device
-	 * should fit into that.
-	 */
-	if (result > 0) {
-		if (us->iobuf[0] < 16) {
-			return us->iobuf[0];
-		} else {
-			dev_info(&us->pusb_intf->dev,
-				 "Max LUN %d is not valid, using 0 instead",
-				 us->iobuf[0]);
-		}
-	}
+	/* if we have a successful request, return the result */
+	if (result > 0)
+		return us->iobuf[0];
 
 	/*
 	 * Some devices don't like GetMaxLUN.  They may STALL the control
@@ -1286,7 +1267,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 	 * command phase and the data phase.  Some devices need a little
 	 * more than that, probably because of clock rate inaccuracies. */
 	if (unlikely(us->fflags & US_FL_GO_SLOW))
-		usleep_range(125, 150);
+		udelay(125);
 
 	if (transfer_length) {
 		unsigned int pipe = srb->sc_data_direction == DMA_FROM_DEVICE ? 
@@ -1439,7 +1420,7 @@ int usb_stor_Bulk_transport(struct scsi_cmnd *srb, struct us_data *us)
 				return USB_STOR_TRANSPORT_NO_SENSE;
 			}
 
-/* 20171012 AVM/VGJ Increment bytes transferred counters */
+/* 20170227 AVM/VGJ Increment bytes transferred counters */ 
 #if defined (CONFIG_AVM_KERNEL)
 			bytes_transferred += transfer_length;
 			if(bytes_transferred > BYTES_PER_GB) {

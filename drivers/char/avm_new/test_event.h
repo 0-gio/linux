@@ -37,10 +37,10 @@ struct _event_node_ctrl;
 typedef unsigned int wait_queue_head_t;
 
 struct work_struct {
-    void (*work_queue_cb)(struct work_struct *work);
+	void (*work_queue_cb)(struct work_struct *work);
 };
 struct workqueue_struct {
-    unsigned int dummy;
+	unsigned int dummy;
 };
 #define WQ_MEM_RECLAIM 0
 #define alloc_workqueue(a,b,c)  (void *)1
@@ -52,17 +52,17 @@ struct workqueue_struct {
 #define LINUX_VERSION_CODE  ((2 << 16) + (6 << 8) + 39)
 #define KERNEL_VERSION(a,b,c) (((a) << 16) + ((b) << 8) + (c))
 struct completion {
-    unsigned int dummy;
+	unsigned int dummy;
 };
 struct list_head {
-    unsigned int dummy;
+	unsigned int dummy;
 };
 struct resource {
-    unsigned int dummy;
+	unsigned int dummy;
 };
 
 static struct _dummy_current {
-    char *comm;
+	char *comm;
 } _current;
 static struct _dummy_current *current = &_current;
 

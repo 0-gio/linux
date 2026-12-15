@@ -296,7 +296,7 @@ static int b53_phy_config_init(struct phy_device *phydev)
 
 	ret = b53_switch_register(dev);
 	if (ret) {
-		dev_err(dev->dev, "failed to register switch: %i\n", ret);
+		pr_info("failed to register switch: %i\n", ret);
 		return ret;
 	}
 
@@ -357,7 +357,7 @@ static struct phy_driver b53_phy_driver_id1 = {
 	},
 };
 
-/* BCM53125, BCM53128 */
+/* BCM53125 */
 static struct phy_driver b53_phy_driver_id2 = {
 	.phy_id		= 0x03625c00,
 	.name		= "Broadcom B53 (2)",

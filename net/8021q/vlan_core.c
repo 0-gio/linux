@@ -8,39 +8,138 @@
 #if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
 /* Support for ethernet OAM with VLAN */
 #include <net/ltq_eth_oam_handler.h>
+#endif
 
-struct net_device * (*fp_ltq_eth_oam_dev)(void)=NULL;
-EXPORT_SYMBOL(fp_ltq_eth_oam_dev);
+#ifdef CONFIG_VLAN_8021Q_UNTAG
+#include <linux/rtnetlink.h>
+#include "../bridge/br_private.h"
+void rem_vlan_tag(struct sk_buff *skb)
+{
+	unsigned char *rawp = NULL;
+
+	rcu_read_lock();
+
+	if (skb->pkt_type == PACKET_OTHERHOST) {
+		/* Our lower layer thinks this is not local, let's make sure.
+		 * This allows the bridge to have a different MAC than the underlying
+		 * device, and still route correctly.
+		 */
+		if (compare_ether_addr(eth_hdr(skb)->h_dest, skb->dev->dev_addr)) {
+			skb->pkt_type = PACKET_HOST;
+		}
+	}
+	
+#ifdef VLAN_DEBUG
+	printk("%s: packet_type: %d encap_proto: %x", __func__, skb->pkt_type, skb->protocol);
+#endif
+	rawp = skb->data;
+
+	if (ntohs(skb->protocol) >= ETH_P_802_3_MIN) {
+		rcu_read_unlock();
+		return;
+	}
+	else if (*(unsigned short *)rawp == 0xFFFF) {
+	/*
+	 * This is a magic hack to spot IPX packets. Older Novell breaks
+	 * the protocol design and runs IPX over 802.3 without an 802.2 LLC
+	 * layer. We look for FFFF which isn't a used 802.2 SSAP/DSAP. This
+	 * won't work for fault tolerant netware but does for the rest.
+	 */
+#ifdef VLAN_DEBUG
+	printk("\n To be Handled By Layer ETH_P_802_3 protocol\n");
+#endif
+		skb->protocol = __constant_htons(ETH_P_802_3);
+	}
+	else{
+	 /*
+	 	*	Real 802.2 LLC
+	 	*/
+#ifdef VLAN_DEBUG
+		printk("\n To be Handled By Layer ETH_P_802_2 protocol\n");
+#endif
+		skb->protocol = __constant_htons(ETH_P_802_2);
+	}
+
+	rcu_read_unlock();
+	return;
+}
 #endif
 
 bool vlan_do_receive(struct sk_buff **skbp)
 {
 	struct sk_buff *skb = *skbp;
 	__be16 vlan_proto = skb->vlan_proto;
-	u16 vlan_id = skb_vlan_tag_get_id(skb);
+	u16 vlan_id = vlan_tx_tag_get_id(skb);
 	struct net_device *vlan_dev;
 	struct vlan_pcpu_stats *rx_stats;
+#ifdef CONFIG_VLAN_8021Q_UNTAG
+	bool tag_remove = false;
+#endif
 
 	vlan_dev = vlan_find_dev(skb->dev, vlan_proto, vlan_id);
-	if (!vlan_dev)
-		return false;
+	if (!vlan_dev) {
+#ifdef VLAN_DEBUG
+		printk("%s: ERROR: No net_device for VID: %i on dev: %s [%i]\n",
+				__FUNCTION__, (unsigned int)(vlan_id), skb->dev->name, skb->dev->ifindex);
+#endif
+
+#ifdef CONFIG_VLAN_8021Q_UNTAG
+	tag_remove = true;
+#else
+	return false;
+#endif
+	}
 
 	skb = *skbp = skb_share_check(skb, GFP_ATOMIC);
 	if (unlikely(!skb))
 		return false;
 
+#ifdef CONFIG_VLAN_8021Q_UNTAG
+
+#ifdef CONFIG_NETWORK_EXTMARK
+	{
+		u16 vlan_tci = skb->vlan_tci;
+		u32 vid = vlan_id;
+		u32 vprio = (vlan_tci >> 13);
+
+		SET_DATA_FROM_MARK_OPT(skb->extmark, VLANID_MASK, VLANID_START_BIT_POS, vid);
+		SET_DATA_FROM_MARK_OPT(skb->extmark, VPRIO_MASK, VPRIO_START_BIT_POS, vprio);
+	}
+#endif
+
+	if (tag_remove == true) {
+		/*
+		*	Q-in-Q -Protyping  
+		*	Don't reset vlan_tci if skb->dev is part of bridge port 
+		*/
+		struct net_port_vlans *pv = NULL;
+	
+		if(br_port_exists(skb->dev))
+		{
+			pv  = nbp_get_vlan_info(br_port_get_rcu(skb->dev));
+			if(pv && test_bit( vlan_id, pv->vlan_bitmap)){
+				/*Q-in-Q prototype -> dont reset vlan_tci return false */
+				return false;	
+			}
+		}
+
+		//printk(KERN_INFO"vlan %x dropped from dev=%s\n",vlan_id, skb->dev->name);
+		rem_vlan_tag(skb);
+		skb->vlan_tci = 0;
+		return true;
+	}
+#endif
+
 	skb->dev = vlan_dev;
-	if (unlikely(skb->pkt_type == PACKET_OTHERHOST)) {
+	if (skb->pkt_type == PACKET_OTHERHOST) {
 		/* Our lower layer thinks this is not local, let's make sure.
 		 * This allows the VLAN to have a different MAC than the
 		 * underlying device, and still route correctly. */
-		if (ether_addr_equal_64bits(eth_hdr(skb)->h_dest, vlan_dev->dev_addr))
+		if (ether_addr_equal(eth_hdr(skb)->h_dest, vlan_dev->dev_addr))
 			skb->pkt_type = PACKET_HOST;
 	}
 
-	if (!(vlan_dev_priv(vlan_dev)->flags & VLAN_FLAG_REORDER_HDR) &&
-	    !netif_is_macvlan_port(vlan_dev) &&
-	    !netif_is_bridge_port(vlan_dev)) {
+	if (!(vlan_dev_priv(vlan_dev)->flags & VLAN_FLAG_REORDER_HDR)) {
 		unsigned int offset = skb->data - skb_mac_header(skb);
 
 		/*
@@ -57,7 +156,10 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		skb_reset_mac_len(skb);
 	}
 
-	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
+#ifndef CONFIG_LANTIQ_IPQOS
+ 	skb->priority = vlan_get_ingress_priority(vlan_dev, skb->vlan_tci);
+#endif
+	/* should below line be moved inside the above macro check ? */
 	skb->vlan_tci = 0;
 
 	rx_stats = this_cpu_ptr(vlan_dev_priv(vlan_dev)->vlan_pcpu_stats);
@@ -69,56 +171,19 @@ bool vlan_do_receive(struct sk_buff **skbp)
 		rx_stats->rx_multicast++;
 	u64_stats_update_end(&rx_stats->syncp);
 
-#if IS_ENABLED(CONFIG_LTQ_ETH_OAM)
-	if (skb->protocol == ETH_P_CFM && fp_ltq_eth_oam_dev != NULL)
-		skb->dev = fp_ltq_eth_oam_dev();
-#endif
+#if defined(CONFIG_LTQ_ETH_OAM) || defined(CONFIG_LTQ_ETH_OAM_MODULE)
+	if (skb->protocol == 0x8902) {
+		 if(fp_ltq_eth_oam_dev != NULL) {
+			 skb->dev = fp_ltq_eth_oam_dev();
+		 }
+	}
+#endif 
 
 	return true;
 }
 
-/* Update the VLAN device with statistics from network offload engines */
-void __vlan_dev_update_accel_stats(struct net_device *dev,
-				   struct rtnl_link_stats64 *nlstats)
-{
-	struct vlan_pcpu_stats *stats;
-
-	if (!is_vlan_dev(dev))
-		return;
-
-	stats = per_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats, 0);
-
-	u64_stats_update_begin(&stats->syncp);
-	stats->rx_packets += nlstats->rx_packets;
-	stats->rx_bytes += nlstats->rx_bytes;
-	stats->tx_packets += nlstats->tx_packets;
-	stats->tx_bytes += nlstats->tx_bytes;
-	u64_stats_update_end(&stats->syncp);
-}
-EXPORT_SYMBOL(__vlan_dev_update_accel_stats);
-
-/* Lookup the 802.1p egress_map table and return the 802.1p value */
-u16 vlan_dev_get_egress_prio(struct net_device *dev, u32 skb_prio)
-{
-	struct vlan_priority_tci_mapping *mp;
-
-	mp = vlan_dev_priv(dev)->egress_priority_map[(skb_prio & 0xf)];
-	while (mp) {
-		if (mp->priority == skb_prio) {
-			/* This should already be shifted
-			 * to mask correctly with the
-			 * VLAN's TCI
-			 */
-			return mp->vlan_qos;
-		}
-		mp = mp->next;
-	}
-	return 0;
-}
-EXPORT_SYMBOL(vlan_dev_get_egress_prio);
-
 /* Must be invoked with rcu_read_lock. */
-struct net_device *__vlan_find_dev_deep_rcu(struct net_device *dev,
+struct net_device *__vlan_find_dev_deep(struct net_device *dev,
 					__be16 vlan_proto, u16 vlan_id)
 {
 	struct vlan_info *vlan_info = rcu_dereference(dev->vlan_info);
@@ -136,30 +201,19 @@ struct net_device *__vlan_find_dev_deep_rcu(struct net_device *dev,
 
 		upper_dev = netdev_master_upper_dev_get_rcu(dev);
 		if (upper_dev)
-			return __vlan_find_dev_deep_rcu(upper_dev,
+			return __vlan_find_dev_deep(upper_dev,
 						    vlan_proto, vlan_id);
 	}
 
 	return NULL;
 }
-EXPORT_SYMBOL(__vlan_find_dev_deep_rcu);
+EXPORT_SYMBOL(__vlan_find_dev_deep);
 
 struct net_device *vlan_dev_real_dev(const struct net_device *dev)
 {
-	struct net_device *ret = vlan_dev_priv(dev)->real_dev;
-
-	while (is_vlan_dev(ret))
-		ret = vlan_dev_priv(ret)->real_dev;
-
-	return ret;
-}
-EXPORT_SYMBOL(vlan_dev_real_dev);
-
-struct net_device *vlan_dev_next_dev(const struct net_device *dev)
-{
 	return vlan_dev_priv(dev)->real_dev;
 }
-EXPORT_SYMBOL(vlan_dev_next_dev);
+EXPORT_SYMBOL(vlan_dev_real_dev);
 
 u16 vlan_dev_vlan_id(const struct net_device *dev)
 {
@@ -167,11 +221,58 @@ u16 vlan_dev_vlan_id(const struct net_device *dev)
 }
 EXPORT_SYMBOL(vlan_dev_vlan_id);
 
-__be16 vlan_dev_vlan_proto(const struct net_device *dev)
+static struct sk_buff *vlan_reorder_header(struct sk_buff *skb)
 {
-	return vlan_dev_priv(dev)->vlan_proto;
+	if (skb_cow(skb, skb_headroom(skb)) < 0) {
+		kfree_skb(skb);
+		return NULL;
+	}
+
+	memmove(skb->data - ETH_HLEN, skb->data - VLAN_ETH_HLEN, 2 * ETH_ALEN);
+	skb->mac_header += VLAN_HLEN;
+	return skb;
 }
-EXPORT_SYMBOL(vlan_dev_vlan_proto);
+
+struct sk_buff *vlan_untag(struct sk_buff *skb)
+{
+	struct vlan_hdr *vhdr;
+	u16 vlan_tci;
+
+	if (unlikely(vlan_tx_tag_present(skb))) {
+		/* vlan_tci is already set-up so leave this for another time */
+		return skb;
+	}
+
+	skb = skb_share_check(skb, GFP_ATOMIC);
+	if (unlikely(!skb))
+		goto err_free;
+
+	if (unlikely(!pskb_may_pull(skb, VLAN_HLEN)))
+		goto err_free;
+
+	vhdr = (struct vlan_hdr *) skb->data;
+	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+	__vlan_hwaccel_put_tag(skb, skb->protocol, vlan_tci);
+
+	skb_pull_rcsum(skb, VLAN_HLEN);
+	vlan_set_encap_proto(skb, vhdr);
+
+	skb = vlan_reorder_header(skb);
+	if (unlikely(!skb))
+		goto err_free;
+
+	skb_reset_network_header(skb);
+	skb_reset_transport_header(skb);
+	skb_reset_mac_len(skb);
+
+	return skb;
+
+err_free:
+	kfree_skb(skb);
+	return NULL;
+}
+EXPORT_SYMBOL(vlan_untag);
+
 
 /*
  * vlan info and vid list
@@ -267,10 +368,7 @@ static int __vlan_vid_add(struct vlan_info *vlan_info, __be16 proto, u16 vid,
 		return -ENOMEM;
 
 	if (vlan_hw_filter_capable(dev, vid_info)) {
-		if (netif_device_present(dev))
-			err = ops->ndo_vlan_rx_add_vid(dev, proto, vid);
-		else
-			err = -ENODEV;
+		err =  ops->ndo_vlan_rx_add_vid(dev, proto, vid);
 		if (err) {
 			kfree(vid_info);
 			return err;
@@ -328,10 +426,7 @@ static void __vlan_vid_del(struct vlan_info *vlan_info,
 	int err;
 
 	if (vlan_hw_filter_capable(dev, vid_info)) {
-		if (netif_device_present(dev))
-			err = ops->ndo_vlan_rx_kill_vid(dev, proto, vid);
-		else
-			err = -ENODEV;
+		err = ops->ndo_vlan_rx_kill_vid(dev, proto, vid);
 		if (err) {
 			pr_warn("failed to kill vid %04x/%d for device %s\n",
 				proto, vid, dev->name);

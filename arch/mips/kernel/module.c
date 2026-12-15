@@ -23,7 +23,6 @@
 #include <linux/moduleloader.h>
 #include <linux/elf.h>
 #include <linux/mm.h>
-#include <linux/numa.h>
 #include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/fs.h>
@@ -47,6 +46,11 @@ struct mips_hi16 {
 
 static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
+
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+extern unsigned int wlan_flag;
+extern void *wlan_pgaddr;
+#endif
 
 /*
  * Get the potential max trampolines size required of the init and
@@ -123,55 +127,35 @@ get_plt_size(const Elf_Ehdr *hdr, const Elf_Shdr *sechdrs,
 }
 
 #ifndef MODULE_START
-#if !defined(CONFIG_AVM_ENHANCED)
-static void *alloc_phys(unsigned long size)
-{
-	unsigned order;
-	struct page *page;
-	struct page *p;
-
-	size = PAGE_ALIGN(size);
-	order = get_order(size);
-
-	page = alloc_pages(GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN |
-			__GFP_THISNODE, order);
-	if (!page)
-		return NULL;
-
-	split_page(page, order);
-
-	/* mark all pages except for the last one */
-	for (p = page; p + 1 < page + (size >> PAGE_SHIFT); ++p)
-		set_bit(PG_owner_priv_1, &p->flags);
-
-	for (p = page + (size >> PAGE_SHIFT); p < page + (1 << order); ++p)
-		__free_page(p);
-
-	return page_address(page);
+static void *alloc_phys(unsigned long size) {
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+	if (wlan_flag == 1) {
+		wlan_flag = 0;
+		return wlan_pgaddr;
+	}
+#endif
+    /*--- printk(KERN_ERR"%s(%lu)\n", __func__, size); ---*/
+	return alloc_pages_exact(size, GFP_KERNEL |  __GFP_NORETRY | __GFP_NOWARN | __GFP_THISNODE);
 }
-#endif /* --- #if !defined(CONFIG_AVM_ENHANCED) --- */
 #endif
 
-#if !defined(CONFIG_AVM_ENHANCED)
-static void free_phys(void *ptr)
-{
-	struct page *page;
-	bool free;
-
-	page = virt_to_page(ptr);
-	do {
-		free = test_and_clear_bit(PG_owner_priv_1, &page->flags);
-		__free_page(page);
-		page++;
-	} while (free);
+static void free_phys(void *ptr, unsigned long size) {
+    if(!ptr) {
+        return;
+    }
+    /*--- printk(KERN_ERR"%s(%p %lu)\n", __func__, ptr, size); ---*/
+    free_pages_exact(ptr, size);
 }
 
-
+#if defined(CONFIG_AVM_ENHANCED)
+static void *lmodule_alloc(unsigned long size)
+#else /* defined(CONFIG_AVM_ENHANCED)  */
 void *module_alloc(unsigned long size)
+#endif /* defined(CONFIG_AVM_ENHANCED)  */
 {
 #ifdef MODULE_START
 	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
-				GFP_KERNEL, PAGE_KERNEL, 0, NUMA_NO_NODE,
+				GFP_KERNEL, PAGE_KERNEL, -1,
 				__builtin_return_address(0));
 #else
 	void *ptr;
@@ -189,10 +173,12 @@ void *module_alloc(unsigned long size)
 
 	return ptr;
 #endif
-#else /*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
+}
+
+#if defined(CONFIG_AVM_ENHANCED) 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type __attribute__ ((unused))) {
+void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type) {
     void *ptr;
     switch(type) {
         case module_alloc_type_init:
@@ -201,72 +187,82 @@ void *module_alloc(unsigned long size, char *name, enum _module_alloc_type_ type
         case module_alloc_type_core:
             ptr = (void *)module_alloc_size_list_alloc(size, name, type);
             if(ptr == NULL)
-                ptr = vmalloc_exec(size);
+                ptr = lmodule_alloc(size);
             break;
         default:
         case module_alloc_type_page:
-            ptr = vmalloc_exec(size);
+            ptr = lmodule_alloc(size);
             break;
     }
     /*--- do_memory_check(); ---*/
     return ptr;
 }
+#endif /* defined(CONFIG_AVM_ENHANCED)  */
 
 /* Free memory returned from module_alloc */
-void module_memfree(void *module_region) {
-    if(is_kernel_module_addr((unsigned long)module_region)) {
-        if (module_alloc_size_list_free((unsigned long)module_region) != 0) {
-            pr_warn("Module list allocation was not freed. (allocation = %p)", module_region);
-            WARN_ON(1);
-        }
-        return;
-    }
-    if((((unsigned long)module_region) & 0xE0000000) == 0xC0000000) {
-        vfree(module_region);
-        return;
-    }
-    return;
-}
-#endif/*--- #else  ---*//*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
-
-static inline bool is_phys_addr(void *ptr)
+void module_free(struct module *mod, void *module_region)
 {
-#ifdef CONFIG_64BIT
-	return (KSEGX((unsigned long)ptr) == CKSEG0);
+#if defined(CONFIG_AVM_ENHANCED)
+    if(module_alloc_size_list_free((unsigned long)module_region) == 0) {
+        /*--- reserved module_unmapped_map used - now 'freed' fo re-use bei new module_alloc() ---*/
+        return;
+    }
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	if (!is_vmalloc_or_module_addr(module_region)) {
+		if (mod->module_init == module_region)
+			free_phys(module_region, mod->init_size);
+#ifdef CONFIG_STATIC_WLAN_MEMORY
+		else if (mod->module_core == module_region) {
+			if (strcmp(mod->name, "mtlk")){
+				free_phys(module_region, mod->core_size);
+			}
+		}
 #else
-	return (KSEGX(ptr) == KSEG0);
+		else if (mod->module_core == module_region) 
+            free_phys(module_region, mod->core_size);
 #endif
-}
-
-#if !defined(CONFIG_AVM_ENHANCED)
-/* Free memory returned from module_alloc */
-void module_memfree(void *module_region)
-{
-	if (is_phys_addr(module_region))
-		free_phys(module_region);
-	else
+		else
+			BUG();
+	} else {
 		vfree(module_region);
+	}
 }
-#endif /*--- if !defined(CONFIG_AVM_ENHANCED) ---*/
 
-#if !defined(CONFIG_AVM_ENHANCED)
-static void *__module_alloc(int size, bool phys)
-{
+struct _page_module_header {
+    unsigned long size;
+};
+
+static void *__module_alloc(int size, bool phys) {
 	void *ptr;
-
-	if (phys)
-		ptr = kmalloc(size, GFP_KERNEL);
-	else
+	if (phys) {
+		struct _page_module_header *pmh;
+        size += PAGE_SIZE;
+		pmh   = alloc_pages_exact(size, GFP_KERNEL);
+        if(pmh) {
+            pmh->size = size;
+            ptr       = (void *)((unsigned long)pmh + PAGE_SIZE);
+            /*--- printk(KERN_ERR"%s(%u phys=%x) %p\n", __func__, size, phys, ptr); ---*/
+        } else {
+            ptr = NULL;
+        }
+    } else {
 		ptr = vmalloc(size);
+    }
 	return ptr;
 }
 
 static void __module_free(void *ptr)
 {
-	if (is_phys_addr(ptr))
-		kfree(ptr);
-	else
+    if(!ptr) {
+        return;
+    }
+	if (!is_vmalloc_or_module_addr(ptr)) {
+        struct _page_module_header *pmh = (struct _page_module_header *)((unsigned long)ptr - PAGE_SIZE);
+        free_pages_exact(pmh, pmh->size);
+        /*--- printk(KERN_ERR"%s(%p) %lu\n", __func__, ptr, pmh->size); ---*/
+	 } else {
 		vfree(ptr);
+     }
 }
 
 int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
@@ -307,44 +303,6 @@ int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
 
 	return 0;
 }
-#else
-int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
-			      char *secstrings, struct module *mod)
-{
-	unsigned int symindex = 0;
-	unsigned int core_size, init_size;
-	int i;
-
-	mod->arch.phys_plt_offset = 0;
-	mod->arch.virt_plt_offset = 0;
-	mod->arch.phys_plt_tbl = NULL;
-	mod->arch.virt_plt_tbl = NULL;
-
-	if (IS_ENABLED(CONFIG_64BIT))
-		return 0;
-
-	for (i = 1; i < hdr->e_shnum; i++)
-		if (sechdrs[i].sh_type == SHT_SYMTAB)
-			symindex = i;
-
-	core_size = get_plt_size(hdr, sechdrs, secstrings, symindex, false);
-	init_size = get_plt_size(hdr, sechdrs, secstrings, symindex, true);
-
-	if ((core_size + init_size) == 0)
-		return 0;
-
-    /* no physical mapping is used, therefore phys_plt_tbl does not need to be
-     * allocated */
-
-	mod->arch.virt_plt_tbl = module_alloc(core_size + init_size, mod->name, module_alloc_type_init);
-	if (!mod->arch.virt_plt_tbl) {
-		mod->arch.phys_plt_tbl = NULL;
-		return -ENOMEM;
-	}
-
-	return 0;
-}
-#endif
 
 int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 {
@@ -360,8 +318,7 @@ static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
         set_unaligned_dword(location, tmp + v);
     } else 
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-	*location += v;
-
+        *location += v;
 	return 0;
 }
 
@@ -385,18 +342,13 @@ static Elf_Addr add_plt_entry_to(unsigned *plt_offset,
 
 static Elf_Addr add_plt_entry(struct module *me, void *location, Elf_Addr v)
 {
-	if (is_phys_addr(location)) {
-#if !defined(CONFIG_AVM_ENHANCED)
+	if (!is_vmalloc_or_module_addr(location))
 		return add_plt_entry_to(&me->arch.phys_plt_offset,
 				me->arch.phys_plt_tbl, v);
-#else
-        printk(KERN_ERR "physcial relocation is not supported.");
-        BUG_ON(1);
-        return 0;
-#endif
-    } else
+	else
 		return add_plt_entry_to(&me->arch.virt_plt_offset,
 				me->arch.virt_plt_tbl, v);
+
 }
 
 static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
@@ -628,7 +580,6 @@ int module_finalize(const Elf_Ehdr *hdr,
 		spin_unlock_irq(&dbe_lock);
 	}
 
-#if !defined(CONFIG_AVM_ENHANCED)
 	/* Get rid of the fixup trampoline if we're running the module
 	 * from physically mapped address space */
 	if (me->arch.phys_plt_offset == 0) {
@@ -639,19 +590,12 @@ int module_finalize(const Elf_Ehdr *hdr,
 		__module_free(me->arch.virt_plt_tbl);
 		me->arch.virt_plt_tbl = NULL;
 	}
-#else
-    if (me->arch.virt_plt_offset == 0) {
-        module_memfree(me->arch.virt_plt_tbl);
-		me->arch.virt_plt_tbl = NULL;
-    }
-#endif
 
 	return 0;
 }
 
-void module_arch_freeing_init(struct module *mod)
+void module_arch_cleanup(struct module *mod)
 {
-#if !defined(CONFIG_AVM_ENHANCED)
 	if (mod->arch.phys_plt_tbl) {
 		__module_free(mod->arch.phys_plt_tbl);
 		mod->arch.phys_plt_tbl = NULL;
@@ -660,16 +604,7 @@ void module_arch_freeing_init(struct module *mod)
 		__module_free(mod->arch.virt_plt_tbl);
 		mod->arch.virt_plt_tbl = NULL;
 	}
-#else
-	if (mod->arch.virt_plt_tbl) {
-		module_memfree(mod->arch.virt_plt_tbl);
-		mod->arch.virt_plt_tbl = NULL;
-	}
-#endif
-}
 
-void module_arch_cleanup(struct module *mod)
-{
 	spin_lock_irq(&dbe_lock);
 	list_del(&mod->arch.dbe_list);
 	spin_unlock_irq(&dbe_lock);

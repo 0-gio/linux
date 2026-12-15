@@ -890,16 +890,19 @@ pa_l2tp_session_search_by_peer(__be32 peer_session_id)
 }
 
 
-#ifdef CONFIG_L2TP
 static struct l2tp_session *
 pa_l2tp_session_get_local(__be32 session_id)
 {
+#ifdef CONFIG_L2TP
    if (in_irq())
       return NULL;
 
    return l2tp_session_find(&init_net, NULL, ntohl(session_id));
-}
+#else
+   /* pass through of l2tp traffic is still possible */
+   return NULL;
 #endif
+}
 
 static struct avm_pa_l2tp *
 pa_l2tp_session_alloc(__be32 session_id)
@@ -4115,10 +4118,11 @@ static void pa_session_prioack_check(struct avm_pa_session *session)
          egress->output.priority = egress->output.tack_priority;
          switched_to_tack = 1;
       } else {
+         session->no_hw = 0; /* revert sch_tack decision */
          egress->output.priority = egress->output.orig_priority;
       }
 
-      if (ctx->hardware_pa.add_session && !ctx->hw_ppa_disabled) {
+      if (ctx->hardware_pa.add_session && !ctx->hw_ppa_disabled && !session->no_hw) {
          if ((*ctx->hardware_pa.add_session)(session) == AVM_PA_TX_SESSION_ADDED)
             session->in_hw = 1;
       }
@@ -4358,11 +4362,11 @@ static void
 pa_tick_session_gc_nolock(int force)
 {
    struct avm_pa_global *ctx = &pa_glob;
-   struct avm_pa_data *pd __maybe_unused = &pa_data;
+   struct avm_pa_data *pd = &pa_data;
    struct avm_pa_session *session, *next;
    struct avm_pa_session_list *list;
-   struct avm_pa_l2tp *l2tp __maybe_unused;
-   int i __maybe_unused;
+   struct avm_pa_l2tp *l2tp;
+   int i;
 
    if (force) {
       list = &ctx->sess_list[AVM_PA_LIST_ACTIVE];
@@ -4392,7 +4396,6 @@ pa_tick_session_gc_nolock(int force)
       }
    }
 
-#ifdef CONFIG_L2TP
    for (i = 0; i < ARRAY_SIZE(pd->l2tp_cache); i++) {
       l2tp = &pd->l2tp_cache[i];
       /* We only clear the cache entry for now.
@@ -4400,7 +4403,6 @@ pa_tick_session_gc_nolock(int force)
       if (pa_l2tp_session_get_local(l2tp->session_id) == NULL)
          l2tp->session_id = 0;
    }
-#endif
 }
 
 
@@ -5260,6 +5262,17 @@ void avm_pa_mark_shaped(PKT *pkt)
 }
 EXPORT_SYMBOL(avm_pa_mark_shaped);
 
+void avm_pa_mark_no_hw(PKT *pkt)
+{
+   AVM_PKT_INFO(pkt)->no_hw = 1;
+#if AVM_PA_TRACE
+   if (pa_glob.dbgtrace)
+      pa_printk(KERN_DEBUG, "avm_pa: %lu - no_hw)\n",
+                            pkt_uniq_id(pkt));
+#endif
+}
+EXPORT_SYMBOL(avm_pa_mark_no_hw);
+
 void avm_pa_use_protocol_specific_session(PKT *pkt)
 {
    AVM_PKT_INFO(pkt)->use_protocol_specific = 1;
@@ -5527,6 +5540,7 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       session->ingress_vpid_handle = info->ingress_vpid_handle;
       session->ingress_priority = pa_get_ingress_priority_from_pkt_mark(pkt->mark);
       session->routed = info->routed ? 1 : 0;
+      session->no_hw = info->no_hw ? 1 : 0;
       session->bsession = 0;
       egress = avm_pa_first_egress(session);
       egress->pid_handle = pa_pid_get(pid_handle);
@@ -5699,7 +5713,8 @@ static inline int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
        */
       hw_ok =  !session->prioack_check         // b
             &&  ctx->hardware_pa.add_session   // c
-            && !ctx->hw_ppa_disabled;          // d
+            && !ctx->hw_ppa_disabled           // d
+            && !session->no_hw;
 #ifdef CONFIG_VR9
       if (sk) hw_ok = 0;                       // a
 #endif
@@ -6286,7 +6301,6 @@ void avm_pa_dev_unregister(struct avm_pa_dev_info *devinfo)
    }
 }
 EXPORT_SYMBOL(avm_pa_dev_unregister);
-
 
 /* ------------------------------------------------------------------------ */
 /* -------- pid extra functions ------------------------------------------- */

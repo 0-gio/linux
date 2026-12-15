@@ -1,5 +1,6 @@
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
+#include <linux/io.h>
 extern struct resource avm_mtd_ram_resource[];
 static int __init prepare_ram_resource(char *p)
 {
@@ -35,6 +36,14 @@ static int __init prepare_ram_resource(char *p)
 
 	if(start >= end) {
 		goto err_out;
+	}
+
+	// Workaround: mtdram1 is not specified as physical address as it should
+	// Future bootloader revisions may fix this bug. This code works for
+	// both versions (logical or physical addresses).
+	if (start >= PAGE_OFFSET) {
+		start = virt_to_phys((const void *)start);
+		end = virt_to_phys((const void *)end);
 	}
 
 	avm_mtd_ram_resource[0].start = start;

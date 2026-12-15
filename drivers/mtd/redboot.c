@@ -76,18 +76,12 @@ static int parse_redboot_partitions(struct mtd_info *master,
 	static char nullstring[] = "unallocated";
 #endif
 
-	buf = vmalloc(master->erasesize);
-	if (!buf)
-		return -ENOMEM;
-
- restart:
 	if ( directory < 0 ) {
 		offset = master->size + directory * master->erasesize;
 		while (mtd_block_isbad(master, offset)) {
 			if (!offset) {
 			nogood:
 				printk(KERN_NOTICE "Failed to find a non-bad block to check for RedBoot partition table\n");
-				vfree(buf);
 				return -EIO;
 			}
 			offset -= master->erasesize;
@@ -100,6 +94,10 @@ static int parse_redboot_partitions(struct mtd_info *master,
 				goto nogood;
 		}
 	}
+	buf = vmalloc(master->erasesize);
+
+	if (!buf)
+		return -ENOMEM;
 
 	printk(KERN_NOTICE "Searching for RedBoot partition table in %s at offset 0x%lx\n",
 	       master->name, offset);
@@ -172,11 +170,6 @@ static int parse_redboot_partitions(struct mtd_info *master,
 	}
 	if (i == numslots) {
 		/* Didn't find it */
-		if (offset + master->erasesize < master->size) {
-			/* not at the end of the flash yet, maybe next block :) */
-			directory++;
-			goto restart;
-		}
 		printk(KERN_NOTICE "No RedBoot partition table detected in %s\n",
 		       master->name);
 		ret = 0;
@@ -314,8 +307,7 @@ MODULE_ALIAS("RedBoot");
 
 static int __init redboot_parser_init(void)
 {
-	register_mtd_parser(&redboot_parser);
-	return 0;
+	return register_mtd_parser(&redboot_parser);
 }
 
 static void __exit redboot_parser_exit(void)

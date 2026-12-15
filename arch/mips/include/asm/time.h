@@ -18,6 +18,7 @@
 #include <linux/spinlock.h>
 #include <linux/clockchips.h>
 #include <linux/clocksource.h>
+#include <asm/gic.h>
 
 extern spinlock_t rtc_lock;
 
@@ -47,16 +48,26 @@ extern unsigned int mips_hpt_frequency;
  */
 extern int (*perf_irq)(void);
 extern int __weak get_c0_perfcount_int(void);
-
 /*
  * Initialize the calling CPU's compare interrupt as clockevent device
  */
-extern unsigned int get_c0_compare_int(void);
+extern unsigned int __weak get_c0_compare_int(void);
 extern int r4k_clockevent_init(void);
+extern int smtc_clockevent_init(void);
+extern int gic_clockevent_init(void);
+#ifdef CONFIG_CEVT_GPTC
+extern int gptc_module_init(void);
+extern int gptc_clockevent_init(void);
+extern int gptc_clocksource_init(void);
+#endif
 
 static inline int mips_clockevent_init(void)
 {
-#ifdef CONFIG_CEVT_R4K
+#ifdef CONFIG_MIPS_MT_SMTC
+	return smtc_clockevent_init();
+#elif defined(CONFIG_CEVT_GIC)
+	return (gic_clockevent_init() | r4k_clockevent_init());
+#elif defined(CONFIG_CEVT_R4K)
 	return r4k_clockevent_init();
 #else
 	return -ENXIO;
