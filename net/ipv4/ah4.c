@@ -15,10 +15,6 @@
 #include <net/icmp.h>
 #include <net/protocol.h>
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-#include <linux/blog.h>
-#endif
-
 struct ah_skb_cb {
 	struct xfrm_skb_cb xfrm;
 	void *tmp;
@@ -111,7 +107,7 @@ static int ip_clear_mutable_options(const struct iphdr *iph, __be32 *daddr)
 			if (optlen < 6)
 				return -EINVAL;
 			memcpy(daddr, optptr+optlen-4, 4);
-			fallthrough;
+			/* Fall through */
 		default:
 			memset(optptr, 0, optlen);
 		}
@@ -165,10 +161,6 @@ static int ah_output(struct xfrm_state *x, struct sk_buff *skb)
 	__be32 *seqhi;
 	int sglists = 0;
 	struct scatterlist *seqhisg;
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb, blog_skip_reason_unknown_proto_ah4);
-#endif
 
 	ahp = x->data;
 	ahash = ahp->ahash;
@@ -329,9 +321,6 @@ static int ah_input(struct xfrm_state *x, struct sk_buff *skb)
 	int sglists = 0;
 	struct scatterlist *seqhisg;
 
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_skip(skb, blog_skip_reason_unknown_proto_ah4);
-#endif
 	if (!pskb_may_pull(skb, sizeof(*ah)))
 		goto out;
 
@@ -461,7 +450,6 @@ static int ah4_err(struct sk_buff *skb, u32 info)
 	case ICMP_DEST_UNREACH:
 		if (icmp_hdr(skb)->code != ICMP_FRAG_NEEDED)
 			return 0;
-		break;
 	case ICMP_REDIRECT:
 		break;
 	default:
@@ -566,6 +554,7 @@ static int ah4_rcv_cb(struct sk_buff *skb, int err)
 
 static const struct xfrm_type ah_type =
 {
+	.description	= "AH4",
 	.owner		= THIS_MODULE,
 	.proto	     	= IPPROTO_AH,
 	.flags		= XFRM_TYPE_REPLAY_PROT,

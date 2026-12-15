@@ -8,6 +8,8 @@
 #include <linux/clocksource.h>
 #include <linux/delay.h>
 #include <linux/interrupt.h>
+#include <linux/of_address.h>
+#include <linux/of_irq.h>
 #include <linux/sched_clock.h>
 
 #include "timer-of.h"
@@ -61,19 +63,17 @@ static inline void tpm_irq_acknowledge(void)
 	writel(TPM_STATUS_CH0F, timer_base + TPM_STATUS);
 }
 
+static struct delay_timer tpm_delay_timer;
+
 static inline unsigned long tpm_read_counter(void)
 {
 	return readl(timer_base + TPM_CNT);
 }
 
-#if defined(CONFIG_ARM)
-static struct delay_timer tpm_delay_timer;
-
 static unsigned long tpm_read_current_timer(void)
 {
 	return tpm_read_counter();
 }
-#endif
 
 static u64 notrace tpm_read_sched_clock(void)
 {
@@ -83,20 +83,12 @@ static u64 notrace tpm_read_sched_clock(void)
 static int tpm_set_next_event(unsigned long delta,
 				struct clock_event_device *evt)
 {
-	unsigned long next, prev, now;
+	unsigned long next, now;
 
-	prev = tpm_read_counter();
-	next = prev + delta;
+	next = tpm_read_counter();
+	next += delta;
 	writel(next, timer_base + TPM_C0V);
 	now = tpm_read_counter();
-
-	/*
-	 * Need to wait CNT increase at least 1 cycle to make sure
-	 * the C0V has been updated into HW.
-	 */
-	if ((next & 0xffffffff) != readl(timer_base + TPM_C0V))
-		while (now == tpm_read_counter())
-			;
 
 	/*
 	 * NOTE: We observed in a very small probability, the bus fabric
@@ -104,7 +96,7 @@ static int tpm_set_next_event(unsigned long delta,
 	 * of writing CNT registers which may cause the min_delta event got
 	 * missed, so we need add a ETIME check here in case it happened.
 	 */
-	return (now - prev) >= delta ? -ETIME : 0;
+	return (int)(next - now) <= 0 ? -ETIME : 0;
 }
 
 static int tpm_set_state_oneshot(struct clock_event_device *evt)
@@ -154,11 +146,9 @@ static struct timer_of to_tpm = {
 
 static int __init tpm_clocksource_init(void)
 {
-#if defined(CONFIG_ARM)
 	tpm_delay_timer.read_current_timer = &tpm_read_current_timer;
 	tpm_delay_timer.freq = timer_of_rate(&to_tpm) >> 3;
 	register_current_timer_delay(&tpm_delay_timer);
-#endif
 
 	sched_clock_register(tpm_read_sched_clock, counter_width,
 			     timer_of_rate(&to_tpm) >> 3);

@@ -62,11 +62,6 @@ struct nf_conntrack_tuple {
 			struct {
 				__be16 key;
 			} gre;
-#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
-			struct {
-				__be16 spi;
-			} esp;
-#endif
 		} u;
 
 		/* The protocol. */

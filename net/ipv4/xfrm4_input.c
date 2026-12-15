@@ -18,6 +18,11 @@
 #include <net/ip.h>
 #include <net/xfrm.h>
 
+int xfrm4_extract_input(struct xfrm_state *x, struct sk_buff *skb)
+{
+	return xfrm4_extract_header(skb);
+}
+
 static int xfrm4_rcv_encap_finish2(struct net *net, struct sock *sk,
 				   struct sk_buff *skb)
 {
@@ -61,11 +66,7 @@ int xfrm4_transport_finish(struct sk_buff *skb, int async)
 	ip_send_check(iph);
 
 	if (xo && (xo->flags & XFRM_GRO)) {
-		/* The full l2 header needs to be preserved so that re-injecting the packet at l2
-		 * works correctly in the presence of vlan tags.
-		 */
-		skb_mac_header_rebuild_full(skb, xo->orig_mac_len);
-		skb_reset_network_header(skb);
+		skb_mac_header_rebuild(skb);
 		skb_reset_transport_header(skb);
 		return 0;
 	}
@@ -168,7 +169,6 @@ drop:
 	kfree_skb(skb);
 	return 0;
 }
-EXPORT_SYMBOL(xfrm4_udp_encap_rcv);
 
 int xfrm4_rcv(struct sk_buff *skb)
 {

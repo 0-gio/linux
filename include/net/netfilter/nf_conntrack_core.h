@@ -30,6 +30,7 @@ void nf_conntrack_cleanup_net(struct net *net);
 void nf_conntrack_cleanup_net_list(struct list_head *net_exit_list);
 
 void nf_conntrack_proto_pernet_init(struct net *net);
+void nf_conntrack_proto_pernet_fini(struct net *net);
 
 int nf_conntrack_proto_init(void);
 void nf_conntrack_proto_fini(void);
@@ -56,17 +57,9 @@ static inline int nf_conntrack_confirm(struct sk_buff *skb)
 {
 	struct nf_conn *ct = (struct nf_conn *)skb_nfct(skb);
 	int ret = NF_ACCEPT;
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	enum ip_conntrack_info ctinfo = skb_get_nfct(skb) & NFCT_INFOMASK;
 
 	if (ct) {
-		/*call confirm for reply also in additon to orig */
-		if (!nf_ct_is_confirmed(ct) ||
-				(!ct->bcm_ext.reply_confirmed && (CTINFO2DIR(ctinfo) == IP_CT_DIR_REPLY))) {
-#else
-	if (ct) {
 		if (!nf_ct_is_confirmed(ct)) {
-#endif
 			ret = __nf_conntrack_confirm(skb);
 
 			if (ret == NF_ACCEPT)

@@ -18,7 +18,6 @@
 /* determine capability on a per-packet basis */
 #define IP6_TNL_F_CAP_PER_PACKET 0x40000
 
-#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
 /* IPv6 tunnel FMR */
 struct __ip6_tnl_fmr {
 	struct __ip6_tnl_fmr *next; /* next fmr in list */
@@ -30,7 +29,6 @@ struct __ip6_tnl_fmr {
 	__u8 ea_len;
 	__u8 offset;
 };
-#endif
 
 struct __ip6_tnl_parm {
 	char name[IFNAMSIZ];	/* name of tunnel device */
@@ -39,13 +37,13 @@ struct __ip6_tnl_parm {
 	__u8 encap_limit;	/* encapsulation limit for tunnel */
 	__u8 hop_limit;		/* hop limit for tunnel */
 	bool collect_md;
+	__u8 draft03;		/* FMR using draft03 of map-e */
 	__be32 flowinfo;	/* traffic class and flowlabel for tunnel */
 	__u32 flags;		/* tunnel flags */
 	struct in6_addr laddr;	/* local tunnel end-point address */
 	struct in6_addr raddr;	/* remote tunnel end-point address */
-#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
 	struct __ip6_tnl_fmr *fmrs;	/* FMRs */
-#endif
+
 	__be16			i_flags;
 	__be16			o_flags;
 	__be32			i_key;
@@ -73,7 +71,7 @@ struct ip6_tnl {
 
 	/* These fields used only by GRE */
 	__u32 i_seqno;	/* The last seen seqno	*/
-	atomic_t o_seqno;	/* The last output seqno */
+	__u32 o_seqno;	/* The last output seqno */
 	int hlen;       /* tun_hlen + encap_hlen */
 	int tun_hlen;	/* Precalculated header length */
 	int encap_hlen; /* Encap header length (FOU,GUE) */

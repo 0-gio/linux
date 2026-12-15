@@ -27,6 +27,11 @@
 #include <linux/phy.h>
 #include <net/arp.h>
 
+#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
+#include <linux/netfilter.h>
+#include <net/netfilter/nf_flow_table.h>
+#endif
+
 #include "vlan.h"
 #include "vlanproc.h"
 #include <linux/if_vlan.h>
@@ -58,6 +63,7 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 		vlan_tci = vlan->vlan_id;
 		vlan_tci |= vlan_dev_get_egress_qos_mask(dev, skb->priority);
 		vhdr->h_vlan_TCI = htons(vlan_tci);
+
 		/*
 		 *  Set the protocol type. For a packet of type ETH_P_802_3/2 we
 		 *  put the length in here instead.
@@ -87,11 +93,12 @@ static int vlan_dev_hard_header(struct sk_buff *skb, struct net_device *dev,
 static inline netdev_tx_t vlan_netpoll_send_skb(struct vlan_dev_priv *vlan, struct sk_buff *skb)
 {
 #ifdef CONFIG_NET_POLL_CONTROLLER
-	return netpoll_send_skb(vlan->netpoll, skb);
+	if (vlan->netpoll)
+		netpoll_send_skb(vlan->netpoll, skb);
 #else
 	BUG();
-	return NETDEV_TX_OK;
 #endif
+	return NETDEV_TX_OK;
 }
 
 static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
@@ -101,24 +108,14 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)(skb->data);
 	unsigned int len;
 	int ret;
-#if defined(CONFIG_BCM_KF_EXTSTATS)
-	bool is_bcast = false, is_mcast = false;
-
-	if (unlikely(is_multicast_ether_addr(veth->h_dest))) {
-		if (is_broadcast_ether_addr(veth->h_dest))
-			is_bcast = true;
-		else
-			is_mcast = true;
-	}
-#endif
 
 	/* Handle non-VLAN frames if they are sent to us, for example by DHCP.
 	 *
 	 * NOTE: THIS ASSUMES DIX ETHERNET, SPECIFICALLY NOT SUPPORTING
 	 * OTHER THINGS LIKE FDDI/TokenRing/802.3 SNAPs...
 	 */
-	if (vlan->flags & VLAN_FLAG_REORDER_HDR ||
-	    veth->h_vlan_proto != vlan->vlan_proto) {
+	if (veth->h_vlan_proto != vlan->vlan_proto ||
+	    vlan->flags & VLAN_FLAG_REORDER_HDR) {
 		u16 vlan_tci;
 		vlan_tci = vlan->vlan_id;
 		vlan_tci |= vlan_dev_get_egress_qos_mask(dev, skb->priority);
@@ -127,10 +124,6 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 
 	skb->dev = vlan->real_dev;
 	len = skb->len;
-
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-	blog_link(IF_DEVICE, blog_ptr(skb), (void *)dev, DIR_TX, skb->len);
-#endif
 	if (unlikely(netpoll_tx_running(dev)))
 		return vlan_netpoll_send_skb(vlan, skb);
 
@@ -143,14 +136,6 @@ static netdev_tx_t vlan_dev_hard_start_xmit(struct sk_buff *skb,
 		u64_stats_update_begin(&stats->syncp);
 		stats->tx_packets++;
 		stats->tx_bytes += len;
-#if defined(CONFIG_BCM_KF_EXTSTATS)
-		if (unlikely(is_bcast)) {
-			stats->tx_broadcast_packets++;
-		} else if (unlikely(is_mcast)) {
-			stats->tx_multicast_packets++;
-			stats->tx_multicast_bytes += len;
-		}
-#endif
 		u64_stats_update_end(&stats->syncp);
 	} else {
 		this_cpu_inc(vlan->vlan_pcpu_stats->tx_dropped);
@@ -260,9 +245,9 @@ int vlan_dev_change_flags(const struct net_device *dev, u32 flags, u32 mask)
 	return 0;
 }
 
-void vlan_dev_get_realdev_name(const struct net_device *dev, char *result, size_t size)
+void vlan_dev_get_realdev_name(const struct net_device *dev, char *result)
 {
-	strscpy_pad(result, vlan_dev_priv(dev)->real_dev->name, size);
+	strncpy(result, vlan_dev_priv(dev)->real_dev->name, 23);
 }
 
 bool vlan_dev_inherit_address(struct net_device *dev,
@@ -271,7 +256,7 @@ bool vlan_dev_inherit_address(struct net_device *dev,
 	if (dev->addr_assign_type != NET_ADDR_STOLEN)
 		return false;
 
-	eth_hw_addr_set(dev, real_dev->dev_addr);
+	ether_addr_copy(dev->dev_addr, real_dev->dev_addr);
 	call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
 	return true;
 }
@@ -370,7 +355,7 @@ static int vlan_dev_set_mac_address(struct net_device *dev, void *p)
 		dev_uc_del(real_dev, dev->dev_addr);
 
 out:
-	eth_hw_addr_set(dev, addr->sa_data);
+	ether_addr_copy(dev->dev_addr, addr->sa_data);
 	return 0;
 }
 
@@ -381,20 +366,20 @@ static int vlan_dev_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 	struct ifreq ifrr;
 	int err = -EOPNOTSUPP;
 
-	strscpy_pad(ifrr.ifr_name, real_dev->name, IFNAMSIZ);
+	strncpy(ifrr.ifr_name, real_dev->name, IFNAMSIZ);
 	ifrr.ifr_ifru = ifr->ifr_ifru;
 
 	switch (cmd) {
 	case SIOCSHWTSTAMP:
-		if (!net_eq(dev_net(dev), dev_net(real_dev)))
+		if (!net_eq(dev_net(dev), &init_net))
 			break;
-		fallthrough;
+		/* fall through */
 	case SIOCGMIIPHY:
 	case SIOCGMIIREG:
 	case SIOCSMIIREG:
 	case SIOCGHWTSTAMP:
-		if (netif_device_present(real_dev) && ops->ndo_eth_ioctl)
-			err = ops->ndo_eth_ioctl(real_dev, &ifrr, cmd);
+		if (netif_device_present(real_dev) && ops->ndo_do_ioctl)
+			err = ops->ndo_do_ioctl(real_dev, &ifrr, cmd);
 		break;
 	}
 
@@ -509,39 +494,9 @@ static void vlan_dev_set_rx_mode(struct net_device *vlan_dev)
 	dev_uc_sync(vlan_dev_priv(vlan_dev)->real_dev, vlan_dev);
 }
 
-/*
- * vlan network devices have devices nesting below it, and are a special
- * "super class" of normal network devices; split their locks off into a
- * separate class since they always nest.
- */
-static struct lock_class_key vlan_netdev_xmit_lock_key;
-static struct lock_class_key vlan_netdev_addr_lock_key;
-
-static void vlan_dev_set_lockdep_one(struct net_device *dev,
-				     struct netdev_queue *txq,
-				     void *unused)
-{
-	lockdep_set_class(&txq->_xmit_lock, &vlan_netdev_xmit_lock_key);
-}
-
-static void vlan_dev_set_lockdep_class(struct net_device *dev)
-{
-	lockdep_set_class(&dev->addr_list_lock,
-			  &vlan_netdev_addr_lock_key);
-	netdev_for_each_tx_queue(dev, vlan_dev_set_lockdep_one, NULL);
-}
-
-static __be16 vlan_parse_protocol(const struct sk_buff *skb)
-{
-	struct vlan_ethhdr *veth = (struct vlan_ethhdr *)(skb->data);
-
-	return __vlan_get_protocol(skb, veth->h_vlan_proto, NULL);
-}
-
 static const struct header_ops vlan_header_ops = {
 	.create	 = vlan_dev_hard_header,
 	.parse	 = eth_header_parse,
-	.parse_protocol = vlan_parse_protocol,
 };
 
 static int vlan_passthru_hard_header(struct sk_buff *skb, struct net_device *dev,
@@ -561,7 +516,6 @@ static int vlan_passthru_hard_header(struct sk_buff *skb, struct net_device *dev
 static const struct header_ops vlan_passthru_header_ops = {
 	.create	 = vlan_passthru_hard_header,
 	.parse	 = eth_header_parse,
-	.parse_protocol = vlan_parse_protocol,
 };
 
 static struct device_type vlan_type = {
@@ -607,7 +561,7 @@ static int vlan_dev_init(struct net_device *dev)
 	dev->dev_id = real_dev->dev_id;
 
 	if (is_zero_ether_addr(dev->dev_addr)) {
-		eth_hw_addr_set(dev, real_dev->dev_addr);
+		ether_addr_copy(dev->dev_addr, real_dev->dev_addr);
 		dev->addr_assign_type = NET_ADDR_STOLEN;
 	}
 	if (is_zero_ether_addr(dev->broadcast))
@@ -630,8 +584,6 @@ static int vlan_dev_init(struct net_device *dev)
 
 	SET_NETDEV_DEVTYPE(dev, &vlan_type);
 
-	vlan_dev_set_lockdep_class(dev);
-
 	vlan->vlan_pcpu_stats = netdev_alloc_pcpu_stats(struct vlan_pcpu_stats);
 	if (!vlan->vlan_pcpu_stats)
 		return -ENOMEM;
@@ -643,7 +595,7 @@ static int vlan_dev_init(struct net_device *dev)
 }
 
 /* Note: this function might be called multiple times for the same device. */
-void vlan_dev_free_egress_priority(const struct net_device *dev)
+void vlan_dev_uninit(struct net_device *dev)
 {
 	struct vlan_priority_tci_mapping *pm;
 	struct vlan_dev_priv *vlan = vlan_dev_priv(dev);
@@ -655,16 +607,6 @@ void vlan_dev_free_egress_priority(const struct net_device *dev)
 			kfree(pm);
 		}
 	}
-}
-
-static void vlan_dev_uninit(struct net_device *dev)
-{
-	struct vlan_dev_priv *vlan = vlan_dev_priv(dev);
-
-	vlan_dev_free_egress_priority(dev);
-
-	/* Get rid of the vlan's reference to real_dev */
-	dev_put(vlan->real_dev);
 }
 
 static netdev_features_t vlan_dev_fix_features(struct net_device *dev,
@@ -686,9 +628,6 @@ static netdev_features_t vlan_dev_fix_features(struct net_device *dev,
 	features = netdev_intersect_features(features, lower_features);
 	features |= old_features & (NETIF_F_SOFT_FEATURES | NETIF_F_GSO_SOFTWARE);
 	features |= NETIF_F_LLTX;
-#if defined(CONFIG_BCM_KF_EXTSTATS)
-	features |= NETIF_F_EXTSTATS;
-#endif
 
 	return features;
 }
@@ -716,8 +655,8 @@ static int vlan_ethtool_get_ts_info(struct net_device *dev,
 	const struct ethtool_ops *ops = vlan->real_dev->ethtool_ops;
 	struct phy_device *phydev = vlan->real_dev->phydev;
 
-	if (phy_has_tsinfo(phydev)) {
-		return phy_ts_info(phydev, info);
+	if (phydev && phydev->drv && phydev->drv->ts_info) {
+		 return phydev->drv->ts_info(phydev, info);
 	} else if (ops->get_ts_info) {
 		return ops->get_ts_info(vlan->real_dev, info);
 	} else {
@@ -738,9 +677,6 @@ static void vlan_dev_get_stats64(struct net_device *dev,
 
 	for_each_possible_cpu(i) {
 		u64 rxpackets, rxbytes, rxmulticast, txpackets, txbytes;
-#if defined(CONFIG_BCM_KF_EXTSTATS)
-		u64 txmulticast, txbroadcast, rxbroadcast, txmulticastbytes, rxmulticastbytes;
-#endif
 		unsigned int start;
 
 		p = per_cpu_ptr(vlan_dev_priv(dev)->vlan_pcpu_stats, i);
@@ -751,13 +687,6 @@ static void vlan_dev_get_stats64(struct net_device *dev,
 			rxmulticast	= p->rx_multicast;
 			txpackets	= p->tx_packets;
 			txbytes		= p->tx_bytes;
-#if defined(CONFIG_BCM_KF_EXTSTATS)
-			txmulticast = p->tx_multicast_packets;
-			txbroadcast = p->tx_broadcast_packets;
-			txmulticastbytes = p->tx_multicast_bytes;
-			rxbroadcast = p->rx_broadcast_packets;
-			rxmulticastbytes = p->rx_multicast_bytes;
-#endif
 		} while (u64_stats_fetch_retry_irq(&p->syncp, start));
 
 		stats->rx_packets	+= rxpackets;
@@ -765,13 +694,6 @@ static void vlan_dev_get_stats64(struct net_device *dev,
 		stats->multicast	+= rxmulticast;
 		stats->tx_packets	+= txpackets;
 		stats->tx_bytes		+= txbytes;
-#if defined(CONFIG_BCM_KF_EXTSTATS)
-		stats->tx_multicast_packets += txmulticast;
-		stats->tx_broadcast_packets += txbroadcast;
-		stats->tx_multicast_bytes += txmulticastbytes;
-		stats->rx_broadcast_packets += rxbroadcast;
-		stats->rx_multicast_bytes += rxmulticastbytes;
-#endif
 		/* rx_errors & tx_dropped are u32 */
 		rx_errors	+= p->rx_errors;
 		tx_dropped	+= p->tx_dropped;
@@ -830,25 +752,26 @@ static int vlan_dev_get_iflink(const struct net_device *dev)
 	return real_dev->ifindex;
 }
 
-static int vlan_dev_fill_forward_path(struct net_device_path_ctx *ctx,
-				      struct net_device_path *path)
+#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
+static int vlan_dev_flow_offload_check(struct flow_offload_hw_path *path)
 {
-	struct vlan_dev_priv *vlan = vlan_dev_priv(ctx->dev);
+	struct net_device *dev = path->dev;
+	struct vlan_dev_priv *vlan = vlan_dev_priv(dev);
 
-	path->type = DEV_PATH_VLAN;
-	path->encap.id = vlan->vlan_id;
-	path->encap.proto = vlan->vlan_proto;
-	path->dev = ctx->dev;
-	ctx->dev = vlan->real_dev;
-	if (ctx->num_vlans >= ARRAY_SIZE(ctx->vlan))
-		return -ENOSPC;
+	if (path->flags & FLOW_OFFLOAD_PATH_VLAN)
+		return -EEXIST;
 
-	ctx->vlan[ctx->num_vlans].id = vlan->vlan_id;
-	ctx->vlan[ctx->num_vlans].proto = vlan->vlan_proto;
-	ctx->num_vlans++;
+	path->flags |= FLOW_OFFLOAD_PATH_VLAN;
+	path->vlan_proto = vlan->vlan_proto;
+	path->vlan_id = vlan->vlan_id;
+	path->dev = vlan->real_dev;
+
+	if (vlan->real_dev->netdev_ops->ndo_flow_offload_check)
+		return vlan->real_dev->netdev_ops->ndo_flow_offload_check(path);
 
 	return 0;
 }
+#endif /* CONFIG_NF_FLOW_TABLE */
 
 static const struct ethtool_ops vlan_ethtool_ops = {
 	.get_link_ksettings	= vlan_ethtool_get_link_ksettings,
@@ -868,7 +791,7 @@ static const struct net_device_ops vlan_netdev_ops = {
 	.ndo_set_mac_address	= vlan_dev_set_mac_address,
 	.ndo_set_rx_mode	= vlan_dev_set_rx_mode,
 	.ndo_change_rx_flags	= vlan_dev_change_rx_flags,
-	.ndo_eth_ioctl		= vlan_dev_ioctl,
+	.ndo_do_ioctl		= vlan_dev_ioctl,
 	.ndo_neigh_setup	= vlan_dev_neigh_setup,
 	.ndo_get_stats64	= vlan_dev_get_stats64,
 #if IS_ENABLED(CONFIG_FCOE)
@@ -888,7 +811,9 @@ static const struct net_device_ops vlan_netdev_ops = {
 #endif
 	.ndo_fix_features	= vlan_dev_fix_features,
 	.ndo_get_iflink		= vlan_dev_get_iflink,
-	.ndo_fill_forward_path	= vlan_dev_fill_forward_path,
+#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
+	.ndo_flow_offload_check = vlan_dev_flow_offload_check,
+#endif
 };
 
 static void vlan_dev_free(struct net_device *dev)
@@ -897,6 +822,9 @@ static void vlan_dev_free(struct net_device *dev)
 
 	free_percpu(vlan->vlan_pcpu_stats);
 	vlan->vlan_pcpu_stats = NULL;
+
+	/* Get rid of the vlan's reference to real_dev */
+	dev_put(vlan->real_dev);
 }
 
 void vlan_setup(struct net_device *dev)

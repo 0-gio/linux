@@ -62,31 +62,13 @@ connlimit_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		key[4] = zone->id;
 	} else {
 		const struct iphdr *iph = ip_hdr(skb);
-#if defined(CONFIG_BCM_KF_NETFILTER)
-		key[0] = (info->flags & (XT_CONNLIMIT_DADDR | XT_CONNLIMIT_DADDR_DPORT)) ?
-#else
 		key[0] = (info->flags & XT_CONNLIMIT_DADDR) ?
-#endif
 			  iph->daddr : iph->saddr;
 
 		key[0] &= info->mask.ip;
 		key[1] = zone->id;
 	}
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	if (xt_family(par) == NFPROTO_IPV4 && info->flags &  XT_CONNLIMIT_DADDR_DPORT) {
-		/* add dport to the key */
-		key[2] = tuple_ptr->dst.u.all;
-
-		/* check the existing connetion count, don't add new connections to this
-		 * once limit is reached(needed for SNAT), passing NULL tuple_ptr gives
-		 * count with out adding the current connection
-		 */
-		connections = nf_conncount_count(net, info->data, key, NULL, zone);
-		if (connections >= info->limit && info->flags & XT_CONNLIMIT_INVERT)
-			return false;
-	}
-#endif
 	connections = nf_conncount_count(net, info->data, key, tuple_ptr,
 					 zone);
 	if (connections == 0)
@@ -109,12 +91,7 @@ static int connlimit_mt_check(const struct xt_mtchk_param *par)
 	if (par->family == NFPROTO_IPV6)
 		keylen += sizeof(struct in6_addr);
 	else
-#if defined(CONFIG_BCM_KF_NETFILTER)
-		/* increase keylen for dport */
-		keylen += sizeof(struct in_addr) + sizeof(u32);
-#else
 		keylen += sizeof(struct in_addr);
-#endif
 
 	/* init private data */
 	info->data = nf_conncount_init(par->net, par->family, keylen);
@@ -129,41 +106,26 @@ static void connlimit_mt_destroy(const struct xt_mtdtor_param *par)
 	nf_conncount_destroy(par->net, par->family, info->data);
 }
 
-static struct xt_match connlimit_mt_reg[] __read_mostly = {
-	{
-		.name       = "connlimit",
-		.revision   = 1,
-		.family     = NFPROTO_IPV4,
-		.checkentry = connlimit_mt_check,
-		.match      = connlimit_mt,
-		.matchsize  = sizeof(struct xt_connlimit_info),
-		.usersize   = offsetof(struct xt_connlimit_info, data),
-		.destroy    = connlimit_mt_destroy,
-		.me         = THIS_MODULE,
-	},
-#if IS_ENABLED(CONFIG_IP6_NF_IPTABLES)
-	{
-		.name       = "connlimit",
-		.revision   = 1,
-		.family     = NFPROTO_IPV6,
-		.checkentry = connlimit_mt_check,
-		.match      = connlimit_mt,
-		.matchsize  = sizeof(struct xt_connlimit_info),
-		.usersize   = offsetof(struct xt_connlimit_info, data),
-		.destroy    = connlimit_mt_destroy,
-		.me         = THIS_MODULE,
-	},
-#endif
+static struct xt_match connlimit_mt_reg __read_mostly = {
+	.name       = "connlimit",
+	.revision   = 1,
+	.family     = NFPROTO_UNSPEC,
+	.checkentry = connlimit_mt_check,
+	.match      = connlimit_mt,
+	.matchsize  = sizeof(struct xt_connlimit_info),
+	.usersize   = offsetof(struct xt_connlimit_info, data),
+	.destroy    = connlimit_mt_destroy,
+	.me         = THIS_MODULE,
 };
 
 static int __init connlimit_mt_init(void)
 {
-	return xt_register_matches(connlimit_mt_reg, ARRAY_SIZE(connlimit_mt_reg));
+	return xt_register_match(&connlimit_mt_reg);
 }
 
 static void __exit connlimit_mt_exit(void)
 {
-	xt_unregister_matches(connlimit_mt_reg, ARRAY_SIZE(connlimit_mt_reg));
+	xt_unregister_match(&connlimit_mt_reg);
 }
 
 module_init(connlimit_mt_init);

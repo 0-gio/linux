@@ -26,11 +26,6 @@
 #include <linux/completion.h>
 #include <linux/cpufreq.h>
 #include <linux/irq_work.h>
-#include <linux/kernel_stat.h>
-#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
-#include <linux/tiny_kcore.h>
-#endif
-
 
 #include <linux/atomic.h>
 #include <asm/bugs.h>
@@ -42,6 +37,8 @@
 #include <asm/idmap.h>
 #include <asm/topology.h>
 #include <asm/mmu_context.h>
+#include <asm/pgtable.h>
+#include <asm/pgalloc.h>
 #include <asm/procinfo.h>
 #include <asm/processor.h>
 #include <asm/sections.h>
@@ -52,20 +49,12 @@
 #include <asm/mach/arch.h>
 #include <asm/mpu.h>
 
-#ifdef CONFIG_BCM_KF_DYING_GASP
-#include "bcm_dgasp.h"
-#endif
-
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
 
-EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_raise);
-EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_entry);
-EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_exit);
-
 #if defined(CONFIG_AVM_FASTIRQ)
 /* necessary for avm_trigger_all_cpu_backtrace */
-#include <avm/rte/avm_fiq.h>
+#include <asm/avm_enh/avm_fiq.h>
 #include <avm/rte/ipi.h>
 #endif
 
@@ -84,29 +73,17 @@ enum ipi_msg_type {
 	IPI_CPU_STOP,
 	IPI_IRQ_WORK,
 	IPI_COMPLETION,
-	NR_IPI,
 	/*
 	 * CPU_BACKTRACE is special and not included in NR_IPI
 	 * or tracable with trace_ipi_*
 	 */
-	IPI_CPU_BACKTRACE = NR_IPI,
+	IPI_CPU_BACKTRACE,
 	/*
 	 * SGI8-15 can be reserved by secure firmware, and thus may
 	 * not be usable by the kernel. Please keep the above limited
 	 * to at most 8 entries.
 	 */
-#if IS_ENABLED(CONFIG_AVM_FASTIRQ)
-	MAX_IPI = 15
-#else
-	MAX_IPI
-#endif
 };
-
-static int ipi_irq_base __read_mostly;
-static int nr_ipi __read_mostly = NR_IPI;
-static struct irq_desc *ipi_desc[MAX_IPI] __read_mostly;
-
-static void ipi_setup(int cpu);
 
 static DECLARE_COMPLETION(cpu_running);
 
@@ -257,17 +234,6 @@ int platform_can_hotplug_cpu(unsigned int cpu)
 	return cpu != 0;
 }
 
-static void ipi_teardown(int cpu)
-{
-	int i;
-
-	if (WARN_ON_ONCE(!ipi_irq_base))
-		return;
-
-	for (i = 0; i < nr_ipi; i++)
-		disable_percpu_irq(ipi_irq_base + i);
-}
-
 /*
  * __cpu_disable runs on the processor to be shutdown.
  */
@@ -289,7 +255,6 @@ int __cpu_disable(void)
 	 * and we must not schedule until we're ready to give up the cpu.
 	 */
 	set_cpu_online(cpu, false);
-	ipi_teardown(cpu);
 
 	/*
 	 * OK - migrate IRQs away from this CPU
@@ -454,6 +419,7 @@ asmlinkage void secondary_start_kernel(void)
 #endif
 	pr_debug("CPU%u: Booted secondary processor\n", cpu);
 
+	preempt_disable();
 	trace_hardirqs_off();
 
 	/*
@@ -463,8 +429,6 @@ asmlinkage void secondary_start_kernel(void)
 		smp_ops.smp_secondary_init(cpu);
 
 	notify_cpu_starting(cpu);
-
-	ipi_setup(cpu);
 
 	calibrate_delay();
 
@@ -544,36 +508,58 @@ void __init smp_prepare_cpus(unsigned int max_cpus)
 	}
 }
 
+static void (*__smp_cross_call)(const struct cpumask *, unsigned int);
+
+void __init set_smp_cross_call(void (*fn)(const struct cpumask *, unsigned int))
+{
+	if (!__smp_cross_call)
+		__smp_cross_call = fn;
+}
+
 static const char *ipi_types[NR_IPI] __tracepoint_string = {
-	[IPI_WAKEUP]		= "CPU wakeup interrupts",
-	[IPI_TIMER]		= "Timer broadcast interrupts",
-	[IPI_RESCHEDULE]	= "Rescheduling interrupts",
-	[IPI_CALL_FUNC]		= "Function call interrupts",
-	[IPI_CPU_STOP]		= "CPU stop interrupts",
-	[IPI_IRQ_WORK]		= "IRQ work interrupts",
-	[IPI_COMPLETION]	= "completion interrupts",
+#define S(x,s)	[x] = s
+	S(IPI_WAKEUP, "CPU wakeup interrupts"),
+	S(IPI_TIMER, "Timer broadcast interrupts"),
+	S(IPI_RESCHEDULE, "Rescheduling interrupts"),
+	S(IPI_CALL_FUNC, "Function call interrupts"),
+	S(IPI_CPU_STOP, "CPU stop interrupts"),
+	S(IPI_IRQ_WORK, "IRQ work interrupts"),
+	S(IPI_COMPLETION, "completion interrupts"),
 };
 
-static void smp_cross_call(const struct cpumask *target, unsigned int ipinr);
+static void smp_cross_call(const struct cpumask *target, unsigned int ipinr)
+{
+	trace_ipi_raise_rcuidle(target, ipi_types[ipinr]);
+	__smp_cross_call(target, ipinr);
+}
 
 void show_ipi_list(struct seq_file *p, int prec)
 {
 	unsigned int cpu, i;
 
 	for (i = 0; i < NR_IPI; i++) {
-		if (!ipi_desc[i])
-			continue;
-
 		seq_printf(p, "%*s%u: ", prec - 1, "IPI", i);
 
 		for_each_online_cpu(cpu)
-			seq_printf(p, "%10u ", irq_desc_kstat_cpu(ipi_desc[i], cpu));
+			seq_printf(p, "%10u ",
+				   __get_irq_stat(cpu, ipi_irqs[i]));
 
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
 #if defined(CONFIG_AVM_FASTIRQ)
 	avm_rte_ipi_show_list(p, prec, false);
 #endif
+}
+
+u64 smp_irq_stat_cpu(unsigned int cpu)
+{
+	u64 sum = 0;
+	int i;
+
+	for (i = 0; i < NR_IPI; i++)
+		sum += __get_irq_stat(cpu, ipi_irqs[i]);
+
+	return sum;
 }
 
 void arch_send_call_function_ipi_mask(const struct cpumask *mask)
@@ -616,27 +602,12 @@ static void ipi_cpu_stop(unsigned int cpu)
 	if (system_state <= SYSTEM_RUNNING) {
 		raw_spin_lock(&stop_lock);
 		pr_crit("CPU%u: stopping\n", cpu);
-#ifdef CONFIG_BCM_KF_DYING_GASP
-		/*
-		 * Skip cpu stop stack dump when DyingGasp is active.
-		 * DyingGasp may call this during system running state,
-		 * to quickly stop the secondary CPU's. Also stack dump
-		 * during DyingGasp is very costly as system has only
-		 * few milliseconds to execute DyingGasp handlers.
-		 */
-		if (kerSysIsDyingGaspTriggered() == 0)
-			dump_stack();
-#else
 		dump_stack();
-#endif
 		raw_spin_unlock(&stop_lock);
 	}
 
 	set_cpu_online(cpu, false);
 
-#ifdef CONFIG_BCM_KF_TINY_KCORE_SUPPORT
-	tkcore_save_cpu_state(get_irq_regs(), cpu);
-#endif
 	local_fiq_disable();
 	local_irq_disable();
 
@@ -662,12 +633,20 @@ static void ipi_complete(unsigned int cpu)
 /*
  * Main handler for inter-processor interrupts
  */
-static void do_handle_IPI(int ipinr)
+asmlinkage void __exception_irq_entry do_IPI(int ipinr, struct pt_regs *regs)
+{
+	handle_IPI(ipinr, regs);
+}
+
+void handle_IPI(int ipinr, struct pt_regs *regs)
 {
 	unsigned int cpu = smp_processor_id();
+	struct pt_regs *old_regs = set_irq_regs(regs);
 
-	if ((unsigned)ipinr < NR_IPI)
+	if ((unsigned)ipinr < NR_IPI) {
 		trace_ipi_entry_rcuidle(ipi_types[ipinr]);
+		__inc_irq_stat(cpu, ipi_irqs[ipinr]);
+	}
 
 	switch (ipinr) {
 	case IPI_WAKEUP:
@@ -675,7 +654,9 @@ static void do_handle_IPI(int ipinr)
 
 #ifdef CONFIG_GENERIC_CLOCKEVENTS_BROADCAST
 	case IPI_TIMER:
+		irq_enter();
 		tick_receive_broadcast();
+		irq_exit();
 		break;
 #endif
 
@@ -684,107 +665,54 @@ static void do_handle_IPI(int ipinr)
 		break;
 
 	case IPI_CALL_FUNC:
+		irq_enter();
 		generic_smp_call_function_interrupt();
+		irq_exit();
 		break;
 
 	case IPI_CPU_STOP:
+		irq_enter();
 		ipi_cpu_stop(cpu);
+		irq_exit();
 		break;
 
 #ifdef CONFIG_IRQ_WORK
 	case IPI_IRQ_WORK:
+		irq_enter();
 		irq_work_run();
+		irq_exit();
 		break;
 #endif
 
 	case IPI_COMPLETION:
+		irq_enter();
 		ipi_complete(cpu);
+		irq_exit();
 		break;
 
 	case IPI_CPU_BACKTRACE:
-		printk_deferred_enter();
-		nmi_cpu_backtrace(get_irq_regs());
-		printk_deferred_exit();
+		printk_nmi_enter();
+		irq_enter();
+		nmi_cpu_backtrace(regs);
+		irq_exit();
+		printk_nmi_exit();
 		break;
 
 	default:
 #if defined(CONFIG_AVM_FASTIRQ)
-		if (avm_rte_ipi_handle(ipinr, get_irq_regs()) != IRQ_HANDLED)
+		if (avm_rte_ipi_handle(ipinr, regs) != IRQ_HANDLED)
 			pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-			        cpu, ipinr);
+					cpu, ipinr);
 #else
 		pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-		        cpu, ipinr);
+			cpu, ipinr);
 #endif
 		break;
 	}
 
 	if ((unsigned)ipinr < NR_IPI)
 		trace_ipi_exit_rcuidle(ipi_types[ipinr]);
-}
-
-/* Legacy version, should go away once all irqchips have been converted */
-void handle_IPI(int ipinr, struct pt_regs *regs)
-{
-	struct pt_regs *old_regs = set_irq_regs(regs);
-
-	irq_enter();
-	do_handle_IPI(ipinr);
-	irq_exit();
-
 	set_irq_regs(old_regs);
-}
-
-static irqreturn_t ipi_handler(int irq, void *data)
-{
-	do_handle_IPI(irq - ipi_irq_base);
-	return IRQ_HANDLED;
-}
-
-static void smp_cross_call(const struct cpumask *target, unsigned int ipinr)
-{
-	trace_ipi_raise_rcuidle(target, ipi_types[ipinr]);
-	__ipi_send_mask(ipi_desc[ipinr], target);
-}
-
-static void ipi_setup(int cpu)
-{
-	int i;
-
-	if (WARN_ON_ONCE(!ipi_irq_base))
-		return;
-
-	for (i = 0; i < nr_ipi; i++)
-		enable_percpu_irq(ipi_irq_base + i, 0);
-}
-
-void __init set_smp_ipi_range(int ipi_base, int n)
-{
-	int i;
-
-	WARN_ON(n < MAX_IPI);
-	nr_ipi = min(n, MAX_IPI);
-
-	for (i = 0; i < nr_ipi; i++) {
-		int err;
-
-		err = request_percpu_irq(ipi_base + i, ipi_handler,
-					 "IPI", &irq_stat);
-		WARN_ON(err);
-
-		ipi_desc[i] = irq_to_desc(ipi_base + i);
-
-		if (i != IPI_RESCHEDULE)
-			irq_set_status_flags(ipi_base + i, IRQ_HIDDEN);
-		else
-			/* The recheduling IPI is special... */
-			irq_set_status_flags(ipi_base + i, IRQ_HIDDEN|IRQ_RAW);
-	}
-
-	ipi_irq_base = ipi_base;
-
-	/* Setup the boot CPU immediately */
-	ipi_setup(smp_processor_id());
 }
 
 void smp_send_reschedule(int cpu)
@@ -895,7 +823,7 @@ core_initcall(register_cpufreq_notifier);
 #if !defined(CONFIG_AVM_FASTIRQ)
 static void raise_nmi(cpumask_t *mask)
 {
-	__ipi_send_mask(ipi_desc[IPI_CPU_BACKTRACE], mask);
+	__smp_cross_call(mask, IPI_CPU_BACKTRACE);
 }
 #endif
 

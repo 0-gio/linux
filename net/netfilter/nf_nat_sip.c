@@ -21,15 +21,6 @@
 #include <net/netfilter/nf_conntrack_seqadj.h>
 #include <linux/netfilter/nf_conntrack_sip.h>
 
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-#if defined(CONFIG_BCM_TC) || defined(CONFIG_BCM_TC_MODULE) || defined(CONFIG_BCM_INGQOS) || \
-	defined(CONFIG_BCM_INGQOS_MODULE)
-
-#include <linux/iqos.h>
-#endif
-#endif
-
-
 #define NAT_HELPER_NAME "sip"
 
 MODULE_LICENSE("GPL");
@@ -377,24 +368,6 @@ static void nf_nat_sip_expected(struct nf_conn *ct,
 	/* Perform SRC manip. */
 	if (range_set_for_snat)
 		nf_nat_setup_info(ct, &range, NF_NAT_MANIP_SRC);
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-#if defined(CONFIG_BCM_TC) || defined(CONFIG_BCM_TC_MODULE) || defined(CONFIG_BCM_INGQOS) || \
-	defined(CONFIG_BCM_INGQOS_MODULE)
-	/*
-	 * added iqos here
-	 */
-
-	iqos_add_L4port(IPPROTO_UDP,
-			ntohs(ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.udp.port),
-						IQOS_ENT_DYN, IQOS_PRIO_HIGH );
-	iqos_add_L4port( IPPROTO_UDP,
-			ntohs(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.u.udp.port),
-							 IQOS_ENT_DYN,
-							 IQOS_PRIO_HIGH );
-
-	set_bit(IPS_IQOS_BIT, &ct->status);
-#endif
-#endif
 }
 
 static unsigned int nf_nat_sip_expect(struct sk_buff *skb, unsigned int protoff,
@@ -441,16 +414,7 @@ static unsigned int nf_nat_sip_expect(struct sk_buff *skb, unsigned int protoff,
 		int ret;
 
 		exp->tuple.dst.u.udp.port = htons(port);
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		/* cdrouter_sip_71,
-		 * cdrouter_sip_72,
-		 * cdrouter_sip_tcp_71,
-		 * cdrouter_sip_tcp_72
-		 */
-		ret = nf_ct_expect_related(exp, 0);
-#else
 		ret = nf_ct_expect_related(exp, NF_CT_EXP_F_SKIP_MASTER);
-#endif
 		if (ret == 0)
 			break;
 		else if (ret != -EBUSY) {
@@ -643,19 +607,8 @@ static unsigned int nf_nat_sdp_media(struct sk_buff *skb, unsigned int protoff,
 		int ret;
 
 		rtp_exp->tuple.dst.u.udp.port = htons(port);
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		/* cdrouter_sip_71,
-		 * cdrouter_sip_72,
-		 * cdrouter_sip_tcp_71,
-		 * cdrouter_sip_tcp_72
-		 */
-		ret = nf_ct_expect_related(rtp_exp,
-					   0);
-#else
 		ret = nf_ct_expect_related(rtp_exp,
 					   NF_CT_EXP_F_SKIP_MASTER);
-
-#endif
 		if (ret == -EBUSY)
 			continue;
 		else if (ret < 0) {
@@ -663,19 +616,8 @@ static unsigned int nf_nat_sdp_media(struct sk_buff *skb, unsigned int protoff,
 			break;
 		}
 		rtcp_exp->tuple.dst.u.udp.port = htons(port + 1);
-
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		/* cdrouter_sip_71,
-		 * cdrouter_sip_72,
-		 * cdrouter_sip_tcp_71,
-		 * cdrouter_sip_tcp_72
-		 */
-		ret = nf_ct_expect_related(rtcp_exp,
-					   0);
-#else
 		ret = nf_ct_expect_related(rtcp_exp,
 					   NF_CT_EXP_F_SKIP_MASTER);
-#endif
 		if (ret == 0)
 			break;
 		else if (ret == -EBUSY) {

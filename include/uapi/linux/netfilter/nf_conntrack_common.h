@@ -97,16 +97,7 @@ enum ip_conntrack_status {
 	IPS_UNTRACKED_BIT = 12,
 	IPS_UNTRACKED = (1 << IPS_UNTRACKED_BIT),
 
-#ifdef __KERNEL__
-	/* Re-purposed for in-kernel use:
-	 * Tags a conntrack entry that clashed with an existing entry
-	 * on insert.
-	 */
-	IPS_NAT_CLASH_BIT = IPS_UNTRACKED_BIT,
-	IPS_NAT_CLASH = IPS_UNTRACKED,
-#endif
-
-	/* Conntrack got a helper explicitly attached (ruleset, ctnetlink). */
+	/* Conntrack got a helper explicitly attached via CT target. */
 	IPS_HELPER_BIT = 13,
 	IPS_HELPER = (1 << IPS_HELPER_BIT),
 
@@ -114,33 +105,14 @@ enum ip_conntrack_status {
 	IPS_OFFLOAD_BIT = 14,
 	IPS_OFFLOAD = (1 << IPS_OFFLOAD_BIT),
 
-	/* Conntrack has been offloaded to hardware. */
-	IPS_HW_OFFLOAD_BIT = 15,
-	IPS_HW_OFFLOAD = (1 << IPS_HW_OFFLOAD_BIT),
-
-#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
-	/* Conntrack eligible for Blogging */
-	IPS_BLOG_BIT = 16,
-	IPS_BLOG = (1 << IPS_BLOG_BIT),
-
-	/* ingress qos */
-	IPS_IQOS_BIT = 17,
-	IPS_IQOS = (1 << IPS_IQOS_BIT),
-#endif
-
 	/* Be careful here, modifying these bits can make things messy,
 	 * so don't let users modify them directly.
 	 */
 	IPS_UNCHANGEABLE_MASK = (IPS_NAT_DONE_MASK | IPS_NAT_MASK |
 				 IPS_EXPECTED | IPS_CONFIRMED | IPS_DYING |
-				 IPS_SEQ_ADJUST | IPS_TEMPLATE | IPS_UNTRACKED |
-				 IPS_OFFLOAD | IPS_HW_OFFLOAD),
+				 IPS_SEQ_ADJUST | IPS_TEMPLATE | IPS_OFFLOAD),
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	__IPS_MAX_BIT = 18,
-#else
-	__IPS_MAX_BIT = 16,
-#endif
+	__IPS_MAX_BIT = 15,
 };
 
 /* Connection tracking event types */
@@ -158,10 +130,6 @@ enum ip_conntrack_events {
 	IPCT_SECMARK,		/* new security mark has been set */
 	IPCT_LABEL,		/* new connlabel has been set */
 	IPCT_SYNPROXY,		/* synproxy has been set */
-#if defined(CONFIG_BCM_KF_NETFILTER) || !defined(CONFIG_BCM_IN_KERNEL)
-	IPCT_BCM,		/* broadcom info has changed */
-	IPCT_REPLY_CONFIRM,	/* connection reply confirmed */
-#endif
 #ifdef __KERNEL__
 	__IPCT_MAX
 #endif

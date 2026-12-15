@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW303.dts>
+
+/ {
+	model = "FRITZ!Box 7632";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "303";
+		subrevision = "1";
+	};
+
+	soc {
+		pinctrl@1000000 {
+			usb_pw_en_pins: usb_pwr_en_pinmux {
+				pins = "gpio47";
+				function = "gpio";
+				drive-strength = <8>;
+				bias-disable;
+				output-low;
+			};
+		};
+
+		avm-usb-en-gpio {
+			compatible = "avm,gpio-aggregator";
+			pinctrl-0 = <&usb_pw_en_pins>;
+			pinctrl-names = "default";
+
+			gpios = <&tlmm 47 GPIO_ACTIVE_HIGH>;
+			gpio-line-names = "usb-pwr-en";
+		};
+	};
+};
+
+/* VRX */
+&pcie2 {
+	status = "ok";
+	perst-gpio = <&tlmm 48 GPIO_ACTIVE_LOW>;
+};
+
+&pci2_pin {
+	pins = "gpio48";
+};

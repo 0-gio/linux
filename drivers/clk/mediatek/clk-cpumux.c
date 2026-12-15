@@ -6,7 +6,6 @@
 
 #include <linux/clk-provider.h>
 #include <linux/mfd/syscon.h>
-#include <linux/module.h>
 #include <linux/slab.h>
 
 #include "clk-mtk.h"
@@ -85,7 +84,7 @@ int mtk_clk_register_cpumuxes(struct device_node *node,
 	struct clk *clk;
 	struct regmap *regmap;
 
-	regmap = device_node_to_regmap(node);
+	regmap = syscon_node_to_regmap(node);
 	if (IS_ERR(regmap)) {
 		pr_err("Cannot find regmap for %pOF: %ld\n", node,
 		       PTR_ERR(regmap));
@@ -107,5 +106,3 @@ int mtk_clk_register_cpumuxes(struct device_node *node,
 
 	return 0;
 }
-
-MODULE_LICENSE("GPL");

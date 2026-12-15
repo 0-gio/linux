@@ -167,16 +167,6 @@ static const struct __extcon_info {
 		.id = EXTCON_DISP_HMD,
 		.name = "HMD",
 	},
-	[EXTCON_DISP_CVBS] = {
-		.type = EXTCON_TYPE_DISP,
-		.id = EXTCON_DISP_CVBS,
-		.name = "CVBS",
-	},
-	[EXTCON_DISP_EDP] = {
-		.type = EXTCON_TYPE_DISP,
-		.id = EXTCON_DISP_EDP,
-		.name = "EDP",
-	},
 
 	/* Miscellaneous external connector */
 	[EXTCON_DOCK] = {
@@ -206,14 +196,6 @@ static const struct __extcon_info {
  * @attr_name:		"name" sysfs entry
  * @attr_state:		"state" sysfs entry
  * @attrs:		the array pointing to attr_name and attr_state for attr_g
- * @usb_propval:	the array of USB connector properties
- * @chg_propval:	the array of charger connector properties
- * @jack_propval:	the array of jack connector properties
- * @disp_propval:	the array of display connector properties
- * @usb_bits:		the bit array of the USB connector property capabilities
- * @chg_bits:		the bit array of the charger connector property capabilities
- * @jack_bits:		the bit array of the jack connector property capabilities
- * @disp_bits:		the bit array of the display connector property capabilities
  */
 struct extcon_cable {
 	struct extcon_dev *edev;
@@ -504,7 +486,7 @@ EXPORT_SYMBOL_GPL(extcon_sync);
  *
  * Returns 0 if success or error number if fail.
  */
-int extcon_get_state(struct extcon_dev *edev, unsigned int id)
+int extcon_get_state(struct extcon_dev *edev, const unsigned int id)
 {
 	int index, state;
 	unsigned long flags;
@@ -881,8 +863,6 @@ EXPORT_SYMBOL_GPL(extcon_set_property_capability);
  * @extcon_name:	the extcon name provided with extcon_dev_register()
  *
  * Return the pointer of extcon device if success or ERR_PTR(err) if fail.
- * NOTE: This function returns -EPROBE_DEFER so it may only be called from
- * probe() functions.
  */
 struct extcon_dev *extcon_get_extcon_dev(const char *extcon_name)
 {
@@ -896,7 +876,7 @@ struct extcon_dev *extcon_get_extcon_dev(const char *extcon_name)
 		if (!strcmp(sd->name, extcon_name))
 			goto out;
 	}
-	sd = ERR_PTR(-EPROBE_DEFER);
+	sd = NULL;
 out:
 	mutex_unlock(&extcon_dev_list_lock);
 	return sd;
@@ -920,7 +900,7 @@ int extcon_register_notifier(struct extcon_dev *edev, unsigned int id,
 			     struct notifier_block *nb)
 {
 	unsigned long flags;
-	int ret, idx;
+	int ret, idx = -EINVAL;
 
 	if (!edev || !nb)
 		return -EINVAL;
@@ -1432,7 +1412,6 @@ const char *extcon_get_edev_name(struct extcon_dev *edev)
 {
 	return !edev ? NULL : edev->name;
 }
-EXPORT_SYMBOL_GPL(extcon_get_edev_name);
 
 static int __init extcon_class_init(void)
 {

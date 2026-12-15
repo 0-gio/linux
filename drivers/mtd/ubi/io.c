@@ -76,6 +76,7 @@
 #include <linux/crc32.h>
 #include <linux/err.h>
 #include <linux/slab.h>
+#include <linux/reboot.h>
 #include "ubi.h"
 
 static int self_check_not_bad(const struct ubi_device *ubi, int pnum);
@@ -116,6 +117,7 @@ int ubi_io_read(const struct ubi_device *ubi, void *buf, int pnum, int offset,
 	int err, retries = 0;
 	size_t read;
 	loff_t addr;
+	bool device_suspend = false;
 
 	dbg_io("read %d bytes from PEB %d:%d", len, pnum, offset);
 
@@ -169,17 +171,23 @@ retry:
 			ubi_assert(len == read);
 			return UBI_IO_BITFLIPS;
 		}
+#ifdef CONFIG_KASAN
+	device_suspend = nand_device_suspended;
+#endif
+		if (!device_suspend) {
+			if (retries++ < UBI_IO_RETRIES) {
+				ubi_warn(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read only %zd bytes, retry",
+					 err, errstr, len, pnum, offset, read);
+				yield();
+				goto retry;
+			}
 
-		if (retries++ < UBI_IO_RETRIES) {
-			ubi_warn(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read only %zd bytes, retry",
-				 err, errstr, len, pnum, offset, read);
-			yield();
-			goto retry;
+			ubi_err(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read %zd bytes",
+				err, errstr, len, pnum, offset, read);
+			dump_stack();
+		} else {
+			return 0;
 		}
-
-		ubi_err(ubi, "error %d%s while reading %d bytes from PEB %d:%d, read %zd bytes",
-			err, errstr, len, pnum, offset, read);
-		dump_stack();
 
 		/*
 		 * The driver should never return -EBADMSG if it failed to read
@@ -535,14 +543,7 @@ int ubi_io_sync_erase(struct ubi_device *ubi, int pnum, int torture)
 		return -EROFS;
 	}
 
-	/*
-	 * If the flash is ECC-ed then we have to erase the ECC block before we
-	 * can write to it. But the write is in preparation to an erase in the
-	 * first place. This means we cannot zero out EC and VID before the
-	 * erase and we just have to hope the flash starts erasing from the
-	 * start of the page.
-	 */
-	if (ubi->nor_flash && ubi->mtd->writesize == 1) {
+	if (ubi->nor_flash) {
 		err = nor_erase_prepare(ubi, pnum);
 		if (err)
 			return err;
@@ -913,7 +914,12 @@ static int validate_vid_hdr(const struct ubi_device *ubi,
 				ubi_err(ubi, "bad data_size");
 				goto bad;
 			}
-		} else if (lnum > used_ebs - 1) {
+		} else if (lnum == used_ebs - 1) {
+			if (data_size == 0) {
+				ubi_err(ubi, "bad data_size at last LEB");
+				goto bad;
+			}
+		} else {
 			ubi_err(ubi, "too high lnum");
 			goto bad;
 		}
@@ -1299,7 +1305,7 @@ static int self_check_write(struct ubi_device *ubi, const void *buf, int pnum,
 	if (!ubi_dbg_chk_io(ubi))
 		return 0;
 
-	buf1 = __vmalloc(len, GFP_NOFS);
+	buf1 = __vmalloc(len, GFP_NOFS, PAGE_KERNEL);
 	if (!buf1) {
 		ubi_err(ubi, "cannot allocate memory to check writes");
 		return 0;
@@ -1363,7 +1369,7 @@ int ubi_self_check_all_ff(struct ubi_device *ubi, int pnum, int offset, int len)
 	if (!ubi_dbg_chk_io(ubi))
 		return 0;
 
-	buf = __vmalloc(len, GFP_NOFS);
+	buf = __vmalloc(len, GFP_NOFS, PAGE_KERNEL);
 	if (!buf) {
 		ubi_err(ubi, "cannot allocate memory to check for 0xFFs");
 		return 0;

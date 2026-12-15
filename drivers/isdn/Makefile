@@ -3,9 +3,9 @@
 
 # Object files in subdirectories
 
-obj-$(CONFIG_BT_CMTP)			+= capi/
+obj-$(CONFIG_ISDN_CAPI)			+= capi/
 obj-$(CONFIG_MISDN)			+= mISDN/
 obj-$(CONFIG_ISDN)			+= hardware/
 
 # AVM Driver
-obj-$(CONFIG_CAPI_OSLIB)		+= capi_oslib/
+obj-$(CONFIG_CAPI_OSLIB)        		+= capi_oslib/

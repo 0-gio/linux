@@ -42,6 +42,10 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 			return notifier_from_errno(err);
 
 		if (event == NETDEV_REGISTER) {
+#ifdef CONFIG_BRIDGE_VLAN_FILTERING
+			br_vlan_disable_default_pvid(netdev_priv(dev));
+#endif
+
 			/* register of bridge completed, add sysfs entries */
 			err = br_sysfs_addbr(dev);
 			if (err)
@@ -122,7 +126,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_PRE_TYPE_CHANGE:
-		/* Forbid underlying device to change its type. */
+		/* Forbid underlaying device to change its type. */
 		return NOTIFY_BAD;
 
 	case NETDEV_RESEND_IGMP:
@@ -186,11 +190,6 @@ static int br_switchdev_event(struct notifier_block *unused,
 		br_fdb_offloaded_set(br, p, fdb_info->addr,
 				     fdb_info->vid, fdb_info->offloaded);
 		break;
-	case SWITCHDEV_FDB_FLUSH_TO_BRIDGE:
-		fdb_info = ptr;
-		/* Don't delete static entries */
-		br_fdb_delete_by_port(br, p, fdb_info->vid, 0);
-		break;
 	}
 
 out:
@@ -199,48 +198,6 @@ out:
 
 static struct notifier_block br_switchdev_notifier = {
 	.notifier_call = br_switchdev_event,
-};
-
-/* called under rtnl_mutex */
-static int br_switchdev_blocking_event(struct notifier_block *nb,
-				       unsigned long event, void *ptr)
-{
-	struct netlink_ext_ack *extack = netdev_notifier_info_to_extack(ptr);
-	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
-	struct switchdev_notifier_brport_info *brport_info;
-	const struct switchdev_brport *b;
-	struct net_bridge_port *p;
-	int err = NOTIFY_DONE;
-
-	p = br_port_get_rtnl(dev);
-	if (!p)
-		goto out;
-
-	switch (event) {
-	case SWITCHDEV_BRPORT_OFFLOADED:
-		brport_info = ptr;
-		b = &brport_info->brport;
-
-		err = br_switchdev_port_offload(p, b->dev, b->ctx,
-						b->atomic_nb, b->blocking_nb,
-						b->tx_fwd_offload, extack);
-		err = notifier_from_errno(err);
-		break;
-	case SWITCHDEV_BRPORT_UNOFFLOADED:
-		brport_info = ptr;
-		b = &brport_info->brport;
-
-		br_switchdev_port_unoffload(p, b->ctx, b->atomic_nb,
-					    b->blocking_nb);
-		break;
-	}
-
-out:
-	return err;
-}
-
-static struct notifier_block br_switchdev_blocking_notifier = {
-	.notifier_call = br_switchdev_blocking_event,
 };
 
 /* br_boolopt_toggle - change user-controlled boolean option
@@ -256,14 +213,9 @@ static struct notifier_block br_switchdev_blocking_notifier = {
 int br_boolopt_toggle(struct net_bridge *br, enum br_boolopt_id opt, bool on,
 		      struct netlink_ext_ack *extack)
 {
-	int err = 0;
-
 	switch (opt) {
 	case BR_BOOLOPT_NO_LL_LEARN:
 		br_opt_toggle(br, BROPT_NO_LL_LEARN, on);
-		break;
-	case BR_BOOLOPT_MCAST_VLAN_SNOOPING:
-		err = br_multicast_toggle_vlan_snooping(br, on, extack);
 		break;
 	default:
 		/* shouldn't be called with unsupported options */
@@ -271,7 +223,7 @@ int br_boolopt_toggle(struct net_bridge *br, enum br_boolopt_id opt, bool on,
 		break;
 	}
 
-	return err;
+	return 0;
 }
 
 int br_boolopt_get(const struct net_bridge *br, enum br_boolopt_id opt)
@@ -279,8 +231,6 @@ int br_boolopt_get(const struct net_bridge *br, enum br_boolopt_id opt)
 	switch (opt) {
 	case BR_BOOLOPT_NO_LL_LEARN:
 		return br_opt_get(br, BROPT_NO_LL_LEARN);
-	case BR_BOOLOPT_MCAST_VLAN_SNOOPING:
-		return br_opt_get(br, BROPT_MCAST_VLAN_SNOOPING_ENABLED);
 	default:
 		/* shouldn't be called with unsupported options */
 		WARN_ON(1);
@@ -369,7 +319,7 @@ static int __init br_init(void)
 {
 	int err;
 
-	BUILD_BUG_ON(sizeof(struct br_input_skb_cb) > sizeof_field(struct sk_buff, cb));
+	BUILD_BUG_ON(sizeof(struct br_input_skb_cb) > FIELD_SIZEOF(struct sk_buff, cb));
 
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
@@ -397,19 +347,15 @@ static int __init br_init(void)
 	if (err)
 		goto err_out4;
 
-	err = register_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
+	err = br_netlink_init();
 	if (err)
 		goto err_out5;
 
-	err = br_netlink_init();
+	err = br_flood_rl_init();
 	if (err)
 		goto err_out6;
 
-	err = br_flood_rl_init();
-	if (err)
-		goto err_out7;
-
-	brioctl_set(br_ioctl_stub);
+	brioctl_set(br_ioctl_deviceless_stub);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
@@ -423,10 +369,8 @@ static int __init br_init(void)
 
 	return 0;
 
-err_out7:
-	br_netlink_fini();
 err_out6:
-	unregister_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
+	br_netlink_fini();
 err_out5:
 	unregister_switchdev_notifier(&br_switchdev_notifier);
 err_out4:
@@ -447,7 +391,6 @@ static void __exit br_deinit(void)
 	stp_proto_unregister(&br_stp_proto);
 	br_flood_rl_fini();
 	br_netlink_fini();
-	unregister_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
 	unregister_switchdev_notifier(&br_switchdev_notifier);
 	unregister_netdevice_notifier(&br_device_notifier);
 	brioctl_set(NULL);
@@ -461,6 +404,10 @@ static void __exit br_deinit(void)
 #endif
 	br_fdb_fini();
 }
+
+/* Hook for bridge event notifications */
+br_notify_hook_t __rcu *br_notify_hook __read_mostly;
+EXPORT_SYMBOL_GPL(br_notify_hook);
 
 module_init(br_init)
 module_exit(br_deinit)

@@ -13,9 +13,19 @@ config PWRSEQ_EMMC
 	  This driver can also be built as a module. If so, the module
 	  will be called pwrseq_emmc.
 
+config PWRSEQ_IPQ
+	tristate "HW reset support for IPQ SD card block"
+	depends on OF
+	help
+	  This selects hardware reset support for the IPQ SD card
+	  block. By default this option is set to n.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called pwrseq_ipq.
+
 config PWRSEQ_SD8787
 	tristate "HW reset support for SD8787 BT + Wifi module"
-	depends on OF && (MWIFIEX || BT_MRVL_SDIO || LIBERTAS_SDIO || WILC1000_SDIO)
+	depends on OF && (MWIFIEX || BT_MRVL_SDIO || LIBERTAS_SDIO)
 	help
 	  This selects hardware reset support for the SD8787 BT + Wifi
 	  module. By default this option is set to n.
@@ -69,18 +79,6 @@ config SDIO_UART
 	  SDIO function driver for SDIO cards that implements the UART
 	  class, as well as the GPS class which appears like a UART.
 
-config MMC_OOPS
-	tristate "Log panic/oops to an MMC buffer"
-	depends on BCM_KF_MMC_OOPS
-	help
-	  This enables panic and oops messages to be logged to a circular
-	  buffer in a mmc sector where it can be read back and dump to
-	  console or a file. This is a best effort driver which writes
-	  to the emmc without waiting for a response as interrupts will
-	  be disabled in panic context. There is an added restriction
-	  that this feature will only work if the last accessed HW
-	  partition was the USERDATA partition.
-
 config MMC_TEST
 	tristate "MMC host test driver"
 	help
@@ -93,11 +91,3 @@ config MMC_TEST
 	  This driver is only of interest to those developing or
 	  testing a host driver. Most people should say N here.
 
-config MMC_CRYPTO
-	bool "MMC Crypto Engine Support"
-	depends on BLK_INLINE_ENCRYPTION
-	help
-	  Enable Crypto Engine Support in MMC.
-	  Enabling this makes it possible for the kernel to use the crypto
-	  capabilities of the MMC device (if present) to perform crypto
-	  operations on data being transferred to/from the device.

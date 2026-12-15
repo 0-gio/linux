@@ -11,9 +11,6 @@
 #include <linux/interrupt.h>
 #include <linux/moduleparam.h>
 #include <linux/timer.h>
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-#include <linux/buzzz.h>
-#endif
 
 #include "internals.h"
 
@@ -37,11 +34,7 @@ static atomic_t irq_poll_active;
  * true and let the handler run.
  */
 bool irq_wait_for_poll(struct irq_desc *desc)
-	__must_hold(&desc->lock)
 {
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-	BUZZZ_KNL3(IRQ_WAIT_POLL, desc->irq_data.irq, 0);
-#endif
 	if (WARN_ONCE(irq_poll_cpu == smp_processor_id(),
 		      "irq poll in progress on cpu %d for irq %d\n",
 		      smp_processor_id(), desc->irq_data.irq))
@@ -70,9 +63,6 @@ static int try_one_irq(struct irq_desc *desc, bool force)
 	irqreturn_t ret = IRQ_NONE;
 	struct irqaction *action;
 
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-	BUZZZ_KNL3(IRQ_MISROUTED, desc->irq_data.irq, 0);
-#endif
 	raw_spin_lock(&desc->lock);
 
 	/*
@@ -412,10 +402,6 @@ void note_interrupt(struct irq_desc *desc, irqreturn_t action_ret)
 			desc->irqs_unhandled -= ok;
 	}
 
-	if (likely(!desc->irqs_unhandled))
-		return;
-
-	/* Now getting into unhandled irq detection */
 	desc->irq_count++;
 	if (likely(desc->irq_count < 100000))
 		return;

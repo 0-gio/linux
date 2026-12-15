@@ -825,7 +825,7 @@ void lbs_send_disconnect_notification(struct lbs_private *priv,
 				      bool locally_generated)
 {
 	cfg80211_disconnected(priv->dev, 0, NULL, 0, locally_generated,
-			      GFP_KERNEL);
+			      NL80211_MLO_INVALID_LINK_ID, GFP_KERNEL);
 }
 
 void lbs_send_mic_failureevent(struct lbs_private *priv, u32 event)
@@ -1416,7 +1416,7 @@ int lbs_disconnect(struct lbs_private *priv, u16 reason)
 	cfg80211_disconnected(priv->dev,
 			reason,
 			NULL, 0, true,
-			GFP_KERNEL);
+			NL80211_MLO_INVALID_LINK_ID, GFP_KERNEL);
 	priv->connect_status = LBS_DISCONNECTED;
 
 	return 0;
@@ -1437,7 +1437,7 @@ static int lbs_cfg_disconnect(struct wiphy *wiphy, struct net_device *dev,
 }
 
 static int lbs_cfg_set_default_key(struct wiphy *wiphy,
-				   struct net_device *netdev, int link_id,
+				   struct net_device *netdev,
 				   u8 key_index, bool unicast,
 				   bool multicast)
 {
@@ -1457,8 +1457,8 @@ static int lbs_cfg_set_default_key(struct wiphy *wiphy,
 
 
 static int lbs_cfg_add_key(struct wiphy *wiphy, struct net_device *netdev,
-			   int link_id, u8 idx, bool pairwise,
-			   const u8 *mac_addr, struct key_params *params)
+			   u8 idx, bool pairwise, const u8 *mac_addr,
+			   struct key_params *params)
 {
 	struct lbs_private *priv = wiphy_priv(wiphy);
 	u16 key_info;
@@ -1518,8 +1518,7 @@ static int lbs_cfg_add_key(struct wiphy *wiphy, struct net_device *netdev,
 
 
 static int lbs_cfg_del_key(struct wiphy *wiphy, struct net_device *netdev,
-			   int link_id, u8 key_index, bool pairwise,
-			   const u8 *mac_addr)
+			   u8 key_index, bool pairwise, const u8 *mac_addr)
 {
 
 	lbs_deb_assoc("del_key: key_idx %d, mac_addr %pM\n",

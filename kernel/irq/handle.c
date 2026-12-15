@@ -15,9 +15,6 @@
 #include <linux/kernel_stat.h>
 
 #include <trace/events/irq.h>
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-#include <linux/buzzz.h>
-#endif
 
 #include "internals.h"
 
@@ -35,9 +32,6 @@ void handle_bad_irq(struct irq_desc *desc)
 {
 	unsigned int irq = irq_desc_get_irq(desc);
 
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-	BUZZZ_KNL3(IRQ_BAD, irq, 0);
-#endif
 	print_irq_desc(irq, desc);
 	kstat_incr_irqs_this_cpu(desc);
 	ack_bad_irq(irq);
@@ -151,21 +145,8 @@ irqreturn_t __handle_irq_event_percpu(struct irq_desc *desc, unsigned int *flags
 	for_each_action_of_desc(desc, action) {
 		irqreturn_t res;
 
-		/*
-		 * If this IRQ would be threaded under force_irqthreads, mark it so.
-		 */
-		if (irq_settings_can_thread(desc) &&
-		    !(action->flags & (IRQF_NO_THREAD | IRQF_PERCPU | IRQF_ONESHOT)))
-			lockdep_hardirq_threaded();
-
 		trace_irq_handler_entry(irq, action);
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-		BUZZZ_KNL3(IRQ_ENT, irq, action->handler);
-#endif
 		res = action->handler(irq, action->dev_id);
-#if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
-		BUZZZ_KNL3(IRQ_EXT, irq, action->handler);
-#endif
 		trace_irq_handler_exit(irq, action, res);
 
 		if (WARN_ONCE(!irqs_disabled(),"irq %u handler %pS enabled interrupts\n",
@@ -185,7 +166,7 @@ irqreturn_t __handle_irq_event_percpu(struct irq_desc *desc, unsigned int *flags
 
 			__irq_wake_thread(desc, action);
 
-			fallthrough;	/* to add to randomness */
+			/* Fall through - to add to randomness */
 		case IRQ_HANDLED:
 			*flags |= action->flags;
 			break;
@@ -209,7 +190,7 @@ irqreturn_t handle_irq_event_percpu(struct irq_desc *desc)
 
 	add_interrupt_randomness(desc->irq_data.irq);
 
-	if (!irq_settings_no_debug(desc))
+	if (!noirqdebug)
 		note_interrupt(desc, retval);
 	return retval;
 }

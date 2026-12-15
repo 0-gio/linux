@@ -42,7 +42,7 @@ void pci_set_bus_of_node(struct pci_bus *bus)
 	} else {
 		node = of_node_get(bus->self->dev.of_node);
 		if (node && of_property_read_bool(node, "external-facing"))
-			bus->self->external_facing = true;
+			bus->self->untrusted = true;
 	}
 
 	bus->dev.of_node = node;
@@ -101,13 +101,6 @@ struct irq_domain *pci_host_bridge_of_msi_domain(struct pci_bus *bus)
 #else
 	return NULL;
 #endif
-}
-
-bool pci_host_of_has_msi_map(struct device *dev)
-{
-	if (dev && dev->of_node)
-		return of_get_property(dev->of_node, "msi-map", NULL);
-	return false;
 }
 
 static inline int __of_pci_pci_compare(struct device_node *node,
@@ -197,18 +190,10 @@ int of_pci_parse_bus_range(struct device_node *node, struct resource *res)
 EXPORT_SYMBOL_GPL(of_pci_parse_bus_range);
 
 /**
- * of_get_pci_domain_nr - Find the host bridge domain number
- *			  of the given device node.
- * @node: Device tree node with the domain information.
+ * This function will try to obtain the host bridge domain number by
+ * finding a property called "linux,pci-domain" of the given device node.
  *
- * This function will try to obtain the host bridge domain number by finding
- * a property called "linux,pci-domain" of the given device node.
- *
- * Return:
- * * > 0	- On success, an associated domain number.
- * * -EINVAL	- The property "linux,pci-domain" does not exist.
- * * -ENODATA	- The linux,pci-domain" property does not have value.
- * * -EOVERFLOW	- Invalid "linux,pci-domain" property value.
+ * @node: device tree node with the domain information
  *
  * Returns the associated domain number from DT in the range [0-0xffff], or
  * a negative value if the required property is not found.
@@ -251,6 +236,7 @@ void of_pci_check_probe_only(void)
 }
 EXPORT_SYMBOL_GPL(of_pci_check_probe_only);
 
+#if defined(CONFIG_OF_ADDRESS)
 /**
  * devm_of_pci_get_host_bridge_resources() - Resource-managed parsing of PCI
  *                                           host bridge resources from DT
@@ -258,8 +244,6 @@ EXPORT_SYMBOL_GPL(of_pci_check_probe_only);
  * @busno: bus number associated with the bridge root bus
  * @bus_max: maximum number of buses for this bridge
  * @resources: list where the range of resources will be added after DT parsing
- * @ib_resources: list where the range of inbound resources (with addresses
- *                from 'dma-ranges') will be added after DT parsing
  * @io_base: pointer to a variable that will contain on return the physical
  * address for the start of the I/O range. Can be NULL if the caller doesn't
  * expect I/O ranges to be present in the device tree.
@@ -271,18 +255,16 @@ EXPORT_SYMBOL_GPL(of_pci_check_probe_only);
  * It returns zero if the range parsing has been successful or a standard error
  * value if it failed.
  */
-static int devm_of_pci_get_host_bridge_resources(struct device *dev,
+int devm_of_pci_get_host_bridge_resources(struct device *dev,
 			unsigned char busno, unsigned char bus_max,
-			struct list_head *resources,
-			struct list_head *ib_resources,
-			resource_size_t *io_base)
+			struct list_head *resources, resource_size_t *io_base)
 {
 	struct device_node *dev_node = dev->of_node;
 	struct resource *res, tmp_res;
 	struct resource *bus_range;
 	struct of_pci_range range;
 	struct of_pci_range_parser parser;
-	const char *range_type;
+	char range_type[4];
 	int err;
 
 	if (io_base)
@@ -310,18 +292,18 @@ static int devm_of_pci_get_host_bridge_resources(struct device *dev,
 	/* Check for ranges property */
 	err = of_pci_range_parser_init(&parser, dev_node);
 	if (err)
-		return 0;
+		goto failed;
 
 	dev_dbg(dev, "Parsing ranges property...\n");
 	for_each_of_pci_range(&parser, &range) {
 		/* Read next ranges element */
 		if ((range.flags & IORESOURCE_TYPE_BITS) == IORESOURCE_IO)
-			range_type = "IO";
+			snprintf(range_type, 4, " IO");
 		else if ((range.flags & IORESOURCE_TYPE_BITS) == IORESOURCE_MEM)
-			range_type = "MEM";
+			snprintf(range_type, 4, "MEM");
 		else
-			range_type = "err";
-		dev_info(dev, "  %6s %#012llx..%#012llx -> %#012llx\n",
+			snprintf(range_type, 4, "err");
+		dev_info(dev, "  %s %#010llx..%#010llx -> %#010llx\n",
 			 range_type, range.cpu_addr,
 			 range.cpu_addr + range.size - 1, range.pci_addr);
 
@@ -353,53 +335,9 @@ static int devm_of_pci_get_host_bridge_resources(struct device *dev,
 				dev_warn(dev, "More than one I/O resource converted for %pOF. CPU base address for old range lost!\n",
 					 dev_node);
 			*io_base = range.cpu_addr;
-		} else if (resource_type(res) == IORESOURCE_MEM) {
-			res->flags &= ~IORESOURCE_MEM_64;
 		}
 
 		pci_add_resource_offset(resources, res,	res->start - range.pci_addr);
-	}
-
-	/* Check for dma-ranges property */
-	if (!ib_resources)
-		return 0;
-	err = of_pci_dma_range_parser_init(&parser, dev_node);
-	if (err)
-		return 0;
-
-	dev_dbg(dev, "Parsing dma-ranges property...\n");
-	for_each_of_pci_range(&parser, &range) {
-		struct resource_entry *entry;
-		/*
-		 * If we failed translation or got a zero-sized region
-		 * then skip this range
-		 */
-		if (((range.flags & IORESOURCE_TYPE_BITS) != IORESOURCE_MEM) ||
-		    range.cpu_addr == OF_BAD_ADDR || range.size == 0)
-			continue;
-
-		dev_info(dev, "  %6s %#012llx..%#012llx -> %#012llx\n",
-			 "IB MEM", range.cpu_addr,
-			 range.cpu_addr + range.size - 1, range.pci_addr);
-
-
-		err = of_pci_range_to_resource(&range, dev_node, &tmp_res);
-		if (err)
-			continue;
-
-		res = devm_kmemdup(dev, &tmp_res, sizeof(tmp_res), GFP_KERNEL);
-		if (!res) {
-			err = -ENOMEM;
-			goto failed;
-		}
-
-		/* Keep the resource list sorted */
-		resource_list_for_each_entry(entry, ib_resources)
-			if (entry->res->start > res->start)
-				break;
-
-		pci_add_resource_offset(&entry->node, res,
-					res->start - range.pci_addr);
 	}
 
 	return 0;
@@ -408,6 +346,8 @@ failed:
 	pci_free_resource_list(resources);
 	return err;
 }
+EXPORT_SYMBOL_GPL(devm_of_pci_get_host_bridge_resources);
+#endif /* CONFIG_OF_ADDRESS */
 
 #if IS_ENABLED(CONFIG_OF_IRQ)
 /**
@@ -540,26 +480,25 @@ int of_irq_parse_and_map_pci(const struct pci_dev *dev, u8 slot, u8 pin)
 EXPORT_SYMBOL_GPL(of_irq_parse_and_map_pci);
 #endif	/* CONFIG_OF_IRQ */
 
-static int pci_parse_request_of_pci_ranges(struct device *dev,
-					   struct pci_host_bridge *bridge)
+int pci_parse_request_of_pci_ranges(struct device *dev,
+				    struct list_head *resources,
+				    struct resource **bus_range)
 {
 	int err, res_valid = 0;
 	resource_size_t iobase;
 	struct resource_entry *win, *tmp;
 
-	INIT_LIST_HEAD(&bridge->windows);
-	INIT_LIST_HEAD(&bridge->dma_ranges);
-
-	err = devm_of_pci_get_host_bridge_resources(dev, 0, 0xff, &bridge->windows,
-						    &bridge->dma_ranges, &iobase);
+	INIT_LIST_HEAD(resources);
+	err = devm_of_pci_get_host_bridge_resources(dev, 0, 0xff, resources,
+						    &iobase);
 	if (err)
 		return err;
 
-	err = devm_request_pci_bus_resources(dev, &bridge->windows);
+	err = devm_request_pci_bus_resources(dev, resources);
 	if (err)
-		return err;
+		goto out_release_res;
 
-	resource_list_for_each_entry_safe(win, tmp, &bridge->windows) {
+	resource_list_for_each_entry_safe(win, tmp, resources) {
 		struct resource *res = win->res;
 
 		switch (resource_type(res)) {
@@ -573,45 +512,32 @@ static int pci_parse_request_of_pci_ranges(struct device *dev,
 			break;
 		case IORESOURCE_MEM:
 			res_valid |= !(res->flags & IORESOURCE_PREFETCH);
-
-			if (!(res->flags & IORESOURCE_PREFETCH))
-				if (upper_32_bits(resource_size(res)))
-					dev_warn(dev, "Memory resource size exceeds max for 32 bits\n");
-
+			break;
+		case IORESOURCE_BUS:
+			if (bus_range)
+				*bus_range = res;
 			break;
 		}
 	}
 
-	if (!res_valid)
-		dev_warn(dev, "non-prefetchable memory resource required\n");
-
-	return 0;
-}
-
-int devm_of_pci_bridge_init(struct device *dev, struct pci_host_bridge *bridge)
-{
-	if (!dev->of_node)
+	if (res_valid)
 		return 0;
 
-	bridge->swizzle_irq = pci_common_swizzle;
-	bridge->map_irq = of_irq_parse_and_map_pci;
+	dev_err(dev, "non-prefetchable memory resource required\n");
+	err = -EINVAL;
 
-	return pci_parse_request_of_pci_ranges(dev, bridge);
+ out_release_res:
+	pci_free_resource_list(resources);
+	return err;
 }
 
 #endif /* CONFIG_PCI */
 
 /**
- * of_pci_get_max_link_speed - Find the maximum link speed of the given device node.
- * @node: Device tree node with the maximum link speed information.
- *
  * This function will try to find the limitation of link speed by finding
  * a property called "max-link-speed" of the given device node.
  *
- * Return:
- * * > 0	- On success, a maximum link speed.
- * * -EINVAL	- Invalid "max-link-speed" property value, or failure to access
- *		  the property of the device tree node.
+ * @node: device tree node with the max link speed information
  *
  * Returns the associated max link speed from DT, or a negative value if the
  * required property is not found or is invalid.
@@ -621,41 +547,9 @@ int of_pci_get_max_link_speed(struct device_node *node)
 	u32 max_link_speed;
 
 	if (of_property_read_u32(node, "max-link-speed", &max_link_speed) ||
-	    max_link_speed == 0 || max_link_speed > 4)
+	    max_link_speed > 4)
 		return -EINVAL;
 
 	return max_link_speed;
 }
 EXPORT_SYMBOL_GPL(of_pci_get_max_link_speed);
-
-/**
- * of_pci_get_max_link_width - Find the maximum link width of
- * the given device node.
- * @node: Device tree node with the maximum link width
- *      information.
- *
- * This function will try to find the limitation of link width
- * (i.e. number of PCIe lanes) by finding a property called
- * "max-link-width" of the given device node.
- *
- * Return:
- * * > 0	- On success, a maximum link width.
- * * -EINVAL	- Invalid "max-link-width" property value, or
- *		  failure to access the property of the device
- *		  tree node.
- *
- * Returns the associated max link width from DT, or a negative
- * value if the required property is not found or is invalid.
- */
-int of_pci_get_max_link_width(struct device_node *node)
-{
-	u32 max_link_width;
-
-	if (of_property_read_u32(node, "max-link-width", &max_link_width) ||
-	    max_link_width == 0 || max_link_width > 32 ||
-	    !is_power_of_2(max_link_width))
-		return -EINVAL;
-
-	return max_link_width;
-}
-EXPORT_SYMBOL_GPL(of_pci_get_max_link_width);

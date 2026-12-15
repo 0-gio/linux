@@ -87,15 +87,15 @@ static void fsnotify_unmount_inodes(struct super_block *sb)
 
 	if (iput_inode)
 		iput(iput_inode);
+	/* Wait for outstanding inode references from connectors */
+	wait_var_event(&sb->s_fsnotify_inode_refs,
+		       !atomic_long_read(&sb->s_fsnotify_inode_refs));
 }
 
 void fsnotify_sb_delete(struct super_block *sb)
 {
 	fsnotify_unmount_inodes(sb);
 	fsnotify_clear_marks_by_sb(sb);
-	/* Wait for outstanding object references from connectors */
-	wait_var_event(&sb->s_fsnotify_connectors,
-		       !atomic_long_read(&sb->s_fsnotify_connectors));
 }
 
 /*
@@ -105,12 +105,16 @@ void fsnotify_sb_delete(struct super_block *sb)
  * parent cares.  Thus when an event happens on a child it can quickly tell if
  * if there is a need to find a parent and send the event to the parent.
  */
-void fsnotify_set_children_dentry_flags(struct inode *inode)
+void __fsnotify_update_child_dentry_flags(struct inode *inode)
 {
 	struct dentry *alias;
+	int watched;
 
 	if (!S_ISDIR(inode->i_mode))
 		return;
+
+	/* determine if the children should tell inode about their events */
+	watched = fsnotify_inode_watches_children(inode);
 
 	spin_lock(&inode->i_lock);
 	/* run all of the dentries associated with this inode.  Since this is a
@@ -127,30 +131,15 @@ void fsnotify_set_children_dentry_flags(struct inode *inode)
 				continue;
 
 			spin_lock_nested(&child->d_lock, DENTRY_D_LOCK_NESTED);
-			child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED;
+			if (watched)
+				child->d_flags |= DCACHE_FSNOTIFY_PARENT_WATCHED;
+			else
+				child->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED;
 			spin_unlock(&child->d_lock);
 		}
 		spin_unlock(&alias->d_lock);
 	}
 	spin_unlock(&inode->i_lock);
-}
-
-/*
- * Lazily clear false positive PARENT_WATCHED flag for child whose parent had
- * stopped watching children.
- */
-static void fsnotify_clear_child_dentry_flag(struct inode *pinode,
-					     struct dentry *dentry)
-{
-	spin_lock(&dentry->d_lock);
-	/*
-	 * d_lock is a sufficient barrier to prevent observing a non-watched
-	 * parent state from before the fsnotify_set_children_dentry_flags()
-	 * or fsnotify_update_flags() call that had set PARENT_WATCHED.
-	 */
-	if (!fsnotify_inode_watches_children(pinode))
-		dentry->d_flags &= ~DCACHE_FSNOTIFY_PARENT_WATCHED;
-	spin_unlock(&dentry->d_lock);
 }
 
 /* Are inode/sb/mount interested in parent and name info with this event? */
@@ -162,13 +151,6 @@ static bool fsnotify_event_needs_parent(struct inode *inode, struct mount *mnt,
 	/* We only send parent/name to inode/sb/mount for events on non-dir */
 	if (mask & FS_ISDIR)
 		return false;
-
-	/*
-	 * All events that are possible on child can also may be reported with
-	 * parent/name info to inode/sb/mount.  Otherwise, a watching parent
-	 * could result in events reported with unexpected name info to sb/mount.
-	 */
-	BUILD_BUG_ON(FS_EVENTS_POSS_ON_CHILD & ~FS_EVENTS_POSS_TO_PARENT);
 
 	/* Did either inode/sb/mount subscribe for events with parent/name? */
 	marks_mask |= fsnotify_parent_needed_mask(inode->i_fsnotify_mask);
@@ -221,7 +203,7 @@ int __fsnotify_parent(struct dentry *dentry, __u32 mask, const void *data,
 	p_inode = parent->d_inode;
 	p_mask = fsnotify_inode_watches_children(p_inode);
 	if (unlikely(parent_watched && !p_mask))
-		fsnotify_clear_child_dentry_flag(p_inode, dentry);
+		__fsnotify_update_child_dentry_flags(p_inode);
 
 	/*
 	 * Include parent/name in notification either if some notification
@@ -250,79 +232,47 @@ notify:
 }
 EXPORT_SYMBOL_GPL(__fsnotify_parent);
 
-static int fsnotify_handle_inode_event(struct fsnotify_group *group,
-				       struct fsnotify_mark *inode_mark,
-				       u32 mask, const void *data, int data_type,
-				       struct inode *dir, const struct qstr *name,
-				       u32 cookie)
-{
-	const struct path *path = fsnotify_data_path(data, data_type);
-	struct inode *inode = fsnotify_data_inode(data, data_type);
-	const struct fsnotify_ops *ops = group->ops;
-
-	if (WARN_ON_ONCE(!ops->handle_inode_event))
-		return 0;
-
-	if ((inode_mark->mask & FS_EXCL_UNLINK) &&
-	    path && d_unlinked(path->dentry))
-		return 0;
-
-	/* Check interest of this mark in case event was sent with two marks */
-	if (!(mask & inode_mark->mask & ALL_FSNOTIFY_EVENTS))
-		return 0;
-
-	return ops->handle_inode_event(inode_mark, mask, inode, dir, name, cookie);
-}
-
 static int fsnotify_handle_event(struct fsnotify_group *group, __u32 mask,
 				 const void *data, int data_type,
 				 struct inode *dir, const struct qstr *name,
 				 u32 cookie, struct fsnotify_iter_info *iter_info)
 {
 	struct fsnotify_mark *inode_mark = fsnotify_iter_inode_mark(iter_info);
-	struct fsnotify_mark *parent_mark = fsnotify_iter_parent_mark(iter_info);
+	struct fsnotify_mark *child_mark = fsnotify_iter_child_mark(iter_info);
+	struct inode *inode = fsnotify_data_inode(data, data_type);
+	const struct fsnotify_ops *ops = group->ops;
 	int ret;
+
+	if (WARN_ON_ONCE(!ops->handle_inode_event))
+		return 0;
 
 	if (WARN_ON_ONCE(fsnotify_iter_sb_mark(iter_info)) ||
 	    WARN_ON_ONCE(fsnotify_iter_vfsmount_mark(iter_info)))
 		return 0;
 
-	if (parent_mark) {
-		/*
-		 * parent_mark indicates that the parent inode is watching
-		 * children and interested in this event, which is an event
-		 * possible on child. But is *this mark* watching children and
-		 * interested in this event?
-		 */
-		if (parent_mark->mask & FS_EVENT_ON_CHILD) {
-			ret = fsnotify_handle_inode_event(group, parent_mark, mask,
-							  data, data_type, dir, name, 0);
-			if (ret)
-				return ret;
-		}
-		if (!inode_mark)
-			return 0;
-	}
-
 	/*
-	 * Some events can be sent on both parent dir and child marks (e.g.
-	 * FS_ATTRIB).  If both parent dir and child are watching, report the
-	 * event once to parent dir with name (if interested) and once to child
-	 * without name (if interested).
-	 *
-	 * In any case regardless whether the parent is watching or not, the
-	 * child watcher is expecting an event without the FS_EVENT_ON_CHILD
-	 * flag. The file name is expected if and only if this is a directory
-	 * event.
+	 * An event can be sent on child mark iterator instead of inode mark
+	 * iterator because of other groups that have interest of this inode
+	 * and have marks on both parent and child.  We can simplify this case.
 	 */
-	mask &= ~FS_EVENT_ON_CHILD;
-	if (!(mask & ALL_FSNOTIFY_DIRENT_EVENTS)) {
+	if (!inode_mark) {
+		inode_mark = child_mark;
+		child_mark = NULL;
 		dir = NULL;
 		name = NULL;
 	}
 
-	return fsnotify_handle_inode_event(group, inode_mark, mask, data, data_type,
-					   dir, name, cookie);
+	ret = ops->handle_inode_event(inode_mark, mask, inode, dir, name);
+	if (ret || !child_mark)
+		return ret;
+
+	/*
+	 * Some events can be sent on both parent dir and child marks
+	 * (e.g. FS_ATTRIB).  If both parent dir and child are watching,
+	 * report the event once to parent dir with name and once to child
+	 * without name.
+	 */
+	return ops->handle_inode_event(child_mark, mask, inode, NULL, NULL);
 }
 
 static int send_to_group(__u32 mask, const void *data, int data_type,
@@ -480,7 +430,7 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 	struct fsnotify_iter_info iter_info = {};
 	struct super_block *sb;
 	struct mount *mnt = NULL;
-	struct inode *parent = NULL;
+	struct inode *child = NULL;
 	int ret = 0;
 	__u32 test_mask, marks_mask;
 
@@ -492,10 +442,11 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 		inode = dir;
 	} else if (mask & FS_EVENT_ON_CHILD) {
 		/*
-		 * Event on child - report on TYPE_PARENT to dir if it is
-		 * watching children and on TYPE_INODE to child.
+		 * Event on child - report on TYPE_INODE to dir if it is
+		 * watching children and on TYPE_CHILD to child.
 		 */
-		parent = dir;
+		child = inode;
+		inode = dir;
 	}
 	sb = inode->i_sb;
 
@@ -509,7 +460,7 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 	if (!sb->s_fsnotify_marks &&
 	    (!mnt || !mnt->mnt_fsnotify_marks) &&
 	    (!inode || !inode->i_fsnotify_marks) &&
-	    (!parent || !parent->i_fsnotify_marks))
+	    (!child || !child->i_fsnotify_marks))
 		return 0;
 
 	marks_mask = sb->s_fsnotify_mask;
@@ -517,8 +468,8 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 		marks_mask |= mnt->mnt_fsnotify_mask;
 	if (inode)
 		marks_mask |= inode->i_fsnotify_mask;
-	if (parent)
-		marks_mask |= parent->i_fsnotify_mask;
+	if (child)
+		marks_mask |= child->i_fsnotify_mask;
 
 
 	/*
@@ -541,9 +492,9 @@ int fsnotify(__u32 mask, const void *data, int data_type, struct inode *dir,
 		iter_info.marks[FSNOTIFY_OBJ_TYPE_INODE] =
 			fsnotify_first_mark(&inode->i_fsnotify_marks);
 	}
-	if (parent) {
-		iter_info.marks[FSNOTIFY_OBJ_TYPE_PARENT] =
-			fsnotify_first_mark(&parent->i_fsnotify_marks);
+	if (child) {
+		iter_info.marks[FSNOTIFY_OBJ_TYPE_CHILD] =
+			fsnotify_first_mark(&child->i_fsnotify_marks);
 	}
 
 	/*

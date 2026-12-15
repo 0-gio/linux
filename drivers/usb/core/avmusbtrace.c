@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *
+ *   
  *   Copyright (C) 2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
@@ -14,7 +14,7 @@
  *
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
 #if defined (CONFIG_AVM_NET_TRACE)
@@ -62,20 +62,19 @@ struct pcap_usb_hdr_189 {
 void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int status) {
 	struct pcap_usb_hdr_189 *usb_hdr;
 	struct sk_buff *skb;
-	struct timespec64 tv;
+	struct timeval tv;
 	int ant_dir;
 
 	if (urb->setup_packet && (USB_TYPE_VENDOR == (USB_TYPE_MASK & urb->setup_packet[0]))) {
 		return;
 	}
-
+	
 	skb = alloc_skb (sizeof(*usb_hdr)+MAX_DATA_TRACE_LEN, GFP_ATOMIC);
 	if (skb == NULL) {
 		return;
 	}
 
-	ktime_get_real_ts64 (&tv);
-	skb->tstamp = timespec64_to_ktime (tv);
+	skb->tstamp = ktime_get_clocktai_ns();
 	usb_hdr = (struct pcap_usb_hdr_189 *) skb_put(skb, sizeof(*usb_hdr));
 
 	usb_hdr->id = (unsigned long)urb;
@@ -87,7 +86,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 	usb_hdr->flag_setup = '-';
 	usb_hdr->flag_data = usb_urb_dir_in(urb)? '<': '>';
 	usb_hdr->ts_sec = tv.tv_sec;
-	usb_hdr->ts_usec = tv.tv_nsec / 1000;
+	usb_hdr->ts_usec = tv.tv_usec;
 	usb_hdr->status = status;
 
 	memset(&usb_hdr->setup, 0, sizeof (usb_hdr->setup));
@@ -127,7 +126,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 			}
 		} else {
 			data = skb_put(skb, usb_hdr->len_cap);
-			usb_hdr->len_cap =
+			usb_hdr->len_cap = 
 				sg_copy_to_buffer(urb->sg, urb->num_sgs, data, usb_hdr->len_cap);
 			usb_hdr->flag_data = 0;
 		}

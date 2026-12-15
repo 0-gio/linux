@@ -9,7 +9,6 @@
 
 #include <linux/poll.h>
 #include <linux/seq_file.h>
-#include <linux/android_kabi.h>
 #include <sound/core.h>
 
 /* buffer for information */
@@ -56,8 +55,6 @@ struct snd_info_entry_ops {
 	int (*mmap)(struct snd_info_entry *entry, void *file_private_data,
 		    struct inode *inode, struct file *file,
 		    struct vm_area_struct *vma);
-
-	ANDROID_KABI_RESERVE(1);
 };
 
 struct snd_info_entry {
@@ -67,7 +64,7 @@ struct snd_info_entry {
 	unsigned short content;
 	union {
 		struct snd_info_entry_text text;
-		const struct snd_info_entry_ops *ops;
+		struct snd_info_entry_ops *ops;
 	} c;
 	struct snd_info_entry *parent;
 	struct module *module;
@@ -77,8 +74,6 @@ struct snd_info_entry {
 	struct mutex access;
 	struct list_head children;
 	struct list_head list;
-
-	ANDROID_KABI_RESERVE(1);
 };
 
 #if defined(CONFIG_SND_OSSEMUL) && defined(CONFIG_SND_PROC_FS)

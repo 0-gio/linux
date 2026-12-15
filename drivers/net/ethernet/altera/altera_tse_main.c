@@ -558,7 +558,7 @@ static irqreturn_t altera_isr(int irq, void *dev_id)
  * physically contiguous fragment starting at
  * skb->data, for length of skb_headlen(skb).
  */
-static netdev_tx_t tse_start_xmit(struct sk_buff *skb, struct net_device *dev)
+static int tse_start_xmit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct altera_tse_private *priv = netdev_priv(dev);
 	unsigned int txsize = priv->tx_ring_size;
@@ -566,7 +566,7 @@ static netdev_tx_t tse_start_xmit(struct sk_buff *skb, struct net_device *dev)
 	struct tse_buffer *buffer = NULL;
 	int nfrags = skb_shinfo(skb)->nr_frags;
 	unsigned int nopaged_len = skb_headlen(skb);
-	netdev_tx_t ret = NETDEV_TX_OK;
+	enum netdev_tx ret = NETDEV_TX_OK;
 	dma_addr_t dma_addr;
 
 	spin_lock_bh(&priv->tx_lock);
@@ -734,12 +734,12 @@ static int altera_tse_phy_get_addr_mdio_create(struct net_device *dev)
 {
 	struct altera_tse_private *priv = netdev_priv(dev);
 	struct device_node *np = priv->device->of_node;
-	int ret;
+	int ret = 0;
 
-	ret = of_get_phy_mode(np, &priv->phy_iface);
+	priv->phy_iface = of_get_phy_mode(np);
 
 	/* Avoid get phy addr and create mdio if no phy is present */
-	if (ret)
+	if (!priv->phy_iface)
 		return 0;
 
 	/* try to get PHY address from device tree, use PHY autodetection if
@@ -853,7 +853,7 @@ static int init_phy(struct net_device *dev)
 	return 0;
 }
 
-static void tse_update_mac_addr(struct altera_tse_private *priv, const u8 *addr)
+static void tse_update_mac_addr(struct altera_tse_private *priv, u8 *addr)
 {
 	u32 msb;
 	u32 lsb;
@@ -1336,10 +1336,10 @@ static int request_and_map(struct platform_device *pdev, const char *name,
 		return -EBUSY;
 	}
 
-	*ptr = devm_ioremap(device, region->start,
+	*ptr = devm_ioremap_nocache(device, region->start,
 				    resource_size(region));
 	if (*ptr == NULL) {
-		dev_err(device, "ioremap of %s failed!", name);
+		dev_err(device, "ioremap_nocache of %s failed!", name);
 		return -ENOMEM;
 	}
 
@@ -1355,6 +1355,7 @@ static int altera_tse_probe(struct platform_device *pdev)
 	struct resource *control_port;
 	struct resource *dma_res;
 	struct altera_tse_private *priv;
+	const unsigned char *macaddr;
 	void __iomem *descmap;
 	const struct of_device_id *of_id = NULL;
 
@@ -1531,8 +1532,10 @@ static int altera_tse_probe(struct platform_device *pdev)
 	priv->rx_dma_buf_sz = ALTERA_RXDMABUFFER_SIZE;
 
 	/* get default MAC address from device tree */
-	ret = of_get_ethdev_address(pdev->dev.of_node, ndev);
-	if (ret)
+	macaddr = of_get_mac_address(pdev->dev.of_node);
+	if (!IS_ERR(macaddr))
+		ether_addr_copy(ndev->dev_addr, macaddr);
+	else
 		eth_hw_addr_random(ndev);
 
 	/* get phy addr and create mdio */

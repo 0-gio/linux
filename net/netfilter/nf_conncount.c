@@ -31,9 +31,6 @@
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_tuple.h>
 #include <net/netfilter/nf_conntrack_zones.h>
-#if defined(CONFIG_BCM_KF_NETFILTER)
-#include <linux/bcm_nf_conntrack.h>
-#endif
 
 #define CONNCOUNT_SLOTS		256U
 
@@ -67,32 +64,17 @@ struct nf_conncount_data {
 	unsigned int gc_tree;
 };
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-static LIST_HEAD(conncounts_list);
-static spinlock_t conncounts_list_lock;
-
-struct nf_conncounts_list {
-	struct list_head list;
-	struct nf_conncount_list *conncount_list;
-};
-#endif
-
 static u_int32_t conncount_rnd __read_mostly;
 static struct kmem_cache *conncount_rb_cachep __read_mostly;
 static struct kmem_cache *conncount_conn_cachep __read_mostly;
 
 static inline bool already_closed(const struct nf_conn *conn)
 {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	/* exclude no one from counting */
-	return false;
-#else
 	if (nf_ct_protonum(conn) == IPPROTO_TCP)
 		return conn->proto.tcp.state == TCP_CONNTRACK_TIME_WAIT ||
 		       conn->proto.tcp.state == TCP_CONNTRACK_CLOSE;
 	else
 		return false;
-#endif
 }
 
 static int key_diff(const u32 *a, const u32 *b, unsigned int klen)
@@ -111,55 +93,6 @@ static void conn_free(struct nf_conncount_list *list,
 	kmem_cache_free(conncount_conn_cachep, conn);
 }
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-static void find_tuple_in_connlist_and_evict(struct nf_conncount_list *list,
-					     const struct nf_conntrack_tuple *tuple)
-{
-	struct nf_conncount_tuple *conn, *conn_n;
-
-	spin_lock_bh(&list->list_lock);
-	list_for_each_entry_safe(conn, conn_n, &list->head, node) {
-		if (nf_ct_tuple_equal(&conn->tuple, tuple)) {
-			conn_free(list, conn);
-			break;
-		}
-	}
-	spin_unlock_bh(&list->list_lock);
-}
-
-static void nf_conncount_tuple_check(const struct nf_conntrack_tuple *tuple)
-{
-	struct nf_conncounts_list *conncounts_node;
-
-	spin_lock_bh(&conncounts_list_lock);
-
-	/* the tuple can exist in different counts, so check all lists */
-	list_for_each_entry(conncounts_node, &conncounts_list, list)
-		find_tuple_in_connlist_and_evict(conncounts_node->conncount_list, tuple);
-
-	spin_unlock_bh(&conncounts_list_lock);
-}
-
-/* Each rule is evicting stale entries only specific to it when creating a new
- * connection. If a connection matched a different rule, the entry in the old
- * rule cannot be deleted as the connection is still active(re-created).
- * This function processes IPCT_DESTROY and evicts the connection immediately.
- */
-static int bcm_conncount_ct_event(enum ip_conntrack_events events,
-				  struct nf_conn *ct,
-				  struct sk_buff *skb)
-{
-	struct nf_conntrack_tuple *orig_tuple;
-
-	if (events & (1 << IPCT_DESTROY)) {
-		/* nf_conncount counts IP_CT_DIR_ORIGINAL tuples */
-		orig_tuple = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
-		if (orig_tuple)
-			nf_conncount_tuple_check(orig_tuple);
-	}
-	return 0;
-}
-#else
 static const struct nf_conntrack_tuple_hash *
 find_or_evict(struct net *net, struct nf_conncount_list *list,
 	      struct nf_conncount_tuple *conn)
@@ -188,16 +121,12 @@ find_or_evict(struct net *net, struct nf_conncount_list *list,
 
 	return ERR_PTR(-EAGAIN);
 }
-#endif
 
 static int __nf_conncount_add(struct net *net,
 			      struct nf_conncount_list *list,
 			      const struct nf_conntrack_tuple *tuple,
 			      const struct nf_conntrack_zone *zone)
 {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	struct nf_conncount_tuple *conn;
-#else
 	const struct nf_conntrack_tuple_hash *found;
 	struct nf_conncount_tuple *conn, *conn_n;
 	struct nf_conn *found_ct;
@@ -247,7 +176,6 @@ static int __nf_conncount_add(struct net *net,
 
 		nf_ct_put(found_ct);
 	}
-#endif
 
 	if (WARN_ON_ONCE(list->count > INT_MAX))
 		return -EOVERFLOW;
@@ -260,7 +188,6 @@ static int __nf_conncount_add(struct net *net,
 	conn->zone = *zone;
 	conn->cpu = raw_smp_processor_id();
 	conn->jiffies32 = (u32)jiffies;
-
 	list_add_tail(&conn->node, &list->head);
 	list->count++;
 	return 0;
@@ -284,21 +211,9 @@ EXPORT_SYMBOL_GPL(nf_conncount_add);
 
 void nf_conncount_list_init(struct nf_conncount_list *list)
 {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	struct nf_conncounts_list *conncounts_node;
-#endif
-
 	spin_lock_init(&list->list_lock);
 	INIT_LIST_HEAD(&list->head);
 	list->count = 0;
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	conncounts_node = kzalloc(sizeof(*conncounts_node), GFP_KERNEL);
-	conncounts_node->conncount_list = list;
-	spin_lock_bh(&conncounts_list_lock);
-	list_add_tail(&conncounts_node->list, &conncounts_list);
-	spin_unlock_bh(&conncounts_list_lock);
-#endif
 }
 EXPORT_SYMBOL_GPL(nf_conncount_list_init);
 
@@ -306,9 +221,6 @@ EXPORT_SYMBOL_GPL(nf_conncount_list_init);
 bool nf_conncount_gc_list(struct net *net,
 			  struct nf_conncount_list *list)
 {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	bool ret = false;
-#else
 	const struct nf_conntrack_tuple_hash *found;
 	struct nf_conncount_tuple *conn, *conn_n;
 	struct nf_conn *found_ct;
@@ -347,7 +259,6 @@ bool nf_conncount_gc_list(struct net *net,
 	if (!list->count)
 		ret = true;
 	spin_unlock(&list->list_lock);
-#endif
 
 	return ret;
 }
@@ -399,6 +310,7 @@ insert_tree(struct net *net,
 	struct nf_conncount_rb *rbconn;
 	struct nf_conncount_tuple *conn;
 	unsigned int count = 0, gc_count = 0;
+	u8 keylen = data->keylen;
 	bool do_gc = true;
 
 	spin_lock_bh(&nf_conncount_locks[hash]);
@@ -410,7 +322,7 @@ restart:
 		rbconn = rb_entry(*rbnode, struct nf_conncount_rb, node);
 
 		parent = *rbnode;
-		diff = key_diff(key, rbconn->key, data->keylen);
+		diff = key_diff(key, rbconn->key, keylen);
 		if (diff < 0) {
 			rbnode = &((*rbnode)->rb_left);
 		} else if (diff > 0) {
@@ -455,7 +367,7 @@ restart:
 
 	conn->tuple = *tuple;
 	conn->zone = *zone;
-	memcpy(rbconn->key, key, sizeof(u32) * data->keylen);
+	memcpy(rbconn->key, key, sizeof(u32) * keylen);
 
 	nf_conncount_list_init(&rbconn->list);
 	list_add(&conn->node, &rbconn->list.head);
@@ -480,6 +392,7 @@ count_tree(struct net *net,
 	struct rb_node *parent;
 	struct nf_conncount_rb *rbconn;
 	unsigned int hash;
+	u8 keylen = data->keylen;
 
 	hash = jhash2(key, data->keylen, conncount_rnd) % CONNCOUNT_SLOTS;
 	root = &data->root[hash];
@@ -490,7 +403,7 @@ count_tree(struct net *net,
 
 		rbconn = rb_entry(parent, struct nf_conncount_rb, node);
 
-		diff = key_diff(key, rbconn->key, data->keylen);
+		diff = key_diff(key, rbconn->key, keylen);
 		if (diff < 0) {
 			parent = rcu_dereference_raw(parent->rb_left);
 		} else if (diff > 0) {
@@ -637,21 +550,6 @@ EXPORT_SYMBOL_GPL(nf_conncount_init);
 void nf_conncount_cache_free(struct nf_conncount_list *list)
 {
 	struct nf_conncount_tuple *conn, *conn_n;
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	struct nf_conncounts_list *conncounts_node, *tmp;
-#endif
-
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	spin_lock_bh(&conncounts_list_lock);
-	list_for_each_entry_safe(conncounts_node, tmp, &conncounts_list, list) {
-		if (conncounts_node->conncount_list == list) {
-			list_del(&conncounts_node->list);
-			kfree(conncounts_node);
-			break;
-		}
-	}
-	spin_unlock_bh(&conncounts_list_lock);
-#endif
 
 	list_for_each_entry_safe(conn, conn_n, &list->head, node)
 		kmem_cache_free(conncount_conn_cachep, conn);
@@ -710,19 +608,11 @@ static int __init nf_conncount_modinit(void)
 		return -ENOMEM;
 	}
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	spin_lock_init(&conncounts_list_lock);
-	rcu_assign_pointer(bcm_conncount_ct_event_fn, bcm_conncount_ct_event);
-#endif
-
 	return 0;
 }
 
 static void __exit nf_conncount_modexit(void)
 {
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	rcu_assign_pointer(bcm_conncount_ct_event_fn, NULL);
-#endif
 	kmem_cache_destroy(conncount_conn_cachep);
 	kmem_cache_destroy(conncount_rb_cachep);
 }

@@ -44,25 +44,6 @@ static void __xfrm_mode_tunnel_prep(struct xfrm_state *x, struct sk_buff *skb,
 	pskb_pull(skb, skb->mac_len + x->props.header_len);
 }
 
-static void __xfrm_mode_beet_prep(struct xfrm_state *x, struct sk_buff *skb,
-				  unsigned int hsize)
-{
-	struct xfrm_offload *xo = xfrm_offload(skb);
-	int phlen = 0;
-
-	if (xo->flags & XFRM_GSO_SEGMENT)
-		skb->transport_header = skb->network_header + hsize;
-
-	skb_reset_mac_len(skb);
-	if (x->sel.family != AF_INET6) {
-		phlen = IPV4_BEET_PHMAXLEN;
-		if (x->outer_mode.family == AF_INET6)
-			phlen += sizeof(struct ipv6hdr) - sizeof(struct iphdr);
-	}
-
-	pskb_pull(skb, skb->mac_len + hsize + (x->props.header_len - phlen));
-}
-
 /* Adjust pointers into the packet when IPsec is done at layer2 */
 static void xfrm_outer_mode_prep(struct xfrm_state *x, struct sk_buff *skb)
 {
@@ -83,30 +64,11 @@ static void xfrm_outer_mode_prep(struct xfrm_state *x, struct sk_buff *skb)
 			return __xfrm_transport_prep(x, skb,
 						     sizeof(struct ipv6hdr));
 		break;
-	case XFRM_MODE_BEET:
-		if (x->outer_mode.family == AF_INET)
-			return __xfrm_mode_beet_prep(x, skb,
-						     sizeof(struct iphdr));
-		if (x->outer_mode.family == AF_INET6)
-			return __xfrm_mode_beet_prep(x, skb,
-						     sizeof(struct ipv6hdr));
-		break;
 	case XFRM_MODE_ROUTEOPTIMIZATION:
 	case XFRM_MODE_IN_TRIGGER:
+	case XFRM_MODE_BEET:
 		break;
 	}
-}
-
-static inline bool xmit_xfrm_check_overflow(struct sk_buff *skb)
-{
-	struct xfrm_offload *xo = xfrm_offload(skb);
-	__u32 seq = xo->seq.low;
-
-	seq += skb_shinfo(skb)->gso_segs;
-	if (unlikely(seq < xo->seq.low))
-		return true;
-
-	return false;
 }
 
 struct sk_buff *validate_xmit_xfrm(struct sk_buff *skb, netdev_features_t features, bool *again)
@@ -114,11 +76,10 @@ struct sk_buff *validate_xmit_xfrm(struct sk_buff *skb, netdev_features_t featur
 	int err;
 	unsigned long flags;
 	struct xfrm_state *x;
+	struct sk_buff *skb2;
 	struct softnet_data *sd;
-	struct sk_buff *skb2, *nskb, *pskb = NULL;
 	netdev_features_t esp_features = features;
 	struct xfrm_offload *xo = xfrm_offload(skb);
-	struct net_device *dev = skb->dev;
 	struct sec_path *sp;
 
 	if (!xo || (xo->flags & XFRM_XMIT))
@@ -132,10 +93,6 @@ struct sk_buff *validate_xmit_xfrm(struct sk_buff *skb, netdev_features_t featur
 	if (xo->flags & XFRM_GRO || x->xso.flags & XFRM_OFFLOAD_INBOUND)
 		return skb;
 
-	/* This skb was already validated on the upper/virtual dev */
-	if ((x->xso.dev != dev) && (x->xso.real_dev == dev))
-		return skb;
-
 	local_irq_save(flags);
 	sd = this_cpu_ptr(&softnet_data);
 	err = !skb_queue_empty(&sd->xfrm_backlog);
@@ -146,21 +103,27 @@ struct sk_buff *validate_xmit_xfrm(struct sk_buff *skb, netdev_features_t featur
 		return skb;
 	}
 
-	if (skb_is_gso(skb) && (unlikely(x->xso.dev != dev) ||
-				unlikely(xmit_xfrm_check_overflow(skb)))) {
-		struct sk_buff *segs;
+	xo->flags |= XFRM_XMIT;
 
-		/* Packet got rerouted, fixup features and segment it. */
-		esp_features = esp_features & ~(NETIF_F_HW_ESP | NETIF_F_GSO_ESP);
+	if (skb_is_gso(skb)) {
+		struct net_device *dev = skb->dev;
 
-		segs = skb_gso_segment(skb, esp_features);
-		if (IS_ERR(segs)) {
-			kfree_skb(skb);
-			atomic_long_inc(&dev->tx_dropped);
-			return NULL;
-		} else {
-			consume_skb(skb);
-			skb = segs;
+		if (unlikely(x->xso.dev != dev)) {
+			struct sk_buff *segs;
+
+			/* Packet got rerouted, fixup features and segment it. */
+			esp_features = esp_features & ~(NETIF_F_HW_ESP
+							| NETIF_F_GSO_ESP);
+
+			segs = skb_gso_segment(skb, esp_features);
+			if (IS_ERR(segs)) {
+				kfree_skb(skb);
+				atomic_long_inc(&dev->tx_dropped);
+				return NULL;
+			} else {
+				consume_skb(skb);
+				skb = segs;
+			}
 		}
 	}
 
@@ -185,7 +148,11 @@ struct sk_buff *validate_xmit_xfrm(struct sk_buff *skb, netdev_features_t featur
 		return skb;
 	}
 
-	skb_list_walk_safe(skb, skb2, nskb) {
+	skb2 = skb;
+
+	do {
+		struct sk_buff *nskb = skb2->next;
+
 		esp_features |= skb->dev->gso_partial_features;
 		skb_mark_not_on_list(skb2);
 
@@ -205,15 +172,18 @@ struct sk_buff *validate_xmit_xfrm(struct sk_buff *skb, netdev_features_t featur
 		} else {
 			if (skb == skb2)
 				skb = nskb;
-			else
-				pskb->next = nskb;
 
-			continue;
+			if (!skb)
+				return NULL;
+
+			goto skip_push;
 		}
 
 		skb_push(skb2, skb2->data - skb_mac_header(skb2));
-		pskb = skb2;
-	}
+
+skip_push:
+		skb2 = nskb;
+	} while (skb2);
 
 	return skb;
 }
@@ -275,7 +245,6 @@ int xfrm_dev_state_add(struct net *net, struct xfrm_state *x,
 	}
 
 	xso->dev = dev;
-	xso->real_dev = dev;
 	xso->num_exthdrs = 1;
 	/* Don't forward bit that is not implemented */
 	xso->flags = xuo->flags & ~XFRM_OFFLOAD_IPV6;
@@ -285,7 +254,6 @@ int xfrm_dev_state_add(struct net *net, struct xfrm_state *x,
 		xso->num_exthdrs = 0;
 		xso->flags = 0;
 		xso->dev = NULL;
-		xso->real_dev = NULL;
 		dev_put(dev);
 
 		if (err != -EOPNOTSUPP)
@@ -307,8 +275,9 @@ bool xfrm_dev_offload_ok(struct sk_buff *skb, struct xfrm_state *x)
 		return false;
 
 	if ((!dev || (dev == xfrm_dst_path(dst)->dev)) &&
-	    (!xdst->child->xfrm)) {
-		mtu = xfrm_state_mtu(x, xdst->child_mtu_cached);
+	    (!xdst->child->xfrm && x->type->get_mtu)) {
+		mtu = x->type->get_mtu(x, xdst->child_mtu_cached);
+
 		if (skb->len <= mtu)
 			goto ok;
 

@@ -42,15 +42,10 @@ int ovs_nla_put_identifier(const struct sw_flow *flow, struct sk_buff *skb);
 int ovs_nla_put_masked_key(const struct sw_flow *flow, struct sk_buff *skb);
 int ovs_nla_put_mask(const struct sw_flow *flow, struct sk_buff *skb);
 
-#if defined(CONFIG_BCM_KF_OVS) && defined(CONFIG_BCM_OVS)
-int ovs_nla_get_match(struct net *, struct sw_flow_match *,
-		      const struct nlattr *key, const struct nlattr *mask,
-		      bool log, bool *blog_match);
-#else
 int ovs_nla_get_match(struct net *, struct sw_flow_match *,
 		      const struct nlattr *key, const struct nlattr *mask,
 		      bool log);
-#endif
+
 int ovs_nla_put_tunnel_info(struct sk_buff *skb,
 			    struct ip_tunnel_info *tun_info);
 

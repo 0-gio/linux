@@ -129,20 +129,23 @@ static struct notifier_block br_flood_rl_netdev_notifier = {
 	.notifier_call = br_flood_rl_dev_event,
 };
 
-int br_flood_rl_set_credits(struct net_bridge *br, int credits)
+int br_flood_rl_set_credits(struct net_bridge *br, unsigned long v)
 {
+	if (v > INT_MAX)
+		return -EINVAL;
+
 	del_timer_sync(&br->avm_flood_rl_timer);
 	/* The maximum can be higher than the recovery rate. This allows for
 	 * higher, initial bursts. Zero disables the rate limiter.
 	 */
-	br->avm_flood_credits_max = credits;
+	br->avm_flood_credits_max = v;
 
-	if (credits) {
+	if (v) {
 		br->avm_flood_last_tick = jiffies;
 		mod_timer(&br->avm_flood_rl_timer, jiffies + RECOVER_TICK);
 	}
 
-	br_notice(br, "Bridge flood ratelimiter new credits %d\n", credits);
+	br_notice(br, "Bridge flood ratelimiter new credits %d\n", (int) v);
 	return 0;
 }
 

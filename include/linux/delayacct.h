@@ -58,22 +58,16 @@ struct task_delay_info {
 
 #include <linux/sched.h>
 #include <linux/slab.h>
-#include <linux/jump_label.h>
 
 #ifdef CONFIG_TASK_DELAY_ACCT
-DECLARE_STATIC_KEY_FALSE(delayacct_key);
 extern int delayacct_on;	/* Delay accounting turned on/off */
 extern struct kmem_cache *delayacct_cache;
 extern void delayacct_init(void);
-
-extern int sysctl_delayacct(struct ctl_table *table, int write, void *buffer,
-			    size_t *lenp, loff_t *ppos);
-
 extern void __delayacct_tsk_init(struct task_struct *);
 extern void __delayacct_tsk_exit(struct task_struct *);
 extern void __delayacct_blkio_start(void);
 extern void __delayacct_blkio_end(struct task_struct *);
-extern int delayacct_add_tsk(struct taskstats *, struct task_struct *);
+extern int __delayacct_add_tsk(struct taskstats *, struct task_struct *);
 extern __u64 __delayacct_blkio_ticks(struct task_struct *);
 extern void __delayacct_freepages_start(void);
 extern void __delayacct_freepages_end(void);
@@ -88,16 +82,16 @@ static inline int delayacct_is_task_waiting_on_io(struct task_struct *p)
 		return 0;
 }
 
-static inline void delayacct_set_flag(struct task_struct *p, int flag)
+static inline void delayacct_set_flag(int flag)
 {
-	if (p->delays)
-		p->delays->flags |= flag;
+	if (current->delays)
+		current->delays->flags |= flag;
 }
 
-static inline void delayacct_clear_flag(struct task_struct *p, int flag)
+static inline void delayacct_clear_flag(int flag)
 {
-	if (p->delays)
-		p->delays->flags &= ~flag;
+	if (current->delays)
+		current->delays->flags &= ~flag;
 }
 
 static inline void delayacct_tsk_init(struct task_struct *tsk)
@@ -120,22 +114,24 @@ static inline void delayacct_tsk_free(struct task_struct *tsk)
 
 static inline void delayacct_blkio_start(void)
 {
-	if (!static_branch_unlikely(&delayacct_key))
-		return;
-
-	delayacct_set_flag(current, DELAYACCT_PF_BLKIO);
+	delayacct_set_flag(DELAYACCT_PF_BLKIO);
 	if (current->delays)
 		__delayacct_blkio_start();
 }
 
 static inline void delayacct_blkio_end(struct task_struct *p)
 {
-	if (!static_branch_unlikely(&delayacct_key))
-		return;
-
 	if (p->delays)
 		__delayacct_blkio_end(p);
-	delayacct_clear_flag(p, DELAYACCT_PF_BLKIO);
+	delayacct_clear_flag(DELAYACCT_PF_BLKIO);
+}
+
+static inline int delayacct_add_tsk(struct taskstats *d,
+					struct task_struct *tsk)
+{
+	if (!delayacct_on || !tsk->delays)
+		return 0;
+	return __delayacct_add_tsk(d, tsk);
 }
 
 static inline __u64 delayacct_blkio_ticks(struct task_struct *tsk)
@@ -170,109 +166,35 @@ static inline void delayacct_thrashing_end(void)
 }
 
 #else
-extern void _trace_android_vh_delayacct_set_flag(struct task_struct *p, int flag);
-extern void _trace_android_vh_delayacct_clear_flag(struct task_struct *p, int flag);
-extern void _trace_android_rvh_delayacct_init(void);
-extern void _trace_android_rvh_delayacct_tsk_init(struct task_struct *tsk);
-extern void _trace_android_rvh_delayacct_tsk_free(struct task_struct *tsk);
-extern void _trace_android_vh_delayacct_blkio_start(void);
-extern void _trace_android_vh_delayacct_blkio_end(struct task_struct *p);
-extern void _trace_android_vh_delayacct_add_tsk(struct taskstats *d,
-						struct task_struct *tsk,
-						int *ret);
-extern void _trace_android_vh_delayacct_blkio_ticks(struct task_struct *tsk, __u64 *ret);
-extern void _trace_android_vh_delayacct_is_task_waiting_on_io(struct task_struct *p, int *ret);
-extern void _trace_android_vh_delayacct_freepages_start(void);
-extern void _trace_android_vh_delayacct_freepages_end(void);
-extern void _trace_android_vh_delayacct_thrashing_start(void);
-extern void _trace_android_vh_delayacct_thrashing_end(void);
-extern void set_delayacct_enabled(bool enabled);
-extern bool get_delayacct_enabled(void);
-
-static inline void delayacct_set_flag(struct task_struct *p, int flag)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_set_flag(p, flag);
-}
-static inline void delayacct_clear_flag(struct task_struct *p, int flag)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_clear_flag(p, flag);
-}
-
+static inline void delayacct_set_flag(int flag)
+{}
+static inline void delayacct_clear_flag(int flag)
+{}
 static inline void delayacct_init(void)
-{
-	if (get_delayacct_enabled())
-		_trace_android_rvh_delayacct_init();
-}
+{}
 static inline void delayacct_tsk_init(struct task_struct *tsk)
-{
-	if (get_delayacct_enabled())
-		_trace_android_rvh_delayacct_tsk_init(tsk);
-}
+{}
 static inline void delayacct_tsk_free(struct task_struct *tsk)
-{
-	if (get_delayacct_enabled())
-		_trace_android_rvh_delayacct_tsk_free(tsk);
-}
+{}
 static inline void delayacct_blkio_start(void)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_blkio_start();
-}
+{}
 static inline void delayacct_blkio_end(struct task_struct *p)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_blkio_end(p);
-}
+{}
 static inline int delayacct_add_tsk(struct taskstats *d,
 					struct task_struct *tsk)
-{
-	int ret = 0;
-
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_add_tsk(d, tsk, &ret);
-
-	return ret;
-}
+{ return 0; }
 static inline __u64 delayacct_blkio_ticks(struct task_struct *tsk)
-{
-	__u64 ret = 0;
-
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_blkio_ticks(tsk, &ret);
-
-	return ret;
-}
+{ return 0; }
 static inline int delayacct_is_task_waiting_on_io(struct task_struct *p)
-{
-	int ret = 0;
-
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_is_task_waiting_on_io(p, &ret);
-
-	return ret;
-}
+{ return 0; }
 static inline void delayacct_freepages_start(void)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_freepages_start();
-}
+{}
 static inline void delayacct_freepages_end(void)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_freepages_end();
-}
+{}
 static inline void delayacct_thrashing_start(void)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_thrashing_start();
-}
+{}
 static inline void delayacct_thrashing_end(void)
-{
-	if (get_delayacct_enabled())
-		_trace_android_vh_delayacct_thrashing_end();
-}
+{}
 
 #endif /* CONFIG_TASK_DELAY_ACCT */
 

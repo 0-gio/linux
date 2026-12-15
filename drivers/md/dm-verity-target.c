@@ -30,7 +30,6 @@
 
 #define DM_VERITY_OPT_LOGGING		"ignore_corruption"
 #define DM_VERITY_OPT_RESTART		"restart_on_corruption"
-#define DM_VERITY_OPT_PANIC		"panic_on_corruption"
 #define DM_VERITY_OPT_IGN_ZEROES	"ignore_zero_blocks"
 #define DM_VERITY_OPT_AT_MOST_ONCE	"check_at_most_once"
 
@@ -44,7 +43,6 @@ module_param_named(prefetch_cluster, dm_verity_prefetch_cluster, uint, S_IRUGO |
 struct dm_verity_prefetch_work {
 	struct work_struct work;
 	struct dm_verity *v;
-	unsigned short ioprio;
 	sector_t block;
 	unsigned n_blocks;
 };
@@ -256,9 +254,6 @@ out:
 	if (v->mode == DM_VERITY_MODE_RESTART)
 		kernel_restart("dm-verity device corrupted");
 
-	if (v->mode == DM_VERITY_MODE_PANIC)
-		panic("dm-verity device corrupted");
-
 	return 1;
 }
 
@@ -283,12 +278,10 @@ static int verity_verify_level(struct dm_verity *v, struct dm_verity_io *io,
 	int r;
 	sector_t hash_block;
 	unsigned offset;
-	struct bio *bio = dm_bio_from_per_bio_data(io, v->ti->per_io_data_size);
 
 	verity_hash_at_level(v, block, level, &hash_block, &offset);
 
-	data = dm_bufio_read_with_ioprio(v->bufio, hash_block,
-					 &buf, bio_prio(bio));
+	data = dm_bufio_read(v->bufio, hash_block, &buf);
 	if (IS_ERR(data))
 		return PTR_ERR(data);
 
@@ -478,14 +471,13 @@ static int verity_verify_io(struct dm_verity_io *io)
 	struct bvec_iter start;
 	unsigned b;
 	struct crypto_wait wait;
-	struct bio *bio = dm_bio_from_per_bio_data(io, v->ti->per_io_data_size);
 
 	for (b = 0; b < io->n_blocks; b++) {
 		int r;
 		sector_t cur_block = io->block + b;
 		struct ahash_request *req = verity_io_hash_req(v, io);
 
-		if (v->validated_blocks && bio->bi_status == BLK_STS_OK &&
+		if (v->validated_blocks &&
 		    likely(test_bit(cur_block, v->validated_blocks))) {
 			verity_bv_skip_block(v, io, &io->iter);
 			continue;
@@ -533,17 +525,9 @@ static int verity_verify_io(struct dm_verity_io *io)
 		else if (verity_fec_decode(v, io, DM_VERITY_BLOCK_TYPE_DATA,
 					   cur_block, NULL, &start) == 0)
 			continue;
-		else {
-			if (bio->bi_status) {
-				/*
-				 * Error correction failed; Just return error
-				 */
-				return -EIO;
-			}
-			if (verity_handle_err(v, DM_VERITY_BLOCK_TYPE_DATA,
-					      cur_block))
-				return -EIO;
-		}
+		else if (verity_handle_err(v, DM_VERITY_BLOCK_TYPE_DATA,
+					   cur_block))
+			return -EIO;
 	}
 
 	return 0;
@@ -586,9 +570,7 @@ static void verity_end_io(struct bio *bio)
 	struct dm_verity_io *io = bio->bi_private;
 
 	if (bio->bi_status &&
-	    (!verity_fec_is_enabled(io->v) ||
-	     verity_is_system_shutting_down() ||
-	     (bio->bi_opf & REQ_RAHEAD))) {
+	    (!verity_fec_is_enabled(io->v) || verity_is_system_shutting_down())) {
 		verity_finish_io(io, bio->bi_status);
 		return;
 	}
@@ -630,32 +612,16 @@ static void verity_prefetch_io(struct work_struct *work)
 				hash_block_end = v->hash_blocks - 1;
 		}
 no_prefetch_cluster:
-		dm_bufio_prefetch_with_ioprio(v->bufio, hash_block_start,
-					hash_block_end - hash_block_start + 1,
-					pw->ioprio);
+		dm_bufio_prefetch(v->bufio, hash_block_start,
+				  hash_block_end - hash_block_start + 1);
 	}
 
 	kfree(pw);
 }
 
-static void verity_submit_prefetch(struct dm_verity *v, struct dm_verity_io *io,
-				   unsigned short ioprio)
+static void verity_submit_prefetch(struct dm_verity *v, struct dm_verity_io *io)
 {
-	sector_t block = io->block;
-	unsigned int n_blocks = io->n_blocks;
 	struct dm_verity_prefetch_work *pw;
-
-	if (v->validated_blocks) {
-		while (n_blocks && test_bit(block, v->validated_blocks)) {
-			block++;
-			n_blocks--;
-		}
-		while (n_blocks && test_bit(block + n_blocks - 1,
-					    v->validated_blocks))
-			n_blocks--;
-		if (!n_blocks)
-			return;
-	}
 
 	pw = kmalloc(sizeof(struct dm_verity_prefetch_work),
 		GFP_NOIO | __GFP_NORETRY | __GFP_NOMEMALLOC | __GFP_NOWARN);
@@ -665,9 +631,8 @@ static void verity_submit_prefetch(struct dm_verity *v, struct dm_verity_io *io,
 
 	INIT_WORK(&pw->work, verity_prefetch_io);
 	pw->v = v;
-	pw->block = block;
-	pw->n_blocks = n_blocks;
-	pw->ioprio = ioprio;
+	pw->block = io->block;
+	pw->n_blocks = io->n_blocks;
 	queue_work(v->verify_wq, &pw->work);
 }
 
@@ -710,9 +675,9 @@ static int verity_map(struct dm_target *ti, struct bio *bio)
 
 	verity_fec_init_io(io);
 
-	verity_submit_prefetch(v, io, bio_prio(bio));
+	verity_submit_prefetch(v, io);
 
-	submit_bio_noacct(bio);
+	generic_make_request(bio);
 
 	return DM_MAPIO_SUBMITTED;
 }
@@ -773,9 +738,6 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 			case DM_VERITY_MODE_RESTART:
 				DMEMIT(DM_VERITY_OPT_RESTART);
 				break;
-			case DM_VERITY_MODE_PANIC:
-				DMEMIT(DM_VERITY_OPT_PANIC);
-				break;
 			default:
 				BUG();
 			}
@@ -788,49 +750,6 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 		if (v->signature_key_desc)
 			DMEMIT(" " DM_VERITY_ROOT_HASH_VERIFICATION_OPT_SIG_KEY
 				" %s", v->signature_key_desc);
-		break;
-
-	case STATUSTYPE_IMA:
-		DMEMIT_TARGET_NAME_VERSION(ti->type);
-		DMEMIT(",hash_failed=%c", v->hash_failed ? 'C' : 'V');
-		DMEMIT(",verity_version=%u", v->version);
-		DMEMIT(",data_device_name=%s", v->data_dev->name);
-		DMEMIT(",hash_device_name=%s", v->hash_dev->name);
-		DMEMIT(",verity_algorithm=%s", v->alg_name);
-
-		DMEMIT(",root_digest=");
-		for (x = 0; x < v->digest_size; x++)
-			DMEMIT("%02x", v->root_digest[x]);
-
-		DMEMIT(",salt=");
-		if (!v->salt_size)
-			DMEMIT("-");
-		else
-			for (x = 0; x < v->salt_size; x++)
-				DMEMIT("%02x", v->salt[x]);
-
-		DMEMIT(",ignore_zero_blocks=%c", v->zero_digest ? 'y' : 'n');
-		DMEMIT(",check_at_most_once=%c", v->validated_blocks ? 'y' : 'n');
-		if (v->signature_key_desc)
-			DMEMIT(",root_hash_sig_key_desc=%s", v->signature_key_desc);
-
-		if (v->mode != DM_VERITY_MODE_EIO) {
-			DMEMIT(",verity_mode=");
-			switch (v->mode) {
-			case DM_VERITY_MODE_LOGGING:
-				DMEMIT(DM_VERITY_OPT_LOGGING);
-				break;
-			case DM_VERITY_MODE_RESTART:
-				DMEMIT(DM_VERITY_OPT_RESTART);
-				break;
-			case DM_VERITY_MODE_PANIC:
-				DMEMIT(DM_VERITY_OPT_PANIC);
-				break;
-			default:
-				DMEMIT("invalid");
-			}
-		}
-		DMEMIT(";");
 		break;
 	}
 }
@@ -953,28 +872,6 @@ out:
 	return r;
 }
 
-static inline bool verity_is_verity_mode(const char *arg_name)
-{
-	return (!strcasecmp(arg_name, DM_VERITY_OPT_LOGGING) ||
-		!strcasecmp(arg_name, DM_VERITY_OPT_RESTART) ||
-		!strcasecmp(arg_name, DM_VERITY_OPT_PANIC));
-}
-
-static int verity_parse_verity_mode(struct dm_verity *v, const char *arg_name)
-{
-	if (v->mode)
-		return -EINVAL;
-
-	if (!strcasecmp(arg_name, DM_VERITY_OPT_LOGGING))
-		v->mode = DM_VERITY_MODE_LOGGING;
-	else if (!strcasecmp(arg_name, DM_VERITY_OPT_RESTART))
-		v->mode = DM_VERITY_MODE_RESTART;
-	else if (!strcasecmp(arg_name, DM_VERITY_OPT_PANIC))
-		v->mode = DM_VERITY_MODE_PANIC;
-
-	return 0;
-}
-
 static int verity_parse_opt_args(struct dm_arg_set *as, struct dm_verity *v,
 				 struct dm_verity_sig_opts *verify_args)
 {
@@ -998,12 +895,12 @@ static int verity_parse_opt_args(struct dm_arg_set *as, struct dm_verity *v,
 		arg_name = dm_shift_arg(as);
 		argc--;
 
-		if (verity_is_verity_mode(arg_name)) {
-			r = verity_parse_verity_mode(v, arg_name);
-			if (r) {
-				ti->error = "Conflicting error handling parameters";
-				return r;
-			}
+		if (!strcasecmp(arg_name, DM_VERITY_OPT_LOGGING)) {
+			v->mode = DM_VERITY_MODE_LOGGING;
+			continue;
+
+		} else if (!strcasecmp(arg_name, DM_VERITY_OPT_RESTART)) {
+			v->mode = DM_VERITY_MODE_RESTART;
 			continue;
 
 		} else if (!strcasecmp(arg_name, DM_VERITY_OPT_IGN_ZEROES)) {
@@ -1288,16 +1185,8 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 		goto bad;
 	}
 
-	/*
-	 * Using WQ_HIGHPRI improves throughput and completion latency by
-	 * reducing wait times when reading from a dm-verity device.
-	 *
-	 * Also as required for the "try_verify_in_tasklet" feature: WQ_HIGHPRI
-	 * allows verify_wq to preempt softirq since verification in tasklet
-	 * will fall-back to using it for error handling (or if the bufio cache
-	 * doesn't have required hashes).
-	 */
-	v->verify_wq = alloc_workqueue("kverityd", WQ_MEM_RECLAIM | WQ_HIGHPRI, 0);
+	/* WQ_UNBOUND greatly improves performance when running on ramdisk */
+	v->verify_wq = alloc_workqueue("kverityd", WQ_CPU_INTENSIVE | WQ_MEM_RECLAIM | WQ_UNBOUND, num_online_cpus());
 	if (!v->verify_wq) {
 		ti->error = "Cannot allocate workqueue";
 		r = -ENOMEM;
@@ -1329,7 +1218,7 @@ bad:
 static struct target_type verity_target = {
 	.name		= "verity",
 	.features	= DM_TARGET_IMMUTABLE,
-	.version	= {1, 8, 0},
+	.version	= {1, 5, 0},
 	.module		= THIS_MODULE,
 	.ctr		= verity_ctr,
 	.dtr		= verity_dtr,

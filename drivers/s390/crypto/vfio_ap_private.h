@@ -18,7 +18,6 @@
 #include <linux/delay.h>
 #include <linux/mutex.h>
 #include <linux/kvm_host.h>
-#include <linux/vfio.h>
 
 #include "ap_bus.h"
 
@@ -80,13 +79,12 @@ struct ap_matrix {
  * @kvm:	the struct holding guest's state
  */
 struct ap_matrix_mdev {
-	struct vfio_device vdev;
 	struct list_head node;
 	struct ap_matrix matrix;
 	struct notifier_block group_notifier;
 	struct notifier_block iommu_notifier;
 	struct kvm *kvm;
-	crypto_hook pqap_hook;
+	struct kvm_s390_module_hook pqap_hook;
 	struct mdev_device *mdev;
 };
 

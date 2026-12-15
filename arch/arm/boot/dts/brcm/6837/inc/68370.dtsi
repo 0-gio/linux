@@ -1,8 +1,0 @@
-#include "6837.dtsi"
-
-/ {
-	/* arch */
-	#define PMU_CORE0_SPI	9
-    #include "../../ip/bcm_b55.dtsi"
-};
-

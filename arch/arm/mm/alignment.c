@@ -27,11 +27,10 @@
 
 #include "fault.h"
 #include "mm.h"
-
 #if defined(CONFIG_ARM_UNWIND)
 #include <asm/unwind.h>
 #endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
-
+ 
 /*
  * 32-bit misaligned trap handler (c) 1998 San Mehat (CCC) -July 1998
  * /proc/sys/debug/alignment, modified and integrated into
@@ -93,7 +92,7 @@ core_param(alignment, ai_usermode, int, 0600);
 #define UM_SIGNAL	(1 << 2)
 
 #if defined(CONFIG_AVM_ENHANCED)
-#include <avm/rte/bthelper.h>
+#include <asm/avm_enh/avm_enh.h>
 static struct _ai_info {
     unsigned long ai_count;
     unsigned long last_pc;
@@ -233,17 +232,17 @@ static ssize_t alignment_proc_write(struct file *file, const char __user *buffer
 		if (mode >= '0' && mode <= '5') {
 			ai_usermode = safe_usermode(mode - '0', true);
 #if defined(CONFIG_AVM_ENHANCED)
-            printk(KERN_ERR "set user unaligned-mode: %s\n", map_mode(txt[0], ai_usermode));
+            pr_err("set user unaligned-mode: %s\n", map_mode(txt[0], ai_usermode));
         } else if (mode >= '6' && mode <= '8') {
             ai_kernelmode = mode == '6' ? UM_FIXUP : 
                             mode == '7' ? UM_FIXUP | UM_WARN : UM_FIXUP | UM_WARN | UM_BT;
-            printk(KERN_ERR "set kernel unaligned-mode: %s\n", map_mode(txt[0], ai_kernelmode));
+            pr_err("set kernel unaligned-mode: %s\n", map_mode(txt[0], ai_kernelmode));
         } else {
-            printk(KERN_ERR "parameter: user   '2' %s '3' %s '4' %s '5' %s \n", map_mode(txt[0], UM_FIXUP), 
+            pr_err("parameter: user   '2' %s '3' %s '4' %s '5' %s \n", map_mode(txt[0], UM_FIXUP), 
                                                                                 map_mode(txt[1], UM_FIXUP | UM_WARN), 
                                                                                 map_mode(txt[2], UM_SIGNAL), 
                                                                                 map_mode(txt[3], UM_SIGNAL | UM_WARN));
-            printk(KERN_ERR "           system '6' %s '7' %s"
+            pr_err("           system '6' %s '7' %s"
 #if defined(CONFIG_ARM_UNWIND)
                                                  " '8' %s"
 #endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
@@ -259,12 +258,12 @@ static ssize_t alignment_proc_write(struct file *file, const char __user *buffer
 	return count;
 }
 
-static const struct proc_ops alignment_proc_ops = {
-	.proc_open	= alignment_proc_open,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= single_release,
-	.proc_write	= alignment_proc_write,
+static const struct file_operations alignment_proc_fops = {
+	.open		= alignment_proc_open,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= single_release,
+	.write		= alignment_proc_write,
 };
 #endif /* CONFIG_PROC_FS */
 
@@ -791,7 +790,7 @@ thumb2arm(u16 tinstr)
 			return subset[(L<<1) | ((tinstr & (1<<8)) >> 8)] |
 			    (tinstr & 255);		/* register_list */
 		}
-		fallthrough;	/* for illegal instruction case */
+		/* Else, fall through - for illegal instruction case */
 
 	default:
 		return BAD_INSTR;
@@ -847,7 +846,7 @@ do_alignment_t32_to_handler(u32 *pinstr, struct pt_regs *regs,
 	case 0xe8e0:
 	case 0xe9e0:
 		poffset->un = (tinst2 & 0xff) << 2;
-		fallthrough;
+		/* Fall through */
 
 	case 0xe940:
 	case 0xe9c0:
@@ -871,7 +870,7 @@ static int alignment_get_arm(struct pt_regs *regs, u32 *ip, u32 *inst)
 	if (user_mode(regs))
 		fault = get_user(instr, ip);
 	else
-		fault = get_kernel_nofault(instr, ip);
+		fault = probe_kernel_address(ip, instr);
 
 	*inst = __mem_to_opcode_arm(instr);
 
@@ -886,7 +885,7 @@ static int alignment_get_thumb(struct pt_regs *regs, u16 *ip, u16 *inst)
 	if (user_mode(regs))
 		fault = get_user(instr, ip);
 	else
-		fault = get_kernel_nofault(instr, ip);
+		fault = probe_kernel_address(ip, instr);
 
 	*inst = __mem_to_opcode_thumb16(instr);
 
@@ -896,7 +895,7 @@ static int alignment_get_thumb(struct pt_regs *regs, u16 *ip, u16 *inst)
 static int
 do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 {
-	union offset_union offset;
+	union offset_union uninitialized_var(offset);
 	unsigned long instrptr;
 	int (*handler)(unsigned long addr, u32 instr, struct pt_regs *regs);
 	unsigned int type;
@@ -943,7 +942,7 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
 #if defined(CONFIG_AVM_ENHANCED)
     inc_ai_info(AI_SYS, instrptr);
     if(ai_kernelmode & UM_WARN) {
-		printk(KERN_ERR"Kernel Alignment trap %lu: %s (%d) PC=0x%lxS Instr=0x%0*x "
+		pr_err("Kernel Alignment trap %lu: %s (%d) PC=0x%lxS Instr=0x%0*x "
 		       "Address=0x%08lx FSR 0x%03x\n", ai_sys, current->comm,
                                                task_pid_nr(current), instrptr,
                                                isize << 1,
@@ -953,21 +952,21 @@ do_alignment(unsigned long addr, unsigned int fsr, struct pt_regs *regs)
     }
 #if defined(CONFIG_ARM_UNWIND)
     if(ai_kernelmode & UM_BT) {
-        unwind_backtrace(regs, NULL, KERN_EMERG);
+        unwind_backtrace(regs, NULL);
     }
 #endif/*--- #if defined(CONFIG_ARM_UNWIND) ---*/
     if(ai_kernelmode & UM_FIXUP) {
         goto fixup;
     }
     if(ai_kernelmode & UM_SIGNAL) {
-		kernel_siginfo_t si;
+		struct kernel_siginfo info;
 
-		si.si_signo = SIGBUS;
-		si.si_errno = 0;
-		si.si_code = BUS_ADRALN;
-		si.si_addr = (void __user *)addr;
+		info.si_signo = SIGBUS;
+		info.si_errno = 0;
+		info.si_code = BUS_ADRALN;
+		info.si_addr = (void __user *)addr;
 
-		force_sig_info(&si);
+		force_sig_info(&info);
     }
 	goto bad;
 #else/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
@@ -1153,7 +1152,7 @@ static int __init alignment_init(void)
 	struct proc_dir_entry *res;
 
 	res = proc_create("cpu/alignment", S_IWUSR | S_IRUGO, NULL,
-			  &alignment_proc_ops);
+			  &alignment_proc_fops);
 	if (!res)
 		return -ENOMEM;
 #endif

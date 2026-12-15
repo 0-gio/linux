@@ -1,2 +1,0 @@
-commit=f5966eb852802d1311ee1ff31a08173bc2407a0e
-branch=bca-5.15_release/REL_6.3

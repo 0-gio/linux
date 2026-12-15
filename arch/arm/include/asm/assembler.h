@@ -17,6 +17,7 @@
 #error "Only include this from assembly code"
 #endif
 
+#include <linux/const.h>
 #include <asm/ptrace.h>
 #include <asm/opcodes-virt.h>
 #include <asm/asm-offsets.h>
@@ -213,10 +214,8 @@
  * Get current thread_info.
  */
 	.macro	get_thread_info, rd
- ARM(	mov	\rd, sp, lsr #THREAD_SIZE_ORDER + PAGE_SHIFT	)
- THUMB(	mov	\rd, sp			)
- THUMB(	lsr	\rd, \rd, #THREAD_SIZE_ORDER + PAGE_SHIFT	)
-	mov	\rd, \rd, lsl #THREAD_SIZE_ORDER + PAGE_SHIFT
+	bic	\rd, sp, #(THREAD_SIZE - 1) & ~63
+	bic	\rd, \rd, #63
 	.endm
 
 /*
@@ -269,8 +268,7 @@
  */
 #define ALT_UP(instr...)					\
 	.pushsection ".alt.smp.init", "a"			;\
-	.align	2						;\
-	.long	9998b - .					;\
+	.long	9998b						;\
 9997:	instr							;\
 	.if . - 9997b == 2					;\
 		nop						;\
@@ -281,8 +279,7 @@
 	.popsection
 #define ALT_UP_B(label)					\
 	.pushsection ".alt.smp.init", "a"			;\
-	.align	2						;\
-	.long	9998b - .					;\
+	.long	9998b						;\
 	W(b)	. + (label - 9998b)					;\
 	.popsection
 #else
@@ -323,23 +320,6 @@
 	.else
 	ALT_UP(W(nop))
 	.endif
-#endif
-	.endm
-
-/*
- * Raw SMP data memory barrier
- */
-	.macro	__smp_dmb mode
-#if __LINUX_ARM_ARCH__ >= 7
-	.ifeqs "\mode","arm"
-	dmb	ish
-	.else
-	W(dmb)	ish
-	.endif
-#elif __LINUX_ARM_ARCH__ == 6
-	mcr	p15, 0, r0, c7, c10, 5	@ dmb
-#else
-	.error "Incompatible SMP platform"
 #endif
 	.endm
 
@@ -605,23 +585,6 @@ THUMB(	orr	\reg , \reg , #PSR_T_BIT	)
 	 */
 	.macro		str_l, src:req, sym:req, tmp:req, cond
 	__adldst_l	str, \src, \sym, \tmp, \cond
-	.endm
-
-	/*
-	 * rev_l - byte-swap a 32-bit value
-	 *
-	 * @val: source/destination register
-	 * @tmp: scratch register
-	 */
-	.macro		rev_l, val:req, tmp:req
-	.if		__LINUX_ARM_ARCH__ < 6
-	eor		\tmp, \val, \val, ror #16
-	bic		\tmp, \tmp, #0x00ff0000
-	mov		\val, \val, ror #8
-	eor		\val, \val, \tmp, lsr #8
-	.else
-	rev		\val, \val
-	.endif
 	.endm
 
 #endif /* __ASM_ASSEMBLER_H__ */

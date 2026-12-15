@@ -13,10 +13,42 @@
 #include <linux/slab.h>
 #include <linux/dmapool.h>
 #include <linux/dma-mapping.h>
+#include <linux/moduleparam.h>
+#include <linux/ctype.h>
 
 #include "xhci.h"
 #include "xhci-trace.h"
 #include "xhci-debugfs.h"
+
+/*
+ *
+ * Usage:
+ * Use param bulk2int to configure BULK_IN endponints to be throttled
+ * for a specific HIGH_SPEED device. (SUPER_SPEED USB 3.x is not supported).
+ * Format "VVVV PPPP EEII" for a specific bulk endpoint
+ * Example "CAFE 0815 8600"
+ * VVVV = Vendor ID , here: 0xCAFE
+ * PPPP = Product ID, here: 0x0815
+ * EE = Endpoint number of BULK_IN endpoint, here: 0x86
+ * II = Polling interval, 00=125us, 01=250us, 02=500us, 03=1 ms, 04=2ms, etc
+ *
+ * More endpoints can be attached to the list.
+ * Example: "CAFE 0815 8600 8705 8403"
+ *
+ * Devices are separated by ":" character.
+ * Example: "CAFE 0815 8600 8705 8403 : DEAD 1234 8104"
+ *
+ * All whitespaces are ignored.
+ *
+ * Examples for valid input:
+ * echo "CAFE0815 8602 870D : DEAD1234 8305 8400" > /sys/module/xhci_hcd/parameters/bulk2int
+ * echo "CAFE08158602870D:DEAD123483058400" > /sys/module/xhci_hcd/parameters/bulk2int
+ */
+static char *bulk2int = "";
+#ifdef CONFIG_AVM_XHCI_BULK2INT
+module_param(bulk2int, charp, 0644);
+MODULE_PARM_DESC(bulk2int, "bulk2int");
+#endif
 
 /*
  * Allocates a generic ring segment from the ring pool, sets the dma address,
@@ -96,9 +128,8 @@ static void xhci_free_segments_for_ring(struct xhci_hcd *xhci,
  * DMA address of the next segment.  The caller needs to set any Link TRB
  * related flags, such as End TRB, Toggle Cycle, and no snoop.
  */
-static void xhci_link_segments(struct xhci_segment *prev,
-			       struct xhci_segment *next,
-			       enum xhci_ring_type type, bool chain_links)
+static void xhci_link_segments(struct xhci_hcd *xhci, struct xhci_segment *prev,
+		struct xhci_segment *next, enum xhci_ring_type type)
 {
 	u32 val;
 
@@ -113,7 +144,11 @@ static void xhci_link_segments(struct xhci_segment *prev,
 		val = le32_to_cpu(prev->trbs[TRBS_PER_SEGMENT-1].link.control);
 		val &= ~TRB_TYPE_BITMASK;
 		val |= TRB_TYPE(TRB_LINK);
-		if (chain_links)
+		/* Always set the chain bit with 0.95 hardware */
+		/* Set chain bit for isoc rings on AMD 0.96 host */
+		if (xhci_link_trb_quirk(xhci) ||
+				(type == TYPE_ISOC &&
+				 (xhci->quirks & XHCI_AMD_0x96_HOST)))
 			val |= TRB_CHAIN;
 		prev->trbs[TRBS_PER_SEGMENT-1].link.control = cpu_to_le32(val);
 	}
@@ -128,19 +163,13 @@ static void xhci_link_rings(struct xhci_hcd *xhci, struct xhci_ring *ring,
 		unsigned int num_segs)
 {
 	struct xhci_segment *next;
-	bool chain_links;
 
 	if (!ring || !first || !last)
 		return;
 
-	/* Set chain bit for 0.95 hosts, and for isoc rings on AMD 0.96 host */
-	chain_links = !!(xhci_link_trb_quirk(xhci) ||
-			 (ring->type == TYPE_ISOC &&
-			  (xhci->quirks & XHCI_AMD_0x96_HOST)));
-
 	next = ring->enq_seg->next;
-	xhci_link_segments(ring->enq_seg, first, ring->type, chain_links);
-	xhci_link_segments(last, next, ring->type, chain_links);
+	xhci_link_segments(xhci, ring->enq_seg, first, ring->type);
+	xhci_link_segments(xhci, last, next, ring->type);
 	ring->num_segs += num_segs;
 	ring->num_trbs_free += (TRBS_PER_SEGMENT - 1) * num_segs;
 
@@ -292,10 +321,9 @@ void xhci_ring_free(struct xhci_hcd *xhci, struct xhci_ring *ring)
 
 	kfree(ring);
 }
-EXPORT_SYMBOL_GPL(xhci_ring_free);
 
-void xhci_initialize_ring_info(struct xhci_ring *ring,
-			       unsigned int cycle_state)
+static void xhci_initialize_ring_info(struct xhci_ring *ring,
+					unsigned int cycle_state)
 {
 	/* The ring is empty, so the enqueue pointer == dequeue pointer */
 	ring->enqueue = ring->first_seg->trbs;
@@ -325,12 +353,6 @@ static int xhci_alloc_segments_for_ring(struct xhci_hcd *xhci,
 		enum xhci_ring_type type, unsigned int max_packet, gfp_t flags)
 {
 	struct xhci_segment *prev;
-	bool chain_links;
-
-	/* Set chain bit for 0.95 hosts, and for isoc rings on AMD 0.96 host */
-	chain_links = !!(xhci_link_trb_quirk(xhci) ||
-			 (type == TYPE_ISOC &&
-			  (xhci->quirks & XHCI_AMD_0x96_HOST)));
 
 	prev = xhci_segment_alloc(xhci, cycle_state, max_packet, flags);
 	if (!prev)
@@ -351,18 +373,18 @@ static int xhci_alloc_segments_for_ring(struct xhci_hcd *xhci,
 			}
 			return -ENOMEM;
 		}
-		xhci_link_segments(prev, next, type, chain_links);
+		xhci_link_segments(xhci, prev, next, type);
 
 		prev = next;
 		num_segs--;
 	}
-	xhci_link_segments(prev, *first, type, chain_links);
+	xhci_link_segments(xhci, prev, *first, type);
 	*last = prev;
 
 	return 0;
 }
 
-/*
+/**
  * Create a new ring with zero or more segments.
  *
  * Link each segment together into a ring.
@@ -408,7 +430,6 @@ fail:
 	kfree(ring);
 	return NULL;
 }
-EXPORT_SYMBOL_GPL(xhci_ring_alloc);
 
 void xhci_free_endpoint_ring(struct xhci_hcd *xhci,
 		struct xhci_virt_device *virt_dev,
@@ -534,7 +555,7 @@ struct xhci_ep_ctx *xhci_get_ep_ctx(struct xhci_hcd *xhci,
 	return (struct xhci_ep_ctx *)
 		(ctx->bytes + (ep_index * CTX_SIZE(xhci->hcc_params)));
 }
-EXPORT_SYMBOL_GPL(xhci_get_ep_ctx);
+
 
 /***************** Streams structures manipulation *************************/
 
@@ -594,6 +615,23 @@ struct xhci_ring *xhci_dma_to_transfer_ring(
 	return ep->ring;
 }
 
+struct xhci_ring *xhci_stream_id_to_ring(
+		struct xhci_virt_device *dev,
+		unsigned int ep_index,
+		unsigned int stream_id)
+{
+	struct xhci_virt_ep *ep = &dev->eps[ep_index];
+
+	if (stream_id == 0)
+		return ep->ring;
+	if (!ep->stream_info)
+		return NULL;
+
+	if (stream_id >= ep->stream_info->num_streams)
+		return NULL;
+	return ep->stream_info->stream_rings[stream_id];
+}
+
 /*
  * Change an endpoint's internal structure so it supports stream IDs.  The
  * number of requested streams includes stream 0, which cannot be used by device
@@ -644,7 +682,7 @@ struct xhci_stream_info *xhci_alloc_stream_info(struct xhci_hcd *xhci,
 			num_stream_ctxs, &stream_info->ctx_array_dma,
 			mem_flags);
 	if (!stream_info->stream_ctx_array)
-		goto cleanup_ring_array;
+		goto cleanup_ctx;
 	memset(stream_info->stream_ctx_array, 0,
 			sizeof(struct xhci_stream_ctx)*num_stream_ctxs);
 
@@ -705,11 +743,6 @@ cleanup_rings:
 	}
 	xhci_free_command(xhci, stream_info->free_streams_command);
 cleanup_ctx:
-	xhci_free_stream_ctx(xhci,
-		stream_info->num_stream_ctxs,
-		stream_info->stream_ctx_array,
-		stream_info->ctx_array_dma);
-cleanup_ring_array:
 	kfree(stream_info->stream_rings);
 cleanup_info:
 	kfree(stream_info);
@@ -900,19 +933,15 @@ void xhci_free_virt_device(struct xhci_hcd *xhci, int slot_id)
 		if (dev->eps[i].stream_info)
 			xhci_free_stream_info(xhci,
 					dev->eps[i].stream_info);
-		/*
-		 * Endpoints are normally deleted from the bandwidth list when
-		 * endpoints are dropped, before device is freed.
-		 * If host is dying or being removed then endpoints aren't
-		 * dropped cleanly, so delete the endpoint from list here.
-		 * Only applicable for hosts with software bandwidth checking.
+		/* Endpoints on the TT/root port lists should have been removed
+		 * when usb_disable_device() was called for the device.
+		 * We can't drop them anyway, because the udev might have gone
+		 * away by this point, and we can't tell what speed it was.
 		 */
-
-		if (!list_empty(&dev->eps[i].bw_endpoint_list)) {
-			list_del_init(&dev->eps[i].bw_endpoint_list);
-			xhci_dbg(xhci, "Slot %u endpoint %u not removed from BW list!\n",
-				 slot_id, i);
-		}
+		if (!list_empty(&dev->eps[i].bw_endpoint_list))
+			xhci_warn(xhci, "Slot %u endpoint %u "
+					"not removed from BW list!\n",
+					slot_id, i);
 	}
 	/* If this is a hub, free the TT(s) from the TT list */
 	xhci_free_tt_info(xhci, dev, slot_id);
@@ -988,8 +1017,6 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 	if (!dev)
 		return 0;
 
-	dev->slot_id = slot_id;
-
 	/* Allocate the (output) device context that will be used in the HC. */
 	dev->out_ctx = xhci_alloc_container_ctx(xhci, XHCI_CTX_TYPE_DEVICE, flags);
 	if (!dev->out_ctx)
@@ -1008,8 +1035,6 @@ int xhci_alloc_virt_device(struct xhci_hcd *xhci, int slot_id,
 
 	/* Initialize the cancellation list and watchdog timers for each ep */
 	for (i = 0; i < 31; i++) {
-		dev->eps[i].ep_index = i;
-		dev->eps[i].vdev = dev;
 		xhci_init_endpoint_timer(xhci, &dev->eps[i]);
 		INIT_LIST_HEAD(&dev->eps[i].cancelled_td_list);
 		INIT_LIST_HEAD(&dev->eps[i].bw_endpoint_list);
@@ -1142,6 +1167,7 @@ int xhci_setup_addressable_virt_dev(struct xhci_hcd *xhci, struct usb_device *ud
 	case USB_SPEED_WIRELESS:
 		xhci_dbg(xhci, "FIXME xHCI doesn't support wireless speeds\n");
 		return -EINVAL;
+		break;
 	default:
 		/* Speed was set earlier, this shouldn't happen. */
 		return -EINVAL;
@@ -1308,7 +1334,7 @@ static unsigned int xhci_get_endpoint_interval(struct usb_device *udev,
 			interval = xhci_parse_microframe_interval(udev, ep);
 			break;
 		}
-		fallthrough;	/* SS and HS isoc/int have same decoding */
+		/* Fall through - SS and HS isoc/int have same decoding */
 
 	case USB_SPEED_SUPER_PLUS:
 	case USB_SPEED_SUPER:
@@ -1328,7 +1354,7 @@ static unsigned int xhci_get_endpoint_interval(struct usb_device *udev,
 		 * since it uses the same rules as low speed interrupt
 		 * endpoints.
 		 */
-		fallthrough;
+		/* fall through */
 
 	case USB_SPEED_LOW:
 		if (usb_endpoint_xfer_int(&ep->desc) ||
@@ -1421,6 +1447,98 @@ static u32 xhci_get_max_esit_payload(struct usb_device *udev,
 	return max_packet * max_burst;
 }
 
+/* Returns 1 if a bulk endpoint must be treated as intr
+ *
+ * This is done by checking whether vendorId, productId and endpoint address
+ * meet the description in the module parameter "bulk2int". If they do, the
+ * interval for the endpoint's interval is stored in the input pointer interval
+ *
+ * Returns 0 if the endpoint is not in bulk2int or if there is a format error
+ */
+static int check_bulk2int(struct usb_device *udev, struct usb_host_endpoint *ep,
+			  unsigned char *interval)
+{
+	unsigned short bulk2int_vendorId;
+	unsigned short bulk2int_productId;
+	unsigned char bulk2int_ep;
+	unsigned char bulk2int_interval;
+	char str[10];
+	int len;
+	char *p;
+
+	if (!IS_ENABLED(CONFIG_AVM_XHCI_BULK2INT))
+		return 0;
+
+	// Ignore super speed devices
+	if (udev->speed == USB_SPEED_SUPER) {
+		return 0;
+	}
+
+	p = bulk2int;
+
+	while (*p) {
+		// Read vendorId and productId
+		len = snprintf(str, sizeof(str), "%8.8s", p);
+		if (len < 8 || sscanf(str, "%4hx%4hx", &bulk2int_vendorId, &bulk2int_productId) != 2) {
+			pr_err("%s(): invalid device string - %s\n", __func__, str);
+			return 0;
+		}
+
+		// Update string pointer
+		p += len;
+		while (isspace(*p)) {
+			p++;
+		}
+
+		// Check whether devices match
+		if ((le16_to_cpu(udev->descriptor.idVendor) == bulk2int_vendorId) &&
+				(le16_to_cpu(udev->descriptor.idProduct) == bulk2int_productId)) {
+			while (*p && (*p != ':')) {
+				// Read endpoint's address and interval
+				len = snprintf(str, sizeof(str), "%4.4s", p);
+				if (len < 4 || sscanf(str, "%2hhx%2hhx", &bulk2int_ep, &bulk2int_interval) != 2) {
+					pr_err("%s(): invalid endpoint string - %s\n", __func__, str);
+					return 0;
+				}
+
+				// Endpoint's direction must be in
+				if ((bulk2int_ep & 0xF0) != 0x80) {
+					pr_err("%s(): invalid endpoint %02x\n", __func__, bulk2int_ep);
+					return 0;
+				}
+
+				// Check endpoint's address and type - max interval allowed is 0x0D (1024 ms)
+				if ((ep->desc.bEndpointAddress == bulk2int_ep) &&
+						(usb_endpoint_type(&ep->desc) == TYPE_BULK) &&
+						(bulk2int_interval <= 0x0D)) {
+					*interval = bulk2int_interval;
+					return 1;
+				}
+
+				// Update string pointer
+				p += len;
+				while (isspace(*p)) {
+					p++;
+				}
+			}
+		}
+
+		// Check whether there are more devices
+		p = strchr(p, ':');
+		if (p == NULL) {
+			return 0;
+		}
+
+		// Update string pointer
+		p++;
+		while (isspace(*p)) {
+			p++;
+		}
+	}
+
+	return 0;
+}
+
 /* Set up an endpoint with one ring segment.  Do not allocate stream rings.
  * Drivers will have to call usb_alloc_streams() to do that.
  */
@@ -1442,15 +1560,27 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	unsigned int mult;
 	unsigned int avg_trb_len;
 	unsigned int err_count = 0;
+	int ep_bulk2int = 0;
+	unsigned char bulkt2int_interval;
 
 	ep_index = xhci_get_endpoint_index(&ep->desc);
 	ep_ctx = xhci_get_ep_ctx(xhci, virt_dev->in_ctx, ep_index);
+	ep_bulk2int = check_bulk2int(udev, ep, &bulkt2int_interval);
 
 	endpoint_type = xhci_get_endpoint_type(ep);
 	if (!endpoint_type)
 		return -EINVAL;
 
 	ring_type = usb_endpoint_type(&ep->desc);
+
+	if (ep_bulk2int) {
+		pr_info("Bulk endpoint %02x used as intr with interval %d %s\n",
+			ep->desc.bEndpointAddress,
+			(bulkt2int_interval >= 3) ? 1 << (bulkt2int_interval - 3) : 125 * (1 << bulkt2int_interval),
+			(bulkt2int_interval >= 3) ? "ms" : "us");
+		ring_type = TYPE_INTR;
+		endpoint_type = INT_IN_EP;
+	}
 
 	/*
 	 * Get values to fill the endpoint context, mostly from ep descriptor.
@@ -1473,6 +1603,10 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 
 	mult = xhci_get_endpoint_mult(udev, ep);
 	max_packet = usb_endpoint_maxp(&ep->desc);
+
+	if (ep_bulk2int)
+		max_esit_payload = max_packet;
+
 	max_burst = xhci_get_endpoint_max_burst(udev, ep);
 	avg_trb_len = max_esit_payload;
 
@@ -1510,6 +1644,10 @@ int xhci_endpoint_init(struct xhci_hcd *xhci,
 	ep_ctx->ep_info = cpu_to_le32(EP_MAX_ESIT_PAYLOAD_HI(max_esit_payload) |
 				      EP_INTERVAL(interval) |
 				      EP_MULT(mult));
+	if (ep_bulk2int)
+		ep_ctx->ep_info = cpu_to_le32(EP_INTERVAL(bulkt2int_interval) |
+					      EP_MULT(0));
+
 	ep_ctx->ep_info2 = cpu_to_le32(EP_TYPE(endpoint_type) |
 				       MAX_PACKET(max_packet) |
 				       MAX_BURST(max_burst) |
@@ -1766,7 +1904,6 @@ struct xhci_command *xhci_alloc_command(struct xhci_hcd *xhci,
 	INIT_LIST_HEAD(&command->cmd_list);
 	return command;
 }
-EXPORT_SYMBOL_GPL(xhci_alloc_command);
 
 struct xhci_command *xhci_alloc_command_with_ctx(struct xhci_hcd *xhci,
 		bool allocate_completion, gfp_t mem_flags)
@@ -1800,7 +1937,6 @@ void xhci_free_command(struct xhci_hcd *xhci,
 	kfree(command->completion);
 	kfree(command);
 }
-EXPORT_SYMBOL_GPL(xhci_free_command);
 
 int xhci_alloc_erst(struct xhci_hcd *xhci,
 		    struct xhci_ring *evt_ring,
@@ -1831,7 +1967,6 @@ int xhci_alloc_erst(struct xhci_hcd *xhci,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(xhci_alloc_erst);
 
 void xhci_free_erst(struct xhci_hcd *xhci, struct xhci_erst *erst)
 {
@@ -1845,7 +1980,6 @@ void xhci_free_erst(struct xhci_hcd *xhci, struct xhci_erst *erst)
 				erst->erst_dma_addr);
 	erst->entries = NULL;
 }
-EXPORT_SYMBOL_GPL(xhci_free_erst);
 
 void xhci_mem_cleanup(struct xhci_hcd *xhci)
 {
@@ -2112,7 +2246,7 @@ static void xhci_set_hc_event_deq(struct xhci_hcd *xhci)
 
 	deq = xhci_trb_virt_to_dma(xhci->event_ring->deq_seg,
 			xhci->event_ring->dequeue);
-	if (!deq)
+	if (deq == 0 && !in_interrupt())
 		xhci_warn(xhci, "WARN something wrong with SW event ring "
 				"dequeue ptr.\n");
 	/* Update HC event ring dequeue pointer */
@@ -2134,7 +2268,7 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 {
 	u32 temp, port_offset, port_count;
 	int i;
-	u8 major_revision, minor_revision, tmp_minor_revision;
+	u8 major_revision, minor_revision;
 	struct xhci_hub *rhub;
 	struct device *dev = xhci_to_hcd(xhci)->self.sysdev;
 	struct xhci_port_cap *port_cap;
@@ -2154,15 +2288,6 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 		 */
 		if (minor_revision > 0x00 && minor_revision < 0x10)
 			minor_revision <<= 4;
-		/*
-		 * Some zhaoxin's xHCI controller that follow usb3.1 spec
-		 * but only support Gen1.
-		 */
-		if (xhci->quirks & XHCI_ZHAOXIN_HOST) {
-			tmp_minor_revision = minor_revision;
-			minor_revision = 0;
-		}
-
 	} else if (major_revision <= 0x02) {
 		rhub = &xhci->usb2_rhub;
 	} else {
@@ -2172,6 +2297,10 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 		/* Ignoring port protocol we can't understand. FIXME */
 		return;
 	}
+	rhub->maj_rev = XHCI_EXT_PORT_MAJOR(temp);
+
+	if (rhub->min_rev < minor_revision)
+		rhub->min_rev = minor_revision;
 
 	/* Port offset and count in the third dword, see section 7.2 */
 	temp = readl(addr + 2);
@@ -2190,6 +2319,8 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 	if (xhci->num_port_caps > max_caps)
 		return;
 
+	port_cap->maj_rev = major_revision;
+	port_cap->min_rev = minor_revision;
 	port_cap->psi_count = XHCI_EXT_PORT_PSIC(temp);
 
 	if (port_cap->psi_count) {
@@ -2210,11 +2341,6 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 				  XHCI_EXT_PORT_PSIV(port_cap->psi[i - 1])))
 				port_cap->psi_uid_count++;
 
-			if (xhci->quirks & XHCI_ZHAOXIN_HOST &&
-			    major_revision == 0x03 &&
-			    XHCI_EXT_PORT_PSIV(port_cap->psi[i]) >= 5)
-				minor_revision = tmp_minor_revision;
-
 			xhci_dbg(xhci, "PSIV:%d PSIE:%d PLT:%d PFD:%d LP:%d PSIM:%d\n",
 				  XHCI_EXT_PORT_PSIV(port_cap->psi[i]),
 				  XHCI_EXT_PORT_PSIE(port_cap->psi[i]),
@@ -2224,15 +2350,6 @@ static void xhci_add_in_port(struct xhci_hcd *xhci, unsigned int num_ports,
 				  XHCI_EXT_PORT_PSIM(port_cap->psi[i]));
 		}
 	}
-
-	rhub->maj_rev = major_revision;
-
-	if (rhub->min_rev < minor_revision)
-		rhub->min_rev = minor_revision;
-
-	port_cap->maj_rev = major_revision;
-	port_cap->min_rev = minor_revision;
-
 	/* cache usb2 port capabilities */
 	if (major_revision < 0x03 && xhci->num_ext_caps < max_caps)
 		xhci->ext_caps[xhci->num_ext_caps++] = temp;
@@ -2280,11 +2397,8 @@ static void xhci_create_rhub_port_array(struct xhci_hcd *xhci,
 
 	if (!rhub->num_ports)
 		return;
-	rhub->ports = kcalloc_node(rhub->num_ports, sizeof(*rhub->ports),
-			flags, dev_to_node(dev));
-	if (!rhub->ports)
-		return;
-
+	rhub->ports = kcalloc_node(rhub->num_ports, sizeof(rhub->ports), flags,
+			dev_to_node(dev));
 	for (i = 0; i < HCS_MAX_PORTS(xhci->hcs_params1); i++) {
 		if (xhci->hw_ports[i].rhub != rhub ||
 		    xhci->hw_ports[i].hcd_portnum == DUPLICATE_ENTRY)
@@ -2477,12 +2591,8 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	 * and our use of dma addresses in the trb_address_map radix tree needs
 	 * TRB_SEGMENT_SIZE alignment, so we pick the greater alignment need.
 	 */
-	if (xhci->quirks & XHCI_ZHAOXIN_TRB_FETCH)
-		xhci->segment_pool = dma_pool_create("xHCI ring segments", dev,
-				TRB_SEGMENT_SIZE * 2, TRB_SEGMENT_SIZE * 2, xhci->page_size * 2);
-	else
-		xhci->segment_pool = dma_pool_create("xHCI ring segments", dev,
-				TRB_SEGMENT_SIZE, TRB_SEGMENT_SIZE, xhci->page_size);
+	xhci->segment_pool = dma_pool_create("xHCI ring segments", dev,
+			TRB_SEGMENT_SIZE, TRB_SEGMENT_SIZE, xhci->page_size);
 
 	/* See Table 46 and Note on Figure 55 */
 	xhci->device_pool = dma_pool_create("xHCI input/output contexts", dev,
@@ -2583,8 +2693,6 @@ int xhci_mem_init(struct xhci_hcd *xhci, gfp_t flags)
 	xhci_set_hc_event_deq(xhci);
 	xhci_dbg_trace(xhci, trace_xhci_dbg_init,
 			"Wrote ERST address to ir_set 0.");
-
-	xhci->isoc_bei_interval = AVOID_BEI_INTERVAL_MAX;
 
 	/*
 	 * XXX: Might need to set the Interrupter Moderation Register to

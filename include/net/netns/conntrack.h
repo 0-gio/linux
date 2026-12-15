@@ -24,13 +24,9 @@ struct nf_generic_net {
 
 struct nf_tcp_net {
 	unsigned int timeouts[TCP_CONNTRACK_TIMEOUT_MAX];
-	u8 tcp_loose;
-	u8 tcp_be_liberal;
-	u8 tcp_max_retrans;
-	u8 tcp_ignore_invalid_rst;
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-	unsigned int offload_timeout;
-#endif
+	int tcp_loose;
+	int tcp_be_liberal;
+	int tcp_max_retrans;
 };
 
 enum udp_conntrack {
@@ -41,9 +37,6 @@ enum udp_conntrack {
 
 struct nf_udp_net {
 	unsigned int timeouts[UDP_CT_MAX];
-#if IS_ENABLED(CONFIG_NF_FLOW_TABLE)
-	unsigned int offload_timeout;
-#endif
 };
 
 struct nf_icmp_net {
@@ -52,7 +45,7 @@ struct nf_icmp_net {
 
 #ifdef CONFIG_NF_CT_PROTO_DCCP
 struct nf_dccp_net {
-	u8 dccp_loose;
+	int dccp_loose;
 	unsigned int dccp_timeout[CT_DCCP_MAX + 1];
 };
 #endif
@@ -76,27 +69,6 @@ struct nf_gre_net {
 };
 #endif
 
-#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
-#define ESP_MAX_PORTS      1000
-#define HASH_TAB_SIZE  ESP_MAX_PORTS
-
-enum esp_conntrack {
-	ESP_CT_UNREPLIED,
-	ESP_CT_REPLIED,
-	ESP_CT_MAX
-};
-
-struct nf_esp_net {
-	rwlock_t esp_table_lock;
-	struct hlist_head ltable[HASH_TAB_SIZE];
-	struct hlist_head rtable[HASH_TAB_SIZE];
-	/* Initial lookup for remote end until rspi is known */
-	struct hlist_head incmpl_rtable[HASH_TAB_SIZE];
-	struct _esp_table *esp_table[ESP_MAX_PORTS];
-	unsigned int esp_timeouts[ESP_CT_MAX];
-};
-#endif
-
 struct nf_ip_net {
 	struct nf_generic_net   generic;
 	struct nf_tcp_net	tcp;
@@ -112,9 +84,6 @@ struct nf_ip_net {
 #ifdef CONFIG_NF_CT_PROTO_GRE
 	struct nf_gre_net	gre;
 #endif
-#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
-	struct nf_esp_net	esp;
-#endif
 };
 
 struct ct_pcpu {
@@ -124,19 +93,31 @@ struct ct_pcpu {
 };
 
 struct netns_ct {
+	atomic_t		count;
+	unsigned int		expect_count;
 #ifdef CONFIG_NF_CONNTRACK_EVENTS
+	struct delayed_work ecache_dwork;
 	bool ecache_dwork_pending;
 #endif
-	u8			sysctl_log_invalid; /* Log invalid packets */
-	u8			sysctl_events;
-	u8			sysctl_acct;
-	u8			sysctl_auto_assign_helper;
-	u8			sysctl_tstamp;
-	u8			sysctl_checksum;
+	bool			auto_assign_helper_warned;
+#ifdef CONFIG_SYSCTL
+	struct ctl_table_header	*sysctl_header;
+#endif
+	unsigned int		sysctl_log_invalid; /* Log invalid packets */
+	int			sysctl_events;
+	int			sysctl_acct;
+	int			sysctl_auto_assign_helper;
+	int			sysctl_tstamp;
+	int			sysctl_checksum;
 
 	struct ct_pcpu __percpu *pcpu_lists;
 	struct ip_conntrack_stat __percpu *stat;
+#ifdef CONFIG_NF_CONNTRACK_CHAIN_EVENTS
+	struct atomic_notifier_head nf_conntrack_chain;
+#else
 	struct nf_ct_event_notifier __rcu *nf_conntrack_event_cb;
+#endif
+	struct nf_exp_event_notifier __rcu *nf_expect_event_cb;
 	struct nf_ip_net	nf_ct_proto;
 #if defined(CONFIG_NF_CONNTRACK_LABELS)
 	unsigned int		labels_used;

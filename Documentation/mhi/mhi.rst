@@ -215,4 +215,3 @@ data to device:
 * Host wakes up and checks the event ring for completion event.
 * Host updates the WP of the corresponding event ring to indicate that the
   data transfer has been completed successfully.
-

@@ -20,16 +20,6 @@
 #ifndef __avm_enh_h__
 #define __avm_enh_h__
 
-/**
- * folgende Funktionen muessen vom Kernel bereitgestellt werden (fuer Piglet-Treiber)
- */
-extern void pl011_dectuart_init(unsigned int baud, int mode);
-extern void pl011_dectuart_exit(void);
-extern int pl011_dectuart_get_char(void);
-extern void pl011_dectuart_put_char(unsigned char c);
-extern void pl011_console_stop(void);
-extern void pl011_console_start(void);
-
 #define __get_last_unaligned_info
 /**
  * \\brief:
@@ -41,6 +31,35 @@ extern void pl011_console_start(void);
  */
 const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last_pc, int user);
 
+void print_code_range(struct seq_file *seq, const char *prefix, unsigned long addr, unsigned int thumb);
+
+/* for Piglet - serial_core.c */
+#ifdef CONFIG_AVM_TTY_POLLING
+struct polling_tty_port;
+
+struct polling_tty_port *avm_tty_poll_acquire(const char *ttyname);
+int  avm_tty_poll_configure(struct polling_tty_port *pport, int baud,
+			    int parity, int bits, int flow);
+void avm_tty_poll_release(struct polling_tty_port *pport);
+int  avm_tty_poll_get_char(struct polling_tty_port *pport);
+void avm_tty_poll_put_char(struct polling_tty_port *pport, unsigned char c);
+#endif
+
+/**
+ */
+void ai_add_to_scorelist(unsigned long pc, int user);
+/**
+ * ret: summe der unaligneds
+ */
+unsigned long ai_show_scorelist(struct seq_file *seq, int user);
+
+char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long addr, int include_addr_prefix);
+#define print_memory_classifier arch_print_memory_classifier
+
+void arch_show_register_memoryclassifier(const struct pt_regs *pregs);
+#define show_register_memoryclassifier arch_show_register_memoryclassifier
+void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs);
+#define show_stacktrace_memoryclassifier arch_show_stacktrace_memoryclassifier
 /**
  * vmalloc.c
  */
