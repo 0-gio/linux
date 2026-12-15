@@ -353,18 +353,15 @@ int ar_init(cpphy_mdio_t *mdio) {
     DEB_TEST("[ar_init] Device ID = %#x\n", id & 0xFFFF); /* FIXME */
     switch(id & 0xffff) {
         case AR8316_DEVICE_ID:
-            DEB_TRC("[%s] found switch AR8316 \n", __FUNCTION__);
             ath8316 = 1;
             break;
         case AR8216_DEVICE_ID:
-            DEB_TRC("[%s] found switch AR8216 \n", __FUNCTION__);
             break;
         case AR8226_DEVICE_ID:
-            DEB_TRC("[%s] found switch AR8226 \n", __FUNCTION__);
             ar8226 = 1;
             break;
         default:
-            DEB_TRC("[%s] no switch found\n", __FUNCTION__);
+            DEB_TRC("[cpphy_ar8216] <no switch found>\n");
             return 1;
     }
 
@@ -374,6 +371,7 @@ int ar_init(cpphy_mdio_t *mdio) {
     mdio->led_port_offset = 1;
     mdio->Mode = 0 | CPPHY_SWITCH_MODE_WRITE | CPPHY_SWITCH_MODE_READ;
     mdio->switch_ports = 5;
+    DEB_TRC("[%s] found switch\n", __FUNCTION__);
     mdio->switch_config = &(switch_configuration[CPMAC_SWITCH_CONF_AR8216][0]);
     mdio->switch_status.cpu_port = 0;
     mdio->run_ar_queue_without_removal_counter = 0;

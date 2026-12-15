@@ -121,7 +121,7 @@
 \*------------------------------------------------------------------------------------------*/
 #define AR8216_GLOBAL_AR_3              0x58
 #define AR_3_DES_PORT_SHIFT             0
-#define AR_3_DES_PORT_MASK              (((1<<7)-1)<< AR_3_DES_PORT_SHIFT)               
+#define AR_3_DES_PORT_MASK              (((1<<10)-1)<< AR_3_DES_PORT_SHIFT)               
 #define AR_3_DES_PORT_VALUE(value)      (((value)<< AR_3_DES_PORT_SHIFT) & _MASK)           
 
 #define AR_3_AT_PRIORITY_SHIFT          10
