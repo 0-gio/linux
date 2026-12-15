@@ -18,7 +18,7 @@
 
 #include <linux/genalloc.h>
 
-struct davinci_mcasp_pdata {
+struct snd_platform_data {
 	u32 tx_dma_offset;
 	u32 rx_dma_offset;
 	int asp_chan_q;	/* event queue number for ASP channel */
@@ -79,7 +79,6 @@ struct davinci_mcasp_pdata {
 	/* McASP specific fields */
 	int tdm_slots;
 	u8 op_mode;
-	u8 dismod;
 	u8 num_serializer;
 	u8 *serial_dir;
 	u8 version;
@@ -88,8 +87,6 @@ struct davinci_mcasp_pdata {
 	int tx_dma_channel;
 	int rx_dma_channel;
 };
-/* TODO: Fix arch/arm/mach-davinci/ users and remove this define */
-#define snd_platform_data davinci_mcasp_pdata
 
 enum {
 	MCASP_VERSION_1 = 0,	/* DM646x */

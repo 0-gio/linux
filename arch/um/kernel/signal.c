@@ -1,59 +1,32 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2000 - 2007 Jeff Dike (jdike@{addtoit,linux.intel}.com)
+ * Licensed under the GPL
  */
 
 #include <linux/module.h>
 #include <linux/ptrace.h>
 #include <linux/sched.h>
-#include <linux/ftrace.h>
 #include <asm/siginfo.h>
 #include <asm/signal.h>
 #include <asm/unistd.h>
 #include <frame_kern.h>
 #include <kern_util.h>
-#include <os.h>
 
 EXPORT_SYMBOL(block_signals);
 EXPORT_SYMBOL(unblock_signals);
 
-void block_signals_trace(void)
-{
-	block_signals();
-	if (current_thread_info())
-		trace_hardirqs_off();
-}
-
-void unblock_signals_trace(void)
-{
-	if (current_thread_info())
-		trace_hardirqs_on();
-	unblock_signals();
-}
-
-void um_trace_signals_on(void)
-{
-	if (current_thread_info())
-		trace_hardirqs_on();
-}
-
-void um_trace_signals_off(void)
-{
-	if (current_thread_info())
-		trace_hardirqs_off();
-}
-
 /*
  * OK, we're invoking a handler
  */
-static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
+static void handle_signal(struct pt_regs *regs, unsigned long signr,
+			 struct k_sigaction *ka, struct siginfo *info)
 {
 	sigset_t *oldset = sigmask_to_save();
 	int singlestep = 0;
 	unsigned long sp;
 	int err;
 
-	if (test_thread_flag(TIF_SINGLESTEP) && (current->ptrace & PT_PTRACED))
+	if ((current->ptrace & PT_DTRACE) && (current->ptrace & PT_PTRACED))
 		singlestep = 1;
 
 	/* Did we come from a system call? */
@@ -66,7 +39,7 @@ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
 			break;
 
 		case -ERESTARTSYS:
-			if (!(ksig->ka.sa.sa_flags & SA_RESTART)) {
+			if (!(ka->sa.sa_flags & SA_RESTART)) {
 				PT_REGS_SYSCALL_RET(regs) = -EINTR;
 				break;
 			}
@@ -79,28 +52,32 @@ static void handle_signal(struct ksignal *ksig, struct pt_regs *regs)
 	}
 
 	sp = PT_REGS_SP(regs);
-	if ((ksig->ka.sa.sa_flags & SA_ONSTACK) && (sas_ss_flags(sp) == 0))
+	if ((ka->sa.sa_flags & SA_ONSTACK) && (sas_ss_flags(sp) == 0))
 		sp = current->sas_ss_sp + current->sas_ss_size;
 
 #ifdef CONFIG_ARCH_HAS_SC_SIGNALS
-	if (!(ksig->ka.sa.sa_flags & SA_SIGINFO))
-		err = setup_signal_stack_sc(sp, ksig, regs, oldset);
+	if (!(ka->sa.sa_flags & SA_SIGINFO))
+		err = setup_signal_stack_sc(sp, signr, ka, regs, oldset);
 	else
 #endif
-		err = setup_signal_stack_si(sp, ksig, regs, oldset);
+		err = setup_signal_stack_si(sp, signr, ka, regs, info, oldset);
 
-	signal_setup_done(err, ksig, singlestep);
+	if (err)
+		force_sigsegv(signr, current);
+	else
+		signal_delivered(signr, info, ka, regs, singlestep);
 }
 
-void do_signal(struct pt_regs *regs)
+static int kern_do_signal(struct pt_regs *regs)
 {
-	struct ksignal ksig;
-	int handled_sig = 0;
+	struct k_sigaction ka_copy;
+	struct siginfo info;
+	int sig, handled_sig = 0;
 
-	while (get_signal(&ksig)) {
+	while ((sig = get_signal_to_deliver(&info, &ka_copy, regs, NULL)) > 0) {
 		handled_sig = 1;
 		/* Whee!  Actually deliver the signal.  */
-		handle_signal(&ksig, regs);
+		handle_signal(regs, sig, &ka_copy, &info);
 	}
 
 	/* Did we come from a system call? */
@@ -128,7 +105,7 @@ void do_signal(struct pt_regs *regs)
 	 * on the host.  The tracing thread will check this flag and
 	 * PTRACE_SYSCALL if necessary.
 	 */
-	if (test_thread_flag(TIF_SINGLESTEP))
+	if (current->ptrace & PT_DTRACE)
 		current->thread.singlestep_syscall =
 			is_syscall(PT_REGS_IP(&current->thread.regs));
 
@@ -138,4 +115,10 @@ void do_signal(struct pt_regs *regs)
 	 */
 	if (!handled_sig)
 		restore_saved_sigmask();
+	return handled_sig;
+}
+
+int do_signal(void)
+{
+	return kern_do_signal(&current->thread.regs);
 }

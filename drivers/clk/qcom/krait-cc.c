@@ -1,5 +1,14 @@
-// SPDX-License-Identifier: GPL-2.0
-// Copyright (c) 2018, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
 
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -13,81 +22,46 @@
 #include <linux/clk-provider.h>
 #include <linux/slab.h>
 
+#include <asm/smp_plat.h>
+
 #include "clk-krait.h"
 
-static unsigned int sec_mux_map[] = {
+DEFINE_FIXED_DIV_CLK(acpu_aux, 2, "gpll0_vote");
+
+static u8 sec_mux_map[] = {
 	2,
 	0,
 };
 
-static unsigned int pri_mux_map[] = {
+static u8 pri_mux_map[] = {
 	1,
 	2,
 	0,
 };
 
-/*
- * Notifier function for switching the muxes to safe parent
- * while the hfpll is getting reprogrammed.
- */
-static int krait_notifier_cb(struct notifier_block *nb,
-			     unsigned long event,
-			     void *data)
-{
-	int ret = 0;
-	struct krait_mux_clk *mux = container_of(nb, struct krait_mux_clk,
-						 clk_nb);
-	/* Switch to safe parent */
-	if (event == PRE_RATE_CHANGE) {
-		mux->old_index = krait_mux_clk_ops.get_parent(&mux->hw);
-		ret = krait_mux_clk_ops.set_parent(&mux->hw, mux->safe_sel);
-		mux->reparent = false;
-	/*
-	 * By the time POST_RATE_CHANGE notifier is called,
-	 * clk framework itself would have changed the parent for the new rate.
-	 * Only otherwise, put back to the old parent.
-	 */
-	} else if (event == POST_RATE_CHANGE) {
-		if (!mux->reparent)
-			ret = krait_mux_clk_ops.set_parent(&mux->hw,
-							   mux->old_index);
-	}
-
-	return notifier_from_errno(ret);
-}
-
-static int krait_notifier_register(struct device *dev, struct clk *clk,
-				   struct krait_mux_clk *mux)
-{
-	int ret = 0;
-
-	mux->clk_nb.notifier_call = krait_notifier_cb;
-	ret = clk_notifier_register(clk, &mux->clk_nb);
-	if (ret)
-		dev_err(dev, "failed to register clock notifier: %d\n", ret);
-
-	return ret;
-}
-
 static int
-krait_add_div(struct device *dev, int id, const char *s, unsigned int offset)
+krait_add_div(struct device *dev, int id, const char *s, unsigned offset)
 {
-	struct krait_div2_clk *div;
+	struct div_clk *div;
 	struct clk_init_data init = {
 		.num_parents = 1,
-		.ops = &krait_div2_clk_ops,
+		.ops = &clk_ops_div,
 		.flags = CLK_SET_RATE_PARENT,
 	};
 	const char *p_names[1];
 	struct clk *clk;
 
-	div = devm_kzalloc(dev, sizeof(*div), GFP_KERNEL);
+	div = devm_kzalloc(dev, sizeof(*dev), GFP_KERNEL);
 	if (!div)
 		return -ENOMEM;
 
-	div->width = 2;
+	div->data.div = 2;
+	div->data.min_div = 2;
+	div->data.max_div = 2;
+	div->ops = &clk_div_ops_kpss_div2;
+	div->mask = 0x3;
 	div->shift = 6;
-	div->lpl = id >= 0;
+	div->priv = (void *)(id >= 0);
 	div->offset = offset;
 	div->hw.init = &init;
 
@@ -110,11 +84,10 @@ krait_add_div(struct device *dev, int id, const char *s, unsigned int offset)
 }
 
 static int
-krait_add_sec_mux(struct device *dev, int id, const char *s,
-		  unsigned int offset, bool unique_aux)
+krait_add_sec_mux(struct device *dev, int id, const char *s, unsigned offset,
+		  bool unique_aux)
 {
-	int ret;
-	struct krait_mux_clk *mux;
+	struct mux_clk *mux;
 	static const char *sec_mux_list[] = {
 		"acpu_aux",
 		"qsb",
@@ -122,7 +95,7 @@ krait_add_sec_mux(struct device *dev, int id, const char *s,
 	struct clk_init_data init = {
 		.parent_names = sec_mux_list,
 		.num_parents = ARRAY_SIZE(sec_mux_list),
-		.ops = &krait_mux_clk_ops,
+		.ops = &clk_ops_gen_mux,
 		.flags = CLK_SET_RATE_PARENT,
 	};
 	struct clk *clk;
@@ -132,12 +105,14 @@ krait_add_sec_mux(struct device *dev, int id, const char *s,
 		return -ENOMEM;
 
 	mux->offset = offset;
-	mux->lpl = id >= 0;
+	mux->priv = (void *)(id >= 0);
+	mux->has_safe_parent = true;
+	mux->safe_sel = 2;
+	mux->ops = &clk_mux_ops_kpss;
 	mux->mask = 0x3;
 	mux->shift = 2;
 	mux->parent_map = sec_mux_map;
 	mux->hw.init = &init;
-	mux->safe_sel = 0;
 
 	init.name = kasprintf(GFP_KERNEL, "krait%s_sec_mux", s);
 	if (!init.name)
@@ -153,11 +128,6 @@ krait_add_sec_mux(struct device *dev, int id, const char *s,
 
 	clk = devm_clk_register(dev, &mux->hw);
 
-	ret = krait_notifier_register(dev, clk, mux);
-	if (ret)
-		goto unique_aux;
-
-unique_aux:
 	if (unique_aux)
 		kfree(sec_mux_list[0]);
 err_aux:
@@ -166,16 +136,14 @@ err_aux:
 }
 
 static struct clk *
-krait_add_pri_mux(struct device *dev, int id, const char *s,
-		  unsigned int offset)
+krait_add_pri_mux(struct device *dev, int id, const char * s, unsigned offset)
 {
-	int ret;
-	struct krait_mux_clk *mux;
+	struct mux_clk *mux;
 	const char *p_names[3];
 	struct clk_init_data init = {
 		.parent_names = p_names,
 		.num_parents = ARRAY_SIZE(p_names),
-		.ops = &krait_mux_clk_ops,
+		.ops = &clk_ops_gen_mux,
 		.flags = CLK_SET_RATE_PARENT,
 	};
 	struct clk *clk;
@@ -184,13 +152,15 @@ krait_add_pri_mux(struct device *dev, int id, const char *s,
 	if (!mux)
 		return ERR_PTR(-ENOMEM);
 
+	mux->has_safe_parent = true;
+	mux->safe_sel = 0;
+	mux->ops = &clk_mux_ops_kpss;
 	mux->mask = 0x3;
 	mux->shift = 0;
 	mux->offset = offset;
-	mux->lpl = id >= 0;
+	mux->priv = (void *)(id >= 0);
 	mux->parent_map = pri_mux_map;
 	mux->hw.init = &init;
-	mux->safe_sel = 2;
 
 	init.name = kasprintf(GFP_KERNEL, "krait%s_pri_mux", s);
 	if (!init.name)
@@ -216,10 +186,6 @@ krait_add_pri_mux(struct device *dev, int id, const char *s,
 
 	clk = devm_clk_register(dev, &mux->hw);
 
-	ret = krait_notifier_register(dev, clk, mux);
-	if (ret)
-		goto err_p3;
-err_p3:
 	kfree(p_names[2]);
 err_p2:
 	kfree(p_names[1]);
@@ -234,7 +200,7 @@ err_p0:
 static struct clk *krait_add_clks(struct device *dev, int id, bool unique_aux)
 {
 	int ret;
-	unsigned int offset;
+	unsigned offset;
 	void *p = NULL;
 	const char *s;
 	struct clk *clk;
@@ -292,23 +258,22 @@ static int krait_cc_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	const struct of_device_id *id;
 	unsigned long cur_rate, aux_rate;
-	int cpu;
+	int i, cpu;
 	struct clk *clk;
 	struct clk **clks;
 	struct clk *l2_pri_mux_clk;
 
-	id = of_match_device(krait_cc_match_table, dev);
+	id = of_match_device(krait_cc_match_table, &pdev->dev);
 	if (!id)
 		return -ENODEV;
 
 	/* Rate is 1 because 0 causes problems for __clk_mux_determine_rate */
-	clk = clk_register_fixed_rate(dev, "qsb", NULL, 0, 1);
+	clk = clk_register_fixed_rate(dev, "qsb", NULL, CLK_IS_ROOT, 1);
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
 
 	if (!id->data) {
-		clk = clk_register_fixed_factor(dev, "acpu_aux",
-						"gpll0_vote", 0, 1, 2);
+		clk = devm_clk_register(dev, &acpu_aux.hw);
 		if (IS_ERR(clk))
 			return PTR_ERR(clk);
 	}
@@ -318,7 +283,8 @@ static int krait_cc_probe(struct platform_device *pdev)
 	if (!clks)
 		return -ENOMEM;
 
-	for_each_possible_cpu(cpu) {
+	for_each_possible_cpu(i) {
+		cpu = cpu_logical_map(i);
 		clk = krait_add_clks(dev, cpu, id->data);
 		if (IS_ERR(clk))
 			return PTR_ERR(clk);
@@ -337,10 +303,11 @@ static int krait_cc_probe(struct platform_device *pdev)
 	 * that the clocks have already been prepared and enabled by the time
 	 * they take over.
 	 */
-	for_each_online_cpu(cpu) {
+	for_each_online_cpu(i) {
+		cpu = cpu_logical_map(i);
 		clk_prepare_enable(l2_pri_mux_clk);
 		WARN(clk_prepare_enable(clks[cpu]),
-		     "Unable to turn on CPU%d clock", cpu);
+			"Unable to turn on CPU%d clock", cpu);
 	}
 
 	/*
@@ -364,18 +331,18 @@ static int krait_cc_probe(struct platform_device *pdev)
 	clk_set_rate(l2_pri_mux_clk, 2);
 	clk_set_rate(l2_pri_mux_clk, cur_rate);
 	pr_info("L2 @ %lu KHz\n", clk_get_rate(l2_pri_mux_clk) / 1000);
-	for_each_possible_cpu(cpu) {
+	for_each_possible_cpu(i) {
+		cpu = cpu_logical_map(i);
 		clk = clks[cpu];
 		cur_rate = clk_get_rate(clk);
 		if (cur_rate == 1) {
-			pr_info("CPU%d @ QSB rate. Forcing new rate.\n", cpu);
+			pr_info("CPU%d @ QSB rate. Forcing new rate.\n", i);
 			cur_rate = aux_rate;
 		}
-
 		clk_set_rate(clk, aux_rate);
 		clk_set_rate(clk, 2);
 		clk_set_rate(clk, cur_rate);
-		pr_info("CPU%d @ %lu KHz\n", cpu, clk_get_rate(clk) / 1000);
+		pr_info("CPU%d @ %lu KHz\n", i, clk_get_rate(clk) / 1000);
 	}
 
 	of_clk_add_provider(dev->of_node, krait_of_get, clks);
@@ -386,12 +353,12 @@ static int krait_cc_probe(struct platform_device *pdev)
 static struct platform_driver krait_cc_driver = {
 	.probe = krait_cc_probe,
 	.driver = {
-		.name = "krait-cc",
+		.name = "clock-krait",
 		.of_match_table = krait_cc_match_table,
+		.owner = THIS_MODULE,
 	},
 };
 module_platform_driver(krait_cc_driver);
 
 MODULE_DESCRIPTION("Krait CPU Clock Driver");
 MODULE_LICENSE("GPL v2");
-MODULE_ALIAS("platform:krait-cc");

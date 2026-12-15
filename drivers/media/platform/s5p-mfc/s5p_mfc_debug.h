@@ -1,12 +1,15 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * drivers/media/platform/s5p-mfc/s5p_mfc_debug.h
+ * drivers/media/platform/samsung/mfc5/s5p_mfc_debug.h
  *
  * Header file for Samsung MFC (Multi Function Codec - FIMV) driver
  * This file contains debug macros
  *
  * Kamil Debski, Copyright (c) 2011 Samsung Electronics
  * http://www.samsung.com/
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #ifndef S5P_MFC_DEBUG_H_
@@ -15,11 +18,11 @@
 #define DEBUG
 
 #ifdef DEBUG
-extern int mfc_debug_level;
+extern int debug;
 
 #define mfc_debug(level, fmt, args...)				\
 	do {							\
-		if (mfc_debug_level >= level)			\
+		if (debug >= level)				\
 			printk(KERN_DEBUG "%s:%d: " fmt,	\
 				__func__, __LINE__, ##args);	\
 	} while (0)
@@ -33,12 +36,6 @@ extern int mfc_debug_level;
 #define mfc_err(fmt, args...)				\
 	do {						\
 		printk(KERN_ERR "%s:%d: " fmt,		\
-		       __func__, __LINE__, ##args);	\
-	} while (0)
-
-#define mfc_err_limited(fmt, args...)			\
-	do {						\
-		printk_ratelimited(KERN_ERR "%s:%d: " fmt,	\
 		       __func__, __LINE__, ##args);	\
 	} while (0)
 

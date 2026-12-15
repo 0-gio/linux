@@ -1,8 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0
-// Copyright (c) 2018, The Linux Foundation. All rights reserved.
-
+/*
+ * Copyright (c) 2013-2014, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
 #include <linux/kernel.h>
-#include <linux/export.h>
+#include <linux/module.h>
+#include <linux/init.h>
 #include <linux/regmap.h>
 #include <linux/delay.h>
 #include <linux/err.h>
@@ -36,7 +46,7 @@ static void __clk_hfpll_init_once(struct clk_hw *hw)
 		u32 regval = hd->user_val;
 		unsigned long rate;
 
-		rate = clk_hw_get_rate(hw);
+		rate = __clk_get_rate(hw->clk);
 
 		/* Pick the right VCO. */
 		if (hd->user_vco_mask && rate > hd->low_vco_max_rate)
@@ -66,6 +76,7 @@ static void __clk_hfpll_enable(struct clk_hw *hw)
 	 * H/W requires a 5us delay between disabling the bypass and
 	 * de-asserting the reset. Delay 10us just to be safe.
 	 */
+	mb();
 	udelay(10);
 
 	/* De-assert active-low PLL reset. */
@@ -77,11 +88,15 @@ static void __clk_hfpll_enable(struct clk_hw *hw)
 			regmap_read(regmap, hd->status_reg, &val);
 		} while (!(val & BIT(hd->lock_bit)));
 	} else {
+		mb();
 		udelay(60);
 	}
 
 	/* Enable PLL output. */
 	regmap_update_bits(regmap, hd->mode_reg, PLL_OUTCTRL, PLL_OUTCTRL);
+
+	/* Make sure the enable is done before returning. */
+	mb();
 }
 
 /* Enable an already-configured HFPLL. */
@@ -102,8 +117,9 @@ static int clk_hfpll_enable(struct clk_hw *hw)
 	return 0;
 }
 
-static void __clk_hfpll_disable(struct clk_hfpll *h)
+static void __clk_hfpll_disable(struct clk_hw *hw)
 {
+	struct clk_hfpll *h = to_clk_hfpll(hw);
 	struct hfpll_data const *hd = h->d;
 	struct regmap *regmap = h->clkr.regmap;
 
@@ -112,7 +128,7 @@ static void __clk_hfpll_disable(struct clk_hfpll *h)
 	 * and assert the reset.
 	 */
 	regmap_update_bits(regmap, hd->mode_reg,
-			   PLL_BYPASSNL | PLL_RESET_N | PLL_OUTCTRL, 0);
+			PLL_BYPASSNL | PLL_RESET_N | PLL_OUTCTRL, 0);
 }
 
 static void clk_hfpll_disable(struct clk_hw *hw)
@@ -121,7 +137,7 @@ static void clk_hfpll_disable(struct clk_hw *hw)
 	unsigned long flags;
 
 	spin_lock_irqsave(&h->lock, flags);
-	__clk_hfpll_disable(h);
+	__clk_hfpll_disable(hw);
 	spin_unlock_irqrestore(&h->lock, flags);
 }
 
@@ -161,7 +177,7 @@ static int clk_hfpll_set_rate(struct clk_hw *hw, unsigned long rate,
 
 	enabled = __clk_is_enabled(hw->clk);
 	if (enabled)
-		__clk_hfpll_disable(h);
+		__clk_hfpll_disable(hw);
 
 	/* Pick the right VCO. */
 	if (hd->user_reg && hd->user_vco_mask) {
@@ -213,7 +229,7 @@ static void clk_hfpll_init(struct clk_hw *hw)
 		regmap_read(regmap, hd->status_reg, &status);
 		if (!(status & BIT(hd->lock_bit))) {
 			WARN(1, "HFPLL %s is ON, but not locked!\n",
-			     __clk_get_name(hw->clk));
+					__clk_get_name(hw->clk));
 			clk_hfpll_disable(hw);
 			__clk_hfpll_init_once(hw);
 		}

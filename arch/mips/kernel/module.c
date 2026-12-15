@@ -1,5 +1,17 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or
+ *  (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
  *  Copyright (C) 2001 Rusty Russell.
  *  Copyright (C) 2003, 2004 Ralf Baechle (ralf@linux-mips.org)
@@ -8,7 +20,6 @@
 
 #undef DEBUG
 
-#include <linux/extable.h>
 #include <linux/moduleloader.h>
 #include <linux/elf.h>
 #include <linux/mm.h>
@@ -123,10 +134,6 @@ static void *alloc_phys(unsigned long size)
 
 	split_page(page, order);
 
-	/* mark all pages except for the last one */
-	for (p = page; p + 1 < page + (size >> PAGE_SHIFT); ++p)
-		set_bit(PG_owner_priv_1, &p->flags);
-
 	for (p = page + (size >> PAGE_SHIFT); p < page + (1 << order); ++p)
 		__free_page(p);
 
@@ -134,17 +141,16 @@ static void *alloc_phys(unsigned long size)
 }
 #endif
 
-static void free_phys(void *ptr)
+static void free_phys(void *ptr, unsigned long size)
 {
 	struct page *page;
-	bool free;
+	struct page *end;
 
 	page = virt_to_page(ptr);
-	do {
-		free = test_and_clear_bit(PG_owner_priv_1, &page->flags);
+	end = page + (PAGE_ALIGN(size) >> PAGE_SHIFT);
+
+	for (; page < end; ++page)
 		__free_page(page);
-		page++;
-	} while (free);
 }
 
 
@@ -152,7 +158,7 @@ void *module_alloc(unsigned long size)
 {
 #ifdef MODULE_START
 	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
-				GFP_KERNEL, PAGE_KERNEL, 0, NUMA_NO_NODE,
+				GFP_KERNEL, PAGE_KERNEL, NUMA_NO_NODE,
 				__builtin_return_address(0));
 #else
 	void *ptr;
@@ -182,12 +188,18 @@ static inline bool is_phys_addr(void *ptr)
 }
 
 /* Free memory returned from module_alloc */
-void module_memfree(void *module_region)
+void module_free(struct module *mod, void *module_region)
 {
-	if (is_phys_addr(module_region))
-		free_phys(module_region);
-	else
+	if (is_phys_addr(module_region)) {
+		if (mod->module_init == module_region)
+			free_phys(module_region, mod->init_size);
+		else if (mod->module_core == module_region)
+			free_phys(module_region, mod->core_size);
+		else
+			BUG();
+	} else {
 		vfree(module_region);
+	}
 }
 
 static void *__module_alloc(int size, bool phys)
@@ -248,16 +260,14 @@ int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
 	return 0;
 }
 
-static int apply_r_mips_none(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela)
+int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 {
 	return 0;
 }
 
-static int apply_r_mips_32(struct module *me, u32 *location,
-			   u32 base, Elf_Addr v, bool rela)
+static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-	*location = base + v;
+	*location += v;
 
 	return 0;
 }
@@ -291,13 +301,12 @@ static Elf_Addr add_plt_entry(struct module *me, void *location, Elf_Addr v)
 
 }
 
-static int apply_r_mips_26(struct module *me, u32 *location,
-			   u32 base, Elf_Addr v, bool rela)
+static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-	u32 ofs = base & 0x03ffffff;
+	u32 ofs = *location & 0x03ffffff;
 
 	if (v % 4) {
-		pr_err("module %s: dangerous R_MIPS_26 relocation\n",
+		pr_err("module %s: dangerous R_MIPS_26 REL relocation\n",
 		       me->name);
 		return -ENOEXEC;
 	}
@@ -305,8 +314,8 @@ static int apply_r_mips_26(struct module *me, u32 *location,
 	if ((v & 0xf0000000) != (((unsigned long)location + 4) & 0xf0000000)) {
 		v = add_plt_entry(me, location, v + (ofs << 2));
 		if (!v) {
-			pr_err("module %s: relocation overflow\n",
-			       me->name);
+			printk(KERN_ERR
+				"module %s: relocation overflow\n", me->name);
 			return -ENOEXEC;
 		}
 		ofs = 0;
@@ -318,16 +327,9 @@ static int apply_r_mips_26(struct module *me, u32 *location,
 	return 0;
 }
 
-static int apply_r_mips_hi16(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela)
+static int apply_r_mips_hi16_rel(struct module *me, u32 *location, Elf_Addr v)
 {
 	struct mips_hi16 *n;
-
-	if (rela) {
-		*location = (*location & 0xffff0000) |
-			    ((((long long) v + 0x8000LL) >> 16) & 0xffff);
-		return 0;
-	}
 
 	/*
 	 * We cannot relocate this one now because we don't know the value of
@@ -357,17 +359,11 @@ static void free_relocation_chain(struct mips_hi16 *l)
 	}
 }
 
-static int apply_r_mips_lo16(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela)
+static int apply_r_mips_lo16_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-	unsigned long insnlo = base;
+	unsigned long insnlo = *location;
 	struct mips_hi16 *l;
 	Elf_Addr val, vallo;
-
-	if (rela) {
-		*location = (*location & 0xffff0000) | (v & 0xffff);
-		return 0;
-	}
 
 	/* Sign extend the addend we extract from the lo insn.	*/
 	vallo = ((insnlo & 0xffff) ^ 0x8000) - 0x8000;
@@ -424,228 +420,73 @@ out_danger:
 	free_relocation_chain(l);
 	me->arch.r_mips_hi16_list = NULL;
 
-	pr_err("module %s: dangerous R_MIPS_LO16 relocation\n", me->name);
+	pr_err("module %s: dangerous R_MIPS_LO16 REL relocation\n", me->name);
 
 	return -ENOEXEC;
 }
 
-static int apply_r_mips_pc(struct module *me, u32 *location, u32 base,
-			   Elf_Addr v, unsigned int bits)
-{
-	unsigned long mask = GENMASK(bits - 1, 0);
-	unsigned long se_bits;
-	long offset;
-
-	if (v % 4) {
-		pr_err("module %s: dangerous R_MIPS_PC%u relocation\n",
-		       me->name, bits);
-		return -ENOEXEC;
-	}
-
-	/* retrieve & sign extend implicit addend if any */
-	offset = base & mask;
-	offset |= (offset & BIT(bits - 1)) ? ~mask : 0;
-
-	offset += ((long)v - (long)location) >> 2;
-
-	/* check the sign bit onwards are identical - ie. we didn't overflow */
-	se_bits = (offset & BIT(bits - 1)) ? ~0ul : 0;
-	if ((offset & ~mask) != (se_bits & ~mask)) {
-		pr_err("module %s: relocation overflow\n", me->name);
-		return -ENOEXEC;
-	}
-
-	*location = (*location & ~mask) | (offset & mask);
-
-	return 0;
-}
-
-static int apply_r_mips_pc16(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela)
-{
-	return apply_r_mips_pc(me, location, base, v, 16);
-}
-
-static int apply_r_mips_pc21(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela)
-{
-	return apply_r_mips_pc(me, location, base, v, 21);
-}
-
-static int apply_r_mips_pc26(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela)
-{
-	return apply_r_mips_pc(me, location, base, v, 26);
-}
-
-static int apply_r_mips_64(struct module *me, u32 *location,
-			   u32 base, Elf_Addr v, bool rela)
-{
-	if (WARN_ON(!rela))
-		return -EINVAL;
-
-	*(Elf_Addr *)location = v;
-
-	return 0;
-}
-
-static int apply_r_mips_higher(struct module *me, u32 *location,
-			       u32 base, Elf_Addr v, bool rela)
-{
-	if (WARN_ON(!rela))
-		return -EINVAL;
-
-	*location = (*location & 0xffff0000) |
-		    ((((long long)v + 0x80008000LL) >> 32) & 0xffff);
-
-	return 0;
-}
-
-static int apply_r_mips_highest(struct module *me, u32 *location,
-				u32 base, Elf_Addr v, bool rela)
-{
-	if (WARN_ON(!rela))
-		return -EINVAL;
-
-	*location = (*location & 0xffff0000) |
-		    ((((long long)v + 0x800080008000LL) >> 48) & 0xffff);
-
-	return 0;
-}
-
-/**
- * reloc_handler() - Apply a particular relocation to a module
- * @me: the module to apply the reloc to
- * @location: the address at which the reloc is to be applied
- * @base: the existing value at location for REL-style; 0 for RELA-style
- * @v: the value of the reloc, with addend for RELA-style
- *
- * Each implemented reloc_handler function applies a particular type of
- * relocation to the module @me. Relocs that may be found in either REL or RELA
- * variants can be handled by making use of the @base & @v parameters which are
- * set to values which abstract the difference away from the particular reloc
- * implementations.
- *
- * Return: 0 upon success, else -ERRNO
- */
-typedef int (*reloc_handler)(struct module *me, u32 *location,
-			     u32 base, Elf_Addr v, bool rela);
-
-/* The handlers for known reloc types */
-static reloc_handler reloc_handlers[] = {
+static int (*reloc_handlers_rel[]) (struct module *me, u32 *location,
+				Elf_Addr v) = {
 	[R_MIPS_NONE]		= apply_r_mips_none,
-	[R_MIPS_32]		= apply_r_mips_32,
-	[R_MIPS_26]		= apply_r_mips_26,
-	[R_MIPS_HI16]		= apply_r_mips_hi16,
-	[R_MIPS_LO16]		= apply_r_mips_lo16,
-	[R_MIPS_PC16]		= apply_r_mips_pc16,
-	[R_MIPS_64]		= apply_r_mips_64,
-	[R_MIPS_HIGHER]		= apply_r_mips_higher,
-	[R_MIPS_HIGHEST]	= apply_r_mips_highest,
-	[R_MIPS_PC21_S2]	= apply_r_mips_pc21,
-	[R_MIPS_PC26_S2]	= apply_r_mips_pc26,
+	[R_MIPS_32]		= apply_r_mips_32_rel,
+	[R_MIPS_26]		= apply_r_mips_26_rel,
+	[R_MIPS_HI16]		= apply_r_mips_hi16_rel,
+	[R_MIPS_LO16]		= apply_r_mips_lo16_rel
 };
-
-static int __apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
-			    unsigned int symindex, unsigned int relsec,
-			    struct module *me, bool rela)
-{
-	union {
-		Elf_Mips_Rel *rel;
-		Elf_Mips_Rela *rela;
-	} r;
-	reloc_handler handler;
-	Elf_Sym *sym;
-	u32 *location, base;
-	unsigned int i, type;
-	Elf_Addr v;
-	int err = 0;
-	size_t reloc_sz;
-
-	pr_debug("Applying relocate section %u to %u\n", relsec,
-	       sechdrs[relsec].sh_info);
-
-	r.rel = (void *)sechdrs[relsec].sh_addr;
-	reloc_sz = rela ? sizeof(*r.rela) : sizeof(*r.rel);
-	me->arch.r_mips_hi16_list = NULL;
-	for (i = 0; i < sechdrs[relsec].sh_size / reloc_sz; i++) {
-		/* This is where to make the change */
-		location = (void *)sechdrs[sechdrs[relsec].sh_info].sh_addr
-			+ r.rel->r_offset;
-		/* This is the symbol it is referring to */
-		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
-			+ ELF_MIPS_R_SYM(*r.rel);
-		if (sym->st_value >= -MAX_ERRNO) {
-			/* Ignore unresolved weak symbol */
-			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
-				continue;
-			pr_warn("%s: Unknown symbol %s\n",
-				me->name, strtab + sym->st_name);
-			err = -ENOENT;
-			goto out;
-		}
-
-		type = ELF_MIPS_R_TYPE(*r.rel);
-		if (type < ARRAY_SIZE(reloc_handlers))
-			handler = reloc_handlers[type];
-		else
-			handler = NULL;
-
-		if (!handler) {
-			pr_err("%s: Unknown relocation type %u\n",
-			       me->name, type);
-			err = -EINVAL;
-			goto out;
-		}
-
-		if (rela) {
-			v = sym->st_value + r.rela->r_addend;
-			base = 0;
-			r.rela = &r.rela[1];
-		} else {
-			v = sym->st_value;
-			base = *location;
-			r.rel = &r.rel[1];
-		}
-
-		err = handler(me, location, base, v, rela);
-		if (err)
-			goto out;
-	}
-
-out:
-	/*
-	 * Normally the hi16 list should be deallocated at this point. A
-	 * malformed binary however could contain a series of R_MIPS_HI16
-	 * relocations not followed by a R_MIPS_LO16 relocation, or if we hit
-	 * an error processing a reloc we might have gotten here before
-	 * reaching the R_MIPS_LO16. In either case, free up the list and
-	 * return an error.
-	 */
-	if (me->arch.r_mips_hi16_list) {
-		free_relocation_chain(me->arch.r_mips_hi16_list);
-		me->arch.r_mips_hi16_list = NULL;
-		err = err ?: -ENOEXEC;
-	}
-
-	return err;
-}
 
 int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		   unsigned int symindex, unsigned int relsec,
 		   struct module *me)
 {
-	return __apply_relocate(sechdrs, strtab, symindex, relsec, me, false);
-}
+	Elf_Mips_Rel *rel = (void *) sechdrs[relsec].sh_addr;
+	Elf_Sym *sym;
+	u32 *location;
+	unsigned int i;
+	Elf_Addr v;
+	int res;
 
-#ifdef CONFIG_MODULES_USE_ELF_RELA
-int apply_relocate_add(Elf_Shdr *sechdrs, const char *strtab,
-		       unsigned int symindex, unsigned int relsec,
-		       struct module *me)
-{
-	return __apply_relocate(sechdrs, strtab, symindex, relsec, me, true);
+	pr_debug("Applying relocate section %u to %u\n", relsec,
+	       sechdrs[relsec].sh_info);
+
+	me->arch.r_mips_hi16_list = NULL;
+	for (i = 0; i < sechdrs[relsec].sh_size / sizeof(*rel); i++) {
+		/* This is where to make the change */
+		location = (void *)sechdrs[sechdrs[relsec].sh_info].sh_addr
+			+ rel[i].r_offset;
+		/* This is the symbol it is referring to */
+		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
+			+ ELF_MIPS_R_SYM(rel[i]);
+		if (IS_ERR_VALUE(sym->st_value)) {
+			/* Ignore unresolved weak symbol */
+			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
+				continue;
+			printk(KERN_WARNING "%s: Unknown symbol %s\n",
+			       me->name, strtab + sym->st_name);
+			return -ENOENT;
+		}
+
+		v = sym->st_value;
+
+		res = reloc_handlers_rel[ELF_MIPS_R_TYPE(rel[i])](me, location, v);
+		if (res)
+			return res;
+	}
+
+	/*
+	 * Normally the hi16 list should be deallocated at this point.	A
+	 * malformed binary however could contain a series of R_MIPS_HI16
+	 * relocations not followed by a R_MIPS_LO16 relocation.  In that
+	 * case, free up the list and return an error.
+	 */
+	if (me->arch.r_mips_hi16_list) {
+		free_relocation_chain(me->arch.r_mips_hi16_list);
+		me->arch.r_mips_hi16_list = NULL;
+
+		return -ENOEXEC;
+	}
+
+	return 0;
 }
-#endif /* CONFIG_MODULES_USE_ELF_RELA */
 
 /* Given an address, look for it in the module exception tables. */
 const struct exception_table_entry *search_module_dbetables(unsigned long addr)
@@ -656,8 +497,7 @@ const struct exception_table_entry *search_module_dbetables(unsigned long addr)
 
 	spin_lock_irqsave(&dbe_lock, flags);
 	list_for_each_entry(dbe, &dbe_list, dbe_list) {
-		e = search_extable(dbe->dbe_start,
-				   dbe->dbe_end - dbe->dbe_start, addr);
+		e = search_extable(dbe->dbe_start, dbe->dbe_end - 1, addr);
 		if (e)
 			break;
 	}
@@ -704,11 +544,8 @@ int module_finalize(const Elf_Ehdr *hdr,
 	return 0;
 }
 
-void module_arch_freeing_init(struct module *mod)
+void module_arch_cleanup(struct module *mod)
 {
-	if (mod->state == MODULE_STATE_LIVE)
-		return;
-
 	if (mod->arch.phys_plt_tbl) {
 		__module_free(mod->arch.phys_plt_tbl);
 		mod->arch.phys_plt_tbl = NULL;
@@ -717,10 +554,7 @@ void module_arch_freeing_init(struct module *mod)
 		__module_free(mod->arch.virt_plt_tbl);
 		mod->arch.virt_plt_tbl = NULL;
 	}
-}
 
-void module_arch_cleanup(struct module *mod)
-{
 	spin_lock_irq(&dbe_lock);
 	list_del(&mod->arch.dbe_list);
 	spin_unlock_irq(&dbe_lock);

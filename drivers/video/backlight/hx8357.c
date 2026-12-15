@@ -1,8 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Driver for the Himax HX-8357 LCD Controller
  *
  * Copyright 2012 Free Electrons
+ *
+ * Licensed under the GPLv2 or later.
  */
 
 #include <linux/delay.h>
@@ -586,8 +587,10 @@ static int hx8357_probe(struct spi_device *spi)
 	int i, ret;
 
 	lcd = devm_kzalloc(&spi->dev, sizeof(*lcd), GFP_KERNEL);
-	if (!lcd)
+	if (!lcd) {
+		dev_err(&spi->dev, "Couldn't allocate lcd internal structure!\n");
 		return -ENOMEM;
+	}
 
 	ret = spi_setup(spi);
 	if (ret < 0) {

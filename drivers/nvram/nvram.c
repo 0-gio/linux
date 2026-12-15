@@ -22,7 +22,7 @@
 
 #define bzero(p,l)		memset(p,0,l)
 #define sb_osh(s)		s
-#define MALLOC(o,s)		kmalloc(s, GFP_KERNEL)
+#define MALLOC(o,s)		kmalloc(s, GFP_ATOMIC)
 #define MFREE(o,a,s)	kfree(a);
 #define printf			printk
 
@@ -350,7 +350,18 @@ BCMINITFN(_nvram_get)(const char *name)
 	i = hash(name) % ARRAYSIZE(nvram_hash);
 
 	/* Find the associated tuple in the hash table */
+#if 0
 	for (t = nvram_hash[i]; t && strcmp(t->name, name); t = t->next);
+#else /* workaround */
+	for (t = nvram_hash[i]; t; t = t->next) {
+		if ( !t->name ) { /* invalid tuple... */
+			printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+			return NULL;
+		}
+		if ( !strcmp(t->name, name) )
+			break;
+	}
+#endif
 
 	value = t ? t->value : NULL;
 
@@ -364,10 +375,6 @@ BCMINITFN(_nvram_set)(const char *name, const char *value)
 	uint i;
 	struct nvram_tuple *t, *u, **prev;
 
-	if(name == NULL || *name == '\0') {
-		printk("ERROR!! [%s]invalid name(%s) value(%s) !\n", __func__, name, value);
-		return -EFAULT;
-	}
 	/* Hash the name */
 	i = hash(name) % ARRAYSIZE(nvram_hash);
 
@@ -375,7 +382,7 @@ BCMINITFN(_nvram_set)(const char *name, const char *value)
 #if 0
 	for (prev = &nvram_hash[i], t = *prev; t && strcmp(t->name, name);
 	     prev = &t->next, t = *prev);
-#else /* workaroud */
+#else /* workaround */
 	for (prev = &nvram_hash[i], t = *prev; t ;prev = &t->next, t = *prev) {
 		if ( !t->name ) { /* invalid tuple... */
 			printk("ERROR!! [%s]invalid tuple name!\n", __func__);
@@ -422,8 +429,19 @@ BCMINITFN(_nvram_unset)(const char *name)
 	i = hash(name) % ARRAYSIZE(nvram_hash);
 
 	/* Find the associated tuple in the hash table */
+#if 0
 	for (prev = &nvram_hash[i], t = *prev; t && strcmp(t->name, name);
 	     prev = &t->next, t = *prev);
+#else /* workaround */
+	for (prev = &nvram_hash[i], t = *prev; t ;prev = &t->next, t = *prev) {
+		if ( !t->name ) { /* invalid tuple... */
+			printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+			return -EFAULT;
+		}
+		if ( !strcmp(t->name, name) )
+			break;
+	}
+#endif
 
 	/* Move it to the dead table */
 	if (t) {
@@ -509,6 +527,12 @@ BCMINITFN(_nvram_commit)(struct nvram_header *header)
 	/* Write out all tuples */
 	for (i = 0; i < ARRAYSIZE(nvram_hash); i++) {
 		for (t = nvram_hash[i]; t; t = t->next) {
+#if 1 /* workaround */
+			if ( !t->name ) { /* invalid tuple... */
+				printk("ERROR!! [%s]invalid tuple name!\n", __func__);
+				return -EFAULT;
+			}
+#endif
 			if ((ptr + strlen(t->name) + 1 + strlen(t->value) + 1) > end)
 				break;
 			ptr += sprintf(ptr, "%s=%s", t->name, t->value) + 1;

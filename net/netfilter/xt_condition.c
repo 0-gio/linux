@@ -1,51 +1,59 @@
-/*
- *	"condition" match extension for Xtables
- *
- *	Description: This module allows firewall rules to match using
- *	condition variables available through procfs.
- *
- *	Authors:
- *	Stephane Ouellette <ouellettes [at] videotron ca>, 2002-10-22
- *	Massimiliano Hofer <max [at] nucleus it>, 2006-05-15
- *	Grzegorz Kuczyński <grzegorz.kuczynski [at] koba pl>, 2017-02-27
- *
- *	This program is free software; you can redistribute it and/or modify it
- *	under the terms of the GNU General Public License; either version 2
- *	or 3 of the License, as published by the Free Software Foundation.
- */
+/*-------------------------------------------*\
+|          Netfilter Condition Module         |
+|                                             |
+|  Description: This module allows firewall   |
+|    rules to match using condition variables |
+|    stored in /proc files.                   |
+|                                             |
+|  Author: Stephane Ouellette     2002-10-22  |
+|          <ouellettes@videotron.ca>          |
+|          Massimiliano Hofer     2006-05-15  |
+|          <max@nucleus.it>                   |
+|                                             |
+|  History:                                   |
+|    2003-02-10  Second version with improved |
+|                locking and simplified code. |
+|    2006-05-15  2.6.16 adaptations.          |
+|                Locking overhaul.            |
+|                Various bug fixes.           |
+|                                             |
+|  This software is distributed under the     |
+|  terms of the GNU GPL.                      |
+\*-------------------------------------------*/
+
+#include <linux/version.h>
 #include <linux/kernel.h>
-#include <linux/list.h>
 #include <linux/module.h>
 #include <linux/proc_fs.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
-#include <linux/version.h>
-#include <linux/netfilter/x_tables.h>
+#include <linux/list.h>
+#include <asm/atomic.h>
 #include <asm/uaccess.h>
-#include <net/net_namespace.h>
-#include <net/netns/generic.h>
+#include <linux/netfilter/x_tables.h>
 #include <linux/netfilter/xt_condition.h>
-
+#include <linux/uidgid.h>
+#include <linux/internal.h>
 #ifndef CONFIG_PROC_FS
-#	error "proc file system support is required for this module"
+#error  "Proc file system support is required for this module"
 #endif
 
 /* Defaults, these can be overridden on the module command-line. */
-static unsigned int condition_list_perms = S_IRUGO | S_IWUSR;
+static unsigned int condition_list_perms = 0644;
+static unsigned int compat_dir_name = 0;
 static unsigned int condition_uid_perms = 0;
 static unsigned int condition_gid_perms = 0;
-
-MODULE_AUTHOR("Stephane Ouellette <ouellettes@videotron.ca>");
-MODULE_AUTHOR("Massimiliano Hofer <max@nucleus.it>");
-MODULE_AUTHOR("Jan Engelhardt ");
+MODULE_AUTHOR("Stephane Ouellette <ouellettes@videotron.ca> and Massimiliano Hofer <max@nucleus.it>");
 MODULE_DESCRIPTION("Allows rules to match against condition variables");
 MODULE_LICENSE("GPL");
-module_param(condition_list_perms, uint, S_IRUSR | S_IWUSR);
-MODULE_PARM_DESC(condition_list_perms, "permissions on /proc/net/nf_condition/* files");
-module_param(condition_uid_perms, uint, S_IRUSR | S_IWUSR);
-MODULE_PARM_DESC(condition_uid_perms, "user owner of /proc/net/nf_condition/* files");
-module_param(condition_gid_perms, uint, S_IRUSR | S_IWUSR);
-MODULE_PARM_DESC(condition_gid_perms, "group owner of /proc/net/nf_condition/* files");
+module_param(condition_list_perms, uint, 0600);
+MODULE_PARM_DESC(condition_list_perms,"permissions on /proc/net/nf_condition/* files");
+module_param(condition_uid_perms, uint, 0600);
+MODULE_PARM_DESC(condition_uid_perms,"user owner of /proc/net/nf_condition/* files");
+module_param(condition_gid_perms, uint, 0600);
+MODULE_PARM_DESC(condition_gid_perms,"group owner of /proc/net/nf_condition/* files");
+module_param(compat_dir_name, bool, 0400);
+MODULE_PARM_DESC(compat_dir_name,"use old style /proc/net/ipt_condition/* files");
 MODULE_ALIAS("ipt_condition");
 MODULE_ALIAS("ip6t_condition");
 
@@ -53,242 +61,257 @@ struct condition_variable {
 	struct list_head list;
 	struct proc_dir_entry *status_proc;
 	unsigned int refcount;
-	bool enabled;
-	char name[sizeof(((struct xt_condition_mtinfo *)NULL)->name)];
+        int enabled;   /* TRUE == 1, FALSE == 0 */
 };
 
 /* proc_lock is a user context only semaphore used for write access */
 /*           to the conditions' list.                               */
 static DEFINE_MUTEX(proc_lock);
 
-struct condition_net {
-	struct list_head conditions_list;
-	struct proc_dir_entry *proc_net_condition;
-	bool after_clear;
-};
+static LIST_HEAD(conditions_list);
+static struct proc_dir_entry *proc_net_condition = NULL;
+static const char *dir_name;
 
-static int condition_net_id;
-
-static inline struct condition_net *condition_pernet(struct net *net)
+static int
+xt_condition_read_info(char __user *buffer, char **start, off_t offset,
+			int length, int *eof, void *data)
 {
-	return net_generic(net, condition_net_id);
+	struct condition_variable *var =
+	    (struct condition_variable *) data;
+
+	buffer[0] = (var->enabled) ? '1' : '0';
+	buffer[1] = '\n';
+	if (length>=2)
+		*eof = 1;
+
+	return 2;
 }
 
-static int condition_proc_show(struct seq_file *m, void *data)
-{
-	const struct condition_variable *var = m->private;
 
-	seq_printf(m, var->enabled ? "1\n" : "0\n");
-	return 0;
-}
-
-static int condition_proc_open(struct inode *inode, struct file *file)
+static int
+xt_condition_write_info(struct file *file, const char __user *buffer,
+			 unsigned long length, void *data)
 {
-	return single_open(file, condition_proc_show, PDE_DATA(inode));
-}
-
-static ssize_t
-condition_proc_write(struct file *file, const char __user *buffer,
-                     size_t length, loff_t *loff)
-{
-	struct condition_variable *var = PDE_DATA(file_inode(file));
+	struct condition_variable *var =
+	    (struct condition_variable *) data;
 	char newval;
 
-	if (length > 0) {
-		if (get_user(newval, buffer) != 0)
+	if (length>0) {
+		if (get_user(newval, buffer))
 			return -EFAULT;
-		/* Match only on the first character */
+	        /* Match only on the first character */
 		switch (newval) {
 		case '0':
-			var->enabled = false;
+			var->enabled = 0;
 			break;
 		case '1':
-			var->enabled = true;
+			var->enabled = 1;
 			break;
 		}
 	}
-	return length;
+
+	return (int) length;
 }
 
-static const struct file_operations condition_proc_fops = {
-	.open    = condition_proc_open,
-	.read    = seq_read,
-	.llseek  = seq_lseek,
-	.write   = condition_proc_write,
-	.release = single_release,
-};
 
 static bool
-condition_mt(const struct sk_buff *skb, struct xt_action_param *par)
+match(const struct sk_buff *skb, struct xt_action_param *par)
 {
-	const struct xt_condition_mtinfo *info = par->matchinfo;
-	const struct condition_variable *var   = info->condvar;
+	const struct condition_info *info =
+	    (const struct condition_info *) par->matchinfo;
+	struct condition_variable *var;
+	int condition_status = 0;
 
-	return var->enabled ^ info->invert;
+	rcu_read_lock();
+	list_for_each_entry_rcu(var, &conditions_list, list) {
+		if (strcmp(info->name, var->status_proc->name) == 0) {
+			condition_status = var->enabled;
+			break;
+		}
+	}
+	rcu_read_unlock();
+
+	return condition_status ^ info->invert;
 }
 
-static int condition_mt_check(const struct xt_mtchk_param *par)
-{
-	struct xt_condition_mtinfo *info = par->matchinfo;
-	struct condition_variable *var;
-	struct condition_net *condition_net = condition_pernet(par->net);
+#if 1
+static const struct file_operations x_fops = {
+        .owner = THIS_MODULE,
+        .read = xt_condition_read_info,
+        .write = xt_condition_write_info,
+};
+#endif
 
-	/* Forbid certain names */
-	if (*info->name == '\0' || *info->name == '.' ||
-	    info->name[sizeof(info->name)-1] != '\0' ||
-	    memchr(info->name, '/', sizeof(info->name)) != NULL) {
-		printk(KERN_INFO KBUILD_MODNAME ": name not allowed or too "
-		       "long: \"%.*s\"\n", (unsigned int)sizeof(info->name),
-		       info->name);
+static int
+checkentry(const struct xt_mtchk_param *par)
+{
+	static const char * const forbidden_names[]={ "", ".", ".." };
+	struct condition_info *info = (struct condition_info *) par->matchinfo;
+	struct list_head *pos;
+	struct condition_variable *var, *newvar;
+
+	int i;
+
+	/* We don't want a '/' in a proc file name. */
+	for (i=0; i < CONDITION_NAME_LEN && info->name[i] != '\0'; i++)
+		if (info->name[i] == '/')
+			return -EINVAL;
+	/* We can't handle file names longer than CONDITION_NAME_LEN and */
+	/* we want a NULL terminated string. */
+	if (i == CONDITION_NAME_LEN)
 		return -EINVAL;
-	}
-	/*
-	 * Let's acquire the lock, check for the condition and add it
-	 * or increase the reference counter.
-	 */
-	mutex_lock(&proc_lock);
-	list_for_each_entry(var, &condition_net->conditions_list, list) {
-		if (strcmp(info->name, var->name) == 0) {
+
+	/* We don't want certain reserved names. */
+	for (i=0; i < sizeof(forbidden_names)/sizeof(char *); i++)
+		if(strcmp(info->name, forbidden_names[i])==0)
+			return -EINVAL;
+
+	/* Let's acquire the lock, check for the condition and add it */
+	/* or increase the reference counter.                         */
+	if (mutex_lock_interruptible(&proc_lock))
+	   return -EINTR;
+
+	list_for_each(pos, &conditions_list) {
+		var = list_entry(pos, struct condition_variable, list);
+		if (strcmp(info->name, var->status_proc->name) == 0) {
 			var->refcount++;
 			mutex_unlock(&proc_lock);
-			info->condvar = var;
 			return 0;
 		}
 	}
 
 	/* At this point, we need to allocate a new condition variable. */
-	var = kmalloc(sizeof(struct condition_variable), GFP_KERNEL);
-	if (var == NULL) {
+	newvar = kmalloc(sizeof(struct condition_variable), GFP_KERNEL);
+
+	if (!newvar) {
 		mutex_unlock(&proc_lock);
 		return -ENOMEM;
 	}
 
-	memcpy(var->name, info->name, sizeof(info->name));
 	/* Create the condition variable's proc file entry. */
-	var->status_proc = proc_create_data(info->name, condition_list_perms,
-	                   condition_net->proc_net_condition, &condition_proc_fops, var);
-	if (var->status_proc == NULL) {
-		kfree(var);
+#if 1
+	 newvar->status_proc = proc_create(info->name, condition_list_perms, proc_net_condition,&x_fops);
+#else
+	newvar->status_proc = create_proc_entry(info->name, condition_list_perms, proc_net_condition);
+#endif
+	if (!newvar->status_proc) {
+		kfree(newvar);
 		mutex_unlock(&proc_lock);
 		return -ENOMEM;
 	}
 
-	proc_set_user(var->status_proc,
-	              make_kuid(&init_user_ns, condition_uid_perms),
-	              make_kgid(&init_user_ns, condition_gid_perms));
-	var->refcount = 1;
-	var->enabled  = false;
+	newvar->refcount = 1;
+	newvar->enabled = 0;
+	newvar->status_proc->data = newvar;
 	wmb();
-	list_add(&var->list, &condition_net->conditions_list);
+
+#if 0
+	newvar->status_proc->read_proc = xt_condition_read_info;
+	newvar->status_proc->write_proc = xt_condition_write_info;
+#endif
+	list_add_rcu(&newvar->list, &conditions_list);
+
+
+	newvar->status_proc->uid.val = condition_uid_perms;
+	newvar->status_proc->gid.val = condition_gid_perms;
+	
 	mutex_unlock(&proc_lock);
-	info->condvar = var;
 	return 0;
 }
 
-static void condition_mt_destroy(const struct xt_mtdtor_param *par)
-{
-	const struct xt_condition_mtinfo *info = par->matchinfo;
-	struct condition_variable *var = info->condvar;
-	struct condition_net *cnet = condition_pernet(par->net);
 
-	if (cnet->after_clear)
-		return;
+static void
+destroy(const struct xt_mtdtor_param *par)
+{
+	struct condition_info *info = (struct condition_info *) par->matchinfo;
+	struct list_head *pos;
+	struct condition_variable *var;
+
 
 	mutex_lock(&proc_lock);
-	if (--var->refcount == 0) {
-		list_del(&var->list);
-		remove_proc_entry(var->name, cnet->proc_net_condition);
-		mutex_unlock(&proc_lock);
-		kfree(var);
-		return;
-	}
-	mutex_unlock(&proc_lock);
-}
 
-static struct xt_match condition_mt_reg[] __read_mostly = {
-	{
-		.name       = "condition",
-		.revision   = 1,
-		.family     = NFPROTO_IPV4,
-		.matchsize  = sizeof(struct xt_condition_mtinfo),
-		.match      = condition_mt,
-		.checkentry = condition_mt_check,
-		.destroy    = condition_mt_destroy,
-		.me         = THIS_MODULE,
-	},
-	{
-		.name       = "condition",
-		.revision   = 1,
-		.family     = NFPROTO_IPV6,
-		.matchsize  = sizeof(struct xt_condition_mtinfo),
-		.match      = condition_mt,
-		.checkentry = condition_mt_check,
-		.destroy    = condition_mt_destroy,
-		.me         = THIS_MODULE,
-	},
-};
-
-static const char *const dir_name = "nf_condition";
-
-static int __net_init condition_net_init(struct net *net)
-{
-	struct condition_net *condition_net = condition_pernet(net);
-	INIT_LIST_HEAD(&condition_net->conditions_list);
-	condition_net->proc_net_condition = proc_mkdir(dir_name, net->proc_net);
-	if (condition_net->proc_net_condition == NULL)
-		return -EACCES;
-	condition_net->after_clear = 0;
-	return 0;
-}
-
-static void __net_exit condition_net_exit(struct net *net)
-{
-	struct condition_net *condition_net = condition_pernet(net);
-	struct list_head *pos, *q;
-	struct condition_variable *var = NULL;
-
-	remove_proc_subtree(dir_name, net->proc_net);
-	mutex_lock(&proc_lock);
-	list_for_each_safe(pos, q, &condition_net->conditions_list) {
+	list_for_each(pos, &conditions_list) {
 		var = list_entry(pos, struct condition_variable, list);
-		list_del(pos);
-		kfree(var);
+		if (strcmp(info->name, var->status_proc->name) == 0) {
+			if (--var->refcount == 0) {
+				list_del_rcu(pos);
+				remove_proc_entry(var->status_proc->name, proc_net_condition);
+				mutex_unlock(&proc_lock);
+				/* synchronize_rcu() would be goog enough, but synchronize_net() */
+				/* guarantees that no packet will go out with the old rule after */
+				/* succesful removal.                                            */
+				synchronize_net();
+				kfree(var);
+				return;
+			}
+			break;
+		}
 	}
+
 	mutex_unlock(&proc_lock);
-	condition_net->after_clear = true;
 }
 
-static struct pernet_operations condition_net_ops = {
-	.init   = condition_net_init,
-	.exit   = condition_net_exit,
-	.id     = &condition_net_id,
-	.size   = sizeof(struct condition_net),
+
+static struct xt_match condition_match = {
+	.name = "condition",
+	.family = NFPROTO_IPV4,
+	.matchsize = sizeof(struct condition_info),
+	.match = &match,
+	.checkentry = &checkentry,
+	.destroy = &destroy,
+	.me = THIS_MODULE
 };
 
+static struct xt_match condition6_match = {
+	.name = "condition",
+	.family = NFPROTO_IPV6,
+	.matchsize = sizeof(struct condition_info),
+	.match = &match,
+	.checkentry = &checkentry,
+	.destroy = &destroy,
+	.me = THIS_MODULE
+};
 
-static int __init condition_mt_init(void)
+static int __init
+init(void)
 {
-	int ret;
+	struct proc_dir_entry * const proc_net=init_net.proc_net;
+	int errorcode;
 
-	mutex_init(&proc_lock);
-	ret = register_pernet_subsys(&condition_net_ops);
-	if (ret != 0)
-		return ret;
+	dir_name = compat_dir_name? "ipt_condition": "nf_condition";
 
-	ret = xt_register_matches(condition_mt_reg, ARRAY_SIZE(condition_mt_reg));
-	if (ret < 0) {
-		unregister_pernet_subsys(&condition_net_ops);
-		return ret;
+	proc_net_condition = proc_mkdir(dir_name, proc_net);
+	if (!proc_net_condition) {
+		remove_proc_entry(dir_name, proc_net);
+		return -EACCES;
+	}
+
+        errorcode = xt_register_match(&condition_match);
+	if (errorcode) {
+		xt_unregister_match(&condition_match);
+		remove_proc_entry(dir_name, proc_net);
+		return errorcode;
+	}
+
+	errorcode = xt_register_match(&condition6_match);
+	if (errorcode) {
+		xt_unregister_match(&condition6_match);
+		xt_unregister_match(&condition_match);
+		remove_proc_entry(dir_name, proc_net);
+		return errorcode;
 	}
 
 	return 0;
 }
 
-static void __exit condition_mt_exit(void)
+
+static void __exit
+fini(void)
 {
-	xt_unregister_matches(condition_mt_reg, ARRAY_SIZE(condition_mt_reg));
-	unregister_pernet_subsys(&condition_net_ops);
+	xt_unregister_match(&condition6_match);
+	xt_unregister_match(&condition_match);
+	remove_proc_entry(dir_name, init_net.proc_net);
 }
 
-module_init(condition_mt_init);
-module_exit(condition_mt_exit);
+module_init(init);
+module_exit(fini);

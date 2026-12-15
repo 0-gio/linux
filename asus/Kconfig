@@ -3,32 +3,38 @@ choice
 	help
 	   Choose specific product for different hardware layout
 
-config PANTHERA
-	bool "Panther porting on PantherA RFB"
+config RTAC55U
+	bool "RTAC55U (initial porting product)"
 
-config PANTHERB
-	bool "Panther porting on PantherB RFB"
+config PLN12
+	bool "PL-N12 (QCA9533 + AR7420)"
 
-config CHEETAH
-	bool "Cheetah porting on Cheetah RFB"
+config PLAC56
+	bool "PL-AC56 (QCA9563 + QCA9882 + QCA7500)"
 
-config TUFAX4200
-	bool "Panther TUF-AX4200/TUF-AX4200Q"
+config PLAC66U
+	bool "PL-AC66U (QCA9563 + QCA9880 + QCA7500)"
 
-config TUFAX6000
-	bool "Panther TUF-AX6000"
+config RTAC58U
+	bool "RTAC58U (initial porting product)"
 
-config RTAX59U
-	bool "Panther RT-AX59U"
+config 4GAC53U
+	bool "4G-AC53U (initial porting product)"
 
-config PRTAX57_GO
-	bool "Cheetah PRT-AX57_GO"
+config RTAC82U
+	bool "RTAC82U (initial porting product)"
 
-config RTAX52
-	bool "Cheetah RT-AX52"
+config MAPAC1300
+	bool "MAP-AC1300 (initial porting product)"
 
-config RTAX57M
-	bool "Cheetah RT-AX57M"
+config VZWAC1300
+	bool "VZW-AC1300 (initial porting product)"
+
+config MAPAC2200
+	bool "MAP-AC2200 (initial porting product)"
+
+config MAPAC3000
+	bool "MAP-AC3000 (initial porting product)"
 
 endchoice
 

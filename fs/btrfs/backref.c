@@ -1,11 +1,22 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (C) 2011 STRATO.  All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public
+ * License v2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this program; if not, write to the
+ * Free Software Foundation, Inc., 59 Temple Place - Suite 330,
+ * Boston, MA 021110-1307, USA.
  */
 
-#include <linux/mm.h>
-#include <linux/rbtree.h>
-#include <trace/events/btrfs.h>
+#include <linux/vmalloc.h>
 #include "ctree.h"
 #include "disk-io.h"
 #include "backref.h"
@@ -14,27 +25,21 @@
 #include "delayed-ref.h"
 #include "locking.h"
 
-/* Just an arbitrary number so we can be sure this happened */
-#define BACKREF_FOUND_SHARED 6
-
 struct extent_inode_elem {
 	u64 inum;
 	u64 offset;
 	struct extent_inode_elem *next;
 };
 
-static int check_extent_in_eb(const struct btrfs_key *key,
-			      const struct extent_buffer *eb,
-			      const struct btrfs_file_extent_item *fi,
-			      u64 extent_item_pos,
-			      struct extent_inode_elem **eie,
-			      bool ignore_offset)
+static int check_extent_in_eb(struct btrfs_key *key, struct extent_buffer *eb,
+				struct btrfs_file_extent_item *fi,
+				u64 extent_item_pos,
+				struct extent_inode_elem **eie)
 {
 	u64 offset = 0;
 	struct extent_inode_elem *e;
 
-	if (!ignore_offset &&
-	    !btrfs_file_extent_compression(eb, fi) &&
+	if (!btrfs_file_extent_compression(eb, fi) &&
 	    !btrfs_file_extent_encryption(eb, fi) &&
 	    !btrfs_file_extent_other_encoding(eb, fi)) {
 		u64 data_offset;
@@ -71,10 +76,9 @@ static void free_inode_elem_list(struct extent_inode_elem *eie)
 	}
 }
 
-static int find_extent_in_eb(const struct extent_buffer *eb,
-			     u64 wanted_disk_byte, u64 extent_item_pos,
-			     struct extent_inode_elem **eie,
-			     bool ignore_offset)
+static int find_extent_in_eb(struct extent_buffer *eb, u64 wanted_disk_byte,
+				u64 extent_item_pos,
+				struct extent_inode_elem **eie)
 {
 	u64 disk_byte;
 	struct btrfs_key key;
@@ -103,7 +107,7 @@ static int find_extent_in_eb(const struct extent_buffer *eb,
 		if (disk_byte != wanted_disk_byte)
 			continue;
 
-		ret = check_extent_in_eb(&key, eb, fi, extent_item_pos, eie, ignore_offset);
+		ret = check_extent_in_eb(&key, eb, fi, extent_item_pos, eie);
 		if (ret < 0)
 			return ret;
 	}
@@ -111,189 +115,38 @@ static int find_extent_in_eb(const struct extent_buffer *eb,
 	return 0;
 }
 
-struct preftree {
-	struct rb_root_cached root;
-	unsigned int count;
-};
-
-#define PREFTREE_INIT	{ .root = RB_ROOT_CACHED, .count = 0 }
-
-struct preftrees {
-	struct preftree direct;    /* BTRFS_SHARED_[DATA|BLOCK]_REF_KEY */
-	struct preftree indirect;  /* BTRFS_[TREE_BLOCK|EXTENT_DATA]_REF_KEY */
-	struct preftree indirect_missing_keys;
-};
-
 /*
- * Checks for a shared extent during backref search.
- *
- * The share_count tracks prelim_refs (direct and indirect) having a
- * ref->count >0:
- *  - incremented when a ref->count transitions to >0
- *  - decremented when a ref->count transitions to <1
+ * this structure records all encountered refs on the way up to the root
  */
-struct share_check {
-	u64 root_objectid;
-	u64 inum;
-	int share_count;
-	bool have_delayed_delete_refs;
+struct __prelim_ref {
+	struct list_head list;
+	u64 root_id;
+	struct btrfs_key key_for_search;
+	int level;
+	int count;
+	struct extent_inode_elem *inode_list;
+	u64 parent;
+	u64 wanted_disk_byte;
 };
-
-static inline int extent_is_shared(struct share_check *sc)
-{
-	return (sc && sc->share_count > 1) ? BACKREF_FOUND_SHARED : 0;
-}
 
 static struct kmem_cache *btrfs_prelim_ref_cache;
 
 int __init btrfs_prelim_ref_init(void)
 {
 	btrfs_prelim_ref_cache = kmem_cache_create("btrfs_prelim_ref",
-					sizeof(struct prelim_ref),
+					sizeof(struct __prelim_ref),
 					0,
-					SLAB_MEM_SPREAD,
+					SLAB_RECLAIM_ACCOUNT | SLAB_MEM_SPREAD,
 					NULL);
 	if (!btrfs_prelim_ref_cache)
 		return -ENOMEM;
 	return 0;
 }
 
-void __cold btrfs_prelim_ref_exit(void)
+void btrfs_prelim_ref_exit(void)
 {
-	kmem_cache_destroy(btrfs_prelim_ref_cache);
-}
-
-static void free_pref(struct prelim_ref *ref)
-{
-	kmem_cache_free(btrfs_prelim_ref_cache, ref);
-}
-
-/*
- * Return 0 when both refs are for the same block (and can be merged).
- * A -1 return indicates ref1 is a 'lower' block than ref2, while 1
- * indicates a 'higher' block.
- */
-static int prelim_ref_compare(struct prelim_ref *ref1,
-			      struct prelim_ref *ref2)
-{
-	if (ref1->level < ref2->level)
-		return -1;
-	if (ref1->level > ref2->level)
-		return 1;
-	if (ref1->root_id < ref2->root_id)
-		return -1;
-	if (ref1->root_id > ref2->root_id)
-		return 1;
-	if (ref1->key_for_search.type < ref2->key_for_search.type)
-		return -1;
-	if (ref1->key_for_search.type > ref2->key_for_search.type)
-		return 1;
-	if (ref1->key_for_search.objectid < ref2->key_for_search.objectid)
-		return -1;
-	if (ref1->key_for_search.objectid > ref2->key_for_search.objectid)
-		return 1;
-	if (ref1->key_for_search.offset < ref2->key_for_search.offset)
-		return -1;
-	if (ref1->key_for_search.offset > ref2->key_for_search.offset)
-		return 1;
-	if (ref1->parent < ref2->parent)
-		return -1;
-	if (ref1->parent > ref2->parent)
-		return 1;
-
-	return 0;
-}
-
-static void update_share_count(struct share_check *sc, int oldcount,
-			       int newcount)
-{
-	if ((!sc) || (oldcount == 0 && newcount < 1))
-		return;
-
-	if (oldcount > 0 && newcount < 1)
-		sc->share_count--;
-	else if (oldcount < 1 && newcount > 0)
-		sc->share_count++;
-}
-
-/*
- * Add @newref to the @root rbtree, merging identical refs.
- *
- * Callers should assume that newref has been freed after calling.
- */
-static void prelim_ref_insert(const struct btrfs_fs_info *fs_info,
-			      struct preftree *preftree,
-			      struct prelim_ref *newref,
-			      struct share_check *sc)
-{
-	struct rb_root_cached *root;
-	struct rb_node **p;
-	struct rb_node *parent = NULL;
-	struct prelim_ref *ref;
-	int result;
-	bool leftmost = true;
-
-	root = &preftree->root;
-	p = &root->rb_root.rb_node;
-
-	while (*p) {
-		parent = *p;
-		ref = rb_entry(parent, struct prelim_ref, rbnode);
-		result = prelim_ref_compare(ref, newref);
-		if (result < 0) {
-			p = &(*p)->rb_left;
-		} else if (result > 0) {
-			p = &(*p)->rb_right;
-			leftmost = false;
-		} else {
-			/* Identical refs, merge them and free @newref */
-			struct extent_inode_elem *eie = ref->inode_list;
-
-			while (eie && eie->next)
-				eie = eie->next;
-
-			if (!eie)
-				ref->inode_list = newref->inode_list;
-			else
-				eie->next = newref->inode_list;
-			trace_btrfs_prelim_ref_merge(fs_info, ref, newref,
-						     preftree->count);
-			/*
-			 * A delayed ref can have newref->count < 0.
-			 * The ref->count is updated to follow any
-			 * BTRFS_[ADD|DROP]_DELAYED_REF actions.
-			 */
-			update_share_count(sc, ref->count,
-					   ref->count + newref->count);
-			ref->count += newref->count;
-			free_pref(newref);
-			return;
-		}
-	}
-
-	update_share_count(sc, 0, newref->count);
-	preftree->count++;
-	trace_btrfs_prelim_ref_insert(fs_info, newref, NULL, preftree->count);
-	rb_link_node(&newref->rbnode, parent, p);
-	rb_insert_color_cached(&newref->rbnode, root, leftmost);
-}
-
-/*
- * Release the entire tree.  We don't care about internal consistency so
- * just free everything and then reset the tree root.
- */
-static void prelim_release(struct preftree *preftree)
-{
-	struct prelim_ref *ref, *next_ref;
-
-	rbtree_postorder_for_each_entry_safe(ref, next_ref,
-					     &preftree->root.rb_root, rbnode) {
-		free_inode_elem_list(ref->inode_list);
-		free_pref(ref);
-	}
-
-	preftree->root = RB_ROOT_CACHED;
-	preftree->count = 0;
+	if (btrfs_prelim_ref_cache)
+		kmem_cache_destroy(btrfs_prelim_ref_cache);
 }
 
 /*
@@ -328,19 +181,19 @@ static void prelim_release(struct preftree *preftree)
  *
  * - column 1, 3: we've the parent -> done
  * - column 2:    we take the first key from the block to find the parent
- *                (see add_missing_keys)
+ *                (see __add_missing_keys)
  * - column 4:    we use the key to find the parent
  *
  * additional information that's available but not required to find the parent
  * block might help in merging entries to gain some speed.
  */
-static int add_prelim_ref(const struct btrfs_fs_info *fs_info,
-			  struct preftree *preftree, u64 root_id,
-			  const struct btrfs_key *key, int level, u64 parent,
-			  u64 wanted_disk_byte, int count,
-			  struct share_check *sc, gfp_t gfp_mask)
+
+static int __add_prelim_ref(struct list_head *head, u64 root_id,
+			    struct btrfs_key *key, int level,
+			    u64 parent, u64 wanted_disk_byte, int count,
+			    gfp_t gfp_mask)
 {
-	struct prelim_ref *ref;
+	struct __prelim_ref *ref;
 
 	if (root_id == BTRFS_DATA_RELOC_TREE_OBJECTID)
 		return 0;
@@ -360,65 +213,14 @@ static int add_prelim_ref(const struct btrfs_fs_info *fs_info,
 	ref->count = count;
 	ref->parent = parent;
 	ref->wanted_disk_byte = wanted_disk_byte;
-	prelim_ref_insert(fs_info, preftree, ref, sc);
-	return extent_is_shared(sc);
-}
+	list_add_tail(&ref->list, head);
 
-/* direct refs use root == 0, key == NULL */
-static int add_direct_ref(const struct btrfs_fs_info *fs_info,
-			  struct preftrees *preftrees, int level, u64 parent,
-			  u64 wanted_disk_byte, int count,
-			  struct share_check *sc, gfp_t gfp_mask)
-{
-	return add_prelim_ref(fs_info, &preftrees->direct, 0, NULL, level,
-			      parent, wanted_disk_byte, count, sc, gfp_mask);
-}
-
-/* indirect refs use parent == 0 */
-static int add_indirect_ref(const struct btrfs_fs_info *fs_info,
-			    struct preftrees *preftrees, u64 root_id,
-			    const struct btrfs_key *key, int level,
-			    u64 wanted_disk_byte, int count,
-			    struct share_check *sc, gfp_t gfp_mask)
-{
-	struct preftree *tree = &preftrees->indirect;
-
-	if (!key)
-		tree = &preftrees->indirect_missing_keys;
-	return add_prelim_ref(fs_info, tree, root_id, key, level, 0,
-			      wanted_disk_byte, count, sc, gfp_mask);
-}
-
-static int is_shared_data_backref(struct preftrees *preftrees, u64 bytenr)
-{
-	struct rb_node **p = &preftrees->direct.root.rb_root.rb_node;
-	struct rb_node *parent = NULL;
-	struct prelim_ref *ref = NULL;
-	struct prelim_ref target = {0};
-	int result;
-
-	target.parent = bytenr;
-
-	while (*p) {
-		parent = *p;
-		ref = rb_entry(parent, struct prelim_ref, rbnode);
-		result = prelim_ref_compare(ref, &target);
-
-		if (result < 0)
-			p = &(*p)->rb_left;
-		else if (result > 0)
-			p = &(*p)->rb_right;
-		else
-			return 1;
-	}
 	return 0;
 }
 
 static int add_all_parents(struct btrfs_root *root, struct btrfs_path *path,
-			   struct ulist *parents,
-			   struct preftrees *preftrees, struct prelim_ref *ref,
-			   int level, u64 time_seq, const u64 *extent_item_pos,
-			   bool ignore_offset)
+			   struct ulist *parents, struct __prelim_ref *ref,
+			   int level, u64 time_seq, const u64 *extent_item_pos)
 {
 	int ret = 0;
 	int slot;
@@ -430,8 +232,6 @@ static int add_all_parents(struct btrfs_root *root, struct btrfs_path *path,
 	u64 disk_byte;
 	u64 wanted_disk_byte = ref->wanted_disk_byte;
 	u64 count = 0;
-	u64 data_offset;
-	u8 type;
 
 	if (level != 0) {
 		eb = path->nodes[level];
@@ -442,24 +242,12 @@ static int add_all_parents(struct btrfs_root *root, struct btrfs_path *path,
 	}
 
 	/*
-	 * 1. We normally enter this function with the path already pointing to
-	 *    the first item to check. But sometimes, we may enter it with
-	 *    slot == nritems.
-	 * 2. We are searching for normal backref but bytenr of this leaf
-	 *    matches shared data backref
-	 * 3. The leaf owner is not equal to the root we are searching
-	 *
-	 * For these cases, go to the next leaf before we continue.
+	 * We normally enter this function with the path already pointing to
+	 * the first item to check. But sometimes, we may enter it with
+	 * slot==nritems. In that case, go to the next leaf before we continue.
 	 */
-	eb = path->nodes[0];
-	if (path->slots[0] >= btrfs_header_nritems(eb) ||
-	    is_shared_data_backref(preftrees, eb->start) ||
-	    ref->root_id != btrfs_header_owner(eb)) {
-		if (time_seq == SEQ_LAST)
-			ret = btrfs_next_leaf(root, path);
-		else
-			ret = btrfs_next_old_leaf(root, path, time_seq);
-	}
+	if (path->slots[0] >= btrfs_header_nritems(path->nodes[0]))
+		ret = btrfs_next_old_leaf(root, path, time_seq);
 
 	while (!ret && count < ref->count) {
 		eb = path->nodes[0];
@@ -471,38 +259,17 @@ static int add_all_parents(struct btrfs_root *root, struct btrfs_path *path,
 		    key.type != BTRFS_EXTENT_DATA_KEY)
 			break;
 
-		/*
-		 * We are searching for normal backref but bytenr of this leaf
-		 * matches shared data backref, OR
-		 * the leaf owner is not equal to the root we are searching for
-		 */
-		if (slot == 0 &&
-		    (is_shared_data_backref(preftrees, eb->start) ||
-		     ref->root_id != btrfs_header_owner(eb))) {
-			if (time_seq == SEQ_LAST)
-				ret = btrfs_next_leaf(root, path);
-			else
-				ret = btrfs_next_old_leaf(root, path, time_seq);
-			continue;
-		}
 		fi = btrfs_item_ptr(eb, slot, struct btrfs_file_extent_item);
-		type = btrfs_file_extent_type(eb, fi);
-		if (type == BTRFS_FILE_EXTENT_INLINE)
-			goto next;
 		disk_byte = btrfs_file_extent_disk_bytenr(eb, fi);
-		data_offset = btrfs_file_extent_offset(eb, fi);
 
 		if (disk_byte == wanted_disk_byte) {
 			eie = NULL;
 			old = NULL;
-			if (ref->key_for_search.offset == key.offset - data_offset)
-				count++;
-			else
-				goto next;
+			count++;
 			if (extent_item_pos) {
 				ret = check_extent_in_eb(&key, eb, fi,
 						*extent_item_pos,
-						&eie, ignore_offset);
+						&eie);
 				if (ret < 0)
 					break;
 			}
@@ -520,10 +287,7 @@ static int add_all_parents(struct btrfs_root *root, struct btrfs_path *path,
 			eie = NULL;
 		}
 next:
-		if (time_seq == SEQ_LAST)
-			ret = btrfs_next_item(root, path);
-		else
-			ret = btrfs_next_old_item(root, path, time_seq);
+		ret = btrfs_next_old_item(root, path, time_seq);
 	}
 
 	if (ret > 0)
@@ -537,11 +301,11 @@ next:
  * resolve an indirect backref in the form (root_id, key, level)
  * to a logical address
  */
-static int resolve_indirect_ref(struct btrfs_fs_info *fs_info,
-				struct btrfs_path *path, u64 time_seq,
-				struct preftrees *preftrees,
-				struct prelim_ref *ref, struct ulist *parents,
-				const u64 *extent_item_pos, bool ignore_offset)
+static int __resolve_indirect_ref(struct btrfs_fs_info *fs_info,
+				  struct btrfs_path *path, u64 time_seq,
+				  struct __prelim_ref *ref,
+				  struct ulist *parents,
+				  const u64 *extent_item_pos)
 {
 	struct btrfs_root *root;
 	struct btrfs_key root_key;
@@ -550,7 +314,6 @@ static int resolve_indirect_ref(struct btrfs_fs_info *fs_info,
 	int root_level;
 	int level = ref->level;
 	int index;
-	struct btrfs_key search_key = ref->key_for_search;
 
 	root_key.objectid = ref->root_id;
 	root_key.type = BTRFS_ROOT_ITEM_KEY;
@@ -558,64 +321,28 @@ static int resolve_indirect_ref(struct btrfs_fs_info *fs_info,
 
 	index = srcu_read_lock(&fs_info->subvol_srcu);
 
-	root = btrfs_get_fs_root(fs_info, &root_key, false);
+	root = btrfs_read_fs_root_no_name(fs_info, &root_key);
 	if (IS_ERR(root)) {
 		srcu_read_unlock(&fs_info->subvol_srcu, index);
 		ret = PTR_ERR(root);
 		goto out;
 	}
 
-	if (btrfs_is_testing(fs_info)) {
-		srcu_read_unlock(&fs_info->subvol_srcu, index);
-		ret = -ENOENT;
-		goto out;
-	}
-
-	if (path->search_commit_root)
-		root_level = btrfs_header_level(root->commit_root);
-	else if (time_seq == SEQ_LAST)
-		root_level = btrfs_header_level(root->node);
-	else
-		root_level = btrfs_old_root_level(root, time_seq);
+	root_level = btrfs_old_root_level(root, time_seq);
 
 	if (root_level + 1 == level) {
 		srcu_read_unlock(&fs_info->subvol_srcu, index);
 		goto out;
 	}
 
-	/*
-	 * We can often find data backrefs with an offset that is too large
-	 * (>= LLONG_MAX, maximum allowed file offset) due to underflows when
-	 * subtracting a file's offset with the data offset of its
-	 * corresponding extent data item. This can happen for example in the
-	 * clone ioctl.
-	 *
-	 * So if we detect such case we set the search key's offset to zero to
-	 * make sure we will find the matching file extent item at
-	 * add_all_parents(), otherwise we will miss it because the offset
-	 * taken form the backref is much larger then the offset of the file
-	 * extent item. This can make us scan a very large number of file
-	 * extent items, but at least it will not make us miss any.
-	 *
-	 * This is an ugly workaround for a behaviour that should have never
-	 * existed, but it does and a fix for the clone ioctl would touch a lot
-	 * of places, cause backwards incompatibility and would not fix the
-	 * problem for extents cloned with older kernels.
-	 */
-	if (search_key.type == BTRFS_EXTENT_DATA_KEY &&
-	    search_key.offset >= LLONG_MAX)
-		search_key.offset = 0;
 	path->lowest_level = level;
-	if (time_seq == SEQ_LAST)
-		ret = btrfs_search_slot(NULL, root, &search_key, path, 0, 0);
-	else
-		ret = btrfs_search_old_slot(root, &search_key, path, time_seq);
+	ret = btrfs_search_old_slot(root, &ref->key_for_search, path, time_seq);
 
 	/* root node has been locked, we can release @subvol_srcu safely here */
 	srcu_read_unlock(&fs_info->subvol_srcu, index);
 
-	btrfs_debug(fs_info,
-		"search slot in root %llu (level %d, ref count %d) returned %d for key (%llu %u %llu)",
+	pr_debug("search slot in root %llu (level %d, ref count %d) returned "
+		 "%d for key (%llu %u %llu)\n",
 		 ref->root_id, level, ref->count, ret,
 		 ref->key_for_search.objectid, ref->key_for_search.type,
 		 ref->key_for_search.offset);
@@ -632,110 +359,54 @@ static int resolve_indirect_ref(struct btrfs_fs_info *fs_info,
 		eb = path->nodes[level];
 	}
 
-	ret = add_all_parents(root, path, parents, preftrees, ref, level,
-			      time_seq, extent_item_pos, ignore_offset);
+	ret = add_all_parents(root, path, parents, ref, level, time_seq,
+			      extent_item_pos);
 out:
 	path->lowest_level = 0;
 	btrfs_release_path(path);
 	return ret;
 }
 
-static struct extent_inode_elem *
-unode_aux_to_inode_list(struct ulist_node *node)
-{
-	if (!node)
-		return NULL;
-	return (struct extent_inode_elem *)(uintptr_t)node->aux;
-}
-
-static void free_leaf_list(struct ulist *ulist)
-{
-	struct ulist_node *node;
-	struct ulist_iterator uiter;
-
-	ULIST_ITER_INIT(&uiter);
-	while ((node = ulist_next(ulist, &uiter)))
-		free_inode_elem_list(unode_aux_to_inode_list(node));
-
-	ulist_free(ulist);
-}
-
 /*
- * We maintain three separate rbtrees: one for direct refs, one for
- * indirect refs which have a key, and one for indirect refs which do not
- * have a key. Each tree does merge on insertion.
- *
- * Once all of the references are located, we iterate over the tree of
- * indirect refs with missing keys. An appropriate key is located and
- * the ref is moved onto the tree for indirect refs. After all missing
- * keys are thus located, we iterate over the indirect ref tree, resolve
- * each reference, and then insert the resolved reference onto the
- * direct tree (merging there too).
- *
- * New backrefs (i.e., for parent nodes) are added to the appropriate
- * rbtree as they are encountered. The new backrefs are subsequently
- * resolved as above.
+ * resolve all indirect backrefs from the list
  */
-static int resolve_indirect_refs(struct btrfs_fs_info *fs_info,
-				 struct btrfs_path *path, u64 time_seq,
-				 struct preftrees *preftrees,
-				 const u64 *extent_item_pos,
-				 struct share_check *sc, bool ignore_offset)
+static int __resolve_indirect_refs(struct btrfs_fs_info *fs_info,
+				   struct btrfs_path *path, u64 time_seq,
+				   struct list_head *head,
+				   const u64 *extent_item_pos)
 {
 	int err;
 	int ret = 0;
+	struct __prelim_ref *ref;
+	struct __prelim_ref *ref_safe;
+	struct __prelim_ref *new_ref;
 	struct ulist *parents;
 	struct ulist_node *node;
 	struct ulist_iterator uiter;
-	struct rb_node *rnode;
 
 	parents = ulist_alloc(GFP_NOFS);
 	if (!parents)
 		return -ENOMEM;
 
 	/*
-	 * We could trade memory usage for performance here by iterating
-	 * the tree, allocating new refs for each insertion, and then
-	 * freeing the entire indirect tree when we're done.  In some test
-	 * cases, the tree can grow quite large (~200k objects).
+	 * _safe allows us to insert directly after the current item without
+	 * iterating over the newly inserted items.
+	 * we're also allowed to re-assign ref during iteration.
 	 */
-	while ((rnode = rb_first_cached(&preftrees->indirect.root))) {
-		struct prelim_ref *ref;
-
-		ref = rb_entry(rnode, struct prelim_ref, rbnode);
-		if (WARN(ref->parent,
-			 "BUG: direct ref found in indirect tree")) {
-			ret = -EINVAL;
-			goto out;
-		}
-
-		rb_erase_cached(&ref->rbnode, &preftrees->indirect.root);
-		preftrees->indirect.count--;
-
-		if (ref->count == 0) {
-			free_pref(ref);
+	list_for_each_entry_safe(ref, ref_safe, head, list) {
+		if (ref->parent)	/* already direct */
 			continue;
-		}
-
-		if (sc && sc->root_objectid &&
-		    ref->root_id != sc->root_objectid) {
-			free_pref(ref);
-			ret = BACKREF_FOUND_SHARED;
-			goto out;
-		}
-		err = resolve_indirect_ref(fs_info, path, time_seq, preftrees,
-					   ref, parents, extent_item_pos,
-					   ignore_offset);
+		if (ref->count == 0)
+			continue;
+		err = __resolve_indirect_ref(fs_info, path, time_seq, ref,
+					     parents, extent_item_pos);
 		/*
 		 * we can only tolerate ENOENT,otherwise,we should catch error
 		 * and return directly.
 		 */
 		if (err == -ENOENT) {
-			prelim_ref_insert(fs_info, &preftrees->direct, ref,
-					  NULL);
 			continue;
 		} else if (err) {
-			free_pref(ref);
 			ret = err;
 			goto out;
 		}
@@ -744,106 +415,166 @@ static int resolve_indirect_refs(struct btrfs_fs_info *fs_info,
 		ULIST_ITER_INIT(&uiter);
 		node = ulist_next(parents, &uiter);
 		ref->parent = node ? node->val : 0;
-		ref->inode_list = unode_aux_to_inode_list(node);
+		ref->inode_list = node ?
+			(struct extent_inode_elem *)(uintptr_t)node->aux : NULL;
 
-		/* Add a prelim_ref(s) for any other parent(s). */
+		/* additional parents require new refs being added here */
 		while ((node = ulist_next(parents, &uiter))) {
-			struct prelim_ref *new_ref;
-
 			new_ref = kmem_cache_alloc(btrfs_prelim_ref_cache,
 						   GFP_NOFS);
 			if (!new_ref) {
-				free_pref(ref);
 				ret = -ENOMEM;
 				goto out;
 			}
 			memcpy(new_ref, ref, sizeof(*ref));
 			new_ref->parent = node->val;
-			new_ref->inode_list = unode_aux_to_inode_list(node);
-			prelim_ref_insert(fs_info, &preftrees->direct,
-					  new_ref, NULL);
+			new_ref->inode_list = (struct extent_inode_elem *)
+							(uintptr_t)node->aux;
+			list_add(&new_ref->list, &ref->list);
 		}
-
-		/*
-		 * Now it's a direct ref, put it in the direct tree. We must
-		 * do this last because the ref could be merged/freed here.
-		 */
-		prelim_ref_insert(fs_info, &preftrees->direct, ref, NULL);
-
 		ulist_reinit(parents);
-		cond_resched();
 	}
 out:
-	/*
-	 * We may have inode lists attached to refs in the parents ulist, so we
-	 * must free them before freeing the ulist and its refs.
-	 */
-	free_leaf_list(parents);
+	ulist_free(parents);
 	return ret;
+}
+
+static inline int ref_for_same_block(struct __prelim_ref *ref1,
+				     struct __prelim_ref *ref2)
+{
+	if (ref1->level != ref2->level)
+		return 0;
+	if (ref1->root_id != ref2->root_id)
+		return 0;
+	if (ref1->key_for_search.type != ref2->key_for_search.type)
+		return 0;
+	if (ref1->key_for_search.objectid != ref2->key_for_search.objectid)
+		return 0;
+	if (ref1->key_for_search.offset != ref2->key_for_search.offset)
+		return 0;
+	if (ref1->parent != ref2->parent)
+		return 0;
+
+	return 1;
 }
 
 /*
  * read tree blocks and add keys where required.
  */
-static int add_missing_keys(struct btrfs_fs_info *fs_info,
-			    struct preftrees *preftrees, bool lock)
+static int __add_missing_keys(struct btrfs_fs_info *fs_info,
+			      struct list_head *head)
 {
-	struct prelim_ref *ref;
+	struct list_head *pos;
 	struct extent_buffer *eb;
-	struct preftree *tree = &preftrees->indirect_missing_keys;
-	struct rb_node *node;
 
-	while ((node = rb_first_cached(&tree->root))) {
-		ref = rb_entry(node, struct prelim_ref, rbnode);
-		rb_erase_cached(node, &tree->root);
+	list_for_each(pos, head) {
+		struct __prelim_ref *ref;
+		ref = list_entry(pos, struct __prelim_ref, list);
 
-		BUG_ON(ref->parent);	/* should not be a direct ref */
-		BUG_ON(ref->key_for_search.type);
+		if (ref->parent)
+			continue;
+		if (ref->key_for_search.type)
+			continue;
 		BUG_ON(!ref->wanted_disk_byte);
-
-		eb = read_tree_block(fs_info, ref->wanted_disk_byte, 0,
-				     ref->level - 1, NULL);
-		if (IS_ERR(eb)) {
-			free_pref(ref);
-			return PTR_ERR(eb);
-		} else if (!extent_buffer_uptodate(eb)) {
-			free_pref(ref);
+		eb = read_tree_block(fs_info->tree_root, ref->wanted_disk_byte,
+				     fs_info->tree_root->leafsize, 0);
+		if (!eb || !extent_buffer_uptodate(eb)) {
 			free_extent_buffer(eb);
 			return -EIO;
 		}
-		if (lock)
-			btrfs_tree_read_lock(eb);
+		btrfs_tree_read_lock(eb);
 		if (btrfs_header_level(eb) == 0)
 			btrfs_item_key_to_cpu(eb, &ref->key_for_search, 0);
 		else
 			btrfs_node_key_to_cpu(eb, &ref->key_for_search, 0);
-		if (lock)
-			btrfs_tree_read_unlock(eb);
+		btrfs_tree_read_unlock(eb);
 		free_extent_buffer(eb);
-		prelim_ref_insert(fs_info, &preftrees->indirect, ref, NULL);
-		cond_resched();
 	}
 	return 0;
+}
+
+/*
+ * merge two lists of backrefs and adjust counts accordingly
+ *
+ * mode = 1: merge identical keys, if key is set
+ *    FIXME: if we add more keys in __add_prelim_ref, we can merge more here.
+ *           additionally, we could even add a key range for the blocks we
+ *           looked into to merge even more (-> replace unresolved refs by those
+ *           having a parent).
+ * mode = 2: merge identical parents
+ */
+static void __merge_refs(struct list_head *head, int mode)
+{
+	struct list_head *pos1;
+
+	list_for_each(pos1, head) {
+		struct list_head *n2;
+		struct list_head *pos2;
+		struct __prelim_ref *ref1;
+
+		ref1 = list_entry(pos1, struct __prelim_ref, list);
+
+		for (pos2 = pos1->next, n2 = pos2->next; pos2 != head;
+		     pos2 = n2, n2 = pos2->next) {
+			struct __prelim_ref *ref2;
+			struct __prelim_ref *xchg;
+			struct extent_inode_elem *eie;
+
+			ref2 = list_entry(pos2, struct __prelim_ref, list);
+
+			if (mode == 1) {
+				if (!ref_for_same_block(ref1, ref2))
+					continue;
+				if (!ref1->parent && ref2->parent) {
+					xchg = ref1;
+					ref1 = ref2;
+					ref2 = xchg;
+				}
+			} else {
+				if (ref1->parent != ref2->parent)
+					continue;
+			}
+
+			eie = ref1->inode_list;
+			while (eie && eie->next)
+				eie = eie->next;
+			if (eie)
+				eie->next = ref2->inode_list;
+			else
+				ref1->inode_list = ref2->inode_list;
+			ref1->count += ref2->count;
+
+			list_del(&ref2->list);
+			kmem_cache_free(btrfs_prelim_ref_cache, ref2);
+		}
+
+	}
 }
 
 /*
  * add all currently queued delayed refs from this head whose seq nr is
  * smaller or equal that seq to the list
  */
-static int add_delayed_refs(const struct btrfs_fs_info *fs_info,
-			    struct btrfs_delayed_ref_head *head, u64 seq,
-			    struct preftrees *preftrees, struct share_check *sc)
+static int __add_delayed_refs(struct btrfs_delayed_ref_head *head, u64 seq,
+			      struct list_head *prefs)
 {
-	struct btrfs_delayed_ref_node *node;
+	struct btrfs_delayed_extent_op *extent_op = head->extent_op;
+	struct rb_node *n = &head->node.rb_node;
 	struct btrfs_key key;
-	struct rb_node *n;
-	int count;
+	struct btrfs_key op_key = {0};
+	int sgn;
 	int ret = 0;
 
+	if (extent_op && extent_op->update_key)
+		btrfs_disk_key_to_cpu(&op_key, &extent_op->key);
+
 	spin_lock(&head->lock);
-	for (n = rb_first_cached(&head->ref_tree); n; n = rb_next(n)) {
+	n = rb_first(&head->ref_root);
+	while (n) {
+		struct btrfs_delayed_ref_node *node;
 		node = rb_entry(n, struct btrfs_delayed_ref_node,
-				ref_node);
+				rb_node);
+		n = rb_next(n);
 		if (node->seq > seq)
 			continue;
 
@@ -853,112 +584,75 @@ static int add_delayed_refs(const struct btrfs_fs_info *fs_info,
 			WARN_ON(1);
 			continue;
 		case BTRFS_ADD_DELAYED_REF:
-			count = node->ref_mod;
+			sgn = 1;
 			break;
 		case BTRFS_DROP_DELAYED_REF:
-			count = node->ref_mod * -1;
+			sgn = -1;
 			break;
 		default:
-			BUG();
+			BUG_ON(1);
 		}
 		switch (node->type) {
 		case BTRFS_TREE_BLOCK_REF_KEY: {
-			/* NORMAL INDIRECT METADATA backref */
 			struct btrfs_delayed_tree_ref *ref;
-			struct btrfs_key *key_ptr = NULL;
-
-			if (head->extent_op && head->extent_op->update_key) {
-				btrfs_disk_key_to_cpu(&key, &head->extent_op->key);
-				key_ptr = &key;
-			}
 
 			ref = btrfs_delayed_node_to_tree_ref(node);
-			ret = add_indirect_ref(fs_info, preftrees, ref->root,
-					       key_ptr, ref->level + 1,
-					       node->bytenr, count, sc,
-					       GFP_ATOMIC);
+			ret = __add_prelim_ref(prefs, ref->root, &op_key,
+					       ref->level + 1, 0, node->bytenr,
+					       node->ref_mod * sgn, GFP_ATOMIC);
 			break;
 		}
 		case BTRFS_SHARED_BLOCK_REF_KEY: {
-			/* SHARED DIRECT METADATA backref */
 			struct btrfs_delayed_tree_ref *ref;
 
 			ref = btrfs_delayed_node_to_tree_ref(node);
-
-			ret = add_direct_ref(fs_info, preftrees, ref->level + 1,
-					     ref->parent, node->bytenr, count,
-					     sc, GFP_ATOMIC);
+			ret = __add_prelim_ref(prefs, ref->root, NULL,
+					       ref->level + 1, ref->parent,
+					       node->bytenr,
+					       node->ref_mod * sgn, GFP_ATOMIC);
 			break;
 		}
 		case BTRFS_EXTENT_DATA_REF_KEY: {
-			/* NORMAL INDIRECT DATA backref */
 			struct btrfs_delayed_data_ref *ref;
 			ref = btrfs_delayed_node_to_data_ref(node);
 
 			key.objectid = ref->objectid;
 			key.type = BTRFS_EXTENT_DATA_KEY;
 			key.offset = ref->offset;
-
-			/*
-			 * If we have a share check context and a reference for
-			 * another inode, we can't exit immediately. This is
-			 * because even if this is a BTRFS_ADD_DELAYED_REF
-			 * reference we may find next a BTRFS_DROP_DELAYED_REF
-			 * which cancels out this ADD reference.
-			 *
-			 * If this is a DROP reference and there was no previous
-			 * ADD reference, then we need to signal that when we
-			 * process references from the extent tree (through
-			 * add_inline_refs() and add_keyed_refs()), we should
-			 * not exit early if we find a reference for another
-			 * inode, because one of the delayed DROP references
-			 * may cancel that reference in the extent tree.
-			 */
-			if (sc && count < 0)
-				sc->have_delayed_delete_refs = true;
-
-			ret = add_indirect_ref(fs_info, preftrees, ref->root,
-					       &key, 0, node->bytenr, count, sc,
-					       GFP_ATOMIC);
+			ret = __add_prelim_ref(prefs, ref->root, &key, 0, 0,
+					       node->bytenr,
+					       node->ref_mod * sgn, GFP_ATOMIC);
 			break;
 		}
 		case BTRFS_SHARED_DATA_REF_KEY: {
-			/* SHARED DIRECT FULL backref */
 			struct btrfs_delayed_data_ref *ref;
 
 			ref = btrfs_delayed_node_to_data_ref(node);
 
-			ret = add_direct_ref(fs_info, preftrees, 0, ref->parent,
-					     node->bytenr, count, sc,
-					     GFP_ATOMIC);
+			key.objectid = ref->objectid;
+			key.type = BTRFS_EXTENT_DATA_KEY;
+			key.offset = ref->offset;
+			ret = __add_prelim_ref(prefs, ref->root, &key, 0,
+					       ref->parent, node->bytenr,
+					       node->ref_mod * sgn, GFP_ATOMIC);
 			break;
 		}
 		default:
 			WARN_ON(1);
 		}
-		/*
-		 * We must ignore BACKREF_FOUND_SHARED until all delayed
-		 * refs have been checked.
-		 */
-		if (ret && (ret != BACKREF_FOUND_SHARED))
+		if (ret)
 			break;
 	}
-	if (!ret)
-		ret = extent_is_shared(sc);
-
 	spin_unlock(&head->lock);
 	return ret;
 }
 
 /*
  * add all inline backrefs for bytenr to the list
- *
- * Returns 0 on success, <0 on error, or BACKREF_FOUND_SHARED.
  */
-static int add_inline_refs(const struct btrfs_fs_info *fs_info,
-			   struct btrfs_path *path, u64 bytenr,
-			   int *info_level, struct preftrees *preftrees,
-			   struct share_check *sc)
+static int __add_inline_refs(struct btrfs_fs_info *fs_info,
+			     struct btrfs_path *path, u64 bytenr,
+			     int *info_level, struct list_head *prefs)
 {
 	int ret = 0;
 	int slot;
@@ -1007,18 +701,14 @@ static int add_inline_refs(const struct btrfs_fs_info *fs_info,
 		int type;
 
 		iref = (struct btrfs_extent_inline_ref *)ptr;
-		type = btrfs_get_extent_inline_ref_type(leaf, iref,
-							BTRFS_REF_TYPE_ANY);
-		if (type == BTRFS_REF_TYPE_INVALID)
-			return -EUCLEAN;
-
+		type = btrfs_extent_inline_ref_type(leaf, iref);
 		offset = btrfs_extent_inline_ref_offset(leaf, iref);
 
 		switch (type) {
 		case BTRFS_SHARED_BLOCK_REF_KEY:
-			ret = add_direct_ref(fs_info, preftrees,
-					     *info_level + 1, offset,
-					     bytenr, 1, NULL, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, 0, NULL,
+						*info_level + 1, offset,
+						bytenr, 1, GFP_NOFS);
 			break;
 		case BTRFS_SHARED_DATA_REF_KEY: {
 			struct btrfs_shared_data_ref *sdref;
@@ -1026,15 +716,14 @@ static int add_inline_refs(const struct btrfs_fs_info *fs_info,
 
 			sdref = (struct btrfs_shared_data_ref *)(iref + 1);
 			count = btrfs_shared_data_ref_count(leaf, sdref);
-
-			ret = add_direct_ref(fs_info, preftrees, 0, offset,
-					     bytenr, count, sc, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, 0, NULL, 0, offset,
+					       bytenr, count, GFP_NOFS);
 			break;
 		}
 		case BTRFS_TREE_BLOCK_REF_KEY:
-			ret = add_indirect_ref(fs_info, preftrees, offset,
-					       NULL, *info_level + 1,
-					       bytenr, 1, NULL, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, offset, NULL,
+					       *info_level + 1, 0,
+					       bytenr, 1, GFP_NOFS);
 			break;
 		case BTRFS_EXTENT_DATA_REF_KEY: {
 			struct btrfs_extent_data_ref *dref;
@@ -1047,19 +736,9 @@ static int add_inline_refs(const struct btrfs_fs_info *fs_info,
 								      dref);
 			key.type = BTRFS_EXTENT_DATA_KEY;
 			key.offset = btrfs_extent_data_ref_offset(leaf, dref);
-
-			if (sc && sc->inum && key.objectid != sc->inum &&
-			    !sc->have_delayed_delete_refs) {
-				ret = BACKREF_FOUND_SHARED;
-				break;
-			}
-
 			root = btrfs_extent_data_ref_root(leaf, dref);
-
-			ret = add_indirect_ref(fs_info, preftrees, root,
-					       &key, 0, bytenr, count,
-					       sc, GFP_NOFS);
-
+			ret = __add_prelim_ref(prefs, root, &key, 0, 0,
+					       bytenr, count, GFP_NOFS);
 			break;
 		}
 		default:
@@ -1075,13 +754,10 @@ static int add_inline_refs(const struct btrfs_fs_info *fs_info,
 
 /*
  * add all non-inline backrefs for bytenr to the list
- *
- * Returns 0 on success, <0 on error, or BACKREF_FOUND_SHARED.
  */
-static int add_keyed_refs(struct btrfs_fs_info *fs_info,
-			  struct btrfs_path *path, u64 bytenr,
-			  int info_level, struct preftrees *preftrees,
-			  struct share_check *sc)
+static int __add_keyed_refs(struct btrfs_fs_info *fs_info,
+			    struct btrfs_path *path, u64 bytenr,
+			    int info_level, struct list_head *prefs)
 {
 	struct btrfs_root *extent_root = fs_info->extent_root;
 	int ret;
@@ -1111,32 +787,27 @@ static int add_keyed_refs(struct btrfs_fs_info *fs_info,
 
 		switch (key.type) {
 		case BTRFS_SHARED_BLOCK_REF_KEY:
-			/* SHARED DIRECT METADATA backref */
-			ret = add_direct_ref(fs_info, preftrees,
-					     info_level + 1, key.offset,
-					     bytenr, 1, NULL, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, 0, NULL,
+						info_level + 1, key.offset,
+						bytenr, 1, GFP_NOFS);
 			break;
 		case BTRFS_SHARED_DATA_REF_KEY: {
-			/* SHARED DIRECT FULL backref */
 			struct btrfs_shared_data_ref *sdref;
 			int count;
 
 			sdref = btrfs_item_ptr(leaf, slot,
 					      struct btrfs_shared_data_ref);
 			count = btrfs_shared_data_ref_count(leaf, sdref);
-			ret = add_direct_ref(fs_info, preftrees, 0,
-					     key.offset, bytenr, count,
-					     sc, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, 0, NULL, 0, key.offset,
+						bytenr, count, GFP_NOFS);
 			break;
 		}
 		case BTRFS_TREE_BLOCK_REF_KEY:
-			/* NORMAL INDIRECT METADATA backref */
-			ret = add_indirect_ref(fs_info, preftrees, key.offset,
-					       NULL, info_level + 1, bytenr,
-					       1, NULL, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, key.offset, NULL,
+					       info_level + 1, 0,
+					       bytenr, 1, GFP_NOFS);
 			break;
 		case BTRFS_EXTENT_DATA_REF_KEY: {
-			/* NORMAL INDIRECT DATA backref */
 			struct btrfs_extent_data_ref *dref;
 			int count;
 			u64 root;
@@ -1148,17 +819,9 @@ static int add_keyed_refs(struct btrfs_fs_info *fs_info,
 								      dref);
 			key.type = BTRFS_EXTENT_DATA_KEY;
 			key.offset = btrfs_extent_data_ref_offset(leaf, dref);
-
-			if (sc && sc->inum && key.objectid != sc->inum &&
-			    !sc->have_delayed_delete_refs) {
-				ret = BACKREF_FOUND_SHARED;
-				break;
-			}
-
 			root = btrfs_extent_data_ref_root(leaf, dref);
-			ret = add_indirect_ref(fs_info, preftrees, root,
-					       &key, 0, bytenr, count,
-					       sc, GFP_NOFS);
+			ret = __add_prelim_ref(prefs, root, &key, 0, 0,
+					       bytenr, count, GFP_NOFS);
 			break;
 		}
 		default:
@@ -1178,27 +841,12 @@ static int add_keyed_refs(struct btrfs_fs_info *fs_info,
  * indirect refs to their parent bytenr.
  * When roots are found, they're added to the roots list
  *
- * If time_seq is set to SEQ_LAST, it will not search delayed_refs, and behave
- * much like trans == NULL case, the difference only lies in it will not
- * commit root.
- * The special case is for qgroup to search roots in commit_transaction().
- *
- * @sc - if !NULL, then immediately return BACKREF_FOUND_SHARED when a
- * shared extent is detected.
- *
- * Otherwise this returns 0 for success and <0 for an error.
- *
- * If ignore_offset is set to false, only extent refs whose offsets match
- * extent_item_pos are returned.  If true, every extent ref is returned
- * and extent_item_pos is ignored.
- *
  * FIXME some caching might speed things up
  */
 static int find_parent_nodes(struct btrfs_trans_handle *trans,
 			     struct btrfs_fs_info *fs_info, u64 bytenr,
 			     u64 time_seq, struct ulist *refs,
-			     struct ulist *roots, const u64 *extent_item_pos,
-			     struct share_check *sc, bool ignore_offset)
+			     struct ulist *roots, const u64 *extent_item_pos)
 {
 	struct btrfs_key key;
 	struct btrfs_path *path;
@@ -1206,14 +854,13 @@ static int find_parent_nodes(struct btrfs_trans_handle *trans,
 	struct btrfs_delayed_ref_head *head;
 	int info_level = 0;
 	int ret;
-	struct prelim_ref *ref;
-	struct rb_node *node;
+	struct list_head prefs_delayed;
+	struct list_head prefs;
+	struct __prelim_ref *ref;
 	struct extent_inode_elem *eie = NULL;
-	struct preftrees preftrees = {
-		.direct = PREFTREE_INIT,
-		.indirect = PREFTREE_INIT,
-		.indirect_missing_keys = PREFTREE_INIT
-	};
+
+	INIT_LIST_HEAD(&prefs);
+	INIT_LIST_HEAD(&prefs_delayed);
 
 	key.objectid = bytenr;
 	key.offset = (u64)-1;
@@ -1225,13 +872,8 @@ static int find_parent_nodes(struct btrfs_trans_handle *trans,
 	path = btrfs_alloc_path();
 	if (!path)
 		return -ENOMEM;
-	if (!trans) {
+	if (!trans)
 		path->search_commit_root = 1;
-		path->skip_locking = 1;
-	}
-
-	if (time_seq == SEQ_LAST)
-		path->skip_locking = 1;
 
 	/*
 	 * grab both a lock on the path and a lock on the delayed ref head.
@@ -1244,29 +886,19 @@ again:
 	ret = btrfs_search_slot(trans, fs_info->extent_root, &key, path, 0, 0);
 	if (ret < 0)
 		goto out;
-	if (ret == 0) {
-		/* This shouldn't happen, indicates a bug or fs corruption. */
-		ASSERT(ret != 0);
-		ret = -EUCLEAN;
-		goto out;
-	}
+	BUG_ON(ret == 0);
 
-#ifdef CONFIG_BTRFS_FS_RUN_SANITY_TESTS
-	if (trans && likely(trans->type != __TRANS_DUMMY) &&
-	    time_seq != SEQ_LAST) {
-#else
-	if (trans && time_seq != SEQ_LAST) {
-#endif
+	if (trans) {
 		/*
 		 * look if there are updates for this ref queued and lock the
 		 * head
 		 */
 		delayed_refs = &trans->transaction->delayed_refs;
 		spin_lock(&delayed_refs->lock);
-		head = btrfs_find_delayed_ref_head(delayed_refs, bytenr);
+		head = btrfs_find_delayed_ref_head(trans, bytenr);
 		if (head) {
 			if (!mutex_trylock(&head->mutex)) {
-				refcount_inc(&head->refs);
+				atomic_inc(&head->node.refs);
 				spin_unlock(&delayed_refs->lock);
 
 				btrfs_release_path(path);
@@ -1277,12 +909,12 @@ again:
 				 */
 				mutex_lock(&head->mutex);
 				mutex_unlock(&head->mutex);
-				btrfs_put_delayed_ref_head(head);
+				btrfs_put_delayed_ref(&head->node);
 				goto again;
 			}
 			spin_unlock(&delayed_refs->lock);
-			ret = add_delayed_refs(fs_info, head, time_seq,
-					       &preftrees, sc);
+			ret = __add_delayed_refs(head, time_seq,
+						 &prefs_delayed);
 			mutex_unlock(&head->mutex);
 			if (ret)
 				goto out;
@@ -1302,60 +934,37 @@ again:
 		if (key.objectid == bytenr &&
 		    (key.type == BTRFS_EXTENT_ITEM_KEY ||
 		     key.type == BTRFS_METADATA_ITEM_KEY)) {
-			ret = add_inline_refs(fs_info, path, bytenr,
-					      &info_level, &preftrees, sc);
+			ret = __add_inline_refs(fs_info, path, bytenr,
+						&info_level, &prefs);
 			if (ret)
 				goto out;
-			ret = add_keyed_refs(fs_info, path, bytenr, info_level,
-					     &preftrees, sc);
+			ret = __add_keyed_refs(fs_info, path, bytenr,
+					       info_level, &prefs);
 			if (ret)
 				goto out;
 		}
 	}
-
 	btrfs_release_path(path);
 
-	ret = add_missing_keys(fs_info, &preftrees, path->skip_locking == 0);
+	list_splice_init(&prefs_delayed, &prefs);
+
+	ret = __add_missing_keys(fs_info, &prefs);
 	if (ret)
 		goto out;
 
-	WARN_ON(!RB_EMPTY_ROOT(&preftrees.indirect_missing_keys.root.rb_root));
+	__merge_refs(&prefs, 1);
 
-	ret = resolve_indirect_refs(fs_info, path, time_seq, &preftrees,
-				    extent_item_pos, sc, ignore_offset);
+	ret = __resolve_indirect_refs(fs_info, path, time_seq, &prefs,
+				      extent_item_pos);
 	if (ret)
 		goto out;
 
-	WARN_ON(!RB_EMPTY_ROOT(&preftrees.indirect.root.rb_root));
+	__merge_refs(&prefs, 2);
 
-	/*
-	 * This walks the tree of merged and resolved refs. Tree blocks are
-	 * read in as needed. Unique entries are added to the ulist, and
-	 * the list of found roots is updated.
-	 *
-	 * We release the entire tree in one go before returning.
-	 */
-	node = rb_first_cached(&preftrees.direct.root);
-	while (node) {
-		ref = rb_entry(node, struct prelim_ref, rbnode);
-		node = rb_next(&ref->rbnode);
-		/*
-		 * ref->count < 0 can happen here if there are delayed
-		 * refs with a node->action of BTRFS_DROP_DELAYED_REF.
-		 * prelim_ref_insert() relies on this when merging
-		 * identical refs to keep the overall count correct.
-		 * prelim_ref_insert() will merge only those refs
-		 * which compare identically.  Any refs having
-		 * e.g. different offsets would not be merged,
-		 * and would retain their original ref->count < 0.
-		 */
-		if (roots && ref->count && ref->root_id && ref->parent == 0) {
-			if (sc && sc->root_objectid &&
-			    ref->root_id != sc->root_objectid) {
-				ret = BACKREF_FOUND_SHARED;
-				goto out;
-			}
-
+	while (!list_empty(&prefs)) {
+		ref = list_first_entry(&prefs, struct __prelim_ref, list);
+		WARN_ON(ref->count < 0);
+		if (ref->count && ref->root_id && ref->parent == 0) {
 			/* no parent == root of tree */
 			ret = ulist_add(roots, ref->root_id, 0, GFP_NOFS);
 			if (ret < 0)
@@ -1364,37 +973,26 @@ again:
 		if (ref->count && ref->parent) {
 			if (extent_item_pos && !ref->inode_list &&
 			    ref->level == 0) {
+				u32 bsz;
 				struct extent_buffer *eb;
-
-				eb = read_tree_block(fs_info, ref->parent, 0,
-						     ref->level, NULL);
-				if (IS_ERR(eb)) {
-					ret = PTR_ERR(eb);
-					goto out;
-				} else if (!extent_buffer_uptodate(eb)) {
+				bsz = btrfs_level_size(fs_info->extent_root,
+							ref->level);
+				eb = read_tree_block(fs_info->extent_root,
+							   ref->parent, bsz, 0);
+				if (!eb || !extent_buffer_uptodate(eb)) {
 					free_extent_buffer(eb);
 					ret = -EIO;
 					goto out;
 				}
-
-				if (!path->skip_locking) {
-					btrfs_tree_read_lock(eb);
-					btrfs_set_lock_blocking_read(eb);
-				}
+				btrfs_tree_read_lock(eb);
+				btrfs_set_lock_blocking_rw(eb, BTRFS_READ_LOCK);
 				ret = find_extent_in_eb(eb, bytenr,
-							*extent_item_pos, &eie, ignore_offset);
-				if (!path->skip_locking)
-					btrfs_tree_read_unlock_blocking(eb);
+							*extent_item_pos, &eie);
+				btrfs_tree_read_unlock_blocking(eb);
 				free_extent_buffer(eb);
 				if (ret < 0)
 					goto out;
 				ref->inode_list = eie;
-				/*
-				 * We transferred the list ownership to the ref,
-				 * so set to NULL to avoid a double free in case
-				 * an error happens after this.
-				 */
-				eie = NULL;
 			}
 			ret = ulist_add_merge_ptr(refs, ref->parent,
 						  ref->inode_list,
@@ -1403,45 +1001,54 @@ again:
 				goto out;
 			if (!ret && extent_item_pos) {
 				/*
-				 * We've recorded that parent, so we must extend
-				 * its inode list here.
-				 *
-				 * However if there was corruption we may not
-				 * have found an eie, return an error in this
-				 * case.
+				 * we've recorded that parent, so we must extend
+				 * its inode list here
 				 */
-				ASSERT(eie);
-				if (!eie) {
-					ret = -EUCLEAN;
-					goto out;
-				}
+				BUG_ON(!eie);
 				while (eie->next)
 					eie = eie->next;
 				eie->next = ref->inode_list;
 			}
 			eie = NULL;
-			/*
-			 * We have transferred the inode list ownership from
-			 * this ref to the ref we added to the 'refs' ulist.
-			 * So set this ref's inode list to NULL to avoid
-			 * use-after-free when our caller uses it or double
-			 * frees in case an error happens before we return.
-			 */
-			ref->inode_list = NULL;
 		}
-		cond_resched();
+		list_del(&ref->list);
+		kmem_cache_free(btrfs_prelim_ref_cache, ref);
 	}
 
 out:
 	btrfs_free_path(path);
-
-	prelim_release(&preftrees.direct);
-	prelim_release(&preftrees.indirect);
-	prelim_release(&preftrees.indirect_missing_keys);
-
+	while (!list_empty(&prefs)) {
+		ref = list_first_entry(&prefs, struct __prelim_ref, list);
+		list_del(&ref->list);
+		kmem_cache_free(btrfs_prelim_ref_cache, ref);
+	}
+	while (!list_empty(&prefs_delayed)) {
+		ref = list_first_entry(&prefs_delayed, struct __prelim_ref,
+				       list);
+		list_del(&ref->list);
+		kmem_cache_free(btrfs_prelim_ref_cache, ref);
+	}
 	if (ret < 0)
 		free_inode_elem_list(eie);
 	return ret;
+}
+
+static void free_leaf_list(struct ulist *blocks)
+{
+	struct ulist_node *node = NULL;
+	struct extent_inode_elem *eie;
+	struct ulist_iterator uiter;
+
+	ULIST_ITER_INIT(&uiter);
+	while ((node = ulist_next(blocks, &uiter))) {
+		if (!node->aux)
+			continue;
+		eie = (struct extent_inode_elem *)(uintptr_t)node->aux;
+		free_inode_elem_list(eie);
+		node->aux = 0;
+	}
+
+	ulist_free(blocks);
 }
 
 /*
@@ -1455,16 +1062,24 @@ out:
 static int btrfs_find_all_leafs(struct btrfs_trans_handle *trans,
 				struct btrfs_fs_info *fs_info, u64 bytenr,
 				u64 time_seq, struct ulist **leafs,
-				const u64 *extent_item_pos, bool ignore_offset)
+				const u64 *extent_item_pos)
 {
+	struct ulist *tmp;
 	int ret;
 
-	*leafs = ulist_alloc(GFP_NOFS);
-	if (!*leafs)
+	tmp = ulist_alloc(GFP_NOFS);
+	if (!tmp)
 		return -ENOMEM;
+	*leafs = ulist_alloc(GFP_NOFS);
+	if (!*leafs) {
+		ulist_free(tmp);
+		return -ENOMEM;
+	}
 
-	ret = find_parent_nodes(trans, fs_info, bytenr, time_seq,
-				*leafs, NULL, extent_item_pos, NULL, ignore_offset);
+	ret = find_parent_nodes(trans, fs_info, bytenr,
+				time_seq, *leafs, tmp, extent_item_pos);
+	ulist_free(tmp);
+
 	if (ret < 0 && ret != -ENOENT) {
 		free_leaf_list(*leafs);
 		return ret;
@@ -1486,10 +1101,9 @@ static int btrfs_find_all_leafs(struct btrfs_trans_handle *trans,
  *
  * returns 0 on success, < 0 on error.
  */
-static int btrfs_find_all_roots_safe(struct btrfs_trans_handle *trans,
-				     struct btrfs_fs_info *fs_info, u64 bytenr,
-				     u64 time_seq, struct ulist **roots,
-				     bool ignore_offset)
+int btrfs_find_all_roots(struct btrfs_trans_handle *trans,
+				struct btrfs_fs_info *fs_info, u64 bytenr,
+				u64 time_seq, struct ulist **roots)
 {
 	struct ulist *tmp;
 	struct ulist_node *node = NULL;
@@ -1507,12 +1121,11 @@ static int btrfs_find_all_roots_safe(struct btrfs_trans_handle *trans,
 
 	ULIST_ITER_INIT(&uiter);
 	while (1) {
-		ret = find_parent_nodes(trans, fs_info, bytenr, time_seq,
-					tmp, *roots, NULL, NULL, ignore_offset);
+		ret = find_parent_nodes(trans, fs_info, bytenr,
+					time_seq, tmp, *roots, NULL);
 		if (ret < 0 && ret != -ENOENT) {
 			ulist_free(tmp);
 			ulist_free(*roots);
-			*roots = NULL;
 			return ret;
 		}
 		node = ulist_next(tmp, &uiter);
@@ -1526,98 +1139,23 @@ static int btrfs_find_all_roots_safe(struct btrfs_trans_handle *trans,
 	return 0;
 }
 
-int btrfs_find_all_roots(struct btrfs_trans_handle *trans,
-			 struct btrfs_fs_info *fs_info, u64 bytenr,
-			 u64 time_seq, struct ulist **roots,
-			 bool ignore_offset)
+/*
+ * this makes the path point to (inum INODE_ITEM ioff)
+ */
+int inode_item_info(u64 inum, u64 ioff, struct btrfs_root *fs_root,
+			struct btrfs_path *path)
 {
-	int ret;
-
-	if (!trans)
-		down_read(&fs_info->commit_root_sem);
-	ret = btrfs_find_all_roots_safe(trans, fs_info, bytenr,
-					time_seq, roots, ignore_offset);
-	if (!trans)
-		up_read(&fs_info->commit_root_sem);
-	return ret;
+	struct btrfs_key key;
+	return btrfs_find_item(fs_root, path, inum, ioff,
+			BTRFS_INODE_ITEM_KEY, &key);
 }
 
-/**
- * btrfs_check_shared - tell us whether an extent is shared
- *
- * btrfs_check_shared uses the backref walking code but will short
- * circuit as soon as it finds a root or inode that doesn't match the
- * one passed in. This provides a significant performance benefit for
- * callers (such as fiemap) which want to know whether the extent is
- * shared but do not need a ref count.
- *
- * This attempts to attach to the running transaction in order to account for
- * delayed refs, but continues on even when no running transaction exists.
- *
- * Return: 0 if extent is not shared, 1 if it is shared, < 0 on error.
- */
-int btrfs_check_shared(struct btrfs_root *root, u64 inum, u64 bytenr,
-		struct ulist *roots, struct ulist *tmp)
+static int inode_ref_info(u64 inum, u64 ioff, struct btrfs_root *fs_root,
+				struct btrfs_path *path,
+				struct btrfs_key *found_key)
 {
-	struct btrfs_fs_info *fs_info = root->fs_info;
-	struct btrfs_trans_handle *trans;
-	struct ulist_iterator uiter;
-	struct ulist_node *node;
-	struct seq_list elem = SEQ_LIST_INIT(elem);
-	int ret = 0;
-	struct share_check shared = {
-		.root_objectid = root->root_key.objectid,
-		.inum = inum,
-		.share_count = 0,
-		.have_delayed_delete_refs = false,
-	};
-
-	ulist_init(roots);
-	ulist_init(tmp);
-
-	trans = btrfs_join_transaction_nostart(root);
-	if (IS_ERR(trans)) {
-		if (PTR_ERR(trans) != -ENOENT && PTR_ERR(trans) != -EROFS) {
-			ret = PTR_ERR(trans);
-			goto out;
-		}
-		trans = NULL;
-		down_read(&fs_info->commit_root_sem);
-	} else {
-		btrfs_get_tree_mod_seq(fs_info, &elem);
-	}
-
-	ULIST_ITER_INIT(&uiter);
-	while (1) {
-		ret = find_parent_nodes(trans, fs_info, bytenr, elem.seq, tmp,
-					roots, NULL, &shared, false);
-		if (ret == BACKREF_FOUND_SHARED) {
-			/* this is the only condition under which we return 1 */
-			ret = 1;
-			break;
-		}
-		if (ret < 0 && ret != -ENOENT)
-			break;
-		ret = 0;
-		node = ulist_next(tmp, &uiter);
-		if (!node)
-			break;
-		bytenr = node->val;
-		shared.share_count = 0;
-		shared.have_delayed_delete_refs = false;
-		cond_resched();
-	}
-
-	if (trans) {
-		btrfs_put_tree_mod_seq(fs_info, &elem);
-		btrfs_end_transaction(trans);
-	} else {
-		up_read(&fs_info->commit_root_sem);
-	}
-out:
-	ulist_release(roots);
-	ulist_release(tmp);
-	return ret;
+	return btrfs_find_item(fs_root, path, inum, ioff,
+			BTRFS_INODE_REF_KEY, found_key);
 }
 
 int btrfs_find_one_extref(struct btrfs_root *root, u64 inode_objectid,
@@ -1629,11 +1167,11 @@ int btrfs_find_one_extref(struct btrfs_root *root, u64 inode_objectid,
 	struct btrfs_key key;
 	struct btrfs_key found_key;
 	struct btrfs_inode_extref *extref;
-	const struct extent_buffer *leaf;
+	struct extent_buffer *leaf;
 	unsigned long ptr;
 
 	key.objectid = inode_objectid;
-	key.type = BTRFS_INODE_EXTREF_KEY;
+	btrfs_set_key_type(&key, BTRFS_INODE_EXTREF_KEY);
 	key.offset = start_off;
 
 	ret = btrfs_search_slot(NULL, root, &key, path, 0, 0);
@@ -1673,7 +1211,7 @@ int btrfs_find_one_extref(struct btrfs_root *root, u64 inode_objectid,
 		ret = -ENOENT;
 		if (found_key.objectid != inode_objectid)
 			break;
-		if (found_key.type != BTRFS_INODE_EXTREF_KEY)
+		if (btrfs_key_type(&found_key) != BTRFS_INODE_EXTREF_KEY)
 			break;
 
 		ret = 0;
@@ -1730,8 +1268,7 @@ char *btrfs_ref_to_path(struct btrfs_root *fs_root, struct btrfs_path *path,
 				btrfs_tree_read_unlock_blocking(eb);
 			free_extent_buffer(eb);
 		}
-		ret = btrfs_find_item(fs_root, path, parent, 0,
-				BTRFS_INODE_REF_KEY, &found_key);
+		ret = inode_ref_info(parent, 0, fs_root, path, &found_key);
 		if (ret > 0)
 			ret = -ENOENT;
 		if (ret)
@@ -1748,7 +1285,7 @@ char *btrfs_ref_to_path(struct btrfs_root *fs_root, struct btrfs_path *path,
 		/* make sure we can use eb after releasing the path */
 		if (eb != eb_in) {
 			if (!path->skip_locking)
-				btrfs_set_lock_blocking_read(eb);
+				btrfs_set_lock_blocking_rw(eb, BTRFS_READ_LOCK);
 			path->nodes[0] = NULL;
 			path->locks[0] = 0;
 		}
@@ -1786,7 +1323,7 @@ int extent_from_logical(struct btrfs_fs_info *fs_info, u64 logical,
 	u64 flags;
 	u64 size = 0;
 	u32 item_size;
-	const struct extent_buffer *eb;
+	struct extent_buffer *eb;
 	struct btrfs_extent_item *ei;
 	struct btrfs_key key;
 
@@ -1801,22 +1338,46 @@ int extent_from_logical(struct btrfs_fs_info *fs_info, u64 logical,
 	if (ret < 0)
 		return ret;
 
-	ret = btrfs_previous_extent_item(fs_info->extent_root, path, 0);
-	if (ret) {
-		if (ret > 0)
-			ret = -ENOENT;
-		return ret;
+	while (1) {
+		u32 nritems;
+		if (path->slots[0] == 0) {
+			btrfs_set_path_blocking(path);
+			ret = btrfs_prev_leaf(fs_info->extent_root, path);
+			if (ret != 0) {
+				if (ret > 0) {
+					pr_debug("logical %llu is not within "
+						 "any extent\n", logical);
+					ret = -ENOENT;
+				}
+				return ret;
+			}
+		} else {
+			path->slots[0]--;
+		}
+		nritems = btrfs_header_nritems(path->nodes[0]);
+		if (nritems == 0) {
+			pr_debug("logical %llu is not within any extent\n",
+				 logical);
+			return -ENOENT;
+		}
+		if (path->slots[0] == nritems)
+			path->slots[0]--;
+
+		btrfs_item_key_to_cpu(path->nodes[0], found_key,
+				      path->slots[0]);
+		if (found_key->type == BTRFS_EXTENT_ITEM_KEY ||
+		    found_key->type == BTRFS_METADATA_ITEM_KEY)
+			break;
 	}
-	btrfs_item_key_to_cpu(path->nodes[0], found_key, path->slots[0]);
+
 	if (found_key->type == BTRFS_METADATA_ITEM_KEY)
-		size = fs_info->nodesize;
+		size = fs_info->extent_root->leafsize;
 	else if (found_key->type == BTRFS_EXTENT_ITEM_KEY)
 		size = found_key->offset;
 
 	if (found_key->objectid > logical ||
 	    found_key->objectid + size <= logical) {
-		btrfs_debug(fs_info,
-			"logical %llu is not within any extent", logical);
+		pr_debug("logical %llu is not within any extent\n", logical);
 		return -ENOENT;
 	}
 
@@ -1827,8 +1388,8 @@ int extent_from_logical(struct btrfs_fs_info *fs_info, u64 logical,
 	ei = btrfs_item_ptr(eb, path->slots[0], struct btrfs_extent_item);
 	flags = btrfs_extent_flags(eb, ei);
 
-	btrfs_debug(fs_info,
-		"logical %llu is at position %llu within the extent (%llu EXTENT_ITEM %llu) flags %#llx size %u",
+	pr_debug("logical %llu is at position %llu within the extent (%llu "
+		 "EXTENT_ITEM %llu) flags %#llx size %u\n",
 		 logical, logical - found_key->objectid, found_key->objectid,
 		 found_key->offset, flags, item_size);
 
@@ -1839,7 +1400,7 @@ int extent_from_logical(struct btrfs_fs_info *fs_info, u64 logical,
 		else if (flags & BTRFS_EXTENT_FLAG_DATA)
 			*flags_ret = BTRFS_EXTENT_FLAG_DATA;
 		else
-			BUG();
+			BUG_ON(1);
 		return 0;
 	}
 
@@ -1850,17 +1411,15 @@ int extent_from_logical(struct btrfs_fs_info *fs_info, u64 logical,
  * helper function to iterate extent inline refs. ptr must point to a 0 value
  * for the first call and may be modified. it is used to track state.
  * if more refs exist, 0 is returned and the next call to
- * get_extent_inline_ref must pass the modified ptr parameter to get the
+ * __get_extent_inline_ref must pass the modified ptr parameter to get the
  * next ref. after the last ref was processed, 1 is returned.
  * returns <0 on error
  */
-static int get_extent_inline_ref(unsigned long *ptr,
-				 const struct extent_buffer *eb,
-				 const struct btrfs_key *key,
-				 const struct btrfs_extent_item *ei,
-				 u32 item_size,
-				 struct btrfs_extent_inline_ref **out_eiref,
-				 int *out_type)
+static int __get_extent_inline_ref(unsigned long *ptr, struct extent_buffer *eb,
+				   struct btrfs_key *key,
+				   struct btrfs_extent_item *ei, u32 item_size,
+				   struct btrfs_extent_inline_ref **out_eiref,
+				   int *out_type)
 {
 	unsigned long end;
 	u64 flags;
@@ -1890,10 +1449,7 @@ static int get_extent_inline_ref(unsigned long *ptr,
 
 	end = (unsigned long)ei + item_size;
 	*out_eiref = (struct btrfs_extent_inline_ref *)(*ptr);
-	*out_type = btrfs_get_extent_inline_ref_type(eb, *out_eiref,
-						     BTRFS_REF_TYPE_ANY);
-	if (*out_type == BTRFS_REF_TYPE_INVALID)
-		return -EUCLEAN;
+	*out_type = btrfs_extent_inline_ref_type(eb, *out_eiref);
 
 	*ptr += btrfs_extent_inline_ref_size(*out_type);
 	WARN_ON(*ptr > end);
@@ -1906,7 +1462,7 @@ static int get_extent_inline_ref(unsigned long *ptr,
 /*
  * reads the tree block backref for an extent. tree level and root are returned
  * through out_level and out_root. ptr must point to a 0 value for the first
- * call and may be modified (see get_extent_inline_ref comment).
+ * call and may be modified (see __get_extent_inline_ref comment).
  * returns 0 if data was provided, 1 if there was no more data to provide or
  * <0 on error.
  */
@@ -1916,13 +1472,14 @@ int tree_backref_for_extent(unsigned long *ptr, struct extent_buffer *eb,
 {
 	int ret;
 	int type;
+	struct btrfs_tree_block_info *info;
 	struct btrfs_extent_inline_ref *eiref;
 
 	if (*ptr == (unsigned long)-1)
 		return 1;
 
 	while (1) {
-		ret = get_extent_inline_ref(ptr, eb, key, ei, item_size,
+		ret = __get_extent_inline_ref(ptr, eb, key, ei, item_size,
 					      &eiref, &type);
 		if (ret < 0)
 			return ret;
@@ -1936,17 +1493,9 @@ int tree_backref_for_extent(unsigned long *ptr, struct extent_buffer *eb,
 	}
 
 	/* we can treat both ref types equally here */
+	info = (struct btrfs_tree_block_info *)(ei + 1);
 	*out_root = btrfs_extent_inline_ref_offset(eb, eiref);
-
-	if (key->type == BTRFS_EXTENT_ITEM_KEY) {
-		struct btrfs_tree_block_info *info;
-
-		info = (struct btrfs_tree_block_info *)(ei + 1);
-		*out_level = btrfs_tree_block_level(eb, info);
-	} else {
-		ASSERT(key->type == BTRFS_METADATA_ITEM_KEY);
-		*out_level = (u8)key->offset;
-	}
+	*out_level = btrfs_tree_block_level(eb, info);
 
 	if (ret == 1)
 		*ptr = (unsigned long)-1;
@@ -1954,24 +1503,21 @@ int tree_backref_for_extent(unsigned long *ptr, struct extent_buffer *eb,
 	return 0;
 }
 
-static int iterate_leaf_refs(struct btrfs_fs_info *fs_info,
-			     struct extent_inode_elem *inode_list,
-			     u64 root, u64 extent_item_objectid,
-			     iterate_extent_inodes_t *iterate, void *ctx)
+static int iterate_leaf_refs(struct extent_inode_elem *inode_list,
+				u64 root, u64 extent_item_objectid,
+				iterate_extent_inodes_t *iterate, void *ctx)
 {
 	struct extent_inode_elem *eie;
 	int ret = 0;
 
 	for (eie = inode_list; eie; eie = eie->next) {
-		btrfs_debug(fs_info,
-			    "ref for %llu resolved, key (%llu EXTEND_DATA %llu), root %llu",
-			    extent_item_objectid, eie->inum,
-			    eie->offset, root);
+		pr_debug("ref for %llu resolved, key (%llu EXTEND_DATA %llu), "
+			 "root %llu\n", extent_item_objectid,
+			 eie->inum, eie->offset, root);
 		ret = iterate(eie->inum, eie->offset, root, ctx);
 		if (ret) {
-			btrfs_debug(fs_info,
-				    "stopping iteration for %llu due to ret=%d",
-				    extent_item_objectid, ret);
+			pr_debug("stopping iteration for %llu due to ret=%d\n",
+				 extent_item_objectid, ret);
 			break;
 		}
 	}
@@ -1987,8 +1533,7 @@ static int iterate_leaf_refs(struct btrfs_fs_info *fs_info,
 int iterate_extent_inodes(struct btrfs_fs_info *fs_info,
 				u64 extent_item_objectid, u64 extent_item_pos,
 				int search_commit_root,
-				iterate_extent_inodes_t *iterate, void *ctx,
-				bool ignore_offset)
+				iterate_extent_inodes_t *iterate, void *ctx)
 {
 	int ret;
 	struct btrfs_trans_handle *trans = NULL;
@@ -1996,49 +1541,38 @@ int iterate_extent_inodes(struct btrfs_fs_info *fs_info,
 	struct ulist *roots = NULL;
 	struct ulist_node *ref_node = NULL;
 	struct ulist_node *root_node = NULL;
-	struct seq_list tree_mod_seq_elem = SEQ_LIST_INIT(tree_mod_seq_elem);
+	struct seq_list tree_mod_seq_elem = {};
 	struct ulist_iterator ref_uiter;
 	struct ulist_iterator root_uiter;
 
-	btrfs_debug(fs_info, "resolving all inodes for extent %llu",
+	pr_debug("resolving all inodes for extent %llu\n",
 			extent_item_objectid);
 
 	if (!search_commit_root) {
-		trans = btrfs_attach_transaction(fs_info->extent_root);
-		if (IS_ERR(trans)) {
-			if (PTR_ERR(trans) != -ENOENT &&
-			    PTR_ERR(trans) != -EROFS)
-				return PTR_ERR(trans);
-			trans = NULL;
-		}
-	}
-
-	if (trans)
+		trans = btrfs_join_transaction(fs_info->extent_root);
+		if (IS_ERR(trans))
+			return PTR_ERR(trans);
 		btrfs_get_tree_mod_seq(fs_info, &tree_mod_seq_elem);
-	else
-		down_read(&fs_info->commit_root_sem);
+	}
 
 	ret = btrfs_find_all_leafs(trans, fs_info, extent_item_objectid,
 				   tree_mod_seq_elem.seq, &refs,
-				   &extent_item_pos, ignore_offset);
+				   &extent_item_pos);
 	if (ret)
 		goto out;
 
 	ULIST_ITER_INIT(&ref_uiter);
 	while (!ret && (ref_node = ulist_next(refs, &ref_uiter))) {
-		ret = btrfs_find_all_roots_safe(trans, fs_info, ref_node->val,
-						tree_mod_seq_elem.seq, &roots,
-						ignore_offset);
+		ret = btrfs_find_all_roots(trans, fs_info, ref_node->val,
+					   tree_mod_seq_elem.seq, &roots);
 		if (ret)
 			break;
 		ULIST_ITER_INIT(&root_uiter);
 		while (!ret && (root_node = ulist_next(roots, &root_uiter))) {
-			btrfs_debug(fs_info,
-				    "root %llu references leaf %llu, data list %#llx",
-				    root_node->val, ref_node->val,
-				    ref_node->aux);
-			ret = iterate_leaf_refs(fs_info,
-						(struct extent_inode_elem *)
+			pr_debug("root %llu references leaf %llu, data list "
+				 "%#llx\n", root_node->val, ref_node->val,
+				 ref_node->aux);
+			ret = iterate_leaf_refs((struct extent_inode_elem *)
 						(uintptr_t)ref_node->aux,
 						root_node->val,
 						extent_item_objectid,
@@ -2049,11 +1583,9 @@ int iterate_extent_inodes(struct btrfs_fs_info *fs_info,
 
 	free_leaf_list(refs);
 out:
-	if (trans) {
+	if (!search_commit_root) {
 		btrfs_put_tree_mod_seq(fs_info, &tree_mod_seq_elem);
-		btrfs_end_transaction(trans);
-	} else {
-		up_read(&fs_info->commit_root_sem);
+		btrfs_end_transaction(trans, fs_info->extent_root);
 	}
 
 	return ret;
@@ -2061,8 +1593,7 @@ out:
 
 int iterate_inodes_from_logical(u64 logical, struct btrfs_fs_info *fs_info,
 				struct btrfs_path *path,
-				iterate_extent_inodes_t *iterate, void *ctx,
-				bool ignore_offset)
+				iterate_extent_inodes_t *iterate, void *ctx)
 {
 	int ret;
 	u64 extent_item_pos;
@@ -2080,7 +1611,7 @@ int iterate_inodes_from_logical(u64 logical, struct btrfs_fs_info *fs_info,
 	extent_item_pos = logical - found_key.objectid;
 	ret = iterate_extent_inodes(fs_info, found_key.objectid,
 					extent_item_pos, search_commit_root,
-					iterate, ctx, ignore_offset);
+					iterate, ctx);
 
 	return ret;
 }
@@ -2105,10 +1636,8 @@ static int iterate_inode_refs(u64 inum, struct btrfs_root *fs_root,
 	struct btrfs_key found_key;
 
 	while (!ret) {
-		ret = btrfs_find_item(fs_root, path, inum,
-				parent ? parent + 1 : 0, BTRFS_INODE_REF_KEY,
-				&found_key);
-
+		ret = inode_ref_info(inum, parent ? parent+1 : 0, fs_root, path,
+				     &found_key);
 		if (ret < 0)
 			break;
 		if (ret) {
@@ -2124,6 +1653,9 @@ static int iterate_inode_refs(u64 inum, struct btrfs_root *fs_root,
 			ret = -ENOMEM;
 			break;
 		}
+		extent_buffer_get(eb);
+		btrfs_tree_read_lock(eb);
+		btrfs_set_lock_blocking_rw(eb, BTRFS_READ_LOCK);
 		btrfs_release_path(path);
 
 		item = btrfs_item_nr(slot);
@@ -2132,10 +1664,9 @@ static int iterate_inode_refs(u64 inum, struct btrfs_root *fs_root,
 		for (cur = 0; cur < btrfs_item_size(eb, item); cur += len) {
 			name_len = btrfs_inode_ref_name_len(eb, iref);
 			/* path must be released before calling iterate()! */
-			btrfs_debug(fs_root->fs_info,
-				"following ref at offset %u for inode %llu in tree %llu",
-				cur, found_key.objectid,
-				fs_root->root_key.objectid);
+			pr_debug("following ref at offset %u for inode %llu in "
+				 "tree %llu\n", cur, found_key.objectid,
+				 fs_root->objectid);
 			ret = iterate(parent, name_len,
 				      (unsigned long)(iref + 1), eb, ctx);
 			if (ret)
@@ -2143,6 +1674,7 @@ static int iterate_inode_refs(u64 inum, struct btrfs_root *fs_root,
 			len = sizeof(*iref) + name_len;
 			iref = (struct btrfs_inode_ref *)((char *)iref + len);
 		}
+		btrfs_tree_read_unlock_blocking(eb);
 		free_extent_buffer(eb);
 	}
 
@@ -2183,6 +1715,10 @@ static int iterate_inode_extrefs(u64 inum, struct btrfs_root *fs_root,
 			ret = -ENOMEM;
 			break;
 		}
+		extent_buffer_get(eb);
+
+		btrfs_tree_read_lock(eb);
+		btrfs_set_lock_blocking_rw(eb, BTRFS_READ_LOCK);
 		btrfs_release_path(path);
 
 		item_size = btrfs_item_size_nr(eb, slot);
@@ -2203,6 +1739,7 @@ static int iterate_inode_extrefs(u64 inum, struct btrfs_root *fs_root,
 			cur_offset += btrfs_inode_extref_name_len(eb, extref);
 			cur_offset += sizeof(*extref);
 		}
+		btrfs_tree_read_unlock_blocking(eb);
 		free_extent_buffer(eb);
 
 		offset++;
@@ -2275,7 +1812,7 @@ static int inode_to_path(u64 inum, u32 name_len, unsigned long name_off,
  * from ipath->fspath->val[i].
  * when it returns, there are ipath->fspath->elem_cnt number of paths available
  * in ipath->fspath->val[]. when the allocated space wasn't sufficient, the
- * number of missed paths is recorded in ipath->fspath->elem_missed, otherwise,
+ * number of missed paths in recored in ipath->fspath->elem_missed, otherwise,
  * it's zero. ipath->fspath->bytes_missing holds the number of bytes that would
  * have been needed to return all paths.
  */
@@ -2291,7 +1828,7 @@ struct btrfs_data_container *init_data_container(u32 total_bytes)
 	size_t alloc_bytes;
 
 	alloc_bytes = max_t(size_t, total_bytes, sizeof(*data));
-	data = kvmalloc(alloc_bytes, GFP_KERNEL);
+	data = vmalloc(alloc_bytes);
 	if (!data)
 		return ERR_PTR(-ENOMEM);
 
@@ -2323,11 +1860,11 @@ struct inode_fs_paths *init_ipath(s32 total_bytes, struct btrfs_root *fs_root,
 
 	fspath = init_data_container(total_bytes);
 	if (IS_ERR(fspath))
-		return ERR_CAST(fspath);
+		return (void *)fspath;
 
-	ifp = kmalloc(sizeof(*ifp), GFP_KERNEL);
+	ifp = kmalloc(sizeof(*ifp), GFP_NOFS);
 	if (!ifp) {
-		kvfree(fspath);
+		kfree(fspath);
 		return ERR_PTR(-ENOMEM);
 	}
 
@@ -2342,6 +1879,6 @@ void free_ipath(struct inode_fs_paths *ipath)
 {
 	if (!ipath)
 		return;
-	kvfree(ipath->fspath);
+	vfree(ipath->fspath);
 	kfree(ipath);
 }

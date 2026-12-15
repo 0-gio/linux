@@ -1,15 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2013 Politecnico di Torino, Italy
  *                    TORSEC group -- http://security.polito.it
  *
  * Author: Roberto Sassu <roberto.sassu@polito.it>
  *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License as
+ * published by the Free Software Foundation, version 2 of the
+ * License.
+ *
  * File: ima_template_lib.c
  *      Library of supported template fields.
  */
-
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+#include <crypto/hash_info.h>
 
 #include "ima_template_lib.h"
 
@@ -24,6 +27,7 @@ static bool ima_template_hash_algo_allowed(u8 algo)
 enum data_formats {
 	DATA_FMT_DIGEST = 0,
 	DATA_FMT_DIGEST_WITH_ALGO,
+	DATA_FMT_EVENT_NAME,
 	DATA_FMT_STRING,
 	DATA_FMT_HEX
 };
@@ -33,10 +37,18 @@ static int ima_write_template_field_data(const void *data, const u32 datalen,
 					 struct ima_field_data *field_data)
 {
 	u8 *buf, *buf_ptr;
-	u32 buflen = datalen;
+	u32 buflen;
 
-	if (datafmt == DATA_FMT_STRING)
+	switch (datafmt) {
+	case DATA_FMT_EVENT_NAME:
+		buflen = IMA_EVENT_NAME_LEN_MAX + 1;
+		break;
+	case DATA_FMT_STRING:
 		buflen = datalen + 1;
+		break;
+	default:
+		buflen = datalen;
+	}
 
 	buf = kzalloc(buflen, GFP_KERNEL);
 	if (!buf)
@@ -51,7 +63,7 @@ static int ima_write_template_field_data(const void *data, const u32 datalen,
 	 * split into multiple template fields (the space is the delimitator
 	 * character for measurements lists in ASCII format).
 	 */
-	if (datafmt == DATA_FMT_STRING) {
+	if (datafmt == DATA_FMT_EVENT_NAME || datafmt == DATA_FMT_STRING) {
 		for (buf_ptr = buf; buf_ptr - buf < datalen; buf_ptr++)
 			if (*buf_ptr == ' ')
 				*buf_ptr = '_';
@@ -79,7 +91,6 @@ static void ima_show_template_data_ascii(struct seq_file *m,
 		/* skip ':' and '\0' */
 		buf_ptr += 2;
 		buflen -= buf_ptr - field_data->data;
-		/* fall through */
 	case DATA_FMT_DIGEST:
 	case DATA_FMT_HEX:
 		if (!buflen)
@@ -102,11 +113,8 @@ static void ima_show_template_data_binary(struct seq_file *m,
 	u32 len = (show == IMA_SHOW_BINARY_OLD_STRING_FMT) ?
 	    strlen(field_data->data) : field_data->len;
 
-	if (show != IMA_SHOW_BINARY_NO_FIELD_LEN) {
-		u32 field_len = !ima_canonical_fmt ? len : cpu_to_le32(len);
-
-		ima_putc(m, &field_len, sizeof(field_len));
-	}
+	if (show != IMA_SHOW_BINARY_NO_FIELD_LEN)
+		ima_putc(m, &len, sizeof(len));
 
 	if (!len)
 		return;
@@ -158,75 +166,7 @@ void ima_show_template_sig(struct seq_file *m, enum ima_show_type show,
 	ima_show_template_field_data(m, show, DATA_FMT_HEX, field_data);
 }
 
-void ima_show_template_buf(struct seq_file *m, enum ima_show_type show,
-			   struct ima_field_data *field_data)
-{
-	ima_show_template_field_data(m, show, DATA_FMT_HEX, field_data);
-}
-
-/**
- * ima_parse_buf() - Parses lengths and data from an input buffer
- * @bufstartp:       Buffer start address.
- * @bufendp:         Buffer end address.
- * @bufcurp:         Pointer to remaining (non-parsed) data.
- * @maxfields:       Length of fields array.
- * @fields:          Array containing lengths and pointers of parsed data.
- * @curfields:       Number of array items containing parsed data.
- * @len_mask:        Bitmap (if bit is set, data length should not be parsed).
- * @enforce_mask:    Check if curfields == maxfields and/or bufcurp == bufendp.
- * @bufname:         String identifier of the input buffer.
- *
- * Return: 0 on success, -EINVAL on error.
- */
-int ima_parse_buf(void *bufstartp, void *bufendp, void **bufcurp,
-		  int maxfields, struct ima_field_data *fields, int *curfields,
-		  unsigned long *len_mask, int enforce_mask, char *bufname)
-{
-	void *bufp = bufstartp;
-	int i;
-
-	for (i = 0; i < maxfields; i++) {
-		if (len_mask == NULL || !test_bit(i, len_mask)) {
-			if (bufp > (bufendp - sizeof(u32)))
-				break;
-
-			fields[i].len = *(u32 *)bufp;
-			if (ima_canonical_fmt)
-				fields[i].len = le32_to_cpu(fields[i].len);
-
-			bufp += sizeof(u32);
-		}
-
-		if (bufp > (bufendp - fields[i].len))
-			break;
-
-		fields[i].data = bufp;
-		bufp += fields[i].len;
-	}
-
-	if ((enforce_mask & ENFORCE_FIELDS) && i != maxfields) {
-		pr_err("%s: nr of fields mismatch: expected: %d, current: %d\n",
-		       bufname, maxfields, i);
-		return -EINVAL;
-	}
-
-	if ((enforce_mask & ENFORCE_BUFEND) && bufp != bufendp) {
-		pr_err("%s: buf end mismatch: expected: %p, current: %p\n",
-		       bufname, bufendp, bufp);
-		return -EINVAL;
-	}
-
-	if (curfields)
-		*curfields = i;
-
-	if (bufcurp)
-		*bufcurp = bufp;
-
-	return 0;
-}
-
-static int ima_eventdigest_init_common(const u8 *digest, u32 digestsize,
-				       u8 hash_algo,
+static int ima_eventdigest_init_common(u8 *digest, u32 digestsize, u8 hash_algo,
 				       struct ima_field_data *field_data)
 {
 	/*
@@ -265,7 +205,9 @@ static int ima_eventdigest_init_common(const u8 *digest, u32 digestsize,
 /*
  * This function writes the digest of an event (with size limit).
  */
-int ima_eventdigest_init(struct ima_event_data *event_data,
+int ima_eventdigest_init(struct integrity_iint_cache *iint, struct file *file,
+			 const unsigned char *filename,
+			 struct evm_ima_xattr_data *xattr_value, int xattr_len,
 			 struct ima_field_data *field_data)
 {
 	struct {
@@ -279,43 +221,25 @@ int ima_eventdigest_init(struct ima_event_data *event_data,
 
 	memset(&hash, 0, sizeof(hash));
 
-	if (event_data->violation)	/* recording a violation. */
+	if (!iint)		/* recording a violation. */
 		goto out;
 
-	if (ima_template_hash_algo_allowed(event_data->iint->ima_hash->algo)) {
-		cur_digest = event_data->iint->ima_hash->digest;
-		cur_digestsize = event_data->iint->ima_hash->length;
-		goto out;
-	}
-
-	if ((const char *)event_data->filename == boot_aggregate_name) {
-		if (ima_tpm_chip) {
-			hash.hdr.algo = HASH_ALGO_SHA1;
-			result = ima_calc_boot_aggregate(&hash.hdr);
-
-			/* algo can change depending on available PCR banks */
-			if (!result && hash.hdr.algo != HASH_ALGO_SHA1)
-				result = -EINVAL;
-
-			if (result < 0)
-				memset(&hash, 0, sizeof(hash));
-		}
-
-		cur_digest = hash.hdr.digest;
-		cur_digestsize = hash_digest_size[HASH_ALGO_SHA1];
+	if (ima_template_hash_algo_allowed(iint->ima_hash->algo)) {
+		cur_digest = iint->ima_hash->digest;
+		cur_digestsize = iint->ima_hash->length;
 		goto out;
 	}
 
-	if (!event_data->file)	/* missing info to re-calculate the digest */
+	if (!file)		/* missing info to re-calculate the digest */
 		return -EINVAL;
 
-	inode = file_inode(event_data->file);
+	inode = file_inode(file);
 	hash.hdr.algo = ima_template_hash_algo_allowed(ima_hash_algo) ?
 	    ima_hash_algo : HASH_ALGO_SHA1;
-	result = ima_calc_file_hash(event_data->file, &hash.hdr);
+	result = ima_calc_file_hash(file, &hash.hdr);
 	if (result) {
 		integrity_audit_msg(AUDIT_INTEGRITY_DATA, inode,
-				    event_data->filename, "collect_data",
+				    filename, "collect_data",
 				    "failed", result, 0);
 		return result;
 	}
@@ -329,78 +253,50 @@ out:
 /*
  * This function writes the digest of an event (without size limit).
  */
-int ima_eventdigest_ng_init(struct ima_event_data *event_data,
-			    struct ima_field_data *field_data)
+int ima_eventdigest_ng_init(struct integrity_iint_cache *iint,
+			    struct file *file, const unsigned char *filename,
+			    struct evm_ima_xattr_data *xattr_value,
+			    int xattr_len, struct ima_field_data *field_data)
 {
 	u8 *cur_digest = NULL, hash_algo = HASH_ALGO_SHA1;
 	u32 cur_digestsize = 0;
 
-	if (event_data->violation)	/* recording a violation. */
+	/* If iint is NULL, we are recording a violation. */
+	if (!iint)
 		goto out;
 
-	cur_digest = event_data->iint->ima_hash->digest;
-	cur_digestsize = event_data->iint->ima_hash->length;
+	cur_digest = iint->ima_hash->digest;
+	cur_digestsize = iint->ima_hash->length;
 
-	hash_algo = event_data->iint->ima_hash->algo;
+	hash_algo = iint->ima_hash->algo;
 out:
 	return ima_eventdigest_init_common(cur_digest, cur_digestsize,
 					   hash_algo, field_data);
 }
 
-/*
- * This function writes the digest of the file which is expected to match the
- * digest contained in the file's appended signature.
- */
-int ima_eventdigest_modsig_init(struct ima_event_data *event_data,
-				struct ima_field_data *field_data)
-{
-	enum hash_algo hash_algo;
-	const u8 *cur_digest;
-	u32 cur_digestsize;
-
-	if (!event_data->modsig)
-		return 0;
-
-	if (event_data->violation) {
-		/* Recording a violation. */
-		hash_algo = HASH_ALGO_SHA1;
-		cur_digest = NULL;
-		cur_digestsize = 0;
-	} else {
-		int rc;
-
-		rc = ima_get_modsig_digest(event_data->modsig, &hash_algo,
-					   &cur_digest, &cur_digestsize);
-		if (rc)
-			return rc;
-		else if (hash_algo == HASH_ALGO__LAST || cur_digestsize == 0)
-			/* There was some error collecting the digest. */
-			return -EINVAL;
-	}
-
-	return ima_eventdigest_init_common(cur_digest, cur_digestsize,
-					   hash_algo, field_data);
-}
-
-static int ima_eventname_init_common(struct ima_event_data *event_data,
+static int ima_eventname_init_common(struct integrity_iint_cache *iint,
+				     struct file *file,
+				     const unsigned char *filename,
 				     struct ima_field_data *field_data,
 				     bool size_limit)
 {
 	const char *cur_filename = NULL;
 	u32 cur_filename_len = 0;
+	enum data_formats fmt = size_limit ?
+	    DATA_FMT_EVENT_NAME : DATA_FMT_STRING;
 
-	BUG_ON(event_data->filename == NULL && event_data->file == NULL);
+	BUG_ON(filename == NULL && file == NULL);
 
-	if (event_data->filename) {
-		cur_filename = event_data->filename;
-		cur_filename_len = strlen(event_data->filename);
+	if (filename) {
+		cur_filename = filename;
+		cur_filename_len = strlen(filename);
 
 		if (!size_limit || cur_filename_len <= IMA_EVENT_NAME_LEN_MAX)
 			goto out;
 	}
 
-	if (event_data->file) {
-		cur_filename = event_data->file->f_path.dentry->d_name.name;
+	if (file) {
+		cur_filename = file->f_dentry->d_name.name;
 		cur_filename_len = strlen(cur_filename);
 	} else
 		/*
@@ -410,79 +306,49 @@ static int ima_eventname_init_common(struct ima_event_data *event_data,
 		cur_filename_len = IMA_EVENT_NAME_LEN_MAX;
 out:
 	return ima_write_template_field_data(cur_filename, cur_filename_len,
-					     DATA_FMT_STRING, field_data);
+					     fmt, field_data);
 }
 
 /*
  * This function writes the name of an event (with size limit).
  */
-int ima_eventname_init(struct ima_event_data *event_data,
+int ima_eventname_init(struct integrity_iint_cache *iint, struct file *file,
+		       const unsigned char *filename,
+		       struct evm_ima_xattr_data *xattr_value, int xattr_len,
 		       struct ima_field_data *field_data)
 {
-	return ima_eventname_init_common(event_data, field_data, true);
+	return ima_eventname_init_common(iint, file, filename,
+					 field_data, true);
 }
 
 /*
  * This function writes the name of an event (without size limit).
  */
-int ima_eventname_ng_init(struct ima_event_data *event_data,
+int ima_eventname_ng_init(struct integrity_iint_cache *iint, struct file *file,
+			  const unsigned char *filename,
+			  struct evm_ima_xattr_data *xattr_value, int xattr_len,
 			  struct ima_field_data *field_data)
 {
-	return ima_eventname_init_common(event_data, field_data, false);
+	return ima_eventname_init_common(iint, file, filename,
+					 field_data, false);
 }
 
 /*
  *  ima_eventsig_init - include the file signature as part of the template data
  */
-int ima_eventsig_init(struct ima_event_data *event_data,
+int ima_eventsig_init(struct integrity_iint_cache *iint, struct file *file,
+		      const unsigned char *filename,
+		      struct evm_ima_xattr_data *xattr_value, int xattr_len,
 		      struct ima_field_data *field_data)
 {
-	struct evm_ima_xattr_data *xattr_value = event_data->xattr_value;
+	enum data_formats fmt = DATA_FMT_HEX;
+	int rc = 0;
 
 	if ((!xattr_value) || (xattr_value->type != EVM_IMA_XATTR_DIGSIG))
-		return 0;
+		goto out;
 
-	return ima_write_template_field_data(xattr_value, event_data->xattr_len,
-					     DATA_FMT_HEX, field_data);
-}
-
-/*
- *  ima_eventbuf_init - include the buffer(kexec-cmldine) as part of the
- *  template data.
- */
-int ima_eventbuf_init(struct ima_event_data *event_data,
-		      struct ima_field_data *field_data)
-{
-	if ((!event_data->buf) || (event_data->buf_len == 0))
-		return 0;
-
-	return ima_write_template_field_data(event_data->buf,
-					     event_data->buf_len, DATA_FMT_HEX,
-					     field_data);
-}
-
-/*
- *  ima_eventmodsig_init - include the appended file signature as part of the
- *  template data
- */
-int ima_eventmodsig_init(struct ima_event_data *event_data,
-			 struct ima_field_data *field_data)
-{
-	const void *data;
-	u32 data_len;
-	int rc;
-
-	if (!event_data->modsig)
-		return 0;
-
-	/*
-	 * modsig is a runtime structure containing pointers. Get its raw data
-	 * instead.
-	 */
-	rc = ima_get_raw_modsig(event_data->modsig, &data, &data_len);
-	if (rc)
-		return rc;
-
-	return ima_write_template_field_data(data, data_len, DATA_FMT_HEX,
-					     field_data);
+	rc = ima_write_template_field_data(xattr_value, xattr_len, fmt,
+					   field_data);
+out:
+	return rc;
 }

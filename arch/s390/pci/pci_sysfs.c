@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright IBM Corp. 2012
  *
@@ -6,167 +5,105 @@
  *   Jan Glauber <jang@linux.vnet.ibm.com>
  */
 
-#define KMSG_COMPONENT "zpci"
-#define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
+#define COMPONENT "zPCI"
+#define pr_fmt(fmt) COMPONENT ": " fmt
 
 #include <linux/kernel.h>
 #include <linux/stat.h>
 #include <linux/pci.h>
 
-#include "../../../drivers/pci/pci.h"
-
-#include <asm/sclp.h>
-
-#define zpci_attr(name, fmt, member)					\
-static ssize_t name##_show(struct device *dev,				\
-			   struct device_attribute *attr, char *buf)	\
-{									\
-	struct zpci_dev *zdev = to_zpci(to_pci_dev(dev));		\
-									\
-	return sprintf(buf, fmt, zdev->member);				\
-}									\
-static DEVICE_ATTR_RO(name)
-
-zpci_attr(function_id, "0x%08x\n", fid);
-zpci_attr(function_handle, "0x%08x\n", fh);
-zpci_attr(pchid, "0x%04x\n", pchid);
-zpci_attr(pfgid, "0x%02x\n", pfgid);
-zpci_attr(vfn, "0x%04x\n", vfn);
-zpci_attr(pft, "0x%02x\n", pft);
-zpci_attr(uid, "0x%x\n", uid);
-zpci_attr(segment0, "0x%02x\n", pfip[0]);
-zpci_attr(segment1, "0x%02x\n", pfip[1]);
-zpci_attr(segment2, "0x%02x\n", pfip[2]);
-zpci_attr(segment3, "0x%02x\n", pfip[3]);
-
-static ssize_t mio_enabled_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
+static ssize_t show_fid(struct device *dev, struct device_attribute *attr,
+			char *buf)
 {
-	struct zpci_dev *zdev = to_zpci(to_pci_dev(dev));
+	struct zpci_dev *zdev = get_zdev(to_pci_dev(dev));
 
-	return sprintf(buf, zpci_use_mio(zdev) ? "1\n" : "0\n");
+	return sprintf(buf, "0x%08x\n", zdev->fid);
 }
-static DEVICE_ATTR_RO(mio_enabled);
+static DEVICE_ATTR(function_id, S_IRUGO, show_fid, NULL);
 
-static ssize_t recover_store(struct device *dev, struct device_attribute *attr,
-			     const char *buf, size_t count)
+static ssize_t show_fh(struct device *dev, struct device_attribute *attr,
+		       char *buf)
 {
-	struct kernfs_node *kn;
-	struct pci_dev *pdev = to_pci_dev(dev);
-	struct zpci_dev *zdev = to_zpci(pdev);
-	int ret = 0;
+	struct zpci_dev *zdev = get_zdev(to_pci_dev(dev));
 
-	/* Can't use device_remove_self() here as that would lead us to lock
-	 * the pci_rescan_remove_lock while holding the device' kernfs lock.
-	 * This would create a possible deadlock with disable_slot() which is
-	 * not directly protected by the device' kernfs lock but takes it
-	 * during the device removal which happens under
-	 * pci_rescan_remove_lock.
-	 *
-	 * This is analogous to sdev_store_delete() in
-	 * drivers/scsi/scsi_sysfs.c
-	 */
-	kn = sysfs_break_active_protection(&dev->kobj, &attr->attr);
-	WARN_ON_ONCE(!kn);
-	/* device_remove_file() serializes concurrent calls ignoring all but
-	 * the first
-	 */
-	device_remove_file(dev, attr);
-
-	/* A concurrent call to recover_store() may slip between
-	 * sysfs_break_active_protection() and the sysfs file removal.
-	 * Once it unblocks from pci_lock_rescan_remove() the original pdev
-	 * will already be removed.
-	 */
-	pci_lock_rescan_remove();
-	if (pci_dev_is_added(pdev)) {
-		pci_stop_and_remove_bus_device(pdev);
-		ret = zpci_disable_device(zdev);
-		if (ret)
-			goto out;
-
-		ret = zpci_enable_device(zdev);
-		if (ret)
-			goto out;
-		pci_rescan_bus(zdev->bus);
-	}
-out:
-	pci_unlock_rescan_remove();
-	if (kn)
-		sysfs_unbreak_active_protection(kn);
-	return ret ? ret : count;
+	return sprintf(buf, "0x%08x\n", zdev->fh);
 }
-static DEVICE_ATTR_WO(recover);
+static DEVICE_ATTR(function_handle, S_IRUGO, show_fh, NULL);
 
-static ssize_t util_string_read(struct file *filp, struct kobject *kobj,
-				struct bin_attribute *attr, char *buf,
-				loff_t off, size_t count)
+static ssize_t show_pchid(struct device *dev, struct device_attribute *attr,
+			  char *buf)
 {
-	struct device *dev = kobj_to_dev(kobj);
-	struct pci_dev *pdev = to_pci_dev(dev);
-	struct zpci_dev *zdev = to_zpci(pdev);
+	struct zpci_dev *zdev = get_zdev(to_pci_dev(dev));
 
-	return memory_read_from_buffer(buf, count, &off, zdev->util_str,
-				       sizeof(zdev->util_str));
+	return sprintf(buf, "0x%04x\n", zdev->pchid);
 }
-static BIN_ATTR_RO(util_string, CLP_UTIL_STR_LEN);
+static DEVICE_ATTR(pchid, S_IRUGO, show_pchid, NULL);
 
-static ssize_t report_error_write(struct file *filp, struct kobject *kobj,
-				  struct bin_attribute *attr, char *buf,
-				  loff_t off, size_t count)
+static ssize_t show_pfgid(struct device *dev, struct device_attribute *attr,
+			  char *buf)
 {
-	struct zpci_report_error_header *report = (void *) buf;
-	struct device *dev = kobj_to_dev(kobj);
+	struct zpci_dev *zdev = get_zdev(to_pci_dev(dev));
+
+	return sprintf(buf, "0x%02x\n", zdev->pfgid);
+}
+static DEVICE_ATTR(pfgid, S_IRUGO, show_pfgid, NULL);
+
+static void recover_callback(struct device *dev)
+{
 	struct pci_dev *pdev = to_pci_dev(dev);
-	struct zpci_dev *zdev = to_zpci(pdev);
+	struct zpci_dev *zdev = get_zdev(pdev);
 	int ret;
 
-	if (off || (count < sizeof(*report)))
-		return -EINVAL;
+	pci_stop_and_remove_bus_device(pdev);
+	ret = zpci_disable_device(zdev);
+	if (ret)
+		return;
 
-	ret = sclp_pci_report(report, zdev->fh, zdev->fid);
+	ret = zpci_enable_device(zdev);
+	if (ret)
+		return;
 
-	return ret ? ret : count;
+	pci_rescan_bus(zdev->bus);
 }
-static BIN_ATTR(report_error, S_IWUSR, NULL, report_error_write, PAGE_SIZE);
 
-static struct bin_attribute *zpci_bin_attrs[] = {
-	&bin_attr_util_string,
-	&bin_attr_report_error,
+static ssize_t store_recover(struct device *dev, struct device_attribute *attr,
+			     const char *buf, size_t count)
+{
+	int rc = device_schedule_callback(dev, recover_callback);
+	return rc ? rc : count;
+}
+static DEVICE_ATTR(recover, S_IWUSR, NULL, store_recover);
+
+static struct device_attribute *zpci_dev_attrs[] = {
+	&dev_attr_function_id,
+	&dev_attr_function_handle,
+	&dev_attr_pchid,
+	&dev_attr_pfgid,
+	&dev_attr_recover,
 	NULL,
 };
 
-static struct attribute *zpci_dev_attrs[] = {
-	&dev_attr_function_id.attr,
-	&dev_attr_function_handle.attr,
-	&dev_attr_pchid.attr,
-	&dev_attr_pfgid.attr,
-	&dev_attr_pft.attr,
-	&dev_attr_vfn.attr,
-	&dev_attr_uid.attr,
-	&dev_attr_recover.attr,
-	&dev_attr_mio_enabled.attr,
-	NULL,
-};
-static struct attribute_group zpci_attr_group = {
-	.attrs = zpci_dev_attrs,
-	.bin_attrs = zpci_bin_attrs,
-};
+int zpci_sysfs_add_device(struct device *dev)
+{
+	int i, rc = 0;
 
-static struct attribute *pfip_attrs[] = {
-	&dev_attr_segment0.attr,
-	&dev_attr_segment1.attr,
-	&dev_attr_segment2.attr,
-	&dev_attr_segment3.attr,
-	NULL,
-};
-static struct attribute_group pfip_attr_group = {
-	.name = "pfip",
-	.attrs = pfip_attrs,
-};
+	for (i = 0; zpci_dev_attrs[i]; i++) {
+		rc = device_create_file(dev, zpci_dev_attrs[i]);
+		if (rc)
+			goto error;
+	}
+	return 0;
 
-const struct attribute_group *zpci_attr_groups[] = {
-	&zpci_attr_group,
-	&pfip_attr_group,
-	NULL,
-};
+error:
+	while (--i >= 0)
+		device_remove_file(dev, zpci_dev_attrs[i]);
+	return rc;
+}
+
+void zpci_sysfs_remove_device(struct device *dev)
+{
+	int i;
+
+	for (i = 0; zpci_dev_attrs[i]; i++)
+		device_remove_file(dev, zpci_dev_attrs[i]);
+}

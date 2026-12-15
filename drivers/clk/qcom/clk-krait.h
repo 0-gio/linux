@@ -1,40 +1,22 @@
-/* SPDX-License-Identifier: GPL-2.0 */
+/*
+ * Copyright (c) 2013, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ */
 
-#ifndef __QCOM_CLK_KRAIT_H
-#define __QCOM_CLK_KRAIT_H
+#ifndef __SOC_QCOM_CLOCK_KRAIT_H
+#define __SOC_QCOM_CLOCK_KRAIT_H
 
-#include <linux/clk-provider.h>
+#include <linux/clk/msm-clk-generic.h>
 
-struct krait_mux_clk {
-	unsigned int	*parent_map;
-	u32		offset;
-	u32		mask;
-	u32		shift;
-	u32		en_mask;
-	bool		lpl;
-	u8		safe_sel;
-	u8		old_index;
-	bool		reparent;
-
-	struct clk_hw	hw;
-	struct notifier_block   clk_nb;
-};
-
-#define to_krait_mux_clk(_hw) container_of(_hw, struct krait_mux_clk, hw)
-
-extern const struct clk_ops krait_mux_clk_ops;
-
-struct krait_div2_clk {
-	u32		offset;
-	u8		width;
-	u32		shift;
-	bool		lpl;
-
-	struct clk_hw	hw;
-};
-
-#define to_krait_div2_clk(_hw) container_of(_hw, struct krait_div2_clk, hw)
-
-extern const struct clk_ops krait_div2_clk_ops;
+extern const struct clk_mux_ops clk_mux_ops_kpss;
+extern const struct clk_div_ops clk_div_ops_kpss_div2;
 
 #endif

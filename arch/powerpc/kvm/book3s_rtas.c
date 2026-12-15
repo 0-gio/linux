@@ -1,6 +1,9 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright 2012 Michael Ellerman, IBM Corporation.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License, version 2, as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/kernel.h>
@@ -8,12 +11,11 @@
 #include <linux/kvm.h>
 #include <linux/err.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/kvm_book3s.h>
 #include <asm/kvm_ppc.h>
 #include <asm/hvcall.h>
 #include <asm/rtas.h>
-#include <asm/xive.h>
 
 #ifdef CONFIG_KVM_XICS
 static void kvm_rtas_set_xive(struct kvm_vcpu *vcpu, struct rtas_args *args)
@@ -21,23 +23,20 @@ static void kvm_rtas_set_xive(struct kvm_vcpu *vcpu, struct rtas_args *args)
 	u32 irq, server, priority;
 	int rc;
 
-	if (be32_to_cpu(args->nargs) != 3 || be32_to_cpu(args->nret) != 1) {
+	if (args->nargs != 3 || args->nret != 1) {
 		rc = -3;
 		goto out;
 	}
 
-	irq = be32_to_cpu(args->args[0]);
-	server = be32_to_cpu(args->args[1]);
-	priority = be32_to_cpu(args->args[2]);
+	irq = args->args[0];
+	server = args->args[1];
+	priority = args->args[2];
 
-	if (xics_on_xive())
-		rc = kvmppc_xive_set_xive(vcpu->kvm, irq, server, priority);
-	else
-		rc = kvmppc_xics_set_xive(vcpu->kvm, irq, server, priority);
+	rc = kvmppc_xics_set_xive(vcpu->kvm, irq, server, priority);
 	if (rc)
 		rc = -3;
 out:
-	args->rets[0] = cpu_to_be32(rc);
+	args->rets[0] = rc;
 }
 
 static void kvm_rtas_get_xive(struct kvm_vcpu *vcpu, struct rtas_args *args)
@@ -45,27 +44,24 @@ static void kvm_rtas_get_xive(struct kvm_vcpu *vcpu, struct rtas_args *args)
 	u32 irq, server, priority;
 	int rc;
 
-	if (be32_to_cpu(args->nargs) != 1 || be32_to_cpu(args->nret) != 3) {
+	if (args->nargs != 1 || args->nret != 3) {
 		rc = -3;
 		goto out;
 	}
 
-	irq = be32_to_cpu(args->args[0]);
+	irq = args->args[0];
 
 	server = priority = 0;
-	if (xics_on_xive())
-		rc = kvmppc_xive_get_xive(vcpu->kvm, irq, &server, &priority);
-	else
-		rc = kvmppc_xics_get_xive(vcpu->kvm, irq, &server, &priority);
+	rc = kvmppc_xics_get_xive(vcpu->kvm, irq, &server, &priority);
 	if (rc) {
 		rc = -3;
 		goto out;
 	}
 
-	args->rets[1] = cpu_to_be32(server);
-	args->rets[2] = cpu_to_be32(priority);
+	args->rets[1] = server;
+	args->rets[2] = priority;
 out:
-	args->rets[0] = cpu_to_be32(rc);
+	args->rets[0] = rc;
 }
 
 static void kvm_rtas_int_off(struct kvm_vcpu *vcpu, struct rtas_args *args)
@@ -73,21 +69,18 @@ static void kvm_rtas_int_off(struct kvm_vcpu *vcpu, struct rtas_args *args)
 	u32 irq;
 	int rc;
 
-	if (be32_to_cpu(args->nargs) != 1 || be32_to_cpu(args->nret) != 1) {
+	if (args->nargs != 1 || args->nret != 1) {
 		rc = -3;
 		goto out;
 	}
 
-	irq = be32_to_cpu(args->args[0]);
+	irq = args->args[0];
 
-	if (xics_on_xive())
-		rc = kvmppc_xive_int_off(vcpu->kvm, irq);
-	else
-		rc = kvmppc_xics_int_off(vcpu->kvm, irq);
+	rc = kvmppc_xics_int_off(vcpu->kvm, irq);
 	if (rc)
 		rc = -3;
 out:
-	args->rets[0] = cpu_to_be32(rc);
+	args->rets[0] = rc;
 }
 
 static void kvm_rtas_int_on(struct kvm_vcpu *vcpu, struct rtas_args *args)
@@ -95,21 +88,18 @@ static void kvm_rtas_int_on(struct kvm_vcpu *vcpu, struct rtas_args *args)
 	u32 irq;
 	int rc;
 
-	if (be32_to_cpu(args->nargs) != 1 || be32_to_cpu(args->nret) != 1) {
+	if (args->nargs != 1 || args->nret != 1) {
 		rc = -3;
 		goto out;
 	}
 
-	irq = be32_to_cpu(args->args[0]);
+	irq = args->args[0];
 
-	if (xics_on_xive())
-		rc = kvmppc_xive_int_on(vcpu->kvm, irq);
-	else
-		rc = kvmppc_xics_int_on(vcpu->kvm, irq);
+	rc = kvmppc_xics_int_on(vcpu->kvm, irq);
 	if (rc)
 		rc = -3;
 out:
-	args->rets[0] = cpu_to_be32(rc);
+	args->rets[0] = rc;
 }
 #endif /* CONFIG_KVM_XICS */
 
@@ -143,7 +133,7 @@ static int rtas_token_undefine(struct kvm *kvm, char *name)
 {
 	struct rtas_token_definition *d, *tmp;
 
-	lockdep_assert_held(&kvm->arch.rtas_token_lock);
+	lockdep_assert_held(&kvm->lock);
 
 	list_for_each_entry_safe(d, tmp, &kvm->arch.rtas_tokens, list) {
 		if (rtas_name_matches(d->handler->name, name)) {
@@ -164,7 +154,7 @@ static int rtas_token_define(struct kvm *kvm, char *name, u64 token)
 	bool found;
 	int i;
 
-	lockdep_assert_held(&kvm->arch.rtas_token_lock);
+	lockdep_assert_held(&kvm->lock);
 
 	list_for_each_entry(d, &kvm->arch.rtas_tokens, list) {
 		if (d->token == token)
@@ -203,14 +193,14 @@ int kvm_vm_ioctl_rtas_define_token(struct kvm *kvm, void __user *argp)
 	if (copy_from_user(&args, argp, sizeof(args)))
 		return -EFAULT;
 
-	mutex_lock(&kvm->arch.rtas_token_lock);
+	mutex_lock(&kvm->lock);
 
 	if (args.token)
 		rc = rtas_token_define(kvm, args.name, args.token);
 	else
 		rc = rtas_token_undefine(kvm, args.name);
 
-	mutex_unlock(&kvm->arch.rtas_token_lock);
+	mutex_unlock(&kvm->lock);
 
 	return rc;
 }
@@ -223,11 +213,8 @@ int kvmppc_rtas_hcall(struct kvm_vcpu *vcpu)
 	gpa_t args_phys;
 	int rc;
 
-	/*
-	 * r4 contains the guest physical address of the RTAS args
-	 * Mask off the top 4 bits since this is a guest real address
-	 */
-	args_phys = kvmppc_get_gpr(vcpu, 4) & KVM_PAM;
+	/* r4 contains the guest physical address of the RTAS args */
+	args_phys = kvmppc_get_gpr(vcpu, 4);
 
 	rc = kvm_read_guest(vcpu->kvm, args_phys, &args, sizeof(args));
 	if (rc)
@@ -240,31 +227,20 @@ int kvmppc_rtas_hcall(struct kvm_vcpu *vcpu)
 	 * value so we can restore it on the way out.
 	 */
 	orig_rets = args.rets;
-	if (be32_to_cpu(args.nargs) >= ARRAY_SIZE(args.args)) {
-		/*
-		 * Don't overflow our args array: ensure there is room for
-		 * at least rets[0] (even if the call specifies 0 nret).
-		 *
-		 * Each handler must then check for the correct nargs and nret
-		 * values, but they may always return failure in rets[0].
-		 */
-		rc = -EINVAL;
-		goto fail;
-	}
-	args.rets = &args.args[be32_to_cpu(args.nargs)];
+	args.rets = &args.args[args.nargs];
 
-	mutex_lock(&vcpu->kvm->arch.rtas_token_lock);
+	mutex_lock(&vcpu->kvm->lock);
 
 	rc = -ENOENT;
 	list_for_each_entry(d, &vcpu->kvm->arch.rtas_tokens, list) {
-		if (d->token == be32_to_cpu(args.token)) {
+		if (d->token == args.token) {
 			d->handler->handler(vcpu, &args);
 			rc = 0;
 			break;
 		}
 	}
 
-	mutex_unlock(&vcpu->kvm->arch.rtas_token_lock);
+	mutex_unlock(&vcpu->kvm->lock);
 
 	if (rc == 0) {
 		args.rets = orig_rets;
@@ -278,17 +254,9 @@ int kvmppc_rtas_hcall(struct kvm_vcpu *vcpu)
 fail:
 	/*
 	 * We only get here if the guest has called RTAS with a bogus
-	 * args pointer or nargs/nret values that would overflow the
-	 * array. That means we can't get to the args, and so we can't
-	 * fail the RTAS call. So fail right out to userspace, which
-	 * should kill the guest.
-	 *
-	 * SLOF should actually pass the hcall return value from the
-	 * rtas handler call in r3, so enter_rtas could be modified to
-	 * return a failure indication in r3 and we could return such
-	 * errors to the guest rather than failing to host userspace.
-	 * However old guests that don't test for failure could then
-	 * continue silently after errors, so for now we won't do this.
+	 * args pointer. That means we can't get to the args, and so we
+	 * can't fail the RTAS call. So fail right out to userspace,
+	 * which should kill the guest.
 	 */
 	return rc;
 }
@@ -297,6 +265,8 @@ EXPORT_SYMBOL_GPL(kvmppc_rtas_hcall);
 void kvmppc_rtas_tokens_free(struct kvm *kvm)
 {
 	struct rtas_token_definition *d, *tmp;
+
+	lockdep_assert_held(&kvm->lock);
 
 	list_for_each_entry_safe(d, tmp, &kvm->arch.rtas_tokens, list) {
 		list_del(&d->list);

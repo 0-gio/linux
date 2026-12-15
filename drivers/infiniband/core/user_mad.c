@@ -33,8 +33,6 @@
  * SOFTWARE.
  */
 
-#define pr_fmt(fmt) "user_mad: " fmt
-
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/device.h>
@@ -49,29 +47,22 @@
 #include <linux/sched.h>
 #include <linux/semaphore.h>
 #include <linux/slab.h>
-#include <linux/nospec.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 
 #include <rdma/ib_mad.h>
 #include <rdma/ib_user_mad.h>
-#include <rdma/rdma_netlink.h>
-
-#include "core_priv.h"
 
 MODULE_AUTHOR("Roland Dreier");
 MODULE_DESCRIPTION("InfiniBand userspace MAD packet access");
 MODULE_LICENSE("Dual BSD/GPL");
 
 enum {
-	IB_UMAD_MAX_PORTS  = RDMA_MAX_PORTS,
+	IB_UMAD_MAX_PORTS  = 64,
 	IB_UMAD_MAX_AGENTS = 32,
 
 	IB_UMAD_MAJOR      = 231,
-	IB_UMAD_MINOR_BASE = 0,
-	IB_UMAD_NUM_FIXED_MINOR = 64,
-	IB_UMAD_NUM_DYNAMIC_MINOR = IB_UMAD_MAX_PORTS - IB_UMAD_NUM_FIXED_MINOR,
-	IB_ISSM_MINOR_BASE        = IB_UMAD_NUM_FIXED_MINOR,
+	IB_UMAD_MINOR_BASE = 0
 };
 
 /*
@@ -90,9 +81,10 @@ enum {
 
 struct ib_umad_port {
 	struct cdev           cdev;
-	struct device	      dev;
+	struct device	      *dev;
+
 	struct cdev           sm_cdev;
-	struct device	      sm_dev;
+	struct device	      *sm_dev;
 	struct semaphore       sm_sem;
 
 	struct mutex	       file_mutex;
@@ -105,8 +97,9 @@ struct ib_umad_port {
 };
 
 struct ib_umad_device {
-	struct kref kref;
-	struct ib_umad_port ports[];
+	int                  start_port, end_port;
+	struct kobject       kobj;
+	struct ib_umad_port  port[0];
 };
 
 struct ib_umad_file {
@@ -131,42 +124,27 @@ struct ib_umad_packet {
 	struct ib_user_mad mad;
 };
 
-struct ib_rmpp_mad_hdr {
-	struct ib_mad_hdr	mad_hdr;
-	struct ib_rmpp_hdr      rmpp_hdr;
-} __packed;
+static struct class *umad_class;
 
-#define CREATE_TRACE_POINTS
-#include <trace/events/ib_umad.h>
+static const dev_t base_dev = MKDEV(IB_UMAD_MAJOR, IB_UMAD_MINOR_BASE);
 
-static const dev_t base_umad_dev = MKDEV(IB_UMAD_MAJOR, IB_UMAD_MINOR_BASE);
-static const dev_t base_issm_dev = MKDEV(IB_UMAD_MAJOR, IB_UMAD_MINOR_BASE) +
-				   IB_UMAD_NUM_FIXED_MINOR;
-static dev_t dynamic_umad_dev;
-static dev_t dynamic_issm_dev;
-
-static DEFINE_IDA(umad_ida);
+static DEFINE_SPINLOCK(port_lock);
+static DECLARE_BITMAP(dev_map, IB_UMAD_MAX_PORTS);
 
 static void ib_umad_add_one(struct ib_device *device);
-static void ib_umad_remove_one(struct ib_device *device, void *client_data);
+static void ib_umad_remove_one(struct ib_device *device);
 
-static void ib_umad_dev_free(struct kref *kref)
+static void ib_umad_release_dev(struct kobject *kobj)
 {
 	struct ib_umad_device *dev =
-		container_of(kref, struct ib_umad_device, kref);
+		container_of(kobj, struct ib_umad_device, kobj);
 
 	kfree(dev);
 }
 
-static void ib_umad_dev_get(struct ib_umad_device *dev)
-{
-	kref_get(&dev->kref);
-}
-
-static void ib_umad_dev_put(struct ib_umad_device *dev)
-{
-	kref_put(&dev->kref, ib_umad_dev_free);
-}
+static struct kobj_type ib_umad_dev_ktype = {
+	.release = ib_umad_release_dev,
+};
 
 static int hdr_size(struct ib_umad_file *file)
 {
@@ -218,7 +196,7 @@ static void send_handler(struct ib_mad_agent *agent,
 	struct ib_umad_packet *packet = send_wc->send_buf->context[0];
 
 	dequeue_send(file, packet);
-	rdma_destroy_ah(packet->msg->ah, RDMA_DESTROY_AH_SLEEPABLE);
+	ib_destroy_ah(packet->msg->ah);
 	ib_free_send_mad(packet->msg);
 
 	if (send_wc->status == IB_WC_RESP_TIMEOUT_ERR) {
@@ -231,7 +209,6 @@ static void send_handler(struct ib_mad_agent *agent,
 }
 
 static void recv_handler(struct ib_mad_agent *agent,
-			 struct ib_mad_send_buf *send_buf,
 			 struct ib_mad_recv_wc *mad_recv_wc)
 {
 	struct ib_umad_file *file = agent->context;
@@ -250,38 +227,23 @@ static void recv_handler(struct ib_mad_agent *agent,
 	packet->mad.hdr.status	   = 0;
 	packet->mad.hdr.length	   = hdr_size(file) + mad_recv_wc->mad_len;
 	packet->mad.hdr.qpn	   = cpu_to_be32(mad_recv_wc->wc->src_qp);
-	/*
-	 * On OPA devices it is okay to lose the upper 16 bits of LID as this
-	 * information is obtained elsewhere. Mask off the upper 16 bits.
-	 */
-	if (rdma_cap_opa_mad(agent->device, agent->port_num))
-		packet->mad.hdr.lid = ib_lid_be16(0xFFFF &
-						  mad_recv_wc->wc->slid);
-	else
-		packet->mad.hdr.lid = ib_lid_be16(mad_recv_wc->wc->slid);
+	packet->mad.hdr.lid	   = cpu_to_be16(mad_recv_wc->wc->slid);
 	packet->mad.hdr.sl	   = mad_recv_wc->wc->sl;
 	packet->mad.hdr.path_bits  = mad_recv_wc->wc->dlid_path_bits;
 	packet->mad.hdr.pkey_index = mad_recv_wc->wc->pkey_index;
 	packet->mad.hdr.grh_present = !!(mad_recv_wc->wc->wc_flags & IB_WC_GRH);
 	if (packet->mad.hdr.grh_present) {
-		struct rdma_ah_attr ah_attr;
-		const struct ib_global_route *grh;
-		int ret;
+		struct ib_ah_attr ah_attr;
 
-		ret = ib_init_ah_attr_from_wc(agent->device, agent->port_num,
-					      mad_recv_wc->wc,
-					      mad_recv_wc->recv_buf.grh,
-					      &ah_attr);
-		if (ret)
-			goto err2;
+		ib_init_ah_from_wc(agent->device, agent->port_num,
+				   mad_recv_wc->wc, mad_recv_wc->recv_buf.grh,
+				   &ah_attr);
 
-		grh = rdma_ah_read_grh(&ah_attr);
-		packet->mad.hdr.gid_index = grh->sgid_index;
-		packet->mad.hdr.hop_limit = grh->hop_limit;
-		packet->mad.hdr.traffic_class = grh->traffic_class;
-		memcpy(packet->mad.hdr.gid, &grh->dgid, 16);
-		packet->mad.hdr.flow_label = cpu_to_be32(grh->flow_label);
-		rdma_destroy_ah_attr(&ah_attr);
+		packet->mad.hdr.gid_index = ah_attr.grh.sgid_index;
+		packet->mad.hdr.hop_limit = ah_attr.grh.hop_limit;
+		packet->mad.hdr.traffic_class = ah_attr.grh.traffic_class;
+		memcpy(packet->mad.hdr.gid, &ah_attr.grh.dgid, 16);
+		packet->mad.hdr.flow_label = cpu_to_be32(ah_attr.grh.flow_label);
 	}
 
 	if (queue_packet(file, agent, packet))
@@ -299,23 +261,20 @@ static ssize_t copy_recv_mad(struct ib_umad_file *file, char __user *buf,
 {
 	struct ib_mad_recv_buf *recv_buf;
 	int left, seg_payload, offset, max_seg_payload;
-	size_t seg_size;
-
-	recv_buf = &packet->recv_wc->recv_buf;
-	seg_size = packet->recv_wc->mad_seg_size;
 
 	/* We need enough room to copy the first (or only) MAD segment. */
-	if ((packet->length <= seg_size &&
+	recv_buf = &packet->recv_wc->recv_buf;
+	if ((packet->length <= sizeof (*recv_buf->mad) &&
 	     count < hdr_size(file) + packet->length) ||
-	    (packet->length > seg_size &&
-	     count < hdr_size(file) + seg_size))
+	    (packet->length > sizeof (*recv_buf->mad) &&
+	     count < hdr_size(file) + sizeof (*recv_buf->mad)))
 		return -EINVAL;
 
 	if (copy_to_user(buf, &packet->mad, hdr_size(file)))
 		return -EFAULT;
 
 	buf += hdr_size(file);
-	seg_payload = min_t(int, packet->length, seg_size);
+	seg_payload = min_t(int, packet->length, sizeof (*recv_buf->mad));
 	if (copy_to_user(buf, recv_buf->mad, seg_payload))
 		return -EFAULT;
 
@@ -332,7 +291,7 @@ static ssize_t copy_recv_mad(struct ib_umad_file *file, char __user *buf,
 			return -ENOSPC;
 		}
 		offset = ib_get_mad_data_offset(recv_buf->mad->mad_hdr.mgmt_class);
-		max_seg_payload = seg_size - offset;
+		max_seg_payload = sizeof (struct ib_mad) - offset;
 
 		for (left = packet->length - seg_payload, buf += seg_payload;
 		     left; left -= seg_payload, buf += seg_payload) {
@@ -344,9 +303,6 @@ static ssize_t copy_recv_mad(struct ib_umad_file *file, char __user *buf,
 				return -EFAULT;
 		}
 	}
-
-	trace_ib_umad_read_recv(file, &packet->mad.hdr, &recv_buf->mad->mad_hdr);
-
 	return hdr_size(file) + packet->length;
 }
 
@@ -366,9 +322,6 @@ static ssize_t copy_send_mad(struct ib_umad_file *file, char __user *buf,
 	if (copy_to_user(buf, packet->mad.data, packet->length))
 		return -EFAULT;
 
-	trace_ib_umad_read_send(file, &packet->mad.hdr,
-				(struct ib_mad_hdr *)&packet->mad.data);
-
 	return size;
 }
 
@@ -384,11 +337,6 @@ static ssize_t ib_umad_read(struct file *filp, char __user *buf,
 
 	mutex_lock(&file->mutex);
 
-	if (file->agents_dead) {
-		mutex_unlock(&file->mutex);
-		return -EIO;
-	}
-
 	while (list_empty(&file->recv_list)) {
 		mutex_unlock(&file->mutex);
 
@@ -400,11 +348,6 @@ static ssize_t ib_umad_read(struct file *filp, char __user *buf,
 			return -ERESTARTSYS;
 
 		mutex_lock(&file->mutex);
-	}
-
-	if (file->agents_dead) {
-		mutex_unlock(&file->mutex);
-		return -EIO;
 	}
 
 	packet = list_entry(file->recv_list.next, struct ib_umad_packet, list);
@@ -481,11 +424,11 @@ static int is_duplicate(struct ib_umad_file *file,
 		 * the same TID, reject the second as a duplicate.  This is more
 		 * restrictive than required by the spec.
 		 */
-		if (!ib_response_mad(hdr)) {
-			if (!ib_response_mad(sent_hdr))
+		if (!ib_response_mad((struct ib_mad *) hdr)) {
+			if (!ib_response_mad((struct ib_mad *) sent_hdr))
 				return 1;
 			continue;
-		} else if (!ib_response_mad(sent_hdr))
+		} else if (!ib_response_mad((struct ib_mad *) sent_hdr))
 			continue;
 
 		if (same_destination(&packet->mad.hdr, &sent_packet->mad.hdr))
@@ -499,19 +442,18 @@ static ssize_t ib_umad_write(struct file *filp, const char __user *buf,
 			     size_t count, loff_t *pos)
 {
 	struct ib_umad_file *file = filp->private_data;
-	struct ib_rmpp_mad_hdr *rmpp_mad_hdr;
 	struct ib_umad_packet *packet;
 	struct ib_mad_agent *agent;
-	struct rdma_ah_attr ah_attr;
+	struct ib_ah_attr ah_attr;
 	struct ib_ah *ah;
+	struct ib_rmpp_mad *rmpp_mad;
 	__be64 *tid;
 	int ret, data_len, hdr_len, copy_offset, rmpp_active;
-	u8 base_version;
 
 	if (count < hdr_size(file) + IB_MGMT_RMPP_HDR)
 		return -EINVAL;
 
-	packet = kzalloc(sizeof(*packet) + IB_MGMT_RMPP_HDR, GFP_KERNEL);
+	packet = kzalloc(sizeof *packet + IB_MGMT_RMPP_HDR, GFP_KERNEL);
 	if (!packet)
 		return -ENOMEM;
 
@@ -534,57 +476,48 @@ static ssize_t ib_umad_write(struct file *filp, const char __user *buf,
 
 	mutex_lock(&file->mutex);
 
-	trace_ib_umad_write(file, &packet->mad.hdr,
-			    (struct ib_mad_hdr *)&packet->mad.data);
-
 	agent = __get_agent(file, packet->mad.hdr.id);
 	if (!agent) {
-		ret = -EIO;
+		ret = -EINVAL;
 		goto err_up;
 	}
 
 	memset(&ah_attr, 0, sizeof ah_attr);
-	ah_attr.type = rdma_ah_find_type(agent->device,
-					 file->port->port_num);
-	rdma_ah_set_dlid(&ah_attr, be16_to_cpu(packet->mad.hdr.lid));
-	rdma_ah_set_sl(&ah_attr, packet->mad.hdr.sl);
-	rdma_ah_set_path_bits(&ah_attr, packet->mad.hdr.path_bits);
-	rdma_ah_set_port_num(&ah_attr, file->port->port_num);
+	ah_attr.dlid          = be16_to_cpu(packet->mad.hdr.lid);
+	ah_attr.sl            = packet->mad.hdr.sl;
+	ah_attr.src_path_bits = packet->mad.hdr.path_bits;
+	ah_attr.port_num      = file->port->port_num;
 	if (packet->mad.hdr.grh_present) {
-		rdma_ah_set_grh(&ah_attr, NULL,
-				be32_to_cpu(packet->mad.hdr.flow_label),
-				packet->mad.hdr.gid_index,
-				packet->mad.hdr.hop_limit,
-				packet->mad.hdr.traffic_class);
-		rdma_ah_set_dgid_raw(&ah_attr, packet->mad.hdr.gid);
+		ah_attr.ah_flags = IB_AH_GRH;
+		memcpy(ah_attr.grh.dgid.raw, packet->mad.hdr.gid, 16);
+		ah_attr.grh.sgid_index	   = packet->mad.hdr.gid_index;
+		ah_attr.grh.flow_label	   = be32_to_cpu(packet->mad.hdr.flow_label);
+		ah_attr.grh.hop_limit	   = packet->mad.hdr.hop_limit;
+		ah_attr.grh.traffic_class  = packet->mad.hdr.traffic_class;
 	}
 
-	ah = rdma_create_user_ah(agent->qp->pd, &ah_attr, NULL);
+	ah = ib_create_ah(agent->qp->pd, &ah_attr);
 	if (IS_ERR(ah)) {
 		ret = PTR_ERR(ah);
 		goto err_up;
 	}
 
-	rmpp_mad_hdr = (struct ib_rmpp_mad_hdr *)packet->mad.data;
-	hdr_len = ib_get_mad_data_offset(rmpp_mad_hdr->mad_hdr.mgmt_class);
-
-	if (ib_is_mad_class_rmpp(rmpp_mad_hdr->mad_hdr.mgmt_class)
-	    && ib_mad_kernel_rmpp_agent(agent)) {
-		copy_offset = IB_MGMT_RMPP_HDR;
-		rmpp_active = ib_get_rmpp_flags(&rmpp_mad_hdr->rmpp_hdr) &
-						IB_MGMT_RMPP_FLAG_ACTIVE;
-	} else {
+	rmpp_mad = (struct ib_rmpp_mad *) packet->mad.data;
+	hdr_len = ib_get_mad_data_offset(rmpp_mad->mad_hdr.mgmt_class);
+	if (!ib_is_mad_class_rmpp(rmpp_mad->mad_hdr.mgmt_class)) {
 		copy_offset = IB_MGMT_MAD_HDR;
 		rmpp_active = 0;
+	} else {
+		copy_offset = IB_MGMT_RMPP_HDR;
+		rmpp_active = ib_get_rmpp_flags(&rmpp_mad->rmpp_hdr) &
+			      IB_MGMT_RMPP_FLAG_ACTIVE;
 	}
 
-	base_version = ((struct ib_mad_hdr *)&packet->mad.data)->base_version;
 	data_len = count - hdr_size(file) - hdr_len;
 	packet->msg = ib_create_send_mad(agent,
 					 be32_to_cpu(packet->mad.hdr.qpn),
 					 packet->mad.hdr.pkey_index, rmpp_active,
-					 hdr_len, data_len, GFP_KERNEL,
-					 base_version);
+					 hdr_len, data_len, GFP_KERNEL);
 	if (IS_ERR(packet->msg)) {
 		ret = PTR_ERR(packet->msg);
 		goto err_ah;
@@ -620,25 +553,17 @@ static ssize_t ib_umad_write(struct file *filp, const char __user *buf,
 		tid = &((struct ib_mad_hdr *) packet->msg->mad)->tid;
 		*tid = cpu_to_be64(((u64) agent->hi_tid) << 32 |
 				   (be64_to_cpup(tid) & 0xffffffff));
-		rmpp_mad_hdr->mad_hdr.tid = *tid;
+		rmpp_mad->mad_hdr.tid = *tid;
 	}
 
-	if (!ib_mad_kernel_rmpp_agent(agent)
-	    && ib_is_mad_class_rmpp(rmpp_mad_hdr->mad_hdr.mgmt_class)
-	    && (ib_get_rmpp_flags(&rmpp_mad_hdr->rmpp_hdr) & IB_MGMT_RMPP_FLAG_ACTIVE)) {
-		spin_lock_irq(&file->send_lock);
+	spin_lock_irq(&file->send_lock);
+	ret = is_duplicate(file, packet);
+	if (!ret)
 		list_add_tail(&packet->list, &file->send_list);
-		spin_unlock_irq(&file->send_lock);
-	} else {
-		spin_lock_irq(&file->send_lock);
-		ret = is_duplicate(file, packet);
-		if (!ret)
-			list_add_tail(&packet->list, &file->send_list);
-		spin_unlock_irq(&file->send_lock);
-		if (ret) {
-			ret = -EINVAL;
-			goto err_msg;
-		}
+	spin_unlock_irq(&file->send_lock);
+	if (ret) {
+		ret = -EINVAL;
+		goto err_msg;
 	}
 
 	ret = ib_post_send_mad(packet->msg, NULL);
@@ -653,7 +578,7 @@ err_send:
 err_msg:
 	ib_free_send_mad(packet->msg);
 err_ah:
-	rdma_destroy_ah(ah, RDMA_DESTROY_AH_SLEEPABLE);
+	ib_destroy_ah(ah);
 err_up:
 	mutex_unlock(&file->mutex);
 err:
@@ -661,21 +586,17 @@ err:
 	return ret;
 }
 
-static __poll_t ib_umad_poll(struct file *filp, struct poll_table_struct *wait)
+static unsigned int ib_umad_poll(struct file *filp, struct poll_table_struct *wait)
 {
 	struct ib_umad_file *file = filp->private_data;
 
 	/* we will always be able to post a MAD send */
-	__poll_t mask = EPOLLOUT | EPOLLWRNORM;
+	unsigned int mask = POLLOUT | POLLWRNORM;
 
-	mutex_lock(&file->mutex);
 	poll_wait(filp, &file->recv_wait, wait);
 
 	if (!list_empty(&file->recv_list))
-		mask |= EPOLLIN | EPOLLRDNORM;
-	if (file->agents_dead)
-		mask = EPOLLERR;
-	mutex_unlock(&file->mutex);
+		mask |= POLLIN | POLLRDNORM;
 
 	return mask;
 }
@@ -693,8 +614,6 @@ static int ib_umad_reg_agent(struct ib_umad_file *file, void __user *arg,
 	mutex_lock(&file->mutex);
 
 	if (!file->port->ib_dev) {
-		dev_notice(&file->port->dev,
-			   "ib_umad_reg_agent: invalid device\n");
 		ret = -EPIPE;
 		goto out;
 	}
@@ -705,9 +624,6 @@ static int ib_umad_reg_agent(struct ib_umad_file *file, void __user *arg,
 	}
 
 	if (ureq.qpn != 0 && ureq.qpn != 1) {
-		dev_notice(&file->port->dev,
-			   "ib_umad_reg_agent: invalid QPN %d specified\n",
-			   ureq.qpn);
 		ret = -EINVAL;
 		goto out;
 	}
@@ -716,15 +632,11 @@ static int ib_umad_reg_agent(struct ib_umad_file *file, void __user *arg,
 		if (!__get_agent(file, agent_id))
 			goto found;
 
-	dev_notice(&file->port->dev,
-		   "ib_umad_reg_agent: Max Agents (%u) reached\n",
-		   IB_UMAD_MAX_AGENTS);
 	ret = -ENOMEM;
 	goto out;
 
 found:
 	if (ureq.mgmt_class) {
-		memset(&req, 0, sizeof(req));
 		req.mgmt_class         = ureq.mgmt_class;
 		req.mgmt_class_version = ureq.mgmt_class_version;
 		memcpy(req.oui, ureq.oui, sizeof req.oui);
@@ -745,7 +657,7 @@ found:
 				      ureq.qpn ? IB_QPT_GSI : IB_QPT_SMI,
 				      ureq.mgmt_class ? &req : NULL,
 				      ureq.rmpp_version,
-				      send_handler, recv_handler, file, 0);
+				      send_handler, recv_handler, file);
 	if (IS_ERR(agent)) {
 		ret = PTR_ERR(agent);
 		agent = NULL;
@@ -761,11 +673,10 @@ found:
 	if (!file->already_used) {
 		file->already_used = 1;
 		if (!file->use_pkey_index) {
-			dev_warn(&file->port->dev,
-				"process %s did not enable P_Key index support.\n",
-				current->comm);
-			dev_warn(&file->port->dev,
-				"   Documentation/infiniband/user_mad.rst has info on the new ABI.\n");
+			printk(KERN_WARNING "user_mad: process %s did not enable "
+			       "P_Key index support.\n", current->comm);
+			printk(KERN_WARNING "user_mad:   Documentation/infiniband/user_mad.txt "
+			       "has info on the new ABI.\n");
 		}
 	}
 
@@ -782,119 +693,6 @@ out:
 
 	return ret;
 }
-
-static int ib_umad_reg_agent2(struct ib_umad_file *file, void __user *arg)
-{
-	struct ib_user_mad_reg_req2 ureq;
-	struct ib_mad_reg_req req;
-	struct ib_mad_agent *agent = NULL;
-	int agent_id;
-	int ret;
-
-	mutex_lock(&file->port->file_mutex);
-	mutex_lock(&file->mutex);
-
-	if (!file->port->ib_dev) {
-		dev_notice(&file->port->dev,
-			   "ib_umad_reg_agent2: invalid device\n");
-		ret = -EPIPE;
-		goto out;
-	}
-
-	if (copy_from_user(&ureq, arg, sizeof(ureq))) {
-		ret = -EFAULT;
-		goto out;
-	}
-
-	if (ureq.qpn != 0 && ureq.qpn != 1) {
-		dev_notice(&file->port->dev,
-			   "ib_umad_reg_agent2: invalid QPN %d specified\n",
-			   ureq.qpn);
-		ret = -EINVAL;
-		goto out;
-	}
-
-	if (ureq.flags & ~IB_USER_MAD_REG_FLAGS_CAP) {
-		dev_notice(&file->port->dev,
-			   "ib_umad_reg_agent2 failed: invalid registration flags specified 0x%x; supported 0x%x\n",
-			   ureq.flags, IB_USER_MAD_REG_FLAGS_CAP);
-		ret = -EINVAL;
-
-		if (put_user((u32)IB_USER_MAD_REG_FLAGS_CAP,
-				(u32 __user *) (arg + offsetof(struct
-				ib_user_mad_reg_req2, flags))))
-			ret = -EFAULT;
-
-		goto out;
-	}
-
-	for (agent_id = 0; agent_id < IB_UMAD_MAX_AGENTS; ++agent_id)
-		if (!__get_agent(file, agent_id))
-			goto found;
-
-	dev_notice(&file->port->dev,
-		   "ib_umad_reg_agent2: Max Agents (%u) reached\n",
-		   IB_UMAD_MAX_AGENTS);
-	ret = -ENOMEM;
-	goto out;
-
-found:
-	if (ureq.mgmt_class) {
-		memset(&req, 0, sizeof(req));
-		req.mgmt_class         = ureq.mgmt_class;
-		req.mgmt_class_version = ureq.mgmt_class_version;
-		if (ureq.oui & 0xff000000) {
-			dev_notice(&file->port->dev,
-				   "ib_umad_reg_agent2 failed: oui invalid 0x%08x\n",
-				   ureq.oui);
-			ret = -EINVAL;
-			goto out;
-		}
-		req.oui[2] =  ureq.oui & 0x0000ff;
-		req.oui[1] = (ureq.oui & 0x00ff00) >> 8;
-		req.oui[0] = (ureq.oui & 0xff0000) >> 16;
-		memcpy(req.method_mask, ureq.method_mask,
-			sizeof(req.method_mask));
-	}
-
-	agent = ib_register_mad_agent(file->port->ib_dev, file->port->port_num,
-				      ureq.qpn ? IB_QPT_GSI : IB_QPT_SMI,
-				      ureq.mgmt_class ? &req : NULL,
-				      ureq.rmpp_version,
-				      send_handler, recv_handler, file,
-				      ureq.flags);
-	if (IS_ERR(agent)) {
-		ret = PTR_ERR(agent);
-		agent = NULL;
-		goto out;
-	}
-
-	if (put_user(agent_id,
-		     (u32 __user *)(arg +
-				offsetof(struct ib_user_mad_reg_req2, id)))) {
-		ret = -EFAULT;
-		goto out;
-	}
-
-	if (!file->already_used) {
-		file->already_used = 1;
-		file->use_pkey_index = 1;
-	}
-
-	file->agent[agent_id] = agent;
-	ret = 0;
-
-out:
-	mutex_unlock(&file->mutex);
-
-	if (ret && agent)
-		ib_unregister_mad_agent(agent);
-
-	mutex_unlock(&file->port->file_mutex);
-
-	return ret;
-}
-
 
 static int ib_umad_unreg_agent(struct ib_umad_file *file, u32 __user *arg)
 {
@@ -904,14 +702,11 @@ static int ib_umad_unreg_agent(struct ib_umad_file *file, u32 __user *arg)
 
 	if (get_user(id, arg))
 		return -EFAULT;
-	if (id >= IB_UMAD_MAX_AGENTS)
-		return -EINVAL;
 
 	mutex_lock(&file->port->file_mutex);
 	mutex_lock(&file->mutex);
 
-	id = array_index_nospec(id, IB_UMAD_MAX_AGENTS);
-	if (!__get_agent(file, id)) {
+	if (id >= IB_UMAD_MAX_AGENTS || !__get_agent(file, id)) {
 		ret = -EINVAL;
 		goto out;
 	}
@@ -954,8 +749,6 @@ static long ib_umad_ioctl(struct file *filp, unsigned int cmd,
 		return ib_umad_unreg_agent(filp->private_data, (__u32 __user *) arg);
 	case IB_USER_MAD_ENABLE_PKEY:
 		return ib_umad_enable_pkey(filp->private_data);
-	case IB_USER_MAD_REGISTER_AGENT2:
-		return ib_umad_reg_agent2(filp->private_data, (void __user *) arg);
 	default:
 		return -ENOIOCTLCMD;
 	}
@@ -972,8 +765,6 @@ static long ib_umad_compat_ioctl(struct file *filp, unsigned int cmd,
 		return ib_umad_unreg_agent(filp->private_data, compat_ptr(arg));
 	case IB_USER_MAD_ENABLE_PKEY:
 		return ib_umad_enable_pkey(filp->private_data);
-	case IB_USER_MAD_REGISTER_AGENT2:
-		return ib_umad_reg_agent2(filp->private_data, compat_ptr(arg));
 	default:
 		return -ENOIOCTLCMD;
 	}
@@ -993,27 +784,19 @@ static int ib_umad_open(struct inode *inode, struct file *filp)
 {
 	struct ib_umad_port *port;
 	struct ib_umad_file *file;
-	int ret = 0;
+	int ret = -ENXIO;
 
 	port = container_of(inode->i_cdev, struct ib_umad_port, cdev);
 
 	mutex_lock(&port->file_mutex);
 
-	if (!port->ib_dev) {
-		ret = -ENXIO;
+	if (!port->ib_dev)
 		goto out;
-	}
 
-	if (!rdma_dev_access_netns(port->ib_dev, current->nsproxy->net_ns)) {
-		ret = -EPERM;
+	ret = -ENOMEM;
+	file = kzalloc(sizeof *file, GFP_KERNEL);
+	if (!file)
 		goto out;
-	}
-
-	file = kzalloc(sizeof(*file), GFP_KERNEL);
-	if (!file) {
-		ret = -ENOMEM;
-		goto out;
-	}
 
 	mutex_init(&file->mutex);
 	spin_lock_init(&file->send_lock);
@@ -1026,7 +809,15 @@ static int ib_umad_open(struct inode *inode, struct file *filp)
 
 	list_add_tail(&file->port_list, &port->file_list);
 
-	stream_open(inode, filp);
+	ret = nonseekable_open(inode, filp);
+	if (ret) {
+		list_del(&file->port_list);
+		kfree(file);
+		goto out;
+	}
+
+	kobject_get(&port->umad_dev->kobj);
+
 out:
 	mutex_unlock(&port->file_mutex);
 	return ret;
@@ -1035,6 +826,7 @@ out:
 static int ib_umad_close(struct inode *inode, struct file *filp)
 {
 	struct ib_umad_file *file = filp->private_data;
+	struct ib_umad_device *dev = file->port->umad_dev;
 	struct ib_umad_packet *packet, *tmp;
 	int already_dead;
 	int i;
@@ -1061,8 +853,10 @@ static int ib_umad_close(struct inode *inode, struct file *filp)
 				ib_unregister_mad_agent(file->agent[i]);
 
 	mutex_unlock(&file->port->file_mutex);
-	mutex_destroy(&file->mutex);
+
 	kfree(file);
+	kobject_put(&dev->kobj);
+
 	return 0;
 }
 
@@ -1102,19 +896,23 @@ static int ib_umad_sm_open(struct inode *inode, struct file *filp)
 		}
 	}
 
-	if (!rdma_dev_access_netns(port->ib_dev, current->nsproxy->net_ns)) {
-		ret = -EPERM;
-		goto err_up_sem;
-	}
-
 	ret = ib_modify_port(port->ib_dev, port->port_num, 0, &props);
 	if (ret)
 		goto err_up_sem;
 
 	filp->private_data = port;
 
-	nonseekable_open(inode, filp);
+	ret = nonseekable_open(inode, filp);
+	if (ret)
+		goto err_clr_sm_cap;
+
+	kobject_get(&port->umad_dev->kobj);
+
 	return 0;
+
+err_clr_sm_cap:
+	swap(props.set_port_cap_mask, props.clr_port_cap_mask);
+	ib_modify_port(port->ib_dev, port->port_num, 0, &props);
 
 err_up_sem:
 	up(&port->sm_sem);
@@ -1138,6 +936,8 @@ static int ib_umad_sm_close(struct inode *inode, struct file *filp)
 
 	up(&port->sm_sem);
 
+	kobject_put(&port->umad_dev->kobj);
+
 	return ret;
 }
 
@@ -1148,61 +948,13 @@ static const struct file_operations umad_sm_fops = {
 	.llseek	 = no_llseek,
 };
 
-static struct ib_umad_port *get_port(struct ib_device *ibdev,
-				     struct ib_umad_device *umad_dev,
-				     unsigned int port)
-{
-	if (!umad_dev)
-		return ERR_PTR(-EOPNOTSUPP);
-	if (!rdma_is_port_valid(ibdev, port))
-		return ERR_PTR(-EINVAL);
-	if (!rdma_cap_ib_mad(ibdev, port))
-		return ERR_PTR(-EOPNOTSUPP);
-
-	return &umad_dev->ports[port - rdma_start_port(ibdev)];
-}
-
-static int ib_umad_get_nl_info(struct ib_device *ibdev, void *client_data,
-			       struct ib_client_nl_info *res)
-{
-	struct ib_umad_port *port = get_port(ibdev, client_data, res->port);
-
-	if (IS_ERR(port))
-		return PTR_ERR(port);
-
-	res->abi = IB_USER_MAD_ABI_VERSION;
-	res->cdev = &port->dev;
-	return 0;
-}
-
 static struct ib_client umad_client = {
 	.name   = "umad",
 	.add    = ib_umad_add_one,
-	.remove = ib_umad_remove_one,
-	.get_nl_info = ib_umad_get_nl_info,
+	.remove = ib_umad_remove_one
 };
-MODULE_ALIAS_RDMA_CLIENT("umad");
 
-static int ib_issm_get_nl_info(struct ib_device *ibdev, void *client_data,
-			       struct ib_client_nl_info *res)
-{
-	struct ib_umad_port *port = get_port(ibdev, client_data, res->port);
-
-	if (IS_ERR(port))
-		return PTR_ERR(port);
-
-	res->abi = IB_USER_MAD_ABI_VERSION;
-	res->cdev = &port->sm_dev;
-	return 0;
-}
-
-static struct ib_client issm_client = {
-	.name = "issm",
-	.get_nl_info = ib_issm_get_nl_info,
-};
-MODULE_ALIAS_RDMA_CLIENT("issm");
-
-static ssize_t ibdev_show(struct device *dev, struct device_attribute *attr,
+static ssize_t show_ibdev(struct device *dev, struct device_attribute *attr,
 			  char *buf)
 {
 	struct ib_umad_port *port = dev_get_drvdata(dev);
@@ -1210,11 +962,11 @@ static ssize_t ibdev_show(struct device *dev, struct device_attribute *attr,
 	if (!port)
 		return -ENODEV;
 
-	return sprintf(buf, "%s\n", dev_name(&port->ib_dev->dev));
+	return sprintf(buf, "%s\n", port->ib_dev->name);
 }
-static DEVICE_ATTR_RO(ibdev);
+static DEVICE_ATTR(ibdev, S_IRUGO, show_ibdev, NULL);
 
-static ssize_t port_show(struct device *dev, struct device_attribute *attr,
+static ssize_t show_port(struct device *dev, struct device_attribute *attr,
 			 char *buf)
 {
 	struct ib_umad_port *port = dev_get_drvdata(dev);
@@ -1224,58 +976,31 @@ static ssize_t port_show(struct device *dev, struct device_attribute *attr,
 
 	return sprintf(buf, "%d\n", port->port_num);
 }
-static DEVICE_ATTR_RO(port);
+static DEVICE_ATTR(port, S_IRUGO, show_port, NULL);
 
-static struct attribute *umad_class_dev_attrs[] = {
-	&dev_attr_ibdev.attr,
-	&dev_attr_port.attr,
-	NULL,
-};
-ATTRIBUTE_GROUPS(umad_class_dev);
+static CLASS_ATTR_STRING(abi_version, S_IRUGO,
+			 __stringify(IB_USER_MAD_ABI_VERSION));
 
-static char *umad_devnode(struct device *dev, umode_t *mode)
+static dev_t overflow_maj;
+static DECLARE_BITMAP(overflow_map, IB_UMAD_MAX_PORTS);
+static int find_overflow_devnum(void)
 {
-	return kasprintf(GFP_KERNEL, "infiniband/%s", dev_name(dev));
-}
+	int ret;
 
-static ssize_t abi_version_show(struct class *class,
-				struct class_attribute *attr, char *buf)
-{
-	return sprintf(buf, "%d\n", IB_USER_MAD_ABI_VERSION);
-}
-static CLASS_ATTR_RO(abi_version);
+	if (!overflow_maj) {
+		ret = alloc_chrdev_region(&overflow_maj, 0, IB_UMAD_MAX_PORTS * 2,
+					  "infiniband_mad");
+		if (ret) {
+			printk(KERN_ERR "user_mad: couldn't register dynamic device number\n");
+			return ret;
+		}
+	}
 
-static struct attribute *umad_class_attrs[] = {
-	&class_attr_abi_version.attr,
-	NULL,
-};
-ATTRIBUTE_GROUPS(umad_class);
+	ret = find_first_zero_bit(overflow_map, IB_UMAD_MAX_PORTS);
+	if (ret >= IB_UMAD_MAX_PORTS)
+		return -1;
 
-static struct class umad_class = {
-	.name		= "infiniband_mad",
-	.devnode	= umad_devnode,
-	.class_groups	= umad_class_groups,
-	.dev_groups	= umad_class_dev_groups,
-};
-
-static void ib_umad_release_port(struct device *device)
-{
-	struct ib_umad_port *port = dev_get_drvdata(device);
-	struct ib_umad_device *umad_dev = port->umad_dev;
-
-	ib_umad_dev_put(umad_dev);
-}
-
-static void ib_umad_init_port_dev(struct device *dev,
-				  struct ib_umad_port *port,
-				  const struct ib_device *device)
-{
-	device_initialize(dev);
-	ib_umad_dev_get(port->umad_dev);
-	dev->class = &umad_class;
-	dev->parent = device->dev.parent;
-	dev_set_drvdata(dev, port);
-	dev->release = ib_umad_release_port;
+	return ret;
 }
 
 static int ib_umad_init_port(struct ib_device *device, int port_num,
@@ -1283,58 +1008,89 @@ static int ib_umad_init_port(struct ib_device *device, int port_num,
 			     struct ib_umad_port *port)
 {
 	int devnum;
-	dev_t base_umad;
-	dev_t base_issm;
-	int ret;
+	dev_t base;
 
-	devnum = ida_alloc_max(&umad_ida, IB_UMAD_MAX_PORTS - 1, GFP_KERNEL);
-	if (devnum < 0)
-		return -1;
-	port->dev_num = devnum;
-	if (devnum >= IB_UMAD_NUM_FIXED_MINOR) {
-		base_umad = dynamic_umad_dev + devnum - IB_UMAD_NUM_FIXED_MINOR;
-		base_issm = dynamic_issm_dev + devnum - IB_UMAD_NUM_FIXED_MINOR;
+	spin_lock(&port_lock);
+	devnum = find_first_zero_bit(dev_map, IB_UMAD_MAX_PORTS);
+	if (devnum >= IB_UMAD_MAX_PORTS) {
+		spin_unlock(&port_lock);
+		devnum = find_overflow_devnum();
+		if (devnum < 0)
+			return -1;
+
+		spin_lock(&port_lock);
+		port->dev_num = devnum + IB_UMAD_MAX_PORTS;
+		base = devnum + overflow_maj;
+		set_bit(devnum, overflow_map);
 	} else {
-		base_umad = devnum + base_umad_dev;
-		base_issm = devnum + base_issm_dev;
+		port->dev_num = devnum;
+		base = devnum + base_dev;
+		set_bit(devnum, dev_map);
 	}
+	spin_unlock(&port_lock);
 
 	port->ib_dev   = device;
-	port->umad_dev = umad_dev;
 	port->port_num = port_num;
 	sema_init(&port->sm_sem, 1);
 	mutex_init(&port->file_mutex);
 	INIT_LIST_HEAD(&port->file_list);
 
-	ib_umad_init_port_dev(&port->dev, port, device);
-	port->dev.devt = base_umad;
-	dev_set_name(&port->dev, "umad%d", port->dev_num);
 	cdev_init(&port->cdev, &umad_fops);
 	port->cdev.owner = THIS_MODULE;
-
-	ret = cdev_device_add(&port->cdev, &port->dev);
-	if (ret)
+	port->cdev.kobj.parent = &umad_dev->kobj;
+	kobject_set_name(&port->cdev.kobj, "umad%d", port->dev_num);
+	if (cdev_add(&port->cdev, base, 1))
 		goto err_cdev;
 
-	ib_umad_init_port_dev(&port->sm_dev, port, device);
-	port->sm_dev.devt = base_issm;
-	dev_set_name(&port->sm_dev, "issm%d", port->dev_num);
+	port->dev = device_create(umad_class, device->dma_device,
+				  port->cdev.dev, port,
+				  "umad%d", port->dev_num);
+	if (IS_ERR(port->dev))
+		goto err_cdev;
+
+	if (device_create_file(port->dev, &dev_attr_ibdev))
+		goto err_dev;
+	if (device_create_file(port->dev, &dev_attr_port))
+		goto err_dev;
+
+	base += IB_UMAD_MAX_PORTS;
 	cdev_init(&port->sm_cdev, &umad_sm_fops);
 	port->sm_cdev.owner = THIS_MODULE;
+	port->sm_cdev.kobj.parent = &umad_dev->kobj;
+	kobject_set_name(&port->sm_cdev.kobj, "issm%d", port->dev_num);
+	if (cdev_add(&port->sm_cdev, base, 1))
+		goto err_sm_cdev;
 
-	ret = cdev_device_add(&port->sm_cdev, &port->sm_dev);
-	if (ret)
-		goto err_dev;
+	port->sm_dev = device_create(umad_class, device->dma_device,
+				     port->sm_cdev.dev, port,
+				     "issm%d", port->dev_num);
+	if (IS_ERR(port->sm_dev))
+		goto err_sm_cdev;
+
+	if (device_create_file(port->sm_dev, &dev_attr_ibdev))
+		goto err_sm_dev;
+	if (device_create_file(port->sm_dev, &dev_attr_port))
+		goto err_sm_dev;
 
 	return 0;
 
+err_sm_dev:
+	device_destroy(umad_class, port->sm_cdev.dev);
+
+err_sm_cdev:
+	cdev_del(&port->sm_cdev);
+
 err_dev:
-	put_device(&port->sm_dev);
-	cdev_device_del(&port->cdev, &port->dev);
+	device_destroy(umad_class, port->cdev.dev);
+
 err_cdev:
-	put_device(&port->dev);
-	ida_free(&umad_ida, devnum);
-	return ret;
+	cdev_del(&port->cdev);
+	if (port->dev_num < IB_UMAD_MAX_PORTS)
+		clear_bit(devnum, dev_map);
+	else
+		clear_bit(devnum, overflow_map);
+
+	return -1;
 }
 
 static void ib_umad_kill_port(struct ib_umad_port *port)
@@ -1342,20 +1098,22 @@ static void ib_umad_kill_port(struct ib_umad_port *port)
 	struct ib_umad_file *file;
 	int id;
 
-	cdev_device_del(&port->sm_cdev, &port->sm_dev);
-	cdev_device_del(&port->cdev, &port->dev);
+	dev_set_drvdata(port->dev,    NULL);
+	dev_set_drvdata(port->sm_dev, NULL);
+
+	device_destroy(umad_class, port->cdev.dev);
+	device_destroy(umad_class, port->sm_cdev.dev);
+
+	cdev_del(&port->cdev);
+	cdev_del(&port->sm_cdev);
 
 	mutex_lock(&port->file_mutex);
 
-	/* Mark ib_dev NULL and block ioctl or other file ops to progress
-	 * further.
-	 */
 	port->ib_dev = NULL;
 
 	list_for_each_entry(file, &port->file_list, port_list) {
 		mutex_lock(&file->mutex);
 		file->agents_dead = 1;
-		wake_up_interruptible(&file->recv_wait);
 		mutex_unlock(&file->mutex);
 
 		for (id = 0; id < IB_UMAD_MAX_AGENTS; ++id)
@@ -1365,123 +1123,115 @@ static void ib_umad_kill_port(struct ib_umad_port *port)
 
 	mutex_unlock(&port->file_mutex);
 
-	ida_free(&umad_ida, port->dev_num);
-
-	/* balances device_initialize() */
-	put_device(&port->sm_dev);
-	put_device(&port->dev);
+	if (port->dev_num < IB_UMAD_MAX_PORTS)
+		clear_bit(port->dev_num, dev_map);
+	else
+		clear_bit(port->dev_num - IB_UMAD_MAX_PORTS, overflow_map);
 }
 
 static void ib_umad_add_one(struct ib_device *device)
 {
 	struct ib_umad_device *umad_dev;
 	int s, e, i;
-	int count = 0;
 
-	s = rdma_start_port(device);
-	e = rdma_end_port(device);
+	if (rdma_node_get_transport(device->node_type) != RDMA_TRANSPORT_IB)
+		return;
 
-	umad_dev = kzalloc(struct_size(umad_dev, ports, e - s + 1), GFP_KERNEL);
+	if (device->node_type == RDMA_NODE_IB_SWITCH)
+		s = e = 0;
+	else {
+		s = 1;
+		e = device->phys_port_cnt;
+	}
+
+	umad_dev = kzalloc(sizeof *umad_dev +
+			   (e - s + 1) * sizeof (struct ib_umad_port),
+			   GFP_KERNEL);
 	if (!umad_dev)
 		return;
 
-	kref_init(&umad_dev->kref);
+	kobject_init(&umad_dev->kobj, &ib_umad_dev_ktype);
+
+	umad_dev->start_port = s;
+	umad_dev->end_port   = e;
+
 	for (i = s; i <= e; ++i) {
-		if (!rdma_cap_ib_mad(device, i))
-			continue;
+		umad_dev->port[i - s].umad_dev = umad_dev;
 
 		if (ib_umad_init_port(device, i, umad_dev,
-				      &umad_dev->ports[i - s]))
+				      &umad_dev->port[i - s]))
 			goto err;
-
-		count++;
 	}
-
-	if (!count)
-		goto free;
 
 	ib_set_client_data(device, &umad_client, umad_dev);
 
 	return;
 
 err:
-	while (--i >= s) {
-		if (!rdma_cap_ib_mad(device, i))
-			continue;
+	while (--i >= s)
+		ib_umad_kill_port(&umad_dev->port[i - s]);
 
-		ib_umad_kill_port(&umad_dev->ports[i - s]);
-	}
-free:
-	/* balances kref_init */
-	ib_umad_dev_put(umad_dev);
+	kobject_put(&umad_dev->kobj);
 }
 
-static void ib_umad_remove_one(struct ib_device *device, void *client_data)
+static void ib_umad_remove_one(struct ib_device *device)
 {
-	struct ib_umad_device *umad_dev = client_data;
-	unsigned int i;
+	struct ib_umad_device *umad_dev = ib_get_client_data(device, &umad_client);
+	int i;
 
 	if (!umad_dev)
 		return;
 
-	rdma_for_each_port (device, i) {
-		if (rdma_cap_ib_mad(device, i))
-			ib_umad_kill_port(
-				&umad_dev->ports[i - rdma_start_port(device)]);
-	}
-	/* balances kref_init() */
-	ib_umad_dev_put(umad_dev);
+	for (i = 0; i <= umad_dev->end_port - umad_dev->start_port; ++i)
+		ib_umad_kill_port(&umad_dev->port[i]);
+
+	kobject_put(&umad_dev->kobj);
+}
+
+static char *umad_devnode(struct device *dev, umode_t *mode)
+{
+	return kasprintf(GFP_KERNEL, "infiniband/%s", dev_name(dev));
 }
 
 static int __init ib_umad_init(void)
 {
 	int ret;
 
-	ret = register_chrdev_region(base_umad_dev,
-				     IB_UMAD_NUM_FIXED_MINOR * 2,
-				     umad_class.name);
+	ret = register_chrdev_region(base_dev, IB_UMAD_MAX_PORTS * 2,
+				     "infiniband_mad");
 	if (ret) {
-		pr_err("couldn't register device number\n");
+		printk(KERN_ERR "user_mad: couldn't register device number\n");
 		goto out;
 	}
 
-	ret = alloc_chrdev_region(&dynamic_umad_dev, 0,
-				  IB_UMAD_NUM_DYNAMIC_MINOR * 2,
-				  umad_class.name);
-	if (ret) {
-		pr_err("couldn't register dynamic device number\n");
-		goto out_alloc;
-	}
-	dynamic_issm_dev = dynamic_umad_dev + IB_UMAD_NUM_DYNAMIC_MINOR;
-
-	ret = class_register(&umad_class);
-	if (ret) {
-		pr_err("couldn't create class infiniband_mad\n");
+	umad_class = class_create(THIS_MODULE, "infiniband_mad");
+	if (IS_ERR(umad_class)) {
+		ret = PTR_ERR(umad_class);
+		printk(KERN_ERR "user_mad: couldn't create class infiniband_mad\n");
 		goto out_chrdev;
 	}
 
-	ret = ib_register_client(&umad_client);
-	if (ret)
-		goto out_class;
+	umad_class->devnode = umad_devnode;
 
-	ret = ib_register_client(&issm_client);
-	if (ret)
-		goto out_client;
+	ret = class_create_file(umad_class, &class_attr_abi_version.attr);
+	if (ret) {
+		printk(KERN_ERR "user_mad: couldn't create abi_version attribute\n");
+		goto out_class;
+	}
+
+	ret = ib_register_client(&umad_client);
+	if (ret) {
+		printk(KERN_ERR "user_mad: couldn't register ib_umad client\n");
+		goto out_class;
+	}
 
 	return 0;
 
-out_client:
-	ib_unregister_client(&umad_client);
 out_class:
-	class_unregister(&umad_class);
+	class_destroy(umad_class);
 
 out_chrdev:
-	unregister_chrdev_region(dynamic_umad_dev,
-				 IB_UMAD_NUM_DYNAMIC_MINOR * 2);
-
-out_alloc:
-	unregister_chrdev_region(base_umad_dev,
-				 IB_UMAD_NUM_FIXED_MINOR * 2);
+	unregister_chrdev_region(base_dev, IB_UMAD_MAX_PORTS * 2);
 
 out:
 	return ret;
@@ -1489,13 +1239,11 @@ out:
 
 static void __exit ib_umad_cleanup(void)
 {
-	ib_unregister_client(&issm_client);
 	ib_unregister_client(&umad_client);
-	class_unregister(&umad_class);
-	unregister_chrdev_region(base_umad_dev,
-				 IB_UMAD_NUM_FIXED_MINOR * 2);
-	unregister_chrdev_region(dynamic_umad_dev,
-				 IB_UMAD_NUM_DYNAMIC_MINOR * 2);
+	class_destroy(umad_class);
+	unregister_chrdev_region(base_dev, IB_UMAD_MAX_PORTS * 2);
+	if (overflow_maj)
+		unregister_chrdev_region(overflow_maj, IB_UMAD_MAX_PORTS * 2);
 }
 
 module_init(ib_umad_init);

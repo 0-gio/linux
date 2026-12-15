@@ -41,8 +41,9 @@
 #include <net/netfilter/nf_conntrack_expect.h>
 
 #ifdef CONFIG_NF_NAT_NEEDED
-#include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_rule.h>
+#else
+#include <linux/netfilter_ipv4/ip_nat_rule.h>
 #endif
 #include <linux/netfilter_ipv4/ipt_TRIGGER.h>
 
@@ -89,7 +90,7 @@ static LIST_HEAD(trigger_list);
 static void trigger_timer_refresh(struct ipt_trigger *trig)
 {
 	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
-	WARN_ON(!trig);
+	NF_CT_ASSERT(trig);
 	write_lock_bh(&trigger_lock);
 
 	/* Need del_timer for race avoidance (may already be dying). */
@@ -104,7 +105,7 @@ static void trigger_timer_refresh(struct ipt_trigger *trig)
 static void __del_trigger(struct ipt_trigger *trig)
 {
 	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
-	WARN_ON(!trig);
+	NF_CT_ASSERT(trig);
 
 	/* delete from 'trigger_list' */
 	list_del(&trig->list);
@@ -129,13 +130,13 @@ static int ip_ct_kill_triggered(struct nf_conn *i, void *ifindex)
 		return 0;
 }
 
-static void trigger_timeout(struct timer_list *timer)
+static void trigger_timeout(unsigned long ul_trig)
 {
-	struct ipt_trigger *trig = from_timer(trig, timer, timeout);
+	struct ipt_trigger *trig = (void *)ul_trig;
 
 	DEBUGP("%s: mport=%u-%u\n", __FUNCTION__, trig->ports.mport[0], trig->ports.mport[1]);
 
-	nf_ct_iterate_cleanup_net(&init_net, ip_ct_kill_triggered, (void *)trig, 0, 0);
+	nf_ct_iterate_cleanup(&init_net, ip_ct_kill_triggered, (void *)trig,0,0);
 
 	write_lock_bh(&trigger_lock);
 	__del_trigger(trig);
@@ -153,7 +154,7 @@ static void trigger_flush(void)
 
 		DEBUGP("%s: list_for_each_safe(): %p.\n", __FUNCTION__, trig);
 		del_timer(&trig->timeout);
-		nf_ct_iterate_cleanup_net(trig->net, ip_ct_kill_triggered, (void *)trig, 0, 0);
+		nf_ct_iterate_cleanup(trig->net, ip_ct_kill_triggered, (void *)trig,0,0);
 		__del_trigger(trig);
 	}
 	write_unlock_bh(&trigger_lock);
@@ -233,8 +234,11 @@ static unsigned int trigger_out(struct sk_buff **pskb, const void *targinfo)
 		}
 
 		INIT_LIST_HEAD(&trig->list);
-		timer_setup(&trig->timeout, trigger_timeout, 0);
+		init_timer(&trig->timeout);
+		trig->timeout.data = (unsigned long)trig;
+		trig->timeout.function = trigger_timeout;
 		trig->timeout.expires = jiffies + (TRIGGER_TIMEOUT * HZ);
+
 		trig->srcip = iph->saddr;
 		trig->mproto = iph->protocol;
 		trig->rproto = info->proto;
@@ -297,12 +301,12 @@ static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
 	struct tcphdr *tcph;
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
-	struct nf_nat_range2 range;
+	struct nf_nat_range newrange;
 
 	iph = ip_hdr(*pskb);
 	tcph = (void *)iph + (iph->ihl << 2);	/* Might be TCP, UDP */
 
-	WARN_ON(hooknum != NF_INET_PRE_ROUTING);
+	NF_CT_ASSERT(hooknum == NF_INET_PRE_ROUTING);
 	/* Check if the trigger-ed range has already existed in 'trigger_list'. */
 	trig = LIST_FIND(&trigger_list, trigger_in_matched, struct ipt_trigger *, iph->protocol, ntohs(tcph->dest));
 
@@ -311,20 +315,24 @@ static unsigned int trigger_dnat(struct sk_buff **pskb, unsigned int hooknum)
 
 	trig->reply = 1;	/* Confirm there has been a reply connection. */
 	ct = nf_ct_get(*pskb, &ctinfo);
-	WARN_ON(ct && (ctinfo != IP_CT_NEW));
+	NF_CT_ASSERT(ct && (ctinfo == IP_CT_NEW));
 
 	DEBUGP("Trigger DNAT: %pI4 ", &trig->srcip);
 	nf_ct_dump_tuple_ip(&ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple);
 
 	/* Alter the destination of imcoming packet. */
-	memset(&range, 0, sizeof(range));
-	range.flags = NF_NAT_RANGE_MAP_IPS;
-	range.min_addr.ip = range.max_addr.ip = trig->srcip;
+	memset(&newrange.min_addr, 0, sizeof(newrange.min_addr));
+	memset(&newrange.max_addr, 0, sizeof(newrange.max_addr));
+	memset(&newrange.min_proto, 0, sizeof(newrange.min_proto));
+	memset(&newrange.max_proto, 0, sizeof(newrange.max_proto));
+	newrange.flags = NF_NAT_RANGE_MAP_IPS;
+	newrange.min_addr.ip = trig->srcip;
+	newrange.max_addr.ip = trig->srcip;
 
 	ct->status |= IPS_TRIGGER;
 
 	/* Hand modified range to generic setup. */
-	return nf_nat_setup_info(ct, &range, NF_NAT_MANIP_DST);
+	return nf_nat_setup_info(ct, &newrange, NF_NAT_MANIP_DST);
 }
 
 static inline int trigger_refresh_matched(const struct ipt_trigger *i, u_int16_t proto, u_int16_t sport)
@@ -361,7 +369,7 @@ static unsigned int trigger_refresh(struct sk_buff **pskb)
 static unsigned int target(struct sk_buff *skb, const struct xt_action_param *par)
 {
 	const struct ipt_trigger_info *info = par->targinfo;
-	unsigned int hooknum = xt_hooknum(par);
+	unsigned int hooknum = par->hooknum;
 	const struct iphdr *iph = ip_hdr(skb);
 
 	/* DEBUGP("%s: type = %s\n", __FUNCTION__,

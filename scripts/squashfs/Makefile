@@ -4,21 +4,7 @@
 #
 SRCBASE ?= $(shell pwd)/../../../../../src/
 CC = gcc
-LD=ld
-AS=as
-AR=ar
-NM=nm
-OBJDUMP=objdump
-RANLIB=ranlib
-STRIP=strip
 export CC
-export LD
-export AS
-export AR
-export NM
-export OBJDUMP
-export RANLIB
-export STRIP
 #
 ############# Building gzip support ###########
 #
@@ -281,6 +267,7 @@ install: mksquashfs unsquashfs
 	cp unsquashfs $(INSTALL_DIR)
 
 .PHONY: xzutils xzutils-configure
+unexport CC CFLGAS LFLAGS LTCFLAGS CCASFLAGS AS OBJDUMP LD NM AR STRIP RANLIB
 xzutils: $(XZUTILSDIR)/configure $(XZUTILSDIR)/Makefile
 	$(MAKE) -C $(XZUTILSDIR)
 

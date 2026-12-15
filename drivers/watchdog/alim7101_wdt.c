@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *	ALi M7101 PMU Computer Watchdog Timer driver
  *
@@ -71,8 +70,8 @@ module_param(use_gpio, int, 0);
 MODULE_PARM_DESC(use_gpio,
 		"Use the gpio watchdog (required by old cobalt boards).");
 
-static void wdt_timer_ping(struct timer_list *);
-static DEFINE_TIMER(timer, wdt_timer_ping);
+static void wdt_timer_ping(unsigned long);
+static DEFINE_TIMER(timer, wdt_timer_ping, 0, 1);
 static unsigned long next_heartbeat;
 static unsigned long wdt_is_open;
 static char wdt_expect_close;
@@ -88,7 +87,7 @@ MODULE_PARM_DESC(nowayout,
  *	Whack the dog
  */
 
-static void wdt_timer_ping(struct timer_list *unused)
+static void wdt_timer_ping(unsigned long data)
 {
 	/* If we got a heartbeat pulse within the WDT_US_INTERVAL
 	 * we agree to ping the WDT
@@ -215,7 +214,7 @@ static int fop_open(struct inode *inode, struct file *file)
 		return -EBUSY;
 	/* Good, fire up the show */
 	wdt_startup();
-	return stream_open(inode, file);
+	return nonseekable_open(inode, file);
 }
 
 static int fop_close(struct inode *inode, struct file *file)
@@ -278,8 +277,8 @@ static long fop_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 			return -EINVAL;
 		timeout = new_timeout;
 		wdt_keepalive();
-	}
 		/* Fall through */
+	}
 	case WDIOC_GETTIMEOUT:
 		return put_user(timeout, p);
 	default:
@@ -302,28 +301,6 @@ static struct miscdevice wdt_miscdev = {
 	.fops	=	&wdt_fops,
 };
 
-static int wdt_restart_handle(struct notifier_block *this, unsigned long mode,
-			      void *cmd)
-{
-	/*
-	 * Cobalt devices have no way of rebooting themselves other
-	 * than getting the watchdog to pull reset, so we restart the
-	 * watchdog on reboot with no heartbeat.
-	 */
-	wdt_change(WDT_ENABLE);
-
-	/* loop until the watchdog fires */
-	while (true)
-		;
-
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block wdt_restart_handler = {
-	.notifier_call = wdt_restart_handle,
-	.priority = 128,
-};
-
 /*
  *	Notifier for system down
  */
@@ -334,6 +311,15 @@ static int wdt_notify_sys(struct notifier_block *this,
 	if (code == SYS_DOWN || code == SYS_HALT)
 		wdt_turnoff();
 
+	if (code == SYS_RESTART) {
+		/*
+		 * Cobalt devices have no way of rebooting themselves other
+		 * than getting the watchdog to pull reset, so we restart the
+		 * watchdog on reboot with no heartbeat
+		 */
+		wdt_change(WDT_ENABLE);
+		pr_info("Watchdog timer is now enabled with no heartbeat - should reboot in ~1 second\n");
+	}
 	return NOTIFY_DONE;
 }
 
@@ -352,7 +338,6 @@ static void __exit alim7101_wdt_unload(void)
 	/* Deregister */
 	misc_deregister(&wdt_miscdev);
 	unregister_reboot_notifier(&wdt_notifier);
-	unregister_restart_handler(&wdt_restart_handler);
 	pci_dev_put(alim7101_pmu);
 }
 
@@ -405,17 +390,11 @@ static int __init alim7101_wdt_init(void)
 		goto err_out;
 	}
 
-	rc = register_restart_handler(&wdt_restart_handler);
-	if (rc) {
-		pr_err("cannot register restart handler (err=%d)\n", rc);
-		goto err_out_reboot;
-	}
-
 	rc = misc_register(&wdt_miscdev);
 	if (rc) {
 		pr_err("cannot register miscdev on minor=%d (err=%d)\n",
 		       wdt_miscdev.minor, rc);
-		goto err_out_restart;
+		goto err_out_reboot;
 	}
 
 	if (nowayout)
@@ -425,8 +404,6 @@ static int __init alim7101_wdt_init(void)
 		timeout, nowayout);
 	return 0;
 
-err_out_restart:
-	unregister_restart_handler(&wdt_restart_handler);
 err_out_reboot:
 	unregister_reboot_notifier(&wdt_notifier);
 err_out:

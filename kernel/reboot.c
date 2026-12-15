@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/kernel/reboot.c
  *
@@ -17,7 +16,6 @@
 #include <linux/syscalls.h>
 #include <linux/syscore_ops.h>
 #include <linux/uaccess.h>
-#include <linux/sched.h>
 
 /*
  * this indicates whether you can reboot with ctrl-alt-del: the default is yes
@@ -33,7 +31,6 @@ EXPORT_SYMBOL(cad_pid);
 #define DEFAULT_REBOOT_MODE
 #endif
 enum reboot_mode reboot_mode DEFAULT_REBOOT_MODE;
-enum reboot_mode panic_reboot_mode = REBOOT_UNDEFINED;
 
 /*
  * This variable is used privately to keep track of whether or not
@@ -52,7 +49,6 @@ int reboot_force;
  */
 
 void (*pm_power_off_prepare)(void);
-EXPORT_SYMBOL_GPL(pm_power_off_prepare);
 
 /**
  *	emergency_restart - reboot the system
@@ -107,33 +103,6 @@ int unregister_reboot_notifier(struct notifier_block *nb)
 	return blocking_notifier_chain_unregister(&reboot_notifier_list, nb);
 }
 EXPORT_SYMBOL(unregister_reboot_notifier);
-
-static void devm_unregister_reboot_notifier(struct device *dev, void *res)
-{
-	WARN_ON(unregister_reboot_notifier(*(struct notifier_block **)res));
-}
-
-int devm_register_reboot_notifier(struct device *dev, struct notifier_block *nb)
-{
-	struct notifier_block **rcnb;
-	int ret;
-
-	rcnb = devres_alloc(devm_unregister_reboot_notifier,
-			    sizeof(*rcnb), GFP_KERNEL);
-	if (!rcnb)
-		return -ENOMEM;
-
-	ret = register_reboot_notifier(nb);
-	if (!ret) {
-		*rcnb = nb;
-		devres_add(dev, rcnb);
-	} else {
-		devres_free(rcnb);
-	}
-
-	return ret;
-}
-EXPORT_SYMBOL(devm_register_reboot_notifier);
 
 /*
  *	Notifier list for kernel code which wants to be called
@@ -244,16 +213,6 @@ void migrate_to_reboot_cpu(void)
  */
 void kernel_restart(char *cmd)
 {
-	int onoff;
-
-	onoff = enable_oopsbuf(1);
-	rcu_read_lock();
-	printk(KERN_WARNING "%s: current [%s] parent [%s],[%s]!\n",
-		__func__, current->comm, current->parent->comm,
-		current->parent->parent? current->parent->parent->comm : "NULL");
-	rcu_read_unlock();
-	enable_oopsbuf(onoff);
-
 	kernel_restart_prepare(cmd);
 	migrate_to_reboot_cpu();
 	syscore_shutdown();
@@ -281,16 +240,6 @@ static void kernel_shutdown_prepare(enum system_states state)
  */
 void kernel_halt(void)
 {
-	int onoff;
-
-	onoff = enable_oopsbuf(1);
-	rcu_read_lock();
-	printk(KERN_WARNING "%s: current [%s] parent [%s],[%s]!\n",
-		__func__, current->comm, current->parent->comm,
-		current->parent->parent? current->parent->parent->comm : "NULL");
-	rcu_read_unlock();
-	enable_oopsbuf(onoff);
-
 	kernel_shutdown_prepare(SYSTEM_HALT);
 	migrate_to_reboot_cpu();
 	syscore_shutdown();
@@ -307,16 +256,6 @@ EXPORT_SYMBOL_GPL(kernel_halt);
  */
 void kernel_power_off(void)
 {
-	int onoff;
-
-	onoff = enable_oopsbuf(1);
-	rcu_read_lock();
-	printk(KERN_WARNING "%s: current [%s] parent [%s],[%s]!\n",
-		__func__, current->comm, current->parent->comm,
-		current->parent->parent? current->parent->parent->comm : "NULL");
-	rcu_read_unlock();
-	enable_oopsbuf(onoff);
-
 	kernel_shutdown_prepare(SYSTEM_POWER_OFF);
 	if (pm_power_off_prepare)
 		pm_power_off_prepare();
@@ -328,7 +267,7 @@ void kernel_power_off(void)
 }
 EXPORT_SYMBOL_GPL(kernel_power_off);
 
-DEFINE_MUTEX(system_transition_mutex);
+static DEFINE_MUTEX(reboot_mutex);
 
 /*
  * Reboot system call: for obvious reasons only root may call it,
@@ -343,7 +282,7 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 {
 	struct pid_namespace *pid_ns = task_active_pid_ns(current);
 	char buffer[256];
-	int ret = 0, onoff;
+	int ret = 0;
 
 	/* We only trust the superuser with rebooting the system. */
 	if (!ns_capable(pid_ns->user_ns, CAP_SYS_BOOT))
@@ -362,14 +301,6 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 	 * pid_namespace, the command is handled by reboot_pid_ns() which will
 	 * call do_exit().
 	 */
-	onoff = enable_oopsbuf(1);
-	rcu_read_lock();
-	printk(KERN_WARNING "%s: cmd 0x%x, current [%s] parent [%s],[%s]!\n",
-		__func__, cmd, current->comm, current->parent->comm,
-		current->parent->parent? current->parent->parent->comm : "NULL");
-	rcu_read_unlock();
-	enable_oopsbuf(onoff);
-
 	ret = reboot_pid_ns(pid_ns, cmd);
 	if (ret)
 		return ret;
@@ -380,7 +311,7 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 	if ((cmd == LINUX_REBOOT_CMD_POWER_OFF) && !pm_power_off)
 		cmd = LINUX_REBOOT_CMD_HALT;
 
-	mutex_lock(&system_transition_mutex);
+	mutex_lock(&reboot_mutex);
 	switch (cmd) {
 	case LINUX_REBOOT_CMD_RESTART:
 		kernel_restart(NULL);
@@ -415,7 +346,7 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 		kernel_restart(buffer);
 		break;
 
-#ifdef CONFIG_KEXEC_CORE
+#ifdef CONFIG_KEXEC
 	case LINUX_REBOOT_CMD_KEXEC:
 		ret = kernel_kexec();
 		break;
@@ -431,7 +362,7 @@ SYSCALL_DEFINE4(reboot, int, magic1, int, magic2, unsigned int, cmd,
 		ret = -EINVAL;
 		break;
 	}
-	mutex_unlock(&system_transition_mutex);
+	mutex_unlock(&reboot_mutex);
 	return ret;
 }
 
@@ -456,9 +387,8 @@ void ctrl_alt_del(void)
 }
 
 char poweroff_cmd[POWEROFF_CMD_PATH_LEN] = "/sbin/poweroff";
-static const char reboot_cmd[] = "/sbin/reboot";
 
-static int run_cmd(const char *cmd)
+static int __orderly_poweroff(bool force)
 {
 	char **argv;
 	static char *envp[] = {
@@ -467,7 +397,8 @@ static int run_cmd(const char *cmd)
 		NULL
 	};
 	int ret;
-	argv = argv_split(GFP_KERNEL, cmd, NULL);
+
+	argv = argv_split(GFP_KERNEL, poweroff_cmd, NULL);
 	if (argv) {
 		ret = call_usermodehelper(argv[0], argv, envp, UMH_WAIT_EXEC);
 		argv_free(argv);
@@ -475,33 +406,8 @@ static int run_cmd(const char *cmd)
 		ret = -ENOMEM;
 	}
 
-	return ret;
-}
-
-static int __orderly_reboot(void)
-{
-	int ret;
-
-	ret = run_cmd(reboot_cmd);
-
-	if (ret) {
-		pr_warn("Failed to start orderly reboot: forcing the issue\n");
-		emergency_sync();
-		kernel_restart(NULL);
-	}
-
-	return ret;
-}
-
-static int __orderly_poweroff(bool force)
-{
-	int ret;
-
-	ret = run_cmd(poweroff_cmd);
-
 	if (ret && force) {
 		pr_warn("Failed to start orderly shutdown: forcing the issue\n");
-
 		/*
 		 * I guess this should try to kick off some daemon to sync and
 		 * poweroff asap.  Or not even bother syncing if we're doing an
@@ -530,38 +436,18 @@ static DECLARE_WORK(poweroff_work, poweroff_work_func);
  * This may be called from any context to trigger a system shutdown.
  * If the orderly shutdown fails, it will force an immediate shutdown.
  */
-void orderly_poweroff(bool force)
+int orderly_poweroff(bool force)
 {
 	if (force) /* do not override the pending "true" */
 		poweroff_force = true;
 	schedule_work(&poweroff_work);
+	return 0;
 }
 EXPORT_SYMBOL_GPL(orderly_poweroff);
-
-static void reboot_work_func(struct work_struct *work)
-{
-	__orderly_reboot();
-}
-
-static DECLARE_WORK(reboot_work, reboot_work_func);
-
-/**
- * orderly_reboot - Trigger an orderly system reboot
- *
- * This may be called from any context to trigger a system reboot.
- * If the orderly reboot fails, it will force an immediate reboot.
- */
-void orderly_reboot(void)
-{
-	schedule_work(&reboot_work);
-}
-EXPORT_SYMBOL_GPL(orderly_reboot);
 
 static int __init reboot_setup(char *str)
 {
 	for (;;) {
-		enum reboot_mode *mode;
-
 		/*
 		 * Having anything passed on the command line via
 		 * reboot= will cause us to disable DMI checking
@@ -569,24 +455,17 @@ static int __init reboot_setup(char *str)
 		 */
 		reboot_default = 0;
 
-		if (!strncmp(str, "panic_", 6)) {
-			mode = &panic_reboot_mode;
-			str += 6;
-		} else {
-			mode = &reboot_mode;
-		}
-
 		switch (*str) {
 		case 'w':
-			*mode = REBOOT_WARM;
+			reboot_mode = REBOOT_WARM;
 			break;
 
 		case 'c':
-			*mode = REBOOT_COLD;
+			reboot_mode = REBOOT_COLD;
 			break;
 
 		case 'h':
-			*mode = REBOOT_HARD;
+			reboot_mode = REBOOT_HARD;
 			break;
 
 		case 's':
@@ -596,18 +475,11 @@ static int __init reboot_setup(char *str)
 							isdigit(*(str+3)))
 				reboot_cpu = simple_strtoul(str+3, NULL, 0);
 			else
-				*mode = REBOOT_SOFT;
-			if (reboot_cpu >= num_possible_cpus()) {
-				pr_err("Ignoring the CPU number in reboot= option. "
-				       "CPU %d exceeds possible cpu number %d\n",
-				       reboot_cpu, num_possible_cpus());
-				reboot_cpu = 0;
-				break;
-			}
+				reboot_mode = REBOOT_SOFT;
 			break;
 
 		case 'g':
-			*mode = REBOOT_GPIO;
+			reboot_mode = REBOOT_GPIO;
 			break;
 
 		case 'b':

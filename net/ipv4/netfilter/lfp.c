@@ -20,7 +20,9 @@
 #include <net/ip.h>
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4.h>
+#include <net/netfilter/nf_nat_core.h>
 #include <net/netfilter/nf_conntrack.h>
+#include <net/netfilter/nf_conntrack_core.h>
 #include <linux/netfilter/nf_conntrack_common.h>
 #include <linux/netfilter_ipv4/ip_tables.h>
 #include <linux/proc_fs.h>
@@ -47,6 +49,8 @@ static struct lfp_port_s lfp_ports[NR_ALL_LFP_PORTS] = {
 	[1] = {  20 },
 };
 static int next_slot = NR_STATIC_LFP_PORTS;
+
+#define NFC_LFP_ENABLE (1<<30)
 
 typedef int (*lfpHitHook)(int pf, unsigned int hook, struct sk_buff *skb);
 lfpHitHook lfp_hit_hook = NULL;
@@ -129,7 +133,6 @@ static int lfp_read_proc(struct seq_file *m, void *v)
 	seq_printf(m, "%x,%p,%d\n", lfp_ip, lfp_hit_hook, LFP_DEBUG);
         return 0;
 }
-
 
 /* Add port to LFP ports list
  * @return:
@@ -282,7 +285,7 @@ static const struct file_operations lfp_ctl_ops = {
 	.read    = seq_read,
 	.write	 = lfp_ctrl,
 	.llseek  = seq_lseek,
-	.release = single_release,
+	.release = seq_release_net,
 };
 
 static const struct file_operations lfp_port_ops = {
@@ -291,7 +294,7 @@ static const struct file_operations lfp_port_ops = {
 	.read    = seq_read,
 	.write	 = lfp_port_write_proc,
 	.llseek  = seq_lseek,
-	.release = single_release,
+	.release = seq_release_net,
 };
 #endif	/* CONFIG_PROC_FS */
 
@@ -319,6 +322,7 @@ err1:
 	DEBUGP("LFP proc create fail!\n");
 	return -ENOMEM;
 #endif
+
 }
 
 static void __exit fini(void)

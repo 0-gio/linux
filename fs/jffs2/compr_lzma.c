@@ -36,14 +36,14 @@ STATIC int INIT lzma_alloc_workspace(CLzmaEncProps *props)
 		lzma_free_workspace();
 		return -1;
 	}
-
+	
 	if (LzmaEnc_WriteProperties(p, propsEncoded, &propsSize) != SZ_OK)
 	{
 		lzma_free_workspace();
 		return -1;
 	}
 
-	return 0;
+        return 0;
 }
 
 STATIC int jffs2_lzma_compress(unsigned char *data_in, unsigned char *cpage_out,
@@ -78,7 +78,7 @@ STATIC int jffs2_lzma_decompress(unsigned char *data_in, unsigned char *cpage_ou
 	SizeT dl = (SizeT)destlen;
 	SizeT sl = (SizeT)srclen;
 	ELzmaStatus status;
-
+	
 	ret = LzmaDecode(cpage_out, &dl, data_in, &sl, propsEncoded,
 		propsSize, LZMA_FINISH_ANY, &status, &lzma_alloc);
 
@@ -99,26 +99,26 @@ static struct jffs2_compressor jffs2_lzma_comp = {
 
 int INIT jffs2_lzma_init(void)
 {
-	int ret;
+        int ret;
 	CLzmaEncProps props;
 	LzmaEncProps_Init(&props);
 
-	props.dictSize = LZMA_BEST_DICT(0x2000);
-	props.level = LZMA_BEST_LEVEL;
-	props.lc = LZMA_BEST_LC;
-	props.lp = LZMA_BEST_LP;
-	props.pb = LZMA_BEST_PB;
-	props.fb = LZMA_BEST_FB;
+        props.dictSize = LZMA_BEST_DICT(0x2000);
+        props.level = LZMA_BEST_LEVEL;
+        props.lc = LZMA_BEST_LC;
+        props.lp = LZMA_BEST_LP;
+        props.pb = LZMA_BEST_PB;
+        props.fb = LZMA_BEST_FB;
 
 	ret = lzma_alloc_workspace(&props);
-	if (ret < 0)
-		return ret;
+        if (ret < 0)
+                return ret;
 
 	ret = jffs2_register_compressor(&jffs2_lzma_comp);
 	if (ret)
 		lzma_free_workspace();
-
-	return ret;
+	
+        return ret;
 }
 
 void jffs2_lzma_exit(void)

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * kernel/power/wakelock.c
  *
@@ -18,16 +17,13 @@
 #include <linux/list.h>
 #include <linux/rbtree.h>
 #include <linux/slab.h>
-#include <linux/workqueue.h>
-
-#include "power.h"
 
 static DEFINE_MUTEX(wakelocks_lock);
 
 struct wakelock {
 	char			*name;
 	struct rb_node		node;
-	struct wakeup_source	*ws;
+	struct wakeup_source	ws;
 #ifdef CONFIG_PM_WAKELOCKS_GC
 	struct list_head	lru;
 #endif
@@ -39,20 +35,23 @@ ssize_t pm_show_wakelocks(char *buf, bool show_active)
 {
 	struct rb_node *node;
 	struct wakelock *wl;
-	int len = 0;
+	char *str = buf;
+	char *end = buf + PAGE_SIZE;
 
 	mutex_lock(&wakelocks_lock);
 
 	for (node = rb_first(&wakelocks_tree); node; node = rb_next(node)) {
 		wl = rb_entry(node, struct wakelock, node);
-		if (wl->ws->active == show_active)
-			len += sysfs_emit_at(buf, len, "%s ", wl->name);
+		if (wl->ws.active == show_active)
+			str += scnprintf(str, end - str, "%s ", wl->name);
 	}
+	if (str > buf)
+		str--;
 
-	len += sysfs_emit_at(buf, len, "\n");
+	str += scnprintf(str, end - str, "\n");
 
 	mutex_unlock(&wakelocks_lock);
-	return len;
+	return (str - buf);
 }
 
 #if CONFIG_PM_WAKELOCKS_LIMIT > 0
@@ -82,9 +81,7 @@ static inline void decrement_wakelocks_number(void) {}
 #define WL_GC_COUNT_MAX	100
 #define WL_GC_TIME_SEC	300
 
-static void __wakelocks_gc(struct work_struct *work);
 static LIST_HEAD(wakelocks_lru_list);
-static DECLARE_WORK(wakelock_work, __wakelocks_gc);
 static unsigned int wakelocks_gc_count;
 
 static inline void wakelocks_lru_add(struct wakelock *wl)
@@ -97,28 +94,29 @@ static inline void wakelocks_lru_most_recent(struct wakelock *wl)
 	list_move(&wl->lru, &wakelocks_lru_list);
 }
 
-static void __wakelocks_gc(struct work_struct *work)
+static void wakelocks_gc(void)
 {
 	struct wakelock *wl, *aux;
 	ktime_t now;
 
-	mutex_lock(&wakelocks_lock);
+	if (++wakelocks_gc_count <= WL_GC_COUNT_MAX)
+		return;
 
 	now = ktime_get();
 	list_for_each_entry_safe_reverse(wl, aux, &wakelocks_lru_list, lru) {
 		u64 idle_time_ns;
 		bool active;
 
-		spin_lock_irq(&wl->ws->lock);
-		idle_time_ns = ktime_to_ns(ktime_sub(now, wl->ws->last_time));
-		active = wl->ws->active;
-		spin_unlock_irq(&wl->ws->lock);
+		spin_lock_irq(&wl->ws.lock);
+		idle_time_ns = ktime_to_ns(ktime_sub(now, wl->ws.last_time));
+		active = wl->ws.active;
+		spin_unlock_irq(&wl->ws.lock);
 
 		if (idle_time_ns < ((u64)WL_GC_TIME_SEC * NSEC_PER_SEC))
 			break;
 
 		if (!active) {
-			wakeup_source_unregister(wl->ws);
+			wakeup_source_remove(&wl->ws);
 			rb_erase(&wl->node, &wakelocks_tree);
 			list_del(&wl->lru);
 			kfree(wl->name);
@@ -127,16 +125,6 @@ static void __wakelocks_gc(struct work_struct *work)
 		}
 	}
 	wakelocks_gc_count = 0;
-
-	mutex_unlock(&wakelocks_lock);
-}
-
-static void wakelocks_gc(void)
-{
-	if (++wakelocks_gc_count <= WL_GC_COUNT_MAX)
-		return;
-
-	schedule_work(&wakelock_work);
 }
 #else /* !CONFIG_PM_WAKELOCKS_GC */
 static inline void wakelocks_lru_add(struct wakelock *wl) {}
@@ -184,15 +172,8 @@ static struct wakelock *wakelock_lookup_add(const char *name, size_t len,
 		kfree(wl);
 		return ERR_PTR(-ENOMEM);
 	}
-
-	wl->ws = wakeup_source_register(NULL, wl->name);
-	if (!wl->ws) {
-		kfree(wl->name);
-		kfree(wl);
-		return ERR_PTR(-ENOMEM);
-	}
-	wl->ws->last_time = ktime_get();
-
+	wl->ws.name = wl->name;
+	wakeup_source_add(&wl->ws);
 	rb_link_node(&wl->node, parent, node);
 	rb_insert_color(&wl->node, &wakelocks_tree);
 	wakelocks_lru_add(wl);
@@ -236,9 +217,9 @@ int pm_wake_lock(const char *buf)
 		u64 timeout_ms = timeout_ns + NSEC_PER_MSEC - 1;
 
 		do_div(timeout_ms, NSEC_PER_MSEC);
-		__pm_wakeup_event(wl->ws, timeout_ms);
+		__pm_wakeup_event(&wl->ws, timeout_ms);
 	} else {
-		__pm_stay_awake(wl->ws);
+		__pm_stay_awake(&wl->ws);
 	}
 
 	wakelocks_lru_most_recent(wl);
@@ -274,7 +255,7 @@ int pm_wake_unlock(const char *buf)
 		ret = PTR_ERR(wl);
 		goto out;
 	}
-	__pm_relax(wl->ws);
+	__pm_relax(&wl->ws);
 
 	wakelocks_lru_most_recent(wl);
 	wakelocks_gc();

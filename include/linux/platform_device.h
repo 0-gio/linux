@@ -1,35 +1,33 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * platform_device.h - generic, centralized driver model
  *
  * Copyright (c) 2001-2003 Patrick Mochel <mochel@osdl.org>
  *
- * See Documentation/driver-api/driver-model/ for more information.
+ * This file is released under the GPLv2
+ *
+ * See Documentation/driver-model/ for more information.
  */
 
 #ifndef _PLATFORM_DEVICE_H_
 #define _PLATFORM_DEVICE_H_
 
 #include <linux/device.h>
+#include <linux/mod_devicetable.h>
 
 #define PLATFORM_DEVID_NONE	(-1)
 #define PLATFORM_DEVID_AUTO	(-2)
 
 struct mfd_cell;
-struct property_entry;
-struct platform_device_id;
 
 struct platform_device {
 	const char	*name;
 	int		id;
 	bool		id_auto;
 	struct device	dev;
-	u64		platform_dma_mask;
 	u32		num_resources;
 	struct resource	*resource;
 
 	const struct platform_device_id	*id_entry;
-	char *driver_override; /* Driver name to force a match */
 
 	/* MFD cell pointer */
 	struct mfd_cell *mfd_cell;
@@ -40,7 +38,6 @@ struct platform_device {
 
 #define platform_get_device_id(pdev)	((pdev)->id_entry)
 
-#define dev_is_platform(dev) ((dev)->bus == &platform_bus_type)
 #define to_platform_device(x) container_of((x), struct platform_device, dev)
 
 extern int platform_device_register(struct platform_device *);
@@ -49,29 +46,19 @@ extern void platform_device_unregister(struct platform_device *);
 extern struct bus_type platform_bus_type;
 extern struct device platform_bus;
 
+extern void arch_setup_pdev_archdata(struct platform_device *);
 extern struct resource *platform_get_resource(struct platform_device *,
 					      unsigned int, unsigned int);
-extern struct device *
-platform_find_device_by_driver(struct device *start,
-			       const struct device_driver *drv);
-extern void __iomem *
-devm_platform_ioremap_resource(struct platform_device *pdev,
-			       unsigned int index);
 extern int platform_get_irq(struct platform_device *, unsigned int);
-extern int platform_get_irq_optional(struct platform_device *, unsigned int);
-extern int platform_irq_count(struct platform_device *);
 extern struct resource *platform_get_resource_byname(struct platform_device *,
 						     unsigned int,
 						     const char *);
 extern int platform_get_irq_byname(struct platform_device *, const char *);
-extern int platform_get_irq_byname_optional(struct platform_device *dev,
-					    const char *name);
 extern int platform_add_devices(struct platform_device **, int);
 
 struct platform_device_info {
 		struct device *parent;
-		struct fwnode_handle *fwnode;
-		bool of_node_reused;
+		struct acpi_dev_node acpi_node;
 
 		const char *name;
 		int id;
@@ -82,8 +69,6 @@ struct platform_device_info {
 		const void *data;
 		size_t size_data;
 		u64 dma_mask;
-
-		struct property_entry *properties;
 };
 extern struct platform_device *platform_device_register_full(
 		const struct platform_device_info *pdevinfo);
@@ -181,8 +166,6 @@ extern int platform_device_add_resources(struct platform_device *pdev,
 					 unsigned int num);
 extern int platform_device_add_data(struct platform_device *pdev,
 				    const void *data, size_t size);
-extern int platform_device_add_properties(struct platform_device *pdev,
-				const struct property_entry *properties);
 extern int platform_device_add(struct platform_device *pdev);
 extern void platform_device_del(struct platform_device *pdev);
 extern void platform_device_put(struct platform_device *pdev);
@@ -213,10 +196,8 @@ extern void platform_driver_unregister(struct platform_driver *);
 /* non-hotpluggable platform devices may use this so that probe() and
  * its support may live in __init sections, conserving runtime memory.
  */
-#define platform_driver_probe(drv, probe) \
-	__platform_driver_probe(drv, probe, THIS_MODULE)
-extern int __platform_driver_probe(struct platform_driver *driver,
-		int (*probe)(struct platform_device *), struct module *module);
+extern int platform_driver_probe(struct platform_driver *driver,
+		int (*probe)(struct platform_device *));
 
 static inline void *platform_get_drvdata(const struct platform_device *pdev)
 {
@@ -238,15 +219,6 @@ static inline void platform_set_drvdata(struct platform_device *pdev,
 	module_driver(__platform_driver, platform_driver_register, \
 			platform_driver_unregister)
 
-/* builtin_platform_driver() - Helper macro for builtin drivers that
- * don't do anything special in driver init.  This eliminates some
- * boilerplate.  Each driver may only use this macro once, and
- * calling it replaces device_initcall().  Note this is meant to be
- * a parallel of module_platform_driver() above, but w/o _exit stuff.
- */
-#define builtin_platform_driver(__platform_driver) \
-	builtin_driver(__platform_driver, platform_driver_register)
-
 /* module_platform_driver_probe() - Helper macro for drivers that don't do
  * anything special in module init/exit.  This eliminates a lot of
  * boilerplate.  Each module may only use this macro once, and
@@ -265,34 +237,10 @@ static void __exit __platform_driver##_exit(void) \
 } \
 module_exit(__platform_driver##_exit);
 
-/* builtin_platform_driver_probe() - Helper macro for drivers that don't do
- * anything special in device init.  This eliminates some boilerplate.  Each
- * driver may only use this macro once, and using it replaces device_initcall.
- * This is meant to be a parallel of module_platform_driver_probe above, but
- * without the __exit parts.
- */
-#define builtin_platform_driver_probe(__platform_driver, __platform_probe) \
-static int __init __platform_driver##_init(void) \
-{ \
-	return platform_driver_probe(&(__platform_driver), \
-				     __platform_probe);    \
-} \
-device_initcall(__platform_driver##_init); \
-
-#define platform_create_bundle(driver, probe, res, n_res, data, size) \
-	__platform_create_bundle(driver, probe, res, n_res, data, size, THIS_MODULE)
-extern struct platform_device *__platform_create_bundle(
+extern struct platform_device *platform_create_bundle(
 	struct platform_driver *driver, int (*probe)(struct platform_device *),
 	struct resource *res, unsigned int n_res,
-	const void *data, size_t size, struct module *module);
-
-int __platform_register_drivers(struct platform_driver * const *drivers,
-				unsigned int count, struct module *owner);
-void platform_unregister_drivers(struct platform_driver * const *drivers,
-				 unsigned int count);
-
-#define platform_register_drivers(drivers, count) \
-	__platform_register_drivers(drivers, count, THIS_MODULE)
+	const void *data, size_t size);
 
 /* early platform driver interface */
 struct early_platform_driver {
@@ -365,8 +313,6 @@ extern int platform_pm_restore(struct device *dev);
 #define platform_pm_poweroff		NULL
 #define platform_pm_restore		NULL
 #endif
-
-extern int platform_dma_configure(struct device *dev);
 
 #ifdef CONFIG_PM_SLEEP
 #define USE_PLATFORM_PM_SLEEP_OPS \

@@ -45,22 +45,24 @@ void udf_free_inode(struct inode *inode)
 	udf_free_blocks(sb, NULL, &UDF_I(inode)->i_location, 0, 1);
 }
 
-struct inode *udf_new_inode(struct inode *dir, umode_t mode)
+struct inode *udf_new_inode(struct inode *dir, umode_t mode, int *err)
 {
 	struct super_block *sb = dir->i_sb;
 	struct udf_sb_info *sbi = UDF_SB(sb);
 	struct inode *inode;
-	udf_pblk_t block;
+	int block;
 	uint32_t start = UDF_I(dir)->i_location.logicalBlockNum;
 	struct udf_inode_info *iinfo;
 	struct udf_inode_info *dinfo = UDF_I(dir);
 	struct logicalVolIntegrityDescImpUse *lvidiu;
-	int err;
 
 	inode = new_inode(sb);
 
-	if (!inode)
-		return ERR_PTR(-ENOMEM);
+	if (!inode) {
+		*err = -ENOMEM;
+		return NULL;
+	}
+	*err = -ENOSPC;
 
 	iinfo = UDF_I(inode);
 	if (UDF_QUERY_FLAG(inode->i_sb, UDF_FLAG_USE_EXTENDED_FE)) {
@@ -78,22 +80,21 @@ struct inode *udf_new_inode(struct inode *dir, umode_t mode)
 	}
 	if (!iinfo->i_ext.i_data) {
 		iput(inode);
-		return ERR_PTR(-ENOMEM);
+		*err = -ENOMEM;
+		return NULL;
 	}
 
-	err = -ENOSPC;
 	block = udf_new_block(dir->i_sb, NULL,
 			      dinfo->i_location.partitionReferenceNum,
-			      start, &err);
-	if (err) {
+			      start, err);
+	if (*err) {
 		iput(inode);
-		return ERR_PTR(err);
+		return NULL;
 	}
 
 	lvidiu = udf_sb_lvidiu(sb);
 	if (lvidiu) {
 		iinfo->i_unique = lvid_get_unique_id(sb);
-		inode->i_generation = iinfo->i_unique;
 		mutex_lock(&sbi->s_alloc_mutex);
 		if (S_ISDIR(mode))
 			le32_add_cpu(&lvidiu->numDirs, 1);
@@ -104,10 +105,6 @@ struct inode *udf_new_inode(struct inode *dir, umode_t mode)
 	}
 
 	inode_init_owner(inode, dir, mode);
-	if (UDF_QUERY_FLAG(sb, UDF_FLAG_UID_SET))
-		inode->i_uid = sbi->s_uid;
-	if (UDF_QUERY_FLAG(sb, UDF_FLAG_GID_SET))
-		inode->i_gid = sbi->s_gid;
 
 	iinfo->i_location.logicalBlockNum = block;
 	iinfo->i_location.partitionReferenceNum =
@@ -118,23 +115,17 @@ struct inode *udf_new_inode(struct inode *dir, umode_t mode)
 	iinfo->i_lenAlloc = 0;
 	iinfo->i_use = 0;
 	iinfo->i_checkpoint = 1;
-	iinfo->i_extraPerms = FE_PERM_U_CHATTR;
-	udf_update_extra_perms(inode, mode);
-
 	if (UDF_QUERY_FLAG(inode->i_sb, UDF_FLAG_USE_AD_IN_ICB))
 		iinfo->i_alloc_type = ICBTAG_FLAG_AD_IN_ICB;
 	else if (UDF_QUERY_FLAG(inode->i_sb, UDF_FLAG_USE_SHORT_AD))
 		iinfo->i_alloc_type = ICBTAG_FLAG_AD_SHORT;
 	else
 		iinfo->i_alloc_type = ICBTAG_FLAG_AD_LONG;
-	inode->i_mtime = inode->i_atime = inode->i_ctime = current_time(inode);
-	iinfo->i_crtime = inode->i_mtime;
-	if (unlikely(insert_inode_locked(inode) < 0)) {
-		make_bad_inode(inode);
-		iput(inode);
-		return ERR_PTR(-EIO);
-	}
+	inode->i_mtime = inode->i_atime = inode->i_ctime =
+		iinfo->i_crtime = current_fs_time(inode->i_sb);
+	insert_inode_hash(inode);
 	mark_inode_dirty(inode);
 
+	*err = 0;
 	return inode;
 }

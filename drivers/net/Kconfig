@@ -1,4 +1,3 @@
-# SPDX-License-Identifier: GPL-2.0-only
 #
 # Network device configuration
 #
@@ -63,56 +62,14 @@ config DUMMY
 	  this device is consigned into oblivion) with a configurable IP
 	  address. It is most commonly used in order to make your currently
 	  inactive SLIP address seem like a real address for local programs.
-	  If you use SLIP or PPP, you might want to say Y here. It won't
-	  enlarge your kernel. What a deal. Read about it in the Network
+	  If you use SLIP or PPP, you might want to say Y here. Since this
+	  thing often comes in handy, the default is Y. It won't enlarge your
+	  kernel either. What a deal. Read about it in the Network
 	  Administrator's Guide, available from
 	  <http://www.tldp.org/docs.html#guide>.
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called dummy.
-
-config X_WIREGUARD
-	tristate "WireGuard secure network tunnel"
-	depends on NET && INET
-	depends on IPV6 || !IPV6
-	select NET_UDP_TUNNEL
-	select DST_CACHE
-	select CRYPTO
-	select CRYPTO_LIB_CURVE25519
-	select CRYPTO_LIB_CHACHA20POLY1305
-	select CRYPTO_LIB_BLAKE2S
-	select CRYPTO_CHACHA20_X86_64 if X86 && 64BIT
-	select CRYPTO_POLY1305_X86_64 if X86 && 64BIT
-	select CRYPTO_BLAKE2S_X86 if X86 && 64BIT
-	select CRYPTO_CURVE25519_X86 if X86 && 64BIT
-	select ARM_CRYPTO if ARM
-	select ARM64_CRYPTO if ARM64
-	select CRYPTO_CHACHA20_NEON if ARM || (ARM64 && KERNEL_MODE_NEON)
-	select CRYPTO_POLY1305_NEON if ARM64 && KERNEL_MODE_NEON
-	select CRYPTO_POLY1305_ARM if ARM
-	select CRYPTO_CURVE25519_NEON if ARM && KERNEL_MODE_NEON
-	select CRYPTO_CHACHA_MIPS if CPU_MIPS32_R2
-	select CRYPTO_POLY1305_MIPS if MIPS
-	help
-	  WireGuard is a secure, fast, and easy to use replacement for IPSec
-	  that uses modern cryptography and clever networking tricks. It's
-	  designed to be fairly general purpose and abstract enough to fit most
-	  use cases, while at the same time remaining extremely simple to
-	  configure. See www.wireguard.com for more info.
-
-	  It's safe to say Y or M here, as the driver is very lightweight and
-	  is only in use when an administrator chooses to add an interface.
-
-config WIREGUARD_DEBUG
-	bool "Debugging checks and verbose messages"
-	depends on WIREGUARD
-	help
-	  This will write log messages for handshake and other events
-	  that occur for a WireGuard interface. It will also perform some
-	  extra validation checks and unit tests at various points. This is
-	  only useful for debugging.
-
-	  Say N here unless you know what you're doing.
 
 config EQUALIZER
 	tristate "EQL (serial line load balancing) support"
@@ -149,7 +106,6 @@ config NET_FC
 config IFB
 	tristate "Intermediate Functional Block support"
 	depends on NET_CLS_ACT
-	select NET_REDIRECT
 	---help---
 	  This is an intermediate driver that allows sharing of
 	  resources.
@@ -180,7 +136,6 @@ config MACVTAP
 	tristate "MAC-VLAN based tap driver"
 	depends on MACVLAN
 	depends on INET
-	select TAP
 	help
 	  This adds a specialized tap character device driver that is based
 	  on the MAC-VLAN network interface, called macvtap. A macvtap device
@@ -190,49 +145,10 @@ config MACVTAP
 	  To compile this driver as a module, choose M here: the module
 	  will be called macvtap.
 
-config IPVLAN_L3S
-	depends on NETFILTER
-	depends on IPVLAN
-	def_bool y
-	select NET_L3_MASTER_DEV
-
-config IPVLAN
-    tristate "IP-VLAN support"
-    depends on INET
-    depends on IPV6 || !IPV6
-    ---help---
-      This allows one to create virtual devices off of a main interface
-      and packets will be delivered based on the dest L3 (IPv6/IPv4 addr)
-      on packets. All interfaces (including the main interface) share L2
-      making it transparent to the connected L2 switch.
-
-      Ipvlan devices can be added using the "ip" command from the
-      iproute2 package starting with the iproute2-3.19 release:
-
-      "ip link add link <main-dev> [ NAME ] type ipvlan"
-
-      To compile this driver as a module, choose M here: the module
-      will be called ipvlan.
-
-config IPVTAP
-	tristate "IP-VLAN based tap driver"
-	depends on IPVLAN
-	depends on INET
-	select TAP
-	---help---
-	  This adds a specialized tap character device driver that is based
-	  on the IP-VLAN network interface, called ipvtap. An ipvtap device
-	  can be added in the same way as a ipvlan device, using 'type
-	  ipvtap', and then be accessed through the tap user space interface.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called ipvtap.
-
 config VXLAN
        tristate "Virtual eXtensible Local Area Network (VXLAN)"
        depends on INET
-       select NET_UDP_TUNNEL
-       select GRO_CELLS
+       select NET_IP_TUNNEL
        ---help---
 	  This allows one to create vxlan virtual interfaces that provide
 	  Layer 2 Networks over Layer 3 Networks. VXLAN is often used
@@ -242,48 +158,6 @@ config VXLAN
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called vxlan.
-
-config GENEVE
-       tristate "Generic Network Virtualization Encapsulation"
-       depends on INET
-       depends on IPV6 || !IPV6
-       select NET_UDP_TUNNEL
-       select GRO_CELLS
-       ---help---
-	  This allows one to create geneve virtual interfaces that provide
-	  Layer 2 Networks over Layer 3 Networks. GENEVE is often used
-	  to tunnel virtual network infrastructure in virtualized environments.
-	  For more information see:
-	    http://tools.ietf.org/html/draft-gross-geneve-02
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called geneve.
-
-config GTP
-	tristate "GPRS Tunneling Protocol datapath (GTP-U)"
-	depends on INET
-	select NET_UDP_TUNNEL
-	---help---
-	  This allows one to create gtp virtual interfaces that provide
-	  the GPRS Tunneling Protocol datapath (GTP-U). This tunneling protocol
-	  is used to prevent subscribers from accessing mobile carrier core
-	  network infrastructure. This driver requires a userspace software that
-	  implements the signaling protocol (GTP-C) to update its PDP context
-	  base, such as OpenGGSN <http://git.osmocom.org/openggsn/). This
-	  tunneling protocol is implemented according to the GSM TS 09.60 and
-	  3GPP TS 29.060 standards.
-
-	  To compile this drivers as a module, choose M here: the module
-	  wil be called gtp.
-
-config MACSEC
-	tristate "IEEE 802.1AE MAC-level encryption (MACsec)"
-	select CRYPTO
-	select CRYPTO_AES
-	select CRYPTO_GCM
-	select GRO_CELLS
-	---help---
-	   MACsec is an encryption standard for Ethernet.
 
 config NETCONSOLE
 	tristate "Network console logging support"
@@ -303,14 +177,18 @@ config NETCONSOLE_DYNAMIC
 
 config NETPOLL
 	def_bool NETCONSOLE
-	select SRCU
+
+config NETPOLL_TRAP
+	bool "Netpoll traffic trapping"
+	default n
+	depends on NETPOLL
 
 config NET_POLL_CONTROLLER
 	def_bool NETPOLL
 
 config NTB_NETDEV
-	tristate "Virtual Ethernet over NTB Transport"
-	depends on NTB_TRANSPORT
+	tristate "Virtual Ethernet over NTB"
+	depends on NTB
 
 config RIONET
 	tristate "RapidIO Ethernet over messaging driver support"
@@ -337,7 +215,7 @@ config IMQ
 	  and distribute bandwidth among them. Iptables is used to specify
 	  through which IMQ device, if any, packets travel.
 
-	  More information at: https://github.com/imq/linuximq
+	  More information at: http://www.linuximq.net/
 
 	  To compile this driver as a module, choose M here: the module
 	  will be called imq.  If unsure, say N.
@@ -365,7 +243,7 @@ choice
 	  This settings are specially usefull when trying to use IMQ
 	  to shape NATed clients.
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -380,7 +258,7 @@ config IMQ_BEHAVIOR_AA
 	  PREROUTING:   After NAT
 	  POSTROUTING:  After NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -395,7 +273,7 @@ config IMQ_BEHAVIOR_AB
 	  PREROUTING:   After NAT
 	  POSTROUTING:  Before NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -410,7 +288,7 @@ config IMQ_BEHAVIOR_BA
 	  PREROUTING:   Before NAT
 	  POSTROUTING:  After NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -425,7 +303,7 @@ config IMQ_BEHAVIOR_BB
 	  PREROUTING:   Before NAT
 	  POSTROUTING:  Before NAT
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -441,7 +319,7 @@ config IMQ_NUM_DEVS
 
 	  The default value is 16.
 
-	  More information can be found at: https://github.com/imq/linuximq
+	  More information can be found at: www.linuximq.net
 
 	  If not sure leave the default settings alone.
 
@@ -469,26 +347,6 @@ config TUN
 
 	  If you don't know what to use this for, you don't need it.
 
-config TAP
-	tristate
-	---help---
-	  This option is selected by any driver implementing tap user space
-	  interface for a virtual interface to re-use core tap functionality.
-
-config TUN_VNET_CROSS_LE
-	bool "Support for cross-endian vnet headers on little-endian kernels"
-	default n
-	---help---
-	  This option allows TUN/TAP and MACVTAP device drivers in a
-	  little-endian kernel to parse vnet headers that come from a
-	  big-endian legacy virtio device.
-
-	  Userspace programs can control the feature using the TUNSETVNETBE
-	  and TUNGETVNETBE ioctls.
-
-	  Unless you have a little-endian system hosting a big-endian virtual
-	  machine with a legacy virtio NIC, you should say N.
-
 config VETH
 	tristate "Virtual ethernet pair device"
 	---help---
@@ -499,10 +357,10 @@ config VETH
 config VIRTIO_NET
 	tristate "Virtio network driver"
 	depends on VIRTIO
-	select NET_FAILOVER
+	select AVERAGE
 	---help---
 	  This is the virtual network driver for virtio.  It can be used with
-	  QEMU based VMMs (like KVM or Xen).  Say Y or M.
+	  lguest or QEMU based VMMs (like KVM or Xen).  Say Y or M.
 
 config NLMON
 	tristate "Virtual netlink monitoring device"
@@ -513,24 +371,6 @@ config NLMON
 	  messages if they tap into the netlink device, record pcaps for further
 	  diagnostics, etc. This is mostly intended for developers or support
 	  to debug netlink issues. If unsure, say N.
-
-config NET_VRF
-	tristate "Virtual Routing and Forwarding (Lite)"
-	depends on IP_MULTIPLE_TABLES
-	depends on NET_L3_MASTER_DEV
-	depends on IPV6 || IPV6=n
-	depends on IPV6_MULTIPLE_TABLES || IPV6=n
-	---help---
-	  This option enables the support for mapping interfaces into VRF's. The
-	  support enables VRF devices.
-
-config VSOCKMON
-    tristate "Virtual vsock monitoring device"
-    depends on VHOST_VSOCK
-    ---help---
-     This option enables a monitoring net device for vsock sockets. It is
-     mostly intended for developers or support to debug vsock issues. If
-     unsure, say N.
 
 endif # NET_CORE
 
@@ -564,10 +404,10 @@ config NET_SB1000
 
 	  At present this driver only compiles as a module, so say M here if
 	  you have this card. The module will be called sb1000. Then read
-	  <file:Documentation/networking/device_drivers/sb1000.txt> for
-	  information on how to use this module, as it needs special ppp
-	  scripts for establishing a connection. Further documentation
-	  and the necessary scripts can be found at:
+	  <file:Documentation/networking/README.sb1000> for information on how
+	  to use this module, as it needs special ppp scripts for establishing
+	  a connection. Further documentation and the necessary scripts can be
+	  found at:
 
 	  <http://www.jacksonville.net/~fventuri/>
 	  <http://home.adelphia.net/~siglercm/sb1000.html>
@@ -637,57 +477,11 @@ config XEN_NETDEV_BACKEND
 config VMXNET3
 	tristate "VMware VMXNET3 ethernet driver"
 	depends on PCI && INET
-	depends on !(PAGE_SIZE_64KB || ARM64_64K_PAGES || \
-		     IA64_PAGE_SIZE_64KB || MICROBLAZE_64K_PAGES || \
-		     PARISC_PAGE_SIZE_64KB || PPC_64K_PAGES)
 	help
 	  This driver supports VMware's vmxnet3 virtual ethernet NIC.
 	  To compile this driver as a module, choose M here: the
 	  module will be called vmxnet3.
 
-config FUJITSU_ES
-	tristate "FUJITSU Extended Socket Network Device driver"
-	depends on ACPI
-	help
-	  This driver provides support for Extended Socket network device
-	  on Extended Partitioning of FUJITSU PRIMEQUEST 2000 E2 series.
-
-config THUNDERBOLT_NET
-	tristate "Networking over Thunderbolt cable"
-	depends on THUNDERBOLT && INET
-	help
-	  Select this if you want to create network between two
-	  computers over a Thunderbolt cable. The driver supports Apple
-	  ThunderboltIP protocol and allows communication with any host
-	  supporting the same protocol including Windows and macOS.
-
-	  To compile this driver a module, choose M here. The module will be
-	  called thunderbolt-net.
-
 source "drivers/net/hyperv/Kconfig"
-
-config NETDEVSIM
-	tristate "Simulated networking device"
-	depends on DEBUG_FS
-	select NET_DEVLINK
-	help
-	  This driver is a developer testing tool and software model that can
-	  be used to test various control path networking APIs, especially
-	  HW-offload related.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called netdevsim.
-
-config NET_FAILOVER
-	tristate "Failover driver"
-	select FAILOVER
-	help
-	  This provides an automated failover mechanism via APIs to create
-	  and destroy a failover master netdev and manages a primary and
-	  standby slave netdevs that get registered via the generic failover
-	  infrastructure. This can be used by paravirtual drivers to enable
-	  an alternate low latency datapath. It also enables live migration of
-	  a VM with direct attached VF by failing over to the paravirtual
-	  datapath when the VF is unplugged.
 
 endif # NETDEVICES

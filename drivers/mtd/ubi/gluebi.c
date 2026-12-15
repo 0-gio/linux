@@ -1,6 +1,19 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (c) International Business Machines Corp., 2006
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See
+ * the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  *
  * Author: Artem Bityutskiy (Битюцкий Артём), Joern Engel
  */
@@ -27,8 +40,7 @@
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/partitions.h>
 #include <linux/vmalloc.h>
-#include <linux/of_fdt.h>
-#include <asus-firmware.h>
+//#include <asus-firmware.h>
 #include "ubi.h"
 #include "ubi-media.h"
 
@@ -62,22 +74,6 @@ struct gluebi_device {
 	int ubi_num;
 	int vol_id;
 	struct list_head list;
-};
-
-struct boot_param_header {
-	__be32	magic;			/* magic word OF_DT_HEADER */
-	__be32	totalsize;		/* total size of DT block */
-	__be32	off_dt_struct;		/* offset to structure */
-	__be32	off_dt_strings;		/* offset to strings */
-	__be32	off_mem_rsvmap;		/* offset to memory reserve map */
-	__be32	version;		/* format version */
-	__be32	last_comp_version;	/* last compatible version */
-	/* version 2 fields below */
-	__be32	boot_cpuid_phys;	/* Physical CPU id we're booting on */
-	/* version 3 fields below */
-	__be32	dt_strings_size;	/* size of the DT strings block */
-	/* version 17 fields below */
-	__be32	dt_struct_size;		/* size of the DT structure block */
 };
 
 /* List of all gluebi devices */
@@ -119,8 +115,7 @@ static struct gluebi_device *find_gluebi_nolock(int ubi_num, int vol_id)
 
 #if defined(CONFIG_FACTORY_CHECKSUM)
 #define LEB_SIZE			((128 - 2 * 2) * 1024U)
-#define FACTORY_SIZE			(CONFIG_FACTORY_NR_LEB * LEB_SIZE)
-#define EEPROM_SET_HEADER_OFFSET	(FACTORY_SIZE - 2 * 1024U)
+#define EEPROM_SET_HEADER_OFFSET	(LEB_SIZE - 2 * 1024U)
 #define MAX_EEPROM_SET_LENGTH		EEPROM_SET_HEADER_OFFSET
 #define NFPAGE_SIZE			2048	/* keep buffer length equal to page size of nand flash */
 
@@ -153,13 +148,44 @@ static struct active_eeprom_set_s active_eeprom_set = {
 	.all_sets_damaged = 0,
 }, *act_set = &active_eeprom_set;
 
-static struct factory_vol_s {
-	const char *name;
-	struct mtd_info *mtd;
-} factory_vol_list[] = {
-	{ "Factory", NULL },
-	{ "Factory2", NULL },
-};
+extern struct mutex mtd_table_mutex;
+static const char *factory_vol_list[] = { "Factory", "Factory2" };
+static struct mtd_info *factory_mtd_ptr[] = { NULL, NULL };
+static int fac_mtd_resolve = 0;
+
+static struct mtd_info *get_fac_mtd_nm(const char *name)
+{
+	int i;
+	int err = -ENODEV;
+	if (!fac_mtd_resolve) {
+		struct mtd_info *mtd;
+		if (!mutex_trylock(&mtd_table_mutex))
+			printk("[%s] WARNING!!! in mtd_table_mutex lock!!\n",__func__);
+		mutex_unlock(&mtd_table_mutex);
+
+		for (i = 0; i < ARRAY_SIZE(factory_vol_list); ++i) {
+			mtd = get_mtd_device_nm(factory_vol_list[i]);
+			if (!IS_ERR(mtd)) {
+				factory_mtd_ptr[i] = mtd;
+				put_mtd_device(mtd);
+			}
+		}
+		fac_mtd_resolve = 1;
+	}
+
+	for (i = 0; i < ARRAY_SIZE(factory_vol_list); ++i) {
+		if (!strcmp(name, factory_vol_list[i])) {
+			if (factory_mtd_ptr[i] == NULL) {
+				return ERR_PTR(err);
+			}
+			err = __get_mtd_device(factory_mtd_ptr[i]);
+			if (err)
+				return ERR_PTR(err);
+			return factory_mtd_ptr[i];
+		}
+	}
+	return ERR_PTR(err);
+}
 #endif
 
 /**
@@ -175,6 +201,9 @@ static int gluebi_get_device(struct mtd_info *mtd)
 	struct gluebi_device *gluebi;
 	int ubi_mode = UBI_READONLY;
 
+	if (!try_module_get(THIS_MODULE))
+		return -ENODEV;
+
 	if (mtd->flags & MTD_WRITEABLE)
 		ubi_mode = UBI_READWRITE;
 
@@ -185,8 +214,8 @@ static int gluebi_get_device(struct mtd_info *mtd)
 		 * The MTD device is already referenced and this is just one
 		 * more reference. MTD allows many users to open the same
 		 * volume simultaneously and do not distinguish between
-		 * readers/writers/exclusive/meta openers as UBI does. So we do
-		 * not open the UBI volume again - just increase the reference
+		 * readers/writers/exclusive openers as UBI does. So we do not
+		 * open the UBI volume again - just increase the reference
 		 * counter and return.
 		 */
 		gluebi->refcnt += 1;
@@ -202,6 +231,7 @@ static int gluebi_get_device(struct mtd_info *mtd)
 				       ubi_mode);
 	if (IS_ERR(gluebi->desc)) {
 		mutex_unlock(&devices_mutex);
+		module_put(THIS_MODULE);
 		return PTR_ERR(gluebi->desc);
 	}
 	gluebi->refcnt += 1;
@@ -225,6 +255,7 @@ static void gluebi_put_device(struct mtd_info *mtd)
 	gluebi->refcnt -= 1;
 	if (gluebi->refcnt == 0)
 		ubi_close_volume(gluebi->desc);
+	module_put(THIS_MODULE);
 	mutex_unlock(&devices_mutex);
 }
 
@@ -290,7 +321,7 @@ static int gluebi_write(struct mtd_info *mtd, loff_t to, size_t len,
 	lnum = div_u64_rem(to, mtd->erasesize, &offs);
 
 	if (len % mtd->writesize || offs % mtd->writesize) {
-		printk(KERN_ERR "%s: len 0x%zx and/or offs 0x%x not aligned to writesize 0x%x boundary. reject!\n",
+		printk(KERN_ERR "%s: len 0x%x and/or offs 0x%x not aligned to writesize 0x%x boundary. reject!\n",
 			__func__, len, offs, mtd->writesize);
 		return -EINVAL;
 	}
@@ -301,6 +332,7 @@ static int gluebi_write(struct mtd_info *mtd, loff_t to, size_t len,
 			__func__, vol->name);
 		vol->upd_marker = 0;
 	}
+
 	bytes_left = len;
 	while (bytes_left) {
 		size_t to_write = mtd->erasesize - offs;
@@ -365,9 +397,12 @@ static int gluebi_erase(struct mtd_info *mtd, struct erase_info *instr)
 	if (err)
 		goto out_err;
 
+	instr->state = MTD_ERASE_DONE;
+	mtd_erase_callback(instr);
 	return 0;
 
 out_err:
+	instr->state = MTD_ERASE_FAILED;
 	instr->fail_addr = (long long)lnum * mtd->erasesize;
 	return err;
 }
@@ -381,13 +416,12 @@ out_err:
 static int is_factory_mtd_device(struct mtd_info *mtd)
 {
 	int i, ret = 0;
-	struct factory_vol_s *p;
 
 	if (!mtd)
 		return 0;
 
-	for (i = 0, p = &factory_vol_list[0]; !ret && i < ARRAY_SIZE(factory_vol_list); ++i, ++p) {
-		if (!strcmp(mtd->name, p->name))
+	for (i = 0; !ret && i < ARRAY_SIZE(factory_vol_list); ++i) {
+		if (!strcmp(mtd->name, factory_vol_list[i]))
 			ret = 1;
 	}
 
@@ -451,7 +485,7 @@ static int __check_eeprom_set_checksum(struct mtd_info *mtd, unsigned int id, un
 	unsigned long hcrc, checksum;
 	eeprom_set_hdr_t header, *hdr = &header;
 
-	offset = id * FACTORY_SIZE;
+	offset = id * LEB_SIZE;
 	if ((!buf && (!mtd || offset >= mtd->size)) || (buf && mtd)) {
 		printk(KERN_DEBUG "%s: mtd %p id %d buf %p. return -1\n",
 			__func__, mtd, id, buf);
@@ -461,7 +495,7 @@ static int __check_eeprom_set_checksum(struct mtd_info *mtd, unsigned int id, un
 	in_ram = !!buf;
 	ret = gluebi_read(mtd, offset + EEPROM_SET_HEADER_OFFSET, sizeof(*hdr), &rdlen, (unsigned char *)hdr);
 	if (ret || rdlen != sizeof(*hdr)) {
-		printk("%s: read data from 0x%llx of mtd %s fail. (ret = %d, rdlen %zx)\n",
+		printk("%s: read data from 0x%llx of mtd %s fail. (ret = %d, rdlen %x)\n",
 			__func__, offset + EEPROM_SET_HEADER_OFFSET, mtd->name, ret, rdlen);
 		return ret;
 	}
@@ -524,25 +558,27 @@ static void __list_all_eeprom_set_status(void)
 {
 	char buf[128];
 	int i, j, c, w, rem;
-	struct factory_vol_s *p;
+	struct mtd_info *mtd;
 
 	printk("active EEPROM set: [%s-%d]\n", act_set->mtd->name, act_set->id);
-	for (j = 0, p = &factory_vol_list[0]; j < ARRAY_SIZE(factory_vol_list); ++j, ++p) {
-		if (!p->mtd) {
-			debug("%s: mtd_info of %s not defined!\n", __func__, p->name);
+	for (j = 0; j < ARRAY_SIZE(factory_vol_list); ++j) {
+		mtd = get_fac_mtd_nm(factory_vol_list[j]);
+		if (IS_ERR(mtd)) {
+			debug("%s: Can't get mtd_info of %s\n", __func__, factory_vol_list[j]);
 			continue;
 		}
 
-		c = div_u64_rem(p->mtd->size, FACTORY_SIZE, &rem);
+		c = div_u64_rem(mtd->size, LEB_SIZE, &rem);
 		for (i = 0; i < c; ++i) {
-			w = __check_eeprom_set_in_flash(p->mtd, i);
+			w = __check_eeprom_set_in_flash(mtd, i);
 			if (w >= 0) {
-				printk("[%s-%d]: OK (ver: %d)\n", p->mtd->name, i, w);
+				printk("[%s-%d]: OK (ver: %d)\n", mtd->name, i, w);
 			} else {
 				convert_check_result_to_msg(w, buf, sizeof(buf));
-				printk("[%s-%d]: DAMAGED (%s)\n", p->mtd->name, i, buf);
+				printk("[%s-%d]: DAMAGED (%s)\n", mtd->name, i, buf);
 			}
 		}
+		__put_mtd_device(mtd);
 	}
 }
 #else
@@ -563,54 +599,51 @@ static int __choose_active_eeprom_set(void)
 	unsigned int max_w = 0;
 	const char *mtd_name = NULL;
 	struct mtd_info *mtd;
-	struct factory_vol_s *p;
 
 	act_set->nr_bad = act_set->ver_diff = 0;
-	for (j = 0, p = &factory_vol_list[0]; j < ARRAY_SIZE(factory_vol_list); ++j, ++p) {
-		if (!p->mtd) {
-			mtd = get_mtd_device_nm(p->name);
-			if (IS_ERR(mtd)) {
-				debug("%s: Can't get mtd_info of %s\n", __func__, p->name);
-				continue;
-			}
-			p->mtd = mtd;
+	for (j = 0; j < ARRAY_SIZE(factory_vol_list); ++j) {
+		mtd = get_fac_mtd_nm(factory_vol_list[j]);
+		if (IS_ERR(mtd)) {
+			debug("%s: Can't get mtd_info of %s\n", __func__, factory_vol_list[j]);
+			continue;
 		}
 
-		c = div_u64_rem(p->mtd->size, FACTORY_SIZE, &rem);
+		c = div_u64_rem(mtd->size, LEB_SIZE, &rem);
 		for (i = 0; i < c; ++i) {
-			w = __check_eeprom_set_in_flash(p->mtd, i);
+			w = __check_eeprom_set_in_flash(mtd, i);
 			if (w >= 0) {
-				printk("[%s-%d]: OK (ver: %d)\n", p->mtd->name, i, w);
+				printk("[%s-%d]: OK (ver: %d)\n", mtd->name, i, w);
 				if (max_w && w != max_w)
 					act_set->ver_diff++;
 				if (w > max_w || (id < 0 && !max_w)) {
-					mtd_name = p->name;
+					mtd_name = factory_vol_list[j];
 					id = i;
 					max_w = w;
 				}
 			} else {
 				act_set->nr_bad++;
 				convert_check_result_to_msg(w, buf, sizeof(buf));
-				printk("[%s-%d]: DAMAGED (%s)\n", p->mtd->name, i, buf);
+				printk("[%s-%d]: DAMAGED (%s)\n", mtd->name, i, buf);
 			}
 		}
+		__put_mtd_device(mtd);
 	}
 
 	/* All EEPROM set is damaged. choose first one. */
 	act_set->all_sets_damaged = 0;
 	if (id < 0) {
 		ret = -ENOENT;
-		mtd_name = factory_vol_list[0].name;
+		mtd_name = factory_vol_list[0];
 		id = 0;
 		act_set->all_sets_damaged = 1;
 		printk(KERN_ERR "%s: All EEPROM sets are damaged. Choose first one.\n", __func__);
 	}
 
 	if (act_set->mtd) {
-		put_mtd_device(act_set->mtd);
+		__put_mtd_device(mtd);
 		act_set->mtd = NULL;
 	}
-	mtd = get_mtd_device_nm(mtd_name);
+	mtd = get_fac_mtd_nm(mtd_name);
 	if (IS_ERR(act_set->mtd)) {
 		debug("%s: Can't get mtd_info of %s\n", __func__, mtd_name);
 		return -EINVAL;
@@ -707,47 +740,45 @@ static int __sync_eeprom_sets(unsigned char *buf)
 	int i, j, c, err = 0, err1 = 0, ret = 0, rem;
 	loff_t offset;
 	size_t wrlen = 0;
-	struct erase_info instr;
 	struct mtd_info *mtd;
-	struct factory_vol_s *p;
+	struct erase_info instr;
 
 	if (!buf)
 		return -1;
 
-	for (j = 0, p = &factory_vol_list[0]; j < ARRAY_SIZE(factory_vol_list); ++j, ++p) {
-		if (!p->mtd) {
-			mtd = get_mtd_device_nm(p->name);
-			if (IS_ERR(mtd)) {
-				debug("%s: Can't get mtd_info of %s\n", __func__, p->name);
-				continue;
-			}
-			p->mtd = mtd;
+	for (j = 0; j < ARRAY_SIZE(factory_vol_list); ++j) {
+		mtd = get_fac_mtd_nm(factory_vol_list[j]);
+		if (IS_ERR(mtd)) {
+			debug("%s: Can't get mtd_info of %s\n", __func__, factory_vol_list[j]);
+			continue;
 		}
 
-		c = div_u64_rem(p->mtd->size, FACTORY_SIZE, &rem);
+		c = div_u64_rem(mtd->size, LEB_SIZE, &rem);
 		for (i = 0; i < c; ++i) {
-			if (i == act_set->id && !strcmp(act_set->mtd->name, p->name))
+			if (i == act_set->id && !strcmp(act_set->mtd->name, factory_vol_list[j]))
 				continue;
 
-			offset = i * FACTORY_SIZE;
+			offset = i * LEB_SIZE;
 			memset(&instr, 0, sizeof(instr));
+			instr.mtd = mtd;
 			instr.addr = offset;
-			instr.len = FACTORY_SIZE;
-			err = gluebi_erase(p->mtd, &instr);
+			instr.len = mtd->erasesize;
+			err = gluebi_erase(mtd, &instr);
 			if (err) {
 				printk("%s: erase [%s-%d] fail! (err %d)\n",
-					__func__, p->mtd->name, i, err);
+					__func__, mtd->name, i, err);
 				ret++;
 			}
-			err1 = gluebi_write(p->mtd, offset, FACTORY_SIZE, &wrlen, buf);
-			if (err1 || wrlen != FACTORY_SIZE) {
+			err1 = gluebi_write(mtd, offset, act_set->mtd->erasesize, &wrlen, buf);
+			if (err1 || wrlen != act_set->mtd->erasesize) {
 				ret++;
 				printk("%s: write to [%s-%d] fail!. (err %d)\n",
-					__func__, p->mtd->name, i, err1);
+					__func__, mtd->name, i, err1);
 			}
 			if (!err && !err1)
-				printk("Sync active EEPROM set to [%s-%d] OK.\n", p->mtd->name, i);
+				printk("Sync active EEPROM set to [%s-%d] OK.\n", mtd->name, i);
 		}
+		__put_mtd_device(mtd);
 	}
 
 	return ret;
@@ -764,8 +795,8 @@ static int __sync_eeprom_sets(unsigned char *buf)
  * This function returns zero in case of success and a negative error code in
  * case of failure.
  *
- * If from < FACTORY_SIZE, read factory configuration from active EEPROM set.
- * If from >= FACTORY_SIZE, read raw data from specified MTD device. from would be minus FACTORY_SIZE.
+ * If from < LEB_SIZE, read factory configuration from active EEPROM set.
+ * If from >= LEB_SIZE, read raw data from specified MTD device. from would be minus LEB_SIZE.
  */
 static int factory_read(struct mtd_info *mtd, loff_t from, size_t len,
 		       size_t *retlen, unsigned char *buf)
@@ -775,12 +806,12 @@ static int factory_read(struct mtd_info *mtd, loff_t from, size_t len,
 	struct mtd_info *factory_mtd;
 
 	if (len < 0 || from < 0 ||
-	    (from < FACTORY_SIZE && from + len > mtd->size) ||
-	    (from >= FACTORY_SIZE && from + len > (mtd->size + FACTORY_SIZE)))
+	    (from < LEB_SIZE && from + len > mtd->size) ||
+	    (from >= LEB_SIZE && from + len > (mtd->size + LEB_SIZE)))
 		return -EINVAL;
 
-	if (from >= FACTORY_SIZE)
-		return gluebi_read(mtd, from - FACTORY_SIZE, len, retlen, buf);
+	if (from >= LEB_SIZE)
+		return gluebi_read(mtd, from - LEB_SIZE, len, retlen, buf);
 
 	/* choose latest and correct EEPROM set if necessary, return data to user. */
 	mutex_lock(&act_set->mutex);
@@ -831,22 +862,22 @@ static int factory_write(struct mtd_info *mtd, loff_t to, size_t len,
 	factory_mtd = __reload_eeprom_set();
 	if (!factory_mtd)
 		return -EINVAL;
-	p = kmalloc(FACTORY_SIZE, GFP_KERNEL);
+	p = kmalloc(factory_mtd->erasesize, GFP_KERNEL);
 	if (!p) {
-		if ((p = vmalloc(FACTORY_SIZE)) != NULL)
+		if ((p = vmalloc(factory_mtd->erasesize)) != NULL)
 			alloc_type = 1;
 		else {
 			printk(KERN_ERR "%s: allocate 0x%x bytes fail!\n",
-				__func__, FACTORY_SIZE);
+				__func__, factory_mtd->erasesize);
 			mutex_unlock(&act_set->mutex);
 			return -ENOMEM;
 		}
 	}
 
 	/* read actived EEPROM set to RAM */
-	offset = act_set->id * FACTORY_SIZE;
-	ret = gluebi_read(factory_mtd, offset, FACTORY_SIZE, &rdlen, p);
-	if (ret || rdlen != FACTORY_SIZE) {
+	offset = act_set->id * LEB_SIZE;
+	ret = gluebi_read(factory_mtd, offset, factory_mtd->erasesize, &rdlen, p);
+	if (ret || rdlen != factory_mtd->erasesize) {
 		printk("%s: read data from 0x%llx of mtd %s fail. (ret = %d)\n",
 			__func__, offset, factory_mtd->name, ret);
 		goto out_factory_write;
@@ -858,8 +889,9 @@ static int factory_write(struct mtd_info *mtd, loff_t to, size_t len,
 
 	/* erase active EEPROM set */
 	memset(&instr, 0, sizeof(instr));
+	instr.mtd = factory_mtd;
 	instr.addr = offset;
-	instr.len = FACTORY_SIZE;
+	instr.len = factory_mtd->erasesize;
 	err = gluebi_erase(factory_mtd, &instr);
 	if (err) {
 		printk("%s: erase *[%s-%d] fail! (err %d)\n",
@@ -868,8 +900,8 @@ static int factory_write(struct mtd_info *mtd, loff_t to, size_t len,
 	}
 
 	/* write to active EEPROM set */
-	err = gluebi_write(factory_mtd, offset, FACTORY_SIZE, &wrlen, p);
-	if (err || wrlen != FACTORY_SIZE) {
+	err = gluebi_write(factory_mtd, offset, factory_mtd->erasesize, &wrlen, p);
+	if (err || wrlen != factory_mtd->erasesize) {
 		printk("%s: write to *[%s-%d] fail!. (err %d)\n",
 			__func__, act_set->mtd->name, act_set->id, err);
 	}
@@ -896,7 +928,8 @@ out_factory_write:
  * @mtd: the MTD device description object
  * @instr: the erase operation description
  *
- * Returns zero in case of success and a negative error code in case of failure.
+ * This function calls the erase callback when finishes. Returns zero in case
+ * of success and a negative error code in case of failure.
  */
 static int factory_erase(struct mtd_info *mtd, struct erase_info *instr)
 {
@@ -910,6 +943,8 @@ static int factory_erase(struct mtd_info *mtd, struct erase_info *instr)
 	if (!(mtd->flags & MTD_WRITEABLE))
 		return -EROFS;
 
+	instr->state = MTD_ERASE_DONE;
+	mtd_erase_callback(instr);
 	return 0;
 }
 #endif	/* CONFIG_FACTORY_CHECKSUM */
@@ -926,19 +961,17 @@ static int create_rootfs_partition(struct mtd_info *mtd,
 				   struct ubi_volume_info *vi)
 {
 	struct mtd_partition *part = NULL;
-#if 0
 	int i, r;
 	size_t retlen;
-	struct boot_param_header blob;
+#if 0
 	image_header_t hdr;
 	version_t *hw = &hdr.u.tail.hw[0];
-	uint32_t rfs_offset = 0, dtb_len = 0;
+	uint32_t rfs_offset = 0;
 	union {
 		uint32_t rfs_offset_net_endian;
 		uint8_t p[4];
 	} u;
 #endif
-
 	if (!mtd || !di || !vi)
 		return -1;
 
@@ -964,7 +997,7 @@ static int create_rootfs_partition(struct mtd_info *mtd,
 		/* Looking for rootfilesystem offset */
 		u.rfs_offset_net_endian = 0;
 		for (i = 0; i < (MAX_VER*2); ++i, ++hw) {
-			if (hw->major != ROOTFS_OFFSET_MAGIC || (hw + 1)->minor & 0x3)
+			if (hw->major != ROOTFS_OFFSET_MAGIC)
 				continue;
 			u.p[1] = hw->minor;
 			hw++;
@@ -974,19 +1007,6 @@ static int create_rootfs_partition(struct mtd_info *mtd,
 		}
 
 		if (rfs_offset != 0) {
-			r = mtd->_read(mtd, rfs_offset, sizeof(blob), &retlen, (unsigned char*) &blob);
-			if (r || retlen != sizeof(blob)) {
-				printk(KERN_WARNING "%s: read blob header fail. "
-					"(r 0x%x retlen %d)\n", __func__, r, retlen);
-			} else {
-				if (be32_to_cpu(blob.magic) == OF_DT_HEADER) {
-					dtb_len = be32_to_cpu(blob.totalsize);
-					printk(KERN_INFO "Found DTB, length %x\n", dtb_len);
-					dtb_len += 63;
-					dtb_len &= ~((1UL << 6) - 1);
-					rfs_offset += dtb_len;
-				}
-			}
 			part->offset = rfs_offset;
 			part->size = mtd->size - rfs_offset;
 		}
@@ -994,40 +1014,14 @@ static int create_rootfs_partition(struct mtd_info *mtd,
 #else
 	part->offset = rfs_offset;
 	part->size = mtd->size - rfs_offset;
+
 #endif
 
-	printk(KERN_DEBUG "volume %s rfs_offset %lx mtd->size %lx\n",
+	printk(KERN_DEBUG "volume %s rfs_offset %x mtd->size %lx\n",
 		vi->name, rfs_offset, (unsigned long)mtd->size);
 	mtd_device_register(mtd, part, 1);
 
 	return 0;
-}
-
-void glue_isp_create(char *parasite_name, unsigned int r_len, struct mtd_partition *mp)
-{
-	struct gluebi_device *gluebi, *g;
-	list_for_each_entry_safe(gluebi, g, &gluebi_devices, list) {
-		struct mtd_info *mtd = &gluebi->mtd;
-		if (mtd->name && !strcmp(mtd->name, parasite_name)) {
-			int ret;
-			size_t rdlen;
-			unsigned char tmpbuf[4];
-			ret = gluebi_read(mtd, mtd->size - r_len, sizeof(tmpbuf), &rdlen, tmpbuf);
-			if (ret || rdlen != sizeof(tmpbuf)) {
-				pr_err("%s: read %lx data from 0x%llx of mtd %s fail. (ret = %d, rdlen %zx)\n",
-					__func__, sizeof(tmpbuf), mtd->size - r_len, mtd->name, ret, rdlen);
-			} else {
-				//pr_crit("VVVVVVV %02x:%02x:%02x:%02x\n", tmpbuf[0], tmpbuf[1], tmpbuf[2], tmpbuf[3]);
-				if (*((u32 *)tmpbuf) == CRAMFS_MAGIC) {
-					mp->offset = mtd->size - r_len;
-					mp->size = r_len;
-					printk(KERN_INFO "ISP offset %llx, size:%llx\n", mp->offset, mp->size);
-					mtd_device_register(mtd, mp, 1);
-				}
-			}
-			break;
-		}
-	}
 }
 
 /**
@@ -1126,7 +1120,7 @@ static int gluebi_create(struct ubi_device_info *di,
 		 */
 		mutex_lock(&act_set->mutex);
 		act_set->attached_mtd_dev++;
-		if (act_set->attached_mtd_dev >= ARRAY_SIZE(factory_vol_list)) {
+		if (act_set->attached_mtd_dev == ARRAY_SIZE(factory_vol_list)) {
 			int ret;
 			size_t rdlen = 0;
 			unsigned char *p;
@@ -1138,9 +1132,9 @@ static int gluebi_create(struct ubi_device_info *di,
 			    !act_set->all_sets_damaged)
 			{
 				act_set->nr_bad = act_set->ver_diff = 0;
-				if ((p = kmalloc(FACTORY_SIZE, GFP_KERNEL)) != NULL) {
-					ret = gluebi_read(factory_mtd, act_set->id * FACTORY_SIZE, FACTORY_SIZE, &rdlen, p);
-					if (!ret && rdlen == FACTORY_SIZE)
+				if ((p = kmalloc(factory_mtd->erasesize, GFP_KERNEL)) != NULL) {
+					ret = gluebi_read(factory_mtd, act_set->id * LEB_SIZE, factory_mtd->erasesize, &rdlen, p);
+					if (!ret && rdlen == factory_mtd->erasesize)
 						__sync_eeprom_sets(p);
 				}
 				kfree(p);

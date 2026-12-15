@@ -3,6 +3,18 @@
 
 #define IH_NMLEN		32	/* Image Name Length		*/
 
+/* pure nor case on m25p80 */
+#define MTD_BOOT_PART_SIZE	0x190000
+#define	MTD_CONFIG_PART_SIZE	0x20000
+#define	MTD_FACTORY_PART_SIZE	0x10000
+
+/* nor + nand case */
+#define MTD_NOR_PLUS_NAND_BOOT_SIZE	0x200000
+
+#define	MTD_KERN_PART_SIZE	0	/* fix-up at run-time */
+#define	MTD_ROOTFS_PART_SIZE	0	/* fix-up at run-time */
+#define	MTD_JFFS2_PART_SIZE	0x80000
+
 #define MAX_STRING 12
 #define MAX_VER 4
 
