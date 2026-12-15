@@ -18,7 +18,6 @@
 #include <linux/types.h>
 #include <linux/bitops.h>
 #include <linux/if_vlan.h>
-#include <linux/reset.h>
 
 #include <net/dsa.h>
 
@@ -44,9 +43,7 @@ struct bcm_sf2_hw_params {
 #define BCM_SF2_REGS_NUM	6
 
 struct bcm_sf2_port_status {
-	phy_interface_t mode;
 	unsigned int link;
-	bool enabled;
 };
 
 struct bcm_sf2_cfp_priv {
@@ -67,14 +64,11 @@ struct bcm_sf2_priv {
 	void __iomem			*fcb;
 	void __iomem			*acb;
 
-	struct reset_control		*rcdev;
-
 	/* Register offsets indirection tables */
 	u32 				type;
 	const u16			*reg_offsets;
 	unsigned int			core_reg_align;
 	unsigned int			num_cfp_rules;
-	unsigned int			num_crossbar_int_ports;
 
 	/* spinlock protecting access to the indirect registers */
 	spinlock_t			indir_lock;
@@ -95,9 +89,6 @@ struct bcm_sf2_priv {
 
 	/* Mask of ports enabled for Wake-on-LAN */
 	u32				wol_ports_mask;
-
-	struct clk			*clk;
-	struct clk			*clk_mdiv;
 
 	/* MoCA port location */
 	int				moca_port;

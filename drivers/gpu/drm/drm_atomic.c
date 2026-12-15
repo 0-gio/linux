@@ -1,7 +1,6 @@
 /*
  * Copyright (C) 2014 Red Hat
  * Copyright (C) 2014 Intel Corp.
- * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and associated documentation files (the "Software"),
@@ -31,7 +30,6 @@
 
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_uapi.h>
-#include <drm/drm_bridge.h>
 #include <drm/drm_debugfs.h>
 #include <drm/drm_device.h>
 #include <drm/drm_drv.h>
@@ -52,45 +50,6 @@ void __drm_crtc_commit_free(struct kref *kref)
 	kfree(commit);
 }
 EXPORT_SYMBOL(__drm_crtc_commit_free);
-
-/**
- * drm_crtc_commit_wait - Waits for a commit to complete
- * @commit: &drm_crtc_commit to wait for
- *
- * Waits for a given &drm_crtc_commit to be programmed into the
- * hardware and flipped to.
- *
- * Returns:
- *
- * 0 on success, a negative error code otherwise.
- */
-int drm_crtc_commit_wait(struct drm_crtc_commit *commit)
-{
-	unsigned long timeout = 10 * HZ;
-	int ret;
-
-	if (!commit)
-		return 0;
-
-	ret = wait_for_completion_timeout(&commit->hw_done, timeout);
-	if (!ret) {
-		DRM_ERROR("hw_done timed out\n");
-		return -ETIMEDOUT;
-	}
-
-	/*
-	 * Currently no support for overwriting flips, hence
-	 * stall for previous one to execute completely.
-	 */
-	ret = wait_for_completion_timeout(&commit->flip_done, timeout);
-	if (!ret) {
-		DRM_ERROR("flip_done timed out\n");
-		return -ETIMEDOUT;
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL(drm_crtc_commit_wait);
 
 /**
  * drm_atomic_state_default_release -
@@ -138,12 +97,6 @@ drm_atomic_state_init(struct drm_device *dev, struct drm_atomic_state *state)
 	if (!state->planes)
 		goto fail;
 
-	/*
-	 * Because drm_atomic_state can be committed asynchronously we need our
-	 * own reference and cannot rely on the on implied by drm_file in the
-	 * ioctl call.
-	 */
-	drm_dev_get(dev);
 	state->dev = dev;
 
 	DRM_DEBUG_ATOMIC("Allocated atomic state %p\n", state);
@@ -298,13 +251,12 @@ EXPORT_SYMBOL(drm_atomic_state_clear);
  * @ref: This atomic state to deallocate
  *
  * This frees all memory associated with an atomic state, including all the
- * per-object state for planes, CRTCs and connectors.
+ * per-object state for planes, crtcs and connectors.
  */
 void __drm_atomic_state_free(struct kref *ref)
 {
 	struct drm_atomic_state *state = container_of(ref, typeof(*state), ref);
-	struct drm_device *dev = state->dev;
-	struct drm_mode_config *config = &dev->mode_config;
+	struct drm_mode_config *config = &state->dev->mode_config;
 
 	drm_atomic_state_clear(state);
 
@@ -316,23 +268,17 @@ void __drm_atomic_state_free(struct kref *ref)
 		drm_atomic_state_default_release(state);
 		kfree(state);
 	}
-
-	drm_dev_put(dev);
 }
 EXPORT_SYMBOL(__drm_atomic_state_free);
 
 /**
- * drm_atomic_get_crtc_state - get CRTC state
+ * drm_atomic_get_crtc_state - get crtc state
  * @state: global atomic state object
- * @crtc: CRTC to get state object for
+ * @crtc: crtc to get state object for
  *
- * This function returns the CRTC state for the given CRTC, allocating it if
- * needed. It will also grab the relevant CRTC lock to make sure that the state
+ * This function returns the crtc state for the given crtc, allocating it if
+ * needed. It will also grab the relevant crtc lock to make sure that the state
  * is consistent.
- *
- * WARNING: Drivers may only add new CRTC states to a @state if
- * drm_atomic_state.allow_modeset is set, or if it's a driver-internal commit
- * not created by userspace through an IOCTL call.
  *
  * Returns:
  *
@@ -395,8 +341,7 @@ static int drm_atomic_crtc_check(const struct drm_crtc_state *old_crtc_state,
 
 	/* The state->enable vs. state->mode_blob checks can be WARN_ON,
 	 * as this is a kernel-internal detail that userspace should never
-	 * be able to trigger.
-	 */
+	 * be able to trigger. */
 	if (drm_core_check_feature(crtc->dev, DRIVER_ATOMIC) &&
 	    WARN_ON(new_crtc_state->enable && !new_crtc_state->mode_blob)) {
 		DRM_DEBUG_ATOMIC("[CRTC:%d:%s] enabled without mode blob\n",
@@ -628,9 +573,12 @@ static int drm_atomic_plane_check(const struct drm_plane_state *old_plane_state,
 	ret = drm_plane_check_pixel_format(plane, fb->format->format,
 					   fb->modifier);
 	if (ret) {
-		DRM_DEBUG_ATOMIC("[PLANE:%d:%s] invalid pixel format %p4cc, modifier 0x%llx\n",
+		struct drm_format_name_buf format_name;
+		DRM_DEBUG_ATOMIC("[PLANE:%d:%s] invalid pixel format %s, modifier 0x%llx\n",
 				 plane->base.id, plane->name,
-				 &fb->format->format, fb->modifier);
+				 drm_get_format_name(fb->format->format,
+						     &format_name),
+				 fb->modifier);
 		return ret;
 	}
 
@@ -669,7 +617,7 @@ static int drm_atomic_plane_check(const struct drm_plane_state *old_plane_state,
 		return -ENOSPC;
 	}
 
-	clips = __drm_plane_get_damage_clips(new_plane_state);
+	clips = drm_plane_get_damage_clips(new_plane_state);
 	num_clips = drm_plane_get_damage_clips_count(new_plane_state);
 
 	/* Make sure damage clips are valid and inside the fb. */
@@ -732,7 +680,7 @@ static void drm_atomic_plane_print_state(struct drm_printer *p,
  * clocks, scaler units, bandwidth and fifo limits shared among a group of
  * planes or CRTCs, and so on) it makes sense to model these as independent
  * objects. Drivers then need to do similar state tracking and commit ordering for
- * such private (since not exposed to userspace) objects as the atomic core and
+ * such private (since not exposed to userpace) objects as the atomic core and
  * helpers already provide for connectors, planes and CRTCs.
  *
  * To make this easier on drivers the atomic core provides some support to track
@@ -740,12 +688,10 @@ static void drm_atomic_plane_print_state(struct drm_printer *p,
  * associated state struct &drm_private_state.
  *
  * Similar to userspace-exposed objects, private state structures can be
- * acquired by calling drm_atomic_get_private_obj_state(). This also takes care
- * of locking, hence drivers should not have a need to call drm_modeset_lock()
- * directly. Sequence of the actual hardware state commit is not handled,
- * drivers might need to keep track of struct drm_crtc_commit within subclassed
- * structure of &drm_private_state as necessary, e.g. similar to
- * &drm_plane_state.commit. See also &drm_atomic_state.fake_commit.
+ * acquired by calling drm_atomic_get_private_obj_state(). Since this function
+ * does not take care of locking, drivers should wrap it for each type of
+ * private state object they have with the required call to drm_modeset_lock()
+ * for the corresponding &drm_modeset_lock.
  *
  * All private state structures contained in a &drm_atomic_state update can be
  * iterated using for_each_oldnew_private_obj_in_state(),
@@ -1010,8 +956,7 @@ drm_atomic_get_connector_state(struct drm_atomic_state *state,
 		struct __drm_connnectors_state *c;
 		int alloc = max(index + 1, config->num_connector);
 
-		c = krealloc_array(state->connectors, alloc,
-				   sizeof(*state->connectors), GFP_KERNEL);
+		c = krealloc(state->connectors, alloc * sizeof(*state->connectors), GFP_KERNEL);
 		if (!c)
 			return ERR_PTR(-ENOMEM);
 
@@ -1061,7 +1006,6 @@ static void drm_atomic_connector_print_state(struct drm_printer *p,
 	drm_printf(p, "connector[%u]: %s\n", connector->base.id, connector->name);
 	drm_printf(p, "\tcrtc=%s\n", state->crtc ? state->crtc->name : "(null)");
 	drm_printf(p, "\tself_refresh_aware=%d\n", state->self_refresh_aware);
-	drm_printf(p, "\tmax_requested_bpc=%d\n", state->max_requested_bpc);
 
 	if (connector->connector_type == DRM_MODE_CONNECTOR_WRITEBACK)
 		if (state->writeback_job && state->writeback_job->fb)
@@ -1072,130 +1016,14 @@ static void drm_atomic_connector_print_state(struct drm_printer *p,
 }
 
 /**
- * drm_atomic_get_bridge_state - get bridge state
- * @state: global atomic state object
- * @bridge: bridge to get state object for
- *
- * This function returns the bridge state for the given bridge, allocating it
- * if needed. It will also grab the relevant bridge lock to make sure that the
- * state is consistent.
- *
- * Returns:
- *
- * Either the allocated state or the error code encoded into the pointer. When
- * the error is EDEADLK then the w/w mutex code has detected a deadlock and the
- * entire atomic sequence must be restarted.
- */
-struct drm_bridge_state *
-drm_atomic_get_bridge_state(struct drm_atomic_state *state,
-			    struct drm_bridge *bridge)
-{
-	struct drm_private_state *obj_state;
-
-	obj_state = drm_atomic_get_private_obj_state(state, &bridge->base);
-	if (IS_ERR(obj_state))
-		return ERR_CAST(obj_state);
-
-	return drm_priv_to_bridge_state(obj_state);
-}
-EXPORT_SYMBOL(drm_atomic_get_bridge_state);
-
-/**
- * drm_atomic_get_old_bridge_state - get old bridge state, if it exists
- * @state: global atomic state object
- * @bridge: bridge to grab
- *
- * This function returns the old bridge state for the given bridge, or NULL if
- * the bridge is not part of the global atomic state.
- */
-struct drm_bridge_state *
-drm_atomic_get_old_bridge_state(struct drm_atomic_state *state,
-				struct drm_bridge *bridge)
-{
-	struct drm_private_state *obj_state;
-
-	obj_state = drm_atomic_get_old_private_obj_state(state, &bridge->base);
-	if (!obj_state)
-		return NULL;
-
-	return drm_priv_to_bridge_state(obj_state);
-}
-EXPORT_SYMBOL(drm_atomic_get_old_bridge_state);
-
-/**
- * drm_atomic_get_new_bridge_state - get new bridge state, if it exists
- * @state: global atomic state object
- * @bridge: bridge to grab
- *
- * This function returns the new bridge state for the given bridge, or NULL if
- * the bridge is not part of the global atomic state.
- */
-struct drm_bridge_state *
-drm_atomic_get_new_bridge_state(struct drm_atomic_state *state,
-				struct drm_bridge *bridge)
-{
-	struct drm_private_state *obj_state;
-
-	obj_state = drm_atomic_get_new_private_obj_state(state, &bridge->base);
-	if (!obj_state)
-		return NULL;
-
-	return drm_priv_to_bridge_state(obj_state);
-}
-EXPORT_SYMBOL(drm_atomic_get_new_bridge_state);
-
-/**
- * drm_atomic_add_encoder_bridges - add bridges attached to an encoder
+ * drm_atomic_add_affected_connectors - add connectors for crtc
  * @state: atomic state
- * @encoder: DRM encoder
- *
- * This function adds all bridges attached to @encoder. This is needed to add
- * bridge states to @state and make them available when
- * &drm_bridge_funcs.atomic_check(), &drm_bridge_funcs.atomic_pre_enable(),
- * &drm_bridge_funcs.atomic_enable(),
- * &drm_bridge_funcs.atomic_disable_post_disable() are called.
- *
- * Returns:
- * 0 on success or can fail with -EDEADLK or -ENOMEM. When the error is EDEADLK
- * then the w/w mutex code has detected a deadlock and the entire atomic
- * sequence must be restarted. All other errors are fatal.
- */
-int
-drm_atomic_add_encoder_bridges(struct drm_atomic_state *state,
-			       struct drm_encoder *encoder)
-{
-	struct drm_bridge_state *bridge_state;
-	struct drm_bridge *bridge;
-
-	if (!encoder)
-		return 0;
-
-	DRM_DEBUG_ATOMIC("Adding all bridges for [encoder:%d:%s] to %p\n",
-			 encoder->base.id, encoder->name, state);
-
-	drm_for_each_bridge_in_chain(encoder, bridge) {
-		/* Skip bridges that don't implement the atomic state hooks. */
-		if (!bridge->funcs->atomic_duplicate_state)
-			continue;
-
-		bridge_state = drm_atomic_get_bridge_state(state, bridge);
-		if (IS_ERR(bridge_state))
-			return PTR_ERR(bridge_state);
-	}
-
-	return 0;
-}
-EXPORT_SYMBOL(drm_atomic_add_encoder_bridges);
-
-/**
- * drm_atomic_add_affected_connectors - add connectors for CRTC
- * @state: atomic state
- * @crtc: DRM CRTC
+ * @crtc: DRM crtc
  *
  * This function walks the current configuration and adds all connectors
  * currently using @crtc to the atomic configuration @state. Note that this
  * function must acquire the connection mutex. This can potentially cause
- * unneeded serialization if the update is just for the planes on one CRTC. Hence
+ * unneeded seralization if the update is just for the planes on one crtc. Hence
  * drivers and helpers should only call this when really needed (e.g. when a
  * full modeset needs to happen due to some change).
  *
@@ -1248,9 +1076,9 @@ drm_atomic_add_affected_connectors(struct drm_atomic_state *state,
 EXPORT_SYMBOL(drm_atomic_add_affected_connectors);
 
 /**
- * drm_atomic_add_affected_planes - add planes for CRTC
+ * drm_atomic_add_affected_planes - add planes for crtc
  * @state: atomic state
- * @crtc: DRM CRTC
+ * @crtc: DRM crtc
  *
  * This function walks the current configuration and adds all planes
  * currently used by @crtc to the atomic configuration @state. This is useful
@@ -1260,7 +1088,7 @@ EXPORT_SYMBOL(drm_atomic_add_affected_connectors);
  *
  * Since acquiring a plane state will always also acquire the w/w mutex of the
  * current CRTC for that plane (if there is any) adding all the plane states for
- * a CRTC will not reduce parallelism of atomic updates.
+ * a CRTC will not reduce parallism of atomic updates.
  *
  * Returns:
  * 0 on success or can fail with -EDEADLK or -ENOMEM. When the error is EDEADLK
@@ -1314,16 +1142,9 @@ int drm_atomic_check_only(struct drm_atomic_state *state)
 	struct drm_crtc_state *new_crtc_state;
 	struct drm_connector *conn;
 	struct drm_connector_state *conn_state;
-	unsigned int requested_crtc = 0;
-	unsigned int affected_crtc = 0;
 	int i, ret = 0;
 
 	DRM_DEBUG_ATOMIC("checking %p\n", state);
-
-	for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
-		if (new_crtc_state->enable)
-			requested_crtc |= drm_crtc_mask(crtc);
-	}
 
 	for_each_oldnew_plane_in_state(state, plane, old_plane_state, new_plane_state, i) {
 		ret = drm_atomic_plane_check(old_plane_state, new_plane_state);
@@ -1370,28 +1191,6 @@ int drm_atomic_check_only(struct drm_atomic_state *state)
 				return -EINVAL;
 			}
 		}
-	}
-
-	for_each_new_crtc_in_state(state, crtc, new_crtc_state, i) {
-		if (new_crtc_state->enable)
-			affected_crtc |= drm_crtc_mask(crtc);
-	}
-
-	/*
-	 * For commits that allow modesets drivers can add other CRTCs to the
-	 * atomic commit, e.g. when they need to reallocate global resources.
-	 * This can cause spurious EBUSY, which robs compositors of a very
-	 * effective sanity check for their drawing loop. Therefor only allow
-	 * drivers to add unrelated CRTC states for modeset commits.
-	 *
-	 * FIXME: Should add affected_crtc mask to the ATOMIC IOCTL as an output
-	 * so compositors know what's going on.
-	 */
-	if (affected_crtc != requested_crtc) {
-		DRM_DEBUG_ATOMIC("driver added CRTC to commit: requested 0x%x, affected 0x%0x\n",
-				 requested_crtc, affected_crtc);
-		WARN(!state->allow_modeset, "adding CRTC not allowed without modesets: requested 0x%x, affected 0x%0x\n",
-		     requested_crtc, affected_crtc);
 	}
 
 	return 0;
@@ -1624,20 +1423,9 @@ commit:
 }
 EXPORT_SYMBOL(__drm_atomic_helper_set_config);
 
-/**
- * drm_atomic_print_new_state - prints drm atomic state
- * @state: atomic configuration to check
- * @p: drm printer
- *
- * This functions prints the drm atomic state snapshot using the drm printer
- * which is passed to it. This snapshot can be used for debugging purposes.
- *
- * Note that this function looks into the new state objects and hence its not
- * safe to be used after the call to drm_atomic_helper_commit_hw_done().
- */
-void drm_atomic_print_new_state(const struct drm_atomic_state *state,
-		struct drm_printer *p)
+void drm_atomic_print_state(const struct drm_atomic_state *state)
 {
+	struct drm_printer p = drm_info_printer(state->dev->dev);
 	struct drm_plane *plane;
 	struct drm_plane_state *plane_state;
 	struct drm_crtc *crtc;
@@ -1646,23 +1434,17 @@ void drm_atomic_print_new_state(const struct drm_atomic_state *state,
 	struct drm_connector_state *connector_state;
 	int i;
 
-	if (!p) {
-		DRM_ERROR("invalid drm printer\n");
-		return;
-	}
-
 	DRM_DEBUG_ATOMIC("checking %p\n", state);
 
 	for_each_new_plane_in_state(state, plane, plane_state, i)
-		drm_atomic_plane_print_state(p, plane_state);
+		drm_atomic_plane_print_state(&p, plane_state);
 
 	for_each_new_crtc_in_state(state, crtc, crtc_state, i)
-		drm_atomic_crtc_print_state(p, crtc_state);
+		drm_atomic_crtc_print_state(&p, crtc_state);
 
 	for_each_new_connector_in_state(state, connector, connector_state, i)
-		drm_atomic_connector_print_state(p, connector_state);
+		drm_atomic_connector_print_state(&p, connector_state);
 }
-EXPORT_SYMBOL(drm_atomic_print_new_state);
 
 static void __drm_state_dump(struct drm_device *dev, struct drm_printer *p,
 			     bool take_locks)
@@ -1711,11 +1493,11 @@ static void __drm_state_dump(struct drm_device *dev, struct drm_printer *p,
  * to dmesg in case of error irq's.  (Hint, you probably want to
  * ratelimit this!)
  *
- * The caller must wrap this drm_modeset_lock_all_ctx() and
- * drm_modeset_drop_locks(). If this is called from error irq handler, it should
- * not be enabled by default - if you are debugging errors you might
- * not care that this is racey, but calling this without all modeset locks held
- * is inherently unsafe.
+ * The caller must drm_modeset_lock_all(), or if this is called
+ * from error irq handler, it should not be enabled by default.
+ * (Ie. if you are debugging errors you might not care that this
+ * is racey.  But calling this without all modeset locks held is
+ * not inherently safe.)
  */
 void drm_state_dump(struct drm_device *dev, struct drm_printer *p)
 {
@@ -1740,10 +1522,10 @@ static const struct drm_info_list drm_atomic_debugfs_list[] = {
 	{"state", drm_state_info, 0},
 };
 
-void drm_atomic_debugfs_init(struct drm_minor *minor)
+int drm_atomic_debugfs_init(struct drm_minor *minor)
 {
-	drm_debugfs_create_files(drm_atomic_debugfs_list,
-				 ARRAY_SIZE(drm_atomic_debugfs_list),
-				 minor->debugfs_root, minor);
+	return drm_debugfs_create_files(drm_atomic_debugfs_list,
+			ARRAY_SIZE(drm_atomic_debugfs_list),
+			minor->debugfs_root, minor);
 }
 #endif

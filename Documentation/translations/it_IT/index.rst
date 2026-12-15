@@ -4,10 +4,6 @@
 Traduzione italiana
 ===================
 
-.. raw:: latex
-
-	\kerneldocCJKoff
-
 :manutentore: Federico Vaga <federico.vaga@vaga.pv.it>
 
 .. _it_disclaimer:
@@ -125,10 +121,9 @@ file sorgenti, informazioni aggiuntive vengono aggiunte solo se necessarie
 (o almeno ci proviamo — probabilmente *non* tutto quello che è davvero
 necessario).
 
-.. toctree::
-   :maxdepth: 2
+.. warning::
 
-   core-api/index
+    TODO ancora da tradurre
 
 Documentazione specifica per architettura
 -----------------------------------------

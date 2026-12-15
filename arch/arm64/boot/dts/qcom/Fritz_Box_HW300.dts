@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+/dts-v1/;
+
+/* HW300 is a HW291 with an additional 2.5G port on the Manhattan switch */
+#include "Fritz_Box_HW291_HW300.dtsi"
+
+/ {
+	model = "FRITZ!Box 4690 10G Tester";
+};
+
+&avm_mac_addr_maceth_5 {
+	status = "ok";
+};

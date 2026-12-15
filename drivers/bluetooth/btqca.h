@@ -11,7 +11,6 @@
 #define EDL_PATCH_CMD_LEN		(1)
 #define EDL_PATCH_VER_REQ_CMD		(0x19)
 #define EDL_PATCH_TLV_REQ_CMD		(0x1E)
-#define EDL_GET_BUILD_INFO_CMD		(0x20)
 #define EDL_NVM_ACCESS_SET_REQ_CMD	(0x01)
 #define MAX_SIZE_PER_TLV_SEGMENT	(243)
 #define QCA_PRE_SHUTDOWN_CMD		(0xFC08)
@@ -35,17 +34,8 @@
 #define QCA_HCI_CC_OPCODE		0xFC00
 #define QCA_HCI_CC_SUCCESS		0x00
 
-#define QCA_WCN3991_SOC_ID		(0x40014320)
-
-/* QCA chipset version can be decided by patch and SoC
- * version, combination with upper 2 bytes from SoC
- * and lower 2 bytes from patch will be used.
- */
-#define get_soc_ver(soc_id, rom_ver)	\
-	((le32_to_cpu(soc_id) << 16) | (le16_to_cpu(rom_ver)))
-
-#define QCA_FW_BUILD_VER_LEN		255
-
+#define MAPLE_NVM_READY_DELAY_MS        1500
+#define MAPLE_POWER_CONTROL_DELAY_MS    50
 
 enum qca_baudrate {
 	QCA_BAUDRATE_115200 	= 0,
@@ -80,8 +70,7 @@ enum qca_tlv_dnld_mode {
 
 enum qca_tlv_type {
 	TLV_TYPE_PATCH = 1,
-	TLV_TYPE_NVM,
-	ELF_TYPE_PATCH,
+	TLV_TYPE_NVM
 };
 
 struct qca_fw_config {
@@ -95,7 +84,7 @@ struct qca_fw_config {
 struct edl_event_hdr {
 	__u8 cresp;
 	__u8 rtype;
-	__u8 data[];
+	__u8 data[0];
 } __packed;
 
 struct qca_btsoc_version {
@@ -128,12 +117,12 @@ struct tlv_type_nvm {
 	__le16 tag_len;
 	__le32 reserve1;
 	__le32 reserve2;
-	__u8   data[];
+	__u8   data[0];
 } __packed;
 
 struct tlv_type_hdr {
 	__le32 type_len;
-	__u8   data[];
+	__u8   data[0];
 } __packed;
 
 enum qca_btsoc_type {
@@ -143,18 +132,16 @@ enum qca_btsoc_type {
 	QCA_WCN3990,
 	QCA_WCN3998,
 	QCA_WCN3991,
-	QCA_QCA6390,
-	QCA_WCN6750,
-	QCA_WCN6855,
+	QCA_MAPLE,
 };
 
 #if IS_ENABLED(CONFIG_BT_QCA)
 
 int qca_set_bdaddr_rome(struct hci_dev *hdev, const bdaddr_t *bdaddr);
 int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
-		   enum qca_btsoc_type soc_type, struct qca_btsoc_version ver,
+		   enum qca_btsoc_type soc_type, u32 soc_ver,
 		   const char *firmware_name);
-int qca_read_soc_version(struct hci_dev *hdev, struct qca_btsoc_version *ver,
+int qca_read_soc_version(struct hci_dev *hdev, u32 *soc_version,
 			 enum qca_btsoc_type);
 int qca_set_bdaddr(struct hci_dev *hdev, const bdaddr_t *bdaddr);
 int qca_send_pre_shutdown_cmd(struct hci_dev *hdev);
@@ -163,13 +150,9 @@ static inline bool qca_is_wcn399x(enum qca_btsoc_type soc_type)
 	return soc_type == QCA_WCN3990 || soc_type == QCA_WCN3991 ||
 	       soc_type == QCA_WCN3998;
 }
-static inline bool qca_is_wcn6750(enum qca_btsoc_type soc_type)
+static inline bool qca_is_maple(enum qca_btsoc_type soc_type)
 {
-	return soc_type == QCA_WCN6750;
-}
-static inline bool qca_is_wcn6855(enum qca_btsoc_type soc_type)
-{
-	return soc_type == QCA_WCN6855;
+	return soc_type == QCA_MAPLE;
 }
 
 #else
@@ -180,15 +163,13 @@ static inline int qca_set_bdaddr_rome(struct hci_dev *hdev, const bdaddr_t *bdad
 }
 
 static inline int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
-				 enum qca_btsoc_type soc_type,
-				 struct qca_btsoc_version ver,
+				 enum qca_btsoc_type soc_type, u32 soc_ver,
 				 const char *firmware_name)
 {
 	return -EOPNOTSUPP;
 }
 
-static inline int qca_read_soc_version(struct hci_dev *hdev,
-				       struct qca_btsoc_version *ver,
+static inline int qca_read_soc_version(struct hci_dev *hdev, u32 *soc_version,
 				       enum qca_btsoc_type)
 {
 	return -EOPNOTSUPP;
@@ -204,12 +185,7 @@ static inline bool qca_is_wcn399x(enum qca_btsoc_type soc_type)
 	return false;
 }
 
-static inline bool qca_is_wcn6750(enum qca_btsoc_type soc_type)
-{
-	return false;
-}
-
-static inline bool qca_is_wcn6855(enum qca_btsoc_type soc_type)
+static inline bool qca_is_maple(enum qca_btsoc_type soc_type)
 {
 	return false;
 }

@@ -1,0 +1,16 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include "../../../arm64/boot/dts/qcom/Fritz_Box_HW286.dts"
+
+
+/ {
+
+	model = "AVM FRITZ!Box 7682";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "286";
+		subrevision = "0";
+	};
+};
+

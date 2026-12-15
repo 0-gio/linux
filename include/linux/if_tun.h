@@ -26,19 +26,16 @@ struct tun_xdp_hdr {
 
 #if defined(CONFIG_TUN) || defined(CONFIG_TUN_MODULE)
 struct socket *tun_get_socket(struct file *);
+#ifdef __KERNEL__
+typedef void (*tun_get_offload_stats_t)(struct net_device *dev,
+					struct rtnl_link_stats64 *stats);
+void tun_register_offload_stats_callback(tun_get_offload_stats_t stats_cb);
+void tun_unregister_offload_stats_callback(void);
+#endif
 struct ptr_ring *tun_get_tx_ring(struct file *file);
-static inline bool tun_is_xdp_frame(void *ptr)
-{
-       return (unsigned long)ptr & TUN_XDP_FLAG;
-}
-static inline void *tun_xdp_to_ptr(struct xdp_frame *xdp)
-{
-       return (void *)((unsigned long)xdp | TUN_XDP_FLAG);
-}
-static inline struct xdp_frame *tun_ptr_to_xdp(void *ptr)
-{
-       return (void *)((unsigned long)ptr & ~TUN_XDP_FLAG);
-}
+bool tun_is_xdp_frame(void *ptr);
+void *tun_xdp_to_ptr(void *ptr);
+void *tun_ptr_to_xdp(void *ptr);
 void tun_ptr_free(void *ptr);
 #else
 #include <linux/err.h>
@@ -57,11 +54,11 @@ static inline bool tun_is_xdp_frame(void *ptr)
 {
 	return false;
 }
-static inline void *tun_xdp_to_ptr(struct xdp_frame *xdp)
+static inline void *tun_xdp_to_ptr(void *ptr)
 {
 	return NULL;
 }
-static inline struct xdp_frame *tun_ptr_to_xdp(void *ptr)
+static inline void *tun_ptr_to_xdp(void *ptr)
 {
 	return NULL;
 }

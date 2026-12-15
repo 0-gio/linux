@@ -21,7 +21,7 @@
  *		mechanism for doing so, tests whether it is possible to boot
  *		the given CPU.
  * @cpu_boot:	Boots a cpu into the kernel.
- * @cpu_postboot: Optionally, perform any post-boot cleanup or necessary
+ * @cpu_postboot: Optionally, perform any post-boot cleanup or necesary
  *		synchronisation. Called from the cpu being booted.
  * @cpu_can_disable: Determines whether a CPU can be disabled based on
  *		mechanism-specific information.
@@ -55,12 +55,24 @@ struct cpu_operations {
 #endif
 };
 
-int __init init_cpu_ops(int cpu);
-extern const struct cpu_operations *get_cpu_ops(int cpu);
+extern const struct cpu_operations *cpu_ops[NR_CPUS];
+int __init cpu_read_ops(int cpu);
 
-static inline void __init init_bootcpu_ops(void)
+static inline void __init cpu_read_bootcpu_ops(void)
 {
-	init_cpu_ops(0);
+	cpu_read_ops(0);
 }
+
+#ifdef CONFIG_QTI_APSS_ACC
+struct of_cpu_method {
+	const char *method;
+	struct cpu_operations *ops;
+};
+
+#define CPU_METHOD_OF_DECLARE(name, _method, _ops)			\
+	static const struct of_cpu_method __cpu_method_of_table_##name	\
+	__used __section(__cpu_method_of_table)				\
+		= { .method = _method, .ops = _ops }
+#endif /* CONFIG_QTI_APSS_ACC */
 
 #endif /* ifndef __ASM_CPU_OPS_H */

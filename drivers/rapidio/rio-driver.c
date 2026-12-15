@@ -10,7 +10,6 @@
 #include <linux/module.h>
 #include <linux/rio.h>
 #include <linux/rio_ids.h>
-#include <linux/rio_drv.h>
 
 #include "rio.h"
 
@@ -112,7 +111,7 @@ static int rio_device_probe(struct device *dev)
  * driver, then run the driver remove() method.  Then update
  * the reference count.
  */
-static void rio_device_remove(struct device *dev)
+static int rio_device_remove(struct device *dev)
 {
 	struct rio_dev *rdev = to_rio_dev(dev);
 	struct rio_driver *rdrv = rdev->driver;
@@ -124,6 +123,8 @@ static void rio_device_remove(struct device *dev)
 	}
 
 	rio_dev_put(rdev);
+
+	return 0;
 }
 
 static void rio_device_shutdown(struct device *dev)

@@ -39,6 +39,7 @@
 #include <linux/spinlock.h>
 #include <linux/wait.h>
 #include <linux/pagemap.h>
+#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -161,7 +162,7 @@ out:
 		cache->name, i, entry->block, entry->refcount, entry->error);
 
 	if (entry->error)
-		ERROR("Unable to read %s cache entry [%llx]\n", cache->name,
+		ERROR_RATELIMITED("Unable to read %s cache entry [%llx]\n", cache->name,
 							block);
 	return entry;
 }

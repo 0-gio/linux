@@ -1,7 +1,7 @@
 /*
- * HiSilicon thermal sensor driver
+ * Hisilicon thermal sensor driver
  *
- * Copyright (c) 2014-2015 HiSilicon Limited.
+ * Copyright (c) 2014-2015 Hisilicon Limited.
  * Copyright (c) 2014-2015 Linaro Limited.
  *
  * Xinwei Kong <kong.kongxinwei@hisilicon.com>
@@ -435,6 +435,10 @@ static int hi3660_thermal_probe(struct hisi_thermal_data *data)
 	data->sensor[0].irq_name = "tsensor_a73";
 	data->sensor[0].data = data;
 
+	data->sensor[1].id = HI3660_LITTLE_SENSOR;
+	data->sensor[1].irq_name = "tsensor_a53";
+	data->sensor[1].data = data;
+
 	return 0;
 }
 
@@ -545,10 +549,8 @@ static void hisi_thermal_toggle_sensor(struct hisi_thermal_sensor *sensor,
 {
 	struct thermal_zone_device *tzd = sensor->tzd;
 
-	if (on)
-		thermal_zone_device_enable(tzd);
-	else
-		thermal_zone_device_disable(tzd);
+	tzd->ops->set_mode(tzd,
+		on ? THERMAL_DEVICE_ENABLED : THERMAL_DEVICE_DISABLED);
 }
 
 static int hisi_thermal_probe(struct platform_device *pdev)
@@ -568,8 +570,10 @@ static int hisi_thermal_probe(struct platform_device *pdev)
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	data->regs = devm_ioremap_resource(dev, res);
-	if (IS_ERR(data->regs))
+	if (IS_ERR(data->regs)) {
+		dev_err(dev, "failed to get io address\n");
 		return PTR_ERR(data->regs);
+	}
 
 	ret = data->ops->probe(data);
 	if (ret)
@@ -666,5 +670,5 @@ module_platform_driver(hisi_thermal_driver);
 
 MODULE_AUTHOR("Xinwei Kong <kong.kongxinwei@hisilicon.com>");
 MODULE_AUTHOR("Leo Yan <leo.yan@linaro.org>");
-MODULE_DESCRIPTION("HiSilicon thermal driver");
+MODULE_DESCRIPTION("Hisilicon thermal driver");
 MODULE_LICENSE("GPL v2");
