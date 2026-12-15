@@ -24,7 +24,7 @@
 #include <asm/addrspace.h>
 #endif
 #include "ralink-flash.h"
-#include <asm/rt2880/rt_mmap.h>
+#include <asm/mach-ralink/rt_mmap.h>
 
 
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2,6,36)
@@ -131,13 +131,18 @@ static struct mtd_partition rt2880_partitions[] = {
 };
 #else //not 32M flash
 static struct mtd_partition rt2880_partitions[] = {
+    	{
+                name:           "ALL",
+                size:           MTDPART_SIZ_FULL,
+                offset:         0,
+        },
 
         {
                 name:           "Bootloader",  /* mtdblock0 */
                 size:           MTD_BOOT_PART_SIZE,  /* 192K */
                 offset:         0,
         }, {
-                name:           "nvram", /* mtdblock1 */
+                name:           "Config", /* mtdblock1 */
                 size:           MTD_CONFIG_PART_SIZE,  /* 64K */
                 offset:         MTDPART_OFS_APPEND
         }, {
@@ -163,10 +168,6 @@ static struct mtd_partition rt2880_partitions[] = {
                 name:           "Kernel", /* mtdblock3 */
                 size:           MTD_KERN_PART_SIZE,
                 offset:         MTDPART_OFS_APPEND,
-       }, {
-                name:           "RootFS",
-                size:           MTD_ROOTFS_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
 #endif
 #ifdef CONFIG_DUAL_IMAGE
 	}, {
@@ -181,28 +182,12 @@ static struct mtd_partition rt2880_partitions[] = {
 #endif
         }
 #else
-	},{
-                name:           "ALL",
-                size:           MTDPART_SIZ_FULL,
-                offset:         0,
-        }
+	}
 #endif 
 };
 #endif
 
 #endif // defined (CONFIG_MTD_NOR_RALINK) || defined (CONFIG_MTD_ANY_RALINK) //
-
-#if defined (CONFIG_MTD_NOR_RALINK) || defined (CONFIG_MTD_ANY_RALINK)
-static int ralink_lock(struct mtd_info *mtd, loff_t ofs, size_t len)
-{
-	return 0;
-}
-
-static int ralink_unlock(struct mtd_info *mtd, loff_t ofs, size_t len)
-{
-	return 0;
-}
-#endif
 
 
 int ra_check_flash_type(void)
@@ -345,7 +330,7 @@ int __init rt2880_mtd_init(void)
 
 	for (i = 0; i < NUM_FLASH_BANKS; i++) {
 		printk(KERN_NOTICE "ralink flash device: 0x%x at 0x%x\n",
-				ralink_map[i].size, ralink_map[i].phys);
+				(unsigned int)ralink_map[i].size, (unsigned int)ralink_map[i].phys);
 
 		ralink_map[i].virt = ioremap_nocache(ralink_map[i].phys, ralink_map[i].size);
 		if (!ralink_map[i].virt) {
@@ -357,8 +342,6 @@ int __init rt2880_mtd_init(void)
 		ralink_mtd[i] = do_map_probe("cfi_probe", &ralink_map[i]);
 		if (ralink_mtd[i]) {
 			ralink_mtd[i]->owner = THIS_MODULE;
-			//ralink_mtd[i]->lock = ralink_lock;
-			//ralink_mtd[i]->unlock = ralink_unlock;
 			++found;
 		}
 		else

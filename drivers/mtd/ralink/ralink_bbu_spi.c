@@ -75,7 +75,6 @@ static struct mtd_partition rt2880_partitions[] = {
 	}
 };
 #else /* CONFIG_SUPPORT_OPENWRT */
-#if 0 //asus
 static struct mtd_partition rt2880_partitions[] = {
 	{
                 name:           "ALL",
@@ -136,53 +135,8 @@ static struct mtd_partition rt2880_partitions[] = {
 #endif
         }
 };
-#endif //asus
+
 #endif /* CONFIG_SUPPORT_OPENWRT */
-
-
-//asus
-#define MTD_RADIO_PART_SIZE	0x10000
-#define	MTD_JFFS2_PART_SIZE	0x100000
-static struct mtd_partition rt2880_partitions[] = {
-	/* Put your own partition definitions here */
-        {
-                name:           "Bootloader",  /* mtdblock0 */
-                size:           MTD_BOOT_PART_SIZE,
-                offset:         0,
-        }, {
-                name:           "nvram", /* mtdblock1 */
-                size:           MTD_CONFIG_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND
-        }, {
-                name:           "Factory", /* mtdblock2 */
-                size:           MTD_FACTORY_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND
-        }, {
-                name:           "linux", /* mtdblock3 */
-                size:           MTD_KERN_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-        }, {
-                name:           "rootfs", /* mtdblock4 */
-                size:           MTD_ROOTFS_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-#if defined(CONFIG_SOUND)
-        }, {
-                name:           "Radio", /* mtdblock5 */
-                size:           MTD_RADIO_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-#else
-        }, {
-                name:           "jffs2", /* mtdblock5 */
-                size:           MTD_JFFS2_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-#endif
-        } ,{
-                name:           "ALL", /* mtdblock6 */
-                size:           MTDPART_SIZ_FULL,
-                offset:         0,
-        }
-};
-
 //#define TEST_CS1_FLASH
 //#define RD_MODE_DIOR
 
@@ -261,6 +215,15 @@ static struct mtd_partition rt2880_partitions_2[] = {
 #define OPCODE_BRRD		0x16
 #define OPCODE_BRWR		0x17
 #define OPCODE_RDCR		0x35
+#define OPCODE_DIES		0xC2	/* Die Select */
+
+#define DIESZ(flash)		(flash->chip->sector_size * flash->chip->n_sectors / 2)
+/* Check if the flash is W25Q512JV */
+#define IS_TWODIE(flash)	((flash->chip->id == 0xef) && (flash->chip->jedec_id == 0x71190000))
+/* Check if need to switch to second die(each die is 32MB) */
+#define IS_SECDIE(flash, addr, len) 		((addr+len) > DIESZ(flash))
+
+#define MASK_ADDR(addr)		(addr & 0x1ffffff)
 
 //#define SPI_DEBUG
 #if !defined (SPI_DEBUG)
@@ -466,8 +429,8 @@ static struct chip_info chips_data [] = {
 	{ "MX25L1605D",         0xc2, 0x2015c220, 64 * 1024, 32,  0 },//MX25L1606E
 	{ "MX25L3205D",         0xc2, 0x2016c220, 64 * 1024, 64,  0 },//MX25L3233F
 	{ "MX25L6405D",         0xc2, 0x2017c220, 64 * 1024, 128, 0 },//MX25L6433F
-	{ "MX25L12805D",        0xc2, 0x2018c220, 64 * 1024, 256, 0 },//MX25L12835F
-	{ "MX25L25635E",        0xc2, 0x2019c220, 64 * 1024, 512, 1 },//MX25L25635F
+	{ "MX25L12805D",        0xc2, 0x2018c220, 64 * 1024, 256, 0 },//MX25L12835F/MX25L12833F/MX25L12845G
+	{ "MX25L25635E",        0xc2, 0x2019c220, 64 * 1024, 512, 1 },//MX25L25635F/MX25L25645G
 	{ "MX25L51245G",        0xc2, 0x201ac220, 64 * 1024, 1024, 1 },
 	{ "S25FL256S",          0x01, 0x02194D01, 64 * 1024, 512, 1 },
 	{ "S25FL128P",          0x01, 0x20180301, 64 * 1024, 256, 0 },
@@ -476,19 +439,24 @@ static struct chip_info chips_data [] = {
 	{ "S25FL132K",          0x01, 0x40160140, 64 * 1024, 64,  0 },
 	{ "S25FL032P",          0x01, 0x02154D00, 64 * 1024, 64,  0 },
 	{ "S25FL064P",          0x01, 0x02164D00, 64 * 1024, 128, 0 },
+	{ "S25FL064L",          0x01, 0x60170000, 64 * 1024, 128, 0 },
 	{ "S25FL116K",          0x01, 0x40150140, 64 * 1024, 32,  0 },
 	{ "F25L64QA",           0x8c, 0x41170000, 64 * 1024, 128, 0 }, //ESMT
 	{ "F25L32QA",           0x8c, 0x41168c41, 64 * 1024, 64,  0 }, //ESMT
 	{ "EN25F16",            0x1c, 0x31151c31, 64 * 1024, 32,  0 },
 	{ "EN25Q32B",           0x1c, 0x30161c30, 64 * 1024, 64,  0 },
+	{ "EN25QH32B",          0x1c, 0x70161c70, 64 * 1024, 64,  0 },
 	{ "EN25F32",            0x1c, 0x31161c31, 64 * 1024, 64,  0 },
 	{ "EN25F64",            0x1c, 0x20171c20, 64 * 1024, 128, 0 },  // EN25P64
 	{ "EN25Q64",            0x1c, 0x30171c30, 64 * 1024, 128, 0 },
+	{ "EN25QH64A",          0x1c, 0x70171c70, 64 * 1024, 128, 0 },
+	{ "EN25QH128A",         0x1c, 0x70181c70, 64 * 1024, 256, 0 },
 	{ "W25Q32BV",           0xef, 0x40160000, 64 * 1024, 64,  0 },//W25Q32FV
 	{ "W25X32VS",           0xef, 0x30160000, 64 * 1024, 64,  0 },
 	{ "W25Q64BV",           0xef, 0x40170000, 64 * 1024, 128, 0 }, //S25FL064K //W25Q64FV
 	{ "W25Q128BV",          0xef, 0x40180000, 64 * 1024, 256, 0 },//W25Q128FV
 	{ "W25Q256FV",          0xef, 0x40190000, 64 * 1024, 512, 1 },
+	{ "W25Q512JV",          0xef, 0x71190000, 64 * 1024, 1024, 1 },
 	{ "N25Q032A13ESE40F",   0x20, 0xba161000, 64 * 1024, 64,  0 },
 	{ "N25Q064A13ESE40F",   0x20, 0xba171000, 64 * 1024, 128, 0 },
 	{ "N25Q128A13ESE40F",   0x20, 0xba181000, 64 * 1024, 256, 0 },
@@ -658,6 +626,7 @@ RET_MB_TRANS:
 #endif
 	return rc;
 }
+	return 0;
 
 }
 #endif // MORE_BUF_MODE //
@@ -838,8 +807,8 @@ int bbu_spic_trans(const u8 code, const u32 addr, u8 *buf, const size_t n_tx, co
 #if defined (CONFIG_RALINK_MT7621) && defined (CONFIG_FB_MEDIATEK_TRULY)
   spin_unlock(&flash_lock);
 #endif
-	return 0;
 }
+	return 0;
 }
 #endif // BBU_MODE //
 
@@ -954,6 +923,20 @@ static int raspi_write_rg16(u8 code, u8 *val)
 #endif
 
 static inline int raspi_write_enable(void);
+
+static int raspi_die_select(u8 die)
+{
+	if (die > 1)
+	{
+		printk("Die select fail, die=%d\n", die);
+		return -1;
+	}
+	raspi_wait_ready(1);
+	raspi_write_rg(OPCODE_DIES, &die);
+	raspi_wait_ready(1);
+	return 0;
+}
+
 static int raspi_4byte_mode(int enable)
 {
 	ssize_t retval;
@@ -1315,10 +1298,50 @@ static int ramtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 		ra_or(SPI_REG_MASTER, (1 << 29));
 	}
 #endif
+	if (IS_TWODIE(flash) && IS_SECDIE(flash, addr, len))
+	{
+		if (IS_SECDIE(flash, addr+1, 0))
+		{
+			addr -= DIESZ(flash);
+			raspi_die_select(1);
+		}
+		else
+		{
+			int len1;
+
+			raspi_die_select(0);
+			len1 = DIESZ(flash) - addr;
+			len -= len1;
+			while (len1 > 0) {
+				if (raspi_erase_sector(addr)) {
+					instr->state = MTD_ERASE_FAILED;
+					if (IS_TWODIE(flash))
+					{
+						raspi_die_select(0);
+					}
+					up(&flash->lock);
+#if defined (CONFIG_RALINK_MT7621) && (defined (CONFIG_FB_MEDIATEK_TRULY) || defined(CONFIG_FB_MEDIATEK_ILITEK))
+					spin_unlock(&flash_lock);
+#endif
+					return -EIO;
+				}
+				addr += mtd->erasesize;
+				len1 -= mtd->erasesize;
+			}
+
+			addr = 0;
+			raspi_die_select(1);
+		}
+	}
 	/* now erase those sectors */
 	while (len > 0) {
 		if (raspi_erase_sector(addr)) {
 			instr->state = MTD_ERASE_FAILED;
+			if (IS_TWODIE(flash))
+			{
+				raspi_die_select(0);
+			}
+
 #ifdef TWO_SPI_FLASH
 			ra_and(SPI_REG_MASTER, ~(1 << 29));
 #endif
@@ -1331,6 +1354,11 @@ static int ramtd_erase(struct mtd_info *mtd, struct erase_info *instr)
 
 		addr += mtd->erasesize;
 		len -= mtd->erasesize;
+	}
+
+	if (IS_TWODIE(flash))
+	{
+		raspi_die_select(0);
 	}
 
 #ifdef TWO_SPI_FLASH
@@ -1380,6 +1408,19 @@ static int ramtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 		ra_or(SPI_REG_MASTER, (1 << 29));
 	}
 #endif
+
+	if (IS_TWODIE(flash) && IS_SECDIE(flash, from, len))
+	{
+		if (IS_SECDIE(flash, from+1, 0))
+		{
+			from -= DIESZ(flash);
+			raspi_die_select(1);
+		}
+		else
+		{
+			printk("Error: unhandle cross boundary access\n");
+		}
+	}
 
 #ifdef USER_MODE
 
@@ -1578,6 +1619,11 @@ static int ramtd_read(struct mtd_info *mtd, loff_t from, size_t len,
 	if (flash->chip->addr4b)
 		raspi_4byte_mode(0);
 #endif
+	if (IS_TWODIE(flash))
+	{
+		raspi_die_select(0);
+	}
+
 #ifdef TWO_SPI_FLASH
 	ra_and(SPI_REG_MASTER, ~(1 << 29));
 #endif
@@ -1644,6 +1690,19 @@ static int ramtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 		ra_or(SPI_REG_MASTER, (1 << 29));
 	}
 #endif
+	if (IS_TWODIE(flash) && IS_SECDIE(flash, to, len))
+	{
+		if (IS_SECDIE(flash, to+1, 0))
+		{
+			to -= DIESZ(flash);
+			raspi_die_select(1);
+		}
+		else
+		{
+			printk("Error: unhandle cross boundary access\n");
+		}
+	}
+
 #ifdef USER_MODE
 	/* Set up the opcode in the write buffer. */
 	flash->command[0] = OPCODE_PP;
@@ -1740,6 +1799,10 @@ static int ramtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 			if (retlen)
 				*retlen += rc;
 			if (rc < page_size) {
+				if (IS_TWODIE(flash))
+				{
+					raspi_die_select(0);
+				}
 #ifdef TWO_SPI_FLASH
 				ra_and(SPI_REG_MASTER, ~(1 << 29));
 #endif
@@ -1763,6 +1826,12 @@ static int ramtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 
 	if (flash->chip->addr4b)
 		raspi_4byte_mode(0);
+
+	if (IS_TWODIE(flash))
+	{
+		raspi_die_select(0);
+	}
+
 #ifdef TWO_SPI_FLASH
 	ra_and(SPI_REG_MASTER, ~(1 << 29));
 #endif
@@ -1821,21 +1890,10 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 	unsigned			i;
 #ifdef CONFIG_ROOTFS_IN_FLASH_NO_PADDING
 	loff_t offs;
-#if 0  //asus
 	struct __image_header {
 		uint8_t unused[60];
 		uint32_t ih_ksz;
 	} hdr;
-#else
-//asus
-  image_header_t hdr;
-	version_t *hw = &hdr.u.tail.hw[0];
-	uint32_t rfs_offset = 0;
-	union {
-		uint32_t rfs_offset_net_endian;
-		uint8_t p[4];
-	} u;
-#endif //asus
 #endif
 
 #if  0
@@ -1912,55 +1970,16 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 				(unsigned int)(flash->mtd.eraseregions[i].erasesize / 1024),
 				(int)flash->mtd.eraseregions[i].numblocks);
 
-//asus #if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_ROOTFS_IN_FLASH_NO_PADDING)
-#if defined (CONFIG_ROOTFS_IN_FLASH_NO_PADDING) //asus
-	offs = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
+#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_ROOTFS_IN_FLASH_NO_PADDING)
+	offs = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + RSA256_SIG_SIZE + PUB_KEY_SIZE;
 	ramtd_read(NULL, offs, sizeof(hdr), (size_t *)&i, (u_char *)(&hdr));
-#if 0	//sdud
 	if (hdr.ih_ksz != 0) {
 		rt2880_partitions[4].size = ntohl(hdr.ih_ksz);
 		rt2880_partitions[5].size = IMAGE1_SIZE - (MTD_BOOT_PART_SIZE +
 				MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE +
-				ntohl(hdr.ih_ksz));
-	}
-#else  //asus
-	/* Looking for rootfilesystem offset */
-	u.rfs_offset_net_endian = 0;
-	for (i = 0; i < (MAX_VER*2); ++i, ++hw) {
-		if (hw->major != ROOTFS_OFFSET_MAGIC)
-			continue;
-		u.p[1] = hw->minor;
-		hw++;
-		u.p[2] = hw->major;
-		u.p[3] = hw->minor;
-		rfs_offset = ntohl(u.rfs_offset_net_endian);
-	}
-
-	if (rfs_offset != 0) {
-		rt2880_partitions[4].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + rfs_offset;
-		rt2880_partitions[4].mask_flags |= MTD_WRITEABLE;
-		if (flash->mtd.size > 0x800000) {
-#if defined(CONFIG_SOUND)
-			rt2880_partitions[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE) - MTD_RADIO_PART_SIZE;
-			rt2880_partitions[4].size = flash->mtd.size - rt2880_partitions[4].offset - MTD_RADIO_PART_SIZE;
-			rt2880_partitions[5].offset = flash->mtd.size - MTD_RADIO_PART_SIZE;
-#else 
-			rt2880_partitions[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE) - MTD_JFFS2_PART_SIZE;
-			rt2880_partitions[4].size = flash->mtd.size - rt2880_partitions[4].offset - MTD_JFFS2_PART_SIZE;
-			rt2880_partitions[5].offset = flash->mtd.size - MTD_JFFS2_PART_SIZE;
-#endif
-		} else {
-			rt2880_partitions[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE);
-			rt2880_partitions[4].size = flash->mtd.size - rt2880_partitions[4].offset;
-			rt2880_partitions[5].name = rt2880_partitions[6].name;
-			rt2880_partitions[5].size = rt2880_partitions[6].size;
-			rt2880_partitions[5].offset = rt2880_partitions[6].offset;
-		}
-		printk(KERN_NOTICE "partion 3: %x %x\n", (unsigned int)rt2880_partitions[3].offset, (unsigned int)rt2880_partitions[3].size);
-		printk(KERN_NOTICE "partion 4: %x %x\n", (unsigned int)rt2880_partitions[4].offset, (unsigned int)rt2880_partitions[4].size);
+				+ RSA256_SIG_SIZE + PUB_KEY_SIZE + ntohl(hdr.ih_ksz));
 	}
 #endif
-#endif //asus
 
 #ifdef TWO_SPI_FLASH
 	flash->chips[0] = chip;
@@ -2017,15 +2036,8 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 	add_mtd_partitions(&flash->mtd2, rt2880_partitions_2, ARRAY_SIZE(rt2880_partitions_2));
 	return merged_mtd;
 #else
-	//asus
-printk("#add mtd partition#\n");
-	if (flash->mtd.size > 0x800000)
-		add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions));
-	else
-		add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions)-1);
 
-	//add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions));
-	//asus
+	add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions));
 
 	return &flash->mtd;
 #endif

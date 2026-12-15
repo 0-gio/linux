@@ -716,10 +716,12 @@ void FoeDumpEntry(uint32_t Index);
 int FoeGetAllEntries(struct hwnat_args *opt);
 int FoeBindEntry(struct hwnat_args *opt);
 int FoeUnBindEntry(struct hwnat_args *opt);
-int FoeDropEntry(struct hwnat_args *opt);
 int FoeDelEntryByNum(uint32_t entry_num);
 void FoeTblClean(void);
 int FoeDumpCacheEntry(void);
+#if !defined(CONFIG_RALINK_MT7620)
+int FoeDropEntry(struct hwnat_args *opt);
 int FoeAddEntry(struct hwnat_tuple *opt);
 int FoeDelEntry(struct hwnat_tuple *opt);
+#endif
 #endif

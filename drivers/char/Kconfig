@@ -171,87 +171,8 @@ choice
 	config RALINK_PCMI2S
 		bool "PCM+I2S mode"
 endchoice
-config RALINK_I2S
-	tristate "Ralink I2S Support"
-	select RALINK_I2C
-	select RALINK_GDMA
-	default n
 
-config I2S_IN_CLK
-        bool "Use Internal Reference Clock"
-	depends on RALINK_I2S
-	depends on RALINK_RT3052
-	default n
-
-config I2S_MS_MODE
-        bool "Ralink SoC as I2S Master Device"
-	depends on RALINK_I2S
-        depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855
-	default n
-choice
-	prompt "Audio Code Selection"
-	depends on RALINK_I2S
-	depends on RALINK_RT3883 || RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-	default I2S_WM8960
-
-	config I2S_WM8750
-		bool "Select WM8750"
-	config I2S_WM8960
-		bool "Select WM8960"
-	config I2S_192KHZ_CODEC
-		bool "Select 192KHz codec (WM8524 for Tx; WM8782 for RX)"
-		depends on RALINK_MT7628
-endchoice
-
-config I2S_WM8751
-	bool "Select Audio Codec WM8751  -- Support TX only"
-	depends on RALINK_I2S
-	depends on RALINK_RT3052 || RALINK_RT2883 || RALINK_RT3350
-	default y
-
-config I2S_IN_MCLK
-	bool "Use Internal REFCLK As MCLK Source"
-	depends on RALINK_I2S
-	depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7621 || RALINK_MT7628
-	depends on !I2S_192KHZ_CODEC
-	default y
-
-choice
-	prompt	"Selection For MCLK"
-	depends on RALINK_I2S
-	
-	config I2S_MCLK_12MHZ
-		bool "Select 12MHz Internal REFCLK"
-		depends on RALINK_RT3352 || RALINK_RT5350 || RALINK_RT6855 || RALINK_MT7620 || RALINK_MT7628 || RALINK_MT7621
-		depends on I2S_IN_MCLK
-		depends on !I2S_192KHZ_CODEC
-
-#	config I2S_MCLK_12P288MHZ
-#		bool "Select 12.288MHz/11.289MHz Internal REFCLK as MCLK"
-#		depends on RALINK_MT7621
-#		depends on I2S_IN_MCLK
-#		depends on !I2S_192KHZ_CODEC
-
-	config I2S_MCLK_12MHZ
-		bool "Select 12MHz External Xtal"
-		depends on RALINK_I2S
-		depends on !I2S_IN_MCLK
-		depends on !I2S_192KHZ_CODEC
-
-	config I2S_MCLK_12P288MHZ
-		bool "Select 12.288MHz External Xtal"
-		depends on RALINK_I2S
-		depends on !I2S_IN_MCLK
-		depends on !I2S_192KHZ_CODEC
-
-	config I2S_MCLK_24P576MHZ
-		bool "Select 24.576MHz External Xtal"
-		depends on RALINK_I2S
-		depends on !I2S_IN_MCLK
-		depends on I2S_192KHZ_CODEC
-
-endchoice
-
+source "drivers/char/i2s/Kconfig"
 
 config RALINK_SPDIF
         tristate "Ralink SPDIF Support"
@@ -833,10 +754,12 @@ config TELCLOCK
 	  controlling the behavior of this hardware.
 
 config DEVPORT
-	bool
-	depends on !M68K
+	bool "/dev/port character device"
 	depends on ISA || PCI
 	default y
+	help
+	  Say Y here if you want to support the /dev/port device. The /dev/port
+	  device is similar to /dev/mem, but for I/O ports.
 
 source "drivers/s390/char/Kconfig"
 

@@ -33,7 +33,7 @@
  * applicable license agreements with MediaTek Inc.
  */
 
-#include <linux/autoconf.h>
+#include <generated/autoconf.h>
 #include <linux/module.h>
 #include <linux/moduleparam.h>
 #include <linux/init.h>
@@ -59,7 +59,7 @@
 #include <linux/kernel.h>
 #include <linux/version.h>
 #include <linux/pm.h>
-#include <asm/rt2880/surfboardint.h>
+#include <asm/mach-ralink/surfboardint.h>
 
 #define MSDC_SMPL_FALLING   (1)
 #define MSDC_CD_PIN_EN      (1 << 0)  /* card detection pin is wired   */
@@ -72,7 +72,7 @@
 #define IRQ_SDC SURFBOARDINT_SDXC	/*FIXME*/
 
 #include <asm/dma.h>
-#include <asm/rt2880/rt_mmap.h>
+#include <asm/mach-ralink/rt_mmap.h>
 /* end of +++ */
 
 #if 0 /* --- by chhung */
@@ -1861,16 +1861,25 @@ static int msdc_tune_bread(struct mmc_host *mmc, struct mmc_request *mrq)
                 if (mrq->data->error != 0 && mrq->data->error != (unsigned int)(-EIO)) {
                     ERR_MSG("TUNE_READ: result<0x%x> cmd_error<%d> data_error<%d>", 
                                result, mrq->cmd->error, mrq->data->error);	
-                    goto done;     	
+                    //goto done;     	
                 }
+		else
+		{
+			msdc_abort_data(host);
+		}
             }
         }    
 
         cur_rxdly0 = sdr_read32(MSDC_DAT_RDDLY0);
         cur_rxdly1 = sdr_read32(MSDC_DAT_RDDLY1);
 
+	/* MT7628 has ECO = 0, but does not reverse this register on read/write */
+#ifdef CONFIG_RALINK_MT7628
+	if (1) {
+#else
         /* E1 ECO. YD: Reverse */
         if (sdr_read32(MSDC_ECO_VER) >= 4) {
+#endif
             orig_dat0 = (cur_rxdly0 >> 24) & 0x1F;
             orig_dat1 = (cur_rxdly0 >> 16) & 0x1F;
             orig_dat2 = (cur_rxdly0 >>  8) & 0x1F;
@@ -1940,8 +1949,12 @@ static int msdc_tune_bwrite(struct mmc_host *mmc,struct mmc_request *mrq)
     sdr_set_field(MSDC_IOCON, MSDC_IOCON_DDLSEL, 1);
     cur_rxdly0 = sdr_read32(MSDC_DAT_RDDLY0);
     
+#ifdef CONFIG_RALINK_MT7628
+    if (1) {
+#else
     /* E1 ECO. YD: Reverse */
     if (sdr_read32(MSDC_ECO_VER) >= 4) {
+#endif
         orig_dat0 = (cur_rxdly0 >> 24) & 0x1F;
         orig_dat1 = (cur_rxdly0 >> 16) & 0x1F;
         orig_dat2 = (cur_rxdly0 >>  8) & 0x1F;
@@ -1986,8 +1999,12 @@ static int msdc_tune_bwrite(struct mmc_host *mmc,struct mmc_request *mrq)
                     if (mrq->data->error != (unsigned int)(-EIO)) {
                         ERR_MSG("TUNE_READ: result<0x%x> cmd_error<%d> data_error<%d>", 
                                    result, mrq->cmd->error, mrq->data->error);	
-                        goto done;     	
+                        //goto done;     	
                     }
+		    else
+		    {
+			    msdc_abort_data(host);
+		    }
                 }       
             }
             cur_wrrdly = (orig_wrrdly + wrrdly + 1) % 32;
@@ -2126,9 +2143,11 @@ static void msdc_ops_request(struct mmc_host *mmc,struct mmc_request *mrq)
     host->mrq = mrq;    
 
     if (msdc_do_request(mmc,mrq)) {  	
-        if(host->hw->flags & MSDC_REMOVABLE && mrq->data && mrq->data->error) {
-            msdc_tune_request(mmc,mrq);                                    	
-        }        	
+          if( mrq->data && mrq->data->error) {
+		  msdc_abort_data(host);
+		  if( host->hw->flags & MSDC_REMOVABLE )
+			  msdc_tune_request(mmc,mrq);
+	  }
     }
 
     /* ==== when request done, check if app_cmd ==== */
@@ -2250,6 +2269,7 @@ static void msdc_ops_set_ios(struct mmc_host *mmc, struct mmc_ios *ios)
             INIT_MSG("SD data latch edge<%d>", hw->data_edge);            
             sdr_set_field(MSDC_IOCON, MSDC_IOCON_RSPL, hw->cmd_edge);
             sdr_set_field(MSDC_IOCON, MSDC_IOCON_DSPL, hw->data_edge);
+	    sdr_set_field(MSDC_IOCON, 1<<8, hw->data_edge);
             //} /* for tuning debug */
         } else { /* default value */
             sdr_write32(MSDC_IOCON,      0x00000000);
@@ -2613,7 +2633,11 @@ static void msdc_init_hw(struct msdc_host *host)
     sdr_write32(MSDC_PATCH_BIT0, 0x003C000F); /* bit0 modified: Rx Data Clock Source: 1 -> 2.0*/
 #endif
 
+#ifdef CONFIG_RALINK_MT7628
+    if (1) {
+#else
     if (sdr_read32(MSDC_ECO_VER) >= 4) { 
+#endif
         if (host->id == 1) {	
             sdr_set_field(MSDC_PATCH_BIT1, MSDC_PATCH_BIT1_WRDAT_CRCS, 1); 
             sdr_set_field(MSDC_PATCH_BIT1, MSDC_PATCH_BIT1_CMD_RSP,    1);
@@ -2967,7 +2991,10 @@ static int __init mt_msdc_init(void)
 {
     int ret;
 /* +++ by chhung */
-    u32 reg, reg1;
+    u32 reg;
+#if defined (CONFIG_RALINK_MT7628)
+    u32 reg1;
+#endif
 
 #if defined (CONFIG_MTD_ANY_RALINK)
     extern int ra_check_flash_type(void);
@@ -2996,7 +3023,8 @@ static int __init mt_msdc_init(void)
     reg1 = sdr_read32((volatile u32*)(RALINK_SYSCTL_BASE + 0x1360)) & ~(0x1<<26);
     sdr_write32((volatile u32*)(RALINK_SYSCTL_BASE + 0x1360), reg1);
 #else  
-    reg = sdr_read32((volatile u32*)(RALINK_SYSCTL_BASE + 0x60)) & ~(0x3<<0) & ~(0x3<<6) & ~(0x3<<10) & ~(0x1<<15) & ~(0x3<<20) & ~(0x3<<24) | (0x1<<0) | (0x1<<6) | (0x1<<10) | (0x1<<15) | (0x1<<20) | (0x1<<24);
+    reg = sdr_read32((volatile u32*)(RALINK_SYSCTL_BASE + 0x60)) & ~(0x3<<0) & ~(0x3<<6) & ~(0x3<<10) & ~(0x1<<15) & ~(0x3<<20) & ~(0x3<<24);
+    reg = reg | (0x1<<0) | (0x1<<6) | (0x1<<10) | (0x1<<15) | (0x1<<20) | (0x1<<24);
    // reg = 0x55158448;
    
     reg1 = sdr_read32((volatile u32*)(RALINK_SYSCTL_BASE + 0x1340)) | (0x1<<11); //Normal mode(AP mode) , SDXC CLK=PAD_GPIO0=GPIO11, driving = 8mA

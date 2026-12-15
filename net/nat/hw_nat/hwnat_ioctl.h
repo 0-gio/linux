@@ -61,7 +61,7 @@
 #endif
 #define HW_NAT_OPTIMIZE_TX              (0x25)
 #define HW_NAT_OPTIMIZE_RX              (0x26)
-
+#define HW_NAT_DPORT			(0x27)
 
 #define HW_NAT_DEVNAME			"hwnat0"
 #define HW_NAT_MAJOR			(220)
@@ -128,6 +128,7 @@ struct hwnat_tuple {
 	unsigned char   pppoe_act;
 	unsigned int    vlan_layer;
 	unsigned char	dst_port;
+	unsigned char	acc_group;
 	unsigned int    dscp;
 	enum hwnat_status result;
 };

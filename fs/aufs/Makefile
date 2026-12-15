@@ -1,5 +1,5 @@
 
--include ${srctree}/${src}/magic.mk
+include ${srctree}/${src}/magic.mk
 
 # cf. include/linux/kernel.h
 # enable pr_debug

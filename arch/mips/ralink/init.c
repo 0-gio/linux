@@ -56,12 +56,6 @@
 #include <asm/gcmpregs.h>
 #endif
 
-#if !defined(CONFIG_RALINK_MT7620)
-#define UART_BAUDRATE	CONFIG_MT7621_BAUDRATE
-#else
-#define UART_BAUDRATE	CONFIG_MT7620_BAUDRATE
-#endif
-
 extern unsigned long surfboard_sysclk;
 extern void show_sdk_patch_info(void);
 //extern unsigned long mips_machgroup;
@@ -549,7 +543,7 @@ void prom_init_sysclk(void)
 #elif defined (CONFIG_RALINK_MT7628)
 	case 0:
 		reg = (*(volatile u32 *)(RALINK_SYSCTL_BASE + 0x10));
-		if (reg & 0x80)
+		if (reg & 0x40)
 		{
 			/* 40MHz Xtal */
 			mips_cpu_feq = 580 * 1000 * 1000;
@@ -826,7 +820,7 @@ __init void prom_init(void)
 
 	set_io_port_base(KSEG1);
 	write_c0_wired(0);
-	serial_init(UART_BAUDRATE);
+	serial_init(57600);
 
 	prom_init_serial_port();  /* Needed for Serial Console */
 

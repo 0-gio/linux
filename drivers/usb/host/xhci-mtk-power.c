@@ -22,10 +22,7 @@ void enableXhciAllPortPower(struct xhci_hcd *xhci){
 		addr = &xhci->op_regs->port_status_base + NUM_PORT_REGS*(port_id-1 & 0xff);
 		temp = xhci_readl(xhci, addr);
 		temp = xhci_port_state_to_neutral(temp);
-		if (u3intf)
-			temp |= PORT_POWER;
-		else
-			temp &= (~PORT_POWER);
+		temp |= PORT_POWER;
 		xhci_writel(xhci, temp, addr);
 	}
 	for(i=1; i<=g_num_u2_port; i++){

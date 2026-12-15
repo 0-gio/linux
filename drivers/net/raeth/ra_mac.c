@@ -21,7 +21,7 @@
 #include <asm/io.h>
 #include <asm/dma.h>
 
-#include <asm/rt2880/surfboardint.h>	/* for cp0 reg access, added by bobtseng */
+#include <asm/mach-ralink/surfboardint.h>	/* for cp0 reg access, added by bobtseng */
 
 #include <linux/errno.h>
 #include <linux/init.h>
@@ -696,8 +696,8 @@ int QDMARead(struct seq_file *seq, void *v)
 	sw_fq = (temp&0xFFFF0000)>>16;
 	hw_fq = (temp&0x0000FFFF);
 	seq_printf(seq, "SW TXD: %d/%d; HW TXD: %d/%d\n", sw_fq, NUM_TX_DESC, hw_fq,NUM_QDMA_PAGE);
-	seq_printf(seq, "SW TXD virtual start address: 0x%08x\n", ei_local->txd_pool);
-	seq_printf(seq, "HW TXD virtual start address: 0x%08x\n\n", free_head);
+	seq_printf(seq, "SW TXD virtual start address: 0x%p\n", (void *)ei_local->txd_pool);
+	seq_printf(seq, "HW TXD virtual start address: 0x%p\n\n", (void *)free_head);
 
 	seq_printf(seq, "==== Scheduler Information ====\n");
 	temp = sysRegRead(QDMA_TX_SCH);
@@ -708,7 +708,7 @@ int QDMARead(struct seq_file *seq, void *v)
 	seq_printf(seq, "SCH1 rate control:%d. Rate is %dKbps.\n", max_en, max_rate);
 	max_en = (temp&0x08000000)>>27;
 	max_rate = (temp&0x07F00000)>>20;
-	for(i=0;i<(temp&0x000F0000);i++)
+	for(i=0;i<((temp&0x000F0000)>>16);i++)
 		max_rate *= 10;
 	seq_printf(seq, "SCH2 rate control:%d. Rate is %dKbps.\n\n", max_en, max_rate);
 
@@ -857,7 +857,7 @@ int RxRingRead(struct seq_file *seq, void *v)
 	}
 
 	for (i=0; i < NUM_RX_DESC; i++) {
-		memcpy(&rx_ring[i], &ei_local->rx_ring0[i], sizeof(struct PDMA_rxdesc));
+		memcpy(&rx_ring[i], &ei_local->rx_ring[0][i], sizeof(struct PDMA_rxdesc));
 	}
 	
 	for (i=0; i < NUM_RX_DESC; i++) {
@@ -926,7 +926,7 @@ int RxLRORingRead(struct seq_file *seq, void *v, struct PDMA_rxdesc *rx_ring_p)
 int RxRing1Read(struct seq_file *seq, void *v)
 {
 	END_DEVICE *ei_local = netdev_priv(dev_raether);
-    RxLRORingRead(seq, v, ei_local->rx_ring1);
+    RxLRORingRead(seq, v, ei_local->rx_ring[1]);
 
     return 0;
 }
@@ -934,7 +934,7 @@ int RxRing1Read(struct seq_file *seq, void *v)
 int RxRing2Read(struct seq_file *seq, void *v)
 {
 	END_DEVICE *ei_local = netdev_priv(dev_raether);
-    RxLRORingRead(seq, v, ei_local->rx_ring2);
+    RxLRORingRead(seq, v, ei_local->rx_ring[2]);
 
     return 0;
 }
@@ -942,7 +942,7 @@ int RxRing2Read(struct seq_file *seq, void *v)
 int RxRing3Read(struct seq_file *seq, void *v)
 {
 	END_DEVICE *ei_local = netdev_priv(dev_raether);
-    RxLRORingRead(seq, v, ei_local->rx_ring3);
+    RxLRORingRead(seq, v, ei_local->rx_ring[3]);
 
     return 0;
 }
@@ -1759,7 +1759,7 @@ void HwLroAutoTlbDump(struct seq_file *seq, unsigned int index)
         (pdma_lro_auto_tlb.auto_tlb_info5.VLAN_VID0 & 0xfff),
         ((pdma_lro_auto_tlb.auto_tlb_info5.VLAN_VID0 >> 12) & 0xfff),
         ((pdma_lro_auto_tlb.auto_tlb_info6.VLAN_VID1 << 8) |
-        	(pdma_lro_auto_tlb.auto_tlb_info5.VLAN_VID0 >> 24) & 0xfff),
+        	((pdma_lro_auto_tlb.auto_tlb_info5.VLAN_VID0 >> 24) & 0xfff)),
         ((pdma_lro_auto_tlb.auto_tlb_info6.VLAN_VID1 >> 4) & 0xfff));
     seq_printf(seq, "TPUT = %d | FREQ = %d\n", dw_len, cnt);
     seq_printf(seq, "PRIORITY = %d\n", priority);

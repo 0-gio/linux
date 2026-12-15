@@ -45,16 +45,17 @@
 
 extern struct FoeEntry		*PpeFoeBase;
 
+#if defined(CONFIG_RA_HW_NAT_IPV6)
 int hash_ipv6(struct FoePriKey *key, struct FoeEntry *foe_entry, int del)
 {
 	uint32_t t_hvt_31, t_hvt_63, t_hvt_95, t_hvt_sd;
-	uint32_t t_hvt_sd_23, t_hvt_sd_31_24, t_hash_32, t_hashs_16, t_ha16k, hash_index;	
+	uint32_t t_hvt_sd_23, t_hvt_sd_31_24, t_hash_32, t_hashs_16, t_ha16k, hash_index;
 	uint32_t ppeSaddr_127_96, ppeSaddr_95_64, ppeSaddr_63_32, ppeSaddr_31_0;
 	uint32_t ppeDaddr_127_96, ppeDaddr_95_64, ppeDaddr_63_32, ppeDaddr_31_0;
 	uint32_t ipv6_sip_127_96, ipv6_sip_95_64, ipv6_sip_63_32, ipv6_sip_31_0;
 	uint32_t ipv6_dip_127_96, ipv6_dip_95_64, ipv6_dip_63_32, ipv6_dip_31_0;
 	uint32_t sport, dport, ppeSportV6, ppeDportV6;
-	
+
 	ipv6_sip_127_96 = key->ipv6_routing.sip0;
 	ipv6_sip_95_64 = key->ipv6_routing.sip1;
 	ipv6_sip_63_32 = key->ipv6_routing.sip2;
@@ -176,7 +177,7 @@ int hash_ipv6(struct FoePriKey *key, struct FoeEntry *foe_entry, int del)
 	}
 	return hash_index;
 }
-
+#endif
 int hash_ipv4(struct FoePriKey *key, struct FoeEntry *foe_entry, int del)
 {
 	uint32_t t_hvt_31;
@@ -276,12 +277,12 @@ int hash_ipv4(struct FoePriKey *key, struct FoeEntry *foe_entry, int del)
 				&& (dport == ppeDport)){
 			} else {
 #if defined (CONFIG_HW_NAT_SEMI_AUTO_MODE)
-				printk("hash collision hwnat can not foundn");	
+				printk("hash collision hwnat can not foundn");
 #elif defined (CONFIG_HW_NAT_MANUAL_MODE)
-				printk("Entry delete : Entry Not found\n");							
+				printk("Entry delete : Entry Not found\n");
 #endif
 				return -1;
-			}			
+			}
 		}
 	}
 	return hash_index;
@@ -291,8 +292,10 @@ int GetPpeEntryIdx(struct FoePriKey *key, struct FoeEntry *foe_entry, int del)
 {
 	if ((key->pkt_type) == IPV4_NAPT)
 		return hash_ipv4(key, foe_entry, del);
+#if defined(CONFIG_RA_HW_NAT_IPV6)
 	else if((key->pkt_type) == IPV6_ROUTING)
 		return hash_ipv6(key, foe_entry, del);
+#endif
 	else
 		return -1;
 }

@@ -71,7 +71,6 @@ static struct mtd_partition rt2880_partitions[] = {
 };
 
 #else /* CONFIG_SUPPORT_OPENWRT */
-#if 0 /* SDK code */
 static struct mtd_partition rt2880_partitions[] = {
 	{
                 name:           "ALL",
@@ -132,41 +131,7 @@ static struct mtd_partition rt2880_partitions[] = {
 #endif
         }
 };
-#else /* ASUS modified */
-#define MTD_JFFS2_PART_SIZE     0x100000
-static struct mtd_partition rt2880_partitions[] = {
-	/* Put your own partition definitions here */
-        {
-                name:           "Bootloader",  /* mtdblock0 */
-                size:           MTD_BOOT_PART_SIZE,
-                offset:         0,
-        }, {
-                name:           "nvram", /* mtdblock1 */
-                size:           MTD_CONFIG_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND
-        }, {
-                name:           "Factory", /* mtdblock2 */
-                size:           MTD_FACTORY_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND
-        }, {
-                name:           "linux", /* mtdblock3 */
-                size:           MTD_KERN_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-        }, {
-                name:           "rootfs", /* mtdblock4 */
-                size:           MTD_ROOTFS_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-        }, {
-                name:           "jffs2", /* mtdblock5 */
-                size:           MTD_JFFS2_PART_SIZE,
-                offset:         MTDPART_OFS_APPEND,
-        } ,{
-                name:           "ALL", /* mtdblock6 */
-                size:           MTDPART_SIZ_FULL,
-                offset:         0,
-        }
-};	
-#endif
+
 #endif /* CONFIG_SUPPORT_OPENWRT */
 
 #ifdef TWO_SPI_FLASH
@@ -340,6 +305,7 @@ static int spic_busy_wait(void)
  * @return: if write_onlu, -1 means write fail, or return writing counter.
  * @return: if read, -1 means read fail, or return reading counter.
  */
+#ifndef COMMAND_MODE
 static int spic_transfer(const u8 *cmd, int n_cmd, u8 *buf, int n_buf, int flag)
 {
 	int retval = -1;
@@ -410,6 +376,7 @@ static int spic_write(const u8 *cmd, size_t n_cmd, const u8 *txbuf, size_t n_tx)
 {
 	return spic_transfer(cmd, n_cmd, (u8 *)txbuf, n_tx, SPIC_WRITE_BYTES);
 }
+#endif
 
 int spic_init(void)
 {
@@ -474,8 +441,8 @@ static struct chip_info chips_data [] = {
 	{ "MX25L1605D",         0xc2, 0x2015c220, 64 * 1024, 32,  0 },//MX25L1606E
 	{ "MX25L3205D",         0xc2, 0x2016c220, 64 * 1024, 64,  0 },//MX25L3233F
 	{ "MX25L6405D",         0xc2, 0x2017c220, 64 * 1024, 128, 0 },//MX25L6433F
-	{ "MX25L12805D",        0xc2, 0x2018c220, 64 * 1024, 256, 0 },//MX25L12835F
-	{ "MX25L25635E",        0xc2, 0x2019c220, 64 * 1024, 512, 1 },//MX25L25635F
+	{ "MX25L12805D",        0xc2, 0x2018c220, 64 * 1024, 256, 0 },//MX25L12835F/MX25L12833F/MX25L12845G
+	{ "MX25L25635E",        0xc2, 0x2019c220, 64 * 1024, 512, 1 },//MX25L25635F/MX25L25645G
 	{ "MX25L51245G",        0xc2, 0x201ac220, 64 * 1024, 1024, 1 },
 	{ "S25FL256S",          0x01, 0x02194D01, 64 * 1024, 512, 1 },
 	{ "S25FL128P",          0x01, 0x20180301, 64 * 1024, 256, 0 },
@@ -489,9 +456,12 @@ static struct chip_info chips_data [] = {
 	{ "F25L32QA",           0x8c, 0x41168c41, 64 * 1024, 64,  0 }, //ESMT
 	{ "EN25F16",            0x1c, 0x31151c31, 64 * 1024, 32,  0 },
 	{ "EN25Q32B",           0x1c, 0x30161c30, 64 * 1024, 64,  0 },
+	{ "EN25QH32B",          0x1c, 0x70161c70, 64 * 1024, 64,  0 },
 	{ "EN25F32",            0x1c, 0x31161c31, 64 * 1024, 64,  0 },
 	{ "EN25F64",            0x1c, 0x20171c20, 64 * 1024, 128, 0 },  // EN25P64
 	{ "EN25Q64",            0x1c, 0x30171c30, 64 * 1024, 128, 0 },
+	{ "EN25QH64A",          0x1c, 0x70171c70, 64 * 1024, 128, 0 },
+	{ "EN25QH128A",         0x1c, 0x70181c70, 64 * 1024, 256, 0 },
 	{ "W25Q32BV",           0xef, 0x40160000, 64 * 1024, 64,  0 },//W25Q32FV
 	{ "W25X32VS",           0xef, 0x30160000, 64 * 1024, 64,  0 },
 	{ "W25Q64BV",           0xef, 0x40170000, 64 * 1024, 128, 0 }, //S25FL064K //W25Q64FV
@@ -591,7 +561,7 @@ static int raspi_cmd(const u8 cmd, const u32 addr, const u8 mode, u8 *buf, const
 			return -1;
 		}
 
-		count = min(SPI_FIFO_SIZE, n_buf);
+		count = min((unsigned int)SPI_FIFO_SIZE, (unsigned int)n_buf);
 		for (retval = 0; retval < n_buf;)
 		{
 			while (count--)
@@ -622,7 +592,8 @@ static int raspi_cmd(const u8 cmd, const u32 addr, const u8 mode, u8 *buf, const
 
 static inline int raspi_write_enable(void);
 
-static int raspi_set_quad()
+#if defined (RD_MODE_QUAD)
+static int raspi_set_quad(void)
 {
 	int retval = 0;
 
@@ -677,6 +648,7 @@ err_end:
 
 	return retval;
 }
+#endif
 #endif // COMMAND_MODE
 
 static int raspi_read_devid(u8 *rxbuf, int n_rx)
@@ -779,7 +751,8 @@ static int raspi_write_sr(u8 *val)
 	return 0;
 }
 
-static int raspi_clear_sr()
+#if 0
+static int raspi_clear_sr(void)
 {
 	u8 code = OPCODE_CLSR;
 
@@ -790,6 +763,7 @@ static int raspi_clear_sr()
 #endif
 	return 0;
 }
+#endif
 
 /*
  * Set write enable latch with Write Enable command.
@@ -800,7 +774,7 @@ static inline int raspi_write_enable(void)
 	u8 code = OPCODE_WREN;
 
 #ifdef COMMAND_MODE
-	raspi_cmd(code, 0, 0, 0, 0, 0, 0);
+	return raspi_cmd(code, 0, 0, 0, 0, 0, 0);
 #else
 	return spic_write(&code, 1, NULL, 0);
 #endif
@@ -811,7 +785,7 @@ static inline int raspi_write_disable(void)
 	u8 code = OPCODE_WRDI;
 
 #ifdef COMMAND_MODE
-	raspi_cmd(code, 0, 0, 0, 0, 0, 0);
+	return raspi_cmd(code, 0, 0, 0, 0, 0, 0);
 #else
 	return spic_write(&code, 1, NULL, 0);
 #endif
@@ -915,6 +889,7 @@ static inline int raspi_unprotect(void)
 		sr = 0;
 		raspi_write_sr(&sr);
 	}
+	return 0;
 }
 
 /*
@@ -1433,9 +1408,9 @@ static int ramtd_write(struct mtd_info *mtd, loff_t to, size_t len,
 #endif
 
 		if (flash->chip->addr4b)
-			retval = raspi_cmd(OPCODE_PP, to, 0, buf, page_size, 0, SPIC_WRITE_BYTES | SPIC_4B_ADDR);
+			retval = raspi_cmd(OPCODE_PP, to, 0,(u8 *)buf, page_size, 0, SPIC_WRITE_BYTES | SPIC_4B_ADDR);
 		else
-			retval = raspi_cmd(OPCODE_PP, to, 0, buf, page_size, 0, SPIC_WRITE_BYTES);
+			retval = raspi_cmd(OPCODE_PP, to, 0,(u8 *)buf, page_size, 0, SPIC_WRITE_BYTES);
 
 		//{
 		//	u32 user;
@@ -1593,20 +1568,10 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 	unsigned			i;
 #ifdef CONFIG_ROOTFS_IN_FLASH_NO_PADDING
 	loff_t offs;
-#if 0 /* SDK code */
 	struct __image_header {
 		uint8_t unused[60];
 		uint32_t ih_ksz;
 	} hdr;
-#else /*ASUS modified */
-	image_header_t hdr;
-	version_t *hw = &hdr.u.tail.hw[0];
-	uint32_t rfs_offset = 0;
-	union {
-		uint32_t rfs_offset_net_endian;
-		uint8_t p[4];
-	} u;
-#endif
 #endif
 
 	spic_init();
@@ -1655,12 +1620,12 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 #endif
 
 	printk("%s(%02x %04x) (%d Kbytes)\n", 
-	       chip->name, chip->id, chip->jedec_id, flash->mtd.size / 1024);
+	       chip->name, chip->id, chip->jedec_id, (int)(flash->mtd.size / 1024));
 
 	printk("mtd .name = %s, .size = 0x%.8x (%uM) "
 			".erasesize = 0x%.8x (%uK) .numeraseregions = %d\n",
 		flash->mtd.name,
-		flash->mtd.size, flash->mtd.size / (1024*1024),
+		(unsigned int)flash->mtd.size, (unsigned int)(flash->mtd.size / (1024*1024)),
 		flash->mtd.erasesize, flash->mtd.erasesize / 1024,
 		flash->mtd.numeraseregions);
 
@@ -1669,53 +1634,20 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 			printk("mtd.eraseregions[%d] = { .offset = 0x%.8x, "
 				".erasesize = 0x%.8x (%uK), "
 				".numblocks = %d }\n",
-				i, flash->mtd.eraseregions[i].offset,
+				i, (unsigned int)flash->mtd.eraseregions[i].offset,
 				flash->mtd.eraseregions[i].erasesize,
 				flash->mtd.eraseregions[i].erasesize / 1024,
 				flash->mtd.eraseregions[i].numblocks);
 
-//#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_ROOTFS_IN_FLASH_NO_PADDING) // SDK code
-#if defined (CONFIG_ROOTFS_IN_FLASH_NO_PADDING) // ASUS modified
+#if defined (CONFIG_RT2880_ROOTFS_IN_FLASH) && defined (CONFIG_ROOTFS_IN_FLASH_NO_PADDING)
 	offs = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE;
 	ramtd_read(NULL, offs, sizeof(hdr), (size_t *)&i, (u_char *)(&hdr));
-#if 0 /* SDK code */	
 	if (hdr.ih_ksz != 0) {
 		rt2880_partitions[4].size = ntohl(hdr.ih_ksz);
 		rt2880_partitions[5].size = IMAGE1_SIZE - (MTD_BOOT_PART_SIZE +
 				MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE +
 				ntohl(hdr.ih_ksz));
 	}
-#else /* ASUS modified */
-	/* Looking for rootfilesystem offset */
-	u.rfs_offset_net_endian = 0;
-	for (i = 0; i < (MAX_VER*2); ++i, ++hw) {
-		if (hw->major != ROOTFS_OFFSET_MAGIC)
-			continue;
-		u.p[1] = hw->minor;
-		hw++;
-		u.p[2] = hw->major;
-		u.p[3] = hw->minor;
-		rfs_offset = ntohl(u.rfs_offset_net_endian);
-	}
-
-	if (rfs_offset != 0) {
-		rt2880_partitions[4].offset = MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE + rfs_offset;
-		rt2880_partitions[4].mask_flags |= MTD_WRITEABLE;
-		if (flash->mtd.size > 0x800000) {
-			rt2880_partitions[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE) - MTD_JFFS2_PART_SIZE;
-			rt2880_partitions[4].size = flash->mtd.size - rt2880_partitions[4].offset - MTD_JFFS2_PART_SIZE;
-			rt2880_partitions[5].offset = flash->mtd.size - MTD_JFFS2_PART_SIZE;
-		} else {
-			rt2880_partitions[3].size = flash->mtd.size - (MTD_BOOT_PART_SIZE + MTD_CONFIG_PART_SIZE + MTD_FACTORY_PART_SIZE);
-			rt2880_partitions[4].size = flash->mtd.size - rt2880_partitions[4].offset;
-			rt2880_partitions[5].name = rt2880_partitions[6].name;
-			rt2880_partitions[5].size = rt2880_partitions[6].size;
-			rt2880_partitions[5].offset = rt2880_partitions[6].offset;
-		}
-		printk(KERN_NOTICE "partion 3: %x %x\n", (unsigned int)rt2880_partitions[3].offset, (unsigned int)rt2880_partitions[3].size);
-		printk(KERN_NOTICE "partion 4: %x %x\n", (unsigned int)rt2880_partitions[4].offset, (unsigned int)rt2880_partitions[4].size);
-	}
-#endif
 #endif
 
 #ifdef TWO_SPI_FLASH
@@ -1777,22 +1709,14 @@ static struct mtd_info *raspi_probe(struct map_info *map)
 	return merged_mtd;
 
 #else
-	/* ASUS modified */
-	printk("#add mtd partition#\n");
-	if (flash->mtd.size > 0x800000)
-		add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions));
-	else
-		add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions)-1);
 
-	return &flash->mtd;
-/* // SDK code
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,22)
 	return add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions));
 #else
 	add_mtd_partitions(&flash->mtd, rt2880_partitions, ARRAY_SIZE(rt2880_partitions));
 	return &flash->mtd;
 #endif
-*/	
+
 #endif
 }
 

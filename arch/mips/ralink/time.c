@@ -261,53 +261,12 @@ int __init ra_systick_clockevent_init(void)
 
 
 #ifdef CONFIG_RALINK_MT7621
-#define LPS_PREC 8
-/*
- *  Re-calibration lpj(loop-per-jiffy).
- *  (derived from kernel/calibrate.c)
- */
 static int udelay_recal(void)
 {
-	unsigned int i, lpj = 0;
-	unsigned long ticks, loopbit;
-	int lps_precision = LPS_PREC;
+	unsigned int i;
 
-	lpj = (1<<12);
-
-	while ((lpj <<= 1) != 0) {
-		/* wait for "start of" clock tick */
-		ticks = jiffies;
-		while (ticks == jiffies)
-			/* nothing */;
-
-			/* Go .. */
-		ticks = jiffies;
-		__delay(lpj);
-		ticks = jiffies - ticks;
-		if (ticks)
-			break;
-	}
-
-	/*
-	 * Do a binary approximation to get lpj set to
-	 * equal one clock (up to lps_precision bits)
-	 */
-	lpj >>= 1;
-	loopbit = lpj;
-	while (lps_precision-- && (loopbit >>= 1)) {
-		lpj |= loopbit;
-		ticks = jiffies;
-		while (ticks == jiffies)
-				/* nothing */;
-		ticks = jiffies;
-		__delay(lpj);
-		if (jiffies != ticks)   /* longer than 1 tick */
-			lpj &= ~loopbit;
-	}
-	printk("%d CPUs re-calibrate udelay(lpj = %d)\n", NR_CPUS, lpj);
-
-	for(i=0; i< NR_CPUS; i++)
-		cpu_data[i].udelay_val = lpj;
+	for (i = 1; i < num_present_cpus(); i++)
+		cpu_data[i].udelay_val = cpu_data[0].udelay_val;
 
 #if defined (CONFIG_RALINK_CPUSLEEP) && defined (CONFIG_RALINK_MT7621)
 	lpj = (*((volatile u32 *)(RALINK_RBUS_MATRIXCTL_BASE + 0x10)));
@@ -320,7 +279,7 @@ static int udelay_recal(void)
 
 	return 0;
 }
-device_initcall(udelay_recal);
+postcore_initcall(udelay_recal);
 #endif	/* CONFIG_RALINK_MT7621 */
 
 u32 get_surfboard_sysclk(void) 

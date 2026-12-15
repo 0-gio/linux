@@ -1,5 +1,5 @@
 #include <linux/version.h>
-#include <linux/autoconf.h>
+#include <generated/autoconf.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/types.h>
@@ -13,10 +13,6 @@
 #ifdef  CONFIG_DEVFS_FS
 #include <linux/devfs_fs_kernel.h>
 static  devfs_handle_t devfs_handle;
-#endif
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,20)
-#include <linux/cdev.h>
-#include <linux/device.h>
 #endif
 
 #include "nvram.h"
@@ -191,6 +187,14 @@ uint32_t nv_crc32(uint32_t crc, const char *buf, uint32_t len)
     return crc ^ 0xffffffffL;
 }
 
+static char *nvram_strnchr(const char *s, size_t count, int c)
+{
+	for (; count--; ++s)
+		if (*s == (char)c)
+			return (char *)s;
+	return NULL;
+}
+
 int ralink_nvram_open(struct inode *inode, struct file *file)
 {
 	int i;
@@ -300,60 +304,9 @@ struct file_operations ralink_nvram_fops =
 	release:	ralink_nvram_release,
 };
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,20)
-static dev_t nvram_dev;
-static struct cdev nvram_cdev;
-static struct class *nvram_class = NULL;
-#endif
 int ra_nvram_init(void)
 {
-#ifndef  CONFIG_DEVFS_FS
 	int r = 0;
-#endif
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,20)
-	dev_t dev = MKDEV(ralink_nvram_major, 0);
-	int alloc_ret = 0;
-	int cdev_err = 0;
-	int major = 0;
-	struct device *class_dev = NULL;
-
-	alloc_ret = alloc_chrdev_region(&dev, 0, 1, RALINK_NVRAM_DEVNAME);
-	if (alloc_ret) {
-		printk(KERN_ERR ": alloc character region fail\n");
-		return -EIO;
-	}
-	ralink_nvram_major = major = MAJOR(dev);
-	cdev_init(&nvram_cdev, &ralink_nvram_fops);
-	nvram_cdev.owner = THIS_MODULE;
-	nvram_cdev.ops = &ralink_nvram_fops;
-	cdev_err = cdev_add(&nvram_cdev, MKDEV(ralink_nvram_major, 0), 1);
-	if (cdev_err) {
-		printk(KERN_ERR ": add character device fail\n");
-		unregister_chrdev_region(dev, 1);
-		return -EIO;
-	}
-	nvram_class = class_create(THIS_MODULE, RALINK_NVRAM_DEVNAME);
-	if (IS_ERR(nvram_class)) {
-		printk(KERN_ERR ": create class fail\n");
-		unregister_chrdev_region(dev, 1);
-		cdev_del(&nvram_cdev);
-		return -EIO;
-	}
-	nvram_dev = MKDEV(ralink_nvram_major, 0);
-	class_dev = device_create(nvram_class, NULL, nvram_dev, NULL, RALINK_NVRAM_DEVNAME);
-	printk(KERN_ERR "nvram driver (major %d) installed\n", major);
-#else
-#ifdef  CONFIG_DEVFS_FS
-	if (devfs_register_chrdev(ralink_nvram_major, RALINK_NVRAM_DEVNAME,
-				&ralink_nvram_fops)) {
-		printk(KERN_ERR NAME ": unable to register character device\n");
-		return -EIO;
-	}
-	devfs_handle = devfs_register(NULL, RALINK_NVRAM_DEVNAME,
-			DEVFS_FL_DEFAULT, ralink_nvram_major, 0,
-			S_IFCHR | S_IRUGO | S_IWUGO, &ralink_nvram_fops, NULL);
-#else
 	r = register_chrdev(ralink_nvram_major, RALINK_NVRAM_DEVNAME,
 			&ralink_nvram_fops);
 	if (r < 0) {
@@ -364,14 +317,16 @@ int ra_nvram_init(void)
 		ralink_nvram_major = r;
 		printk(KERN_DEBUG "ralink_nvram: got dynamic major %d\n", r);
 	}
-#endif
-#endif
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,0)
 	MOD_INC_USE_COUNT;
 #else
 	try_module_get(THIS_MODULE);
 #endif
 	nvram_sem = kmalloc(sizeof(struct semaphore), GFP_KERNEL);
+	if (!nvram_sem) {
+		printk(KERN_ERR "Can't alloc semaphore !!!\n");
+		return -ENOMEM;
+	}
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,36)
 	init_MUTEX(nvram_sem);
 #else
@@ -385,7 +340,7 @@ static int init_nvram_block(int index)
 {
 	unsigned long from;
 	int i, j, len , crcLen,envDataLen;
-	char *p, *q;
+	char *p, *q, *end;
 
 	i = index;
 	
@@ -415,7 +370,7 @@ static int init_nvram_block(int index)
 #endif
 
 	if(!fb[i].env.data)
-		fb[i].env.data = (char *)kmalloc(envDataLen, GFP_KERNEL);
+		fb[i].env.data = (char *)kzalloc(envDataLen, GFP_KERNEL);
 	if (!fb[i].env.data)
 		return -ENOMEM;
 
@@ -437,6 +392,7 @@ static int init_nvram_block(int index)
 	}
 	//parse env to cache
 	p = fb[i].env.data;
+	end = p + len;
 #ifdef CONFIG_CONFIG_SHRINK
 	if(CONFIGFB_MATCH(i)){
 		ghashTbFuncSet.conf_init(&p,envDataLen);
@@ -444,7 +400,7 @@ static int init_nvram_block(int index)
 	}
 #endif
 	for (j = 0; j < MAX_CACHE_ENTRY; j++) {
-		if (NULL == (q = strchr(p, '='))) {
+		if (NULL == (q = nvram_strnchr(p,end-p, '='))) {
 			RANV_PRINT("parsed failed - cannot find '='\n");
 			break;
 		}
@@ -453,7 +409,7 @@ static int init_nvram_block(int index)
 		//printk("  %d '%s'->", i, p);
 	
 		p = q + 1; //value
-		if (NULL == (q = strchr(p, '\0'))) {
+		if (NULL == (q = nvram_strnchr(p, end-p,'\0'))) {
 			RANV_PRINT("parsed failed - cannot find '\\0'\n");
 			break;
 		}
@@ -482,7 +438,7 @@ static int init_nvram_block(int index)
 static void ra_nvram_exit(void)
 {
 	int index;
-	
+
 	for (index = 0; index < FLASH_BLOCK_NUM+EXTEND_BLOCK_NUM; index++) {
 		if (fb[index].dirty)
 			nvram_commit(index);
@@ -493,22 +449,7 @@ static void ra_nvram_exit(void)
 		//free env
 		kfree(fb[index].env.data);
 	}
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,10,20)
-	nvram_dev = MKDEV(ralink_nvram_major, 0);
-	device_destroy(nvram_class, nvram_dev);
-	class_destroy(nvram_class);
-	cdev_del(&nvram_cdev);
-	unregister_chrdev_region(nvram_dev, 1);
-#else
-#ifdef  CONFIG_DEVFS_FS
-	devfs_unregister_chrdev(ralink_nvram_major, RALINK_NVRAM_DEVNAME);
-	devfs_unregister(devfs_handle);
-#else
 	unregister_chrdev(ralink_nvram_major, RALINK_NVRAM_DEVNAME);
-#endif
-#endif
-
 }
 
 static int ra_nvram_close(int index)
@@ -684,7 +625,7 @@ int nvram_commit(int index)
 		if (!fb[index].cache[i].name || !fb[index].cache[i].value)
 			break;
 		l = strlen(fb[index].cache[i].name) + strlen(fb[index].cache[i].value) + 2;
-		if (p - fb[index].env.data + 2 >= envDataLen) {
+		if (p - fb[index].env.data + l >= envDataLen) {
 			RANV_ERROR("ENV_BLK_SIZE 0x%x is not enough!", ENV_BLK_SIZE);
 			up(nvram_sem);
 			return -1;
@@ -871,7 +812,7 @@ int nvram_getall(int index, char *buf)
 		if (!fb[index].cache[i].name || !fb[index].cache[i].value)
 			break;
 		l = strlen(fb[index].cache[i].name) + strlen(fb[index].cache[i].value) + 2;
-		if (p - fb[index].env.data + 2 >= len) {
+		if (p - fb[index].env.data + l >= len) {
 			RANV_ERROR("ENV_BLK_SIZE 0x%x is not enough!", ENV_BLK_SIZE);
 			up(nvram_sem);
 			return -1;

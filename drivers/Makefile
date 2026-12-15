@@ -5,7 +5,6 @@
 # Rewritten to use lists instead of if-statements.
 #
 
-obj-$(CONFIG_ASUS_NVRAM_API)	+= nvram/
 obj-y				+= irqchip/
 obj-y				+= bus/
 
@@ -153,4 +152,3 @@ obj-$(CONFIG_IIO)		+= iio/
 obj-$(CONFIG_VME_BUS)		+= vme/
 obj-$(CONFIG_IPACK_BUS)		+= ipack/
 obj-$(CONFIG_NTB)		+= ntb/
-obj-$(CONFIG_USB_BUS_STATS)	+= usb-bus-stats.o

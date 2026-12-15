@@ -189,8 +189,17 @@ config  MT7621_ASIC
 	bool "MT7621-ASIC"
 	select USB_ARCH_HAS_HCD
 	select USB_ARCH_HAS_XHCI
+	select ZONE_DMA	
 
 endchoice
+
+config KERNEL_START_ADDR
+	hex
+	depends on  RALINK_MT7621
+	default 0x81001000 if RT2880_DRAM_64M
+	default 0x81001000 if RT2880_DRAM_128M
+	default 0x81001000 if RT2880_DRAM_256M
+	default 0x82001000 if RT2880_DRAM_512M
 
 endif
 #--------------------------
@@ -290,7 +299,7 @@ choice
        prompt "Flash Size"
        default RT2880_FLASH_4M
 #       depends on  FLASH_REMAP_NEED
-       depends on  FLASH_REMAP_NEED || DUAL_IMAGE
+       depends on  FLASH_REMAP_NEED || (DUAL_IMAGE && !RALINK_MT7621)
 
 config RT2880_FLASH_2M
        bool "2M"
@@ -309,6 +318,11 @@ endchoice
 
 config  DUAL_IMAGE
 	bool 'Dual Image' 
+
+config DUAL_IMAGE_BANK2_OFFSET
+       hex 'Dual Image Bank2 Offset'
+       default 0x1000000
+       depends on  DUAL_IMAGE && RALINK_MT7621
 
 config  KERNEL_NVRAM
 	bool 'Kernel NVRAM'
@@ -371,7 +385,6 @@ config  RT2880_ROOTFS_IN_RAM
 
 config  RT2880_ROOTFS_IN_FLASH
         bool "RootFS_in_FLASH"
-        depends on SUPPORT_OPENWRT
 endchoice
 
 config BLK_DEV_RAM_SIZE
@@ -383,7 +396,7 @@ config BLK_DEV_RAM_SIZE
 config ROOTFS_IN_FLASH_NO_PADDING
 	bool 'No Padding between Kernel and RootFS'
 	default n
-	depends on !RT2880_ROOTFS_IN_FLASH && !RT2880_FLASH_32M && !DUAL_IMAGE
+	depends on RT2880_ROOTFS_IN_FLASH && !RT2880_FLASH_32M && !DUAL_IMAGE
 
 config MTD_KERNEL_PART_SIZ
 	hex 'MTD Kernel Partition Size (Unit:Bytes)'

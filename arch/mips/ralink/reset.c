@@ -42,6 +42,7 @@
 #include <asm/mach-ralink/generic.h>
 #include <linux/pm.h>
 #include <linux/delay.h>
+#include "rt_timer.h"
 
 static void mips_machine_restart(char *command);
 static void mips_machine_halt(void);
@@ -49,12 +50,136 @@ static void mips_machine_power_off(void);
 
 static void mips_machine_restart(char *command)
 {
+	/* workaround: use watchdog to reset the system. */
+	unsigned int result;
+	printk("wdg reset\n");
+#if defined(CONFIG_RALINK_MT7620)
+	#if defined(CONFIG_RALINK_TIMER_WDG_RESET_OUTPUT)
+	/* switch to watchdog mode */
+	result=sysRegRead(GPIOMODE);
+	result &= ~(0x3<<21);
+	result |= (0x0<<21);
+	sysRegWrite(GPIOMODE,result);
+	#endif
+	/* set timer load */
+    sysRegWrite(TMR1LOAD, (40000000/65536));
+	/* start watchdog timer */
+	result=sysRegRead(TMR1CTL);
+	result |= (1<<7);
+	sysRegWrite(TMR1CTL,result);
+#elif defined(CONFIG_RALINK_MT7621)
+	#if defined(CONFIG_RALINK_TIMER_WDG_RESET_OUTPUT)
+	/* switch to watchdog mode */
+	result=sysRegRead(GPIOMODE);
+	result &= ~(0x3<<8);
+	sysRegWrite(GPIOMODE,result);
+	#endif
+	/* set timer to 100ms */
+	result=sysRegRead(TMR1CTL);
+	result &= 0x0000FFFF;
+	result |= (1000<<16); // 1us * 1000 = 1ms
+	sysRegWrite(TMR1CTL, result);
+	sysRegWrite(TMR1LOAD, 100); // 1ms * 100 = 100ms
+	/* start watchdog timer */
+	result=sysRegRead(TMR1CTL);
+	result |= (1<<7);
+	sysRegWrite(TMR1CTL,result);
+#elif defined(CONFIG_RALINK_MT7628)
+	#if defined(CONFIG_RALINK_TIMER_WDG_RESET_OUTPUT)
+	/* switch to watchdog mode */
+	result=sysRegRead(GPIOMODE);
+	result &= ~(0x1<<14);
+	sysRegWrite(GPIOMODE,result);
+	#endif
+	/* set timer to 100ms */
+	result=sysRegRead(TMR1CTL);
+	result &= 0x0000FFFF;
+	result |= (1000<<16); // 1us * 1000 = 1ms
+	sysRegWrite(TMR1CTL, result);
+	sysRegWrite(TMR1LOAD, 100); // 1ms * 100 = 100ms
+	/* start watchdog timer */
+	result=sysRegRead(TMR1CTL);
+	result |= (1<<7);
+	sysRegWrite(TMR1CTL,result);
+#endif
+
+	/* release spi pin to protect bootstraping */
+	printk("release spi pin\n");
+	result=sysRegRead(GPIOMODE);
+#if defined(CONFIG_RALINK_MT7620)
+	result |= (1<<11);
+#elif defined(CONFIG_RALINK_MT7621)
+	result &= ~(1<<17);
+	result |= (1<<16);
+#elif defined(CONFIG_RALINK_MT7628)
+	result |= (1<<12);
+#endif
+	sysRegWrite(GPIOMODE,result);
+	mdelay(5);
+
+	*(volatile unsigned int*)(SOFTRES_REG) = (0x1)<<26; // PCIERST
+	mdelay(10);
+
+	printk("normal reset\n");
 	*(volatile unsigned int*)(SOFTRES_REG) = GORESET;
 	*(volatile unsigned int*)(SOFTRES_REG) = 0;
 }
 
 static void mips_machine_halt(void)
 {
+	/* workaround: use watchdog to reset the system. */
+	unsigned int result;
+	printk("wdg reset\n");
+#if defined(CONFIG_RALINK_MT7620)
+	#if defined(CONFIG_RALINK_TIMER_WDG_RESET_OUTPUT)
+	/* switch to watchdog mode */
+	result=sysRegRead(GPIOMODE);
+	result &= ~(0x3<<21);
+	result |= (0x0<<21);
+	sysRegWrite(GPIOMODE,result);
+	#endif
+	/* set timer load */
+    sysRegWrite(TMR1LOAD, (40000000/65536));
+	/* start watchdog timer */
+	result=sysRegRead(TMR1CTL);
+	result |= (1<<7);
+	sysRegWrite(TMR1CTL,result);
+#elif defined(CONFIG_RALINK_MT7621)
+	#if defined(CONFIG_RALINK_TIMER_WDG_RESET_OUTPUT)
+	/* switch to watchdog mode */
+	result=sysRegRead(GPIOMODE);
+	result &= ~(0x3<<8);
+	sysRegWrite(GPIOMODE,result);
+	#endif
+	/* set timer to 100ms */
+	result=sysRegRead(TMR1CTL);
+	result &= 0x0000FFFF;
+	result |= (1000<<16); // 1us * 1000 = 1ms
+	sysRegWrite(TMR1CTL, result);
+	sysRegWrite(TMR1LOAD, 100); // 1ms * 100 = 100ms
+	/* start watchdog timer */
+	result=sysRegRead(TMR1CTL);
+	result |= (1<<7);
+	sysRegWrite(TMR1CTL,result);
+#elif defined(CONFIG_RALINK_MT7628)
+	#if defined(CONFIG_RALINK_TIMER_WDG_RESET_OUTPUT)
+	/* switch to watchdog mode */
+	result=sysRegRead(GPIOMODE);
+	result &= ~(0x1<<14);
+	sysRegWrite(GPIOMODE,result);
+	#endif
+	/* set timer to 100ms */
+	result=sysRegRead(TMR1CTL);
+	result &= 0x0000FFFF;
+	result |= (1000<<16); // 1us * 1000 = 1ms
+	sysRegWrite(TMR1CTL, result);
+	sysRegWrite(TMR1LOAD, 100); // 1ms * 100 = 100ms
+	/* start watchdog timer */
+	result=sysRegRead(TMR1CTL);
+	result |= (1<<7);
+	sysRegWrite(TMR1CTL,result);
+#endif
+	printk("normal reset\n");
 	*(volatile unsigned int*)(SOFTRES_REG) = (0x1)<<26; // PCIERST
 	mdelay(10);
 	*(volatile unsigned int*)(SOFTRES_REG) = GORESET;

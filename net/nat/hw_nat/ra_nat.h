@@ -100,11 +100,7 @@ enum DstPort {
 	DP_GMAC2 = 61,
 	DP_PCI = 62,
 	DP_USB = 63,
-#ifdef ASUS_EXT
-	MAX_IF_NUM = 128
-#else
 	MAX_IF_NUM
-#endif
 };
 
 typedef struct {
@@ -228,9 +224,9 @@ typedef struct {
 
 /* choose one of them to keep HNAT related information in somewhere. */
 #if defined (CONFIG_SUPPORT_OPENWRT)
-//#define HNAT_USE_HEADROOM
+#define HNAT_USE_HEADROOM
 //#define HNAT_USE_TAILROOM
-#define HNAT_USE_SKB_CB
+//#define HNAT_USE_SKB_CB
 #else
 //#if (LINUX_VERSION_CODE >= KERNEL_VERSION(3,5,0)) && defined (CONFIG_MT7621_ASIC)
 //#define HNAT_USE_TAILROOM
@@ -340,6 +336,8 @@ typedef struct {
  */
 int32_t GetPppoeSid(struct sk_buff *skb, uint32_t vlan_gap, uint16_t * sid, uint16_t * ppp_tag);
 
+void ExcludeBoundaryEntry(struct FoeEntry *PpeFoeBase);
+
 int PpeSetBindThreshold(uint32_t threshold);
 int PpeSetMaxEntryLimit(uint32_t full, uint32_t half, uint32_t qurt);
 int PpeSetRuleSize(uint16_t pre_acl, uint16_t pre_meter, uint16_t pre_ac,
@@ -350,14 +348,14 @@ int PpeSetUnbindLifeTime(uint8_t lifetime);
 int PpeSetBindLifetime(uint16_t tcp_fin, uint16_t udp_life, uint16_t fin_life);
 
 void    PpeSetEntryBind(struct sk_buff *skb, struct FoeEntry *foe_entry);
-int32_t PpeFillInL2Info(struct sk_buff * skb, struct FoeEntry * foe_entry);
-int32_t PpeFillInL3Info(struct sk_buff * skb, struct FoeEntry * foe_entry);
-int32_t PpeFillInL4Info(struct sk_buff * skb, struct FoeEntry * foe_entry);
-int32_t PpeSetForcePortInfo(struct sk_buff * skb, struct FoeEntry * foe_entry, int gmac_no);
+int32_t PpeFillInL2Info(struct sk_buff * skb, struct FoeEntry * foe_entry, PktParseResult *PpeParseResult);
+int32_t PpeFillInL3Info(struct sk_buff * skb, struct FoeEntry * foe_entry, PktParseResult *PpeParseResult);
+int32_t PpeFillInL4Info(struct sk_buff * skb, struct FoeEntry * foe_entry, PktParseResult *PpeParseResult);
+int32_t PpeSetForcePortInfo(struct sk_buff * skb, struct FoeEntry * foe_entry, int gmac_no, PktParseResult *PpeParseResult);
 struct  net_device *ra_dev_get_by_name(const char *name);
-int32_t is8021Q(uint16_t eth_type);
-int32_t isSpecialTag(uint16_t eth_type);
-int32_t isHwVlanTx(struct sk_buff *skb);
+int32_t is8021Q(uint16_t eth_type, PktParseResult *PpeParseResult);
+int32_t isSpecialTag(uint16_t eth_type, PktParseResult *PpeParseResult);
+int32_t isHwVlanTx(struct sk_buff *skb, PktParseResult *PpeParseResult);
 #if defined (CONFIG_HNAT_V2)
 void PpeSetCacheEbl(void);
 #endif

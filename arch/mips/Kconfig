@@ -127,16 +127,6 @@ config RALINK_MT7628
          Ralink evaluation board based on MT7628
 endchoice
 
-config MT7620_BAUDRATE
-	int "Ralink MT7620 UART baudrate"
-	default 115200
-	depends on RALINK_MT7620
-
-config MT7621_BAUDRATE
-	int "Ralink MT7621 UART baudrate"
-	default 115200
-	depends on RALINK_MT7621
-
 source "arch/mips/ralink/Kconfig"
 
 
@@ -1934,5 +1924,3 @@ source "lib/Kconfig"
 source "arch/mips/kvm/Kconfig"
 
 source "ralink/Kconfig"
-
-source "ralink/Kconfig.misc"
