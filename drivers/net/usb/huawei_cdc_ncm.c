@@ -17,7 +17,6 @@
  * version 2 as published by the Free Software Foundation.
  */
 
- 
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/ethtool.h>
@@ -227,7 +226,7 @@ static struct usb_driver huawei_cdc_ncm_driver = {
 	.resume = huawei_cdc_ncm_resume,
 	.reset_resume = huawei_cdc_ncm_resume,
 	.supports_autosuspend = 1,
-	//.disable_hub_initiated_lpm = 1,
+	.disable_hub_initiated_lpm = 1,
 };
 module_usb_driver(huawei_cdc_ncm_driver);
 MODULE_AUTHOR("Enrico Mioso <mrkiko.rs@gmail.com>");

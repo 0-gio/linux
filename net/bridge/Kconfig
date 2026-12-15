@@ -46,11 +46,11 @@ config BRIDGE_IGMP_SNOOPING
 
 	  If unsure, say Y.
 
-config BRIDGE_VLAN
-	bool "VLAN"
+config BRIDGE_VLAN_FILTERING
+	bool "VLAN filtering"
 	depends on BRIDGE
 	depends on VLAN_8021Q
-	default Y
+	default n
 	---help---
 	  If you say Y here, then the Ethernet bridge will be able selectively
 	  receive and forward traffic based on VLAN information in the packet
