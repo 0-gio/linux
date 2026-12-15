@@ -162,7 +162,8 @@ static int softnet_seq_show(struct seq_file *seq, void *v)
 		   "%08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x\n",
 		   sd->processed, sd->dropped, sd->time_squeeze, 0,
 		   0, 0, 0, 0, /* was fastroute */
-		   sd->cpu_collision, sd->received_rps, flow_limit_count);
+		   0,	/* was cpu_collision */
+		   sd->received_rps, flow_limit_count);
 	return 0;
 }
 
@@ -319,11 +320,11 @@ static int __net_init dev_proc_net_init(struct net *net)
 	if (!proc_create("dev", S_IRUGO, net->proc_net, &dev_seq_fops))
 		goto out;
 	if (!IS_ENABLED(CONFIG_PROC_STRIPPED) &&
-		!proc_create("softnet_stat", S_IRUGO, net->proc_net,
+	    !proc_create("softnet_stat", S_IRUGO, net->proc_net,
 			 &softnet_seq_fops))
 		goto out_dev;
 	if (!IS_ENABLED(CONFIG_PROC_STRIPPED) &&
-		!proc_create("ptype", S_IRUGO, net->proc_net, &ptype_seq_fops))
+	    !proc_create("ptype", S_IRUGO, net->proc_net, &ptype_seq_fops))
 		goto out_softnet;
 
 	if (wext_proc_init(net))

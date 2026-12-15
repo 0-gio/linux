@@ -1,4 +1,4 @@
-/* Copyright (c) 2015 - 2106, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2015, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -18,15 +18,5 @@
 
 / {
 	model = "Qualcomm Technologies, Inc. IPQ40xx/AP-DK01.1-C1";
-
-	soc {
-		mdio@90000 {
-			status = "ok";
-			pinctrl-0 = <&mdio_pins>;
-			pinctrl-names = "default";
-			bias-disable;
-			phy-reset-gpio = <&tlmm 59 0>;
-		};
-	};
 
 };

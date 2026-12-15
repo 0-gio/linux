@@ -10,7 +10,7 @@
 #elif defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ8074)
 /*--- IPQ40XX ---*/
 #include "arch_cortexa9.h"
-#elif defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
+#elif defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764)
 /*--- Broadcom ---*/
 #include "arch_brcma.h"
 #elif defined(CONFIG_X86)

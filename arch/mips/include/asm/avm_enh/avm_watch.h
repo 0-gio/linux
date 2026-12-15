@@ -67,5 +67,5 @@ void del_watchpoint(int watch_nr, int cpu_id);
  * watch_nr: interaptiv 0-3 (0-1 instruction, 2-3 data)
  */
 int watchpoint_busy(int watch_nr);
-#endif
-#endif/*--- #ifndef __avm_watch_h__ ---*/
+#endif /* CONFIG_AVM_WP */
+#endif /* __avm_watch_h__ */
