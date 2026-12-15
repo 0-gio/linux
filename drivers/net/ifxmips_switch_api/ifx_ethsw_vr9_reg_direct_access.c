@@ -23,7 +23,7 @@
 * \param  IFX_uint32_t * value
 * \return on Success return data read from register, else return ETHSW_statusErr
 */
-IFX_uint32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value) 
+IFX_int32_t ifx_ethsw_ll_DirectAccessRead(IFX_void_t *pDevCtx, IFX_int16_t Offset, IFX_int16_t Shift, IFX_int16_t Size, IFX_uint32_t * value) 
 {
 		IFX_uint32_t regValue, regAddr, mask;
 

@@ -195,12 +195,6 @@
 #define PPA_F_BEFORE_NAT_TRANSFORM              0x00000001 
 
 /*!
-    \brief PPA_F_ACCEL_MODE
-    \note notify PPA to enable or disable acceleration for one routing session. It is only for Hook/ioctl, not for PPE FW usage
-*/   
-#define PPA_F_ACCEL_MODE              0x00000002
-
-/*!
     \brief PPA_F_SESSION_ORG_DIR 
     \note Packet in original direction of session i.e. the direction in which the session was established  
 */
@@ -350,67 +344,8 @@
 */
 #define MAX_HOOK_NAME_LEN                         71  /*!< maximum hook name length */
 
-
-/*!
-    \brief PPA_PORT_MODE_ETH
-*/
-#define PPA_PORT_MODE_ETH        1  /*!< Ethernet Port */
-/*!
-    \brief PPA_PORT_MODE_DSL
-*/
-#define PPA_PORT_MODE_DSL        2  /*!< DSL Port */
-
-/*!
-    \brief PPA_PORT_MODE_EXT
-*/
-#define PPA_PORT_MODE_EXT        3  /*!< Extension Port, like USB/WLAN */
-
-/*!
-    \brief PPA_PORT_MODE_CPU
-*/
-#define PPA_PORT_MODE_CPU        4  /*!< CPU */
-
-
-
-#ifdef NO_DOXY
 #define VLAN_ID_SPLIT(full_id, pri, cfi, vid)   pri=( (full_id) >> 13 ) & 7; cfi=( (full_id) >>12) & 1; vid= (full_id) & 0xFFF
 #define VLAN_ID_CONBINE(full_id, pri, cfi, vid)   full_id =( ( (uint16_t)(pri) & 7) << 13 )  | ( ( (uint16_t)( cfi) & 1) << 12  )  | ((uint16_t) (vid) & 0xFFF ) 
-
-
-/*
- *  internal flag
- */
-
-#define SESSION_INTERNAL_FLAG_BASE              0
-#define SESSION_IS_REPLY                        0x00000001
-#define SESSION_BRIDGING_VCI_CHECK              0x00000002
-#define SESSION_IS_TCP                          0x00000004
-#define SESSION_ADDED_IN_HW                     0x00000010
-#define SESSION_NON_ACCE_MASK   ~SESSION_ADDED_IN_HW    //for ioctl only
-#define SESSION_CAN_NOT_ACCEL                   0x00000020
-#define SESSION_STATIC                          0x00000040
-#define SESSION_DROP                            0x00000080
-#define SESSION_VALID_NAT_IP                    0x00000100
-#define SESSION_VALID_NAT_PORT                  0x00000200
-#define SESSION_VALID_NAT_SNAT                  0x00000400  //  src IP is replaced, otherwise dest IP is replaced
-#define SESSION_VALID_VLAN_INS                  0x00001000
-#define SESSION_VALID_VLAN_RM                   0x00002000
-#define SESSION_VALID_OUT_VLAN_INS              0x00004000
-#define SESSION_VALID_OUT_VLAN_RM               0x00008000
-#define SESSION_VALID_PPPOE                     0x00010000
-#define SESSION_VALID_NEW_SRC_MAC               0x00020000
-#define SESSION_VALID_SRC_MAC                   SESSION_VALID_NEW_SRC_MAC
-#define SESSION_VALID_MTU                       0x00040000
-#define SESSION_VALID_NEW_DSCP                  0x00080000
-#define SESSION_VALID_DSLWAN_QID                0x00100000
-#define SESSION_TX_ITF_IPOA                     0x00200000
-#define SESSION_TX_ITF_PPPOA                    0x00400000
-#define SESSION_TX_ITF_IPOA_PPPOA_MASK          (SESSION_TX_ITF_IPOA | SESSION_TX_ITF_PPPOA)
-#define SESSION_SRC_MAC_DROP_EN                 0x01000000
-#define SESSION_LAN_ENTRY                       0x10000000
-#define SESSION_WAN_ENTRY                       0x20000000
-#define SESSION_IS_IPV6                         0x40000000
-#endif
 
 /*
  * ####################################
@@ -497,10 +432,6 @@ typedef struct {
                                                 PPA_F_MTU \n
                                          */
     uint32_t    out_vlan_tag;           /*!<   VLAN tag value including VLAN Id */
-
-
-                                            
-    uint16_t    accel_enable:1;        /*!<   to enable/disable acceleartion for one specified routing session. It will be used only in PPA API level, not HAL and PPE FW level */                                 
 } PPA_SESSION_EXTRA;
 
 /*!
@@ -542,7 +473,7 @@ typedef struct {
     uint32_t        new_dscp        :16;    /*!<   New DSCP code point value for the session.Valid values are 0-63. */
     uint16_t        dslwan_qid;             /*!<   not use at present */
 
-    uint32_t        bridging_flag;          /*!<   0 - routing mode/igmp proxy, 1 - bridge mode/igmp snooping. */
+    uint32_t        bridging_flag;          /*!<   0 - routing mode/igmp proxy, 1 - bring mode/igmp snooping. */
     uint8_t         mac[PPA_ETH_ALEN];      /*!<  reserved for future */
 } PPA_MC_GROUP;
 
@@ -867,7 +798,7 @@ typedef struct {
 typedef struct {
     uint16_t                    ip_proto;      /*!< IP portocol TCP,UDP.  */
     uint16_t                    ip_tos;        /*!< IP ToS value  */   
-    PPA_IPADDR                  src_ip;        /*!< source IP address  */
+    PPA_IPADDR					src_ip;        /*!< source IP address  */
     uint16_t                    src_port;      /*!< source port  */  
     PPA_IPADDR                  dst_ip;        /*!< destination IP address  */ 
     uint16_t                    dst_port;      /*!< destination port  */ 
@@ -888,32 +819,10 @@ typedef struct {
                                                                        SESSION_VALID_MTU, SESSION_VALID_NEW_DSCP, \n
                                                                        SESSION_VALID_DSLWAN_QID, \n
                                                                        SESSION_TX_ITF_IPOA, SESSION_TX_ITF_PPPOA \n
-                                                                       SESSION_LAN_ENTRY, SESSION_WAN_ENTRY,    */                                                                      
+                                                                       SESSION_LAN_ENTRY, SESSION_WAN_ENTRY,    */
     PPA_IFNAME                rx_if_name[PPA_IF_NAME_SIZE]; /*!< receive interface name. Note, in struct session_list_item, rx_if and tx_if is a pointer, so here we have to make a workaround for it. */
     PPA_IFNAME                tx_if_name[PPA_IF_NAME_SIZE]; /*!< txansmit interface name. */
-    uint64_t                  mips_bytes;                   /*!< bytes processed by the mips */
-    uint64_t                  hw_bytes;                     /*!< bytes proccesed by hareware acceleration unit*/
-    uint32_t                  session;                     /*!< PPA SESSION pointer. Note, here we just use its address to delete a session for ioctl*/
 } PPA_CMD_SESSION_ENTRY;
-
-/*!
-    \brief This is the data structure contains PPA session extra information.
-*/
-typedef struct {    
-    uint32_t          session;                     /*!< PPA SESSION pointer. Note, here we just use its address to modify a session for ioctl*/
-    PPA_SESSION_EXTRA  session_extra; /*!< PPA SESSION extra pointer. */ 
-    uint32_t                    flags;   /*!<   Internal flag : PPA_F_SESSION_NEW_DSCP \n
-                                                            PPA_F_MTU, PPA_F_SESSION_OUT_VLAN, PPA_F_ACCEL_MODE ....\n                                                            
-                                                */
-}PPA_CMD_SESSION_EXTRA_ENTRY;
-
-
-typedef struct {    
-    uint32_t          session;                     /*!< PPA SESSION pointer. Note, here we just use its address to modify a session for ioctl*/
-    int32_t          timer_in_sec; /*!< PPA SESSION polling timer in seconds. */ 
-    uint32_t                    flags;   /*!<   Reserved for future */
-}PPA_CMD_SESSION_TIMER;
-
 
 /*!
     \brief This is the data structure for routing session information
@@ -922,40 +831,6 @@ typedef struct {
     PPA_CMD_COUNT_INFO      count_info;         /*!< session count */
     PPA_CMD_SESSION_ENTRY   session_list[1];    /*!< Note, here is a dummy array, user need to malloc memory accordingly to the session number */
 } PPA_CMD_SESSIONS_INFO;
-
-/*!
-    \brief This is the data structure for routing detail session information
-*/
-typedef struct { 
-    uint16_t                    ip_proto;      /*!< IP portocol TCP,UDP.  */
-    PPA_IPADDR             src_ip;        /*!< source IP address  */
-    uint16_t                    src_port;      /*!< source port  */  
-    PPA_IPADDR             dst_ip;        /*!< destination IP address  */ 
-    uint16_t                    dst_port;      /*!< destination port  */ 
-    PPA_IPADDR             nat_ip;         /*!< IP address to be replaced by NAT if NAT applies */
-    uint16_t                    nat_port;       /*!< Port to be replaced by NAT if NAT applies */
-    uint32_t                    new_dscp;       /*!< If DSCP remarking required  */
-    uint16_t                    in_vci_vlanid;        /*!<  new vci ( in fact, it is new inner vlan id )*/
-    uint32_t                    out_vlan_tag;   /*!< Out VLAN tag  */
-    uint16_t                    qid;     /*!< WAN qid  */ 
-    uint32_t                    flags;          /*!<   Internal flag : SESSION_IS_REPLY, SESSION_IS_TCP, \n
-                                                                       SESSION_ADDED_IN_HW, SESSION_CAN_NOT_ACCEL \n
-                                                                       SESSION_VALID_NAT_IP, SESSION_VALID_NAT_PORT, \n
-                                                                       SESSION_VALID_VLAN_INS, SESSION_VALID_VLAN_RM, \n
-                                                                       SESSION_VALID_OUT_VLAN_INS, SESSION_VALID_OUT_VLAN_RM, \n
-                                                                       SESSION_VALID_PPPOE, SESSION_VALID_NEW_SRC_MAC, \n
-                                                                       SESSION_VALID_MTU, SESSION_VALID_NEW_DSCP, \n
-                                                                       SESSION_VALID_DSLWAN_QID, \n
-                                                                       SESSION_TX_ITF_IPOA, SESSION_TX_ITF_PPPOA \n
-                                                                       SESSION_LAN_ENTRY, SESSION_WAN_ENTRY,    */                                                                      
-    uint32_t                dest_ifid; /*!< txansmit interface name. */
-    uint8_t                  src_mac[PPA_ETH_ALEN];    /*!< src mac addres */
-    uint8_t                  dst_mac[PPA_ETH_ALEN];    /*!< dst mac address */
-    uint16_t                 pppoe_session_id;   /*!< pppoe session id */
-    
-    uint32_t                 mtu; /*!<  mtu */
-}PPA_CMD_SESSIONS_DETAIL_INFO; 
-    
 /*!
     \brief This is the data structure for basic ppa Versions
 */
@@ -970,23 +845,14 @@ typedef struct {
 } PPA_VERSION;
 
 /*!
-    \brief This is the data structure for ppa wan mode information
-*/
-typedef struct{
-    uint32_t   wan_port_map;   /*!< wan port map information*/   
-    uint32_t   mixed;  /*!< mixed flag */       
-} PPA_WAN_INFO;
-
-/*!
     \brief This is the data structure for PPA subsystem Versions, like ppa subsystem, ppe fw, ppe driver and so on
 */
 typedef struct {
     PPA_VERSION ppa_api_ver;               /*!< PPA API verion */
     PPA_VERSION ppa_stack_al_ver;          /*!< PPA stack verion */  
     PPA_VERSION ppe_hal_ver;               /*!< PPA HAL verion */ 
-    PPA_VERSION ppe_fw_ver[2];                /*!< PPA FW verion */
-    PPA_VERSION ppa_subsys_ver;            /*!< PPA Subsystem verion */
-    PPA_WAN_INFO ppa_wan_info;            /*!< PPA WAN INFO */
+    PPA_VERSION ppe_fw_ver;                /*!< PPA FW verion */
+    PPA_VERSION ppa_subsys_ver;            /*!< PPA Subsystem verion */     
 } PPA_CMD_VERSION_INFO;
 
 /*!
@@ -1169,19 +1035,19 @@ typedef struct
     uint16_t in_vlan_vid_mask;  /*!< match mask to specify the bits to match. Note, 0 means need to match and 1 means not to match*/
 
     uint8_t  action_out_vlan_insert;  /*!< out vlan insert action */
-    uint8_t  action_in_vlan_insert;    /*!< inner vlan insert action */
-    uint8_t  action_out_vlan_remove;   /*!< out vlan remove action */
-    uint8_t  action_in_vlan_remove;    /*!< inner vlan remove action */
+    uint8_t  action_in_vlan_insert; /*<! inner vlan insert action*/
+    uint8_t  action_out_vlan_remove;  /*!< out vlan remove action */
+    uint8_t  action_in_vlan_remove; /*<! inner vlan remove action*/
 
-    uint8_t  new_out_vlan_pri;  /*!< action: new out vlan priority  */
-    uint8_t  new_out_vlan_cfi;  /*!< action:new out vlan cfi */
-    uint8_t  new_in_vlan_pri;   /*!< action:new inner vlan priority */
-    uint8_t  new_in_vlan_cfi;   /*!< action:new inner vlan cfi  */
+    uint8_t  new_out_vlan_pri;  /*<! action: new out vlan priority  */
+    uint8_t  new_out_vlan_cfi;  /*<! action:new out vlan cfi */
+    uint8_t  new_in_vlan_pri; /*<! action:new inner vlan priority */
+    uint8_t  new_in_vlan_cfi; /*<! action:new inner vlan cfi */
 
-    uint16_t new_out_vlan_vid;   /*!< action:new out vlan id */
-    uint16_t new_in_vlan_vid;      /*!< action:new inner vlan id */ 
+    uint16_t new_out_vlan_vid;  /*<! action:new out vlan id */
+    uint16_t new_in_vlan_vid; /*<! action:new inner vlan id */ 
 
-    uint16_t new_out_vlan_tpid;   /*!< action:new out vlan tpid */ 
+    uint16_t new_out_vlan_tpid; /*<! action:new out vlan tpid */ 
 }PPA_MULTIFIELD_VLAN_INFO_MANUAL;
 
 /*!
@@ -1254,26 +1120,21 @@ typedef union
     PPA_MULTIFIELD_DEFAULT2_INFO cfg2; /*!< multiple field configuration based on second default key selection. */
 }PPA_MULTIFIELD_FLOW_INFO;
 
-/*!
-    \brief This is the data structure for IOCTL of Mutiple Field Based Classification And VLAN Assigment's configuration.
-    
-*/
+
 typedef struct 
 {    
     int32_t index; /*!< for get command, it is input, for add command, it is input. for del, it is input ( index must be valid in this case, -1 means delete all flow ) */
     uint32_t flag; /*!< reserved for future */
-    PPA_MULTIFIELD_FLOW_INFO flow;     /*!< the Mutiple Field Based Classification And VLAN Assigment configuration/information */
-} PPA_CMD_MULTIFIELD_FLOW_INFO ; 
+    PPA_MULTIFIELD_FLOW_INFO flow;    
+} PPA_CMD_MULTIFIELD_FLOW_INFO ;
 
-/*!
-    \brief This is the data structure for IOCTL to enable/disable Mutiple Field Based Classification And VLAN Assigment.
-    
-*/
 typedef struct PPA_CMD_ENABLE_MULTIFIELD_INFO
 {
-    uint32_t enable_multifield;  /*!< flag of enable/disable the Mutiple Field Based Classification And VLAN Assigment feature  */
-    uint32_t flag;  /*!< reserved for future */
+    uint32_t enable_multifield;
+    uint32_t flag;
 } PPA_CMD_ENABLE_MULTIFIELD_INFO;
+
+
 
 /*!
     \brief This is the data structure for getting all exported PPA hooks.
@@ -1286,13 +1147,11 @@ typedef struct
     uint8_t hook_flag;   /*!< hooked flag: 0-disabled, 1-enabled */
 }PPA_HOOK_INFO;
 
-/*!
-    \brief This is the data structure for  PPA hooks list
-*/
-typedef struct PPA_HOOK_INFO_LIST {
-    PPA_HOOK_INFO info;  /*!< ppa hook info */
 
-    struct PPA_HOOK_INFO_LIST *next; /*!< point to next ppa hook info */
+typedef struct PPA_HOOK_INFO_LIST {
+    PPA_HOOK_INFO info;  /*!< Flags for Interface. Valid values are below: PPA_F_LAN_IF and PPA_F_WAN_IF */
+
+    struct PPA_HOOK_INFO_LIST *next;
 } PPA_HOOK_INFO_LIST;
 
 /*!
@@ -1305,9 +1164,6 @@ typedef struct
     PPA_HOOK_INFO list[1];   /*!< it is a dummy array. Userspace should apply storage buffer for it.  */
 }PPA_CMD_HOOK_LIST_INFO;
 
-/*!
-    \brief This is the data structure for enable/disable ppa hook
-*/
 typedef struct
 {
     uint8_t hookname[MAX_HOOK_NAME_LEN]; /*!< hook name */
@@ -1315,9 +1171,6 @@ typedef struct
     uint32_t flag; /*!< reserved for future */ 
 }PPA_HOOK_ENABLE_INFO;
 
-/*!
-    \brief This is the data structure for IOCTL to enable/disable ppa hook
-*/
 typedef PPA_HOOK_ENABLE_INFO PPA_CMD_HOOK_ENABLE_INFO;
 
 /*!
@@ -1333,7 +1186,6 @@ typedef struct
     uint32_t buffer[1]; /*!< the buffer to store the value.  it is a dummy array. Userspace should apply storage buffer for it. Its size should be at least size * sizeof (uint32_t) */
 }PPA_READ_MEM_INFO;
 
-#ifdef NO_DOXY
 typedef PPA_READ_MEM_INFO PPA_CMD_READ_MEM_INFO;
 
 /*!
@@ -1353,7 +1205,7 @@ typedef struct
     \brief This is the data structure to set the memory value for IOCTL.
 */
 typedef PPA_SET_MEM_INFO PPA_CMD_SET_MEM_INFO;
-#endif
+
 
 /*!
     \brief This is the data structure to get the maximum entries, like lan/wan/mc/bridging
@@ -1385,77 +1237,6 @@ typedef struct{
 
 
 /*!
-    \brief This is the data structure for DSL queue mib 
-*/
-typedef struct{
-    uint32_t   queue_num;   /*!< the queue number filled in the drop mib*/   
-    uint32_t   drop_mib[16];
-
-    //later other DSL mib counter will be added here
-    
-} PPA_DSL_QUEUE_MIB;
-
-/*!
-    \brief This is the data structure for general  ENABLE/DISABLE INFO 
-*/
-typedef struct {
-    uint32_t        enable;  /*!< enable/disable flag */
-    uint32_t        flags;   /*!< reserved for future */
-} PPA_CMD_GENERAL_ENABLE_INFO;
-
-/*!
-    \brief This is the data structure to get the DSL queue drop mib for IOCTL.
-*/
-typedef struct{
-    PPA_DSL_QUEUE_MIB mib;  /*!< dsl queue mib coutner. */
-    uint32_t   flags;    /*!< reserved for future */
-} PPA_CMD_DSL_MIB_INFO;
-
-/*!
-    \brief This is the data structure for PORT mib 
-*/
-typedef struct{  
-    uint32_t     ig_fast_brg_pkts;           /*!<  fast bridge receving packets */
-    uint32_t     ig_fast_brg_bytes;          /*!< the fast bridge receving bytes */
-
-    uint32_t     ig_fast_rt_ipv4_udp_pkts;   /*!<  the fast ipv4 routing udp receving packets */
-    uint32_t     ig_fast_rt_ipv4_tcp_pkts;   /*!<  the fast ipv4 routing tcp receving packets */
-    uint32_t     ig_fast_rt_ipv4_mc_pkts;    /*!<  the fast ipv4 routing multicast receving packets */
-    uint32_t     ig_fast_rt_ipv4_bytes;      /*!<  the fast ipv4 receving bytes */
-
-    uint32_t     ig_fast_rt_ipv6_udp_pkts;   /*!<  the fast ipv6 routing udp receving packets*/
-    uint32_t     ig_fast_rt_ipv6_tcp_pkts;   /*!<  the fast ipv6 routing tcp receving packets */
-    uint32_t     ig_fast_rt_ipv6_bytes;      /*!<  the fast ipv6 routing receving bytes */
-
-    uint32_t     ig_cpu_pkts;                /*!cpu packets */
-    uint32_t     ig_cpu_bytes;               /*!<  cpu bytes */
-
-    uint32_t     ig_drop_pkts;               /*!<  drop packets */
-    uint32_t     ig_drop_bytes;              /*!<  drop bytes */
-
-    uint32_t     eg_fast_pkts;               /*!<  the fast transmiting packets  */
-
-    uint32_t     port_flag;                      /*!<  port flag: PORT_MODE_ETH, PORT_MODE_DSL, PORT_MODE_EXT  */
-    
-} PPA_PORT_MIB_INFO;
-
-/*!
-    \brief This is the data structure for PORT mib 
-*/
-typedef struct{  
-    PPA_PORT_MIB_INFO mib_info[8];     /*!<  mib array: eth0, eth1, DSL, DSL(IPOA/PPPOA), ext1, ext2, ext3, ext4 */
-    uint32_t                    port_num;   /*!< maximum port number supported */
-}PPA_PORT_MIB;
-
-/*!
-    \brief This is the data structure to get the PORT queue mib for IOCTL.
-*/
-typedef struct{
-    PPA_PORT_MIB mib;  /*!< port mib counter. */
-    uint32_t   flags;    /*!< reserved for future */
-} PPA_CMD_PORT_MIB_INFO;
-
-/*!
     \brief This is the data structure for IOCTL
 */
 typedef union
@@ -1473,9 +1254,6 @@ typedef union
     PPA_CMD_MC_GROUP_INFO           mc_add_info;   /*!< PPA add multcast parameter */ 
     PPA_CMD_COUNT_INFO              count_info;   /*!< PPA get count parameter */ 
     PPA_CMD_SESSIONS_INFO           session_info; /*!< PPA unicast session parameter */ 
-    PPA_CMD_SESSION_EXTRA_ENTRY session_extra_info; /*!< PPA extra session parameter */ 
-    PPA_CMD_SESSION_TIMER session_timer_info; /*!< PPA extra session timer parameter */ 
-    PPA_CMD_SESSIONS_DETAIL_INFO   detail_session_info; /*!< PPA unicast session detail parameter for add a testing routing acceleration entry into PPE FW directly*/ 
     PPA_CMD_VERSION_INFO            ver;          /*!< PPA version parameter */ 
     PPA_CMD_MC_GROUPS_INFO          mc_groups;    /*!< PPA multicast group parameter */ 
     PPA_CMD_ALL_MAC_INFO            all_br_info;  /*!< PPA all bridge list parameter */ 
@@ -1496,10 +1274,8 @@ typedef union
 #endif  //end of CONFIG_IFX_PPA_QOS
     PPA_CMD_HOOK_LIST_INFO          hook_list_info;   /*!< PPA all registered hook list */
     PPA_CMD_HOOK_ENABLE_INFO        hook_control_info; /*!< PPA control information: enable/disable */
-#ifdef NO_DOXY
     PPA_CMD_READ_MEM_INFO           read_mem_info;    /*!< PPA read memory info */
     PPA_CMD_SET_MEM_INFO            set_mem_info;  /*!< PPA write memory info */
-#endif    
 #ifdef CONFIG_IFX_PPA_MFE
     PPA_CMD_ENABLE_MULTIFIELD_INFO  mf_info;        /*!< PPA multiple field edting status info */
     PPA_CMD_MULTIFIELD_FLOW_INFO    mf_flow_info;   /*!< PPA multiple field flow info */
@@ -1507,9 +1283,7 @@ typedef union
 
     PPA_CMD_MAX_ENTRY_INFO          acc_entry_info; /*!< PPA maximum entries supported */
     PPA_CMD_PORTID_INFO             portid_info;   /*!< PPA portid from interface name */
-    PPA_CMD_DSL_MIB_INFO            dsl_mib_info;  /*!< PPA DSL queue mib counter. At present only drop counter is supported */  
-    PPA_CMD_PORT_MIB_INFO           port_mib_info;  /*!< PPA PORT mib counter.  */  
-    PPA_CMD_GENERAL_ENABLE_INFO     genernal_enable_info; /*!< General PPA enable/disable info.  */ 
+
 } PPA_CMD_DATA;
 
 
@@ -1591,17 +1365,6 @@ PPA_CMD_RESET_QOS_RATE_NR,                /*!< NR for PPA_CMD_RESET_QOS_RATE  */
 PPA_CMD_GET_QOS_MIB_NR,                   /*!< NR for PPA_CMD_GET_QOS_MIB  */
 PPA_CMD_GET_MAX_ENTRY_NR,                 /*!< NR for PPA_CMD_GET_MAX_ENTRY  */
 PPA_CMD_GET_PORTID_NR,                         /*!< NR for PPA_GET_CMD_PORTID  */
-PPA_CMD_GET_DSL_MIB_NR,                        /*!< NR for PPA_GET_DSL_MIB  */
-PPA_CMD_CLEAR_DSL_MIB_NR,                      /*!< NR for PPA_CLEAR_DSL_MIB  */
-PPA_CMD_DEL_SESSION_NR,                             /*!< NR for PPA_CMD_DEL_SESSION  */
-PPA_CMD_ADD_SESSION_NR,                             /*!< NR for PPA_CMD_ADD_SESSION  */
-PPA_CMD_MODIFY_SESSION_NR,                             /*!< NR for PPA_CMD_MODIFY_SESSION  */
-PPA_CMD_SET_SESSION_TIMER_NR,                             /*!< NR for PPA_CMD_SET_SESSION_TIMER  */
-PPA_CMD_GET_SESSION_TIMER_NR,                             /*!< NR for PPA_CMD_GET_SESSION_TIMER  */
-PPA_CMD_GET_PORT_MIB_NR,                        /*!< NR for PPA_GET_PORT_MIB  */
-PPA_CMD_CLEAR_PORT_MIB_NR,                      /*!< NR for PPA_CLEAR_PORT_MIB  */
-PPA_CMD_SET_HAL_DBG_FLAG_NR,                    /*!< NR for PPA_CMD_SET_HAL_DBG_FLAG  */
-
 
 
 /*  PPA_IOC_MAXNR should be the last one in the enumberation */    
@@ -1795,40 +1558,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 */
 #define PPA_CMD_GET_WAN_SESSIONS                _IOWR(PPA_IOC_MAGIC, PPA_CMD_GET_WAN_SESSIONS_NR, PPA_CMD_SESSIONS_INFO)
 
-/**  PPA ADD routing session. Value is manipulated by _IOWR() macro for final value
-   \param PPA_CMD_SESSIONS_DETAIL_INFO The parameter points to a
-          \ref PPA_CMD_SESSIONS_DETAIL_INFO structure   
-*/
-#define PPA_CMD_ADD_SESSION                _IOWR(PPA_IOC_MAGIC, PPA_CMD_ADD_SESSION_NR, PPA_CMD_SESSIONS_DETAIL_INFO)
-
-/**  PPA DEL accelerated routing session. Value is manipulated by _IOWR() macro for final value
-   \param PPA_CMD_SESSIONS_INFO The parameter points to a
-          \ref PPA_CMD_SESSIONS_INFO structure   
-*/
-#define PPA_CMD_DEL_SESSION                _IOWR(PPA_IOC_MAGIC, PPA_CMD_DEL_SESSION_NR, PPA_CMD_SESSIONS_INFO)
-
-
-/**  PPA DEL accelerated routing session. Value is manipulated by _IOWR() macro for final value
-   \param PPA_CMD_MODIFY_SESSION The parameter points to a
-          \ref PPA_CMD_MODIFY_SESSION structure   
-*/
-#define PPA_CMD_MODIFY_SESSION                _IOWR(PPA_IOC_MAGIC, PPA_CMD_MODIFY_SESSION_NR, PPA_CMD_SESSION_EXTRA_ENTRY)
-
-/**  PPA Set accelerated routing polling timer. Value is manipulated by _IOWR() macro for final value
-   \param PPA_CMD_SET_SESSION_TIMER The parameter points to a
-          \ref PPA_CMD_SET_SESSION_TIMER structure   
-*/
-#define PPA_CMD_SET_SESSION_TIMER                _IOWR(PPA_IOC_MAGIC, PPA_CMD_SET_SESSION_TIMER_NR, PPA_CMD_SESSION_TIMER)
-
-
-/**  PPA Get accelerated routing polling timer. Value is manipulated by _IOWR() macro for final value
-   \param PPA_CMD_GET_SESSION_TIMER The parameter points to a
-          \ref PPA_CMD_GET_SESSION_TIMER structure   
-*/
-#define PPA_CMD_GET_SESSION_TIMER                _IOWR(PPA_IOC_MAGIC, PPA_CMD_GET_SESSION_TIMER_NR, PPA_CMD_SESSION_TIMER)
-
-
-
 /**  PPA Get PPA subsystem version. Value is manipulated by _IOWR() macro for final value
    \param PPA_CMD_VERSION_INFO The parameter points to a
           \ref PPA_CMD_VERSION_INFO structure   
@@ -1999,26 +1728,26 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 #define PPA_CMD_GET_MULTIFIELD_KEY_NUM     _IOR(PPA_IOC_MAGIC,  PPA_CMD_GET_MULTIFIELD_KEY_NUM_NR,  PPA_CMD_COUNT_INFO)   #not use at present
 
 /**  PPA add a  multiple field compare set. Value is manipulated by _IOW() macro for final value
-   \param PPA_CMD_MULTIFIELD_FLOW_INFO The parameter points to a
-          \ref PPA_CMD_MULTIFIELD_FLOW_INFO structure   
+   \param PPA_CMD_MULTIFIELD_INFO The parameter points to a
+          \ref PPA_CMD_MULTIFIELD_INFO structure   
 */
 #define PPA_CMD_ADD_MULTIFIELD     _IOW(PPA_IOC_MAGIC,  PPA_CMD_ADD_MULTIFIELD_NR,  PPA_CMD_MULTIFIELD_FLOW_INFO)
 
 /**  PPA get a multiple field flow information. Value is manipulated by _IOW() macro for final value
-   \param PPA_CMD_MULTIFIELD_FLOW_INFO The parameter points to a
-          \ref PPA_CMD_MULTIFIELD_FLOW_INFO structure   
+   \param PPA_CMD_MULTIFIELD_INFO The parameter points to a
+          \ref PPA_CMD_MULTIFIELD_INFO structure   
 */
 #define PPA_CMD_GET_MULTIFIELD     _IOR(PPA_IOC_MAGIC,  PPA_CMD_GET_MULTIFIELD_NR,  PPA_CMD_MULTIFIELD_FLOW_INFO)
 
 /**  PPA delete a multiple field compare set according to specified compare key/mask/key_sel information. Value is manipulated by _IOW() macro for final value
-   \param PPA_CMD_MULTIFIELD_FLOW_INFO The parameter points to a
-          \ref PPA_CMD_MULTIFIELD_FLOW_INFO structure   
+   \param PPA_CMD_MULTIFIELD_INFO The parameter points to a
+          \ref PPA_CMD_MULTIFIELD_INFO structure   
 */
 #define PPA_CMD_DEL_MULTIFIELD     _IOW(PPA_IOC_MAGIC,  PPA_CMD_DEL_MULTIFIELD_NR,  PPA_CMD_MULTIFIELD_FLOW_INFO)
 
 /**  PPA delete a multiple field compare set according to specified index. Value is manipulated by _IOW() macro for final value
-   \param PPA_CMD_MULTIFIELD_FLOW_INFO The parameter points to a
-          \ref PPA_CMD_MULTIFIELD_FLOW_INFO structure   
+   \param PPA_CMD_MULTIFIELD_INFO The parameter points to a
+          \ref PPA_CMD_MULTIFIELD_INFO structure   
 */
 #define PPA_CMD_DEL_MULTIFIELD_VIA_INDEX  _IOW(PPA_IOC_MAGIC,  PPA_CMD_DEL_MULTIFIELD_VIA_INDEX_NR,  PPA_CMD_MULTIFIELD_FLOW_INFO)
 
@@ -2030,8 +1759,8 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 #define PPA_CMD_GET_HOOK_COUNT       _IOR(PPA_IOC_MAGIC,  PPA_CMD_GET_HOOK_COUNT_NR,  PPA_CMD_COUNT_INFO)
 
 /**  PPA get the exported hook list. Value is manipulated by _IOR() macro for final value
-   \param PPA_CMD_HOOK_LIST_INFO The parameter points to a
-          \ref PPA_CMD_HOOK_LIST_INFO structure   
+   \param PPA_CMD_HOOK_INFO The parameter points to a
+          \ref PPA_CMD_HOOK_INFO structure   
 */
 #define PPA_CMD_GET_HOOK_LIST           _IOR(PPA_IOC_MAGIC,  PPA_CMD_GET_HOOK_LIST_NR,  PPA_CMD_HOOK_LIST_INFO)
 
@@ -2041,7 +1770,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 */
 #define PPA_CMD_SET_HOOK     _IOW(PPA_IOC_MAGIC,  PPA_CMD_SET_HOOK_NR,  PPA_CMD_HOOK_ENABLE_INFO)
 
-#ifdef NO_DOXY
 /**  PPA get the memory value. Value is manipulated by _IOR() macro for final value
    \param PPA_CMD_MEM_INFO The parameter points to a
           \ref PPA_CMD_MEM_INFO structure   
@@ -2053,7 +1781,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
           \ref PPA_CMD_COUNT_INFO structure   
 */
 #define PPA_CMD_SET_MEM     _IOW(PPA_IOC_MAGIC,  PPA_CMD_SET_MEM_NR,  PPA_CMD_SET_MEM_INFO)
-#endif
 
 /**  PPA to get the maximum accleration entry number. Value is manipulated by _IOR() macro for final value
     \param PPA_CMD_MAX_ENTRY_INFO The parameter points to a
@@ -2067,35 +1794,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
 */
 #define PPA_CMD_GET_PORTID   _IOR(PPA_IOC_MAGIC,  PPA_CMD_GET_PORTID_NR,  PPA_CMD_PORTID_INFO)
 
-/**  PPA Get DSL MIB info. Value is manipulated by _IOR() macro for final value
-   \param PPA_CMD_GET_DSL_MIB The parameter points to a
-          \ref PPA_CMD_GET_DSL_MIB structure   
-*/
-#define PPA_CMD_GET_DSL_MIB                    _IOR(PPA_IOC_MAGIC, PPA_CMD_GET_DSL_MIB_NR, PPA_CMD_DSL_MIB_INFO)
-
-/**  PPA Clear DSL MIB info. Value is manipulated by _IOR() macro for final value
-   \param PPA_CMD_CLEAR_DSL_MIB The parameter points to a
-          \ref PPA_CMD_CLEAR_DSL_MIB structure   
-*/
-#define PPA_CMD_CLEAR_DSL_MIB                    _IOR(PPA_IOC_MAGIC, PPA_CMD_CLEAR_DSL_MIB_NR, PPA_CMD_DSL_MIB_INFO)
-
-/**  PPA Get PPE port MIB info. Value is manipulated by _IOR() macro for final value
-   \param PPA_CMD_GET_PORT_MIB The parameter points to a
-          \ref PPA_CMD_GET_PORT_MIB structure   
-*/
-#define PPA_CMD_GET_PORT_MIB                    _IOR(PPA_IOC_MAGIC, PPA_CMD_GET_PORT_MIB_NR, PPA_CMD_PORT_MIB_INFO)
-
-/**  PPA Clear PORT MIB info. Value is manipulated by _IOR() macro for final value
-   \param PPA_CMD_CLEAR_PORT_MIB The parameter points to a
-          \ref PPA_CMD_CLEAR_PORT_MIB structure   
-*/
-#define PPA_CMD_CLEAR_PORT_MIB                    _IOW(PPA_IOC_MAGIC, PPA_CMD_CLEAR_PORT_MIB_NR, PPA_CMD_PORT_MIB_INFO)
-
-/**  PPA Enable/disable HAL debug flag. Value is manipulated by _IOR() macro for final value
-   \param PPA_CMD_SET_HAL_DBG_FLAG The parameter points to a
-          \ref PPA_CMD_SET_HAL_DBG_FLAG structure   
-*/
-#define PPA_CMD_SET_HAL_DBG_FLAG               _IOW(PPA_IOC_MAGIC, PPA_CMD_SET_HAL_DBG_FLAG_NR, PPA_CMD_ENABLE_INFO)
 
 /*@}*/ /* PPA_IOCTL */
 
@@ -2176,8 +1874,6 @@ PPA_IOC_MAXNR                            /*!< NR for PPA_IOC_MAXNR  */
   int32_t ifx_ppa_hook_wan_mii0_vlan_ranges_get(int32_t *, PPA_VLAN_RANGE *, uint32_t);
 
   int32_t ifx_ppa_get_max_entries(PPA_MAX_ENTRY_INFO *max_entry, uint32_t flags);
-  int32_t ppa_ip_comare( PPA_IPADDR ip1, PPA_IPADDR ip2, uint32_t flag );
-  int32_t ppa_ip_sprintf( char *buf, PPA_IPADDR ip, uint32_t flag);
 #endif //NO_DOXY
 
 #endif //end of  __KERNEL__

@@ -37,6 +37,7 @@ int ifx_ppa_drv_proc_read_hal_mib(char *, char **, off_t, int, int *, void *);
 int ifx_ppa_drv_proc_write_hal_mib(struct file *, const char *, unsigned long, void *);
 int ifx_ppa_drv_proc_read_route(char *, char **, off_t, int, int *, void *);
 int ifx_ppa_drv_proc_write_hal_route(struct file *, const char *, unsigned long, void *);
+//int ifx_ppa_drv_proc_read_bridge_seq_open(struct inode *, struct file *);
 int ifx_ppa_drv_proc_read_mc(char *, char **, off_t, int, int *, void *);
 int ifx_ppa_drv_proc_read_genconf(char *, char **, off_t, int, int *, void *);
 int ifx_ppa_drv_proc_write_genconf(struct file *, const char *, unsigned long, void *);

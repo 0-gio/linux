@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2006,...,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -23,7 +23,6 @@
 #undef  CPMAC_DMA_TX_PRIOQUEUE_DEBUG
 #undef  CPMAC_SCHED_PRIOQUEUE_DEBUG
 #undef  CPMAC_EXTERNAL_COMMAND_DEBUG /* Enable command to call test functions */
-#define CPMAC_USE_ASSERT             /* Use assert or comment it out */
 
 /* Use regular debug work item */
 #undef  CPMAC_USE_DEBUG_WORK
@@ -38,6 +37,10 @@
 /*--- #define CPMAC_USE_DEBUG_LEVEL_TRACE     1u ---*/
 /*--- #define CPMAC_USE_DEBUG_LEVEL_TEST      1u ---*/
 /*--- #define CPMAC_USE_DEBUG_LEVEL_DEBUG     1u ---*/
+
+/* My own definition of an assert */
+#define assert(i)  BUG_ON(!(i))
+/*--- #define assert(exp) ---*/
 
 /* Debug level values */
 #define CPMAC_DEBUG_LEVEL_SUPPORT   0x01u
@@ -56,19 +59,6 @@
 /*------------------------------------------------------------------------------------------*\
  * Below this part the above definitions are realized and nothing should be changed there   *
 \*------------------------------------------------------------------------------------------*/
-
-/* My own definition of an assert */
-#if defined(CPMAC_USE_ASSERT)
-#define assert(i) do { \
-                      if(!(i)) { \
-                          restore_printk(); \
-                          printk(KERN_ERR "Assertion failed in %s: '"#i"' (at %s:%d)\n", __FUNCTION__, __FILE__, __LINE__); \
-                          panic("assert failed!"); \
-                      } \
-                  } while(0)
-#else /*--- #if defined(CPMAC_USE_ASSERT) ---*/
-#define assert(exp)
-#endif /*--- #else ---*/ /*--- #if defined(CPMAC_USE_ASSERT) ---*/
 
 /* Assert, that the defines used to calculate the DEBUG_LEVEL value exist */
 #if !defined(CPMAC_USE_DEBUG_LEVEL_SUPPORT)

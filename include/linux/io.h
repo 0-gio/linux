@@ -30,18 +30,10 @@ void __iowrite64_copy(void __iomem *to, const void *from, size_t count);
 #ifdef CONFIG_MMU
 int ioremap_page_range(unsigned long addr, unsigned long end,
 		       unsigned long phys_addr, pgprot_t prot);
-/*--------------------------------------------------------------------------------*\
- * writep(un)protect virt_addr-area 
- * ret: 0 ok
-\*--------------------------------------------------------------------------------*/
-int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsigned int wrprotect);
 #else
 static inline int ioremap_page_range(unsigned long addr, unsigned long end,
 				     unsigned long phys_addr, pgprot_t prot)
 {
-	return 0;
-}
-static inline int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsigned int wrprotect){
 	return 0;
 }
 #endif
@@ -71,8 +63,10 @@ void __iomem *devm_ioremap(struct device *dev, resource_size_t offset,
 void __iomem *devm_ioremap_nocache(struct device *dev, resource_size_t offset,
 				    unsigned long size);
 void devm_iounmap(struct device *dev, void __iomem *addr);
+#ifndef check_signature   /*--- wenn es also kein macro ist ---*/
 int check_signature(const volatile void __iomem *io_addr,
 			const unsigned char *signature, int length);
+#endif /*--- #ifndef check_signature ---*/   
 void devm_ioremap_release(struct device *dev, void *res);
 
 #endif /* _LINUX_IO_H */

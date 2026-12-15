@@ -36,9 +36,9 @@
 #if defined(CONFIG_MIPS_UR8)
 #include <asm/mach-ur8/hw_nwss.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#if defined(CONFIG_FUSIV_VX180)
 #include "cpmac_fusiv_if.h"
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 typedef enum {
   CPMAC_ERR_NOERR = 0,
@@ -71,14 +71,14 @@ typedef struct {
 } cpmac_capabilities_t;
 
 typedef struct {
-#   if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#   if defined(CONFIG_FUSIV_VX180)
     struct {
         void                   *port;
         fusiv_mdio_read_t       mdio_read;
         fusiv_mdio_write_t      mdio_write;
         fusiv_set_port_speed_t  set_port_speed;
     } fusiv;
-#   endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
+#   endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 #   if defined(CONFIG_ARCH_PUMA5)
 #   endif /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #   if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 32))

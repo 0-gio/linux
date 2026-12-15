@@ -51,8 +51,6 @@
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
 #define MACH_GROUP_IFX MACH_GROUP_AMAZON_SE
-#define MACH_TYPE_IFX  MACH_AMAZON_SE
-
 
 #define IFX_MC_BASE                             (KSEG1 | 0x1F800000)
 #define IFX_MC_ERRCAUSE                         ((volatile u32*)(IFX_MC_BASE + 0x10))

@@ -31,7 +31,6 @@
 #include <linux/init.h>
 #include <linux/fs.h>
 #include <linux/vmalloc.h>
-#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/proc_fs.h>
 #include <linux/ctype.h>
@@ -1382,7 +1381,9 @@ static void proc_cpia_create(void)
 {
 	cpia_proc_root = proc_mkdir("cpia", NULL);
 
-	if (!cpia_proc_root)
+	if (cpia_proc_root)
+		cpia_proc_root->owner = THIS_MODULE;
+	else
 		LOG("Unable to initialise /proc/cpia\n");
 }
 
@@ -3147,7 +3148,7 @@ static void put_cam(struct cpia_camera_ops* ops)
 }
 
 /* ------------------------- V4L interface --------------------- */
-static int cpia_open(struct file *file)
+static int cpia_open(struct inode *inode, struct file *file)
 {
 	struct video_device *dev = video_devdata(file);
 	struct cam_data *cam = video_get_drvdata(dev);
@@ -3224,7 +3225,7 @@ static int cpia_open(struct file *file)
 	return err;
 }
 
-static int cpia_close(struct file *file)
+static int cpia_close(struct inode *inode, struct file *file)
 {
 	struct  video_device *dev = file->private_data;
 	struct cam_data *cam = video_get_drvdata(dev);
@@ -3332,7 +3333,8 @@ static ssize_t cpia_read(struct file *file, char __user *buf,
 	return cam->decompressed_frame.count;
 }
 
-static long cpia_do_ioctl(struct file *file, unsigned int cmd, void *arg)
+static int cpia_do_ioctl(struct inode *inode, struct file *file,
+			 unsigned int ioctlnr, void *arg)
 {
 	struct video_device *dev = file->private_data;
 	struct cam_data *cam = video_get_drvdata(dev);
@@ -3345,9 +3347,9 @@ static long cpia_do_ioctl(struct file *file, unsigned int cmd, void *arg)
 	if (mutex_lock_interruptible(&cam->busy_lock))
 		return -EINTR;
 
-	/* DBG("cpia_ioctl: %u\n", cmd); */
+	//DBG("cpia_ioctl: %u\n", ioctlnr);
 
-	switch (cmd) {
+	switch (ioctlnr) {
 	/* query capabilities */
 	case VIDIOCGCAP:
 	{
@@ -3719,10 +3721,10 @@ static long cpia_do_ioctl(struct file *file, unsigned int cmd, void *arg)
 	return retval;
 }
 
-static long cpia_ioctl(struct file *file,
+static int cpia_ioctl(struct inode *inode, struct file *file,
 		     unsigned int cmd, unsigned long arg)
 {
-	return video_usercopy(file, cmd, arg, cpia_do_ioctl);
+	return video_usercopy(inode, file, cmd, arg, cpia_do_ioctl);
 }
 
 
@@ -3779,13 +3781,17 @@ static int cpia_mmap(struct file *file, struct vm_area_struct *vma)
 	return 0;
 }
 
-static const struct v4l2_file_operations cpia_fops = {
+static const struct file_operations cpia_fops = {
 	.owner		= THIS_MODULE,
 	.open		= cpia_open,
 	.release       	= cpia_close,
 	.read		= cpia_read,
 	.mmap		= cpia_mmap,
 	.ioctl          = cpia_ioctl,
+#ifdef CONFIG_COMPAT
+	.compat_ioctl	= v4l_compat_ioctl32,
+#endif
+	.llseek         = no_llseek,
 };
 
 static struct video_device cpia_template = {

@@ -18,7 +18,7 @@
 #ifndef _CPMAC_FUSIV_IF_H_
 #define _CPMAC_FUSIV_IF_H_
 
-#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#if defined(CONFIG_FUSIV_VX180)
 #include <linux/skbuff.h>
 #include <linux/wait.h>
 #include <linux/if.h>
@@ -51,7 +51,7 @@ char *fusiv_device_name_get(unsigned int device_number);
 unsigned int fusiv_device_name_cmp(char *name, unsigned int device_number);
 unsigned int fusiv_get_number_of_instances(void);
 
-#endif /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
+#endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
 
 #endif /*--- #ifndef _CPMAC_FUSIV_IF_H_ ---*/
 

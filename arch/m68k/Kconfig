@@ -58,12 +58,6 @@ config HZ
 	int
 	default 100
 
-config GENERIC_TIME
-	def_bool y
-
-config ARCH_USES_GETTIMEOFFSET
-	def_bool y
-
 mainmenu "Linux/68k Kernel Configuration"
 
 source "init/Kconfig"
@@ -286,6 +280,7 @@ config M68060
 
 config MMU_MOTOROLA
 	bool
+	depends on MMU && !MMU_SUN3
 
 config MMU_SUN3
 	bool
@@ -309,7 +304,7 @@ config M68KFPU_EMU_EXTRAPREC
 	  correct rounding, the emulator can (often) do the same but this
 	  extra calculation can cost quite some time, so you can disable
 	  it here. The emulator will then "only" calculate with a 64 bit
-	  mantissa and round slightly incorrect, what is more than enough
+	  mantissa and round slightly incorrect, what is more then enough
 	  for normal usage.
 
 config M68KFPU_EMU_ONLY
@@ -561,7 +556,7 @@ config HPAPCI
 
 config MVME147_SCC
 	bool "SCC support for MVME147 serial ports"
-	depends on MVME147 && BROKEN
+	depends on MVME147
 	help
 	  This is the driver for the serial ports on the Motorola MVME147
 	  boards.  Everyone using one of these boards should say Y here.
@@ -576,14 +571,14 @@ config SERIAL167
 
 config MVME162_SCC
 	bool "SCC support for MVME162 serial ports"
-	depends on MVME16x && BROKEN
+	depends on MVME16x
 	help
 	  This is the driver for the serial ports on the Motorola MVME162 and
 	  172 boards.  Everyone using one of these boards should say Y here.
 
 config BVME6000_SCC
 	bool "SCC support for BVME6000 serial ports"
-	depends on BVME6000 && BROKEN
+	depends on BVME6000
 	help
 	  This is the driver for the serial ports on the BVME4000 and BVME6000
 	  boards from BVM Ltd.  Everyone using one of these boards should say

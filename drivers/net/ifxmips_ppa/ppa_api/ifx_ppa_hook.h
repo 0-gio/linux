@@ -1058,9 +1058,9 @@ extern int32_t ifx_ppa_hook_quick_del_multifield_flow( int32_t index, uint32_t f
 #endif //end of CONFIG_IFX_PPA_API_MFE
 
 /*!
-    \brief This is to get dsl mib counter
+    \brief This is to delete multiple field entry as specified via index
     \param[out] mib the buffer to store dsl mib
-    \param[in/out] flag reserved for future
+    \param[in/out] reserved for future
     \return int32_t, The return value can be any one of the following:  \n
                IFX_SUCCESS on sucess \n
                IFX_FAILURE on error
@@ -1070,21 +1070,6 @@ extern int32_t (*ifx_ppa_hook_get_dsl_mib)( PPA_DSL_QUEUE_MIB *mib, uint32_t fla
 #else
 extern int32_t ifx_ppa_hook_get_dsl_mib(PPA_DSL_QUEUE_MIB *mib, uint32_t flag);
 #endif //end of NO_DOXY
-
-/*!
-    \brief This is to get port mib counter
-    \param[out] mib the buffer to store dsl mib
-    \param[in/out] flag reserved for future
-    \return int32_t, The return value can be any one of the following:  \n
-               IFX_SUCCESS on sucess \n
-               IFX_FAILURE on error
-*/
-#ifdef NO_DOXY
-extern int32_t (*ifx_ppa_hook_get_port_mib)( PPA_PORT_MIB *mib, uint32_t flag);
-#else
-extern int32_t ifx_ppa_hook_get_port_mib(PPA_PORT_MIB *mib, uint32_t flag);
-#endif //end of NO_DOXY
-
 #endif //end of __KERNEL__
 
 

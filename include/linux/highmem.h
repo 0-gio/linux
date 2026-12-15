@@ -14,26 +14,13 @@ static inline void flush_anon_page(struct vm_area_struct *vma, struct page *page
 #endif
 
 #ifndef ARCH_HAS_FLUSH_KERNEL_DCACHE_PAGE
-static inline void flush_kernel_dcache_page(struct page *page)
+static inline void flush_kernel_dcache_page(struct page *page __attribute__((unused)))
 {
 }
-#endif
-
-#include <asm/kmap_types.h>
-
-#if defined(CONFIG_DEBUG_HIGHMEM) && defined(CONFIG_TRACE_IRQFLAGS_SUPPORT)
-
-void debug_kmap_atomic(enum km_type type);
-
-#else
-
-static inline void debug_kmap_atomic(enum km_type type)
-{
-}
-
 #endif
 
 #ifdef CONFIG_HIGHMEM
+
 #include <asm/highmem.h>
 
 /* declarations for linux/mm/highmem.c */
@@ -55,11 +42,11 @@ static inline void *kmap(struct page *page)
 	return page_address(page);
 }
 
-static inline void kunmap(struct page *page)
-{
-}
+#define kunmap(page) do { (void) (page); } while (0)
 
-static inline void *kmap_atomic(struct page *page, enum km_type idx)
+#include <asm/kmap_types.h>
+
+static inline void *kmap_atomic(struct page *page, enum km_type idx __attribute__((unused)))
 {
 	pagefault_disable();
 	return page_address(page);
@@ -102,7 +89,7 @@ static inline void clear_user_highpage(struct page *page, unsigned long vaddr)
  */
 static inline struct page *
 __alloc_zeroed_user_highpage(gfp_t movableflags,
-			struct vm_area_struct *vma,
+			struct vm_area_struct *vma __attribute__((unused)),
 			unsigned long vaddr)
 {
 	struct page *page = alloc_page_vma(GFP_HIGHUSER | movableflags,
@@ -176,7 +163,7 @@ static inline void __deprecated memclear_highpage_flush(struct page *page,
 #ifndef __HAVE_ARCH_COPY_USER_HIGHPAGE
 
 static inline void copy_user_highpage(struct page *to, struct page *from,
-	unsigned long vaddr, struct vm_area_struct *vma)
+	unsigned long vaddr, struct vm_area_struct *vma __attribute__((unused)))
 {
 	char *vfrom, *vto;
 

@@ -98,7 +98,7 @@ unsigned short mdio_write(cpphy_mdio_t  *mdio,
 }
 
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static void cpphy_mdio_mdix_delay(cpphy_mdio_t *mdio) {
@@ -558,15 +558,15 @@ void cpphy_mdio_phy_check_link(cpphy_mdio_t *mdio) {
 }
 
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
     unsigned int old_linked = mdio->linked;
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 #   if defined(CPU_PROFILE_LOG)
     ohio_simple_profiling_text("cpphy_mdio_tick");
@@ -578,12 +578,12 @@ unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio) {
         cpphy_mgmt_check_link(&cpmac_global.cpphy[1].mdio); /* FIXME */
     }
     /* TODO Link management for FUSIV should turn off send queue, if needed */
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
     if(mdio->linked != old_linked) {
         cpmac_main_handle_mdio_status_ind(mdio->cpmac_priv, mdio->linked);
     }
     tasklet_schedule(&mdio->cpmac_priv->tasklet);
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
     return cpmac_global.power.timeout;
 }
 
@@ -591,7 +591,7 @@ unsigned long cpphy_mdio_tick(cpphy_mdio_t *mdio) {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void cpphy_mdio_init_phy(cpphy_mdio_t *mdio __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
     /* If disabling the power_down for PHYs is needed */
     mdio->power_down = 1;
     mdio->state = CPPHY_MDIO_ST_FINDING;
@@ -609,7 +609,7 @@ void cpphy_mdio_init_phy(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     cpphy_mdio_WriteEphyTestRegs(mdio, 31, 0x16, TNETD73XX_EPHY_TRIM_VALUE);
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
     return;
 }
 
@@ -763,9 +763,9 @@ unsigned int cpphy_mdio_check_link_vitesse(cpphy_mdio_t *mdio) {
             fullduplex = (status >> 5) & 0x1;
             cpmac_global.event_data.port[port].speed = speed;
             cpmac_global.event_data.port[port].fullduplex = fullduplex;
-#           if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#           if defined(CONFIG_FUSIV_VX180)
             cpmac_fusiv_set_port_speed(1 - port, speed, fullduplex);
-#           endif /*--- #if defined(CONFIG_FUSIV_VX180)  || defined(CONFIG_FUSIV_VX185)---*/
+#           endif /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
         }
         /*--- DEB_TRC("[%s] Port %u is %s linked %s (0x1c = %#x)\n", ---*/ 
                 /*--- __FUNCTION__, port, link ? "" : "not", ---*/ 
@@ -825,10 +825,10 @@ void cpphy_mdio_init(cpphy_global_t *cpphy_global) {
     ohioint_ctrl_irq_pacing(OHIOINT_CPMAC0, 0, avm_get_clock(avm_clock_id_vbus) / (1000000 * 4 / 2), 2);
 #endif
 
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
     /* design: must contain NWAY_HD100 or NWAY_HD10 */
     mdio->nway_mode = NWAY_AUTO|NWAY_HD10|NWAY_HD100|NWAY_FD10|NWAY_FD100;
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
     mdio->half_duplex = 0;
     mdio->slow_speed = 0;

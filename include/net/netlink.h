@@ -230,11 +230,10 @@ extern int		nla_validate(struct nlattr *head, int len, int maxtype,
 extern int		nla_parse(struct nlattr *tb[], int maxtype,
 				  struct nlattr *head, int len,
 				  const struct nla_policy *policy);
-extern int		nla_policy_len(const struct nla_policy *, int);
 extern struct nlattr *	nla_find(struct nlattr *head, int len, int attrtype);
 extern size_t		nla_strlcpy(char *dst, const struct nlattr *nla,
 				    size_t dstsize);
-extern int		nla_memcpy(void *dest, const struct nlattr *src, int count);
+extern int		nla_memcpy(void *dest, struct nlattr *src, int count);
 extern int		nla_memcmp(const struct nlattr *nla, const void *data,
 				   size_t size);
 extern int		nla_strcmp(const struct nlattr *nla, const char *str);
@@ -333,9 +332,10 @@ static inline int nlmsg_attrlen(const struct nlmsghdr *nlh, int hdrlen)
  */
 static inline int nlmsg_ok(const struct nlmsghdr *nlh, int remaining)
 {
-	return (remaining >= (int) sizeof(struct nlmsghdr) &&
-		nlh->nlmsg_len >= sizeof(struct nlmsghdr) &&
-		nlh->nlmsg_len <= (__u32) remaining);
+	return (remaining >= 0 &&
+            (__u32) remaining >= sizeof(struct nlmsghdr) &&
+            nlh->nlmsg_len >= sizeof(struct nlmsghdr) &&
+            nlh->nlmsg_len <= (__u32) remaining);
 }
 
 /**
@@ -365,13 +365,11 @@ static inline struct nlmsghdr *nlmsg_next(struct nlmsghdr *nlh, int *remaining)
  *
  * See nla_parse()
  */
-static inline int nlmsg_parse(const struct nlmsghdr *nlh, int hdrlen,
+static inline int nlmsg_parse(struct nlmsghdr *nlh, int hdrlen,
 			      struct nlattr *tb[], int maxtype,
 			      const struct nla_policy *policy)
 {
-	int size = nlmsg_msg_size(hdrlen);
-
-	if ((size >= 0) && (nlh->nlmsg_len < (__u32) size))
+	if (nlh->nlmsg_len < (__u32) nlmsg_msg_size(hdrlen))
 		return -EINVAL;
 
 	return nla_parse(tb, maxtype, nlmsg_attrdata(nlh, hdrlen),
@@ -386,7 +384,7 @@ static inline int nlmsg_parse(const struct nlmsghdr *nlh, int hdrlen,
  *
  * Returns the first attribute which matches the specified type.
  */
-static inline struct nlattr *nlmsg_find_attr(const struct nlmsghdr *nlh,
+static inline struct nlattr *nlmsg_find_attr(struct nlmsghdr *nlh,
 					     int hdrlen, int attrtype)
 {
 	return nla_find(nlmsg_attrdata(nlh, hdrlen),
@@ -403,9 +401,7 @@ static inline struct nlattr *nlmsg_find_attr(const struct nlmsghdr *nlh,
 static inline int nlmsg_validate(struct nlmsghdr *nlh, int hdrlen, int maxtype,
 				 const struct nla_policy *policy)
 {
-	int size = nlmsg_msg_size(hdrlen);
-
-	if ((size >= 0) && (nlh->nlmsg_len < (__u32) size))
+	if (nlh->nlmsg_len < (__u32) nlmsg_msg_size(hdrlen))
 		return -EINVAL;
 
 	return nla_validate(nlmsg_attrdata(nlh, hdrlen),
@@ -418,7 +414,7 @@ static inline int nlmsg_validate(struct nlmsghdr *nlh, int hdrlen, int maxtype,
  *
  * Returns 1 if a report back to the application is requested.
  */
-static inline int nlmsg_report(const struct nlmsghdr *nlh)
+static inline int nlmsg_report(struct nlmsghdr *nlh)
 {
 	return !!(nlh->nlmsg_flags & NLM_F_ECHO);
 }
@@ -746,7 +742,7 @@ static inline struct nlattr *nla_find_nested(struct nlattr *nla, int attrtype)
  * See nla_parse()
  */
 static inline int nla_parse_nested(struct nlattr *tb[], int maxtype,
-				   const struct nlattr *nla,
+				   struct nlattr *nla,
 				   const struct nla_policy *policy)
 {
 	return nla_parse(tb, maxtype, nla_data(nla), nla_len(nla), policy);
@@ -880,7 +876,7 @@ static inline int nla_put_msecs(struct sk_buff *skb, int attrtype,
  * nla_get_u32 - return payload of u32 attribute
  * @nla: u32 netlink attribute
  */
-static inline u32 nla_get_u32(const struct nlattr *nla)
+static inline u32 nla_get_u32(struct nlattr *nla)
 {
 	return *(u32 *) nla_data(nla);
 }
@@ -889,7 +885,7 @@ static inline u32 nla_get_u32(const struct nlattr *nla)
  * nla_get_be32 - return payload of __be32 attribute
  * @nla: __be32 netlink attribute
  */
-static inline __be32 nla_get_be32(const struct nlattr *nla)
+static inline __be32 nla_get_be32(struct nlattr *nla)
 {
 	return *(__be32 *) nla_data(nla);
 }
@@ -898,7 +894,7 @@ static inline __be32 nla_get_be32(const struct nlattr *nla)
  * nla_get_u16 - return payload of u16 attribute
  * @nla: u16 netlink attribute
  */
-static inline u16 nla_get_u16(const struct nlattr *nla)
+static inline u16 nla_get_u16(struct nlattr *nla)
 {
 	return *(u16 *) nla_data(nla);
 }
@@ -907,7 +903,7 @@ static inline u16 nla_get_u16(const struct nlattr *nla)
  * nla_get_be16 - return payload of __be16 attribute
  * @nla: __be16 netlink attribute
  */
-static inline __be16 nla_get_be16(const struct nlattr *nla)
+static inline __be16 nla_get_be16(struct nlattr *nla)
 {
 	return *(__be16 *) nla_data(nla);
 }
@@ -916,7 +912,7 @@ static inline __be16 nla_get_be16(const struct nlattr *nla)
  * nla_get_le16 - return payload of __le16 attribute
  * @nla: __le16 netlink attribute
  */
-static inline __le16 nla_get_le16(const struct nlattr *nla)
+static inline __le16 nla_get_le16(struct nlattr *nla)
 {
 	return *(__le16 *) nla_data(nla);
 }
@@ -925,7 +921,7 @@ static inline __le16 nla_get_le16(const struct nlattr *nla)
  * nla_get_u8 - return payload of u8 attribute
  * @nla: u8 netlink attribute
  */
-static inline u8 nla_get_u8(const struct nlattr *nla)
+static inline u8 nla_get_u8(struct nlattr *nla)
 {
 	return *(u8 *) nla_data(nla);
 }
@@ -934,7 +930,7 @@ static inline u8 nla_get_u8(const struct nlattr *nla)
  * nla_get_u64 - return payload of u64 attribute
  * @nla: u64 netlink attribute
  */
-static inline u64 nla_get_u64(const struct nlattr *nla)
+static inline u64 nla_get_u64(struct nlattr *nla)
 {
 	u64 tmp;
 
@@ -944,19 +940,10 @@ static inline u64 nla_get_u64(const struct nlattr *nla)
 }
 
 /**
- * nla_get_be64 - return payload of __be64 attribute
- * @nla: __be64 netlink attribute
- */
-static inline __be64 nla_get_be64(const struct nlattr *nla)
-{
-	return *(__be64 *) nla_data(nla);
-}
-
-/**
  * nla_get_flag - return payload of flag attribute
  * @nla: flag netlink attribute
  */
-static inline int nla_get_flag(const struct nlattr *nla)
+static inline int nla_get_flag(struct nlattr *nla)
 {
 	return !!nla;
 }
@@ -967,7 +954,7 @@ static inline int nla_get_flag(const struct nlattr *nla)
  *
  * Returns the number of milliseconds in jiffies.
  */
-static inline unsigned long nla_get_msecs(const struct nlattr *nla)
+static inline unsigned long nla_get_msecs(struct nlattr *nla)
 {
 	u64 msecs = nla_get_u64(nla);
 

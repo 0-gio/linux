@@ -61,7 +61,7 @@ config ISDN_DRV_AVMB1_C4
 	  These cards handle 4/2 BRI ISDN lines (8/4 channels).
 
 #
-# UR8 ISDN-PCMLINK driver 
+# PUMA ISDN-PCMLINK driver 
 #
 
 config ISDN_CAPI_ISDN_NT_PCMLINK
@@ -124,5 +124,4 @@ config ISDN_NT_PCMLINK_VCTRLS_NUMBER
 config ISDN_NT_PCMLINK_FRITZX
     bool "AVM ISDN NT PCMLINK driver with FRITZX controller support"
     depends on ISDN_CAPI_ISDN_NT_PCMLINK
-
 endif # CAPI_AVM

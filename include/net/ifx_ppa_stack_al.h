@@ -35,7 +35,7 @@
 #ifdef __KERNEL__
   #include <linux/version.h>
   #include <linux/if_pppox.h>
- #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
+ #ifdef CONFIG_NF_CONNTRACK
   #include <net/netfilter/nf_conntrack.h>    /* protocol independent conntrack */
  #else
   #include <linux/netfilter_ipv4/ip_conntrack.h>
@@ -58,16 +58,6 @@
     \brief Macro that specifies the maximum length of an Ethernet MAC address.
  */
 #define PPA_ETH_ALEN                            ETH_ALEN
-
-/*! \def PPA_ETH_HLEN
-    \brief Macro that specifies the maximum length of an Ethernet MAC header.
- */
-#define PPA_ETH_HLEN                            ETH_HLEN
-
-/*! \def PPA_ETH_CRCLEN
-    \brief Macro that specifies the maximum length of an Ethernet CRC.
- */
-#define PPA_ETH_CRCLEN                          4
 
 /*! \def PPA_IF_NAME_SIZE
     \brief Macro that specifies the maximum size of one interface name
@@ -104,22 +94,7 @@
   #define IFNAMSIZ                              16
 #endif
 
-#define NIPQUAD(addr) \
-    ((unsigned char *)&addr)[0], \
-    ((unsigned char *)&addr)[1], \
-    ((unsigned char *)&addr)[2], \
-    ((unsigned char *)&addr)[3]
 
-#undef NIP6
-#define NIP6(addr) \
-         ntohs(((unsigned short *)addr)[0]), \
-         ntohs(((unsigned short *)addr)[1]), \
-         ntohs(((unsigned short *)addr)[2]), \
-         ntohs(((unsigned short *)addr)[3]), \
-         ntohs(((unsigned short *)addr)[4]), \
-         ntohs(((unsigned short *)addr)[5]), \
-         ntohs(((unsigned short *)addr)[6]), \
-         ntohs(((unsigned short *)addr)[7])
 
 /*
  * ####################################
@@ -146,11 +121,6 @@
 */
   typedef unsigned char         uint8_t;
 
-/*! 
-    \brief This is the unsigned char 64-bit data type.
-*/
-  typedef unsigned long long        uint64_t;
-
 #endif
 
 /*
@@ -171,10 +141,8 @@ typedef uint32_t                IPADDR;
     \brief Union of PPA network address
  */
   typedef union {
-	uint32_t ip;        /*!< the storage buffer for ipv4 */
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE    
-	uint32_t ip6[4];    /*!< the storage buffer for ipv6 */
-#endif
+	uint32_t ip;
+	uint32_t ip6[4];
   }PPA_IPADDR;
 
 #ifdef __KERNEL__
@@ -189,7 +157,7 @@ typedef uint32_t                IPADDR;
             A packet is classified to such a session by SPI/NAT infrastructure.
             In Linux, this is defined to the Linux ip_conntrack/nf_conntrack structure.
 */
- #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
+ #ifdef CONFIG_NF_CONNTRACK
   typedef struct nf_conn        PPA_SESSION;
  #else
   typedef struct ip_conntrack   PPA_SESSION;
@@ -313,10 +281,10 @@ typedef uint32_t                IPADDR;
   PPA_SESSION *ppa_get_session(PPA_BUF *ppa_buf);
 
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)
 
 /*! \brief   Get the PPA buffer network protocol header.            
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the network header.
    \note Provide anything required to put in remark section.
 */
@@ -324,15 +292,15 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer transport protocol header.            
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the transport protocol header.
    \note Provide anything required to put in remark section.
 */
-//  uint8_t *skb_transport_header(const PPA_BUF *ppa_buf);
+  uint8_t *skb_transport_header(const PPA_BUF *ppa_buf);
 
 
 /*! \brief   Get the PPA buffer MAC header.            
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the MAC header.
    \note Provide anything required to put in remark section.
 */
@@ -340,7 +308,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv6 packet's header.             
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the IPv6 header structure.
    \note Provide anything required to put in remark section.
 */
@@ -348,30 +316,20 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv4 packet's header.             
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return point to the IPv4 header structure.
    \note Provide anything required to put in remark section.
 */
   struct iphdr *ip_hdr(const PPA_BUF *ppa_buf);
 
-/*! \brief   Returns if the IPv4 address is an IPv4 multicast packet.             
-   \param[in]  addr IPv4 address value.
-   \return   This function returns the one of the following values: \n
-                           - IFX_TRUE if the packet is a IPv4 multicast packet. \n
-                           - IFX_FALSE otherwise. \n 
-   \note Provide anything required to put in remark section.
-*/
-  uint32_t ipv4_is_multicast(uint32_t addr);
-
-
-#endif /*LINUX_VERSION_CODE < KERNEL_VERSION(2,6,22)*/
+#endif /*LINUX_VERSION_CODE < KERNEL_VERSION(2,6,28)*/
 
 
 #if defined(CONFIG_IFX_PPA_IPv6_ENABLE) && (defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE))
 
 
 /*! \brief   Get the PPA buffer IPv6 transport protocol.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return transport protocol value.
    \note Provide anything required to put in remark section.
 */
@@ -379,7 +337,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv6 packet's Type of Service value.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return Type of Service value.
    \note Provide anything required to put in remark section.
 */
@@ -387,7 +345,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv6 packet's source IP address.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return source IP address value.
    \note Provide anything required to put in remark section.
 */
@@ -395,7 +353,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv6 packet's destination IP address.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return destination IP address value.
    \note Provide anything required to put in remark section.
 */
@@ -403,7 +361,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is an IPv6 multicast packet.    
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv6 multicast packet. \n
                            - IFX_FALSE otherwise. \n 
@@ -413,7 +371,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is an IPv6 fragment packet.    
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv6 fragment packet. \n
                            - IFX_FALSE otherwise. \n 
@@ -425,7 +383,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   return the judgement of IPv6 packet type check.             
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return   The function returns one of the following. \n
                      - IFX_TRUE, if the packet is an IPv6 packet. \n
                      - IFX_FALSE, if the packet is not an IPv6 packet.
@@ -435,7 +393,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv4 packet's transport protocol value.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return transport protocol value.
    \note Provide anything required to put in remark section.
 */
@@ -443,7 +401,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv4 packet's Type of Service value.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return Type of Service value.
    \note Provide anything required to put in remark section.
 */
@@ -451,7 +409,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv4 packet's source IP address.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return source IP address value.
    \note Provide anything required to put in remark section.
 */
@@ -459,7 +417,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Get the PPA buffer IPv4 packet's destination IP address.              
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return destination IP address value.
    \note Provide anything required to put in remark section.
 */
@@ -467,7 +425,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is an IPv4 multicast packet.    
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv4 multicast packet. \n
                            - IFX_FALSE otherwise. \n 
@@ -477,19 +435,19 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Returns if the packet pointed to by ppa_buf is an IPv4 fragment packet.    
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return   This function returns the one of the following values: \n
                            - IFX_TRUE if the packet is an IPv4 fragment packet. \n
                            - IFX_FALSE otherwise. \n 
    \note Provide anything required to put in remark section.
 */
+
   uint32_t ppa_is_ip_fragment(PPA_BUF *ppa_buf);
 
 
 /*! \brief   Turn the given IP to string and put it to the given buffer.    
-   \param[in]  ppa_ip the source ip address
-   \param[in]  flag the flag of ipv6 or ipv4: 1--ipv6, 0-ipv4
-   \param[out] strbuf contains the string format of IP ( the storage buffer should be allocated before calling the api).
+   \param[in]  IP address, flag indicats whether it's IPv6 address.
+   \param[out] buffer contains the string format of IP.
    \return   return the point to the given buffer.
    \note Provide anything required to put in remark section.
 */
@@ -497,8 +455,8 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   Turn the given MAC address to string and put it to the given buffer.    
-   \param[in]  *mac point to MAC address buffer.
-   \param[out] *strbuf contains the string format of MAC.
+   \param[in]  point to MAC address buffer.
+   \param[out] buffer contains the string format of MAC.
    \return   return the point to the given buffer.
    \note Provide anything required to put in remark section.
 */
@@ -506,7 +464,7 @@ typedef uint32_t                IPADDR;
 
 
 /*! \brief   return the length of IP address.    
-   \param[in]  ppa_buf Pointer to the packet buffer.
+   \param[in]  buf Pointer to the packet buffer.
    \return   return the number of bytes of the length of IP address.
    \note Provide anything required to put in remark section.
 */
@@ -618,14 +576,6 @@ typedef uint32_t                IPADDR;
                      - Pointer to Rx interface of the packet
 */
 uint32_t ppa_get_pkt_priority(PPA_BUF *ppa_buf);
-
-/*! \brief   set new skb priority of the packet: for test purpose only
-   \param[in]  ppa_buf Pointer to the PPA packet buffer.
-    \param[in]  new_pri new skb priority value
-   \return new priority if sucessful. otherwise return -1;
-*/
-uint32_t ppa_set_pkt_priority(PPA_BUF *ppa_buf, uint32_t new_pri);
-
 
 /*! 
    \brief   get ppoe  mac address and session id
@@ -1550,7 +1500,6 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
     \note
 */
   uint16_t ppa_vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *buf);
-
 #endif  //  __KERNEL__
 /* @} */
 

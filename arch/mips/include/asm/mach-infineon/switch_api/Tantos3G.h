@@ -5864,6 +5864,9 @@ table' */
 #define TANTOS_3G_MIIAC_REGAD_OFFSET                      0x120
 #define TANTOS_3G_MIIAC_REGAD_SHIFT                       0
 #define TANTOS_3G_MIIAC_REGAD_SIZE                        5
+#define TANTOS_3G_MIIAC_ALL_OFFSET                      0x120
+#define TANTOS_3G_MIIAC_ALL_SHIFT                       0
+#define TANTOS_3G_MIIAC_ALL_SIZE                        16 
 /* -------------------------------------------------------------------------- */
 /* Register: 'MII Indirect Write Data' */
 /* Bit: 'WD' */

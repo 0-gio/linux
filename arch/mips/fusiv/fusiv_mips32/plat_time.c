@@ -23,6 +23,8 @@
 #include <exports.h>
 #include <linux/clockchips.h>
 
+extern int cpu_wait_end(void);
+
 void fusiv_timer_interrupt(struct pt_regs *regs);
 irqreturn_t pit_irq_handler(int irq, void *regs);
 
@@ -62,6 +64,8 @@ static void fusiv_set_mode(enum clock_event_mode mode,
 void fusiv_timer_interrupt(struct pt_regs *regs)
 {
 	u16 temp;
+
+    cpu_wait_end();
 
 	/* find out who has interrupted us */
 	temp = tregs->status & 0x1;

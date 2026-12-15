@@ -1,5 +1,5 @@
 /*------------------------------------------------------------------------------------------*\
- *   Copyright (C) 2008,2009,...,2012 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2008,2009,...,2011 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -51,23 +51,7 @@
 #define AR8216_GLOBAL_INTERRUPTMASK     0x14
 #define AR8216_GLOBAL_MAC_ADDRESS_HIGH  0x20
 #define AR8216_GLOBAL_MAC_ADDRESS_LOW   0x24
-#define AR8316_FLOOD_MASK               0x2c
-#  define AR8316_FLOOD_MASK_UNI_FLOOD_SHIFT              0
-#  define AR8316_FLOOD_MASK_UNI_FLOOD_MASK               (((1 << 6)-1)<< AR8316_FLOOD_MASK_UNI_FLOOD_SHIFT)               
-#  define AR8316_FLOOD_MASK_UNI_FLOOD_VALUE(value)       (((value)<< AR8316_FLOOD_MASK_UNI_FLOOD_SHIFT) & AR8316_FLOOD_MASK_UNI_FLOOD_MASK)           
-#  define AR8316_FLOOD_MASK_IGMP_JOIN_LEAVE_SHIFT        8
-#  define AR8316_FLOOD_MASK_IGMP_JOIN_LEAVE_MASK         (((1 << 6)-1)<< AR8316_FLOOD_MASK_IGMP_JOIN_LEAVE_SHIFT)               
-#  define AR8316_FLOOD_MASK_IGMP_JOIN_LEAVE_VALUE(value) (((value)<< AR8316_FLOOD_MASK_IGMP_JOIN_LEAVE_SHIFT) & AR8316_FLOOD_MASK_IGMP_JOIN_LEAVE_MASK)           
-#  define AR8316_FLOOD_MASK_MULTI_FLOOD_SHIFT            16
-#  define AR8316_FLOOD_MASK_MULTI_FLOOD_MASK             (((1 << 6)-1)<< AR8316_FLOOD_MASK_MULTI_FLOOD_SHIFT)               
-#  define AR8316_FLOOD_MASK_MULTI_FLOOD_VALUE(value)     (((value)<< AR8316_FLOOD_MASK_MULTI_FLOOD_SHIFT) & AR8316_FLOOD_MASK_MULTI_FLOOD_MASK)           
-#  define AR8316_FLOOD_MASK_ARL_UNI_LEAKY_EN             (1u << 24)
-#  define AR8316_FLOOD_MASK_ARL_MULTI_LEAKY_EN           (1u << 25)
-#  define AR8316_FLOOD_MASK_BROAD_TO_CPU_EN              (1u << 26)
 #define AR8216_GLOBAL_CONTROL           0x30
-
-#define AR8316_QM_CONTROL               0x3C
-#  define AR8316_QM_CONTROL_IGMP_COPY_EN                  (1u << 11)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -125,13 +109,6 @@
 #define AR_1_AT_FUNC_SHIFT                0
 #define AR_1_AT_FUNC_MASK                 (((1<<3)-1)<< AR_1_AT_FUNC_SHIFT)               
 #define AR_1_AT_FUNC_VALUE(value)         (((value)<< AR_1_AT_FUNC_SHIFT) & AR_1_AT_FUNC_MASK)           
-#  define AR_1_AT_FUNC_VALUE_NOP            0
-#  define AR_1_AT_FUNC_VALUE_FLUSH_ALL      1
-#  define AR_1_AT_FUNC_VALUE_LOAD           2
-#  define AR_1_AT_FUNC_VALUE_PURGE          3
-#  define AR_1_AT_FUNC_VALUE_FLUSH_UNLOCKED 4
-#  define AR_1_AT_FUNC_VALUE_FLUSH_PORT     5
-#  define AR_1_AT_FUNC_VALUE_NEXT           6
 
 /*--- #define _SHIFT          0 ---*/
 /*--- #define _MASK           (((1<<10)-1)<< _SHIFT) ---*/               
@@ -265,12 +242,10 @@
 #  define ATH_PORT_VLAN_VID_SHIFT             0
 #  define ATH_PORT_VLAN_VID_MASK              (((1<<12)-1)<<ATH_PORT_VLAN_VID_SHIFT)               
 #  define ATH_PORT_VLAN_VID_VALUE(value)      (((value)<<ATH_PORT_VLAN_VID_SHIFT)&ATH_PORT_VLAN_VID_MASK)           
-#  define ATH_PORT_VLAN_FORCE_DEFAULT_VID_EN  (1 << 12)
 #  define ATH_PORT_VLAN_VID_MEM_SHIFT         16
 #  define ATH_PORT_VLAN_VID_MEM_MASK          (((1<<7)-1)<<ATH_PORT_VLAN_VID_MEM_SHIFT)               
 #  define ATH_PORT_VLAN_VID_MEM_VALUE(value)  (((value)<<ATH_PORT_VLAN_VID_MEM_SHIFT)&ATH_PORT_VLAN_VID_MEM_MASK)           
 #  define ATH_PORT_VLAN_EG_PRIO_0             (1<<27)
-#  define ATH_PORT_VLAN_FORCE_PORT_VLAN_EN    (1 << 26)
 #  define ATH_PORT_VLAN_ING_PRI_SHIFT         28
 #  define ATH_PORT_VLAN_ING_PRI_MASK          (((1<<2)-1)<<ATH_PORT_VLAN_ING_PRI_SHIFT)               
 #  define ATH_PORT_VLAN_ING_PRI_VALUE(value)  (((value)<<ATH_PORT_VLAN_ING_PRI_SHIFT)&ATH_PORT_VLAN_ING_PRI_MASK)           
@@ -529,20 +504,6 @@ struct ar_struct {
 
 #define AR8216_MII_INT_ENABLE           0x12
 #define AR8216_MII_INT_STATUS           0x13
-#  define AR8216_MII_INT_STATUS_JABBER           (1 <<  0)
-#  define AR8216_MII_INT_STATUS_POLARITY         (1 <<  1)
-#  define AR8216_MII_INT_STATUS_ENERGY_DETECT    (1 <<  4)
-#  define AR8216_MII_INT_STATUS_SMARTSPEED       (1 <<  5)
-#  define AR8216_MII_INT_STATUS_MDI_CROSSOVER    (1 <<  6)
-#  define AR8216_MII_INT_STATUS_FIFO_ERROR       (1 <<  7)
-#  define AR8216_MII_INT_STATUS_FALSE_CARRIER    (1 <<  8)
-#  define AR8216_MII_INT_STATUS_SYMBOL_ERROR     (1 <<  9)
-#  define AR8216_MII_INT_STATUS_LINK_CHANGE      (1 << 10)
-#  define AR8216_MII_INT_STATUS_AUTONEG_COMPLETE (1 << 11)
-#  define AR8216_MII_INT_STATUS_PAGE_RECEIVED    (1 << 12)
-#  define AR8216_MII_INT_STATUS_DUPLEX_CHANGED   (1 << 13)
-#  define AR8216_MII_INT_STATUS_SPEED_CHANGED    (1 << 14)
-#  define AR8216_MII_INT_STATUS_AUTONEG_ERROR    (1 << 15)
 #define AR8216_MII_EXT_PHY_CTRL         0x14
 #define AR8216_MII_RX_ERROR_CNT         0x15
 #define AR8216_MII_VIRT_CABLE_TST       0x16

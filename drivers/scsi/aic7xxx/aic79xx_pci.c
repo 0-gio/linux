@@ -51,7 +51,7 @@
 
 #include "aic79xx_pci.h"
 
-static inline uint64_t
+static __inline uint64_t
 ahd_compose_id(u_int device, u_int vendor, u_int subdevice, u_int subvendor)
 {
 	uint64_t id;
@@ -377,12 +377,14 @@ ahd_pci_config(struct ahd_softc *ahd, const struct ahd_pci_identity *entry)
 	error = ahd_init(ahd);
 	if (error != 0)
 		return (error);
-	ahd->init_level++;
 
 	/*
 	 * Allow interrupts now that we are completely setup.
 	 */
-	return ahd_pci_map_int(ahd);
+	error = ahd_pci_map_int(ahd);
+	if (!error)
+		ahd->init_level++;
+	return error;
 }
 
 #ifdef CONFIG_PM

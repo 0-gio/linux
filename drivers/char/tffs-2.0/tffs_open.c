@@ -17,6 +17,7 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 #include <linux/module.h>
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
@@ -26,8 +27,8 @@
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
 /*--- #include <linux/devfs_fs_kernel.h> ---*/
-#include <linux/semaphore.h>
 #include <asm/errno.h>
+#include <linux/semaphore.h>
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
@@ -54,6 +55,9 @@ void aes_encrypt(struct crypto_tfm *tfm, void *out, const void *in);
 
 unsigned int tffs_panic_mode = 0;
 
+#ifdef DIRECT_NOR_PANIC_LOG
+unsigned int tffs_direct_nor_init(void);
+#endif 
 #ifdef SPI_PANIC_LOG
 unsigned int tffs_spi_init(void);
 #endif
@@ -146,10 +150,20 @@ int tffs_open(struct inode *inode, struct file *filp) {
         open_data->panic_mode = major == 0 ? 1 : 0;
         if(open_data->panic_mode) {
             printk("WARNING: use tffs in panic mode (minor %d)\n", minor);
+#if defined(SPI_PANIC_LOG) && defined(CONFIG_ARCH_PUMA5)
+            if(tffs_spi_init() < 0)
+                printk(KERN_ERR "[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+#endif
 #if defined(SPI_PANIC_LOG) && defined(CONFIG_VR9)
             if(tffs_spi_mode) {
                 if(tffs_spi_init() < 0)
-                    printk("[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+                    printk(KERN_ERR "[%s] ERROR: reinit of SPI Flash failed\n", __FUNCTION__);
+            }
+#endif
+#if defined(DIRECT_NOR_PANIC_LOG) && defined(CONFIG_FUSIV_VX180)
+            if(tffs_direct_nor_mode) {
+                if(tffs_direct_nor_init() < 0)
+                    printk(KERN_ERR "[%s] ERROR: reinit of NOR Flash failed\n", __FUNCTION__);
             }
 #endif
         }
@@ -335,7 +349,11 @@ int tffs_open(struct inode *inode, struct file *filp) {
             open_data->stream.avail_out = 0;
             open_data->stream.total_out = 0;
 
-            open_data->stream.workspace = vmalloc(workspacesize);
+            if(!tffs_panic_mode)
+                open_data->stream.workspace = vmalloc(workspacesize);
+            else
+                open_data->stream.workspace = NULL;
+
             if(open_data->stream.workspace == NULL) {
                 DBG((KERN_ERR "%s: tffs_open: no memory for (read) workspace\n", MODULE_NAME));
                 if(open_data->panic_mode == 0) {
