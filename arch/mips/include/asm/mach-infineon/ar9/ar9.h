@@ -50,7 +50,12 @@
    the program to operate with any other programs), even if such holder or
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
-#define MACH_GROUP_IFX MACH_GROUP_AR9 
+#define MACH_GROUP_IFX MACH_GROUP_AR9
+#define MACH_TYPE_IFX  MACH_AR9
+
+#if !defined(CONFIG_AR9)
+#error: obscure platform
+#endif/*--- #if defined(CONFIG_AR9) ---*/
 
 /***********************************************************************/
 /*  Module      :  WDT register address and bits                       */
@@ -1045,6 +1050,10 @@ enum {
 #define IFX_MPS_GIRR                            ((volatile u32*)(IFX_MPS + 0x0078))
 #define IFX_MPS_GIER                            ((volatile u32*)(IFX_MPS + 0x007C))
 
+#define IFX_MPS_CPU_BINSEM(cpu,semnr)           ((volatile u32*)(IFX_MPS + (0x00100 * (cpu+1)) + (4 * semnr)))
+#define IFX_MPS_CPU_BINSEM0                     0
+#define IFX_MPS_CPU_BINSEM1                     1
+
 #define IFX_MPS_SRAM                            ((volatile u32*)(KSEG1 | 0x1F200000))
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))
@@ -1318,7 +1327,7 @@ enum {
 /*
  *  Routine for Voice
  */
-//extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
 
 
 #endif /* AR9_H */

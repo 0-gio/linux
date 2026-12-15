@@ -18,6 +18,7 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/rtnetlink.h>
+#include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/seq_file.h>
 
@@ -422,6 +423,22 @@ static struct crypto_alg *crypto_lookup_aead(const char *name, u32 type,
 	if (!alg->cra_aead.ivsize)
 		return alg;
 
+	crypto_mod_put(alg);
+	alg = crypto_alg_mod_lookup(name, type | CRYPTO_ALG_TESTED,
+				    mask & ~CRYPTO_ALG_TESTED);
+	if (IS_ERR(alg))
+		return alg;
+
+	if (alg->cra_type == &crypto_aead_type) {
+		if ((alg->cra_flags ^ type ^ ~mask) & CRYPTO_ALG_TESTED) {
+			crypto_mod_put(alg);
+			alg = ERR_PTR(-ENOENT);
+		}
+		return alg;
+	}
+
+	BUG_ON(!alg->cra_aead.ivsize);
+
 	return ERR_PTR(crypto_nivaead_default(alg, type, mask));
 }
 
@@ -461,22 +478,29 @@ struct crypto_aead *crypto_alloc_aead(const char *alg_name, u32 type, u32 mask)
 
 		alg = crypto_lookup_aead(alg_name, type, mask);
 		if (IS_ERR(alg)) {
+		    printk("[%s]%d\n", __func__, __LINE__);
 			err = PTR_ERR(alg);
 			goto err;
 		}
 
 		tfm = __crypto_alloc_tfm(alg, type, mask);
-		if (!IS_ERR(tfm))
+		if (!IS_ERR(tfm)){
+    	    printk("[%s]%d\n", __func__, __LINE__);
 			return __crypto_aead_cast(tfm);
+		}
+	    printk("[%s]%d\n", __func__, __LINE__);
 
 		crypto_mod_put(alg);
 		err = PTR_ERR(tfm);
 
 err:
-		if (err != -EAGAIN)
+		if (err != -EAGAIN){
+    	    printk("[%s]%d\n", __func__, __LINE__);
 			break;
+		}
 		if (signal_pending(current)) {
 			err = -EINTR;
+    	    printk("[%s]%d\n", __func__, __LINE__);
 			break;
 		}
 	}

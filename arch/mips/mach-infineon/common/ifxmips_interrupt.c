@@ -23,6 +23,7 @@
 
 
 
+#include <linux/version.h>
 #include <linux/init.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
@@ -34,19 +35,20 @@
 #include <asm/irq.h>
 #include <asm/irq_cpu.h>
 #include <asm/traps.h>
-#ifdef CONFIG_KGDB
-#  include <asm/gdb-stub.h>
-#endif
+#include <asm/mipsregs.h>
 
 #include <ifx_types.h>
 #include <ifx_regs.h>
 #include <common_routines.h>
 #include <ifx_gpio.h>
+#include <ifx_si.h>
 #include "ifxmips_interrupt.h"
 #if defined(CONFIG_AR9)
     #include "../ar9/ar9_interrupt_table.h"
 #elif defined(CONFIG_VR9) /*--- #if defined(CONFIG_AR9) ---*/
     #include "../vr9/vr9_interrupt_table.h"
+#elif defined(CONFIG_AR10) /*--- #if defined(CONFIG_AR9) ---*/
+    #include "../ar10/ar10_interrupt_table.h"
 #endif /*--- #elif defined(CONFIG_VR9) ---*/ /*--- #if defined(CONFIG_AR9) ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
@@ -74,13 +76,53 @@ unsigned int irq_hwmask[NR_IRQS];
 #endif
 
 extern int cpu_wait_end(void);
+/*--------------------------------------------------------------------------------*\
+ *
+ * Folgende Logik NIE verwenden:
+ * 1.) dvpe() mit nachfolgenden spin_lock(_irqsave) -> wenn, andere CPU aktuell 
+ *     in diesem spin_lock(_irqsave) ->DEADLOCK
+ * 2.) dvpe() ohne vorheriges local_irq_save() -> interrupted durch IRQ mit Gefahr von (1) ...
+ *
+ * Anforderung: zusaetzlich irq-Funktionalitaet (bsp_retrigger_irq_on) aus yield-threads verwenden:
+ *
+ * 3.) Niemals local_irq_save()/spin_lock_irqsave() aus nonlinux-yield-thread -> wenn hier von Hardware ein
+ *     Wechsel auf (den anderen Linux-)TC erfolgt, so sind die Interrupts fuer diese VPE weiterhin abgeschaltet, 
+ *     so dass diverse BUG_ON(!irqs_disabled()) auftreten koennen
+ *     (aktuell wird bsp_retrigger_irq_on aus yield-thread benoetigt um Irq zu triggern)
+ *
+ *     Daraus kristallisiert sich folgender Schutzmechnismus heraus:
+ *     dmt() -> (verhindere (3) - anschliessend spin_lock_irqsave())
+ *
+\*--------------------------------------------------------------------------------*/
+#if defined(CONFIG_SMP)/*--- #if defined(CONFIG_MIPS_MT_SMTC) ---*/
+static DEFINE_SPINLOCK(irq_lock);
+#define BEGIN_MT_PROT() do {        \
+	unsigned long mtflags, flags;			\
+	mtflags = dmt();                \
+    spin_lock_irqsave(&irq_lock, flags); \
+
+#define END_MT_PROT() \
+    spin_unlock_irqrestore(&irq_lock, flags); \
+	emt(mtflags);			   	   \
+    } while(0)
+#else /*--- #if defined(CONFIG_SMP) ---*/
+#define BEGIN_MT_PROT() do {       \
+	unsigned long flags;		   \
+    local_irq_save(flags);		   \
+
+#define END_MT_PROT()              \
+	local_irq_restore(flags);	   \
+    } while(0)
+#endif/*--- #else  ---*//*--- #if defined(CONFIG_SMP) ---*/
+
 extern void prom_printf(const char * fmt, ...);
 
 extern struct ifx_si_eiu_config g_si_eiu_config;
 
+/*--- static void print_ifx_interrupt_register(char *prefix, unsigned int cpu); ---*/
+
 ifx_low_level_interrupt_t ifx_low_level_interrupt[NR_IRQS];
 EXPORT_SYMBOL(ifx_low_level_interrupt);
-static u32 hardware_irq_count[NR_CPUS][6] = {{0}};
 
 static volatile ifx_icu_t ifx_icu_p[] = {
     (volatile ifx_icu_t)IFX_ICU,
@@ -93,7 +135,6 @@ static volatile ifx_eiu_icu_t bsp_eiu_icu_p = (volatile ifx_eiu_icu_t)IFX_ICU_EI
 static inline void IFX_HW_IRQDISPATCH(int im) __attribute__((always_inline));
 static inline void si_eiu_irqdispatch(u32 irq) __attribute__((always_inline));
 
-static DEFINE_SPINLOCK(g_icu_lock);
 
 
 //  to make sure this function is really "inline"ed
@@ -140,6 +181,7 @@ int real_IFX_GET_CPU_ID(u32 irq) {
 #endif /*--- #else ---*/ /*--- #ifdef CONFIG_SMP ---*/
 }
 
+#if 0
 int bsp_get_irq_isr(u32 irq)
 {
     int cpu = real_IFX_GET_CPU_ID(irq);
@@ -157,84 +199,99 @@ int bsp_get_irq_ier(u32 irq)
     return ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier & (1 << IRQ2IMIRQ(irq));
 }
 EXPORT_SYMBOL_GPL(bsp_get_irq_ier);
+#endif
 
 /*--------------------------------------------------------------------------------*\
- * mask depend on cpu
+ * unprotected
 \*--------------------------------------------------------------------------------*/
-void __bsp_mask_irq(u32 cpu, u32 irq)
-{
-    unsigned long sys_flags;
-
-    BUG_ON(irq > INT_NUM_IM4_IRL31);
-    if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
+static void __bsp_mask_irq(u32 cpu, u32 irq) {
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier &= ~(1 << IRQ2IMIRQ(irq));
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
+    ehb();
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
+    ehb();
 }
-
+#if 0
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int bsp_irq_enabled(u32 cpu, u32 irq) {
-    BUG_ON(irq > INT_NUM_IM4_IRL31);
+static int __bsp_irq_enabled(u32 cpu, u32 irq) {
     return ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier & (1 << IRQ2IMIRQ(irq)) ? 1 : 0;
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void bsp_irq_set(u32 cpu, u32 irq) {
-    BUG_ON(irq > INT_NUM_IM4_IRL31);
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr |= (1 << IRQ2IMIRQ(irq));
-}
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-int bsp_irq_is_set(u32 cpu, u32 irq) {
+static int bsp_irq_is_set(u32 cpu, u32 irq) {
     BUG_ON(irq > INT_NUM_IM4_IRL31);
     return ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_iosr & (1 << IRQ2IMIRQ(irq)) ? 1 : 0;
 }
 
-
-void bsp_mask_irq(u32 irq)
-{
-    int cpu = real_IFX_GET_CPU_ID(irq);
-
-    __bsp_mask_irq(cpu, irq);
+#endif
+/*------------------------------------------------------------------------------------------*\
+ * unprotected
+\*------------------------------------------------------------------------------------------*/
+static void __bsp_irq_set(u32 cpu, u32 irq) {
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr |= (1 << IRQ2IMIRQ(irq));
+    ehb();
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr;
+    ehb();
 }
-EXPORT_SYMBOL_GPL(bsp_mask_irq);
-
-void bsp_ack_irq(u32 irq)
-{
-    //  clearing IM_ISR is done in unmask (enable) irq as well as this function
-    //  double clear of IM_ISR before IRQ unmasked does no harm
-    //  for direct interrupt
-    //  acknowledge to peripheral is done while IM_IOSR turning into 1
-    //  it means before MIPS handle interrupt, acknowledge is done
-    //  for indirect interrupt
-    //  acknowledge is done by IRQ handle routine
-    //  clear of IM_ISR is done just before leaving interrupt service routine
-
-    unsigned long sys_flags;
+/*------------------------------------------------------------------------------------------*\
+ * unprotected
+\*------------------------------------------------------------------------------------------*/
+static void __bsp_irq_clr(u32 cpu, u32 irq) {
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr &= ~(1 << IRQ2IMIRQ(irq));
+    ehb();      
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr;
+    ehb();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void bsp_mask_irq(u32 irq) {
+    int cpu = real_IFX_GET_CPU_ID(irq);
+    BEGIN_MT_PROT();
+    __bsp_mask_irq(cpu, irq);
+    END_MT_PROT();
+}
+/*--------------------------------------------------------------------------------*\
+ * unprotected
+\*--------------------------------------------------------------------------------*/
+static void __bsp_ack_irq(u32 cpu, u32 irq) {
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
+    ehb();
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr;
+    ehb();
+}
+/*--------------------------------------------------------------------------------*\
+    clearing IM_ISR is done in unmask (enable) irq as well as this function
+    double clear of IM_ISR before IRQ unmasked does no harm
+    for direct interrupt
+    acknowledge to peripheral is done while IM_IOSR turning into 1
+    it means before MIPS handle interrupt, acknowledge is done
+    for indirect interrupt
+    acknowledge is done by IRQ handle routine
+    clear of IM_ISR is done just before leaving interrupt service routine
+\*--------------------------------------------------------------------------------*/
+static void bsp_ack_irq(u32 irq) {
     int cpu = real_IFX_GET_CPU_ID(irq);
 
     BUG_ON(irq > INT_NUM_IM4_IRL31);
     if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-}
-EXPORT_SYMBOL_GPL(bsp_ack_irq);
 
-/* irq_hwmask is used by the following irq on IFX platforms:
+    BEGIN_MT_PROT();
+    __bsp_ack_irq(cpu, irq);
+    END_MT_PROT();
+}
+/*--------------------------------------------------------------------------------*\
+ * irq_hwmask is used by the following irq on IFX platforms:
  * 0x8000 : MIPS_CPU_TIMER_IRQ
  * 0x4000 : MIPS_CPU_CPUCTR_IRQ
  * 0x0200 : MIPS_CPU_IPI_IRQ (smtc.c)
  * 0x0100 : MIPS_CPU_RTLX_IRQ (rtlx.c)
- */
-void bsp_mask_and_ack_irq(u32 irq)
-{
-#ifdef CONFIG_MIPS_MT
-    unsigned int vpflags = dvpe();
-#endif
-    bsp_mask_irq(irq);
+\*--------------------------------------------------------------------------------*/
+void bsp_mask_and_ack_irq(u32 irq) {
+    int cpu = real_IFX_GET_CPU_ID(irq);
+
+    BUG_ON(irq > INT_NUM_IM4_IRL31);
+    BEGIN_MT_PROT();
+    __bsp_mask_irq(cpu, irq);
     //  for both indirect & direct interrupt
     //  clear of IM_ISR is done in both ack and unmask (enable) irq
     //  double clear of IM_ISR before IRQ unmasked does no harm
@@ -244,177 +301,181 @@ void bsp_mask_and_ack_irq(u32 irq)
     //  for indirect interrupt
     //  acknowledge is done by IRQ handle routine
     //  clear of IM_ISR is done just before leaving interrupt service routine
-    bsp_ack_irq(irq);
+    __bsp_ack_irq(cpu, irq);
+    END_MT_PROT();
     if ( (irq_hwmask[irq] & ST0_IM) ) {
         set_c0_status(irq_hwmask[irq] & ST0_IM);
         irq_enable_hazard();
     }
-#ifdef CONFIG_MIPS_MT
-    evpe(vpflags);
-#endif /*--- #ifdef CONFIG_MIPS_MT ---*/
 }
-EXPORT_SYMBOL_GPL(bsp_mask_and_ack_irq);
-
+/*--------------------------------------------------------------------------------*\
+ * unprotected
+\*--------------------------------------------------------------------------------*/
+static void __bsp_enable_irq(u32 cpu, u32 irq) {
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier |= (1 << IRQ2IMIRQ(irq));
+    ehb();
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
+    ehb();
+}
+/*--------------------------------------------------------------------------------*\
+ * unprotected: Enable Irq depend on cpu
+\*--------------------------------------------------------------------------------*/
+static void __bsp_enable_irq_on(u32 cpu, u32 irq) {
+    irq_desc[irq].status &= ~(IRQ_DISABLED | IRQ_MASKED);
+    __bsp_enable_irq(cpu, irq);
+}
 /*--------------------------------------------------------------------------------*\
  * Enable Irq depend on cpu
 \*--------------------------------------------------------------------------------*/
-void bsp_enable_irq_on(u32 cpu, u32 irq)
-{
-    unsigned long sys_flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-
+void bsp_enable_irq_on(u32 cpu, u32 irq) {
     BUG_ON(irq > INT_NUM_IM4_IRL31);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
-    irq_desc[irq].status &= ~IRQ_DISABLED;
-    irq_desc[irq].status &= ~IRQ_MASKED;
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier |= (1 << IRQ2IMIRQ(irq));
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+    BUG_ON(cpu > NR_CPUS);
 
+    BEGIN_MT_PROT();
+    __bsp_enable_irq_on(cpu, irq);
+    END_MT_PROT();
 }
-
-void bsp_enable_irq(u32 irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void bsp_enable_irq(u32 irq) {
     int cpu = real_IFX_GET_CPU_ID(irq);
-
-    bsp_enable_irq_on(cpu, irq);
-}
-EXPORT_SYMBOL(bsp_enable_irq);
-
-void bsp_disable_irq_on(u32 cpu, u32 irq)
-{
     BUG_ON(irq > INT_NUM_IM4_IRL31);
 
+    BEGIN_MT_PROT();
+    __bsp_enable_irq_on(cpu, irq);
+    END_MT_PROT();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void __bsp_disable_irq_on(u32 cpu, u32 irq) {
     if ( !(irq_desc[irq].status & IRQ_DISABLED) ) {
-        __bsp_mask_irq(cpu, irq);
         irq_desc[irq].status |= IRQ_DISABLED;
+        __bsp_mask_irq(cpu, irq);
     }
 }
-
-void bsp_disable_irq(u32 irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void bsp_disable_irq_on(u32 cpu, u32 irq) {
     BUG_ON(irq > INT_NUM_IM4_IRL31);
+    BUG_ON(cpu > NR_CPUS);
 
-    if ( !(irq_desc[irq].status & IRQ_DISABLED) ) {
-        bsp_mask_irq(irq);
-    }
+    BEGIN_MT_PROT();
+    __bsp_disable_irq_on(cpu, irq);
+    END_MT_PROT();
 }
-EXPORT_SYMBOL(bsp_disable_irq);
-
-void bsp_unmask_irq(u32 irq)
-{
-    unsigned long sys_flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void bsp_disable_irq(u32 irq) {
     int cpu = real_IFX_GET_CPU_ID(irq);
-
     BUG_ON(irq > INT_NUM_IM4_IRL31);
-    if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr = 1 << IRQ2IMIRQ(irq);   //  clear IM status
+
+    BEGIN_MT_PROT();
+    __bsp_disable_irq_on(cpu, irq);
+    END_MT_PROT();
+}
+/*--------------------------------------------------------------------------------*\
+ * unprotected
+\*--------------------------------------------------------------------------------*/
+static void __bsp_unmask_irq(u32 cpu, u32 irq) {
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr  = 1 << IRQ2IMIRQ(irq);   //  clear IM status
     ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier |= 1 << IRQ2IMIRQ(irq);
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+    ehb();
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_isr;
+    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_ier;
+    ehb();
 }
-EXPORT_SYMBOL_GPL(bsp_unmask_irq);
-
-void bsp_end_irq(u32 irq)
-{
-    BUG_ON(irq > INT_NUM_IM4_IRL31);
-    if ( !(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS)) )
-        bsp_unmask_irq(irq);
-}
-
-int bsp_retrigger_irq(u32 irq)
-{
-    unsigned long sys_flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void bsp_unmask_irq(u32 irq) {
     int cpu = real_IFX_GET_CPU_ID(irq);
-
     BUG_ON(irq > INT_NUM_IM4_IRL31);
-    if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr |= 1 << IRQ2IMIRQ(irq);
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+
+    /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
+    BEGIN_MT_PROT();
+    __bsp_unmask_irq(cpu, irq);
+    END_MT_PROT();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void bsp_end_irq(u32 irq) {
+    int cpu = real_IFX_GET_CPU_ID(irq);
+    BUG_ON(irq > INT_NUM_IM4_IRL31);
+    BEGIN_MT_PROT();
+    if ( !(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS)) ) {
+        __bsp_unmask_irq(cpu, irq);
+    }
+    END_MT_PROT();
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+int bsp_retrigger_irq_on(u32 cpu, u32 irq) {
+    BUG_ON(cpu > NR_CPUS);
+    BUG_ON(irq > INT_NUM_IM4_IRL31);
+    /*--- if(irq  != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
+    BEGIN_MT_PROT();
+    __bsp_irq_set(cpu, irq);
+    END_MT_PROT();
     return 0;
 }
-
-/* The following two APIs for USIF/SSC to generate fake interrupt
- * It should be protected in the caller's context.
- */
-void ifx_icu_irsr_set(u32 irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static int bsp_retrigger_irq(u32 irq) {
+    int cpu = real_IFX_GET_CPU_ID(irq);
+    bsp_retrigger_irq_on(cpu, irq);
+    return 0;
+}
+/*--------------------------------------------------------------------------------*\
+ * The following two APIs for USIF/SSC to generate fake interrupt
+ * also for yield-context usable
+\*--------------------------------------------------------------------------------*/
+void ifx_icu_irsr_set(u32 irq) {
     bsp_retrigger_irq(irq);
 }
-EXPORT_SYMBOL(ifx_icu_irsr_set);
-
-/*--------------------------------------------------------------------------------*\
- * Fake Irq depend on cpu
-\*--------------------------------------------------------------------------------*/
-int __bsp_retrigger_irq(u32 cpu, u32 irq) {
-    unsigned long sys_flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-
-    BUG_ON(irq > INT_NUM_IM4_IRL31);
-    if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr |= 1 << IRQ2IMIRQ(irq);
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-    return 0;
-}
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 void ifx_icu_irsr_set_on(u32 cpu, u32 irq) {
-    __bsp_retrigger_irq(cpu, irq);
+    BUG_ON(cpu > NR_CPUS);
+    BUG_ON(irq > INT_NUM_IM4_IRL31);
+    bsp_retrigger_irq_on(cpu, irq);
 }
 EXPORT_SYMBOL(ifx_icu_irsr_set_on);
 
-void ifx_icu_irsr_clr(u32 irq)
-{
-    unsigned long sys_flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void ifx_icu_irsr_clr(u32 irq) {
     int cpu = real_IFX_GET_CPU_ID(irq);
-
     BUG_ON(irq > INT_NUM_IM4_IRL31);
-    spin_lock_irqsave(&g_icu_lock, sys_flags);
+
+    BEGIN_MT_PROT();
     //  it seems no effect to write ZERO to IRSR
     //  need double check
-    ifx_icu_p[cpu]->im[IRQ2IM(irq)].im_irsr &= ~(1 << IRQ2IMIRQ(irq));
-    spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+    //
+    __bsp_irq_clr(cpu, irq);
+    END_MT_PROT();
 }
-EXPORT_SYMBOL(ifx_icu_irsr_clr);
+/*--- EXPORT_SYMBOL(ifx_icu_irsr_clr); ---*/
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void ifx_icu_irsr_clr_on(u32 cpu, u32 irq) {
+    BUG_ON(irq > INT_NUM_IM4_IRL31);
+    BUG_ON(cpu > NR_CPUS);
+    BEGIN_MT_PROT();
+    //  it seems no effect to write ZERO to IRSR
+    //  need double check
+    __bsp_irq_clr(cpu, irq);
+    END_MT_PROT();
+}
+EXPORT_SYMBOL(ifx_icu_irsr_clr_on);
 
-/* External Interrupt Controller */
-inline int ifx_irq_to_eiu(u32 irq)
-{
+/*--------------------------------------------------------------------------------*\
+    External Interrupt Controller
+\*--------------------------------------------------------------------------------*/
+inline int ifx_irq_to_eiu(u32 irq) {
     static u32 irq_tbl[] = {
         IFX_EIU_IR0,
         IFX_EIU_IR1,
         IFX_EIU_IR2,
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_LANTIQ)
         IFX_EIU_IR3,
         IFX_EIU_IR4,
         IFX_EIU_IR5,
@@ -429,83 +490,57 @@ inline int ifx_irq_to_eiu(u32 irq)
     /*--- printk("result=%d\n", i); ---*/
     return i;
 }
-
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 static unsigned int bsp_set_irq_hwmask(u32 irq) {
-#ifdef CONFIG_MIPS_MT
-    unsigned int vpflags = dvpe();
-#endif /*--- #ifdef CONFIG_MIPS_MT ---*/
+    /*--- BUG_ON(!irqs_disabled()); ---*/
 	irq_hwmask[irq] = (1 << (IRQ2IM(irq) + 10));
     bsp_enable_irq(irq);
     if ( (irq_hwmask[irq] & ST0_IM) ) {
         set_c0_status(irq_hwmask[irq] & ST0_IM);
         irq_enable_hazard();
     }
-#ifdef CONFIG_MIPS_MT
-    evpe(vpflags);
-#endif /*--- #ifdef CONFIG_MIPS_MT ---*/
     return 0;
 }
-
-inline unsigned int bsp_eiu_startup_irq(u32 irq)
-{
-    unsigned long sys_flags;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+inline unsigned int bsp_eiu_startup_irq(u32 irq) {
+    int cpu = real_IFX_GET_CPU_ID(irq);
     int i;
-
-    /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
     i = ifx_irq_to_eiu(irq);
+    BEGIN_MT_PROT();
+    /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
     if ( i >= 0 ) {
-        spin_lock_irqsave(&g_icu_lock, sys_flags);
+    /*--- if ( bsp_eiu_icu_p->eiu_inen == 0 && (i = ifx_irq_to_eiu(irq)) >= 0 ) { ---*/
         if ( bsp_eiu_icu_p->eiu_inen == 0 ) {
             if ( ifx_gpio_register(IFX_GPIO_MODULE_EXIN) != IFX_SUCCESS )
                 printk(KERN_ERR "[%s %d]: failed in config GPIO pin for external interrupt detection unit\n", __func__, __LINE__);
         }
         bsp_eiu_icu_p->eiu_inen |= 1 << i;
-        spin_unlock_irqrestore(&g_icu_lock, sys_flags);
     }
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-
-#ifdef CONFIG_MIPS_MT
-    {
-        unsigned int vpflags = dvpe();
-#endif
-        bsp_enable_irq(irq);
-        irq_hwmask[irq] = (1 << (IRQ2IM(irq) + 10));
-#ifdef CONFIG_MIPS_MT
-        evpe(vpflags);
-    }
-#endif
+    __bsp_enable_irq_on(cpu, irq);
+    irq_hwmask[irq] = (1 << (IRQ2IM(irq) + 10));
+    END_MT_PROT();
     return 0;
 }
-
-inline void bsp_eiu_shutdown_irq(u32 irq)
-{
-    unsigned long sys_flags;
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+inline void bsp_eiu_shutdown_irq(u32 irq) {
+    int cpu = real_IFX_GET_CPU_ID(irq);
     int i;
-#ifdef CONFIG_MIPS_MT_SMTC
-    unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-
-    bsp_disable_irq(irq);
-
-    /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
     i = ifx_irq_to_eiu(irq);
-    if ( i >= 0 ) {
-        spin_lock_irqsave(&g_icu_lock, sys_flags);
-        bsp_eiu_icu_p->eiu_inen &= ~(1 << i);
-        if ( bsp_eiu_icu_p->eiu_inen == 0 )
-            ifx_gpio_deregister(IFX_GPIO_MODULE_EXIN);
-        spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-    }
-#ifdef CONFIG_MIPS_MT_SMTC
-    emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-}
 
+    BEGIN_MT_PROT();
+    __bsp_disable_irq_on(cpu, irq);
+    /*--- if(irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, irq); ---*/
+    if ( i >= 0 ) {
+        bsp_eiu_icu_p->eiu_inen &= ~(1 << i);
+        if ( bsp_eiu_icu_p->eiu_inen == 0 ) {
+            ifx_gpio_deregister(IFX_GPIO_MODULE_EXIN);
+        }
+    }
+    END_MT_PROT();
+}
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int bsp_settype(unsigned int irq, unsigned int flow_type) {
@@ -538,10 +573,118 @@ int bsp_settype(unsigned int irq, unsigned int flow_type) {
     return 0;
 }
 
+/* Serial In Interrupt */
+static inline unsigned int ifx_irq_to_si(u32 irq)
+{
+    return irq - INT_NUM_SI_EIU_IR0;
+}
+
+static inline void bsp_si_mask_irq(u32 irq)
+{
+#ifdef CONFIG_IFX_SI
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    IFX_ICU_PRINT("irq: %d\n", irq);
+    ifx_si_irq_enable(ifx_irq_to_si(irq), 0);
+    if ( ifx_si_irq_ier() == 0 )
+        bsp_mask_irq(IFX_SI_EIU_IR);
+#endif
+}
+
+static inline void bsp_si_ack_irq(u32 irq)
+{
+#ifdef CONFIG_IFX_SI
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    bsp_ack_irq(IFX_SI_EIU_IR);
+#endif
+}
+
+/* irq_hwmask is used by the following irq on IFX platforms:
+ * 0x8000 : MIPS_CPU_TIMER_IRQ
+ * 0x4000 : MIPS_CPU_CPUCTR_IRQ
+ * 0x0200 : MIPS_CPU_IPI_IRQ (smtc.c)
+ * 0x0100 : MIPS_CPU_RTLX_IRQ (rtlx.c)
+ */
+void bsp_si_mask_and_ack_irq(u32 irq)
+{
+    bsp_si_mask_irq(irq);
+    //  for both indirect & direct interrupt
+    //  clear of IM_ISR is done in both ack and unmask (enable) irq
+    //  double clear of IM_ISR before IRQ unmasked does no harm
+    //  for direct interrupt
+    //  acknowledge to peripheral is done while IM_IOSR turning into 1
+    //  it means before MIPS handle interrupt, acknowledge is done
+    //  for indirect interrupt
+    //  acknowledge is done by IRQ handle routine
+    //  clear of IM_ISR is done just before leaving interrupt service routine
+    bsp_si_ack_irq(irq);
+#ifdef CONFIG_MIPS_MT_SMTC
+    if ( (irq_hwmask[irq] & ST0_IM) )
+        set_c0_status(irq_hwmask[irq] & ST0_IM);
+#endif /* CONFIG_MIPS_MT_SMTC */
+}
+
+static inline void bsp_si_unmask_irq(u32 irq)
+{
+#ifdef CONFIG_IFX_SI
+    unsigned int ier;
+
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    IFX_ICU_PRINT("irq: %d\n", irq);
+    ier = ifx_si_irq_ier();
+    ifx_si_irq_enable(ifx_irq_to_si(irq), 1);
+    if ( ier == 0 )
+        bsp_unmask_irq(IFX_SI_EIU_IR);
+#endif
+}
+
+static void bsp_si_end_irq(u32 irq)
+{
+    BUG_ON(irq < INT_NUM_SI_EIU_IR0 || irq > INT_NUM_SI_EIU_IR15);
+    if ( !(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS)) )
+        bsp_si_unmask_irq(irq);
+}
+
+static int bsp_si_settype(unsigned int irq, unsigned int flow_type)
+{
+#ifdef CONFIG_IFX_SI
+    int bit;
+
+    bit = ifx_irq_to_si(irq);
+    if ( bit >= 16 ) {
+        printk(KERN_ERR "[%s %d]: Invalid irq %d\n", __func__, __LINE__, irq);
+        return -EINVAL;
+    }
+
+    switch (flow_type) {
+        case IRQF_TRIGGER_NONE:
+            printk(KERN_ERR "[%s %d]: Assuming IRQ%d level triggered and EIU registers are already configured!\n", __func__, __LINE__, irq);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+        case IRQF_TRIGGER_HIGH:
+            ifx_si_irq_active_high(bit, 1);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+        case IRQF_TRIGGER_LOW:
+            ifx_si_irq_active_high(bit, 0);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+        default:
+            printk(KERN_ERR "[%s %d]: Invalid irq %d trigger type %d\n", __func__, __LINE__, irq, flow_type);
+            ifx_si_irq_active_high(bit, 1);
+            set_irq_handler(irq, handle_level_irq);
+            break;
+    }
+
+    return 0;
+#else
+    return -EIO;
+#endif
+}
+/* Serial In Interrupt End */
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int bsp_eiu_settype(unsigned int irq, unsigned int flow_type) {
-    unsigned long sys_flags;
     int shift;
     int value = 0;
     struct irq_desc *desc = &irq_desc[irq];
@@ -597,27 +740,19 @@ int bsp_eiu_settype(unsigned int irq, unsigned int flow_type) {
             break;
     }
     if ( value != 0 ) {
-#ifdef CONFIG_MIPS_MT_SMTC
-        unsigned int tc_flags = dmt();
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
-        spin_lock_irqsave(&g_icu_lock, sys_flags);
+        BEGIN_MT_PROT();
         bsp_eiu_icu_p->eiu_exin_c = (bsp_eiu_icu_p->eiu_exin_c & ~(7 << shift)) | (value << shift);
-        spin_unlock_irqrestore(&g_icu_lock, sys_flags);
-#ifdef CONFIG_MIPS_MT_SMTC
-        emt(tc_flags);
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMTC ---*/
+        END_MT_PROT();
     }
-
     return 0;
 }
-
 /*------------------------------------------------------------------------------------------*\
  * TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER TIMER 
 \*------------------------------------------------------------------------------------------*/
 /* Timer Interrupt Controller */
-void mask_mips_timer_irq(unsigned int irq)
+static void mask_mips_timer_irq(unsigned int irq)
 {
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     unsigned int vpflags = dvpe();
 #endif
     switch(irq) {
@@ -627,22 +762,24 @@ void mask_mips_timer_irq(unsigned int irq)
 #endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
             clear_c0_status(STATUSF_IP7);
             break;
+#ifdef CONFIG_MIPS_MT_SMP
         case MIPS_CPU_IRQ_BASE:
             clear_c0_status(STATUSF_IP0);
             break;
         case MIPS_CPU_IRQ_BASE + 1:
             clear_c0_status(STATUSF_IP1);
             break;
+#endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
     }
     irq_disable_hazard();
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     evpe(vpflags);
 #endif
 }
 
 void unmask_mips_timer_irq(unsigned int irq)
 {
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     unsigned int vpflags = dvpe();
 #endif
     switch(irq) {
@@ -652,29 +789,27 @@ void unmask_mips_timer_irq(unsigned int irq)
 #endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
             set_c0_status(STATUSF_IP7);
             break;
+#ifdef CONFIG_MIPS_MT_SMP
         case MIPS_CPU_IRQ_BASE:
             set_c0_status(STATUSF_IP0);
             break;
         case MIPS_CPU_IRQ_BASE + 1:
             set_c0_status(STATUSF_IP1);
             break;
+#endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
     }
     irq_enable_hazard();
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     evpe(vpflags);
 #endif
 }
 
 inline void ack_mips_timer_irq(unsigned int irq)
 {
-#ifdef CONFIG_MIPS_MT
-    unsigned int vpflags = dvpe();
+#ifdef CONFIG_MIPS_MT_SMP
     switch(irq) {
         case MIPS_CPU_TIMER_IRQ:
-#ifdef CONFIG_MIPS_MT_SMP
         case MIPS_CPU_TIMER_IRQ + 1:
-#endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
-            evpe(vpflags);
             return;
         case MIPS_CPU_IRQ_BASE:
             clear_c0_cause(CAUSEF_IP0);
@@ -688,13 +823,12 @@ inline void ack_mips_timer_irq(unsigned int irq)
         set_c0_status(irq_hwmask[irq] & ST0_IM);
         irq_enable_hazard();
     }
-    evpe(vpflags);
-#endif
+#endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
 }
 
-inline void mask_and_ack_mips_timer_irq(unsigned int irq)
+static void mask_and_ack_mips_timer_irq(unsigned int irq)
 {
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     unsigned int vpflags = dvpe();
 #endif
     switch(irq) {
@@ -704,26 +838,28 @@ inline void mask_and_ack_mips_timer_irq(unsigned int irq)
 #endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
             clear_c0_status(STATUSF_IP7);
             break;
+#ifdef CONFIG_MIPS_MT_SMP
         case MIPS_CPU_IRQ_BASE:
             clear_c0_status(STATUSF_IP0);
             break;
         case MIPS_CPU_IRQ_BASE + 1:
             clear_c0_status(STATUSF_IP1);
             break;
+#endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
     }
     irq_disable_hazard();
     if ( (irq_hwmask[irq] & ST0_IM) ) {
         set_c0_status(irq_hwmask[irq] & ST0_IM);
         irq_enable_hazard();
     }
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     evpe(vpflags);
 #endif
 }
 
-inline int retrigger_mips_timer_irq(u32 irq)
+static int retrigger_mips_timer_irq(u32 irq)
 {
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     unsigned int vpflags = dvpe();
 #endif
     switch(irq) {
@@ -733,22 +869,25 @@ inline int retrigger_mips_timer_irq(u32 irq)
 #endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
             set_c0_cause(CAUSEF_IP7);
             break;
+#ifdef CONFIG_MIPS_MT_SMP
         case MIPS_CPU_IRQ_BASE:
             set_c0_cause(CAUSEF_IP0);
             break;
         case MIPS_CPU_IRQ_BASE + 1:
             set_c0_cause(CAUSEF_IP1);
             break;
+#endif /*--- #ifdef CONFIG_MIPS_MT_SMP ---*/
     }
-#ifdef CONFIG_MIPS_MT
+#ifdef CONFIG_MIPS_MT_SMTC
     evpe(vpflags);
 #endif
     return 0;
 }
 
 /* End of Time Interrupt functions */
-struct irq_chip bsp_timer_irq_type = {
-    .name     = "TIMER",
+
+static struct irq_chip bsp_timer_irq_type = {
+    .name     = "IPI",
     .startup  = NULL,
     .shutdown = NULL,
     .enable   = NULL,
@@ -785,7 +924,7 @@ static struct irq_chip bsp_irq_type = {
 };
 
 static struct irq_chip bsp_eiu_irq_type = {
-    .name       = "EIC",
+    .name       = "IFX_EIC",
     .set_type   = bsp_eiu_settype,
     .startup    = bsp_eiu_startup_irq,
     .shutdown   = bsp_eiu_shutdown_irq,
@@ -803,6 +942,19 @@ static struct irq_chip bsp_eiu_irq_type = {
 #endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
 };
 
+static struct irq_chip bsp_si_irq_type = {
+    .name       = "IFX_SI",
+    .set_type   = bsp_si_settype,
+    .ack        = bsp_si_ack_irq,
+    .mask       = bsp_si_mask_irq,
+    .mask_ack   = bsp_si_mask_and_ack_irq,
+    .unmask     = bsp_si_unmask_irq,
+    .eoi        = bsp_si_unmask_irq,
+    .end        = bsp_si_end_irq,
+#ifdef CONFIG_MIPS_MT_SMTC_IRQAFF
+    .set_affinity   = plat_set_irq_affinity,
+#endif /* CONFIG_MIPS_MT_SMTC_IRQAFF */
+};
 
 static irqreturn_t perf_irq_handle(int irq, void *dev_id);
 static struct irqaction perfirq = {
@@ -815,7 +967,7 @@ extern void enable_perf_counter(void);
 extern void disable_perf_counter(void);
 extern void clear_perf_counter(void);
 
-inline void ifx_enable_perf_counter(void)
+static inline void ifx_enable_perf_counter(void)
 {
 #ifdef CONFIG_PERFORMANCE_COUNTER
     if (!cpu_wait)
@@ -824,16 +976,30 @@ inline void ifx_enable_perf_counter(void)
 }
 
 
+#ifdef CONFIG_IFX_SI
+  #define IFX_DO_IRQ_DISPATCH(__irq)  do                    \
+  {                                                         \
+    if ( __irq == IFX_SI_EIU_IR ) {                         \
+        si_eiu_irqdispatch();                               \
+    } else                                                  \
+        do_IRQ((int)__irq);                                 \
+  } while ( 0 )
+#else
+  #define IFX_DO_IRQ_DISPATCH(__irq)  do                    \
+  {                                                         \
+    do_IRQ((int)__irq);                                     \
+  } while ( 0 )
+#endif
+
 //  to make sure this function is really "inline"ed
 //  I use macro rather than inline function
 inline void IFX_HW_IRQDISPATCH(int im) /* __attribute__((always_inline)) */ {
-    cpu_wait_end();
+    int __cpu = IFX_GET_CPU_ID();        
     do {    
         u32 __irq; 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         struct pt_regs regs;
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-        int __cpu = IFX_GET_CPU_ID();        
 
         ifx_enable_perf_counter();  
           
@@ -847,26 +1013,29 @@ inline void IFX_HW_IRQDISPATCH(int im) /* __attribute__((always_inline)) */ {
 
         __irq += INT_NUM_IRQ0;
 
+        if ( __irq == IFX_EBU_IR ) {
+            /* clear EBU interrupt */ 
+            *IFX_EBU_PCC_ISTAT |= 0x10; 
+        }
+        if(ifx_low_level_interrupt[__irq]) {
+            /*--- Lowlevel-Irqs werden absichtlich mit Simple-Profiler NICHT erfasst! ---*/
+            bsp_mask_irq(__irq);
+            if(ifx_low_level_interrupt[__irq](__irq)){
+                kstat_incr_irqs_this_cpu(__irq, &irq_desc[__irq]);
+                bsp_ack_irq(__irq);
+                bsp_unmask_irq(__irq);
+                goto dispatch_end;
+            }
+        }
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         regs.cp0_epc = read_c0_epc();
         avm_simple_profiling(&regs, __irq);
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + __irq), __irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
                   
-        if ( __irq == IFX_EBU_IR ) { 
-            /* clear EBU interrupt */ 
-            *IFX_EBU_PCC_ISTAT |= 0x10; 
-        } 
-        if(ifx_low_level_interrupt[__irq]) {
-            bsp_mask_irq(__irq);
-            if(ifx_low_level_interrupt[__irq](__irq)){
-                bsp_ack_irq(__irq);
-                bsp_unmask_irq(__irq);
-                goto dispatch_end;
-            }
-        }
+/*--- if(smp_processor_id() == 1)printk("[%d:%s] irq: %d: im=%d val=%d reg=%x\n", smp_processor_id(), __FUNCTION__, __irq, IRQ2IM(__irq), IRQ2IMIRQ(__irq), ifx_icu_p[smp_processor_id()]->im[IRQ2IM(__irq)].im_irsr); ---*/
+
         if(__irq != 1) IFX_ICU_PRINT("[%d:%s] irq: %d\n", smp_processor_id(), __FUNCTION__, __irq);
-        hardware_irq_count[__cpu][im]++; 
         if ( __irq == g_si_eiu_config.irq ) { 
             si_eiu_irqdispatch(__irq); 
         } else 
@@ -876,18 +1045,10 @@ inline void IFX_HW_IRQDISPATCH(int im) /* __attribute__((always_inline)) */ {
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + __irq), __irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 dispatch_end:
-#ifdef CONFIG_MIPS_MT
-        { 
-            unsigned int vpflags = dvpe();
-#endif /*--- #ifdef CONFIG_MIPS_MT ---*/
             if ( (irq_hwmask[__irq] & ST0_IM) ) {
                 set_c0_status(irq_hwmask[__irq] & ST0_IM);
                 irq_enable_hazard();
             }
-#ifdef CONFIG_MIPS_MT
-            evpe(vpflags);
-        }
-#endif /*--- #ifdef CONFIG_MIPS_MT ---*/
     } while ( 0 );
 }
 
@@ -898,31 +1059,31 @@ inline void si_eiu_irqdispatch(u32 irq)
 }
 
 /* Cascaded interrupts from IM0 */
-void hw0_irqdispatch(void)
+static void hw0_irqdispatch(void)
 {
     IFX_HW_IRQDISPATCH(0);
 }
 
 /* Cascaded interrupts from IM1 */
-void hw1_irqdispatch(void)
+static void hw1_irqdispatch(void)
 {
     IFX_HW_IRQDISPATCH(1);
 }
 
 /* Cascaded interrupts from IM2 */
-void hw2_irqdispatch(void)
+static void hw2_irqdispatch(void)
 {
     IFX_HW_IRQDISPATCH(2);
 }
 
 /* Cascaded interrupts from IM3 */
-void hw3_irqdispatch(void)
+static void hw3_irqdispatch(void)
 {
     IFX_HW_IRQDISPATCH(3);
 }
 
 /* Cascaded interrupts from IM4 */
-void hw4_irqdispatch(void)
+static void hw4_irqdispatch(void)
 {
     IFX_HW_IRQDISPATCH(4);
 }
@@ -936,14 +1097,14 @@ extern unsigned long long perf_cpu_utilization, _perf_cpu_utilization;  /* cpu u
 #endif
 
 /* Cascaded interrupts from IM5 */
-void hw5_irqdispatch (void)
+static void hw5_irqdispatch (void)
 {
     int cpu = IFX_GET_CPU_ID();
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     struct pt_regs regs;
     regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-    cpu_wait_end();
+    cpu_wait_end(); /*--- auch wenn es r4k_wait_irqoff gibt: trotzdem aufrufen, um system-load-Ausgabe zu triggern  ---*/ 
 #ifdef CONFIG_PERFORMANCE_COUNTER
     {
         unsigned long c0_count;
@@ -969,7 +1130,6 @@ void hw5_irqdispatch (void)
     avm_simple_profiling(&regs, MIPS_CPU_TIMER_IRQ + cpu);
     avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + MIPS_CPU_TIMER_IRQ + cpu), MIPS_CPU_TIMER_IRQ + cpu);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-    hardware_irq_count[cpu][5]++;
 #if defined(CONFIG_MIPS_MT_SMP) 
     do_IRQ(MIPS_CPU_TIMER_IRQ + cpu);
 #else /*--- #if defined(CONFIG_MIPS_MT) ---*/
@@ -982,9 +1142,10 @@ void hw5_irqdispatch (void)
 
 #ifdef CONFIG_MIPS_MT_SMTC_IRQAFF
 /* IRQ affinity hook */
-void plat_set_irq_affinity(unsigned int irq, cpumask_t affinity)
+extern int plat_set_irq_affinity(unsigned int irq, const struct cpumask *affinity);
+void plat_set_irq_affinity(unsigned int irq, struct cpumask *affinity)
 {
-     cpumask_t tmask = affinity;
+     struct cpumask tmask = *affinity;
      int cpu = 0;
      void smtc_set_irq_affinity(unsigned int irq, cpumask_t aff);
 
@@ -1028,7 +1189,7 @@ void plat_set_irq_affinity(unsigned int irq, cpumask_t affinity)
 
 extern int (*perf_irq)(void);
 
-irqreturn_t perf_irq_handle(int irq, void *dev_id)
+static irqreturn_t perf_irq_handle(int irq, void *dev_id)
 {
     return perf_irq();
 }
@@ -1039,24 +1200,30 @@ extern int pci_bus_error_flag;
 
 int bus_error_handler(struct pt_regs *regs, int is_fixup)
 {
-#ifdef CONFIG_IFX_PCI
-    if ( pci_bus_error_flag ) {
-        return MIPS_BE_DISCARD;
-    }
-#endif
-    printk(KERN_INFO "Bus Error!\n");
+/*--- #ifdef CONFIG_IFX_PCI ---*/
+    /*--- if ( pci_bus_error_flag ) { ---*/
+        /*--- return MIPS_BE_DISCARD; ---*/
+    /*--- } ---*/
+/*--- #endif ---*/
     if (is_fixup) {
+        /*--- printk(KERN_INFO "Fixed Bus Error!\n"); ---*/
         return MIPS_BE_FIXUP;
-    }
-    else {
+    } else {
+#ifdef CONFIG_IFX_PCI
+        printk(KERN_ERR "[%s] addr=0x%pF (MIPS_BE_DISCARD)\n", __FUNCTION__, regs->cp0_epc);
+        printk(KERN_INFO "Ignored Bus Error!\n");
+        return MIPS_BE_DISCARD;
+#else
+        printk(KERN_INFO "Fatal Bus Error!\n");
         return MIPS_BE_FATAL;
+#endif
     }
 }
 
 /*
  *  Version of ffs that only looks at bits 12..15.
  */
-inline unsigned int irq_ffs(unsigned int pending)
+static inline unsigned int irq_ffs(unsigned int pending)
 {
 #if defined(CONFIG_CPU_MIPS32) || defined(CONFIG_CPU_MIPS64)
     return clz(pending) - CAUSEB_IP;
@@ -1119,7 +1286,7 @@ asmlinkage void plat_irq_dispatch(void)
         return;
 
     irq = irq_ffs(pending); /*--- bits von unten ---*/
-    prom_printf("[%s %d]: irq %d mask=0x%x\n", __func__, __LINE__, irq, pending);
+    /*--- prom_printf("[%s %d]: irq %d mask=0x%x\n", __func__, __LINE__, irq, pending); ---*/
  
     switch (irq) {
 #ifdef CONFIG_SMP
@@ -1181,22 +1348,24 @@ static void ipi_call_dispatch(void)
 
 static irqreturn_t ipi_resched_interrupt(int irq, void *dev_id)
 {
+    /* Return from interrupt should be enough to cause scheduler check */
 	return IRQ_HANDLED;
 }
 
 static irqreturn_t ipi_call_interrupt(int irq, void *dev_id)
 {
+    /* Invoke generic function invocation code in smp.c */
 	smp_call_function_interrupt();
 	return IRQ_HANDLED;
 }
 
-static struct irqaction irq_resched = {
+static struct irqaction irq_ipi_resched = {
 	.handler	= ipi_resched_interrupt,
 	.flags		= IRQF_DISABLED|IRQF_PERCPU,
 	.name		= "IPI_resched"
 };
 
-static struct irqaction irq_call = {
+static struct irqaction irq_ipi_call = {
 	.handler	= ipi_call_interrupt,
 	.flags		= IRQF_DISABLED|IRQF_PERCPU,
 	.name		= "IPI_call"
@@ -1222,13 +1391,13 @@ static void setup_mips_mt_smp(void) {
         cpu_ipi_call_irq = MIPS_CPU_IRQ_BASE + MIPS_CPU_IPI_CALL_IRQ;
     /*--- } ---*/
 
-    setup_irq(cpu_ipi_resched_irq, &irq_resched);
-    setup_irq(cpu_ipi_call_irq, &irq_call);
+    setup_irq(cpu_ipi_resched_irq, &irq_ipi_resched);
+    setup_irq(cpu_ipi_call_irq, &irq_ipi_call);
 
     set_irq_handler(cpu_ipi_resched_irq, handle_percpu_irq);
     set_irq_handler(cpu_ipi_call_irq, handle_percpu_irq);
 }
-#endif
+#endif /*--- #if defined(CONFIG_MIPS_MT_SMP) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * Main Platform Interrupt Controller Initialization function
@@ -1243,9 +1412,13 @@ void __init arch_init_irq(void)
     board_be_handler = &bus_error_handler;
 
 #ifdef CONFIG_MIPS_MT
-    /*--- if ( !cpu_has_veic ) { ---*/
-    /*--- mips_cpu_irq_init(); ---*/
-    /*--- } ---*/
+    if ( !cpu_has_veic ) {
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+        mips_cpu_irq_init(MIPSCPU_INT_BASE);
+  #else
+        mips_cpu_irq_init();
+  #endif
+    }
 #endif
 
     /* mask all interrupt sources */
@@ -1303,12 +1476,15 @@ void __init arch_init_irq(void)
         /* External interrupt */
         if ( i == IFX_EIU_IR0 || i == IFX_EIU_IR1 || i == IFX_EIU_IR2 )
             set_irq_chip(i, &bsp_eiu_irq_type);
-#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+#if defined(CONFIG_LANTIQ)
         else if ( i == IFX_EIU_IR3 || i == IFX_EIU_IR4 || i == IFX_EIU_IR5 )
             set_irq_chip(i, &bsp_eiu_irq_type);
 #endif
         else
             set_irq_chip_and_handler(i, &bsp_irq_type, handle_level_irq);
+    }
+    for ( i = INT_NUM_SI_EIU_IR0; i <= INT_NUM_SI_EIU_IR15; i++ ) {
+        set_irq_chip_and_handler(i, &bsp_si_irq_type, handle_level_irq);
     }
     /* This entry is for timer interrupt */
     /* /proc/irq/ needs irq_desc[].handler to create an entry for every interrupt */
@@ -1331,11 +1507,23 @@ void __init arch_init_irq(void)
     write_c0_perfctrl3(read_c0_perfctrl3() & ~CEB_IE);
 #endif
 #ifdef CONFIG_MIPS_MT_SMTC
+
+#if defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT)
+    printk(KERN_INFO "don't register performance counter irq - we use it for AVM yield profiling\n" );
+#else /* defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT) */
     setup_irq_smtc(MIPS_CPU_CPUCTR_IRQ, &perfirq, 0x4000);
-#else
+#endif /* defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT) */
+
+#else /*  CONFIG_MIPS_MT_SMTC */
+
+#if defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT)
+    printk(KERN_INFO "don't register performance counter irq - we use it for AVM yield profiling\n" );
+#else /* defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT) */
     setup_irq(MIPS_CPU_CPUCTR_IRQ, &perfirq);
-#endif
-#if defined(CONFIG_MIPS_MT_SMP) 
+#endif /* defined(CONFIG_AVM_SIMPLE_PROFILING_YIELD_PCNT) */
+#endif /*  CONFIG_MIPS_MT_SMTC */
+
+#if defined(CONFIG_MIPS_MT_SMP)
     setup_mips_mt_smp();
 #endif /*--- #if defined(CONFIG_MIPS_MT_SMP) ---*/ 
 
@@ -1343,11 +1531,6 @@ void __init arch_init_irq(void)
     set_c0_status(IE_IRQ0 | IE_IRQ1 | IE_IRQ2 | IE_IRQ3 | IE_IRQ4 | IE_IRQ5);
 #else
     set_c0_status(IE_SW0 | IE_SW1 | IE_IRQ0 | IE_IRQ1 | IE_IRQ2 | IE_IRQ3 | IE_IRQ4 | IE_IRQ5);
-#endif
-
-#ifdef CONFIG_KGDB
-    set_debug_traps();
-    breakpoint();
 #endif
 
     ifx_drv_ver(ver_str, "ICU", IFX_ICU_VER_MAJOR, IFX_ICU_VER_MID, IFX_ICU_VER_MINOR);
@@ -1376,7 +1559,26 @@ unsigned int get_c0_compare_int(void) {
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_MT_SMP) ---*/
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_MIPS_MT_SMP)
+  int __cpuinitdata gic_present = 0;
+#endif
 
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+#if 0
+static void print_ifx_interrupt_register(char *prefix, unsigned int cpu) {
+    unsigned int i;
+    printk(KERN_ERR"[CPU:%d]%s\n", cpu, prefix ? prefix : "");
+    for(i = 0; i < 5; i++) {
+        printk(KERN_ERR "%p IM%d_ISR  %08x\n", &ifx_icu_p[cpu]->im[i].im_isr,  i, ifx_icu_p[cpu]->im[i].im_isr);
+        printk(KERN_ERR "%p IM%d_IER  %08x\n", &ifx_icu_p[cpu]->im[i].im_ier,  i, ifx_icu_p[cpu]->im[i].im_ier);
+        printk(KERN_ERR "%p IM%d_IOSR %08x\n", &ifx_icu_p[cpu]->im[i].im_iosr, i, ifx_icu_p[cpu]->im[i].im_iosr);
+        printk(KERN_ERR "%p IM%d_IRSR %08x\n", &ifx_icu_p[cpu]->im[i].im_irsr, i, ifx_icu_p[cpu]->im[i].im_irsr);
+        printk(KERN_ERR "%p IM%d_IMR  %08x\n", &ifx_icu_p[cpu]->im[i].im_imr,  i, ifx_icu_p[cpu]->im[i].im_imr);
+    }
+    printk(KERN_ERR "%p ICU_IVEC  %08x\n", &ifx_icu_p[cpu]->ivec, ifx_icu_p[cpu]->ivec);
+}
+#endif
 
 /*------------------------------------------------------------------------------------------*\
  * Kernel-Schnittstelle für das neue LED-Modul

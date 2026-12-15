@@ -10,29 +10,27 @@
 # */
 
 ifndef IMG_NAME
- IMG_NAME = AVM_kernel_2.6.28.10
+ IMG_NAME = Ikanos_kernel_2.6.28.8
 endif
 
 
-MKIMG = mkimage
+MKIMG = $(TOPDIR)/scripts/mkbootimg
 MKIMG_ARCH = mips
 BOOTIMG = kernel.img
 
 KERNEL_IMAGE = $(TOPDIR)/$(KBUILD_IMAGE)
-ifeq (64,$(findstring 64,$(shell getconf LONG_BIT)))
-KERNEL_START = $(shell $(NM) $(KERNEL_IMAGE) | grep " _text" | cut -f1 -d\ | cut -c9- )
-KERNEL_ENTRY = $(shell $(NM) $(KERNEL_IMAGE) | grep kernel_entry | cut -f1 -d\ | cut -c9- )
-else
 KERNEL_START = $(shell $(NM) $(KERNEL_IMAGE) | grep " _text" | cut -f1 -d\ )
 KERNEL_ENTRY = $(shell $(NM) $(KERNEL_IMAGE) | grep kernel_entry | cut -f1 -d\ )
-endif
+#KERNEL_START = $(shell $(NM) $(KERNEL_IMAGE) | grep " _text" | cut -f1 -d\ | cut -c9- )
+#KERNEL_ENTRY = $(shell $(NM) $(KERNEL_IMAGE) | grep kernel_entry | cut -f1 -d\ | cut -c9- )
+
 
 adiimage:	$(KERNEL_IMAGE)
 	@ echo 
 	@ echo Creating Ikanos Boot Image...
 	$(Q) $(OBJCOPY) -S -O binary $< kernel.tmp.bin
-ifdef 0 #CONFIG_SQUASHFS
-	if [ -f /usr/bin/lzma ]; then \
+ifdef CONFIG_SQUASHFS
+	if [ -f /usr/local/bin/lzma ]; then \
 		lzma e kernel.tmp.bin kernel.tmp.bin.lzma; \
 		$(MKIMG) -A mips -O linux -T kernel -a $(KERNEL_START) -e $(KERNEL_ENTRY) -n $(IMG_NAME) -C lzma -d kernel.tmp.bin.lzma $(TOPDIR)/$(BOOTIMG); \
 	fi

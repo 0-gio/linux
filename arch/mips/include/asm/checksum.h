@@ -40,7 +40,7 @@ static inline
 __wsum csum_partial_copy_from_user(const void __user *src, void *dst, int len,
 				   __wsum sum, int *err_ptr)
 {
-	might_sleep();
+	might_fault();
 	return __csum_partial_copy_user((__force void *)src, dst,
 					len, sum, err_ptr);
 }
@@ -53,7 +53,7 @@ static inline
 __wsum csum_and_copy_to_user(const void *src, void __user *dst, int len,
 			     __wsum sum, int *err_ptr)
 {
-	might_sleep();
+	might_fault();
 	if (access_ok(VERIFY_WRITE, dst, len))
 		return __csum_partial_copy_user(src, (__force void *)dst,
 						len, sum, err_ptr);
@@ -92,6 +92,14 @@ static inline __sum16 csum_fold(__wsum sum)
 	return (__force __sum16)sum;
 }
 
+#ifdef CONFIG_ATHRS_HW_CSUM
+typedef struct
+{
+    __sum16 (*compute_csum_hw)(const void *buff, int len);
+} csum_hw_ops;
+extern csum_hw_ops *csum_hw;
+#endif
+
 /*
  *	This is a version of ip_compute_csum() optimized for IP headers,
  *	which always checksum on 4 octet boundaries.
@@ -106,44 +114,20 @@ static inline __sum16 ip_fast_csum(const void *iph, unsigned int ihl)
 	const unsigned int *stop = word + ihl;
 	unsigned int csum;
 	int carry;
-
-#if defined(CONFIG_FUSIV_VX185) && defined(CONFIG_FUSIV_ALIGNMENT_FIXUPS)
-	const unsigned short *halfword = (const unsigned short *)word;
-	unsigned int last_csum;
-	
-	if (likely(((unsigned int)iph & 3) == 2)) {
-		/* Handle 2 byte mis-aligned IP header */
-		word = (const unsigned int *)(halfword + 1);
-		stop = (const unsigned int *)((unsigned int)stop & ~2);
-		csum = halfword[0];
-		csum += word[0];
-		carry = (csum < word[0]);
-		csum += carry;
-		
-		csum += word[1];
-		carry = (csum < word[1]);
-		csum += carry;
-		
-		csum += word[2];
-		carry = (csum < word[2]);
-		csum += carry;
-		
-		word += 3;
-		do {
-			csum += *word;
-			carry = (csum < *word);
-			csum += carry;
-			word++;
-		} while (word != stop);
-		
-		last_csum = csum;
-		csum += *(unsigned short *)word;
-		carry = (csum < last_csum);
-		csum += carry;
-		
-		return csum_fold(csum);
-	}
+#if 0
+#ifdef CONFIG_ATHRS_HW_CSUM
+        __sum16 (*compute_csum)(const void *buff, int len);
+        __sum16 csum;
+        if (csum_hw) {
+                compute_csum = rcu_dereference(csum_hw->compute_csum_hw);
+                if (compute_csum) {
+                        csum = compute_csum(iph, ihl); 
+                        printk("hw checksum = 0x%x\n", csum);
+                }
+        }
 #endif
+#endif
+
 	csum = word[0];
 	csum += word[1];
 	carry = (csum < word[1]);

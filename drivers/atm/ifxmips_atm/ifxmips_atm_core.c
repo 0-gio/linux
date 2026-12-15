@@ -31,7 +31,7 @@
 
 #define IFX_ATM_VER_MAJOR               1
 #define IFX_ATM_VER_MID                 0
-#define IFX_ATM_VER_MINOR               23
+#define IFX_ATM_VER_MINOR               26
 
 
 
@@ -193,7 +193,7 @@ MODULE_PARM_DESC(dma_rx_clp1_descriptor_threshold, "Descriptor threshold for cel
   #define LESS_CACHE_INV_LEN                    96
 #endif
 
-#define ENABLE_LED_FRAMEWORK                    1
+#define ENABLE_LED_FRAMEWORK                    0
 
 #define DUMP_SKB_LEN                            ~0
 
@@ -305,7 +305,7 @@ static int proc_write_mib(struct file *, const char *, unsigned long, void *);
   static int proc_read_dbg(char *, char **, off_t, int, int *, void *);
   static int proc_write_dbg(struct file *, const char *, unsigned long, void *);
   static int proc_write_mem(struct file *, const char *, unsigned long, void *);
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
   static int proc_read_pp32(char *, char **, off_t, int, int *, void *);
   static int proc_write_pp32(struct file *, const char *, unsigned long, void *);
  #endif
@@ -352,7 +352,9 @@ static INLINE void init_tx_tables(void);
 #else
   static inline void ifx_push_oam(unsigned char *dummy) {}
 #endif
-#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE)
+
+// TKL: CPE_MEI nicht im Kernel einkonfiguriert, wird aber vom DSL_SDK implementiert
+#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
  #if !defined(ENABLE_LED_FRAMEWORK) || !ENABLE_LED_FRAMEWORK
   extern int ifx_mei_atm_led_blink(void) __attribute__ ((weak));
  #endif
@@ -373,11 +375,13 @@ static INLINE void init_tx_tables(void);
  *  External variable
  */
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-  struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int);
+  extern struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int);
 #else
   static struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int) = NULL;
 #endif
-#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE)
+
+// TKL: CPE_MEI nicht im Kernel einkonfiguriert, wird aber vom DSL_SDK implementiert
+#if defined(CONFIG_IFXMIPS_DSL_CPE_MEI) || defined(CONFIG_IFXMIPS_DSL_CPE_MEI_MODULE) || defined(CONFIG_IFX_PPA_AVM_USAGE)
   extern int (*ifx_mei_atm_showtime_enter)(struct port_cell_info *, void *) __attribute__ ((weak));
   extern int (*ifx_mei_atm_showtime_exit)(void) __attribute__ ((weak));
 #else
@@ -414,7 +418,7 @@ static struct atmdev_ops g_ifx_atm_ops = {
 static int g_showtime = 0;
 static void *g_xdata_addr = NULL;
 
-#if 0 /*defined(ENABLE_LED_FRAMEWORK) && ENABLE_LED_FRAMEWORK*/
+#if defined(ENABLE_LED_FRAMEWORK) && ENABLE_LED_FRAMEWORK
  #ifdef CONFIG_IFX_LED
   static void *g_data_led_trigger = NULL;
  #endif
@@ -530,7 +534,7 @@ static int ppe_open(struct atm_vcc *vcc)
     int conn;
     int f_enable_irq = 0;
 #if defined(ENABLE_ATM_RETX) && ENABLE_ATM_RETX
-    int sys_flag;
+    unsigned long sys_flag;
 #endif
 
     if ( vcc->qos.aal != ATM_AAL5 && vcc->qos.aal != ATM_AAL0 )
@@ -538,38 +542,15 @@ static int ppe_open(struct atm_vcc *vcc)
 
 #if !defined(DISABLE_QOS_WORKAROUND) || !DISABLE_QOS_WORKAROUND
     /*  check bandwidth */
-
-    if (vcc->qos.txtp.traffic_class == ATM_CBR && 
-                vcc->qos.txtp.max_pcr > (port->tx_max_cell_rate - port->tx_current_cell_rate))
+    if ( (vcc->qos.txtp.traffic_class == ATM_CBR && vcc->qos.txtp.max_pcr > (port->tx_max_cell_rate - port->tx_current_cell_rate))
+      || (vcc->qos.txtp.traffic_class == ATM_VBR_RT && vcc->qos.txtp.max_pcr > (port->tx_max_cell_rate - port->tx_current_cell_rate))
+      || (vcc->qos.txtp.traffic_class == ATM_VBR_NRT && vcc->qos.txtp.scr > (port->tx_max_cell_rate - port->tx_current_cell_rate))
+      || (vcc->qos.txtp.traffic_class == ATM_UBR_PLUS && vcc->qos.txtp.min_pcr > (port->tx_max_cell_rate - port->tx_current_cell_rate)) )
     {
         printk("CBR set. %s, line %d returns EINVAL\n", __FUNCTION__, __LINE__);
         ret = -EINVAL;
         goto PPE_OPEN_EXIT;
     }
-    if(vcc->qos.txtp.traffic_class == ATM_VBR_RT && 
-                vcc->qos.txtp.max_pcr > (port->tx_max_cell_rate - port->tx_current_cell_rate))
-    {
-        printk("VBR RT set. %s, line %d returns EINVAL\n", __FUNCTION__, __LINE__);
-        ret = -EINVAL;
-        goto PPE_OPEN_EXIT;
-    }
-
-    if (vcc->qos.txtp.traffic_class == ATM_VBR_NRT && 
-                vcc->qos.txtp.scr > (port->tx_max_cell_rate - port->tx_current_cell_rate))
-    {
-        printk("VBR NRT set. %s, line %d returns EINVAL\n", __FUNCTION__, __LINE__);
-        ret = -EINVAL;
-        goto PPE_OPEN_EXIT;
-    }
-
-    if (vcc->qos.txtp.traffic_class == ATM_UBR_PLUS && 
-                vcc->qos.txtp.min_pcr > (port->tx_max_cell_rate - port->tx_current_cell_rate)) 
-    {
-        printk("UBR PLUS set. %s, line %d returns EINVAL\n", __FUNCTION__, __LINE__);
-        ret = -EINVAL;
-        goto PPE_OPEN_EXIT;
-    }
-
 #endif
 
     /*  check existing vpi,vci  */
@@ -663,7 +644,7 @@ static void ppe_close(struct atm_vcc *vcc)
     struct port *port;
     struct connection *connection;
 #if defined(ENABLE_ATM_RETX) && ENABLE_ATM_RETX
-    int sys_flag;
+    unsigned long sys_flag;
 #endif
 
     if ( vcc == NULL )
@@ -741,7 +722,6 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
     if ( vcc == NULL || skb == NULL )
         return -EINVAL;
 
-    skb_orphan(skb);
     skb_get(skb);
     atm_free_tx_skb_vcc(skb, vcc);
 
@@ -850,10 +830,14 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
     dma_cache_wback((unsigned long)skb->head, 32);
 #endif
     dma_cache_wback((unsigned long)skb_shinfo(skb), sizeof(struct skb_shared_info));
-    dma_cache_wback((unsigned long)skb->data, skb->len);
     g_atm_priv_data.conn[conn].tx_desc[desc_base] = reg_desc;
+    dma_cache_wback((unsigned long)skb->data, skb->len);
 
     dump_skb(skb, DUMP_SKB_LEN, (char *)__func__, 0, conn, 1);
+
+    if ( vcc->qos.aal == ATM_AAL5 && (ifx_atm_dbg_enable & DBG_ENABLE_MASK_MAC_SWAP) ) {
+        skb_swap(skb, reg_desc.byteoff);
+    }
 
     mailbox_signal(conn, 1);
 
@@ -944,10 +928,6 @@ static int ppe_send_oam(struct atm_vcc *vcc, void *cell, int flags)
     dma_cache_wback((unsigned long)skb->data, CELL_SIZE);
 
     dump_skb(skb, DUMP_SKB_LEN, (char *)__func__, 0, conn, 1);
-
-    if ( vcc->qos.aal == ATM_AAL5 && (ifx_atm_dbg_enable & DBG_ENABLE_MASK_MAC_SWAP) ) {
-        skb_swap(skb, reg_desc.byteoff);
-    }
 
     mailbox_signal(conn, 1);
 
@@ -1136,15 +1116,19 @@ static struct sk_buff* skb_break_away_from_protocol(struct sk_buff *skb)
     else
         new_skb = skb_get(skb);
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     dst_release(new_skb->dst);
     new_skb->dst = NULL;
+#else
+    skb_dst_drop(new_skb);
+#endif
 #ifdef CONFIG_XFRM
 	secpath_put(new_skb->sp);
 	new_skb->sp = NULL;
 #endif
-#ifdef CONFIG_NETFILTER	
+#if defined(CONFIG_NETFILTER) || LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
   #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
-    nf_conntrack_put(new_skb->nfct);
+	nf_conntrack_put(new_skb->nfct);
 	new_skb->nfct = NULL;
 	nf_conntrack_put_reasm(new_skb->nfct_reasm);
 	new_skb->nfct_reasm = NULL;
@@ -1351,7 +1335,7 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
         return IRQ_HANDLED;
 
 #if defined(ENABLE_TASKLET) && ENABLE_TASKLET
-    disable_irq(PPE_MAILBOX_IGU1_INT);
+    disable_irq_nosync(PPE_MAILBOX_IGU1_INT);
     tasklet_schedule(&g_dma_tasklet);
 #else
     *MBOX_IGU1_ISRC = *MBOX_IGU1_ISR;
@@ -1723,7 +1707,7 @@ static INLINE int find_vcc(struct atm_vcc *vcc)
 
 static void retx_polling_func(unsigned long arg)
 {
-    int sys_flag;
+    unsigned long sys_flag;
     volatile struct dsl_param *p_dsl_param;
     int new_retx_htu;
     int retx_en;
@@ -1894,7 +1878,7 @@ static int init_atm_tc_retrans_param(void)
 
     RETX_MODE_CFG->invld_range  = 128;
     RETX_MODE_CFG->buff_size    = RETX_PLAYOUT_FW_BUFF_SIZE > 4096/32 ? 4096/32 : RETX_PLAYOUT_FW_BUFF_SIZE ;
-    RETX_MODE_CFG->retx_en      = 1;
+    RETX_MODE_CFG->retx_en      = 0;    //  disable ReTX by default
 
     // default fw_alpha equals to default hardware alpha
     RETX_TSYNC_CFG->fw_alpha    = 7;
@@ -2105,7 +2089,7 @@ static INLINE void proc_file_create(void)
     if ( res != NULL )
        res->write_proc = proc_write_mem;
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     res = create_proc_entry("pp32",
                             0,
                             g_atm_dir);
@@ -2180,7 +2164,7 @@ static INLINE void proc_file_delete(void)
 #endif
 
 #if defined(ENABLE_DBG_PROC) && ENABLE_DBG_PROC
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9)  || defined(CONFIG_AR10) || defined(CONFIG_DANUBE) || defined(CONFIG_AMAZON_SE)
     remove_proc_entry("pp32", g_atm_dir);
  #endif
 
@@ -2253,9 +2237,15 @@ static int proc_read_mib(char *page, char **start, off_t off, int count, int *eo
 
 static int proc_write_mib(struct file *file, const char *buf, unsigned long count, void *data)
 {
-    char str[2048];
+    char *str;
     char *p;
     int len, rlen;
+
+    str = vmalloc(2048);
+    if(!str) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
 
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
@@ -2263,8 +2253,10 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
         rlen--;
     str[rlen] = 0;
     for ( p = str; *p && *p <= ' '; p++, rlen-- );
-    if ( !*p )
+    if ( !*p ) {
+        vfree(str);
         return 0;
+    }
 
     if ( stricmp(p, "clear") == 0 || stricmp(p, "clear all") == 0
         || stricmp(p, "clean") == 0 || stricmp(p, "clean all") == 0 ) {
@@ -2281,6 +2273,7 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
         g_atm_priv_data.wtx_drop_oam = 0;
     }
 
+    vfree(str);
     return count;
 }
 
@@ -2382,7 +2375,7 @@ static int proc_read_retx_mib(char *page, char **start, off_t off, int count, in
 
 static int proc_write_retx_mib(struct file *file, const char *buf, unsigned long count, void *data)
 {
-    char str[1024];
+    char str[2048];
     char *p;
     int len, rlen;
     int i;
@@ -2515,7 +2508,7 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
     };
 
     char *str;
-	int str_buff_len = 1024;
+	int str_buff_len = 2048;
     char *p;
 
     int len, rlen;
@@ -2685,7 +2678,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     return count;
 }
 
- #if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+ #if defined(CONFIG_AR9) || defined(CONFIG_VR9) || defined(CONFIG_AR10)
 
 static int proc_read_pp32(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
@@ -2830,7 +2823,7 @@ static int proc_write_pp32(struct file *file, const char *buf, unsigned long cou
     char *str = NULL;
     char *p;
     unsigned int addr;
-	int str_buff_len = 1024;
+	int str_buff_len = 2048;
 
     int len, rlen;
 
@@ -3324,9 +3317,10 @@ static int proc_read_htu(char *page, char **start, off_t off, int count, int *eo
 {
     int len = 0;
     int len_max = off + count;
-    char *pstr;    
-    int llen;
+    char *pstr;
     char *str;
+    int llen;
+
     int htuts = *CFG_WRX_HTUTS;
     int i;
 	
@@ -3414,7 +3408,6 @@ static int proc_read_txq(char *page, char **start, off_t off, int count, int *eo
         if ( len >= len_max )
             goto PROC_READ_HTU_OVERRUN_END;
     }
-
 
     *eof = 1;
 
@@ -3674,7 +3667,7 @@ PROC_READ_RETX_STATS_OVERRUN_END:
 
 static int proc_write_retx_stats(struct file *file, const char *buf, unsigned long count, void *data)
 {
-    char str[900];
+    char str[2048];
     char *p;
 
     int len, rlen;
@@ -4000,7 +3993,7 @@ static int proc_write_retx_cfg(struct file *file, const char *buf, unsigned long
     char *p1, *p2;
     int len;
     int colon;
-    char local_buf[960];
+    char local_buf[1024];
     char *tokens[4] = {0};
     unsigned int token_num = 0;
 
@@ -4062,11 +4055,11 @@ static int proc_write_retx_cfg(struct file *file, const char *buf, unsigned long
                 }
                 if ( *p1 == 0 ) {
                     if ( stricmp(tokens[1], "td_max") == 0 ) {
-                        RETX_TD_CFG->td_max = (dec_val >= 0xff ? 0Xff : dec_val);
+                        RETX_TD_CFG->td_max = (unsigned int)(dec_val >= 0xff ? 0xff : dec_val);
                         printk("RETX_TD_CFG->td_max - %d\n", RETX_TD_CFG->td_max);
                     }
                     else if ( stricmp(tokens[1], "td_min") == 0 ) {
-                        RETX_TD_CFG->td_min = (dec_val >= 0xff ? 0Xff : dec_val);
+                        RETX_TD_CFG->td_min = (unsigned int)(dec_val >= 0xff ? 0xff : dec_val);
                         printk("RETX_TD_CFG->td_min - %d\n", RETX_TD_CFG->td_min);
                     }
                     else if ( stricmp(tokens[1], "fw_alpha") == 0 ) {
@@ -4499,8 +4492,8 @@ static INLINE void init_rx_tables(void)
     /*
      *  WRX Queue Configuration Table
      */
-    wrx_queue_config.uumask    = 0;
-    wrx_queue_config.cpimask   = 0;
+    wrx_queue_config.uumask    = 0xFF;
+    wrx_queue_config.cpimask   = 0xFF;
     wrx_queue_config.uuexp     = 0;
     wrx_queue_config.cpiexp    = 0;
     wrx_queue_config.mfs       = aal5r_max_packet_size;
@@ -4792,7 +4785,6 @@ static int __devinit ifx_atm_init(void)
     }
 
     port_cell.port_num = ATM_PORT_NUMBER;
-    if( !IS_ERR(&ifx_mei_atm_showtime_check) && &ifx_mei_atm_showtime_check)
     ifx_mei_atm_showtime_check(&g_showtime, &port_cell, &g_xdata_addr);
     if ( g_showtime ) {
         for ( i = 0; i < ATM_PORT_NUMBER; i++ )
@@ -4805,7 +4797,7 @@ static int __devinit ifx_atm_init(void)
     qsb_global_set();
     validate_oam_htu_entry();
 
-#if 0 /*defined(ENABLE_LED_FRAMEWORK) && ENABLE_LED_FRAMEWORK*/
+#if defined(ENABLE_LED_FRAMEWORK) && ENABLE_LED_FRAMEWORK
   #ifdef CONFIG_IFX_LED
     ifx_led_trigger_register("dsl_data", &g_data_led_trigger);
   #endif
@@ -4814,11 +4806,8 @@ static int __devinit ifx_atm_init(void)
     /*  create proc file    */
     proc_file_create();
 
-    if( !IS_ERR(&ifx_mei_atm_showtime_enter) && &ifx_mei_atm_showtime_enter )
-        ifx_mei_atm_showtime_enter = atm_showtime_enter;
-
-    if( !IS_ERR(&ifx_mei_atm_showtime_exit) && !ifx_mei_atm_showtime_exit )
-        ifx_mei_atm_showtime_exit  = atm_showtime_exit;
+    ifx_mei_atm_showtime_enter = atm_showtime_enter;
+    ifx_mei_atm_showtime_exit  = atm_showtime_exit;
 
     ifx_atm_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
@@ -4851,14 +4840,12 @@ static void __exit ifx_atm_exit(void)
 {
     int port_num;
 
-    if( !IS_ERR(&ifx_mei_atm_showtime_enter) && &ifx_mei_atm_showtime_enter )
-        ifx_mei_atm_showtime_enter = NULL;
-    if( !IS_ERR(&ifx_mei_atm_showtime_exit) && !ifx_mei_atm_showtime_exit )
-        ifx_mei_atm_showtime_exit  = NULL;
+    ifx_mei_atm_showtime_enter = NULL;
+    ifx_mei_atm_showtime_exit  = NULL;
 
     proc_file_delete();
 
-#if 0 /*defined(ENABLE_LED_FRAMEWORK) && ENABLE_LED_FRAMEWORK*/
+#if defined(ENABLE_LED_FRAMEWORK) && ENABLE_LED_FRAMEWORK
   #ifdef CONFIG_IFX_LED
     ifx_led_trigger_deregister(g_data_led_trigger);
     g_data_led_trigger = NULL;

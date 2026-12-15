@@ -4,9 +4,6 @@
 #define _asm_mips_mach_ikan_mips_vx180_h_
 
 #include <asm/addrspace.h>
-#if defined(CONFIG_FUSIV_VX185)
-#error false platform VX185
-#endif/*--- #if defined(CONFIG_FUSIV_VX185) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * System Memory Map
@@ -1431,65 +1428,6 @@ static inline void adsp_readdatamemory(unsigned int dsp, unsigned short *destadd
         *destaddr++ = (unsigned short)*acessaddr;
     }
 }
-
-#define VX180_INTERRUPT_PRIO_0_BASE KSEG1ADDR(0x19050100)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_interrupt_prio_0_register {
-    struct _vx180_interrupt_prio_0_register {
-        volatile unsigned int Reserved0:4;      /*--- 28: 31 ---*/ 
-        volatile unsigned int MIPS_TIMER:4;     /*--- 27: 24 Routes Interrupt from MIPS TIMER to SPE/AP/PCI ---*/
-        volatile unsigned int Reserved1:4;      /*--- 23: 20 ---*/
-        volatile unsigned int SCUINT   :4;       /*--- 19: 16 Routes Interrupt from SCU to CPE/AP/PCI ---*/
-        volatile unsigned int Reserved2:4;      /*--- 15: 12 ---*/
-        volatile unsigned int CBUS_ARB_INT:4;   /*--- 11: 8  Routes interrupt from CBUS ARBITER to CPE/AP/PCI ---*/
-        volatile unsigned int Reserved3:4;      /*--- 7 : 4  ---*/
-        volatile unsigned int DMA_CPE  :4;      /*--- 28: 3  Routes interrupt from DMA to CPE/AP/PCI ---*/
-    } Bits;
-    volatile unsigned int Reg;
-};
-
-#define VX180_CPE_INT_STATUS_0_1 KSEG1ADDR(0x19050128)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-union __vx180_cpe_int_status_0_1_register {
-    struct _vx180_cpe_int_status_0_1_register {
-        volatile unsigned int BMU_GIGE_AP:1; /*--- 31 Conveys the status of BMU AP interrupt to CPE ---*/    
-        volatile unsigned int WAP_GIGE_AP:1; /*--- 30 Conveys the status of WAP AP interrupt to CPE ---*/    
-        volatile unsigned int UART_2:1;		 /*--- 29 Conveys the status of UART_2 interrupt to CPE ---*/    
-        volatile unsigned int SPA_AP:1;		 /*--- 28 Conveys the status of SPA AP Interrupt to CPE ---*/    
-        volatile unsigned int DBUSC_ARB:1;	 /*--- 27 Conveys the status of DBUS-C ARB interrupt to CPE ---*/
-        volatile unsigned int VDSL_PHY:1;	 /*--- 26 Conveys the status of xDSL PHY interrupt to CPE ---*/  
-        volatile unsigned int PCI:1;		 /*--- 25 Conveys the status of PCI interrupt to CPE ---*/       
-        volatile unsigned int DSP1_PF1:1;	 /*--- 24 Conveys the status of DSP1 PF1 interrupt to CPE ---*/  
-        volatile unsigned int DSP1_PF0:1;	 /*--- 23 Conveys the status of DSP1 PF0 interrupt to CPE ---*/  
-        volatile unsigned int DSP1_FL1:1;	 /*--- 22 Conveys the status of DSP1 flag1 interrupt to CPE ---*/
-        volatile unsigned int DSP1_FL0:1;	 /*--- 21 Conveys the status of DSP1 flag0 interrupt to CPE ---*/
-        volatile unsigned int DSP0_PF1:1;	 /*--- 20 Conveys the status of DSP0 PF1 interrupt to CPE ---*/  
-        volatile unsigned int DSP0_PF0:1;	 /*--- 19 Conveys the status of DSP0 PF0 interrupt to CPE ---*/  
-        volatile unsigned int DSP0_FL1:1;	 /*--- 18 Conveys the status of DSP0 flag1 interrupt to CPE ---*/
-        volatile unsigned int DSP0_FL0:1;	 /*--- 17 Conveys the status of DSP0 flag0 interrupt to CPE ---*/
-        volatile unsigned int VDSP_IDMA1:1;	 /*--- 16 Conveys the status of VDSP IDMA1 interrupt to CPE ---*/
-        volatile unsigned int VDSP_IDMA2:1;	 /*--- 15 Conveys the status of VDSP IDMA2 interrupt to CPE ---*/
-        volatile unsigned int GIGE1:1;		 /*--- 14 Conveys the status of GIGE1 interrupt to CPE ---*/     
-        volatile unsigned int GIGE2:1;		 /*--- 13 Conveys the status of GIGE2 interrupt to CPE ---*/     
-        volatile unsigned int DBUSB_ARB:1;	 /*--- 12 Conveys the status of DBUS-B_ARB interrupt to CPE ---*/
-        volatile unsigned int GPT2:1;	     /*--- 11 Conveys the status of GPT2 interrupt to CPE ---*/      
-        volatile unsigned int GPT1:1;	     /*--- 10 Conveys the status of GPT1 interrupt to CPE ---*/      
-        volatile unsigned int GPT0:1;	     /*--- 9  Conveys the status of GPT0 interrupt to CPE ---*/       
-        volatile unsigned int GPIO:1;	     /*--- 8  Conveys the status of GPIO interrupt to CPE (For GPIO 0-to-15 Flags) ---*/                                      
-        volatile unsigned int SPI_AP:1;		 /*--- 7  Conveys the status of SPI interrupt to CPE ---*/        
-        volatile unsigned int UART_1:1;		 /*--- 6  Conveys the status of UART_1 interrupt to CPE ---*/     
-        volatile unsigned int DBUSA_ARB:1;	 /*--- 5  Conveys the status of DBUS-A ARB Interrupt to CPE ---*/ 
-        volatile unsigned int GPIO2:1;		 /*--- 4  Conveys the status of GPIO2 interrupt to CPE (For GPIO 16-to-31 Flags) ---*/                                     
-        volatile unsigned int MIPS_TIMER:1;	 /*--- 3  Conveys the status of MIPS TIMER interrupt to CPE ---*/ 
-        volatile unsigned int SCU_AP:1;		 /*--- 2  Conveys the status of SCU interrupt to CPE ---*/        
-        volatile unsigned int CBUS_ARB:1;	 /*--- 1  Conveys the status of CBUS ARB interrupt to CPE ---*/   
-        volatile unsigned int DMA_CPE:1;     /*--- 0  Conveys the status of DMA interrupt to CPE ---*/        
-    } Bits;
-    volatile unsigned int Reg;
-};
-
 #define VX180_DSP_TO_CPE_PERIPHERAL_INTERRUPT_BASE KSEG1ADDR(0x19050300)
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -1538,13 +1476,13 @@ union __vx180_cpe_peripheral_interrupt_register {
 union __vx180_dsp_to_cpe_flag_interrupt_register {
     struct _vx180_dsp_to_cpe_flag_interrupt_register {
         volatile unsigned int Reserved0:  7;    /*--- 31:25 ---*/
-        volatile unsigned int DSP1_FL1INT:1;   /*--- 24 R/W Flag-1 Interrupt from DSP1 to CPE ---*/
+        volatile unsigned int DSP1_FL1_INT:1;   /*--- 24 R/W Flag-1 Interrupt from DSP1 to CPE ---*/
         volatile unsigned int Reserved1:  7;    /*--- 17:23 ---*/
-        volatile unsigned int DSP1_FL0INT:1;   /*--- 16 R/W Flag-0 Interrupt from DSP1 to CPE ---*/
+        volatile unsigned int DSP1_FL0_INT:1;   /*--- 16 R/W Flag-0 Interrupt from DSP1 to CPE ---*/
         volatile unsigned int Reserved2:  7;    /*--- 9:15 ---*/
-        volatile unsigned int DSP0_FL1INT:1;   /*--- 8 R/W Flag-1 Interrupt from DSP0 to CPE ---*/
+        volatile unsigned int DSP0_FL1_INT:1;   /*--- 8 R/W Flag-1 Interrupt from DSP0 to CPE ---*/
         volatile unsigned int Reserved3:  7;    /*--- 1:7 ---*/
-        volatile unsigned int DSP0_FL0INT:1;   /*--- 0 R/W Flag-0 Interrupt from DSP0 to CPE ---*/
+        volatile unsigned int DSP0_FL0_INT:1;   /*--- 0 R/W Flag-0 Interrupt from DSP0 to CPE ---*/
     } Bits;
     volatile unsigned int Reg;
 };

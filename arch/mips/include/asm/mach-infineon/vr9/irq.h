@@ -135,6 +135,7 @@
 #define IFX_EIU_IR4                     INT_NUM_IM1_IRL1  /* 33 */
 #define IFX_EIU_IR5                     INT_NUM_IM1_IRL2  /* 34 */
 #define IFX_EIU_IR6                     INT_NUM_IM2_IRL30 /* 94 */
+#define IFX_SI_EIU_IR                   IFX_EIU_IR6
 
 #define IFX_MPS_IR0                     INT_NUM_IM4_IRL14
 #define IFX_MPS_IR1                     INT_NUM_IM4_IRL15
@@ -199,7 +200,11 @@
 #define IFX_USIF_TX_INT                 INT_NUM_IM0_IRL21
 #define IFX_USIF_RX_INT                 INT_NUM_IM3_IRL21
 
+#if defined(CONFIG_SMP)
+#define IFX_PCMLINK_INT                 INT_NUM_IM1_IRL8
+#else/*--- #if defined(CONFIG_SMP) ---*/
 #define IFX_PCMLINK_INT                 INT_NUM_IM3_IRL14
+#endif/*--- #else ---*//*--- #if defined(CONFIG_SMP) ---*/
 #define IFX_AHB1S_BUS_ERROR             INT_NUM_IM3_IRL1
 
 #endif  //  VR9_IRQ_H

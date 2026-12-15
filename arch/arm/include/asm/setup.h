@@ -14,8 +14,7 @@
 #ifndef __ASMARM_SETUP_H
 #define __ASMARM_SETUP_H
 
-#include <asm/types.h>
-#include <linux/env.h>
+#include <linux/types.h>
 
 #define COMMAND_LINE_SIZE 1024
 
@@ -144,21 +143,6 @@ struct tag_memclk {
 	__u32 fmemclk;
 };
 
-/*--- AVM environment ---*/
-#define ATAG_ENVP   0x41000403
-
-struct tag_envp {
-    u32 envp;
-};
-
-/*--- AVM environment ---*/
-#define ATAG_WLAN_DECT_CONF   0x41000404
-
-struct tag_wlan_dect_conf {
-    u32 address;
-};
-
-
 struct tag {
 	struct tag_header hdr;
 	union {
@@ -171,8 +155,6 @@ struct tag {
 		struct tag_revision	revision;
 		struct tag_videolfb	videolfb;
 		struct tag_cmdline	cmdline;
-        struct tag_envp     envp;
-        struct tag_wlan_dect_conf wlan_dect;
 
 		/*
 		 * Acorn specific
@@ -219,7 +201,8 @@ static struct tagtable __tagtable_##fn __tag = { tag, fn }
 struct membank {
 	unsigned long start;
 	unsigned long size;
-	int           node;
+	unsigned short node;
+	unsigned short highmem;
 };
 
 struct meminfo {
@@ -227,9 +210,11 @@ struct meminfo {
 	struct membank bank[NR_BANKS];
 };
 
+extern struct meminfo meminfo;
+
 #define for_each_nodebank(iter,mi,no)			\
-	for (iter = 0; iter < mi->nr_banks; iter++)	\
-		if (mi->bank[iter].node == no)
+	for (iter = 0; iter < (mi)->nr_banks; iter++)	\
+		if ((mi)->bank[iter].node == no)
 
 #define bank_pfn_start(bank)	__phys_to_pfn((bank)->start)
 #define bank_pfn_end(bank)	__phys_to_pfn((bank)->start + (bank)->size)
@@ -245,7 +230,6 @@ struct early_params {
 	const char *arg;
 	void (*fn)(char **p);
 };
-
 
 #define __early_param(name,fn)					\
 static struct early_params __early_##fn __used			\

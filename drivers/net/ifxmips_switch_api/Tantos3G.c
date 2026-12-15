@@ -8,9 +8,9 @@
   this software module.
 
 ******************************************************************************/
-#include "switch_api/commonReg.h"
-#include "switch_api/Tantos3G.h"
-#include "switch_api/regmapper.h"
+#include "commonReg.h"
+#include "Tantos3G.h"
+#include "regmapper.h"
 
 IFX_ETHSW_regMapper_t regMapper_TANTOS_3G[] =
 {
