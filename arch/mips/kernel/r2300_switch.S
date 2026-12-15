@@ -21,7 +21,7 @@
 
 #include <asm/asmmacro.h>
 
-	.set	mips32r2
+	.set	mips1
 	.align	5
 
 /*

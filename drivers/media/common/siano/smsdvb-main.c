@@ -617,7 +617,6 @@ static void smsdvb_media_device_unregister(struct smsdvb_client_t *client)
 	if (!coredev->media_dev)
 		return;
 	media_device_unregister(coredev->media_dev);
-	media_device_cleanup(coredev->media_dev);
 	kfree(coredev->media_dev);
 	coredev->media_dev = NULL;
 #endif
@@ -1015,6 +1014,12 @@ static int smsdvb_set_frontend(struct dvb_frontend *fe)
 	}
 }
 
+/* Nothing to do here, as stats are automatically updated */
+static int smsdvb_get_frontend(struct dvb_frontend *fe)
+{
+	return 0;
+}
+
 static int smsdvb_init(struct dvb_frontend *fe)
 {
 	struct smsdvb_client_t *client =
@@ -1063,6 +1068,7 @@ static struct dvb_frontend_ops smsdvb_fe_ops = {
 	.release = smsdvb_release,
 
 	.set_frontend = smsdvb_set_frontend,
+	.get_frontend = smsdvb_get_frontend,
 	.get_tune_settings = smsdvb_get_tune_settings,
 
 	.read_status = smsdvb_read_status,
@@ -1177,21 +1183,10 @@ static int smsdvb_hotplug(struct smscore_device_t *coredev,
 	if (smsdvb_debugfs_create(client) < 0)
 		pr_info("failed to create debugfs node\n");
 
-	rc = dvb_create_media_graph(&client->adapter, true);
-	if (rc < 0) {
-		pr_err("dvb_create_media_graph failed %d\n", rc);
-		goto media_graph_error;
-	}
+	dvb_create_media_graph(&client->adapter);
 
 	pr_info("DVB interface registered.\n");
 	return 0;
-
-media_graph_error:
-	mutex_lock(&g_smsdvb_clientslock);
-	list_del(&client->entry);
-	mutex_unlock(&g_smsdvb_clientslock);
-
-	smsdvb_debugfs_release(client);
 
 client_error:
 	dvb_unregister_frontend(&client->frontend);

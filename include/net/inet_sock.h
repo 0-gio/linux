@@ -28,7 +28,6 @@
 #include <net/request_sock.h>
 #include <net/netns/hash.h>
 #include <net/tcp_states.h>
-#include <net/l3mdev.h>
 
 /** struct ip_options - IP Options
  *
@@ -97,12 +96,7 @@ struct inet_request_sock {
 	u32                     ir_mark;
 	union {
 		struct ip_options_rcu __rcu	*ireq_opt;
-#if IS_ENABLED(CONFIG_IPV6)
-		struct {
-			struct ipv6_txoptions	*ipv6_opt;
-			struct sk_buff		*pktopts;
-		};
-#endif
+		struct sk_buff		*pktopts;
 	};
 };
 
@@ -119,17 +113,10 @@ static inline u32 inet_request_mark(const struct sock *sk, struct sk_buff *skb)
 	return sk->sk_mark;
 }
 
-static inline int inet_request_bound_dev_if(const struct sock *sk,
-					    struct sk_buff *skb)
+static inline struct ip_options_rcu *ireq_opt_deref(const struct inet_request_sock *ireq)
 {
-#ifdef CONFIG_NET_L3_MASTER_DEV
-	struct net *net = sock_net(sk);
-
-	if (!sk->sk_bound_dev_if && net->ipv4.sysctl_tcp_l3mdev_accept)
-		return l3mdev_master_ifindex_by_index(net, skb->skb_iif);
-#endif
-
-	return sk->sk_bound_dev_if;
+	return rcu_dereference_check(ireq->ireq_opt,
+				     atomic_read(&ireq->req.rsk_refcnt) > 0);
 }
 
 struct inet_cork {

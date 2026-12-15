@@ -16,7 +16,6 @@
 #include <asm/mipsregs.h>
 
 void __iomem *mips_cm_base;
-void __iomem *mips_cm_custom_base;
 void __iomem *mips_cm_l2sync_base;
 int mips_cm_is64;
 
@@ -25,7 +24,7 @@ static char *cm2_tr[8] = {
 	"0x04", "cpc", "0x06", "0x07"
 };
 
-/* CM3 Tag ECC transaction type */
+/* CM3 Tag ECC transation type */
 static char *cm3_tr[16] = {
 	[0x0] = "ReqNoData",
 	[0x1] = "0x1",
@@ -233,16 +232,6 @@ int mips_cm_probe(void)
 		return -ENODEV;
 	}
 
-	if (read_gcr_custom_status() & CM_GCR_Cx_CUSTOM_STATUS_GGU_EX_MSK && read_gcr_custom_base() & CM_GCR_Cx_CUSTOM_BASE_GGU_EN_MSK) {
-		addr = read_gcr_custom_base() & CM_GCR_Cx_CUSTOM_BASE_CUSTOM_BASE_MSK;
-		if (!addr)
-			return -ENODEV;
-
-		mips_cm_custom_base = ioremap_nocache(addr, MIPS_CM_GCR_CUSTOM_SIZE);
-		if (!mips_cm_custom_base)
-			return -ENXIO;
-	}
-
 	/* set default target to memory */
 	base_reg &= ~CM_GCR_BASE_CMDEFTGT_MSK;
 	base_reg |= CM_GCR_BASE_CMDEFTGT_MEM;
@@ -262,7 +251,7 @@ int mips_cm_probe(void)
 	mips_cm_probe_l2sync();
 
 	/* determine register width for this CM */
-	mips_cm_is64 = IS_ENABLED(CONFIG_64BIT) && (mips_cm_revision() >= CM_REV_CM3);
+	mips_cm_is64 = config_enabled(CONFIG_64BIT) && (mips_cm_revision() >= CM_REV_CM3);
 
 	for_each_possible_cpu(cpu)
 		spin_lock_init(&per_cpu(cm_core_lock, cpu));

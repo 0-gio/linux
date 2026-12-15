@@ -47,8 +47,6 @@
  * runtime initialization.
  */
 
-struct notifier_block;
-
 typedef	int (*notifier_fn_t)(struct notifier_block *nb,
 			unsigned long action, void *data);
 
@@ -212,6 +210,10 @@ static inline int notifier_to_errno(int ret)
 #define KBD_POST_KEYSYM		0x0005 /* Called after keyboard keysym interpretation */
 
 extern struct blocking_notifier_head reboot_notifier_list;
+
+#ifdef CONFIG_SHOW_NOTIFIER_IF_OOPS
+extern int show_notifier_if_oops;
+#endif
 
 #endif /* __KERNEL__ */
 #endif /* _LINUX_NOTIFIER_H */

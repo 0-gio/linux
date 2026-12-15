@@ -10,9 +10,9 @@
 #include <linux/device.h>
 #include <linux/seq_buf.h>
 
+#include <asm/debug.h>
 #include <asm/asm-prototypes.h>
 #include <asm/code-patching.h>
-#include <asm/debug.h>
 #include <asm/security_features.h>
 #include <asm/setup.h>
 
@@ -291,9 +291,7 @@ void setup_stf_barrier(void)
 	hv = cpu_has_feature(CPU_FTR_HVMODE);
 
 	/* Default to fallback in case fw-features are not available */
-	if (cpu_has_feature(CPU_FTR_ARCH_300))
-		type = STF_BARRIER_EIEIO;
-	else if (cpu_has_feature(CPU_FTR_ARCH_207S))
+	if (cpu_has_feature(CPU_FTR_ARCH_207S))
 		type = STF_BARRIER_SYNC_ORI;
 	else if (cpu_has_feature(CPU_FTR_ARCH_206))
 		type = STF_BARRIER_FALLBACK;

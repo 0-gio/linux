@@ -15,6 +15,7 @@
 #include <linux/debugfs.h>
 #include <linux/init.h>
 #include <linux/kernel.h>
+#include <linux/module.h>
 #include <linux/ptrace.h>
 #include <linux/seq_file.h>
 
@@ -83,7 +84,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 				(s32)MIPSInst_SIMM(ir);
 		return 0;
 	case daddiu_op:
-		if (IS_ENABLED(CONFIG_32BIT))
+		if (config_enabled(CONFIG_32BIT))
 			break;
 
 		if (MIPSInst_RT(ir))
@@ -142,7 +143,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 					      (u32)regs->regs[MIPSInst_RT(ir)]);
 			return 0;
 		case dsll_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_RS(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_RS(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -151,7 +152,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 						MIPSInst_FD(ir));
 			return 0;
 		case dsrl_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_RS(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_RS(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -160,7 +161,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 						MIPSInst_FD(ir));
 			return 0;
 		case daddu_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_FD(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_FD(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -169,7 +170,7 @@ static inline int mipsr6_emul(struct pt_regs *regs, u32 ir)
 					(u64)regs->regs[MIPSInst_RT(ir)];
 			return 0;
 		case dsubu_op:
-			if (IS_ENABLED(CONFIG_32BIT) || MIPSInst_FD(ir))
+			if (config_enabled(CONFIG_32BIT) || MIPSInst_FD(ir))
 				break;
 
 			if (MIPSInst_RD(ir))
@@ -282,7 +283,7 @@ static int jr_func(struct pt_regs *regs, u32 ir)
 		err = mipsr6_emul(regs, nir);
 		if (err > 0) {
 			regs->cp0_epc = nepc;
-			err = mips_dsemul(regs, nir, epc, cepc);
+			err = mips_dsemul(regs, nir, cepc);
 			if (err == SIGILL)
 				err = SIGEMT;
 			MIPS_R2_STATS(dsemul);
@@ -497,7 +498,7 @@ static int dmult_func(struct pt_regs *regs, u32 ir)
 	s64 res;
 	s64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -529,7 +530,7 @@ static int dmultu_func(struct pt_regs *regs, u32 ir)
 	u64 res;
 	u64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -560,7 +561,7 @@ static int ddiv_func(struct pt_regs *regs, u32 ir)
 {
 	s64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -585,7 +586,7 @@ static int ddivu_func(struct pt_regs *regs, u32 ir)
 {
 	u64 rt, rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	rt = regs->regs[MIPSInst_RT(ir)];
@@ -824,7 +825,7 @@ static int dclz_func(struct pt_regs *regs, u32 ir)
 	u64 res;
 	u64 rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	if (!MIPSInst_RD(ir))
@@ -851,7 +852,7 @@ static int dclo_func(struct pt_regs *regs, u32 ir)
 	u64 res;
 	u64 rs;
 
-	if (IS_ENABLED(CONFIG_32BIT))
+	if (config_enabled(CONFIG_32BIT))
 		return SIGILL;
 
 	if (!MIPSInst_RD(ir))
@@ -940,42 +941,42 @@ repeat:
 		switch (rt) {
 		case tgei_op:
 			if ((long)regs->regs[rs] >= MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TGEI");
+				do_trap_or_bp(regs, 0, "TGEI");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tgeiu_op:
 			if (regs->regs[rs] >= MIPSInst_UIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TGEIU");
+				do_trap_or_bp(regs, 0, "TGEIU");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tlti_op:
 			if ((long)regs->regs[rs] < MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TLTI");
+				do_trap_or_bp(regs, 0, "TLTI");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tltiu_op:
 			if (regs->regs[rs] < MIPSInst_UIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TLTIU");
+				do_trap_or_bp(regs, 0, "TLTIU");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case teqi_op:
 			if (regs->regs[rs] == MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TEQI");
+				do_trap_or_bp(regs, 0, "TEQI");
 
 			MIPS_R2_STATS(traps);
 
 			break;
 		case tnei_op:
 			if (regs->regs[rs] != MIPSInst_SIMM(inst))
-				do_trap_or_bp(regs, 0, 0, "TNEI");
+				do_trap_or_bp(regs, 0, "TNEI");
 
 			MIPS_R2_STATS(traps);
 
@@ -1032,7 +1033,7 @@ repeat:
 			if (nir) {
 				err = mipsr6_emul(regs, nir);
 				if (err > 0) {
-					err = mips_dsemul(regs, nir, epc, cpc);
+					err = mips_dsemul(regs, nir, cpc);
 					if (err == SIGILL)
 						err = SIGEMT;
 					MIPS_R2_STATS(dsemul);
@@ -1081,7 +1082,7 @@ repeat:
 			if (nir) {
 				err = mipsr6_emul(regs, nir);
 				if (err > 0) {
-					err = mips_dsemul(regs, nir, epc, cpc);
+					err = mips_dsemul(regs, nir, cpc);
 					if (err == SIGILL)
 						err = SIGEMT;
 					MIPS_R2_STATS(dsemul);
@@ -1158,7 +1159,7 @@ repeat:
 		if (nir) {
 			err = mipsr6_emul(regs, nir);
 			if (err > 0) {
-				err = mips_dsemul(regs, nir, epc, cpc);
+				err = mips_dsemul(regs, nir, cpc);
 				if (err == SIGILL)
 					err = SIGEMT;
 				MIPS_R2_STATS(dsemul);
@@ -1495,7 +1496,7 @@ fpu_emul:
 		break;
 
 	case ldl_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -1614,7 +1615,7 @@ fpu_emul:
 		break;
 
 	case ldr_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -1733,7 +1734,7 @@ fpu_emul:
 		break;
 
 	case sdl_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -1851,7 +1852,7 @@ fpu_emul:
 		break;
 
 	case sdr_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -2083,7 +2084,7 @@ fpu_emul:
 		break;
 
 	case lld_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -2144,7 +2145,7 @@ fpu_emul:
 		break;
 
 	case scd_op:
-		if (IS_ENABLED(CONFIG_32BIT)) {
+		if (config_enabled(CONFIG_32BIT)) {
 		    err = SIGILL;
 		    break;
 		}
@@ -2213,7 +2214,7 @@ fpu_emul:
 	}
 
 	/*
-	 * Let's not return to userland just yet. It's costly and
+	 * Lets not return to userland just yet. It's constly and
 	 * it's likely we have more R2 instructions to emulate
 	 */
 	if (!err && (pass++ < MIPS_R2_EMUL_TOTAL_PASS)) {

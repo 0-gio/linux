@@ -92,15 +92,21 @@ config BRIDGE_DEFAULT_FDB_MAX_LEARNED
 
 	  If unsure, say 0.
 
-config MCAST_PROXY
-	tristate "MCAST Proxy support"
-	depends on m
-	default n
-	help
-	  Lantiq Multicast Proxy support
+config AVM_BRIDGE_ISOLATION
+	bool "Isolate bridge ports from each other"
+	depends on BRIDGE
+	depends on NETFILTER
+	depends on SYSFS
+	depends on AVM_ENHANCED
+	default y
+	---help---
+	  AVM extension
 
-config MCAST_SNOOPING
-	bool "MCAST Snooping support"
-	default n
-	help
-	  Lantiq Multicast Snooping support
+	  This feature allows to create isolated bridge ports pairs, so that clients
+	  connected through an isolated port cannot communicate with clients
+	  behind other isolated ports. Traffic flowing from/to non-isolated ports
+	  is not affected.
+
+	  This is implemented in a bridge netfilter hook, therefore
+	  at least one of net.bridge.br-nf-call-* sysctl must be enabled.
+	  net.bridge.br-nf-call-custom is sufficient.

@@ -49,7 +49,7 @@
 #include <linux/cpu.h>
 #include <linux/jump_label.h>
 
-#include <asm/sections.h>
+#include <asm-generic/sections.h>
 #include <asm/cacheflush.h>
 #include <asm/errno.h>
 #include <asm/uaccess.h>
@@ -122,20 +122,12 @@ enum kprobe_slot_state {
 
 static void *alloc_insn_page(void)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-	return kmalloc(PAGE_SIZE, GFP_KERNEL);
-#else
 	return module_alloc(PAGE_SIZE);
-#endif
 }
 
 void __weak free_insn_page(void *page)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-	kfree(page);
-#else
 	module_memfree(page);
-#endif
 }
 
 struct kprobe_insn_cache kprobe_insn_slots = {
