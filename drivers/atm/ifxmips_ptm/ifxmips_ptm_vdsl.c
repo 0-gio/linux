@@ -32,9 +32,9 @@
 /*
  *  Common Head File
  */
+#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/version.h>
 #include <linux/types.h>
 #include <linux/ctype.h>
 #include <linux/errno.h>
@@ -42,10 +42,7 @@
 #include <linux/init.h>
 #include <linux/ioctl.h>
 #include <linux/etherdevice.h>
-//AVMbk
 #include <linux/vmalloc.h>
-//AVMGRM
-#include <linux/pkt_sched.h>
 
 /*
  *  Chip Specific Head File
@@ -114,14 +111,17 @@ MODULE_PARM_DESC(queue_gamma_map, "TX QoS queues mapping to 4 TX Gamma interface
 /*
  *  Network Operations
  */
-static int ptm_init(struct net_device *);
+static void ptm_setup(struct net_device *, int);
 static struct net_device_stats *ptm_get_stats(struct net_device *);
 static int ptm_open(struct net_device *);
 static int ptm_stop(struct net_device *);
-#ifdef NEW_NAPI
-static int ptm_poll(struct napi_struct *, int);
-#else
-static int ptm_poll(struct net_device *, int *);
+#ifdef CONFIG_IFX_PTM_RX_NAPI
+  static unsigned int ptm_poll(int, unsigned int);
+ #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+  static int ptm_napi_poll(struct net_device *, int *);
+ #else
+  static int ptm_napi_poll(struct napi_struct *, int);
+ #endif
 #endif
 static int ptm_hard_start_xmit(struct sk_buff *, struct net_device *);
 static int ptm_ioctl(struct net_device *, struct ifreq *, int);
@@ -199,9 +199,6 @@ static INLINE int ifx_ptm_version(char *);
 /*
  *  Init & clean-up functions
  */
-#ifdef MODULE
-  static INLINE void reset_ppe(void);
-#endif
 static INLINE int init_priv_data(void);
 static INLINE void clear_priv_data(void);
 static INLINE int init_tables(void);
@@ -254,15 +251,22 @@ static int g_queue_gamma_map[4];
 
 static struct ptm_priv_data g_ptm_priv_data;
 
-#ifndef NEW_NAPI
-static struct net_device g_net_dev[] = {
-    {
-        //name:   "ptm0",
-    	name:	"ptm_vr9",
-        init:   ptm_init,
-    },
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+static struct net_device_ops g_ptm_netdev_ops = {
+    .ndo_get_stats       = ptm_get_stats,
+    .ndo_open            = ptm_open,
+    .ndo_stop            = ptm_stop,
+    .ndo_start_xmit      = ptm_hard_start_xmit,
+    .ndo_validate_addr   = eth_validate_addr,
+    .ndo_set_mac_address = eth_mac_addr,
+    .ndo_change_mtu      = eth_change_mtu,
+    .ndo_do_ioctl        = ptm_ioctl,
+    .ndo_tx_timeout      = ptm_tx_timeout,
 };
 #endif
+
+static struct net_device *g_net_dev[1] = {0};
+static char *g_net_dev_name[1] = {"ptm_vr9"};
 
 static int g_ptm_prio_queue_map[8];
 
@@ -275,9 +279,12 @@ static void *g_xdata_addr = NULL;
   static void *g_data_led_trigger = NULL;
 #endif
 
-unsigned int ifx_ptm_dbg_enable = DBG_ENABLE_MASK_ERR | DBG_ENABLE_MASK_DEBUG_PRINT;
+unsigned int ifx_ptm_dbg_enable = DBG_ENABLE_MASK_ERR;
 
 static struct proc_dir_entry* g_ptm_dir = NULL;
+
+static unsigned int g_wrx_total_pdu[4] = {0};
+static unsigned int g_wrx_err_pdu[4] = {0};
 
 
 
@@ -287,39 +294,39 @@ static struct proc_dir_entry* g_ptm_dir = NULL;
  * ####################################
  */
 
-static int ptm_init(struct net_device *dev)
+static void ptm_setup(struct net_device *dev, int ndev)
 {
-    ether_setup(dev);   /*  assign some members */
-
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     /*  hook network operations */
     dev->get_stats       = ptm_get_stats;
     dev->open            = ptm_open;
     dev->stop            = ptm_stop;
-#ifdef NEW_NAPI
-    netif_napi_add(dev, &g_ptm_priv_data.napi,ptm_poll, 64);
-#else
-    dev->poll            = ptm_poll;
+  #ifdef CONFIG_IFX_PTM_RX_NAPI
+    dev->poll            = ptm_napi_poll;
     dev->weight          = 16;
-#endif
+  #endif
     dev->hard_start_xmit = ptm_hard_start_xmit;
     dev->do_ioctl        = ptm_ioctl;
     dev->tx_timeout      = ptm_tx_timeout;
+#else
+    dev->netdev_ops      = &g_ptm_netdev_ops;
+  #ifdef CONFIG_IFX_PTM_RX_NAPI
+    netif_napi_add(dev, &g_ptm_priv_data.itf[ndev].napi, ptm_napi_poll, 64);
+  #endif
+#endif
     dev->watchdog_timeo  = ETH_WATCHDOG_TIMEOUT;
-    dev->priv            = &g_ptm_priv_data;
 
     dev->dev_addr[0] = 0x00;
     dev->dev_addr[1] = 0x20;
 	dev->dev_addr[2] = 0xda;
 	dev->dev_addr[3] = 0x86;
 	dev->dev_addr[4] = 0x23;
-	dev->dev_addr[5] = 0x75;
-
-	return 0;
+	dev->dev_addr[5] = 0x75 + ndev;
 }
 
 static struct net_device_stats *ptm_get_stats(struct net_device *dev)
 {
-    if ( dev->priv != &g_ptm_priv_data )
+    if ( dev != g_net_dev[0] )
         return NULL;
 
     return &g_ptm_priv_data.itf[0].stats;
@@ -327,126 +334,43 @@ static struct net_device_stats *ptm_get_stats(struct net_device *dev)
 
 static int ptm_open(struct net_device *dev)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(dev == g_net_dev[0], "incorrect device");
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_IFX_PTM_RX_NAPI)
+    napi_enable(&g_ptm_priv_data.itf[0].napi);
+#endif
+
+    IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
 
     netif_start_queue(dev);
-
-#ifdef NEW_NAPI
-    napi_enable(&g_ptm_priv_data.napi);
-#endif
-    //SSH: ATTENTION: Turn Interrupt on, only if is napi_enabled
-    //Bugfix: If packet in rx arrives, before napi is enabled, nobody enabled messagebox interrupt (ptm_poll is not called)
-    IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
 
     return 0;
 }
 
 static int ptm_stop(struct net_device *dev)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(dev == g_net_dev[0], "incorrect device");
 
     IFX_REG_W32_MASK(1 | (1 << 17), 0, MBOX_IGU1_IER);
 
-    netif_stop_queue(dev);
-
-#ifdef NEW_NAPI
-    napi_disable(&g_ptm_priv_data.napi);
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32) && defined(CONFIG_IFX_PTM_RX_NAPI)
+    napi_disable(&g_ptm_priv_data.itf[0].napi);
 #endif
+
+    netif_stop_queue(dev);
 
     return 0;
 }
 
-#ifdef NEW_NAPI
-static int ptm_poll(struct napi_struct *napi, int quota)
+#ifdef CONFIG_IFX_PTM_RX_NAPI
+static unsigned int ptm_poll(int ndev, unsigned int work_to_do)
 {
-    unsigned int work_to_do = quota;
     unsigned int work_done = 0;
-    struct sk_buff *skb;
-    struct sk_buff *new_skb;
     volatile struct rx_descriptor *desc;
     struct rx_descriptor reg_desc;
+    struct sk_buff *skb, *new_skb;
 
-    //ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
-    while ( work_done < work_to_do ) {
-        desc = &WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos];
-        if ( desc->own /* || !desc->c */ )  //  if PP32 hold descriptor or descriptor not completed
-            break;
-        if ( ++g_ptm_priv_data.itf[0].rx_desc_pos == WAN_RX_DESC_NUM )
-            g_ptm_priv_data.itf[0].rx_desc_pos = 0;
-
-        reg_desc = *desc;
-        skb = get_skb_pointer(reg_desc.dataptr);
-        ASSERT(skb != NULL, "invalid pointer skb == NULL");
-
-        new_skb = alloc_skb_rx();
-        if ( new_skb != NULL ) {
-            skb_reserve(skb, reg_desc.byteoff);
-            skb_put(skb, reg_desc.datalen);
-
-            dump_skb(skb, DUMP_SKB_LEN, (char *)__func__, 0, 0, 0);
-
-            //  parse protocol header
-            skb->dev = g_ptm_priv_data.netdev;
-            skb->protocol = eth_type_trans(skb, skb->dev);
-
-            g_ptm_priv_data.netdev->last_rx = jiffies;
-
-            netif_receive_skb(skb);
-
-            g_ptm_priv_data.itf[0].stats.rx_packets++;
-            g_ptm_priv_data.itf[0].stats.rx_bytes += reg_desc.datalen;
-
-            reg_desc.dataptr = (unsigned int)new_skb->data & 0x0FFFFFFF;
-            reg_desc.byteoff = RX_HEAD_MAC_ADDR_ALIGNMENT;
-        }
-
-        reg_desc.datalen = RX_MAX_BUFFER_SIZE - RX_HEAD_MAC_ADDR_ALIGNMENT;
-        reg_desc.own     = 1;
-        reg_desc.c       = 0;
-
-        /*  write descriptor to memory  */
-        *((volatile unsigned int *)desc + 1) = *((unsigned int *)&reg_desc + 1);
-        wmb();
-        *(volatile unsigned int *)desc = *(unsigned int *)&reg_desc;
-
-        adsl_led_flash();
-
-        work_done++;
-    }
-   
-    //  interface down
-    if ( !netif_running(g_ptm_priv_data.netdev) ) {
-        netif_rx_complete(g_ptm_priv_data.netdev, napi);
-        return work_done;
-    }
-   
-    //  clear interrupt
-    IFX_REG_W32_MASK(0, 1, MBOX_IGU1_ISRC);
-
-    //  no more traffic
-
-	/* FIX crash in net_rx_action: 
-       AVM GRM: do not call netif_rx_complete if work_done == budget */
-
-    // if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
-	if (work_done < work_to_do) {
-        netif_rx_complete(g_ptm_priv_data.netdev, napi);
-        IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
-    }
-    
-    return work_done;
-}
-#else
-static int ptm_poll(struct net_device *dev, int *quota)
-{
-    unsigned int work_to_do = min(dev->quota, *quota);
-    unsigned int work_done = 0;
-    struct sk_buff *skb;
-    struct sk_buff *new_skb;
-    volatile struct rx_descriptor *desc;
-    struct rx_descriptor reg_desc;
-
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(ndev >= 0 && ndev < NUM_ENTITY(g_net_dev), "ndev = %d (wrong value)", ndev);
 
     while ( work_done < work_to_do ) {
         desc = &WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos];
@@ -467,12 +391,18 @@ static int ptm_poll(struct net_device *dev, int *quota)
             dump_skb(skb, DUMP_SKB_LEN, (char *)__func__, 0, 0, 0);
 
             //  parse protocol header
-            skb->dev = &g_net_dev[0];
+            skb->dev = g_net_dev[0];
             skb->protocol = eth_type_trans(skb, skb->dev);
 
-            g_net_dev[0].last_rx = jiffies;
+            g_net_dev[0]->last_rx = jiffies;
 
-            netif_receive_skb(skb);
+#ifdef CONFIG_AVM_PA
+            if (avm_pa_dev_receive(AVM_PA_DEVINFO(g_net_dev[0]), skb) != AVM_PA_RX_ACCELERATED) {
+#endif
+			netif_receive_skb(skb);
+#ifdef CONFIG_AVM_PA
+            }
+#endif
 
             g_ptm_priv_data.itf[0].stats.rx_packets++;
             g_ptm_priv_data.itf[0].stats.rx_bytes += reg_desc.datalen;
@@ -495,6 +425,19 @@ static int ptm_poll(struct net_device *dev, int *quota)
         work_done++;
     }
 
+    return work_done;
+}
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+static int ptm_napi_poll(struct net_device *dev, int *quota)
+{
+    int ndev = 0;
+    unsigned int work_to_do = min(dev->quota, *quota);
+    unsigned int work_done;
+
+    ASSERT(dev == g_net_dev[0], "incorrect device");
+
+    work_done = ptm_poll(ndev, work_to_do);
+
     *quota -= work_done;
 
     //  interface down
@@ -506,7 +449,12 @@ static int ptm_poll(struct net_device *dev, int *quota)
     //  clear interrupt
     IFX_REG_W32_MASK(0, 1, MBOX_IGU1_ISRC);
     //  no more traffic
-    if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+
+	/* FIX crash in net_rx_action: 
+       AVM GRM: do not call netif_rx_complete if work_done == budget */
+
+    // if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+	if (work_done < work_to_do) {
         netif_rx_complete(dev);
         IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
         return 0;
@@ -516,6 +464,38 @@ static int ptm_poll(struct net_device *dev, int *quota)
     dev->quota -= work_done;
     return 1;
 }
+  #else
+static int ptm_napi_poll(struct napi_struct *napi, int budget)
+{
+    int ndev = 0;
+    unsigned int work_done;
+
+    work_done = ptm_poll(ndev, budget);
+
+    //  interface down
+    if ( !netif_running(napi->dev) ) {
+        napi_complete(napi);
+        return work_done;
+    }
+
+    //  clear interrupt
+    IFX_REG_W32_MASK(0, 1, MBOX_IGU1_ISRC);
+    //  no more traffic
+
+	/* FIX crash in net_rx_action: 
+       AVM GRM: do not call netif_rx_complete if work_done == budget */
+
+    // if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+	if (work_done != budget) {
+        napi_complete(napi);
+        IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
+        return work_done;
+    }
+
+    //  next round
+    return work_done;
+}
+  #endif
 #endif
 
 static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -526,9 +506,8 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     struct tx_descriptor reg_desc = {0};
     struct sk_buff *skb_to_free;
     unsigned int byteoff;
-    unsigned int prio;
 
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(dev == g_net_dev[0], "incorrect device");
 
     if ( !g_showtime ) {
         err("not in showtime");
@@ -562,8 +541,6 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
         }
         skb_put(new_skb, skb->len);
         memcpy(new_skb->data, skb->data, skb->len);
-        /* AVMGRM: priority must be copied to! */
-        new_skb->priority = skb->priority;
         dev_kfree_skb_any(skb);
         skb = new_skb;
         byteoff = (unsigned int)skb->data & (DATA_BUFFER_ALIGNMENT - 1);
@@ -580,14 +557,11 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     if ( skb_to_free != NULL )
         dev_kfree_skb_any(skb_to_free);
 
-    /* AVMGRM: mapping AVM priorities (0 = highest) to VR9 (0 = lowest) */
-    prio = 7 - (skb->priority & TC_H_MIN_MASK);
-
     /*  update descriptor   */
     reg_desc.small   = 0;
     reg_desc.dataptr = (unsigned int)skb->data & (0x0FFFFFFF ^ (DATA_BUFFER_ALIGNMENT - 1));
     reg_desc.datalen = skb->len < ETH_ZLEN ? ETH_ZLEN : skb->len;
-    reg_desc.qid     = g_ptm_prio_queue_map[prio > 7 ? 7 : prio];
+    reg_desc.qid     = g_ptm_prio_queue_map[skb->priority > 7 ? 7 : skb->priority];
     reg_desc.byteoff = byteoff;
     reg_desc.own     = 1;
     reg_desc.c       = 1;
@@ -603,7 +577,7 @@ static int ptm_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
         skb_swap(skb);
     }
 
-    /*  write descriptor to memory  */
+    /*  write discriptor to memory  */
     *((volatile unsigned int *)desc + 1) = *((unsigned int *)&reg_desc + 1);
     wmb();
     *(volatile unsigned int *)desc = *(unsigned int *)&reg_desc;
@@ -623,7 +597,7 @@ PTM_HARD_START_XMIT_FAIL:
 
 static int ptm_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(dev == g_net_dev[0], "incorrect device");
 
     switch ( cmd )
     {
@@ -712,7 +686,7 @@ static int ptm_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 
 static void ptm_tx_timeout(struct net_device *dev)
 {
-    ASSERT(dev->priv == &g_ptm_priv_data, "incorrect device");
+    ASSERT(dev == g_net_dev[0], "incorrect device");
 
     /*  disable TX irq, release skb when sending new packet */
     IFX_REG_W32_MASK(1 << 17, 0, MBOX_IGU1_IER);
@@ -778,7 +752,7 @@ static INLINE struct sk_buff *get_skb_pointer(unsigned int dataptr)
     //  usually, CPE memory is less than 256M bytes
     //  so NULL means invalid pointer
     if ( dataptr == 0 ) {
-        //dbg("dataptr is 0, it's supposed to be invalid pointer");
+        dbg("dataptr is 0, it's supposed to be invalid pointer");
         return NULL;
     }
 
@@ -826,11 +800,14 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
 
         switch ( i ) {
             case 0:     //  RX
+#if defined(CONFIG_IFX_PTM_RX_NAPI)
                 IFX_REG_W32_MASK(1, 0, MBOX_IGU1_IER);
-#ifdef NEW_NAPI
-                netif_rx_schedule(g_ptm_priv_data.netdev, &g_ptm_priv_data.napi);
-#else
-                netif_rx_schedule(&g_net_dev[0]);
+  #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
+                netif_rx_schedule(g_net_dev[0]);
+  #else
+                napi_schedule(&g_ptm_priv_data.itf[0].napi);
+  #endif
+#endif
 #if defined(ENABLE_TMP_DBG) && ENABLE_TMP_DBG
                 {
                     volatile struct rx_descriptor *desc = &WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos];
@@ -840,7 +817,6 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
                     }
                 }
 #endif
-#endif
                 break;
             case 16:    //  SWAP
                 IFX_REG_W32_MASK(1 << 16, 0, MBOX_IGU1_IER);
@@ -848,11 +824,7 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
                 break;
             case 17:    //  TX
                 IFX_REG_W32_MASK(1 << 17, 0, MBOX_IGU1_IER);
-#ifdef NEW_NAPI
-                netif_wake_queue(g_ptm_priv_data.netdev);
-#else
-                netif_wake_queue(&g_net_dev[0]);
-#endif
+                netif_wake_queue(g_net_dev[0]);
                 break;
         }
     }
@@ -1073,15 +1045,16 @@ static int proc_read_version(char *buf, char **start, off_t offset, int count, i
 static int proc_read_wanmib(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
     int len = 0;
-    int i;
     volatile unsigned int *wrx_total_pdu[4] = {DREG_AR_AIIDLE_CNT0, DREG_AR_HEC_CNT0, DREG_AR_AIIDLE_CNT1, DREG_AR_HEC_CNT1};
+    volatile unsigned int *wrx_err_pdu[4] = {DREG_AR_CERRN_CNT0, DREG_AR_CERRN_CNT1, DREG_AR_CERRNP_CNT0, DREG_AR_CERRNP_CNT1};
+    int i;
 
     len += sprintf(page + off + len, "RX:\n");
     len += sprintf(page + off + len, "  wrx_total_pdu:   ");
     for ( i = 0; i < 4; i++ ) {
         if ( i != 0 )
             len += sprintf(page + off + len, ", ");
-        len += sprintf(page + off + len, "%10u", IFX_REG_R32(wrx_total_pdu[i]));
+        len += sprintf(page + off + len, "%10u", IFX_REG_R32(wrx_total_pdu[i]) - g_wrx_total_pdu[i]);
     }
     len += sprintf(page + off + len, "\n");
     len += sprintf(page + off + len, "  wrx_dropdes_pdu: ");
@@ -1089,6 +1062,13 @@ static int proc_read_wanmib(char *page, char **start, off_t off, int count, int 
         if ( i != 0 )
             len += sprintf(page + off + len, ", ");
         len += sprintf(page + off + len, "%10u", WAN_RX_MIB_TABLE(i)->wrx_dropdes_pdu);
+    }
+    len += sprintf(page + off + len, "\n");
+    len += sprintf(page + off + len, "  wrx_err_pdu:     ");
+    for ( i = 0; i < 4; i++ ) {
+        if ( i != 0 )
+            len += sprintf(page + off + len, ", ");
+        len += sprintf(page + off + len, "%10u", IFX_REG_R32(wrx_err_pdu[i]) - g_wrx_err_pdu[i]);
     }
     len += sprintf(page + off + len, "\n");
     len += sprintf(page + off + len, "  wrx_total_bytes: ");
@@ -1164,13 +1144,19 @@ static int proc_read_wanmib(char *page, char **start, off_t off, int count, int 
 
 static int proc_write_wanmib(struct file *file, const char *buf, unsigned long count, void *data)
 {
-	//SSH Stack zu groß
-    //char str[2048];
-	char str[128];
+    char *str;
     char *p;
     int len, rlen;
 
+    volatile unsigned int *wrx_total_pdu[4] = {DREG_AR_AIIDLE_CNT0, DREG_AR_HEC_CNT0, DREG_AR_AIIDLE_CNT1, DREG_AR_HEC_CNT1};
+    volatile unsigned int *wrx_err_pdu[4] = {DREG_AR_CERRN_CNT0, DREG_AR_CERRN_CNT1, DREG_AR_CERRNP_CNT0, DREG_AR_CERRNP_CNT1};
     int i;
+
+    str = vmalloc(2048);
+    if(!str) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
 
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
@@ -1178,16 +1164,26 @@ static int proc_write_wanmib(struct file *file, const char *buf, unsigned long c
         rlen--;
     str[rlen] = 0;
     for ( p = str; *p && *p <= ' '; p++, rlen-- );
-    if ( !*p )
+    if ( !*p ) {
+        vfree(str);
         return count;
-
-    if ( stricmp(p, "clear") == 0 || stricmp(p, "clean") == 0 ) {
-        for ( i = 0; i < 4; i++ )
-            memset((void*)WAN_RX_MIB_TABLE(i), 0, sizeof(*WAN_RX_MIB_TABLE(i)));
-        for ( i = 0; i < 8; i++ )
-            memset((void*)WAN_TX_MIB_TABLE(i), 0, sizeof(*WAN_TX_MIB_TABLE(i)));
     }
 
+    if ( stricmp(p, "clear") == 0 || stricmp(p, "clean") == 0 ) {
+        void *tmp;
+        for ( i = 0; i < 4; i++ ) {
+            tmp = (void*)WAN_RX_MIB_TABLE(i);
+            memset(tmp, 0, sizeof(*WAN_RX_MIB_TABLE(i)));
+            g_wrx_total_pdu[i] = IFX_REG_R32(wrx_total_pdu[i]);
+            g_wrx_err_pdu[i] = IFX_REG_R32(wrx_err_pdu[i]);
+        }
+        for ( i = 0; i < 8; i++ ) {
+            tmp = (void*)WAN_TX_MIB_TABLE(i);
+            memset(tmp, 0, sizeof(*WAN_TX_MIB_TABLE(i)));
+        }
+    }
+
+    vfree(str);
     return count;
 }
 
@@ -1198,7 +1194,7 @@ static int proc_read_prio(char *page, char **start, off_t off, int count, int *e
 
     len += sprintf(page + off + len,        "Priority to Queue Map:\n");
     len += sprintf(page + off + len,        "  prio     :  0  1  2  3  4  5  6  7\n");
-    len += sprintf(page + off + len,    "  ptm0     :");
+    len += sprintf(page + off + len,    "  ptm_vr9     :");
     for ( j = 0; j < NUM_ENTITY(g_ptm_prio_queue_map); j++ )
         len += sprintf(page + off + len,"  %d", g_ptm_prio_queue_map[j]);
     len += sprintf(page + off + len,    "\n");
@@ -1210,9 +1206,7 @@ static int proc_read_prio(char *page, char **start, off_t off, int count, int *e
 
 static int proc_write_prio(struct file *file, const char *buf, unsigned long count, void *data)
 {
-    //AVMbk 2048 is larger than max stack size 1024
-    char * local_buf; //[2048];
-    unsigned int local_buf_size = 2048;
+    char *local_buf;
     int len;
     char *p1, *p2;
     int colon = 1;
@@ -1220,15 +1214,13 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
     int prio = -1;
     int queue = -1;
 
-    //AVMbk
-    /* len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count; */
-    local_buf = (char *)vmalloc(local_buf_size);
-    if ( !local_buf ) {
-        printk("[dsl_vr9] kernel %s : vmalloc failed\n",__FUNCTION__);
-        return 0;
+    local_buf = vmalloc(2048);
+    if(!local_buf) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
     }
 
-    len = local_buf_size < count ? local_buf_size - 1 : count;
+    len = sizeof(local_buf) < count ? sizeof(local_buf) - 1 : count;
     len = len - copy_from_user(local_buf, buf, len);
     local_buf[len] = 0;
 
@@ -1237,7 +1229,7 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
     {
         if ( stricmp(p1, "help") == 0 )
         {
-            printk("echo <ptm0> prio xx queue xx [prio xx queue xx] > /proc/driver/ifx_ptm/prio\n");
+            printk("echo <ptm_vr9> prio xx queue xx [prio xx queue xx] > /proc/driver/ifx_ptm/prio\n");
             break;
         }
         else if ( stricmp(p1, "eth0") == 0 )
@@ -1250,11 +1242,11 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
             printk("eth1 is not valid\n");
             prio = queue = -1;
         }
-        else if ( stricmp(p1, "ptm0") == 0 )
+        else if ( stricmp(p1, "ptm_vr9") == 0 )
         {
             port = 2;
             prio = queue = -1;
-            printk("port = 2 (PTM0)\n");
+            printk("port = 2 (PTM_VR9)\n");
         }
         else if ( stricmp(p1, "pvc") == 0 )
         {
@@ -1305,9 +1297,7 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
         colon = 1;
     }
 
-    //AVMbk
     vfree(local_buf);
-
     return count;
 }
 
@@ -1521,10 +1511,7 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
         DBG_ENABLE_MASK_ALL
     };
 
-    //SSH Stack zu groß
-    //char str[2048];
-    char str[256];
-
+    char *str;
     char *p;
 
     int len, rlen;
@@ -1532,14 +1519,22 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
     int f_enable = 0;
     int i;
 
+    str = vmalloc(2048);
+    if(!str) {
+        printk(KERN_ERR "[%s/%d] no memory!!!\n", __func__, __LINE__);
+        return -ENOMEM;
+    }
+
     len = count < sizeof(str) ? count : sizeof(str) - 1;
     rlen = len - copy_from_user(str, buf, len);
     while ( rlen && str[rlen - 1] <= ' ' )
         rlen--;
     str[rlen] = 0;
     for ( p = str; *p && *p <= ' '; p++, rlen-- );
-    if ( !*p )
+    if ( !*p ) {
+        vfree(str);
         return 0;
+    }
 
     //  debugging feature for enter/leave showtime
     if ( strincmp(p, "enter", 5) == 0 && ifx_mei_atm_showtime_enter != NULL )
@@ -1581,6 +1576,7 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
         }
     }
 
+    vfree(str);
     return count;
 }
 #endif
@@ -1742,21 +1738,6 @@ static INLINE int ifx_ptm_version(char *buf)
     return len;
 }
 
-#ifdef MODULE
-static INLINE void reset_ppe(void)
-{
-    //  TODO:
-}
-#endif
-
-#ifdef NEW_NAPI
-	void setup_net_device( struct net_device* dev)
-	{
-		dev->init=ptm_init;
-		dev->destructor = free_netdev;
-	}
-#endif
-
 static INLINE int init_priv_data(void)
 {
     int i, j;
@@ -1785,10 +1766,6 @@ static INLINE int init_priv_data(void)
         for ( j = 0, q_accum = 0; j < max_packet_priority; j++, q_accum += q_step )
             g_ptm_prio_queue_map[j] = q_step - (q_accum + (p_step >> 1)) / p_step;
     }
-
-#ifdef NEW_NAPI
-    g_ptm_priv_data.netdev = alloc_netdev(0, "ptm_vr9", setup_net_device);
-#endif
 
     return IFX_SUCCESS;
 }
@@ -2073,16 +2050,11 @@ static int ptm_showtime_exit(void)
     return IFX_SUCCESS;
 }
 
-#if defined(NEW_NAPI) && defined(CONFIG_AVM_PA)
-static void ifxmips_ptm_dev_transmit(void *arg, struct sk_buff *skb)
+#ifdef CONFIG_AVM_PA
+static void pa_dev_transmit(void *arg, struct sk_buff *skb)
 {
-   int rc;
-   skb->dev = (struct net_device *)arg;
-   rc = dev_queue_xmit(skb);
-   if (rc != 0 && net_ratelimit()) {
-      printk(KERN_ERR "ifxmips_ptm_dev_transmit(%s) %d",
-                          ((struct net_device *)arg)->name, rc);
-   }
+    skb->dev = (struct net_device *) arg; /* wird nicht vom AVM PA gesetzt */
+    dev_queue_xmit(skb);
 }
 #endif
 
@@ -2106,14 +2078,8 @@ static int __devinit ifx_ptm_init(void)
 {
     int ret;
     struct port_cell_info port_cell = {0};
-#ifndef NEW_NAPI
     int i;
-#endif
-    static char ver_str[256];
-
-#ifdef MODULE   
-    reset_ppe();
-#endif
+    char ver_str[256];
 
     ret = init_priv_data();
     if ( ret != IFX_SUCCESS ) {
@@ -2128,17 +2094,33 @@ static int __devinit ifx_ptm_init(void)
         goto INIT_TABLES_FAIL;
     }
 
-#ifdef NEW_NAPI
-	ret = register_netdev(g_ptm_priv_data.netdev);
-	if (ret != IFX_SUCCESS)
-		goto REGISTER_NETDEV_FAIL;
-#else
     for ( i = 0; i < NUM_ENTITY(g_net_dev); i++ ) {
-        ret = register_netdev(&g_net_dev[i]);
+        g_net_dev[i] = alloc_netdev(0, g_net_dev_name[i], ether_setup);
+        if ( g_net_dev[i] == NULL )
+            goto ALLOC_NETDEV_FAIL;
+        ptm_setup(g_net_dev[i], i);
+    }
+
+    for ( i = 0; i < NUM_ENTITY(g_net_dev); i++ ) {
+        ret = register_netdev(g_net_dev[i]);
         if ( ret != IFX_SUCCESS )
             goto REGISTER_NETDEV_FAIL;
-    }
+#ifdef CONFIG_AVM_PA
+        {
+			struct net_device *dev = g_net_dev[i];
+            struct avm_pa_pid_cfg cfg;
+            snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
+            cfg.framing = avm_pa_framing_dev;
+            cfg.default_mtu = 1500;
+            cfg.tx_func = pa_dev_transmit;
+            cfg.tx_arg = dev;
+            if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
+                printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+			else
+                printk(KERN_INFO "%s: registered to AVM PA\n", cfg.name);
+        }
 #endif
+    }
 
     /*  register interrupt handler  */
     ret = request_irq(PPE_MAILBOX_IGU1_INT, mailbox_irq_handler, IRQF_DISABLED, "ptm_mailbox_isr", &g_ptm_priv_data);
@@ -2180,19 +2162,6 @@ static int __devinit ifx_ptm_init(void)
     ifx_ptm_version(ver_str);
     printk(KERN_INFO "%s", ver_str);
 
-#if defined(NEW_NAPI) && defined(CONFIG_AVM_PA)
-	{
-		struct net_device *dev = g_ptm_priv_data.netdev;
-		struct avm_pa_pid_cfg cfg;
-		snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
-		cfg.framing = avm_pa_framing_dev;
-		cfg.default_mtu = 1500;
-		cfg.tx_func = ifxmips_ptm_dev_transmit;
-		cfg.tx_arg = dev;
-		if (avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
-			printk(KERN_ERR "ifxmips_ptm: failed to register PA PID\n");
-	}
-#endif
     printk("ifxmips_ptm: PTM init succeed\n");
 
     return IFX_SUCCESS;
@@ -2200,13 +2169,16 @@ static int __devinit ifx_ptm_init(void)
 PP32_START_FAIL:
     free_irq(PPE_MAILBOX_IGU1_INT, &g_ptm_priv_data);
 REQUEST_IRQ_PPE_MAILBOX_IGU1_INT_FAIL:
+    i = NUM_ENTITY(g_net_dev);
 REGISTER_NETDEV_FAIL:
-#ifdef NEW_NAPI
-	unregister_netdev(g_ptm_priv_data.netdev);
-#else
     while ( i-- )
-        unregister_netdev(&g_net_dev[i]);
-#endif
+        unregister_netdev(g_net_dev[i]);
+    i = NUM_ENTITY(g_net_dev);
+ALLOC_NETDEV_FAIL:
+    while ( i-- ) {
+        free_netdev(g_net_dev[i]);
+        g_net_dev[i] = NULL;
+    }
 INIT_TABLES_FAIL:
 INIT_PRIV_DATA_FAIL:
     clear_priv_data();
@@ -2224,9 +2196,9 @@ INIT_PRIV_DATA_FAIL:
  */
 static void __exit ifx_ptm_exit(void)
 {
-#ifndef NEW_NAPI
     int i;
-#endif
+
+
 
     if( !IS_ERR(&ifx_mei_atm_showtime_enter) && &ifx_mei_atm_showtime_enter )
         ifx_mei_atm_showtime_enter = NULL;
@@ -2244,16 +2216,13 @@ static void __exit ifx_ptm_exit(void)
 
     free_irq(PPE_MAILBOX_IGU1_INT, &g_ptm_priv_data);
 
-#if defined(NEW_NAPI) && defined(CONFIG_AVM_PA)
-    avm_pa_dev_unregister(AVM_PA_DEVINFO(g_ptm_priv_data.netdev));
-#endif
-
-#ifdef NEW_NAPI
-    unregister_netdev(g_ptm_priv_data.netdev);
-#else
     for ( i = 0; i < NUM_ENTITY(g_net_dev); i++ )
-        unregister_netdev(&g_net_dev[i]);
-#endif
+        unregister_netdev(g_net_dev[i]);
+
+    for ( i = 0; i < NUM_ENTITY(g_net_dev); i++ ) {
+        free_netdev(g_net_dev[i]);
+        g_net_dev[i] = NULL;
+    }
 
     clear_tables();
 
@@ -2262,5 +2231,37 @@ static void __exit ifx_ptm_exit(void)
     clear_priv_data();
 }
 
+static int __init wanqos_en_setup(char *line) __attribute__((unused));
+static int __init wanqos_en_setup(char *line)
+{
+    wanqos_en = simple_strtoul(line, NULL, 0);
+
+    if ( wanqos_en < 1 || wanqos_en > 8 )
+        wanqos_en = 0;
+
+    return 0;
+}
+
+static int __init queue_gamma_map_setup(char *line) __attribute__((unused));
+static int __init queue_gamma_map_setup(char *line)
+
+{
+    char *p;
+    int i;
+
+    for ( i = 0, p = line; i < NUM_ENTITY(queue_gamma_map) && isxdigit(*p); i++ )
+    {
+        queue_gamma_map[i] = simple_strtoul(p, &p, 0);
+        if ( *p == ',' || *p == ';' || *p == ':' )
+            p++;
+    }
+
+    return 0;
+}
+
 module_init(ifx_ptm_init);
 module_exit(ifx_ptm_exit);
+#ifndef MODULE
+  __setup("wanqos_en=", wanqos_en_setup);
+  __setup("queue_gamma_map=", queue_gamma_map_setup);
+#endif

@@ -1,36 +1,20 @@
-
 /*------------------------------------------------------------------------------------------*\
- * Copyright (C) 2006,2007,...,2011 AVM GmbH <fritzbox_info@avm.de>                         *
- *                                                                                          *
- * All rights reserved.                                                                     *
- *                                                                                          *
- * Redistribution and use in source and binary forms, with or without                       *
- * modification, are permitted provided that the following conditions                       *
- * are met:                                                                                 *
- *                                                                                          *
- *     * Redistributions of source code must retain the above copyright                     *
- *       notice, this list of conditions and the following disclaimer.                      *
- *                                                                                          *
- *     * Redistributions in binary form must reproduce the above copyright                  *
- *       notice, this list of conditions and the following disclaimer in                    *
- *       the documentation and/or other materials provided with the distribution.           *
- *                                                                                          *
- *     * Neither the name of AVM nor the names of its contributors may be used              *
- *       to endorse or promote products derived from this software without                  *
- *       specific prior written permission.                                                 *
- *                                                                                          *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS                      *
- * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT                        *
- * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR                    *
- * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR            *
- * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,                    *
- * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,                      *
- * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR                       *
- * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF                   *
- * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING                     *
- * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS                       *
- * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.                             *
+ *   Copyright (C) 2006,2007,2008,2009,2010 AVM GmbH <fritzbox_info@avm.de>
+ *
+ *   This program is free software; you can redistribute it and/or modify
+ *   it under the terms of the GNU General Public License as published by
+ *   the Free Software Foundation version 2 of the License.
+ *
+ *   This program is distributed in the hope that it will be useful,
+ *   but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *   GNU General Public License for more details.
+ *
+ *   You should have received a copy of the GNU General Public License
+ *   along with this program; if not, write to the Free Software
+ *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 \*------------------------------------------------------------------------------------------*/
+
 
 #include <errno.h>
 #include <stdio.h>
@@ -45,9 +29,7 @@
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <net/if.h>
-/*--- #include <linux/avm_cpmac.h> ---*/
 #include "linux_avm_cpmac.h"
-
 
 char *usage[] = {
     "Usage: ",
@@ -55,7 +37,6 @@ char *usage[] = {
     "  cpmacconfig <device> mode <cpmac mode> [optional VIDs]",
     "                       modes: normal, ata, split, splitata, allports",
     "  cpmacconfig <device> mode special (<dev name>,<port>[,<port>...] [optional VIDs]",
-    "                       ports start at 0",
     "  cpmacconfig <device> addporttowan <port> [<optional VID>]",
     "  cpmacconfig <device> power <on interval> <off interval> <5 * (on|off|save)>",
     "  cpmacconfig <device> setreg <hex register> <hex value>",
@@ -67,8 +48,6 @@ char *usage[] = {
     "  cpmacconfig <device> test <value>",
     "  cpmacconfig <device> peek <location> [length [size]]",
     "  cpmacconfig <device> poke <location> <value> [size]",
-    "  cpmacconfig <device> mirror <from_port> <to_port> <enable_ingress> <enable_egress>",
-    "                       enable_* should be 0 or 1",
     0
 };
 
@@ -208,11 +187,11 @@ int main(int argc, char** argv) {
                 config.u.switch_config.device[device].target_mask = 0;
                 while(*(++ptr) != 0) {
                     char port = atoi(ptr);
-                    if((port < 0) || (port >= AVM_CPMAC_MAX_PORTS)) {
+                    if((port < 1) || (port > AVM_CPMAC_MAX_PORTS)) {
                         printf("Illegal port (%i) given\n", port);
                         goto usage_error;
                     }
-                    config.u.switch_config.device[device].target_mask |= 1 << port;
+                    config.u.switch_config.device[device].target_mask |= 1 << (port - 1);
                     ptr = strchr(ptr, ',');
                     if(ptr == NULL)
                         break;
@@ -347,15 +326,6 @@ int main(int argc, char** argv) {
 
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;
-    } else if(strcasecmp(cmd, "set_igmp_fwd") == 0) {
-        /* Execute set_igmp_fwd function in driver */
-        if(argc != 4)
-            goto usage_error;
-        config.type = AVM_CPMAC_IOCTL_CONFIG_SET_IGMP_FWD;
-        sscanf(argv[3], "%x", &config.u.value);
-
-        if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
-            goto ioctl_failed;
     } else if(strcasecmp(cmd, "support") == 0) {
         /* Print support data of the driver */
         if(argc != 3)
@@ -402,21 +372,6 @@ int main(int argc, char** argv) {
         if(argc > 5) {
             sscanf(argv[5], "%x", &config.u.peek.size);
         }
-        if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
-            goto ioctl_failed;
-    } else if(strcasecmp(cmd, "mirror") == 0) {
-        /* Configure port mirror */
-        if(argc != 7)
-            goto usage_error;
-        config.type = AVM_CPMAC_IOCTL_CONFIG_MIRROR_PORT;
-        sscanf(argv[3], "%x", &value);
-        config.u.mirror_port.mirror_from_port = (unsigned char) value;
-        sscanf(argv[4], "%x", &value);
-        config.u.mirror_port.mirror_to_port = (unsigned char) value;
-        sscanf(argv[5], "%x", &value);
-        config.u.mirror_port.enable_ingress = (unsigned char) value;
-        sscanf(argv[6], "%x", &value);
-        config.u.mirror_port.enable_egress = (unsigned char) value;
         if(ioctl(fd, AVM_CPMAC_IOCTL_GENERIC, (caddr_t) &ifr) < 0)
             goto ioctl_failed;
     } else {

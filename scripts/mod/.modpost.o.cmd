@@ -1,4 +1,4 @@
-cmd_scripts/mod/modpost.o := gcc -Wp,-MD,scripts/mod/.modpost.o.d -Wall -Wstrict-prototypes -O2 -fomit-frame-pointer      -c -o scripts/mod/modpost.o scripts/mod/modpost.c
+cmd_scripts/mod/modpost.o := gcc -Wp,-MD,scripts/mod/.modpost.o.d -Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer     -c -o scripts/mod/modpost.o scripts/mod/modpost.c
 
 deps_scripts/mod/modpost.o := \
   scripts/mod/modpost.c \

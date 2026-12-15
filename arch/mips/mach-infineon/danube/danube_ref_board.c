@@ -23,9 +23,9 @@
 
 
 
-
-
-
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
 
 #include <linux/module.h>
 #include <linux/types.h>
@@ -41,15 +41,6 @@
 #include <ifx_led.h>
 
 
-struct ifx_si_eiu_config g_si_eiu_config = {
-    .irq            = -1,   //  no serial input
-    .intsync        = 0,
-    .sampling_clk   = 0,
-    .shift_clk      = 0,
-    .group          = 0,
-    .active_high    = 0,
-};
-
 //  GPIO PIN to Module Mapping and default PIN configuration
 struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
     /*
@@ -60,6 +51,16 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
     {IFX_GPIO_MODULE_ASC0, IFX_GPIO_PIN_ID(0, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR},
     {IFX_GPIO_MODULE_ASC0, IFX_GPIO_PIN_ID(0, 12), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
 
+    /*
+     *  PAGE BUTTON DRIVER for DECT
+     */
+    {IFX_GPIO_MODULE_PAGE, IFX_GPIO_PIN_ID(1, 6), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_IN | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR },
+
+    /*
+     *  COSIC DRIVER for DECT
+     */
+    {IFX_GPIO_MODULE_DECT, IFX_GPIO_PIN_ID(0, 11), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    
     /*
      *  SSC (SPI)
      */
@@ -80,7 +81,7 @@ struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[] = {
      * LED (LED configuration for Danube V3 board)
      */
     {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 4), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
-    {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_SET | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_SET | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
+    {IFX_GPIO_MODULE_LED, IFX_GPIO_PIN_ID(0, 5), IFX_GPIO_IOCTL_PIN_CONFIG_DIR_OUT | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL0_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_ALTSEL1_CLEAR | IFX_GPIO_IOCTL_PIN_CONFIG_OD_SET},
 
     /*
      *  EBU CS1 (Unified Danube Board use EBU to control LEDs)
@@ -225,14 +226,14 @@ struct ifx_led_device g_board_led_hw_config[] = {
         .value_off          = 0,
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_EBU,
     },
-    {
+/*    {
         .name               = "dect_cs_d",
         .default_trigger    = NULL,
         .phys_id            = 9,
         .value_on           = 1,
         .value_off          = 0,
         .flags              = IFX_LED_DEVICE_FLAG_PHYS_EBU,
-    },
+    },*/
     {
         .name               = "vdsl2_spi_cs",
         .default_trigger    = NULL,
@@ -275,7 +276,7 @@ struct ifx_led_device g_board_led_hw_config[] = {
     },
     {
         .name               = "usb_power_on",
-        .default_trigger    = NULL,
+        .default_trigger    = "USB_VBUS",
         .phys_id            = 15,
         .value_on           = 1,
         .value_off          = 0,

@@ -11,10 +11,9 @@
 #include <asm/asm.h>
 #include <asm/asmmacro.h>
 #include <asm/regdef.h>
-#include <asm/irqflags.h>
-#include <asm/mipsregs.h> 
-#include <asm/stackframe.h> 
-#include <asm/isadep.h> 
+#include <asm/mipsregs.h>
+#include <asm/stackframe.h>
+#include <asm/isadep.h>
 #include <asm/thread_info.h>
 #include <asm/war.h>
 #ifdef CONFIG_MIPS_MT_SMTC

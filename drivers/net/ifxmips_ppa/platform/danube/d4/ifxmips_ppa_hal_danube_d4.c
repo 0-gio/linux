@@ -105,7 +105,7 @@
 
 #define ENABLE_FW_TX_QOS                        1
 
-#define ENABLE_DEBUG                            0
+#define ENABLE_DEBUG                            1
 
 #define ENABLE_ASSERT                           1
 
@@ -125,9 +125,12 @@
 
 #if defined(ENABLE_DEBUG_PRINT) && ENABLE_DEBUG_PRINT
   #undef  dbg
-  #define dbg(format, arg...)                   do { printk(KERN_WARNING __FILE__ ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
-#elif !defined(dbg)
-  #define dbg(format, arg...)
+  static unsigned int ifx_ppa_hal_dbg_enable = 0;
+  #define dbg(format, arg...)                   do { if ( ifx_ppa_hal_dbg_enable  ) printk(KERN_WARNING ":%d:%s: " format "\n", __LINE__, __FUNCTION__, ##arg); } while ( 0 )
+#else
+  #if !defined(dbg)
+    #define dbg(format, arg...)
+  #endif
 #endif
 
 #if defined(ENABLE_ASSERT) && ENABLE_ASSERT
@@ -891,6 +894,10 @@ static struct proc_dir_entry *g_ppa_ppe_d4_hal_proc_dir = NULL;
 
 int32_t (*ifx_ppa_drv_hal_generic_hook)(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)=NULL;
 EXPORT_SYMBOL(ifx_ppa_drv_hal_generic_hook);
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
+extern struct proc_dir_entry proc_root;
+#endif
 
 /*
  * ####################################
@@ -4585,7 +4592,7 @@ int32_t add_routing_entry(uint32_t f_is_lan,
             goto ADD_ROUTING_ENTRY_GOON;
     //  no empty entry
     ppa_lock_release(p_lock);
-    return -1;
+    return IFX_EAGAIN;
 
 ADD_ROUTING_ENTRY_GOON:
     entry += i * BITSIZEOF_UINT32;
@@ -4638,7 +4645,7 @@ ADD_ROUTING_ENTRY_GOON:
     ASSERT(p_entry != NULL, "p_entry == NULL");
     *p_entry = entry;
 
-    return 0;
+    return IFX_SUCCESS;
 }
 
 void del_routing_entry(uint32_t entry)
@@ -5613,7 +5620,100 @@ int32_t get_max_vfilter_entries(uint32_t vfilter_type)
 
 }
 
+static INLINE uint32_t ifx_ppa_drv_get_phys_port_num(void)
+{   
+        return 4 ;//IFX_PPA_PORT_NUM;
+}
 
+static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint32_t flag)
+{
+    switch (cmd)  {
+    
+    case PPA_GENERIC_WAN_INFO:
+        {
+            PPA_WAN_INFO *wan_info = (PPA_WAN_INFO *)buffer;
+            wan_info->mixed = ETH_PORTS_CFG->eth0_type;
+            //note, for a4/d4/e4, it does not support wan_port_map, so we directly hardcode the value here as defined in A5/D5/E5
+            if( wan_info->mixed ) 
+                wan_info->wan_port_map = 0x1;
+            else
+                wan_info->wan_port_map = 0x2; 
+        }
+        break;
+case PPA_GENERIC_HAL_GET_PORT_MIB:
+        {
+            int i=0; 
+            int num;
+            PPA_PORT_MIB *mib = (PPA_PORT_MIB*) buffer;
+
+            num = NUM_ENTITY(mib->mib_info) > ifx_ppa_drv_get_phys_port_num() ? ifx_ppa_drv_get_phys_port_num():NUM_ENTITY(mib->mib_info) ;
+            for(i=0; i<num; i++)
+            { 
+                mib->mib_info[i].ig_fast_brg_pkts = ITF_MIB_TBL(i)->ig_fast_brg_uni_pkts + ITF_MIB_TBL(i)->ig_fast_brg_mul_pkts + ITF_MIB_TBL(i)->ig_fast_brg_br_pkts;
+                mib->mib_info[i].ig_fast_brg_bytes = ITF_MIB_TBL(i)->ig_fast_brg_bytes;
+                mib->mib_info[i].ig_fast_rt_ipv4_udp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_uni_udp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv4_tcp_pkts = ITF_MIB_TBL(i)->ig_fast_rt_uni_tcp_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv4_mc_pkts = ITF_MIB_TBL(i)->ig_fast_rt_mul_pkts;
+                mib->mib_info[i].ig_fast_rt_ipv4_bytes = ITF_MIB_TBL(i)->ig_fast_rt_bytes;
+                mib->mib_info[i].ig_fast_rt_ipv6_udp_pkts = 0;
+                mib->mib_info[i].ig_fast_rt_ipv6_tcp_pkts = 0;
+                mib->mib_info[i].ig_fast_rt_ipv6_bytes = 0;
+                mib->mib_info[i].ig_cpu_pkts = ITF_MIB_TBL(i)->ig_cpu_pkts;
+                mib->mib_info[i].ig_cpu_bytes = ITF_MIB_TBL(i)->ig_cpu_bytes;
+                mib->mib_info[i].ig_drop_pkts = ITF_MIB_TBL(i)->ig_drop_pkts;
+                mib->mib_info[i].ig_drop_bytes = ITF_MIB_TBL(i)->ig_drop_bytes;
+                mib->mib_info[i].eg_fast_pkts = ITF_MIB_TBL(i)->eg_fast_pkts;
+                
+                if( i == 0 )
+                {
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_ETH;
+                    dbg("port[%d] flag: eth port\n", i);
+                }                
+                else if( i == 1 ) //for ase A4/E4 and danube a4, it sl DSL, but for Danube D4, it is WAN ethernet
+                {
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_ETH;
+                    dbg("port[%d] flag: DSL port\n", i);
+                }
+                else if( i == 2 )  // 2 is CPU port
+                {
+                   mib->mib_info[i].port_flag = PPA_PORT_MODE_CPU;
+                   dbg("port[%d] flag: CPU port\n", i);
+                }
+                else 
+                {
+                    mib->mib_info[i].port_flag = PPA_PORT_MODE_EXT;
+                    dbg("port[%d] flag: extension port\n", i);
+                }
+            }
+            mib->port_num = num;
+            dbg("port_num=%d\n", mib->port_num);
+        }
+        break;
+        
+    case PPA_GENERIC_HAL_CLEAR_PORT_MIB:
+        {
+            int i;
+            for(i = 0; i < ifx_ppa_drv_get_phys_port_num(); i ++)
+            {
+                 ppa_memset((void *)ITF_MIB_TBL(i), 0, sizeof(struct itf_mib));
+            }            
+        }
+        break;
+
+    case PPA_GENERIC_HAL_SET_DEBUG:
+        {
+            ifx_ppa_hal_dbg_enable = *(unsigned int *) buffer; 
+            dbg("Set ifx_ppa_hal_dbg_enable to 0x%x\n", ifx_ppa_hal_dbg_enable );                 
+        }
+        break; 
+
+    default:
+        return -1;
+    }
+
+    return 0;
+
+}
 
 /*
  * ####################################
@@ -5634,6 +5734,7 @@ static INLINE void hal_init(void)
     ppa_lock_init(&g_mac_lock);
     ppa_lock_init(&g_outer_vlan_lock);
     ppa_lock_init(&g_itf_cfg_lock);
+    ifx_ppa_drv_hal_generic_hook = ppa_hal_generic_hook;
 }
 
 static INLINE void hal_exit(void)

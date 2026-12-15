@@ -52,9 +52,9 @@
 #define TASK_STATE 0 /* offsetof(struct task_struct, state)	 # */
 #define TASK_THREAD_INFO 4 /* offsetof(struct task_struct, stack)	 # */
 #define TASK_FLAGS 12 /* offsetof(struct task_struct, flags)	 # */
-#define TASK_MM 172 /* offsetof(struct task_struct, mm)	 # */
-#define TASK_PID 208 /* offsetof(struct task_struct, pid)	 # */
-#define TASK_STRUCT_SIZE 1160 /* sizeof(struct task_struct)	 # */
+#define TASK_MM 224 /* offsetof(struct task_struct, mm)	 # */
+#define TASK_PID 256 /* offsetof(struct task_struct, pid)	 # */
+#define TASK_STRUCT_SIZE 1200 /* sizeof(struct task_struct)	 # */
 
 /* MIPS thread_info offsets. */
 #define TI_TASK 0 /* offsetof(struct thread_info, task)	 # */
@@ -65,64 +65,64 @@
 #define TI_PRE_COUNT 20 /* offsetof(struct thread_info, preempt_count)	 # */
 #define TI_ADDR_LIMIT 24 /* offsetof(struct thread_info, addr_limit)	 # */
 #define TI_RESTART_BLOCK 32 /* offsetof(struct thread_info, restart_block)	 # */
-#define TI_REGS 64 /* offsetof(struct thread_info, regs)	 # */
+#define TI_REGS 72 /* offsetof(struct thread_info, regs)	 # */
 #define _THREAD_SIZE 16384 /* THREAD_SIZE	 # */
 #define _THREAD_MASK 16383 /* THREAD_MASK	 # */
 
 /* MIPS specific thread_struct offsets. */
-#define THREAD_REG16 528 /* offsetof(struct task_struct, thread.reg16)	 # */
-#define THREAD_REG17 532 /* offsetof(struct task_struct, thread.reg17)	 # */
-#define THREAD_REG18 536 /* offsetof(struct task_struct, thread.reg18)	 # */
-#define THREAD_REG19 540 /* offsetof(struct task_struct, thread.reg19)	 # */
-#define THREAD_REG20 544 /* offsetof(struct task_struct, thread.reg20)	 # */
-#define THREAD_REG21 548 /* offsetof(struct task_struct, thread.reg21)	 # */
-#define THREAD_REG22 552 /* offsetof(struct task_struct, thread.reg22)	 # */
-#define THREAD_REG23 556 /* offsetof(struct task_struct, thread.reg23)	 # */
-#define THREAD_REG29 560 /* offsetof(struct task_struct, thread.reg29)	 # */
-#define THREAD_REG30 564 /* offsetof(struct task_struct, thread.reg30)	 # */
-#define THREAD_REG31 568 /* offsetof(struct task_struct, thread.reg31)	 # */
-#define THREAD_STATUS 572 /* offsetof(struct task_struct, thread.cp0_status)	 # */
-#define THREAD_FPU 576 /* offsetof(struct task_struct, thread.fpu)	 # */
-#define THREAD_BVADDR 892 /* offsetof(struct task_struct, thread.cp0_badvaddr)	 # */
-#define THREAD_BUADDR 896 /* offsetof(struct task_struct, thread.cp0_baduaddr)	 # */
-#define THREAD_ECODE 900 /* offsetof(struct task_struct, thread.error_code)	 # */
-#define THREAD_TRAPNO 904 /* offsetof(struct task_struct, thread.trap_no)	 # */
-#define THREAD_TRAMP 908 /* offsetof(struct task_struct, thread.irix_trampoline)	 # */
-#define THREAD_OLDCTX 912 /* offsetof(struct task_struct, thread.irix_oldctx)	 # */
+#define THREAD_REG16 560 /* offsetof(struct task_struct, thread.reg16)	 # */
+#define THREAD_REG17 564 /* offsetof(struct task_struct, thread.reg17)	 # */
+#define THREAD_REG18 568 /* offsetof(struct task_struct, thread.reg18)	 # */
+#define THREAD_REG19 572 /* offsetof(struct task_struct, thread.reg19)	 # */
+#define THREAD_REG20 576 /* offsetof(struct task_struct, thread.reg20)	 # */
+#define THREAD_REG21 580 /* offsetof(struct task_struct, thread.reg21)	 # */
+#define THREAD_REG22 584 /* offsetof(struct task_struct, thread.reg22)	 # */
+#define THREAD_REG23 588 /* offsetof(struct task_struct, thread.reg23)	 # */
+#define THREAD_REG29 592 /* offsetof(struct task_struct, thread.reg29)	 # */
+#define THREAD_REG30 596 /* offsetof(struct task_struct, thread.reg30)	 # */
+#define THREAD_REG31 600 /* offsetof(struct task_struct, thread.reg31)	 # */
+#define THREAD_STATUS 604 /* offsetof(struct task_struct, thread.cp0_status)	 # */
+#define THREAD_FPU 608 /* offsetof(struct task_struct, thread.fpu)	 # */
+#define THREAD_BVADDR 924 /* offsetof(struct task_struct, thread.cp0_badvaddr)	 # */
+#define THREAD_BUADDR 928 /* offsetof(struct task_struct, thread.cp0_baduaddr)	 # */
+#define THREAD_ECODE 932 /* offsetof(struct task_struct, thread.error_code)	 # */
+#define THREAD_TRAPNO 936 /* offsetof(struct task_struct, thread.trap_no)	 # */
+#define THREAD_TRAMP 940 /* offsetof(struct task_struct, thread.irix_trampoline)	 # */
+#define THREAD_OLDCTX 944 /* offsetof(struct task_struct, thread.irix_oldctx)	 # */
 
-#define THREAD_FPR0 576 /* offsetof(struct task_struct, thread.fpu.fpr[0])	 # */
-#define THREAD_FPR1 584 /* offsetof(struct task_struct, thread.fpu.fpr[1])	 # */
-#define THREAD_FPR2 592 /* offsetof(struct task_struct, thread.fpu.fpr[2])	 # */
-#define THREAD_FPR3 600 /* offsetof(struct task_struct, thread.fpu.fpr[3])	 # */
-#define THREAD_FPR4 608 /* offsetof(struct task_struct, thread.fpu.fpr[4])	 # */
-#define THREAD_FPR5 616 /* offsetof(struct task_struct, thread.fpu.fpr[5])	 # */
-#define THREAD_FPR6 624 /* offsetof(struct task_struct, thread.fpu.fpr[6])	 # */
-#define THREAD_FPR7 632 /* offsetof(struct task_struct, thread.fpu.fpr[7])	 # */
-#define THREAD_FPR8 640 /* offsetof(struct task_struct, thread.fpu.fpr[8])	 # */
-#define THREAD_FPR9 648 /* offsetof(struct task_struct, thread.fpu.fpr[9])	 # */
-#define THREAD_FPR10 656 /* offsetof(struct task_struct, thread.fpu.fpr[10])	 # */
-#define THREAD_FPR11 664 /* offsetof(struct task_struct, thread.fpu.fpr[11])	 # */
-#define THREAD_FPR12 672 /* offsetof(struct task_struct, thread.fpu.fpr[12])	 # */
-#define THREAD_FPR13 680 /* offsetof(struct task_struct, thread.fpu.fpr[13])	 # */
-#define THREAD_FPR14 688 /* offsetof(struct task_struct, thread.fpu.fpr[14])	 # */
-#define THREAD_FPR15 696 /* offsetof(struct task_struct, thread.fpu.fpr[15])	 # */
-#define THREAD_FPR16 704 /* offsetof(struct task_struct, thread.fpu.fpr[16])	 # */
-#define THREAD_FPR17 712 /* offsetof(struct task_struct, thread.fpu.fpr[17])	 # */
-#define THREAD_FPR18 720 /* offsetof(struct task_struct, thread.fpu.fpr[18])	 # */
-#define THREAD_FPR19 728 /* offsetof(struct task_struct, thread.fpu.fpr[19])	 # */
-#define THREAD_FPR20 736 /* offsetof(struct task_struct, thread.fpu.fpr[20])	 # */
-#define THREAD_FPR21 744 /* offsetof(struct task_struct, thread.fpu.fpr[21])	 # */
-#define THREAD_FPR22 752 /* offsetof(struct task_struct, thread.fpu.fpr[22])	 # */
-#define THREAD_FPR23 760 /* offsetof(struct task_struct, thread.fpu.fpr[23])	 # */
-#define THREAD_FPR24 768 /* offsetof(struct task_struct, thread.fpu.fpr[24])	 # */
-#define THREAD_FPR25 776 /* offsetof(struct task_struct, thread.fpu.fpr[25])	 # */
-#define THREAD_FPR26 784 /* offsetof(struct task_struct, thread.fpu.fpr[26])	 # */
-#define THREAD_FPR27 792 /* offsetof(struct task_struct, thread.fpu.fpr[27])	 # */
-#define THREAD_FPR28 800 /* offsetof(struct task_struct, thread.fpu.fpr[28])	 # */
-#define THREAD_FPR29 808 /* offsetof(struct task_struct, thread.fpu.fpr[29])	 # */
-#define THREAD_FPR30 816 /* offsetof(struct task_struct, thread.fpu.fpr[30])	 # */
-#define THREAD_FPR31 824 /* offsetof(struct task_struct, thread.fpu.fpr[31])	 # */
-#define THREAD_FCR31 832 /* offsetof(struct task_struct, thread.fpu.fcr31)	 # */
+#define THREAD_FPR0 608 /* offsetof(struct task_struct, thread.fpu.fpr[0])	 # */
+#define THREAD_FPR1 616 /* offsetof(struct task_struct, thread.fpu.fpr[1])	 # */
+#define THREAD_FPR2 624 /* offsetof(struct task_struct, thread.fpu.fpr[2])	 # */
+#define THREAD_FPR3 632 /* offsetof(struct task_struct, thread.fpu.fpr[3])	 # */
+#define THREAD_FPR4 640 /* offsetof(struct task_struct, thread.fpu.fpr[4])	 # */
+#define THREAD_FPR5 648 /* offsetof(struct task_struct, thread.fpu.fpr[5])	 # */
+#define THREAD_FPR6 656 /* offsetof(struct task_struct, thread.fpu.fpr[6])	 # */
+#define THREAD_FPR7 664 /* offsetof(struct task_struct, thread.fpu.fpr[7])	 # */
+#define THREAD_FPR8 672 /* offsetof(struct task_struct, thread.fpu.fpr[8])	 # */
+#define THREAD_FPR9 680 /* offsetof(struct task_struct, thread.fpu.fpr[9])	 # */
+#define THREAD_FPR10 688 /* offsetof(struct task_struct, thread.fpu.fpr[10])	 # */
+#define THREAD_FPR11 696 /* offsetof(struct task_struct, thread.fpu.fpr[11])	 # */
+#define THREAD_FPR12 704 /* offsetof(struct task_struct, thread.fpu.fpr[12])	 # */
+#define THREAD_FPR13 712 /* offsetof(struct task_struct, thread.fpu.fpr[13])	 # */
+#define THREAD_FPR14 720 /* offsetof(struct task_struct, thread.fpu.fpr[14])	 # */
+#define THREAD_FPR15 728 /* offsetof(struct task_struct, thread.fpu.fpr[15])	 # */
+#define THREAD_FPR16 736 /* offsetof(struct task_struct, thread.fpu.fpr[16])	 # */
+#define THREAD_FPR17 744 /* offsetof(struct task_struct, thread.fpu.fpr[17])	 # */
+#define THREAD_FPR18 752 /* offsetof(struct task_struct, thread.fpu.fpr[18])	 # */
+#define THREAD_FPR19 760 /* offsetof(struct task_struct, thread.fpu.fpr[19])	 # */
+#define THREAD_FPR20 768 /* offsetof(struct task_struct, thread.fpu.fpr[20])	 # */
+#define THREAD_FPR21 776 /* offsetof(struct task_struct, thread.fpu.fpr[21])	 # */
+#define THREAD_FPR22 784 /* offsetof(struct task_struct, thread.fpu.fpr[22])	 # */
+#define THREAD_FPR23 792 /* offsetof(struct task_struct, thread.fpu.fpr[23])	 # */
+#define THREAD_FPR24 800 /* offsetof(struct task_struct, thread.fpu.fpr[24])	 # */
+#define THREAD_FPR25 808 /* offsetof(struct task_struct, thread.fpu.fpr[25])	 # */
+#define THREAD_FPR26 816 /* offsetof(struct task_struct, thread.fpu.fpr[26])	 # */
+#define THREAD_FPR27 824 /* offsetof(struct task_struct, thread.fpu.fpr[27])	 # */
+#define THREAD_FPR28 832 /* offsetof(struct task_struct, thread.fpu.fpr[28])	 # */
+#define THREAD_FPR29 840 /* offsetof(struct task_struct, thread.fpu.fpr[29])	 # */
+#define THREAD_FPR30 848 /* offsetof(struct task_struct, thread.fpu.fpr[30])	 # */
+#define THREAD_FPR31 856 /* offsetof(struct task_struct, thread.fpu.fpr[31])	 # */
+#define THREAD_FCR31 864 /* offsetof(struct task_struct, thread.fpu.fcr31)	 # */
 
 /* Size of struct page */
 #define STRUCT_PAGE_SIZE 32 /* sizeof(struct page)	 # */
@@ -130,10 +130,7 @@
 /* Linux mm_struct offsets. */
 #define MM_USERS 40 /* offsetof(struct mm_struct, mm_users)	 # */
 #define MM_PGD 36 /* offsetof(struct mm_struct, pgd)	 # */
-#define MM_CONTEXT 320 /* offsetof(struct mm_struct, context)	 # */
-
-#define _PAGE_SIZE 4096 /* PAGE_SIZE	 # */
-#define _PAGE_SHIFT 12 /* PAGE_SHIFT	 # */
+#define MM_CONTEXT 332 /* offsetof(struct mm_struct, context)	 # */
 
 #define _PGD_T_SIZE 4 /* sizeof(pgd_t)	 # */
 #define _PMD_T_SIZE 4 /* sizeof(pmd_t)	 # */

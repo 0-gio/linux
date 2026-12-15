@@ -1,1 +1,1 @@
-/home/jpluschke/FBox/test/GPL_test/7390_05.20-21864/GPL/linux-2.6.28/drivers/char/ubik2/linux_ubik2_interface.h
+/home/jpluschke/FBox/test/GPL_test/7330_05.20-22011/GPL/linux-2.6.32/drivers/char/ubik2/linux_ubik2_interface.h

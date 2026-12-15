@@ -78,7 +78,7 @@ int32_t ppa_ioctl_get_dsl_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA 
     int res=IFX_FAILURE;
 
     
-    ppa_memset(&cmd_info->dsl_mib_info, 0, sizeof(cmd_info->dsl_mib_info) );
+    ppa_memset(&cmd_info->dsl_mib_info.mib, 0, sizeof(cmd_info->dsl_mib_info.mib) );
 
     res = ifx_ppa_get_dsl_mib( &cmd_info->dsl_mib_info.mib, cmd_info->dsl_mib_info.flags);
     
@@ -95,7 +95,46 @@ int32_t ppa_ioctl_clear_dsl_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DAT
     return res;
 }
 
+int32_t ifx_ppa_get_port_mib(PPA_PORT_MIB *mib, uint32_t flag)
+{
+    if( !ifx_ppa_drv_hal_generic_hook ) 
+        return IFX_FAILURE;
+
+    return ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_HAL_GET_PORT_MIB,(void *)mib, 0 ); 
+}
+
+int32_t ppa_ioctl_get_port_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
+{
+    int res=IFX_FAILURE;
+
+    ppa_memset(&cmd_info->port_mib_info.mib, 0, sizeof(cmd_info->port_mib_info.mib) );
+
+    res = ifx_ppa_get_port_mib( &cmd_info->port_mib_info.mib, cmd_info->port_mib_info.flags);
+    
+    if ( ppa_copy_to_user( (void *)arg, &cmd_info->port_mib_info, sizeof(cmd_info->port_mib_info)) != 0 )
+        return IFX_FAILURE;
+
+    return res;
+}
+
+int32_t ifx_ppa_clear_port_mib(PPA_PORT_MIB *mib, uint32_t flag)
+{
+    if(!ifx_ppa_drv_hal_generic_hook ) 
+        return IFX_FAILURE;
+
+    return ifx_ppa_drv_hal_generic_hook(PPA_GENERIC_HAL_CLEAR_PORT_MIB,(void *)mib, 0 ); 
+}
+
+int32_t ppa_ioctl_clear_port_mib(unsigned int cmd, unsigned long arg, PPA_CMD_DATA *cmd_info)
+{
+    int32_t res = ifx_ppa_clear_port_mib( &cmd_info->port_mib_info.mib, cmd_info->port_mib_info.flags);    
+    
+    return res;
+}
+
 EXPORT_SYMBOL(ppa_ioctl_get_dsl_mib);
 EXPORT_SYMBOL(ppa_ioctl_clear_dsl_mib);
+EXPORT_SYMBOL(ppa_ioctl_get_port_mib);
+EXPORT_SYMBOL(ppa_ioctl_clear_port_mib);
 
 

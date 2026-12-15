@@ -2,11 +2,11 @@
 **
 ** FILE NAME    : ifxmips_dma_core.c
 ** PROJECT      : IFX UEIP
-** MODULES      : Central DMA 
+** MODULES      : Central DMA
 **
 ** DATE         : 03 June 2009
-** AUTHOR       : Reddy Mallikarjuna 
-** DESCRIPTION  : IFX Cross-Platform Central DMA driver 
+** AUTHOR       : Reddy Mallikarjuna
+** DESCRIPTION  : IFX Cross-Platform Central DMA driver
 ** COPYRIGHT    :       Copyright (c) 2009
 **                      Infineon Technologies AG
 **                      Am Campeon 1-12, 85579 Neubiberg, Germany
@@ -26,7 +26,6 @@
   \ingroup IFX_DMA_CORE
   \brief DMA driver main source file.
 */
-
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/sched.h>
@@ -44,7 +43,6 @@
 #include <asm/uaccess.h>
 #include <linux/errno.h>
 #include <asm/io.h>
-#include <linux/semaphore.h>
 #include <linux/version.h>
 
 #include <ifx_types.h>
@@ -53,7 +51,7 @@
 #include <ifx_pmu.h>
 #include <ifx_dma_core.h>
 #include "ifxmips_dma_reg.h"
-#if defined(CONFIG_DANUBE)  
+#if defined(CONFIG_DANUBE)
 #include "ifxmips_dma_danube.h"
 #elif defined(CONFIG_AMAZON_SE)
 #include "ifxmips_dma_amazon_se.h"
@@ -61,6 +59,8 @@
 #include "ifxmips_dma_ar9.h"
 #elif defined(CONFIG_VR9)
 #include "ifxmips_dma_vr9.h"
+#elif defined(CONFIG_AR10)
+#include "ifxmips_dma_ar10.h"
 #else
 #error Platform is not specified!
 #endif
@@ -73,9 +73,8 @@
 #define DMA_INT_BUDGET                  20
 #define DMA_MAJOR 						250
 #define IFX_DMA_DRV_MODULE_NAME         "ifxmips_dma_core"
-#define IFX_DRV_MODULE_VERSION           "1.0.10"
-static char version[] __devinitdata =
-        IFX_DMA_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " \n";
+#define IFX_DRV_MODULE_VERSION           "1.0.15"
+static char version[] = IFX_DMA_DRV_MODULE_NAME ".c:v" IFX_DRV_MODULE_VERSION " \n";
 
 static struct proc_dir_entry*           g_dma_dir;
 static u64*                             g_desc_list;
@@ -86,7 +85,7 @@ static u64 *g_desc_list_backup 			= NULL;
 static _dma_device_info  				dma_devs[MAX_DMA_DEVICE_NUM];
 static _dma_channel_info 				dma_chan[MAX_DMA_CHANNEL_NUM];
 
-#ifdef CONFIG_NAPI_ENABLED 
+#ifdef CONFIG_NAPI_ENABLED
 static volatile u32 g_dma_poll_int_status = 0;
 
 /*--- #define DEBUG_REGISTERS ---*/
@@ -252,7 +251,7 @@ static void enable_ch_irq(_dma_channel_info* pCh) {
 }
 
 /*------------------------------------------------------------------------------------------*\
- * Dsiable the DMA channel Interrupt
+ * Disable the DMA channel Interrupt
 \*------------------------------------------------------------------------------------------*/
 static void disable_ch_irq(_dma_channel_info* pCh) {
     int chan_no = (int)(pCh - dma_chan);
@@ -321,7 +320,7 @@ static void reset_chan(_dma_channel_info* pCh) {
 \*------------------------------------------------------------------------------------------*/
 static void rx_chan_intr_handler(int chan_no) {
     unsigned int tmp, cis;
-    
+
     _dma_device_info* pDev = (_dma_device_info*)dma_chan[chan_no].dma_dev;
     _dma_channel_info* pCh = &dma_chan[chan_no];
     struct rx_desc* rx_desc_p;
@@ -344,18 +343,18 @@ static void rx_chan_intr_handler(int chan_no) {
         IFX_REG_W32(tmp, IFX_DMA_CS_REG);
         DMA_IRQ_UNLOCK(pCh);
     } else {
-        /* Read channel interrupt status bit to determine if we should wait or move forward */ 
+        /* Read channel interrupt status bit to determine if we should wait or move forward */
         DMA_IRQ_LOCK(pCh);
         /* Clear the DMA Node status register bit to remove the dummy interrupts */
         IFX_REG_W32((1 << chan_no), IFX_DMA_IRNCR_REG);
         tmp = IFX_REG_R32(IFX_DMA_CS_REG);
         IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
         cis = IFX_REG_R32(IFX_DMA_CIS_REG);
-        /* 
-         * In most cases, interrupt bit has been cleared in the first branch, it will 
+        /*
+         * In most cases, interrupt bit has been cleared in the first branch, it will
          * hit the following. However, in some corner cases, the above branch doesn't happen,
-         * so it indicates that interrupt is received actually, but OWN bit and 
-         * Complete bit not update yet, so go back to DMA tasklet and let DMA tasklet 
+         * so it indicates that interrupt is received actually, but OWN bit and
+         * Complete bit not update yet, so go back to DMA tasklet and let DMA tasklet
          * wait <polling>. This is the most efficient way.
          * NB, only EOP and Descript Complete interrupt enabled in Channel Interrupt Enable Register.
          */
@@ -363,17 +362,17 @@ static void rx_chan_intr_handler(int chan_no) {
             if (rx_desc_p->status.field.OWN != IFX_CPU_OWN) {
                 g_dma_int_status &= ~(1 << chan_no);
             }
-            /* 
-             * Enable this channel interrupt again after processing all packets available 
+            /*
+             * Enable this channel interrupt again after processing all packets available
              * Placing this line at the last line will avoid interrupt coming again
              * in heavy load to great extent
-             */ 
-            IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG); 
+             */
+            IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG);
         }
         IFX_REG_W32(tmp, IFX_DMA_CS_REG);
         DMA_IRQ_UNLOCK(pCh);
     }
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
     /* remember that we ran out of descriptors, don't trigger polling now */
     if (cis & DMA_CIS_DUR)
         pCh->dur = 1;
@@ -387,28 +386,75 @@ static void tx_chan_intr_handler(int chan_no) {
     unsigned int tmp, cis;
     _dma_device_info* pDev = (_dma_device_info*)dma_chan[chan_no].dma_dev;
     _dma_channel_info* pCh = &dma_chan[chan_no];
-	struct tx_desc* tx_desc_p = (struct tx_desc*)pCh->desc_base + pCh->curr_desc;
-    
+    struct tx_desc* tx_desc_p = (struct tx_desc*)pCh->desc_base + pCh->curr_desc;
+
     DMA_IRQ_LOCK(pCh);
     tmp = IFX_REG_R32(IFX_DMA_CS_REG);
     IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
     cis = IFX_REG_R32(IFX_DMA_CIS_REG);
     IFX_REG_W32( (cis | DMA_CIS_ALL), IFX_DMA_CIS_REG);
-    IFX_REG_W32(tmp, IFX_DMA_CS_REG); 
-    
+    IFX_REG_W32(tmp, IFX_DMA_CS_REG);
+
     pDev->current_tx_chan = pCh->rel_chan_no;
     /*  DMA Descriptor update by Hardware is not sync with DMA interrupt (EOP/Complete).
     To ensure descriptor is available before sending psudo interrupt to the client drivers.*/
     if(!(tx_desc_p->status.field.OWN == IFX_DMA_OWN)) {
        if ((cis & DMA_CIS_EOP) && pDev->intr_handler) {
-        	pDev->intr_handler(pDev, TRANSMIT_CPT_INT);
-			g_dma_int_status &= ~(1 << chan_no);
-		}
+           pDev->intr_handler(pDev, TRANSMIT_CPT_INT);
+           g_dma_int_status &= ~(1 << chan_no);
+       }
     }
-    
+
     DMA_IRQ_UNLOCK(pCh);
 }
+/* Handle the Rx channel interrupt handler*/
+void rx_chan_handler(int chan_no)
+{
+    unsigned int tmp ;
+    _dma_device_info* pDev = (_dma_device_info*)dma_chan[chan_no].dma_dev;
+    _dma_channel_info* pCh = &dma_chan[chan_no];
+    struct rx_desc* rx_desc_p;
 
+    /* Handle command complete interrupt */
+    rx_desc_p = (struct rx_desc*)pCh->desc_base + pCh->prev_desc;
+    if (rx_desc_p->status.field.OWN == IFX_CPU_OWN  && rx_desc_p->status.field.C) {
+        /* Everything is correct, then we inform the upper layer */
+        pDev->current_rx_chan = pCh->rel_chan_no;
+        if (pDev->intr_handler) {
+            pDev->intr_handler(pDev, RCV_INT);
+        }
+        /* Clear interrupt status bits once we sendout the psuedo interrupt to client driver */
+        DMA_IRQ_LOCK(pCh);
+        tmp = IFX_REG_R32(IFX_DMA_CS_REG);
+        IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
+        IFX_REG_W32( (IFX_REG_R32(IFX_DMA_CIS_REG) | DMA_CIS_ALL), IFX_DMA_CIS_REG);
+        IFX_REG_W32(tmp, IFX_DMA_CS_REG);
+        /*
+            * Enable this channel interrupt again after processing all packets available
+            * Placing this line at the last line will avoid interrupt coming again
+            * in heavy load to great extent
+        */
+        IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG);
+        DMA_IRQ_UNLOCK(pCh);
+        pCh->prev_desc = (pCh->prev_desc + 1) % (pCh->desc_len);
+    } else {
+        /*
+        unsigned int tmp1; */
+        DMA_IRQ_LOCK(pCh);
+        /*tmp = IFX_REG_R32(IFX_DMA_CS_REG);
+        IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
+        tmp1 = IFX_REG_R32(IFX_DMA_CIS_REG);
+        IFX_REG_W32(tmp, IFX_DMA_CS_REG); */
+        /*
+            * Enable this channel interrupt again after processing all packets available
+            * Placing this line at the last line will avoid interrupt coming again
+            * in heavy load to great extent
+        */
+        IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG);
+        DMA_IRQ_UNLOCK(pCh);
+        /*printk(KERN_ERR "%s: should not be here (dma cis: 0x%8x)\n", __func__,tmp1); */
+    }
+}
 
 /*------------------------------------------------------------------------------------------*\
  * Trigger when taklet schedule calls
@@ -462,7 +508,7 @@ static void do_dma_tasklet(unsigned long unused) {
 /*------------------------------------------------------------------------------------------*\
  * This function works as the following,
  * 1) Valid check
- * 2) Disable interrupt on this DMA channel, so that no further interrupts are coming 
+ * 2) Disable interrupt on this DMA channel, so that no further interrupts are coming
  *    when DMA tasklet is running. However, it still allows other DMA channel interrupt
  *    to come in.
  * 3) Record interrupt on this DMA channel, and dispatch it to DMA tasklet later
@@ -483,6 +529,7 @@ static irqreturn_t dma_interrupt(int irq, void *dev_id) {
     }
 
     if (chan_no < 0 ||chan_no > (MAX_DMA_CHANNEL_NUM - 1)) {
+        printk(KERN_ERR "%s: dma_interrupt irq=%d chan_no=%d\n", __func__,irq,chan_no);
         return IRQ_NONE;
     }
     /*
@@ -495,10 +542,21 @@ static irqreturn_t dma_interrupt(int irq, void *dev_id) {
         return IRQ_HANDLED;
     }
 
+#if defined (CONFIG_AMAZON_SE)
+    /* SDIO channels direct call interrupt routine, without tasklet schedule*/
+	if (chan_no == 6) {
+		rx_chan_handler(chan_no);
+    	return IRQ_HANDLED;
+	}
+	if (chan_no == 7) {
+		tx_chan_intr_handler(chan_no);
+    	return IRQ_HANDLED;
+	}
+#endif
     /* Record this channel interrupt for tasklet */
     g_dma_int_status |= (1 << chan_no);
 
-#ifdef CONFIG_NAPI_ENABLED 
+#ifdef CONFIG_NAPI_ENABLED
     if (pCh->dir == IFX_DMA_RX_CH) {
         _dma_device_info* pDev = (_dma_device_info*)pCh->dma_dev;
         if (pDev->activate_poll) {
@@ -523,40 +581,24 @@ static irqreturn_t dma_interrupt(int irq, void *dev_id) {
 }
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void dma_device_suspend_tasklet(void) {
-    tasklet_disable(&dma_tasklet);
-}
-EXPORT_SYMBOL(dma_device_suspend_tasklet);
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-void dma_device_resume_tasklet(void) {
-    tasklet_enable(&dma_tasklet);
-}
-EXPORT_SYMBOL(dma_device_resume_tasklet);
-
-/*------------------------------------------------------------------------------------------*\
-  \fn _dma_device_info* dma_device_reserve(IFX_char_t* dev_name)
-  \ingroup  IFX_DMA_DRV_API
-  \brief Reserve the dma device port
-  
-  This function should call before the dma_device_register
-  It is reserved the dma device port if the port is supported and send the dma device info pointer
-  \param    dev_name --> The supported port device name.
-  \return on success send dma devcie pointer else NULL
+ * This function should call before the dma_device_register
+ * It is reserved the dma device port if the port is supported and send the dma device info pointer
+ * \param    dev_name --> The supported port device name.
+ * \return on success send dma devcie pointer else NULL
 \*------------------------------------------------------------------------------------------*/
 _dma_device_info* dma_device_reserve(IFX_char_t* dev_name) {
     int i;
-    
+
     for (i = 0; i < MAX_DMA_DEVICE_NUM; i++) {
         if (strcmp(dev_name, dma_devs[i].device_name) == 0) {
             if(dma_devs[i].port_reserved) {
                 return NULL;
             }
             dma_devs[i].port_reserved = IFX_TRUE;
+#ifdef CONFIG_NAPI_ENABLED
             dma_devs[i].activate_poll   = NULL;
             dma_devs[i].inactivate_poll = NULL;
+#endif /* CONFIG_NAPI_ENABLED */
             return &dma_devs[i];
         }
     }
@@ -568,10 +610,10 @@ EXPORT_SYMBOL(dma_device_reserve);
   \fn int dma_device_release(_dma_device_info* dev)
   \ingroup  IFX_DMA_DRV_API
   \brief Unreseve the dma device port
-  
+
   This function will called after the dma_device_unregister
   This fucnction unreseve the port.
-  
+
   \param    dev --> pointer to DMA device structure
   \return IFX_SUCCESS
 \*------------------------------------------------------------------------------------------*/
@@ -585,6 +627,7 @@ int dma_device_release(_dma_device_info* dev) {
             }
         }
     }
+    printk(KERN_ERR "%s: Device Port released failed: %s\n", __func__,dev->device_name);
     return IFX_ERROR;
 }
 EXPORT_SYMBOL(dma_device_release);
@@ -593,13 +636,13 @@ EXPORT_SYMBOL(dma_device_release);
   \fn int dma_device_register(_dma_device_info* dev)
   \ingroup  IFX_DMA_DRV_API
   \brief Register with DMA device driver.
-  
+
   This function registers with dma device driver to handle dma functionality.
   Should provide the configuration info during the register with dma device.
   if not provide channel/port configuration info, then take default values.
   This function should call after dma_device_reserve function.
   This function configure the Tx/Rx channel info as well as device port info
-  
+
   \param    dev --> pointer to DMA device structure
   \return IFX_SUCCESS/IFX_ERROR
 \*------------------------------------------------------------------------------------------*/
@@ -612,7 +655,7 @@ int dma_device_register(_dma_device_info* dev) {
     struct rx_desc* rx_desc_p;
     struct tx_desc* tx_desc_p;
     int port_no = dev->port_num;
-    
+
     if (port_no < 0 || port_no > MAX_DMA_DEVICE_NUM)
         printk(KERN_ERR "%s: Wrong port number(%d)!!!\n", __func__,port_no);
     /* burst length Configration */
@@ -620,21 +663,21 @@ int dma_device_register(_dma_device_info* dev) {
         case 8:
             txbl = IFX_DMA_BURSTL_8;
             break;
-        case 4:  
+        case 4:
             txbl = IFX_DMA_BURSTL_4;
             break;
-        default: 
+        default:
             txbl = IFX_DMA_PORT_DEFAULT_TX_BURST_LEN;
     }
     switch(dev->rx_burst_len) {
-        case 8: 
+        case 8:
             rxbl = IFX_DMA_BURSTL_8;
             break;
-        case 4:  
-            rxbl = IFX_DMA_BURSTL_4; 
+        case 4:
+            rxbl = IFX_DMA_BURSTL_4;
             break;
-        default: 
-            rxbl = IFX_DMA_PORT_DEFAULT_RX_BURST_LEN;   
+        default:
+            rxbl = IFX_DMA_PORT_DEFAULT_RX_BURST_LEN;
     }
     DMA_IRQ_LOCK(dev);
     IFX_REG_W32(port_no, IFX_DMA_PS_REG);
@@ -649,7 +692,7 @@ int dma_device_register(_dma_device_info* dev) {
     } else {
         reg_val &= ~DMA_PCTRL_GPC;
     }
-        
+
 /*	printk("PCTRL: 0x%08x ****************\n", reg_val); */
     IFX_REG_W32(reg_val, IFX_DMA_PCTRL_REG);
     DMA_IRQ_UNLOCK(dev);
@@ -658,7 +701,7 @@ int dma_device_register(_dma_device_info* dev) {
         pCh = dev->tx_chan[i];
         if (pCh->control == IFX_DMA_CH_ON) {
             chan_no = (int)(pCh - dma_chan);
-            /** Number of descriptor length should be less than the allocated 
+            /** Number of descriptor length should be less than the allocated
             descriptors during the module init */
             if (pCh->desc_len > IFX_DMA_DESCRIPTOR_OFFSET) {
                 printk("%s Tx Channel %d descriptor length %d out of range <1~%d>\n",   \
@@ -672,7 +715,7 @@ int dma_device_register(_dma_device_info* dev) {
             }
             DMA_IRQ_LOCK(pCh);
             IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
-            
+
             /* check if the descriptor base is changed */
             if (IFX_REG_R32(IFX_DMA_CDBA_REG) != (u32)CPHYSADDR(pCh->desc_base)) {
                 IFX_REG_W32( ( (u32)CPHYSADDR(pCh->desc_base)), IFX_DMA_CDBA_REG);
@@ -686,7 +729,7 @@ int dma_device_register(_dma_device_info* dev) {
             while ((IFX_REG_R32(IFX_DMA_CCTRL_REG) & DMA_CCTRL_RST)) {
                 ;
             }
-            
+
             IFX_REG_W32((1 << chan_no), IFX_DMA_IRNCR_REG);
             IFX_REG_W32( (IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG);
             reg_val = IFX_REG_R32(IFX_DMA_CCTRL_REG);
@@ -729,7 +772,7 @@ int dma_device_register(_dma_device_info* dev) {
         pCh = dev->rx_chan[i];
         if (pCh->control == IFX_DMA_CH_ON) {
             chan_no = (int)(pCh - dma_chan);
-            /** Number of descriptor length should be less than the allocated 
+            /** Number of descriptor length should be less than the allocated
             descriptors during the module init */
             if (pCh->desc_len > IFX_DMA_DESCRIPTOR_OFFSET) {
                 printk("%s Rx Channel %d descriptor length %d out of range <1~%d>\n",   \
@@ -741,18 +784,20 @@ int dma_device_register(_dma_device_info* dev) {
                 rx_desc_p = (struct rx_desc*)pCh->desc_base + j;
                 pDev = (_dma_device_info*)(pCh->dma_dev);
                 buffer = pDev->buffer_alloc(pCh->packet_size, &byte_offset,(void*)&(pCh->opt[j]));
-                if (!buffer){
+                if (!buffer) {
                     break;
                 }
-              
+
+#ifndef CONFIG_MIPS_UNCACHED
                 dma_cache_inv((unsigned long)buffer, pCh->packet_size);
+#endif /* CONFIG_MIPS_UNCACHED */
                 rx_desc_p->Data_Pointer = (u32)CPHYSADDR((u32)buffer);
                 rx_desc_p->status.word  = 0;
                 rx_desc_p->status.field.byte_offset = byte_offset;
                 rx_desc_p->status.field.OWN = IFX_DMA_OWN;
                 rx_desc_p->status.field.data_length = pCh->packet_size;
             }
-            
+
             DMA_IRQ_LOCK(pCh);
             IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
             /* Check if the descriptor base is changed */
@@ -780,8 +825,7 @@ int dma_device_register(_dma_device_info* dev) {
             */
             if ( pCh->channel_packet_drop_enable ){
                 reg_val |= DMA_CCTRL_PDEN;
-            }
-            else{
+            } else{
                 reg_val &= ~DMA_CCTRL_PDEN;
             }
             if ( pCh->class_value ) {
@@ -808,8 +852,8 @@ done:
 EXPORT_SYMBOL(dma_device_register);
 
 /*------------------------------------------------------------------------------------------*\
-  This function unregisters with dma core driver. Once it unregisters there is no 
-  DMA handling with client driver.
+ * This function unregisters with dma core driver. Once it unregisters there is no
+ * DMA handling with client driver.
 \*------------------------------------------------------------------------------------------*/
 int dma_device_unregister(_dma_device_info* dev) {
     int result = IFX_SUCCESS, i, j, chan_no;
@@ -818,7 +862,7 @@ int dma_device_unregister(_dma_device_info* dev) {
     struct rx_desc* rx_desc_p;
     struct tx_desc* tx_desc_p;
     int port_no = dev->port_num;
-    
+
     if (port_no < 0 || port_no > MAX_DMA_DEVICE_NUM)
         printk(KERN_ERR "%s: Wrong port number(%d)!!!\n", __func__,port_no);
     for (i = 0; i < dev->max_tx_chan_num; i++) {
@@ -830,10 +874,10 @@ int dma_device_unregister(_dma_device_info* dev) {
             pCh->curr_desc = 0;
             pCh->prev_desc = 0;
             pCh->control = IFX_DMA_CH_OFF;
-            
+
             /* XXX, Should dislabe all interrupts here */
             IFX_REG_W32(0, IFX_DMA_CIE_REG);
-            
+
             /* Disable this channel interrupt */
             IFX_REG_W32( (IFX_REG_R32(IFX_DMA_IRNEN_REG) & ~(1 << chan_no)), IFX_DMA_IRNEN_REG);
             IFX_REG_W32((1 << chan_no), IFX_DMA_IRNCR_REG);
@@ -853,7 +897,7 @@ int dma_device_unregister(_dma_device_info* dev) {
             }
         }
            /* XXX, Should free buffer that is not transferred by dma*/
-       
+
     }
     for (i = 0; i < dev->max_rx_chan_num; i++) {
         pCh = dev->rx_chan[i];
@@ -903,29 +947,31 @@ int dma_device_unregister(_dma_device_info* dev) {
 EXPORT_SYMBOL(dma_device_unregister);
 
 /*------------------------------------------------------------------------------------------*\
-  This function setup the descriptor of the DMA channel used by client driver.
-  The client driver will handle the buffer allocation and 
-  do proper checking of buffer for DMA burst alignment.
-  Handle with care when call this function as well as dma_device_read function 
-  (in both function the current descriptor is incrementing)
+ * This function setup the descriptor of the DMA channel used by client driver.
+ * The client driver will handle the buffer allocation and
+ * do proper checking of buffer for DMA burst alignment.
+ * Handle with care when call this function as well as dma_device_read function
+ * (in both function the current descriptor is incrementing)
 \*------------------------------------------------------------------------------------------*/
 int dma_device_desc_setup(_dma_device_info *dma_dev, char *buf, size_t len) {
     int byte_offset = 0;
     struct rx_desc *rx_desc_p;
-    
+
     _dma_channel_info *pCh = dma_dev->rx_chan[dma_dev->current_rx_chan];
-    
+
     rx_desc_p = (struct rx_desc *) pCh->desc_base + pCh->curr_desc;
     if (!(rx_desc_p->status.field.OWN == IFX_CPU_OWN )) {
         printk(KERN_ERR "%s: Err!!!(Already setup the descriptor)\n", __func__);
         return IFX_ERROR;
     }
+#ifndef CONFIG_MIPS_UNCACHED
     dma_cache_inv ((unsigned long) buf, len);
+#endif
     pCh->opt[pCh->curr_desc] = NULL;
     rx_desc_p->Data_Pointer = (u32)CPHYSADDR((u32)buf);
     rx_desc_p->status.word = (IFX_DMA_OWN << 31) |((byte_offset) << 23)| len;
     wmb();
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
     {
         unsigned int tmp;
         DMA_IRQ_LOCK(pCh);
@@ -937,12 +983,12 @@ int dma_device_desc_setup(_dma_device_info *dma_dev, char *buf, size_t len) {
         DMA_IRQ_UNLOCK(pCh);
     }
 #endif /* CONFIG_DMA_HW_POLL_DISABLED */
-    /* Increase descriptor index and process wrap around 
+    /* Increase descriptor index and process wrap around
     Handle it with care when use the dma_device_desc_setup fucntion**/
     if (!pCh->desc_handle ) {
         pCh->curr_desc++;
         if (pCh->curr_desc == pCh->desc_len) {
-            pCh->curr_desc = 0; 
+            pCh->curr_desc = 0;
         }
     }
     return IFX_SUCCESS;
@@ -950,13 +996,13 @@ int dma_device_desc_setup(_dma_device_info *dma_dev, char *buf, size_t len) {
 EXPORT_SYMBOL(dma_device_desc_setup);
 
 /*------------------------------------------------------------------------------------------*\
-  Clear the status word of the descriptor from the client driver once receive a pseudo interrupt(RCV_INT) 
-  from the DMA module to avoid duplicate interrupts from tasklet.
-  This function used to exit from DMA tasklet(tasklet don't need to run again and again
-    once the DMA owner bit belongs to CPU i.e. packet is available in descriptor )
-  This is used to avoid multiple pseudo interrupt (RCV_INT) per packet.
-  All buffers are provided by DMA client. DMA client driver has no method to modify descriptor state. 
-  The only method is to change descriptor status.
+ * Clear the status word of the descriptor from the client driver once receive a pseudo interrupt(RCV_INT)
+ * from the DMA module to avoid duplicate interrupts from tasklet.
+ * This function used to exit from DMA tasklet(tasklet don't need to run again and again
+ * once the DMA owner bit belongs to CPU i.e. packet is available in descriptor )
+ * This is used to avoid multiple pseudo interrupt (RCV_INT) per packet.
+ * All buffers are provided by DMA client. DMA client driver has no method to modify descriptor state.
+ * The only method is to change descriptor status.
 \*------------------------------------------------------------------------------------------*/
 int dma_device_clear_desc_status_word(_dma_device_info *dma_dev, int dir) {
     struct rx_desc *rx_desc_p;
@@ -991,11 +1037,11 @@ int dma_device_clear_desc_status_word(_dma_device_info *dma_dev, int dir) {
 EXPORT_SYMBOL(dma_device_clear_desc_status_word);
 
 /*------------------------------------------------------------------------------------------*\
-  This function used to setup the DMA class value..
+ * This function used to setup the DMA class value..
 \*------------------------------------------------------------------------------------------*/
 void dma_device_setup_class_val(_dma_channel_info* pCh, int cls) {
     int tmp, chan_no = (int)(pCh - dma_chan);
-    
+
     DMA_IRQ_LOCK(pCh);
     tmp = IFX_REG_R32(IFX_DMA_CS_REG);
     IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
@@ -1006,13 +1052,13 @@ void dma_device_setup_class_val(_dma_channel_info* pCh, int cls) {
 EXPORT_SYMBOL(dma_device_setup_class_val);
 
 /*------------------------------------------------------------------------------------------*\
-  Clear the interrupt status flag from the client driver once receive pseudo interrupt 
-  from the dma driver to avoid duplicate interrupts from tasklet.   
-  This function used to exit from DMA tasklet(tasklet don't need to run again and again 
-    until the DMA owner bit is cleared)
-  This is used to avoid multiple pseudo interrupt (RCV_INT) per packet.
-  All buffers are provided by DMA client. DMA client driver has no method to modify descriptor state. 
-  The only method is to change interrupt status
+ * Clear the interrupt status flag from the client driver once receive pseudo interrupt
+ * from the dma driver to avoid duplicate interrupts from tasklet.
+ * This function used to exit from DMA tasklet(tasklet don't need to run again and again
+ * until the DMA owner bit is cleared)
+ * This is used to avoid multiple pseudo interrupt (RCV_INT) per packet.
+ * All buffers are provided by DMA client. DMA client driver has no method to modify descriptor state.
+ * The only method is to change interrupt status
 \*------------------------------------------------------------------------------------------*/
 int dma_device_clear_int(_dma_device_info *dma_dev, int dir) {
     int chan_no;
@@ -1034,17 +1080,17 @@ int dma_device_clear_int(_dma_device_info *dma_dev, int dir) {
 EXPORT_SYMBOL(dma_device_clear_int);
 
 /*------------------------------------------------------------------------------------------*\
-  This functions is called when the client driver gets a pseudo DMA interrupt(RCV_INT).
-  Handle with care when call this function as well as dma_device_desc_setup function.
-  Allocated memory data pointer should align with DMA burst length.
-  The follwoing action are done:
-*   Get current receive descriptor
-*   Allocate memory via buffer alloc callback function. If buffer allocation failed, 
-        then return 0 and use the existing data pointer.
-*   Pass valid descriptor data pointer to the client buffer pointer.
-*   Update current descriptor position.
-*   Clear the descriptor status once it's called when the buffer is not allocated with client driver and also set
-        desc_handle is 1
+ * This functions is called when the client driver gets a pseudo DMA interrupt(RCV_INT).
+ * Handle with care when call this function as well as dma_device_desc_setup function.
+ * Allocated memory data pointer should align with DMA burst length.
+ * The follwoing action are done:
+ * Get current receive descriptor
+ * Allocate memory via buffer alloc callback function. If buffer allocation failed,
+ * then return 0 and use the existing data pointer.
+ * Pass valid descriptor data pointer to the client buffer pointer.
+ * Update current descriptor position.
+ * Clear the descriptor status once it's called when the buffer is not allocated with client driver and also set
+ * desc_handle is 1
 \*------------------------------------------------------------------------------------------*/
 int dma_device_read(struct dma_device_info* dma_dev, unsigned char** dataptr, void** opt) {
     unsigned char* buf;
@@ -1052,7 +1098,7 @@ int dma_device_read(struct dma_device_info* dma_dev, unsigned char** dataptr, vo
     void* p = NULL;
     struct rx_desc* rx_desc_p;
     _dma_channel_info* pCh = dma_dev->rx_chan[dma_dev->current_rx_chan];
-    
+
     /* Get the rx data first */
     rx_desc_p = (struct rx_desc*)pCh->desc_base + pCh->curr_desc;
     if (!(rx_desc_p->status.field.OWN == IFX_CPU_OWN && rx_desc_p->status.field.C)) {
@@ -1064,20 +1110,27 @@ int dma_device_read(struct dma_device_info* dma_dev, unsigned char** dataptr, vo
     if (opt) {
         *(int*)opt = (int)pCh->opt[pCh->curr_desc];
     }
-    
+
     /* Replace with a new allocated buffer */
     buf = dma_dev->buffer_alloc(pCh->packet_size, &byte_offset, &p);
     if (buf != NULL) {
         pCh->opt[pCh->curr_desc] = p;
-        rx_desc_p->Data_Pointer = (u32)CPHYSADDR((u32)buf);
+#ifndef CONFIG_MIPS_UNCACHED
+#if defined (CONFIG_AMAZON_SE)
+        /** invalidate first 64 bytes due in Amazon-SE to increase ethernet throughput */
+        dma_cache_wback_inv ((unsigned long) buf, 64);
+#else
         dma_cache_inv((unsigned long)buf, pCh->packet_size);
+#endif
+#endif
+        rx_desc_p->Data_Pointer = (u32)CPHYSADDR((u32)buf);
         rx_desc_p->status.word  = (IFX_DMA_OWN << 31) |((byte_offset) << 23) | pCh->packet_size;
         wmb();
     } else {
         printk(KERN_ERR "[%s] no buffer_alloc !!!!!!!!\n", __FUNCTION__);
 
         /** It will handle client driver using the dma_device_desc_setup function.
-          So, handle with care. */
+        So, handle with care. */
         if (!pCh->desc_handle ) {
             *(u32*)dataptr = 0;
             if (opt) {
@@ -1087,12 +1140,12 @@ int dma_device_read(struct dma_device_info* dma_dev, unsigned char** dataptr, vo
             rx_desc_p->status.word  = ((IFX_DMA_OWN << 31) |((byte_offset) << 23) | pCh->packet_size);
             wmb();
         } else {
-            /* Better to clear used descriptor status bits(C, SOP & EOP) to avoid 
-               multiple read access as well as to keep current descriptor pointers correctly */
+            /* Better to clear used descriptor status bits(C, SOP & EOP) to avoid
+            multiple read access as well as to keep current descriptor pointers correctly */
             rx_desc_p->status.word  = 0;
         }
     }
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
     DMA_IRQ_LOCK(pCh);
     if (pCh->dur) {
         unsigned int tmp = IFX_REG_R32(IFX_DMA_CS_REG);
@@ -1104,8 +1157,8 @@ int dma_device_read(struct dma_device_info* dma_dev, unsigned char** dataptr, vo
     }
     DMA_IRQ_UNLOCK(pCh);
 #endif /* CONFIG_DMA_HW_POLL_DISABLED */
-    /* Increase descriptor index and process wrap around 
-       Handle ith care when use the dma_device_desc_setup fucntion*/
+    /* Increase descriptor index and process wrap around
+    Handle ith care when use the dma_device_desc_setup fucntion*/
     pCh->curr_desc++;
     if(pCh->curr_desc == pCh->desc_len) {
         pCh->curr_desc = 0;
@@ -1115,16 +1168,16 @@ int dma_device_read(struct dma_device_info* dma_dev, unsigned char** dataptr, vo
 EXPORT_SYMBOL(dma_device_read);
 
 /*------------------------------------------------------------------------------------------*\
-  This function gets the data packet from the client driver and sends over on DMA channel.
-  The following actions are done
-*   Descriptor is not available then sends a pseudo DMA interrupt(TX_BUF_FULL_INT) to client driver to stop transmission.
-*   The client driver should stop the transmission and enable the Tx dma channel interrupt.
-*   Once descriptor is free then the DMA interrupt handler send an pseudo DMA interrupt(TRANSMIT_CPT_INT)
-        to client driver to start transmission.
-*   The client driver should start the transmission and disable the Tx dma channel interrupt.
-*   Previous descriptor already sendout, then Free memory via buffer free callback function
-*   Update current descriptor position
-*   If the channel is not open, then it will open.
+ * This function gets the data packet from the client driver and sends over on DMA channel.
+ * The following actions are done
+ * Descriptor is not available then sends a pseudo DMA interrupt(TX_BUF_FULL_INT) to client driver to stop transmission.
+ * The client driver should stop the transmission and enable the Tx dma channel interrupt.
+ * Once descriptor is free then the DMA interrupt handler send an pseudo DMA interrupt(TRANSMIT_CPT_INT)
+ * to client driver to start transmission.
+ * The client driver should start the transmission and disable the Tx dma channel interrupt.
+ * Previous descriptor already sendout, then Free memory via buffer free callback function
+ * Update current descriptor position
+ * If the channel is not open, then it will open.
 \*------------------------------------------------------------------------------------------*/
 int dma_device_write(struct dma_device_info* dma_dev, unsigned char* dataptr, int len, void* opt) {
     unsigned int tmp;
@@ -1136,7 +1189,7 @@ int dma_device_write(struct dma_device_info* dma_dev, unsigned char* dataptr, in
     pCh = dma_dev->tx_chan[dma_dev->current_tx_chan];
     chan_no = (int)(pCh - (_dma_channel_info*)dma_chan);
     len &= ~((1 << 31) | (1 << 30));
-    
+
     /*--------------------------------------------------------------------------------------*\
      * Set the previous descriptor pointer to verify data is sendout or not 
      * If its sendout then clear the buffer based on the client driver buffer free callaback function 
@@ -1161,25 +1214,21 @@ int dma_device_write(struct dma_device_info* dma_dev, unsigned char* dataptr, in
         dma_dev->intr_handler(dma_dev, TX_BUF_FULL_INT);
         return 0;
     }
-    
+
     pCh->opt[pCh->curr_desc] = opt;
     /** Adjust the starting address of the data buffer, should be allign with DMA burst length. */
     /*--- byte_offset = ((u32)CPHYSADDR((u32)dataptr))%((dma_dev->tx_burst_len) * 4); ---*/
     byte_offset = ((u32)CPHYSADDR((u32)dataptr)) & (((dma_dev->tx_burst_len) << 2) - 1);
-#if 0
-    printk(KERN_ERR "[%s] dataptr 0x%p bust_len 0x%x mask 0x%x byte_offset -%d len 0x%x\n", 
-            __FUNCTION__, 
-            dataptr,
-            dma_dev->tx_burst_len, 
-            (((dma_dev->tx_burst_len) << 2) - 1),
-            byte_offset,
-            len);
-#endif
-
+#ifndef CONFIG_MIPS_UNCACHED
+#if defined (CONFIG_AMAZON_SE)
+    dma_cache_wback_inv ((unsigned long) dataptr, len);
+#else
     dma_cache_wback((unsigned long) dataptr, len);
+#endif /* CONFIG_AMAZON_SE */
+#endif  /* CONFIG_MIPS_UNCACHED */
     tx_desc_p->Data_Pointer = (u32)CPHYSADDR((u32)dataptr)- byte_offset;
     tx_desc_p->status.word = (IFX_DMA_OWN << 31) | start_of_packet \
-                            | end_of_packet  | ((byte_offset) << 23) | len;
+                            | end_of_packet | ((byte_offset) << 23) | len;
     wmb();
     pCh->curr_desc++;
     if (pCh->curr_desc == pCh->desc_len) {
@@ -1190,14 +1239,14 @@ int dma_device_write(struct dma_device_info* dma_dev, unsigned char* dataptr, in
     if (tx_desc_p->status.field.OWN == IFX_DMA_OWN /* || tx_desc_p->status.field.C */) {
         dma_dev->intr_handler(dma_dev, TX_BUF_FULL_INT);
     }
-    
+
     IFX_DMA_RDREG_PROT(chan_no, IFX_DMA_CCTRL_REG, tmp);
-    
+
     /* If not open this channel, open it */
     if (!(tmp & DMA_CCTRL_ON)) {
         pCh->open(pCh);
     }
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
     DMA_IRQ_LOCK(pCh);
     tmp = IFX_REG_R32(IFX_DMA_CS_REG);
     IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
@@ -1220,7 +1269,7 @@ int dma_device_write_sdio (struct dma_device_info *dma_dev, u32 *chunkdataptr, v
     struct tx_desc *tx_desc_p;
     struct tx_desc *first_tx_desc;
     u8 *dataptr;
-    
+
     pCh = dma_dev->tx_chan[dma_dev->current_tx_chan];
     chan_no = (int) (pCh - (_dma_channel_info *) dma_chan);
     tx_desc_p = (struct tx_desc *) pCh->desc_base + pCh->prev_desc;
@@ -1230,20 +1279,20 @@ int dma_device_write_sdio (struct dma_device_info *dma_dev, u32 *chunkdataptr, v
         pCh->prev_desc = (pCh->prev_desc + 1) % (pCh->desc_len);
         tx_desc_p = (struct tx_desc *) pCh->desc_base + pCh->prev_desc;
     }
-    
+
     total_length = chunkdataptr[0];
     cur_length = 0;
     cur_chunk = 0;
-    
+
 /*  printk("  %s: total_length is %08X\n", __func__, total_length); */
     first_tx_desc = (struct tx_desc *) pCh->desc_base + pCh->curr_desc;
     while (cur_length < total_length) {
         len = chunkdataptr[1+cur_chunk];
         dataptr = (u8*)chunkdataptr[2+cur_chunk];
         cur_length += len;
-        
+
         tx_desc_p = (struct tx_desc *) pCh->desc_base + pCh->curr_desc;
-        
+
 /*  printk("%s: Add data chunk (%d, %08X) at descr %08X}\n", */
 /*      __func__, len, (uint32_t)dataptr, (uint32_t)tx_desc_p); */
 
@@ -1257,29 +1306,30 @@ int dma_device_write_sdio (struct dma_device_info *dma_dev, u32 *chunkdataptr, v
         pCh->opt[pCh->curr_desc] = opt;
         /*byte offset----to adjust the starting address of the data buffer, should be multiple of the burst length. */
         byte_offset = ((u32) CPHYSADDR ((u32) dataptr)) % ((dma_dev->tx_burst_len) * 4);
+#ifndef	CONFIG_MIPS_UNCACHED
         dma_cache_wback_inv ((unsigned long) dataptr, len);	/* dma_device_write */
+#endif //CONFIG_MIPS_UNCACHED
         byte_offset = byte_offset & 0x1f;
         tx_desc_p->Data_Pointer = (u32) CPHYSADDR ((u32) dataptr) - byte_offset;
         wmb();
         /* For the first descriptor for this packet, we do not set the OWN bit to DM */
         /* to prevent starting the DMA before everything has been set up */
         status_word = ((byte_offset) << 23 /* DESCRIPTER_TX_BYTE_OFFSET */)| len;
-        if (cur_chunk == 0){  /* First data packet for this transaction */
+        if (cur_chunk == 0) { /* First data packet for this transaction */
             status_word |= IFX_DMA_DESC_SOP_SET;
-        }
-        else{
+        } else{
             status_word |= (IFX_DMA_OWN << 31 /* DESCRIPTER_OWN_BIT_OFFSET */);
         }
-        
-        if (cur_length == total_length){ /* Last data packet */
+
+        if (cur_length == total_length) { /* Last data packet */
             status_word |= IFX_DMA_DESC_EOP_SET;
         }
 /*             printk("  %s: status_word is %08X\n", __func__, status_word); */
         tx_desc_p->status.word = status_word;
         wmb();
-        
+
         pCh->curr_desc++;
-        if (pCh->curr_desc == pCh->desc_len){
+        if (pCh->curr_desc == pCh->desc_len) {
             pCh->curr_desc = 0;
         }
         cur_chunk += 2;     /* 2 words per entry (length, dataptr) */
@@ -1299,13 +1349,13 @@ int dma_device_write_sdio (struct dma_device_info *dma_dev, u32 *chunkdataptr, v
 /*  printk("first_tx_desc->status.word=%08X\n", first_tx_desc->status.word); */
     IFX_REG_W32( (IFX_REG_R32(IFX_DMA_CIS_REG) | DMA_CIS_ALL), IFX_DMA_CIS_REG);
     IFX_REG_W32(tcs, IFX_DMA_CS_REG);
-    DMA_IRQ_UNLOCK(pCh); 
-    
-	if (!(tmp & 1)){
+    DMA_IRQ_UNLOCK(pCh);
+
+	if (!(tmp & 1)) {
         pCh->open (pCh);
     }
-		
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
     DMA_IRQ_LOCK(pCh);
     tmp = IFX_REG_R32(IFX_DMA_CS_REG);
     IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
@@ -1319,8 +1369,8 @@ int dma_device_write_sdio (struct dma_device_info *dma_dev, u32 *chunkdataptr, v
 EXPORT_SYMBOL(dma_device_write_sdio);
 
 /*------------------------------------------------------------------------------------------*\
-  This function keeps polls the DMA owner bit status.
-  if valid packets available then  send a pseudo interrupt to the client driver
+ * This function keeps polls the DMA owner bit status.
+ * if valid packets available then  send a pseudo interrupt to the client driver
 \*------------------------------------------------------------------------------------------*/
 int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_done) {
 #ifdef CONFIG_NAPI_ENABLED
@@ -1328,7 +1378,7 @@ int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_d
     unsigned int tmp, cis;
     _dma_channel_info *pCh;
     struct rx_desc *rx_desc_p;
-    
+
     dma_int_status_mask = 0;
     for (i = 0; i < dma_dev->max_rx_chan_num; i++) {
         dma_int_status_mask |= 1 << (dma_dev->rx_chan[i] - dma_chan);
@@ -1339,11 +1389,10 @@ int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_d
         chan_no = dma_dev->rx_chan[i] - dma_chan;
         pCh = &dma_chan[chan_no];
         rx_desc_p = (struct rx_desc*)pCh->desc_base + pCh->curr_desc;
-        
+
         if (rx_desc_p->status.field.OWN == IFX_CPU_OWN && rx_desc_p->status.field.C) {
             dma_dev->current_rx_chan = pCh->rel_chan_no;
             if (dma_dev->intr_handler) {
-                (KERN_ERR "[%s/%d]\n", __FUNCTION__, __LINE__);
                 dma_dev->intr_handler(dma_dev, RCV_INT);
             }
             DMA_IRQ_LOCK(pCh);
@@ -1351,14 +1400,14 @@ int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_d
             IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
             cis = IFX_REG_R32(IFX_DMA_CIS_REG);
             IFX_REG_W32((cis | DMA_CIS_ALL), IFX_DMA_CIS_REG);
-            IFX_REG_W32(tmp, IFX_DMA_CS_REG); 
+            IFX_REG_W32(tmp, IFX_DMA_CS_REG);
             DMA_IRQ_UNLOCK(pCh);
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
         /* remember that we ran out of descriptors, don't trigger polling now */
             if (cis & DMA_CIS_DUR)
                 pCh->dur = 1;
-#endif /* CONFIG_DMA_HW_POLL_DISABLED */ 
-            
+#endif /* CONFIG_DMA_HW_POLL_DISABLED */
+
             if (++*work_done >= work_to_do) {
                 return 1;
             }
@@ -1369,12 +1418,12 @@ int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_d
             tmp = IFX_REG_R32(IFX_DMA_CS_REG);
             IFX_REG_W32(chan_no, IFX_DMA_CS_REG);
             cis = IFX_REG_R32(IFX_DMA_CIS_REG);
-        
-            /* 
-             * In most cases, interrupt bit has been cleared in the first branch, it will 
+
+            /*
+             * In most cases, interrupt bit has been cleared in the first branch, it will
              * hit the following. However, in some corner cases, the above branch doesn't happen,
-             * so it indicates that interrupt is received actually, but OWN bit and 
-             * Complete bit not update yet, so go back to DMA tasklet and let DMA tasklet 
+             * so it indicates that interrupt is received actually, but OWN bit and
+             * Complete bit not update yet, so go back to DMA tasklet and let DMA tasklet
              * wait <polling>. This is the most efficient way.
              * NB, only EOP and Descript Complete interrupt enabled in Channel Interrupt Enable Register.
              */
@@ -1382,22 +1431,22 @@ int dma_device_poll(struct dma_device_info* dma_dev, int work_to_do, int *work_d
                 if (rx_desc_p->status.field.OWN != IFX_CPU_OWN) {
                     g_dma_poll_int_status &= ~(1 << chan_no);
                 }
-                /* 
-                 * Enable this channel interrupt again after processing all packets available 
+                /*
+                 * Enable this channel interrupt again after processing all packets available
                  * Placing this line at the last line will avoid interrupt coming again
                  * in heavy load to great extent
-                 */ 
-                IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG); 
+                 */
+                IFX_REG_W32((IFX_REG_R32(IFX_DMA_IRNEN_REG) | (1 << chan_no)), IFX_DMA_IRNEN_REG);
             }
             IFX_REG_W32(tmp, IFX_DMA_CS_REG);
             DMA_IRQ_UNLOCK(pCh);
         }
-#ifdef CONFIG_DMA_HW_POLL_DISABLED 
+#ifdef CONFIG_DMA_HW_POLL_DISABLED
     /* remember that we ran out of descriptors, don't trigger polling now */
         if (cis & DMA_CIS_DUR)
             pCh->dur = 1;
 #endif /* CONFIG_DMA_HW_POLL_DISABLED */ 
-        if (++i == dma_dev->max_rx_chan_num){
+        if (++i == dma_dev->max_rx_chan_num) {
             i = 0;
         }
     }
@@ -1437,77 +1486,105 @@ EXPORT_SYMBOL(dma_device_poll);
  *      Return Value:
  *  @len = Lenght of data in buffer
 \*------------------------------------------------------------------------------------------*/
-static int proc_read_desc_list(IFX_char_t *buf, IFX_char_t **start, off_t offset, int count, int *eof, void *data) {
-    int i,len = 0;
+static int print_desc_list(char *buf, int chan_no, int desc_pos)
+{
+    int len = 0;
     u32 *p;
-    static int chan_no = 0;
-    
-    if ((chan_no == 0) && (offset > count)) {
-        *eof = 1;
-        return 0;
-    }
-    if (chan_no != 0) {
-        *start = buf;
-    } else {
-        buf = buf + offset;
-        *start = buf;
-    }
+
     p = (u32*)dma_chan[chan_no].desc_base;
-    if (dma_chan[chan_no].dir == IFX_DMA_RX_CH) {
-        len += sprintf(buf + len, "channel %d %s Rx descriptor list (%d entries):\n", \
-            chan_no, ((_dma_device_info *)dma_chan[chan_no].dma_dev)->device_name, dma_chan[chan_no].desc_len);
-    } else {
-        len += sprintf(buf + len,"channel %d %s Tx descriptor list (%d entries):\n", \
-            chan_no, ((_dma_device_info *)dma_chan[chan_no].dma_dev)->device_name, dma_chan[chan_no].desc_len);
-    }
-    len += sprintf(buf + len," no  address        data pointer command bits (Own, Complete, SoP, EoP, Offset) \n");
-    len += sprintf(buf + len,"---------------------------------------------------------------------------------\n");
-    count -= 80;
-    for (i = 0; i < dma_chan[chan_no].desc_len && len < count; i++) {
-        len += sprintf(buf + len,"%3d  ",i);
-        len += sprintf(buf + len,"0x%08x     ", (u32)(p + (i * 2)));
-        len += sprintf(buf + len,"%08x     ", *(p + (i * 2 + 1)));
-        len += sprintf(buf + len,"%08x     ", *(p + (i * 2)));
-        
-        if(*(p + (i * 2)) & 0x80000000)
-            len += sprintf(buf + len, "D ");
-        else
-        len += sprintf(buf + len, "C ");
-        if(*(p + (i * 2)) & 0x40000000)
-            len += sprintf(buf + len, "C ");
-        else
-            len += sprintf(buf + len, "c ");
-        if(*(p + (i * 2)) & 0x20000000)
-            len += sprintf(buf + len, "S ");
-        else
-            len += sprintf(buf + len, "s ");
-        if(*(p + (i * 2)) & 0x10000000)
-            len += sprintf(buf + len, "E ");
-        else
-            len += sprintf(buf + len, "e ");
-        /* byte offset is different for rx and tx descriptors*/
+    if ( desc_pos == 0 ) {
         if (dma_chan[chan_no].dir == IFX_DMA_RX_CH) {
-            len += sprintf(buf + len, "%01x ", (*(p + (i * 2)) & 0x01800000) >> 23);
+            len += sprintf(buf + len, "channel %d %s Rx descriptor list:\n", \
+                chan_no, ((_dma_device_info *)dma_chan[chan_no].dma_dev)->device_name);
         } else {
-            len += sprintf(buf + len,"%02x ", (*(p + (i * 2)) & 0x0F800000) >> 23);
+            len += sprintf(buf + len,"channel %d %s Tx descriptor list:\n", \
+                chan_no, ((_dma_device_info *)dma_chan[chan_no].dma_dev)->device_name);
         }
-        if( dma_chan[chan_no].curr_desc == i )
-            len += sprintf(buf + len,"<- CURR");
-        if( dma_chan[chan_no].prev_desc == i )
-            len += sprintf(buf + len,"<- PREV");
-        len += sprintf(buf + len,"\n");
+        len += sprintf(buf + len," no  address        data pointer command bits (Own, Complete, SoP, EoP, Offset) \n");
+        len += sprintf(buf + len,"---------------------------------------------------------------------------------\n");
     }
-    if(len >= count) {
-        len += sprintf(buf + len,"\n... (unable to display more)\n");
+    len += sprintf(buf + len,"%3d  ",desc_pos);
+    len += sprintf(buf + len,"0x%08x     ", (u32)(p + (desc_pos * 2)));
+    len += sprintf(buf + len,"%08x     ", *(p + (desc_pos * 2 + 1)));
+    len += sprintf(buf + len,"%08x     ", *(p + (desc_pos * 2)));
+
+    if(*(p + (desc_pos * 2)) & 0x80000000)
+        len += sprintf(buf + len, "D ");
+    else
+    len += sprintf(buf + len, "C ");
+    if(*(p + (desc_pos * 2)) & 0x40000000)
+        len += sprintf(buf + len, "C ");
+    else
+        len += sprintf(buf + len, "c ");
+    if(*(p + (desc_pos * 2)) & 0x20000000)
+        len += sprintf(buf + len, "S ");
+    else
+        len += sprintf(buf + len, "s ");
+    if(*(p + (desc_pos * 2)) & 0x10000000)
+        len += sprintf(buf + len, "E ");
+    else
+        len += sprintf(buf + len, "e ");
+    /* byte offset is different for rx and tx descriptors*/
+    if (dma_chan[chan_no].dir == IFX_DMA_RX_CH) {
+        len += sprintf(buf + len, "%01x ", (*(p + (desc_pos * 2)) & 0x01800000) >> 23);
     } else {
-        len += sprintf(buf + len,"\n");
+        len += sprintf(buf + len,"%02x ", (*(p + (desc_pos * 2)) & 0x0F800000) >> 23);
     }
-    chan_no++;
-    if (chan_no > MAX_DMA_CHANNEL_NUM - 1) {
-        chan_no = 0;
-    }
-    *eof = 1;
+    if( dma_chan[chan_no].curr_desc == desc_pos )
+        len += sprintf(buf + len,"<- CURR");
+    if( dma_chan[chan_no].prev_desc == desc_pos )
+        len += sprintf(buf + len,"<- PREV");
+    len += sprintf(buf + len,"\n");
+
     return len;
+}
+
+static int proc_read_desc_list(IFX_char_t *page, IFX_char_t **start, off_t off,
+                         int count, int *eof, void *data)
+{
+    int len = 0;
+    int len_max = off + count;
+    char *pstr;
+    char *str;
+    int llen;
+    int i, j;
+
+    pstr = *start = page;
+
+    str = vmalloc(1024);
+    if(!str) {
+        return -ENOMEM;
+    }
+
+    __sync();
+
+    for ( i = 0; i < MAX_DMA_CHANNEL_NUM; i++ ) {
+        for ( j = 0; j < dma_chan[i].desc_len; j++ ) {
+            llen = print_desc_list(str, i, j);
+            if ( len <= off && len + llen > off ) {
+                memcpy(pstr, str + off - len, len + llen - off);
+                pstr += len + llen - off;
+            }
+            else if ( len > off ) {
+                memcpy(pstr, str, llen);
+                pstr += llen;
+            }
+            len += llen;
+            if ( len >= len_max )
+                goto PROC_READ_DESC_LIST_OVERRUN_END;
+        }
+    }
+
+    *eof = 1;
+
+    vfree(str);
+
+    return len - off;
+
+PROC_READ_DESC_LIST_OVERRUN_END:
+    vfree(str);
+
+    return len - llen - off;
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1525,9 +1602,9 @@ static int dma_core_proc_version(IFX_char_t *buf, IFX_char_t **start, off_t offs
     /* No sanity check cos length is smaller than one page */
     len += dma_core_drv_ver(buf + len);
     *eof = 1;
-    return len;    
+    return len;
 }
-                       
+
 /*------------------------------------------------------------------------------------------*\
  * Displays the weight of all DMA channels via proc file
  *  proc_read_channel_weigh - Create proc file output
@@ -1545,7 +1622,7 @@ static int dma_core_proc_version(IFX_char_t *buf, IFX_char_t **start, off_t offs
 \*------------------------------------------------------------------------------------------*/
 static int proc_read_channel_weigh(IFX_char_t *buf, IFX_char_t **start, off_t offset, int count, int *eof, void *data) {
     int i, len = 0;
-    
+
     len += sprintf(buf + len, "Qos dma channel weight list\n");
     len += sprintf(buf + len, "channel_num default_weight current_weight    device    Tx/Rx\n");
     len += sprintf(buf + len, "------------------------------------------------------------\n");
@@ -1607,9 +1684,9 @@ void dma_register_dump(void) {
 #endif /*--- #ifdef DEBUG_REGISTERS ---*/
 
 /*------------------------------------------------------------------------------------------*\
-*   Provides DMA Register Content via proc file
-*   This function reads the content of general DMA Registers, DMA Channel
-*   Registers and DMA Port Registers 
+ *   Provides DMA Register Content via proc file
+ *   This function reads the content of general DMA Registers, DMA Channel
+ *   Registers and DMA Port Registers 
  *  proc_read_dma_register - Create proc file output
  *  @buf:      Buffer to write the string to
  *  @start:    not used (Linux internal)
@@ -1626,7 +1703,7 @@ void dma_register_dump(void) {
 static int proc_read_dma_register(IFX_char_t *buf, IFX_char_t **start, off_t offset, int count, int *eof, void *data) {
     int i, len = 0, limit = count;
     static int blockcount = 0, channel_no = 0;
-    
+
     if ((blockcount == 0) && (offset > count)) {
         *eof = 1;
         return 0;
@@ -1679,7 +1756,7 @@ static int proc_read_dma_register(IFX_char_t *buf, IFX_char_t **start, off_t off
             blockcount = 2;
             channel_no = 0;
             return len;
-            
+
         case 2:
             *start = buf;
             /* display port dependent registers */
@@ -1731,7 +1808,7 @@ static struct file_operations dma_fops = {
 static int map_dma_chan(_dma_chan_map* map) {
     int i,j, result;
     unsigned int reg_val;
-    
+
     for (i = 0; i < MAX_DMA_DEVICE_NUM; i++) {
         strcpy(dma_devs[i].device_name, dma_device_name[i]);
     }
@@ -1739,8 +1816,8 @@ static int map_dma_chan(_dma_chan_map* map) {
         dma_chan[i].irq = map[i].irq;
 /**
         printk("[%s %d]: dma_chan[%d] request_irq %d\n", __func__, __LINE__,i, dma_chan[i].irq);
-*/      
-        result = request_irq(dma_chan[i].irq, dma_interrupt, IRQF_DISABLED, "dma-core",(void*)&dma_chan[i]);
+*/
+        result = request_irq(dma_chan[i].irq,dma_interrupt, IRQF_DISABLED, "dma-core",(void*)&dma_chan[i]);
         if (result) {
             printk(KERN_ERR "%s: Request IRQ failed!!!\n", __func__);
             free_irq(dma_chan[i].irq, (void*)&dma_chan[i]);
@@ -1764,7 +1841,7 @@ static int map_dma_chan(_dma_chan_map* map) {
         dma_devs[i].tx_burst_len    			= IFX_DMA_PORT_DEFAULT_TX_BURST_LEN ;
         dma_devs[i].rx_burst_len    			= IFX_DMA_PORT_DEFAULT_RX_BURST_LEN;
         dma_devs[i].port_num					= i;
-        
+
         for (j = 0; j < MAX_DMA_CHANNEL_NUM; j++) {
             dma_chan[j].byte_offset     		= 0;
             dma_chan[j].open            		= &open_chan;
@@ -1837,11 +1914,10 @@ static int dma_chip_init(void) {
     DMA_PMU_SETUP(IFX_PMU_ENABLE);
     /* Reset DMA */
     IFX_REG_W32( (IFX_REG_R32(IFX_DMA_CTRL_REG) | DMA_CTRL_RST), IFX_DMA_CTRL_REG);
-
-    /* Disable all the interrupts first */    
+    /* Disable all the interrupts first */
     IFX_REG_W32( 0, IFX_DMA_IRNEN_REG);
     IFX_REG_W32((1 << MAX_DMA_CHANNEL_NUM) - 1 , IFX_DMA_IRNCR_REG);
-    
+
     for (i = 0; i < MAX_DMA_CHANNEL_NUM; i++) {
         IFX_REG_W32( i, IFX_DMA_CS_REG);
         IFX_REG_W32( (IFX_REG_R32(IFX_DMA_CCTRL_REG) | DMA_CCTRL_RST), IFX_DMA_CCTRL_REG);
@@ -1854,7 +1930,7 @@ static int dma_chip_init(void) {
     for (i = 0; i < MAX_DMA_CHANNEL_NUM; i++) {
         disable_chan(i);
     }
-#ifndef CONFIG_DMA_HW_POLL_DISABLED 
+#ifndef CONFIG_DMA_HW_POLL_DISABLED
     /* enable polling for all channels */
     IFX_REG_W32(DMA_CPOLL_EN | DMA_CPOLL_CNT_VAL(DMA_DEFAULT_POLL_VALUE), IFX_DMA_CPOLL_REG);
 #endif  /* CONFIG_DMA_HW_POLL_DISABLED */
@@ -1895,7 +1971,7 @@ static void dma_core_proc_create(void) {
 
     create_proc_read_entry("ifx_dma_chan_weight", 0, g_dma_dir, \
                             proc_read_channel_weigh, NULL);
-    
+
     create_proc_read_entry("version", 0, g_dma_dir, dma_core_proc_version,  NULL);
 }
 
@@ -1913,10 +1989,10 @@ static int __init ifx_dma_init_module(void) {
     }
     /** Reset the dma channels and disable channel interrupts */
     dma_chip_init();
-    
+
     /** Map the default values in dma device/channel structure */
     map_dma_chan(ifx_default_dma_map);
-    
+
     /*--------------------------------------------------------------------------------------*\
      * Alloc continus memory for all descriptor
      * Invalidate the DMA cache memory for all the descriptors
