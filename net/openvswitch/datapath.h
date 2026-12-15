@@ -68,6 +68,8 @@ struct dp_stats_percpu {
  * ovs_mutex and RCU.
  * @stats_percpu: Per-CPU datapath statistics.
  * @net: Reference to net namespace.
+ * @max_headroom: the maximum headroom of all vports in this datapath; it will
+ * be used by all the internal vports in this dp.
  *
  * Context: See the comment on locking at the top of datapath.c for additional
  * locking information.
@@ -89,6 +91,8 @@ struct datapath {
 	possible_net_t net;
 
 	u32 user_features;
+
+	u32 max_headroom;
 };
 
 /**
@@ -96,11 +100,15 @@ struct datapath {
  * @input_vport: The original vport packet came in on. This value is cached
  * when a packet is received by OVS.
  * @mru: The maximum received fragement size; 0 if the packet is not
+ * @acts_origlen: The netlink size of the flow actions applied to this skb.
+ * @cutlen: The number of bytes from the packet end to be removed.
  * fragmented.
  */
 struct ovs_skb_cb {
 	struct vport		*input_vport;
 	u16			mru;
+	u16			acts_origlen;
+	u32			cutlen;
 };
 #define OVS_CB(skb) ((struct ovs_skb_cb *)(skb)->cb)
 
@@ -136,37 +144,6 @@ struct ovs_net {
 
 	/* Module reference for configuring conntrack. */
 	bool xt_label;
-};
-
-/**
- *	struct ovs_accel_callback - OVS acceleration callbacks
- *	@ovs_accel_dp_add - new data path is created
- *	@ovs_accel_dp_del - data path is deleted
- *	@ovs_accel_dp_port_add - new port is added into data path
- *	@ovs_accel_dp_port_del - port is deleted from data path
- *	@ovs_accel_dp_flow_add - new flow rule is added in data path
- *	@ovs_accel_dp_flow_del - flow rule is deleted from data path
- *	@ovs_accel_dp_flow_set - existing flow rule is modified in data path
- *	@ovs_accel_dp_flow_tbl_flush - flow table is flushed in data path
- *	@ovs_accel_dp_pkt_process - Process data path packet
- */
-struct ovs_accel_callback {
-	void (*ovs_accel_dp_add)(void *dp, struct net_device *dev);
-	void (*ovs_accel_dp_del)(void *dp, struct net_device *dev);
-	void (*ovs_accel_dp_port_add)(void *dp, void *vp,
-				      int vp_num, enum ovs_vport_type vp_type,
-				      const char *master, struct net_device *dev);
-	void (*ovs_accel_dp_port_del)(void *dp,  void *vp,
-				      struct net_device *dev);
-	void (*ovs_accel_dp_flow_add)(void *dp, struct sw_flow *sf);
-	void (*ovs_accel_dp_flow_del)(void *dp, struct sw_flow *sf);
-	void (*ovs_accel_dp_flow_set)(void *dp, struct sw_flow *sf,
-				      struct sw_flow_actions *sfa);
-	void (*ovs_accel_dp_flow_tbl_flush)(void *dp);
-	void (*ovs_accel_dp_pkt_process)(void *dp, struct sk_buff *skb,
-					 struct sw_flow_key *key,
-					 struct sw_flow *sf,
-					 struct sw_flow_actions *sfa);
 };
 
 extern int ovs_net_id;
@@ -221,7 +198,8 @@ extern struct genl_family dp_vport_genl_family;
 void ovs_dp_process_packet(struct sk_buff *skb, struct sw_flow_key *key);
 void ovs_dp_detach_port(struct vport *);
 int ovs_dp_upcall(struct datapath *, struct sk_buff *,
-		  const struct sw_flow_key *, const struct dp_upcall_info *);
+		  const struct sw_flow_key *, const struct dp_upcall_info *,
+		  uint32_t cutlen);
 
 const char *ovs_dp_name(const struct datapath *dp);
 struct sk_buff *ovs_vport_cmd_build_info(struct vport *, u32 pid, u32 seq,
@@ -234,20 +212,6 @@ void ovs_dp_notify_wq(struct work_struct *work);
 
 int action_fifos_init(void);
 void action_fifos_exit(void);
-
-int ovs_register_accelerator(struct ovs_accel_callback *oac);
-void ovs_unregister_accelerator(struct ovs_accel_callback *oac);
-int ovs_accel_flow_stats_update(void *dp, void *out_vport,
-				struct sw_flow_key *sf, int pkts, int bytes);
-struct sw_flow *ovs_accel_flow_find(void *dp, struct sw_flow_key *sfk);
-struct net_device *ovs_accel_dev_find(void *dp, int vport_no);
-struct net_device *ovs_accel_egress_dev_find(void *dp_inst,
-					     struct sw_flow_key *key,
-					     struct sk_buff *skb);
-struct sw_flow *ovs_accel_flow_find_by_mac(void *dp_inst,
-						struct net_device *indev,
-						struct net_device *outdev,
-						uint8_t *smac, uint8_t *dmac, uint16_t type);
 
 /* 'KEY' must not have any bits set outside of the 'MASK' */
 #define OVS_MASKED(OLD, KEY, MASK) ((KEY) | ((OLD) & ~(MASK)))
