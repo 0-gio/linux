@@ -268,9 +268,8 @@ void athrs27_sleep_off(int phy_addr)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void athrs27_enable_link_intrs(void *arg)
+void athrs27_enable_link_intrs(athr_gmac_t *mac)
 {
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
     int phyUnit = 0, phyAddr = 0;
     unsigned int intr_reg_val;
 
@@ -301,9 +300,8 @@ void athrs27_enable_link_intrs(void *arg)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void athrs27_disable_link_intrs(void *arg) 
+void athrs27_disable_link_intrs(athr_gmac_t *mac)
 {
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
     int phyUnit = 0, phyAddr = 0;
 
     /* Enable global PHY link status interrupt */
@@ -356,10 +354,9 @@ void athrs27_force_10M(int phyAddr,int duplex)
 /*------------------------------------------------------------------------------------------*\
  * internal init register settings for WAN side (MAC5 if non-swapped)
 \*------------------------------------------------------------------------------------------*/
-int athrs27_reg_init(void *arg)
+int athrs27_reg_init(athr_gmac_t *mac)
 {
-    uint32_t rd_data;
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
+    /*--- uint32_t rd_data; ---*/
 
     /* if using header for register configuration, we have to     */
     /* configure s27 register after frame transmission is enabled */
@@ -388,12 +385,6 @@ int athrs27_reg_init(void *arg)
     if (mac_has_flag(mac,ETH_SWONLY_MODE)) 
         athrs27_reg_write(S27_PORT_STATUS_REGISTER5,0x200);
 
-    /* Enable MDIO Access if PHY is Powered-down */
-    s27_wr_phy(1,S27_PHY4_ADDR,S27_PHY_DEBUG_PORT_ADDRESS,0x3);
-    rd_data = s27_rd_phy(1,S27_PHY4_ADDR,S27_PHY_DEBUG_PORT_DATA);
-    s27_wr_phy(1,S27_PHY4_ADDR,S27_PHY_DEBUG_PORT_ADDRESS,0x3);
-    s27_wr_phy(1,S27_PHY4_ADDR,S27_PHY_DEBUG_PORT_DATA,(rd_data & 0xfffffeff) );
-
     if (mac_has_flag(mac, ATHR_S27_HEADER))
         athrs27_reg_write(S27_PORT_CONTROL_REGISTER0, (S27_LEARN_EN | S27_PORT_MODE_FWD | S27_HEADER_EN));
     else
@@ -414,15 +405,14 @@ int athrs27_reg_init(void *arg)
  * LAN side init register settings
  * (MAC1 if non-swapped)
  */
-int athrs27_reg_init_lan(void *arg)
+int athrs27_reg_init_lan(athr_gmac_t *mac)
 {
     int       i = 60;
     int       phyUnit; 
     uint32_t  phyAddr = 0;
     uint32_t  queue_ctrl_reg = 0;
-    uint32_t rd_data;
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
-    uint32_t  value;
+    /*--- uint32_t rd_data; ---*/
+    /*--- uint32_t  value; ---*/
 
     /* if using header for register configuration, we have to     */
     /* configure s27 register after frame transmission is enabled */
@@ -450,9 +440,11 @@ int athrs27_reg_init_lan(void *arg)
     * might need a  RTL fix, disabling by default as a WAR.
     */
 
+#if 0
     /* Enable flow control on CPU port */
     value = athrs27_reg_read(S27_PORT_STATUS_REGISTER0) | S27_PS_TX_FLOW_EN | S27_PS_RX_FLOW_EN | S27_PS_TXH_FLOW_EN;
     athrs27_reg_write(S27_PORT_STATUS_REGISTER0, value);
+#endif
   
     athrs27_reg_rmw(S27_OPMODE_REG0, S27_MAC0_MAC_GMII_EN);  /* Set GMII mode */
 
@@ -485,12 +477,6 @@ int athrs27_reg_init_lan(void *arg)
         s27_wr_phy(1,phyAddr, S27_PHY_DEBUG_PORT_ADDRESS, 5);
         s27_wr_phy(1,phyAddr, S27_PHY_DEBUG_PORT_DATA, (s27_rd_phy(1, phyAddr, S27_PHY_DEBUG_PORT_DATA) & ((~2) & 0xffff)));
 #endif
-
-        /* Enable MDIO Access if PHY is Powered-down */
-        s27_wr_phy(1, phyAddr, S27_PHY_DEBUG_PORT_ADDRESS, 0x3);
-        rd_data = s27_rd_phy(1, phyAddr, S27_PHY_DEBUG_PORT_DATA);
-        s27_wr_phy(1,phyAddr, S27_PHY_DEBUG_PORT_ADDRESS, 0x3);
-        s27_wr_phy(1,phyAddr, S27_PHY_DEBUG_PORT_DATA, (rd_data & 0xfffffeff) );
 
         /* Change HOL settings 
          * 25: PORT_QUEUE_CTRL_ENABLE.
@@ -542,11 +528,26 @@ int athrs27_reg_init_lan(void *arg)
     DPRINTF_PHY("PORT_STATUS_REGISTER3  :%x\n", athrs27_reg_read ( S27_PORT_STATUS_REGISTER3 ));
     DPRINTF_PHY("PORT_STATUS_REGISTER4  :%x\n", athrs27_reg_read ( S27_PORT_STATUS_REGISTER4 ));
 
-    DPRINTF_PHY("PORT_CONTROL_REGISTER0 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER0 ));
-    DPRINTF_PHY("PORT_CONTROL_REGISTER1 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER1 ));
-    DPRINTF_PHY("PORT_CONTROL_REGISTER2 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER2 ));
-    DPRINTF_PHY("PORT_CONTROL_REGISTER3 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER3 ));
-    DPRINTF_PHY("PORT_CONTROL_REGISTER4 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER4 ));
+    DPRINTF("S27 PORT_CONTROL_REGISTER0 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER0 ));
+    DPRINTF("S27 PORT_CONTROL_REGISTER1 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER1 ));
+    DPRINTF("S27 PORT_CONTROL_REGISTER2 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER2 ));
+    DPRINTF("S27 PORT_CONTROL_REGISTER3 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER3 ));
+    DPRINTF("S27 PORT_CONTROL_REGISTER4 :%x\n", athrs27_reg_read ( S27_PORT_CONTROL_REGISTER4 ));
+
+#if HYBRID_VLAN_COMMUNICATE
+   /* Disable learning function, in order to communicate between different vlan through br0. 
+    * This will cause duplicate package.
+    * Because s16 does not support the feature of IVL(Independent VLAN Learning). 
+    * The code will be removed when the new hardware is used.
+    */
+    printk("Disable switch learning function.\n");
+    athrs27_reg_write(S27_PORT_CONTROL_REGISTER0, athrs27_reg_read(S27_PORT_CONTROL_REGISTER0)&(~(0x1<<14)));
+    athrs27_reg_write(S27_PORT_CONTROL_REGISTER1, athrs27_reg_read(S27_PORT_CONTROL_REGISTER1)&(~(0x1<<14)));
+    athrs27_reg_write(S27_PORT_CONTROL_REGISTER2, athrs27_reg_read(S27_PORT_CONTROL_REGISTER2)&(~(0x1<<14)));
+    athrs27_reg_write(S27_PORT_CONTROL_REGISTER3, athrs27_reg_read(S27_PORT_CONTROL_REGISTER3)&(~(0x1<<14)));
+    athrs27_reg_write(S27_PORT_CONTROL_REGISTER4, athrs27_reg_read(S27_PORT_CONTROL_REGISTER4)&(~(0x1<<14)));
+    athrs27_reg_write(S27_PORT_CONTROL_REGISTER5, athrs27_reg_read(S27_PORT_CONTROL_REGISTER5)&(~(0x1<<14)));
+#endif
 
     /* Disable WAN mac (MAC4) inside S27 */
     athrs27_reg_write(S27_PORT_STATUS_REGISTER5, 0x0);
@@ -654,7 +655,7 @@ athrs27_phy_is_link_alive(int phyUnit)
 */
 
 int
-athrs27_phy_setup(void *arg)
+athrs27_phy_setup(athr_gmac_t *mac)
 {
     int       phyUnit;
     uint16_t  phyHwStatus;
@@ -662,7 +663,6 @@ athrs27_phy_setup(void *arg)
     int       liveLinks = 0;
     BOOL      foundPhy = FALSE;
     uint32_t  phyAddr = 0;
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
     int ethUnit = mac->mac_unit;
 
     /*--- printk("{%s} ethUnit %d mac->base 0x%x\n", __FUNCTION__, ethUnit, mac->mac_base); ---*/
@@ -1098,63 +1098,14 @@ void athrs27_reg_rmw(unsigned int s27_addr, unsigned int s27_write_data)
 \*------------------------------------------------------------------------------------------*/
 unsigned int s27_rd_phy(int ethUnit __attribute__((unused)),unsigned int phy_addr, unsigned int reg_addr)
 {
-    unsigned int rddata, i = 100;
-
-    if(phy_addr >= S27_PHY_MAX) {
-        DPRINTF_PHY("%s:Error invalid Phy Address:0x%x\n",__func__,phy_addr);
-        return -1 ;
-    }
-
-    /* MDIO_CMD is set for read */
-    rddata = athrs27_reg_read(S27_MDIO_CTRL_REGISTER);
-    rddata = (rddata & 0x0) 
-        | (reg_addr << S27_MDIO_REG_ADDR) 
-        | (phy_addr << S27_MDIO_PHY_ADDR) | S27_MDIO_CMD_RD | S27_MDIO_MASTER | S27_MDIO_BUSY ;
-
-    athrs27_reg_write(S27_MDIO_CTRL_REGISTER, rddata);
-
-    /* Check MDIO_BUSY status */
-    do {
-        rddata = athrs27_reg_read(S27_MDIO_CTRL_REGISTER);
-        rddata = rddata & S27_MDIO_BUSY;
-    } while (rddata && --i);
-
-    if(i <= 0)
-        printk("ERROR:%s failed:phy:%d reg:%X rd_data:%X\n", __func__,phy_addr,reg_addr,rddata);
-
-    /* Read the data from phy */
-    rddata = athrs27_reg_read(S27_MDIO_CTRL_REGISTER);
-    rddata = rddata & 0xffff;
-    return(rddata);
+    return (phy_reg_read(ethUnit,phy_addr,reg_addr));
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 void s27_wr_phy(int ethUnit __attribute__((unused)),unsigned int phy_addr, unsigned int reg_addr, unsigned int write_data)
 {
-    unsigned int rddata,i = 100;
-
-    if(phy_addr >= S27_PHY_MAX) {
-        DPRINTF_PHY("%s:Error invalid Phy Address:0x%x\n",__func__,phy_addr);
-        return ;
-    }
-
-    /* MDIO_CMD is set for read */
-    rddata = athrs27_reg_read(S27_MDIO_CTRL_REGISTER);
-    rddata = (rddata & 0x0) | (write_data & 0xffff)
-        | (reg_addr << S27_MDIO_REG_ADDR) 
-        | (phy_addr << S27_MDIO_PHY_ADDR) | S27_MDIO_CMD_WR | S27_MDIO_MASTER | S27_MDIO_BUSY;
-
-    athrs27_reg_write(S27_MDIO_CTRL_REGISTER, rddata);
-
-    /* Check MDIO_BUSY status */
-    do {
-        rddata = athrs27_reg_read(S27_MDIO_CTRL_REGISTER);
-        rddata = rddata & S27_MDIO_BUSY;
-    } while (rddata && --i);
-
-    if(i <= 0)
-        printk("ERROR:%s failed:phy:%d reg%X\n",__func__,phy_addr,reg_addr);
+      phy_reg_write(ethUnit,phy_addr,reg_addr,write_data);
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -1203,10 +1154,7 @@ static void s27mii_work_handler(struct work_struct *work __attribute__ ((unused)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-irqreturn_t ar7240_s27_intr(void *arg) {
-
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
-    /*--- athr_gmac_t *mac = athr_macs[1]; ---*/
+irqreturn_t ar7240_s27_intr(athr_gmac_t *mac) {
 
     disable_irq_nosync(mac->mac_linkirq);
     queue_work(s27mii_workqueue, &s27mii_work);
@@ -1216,9 +1164,8 @@ irqreturn_t ar7240_s27_intr(void *arg) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int athrs27_register_ops(void *arg)
+int athrs27_register_ops(athr_gmac_t *mac)
 {
-    athr_gmac_t *mac   = (athr_gmac_t *) arg;
     athr_phy_ops_t *ops = mac->phy;
 
     /*--- printk(KERN_INFO "[%s] mac_unit %d flags 0x%x\n", __FUNCTION__, mac->mac_unit, mac->mac_flags); ---*/

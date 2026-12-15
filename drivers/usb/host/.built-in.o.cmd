@@ -1,1 +1,0 @@
-cmd_drivers/usb/host/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/usb/host/built-in.o drivers/usb/host/pci-quirks.o ; scripts/mod/modpost drivers/usb/host/built-in.o

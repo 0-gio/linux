@@ -1,10 +1,33 @@
 /*
  *     Definitions for AVM packet acceleration
  *
- *     This program is free software; you can redistribute it and/or
- *     modify it under the terms of the GNU General Public License
- *     as published by the Free Software Foundation; either version
- *     2 of the License, or (at your option) any later version.
+ * Copyright (c) 2011-2012 AVM GmbH <info@avm.de>
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions, and the following disclaimer,
+ *    without modification.
+ * 2. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
+ *
+ * Alternatively, this software may be distributed and/or modified under the
+ * terms of the GNU General Public License as published by the Free Software
+ * Foundation.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE FOR
+ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ * DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+ * OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+ * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+ * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+ * SUCH DAMAGE.
  */
 #ifndef _LINUX_AVM_PA_H
 #define _LINUX_AVM_PA_H
@@ -47,34 +70,49 @@ struct avm_pa_stats {
    u32 rx_dropped;
    u32 rx_irq;
    u32 rx_irqdropped;
+   u32 rx_headroom_too_small;
+   u32 rx_realloc_headroom_failed;
+   u32 fw_local;
    /* in avm_pa_pid_snoop_transmit */
    u32 tx_accelerated;
    u32 tx_local;
+   u32 tx_already;
    u32 tx_bypass;
    u32 tx_sess_error;
    u32 tx_sess_ok;
    u32 tx_sess_exists;
    u32 tx_egress_error;
    u32 tx_egress_ok;
+   /* in avm_pa_add_local_session */
+   u32 local_sess_error;
+   u32 local_sess_ok;
+   u32 local_sess_exists;
    /* in pa_transmit() */
    u32 fw_pkts;
    u32 fw_frags;
    u32 fw_drop;
    u32 fw_fail;
    u32 fw_frag_fail;
+   u32 fw_drop_gone;
    /* in avm_pa_tbf_schedule() */
    u32 tbf_schedule;
    u32 tbf_reschedule;
    /* in session_gc() */
    u32 sess_timedout;
+   u32 sess_flushed;
    u32 sess_pidchanged;
+   /* cputime per second */
+   u32 userms;
+   u32 idlems;
+   u32 irqms;
 };
 
 enum avm_pa_framing {
    avm_pa_framing_ether = 1,    /* start with ethernet header */
    avm_pa_framing_ppp = 2,      /* start with ppp header */
    avm_pa_framing_ip = 3,       /* start with ipv4/ipv6 header */
-   avm_pa_framing_dev = 4       /* start after ethhdr, check skb->protocol */
+   avm_pa_framing_dev = 4,      /* start after ethhdr, check skb->protocol */
+   avm_pa_framing_ptype = 5     /* packet_type */
 };
 
 #define AVM_PA_MAX_NAME 32
@@ -85,6 +123,15 @@ struct avm_pa_pid_cfg {
    u16                    default_mtu;
    void                 (*tx_func)(void *arg, PKT *pkt);
    void                  *tx_arg;
+   struct packet_type    *ptype; /* avm_pa_framing_ptype */
+};
+
+#define AVM_PA_PID_ECFG_VERSION 0
+struct avm_pa_pid_ecfg {
+    int           version;
+#define AVM_PA_PID_FLAG_NONE                  0x00000000
+#define AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK  0x00000001
+    unsigned long flags;
 };
 
 struct avm_pa_vpid_cfg {
@@ -136,6 +183,16 @@ void avm_pa_reset_stats(void);
 void avm_pa_dev_init(struct avm_pa_dev_info *devinfo);
 
 /*
+ * avm_pa_dev_pid_register_with_ingress()
+ *    register a pid for dev, with an other pid that will be used on ingress
+ * returns:
+ *    0: pid_handle registered
+ *   <0: no handle left to register pid
+ */
+int avm_pa_dev_pid_register_with_ingress(struct avm_pa_dev_info *devinfo,
+                                         struct avm_pa_pid_cfg *cfg,
+                                         avm_pid_handle ingress_pid_handle);
+/*
  * avm_pa_dev_pid_register()
  *    register a pid for dev
  * returns:
@@ -145,6 +202,17 @@ void avm_pa_dev_init(struct avm_pa_dev_info *devinfo);
 int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
                         struct avm_pa_pid_cfg *cfg);
 
+/*
+ * avm_pa_dev_pidhandle_register_with_ingress()
+ *    register a pid for dev, with an other pid that will be used on ingress
+ * returns:
+ *    0: pid_handle registered
+ *   <0: no handle left to register pid
+ */
+int avm_pa_dev_pidhandle_register_with_ingress(struct avm_pa_dev_info *devinfo,
+                                               avm_pid_handle pid_handle,
+                                               struct avm_pa_pid_cfg *cfg,
+                                               avm_pid_handle ingress_pid_handle);
 /*
  * avm_pa_dev_pidhandle_register()
  *    register a pid for dev, use fixed pid_handle
@@ -161,6 +229,33 @@ int avm_pa_dev_pidhandle_register(struct avm_pa_dev_info *devinfo,
                                   struct avm_pa_pid_cfg *cfg);
 
 /*
+ * avm_pa_pid_set_ecfg()
+ *    set extended config for a pid
+ * returns:
+ *       0: extended config set
+ *      <0: pid_handle not registered
+ */
+int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
+                        struct avm_pa_pid_ecfg *ecfg);
+/*
+ * avm_pa_dev_pid_set_hwinfo()
+ *    set hw info for a registered pid for dev
+ * returns:
+ *     0: hw info set
+ *    <0: pid not registered
+ */
+struct avm_pa_pid_hwinfo {
+   int dummy;
+#ifdef CONFIG_IFX_PA
+   int if_id;
+#endif
+};
+
+int avm_pa_pid_set_hwinfo(avm_pid_handle pid_handle,
+                          struct avm_pa_pid_hwinfo *hw);
+struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle);
+
+/*
  * avm_pa_dev_vpid_register()
  *    register a vpid for dev
  * returns:
@@ -169,6 +264,18 @@ int avm_pa_dev_pidhandle_register(struct avm_pa_dev_info *devinfo,
  */
 int avm_pa_dev_vpid_register(struct avm_pa_dev_info *devinfo,
                              struct avm_pa_vpid_cfg *cfg);
+
+/*
+ * avm_pa_dev_vpid_register_with_tx_func()
+ *    register a vpid for dev
+ * returns:
+ *    0: vpid registered
+ *   <0: no handle left to register vpid
+ */
+int avm_pa_dev_vpid_register_with_tx_func(struct avm_pa_dev_info *devinfo,
+                                          struct avm_pa_vpid_cfg *cfg,
+                                          void (*tx_func)(void *arg, PKT *pkt),
+                                          void *tx_arg);
 
 /*
  * avm_pa_dev_vpidhandle_register()
@@ -184,6 +291,24 @@ int avm_pa_dev_vpid_register(struct avm_pa_dev_info *devinfo,
 int avm_pa_dev_vpidhandle_register(struct avm_pa_dev_info *devinfo,
 								   avm_vpid_handle vpid_handle,
                                    struct avm_pa_vpid_cfg *cfg);
+
+/*
+ * avm_pa_dev_vpidhandle_register_with_tx_func()
+ *    register a vpid for dev, use fixed vpid_handle
+ * returns:
+ *    vpid_handle != 0
+ *       0: vpid_handle registered
+ *      <0: different vpid_handle already registered for devinfo
+ *    vpid_handle == 0
+ *       0: vpid_handle registered
+ *      <0: no handle left to register vpid
+ */
+int avm_pa_dev_vpidhandle_register_with_tx_func(
+                                    struct avm_pa_dev_info *devinfo,
+                                    avm_vpid_handle vpid_handle,
+                                    struct avm_pa_vpid_cfg *cfg,
+                                    void (*tx_func)(void *arg, PKT *pkt),
+                                    void *tx_arg);
 
 /*
  * avm_pa_dev_unregister()
@@ -230,11 +355,24 @@ int avm_pa_dev_reset_stats(struct avm_pa_dev_info *devinfo);
  */
 void avm_pa_flush_sessions(void);
 
+/*
+ * avm_pa_flush_sessions_for_vpid()
+ *    flushes all sessions having vpid as ingress or egress
+ */
+void avm_pa_flush_sessions_for_vpid(avm_vpid_handle vpid_handle);
+
+/*
+ * avm_pa_flush_sessions_for_pid()
+ *    flushes all sessions having pid as ingress or egress
+ */
+void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle);
+
 /* ------------------------------------------------------------------------ */
 /* -------- pkt info structs and definitions ------------------------------ */
 /* ------------------------------------------------------------------------ */
 
 #define AVM_PA_MAX_HEADER 128 /* maximum bytes save from header */
+#define AVM_PA_MAX_HDROFF   4 /* aligned to 4 bytes */
 
 #define AVM_PA_ETH              0
 #define AVM_PA_VLAN             1
@@ -288,10 +426,12 @@ struct avm_pa_pkt_match {
                                fin:1,      /* TCP with fin or rst */
                                syn:1;      /* TCP with syn */
    u16                         pkttype;
+   u32                         hash;
    u8                          hdrcopy[AVM_PA_MAX_HEADER];
    struct avm_pa_match_info    match[AVM_PA_MAX_MATCH];
    unsigned char               nmatch;
    unsigned char               hdrlen;
+   unsigned char               hdroff; /* where hdrcopy starts (alignment) */
    unsigned char               pppoe_offset; /* offset of pppoe header */
    unsigned char               encap_offset; /* offset of tunnel header */
    unsigned char               ip_offset;    /* offset of (inner) ip header */
@@ -301,6 +441,7 @@ struct avm_pa_pkt_info {
    avm_pid_handle              ingress_pid_handle;
    avm_vpid_handle             ingress_vpid_handle;
    avm_vpid_handle             egress_vpid_handle;
+   avm_pid_handle              ptype_pid_handle;
    avm_session_handle          session_handle;
    u8                          routed;
    u8                          use_protocol_specific;
@@ -393,5 +534,23 @@ int avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt);
  *   if vpid set: remember egress vpid, for statistics
  */
 void avm_pa_dev_vpid_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt);
+
+/*
+ * avm_pa_add_local_session()
+ *   try to create a local session for this packet
+ * - in include/net/inet_hashtables.h: __inet_lookup_skb()
+ * - in include/net/inet6_hashtables.h: __inet6_lookup_skb()
+ * - in net/ipv4/udp.c: __udp4_lib_lookup_skb()
+ * - in net/ipv6/udp.c: __udp6_lib_lookup_skb()
+ */
+void _avm_pa_add_local_session(PKT *pkt, struct sock *sk);
+
+/*
+ * avm_pa_telefon_state()
+ *   notify avm pa about telephony acitivity.
+ *   state == 0, no phone calls active
+ *   state != 0, phone calls active or in progress
+ */
+void avm_pa_telefon_state(int state);
 
 #endif /* _LINUX_AVM_PA_H */

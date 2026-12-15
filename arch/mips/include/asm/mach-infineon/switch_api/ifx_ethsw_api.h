@@ -52,8 +52,6 @@
 #endif
 
 #define PARAM_BUFFER_SIZE               2048
-#define GET_BITS(x, msb, lsb)           (((x) & ((1 << ((msb) + 1)) - 1)) >> (lsb))
-#define SET_BITS(x, msb, lsb, value)    (((x) & ~(((1 << ((msb) + 1)) - 1) ^ ((1 << (lsb)) - 1))) | (((value) & ((1 << (1 + (msb) - (lsb))) - 1)) << (lsb)))
 #ifdef CONFIG_VR9
 #define IFX_ETHSW_DEV_MAX               4
 #endif /*--- #ifdef CONFIG_VR9 ---*/

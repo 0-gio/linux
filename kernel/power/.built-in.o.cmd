@@ -1,1 +1,0 @@
-cmd_kernel/power/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o kernel/power/built-in.o kernel/power/main.o kernel/power/poweroff.o ; scripts/mod/modpost kernel/power/built-in.o

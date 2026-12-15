@@ -63,7 +63,7 @@
 #include <common_routines.h>
 #include "ifxmips_pmu.h"
 
-#define IFX_PMU_DBG
+/*--- #define IFX_PMU_DBG ---*/
 
 #if defined(IFX_PMU_DBG)
 #define IFX_PMU_PRINT(format, arg...)   \

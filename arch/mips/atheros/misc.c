@@ -496,7 +496,7 @@ ath_i2c_raw_write_bytes_to_addr(int addr, unsigned char *buffer, int count)
 int
 ath_i2c_raw_read_bytes_from_addr(int addr, unsigned char *buffer, int count)
 {
-	int ack;
+	int ack __maybe_unused__;
 	int ii;
 	ath_i2c_errclr();
 	ath_i2c_start();

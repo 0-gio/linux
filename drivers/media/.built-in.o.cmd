@@ -1,1 +1,0 @@
-cmd_drivers/media/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/media/built-in.o drivers/media/common/built-in.o drivers/media/video/built-in.o ; scripts/mod/modpost drivers/media/built-in.o

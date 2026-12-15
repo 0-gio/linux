@@ -1,89 +1,0 @@
-10
-
-dir
-2831
-svn://embeddedvm/home/SVN/drivers/Isdn/tags/1.116.1.191-r2829-pcmrouter_modell-FPGA_INIT_TIMEOUT/analog
-svn://embeddedvm/home/SVN/drivers/Isdn
-
-
-
-2010-01-20T10:37:42.267596Z
-2657
-mbahr
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-c0263b50-b0f0-0310-a2b6-a541e14a0996
-
-Modem
-dir
-
-Uti
-dir
-
-Makefile.24
-file
-
-
-
-
-2011-01-24T12:16:50.000000Z
-4df8b4320685550bfe6943e6332930d4
-2006-07-05T12:09:26.681065Z
-1235
-mpommerenke
-
-metav34
-dir
-
-Makefile.26
-file
-
-
-
-
-2011-01-24T12:16:50.000000Z
-b605564e792ea349aaf166fb0654d636
-2007-06-12T15:17:17.458629Z
-1871
-strevisany
-
-Makefile.org
-file
-
-
-
-
-2011-01-24T12:16:50.000000Z
-ba9f1ca4a4c5dbc9ec452b137d3cc86d
-2006-07-05T10:26:06.344337Z
-1232
-mpommerenke
-has-props
-
-V110
-dir
-
-h
-dir
-
-V42bis
-dir
-
-dtmf
-dir
-
-Fax
-dir
-

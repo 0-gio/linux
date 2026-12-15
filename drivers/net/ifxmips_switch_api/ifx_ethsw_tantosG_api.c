@@ -13,6 +13,7 @@
 
 #include <switch_api/ifx_ethsw_PSB6970_core.h>
 #include <switch_api/ifx_ethsw_pm.h>
+#include <ifx_regs.h>
 
 /********************/
 /* Global Variables */

@@ -1,1 +1,0 @@
-cmd_drivers/mtd/chips/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/mtd/chips/built-in.o drivers/mtd/chips/chipreg.o drivers/mtd/chips/map_ram.o ; scripts/mod/modpost drivers/mtd/chips/built-in.o

@@ -61,8 +61,8 @@
  */
 #define ATHR_GMAC_CFG1                 0x00
 #define ATHR_GMAC_CFG2                 0x04
-#define ATHR_GMAC_IFCTL                0x38
 #define ATHR_GMAC_MAX_PKTLEN           0x10
+#define ATHR_GMAC_IFCTL                0x38
 
 /*
  * fifo control registers

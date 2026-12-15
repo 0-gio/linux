@@ -23,9 +23,9 @@
 #include <asm/system.h>
 #include <asm/prom.h>
 #include <linux/netdevice.h>
-
+#ifndef CONFIG_ATHRS17_PHY
 #include "athrs_vlan_igmp.h"
-
+#endif
 #if defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_HORNET)
 #include "ag7240.h"
 #include <ar7240.h>
@@ -105,6 +105,9 @@
 #define is_8021() 0
 #define is_vir_phy() 0
 
+#define is_ar7241_abv() (is_ar7241() || is_ar7242() || is_ar934x())
+
+
 #if defined(CONFIG_AR7240_S26_PHY) || defined(CONFIG_ATHRS26_PHY)
 #include "ar7240_s26_phy.h"
 #undef is_s26 
@@ -173,23 +176,29 @@
 #define is_ar7240_emu() 0
 #endif
 
+struct athr_gmac;   /* forward declaration... */
+
 typedef struct {
+#if HYBRID_LINK_CHANGE_EVENT
+    int  (*is_up)                (int ethUnit, int *down, int *up, int *eth01flag);
+#else
     int  (*is_up)                (int ethUnit);
+#endif
     int  (*is_alive)             (int phyUnit);
     int  (*speed)                (int ethUnit,int phyUnit);
     int  (*is_fdx)               (int ethUnit,int phyUnit);
     int  (*ioctl)                (struct net_device *dev,void *arg, int cmd);
-    int  (*init)                 (void *arg);
-    int  (*setup)                (void *arg); 
+    int  (*init)                 (struct athr_gmac *mac);
+    int  (*setup)                (struct athr_gmac *mac);
     void (*stab_wr)              (int phyUnit,int phy_up,int speed);
-    irqreturn_t (*link_isr)      (void *arg);
-    void (*en_link_intrs)        (void *arg);
-    void (*dis_link_intrs)       (void *arg);
+    irqreturn_t (*link_isr)      (struct athr_gmac *mac);
+    void (*en_link_intrs)        (struct athr_gmac *mac);
+    void (*dis_link_intrs)       (struct athr_gmac *mac);
     unsigned int (*read_phy_reg) (int ethUnit,unsigned int phyUnit,unsigned int reg);
     void (*write_phy_reg)        (int ethUnit,unsigned int phyUnit,unsigned int reg,unsigned int val);
     unsigned int (*read_mac_reg) (unsigned int reg);
     void (*write_mac_reg)        (unsigned int reg,unsigned int val);
-    void                         *mac;
+    struct athr_gmac              *mac;
     uint8_t                      port_map; /* Bit 0,1,2,3,4  corresponds to ports 0,1,2,3,4 
                                               Bit - 5 GE0 Bit -6 GE1 Bit - 7 Reserved */
     void 			             *arg_ad[2];

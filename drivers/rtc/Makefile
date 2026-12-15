@@ -101,6 +101,6 @@ $(src)/S09-rtc: FORCE
 	echo 'rtc_major=$${rtc_major%% rtc}' >>$(src)/S09-rtc
 	echo 'mknod /dev/rtc0 c $${rtc_major} 0' >>$(src)/S09-rtc
 #	echo 'mknod /dev/rtc1 c $${rtc_major} 1' >>$(src)/S09-rtc
-	test -d $(INSTALL_MOD_PATH)/etc/init.d || mkdir -p $(INSTALL_MOD_PATH)/etc/init.d
+	mkdir -p $(INSTALL_MOD_PATH)/etc/init.d
 	cp $(src)/S09-rtc $(INSTALL_MOD_PATH)/etc/init.d/S09-rtc
 endif

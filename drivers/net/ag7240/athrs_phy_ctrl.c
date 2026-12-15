@@ -248,7 +248,16 @@ int athr_phy_ctrl(struct net_device *dev, struct ifreq *ifr, int cmd)
                 int tx_rd;
                 int rx_rd;
 
+#if HYBRID_LINK_CHANGE_EVENT
+            {
+            int down = 0;
+            int up = 0;
+            int eth01flag = 0;
+            link = phy->is_up(mac->mac_unit, &down, &up, &eth01flag);
+            }
+#else
                 link  = phy->is_up(mac->mac_unit);
+#endif
                 fdx   = phy->is_fdx(mac->mac_unit, ethcfg->portnum);
                 speed = phy->speed(mac->mac_unit, ethcfg->portnum);
                 alive = phy->is_alive(ethcfg->portnum);
@@ -323,6 +332,9 @@ int athr_phy_ctrl(struct net_device *dev, struct ifreq *ifr, int cmd)
             } else {
                 return -EINVAL;
             }
+            break;
+        case ATHR_PORT_LINK:
+            ethcfg->val = phy->is_alive(ethcfg->portnum);	    
             break;
         default:
             break;

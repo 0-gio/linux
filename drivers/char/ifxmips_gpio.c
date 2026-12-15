@@ -183,7 +183,11 @@ static inline void ifx_gpio_early_register(void);
 /*
  *  External Variable
  */
+#if CONFIG_AR9
+extern struct ifx_gpio_ioctl_pin_config *g_board_gpio_pin_map; //  defined in board specific C file
+#else
 extern struct ifx_gpio_ioctl_pin_config g_board_gpio_pin_map[]; //  defined in board specific C file
+#endif
 
 
 
@@ -1524,7 +1528,6 @@ static int __init ifx_gpio_pre_init(void)
     int max_port;
 
     spin_lock_init(&g_gpio_lock);
-
     max_port = NUM_ENTITY(g_gpio_port_priv);
     g_max_pin_id = (max_port - 1) * IFX_GPIO_PIN_NUMBER_PER_PORT + g_gpio_port_priv[max_port - 1].pin_num - 1;
 

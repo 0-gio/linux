@@ -1,61 +1,0 @@
-10
-
-dir
-5074
-svn://embeddedvm/home/SVN/ar7/kernel-2.6/branches/kernel-2.6.32/kernel/linux-2.6.32/drivers/isdn/hardware
-svn://embeddedvm/home/SVN/ar7/kernel-2.6
-
-
-
-2010-06-14T14:12:09.796054Z
-3615
-mpommerenke
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-3b6c1873-b600-0410-9f03-974c5df25730
-
-Kconfig
-file
-
-
-
-
-2011-01-24T12:16:17.000000Z
-38f6e5502488f12ca4b3bad2f1443ac4
-2010-04-08T11:00:21.808643Z
-3185
-mpommerenke
-
-avm
-dir
-
-mISDN
-dir
-
-eicon
-dir
-
-Makefile
-file
-
-
-
-
-2011-01-24T12:16:17.000000Z
-b0b63a91bcd5dc9e243128a61bde6d07
-2010-04-08T11:00:21.808643Z
-3185
-mpommerenke
-

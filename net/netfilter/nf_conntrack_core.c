@@ -79,7 +79,6 @@ EXPORT_SYMBOL_GPL(athr_nat_sw_ops);
 
 uint32_t hash_conntrack(const struct nf_conntrack_tuple *tuple);
 EXPORT_SYMBOL(hash_conntrack);
-
 #endif
 
 static u_int32_t __hash_conntrack(const struct nf_conntrack_tuple *tuple,
@@ -1001,11 +1000,7 @@ nf_conntrack_in(struct net *net, u_int8_t pf, unsigned int hooknum,
 	 * inverse of the return code tells to the netfilter
 	 * core what to do with the packet. */
 
-#ifdef CONFIG_ATHRS_HW_NAT
     if ((protonum == IPPROTO_ICMP) && (l4proto->error != NULL)) {
-#else
-    if (l4proto->error != NULL) {
-#endif
 		ret = l4proto->error(net, skb, dataoff, &ctinfo, pf, hooknum);
 		if (ret <= 0) {
 			NF_CT_STAT_INC_ATOMIC(net, error);

@@ -453,7 +453,7 @@ static DEVICE_ATTR(companion, 0644, show_companion, store_companion);
 
 static inline void create_companion_file(struct ehci_hcd *ehci)
 {
-	int	i;
+	int	i __maybe_unused__;
 
 	/* with integrated TT there is no companion! */
 	if (!ehci_is_TDI(ehci))
@@ -1068,6 +1068,7 @@ error_exit:
 	return retval;
 }
 
+static void ehci_relinquish_port(struct usb_hcd *hcd, int portnum) __maybe_unused__;
 static void ehci_relinquish_port(struct usb_hcd *hcd, int portnum)
 {
 	struct ehci_hcd		*ehci = hcd_to_ehci(hcd);
@@ -1077,6 +1078,7 @@ static void ehci_relinquish_port(struct usb_hcd *hcd, int portnum)
 	set_owner(ehci, --portnum, PORT_OWNER);
 }
 
+static int ehci_port_handed_over(struct usb_hcd *hcd, int portnum) __maybe_unused__;
 static int ehci_port_handed_over(struct usb_hcd *hcd, int portnum)
 {
 	struct ehci_hcd		*ehci = hcd_to_ehci(hcd);

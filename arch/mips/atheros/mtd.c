@@ -65,6 +65,18 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+struct _nmi_vector_location {
+    unsigned int firmware_length;
+    unsigned int vector_gap;
+    char vector_id[32];
+};
+
+
+struct _nmi_vector_location *nmi_vector_location = (struct _nmi_vector_location *)0xbfc00040;
+extern void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned int gap_size);
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 #define MAX_FLASH_MTD   6
 #define JFFS2_MIN_SIZE  6
 #define JFFS2_MAX_SIZE  16
@@ -75,7 +87,7 @@ static struct mtd_partition ath_partitions[MAX_FLASH_MTD];
 \*-------------------------------------------------------------------------------------*/
 static const char *probes[] = { "find_jffs2", "find_squashfs" , NULL };
 static unsigned int my_atoi(char *p);
-static unsigned int flash_erase_block_size = 0;
+static unsigned int flash_erase_block_size = 64 << 10;
 extern int __init root_dev_setup(char *line);
 
 static struct ar7240_flash_data _ath_flash_data = {
@@ -193,7 +205,6 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
 
     if(p_mtd_pat) {
         unsigned int magic = 0, readlen = 0;
-        char* p;
         loff_t pos, start_offset, end_offset;
 
         if(*p_mtd_pat) 
@@ -249,7 +260,7 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
                     u_int32_t   jffs2_size, jffs2_start, jffs2_earliest_start;
                     struct squashfs_super_block squashfs_sb;
 
-                    p = prom_getenv((char*)"jffs2_size");
+                    prom_getenv((char*)"jffs2_size");
                     /*--- printk("jffs2_size not set\n"); ---*/
                     mtd->read(mtd, (loff_t)pos, sizeof(struct squashfs_super_block), &readlen, (u_char*)&squashfs_sb);
                     jffs2_earliest_start = (u_int32_t)pos + (u_int32_t)squashfs_sb.bytes_used;
@@ -329,7 +340,7 @@ static int ath_squashfs_parser_function(struct mtd_info *mtd, struct mtd_partiti
 \*------------------------------------------------------------------------------------------*/
 static int ath_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition **p_mtd_pat, unsigned long param) {
     enum _flash_map_enum maptype = MAP_UNKNOWN;
-    unsigned count = 1, maxcount = 0;
+    unsigned count = 1;
     /*--- static unsigned int erasesize = 0; ---*/
     
     printk("[%s] mtd_info->name %s mtd_info->index %u param=%lu p_mtd_pat=0x%p\n", __FUNCTION__, mtd->name, mtd->index, param, p_mtd_pat);
@@ -359,14 +370,12 @@ static int ath_jffs2_parser_function(struct mtd_info *mtd, struct mtd_partition 
                 if(*p_mtd_pat == NULL) {
                     *p_mtd_pat = ath_partitions;
                 }
-                maxcount = ARRAY_SIZE(ath_partitions);
                 break;
             case MAP_RAM:
                 count = 2;
                 if(*p_mtd_pat == NULL) {
                     *p_mtd_pat = ath_ram_partitions;
                 }
-                maxcount = ARRAY_SIZE(ath_ram_partitions);
                 /*--- return 0; ---*/   /* nicht im RAM suchen */
                 break;
             default:
@@ -627,8 +636,52 @@ unsigned long long parse_mtd_size(char *p) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int __init mtdflash_setup(char *p);
+void find_nmi_vector(void) {
+    unsigned int len;
+    if(strcmp(nmi_vector_location->vector_id, "NMI Boot Vector")) {
+        printk(KERN_ERR "[%s] no nmi vector found\n", __FUNCTION__);
+        return;
+    }
+    len  = (nmi_vector_location->firmware_length + flash_erase_block_size) & ~(flash_erase_block_size  - 1);
+    printk(KERN_ERR "[%s] nmi vector found. Firmware length 0x%x bytes (erase block align 0x%x) vector gap size 0x%x bytes.\n", 
+            __FUNCTION__, nmi_vector_location->firmware_length, len, nmi_vector_location->vector_gap);
+    len += ath_partitions[2].size;  /*--- urlader size ---*/
+    printk(KERN_ERR "[%s] add '%s' size 0x%llx to length\n", __FUNCTION__, ath_partitions[2].name, ath_partitions[2].size);
+    
+    set_nmi_vetor_gap(0xbfc00000, len, nmi_vector_location->vector_gap);
+}
 
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+void find_nmi_vector_gap(unsigned int base, unsigned int end) {
+    unsigned int len;
+    struct _nmi_vector_location *first_loc = (struct _nmi_vector_location *)(base + 0x40);
+    struct _nmi_vector_location *last_loc = (struct _nmi_vector_location *)(base + 0xbe0040);
+    while((unsigned long)first_loc <= (unsigned long)last_loc) {
+        /*--- if(((unsigned long)first_loc > 0x87d95a00UL) && ((unsigned long)first_loc < 0x87d96000UL)) ---*/
+            /*--- printk(KERN_ERR "[NMI] %p => %10pB\n", first_loc, first_loc); ---*/
+        if(!strcmp(first_loc->vector_id, "NMI Boot Vector")) {
+
+            len = end - ((unsigned int)first_loc - 0x40) + first_loc->vector_gap;
+
+            printk(KERN_ERR "[%s] nmi vector found. Firmware length 0x%x bytes (move length 0x%x) vector gap size 0x%x bytes.\n", 
+                __FUNCTION__, first_loc->firmware_length, len, first_loc->vector_gap);
+
+            memmove((void *)((unsigned int)first_loc - 0x40), 
+                    (void *)((unsigned int)first_loc + first_loc->vector_gap - 0x40), 
+                    len);
+            return;
+        }
+        first_loc = (struct _nmi_vector_location *)((unsigned int)first_loc + 256);
+    }
+    printk(KERN_ERR "[%s] no nmi vector found at base %#x\n", __FUNCTION__, base);
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int __init mtdflash_setup(char *p);
 
 
 int __init ath_mtd_init(void) {
@@ -648,6 +701,8 @@ int __init ath_mtd_init(void) {
 		printk("[%s] ram: type=%ld, start=%#x, end=%#x \n", __FUNCTION__, ath_ram_device.resource->flags, ath_ram_device.resource->start,  ath_ram_device.resource->end );
 		platform_device_register( &ath_ram_device );
 	} 
+
+    find_nmi_vector();
     return 0;
 }
 subsys_initcall(ath_mtd_init);
@@ -794,6 +849,7 @@ static int __init mtdram_setup(char *p) {
         ath_ram_partitions[2].mask_flags = MTD_ROM;
     }
 	use_ath_ram_device = 1;
+    find_nmi_vector_gap(ath_flash_resource[1].start | 0x80000000, ath_flash_resource[1].end | 0x80000000);
     return 0;
 }
 __setup("mtdram1=", mtdram_setup);

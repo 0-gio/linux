@@ -1,7 +1,6 @@
 #ifndef _LANTIQ_11G_PHY_H
 #define _LANTIQ_11G_PHY_H
 
-
 /*****************/
 /* PHY Registers */
 /*****************/
@@ -38,7 +37,7 @@
 /* Phy status fields */
 #define LANTIQ_11G_LATCH_LINK_PASS                        0x0004
 #define LANTIQ_11G_STATUS_AUTO_NEG_DONE                   0x0020
-#define LANTIQ_11G_STATUS_FULL_DUPLEX                     0x2000
+/*--- #define LANTIQ_11G_STATUS_FULL_DUPLEX                     0x2000 ---*/
 
 #define LANTIQ_11G_AUTONEG_DONE(ip_phy_status)                   \
     (((ip_phy_status) &                                  \
@@ -68,11 +67,12 @@
 #define LANTIQ_11G_ADVERTISE_1000FULL               0x0200
 
 /* Phy Specific status fields */
-#define LANTIQ_11G__STATUS_LINK_MASK                0xC000
-#define LANTIQ_11G__STATUS_LINK_SHIFT               14
-#define LANTIQ_11G__STATUS_FULL_DEPLEX              0x2000
-#define LANTIQ_11G_STATUS_LINK_PASS                 0x0400 
-#define LANTIQ_11G_STATUS_RESOVLED                  0x0800
+#define DUPLEX_HALF         0x00
+#define DUPLEX_FULL         0x01
+
+#define LANTIQ_11G_STATUS_LINK_MASK                3
+#define LANTIQ_11G_STATUS_LINK_SHIFT               0
+#define LANTIQ_11G_STATUS_FULL_DUPLEX              (1 << 3)
 
 /*phy debug port  register */
 #define LANTIQ_11G_DEBUG_SERDES_REG                5
@@ -100,6 +100,8 @@
 #undef HEADER_EN
 #endif
 
+struct athr_gmac;   /* forward declaration... */
+
 int lantiq_g11_reg_init(void *arg);
 int lantiq_g11_phy_is_up(int ethUnit);
 int lantiq_g11_phy_is_fdx(int ethUnit, int phyUnit);
@@ -109,8 +111,7 @@ int lantiq_g11_phy_setup(void *arg);
 unsigned int lantiq_g11_reg_read(unsigned int reg_addr);
 void lantiq_g11_reg_write(unsigned int reg_addr, unsigned int reg_val);
 int lantiq_g11_ioctl(struct net_device *dev, void *args, int cmd);
-
-int lantiq_11g_register_ops(void *arg);
+int lantiq_11g_register_ops(struct athr_gmac *mac);
 int lantiq_11g_in_reset(void *arg);
 #endif
 

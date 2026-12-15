@@ -185,10 +185,10 @@
 #define IFX_SLAVE_BCU_EDAT                      ((volatile u32*)(0x0028 + IFX_SLAVE_BCU_BASE_ADDR))
 #define IFX_BCU_IRNEN                           ((volatile u32*)(0x00F4 + IFX_BCU_BASE_ADDR))
 #define IFX_SLAVE_BCU_IRNEN                     ((volatile u32*)(0x00F4 + IFX_SLAVE_BCU_BASE_ADDR))
-#define IFX_BCU_IRNICR                          ((volatile u32*)(0x00F8 + IFX_BCU_BASE_ADDR))
-#define IFX_SLAVE_BCU_IRNICR                    ((volatile u32*)(0x00F8 + IFX_SLAVE_BCU_BASE_ADDR))
-#define IFX_BCU_IRNCR                           ((volatile u32*)(0x00FC + IFX_BCU_BASE_ADDR))
-#define IFX_SLAVE_BCU_IRNCR                     ((volatile u32*)(0x00FC + IFX_SLAVE_BCU_BASE_ADDR))
+#define IFX_BCU_IRNICR                          ((volatile u32*)(0x00FC + IFX_BCU_BASE_ADDR))
+#define IFX_SLAVE_BCU_IRNICR                    ((volatile u32*)(0x00FC + IFX_SLAVE_BCU_BASE_ADDR))
+#define IFX_BCU_IRNCR                           ((volatile u32*)(0x00F8 + IFX_BCU_BASE_ADDR))
+#define IFX_SLAVE_BCU_IRNCR                     ((volatile u32*)(0x00F8 + IFX_SLAVE_BCU_BASE_ADDR))
 
 
 /***********************************************************************/
@@ -488,6 +488,12 @@ enum {
 #define IFX_PCI_DELAY_SHIFT         21
 #define IFX_PCI_DELAY_MASK          (0x7 << IFX_PCI_DELAY_SHIFT)
 
+/***GPHY1 Configuration Register**/
+#define IFX_GPHY1_CFG                           ((volatile u32*)(IFX_CGU + 0x0040))
+#define IFX_SSC_HIGH_BAUD_DELAY_MASK             0x00000060
+#define IFX_SSC_HIGH_BAUD_DELAY_TWO_HALF_CLOCK   0x00000020
+#define IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK      0x00000040
+#define IFX_SSC_HIGH_BAUD_DELAY_THREE_HALF_CLOCK 0x00000060
 
 /***********************************************************************/
 /*  Module      :  MCD register address and bits                       */
@@ -1772,5 +1778,6 @@ enum {
  *  Routine for Voice
  */
 extern void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+extern int ifx_is_vr9_a21_chip(void);
 
 #endif /* VR9_H */

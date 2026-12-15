@@ -261,7 +261,7 @@ static inline int cpufreq_init(unsigned int freq) {
     freq = (freq / 2 / 1000000);
 #if defined(CPUFREQ_VARIABLE)
     for(i = 0 ; i < ARRAY_EL(cpufreq_table); i++) {
-        if(freq == cpufreq_table[i]) {
+        if((signed long)freq == cpufreq_table[i]) {
             break;
         }
     }

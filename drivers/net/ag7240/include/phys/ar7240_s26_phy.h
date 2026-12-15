@@ -18,7 +18,6 @@
 #define _ATHRS26_PHY_H
 #include "athrs_phy_ctrl.h"
 
-
 #define ATHR_RESET_DONE(phy_control)                   \
     (((phy_control) & (ATHR_CTRL_SOFTWARE_RESET)) == 0)
     
@@ -103,6 +102,8 @@ void athrs26_reg_write(unsigned int s26_addr, unsigned int s26_write_data);
 void s26_wr_phy(int ethUnit,unsigned int phy_addr, unsigned int reg_addr, unsigned int write_data);
 unsigned int s26_rd_phy(int ethUnit,unsigned int phy_addr, unsigned int reg_addr);
 int athrs26_ioctl(struct net_device *dev,void *args, int cmd);
+void athrs26_force_10M(int phyAddr,int duplex);
+void athrs26_force_100M(int phyAddr,int duplex);
 
 /*
  *  Atheros header defines

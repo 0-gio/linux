@@ -83,6 +83,26 @@ static struct mtd_chip_driver cfi_amdstd_chipdrv = {
 };
 
 
+/*------------------------------------------------------------------------------------------*\
+ * No scheduling in panic mode
+\*------------------------------------------------------------------------------------------*/
+extern unsigned int tffs_panic_mode;
+
+static inline void cfi_add_wait_queue(wait_queue_head_t *q, wait_queue_t *wait) {
+    if(!tffs_panic_mode)
+        add_wait_queue(q, wait);
+}
+static inline void cfi_remove_wait_queue(wait_queue_head_t *q, wait_queue_t *wait) {
+    if(!tffs_panic_mode)
+        remove_wait_queue(q, wait);
+}
+
+static inline void cfi_schedule(void) {
+    if(!tffs_panic_mode)
+        schedule();
+}
+
+
 /* #define DEBUG_CFI_FEATURES */
 
 
@@ -673,10 +693,10 @@ static int get_chip(struct map_info *map, struct flchip *chip, unsigned long adr
 	default:
 	sleep:
 		set_current_state(TASK_UNINTERRUPTIBLE);
-		add_wait_queue(&chip->wq, &wait);
+		cfi_add_wait_queue(&chip->wq, &wait);
 		spin_unlock(chip->mutex);
-		schedule();
-		remove_wait_queue(&chip->wq, &wait);
+		cfi_schedule();
+		cfi_remove_wait_queue(&chip->wq, &wait);
 		spin_lock(chip->mutex);
 		goto resettime;
 	}
@@ -823,10 +843,10 @@ static void __xipram xip_udelay(struct map_info *map, struct flchip *chip,
 			while (chip->state != FL_XIP_WHILE_ERASING) {
 				DECLARE_WAITQUEUE(wait, current);
 				set_current_state(TASK_UNINTERRUPTIBLE);
-				add_wait_queue(&chip->wq, &wait);
+				cfi_add_wait_queue(&chip->wq, &wait);
 				spin_unlock(chip->mutex);
-				schedule();
-				remove_wait_queue(&chip->wq, &wait);
+				cfi_schedule();
+				cfi_remove_wait_queue(&chip->wq, &wait);
 				spin_lock(chip->mutex);
 			}
 			/* Disallow XIP again */
@@ -992,12 +1012,12 @@ static inline int do_read_secsi_onechip(struct map_info *map, struct flchip *chi
 		printk(KERN_DEBUG "Waiting for chip to read, status = %d\n", chip->state);
 #endif
 		set_current_state(TASK_UNINTERRUPTIBLE);
-		add_wait_queue(&chip->wq, &wait);
+		cfi_add_wait_queue(&chip->wq, &wait);
 
 		spin_unlock(chip->mutex);
 
-		schedule();
-		remove_wait_queue(&chip->wq, &wait);
+		cfi_schedule();
+		cfi_remove_wait_queue(&chip->wq, &wait);
 #if 0
 		if(signal_pending(current))
 			return -EINTR;
@@ -1137,10 +1157,10 @@ static int __xipram do_write_oneword(struct map_info *map, struct flchip *chip, 
 			DECLARE_WAITQUEUE(wait, current);
 
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
 			spin_unlock(chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
 			timeo = jiffies + (HZ / 2); /* FIXME */
 			spin_lock(chip->mutex);
 			continue;
@@ -1213,12 +1233,12 @@ static int cfi_amdstd_write_words(struct mtd_info *mtd, loff_t to, size_t len,
 			printk(KERN_DEBUG "Waiting for chip to write, status = %d\n", cfi->chips[chipnum].state);
 #endif
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_add_wait_queue(&cfi->chips[chipnum].wq, &wait);
 
 			spin_unlock(cfi->chips[chipnum].mutex);
 
-			schedule();
-			remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
 #if 0
 			if(signal_pending(current))
 				return -EINTR;
@@ -1291,12 +1311,12 @@ static int cfi_amdstd_write_words(struct mtd_info *mtd, loff_t to, size_t len,
 			printk(KERN_DEBUG "Waiting for chip to write, status = %d\n", cfi->chips[chipnum].state);
 #endif
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_add_wait_queue(&cfi->chips[chipnum].wq, &wait);
 
 			spin_unlock(cfi->chips[chipnum].mutex);
 
-			schedule();
-			remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&cfi->chips[chipnum].wq, &wait);
 #if 0
 			if(signal_pending(current))
 				return -EINTR;
@@ -1398,10 +1418,10 @@ static int __xipram do_write_buffer(struct map_info *map, struct flchip *chip,
 			DECLARE_WAITQUEUE(wait, current);
 
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
 			spin_unlock(chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
 			timeo = jiffies + (HZ / 2); /* FIXME */
 			spin_lock(chip->mutex);
 			continue;
@@ -1566,10 +1586,10 @@ static int __xipram do_erase_chip(struct map_info *map, struct flchip *chip)
 		if (chip->state != FL_ERASING) {
 			/* Someone's suspended the erase. Sleep */
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
 			spin_unlock(chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
 			spin_lock(chip->mutex);
 			continue;
 		}
@@ -1654,10 +1674,10 @@ static int __xipram do_erase_oneblock(struct map_info *map, struct flchip *chip,
 		if (chip->state != FL_ERASING) {
 			/* Someone's suspended the erase. Sleep */
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
 			spin_unlock(chip->mutex);
-			schedule();
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_schedule();
+			cfi_remove_wait_queue(&chip->wq, &wait);
 			spin_lock(chip->mutex);
 			continue;
 		}
@@ -1848,13 +1868,13 @@ static void cfi_amdstd_sync (struct mtd_info *mtd)
 		default:
 			/* Not an idle state */
 			set_current_state(TASK_UNINTERRUPTIBLE);
-			add_wait_queue(&chip->wq, &wait);
+			cfi_add_wait_queue(&chip->wq, &wait);
 
 			spin_unlock(chip->mutex);
 
-			schedule();
+			cfi_schedule();
 
-			remove_wait_queue(&chip->wq, &wait);
+			cfi_remove_wait_queue(&chip->wq, &wait);
 
 			goto retry;
 		}

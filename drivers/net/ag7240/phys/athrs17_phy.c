@@ -231,7 +231,7 @@ static const struct file_operations athrs17_seq_fops = {
 #define S17_IS_WAN_PORT(phyUnit) (!(S17_ETHUNIT(phyUnit)==ENET_UNIT_GE1))
             
 
-int athrs17_reg_init(void *arg __attribute__((unused)))
+int athrs17_reg_init(struct athr_gmac *arg __attribute__((unused)))
 {
     int phy_addr; 
 #ifdef S17_FULL_FEATURE /* SSDK full features */
@@ -281,8 +281,20 @@ int athrs17_reg_init(void *arg __attribute__((unused)))
                                           S17_MAC0_RGMII_RXCLK_DELAY | 
                                           (1 << S17_MAC0_RGMII_TXCLK_SHIFT) | \
                                           (1 << S17_MAC0_RGMII_RXCLK_SHIFT));
-    athrs17_reg_write(S17_P6PAD_MODE_REG, S17_MAC6_RGMII_RXCLK_DELAY | (0 << S17_MAC6_RGMII_RXCLK_SHIFT));
+#if !HYBRID_SWITCH_PORT6_USED
+    athrs17_reg_write(S17_P6PAD_MODE_REG, S17_MAC6_RGMII_RXCLK_DELAY | \
+                  (0 << S17_MAC6_RGMII_RXCLK_SHIFT));
+#endif
     athrs17_reg_write(S17_P0STATUS_REG, S17_PORT_STATUS_DEFAULT);
+
+#if HYBRID_SWITCH_PORT6_USED
+    /* configure AR8327 mac6 as RGMII mode */
+    athrs17_reg_write(S17_PWS_REG, S17_PWS_CHIP_AR8327);
+    athrs17_reg_write(S17_P6PAD_MODE_REG, S17_MAC6_RGMII_EN | S17_MAC6_RGMII_TXCLK_DELAY | \
+                S17_MAC6_RGMII_RXCLK_DELAY |(2 << S17_MAC6_RGMII_RXCLK_SHIFT) | \
+                (1 << S17_MAC6_RGMII_TXCLK_SHIFT));
+    athrs17_reg_write(S17_P6STATUS_REG, S17_PORT6_STATUS_DEFAULT);
+#endif
 
     /* AR8327/AR8328 v1.0 fixup */
     if ((athrs17_reg_read(S17_MASK_CTRL_REG) & 0xff) == S17_CHIPID_V1_0)
@@ -298,8 +310,14 @@ int athrs17_reg_init(void *arg __attribute__((unused)))
         }
     }
 
+    athrs17_reg_write(0x100, 0x1550);
     athr17_init_flag = 1;
 
+    /* LED control */
+    athrs17_reg_write(S17_LED_CTRL0_REG, 0xffb7ffb7);
+    athrs17_reg_write(S17_LED_CTRL1_REG, 0xffb7ffb7);
+    athrs17_reg_write(S17_LED_CTRL2_REG, 0xffb7ffb7);
+    
     printk ("%s:done\n",__func__);
     
     return 0;
@@ -344,7 +362,7 @@ athrs17_phy_is_link_alive(int phyUnit)
 */
 
 int
-athrs17_phy_setup(void *arg)
+athrs17_phy_setup(athr_gmac_t *mac)
 {
     int       phyUnit;
     uint16_t  phyHwStatus;
@@ -353,7 +371,6 @@ athrs17_phy_setup(void *arg)
     uint32_t  phyBase = 0;
     BOOL      foundPhy = FALSE;
     uint32_t  phyAddr = 0;
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
     int ethUnit = mac->mac_unit;   
 
     /* See if there's any configuration data for this enet */
@@ -569,9 +586,13 @@ athrs17_phy_speed(int ethUnit, int phyUnit)
 * When a PHY is plugged in, phyLinkGained is called.
 * When a PHY is unplugged, phyLinkLost is called.
 */
-
+#if HYBRID_LINK_CHANGE_EVENT
+int 
+athrs17_phy_is_up(int ethUnit, int *down, int *up, int *eth01flag)
+#else
 int
 athrs17_phy_is_up(int ethUnit)
+#endif
 {
     int           phyUnit;
     uint16_t      phyHwStatus, phyHwControl;
@@ -606,6 +627,9 @@ athrs17_phy_is_up(int ethUnit)
                 athrs17_reg_rmw(S17_ATU_FUNC_REG,(phyUnit << 8)); 
 
                 lastStatus->isPhyAlive = FALSE;
+#if HYBRID_LINK_CHANGE_EVENT
+                *down |= 0x1 << phyUnit;
+#endif
             }
         } else { /* last known link status was DEAD */
             /* Check for reset complete */
@@ -626,11 +650,42 @@ athrs17_phy_is_up(int ethUnit)
                 DRV_PRINT(DRV_DEBUG_PHYCHANGE,("\nenet%d port%d up\n",
                                                ethUnit, phyUnit));
                 lastStatus->isPhyAlive = TRUE;
+#if HYBRID_LINK_CHANGE_EVENT
+                *up |= 0x1 << phyUnit;
+#endif
                 }
             }
         }
     }
+#if HYBRID_LINK_CHANGE_EVENT
+    /*
+     * on db12x board,
+     * phyUnit = 4 is eth0.1024 for PLC,
+     * phyUnit = 0 is eth0.5 for WAN,
+     * phyUnit = 1,2,3 is eth0.1 for LAN
+     * 
+     * CAUTION: the map list for eth0.1 may need to change
+     *          on other board.
+     */
+#if HYBRID_SWITCH_PORT6_USED
+    for (phyUnit=1; phyUnit < 5; phyUnit++) {
+#else
+    for (phyUnit=1; phyUnit < 4; phyUnit++) {
+#endif
+        if (!S17_IS_ETHUNIT(phyUnit, ethUnit)) {
+            continue;
+        }
+        lastStatus = &athrPhyInfo[phyUnit];
+        if(lastStatus->isPhyAlive == TRUE){
+            *eth01flag += 1;
+        }
+    }
+#endif
 
+#if HYBRID_SWITCH_PORT6_USED
+    /* if port6 is used for plc, it always connects. */
+    linkCount += 1; 
+#endif
     return (linkCount);
 
 }
@@ -725,7 +780,7 @@ void athrs17_sleep_off(int phy_addr)
     s17_wr_phy(0, phy_addr,S17_DEBUG_PORT_DATA,0x3c00);
 }
 
-void athrs17_enable_link_intrs(void *arg __attribute__((unused)))
+void athrs17_enable_link_intrs(athr_gmac_t *mac __attribute__((unused)))
 {
     int phyUnit = 0, phyAddr = 0;
 
@@ -739,7 +794,7 @@ void athrs17_enable_link_intrs(void *arg __attribute__((unused)))
 
 }
 
-void athrs17_disable_link_intrs(void *arg __attribute__((unused))) 
+void athrs17_disable_link_intrs(athr_gmac_t *mac __attribute__((unused)))
 {
     int phyUnit = 0, phyAddr = 0;
 
@@ -773,7 +828,7 @@ void athrs17_force_10M(int phyAddr,int duplex)
     s17_wr_phy(0, phyAddr,S17_PHY_CONTROL,(0x8000 |(duplex << 8)));
 }
 
-irqreturn_t ar934x_s17_intr(void *arg __attribute__((unused)))
+irqreturn_t ar934x_s17_intr(athr_gmac_t *mac __attribute__((unused)))
 {
     int status = 0, intr_reg_val;
     uint32_t phyUnit = 0, phyAddr = 0;
@@ -900,9 +955,8 @@ static int athrs17_proc_init(struct net *net)
 }
 #endif
 
-int athrs17_register_ops(void *arg)
+int athrs17_register_ops(athr_gmac_t *mac)
 {
-  athr_gmac_t *mac   = (athr_gmac_t *) arg;
   athr_phy_ops_t *ops = mac->phy;
 
   if(!ops) 

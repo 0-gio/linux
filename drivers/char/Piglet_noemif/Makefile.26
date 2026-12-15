@@ -1,12 +1,8 @@
+###################################################################################################################
+#
+#   vim: noexpandtab
+#
+#	dummy Makefile with no function
+#
+###################################################################################################################
 
-obj-$(CONFIG_AVM_PIGLET)		:= Piglet.o
-
-ifeq ($(CONFIG_AVM_PIGLET_NOEMIF),y) 
-Piglet-objs	:= \
-			   Piglet_file_noemif.o \
-			   dect_loader.o \
-			   dect_uart.o
-else
-Piglet-objs	:= \
-			   Piglet_file.o
-endif

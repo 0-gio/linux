@@ -1,1 +1,0 @@
-cmd_drivers/net/ag7240/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/net/ag7240/built-in.o drivers/net/ag7240/athrs_gmac.o ; scripts/mod/modpost drivers/net/ag7240/built-in.o

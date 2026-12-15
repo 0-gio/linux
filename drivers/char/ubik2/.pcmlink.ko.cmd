@@ -1,1 +1,0 @@
-cmd_drivers/char/ubik2/pcmlink.ko := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld -r  -m elf32btsmip -T /home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/scripts/module-common.lds --build-id -o drivers/char/ubik2/pcmlink.ko drivers/char/ubik2/pcmlink.o drivers/char/ubik2/pcmlink.mod.o

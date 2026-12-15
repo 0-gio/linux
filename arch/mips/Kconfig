@@ -8,6 +8,7 @@ config MIPS
 	# Horrible source of confusion.  Die, die, die ...
 	select EMBEDDED
 	select RTC_LIB if !LEMOTE_FULOONG2E
+	select HAVE_OPROFILE
 
 mainmenu "Linux/MIPS Kernel Configuration"
 
@@ -714,6 +715,7 @@ config  MACH_AR7240
 	select HW_HAS_PCI
 	select HAVE_KERNEL_LZMA
     select MACH_ATHEROS
+	select HAVE_OPROFILE
 
 config AR7240_EMULATION
 	bool "build system for AR7240 emulation board?"

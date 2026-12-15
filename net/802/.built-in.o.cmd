@@ -1,1 +1,0 @@
-cmd_net/802/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o net/802/built-in.o net/802/p8022.o net/802/psnap.o net/802/stp.o ; scripts/mod/modpost net/802/built-in.o

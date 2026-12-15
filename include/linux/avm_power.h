@@ -1,1 +1,1 @@
-/home/mpommerenke/GU_RELEASE_Wasp/RELEASE_KERNEL_wasp_build/kernel/linux-2.6.32/drivers/char/avm_power/linux_avm_power.h
+../../drivers/char/avm_power/linux_avm_power.h

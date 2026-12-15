@@ -37,7 +37,7 @@ extern unsigned char *tffs_fs_key;
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
 
-extern unsigned int panic_mode;
+extern unsigned int tffs_panic_mode;
 #if defined(CONFIG_TFFS_PANIC_LOG) && defined(CONFIG_VR9)
 #define SPI_PANIC_LOG
 #endif
@@ -53,6 +53,9 @@ extern unsigned int panic_mode;
 \*-----------------------------------------------------------------------------------------------*/
 #define MODULE_NAME             "tffs"
 #define MAX_ENV_ENTRY           256
+#if defined(FLASH_ENV_ENTRY_SIZE)
+    #undef FLASH_ENV_ENTRY_SIZE
+#endif /*--- #if defined(FLASH_ENV_ENTRY_SIZE) ---*/
 #define FLASH_ENV_ENTRY_SIZE    256
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -88,6 +91,10 @@ extern enum _tffs_thread_state tffs_thread_state;
 extern unsigned int tffs_request_count;
 extern int tffs_mtd[2];
 extern unsigned int tffs_spi_mode;
+
+#define PANIC_LOG_BUF_SIZE 268000
+extern char *panic_log_buf;
+
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

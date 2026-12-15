@@ -60,60 +60,125 @@ static int ur8_set_type(unsigned int irq, unsigned int flow_type);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+int irq_prio_stack[41], irq_prio_pointer = 0;
+
+/*--- Index steht fuer Irqline - Wert steht fuer Irqchan(Prio) ---*/
+static const int irqline_to_irqchan[40] = {
+    0,  1,   2,   3,   4,   5,   6,   7,       /* Irq 0  -  7 */
+   21,  9,  10,  11,  12,  13,  14,  15,       /* Irq 8  - 15 - uart-b(8+8) irq auf chan(prio) 21  */ 
+   16, 17,  18,  19,  20,   8,  22,  23,       /* Irq 9  - 23 - c55-dsp-irq(21+8) auf chan(prio) 8 */ 
+   24, 25,  26,  27,  28,  29,  30,  31,       /* Irq 24 - 31 */
+   32, 33,  34,  35,  36,  37,  38,  39        /* Irq 32 - 39 */
+};
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static int find_irqline_by_irqchan(int prio) {
+    int i;
+    for(i = 0; i < sizeof(irqline_to_irqchan) / sizeof(irqline_to_irqchan[0]); i++) {
+        if(irqline_to_irqchan[i] == prio) {
+            /*--- printk(KERN_ERR"irq %d -> prio %d\n", i, prio); ---*/
+            if(i != prio) {
+                printk(KERN_ERR"[mips_cpu_irq_init]change irqline %d -> irqchan(prio) %d\n", i, prio);
+            }
+            return i;
+        }
+    }
+    panic(KERN_ERR"[mips_cpu_irq_init]error: no irqline for irqchan(prio) %d\n", prio);
+    return prio;
+}
+/*------------------------------------------------------------------------------------------*\
+ * Diese Funktionen muessen geschuetzt aufgerufen werden !
+\*------------------------------------------------------------------------------------------*/
+static inline void priority_push(int actirqchan) {
+    irq_prio_stack[irq_prio_pointer++] = actirqchan;
+}
+/*------------------------------------------------------------------------------------------*\
+ * Diese Funktionen muesen geschuetzt aufgerufen werden !
+\*------------------------------------------------------------------------------------------*/
+static inline unsigned int priority_pop(void) {
+    unsigned int prio;
+    if(irq_prio_pointer == 0)
+        prio = 40;
+    else
+        prio = irq_prio_stack[--irq_prio_pointer];
+    return prio;
+}
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static int mips_cpu_double_clear_mask[2];
 static spinlock_t ur8_irq_lock = SPIN_LOCK_UNLOCKED;
 
 static struct {
     unsigned char used;
-    unsigned char irq;
+    unsigned char irqline;
 } ur8_pacing_list[4];
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
-static void ur8_unmask_irq(unsigned int irq)
-{
-	writel(1 << ((irq - ur8_irq_base) % 32),
-	       REG(ESR_OFFSET(irq - ur8_irq_base)));
+static void ur8_unmask_irq(unsigned int irq) {
+    int irqline = irq - ur8_irq_base;
+    int irqchan = irqline_to_irqchan[irqline];    /*--- map irq to irqchan ---*/
+	writel(1 << ((irqchan ) % 32), REG(ESR_OFFSET(irqchan)));
 }
-
-static void ur8_mask_irq(unsigned int irq)
-{
-	writel(1 << ((irq - ur8_irq_base) % 32),
-	       REG(ECR_OFFSET(irq - ur8_irq_base)));
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_mask_irq(unsigned int irq) {
+    int irqline = irq - ur8_irq_base;
+    int irqchan = irqline_to_irqchan[irqline];    /*--- map irq to irqchan ---*/
+	writel(1 << ((irqchan) % 32), REG(ECR_OFFSET(irqchan)));
 }
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_ack_irq(unsigned int irq) {
+    struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
+    unsigned long flags;
+    int irqline = irq - ur8_irq_base;
+    int irqchan = irqline_to_irqchan[irqline];    /*--- map irq to irqchan ---*/
 
-static void ur8_ack_irq(unsigned int irq)
-{
-	writel(1 << ((irq - ur8_irq_base) % 32),
-	       REG(CR_OFFSET(irq - ur8_irq_base)));
+	writel(1 << ((irqchan) % 32), REG(CR_OFFSET(irqchan)));
+    local_irq_save(flags);
+/*--- if(irq_prio_pointer) printk(KERN_ERR"<[%d]irq %d breaks %d:prio:%d>", irq_prio_pointer, irq, irqchan_to_irqline[IRQ->priority_mask_index_reg + 1] + MIPS_EXCEPTION_OFFSET, IRQ->priority_mask_index_reg); ---*/
+    priority_push(IRQ->priority_mask_index_reg);
+    IRQ->priority_mask_index_reg = irqline_to_irqchan[irqline] - 1;
+    local_irq_restore(flags);
+    /*--- if(irqline != 7)printk(KERN_ERR"<ack-irq=%d/%d-%x>", irq, irq_prio_pointer, ((struct _irq_hw *)UR8_IRQ_CTRL_BASE)->priority_mask_index_reg); ---*/
 }
-
-static void ur8_unmask_pci_irq(unsigned int irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static inline void ur8_end_irq(unsigned int irq __attribute__((unused))) {
+    struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
+    unsigned long flags;
+    local_irq_save(flags);
+    IRQ->priority_mask_index_reg = priority_pop();
+    local_irq_restore(flags);
+    /*--- if(irq != 15)printk(KERN_ERR"<end-irq=%d/%d-%x>", irq, irq_prio_pointer, ((struct _irq_hw *)UR8_IRQ_CTRL_BASE)->priority_mask_index_reg); ---*/
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_unmask_pci_irq(unsigned int irq) {
     pci_irq_enable(irq - UR8_INT_PCI_BEGIN);
 }
-
-static void ur8_mask_pci_irq(unsigned int irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_mask_pci_irq(unsigned int irq) {
     pci_irq_disable(irq - UR8_INT_PCI_BEGIN);
 }
-
-static void ur8_unmask_sec_irq(unsigned int irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_unmask_sec_irq(unsigned int irq) {
 	writel(1 << (irq - ur8_irq_base - 40), REG(SEC_ESR_OFFSET));
 }
-
-static void ur8_mask_sec_irq(unsigned int irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_mask_sec_irq(unsigned int irq) {
 	writel(1 << (irq - ur8_irq_base - 40), REG(SEC_ECR_OFFSET));
 }
-
-static void ur8_ack_sec_irq(unsigned int irq)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void ur8_ack_sec_irq(unsigned int irq) {
 	writel(1 << (irq - ur8_irq_base - 40), REG(SEC_CR_OFFSET));
 }
-
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 static struct irq_chip ur8_irq_type = {
 	.name = "UR8",
 	.unmask = ur8_unmask_irq,
@@ -140,9 +205,11 @@ static struct irqaction ur8_cascade_action = {
 	.name = "UR8 cascade interrupt"
 };
 
-static void __init ur8_irq_init(int base)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static void __init ur8_irq_init(int base) {
 	int i;
+    struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
 	/*
 	 * Disable interrupts and clear pending
 	 */
@@ -153,10 +220,14 @@ static void __init ur8_irq_init(int base)
 	writel(0xff, REG(CR_OFFSET(32)));
 	writel(0xffffffff, REG(SEC_CR_OFFSET));
 
+    IRQ->priority_mask_index_reg = 0;
 	ur8_irq_base = base;
 
+	for (i = 0; i < 41 ; i++) {
+        irq_prio_stack[i] = 40;
+    }
 	for (i = 0; i < 40; i++) {
-		writel(i, REG(CHNL_OFFSET(i)));
+		writel(find_irqline_by_irqchan(i), REG(CHNL_OFFSET(i)));
 		/* Primary IRQ's */
 		set_irq_chip_and_handler(base + i, &ur8_irq_type,
 					 handle_level_irq);
@@ -175,24 +246,24 @@ static void __init ur8_irq_init(int base)
     for(i = 0; i < 4; i++) {
     	set_irq_chip_and_handler(UR8_INT_PCI_BEGIN + i, &ur8_pci_irq_type, handle_level_irq);
     }
+    IRQ->priority_mask_index_reg = 40;
 }
-
-void __init arch_init_irq(void)
-{
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void __init arch_init_irq(void) {
 	/*--- printk("[%s]\n", __FUNCTION__); ---*/
 	mips_cpu_irq_init();
-	ur8_irq_init(8);
+	ur8_irq_init(MIPS_EXCEPTION_OFFSET);
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static void ur8_cascade(void)
-{
+static void ur8_cascade(void) {
 	u32 status;
 	int i, irq;
 
 	/* Primary IRQ's */
-	irq = readl(REG(PIR_OFFSET)) & 0x3f;
+	irq = (readl(REG(PIR_OFFSET)) >> 16) & 0x3f;
+    /*--- if(irq != 7)printk("chan %d -> irqline %d\n", irq, (readl(REG(PIR_OFFSET)) >> 16) & 0x3f); ---*/
 	if (irq) {
         irq += ur8_irq_base;
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
@@ -202,6 +273,7 @@ static void ur8_cascade(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+        ur8_end_irq(irq);
 		return;
 	}
 
@@ -225,29 +297,24 @@ static void ur8_cascade(void)
 
 	spurious_interrupt();
 }
-
 /*------------------------------------------------------------------------------------------*\
+ * Achtung!!!! Die Priorisierung (erst Hw-Irq, dann Timer-Irq) ist NICHT willkuerlich 
+ * gewaehlt! 
+ * Auf der 7270 konkurrieren Zerberus und C55-Irq miteinander. Durch zu lange Locks mit ungünstigen 
+ * Verhältnis zum C55-Irq kann sonst ein Zerberus-Lock (Timer-Irq) dazu fuehren, dass C55-Irqs 
+ * verloren gehen. 
+ * Wenn wie hier nun geloest C55-Irq hoehere Prio, kann erst ein Lock > 8 msec zum Verlust von C55-Irqs
+ * fuehren!
 \*------------------------------------------------------------------------------------------*/
 extern int cpu_wait_end(void);
-asmlinkage void plat_irq_dispatch(void)
-{
+asmlinkage void plat_irq_dispatch(void) {
 	unsigned int pending = read_c0_status() & read_c0_cause() & ST0_IM;
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
     struct pt_regs regs;
     regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
     cpu_wait_end();
-	if (pending & STATUSF_IP7) {		/* cpu timer */
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-        int irq = 7;
-        avm_simple_profiling(&regs, irq);
-        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-		do_IRQ(7);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + irq), irq);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
-    } else if (pending & STATUSF_IP2) {		/* int0 hardware line */
+    if(pending & STATUSF_IP2) {		/* int0 hardware line */
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         int irq = 2;
         avm_simple_profiling(&regs, irq);
@@ -257,11 +324,20 @@ asmlinkage void plat_irq_dispatch(void)
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
         avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + irq), irq);
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+    } else if (pending & STATUSF_IP7) {		/* cpu timer */
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+        int irq = 7;
+        avm_simple_profiling(&regs, irq);
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)(irq_desc + irq), irq);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+		do_IRQ(7);
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+        avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)(irq_desc + irq), irq);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
     } else {
 		spurious_interrupt();
     }
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int ur8_set_type(unsigned int irq, unsigned int flow_type) {
@@ -288,10 +364,10 @@ static int ur8_set_type(unsigned int irq, unsigned int flow_type) {
     }
     return -ENOSYS;
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 unsigned int ur8int_set_type(unsigned int irq, enum _ur8_interrupt_type_trigger level, enum _ur8_interrupt_type_polarity polarity) {
+    /*--- printk("irq:%d  level=%d polarity=%d\n", irq, level, polarity); ---*/
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     if(irq < MIPS_EXCEPTION_OFFSET) {
@@ -300,7 +376,7 @@ unsigned int ur8int_set_type(unsigned int irq, enum _ur8_interrupt_type_trigger 
     \*--------------------------------------------------------------------------------------*/
     } else if(irq < UR8_INT_END_PRIMARY) {
         struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
-        irq -= MIPS_EXCEPTION_OFFSET;
+        irq = irqline_to_irqchan[irq - MIPS_EXCEPTION_OFFSET];    /*--- map irq to irqchan ---*/
         if(polarity == ur8_interrupt_type_active_low) {
             IRQ->polarity_reg[irq / 32] |=  (1 << (irq % 32));
         } else {
@@ -336,12 +412,11 @@ void ur8int_ctrl_irq_pacing_setup(unsigned int prescale) {
     unsigned int i;
 
     for(i = 0; i < 4; i++) {
-        ur8_pacing_list[i].used = 0;
-        ur8_pacing_list[i].irq = 0;
+        ur8_pacing_list[i].used    = 0;
+        ur8_pacing_list[i].irqline = 0;
     }
     IRQ->pacing_prescale_reg.Bits.IPACEP = prescale;
 }
-
 
 /*------------------------------------------------------------------------------------------*\
  * Register the usage of pacing for an IRQ                                                  *
@@ -361,12 +436,13 @@ int ur8int_ctrl_irq_pacing_register(unsigned int irq) {
         printk(KERN_WARNING "[%s] This IRQ (%u) can not be set!\n",__FUNCTION__, irq);
         return -3;
     }
+    irq -= MIPS_EXCEPTION_OFFSET;    /*--- map irq to irqchan ---*/
 
     spin_lock_irqsave(&ur8_irq_lock, flags);
 
     /* First check, whether the IRQ got registered already */
     for(i = 0; i < 4; i++) {
-        if(ur8_pacing_list[i].used && (ur8_pacing_list[i].irq == irq)) {
+        if(ur8_pacing_list[i].used && (ur8_pacing_list[i].irqline == irq)) {
             spin_unlock_irqrestore(&ur8_irq_lock, flags);
             printk(KERN_WARNING "[%s] IRQ %u already registered!\n", __FUNCTION__,  irq);
             return -1;
@@ -381,7 +457,7 @@ int ur8int_ctrl_irq_pacing_register(unsigned int irq) {
     }
 
     ur8_pacing_list[handle].used = 1;
-    ur8_pacing_list[handle].irq = irq;
+    ur8_pacing_list[handle].irqline = irq;
 
     /* Configure pacing register */
     ur8int_ctrl_irq_pacing_set(handle, 0);
@@ -389,8 +465,6 @@ int ur8int_ctrl_irq_pacing_register(unsigned int irq) {
     spin_unlock_irqrestore(&ur8_irq_lock, flags);
     return handle;
 }
-
-
 
 /*------------------------------------------------------------------------------------------*\
  * Unregister the IRQ pacing for a given handle                                             *
@@ -409,7 +483,6 @@ void ur8int_ctrl_irq_pacing_unregister(int handle) {
     ur8_pacing_list[handle].used = 0;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
  * Set the needed IRQ pacing                                                                *
  *                                                                                          *
@@ -427,7 +500,7 @@ int ur8int_ctrl_irq_pacing_set(int handle, unsigned int max) {
         return -1;
     }
 
-    irq = ur8_pacing_list[handle].irq - MIPS_EXCEPTION_OFFSET;
+    irq = ur8_pacing_list[handle].irqline;
     max &= (1 << 6) - 1;
     if(max == 1) max = 0;
     switch(handle) {

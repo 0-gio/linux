@@ -1,1 +1,0 @@
-cmd_drivers/char/dect_io/dect_io.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/char/dect_io/dect_io.o drivers/char/dect_io/dio_file.o ; scripts/mod/modpost drivers/char/dect_io/dect_io.o

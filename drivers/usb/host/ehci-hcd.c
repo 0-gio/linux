@@ -446,6 +446,7 @@ static void ehci_silence_controller(struct ehci_hcd *ehci)
  * This forcibly disables dma and IRQs, helping kexec and other cases
  * where the next system software may expect clean state.
  */
+static void ehci_shutdown(struct usb_hcd *hcd) __maybe_unused__;
 static void ehci_shutdown(struct usb_hcd *hcd)
 {
 	struct ehci_hcd	*ehci = hcd_to_ehci(hcd);
@@ -458,6 +459,7 @@ static void ehci_shutdown(struct usb_hcd *hcd)
 	spin_unlock_irq(&ehci->lock);
 }
 
+static void ehci_port_power (struct ehci_hcd *ehci, int is_on) __maybe_unused__;
 static void ehci_port_power (struct ehci_hcd *ehci, int is_on)
 {
 	unsigned port;
@@ -1092,6 +1094,7 @@ done:
 	return;
 }
 
+static void ehci_endpoint_reset(struct usb_hcd *hcd, struct usb_host_endpoint *ep) __maybe_unused__;
 static void
 ehci_endpoint_reset(struct usb_hcd *hcd, struct usb_host_endpoint *ep)
 {

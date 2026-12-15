@@ -215,8 +215,8 @@ void __init ath_pci_init_board (void){
 	ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE_PHY_SHIFT); /*--- reg=0x1806001C  bit 10 ---*/
     mdelay(100);
 
-    ath_reg_rmw_clear(ATH_RESET, ATH_RESET_PCIE_PHY); /*--- reg=0x1806001C  bit 7 ---*/
-    ath_reg_rmw_clear(ATH_RESET, ATH_RESET_PCIE);     /*--- reg=0x1806001C  bit 6 ---*/
+    ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE_PHY); /*--- reg=0x1806001C  bit 7 ---*/
+    ath_reg_rmw_clear(ATH_RESET,ATH_RESET_PCIE);     /*--- reg=0x1806001C  bit 6 ---*/
     ath_reg_wr_nf(ATH_PCI_LCL_RESET, 0);
     mdelay(100);
 	
@@ -251,13 +251,13 @@ void __init ath_pci_init_board (void){
 	printk("[%s] cpu_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
 	printk("[%s] pci_pll_dither_max_limit=%#x\n", __FUNCTION__, ath_reg_rd(0x18050014));
 	printk("[%s] pci_lcl_reset=%#x\n", __FUNCTION__, ath_reg_rd(ATH_PCI_LCL_RESET));
-#if 0
 	if (((ath_reg_rd(ATH_PCI_LCL_RESET)) & 0x1) == 0x0) {
         printk("[%s]*** Warning *** : PCIe WLAN Module not found !!!\n", __FUNCTION__);
         return;
     }
 	//TODO PLATDEV-INIT?!
-#else
+
+#if 0
 	ath_reg_rmw_clear(0x1806001C, 0xC0);
 	mdelay(300);
 	printk("[%s] cpu_pll_config=%#x\n", __FUNCTION__, ath_reg_rd(0x18050010));
@@ -326,7 +326,7 @@ static int __init ath_pcibios_init(void)
 		return 0;
 	}
 
-    if ((is_ar7241() || is_ar7242()))
+        if ((is_ar7241() || is_ar7242()))
 		ath_reg_wr(ATH_PCI_LCL_APP, (ath_reg_rd(ATH_PCI_LCL_APP) | (0x1 << 16)));
 
 #ifdef CONFIG_PERICOM

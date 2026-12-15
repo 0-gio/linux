@@ -1,1 +1,0 @@
-cmd_drivers/usb/serial/usbserial.o := /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/usb/serial/usbserial.o drivers/usb/serial/usb-serial.o drivers/usb/serial/generic.o drivers/usb/serial/bus.o ; scripts/mod/modpost drivers/usb/serial/usbserial.o

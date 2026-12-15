@@ -143,6 +143,7 @@ qh_refresh (struct ehci_hcd *ehci, struct ehci_qh *qh)
 
 static void qh_link_async(struct ehci_hcd *ehci, struct ehci_qh *qh);
 
+static void ehci_clear_tt_buffer_complete(struct usb_hcd *hcd, struct usb_host_endpoint *ep) __maybe_unused__;
 static void ehci_clear_tt_buffer_complete(struct usb_hcd *hcd,
 		struct usb_host_endpoint *ep)
 {
@@ -1092,7 +1093,7 @@ submit_async (
 	struct list_head	*qtd_list,
 	gfp_t			mem_flags
 ) {
-	struct ehci_qtd		*qtd;
+	struct ehci_qtd		*qtd __maybe_unused__;
 	int			epnum;
 	unsigned long		flags;
 	struct ehci_qh		*qh = NULL;

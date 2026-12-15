@@ -801,12 +801,17 @@ void ar7240_dma_config_buffer(int chan, void *buffer, int sizeCfg);
 #define AR7240_SLIC_INTR			(AR7240_SLIC_BASE+0x20)
 #define AR7240_SLIC_SWAP			(AR7240_SLIC_BASE+0x24)
 #else
-#define AR7240_SLIC_STATUS			(AR7240_SLIC_BASE+0x00)
-#define AR7240_SLIC_CNTRL			(AR7240_SLIC_BASE+0x04)
-#define AR7240_SLIC_SLOT0_NUM			(AR7240_SLIC_BASE+0x08)
-#define AR7240_SLIC_SLOT1_NUM			(AR7240_SLIC_BASE+0x0c)
-#define AR7240_SLIC_SAM_POS			(AR7240_SLIC_BASE+0x2c)
-#define AR7240_SLIC_FREQ_DIV			(AR7240_SLIC_BASE+0x30)
+#define AR7240_SLIC_SLOT_SUPPORT             (AR7240_SLIC_BASE+0x00)
+#define AR7240_SLIC_CLOCK_CNTRL              (AR7240_SLIC_BASE+0x04)
+#define AR7240_SLIC_CNTL                     (AR7240_SLIC_BASE+0x08)
+#define AR7240_SLIC_TX_SLOTS1                (AR7240_SLIC_BASE+0x0c)
+#define AR7240_SLIC_TX_SLOTS2                (AR7240_SLIC_BASE+0x10)
+#define AR7240_SLIC_RX_SLOTS1                (AR7240_SLIC_BASE+0x14)
+#define AR7240_SLIC_RX_SLOTS2                (AR7240_SLIC_BASE+0x18)
+#define AR7240_SLIC_TIMING_CTRL              (AR7240_SLIC_BASE+0x1C)
+#define AR7240_SLIC_INTR                     (AR7240_SLIC_BASE+0x20)
+#define AR7240_SLIC_SWAP                     (AR7240_SLIC_BASE+0x24)
+#define AR7240_SLIC_FREQ_DIV                 (AR7240_STEREO_BASE+0x1C)
 #endif
 
 /*

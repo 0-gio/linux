@@ -1139,7 +1139,7 @@ void usb_serial_disconnect(struct usb_interface *interface)
 				 * driver's port_remove method is called.
 				 */
 				if (!port->dev.driver) {
-					int rc;
+					int rc __maybe_unused__;
 
 					port->dev.driver =
 							&serial->type->driver;

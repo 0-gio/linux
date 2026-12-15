@@ -32,7 +32,7 @@ static unsigned athr_rx_desc_num[ATHR_GMAC_NMACS] =
 static void athr_gmac_hw_setup(athr_gmac_t *mac);
 static void athr_gmac_hw_stop(athr_gmac_t *mac);
 static void athr_gmac_oom_timer(unsigned long data);
-int  athr_gmac_check_link(void *arg,int phyUnit);
+int  athr_gmac_check_link(athr_gmac_t *mac,int phyUnit);
 int  ag7242_check_link(athr_gmac_t *mac);
 static int  athr_gmac_tx_alloc(athr_gmac_t *mac);
 static int  athr_gmac_rx_alloc(athr_gmac_t *mac);
@@ -269,7 +269,14 @@ athr_gmac_get_tx_ds(athr_gmac_t *mac, int *len, unsigned char **start,int ac)
     athr_gmac_trc_new(ds,"ds len");
     assert(!athr_gmac_tx_owned_by_dma(ds));
 
+    if (mac_has_flag(mac,ATHR_JUMBO_FR) && is_ar7241_abv()) {
+
+        ds->pkt_size = len_this_ds & 0xfff;
+        ds->res3     = ((len_this_ds >> 12) & 0x0f);
+    }
+    else {
     ds->pkt_size       = len_this_ds;
+    }
     ds->pkt_start_addr = virt_to_phys(*start);
     ds->more           = 1;
 
@@ -389,9 +396,15 @@ athr_gmac_vlan_igmp(athr_gmac_t *mac, struct sk_buff *skb)
      }
 
 }
+static inline void
+athr_gmac_vlan_igmp_tx(athr_gmac_t *mac, struct sk_buff *skb)
+{
+    athr_vlan_igmp_add(mac, skb);
+}
 
 #else
 #define athr_gmac_vlan_igmp(a,b) /* nothing */
+#define athr_gmac_vlan_igmp_tx(a,b) /* nothing */
 #define IF_ATHR_SKB_LEN_CHECK()				\
     if(unlikely((skb->len <= 0) || 			\
 	(skb->len > (dev->mtu + ETH_HLEN + 4))))	

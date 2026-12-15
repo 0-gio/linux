@@ -7,6 +7,8 @@
 
 #include <asm/bootinfo.h>
 #include <asm/addrspace.h>
+#include <asm/traps.h>
+#include <asm/cacheflush.h>
 
 #include <asm/prom.h>
 
@@ -45,6 +47,20 @@ static void  __init ath_init_cmdline(int argc, char *argv[]) {
     serial_print("[%s]:commandline = '%s'\n", __FUNCTION__, arcs_cmdline);
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void __init mips_nmi_setup(void)
+{
+	void *base;
+	extern char except_vec_nmi;
+
+	base = cpu_has_veic ?
+		(void *)(CAC_BASE + 0xa80) :
+		(void *)(CAC_BASE + 0x380);
+	memcpy(base, &except_vec_nmi, 0x80);
+    printk(KERN_ERR "[%s] setup NMI vector to base 0x%p\n", __FUNCTION__, base);
+	flush_icache_range((unsigned long)base, (unsigned long)base + 0x80);
+}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -58,6 +74,8 @@ void __init prom_init(void) {
     serial_print("[%s]: call set_wlan_dect_config_address\n", __FUNCTION__);
     set_wlan_dect_config_address((unsigned int *)fw_arg3);
     mips_machtype  = CONFIG_ATH_MACH_TYPE;
+
+	board_nmi_handler_setup = mips_nmi_setup;
 
     serial_print("[%s]: done\n", __FUNCTION__);
 }

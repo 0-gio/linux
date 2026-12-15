@@ -376,12 +376,15 @@ struct _avm_event_push_button {
     unsigned int pressed;  /*--- in ms ---*/
 };
 
+
+#define AVM_EVENT_HAVE_ETH_MAXSPEED 1u
 enum _avm_event_ethernet_speed {
     avm_event_ethernet_speed_no_link = 0, /* no link */
     avm_event_ethernet_speed_10M     = 1, /* 10   MiBits/s */
     avm_event_ethernet_speed_100M    = 2, /* 100  MiBits/s */
     avm_event_ethernet_speed_1G      = 3, /* 1    GiBits/s */
-    avm_event_ethernet_speed_items   = 4, /* number of speed values */
+    avm_event_ethernet_speed_error   = 4, /* undefined Value */
+    avm_event_ethernet_speed_items   = 5, /* number of speed values */
 };
 
 struct cpmac_port {
@@ -389,13 +392,15 @@ struct cpmac_port {
     unsigned int link       : 1; /* Link up? */
     unsigned int speed100   : 1; /* 100 Mbps? Otherwise 10 Mbps */ /* FIXME obsolete! */
     unsigned int fullduplex : 1; /* Full duplex? Otherwise half duplex */
-    enum _avm_event_ethernet_speed speed : 4; /* Speed of the port */ 
+    enum _avm_event_ethernet_speed speed    : 4; /* Speed of the port */ 
+    enum _avm_event_ethernet_speed maxspeed : 4; /* Maximum possible speed of the port */ 
 };
 
+#define AVM_EVENT_ETH_MAXPORTS 7u
 struct cpmac_event_struct {
-    struct _avm_event_header event_header; /* Header for the event structure */
-    unsigned int ports;         /* Number of ports */
-    struct cpmac_port port[7];  /* Data for the given port */
+    struct _avm_event_header event_header;          /* Header for the event structure */
+    unsigned int ports;                             /* Number of ports */
+    struct cpmac_port port[AVM_EVENT_ETH_MAXPORTS]; /* Data for the given port */
 };
 
 /* Derzeit keine Detailinfos notwendig */

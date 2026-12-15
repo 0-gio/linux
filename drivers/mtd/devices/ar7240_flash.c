@@ -137,15 +137,66 @@ static int ar7240_flash_erase(struct mtd_info *mtd,struct erase_info *instr) {
     return 0;
 }
 
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+struct _nmi_vector_gap {
+    unsigned int in_use;
+    unsigned long long start;
+    unsigned long long gap_size;
+    unsigned long long end;
+};
+
+struct _nmi_vector_gap nmi_vector_gap;
+
+void set_nmi_vetor_gap(unsigned int start, unsigned int firmware_size, unsigned int gap_size) {
+    nmi_vector_gap.start     = (unsigned long long)start & ((16ULL << 20) - 1ULL);   /*--- funktioniert bis zur Flashgröße von 16 MByte ---*/
+    nmi_vector_gap.gap_size  = gap_size;
+    nmi_vector_gap.end       = (unsigned long long)firmware_size; 
+    nmi_vector_gap.in_use    = 1;
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static void local_memcpy(uint8_t *to, uint8_t *from, size_t len) {
+    uint32_t addr = (uint32_t)from | 0xbf000000;
+    memcpy(to, (void *)addr, len);
+}
+
 static int ar7240_flash_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen ,u_char *buf) {
-    uint32_t addr = from | 0xbf000000;
+    uint32_t addr = from;
 
     if (!len) return (0);
     if (from + len > mtd->size) return (-EINVAL);
 
     ar7240_flash_spi_down();
 
-    memcpy(buf, (uint8_t *)(addr), len);
+    /*--- memcpy(buf, (addr), len); ---*/
+    /*--- wir sind jenseites/höher als der nmi vector gap aber unterhalb des JFFS ---*/
+    if (nmi_vector_gap.in_use && (addr > nmi_vector_gap.start) && (addr < nmi_vector_gap.end)) {
+        /*--- printk(KERN_ERR "[%s] addr 0x%x (groesser gap start, kleiner end: %llx)\n", __FUNCTION__, addr, nmi_vector_gap.end); ---*/
+	    local_memcpy(buf, (uint8_t *)((unsigned long)addr + (unsigned long)nmi_vector_gap.gap_size), len);
+
+    /*--- wir sind unterhalb des nmi vector gaps, die länge kann aber hineinreichen ---*/
+    } else if (nmi_vector_gap.in_use && (addr <= nmi_vector_gap.start)) {
+
+        /*--- eine Aufteilung ist nötig ---*/
+        if(addr + len > nmi_vector_gap.start) {
+            unsigned int len_part = nmi_vector_gap.start - addr;
+            /*--- printk(KERN_ERR "[%s] addr 0x%x (kleiner gap start, aufteilung noetig, part 0x%x und 0x%x)\n", ---*/ 
+                    /*--- __FUNCTION__, addr, len_part, len - len_part); ---*/
+            if(len_part)
+	            local_memcpy(buf, (uint8_t *)addr, len_part);
+	        local_memcpy(buf + len_part, (uint8_t *)addr + nmi_vector_gap.gap_size + len_part, len - len_part);
+
+        /*--- eine Aufteilung ist nicht nötig ---*/
+        } else {
+            /*--- printk(KERN_ERR "[%s] addr 0x%x (kleiner gap start)\n", __FUNCTION__, addr); ---*/
+	        local_memcpy(buf, (uint8_t *)addr, len);
+        }
+    } else {
+        /*--- printk(KERN_ERR "[%s] addr 0x%x (groesser end 0x%llx)\n", __FUNCTION__, addr, nmi_vector_gap.end); ---*/
+	    local_memcpy(buf, (uint8_t *)addr, len);
+    }
     *retlen = len;
 
     ar7240_flash_spi_up();

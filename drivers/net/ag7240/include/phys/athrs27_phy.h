@@ -279,20 +279,19 @@
 /* enabled the 802.3az feature */
 #define S27_8023AZ_FEATURE
 
-int athrs27_reg_init(void *arg);
-int athrs27_reg_init_lan(void *arg);
+struct athr_gmac;   /* forward declaration... */
+
+int athrs27_reg_init(struct athr_gmac *mac);
 int athrs27_phy_is_up(int unit);
 int athrs27_phy_is_fdx(int unit,int phyUnit);
 int athrs27_phy_speed(int unit,int phyUnit);
 void athrs27_phy_stab_wr(int phy_id, BOOL phy_up, int phy_speed);
-int athrs27_phy_setup(void *arg);
+int athrs27_phy_setup(struct athr_gmac *mac);
 int athrs27_mdc_check(void);
-void athrs27_phy_off(void *arg);
-void athrs27_phy_on(void *arg);
 void athrs27_mac_speed_set(void *arg, int phy_speed);
-int athrs27_register_ops(void *arg);
-void athrs27_enable_link_intrs(void *arg);
-void athrs27_disable_link_intrs(void *arg);
+int athrs27_register_ops(struct athr_gmac *mac);
+void athrs27_enable_link_intrs(struct athr_gmac *mac);
+void athrs27_disable_link_intrs(struct athr_gmac *mac);
 int athrs27_phy_is_link_alive(int phyUnit);
 void athrs27_phy_stab_wr(int phy_id, int phy_up, int phy_speed);
 unsigned int athrs27_reg_read(unsigned int s27_addr);

@@ -661,7 +661,7 @@ static int mtd_write_proc (struct file *file, const char *buf,
     int blocknr, mtd;
     char *s, *ss, *end;
     if((s = strstr(buf, "mtd")) != NULL) {
-        u_int32_t mtd_size;
+        /*--- u_int32_t mtd_size; ---*/
         u_int32_t mtd_erasesize;
         u_int32_t mtd_blockcount;
         mtd = simple_strtoul(s + sizeof("mtd"), &end, 0);
@@ -678,7 +678,7 @@ static int mtd_write_proc (struct file *file, const char *buf,
         }
         /*----------------------------------------------------------------------------------*\
         \*----------------------------------------------------------------------------------*/
-        mtd_size = mtd_table[mtd]->size;
+        /*--- mtd_size = mtd_table[mtd]->size; ---*/
         mtd_erasesize = mtd_table[mtd]->erasesize;
         mtd_blockcount = (uint32_t)mtd_table[mtd]->size / mtd_table[mtd]->erasesize;
 

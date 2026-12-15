@@ -1358,10 +1358,7 @@ static void ath_usb_process_USB_Intr(struct ath_usb_udc *udc)
 									printk("Descp Halted \n");
 									ep_QHead->size_ioc_int_status &= cpu_to_le32(~err);
 								}
-								if (err & 0x20) {
-									printk("Data Buffer Err %x \n", err);
-								}
-								if (err & 0x08) {
+								if (err & 0x20 || err & 0x08) {
 									printk("Data Trans Err %x \n", err);
 								}
 							}
@@ -1461,6 +1458,7 @@ static void ath_usb_process_port_change(struct ath_usb_udc *udc)
 			spin_lock(&udc->lock);
 			if(is_wasp()) {
 				ap_usb_led_off();
+//				ath_reg_rmw_set(ATH_GPIO_OUT, (1<<11));
 			}
 		}
 	}
@@ -1478,6 +1476,14 @@ static void ath_usb_process_port_change(struct ath_usb_udc *udc)
 			spin_lock(&udc->lock);
 			if(is_wasp()) {
 				ap_usb_led_on();
+#if 0
+				rddata = ath_reg_rd(ATH_GPIO_OUT_FUNCTION2); //87- for USB suspend
+				rddata = rddata & 0x00ffffff;
+				rddata = rddata | ATH_GPIO_OUT_FUNCTION2_ENABLE_GPIO_11(0x0);
+				ath_reg_wr(ATH_GPIO_OUT_FUNCTION2, rddata);
+				ath_reg_rmw_clear(ATH_GPIO_OE, (1<<11));
+				ath_reg_rmw_clear(ATH_GPIO_OUT, (1<<11));
+#endif 
 			}
 		}
 	}
@@ -1630,7 +1636,10 @@ irqreturn_t ath_usb_udc_isr(int irq, void *_udc)
 			suspend_flag = 1;
 #else
 			writel ((1 << 20), &udc->op_base->otgsc);
-			ath_reg_rmw_set(ATH_GPIO_OUT, (1<<11));
+			if(is_wasp()) {
+                                ap_usb_led_off();
+//				ath_reg_rmw_set(ATH_GPIO_OUT, (1<<11));
+			}
 			//ath_usb_handle_reset(udc);
 			udc->ga_driver->suspend(&udc->gadget);
 			ath_usb_stop_activity(udc);

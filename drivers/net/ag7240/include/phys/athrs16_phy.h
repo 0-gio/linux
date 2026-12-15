@@ -76,7 +76,11 @@
 #endif
 
 int athrs16_reg_init(void *arg);
+#if HYBRID_LINK_CHANGE_EVENT
+int athrs16_phy_is_up(int ethUnit, int *down, int *up, int *eth01flag);
+#else
 int athrs16_phy_is_up(int ethUnit);
+#endif
 int athrs16_phy_is_fdx(int ethUnit, int phyUnit);
 int athrs16_phy_speed(int ethUnit, int phyUnit);
 int athrs16_phy_is_link_alive(int phyUnit);

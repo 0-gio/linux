@@ -42,8 +42,11 @@
 #ifdef CONFIG_AG7240_QOS
 #define CONFIG_ATHRS_QOS 1
 #endif
+#ifdef CONFIG_ATHRS16_PHY_CONNECT_GE0
+#define CONFIG_ATHRS16_PHY 1
+#endif
 
-#if defined(CONFIG_AR7240_S26_VLAN_IGMP) || defined (CONFIG_AR7240_S27_VLAN_IGMP)
+#if defined(CONFIG_AR7240_S26_VLAN_IGMP) || defined (CONFIG_AR7240_S27_VLAN_IGMP) || defined (CONFIG_AG7240_QOS)
 #define CONFIG_ATHR_VLAN_IGMP 1
 #endif
 
@@ -59,6 +62,12 @@
 
 /*--- #ifdef CONFIG_MACH_AR934x ---*/
 /*--- #include "config.h" ---*/
+/*--- #ifdef CONFIG_AG7240_QOS ---*/
+/*--- #define CONFIG_ATHRS_QOS 1 ---*/
+/*--- #endif ---*/
+/*--- #if defined (CONFIG_AG7240_QOS) ---*/
+/*--- #define CONFIG_ATHR_VLAN_IGMP 1 ---*/
+/*--- #endif ---*/
 /*--- #endif //CONFIG_MACH_AR934x ---*/
 
 #endif //_ATHR_CONFIG_H

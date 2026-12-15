@@ -1015,7 +1015,7 @@ static noinline int ath_pci_dev_init(struct ath_pci_dev *pci, struct device *dev
 	pci->dev->parent = dev;
 
 	pci_dev = pci;
-	printk("UDC %p\n", pci_dev);
+//	printk("UDC %p\n", pci_dev);
 
 	/* Setup all endpoints */
 	device_add(pci->dev);

@@ -14,6 +14,7 @@
 #define ATH_USB_OHCI_BASE		0x1b000000
 #define ATH_USB_EHCI_BASE		0x1b000000
 #define ATH_SPI_BASE			0x1f000000
+#define ATH_NAND_FLASH_BASE		0x1b000000u
 
 /*
  * Added the PCI LCL RESET register from u-boot
@@ -94,6 +95,35 @@
 #define ATH_DDR_WB_FLUSH_WMAC		ATH_DDR_CTL_BASE+0xac
 #define ATH_DDR_WB_FLUSH_SRC1		ATH_DDR_CTL_BASE+0xb0
 #define ATH_DDR_WB_FLUSH_SRC2		ATH_DDR_CTL_BASE+0xba	/*--- checksum engine ---*/
+
+/*
+ * DDR block, counters
+ */
+/*
+    DDRMON_CTL:
+	12:11 => Bank Sel
+	10:8  => Client Sel
+	1     => Clear Max Latency Counters
+	2     => Latency disable refresh
+	0 		=> Clear Counters
+
+    By Default Client is CPU;
+    Client_sel = 0 => CPU
+    Client_sel = 3 => USB/MBOX(SLIC/I2S/SPDIF)
+*/
+#define ATH_DDR_MON_CTL			ATH_DDR_CTL_BASE+0xe8
+/*--- Total Number of Grants - All clients, all banks ---*/
+#define ATH_DDR_MON_ALL_GNT		ATH_DDR_CTL_BASE+0xec
+/*--- Total Request Assertion Duration(Low/High) - How long the request has been asserted. ---*/
+#define ATH_DDR_MON_ALL_REQ_DUR_L	ATH_DDR_CTL_BASE+0xf0
+#define ATH_DDR_MON_ALL_REQ_DUR_H	ATH_DDR_CTL_BASE+0xf4
+/*--- All Bank Total Number of Grants for the Selected Client ---*/
+#define ATH_DDR_MON_GNT			ATH_DDR_CTL_BASE+0xf8
+/*--- All Bank Total Number of Grants for the Selected Client Request assertion duration for a seleceted client. ---*/
+#define ATH_DDR_MON_DUR_GNT_L		ATH_DDR_CTL_BASE+0xfc
+#define ATH_DDR_MON_DUR_GNT_H		ATH_DDR_CTL_BASE+0x100
+/*--- Maximum Grant Latency for client C ---*/
+#define ATH_DDR_MON_MAX_LATENCY		ATH_DDR_CTL_BASE+0x104
 
 #define ATH_EEPROM_GE0_MAC_ADDR		0xbfff1000
 #define ATH_EEPROM_GE1_MAC_ADDR		0xbfff1006
@@ -273,10 +303,21 @@
 #define ATH_MISC_IRQ_USB_OHCI		ATH_MISC_IRQ_BASE+6
 #endif
 #define ATH_MISC_IRQ_DMA		    ATH_MISC_IRQ_BASE+7
+#define ATH_MISC_IRQ_TIMER2 		ATH_MISC_IRQ_BASE+8
+#define ATH_MISC_IRQ_TIMER3 		ATH_MISC_IRQ_BASE+9
+#define ATH_MISC_IRQ_TIMER4 		ATH_MISC_IRQ_BASE+10
 #define ATH_MISC_IRQ_ENET_LINK		ATH_MISC_IRQ_BASE+12
 #define ATH_MISC_IRQ_NAT_AGER		ATH_MISC_IRQ_BASE+13
+#define ATH_MISC_IRQ_CHKSUM_ACC     ATH_MISC_IRQ_BASE+15
+#define ATH_MISC_IRQ_DDR_SF_ENTRY   ATH_MISC_IRQ_BASE+16
+#define ATH_MISC_IRQ_DDR_SF_EXIT    ATH_MISC_IRQ_BASE+17
+#define ATH_MISC_IRQ_DDR_ACT_IN_SF  ATH_MISC_IRQ_BASE+18
+#define ATH_MISC_IRQ_SLIC           ATH_MISC_IRQ_BASE+19
+#define ATH_MISC_IRQ_WOW            ATH_MISC_IRQ_BASE+20
+#define ATH_MISC_IRQ_NANDF          ATH_MISC_IRQ_BASE+21
 
-#define ATH_MISC_IRQ_COUNT		14
+
+#define ATH_MISC_IRQ_COUNT		22
 
 #define MIMR_TIMER_BITS			    0
 #define MIMR_ERROR_BITS			    1
@@ -290,8 +331,18 @@
 #define MIMR_OHCI_USB_BITS			6
 #endif
 #define MIMR_DMA_BITS			    7
+#define MIMR_TIMER2_BITS		    8
+#define MIMR_TIMER3_BITS		    9
+#define MIMR_TIMER4_BITS		    10
 #define MIMR_ENET_LINK_BITS			12
 #define MIMR_NAT_AGER_BITS			13
+#define MIMR_CHKSUM_ACC_BITS        15
+#define MIMR_DDR_SF_ENTRY_BITS      16
+#define MIMR_DDR_SF_EXIT_BITS       17
+#define MIMR_DDR_ACT_IN_SF_BITS     18
+#define MIMR_SLIC_BITS              19
+#define MIMR_WOW_BITS               20
+#define MIMR_NANDF_BITS             21
 
 #define MIMR_TIMER			    (1 << MIMR_TIMER_BITS)			
 #define MIMR_ERROR			    (1 << MIMR_ERROR_BITS)			
@@ -305,8 +356,18 @@
 #define MIMR_OHCI_USB			(1 << MIMR_OHCI_USB_BITS)		
 #endif                                                        
 #define MIMR_DMA			    (1 << MIMR_DMA_BITS)			
+#define MIMR_TIMER2    		    (1 << MIMR_TIMER2_BITS)
+#define MIMR_TIMER3    		    (1 << MIMR_TIMER3_BITS)
+#define MIMR_TIMER4    		    (1 << MIMR_TIMER4_BITS)
 #define MIMR_ENET_LINK			(1 << MIMR_ENET_LINK_BITS)		
-#define MIMR_NAT_AGER			(1 << MIMR_NAT_AGER_BITS)		
+#define MIMR_NAT_AGER			(1 << MIMR_NAT_AGER_BITS)
+#define MIMR_CHKSUM_ACC         (1 << MIMR_CHKSUM_ACC_BITS)
+#define MIMR_DDR_SF_ENTRY       (1 << MIMR_DDR_SF_ENTRY_BITS)
+#define MIMR_DDR_SF_EXIT        (1 << MIMR_DDR_SF_EXIT_BITS)
+#define MIMR_DDR_ACT_IN_SF      (1 << MIMR_DDR_ACT_IN_SF_BITS)
+#define MIMR_SLIC               (1 << MIMR_SLIC_BITS)
+#define MIMR_WOW                (1 << MIMR_WOW_BITS)
+#define MIMR_NANDF              (1 << MIMR_NANDF_BITS)
 
 #define MISR_TIMER			    MIMR_TIMER
 #define MISR_ERROR			    MIMR_ERROR
@@ -316,6 +377,18 @@
 #define MISR_PERF_COUNTER		MIMR_PERF_COUNTER
 #define MISR_OHCI_USB			MIMR_OHCI_USB
 #define MISR_DMA			    MIMR_DMA
+#define MISR_TIMER2    	        MIMR_TIMER2    	  
+#define MISR_TIMER3    	        MIMR_TIMER3    	  
+#define MISR_TIMER4    	        MIMR_TIMER4    	  
+#define MISR_ENET_LINK	        MIMR_ENET_LINK	  
+#define MISR_NAT_AGER	        MIMR_NAT_AGER	  
+#define MISR_CHKSUM_ACC         MIMR_CHKSUM_ACC   
+#define MISR_DDR_SF_ENTRY       MIMR_DDR_SF_ENTRY 
+#define MISR_DDR_SF_EXIT        MIMR_DDR_SF_EXIT  
+#define MISR_DDR_ACT_IN_SF      MIMR_DDR_ACT_IN_SF
+#define MISR_SLIC               MIMR_SLIC         
+#define MISR_WOW                MIMR_WOW          
+#define MISR_NANDF              MIMR_NANDF        
 
 /* Interrupts connected to CPU->PCI */
 #ifdef CONFIG_PERICOM
@@ -582,12 +655,6 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 #define ATH_SPI_CS_ENABLE_2	(3<<16)	/* Pin gpio/cs2 (active low) */
 #define ATH_SPI_CS_DIS		0x70000
 
-/*--- GPIO for SLIC (AVM)  ---*/
-#define ATH_SLIC_PCM_FS					12	
-#define ATH_SLIC_PCM_CLK				13
-#define ATH_SLIC_PCM_DO	    				14
-#define ATH_SLIC_PCM_DI	    				15
-
 /*
  * High Speed Uart
  */
@@ -610,12 +677,18 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 /*
  * Reset block
  */
-#define ATH_GENERAL_TMR			ATH_RESET_BASE+0
+#define ATH_GENERAL_TMR			    ATH_RESET_BASE+0
+#define ATH_GENERAL_TMR2		    ATH_RESET_BASE+0x94
+#define ATH_GENERAL_TMR3		    ATH_RESET_BASE+0x9c
+#define ATH_GENERAL_TMR4		    ATH_RESET_BASE+0xa4
 #define ATH_GENERAL_TMR_RELOAD		ATH_RESET_BASE+4
+#define ATH_GENERAL_TMR2_RELOAD		ATH_RESET_BASE+0x98
+#define ATH_GENERAL_TMR3_RELOAD		ATH_RESET_BASE+0xa0
+#define ATH_GENERAL_TMR4_RELOAD		ATH_RESET_BASE+0xa8
 #define ATH_WATCHDOG_TMR_CONTROL	ATH_RESET_BASE+8
-#define ATH_WATCHDOG_TMR		ATH_RESET_BASE+0xc
-#define ATH_MISC_INT_STATUS		ATH_RESET_BASE+0x10
-#define ATH_MISC_INT_MASK		ATH_RESET_BASE+0x14
+#define ATH_WATCHDOG_TMR		    ATH_RESET_BASE+0xc
+#define ATH_MISC_INT_STATUS		    ATH_RESET_BASE+0x10
+#define ATH_MISC_INT_MASK		    ATH_RESET_BASE+0x14
 
 #define ATH_PCI_INT_STATUS		ATH_PCI_CTLR_BASE+0x4c
 #define ATH_PCI_INT_MASK		ATH_PCI_CTLR_BASE+0x50
@@ -1151,6 +1224,8 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 #define ATH_AR9342_1_1			0x1121
 #define ATH_AR9341_1_1			0x0121
 
+#define ATH_AR9344_1_2			0x2122
+
 #undef is_ar934x
 #undef is_wasp
 
@@ -1181,6 +1256,7 @@ void ar7240_pci_irq_init(int irq_base); /* ??? */
 
 #define is_ar934x_10()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 0)
 #define is_ar934x_11()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 1)
+#define is_ar934x_12()	((ath_reg_rd(ATH_REV_ID) & ATH_REV_ID_MASK_MINOR) == 2)
 
 #define ATH_WMAC_BASE		ATH_APB_BASE + 0x100000
 #define ATH_WMAC_LEN		0x1ffff /* XXX:Check this */

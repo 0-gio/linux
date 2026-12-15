@@ -47,6 +47,7 @@ static void ath_dispatch_gpio_intr(void);
 static void ath_misc_irq_init(int irq_base);
 extern pgd_t swapper_pg_dir[_PTRS_PER_PGD];
 extern unsigned long pgd_current[NR_CPUS];
+extern int cpu_wait_end(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -99,9 +100,21 @@ struct _misc_irq_tab_ {
     [MIMR_OHCI_USB_BITS] =      { .irq = ATH_MISC_IRQ_USB_OHCI,     .irq_handler = NULL },		
 #endif
     [MIMR_DMA_BITS] =           { .irq = ATH_MISC_IRQ_DMA,          .irq_handler = NULL },			
+#if defined(CONFIG_MACH_AR934x)
+    [MIMR_TIMER2_BITS] =        { .irq = ATH_MISC_IRQ_TIMER2,       .irq_handler = NULL },			
+    [MIMR_TIMER3_BITS] =        { .irq = ATH_MISC_IRQ_TIMER3,       .irq_handler = NULL },			
+    [MIMR_TIMER4_BITS] =        { .irq = ATH_MISC_IRQ_TIMER4,       .irq_handler = NULL },			
+#endif
     [MIMR_ENET_LINK_BITS] =     { .irq = ATH_MISC_IRQ_ENET_LINK,    .irq_handler = NULL },		
 #if defined(CONFIG_MACH_AR934x)
-    [MIMR_NAT_AGER_BITS] =      { .irq = ATH_MISC_IRQ_NAT_AGER,     .irq_handler = NULL }
+    [MIMR_NAT_AGER_BITS] =      { .irq = ATH_MISC_IRQ_NAT_AGER,     .irq_handler = NULL },
+    [MIMR_CHKSUM_ACC_BITS] =    { .irq = ATH_MISC_IRQ_CHKSUM_ACC,       .irq_handler = NULL },   
+    [MIMR_DDR_SF_ENTRY_BITS] =  { .irq = ATH_MISC_IRQ_DDR_SF_ENTRY,     .irq_handler = NULL },   
+    [MIMR_DDR_SF_EXIT_BITS] =   { .irq = ATH_MISC_IRQ_DDR_SF_EXIT,      .irq_handler = NULL },   
+    [MIMR_DDR_ACT_IN_SF_BITS] = { .irq = ATH_MISC_IRQ_DDR_ACT_IN_SF,    .irq_handler = NULL },    
+    [MIMR_SLIC_BITS] =          { .irq = ATH_MISC_IRQ_SLIC,             .irq_handler = NULL },   
+    [MIMR_WOW_BITS] =           { .irq = ATH_MISC_IRQ_WOW,              .irq_handler = NULL },   
+    [MIMR_NANDF_BITS] =         { .irq = ATH_MISC_IRQ_NANDF,            .irq_handler = NULL }   
 #endif
 }; 
 
@@ -145,6 +158,7 @@ static void ath_dispatch_gpio_intr(void)
 {
 	int pending, i;
 
+    cpu_wait_end();
 	pending = ath_reg_rd(ATH_GPIO_INT_PENDING) & ath_reg_rd(ATH_GPIO_INT_MASK);
 
 	for (i = 0; i < ATH_GPIO_IRQ_COUNT; i++) {
@@ -176,6 +190,7 @@ asmlinkage void plat_irq_dispatch(void)
     struct pt_regs regs;
     regs.cp0_epc = read_c0_epc();
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+    cpu_wait_end();
 #if 0
 	if (!(pending & CAUSEF_IP7))
 		printk("%s: in irq dispatch \n", __func__);

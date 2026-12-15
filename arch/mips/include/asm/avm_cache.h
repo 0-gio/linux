@@ -4,9 +4,6 @@
 #include <asm/prom.h>
 #include <asm/pgtable.h>
 
-#define DEFAULT_COHERENCY  CONF_CM_CACHABLE_NO_WA
-
-
 struct _avm_cache_setting {
     unsigned int hwrev;
     unsigned int mode;
@@ -49,15 +46,20 @@ struct _avm_cache_setting avm_cache_settings[] = {
     { 172, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7320 ---*/
     { 178, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7313 ---*/
     { 179, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7330 ---*/
+    { 188, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7330 SL ---*/
+    { 189, CONF_CM_CACHABLE_NO_WA },       /*--- FRITZ!Box Fon WLAN 7312 ---*/
 /*--- VR9 ---*/
     { 175, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box WLAN 3370 ---*/
     { 177, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6840 LTE ---*/
     { 181, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360 SL ---*/
     { 183, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7360 ---*/
+    { 185, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Fon WLAN 7391 ---*/
 /*--- VIRIAN ---*/
     { 173, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!WLAN Repeater 300E ---*/
 /*--- WASP ---*/
     { 180, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6810 LTE ---*/
+    { 184, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box 6841 LTE ---*/
+    { 190, CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box Powerline 546E ---*/
     { 96,  CONF_CM_CACHABLE_NONCOHERENT }, /*--- FRITZ!Box ATH DB120 ---*/
 };
 
@@ -88,10 +90,7 @@ static inline void avm_cache_set_coherency(void)
         }
     }
 
-    printk("[%s]: setting cache coherency for HWRevision=%d to default: %s\n", __FUNCTION__, hwrev,
-                 DEFAULT_COHERENCY == CONF_CM_CACHABLE_NO_WA ? "write through" : "write back allocate");
-    _page_cachable_default = DEFAULT_COHERENCY << _CACHE_SHIFT;
-    change_c0_config(CONF_CM_CMASK, DEFAULT_COHERENCY);
+    panic("[%s]: Cache coherency not set for HWRevision %d in avm_cache.h\n", __FUNCTION__, hwrev);
 }
 
 

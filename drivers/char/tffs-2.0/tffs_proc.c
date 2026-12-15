@@ -123,7 +123,7 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write,
 			void *buffer, size_t *lenp, loff_t *ppos)
 {
 	char *var, *val, *ptr;
-        int ret, i;
+        int i;
         size_t total, len;
 
 
@@ -137,7 +137,7 @@ static int avm_urlader_setenv_sysctl(ctl_table *ctl, int write,
     }
 
 	if(write) {
-		ret = proc_dostring(ctl, write, buffer, lenp, ppos);
+		proc_dostring(ctl, write, buffer, lenp, ppos);
 
                 ptr = strpbrk(info, " \t");
                 if(!ptr)	{

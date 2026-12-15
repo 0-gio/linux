@@ -1,1 +1,0 @@
-cmd_drivers/scsi/built-in.o :=  /home/mpommerenke/GU_RELEASE_Wasp/archiv/tmp-0-gcc_x86_64/usr/bin/mips-linux-ld  -m elf32btsmip   -r -o drivers/scsi/built-in.o drivers/scsi/scsi_mod.o drivers/scsi/sd_mod.o drivers/scsi/sg.o ; scripts/mod/modpost drivers/scsi/built-in.o

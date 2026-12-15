@@ -266,7 +266,7 @@ void athrs26_disable_link_intrs(void *arg)
          }
      }
 }
-#if 0
+#if 1
 void athrs26_force_100M(int phyAddr,int duplex) 
 {
     uint32_t ar7240_revid;
@@ -275,8 +275,8 @@ void athrs26_force_100M(int phyAddr,int duplex)
     /* Resetting PHY will disable MDIO access needed by soft LED task.
      * Hence, Do not reset PHY until Soft LED task get completed.
      */
-    while(atomic_read(&Ledstatus) == 1);
-    PLedCtrl.ledlink[phyAddr] = 0;
+    //while(atomic_read(&Ledstatus) == 1);
+    //PLedCtrl.ledlink[phyAddr] = 0;
 #endif
     phy_in_reset = 1;
    /*
@@ -310,8 +310,8 @@ void athrs26_force_10M(int phyAddr,int duplex)
     /* Resetting PHY will disable MDIO access needed by soft LED task.
      * Hence, Do not reset PHY until Soft LED task get completed.
      */
-    while(atomic_read(&Ledstatus) == 1);
-    PLedCtrl.ledlink[phyAddr] = 0;
+    //while(atomic_read(&Ledstatus) == 1);
+    //PLedCtrl.ledlink[phyAddr] = 0;
 #endif
     phy_in_reset = 1;
 
@@ -1461,11 +1461,24 @@ int athrs26_register_ops(void *arg)
      athr_macs[0]    = mac;
      ops->arg_ad[0]  = (void *) mac;
      ops->port_map = 0x70;   /* set GE0 and  port - 5 */
+
+     if(athr_macs[1])
+     {
+        ops->arg_ad[1]  = athr_macs[1];
+        athr_macs[1]->phy->arg_ad[0] = mac;
+     }
   }
   else {
      ops->init       =  athrs26_reg_init_lan;
      athr_macs[1]    = mac;
      ops->arg_ad[1]  = (void *) mac;
+
+     if(athr_macs[0])
+     {
+        ops->arg_ad[0]  = athr_macs[0];
+        athr_macs[0]->phy->arg_ad[1] = mac;
+     }
+
      if (mac_has_flag(mac,ETH_SWONLY_MODE))
         ops->port_map  = 0xbf; /* set GE1 port 0-3 */ 
      else 

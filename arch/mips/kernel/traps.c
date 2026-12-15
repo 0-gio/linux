@@ -395,7 +395,15 @@ static const struct exception_table_entry *search_dbe_tables(unsigned long addr)
 {
 	const struct exception_table_entry *e;
 
-	e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr);
+
+    e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr - 8UL);
+    if(e) {
+        /*--- printk(KERN_ERR "[%s] addr=0x%lx addr-0x%lx=0x%lx e=0x%p, nextinsn 0x%lx\n", ---*/ 
+                /*--- __FUNCTION__, addr, 8UL, addr - 8UL, e, e->nextinsn); ---*/
+        return e;
+    }
+	/*--- e = search_extable(__start___dbe_table, __stop___dbe_table - 1, addr); ---*/
+
 	if (!e)
 		e = search_module_dbetables(addr);
 	return e;
@@ -1246,10 +1254,43 @@ void ejtag_exception_handler(struct pt_regs *regs)
 /*
  * NMI exception handler.
  */
+#include <asm/current.h>
+#include <linux/sched.h>
+/*--- extern void ar7wdt_hw_deinit(void); ---*/
 NORET_TYPE void ATTRIB_NORET nmi_exception_handler(struct pt_regs *regs)
 {
+    struct task_struct *curr __attribute__ ((unused));
+    int status __attribute__ ((unused));
+
 	bust_spinlocks(1);
-	printk("NMI taken!!!!\n");
+	printk("HardwareWatchDog - NMI taken!!!!\n");
+
+#if defined(CONFIG_VR9) 
+    *(volatile unsigned int *)(0xbf101000 + 0xF0) = (1<<31);
+#endif /*--- #if defined(CONFIG_VR9) ---*/ 
+#if defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS)
+    /*--- ar7wdt_hw_deinit(); ---*/
+    regs->cp0_epc = read_c0_errorepc();
+
+    status = read_c0_status();
+    status &= ~(1 << 0);  /* disable all interrupts */
+    status &= ~(1 << 19); /* reset NMI status */
+    status &= ~(1 << 22); /* bootstap bit BEV zurücksetzen */
+    write_c0_status(status);
+
+    curr = get_current();
+    if (curr) {
+	    printk("<current pid %d name %s>\n", curr->pid, curr->comm);
+    } else {
+        printk("<no current found>\n");
+    }
+
+	show_stacktrace(curr, regs);
+
+    restore_printk();
+    panic("HardwareWatchDog");
+#endif /*--- #if defined(CONFIG_VR9) || defined(CONFIG_MACH_ATHEROS) ---*/
+
 	die("NMI", regs);
 }
 

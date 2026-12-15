@@ -896,7 +896,7 @@ llq_change_class(struct Qdisc *sch, u32 classid, u32 parentid,
    struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
    struct llq_class *cl = (struct llq_class *)*arg;
    struct nlattr *opt = tca[TCA_OPTIONS];
-   struct nlattr *tb[TCA_LLQ_MAX];
+   struct nlattr *tb[TCA_LLQ_MAX + 1];
    struct tc_llq_copt *params;
    int err = -EINVAL;
 

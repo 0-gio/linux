@@ -166,9 +166,8 @@ BOOL athr_phy_is_link_alive(int ethUnit __attribute__((unused))) {
 *    TRUE  --> associated PHY is alive
 *    FALSE --> no LINKs on this ethernet unit
 */
-int athr_phy_setup(void *arg) {
+int athr_phy_setup(athr_gmac_t *mac) {
 
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
     int ethUnit = mac->mac_unit;
 
     DPRINTF_PHY("[%s] ethUint %d\n", __func__, ethUnit);
@@ -310,11 +309,7 @@ int athr_phy_is_up(int ethUnit __attribute__((unused))) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void athrf2_enable_link_intrs(void *arg __attribute__((unused))) {
-
-#if defined(F2_PHY_DEBUG)
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
-#endif
+void athrf2_enable_link_intrs(athr_gmac_t *mac __attribute__((unused))) {
 
 	uint32_t phyBase = ATHR_PHYBASE(0);
 	uint32_t phyAddr = ATHR_PHYADDR(0);
@@ -330,11 +325,7 @@ void athrf2_enable_link_intrs(void *arg __attribute__((unused))) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void athrf2_disable_link_intrs(void *arg __attribute__((unused))) {
-
-#if defined(F2_PHY_DEBUG)
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
-#endif
+void athrf2_disable_link_intrs(athr_gmac_t *mac __attribute__((unused))) {
 
 	uint32_t phyBase = ATHR_PHYBASE(0);
 	uint32_t phyAddr = ATHR_PHYADDR(0);
@@ -381,9 +372,7 @@ static void f2mii_work_handler(struct work_struct *work __attribute__ ((unused))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-irqreturn_t f2_intr(void *arg) {
-
-    athr_gmac_t *mac = (athr_gmac_t *)arg;
+irqreturn_t f2_intr(athr_gmac_t *mac) {
 
     DPRINTF_PHY("{%s} irq %d\n", __func__, mac->mac_linkirq);
     disable_irq_nosync(mac->mac_linkirq);
@@ -394,7 +383,7 @@ irqreturn_t f2_intr(void *arg) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int athrf2_reg_init(void *arg __attribute__((unused))) {
+static int athrf2_reg_init(athr_gmac_t *mac __attribute__((unused))) {
 
     ath_avm_gpio_out_bit(18, 1);        /*--- reset ext. PHY - before init RGMII- Pins ---*/
     printk ("%s:done\n",__func__);
@@ -404,9 +393,8 @@ static int athrf2_reg_init(void *arg __attribute__((unused))) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-int athrsf2_register_ops(void *arg) {
+int athrsf2_register_ops(athr_gmac_t *mac) {
 
-    athr_gmac_t *mac   = (athr_gmac_t *) arg;
     athr_phy_ops_t *ops = mac->phy;
 
     printk(KERN_INFO "[%s] mac_unit %d flags 0x%x\n", __FUNCTION__, mac->mac_unit, mac->mac_flags);

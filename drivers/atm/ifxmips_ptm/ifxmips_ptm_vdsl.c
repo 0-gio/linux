@@ -266,7 +266,7 @@ static struct net_device_ops g_ptm_netdev_ops = {
 #endif
 
 static struct net_device *g_net_dev[1] = {0};
-static char *g_net_dev_name[1] = {"ptm0"};
+static char *g_net_dev_name[1] = {"ptm_vr9"};
 
 static int g_ptm_prio_queue_map[8];
 
@@ -311,7 +311,7 @@ static void ptm_setup(struct net_device *dev, int ndev)
 #else
     dev->netdev_ops      = &g_ptm_netdev_ops;
   #ifdef CONFIG_IFX_PTM_RX_NAPI
-    netif_napi_add(dev, &g_ptm_priv_data.itf[ndev].napi, ptm_napi_poll, 16);
+    netif_napi_add(dev, &g_ptm_priv_data.itf[ndev].napi, ptm_napi_poll, 64);
   #endif
 #endif
     dev->watchdog_timeo  = ETH_WATCHDOG_TIMEOUT;
@@ -396,7 +396,13 @@ static unsigned int ptm_poll(int ndev, unsigned int work_to_do)
 
             g_net_dev[0]->last_rx = jiffies;
 
-            netif_receive_skb(skb);
+#ifdef CONFIG_AVM_PA
+            if (avm_pa_dev_receive(AVM_PA_DEVINFO(g_net_dev[0]), skb) != AVM_PA_RX_ACCELERATED) {
+#endif
+			netif_receive_skb(skb);
+#ifdef CONFIG_AVM_PA
+            }
+#endif
 
             g_ptm_priv_data.itf[0].stats.rx_packets++;
             g_ptm_priv_data.itf[0].stats.rx_bytes += reg_desc.datalen;
@@ -443,7 +449,12 @@ static int ptm_napi_poll(struct net_device *dev, int *quota)
     //  clear interrupt
     IFX_REG_W32_MASK(0, 1, MBOX_IGU1_ISRC);
     //  no more traffic
-    if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+
+	/* FIX crash in net_rx_action: 
+       AVM GRM: do not call netif_rx_complete if work_done == budget */
+
+    // if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+	if (work_done < work_to_do) {
         netif_rx_complete(dev);
         IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
         return 0;
@@ -470,7 +481,12 @@ static int ptm_napi_poll(struct napi_struct *napi, int budget)
     //  clear interrupt
     IFX_REG_W32_MASK(0, 1, MBOX_IGU1_ISRC);
     //  no more traffic
-    if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+
+	/* FIX crash in net_rx_action: 
+       AVM GRM: do not call netif_rx_complete if work_done == budget */
+
+    // if ( WAN_RX_DESC_BASE[g_ptm_priv_data.itf[0].rx_desc_pos].own ) {   //  if PP32 hold descriptor
+	if (work_done != budget) {
         napi_complete(napi);
         IFX_REG_W32_MASK(0, 1, MBOX_IGU1_IER);
         return work_done;
@@ -1178,7 +1194,7 @@ static int proc_read_prio(char *page, char **start, off_t off, int count, int *e
 
     len += sprintf(page + off + len,        "Priority to Queue Map:\n");
     len += sprintf(page + off + len,        "  prio     :  0  1  2  3  4  5  6  7\n");
-    len += sprintf(page + off + len,    "  ptm0     :");
+    len += sprintf(page + off + len,    "  ptm_vr9     :");
     for ( j = 0; j < NUM_ENTITY(g_ptm_prio_queue_map); j++ )
         len += sprintf(page + off + len,"  %d", g_ptm_prio_queue_map[j]);
     len += sprintf(page + off + len,    "\n");
@@ -1213,7 +1229,7 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
     {
         if ( stricmp(p1, "help") == 0 )
         {
-            printk("echo <ptm0> prio xx queue xx [prio xx queue xx] > /proc/driver/ifx_ptm/prio\n");
+            printk("echo <ptm_vr9> prio xx queue xx [prio xx queue xx] > /proc/driver/ifx_ptm/prio\n");
             break;
         }
         else if ( stricmp(p1, "eth0") == 0 )
@@ -1226,11 +1242,11 @@ static int proc_write_prio(struct file *file, const char *buf, unsigned long cou
             printk("eth1 is not valid\n");
             prio = queue = -1;
         }
-        else if ( stricmp(p1, "ptm0") == 0 )
+        else if ( stricmp(p1, "ptm_vr9") == 0 )
         {
             port = 2;
             prio = queue = -1;
-            printk("port = 2 (PTM0)\n");
+            printk("port = 2 (PTM_VR9)\n");
         }
         else if ( stricmp(p1, "pvc") == 0 )
         {
@@ -2034,7 +2050,13 @@ static int ptm_showtime_exit(void)
     return IFX_SUCCESS;
 }
 
-
+#ifdef CONFIG_AVM_PA
+static void pa_dev_transmit(void *arg, struct sk_buff *skb)
+{
+    skb->dev = (struct net_device *) arg; /* wird nicht vom AVM PA gesetzt */
+    dev_queue_xmit(skb);
+}
+#endif
 
 /*
  * ####################################
@@ -2083,6 +2105,21 @@ static int __devinit ifx_ptm_init(void)
         ret = register_netdev(g_net_dev[i]);
         if ( ret != IFX_SUCCESS )
             goto REGISTER_NETDEV_FAIL;
+#ifdef CONFIG_AVM_PA
+        {
+			struct net_device *dev = g_net_dev[i];
+            struct avm_pa_pid_cfg cfg;
+            snprintf(cfg.name, sizeof(cfg.name), "%s", dev->name);
+            cfg.framing = avm_pa_framing_dev;
+            cfg.default_mtu = 1500;
+            cfg.tx_func = pa_dev_transmit;
+            cfg.tx_arg = dev;
+            if(avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg) < 0)
+                printk(KERN_ERR "%s: failed to register PA PID\n", cfg.name);
+			else
+                printk(KERN_INFO "%s: registered to AVM PA\n", cfg.name);
+        }
+#endif
     }
 
     /*  register interrupt handler  */

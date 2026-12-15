@@ -86,7 +86,7 @@ int athr_gmac_phy_attach(void *arg, int unit) {
         int         hwrev;
         uint32_t    irq;
         uint32_t    flags;
-        int         (*register_device)(void *);
+        int         (*register_device)(struct athr_gmac *mac);
         char        *text;
     } mac_config [] = {
     /*--------------------------------------------------------------------------------------*\
@@ -205,6 +205,7 @@ int athr_gmac_phy_attach(void *arg, int unit) {
         {
             .check    = check_is_ar7242,
             .unit     = 0,
+            .irq      = ATHR_GPIO_IRQn(CONFIG_AR7242_MDIOINT_PIN),
             .flags    = ETH_LINK_INTERRUPT,
             .register_device = lantiq_11g_register_ops,
             .text     = "Lantiq external PHY"
