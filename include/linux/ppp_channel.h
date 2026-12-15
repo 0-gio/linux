@@ -32,7 +32,6 @@ struct ppp_channel_ops {
 	int	(*start_xmit)(struct ppp_channel *, struct sk_buff *);
 	/* Handle an ioctl call that has come in via /dev/ppp. */
 	int	(*ioctl)(struct ppp_channel *, unsigned int, unsigned long);
-	int	(*hnat_check)(struct ppp_channel *, struct hnat_hw_path *);
 };
 
 struct ppp_channel {

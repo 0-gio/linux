@@ -1,8 +1,5 @@
 /*
- * config.c
- *
- * Helper functions for parsing config items.
- * Originally copied from GIT source.
+ * GIT - The information manager from hell
  *
  * Copyright (C) Linus Torvalds, 2005
  * Copyright (C) Johannes Schindelin, 2005
@@ -11,8 +8,6 @@
 #include "util.h"
 #include "cache.h"
 #include "exec_cmd.h"
-#include "util/hist.h"  /* perf_hist_config */
-#include "util/llvm-utils.h"   /* perf_llvm_config */
 
 #define MAXNAME (256)
 
@@ -122,7 +117,7 @@ static char *parse_value(void)
 
 static inline int iskeychar(int c)
 {
-	return isalnum(c) || c == '-' || c == '_';
+	return isalnum(c) || c == '-';
 }
 
 static int get_value(config_fn_t fn, void *data, char *name, unsigned int len)
@@ -223,8 +218,7 @@ static int perf_parse_file(config_fn_t fn, void *data)
 	const unsigned char *bomptr = utf8_bom;
 
 	for (;;) {
-		int line, c = get_next_char();
-
+		int c = get_next_char();
 		if (bomptr && *bomptr) {
 			/* We are at the file beginning; skip UTF8-encoded BOM
 			 * if present. Sane editors won't put this in on their
@@ -263,16 +257,8 @@ static int perf_parse_file(config_fn_t fn, void *data)
 		if (!isalpha(c))
 			break;
 		var[baselen] = tolower(c);
-
-		/*
-		 * The get_value function might or might not reach the '\n',
-		 * so saving the current line number for error reporting.
-		 */
-		line = config_linenr;
-		if (get_value(fn, data, var, baselen+1) < 0) {
-			config_linenr = line;
+		if (get_value(fn, data, var, baselen+1) < 0)
 			break;
-		}
 	}
 	die("bad config file line %d in %s", config_linenr, config_file_name);
 }
@@ -291,21 +277,6 @@ static int parse_unit_factor(const char *end, unsigned long *val)
 	}
 	else if (!strcasecmp(end, "g")) {
 		*val *= 1024 * 1024 * 1024;
-		return 1;
-	}
-	return 0;
-}
-
-static int perf_parse_llong(const char *value, long long *ret)
-{
-	if (value && *value) {
-		char *end;
-		long long val = strtoll(value, &end, 0);
-		unsigned long factor = 1;
-
-		if (!parse_unit_factor(end, &factor))
-			return 0;
-		*ret = val * factor;
 		return 1;
 	}
 	return 0;
@@ -330,15 +301,6 @@ static void die_bad_config(const char *name)
 	if (config_file_name)
 		die("bad config value for '%s' in %s", name, config_file_name);
 	die("bad config value for '%s'", name);
-}
-
-u64 perf_config_u64(const char *name, const char *value)
-{
-	long long ret = 0;
-
-	if (!perf_parse_llong(value, &ret))
-		die_bad_config(name);
-	return (u64) ret;
 }
 
 int perf_config_int(const char *name, const char *value)
@@ -377,42 +339,18 @@ const char *perf_config_dirname(const char *name, const char *value)
 	return value;
 }
 
-static int perf_default_core_config(const char *var __maybe_unused,
-				    const char *value __maybe_unused)
+static int perf_default_core_config(const char *var __used, const char *value __used)
 {
-	/* Add other config variables here. */
+	/* Add other config variables here and to Documentation/config.txt. */
 	return 0;
 }
 
-static int perf_ui_config(const char *var, const char *value)
-{
-	/* Add other config variables here. */
-	if (!strcmp(var, "ui.show-headers")) {
-		symbol_conf.show_hist_headers = perf_config_bool(var, value);
-		return 0;
-	}
-	return 0;
-}
-
-int perf_default_config(const char *var, const char *value,
-			void *dummy __maybe_unused)
+int perf_default_config(const char *var, const char *value, void *dummy __used)
 {
 	if (!prefixcmp(var, "core."))
 		return perf_default_core_config(var, value);
 
-	if (!prefixcmp(var, "hist."))
-		return perf_hist_config(var, value);
-
-	if (!prefixcmp(var, "ui."))
-		return perf_ui_config(var, value);
-
-	if (!prefixcmp(var, "call-graph."))
-		return perf_callchain_config(var, value);
-
-	if (!prefixcmp(var, "llvm."))
-		return perf_llvm_config(var, value);
-
-	/* Add other config variables here. */
+	/* Add other config variables here and to Documentation/config.txt. */
 	return 0;
 }
 
@@ -461,6 +399,7 @@ static int perf_config_global(void)
 int perf_config(config_fn_t fn, void *data)
 {
 	int ret = 0, found = 0;
+	char *repo_config = NULL;
 	const char *home = NULL;
 
 	/* Setting $PERF_CONFIG makes perf read _only_ the given config file. */
@@ -475,32 +414,19 @@ int perf_config(config_fn_t fn, void *data)
 	home = getenv("HOME");
 	if (perf_config_global() && home) {
 		char *user_config = strdup(mkpath("%s/.perfconfig", home));
-		struct stat st;
-
-		if (user_config == NULL) {
-			warning("Not enough memory to process %s/.perfconfig, "
-				"ignoring it.", home);
-			goto out;
+		if (!access(user_config, R_OK)) {
+			ret += perf_config_from_file(fn, user_config, data);
+			found += 1;
 		}
-
-		if (stat(user_config, &st) < 0)
-			goto out_free;
-
-		if (st.st_uid && (st.st_uid != geteuid())) {
-			warning("File %s not owned by current user or root, "
-				"ignoring it.", user_config);
-			goto out_free;
-		}
-
-		if (!st.st_size)
-			goto out_free;
-
-		ret += perf_config_from_file(fn, user_config, data);
-		found += 1;
-out_free:
 		free(user_config);
 	}
-out:
+
+	repo_config = perf_pathdup("config");
+	if (!access(repo_config, R_OK)) {
+		ret += perf_config_from_file(fn, repo_config, data);
+		found += 1;
+	}
+	free(repo_config);
 	if (found == 0)
 		return -1;
 	return ret;
@@ -526,7 +452,7 @@ static int buildid_dir_command_config(const char *var, const char *value,
 	const char *v;
 
 	/* same dir for all commands */
-	if (!strcmp(var, "buildid.dir")) {
+	if (!prefixcmp(var, "buildid.") && !strcmp(var + 8, "dir")) {
 		v = perf_config_dirname(var, value);
 		if (!v)
 			return -1;
@@ -543,14 +469,12 @@ static void check_buildid_dir_config(void)
 	perf_config(buildid_dir_command_config, &c);
 }
 
-void set_buildid_dir(const char *dir)
+void set_buildid_dir(void)
 {
-	if (dir)
-		scnprintf(buildid_dir, MAXPATHLEN-1, "%s", dir);
+	buildid_dir[0] = '\0';
 
 	/* try config file */
-	if (buildid_dir[0] == '\0')
-		check_buildid_dir_config();
+	check_buildid_dir_config();
 
 	/* default to $HOME/.debug */
 	if (buildid_dir[0] == '\0') {

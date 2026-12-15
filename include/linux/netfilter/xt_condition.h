@@ -1,16 +1,11 @@
 #ifndef _XT_CONDITION_H
 #define _XT_CONDITION_H
 
-enum {
-	CONDITION_NAME_LEN = 31,
-};
+#define CONDITION_NAME_LEN  32
 
-struct xt_condition_mtinfo {
+struct condition_info {
 	char name[CONDITION_NAME_LEN];
-	__u8 invert;
-
-	/* Used internally by the kernel */
-	void *condvar __attribute__((aligned(8)));
+	int  invert;
 };
 
 #endif /* _XT_CONDITION_H */

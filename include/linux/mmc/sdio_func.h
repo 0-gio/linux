@@ -9,8 +9,8 @@
  * your option) any later version.
  */
 
-#ifndef LINUX_MMC_SDIO_FUNC_H
-#define LINUX_MMC_SDIO_FUNC_H
+#ifndef MMC_SDIO_FUNC_H
+#define MMC_SDIO_FUNC_H
 
 #include <linux/device.h>
 #include <linux/mod_devicetable.h>
@@ -21,14 +21,6 @@ struct mmc_card;
 struct sdio_func;
 
 typedef void (sdio_irq_handler_t)(struct sdio_func *);
-
-/*
- * Structure used to hold embedded SDIO device data from platform layer
- */
-struct sdio_embedded_func {
-	uint8_t f_class;
-	uint32_t f_maxblksize;
-};
 
 /*
  * SDIO function CIS tuple (unknown to the core)
@@ -61,7 +53,7 @@ struct sdio_func {
 	unsigned int		state;		/* function state */
 #define SDIO_STATE_PRESENT	(1<<0)		/* present in sysfs */
 
-	u8			*tmpbuf;	/* DMA:able scratch buffer */
+	u8			tmpbuf[4];	/* DMA:able scratch buffer */
 
 	unsigned		num_info;	/* number of info strings */
 	const char		**info;		/* info strings */
@@ -91,6 +83,8 @@ struct sdio_driver {
 
 	struct device_driver drv;
 };
+
+#define to_sdio_driver(d)	container_of(d, struct sdio_driver, drv)
 
 /**
  * SDIO_DEVICE - macro used to describe a specific SDIO device
@@ -136,8 +130,6 @@ extern int sdio_release_irq(struct sdio_func *func);
 extern unsigned int sdio_align_size(struct sdio_func *func, unsigned int sz);
 
 extern u8 sdio_readb(struct sdio_func *func, unsigned int addr, int *err_ret);
-extern u8 sdio_readb_ext(struct sdio_func *func, unsigned int addr, int *err_ret,
-	unsigned in);
 extern u16 sdio_readw(struct sdio_func *func, unsigned int addr, int *err_ret);
 extern u32 sdio_readl(struct sdio_func *func, unsigned int addr, int *err_ret);
 
@@ -169,4 +161,5 @@ extern void sdio_f0_writeb(struct sdio_func *func, unsigned char b,
 extern mmc_pm_flag_t sdio_get_host_pm_caps(struct sdio_func *func);
 extern int sdio_set_host_pm_flags(struct sdio_func *func, mmc_pm_flag_t flags);
 
-#endif /* LINUX_MMC_SDIO_FUNC_H */
+#endif
+

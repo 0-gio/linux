@@ -13,6 +13,8 @@
 #ifndef LINUX_RIO_IDS_H
 #define LINUX_RIO_IDS_H
 
+#define RIO_ANY_ID			0xffff
+
 #define RIO_VID_FREESCALE		0x0002
 #define RIO_DID_MPC8560			0x0003
 
@@ -32,11 +34,5 @@
 #define RIO_DID_IDTCPS16		0x035b
 #define RIO_DID_IDTCPS6Q		0x035f
 #define RIO_DID_IDTCPS10Q		0x035e
-#define RIO_DID_IDTCPS1848		0x0374
-#define RIO_DID_IDTCPS1432		0x0375
-#define RIO_DID_IDTCPS1616		0x0379
-#define RIO_DID_IDTVPS1616		0x0377
-#define RIO_DID_IDTSPS1616		0x0378
-#define RIO_DID_TSI721			0x80ab
 
 #endif				/* LINUX_RIO_IDS_H */

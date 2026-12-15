@@ -29,7 +29,6 @@
 #include <asm/uaccess.h>
 #include <asm/io.h>
 #include <asm/irq.h>
-#include <asm/page.h>
 #include <asm/param.h>
 #include <asm/pdc.h>
 #include <asm/led.h>
@@ -163,8 +162,11 @@ irqreturn_t __irq_entry timer_interrupt(int irq, void *dev_id)
 		update_process_times(user_mode(get_irq_regs()));
 	}
 
-	if (cpu == 0)
-		xtime_update(ticks_elapsed);
+	if (cpu == 0) {
+		write_seqlock(&xtime_lock);
+		do_timer(ticks_elapsed);
+		write_sequnlock(&xtime_lock);
+	}
 
 	return IRQ_HANDLED;
 }
@@ -199,9 +201,12 @@ static struct clocksource clocksource_cr16 = {
 	.rating			= 300,
 	.read			= read_cr16,
 	.mask			= CLOCKSOURCE_MASK(BITS_PER_LONG),
+	.mult			= 0, /* to be set */
+	.shift			= 22,
 	.flags			= CLOCK_SOURCE_IS_CONTINUOUS,
 };
 
+#ifdef CONFIG_SMP
 int update_cr16_clocksource(void)
 {
 	/* since the cr16 cycle counters are not synchronized across CPUs,
@@ -213,6 +218,12 @@ int update_cr16_clocksource(void)
 
 	return 0;
 }
+#else
+int update_cr16_clocksource(void)
+{
+	return 0; /* no change */
+}
+#endif /*CONFIG_SMP*/
 
 void __init start_cpu_itimer(void)
 {
@@ -224,14 +235,20 @@ void __init start_cpu_itimer(void)
 	per_cpu(cpu_data, cpu).it_value = next_tick;
 }
 
+static struct platform_device rtc_generic_dev = {
+	.name = "rtc-generic",
+	.id = -1,
+};
+
 static int __init rtc_init(void)
 {
-	struct platform_device *pdev;
+	if (platform_device_register(&rtc_generic_dev) < 0)
+		printk(KERN_ERR "unable to register rtc device...\n");
 
-	pdev = platform_device_register_simple("rtc-generic", -1, NULL, 0);
-	return PTR_ERR_OR_ZERO(pdev);
+	/* not necessarily an error */
+	return 0;
 }
-device_initcall(rtc_init);
+module_init(rtc_init);
 
 void read_persistent_clock(struct timespec *ts)
 {
@@ -256,5 +273,7 @@ void __init time_init(void)
 
 	/* register at clocksource framework */
 	current_cr16_khz = PAGE0->mem_10msec/10;  /* kHz */
-	clocksource_register_khz(&clocksource_cr16, current_cr16_khz);
+	clocksource_cr16.mult = clocksource_khz2mult(current_cr16_khz,
+						clocksource_cr16.shift);
+	clocksource_register(&clocksource_cr16);
 }

@@ -196,7 +196,6 @@ config JOYSTICK_TWIDJOY
 config JOYSTICK_ZHENHUA
 	tristate "5-byte Zhenhua RC transmitter"
 	select SERIO
-	select BITREVERSE
 	help
 	  Say Y here if you have a Zhen Hua PPM-4CH transmitter which is
 	  supplied with a ready to fly micro electric indoor helicopters
@@ -255,16 +254,6 @@ config JOYSTICK_AMIGA
 
 	  To compile this driver as a module, choose M here: the
 	  module will be called amijoy.
-
-config JOYSTICK_AS5011
-	tristate "Austria Microsystem AS5011 joystick"
-	depends on I2C
-	help
-	  Say Y here if you have an AS5011 digital joystick connected to your
-	  system.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called as5011.
 
 config JOYSTICK_JOYDUMP
 	tristate "Gameport data dumper"

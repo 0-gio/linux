@@ -20,13 +20,13 @@
 
 #include <asm/page.h>
 #include <asm/pgtable.h>
+#include <asm/system.h>
 #include <asm/processor.h>
 #include <asm/asm-offsets.h>
 #include <asm/dma.h>
 #include <asm/fixed_code.h>
 #include <asm/cacheflush.h>
 #include <asm/mem_map.h>
-#include <asm/mmu_context.h>
 
 /*
  * does not yet catch signals sent when the child dies.
@@ -37,13 +37,12 @@
  * Get contents of register REGNO in task TASK.
  */
 static inline long
-get_reg(struct task_struct *task, unsigned long regno,
-	unsigned long __user *datap)
+get_reg(struct task_struct *task, long regno, unsigned long __user *datap)
 {
 	long tmp;
 	struct pt_regs *regs = task_pt_regs(task);
 
-	if (regno & 3 || regno > PT_LAST_PSEUDO)
+	if (regno & 3 || regno > PT_LAST_PSEUDO || regno < 0)
 		return -EIO;
 
 	switch (regno) {
@@ -74,11 +73,11 @@ get_reg(struct task_struct *task, unsigned long regno,
  * Write contents of register REGNO in task TASK.
  */
 static inline int
-put_reg(struct task_struct *task, unsigned long regno, unsigned long data)
+put_reg(struct task_struct *task, long regno, unsigned long data)
 {
 	struct pt_regs *regs = task_pt_regs(task);
 
-	if (regno & 3 || regno > PT_LAST_PSEUDO)
+	if (regno & 3 || regno > PT_LAST_PSEUDO || regno < 0)
 		return -EIO;
 
 	switch (regno) {
@@ -114,10 +113,9 @@ put_reg(struct task_struct *task, unsigned long regno, unsigned long data)
 /*
  * check that an address falls within the bounds of the target process's memory mappings
  */
-int
-is_user_addr_valid(struct task_struct *child, unsigned long start, unsigned long len)
+static inline int is_user_addr_valid(struct task_struct *child,
+				     unsigned long start, unsigned long len)
 {
-	bool valid;
 	struct vm_area_struct *vma;
 	struct sram_list_struct *sraml;
 
@@ -125,12 +123,9 @@ is_user_addr_valid(struct task_struct *child, unsigned long start, unsigned long
 	if (start + len < start)
 		return -EIO;
 
-	down_read(&child->mm->mmap_sem);
 	vma = find_vma(child->mm, start);
-	valid = vma && start >= vma->vm_start && start + len <= vma->vm_end;
-	up_read(&child->mm->mmap_sem);
-	if (valid)
-		return 0;
+	if (vma && start >= vma->vm_start && start + len <= vma->vm_end)
+			return 0;
 
 	for (sraml = child->mm->context.sram_list; sraml; sraml = sraml->next)
 		if (start >= (unsigned long)sraml->addr
@@ -139,13 +134,6 @@ is_user_addr_valid(struct task_struct *child, unsigned long start, unsigned long
 
 	if (start >= FIXED_CODE_START && start + len < FIXED_CODE_END)
 		return 0;
-
-#ifdef CONFIG_APP_STACK_L1
-	if (child->mm->context.l1_stack_save)
-		if (start >= (unsigned long)l1_stack_base &&
-			start + len < (unsigned long)l1_stack_base + l1_stack_len)
-			return 0;
-#endif
 
 	return -EIO;
 }
@@ -244,8 +232,7 @@ void user_disable_single_step(struct task_struct *child)
 	clear_tsk_thread_flag(child, TIF_SINGLESTEP);
 }
 
-long arch_ptrace(struct task_struct *child, long request,
-		 unsigned long addr, unsigned long data)
+long arch_ptrace(struct task_struct *child, long request, long addr, long data)
 {
 	int ret;
 	unsigned long __user *datap = (unsigned long __user *)data;
@@ -373,14 +360,14 @@ long arch_ptrace(struct task_struct *child, long request,
 		return copy_regset_to_user(child, &user_bfin_native_view,
 					   REGSET_GENERAL,
 					   0, sizeof(struct pt_regs),
-					   datap);
+					   (void __user *)data);
 
 	case PTRACE_SETREGS:
 		pr_debug("ptrace: PTRACE_SETREGS\n");
 		return copy_regset_from_user(child, &user_bfin_native_view,
 					     REGSET_GENERAL,
 					     0, sizeof(struct pt_regs),
-					     datap);
+					     (const void __user *)data);
 
 	case_default:
 	default:

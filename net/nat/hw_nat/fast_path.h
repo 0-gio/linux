@@ -93,17 +93,17 @@ struct ppp_hdr {
 #define VLAN_LEN       4
 #endif
 
-int32_t	hnat_pptp_lan(struct sk_buff *skb);
-int32_t hnat_pptp_wan(struct sk_buff *skb);
-int32_t	hnat_l2tp_lan(struct sk_buff *skb);
-int32_t	hnat_l2tp_wan(struct sk_buff *skb);
+int32_t	HnatPptpLan(struct sk_buff *skb);
+int32_t HnatPptpWan(struct sk_buff *skb);
+int32_t	HnatL2tpLan(struct sk_buff *skb);
+int32_t	HnatL2tpWan(struct sk_buff *skb);
 int32_t PktGenInitMod(void);
-int32_t pptp_tolan_parse_layer_info(struct sk_buff * skb);
-int32_t pptp_towan_parse_layerinfo(struct sk_buff * skb);
-int32_t l2tp_towan_parse_layerinfo(struct sk_buff * skb);
+int32_t PptpToLanParseLayerInfo(struct sk_buff * skb);
+int32_t PptpToWanParseLayerInfo(struct sk_buff * skb);
+int32_t L2tpToWanParseLayerInfo(struct sk_buff * skb);
 void	pptp_l2tp_fdb_update(uint8_t protocol, uint32_t addr,uint32_t src_ip, uint32_t foe_hash_index);
-int32_t send_hash_pkt(struct sk_buff *pskb);
-int32_t send_L2TP_hash_pkt(struct sk_buff *pskb);
-int32_t	hnat_pptp_l2tpinit(void);
-int32_t	hnat_pptp_l2tp_clean(void);
+int32_t SendHashPkt(struct sk_buff *pskb);
+int32_t SendL2TPHashPkt(struct sk_buff *pskb);
+int32_t	HnatPptpL2tpInit(void);
+int32_t	HnatPptpL2tpClean(void);
 #endif

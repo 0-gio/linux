@@ -42,47 +42,55 @@
 
 typedef unsigned long pte_basic_t;
 
-static inline void clear_page(void *addr)
+static __inline__ void clear_page(void *addr)
 {
-	unsigned long iterations;
-	unsigned long onex, twox, fourx, eightx;
+	unsigned long lines, line_size;
 
-	iterations = ppc64_caches.dlines_per_page / 8;
+	line_size = ppc64_caches.dline_size;
+	lines = ppc64_caches.dlines_per_page;
 
-	/*
-	 * Some verisions of gcc use multiply instructions to
-	 * calculate the offsets so lets give it a hand to
-	 * do better.
-	 */
-	onex = ppc64_caches.dline_size;
-	twox = onex << 1;
-	fourx = onex << 2;
-	eightx = onex << 3;
-
-	asm volatile(
+	__asm__ __volatile__(
 	"mtctr	%1	# clear_page\n\
-	.balign	16\n\
-1:	dcbz	0,%0\n\
-	dcbz	%3,%0\n\
-	dcbz	%4,%0\n\
-	dcbz	%5,%0\n\
-	dcbz	%6,%0\n\
-	dcbz	%7,%0\n\
-	dcbz	%8,%0\n\
-	dcbz	%9,%0\n\
-	add	%0,%0,%10\n\
+1:      dcbz	0,%0\n\
+	add	%0,%0,%3\n\
 	bdnz+	1b"
-	: "=&r" (addr)
-	: "r" (iterations), "0" (addr), "b" (onex), "b" (twox),
-		"b" (twox+onex), "b" (fourx), "b" (fourx+onex),
-		"b" (twox+fourx), "b" (eightx-onex), "r" (eightx)
+        : "=r" (addr)
+        : "r" (lines), "0" (addr), "r" (line_size)
 	: "ctr", "memory");
 }
 
-extern void copy_page(void *to, void *from);
+extern void copy_4K_page(void *to, void *from);
+
+#ifdef CONFIG_PPC_64K_PAGES
+static inline void copy_page(void *to, void *from)
+{
+	unsigned int i;
+	for (i=0; i < (1 << (PAGE_SHIFT - 12)); i++) {
+		copy_4K_page(to, from);
+		to += 4096;
+		from += 4096;
+	}
+}
+#else /* CONFIG_PPC_64K_PAGES */
+static inline void copy_page(void *to, void *from)
+{
+	copy_4K_page(to, from);
+}
+#endif /* CONFIG_PPC_64K_PAGES */
 
 /* Log 2 of page table size */
 extern u64 ppc64_pft_size;
+
+/* Large pages size */
+#ifdef CONFIG_HUGETLB_PAGE
+extern unsigned int HPAGE_SHIFT;
+#else
+#define HPAGE_SHIFT PAGE_SHIFT
+#endif
+#define HPAGE_SIZE		((1UL) << HPAGE_SHIFT)
+#define HPAGE_MASK		(~(HPAGE_SIZE - 1))
+#define HUGETLB_PAGE_ORDER	(HPAGE_SHIFT - PAGE_SHIFT)
+#define HUGE_MAX_HSTATE		(MMU_PAGE_COUNT-1)
 
 #endif /* __ASSEMBLY__ */
 
@@ -98,19 +106,11 @@ extern u64 ppc64_pft_size;
 #define GET_LOW_SLICE_INDEX(addr)	((addr) >> SLICE_LOW_SHIFT)
 #define GET_HIGH_SLICE_INDEX(addr)	((addr) >> SLICE_HIGH_SHIFT)
 
-/*
- * 1 bit per slice and we have one slice per 1TB
- * Right now we support only 64TB.
- * IF we change this we will have to change the type
- * of high_slices
- */
-#define SLICE_MASK_SIZE 8
-
 #ifndef __ASSEMBLY__
 
 struct slice_mask {
 	u16 low_slices;
-	u64 high_slices;
+	u16 high_slices;
 };
 
 struct mm_struct;
@@ -119,16 +119,18 @@ extern unsigned long slice_get_unmapped_area(unsigned long addr,
 					     unsigned long len,
 					     unsigned long flags,
 					     unsigned int psize,
-					     int topdown);
+					     int topdown,
+					     int use_cache);
 
 extern unsigned int get_slice_psize(struct mm_struct *mm,
 				    unsigned long addr);
 
+extern void slice_init_context(struct mm_struct *mm, unsigned int psize);
 extern void slice_set_user_psize(struct mm_struct *mm, unsigned int psize);
 extern void slice_set_range_psize(struct mm_struct *mm, unsigned long start,
 				  unsigned long len, unsigned int psize);
 
-#define slice_mm_new_context(mm)	((mm)->context.id == MMU_NO_CONTEXT)
+#define slice_mm_new_context(mm)	((mm)->context.id == 0)
 
 #endif /* __ASSEMBLY__ */
 #else
@@ -156,20 +158,18 @@ do {						\
 
 #ifdef CONFIG_HUGETLB_PAGE
 
-#ifdef CONFIG_PPC_MM_SLICES
 #define HAVE_ARCH_HUGETLB_UNMAPPED_AREA
-#endif
 
 #endif /* !CONFIG_HUGETLB_PAGE */
 
 #define VM_DATA_DEFAULT_FLAGS \
-	(is_32bit_task() ? \
+	(test_thread_flag(TIF_32BIT) ? \
 	 VM_DATA_DEFAULT_FLAGS32 : VM_DATA_DEFAULT_FLAGS64)
 
 /*
  * This is the default if a program doesn't have a PT_GNU_STACK
  * program header entry. The PPC64 ELF ABI has a non executable stack
- * stack by default, so in the absence of a PT_GNU_STACK program header
+ * stack by default, so in the absense of a PT_GNU_STACK program header
  * we turn execute permission off.
  */
 #define VM_STACK_DEFAULT_FLAGS32	(VM_READ | VM_WRITE | VM_EXEC | \
@@ -179,7 +179,7 @@ do {						\
 					 VM_MAYREAD | VM_MAYWRITE | VM_MAYEXEC)
 
 #define VM_STACK_DEFAULT_FLAGS \
-	(is_32bit_task() ? \
+	(test_thread_flag(TIF_32BIT) ? \
 	 VM_STACK_DEFAULT_FLAGS32 : VM_STACK_DEFAULT_FLAGS64)
 
 #include <asm-generic/getorder.h>

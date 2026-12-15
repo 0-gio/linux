@@ -19,7 +19,8 @@
 #include <linux/tc_ematch/tc_em_text.h>
 #include <net/pkt_cls.h>
 
-struct text_match {
+struct text_match
+{
 	u16			from_offset;
 	u16			to_offset;
 	u8			from_layer;
@@ -34,6 +35,7 @@ static int em_text_match(struct sk_buff *skb, struct tcf_ematch *m,
 {
 	struct text_match *tm = EM_TEXT_PRIV(m);
 	int from, to;
+	struct ts_state state;
 
 	from = tcf_get_base_ptr(skb, tm->from_layer) - skb->data;
 	from += tm->from_offset;
@@ -41,10 +43,10 @@ static int em_text_match(struct sk_buff *skb, struct tcf_ematch *m,
 	to = tcf_get_base_ptr(skb, tm->to_layer) - skb->data;
 	to += tm->to_offset;
 
-	return skb_find_text(skb, from, to, tm->config) != UINT_MAX;
+	return skb_find_text(skb, from, to, tm->config, &state) != UINT_MAX;
 }
 
-static int em_text_change(struct net *net, void *data, int len,
+static int em_text_change(struct tcf_proto *tp, void *data, int len,
 			  struct tcf_ematch *m)
 {
 	struct text_match *tm;
@@ -99,10 +101,9 @@ retry:
 	return 0;
 }
 
-static void em_text_destroy(struct tcf_ematch *m)
+static void em_text_destroy(struct tcf_proto *tp, struct tcf_ematch *m)
 {
-	if (EM_TEXT_PRIV(m) && EM_TEXT_PRIV(m)->config)
-		textsearch_destroy(EM_TEXT_PRIV(m)->config);
+	textsearch_destroy(EM_TEXT_PRIV(m)->config);
 }
 
 static int em_text_dump(struct sk_buff *skb, struct tcf_ematch *m)

@@ -26,7 +26,7 @@ extern struct proto raw_prot;
 void raw_icmp_error(struct sk_buff *, int, u32);
 int raw_local_deliver(struct sk_buff *, int);
 
-int raw_rcv(struct sock *, struct sk_buff *);
+extern int 	raw_rcv(struct sock *, struct sk_buff *);
 
 #define RAW_HTABLE_SIZE	MAX_INET_PROTOS
 
@@ -36,8 +36,8 @@ struct raw_hashinfo {
 };
 
 #ifdef CONFIG_PROC_FS
-int raw_proc_init(void);
-void raw_proc_exit(void);
+extern int  raw_proc_init(void);
+extern void raw_proc_exit(void);
 
 struct raw_iter_state {
 	struct seq_net_private p;
@@ -45,10 +45,7 @@ struct raw_iter_state {
 	struct raw_hashinfo *h;
 };
 
-static inline struct raw_iter_state *raw_seq_private(struct seq_file *seq)
-{
-	return seq->private;
-}
+#define raw_seq_private(seq) ((struct raw_iter_state *)(seq)->private)
 void *raw_seq_start(struct seq_file *seq, loff_t *pos);
 void *raw_seq_next(struct seq_file *seq, void *v, loff_t *pos);
 void raw_seq_stop(struct seq_file *seq, void *v);

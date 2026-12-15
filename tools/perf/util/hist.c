@@ -3,307 +3,81 @@
 #include "hist.h"
 #include "session.h"
 #include "sort.h"
-#include "evlist.h"
-#include "evsel.h"
-#include "annotate.h"
-#include "ui/progress.h"
 #include <math.h>
 
-static bool hists__filter_entry_by_dso(struct hists *hists,
-				       struct hist_entry *he);
-static bool hists__filter_entry_by_thread(struct hists *hists,
-					  struct hist_entry *he);
-static bool hists__filter_entry_by_symbol(struct hists *hists,
-					  struct hist_entry *he);
-static bool hists__filter_entry_by_socket(struct hists *hists,
-					  struct hist_entry *he);
+enum hist_filter {
+	HIST_FILTER__DSO,
+	HIST_FILTER__THREAD,
+	HIST_FILTER__PARENT,
+};
 
-u16 hists__col_len(struct hists *hists, enum hist_column col)
+struct callchain_param	callchain_param = {
+	.mode	= CHAIN_GRAPH_REL,
+	.min_percent = 0.5
+};
+
+u16 hists__col_len(struct hists *self, enum hist_column col)
 {
-	return hists->col_len[col];
+	return self->col_len[col];
 }
 
-void hists__set_col_len(struct hists *hists, enum hist_column col, u16 len)
+void hists__set_col_len(struct hists *self, enum hist_column col, u16 len)
 {
-	hists->col_len[col] = len;
+	self->col_len[col] = len;
 }
 
-bool hists__new_col_len(struct hists *hists, enum hist_column col, u16 len)
+bool hists__new_col_len(struct hists *self, enum hist_column col, u16 len)
 {
-	if (len > hists__col_len(hists, col)) {
-		hists__set_col_len(hists, col, len);
+	if (len > hists__col_len(self, col)) {
+		hists__set_col_len(self, col, len);
 		return true;
 	}
 	return false;
 }
 
-void hists__reset_col_len(struct hists *hists)
+static void hists__reset_col_len(struct hists *self)
 {
 	enum hist_column col;
 
 	for (col = 0; col < HISTC_NR_COLS; ++col)
-		hists__set_col_len(hists, col, 0);
+		hists__set_col_len(self, col, 0);
 }
 
-static void hists__set_unres_dso_col_len(struct hists *hists, int dso)
+static void hists__calc_col_len(struct hists *self, struct hist_entry *h)
 {
-	const unsigned int unresolved_col_width = BITS_PER_LONG / 4;
-
-	if (hists__col_len(hists, dso) < unresolved_col_width &&
-	    !symbol_conf.col_width_list_str && !symbol_conf.field_sep &&
-	    !symbol_conf.dso_list)
-		hists__set_col_len(hists, dso, unresolved_col_width);
-}
-
-void hists__calc_col_len(struct hists *hists, struct hist_entry *h)
-{
-	const unsigned int unresolved_col_width = BITS_PER_LONG / 4;
-	int symlen;
 	u16 len;
 
-	/*
-	 * +4 accounts for '[x] ' priv level info
-	 * +2 accounts for 0x prefix on raw addresses
-	 * +3 accounts for ' y ' symtab origin info
-	 */
-	if (h->ms.sym) {
-		symlen = h->ms.sym->namelen + 4;
-		if (verbose)
-			symlen += BITS_PER_LONG / 4 + 2 + 3;
-		hists__new_col_len(hists, HISTC_SYMBOL, symlen);
-	} else {
-		symlen = unresolved_col_width + 4 + 2;
-		hists__new_col_len(hists, HISTC_SYMBOL, symlen);
-		hists__set_unres_dso_col_len(hists, HISTC_DSO);
-	}
+	if (h->ms.sym)
+		hists__new_col_len(self, HISTC_SYMBOL, h->ms.sym->namelen);
 
 	len = thread__comm_len(h->thread);
-	if (hists__new_col_len(hists, HISTC_COMM, len))
-		hists__set_col_len(hists, HISTC_THREAD, len + 6);
+	if (hists__new_col_len(self, HISTC_COMM, len))
+		hists__set_col_len(self, HISTC_THREAD, len + 6);
 
 	if (h->ms.map) {
 		len = dso__name_len(h->ms.map->dso);
-		hists__new_col_len(hists, HISTC_DSO, len);
-	}
-
-	if (h->parent)
-		hists__new_col_len(hists, HISTC_PARENT, h->parent->namelen);
-
-	if (h->branch_info) {
-		if (h->branch_info->from.sym) {
-			symlen = (int)h->branch_info->from.sym->namelen + 4;
-			if (verbose)
-				symlen += BITS_PER_LONG / 4 + 2 + 3;
-			hists__new_col_len(hists, HISTC_SYMBOL_FROM, symlen);
-
-			symlen = dso__name_len(h->branch_info->from.map->dso);
-			hists__new_col_len(hists, HISTC_DSO_FROM, symlen);
-		} else {
-			symlen = unresolved_col_width + 4 + 2;
-			hists__new_col_len(hists, HISTC_SYMBOL_FROM, symlen);
-			hists__set_unres_dso_col_len(hists, HISTC_DSO_FROM);
-		}
-
-		if (h->branch_info->to.sym) {
-			symlen = (int)h->branch_info->to.sym->namelen + 4;
-			if (verbose)
-				symlen += BITS_PER_LONG / 4 + 2 + 3;
-			hists__new_col_len(hists, HISTC_SYMBOL_TO, symlen);
-
-			symlen = dso__name_len(h->branch_info->to.map->dso);
-			hists__new_col_len(hists, HISTC_DSO_TO, symlen);
-		} else {
-			symlen = unresolved_col_width + 4 + 2;
-			hists__new_col_len(hists, HISTC_SYMBOL_TO, symlen);
-			hists__set_unres_dso_col_len(hists, HISTC_DSO_TO);
-		}
-	}
-
-	if (h->mem_info) {
-		if (h->mem_info->daddr.sym) {
-			symlen = (int)h->mem_info->daddr.sym->namelen + 4
-			       + unresolved_col_width + 2;
-			hists__new_col_len(hists, HISTC_MEM_DADDR_SYMBOL,
-					   symlen);
-			hists__new_col_len(hists, HISTC_MEM_DCACHELINE,
-					   symlen + 1);
-		} else {
-			symlen = unresolved_col_width + 4 + 2;
-			hists__new_col_len(hists, HISTC_MEM_DADDR_SYMBOL,
-					   symlen);
-		}
-
-		if (h->mem_info->iaddr.sym) {
-			symlen = (int)h->mem_info->iaddr.sym->namelen + 4
-			       + unresolved_col_width + 2;
-			hists__new_col_len(hists, HISTC_MEM_IADDR_SYMBOL,
-					   symlen);
-		} else {
-			symlen = unresolved_col_width + 4 + 2;
-			hists__new_col_len(hists, HISTC_MEM_IADDR_SYMBOL,
-					   symlen);
-		}
-
-		if (h->mem_info->daddr.map) {
-			symlen = dso__name_len(h->mem_info->daddr.map->dso);
-			hists__new_col_len(hists, HISTC_MEM_DADDR_DSO,
-					   symlen);
-		} else {
-			symlen = unresolved_col_width + 4 + 2;
-			hists__set_unres_dso_col_len(hists, HISTC_MEM_DADDR_DSO);
-		}
-	} else {
-		symlen = unresolved_col_width + 4 + 2;
-		hists__new_col_len(hists, HISTC_MEM_DADDR_SYMBOL, symlen);
-		hists__new_col_len(hists, HISTC_MEM_IADDR_SYMBOL, symlen);
-		hists__set_unres_dso_col_len(hists, HISTC_MEM_DADDR_DSO);
-	}
-
-	hists__new_col_len(hists, HISTC_CPU, 3);
-	hists__new_col_len(hists, HISTC_SOCKET, 6);
-	hists__new_col_len(hists, HISTC_MEM_LOCKED, 6);
-	hists__new_col_len(hists, HISTC_MEM_TLB, 22);
-	hists__new_col_len(hists, HISTC_MEM_SNOOP, 12);
-	hists__new_col_len(hists, HISTC_MEM_LVL, 21 + 3);
-	hists__new_col_len(hists, HISTC_LOCAL_WEIGHT, 12);
-	hists__new_col_len(hists, HISTC_GLOBAL_WEIGHT, 12);
-
-	if (h->srcline)
-		hists__new_col_len(hists, HISTC_SRCLINE, strlen(h->srcline));
-
-	if (h->srcfile)
-		hists__new_col_len(hists, HISTC_SRCFILE, strlen(h->srcfile));
-
-	if (h->transaction)
-		hists__new_col_len(hists, HISTC_TRANSACTION,
-				   hist_entry__transaction_len());
-}
-
-void hists__output_recalc_col_len(struct hists *hists, int max_rows)
-{
-	struct rb_node *next = rb_first(&hists->entries);
-	struct hist_entry *n;
-	int row = 0;
-
-	hists__reset_col_len(hists);
-
-	while (next && row++ < max_rows) {
-		n = rb_entry(next, struct hist_entry, rb_node);
-		if (!n->filtered)
-			hists__calc_col_len(hists, n);
-		next = rb_next(&n->rb_node);
+		hists__new_col_len(self, HISTC_DSO, len);
 	}
 }
 
-static void he_stat__add_cpumode_period(struct he_stat *he_stat,
-					unsigned int cpumode, u64 period)
+static void hist_entry__add_cpumode_period(struct hist_entry *self,
+					   unsigned int cpumode, u64 period)
 {
 	switch (cpumode) {
 	case PERF_RECORD_MISC_KERNEL:
-		he_stat->period_sys += period;
+		self->period_sys += period;
 		break;
 	case PERF_RECORD_MISC_USER:
-		he_stat->period_us += period;
+		self->period_us += period;
 		break;
 	case PERF_RECORD_MISC_GUEST_KERNEL:
-		he_stat->period_guest_sys += period;
+		self->period_guest_sys += period;
 		break;
 	case PERF_RECORD_MISC_GUEST_USER:
-		he_stat->period_guest_us += period;
+		self->period_guest_us += period;
 		break;
 	default:
 		break;
-	}
-}
-
-static void he_stat__add_period(struct he_stat *he_stat, u64 period,
-				u64 weight)
-{
-
-	he_stat->period		+= period;
-	he_stat->weight		+= weight;
-	he_stat->nr_events	+= 1;
-}
-
-static void he_stat__add_stat(struct he_stat *dest, struct he_stat *src)
-{
-	dest->period		+= src->period;
-	dest->period_sys	+= src->period_sys;
-	dest->period_us		+= src->period_us;
-	dest->period_guest_sys	+= src->period_guest_sys;
-	dest->period_guest_us	+= src->period_guest_us;
-	dest->nr_events		+= src->nr_events;
-	dest->weight		+= src->weight;
-}
-
-static void he_stat__decay(struct he_stat *he_stat)
-{
-	he_stat->period = (he_stat->period * 7) / 8;
-	he_stat->nr_events = (he_stat->nr_events * 7) / 8;
-	/* XXX need decay for weight too? */
-}
-
-static bool hists__decay_entry(struct hists *hists, struct hist_entry *he)
-{
-	u64 prev_period = he->stat.period;
-	u64 diff;
-
-	if (prev_period == 0)
-		return true;
-
-	he_stat__decay(&he->stat);
-	if (symbol_conf.cumulate_callchain)
-		he_stat__decay(he->stat_acc);
-
-	diff = prev_period - he->stat.period;
-
-	hists->stats.total_period -= diff;
-	if (!he->filtered)
-		hists->stats.total_non_filtered_period -= diff;
-
-	return he->stat.period == 0;
-}
-
-static void hists__delete_entry(struct hists *hists, struct hist_entry *he)
-{
-	rb_erase(&he->rb_node, &hists->entries);
-
-	if (sort__need_collapse)
-		rb_erase(&he->rb_node_in, &hists->entries_collapsed);
-
-	--hists->nr_entries;
-	if (!he->filtered)
-		--hists->nr_non_filtered_entries;
-
-	hist_entry__delete(he);
-}
-
-void hists__decay_entries(struct hists *hists, bool zap_user, bool zap_kernel)
-{
-	struct rb_node *next = rb_first(&hists->entries);
-	struct hist_entry *n;
-
-	while (next) {
-		n = rb_entry(next, struct hist_entry, rb_node);
-		next = rb_next(&n->rb_node);
-		if (((zap_user && n->level == '.') ||
-		     (zap_kernel && n->level != '.') ||
-		     hists__decay_entry(hists, n))) {
-			hists__delete_entry(hists, n);
-		}
-	}
-}
-
-void hists__delete_entries(struct hists *hists)
-{
-	struct rb_node *next = rb_first(&hists->entries);
-	struct hist_entry *n;
-
-	while (next) {
-		n = rb_entry(next, struct hist_entry, rb_node);
-		next = rb_next(&n->rb_node);
-
-		hists__delete_entry(hists, n);
 	}
 }
 
@@ -311,67 +85,29 @@ void hists__delete_entries(struct hists *hists)
  * histogram, sorted on item, collects periods
  */
 
-static struct hist_entry *hist_entry__new(struct hist_entry *template,
-					  bool sample_self)
+static struct hist_entry *hist_entry__new(struct hist_entry *template)
 {
-	size_t callchain_size = 0;
-	struct hist_entry *he;
+	size_t callchain_size = symbol_conf.use_callchain ? sizeof(struct callchain_node) : 0;
+	struct hist_entry *self = malloc(sizeof(*self) + callchain_size);
 
-	if (symbol_conf.use_callchain)
-		callchain_size = sizeof(struct callchain_root);
-
-	he = zalloc(sizeof(*he) + callchain_size);
-
-	if (he != NULL) {
-		*he = *template;
-
-		if (symbol_conf.cumulate_callchain) {
-			he->stat_acc = malloc(sizeof(he->stat));
-			if (he->stat_acc == NULL) {
-				free(he);
-				return NULL;
-			}
-			memcpy(he->stat_acc, &he->stat, sizeof(he->stat));
-			if (!sample_self)
-				memset(&he->stat, 0, sizeof(he->stat));
-		}
-
-		map__get(he->ms.map);
-
-		if (he->branch_info) {
-			/*
-			 * This branch info is (a part of) allocated from
-			 * sample__resolve_bstack() and will be freed after
-			 * adding new entries.  So we need to save a copy.
-			 */
-			he->branch_info = malloc(sizeof(*he->branch_info));
-			if (he->branch_info == NULL) {
-				map__zput(he->ms.map);
-				free(he->stat_acc);
-				free(he);
-				return NULL;
-			}
-
-			memcpy(he->branch_info, template->branch_info,
-			       sizeof(*he->branch_info));
-
-			map__get(he->branch_info->from.map);
-			map__get(he->branch_info->to.map);
-		}
-
-		if (he->mem_info) {
-			map__get(he->mem_info->iaddr.map);
-			map__get(he->mem_info->daddr.map);
-		}
-
+	if (self != NULL) {
+		*self = *template;
+		self->nr_events = 1;
+		if (self->ms.map)
+			self->ms.map->referenced = true;
 		if (symbol_conf.use_callchain)
-			callchain_init(he->callchain);
-
-		INIT_LIST_HEAD(&he->pairs.node);
-		thread__get(he->thread);
+			callchain_init(self->callchain);
 	}
 
-	return he;
+	return self;
+}
+
+static void hists__inc_nr_entries(struct hists *self, struct hist_entry *h)
+{
+	if (!h->filtered) {
+		hists__calc_col_len(self, h);
+		++self->nr_entries;
+	}
 }
 
 static u8 symbol__parent_filter(const struct symbol *parent)
@@ -381,54 +117,37 @@ static u8 symbol__parent_filter(const struct symbol *parent)
 	return 0;
 }
 
-static struct hist_entry *hists__findnew_entry(struct hists *hists,
-					       struct hist_entry *entry,
-					       struct addr_location *al,
-					       bool sample_self)
+struct hist_entry *__hists__add_entry(struct hists *self,
+				      struct addr_location *al,
+				      struct symbol *sym_parent, u64 period)
 {
-	struct rb_node **p;
+	struct rb_node **p = &self->entries.rb_node;
 	struct rb_node *parent = NULL;
 	struct hist_entry *he;
-	int64_t cmp;
-	u64 period = entry->stat.period;
-	u64 weight = entry->stat.weight;
-
-	p = &hists->entries_in->rb_node;
+	struct hist_entry entry = {
+		.thread	= al->thread,
+		.ms = {
+			.map	= al->map,
+			.sym	= al->sym,
+		},
+		.cpu	= al->cpu,
+		.ip	= al->addr,
+		.level	= al->level,
+		.period	= period,
+		.parent = sym_parent,
+		.filtered = symbol__parent_filter(sym_parent),
+	};
+	int cmp;
 
 	while (*p != NULL) {
 		parent = *p;
-		he = rb_entry(parent, struct hist_entry, rb_node_in);
+		he = rb_entry(parent, struct hist_entry, rb_node);
 
-		/*
-		 * Make sure that it receives arguments in a same order as
-		 * hist_entry__collapse() so that we can use an appropriate
-		 * function when searching an entry regardless which sort
-		 * keys were used.
-		 */
-		cmp = hist_entry__cmp(he, entry);
+		cmp = hist_entry__cmp(&entry, he);
 
 		if (!cmp) {
-			if (sample_self)
-				he_stat__add_period(&he->stat, period, weight);
-			if (symbol_conf.cumulate_callchain)
-				he_stat__add_period(he->stat_acc, period, weight);
-
-			/*
-			 * This mem info was allocated from sample__resolve_mem
-			 * and will not be used anymore.
-			 */
-			zfree(&entry->mem_info);
-
-			/* If the map of an existing hist_entry has
-			 * become out-of-date due to an exec() or
-			 * similar, update it.  Otherwise we will
-			 * mis-adjust symbol addresses when computing
-			 * the history counter to increment.
-			 */
-			if (he->ms.map != entry->ms.map) {
-				map__put(he->ms.map);
-				he->ms.map = map__get(entry->ms.map);
-			}
+			he->period += period;
+			++he->nr_events;
 			goto out;
 		}
 
@@ -438,494 +157,25 @@ static struct hist_entry *hists__findnew_entry(struct hists *hists,
 			p = &(*p)->rb_right;
 	}
 
-	he = hist_entry__new(entry, sample_self);
+	he = hist_entry__new(&entry);
 	if (!he)
 		return NULL;
-
-	hists->nr_entries++;
-
-	rb_link_node(&he->rb_node_in, parent, p);
-	rb_insert_color(&he->rb_node_in, hists->entries_in);
+	rb_link_node(&he->rb_node, parent, p);
+	rb_insert_color(&he->rb_node, &self->entries);
+	hists__inc_nr_entries(self, he);
 out:
-	if (sample_self)
-		he_stat__add_cpumode_period(&he->stat, al->cpumode, period);
-	if (symbol_conf.cumulate_callchain)
-		he_stat__add_cpumode_period(he->stat_acc, al->cpumode, period);
+	hist_entry__add_cpumode_period(he, al->cpumode, period);
 	return he;
-}
-
-struct hist_entry *__hists__add_entry(struct hists *hists,
-				      struct addr_location *al,
-				      struct symbol *sym_parent,
-				      struct branch_info *bi,
-				      struct mem_info *mi,
-				      u64 period, u64 weight, u64 transaction,
-				      bool sample_self)
-{
-	struct hist_entry entry = {
-		.thread	= al->thread,
-		.comm = thread__comm(al->thread),
-		.ms = {
-			.map	= al->map,
-			.sym	= al->sym,
-		},
-		.socket	 = al->socket,
-		.cpu	 = al->cpu,
-		.cpumode = al->cpumode,
-		.ip	 = al->addr,
-		.level	 = al->level,
-		.stat = {
-			.nr_events = 1,
-			.period	= period,
-			.weight = weight,
-		},
-		.parent = sym_parent,
-		.filtered = symbol__parent_filter(sym_parent) | al->filtered,
-		.hists	= hists,
-		.branch_info = bi,
-		.mem_info = mi,
-		.transaction = transaction,
-	};
-
-	return hists__findnew_entry(hists, &entry, al, sample_self);
-}
-
-static int
-iter_next_nop_entry(struct hist_entry_iter *iter __maybe_unused,
-		    struct addr_location *al __maybe_unused)
-{
-	return 0;
-}
-
-static int
-iter_add_next_nop_entry(struct hist_entry_iter *iter __maybe_unused,
-			struct addr_location *al __maybe_unused)
-{
-	return 0;
-}
-
-static int
-iter_prepare_mem_entry(struct hist_entry_iter *iter, struct addr_location *al)
-{
-	struct perf_sample *sample = iter->sample;
-	struct mem_info *mi;
-
-	mi = sample__resolve_mem(sample, al);
-	if (mi == NULL)
-		return -ENOMEM;
-
-	iter->priv = mi;
-	return 0;
-}
-
-static int
-iter_add_single_mem_entry(struct hist_entry_iter *iter, struct addr_location *al)
-{
-	u64 cost;
-	struct mem_info *mi = iter->priv;
-	struct hists *hists = evsel__hists(iter->evsel);
-	struct hist_entry *he;
-
-	if (mi == NULL)
-		return -EINVAL;
-
-	cost = iter->sample->weight;
-	if (!cost)
-		cost = 1;
-
-	/*
-	 * must pass period=weight in order to get the correct
-	 * sorting from hists__collapse_resort() which is solely
-	 * based on periods. We want sorting be done on nr_events * weight
-	 * and this is indirectly achieved by passing period=weight here
-	 * and the he_stat__add_period() function.
-	 */
-	he = __hists__add_entry(hists, al, iter->parent, NULL, mi,
-				cost, cost, 0, true);
-	if (!he)
-		return -ENOMEM;
-
-	iter->he = he;
-	return 0;
-}
-
-static int
-iter_finish_mem_entry(struct hist_entry_iter *iter,
-		      struct addr_location *al __maybe_unused)
-{
-	struct perf_evsel *evsel = iter->evsel;
-	struct hists *hists = evsel__hists(evsel);
-	struct hist_entry *he = iter->he;
-	int err = -EINVAL;
-
-	if (he == NULL)
-		goto out;
-
-	hists__inc_nr_samples(hists, he->filtered);
-
-	err = hist_entry__append_callchain(he, iter->sample);
-
-out:
-	/*
-	 * We don't need to free iter->priv (mem_info) here since the mem info
-	 * was either already freed in hists__findnew_entry() or passed to a
-	 * new hist entry by hist_entry__new().
-	 */
-	iter->priv = NULL;
-
-	iter->he = NULL;
-	return err;
-}
-
-static int
-iter_prepare_branch_entry(struct hist_entry_iter *iter, struct addr_location *al)
-{
-	struct branch_info *bi;
-	struct perf_sample *sample = iter->sample;
-
-	bi = sample__resolve_bstack(sample, al);
-	if (!bi)
-		return -ENOMEM;
-
-	iter->curr = 0;
-	iter->total = sample->branch_stack->nr;
-
-	iter->priv = bi;
-	return 0;
-}
-
-static int
-iter_add_single_branch_entry(struct hist_entry_iter *iter __maybe_unused,
-			     struct addr_location *al __maybe_unused)
-{
-	/* to avoid calling callback function */
-	iter->he = NULL;
-
-	return 0;
-}
-
-static int
-iter_next_branch_entry(struct hist_entry_iter *iter, struct addr_location *al)
-{
-	struct branch_info *bi = iter->priv;
-	int i = iter->curr;
-
-	if (bi == NULL)
-		return 0;
-
-	if (iter->curr >= iter->total)
-		return 0;
-
-	al->map = bi[i].to.map;
-	al->sym = bi[i].to.sym;
-	al->addr = bi[i].to.addr;
-	return 1;
-}
-
-static int
-iter_add_next_branch_entry(struct hist_entry_iter *iter, struct addr_location *al)
-{
-	struct branch_info *bi;
-	struct perf_evsel *evsel = iter->evsel;
-	struct hists *hists = evsel__hists(evsel);
-	struct hist_entry *he = NULL;
-	int i = iter->curr;
-	int err = 0;
-
-	bi = iter->priv;
-
-	if (iter->hide_unresolved && !(bi[i].from.sym && bi[i].to.sym))
-		goto out;
-
-	/*
-	 * The report shows the percentage of total branches captured
-	 * and not events sampled. Thus we use a pseudo period of 1.
-	 */
-	he = __hists__add_entry(hists, al, iter->parent, &bi[i], NULL,
-				1, bi->flags.cycles ? bi->flags.cycles : 1,
-				0, true);
-	if (he == NULL)
-		return -ENOMEM;
-
-	hists__inc_nr_samples(hists, he->filtered);
-
-out:
-	iter->he = he;
-	iter->curr++;
-	return err;
-}
-
-static int
-iter_finish_branch_entry(struct hist_entry_iter *iter,
-			 struct addr_location *al __maybe_unused)
-{
-	zfree(&iter->priv);
-	iter->he = NULL;
-
-	return iter->curr >= iter->total ? 0 : -1;
-}
-
-static int
-iter_prepare_normal_entry(struct hist_entry_iter *iter __maybe_unused,
-			  struct addr_location *al __maybe_unused)
-{
-	return 0;
-}
-
-static int
-iter_add_single_normal_entry(struct hist_entry_iter *iter, struct addr_location *al)
-{
-	struct perf_evsel *evsel = iter->evsel;
-	struct perf_sample *sample = iter->sample;
-	struct hist_entry *he;
-
-	he = __hists__add_entry(evsel__hists(evsel), al, iter->parent, NULL, NULL,
-				sample->period, sample->weight,
-				sample->transaction, true);
-	if (he == NULL)
-		return -ENOMEM;
-
-	iter->he = he;
-	return 0;
-}
-
-static int
-iter_finish_normal_entry(struct hist_entry_iter *iter,
-			 struct addr_location *al __maybe_unused)
-{
-	struct hist_entry *he = iter->he;
-	struct perf_evsel *evsel = iter->evsel;
-	struct perf_sample *sample = iter->sample;
-
-	if (he == NULL)
-		return 0;
-
-	iter->he = NULL;
-
-	hists__inc_nr_samples(evsel__hists(evsel), he->filtered);
-
-	return hist_entry__append_callchain(he, sample);
-}
-
-static int
-iter_prepare_cumulative_entry(struct hist_entry_iter *iter,
-			      struct addr_location *al __maybe_unused)
-{
-	struct hist_entry **he_cache;
-
-	callchain_cursor_commit(&callchain_cursor);
-
-	/*
-	 * This is for detecting cycles or recursions so that they're
-	 * cumulated only one time to prevent entries more than 100%
-	 * overhead.
-	 */
-	he_cache = malloc(sizeof(*he_cache) * (callchain_cursor.nr + 1));
-	if (he_cache == NULL)
-		return -ENOMEM;
-
-	iter->priv = he_cache;
-	iter->curr = 0;
-
-	return 0;
-}
-
-static int
-iter_add_single_cumulative_entry(struct hist_entry_iter *iter,
-				 struct addr_location *al)
-{
-	struct perf_evsel *evsel = iter->evsel;
-	struct hists *hists = evsel__hists(evsel);
-	struct perf_sample *sample = iter->sample;
-	struct hist_entry **he_cache = iter->priv;
-	struct hist_entry *he;
-	int err = 0;
-
-	he = __hists__add_entry(hists, al, iter->parent, NULL, NULL,
-				sample->period, sample->weight,
-				sample->transaction, true);
-	if (he == NULL)
-		return -ENOMEM;
-
-	iter->he = he;
-	he_cache[iter->curr++] = he;
-
-	hist_entry__append_callchain(he, sample);
-
-	/*
-	 * We need to re-initialize the cursor since callchain_append()
-	 * advanced the cursor to the end.
-	 */
-	callchain_cursor_commit(&callchain_cursor);
-
-	hists__inc_nr_samples(hists, he->filtered);
-
-	return err;
-}
-
-static int
-iter_next_cumulative_entry(struct hist_entry_iter *iter,
-			   struct addr_location *al)
-{
-	struct callchain_cursor_node *node;
-
-	node = callchain_cursor_current(&callchain_cursor);
-	if (node == NULL)
-		return 0;
-
-	return fill_callchain_info(al, node, iter->hide_unresolved);
-}
-
-static int
-iter_add_next_cumulative_entry(struct hist_entry_iter *iter,
-			       struct addr_location *al)
-{
-	struct perf_evsel *evsel = iter->evsel;
-	struct perf_sample *sample = iter->sample;
-	struct hist_entry **he_cache = iter->priv;
-	struct hist_entry *he;
-	struct hist_entry he_tmp = {
-		.hists = evsel__hists(evsel),
-		.cpu = al->cpu,
-		.thread = al->thread,
-		.comm = thread__comm(al->thread),
-		.ip = al->addr,
-		.ms = {
-			.map = al->map,
-			.sym = al->sym,
-		},
-		.parent = iter->parent,
-	};
-	int i;
-	struct callchain_cursor cursor;
-
-	callchain_cursor_snapshot(&cursor, &callchain_cursor);
-
-	callchain_cursor_advance(&callchain_cursor);
-
-	/*
-	 * Check if there's duplicate entries in the callchain.
-	 * It's possible that it has cycles or recursive calls.
-	 */
-	for (i = 0; i < iter->curr; i++) {
-		if (hist_entry__cmp(he_cache[i], &he_tmp) == 0) {
-			/* to avoid calling callback function */
-			iter->he = NULL;
-			return 0;
-		}
-	}
-
-	he = __hists__add_entry(evsel__hists(evsel), al, iter->parent, NULL, NULL,
-				sample->period, sample->weight,
-				sample->transaction, false);
-	if (he == NULL)
-		return -ENOMEM;
-
-	iter->he = he;
-	he_cache[iter->curr++] = he;
-
-	if (symbol_conf.use_callchain)
-		callchain_append(he->callchain, &cursor, sample->period);
-	return 0;
-}
-
-static int
-iter_finish_cumulative_entry(struct hist_entry_iter *iter,
-			     struct addr_location *al __maybe_unused)
-{
-	zfree(&iter->priv);
-	iter->he = NULL;
-
-	return 0;
-}
-
-const struct hist_iter_ops hist_iter_mem = {
-	.prepare_entry 		= iter_prepare_mem_entry,
-	.add_single_entry 	= iter_add_single_mem_entry,
-	.next_entry 		= iter_next_nop_entry,
-	.add_next_entry 	= iter_add_next_nop_entry,
-	.finish_entry 		= iter_finish_mem_entry,
-};
-
-const struct hist_iter_ops hist_iter_branch = {
-	.prepare_entry 		= iter_prepare_branch_entry,
-	.add_single_entry 	= iter_add_single_branch_entry,
-	.next_entry 		= iter_next_branch_entry,
-	.add_next_entry 	= iter_add_next_branch_entry,
-	.finish_entry 		= iter_finish_branch_entry,
-};
-
-const struct hist_iter_ops hist_iter_normal = {
-	.prepare_entry 		= iter_prepare_normal_entry,
-	.add_single_entry 	= iter_add_single_normal_entry,
-	.next_entry 		= iter_next_nop_entry,
-	.add_next_entry 	= iter_add_next_nop_entry,
-	.finish_entry 		= iter_finish_normal_entry,
-};
-
-const struct hist_iter_ops hist_iter_cumulative = {
-	.prepare_entry 		= iter_prepare_cumulative_entry,
-	.add_single_entry 	= iter_add_single_cumulative_entry,
-	.next_entry 		= iter_next_cumulative_entry,
-	.add_next_entry 	= iter_add_next_cumulative_entry,
-	.finish_entry 		= iter_finish_cumulative_entry,
-};
-
-int hist_entry_iter__add(struct hist_entry_iter *iter, struct addr_location *al,
-			 int max_stack_depth, void *arg)
-{
-	int err, err2;
-
-	err = sample__resolve_callchain(iter->sample, &iter->parent,
-					iter->evsel, al, max_stack_depth);
-	if (err)
-		return err;
-
-	err = iter->ops->prepare_entry(iter, al);
-	if (err)
-		goto out;
-
-	err = iter->ops->add_single_entry(iter, al);
-	if (err)
-		goto out;
-
-	if (iter->he && iter->add_entry_cb) {
-		err = iter->add_entry_cb(iter, al, true, arg);
-		if (err)
-			goto out;
-	}
-
-	while (iter->ops->next_entry(iter, al)) {
-		err = iter->ops->add_next_entry(iter, al);
-		if (err)
-			break;
-
-		if (iter->he && iter->add_entry_cb) {
-			err = iter->add_entry_cb(iter, al, false, arg);
-			if (err)
-				goto out;
-		}
-	}
-
-out:
-	err2 = iter->ops->finish_entry(iter, al);
-	if (!err)
-		err = err2;
-
-	return err;
 }
 
 int64_t
 hist_entry__cmp(struct hist_entry *left, struct hist_entry *right)
 {
-	struct perf_hpp_fmt *fmt;
+	struct sort_entry *se;
 	int64_t cmp = 0;
 
-	perf_hpp__for_each_sort_list(fmt) {
-		if (perf_hpp__should_skip(fmt))
-			continue;
-
-		cmp = fmt->cmp(fmt, left, right);
+	list_for_each_entry(se, &hist_entry__sort_list, list) {
+		cmp = se->se_cmp(left, right);
 		if (cmp)
 			break;
 	}
@@ -936,14 +186,15 @@ hist_entry__cmp(struct hist_entry *left, struct hist_entry *right)
 int64_t
 hist_entry__collapse(struct hist_entry *left, struct hist_entry *right)
 {
-	struct perf_hpp_fmt *fmt;
+	struct sort_entry *se;
 	int64_t cmp = 0;
 
-	perf_hpp__for_each_sort_list(fmt) {
-		if (perf_hpp__should_skip(fmt))
-			continue;
+	list_for_each_entry(se, &hist_entry__sort_list, list) {
+		int64_t (*f)(struct hist_entry *, struct hist_entry *);
 
-		cmp = fmt->collapse(fmt, left, right);
+		f = se->se_collapse ?: se->se_cmp;
+
+		cmp = f(left, right);
 		if (cmp)
 			break;
 	}
@@ -951,28 +202,8 @@ hist_entry__collapse(struct hist_entry *left, struct hist_entry *right)
 	return cmp;
 }
 
-void hist_entry__delete(struct hist_entry *he)
+void hist_entry__free(struct hist_entry *he)
 {
-	thread__zput(he->thread);
-	map__zput(he->ms.map);
-
-	if (he->branch_info) {
-		map__zput(he->branch_info->from.map);
-		map__zput(he->branch_info->to.map);
-		zfree(&he->branch_info);
-	}
-
-	if (he->mem_info) {
-		map__zput(he->mem_info->iaddr.map);
-		map__zput(he->mem_info->daddr.map);
-		zfree(&he->mem_info);
-	}
-
-	zfree(&he->stat_acc);
-	free_srcline(he->srcline);
-	if (he->srcfile && he->srcfile[0])
-		free(he->srcfile);
-	free_callchain(he->callchain);
 	free(he);
 }
 
@@ -980,9 +211,7 @@ void hist_entry__delete(struct hist_entry *he)
  * collapse the histogram
  */
 
-static bool hists__collapse_insert_entry(struct hists *hists __maybe_unused,
-					 struct rb_root *root,
-					 struct hist_entry *he)
+static bool collapse__insert_entry(struct rb_root *root, struct hist_entry *he)
 {
 	struct rb_node **p = &root->rb_node;
 	struct rb_node *parent = NULL;
@@ -991,22 +220,13 @@ static bool hists__collapse_insert_entry(struct hists *hists __maybe_unused,
 
 	while (*p != NULL) {
 		parent = *p;
-		iter = rb_entry(parent, struct hist_entry, rb_node_in);
+		iter = rb_entry(parent, struct hist_entry, rb_node);
 
 		cmp = hist_entry__collapse(iter, he);
 
 		if (!cmp) {
-			he_stat__add_stat(&iter->stat, &he->stat);
-			if (symbol_conf.cumulate_callchain)
-				he_stat__add_stat(iter->stat_acc, he->stat_acc);
-
-			if (symbol_conf.use_callchain) {
-				callchain_cursor_reset(&callchain_cursor);
-				callchain_merge(&callchain_cursor,
-						iter->callchain,
-						he->callchain);
-			}
-			hist_entry__delete(he);
+			iter->period += he->period;
+			hist_entry__free(he);
 			return false;
 		}
 
@@ -1015,127 +235,51 @@ static bool hists__collapse_insert_entry(struct hists *hists __maybe_unused,
 		else
 			p = &(*p)->rb_right;
 	}
-	hists->nr_entries++;
 
-	rb_link_node(&he->rb_node_in, parent, p);
-	rb_insert_color(&he->rb_node_in, root);
+	rb_link_node(&he->rb_node, parent, p);
+	rb_insert_color(&he->rb_node, root);
 	return true;
 }
 
-static struct rb_root *hists__get_rotate_entries_in(struct hists *hists)
+void hists__collapse_resort(struct hists *self)
 {
-	struct rb_root *root;
-
-	pthread_mutex_lock(&hists->lock);
-
-	root = hists->entries_in;
-	if (++hists->entries_in > &hists->entries_in_array[1])
-		hists->entries_in = &hists->entries_in_array[0];
-
-	pthread_mutex_unlock(&hists->lock);
-
-	return root;
-}
-
-static void hists__apply_filters(struct hists *hists, struct hist_entry *he)
-{
-	hists__filter_entry_by_dso(hists, he);
-	hists__filter_entry_by_thread(hists, he);
-	hists__filter_entry_by_symbol(hists, he);
-	hists__filter_entry_by_socket(hists, he);
-}
-
-void hists__collapse_resort(struct hists *hists, struct ui_progress *prog)
-{
-	struct rb_root *root;
+	struct rb_root tmp;
 	struct rb_node *next;
 	struct hist_entry *n;
 
 	if (!sort__need_collapse)
 		return;
 
-	hists->nr_entries = 0;
-
-	root = hists__get_rotate_entries_in(hists);
-
-	next = rb_first(root);
+	tmp = RB_ROOT;
+	next = rb_first(&self->entries);
+	self->nr_entries = 0;
+	hists__reset_col_len(self);
 
 	while (next) {
-		if (session_done())
-			break;
-		n = rb_entry(next, struct hist_entry, rb_node_in);
-		next = rb_next(&n->rb_node_in);
+		n = rb_entry(next, struct hist_entry, rb_node);
+		next = rb_next(&n->rb_node);
 
-		rb_erase(&n->rb_node_in, root);
-		if (hists__collapse_insert_entry(hists, &hists->entries_collapsed, n)) {
-			/*
-			 * If it wasn't combined with one of the entries already
-			 * collapsed, we need to apply the filters that may have
-			 * been set by, say, the hist_browser.
-			 */
-			hists__apply_filters(hists, n);
-		}
-		if (prog)
-			ui_progress__update(prog, 1);
-	}
-}
-
-static int hist_entry__sort(struct hist_entry *a, struct hist_entry *b)
-{
-	struct perf_hpp_fmt *fmt;
-	int64_t cmp = 0;
-
-	perf_hpp__for_each_sort_list(fmt) {
-		if (perf_hpp__should_skip(fmt))
-			continue;
-
-		cmp = fmt->sort(fmt, a, b);
-		if (cmp)
-			break;
+		rb_erase(&n->rb_node, &self->entries);
+		if (collapse__insert_entry(&tmp, n))
+			hists__inc_nr_entries(self, n);
 	}
 
-	return cmp;
+	self->entries = tmp;
 }
 
-static void hists__reset_filter_stats(struct hists *hists)
-{
-	hists->nr_non_filtered_entries = 0;
-	hists->stats.total_non_filtered_period = 0;
-}
-
-void hists__reset_stats(struct hists *hists)
-{
-	hists->nr_entries = 0;
-	hists->stats.total_period = 0;
-
-	hists__reset_filter_stats(hists);
-}
-
-static void hists__inc_filter_stats(struct hists *hists, struct hist_entry *h)
-{
-	hists->nr_non_filtered_entries++;
-	hists->stats.total_non_filtered_period += h->stat.period;
-}
-
-void hists__inc_stats(struct hists *hists, struct hist_entry *h)
-{
-	if (!h->filtered)
-		hists__inc_filter_stats(hists, h);
-
-	hists->nr_entries++;
-	hists->stats.total_period += h->stat.period;
-}
+/*
+ * reverse the map, sort on period.
+ */
 
 static void __hists__insert_output_entry(struct rb_root *entries,
 					 struct hist_entry *he,
-					 u64 min_callchain_hits,
-					 bool use_callchain)
+					 u64 min_callchain_hits)
 {
 	struct rb_node **p = &entries->rb_node;
 	struct rb_node *parent = NULL;
 	struct hist_entry *iter;
 
-	if (use_callchain)
+	if (symbol_conf.use_callchain)
 		callchain_param.sort(&he->sorted_chain, he->callchain,
 				      min_callchain_hits, &callchain_param);
 
@@ -1143,7 +287,7 @@ static void __hists__insert_output_entry(struct rb_root *entries,
 		parent = *p;
 		iter = rb_entry(parent, struct hist_entry, rb_node);
 
-		if (hist_entry__sort(he, iter) > 0)
+		if (he->period > iter->period)
 			p = &(*p)->rb_left;
 		else
 			p = &(*p)->rb_right;
@@ -1153,435 +297,880 @@ static void __hists__insert_output_entry(struct rb_root *entries,
 	rb_insert_color(&he->rb_node, entries);
 }
 
-void hists__output_resort(struct hists *hists, struct ui_progress *prog)
+void hists__output_resort(struct hists *self)
 {
-	struct rb_root *root;
+	struct rb_root tmp;
 	struct rb_node *next;
 	struct hist_entry *n;
 	u64 min_callchain_hits;
-	struct perf_evsel *evsel = hists_to_evsel(hists);
-	bool use_callchain;
 
-	if (evsel && symbol_conf.use_callchain && !symbol_conf.show_ref_callgraph)
-		use_callchain = evsel->attr.sample_type & PERF_SAMPLE_CALLCHAIN;
-	else
-		use_callchain = symbol_conf.use_callchain;
+	min_callchain_hits = self->stats.total_period * (callchain_param.min_percent / 100);
 
-	min_callchain_hits = hists->stats.total_period * (callchain_param.min_percent / 100);
+	tmp = RB_ROOT;
+	next = rb_first(&self->entries);
 
-	if (sort__need_collapse)
-		root = &hists->entries_collapsed;
-	else
-		root = hists->entries_in;
-
-	next = rb_first(root);
-	hists->entries = RB_ROOT;
-
-	hists__reset_stats(hists);
-	hists__reset_col_len(hists);
+	self->nr_entries = 0;
+	hists__reset_col_len(self);
 
 	while (next) {
-		n = rb_entry(next, struct hist_entry, rb_node_in);
-		next = rb_next(&n->rb_node_in);
+		n = rb_entry(next, struct hist_entry, rb_node);
+		next = rb_next(&n->rb_node);
 
-		__hists__insert_output_entry(&hists->entries, n, min_callchain_hits, use_callchain);
-		hists__inc_stats(hists, n);
-
-		if (!n->filtered)
-			hists__calc_col_len(hists, n);
-
-		if (prog)
-			ui_progress__update(prog, 1);
+		rb_erase(&n->rb_node, &self->entries);
+		__hists__insert_output_entry(&tmp, n, min_callchain_hits);
+		hists__inc_nr_entries(self, n);
 	}
+
+	self->entries = tmp;
 }
 
-static void hists__remove_entry_filter(struct hists *hists, struct hist_entry *h,
+static size_t callchain__fprintf_left_margin(FILE *fp, int left_margin)
+{
+	int i;
+	int ret = fprintf(fp, "            ");
+
+	for (i = 0; i < left_margin; i++)
+		ret += fprintf(fp, " ");
+
+	return ret;
+}
+
+static size_t ipchain__fprintf_graph_line(FILE *fp, int depth, int depth_mask,
+					  int left_margin)
+{
+	int i;
+	size_t ret = callchain__fprintf_left_margin(fp, left_margin);
+
+	for (i = 0; i < depth; i++)
+		if (depth_mask & (1 << i))
+			ret += fprintf(fp, "|          ");
+		else
+			ret += fprintf(fp, "           ");
+
+	ret += fprintf(fp, "\n");
+
+	return ret;
+}
+
+static size_t ipchain__fprintf_graph(FILE *fp, struct callchain_list *chain,
+				     int depth, int depth_mask, int period,
+				     u64 total_samples, int hits,
+				     int left_margin)
+{
+	int i;
+	size_t ret = 0;
+
+	ret += callchain__fprintf_left_margin(fp, left_margin);
+	for (i = 0; i < depth; i++) {
+		if (depth_mask & (1 << i))
+			ret += fprintf(fp, "|");
+		else
+			ret += fprintf(fp, " ");
+		if (!period && i == depth - 1) {
+			double percent;
+
+			percent = hits * 100.0 / total_samples;
+			ret += percent_color_fprintf(fp, "--%2.2f%%-- ", percent);
+		} else
+			ret += fprintf(fp, "%s", "          ");
+	}
+	if (chain->ms.sym)
+		ret += fprintf(fp, "%s\n", chain->ms.sym->name);
+	else
+		ret += fprintf(fp, "%p\n", (void *)(long)chain->ip);
+
+	return ret;
+}
+
+static struct symbol *rem_sq_bracket;
+static struct callchain_list rem_hits;
+
+static void init_rem_hits(void)
+{
+	rem_sq_bracket = malloc(sizeof(*rem_sq_bracket) + 6);
+	if (!rem_sq_bracket) {
+		fprintf(stderr, "Not enough memory to display remaining hits\n");
+		return;
+	}
+
+	strcpy(rem_sq_bracket->name, "[...]");
+	rem_hits.ms.sym = rem_sq_bracket;
+}
+
+static size_t __callchain__fprintf_graph(FILE *fp, struct callchain_node *self,
+					 u64 total_samples, int depth,
+					 int depth_mask, int left_margin)
+{
+	struct rb_node *node, *next;
+	struct callchain_node *child;
+	struct callchain_list *chain;
+	int new_depth_mask = depth_mask;
+	u64 new_total;
+	u64 remaining;
+	size_t ret = 0;
+	int i;
+	uint entries_printed = 0;
+
+	if (callchain_param.mode == CHAIN_GRAPH_REL)
+		new_total = self->children_hit;
+	else
+		new_total = total_samples;
+
+	remaining = new_total;
+
+	node = rb_first(&self->rb_root);
+	while (node) {
+		u64 cumul;
+
+		child = rb_entry(node, struct callchain_node, rb_node);
+		cumul = cumul_hits(child);
+		remaining -= cumul;
+
+		/*
+		 * The depth mask manages the output of pipes that show
+		 * the depth. We don't want to keep the pipes of the current
+		 * level for the last child of this depth.
+		 * Except if we have remaining filtered hits. They will
+		 * supersede the last child
+		 */
+		next = rb_next(node);
+		if (!next && (callchain_param.mode != CHAIN_GRAPH_REL || !remaining))
+			new_depth_mask &= ~(1 << (depth - 1));
+
+		/*
+		 * But we keep the older depth mask for the line separator
+		 * to keep the level link until we reach the last child
+		 */
+		ret += ipchain__fprintf_graph_line(fp, depth, depth_mask,
+						   left_margin);
+		i = 0;
+		list_for_each_entry(chain, &child->val, list) {
+			ret += ipchain__fprintf_graph(fp, chain, depth,
+						      new_depth_mask, i++,
+						      new_total,
+						      cumul,
+						      left_margin);
+		}
+		ret += __callchain__fprintf_graph(fp, child, new_total,
+						  depth + 1,
+						  new_depth_mask | (1 << depth),
+						  left_margin);
+		node = next;
+		if (++entries_printed == callchain_param.print_limit)
+			break;
+	}
+
+	if (callchain_param.mode == CHAIN_GRAPH_REL &&
+		remaining && remaining != new_total) {
+
+		if (!rem_sq_bracket)
+			return ret;
+
+		new_depth_mask &= ~(1 << (depth - 1));
+
+		ret += ipchain__fprintf_graph(fp, &rem_hits, depth,
+					      new_depth_mask, 0, new_total,
+					      remaining, left_margin);
+	}
+
+	return ret;
+}
+
+static size_t callchain__fprintf_graph(FILE *fp, struct callchain_node *self,
+				       u64 total_samples, int left_margin)
+{
+	struct callchain_list *chain;
+	bool printed = false;
+	int i = 0;
+	int ret = 0;
+	u32 entries_printed = 0;
+
+	list_for_each_entry(chain, &self->val, list) {
+		if (!i++ && sort__first_dimension == SORT_SYM)
+			continue;
+
+		if (!printed) {
+			ret += callchain__fprintf_left_margin(fp, left_margin);
+			ret += fprintf(fp, "|\n");
+			ret += callchain__fprintf_left_margin(fp, left_margin);
+			ret += fprintf(fp, "---");
+
+			left_margin += 3;
+			printed = true;
+		} else
+			ret += callchain__fprintf_left_margin(fp, left_margin);
+
+		if (chain->ms.sym)
+			ret += fprintf(fp, " %s\n", chain->ms.sym->name);
+		else
+			ret += fprintf(fp, " %p\n", (void *)(long)chain->ip);
+
+		if (++entries_printed == callchain_param.print_limit)
+			break;
+	}
+
+	ret += __callchain__fprintf_graph(fp, self, total_samples, 1, 1, left_margin);
+
+	return ret;
+}
+
+static size_t callchain__fprintf_flat(FILE *fp, struct callchain_node *self,
+				      u64 total_samples)
+{
+	struct callchain_list *chain;
+	size_t ret = 0;
+
+	if (!self)
+		return 0;
+
+	ret += callchain__fprintf_flat(fp, self->parent, total_samples);
+
+
+	list_for_each_entry(chain, &self->val, list) {
+		if (chain->ip >= PERF_CONTEXT_MAX)
+			continue;
+		if (chain->ms.sym)
+			ret += fprintf(fp, "                %s\n", chain->ms.sym->name);
+		else
+			ret += fprintf(fp, "                %p\n",
+					(void *)(long)chain->ip);
+	}
+
+	return ret;
+}
+
+static size_t hist_entry_callchain__fprintf(FILE *fp, struct hist_entry *self,
+					    u64 total_samples, int left_margin)
+{
+	struct rb_node *rb_node;
+	struct callchain_node *chain;
+	size_t ret = 0;
+	u32 entries_printed = 0;
+
+	rb_node = rb_first(&self->sorted_chain);
+	while (rb_node) {
+		double percent;
+
+		chain = rb_entry(rb_node, struct callchain_node, rb_node);
+		percent = chain->hit * 100.0 / total_samples;
+		switch (callchain_param.mode) {
+		case CHAIN_FLAT:
+			ret += percent_color_fprintf(fp, "           %6.2f%%\n",
+						     percent);
+			ret += callchain__fprintf_flat(fp, chain, total_samples);
+			break;
+		case CHAIN_GRAPH_ABS: /* Falldown */
+		case CHAIN_GRAPH_REL:
+			ret += callchain__fprintf_graph(fp, chain, total_samples,
+							left_margin);
+		case CHAIN_NONE:
+		default:
+			break;
+		}
+		ret += fprintf(fp, "\n");
+		if (++entries_printed == callchain_param.print_limit)
+			break;
+		rb_node = rb_next(rb_node);
+	}
+
+	return ret;
+}
+
+int hist_entry__snprintf(struct hist_entry *self, char *s, size_t size,
+			 struct hists *hists, struct hists *pair_hists,
+			 bool show_displacement, long displacement,
+			 bool color, u64 session_total)
+{
+	struct sort_entry *se;
+	u64 period, total, period_sys, period_us, period_guest_sys, period_guest_us;
+	const char *sep = symbol_conf.field_sep;
+	int ret;
+
+	if (symbol_conf.exclude_other && !self->parent)
+		return 0;
+
+	if (pair_hists) {
+		period = self->pair ? self->pair->period : 0;
+		total = pair_hists->stats.total_period;
+		period_sys = self->pair ? self->pair->period_sys : 0;
+		period_us = self->pair ? self->pair->period_us : 0;
+		period_guest_sys = self->pair ? self->pair->period_guest_sys : 0;
+		period_guest_us = self->pair ? self->pair->period_guest_us : 0;
+	} else {
+		period = self->period;
+		total = session_total;
+		period_sys = self->period_sys;
+		period_us = self->period_us;
+		period_guest_sys = self->period_guest_sys;
+		period_guest_us = self->period_guest_us;
+	}
+
+	if (total) {
+		if (color)
+			ret = percent_color_snprintf(s, size,
+						     sep ? "%.2f" : "   %6.2f%%",
+						     (period * 100.0) / total);
+		else
+			ret = snprintf(s, size, sep ? "%.2f" : "   %6.2f%%",
+				       (period * 100.0) / total);
+		if (symbol_conf.show_cpu_utilization) {
+			ret += percent_color_snprintf(s + ret, size - ret,
+					sep ? "%.2f" : "   %6.2f%%",
+					(period_sys * 100.0) / total);
+			ret += percent_color_snprintf(s + ret, size - ret,
+					sep ? "%.2f" : "   %6.2f%%",
+					(period_us * 100.0) / total);
+			if (perf_guest) {
+				ret += percent_color_snprintf(s + ret,
+						size - ret,
+						sep ? "%.2f" : "   %6.2f%%",
+						(period_guest_sys * 100.0) /
+								total);
+				ret += percent_color_snprintf(s + ret,
+						size - ret,
+						sep ? "%.2f" : "   %6.2f%%",
+						(period_guest_us * 100.0) /
+								total);
+			}
+		}
+	} else
+		ret = snprintf(s, size, sep ? "%lld" : "%12lld ", period);
+
+	if (symbol_conf.show_nr_samples) {
+		if (sep)
+			ret += snprintf(s + ret, size - ret, "%c%lld", *sep, period);
+		else
+			ret += snprintf(s + ret, size - ret, "%11lld", period);
+	}
+
+	if (pair_hists) {
+		char bf[32];
+		double old_percent = 0, new_percent = 0, diff;
+
+		if (total > 0)
+			old_percent = (period * 100.0) / total;
+		if (session_total > 0)
+			new_percent = (self->period * 100.0) / session_total;
+
+		diff = new_percent - old_percent;
+
+		if (fabs(diff) >= 0.01)
+			snprintf(bf, sizeof(bf), "%+4.2F%%", diff);
+		else
+			snprintf(bf, sizeof(bf), " ");
+
+		if (sep)
+			ret += snprintf(s + ret, size - ret, "%c%s", *sep, bf);
+		else
+			ret += snprintf(s + ret, size - ret, "%11.11s", bf);
+
+		if (show_displacement) {
+			if (displacement)
+				snprintf(bf, sizeof(bf), "%+4ld", displacement);
+			else
+				snprintf(bf, sizeof(bf), " ");
+
+			if (sep)
+				ret += snprintf(s + ret, size - ret, "%c%s", *sep, bf);
+			else
+				ret += snprintf(s + ret, size - ret, "%6.6s", bf);
+		}
+	}
+
+	list_for_each_entry(se, &hist_entry__sort_list, list) {
+		if (se->elide)
+			continue;
+
+		ret += snprintf(s + ret, size - ret, "%s", sep ?: "  ");
+		ret += se->se_snprintf(self, s + ret, size - ret,
+				       hists__col_len(hists, se->se_width_idx));
+	}
+
+	return ret;
+}
+
+int hist_entry__fprintf(struct hist_entry *self, struct hists *hists,
+			struct hists *pair_hists, bool show_displacement,
+			long displacement, FILE *fp, u64 session_total)
+{
+	char bf[512];
+	hist_entry__snprintf(self, bf, sizeof(bf), hists, pair_hists,
+			     show_displacement, displacement,
+			     true, session_total);
+	return fprintf(fp, "%s\n", bf);
+}
+
+static size_t hist_entry__fprintf_callchain(struct hist_entry *self,
+					    struct hists *hists, FILE *fp,
+					    u64 session_total)
+{
+	int left_margin = 0;
+
+	if (sort__first_dimension == SORT_COMM) {
+		struct sort_entry *se = list_first_entry(&hist_entry__sort_list,
+							 typeof(*se), list);
+		left_margin = hists__col_len(hists, se->se_width_idx);
+		left_margin -= thread__comm_len(self->thread);
+	}
+
+	return hist_entry_callchain__fprintf(fp, self, session_total,
+					     left_margin);
+}
+
+size_t hists__fprintf(struct hists *self, struct hists *pair,
+		      bool show_displacement, FILE *fp)
+{
+	struct sort_entry *se;
+	struct rb_node *nd;
+	size_t ret = 0;
+	unsigned long position = 1;
+	long displacement = 0;
+	unsigned int width;
+	const char *sep = symbol_conf.field_sep;
+	const char *col_width = symbol_conf.col_width_list_str;
+
+	init_rem_hits();
+
+	fprintf(fp, "# %s", pair ? "Baseline" : "Overhead");
+
+	if (symbol_conf.show_nr_samples) {
+		if (sep)
+			fprintf(fp, "%cSamples", *sep);
+		else
+			fputs("  Samples  ", fp);
+	}
+
+	if (symbol_conf.show_cpu_utilization) {
+		if (sep) {
+			ret += fprintf(fp, "%csys", *sep);
+			ret += fprintf(fp, "%cus", *sep);
+			if (perf_guest) {
+				ret += fprintf(fp, "%cguest sys", *sep);
+				ret += fprintf(fp, "%cguest us", *sep);
+			}
+		} else {
+			ret += fprintf(fp, "  sys  ");
+			ret += fprintf(fp, "  us  ");
+			if (perf_guest) {
+				ret += fprintf(fp, "  guest sys  ");
+				ret += fprintf(fp, "  guest us  ");
+			}
+		}
+	}
+
+	if (pair) {
+		if (sep)
+			ret += fprintf(fp, "%cDelta", *sep);
+		else
+			ret += fprintf(fp, "  Delta    ");
+
+		if (show_displacement) {
+			if (sep)
+				ret += fprintf(fp, "%cDisplacement", *sep);
+			else
+				ret += fprintf(fp, " Displ");
+		}
+	}
+
+	list_for_each_entry(se, &hist_entry__sort_list, list) {
+		if (se->elide)
+			continue;
+		if (sep) {
+			fprintf(fp, "%c%s", *sep, se->se_header);
+			continue;
+		}
+		width = strlen(se->se_header);
+		if (symbol_conf.col_width_list_str) {
+			if (col_width) {
+				hists__set_col_len(self, se->se_width_idx,
+						   atoi(col_width));
+				col_width = strchr(col_width, ',');
+				if (col_width)
+					++col_width;
+			}
+		}
+		if (!hists__new_col_len(self, se->se_width_idx, width))
+			width = hists__col_len(self, se->se_width_idx);
+		fprintf(fp, "  %*s", width, se->se_header);
+	}
+	fprintf(fp, "\n");
+
+	if (sep)
+		goto print_entries;
+
+	fprintf(fp, "# ........");
+	if (symbol_conf.show_nr_samples)
+		fprintf(fp, " ..........");
+	if (pair) {
+		fprintf(fp, " ..........");
+		if (show_displacement)
+			fprintf(fp, " .....");
+	}
+	list_for_each_entry(se, &hist_entry__sort_list, list) {
+		unsigned int i;
+
+		if (se->elide)
+			continue;
+
+		fprintf(fp, "  ");
+		width = hists__col_len(self, se->se_width_idx);
+		if (width == 0)
+			width = strlen(se->se_header);
+		for (i = 0; i < width; i++)
+			fprintf(fp, ".");
+	}
+
+	fprintf(fp, "\n#\n");
+
+print_entries:
+	for (nd = rb_first(&self->entries); nd; nd = rb_next(nd)) {
+		struct hist_entry *h = rb_entry(nd, struct hist_entry, rb_node);
+
+		if (show_displacement) {
+			if (h->pair != NULL)
+				displacement = ((long)h->pair->position -
+					        (long)position);
+			else
+				displacement = 0;
+			++position;
+		}
+		ret += hist_entry__fprintf(h, self, pair, show_displacement,
+					   displacement, fp, self->stats.total_period);
+
+		if (symbol_conf.use_callchain)
+			ret += hist_entry__fprintf_callchain(h, self, fp,
+							     self->stats.total_period);
+		if (h->ms.map == NULL && verbose > 1) {
+			__map_groups__fprintf_maps(&h->thread->mg,
+						   MAP__FUNCTION, verbose, fp);
+			fprintf(fp, "%.10s end\n", graph_dotted_line);
+		}
+	}
+
+	free(rem_sq_bracket);
+
+	return ret;
+}
+
+/*
+ * See hists__fprintf to match the column widths
+ */
+unsigned int hists__sort_list_width(struct hists *self)
+{
+	struct sort_entry *se;
+	int ret = 9; /* total % */
+
+	if (symbol_conf.show_cpu_utilization) {
+		ret += 7; /* count_sys % */
+		ret += 6; /* count_us % */
+		if (perf_guest) {
+			ret += 13; /* count_guest_sys % */
+			ret += 12; /* count_guest_us % */
+		}
+	}
+
+	if (symbol_conf.show_nr_samples)
+		ret += 11;
+
+	list_for_each_entry(se, &hist_entry__sort_list, list)
+		if (!se->elide)
+			ret += 2 + hists__col_len(self, se->se_width_idx);
+
+	if (verbose) /* Addr + origin */
+		ret += 3 + BITS_PER_LONG / 4;
+
+	return ret;
+}
+
+static void hists__remove_entry_filter(struct hists *self, struct hist_entry *h,
 				       enum hist_filter filter)
 {
 	h->filtered &= ~(1 << filter);
 	if (h->filtered)
 		return;
 
-	/* force fold unfiltered entry for simplicity */
-	h->unfolded = false;
+	++self->nr_entries;
+	if (h->ms.unfolded)
+		self->nr_entries += h->nr_rows;
 	h->row_offset = 0;
-	h->nr_rows = 0;
+	self->stats.total_period += h->period;
+	self->stats.nr_events[PERF_RECORD_SAMPLE] += h->nr_events;
 
-	hists->stats.nr_non_filtered_samples += h->stat.nr_events;
-
-	hists__inc_filter_stats(hists, h);
-	hists__calc_col_len(hists, h);
+	hists__calc_col_len(self, h);
 }
 
-
-static bool hists__filter_entry_by_dso(struct hists *hists,
-				       struct hist_entry *he)
-{
-	if (hists->dso_filter != NULL &&
-	    (he->ms.map == NULL || he->ms.map->dso != hists->dso_filter)) {
-		he->filtered |= (1 << HIST_FILTER__DSO);
-		return true;
-	}
-
-	return false;
-}
-
-void hists__filter_by_dso(struct hists *hists)
+void hists__filter_by_dso(struct hists *self, const struct dso *dso)
 {
 	struct rb_node *nd;
 
-	hists->stats.nr_non_filtered_samples = 0;
+	self->nr_entries = self->stats.total_period = 0;
+	self->stats.nr_events[PERF_RECORD_SAMPLE] = 0;
+	hists__reset_col_len(self);
 
-	hists__reset_filter_stats(hists);
-	hists__reset_col_len(hists);
-
-	for (nd = rb_first(&hists->entries); nd; nd = rb_next(nd)) {
+	for (nd = rb_first(&self->entries); nd; nd = rb_next(nd)) {
 		struct hist_entry *h = rb_entry(nd, struct hist_entry, rb_node);
 
 		if (symbol_conf.exclude_other && !h->parent)
 			continue;
 
-		if (hists__filter_entry_by_dso(hists, h))
+		if (dso != NULL && (h->ms.map == NULL || h->ms.map->dso != dso)) {
+			h->filtered |= (1 << HIST_FILTER__DSO);
 			continue;
+		}
 
-		hists__remove_entry_filter(hists, h, HIST_FILTER__DSO);
+		hists__remove_entry_filter(self, h, HIST_FILTER__DSO);
 	}
 }
 
-static bool hists__filter_entry_by_thread(struct hists *hists,
-					  struct hist_entry *he)
-{
-	if (hists->thread_filter != NULL &&
-	    he->thread != hists->thread_filter) {
-		he->filtered |= (1 << HIST_FILTER__THREAD);
-		return true;
-	}
-
-	return false;
-}
-
-void hists__filter_by_thread(struct hists *hists)
+void hists__filter_by_thread(struct hists *self, const struct thread *thread)
 {
 	struct rb_node *nd;
 
-	hists->stats.nr_non_filtered_samples = 0;
+	self->nr_entries = self->stats.total_period = 0;
+	self->stats.nr_events[PERF_RECORD_SAMPLE] = 0;
+	hists__reset_col_len(self);
 
-	hists__reset_filter_stats(hists);
-	hists__reset_col_len(hists);
-
-	for (nd = rb_first(&hists->entries); nd; nd = rb_next(nd)) {
+	for (nd = rb_first(&self->entries); nd; nd = rb_next(nd)) {
 		struct hist_entry *h = rb_entry(nd, struct hist_entry, rb_node);
 
-		if (hists__filter_entry_by_thread(hists, h))
+		if (thread != NULL && h->thread != thread) {
+			h->filtered |= (1 << HIST_FILTER__THREAD);
 			continue;
+		}
 
-		hists__remove_entry_filter(hists, h, HIST_FILTER__THREAD);
+		hists__remove_entry_filter(self, h, HIST_FILTER__THREAD);
 	}
 }
 
-static bool hists__filter_entry_by_symbol(struct hists *hists,
-					  struct hist_entry *he)
+static int symbol__alloc_hist(struct symbol *self)
 {
-	if (hists->symbol_filter_str != NULL &&
-	    (!he->ms.sym || strstr(he->ms.sym->name,
-				   hists->symbol_filter_str) == NULL)) {
-		he->filtered |= (1 << HIST_FILTER__SYMBOL);
-		return true;
+	struct sym_priv *priv = symbol__priv(self);
+	const int size = (sizeof(*priv->hist) +
+			  (self->end - self->start) * sizeof(u64));
+
+	priv->hist = zalloc(size);
+	return priv->hist == NULL ? -1 : 0;
+}
+
+int hist_entry__inc_addr_samples(struct hist_entry *self, u64 ip)
+{
+	unsigned int sym_size, offset;
+	struct symbol *sym = self->ms.sym;
+	struct sym_priv *priv;
+	struct sym_hist *h;
+
+	if (!sym || !self->ms.map)
+		return 0;
+
+	priv = symbol__priv(sym);
+	if (priv->hist == NULL && symbol__alloc_hist(sym) < 0)
+		return -ENOMEM;
+
+	sym_size = sym->end - sym->start;
+	offset = ip - sym->start;
+
+	pr_debug3("%s: ip=%#Lx\n", __func__, self->ms.map->unmap_ip(self->ms.map, ip));
+
+	if (offset >= sym_size)
+		return 0;
+
+	h = priv->hist;
+	h->sum++;
+	h->ip[offset]++;
+
+	pr_debug3("%#Lx %s: period++ [ip: %#Lx, %#Lx] => %Ld\n", self->ms.sym->start,
+		  self->ms.sym->name, ip, ip - self->ms.sym->start, h->ip[offset]);
+	return 0;
+}
+
+static struct objdump_line *objdump_line__new(s64 offset, char *line, size_t privsize)
+{
+	struct objdump_line *self = malloc(sizeof(*self) + privsize);
+
+	if (self != NULL) {
+		self->offset = offset;
+		self->line = line;
 	}
 
-	return false;
+	return self;
 }
 
-void hists__filter_by_symbol(struct hists *hists)
+void objdump_line__free(struct objdump_line *self)
 {
-	struct rb_node *nd;
-
-	hists->stats.nr_non_filtered_samples = 0;
-
-	hists__reset_filter_stats(hists);
-	hists__reset_col_len(hists);
-
-	for (nd = rb_first(&hists->entries); nd; nd = rb_next(nd)) {
-		struct hist_entry *h = rb_entry(nd, struct hist_entry, rb_node);
-
-		if (hists__filter_entry_by_symbol(hists, h))
-			continue;
-
-		hists__remove_entry_filter(hists, h, HIST_FILTER__SYMBOL);
-	}
+	free(self->line);
+	free(self);
 }
 
-static bool hists__filter_entry_by_socket(struct hists *hists,
-					  struct hist_entry *he)
+static void objdump__add_line(struct list_head *head, struct objdump_line *line)
 {
-	if ((hists->socket_filter > -1) &&
-	    (he->socket != hists->socket_filter)) {
-		he->filtered |= (1 << HIST_FILTER__SOCKET);
-		return true;
-	}
-
-	return false;
+	list_add_tail(&line->node, head);
 }
 
-void hists__filter_by_socket(struct hists *hists)
+struct objdump_line *objdump__get_next_ip_line(struct list_head *head,
+					       struct objdump_line *pos)
 {
-	struct rb_node *nd;
-
-	hists->stats.nr_non_filtered_samples = 0;
-
-	hists__reset_filter_stats(hists);
-	hists__reset_col_len(hists);
-
-	for (nd = rb_first(&hists->entries); nd; nd = rb_next(nd)) {
-		struct hist_entry *h = rb_entry(nd, struct hist_entry, rb_node);
-
-		if (hists__filter_entry_by_socket(hists, h))
-			continue;
-
-		hists__remove_entry_filter(hists, h, HIST_FILTER__SOCKET);
-	}
-}
-
-void events_stats__inc(struct events_stats *stats, u32 type)
-{
-	++stats->nr_events[0];
-	++stats->nr_events[type];
-}
-
-void hists__inc_nr_events(struct hists *hists, u32 type)
-{
-	events_stats__inc(&hists->stats, type);
-}
-
-void hists__inc_nr_samples(struct hists *hists, bool filtered)
-{
-	events_stats__inc(&hists->stats, PERF_RECORD_SAMPLE);
-	if (!filtered)
-		hists->stats.nr_non_filtered_samples++;
-}
-
-static struct hist_entry *hists__add_dummy_entry(struct hists *hists,
-						 struct hist_entry *pair)
-{
-	struct rb_root *root;
-	struct rb_node **p;
-	struct rb_node *parent = NULL;
-	struct hist_entry *he;
-	int64_t cmp;
-
-	if (sort__need_collapse)
-		root = &hists->entries_collapsed;
-	else
-		root = hists->entries_in;
-
-	p = &root->rb_node;
-
-	while (*p != NULL) {
-		parent = *p;
-		he = rb_entry(parent, struct hist_entry, rb_node_in);
-
-		cmp = hist_entry__collapse(he, pair);
-
-		if (!cmp)
-			goto out;
-
-		if (cmp < 0)
-			p = &(*p)->rb_left;
-		else
-			p = &(*p)->rb_right;
-	}
-
-	he = hist_entry__new(pair, true);
-	if (he) {
-		memset(&he->stat, 0, sizeof(he->stat));
-		he->hists = hists;
-		rb_link_node(&he->rb_node_in, parent, p);
-		rb_insert_color(&he->rb_node_in, root);
-		hists__inc_stats(hists, he);
-		he->dummy = true;
-	}
-out:
-	return he;
-}
-
-static struct hist_entry *hists__find_entry(struct hists *hists,
-					    struct hist_entry *he)
-{
-	struct rb_node *n;
-
-	if (sort__need_collapse)
-		n = hists->entries_collapsed.rb_node;
-	else
-		n = hists->entries_in->rb_node;
-
-	while (n) {
-		struct hist_entry *iter = rb_entry(n, struct hist_entry, rb_node_in);
-		int64_t cmp = hist_entry__collapse(iter, he);
-
-		if (cmp < 0)
-			n = n->rb_left;
-		else if (cmp > 0)
-			n = n->rb_right;
-		else
-			return iter;
-	}
+	list_for_each_entry_continue(pos, head, node)
+		if (pos->offset >= 0)
+			return pos;
 
 	return NULL;
 }
 
-/*
- * Look for pairs to link to the leader buckets (hist_entries):
- */
-void hists__match(struct hists *leader, struct hists *other)
+static int hist_entry__parse_objdump_line(struct hist_entry *self, FILE *file,
+					  struct list_head *head, size_t privsize)
 {
-	struct rb_root *root;
-	struct rb_node *nd;
-	struct hist_entry *pos, *pair;
+	struct symbol *sym = self->ms.sym;
+	struct objdump_line *objdump_line;
+	char *line = NULL, *tmp, *tmp2, *c;
+	size_t line_len;
+	s64 line_ip, offset = -1;
 
-	if (sort__need_collapse)
-		root = &leader->entries_collapsed;
-	else
-		root = leader->entries_in;
+	if (getline(&line, &line_len, file) < 0)
+		return -1;
 
-	for (nd = rb_first(root); nd; nd = rb_next(nd)) {
-		pos  = rb_entry(nd, struct hist_entry, rb_node_in);
-		pair = hists__find_entry(other, pos);
+	if (!line)
+		return -1;
 
-		if (pair)
-			hist_entry__add_pair(pair, pos);
+	while (line_len != 0 && isspace(line[line_len - 1]))
+		line[--line_len] = '\0';
+
+	c = strchr(line, '\n');
+	if (c)
+		*c = 0;
+
+	line_ip = -1;
+
+	/*
+	 * Strip leading spaces:
+	 */
+	tmp = line;
+	while (*tmp) {
+		if (*tmp != ' ')
+			break;
+		tmp++;
 	}
-}
 
-/*
- * Look for entries in the other hists that are not present in the leader, if
- * we find them, just add a dummy entry on the leader hists, with period=0,
- * nr_events=0, to serve as the list header.
- */
-int hists__link(struct hists *leader, struct hists *other)
-{
-	struct rb_root *root;
-	struct rb_node *nd;
-	struct hist_entry *pos, *pair;
-
-	if (sort__need_collapse)
-		root = &other->entries_collapsed;
-	else
-		root = other->entries_in;
-
-	for (nd = rb_first(root); nd; nd = rb_next(nd)) {
-		pos = rb_entry(nd, struct hist_entry, rb_node_in);
-
-		if (!hist_entry__has_pairs(pos)) {
-			pair = hists__add_dummy_entry(leader, pos);
-			if (pair == NULL)
-				return -1;
-			hist_entry__add_pair(pos, pair);
-		}
+	if (*tmp) {
+		/*
+		 * Parse hexa addresses followed by ':'
+		 */
+		line_ip = strtoull(tmp, &tmp2, 16);
+		if (*tmp2 != ':' || tmp == tmp2 || tmp2[1] == '\0')
+			line_ip = -1;
 	}
+
+	if (line_ip != -1) {
+		u64 start = map__rip_2objdump(self->ms.map, sym->start),
+		    end = map__rip_2objdump(self->ms.map, sym->end);
+
+		offset = line_ip - start;
+		if (offset < 0 || (u64)line_ip > end)
+			offset = -1;
+	}
+
+	objdump_line = objdump_line__new(offset, line, privsize);
+	if (objdump_line == NULL) {
+		free(line);
+		return -1;
+	}
+	objdump__add_line(head, objdump_line);
 
 	return 0;
 }
 
-void hist__account_cycles(struct branch_stack *bs, struct addr_location *al,
-			  struct perf_sample *sample, bool nonany_branch_mode)
+int hist_entry__annotate(struct hist_entry *self, struct list_head *head,
+			 size_t privsize)
 {
-	struct branch_info *bi;
+	struct symbol *sym = self->ms.sym;
+	struct map *map = self->ms.map;
+	struct dso *dso = map->dso;
+	char *filename = dso__build_id_filename(dso, NULL, 0);
+	bool free_filename = true;
+	char command[PATH_MAX * 2];
+	FILE *file;
+	int err = 0;
+	u64 len;
 
-	/* If we have branch cycles always annotate them. */
-	if (bs && bs->nr && bs->entries[0].flags.cycles) {
-		int i;
-
-		bi = sample__resolve_bstack(sample, al);
-		if (bi) {
-			struct addr_map_symbol *prev = NULL;
-
-			/*
-			 * Ignore errors, still want to process the
-			 * other entries.
-			 *
-			 * For non standard branch modes always
-			 * force no IPC (prev == NULL)
-			 *
-			 * Note that perf stores branches reversed from
-			 * program order!
-			 */
-			for (i = bs->nr - 1; i >= 0; i--) {
-				addr_map_symbol__account_cycles(&bi[i].from,
-					nonany_branch_mode ? NULL : prev,
-					bi[i].flags.cycles);
-				prev = &bi[i].to;
-			}
-			free(bi);
+	if (filename == NULL) {
+		if (dso->has_build_id) {
+			pr_err("Can't annotate %s: not enough memory\n",
+			       sym->name);
+			return -ENOMEM;
 		}
+		goto fallback;
+	} else if (readlink(filename, command, sizeof(command)) < 0 ||
+		   strstr(command, "[kernel.kallsyms]") ||
+		   access(filename, R_OK)) {
+		free(filename);
+fallback:
+		/*
+		 * If we don't have build-ids or the build-id file isn't in the
+		 * cache, or is just a kallsyms file, well, lets hope that this
+		 * DSO is the same as when 'perf record' ran.
+		 */
+		filename = dso->long_name;
+		free_filename = false;
 	}
+
+	if (dso->origin == DSO__ORIG_KERNEL) {
+		if (dso->annotate_warned)
+			goto out_free_filename;
+		err = -ENOENT;
+		dso->annotate_warned = 1;
+		pr_err("Can't annotate %s: No vmlinux file was found in the "
+		       "path\n", sym->name);
+		goto out_free_filename;
+	}
+
+	pr_debug("%s: filename=%s, sym=%s, start=%#Lx, end=%#Lx\n", __func__,
+		 filename, sym->name, map->unmap_ip(map, sym->start),
+		 map->unmap_ip(map, sym->end));
+
+	len = sym->end - sym->start;
+
+	pr_debug("annotating [%p] %30s : [%p] %30s\n",
+		 dso, dso->long_name, sym, sym->name);
+
+	snprintf(command, sizeof(command),
+		 "objdump --start-address=0x%016Lx --stop-address=0x%016Lx -dS -C %s|grep -v %s|expand",
+		 map__rip_2objdump(map, sym->start),
+		 map__rip_2objdump(map, sym->end),
+		 filename, filename);
+
+	pr_debug("Executing: %s\n", command);
+
+	file = popen(command, "r");
+	if (!file)
+		goto out_free_filename;
+
+	while (!feof(file))
+		if (hist_entry__parse_objdump_line(self, file, head, privsize) < 0)
+			break;
+
+	pclose(file);
+out_free_filename:
+	if (free_filename)
+		free(filename);
+	return err;
 }
 
-size_t perf_evlist__fprintf_nr_events(struct perf_evlist *evlist, FILE *fp)
+void hists__inc_nr_events(struct hists *self, u32 type)
 {
-	struct perf_evsel *pos;
+	++self->stats.nr_events[0];
+	++self->stats.nr_events[type];
+}
+
+size_t hists__fprintf_nr_events(struct hists *self, FILE *fp)
+{
+	int i;
 	size_t ret = 0;
 
-	evlist__for_each(evlist, pos) {
-		ret += fprintf(fp, "%s stats:\n", perf_evsel__name(pos));
-		ret += events_stats__fprintf(&evsel__hists(pos)->stats, fp);
+	for (i = 0; i < PERF_RECORD_HEADER_MAX; ++i) {
+		if (!event__name[i])
+			continue;
+		ret += fprintf(fp, "%10s events: %10d\n",
+			       event__name[i], self->stats.nr_events[i]);
 	}
 
 	return ret;
-}
-
-
-u64 hists__total_period(struct hists *hists)
-{
-	return symbol_conf.filter_relative ? hists->stats.total_non_filtered_period :
-		hists->stats.total_period;
-}
-
-int parse_filter_percentage(const struct option *opt __maybe_unused,
-			    const char *arg, int unset __maybe_unused)
-{
-	if (!strcmp(arg, "relative"))
-		symbol_conf.filter_relative = true;
-	else if (!strcmp(arg, "absolute"))
-		symbol_conf.filter_relative = false;
-	else
-		return -1;
-
-	return 0;
-}
-
-int perf_hist_config(const char *var, const char *value)
-{
-	if (!strcmp(var, "hist.percentage"))
-		return parse_filter_percentage(NULL, value, 0);
-
-	return 0;
-}
-
-static int hists_evsel__init(struct perf_evsel *evsel)
-{
-	struct hists *hists = evsel__hists(evsel);
-
-	memset(hists, 0, sizeof(*hists));
-	hists->entries_in_array[0] = hists->entries_in_array[1] = RB_ROOT;
-	hists->entries_in = &hists->entries_in_array[0];
-	hists->entries_collapsed = RB_ROOT;
-	hists->entries = RB_ROOT;
-	pthread_mutex_init(&hists->lock, NULL);
-	hists->socket_filter = -1;
-	return 0;
-}
-
-/*
- * XXX We probably need a hists_evsel__exit() to free the hist_entries
- * stored in the rbtree...
- */
-
-int hists__init(void)
-{
-	int err = perf_evsel__object_config(sizeof(struct hists_evsel),
-					    hists_evsel__init, NULL);
-	if (err)
-		fputs("FATAL ERROR: Couldn't setup hists class\n", stderr);
-
-	return err;
 }

@@ -35,7 +35,6 @@ SECTIONS
 #endif
 		LOCK_TEXT
 		IRQENTRY_TEXT
-		SOFTIRQENTRY_TEXT
 		KPROBES_TEXT
 #ifdef CONFIG_ROMKERNEL
 		__sinittext = .;
@@ -137,7 +136,7 @@ SECTIONS
 
 	. = ALIGN(16);
 	INIT_DATA_SECTION(16)
-	PERCPU_SECTION(32)
+	PERCPU(4)
 
 	.exit.data :
 	{
@@ -146,7 +145,7 @@ SECTIONS
 
 	.text_l1 L1_CODE_START : AT(LOADADDR(.exit.data) + SIZEOF(.exit.data))
 #else
-	.init.data : AT(__data_lma + __data_len + 32)
+	.init.data : AT(__data_lma + __data_len)
 	{
 		__sinitdata = .;
 		INIT_DATA
@@ -156,9 +155,14 @@ SECTIONS
 		SECURITY_INITCALL
 		INIT_RAM_FS
 
-		. = ALIGN(PAGE_SIZE);
+		. = ALIGN(4);
 		___per_cpu_load = .;
-		PERCPU_INPUT(32)
+		___per_cpu_start = .;
+		*(.data.percpu.first)
+		*(.data.percpu.page_aligned)
+		*(.data.percpu)
+		*(.data.percpu.shared_aligned)
+		___per_cpu_end = .;
 
 		EXIT_DATA
 		__einitdata = .;
@@ -172,7 +176,6 @@ SECTIONS
 	{
 		. = ALIGN(4);
 		__stext_l1 = .;
-		*(.l1.text.head)
 		*(.l1.text)
 #ifdef CONFIG_SCHEDULE_L1
 		SCHED_TEXT

@@ -2,7 +2,7 @@
 # Makefile for Linux kernel RxRPC
 #
 
-af-rxrpc-y := \
+af-rxrpc-objs := \
 	af_rxrpc.o \
 	ar-accept.o \
 	ar-ack.o \
@@ -20,8 +20,9 @@ af-rxrpc-y := \
 	ar-skbuff.o \
 	ar-transport.o
 
-af-rxrpc-$(CONFIG_PROC_FS) += ar-proc.o
-af-rxrpc-$(CONFIG_SYSCTL) += sysctl.o
+ifeq ($(CONFIG_PROC_FS),y)
+af-rxrpc-objs += ar-proc.o
+endif
 
 obj-$(CONFIG_AF_RXRPC) += af-rxrpc.o
 

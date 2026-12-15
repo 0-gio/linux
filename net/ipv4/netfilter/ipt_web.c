@@ -122,13 +122,13 @@ match(const struct sk_buff *skb, struct xt_action_param *par)
 	// GET / HTTP/1.0$$$$
 	// 1234567890123456789
 	if (dlen < 18) return info->invert;
-
+	
 	// "GET " or "POST"
 	sig = *(__u32 *)data;
 	if ((sig != __constant_htonl(0x47455420)) && (sig != __constant_htonl(0x504f5354))) {
 		return info->invert;
 	}
-
+		
 	tail = data + dlen;
 	if (dlen > 1024) {
 		dlen = 1024;

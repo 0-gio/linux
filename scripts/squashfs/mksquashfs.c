@@ -49,6 +49,7 @@
 #include <regex.h>
 #include <fnmatch.h>
 #include <sys/wait.h>
+
 #ifndef linux
 #define __BYTE_ORDER BYTE_ORDER
 #define __BIG_ENDIAN BIG_ENDIAN
@@ -111,9 +112,6 @@
 #include "pseudo.h"
 #include "compressor.h"
 #include "xattr.h"
-#include <sys/sysmacros.h>
-
-
 
 int delete = FALSE;
 int fd;
@@ -723,13 +721,13 @@ void cache_block_put(struct file_buffer *entry)
 			+ (((char *)A) - data_cache)))
 
 
-void inc_progress_bar()
+inline void inc_progress_bar()
 {
 	cur_uncompressed ++;
 }
 
 
-void update_progress_bar()
+inline void update_progress_bar()
 {
 	pthread_mutex_lock(&progress_mutex);
 	pthread_cond_signal(&progress_wait);
@@ -737,7 +735,7 @@ void update_progress_bar()
 }
 
 
-void waitforthread(int i)
+inline void waitforthread(int i)
 {
 	TRACE("Waiting for thread %d\n", i);
 	while(thread[i] != 0)
@@ -3342,7 +3340,7 @@ struct inode_info *lookup_inode(struct stat *buf)
 }
 
 
-void add_dir_entry(char *name, char *pathname, struct dir_info *sub_dir,
+inline void add_dir_entry(char *name, char *pathname, struct dir_info *sub_dir,
 	struct inode_info *inode_info, struct dir_info *dir)
 {
 	if((dir->count % DIR_ENTRIES) == 0) {

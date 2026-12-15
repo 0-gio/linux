@@ -168,14 +168,14 @@ static int __xipram cfi_chip_setup(struct map_info *map,
 		return 0;
 
 	cfi->cfiq = kmalloc(sizeof(struct cfi_ident) + num_erase_regions * 4, GFP_KERNEL);
-	if (!cfi->cfiq)
+	if (!cfi->cfiq) {
+		printk(KERN_WARNING "%s: kmalloc failed for CFI ident structure\n", map->name);
 		return 0;
+	}
 
 	memset(cfi->cfiq,0,sizeof(struct cfi_ident));
 
 	cfi->cfi_mode = CFI_MODE_CFI;
-
-	cfi->sector_erase_cmd = CMD(0x30);
 
 	/* Read the CFI info structure */
 	xip_disable_qry(base, map, cfi);
@@ -412,7 +412,8 @@ static void __exit cfi_probe_exit(void)
 	unregister_mtd_chip_driver(&cfi_chipdrv);
 }
 
-module_init(cfi_probe_init);
+fs_initcall(cfi_probe_init);
+//module_init(cfi_probe_init);
 module_exit(cfi_probe_exit);
 
 MODULE_LICENSE("GPL");

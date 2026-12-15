@@ -31,15 +31,16 @@
 /* _compress returns the compressed size, -1 if bigger */
 static int jffs2_rtime_compress(unsigned char *data_in,
 				unsigned char *cpage_out,
-				uint32_t *sourcelen, uint32_t *dstlen)
+				uint32_t *sourcelen, uint32_t *dstlen,
+				void *model)
 {
-	unsigned short positions[256];
+	short positions[256];
 	int outpos = 0;
 	int pos=0;
 
 	memset(positions,0,sizeof(positions));
 
-	while (pos < (*sourcelen) && outpos+2 <= (*dstlen)) {
+	while (pos < (*sourcelen) && outpos <= (*dstlen)-2) {
 		int backpos, runlen=0;
 		unsigned char value;
 
@@ -72,9 +73,10 @@ static int jffs2_rtime_compress(unsigned char *data_in,
 
 static int jffs2_rtime_decompress(unsigned char *data_in,
 				  unsigned char *cpage_out,
-				  uint32_t srclen, uint32_t destlen)
+				  uint32_t srclen, uint32_t destlen,
+				  void *model)
 {
-	unsigned short positions[256];
+	short positions[256];
 	int outpos = 0;
 	int pos=0;
 

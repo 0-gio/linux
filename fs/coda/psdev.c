@@ -35,17 +35,17 @@
 #include <linux/poll.h>
 #include <linux/init.h>
 #include <linux/list.h>
-#include <linux/mutex.h>
+#include <linux/smp_lock.h>
 #include <linux/device.h>
-#include <linux/pid_namespace.h>
 #include <asm/io.h>
+#include <asm/system.h>
 #include <asm/poll.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 
 #include <linux/coda.h>
+#include <linux/coda_linux.h>
+#include <linux/coda_fs_i.h>
 #include <linux/coda_psdev.h>
-
-#include "coda_linux.h"
 
 #include "coda_int.h"
 
@@ -67,10 +67,8 @@ static unsigned int coda_psdev_poll(struct file *file, poll_table * wait)
 	unsigned int mask = POLLOUT | POLLWRNORM;
 
 	poll_wait(file, &vcp->vc_waitq, wait);
-	mutex_lock(&vcp->vc_mutex);
 	if (!list_empty(&vcp->vc_pending))
                 mask |= POLLIN | POLLRDNORM;
-	mutex_unlock(&vcp->vc_mutex);
 
 	return mask;
 }
@@ -110,18 +108,25 @@ static ssize_t coda_psdev_write(struct file *file, const char __user *buf,
 	        return -EFAULT;
 
         if (DOWNCALL(hdr.opcode)) {
-		union outputArgs *dcbuf;
+		struct super_block *sb = NULL;
+                union outputArgs *dcbuf;
 		int size = sizeof(*dcbuf);
 
+		sb = vcp->vc_sb;
+		if ( !sb ) {
+                        count = nbytes;
+                        goto out;
+		}
+
 		if  ( nbytes < sizeof(struct coda_out_hdr) ) {
-			pr_warn("coda_downcall opc %d uniq %d, not enough!\n",
-				hdr.opcode, hdr.unique);
+		        printk("coda_downcall opc %d uniq %d, not enough!\n",
+			       hdr.opcode, hdr.unique);
 			count = nbytes;
 			goto out;
 		}
 		if ( nbytes > size ) {
-			pr_warn("downcall opc %d, uniq %d, too much!",
-				hdr.opcode, hdr.unique);
+		        printk("Coda: downcall opc %d, uniq %d, too much!",
+			       hdr.opcode, hdr.unique);
 		        nbytes = size;
 		}
 		CODA_ALLOC(dcbuf, union outputArgs *, nbytes);
@@ -132,12 +137,13 @@ static ssize_t coda_psdev_write(struct file *file, const char __user *buf,
 		}
 
 		/* what downcall errors does Venus handle ? */
-		error = coda_downcall(vcp, hdr.opcode, dcbuf);
+		lock_kernel();
+		error = coda_downcall(hdr.opcode, dcbuf, sb);
+		unlock_kernel();
 
 		CODA_FREE(dcbuf, nbytes);
 		if (error) {
-			pr_warn("%s: coda_downcall error: %d\n",
-				__func__, error);
+		        printk("psdev_write: coda_downcall error: %d\n", error);
 			retval = error;
 			goto out;
 		}
@@ -146,7 +152,7 @@ static ssize_t coda_psdev_write(struct file *file, const char __user *buf,
 	}
         
 	/* Look for the message on the processing queue. */
-	mutex_lock(&vcp->vc_mutex);
+	lock_kernel();
 	list_for_each(lh, &vcp->vc_processing) {
 		tmp = list_entry(lh, struct upc_req , uc_chain);
 		if (tmp->uc_unique == hdr.unique) {
@@ -155,20 +161,19 @@ static ssize_t coda_psdev_write(struct file *file, const char __user *buf,
 			break;
 		}
 	}
-	mutex_unlock(&vcp->vc_mutex);
+	unlock_kernel();
 
 	if (!req) {
-		pr_warn("%s: msg (%d, %d) not found\n",
-			__func__, hdr.opcode, hdr.unique);
+		printk("psdev_write: msg (%d, %d) not found\n", 
+			hdr.opcode, hdr.unique);
 		retval = -ESRCH;
 		goto out;
 	}
 
         /* move data into response buffer. */
 	if (req->uc_outSize < nbytes) {
-		pr_warn("%s: too much cnt: %d, cnt: %ld, opc: %d, uniq: %d.\n",
-			__func__, req->uc_outSize, (long)nbytes,
-			hdr.opcode, hdr.unique);
+                printk("psdev_write: too much cnt: %d, cnt: %ld, opc: %d, uniq: %d.\n",
+		       req->uc_outSize, (long)nbytes, hdr.opcode, hdr.unique);
 		nbytes = req->uc_outSize; /* don't have more space! */
 	}
         if (copy_from_user(req->uc_data, buf, nbytes)) {
@@ -187,11 +192,8 @@ static ssize_t coda_psdev_write(struct file *file, const char __user *buf,
 	if (req->uc_opcode == CODA_OPEN_BY_FD) {
 		struct coda_open_by_fd_out *outp =
 			(struct coda_open_by_fd_out *)req->uc_data;
-		if (!outp->oh.result) {
+		if (!outp->oh.result)
 			outp->fh = fget(outp->fd);
-			if (!outp->fh)
-				return -EBADF;
-		}
 	}
 
         wake_up(&req->uc_sleep);
@@ -214,7 +216,7 @@ static ssize_t coda_psdev_read(struct file * file, char __user * buf,
 	if (nbytes == 0)
 		return 0;
 
-	mutex_lock(&vcp->vc_mutex);
+	lock_kernel();
 
 	add_wait_queue(&vcp->vc_waitq, &wait);
 	set_current_state(TASK_INTERRUPTIBLE);
@@ -228,9 +230,7 @@ static ssize_t coda_psdev_read(struct file * file, char __user * buf,
 			retval = -ERESTARTSYS;
 			break;
 		}
-		mutex_unlock(&vcp->vc_mutex);
 		schedule();
-		mutex_lock(&vcp->vc_mutex);
 	}
 
 	set_current_state(TASK_RUNNING);
@@ -245,8 +245,8 @@ static ssize_t coda_psdev_read(struct file * file, char __user * buf,
 	/* Move the input args into userspace */
 	count = req->uc_inSize;
 	if (nbytes < req->uc_inSize) {
-		pr_warn("%s: Venus read %ld bytes of %d in message\n",
-			__func__, (long)nbytes, req->uc_inSize);
+                printk ("psdev_read: Venus read %ld bytes of %d in message\n",
+			(long)nbytes, req->uc_inSize);
 		count = nbytes;
         }
 
@@ -263,7 +263,7 @@ static ssize_t coda_psdev_read(struct file * file, char __user * buf,
 	CODA_FREE(req->uc_data, sizeof(struct coda_in_hdr));
 	kfree(req);
 out:
-	mutex_unlock(&vcp->vc_mutex);
+	unlock_kernel();
 	return (count ? count : retval);
 }
 
@@ -272,20 +272,14 @@ static int coda_psdev_open(struct inode * inode, struct file * file)
 	struct venus_comm *vcp;
 	int idx, err;
 
-	if (task_active_pid_ns(current) != &init_pid_ns)
-		return -EINVAL;
-
-	if (current_user_ns() != &init_user_ns)
-		return -EINVAL;
-
 	idx = iminor(inode);
 	if (idx < 0 || idx >= MAX_CODADEVS)
 		return -ENODEV;
 
+	lock_kernel();
+
 	err = -EBUSY;
 	vcp = &coda_comms[idx];
-	mutex_lock(&vcp->vc_mutex);
-
 	if (!vcp->vc_inuse) {
 		vcp->vc_inuse++;
 
@@ -299,7 +293,7 @@ static int coda_psdev_open(struct inode * inode, struct file * file)
 		err = 0;
 	}
 
-	mutex_unlock(&vcp->vc_mutex);
+	unlock_kernel();
 	return err;
 }
 
@@ -310,11 +304,11 @@ static int coda_psdev_release(struct inode * inode, struct file * file)
 	struct upc_req *req, *tmp;
 
 	if (!vcp || !vcp->vc_inuse ) {
-		pr_warn("%s: Not open.\n", __func__);
+		printk("psdev_release: Not open.\n");
 		return -1;
 	}
 
-	mutex_lock(&vcp->vc_mutex);
+	lock_kernel();
 
 	/* Wakeup clients so they can return. */
 	list_for_each_entry_safe(req, tmp, &vcp->vc_pending, uc_chain) {
@@ -339,7 +333,7 @@ static int coda_psdev_release(struct inode * inode, struct file * file)
 
 	file->private_data = NULL;
 	vcp->vc_inuse--;
-	mutex_unlock(&vcp->vc_mutex);
+	unlock_kernel();
 	return 0;
 }
 
@@ -352,15 +346,14 @@ static const struct file_operations coda_psdev_fops = {
 	.unlocked_ioctl	= coda_psdev_ioctl,
 	.open		= coda_psdev_open,
 	.release	= coda_psdev_release,
-	.llseek		= noop_llseek,
 };
 
 static int init_coda_psdev(void)
 {
 	int i, err = 0;
 	if (register_chrdev(CODA_PSDEV_MAJOR, "coda", &coda_psdev_fops)) {
-		pr_err("%s: unable to get major %d\n",
-		       __func__, CODA_PSDEV_MAJOR);
+              printk(KERN_ERR "coda_psdev: unable to get major %d\n", 
+		     CODA_PSDEV_MAJOR);
               return -EIO;
 	}
 	coda_psdev_class = class_create(THIS_MODULE, "coda");
@@ -368,11 +361,9 @@ static int init_coda_psdev(void)
 		err = PTR_ERR(coda_psdev_class);
 		goto out_chrdev;
 	}		
-	for (i = 0; i < MAX_CODADEVS; i++) {
-		mutex_init(&(&coda_comms[i])->vc_mutex);
+	for (i = 0; i < MAX_CODADEVS; i++)
 		device_create(coda_psdev_class, NULL,
 			      MKDEV(CODA_PSDEV_MAJOR, i), NULL, "cfs%d", i);
-	}
 	coda_sysctl_init();
 	goto out;
 
@@ -398,13 +389,13 @@ static int __init init_coda(void)
 		goto out2;
 	status = init_coda_psdev();
 	if ( status ) {
-		pr_warn("Problem (%d) in init_coda_psdev\n", status);
+		printk("Problem (%d) in init_coda_psdev\n", status);
 		goto out1;
 	}
 	
 	status = register_filesystem(&coda_fs_type);
 	if (status) {
-		pr_warn("failed to register filesystem!\n");
+		printk("coda: failed to register filesystem!\n");
 		goto out;
 	}
 	return 0;
@@ -425,8 +416,9 @@ static void __exit exit_coda(void)
         int err, i;
 
 	err = unregister_filesystem(&coda_fs_type);
-	if (err != 0)
-		pr_warn("failed to unregister filesystem\n");
+        if ( err != 0 ) {
+                printk("coda: failed to unregister filesystem\n");
+        }
 	for (i = 0; i < MAX_CODADEVS; i++)
 		device_destroy(coda_psdev_class, MKDEV(CODA_PSDEV_MAJOR, i));
 	class_destroy(coda_psdev_class);

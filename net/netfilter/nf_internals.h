@@ -13,20 +13,35 @@
 
 
 /* core.c */
-unsigned int nf_iterate(struct list_head *head, struct sk_buff *skb,
-			struct nf_hook_state *state, struct nf_hook_ops **elemp);
+extern unsigned int nf_iterate(struct list_head *head,
+				struct sk_buff *skb,
+				unsigned int hook,
+				const struct net_device *indev,
+				const struct net_device *outdev,
+				struct list_head **i,
+				int (*okfn)(struct sk_buff *),
+				int hook_thresh);
 
 /* nf_queue.c */
-int nf_queue(struct sk_buff *skb, struct nf_hook_ops *elem,
+extern int nf_queue(struct sk_buff *skb,
+		    struct list_head *elem,
+		    u_int8_t pf, unsigned int hook,
+		    struct net_device *indev,
+		    struct net_device *outdev,
+		    int (*okfn)(struct sk_buff *),
+		    unsigned int queuenum);
 #if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
-	     struct nf_hook_state *state, unsigned int queuenum, unsigned int queuetype);
-#else
-	     struct nf_hook_state *state, unsigned int queuenum);
+extern int nf_imq_queue(struct sk_buff *skb,
+		    struct list_head *elem,
+		    u_int8_t pf, unsigned int hook,
+		    struct net_device *indev,
+		    struct net_device *outdev,
+		    int (*okfn)(struct sk_buff *),
+		    unsigned int queuenum);
 #endif
-void nf_queue_nf_hook_drop(struct net *net, struct nf_hook_ops *ops);
-int __init netfilter_queue_init(void);
+extern int __init netfilter_queue_init(void);
 
 /* nf_log.c */
-int __init netfilter_log_init(void);
+extern int __init netfilter_log_init(void);
 
 #endif
