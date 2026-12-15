@@ -351,8 +351,14 @@ static void trackpoint_disconnect(struct psmouse *psmouse)
 static int trackpoint_reconnect(struct psmouse *psmouse)
 {
 	int reset_fail;
+	int ret;
+	int tries = 2;
 
-	if (trackpoint_start_protocol(psmouse, NULL))
+	do {
+		ret = trackpoint_start_protocol(psmouse, NULL);
+	} while (ret != 0 && --tries > 0);
+
+	if (ret != 0)
 		return -1;
 
 	reset_fail = trackpoint_power_on_reset(&psmouse->ps2dev);
@@ -392,6 +398,9 @@ int trackpoint_detect(struct psmouse *psmouse, bool set_properties)
 
 	if ((button_info & 0x0f) >= 3)
 		__set_bit(BTN_MIDDLE, psmouse->dev->keybit);
+
+	__set_bit(INPUT_PROP_POINTER, psmouse->dev->propbit);
+	__set_bit(INPUT_PROP_POINTING_STICK, psmouse->dev->propbit);
 
 	trackpoint_defaults(psmouse->private);
 

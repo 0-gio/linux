@@ -71,6 +71,7 @@ static inline void switch_new_context(struct mm_struct *mm)
 	__new_context(mm);
 
 	local_irq_save(flags);
+	arm64_apply_bp_hardening();
 	cpu_switch_mm(mm->pgd, mm);
 	local_irq_restore(flags);
 }
@@ -84,14 +85,15 @@ static inline void check_and_switch_context(struct mm_struct *mm,
 	 */
 	cpu_set_reserved_ttbr0();
 
-	if (!((mm->context.id ^ cpu_last_asid) >> MAX_ASID_BITS))
+	if (!((mm->context.id ^ cpu_last_asid) >> MAX_ASID_BITS)) {
 		/*
 		 * The ASID is from the current generation, just switch to the
 		 * new pgd. This condition is only true for calls from
 		 * context_switch() and interrupts are already disabled.
 		 */
+		arm64_apply_bp_hardening();
 		cpu_switch_mm(mm->pgd, mm);
-	else if (irqs_disabled())
+	} else if (irqs_disabled())
 		/*
 		 * Defer the new ASID allocation until after the context
 		 * switch critical region since __new_context() cannot be
@@ -120,6 +122,7 @@ static inline void finish_arch_post_lock_switch(void)
 		__new_context(mm);
 
 		local_irq_save(flags);
+		arm64_apply_bp_hardening();
 		cpu_switch_mm(mm->pgd, mm);
 		local_irq_restore(flags);
 	}
@@ -150,15 +153,6 @@ switch_mm(struct mm_struct *prev, struct mm_struct *next,
 	  struct task_struct *tsk)
 {
 	unsigned int cpu = smp_processor_id();
-
-	/*
-	 * init_mm.pgd does not contain any user mappings and it is always
-	 * active for kernel addresses in TTBR1. Just set the reserved TTBR0.
-	 */
-	if (next == &init_mm) {
-		cpu_set_reserved_ttbr0();
-		return;
-	}
 
 	if (!cpumask_test_and_set_cpu(cpu, mm_cpumask(next)) || prev != next)
 		check_and_switch_context(next, tsk);

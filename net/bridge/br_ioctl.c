@@ -290,33 +290,7 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 	case BRCTL_GET_FDB_ENTRIES:
 		return get_fdb_entries(br, (void __user *)args[1],
 				       args[2], args[3]);
-	case BRCTL_GET_FDB_DST:
-	{
-		struct net_bridge_fdb_entry *fdb;
-		char ifname[IFNAMSIZ];
-		char macaddr[ETH_ALEN];
-		int ret;
-
-		if (copy_from_user(macaddr, (void __user *)args[1], ETH_ALEN))
-			return -EFAULT;
-
-		rcu_read_lock();
-		fdb = __br_fdb_get(br, macaddr, 0);
-		if (fdb && fdb->dst && fdb->dst->dev)
-			strncpy(ifname, fdb->dst->dev->name, IFNAMSIZ);
-		else
-		{
-			rcu_read_unlock();
-			return -EINVAL;
-		}
-		
-		rcu_read_unlock();
-		ret = copy_to_user(args[2], ifname, sizeof(ifname)) ? -EFAULT : 0;
-			
-		return ret;		
 	}
-	}
-	
 
 	return -EOPNOTSUPP;
 }

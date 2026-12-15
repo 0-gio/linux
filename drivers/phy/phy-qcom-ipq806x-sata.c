@@ -27,10 +27,6 @@ struct qcom_ipq806x_sata_phy {
 	void __iomem *mmio;
 	struct clk *cfg_clk;
 	struct device *dev;
-	u32 tx_preemph_gen3;
-	u32 rx_eq;
-	u32 mpll;
-	u32 term_off;
 };
 
 #define __set(v, a, b)	(((v) << (b)) & GENMASK(a, b))
@@ -61,26 +57,11 @@ struct qcom_ipq806x_sata_phy {
 #define SATA_PHY_P0_PARAM4		0x210
 #define SATA_PHY_REF_SSP_EN		0x2
 #define SATA_PHY_RESET			0x1
-#define SATA_PHY_MPLL                   0x0C0
-#define SATA_PHY_TX_DRIV_CTRL2          0x10C
-
-#define SATA_PHY_TX_PREEMPH_GEN3	0x0F
-#define SATA_PHY_RX_EQ_VALUE		0x03
-#define SATA_PHY_TERM_OFFSET		0x00
-#define SATA_PHY_MPLL_VALUE		0x00
 
 static int qcom_ipq806x_sata_phy_init(struct phy *generic_phy)
 {
 	struct qcom_ipq806x_sata_phy *phy = phy_get_drvdata(generic_phy);
 	u32 reg;
-	int ret;
-
-	/* Enable sata phy cfg clock */
-	ret = clk_prepare_enable(phy->cfg_clk);
-	if (ret) {
-		dev_err(phy->dev, "Failed to enable sata cfg clock\n");
-		return ret;
-	}
 
 	/* Setting SSC_EN to 1 */
 	reg = readl_relaxed(phy->mmio + SATA_PHY_P0_PARAM3);
@@ -91,7 +72,7 @@ static int qcom_ipq806x_sata_phy_init(struct phy *generic_phy)
 			~(SATA_PHY_P0_PARAM0_P0_TX_PREEMPH_GEN3_MASK |
 			  SATA_PHY_P0_PARAM0_P0_TX_PREEMPH_GEN2_MASK |
 			  SATA_PHY_P0_PARAM0_P0_TX_PREEMPH_GEN1_MASK);
-	reg |= SATA_PHY_P0_PARAM0_P0_TX_PREEMPH_GEN3(phy->tx_preemph_gen3);
+	reg |= SATA_PHY_P0_PARAM0_P0_TX_PREEMPH_GEN3(0xf);
 	writel_relaxed(reg, phy->mmio + SATA_PHY_P0_PARAM0);
 
 	reg = readl_relaxed(phy->mmio + SATA_PHY_P0_PARAM1) &
@@ -105,7 +86,7 @@ static int qcom_ipq806x_sata_phy_init(struct phy *generic_phy)
 
 	reg = readl_relaxed(phy->mmio + SATA_PHY_P0_PARAM2) &
 		~SATA_PHY_P0_PARAM2_RX_EQ_MASK;
-	reg |= SATA_PHY_P0_PARAM2_RX_EQ(phy->rx_eq);
+	reg |= SATA_PHY_P0_PARAM2_RX_EQ(0x3);
 	writel_relaxed(reg, phy->mmio + SATA_PHY_P0_PARAM2);
 
 	/* Setting PHY_RESET to 1 */
@@ -129,14 +110,6 @@ static int qcom_ipq806x_sata_phy_init(struct phy *generic_phy)
 	reg = reg & ~SATA_PHY_RESET;
 	writel_relaxed(reg, phy->mmio + SATA_PHY_P0_PARAM4);
 
-	usleep_range(1000, 500000);
-
-	/* MPLL setting */
-	writel_relaxed(phy->mpll, phy->mmio + SATA_PHY_MPLL);
-
-	/* Term Offset */
-	writel_relaxed(phy->term_off, phy->mmio + SATA_PHY_TX_DRIV_CTRL2);
-
 	return 0;
 }
 
@@ -149,8 +122,6 @@ static int qcom_ipq806x_sata_phy_exit(struct phy *generic_phy)
 	reg = readl_relaxed(phy->mmio + SATA_PHY_P0_PARAM4);
 	reg = reg | SATA_PHY_RESET;
 	writel_relaxed(reg, phy->mmio + SATA_PHY_P0_PARAM4);
-
-	clk_disable_unprepare(phy->cfg_clk);
 
 	return 0;
 }
@@ -168,7 +139,6 @@ static int qcom_ipq806x_sata_phy_probe(struct platform_device *pdev)
 	struct resource *res;
 	struct phy_provider *phy_provider;
 	struct phy *generic_phy;
-	struct device_node *np;
 	int ret;
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
@@ -180,7 +150,7 @@ static int qcom_ipq806x_sata_phy_probe(struct platform_device *pdev)
 	if (IS_ERR(phy->mmio))
 		return PTR_ERR(phy->mmio);
 
-	generic_phy = devm_phy_create(dev, &qcom_ipq806x_sata_phy_ops, NULL);
+	generic_phy = devm_phy_create(dev, NULL, &qcom_ipq806x_sata_phy_ops);
 	if (IS_ERR(generic_phy)) {
 		dev_err(dev, "%s: failed to create phy\n", __func__);
 		return PTR_ERR(generic_phy);
@@ -207,22 +177,6 @@ static int qcom_ipq806x_sata_phy_probe(struct platform_device *pdev)
 		return PTR_ERR(phy_provider);
 	}
 
-	/* Parse device node to probe HSIO settings */
-	np = of_node_get(pdev->dev.of_node);
-	if (of_property_read_u32(np, "tx_preemph_gen3", &phy->tx_preemph_gen3)
-	    || of_property_read_u32(np, "rx_eq", &phy->rx_eq)
-	    || of_property_read_u32(np, "term_off", &phy->term_off)
-	    || of_property_read_u32(np, "mpll", &phy->mpll)) {
-
-		dev_err(phy->dev, "cannot get HSIO settings from device node, using default values\n");
-
-		/* Default HSIO settings */
-		phy->tx_preemph_gen3 = SATA_PHY_TX_PREEMPH_GEN3;
-		phy->rx_eq = SATA_PHY_RX_EQ_VALUE;
-		phy->term_off = SATA_PHY_TERM_OFFSET;
-		phy->mpll = SATA_PHY_MPLL_VALUE;
-	}
-
 	return 0;
 }
 
@@ -246,7 +200,6 @@ static struct platform_driver qcom_ipq806x_sata_phy_driver = {
 	.remove	= qcom_ipq806x_sata_phy_remove,
 	.driver = {
 		.name	= "qcom-ipq806x-sata-phy",
-		.owner	= THIS_MODULE,
 		.of_match_table	= qcom_ipq806x_sata_phy_of_match,
 	}
 };

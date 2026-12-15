@@ -469,5 +469,12 @@
 #define __NR_process_vm_writev		505
 #define __NR_kcmp			506
 #define __NR_finit_module		507
+#define __NR_sched_setattr		508
+#define __NR_sched_getattr		509
+#define __NR_renameat2			510
+#define __NR_getrandom			511
+#define __NR_memfd_create		512
+#define __NR_seccomp			513
+#define __NR_bpf			514
 
 #endif /* _UAPI_ALPHA_UNISTD_H */

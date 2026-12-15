@@ -6,6 +6,7 @@ menuconfig NET
 	bool "Networking support"
 	select NLATTR
 	select GENERIC_NET_UTILS
+	select BPF
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -23,12 +24,6 @@ menuconfig NET
 	  <http://www.tldp.org/docs.html#howto>.
 
 if NET
-
-config ETHERNET_PACKET_MANGLE
-	bool
-	help
-	  This option can be selected by phy drivers that need to mangle
-	  packets going in or out of an ethernet device.
 
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
@@ -49,6 +44,15 @@ config COMPAT_NETLINK_MESSAGES
 
 	  Newly written code should NEVER need this option but do
 	  compat-independent messages instead!
+
+config NETDEV_ALLOC_SKB_FROM_SLAB
+	bool "use kmalloc instead of page fragment for netdev_alloc_skb()"
+	default n
+	help
+	  If this option is selected, netdev_alloc_skb() will not use page
+	  fragment based allocation.
+
+	  If you are not sure, say N here.
 
 menu "Networking options"
 
@@ -88,8 +92,13 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
-config SOCK_DIAG
-	bool
+config NET_ACTIVITY_STATS
+	bool "Network activity statistics tracking"
+	default y
+	help
+	 Network activity statistics are useful for tracking wireless
+	 modem activity on 2G, 3G, 4G wireless networks. Counts number of
+	 transmissions and groups them in specified time buckets.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -98,8 +107,12 @@ config NETWORK_SECMARK
 	  to nfmark, but designated for security purposes.
 	  If you are unsure how to answer this question, answer N.
 
+config NET_PTP_CLASSIFY
+	def_bool n
+
 config NETWORK_PHY_TIMESTAMPING
 	bool "Timestamping in PHY devices"
+	select NET_PTP_CLASSIFY
 	help
 	  This allows timestamping of network packets by PHYs with
 	  hardware timestamping capabilities. This option adds some
@@ -181,10 +194,11 @@ config NETFILTER_ADVANCED
 	  If unsure, say Y.
 
 config BRIDGE_NETFILTER
-	bool "Bridged IP/ARP packets filtering"
-	depends on BRIDGE && NETFILTER && INET
+	tristate "Bridged IP/ARP packets filtering"
+	depends on BRIDGE
+	depends on NETFILTER && INET
 	depends on NETFILTER_ADVANCED
-	default y
+	default m
 	---help---
 	  Enabling this option will let arptables resp. iptables see bridged
 	  ARP resp. IP traffic. If you want a bridging firewall, you probably
@@ -219,6 +233,7 @@ source "drivers/net/appletalk/Kconfig"
 source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
 source "net/phonet/Kconfig"
+source "net/6lowpan/Kconfig"
 source "net/ieee802154/Kconfig"
 source "net/mac802154/Kconfig"
 source "net/sched/Kconfig"
@@ -232,7 +247,7 @@ source "net/mpls/Kconfig"
 source "net/hsr/Kconfig"
 
 config RPS
-	boolean
+	boolean "RPS"
 	depends on SMP && SYSFS
 	default y
 
@@ -248,7 +263,7 @@ config XPS
 	default y
 
 config CGROUP_NET_PRIO
-	tristate "Network priority cgroup"
+	bool "Network priority cgroup"
 	depends on CGROUPS
 	---help---
 	  Cgroup subsystem for use in assigning processes to network priorities on
@@ -293,37 +308,6 @@ config NET_FLOW_LIMIT
 	  maintain capacity for the other flows. This feature provides servers
 	  with many clients some protection against DoS by a single (spoofed)
 	  flow that greatly exceeds average workload.
-
-config SKB_RECYCLER
-	bool "Generic skb recycling"
-	default y
-	---help---
-	 Enables RX-to-RX skb recycling scheme for bridging and
-	 routing workloads, reducing skbuff freeing/reallocation
-	 overhead.
-
-config SKB_RECYCLER_MULTI_CPU
-	bool "Cross-CPU recycling for CPU-locked workloads"
-	depends on SMP && SKB_RECYCLER
-	default n
-
-config SKB_RECYCLER_PREALLOC
-	bool "Enable preallocation of SKBs"
-	depends on SKB_RECYCLER
-	default n
-	---help---
-	 Preallocates SKBs in recycling lists and the number of
-	 SKBs are configured through CONFIG_SKB_RECYCLE_MAX_PREALLOC_SKBS.
-	 This needs SKB_RECYCLER to be enabled.
-	 The number of preallocated SKBs can be passed using
-	 SKB_RECYCLE_MAX_PREALLOC_SKBS.
-
-config SKB_RECYCLE_MAX_PREALLOC_SKBS
-	int "Number of SKBs to be preallocated"
-	depends on SKB_RECYCLER_PREALLOC
-	default 16384
-	---help---
-	 Number of SKBs each of 4K size to be preallocated for recycling
 
 menu "Network testing"
 
@@ -390,8 +374,17 @@ menuconfig WIRELESS
 
 if WIRELESS
 
-source "net/wireless/Kconfig"
-source "net/mac80211/Kconfig"
+#
+# This is our hook to build with another wifi stack version. For example
+# set WIFIVERSION="-4.2" in the environment to build with the 4.2 stack.
+#
+
+config WIFIVERSION
+	string
+	option env="WIFIVERSION"
+
+source "net/wireless$WIFIVERSION/Kconfig"
+source "net/mac80211$WIFIVERSION/Kconfig"
 
 endif # WIRELESS
 

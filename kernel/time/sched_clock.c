@@ -30,7 +30,7 @@ struct clock_data {
 };
 
 static struct hrtimer sched_clock_timer;
-static int irqtime = 1;
+static int irqtime = -1;
 
 core_param(irqtime, irqtime, int, 0400);
 
@@ -47,13 +47,6 @@ static u64 notrace jiffy_sched_clock_read(void)
 	 * because we register with BITS_PER_LONG
 	 */
 	return (u64)(jiffies - INITIAL_JIFFIES);
-}
-
-static u32 __read_mostly (*read_sched_clock_32)(void);
-
-static u64 notrace read_sched_clock_32_wrapper(void)
-{
-	return read_sched_clock_32();
 }
 
 static u64 __read_mostly (*read_sched_clock)(void) = jiffy_sched_clock_read;
@@ -174,12 +167,6 @@ void __init sched_clock_register(u64 (*read)(void), int bits,
 		enable_sched_clock_irqtime();
 
 	pr_debug("Registered %pF as sched_clock source\n", read);
-}
-
-void __init setup_sched_clock(u32 (*read)(void), int bits, unsigned long rate)
-{
-	read_sched_clock_32 = read;
-	sched_clock_register(read_sched_clock_32_wrapper, bits, rate);
 }
 
 void __init sched_clock_postinit(void)

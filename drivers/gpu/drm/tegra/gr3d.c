@@ -12,7 +12,8 @@
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/reset.h>
-#include <linux/tegra-powergate.h>
+
+#include <soc/tegra/pmc.h>
 
 #include "drm.h"
 #include "gem.h"
@@ -37,11 +38,11 @@ static inline struct gr3d *to_gr3d(struct tegra_drm_client *client)
 static int gr3d_init(struct host1x_client *client)
 {
 	struct tegra_drm_client *drm = host1x_to_drm_client(client);
-	struct tegra_drm *tegra = dev_get_drvdata(client->parent);
+	struct drm_device *dev = dev_get_drvdata(client->parent);
 	unsigned long flags = HOST1X_SYNCPT_HAS_BASE;
 	struct gr3d *gr3d = to_gr3d(drm);
 
-	gr3d->channel = host1x_channel_request(client->dev);
+	gr3d->channel = host1x_channel_request(client);
 	if (!gr3d->channel)
 		return -ENOMEM;
 
@@ -51,17 +52,17 @@ static int gr3d_init(struct host1x_client *client)
 		return -ENOMEM;
 	}
 
-	return tegra_drm_register_client(tegra, drm);
+	return tegra_drm_register_client(dev->dev_private, drm);
 }
 
 static int gr3d_exit(struct host1x_client *client)
 {
 	struct tegra_drm_client *drm = host1x_to_drm_client(client);
-	struct tegra_drm *tegra = dev_get_drvdata(client->parent);
+	struct drm_device *dev = dev_get_drvdata(client->parent);
 	struct gr3d *gr3d = to_gr3d(drm);
 	int err;
 
-	err = tegra_drm_unregister_client(tegra, drm);
+	err = tegra_drm_unregister_client(dev->dev_private, drm);
 	if (err < 0)
 		return err;
 
@@ -81,7 +82,7 @@ static int gr3d_open_channel(struct tegra_drm_client *client,
 {
 	struct gr3d *gr3d = to_gr3d(client);
 
-	context->channel = host1x_channel_get(gr3d->channel);
+	context->channel = host1x_channel_get(gr3d->channel, &context->user);
 	if (!context->channel)
 		return -ENOMEM;
 
@@ -90,7 +91,7 @@ static int gr3d_open_channel(struct tegra_drm_client *client,
 
 static void gr3d_close_channel(struct tegra_drm_context *context)
 {
-	host1x_channel_put(context->channel);
+	host1x_channel_put(context->channel, &context->user);
 }
 
 static int gr3d_is_addr_reg(struct device *dev, u32 class, u32 offset)
@@ -130,6 +131,7 @@ static const struct of_device_id tegra_gr3d_match[] = {
 	{ .compatible = "nvidia,tegra20-gr3d" },
 	{ }
 };
+MODULE_DEVICE_TABLE(of, tegra_gr3d_match);
 
 static const u32 gr3d_addr_regs[] = {
 	GR3D_IDX_ATTRIBUTE( 0),
@@ -279,21 +281,30 @@ static int gr3d_probe(struct platform_device *pdev)
 		}
 	}
 
-	err = tegra_powergate_sequence_power_up(TEGRA_POWERGATE_3D, gr3d->clk,
-						gr3d->rst);
+	err = tegra_pmc_unpowergate(TEGRA_POWERGATE_3D);
 	if (err < 0) {
 		dev_err(&pdev->dev, "failed to power up 3D unit\n");
 		return err;
 	}
 
+	err = clk_prepare_enable(gr3d->clk);
+	if (err < 0) {
+		dev_err(&pdev->dev, "failed to enable clock\n");
+		goto err_enable_clk;
+	}
+
 	if (gr3d->clk_secondary) {
-		err = tegra_powergate_sequence_power_up(TEGRA_POWERGATE_3D1,
-							gr3d->clk_secondary,
-							gr3d->rst_secondary);
+		err = tegra_pmc_unpowergate(TEGRA_POWERGATE_3D1);
 		if (err < 0) {
 			dev_err(&pdev->dev,
 				"failed to power up secondary 3D unit\n");
-			return err;
+			goto err_power_up_3d1;
+		}
+
+		err = clk_prepare_enable(gr3d->clk_secondary);
+		if (err < 0) {
+			dev_err(&pdev->dev, "failed to enable secondary clock\n");
+			goto err_enable_secondary_clk;
 		}
 	}
 
@@ -311,7 +322,7 @@ static int gr3d_probe(struct platform_device *pdev)
 	if (err < 0) {
 		dev_err(&pdev->dev, "failed to register host1x client: %d\n",
 			err);
-		return err;
+		goto err_host1x_register;
 	}
 
 	/* initialize address register map */
@@ -321,6 +332,17 @@ static int gr3d_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, gr3d);
 
 	return 0;
+
+err_host1x_register:
+	clk_prepare_enable(gr3d->clk_secondary);
+err_enable_secondary_clk:
+	tegra_pmc_powergate(TEGRA_POWERGATE_3D1);
+err_power_up_3d1:
+	clk_disable_unprepare(gr3d->clk);
+err_enable_clk:
+	tegra_pmc_powergate(TEGRA_POWERGATE_3D);
+
+	return err;
 }
 
 static int gr3d_remove(struct platform_device *pdev)
@@ -336,12 +358,12 @@ static int gr3d_remove(struct platform_device *pdev)
 	}
 
 	if (gr3d->clk_secondary) {
-		tegra_powergate_power_off(TEGRA_POWERGATE_3D1);
 		clk_disable_unprepare(gr3d->clk_secondary);
+		tegra_pmc_powergate(TEGRA_POWERGATE_3D1);
 	}
 
-	tegra_powergate_power_off(TEGRA_POWERGATE_3D);
 	clk_disable_unprepare(gr3d->clk);
+	tegra_pmc_powergate(TEGRA_POWERGATE_3D);
 
 	return 0;
 }

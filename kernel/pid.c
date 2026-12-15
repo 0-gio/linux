@@ -79,7 +79,10 @@ struct pid_namespace init_pid_ns = {
 	.level = 0,
 	.child_reaper = &init_task,
 	.user_ns = &init_user_ns,
-	.proc_inum = PROC_PID_INIT_INO,
+	.ns.inum = PROC_PID_INIT_INO,
+#ifdef CONFIG_PID_NS
+	.ns.ops = &pidns_operations,
+#endif
 };
 EXPORT_SYMBOL_GPL(init_pid_ns);
 
@@ -341,8 +344,6 @@ out:
 
 out_unlock:
 	spin_unlock_irq(&pidmap_lock);
-	put_pid_ns(ns);
-
 out_free:
 	while (++i <= ns->level)
 		free_pidmap(pid->numbers + i);
@@ -427,7 +428,6 @@ void transfer_pid(struct task_struct *old, struct task_struct *new,
 	new->pids[type].pid = old->pids[type].pid;
 	hlist_replace_rcu(&old->pids[type].node, &new->pids[type].node);
 }
-EXPORT_SYMBOL(find_task_by_vpid);
 
 struct task_struct *pid_task(struct pid *pid, enum pid_type type)
 {

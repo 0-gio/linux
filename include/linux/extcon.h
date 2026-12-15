@@ -78,6 +78,7 @@ struct extcon_cable;
  * struct extcon_dev - An extcon device represents one external connector.
  * @name:		The name of this extcon device. Parent device name is
  *			used if NULL.
+ * @node:		Devicetree node of parent device.
  * @supported_cable:	Array of supported cable names ending with NULL.
  *			If supported_cable is NULL, cable name related APIs
  *			are disabled.
@@ -113,6 +114,7 @@ struct extcon_cable;
 struct extcon_dev {
 	/* Optional user initializing data */
 	const char *name;
+	const struct device_node *node;
 	const char **supported_cable;
 	const u32 *mutually_exclusive;
 
@@ -185,7 +187,26 @@ struct extcon_specific_cable_nb {
  */
 extern int extcon_dev_register(struct extcon_dev *edev);
 extern void extcon_dev_unregister(struct extcon_dev *edev);
+extern int devm_extcon_dev_register(struct device *dev,
+				    struct extcon_dev *edev);
+extern void devm_extcon_dev_unregister(struct device *dev,
+				       struct extcon_dev *edev);
 extern struct extcon_dev *extcon_get_extcon_dev(const char *extcon_name);
+extern struct extcon_cable *extcon_get_extcon_cable(struct device *dev,
+		const char *cable_name);
+extern struct extcon_cable *extcon_get_extcon_cable_by_extcon_name(
+		const char *extcon_name, const char *cable_name);
+extern struct extcon_dev *extcon_get_extcon_dev_by_cable(struct device *dev,
+			const char *cable_name);
+
+/*
+ * Following APIs control the memory of extcon device.
+ */
+extern struct extcon_dev *extcon_dev_allocate(const char **cables);
+extern void extcon_dev_free(struct extcon_dev *edev);
+extern struct extcon_dev *devm_extcon_dev_allocate(struct device *dev,
+						   const char **cables);
+extern void devm_extcon_dev_free(struct device *dev, struct extcon_dev *edev);
 
 /*
  * get/set/update_state access the 32b encoded state value, which represents
@@ -229,6 +250,8 @@ extern int extcon_register_interest(struct extcon_specific_cable_nb *obj,
 				    struct notifier_block *nb);
 extern int extcon_unregister_interest(struct extcon_specific_cable_nb *nb);
 
+extern int  extcon_register_cable_interest(struct extcon_specific_cable_nb *obj,
+		struct extcon_cable *ext_cable, struct notifier_block *nb);
 /*
  * Following APIs are to monitor every action of a notifier.
  * Registrar gets notified for every external port of a connection device.
@@ -240,6 +263,12 @@ extern int extcon_register_notifier(struct extcon_dev *edev,
 				    struct notifier_block *nb);
 extern int extcon_unregister_notifier(struct extcon_dev *edev,
 				      struct notifier_block *nb);
+
+/*
+ * Following API get the extcon device from devicetree.
+ * This function use phandle of devicetree to get extcon device directly.
+ */
+extern struct extcon_dev *extcon_get_edev_by_phandle(struct device *dev, int index);
 #else /* CONFIG_EXTCON */
 static inline int extcon_dev_register(struct extcon_dev *edev)
 {
@@ -247,6 +276,30 @@ static inline int extcon_dev_register(struct extcon_dev *edev)
 }
 
 static inline void extcon_dev_unregister(struct extcon_dev *edev) { }
+
+static inline int devm_extcon_dev_register(struct device *dev,
+					   struct extcon_dev *edev)
+{
+	return -EINVAL;
+}
+
+static inline void devm_extcon_dev_unregister(struct device *dev,
+					      struct extcon_dev *edev) { }
+
+static inline struct extcon_dev *extcon_dev_allocate(const char **cables)
+{
+	return ERR_PTR(-ENOSYS);
+}
+
+static inline void extcon_dev_free(struct extcon_dev *edev) { }
+
+static inline struct extcon_dev *devm_extcon_dev_allocate(struct device *dev,
+							  const char **cables)
+{
+	return ERR_PTR(-ENOSYS);
+}
+
+static inline void devm_extcon_dev_free(struct extcon_dev *edev) { }
 
 static inline u32 extcon_get_state(struct extcon_dev *edev)
 {
@@ -299,6 +352,25 @@ static inline struct extcon_dev *extcon_get_extcon_dev(const char *extcon_name)
 	return NULL;
 }
 
+static inline struct extcon_cable *extcon_get_extcon_cable(struct device *dev,
+		const char *cable_name)
+{
+	return NULL;
+}
+
+static inline struct extcon_cable *extcon_get_extcon_cable_by_extcon_name(
+		const char *extcon_name, const char *cable_name)
+{
+	return NULL;
+}
+
+static inline struct extcon_dev *extcon_get_extcon_dev_by_cable(
+		struct device *dev, const char *cable_name)
+
+{
+	return NULL;
+}
+
 static inline int extcon_register_notifier(struct extcon_dev *edev,
 					   struct notifier_block *nb)
 {
@@ -323,6 +395,19 @@ static inline int extcon_unregister_interest(struct extcon_specific_cable_nb
 						    *obj)
 {
 	return 0;
+}
+
+static inline int extcon_register_cable_interest(
+	struct extcon_specific_cable_nb *obj,
+	struct extcon_cable *ext_cable, struct notifier_block *nb)
+{
+	return 0;
+}
+
+static inline struct extcon_dev *extcon_get_edev_by_phandle(struct device *dev,
+							    int index)
+{
+	return ERR_PTR(-ENODEV);
 }
 #endif /* CONFIG_EXTCON */
 #endif /* __LINUX_EXTCON_H__ */

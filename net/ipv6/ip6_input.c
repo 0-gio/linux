@@ -15,8 +15,8 @@
  */
 /* Changes
  *
- * 	Mitsuru KANDA @USAGI and
- * 	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
+ *	Mitsuru KANDA @USAGI and
+ *	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
 
 #include <linux/errno.h>
@@ -46,9 +46,6 @@
 #include <net/xfrm.h>
 #include <net/inet_ecn.h>
 
-// add by yang taoliu for ipv6 pass through. 15Sep2014
-int ipv6_pass_through_enable = 0;
-EXPORT_SYMBOL(ipv6_pass_through_enable);
 
 int ip6_rcv_finish(struct sk_buff *skb)
 {
@@ -68,11 +65,11 @@ int ip6_rcv_finish(struct sk_buff *skb)
 int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt, struct net_device *orig_dev)
 {
 	const struct ipv6hdr *hdr;
-	u32 		pkt_len;
+	u32 pkt_len;
 	struct inet6_dev *idev;
 	struct net *net = dev_net(skb->dev);
 
-	if (!ipv6_pass_through_enable && skb->pkt_type == PACKET_OTHERHOST) {
+	if (skb->pkt_type == PACKET_OTHERHOST) {
 		kfree_skb(skb);
 		return NET_RX_DROP;
 	}

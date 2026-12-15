@@ -38,9 +38,3 @@ config TIPC_MEDIA_IB
 	help
 	  Saying Y here will enable support for running TIPC on
 	  IP-over-InfiniBand devices.
-config TIPC_MEDIA_DECO
-	bool "InfiniBand media type support"
-	depends on TIPC
-	help
-	  Saying Y here will enable support for running TIPC on
-	  IP-over-deco devices.

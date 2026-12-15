@@ -135,6 +135,26 @@ int __init register_security(struct security_operations *ops)
 
 /* Security operations */
 
+int security_binder_set_context_mgr(struct task_struct *mgr)
+{
+	return security_ops->binder_set_context_mgr(mgr);
+}
+
+int security_binder_transaction(struct task_struct *from, struct task_struct *to)
+{
+	return security_ops->binder_transaction(from, to);
+}
+
+int security_binder_transfer_binder(struct task_struct *from, struct task_struct *to)
+{
+	return security_ops->binder_transfer_binder(from, to);
+}
+
+int security_binder_transfer_file(struct task_struct *from, struct task_struct *to, struct file *file)
+{
+	return security_ops->binder_transfer_file(from, to, file);
+}
+
 int security_ptrace_access_check(struct task_struct *child, unsigned int mode)
 {
 #ifdef CONFIG_SECURITY_YAMA_STACKED
@@ -177,6 +197,11 @@ int security_capset(struct cred *new, const struct cred *old,
 int security_capable(const struct cred *cred, struct user_namespace *ns,
 		     int cap)
 {
+	int ret = chromiumos_security_capable(cred, ns, cap);
+
+	if (ret)
+		return ret;
+
 	return security_ops->capable(cred, ns, cap, SECURITY_CAP_AUDIT);
 }
 
@@ -248,11 +273,18 @@ int security_sb_alloc(struct super_block *sb)
 
 void security_sb_free(struct super_block *sb)
 {
+	chromiumos_security_sb_free(sb);
 	security_ops->sb_free_security(sb);
 }
 
 int security_sb_copy_data(char *orig, char *copy)
 {
+	int ret;
+
+	ret = chromiumos_sb_copy_data(orig, copy);
+	if (ret)
+		return ret;
+
 	return security_ops->sb_copy_data(orig, copy);
 }
 EXPORT_SYMBOL(security_sb_copy_data);
@@ -280,6 +312,12 @@ int security_sb_statfs(struct dentry *dentry)
 int security_sb_mount(const char *dev_name, struct path *path,
                        const char *type, unsigned long flags, void *data)
 {
+	int ret;
+
+	ret = chromiumos_security_sb_mount(dev_name, path, type, flags, data);
+	if (ret)
+		return ret;
+
 	return security_ops->sb_mount(dev_name, path, type, flags, data);
 }
 
@@ -433,11 +471,20 @@ int security_path_link(struct dentry *old_dentry, struct path *new_dir,
 }
 
 int security_path_rename(struct path *old_dir, struct dentry *old_dentry,
-			 struct path *new_dir, struct dentry *new_dentry)
+			 struct path *new_dir, struct dentry *new_dentry,
+			 unsigned int flags)
 {
 	if (unlikely(IS_PRIVATE(old_dentry->d_inode) ||
 		     (new_dentry->d_inode && IS_PRIVATE(new_dentry->d_inode))))
 		return 0;
+
+	if (flags & RENAME_EXCHANGE) {
+		int err = security_ops->path_rename(new_dir, new_dentry,
+						    old_dir, old_dentry);
+		if (err)
+			return err;
+	}
+
 	return security_ops->path_rename(old_dir, old_dentry, new_dir,
 					 new_dentry);
 }
@@ -463,6 +510,7 @@ int security_path_chown(struct path *path, kuid_t uid, kgid_t gid)
 		return 0;
 	return security_ops->path_chown(path, uid, gid);
 }
+EXPORT_SYMBOL(security_path_chown);
 
 int security_path_chroot(struct path *path)
 {
@@ -524,11 +572,20 @@ int security_inode_mknod(struct inode *dir, struct dentry *dentry, umode_t mode,
 }
 
 int security_inode_rename(struct inode *old_dir, struct dentry *old_dentry,
-			   struct inode *new_dir, struct dentry *new_dentry)
+			   struct inode *new_dir, struct dentry *new_dentry,
+			   unsigned int flags)
 {
         if (unlikely(IS_PRIVATE(old_dentry->d_inode) ||
             (new_dentry->d_inode && IS_PRIVATE(new_dentry->d_inode))))
 		return 0;
+
+	if (flags & RENAME_EXCHANGE) {
+		int err = security_ops->inode_rename(new_dir, new_dentry,
+						     old_dir, old_dentry);
+		if (err)
+			return err;
+	}
+
 	return security_ops->inode_rename(old_dir, old_dentry,
 					   new_dir, new_dentry);
 }
@@ -542,8 +599,15 @@ int security_inode_readlink(struct dentry *dentry)
 
 int security_inode_follow_link(struct dentry *dentry, struct nameidata *nd)
 {
+	int ret;
+
 	if (unlikely(IS_PRIVATE(dentry->d_inode)))
 		return 0;
+
+	ret = chromiumos_security_inode_follow_link(dentry, nd);
+	if (ret)
+		return ret;
+
 	return security_ops->inode_follow_link(dentry, nd);
 }
 
@@ -757,9 +821,9 @@ int security_file_fcntl(struct file *file, unsigned int cmd, unsigned long arg)
 	return security_ops->file_fcntl(file, cmd, arg);
 }
 
-int security_file_set_fowner(struct file *file)
+void security_file_set_fowner(struct file *file)
 {
-	return security_ops->file_set_fowner(file);
+	security_ops->file_set_fowner(file);
 }
 
 int security_file_send_sigiotask(struct task_struct *tsk,
@@ -776,6 +840,10 @@ int security_file_receive(struct file *file)
 int security_file_open(struct file *file, const struct cred *cred)
 {
 	int ret;
+
+	ret = chromiumos_security_file_open(file, cred);
+	if (ret)
+		return ret;
 
 	ret = security_ops->file_open(file, cred);
 	if (ret)
@@ -827,6 +895,21 @@ int security_kernel_create_files_as(struct cred *new, struct inode *inode)
 	return security_ops->kernel_create_files_as(new, inode);
 }
 
+int security_kernel_fw_from_file(struct file *file, char *buf, size_t size)
+{
+	int ret;
+
+	ret = chromiumos_security_load_firmware(file, buf, size);
+	if (ret)
+		return ret;
+
+	ret = security_ops->kernel_fw_from_file(file, buf, size);
+	if (ret)
+		return ret;
+	return ima_fw_from_file(file, buf, size);
+}
+EXPORT_SYMBOL_GPL(security_kernel_fw_from_file);
+
 int security_kernel_module_request(char *kmod_name)
 {
 	return security_ops->kernel_module_request(kmod_name);
@@ -835,6 +918,10 @@ int security_kernel_module_request(char *kmod_name)
 int security_kernel_module_from_file(struct file *file)
 {
 	int ret;
+
+	ret = chromiumos_security_load_module(file);
+	if (ret)
+		return ret;
 
 	ret = security_ops->kernel_module_from_file(file);
 	if (ret)
@@ -845,6 +932,11 @@ int security_kernel_module_from_file(struct file *file)
 int security_task_fix_setuid(struct cred *new, const struct cred *old,
 			     int flags)
 {
+	int ret = chromiumos_security_task_fix_setuid(new, old, flags);
+
+	if (ret)
+		return ret;
+
 	return security_ops->task_fix_setuid(new, old, flags);
 }
 
@@ -1407,7 +1499,7 @@ void security_key_free(struct key *key)
 }
 
 int security_key_permission(key_ref_t key_ref,
-			    const struct cred *cred, key_perm_t perm)
+			    const struct cred *cred, unsigned perm)
 {
 	return security_ops->key_permission(key_ref, cred, perm);
 }

@@ -85,17 +85,6 @@ static int udp_packet(struct nf_conn *ct,
 		      unsigned int hooknum,
 		      unsigned int *timeouts)
 {
-	/* add by wanghao  */
-	//const struct iphdr *iph = ip_hdr(skb);
-	//struct udphdr *udph = (void *)iph + iph->ihl*4;	
-	
-	struct udphdr *udph = udp_hdr(skb);
-	
-	if (udph->source == 53 || udph->dest == 53)
-		nf_ct_refresh_acct(ct, ctinfo, skb, 20 * HZ);
-	else
-	/* end added */
-	
 	/* If we've seen traffic both ways, this is some kind of UDP
 	   stream.  Extend timeout. */
 	if (test_bit(IPS_SEEN_REPLY_BIT, &ct->status)) {

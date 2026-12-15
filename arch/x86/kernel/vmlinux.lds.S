@@ -102,8 +102,16 @@ SECTIONS
 		KPROBES_TEXT
 		ENTRY_TEXT
 		IRQENTRY_TEXT
+		SOFTIRQENTRY_TEXT
 		*(.fixup)
 		*(.gnu.warning)
+
+#ifdef CONFIG_RETPOLINE
+		__indirect_thunk_start = .;
+		*(.text.__x86.indirect_thunk)
+		__indirect_thunk_end = .;
+#endif
+
 		/* End of text section */
 		_etext = .;
 	} :text = 0x9090
@@ -143,11 +151,15 @@ SECTIONS
 		/* rarely changed data like cpu maps */
 		READ_MOSTLY_DATA(INTERNODE_CACHE_BYTES)
 
+		. = ALIGN(PAGE_SIZE);
+		VMLINUX_SYMBOL(__start_suspend_volatile_data) = .;
+		*(.data.suspend_volatile)
+		. = ALIGN(PAGE_SIZE);
+		VMLINUX_SYMBOL(__stop_suspend_volatile_data) = .;
 		/* End of data section */
 		_edata = .;
 	} :data
 
-#ifdef CONFIG_X86_64
 
 	. = ALIGN(PAGE_SIZE);
 	__vvar_page = .;
@@ -165,11 +177,14 @@ SECTIONS
 #undef __VVAR_KERNEL_LDS
 #undef EMIT_VVAR
 
+		/*
+		 * Pad the rest of the page with zeros.  Otherwise the loader
+		 * can leave garbage here.
+		 */
+		. = __vvar_beginning_hack + PAGE_SIZE;
 	} :data
 
        . = ALIGN(__vvar_page + PAGE_SIZE, PAGE_SIZE);
-
-#endif /* CONFIG_X86_64 */
 
 	/* Init code and data - will be freed after init */
 	. = ALIGN(PAGE_SIZE);
@@ -310,6 +325,10 @@ SECTIONS
 		*(.bss..page_aligned)
 		*(.bss)
 		. = ALIGN(PAGE_SIZE);
+		VMLINUX_SYMBOL(__start_suspend_volatile_bss) = .;
+		*(.bss.suspend_volatile)
+		. = ALIGN(PAGE_SIZE);
+		VMLINUX_SYMBOL(__stop_suspend_volatile_bss) = .;
 		__bss_stop = .;
 	}
 

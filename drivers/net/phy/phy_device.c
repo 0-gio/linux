@@ -33,10 +33,9 @@
 #include <linux/mdio.h>
 #include <linux/io.h>
 #include <linux/uaccess.h>
+#include <linux/of.h>
 
 #include <asm/irq.h>
-#include <linux/proc_fs.h>
-
 
 MODULE_DESCRIPTION("PHY library");
 MODULE_AUTHOR("Andy Fleming");
@@ -63,95 +62,6 @@ static struct phy_driver genphy_driver[GENPHY_DRV_MAX];
 
 static LIST_HEAD(phy_fixup_list);
 static DEFINE_MUTEX(phy_fixup_lock);
-
-/*phy_booted_flag:bootup completed or not*/
-static struct proc_dir_entry *phy_booted_flag_file;
-static struct proc_dir_entry *phy_switch_dir;
-u32 phy_booted_flag = 0;
-#define PHY_PROCFS_DIR                        "phy_switch"
-#define BOOT_FLAG_NAME				"booted"
-
-static int
-booted_procfile_read(struct file * file, char *data, size_t len, loff_t *off)
-{
-        char result[8];
-        int  str_len;
-
-        if (*off > 0)
-        {
-                return 0;
-        }
-
-        memset(result, 0, sizeof(result));
-
-       str_len = snprintf(result, sizeof(int), "%d\n", phy_booted_flag);
-
-        if (copy_to_user(data, result, str_len))
-        {
-                return -EFAULT;
-        }
-
-        *off += str_len;
-
-        return str_len;
-}
-
-static int booted_procfile_write(struct file *file, const char *buffer, unsigned long count, void *data)
-{
-	int len;
-	u8 tmp_buf[8] = {'0', '0', '0', '0', '0', '0', '0', '0'};
-	int res = 0;
-
-	if(count > sizeof(tmp_buf))
-		len = sizeof(tmp_buf);
-	else
-		len = count;
-
-	if(copy_from_user(tmp_buf, buffer, len))
-		return -EFAULT;
-
-	tmp_buf[len-1] = '\0';
-	res = kstrtol((const char *)tmp_buf, 10, &phy_booted_flag);
-	if(res < 0)
-		return res;
-
-	return len;
-}
-
-struct file_operations boot_fops = 
-{
-	.read = booted_procfile_read,
-	.write = booted_procfile_write
-};
-int phy_procfs_init(void)
-{
-	int ret = 0;
-	phy_switch_dir = proc_mkdir(PHY_PROCFS_DIR, NULL);
-	if(phy_switch_dir == NULL)
-	{
-		ret = -ENOMEM;
-		goto err_out;
-	}
-	phy_booted_flag_file = proc_create(BOOT_FLAG_NAME, 0644, phy_switch_dir, &boot_fops);
-	if (NULL == phy_booted_flag_file)
-	{
-		printk("Error: Can not create /proc/%s/%s\n", PHY_PROCFS_DIR, BOOT_FLAG_NAME);
-		ret = -ENOMEM;;
-		goto file_create_fail;
-	}
-	return 0;
-file_create_fail:
-	remove_proc_entry(PHY_PROCFS_DIR, NULL);
-err_out:
-	return ret;
-}
-
-
-int get_booted_procfile(void)
-{
-	return phy_booted_flag;
-}
-EXPORT_SYMBOL(get_booted_procfile);
 
 /**
  * phy_register_fixup - creates a new phy_fixup and adds it to the list
@@ -230,6 +140,7 @@ static int phy_scan_fixups(struct phy_device *phydev)
 				mutex_unlock(&phy_fixup_lock);
 				return err;
 			}
+			phydev->has_fixups = true;
 		}
 	}
 	mutex_unlock(&phy_fixup_lock);
@@ -319,13 +230,13 @@ static int get_phy_c45_ids(struct mii_bus *bus, int addr, u32 *phy_id,
 	for (i = 1;
 	     i < num_ids && c45_ids->devices_in_package == 0;
 	     i++) {
-		reg_addr = MII_ADDR_C45 | i << 16 | 6;
+		reg_addr = MII_ADDR_C45 | i << 16 | MDIO_DEVS2;
 		phy_reg = mdiobus_read(bus, addr, reg_addr);
 		if (phy_reg < 0)
 			return -EIO;
 		c45_ids->devices_in_package = (phy_reg & 0xffff) << 16;
 
-		reg_addr = MII_ADDR_C45 | i << 16 | 5;
+		reg_addr = MII_ADDR_C45 | i << 16 | MDIO_DEVS1;
 		phy_reg = mdiobus_read(bus, addr, reg_addr);
 		if (phy_reg < 0)
 			return -EIO;
@@ -625,24 +536,18 @@ static int phy_poll_reset(struct phy_device *phydev)
 
 int phy_init_hw(struct phy_device *phydev)
 {
-	int ret;
+	int ret = 0;
 
 	if (!phydev->drv || !phydev->drv->config_init)
 		return 0;
 
-	/* Reset PHYs that are not C45 */
-	if (!phydev->is_c45) {
-		ret = phy_write(phydev, MII_BMCR, BMCR_RESET);
-		if (ret < 0)
-			return ret;
+	if (phydev->drv->soft_reset)
+		ret = phydev->drv->soft_reset(phydev);
+	else
+		ret = genphy_soft_reset(phydev);
 
-		ret = phy_poll_reset(phydev);
-		if (ret < 0)
-			return ret;
-		/*keep phy down while booting*/
-		if (phy_booted_flag <= 0)
-			genphy_suspend(phydev);
-	}
+	if (ret < 0)
+		return ret;
 
 	ret = phy_scan_fixups(phydev);
 	if (ret < 0)
@@ -670,6 +575,7 @@ int phy_attach_direct(struct net_device *dev, struct phy_device *phydev,
 		      u32 flags, phy_interface_t interface)
 {
 	struct device *d = &phydev->dev;
+	struct module *bus_module;
 	int err;
 
 	/* Assume that if there is no driver, that it doesn't
@@ -692,6 +598,14 @@ int phy_attach_direct(struct net_device *dev, struct phy_device *phydev,
 	if (phydev->attached_dev) {
 		dev_err(&dev->dev, "PHY already attached\n");
 		return -EBUSY;
+	}
+
+	/* Increment the bus module reference count */
+	bus_module = phydev->bus->dev.driver ?
+		     phydev->bus->dev.driver->owner : NULL;
+	if (!try_module_get(bus_module)) {
+		dev_err(&dev->dev, "failed to get the bus module\n");
+		return -EIO;
 	}
 
 	phydev->attached_dev = dev;
@@ -759,8 +673,9 @@ EXPORT_SYMBOL(phy_attach);
 void phy_detach(struct phy_device *phydev)
 {
 	int i;
-	if (phydev->drv && phydev->drv->detach)
-		phydev->drv->detach(phydev);
+
+	if (phydev->bus->dev.driver)
+		module_put(phydev->bus->dev.driver->owner);
 
 	phydev->attached_dev->phydev = NULL;
 	phydev->attached_dev = NULL;
@@ -794,6 +709,7 @@ int phy_suspend(struct phy_device *phydev)
 		return phydrv->suspend(phydev);
 	return 0;
 }
+EXPORT_SYMBOL(phy_suspend);
 
 int phy_resume(struct phy_device *phydev)
 {
@@ -803,6 +719,7 @@ int phy_resume(struct phy_device *phydev)
 		return phydrv->resume(phydev);
 	return 0;
 }
+EXPORT_SYMBOL(phy_resume);
 
 /* Generic PHY support and helper functions */
 
@@ -964,6 +881,22 @@ int genphy_config_aneg(struct phy_device *phydev)
 }
 EXPORT_SYMBOL(genphy_config_aneg);
 
+/**
+ * genphy_aneg_done - return auto-negotiation status
+ * @phydev: target phy_device struct
+ *
+ * Description: Reads the status register and returns 0 either if
+ *   auto-negotiation is incomplete, or if there was an error.
+ *   Returns BMSR_ANEGCOMPLETE if auto-negotiation is done.
+ */
+int genphy_aneg_done(struct phy_device *phydev)
+{
+	int retval = phy_read(phydev, MII_BMSR);
+
+	return (retval < 0) ? retval : (retval & BMSR_ANEGCOMPLETE);
+}
+EXPORT_SYMBOL(genphy_aneg_done);
+
 static int gen10g_config_aneg(struct phy_device *phydev)
 {
 	return 0;
@@ -980,9 +913,6 @@ static int gen10g_config_aneg(struct phy_device *phydev)
 int genphy_update_link(struct phy_device *phydev)
 {
 	int status;
-
-	if (phydev->drv->update_link)
-		return phydev->drv->update_link(phydev);
 
 	/* Do a fake read */
 	status = phy_read(phydev, MII_BMSR);
@@ -1132,14 +1062,32 @@ static int gen10g_read_status(struct phy_device *phydev)
 	return 0;
 }
 
-static int genphy_config_init(struct phy_device *phydev)
+/**
+ * genphy_soft_reset - software reset the PHY via BMCR_RESET bit
+ * @phydev: target phy_device struct
+ *
+ * Description: Perform a software PHY reset using the standard
+ * BMCR_RESET bit and poll for the reset bit to be cleared.
+ *
+ * Returns: 0 on success, < 0 on failure
+ */
+int genphy_soft_reset(struct phy_device *phydev)
+{
+	int ret;
+
+	ret = phy_write(phydev, MII_BMCR, BMCR_RESET);
+	if (ret < 0)
+		return ret;
+
+	return phy_poll_reset(phydev);
+}
+EXPORT_SYMBOL(genphy_soft_reset);
+
+int genphy_config_init(struct phy_device *phydev)
 {
 	int val;
 	u32 features;
 
-	/* For now, I'll claim that the generic driver supports
-	 * all possible port types
-	 */
 	features = (SUPPORTED_TP | SUPPORTED_MII
 			| SUPPORTED_AUI | SUPPORTED_FIBRE |
 			SUPPORTED_BNC);
@@ -1172,11 +1120,18 @@ static int genphy_config_init(struct phy_device *phydev)
 			features |= SUPPORTED_1000baseT_Half;
 	}
 
-	phydev->supported = features;
-	phydev->advertising = features;
+	phydev->supported &= features;
+	phydev->advertising &= features;
 
 	return 0;
 }
+
+static int gen10g_soft_reset(struct phy_device *phydev)
+{
+	/* Do nothing for now */
+	return 0;
+}
+EXPORT_SYMBOL(genphy_config_init);
 
 static int gen10g_config_init(struct phy_device *phydev)
 {
@@ -1210,11 +1165,7 @@ static int gen10g_suspend(struct phy_device *phydev)
 int genphy_resume(struct phy_device *phydev)
 {
 	int value;
-	/*keep phy down while booting*/
-	if (phy_booted_flag <= 0)
-	{
-		return 0;
-	}
+
 	mutex_lock(&phydev->lock);
 
 	value = phy_read(phydev, MII_BMCR);
@@ -1229,6 +1180,38 @@ EXPORT_SYMBOL(genphy_resume);
 static int gen10g_resume(struct phy_device *phydev)
 {
 	return 0;
+}
+
+static void of_set_phy_supported(struct phy_device *phydev)
+{
+	struct device_node *node = phydev->dev.of_node;
+	u32 max_speed;
+
+	if (!IS_ENABLED(CONFIG_OF_MDIO))
+		return;
+
+	if (!node)
+		return;
+
+	if (!of_property_read_u32(node, "max-speed", &max_speed)) {
+		/* The default values for phydev->supported are provided by the PHY
+		 * driver "features" member, we want to reset to sane defaults fist
+		 * before supporting higher speeds.
+		 */
+		phydev->supported &= PHY_DEFAULT_FEATURES;
+
+		switch (max_speed) {
+		default:
+			return;
+
+		case SPEED_1000:
+			phydev->supported |= PHY_1000BT_FEATURES;
+		case SPEED_100:
+			phydev->supported |= PHY_100BT_FEATURES;
+		case SPEED_10:
+			phydev->supported |= PHY_10BT_FEATURES;
+		}
+	}
 }
 
 /**
@@ -1265,7 +1248,8 @@ static int phy_probe(struct device *dev)
 	 * or both of these values
 	 */
 	phydev->supported = phydrv->features;
-	phydev->advertising = phydrv->features;
+	of_set_phy_supported(phydev);
+	phydev->advertising = phydev->supported;
 
 	/* Set the state to READY by default */
 	phydev->state = PHY_READY;
@@ -1356,9 +1340,13 @@ static struct phy_driver genphy_driver[] = {
 	.phy_id		= 0xffffffff,
 	.phy_id_mask	= 0xffffffff,
 	.name		= "Generic PHY",
+	.soft_reset	= genphy_soft_reset,
 	.config_init	= genphy_config_init,
-	.features	= 0,
+	.features	= PHY_GBIT_FEATURES | SUPPORTED_MII |
+			  SUPPORTED_AUI | SUPPORTED_FIBRE |
+			  SUPPORTED_BNC,
 	.config_aneg	= genphy_config_aneg,
+	.aneg_done	= genphy_aneg_done,
 	.read_status	= genphy_read_status,
 	.suspend	= genphy_suspend,
 	.resume		= genphy_resume,
@@ -1367,6 +1355,7 @@ static struct phy_driver genphy_driver[] = {
 	.phy_id         = 0xffffffff,
 	.phy_id_mask    = 0xffffffff,
 	.name           = "Generic 10G PHY",
+	.soft_reset	= gen10g_soft_reset,
 	.config_init    = gen10g_config_init,
 	.features       = 0,
 	.config_aneg    = gen10g_config_aneg,
@@ -1380,10 +1369,6 @@ static int __init phy_init(void)
 {
 	int rc;
 
-	rc=phy_procfs_init();
-	if (rc)
-		return rc;
-	
 	rc = mdio_bus_init();
 	if (rc)
 		return rc;
@@ -1398,7 +1383,6 @@ static int __init phy_init(void)
 
 static void __exit phy_exit(void)
 {
-	remove_proc_entry(PHY_PROCFS_DIR, NULL);
 	phy_drivers_unregister(genphy_driver,
 			       ARRAY_SIZE(genphy_driver));
 	mdio_bus_exit();

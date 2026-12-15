@@ -1,7 +1,6 @@
 ccflags-$(CONFIG_DRM_TEGRA_DEBUG) += -DDEBUG
 
 tegra-drm-y := \
-	bus.o \
 	drm.o \
 	gem.o \
 	fb.o \
@@ -11,7 +10,16 @@ tegra-drm-y := \
 	hdmi.o \
 	mipi-phy.o \
 	dsi.o \
+	sor.o \
+	dpaux.o \
 	gr2d.o \
-	gr3d.o
+	gr3d.o \
+	falcon.o \
+	vic.o \
+	nvenc.o \
+	nvdec.o \
+	nvjpg.o \
+	isp.o \
+	vi.o
 
-obj-$(CONFIG_DRM_TEGRA) += tegra-drm.o
+obj-$(CONFIG_DRM_TEGRA) += tegra-drm.o camera/

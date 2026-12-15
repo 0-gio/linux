@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for
  * any purpose with or without fee is hereby granted, provided that the
@@ -13,34 +13,35 @@
  * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
  */
 
-
 #include <linux/delay.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/io.h>
 #include <linux/of_address.h>
 #include <linux/of_mdio.h>
 #include <linux/phy.h>
 #include <linux/platform_device.h>
 
-#define MDIO_CTRL_0_REG		(0x40)
-#define MDIO_CTRL_1_REG		(0x44)
-#define MDIO_CTRL_2_REG		(0x48)
-#define MDIO_CTRL_3_REG		(0x4c)
-#define MDIO_CTRL_4_REG		(0x50)
-#define MDIO_CTRL_4_ACCESS_BUSY		(1<<16)
-#define MDIO_CTRL_4_ACCESS_START	(1<<8)
-#define MDIO_CTRL_4_ACCESS_CODE_READ	(0)
-#define MDIO_CTRL_4_ACCESS_CODE_WRITE	(1)
-#define CTRL_0_REG_DEFAULT_VALUE	(0x150FF)
+#define MDIO_CTRL_0_REG		0x40
+#define MDIO_CTRL_1_REG		0x44
+#define MDIO_CTRL_2_REG		0x48
+#define MDIO_CTRL_3_REG		0x4c
+#define MDIO_CTRL_4_REG		0x50
+#define MDIO_CTRL_4_ACCESS_BUSY		BIT(16)
+#define MDIO_CTRL_4_ACCESS_START		BIT(8)
+#define MDIO_CTRL_4_ACCESS_CODE_READ		0
+#define MDIO_CTRL_4_ACCESS_CODE_WRITE	1
+#define CTRL_0_REG_DEFAULT_VALUE	0x150FF
 
 #define IPQ40XX_MDIO_RETRY	1000
-#define IPQ40XX_MDIO_DELAY	5
+#define IPQ40XX_MDIO_DELAY	10
 
 struct ipq40xx_mdio_data {
 	struct mii_bus		*mii_bus;
 	void __iomem		*membase;
-	int phy_irq[PHY_MAX_ADDR];
+	int			phy_irq[PHY_MAX_ADDR];
+	struct device		*dev;
 };
 
 static int ipq40xx_mdio_wait_busy(struct ipq40xx_mdio_data *am)
@@ -50,16 +51,16 @@ static int ipq40xx_mdio_wait_busy(struct ipq40xx_mdio_data *am)
 	for (i = 0; i < IPQ40XX_MDIO_RETRY; i++) {
 		unsigned int busy;
 
-		udelay(IPQ40XX_MDIO_DELAY);
-
-		busy = readl(am->membase + MDIO_CTRL_4_REG)&MDIO_CTRL_4_ACCESS_BUSY;
+		busy = readl(am->membase + MDIO_CTRL_4_REG) &
+			MDIO_CTRL_4_ACCESS_BUSY;
 		if (!busy)
 			return 0;
 
+		/* BUSY might take to be cleard by 15~20 times of loop */
 		udelay(IPQ40XX_MDIO_DELAY);
 	}
 
-	pr_err("%s: MDIO operation timed out\n", am->mii_bus->name);
+	dev_err(am->dev, "%s: MDIO operation timed out\n", am->mii_bus->name);
 
 	return -ETIMEDOUT;
 }
@@ -70,8 +71,10 @@ static int ipq40xx_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
 	int value = 0;
 	unsigned int cmd = 0;
 
+	lockdep_assert_held(&bus->mdio_lock);
+
 	if (ipq40xx_mdio_wait_busy(am))
-		return 0xffff;
+		return -ETIMEDOUT;
 
 	/* issue the phy address and reg */
 	writel((mii_id << 8) | regnum, am->membase + MDIO_CTRL_1_REG);
@@ -83,7 +86,7 @@ static int ipq40xx_mdio_read(struct mii_bus *bus, int mii_id, int regnum)
 
 	/* Wait read complete */
 	if (ipq40xx_mdio_wait_busy(am))
-		return 0xffff;
+		return -ETIMEDOUT;
 
 	/* Read data */
 	value = readl(am->membase + MDIO_CTRL_3_REG);
@@ -97,8 +100,10 @@ static int ipq40xx_mdio_write(struct mii_bus *bus, int mii_id, int regnum,
 	struct ipq40xx_mdio_data *am = bus->priv;
 	unsigned int cmd = 0;
 
+	lockdep_assert_held(&bus->mdio_lock);
+
 	if (ipq40xx_mdio_wait_busy(am))
-		return 0xffff;
+		return -ETIMEDOUT;
 
 	/* issue the phy address and reg */
 	writel((mii_id << 8) | regnum, am->membase + MDIO_CTRL_1_REG);
@@ -121,7 +126,7 @@ static int ipq40xx_mdio_probe(struct platform_device *pdev)
 {
 	struct ipq40xx_mdio_data *am;
 	struct resource *res;
-	int ret, i;
+	int i;
 
 	am = devm_kzalloc(&pdev->dev, sizeof(*am), GFP_KERNEL);
 	if (!am)
@@ -130,22 +135,18 @@ static int ipq40xx_mdio_probe(struct platform_device *pdev)
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res) {
 		dev_err(&pdev->dev, "no iomem resource found\n");
-		ret = -ENXIO;
-		goto err_out;
+		return -ENXIO;
 	}
 
 	am->membase = devm_ioremap_resource(&pdev->dev, res);
-	if (!am->membase) {
+	if (IS_ERR(am->membase)) {
 		dev_err(&pdev->dev, "unable to ioremap registers\n");
-		ret = -ENOMEM;
-		goto err_free_mdio;
+		return PTR_ERR(am->membase);
 	}
 
-	am->mii_bus = mdiobus_alloc();
-	if (am->mii_bus == NULL) {
-		ret = -ENOMEM;
-		goto err_iounmap;
-	}
+	am->mii_bus = devm_mdiobus_alloc(&pdev->dev);
+	if (!am->mii_bus)
+		return  -ENOMEM;
 
 	writel(CTRL_0_REG_DEFAULT_VALUE, am->membase + MDIO_CTRL_0_REG);
 
@@ -160,38 +161,20 @@ static int ipq40xx_mdio_probe(struct platform_device *pdev)
 	for (i = 0; i < PHY_MAX_ADDR; i++)
 		am->phy_irq[i] = PHY_POLL;
 
+	am->dev = &pdev->dev;
 	platform_set_drvdata(pdev, am);
 
-	ret = of_mdiobus_register(am->mii_bus, pdev->dev.of_node);
-	if (ret)
-		goto err_free_bus;
-
-	dev_info(&pdev->dev, "ipq40xx-mdio driver was registered\n");
-
-	return 0;
-
-err_free_bus:
-	mdiobus_free(am->mii_bus);
-err_iounmap:
-	iounmap(am->membase);
-err_free_mdio:
-	kfree(am);
-err_out:
-	return ret;
+	/* edma_axi_probe() use "am" drvdata.
+	 * ipq40xx_mdio_probe() must be called first.
+	 */
+	return of_mdiobus_register(am->mii_bus, pdev->dev.of_node);
 }
 
 static int ipq40xx_mdio_remove(struct platform_device *pdev)
 {
 	struct ipq40xx_mdio_data *am = platform_get_drvdata(pdev);
 
-	if (am) {
-		mdiobus_unregister(am->mii_bus);
-		mdiobus_free(am->mii_bus);
-		iounmap(am->membase);
-		kfree(am);
-		platform_set_drvdata(pdev, NULL);
-	}
-
+	mdiobus_unregister(am->mii_bus);
 	return 0;
 }
 
@@ -212,5 +195,9 @@ static struct platform_driver ipq40xx_mdio_driver = {
 
 module_platform_driver(ipq40xx_mdio_driver);
 
+#define DRV_VERSION     "1.0"
+
 MODULE_DESCRIPTION("IPQ40XX MDIO interface driver");
+MODULE_AUTHOR("Qualcomm Atheros");
+MODULE_VERSION(DRV_VERSION);
 MODULE_LICENSE("Dual BSD/GPL");

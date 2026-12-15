@@ -118,46 +118,6 @@
 
 #include <linux/netfilter_arp.h>
 
-#define _ARP_DUP_IP_CHECK_
-
-#ifdef _ARP_DUP_IP_CHECK_
-#include <linux/timer.h>	/* Add by yangnaijun, 25Jan2013 */
-/* Add by yangnaijun, 25Jan2013 
- * Limit the number of replies to bellow arp packets per seconds:
- * 1. IP conflict garp packets.
- * When receive such arp packets(in arp_process), we start a timer. The timer 
- * reset the replay count(int arp_count) every ARP_RESP_INTERVAL. 
- */
-#define ARP_COUNT_LIMIT 10		/* Limit in every interval. */
-#define ARP_RESP_INTERVAL (HZ * 2)	/* Interval to reset arp_count. */
-
-static struct timer_list arp_timer;
-static int arp_timer_on = 0;
-static int arp_count = 0;
-
-static void arp_timer_handle(unsigned long data)
-{
-	arp_count = 0;
-	mod_timer(&arp_timer, jiffies + ARP_RESP_INTERVAL);
-}
-
-static void arp_timer_start(void)
-{
-	if (arp_timer_on)
-	{
-		return;
-	}
-
-	init_timer(&arp_timer);
-	arp_timer.function = (void *)arp_timer_handle;
-	arp_timer.expires = jiffies + ARP_COUNT_LIMIT;
-	add_timer(&arp_timer);
-
-	arp_timer_on = 1;
-}
-/* End add */
-#endif
-
 /*
  *	Interface to generic neighbour cache.
  */
@@ -222,7 +182,7 @@ struct neigh_table arp_tbl = {
 		},
 	},
 	.gc_interval	= 30 * HZ,
-	.gc_thresh1	= 1,//128,/*  change to 1 by wanghao to resolve the arp table cannot be clean */
+	.gc_thresh1	= 128,
 	.gc_thresh2	= 512,
 	.gc_thresh3	= 1024,
 };
@@ -755,65 +715,6 @@ void arp_send(int type, int ptype, __be32 dest_ip,
 }
 EXPORT_SYMBOL(arp_send);
 
-#ifdef _ARP_DUP_IP_CHECK_
-
-#ifndef HBUFFERLEN
-#define HBUFFERLEN 30
-#endif
-
-/*
- *	Convert Mac Address to ASCII 
- *	Use a buffer[HBUFFERLEN] for buffer
- */
-char *mac2asc(char *buffer, unsigned char *ha, unsigned char addr_len) {
-	//const char hexbuf[] = "0123456789ABCDEF";
-	int j,k;
-
-#if defined(CONFIG_AX25) || defined(CONFIG_AX25_MODULE)
-	if (hatype == ARPHRD_AX25 || hatype == ARPHRD_NETROM)
-		ax2asc2((ax25_address *)ha, buffer);
-	else {
-#endif
-		for (k = 0, j = 0; k < HBUFFERLEN-3 && j < addr_len; j++) {
-			buffer[k++] = hex_asc_hi(ha[j]);
-			buffer[k++] = hex_asc_lo(ha[j]);
-			buffer[k++] = ':';
-	}
-		buffer[--k]=0;
-
-#if defined(CONFIG_AX25) || defined(CONFIG_AX25_MODULE)
-	}
-#endif
-	return buffer;
-}
-
-char *in_ntoa(__u32 in)
-{
-	static char buff[18];
-	char *p;
-
-	p = (char *) &in;
-	sprintf(buff, "%d.%d.%d.%d",
-		(p[0] & 255), (p[1] & 255), (p[2] & 255), (p[3] & 255));
-	return(buff);
-}
-
-/*
- *	Check if an IP is belonged to the dev
- */
-
-static int ip_belong_to_dev(u32 ip, struct in_device* in_dev)
-{
-	struct in_ifaddr *ifa_list = in_dev->ifa_list;
-	for (;ifa_list != NULL;ifa_list = ifa_list->ifa_next)
-	{
-		if (ifa_list->ifa_address == ip)
-			return 1;
-	}
-	return 0;
-}
-#endif
-
 /*
  *	Process an arp request.
  */
@@ -832,13 +733,11 @@ static int arp_process(struct sk_buff *skb)
 	struct neighbour *n;
 	struct net *net = dev_net(dev);
 	bool is_garp = false;
-#ifdef _ARP_DUP_IP_CHECK_
-	char hbuffer[HBUFFERLEN];
-#endif
 
 	/* arp_rcv below verifies the ARP header and verifies the device
 	 * is ARP'able.
 	 */
+
 	if (in_dev == NULL)
 		goto out;
 
@@ -932,53 +831,6 @@ static int arp_process(struct sk_buff *skb)
  *  and in the case of requests for us we add the requester to the arp
  *  cache.
  */
- 
-#ifdef _ARP_DUP_IP_CHECK_
-		/* The patch initially checked for duplicate IPs, but it's easy to check
-		 * for duplicate MACs at the same time too.  -- Marc */
-		if (!memcmp(sha,dev->dev_addr,dev->addr_len))
-		{
-			if (ip_route_input(skb, sip, tip, 0, dev) == 0)
-			{
-				rt = (struct rtable*)skb_dst(skb);
-				addr_type = rt->rt_type;
-		
-				if (addr_type == RTN_LOCAL)
-				{
-#ifdef IDONTRECEIVEMYOWNPACKETSBACK
-		/* This is an attempt at detecting that someone stole your MAC and your IP, but
-		* in some network configurations and with some switches, you will get your
-		* own packets back, so this warning would be triggered by error for too many
-		* people.
-		* It's disabled by default but I have left it there in case it's useful to 
-		* someone -- Marc <marcsoft@merlins.org> */
-					if (net_ratelimit()) {
-						printk(KERN_WARNING "We either got one of our ARP packets back because of a switch"
-							" or the network configuration, or some machine is using our MAC address %s and"
-							" our IP address %s\n",mac2asc(hbuffer,sha,dev->addr_len),in_ntoa(sip));
-					}
-#endif
-					goto gotdupemac;
-				}
-			}
-		}
-		else if (ip_belong_to_dev(sip, in_dev)) 		/* sender ip is our IP */					
-		{
-			arp_timer_start();
-		
-			if (arp_count < ARP_COUNT_LIMIT)
-			{
-				arp_count++;
-				/* reply to this bad boy */
-				arp_send(ARPOP_REPLY,ETH_P_ARP,sip,dev,sip,sha,dev->dev_addr,sha);
-				/* tell everyone I am the owner of this IP */
-				arp_send(ARPOP_REQUEST,ETH_P_ARP,sip,dev,sip,NULL,dev->dev_addr,NULL);
-				goto out;	
-			}
-		}
-#endif	
-
-gotdupemac:
 
 	/* Special case: IPv4 duplicate address detection packet (RFC2131) */
 	if (sip == 0) {
@@ -1101,10 +953,11 @@ static int arp_rcv(struct sk_buff *skb, struct net_device *dev,
 {
 	const struct arphdr *arp;
 
+	/* do not tweak dropwatch on an ARP we will ignore */
 	if (dev->flags & IFF_NOARP ||
 	    skb->pkt_type == PACKET_OTHERHOST ||
 	    skb->pkt_type == PACKET_LOOPBACK)
-		goto freeskb;
+		goto consumeskb;
 
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
@@ -1122,6 +975,9 @@ static int arp_rcv(struct sk_buff *skb, struct net_device *dev,
 
 	return NF_HOOK(NFPROTO_ARP, NF_ARP_IN, skb, dev, NULL, arp_process);
 
+consumeskb:
+	consume_skb(skb);
+	return 0;
 freeskb:
 	kfree_skb(skb);
 out_of_mem:

@@ -203,7 +203,6 @@ struct neigh_table {
 	void			(*proxy_redo)(struct sk_buff *skb);
 	char			*id;
 	struct neigh_parms	parms;
-	/* HACK. gc_* should follow parms without a gap! */
 	int			gc_interval;
 	int			gc_thresh1;
 	int			gc_thresh2;
@@ -224,11 +223,6 @@ static inline int neigh_parms_family(struct neigh_parms *p)
 {
 	return p->tbl->family;
 }
-
-struct neigh_mac_update {
-	unsigned char old_mac[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))];
-	unsigned char update_mac[ALIGN(MAX_ADDR_LEN, sizeof(unsigned long))];
-};
 
 #define NEIGH_PRIV_ALIGN	sizeof(long long)
 #define NEIGH_ENTRY_SIZE(size)	ALIGN((size), NEIGH_PRIV_ALIGN)
@@ -308,9 +302,6 @@ void __neigh_for_each_release(struct neigh_table *tbl,
 void pneigh_for_each(struct neigh_table *tbl,
 		     void (*cb)(struct pneigh_entry *));
 
-extern void neigh_mac_update_register_notify(struct notifier_block *nb);
-extern void neigh_mac_update_unregister_notify(struct notifier_block *nb);
-
 struct neigh_seq_state {
 	struct seq_net_private p;
 	struct neigh_table *tbl;
@@ -382,7 +373,7 @@ static inline int neigh_event_send(struct neighbour *neigh, struct sk_buff *skb)
 	return 0;
 }
 
-#ifdef CONFIG_BRIDGE_NETFILTER
+#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
 static inline int neigh_hh_bridge(struct hh_cache *hh, struct sk_buff *skb)
 {
 	unsigned int seq, hh_alen;

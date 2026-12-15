@@ -4,6 +4,7 @@
 #include <linux/rtnetlink.h>
 #include <linux/net_tstamp.h>
 #include <linux/wireless.h>
+#include <net/sock.h>
 #include <net/wext.h>
 
 /*
@@ -115,35 +116,6 @@ static int dev_ifconf(struct net *net, char __user *arg)
 	return copy_to_user(arg, &ifc, sizeof(struct ifconf)) ? -EFAULT : 0;
 }
 
-/* add by wanghao for WAN detection, interfaces to make priv_flags visible for userspace  */
-#define SIOCSIFPRIVFLAGS    SIOCDEVPRIVATE + 0xa  /* set device priv_flags */
-#define SIOCGIFPRIVFLAGS    SIOCDEVPRIVATE + 0xb  /* get device priv_flags */
-
-
-#define ifr_iflags ifr_ifru.ifru_ivalue
-
-unsigned int dev_get_privflags(const struct net_device *dev)
-{
-	return dev->priv_flags;
-}
-
-int dev_change_privflags(struct net_device *dev, unsigned int flags)
-{
-	int old_flags = dev->priv_flags;
-	
-	if ((old_flags ^ flags) & IFF_WAN_DEV) {
-	    if (old_flags & IFF_WAN_DEV){
-	        dev->priv_flags &= ~IFF_WAN_DEV;
-	    }
-	    else {
-	        dev->priv_flags |= IFF_WAN_DEV;
-	    }
-	}
-
-	return 0;
-}
-/* add end  */
-
 /*
  *	Perform the SIOCxIFxxx calls, inside rcu_read_lock()
  */
@@ -156,12 +128,6 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 		return -ENODEV;
 
 	switch (cmd) {
-		/* add by wanghao for WAN detection  */
-	case SIOCGIFPRIVFLAGS:
-        	ifr->ifr_iflags = dev_get_privflags(dev);
-        	return 0;
-		/* add end  */
-		
 	case SIOCGIFFLAGS:	/* Get interface flags */
 		ifr->ifr_flags = (short) dev_get_flags(dev);
 		return 0;
@@ -283,11 +249,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 	ops = dev->netdev_ops;
 
 	switch (cmd) {
-		/* add by wanghao for WAN detection  */
-	case SIOCSIFPRIVFLAGS:
-		return dev_change_privflags(dev, ifr->ifr_iflags);
-		/* add end  */
-		
 	case SIOCSIFFLAGS:	/* Set interface flags */
 		return dev_change_flags(dev, ifr->ifr_flags);
 
@@ -405,11 +366,8 @@ void dev_load(struct net *net, const char *name)
 	no_module = !dev;
 	if (no_module && capable(CAP_NET_ADMIN))
 		no_module = request_module("netdev-%s", name);
-	if (no_module && capable(CAP_SYS_MODULE)) {
-		if (!request_module("%s", name))
-			pr_warn("Loading kernel module for a network device with CAP_SYS_MODULE (deprecated).  Use CAP_NET_ADMIN and alias netdev-%s instead.\n",
-				name);
-	}
+	if (no_module && capable(CAP_SYS_MODULE))
+		request_module("%s", name);
 }
 EXPORT_SYMBOL(dev_load);
 
@@ -470,9 +428,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 *	- atomic and do not require locking.
 	 *	- return a value
 	 */
-	/* add by wanghao for WAN detection  */
-	case SIOCGIFPRIVFLAGS:
-	/* add end  */
 	case SIOCGIFFLAGS:
 	case SIOCGIFMETRIC:
 	case SIOCGIFMTU:
@@ -514,9 +469,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 *	- require strict serialization.
 	 *	- return a value
 	 */
-	/* add by wanghao for WAN detection  */
-	case SIOCSIFPRIVFLAGS:
-	/* add end  */
 	case SIOCGMIIPHY:
 	case SIOCGMIIREG:
 	case SIOCSIFNAME:
@@ -568,7 +520,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 	case SIOCSHWTSTAMP:
-		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
+		if (!android_ns_capable(net, CAP_NET_ADMIN))
 			return -EPERM;
 		/* fall through */
 	case SIOCBONDSLAVEINFOQUERY:

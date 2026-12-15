@@ -97,8 +97,6 @@ struct amd_chipset_type {
 	u8 rev;
 };
 
-#ifndef CONFIG_PCI_DISABLE_COMMON_QUIRKS
-
 static struct amd_chipset_info {
 	struct pci_dev	*nb_dev;
 	struct pci_dev	*smbus_dev;
@@ -456,10 +454,6 @@ void usb_amd_dev_put(void)
 }
 EXPORT_SYMBOL_GPL(usb_amd_dev_put);
 
-#endif /* CONFIG_PCI_DISABLE_COMMON_QUIRKS */
-
-#if IS_ENABLED(CONFIG_USB_UHCI_HCD)
-
 /*
  * Make sure the controller is completely inactive, unable to
  * generate interrupts or do DMA.
@@ -539,16 +533,7 @@ reset_needed:
 	uhci_reset_hc(pdev, base);
 	return 1;
 }
-#else
-int uhci_check_and_reset_hc(struct pci_dev *pdev, unsigned long base)
-{
-	return 0;
-}
-
-#endif
 EXPORT_SYMBOL_GPL(uhci_check_and_reset_hc);
-
-#ifndef CONFIG_PCI_DISABLE_COMMON_QUIRKS
 
 static inline int io_type_enabled(struct pci_dev *pdev, unsigned int mask)
 {
@@ -586,8 +571,7 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 {
 	void __iomem *base;
 	u32 control;
-	u32 fminterval = 0;
-	bool no_fminterval = false;
+	u32 fminterval;
 	int cnt;
 
 	if (!mmio_resource_enabled(pdev, 0))
@@ -596,13 +580,6 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 	base = pci_ioremap_bar(pdev, 0);
 	if (base == NULL)
 		return;
-
-	/*
-	 * ULi M5237 OHCI controller locks the whole system when accessing
-	 * the OHCI_FMINTERVAL offset.
-	 */
-	if (pdev->vendor == PCI_VENDOR_ID_AL && pdev->device == 0x5237)
-		no_fminterval = true;
 
 	control = readl(base + OHCI_CONTROL);
 
@@ -642,9 +619,7 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 	}
 
 	/* software reset of the controller, preserving HcFmInterval */
-	if (!no_fminterval)
-		fminterval = readl(base + OHCI_FMINTERVAL);
-
+	fminterval = readl(base + OHCI_FMINTERVAL);
 	writel(OHCI_HCR, base + OHCI_CMDSTATUS);
 
 	/* reset requires max 10 us delay */
@@ -653,9 +628,7 @@ static void quirk_usb_handoff_ohci(struct pci_dev *pdev)
 			break;
 		udelay(1);
 	}
-
-	if (!no_fminterval)
-		writel(fminterval, base + OHCI_FMINTERVAL);
+	writel(fminterval, base + OHCI_FMINTERVAL);
 
 	/* Now the controller is safely in SUSPEND and nothing can wake it up */
 	iounmap(base);
@@ -1110,4 +1083,3 @@ static void quirk_usb_early_handoff(struct pci_dev *pdev)
 }
 DECLARE_PCI_FIXUP_CLASS_FINAL(PCI_ANY_ID, PCI_ANY_ID,
 			PCI_CLASS_SERIAL_USB, 8, quirk_usb_early_handoff);
-#endif

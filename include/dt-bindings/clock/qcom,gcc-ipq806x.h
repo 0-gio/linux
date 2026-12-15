@@ -238,7 +238,6 @@
 #define PLL0_VOTE				221
 #define PLL3					222
 #define PLL3_VOTE				223
-#define PLL4					224
 #define PLL4_VOTE				225
 #define PLL8					226
 #define PLL8_VOTE				227
@@ -249,7 +248,7 @@
 #define PLL14					232
 #define PLL14_VOTE				233
 #define PLL18					234
-#define CE5_A_CLK				235
+#define CE5_SRC					235
 #define CE5_H_CLK				236
 #define CE5_CORE_CLK				237
 #define CE3_SLEEP_CLK				238
@@ -289,11 +288,5 @@
 #define UBI32_CORE2_CLK_SRC			278
 #define UBI32_CORE1_CLK				279
 #define UBI32_CORE2_CLK				280
-#define NSSTCM_CLK_SRC				281
-#define NSSTCM_CLK				282
-#define NSS_CORE_CLK				283 /* Virtual */
-#define CE5_A_CLK_SRC				284
-#define CE5_H_CLK_SRC				285
-#define CE5_CORE_CLK_SRC			286
 
 #endif

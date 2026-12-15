@@ -16,7 +16,6 @@
 #include <linux/phy.h>
 #include <linux/interrupt.h>
 #include <linux/dma-mapping.h>
-#include <linux/platform_data/b53.h>
 #include <bcm47xx_nvram.h>
 
 static const struct bcma_device_id bgmac_bcma_tbl[] = {
@@ -1406,17 +1405,6 @@ static void bgmac_mii_unregister(struct bgmac *bgmac)
 	mdiobus_free(mii_bus);
 }
 
-static struct b53_platform_data bgmac_b53_pdata = {
-};
-
-static struct platform_device bgmac_b53_dev = {
-	.name		= "b53-srab-switch",
-	.id		= -1,
-	.dev		= {
-		.platform_data = &bgmac_b53_pdata,
-	},
-};
-
 /**************************************************
  * BCMA bus ops
  **************************************************/
@@ -1448,7 +1436,7 @@ static int bgmac_probe(struct bcma_device *core)
 		return -ENOMEM;
 	net_dev->netdev_ops = &bgmac_netdev_ops;
 	net_dev->irq = core->irq;
-	SET_ETHTOOL_OPS(net_dev, &bgmac_ethtool_ops);
+	net_dev->ethtool_ops = &bgmac_ethtool_ops;
 	bgmac = netdev_priv(net_dev);
 	bgmac->net_dev = net_dev;
 	bgmac->core = core;
@@ -1533,16 +1521,6 @@ static int bgmac_probe(struct bcma_device *core)
 		goto err_dma_free;
 	}
 
-	if (core->id.id != BCMA_CHIP_ID_BCM4707 &&
-	    core->id.id != BCMA_CHIP_ID_BCM53018 &&
-	    !bgmac_b53_pdata.regs) {
-		bgmac_b53_pdata.regs = ioremap_nocache(0x18007000, 0x1000);
-
-		err = platform_device_register(&bgmac_b53_dev);
-		if (!err)
-			bgmac->b53_device = &bgmac_b53_dev;
-	}
-
 	err = register_netdev(bgmac->net_dev);
 	if (err) {
 		bgmac_err(bgmac, "Cannot register net device\n");
@@ -1570,10 +1548,6 @@ err_netdev_free:
 static void bgmac_remove(struct bcma_device *core)
 {
 	struct bgmac *bgmac = bcma_get_drvdata(core);
-
-	if (bgmac->b53_device)
-		platform_device_unregister(&bgmac_b53_dev);
-	bgmac->b53_device = NULL;
 
 	netif_napi_del(&bgmac->napi);
 	unregister_netdev(bgmac->net_dev);

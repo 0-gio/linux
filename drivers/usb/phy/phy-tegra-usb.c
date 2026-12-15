@@ -33,7 +33,6 @@
 #include <linux/usb/otg.h>
 #include <linux/usb/ulpi.h>
 #include <linux/usb/of.h>
-#include <asm/mach-types.h>
 #include <linux/usb/ehci_def.h>
 #include <linux/usb/tegra_usb_phy.h>
 #include <linux/regulator/consumer.h>
@@ -150,6 +149,7 @@
 
 #define UTMIP_BIAS_CFG1		0x83c
 #define   UTMIP_BIAS_PDTRK_COUNT(x)	(((x) & 0x1f) << 3)
+#define   UTMIP_BIAS_DEBOUNCE_TIMESCALE(x) (((x) & 0x3f) << 8)
 
 /* For Tegra30 and above only, the address is different in Tegra20 */
 #define USB_USBMODE		0x1f8
@@ -165,11 +165,19 @@ struct tegra_xtal_freq {
 	u8 enable_delay;
 	u8 stable_count;
 	u8 active_delay;
-	u8 xtal_freq_count;
-	u16 debounce;
+	u16 xtal_freq_count;
+	u32 debounce;
 };
 
 static const struct tegra_xtal_freq tegra_freq_table[] = {
+	{
+		.freq = 38400000,
+		.enable_delay = 0x05,
+		.stable_count = 0x96,
+		.active_delay = 0x18,
+		.xtal_freq_count = 0x177,
+		.debounce = 0x17700,
+	},
 	{
 		.freq = 12000000,
 		.enable_delay = 0x02,
@@ -401,10 +409,22 @@ static int utmi_phy_power_on(struct tegra_usb_phy *phy)
 	val |= UTMIP_HS_SYNC_START_DLY(config->hssync_start_delay);
 	writel(val, base + UTMIP_HSRX_CFG1);
 
-	val = readl(base + UTMIP_DEBOUNCE_CFG0);
-	val &= ~UTMIP_BIAS_DEBOUNCE_A(~0);
-	val |= UTMIP_BIAS_DEBOUNCE_A(phy->freq->debounce);
-	writel(val, base + UTMIP_DEBOUNCE_CFG0);
+	if (phy->freq->freq >= 38400000) {
+		val = readl(base + UTMIP_DEBOUNCE_CFG0);
+		val &= ~UTMIP_BIAS_DEBOUNCE_A(~0);
+		val |= UTMIP_BIAS_DEBOUNCE_A(phy->freq->debounce / 2);
+		writel(val, base + UTMIP_DEBOUNCE_CFG0);
+
+		val = readl(base + UTMIP_BIAS_CFG1);
+		val &= ~UTMIP_BIAS_DEBOUNCE_TIMESCALE(~0);
+		val |= UTMIP_BIAS_DEBOUNCE_TIMESCALE(0x1);
+		writel(val, base + UTMIP_BIAS_CFG1);
+	} else {
+		val = readl(base + UTMIP_DEBOUNCE_CFG0);
+		val &= ~UTMIP_BIAS_DEBOUNCE_A(~0);
+		val |= UTMIP_BIAS_DEBOUNCE_A(phy->freq->debounce);
+		writel(val, base + UTMIP_DEBOUNCE_CFG0);
+	}
 
 	val = readl(base + UTMIP_MISC_CFG0);
 	val &= ~UTMIP_SUSPEND_EXIT_ON_EDGE;
@@ -470,7 +490,10 @@ static int utmi_phy_power_on(struct tegra_usb_phy *phy)
 
 	val = readl(base + UTMIP_BIAS_CFG1);
 	val &= ~UTMIP_BIAS_PDTRK_COUNT(~0);
-	val |= UTMIP_BIAS_PDTRK_COUNT(0x5);
+	if (phy->freq->freq == 38400000)
+		val |= UTMIP_BIAS_PDTRK_COUNT(0x15);
+	else
+		val |= UTMIP_BIAS_PDTRK_COUNT(0x5);
 	writel(val, base + UTMIP_BIAS_CFG1);
 
 	val = readl(base + UTMIP_SPARE_CFG0);
@@ -686,10 +709,8 @@ static int ulpi_phy_power_off(struct tegra_usb_phy *phy)
 	return gpio_direction_output(phy->reset_gpio, 0);
 }
 
-static void tegra_usb_phy_close(struct usb_phy *x)
+static void tegra_usb_phy_close(struct tegra_usb_phy *phy)
 {
-	struct tegra_usb_phy *phy = container_of(x, struct tegra_usb_phy, u_phy);
-
 	if (!IS_ERR(phy->vbus))
 		regulator_disable(phy->vbus);
 
@@ -965,7 +986,7 @@ static const struct tegra_phy_soc_config tegra30_soc_config = {
 	.requires_extra_tuning_parameters = true,
 };
 
-static struct of_device_id tegra_usb_phy_id_table[] = {
+static const struct of_device_id tegra_usb_phy_id_table[] = {
 	{ .compatible = "nvidia,tegra30-usb-phy", .data = &tegra30_soc_config },
 	{ .compatible = "nvidia,tegra20-usb-phy", .data = &tegra20_soc_config },
 	{ },
@@ -1061,14 +1082,13 @@ static int tegra_usb_phy_probe(struct platform_device *pdev)
 	if (err < 0)
 		return err;
 
-	tegra_phy->u_phy.shutdown = tegra_usb_phy_close;
 	tegra_phy->u_phy.set_suspend = tegra_usb_phy_suspend;
 
 	platform_set_drvdata(pdev, tegra_phy);
 
 	err = usb_add_phy_dev(&tegra_phy->u_phy);
 	if (err < 0) {
-		tegra_usb_phy_close(&tegra_phy->u_phy);
+		tegra_usb_phy_close(tegra_phy);
 		return err;
 	}
 
@@ -1080,6 +1100,7 @@ static int tegra_usb_phy_remove(struct platform_device *pdev)
 	struct tegra_usb_phy *tegra_phy = platform_get_drvdata(pdev);
 
 	usb_remove_phy(&tegra_phy->u_phy);
+	tegra_usb_phy_close(tegra_phy);
 
 	return 0;
 }

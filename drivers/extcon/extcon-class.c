@@ -31,6 +31,7 @@
 #include <linux/extcon.h>
 #include <linux/slab.h>
 #include <linux/sysfs.h>
+#include <linux/of.h>
 
 /*
  * extcon_cable_name suggests the standard cable names for commonly used
@@ -564,6 +565,102 @@ static void dummy_sysfs_dev_release(struct device *dev)
 {
 }
 
+/*
+ * extcon_dev_allocate() - Allocate the memory of extcon device.
+ * @supported_cable:	Array of supported cable names ending with NULL.
+ *			If supported_cable is NULL, cable name related APIs
+ *			are disabled.
+ *
+ * This function allocates the memory for extcon device without allocating
+ * memory in each extcon provider driver and initialize default setting for
+ * extcon device.
+ *
+ * Return the pointer of extcon device if success or ERR_PTR(err) if fail
+ */
+struct extcon_dev *extcon_dev_allocate(const char **supported_cable)
+{
+	struct extcon_dev *edev;
+
+	edev = kzalloc(sizeof(*edev), GFP_KERNEL);
+	if (!edev)
+		return ERR_PTR(-ENOMEM);
+
+	edev->max_supported = 0;
+	edev->supported_cable = supported_cable;
+
+	return edev;
+}
+
+/*
+ * extcon_dev_free() - Free the memory of extcon device.
+ * @edev:	the extcon device to free
+ */
+void extcon_dev_free(struct extcon_dev *edev)
+{
+	kfree(edev);
+}
+EXPORT_SYMBOL_GPL(extcon_dev_free);
+
+static int devm_extcon_dev_match(struct device *dev, void *res, void *data)
+{
+	struct extcon_dev **r = res;
+
+	if (WARN_ON(!r || !*r))
+		return 0;
+
+	return *r == data;
+}
+
+static void devm_extcon_dev_release(struct device *dev, void *res)
+{
+	extcon_dev_free(*(struct extcon_dev **)res);
+}
+
+/**
+ * devm_extcon_dev_allocate - Allocate managed extcon device
+ * @dev:		device owning the extcon device being created
+ * @supported_cable:	Array of supported cable names ending with NULL.
+ *			If supported_cable is NULL, cable name related APIs
+ *			are disabled.
+ *
+ * This function manages automatically the memory of extcon device using device
+ * resource management and simplify the control of freeing the memory of extcon
+ * device.
+ *
+ * Returns the pointer memory of allocated extcon_dev if success
+ * or ERR_PTR(err) if fail
+ */
+struct extcon_dev *devm_extcon_dev_allocate(struct device *dev,
+					    const char **supported_cable)
+{
+	struct extcon_dev **ptr, *edev;
+
+	ptr = devres_alloc(devm_extcon_dev_release, sizeof(*ptr), GFP_KERNEL);
+	if (!ptr)
+		return ERR_PTR(-ENOMEM);
+
+	edev = extcon_dev_allocate(supported_cable);
+	if (IS_ERR(edev)) {
+		devres_free(ptr);
+		return edev;
+	}
+
+	edev->dev.parent = dev;
+
+	*ptr = edev;
+	devres_add(dev, ptr);
+
+	return edev;
+}
+EXPORT_SYMBOL_GPL(devm_extcon_dev_allocate);
+
+void devm_extcon_dev_free(struct device *dev, struct extcon_dev *edev)
+{
+	WARN_ON(devres_release(dev, devm_extcon_dev_release,
+			       devm_extcon_dev_match, edev));
+}
+EXPORT_SYMBOL_GPL(devm_extcon_dev_free);
+
 /**
  * extcon_dev_register() - Register a new extcon device
  * @edev	: the new extcon device (should be allocated before calling)
@@ -599,6 +696,8 @@ int extcon_dev_register(struct extcon_dev *edev)
 
 	edev->dev.class = extcon_class;
 	edev->dev.release = extcon_dev_release;
+	if (!edev->node)
+		edev->node = edev->dev.parent->of_node;
 
 	edev->name = edev->name ? edev->name : dev_name(edev->dev.parent);
 	if (IS_ERR_OR_NULL(edev->name)) {
@@ -817,6 +916,253 @@ void extcon_dev_unregister(struct extcon_dev *edev)
 	put_device(&edev->dev);
 }
 EXPORT_SYMBOL_GPL(extcon_dev_unregister);
+
+static void devm_extcon_dev_unreg(struct device *dev, void *res)
+{
+	extcon_dev_unregister(*(struct extcon_dev **)res);
+}
+
+/**
+ * devm_extcon_dev_register() - Resource-managed extcon_dev_register()
+ * @dev:	device to allocate extcon device
+ * @edev:	the new extcon device to register
+ *
+ * Managed extcon_dev_register() function. If extcon device is attached with
+ * this function, that extcon device is automatically unregistered on driver
+ * detach. Internally this function calls extcon_dev_register() function.
+ * To get more information, refer that function.
+ *
+ * If extcon device is registered with this function and the device needs to be
+ * unregistered separately, devm_extcon_dev_unregister() should be used.
+ *
+ * Returns 0 if success or negaive error number if failure.
+ */
+int devm_extcon_dev_register(struct device *dev, struct extcon_dev *edev)
+{
+	struct extcon_dev **ptr;
+	int ret;
+
+	ptr = devres_alloc(devm_extcon_dev_unreg, sizeof(*ptr), GFP_KERNEL);
+	if (!ptr)
+		return -ENOMEM;
+
+	ret = extcon_dev_register(edev);
+	if (ret) {
+		devres_free(ptr);
+		return ret;
+	}
+
+	*ptr = edev;
+	devres_add(dev, ptr);
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(devm_extcon_dev_register);
+
+/**
+ * devm_extcon_dev_unregister() - Resource-managed extcon_dev_unregister()
+ * @dev:	device the extcon belongs to
+ * @edev:	the extcon device to unregister
+ *
+ * Unregister extcon device that is registered with devm_extcon_dev_register()
+ * function.
+ */
+void devm_extcon_dev_unregister(struct device *dev, struct extcon_dev *edev)
+{
+	WARN_ON(devres_release(dev, devm_extcon_dev_unreg,
+			       devm_extcon_dev_match, edev));
+}
+EXPORT_SYMBOL_GPL(devm_extcon_dev_unregister);
+
+#ifdef CONFIG_OF
+/*
+ * extcon_get_edev_by_phandle - Get the extcon device from devicetree
+ * @dev - instance to the given device
+ * @index - index into list of extcon_dev
+ *
+ * return the instance of extcon device
+ */
+struct extcon_dev *extcon_get_edev_by_phandle(struct device *dev, int index)
+{
+	struct device_node *node;
+	struct extcon_dev *edev;
+
+	if (!dev->of_node) {
+		dev_err(dev, "device does not have a device node entry\n");
+		return ERR_PTR(-EINVAL);
+	}
+
+	node = of_parse_phandle(dev->of_node, "extcon", index);
+	if (!node) {
+		dev_err(dev, "failed to get phandle in %s node\n",
+			dev->of_node->full_name);
+		return ERR_PTR(-ENODEV);
+	}
+
+	edev = extcon_get_extcon_dev(node->name);
+	if (!edev) {
+		dev_err(dev, "unable to get extcon device : %s\n", node->name);
+		return ERR_PTR(-ENODEV);
+	}
+
+	return edev;
+}
+#else
+struct extcon_dev *extcon_get_edev_by_phandle(struct device *dev, int index)
+{
+	return ERR_PTR(-ENOSYS);
+}
+#endif /* CONFIG_OF */
+EXPORT_SYMBOL_GPL(extcon_get_edev_by_phandle);
+
+static struct extcon_dev *of_extcon_dev_get_by_cable_name(
+		struct device_node *np, const char *cable_name,
+		int *cable_index)
+{
+	struct extcon_dev *edev = NULL;
+	struct of_phandle_args npspec;
+	int ret;
+	int index = 0;
+
+	/*
+	 * For named cable, first look up the name in the "extcon-names"
+	 * property.  If it cannot be found, the index will be an error
+	 * code, and of_extcon_dev_get_by_name() will fail.
+	 */
+	if (cable_name)
+		index = of_property_match_string(np, "extcon-cable-names",
+					cable_name);
+
+	ret = of_parse_phandle_with_args(np, "extcon-cables", "#extcon-cells",
+						index, &npspec);
+	if (ret < 0)
+		return ERR_PTR(ret);
+
+	mutex_lock(&extcon_dev_list_lock);
+	list_for_each_entry(edev, &extcon_dev_list, entry) {
+		if (edev->node == npspec.np)
+			goto out;
+	}
+	edev = NULL;
+out:
+	mutex_unlock(&extcon_dev_list_lock);
+
+	of_node_put(npspec.np);
+	if (!edev) {
+		if (cable_name && index >= 0) {
+			pr_err("ERROR: could not get extcon-dev %s:%s(%i)\n",
+					np->full_name,
+					cable_name ? cable_name : "", index);
+			return ERR_PTR(-EPROBE_DEFER);
+		}
+	}
+
+	*cable_index = index;
+	return edev;
+}
+
+struct extcon_cable *extcon_get_extcon_cable(struct device *dev,
+			const char *cable_name)
+{
+	struct extcon_cable *ecable;
+	struct extcon_dev *edev;
+	int index = -1;
+
+	if (!dev || !dev->of_node)
+		return ERR_PTR(-EINVAL);
+
+	edev = of_extcon_dev_get_by_cable_name(dev->of_node,
+					cable_name, &index);
+
+	if (IS_ERR(edev) || index < 0)
+		return ERR_PTR(-EPROBE_DEFER);
+
+	ecable = kzalloc(sizeof(*ecable), GFP_KERNEL);
+	if (!ecable)
+		return ERR_PTR(-ENOMEM);
+
+	ecable->edev = edev->cables[index].edev;
+	ecable->cable_index = index;
+	return ecable;
+}
+EXPORT_SYMBOL_GPL(extcon_get_extcon_cable);
+
+struct extcon_cable *extcon_get_extcon_cable_by_extcon_name(
+		const char *extcon_name, const char *cable_name)
+{
+	struct extcon_cable *ecable;
+	struct extcon_dev *edev;
+	int index = -1;
+	int ret;
+
+	if (!extcon_name)
+		return ERR_PTR(-EINVAL);
+
+	edev = extcon_get_extcon_dev(extcon_name);
+	if (!edev)
+		return ERR_PTR(-EPROBE_DEFER);
+
+	ret = extcon_find_cable_index(edev, cable_name);
+	if (ret < 0) {
+		dev_err(&edev->dev, "extcon %s does not have cable %s\n",
+			extcon_name, cable_name);
+		return ERR_PTR(-EINVAL);
+	}
+	index = ret;
+
+	ecable = kzalloc(sizeof(*ecable), GFP_KERNEL);
+	if (!ecable)
+		return ERR_PTR(-ENOMEM);
+
+	ecable->edev = edev->cables[index].edev;
+	ecable->cable_index = index;
+	return ecable;
+}
+EXPORT_SYMBOL_GPL(extcon_get_extcon_cable_by_extcon_name);
+
+struct extcon_dev *extcon_get_extcon_dev_by_cable(struct device *dev,
+			const char *cable_name)
+{
+	struct extcon_dev *edev;
+	int index = -1;
+
+	if (!dev || !dev->of_node || !cable_name)
+		return ERR_PTR(-EINVAL);
+
+	edev = of_extcon_dev_get_by_cable_name(dev->of_node,
+					cable_name, &index);
+
+	if (IS_ERR(edev) || index < 0)
+		return ERR_PTR(-EPROBE_DEFER);
+	return edev;
+}
+EXPORT_SYMBOL_GPL(extcon_get_extcon_dev_by_cable);
+
+/**
+ * extcon_register_cable_interest() - Register a notifier for a state change of a
+ *				specific cable, not an entier set of cables of a
+ *				extcon device.
+ * @obj:		an empty extcon_specific_cable_nb object to be returned.
+ * @cable_info:		Extcon cable returned by extcon_get_extcon_cable
+ * @nb:			the notifier block to get notified.
+ *
+ */
+int extcon_register_cable_interest(struct extcon_specific_cable_nb *obj,
+		struct extcon_cable *ext_cable, struct notifier_block *nb)
+{
+	if (!obj || !ext_cable || !nb)
+		return -EINVAL;
+
+	if (!ext_cable->edev || ext_cable->cable_index < 0)
+		return -ENODEV;
+
+	obj->edev = ext_cable->edev;
+	obj->cable_index = ext_cable->cable_index;
+	obj->user_nb = nb;
+	obj->internal_nb.notifier_call = _call_per_cable;
+	return raw_notifier_chain_register(&obj->edev->nh, &obj->internal_nb);
+}
+EXPORT_SYMBOL_GPL(extcon_register_cable_interest);
 
 static int __init extcon_class_init(void)
 {

@@ -27,12 +27,12 @@ typedef int ion_user_handle_t;
  * @ION_HEAP_TYPE_SYSTEM:	 memory allocated via vmalloc
  * @ION_HEAP_TYPE_SYSTEM_CONTIG: memory allocated via kmalloc
  * @ION_HEAP_TYPE_CARVEOUT:	 memory allocated from a prereserved
- * 				 carveout heap, allocations are physically
- * 				 contiguous
+ *				 carveout heap, allocations are physically
+ *				 contiguous
  * @ION_HEAP_TYPE_DMA:		 memory allocated via DMA API
  * @ION_NUM_HEAPS:		 helper for iterating over heaps, a bit mask
- * 				 is used to identify the heaps, so only 32
- * 				 total heap types are supported
+ *				 is used to identify the heaps, so only 32
+ *				 total heap types are supported
  */
 enum ion_heap_type {
 	ION_HEAP_TYPE_SYSTEM,
@@ -50,7 +50,7 @@ enum ion_heap_type {
 #define ION_HEAP_CARVEOUT_MASK		(1 << ION_HEAP_TYPE_CARVEOUT)
 #define ION_HEAP_TYPE_DMA_MASK		(1 << ION_HEAP_TYPE_DMA)
 
-#define ION_NUM_HEAP_IDS		sizeof(unsigned int) * 8
+#define ION_NUM_HEAP_IDS		(sizeof(unsigned int) * 8)
 
 /**
  * allocation flags - the lower 16 bits are used by core ion, the upper 16
@@ -63,6 +63,12 @@ enum ion_heap_type {
 #define ION_FLAG_CACHED_NEEDS_SYNC 2	/* mappings of this buffer will created
 					   at mmap time, if this is set
 					   caches must be managed manually */
+
+/**
+ * cache maintenance flags
+ */
+#define ION_CACHEMAINT_FOR_DEVICE (1<<0)  /* sync buffer for the device */
+#define ION_CACHEMAINT_FOR_CPU    (1<<1)  /* sync buffer for the CPU */
 
 /**
  * DOC: Ion Userspace API
@@ -78,7 +84,7 @@ enum ion_heap_type {
  * @align:		required alignment of the allocation
  * @heap_id_mask:	mask of heap ids to allocate from
  * @flags:		flags passed to heap
- * @handle:		pointer that will be populated with a cookie to use to 
+ * @handle:		pointer that will be populated with a cookie to use to
  *			refer to this allocation
  *
  * Provided by userspace as an argument to the ioctl
@@ -126,6 +132,49 @@ struct ion_custom_data {
 	unsigned int cmd;
 	unsigned long arg;
 };
+
+/**
+ * struct ion_cachemaint_data - metadata passed from userspace for
+ * cache maintenance
+ * @fd:        a file descriptor representing the buffer
+ * @ptr:       ptr to start of the cache maintenance region
+ * @length:    length of cache maintenance operation
+ * @flags:     cachemaint flags specifying the operation
+ */
+struct ion_cachemaint_data {
+	int fd;
+	unsigned long ptr;
+	size_t length;
+	unsigned int flags;
+};
+
+struct ion_debugfs_handle_header {
+	unsigned int version;
+};
+
+/**
+ * struct ion_debugfs_handle_entry - process's handle metadata passed to
+ * userspace for Android memtrack HAL
+ * @heap_id:      id of heap
+ * @size:         size of handle
+ * @flags:        flags passed from userspace during handle allocation
+ * @handle_count: count of handles referencing underlying ion buffer
+ * @mapped_size:  part of handle that is currently mapped to the process
+ */
+struct ion_debugfs_handle_entry {
+	unsigned int heap_id;
+	size_t size;
+	unsigned int flags;
+	unsigned int handle_count;
+	size_t mapped_size;
+};
+
+/**
+ * ION_DUMMY_CUSTOM_CMD_CACHEMAINT - cache maintenance
+ */
+#define ION_DUMMY_CUSTOM_CMD_CACHEMAINT					\
+	_IOWR(ION_DUMMY_MAGIC, 1, struct ion_dummy_custom_cmd_cachemaint)
+
 
 #define ION_IOC_MAGIC		'I'
 
@@ -184,6 +233,28 @@ struct ion_custom_data {
  * this will make the buffer in memory coherent.
  */
 #define ION_IOC_SYNC		_IOWR(ION_IOC_MAGIC, 7, struct ion_fd_data)
+
+/**
+ * DOC: ION_IOC_CACHEMAINT - cache maintenance for CPU/device shared buffer
+ *
+ * Performs cache maintenance for persistent buffers shared by CPU and
+ * device for non-coherent I/O systems. A typical use pattern is as
+ * follows:
+ *   1) CPU reads/modifies buffer data
+ *   2) do cachemaint for device
+ *   3) device reads/modifies buffer data
+ *   4) do cachemaint for CPU
+ *   5) goto 1
+ * Remark that it may be tempting to combine steps 2 and 4 and do
+ * cachemaint for both. However, this is not generally safe, as CPU
+ * might perform speculative reads to fill up the cache.
+ *
+ * Also note that cache maintenance operations can be conservative. In
+ * general, the start of the operation is rounded down to a cacheline
+ * border and the end of the operation is rounded up, respectively.
+ */
+#define ION_IOC_CACHEMAINT					\
+	_IOW(ION_IOC_MAGIC, 8, struct ion_cachemaint_data)
 
 /**
  * DOC: ION_IOC_CUSTOM - call architecture specific ion ioctl

@@ -74,6 +74,7 @@ struct qca_baldur_hs_phy {
 	struct usb_phy phy;
 
 	void __iomem *base;
+	void __iomem *qscratch_base;
 
 	struct reset_control *por_rst;
 	struct reset_control *srif_rst;
@@ -85,70 +86,18 @@ struct qca_baldur_hs_phy {
 
 #define	phy_to_dw_phy(x)	container_of((x), struct qca_baldur_hs_phy, phy)
 
-/**
- * Write register.
- *
- * @base - PHY base virtual address.
- * @offset - register offset.
- * @val - value to write.
- */
-static inline void qca_baldur_hs_write(void __iomem *base, u32 offset, u32 val)
-{
-	writel(val, base + offset);
-}
-
-/**
- * Read register.
- *
- * @base - PHY base virtual address.
- * @offset - register offset.
- */
-static inline u32 qca_baldur_hs_read(void __iomem *base, u32 offset)
-{
-	u32 val;
-
-	val = readl(base + offset);
-	return val;
-}
-
-/**
- * Write register and read back masked value to confirm it is written
- *
- * @base - PHY base virtual address.
- * @offset - register offset.
- * @mask - register bitmask specifying what should be updated
- * @val - value to write.
- */
-static inline void qca_baldur_hs_write_readback(void __iomem *base, u32 offset,
-		const u32 mask, u32 val)
-{
-	u32 write_val, tmp = readl(base + offset);
-
-	tmp &= ~mask;		/* retain other bits */
-	write_val = tmp | val;
-
-	writel(write_val, base + offset);
-
-	/* Read back to see if val was written */
-	tmp = readl(base + offset);
-	tmp &= mask;		/* clear other bits */
-
-	if (tmp != val)
-		pr_err("write: %x to BALDUR PHY: %x FAILED\n", val, offset);
-}
-
 static int qca_baldur_phy_read(struct usb_phy *x, u32 reg)
 {
 	struct qca_baldur_hs_phy *phy = phy_to_dw_phy(x);
 
-	return qca_baldur_hs_read(phy->base, reg);
+	return readl(phy->base + reg);
 }
 
 static int qca_baldur_phy_write(struct usb_phy *x, u32 val, u32 reg)
 {
 	struct qca_baldur_hs_phy *phy = phy_to_dw_phy(x);
 
-	qca_baldur_hs_write(phy->base, reg, val);
+	writel(val, phy->base + reg);
 	return 0;
 }
 
@@ -170,22 +119,22 @@ static int qca_baldur_hs_phy_init(struct usb_phy *x)
 
 	if (!phy->emulation) {
 		/* perform PHY register writes */
-		qca_baldur_hs_write(phy->base, PHY_CTRL0_ADDR, PHY_CTRL0_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL1_ADDR, PHY_CTRL1_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL2_ADDR, PHY_CTRL2_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL3_ADDR, PHY_CTRL3_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL4_ADDR, PHY_CTRL4_VAL);
-		qca_baldur_hs_write(phy->base, PHY_MISC_ADDR, PHY_MISC_VAL);
-		qca_baldur_hs_write(phy->base, PHY_IPG_ADDR, PHY_IPG_VAL);
+		writel(PHY_CTRL0_VAL, phy->base + PHY_CTRL0_ADDR);
+		writel(PHY_CTRL1_VAL, phy->base + PHY_CTRL1_ADDR);
+		writel(PHY_CTRL2_VAL, phy->base + PHY_CTRL2_ADDR);
+		writel(PHY_CTRL3_VAL, phy->base + PHY_CTRL3_ADDR);
+		writel(PHY_CTRL4_VAL, phy->base + PHY_CTRL4_ADDR);
+		writel(PHY_MISC_VAL, phy->base + PHY_MISC_ADDR);
+		writel(PHY_IPG_VAL, phy->base + PHY_IPG_ADDR);
 	} else {
 		/* perform PHY register writes */
-		qca_baldur_hs_write(phy->base, PHY_CTRL0_EMU_ADDR, PHY_CTRL0_EMU_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL1_EMU_ADDR, PHY_CTRL1_EMU_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL2_EMU_ADDR, PHY_CTRL2_EMU_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL3_EMU_ADDR, PHY_CTRL3_EMU_VAL);
-		qca_baldur_hs_write(phy->base, PHY_CTRL4_EMU_ADDR, PHY_CTRL4_EMU_VAL);
-		qca_baldur_hs_write(phy->base, PHY_MISC_EMU_ADDR, PHY_MISC_EMU_VAL);
-		qca_baldur_hs_write(phy->base, PHY_IPG_EMU_ADDR, PHY_IPG_EMU_VAL);
+		writel(PHY_CTRL0_EMU_VAL, phy->base + PHY_CTRL0_EMU_ADDR);
+		writel(PHY_CTRL1_EMU_VAL, phy->base + PHY_CTRL1_EMU_ADDR);
+		writel(PHY_CTRL2_EMU_VAL, phy->base + PHY_CTRL2_EMU_ADDR);
+		writel(PHY_CTRL3_EMU_VAL, phy->base + PHY_CTRL3_EMU_ADDR);
+		writel(PHY_CTRL4_EMU_VAL, phy->base + PHY_CTRL4_EMU_ADDR);
+		writel(PHY_MISC_EMU_VAL, phy->base + PHY_MISC_EMU_ADDR);
+		writel(PHY_IPG_EMU_VAL, phy->base + PHY_IPG_EMU_ADDR);
 	}
 
 	msleep(10);
@@ -200,7 +149,6 @@ static int qca_baldur_hs_get_resources(struct qca_baldur_hs_phy *phy)
 {
 	struct platform_device *pdev = to_platform_device(phy->dev);
 	struct resource *res;
-	struct device_node *np = NULL;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	phy->base = devm_ioremap_resource(phy->dev, res);
@@ -215,10 +163,8 @@ static int qca_baldur_hs_get_resources(struct qca_baldur_hs_phy *phy)
 	if (IS_ERR(phy->srif_rst))
 		return PTR_ERR(phy->srif_rst);
 
-	np = of_node_get(pdev->dev.of_node);
-	if (of_property_read_u32(np, "qca,host", &phy->host)
-			|| of_property_read_u32(np, "qca,emulation", &phy->emulation)) {
-		pr_err("%s: error reading critical device node properties\n", np->name);
+	if (of_property_read_u32(pdev->dev.of_node, "qca,host", &phy->host)) {
+		dev_err(&pdev->dev, "error reading critical device node properties\n");
 		return -EFAULT;
 	}
 

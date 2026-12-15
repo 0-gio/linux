@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2013, 2015 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2013, 2016 The Linux Foundation. All rights reserved.
  *
  * This software is licensed under the terms of the GNU General Public
  * License version 2, as published by the Free Software Foundation, and
@@ -14,7 +14,6 @@
 #include <linux/kernel.h>
 #include <linux/bitops.h>
 #include <linux/err.h>
-#include <linux/bug.h>
 #include <linux/delay.h>
 #include <linux/export.h>
 #include <linux/clk-provider.h>
@@ -66,8 +65,8 @@ static void clk_qcapll_disable(struct clk_hw *hw)
 static int clk_qcapll_is_enabled(struct clk_hw *hw)
 {
 	u32 config;
-
 	struct clk_qcapll *pll = to_clk_qcapll(hw);
+
 	regmap_read(pll->clkr.regmap, pll->config_reg, &config);
 	return config & PLL_PLLPWD_MASK;
 }
@@ -106,7 +105,7 @@ clk_qcapll_recalc_rate(struct clk_hw *hw, unsigned long parent_rate)
 	else if (tgt_div_frac == 0x19168)
 		return 197568000;
 
-	return -1;
+	return 0;
 }
 
 static const
@@ -124,7 +123,7 @@ struct pll_freq_tbl *find_freq(const struct pll_freq_tbl *f, unsigned long rate)
 
 static long
 clk_qcapll_determine_rate(struct clk_hw *hw, unsigned long rate,
-			  unsigned long *p_rate, struct clk **p)
+			  unsigned long *p_rate, struct clk_hw **p)
 {
 	struct clk_qcapll *pll = to_clk_qcapll(hw);
 	const struct pll_freq_tbl *f;
@@ -142,7 +141,6 @@ clk_qcapll_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long p_rate)
 	struct clk_qcapll *pll = to_clk_qcapll(hw);
 	const struct pll_freq_tbl *f;
 	u32 val, mask;
-	int ret;
 
 	f = find_freq(pll->freq_tbl, rate);
 	if (!f)
@@ -159,9 +157,7 @@ clk_qcapll_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long p_rate)
 	val |= f->refdiv << PLL_REFDIV_SHFT;
 
 	mask = PLL_POSTDIV_MASK | PLL_REFDIV_MASK;
-	ret = regmap_update_bits(pll->clkr.regmap, pll->config_reg, mask, val);
-	if (ret)
-		return ret;
+	regmap_update_bits(pll->clkr.regmap, pll->config_reg, mask, val);
 
 	clk_qcapll_enable(hw);
 
@@ -170,16 +166,11 @@ clk_qcapll_set_rate(struct clk_hw *hw, unsigned long rate, unsigned long p_rate)
 
 	mask = PLL_TGT_FRAC_MASK | PLL_TGT_INT_MASK;
 	regmap_update_bits(pll->clkr.regmap, pll->mod_reg, mask, val);
-	if (ret)
-		return ret;
 
-	/* Start the PLL start the Modulation. */
-	ret = regmap_update_bits(pll->clkr.regmap, pll->mod_reg,
-				 PLL_MODULATION_START, 0);
-	if (ret)
-		return ret;
+	/* Start the PLL to initiate the Modulation. */
+	regmap_update_bits(pll->clkr.regmap, pll->mod_reg, PLL_MODULATION_START, 0);
 
-	/* Wait until PLL is locked. */
+	/* Wait until PLL is locked. Refer DPLL document for IPQ4019. This is recommended settling time for the PLL*/
 	udelay(50);
 
 	return 0;
