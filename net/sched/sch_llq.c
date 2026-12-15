@@ -54,7 +54,7 @@
 
 /* -------------------------------------------------------------------- */
 #define LLQ_TRACE   0	/* trace output for most functions */
-#define LLQ_QTRACE	0   /* trace output for enqueue/dequeue/requeue/drop */
+#define LLQ_QTRACE	0   /* trace output for enqueue/dequeue/drop */
 #define LLQ_DEBUG   0   /* show class structure after change */
 /* -------------------------------------------------------------------- */
 
@@ -76,10 +76,10 @@ struct llq_class
 
     struct tc_llq_copt params;
 
-    struct gnet_stats_basic    bstats; /* enqueued bytes */
-    struct gnet_stats_queue    qstats;
-    struct gnet_stats_basic    tbstats; /* transmitted bytes */
-	struct gnet_stats_rate_est rate_est;
+    struct gnet_stats_basic_packed    bstats; /* enqueued bytes */
+    struct gnet_stats_queue           qstats;
+    struct gnet_stats_basic_packed    tbstats; /* transmitted bytes */
+	struct gnet_stats_rate_est        rate_est;
 
     int                        refcnt;
 
@@ -342,45 +342,6 @@ llq_enqueue(struct sk_buff *skb, struct Qdisc *sch)
    sch->qstats.drops++;
    kfree_skb(skb);
    llq_qtrace("llq_enqueue: dropped (no class)"); 
-   return NET_XMIT_DROP;
-}
-
-static int
-llq_requeue(struct sk_buff *skb, struct Qdisc *sch)
-{
-   //struct llq_sched_data *llq = (struct llq_sched_data *)qdisc_priv(sch);
-   struct llq_class *cl = llq_classify(skb, sch);
-   int err = NET_XMIT_CN;
-
-   llq_qtrace("llq_requeue: start"); 
-
-   if (cl) {
-	   struct llq_class_head *head = cl->head;
-	   cl->tbstats.packets--;
-	   cl->tbstats.bytes -= skb->len;
-	   if (head->nclasses > 1) {
-		  cl->deficit += skb->len;
-		  head->classes = cl;
-	   }
-	   if ((err = cl->q->ops->requeue(skb, cl->q)) == NET_XMIT_SUCCESS) {
-		  sch->qstats.requeues++;
-		  cl->qstats.requeues++;
-		  sch->q.qlen++;
-		  head = cl->head;
-		  if (head->qlen++ == 0)
-			 llq_activate_head(head);
-		  llq_qtrace("llq_requeue: done"); 
-		  return NET_XMIT_SUCCESS;
-	   }
-	   sch->qstats.drops++;
-	   cl->qstats.drops++;
-	   llq_qtrace("llq_requeue: requeue failed"); 
-	   return err;
-   }
-   sch->qstats.drops++;
-   cl->qstats.drops++;
-   kfree_skb(skb);
-   llq_qtrace("llq_requeue: drop, no class"); 
    return NET_XMIT_DROP;
 }
 
@@ -884,7 +845,7 @@ static int llq_class_add(struct Qdisc *sch, struct llq_class *cl)
 		 printk(KERN_ERR "llq: too much different priorities\n");
 		 return -ENOBUFS;
 	  }
-      nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_KERNEL);
+      nhead = (struct llq_class_head *)kmalloc(sizeof(*nhead), GFP_ATOMIC);
       if (nhead == 0)
          return -ENOMEM;
       memset(nhead, 0, sizeof(*nhead));
@@ -1145,7 +1106,7 @@ struct Qdisc_ops llq_qdisc_ops =
     .priv_size  =   sizeof(struct llq_sched_data),
     .enqueue    =   llq_enqueue,
     .dequeue    =   llq_dequeue,
-    .requeue    =   llq_requeue,
+	.peek       =   qdisc_peek_dequeued,
     .drop       =   llq_drop,
     .init       =   llq_init,
     .reset      =   llq_reset,

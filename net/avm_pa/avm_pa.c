@@ -1,10 +1,10 @@
-#define AVM_PA_VERSION "4.3.10 2014-09-21"
+#define AVM_PA_VERSION "4.3.8 2014-07-08"
 /*
  * Packet Accelerator Interface
  *
  * vim:set expandtab shiftwidth=3 softtabstop=3:
  * 
- * Copyright (c) 2011-2014 AVM GmbH <info@avm.de>
+ * Copyright (c) 2011-2013 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -82,18 +82,6 @@
  *   CREATE -> pa_session_activate() -> ACTIVE
  *   ACTIVE -> pa_kill_session()     -> DEAD
  *   DEAD   -> pa_session_gc()       -> FREE
- *
- * Changes for 4.3.10:
- * - pa_session_get lieferte sessions mit session_id 0
- *   => alte Sessions in /proc/net/avm_pa/bessions
- * - FUSIV: Session vom WLAN expireten immer sofort, da in
- *          avm_pa_hardware_session_report() die Counter immer 0 sind.
- * - FUSIV: Guard gegen Crashes in handle_fp_bridge_pkt() und
- *          handle_fp_route_pkt() weil die Session in den Wald zeigt.
- *
- * Changes for 4.3.9:
- * - Pid groups eingefuehrt (WLAN-Repeater 1750)
- * - Ingress Pid change check only for unicast
  *
  * Changes for 4.3.8:
  * - Bugfix: bridge packets were cut, when third position of
@@ -2399,7 +2387,6 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
    struct avm_pa_global *ctx = &pa_glob;
    u32 hash = macaddr_hash(mac);
    struct avm_pa_macaddr *p;
-   int pid_group = PA_PID(ctx, pid_handle)->ecfg.pid_group;
    int pid_changed = 0;
    AVM_PA_LOCK_DECLARE;
 
@@ -2407,13 +2394,9 @@ static void pa_check_and_handle_ingress_pid_change(unsigned char mac[ETH_ALEN],
    
    for (p = ctx->macaddr_hash[hash%CONFIG_AVM_PA_MAX_SESSION]; p; p = p->link) {
       if (memcmp(mac, &p->mac, ETH_ALEN) == 0) {
-         if (p->pid_handle != pid_handle) {
-            struct avm_pa_pid *pid = PA_PID(ctx, p->pid_handle);
-            if (pid->ingress_pid_handle != pid_handle) {
-               if (pid_group == 0 || pid_group != pid->ecfg.pid_group)
-                  pid_changed = 1;
-            }
-         }
+         if (   p->pid_handle != pid_handle
+             && PA_PID(ctx, p->pid_handle)->ingress_pid_handle != pid_handle)
+            pid_changed = 1;
          break;
       }
    }
@@ -2608,7 +2591,7 @@ pa_session_get_unlocked(avm_session_handle session_handle)
    struct avm_pa_session *session;
 
    session = PA_SESSION(ctx, session_handle);
-   if (!pa_session_valid(session) || session->session_handle == 0)
+   if (!pa_session_valid(session))
       session = 0;
    return session;
 }
@@ -2932,7 +2915,7 @@ static void pa_show_session(struct avm_pa_session *session,
          snprintf(buf, sizeof(buf), "%u", (unsigned)egress->output.cpmac_prio);
          (*fprintffunc)(arg, "%-10s: %s\n", prompt, buf);
          if (pid->prioack_enabled) {
-            prompt = "ack prio pkts";
+            /*--- prompt = "ack prio pkts"; ---*/
             snprintf(buf, sizeof(buf), "%u (accl acks %u)", pid->prioack_acks, pid->prioack_accl_acks);
          }
       } else {
@@ -3626,10 +3609,8 @@ static int avm_pa_pid_receive(avm_pid_handle pid_handle, PKT *pkt)
    if ((ethh = pa_get_ethhdr(pid->ingress_framing, pkt)) != 0) {
       if ((session = pa_bsession_search(pid, ethh_hash(ethh), ethh)) != 0)
          goto accelerate;
-      if ((ethh->h_dest[0] & 1) == 0) {
-         if ((pid->ecfg.flags & AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK) == 0)
-            pa_check_and_handle_ingress_pid_change(ethh->h_source, pid_handle);
-      }
+      if ((pid->ecfg.flags & AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK) == 0)
+         pa_check_and_handle_ingress_pid_change(ethh->h_source, pid_handle);
    }
 
    info->ingress_pid_handle = pid_handle;
@@ -4353,8 +4334,6 @@ int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
       return -1;
    memset(&pid->ecfg, 0, sizeof(struct avm_pa_pid_ecfg));
    switch (ecfg->version) {
-      case 3:
-        pid->ecfg.pid_group = ecfg->pid_group;
       case 2:
         pid->ecfg.rx_slow = ecfg->rx_slow;
         pid->ecfg.rx_slow_arg = ecfg->rx_slow_arg;

@@ -13,6 +13,9 @@ endif
 ifeq ($(CONFIG_AR9),y)
   ifxmips_ptm-objs := ifxmips_ptm_adsl.o ifxmips_ptm_ar9.o
 endif
+ifeq ($(CONFIG_AR10),y)
+  ifxmips_ptm-objs := ifxmips_ptm_adsl.o ifxmips_ptm_vr9.o
+endif
 ifeq ($(CONFIG_VR9),y)
   ifxmips_ptm-objs := ifxmips_ptm_vdsl.o ifxmips_ptm_vr9.o
 endif

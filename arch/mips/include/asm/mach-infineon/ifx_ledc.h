@@ -212,6 +212,51 @@
   \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of Ephy Duplex LED
  */
 #define IFX_LED_EXT_SRC_EPHY_DUPLEX_LED     IFX_LED_EXT_SRC_GPHY0_LED0
+/*!
+  \def IFX_LED_EXT_SRC_GPHY2_LED0
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of GPHY2 LED0
+ */
+#define IFX_LED_EXT_SRC_GPHY2_LED0          8
+/*!
+  \def IFX_LED_EXT_SRC_GPHY2_LED1
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of GPHY2 LED1
+ */
+#define IFX_LED_EXT_SRC_GPHY2_LED1          9
+/*!
+  \def IFX_LED_EXT_SRC_GPHY2_LED2
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of GPHY2 LED2
+ */
+#define IFX_LED_EXT_SRC_GPHY2_LED2          10
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SB_LQ
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link Quality Single Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_SB_LQ          11
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_DB_LQ
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link Quality Dual Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_DB_LQ          12
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SB_LA
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link/Activity Single Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_SB_LA          13
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_DB_LA
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Link/Activity Dual Band LED
+ */
+#define IFX_LED_EXT_SRC_WLAN_DB_LA          14
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SECU0
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Security LED0 (Dual Color)
+ */
+#define IFX_LED_EXT_SRC_WLAN_SECU0          15
+/*!
+  \def IFX_LED_EXT_SRC_WLAN_SECU1
+  \brief field "source" and "source_mask" of struct "ifx_ledc_config_param" - index of WLAN Security LED1 (Dual Color)
+ */
+#define IFX_LED_EXT_SRC_WLAN_SECU1          16
 
 /*@}*/
 
@@ -251,6 +296,7 @@ struct ifx_ledc_config_param {
     unsigned long   update_clock;           /*!< input, Select the source of update clock, 0 - Software, 1 - GPT, 2 - FPI */
     unsigned long   fpid;                   /*!< input, If FPI is the source of update clock, set the divider */
                                             /*!< input, else if GPT is the source, set the frequency (unit 1/10Hz)  */
+                                            /*!< input, else if SOFTWARE is the source, set the frequency (unit 1/10Hz), or 0 stands for update on request */
     unsigned long   store_mode;             /*!< input, Set clock mode or single pulse mode for store signal, 0 - single store, 1 - shift clock store */
     unsigned long   fpis;                   /*!< input, FPI is the source of shift clock, set the divider */
     unsigned long   data_offset;            /*!< input, Set cycles to be inserted before data is transmitted (0 - 3) */
@@ -296,6 +342,7 @@ struct ifx_ledc_config_param {
 #ifdef __KERNEL__
   int ifx_ledc_set_blink(unsigned int led, unsigned int blink);
   int ifx_ledc_set_data(unsigned int led, unsigned int data);
+int ifx_ledc_set_data2(unsigned int led1, unsigned int data1, unsigned int led2, unsigned int data2);
   int ifx_ledc_config(struct ifx_ledc_config_param *param);
 #endif
 

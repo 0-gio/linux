@@ -9,25 +9,6 @@
  *	as published by the Free Software Foundation; either version
  *	2 of the License, or (at your option) any later version.
  */
-/*----------------------------------------------------------------------------
-// Copyright 2007, Texas Instruments Incorporated
-//
-// This program has been modified from its original operation by Texas Instruments
-// to do the following:
-//
-// 1. TI Layer 2 Selective Packet Handling Framework
-// 2. Support for the TI packet processor
-//
-// THIS MODIFIED SOFTWARE AND DOCUMENTATION ARE PROVIDED
-// "AS IS," AND TEXAS INSTRUMENTS MAKES NO REPRESENTATIONS
-// OR WARRENTIES, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-// TO, WARRANTIES OF MERCHANTABILITY OR FITNESS FOR ANY
-// PARTICULAR PURPOSE OR THAT THE USE OF THE SOFTWARE OR
-// DOCUMENTATION WILL NOT INFRINGE ANY THIRD PARTY PATENTS,
-// COPYRIGHTS, TRADEMARKS OR OTHER RIGHTS.
-//
-// These changes are covered as per original license
-//-----------------------------------------------------------------------------*/
 
 #ifndef _BR_PRIVATE_H
 #define _BR_PRIVATE_H
@@ -35,10 +16,6 @@
 #include <linux/netdevice.h>
 #include <linux/if_bridge.h>
 #include <net/route.h>
-
-#if CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
-#include <linux/ap2ap_apstatistics.h>
-#endif
 
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
@@ -69,9 +46,6 @@ struct apBridgeEntryInfo
 	void            *pApBridgeEntry;
 	unsigned short  hashValue;
 	unsigned char   apId;
-#if CONFIG_FUSIV_KERNEL_APSTATISTICS_PER_INTERFACE
-    struct ap2ap_fastpath_apStatistics_s apPrevStatistics;
-#endif
 };
 #endif
 
@@ -79,21 +53,6 @@ struct mac_addr
 {
 	unsigned char	addr[6];
 };
-
-/* Packet Processor Specific Flags */
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-
-/* The status of a FDB entry is defaulted to this, indicating that there is no
- * PP session activity corresponding to this FDB entry and can be deleted 
- * as per bridge aging logic. */
-#define     TI_PP_FDB_INACTIVE      0x0
-
-/* When this flag is set in the status of a FDB entry, it indicates that PP has 
- * a session active corresponding to it and it should not be deleted although
- * "aged out" in the bridge. */
-#define     TI_PP_FDB_ACTIVE        0x1
-
-#endif
 
 struct net_bridge_fdb_entry
 {
@@ -104,24 +63,70 @@ struct net_bridge_fdb_entry
 	struct net_bridge_port		*dst;
 
 	struct rcu_head			rcu;
-	atomic_t			use_count;
 	unsigned long			ageing_timer;
 	mac_addr			addr;
 	unsigned char			is_local;
 	unsigned char			is_static;
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-    /* To maintain and monitor FDB entry to PP session mapping, we store 
-     * the corresponding PP session handle in the FDB entry. */
-    int                 ti_pp_session_handle;
-   
-    /* The status indicates whether a corresponding session exists 
-     * in the PP for this FDB entry. The legal values for this flag 
-     * are "TI_PP_FDB_INACTIVE" (default) and "TI_PP_FDB_ACTIVE" 
-     * (set when PP has a mapping for this FDB entry). */
-    int                 ti_pp_fdb_status;
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
 };
+
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+
+typedef enum {
+	IPV4 = 0,
+	IPV6,
+} ptype_t;
+
+struct ipaddr {
+	ptype_t type;
+	union {
+		struct in_addr ip4;
+		struct in6_addr ip6;
+	} addr;
+};
+
+typedef struct ipaddr ipaddr_t;
+
+enum igmp_ver {
+    IGMPV1 = 1,
+    IGMPV2,
+    IGMPV3,
+};
+
+enum mld_ver {
+    MLDV1 = 1,
+    MLDV2,
+};
+
+/* Set router port ioctl request */
+struct router_port {
+	ptype_t type;
+    u32 if_index; /* interface index */
+    u32 expires; /* expiry time */
+};
+
+/* Multicast group record ioctl request */
+struct br_grp_rec {
+    u32 if_index;   /* interface index */
+    ipaddr_t gaddr;          /* Group address */
+    u32 filter_mode;    /* Filter mode */
+    u32 compat;    /* Compatibility mode */
+    u32 nsrc;       /* number of sources */
+    ipaddr_t slist[0];   /* source list */
+};
+
+struct net_bridge_mg_entry
+{
+    struct hlist_node		hlist;
+    ipaddr_t				gaddr;              /* Group ipaddr */
+    u8						filter_mode;        /* 0 = EX, 1 = IN */
+    u8						compat_mode;   /* 1 = v1, 2 = v2, 3 = v3 */
+    struct net_bridge_port	*port;
+    struct rcu_head			rcu;
+    u32						saddr_cnt;
+    ipaddr_t				saddr[0];           /* Array of src ipaddr */
+};
+
+#endif /* CONFIG_IFX_IGMP_SNOOPING */
 
 struct net_bridge_port
 {
@@ -141,28 +146,27 @@ struct net_bridge_port
 	bridge_id			designated_bridge;
 	u32				path_cost;
 	u32				designated_cost;
+	unsigned long			designated_age;
 
 	struct timer_list		forward_delay_timer;
 	struct timer_list		hold_timer;
 	struct timer_list		message_age_timer;
 	struct kobject			kobj;
 	struct rcu_head			rcu;
-};
 
-#ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
-struct l2_sph
-{
-    /* Function that handles the packet */
-    int (*packet_handler)(struct sk_buff *skb);
-    /* Priority of the function handler. Handlers installed with lower 
-     * priority number are called before a handler installed with 
-     * a higher priority number 
-     */
-    int priority;
-    struct l2_sph *prev;
-    struct l2_sph *next;
+	unsigned long 			flags;
+#define BR_HAIRPIN_MODE		0x00000001
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+	u32						mghash_secret;
+	u32						mghash_secret6;
+	spinlock_t				mghash_lock;
+	struct hlist_head		mghash[BR_HASH_SIZE];
+	u8						igmp_router_port;
+	struct timer_list		igmp_router_timer;
+	u8						mld_router_port;
+	struct timer_list		mld_router_timer;
+#endif /* CONFIG_IFX_IGMP_SNOOPING */
 };
-#endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */
 
 struct net_bridge
 {
@@ -217,20 +221,9 @@ struct net_bridge
 	struct timer_list		topology_change_timer;
 	struct timer_list		gc_timer;
 	struct kobject			*ifobj;
-
+ 
 	int				        automatic_mac_disabled; /* AVM */
  
-#ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
-	struct l2_sph                   *selective_packet_handler;
-#endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */
-#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
-        /* 
-         * 'bridgeVlanAddr' is used to store the vlanId
-         * of that bridge. When a bridge has interface
-         * like eth0.10 then, the bridgeVlanAddr is 10 
-         */
-	unsigned short                  bridgeVlanAddr;
-#endif
 };
 
 extern struct notifier_block br_device_notifier;
@@ -244,7 +237,8 @@ static inline int br_is_root_bridge(const struct net_bridge *br)
 
 /* br_device.c */
 extern void br_dev_setup(struct net_device *dev);
-extern int br_dev_xmit(struct sk_buff *skb, struct net_device *dev);
+extern netdev_tx_t br_dev_xmit(struct sk_buff *skb,
+			       struct net_device *dev);
 
 /* br_fdb.c */
 extern int br_fdb_init(void);
@@ -257,9 +251,7 @@ extern void br_fdb_delete_by_port(struct net_bridge *br,
 				  const struct net_bridge_port *p, int do_all);
 extern struct net_bridge_fdb_entry *__br_fdb_get(struct net_bridge *br,
 						 const unsigned char *addr);
-extern struct net_bridge_fdb_entry *br_fdb_get(struct net_bridge *br,
-					       unsigned char *addr);
-extern void br_fdb_put(struct net_bridge_fdb_entry *ent);
+extern int br_fdb_test_addr(struct net_device *dev, unsigned char *addr);
 extern int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 			  unsigned long count, unsigned long off);
 extern int br_fdb_insert(struct net_bridge *br,
@@ -354,15 +346,28 @@ extern void br_stp_port_timer_init(struct net_bridge_port *p);
 extern unsigned long br_timer_value(const struct timer_list *timer);
 
 /* br.c */
-extern struct net_bridge_fdb_entry *(*br_fdb_get_hook)(struct net_bridge *br,
-						       unsigned char *addr);
-extern void (*br_fdb_put_hook)(struct net_bridge_fdb_entry *ent);
-
+#if defined(CONFIG_ATM_LANE) || defined(CONFIG_ATM_LANE_MODULE)
+extern int (*br_fdb_test_addr_hook)(struct net_device *dev, unsigned char *addr);
+#endif
 
 /* br_netlink.c */
 extern int br_netlink_init(void);
 extern void br_netlink_fini(void);
 extern void br_ifinfo_notify(int event, struct net_bridge_port *port);
+
+#ifdef CONFIG_IFX_IGMP_SNOOPING
+/* br_mcast_snooping.c */
+extern void br_mcast_port_init(struct net_bridge_port *port);
+extern void br_mcast_port_cleanup(struct net_bridge_port *port);
+extern int br_mg_del_record(struct net_bridge_port *port, ipaddr_t *gaddr);
+extern int br_mg_add_entry(struct net_bridge_port *port, ipaddr_t *gaddr, u8 filter, u8 compat, u32 saddr_cnt, ipaddr_t *saddr);
+extern int br_selective_flood(struct net_bridge_port *p, struct sk_buff *skb);
+
+extern int bridge_igmp_snooping;
+extern int bridge_mld_snooping;
+extern void br_mcast_snoop_init(void);
+extern void br_mcast_snoop_deinit(void);
+#endif
 
 #ifdef CONFIG_SYSFS
 /* br_sysfs_if.c */

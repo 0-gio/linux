@@ -24,4 +24,3 @@ obj-$(CONFIG_FUSIV_KERNEL_BME_DRIVER_VX180) += kernel/drivers/vdsldriver/
 obj-$(CONFIG_FUSIV_KERNEL_ACL) += kernel/drivers/acl_ap/
 obj-$(CONFIG_FUSIV_KERNEL_POLICY_VLAN) += kernel/drivers/policyVlan/
 
-obj-y += fusiv_srcd.o

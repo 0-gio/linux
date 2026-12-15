@@ -3,7 +3,6 @@
 #
 
 # KBUILD_CFLAGS	+= -ggdb -fno-function-sections
-KBUILD_CFLAGS	+= -O2 #-save-temps
 
 obj-y += avm_pa.o 
 

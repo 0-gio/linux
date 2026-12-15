@@ -34,7 +34,6 @@
 #include <linux/wait.h>
 #include <linux/tffs.h>
 #include <linux/zlib.h>
-#include <linux/delay.h>
 #include <linux/vmalloc.h>
 #include <linux/rtc.h>
 #if defined(CONFIG_PROC_FS)
@@ -44,44 +43,25 @@
 #include <linux/seq_file.h>
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
 #include "tffs_local.h"
-#include <linux/mtd/cfi.h>
-
-#if defined(CONFIG_AVM_WATCHDOG)
-#include <linux/ar7wdt.h>
-#endif
-
 
 #define ARRAY_EL(a) (sizeof(a) / sizeof(a[0]))
 
-unsigned int tffs_spi_mode = 0;
-unsigned int tffs_direct_nor_mode = 0;
+#if defined(CONFIG_MACH_AR934x)
+extern int ath_restore_log_from_ram(char *txtbuf, unsigned int txtlen);
+extern void ath_inval_log_from_ram(void);
+#endif/*--- #if defined(CONFIG_MACH_AR934x) ---*/
 
-unsigned int tffs_panic_log_suppress = 0;
-EXPORT_SYMBOL(tffs_panic_log_suppress);
+unsigned int tffs_spi_mode = 0;
 
 #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
 static struct file tffs_panic_file;
 static struct inode tffs_panic_inode;
 #endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 static unsigned int tffs_panic_open_flag;
-
-#if 1
-void my_udelay(unsigned int usec) {
-    udelay(usec);
-}
-EXPORT_SYMBOL(my_udelay);
-
-void my_cfi_udelay(unsigned int usec) {
-    cfi_udelay(usec);
-}
-EXPORT_SYMBOL(my_cfi_udelay);
-#endif
-
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
-
-static void tffs_panic_log_open(void) {
+void tffs_panic_log_open(void) {
     int ret __attribute__((unused));
     if(tffs_panic_open_flag == 1)
         return;
@@ -93,37 +73,31 @@ static void tffs_panic_log_open(void) {
     tffs_panic_inode.i_rdev = MKDEV(0, FLASH_FS_ID_PANIC_LOG);   /*--- major muss 0 sein fuer Kernel Mode ---*/
 
     ret = tffs_open(&tffs_panic_inode, &tffs_panic_file);
-    if(ret) {
+    if(ret)
         return;
-	}
 #endif/*--- #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     tffs_panic_open_flag = 1;
 }
-
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
-static void tffs_panic_log_write(char *buffer, unsigned int len) {
+void tffs_panic_log_write(char *buffer, unsigned int len) {
     static loff_t off __attribute__((unused));
     if(tffs_panic_open_flag == 0)
         return;
-
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
-    avm_event_send_log(remote_panic, FLAG_REMOTELOG_APPEND, buffer, len);
+    avm_event_send_log(remote_panic, 1, buffer, len);
 #else /*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
     tffs_write(&tffs_panic_file, buffer, len, &off);
 #endif/*--- #else  ---*//*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
 }
-
-
 /*--------------------------------------------------------------------------------*\
  * Schreiben im Panic-Kontext
 \*--------------------------------------------------------------------------------*/
-static void tffs_panic_log_close(void) {
+void tffs_panic_log_close(void) {
     if(tffs_panic_open_flag == 0)
         return;
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
-    avm_event_send_log(remote_panic, FLAG_REMOTELOG_APPEND_FINISHED | FLAG_REMOTELOG_REBOOT, NULL, 0);
     printk("%s wait on reboot from host-cpu\n", __func__);
     for(;;) ;   /*--- ... der arm soll booten - ansonsten auf Watchdog warten ---*/
 #else/*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE) ---*/
@@ -132,100 +106,20 @@ static void tffs_panic_log_close(void) {
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static unsigned int get_act_time(void) {
-    struct timeval now;
-    do_gettimeofday(&now);
-    return (unsigned int)(now.tv_sec);
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static char *time_to_ascii(unsigned long local_time, char *buf, int len, char *prefix) {
-    static char *month[] = { "Jan",  "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
-    static char *day[]   = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    struct rtc_time tm;
-    rtc_time_to_tm(local_time, &tm);
-    snprintf(buf, len, "%s %s %02d %02d:%02d:%02d %02d UTC %s", day[tm.tm_wday],  month[tm.tm_mon], tm.tm_mday, 
-                                                  tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900,
-                                                  prefix
-                                                  );
-    return buf;
-}
-/*--------------------------------------------------------------------------------*\
- * maxsize of buf: 14 + 10 + 2 + 2 + 2  = 30
-\*--------------------------------------------------------------------------------*/
-static char *human_readable_time(char *buf, unsigned long buf_size, unsigned long time) {
-	unsigned long seconds, minutes, hours, days;
-
-	seconds = time % 60; time /= 60;
-	minutes = time % 60; time /= 60; 
-	hours	= time % 24; time /= 24;
-	days	= time;
-	snprintf(buf, buf_size, "%lu d %lu h %lu min %lu s", days, hours, minutes, seconds);
-    return buf;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-void tffs_panic_log_printkbuf(void) {
-    if(tffs_panic_log_suppress == 0) {
-        unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);
-        char *buf;
-        unsigned long end;
-        unsigned long anzahl;
-        unsigned long len = printk_get_buffer(&buf, &end, &anzahl);
-        struct timespec uptime;
-		char htime[32], huptime[128];
-        char time_stamp_buf[sizeof("UPTIME: \n") + sizeof(htime) + sizeof(huptime) + 10 + sizeof("\n( - panic on )\nPANIC LOG VERSION 2.0\n")];
-        unsigned long time_stamp_buf_len;
-
-        tffs_panic_log_suppress = 1;
-        tffs_panic_log_open();
-        do_posix_clock_monotonic_gettime(&uptime);
-        monotonic_to_bootbased(&uptime);
-        time_stamp_buf_len = snprintf(time_stamp_buf, sizeof(time_stamp_buf), "UPTIME: %lu\n(%s - panic on %s)\nPANIC LOG VERSION 2.0\n",  
-																			(unsigned long)uptime.tv_sec, 
-																			human_readable_time(huptime, sizeof(huptime), (unsigned long)uptime.tv_sec),
-																			time_to_ascii((unsigned long)get_act_time(), htime, sizeof(htime), "")
-																			);
-        tffs_panic_log_write(time_stamp_buf, time_stamp_buf_len);
-#if defined(CONFIG_AVM_WATCHDOG)
-        AVM_WATCHDOG_emergency_retrigger();
-#endif
-        if(anzahl < len) {  /*--- alles im Buffer ---*/
-            tffs_panic_log_write(buf, anzahl);
-        } else {
-            tffs_panic_log_write(buf + end, len - end);
-#if defined(CONFIG_AVM_WATCHDOG)
-            AVM_WATCHDOG_emergency_retrigger();
-#endif
-            tffs_panic_log_write(buf, end);
-        }
-        tffs_panic_log_close();
-    }
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 void tffs_panic_log_register_spi(void) {
     tffs_spi_mode = 1;
 }
 
-void tffs_panic_log_register_nor(void) {
-    tffs_direct_nor_mode = 1;
-}
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static unsigned int calc_sum_and_correct(unsigned char *buf, int buf_len, int correct) {
     unsigned int i, sum = 0;
     for(i = 0; i < buf_len; i++) {
-		unsigned int val = buf[i];
-		if(val == 0) {
-			val = ' ';
-			if(correct) buf[i] = val;   /*--- correct buffer (support null-teminated string) ---*/
-    }
-        sum += val; 
+        if(correct && (buf[i] == 0)) buf[i] = ' ';   /*--- correct buffer (support null-teminated string) ---*/
+        sum += buf[i];
     }
     return sum ^ (buf_len << 16);
 }
-
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK)
 static void *remote_log_event_sink_handle;
 
@@ -246,7 +140,7 @@ void tffs_write_remote_logfile(unsigned int tffs_id, char *buf, int len) {
 
     ret = tffs_open(&tffs_inode, &tffs_file);
     if(ret) {
-        /*--- printk(KERN_ERR"%s tffs_open failed ret=%d\n", __func__, ret); ---*/
+        printk(KERN_ERR"%s tffs_open failed ret=%d\n", __func__, ret);
         return;
     }
     open_data = (struct _tffs_open *)tffs_file.private_data;
@@ -287,7 +181,7 @@ static void remote_log_sink(void *private __attribute__((unused)), unsigned char
 #endif
             cs = calc_sum_and_correct(logbufuncached, event.loglen, 0);
             if(cs != event.checksum) {
-                printk(KERN_ERR"%s: type=%d obscure checksum %x != %x -> ignore\n", __func__, event.logtype, event.checksum, cs);
+                printk(KERN_ERR"%s: obscure checksum %x != %x -> ignore\n", __func__, event.checksum, cs);
                 iounmap(logbufuncached);
                 return;
             }
@@ -310,18 +204,12 @@ static void remote_log_sink(void *private __attribute__((unused)), unsigned char
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void remote_log_register_sink(void *private __attribute__((unused)), unsigned int param1 __attribute__((unused)), unsigned int param2 __attribute__((unused))){ 
-#if AVM_DIST_EVENT_VERSION > 0x10000
-	struct _avm_event_id_mask id_mask;
-#endif
     if(remote_log_event_sink_handle) {
         return;
     }
     remote_log_event_sink_handle = avm_event_sink_register("log_remote_sink",
-#if AVM_DIST_EVENT_VERSION > 0x10000
-   													       avm_event_build_id_mask(&id_mask, 1, avm_event_id_log),
-#else
-						                                   1ULL << avm_event_id_log,
-#endif
+                                                          (1ULL << avm_event_id_log) |
+                                                           0,
                                                            remote_log_sink,
                                                            NULL
                                                           );
@@ -351,8 +239,6 @@ static int map_log_id_to_index(unsigned int id) {
     }
     return MAX_LOG_IDS;
 }
-static unsigned int log_read_multiple[MAX_LOG_IDS];
-
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static int tffs_panic_log_read(unsigned char *buf, int buf_len, unsigned int id) {
@@ -381,6 +267,24 @@ static int tffs_panic_log_read(unsigned char *buf, int buf_len, unsigned int id)
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+static char *time_to_ascii(char *buf, int len, char *prefix) {
+    static char *month[] = { "Jan",  "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+    static char *day[]   = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+    struct rtc_time tm;
+    struct timeval now;
+    unsigned int local_time;
+    do_gettimeofday(&now);
+    /*--- local_time = (u32)(now.tv_sec - (sys_tz.tz_minuteswest * 60)); ---*//*---  tz_minuteswest == 0 ?  ---*/
+    local_time = (u32)(now.tv_sec);
+    rtc_time_to_tm(local_time, &tm);
+    snprintf(buf, len, "%s %s %02d %02d:%02d:%02d %d UTC %s", day[tm.tm_wday],  month[tm.tm_mon], tm.tm_mday, 
+                                                  tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_year + 1900,
+                                                  prefix
+                                                  );
+    return buf;
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
 static int paniclog_show(struct seq_file *seq, void *data __attribute__((unused))) {
 
     /*--- printk(KERN_INFO"%s %p %p\n", __func__, seq->private, data); ---*/
@@ -390,65 +294,54 @@ static int paniclog_show(struct seq_file *seq, void *data __attribute__((unused)
     return 0;
 }
 /*--------------------------------------------------------------------------------*\
+ * return: Pointer auf Zeitstempel, gefuelltes checksum, read_once
+ *
+ * 2 Formate werden unterstuezt:
+ * alt: panic_cs, panic_sram_cs, read_once_cr, time
+ * neu: [id]cs,[id2]cs,.., read_once_cr; time
 \*--------------------------------------------------------------------------------*/
-struct _time_checksum {
-	unsigned int cs;
-	unsigned int ts;		/* timestamp on read */
-#define READ_BY_CR			0x1
-#define READ_BY_SD			0x2
-#define FIRST_READ_BY_SD	0x4		/* first read by SD */
-	unsigned int readmask;
-};
-#define SKIP_UNTIL_CHAR(p, sign) while(*p && (*p != sign)) p++
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static inline unsigned COUNT_UNTIL_CHAR(const char *p, unsigned char sign, unsigned char count_sign) {
-	unsigned int count = 0;
-	while(*p && (*p != sign)) {
-		if(*p == count_sign) {
-			count++;
+const char *parse_crash_env(const char *crashp, unsigned int checksum[], unsigned int *read_once) {
+    memset(checksum, 0, MAX_LOG_IDS * sizeof(unsigned int));
+    *read_once =  0;
+    if(*crashp == 0) {
+        return crashp;
     }
-		p++;
+    if(*crashp != '[') {
+        /*--- altes Format: ---*/
+        sscanf(crashp, "0x%x,0x%x,0x%x;", &checksum[0], &checksum[1], read_once);
+        while(*crashp && (*crashp != ';')) crashp++;        
+        if(*crashp == ';') crashp++;
+        return crashp;
     }
-	return count;
-}
-/*--------------------------------------------------------------------------------*\
- * return: gefuelltes checksum
- * [id]cs,ts,readmask,[id2]cs,ts,readmask
-\*--------------------------------------------------------------------------------*/
-void parse_crash_env(const char *crashp, struct _time_checksum checksum[]) {
-    memset(checksum, 0, MAX_LOG_IDS * sizeof(struct _time_checksum));
     while(*crashp) {
-        unsigned int id, val, val1, val2;
+        unsigned int id, val;
         if(*crashp == '[') {
-            sscanf(++crashp,"%x]%x,%x,%x", &id, &val, &val1, &val2);
+            sscanf(++crashp,"%x]%x,", &id,&val);
             if(id < MAX_LOG_IDS) {
-				unsigned int count = COUNT_UNTIL_CHAR(crashp, '[', ',');
-                checksum[id].cs		  = val;
-				checksum[id].ts	      = val1;
-				if(count >= 1) {
-					checksum[id].ts	      = val1;
-				}
-				if(count >= 2) {
-					checksum[id].readmask = val2;
-				}
+                checksum[id] = val;
             }
-			SKIP_UNTIL_CHAR(crashp, '[');
+            while(*crashp && (*crashp != ',')) crashp++;        
+            if(*crashp == ',') crashp++;
         } else {
-            return;
+            sscanf(crashp,"%x,", read_once);
+            while(*crashp && (*crashp != ';')) crashp++;        
+            if(*crashp == ';') crashp++;
+            return crashp;
         }
     }
+    return crashp;
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static void set_crash_env(char *crashp, int len, struct _time_checksum checksum[]) {
+static void set_crash_env(char *crashp, int len, unsigned int checksum[], unsigned int read_once, const char *timestart) {
     unsigned int written, i;
     for(i = 0; i < MAX_LOG_IDS; i++) {
         if(len > 0) {
-            written = snprintf(crashp, len, "[%x]%x,%x,%x", i, checksum[i].cs, checksum[i].ts, checksum[i].readmask);
+            written = snprintf(crashp, len, "[%x]%x,", i, checksum[i]);
             len -= written, crashp += written;
         }
     }
+    if(len > 0) snprintf(crashp, len, "%x;%s\n", read_once, timestart);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -458,25 +351,17 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     const char *timestart = "";
     int buf_len = (0x1 << 17) - 64; /*--- ReserveTimestamp ---*/
     int len = buf_len;
-    struct _time_checksum saved_checksum[MAX_LOG_IDS];
-	unsigned int new_read_mask = 0;
+    unsigned int tffs_once_cr = 0;
+    unsigned int saved_checksum[MAX_LOG_IDS];
     unsigned int map_idx = map_log_id_to_index(id);
     char *buf;
 
+    memset(saved_checksum, 0, MAX_LOG_IDS);
     /*--- printk(KERN_ERR"%s: id=%d map_idx=%x %s\n", __func__, id, map_idx, crashreport ? "cr" : "sd"); ---*/
     if(map_idx >= MAX_LOG_IDS) {
         /*--- printk("%s: error: id=%d too big\n", __func__, map_idx); ---*/
         return -ENODATA;
     }
-    /*--- printk(KERN_ERR"%s: id=%d map_idx=%x %s f:_flags=%x\n", __func__, id, map_idx, crashreport ? "cr" : "sd", file->f_flags); ---*/
-    if(file->f_flags & O_WRONLY) {
-		unsigned int mapvalue;
-	    mapvalue  = crashreport ? READ_BY_CR : READ_BY_SD;
-		mapvalue |= map_idx << 8;
-		file->private_data = (void *)mapvalue;
-		return 0;
-	}
-    memset(saved_checksum, 0, sizeof(saved_checksum));
 	buf = kmalloc(len, GFP_KERNEL);
     if(buf == NULL) {
 		return -ENOMEM;
@@ -484,60 +369,53 @@ static int __log_proc_open(struct inode *inode __attribute__((unused)), struct f
     len = sizeof(crashenv);
     crashenv[0] = 0;
     if(TFFS_Read(NULL, FLASH_FS_CRASH, crashenv, &len) == 0) {
-        parse_crash_env(crashenv, &saved_checksum[0]);
+        timestart = parse_crash_env(crashenv, &saved_checksum[0], &tffs_once_cr);
+        strncpy(timebuf, timestart, sizeof(timebuf) - 1);
+        timestart = timebuf;
+        /*--- printk(KERN_ERR"%s: cs[]=%x %x %x %x readonce=%x\n(%s)", __func__, saved_checksum[0], saved_checksum[1], saved_checksum[2], saved_checksum[3], tffs_once_cr, crashenv); ---*/
     }
     buf[0] = 0;
     if((len = tffs_panic_log_read(buf, buf_len, id)) > 0) {
         unsigned int new_sum = calc_sum_and_correct(buf, len, 1);
         /*--- printk(KERN_INFO"%s: sum=%x len=%d\n", __func__, new_sum, len); ---*/
-        if(new_sum != saved_checksum[map_idx].cs) {
-            /*--- new panic-log: set struct ---*/
-			new_read_mask					 = crashreport ? READ_BY_CR : (READ_BY_SD | FIRST_READ_BY_SD);
-			saved_checksum[map_idx].readmask = 0;
-			saved_checksum[map_idx].ts		 = get_act_time();
-            saved_checksum[map_idx].cs		 = new_sum;
-        } else {
-			new_read_mask					 = crashreport ? READ_BY_CR : READ_BY_SD;
+        if(new_sum != saved_checksum[map_idx]) {
+            /*--- new panic-log: clear counter ---*/
+            tffs_once_cr &= ~(1 << map_idx);
+            timestart = time_to_ascii(timebuf, sizeof(timebuf), crashreport ? "by crash report" : "by support data");
+            saved_checksum[map_idx] = new_sum;
         }
     } else {
         len = 0;
     }
-#if defined(CONFIG_MACH_AR934x) || defined(CONFIG_MACH_QCA953x)
+#if defined(CONFIG_MACH_AR934x)
     if(id == FLASH_FS_ID_PANIC_LOG) {
         unsigned int sram_len = ath_restore_log_from_ram(buf, buf_len);
         if(sram_len) {
             unsigned int new_sram_sum;
+            if(crashreport) tffs_once_cr |= (1 << map_idx); /*--- mark flashfile as readed ... ---*/
             map_idx = 1;
             /*--- ... and prefer sram-log---*/
             len = sram_len;
             new_sram_sum = calc_sum_and_correct(buf, len, 1);
             /*--- printk(KERN_INFO"%s: prefer sram-trace len=%d", __func__, sram_len); ---*/
-            if(new_sram_sum != saved_checksum[map_idx].cs) {
+            if(new_sram_sum != saved_checksum[map_idx]) {
                 struct timeval now;
                 /*--- new sram-panic-log: clear counter ---*/
-				new_read_mask					 = crashreport ? READ_BY_CR : (READ_BY_SD | FIRST_READ_BY_SD);
-				saved_checksum[map_idx].readmask = 0;
-				saved_checksum[map_idx].ts		 = get_act_time();
-                saved_checksum[map_idx].cs		 = new_sram_sum;
-            } else {
-				new_read_mask					 = crashreport ? READ_BY_CR : READ_BY_SD;
+                tffs_once_cr &= ~(1 << map_idx);
+                timestart = time_to_ascii(timebuf, sizeof(timebuf), crashreport ? "by crash report" : "by support data");
+                saved_checksum[map_idx] = new_sram_sum;
             }
         }
     }
 #endif/*--- #if defined(CONFIG_MACH_AR934x) ---*/
-    if((len == 0) || (((saved_checksum[map_idx].readmask & new_read_mask) == new_read_mask) &&
-					  !((log_read_multiple[map_idx] & new_read_mask) == new_read_mask)
-				)) {
+    if((len == 0) || (crashreport && (tffs_once_cr & (1 << map_idx)))) {
         /*--- check if sent ---*/
         kfree(buf);
         return -ENODATA;
     }
-	saved_checksum[map_idx].readmask |= new_read_mask;
-	if(saved_checksum[map_idx].ts){
-		timestart = time_to_ascii(saved_checksum[map_idx].ts, timebuf, sizeof(timebuf), (saved_checksum[map_idx].readmask & FIRST_READ_BY_SD) ? "by support data" : "by crash report");
-	}
+    if(crashreport) tffs_once_cr |= (1 << map_idx);
     sprintf(&buf[len], "-----\n(first) sent on: %s\n", timestart);
-    set_crash_env(crashenv, sizeof(crashenv), saved_checksum);
+    set_crash_env(crashenv, sizeof(crashenv), saved_checksum, tffs_once_cr, timestart);
     TFFS_Write(NULL, FLASH_FS_CRASH, crashenv, strlen(crashenv) + 1, 0);
 
     return single_open(file, paniclog_show, buf);
@@ -562,70 +440,27 @@ __generic_proc_log_open(crash2log_open_sd, 0, FLASH_FS_ID_CRASH2_LOG);
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static ssize_t log_proc_write(struct file *file, const char *buffer, size_t count, loff_t *offset __maybe_unused) {
-    unsigned char procfs_buffer[64];
-    size_t procfs_buffer_size;
-	unsigned int id, report;
-
-	/*--- von wo kommen wir: ---*/
-	id	   = ((unsigned int) file->private_data) >> 8;
-	report = ((unsigned int)file->private_data)  & 0xFF;
-	if(id >= MAX_LOG_IDS) {
-		return count;
-	}
-    if (count >= sizeof(procfs_buffer)) {
-       procfs_buffer_size = sizeof(procfs_buffer) - 1;
-    } else {
-       procfs_buffer_size = count;
-    }
-    /* write data to the buffer */
-    if ( copy_from_user(procfs_buffer, buffer, procfs_buffer_size - 1) ) {
-        return -EFAULT;
-    }
-    procfs_buffer[procfs_buffer_size] = 0;
-	if(strstr(procfs_buffer, "readmultiple")) {
-		log_read_multiple[id] |= report;
-	} else if(strstr(procfs_buffer, "readonce")) {
-		log_read_multiple[id] &= ~report;
-	} else {
-		printk(KERN_INFO"unknown option: use readmultiple or readonce\n");
-	}
-	/*--- 	printk(KERN_INFO"%s: '%s' %p log_read_multiple[%d]=%x (report=%x)\n", __func__, procfs_buffer, file->private_data, id, log_read_multiple[id], report); ---*/
-    return count;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int log_proc_release(struct inode *inode, struct file *file) {
-    if(!(file->f_flags & O_WRONLY)) {
-		/*--- printk(KERN_INFO"%s: free after read\n", __func__); ---*/
-		return seq_release_private(inode, file); /*---  gibt txtbuf frei ----*/
-	}
-	/*--- 	printk(KERN_INFO"%s no free\n", __func__); ---*/
-	return 0;
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
 static struct _logproc {
     const char *dir;
     const char *name;
     struct file_operations fops;
     struct proc_dir_entry *dir_entry;
 } logproc[] = {
-    { dir: "avm/log_cr", name: "panic",  fops: {open: paniclog_open_cr, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
-    { dir: "avm/log_cr", name: "crash",  fops: {open: crashlog_open_cr, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
+    { dir: "avm/log_cr", name: "panic",  fops: {open: paniclog_open_cr,  read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
+    { dir: "avm/log_cr", name: "crash",  fops: {open: crashlog_open_cr,  read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK)
-    { dir: "avm/log_cr", name: "panic2", fops: {open: panic2log_open_cr,write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }},
-    { dir: "avm/log_cr", name: "crash2", fops: {open: crash2log_open_cr,write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
+    { dir: "avm/log_cr", name: "panic2", fops: {open: panic2log_open_cr, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}},
+    { dir: "avm/log_cr", name: "crash2", fops: {open: crash2log_open_cr, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
 #endif/*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK) ---*/
-    { dir: "avm/log_sd", name: "panic",  fops: {open: paniclog_open_sd, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
-    { dir: "avm/log_sd", name: "crash",  fops: {open: crashlog_open_sd, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
+    { dir: "avm/log_sd", name: "panic",  fops: {open: paniclog_open_sd,  read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
+    { dir: "avm/log_sd", name: "crash",  fops: {open: crashlog_open_sd,  read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
 #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK)
-    { dir: "avm/log_sd", name: "panic2", fops: {open: panic2log_open_sd, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }}, 
-    { dir: "avm/log_sd", name: "crash2", fops: {open: crash2log_open_sd, write: log_proc_write, read: seq_read, llseek: seq_lseek, release: log_proc_release }},
+    { dir: "avm/log_sd", name: "panic2", fops: {open: panic2log_open_sd, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
+    { dir: "avm/log_sd", name: "crash2", fops: {open: crash2log_open_sd, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}},
 #endif/*--- #if defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SINK) ---*/
     /*--- compatible to the "old" solution: ---*/
-    { dir: NULL, name: "avm_panic_cr",  fops: {open: paniclog_open_cr,  write: log_proc_write, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
-    { dir: NULL, name: "avm_panic_sd",  fops: {open: paniclog_open_sd,  write: log_proc_write, read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
+    { dir: NULL, name: "avm_panic_cr",  fops: {open: paniclog_open_cr,  read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
+    { dir: NULL, name: "avm_panic_sd",  fops: {open: paniclog_open_sd,  read: seq_read, llseek: seq_lseek, release: seq_release_private /*--- gibt txtbuf frei ---*/}}, 
 };
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -645,12 +480,12 @@ static int __init prepare_log_proc(void) {
         }
 #if !defined(CRASHPANIC_LOG_PER_REMOTE_EVENT_SOURCE)
         if(logproc[i].dir == NULL) {
-            if(!proc_create(logproc[i].name, 0666, NULL, &logproc[i].fops)) {
+            if(!proc_create(logproc[i].name, 0444, NULL, &logproc[i].fops)) {
                 printk(KERN_ERR"%s can't proc_create(%s)\n", __func__, logproc[i].name);
             }
         } else if(dir_entry) {
             logproc[i].dir_entry = dir_entry;
-            if(!proc_create(logproc[i].name, 0666, dir_entry, &logproc[i].fops)) {
+            if(!proc_create(logproc[i].name, 0444, dir_entry, &logproc[i].fops)) {
                 printk(KERN_ERR"%s can't proc_create(%s)\n", __func__, logproc[i].name);
             }
         }

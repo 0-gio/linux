@@ -69,7 +69,6 @@
 /* Project header */
 #include <ifx_regs.h>
 #include <ifx_types.h>
-#include <ifx_board.h>
 #include <common_routines.h>
 #include <ifx_gpio.h>
 #include <ifx_ssc.h>
@@ -83,7 +82,7 @@
 
 #define IFX_SFLASH_ADDR_CYCLES        3   /* 24bit address */
 
-/*--- #define IFX_SPI_FLASH_DBG ---*/
+//#define IFX_SPI_FLASH_DBG
 
 #if defined(IFX_SPI_FLASH_DBG)
 #define IFX_SFLASH_PRINT(format, arg...)   \
@@ -97,7 +96,7 @@
 
 extern struct mtd_partition ifx_spi_partitions[IFX_MTD_SPI_PARTS];
 
-static struct semaphore ifx_sflash_sem;
+struct semaphore ifx_sflash_sem;
 
 static ifx_spi_dev_t *spi_sflash = NULL;
 
@@ -106,7 +105,7 @@ static ifx_spi_dev_t *spi_sflash = NULL;
  * more flash chips.  This current list focusses on newer chips, which
  * have been converging on command sets which including JEDEC ID.
  */
-static struct ifx_sflash_manufacturer_info __devinitdata flash_manufacturers[] = {
+static struct ifx_sflash_manufacturer_info flash_manufacturers[] = {
     {   
         /* Spansion -- single (large) sector size only, at least
          * for the chips listed here (without boot sectors).
@@ -188,6 +187,7 @@ static struct ifx_sflash_manufacturer_info __devinitdata flash_manufacturers[] =
         .name = "Winbond",
         .id = JED_MANU_WINBOND,
         .flashes = {
+            { "w25x10", 0x4014, 8 * 1024 * 1024, 256, SECT_4K, },
             { "w25x10", 0x3011, 64 * 1024, 2, SECT_4K, },
             { "w25x20", 0x3012, 64 * 1024, 4, SECT_4K, },
             { "w25x40", 0x3013, 64 * 1024, 8, SECT_4K, },
@@ -792,7 +792,45 @@ ifx_spi_flash_register(char *dev_name)
     ssc_cfg.maxFIFOSize  = IFX_SFLASH_MAXFIFOSIZE;
     ssc_cfg.ssc_mode     = IFX_SFLASH_MODE;
     ssc_cfg.ssc_prio     = IFX_SFLASH_PRIORITY;
+    ssc_cfg.duplex_mode  = IFX_SSC_HALF_DUPLEX;
     return ifx_sscAllocConnection(dev_name, &ssc_cfg);
+}
+
+static INLINE int
+ifx_spi_flash_size_to_index(u32 size)
+{
+    int i;
+    int index = IFX_FLASH_128KB;
+    
+    i = (size >> 17); /* 128 KB minimum */
+    if (i <= 1) {
+        index = IFX_FLASH_128KB;
+    }
+    else if (i <= 2) {
+        index = IFX_FLASH_256KB;
+    }
+    else if (i <= 4) {
+        index = IFX_FLASH_512KB;
+    }
+    else if (i <= 8) {
+        index = IFX_FLASH_1MB;
+    }
+    else if (i <= 16) {
+        index = IFX_FLASH_2MB;
+    }
+    else if (i <= 32) {
+        index = IFX_FLASH_4MB;
+    }
+    else if (i <= 64) {
+        index = IFX_FLASH_8MB;
+    }
+    else if (i <= 128) {
+        index = IFX_FLASH_16MB;
+    }
+    else {
+        index = IFX_SPI_MAX_FLASH;
+    }
+    return index;
 }
 
 static INLINE void 
@@ -816,6 +854,7 @@ ifx_spi_flash_init (void)
     int np;
 #endif /* CONFIG_MTD_CMDLINE_PARTS */
     int ret = 0;
+    int index;
 
     init_MUTEX(&ifx_sflash_sem);
     
@@ -901,16 +940,23 @@ ifx_spi_flash_init (void)
     mtd->erase              =   ifx_spi_flash_erase;
     mtd->read               =   ifx_spi_flash_read;
     mtd->write              =   ifx_spi_flash_write;
+    index                   =   ifx_spi_flash_size_to_index(spi_sflash->size);
+    if (index > IFX_SPI_MAX_FLASH) {
+        printk (KERN_WARNING "%s: flash size is too big to support\n", __func__);
+        ret = -EINVAL;
+        goto err5;
+    }
 #ifdef IFX_SPI_FLASH_DBG
     printk (KERN_DEBUG
             "mtd->name = %s\n"
             "mtd->size = 0x%.8x (%uM)\n"
             "mtd->erasesize = 0x%.8x (%uK)\n"
-            "mtd->numeraseregions = %d\n",
+            "mtd->numeraseregions = %d\n"
+            "mtd index %d\n",
             mtd->name,
             mtd->size, mtd->size / (1024*1024),
             mtd->erasesize, mtd->erasesize / 1024,
-            mtd->numeraseregions);
+            mtd->numeraseregions, index);
 
     if (mtd->numeraseregions) {
         int result;
@@ -941,7 +987,7 @@ ifx_spi_flash_init (void)
         goto err5;
     }
 #else
-    add_mtd_partitions(mtd, ifx_spi_partitions, ARRAY_SIZE(ifx_spi_partitions));
+    add_mtd_partitions(mtd, ifx_spi_partitions, IFX_MTD_SPI_PARTS);
 #endif /* CONFIG_MTD_CMDLINE_PARTS */
 
 #endif /* CONFIG_MTD_PARTITIONS */

@@ -5,12 +5,12 @@
 /* ESP PROTOCOL HEADER */
 
 struct esphdr {
-        __u32   spi;
+	__u32	spi;
 };
 
 struct nf_ct_esp {
-        unsigned int stream_timeout;
-        unsigned int timeout;
+	unsigned int stream_timeout;
+	unsigned int timeout;
 };
 
 #ifdef __KERNEL__

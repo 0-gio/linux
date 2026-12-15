@@ -16,16 +16,13 @@ EXTRA_CFLAGS += -DFLASH_FS_INDEX
 
 obj-$(CONFIG_TFFS)	+= tffs_init.o tffs_open.o \
                        tffs_read.o tffs_write.o \
-                       tffs_mtd.o tffs_intern.o tffs_proc.o \
+					   tffs_mtd.o tffs_intern.o tffs_proc.o tffs_stat.o \
 					   tffs_ioctl.o
 
 obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_panic.o
-ifdef CONFIG_ARCH_PUMA5
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_puma5.o
-endif
 ifdef CONFIG_VR9
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_vr9.o
+obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_lantiq.o
 endif
-ifdef CONFIG_FUSIV_VX180
-obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_nor.o
+ifdef CONFIG_AR10
+obj-$(CONFIG_TFFS_PANIC_LOG) += tffs_direct_spi_lantiq.o
 endif

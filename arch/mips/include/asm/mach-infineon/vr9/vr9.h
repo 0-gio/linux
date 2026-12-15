@@ -26,6 +26,10 @@
 #ifndef VR9_H
 #define VR9_H
 
+#if !defined(CONFIG_VR9)
+#error: obscure platform
+#endif/*--- #if defined(CONFIG_VR9) ---*/
+
 #include <asm/bootinfo.h>
 /******************************************************************************
        Copyright (c) 2002, Infineon Technologies.  All rights reserved.
@@ -52,6 +56,7 @@
    other party has been advised of the possibility of such damages.
 ******************************************************************************/
 #define MACH_GROUP_IFX MACH_GROUP_VR9
+#define MACH_TYPE_IFX  MACH_VR9
 
 
 /***********************************************************************/
@@ -109,8 +114,40 @@
 #define IFX_RCU_USB_AFE_CFG_1B                  ((volatile u32*)(IFX_RCU + 0x003C))
 #define IFX_RCU_USB_AFE_CFG_2A                  ((volatile u32*)(IFX_RCU + 0x0040))
 #define IFX_RCU_USB_AFE_CFG_2B                  ((volatile u32*)(IFX_RCU + 0x0044))
-#define IFX_RCU_SLIC_USB_RST_REQ                ((volatile u32*)(IFX_RCU + 0x0048))
 
+/* RCU_RST_REQ2 */
+#define IFX_RCU_SLIC_USB_RST_REQ                ((volatile u32*)(IFX_RCU + 0x0048))
+#define IFX_RCU_RST_REQ2                        ((volatile u32*)(IFX_RCU + 0x0048))
+
+#define IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT        7
+#define IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT_COUNT  1
+#define IFX_RCU_SLIC_USB_RST_GPHY0_SR            IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT,\
+                                                 IFX_RCU_SLIC_USB_RST_GPHY0_SR_BIT_COUNT
+
+#define IFX_RCU_SLIC_USB_RST_GPHY1_SR_BIT        6
+#define IFX_RCU_SLIC_USB_RST_GPHY1_SR_BIT_COUNT  1
+#define IFX_RCU_SLIC_USB_RST_GPHY1_SR            IFX_RCU_SLIC_USB_RST_GPHY1_SR_BIT,\
+               
+
+#define IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT        5
+#define IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT_COUNT  1
+#define IFX_RCU_SLIC_USB_RST_USB_PHY1            IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT,\
+                                                 IFX_RCU_SLIC_USB_RST_USB_PHY1_BIT_COUNT
+
+#define IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT        4
+#define IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT_COUNT  1
+#define IFX_RCU_SLIC_USB_RST_USB_PHY0            IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT,\
+                                                 IFX_RCU_SLIC_USB_RST_USB_PHY0_BIT_COUNT
+
+#define IFX_RCU_SLIC_USB_RST_S2_REQ_BIT          1
+#define IFX_RCU_SLIC_USB_RST_S2_REQ_BIT_COUNT    1
+#define IFX_RCU_SLIC_USB_RST_S2_REQ              IFX_RCU_SLIC_USB_RST_S2_REQ_BIT,\
+                                                 IFX_RCU_SLIC_USB_RST_S2_REQ_BIT_COUNT
+
+#define IFX_RCU_SLIC_USB_RST_S1_REQ_BIT          0
+#define IFX_RCU_SLIC_USB_RST_S1_REQ_BIT_COUNT    1
+#define IFX_RCU_SLIC_USB_RST_S1_REQ              IFX_RCU_SLIC_USB_RST_S1_REQ_BIT,\
+                                                 IFX_RCU_SLIC_USB_RST_S1_REQ_BIT_COUNT
 /* AHB Endian Register */
 #define IFX_RCU_AHB_ENDIAN                      ((volatile u32*)(IFX_RCU + 0x004C))
 
@@ -130,11 +167,12 @@
 #define IFX_RCU_RST_REQ_GPHY0                   (1 << 31)
 #define IFX_RCU_RST_REQ_SRST                    (1 << 30)
 #define IFX_RCU_RST_REQ_GPHY1                   (1 << 29)
+#define IFX_RCU_RST_REQ_SWITCH                  (1 << 21)
 #define IFX_RCU_RST_REQ_DSP                     (1 << 3)
 #define IFX_RCU_RST_REQ_MIPS0                   (1 << 1)
 
 /* CPU0, CPU1, CPUSUB, HRST, WDT0, WDT1, DMA, ETHPHY1, ETHPHY0 */
-#define IFX_RCU_RST_REQ_ALL                     (IFX_RCU_RST_REQ_SRST | IFX_RCU_RST_REQ_GPHY0 | IFX_RCU_RST_REQ_GPHY1)
+#define IFX_RCU_RST_REQ_ALL                     (IFX_RCU_RST_REQ_SRST | IFX_RCU_RST_REQ_GPHY0 | IFX_RCU_RST_REQ_GPHY1 | IFX_RCU_RST_REQ_MIPS0)
 
 #define IFX_RCU_RST_REQ_DFE                     (1 << 7)
 #define IFX_RCU_RST_REQ_AFE                     (1 << 11)
@@ -183,10 +221,10 @@
 #define IFX_SLAVE_BCU_EDAT                      ((volatile u32*)(0x0028 + IFX_SLAVE_BCU_BASE_ADDR))
 #define IFX_BCU_IRNEN                           ((volatile u32*)(0x00F4 + IFX_BCU_BASE_ADDR))
 #define IFX_SLAVE_BCU_IRNEN                     ((volatile u32*)(0x00F4 + IFX_SLAVE_BCU_BASE_ADDR))
-#define IFX_BCU_IRNICR                          ((volatile u32*)(0x00F8 + IFX_BCU_BASE_ADDR))
-#define IFX_SLAVE_BCU_IRNICR                    ((volatile u32*)(0x00F8 + IFX_SLAVE_BCU_BASE_ADDR))
-#define IFX_BCU_IRNCR                           ((volatile u32*)(0x00FC + IFX_BCU_BASE_ADDR))
-#define IFX_SLAVE_BCU_IRNCR                     ((volatile u32*)(0x00FC + IFX_SLAVE_BCU_BASE_ADDR))
+#define IFX_BCU_IRNICR                          ((volatile u32*)(0x00FC + IFX_BCU_BASE_ADDR))
+#define IFX_SLAVE_BCU_IRNICR                    ((volatile u32*)(0x00FC + IFX_SLAVE_BCU_BASE_ADDR))
+#define IFX_BCU_IRNCR                           ((volatile u32*)(0x00F8 + IFX_BCU_BASE_ADDR))
+#define IFX_SLAVE_BCU_IRNCR                     ((volatile u32*)(0x00F8 + IFX_SLAVE_BCU_BASE_ADDR))
 
 
 /***********************************************************************/
@@ -486,6 +524,17 @@ enum {
 #define IFX_PCI_DELAY_SHIFT         21
 #define IFX_PCI_DELAY_MASK          (0x7 << IFX_PCI_DELAY_SHIFT)
 
+/***GPHY Configuration Registers**/
+#define IFX_GPHY0_CFG                           ((volatile u32*)(IFX_CGU + 0x004C))
+#define IFX_GPHY1_CFG                           ((volatile u32*)(IFX_CGU + 0x0040))
+
+#define IFX_SPI                                 (KSEG1 | 0x1E100800)
+#define IFX_SPI_SIZE                            0x100
+
+#define IFX_SSC_HIGH_BAUD_DELAY_MASK             0x00000060
+#define IFX_SSC_HIGH_BAUD_DELAY_TWO_HALF_CLOCK   0x00000020
+#define IFX_SSC_HIGH_BAUD_DELAY_THREE_CLOCK      0x00000040
+#define IFX_SSC_HIGH_BAUD_DELAY_THREE_HALF_CLOCK 0x00000060
 
 /***********************************************************************/
 /*  Module      :  MCD register address and bits                       */
@@ -1171,7 +1220,9 @@ enum {
 #define IFX_DMA_CIS(i)                          (volatile u32*)(IFX_DMA_BASE + 0x28 + 0x38 * (i))
 #define IFX_DMA_CIE(i)                          (volatile u32*)(IFX_DMA_BASE + 0x2C + 0x38 * (i))
 
-#define IFX_DMA_CGBL                                (volatile u32*)(IFX_DMA_BASE + 0x30)
+#define IFX_DMA_CGBL                            (volatile u32*)(IFX_DMA_BASE + 0x30)
+
+#define IFX_DMA_CDPTNRD(i)                      (volatile u32*)(IFX_DMA_BASE + 0x34 + 0x04 * (i))
 
 #define IFX_DMA_PS(i)                           (volatile u32*)(IFX_DMA_BASE + 0x40 + 0x30 * (i))
 #define IFX_DMA_PCTRL(i)                        (volatile u32*)(IFX_DMA_BASE + 0x44 + 0x30 * (i))
@@ -1421,7 +1472,7 @@ enum {
 #define IFX_ICU_EIU_INIC                        ((volatile u32 *)(IFX_ICU_EIU + 0x0004))
 #define IFX_ICU_EIU_INC                         ((volatile u32 *)(IFX_ICU_EIU + 0x0008))
 #define IFX_ICU_EIU_INEN                        ((volatile u32 *)(IFX_ICU_EIU + 0x000C))
-#define IFX_YIELDEN(n)                          ((volatile u32 *)(IFX_ICU_EIU + 0x0010 + (n) * 4)
+#define IFX_YIELDEN(n)                          ((volatile u32 *)(IFX_ICU_EIU + 0x0010 + (n) * 4))
 #define IFX_NMI_CR                              ((volatile u32 *)(IFX_ICU_EIU + 0x00F0))
 #define IFX_NMI_SR                              ((volatile u32 *)(IFX_ICU_EIU + 0x00F4))
 
@@ -1484,10 +1535,15 @@ enum {
 #define IFX_MPS_GIRR                            ((volatile u32*)(IFX_MPS + 0x0078))
 #define IFX_MPS_GIER                            ((volatile u32*)(IFX_MPS + 0x007C))
 
+#define IFX_MPS_CPU_BINSEM(cpu,semnr)           ((volatile u32*)(IFX_MPS + (0x00100 * (cpu+1)) + (4 * semnr)))
+#define IFX_MPS_CPU_BINSEM0                     0
+#define IFX_MPS_CPU_BINSEM1                     1
+
 #define IFX_MPS_SRAM                            ((volatile u32*)(KSEG1 | 0x1F200000))
 
 #define IFX_MPS_VCPU_FW_AD                      ((volatile u32*)(KSEG1 | 0x1F2001E0))
 
+#define IFX_FUSE_ID_CFG                         ((volatile u32*)(KSEG1 | 0x1F107350))
 #define IFX_FUSE_BASE_ADDR                      (KSEG1 | 0x1F107354)
 
 
@@ -1767,6 +1823,7 @@ enum {
 /*
  *  Routine for Voice
  */
-extern void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n);
+/*--- extern const void (*ifx_bsp_basic_mps_decrypt)(unsigned int addr, int n); ---*/
+extern int ifx_is_vr9_a21_chip(void);
 
 #endif /* VR9_H */

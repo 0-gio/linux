@@ -26,9 +26,7 @@
     #include <atheros.h>
     #include <asm/mach_avm.h>
 #endif /*--- #if defined(CONFIG_MIPS_UR8) ---*/
-#if defined(CONFIG_MIPS_FUSIV)
-    #include <asm/mach_avm.h>
-#endif/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 #define BLOCK_ELEMENT_BYTE      64
@@ -45,14 +43,12 @@
     #define BUS_CLOCK           ath_ddr_freq
     #define WORTBREITE          16
 #elif defined(CONFIG_MACH_AR934x) 
-    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
     #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
     #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          (is_ar9341() ? 16 : 32)
 #elif defined(CONFIG_MACH_QCA955x)
-    extern unsigned int ath_cpu_freq, ath_ahb_freq, ath_ddr_freq;
-    #define CPU_CLOCK           500
-    #define BUS_CLOCK           250
+    #define CPU_CLOCK           ath_get_clock(avm_clock_id_cpu)
+    #define BUS_CLOCK           ath_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          16
 #elif defined(CONFIG_MIPS_UR8)
     #define CPU_CLOCK           ur8_get_clock(avm_clock_id_cpu)
@@ -64,10 +60,6 @@
 
     #define CPU_CLOCK           ifx_get_cpu_hz()
     #define BUS_CLOCK           ifx_get_ddr_hz() * 2
-    #define WORTBREITE          16
-#elif defined(CONFIG_MIPS_FUSIV)
-	#define CPU_CLOCK           avm_get_clock(avm_clock_id_cpu)
-    #define BUS_CLOCK           avm_get_clock(avm_clock_id_ddr)
     #define WORTBREITE          16
 #else
     #error "Unknown Architecture!!!"

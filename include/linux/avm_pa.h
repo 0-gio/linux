@@ -1,7 +1,7 @@
 /*
  *     Definitions for AVM packet acceleration
  *
- * Copyright (c) 2011-2014 AVM GmbH <info@avm.de>
+ * Copyright (c) 2011-2013 AVM GmbH <info@avm.de>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -137,7 +137,7 @@ struct avm_pa_pid_cfg {
    struct packet_type    *ptype; /* avm_pa_framing_ptype */
 };
 
-#define AVM_PA_PID_ECFG_VERSION 3
+#define AVM_PA_PID_ECFG_VERSION 2
 struct avm_pa_pid_ecfg {
     int           version;
 	/* version 0 */
@@ -152,9 +152,6 @@ struct avm_pa_pid_ecfg {
 	/* version 2 */
 	void  (*rx_slow)(void *arg, PKT *pkt);
     void  *rx_slow_arg;
-	/* version 3 */
-#define AVM_PA_PID_GROUP_WLAN_STA             1
-	int   pid_group;
 };
 
 struct avm_pa_vpid_cfg {

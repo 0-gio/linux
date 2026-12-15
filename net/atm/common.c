@@ -30,11 +30,6 @@
 #include "addr.h"		/* address registry */
 #include "signaling.h"		/* for WAITING and sigd_attach */
 
-#ifdef CONFIG_MACH_FUSIV
-extern int (*AtmUpdateNewVCInfo_ptr)(int encap, struct atm_vcc *atmvcc, int moduleId, char *ifname);
-extern int (*AtmDeleteVCInfo_ptr)(short vpi,int vci);
-#endif
-
 struct hlist_head vcc_hash[VCC_HTABLE_SIZE];
 DEFINE_RWLOCK(vcc_sklist_lock);
 
@@ -61,29 +56,25 @@ static void vcc_remove_socket(struct sock *sk)
 	write_unlock_irq(&vcc_sklist_lock);
 }
 
+struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int) = NULL;
+EXPORT_SYMBOL(ifx_atm_alloc_tx);
 
-#if defined(CONFIG_AMAZON_S_ATM) || defined(CONFIG_AMAZON_S_ATM_MODULE) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_ATM_DANUBE) || defined(CONFIG_DANUBE_PPA_A4)
-	struct sk_buff* (*ifx_atm_alloc_tx)(struct atm_vcc *, unsigned int) = NULL;
-	EXPORT_SYMBOL(ifx_atm_alloc_tx);
-#endif
 static struct sk_buff *alloc_tx(struct atm_vcc *vcc,unsigned int size)
 {
 	struct sk_buff *skb;
 	struct sock *sk = sk_atm(vcc);
 
-#if defined(CONFIG_AMAZON_S_ATM) || defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_ATM_DANUBE) || defined(CONFIG_DANUBE_PPA_A4)
-	if (ifx_atm_alloc_tx)
+    if ( ifx_atm_alloc_tx != NULL )
 		return ifx_atm_alloc_tx(vcc, size);
-#endif
-	if (atomic_read(&sk->sk_wmem_alloc) && !atm_may_send(vcc, size)) {
+	if (sk_wmem_alloc_get(sk) && !atm_may_send(vcc, size)) {
 		pr_debug("Sorry: wmem_alloc = %d, size = %d, sndbuf = %d\n",
-			atomic_read(&sk->sk_wmem_alloc), size,
+			sk_wmem_alloc_get(sk), size,
 			sk->sk_sndbuf);
 		return NULL;
 	}
-	while (!(skb = alloc_skb(size,GFP_KERNEL))) schedule();
-	pr_debug("AlTx %d += %d\n", atomic_read(&sk->sk_wmem_alloc),
-		skb->truesize);
+	while (!(skb = alloc_skb(size, GFP_KERNEL)))
+		schedule();
+	pr_debug("AlTx %d += %d\n", sk_wmem_alloc_get(sk), skb->truesize);
 	atomic_add(skb->truesize, &sk->sk_wmem_alloc);
 	return skb;
 }
@@ -105,7 +96,7 @@ static void vcc_sock_destruct(struct sock *sk)
 static void vcc_def_wakeup(struct sock *sk)
 {
 	read_lock(&sk->sk_callback_lock);
-	if (sk->sk_sleep && waitqueue_active(sk->sk_sleep))
+	if (sk_has_sleeper(sk))
 		wake_up(sk->sk_sleep);
 	read_unlock(&sk->sk_callback_lock);
 }
@@ -123,7 +114,7 @@ static void vcc_write_space(struct sock *sk)
 	read_lock(&sk->sk_callback_lock);
 
 	if (vcc_writable(sk)) {
-		if (sk->sk_sleep && waitqueue_active(sk->sk_sleep))
+		if (sk_has_sleeper(sk))
 			wake_up_interruptible(sk->sk_sleep);
 
 		sk_wake_async(sk, SOCK_WAKE_SPACE, POLL_OUT);
@@ -144,7 +135,6 @@ EXPORT_SYMBOL(ifx_push_oam_pfn);
 
 int ifx_push_oam(struct atm_vcc *atmvcc, void *cell)
 {
-	//printk("entering ifx_push_oam\n");
 	if (ifx_push_oam_pfn != NULL)
 		return ifx_push_oam_pfn(atmvcc, cell);
 	return -1;
@@ -172,14 +162,14 @@ int vcc_create(struct net *net, struct socket *sock, int protocol, int family)
 	memset(&vcc->local,0,sizeof(struct sockaddr_atmsvc));
 	memset(&vcc->remote,0,sizeof(struct sockaddr_atmsvc));
 	vcc->qos.txtp.max_sdu = 1 << 16; /* for meta VCs */
-	atomic_set(&sk->sk_wmem_alloc, 0);
+	atomic_set(&sk->sk_wmem_alloc, 1);
 	atomic_set(&sk->sk_rmem_alloc, 0);
 	vcc->push = NULL;
 	vcc->pop = NULL;
 #ifdef CONFIG_IFX_OAM
 	vcc->push_oam = ifx_push_oam;
 #else
- 	vcc->push_oam = NULL;
+	vcc->push_oam = NULL;
 #endif
 	vcc->vpi = vcc->vci = 0; /* no VCI/VPI yet */
 	vcc->atm_options = vcc->aal_options = 0;
@@ -196,10 +186,6 @@ static void vcc_destroy_socket(struct sock *sk)
 	set_bit(ATM_VF_CLOSE, &vcc->flags);
 	clear_bit(ATM_VF_READY, &vcc->flags);
 	if (vcc->dev) {
-#ifdef CONFIG_MACH_FUSIV
-	    if (AtmDeleteVCInfo_ptr)
-		    (*AtmDeleteVCInfo_ptr)(vcc->vpi, vcc->vci);
-#endif
 		if (vcc->dev->ops->close)
 			vcc->dev->ops->close(vcc);
 		if (vcc->push)
@@ -213,7 +199,6 @@ static void vcc_destroy_socket(struct sock *sk)
 		module_put(vcc->dev->ops->owner);
 		atm_dev_put(vcc->dev);
 	}
-    /*--- printk(KERN_DEBUG "vcc_release(%d,%d) done.", vcc->vpi, vcc->vci); ---*/
 
 	vcc_remove_socket(sk);
 }
@@ -431,12 +416,6 @@ static int __vcc_connect(struct atm_vcc *vcc, struct atm_dev *dev, short vpi,
 		if ((error = dev->ops->open(vcc)))
 			goto fail;
 	}
-#ifdef CONFIG_MACH_FUSIV
-    if (AtmUpdateNewVCInfo_ptr)
-          (*AtmUpdateNewVCInfo_ptr)(0, vcc, 0, "atm");
-#endif
-    printk(KERN_DEBUG "vcc_connect(%d,%d) done.", vcc->vpi, vcc->vci);
-
 	return 0;
 
 fail:
@@ -514,6 +493,8 @@ int vcc_recvmsg(struct kiocb *iocb, struct socket *sock, struct msghdr *msg,
 	struct atm_vcc *vcc;
 	struct sk_buff *skb;
 	int copied, error = -EINVAL;
+
+    msg->msg_namelen = 0;
 
 	if (sock->state != SS_CONNECTED)
 		return -ENOTCONN;
@@ -636,7 +617,7 @@ unsigned int vcc_poll(struct file *file, struct socket *sock, poll_table *wait)
 	struct atm_vcc *vcc;
 	unsigned int mask;
 
-	poll_wait(file, sk->sk_sleep, wait);
+	sock_poll_wait(file, sk->sk_sleep, wait);
 	mask = 0;
 
 	vcc = ATM_SD(sock);
@@ -693,6 +674,9 @@ static int check_tp(const struct atm_trafprm *tp)
 	/* @@@ Should be merged with adjust_tp */
 	if (!tp->traffic_class || tp->traffic_class == ATM_ANYCLASS) return 0;
 	if (tp->traffic_class != ATM_UBR && !tp->min_pcr && !tp->pcr &&
+#ifdef CONFIG_IFX_ATM
+	    !tp->scr &&
+#endif
 	    !tp->max_pcr) return -EINVAL;
 	if (tp->min_pcr == ATM_MAX_PCR) return -EINVAL;
 	if (tp->min_pcr && tp->max_pcr && tp->max_pcr != ATM_MAX_PCR &&
@@ -721,7 +705,7 @@ static int check_qos(const struct atm_qos *qos)
 }
 
 int vcc_setsockopt(struct socket *sock, int level, int optname,
-		   char __user *optval, int optlen)
+		   char __user *optval, unsigned int optlen)
 {
 	struct atm_vcc *vcc;
 	unsigned long value;
@@ -791,6 +775,7 @@ int vcc_getsockopt(struct socket *sock, int level, int optname,
 				if (!vcc->dev ||
 				    !test_bit(ATM_VF_ADDR,&vcc->flags))
 					return -ENOTCONN;
+                memset(&pvc, 0, sizeof(pvc));
 				pvc.sap_family = AF_ATMPVC;
 				pvc.sap_addr.itf = vcc->dev->number;
 				pvc.sap_addr.vpi = vcc->vpi;
@@ -851,16 +836,14 @@ static void __exit atm_exit(void)
 	proto_unregister(&vcc_proto);
 }
 
-#if defined(CONFIG_IFX_PPA_A5) || defined(CONFIG_IFX_PPA_A4) || defined(CONFIG_DANUBE_PPA_A4)
-  void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int) = NULL;
-  EXPORT_SYMBOL(ppa_hook_mpoa_setup);
-#endif
+module_init(atm_init);
+module_exit(atm_exit);
 
 subsys_initcall(atm_init);
-
-module_exit(atm_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_ALIAS_NETPROTO(PF_ATMPVC);
 MODULE_ALIAS_NETPROTO(PF_ATMSVC);
+
+
 

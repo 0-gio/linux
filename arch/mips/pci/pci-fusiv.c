@@ -18,11 +18,16 @@
 #include <linux/delay.h>
 #include <asm/bootinfo.h>
 
+#ifdef CONFIG_FUSIV_VX160
+#include <asm/mach-adi_fusiv/adi6843.h>
+#include <asm/mach-adi_fusiv/fusivpci.h>
+#endif
+
 #ifdef CONFIG_FUSIV_VX180
 #include <ikan6850.h>
 #include <fusivpci.h>
 #ifdef CONFIG_ATM
-#ifndef CONFIG_FUSIV_KERNEL_VX180_AVDSL_MODULE
+#if !defined(CONFIG_FUSIV_KERNEL_VX180_AVDSL_MODULE) && (defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE))
 #define VX180A
 #endif
 #endif
@@ -147,7 +152,7 @@ static int fusiv_pcibios_read(struct pci_bus *bus, unsigned int devfn,
 	unsigned long flags;
 	u32 data = 0;
 	int err;
-#if  CONFIG_FUSIV_KERNEL_WLAN_ATH_11G || CONFIG_FUSIV_KERNEL_WLAN_ATH_11N || CONFIG_FUSIV_KERNEL_WLAN_ATH_AQU
+#if  CONFIG_FUSIV_KERNEL_WLAN_ATH_11G || CONFIG_FUSIV_KERNEL_WLAN_ATH_11N
         int read_count = 0;
         const int MAX_READ_COUNT = 3;
 #endif
@@ -157,7 +162,7 @@ static int fusiv_pcibios_read(struct pci_bus *bus, unsigned int devfn,
 	else if ((size == 4) && (where & 3))
 		return PCIBIOS_BAD_REGISTER_NUMBER;
 
-#if  CONFIG_FUSIV_KERNEL_WLAN_ATH_11G || CONFIG_FUSIV_KERNEL_WLAN_ATH_11N || CONFIG_FUSIV_KERNEL_WLAN_ATH_AQU
+#if  CONFIG_FUSIV_KERNEL_WLAN_ATH_11G || CONFIG_FUSIV_KERNEL_WLAN_ATH_11N
         /*
          * There is a problem in bring up Atheros 11g MB55 miniPCI card
          * on Ikanos Vox160/180 platform. The PCI controller access to PCI_VENDOR_ID
@@ -455,7 +460,6 @@ int __init fusiv_pci_setup(void)
 
 	  mdelay (20);
 
-#if 0 // AVM/TKL 20120206 not in SDK 8.2
 #define VX180_GPIO_MEMORY_BASE             (0x19000000)
 #define VX180_GPIO_DIR_NEW_BASE            KSEG1ADDR(0x40024 + VX180_GPIO_MEMORY_BASE)
 #define VX180_GPIO_FLAG_NEW_BASE           KSEG1ADDR(0x40028 + VX180_GPIO_MEMORY_BASE)
@@ -474,7 +478,7 @@ int __init fusiv_pci_setup(void)
 
     ((unsigned short *)VX180_GPIO_FLAG_NEW_BASE)[0] = 1 | 2;  /*--- clear clk run pin (leave clkmux 1) ---*/
     /*--- ((unsigned short *)VX180_GPIO_FLAG_NEW_BASE)[1] = 1 | 2; ---*/  /*--- set clk run pin (leave clkmux 1) ---*/
-#endif
+
 
 
 
@@ -493,15 +497,12 @@ int __init pcibios_map_irq(const struct pci_dev *dev, u8 slot, u8 pin)
 {
     PCI_CONTROL |= INTA_EN ;
 
-    printk("In %s!!!!!!!!!!!!\n",__FUNCTION__);
     switch (slot) {
         case 1:
         case 2:
         case 3:
         case 4:
-#ifndef CONFIG_FUSIV_VX185
             return PCI_INT;   /* the only one*/
-#endif
         default:
             return -1;            /* Illegal */
     }
@@ -511,18 +512,7 @@ int __init pcibios_map_irq(const struct pci_dev *dev, u8 slot, u8 pin)
 /* Do platform specific device initialization at pci_enable_device() time */
 int pcibios_plat_dev_init(struct pci_dev *dev)
 {
-#ifdef CONFIG_FUSIV_VX180
-    unsigned int arbPri =0;
-
-    printk("DDR AHB ARbiter Control Configuration \n\r");
-    arbPri = ARB_AMBA;
-    arbPri &= ~(ARB_STPRI3_DBUSB | ARB_STPRI3_DBUSC); // Reset the default Priority setting of DBUSB & DBUSB
-    arbPri |= ARB_STPRI2_DBUSB | ARB_STPRI2_DBUSC;   // Raise the Priorty of DBUSB & DBUSC to static Priority 2
-    ARB_AMBA = arbPri;
-    printk("Modified Value - 0x%8x\n\r",ARB_AMBA);
- 
-#endif
-    return 0;
+	return 0;
 }
 
 __setup("idsel=", setpci_pin);

@@ -36,7 +36,7 @@
 #include <linux/unistd.h>
 #include <linux/errno.h>
 #include <linux/interrupt.h>
-#include <linux/user_namespace.h>
+#include <linux/sched.h>
 #include <asm/irq.h>
 #include <asm/div64.h>
 #include <ifx_types.h>
@@ -57,11 +57,6 @@
 #define MAX_NUM_OF_32BIT_TIMER_BLOCKS	6
 
 
-#ifdef TIMER1A
-#define FIRST_TIMER			TIMER1A
-#else
-#define FIRST_TIMER			2
-#endif
 
 /*
  *  GPTC divider is set or not.
@@ -83,13 +78,6 @@
 #define TIMER_INTERRUPT                 (INT_NUM_IM3_IRL0 + 22)
 #endif
 
-/*
- *  GPTU Register Mapping
- */
-#define IFXMIPS_GPTU			(KSEG1 + 0x1E100A00)
-#define IFXMIPS_GPTU_IRNEN		((volatile u32 *)(IFXMIPS_GPTU + 0x00F4))
-#define IFXMIPS_GPTU_IRNICR		((volatile u32 *)(IFXMIPS_GPTU + 0x00F8))
-#define IFXMIPS_GPTU_IRNCR		((volatile u32 *)(IFXMIPS_GPTU + 0x00FC))
 
 /*
  *  Clock Control Register
@@ -121,15 +109,6 @@
 #define GPTU_ID_CFG			GET_BITS(*IFXMIPS_GPTU_ID, 7, 5)
 #define GPTU_ID_REV			GET_BITS(*IFXMIPS_GPTU_ID, 4, 0)
 
-/*
- *  Control Register of Timer/Counter nX
- *    n is the index of block (1 based index)
- *    X is either A or B
- */
-#define IFXMIPS_GPTU_CON(n, X)          ((volatile u32 *)(IFXMIPS_GPTU + 0x0010 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
-#define IFXMIPS_GPTU_RUN(n, X)          ((volatile u32 *)(IFXMIPS_GPTU + 0x0018 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
-#define IFXMIPS_GPTU_RELOAD(n, X)       ((volatile u32 *)(IFXMIPS_GPTU + 0x0020 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
-#define IFXMIPS_GPTU_COUNT(n, X)        ((volatile u32 *)(IFXMIPS_GPTU + 0x0028 + ((X) * 4) + ((n) - 1) * 0x0020))      /* X must be either A or B */
 
 #define GPTU_CON_SRC_EG(n, X)		(*IFXMIPS_GPTU_CON(n, X) & (1 << 10))
 #define GPTU_CON_SRC_EXT(n, X)		(*IFXMIPS_GPTU_CON(n, X) & (1 << 9))
@@ -170,8 +149,6 @@
 #define TIMER_FLAG_MASK_INVERT(x)	(x & 0x0040)
 #define TIMER_FLAG_MASK_TRIGGER(x)	(x & 0x0070)
 #define TIMER_FLAG_MASK_SYNC(x)		(x & 0x0080)
-#define TIMER_FLAG_CALLBACK_IN_HB	0x0200
-#define TIMER_FLAG_MASK_HANDLE(x)	(x & 0x0300)
 #define TIMER_FLAG_MASK_SRC(x)		(x & 0x1000)
 
 struct timer_dev_timer {
@@ -180,6 +157,7 @@ struct timer_dev_timer {
 	unsigned int flag;
 	unsigned long arg1;
 	unsigned long arg2;
+	unsigned long original_reload_val;
 };
 
 struct timer_dev {
@@ -226,7 +204,7 @@ static irqreturn_t timer_irq_handler(int irq, void *p)
 		/*  Clear interrupt.    */
 		ifxmips_w32(1 << timer, IFXMIPS_GPTU_IRNCR);
 
-		/*  Call user hanler or signal. */
+		/*  Call user handler or signal. */
 		flag = dev_timer->flag;
 		if (!(timer & 0x01)
 			|| TIMER_FLAG_MASK_SIZE(flag) == TIMER_FLAG_16BIT) {
@@ -418,9 +396,12 @@ int ifx_gptu_timer_request(unsigned int timer, unsigned int flag,
 	/*
 	 *  Fill up running data.
 	 */
+	BUG_ON( timer - FIRST_TIMER < 0);
+
 	timer_dev.timer[timer - FIRST_TIMER].flag = flag;
 	timer_dev.timer[timer - FIRST_TIMER].arg1 = arg1;
 	timer_dev.timer[timer - FIRST_TIMER].arg2 = arg2;
+	timer_dev.timer[timer - FIRST_TIMER].original_reload_val = value;
 	if (TIMER_FLAG_MASK_SIZE(flag) != TIMER_FLAG_16BIT)
 		timer_dev.timer[timer - FIRST_TIMER + 1].flag = flag;
 
@@ -436,10 +417,17 @@ int ifx_gptu_timer_request(unsigned int timer, unsigned int flag,
 	 *  Enable IRQ.
 	 */
 	if (TIMER_FLAG_MASK_HANDLE(flag) != TIMER_FLAG_NO_HANDLE) {
-		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL)
+		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL) {
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
 			timer_dev.timer[timer - FIRST_TIMER].arg1 =
-				(unsigned long) find_task_by_pid_ns((int) arg1, &init_pid_ns);
-
+				(unsigned long) find_task_by_pid((int) arg1);
+#else
+			read_lock(&tasklist_lock);
+			timer_dev.timer[timer - FIRST_TIMER].arg1 =
+				(unsigned long) find_task_by_vpid((pid_t) arg1);
+			read_unlock(&tasklist_lock);
+#endif
+        }
 		irnen_reg = 1 << (timer - FIRST_TIMER);
 
 		if (TIMER_FLAG_MASK_HANDLE(flag) == TIMER_FLAG_SIGNAL
@@ -568,6 +556,71 @@ int ifx_gptu_timer_start(unsigned int timer, int is_resume)
 	return 0;
 }
 EXPORT_SYMBOL(ifx_gptu_timer_start);
+
+
+unsigned int ifx_gptu_timer_yield_ack( unsigned int timer, unsigned int reload_random_percent) {
+    unsigned int reload_val = 0;
+
+	if (timer < FIRST_TIMER || timer >= FIRST_TIMER + timer_dev.number_of_timers)
+		return -EINVAL;
+
+	//ackgnoledge IRQ
+    __raw_writel(1 << (timer - FIRST_TIMER), IFXMIPS_GPTU_IRNCR);
+
+    if ( reload_random_percent ){
+
+	    static unsigned int p = 0xa690ea64;
+        unsigned int random_shift = 0;
+        unsigned int flag = timer_dev.timer[timer - FIRST_TIMER].flag;
+
+        if ( reload_random_percent <= 50 )
+            random_shift = 1;
+        if ( reload_random_percent <= 25 )
+            random_shift = 2;
+        if ( reload_random_percent <= 13 )
+            random_shift = 3;
+        if ( reload_random_percent <= 6 )
+            random_shift = 4;
+
+        if (TIMER_FLAG_MASK_SIZE(flag) == TIMER_FLAG_16BIT){
+    	    short random = (short)( p & 0xFFFF);  // 16bit signed random number
+	        random_shift = random_shift + (15 - __fls(timer_dev.timer[timer - FIRST_TIMER].original_reload_val));
+    	    random = random >> random_shift;
+    	    reload_val = timer_dev.timer[timer - FIRST_TIMER].original_reload_val + random;
+    	    if (reload_val & ~0xFFFF)
+    	        reload_val = 0xFFFF;
+    	} else {
+    	    unsigned int random = p;
+	        random_shift = random_shift + (31 - __fls(timer_dev.timer[timer - FIRST_TIMER].original_reload_val));
+    	    random = random >> random_shift;
+    	    reload_val = timer_dev.timer[timer - FIRST_TIMER].original_reload_val + random;
+    	}
+
+        *IFXMIPS_GPTU_RELOAD((timer >> 1), (timer & 0x1)) = reload_val;
+
+	    p = (p<<1)|((~(((p>>27)&1)^((p>>2)&1)))&1);
+    }
+
+    return reload_val;
+
+}
+EXPORT_SYMBOL(ifx_gptu_timer_yield_ack);
+
+void ifx_gptu_timer_yield_set_reload(unsigned int timer, unsigned int reload_val, unsigned int restart_timer) {
+	if (timer < FIRST_TIMER || timer >= FIRST_TIMER + timer_dev.number_of_timers)
+		return;
+
+	if (reload_val){
+		if (restart_timer) {
+			*IFXMIPS_GPTU_RUN((timer >> 1), (timer & 0x1)) = GPTU_RUN_CEN_SET(1);
+			*IFXMIPS_GPTU_RELOAD((timer >> 1), (timer & 0x1)) = reload_val;
+			*IFXMIPS_GPTU_RUN((timer >> 1), (timer & 0x1)) = GPTU_RUN_RL_SET(1) | GPTU_RUN_SEN_SET(1);
+		} else {
+			*IFXMIPS_GPTU_RELOAD((timer >> 1), (timer & 0x1)) = reload_val;
+		}
+	}
+}
+EXPORT_SYMBOL(ifx_gptu_timer_yield_set_reload);
 
 /*!
   \fn		int ifx_gptu_timer_stop(unsigned int timer)
@@ -735,7 +788,7 @@ EXPORT_SYMBOL(ifx_gptu_countvalue_get);
 u32 ifx_gptu_divider_cal(unsigned long freq)
 {
 	u64 module_freq;
-#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9)
+#if defined(CONFIG_DANUBE) || defined(CONFIG_VR9) || defined(CONFIG_AR10) || defined(CONFIG_HN1)
 	u64 fpi = cgu_get_fpi_bus_clock(2); //FIXME
 #else
         u64 fpi = cgu_get_fpi_bus_clock();
@@ -913,18 +966,18 @@ int __init ifx_gptu_init(void)
 	mutex_init(&timer_dev.gptu_mutex);
 
 	ifx_gptu_enable();
-	timer_dev.number_of_timers = GPTU_ID_CFG * 2;
+	timer_dev.number_of_timers = /*GPTU_ID_CFG*/3 * 2;
 	ifx_gptu_disable();
 	if (timer_dev.number_of_timers > MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2)
 		timer_dev.number_of_timers = MAX_NUM_OF_32BIT_TIMER_BLOCKS * 2;
-	printk(KERN_INFO "gptu: totally %d 16-bit timers/counters\n", timer_dev.number_of_timers);
+    /*--- 	printk(KERN_INFO "gptu: totally %d 16-bit timers/counters\n", timer_dev.number_of_timers); ---*/
 
 	ret = misc_register(&gptu_miscdev);
 	if (ret) {
 		printk(KERN_ERR "gptu: can't misc_register, get error %d\n", -ret);
 		return ret;
-	} else {
-		printk(KERN_INFO "gptu: misc_register on minor %d\n", gptu_miscdev.minor);
+	/*--- } else { ---*/
+		/*--- printk(KERN_INFO "gptu: misc_register on minor %d\n", gptu_miscdev.minor); ---*/
 	}
 
 	for (i = 0; i < timer_dev.number_of_timers; i++) {
@@ -938,7 +991,7 @@ int __init ifx_gptu_init(void)
 		} else {
 			timer_dev.timer[i].irq = TIMER_INTERRUPT + i;
 			disable_irq(timer_dev.timer[i].irq);
-			printk(KERN_INFO "gptu: succeeded to request irq %d\n", timer_dev.timer[i].irq);
+			/*--- printk(KERN_INFO "gptu: succeeded to request irq %d\n", timer_dev.timer[i].irq); ---*/
 		}
 	}
 

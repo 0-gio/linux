@@ -11,12 +11,8 @@
 #ifndef _IKAN6850_H_
 #define _IKAN6850_H_
 #ifdef CONFIG_FUSIV_VX180
-
-/* MIPS HW interrupt line number used by periodic timer */
-#define PERIODIC_TIMER_INT_PRIORITY 5
-#define MIPS_CORE_CLK_FREQ      500*1000*1000
-
 /* Interrupt controller registers */
+
 typedef struct {
 	unsigned long l;
 	unsigned long h;
@@ -64,7 +60,7 @@ typedef struct {
 #define VDSL_PHY_INT         26
 #define DBUSC_INT        27
 #define SPA_INT       28
-#define UART2_INT           29
+#define UART2_INT       29
 #define WAP_GIGE_INT        30
 #define BMU_GIGE_INT   31
 #define AP_DMA_INT      32
@@ -79,22 +75,7 @@ typedef struct {
 #define ADI_6843_UART0_ADDR	KSEG1ADDR(0xb9020000)
 #define ADI_6843_UART1_ADDR	KSEG1ADDR(0xb90A0000)
 
-//DDR AHB Arbiter Controller Register configurations
-#define ARB_AMBA                *(volatile UINT32*)0xb9250080   //DDR AHD Arbiter Controller Register
-
-#define ARB_STPRI2_DBUSA        (1 << 8)  //Bit 8- Enables Static Priority 2 for DBUS-A
-#define ARB_STPRI2_DBUSB        (1 << 7)  //Bit 7- Enables Static Priority 2 for DBUS-B
-#define ARB_STPRI2_DBUSC        (1 << 6)  //Bit 6- Enables Static Priority 2 for DBUS-C
-#define ARB_STPRI2_xDSL         (1 << 5)  //Bit 5- Enables Static Priority 2 for xDSL-DBUS
-#define ARB_STPRI2_MIPS         (1 << 4)  //Bit 4- Enables Static Priority 2 for MIPS-DBUS
-
-#define ARB_STPRI3_DBUSA        (1 << 16)  //Bit 16- Enables Static Priority 3 for DBUS-A
-#define ARB_STPRI3_DBUSB        (1 << 15)  //Bit 15- Enables Static Priority 3 for DBUS-B
-#define ARB_STPRI3_DBUSC        (1 << 14)  //Bit 14- Enables Static Priority 3 for DBUS-C
-#define ARB_STPRI3_xDSL         (1 << 13)  //Bit 13- Enables Static Priority 3 for xDSL-DBUS
-#define ARB_STPRI3_MIPS         (1 << 12)  //Bit 12- Enables Static Priority 3 for MIPS-DBUS
-
-#if defined(CONFIG_FUSIV_AT300) && (CONFIG_FUSIV_AT300)
+#if defined(CONFIG_FUSIV_AT300) && CONFIG_FUSIV_AT300 
 typedef struct {
         unsigned long   ipc_id;         /* Interrupt controller ID */
         unsigned long   pad1[0x3f];     /* Reserved */

@@ -49,23 +49,26 @@
   \ingroup IFX_PMU
   \brief PMU driver source file
 */
-#include <linux/kernel.h>
-#include <linux/module.h>
-#include <linux/init.h>
-#include <linux/proc_fs.h>
-#include <linux/kdev_t.h>
-#include <linux/fs.h>
+#ifndef AUTOCONF_INCLUDED
+#include <linux/config.h>
+#endif /* AUTOCONF_INCLUDED */
+#include<linux/module.h>
+#include <linux/version.h>
+#include<linux/init.h>
+#include<linux/proc_fs.h>
+#include<linux/kdev_t.h>
+#include<linux/fs.h>
 
 #include <ifx_types.h>
 #include <ifx_regs.h>
 #include <common_routines.h>
-#include <ifxmips_pmu.h>
+#include "ifxmips_pmu.h"
 
-#define IFX_PMU_DBG
+/*--- #define IFX_PMU_DBG ---*/
 
 #if defined(IFX_PMU_DBG)
 #define IFX_PMU_PRINT(format, arg...)   \
-    printk("[%s] " format, __func__, ##arg)
+    printk("%s: " format, __func__, ##arg)
 #define INLINE 
 #else
 #define IFX_PMU_PRINT(format, arg...)   \
@@ -74,8 +77,8 @@
 #endif
 
 #define IFX_PMU_VER_MAJOR          1
-#define IFX_PMU_VER_MID            1
-#define IFX_PMU_VER_MINOR          4
+#define IFX_PMU_VER_MID            2
+#define IFX_PMU_VER_MINOR          6
 #define IFX_PMU_NAME          "ifx_pmu"
 
 #define IFX_PMU_MAX_COUNTER   1000000
@@ -87,116 +90,180 @@ static DEFINE_SPINLOCK(ifx_pmu_lock);
 static DEFINE_SPINLOCK(ifx_pmu_pg_lock);
 #endif /* CONFIG_IFX_PMU_POWER_GATING */
 
-#if defined(CONFIG_VR9)
-ifx_pmu_t g_ifx_pmu = {
-    .pmu_pwdcr[0]  = IFX_PMU_PWDCR,
-    .pmu_pwdcr[1]  = IFX_PMU_PWDCR1,
-    .pmu_sr[0]     = IFX_PMU_SR,
-    .pmu_sr[1]     = IFX_PMU_SR1,
-    .module        = {
-                    {0, "USB0-PHY", 1},
-                    {0, "FPIS",     0}, /* Always on */
-                    {0, "DFEV0",    1},
-                    {0, "DFEV1",    1},
-                    {0, "PCI",      0}, /* Not used in VRX */
-                    {0, "DMA",      1},
-                    {0, "USB0-CTRL",1},
-                    {0, "USIF",     1},
-                    {0, "SPI",      1},
-                    {0, "DSL-DFE",  1},
-                    {0, "EBU",      0},
-                    {0, "LEDC",     1},
-                    {0, "GPTC",     1},
-                    {0, "AHBS",     0}, /* Final chip hardcode not used */
-                    {0, "FPIM",     0}, /* Always on */
-                    {0, "AHBM",     1},
-                    {0, "SDIO",     1},
-                    {0, "UART1",    0}, /* Keep console on */  
-                    {0, "PPE-QSB",  1},
-                    {0, "PPE-SSL01",1},
-                    {0, "DEU",      1},
-                    {0, "PPE-TC",   1},
-                    {0, "PPE-EMA",  1},
-                    {0, "PPE-DPLUSM",1},
-                    {0, "PPE-DPLUSS",1},
-                    {0, "TDM",      1},
-                    {0, "USB1-PHY", 1},
-                    {0, "USB1-CTRL",1},
-                    {0, "SWITCH",   1},
-                    {0, "PPE-TOP",  1},
-                    {0, "GPHY",     1},
-                    {0, "PCIE_L0_CLK",1},
-                    {0, "PCIE-PHY", 1},
-                    {0, "PCIE-CTRL",1},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "PDI",      1},
-                    {0, "MSI",      1},
-                    {0, "DDR_CKE",  0},
-                    {0, "",         0},
-                    },
-};
-#endif /*--- #if defined(CONFIG_VR9) ---*/
+/**
+ * \fn static int ifx_pmu_clk_idx_to_module(u32 module_idx, u32 *real_module)
+ * \brief This function is used to convert power domain index to real power domain
+ * 
+ * \param   module_idx    The specified clock gating module index
+ * \param   real_module   Pointer to returned real clock gating module
+ 
+ * \return  -EINVAL       Invalid clock gating module
+ * \return  0             Successfully return clock gating module
+ * \ingroup IFX_PMU_INTERNAL 
+ */
+static int
+ifx_pmu_clk_idx_to_module(u32 module_idx, u32 *real_module)
+{
 
-#if defined(CONFIG_AR9)
-static ifx_pmu_t g_ifx_pmu = {
-    .pmu_pwdcr[0]  = IFX_PMU_PWDCR,
-    .pmu_pwdcr[1]  = NULL,
-    .pmu_sr[0]     = IFX_PMU_SR,
-    .pmu_sr[1]     = NULL,
-    .module        = {
-                    {0, "USB0-PHY", 1},
-                    {0, "FPI1",     0},
-                    {0, "DFEV0",    1},
-                    {0, "DFEV1",    1},
-                    {0, "PCI",      0},
-                    {0, "DMA",      1},
-                    {0, "USB0-CTRL",1},
-                    {0, "UART0",    1},
-                    {0, "SPI",      1},
-                    {0, "DSL-DFE",  1},
-                    {0, "EBU",      0},
-                    {0, "LEDC",     1},
-                    {0, "GPTC",     1},
-                    {0, "VLYNQ",    1},
-                    {0, "FPI0",     0},
-                    {0, "AHB",      1},
-                    {0, "SDIO",     1},
-                    {0, "UART1",    0}, /* Keep console on */  
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "DEU",      1},
-                    {0, "PPE-TC",   1},
-                    {0, "PPE-EMA",  1},
-                    {0, "PPE-DPLUS",1},
-                    {0, "DDR-MEM",  1},
-                    {0, "TDM",      1},
-                    {0, "USB1-PHY", 1},
-                    {0, "USB1-CTRL",1},
-                    {0, "SWITCH",   1},
-                    {0, "DDR-DPD",  1},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    {0, "",         0},
-                    },
-};
+    if (module_idx < 0 || module_idx >= ARRAY_SIZE(g_ifx_pmu.module)) {
+        return -EINVAL;
+    }
 
-#endif /*--- #if defined(CONFIG_AR9) ---*/
+    /* Check if there are some holes */
+    if (g_ifx_pmu.module[module_idx].module_idx == -1) {
+        return -EINVAL;
+    }
+  
+    *real_module = g_ifx_pmu.module[module_idx].module;
+    return 0;
+}
 
+/**
+ * \fn static int ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
+ * \brief This function is used to get power gating state for the specified power domain
+ * 
+ * \param   domain_idx    The specified power domain index
+ * \param   state         Pointer to returned power state
+ 
+ * \return  -EINVAL       Invalid power domain
+ * \return  0             Successfully get power state
+ * \ingroup IFX_PMU_INTERNAL 
+ */
+int
+ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
+{
+    u32 reg;
+    int regidx; /* Register index in array */
+    int regbit; /* Bit index in respective register */    
+    u32 real_module;
+    
+    /* Sanity Check */
+    if (ifx_pmu_clk_idx_to_module(module_idx, &real_module) != 0) {
+        *state = 0;
+        return -EINVAL;
+    }
+
+    regidx = real_module >> 5;  /* Equal to module/32 */
+    regbit = real_module & 0x1F; /* Equal to module%32 */
+    reg = IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx]);
+    *state = (reg & regbit) > 0 ? 1: 0;
+    return 0;
+}
+EXPORT_SYMBOL(ifx_pmu_clk_get_state);
+
+#ifdef CONFIG_AR10
+static inline int
+ifx_pmu_clk_on(int regidx, int regbit, int module)
+{
+    u32 cr;
+    int counter = IFX_PMU_MAX_COUNTER;
+
+    cr = (1 << regbit);
+    IFX_REG_W32(cr, g_ifx_pmu.pmu_pwdcr[regidx]);
+    IFX_PMU_PRINT("Actual enabling..........\n");
+    while ( --counter ){
+        /* 1 means enable */
+        if (((IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx])) & (1 << regbit))){
+            break;
+        }
+    }
+    if (counter == 0) {
+        printk(KERN_ERR "%s: failed to activate module %s!\n", 
+            __func__, g_ifx_pmu.module[module].name);
+        return -EIO;
+    }     
+    IFX_PMU_PRINT("PMU_PWDSR%d = 0x%08x regid %d regbit %d\n",
+        regidx, IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx]), regidx, regbit);
+    return 0;
+    
+}
+
+static inline int
+ifx_pmu_clk_off(int regidx, int regbit, int module)
+{
+    u32 cr;
+    int counter = IFX_PMU_MAX_COUNTER;
+
+    cr = (1 << regbit);
+    IFX_REG_W32(cr, g_ifx_pmu.pmu_pwdcrb[regidx]);
+    IFX_PMU_PRINT("Actual disabling..........\n");
+    while ( --counter ){
+        /* 0 means disable */
+        if (!((IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx])) & (1 << regbit))){
+            break;
+        }
+    }
+    if (counter == 0) {
+        printk(KERN_ERR "%s: failed to disactivate module %s!\n", 
+            __func__, g_ifx_pmu.module[module].name);
+        return -EIO;
+    }
+    IFX_PMU_PRINT("PMU_PWDSR%d = 0x%08x regid %d regbit %d\n",
+        regidx, IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx]), regidx, regbit);
+    return 0;
+    
+}
+
+#else
+static inline int
+ifx_pmu_clk_on(int regidx, int regbit, int module)
+{
+    u32 cr;
+    int counter = IFX_PMU_MAX_COUNTER;
+    
+    cr = IFX_REG_R32(g_ifx_pmu.pmu_pwdcr[regidx]);
+    cr &= ~(1 << regbit);
+    IFX_REG_W32(cr, g_ifx_pmu.pmu_pwdcr[regidx]);
+    IFX_PMU_PRINT("Actual enabling..........\n");
+    while ( --counter ){
+        /* Zero means enable */
+        if (!((IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx])) & (1 << regbit))){
+            break;
+        }
+    }
+    if (counter == 0) {
+        printk(KERN_ERR "%s: failed to activate module %s!\n", 
+            __func__, g_ifx_pmu.module[module].name);
+        return -EIO;
+    }     
+    IFX_PMU_PRINT("PMU_PWDCR%d = 0x%08x regid %d regbit %d\n",
+        regidx, cr, regidx, regbit);
+    return 0;
+}
+
+static inline int
+ifx_pmu_clk_off(int regidx, int regbit, int module)
+{
+    u32 cr;
+    int counter = IFX_PMU_MAX_COUNTER;
+    
+    cr = IFX_REG_R32(g_ifx_pmu.pmu_pwdcr[regidx]);
+    cr |= (1 << regbit);
+    IFX_REG_W32(cr, g_ifx_pmu.pmu_pwdcr[regidx]);
+    IFX_PMU_PRINT("Actual disabling..........\n");
+    while ( --counter ){
+        /* One means disable */
+        if (((IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx])) & (1 << regbit))){
+            break;
+        }
+    }
+    if (counter == 0) {
+        printk(KERN_ERR "%s: failed to disactivate module %s!\n", 
+            __func__, g_ifx_pmu.module[module].name);
+        return -EIO;
+    }    
+    IFX_PMU_PRINT("PMU_PWDCR%d = 0x%08x regid %d regbit %d\n",
+        regidx, cr, regidx, regbit);
+    return 0;
+}
+#endif /* CONFIG_AR10 */
 
 /**
  * \fn     int ifx_pmu_set(int module, int enable)
  *
  * \brief  This function is used to enable/dislabe every individual module
  *
- * \param  module  module id defined in ifx_pmu.h
+ * \param  module  module id index defined in ifx_pmu.h
  * \param  enable  enable<1>/disable <0> the specified module.
  *
  * \return -EINVAL  invalid module or the module not used. This is for cross
@@ -207,87 +274,64 @@ static ifx_pmu_t g_ifx_pmu = {
  * \ingroup IFX_PMU_FUNCTIONS
  */
 int 
-ifx_pmu_set(int module, int enable)
+ifx_pmu_set(int module_idx, int enable)
 {
     int regidx; /* Register index in array */
     int regbit; /* Bit index in respective register */
-    u32 cr = 0;
+    int module;
     unsigned long flags;
-    int counter = IFX_PMU_MAX_COUNTER;
 
-    IFX_PMU_PRINT("module %d %s\n", module, enable ? "enable" : "disable");
-
-    if (!g_ifx_pmu.module[module].used) {
-        printk(KERN_ERR "[%s] module %d not used (exit)\n", __FUNCTION__, module);
+    if (!g_ifx_pmu.module[module_idx].used) {
         return -EINVAL;
     }
 
-    if (module < IFX_PMU_MODULE_ID_IDX_MIN || module > IFX_PMU_MODULE_ID_IDX_MAX) {
-        printk(KERN_ERR "[%s] module %d id invallid (exit)\n", __FUNCTION__, module);
+    if (module_idx < IFX_PMU_MODULE_ID_IDX_MIN || module_idx > IFX_PMU_MODULE_ID_IDX_MAX) {
         return -EINVAL;
     }
-        
-    regidx  = module >> 5;  /* Equal to module/32 */
+
+    if (ifx_pmu_clk_idx_to_module(module_idx, &module) != 0) {
+        return -EINVAL;
+    }
+    
+    regidx = module >> 5;  /* Equal to module/32  */
     regbit = module & 0x1F; /* Equal to module%32 */
-        
-    cr = IFX_REG_R32(g_ifx_pmu.pmu_pwdcr[regidx]);
-     
+ 
     /* Make sure it is enabled/disabled */
     if (enable) {
         spin_lock_irqsave(&ifx_pmu_lock, flags);
-        if (g_ifx_pmu.module[module].refcnt == 0) {
-            cr &= ~(1 << regbit);
-            IFX_REG_W32(cr, g_ifx_pmu.pmu_pwdcr[regidx]);
-            IFX_PMU_PRINT("Actual enabling..........\n");
-            while ( --counter ){
-                /* Zero means enable */
-                if (!((IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx])) & (1 << regbit))){
-                    break;
-                }
+        if (g_ifx_pmu.module[module_idx].refcnt == 0) {
+            if (ifx_pmu_clk_on(regidx, regbit, module_idx) != 0) {
+                spin_unlock_irqrestore(&ifx_pmu_lock, flags);
+                return -EIO;
             }
-            IFX_PMU_PRINT("PMU_PWDCR%d = 0x%08x module %d regid %d regbit %d\n",
-                regidx, cr, module, regidx, regbit);
-            
         }
-        g_ifx_pmu.module[module].refcnt++; 
+        g_ifx_pmu.module[module_idx].refcnt++; 
         spin_unlock_irqrestore(&ifx_pmu_lock, flags);
         IFX_PMU_PRINT("Module %s has been activated %d times before\n", 
-            g_ifx_pmu.module[module].name, g_ifx_pmu.module[module].refcnt);
+            g_ifx_pmu.module[module_idx].name, g_ifx_pmu.module[module_idx].refcnt);
               
     }
     else {
         spin_lock_irqsave(&ifx_pmu_lock, flags);
-        if (g_ifx_pmu.module[module].refcnt > 0) {
-            g_ifx_pmu.module[module].refcnt--;
+        if (g_ifx_pmu.module[module_idx].refcnt > 0) {
+            g_ifx_pmu.module[module_idx].refcnt--;
             IFX_PMU_PRINT("Module %s still is being used %d times\n", 
-                g_ifx_pmu.module[module].name, g_ifx_pmu.module[module].refcnt);
+                g_ifx_pmu.module[module_idx].name, g_ifx_pmu.module[module_idx].refcnt);
         }
         
         /* Nobody is using. So we can disable it */
-        if (g_ifx_pmu.module[module].refcnt == 0) {
-            cr |= (1 << regbit);
-            IFX_REG_W32(cr, g_ifx_pmu.pmu_pwdcr[regidx]);
-            IFX_PMU_PRINT("Actual disabling..........\n");
-            while ( --counter ){
-                /* One means disable */
-                if (((IFX_REG_R32(g_ifx_pmu.pmu_sr[regidx])) & (1 << regbit))){
-                    break;
-                }
+        if (g_ifx_pmu.module[module_idx].refcnt == 0) {
+            if (ifx_pmu_clk_off(regidx, regbit, module_idx) != 0) {
+                spin_unlock_irqrestore(&ifx_pmu_lock, flags);
+                return -EIO;
             }
-            IFX_PMU_PRINT("PMU_PWDCR%d = 0x%08x module %d regid %d regbit %d\n",
-                regidx, cr, module, regidx, regbit);
         }
         spin_unlock_irqrestore(&ifx_pmu_lock, flags);
     }
-    if (counter == 0) {
-        printk(KERN_ERR "%s: failed to %s module %s!\n", 
-            __func__, enable ? "activate" : "disactivate", g_ifx_pmu.module[module].name);
-        return -1;
-    }
-    
-    if (g_ifx_pmu.module[module].refcnt == 0) {    
+
+    if (g_ifx_pmu.module[module_idx].refcnt == 0) {    
         IFX_PMU_PRINT("Module %s %s!!!\n", 
-            g_ifx_pmu.module[module].name, enable ? "activated" : "disactivated"); 
+            g_ifx_pmu.module[module_idx].name, enable ? "activated" : "disactivated"); 
     }
     return 0;
 }
@@ -307,7 +351,7 @@ ifx_pmu_enable_all_modules(void)
 {
     int i;
 
-    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i < IFX_PMU_MODULE_ID_IDX_MAX; i++) {
+    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i <= IFX_PMU_MODULE_ID_IDX_MAX; i++) {
         ifx_pmu_set(i, IFX_PMU_ENABLE);
     }
 }
@@ -326,7 +370,7 @@ ifx_pmu_disable_all_modules(void)
 {
     int i;
 
-    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i < IFX_PMU_MODULE_ID_IDX_MAX; i++) {
+    for (i = IFX_PMU_MODULE_ID_IDX_MIN; i <= IFX_PMU_MODULE_ID_IDX_MAX; i++) {
         ifx_pmu_set(i, IFX_PMU_DISABLE);
     }
 }
@@ -355,28 +399,19 @@ ifx_pmu_pg_domain_is_valid(u32 domain_idx)
  * \param   domain_idx    The specified power domain index
  * \param   real_domain   Pointer to returned real power domain
  
- * \return  -1            Invalid power domain
+ * \return  -EINVAL       Invalid power domain
  * \return  0             Successfully get power domain
  * \ingroup IFX_PMU_INTERNAL 
  */
 static int
 ifx_pmu_pg_index_to_domain(u32 domain_idx, u32 *real_domain)
 {
-    int i;
-
-    for (i = 0; i < ARRAY_SIZE(g_ifx_pmu_pg); i++) {
-        if (domain_idx == g_ifx_pmu_pg[i].pg.power_domain) {
-            break;
-        }
+    /* Sanity ceck first */
+    if (domain_idx < 0 || domain_idx >= ARRAY_SIZE(g_ifx_pmu_pg)) {
+        return -EINVAL;
     }
-
-    if (i >= ARRAY_SIZE(g_ifx_pmu_pg)) {
-        return -1;
-    }
-    else {
-        *real_domain = g_ifx_pmu_pg[i].real_domain;
-        return 0;
-    }
+    *real_domain = g_ifx_pmu_pg[domain_idx].real_domain;
+    return 0;
 }
 
 /**
@@ -509,7 +544,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_enable_all_domains);
  * \return 0        Successfull disable the power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_disable(ifx_pmu_pg_t *pg)
+int 
+ifx_pmu_pg_disable(ifx_pmu_pg_t *pg)
 {
     u32 reg;
     unsigned long flags;
@@ -613,7 +649,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_disable_all_domains);
  * \return 0        Successfull enable MIPS power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_mips_enable(void)
+int 
+ifx_pmu_pg_mips_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -633,7 +670,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_mips_enable);
  * \return 0        Successfull disable MIPS power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_mips_disable(void)
+int 
+ifx_pmu_pg_mips_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -653,7 +691,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_mips_disable);
  * \return 0        Successfull enable PP32 power domains
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_ppe_enable(void)
+int 
+ifx_pmu_pg_ppe_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -673,7 +712,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_ppe_enable);
  * \return 0        Successfull disable two PP32 power domains
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_ppe_disable(void)
+int 
+ifx_pmu_pg_ppe_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -693,7 +733,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_ppe_disable);
  * \return 0        Successfull enable USB power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_usb_enable(void)
+int 
+ifx_pmu_pg_usb_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -713,7 +754,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_usb_enable);
  * \return 0        Successfull disable USB power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_usb_disable(void)
+int 
+ifx_pmu_pg_usb_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -733,7 +775,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_usb_disable);
  * \return 0        Successfull enable PCIe power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_pcie_enable(void)
+int 
+ifx_pmu_pg_pcie_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -753,7 +796,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_pcie_enable);
  * \return 0        Successfull disable PCIe power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_pcie_disable(void)
+int 
+ifx_pmu_pg_pcie_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -773,7 +817,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_pcie_disable);
  * \return 0        Successfull enable switch power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_switch_enable(void)
+int 
+ifx_pmu_pg_switch_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -793,7 +838,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_switch_enable);
  * \return 0        Successfull disable switch power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_switch_disable(void)
+int 
+ifx_pmu_pg_switch_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -813,7 +859,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_switch_disable);
  * \return 0        Successfull enable DEU power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_deu_enable(void)
+int 
+ifx_pmu_pg_deu_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -833,7 +880,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_deu_enable);
  * \return 0        Successfull disable DEU power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_deu_disable(void)
+int 
+ifx_pmu_pg_deu_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -853,7 +901,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_deu_disable);
  * \return 0        Successfull enable DSL DFE power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_dsl_dfe_enable(void)
+int 
+ifx_pmu_pg_dsl_dfe_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -873,7 +922,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_dsl_dfe_enable);
  * \return 0        Successfull disable DSL DFE power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_dsl_dfe_disable(void)
+int 
+ifx_pmu_pg_dsl_dfe_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -893,7 +943,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_dsl_dfe_disable);
  * \return 0        Successfull enable SLIC TDM power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_slic_tdm_enable(void)
+int 
+ifx_pmu_pg_slic_tdm_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -913,7 +964,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_slic_tdm_enable);
  * \return 0        Successfull disable SLIC TDM power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_slic_tdm_disable(void)
+int 
+ifx_pmu_pg_slic_tdm_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -933,7 +985,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_slic_tdm_disable);
  * \return 0        Successfull enable FPI TOP power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_fpi_top_enable(void)
+int 
+ifx_pmu_pg_fpi_top_enable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -953,7 +1006,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_fpi_top_enable);
  * \return 0        Successfull disable FPI TOP power domain
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_fpi_top_disable(void)
+int 
+ifx_pmu_pg_fpi_top_disable(void)
 {
     ifx_pmu_pg_t pg = {0};
 
@@ -973,7 +1027,8 @@ EXPORT_SYMBOL(ifx_pmu_pg_fpi_top_disable);
  * \return 0        Successfull set up wakeup relocation address
  * \ingroup IFX_PMU_PG_FUNCTIONS
  */
-int ifx_pmu_pg_wkup_loc_setup(void *loc)
+int 
+ifx_pmu_pg_wkup_loc_setup(void *loc)
 {
     u32 reg;
 
@@ -1033,8 +1088,8 @@ ifx_pmu_release(struct inode *inode, struct file *filp)
 static int  
 ifx_pmu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned long arg)
 {
-    int en = 0;
-    int module = IFX_PMU_MODULE_ID_IDX_MIN;
+    int ionr;
+    int ret = 0;
 
     IFX_PMU_PRINT("cmd=0x%x\n", cmd);
 
@@ -1049,11 +1104,11 @@ ifx_pmu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned
         return -EACCES;
     }
 
-    module = _IOC_NR(cmd);
+    ionr = _IOC_NR(cmd);
     
 #ifdef CONFIG_IFX_PMU_POWER_GATING
-    if (module == IFX_PMU_IOC_PG_GET || module == IFX_PMU_IOC_PG_ENABLE || module == IFX_PMU_IOC_PG_DISABLE) {
-        int ret = 0;
+    if (ionr == IFX_PMU_IOC_PG_GET || ionr == IFX_PMU_IOC_PG_ENABLE || ionr == IFX_PMU_IOC_PG_DISABLE) {
+
         ifx_pmu_pg_t pg = {0};
 
         if (copy_from_user((void *)&pg, (void *)arg, sizeof(pg))) {
@@ -1077,26 +1132,46 @@ ifx_pmu_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, unsigned
     else 
 #endif /* CONFIG_IFX_PMU_POWER_GATING */
     {
-        if (module < IFX_PMU_MODULE_ID_IDX_MIN || module > IFX_PMU_MODULE_ID_IDX_MAX) {
-            printk(KERN_ERR "%s Module id %d out of range <%d ~ %d>\n", 
-                __func__, module, IFX_PMU_MODULE_ID_IDX_MIN, IFX_PMU_MODULE_ID_IDX_MAX);
-            return -ENOIOCTLCMD;
+        ifx_pmu_clk_t clk = {0};
+
+        if (copy_from_user((void *)&clk, (void *)arg, sizeof(clk))) {
+            return -EFAULT;
         }
-        else {
-            if (__get_user(en, (int*)arg)) {
-                return -EFAULT;
-            }
-            ifx_pmu_set(module, en);
-            return 0;
-        }
+        switch (cmd) {
+            case IFX_PMU_IOC_CLK_GATING_ENABLE:
+            case IFX_PMU_IOC_CLK_GATING_DISABLE:
+                ret = ifx_pmu_set(clk.module, clk.enable);
+                break;
+            case IFX_PMU_IOC_GET_CLK_GATING:
+                /* XXX, reuse flags as state */
+                ifx_pmu_clk_get_state(clk.module, &clk.enable);
+                ret = copy_to_user((void *)arg, (void *)&clk, sizeof(clk));
+                break;                
+        }    
+        return ret;
     }
 }
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+static long ifx_pmu_unlocked_ioctl(struct file *filp, unsigned int cmd,
+				       unsigned long arg)
+{
+    long ret;
+
+    ret = ifx_pmu_ioctl(filp->f_path.dentry->d_inode, filp, cmd, arg);
+    return ret;
+}
+#endif
 
 static struct file_operations ifx_pmu_fops = {
     .owner     = THIS_MODULE,
     .open      = ifx_pmu_open,
     .release   = ifx_pmu_release,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,36)
+    .unlocked_ioctl = ifx_pmu_unlocked_ioctl,
+#else
     .ioctl     = ifx_pmu_ioctl,
+#endif
 };
 
 /**
@@ -1164,21 +1239,26 @@ ifx_pmu_proc_read(char *buf, char **start, off_t offset, int count, int *eof, vo
 {
     int i;
     int len = 0;
-    int reg_num = 0;
+    int reg_num = 3; /* Maximum register number */
 
-    reg_num = (IFX_PMU_MAX_MODULE >> 5) + ((IFX_PMU_MAX_MODULE & 0x1F) > 0 ? 1 : 0);
     len += sprintf(buf + len, "PMU Register Dump\n");
     for (i = 0; i < reg_num; i++) {
-        len += sprintf(buf + len, "PMU_PWDCR%d(%p) : 0x%08x\n", 
-                   i, g_ifx_pmu.pmu_pwdcr[i], IFX_REG_R32(g_ifx_pmu.pmu_pwdcr[i]));
+        /* No more register existing for particular platforms */
+        if (g_ifx_pmu.pmu_sr[i] == NULL) {
+            break;
+        }
         len += sprintf(buf + len, "PMU_SR%d(%p)    : 0x%08x\n", 
-                   i, g_ifx_pmu.pmu_sr[i], IFX_REG_R32(g_ifx_pmu.pmu_sr[i]));
+                i, g_ifx_pmu.pmu_sr[i], IFX_REG_R32(g_ifx_pmu.pmu_sr[i]));
+        
     }
     len += sprintf(buf + len,"Max module number %d\n", IFX_PMU_MAX_MODULE);
     for (i = 0; i < IFX_PMU_MAX_MODULE; i++) {
-        len += sprintf(buf + len, "Module %-2d %-12s refcnt %-4d\n",
-            i, g_ifx_pmu.module[i].name, g_ifx_pmu.module[i].refcnt);
+        if (g_ifx_pmu.module[i].module_idx != -1) {
+            len += sprintf(buf + len, "Module %-2d %-12s refcnt %-4d\n",
+                i, g_ifx_pmu.module[i].name, g_ifx_pmu.module[i].refcnt);
+        }
     }
+
 #ifdef CONFIG_IFX_PMU_POWER_GATING
     for (i = 0; i < ARRAY_SIZE(g_ifx_pmu_pg); i++) {
         u32 state;
@@ -1196,43 +1276,9 @@ ifx_pmu_proc_read(char *buf, char **start, off_t offset, int count, int *eof, vo
     return len;
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int ifx_pmu_proc_write(struct file *file, const char __user *buffer, unsigned long count, void *data) {
-    int i;
-    char *modul, *p;
-    p = strchr(buffer, ' ');
-    if(p == NULL) {
-        printk(KERN_ERR "[%s] use: Modulname Value (0-9)\n", __FUNCTION__);
-        return count;
-    }
-    modul = buffer;
-    while(*p == ' ') *p++ = '\0';
-    
-    for (i = 0; i < IFX_PMU_MAX_MODULE; i++) {
-        if(!strcmp(g_ifx_pmu.module[i].name, modul)) {
-            int value;
-            if((*p < '0') || (*p > '9')) {
-                printk(KERN_ERR "[%s] use: Modulname Value (0-9)  [illegal value %p]\n", __FUNCTION__, p);
-            }
-            value = *p - '0';
-            if(value)
-                *(volatile unsigned int *)g_ifx_pmu.pmu_pwdcr[0] |= (1 << i);
-            else
-                *(volatile unsigned int *)g_ifx_pmu.pmu_pwdcr[0] &= ~(1 << i);
-            return count;
-        }
-    }
-    printk(KERN_ERR "[%s] use: Modulname Value (0-9)  [illegal module %s]\n", __FUNCTION__, modul);
-    return count;
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 static void 
 ifx_pmu_proc_create(void)
 {
-    struct proc_dir_entry *pmu_proc_entry;
     ifx_pmu_proc = proc_mkdir("driver/ifx_pmu", NULL);
 
     create_proc_read_entry("version",
@@ -1241,13 +1287,11 @@ ifx_pmu_proc_create(void)
                             ifx_pmu_proc_version,
                             NULL);
 
-    pmu_proc_entry = create_proc_read_entry("pmu",
+    create_proc_read_entry("pmu",
                             0,
                             ifx_pmu_proc,
                             ifx_pmu_proc_read,
                             NULL);
-
-    pmu_proc_entry->write_proc = ifx_pmu_proc_write;
 }
 
 static void 
@@ -1319,5 +1363,5 @@ module_exit(ifx_pmu_exit);
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("LeiChuanhua <Chuanhua.lei@infineon.com>");
 MODULE_DESCRIPTION("IFX Power Management Unit Clock Gating Driver");
-MODULE_SUPPORTED_DEVICE ("Amazon_SE Danube AR9 VR9 PMU clock gating");
+MODULE_SUPPORTED_DEVICE ("Amazon_SE Danube AR9 VR9 AR10 PMU clock gating");
 

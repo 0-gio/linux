@@ -18,24 +18,9 @@ static inline void eth_hw_addr_random(struct net_device *dev)
 	random_ether_addr(dev->dev_addr);
 }
 
-static inline struct dst_entry *skb_dst(const struct sk_buff *skb)
-{
-   return skb->dst;
-}
-
-static inline void skb_dst_set(struct sk_buff *skb, struct dst_entry *dst)
-{
-   skb->dst = dst;
-}
-
 static inline void skb_dst_set_noref(struct sk_buff *skb, struct dst_entry *dst)
 {
-   skb->dst = dst;
-}
-
-static inline void skb_dst_drop(struct sk_buff *skb)
-{
-   dst_release(xchg(&skb->dst, NULL));
+    skb->_skb_dst = (unsigned long)dst;
 }
 
 /* Just some random numbers */
