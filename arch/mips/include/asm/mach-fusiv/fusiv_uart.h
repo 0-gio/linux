@@ -1,23 +1,27 @@
-/**
- * Copyright (C) 2010-2014 Ikanos Communications.
- * 
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation. 
+/*
+ * Copyright (C) 2010  Ikanos Communications. All rights reserved.
+ * The information and source code contained herein is the property
+ * of Ikanos Communications.
+ *
+ *  This program is free software; you can redistribute  it and/or modify it
+ *  under  the terms of  the GNU General  Public License as published by the
+ *  Free Software Foundation;  either version 2 of the  License, or (at your
+ *  option) any later version.
  */
 
 #ifndef __FUSIV_UART_H__
 #define __FUSIV_UART_H__
 
-#include <generated/autoconf.h>
+#include <linux/autoconf.h>
 
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+#ifdef CONFIG_FUSIV_VX185
 #define UART1_BASE_ADDR KSEG1ADDR(0xb9010000)
 #define UART2_BASE_ADDR KSEG1ADDR(0xb9018000)
 #endif
 
 #ifdef CONFIG_FUSIV_VX180
 #define UART1_BASE_ADDR KSEG1ADDR(0xb9020000)
+#define UART2_BASE_ADDR KSEG1ADDR(0xb90A0000)
 #endif
 
 #define THR  0

@@ -27,22 +27,22 @@ union __performance_monitor_control {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static inline void write_p15_performance_monitor_control(unsigned int value) {
-    __asm__ __volatile__ ("   MCR p15, 0, %0, c15, c12, 0\n" : : "r" (value));
+    asm("   MCR p15, 0, %0, c15, c12, 0\n" : : "r" (value));
     return;
 }
 
 static inline void write_p15_cycle_counter(unsigned int value) {
-    __asm__ __volatile__ ("   MCR p15, 0, %0, c15, c12, 1\n" : : "r" (value));
+    asm("   MCR p15, 0, %0, c15, c12, 1\n" : : "r" (value));
     return;
 }
 
 static inline void write_p15_performance_counter_0(unsigned int value) {
-    __asm__ __volatile__ ("   MCR p15, 0, %0, c15, c12, 2\n" : : "r" (value));
+    asm("   MCR p15, 0, %0, c15, c12, 2\n" : : "r" (value));
     return;
 }
 
 static inline void write_p15_performance_counter_1(unsigned int value) {
-    __asm__ __volatile__ ("   MCR p15, 0, %0, c15, c12, 3\n" : : "r" (value));
+    asm("   MCR p15, 0, %0, c15, c12, 3\n" : : "r" (value));
     return;
 }
 
@@ -50,25 +50,25 @@ static inline void write_p15_performance_counter_1(unsigned int value) {
 \*------------------------------------------------------------------------------------------*/
 static inline unsigned int read_p15_performance_monitor_control(void) {
     unsigned int value;
-    __asm__ __volatile__ ("   MRC p15, 0, %0, c15, c12, 0\n" : "=r" (value));
+    asm("   MRC p15, 0, %0, c15, c12, 0\n" : "=r" (value));
     return value;
 }
 
 static inline unsigned int read_p15_cycle_counter(void) {
     unsigned int value;
-    __asm__ __volatile__ ("   MRC p15, 0, %0, c15, c12, 1\n" : "=r" (value));
+    asm("   MRC p15, 0, %0, c15, c12, 1\n" : "=r" (value));
     return value;
 }
 
 static inline unsigned int read_p15_performance_counter_0(void) {
     unsigned int value;
-    __asm__ __volatile__ ("   MRC p15, 0, %0, c15, c12, 2\n" : "=r" (value));
+    asm("   MRC p15, 0, %0, c15, c12, 2\n" : "=r" (value));
     return value;
 }
 
 static inline unsigned int read_p15_performance_counter_1(void) {
     unsigned int value;
-    __asm__ __volatile__ ("   MRC p15, 0, %0, c15, c12, 3\n" : "=r" (value));
+    asm("   MRC p15, 0, %0, c15, c12, 3\n" : "=r" (value));
     return value;
 }
 
@@ -78,7 +78,7 @@ static inline void write_secure_debug_enable_register(unsigned int suiden, unsig
     unsigned int value = (suiden << 0) | (suniden << 1);
 #if 0
     unsigned int wert, i;
-    __asm__ __volatile__ ("   MRC p15, 0, %0, c1, c0, 0\n" : "=r" (wert));
+    asm("   MRC p15, 0, %0, c1, c0, 0\n" : "=r" (wert));
     for(i = 0 ; i < 13 ; i++) {
         printk(KERN_ERR "[%s] Coprozessor %d: %s\n", __FUNCTION__, i, 
                 ((wert >> (i << 1)) & 0x3) == 0 ? "Access denied" :
@@ -86,8 +86,8 @@ static inline void write_secure_debug_enable_register(unsigned int suiden, unsig
                 ((wert >> (i << 1)) & 0x3) == 0 ? "reserved" : "Privileged and User access ");
     }
 #endif
-    __asm__ __volatile__ ("   MCR p15, 0, %0, c1, c1, 1\n" : : "r" (value));
-    __asm__ __volatile__ ("   MRC p15, 0, %0, c1, c1, 1\n" : "=r" (value));
+    asm("   MCR p15, 0, %0, c1, c1, 1\n" : : "r" (value));
+    asm("   MRC p15, 0, %0, c1, c1, 1\n" : "=r" (value));
     if((value & 0x3) != ((suiden << 0) | (suniden << 1))) {
         printk(KERN_ERR "[%s] write failed 0x%x (written) <> 0x%x (read)\n", __FUNCTION__, (suiden << 0) | (suniden << 1), value);
     }

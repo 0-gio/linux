@@ -28,6 +28,7 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/slab.h>
+#include <linux/smp_lock.h>
 #include <linux/types.h>
 #include <linux/errno.h>
 #include <linux/sched.h>
@@ -39,9 +40,14 @@
 #include <net/bluetooth/bluetooth.h>
 #include <net/bluetooth/hci_core.h>
 
-#define VERSION "1.3"
+#ifndef CONFIG_BT_HCIVHCI_DEBUG
+#undef  BT_DBG
+#define BT_DBG(D...)
+#endif
 
-static bool amp;
+#define VERSION "1.2"
+
+static int minor = MISC_DYNAMIC_MINOR;
 
 struct vhci_data {
 	struct hci_dev *hdev;
@@ -50,7 +56,13 @@ struct vhci_data {
 
 	wait_queue_head_t read_wait;
 	struct sk_buff_head readq;
+
+	struct fasync_struct *fasync;
 };
+
+#define VHCI_FASYNC	0x0010
+
+static struct miscdevice vhci_miscdev;
 
 static int vhci_open_dev(struct hci_dev *hdev)
 {
@@ -61,7 +73,7 @@ static int vhci_open_dev(struct hci_dev *hdev)
 
 static int vhci_close_dev(struct hci_dev *hdev)
 {
-	struct vhci_data *data = hci_get_drvdata(hdev);
+	struct vhci_data *data = hdev->driver_data;
 
 	if (!test_and_clear_bit(HCI_RUNNING, &hdev->flags))
 		return 0;
@@ -73,7 +85,7 @@ static int vhci_close_dev(struct hci_dev *hdev)
 
 static int vhci_flush(struct hci_dev *hdev)
 {
-	struct vhci_data *data = hci_get_drvdata(hdev);
+	struct vhci_data *data = hdev->driver_data;
 
 	skb_queue_purge(&data->readq);
 
@@ -93,14 +105,22 @@ static int vhci_send_frame(struct sk_buff *skb)
 	if (!test_bit(HCI_RUNNING, &hdev->flags))
 		return -EBUSY;
 
-	data = hci_get_drvdata(hdev);
+	data = hdev->driver_data;
 
 	memcpy(skb_push(skb, 1), &bt_cb(skb)->pkt_type, 1);
 	skb_queue_tail(&data->readq, skb);
 
+	if (data->flags & VHCI_FASYNC)
+		kill_fasync(&data->fasync, SIGIO, POLL_IN);
+
 	wake_up_interruptible(&data->read_wait);
 
 	return 0;
+}
+
+static void vhci_destruct(struct hci_dev *hdev)
+{
+	kfree(hdev->driver_data);
 }
 
 static inline ssize_t vhci_get_user(struct vhci_data *data,
@@ -154,9 +174,9 @@ static inline ssize_t vhci_put_user(struct vhci_data *data,
 		break;
 
 	case HCI_SCODATA_PKT:
-		data->hdev->stat.sco_tx++;
+		data->hdev->stat.cmd_tx++;
 		break;
-	}
+	};
 
 	return total;
 }
@@ -164,31 +184,41 @@ static inline ssize_t vhci_put_user(struct vhci_data *data,
 static ssize_t vhci_read(struct file *file,
 				char __user *buf, size_t count, loff_t *pos)
 {
+	DECLARE_WAITQUEUE(wait, current);
 	struct vhci_data *data = file->private_data;
 	struct sk_buff *skb;
 	ssize_t ret = 0;
 
+	add_wait_queue(&data->read_wait, &wait);
 	while (count) {
+		set_current_state(TASK_INTERRUPTIBLE);
+
 		skb = skb_dequeue(&data->readq);
-		if (skb) {
+		if (!skb) {
+			if (file->f_flags & O_NONBLOCK) {
+				ret = -EAGAIN;
+				break;
+			}
+
+			if (signal_pending(current)) {
+				ret = -ERESTARTSYS;
+				break;
+			}
+
+			schedule();
+			continue;
+		}
+
+		if (access_ok(VERIFY_WRITE, buf, count))
 			ret = vhci_put_user(data, skb, buf, count);
-			if (ret < 0)
-				skb_queue_head(&data->readq, skb);
-			else
-				kfree_skb(skb);
-			break;
-		}
+		else
+			ret = -EFAULT;
 
-		if (file->f_flags & O_NONBLOCK) {
-			ret = -EAGAIN;
-			break;
-		}
-
-		ret = wait_event_interruptible(data->read_wait,
-					!skb_queue_empty(&data->readq));
-		if (ret < 0)
-			break;
+		kfree_skb(skb);
+		break;
 	}
+	set_current_state(TASK_RUNNING);
+	remove_wait_queue(&data->read_wait, &wait);
 
 	return ret;
 }
@@ -197,6 +227,9 @@ static ssize_t vhci_write(struct file *file,
 			const char __user *buf, size_t count, loff_t *pos)
 {
 	struct vhci_data *data = file->private_data;
+
+	if (!access_ok(VERIFY_READ, buf, count))
+		return -EFAULT;
 
 	return vhci_get_user(data, buf, count);
 }
@@ -213,6 +246,12 @@ static unsigned int vhci_poll(struct file *file, poll_table *wait)
 	return POLLOUT | POLLWRNORM;
 }
 
+static int vhci_ioctl(struct inode *inode, struct file *file,
+					unsigned int cmd, unsigned long arg)
+{
+	return -EINVAL;
+}
+
 static int vhci_open(struct inode *inode, struct file *file)
 {
 	struct vhci_data *data;
@@ -225,36 +264,39 @@ static int vhci_open(struct inode *inode, struct file *file)
 	skb_queue_head_init(&data->readq);
 	init_waitqueue_head(&data->read_wait);
 
+	lock_kernel();
 	hdev = hci_alloc_dev();
 	if (!hdev) {
 		kfree(data);
+		unlock_kernel();
 		return -ENOMEM;
 	}
 
 	data->hdev = hdev;
 
-	hdev->bus = HCI_VIRTUAL;
-	hci_set_drvdata(hdev, data);
-
-	if (amp)
-		hdev->dev_type = HCI_AMP;
+	hdev->type = HCI_VIRTUAL;
+	hdev->driver_data = data;
 
 	hdev->open     = vhci_open_dev;
 	hdev->close    = vhci_close_dev;
 	hdev->flush    = vhci_flush;
 	hdev->send     = vhci_send_frame;
+	hdev->destruct = vhci_destruct;
+
+	hdev->owner = THIS_MODULE;
 
 	if (hci_register_dev(hdev) < 0) {
 		BT_ERR("Can't register HCI device");
 		kfree(data);
 		hci_free_dev(hdev);
+		unlock_kernel();
 		return -EBUSY;
 	}
 
 	file->private_data = data;
-	nonseekable_open(inode, file);
+	unlock_kernel();
 
-	return 0;
+	return nonseekable_open(inode, file);
 }
 
 static int vhci_release(struct inode *inode, struct file *file)
@@ -262,13 +304,35 @@ static int vhci_release(struct inode *inode, struct file *file)
 	struct vhci_data *data = file->private_data;
 	struct hci_dev *hdev = data->hdev;
 
-	hci_unregister_dev(hdev);
+	if (hci_unregister_dev(hdev) < 0) {
+		BT_ERR("Can't unregister HCI device %s", hdev->name);
+	}
+
 	hci_free_dev(hdev);
 
 	file->private_data = NULL;
-	kfree(data);
 
 	return 0;
+}
+
+static int vhci_fasync(int fd, struct file *file, int on)
+{
+	struct vhci_data *data = file->private_data;
+	int err = 0;
+
+	lock_kernel();
+	err = fasync_helper(fd, file, on, &data->fasync);
+	if (err < 0)
+		goto out;
+
+	if (on)
+		data->flags |= VHCI_FASYNC;
+	else
+		data->flags &= ~VHCI_FASYNC;
+
+out:
+	unlock_kernel();
+	return err;
 }
 
 static const struct file_operations vhci_fops = {
@@ -276,34 +340,42 @@ static const struct file_operations vhci_fops = {
 	.read		= vhci_read,
 	.write		= vhci_write,
 	.poll		= vhci_poll,
+	.ioctl		= vhci_ioctl,
 	.open		= vhci_open,
 	.release	= vhci_release,
-	.llseek		= no_llseek,
+	.fasync		= vhci_fasync,
 };
 
 static struct miscdevice vhci_miscdev= {
-	.name	= "vhci",
-	.fops	= &vhci_fops,
-	.minor	= MISC_DYNAMIC_MINOR,
+	.name		= "vhci",
+	.fops		= &vhci_fops,
 };
 
 static int __init vhci_init(void)
 {
 	BT_INFO("Virtual HCI driver ver %s", VERSION);
 
-	return misc_register(&vhci_miscdev);
+	vhci_miscdev.minor = minor;
+
+	if (misc_register(&vhci_miscdev) < 0) {
+		BT_ERR("Can't register misc device with minor %d", minor);
+		return -EIO;
+	}
+
+	return 0;
 }
 
 static void __exit vhci_exit(void)
 {
-	misc_deregister(&vhci_miscdev);
+	if (misc_deregister(&vhci_miscdev) < 0)
+		BT_ERR("Can't unregister misc device with minor %d", minor);
 }
 
 module_init(vhci_init);
 module_exit(vhci_exit);
 
-module_param(amp, bool, 0644);
-MODULE_PARM_DESC(amp, "Create AMP controller device");
+module_param(minor, int, 0444);
+MODULE_PARM_DESC(minor, "Miscellaneous minor device number");
 
 MODULE_AUTHOR("Marcel Holtmann <marcel@holtmann.org>");
 MODULE_DESCRIPTION("Bluetooth virtual HCI driver ver " VERSION);

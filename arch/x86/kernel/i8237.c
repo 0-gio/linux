@@ -10,7 +10,7 @@
  */
 
 #include <linux/init.h>
-#include <linux/syscore_ops.h>
+#include <linux/sysdev.h>
 
 #include <asm/dma.h>
 
@@ -21,17 +21,17 @@
  * in asm/dma.h.
  */
 
-static void i8237A_resume(void)
+static int i8237A_resume(struct sys_device *dev)
 {
 	unsigned long flags;
 	int i;
 
 	flags = claim_dma_lock();
 
-	dma_outb(0, DMA1_RESET_REG);
-	dma_outb(0, DMA2_RESET_REG);
+	dma_outb(DMA1_RESET_REG, 0);
+	dma_outb(DMA2_RESET_REG, 0);
 
-	for (i = 0; i < 8; i++) {
+	for (i = 0;i < 8;i++) {
 		set_dma_addr(i, 0x000000);
 		/* DMA count is a bit weird so this is not 0 */
 		set_dma_count(i, 1);
@@ -41,15 +41,32 @@ static void i8237A_resume(void)
 	enable_dma(4);
 
 	release_dma_lock(flags);
-}
 
-static struct syscore_ops i8237_syscore_ops = {
-	.resume		= i8237A_resume,
-};
-
-static int __init i8237A_init_ops(void)
-{
-	register_syscore_ops(&i8237_syscore_ops);
 	return 0;
 }
-device_initcall(i8237A_init_ops);
+
+static int i8237A_suspend(struct sys_device *dev, pm_message_t state)
+{
+	return 0;
+}
+
+static struct sysdev_class i8237_sysdev_class = {
+	.name = "i8237",
+	.suspend = i8237A_suspend,
+	.resume = i8237A_resume,
+};
+
+static struct sys_device device_i8237A = {
+	.id	= 0,
+	.cls	= &i8237_sysdev_class,
+};
+
+static int __init i8237A_init_sysfs(void)
+{
+	int error = sysdev_class_register(&i8237_sysdev_class);
+	if (!error)
+		error = sysdev_register(&device_i8237A);
+	return error;
+}
+
+device_initcall(i8237A_init_sysfs);

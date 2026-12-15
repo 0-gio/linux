@@ -1,4 +1,4 @@
-/* Request key authorisation token key definition.
+/* request_key_auth.c: request key authorisation controlling key def
  *
  * Copyright (C) 2005 Red Hat, Inc. All Rights Reserved.
  * Written by David Howells (dhowells@redhat.com)
@@ -8,7 +8,7 @@
  * as published by the Free Software Foundation; either version
  * 2 of the License, or (at your option) any later version.
  *
- * See Documentation/security/keys-request-key.txt
+ * See Documentation/keys-request-key.txt
  */
 
 #include <linux/module.h>
@@ -19,15 +19,14 @@
 #include <asm/uaccess.h>
 #include "internal.h"
 
-static int request_key_auth_instantiate(struct key *,
-					struct key_preparsed_payload *);
+static int request_key_auth_instantiate(struct key *, const void *, size_t);
 static void request_key_auth_describe(const struct key *, struct seq_file *);
 static void request_key_auth_revoke(struct key *);
 static void request_key_auth_destroy(struct key *);
 static long request_key_auth_read(const struct key *, char __user *, size_t);
 
 /*
- * The request-key authorisation key type definition.
+ * the request-key authorisation key type definition
  */
 struct key_type key_type_request_key_auth = {
 	.name		= ".request_key_auth",
@@ -39,18 +38,22 @@ struct key_type key_type_request_key_auth = {
 	.read		= request_key_auth_read,
 };
 
+/*****************************************************************************/
 /*
- * Instantiate a request-key authorisation key.
+ * instantiate a request-key authorisation key
  */
 static int request_key_auth_instantiate(struct key *key,
-					struct key_preparsed_payload *prep)
+					const void *data,
+					size_t datalen)
 {
-	key->payload.data = (struct request_key_auth *)prep->data;
+	key->payload.data = (struct request_key_auth *) data;
 	return 0;
-}
 
+} /* end request_key_auth_instantiate() */
+
+/*****************************************************************************/
 /*
- * Describe an authorisation token.
+ * reading a request-key authorisation key retrieves the callout information
  */
 static void request_key_auth_describe(const struct key *key,
 				      struct seq_file *m)
@@ -59,12 +62,13 @@ static void request_key_auth_describe(const struct key *key,
 
 	seq_puts(m, "key:");
 	seq_puts(m, key->description);
-	if (key_is_instantiated(key))
-		seq_printf(m, " pid:%d ci:%zu", rka->pid, rka->callout_len);
-}
+	seq_printf(m, " pid:%d ci:%zu", rka->pid, rka->callout_len);
 
+} /* end request_key_auth_describe() */
+
+/*****************************************************************************/
 /*
- * Read the callout_info data (retrieves the callout information).
+ * read the callout_info data
  * - the key's semaphore is read-locked
  */
 static long request_key_auth_read(const struct key *key,
@@ -87,12 +91,13 @@ static long request_key_auth_read(const struct key *key,
 	}
 
 	return ret;
-}
 
+} /* end request_key_auth_read() */
+
+/*****************************************************************************/
 /*
- * Handle revocation of an authorisation token key.
- *
- * Called with the key sem write-locked.
+ * handle revocation of an authorisation token key
+ * - called with the key sem write-locked
  */
 static void request_key_auth_revoke(struct key *key)
 {
@@ -100,14 +105,16 @@ static void request_key_auth_revoke(struct key *key)
 
 	kenter("{%d}", key->serial);
 
-	if (rka->cred) {
-		put_cred(rka->cred);
-		rka->cred = NULL;
+	if (rka->context) {
+		put_task_struct(rka->context);
+		rka->context = NULL;
 	}
-}
 
+} /* end request_key_auth_revoke() */
+
+/*****************************************************************************/
 /*
- * Destroy an instantiation authorisation token key.
+ * destroy an instantiation authorisation token key
  */
 static void request_key_auth_destroy(struct key *key)
 {
@@ -115,26 +122,26 @@ static void request_key_auth_destroy(struct key *key)
 
 	kenter("{%d}", key->serial);
 
-	if (rka->cred) {
-		put_cred(rka->cred);
-		rka->cred = NULL;
+	if (rka->context) {
+		put_task_struct(rka->context);
+		rka->context = NULL;
 	}
 
 	key_put(rka->target_key);
-	key_put(rka->dest_keyring);
 	kfree(rka->callout_info);
 	kfree(rka);
-}
 
+} /* end request_key_auth_destroy() */
+
+/*****************************************************************************/
 /*
- * Create an authorisation token for /sbin/request-key or whoever to gain
- * access to the caller's security data.
+ * create an authorisation token for /sbin/request-key or whoever to gain
+ * access to the caller's security data
  */
 struct key *request_key_auth_new(struct key *target, const void *callout_info,
-				 size_t callout_len, struct key *dest_keyring)
+				 size_t callout_len)
 {
 	struct request_key_auth *rka, *irka;
-	const struct cred *cred = current->cred;
 	struct key *authkey = NULL;
 	char desc[20];
 	int ret;
@@ -156,29 +163,31 @@ struct key *request_key_auth_new(struct key *target, const void *callout_info,
 
 	/* see if the calling process is already servicing the key request of
 	 * another process */
-	if (cred->request_key_auth) {
+	if (current->request_key_auth) {
 		/* it is - use that instantiation context here too */
-		down_read(&cred->request_key_auth->sem);
+		down_read(&current->request_key_auth->sem);
 
 		/* if the auth key has been revoked, then the key we're
 		 * servicing is already instantiated */
-		if (test_bit(KEY_FLAG_REVOKED, &cred->request_key_auth->flags))
+		if (test_bit(KEY_FLAG_REVOKED,
+			     &current->request_key_auth->flags))
 			goto auth_key_revoked;
 
-		irka = cred->request_key_auth->payload.data;
-		rka->cred = get_cred(irka->cred);
+		irka = current->request_key_auth->payload.data;
+		rka->context = irka->context;
 		rka->pid = irka->pid;
+		get_task_struct(rka->context);
 
-		up_read(&cred->request_key_auth->sem);
+		up_read(&current->request_key_auth->sem);
 	}
 	else {
 		/* it isn't - use this process as the context */
-		rka->cred = get_cred(cred);
+		rka->context = current;
 		rka->pid = current->pid;
+		get_task_struct(rka->context);
 	}
 
 	rka->target_key = key_get(target);
-	rka->dest_keyring = key_get(dest_keyring);
 	memcpy(rka->callout_info, callout_info, callout_len);
 	rka->callout_len = callout_len;
 
@@ -186,7 +195,7 @@ struct key *request_key_auth_new(struct key *target, const void *callout_info,
 	sprintf(desc, "%x", target->serial);
 
 	authkey = key_alloc(&key_type_request_key_auth, desc,
-			    cred->fsuid, cred->fsgid, cred,
+			    current->fsuid, current->fsgid, current,
 			    KEY_POS_VIEW | KEY_POS_READ | KEY_POS_SEARCH |
 			    KEY_USR_VIEW, KEY_ALLOC_NOT_IN_QUOTA);
 	if (IS_ERR(authkey)) {
@@ -194,16 +203,16 @@ struct key *request_key_auth_new(struct key *target, const void *callout_info,
 		goto error_alloc;
 	}
 
-	/* construct the auth key */
+	/* construct and attach to the keyring */
 	ret = key_instantiate_and_link(authkey, rka, 0, NULL, NULL);
 	if (ret < 0)
 		goto error_inst;
 
-	kleave(" = {%d,%d}", authkey->serial, atomic_read(&authkey->usage));
+	kleave(" = {%d}", authkey->serial);
 	return authkey;
 
 auth_key_revoked:
-	up_read(&cred->request_key_auth->sem);
+	up_read(&current->request_key_auth->sem);
 	kfree(rka->callout_info);
 	kfree(rka);
 	kleave("= -EKEYREVOKED");
@@ -214,15 +223,16 @@ error_inst:
 	key_put(authkey);
 error_alloc:
 	key_put(rka->target_key);
-	key_put(rka->dest_keyring);
 	kfree(rka->callout_info);
 	kfree(rka);
 	kleave("= %d", ret);
 	return ERR_PTR(ret);
-}
 
+} /* end request_key_auth_new() */
+
+/*****************************************************************************/
 /*
- * See if an authorisation key is associated with a particular key.
+ * see if an authorisation key is associated with a particular key
  */
 static int key_get_instantiation_authkey_match(const struct key *key,
 					       const void *_id)
@@ -231,15 +241,19 @@ static int key_get_instantiation_authkey_match(const struct key *key,
 	key_serial_t id = (key_serial_t)(unsigned long) _id;
 
 	return rka->target_key->serial == id;
-}
 
+} /* end key_get_instantiation_authkey_match() */
+
+/*****************************************************************************/
 /*
- * Search the current process's keyrings for the authorisation key for
- * instantiation of a key.
+ * get the authorisation key for instantiation of a specific key if attached to
+ * the current process's keyrings
+ * - this key is inserted into a keyring and that is set as /sbin/request-key's
+ *   session keyring
+ * - a target_id of zero specifies any valid token
  */
 struct key *key_get_instantiation_authkey(key_serial_t target_id)
 {
-	const struct cred *cred = current_cred();
 	struct key *authkey;
 	key_ref_t authkey_ref;
 
@@ -247,12 +261,10 @@ struct key *key_get_instantiation_authkey(key_serial_t target_id)
 		&key_type_request_key_auth,
 		(void *) (unsigned long) target_id,
 		key_get_instantiation_authkey_match,
-		cred);
+		current);
 
 	if (IS_ERR(authkey_ref)) {
 		authkey = ERR_CAST(authkey_ref);
-		if (authkey == ERR_PTR(-EAGAIN))
-			authkey = ERR_PTR(-ENOKEY);
 		goto error;
 	}
 
@@ -264,4 +276,5 @@ struct key *key_get_instantiation_authkey(key_serial_t target_id)
 
 error:
 	return authkey;
-}
+
+} /* end key_get_instantiation_authkey() */

@@ -19,7 +19,6 @@
 #include <linux/klist.h>
 #include <linux/agp_backend.h>
 #include <linux/log2.h>
-#include <linux/slab.h>
 
 #include <asm/parisc-device.h>
 #include <asm/ropes.h>
@@ -31,10 +30,6 @@
 
 #define AGP8X_MODE_BIT		3
 #define AGP8X_MODE		(1 << AGP8X_MODE_BIT)
-
-static unsigned long
-parisc_agp_mask_memory(struct agp_bridge_data *bridge, dma_addr_t addr,
-		       int type);
 
 static struct _parisc_agp_info {
 	void __iomem *ioc_regs;
@@ -129,8 +124,7 @@ parisc_agp_insert_memory(struct agp_memory *mem, off_t pg_start, int type)
 	off_t j, io_pg_start;
 	int io_pg_count;
 
-	if (type != mem->type ||
-		agp_bridge->driver->agp_type_to_mask_type(agp_bridge, type)) {
+	if (type != 0 || mem->type != 0) {
 		return -EINVAL;
 	}
 
@@ -155,12 +149,12 @@ parisc_agp_insert_memory(struct agp_memory *mem, off_t pg_start, int type)
 	for (i = 0, j = io_pg_start; i < mem->page_count; i++) {
 		unsigned long paddr;
 
-		paddr = page_to_phys(mem->pages[i]);
+		paddr = mem->memory[i];
 		for (k = 0;
 		     k < info->io_pages_per_kpage;
 		     k++, j++, paddr += info->io_page_size) {
 			info->gatt[j] =
-				parisc_agp_mask_memory(agp_bridge,
+				agp_bridge->driver->mask_memory(agp_bridge,
 					paddr, type);
 		}
 	}
@@ -176,8 +170,7 @@ parisc_agp_remove_memory(struct agp_memory *mem, off_t pg_start, int type)
 	struct _parisc_agp_info *info = &parisc_agp_info;
 	int i, io_pg_start, io_pg_count;
 
-	if (type != mem->type ||
-		agp_bridge->driver->agp_type_to_mask_type(agp_bridge, type)) {
+	if (type != 0 || mem->type != 0) {
 		return -EINVAL;
 	}
 
@@ -192,8 +185,8 @@ parisc_agp_remove_memory(struct agp_memory *mem, off_t pg_start, int type)
 }
 
 static unsigned long
-parisc_agp_mask_memory(struct agp_bridge_data *bridge, dma_addr_t addr,
-		       int type)
+parisc_agp_mask_memory(struct agp_bridge_data *bridge,
+		    unsigned long addr, int type)
 {
 	return SBA_PDIR_VALID_BIT | addr;
 }
@@ -361,25 +354,14 @@ parisc_agp_setup(void __iomem *ioc_hpa, void __iomem *lba_hpa)
 	bridge->dev = fake_bridge_dev;
 
 	error = agp_add_bridge(bridge);
-	if (error)
-		goto fail;
-	return 0;
 
 fail:
-	kfree(fake_bridge_dev);
 	return error;
 }
 
-static int
-find_quicksilver(struct device *dev, void *data)
-{
-	struct parisc_device **lba = data;
-	struct parisc_device *padev = to_parisc_device(dev);
-
-	if (IS_QUICKSILVER(padev))
-		*lba = padev;
-
-	return 0;
+static struct device *next_device(struct klist_iter *i) {
+	struct klist_node * n = klist_next(i);
+	return n ? container_of(n, struct device, knode_parent) : NULL;
 }
 
 static int
@@ -390,6 +372,8 @@ parisc_agp_init(void)
 	int err = -1;
 	struct parisc_device *sba = NULL, *lba = NULL;
 	struct lba_device *lbadev = NULL;
+	struct device *dev = NULL;
+	struct klist_iter i;
 
 	if (!sba_list)
 		goto out;
@@ -402,7 +386,13 @@ parisc_agp_init(void)
 	}
 
 	/* Now search our Pluto for our precious AGP device... */
-	device_for_each_child(&sba->dev, &lba, find_quicksilver);
+	klist_iter_init(&sba->dev.klist_children, &i);
+	while ((dev = next_device(&i))) {
+		struct parisc_device *padev = to_parisc_device(dev);
+		if (IS_QUICKSILVER(padev))
+			lba = padev;
+	}
+	klist_iter_exit(&i);
 
 	if (!lba) {
 		printk(KERN_INFO DRVPFX "No AGP devices found.\n");

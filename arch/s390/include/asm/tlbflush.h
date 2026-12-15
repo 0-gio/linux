@@ -27,12 +27,12 @@ static inline void __tlb_flush_global(void)
 	register unsigned long reg4 asm("4");
 	long dummy;
 
-#ifndef CONFIG_64BIT
+#ifndef __s390x__
 	if (!MACHINE_HAS_CSP) {
 		smp_ptlb_all();
 		return;
 	}
-#endif /* CONFIG_64BIT */
+#endif /* __s390x__ */
 
 	dummy = 0;
 	reg2 = reg3 = 0;
@@ -50,8 +50,8 @@ static inline void __tlb_flush_full(struct mm_struct *mm)
 	/*
 	 * If the process only ran on the local cpu, do a local flush.
 	 */
-	cpumask_copy(&local_cpumask, cpumask_of(smp_processor_id()));
-	if (cpumask_equal(mm_cpumask(mm), &local_cpumask))
+	local_cpumask = cpumask_of_cpu(smp_processor_id());
+	if (cpus_equal(mm->cpu_vm_mask, local_cpumask))
 		__tlb_flush_local();
 	else
 		__tlb_flush_global();
@@ -59,7 +59,6 @@ static inline void __tlb_flush_full(struct mm_struct *mm)
 }
 #else
 #define __tlb_flush_full(mm)	__tlb_flush_local()
-#define __tlb_flush_global()	__tlb_flush_local()
 #endif
 
 /*
@@ -74,24 +73,29 @@ static inline void __tlb_flush_idte(unsigned long asce)
 
 static inline void __tlb_flush_mm(struct mm_struct * mm)
 {
+	if (unlikely(cpus_empty(mm->cpu_vm_mask)))
+		return;
 	/*
 	 * If the machine has IDTE we prefer to do a per mm flush
 	 * on all cpus instead of doing a local flush if the mm
 	 * only ran on the local cpu.
 	 */
-	if (MACHINE_HAS_IDTE && list_empty(&mm->context.gmap_list))
+	if (MACHINE_HAS_IDTE) {
+		if (mm->context.noexec)
+			__tlb_flush_idte((unsigned long)
+					 get_shadow_table(mm->pgd) |
+					 mm->context.asce_bits);
 		__tlb_flush_idte((unsigned long) mm->pgd |
 				 mm->context.asce_bits);
-	else
-		__tlb_flush_full(mm);
+		return;
+	}
+	__tlb_flush_full(mm);
 }
 
 static inline void __tlb_flush_mm_cond(struct mm_struct * mm)
 {
-	if (mm->context.flush_mm) {
+	if (atomic_read(&mm->mm_users) <= 1 && mm == current->active_mm)
 		__tlb_flush_mm(mm);
-		mm->context.flush_mm = 0;
-	}
 }
 
 /*

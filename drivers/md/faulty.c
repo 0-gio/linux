@@ -30,7 +30,7 @@
  *
  * Different modes can be active at a time, but only
  * one can be set at array creation.  Others can be added later.
- * A mode can be one-shot or recurrent with the recurrence being
+ * A mode can be one-shot or recurrent with the recurrance being
  * once in every N requests.
  * The bottom 5 bits of the "layout" indicate the mode.  The
  * remainder indicate a period, or 0 for one-shot.
@@ -62,12 +62,7 @@
 #define	ModeShift	5
 
 #define MaxFault	50
-#include <linux/blkdev.h>
-#include <linux/module.h>
-#include <linux/raid/md_u.h>
-#include <linux/slab.h>
-#include "md.h"
-#include <linux/seq_file.h>
+#include <linux/raid/md.h>
 
 
 static void faulty_fail(struct bio *bio, int error)
@@ -82,16 +77,16 @@ static void faulty_fail(struct bio *bio, int error)
 	bio_io_error(b);
 }
 
-struct faulty_conf {
+typedef struct faulty_conf {
 	int period[Modes];
 	atomic_t counters[Modes];
 	sector_t faults[MaxFault];
 	int	modes[MaxFault];
 	int nfaults;
-	struct md_rdev *rdev;
-};
+	mdk_rdev_t *rdev;
+} conf_t;
 
-static int check_mode(struct faulty_conf *conf, int mode)
+static int check_mode(conf_t *conf, int mode)
 {
 	if (conf->period[mode] == 0 &&
 	    atomic_read(&conf->counters[mode]) <= 0)
@@ -106,7 +101,7 @@ static int check_mode(struct faulty_conf *conf, int mode)
 	return 0;
 }
 
-static int check_sector(struct faulty_conf *conf, sector_t start, sector_t end, int dir)
+static int check_sector(conf_t *conf, sector_t start, sector_t end, int dir)
 {
 	/* If we find a ReadFixable sector, we fix it ... */
 	int i;
@@ -130,7 +125,7 @@ static int check_sector(struct faulty_conf *conf, sector_t start, sector_t end, 
 	return 0;
 }
 
-static void add_sector(struct faulty_conf *conf, sector_t start, int mode)
+static void add_sector(conf_t *conf, sector_t start, int mode)
 {
 	int i;
 	int n = conf->nfaults;
@@ -170,9 +165,10 @@ static void add_sector(struct faulty_conf *conf, sector_t start, int mode)
 		conf->nfaults = n+1;
 }
 
-static void make_request(struct mddev *mddev, struct bio *bio)
+static int make_request(struct request_queue *q, struct bio *bio)
 {
-	struct faulty_conf *conf = mddev->private;
+	mddev_t *mddev = q->queuedata;
+	conf_t *conf = (conf_t*)mddev->private;
 	int failit = 0;
 
 	if (bio_data_dir(bio) == WRITE) {
@@ -182,10 +178,11 @@ static void make_request(struct mddev *mddev, struct bio *bio)
 			 * just fail immediately
 			 */
 			bio_endio(bio, -EIO);
-			return;
+			return 0;
 		}
 
-		if (check_sector(conf, bio->bi_sector, bio_end_sector(bio), WRITE))
+		if (check_sector(conf, bio->bi_sector, bio->bi_sector+(bio->bi_size>>9),
+				 WRITE))
 			failit = 1;
 		if (check_mode(conf, WritePersistent)) {
 			add_sector(conf, bio->bi_sector, WritePersistent);
@@ -195,7 +192,8 @@ static void make_request(struct mddev *mddev, struct bio *bio)
 			failit = 1;
 	} else {
 		/* read request */
-		if (check_sector(conf, bio->bi_sector, bio_end_sector(bio), READ))
+		if (check_sector(conf, bio->bi_sector, bio->bi_sector + (bio->bi_size>>9),
+				 READ))
 			failit = 1;
 		if (check_mode(conf, ReadTransient))
 			failit = 1;
@@ -209,21 +207,21 @@ static void make_request(struct mddev *mddev, struct bio *bio)
 		}
 	}
 	if (failit) {
-		struct bio *b = bio_clone_mddev(bio, GFP_NOIO, mddev);
-
+		struct bio *b = bio_clone(bio, GFP_NOIO);
 		b->bi_bdev = conf->rdev->bdev;
 		b->bi_private = bio;
 		b->bi_end_io = faulty_fail;
-		bio = b;
-	} else
+		generic_make_request(b);
+		return 0;
+	} else {
 		bio->bi_bdev = conf->rdev->bdev;
-
-	generic_make_request(bio);
+		return 1;
+	}
 }
 
-static void status(struct seq_file *seq, struct mddev *mddev)
+static void status(struct seq_file *seq, mddev_t *mddev)
 {
-	struct faulty_conf *conf = mddev->private;
+	conf_t *conf = (conf_t*)mddev->private;
 	int n;
 
 	if ((n=atomic_read(&conf->counters[WriteTransient])) != 0)
@@ -254,14 +252,14 @@ static void status(struct seq_file *seq, struct mddev *mddev)
 }
 
 
-static int reshape(struct mddev *mddev)
+static int reconfig(mddev_t *mddev, int layout, int chunk_size)
 {
-	int mode = mddev->new_layout & ModeMask;
-	int count = mddev->new_layout >> ModeShift;
-	struct faulty_conf *conf = mddev->private;
+	int mode = layout & ModeMask;
+	int count = layout >> ModeShift;
+	conf_t *conf = mddev->private;
 
-	if (mddev->new_layout < 0)
-		return 0;
+	if (chunk_size != -1)
+		return -EINVAL;
 
 	/* new layout */
 	if (mode == ClearFaults)
@@ -278,32 +276,17 @@ static int reshape(struct mddev *mddev)
 		atomic_set(&conf->counters[mode], count);
 	} else
 		return -EINVAL;
-	mddev->new_layout = -1;
 	mddev->layout = -1; /* makes sure further changes come through */
 	return 0;
 }
 
-static sector_t faulty_size(struct mddev *mddev, sector_t sectors, int raid_disks)
+static int run(mddev_t *mddev)
 {
-	WARN_ONCE(raid_disks,
-		  "%s does not support generic reshape\n", __func__);
-
-	if (sectors == 0)
-		return mddev->dev_sectors;
-
-	return sectors;
-}
-
-static int run(struct mddev *mddev)
-{
-	struct md_rdev *rdev;
+	mdk_rdev_t *rdev;
+	struct list_head *tmp;
 	int i;
-	struct faulty_conf *conf;
 
-	if (md_check_no_bitmap(mddev))
-		return -EINVAL;
-
-	conf = kmalloc(sizeof(*conf), GFP_KERNEL);
+	conf_t *conf = kmalloc(sizeof(*conf), GFP_KERNEL);
 	if (!conf)
 		return -ENOMEM;
 
@@ -313,30 +296,27 @@ static int run(struct mddev *mddev)
 	}
 	conf->nfaults = 0;
 
-	rdev_for_each(rdev, mddev) {
+	rdev_for_each(rdev, tmp, mddev)
 		conf->rdev = rdev;
-		disk_stack_limits(mddev->gendisk, rdev->bdev,
-				  rdev->data_offset << 9);
-	}
 
-	md_set_array_sectors(mddev, faulty_size(mddev, 0, 0));
+	mddev->array_sectors = mddev->size * 2;
 	mddev->private = conf;
 
-	reshape(mddev);
+	reconfig(mddev, mddev->layout, -1);
 
 	return 0;
 }
 
-static int stop(struct mddev *mddev)
+static int stop(mddev_t *mddev)
 {
-	struct faulty_conf *conf = mddev->private;
+	conf_t *conf = (conf_t *)mddev->private;
 
 	kfree(conf);
 	mddev->private = NULL;
 	return 0;
 }
 
-static struct md_personality faulty_personality =
+static struct mdk_personality faulty_personality =
 {
 	.name		= "faulty",
 	.level		= LEVEL_FAULTY,
@@ -345,8 +325,7 @@ static struct md_personality faulty_personality =
 	.run		= run,
 	.stop		= stop,
 	.status		= status,
-	.check_reshape	= reshape,
-	.size		= faulty_size,
+	.reconfig	= reconfig,
 };
 
 static int __init raid_init(void)
@@ -362,7 +341,6 @@ static void raid_exit(void)
 module_init(raid_init);
 module_exit(raid_exit);
 MODULE_LICENSE("GPL");
-MODULE_DESCRIPTION("Fault injection personality for MD");
 MODULE_ALIAS("md-personality-10"); /* faulty */
 MODULE_ALIAS("md-faulty");
 MODULE_ALIAS("md-level--5");

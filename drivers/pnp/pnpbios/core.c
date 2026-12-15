@@ -65,6 +65,7 @@
 
 #include <asm/page.h>
 #include <asm/desc.h>
+#include <asm/system.h>
 #include <asm/byteorder.h>
 
 #include "../base.h"
@@ -91,6 +92,9 @@ struct pnp_dev_node_info node_info;
  *
  */
 
+#ifdef CONFIG_HOTPLUG
+
+static int unloading = 0;
 static struct completion unload_sem;
 
 /*
@@ -154,7 +158,7 @@ static int pnp_dock_thread(void *unused)
 	int docked = -1, d = 0;
 
 	set_freezable();
-	while (1) {
+	while (!unloading) {
 		int status;
 
 		/*
@@ -196,6 +200,8 @@ static int pnp_dock_thread(void *unused)
 	}
 	complete_and_exit(&unload_sem, 0);
 }
+
+#endif				/* CONFIG_HOTPLUG */
 
 static int pnpbios_get_resources(struct pnp_dev *dev)
 {
@@ -513,6 +519,10 @@ static int __init pnpbios_init(void)
 {
 	int ret;
 
+#if defined(CONFIG_PPC)
+	if (check_legacy_ioport(PNPBIOS_BASE))
+		return -ENODEV;
+#endif
 	if (pnpbios_disabled || dmi_check_system(pnpbios_dmi_table) ||
 	    paravirt_enabled()) {
 		printk(KERN_INFO "PnPBIOS: Disabled\n");
@@ -567,14 +577,18 @@ static int __init pnpbios_thread_init(void)
 {
 	struct task_struct *task;
 
+#if defined(CONFIG_PPC)
+	if (check_legacy_ioport(PNPBIOS_BASE))
+		return 0;
+#endif
 	if (pnpbios_disabled)
 		return 0;
-
+#ifdef CONFIG_HOTPLUG
 	init_completion(&unload_sem);
 	task = kthread_run(pnp_dock_thread, NULL, "kpnpbiosd");
-	if (IS_ERR(task))
-		return PTR_ERR(task);
-
+	if (!IS_ERR(task))
+		unloading = 0;
+#endif
 	return 0;
 }
 

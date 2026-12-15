@@ -30,11 +30,7 @@
 #include <linux/irq.h>
 #include <linux/gpio.h>
 
-#include <mach/pxa25x.h>
-#include <mach/gumstix.h>
-#include <linux/platform_data/video-pxafb.h>
-
-#include "generic.h"
+#include <mach/pxafb.h>
 
 #include <video/metronomefb.h>
 
@@ -128,8 +124,8 @@ static int am200_init_gpio_regs(struct metronomefb_par *par)
 	return 0;
 
 err_req_gpio:
-	while (--i >= 0)
-		gpio_free(gpios[i]);
+	while (i > 0)
+		gpio_free(gpios[i--]);
 
 	return err;
 }
@@ -138,7 +134,7 @@ static void am200_cleanup(struct metronomefb_par *par)
 {
 	int i;
 
-	free_irq(PXA_GPIO_TO_IRQ(RDY_GPIO_PIN), par);
+	free_irq(IRQ_GPIO(RDY_GPIO_PIN), par);
 
 	for (i = 0; i < ARRAY_SIZE(gpios); i++)
 		gpio_free(gpios[i]);
@@ -194,7 +190,7 @@ static struct notifier_block am200_fb_notif = {
 };
 
 /* this gets called as part of our init. these steps must be done now so
- * that we can use pxa_set_fb_info */
+ * that we can use set_pxa_fb_info */
 static void __init am200_presetup_fb(void)
 {
 	int fw;
@@ -249,7 +245,7 @@ static void __init am200_presetup_fb(void)
 	/* we divide since we told the LCD controller we're 16bpp */
 	am200_fb_info.modes->xres /= 2;
 
-	pxa_set_fb_info(NULL, &am200_fb_info);
+	set_pxa_fb_info(&am200_fb_info);
 
 }
 
@@ -292,7 +288,7 @@ static int am200_setup_irq(struct fb_info *info)
 {
 	int ret;
 
-	ret = request_irq(PXA_GPIO_TO_IRQ(RDY_GPIO_PIN), am200_handle_irq,
+	ret = request_irq(IRQ_GPIO(RDY_GPIO_PIN), am200_handle_irq,
 				IRQF_DISABLED|IRQF_TRIGGER_FALLING,
 				"AM200", info->par);
 	if (ret)
@@ -335,24 +331,13 @@ static struct metronome_board am200_board = {
 	.cleanup		= am200_cleanup,
 };
 
-static unsigned long am200_pin_config[] __initdata = {
-	GPIO51_GPIO,
-	GPIO49_GPIO,
-	GPIO48_GPIO,
-	GPIO32_GPIO,
-	GPIO17_GPIO,
-	GPIO16_GPIO,
-};
-
-int __init am200_init(void)
+static int __init am200_init(void)
 {
 	int ret;
 
 	/* before anything else, we request notification for any fb
 	 * creation events */
 	fb_register_client(&am200_fb_notif);
-
-	pxa2xx_mfp_config(ARRAY_AND_SIZE(am200_pin_config));
 
 	/* request our platform independent driver */
 	request_module("metronomefb");
@@ -381,6 +366,8 @@ int __init am200_init(void)
 
 module_param(panel_type, uint, 0);
 MODULE_PARM_DESC(panel_type, "Select the panel type: 6, 8, 97");
+
+module_init(am200_init);
 
 MODULE_DESCRIPTION("board driver for am200 metronome epd kit");
 MODULE_AUTHOR("Jaya Kumar");

@@ -149,13 +149,13 @@ int __init ar7wdt_init(void) {
     if(ar7wdt_no_reboot == 0) {
         char *argptr;
         argptr = prom_getcmdline();
-        /*--- __printk("kernel cmdline = %s\n", argptr); ---*/
+        /*--- printk_linux("kernel cmdline = %s\n", argptr); ---*/
         if(argptr) {
             argptr = strstr(argptr, "ar7wdt_no_reboot=");
-            /*--- __printk("kernel: \"%s\"\n", argptr); ---*/
+            /*--- printk_linux("kernel: \"%s\"\n", argptr); ---*/
         }
         if(argptr) {
-            /*--- __printk("kernel: switch: \"%c\"\n", argptr[sizeof("ar7wdt_no_reboot=") - 1]); ---*/
+            /*--- printk_linux("kernel: switch: \"%c\"\n", argptr[sizeof("ar7wdt_no_reboot=") - 1]); ---*/
             switch(argptr[sizeof("ar7wdt_no_reboot=") - 1]) {
                 default:
                 case '0': break;
@@ -165,10 +165,11 @@ int __init ar7wdt_init(void) {
                           break;
             }
         }
-        /*--- __printk("kernel: ar7wdt_no_reboot = %u\n", ar7wdt_no_reboot ); ---*/
+        /*--- printk_linux("kernel: ar7wdt_no_reboot = %u\n", ar7wdt_no_reboot ); ---*/
     }
 #endif /*--- #if defined(CONFIG_AVM_SAMMEL) ---*/
 	AVM_WATCHDOG_OOM_init();
+
     if(ar7wdt_no_reboot == 2) {
         printk("watchdog disabled\n");
         return 0;
@@ -178,7 +179,7 @@ int __init ar7wdt_init(void) {
     }
 
     DBG(KERN_INFO "[avmwdt] register_chrdev_region()\n");
-#if (defined(AVM_WDT_UDEV))
+#if defined(AVM_WDT_UDEV)
     reason = alloc_chrdev_region(&avmwdt.device, 0, 1, "watchdog");
 #else /*--- #if defined(AVM_WDT_UDEV) ---*/
     avmwdt.device = MKDEV(WATCHDOG_MAJOR,0);

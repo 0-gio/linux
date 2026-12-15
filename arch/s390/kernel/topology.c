@@ -1,185 +1,164 @@
 /*
- *    Copyright IBM Corp. 2007, 2011
+ *    Copyright IBM Corp. 2007
  *    Author(s): Heiko Carstens <heiko.carstens@de.ibm.com>
  */
 
-#define KMSG_COMPONENT "cpu"
-#define pr_fmt(fmt) KMSG_COMPONENT ": " fmt
-
-#include <linux/workqueue.h>
-#include <linux/bootmem.h>
-#include <linux/cpuset.h>
-#include <linux/device.h>
-#include <linux/export.h>
 #include <linux/kernel.h>
-#include <linux/sched.h>
+#include <linux/mm.h>
 #include <linux/init.h>
-#include <linux/delay.h>
+#include <linux/device.h>
+#include <linux/bootmem.h>
+#include <linux/sched.h>
+#include <linux/workqueue.h>
 #include <linux/cpu.h>
 #include <linux/smp.h>
-#include <linux/mm.h>
+#include <asm/delay.h>
+#include <asm/s390_ext.h>
 #include <asm/sysinfo.h>
+
+#define CPU_BITS 64
+#define NR_MAG 6
 
 #define PTF_HORIZONTAL	(0UL)
 #define PTF_VERTICAL	(1UL)
 #define PTF_CHECK	(2UL)
 
-struct mask_info {
-	struct mask_info *next;
-	unsigned char id;
+struct tl_cpu {
+	unsigned char reserved0[4];
+	unsigned char :6;
+	unsigned char pp:2;
+	unsigned char reserved1;
+	unsigned short origin;
+	unsigned long mask[CPU_BITS / BITS_PER_LONG];
+};
+
+struct tl_container {
+	unsigned char reserved[8];
+};
+
+union tl_entry {
+	unsigned char nl;
+	struct tl_cpu cpu;
+	struct tl_container container;
+};
+
+struct tl_info {
+	unsigned char reserved0[2];
+	unsigned short length;
+	unsigned char mag[NR_MAG];
+	unsigned char reserved1;
+	unsigned char mnest;
+	unsigned char reserved2[4];
+	union tl_entry tle[0];
+};
+
+struct core_info {
+	struct core_info *next;
 	cpumask_t mask;
 };
 
-static void set_topology_timer(void);
 static void topology_work_fn(struct work_struct *work);
-static struct sysinfo_15_1_x *tl_info;
-
-static int topology_enabled = 1;
+static struct tl_info *tl_info;
+static struct core_info core_info;
+static int machine_has_topology;
+static int machine_has_topology_irq;
+static struct timer_list topology_timer;
+static void set_topology_timer(void);
 static DECLARE_WORK(topology_work, topology_work_fn);
-
-/* topology_lock protects the socket and book linked lists */
+/* topology_lock protects the core linked list */
 static DEFINE_SPINLOCK(topology_lock);
-static struct mask_info socket_info;
-static struct mask_info book_info;
 
-struct cpu_topology_s390 cpu_topology[NR_CPUS];
-EXPORT_SYMBOL_GPL(cpu_topology);
+cpumask_t cpu_core_map[NR_CPUS];
 
-static cpumask_t cpu_group_map(struct mask_info *info, unsigned int cpu)
+cpumask_t cpu_coregroup_map(unsigned int cpu)
 {
+	struct core_info *core = &core_info;
+	unsigned long flags;
 	cpumask_t mask;
 
-	cpumask_copy(&mask, cpumask_of(cpu));
-	if (!topology_enabled || !MACHINE_HAS_TOPOLOGY)
-		return mask;
-	for (; info; info = info->next) {
-		if (cpumask_test_cpu(cpu, &info->mask))
-			return info->mask;
+	cpus_clear(mask);
+	if (!machine_has_topology)
+		return cpu_present_map;
+	spin_lock_irqsave(&topology_lock, flags);
+	while (core) {
+		if (cpu_isset(cpu, core->mask)) {
+			mask = core->mask;
+			break;
+		}
+		core = core->next;
 	}
+	spin_unlock_irqrestore(&topology_lock, flags);
+	if (cpus_empty(mask))
+		mask = cpumask_of_cpu(cpu);
 	return mask;
 }
 
-static struct mask_info *add_cpus_to_mask(struct topology_cpu *tl_cpu,
-					  struct mask_info *book,
-					  struct mask_info *socket,
-					  int one_socket_per_cpu)
+static void add_cpus_to_core(struct tl_cpu *tl_cpu, struct core_info *core)
 {
 	unsigned int cpu;
 
-	for_each_set_bit(cpu, &tl_cpu->mask[0], TOPOLOGY_CPU_BITS) {
-		unsigned int rcpu;
-		int lcpu;
+	for (cpu = find_first_bit(&tl_cpu->mask[0], CPU_BITS);
+	     cpu < CPU_BITS;
+	     cpu = find_next_bit(&tl_cpu->mask[0], CPU_BITS, cpu + 1))
+	{
+		unsigned int rcpu, lcpu;
 
-		rcpu = TOPOLOGY_CPU_BITS - 1 - cpu + tl_cpu->origin;
-		lcpu = smp_find_processor_id(rcpu);
-		if (lcpu < 0)
-			continue;
-		cpumask_set_cpu(lcpu, &book->mask);
-		cpu_topology[lcpu].book_id = book->id;
-		cpumask_set_cpu(lcpu, &socket->mask);
-		cpu_topology[lcpu].core_id = rcpu;
-		if (one_socket_per_cpu) {
-			cpu_topology[lcpu].socket_id = rcpu;
-			socket = socket->next;
-		} else {
-			cpu_topology[lcpu].socket_id = socket->id;
+		rcpu = CPU_BITS - 1 - cpu + tl_cpu->origin;
+		for_each_present_cpu(lcpu) {
+			if (__cpu_logical_map[lcpu] == rcpu) {
+				cpu_set(lcpu, core->mask);
+				smp_cpu_polarization[lcpu] = tl_cpu->pp;
+			}
 		}
-		smp_cpu_set_polarization(lcpu, tl_cpu->pp);
-	}
-	return socket;
-}
-
-static void clear_masks(void)
-{
-	struct mask_info *info;
-
-	info = &socket_info;
-	while (info) {
-		cpumask_clear(&info->mask);
-		info = info->next;
-	}
-	info = &book_info;
-	while (info) {
-		cpumask_clear(&info->mask);
-		info = info->next;
 	}
 }
 
-static union topology_entry *next_tle(union topology_entry *tle)
+static void clear_cores(void)
 {
-	if (!tle->nl)
-		return (union topology_entry *)((struct topology_cpu *)tle + 1);
-	return (union topology_entry *)((struct topology_container *)tle + 1);
-}
+	struct core_info *core = &core_info;
 
-static void __tl_to_masks_generic(struct sysinfo_15_1_x *info)
-{
-	struct mask_info *socket = &socket_info;
-	struct mask_info *book = &book_info;
-	union topology_entry *tle, *end;
-
-	tle = info->tle;
-	end = (union topology_entry *)((unsigned long)info + info->length);
-	while (tle < end) {
-		switch (tle->nl) {
-		case 2:
-			book = book->next;
-			book->id = tle->container.id;
-			break;
-		case 1:
-			socket = socket->next;
-			socket->id = tle->container.id;
-			break;
-		case 0:
-			add_cpus_to_mask(&tle->cpu, book, socket, 0);
-			break;
-		default:
-			clear_masks();
-			return;
-		}
-		tle = next_tle(tle);
+	while (core) {
+		cpus_clear(core->mask);
+		core = core->next;
 	}
 }
 
-static void __tl_to_masks_z10(struct sysinfo_15_1_x *info)
+static union tl_entry *next_tle(union tl_entry *tle)
 {
-	struct mask_info *socket = &socket_info;
-	struct mask_info *book = &book_info;
-	union topology_entry *tle, *end;
-
-	tle = info->tle;
-	end = (union topology_entry *)((unsigned long)info + info->length);
-	while (tle < end) {
-		switch (tle->nl) {
-		case 1:
-			book = book->next;
-			book->id = tle->container.id;
-			break;
-		case 0:
-			socket = add_cpus_to_mask(&tle->cpu, book, socket, 1);
-			break;
-		default:
-			clear_masks();
-			return;
-		}
-		tle = next_tle(tle);
-	}
+	if (tle->nl)
+		return (union tl_entry *)((struct tl_container *)tle + 1);
+	else
+		return (union tl_entry *)((struct tl_cpu *)tle + 1);
 }
 
-static void tl_to_masks(struct sysinfo_15_1_x *info)
+static void tl_to_cores(struct tl_info *info)
 {
-	struct cpuid cpu_id;
+	union tl_entry *tle, *end;
+	struct core_info *core = &core_info;
 
 	spin_lock_irq(&topology_lock);
-	get_cpu_id(&cpu_id);
-	clear_masks();
-	switch (cpu_id.machine) {
-	case 0x2097:
-	case 0x2098:
-		__tl_to_masks_z10(info);
-		break;
-	default:
-		__tl_to_masks_generic(info);
+	clear_cores();
+	tle = info->tle;
+	end = (union tl_entry *)((unsigned long)info + info->length);
+	while (tle < end) {
+		switch (tle->nl) {
+		case 5:
+		case 4:
+		case 3:
+		case 2:
+			break;
+		case 1:
+			core = core->next;
+			break;
+		case 0:
+			add_cpus_to_core(&tle->cpu, core);
+			break;
+		default:
+			clear_cores();
+			machine_has_topology = 0;
+			return;
+		}
+		tle = next_tle(tle);
 	}
 	spin_unlock_irq(&topology_lock);
 }
@@ -189,8 +168,8 @@ static void topology_update_polarization_simple(void)
 	int cpu;
 
 	mutex_lock(&smp_cpu_state_mutex);
-	for_each_possible_cpu(cpu)
-		smp_cpu_set_polarization(cpu, POLARIZATION_HRZ);
+	for_each_present_cpu(cpu)
+		smp_cpu_polarization[cpu] = POLARIZATION_HRZ;
 	mutex_unlock(&smp_cpu_state_mutex);
 }
 
@@ -209,9 +188,10 @@ static int ptf(unsigned long fc)
 
 int topology_set_cpu_management(int fc)
 {
-	int cpu, rc;
+	int cpu;
+	int rc;
 
-	if (!MACHINE_HAS_TOPOLOGY)
+	if (!machine_has_topology)
 		return -EOPNOTSUPP;
 	if (fc)
 		rc = ptf(PTF_VERTICAL);
@@ -219,61 +199,42 @@ int topology_set_cpu_management(int fc)
 		rc = ptf(PTF_HORIZONTAL);
 	if (rc)
 		return -EBUSY;
-	for_each_possible_cpu(cpu)
-		smp_cpu_set_polarization(cpu, POLARIZATION_UNKNOWN);
+	for_each_present_cpu(cpu)
+		smp_cpu_polarization[cpu] = POLARIZATION_UNKNWN;
 	return rc;
 }
 
-static void update_cpu_masks(void)
+static void update_cpu_core_map(void)
 {
-	unsigned long flags;
 	int cpu;
 
-	spin_lock_irqsave(&topology_lock, flags);
-	for_each_possible_cpu(cpu) {
-		cpu_topology[cpu].core_mask = cpu_group_map(&socket_info, cpu);
-		cpu_topology[cpu].book_mask = cpu_group_map(&book_info, cpu);
-		if (!MACHINE_HAS_TOPOLOGY) {
-			cpu_topology[cpu].core_id = cpu;
-			cpu_topology[cpu].socket_id = cpu;
-			cpu_topology[cpu].book_id = cpu;
-		}
-	}
-	spin_unlock_irqrestore(&topology_lock, flags);
+	for_each_present_cpu(cpu)
+		cpu_core_map[cpu] = cpu_coregroup_map(cpu);
 }
 
-void store_topology(struct sysinfo_15_1_x *info)
+void arch_update_cpu_topology(void)
 {
-	if (topology_max_mnest >= 3)
-		stsi(info, 15, 1, 3);
-	else
-		stsi(info, 15, 1, 2);
-}
-
-int arch_update_cpu_topology(void)
-{
-	struct sysinfo_15_1_x *info = tl_info;
-	struct device *dev;
+	struct tl_info *info = tl_info;
+	struct sys_device *sysdev;
 	int cpu;
 
-	if (!MACHINE_HAS_TOPOLOGY) {
-		update_cpu_masks();
+	if (!machine_has_topology) {
+		update_cpu_core_map();
 		topology_update_polarization_simple();
-		return 0;
+		return;
 	}
-	store_topology(info);
-	tl_to_masks(info);
-	update_cpu_masks();
+	stsi(info, 15, 1, 2);
+	tl_to_cores(info);
+	update_cpu_core_map();
 	for_each_online_cpu(cpu) {
-		dev = get_cpu_device(cpu);
-		kobject_uevent(&dev->kobj, KOBJ_CHANGE);
+		sysdev = get_cpu_sysdev(cpu);
+		kobject_uevent(&sysdev->kobj, KOBJ_CHANGE);
 	}
-	return 1;
 }
 
 static void topology_work_fn(struct work_struct *work)
 {
-	rebuild_sched_domains();
+	arch_reinit_sched_domains();
 }
 
 void topology_schedule_update(void)
@@ -288,170 +249,82 @@ static void topology_timer_fn(unsigned long ignored)
 	set_topology_timer();
 }
 
-static struct timer_list topology_timer =
-	TIMER_DEFERRED_INITIALIZER(topology_timer_fn, 0, 0);
-
-static atomic_t topology_poll = ATOMIC_INIT(0);
-
 static void set_topology_timer(void)
 {
-	if (atomic_add_unless(&topology_poll, -1, 0))
-		mod_timer(&topology_timer, jiffies + HZ / 10);
-	else
-		mod_timer(&topology_timer, jiffies + HZ * 60);
+	topology_timer.function = topology_timer_fn;
+	topology_timer.data = 0;
+	topology_timer.expires = jiffies + 60 * HZ;
+	add_timer(&topology_timer);
 }
 
-void topology_expect_change(void)
+static void topology_interrupt(__u16 code)
 {
-	if (!MACHINE_HAS_TOPOLOGY)
-		return;
-	/* This is racy, but it doesn't matter since it is just a heuristic.
-	 * Worst case is that we poll in a higher frequency for a bit longer.
-	 */
-	if (atomic_read(&topology_poll) > 60)
-		return;
-	atomic_add(60, &topology_poll);
-	set_topology_timer();
+	schedule_work(&topology_work);
 }
 
-static int __init early_parse_topology(char *p)
+static int __init init_topology_update(void)
 {
-	if (strncmp(p, "off", 3))
-		return 0;
-	topology_enabled = 0;
-	return 0;
-}
-early_param("topology", early_parse_topology);
+	int rc;
 
-static void __init alloc_masks(struct sysinfo_15_1_x *info,
-			       struct mask_info *mask, int offset)
-{
-	int i, nr_masks;
-
-	nr_masks = info->mag[TOPOLOGY_NR_MAG - offset];
-	for (i = 0; i < info->mnest - offset; i++)
-		nr_masks *= info->mag[TOPOLOGY_NR_MAG - offset - 1 - i];
-	nr_masks = max(nr_masks, 1);
-	for (i = 0; i < nr_masks; i++) {
-		mask->next = alloc_bootmem(sizeof(struct mask_info));
-		mask = mask->next;
-	}
-}
-
-void __init s390_init_cpu_topology(void)
-{
-	struct sysinfo_15_1_x *info;
-	int i;
-
-	if (!MACHINE_HAS_TOPOLOGY)
-		return;
-	tl_info = alloc_bootmem_pages(PAGE_SIZE);
-	info = tl_info;
-	store_topology(info);
-	pr_info("The CPU configuration topology of the machine is:");
-	for (i = 0; i < TOPOLOGY_NR_MAG; i++)
-		printk(KERN_CONT " %d", info->mag[i]);
-	printk(KERN_CONT " / %d\n", info->mnest);
-	alloc_masks(info, &socket_info, 1);
-	alloc_masks(info, &book_info, 2);
-}
-
-static int cpu_management;
-
-static ssize_t dispatching_show(struct device *dev,
-				struct device_attribute *attr,
-				char *buf)
-{
-	ssize_t count;
-
-	mutex_lock(&smp_cpu_state_mutex);
-	count = sprintf(buf, "%d\n", cpu_management);
-	mutex_unlock(&smp_cpu_state_mutex);
-	return count;
-}
-
-static ssize_t dispatching_store(struct device *dev,
-				 struct device_attribute *attr,
-				 const char *buf,
-				 size_t count)
-{
-	int val, rc;
-	char delim;
-
-	if (sscanf(buf, "%d %c", &val, &delim) != 1)
-		return -EINVAL;
-	if (val != 0 && val != 1)
-		return -EINVAL;
 	rc = 0;
-	get_online_cpus();
-	mutex_lock(&smp_cpu_state_mutex);
-	if (cpu_management == val)
-		goto out;
-	rc = topology_set_cpu_management(val);
-	if (rc)
-		goto out;
-	cpu_management = val;
-	topology_expect_change();
-out:
-	mutex_unlock(&smp_cpu_state_mutex);
-	put_online_cpus();
-	return rc ? rc : count;
-}
-static DEVICE_ATTR(dispatching, 0644, dispatching_show,
-			 dispatching_store);
-
-static ssize_t cpu_polarization_show(struct device *dev,
-				     struct device_attribute *attr, char *buf)
-{
-	int cpu = dev->id;
-	ssize_t count;
-
-	mutex_lock(&smp_cpu_state_mutex);
-	switch (smp_cpu_get_polarization(cpu)) {
-	case POLARIZATION_HRZ:
-		count = sprintf(buf, "horizontal\n");
-		break;
-	case POLARIZATION_VL:
-		count = sprintf(buf, "vertical:low\n");
-		break;
-	case POLARIZATION_VM:
-		count = sprintf(buf, "vertical:medium\n");
-		break;
-	case POLARIZATION_VH:
-		count = sprintf(buf, "vertical:high\n");
-		break;
-	default:
-		count = sprintf(buf, "unknown\n");
-		break;
-	}
-	mutex_unlock(&smp_cpu_state_mutex);
-	return count;
-}
-static DEVICE_ATTR(polarization, 0444, cpu_polarization_show, NULL);
-
-static struct attribute *topology_cpu_attrs[] = {
-	&dev_attr_polarization.attr,
-	NULL,
-};
-
-static struct attribute_group topology_cpu_attr_group = {
-	.attrs = topology_cpu_attrs,
-};
-
-int topology_cpu_init(struct cpu *cpu)
-{
-	return sysfs_create_group(&cpu->dev.kobj, &topology_cpu_attr_group);
-}
-
-static int __init topology_init(void)
-{
-	if (!MACHINE_HAS_TOPOLOGY) {
+	if (!machine_has_topology) {
 		topology_update_polarization_simple();
 		goto out;
 	}
-	set_topology_timer();
+	init_timer_deferrable(&topology_timer);
+	if (machine_has_topology_irq) {
+		rc = register_external_interrupt(0x2005, topology_interrupt);
+		if (rc)
+			goto out;
+		ctl_set_bit(0, 8);
+	}
+	else
+		set_topology_timer();
 out:
-	update_cpu_masks();
-	return device_create_file(cpu_subsys.dev_root, &dev_attr_dispatching);
+	update_cpu_core_map();
+	return rc;
 }
-device_initcall(topology_init);
+__initcall(init_topology_update);
+
+void __init s390_init_cpu_topology(void)
+{
+	unsigned long long facility_bits;
+	struct tl_info *info;
+	struct core_info *core;
+	int nr_cores;
+	int i;
+
+	if (stfle(&facility_bits, 1) <= 0)
+		return;
+	if (!(facility_bits & (1ULL << 52)) || !(facility_bits & (1ULL << 61)))
+		return;
+	machine_has_topology = 1;
+
+	if (facility_bits & (1ULL << 51))
+		machine_has_topology_irq = 1;
+
+	tl_info = alloc_bootmem_pages(PAGE_SIZE);
+	info = tl_info;
+	stsi(info, 15, 1, 2);
+
+	nr_cores = info->mag[NR_MAG - 2];
+	for (i = 0; i < info->mnest - 2; i++)
+		nr_cores *= info->mag[NR_MAG - 3 - i];
+
+	printk(KERN_INFO "CPU topology:");
+	for (i = 0; i < NR_MAG; i++)
+		printk(" %d", info->mag[i]);
+	printk(" / %d\n", info->mnest);
+
+	core = &core_info;
+	for (i = 0; i < nr_cores; i++) {
+		core->next = alloc_bootmem(sizeof(struct core_info));
+		core = core->next;
+		if (!core)
+			goto error;
+	}
+	return;
+error:
+	machine_has_topology = 0;
+	machine_has_topology_irq = 0;
+}

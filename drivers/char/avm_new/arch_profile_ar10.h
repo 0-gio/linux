@@ -12,7 +12,7 @@
 #define PROFILING_MAX_COUNT_TCS  3
 #define PROFILING_CPU_HAS_TC
 
-#define PROFILING_MAX_PERF_REGISTER 2 /*--- 2 x Perf-counter ---*/
+#define PROFILING_MAX_PERF_REGISTER (2 + 1) /*--- 2 x Perf-counter + TCSchedFeedBack-Counter ---*/
 
 #if defined(ARCH_MIPS_PROFILE_C)
 static const struct _cpucore_profile mips_cpu_config[1] = {
@@ -20,6 +20,10 @@ static const struct _cpucore_profile mips_cpu_config[1] = {
 };
 
 static unsigned int next_cycle;
+
+#if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,32)
+typedef void (*smp_call_func_t)(void *info);
+#endif/*--- #if LINUX_VERSION_CODE <= KERNEL_VERSION(2,6,32) ---*/
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -83,16 +87,6 @@ static inline int request_yield_handler_on(int cpu __maybe_unused, int tc __mayb
 \*--------------------------------------------------------------------------------*/
 static inline int free_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal, void *ref){
      return free_yield_handler(signal, ref);
-}
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-void enable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal){
-    enable_yield_handler(signal);
-}
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-void disable_yield_handler_on(int cpu __maybe_unused, int tc __maybe_unused, int signal){
-    disable_yield_handler(signal);
 }
 #endif/*--- #if defined(ARCH_MIPS_PROFILE_C) ---*/
 

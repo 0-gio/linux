@@ -166,7 +166,7 @@ static const expansioncard_ops_t icside_ops_arcin_v6 = {
  */
 static void icside_maskproc(ide_drive_t *drive, int mask)
 {
-	ide_hwif_t *hwif = drive->hwif;
+	ide_hwif_t *hwif = HWIF(drive);
 	struct expansion_card *ec = ECARD_DEV(hwif->dev);
 	struct icside_state *state = ecard_get_drvdata(ec);
 	unsigned long flags;
@@ -234,11 +234,9 @@ static const struct ide_port_ops icside_v6_no_dma_port_ops = {
  *	MW1	80	50	50	150	C
  *	MW2	70	25	25	120	C
  */
-static void icside_set_dma_mode(ide_hwif_t *hwif, ide_drive_t *drive)
+static void icside_set_dma_mode(ide_drive_t *drive, const u8 xfer_mode)
 {
-	unsigned long cycle_time = 0;
-	int use_dma_info = 0;
-	const u8 xfer_mode = drive->dma_mode;
+	int cycle_time, use_dma_info = 0;
 
 	switch (xfer_mode) {
 	case XFER_MW_DMA_2:
@@ -269,11 +267,10 @@ static void icside_set_dma_mode(ide_hwif_t *hwif, ide_drive_t *drive)
 	if (use_dma_info && drive->id[ATA_ID_EIDE_DMA_TIME] > cycle_time)
 		cycle_time = drive->id[ATA_ID_EIDE_DMA_TIME];
 
-	ide_set_drivedata(drive, (void *)cycle_time);
+	drive->drive_data = cycle_time;
 
-	printk(KERN_INFO "%s: %s selected (peak %luMB/s)\n",
-	       drive->name, ide_xfer_verbose(xfer_mode),
-	       2000 / (cycle_time ? cycle_time : (unsigned long) -1));
+	printk("%s: %s selected (peak %dMB/s)\n", drive->name,
+		ide_xfer_verbose(xfer_mode), 2000 / drive->drive_data);
 }
 
 static const struct ide_port_ops icside_v6_port_ops = {
@@ -287,17 +284,22 @@ static void icside_dma_host_set(ide_drive_t *drive, int on)
 
 static int icside_dma_end(ide_drive_t *drive)
 {
-	ide_hwif_t *hwif = drive->hwif;
+	ide_hwif_t *hwif = HWIF(drive);
 	struct expansion_card *ec = ECARD_DEV(hwif->dev);
 
+	drive->waiting_for_dma = 0;
+
 	disable_dma(ec->dma);
+
+	/* Teardown mappings after DMA has completed. */
+	ide_destroy_dmatable(drive);
 
 	return get_dma_residue(ec->dma) != 0;
 }
 
 static void icside_dma_start(ide_drive_t *drive)
 {
-	ide_hwif_t *hwif = drive->hwif;
+	ide_hwif_t *hwif = HWIF(drive);
 	struct expansion_card *ec = ECARD_DEV(hwif->dev);
 
 	/* We can not enable DMA on both channels simultaneously. */
@@ -305,14 +307,15 @@ static void icside_dma_start(ide_drive_t *drive)
 	enable_dma(ec->dma);
 }
 
-static int icside_dma_setup(ide_drive_t *drive, struct ide_cmd *cmd)
+static int icside_dma_setup(ide_drive_t *drive)
 {
-	ide_hwif_t *hwif = drive->hwif;
+	ide_hwif_t *hwif = HWIF(drive);
 	struct expansion_card *ec = ECARD_DEV(hwif->dev);
 	struct icside_state *state = ecard_get_drvdata(ec);
+	struct request *rq = hwif->hwgroup->rq;
 	unsigned int dma_mode;
 
-	if (cmd->tf_flags & IDE_TFLAG_WRITE)
+	if (rq_data_dir(rq))
 		dma_mode = DMA_MODE_WRITE;
 	else
 		dma_mode = DMA_MODE_READ;
@@ -321,6 +324,8 @@ static int icside_dma_setup(ide_drive_t *drive, struct ide_cmd *cmd)
 	 * We can not enable DMA on both channels.
 	 */
 	BUG_ON(dma_channel_active(ec->dma));
+
+	hwif->sg_nents = ide_build_sglist(drive, rq);
 
 	/*
 	 * Ensure that we have the right interrupt routed.
@@ -335,21 +340,29 @@ static int icside_dma_setup(ide_drive_t *drive, struct ide_cmd *cmd)
 	/*
 	 * Select the correct timing for this drive.
 	 */
-	set_dma_speed(ec->dma, (unsigned long)ide_get_drivedata(drive));
+	set_dma_speed(ec->dma, drive->drive_data);
 
 	/*
 	 * Tell the DMA engine about the SG table and
 	 * data direction.
 	 */
-	set_dma_sg(ec->dma, hwif->sg_table, cmd->sg_nents);
+	set_dma_sg(ec->dma, hwif->sg_table, hwif->sg_nents);
 	set_dma_mode(ec->dma, dma_mode);
+
+	drive->waiting_for_dma = 1;
 
 	return 0;
 }
 
+static void icside_dma_exec_cmd(ide_drive_t *drive, u8 cmd)
+{
+	/* issue cmd to drive */
+	ide_execute_command(drive, cmd, ide_dma_intr, 2 * WAIT_CMD, NULL);
+}
+
 static int icside_dma_test_irq(ide_drive_t *drive)
 {
-	ide_hwif_t *hwif = drive->hwif;
+	ide_hwif_t *hwif = HWIF(drive);
 	struct expansion_card *ec = ECARD_DEV(hwif->dev);
 	struct icside_state *state = ecard_get_drvdata(ec);
 
@@ -370,11 +383,15 @@ static int icside_dma_init(ide_hwif_t *hwif, const struct ide_port_info *d)
 static const struct ide_dma_ops icside_v6_dma_ops = {
 	.dma_host_set		= icside_dma_host_set,
 	.dma_setup		= icside_dma_setup,
+	.dma_exec_cmd		= icside_dma_exec_cmd,
 	.dma_start		= icside_dma_start,
 	.dma_end		= icside_dma_end,
 	.dma_test_irq		= icside_dma_test_irq,
+	.dma_timeout		= ide_dma_timeout,
 	.dma_lost_irq		= ide_dma_lost_irq,
 };
+#else
+#define icside_v6_dma_ops NULL
 #endif
 
 static int icside_dma_off_init(ide_hwif_t *hwif, const struct ide_port_info *d)
@@ -382,7 +399,7 @@ static int icside_dma_off_init(ide_hwif_t *hwif, const struct ide_port_info *d)
 	return -EOPNOTSUPP;
 }
 
-static void icside_setup_ports(struct ide_hw *hw, void __iomem *base,
+static void icside_setup_ports(hw_regs_t *hw, void __iomem *base,
 			       struct cardinfo *info, struct expansion_card *ec)
 {
 	unsigned long port = (unsigned long)base + info->dataoffset;
@@ -399,19 +416,15 @@ static void icside_setup_ports(struct ide_hw *hw, void __iomem *base,
 
 	hw->irq = ec->irq;
 	hw->dev = &ec->dev;
+	hw->chipset = ide_acorn;
 }
 
-static const struct ide_port_info icside_v5_port_info = {
-	.host_flags		= IDE_HFLAG_NO_DMA,
-	.chipset		= ide_acorn,
-};
-
-static int icside_register_v5(struct icside_state *state,
-			      struct expansion_card *ec)
+static int __devinit
+icside_register_v5(struct icside_state *state, struct expansion_card *ec)
 {
 	void __iomem *base;
 	struct ide_host *host;
-	struct ide_hw hw, *hws[] = { &hw };
+	hw_regs_t hw, *hws[] = { &hw, NULL, NULL, NULL };
 	int ret;
 
 	base = ecardm_iomap(ec, ECARD_RES_MEMC, 0, 0);
@@ -432,7 +445,7 @@ static int icside_register_v5(struct icside_state *state,
 
 	icside_setup_ports(&hw, base, &icside_cardinfo_v5, ec);
 
-	host = ide_host_alloc(&icside_v5_port_info, hws, 1);
+	host = ide_host_alloc(NULL, hws);
 	if (host == NULL)
 		return -ENODEV;
 
@@ -440,7 +453,7 @@ static int icside_register_v5(struct icside_state *state,
 
 	ecard_set_drvdata(ec, state);
 
-	ret = ide_host_register(host, &icside_v5_port_info, hws);
+	ret = ide_host_register(host, NULL, hws);
 	if (ret)
 		goto err_free;
 
@@ -451,23 +464,23 @@ err_free:
 	return ret;
 }
 
-static const struct ide_port_info icside_v6_port_info __initconst = {
+static const struct ide_port_info icside_v6_port_info __initdata = {
 	.init_dma		= icside_dma_off_init,
 	.port_ops		= &icside_v6_no_dma_port_ops,
+	.dma_ops		= &icside_v6_dma_ops,
 	.host_flags		= IDE_HFLAG_SERIALIZE | IDE_HFLAG_MMIO,
 	.mwdma_mask		= ATA_MWDMA2,
 	.swdma_mask		= ATA_SWDMA2,
-	.chipset		= ide_acorn,
 };
 
-static int icside_register_v6(struct icside_state *state,
-			      struct expansion_card *ec)
+static int __devinit
+icside_register_v6(struct icside_state *state, struct expansion_card *ec)
 {
 	void __iomem *ioc_base, *easi_base;
 	struct ide_host *host;
 	unsigned int sel = 0;
 	int ret;
-	struct ide_hw hw[2], *hws[] = { &hw[0], &hw[1] };
+	hw_regs_t hw[2], *hws[] = { &hw[0], NULL, NULL, NULL };
 	struct ide_port_info d = icside_v6_port_info;
 
 	ioc_base = ecardm_iomap(ec, ECARD_RES_IOCFAST, 0, 0);
@@ -507,7 +520,7 @@ static int icside_register_v6(struct icside_state *state,
 	icside_setup_ports(&hw[0], easi_base, &icside_cardinfo_v6_1, ec);
 	icside_setup_ports(&hw[1], easi_base, &icside_cardinfo_v6_2, ec);
 
-	host = ide_host_alloc(&d, hws, 2);
+	host = ide_host_alloc(&d, hws);
 	if (host == NULL)
 		return -ENODEV;
 
@@ -515,15 +528,13 @@ static int icside_register_v6(struct icside_state *state,
 
 	ecard_set_drvdata(ec, state);
 
-#ifdef CONFIG_BLK_DEV_IDEDMA_ICS
 	if (ec->dma != NO_DMA && !request_dma(ec->dma, DRV_NAME)) {
 		d.init_dma = icside_dma_init;
 		d.port_ops = &icside_v6_port_ops;
-		d.dma_ops  = &icside_v6_dma_ops;
+		d.dma_ops = NULL;
 	}
-#endif
 
-	ret = ide_host_register(host, &d, hws);
+	ret = ide_host_register(host, NULL, hws);
 	if (ret)
 		goto err_free;
 
@@ -537,7 +548,8 @@ out:
 	return ret;
 }
 
-static int icside_probe(struct expansion_card *ec, const struct ecard_id *id)
+static int __devinit
+icside_probe(struct expansion_card *ec, const struct ecard_id *id)
 {
 	struct icside_state *state;
 	void __iomem *idmem;
@@ -603,7 +615,7 @@ static int icside_probe(struct expansion_card *ec, const struct ecard_id *id)
 	return ret;
 }
 
-static void icside_remove(struct expansion_card *ec)
+static void __devexit icside_remove(struct expansion_card *ec)
 {
 	struct icside_state *state = ecard_get_drvdata(ec);
 
@@ -665,7 +677,7 @@ static const struct ecard_id icside_ids[] = {
 
 static struct ecard_driver icside_driver = {
 	.probe		= icside_probe,
-	.remove		= icside_remove,
+	.remove		= __devexit_p(icside_remove),
 	.shutdown	= icside_shutdown,
 	.id_table	= icside_ids,
 	.drv = {

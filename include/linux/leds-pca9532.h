@@ -15,7 +15,6 @@
 #define __LINUX_PCA9532_H
 
 #include <linux/leds.h>
-#include <linux/workqueue.h>
 
 enum pca9532_state {
 	PCA9532_OFF  = 0x0,
@@ -25,14 +24,13 @@ enum pca9532_state {
 };
 
 enum pca9532_type { PCA9532_TYPE_NONE, PCA9532_TYPE_LED,
-	PCA9532_TYPE_N2100_BEEP, PCA9532_TYPE_GPIO };
+	PCA9532_TYPE_N2100_BEEP };
 
 struct pca9532_led {
 	u8 id;
 	struct i2c_client *client;
 	char *name;
 	struct led_classdev ldev;
-	struct work_struct work;
 	enum pca9532_type type;
 	enum pca9532_state state;
 };
@@ -41,7 +39,6 @@ struct pca9532_platform_data {
 	struct pca9532_led leds[16];
 	u8 pwm[2];
 	u8 psc[2];
-	int gpio_base;
 };
 
 #endif /* __LINUX_PCA9532_H */

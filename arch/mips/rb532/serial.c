@@ -29,7 +29,6 @@
 #include <linux/tty.h>
 #include <linux/serial_core.h>
 #include <linux/serial_8250.h>
-#include <linux/irq.h>
 
 #include <asm/serial.h>
 #include <asm/mach-rc32434/rb.h>
@@ -37,7 +36,7 @@
 extern unsigned int idt_cpu_freq;
 
 static struct uart_port rb532_uart = {
-	.flags = UPF_BOOT_AUTOCONF,
+	.type = PORT_16550A,
 	.line = 0,
 	.irq = UART0_IRQ,
 	.iotype = UPIO_MEM,

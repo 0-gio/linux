@@ -17,7 +17,6 @@ static void *PDE_DATA(const struct inode *inode)
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-#ifndef CONFIG_MACH_BCM963138
 static int single_open_size(struct file *file, int (*show)(struct seq_file *, void *),
                 void *data, size_t size)
 {
@@ -34,7 +33,6 @@ static int single_open_size(struct file *file, int (*show)(struct seq_file *, vo
         ((struct seq_file *)file->private_data)->size = size;
         return 0;
 }
-#endif
 #endif
 /* ----------------------------------------------------------------- */
 
@@ -156,6 +154,7 @@ int add_simple_proc_file(
     	simple_proc_file_entry->fops.write = simple_proc_file_write;
     }
 
+
     /*setup more */
     simple_proc_file_entry->priv_data = priv_data;
     simple_proc_file_entry->kernel_input = kernel_input;
@@ -169,6 +168,8 @@ int add_simple_proc_file(
         pr_err("%s: proc_create_data failed \n", __func__);
         return -EFAULT;
     }
+
+
     list_add(&simple_proc_file_entry->list, &simple_proc_file_list);
     sp_debug_print("register simple_proc_file_entry %p\n", simple_proc_file_entry);
     return 0;
@@ -193,6 +194,8 @@ void remove_simple_proc_file(const char* path){
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+
+
 int add_simple_proc_file_array( struct simple_proc_file *array ){
    int i;
    int res = 0;
@@ -222,6 +225,7 @@ void remove_simple_proc_file_array( struct simple_proc_file *array ){
 
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
+
 void simple_proc_file_setup_expected_output_size( const char* path, size_t expected_output_size ){
    struct simple_proc_file_internal *spf;
 

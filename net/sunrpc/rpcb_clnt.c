@@ -16,27 +16,19 @@
 
 #include <linux/types.h>
 #include <linux/socket.h>
-#include <linux/un.h>
 #include <linux/in.h>
 #include <linux/in6.h>
 #include <linux/kernel.h>
 #include <linux/errno.h>
-#include <linux/mutex.h>
-#include <linux/slab.h>
 #include <net/ipv6.h>
 
 #include <linux/sunrpc/clnt.h>
-#include <linux/sunrpc/addr.h>
 #include <linux/sunrpc/sched.h>
 #include <linux/sunrpc/xprtsock.h>
-
-#include "netns.h"
 
 #ifdef RPC_DEBUG
 # define RPCDBG_FACILITY	RPCDBG_BIND
 #endif
-
-#define RPCBIND_SOCK_PATHNAME	"/var/run/rpcbind.sock"
 
 #define RPCBIND_PROGRAM		(100000u)
 #define RPCBIND_PORT		(111u)
@@ -63,56 +55,22 @@ enum {
 	RPCBPROC_GETSTAT,
 };
 
+#define RPCB_HIGHPROC_2		RPCBPROC_CALLIT
+#define RPCB_HIGHPROC_3		RPCBPROC_TADDR2UADDR
+#define RPCB_HIGHPROC_4		RPCBPROC_GETSTAT
+
 /*
  * r_owner
  *
  * The "owner" is allowed to unset a service in the rpcbind database.
- *
- * For AF_LOCAL SET/UNSET requests, rpcbind treats this string as a
- * UID which it maps to a local user name via a password lookup.
- * In all other cases it is ignored.
- *
- * For SET/UNSET requests, user space provides a value, even for
- * network requests, and GETADDR uses an empty string.  We follow
- * those precedents here.
+ * We always use the following (arbitrary) fixed string.
  */
-#define RPCB_OWNER_STRING	"0"
+#define RPCB_OWNER_STRING	"rpcb"
 #define RPCB_MAXOWNERLEN	sizeof(RPCB_OWNER_STRING)
-
-/*
- * XDR data type sizes
- */
-#define RPCB_program_sz		(1)
-#define RPCB_version_sz		(1)
-#define RPCB_protocol_sz	(1)
-#define RPCB_port_sz		(1)
-#define RPCB_boolean_sz		(1)
-
-#define RPCB_netid_sz		(1 + XDR_QUADLEN(RPCBIND_MAXNETIDLEN))
-#define RPCB_addr_sz		(1 + XDR_QUADLEN(RPCBIND_MAXUADDRLEN))
-#define RPCB_ownerstring_sz	(1 + XDR_QUADLEN(RPCB_MAXOWNERLEN))
-
-/*
- * XDR argument and result sizes
- */
-#define RPCB_mappingargs_sz	(RPCB_program_sz + RPCB_version_sz + \
-				RPCB_protocol_sz + RPCB_port_sz)
-#define RPCB_getaddrargs_sz	(RPCB_program_sz + RPCB_version_sz + \
-				RPCB_netid_sz + RPCB_addr_sz + \
-				RPCB_ownerstring_sz)
-
-#define RPCB_getportres_sz	RPCB_port_sz
-#define RPCB_setres_sz		RPCB_boolean_sz
-
-/*
- * Note that RFC 1833 does not put any size restrictions on the
- * address string returned by the remote rpcbind database.
- */
-#define RPCB_getaddrres_sz	RPCB_addr_sz
 
 static void			rpcb_getport_done(struct rpc_task *, void *);
 static void			rpcb_map_release(void *data);
-static const struct rpc_program	rpcb_program;
+static struct rpc_program	rpcb_program;
 
 struct rpcbind_args {
 	struct rpc_xprt *	r_xprt;
@@ -137,8 +95,8 @@ struct rpcb_info {
 	struct rpc_procinfo *	rpc_proc;
 };
 
-static const struct rpcb_info rpcb_next_version[];
-static const struct rpcb_info rpcb_next_version6[];
+static struct rpcb_info rpcb_next_version[];
+static struct rpcb_info rpcb_next_version6[];
 
 static const struct rpc_call_ops rpcb_getport_ops = {
 	.rpc_call_done		= rpcb_getport_done,
@@ -157,210 +115,42 @@ static void rpcb_map_release(void *data)
 
 	rpcb_wake_rpcbind_waiters(map->r_xprt, map->r_status);
 	xprt_put(map->r_xprt);
-	kfree(map->r_addr);
 	kfree(map);
 }
 
-static int rpcb_get_local(struct net *net)
+static const struct sockaddr_in rpcb_inaddr_loopback = {
+	.sin_family		= AF_INET,
+	.sin_addr.s_addr	= htonl(INADDR_LOOPBACK),
+	.sin_port		= htons(RPCBIND_PORT),
+};
+
+static const struct sockaddr_in6 rpcb_in6addr_loopback = {
+	.sin6_family		= AF_INET6,
+	.sin6_addr		= IN6ADDR_LOOPBACK_INIT,
+	.sin6_port		= htons(RPCBIND_PORT),
+};
+
+static struct rpc_clnt *rpcb_create_local(struct sockaddr *addr,
+					  size_t addrlen, u32 version)
 {
-	int cnt;
-	struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
-
-	spin_lock(&sn->rpcb_clnt_lock);
-	if (sn->rpcb_users)
-		sn->rpcb_users++;
-	cnt = sn->rpcb_users;
-	spin_unlock(&sn->rpcb_clnt_lock);
-
-	return cnt;
-}
-
-void rpcb_put_local(struct net *net)
-{
-	struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
-	struct rpc_clnt *clnt = sn->rpcb_local_clnt;
-	struct rpc_clnt *clnt4 = sn->rpcb_local_clnt4;
-	int shutdown = 0;
-
-	spin_lock(&sn->rpcb_clnt_lock);
-	if (sn->rpcb_users) {
-		if (--sn->rpcb_users == 0) {
-			sn->rpcb_local_clnt = NULL;
-			sn->rpcb_local_clnt4 = NULL;
-		}
-		shutdown = !sn->rpcb_users;
-	}
-	spin_unlock(&sn->rpcb_clnt_lock);
-
-	if (shutdown) {
-		/*
-		 * cleanup_rpcb_clnt - remove xprtsock's sysctls, unregister
-		 */
-		if (clnt4)
-			rpc_shutdown_client(clnt4);
-		if (clnt)
-			rpc_shutdown_client(clnt);
-	}
-}
-
-static void rpcb_set_local(struct net *net, struct rpc_clnt *clnt,
-			struct rpc_clnt *clnt4,
-			bool is_af_local)
-{
-	struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
-
-	/* Protected by rpcb_create_local_mutex */
-	sn->rpcb_local_clnt = clnt;
-	sn->rpcb_local_clnt4 = clnt4;
-	sn->rpcb_is_af_local = is_af_local ? 1 : 0;
-	smp_wmb(); 
-	sn->rpcb_users = 1;
-	dprintk("RPC:       created new rpcb local clients (rpcb_local_clnt: "
-			"%p, rpcb_local_clnt4: %p) for net %p%s\n",
-			sn->rpcb_local_clnt, sn->rpcb_local_clnt4,
-			net, (net == &init_net) ? " (init_net)" : "");
-}
-
-/*
- * Returns zero on success, otherwise a negative errno value
- * is returned.
- */
-static int rpcb_create_local_unix(struct net *net)
-{
-	static const struct sockaddr_un rpcb_localaddr_rpcbind = {
-		.sun_family		= AF_LOCAL,
-		.sun_path		= RPCBIND_SOCK_PATHNAME,
-	};
 	struct rpc_create_args args = {
-		.net		= net,
-		.protocol	= XPRT_TRANSPORT_LOCAL,
-		.address	= (struct sockaddr *)&rpcb_localaddr_rpcbind,
-		.addrsize	= sizeof(rpcb_localaddr_rpcbind),
+		.protocol	= XPRT_TRANSPORT_UDP,
+		.address	= addr,
+		.addrsize	= addrlen,
 		.servername	= "localhost",
 		.program	= &rpcb_program,
-		.version	= RPCBVERS_2,
-		.authflavor	= RPC_AUTH_NULL,
-		/*
-		 * We turn off the idle timeout to prevent the kernel
-		 * from automatically disconnecting the socket.
-		 * Otherwise, we'd have to cache the mount namespace
-		 * of the caller and somehow pass that to the socket
-		 * reconnect code.
-		 */
-		.flags		= RPC_CLNT_CREATE_NO_IDLE_TIMEOUT,
-	};
-	struct rpc_clnt *clnt, *clnt4;
-	int result = 0;
-
-	/*
-	 * Because we requested an RPC PING at transport creation time,
-	 * this works only if the user space portmapper is rpcbind, and
-	 * it's listening on AF_LOCAL on the named socket.
-	 */
-	clnt = rpc_create(&args);
-	if (IS_ERR(clnt)) {
-		dprintk("RPC:       failed to create AF_LOCAL rpcbind "
-				"client (errno %ld).\n", PTR_ERR(clnt));
-		result = PTR_ERR(clnt);
-		goto out;
-	}
-
-	clnt4 = rpc_bind_new_program(clnt, &rpcb_program, RPCBVERS_4);
-	if (IS_ERR(clnt4)) {
-		dprintk("RPC:       failed to bind second program to "
-				"rpcbind v4 client (errno %ld).\n",
-				PTR_ERR(clnt4));
-		clnt4 = NULL;
-	}
-
-	rpcb_set_local(net, clnt, clnt4, true);
-
-out:
-	return result;
-}
-
-/*
- * Returns zero on success, otherwise a negative errno value
- * is returned.
- */
-static int rpcb_create_local_net(struct net *net)
-{
-	static const struct sockaddr_in rpcb_inaddr_loopback = {
-		.sin_family		= AF_INET,
-		.sin_addr.s_addr	= htonl(INADDR_LOOPBACK),
-		.sin_port		= htons(RPCBIND_PORT),
-	};
-	struct rpc_create_args args = {
-		.net		= net,
-		.protocol	= XPRT_TRANSPORT_TCP,
-		.address	= (struct sockaddr *)&rpcb_inaddr_loopback,
-		.addrsize	= sizeof(rpcb_inaddr_loopback),
-		.servername	= "localhost",
-		.program	= &rpcb_program,
-		.version	= RPCBVERS_2,
+		.version	= version,
 		.authflavor	= RPC_AUTH_UNIX,
 		.flags		= RPC_CLNT_CREATE_NOPING,
 	};
-	struct rpc_clnt *clnt, *clnt4;
-	int result = 0;
 
-	clnt = rpc_create(&args);
-	if (IS_ERR(clnt)) {
-		dprintk("RPC:       failed to create local rpcbind "
-				"client (errno %ld).\n", PTR_ERR(clnt));
-		result = PTR_ERR(clnt);
-		goto out;
-	}
-
-	/*
-	 * This results in an RPC ping.  On systems running portmapper,
-	 * the v4 ping will fail.  Proceed anyway, but disallow rpcb
-	 * v4 upcalls.
-	 */
-	clnt4 = rpc_bind_new_program(clnt, &rpcb_program, RPCBVERS_4);
-	if (IS_ERR(clnt4)) {
-		dprintk("RPC:       failed to bind second program to "
-				"rpcbind v4 client (errno %ld).\n",
-				PTR_ERR(clnt4));
-		clnt4 = NULL;
-	}
-
-	rpcb_set_local(net, clnt, clnt4, false);
-
-out:
-	return result;
+	return rpc_create(&args);
 }
 
-/*
- * Returns zero on success, otherwise a negative errno value
- * is returned.
- */
-int rpcb_create_local(struct net *net)
-{
-	static DEFINE_MUTEX(rpcb_create_local_mutex);
-	int result = 0;
-
-	if (rpcb_get_local(net))
-		return result;
-
-	mutex_lock(&rpcb_create_local_mutex);
-	if (rpcb_get_local(net))
-		goto out;
-
-	if (rpcb_create_local_unix(net) != 0)
-		result = rpcb_create_local_net(net);
-
-out:
-	mutex_unlock(&rpcb_create_local_mutex);
-	return result;
-}
-
-static struct rpc_clnt *rpcb_create(struct net *net, const char *hostname,
-				    struct sockaddr *srvaddr, size_t salen,
-				    int proto, u32 version)
+static struct rpc_clnt *rpcb_create(char *hostname, struct sockaddr *srvaddr,
+				    size_t salen, int proto, u32 version)
 {
 	struct rpc_create_args args = {
-		.net		= net,
 		.protocol	= proto,
 		.address	= srvaddr,
 		.addrsize	= salen,
@@ -380,24 +170,29 @@ static struct rpc_clnt *rpcb_create(struct net *net, const char *hostname,
 		((struct sockaddr_in6 *)srvaddr)->sin6_port = htons(RPCBIND_PORT);
 		break;
 	default:
-		return ERR_PTR(-EAFNOSUPPORT);
+		return NULL;
 	}
 
 	return rpc_create(&args);
 }
 
-static int rpcb_register_call(struct sunrpc_net *sn, struct rpc_clnt *clnt, struct rpc_message *msg, bool is_set)
+static int rpcb_register_call(struct sockaddr *addr, size_t addrlen,
+			      u32 version, struct rpc_message *msg)
 {
-	int flags = RPC_TASK_NOCONNECT;
-	int error, result = 0;
+	struct rpc_clnt *rpcb_clnt;
+	int result, error = 0;
 
-	if (is_set || !sn->rpcb_is_af_local)
-		flags = RPC_TASK_SOFTCONN;
 	msg->rpc_resp = &result;
 
-	error = rpc_call_sync(clnt, msg, flags);
+	rpcb_clnt = rpcb_create_local(addr, addrlen, version);
+	if (!IS_ERR(rpcb_clnt)) {
+		error = rpc_call_sync(rpcb_clnt, msg, 0);
+		rpc_shutdown_client(rpcb_clnt);
+	} else
+		error = PTR_ERR(rpcb_clnt);
+
 	if (error < 0) {
-		dprintk("RPC:       failed to contact local rpcbind "
+		printk(KERN_WARNING "RPC: failed to contact local rpcbind "
 				"server (errno %d).\n", -error);
 		return error;
 	}
@@ -409,7 +204,6 @@ static int rpcb_register_call(struct sunrpc_net *sn, struct rpc_clnt *clnt, stru
 
 /**
  * rpcb_register - set or unset a port registration with the local rpcbind svc
- * @net: target network namespace
  * @prog: RPC program number to bind
  * @vers: RPC version number to bind
  * @prot: transport protocol to register
@@ -440,7 +234,7 @@ static int rpcb_register_call(struct sunrpc_net *sn, struct rpc_clnt *clnt, stru
  * IN6ADDR_ANY (ie available for all AF_INET and AF_INET6
  * addresses).
  */
-int rpcb_register(struct net *net, u32 prog, u32 vers, int prot, unsigned short port)
+int rpcb_register(u32 prog, u32 vers, int prot, unsigned short port)
 {
 	struct rpcbind_args map = {
 		.r_prog		= prog,
@@ -451,36 +245,36 @@ int rpcb_register(struct net *net, u32 prog, u32 vers, int prot, unsigned short 
 	struct rpc_message msg = {
 		.rpc_argp	= &map,
 	};
-	struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
-	bool is_set = false;
 
 	dprintk("RPC:       %sregistering (%u, %u, %d, %u) with local "
 			"rpcbind\n", (port ? "" : "un"),
 			prog, vers, prot, port);
 
 	msg.rpc_proc = &rpcb_procedures2[RPCBPROC_UNSET];
-	if (port != 0) {
+	if (port)
 		msg.rpc_proc = &rpcb_procedures2[RPCBPROC_SET];
-		is_set = true;
-	}
 
-	return rpcb_register_call(sn, sn->rpcb_local_clnt, &msg, is_set);
+	return rpcb_register_call((struct sockaddr *)&rpcb_inaddr_loopback,
+					sizeof(rpcb_inaddr_loopback),
+					RPCBVERS_2, &msg);
 }
 
 /*
  * Fill in AF_INET family-specific arguments to register
  */
-static int rpcb_register_inet4(struct sunrpc_net *sn,
-			       const struct sockaddr *sap,
-			       struct rpc_message *msg)
+static int rpcb_register_netid4(struct sockaddr_in *address_to_register,
+				struct rpc_message *msg)
 {
-	const struct sockaddr_in *sin = (const struct sockaddr_in *)sap;
 	struct rpcbind_args *map = msg->rpc_argp;
-	unsigned short port = ntohs(sin->sin_port);
-	bool is_set = false;
-	int result;
+	unsigned short port = ntohs(address_to_register->sin_port);
+	char buf[32];
 
-	map->r_addr = rpc_sockaddr2uaddr(sap, GFP_KERNEL);
+	/* Construct AF_INET universal address */
+	snprintf(buf, sizeof(buf),
+			NIPQUAD_FMT".%u.%u",
+			NIPQUAD(address_to_register->sin_addr.s_addr),
+			port >> 8, port & 0xff);
+	map->r_addr = buf;
 
 	dprintk("RPC:       %sregistering [%u, %u, %s, '%s'] with "
 		"local rpcbind\n", (port ? "" : "un"),
@@ -488,30 +282,33 @@ static int rpcb_register_inet4(struct sunrpc_net *sn,
 			map->r_addr, map->r_netid);
 
 	msg->rpc_proc = &rpcb_procedures4[RPCBPROC_UNSET];
-	if (port != 0) {
+	if (port)
 		msg->rpc_proc = &rpcb_procedures4[RPCBPROC_SET];
-		is_set = true;
-	}
 
-	result = rpcb_register_call(sn, sn->rpcb_local_clnt4, msg, is_set);
-	kfree(map->r_addr);
-	return result;
+	return rpcb_register_call((struct sockaddr *)&rpcb_inaddr_loopback,
+					sizeof(rpcb_inaddr_loopback),
+					RPCBVERS_4, msg);
 }
 
 /*
  * Fill in AF_INET6 family-specific arguments to register
  */
-static int rpcb_register_inet6(struct sunrpc_net *sn,
-			       const struct sockaddr *sap,
-			       struct rpc_message *msg)
+static int rpcb_register_netid6(struct sockaddr_in6 *address_to_register,
+				struct rpc_message *msg)
 {
-	const struct sockaddr_in6 *sin6 = (const struct sockaddr_in6 *)sap;
 	struct rpcbind_args *map = msg->rpc_argp;
-	unsigned short port = ntohs(sin6->sin6_port);
-	bool is_set = false;
-	int result;
+	unsigned short port = ntohs(address_to_register->sin6_port);
+	char buf[64];
 
-	map->r_addr = rpc_sockaddr2uaddr(sap, GFP_KERNEL);
+	/* Construct AF_INET6 universal address */
+	if (ipv6_addr_any(&address_to_register->sin6_addr))
+		snprintf(buf, sizeof(buf), "::.%u.%u",
+				port >> 8, port & 0xff);
+	else
+		snprintf(buf, sizeof(buf), NIP6_FMT".%u.%u",
+				NIP6(address_to_register->sin6_addr),
+				port >> 8, port & 0xff);
+	map->r_addr = buf;
 
 	dprintk("RPC:       %sregistering [%u, %u, %s, '%s'] with "
 		"local rpcbind\n", (port ? "" : "un"),
@@ -519,34 +316,16 @@ static int rpcb_register_inet6(struct sunrpc_net *sn,
 			map->r_addr, map->r_netid);
 
 	msg->rpc_proc = &rpcb_procedures4[RPCBPROC_UNSET];
-	if (port != 0) {
+	if (port)
 		msg->rpc_proc = &rpcb_procedures4[RPCBPROC_SET];
-		is_set = true;
-	}
 
-	result = rpcb_register_call(sn, sn->rpcb_local_clnt4, msg, is_set);
-	kfree(map->r_addr);
-	return result;
-}
-
-static int rpcb_unregister_all_protofamilies(struct sunrpc_net *sn,
-					     struct rpc_message *msg)
-{
-	struct rpcbind_args *map = msg->rpc_argp;
-
-	dprintk("RPC:       unregistering [%u, %u, '%s'] with "
-		"local rpcbind\n",
-			map->r_prog, map->r_vers, map->r_netid);
-
-	map->r_addr = "";
-	msg->rpc_proc = &rpcb_procedures4[RPCBPROC_UNSET];
-
-	return rpcb_register_call(sn, sn->rpcb_local_clnt4, msg, false);
+	return rpcb_register_call((struct sockaddr *)&rpcb_in6addr_loopback,
+					sizeof(rpcb_in6addr_loopback),
+					RPCBVERS_4, msg);
 }
 
 /**
  * rpcb_v4_register - set or unset a port registration with the local rpcbind
- * @net: target network namespace
  * @program: RPC program number of service to (un)register
  * @version: RPC version number of service to (un)register
  * @address: address family, IP address, and port to (un)register
@@ -562,11 +341,10 @@ static int rpcb_unregister_all_protofamilies(struct sunrpc_net *sn,
  * invoke this function once for each [program, version, address,
  * netid] tuple they wish to advertise.
  *
- * Callers may also unregister RPC services that are registered at a
- * specific address by setting the port number in @address to zero.
- * They may unregister all registered protocol families at once for
- * a service by passing a NULL @address argument.  If @netid is ""
- * then all netids for [program, version, address] are unregistered.
+ * Callers may also unregister RPC services that are no longer
+ * available by setting the port number in the passed-in address
+ * to zero.  Callers pass a netid of "" to unregister all
+ * transport netids associated with [program, version, address].
  *
  * This function uses rpcbind protocol version 4 to contact the
  * local rpcbind daemon.  The local rpcbind daemon must support
@@ -588,7 +366,7 @@ static int rpcb_unregister_all_protofamilies(struct sunrpc_net *sn,
  * service on any IPv4 address, but not on IPv6.  The latter
  * advertises the service on all IPv4 and IPv6 addresses.
  */
-int rpcb_v4_register(struct net *net, const u32 program, const u32 version,
+int rpcb_v4_register(const u32 program, const u32 version,
 		     const struct sockaddr *address, const char *netid)
 {
 	struct rpcbind_args map = {
@@ -600,37 +378,83 @@ int rpcb_v4_register(struct net *net, const u32 program, const u32 version,
 	struct rpc_message msg = {
 		.rpc_argp	= &map,
 	};
-	struct sunrpc_net *sn = net_generic(net, sunrpc_net_id);
-
-	if (sn->rpcb_local_clnt4 == NULL)
-		return -EPROTONOSUPPORT;
-
-	if (address == NULL)
-		return rpcb_unregister_all_protofamilies(sn, &msg);
 
 	switch (address->sa_family) {
 	case AF_INET:
-		return rpcb_register_inet4(sn, address, &msg);
+		return rpcb_register_netid4((struct sockaddr_in *)address,
+					    &msg);
 	case AF_INET6:
-		return rpcb_register_inet6(sn, address, &msg);
+		return rpcb_register_netid6((struct sockaddr_in6 *)address,
+					    &msg);
 	}
 
 	return -EAFNOSUPPORT;
 }
+
+/**
+ * rpcb_getport_sync - obtain the port for an RPC service on a given host
+ * @sin: address of remote peer
+ * @prog: RPC program number to bind
+ * @vers: RPC version number to bind
+ * @prot: transport protocol to use to make this request
+ *
+ * Return value is the requested advertised port number,
+ * or a negative errno value.
+ *
+ * Called from outside the RPC client in a synchronous task context.
+ * Uses default timeout parameters specified by underlying transport.
+ *
+ * XXX: Needs to support IPv6
+ */
+int rpcb_getport_sync(struct sockaddr_in *sin, u32 prog, u32 vers, int prot)
+{
+	struct rpcbind_args map = {
+		.r_prog		= prog,
+		.r_vers		= vers,
+		.r_prot		= prot,
+		.r_port		= 0,
+	};
+	struct rpc_message msg = {
+		.rpc_proc	= &rpcb_procedures2[RPCBPROC_GETPORT],
+		.rpc_argp	= &map,
+		.rpc_resp	= &map.r_port,
+	};
+	struct rpc_clnt	*rpcb_clnt;
+	int status;
+
+	dprintk("RPC:       %s(" NIPQUAD_FMT ", %u, %u, %d)\n",
+		__func__, NIPQUAD(sin->sin_addr.s_addr), prog, vers, prot);
+
+	rpcb_clnt = rpcb_create(NULL, (struct sockaddr *)sin,
+				sizeof(*sin), prot, RPCBVERS_2);
+	if (IS_ERR(rpcb_clnt))
+		return PTR_ERR(rpcb_clnt);
+
+	status = rpc_call_sync(rpcb_clnt, &msg, 0);
+	rpc_shutdown_client(rpcb_clnt);
+
+	if (status >= 0) {
+		if (map.r_port != 0)
+			return map.r_port;
+		status = -EACCES;
+	}
+	return status;
+}
+EXPORT_SYMBOL_GPL(rpcb_getport_sync);
 
 static struct rpc_task *rpcb_call_async(struct rpc_clnt *rpcb_clnt, struct rpcbind_args *map, struct rpc_procinfo *proc)
 {
 	struct rpc_message msg = {
 		.rpc_proc = proc,
 		.rpc_argp = map,
-		.rpc_resp = map,
+		.rpc_resp = &map->r_port,
 	};
 	struct rpc_task_setup task_setup_data = {
 		.rpc_client = rpcb_clnt,
 		.rpc_message = &msg,
 		.callback_ops = &rpcb_getport_ops,
 		.callback_data = map,
-		.flags = RPC_TASK_ASYNC | RPC_TASK_SOFTCONN,
+		.flags = RPC_TASK_ASYNC,
 	};
 
 	return rpc_run_task(&task_setup_data);
@@ -646,10 +470,9 @@ static struct rpc_task *rpcb_call_async(struct rpc_clnt *rpcb_clnt, struct rpcbi
 static struct rpc_clnt *rpcb_find_transport_owner(struct rpc_clnt *clnt)
 {
 	struct rpc_clnt *parent = clnt->cl_parent;
-	struct rpc_xprt *xprt = rcu_dereference(clnt->cl_xprt);
 
 	while (parent != clnt) {
-		if (rcu_dereference(parent->cl_xprt) != xprt)
+		if (parent->cl_xprt != clnt->cl_xprt)
 			break;
 		if (clnt->cl_autobind)
 			break;
@@ -673,23 +496,19 @@ void rpcb_getport_async(struct rpc_task *task)
 	u32 bind_version;
 	struct rpc_xprt *xprt;
 	struct rpc_clnt	*rpcb_clnt;
-	struct rpcbind_args *map;
+	static struct rpcbind_args *map;
 	struct rpc_task	*child;
 	struct sockaddr_storage addr;
 	struct sockaddr *sap = (struct sockaddr *)&addr;
 	size_t salen;
 	int status;
 
-	rcu_read_lock();
-	do {
-		clnt = rpcb_find_transport_owner(task->tk_client);
-		xprt = xprt_get(rcu_dereference(clnt->cl_xprt));
-	} while (xprt == NULL);
-	rcu_read_unlock();
+	clnt = rpcb_find_transport_owner(task->tk_client);
+	xprt = clnt->cl_xprt;
 
 	dprintk("RPC: %5u %s(%s, %u, %u, %d)\n",
 		task->tk_pid, __func__,
-		xprt->servername, clnt->cl_prog, clnt->cl_vers, xprt->prot);
+		clnt->cl_server, clnt->cl_prog, clnt->cl_vers, xprt->prot);
 
 	/* Put self on the wait queue to ensure we get notified if
 	 * some other task is already attempting to bind the port */
@@ -698,7 +517,6 @@ void rpcb_getport_async(struct rpc_task *task)
 	if (xprt_test_and_set_binding(xprt)) {
 		dprintk("RPC: %5u %s: waiting for another binder\n",
 			task->tk_pid, __func__);
-		xprt_put(xprt);
 		return;
 	}
 
@@ -710,7 +528,6 @@ void rpcb_getport_async(struct rpc_task *task)
 		goto bailout_nofree;
 	}
 
-	/* Parent transport's destination address */
 	salen = rpc_peeraddr(clnt, sap, sizeof(addr));
 
 	/* Don't ever use rpcbind v2 for AF_INET6 requests */
@@ -740,8 +557,8 @@ void rpcb_getport_async(struct rpc_task *task)
 	dprintk("RPC: %5u %s: trying rpcbind version %u\n",
 		task->tk_pid, __func__, bind_version);
 
-	rpcb_clnt = rpcb_create(xprt->xprt_net, xprt->servername, sap, salen,
-				xprt->prot, bind_version);
+	rpcb_clnt = rpcb_create(clnt->cl_server, sap, salen, xprt->prot,
+				bind_version);
 	if (IS_ERR(rpcb_clnt)) {
 		status = PTR_ERR(rpcb_clnt);
 		dprintk("RPC: %5u %s: rpcb_create failed, error %ld\n",
@@ -760,22 +577,11 @@ void rpcb_getport_async(struct rpc_task *task)
 	map->r_vers = clnt->cl_vers;
 	map->r_prot = xprt->prot;
 	map->r_port = 0;
-	map->r_xprt = xprt;
+	map->r_xprt = xprt_get(xprt);
+	map->r_netid = rpc_peeraddr2str(clnt, RPC_DISPLAY_NETID);
+	map->r_addr = rpc_peeraddr2str(rpcb_clnt, RPC_DISPLAY_UNIVERSAL_ADDR);
+	map->r_owner = RPCB_OWNER_STRING;	/* ignored for GETADDR */
 	map->r_status = -EIO;
-
-	switch (bind_version) {
-	case RPCBVERS_4:
-	case RPCBVERS_3:
-		map->r_netid = xprt->address_strings[RPC_DISPLAY_NETID];
-		map->r_addr = rpc_sockaddr2uaddr(sap, GFP_ATOMIC);
-		map->r_owner = "";
-		break;
-	case RPCBVERS_2:
-		map->r_addr = NULL;
-		break;
-	default:
-		BUG();
-	}
 
 	child = rpcb_call_async(rpcb_clnt, map, proc);
 	rpc_release_client(rpcb_clnt);
@@ -795,7 +601,6 @@ bailout_release_client:
 bailout_nofree:
 	rpcb_wake_rpcbind_waiters(xprt, status);
 	task->tk_status = status;
-	xprt_put(xprt);
 }
 EXPORT_SYMBOL_GPL(rpcb_getport_async);
 
@@ -840,253 +645,174 @@ static void rpcb_getport_done(struct rpc_task *child, void *data)
  * XDR functions for rpcbind
  */
 
-static void rpcb_enc_mapping(struct rpc_rqst *req, struct xdr_stream *xdr,
-			     const struct rpcbind_args *rpcb)
+static int rpcb_encode_mapping(struct rpc_rqst *req, __be32 *p,
+			       struct rpcbind_args *rpcb)
 {
-	__be32 *p;
-
-	dprintk("RPC: %5u encoding PMAP_%s call (%u, %u, %d, %u)\n",
-			req->rq_task->tk_pid,
-			req->rq_task->tk_msg.rpc_proc->p_name,
+	dprintk("RPC:       encoding rpcb request (%u, %u, %d, %u)\n",
 			rpcb->r_prog, rpcb->r_vers, rpcb->r_prot, rpcb->r_port);
+	*p++ = htonl(rpcb->r_prog);
+	*p++ = htonl(rpcb->r_vers);
+	*p++ = htonl(rpcb->r_prot);
+	*p++ = htonl(rpcb->r_port);
 
-	p = xdr_reserve_space(xdr, RPCB_mappingargs_sz << 2);
-	*p++ = cpu_to_be32(rpcb->r_prog);
-	*p++ = cpu_to_be32(rpcb->r_vers);
-	*p++ = cpu_to_be32(rpcb->r_prot);
-	*p   = cpu_to_be32(rpcb->r_port);
-}
-
-static int rpcb_dec_getport(struct rpc_rqst *req, struct xdr_stream *xdr,
-			    struct rpcbind_args *rpcb)
-{
-	unsigned long port;
-	__be32 *p;
-
-	rpcb->r_port = 0;
-
-	p = xdr_inline_decode(xdr, 4);
-	if (unlikely(p == NULL))
-		return -EIO;
-
-	port = be32_to_cpup(p);
-	dprintk("RPC: %5u PMAP_%s result: %lu\n", req->rq_task->tk_pid,
-			req->rq_task->tk_msg.rpc_proc->p_name, port);
-	if (unlikely(port > USHRT_MAX))
-		return -EIO;
-
-	rpcb->r_port = port;
+	req->rq_slen = xdr_adjust_iovec(req->rq_svec, p);
 	return 0;
 }
 
-static int rpcb_dec_set(struct rpc_rqst *req, struct xdr_stream *xdr,
-			unsigned int *boolp)
+static int rpcb_decode_getport(struct rpc_rqst *req, __be32 *p,
+			       unsigned short *portp)
 {
-	__be32 *p;
+	*portp = (unsigned short) ntohl(*p++);
+	dprintk("RPC:       rpcb getport result: %u\n",
+			*portp);
+	return 0;
+}
 
-	p = xdr_inline_decode(xdr, 4);
-	if (unlikely(p == NULL))
-		return -EIO;
-
-	*boolp = 0;
-	if (*p != xdr_zero)
-		*boolp = 1;
-
-	dprintk("RPC: %5u RPCB_%s call %s\n",
-			req->rq_task->tk_pid,
-			req->rq_task->tk_msg.rpc_proc->p_name,
+static int rpcb_decode_set(struct rpc_rqst *req, __be32 *p,
+			   unsigned int *boolp)
+{
+	*boolp = (unsigned int) ntohl(*p++);
+	dprintk("RPC:       rpcb set/unset call %s\n",
 			(*boolp ? "succeeded" : "failed"));
 	return 0;
 }
 
-static void encode_rpcb_string(struct xdr_stream *xdr, const char *string,
-			       const u32 maxstrlen)
+static int rpcb_encode_getaddr(struct rpc_rqst *req, __be32 *p,
+			       struct rpcbind_args *rpcb)
 {
-	__be32 *p;
-	u32 len;
+	dprintk("RPC:       encoding rpcb request (%u, %u, %s)\n",
+			rpcb->r_prog, rpcb->r_vers, rpcb->r_addr);
+	*p++ = htonl(rpcb->r_prog);
+	*p++ = htonl(rpcb->r_vers);
 
-	len = strlen(string);
-	WARN_ON_ONCE(len > maxstrlen);
-	if (len > maxstrlen)
-		/* truncate and hope for the best */
-		len = maxstrlen;
-	p = xdr_reserve_space(xdr, 4 + len);
-	xdr_encode_opaque(p, string, len);
-}
+	p = xdr_encode_string(p, rpcb->r_netid);
+	p = xdr_encode_string(p, rpcb->r_addr);
+	p = xdr_encode_string(p, rpcb->r_owner);
 
-static void rpcb_enc_getaddr(struct rpc_rqst *req, struct xdr_stream *xdr,
-			     const struct rpcbind_args *rpcb)
-{
-	__be32 *p;
-
-	dprintk("RPC: %5u encoding RPCB_%s call (%u, %u, '%s', '%s')\n",
-			req->rq_task->tk_pid,
-			req->rq_task->tk_msg.rpc_proc->p_name,
-			rpcb->r_prog, rpcb->r_vers,
-			rpcb->r_netid, rpcb->r_addr);
-
-	p = xdr_reserve_space(xdr, (RPCB_program_sz + RPCB_version_sz) << 2);
-	*p++ = cpu_to_be32(rpcb->r_prog);
-	*p = cpu_to_be32(rpcb->r_vers);
-
-	encode_rpcb_string(xdr, rpcb->r_netid, RPCBIND_MAXNETIDLEN);
-	encode_rpcb_string(xdr, rpcb->r_addr, RPCBIND_MAXUADDRLEN);
-	encode_rpcb_string(xdr, rpcb->r_owner, RPCB_MAXOWNERLEN);
-}
-
-static int rpcb_dec_getaddr(struct rpc_rqst *req, struct xdr_stream *xdr,
-			    struct rpcbind_args *rpcb)
-{
-	struct sockaddr_storage address;
-	struct sockaddr *sap = (struct sockaddr *)&address;
-	__be32 *p;
-	u32 len;
-
-	rpcb->r_port = 0;
-
-	p = xdr_inline_decode(xdr, 4);
-	if (unlikely(p == NULL))
-		goto out_fail;
-	len = be32_to_cpup(p);
-
-	/*
-	 * If the returned universal address is a null string,
-	 * the requested RPC service was not registered.
-	 */
-	if (len == 0) {
-		dprintk("RPC: %5u RPCB reply: program not registered\n",
-				req->rq_task->tk_pid);
-		return 0;
-	}
-
-	if (unlikely(len > RPCBIND_MAXUADDRLEN))
-		goto out_fail;
-
-	p = xdr_inline_decode(xdr, len);
-	if (unlikely(p == NULL))
-		goto out_fail;
-	dprintk("RPC: %5u RPCB_%s reply: %s\n", req->rq_task->tk_pid,
-			req->rq_task->tk_msg.rpc_proc->p_name, (char *)p);
-
-	if (rpc_uaddr2sockaddr(req->rq_xprt->xprt_net, (char *)p, len,
-				sap, sizeof(address)) == 0)
-		goto out_fail;
-	rpcb->r_port = rpc_get_port(sap);
+	req->rq_slen = xdr_adjust_iovec(req->rq_svec, p);
 
 	return 0;
+}
 
-out_fail:
-	dprintk("RPC: %5u malformed RPCB_%s reply\n",
-			req->rq_task->tk_pid,
-			req->rq_task->tk_msg.rpc_proc->p_name);
+static int rpcb_decode_getaddr(struct rpc_rqst *req, __be32 *p,
+			       unsigned short *portp)
+{
+	char *addr;
+	u32 addr_len;
+	int c, i, f, first, val;
+
+	*portp = 0;
+	addr_len = ntohl(*p++);
+
+	/*
+	 * Simple sanity check.  The smallest possible universal
+	 * address is an IPv4 address string containing 11 bytes.
+	 */
+	if (addr_len < 11 || addr_len > RPCBIND_MAXUADDRLEN)
+		goto out_err;
+
+	/*
+	 * Start at the end and walk backwards until the first dot
+	 * is encountered.  When the second dot is found, we have
+	 * both parts of the port number.
+	 */
+	addr = (char *)p;
+	val = 0;
+	first = 1;
+	f = 1;
+	for (i = addr_len - 1; i > 0; i--) {
+		c = addr[i];
+		if (c >= '0' && c <= '9') {
+			val += (c - '0') * f;
+			f *= 10;
+		} else if (c == '.') {
+			if (first) {
+				*portp = val;
+				val = first = 0;
+				f = 1;
+			} else {
+				*portp |= (val << 8);
+				break;
+			}
+		}
+	}
+
+	/*
+	 * Simple sanity check.  If we never saw a dot in the reply,
+	 * then this was probably just garbage.
+	 */
+	if (first)
+		goto out_err;
+
+	dprintk("RPC:       rpcb_decode_getaddr port=%u\n", *portp);
+	return 0;
+
+out_err:
+	dprintk("RPC:       rpcbind server returned malformed reply\n");
 	return -EIO;
 }
+
+#define RPCB_program_sz		(1u)
+#define RPCB_version_sz		(1u)
+#define RPCB_protocol_sz	(1u)
+#define RPCB_port_sz		(1u)
+#define RPCB_boolean_sz		(1u)
+
+#define RPCB_netid_sz		(1+XDR_QUADLEN(RPCBIND_MAXNETIDLEN))
+#define RPCB_addr_sz		(1+XDR_QUADLEN(RPCBIND_MAXUADDRLEN))
+#define RPCB_ownerstring_sz	(1+XDR_QUADLEN(RPCB_MAXOWNERLEN))
+
+#define RPCB_mappingargs_sz	RPCB_program_sz+RPCB_version_sz+	\
+				RPCB_protocol_sz+RPCB_port_sz
+#define RPCB_getaddrargs_sz	RPCB_program_sz+RPCB_version_sz+	\
+				RPCB_netid_sz+RPCB_addr_sz+		\
+				RPCB_ownerstring_sz
+
+#define RPCB_setres_sz		RPCB_boolean_sz
+#define RPCB_getportres_sz	RPCB_port_sz
+
+/*
+ * Note that RFC 1833 does not put any size restrictions on the
+ * address string returned by the remote rpcbind database.
+ */
+#define RPCB_getaddrres_sz	RPCB_addr_sz
+
+#define PROC(proc, argtype, restype)					\
+	[RPCBPROC_##proc] = {						\
+		.p_proc		= RPCBPROC_##proc,			\
+		.p_encode	= (kxdrproc_t) rpcb_encode_##argtype,	\
+		.p_decode	= (kxdrproc_t) rpcb_decode_##restype,	\
+		.p_arglen	= RPCB_##argtype##args_sz,		\
+		.p_replen	= RPCB_##restype##res_sz,		\
+		.p_statidx	= RPCBPROC_##proc,			\
+		.p_timer	= 0,					\
+		.p_name		= #proc,				\
+	}
 
 /*
  * Not all rpcbind procedures described in RFC 1833 are implemented
  * since the Linux kernel RPC code requires only these.
  */
-
 static struct rpc_procinfo rpcb_procedures2[] = {
-	[RPCBPROC_SET] = {
-		.p_proc		= RPCBPROC_SET,
-		.p_encode	= (kxdreproc_t)rpcb_enc_mapping,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_set,
-		.p_arglen	= RPCB_mappingargs_sz,
-		.p_replen	= RPCB_setres_sz,
-		.p_statidx	= RPCBPROC_SET,
-		.p_timer	= 0,
-		.p_name		= "SET",
-	},
-	[RPCBPROC_UNSET] = {
-		.p_proc		= RPCBPROC_UNSET,
-		.p_encode	= (kxdreproc_t)rpcb_enc_mapping,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_set,
-		.p_arglen	= RPCB_mappingargs_sz,
-		.p_replen	= RPCB_setres_sz,
-		.p_statidx	= RPCBPROC_UNSET,
-		.p_timer	= 0,
-		.p_name		= "UNSET",
-	},
-	[RPCBPROC_GETPORT] = {
-		.p_proc		= RPCBPROC_GETPORT,
-		.p_encode	= (kxdreproc_t)rpcb_enc_mapping,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_getport,
-		.p_arglen	= RPCB_mappingargs_sz,
-		.p_replen	= RPCB_getportres_sz,
-		.p_statidx	= RPCBPROC_GETPORT,
-		.p_timer	= 0,
-		.p_name		= "GETPORT",
-	},
+	PROC(SET,		mapping,	set),
+	PROC(UNSET,		mapping,	set),
+	PROC(GETPORT,		mapping,	getport),
 };
 
 static struct rpc_procinfo rpcb_procedures3[] = {
-	[RPCBPROC_SET] = {
-		.p_proc		= RPCBPROC_SET,
-		.p_encode	= (kxdreproc_t)rpcb_enc_getaddr,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_set,
-		.p_arglen	= RPCB_getaddrargs_sz,
-		.p_replen	= RPCB_setres_sz,
-		.p_statidx	= RPCBPROC_SET,
-		.p_timer	= 0,
-		.p_name		= "SET",
-	},
-	[RPCBPROC_UNSET] = {
-		.p_proc		= RPCBPROC_UNSET,
-		.p_encode	= (kxdreproc_t)rpcb_enc_getaddr,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_set,
-		.p_arglen	= RPCB_getaddrargs_sz,
-		.p_replen	= RPCB_setres_sz,
-		.p_statidx	= RPCBPROC_UNSET,
-		.p_timer	= 0,
-		.p_name		= "UNSET",
-	},
-	[RPCBPROC_GETADDR] = {
-		.p_proc		= RPCBPROC_GETADDR,
-		.p_encode	= (kxdreproc_t)rpcb_enc_getaddr,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_getaddr,
-		.p_arglen	= RPCB_getaddrargs_sz,
-		.p_replen	= RPCB_getaddrres_sz,
-		.p_statidx	= RPCBPROC_GETADDR,
-		.p_timer	= 0,
-		.p_name		= "GETADDR",
-	},
+	PROC(SET,		getaddr,	set),
+	PROC(UNSET,		getaddr,	set),
+	PROC(GETADDR,		getaddr,	getaddr),
 };
 
 static struct rpc_procinfo rpcb_procedures4[] = {
-	[RPCBPROC_SET] = {
-		.p_proc		= RPCBPROC_SET,
-		.p_encode	= (kxdreproc_t)rpcb_enc_getaddr,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_set,
-		.p_arglen	= RPCB_getaddrargs_sz,
-		.p_replen	= RPCB_setres_sz,
-		.p_statidx	= RPCBPROC_SET,
-		.p_timer	= 0,
-		.p_name		= "SET",
-	},
-	[RPCBPROC_UNSET] = {
-		.p_proc		= RPCBPROC_UNSET,
-		.p_encode	= (kxdreproc_t)rpcb_enc_getaddr,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_set,
-		.p_arglen	= RPCB_getaddrargs_sz,
-		.p_replen	= RPCB_setres_sz,
-		.p_statidx	= RPCBPROC_UNSET,
-		.p_timer	= 0,
-		.p_name		= "UNSET",
-	},
-	[RPCBPROC_GETADDR] = {
-		.p_proc		= RPCBPROC_GETADDR,
-		.p_encode	= (kxdreproc_t)rpcb_enc_getaddr,
-		.p_decode	= (kxdrdproc_t)rpcb_dec_getaddr,
-		.p_arglen	= RPCB_getaddrargs_sz,
-		.p_replen	= RPCB_getaddrres_sz,
-		.p_statidx	= RPCBPROC_GETADDR,
-		.p_timer	= 0,
-		.p_name		= "GETADDR",
-	},
+	PROC(SET,		getaddr,	set),
+	PROC(UNSET,		getaddr,	set),
+	PROC(GETADDR,		getaddr,	getaddr),
+	PROC(GETVERSADDR,	getaddr,	getaddr),
 };
 
-static const struct rpcb_info rpcb_next_version[] = {
+static struct rpcb_info rpcb_next_version[] = {
 	{
 		.rpc_vers	= RPCBVERS_2,
 		.rpc_proc	= &rpcb_procedures2[RPCBPROC_GETPORT],
@@ -1096,7 +822,7 @@ static const struct rpcb_info rpcb_next_version[] = {
 	},
 };
 
-static const struct rpcb_info rpcb_next_version6[] = {
+static struct rpcb_info rpcb_next_version6[] = {
 	{
 		.rpc_vers	= RPCBVERS_4,
 		.rpc_proc	= &rpcb_procedures4[RPCBPROC_GETADDR],
@@ -1110,25 +836,25 @@ static const struct rpcb_info rpcb_next_version6[] = {
 	},
 };
 
-static const struct rpc_version rpcb_version2 = {
+static struct rpc_version rpcb_version2 = {
 	.number		= RPCBVERS_2,
-	.nrprocs	= ARRAY_SIZE(rpcb_procedures2),
+	.nrprocs	= RPCB_HIGHPROC_2,
 	.procs		= rpcb_procedures2
 };
 
-static const struct rpc_version rpcb_version3 = {
+static struct rpc_version rpcb_version3 = {
 	.number		= RPCBVERS_3,
-	.nrprocs	= ARRAY_SIZE(rpcb_procedures3),
+	.nrprocs	= RPCB_HIGHPROC_3,
 	.procs		= rpcb_procedures3
 };
 
-static const struct rpc_version rpcb_version4 = {
+static struct rpc_version rpcb_version4 = {
 	.number		= RPCBVERS_4,
-	.nrprocs	= ARRAY_SIZE(rpcb_procedures4),
+	.nrprocs	= RPCB_HIGHPROC_4,
 	.procs		= rpcb_procedures4
 };
 
-static const struct rpc_version *rpcb_version[] = {
+static struct rpc_version *rpcb_version[] = {
 	NULL,
 	NULL,
 	&rpcb_version2,
@@ -1138,7 +864,7 @@ static const struct rpc_version *rpcb_version[] = {
 
 static struct rpc_stat rpcb_stats;
 
-static const struct rpc_program rpcb_program = {
+static struct rpc_program rpcb_program = {
 	.name		= "rpcbind",
 	.number		= RPCBIND_PROGRAM,
 	.nrvers		= ARRAY_SIZE(rpcb_version),

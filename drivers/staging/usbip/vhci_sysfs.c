@@ -17,12 +17,10 @@
  * USA.
  */
 
-#include <linux/kthread.h>
-#include <linux/file.h>
-#include <linux/net.h>
-
 #include "usbip_common.h"
 #include "vhci.h"
+
+#include <linux/in.h>
 
 /* TODO: refine locking ?*/
 
@@ -33,7 +31,8 @@ static ssize_t show_status(struct device *dev, struct device_attribute *attr,
 	char *s = out;
 	int i = 0;
 
-	BUG_ON(!the_controller || !out);
+	if (!the_controller || !out)
+		BUG();
 
 	spin_lock(&the_controller->lock);
 
@@ -54,19 +53,20 @@ static ssize_t show_status(struct device *dev, struct device_attribute *attr,
 		struct vhci_device *vdev = port_to_vdev(i);
 
 		spin_lock(&vdev->ud.lock);
+
 		out += sprintf(out, "%03u %03u ", i, vdev->ud.status);
 
 		if (vdev->ud.status == VDEV_ST_USED) {
 			out += sprintf(out, "%03u %08x ",
-				       vdev->speed, vdev->devid);
+					vdev->speed, vdev->devid);
 			out += sprintf(out, "%16p ", vdev->ud.tcp_socket);
-			out += sprintf(out, "%s", dev_name(&vdev->udev->dev));
+			out += sprintf(out, "%s", vdev->udev->dev.bus_id);
 
-		} else {
+		} else
 			out += sprintf(out, "000 000 000 0000000000000000 0-0");
-		}
 
 		out += sprintf(out, "\n");
+
 		spin_unlock(&vdev->ud.lock);
 	}
 
@@ -81,7 +81,7 @@ static int vhci_port_disconnect(__u32 rhport)
 {
 	struct vhci_device *vdev;
 
-	usbip_dbg_vhci_sysfs("enter\n");
+	dbg_vhci_sysfs("enter\n");
 
 	/* lock */
 	spin_lock(&the_controller->lock);
@@ -90,7 +90,7 @@ static int vhci_port_disconnect(__u32 rhport)
 
 	spin_lock(&vdev->ud.lock);
 	if (vdev->ud.status == VDEV_ST_NULL) {
-		pr_err("not connected %d\n", vdev->ud.status);
+		uerr("not connected %d\n", vdev->ud.status);
 
 		/* unlock */
 		spin_unlock(&vdev->ud.lock);
@@ -118,7 +118,7 @@ static ssize_t store_detach(struct device *dev, struct device_attribute *attr,
 
 	/* check rhport */
 	if (rhport >= VHCI_NPORTS) {
-		dev_err(dev, "invalid port %u\n", rhport);
+		uerr("invalid port %u\n", rhport);
 		return -EINVAL;
 	}
 
@@ -126,8 +126,7 @@ static ssize_t store_detach(struct device *dev, struct device_attribute *attr,
 	if (err < 0)
 		return -EINVAL;
 
-	usbip_dbg_vhci_sysfs("Leave\n");
-
+	dbg_vhci_sysfs("Leave\n");
 	return count;
 }
 static DEVICE_ATTR(detach, S_IWUSR, NULL, store_detach);
@@ -136,8 +135,8 @@ static DEVICE_ATTR(detach, S_IWUSR, NULL, store_detach);
 static int valid_args(__u32 rhport, enum usb_device_speed speed)
 {
 	/* check rhport */
-	if (rhport >= VHCI_NPORTS) {
-		pr_err("port %u\n", rhport);
+	if ((rhport < 0) || (rhport >= VHCI_NPORTS)) {
+		uerr("port %u\n", rhport);
 		return -EINVAL;
 	}
 
@@ -146,10 +145,10 @@ static int valid_args(__u32 rhport, enum usb_device_speed speed)
 	case USB_SPEED_LOW:
 	case USB_SPEED_FULL:
 	case USB_SPEED_HIGH:
-	case USB_SPEED_WIRELESS:
+	case USB_SPEED_VARIABLE:
 		break;
 	default:
-		pr_err("speed %d\n", speed);
+		uerr("speed %d\n", speed);
 		return -EINVAL;
 	}
 
@@ -183,24 +182,26 @@ static ssize_t store_attach(struct device *dev, struct device_attribute *attr,
 	 */
 	sscanf(buf, "%u %u %u %u", &rhport, &sockfd, &devid, &speed);
 
-	usbip_dbg_vhci_sysfs("rhport(%u) sockfd(%u) devid(%u) speed(%u)\n",
-			     rhport, sockfd, devid, speed);
+	dbg_vhci_sysfs("rhport(%u) sockfd(%u) devid(%u) speed(%u)\n",
+			rhport, sockfd, devid, speed);
+
 
 	/* check received parameters */
 	if (valid_args(rhport, speed) < 0)
 		return -EINVAL;
 
-	/* Extract socket from fd. */
-	/* The correct way to clean this up is to fput(socket->file). */
+	/* check sockfd */
 	socket = sockfd_to_socket(sockfd);
 	if (!socket)
-		return -EINVAL;
+		return  -EINVAL;
 
 	/* now need lock until setting vdev status as used */
 
 	/* begin a lock */
 	spin_lock(&the_controller->lock);
+
 	vdev = port_to_vdev(rhport);
+
 	spin_lock(&vdev->ud.lock);
 
 	if (vdev->ud.status != VDEV_ST_NULL) {
@@ -208,14 +209,12 @@ static ssize_t store_attach(struct device *dev, struct device_attribute *attr,
 		spin_unlock(&vdev->ud.lock);
 		spin_unlock(&the_controller->lock);
 
-		fput(socket->file);
-
-		dev_err(dev, "port %d already used\n", rhport);
+		uerr("port %d already used\n", rhport);
 		return -EINVAL;
 	}
 
-	dev_info(dev, "rhport(%u) sockfd(%d) devid(%u) speed(%u)\n",
-		 rhport, sockfd, devid, speed);
+	uinfo("rhport(%u) sockfd(%d) devid(%u) speed(%u)\n",
+			rhport, sockfd, devid, speed);
 
 	vdev->devid         = devid;
 	vdev->speed         = speed;
@@ -226,8 +225,11 @@ static ssize_t store_attach(struct device *dev, struct device_attribute *attr,
 	spin_unlock(&the_controller->lock);
 	/* end the lock */
 
-	vdev->ud.tcp_rx = kthread_get_run(vhci_rx_loop, &vdev->ud, "vhci_rx");
-	vdev->ud.tcp_tx = kthread_get_run(vhci_tx_loop, &vdev->ud, "vhci_tx");
+	/*
+	 * this function will sleep, so should be out of the lock. but, it's ok
+	 * because we already marked vdev as being used. really?
+	 */
+	usbip_start_threads(&vdev->ud);
 
 	rh_port_connect(rhport, speed);
 
@@ -243,6 +245,6 @@ static struct attribute *dev_attrs[] = {
 	NULL,
 };
 
-const struct attribute_group dev_attr_group = {
+struct attribute_group dev_attr_group = {
 	.attrs = dev_attrs,
 };

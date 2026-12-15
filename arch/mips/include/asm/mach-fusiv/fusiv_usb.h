@@ -36,7 +36,7 @@
 #ifndef _FUSIV_USB_H_
 #define _FUSIV_USB_H_
 
-#include <generated/autoconf.h>
+#include <linux/autoconf.h>
 
 #include <linux/delay.h>
 #include <asm/io.h>
@@ -52,7 +52,7 @@
 #define FUSIV_USB_EHCI_ON	0x1
 #define FUSIV_USB_OHCI_ON	0x2
 
-#if defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)
+#if defined(CONFIG_FUSIV_VX185)
 
 /* USB PHY/UTMI specific registers in VX185 */
 #define USB_GNL_REG_1 			((volatile uint *)(0xb9128000))
@@ -62,9 +62,6 @@
 #define USB_GNL_REG_5 			((volatile uint *)(0xb9128010))
 #define USB_GNL_STS 			((volatile uint *)(0xb9128014))
 #define USB_GNL_REG_6 			((volatile uint *)(0xb9128018))
-
-/* IRQ for USB host controller on VX585 */
-#define FUSIV_USB_XHCI_HOST_INT  57
 
 /* IRQ for USB host controller on VX185 */
 #if defined (CONFIG_CPU_MIPSR2_IRQ_VI)
@@ -87,14 +84,6 @@
 /* Total size in bytes of all EHCI capabilty registers in VX185 */
 #define FUSIV_USB_EHCI_LEN              0x0000005C
 
-/* Physical Base address of XHCI capability  registers in ikf75xx */
-/* The location of XHCI operational registers is derived from xhci caplen reg */
-#define FUSIV_USB_XHCI_BASE             0x19800000
-
-
-/* Total size in bytes of all XHCI capabilty registers in ikf75xx */
-#define FUSIV_USB_XHCI_LEN              0x00000430
-
 #elif defined(CONFIG_FUSIV_VX180)
 
 /* IRQ for USB host controller on IKF68XX */
@@ -112,14 +101,6 @@
 
 /* Total size in bytes of all EHCI capabilty registers in ik68xx */
 #define FUSIV_USB_EHCI_LEN              0x0000005C
-
-/* Physical Base address of XHCI capability  registers in ikf75xx */
-/* The location of XHCI operational registers is derived from xhci caplen reg */
-#define FUSIV_USB_XHCI_BASE             0x19800000
-
-
-/* Total size in bytes of all XHCI capabilty registers in ikf75xx */
-#define FUSIV_USB_XHCI_LEN              0x00000430
 
 #else
 #error Fusiv processor undefined

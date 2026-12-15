@@ -1,13 +1,11 @@
 #ifndef HOSTAP_WLAN_H
 #define HOSTAP_WLAN_H
 
-#include <linux/interrupt.h>
 #include <linux/wireless.h>
 #include <linux/netdevice.h>
 #include <linux/mutex.h>
 #include <net/iw_handler.h>
 #include <net/ieee80211_radiotap.h>
-#include <net/lib80211.h>
 
 #include "hostap_config.h"
 #include "hostap_common.h"
@@ -32,14 +30,14 @@ struct linux_wlan_ng_val {
 	u32 did;
 	u16 status, len;
 	u32 data;
-} __packed;
+} __attribute__ ((packed));
 
 struct linux_wlan_ng_prism_hdr {
 	u32 msgcode, msglen;
 	char devname[16];
 	struct linux_wlan_ng_val hosttime, mactime, channel, rssi, sq, signal,
 		noise, rate, istx, frmlen;
-} __packed;
+} __attribute__ ((packed));
 
 struct linux_wlan_ng_cap_hdr {
 	__be32 version;
@@ -56,7 +54,7 @@ struct linux_wlan_ng_cap_hdr {
 	__be32 ssi_noise;
 	__be32 preamble;
 	__be32 encoding;
-} __packed;
+} __attribute__ ((packed));
 
 struct hostap_radiotap_rx {
 	struct ieee80211_radiotap_header hdr;
@@ -67,7 +65,7 @@ struct hostap_radiotap_rx {
 	__le16 chan_flags;
 	s8 dbm_antsignal;
 	s8 dbm_antnoise;
-} __packed;
+} __attribute__ ((packed));
 
 #define LWNG_CAP_DID_BASE   (4 | (1 << 6)) /* section 4, group 1 */
 #define LWNG_CAPHDR_VERSION 0x80211001
@@ -98,7 +96,7 @@ struct hfa384x_rx_frame {
 	__be16 len;
 
 	/* followed by frame data; max 2304 bytes */
-} __packed;
+} __attribute__ ((packed));
 
 
 struct hfa384x_tx_frame {
@@ -127,14 +125,14 @@ struct hfa384x_tx_frame {
 	__be16 len;
 
 	/* followed by frame data; max 2304 bytes */
-} __packed;
+} __attribute__ ((packed));
 
 
 struct hfa384x_rid_hdr
 {
 	__le16 len;
 	__le16 rid;
-} __packed;
+} __attribute__ ((packed));
 
 
 /* Macro for converting signal levels (range 27 .. 154) to wireless ext
@@ -146,24 +144,24 @@ struct hfa384x_rid_hdr
 struct hfa384x_scan_request {
 	__le16 channel_list;
 	__le16 txrate; /* HFA384X_RATES_* */
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_hostscan_request {
 	__le16 channel_list;
 	__le16 txrate;
 	__le16 target_ssid_len;
 	u8 target_ssid[32];
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_join_request {
 	u8 bssid[6];
 	__le16 channel;
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_info_frame {
 	__le16 len;
 	__le16 type;
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_comm_tallies {
 	__le16 tx_unicast_frames;
@@ -187,7 +185,7 @@ struct hfa384x_comm_tallies {
 	__le16 rx_discards_wep_undecryptable;
 	__le16 rx_message_in_msg_fragments;
 	__le16 rx_message_in_bad_msg_fragments;
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_comm_tallies32 {
 	__le32 tx_unicast_frames;
@@ -211,7 +209,7 @@ struct hfa384x_comm_tallies32 {
 	__le32 rx_discards_wep_undecryptable;
 	__le32 rx_message_in_msg_fragments;
 	__le32 rx_message_in_bad_msg_fragments;
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_scan_result_hdr {
 	__le16 reserved;
@@ -220,7 +218,7 @@ struct hfa384x_scan_result_hdr {
 #define HFA384X_SCAN_HOST_INITIATED 1
 #define HFA384X_SCAN_FIRMWARE_INITIATED 2
 #define HFA384X_SCAN_INQUIRY_FROM_HOST 3
-} __packed;
+} __attribute__ ((packed));
 
 #define HFA384X_SCAN_MAX_RESULTS 32
 
@@ -235,7 +233,7 @@ struct hfa384x_scan_result {
 	u8 ssid[32];
 	u8 sup_rates[10];
 	__le16 rate;
-} __packed;
+} __attribute__ ((packed));
 
 struct hfa384x_hostscan_result {
 	__le16 chid;
@@ -249,7 +247,7 @@ struct hfa384x_hostscan_result {
 	u8 sup_rates[10];
 	__le16 rate;
 	__le16 atim;
-} __packed;
+} __attribute__ ((packed));
 
 struct comm_tallies_sums {
 	unsigned int tx_unicast_frames;
@@ -596,7 +594,8 @@ struct prism2_helper_functions {
 			struct prism2_download_param *param);
 	int (*tx)(struct sk_buff *skb, struct net_device *dev);
 	int (*set_tim)(struct net_device *dev, int aid, int set);
-	const struct file_operations *read_aux_fops;
+	int (*read_aux)(struct net_device *dev, unsigned addr, int len,
+			u8 *buf);
 
 	int need_tx_headroom; /* number of bytes of headroom needed before
 			       * IEEE 802.11 header */
@@ -654,7 +653,7 @@ struct local_info {
 	rwlock_t iface_lock; /* hostap_interfaces read lock; use write lock
 			      * when removing entries from the list.
 			      * TX and RX paths can use read lock. */
-	spinlock_t cmdlock, baplock, lock, irq_init_lock;
+	spinlock_t cmdlock, baplock, lock;
 	struct mutex rid_bap_mtx;
 	u16 infofid; /* MAC buffer id for info frame */
 	/* txfid, intransmitfid, next_txtid, and next_alloc are protected by
@@ -684,6 +683,7 @@ struct local_info {
 	u16 channel_mask; /* mask of allowed channels */
 	u16 scan_channel_mask; /* mask of channels to be scanned */
 	struct comm_tallies_sums comm_tallies;
+	struct net_device_stats stats;
 	struct proc_dir_entry *proc;
 	int iw_mode; /* operating mode (IW_MODE_*) */
 	int pseudo_adhoc; /* 0: IW_MODE_ADHOC is real 802.11 compliant IBSS
@@ -763,7 +763,10 @@ struct local_info {
 
 #define WEP_KEYS 4
 #define WEP_KEY_LEN 13
-	struct lib80211_crypt_info crypt_info;
+	struct ieee80211_crypt_data *crypt[WEP_KEYS];
+	int tx_keyidx; /* default TX key index (crypt[tx_keyidx]) */
+	struct timer_list crypt_deinit_timer;
+	struct list_head crypt_deinit_list;
 
 	int open_wep; /* allow unencrypted frames */
 	int host_encrypt;
@@ -819,7 +822,7 @@ struct local_info {
 	int last_scan_results_count;
 	enum { PRISM2_SCAN, PRISM2_HOSTSCAN } last_scan_type;
 	struct work_struct info_queue;
-	unsigned long pending_info; /* bit field of pending info_queue items */
+	long pending_info; /* bit field of pending info_queue items */
 #define PRISM2_INFO_PENDING_LINKSTATUS 0
 #define PRISM2_INFO_PENDING_SCANRESULTS 1
 	int prev_link_status; /* previous received LinkStatus info */
@@ -853,7 +856,7 @@ struct local_info {
 	struct work_struct comms_qual_update;
 
 	/* RSSI to dBm adjustment (for RX descriptor fields) */
-	int rssi_to_dBm; /* subtract from RSSI to get approximate dBm value */
+	int rssi_to_dBm; /* substract from RSSI to get approximate dBm value */
 
 	/* BSS list / protected by local->lock */
 	struct list_head bss_list;

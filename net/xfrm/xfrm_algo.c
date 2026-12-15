@@ -15,6 +15,9 @@
 #include <linux/crypto.h>
 #include <linux/scatterlist.h>
 #include <net/xfrm.h>
+#if defined(CONFIG_INET_AH) || defined(CONFIG_INET_AH_MODULE) || defined(CONFIG_INET6_AH) || defined(CONFIG_INET6_AH_MODULE)
+#include <net/ah.h>
+#endif
 #if defined(CONFIG_INET_ESP) || defined(CONFIG_INET_ESP_MODULE) || defined(CONFIG_INET6_ESP) || defined(CONFIG_INET6_ESP_MODULE)
 #include <net/esp.h>
 #endif
@@ -35,8 +38,6 @@ static struct xfrm_algo_desc aead_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AES_GCM_ICV8,
 		.sadb_alg_ivlen = 8,
@@ -52,8 +53,6 @@ static struct xfrm_algo_desc aead_list[] = {
 			.icv_truncbits = 96,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AES_GCM_ICV12,
@@ -71,8 +70,6 @@ static struct xfrm_algo_desc aead_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AES_GCM_ICV16,
 		.sadb_alg_ivlen = 8,
@@ -88,8 +85,6 @@ static struct xfrm_algo_desc aead_list[] = {
 			.icv_truncbits = 64,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AES_CCM_ICV8,
@@ -107,8 +102,6 @@ static struct xfrm_algo_desc aead_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AES_CCM_ICV12,
 		.sadb_alg_ivlen = 8,
@@ -125,28 +118,8 @@ static struct xfrm_algo_desc aead_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AES_CCM_ICV16,
-		.sadb_alg_ivlen = 8,
-		.sadb_alg_minbits = 128,
-		.sadb_alg_maxbits = 256
-	}
-},
-{
-	.name = "rfc4543(gcm(aes))",
-
-	.uinfo = {
-		.aead = {
-			.icv_truncbits = 128,
-		}
-	},
-
-	.pfkey_supported = 1,
-
-	.desc = {
-		.sadb_alg_id = SADB_X_EALG_NULL_AES_GMAC,
 		.sadb_alg_ivlen = 8,
 		.sadb_alg_minbits = 128,
 		.sadb_alg_maxbits = 256
@@ -164,8 +137,6 @@ static struct xfrm_algo_desc aalg_list[] = {
 			.icv_fullbits = 0,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_AALG_NULL,
@@ -185,8 +156,6 @@ static struct xfrm_algo_desc aalg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_AALG_MD5HMAC,
 		.sadb_alg_ivlen = 0,
@@ -204,8 +173,6 @@ static struct xfrm_algo_desc aalg_list[] = {
 			.icv_fullbits = 160,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_AALG_SHA1HMAC,
@@ -225,51 +192,11 @@ static struct xfrm_algo_desc aalg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_AALG_SHA2_256HMAC,
 		.sadb_alg_ivlen = 0,
 		.sadb_alg_minbits = 256,
 		.sadb_alg_maxbits = 256
-	}
-},
-{
-	.name = "hmac(sha384)",
-
-	.uinfo = {
-		.auth = {
-			.icv_truncbits = 192,
-			.icv_fullbits = 384,
-		}
-	},
-
-	.pfkey_supported = 1,
-
-	.desc = {
-		.sadb_alg_id = SADB_X_AALG_SHA2_384HMAC,
-		.sadb_alg_ivlen = 0,
-		.sadb_alg_minbits = 384,
-		.sadb_alg_maxbits = 384
-	}
-},
-{
-	.name = "hmac(sha512)",
-
-	.uinfo = {
-		.auth = {
-			.icv_truncbits = 256,
-			.icv_fullbits = 512,
-		}
-	},
-
-	.pfkey_supported = 1,
-
-	.desc = {
-		.sadb_alg_id = SADB_X_AALG_SHA2_512HMAC,
-		.sadb_alg_ivlen = 0,
-		.sadb_alg_minbits = 512,
-		.sadb_alg_maxbits = 512
 	}
 },
 {
@@ -282,8 +209,6 @@ static struct xfrm_algo_desc aalg_list[] = {
 			.icv_fullbits = 160,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_AALG_RIPEMD160HMAC,
@@ -302,27 +227,12 @@ static struct xfrm_algo_desc aalg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_AALG_AES_XCBC_MAC,
 		.sadb_alg_ivlen = 0,
 		.sadb_alg_minbits = 128,
 		.sadb_alg_maxbits = 128
 	}
-},
-{
-	/* rfc4494 */
-	.name = "cmac(aes)",
-
-	.uinfo = {
-		.auth = {
-			.icv_truncbits = 96,
-			.icv_fullbits = 128,
-		}
-	},
-
-	.pfkey_supported = 0,
 },
 };
 
@@ -337,8 +247,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 			.defkeybits = 0,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id =	SADB_EALG_NULL,
@@ -358,8 +266,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_EALG_DESCBC,
 		.sadb_alg_ivlen = 8,
@@ -378,8 +284,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_EALG_3DESCBC,
 		.sadb_alg_ivlen = 8,
@@ -388,8 +292,8 @@ static struct xfrm_algo_desc ealg_list[] = {
 	}
 },
 {
-	.name = "cbc(cast5)",
-	.compat = "cast5",
+	.name = "cbc(cast128)",
+	.compat = "cast128",
 
 	.uinfo = {
 		.encr = {
@@ -397,8 +301,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 			.defkeybits = 128,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_CASTCBC,
@@ -418,8 +320,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_BLOWFISHCBC,
 		.sadb_alg_ivlen = 8,
@@ -437,8 +337,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 			.defkeybits = 128,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AESCBC,
@@ -458,8 +356,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_SERPENTCBC,
 		.sadb_alg_ivlen = 8,
@@ -469,7 +365,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 },
 {
 	.name = "cbc(camellia)",
-	.compat = "camellia",
 
 	.uinfo = {
 		.encr = {
@@ -477,8 +372,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 			.defkeybits = 128,
 		}
 	},
-
-	.pfkey_supported = 1,
 
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_CAMELLIACBC,
@@ -498,8 +391,6 @@ static struct xfrm_algo_desc ealg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_TWOFISHCBC,
 		.sadb_alg_ivlen = 8,
@@ -517,13 +408,11 @@ static struct xfrm_algo_desc ealg_list[] = {
 		}
 	},
 
-	.pfkey_supported = 1,
-
 	.desc = {
 		.sadb_alg_id = SADB_X_EALG_AESCTR,
 		.sadb_alg_ivlen	= 8,
-		.sadb_alg_minbits = 160,
-		.sadb_alg_maxbits = 288
+		.sadb_alg_minbits = 128,
+		.sadb_alg_maxbits = 256
 	}
 },
 };
@@ -536,7 +425,6 @@ static struct xfrm_algo_desc calg_list[] = {
 			.threshold = 90,
 		}
 	},
-	.pfkey_supported = 1,
 	.desc = { .sadb_alg_id = SADB_X_CALG_DEFLATE }
 },
 {
@@ -546,7 +434,6 @@ static struct xfrm_algo_desc calg_list[] = {
 			.threshold = 90,
 		}
 	},
-	.pfkey_supported = 1,
 	.desc = { .sadb_alg_id = SADB_X_CALG_LZS }
 },
 {
@@ -556,7 +443,6 @@ static struct xfrm_algo_desc calg_list[] = {
 			.threshold = 50,
 		}
 	},
-	.pfkey_supported = 1,
 	.desc = { .sadb_alg_id = SADB_X_CALG_LZJH }
 },
 };
@@ -681,21 +567,21 @@ static int xfrm_alg_name_match(const struct xfrm_algo_desc *entry,
 			(entry->compat && !strcmp(name, entry->compat)));
 }
 
-struct xfrm_algo_desc *xfrm_aalg_get_byname(const char *name, int probe)
+struct xfrm_algo_desc *xfrm_aalg_get_byname(char *name, int probe)
 {
 	return xfrm_find_algo(&xfrm_aalg_list, xfrm_alg_name_match, name,
 			      probe);
 }
 EXPORT_SYMBOL_GPL(xfrm_aalg_get_byname);
 
-struct xfrm_algo_desc *xfrm_ealg_get_byname(const char *name, int probe)
+struct xfrm_algo_desc *xfrm_ealg_get_byname(char *name, int probe)
 {
 	return xfrm_find_algo(&xfrm_ealg_list, xfrm_alg_name_match, name,
 			      probe);
 }
 EXPORT_SYMBOL_GPL(xfrm_ealg_get_byname);
 
-struct xfrm_algo_desc *xfrm_calg_get_byname(const char *name, int probe)
+struct xfrm_algo_desc *xfrm_calg_get_byname(char *name, int probe)
 {
 	return xfrm_find_algo(&xfrm_calg_list, xfrm_alg_name_match, name,
 			      probe);
@@ -717,7 +603,7 @@ static int xfrm_aead_name_match(const struct xfrm_algo_desc *entry,
 	       !strcmp(name, entry->name);
 }
 
-struct xfrm_algo_desc *xfrm_aead_get_byname(const char *name, int icv_len, int probe)
+struct xfrm_algo_desc *xfrm_aead_get_byname(char *name, int icv_len, int probe)
 {
 	struct xfrm_aead_name data = {
 		.name = name,
@@ -766,7 +652,8 @@ void xfrm_probe_algs(void)
 	}
 
 	for (i = 0; i < ealg_entries(); i++) {
-		status = crypto_has_ablkcipher(ealg_list[i].name, 0, 0);
+		status = crypto_has_blkcipher(ealg_list[i].name, 0,
+					      CRYPTO_ALG_ASYNC);
 		if (ealg_list[i].available != status)
 			ealg_list[i].available = status;
 	}
@@ -780,27 +667,108 @@ void xfrm_probe_algs(void)
 }
 EXPORT_SYMBOL_GPL(xfrm_probe_algs);
 
-int xfrm_count_pfkey_auth_supported(void)
+int xfrm_count_auth_supported(void)
 {
 	int i, n;
 
 	for (i = 0, n = 0; i < aalg_entries(); i++)
-		if (aalg_list[i].available && aalg_list[i].pfkey_supported)
+		if (aalg_list[i].available)
 			n++;
 	return n;
 }
-EXPORT_SYMBOL_GPL(xfrm_count_pfkey_auth_supported);
+EXPORT_SYMBOL_GPL(xfrm_count_auth_supported);
 
-int xfrm_count_pfkey_enc_supported(void)
+int xfrm_count_enc_supported(void)
 {
 	int i, n;
 
 	for (i = 0, n = 0; i < ealg_entries(); i++)
-		if (ealg_list[i].available && ealg_list[i].pfkey_supported)
+		if (ealg_list[i].available)
 			n++;
 	return n;
 }
-EXPORT_SYMBOL_GPL(xfrm_count_pfkey_enc_supported);
+EXPORT_SYMBOL_GPL(xfrm_count_enc_supported);
+
+/* Move to common area: it is shared with AH. */
+
+int skb_icv_walk(const struct sk_buff *skb, struct hash_desc *desc,
+		 int offset, int len, icv_update_fn_t icv_update)
+{
+	int start = skb_headlen(skb);
+	int i, copy = start - offset;
+	int err;
+	struct scatterlist sg;
+
+	/* Checksum header. */
+	if (copy > 0) {
+		if (copy > len)
+			copy = len;
+
+		sg_init_one(&sg, skb->data + offset, copy);
+
+		err = icv_update(desc, &sg, copy);
+		if (unlikely(err))
+			return err;
+
+		if ((len -= copy) == 0)
+			return 0;
+		offset += copy;
+	}
+
+	for (i = 0; i < skb_shinfo(skb)->nr_frags; i++) {
+		int end;
+
+		WARN_ON(start > offset + len);
+
+		end = start + skb_shinfo(skb)->frags[i].size;
+		if ((copy = end - offset) > 0) {
+			skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
+
+			if (copy > len)
+				copy = len;
+
+			sg_init_table(&sg, 1);
+			sg_set_page(&sg, frag->page, copy,
+				    frag->page_offset + offset-start);
+
+			err = icv_update(desc, &sg, copy);
+			if (unlikely(err))
+				return err;
+
+			if (!(len -= copy))
+				return 0;
+			offset += copy;
+		}
+		start = end;
+	}
+
+	if (skb_shinfo(skb)->frag_list) {
+		struct sk_buff *list = skb_shinfo(skb)->frag_list;
+
+		for (; list; list = list->next) {
+			int end;
+
+			WARN_ON(start > offset + len);
+
+			end = start + list->len;
+			if ((copy = end - offset) > 0) {
+				if (copy > len)
+					copy = len;
+				err = skb_icv_walk(list, desc, offset-start,
+						   copy, icv_update);
+				if (unlikely(err))
+					return err;
+				if ((len -= copy) == 0)
+					return 0;
+				offset += copy;
+			}
+			start = end;
+		}
+	}
+	BUG_ON(len);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(skb_icv_walk);
 
 #if defined(CONFIG_INET_ESP) || defined(CONFIG_INET_ESP_MODULE) || defined(CONFIG_INET6_ESP) || defined(CONFIG_INET6_ESP_MODULE)
 
@@ -814,5 +782,3 @@ void *pskb_put(struct sk_buff *skb, struct sk_buff *tail, int len)
 }
 EXPORT_SYMBOL_GPL(pskb_put);
 #endif
-
-MODULE_LICENSE("GPL");

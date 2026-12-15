@@ -16,6 +16,7 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_AVM_WATCHDOG
 #ifndef _AR7WDT_H_
 #define _AR7WDT_H_
 
@@ -25,6 +26,23 @@
 \*------------------------------------------------------------------------------------------*/
 int __init ar7wdt_init(void);
 void ar7wdt_cleanup(void);
+
+#if !defined(DEBUG_SAMMEL)
+#define DEBUG_SAMMEL
+#if defined(AVM_WATCHDOG_DEBUG)
+#define DEB_ERR(args...)     printk(KERN_ERR args)
+#define DEB_WARN(args...)    printk(KERN_WARNING args)
+#define DEB_NOTE(args...)    printk(KERN_NOTICE args)
+#define DEB_INFO(args...)    printk(KERN_INFO args)
+#define DEB_TRACE(args...)   printk(KERN_INFO args)
+#else /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#define DEB_ERR(args...)     printk(KERN_ERR args)
+#define DEB_WARN(args...)
+#define DEB_NOTE(args...)
+#define DEB_INFO(args...)
+#define DEB_TRACE(args...)
+#endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
+#endif /*--- #if !defined(DEBUG_SAMMEL) ---*/
 
 /*------------------------------------------------------------------------------------------*\
  * wdtimer.c  (nur 2.4 kernel)
@@ -49,3 +67,4 @@ int write_disable_reg(unsigned int disable_value);
 
 
 #endif /*--- #ifndef _AR7WDT_H_ ---*/
+#endif /* CONFIG_AVM_WATCHDOG */

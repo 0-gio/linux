@@ -20,18 +20,48 @@ __sys_rt_sigsuspend:
 	mov	r10, sp
 	rjmp	sys_rt_sigsuspend
 
+	.global	__sys_sigaltstack
+	.type	__sys_sigaltstack,@function
+__sys_sigaltstack:
+	mov	r10, sp
+	rjmp	sys_sigaltstack
+
 	.global	__sys_rt_sigreturn
 	.type	__sys_rt_sigreturn,@function
 __sys_rt_sigreturn:
 	mov	r12, sp
 	rjmp	sys_rt_sigreturn
 
+	.global	__sys_fork
+	.type	__sys_fork,@function
+__sys_fork:
+	mov	r12, sp
+	rjmp	sys_fork
+
+	.global	__sys_clone
+	.type	__sys_clone,@function
+__sys_clone:
+	mov	r8, sp
+	rjmp	sys_clone
+
+	.global	__sys_vfork
+	.type	__sys_vfork,@function
+__sys_vfork:
+	mov	r12, sp
+	rjmp	sys_vfork
+
+	.global	__sys_execve
+	.type	__sys_execve,@function
+__sys_execve:
+	mov	r9, sp
+	rjmp	sys_execve
+
 	.global	__sys_mmap2
 	.type	__sys_mmap2,@function
 __sys_mmap2:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_mmap_pgoff
+	rcall	sys_mmap2
 	sub	sp, -4
 	popm	pc
 
@@ -40,7 +70,7 @@ __sys_mmap2:
 __sys_sendto:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_sendto
+	rcall	sys_sendto
 	sub	sp, -4
 	popm	pc
 
@@ -49,7 +79,7 @@ __sys_sendto:
 __sys_recvfrom:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_recvfrom
+	rcall	sys_recvfrom
 	sub	sp, -4
 	popm	pc
 
@@ -58,7 +88,7 @@ __sys_recvfrom:
 __sys_pselect6:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_pselect6
+	rcall	sys_pselect6
 	sub	sp, -4
 	popm	pc
 
@@ -67,7 +97,7 @@ __sys_pselect6:
 __sys_splice:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_splice
+	rcall	sys_splice
 	sub	sp, -4
 	popm	pc
 
@@ -76,7 +106,7 @@ __sys_splice:
 __sys_epoll_pwait:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_epoll_pwait
+	rcall	sys_epoll_pwait
 	sub	sp, -4
 	popm	pc
 
@@ -85,6 +115,6 @@ __sys_epoll_pwait:
 __sys_sync_file_range:
 	pushm	lr
 	st.w	--sp, ARG6
-	call	sys_sync_file_range
+	rcall	sys_sync_file_range
 	sub	sp, -4
 	popm	pc

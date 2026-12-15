@@ -11,18 +11,13 @@
  *
 */
 
-		.macro	addruart, rp, rv, tmp
-		mov	\rp, #0x3f8
-		orr	\rv, \rp, #0xfe000000
-		orr	\rv, \rv, #0x00e00000
-		orr	\rp, \rp, #0x40000000
+		.macro	addruart,rx
+		mov	\rx, #0xe0000000
+		orr	\rx, \rx, #0x000003f8
 		.endm
 
 		.macro	senduart,rd,rx
 		strb	\rd, [\rx]
-		.endm
-
-		.macro waituart,rd,rx
 		.endm
 
 		.macro	busyuart,rd,rx
@@ -32,3 +27,5 @@
 		bne	1001b
 		.endm
 
+		.macro	waituart,rd,rx
+		.endm

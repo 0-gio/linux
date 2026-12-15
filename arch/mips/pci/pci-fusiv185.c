@@ -1,14 +1,23 @@
-/**
- * Copyright (C) 2010-2014 Ikanos Communications.
- * 
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation. 
- *
- * Info : 
+/******************************************************************************
+*																		 
+*						  Fusiv Vx185 PCIe HAL
+*			   Copyright (c) Ikanos Communications Inc. 2010			  
+*																		 
+*	All rights are reserved.  Reproduction in whole or in part is prohibited
+*	without the written consent of the copyright owner.
+*
+*	The information and contents of this file are the proprietary information
+*	of Ikanos Communication and may not be disclosed or used without the
+*	formal written approval of Ikanos Communication Inc.
+*
+*	This Copyright notice may not be removed or modified without prior
+*	written consent of Ikanos Communications, Inc.
+*
+*******************************************************************************/
+/******************************************************************************
  * This module provides the glue between Linux's PCI subsystem and Fusiv PCIe core hardware. 
  * We basically provide hardware initialization function and glue for accessing configuration space.
- */
+*******************************************************************************/
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -20,35 +29,10 @@
 #include <asm/mach-fusiv/vx185_pci.h>
 #include <asm/mach-fusiv/vx185_int.h>
 #include <asm/mach-fusiv/vx185_scu.h>
+#include <linux/avm_hw_config.h>
+#include <ikan_gpio.h>
 
-#if defined CONFIG_FUSIV_VX185
 #define MAX_READ_COUNT 500
-#endif /* CONFIG_FUSIV_VX185 */
-
-#if defined CONFIG_FUSIV_VX585
-#define MAX_READ_COUNT 5000
-#endif /* CONFIG_FUSIV_VX585 */
-
-#define GPIO_MODE_REG2  0xb9030010
-#define GPIO_OUTPUT_SET 0xb9030004
-#define GPIO_OUTPUT_CLR 0xb9030008
-
-#if defined CONFIG_FUSIV_VX585
-#define PCIE_DEBUG 0
-#endif /* CONFIG_FUSIV_VX585 */
-
-/* Enable this debug Macro for dumping RC0 & RC1 
- * APP_SYS_CONTROL and PHY_CONTROL once when
- * Link is not established 
- */
-
-#define PCIE_DEBUG 0
-
-static void fusiv_pcie_block_reset(void);
-static void fusiv_peripheral_rst(void);
-#if PCIE_DEBUG
-static void fusiv_pcie_regdump(void);
-#endif
 
 /*
  * Read/write access functions for various sizes of values
@@ -187,7 +171,7 @@ static int fusiv_pcibios_write_port1(
 	if(PCI_SLOT(devfn) > 0)
 	{
         	return PCIBIOS_DEVICE_NOT_FOUND;
-    }
+        }
 
 	
 	u32 data = 0;
@@ -316,200 +300,91 @@ static struct pci_controller fusiv_pci_controller_1 = {
  * Initialize both the RC Controllers
  */
 
-static void fusiv_pcie_block_reset()
-{
-#if defined CONFIG_FUSIV_VX185
-	scu_regs->rst_mask = ~(1 << PCIE_RESET);
-	scu_regs->rst_vec = 0;
-	scu_regs->clk_gate_ctl = (1 << PCIE_CLK_GATE);
-    /* reset pulse for PCIE controller */
-	mdelay(100);
-	scu_regs->rst_vec  |= (1 << PCIE_RESET);
-	scu_regs->rst_mask |= (1 << PCIE_RESET);
-	/*Delay after the PCIe Block Reset to stabilize */
-	mdelay(100);
-#endif /* CONFIG_FUSIV_VX185 */
-#if defined CONFIG_FUSIV_VX585
-	volatile unsigned int tempval=0;
-	
-	/* PCIe RC0 Device Type Configuration */
-	tempval  = (*((unsigned int *)(0xb90003ac)));	//dkar:DEV TYPE configuration
-	printk("(0xb90003ac)-Original = 0x%x\n", tempval);
-	tempval &= 0xFFFFFFF4;
-	//dd tempval |= 0x0;
-	(*((unsigned int *)(0xb90003ac))) = tempval;
-	printk("(0xb90003ac) - After = 0x%x\n", tempval);
-#ifdef CONFIG_FUSIV_PCIE_RC1 // need to be enabled when RC1 is tested	
-	/* PCIe RC1 Device Type Configuration */
-	tempval  = (*((unsigned int *)(0xb90003ac)));	//dkar:DEV TYPE configuration
-	printk("(0xb90003ac)-Original = 0x%x\n", tempval);
-	tempval &= 0xFFF4FFFF;
-	tempval |= 0x10000;
-	(*((unsigned int *)(0xb90003ac))) = tempval;
-#endif /* CONFIG_FUSIV_PCIE_RC1*/
-#endif /* CONFIG_FUSIV_VX585 */
-}
-
-#if PCIE_DEBUG
-static void fusiv_pcie_regdump()
-{
-	unsigned int sysctrl0,sysctrl1,phyctrl0,phyctrl1;
-
-	sysctrl0 = RDREG32(FUSIV_PCIE_ADDR(0,APP_SYS_CONTROL));
-	sysctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL));
-	phyctrl0 = RDREG32(FUSIV_PCIE_ADDR(0,PHY_CONTROL));
-	phyctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,PHY_CONTROL));
-	
-	if (((sysctrl0 & 0x12000)!= 0x12000) ||
-		((sysctrl1 & 0x12000)!= 0x12000))
-	{
-		printk("Register Status Before External Clock Mode \n");
-		sysctrl0 = RDREG32(FUSIV_PCIE_ADDR(0,APP_SYS_CONTROL));
-		printk("PCIe RC0 APP_SYS_CONTROL state : %x\n",sysctrl0);
-
-		sysctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL));
-		printk("PCIe RC1 APP_SYS_CONTROL state : %x\n",sysctrl1);
-
-		phyctrl0 = RDREG32(FUSIV_PCIE_ADDR(0,PHY_CONTROL));
-		printk("PCIe RC0 PHY_CONTROL state : %x\n",phyctrl0);
-
-		phyctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,PHY_CONTROL));
-		printk("PCIe RC1 PHY_CONTROL state : %x\n",phyctrl1);
-	}
-}
-#endif
-
-static void fusiv_peripheral_rst()
-{
-
-    *(volatile unsigned int *)GPIO_MODE_REG2  &= 0xFFF3FFFF;
-    *(volatile unsigned int *)GPIO_MODE_REG2  |= 0x00040000;
-#if defined CONFIG_FUSIV_VX185
-    *(volatile unsigned int *)GPIO_OUTPUT_CLR = 0x02000000;
-#endif /* CONFIG_FUSIV_VX185 */
-#if defined CONFIG_FUSIV_VX585
-    *(volatile unsigned int *)GPIO_OUTPUT_CLR = 0x02000000;
-#endif /* CONFIG_FUSIV_VX585 */
-    mdelay(200);
-
-#if defined CONFIG_FUSIV_VX185
-    *(volatile unsigned int *)GPIO_OUTPUT_SET = 0x02000000;
-#endif /* CONFIG_FUSIV_VX185 */
-#if defined CONFIG_FUSIV_VX585
-    *(volatile unsigned int *)GPIO_OUTPUT_SET = 0x02000000;
-#endif /* CONFIG_FUSIV_VX585 */
-}
- 
- 
 int __init fusiv_pcibios_init(void) 
 {
 	volatile unsigned int link_status,read_count;
-	unsigned int sysctrl0,sysctrl1,phyctrl0,phyctrl1;
-
-#if defined CONFIG_FUSIV_VX585
-	unsigned int i = 0;
-#endif /* CONFIG_FUSIV_VX585 */
+	unsigned int temp32;
+    int reset_pin = 0xffffffff;
+    enum _avm_hw_param pin_param = avm_hw_param_no_param;
+    int result;
 
 	/* ____Initialize PCIE0 Clock and Reset in SCU ____ */
-	printk("PCIE Block Reset 1\n");
-	fusiv_pcie_block_reset();
-
-#if defined CONFIG_FUSIV_VX185
-#if CONFIG_FUSIV_PCIE_EXTERNAL_CLOCK
-    /* Change the PCIE ref clock selection from Internal Clock to External Clock */
-    scu_regs->cpu_ctl_mask   = ~(1 << PCIE_REF_CLK_SEL);
-    scu_regs->cpu_ctl        = 0; /* This will set the bit 22 in cpu_ctl register to zero  which changes PCIE source to external (100 MHz) */
-    scu_regs->cpu_ctl_mask  |= (1 << PCIE_REF_CLK_SEL);  
-
-	printk("PCIE Block Reset 2\n");
-	/* After changing the PCIe Ref Clock Selection to External Clock. Assert and De-assert Reset to teh PCIe Root Complex Block */
-	fusiv_pcie_block_reset();
-	printk("Changing the MPLL Prescale Value for External Clock Mode\n");	
-    /* PCIe RC0 : For selecting the external clock source mpll_prescale[1.0] needs to be chnaged to 2 (1.b10) in PHY_CONTROL_OFFSET register */
- 	phyctrl0 = RDREG32(FUSIV_PCIE_ADDR(0,PHY_CONTROL));
-	phyctrl0 &= ~(PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(3)); 
-	phyctrl0 |= PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(2); 
-	WRREG32(FUSIV_PCIE_ADDR(0,PHY_CONTROL),phyctrl0);
-
-    /* PCIe RC1 : For selecting the external clock source mpll_prescale[1.0] needs to be chnaged to 2 (1.b10) in PHY_CONTROL_OFFSET register */
- 	phyctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,PHY_CONTROL));
-	phyctrl1 &= ~(PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(3)); 
-	phyctrl1 |= PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(2); 
-	WRREG32(FUSIV_PCIE_ADDR(1,PHY_CONTROL),phyctrl1);
-#endif
-
-	/*Delay after the enabling External Clock Mode to the PCIe PHY*/
-	mdelay(10);
-#endif /* CONFIG_FUSIV_VX185 */
-
-#if PCIE_DEBUG
-	fusiv_pcie_regdump();
-#endif
-
-	/* ____MEM space enable and BUS MASTER enable - PCIe RC0 ____ */
-	WRREG32(FUSIV_PCIE_ADDR(0,CMD_STAT),0x6);
-#ifdef CONFIG_FUSIV_PCIE_RC1
-	/* ____MEM space enable and BUS MASTER enable - PCIe RC1 ____ */
-    WRREG32(FUSIV_PCIE_ADDR(1,CMD_STAT),0x6);
-#endif
-
-#if defined CONFIG_FUSIV_VX185
-	printk("GPIO19/22 Peripheral Reset\n");
-	/* As per the VLSI comments : Peripheral reset is required after the PCIe Root Complex Init */
-	fusiv_peripheral_rst();	
-
-	/* NOTE: Vx185 Chip has an issue where both LTSSMs need to be enabled for link detection */
-	/* Enable LTSSM for PCIe RC1*/
-	sysctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL));
-   	sysctrl1 |= APP_SYS_CONTROL_APP_LTSSM_ENABLE;
-    WRREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL),sysctrl1);
+	scu_regs->rst_mask = ~(1 << PCIE_RESET);
+	scu_regs->rst_vec = 0;
+	scu_regs->clk_gate_ctl = (1 << PCIE_CLK_GATE);
+	scu_regs->rst_vec = (1 << PCIE_RESET);
+	scu_regs->rst_mask |= (1 << PCIE_RESET);
 	
-	/* Enable LTSSM for PCIe RC0 */
- 	sysctrl0 = RDREG32(FUSIV_PCIE_ADDR(0,APP_SYS_CONTROL));
-	sysctrl0 |= APP_SYS_CONTROL_APP_LTSSM_ENABLE;
-	WRREG32(FUSIV_PCIE_ADDR(0,APP_SYS_CONTROL),sysctrl0);
-#endif /* CONFIG_FUSIV_VX185 */
-	
-#if defined CONFIG_FUSIV_VX585
-	/* Enable LTSSM for PCIe RC0 */
-	sysctrl0  = (*((unsigned int *)(0xb913280c)));	//dkar:Link Width and Speed Change Control Register
-	sysctrl0 |= 0x00020000;
-	(*((unsigned int *)(0xb913280c))) = sysctrl0;
-	printk(" Link Width and Speed change Control Reg (0xb913280c) = 0x%x\n", sysctrl0);
+    result = avm_get_hw_config(AVM_HW_CONFIG_VERSION,
+                               "gpio_avm_pcie_reset",
+                               &reset_pin,
+                               &pin_param);
 
-	sysctrl0  = (*((unsigned int *)(0xb9130034)));	//dkar:app_entry:core cfg
-	sysctrl0 |= 0x00000010;
-	(*((unsigned int *)(0xb9130034))) = sysctrl0;
-	printk(" App Entry Core Config (0xb9130034) = 0x%x\n", sysctrl0);
+    if(result >= 0){
+        if(pin_param != avm_hw_param_gpio_out_active_low
+            && pin_param != avm_hw_param_gpio_out_active_high)
+        {
+            printk("[%s]: Received bogus GPIO pin parameter from avm_hw_config: %x\n", __func__, pin_param);
+            BUG();
+        }
 
-#ifdef CONFIG_FUSIV_PCIE_RC1
-	/* Enable LTSSM for PCIe RC1*/
-	sysctrl1  = (*((unsigned int *)(0xb914280c)));	//dkar:Link Width and Speed Change Control Register
-	sysctrl1 |= 0x00020000;
-	(*((unsigned int *)(0xb914280c))) = sysctrl1;
-	printk("(0xb913280c) = 0x%x\n", sysctrl1);
-	sysctrl1 = RDREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL));
-   	sysctrl1 |= APP_SYS_CONTROL_APP_LTSSM_ENABLE;
-    	WRREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL),sysctrl1);
+        printk("[%s] Releasing PCIE reset line\n", __func__);
 
-    	sysctrl1  = (*((unsigned int *)(0xb9140034)));	//dkar:app_entry:core cfg
-	sysctrl1 |= 0x00000010;
-	(*((unsigned int *)(0xb9140034))) = sysctrl1;
-	printk("(0xb9130034) = 0x%x\n", sysctrl1);
-#endif
-#endif /* CONFIG_FUSIV_VX585 */
+        ikan_gpio_out_bit(reset_pin, pin_param == avm_hw_param_gpio_out_active_low ? 1 : 0);
+    }
 
-#if PCIE_DEBUG
-	fusiv_pcie_regdump();
-#endif
-	
+
 	printk("Fusiv PCIe RC0 Starting ...\n");
+
+
+#if CONFIG_FUSIV_PCIE_EXTERNAL_CLOCK
+
+    /* Change the PCIE ref clock selection from Internal Clock to External Clock */
+    scu_regs->cpu_ctl_mask  = ~(1 << PCIE_REF_CLK_SEL);
+    scu_regs->cpu_ctl       = 0; /* This will set the bit 22 in cpu_ctl register to zero  which changes PCIE source to external (100 MHz) */
+    scu_regs->cpu_ctl_mask  |= (1 << PCIE_REF_CLK_SEL);  
+	
+  
+	
+    /* For selecting the external clock source mpll_prescale[1.0] needs to be chnaged to 2 (1.b10) in PHY_CONTROL_OFFSET register */
+ 	temp32 = RDREG32(FUSIV_PCIE_ADDR(0,PHY_CONTROL));
+	temp32 &= ~(PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(3)); 
+	temp32 |= PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(2); 
+	WRREG32(FUSIV_PCIE_ADDR(0,PHY_CONTROL),temp32);
+
+#endif
+  	
+	/* ____MEM space enable and BUS MASTER enable ____ */
+	WRREG32(FUSIV_PCIE_ADDR(0,CMD_STAT),0x6);
+	
+	/* ___  Enable LTSSM _________ */
+ 	temp32 = RDREG32(FUSIV_PCIE_ADDR(0,APP_SYS_CONTROL));
+	temp32 |= APP_SYS_CONTROL_APP_LTSSM_ENABLE;
+	WRREG32(FUSIV_PCIE_ADDR(0,APP_SYS_CONTROL),temp32);
+
+	/* NOTE: First revision of Vx185 has an issue where both LTSSMs need to be enabled for link detection */
+	
+#if CONFIG_FUSIV_PCIE_EXTERNAL_CLOCK
+    /* For selecting the external clock source mpll_prescale[1.0] needs to be chnaged to 2 (1.b10) in PHY_CONTROL_OFFSET register */
+ 	temp32 = RDREG32(FUSIV_PCIE_ADDR(1,PHY_CONTROL));
+	temp32 &= ~(PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(3)); 
+	temp32 |= PHY_CONTROL_SNPS_PHY_MPLL_PRESCALE(2); 
+	WRREG32(FUSIV_PCIE_ADDR(1,PHY_CONTROL),temp32);
+#endif
+
+
+	/* Do the Same Operations for PCIe RC 2nd Port */
+        WRREG32(FUSIV_PCIE_ADDR(1,CMD_STAT),0x6);
+
+        //WRREG32(FUSIV_PCIE_ADDR(1,BAR0),DRAM_ADDR_LO);
+	temp32 = RDREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL));
+        temp32 |= APP_SYS_CONTROL_APP_LTSSM_ENABLE;
+        WRREG32(FUSIV_PCIE_ADDR(1,APP_SYS_CONTROL),temp32);
+
 	/* ___  Wait for Link Up _________ */	
-	mdelay(100);
 	read_count = 0;	
 	do
 	{	
-#if defined CONFIG_FUSIV_VX185
 		link_status = RDREG32(FUSIV_PCIE_ADDR(0,CORE_STATUS));
 			
 		if(link_status & CORE_STATUS_RDLH_LINK_UP)
@@ -517,30 +392,17 @@ int __init fusiv_pcibios_init(void)
 			printk("PCIe RC0 Link Up !!!! \n");
 			break;
 		}
-#endif /* CONFIG_FUSIV_VX185 */
-		mdelay(1); /*loop delay */
+			
+		mdelay(1);
 		read_count++;
-
-#if defined CONFIG_FUSIV_VX585
-        link_status = (*((unsigned int *)(0xb9130004))); // (Bit[6] == 1'b1) // Wait for link up
-        i++;
-        if(( i % 1000)  == 0) {
-            printk("\r\n  Polling .... value is 0x%x", link_status);
-        }
-        if(link_status & 0x40)
-        {
-            printk("\r\n2. Bit detected .. value is 0x%x, PCIe0 Link Up\n",link_status);
-            break;
-        }
-#endif /* CONFIG_FUSIV_VX585 */	
-
+	
 	} while (read_count < MAX_READ_COUNT);
 
 	if (read_count == MAX_READ_COUNT)
 		printk("No PCIe device found on RC0\n");
 	else
 	{
-		mdelay(1); /*loop delay */
+		mdelay(1);
 		register_pci_controller(&fusiv_pci_controller_0);
 	}
 
@@ -558,7 +420,7 @@ int __init fusiv_pcibios_init(void)
 			printk("PCIe RC1 Link Up !!!! \n");
 			break;
 		}
-		mdelay(1);/*loop delay */
+		mdelay(1);
 		read_count++;	
 	} while (read_count < MAX_READ_COUNT);
 	
@@ -566,7 +428,7 @@ int __init fusiv_pcibios_init(void)
                 printk("No PCIe device found on RC1\n");
         else
         {
-		mdelay(1);/*loop delay */
+		mdelay(1);
 		register_pci_controller(&fusiv_pci_controller_1);
 	}
 #endif	

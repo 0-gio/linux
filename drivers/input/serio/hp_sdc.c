@@ -71,6 +71,7 @@
 #include <linux/slab.h>
 #include <linux/hil.h>
 #include <asm/io.h>
+#include <asm/system.h>
 
 /* Machine-specific abstraction */
 
@@ -104,7 +105,7 @@ EXPORT_SYMBOL(__hp_sdc_enqueue_transaction);
 EXPORT_SYMBOL(hp_sdc_enqueue_transaction);
 EXPORT_SYMBOL(hp_sdc_dequeue_transaction);
 
-static bool hp_sdc_disabled;
+static unsigned int hp_sdc_disabled;
 module_param_named(no_hpsdc, hp_sdc_disabled, bool, 0);
 MODULE_PARM_DESC(no_hpsdc, "Do not enable HP SDC driver.");
 
@@ -794,7 +795,7 @@ int hp_sdc_release_cooked_irq(hp_sdc_irqhook *callback)
 
 /************************* Keepalive timer task *********************/
 
-static void hp_sdc_kicker(unsigned long data)
+void hp_sdc_kicker (unsigned long data)
 {
 	tasklet_schedule(&hp_sdc.task);
 	/* Re-insert the periodic task. */
@@ -818,7 +819,6 @@ static const struct parisc_device_id hp_sdc_tbl[] = {
 MODULE_DEVICE_TABLE(parisc, hp_sdc_tbl);
 
 static int __init hp_sdc_init_hppa(struct parisc_device *d);
-static struct delayed_work moduleloader_work;
 
 static struct parisc_driver hp_sdc_driver = {
 	.name =		"hp_sdc",
@@ -878,7 +878,7 @@ static int __init hp_sdc_init(void)
 #endif
 
 	errstr = "IRQ not available for";
-	if (request_irq(hp_sdc.irq, &hp_sdc_isr, IRQF_SHARED,
+	if (request_irq(hp_sdc.irq, &hp_sdc_isr, IRQF_SHARED|IRQF_SAMPLE_RANDOM,
 			"HP SDC", &hp_sdc))
 		goto err1;
 
@@ -904,7 +904,7 @@ static int __init hp_sdc_init(void)
 	ts_sync[1]	= 0x0f;
 	ts_sync[2] = ts_sync[3]	= ts_sync[4] = ts_sync[5] = 0;
 	t_sync.act.semaphore = &s_sync;
-	sema_init(&s_sync, 0);
+	init_MUTEX_LOCKED(&s_sync);
 	hp_sdc_enqueue_transaction(&t_sync);
 	down(&s_sync); /* Wait for t_sync to complete */
 
@@ -930,15 +930,8 @@ static int __init hp_sdc_init(void)
 
 #if defined(__hppa__)
 
-static void request_module_delayed(struct work_struct *work)
-{
-	request_module("hp_sdc_mlc");
-}
-
 static int __init hp_sdc_init_hppa(struct parisc_device *d)
 {
-	int ret;
-
 	if (!d)
 		return 1;
 	if (hp_sdc.dev != NULL)
@@ -951,26 +944,13 @@ static int __init hp_sdc_init_hppa(struct parisc_device *d)
 	hp_sdc.data_io		= d->hpa.start + 0x800;
 	hp_sdc.status_io	= d->hpa.start + 0x801;
 
-	INIT_DELAYED_WORK(&moduleloader_work, request_module_delayed);
-
-	ret = hp_sdc_init();
-	/* after successful initialization give SDC some time to settle
-	 * and then load the hp_sdc_mlc upper layer driver */
-	if (!ret)
-		schedule_delayed_work(&moduleloader_work,
-			msecs_to_jiffies(2000));
-
-	return ret;
+	return hp_sdc_init();
 }
 
 #endif /* __hppa__ */
 
 static void hp_sdc_exit(void)
 {
-	/* do nothing if we don't have a SDC */
-	if (!hp_sdc.dev)
-		return;
-
 	write_lock_irq(&hp_sdc.lock);
 
 	/* Turn off all maskable "sub-function" irq's. */
@@ -989,7 +969,6 @@ static void hp_sdc_exit(void)
 	tasklet_kill(&hp_sdc.task);
 
 #if defined(__hppa__)
-	cancel_delayed_work_sync(&moduleloader_work);
 	if (unregister_parisc_driver(&hp_sdc_driver))
 		printk(KERN_WARNING PREFIX "Error unregistering HP SDC");
 #endif
@@ -1038,7 +1017,7 @@ static int __init hp_sdc_register(void)
 		return hp_sdc.dev_err;
 	}
 
-	sema_init(&tq_init_sem, 0);
+	init_MUTEX_LOCKED(&tq_init_sem);
 
 	tq_init.actidx		= 0;
 	tq_init.idx		= 1;

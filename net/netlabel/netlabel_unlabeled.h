@@ -5,7 +5,7 @@
  * NetLabel system.  The NetLabel system manages static and dynamic label
  * mappings for network protocols such as CIPSO and RIPSO.
  *
- * Author: Paul Moore <paul@paul-moore.com>
+ * Author: Paul Moore <paul.moore@hp.com>
  *
  */
 
@@ -180,6 +180,7 @@ enum {
 	NLBL_UNLABEL_C_STATICLISTDEF,
 	__NLBL_UNLABEL_C_MAX,
 };
+#define NLBL_UNLABEL_C_MAX (__NLBL_UNLABEL_C_MAX - 1)
 
 /* NetLabel Unlabeled attributes */
 enum {
@@ -219,21 +220,6 @@ int netlbl_unlabel_genl_init(void);
 
 /* General Unlabeled init function */
 int netlbl_unlabel_init(u32 size);
-
-/* Static/Fallback label management functions */
-int netlbl_unlhsh_add(struct net *net,
-		      const char *dev_name,
-		      const void *addr,
-		      const void *mask,
-		      u32 addr_len,
-		      u32 secid,
-		      struct netlbl_audit *audit_info);
-int netlbl_unlhsh_remove(struct net *net,
-			 const char *dev_name,
-			 const void *addr,
-			 const void *mask,
-			 u32 addr_len,
-			 struct netlbl_audit *audit_info);
 
 /* Process Unlabeled incoming network packets */
 int netlbl_unlabel_getattr(const struct sk_buff *skb,

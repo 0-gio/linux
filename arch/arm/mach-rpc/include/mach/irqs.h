@@ -42,4 +42,5 @@
  */
 #define FIQ_START		64
 
-#define NR_IRQS			128
+#define IRQ_TIMER		IRQ_TIMER0
+

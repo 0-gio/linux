@@ -95,6 +95,7 @@ struct via_ircc_cb {
 	struct tx_fifo tx_fifo;	/* Info about frames to be transmitted */
 
 	struct net_device *netdev;	/* Yes! we are some kind of netdevice */
+	struct net_device_stats stats;
 
 	struct irlap_cb *irlap;	/* The link layer we are binded to */
 	struct qos_info qos;	/* QoS capabilities for this device */
@@ -210,7 +211,7 @@ static void DisableDmaChannel(unsigned int channel)
 		break;
 	default:
 		break;
-	}
+	};			//Switch
 }
 
 static unsigned char ReadLPCReg(int iRegNum)
@@ -238,7 +239,7 @@ static void WriteLPCReg(int iRegNum, unsigned char iVal)
 
 static __u8 ReadReg(unsigned int BaseAddr, int iRegNum)
 {
-	return (__u8) inb(BaseAddr + iRegNum);
+	return ((__u8) inb(BaseAddr + iRegNum));
 }
 
 static void WriteReg(unsigned int BaseAddr, int iRegNum, unsigned char iVal)
@@ -774,7 +775,7 @@ static void SetBaudRate(__u16 iobase, __u32 rate)
 			break;
 		default:
 			break;
-		}
+		};
 	} else if (IsMIROn(iobase)) {
 		value = 0;	// will automatically be fixed in 1.152M
 	} else if (IsFIROn(iobase)) {

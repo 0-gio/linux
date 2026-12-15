@@ -19,14 +19,15 @@
 #include <linux/init.h>
 #include <linux/linkage.h>
 #include <linux/interrupt.h>
-#include <linux/smp.h>
 #include <linux/spinlock.h>
 #include <linux/mm.h>
+#include <linux/slab.h>
 #include <linux/kernel_stat.h>
 
 #include <asm/errno.h>
 #include <asm/irq_regs.h>
 #include <asm/signal.h>
+#include <asm/system.h>
 #include <asm/io.h>
 
 #include <asm/sibyte/bcm1480_regs.h>
@@ -43,21 +44,42 @@
  * for interrupt lines
  */
 
+
+static void end_bcm1480_irq(unsigned int irq);
+static void enable_bcm1480_irq(unsigned int irq);
+static void disable_bcm1480_irq(unsigned int irq);
+static void ack_bcm1480_irq(unsigned int irq);
+#ifdef CONFIG_SMP
+static void bcm1480_set_affinity(unsigned int irq, cpumask_t mask);
+#endif
+
 #ifdef CONFIG_PCI
 extern unsigned long ht_eoi_space;
 #endif
 
+static struct irq_chip bcm1480_irq_type = {
+	.name = "BCM1480-IMR",
+	.ack = ack_bcm1480_irq,
+	.mask = disable_bcm1480_irq,
+	.mask_ack = ack_bcm1480_irq,
+	.unmask = enable_bcm1480_irq,
+	.end = end_bcm1480_irq,
+#ifdef CONFIG_SMP
+	.set_affinity = bcm1480_set_affinity
+#endif
+};
+
 /* Store the CPU id (not the logical number) */
 int bcm1480_irq_owner[BCM1480_NR_IRQS];
 
-static DEFINE_RAW_SPINLOCK(bcm1480_imr_lock);
+DEFINE_SPINLOCK(bcm1480_imr_lock);
 
 void bcm1480_mask_irq(int cpu, int irq)
 {
 	unsigned long flags, hl_spacing;
 	u64 cur_ints;
 
-	raw_spin_lock_irqsave(&bcm1480_imr_lock, flags);
+	spin_lock_irqsave(&bcm1480_imr_lock, flags);
 	hl_spacing = 0;
 	if ((irq >= BCM1480_NR_IRQS_HALF) && (irq <= BCM1480_NR_IRQS)) {
 		hl_spacing = BCM1480_IMR_HL_SPACING;
@@ -66,7 +88,7 @@ void bcm1480_mask_irq(int cpu, int irq)
 	cur_ints = ____raw_readq(IOADDR(A_BCM1480_IMR_MAPPER(cpu) + R_BCM1480_IMR_INTERRUPT_MASK_H + hl_spacing));
 	cur_ints |= (((u64) 1) << irq);
 	____raw_writeq(cur_ints, IOADDR(A_BCM1480_IMR_MAPPER(cpu) + R_BCM1480_IMR_INTERRUPT_MASK_H + hl_spacing));
-	raw_spin_unlock_irqrestore(&bcm1480_imr_lock, flags);
+	spin_unlock_irqrestore(&bcm1480_imr_lock, flags);
 }
 
 void bcm1480_unmask_irq(int cpu, int irq)
@@ -74,7 +96,7 @@ void bcm1480_unmask_irq(int cpu, int irq)
 	unsigned long flags, hl_spacing;
 	u64 cur_ints;
 
-	raw_spin_lock_irqsave(&bcm1480_imr_lock, flags);
+	spin_lock_irqsave(&bcm1480_imr_lock, flags);
 	hl_spacing = 0;
 	if ((irq >= BCM1480_NR_IRQS_HALF) && (irq <= BCM1480_NR_IRQS)) {
 		hl_spacing = BCM1480_IMR_HL_SPACING;
@@ -83,25 +105,30 @@ void bcm1480_unmask_irq(int cpu, int irq)
 	cur_ints = ____raw_readq(IOADDR(A_BCM1480_IMR_MAPPER(cpu) + R_BCM1480_IMR_INTERRUPT_MASK_H + hl_spacing));
 	cur_ints &= ~(((u64) 1) << irq);
 	____raw_writeq(cur_ints, IOADDR(A_BCM1480_IMR_MAPPER(cpu) + R_BCM1480_IMR_INTERRUPT_MASK_H + hl_spacing));
-	raw_spin_unlock_irqrestore(&bcm1480_imr_lock, flags);
+	spin_unlock_irqrestore(&bcm1480_imr_lock, flags);
 }
 
 #ifdef CONFIG_SMP
-static int bcm1480_set_affinity(struct irq_data *d, const struct cpumask *mask,
-				bool force)
+static void bcm1480_set_affinity(unsigned int irq, cpumask_t mask)
 {
-	unsigned int irq_dirty, irq = d->irq;
 	int i = 0, old_cpu, cpu, int_on, k;
 	u64 cur_ints;
+	struct irq_desc *desc = irq_desc + irq;
 	unsigned long flags;
+	unsigned int irq_dirty;
 
-	i = cpumask_first(mask);
+	if (cpus_weight(mask) != 1) {
+		printk("attempted to set irq affinity for irq %d to multiple CPUs\n", irq);
+		return;
+	}
+	i = first_cpu(mask);
 
 	/* Convert logical CPU to physical CPU */
 	cpu = cpu_logical_map(i);
 
 	/* Protect against other affinity changers and IMR manipulation */
-	raw_spin_lock_irqsave(&bcm1480_imr_lock, flags);
+	spin_lock_irqsave(&desc->lock, flags);
+	spin_lock(&bcm1480_imr_lock);
 
 	/* Swizzle each CPU's IMR (but leave the IP selection alone) */
 	old_cpu = bcm1480_irq_owner[irq];
@@ -126,34 +153,29 @@ static int bcm1480_set_affinity(struct irq_data *d, const struct cpumask *mask,
 			____raw_writeq(cur_ints, IOADDR(A_BCM1480_IMR_MAPPER(cpu) + R_BCM1480_IMR_INTERRUPT_MASK_H + (k*BCM1480_IMR_HL_SPACING)));
 		}
 	}
-	raw_spin_unlock_irqrestore(&bcm1480_imr_lock, flags);
-
-	return 0;
+	spin_unlock(&bcm1480_imr_lock);
+	spin_unlock_irqrestore(&desc->lock, flags);
 }
 #endif
 
 
 /*****************************************************************************/
 
-static void disable_bcm1480_irq(struct irq_data *d)
+static void disable_bcm1480_irq(unsigned int irq)
 {
-	unsigned int irq = d->irq;
-
 	bcm1480_mask_irq(bcm1480_irq_owner[irq], irq);
 }
 
-static void enable_bcm1480_irq(struct irq_data *d)
+static void enable_bcm1480_irq(unsigned int irq)
 {
-	unsigned int irq = d->irq;
-
 	bcm1480_unmask_irq(bcm1480_irq_owner[irq], irq);
 }
 
 
-static void ack_bcm1480_irq(struct irq_data *d)
+static void ack_bcm1480_irq(unsigned int irq)
 {
-	unsigned int irq_dirty, irq = d->irq;
 	u64 pending;
+	unsigned int irq_dirty;
 	int k;
 
 	/*
@@ -200,23 +222,21 @@ static void ack_bcm1480_irq(struct irq_data *d)
 	bcm1480_mask_irq(bcm1480_irq_owner[irq], irq);
 }
 
-static struct irq_chip bcm1480_irq_type = {
-	.name = "BCM1480-IMR",
-	.irq_mask_ack = ack_bcm1480_irq,
-	.irq_mask = disable_bcm1480_irq,
-	.irq_unmask = enable_bcm1480_irq,
-#ifdef CONFIG_SMP
-	.irq_set_affinity = bcm1480_set_affinity
-#endif
-};
+
+static void end_bcm1480_irq(unsigned int irq)
+{
+	if (!(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS))) {
+		bcm1480_unmask_irq(bcm1480_irq_owner[irq], irq);
+	}
+}
+
 
 void __init init_bcm1480_irqs(void)
 {
 	int i;
 
 	for (i = 0; i < BCM1480_NR_IRQS; i++) {
-		irq_set_chip_and_handler(i, &bcm1480_irq_type,
-					 handle_level_irq);
+		set_irq_chip(i, &bcm1480_irq_type);
 		bcm1480_irq_owner[i] = 0;
 	}
 }
@@ -238,7 +258,7 @@ void __init init_bcm1480_irqs(void)
  * On the second cpu, everything is set to IP5, which is
  * ignored, EXCEPT the mailbox interrupt.  That one is
  * set to IP[2] so it is handled.  This is needed so we
- * can do cross-cpu function calls, as required by SMP
+ * can do cross-cpu function calls, as requred by SMP
  */
 
 #define IMR_IP2_VAL	K_BCM1480_INT_MAP_I0
@@ -283,10 +303,10 @@ void __init arch_init_irq(void)
 	for (cpu = 0; cpu < 4; cpu++) {
 		__raw_writeq(IMR_IP3_VAL, IOADDR(A_BCM1480_IMR_REGISTER(cpu, R_BCM1480_IMR_INTERRUPT_MAP_BASE_H) +
 						 (K_BCM1480_INT_MBOX_0_0 << 3)));
-	}
+        }
 
 
-	/* Clear the mailboxes.	 The firmware may leave them dirty */
+	/* Clear the mailboxes.  The firmware may leave them dirty */
 	for (cpu = 0; cpu < 4; cpu++) {
 		__raw_writeq(0xffffffffffffffffULL,
 			     IOADDR(A_BCM1480_IMR_REGISTER(cpu, R_BCM1480_IMR_MAILBOX_0_CLR_CPU)));
@@ -307,7 +327,7 @@ void __init arch_init_irq(void)
 
 	/*
 	 * Note that the timer interrupts are also mapped, but this is
-	 * done in bcm1480_time_init().	 Also, the profiling driver
+	 * done in bcm1480_time_init().  Also, the profiling driver
 	 * does its own management of IP7.
 	 */
 
@@ -325,7 +345,7 @@ static inline void dispatch_ip2(void)
 
 	/*
 	 * Default...we've hit an IP[2] interrupt, which means we've got to
-	 * check the 1480 interrupt registers to figure out what to do.	 Need
+	 * check the 1480 interrupt registers to figure out what to do.  Need
 	 * to detect which CPU we're on, now that smp_affinity is supported.
 	 */
 	base = A_BCM1480_IMR_MAPPER(cpu);

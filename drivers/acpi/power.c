@@ -39,15 +39,10 @@
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/types.h>
-#include <linux/slab.h>
-#include <linux/pm_runtime.h>
-#include <linux/sysfs.h>
+#include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 #include <acpi/acpi_bus.h>
 #include <acpi/acpi_drivers.h>
-#include "sleep.h"
-#include "internal.h"
-
-#define PREFIX "ACPI: "
 
 #define _COMPONENT			ACPI_POWER_COMPONENT
 ACPI_MODULE_NAME("power");
@@ -59,128 +54,91 @@ ACPI_MODULE_NAME("power");
 #define ACPI_POWER_RESOURCE_STATE_ON	0x01
 #define ACPI_POWER_RESOURCE_STATE_UNKNOWN 0xFF
 
-struct acpi_power_dependent_device {
+#ifdef MODULE_PARAM_PREFIX
+#undef MODULE_PARAM_PREFIX
+#endif
+#define MODULE_PARAM_PREFIX "acpi."
+int acpi_power_nocheck;
+module_param_named(power_nocheck, acpi_power_nocheck, bool, 000);
+
+static int acpi_power_add(struct acpi_device *device);
+static int acpi_power_remove(struct acpi_device *device, int type);
+static int acpi_power_resume(struct acpi_device *device);
+static int acpi_power_open_fs(struct inode *inode, struct file *file);
+
+static struct acpi_device_id power_device_ids[] = {
+	{ACPI_POWER_HID, 0},
+	{"", 0},
+};
+MODULE_DEVICE_TABLE(acpi, power_device_ids);
+
+static struct acpi_driver acpi_power_driver = {
+	.name = "power",
+	.class = ACPI_POWER_CLASS,
+	.ids = power_device_ids,
+	.ops = {
+		.add = acpi_power_add,
+		.remove = acpi_power_remove,
+		.resume = acpi_power_resume,
+		},
+};
+
+struct acpi_power_reference {
 	struct list_head node;
-	struct acpi_device *adev;
-	struct work_struct work;
+	struct acpi_device *device;
 };
 
 struct acpi_power_resource {
-	struct acpi_device device;
-	struct list_head list_node;
-	struct list_head dependent;
-	char *name;
+	struct acpi_device * device;
+	acpi_bus_id name;
 	u32 system_level;
 	u32 order;
-	unsigned int ref_count;
-	bool wakeup_enabled;
 	struct mutex resource_lock;
+	struct list_head reference;
 };
 
-struct acpi_power_resource_entry {
-	struct list_head node;
-	struct acpi_power_resource *resource;
-};
+static struct list_head acpi_power_resource_list;
 
-static LIST_HEAD(acpi_power_resource_list);
-static DEFINE_MUTEX(power_resource_list_lock);
+static const struct file_operations acpi_power_fops = {
+	.owner = THIS_MODULE,
+	.open = acpi_power_open_fs,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = single_release,
+};
 
 /* --------------------------------------------------------------------------
                              Power Resource Management
    -------------------------------------------------------------------------- */
 
-static inline
-struct acpi_power_resource *to_power_resource(struct acpi_device *device)
+static int
+acpi_power_get_context(acpi_handle handle,
+		       struct acpi_power_resource **resource)
 {
-	return container_of(device, struct acpi_power_resource, device);
-}
+	int result = 0;
+	struct acpi_device *device = NULL;
 
-static struct acpi_power_resource *acpi_power_get_context(acpi_handle handle)
-{
-	struct acpi_device *device;
 
-	if (acpi_bus_get_device(handle, &device))
-		return NULL;
+	if (!resource)
+		return -ENODEV;
 
-	return to_power_resource(device);
-}
-
-static int acpi_power_resources_list_add(acpi_handle handle,
-					 struct list_head *list)
-{
-	struct acpi_power_resource *resource = acpi_power_get_context(handle);
-	struct acpi_power_resource_entry *entry;
-
-	if (!resource || !list)
-		return -EINVAL;
-
-	entry = kzalloc(sizeof(*entry), GFP_KERNEL);
-	if (!entry)
-		return -ENOMEM;
-
-	entry->resource = resource;
-	if (!list_empty(list)) {
-		struct acpi_power_resource_entry *e;
-
-		list_for_each_entry(e, list, node)
-			if (e->resource->order > resource->order) {
-				list_add_tail(&entry->node, &e->node);
-				return 0;
-			}
+	result = acpi_bus_get_device(handle, &device);
+	if (result) {
+		printk(KERN_WARNING PREFIX "Getting context [%p]\n", handle);
+		return result;
 	}
-	list_add_tail(&entry->node, list);
+
+	*resource = acpi_driver_data(device);
+	if (!*resource)
+		return -ENODEV;
+
 	return 0;
-}
-
-void acpi_power_resources_list_free(struct list_head *list)
-{
-	struct acpi_power_resource_entry *entry, *e;
-
-	list_for_each_entry_safe(entry, e, list, node) {
-		list_del(&entry->node);
-		kfree(entry);
-	}
-}
-
-int acpi_extract_power_resources(union acpi_object *package, unsigned int start,
-				 struct list_head *list)
-{
-	unsigned int i;
-	int err = 0;
-
-	for (i = start; i < package->package.count; i++) {
-		union acpi_object *element = &package->package.elements[i];
-		acpi_handle rhandle;
-
-		if (element->type != ACPI_TYPE_LOCAL_REFERENCE) {
-			err = -ENODATA;
-			break;
-		}
-		rhandle = element->reference.handle;
-		if (!rhandle) {
-			err = -ENODEV;
-			break;
-		}
-		err = acpi_add_power_resource(rhandle);
-		if (err)
-			break;
-
-		err = acpi_power_resources_list_add(rhandle, list);
-		if (err)
-			break;
-	}
-	if (err)
-		acpi_power_resources_list_free(list);
-
-	return err;
 }
 
 static int acpi_power_get_state(acpi_handle handle, int *state)
 {
 	acpi_status status = AE_OK;
 	unsigned long long sta = 0;
-	char node_name[5];
-	struct acpi_buffer buffer = { sizeof(node_name), node_name };
 
 
 	if (!handle || !state)
@@ -193,398 +151,168 @@ static int acpi_power_get_state(acpi_handle handle, int *state)
 	*state = (sta & 0x01)?ACPI_POWER_RESOURCE_STATE_ON:
 			      ACPI_POWER_RESOURCE_STATE_OFF;
 
-	acpi_get_name(handle, ACPI_SINGLE_NAME, &buffer);
-
-	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Resource [%s] is %s\n",
-			  node_name,
+	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Resource [%4.4s] is %s\n",
+			  acpi_ut_get_node_name(handle),
 				*state ? "on" : "off"));
 
 	return 0;
 }
 
-static int acpi_power_get_list_state(struct list_head *list, int *state)
+static int acpi_power_get_list_state(struct acpi_handle_list *list, int *state)
 {
-	struct acpi_power_resource_entry *entry;
-	int cur_state;
+	int result = 0, state1;
+	u32 i = 0;
+
 
 	if (!list || !state)
 		return -EINVAL;
 
 	/* The state of the list is 'on' IFF all resources are 'on'. */
-	list_for_each_entry(entry, list, node) {
-		struct acpi_power_resource *resource = entry->resource;
-		acpi_handle handle = resource->device.handle;
-		int result;
+	/* */
 
-		mutex_lock(&resource->resource_lock);
-		result = acpi_power_get_state(handle, &cur_state);
-		mutex_unlock(&resource->resource_lock);
+	for (i = 0; i < list->count; i++) {
+		/*
+		 * The state of the power resource can be obtained by
+		 * using the ACPI handle. In such case it is unnecessary to
+		 * get the Power resource first and then get its state again.
+		 */
+		result = acpi_power_get_state(list->handles[i], &state1);
 		if (result)
 			return result;
 
-		if (cur_state != ACPI_POWER_RESOURCE_STATE_ON)
+		*state = state1;
+
+		if (*state != ACPI_POWER_RESOURCE_STATE_ON)
 			break;
 	}
 
 	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Resource list is %s\n",
-			  cur_state ? "on" : "off"));
+			  *state ? "on" : "off"));
 
-	*state = cur_state;
-	return 0;
-}
-
-static void acpi_power_resume_dependent(struct work_struct *work)
-{
-	struct acpi_power_dependent_device *dep;
-	struct acpi_device_physical_node *pn;
-	struct acpi_device *adev;
-	int state;
-
-	dep = container_of(work, struct acpi_power_dependent_device, work);
-	adev = dep->adev;
-	if (acpi_power_get_inferred_state(adev, &state))
-		return;
-
-	if (state > ACPI_STATE_D0)
-		return;
-
-	mutex_lock(&adev->physical_node_lock);
-
-	list_for_each_entry(pn, &adev->physical_node_list, node)
-		pm_request_resume(pn->dev);
-
-	list_for_each_entry(pn, &adev->power_dependent, node)
-		pm_request_resume(pn->dev);
-
-	mutex_unlock(&adev->physical_node_lock);
-}
-
-static int __acpi_power_on(struct acpi_power_resource *resource)
-{
-	acpi_status status = AE_OK;
-
-	status = acpi_evaluate_object(resource->device.handle, "_ON", NULL, NULL);
-	if (ACPI_FAILURE(status))
-		return -ENODEV;
-
-	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Power resource [%s] turned on\n",
-			  resource->name));
-
-	return 0;
-}
-
-static int acpi_power_on_unlocked(struct acpi_power_resource *resource)
-{
-	int result = 0;
-
-	if (resource->ref_count++) {
-		ACPI_DEBUG_PRINT((ACPI_DB_INFO,
-				  "Power resource [%s] already on",
-				  resource->name));
-	} else {
-		result = __acpi_power_on(resource);
-		if (result) {
-			resource->ref_count--;
-		} else {
-			struct acpi_power_dependent_device *dep;
-
-			list_for_each_entry(dep, &resource->dependent, node)
-				schedule_work(&dep->work);
-		}
-	}
 	return result;
 }
 
-static int acpi_power_on(struct acpi_power_resource *resource)
+static int acpi_power_on(acpi_handle handle, struct acpi_device *dev)
 {
-	int result;
+	int result = 0, state;
+	int found = 0;
+	acpi_status status = AE_OK;
+	struct acpi_power_resource *resource = NULL;
+	struct list_head *node, *next;
+	struct acpi_power_reference *ref;
+
+
+	result = acpi_power_get_context(handle, &resource);
+	if (result)
+		return result;
 
 	mutex_lock(&resource->resource_lock);
-	result = acpi_power_on_unlocked(resource);
+	list_for_each_safe(node, next, &resource->reference) {
+		ref = container_of(node, struct acpi_power_reference, node);
+		if (dev->handle == ref->device->handle) {
+			ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] already referenced by resource [%s]\n",
+				  dev->pnp.bus_id, resource->name));
+			found = 1;
+			break;
+		}
+	}
+
+	if (!found) {
+		ref = kmalloc(sizeof (struct acpi_power_reference),
+		    irqs_disabled() ? GFP_ATOMIC : GFP_KERNEL);
+		if (!ref) {
+			ACPI_DEBUG_PRINT((ACPI_DB_INFO, "kmalloc() failed\n"));
+			mutex_unlock(&resource->resource_lock);
+			return -ENOMEM;
+		}
+		list_add_tail(&ref->node, &resource->reference);
+		ref->device = dev;
+		ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] added to resource [%s] references\n",
+			  dev->pnp.bus_id, resource->name));
+	}
 	mutex_unlock(&resource->resource_lock);
-	return result;
-}
 
-static int __acpi_power_off(struct acpi_power_resource *resource)
-{
-	acpi_status status;
-
-	status = acpi_evaluate_object(resource->device.handle, "_OFF",
-				      NULL, NULL);
+	status = acpi_evaluate_object(resource->device->handle, "_ON", NULL, NULL);
 	if (ACPI_FAILURE(status))
 		return -ENODEV;
 
-	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Power resource [%s] turned off\n",
+	if (!acpi_power_nocheck) {
+		/*
+		 * If acpi_power_nocheck is set, it is unnecessary to check
+		 * the power state after power transition.
+		 */
+		result = acpi_power_get_state(resource->device->handle,
+				&state);
+		if (result)
+			return result;
+		if (state != ACPI_POWER_RESOURCE_STATE_ON)
+			return -ENOEXEC;
+	}
+	/* Update the power resource's _device_ power state */
+	resource->device->power.state = ACPI_STATE_D0;
+
+	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Resource [%s] turned on\n",
 			  resource->name));
 	return 0;
 }
 
-static int acpi_power_off_unlocked(struct acpi_power_resource *resource)
+static int acpi_power_off_device(acpi_handle handle, struct acpi_device *dev)
 {
-	int result = 0;
+	int result = 0, state;
+	acpi_status status = AE_OK;
+	struct acpi_power_resource *resource = NULL;
+	struct list_head *node, *next;
+	struct acpi_power_reference *ref;
 
-	if (!resource->ref_count) {
-		ACPI_DEBUG_PRINT((ACPI_DB_INFO,
-				  "Power resource [%s] already off",
-				  resource->name));
+
+	result = acpi_power_get_context(handle, &resource);
+	if (result)
+		return result;
+
+	mutex_lock(&resource->resource_lock);
+	list_for_each_safe(node, next, &resource->reference) {
+		ref = container_of(node, struct acpi_power_reference, node);
+		if (dev->handle == ref->device->handle) {
+			list_del(&ref->node);
+			kfree(ref);
+			ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Device [%s] removed from resource [%s] references\n",
+			    dev->pnp.bus_id, resource->name));
+			break;
+		}
+	}
+
+	if (!list_empty(&resource->reference)) {
+		ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Cannot turn resource [%s] off - resource is in use\n",
+		    resource->name));
+		mutex_unlock(&resource->resource_lock);
 		return 0;
 	}
-
-	if (--resource->ref_count) {
-		ACPI_DEBUG_PRINT((ACPI_DB_INFO,
-				  "Power resource [%s] still in use\n",
-				  resource->name));
-	} else {
-		result = __acpi_power_off(resource);
-		if (result)
-			resource->ref_count++;
-	}
-	return result;
-}
-
-static int acpi_power_off(struct acpi_power_resource *resource)
-{
-	int result;
-
-	mutex_lock(&resource->resource_lock);
-	result = acpi_power_off_unlocked(resource);
-	mutex_unlock(&resource->resource_lock);
-	return result;
-}
-
-static int acpi_power_off_list(struct list_head *list)
-{
-	struct acpi_power_resource_entry *entry;
-	int result = 0;
-
-	list_for_each_entry_reverse(entry, list, node) {
-		result = acpi_power_off(entry->resource);
-		if (result)
-			goto err;
-	}
-	return 0;
-
- err:
-	list_for_each_entry_continue(entry, list, node)
-		acpi_power_on(entry->resource);
-
-	return result;
-}
-
-static int acpi_power_on_list(struct list_head *list)
-{
-	struct acpi_power_resource_entry *entry;
-	int result = 0;
-
-	list_for_each_entry(entry, list, node) {
-		result = acpi_power_on(entry->resource);
-		if (result)
-			goto err;
-	}
-	return 0;
-
- err:
-	list_for_each_entry_continue_reverse(entry, list, node)
-		acpi_power_off(entry->resource);
-
-	return result;
-}
-
-static void acpi_power_add_dependent(struct acpi_power_resource *resource,
-				     struct acpi_device *adev)
-{
-	struct acpi_power_dependent_device *dep;
-
-	mutex_lock(&resource->resource_lock);
-
-	list_for_each_entry(dep, &resource->dependent, node)
-		if (dep->adev == adev)
-			goto out;
-
-	dep = kzalloc(sizeof(*dep), GFP_KERNEL);
-	if (!dep)
-		goto out;
-
-	dep->adev = adev;
-	INIT_WORK(&dep->work, acpi_power_resume_dependent);
-	list_add_tail(&dep->node, &resource->dependent);
-
- out:
-	mutex_unlock(&resource->resource_lock);
-}
-
-static void acpi_power_remove_dependent(struct acpi_power_resource *resource,
-					struct acpi_device *adev)
-{
-	struct acpi_power_dependent_device *dep;
-	struct work_struct *work = NULL;
-
-	mutex_lock(&resource->resource_lock);
-
-	list_for_each_entry(dep, &resource->dependent, node)
-		if (dep->adev == adev) {
-			list_del(&dep->node);
-			work = &dep->work;
-			break;
-		}
-
 	mutex_unlock(&resource->resource_lock);
 
-	if (work) {
-		cancel_work_sync(work);
-		kfree(dep);
-	}
-}
+	status = acpi_evaluate_object(resource->device->handle, "_OFF", NULL, NULL);
+	if (ACPI_FAILURE(status))
+		return -ENODEV;
 
-static struct attribute *attrs[] = {
-	NULL,
-};
-
-static struct attribute_group attr_groups[] = {
-	[ACPI_STATE_D0] = {
-		.name = "power_resources_D0",
-		.attrs = attrs,
-	},
-	[ACPI_STATE_D1] = {
-		.name = "power_resources_D1",
-		.attrs = attrs,
-	},
-	[ACPI_STATE_D2] = {
-		.name = "power_resources_D2",
-		.attrs = attrs,
-	},
-	[ACPI_STATE_D3_HOT] = {
-		.name = "power_resources_D3hot",
-		.attrs = attrs,
-	},
-};
-
-static struct attribute_group wakeup_attr_group = {
-	.name = "power_resources_wakeup",
-	.attrs = attrs,
-};
-
-static void acpi_power_hide_list(struct acpi_device *adev,
-				 struct list_head *resources,
-				 struct attribute_group *attr_group)
-{
-	struct acpi_power_resource_entry *entry;
-
-	if (list_empty(resources))
-		return;
-
-	list_for_each_entry_reverse(entry, resources, node) {
-		struct acpi_device *res_dev = &entry->resource->device;
-
-		sysfs_remove_link_from_group(&adev->dev.kobj,
-					     attr_group->name,
-					     dev_name(&res_dev->dev));
-	}
-	sysfs_remove_group(&adev->dev.kobj, attr_group);
-}
-
-static void acpi_power_expose_list(struct acpi_device *adev,
-				   struct list_head *resources,
-				   struct attribute_group *attr_group)
-{
-	struct acpi_power_resource_entry *entry;
-	int ret;
-
-	if (list_empty(resources))
-		return;
-
-	ret = sysfs_create_group(&adev->dev.kobj, attr_group);
-	if (ret)
-		return;
-
-	list_for_each_entry(entry, resources, node) {
-		struct acpi_device *res_dev = &entry->resource->device;
-
-		ret = sysfs_add_link_to_group(&adev->dev.kobj,
-					      attr_group->name,
-					      &res_dev->dev.kobj,
-					      dev_name(&res_dev->dev));
-		if (ret) {
-			acpi_power_hide_list(adev, resources, attr_group);
-			break;
-		}
-	}
-}
-
-static void acpi_power_expose_hide(struct acpi_device *adev,
-				   struct list_head *resources,
-				   struct attribute_group *attr_group,
-				   bool expose)
-{
-	if (expose)
-		acpi_power_expose_list(adev, resources, attr_group);
-	else
-		acpi_power_hide_list(adev, resources, attr_group);
-}
-
-void acpi_power_add_remove_device(struct acpi_device *adev, bool add)
-{
-	struct acpi_device_power_state *ps;
-	struct acpi_power_resource_entry *entry;
-	int state;
-
-	if (adev->wakeup.flags.valid)
-		acpi_power_expose_hide(adev, &adev->wakeup.resources,
-				       &wakeup_attr_group, add);
-
-	if (!adev->power.flags.power_resources)
-		return;
-
-	ps = &adev->power.states[ACPI_STATE_D0];
-	list_for_each_entry(entry, &ps->resources, node) {
-		struct acpi_power_resource *resource = entry->resource;
-
-		if (add)
-			acpi_power_add_dependent(resource, adev);
-		else
-			acpi_power_remove_dependent(resource, adev);
-	}
-
-	for (state = ACPI_STATE_D0; state <= ACPI_STATE_D3_HOT; state++)
-		acpi_power_expose_hide(adev,
-				       &adev->power.states[state].resources,
-				       &attr_groups[state], add);
-}
-
-int acpi_power_wakeup_list_init(struct list_head *list, int *system_level_p)
-{
-	struct acpi_power_resource_entry *entry;
-	int system_level = 5;
-
-	list_for_each_entry(entry, list, node) {
-		struct acpi_power_resource *resource = entry->resource;
-		acpi_handle handle = resource->device.handle;
-		int result;
-		int state;
-
-		mutex_lock(&resource->resource_lock);
-
+	if (!acpi_power_nocheck) {
+		/*
+		 * If acpi_power_nocheck is set, it is unnecessary to check
+		 * the power state after power transition.
+		 */
 		result = acpi_power_get_state(handle, &state);
-		if (result) {
-			mutex_unlock(&resource->resource_lock);
+		if (result)
 			return result;
-		}
-		if (state == ACPI_POWER_RESOURCE_STATE_ON) {
-			resource->ref_count++;
-			resource->wakeup_enabled = true;
-		}
-		if (system_level > resource->system_level)
-			system_level = resource->system_level;
-
-		mutex_unlock(&resource->resource_lock);
+		if (state != ACPI_POWER_RESOURCE_STATE_OFF)
+			return -ENOEXEC;
 	}
-	*system_level_p = system_level;
+
+	/* Update the power resource's _device_ power state */
+	resource->device->power.state = ACPI_STATE_D3;
+
+	ACPI_DEBUG_PRINT((ACPI_DB_INFO, "Resource [%s] turned off\n",
+			  resource->name));
+
 	return 0;
 }
-
-/* --------------------------------------------------------------------------
-                             Device Power Management
-   -------------------------------------------------------------------------- */
 
 /**
  * acpi_device_sleep_wake - execute _DSW (Device Sleep Wake) or (deprecated in
@@ -657,47 +385,36 @@ int acpi_device_sleep_wake(struct acpi_device *dev,
  */
 int acpi_enable_wakeup_device_power(struct acpi_device *dev, int sleep_state)
 {
-	struct acpi_power_resource_entry *entry;
-	int err = 0;
+	int i, err;
 
 	if (!dev || !dev->wakeup.flags.valid)
 		return -EINVAL;
 
-	mutex_lock(&acpi_device_lock);
+	/*
+	 * Do not execute the code below twice in a row without calling
+	 * acpi_disable_wakeup_device_power() in between for the same device
+	 */
+	if (dev->wakeup.flags.prepared)
+		return 0;
 
-	if (dev->wakeup.prepare_count++)
-		goto out;
-
-	list_for_each_entry(entry, &dev->wakeup.resources, node) {
-		struct acpi_power_resource *resource = entry->resource;
-
-		mutex_lock(&resource->resource_lock);
-
-		if (!resource->wakeup_enabled) {
-			err = acpi_power_on_unlocked(resource);
-			if (!err)
-				resource->wakeup_enabled = true;
-		}
-
-		mutex_unlock(&resource->resource_lock);
-
-		if (err) {
-			dev_err(&dev->dev,
-				"Cannot turn wakeup power resources on\n");
+	/* Open power resource */
+	for (i = 0; i < dev->wakeup.resources.count; i++) {
+		int ret = acpi_power_on(dev->wakeup.resources.handles[i], dev);
+		if (ret) {
+			printk(KERN_ERR PREFIX "Transition power state\n");
 			dev->wakeup.flags.valid = 0;
-			goto out;
+			return -ENODEV;
 		}
 	}
+
 	/*
-	 * Passing 3 as the third argument below means the device may be
-	 * put into arbitrary power state afterward.
+	 * Passing 3 as the third argument below means the device may be placed
+	 * in arbitrary power state afterwards.
 	 */
 	err = acpi_device_sleep_wake(dev, 1, sleep_state, 3);
-	if (err)
-		dev->wakeup.prepare_count = 0;
+	if (!err)
+		dev->wakeup.flags.prepared = 1;
 
- out:
-	mutex_unlock(&acpi_device_lock);
 	return err;
 }
 
@@ -709,71 +426,61 @@ int acpi_enable_wakeup_device_power(struct acpi_device *dev, int sleep_state)
  */
 int acpi_disable_wakeup_device_power(struct acpi_device *dev)
 {
-	struct acpi_power_resource_entry *entry;
-	int err = 0;
+	int i, ret;
 
 	if (!dev || !dev->wakeup.flags.valid)
 		return -EINVAL;
 
-	mutex_lock(&acpi_device_lock);
-
-	if (--dev->wakeup.prepare_count > 0)
-		goto out;
-
 	/*
-	 * Executing the code below even if prepare_count is already zero when
-	 * the function is called may be useful, for example for initialisation.
+	 * Do not execute the code below twice in a row without calling
+	 * acpi_enable_wakeup_device_power() in between for the same device
 	 */
-	if (dev->wakeup.prepare_count < 0)
-		dev->wakeup.prepare_count = 0;
+	if (!dev->wakeup.flags.prepared)
+		return 0;
 
-	err = acpi_device_sleep_wake(dev, 0, 0, 0);
-	if (err)
-		goto out;
+	dev->wakeup.flags.prepared = 0;
 
-	list_for_each_entry(entry, &dev->wakeup.resources, node) {
-		struct acpi_power_resource *resource = entry->resource;
+	ret = acpi_device_sleep_wake(dev, 0, 0, 0);
+	if (ret)
+		return ret;
 
-		mutex_lock(&resource->resource_lock);
-
-		if (resource->wakeup_enabled) {
-			err = acpi_power_off_unlocked(resource);
-			if (!err)
-				resource->wakeup_enabled = false;
-		}
-
-		mutex_unlock(&resource->resource_lock);
-
-		if (err) {
-			dev_err(&dev->dev,
-				"Cannot turn wakeup power resources off\n");
+	/* Close power resource */
+	for (i = 0; i < dev->wakeup.resources.count; i++) {
+		ret = acpi_power_off_device(dev->wakeup.resources.handles[i], dev);
+		if (ret) {
+			printk(KERN_ERR PREFIX "Transition power state\n");
 			dev->wakeup.flags.valid = 0;
-			break;
+			return -ENODEV;
 		}
 	}
 
- out:
-	mutex_unlock(&acpi_device_lock);
-	return err;
+	return ret;
 }
 
-int acpi_power_get_inferred_state(struct acpi_device *device, int *state)
+/* --------------------------------------------------------------------------
+                             Device Power Management
+   -------------------------------------------------------------------------- */
+
+int acpi_power_get_inferred_state(struct acpi_device *device)
 {
 	int result = 0;
+	struct acpi_handle_list *list = NULL;
 	int list_state = 0;
 	int i = 0;
 
-	if (!device || !state)
+
+	if (!device)
 		return -EINVAL;
+
+	device->power.state = ACPI_STATE_UNKNOWN;
 
 	/*
 	 * We know a device's inferred power state when all the resources
 	 * required for a given D-state are 'on'.
 	 */
-	for (i = ACPI_STATE_D0; i <= ACPI_STATE_D3_HOT; i++) {
-		struct list_head *list = &device->power.states[i].resources;
-
-		if (list_empty(list))
+	for (i = ACPI_STATE_D0; i < ACPI_STATE_D3; i++) {
+		list = &device->power.states[i].resources;
+		if (list->count < 1)
 			continue;
 
 		result = acpi_power_get_list_state(list, &list_state);
@@ -781,179 +488,308 @@ int acpi_power_get_inferred_state(struct acpi_device *device, int *state)
 			return result;
 
 		if (list_state == ACPI_POWER_RESOURCE_STATE_ON) {
-			*state = i;
+			device->power.state = i;
 			return 0;
 		}
 	}
 
-	*state = ACPI_STATE_D3;
+	device->power.state = ACPI_STATE_D3;
+
 	return 0;
-}
-
-int acpi_power_on_resources(struct acpi_device *device, int state)
-{
-	if (!device || state < ACPI_STATE_D0 || state > ACPI_STATE_D3_HOT)
-		return -EINVAL;
-
-	return acpi_power_on_list(&device->power.states[state].resources);
 }
 
 int acpi_power_transition(struct acpi_device *device, int state)
 {
 	int result = 0;
+	struct acpi_handle_list *cl = NULL;	/* Current Resources */
+	struct acpi_handle_list *tl = NULL;	/* Target Resources */
+	int i = 0;
 
-	if (!device || (state < ACPI_STATE_D0) || (state > ACPI_STATE_D3_COLD))
+
+	if (!device || (state < ACPI_STATE_D0) || (state > ACPI_STATE_D3))
 		return -EINVAL;
 
-	if (device->power.state == state || !device->flags.power_manageable)
-		return 0;
-
 	if ((device->power.state < ACPI_STATE_D0)
-	    || (device->power.state > ACPI_STATE_D3_COLD))
+	    || (device->power.state > ACPI_STATE_D3))
 		return -ENODEV;
+
+	cl = &device->power.states[device->power.state].resources;
+	tl = &device->power.states[state].resources;
 
 	/* TBD: Resources must be ordered. */
 
 	/*
 	 * First we reference all power resources required in the target list
-	 * (e.g. so the device doesn't lose power while transitioning).  Then,
-	 * we dereference all power resources used in the current list.
+	 * (e.g. so the device doesn't lose power while transitioning).
 	 */
-	if (state < ACPI_STATE_D3_COLD)
-		result = acpi_power_on_list(
-			&device->power.states[state].resources);
+	for (i = 0; i < tl->count; i++) {
+		result = acpi_power_on(tl->handles[i], device);
+		if (result)
+			goto end;
+	}
 
-	if (!result && device->power.state < ACPI_STATE_D3_COLD)
-		acpi_power_off_list(
-			&device->power.states[device->power.state].resources);
+	if (device->power.state == state) {
+		goto end;
+	}
 
-	/* We shouldn't change the state unless the above operations succeed. */
-	device->power.state = result ? ACPI_STATE_UNKNOWN : state;
+	/*
+	 * Then we dereference all power resources used in the current list.
+	 */
+	for (i = 0; i < cl->count; i++) {
+		result = acpi_power_off_device(cl->handles[i], device);
+		if (result)
+			goto end;
+	}
+
+     end:
+	if (result)
+		device->power.state = ACPI_STATE_UNKNOWN;
+	else {
+	/* We shouldn't change the state till all above operations succeed */
+		device->power.state = state;
+	}
 
 	return result;
 }
 
-static void acpi_release_power_resource(struct device *dev)
+/* --------------------------------------------------------------------------
+                              FS Interface (/proc)
+   -------------------------------------------------------------------------- */
+
+static struct proc_dir_entry *acpi_power_dir;
+
+static int acpi_power_seq_show(struct seq_file *seq, void *offset)
 {
-	struct acpi_device *device = to_acpi_device(dev);
-	struct acpi_power_resource *resource;
+	int count = 0;
+	int result = 0, state;
+	struct acpi_power_resource *resource = NULL;
+	struct list_head *node, *next;
+	struct acpi_power_reference *ref;
 
-	resource = container_of(device, struct acpi_power_resource, device);
 
-	mutex_lock(&power_resource_list_lock);
-	list_del(&resource->list_node);
-	mutex_unlock(&power_resource_list_lock);
+	resource = seq->private;
 
-	acpi_free_pnp_ids(&device->pnp);
-	kfree(resource);
+	if (!resource)
+		goto end;
+
+	result = acpi_power_get_state(resource->device->handle, &state);
+	if (result)
+		goto end;
+
+	seq_puts(seq, "state:                   ");
+	switch (state) {
+	case ACPI_POWER_RESOURCE_STATE_ON:
+		seq_puts(seq, "on\n");
+		break;
+	case ACPI_POWER_RESOURCE_STATE_OFF:
+		seq_puts(seq, "off\n");
+		break;
+	default:
+		seq_puts(seq, "unknown\n");
+		break;
+	}
+
+	mutex_lock(&resource->resource_lock);
+	list_for_each_safe(node, next, &resource->reference) {
+		ref = container_of(node, struct acpi_power_reference, node);
+		count++;
+	}
+	mutex_unlock(&resource->resource_lock);
+
+	seq_printf(seq, "system level:            S%d\n"
+		   "order:                   %d\n"
+		   "reference count:         %d\n",
+		   resource->system_level,
+		   resource->order, count);
+
+      end:
+	return 0;
 }
 
-static ssize_t acpi_power_in_use_show(struct device *dev,
-				      struct device_attribute *attr,
-				      char *buf) {
-	struct acpi_power_resource *resource;
-
-	resource = to_power_resource(to_acpi_device(dev));
-	return sprintf(buf, "%u\n", !!resource->ref_count);
-}
-static DEVICE_ATTR(resource_in_use, 0444, acpi_power_in_use_show, NULL);
-
-static void acpi_power_sysfs_remove(struct acpi_device *device)
+static int acpi_power_open_fs(struct inode *inode, struct file *file)
 {
-	device_remove_file(&device->dev, &dev_attr_resource_in_use);
+	return single_open(file, acpi_power_seq_show, PDE(inode)->data);
 }
 
-int acpi_add_power_resource(acpi_handle handle)
+static int acpi_power_add_fs(struct acpi_device *device)
 {
-	struct acpi_power_resource *resource;
-	struct acpi_device *device = NULL;
+	struct proc_dir_entry *entry = NULL;
+
+
+	if (!device)
+		return -EINVAL;
+
+	if (!acpi_device_dir(device)) {
+		acpi_device_dir(device) = proc_mkdir(acpi_device_bid(device),
+						     acpi_power_dir);
+		if (!acpi_device_dir(device))
+			return -ENODEV;
+	}
+
+	/* 'status' [R] */
+	entry = proc_create_data(ACPI_POWER_FILE_STATUS,
+				 S_IRUGO, acpi_device_dir(device),
+				 &acpi_power_fops, acpi_driver_data(device));
+	if (!entry)
+		return -EIO;
+	return 0;
+}
+
+static int acpi_power_remove_fs(struct acpi_device *device)
+{
+
+	if (acpi_device_dir(device)) {
+		remove_proc_entry(ACPI_POWER_FILE_STATUS,
+				  acpi_device_dir(device));
+		remove_proc_entry(acpi_device_bid(device), acpi_power_dir);
+		acpi_device_dir(device) = NULL;
+	}
+
+	return 0;
+}
+
+/* --------------------------------------------------------------------------
+                                Driver Interface
+   -------------------------------------------------------------------------- */
+
+static int acpi_power_add(struct acpi_device *device)
+{
+	int result = 0, state;
+	acpi_status status = AE_OK;
+	struct acpi_power_resource *resource = NULL;
 	union acpi_object acpi_object;
 	struct acpi_buffer buffer = { sizeof(acpi_object), &acpi_object };
-	acpi_status status;
-	int state, result = -ENODEV;
 
-	acpi_bus_get_device(handle, &device);
-	if (device)
-		return 0;
 
-	resource = kzalloc(sizeof(*resource), GFP_KERNEL);
+	if (!device)
+		return -EINVAL;
+
+	resource = kzalloc(sizeof(struct acpi_power_resource), GFP_KERNEL);
 	if (!resource)
 		return -ENOMEM;
 
-	device = &resource->device;
-	acpi_init_device_object(device, handle, ACPI_BUS_TYPE_POWER,
-				ACPI_STA_DEFAULT);
+	resource->device = device;
 	mutex_init(&resource->resource_lock);
-	INIT_LIST_HEAD(&resource->dependent);
-	INIT_LIST_HEAD(&resource->list_node);
-	resource->name = device->pnp.bus_id;
+	INIT_LIST_HEAD(&resource->reference);
+	strcpy(resource->name, device->pnp.bus_id);
 	strcpy(acpi_device_name(device), ACPI_POWER_DEVICE_NAME);
 	strcpy(acpi_device_class(device), ACPI_POWER_CLASS);
-	device->power.state = ACPI_STATE_UNKNOWN;
+	device->driver_data = resource;
 
 	/* Evalute the object to get the system level and resource order. */
-	status = acpi_evaluate_object(handle, NULL, NULL, &buffer);
-	if (ACPI_FAILURE(status))
-		goto err;
-
+	status = acpi_evaluate_object(device->handle, NULL, NULL, &buffer);
+	if (ACPI_FAILURE(status)) {
+		result = -ENODEV;
+		goto end;
+	}
 	resource->system_level = acpi_object.power_resource.system_level;
 	resource->order = acpi_object.power_resource.resource_order;
 
-	result = acpi_power_get_state(handle, &state);
+	result = acpi_power_get_state(device->handle, &state);
 	if (result)
-		goto err;
+		goto end;
+
+	switch (state) {
+	case ACPI_POWER_RESOURCE_STATE_ON:
+		device->power.state = ACPI_STATE_D0;
+		break;
+	case ACPI_POWER_RESOURCE_STATE_OFF:
+		device->power.state = ACPI_STATE_D3;
+		break;
+	default:
+		device->power.state = ACPI_STATE_UNKNOWN;
+		break;
+	}
+
+	result = acpi_power_add_fs(device);
+	if (result)
+		goto end;
 
 	printk(KERN_INFO PREFIX "%s [%s] (%s)\n", acpi_device_name(device),
 	       acpi_device_bid(device), state ? "on" : "off");
 
-	device->flags.match_driver = true;
-	result = acpi_device_add(device, acpi_release_power_resource);
+      end:
 	if (result)
-		goto err;
+		kfree(resource);
 
-	if (!device_create_file(&device->dev, &dev_attr_resource_in_use))
-		device->remove = acpi_power_sysfs_remove;
-
-	mutex_lock(&power_resource_list_lock);
-	list_add(&resource->list_node, &acpi_power_resource_list);
-	mutex_unlock(&power_resource_list_lock);
-	acpi_device_add_finalize(device);
-	return 0;
-
- err:
-	acpi_release_power_resource(&device->dev);
 	return result;
 }
 
-#ifdef CONFIG_ACPI_SLEEP
-void acpi_resume_power_resources(void)
+static int acpi_power_remove(struct acpi_device *device, int type)
 {
-	struct acpi_power_resource *resource;
+	struct acpi_power_resource *resource = NULL;
+	struct list_head *node, *next;
 
-	mutex_lock(&power_resource_list_lock);
 
-	list_for_each_entry(resource, &acpi_power_resource_list, list_node) {
-		int result, state;
+	if (!device || !acpi_driver_data(device))
+		return -EINVAL;
 
-		mutex_lock(&resource->resource_lock);
+	resource = acpi_driver_data(device);
 
-		result = acpi_power_get_state(resource->device.handle, &state);
-		if (result)
-			continue;
+	acpi_power_remove_fs(device);
 
-		if (state == ACPI_POWER_RESOURCE_STATE_OFF
-		    && resource->ref_count) {
-			dev_info(&resource->device.dev, "Turning ON\n");
-			__acpi_power_on(resource);
-		} else if (state == ACPI_POWER_RESOURCE_STATE_ON
-		    && !resource->ref_count) {
-			dev_info(&resource->device.dev, "Turning OFF\n");
-			__acpi_power_off(resource);
-		}
+	mutex_lock(&resource->resource_lock);
+	list_for_each_safe(node, next, &resource->reference) {
+		struct acpi_power_reference *ref = container_of(node, struct acpi_power_reference, node);
+		list_del(&ref->node);
+		kfree(ref);
+	}
+	mutex_unlock(&resource->resource_lock);
 
+	kfree(resource);
+
+	return 0;
+}
+
+static int acpi_power_resume(struct acpi_device *device)
+{
+	int result = 0, state;
+	struct acpi_power_resource *resource = NULL;
+	struct acpi_power_reference *ref;
+
+	if (!device || !acpi_driver_data(device))
+		return -EINVAL;
+
+	resource = acpi_driver_data(device);
+
+	result = acpi_power_get_state(device->handle, &state);
+	if (result)
+		return result;
+
+	mutex_lock(&resource->resource_lock);
+	if (state == ACPI_POWER_RESOURCE_STATE_OFF &&
+	    !list_empty(&resource->reference)) {
+		ref = container_of(resource->reference.next, struct acpi_power_reference, node);
 		mutex_unlock(&resource->resource_lock);
+		result = acpi_power_on(device->handle, ref->device);
+		return result;
 	}
 
-	mutex_unlock(&power_resource_list_lock);
+	mutex_unlock(&resource->resource_lock);
+	return 0;
 }
-#endif
+
+static int __init acpi_power_init(void)
+{
+	int result = 0;
+
+
+	if (acpi_disabled)
+		return 0;
+
+	INIT_LIST_HEAD(&acpi_power_resource_list);
+
+	acpi_power_dir = proc_mkdir(ACPI_POWER_CLASS, acpi_root_dir);
+	if (!acpi_power_dir)
+		return -ENODEV;
+
+	result = acpi_bus_register_driver(&acpi_power_driver);
+	if (result < 0) {
+		remove_proc_entry(ACPI_POWER_CLASS, acpi_root_dir);
+		return -ENODEV;
+	}
+
+	return 0;
+}
+
+subsys_initcall(acpi_power_init);

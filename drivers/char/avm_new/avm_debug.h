@@ -21,14 +21,6 @@
 
 #include "avm_sammel.h"
 
-/*--------------------------------------------------------------------------------*\
- * only for debug: check remotedev-server
-\*--------------------------------------------------------------------------------*/
-/*--- #define REMOTEDEV_SERVER_TEST ---*/
-#if defined(REMOTEDEV_SERVER_TEST)
-extern int remotedev_servertest(int mode, unsigned short h_proto, char *net);
-#endif/*--- #if defined(REMOTEDEV_SERVER_TEST) ---*/
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int __init avm_debug_init(void);

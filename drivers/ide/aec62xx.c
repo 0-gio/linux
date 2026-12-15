@@ -81,15 +81,15 @@ static u8 pci_bus_clock_list_ultra (u8 speed, struct chipset_bus_clock_list_entr
 	return chipset_table->ultra_settings;
 }
 
-static void aec6210_set_mode(ide_hwif_t *hwif, ide_drive_t *drive)
+static void aec6210_set_mode(ide_drive_t *drive, const u8 speed)
 {
+	ide_hwif_t *hwif	= HWIF(drive);
 	struct pci_dev *dev	= to_pci_dev(hwif->dev);
 	struct ide_host *host	= pci_get_drvdata(dev);
 	struct chipset_bus_clock_list_entry *bus_clock = host->host_priv;
 	u16 d_conf		= 0;
 	u8 ultra = 0, ultra_conf = 0;
 	u8 tmp0 = 0, tmp1 = 0, tmp2 = 0;
-	const u8 speed = drive->dma_mode;
 	unsigned long flags;
 
 	local_irq_save(flags);
@@ -109,15 +109,15 @@ static void aec6210_set_mode(ide_hwif_t *hwif, ide_drive_t *drive)
 	local_irq_restore(flags);
 }
 
-static void aec6260_set_mode(ide_hwif_t *hwif, ide_drive_t *drive)
+static void aec6260_set_mode(ide_drive_t *drive, const u8 speed)
 {
+	ide_hwif_t *hwif	= HWIF(drive);
 	struct pci_dev *dev	= to_pci_dev(hwif->dev);
 	struct ide_host *host	= pci_get_drvdata(dev);
 	struct chipset_bus_clock_list_entry *bus_clock = host->host_priv;
 	u8 unit			= drive->dn & 1;
 	u8 tmp1 = 0, tmp2 = 0;
 	u8 ultra = 0, drive_conf = 0, ultra_conf = 0;
-	const u8 speed = drive->dma_mode;
 	unsigned long flags;
 
 	local_irq_save(flags);
@@ -134,13 +134,12 @@ static void aec6260_set_mode(ide_hwif_t *hwif, ide_drive_t *drive)
 	local_irq_restore(flags);
 }
 
-static void aec_set_pio_mode(ide_hwif_t *hwif, ide_drive_t *drive)
+static void aec_set_pio_mode(ide_drive_t *drive, const u8 pio)
 {
-	drive->dma_mode = drive->pio_mode;
-	hwif->port_ops->set_dma_mode(hwif, drive);
+	drive->hwif->port_ops->set_dma_mode(drive, pio + XFER_PIO_0);
 }
 
-static int init_chipset_aec62xx(struct pci_dev *dev)
+static unsigned int init_chipset_aec62xx(struct pci_dev *dev)
 {
 	/* These are necessary to get AEC6280 Macintosh cards to work */
 	if ((dev->device == PCI_DEVICE_ID_ARTOP_ATP865) ||
@@ -157,7 +156,7 @@ static int init_chipset_aec62xx(struct pci_dev *dev)
 		pci_write_config_byte(dev, 0x4a, reg4ah | 0x80);
 	}
 
-	return 0;
+	return dev->irq;
 }
 
 static u8 atp86x_cable_detect(ide_hwif_t *hwif)
@@ -181,7 +180,7 @@ static const struct ide_port_ops atp86x_port_ops = {
 	.cable_detect		= atp86x_cable_detect,
 };
 
-static const struct ide_port_info aec62xx_chipsets[] = {
+static const struct ide_port_info aec62xx_chipsets[] __devinitdata = {
 	{	/* 0: AEC6210 */
 		.name		= DRV_NAME,
 		.init_chipset	= init_chipset_aec62xx,
@@ -251,7 +250,7 @@ static const struct ide_port_info aec62xx_chipsets[] = {
  *	chips, pass a local copy of 'struct ide_port_info' down the call chain.
  */
 
-static int aec62xx_init_one(struct pci_dev *dev, const struct pci_device_id *id)
+static int __devinit aec62xx_init_one(struct pci_dev *dev, const struct pci_device_id *id)
 {
 	const struct chipset_bus_clock_list_entry *bus_clock;
 	struct ide_port_info d;
@@ -287,7 +286,7 @@ static int aec62xx_init_one(struct pci_dev *dev, const struct pci_device_id *id)
 	return err;
 }
 
-static void aec62xx_remove(struct pci_dev *dev)
+static void __devexit aec62xx_remove(struct pci_dev *dev)
 {
 	ide_pci_remove(dev);
 	pci_disable_device(dev);
@@ -307,7 +306,7 @@ static struct pci_driver aec62xx_pci_driver = {
 	.name		= "AEC62xx_IDE",
 	.id_table	= aec62xx_pci_tbl,
 	.probe		= aec62xx_init_one,
-	.remove		= aec62xx_remove,
+	.remove		= __devexit_p(aec62xx_remove),
 	.suspend	= ide_pci_suspend,
 	.resume		= ide_pci_resume,
 };

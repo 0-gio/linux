@@ -4,7 +4,7 @@
  * initial bootloader stuff..
  */
 
-#include <asm/pal.h>
+#include <asm/system.h>
 
 	.set noreorder
 	.globl	__start

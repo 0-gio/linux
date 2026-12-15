@@ -1,5 +1,5 @@
 /*************************************************************************
- *
+ * 
  * FILE NAME    : ifxmips_pci.h
  * PROJECT      : IFX UEIP
  * MODULES      : PCI
@@ -28,8 +28,8 @@
 #include "ifxmips_pci_common.h"
 
 /*!
- \defgroup IFX_PCI  PCI  bus driver module
- \brief  PCI IP module support all CPEs
+ \defgroup IFX_PCI  PCI  bus driver module   
+ \brief  PCI IP module support all CPEs 
 */
 
 /*!
@@ -40,7 +40,7 @@
 
 /*!
  \file ifxmips_pci.h
- \ingroup IFX_PCI
+ \ingroup IFX_PCI  
  \brief header file for PCI module common header file
 */
 
@@ -55,6 +55,7 @@
     do {} while(0)
 #endif
 
+
 #define PCI_IRQ_LOCK(lock) do {             \
     unsigned long flags;                     \
     spin_lock_irqsave(&(lock), flags);
@@ -62,8 +63,10 @@
     spin_unlock_irqrestore(&(lock), flags);  \
 } while (0)
 
+
 #if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,18)
 #define IRQF_DISABLED SA_INTERRUPT
 #endif
 
 #endif /* IFXMIPS_PCI_H */
+

@@ -6,8 +6,8 @@
  * include/asm-mips/time.h
  *     header file for the new style time.c file and time services.
  *
- * This program is free software; you can redistribute	it and/or modify it
- * under  the terms of	the GNU General	 Public License as published by the
+ * This program is free software; you can redistribute  it and/or modify it
+ * under  the terms of  the GNU General  Public License as published by the
  * Free Software Foundation;  either version 2 of the  License, or (at your
  * option) any later version.
  */
@@ -18,7 +18,6 @@
 #include <linux/spinlock.h>
 #include <linux/clockchips.h>
 #include <linux/clocksource.h>
-#include <asm/gic.h>
 
 extern spinlock_t rtc_lock;
 
@@ -51,42 +50,26 @@ extern int (*perf_irq)(void);
 /*
  * Initialize the calling CPU's compare interrupt as clockevent device
  */
+#if defined( CONFIG_CEVT_R4K) || defined(CONFIG_MIPS_MT_SMTC)
+extern int mips_clockevent_init(void);
 extern unsigned int __weak get_c0_compare_int(void);
-extern int r4k_clockevent_init(void);
-extern int smtc_clockevent_init(void);
-extern int gic_clockevent_init(void);
-
+#else
 static inline int mips_clockevent_init(void)
 {
-#ifdef CONFIG_MIPS_MT_SMTC
-	return smtc_clockevent_init();
-#elif defined(CONFIG_CEVT_GIC)
-	return (gic_clockevent_init() | r4k_clockevent_init());
-#elif defined(CONFIG_CEVT_R4K)
-	return r4k_clockevent_init();
-#else
 	return -ENXIO;
-#endif
 }
+#endif
 
 /*
  * Initialize the count register as a clocksource
  */
-extern int init_r4k_clocksource(void);
-
+#ifdef CONFIG_CSRC_R4K
+extern int init_mips_clocksource(void);
+#else
 static inline int init_mips_clocksource(void)
 {
-#ifdef CONFIG_CSRC_R4K
-	return init_r4k_clocksource();
-#else
 	return 0;
+}
 #endif
-}
-
-static inline void clockevent_set_clock(struct clock_event_device *cd,
-					unsigned int clock)
-{
-	clockevents_calc_mult_shift(cd, clock, 4);
-}
 
 #endif /* _ASM_TIME_H */

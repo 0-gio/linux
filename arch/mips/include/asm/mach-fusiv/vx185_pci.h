@@ -1,13 +1,22 @@
-/**
- * Copyright (C) 2006-2014 Ikanos Communications.
- * 
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * version 2 as published by the Free Software Foundation. 
- * 
- * Info : This file implements simple HAL interface to 
- *	      Fusiv Vx185 PCIE RC Core
- */
+/******************************************************************************
+*																		 
+*						  Fusiv Vx185 PCI HAL
+*			   Copyright (c) Ikanos Communications Inc. 2010			  
+*																		 
+*	All rights are reserved.  Reproduction in whole or in part is prohibited
+*	without the written consent of the copyright owner.
+*
+*	The information and contents of this file are the proprietary information
+*	of Ikanos Communication and may not be disclosed or used without the
+*	formal written approval of Ikanos Communication Inc.
+*
+*	This Copyright notice may not be removed or modified without prior
+*	written consent of Ikanos Communications, Inc.
+*
+*******************************************************************************/
+/******************************************************************************
+* This file implements simple HAL interface to Fusiv Vx185 PCIE RC Core
+*******************************************************************************/
 #ifndef _FUSIVVX185PCI_H_
 #define _FUSIVVX185PCI_H_
 
@@ -75,31 +84,15 @@
 /* _____________________ Config Addr/Data Registers ______________________________*/                           
 /**********************************************************************************/                           
 #define CFG_ADDR_OFFSET			0x80C0
-#if defined CONFIG_FUSIV_VX185
 #define CFG_DATA_TYPE0_OFFSET		0x803C                                                     
-#define CFG_DATA_TYPE1_OFFSET		0x807C
-#endif /* CONFIG_FUSIV_VX185*/
-#if defined CONFIG_FUSIV_VX585
-#define CFG_DATA_TYPE0_OFFSET		0x8000
-#define CFG_DATA_TYPE1_OFFSET		0x8040
-#endif /* CONFIG_FUSIV_VX585 */
+#define CFG_DATA_TYPE1_OFFSET		0x807C                                                     
 #define IO_ADDR_OFFSET			0x80C0	
-#if defined CONFIG_FUSIV_VX185
-#define IO_DATA_OFFSET                  0x80BC
-#endif /* CONFIG_FUSIV_VX185 */
-#if defined CONFIG_FUSIV_VX585
-#define IO_DATA_OFFSET			0x8080
-#endif /* CONFIG_FUSIV_VX585 */
+#define IO_DATA_OFFSET			0x80BC
 
 /**********************************************************************************/
 /* _____________________ Wrapper Registers _______________________________________*/
 /**********************************************************************************/
-#if defined CONFIG_FUSIV_VX185
-#define WRAPPER_REGS_BASE_PREFIX        0xC000
-#endif
-#if defined CONFIG_FUSIV_VX585
-#define WRAPPER_REGS_BASE_PREFIX        0x0000 //dd for Catshark
-#endif /*CONFIG_FUSIV_VX585*/
+#define WRAPPER_REGS_BASE_PREFIX        0xC000                                                                                                          
                                                                                                                                                                          
 /* ______ Application and System Control _________ */                                                                                                                    
 #define APP_SYS_CONTROL_OFFSET          (WRAPPER_REGS_BASE_PREFIX + 0x0)                                                                                

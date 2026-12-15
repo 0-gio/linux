@@ -34,8 +34,6 @@
 #include <rdma/ib_mad.h>
 #include <rdma/ib_user_verbs.h>
 #include <linux/io.h>
-#include <linux/slab.h>
-#include <linux/module.h>
 #include <linux/utsname.h>
 #include <linux/rculist.h>
 
@@ -620,7 +618,7 @@ void ipath_ib_rcv(struct ipath_ibdev *dev, void *rhdr, void *data,
 		goto bail;
 	}
 
-	opcode = (be32_to_cpu(ohdr->bth[0]) >> 24) & 0x7f;
+	opcode = be32_to_cpu(ohdr->bth[0]) >> 24;
 	dev->opstats[opcode].n_bytes += tlen;
 	dev->opstats[opcode].n_packets++;
 
@@ -1587,7 +1585,7 @@ static int ipath_query_port(struct ib_device *ibdev,
 	u64 ibcstat;
 
 	memset(props, 0, sizeof(*props));
-	props->lid = lid ? lid : be16_to_cpu(IB_LID_PERMISSIVE);
+	props->lid = lid ? lid : __constant_be16_to_cpu(IB_LID_PERMISSIVE);
 	props->lmc = dd->ipath_lmc;
 	props->sm_lid = dev->sm_lid;
 	props->sm_sl = dev->sm_sl;
@@ -1854,7 +1852,7 @@ unsigned ipath_get_npkeys(struct ipath_devdata *dd)
 }
 
 /**
- * ipath_get_pkey - return the indexed PKEY from the port PKEY table
+ * ipath_get_pkey - return the indexed PKEY from the port 0 PKEY table
  * @dd: the infinipath device
  * @index: the PKEY index
  */
@@ -1862,7 +1860,6 @@ unsigned ipath_get_pkey(struct ipath_devdata *dd, unsigned index)
 {
 	unsigned ret;
 
-	/* always a kernel port, no locking needed */
 	if (index >= ARRAY_SIZE(dd->ipath_pd[0]->port_pkeys))
 		ret = 0;
 	else
@@ -2183,12 +2180,11 @@ int ipath_register_ib_device(struct ipath_devdata *dd)
 	snprintf(dev->node_desc, sizeof(dev->node_desc),
 		 IPATH_IDSTR " %s", init_utsname()->nodename);
 
-	ret = ib_register_device(dev, NULL);
+	ret = ib_register_device(dev);
 	if (ret)
 		goto err_reg;
 
-	ret = ipath_verbs_register_sysfs(dev);
-	if (ret)
+	if (ipath_verbs_register_sysfs(dev))
 		goto err_class;
 
 	enable_timer(dd);
@@ -2328,15 +2324,15 @@ static int ipath_verbs_register_sysfs(struct ib_device *dev)
 	int i;
 	int ret;
 
-	for (i = 0; i < ARRAY_SIZE(ipath_class_attributes); ++i) {
-		ret = device_create_file(&dev->dev,
-				       ipath_class_attributes[i]);
-		if (ret)
-			goto bail;
-	}
-	return 0;
-bail:
 	for (i = 0; i < ARRAY_SIZE(ipath_class_attributes); ++i)
-		device_remove_file(&dev->dev, ipath_class_attributes[i]);
+		if (device_create_file(&dev->dev,
+				       ipath_class_attributes[i])) {
+			ret = 1;
+			goto bail;
+		}
+
+	ret = 0;
+
+bail:
 	return ret;
 }
