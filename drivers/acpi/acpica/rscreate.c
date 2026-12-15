@@ -79,7 +79,8 @@ acpi_buffer_to_resource(u8 *aml_buffer,
 
 	return_ACPI_STATUS(status);
 }
-ACPI_EXPORT_SYMBOL(acpi_buffer_to_resource);
+
+ACPI_EXPORT_SYMBOL(acpi_buffer_to_resource)
 
 /*******************************************************************************
  *
@@ -311,9 +312,6 @@ acpi_rs_create_pci_routing_table(union acpi_operand_object *package_object,
 				path_buffer.pointer = user_prt->source;
 
 				status = acpi_ns_handle_to_pathname((acpi_handle)node, &path_buffer, FALSE);
-				if (ACPI_FAILURE(status)) {
-					return_ACPI_STATUS(status);
-				}
 
 				/* +1 to include null terminator */
 

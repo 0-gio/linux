@@ -3,7 +3,7 @@
  *
  * Module Name: evgpe - General Purpose Event handling and dispatch
  *
- * Copyright (C) 2000 - 2021, Intel Corp.
+ * Copyright (C) 2000 - 2019, Intel Corp.
  *
  *****************************************************************************/
 
@@ -13,17 +13,6 @@
 #include "acnamesp.h"
 
 #define _COMPONENT          ACPI_EVENTS
-//PM1_CTRL register address
-#define PM1_CTRL_ADDRESS        0x404
-//Base GPE number for the Punit SCI interrupt event
-#define PUNIT_SCI_BASE_GPE_NUM  0x0
-//GPE number for the Punit SCI interrupt event
-#define PUNIT_SCI_GPE_NUM       0x4
-//Punit SCI bit mask for GPE0a_EN register
-#define PUNIT_SCI_BIT_MASK      0x10
-//SCI_EN bit in PM1_CNT register
-#define SCI_EN_BIT_MASK         0x1
-
 ACPI_MODULE_NAME("evgpe")
 #if (!ACPI_REDUCED_HARDWARE)	/* Entire module */
 /* Local prototypes */
@@ -589,9 +578,7 @@ static void ACPI_SYSTEM_XFACE acpi_ev_asynch_enable_gpe(void *context)
 acpi_status acpi_ev_finish_gpe(struct acpi_gpe_event_info *gpe_event_info)
 {
 	acpi_status status;
-	u64 reg_value;
-	struct acpi_gpe_address pm1_ctrl_address;
-   
+
 	if ((gpe_event_info->flags & ACPI_GPE_XRUPT_TYPE_MASK) ==
 	    ACPI_GPE_LEVEL_TRIGGERED) {
 		/*
@@ -604,29 +591,13 @@ acpi_status acpi_ev_finish_gpe(struct acpi_gpe_event_info *gpe_event_info)
 		}
 	}
 
-	/*Workaround for the issue that PUNIT GPE event doesn't have enable bit. 
-	  Instead of enabling the individual punit enable bit, we enable the master 
-	  SCI_EN.*/
-	if(gpe_event_info->gpe_number == PUNIT_SCI_GPE_NUM){
-		/*Since GPE0a_Status register and PM1_CNT register are under the same 
-		  register block, we can reuse all the setting.*/
-		pm1_ctrl_address = gpe_event_info->register_info->status_address;
-		pm1_ctrl_address.address = PM1_CTRL_ADDRESS;
-		status = acpi_hw_gpe_read(&reg_value, &pm1_ctrl_address);
-		//Set SCI_EN bit in PM1_CTRL register.
-		reg_value = reg_value | SCI_EN_BIT_MASK;
-		status = acpi_hw_gpe_write(reg_value, &pm1_ctrl_address);
-	}
-	else{
-		/*
-		 * Enable this GPE, conditionally. This means that the GPE will
-		 * only be physically enabled if the enable_mask bit is set
-		 * in the event_info.
-	 	*/	
-		(void)acpi_hw_low_set_gpe(gpe_event_info, ACPI_GPE_CONDITIONAL_ENABLE);
-		gpe_event_info->disable_for_dispatch = FALSE;
-	}
-
+	/*
+	 * Enable this GPE, conditionally. This means that the GPE will
+	 * only be physically enabled if the enable_mask bit is set
+	 * in the event_info.
+	 */
+	(void)acpi_hw_low_set_gpe(gpe_event_info, ACPI_GPE_CONDITIONAL_ENABLE);
+	gpe_event_info->disable_for_dispatch = FALSE;
 	return (AE_OK);
 }
 
@@ -685,18 +656,14 @@ acpi_ev_detect_gpe(struct acpi_namespace_node *gpe_device,
 
 	/* GPE currently enabled (enable bit == 1)? */
 
-	status = acpi_hw_gpe_read(&enable_reg, &gpe_register_info->enable_address);
+	status = acpi_hw_read(&enable_reg, &gpe_register_info->enable_address);
 	if (ACPI_FAILURE(status)) {
 		goto error_exit;
 	}
 
 	/* GPE currently active (status bit == 1)? */
 
-	status = acpi_hw_gpe_read(&status_reg, &gpe_register_info->status_address);
-    //Workaround for the issue that PUNIT GPE event doesn't have enable bit.
-	if(gpe_register_info->base_gpe_number == PUNIT_SCI_BASE_GPE_NUM){
-		enable_reg = enable_reg | PUNIT_SCI_BIT_MASK;
-	}
+	status = acpi_hw_read(&status_reg, &gpe_register_info->status_address);
 	if (ACPI_FAILURE(status)) {
 		goto error_exit;
 	}
@@ -783,8 +750,6 @@ acpi_ev_gpe_dispatch(struct acpi_namespace_node *gpe_device,
 {
 	acpi_status status;
 	u32 return_value;
-	u64 reg_value;
-	struct acpi_gpe_address pm1_ctrl_address;
 
 	ACPI_FUNCTION_TRACE(ev_gpe_dispatch);
 
@@ -821,23 +786,7 @@ acpi_ev_gpe_dispatch(struct acpi_namespace_node *gpe_device,
 		}
 	}
 
-
-	/*Workaround for the issue that PUNIT GPE event doesn't have enable bit. 
-	  Instead of disabling the individual punit enable bit, we disable the master 
-	  SCI_EN.*/
-	if(gpe_event_info->gpe_number == PUNIT_SCI_GPE_NUM){
-		/*Since GPE0a_Status register and PM1_CNT register are under the same 
-		  register block, we can reuse all the setting.*/
-		pm1_ctrl_address = gpe_event_info->register_info->status_address;
-		pm1_ctrl_address.address = PM1_CTRL_ADDRESS;
-		status = acpi_hw_gpe_read(&reg_value, &pm1_ctrl_address);
-		//Clear SCI_EN bit in PM1_CTRL register.
-		reg_value = reg_value & (~SCI_EN_BIT_MASK);
-		status = acpi_hw_gpe_write(reg_value, &pm1_ctrl_address);
-	}
-	else{
-		gpe_event_info->disable_for_dispatch = TRUE;
-	}
+	gpe_event_info->disable_for_dispatch = TRUE;
 
 	/*
 	 * Dispatch the GPE to either an installed handler or the control

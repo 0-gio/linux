@@ -13,7 +13,7 @@
 #include <unistd.h>
 #include <ftw.h>
 
-#include <bpf/bpf.h>
+#include <bpf.h>
 
 #include "main.h"
 
@@ -231,10 +231,7 @@ static int do_show(int argc, char **argv)
 static int do_help(int argc, char **argv)
 {
 	fprintf(stderr,
-		"Usage: %1$s %2$s { show | list }\n"
-		"       %1$s %2$s help }\n"
-		"\n"
-		"       " HELP_SPEC_OPTIONS " }\n"
+		"Usage: %s %s { show | list | help }\n"
 		"",
 		bin_name, argv[-2]);
 

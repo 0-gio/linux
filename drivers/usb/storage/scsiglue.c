@@ -298,7 +298,7 @@ static int slave_configure(struct scsi_device *sdev)
 	} else {
 
 		/*
-		 * Non-disk-type devices don't need to ignore any pages
+		 * Non-disk-type devices don't need to blacklist any pages
 		 * or to force 192-byte transfer lengths for MODE SENSE.
 		 * But they do need to use MODE SENSE(10).
 		 */
@@ -370,8 +370,8 @@ static int queuecommand_lck(struct scsi_cmnd *srb,
 
 	/* check for state-transition errors */
 	if (us->srb != NULL) {
-		dev_err(&us->pusb_intf->dev,
-			"Error in %s: us->srb = %p\n", __func__, us->srb);
+		printk(KERN_ERR "usb-storage: Error in %s: us->srb = %p\n",
+			__func__, us->srb);
 		return SCSI_MLQUEUE_HOST_BUSY;
 	}
 
@@ -588,7 +588,7 @@ static ssize_t max_sectors_store(struct device *dev, struct device_attribute *at
 }
 static DEVICE_ATTR_RW(max_sectors);
 
-#if defined (CONFIG_AVM_USB_PM)
+#if defined(CONFIG_AVM_USB_PM)
 /* Output routine for the sysfs max_spinup_ms file */
 static ssize_t max_spinup_ms_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -616,7 +616,7 @@ static DEVICE_ATTR_RW(max_spinup_ms);
 
 static struct device_attribute *sysfs_device_attr_list[] = {
 	&dev_attr_max_sectors,
-#if defined (CONFIG_AVM_USB_PM)
+#if defined(CONFIG_AVM_USB_PM)
 	&dev_attr_max_spinup_ms,
 #endif
 	NULL,
@@ -673,7 +673,14 @@ static const struct scsi_host_template usb_stor_host_template = {
 	 * and Apple Mac OS X 10.11 limiting transfers to 256 sectors for USB2
 	 * and 2048 for USB3 devices.
 	 */
+#if defined(CONFIG_AVM_ENHANCED)
+	/* == AVM/WKR 20230426 - transfer speed optimization for USB 2.0 devices == */
+	/* limit the total size of a transfer to 512 KB to reduce USB irqs */
+	.max_sectors =                  1024,
+#else
+	/* limit the total size of a transfer to 120 KB */
 	.max_sectors =                  240,
+#endif
 
 	/* emulated HBA */
 	.emulated =			1,

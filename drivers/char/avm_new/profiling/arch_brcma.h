@@ -94,6 +94,10 @@ static const struct _cpucore_profile arm_cpu_config[NR_CPUS] = {
 #elif NR_CPUS == 3
 	{ .cpu_nr_offset = 1, .vpe_nr = 1, .next_core = &arm_cpu_config[2] },
 	{ .cpu_nr_offset = 2, .vpe_nr = 1, .next_core = NULL },
+#elif NR_CPUS == 4
+	{ .cpu_nr_offset = 1, .vpe_nr = 1, .next_core = &arm_cpu_config[2] },
+	{ .cpu_nr_offset = 2, .vpe_nr = 1, .next_core = &arm_cpu_config[3] },
+	{ .cpu_nr_offset = 3, .vpe_nr = 1, .next_core = NULL },
 #else
 #error missing configuration
 #endif

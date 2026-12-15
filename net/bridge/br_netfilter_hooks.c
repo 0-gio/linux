@@ -56,6 +56,8 @@ struct brnf_net {
 	int call_iptables;
 	int call_ip6tables;
 	int call_arptables;
+	int call_ebtables;
+	int call_custom;
 
 	/* default value is 0 */
 	int filter_vlan_tagged;
@@ -71,6 +73,14 @@ struct brnf_net {
 
 #define IS_ARP(skb) \
 	(!skb_vlan_tag_present(skb) && skb->protocol == htons(ETH_P_ARP))
+
+bool br_netfilter_run_hooks(struct net *net)
+{
+	struct brnf_net *brnf = net_generic(net, brnf_net_id);
+
+	return brnf->call_iptables | brnf->call_ip6tables | brnf->call_arptables |
+		brnf->call_ebtables | brnf->call_custom;
+}
 
 static inline __be16 vlan_proto(const struct sk_buff *skb)
 {
@@ -495,10 +505,8 @@ static unsigned int br_nf_pre_routing(void *priv,
 	brnet = net_generic(state->net, brnf_net_id);
 	if (IS_IPV6(skb) || is_vlan_ipv6(skb, state->net) ||
 	    is_pppoe_ipv6(skb, state->net)) {
-		/* If the flag is set for this bridge to disable bridge-netfilter hooks, 
-		   that will override the global flag which enables / disables the hooks */
-		if (br->nf_disable_ip6tables || (!brnet->call_ip6tables &&
-		    !br_opt_get(br, BROPT_NF_CALL_IP6TABLES)))
+		if (!brnet->call_ip6tables &&
+		    !br_opt_get(br, BROPT_NF_CALL_IP6TABLES))
 			return NF_ACCEPT;
 		if (!ipv6_mod_enabled()) {
 			pr_warn_once("Module ipv6 is disabled, so call_ip6tables is not supported.");
@@ -509,9 +517,7 @@ static unsigned int br_nf_pre_routing(void *priv,
 		return br_nf_pre_routing_ipv6(priv, skb, state);
 	}
 
-	if (br->nf_disable_iptables || (!brnet->call_iptables && !br_opt_get(br, BROPT_NF_CALL_IPTABLES)))
-	/* If the flag is set for this bridge to disable bridge-netfilter hooks, 
-	   that will override the global flag which enables / disables the hooks */
+	if (!brnet->call_iptables && !br_opt_get(br, BROPT_NF_CALL_IPTABLES))
 		return NF_ACCEPT;
 
 	if (!IS_IP(skb) && !is_vlan_ip(skb, state->net) &&
@@ -659,9 +665,7 @@ static unsigned int br_nf_forward_arp(void *priv,
 	br = p->br;
 
 	brnet = net_generic(state->net, brnf_net_id);
-	if (br->nf_disable_arptables || (!brnet->call_arptables && !br_opt_get(br, BROPT_NF_CALL_ARPTABLES)))
-	/* If the flag is set for this bridge to disable bridge-netfilter hooks, 
-	   that will override the global flag which enables / disables the hooks */
+	if (!brnet->call_arptables && !br_opt_get(br, BROPT_NF_CALL_ARPTABLES))
 		return NF_ACCEPT;
 
 	if (!IS_ARP(skb)) {
@@ -874,17 +878,11 @@ static unsigned int ip_sabotage_in(void *priv,
 {
 	struct nf_bridge_info *nf_bridge = nf_bridge_info_get(skb);
 
-	if (nf_bridge) {
-		if (nf_bridge->sabotage_in_done)
-			return NF_ACCEPT;
-
-		if (!nf_bridge->in_prerouting &&
-		    !netif_is_l3_master(skb->dev) &&
-		    !netif_is_l3_slave(skb->dev)) {
-			nf_bridge->sabotage_in_done = 1;
-			state->okfn(state->net, state->sk, skb);
-			return NF_STOLEN;
-		}
+	if (nf_bridge && !nf_bridge->in_prerouting &&
+	    !netif_is_l3_master(skb->dev) &&
+	    !netif_is_l3_slave(skb->dev)) {
+		state->okfn(state->net, state->sk, skb);
+		return NF_STOLEN;
 	}
 
 	return NF_ACCEPT;
@@ -1058,7 +1056,7 @@ int br_nf_hook_thresh(unsigned int hook, struct net *net,
 #ifdef CONFIG_SYSCTL
 static
 int brnf_sysctl_call_tables(struct ctl_table *ctl, int write,
-			    void *buffer, size_t *lenp, loff_t *ppos)
+			    void __user *buffer, size_t *lenp, loff_t *ppos)
 {
 	int ret;
 
@@ -1106,6 +1104,18 @@ static struct ctl_table brnf_table[] = {
 		.mode		= 0644,
 		.proc_handler	= brnf_sysctl_call_tables,
 	},
+	{
+		.procname	= "bridge-nf-call-ebtables",
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= brnf_sysctl_call_tables,
+	},
+	{
+		.procname	= "bridge-nf-call-custom",
+		.maxlen		= sizeof(int),
+		.mode		= 0644,
+		.proc_handler	= brnf_sysctl_call_tables,
+	},
 	{ }
 };
 
@@ -1114,6 +1124,8 @@ static inline void br_netfilter_sysctl_default(struct brnf_net *brnf)
 	brnf->call_iptables = 1;
 	brnf->call_ip6tables = 1;
 	brnf->call_arptables = 1;
+	brnf->call_ebtables = 0;
+	brnf->call_custom = 0;
 	brnf->filter_vlan_tagged = 0;
 	brnf->filter_pppoe_tagged = 0;
 	brnf->pass_vlan_indev = 0;
@@ -1137,6 +1149,8 @@ static int br_netfilter_sysctl_init_net(struct net *net)
 	table[3].data = &brnet->filter_vlan_tagged;
 	table[4].data = &brnet->filter_pppoe_tagged;
 	table[5].data = &brnet->pass_vlan_indev;
+	table[6].data = &brnet->call_ebtables;
+	table[7].data = &brnet->call_custom;
 
 	br_netfilter_sysctl_default(brnet);
 

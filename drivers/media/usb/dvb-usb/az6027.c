@@ -4,7 +4,7 @@
  *
  * Copyright (C) 2009 Adams.Xu <adams.xu@azwave.com.cn>
  *
- * see Documentation/driver-api/media/drivers/dvb-usb.rst for more information
+ * see Documentation/media/dvb-drivers/dvb-usb.rst for more information
  */
 #include "az6027.h"
 
@@ -975,10 +975,6 @@ static int az6027_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg msg[], int n
 		if (msg[i].addr == 0x99) {
 			req = 0xBE;
 			index = 0;
-			if (msg[i].len < 1) {
-				i = -EOPNOTSUPP;
-				break;
-			}
 			value = msg[i].buf[0] & 0x00ff;
 			length = 1;
 			az6027_usb_out_op(d, req, value, index, data, length);
@@ -1056,8 +1052,8 @@ static struct i2c_algorithm az6027_i2c_algo = {
 };
 
 static int az6027_identify_state(struct usb_device *udev,
-				 const struct dvb_usb_device_properties *props,
-				 const struct dvb_usb_device_description **desc,
+				 struct dvb_usb_device_properties *props,
+				 struct dvb_usb_device_description **desc,
 				 int *cold)
 {
 	u8 *b;

@@ -31,7 +31,6 @@
 #include <linux/if_ether.h>
 #include <linux/btf.h>
 
-#include <bpf/btf.h>
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
 
@@ -51,7 +50,7 @@
 #define MAX_INSNS	BPF_MAXINSNS
 #define MAX_TEST_INSNS	1000000
 #define MAX_FIXUPS	8
-#define MAX_NR_MAPS	21
+#define MAX_NR_MAPS	19
 #define MAX_TEST_RUNS	8
 #define POINTER_VALUE	0xcafe4all
 #define TEST_DATA_LEN	64
@@ -63,11 +62,6 @@
 static bool unpriv_disabled = false;
 static int skips;
 static bool verbose = false;
-
-struct kfunc_btf_id_pair {
-	const char *kfunc;
-	int insn_idx;
-};
 
 struct bpf_test {
 	const char *descr;
@@ -92,13 +86,6 @@ struct bpf_test {
 	int fixup_map_array_small[MAX_FIXUPS];
 	int fixup_sk_storage_map[MAX_FIXUPS];
 	int fixup_map_event_output[MAX_FIXUPS];
-	int fixup_map_reuseport_array[MAX_FIXUPS];
-	int fixup_map_ringbuf[MAX_FIXUPS];
-	struct kfunc_btf_id_pair fixup_kfunc_btf_id[MAX_FIXUPS];
-	/* Expected verifier log output for result REJECT or VERBOSE_ACCEPT.
-	 * Can be a tab-separated sequence of expected strings. An empty string
-	 * means no log verification.
-	 */
 	const char *errstr;
 	const char *errstr_unpriv;
 	uint32_t insn_processed;
@@ -112,7 +99,7 @@ struct bpf_test {
 	enum bpf_prog_type prog_type;
 	uint8_t flags;
 	void (*fill_helper)(struct bpf_test *self);
-	int runs;
+	uint8_t runs;
 #define bpf_testdata_struct_t					\
 	struct {						\
 		uint32_t retval, retval_unpriv;			\
@@ -126,7 +113,6 @@ struct bpf_test {
 		bpf_testdata_struct_t retvals[MAX_TEST_RUNS];
 	};
 	enum bpf_attach_type expected_attach_type;
-	const char *kfunc;
 };
 
 /* Note we want this to be 64 bit aligned so that the end of our array is
@@ -308,78 +294,6 @@ static void bpf_fill_scale(struct bpf_test *self)
 	}
 }
 
-static int bpf_fill_torturous_jumps_insn_1(struct bpf_insn *insn)
-{
-	unsigned int len = 259, hlen = 128;
-	int i;
-
-	insn[0] = BPF_EMIT_CALL(BPF_FUNC_get_prandom_u32);
-	for (i = 1; i <= hlen; i++) {
-		insn[i]        = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, i, hlen);
-		insn[i + hlen] = BPF_JMP_A(hlen - i);
-	}
-	insn[len - 2] = BPF_MOV64_IMM(BPF_REG_0, 1);
-	insn[len - 1] = BPF_EXIT_INSN();
-
-	return len;
-}
-
-static int bpf_fill_torturous_jumps_insn_2(struct bpf_insn *insn)
-{
-	unsigned int len = 4100, jmp_off = 2048;
-	int i, j;
-
-	insn[0] = BPF_EMIT_CALL(BPF_FUNC_get_prandom_u32);
-	for (i = 1; i <= jmp_off; i++) {
-		insn[i] = BPF_JMP_IMM(BPF_JEQ, BPF_REG_0, i, jmp_off);
-	}
-	insn[i++] = BPF_JMP_A(jmp_off);
-	for (; i <= jmp_off * 2 + 1; i+=16) {
-		for (j = 0; j < 16; j++) {
-			insn[i + j] = BPF_JMP_A(16 - j - 1);
-		}
-	}
-
-	insn[len - 2] = BPF_MOV64_IMM(BPF_REG_0, 2);
-	insn[len - 1] = BPF_EXIT_INSN();
-
-	return len;
-}
-
-static void bpf_fill_torturous_jumps(struct bpf_test *self)
-{
-	struct bpf_insn *insn = self->fill_insns;
-	int i = 0;
-
-	switch (self->retval) {
-	case 1:
-		self->prog_len = bpf_fill_torturous_jumps_insn_1(insn);
-		return;
-	case 2:
-		self->prog_len = bpf_fill_torturous_jumps_insn_2(insn);
-		return;
-	case 3:
-		/* main */
-		insn[i++] = BPF_RAW_INSN(BPF_JMP|BPF_CALL, 0, 1, 0, 4);
-		insn[i++] = BPF_RAW_INSN(BPF_JMP|BPF_CALL, 0, 1, 0, 262);
-		insn[i++] = BPF_ST_MEM(BPF_B, BPF_REG_10, -32, 0);
-		insn[i++] = BPF_MOV64_IMM(BPF_REG_0, 3);
-		insn[i++] = BPF_EXIT_INSN();
-
-		/* subprog 1 */
-		i += bpf_fill_torturous_jumps_insn_1(insn + i);
-
-		/* subprog 2 */
-		i += bpf_fill_torturous_jumps_insn_2(insn + i);
-
-		self->prog_len = i;
-		return;
-	default:
-		self->prog_len = 0;
-		break;
-	}
-}
-
 /* BPF_SK_LOOKUP contains 13 instructions, if you need to fix up maps */
 #define BPF_SK_LOOKUP(func)						\
 	/* struct bpf_sock_tuple tuple = {} */				\
@@ -494,10 +408,10 @@ static void update_map(int fd, int index)
 	assert(!bpf_map_update_elem(fd, &index, &value, 0));
 }
 
-static int create_prog_dummy_simple(enum bpf_prog_type prog_type, int ret)
+static int create_prog_dummy1(enum bpf_prog_type prog_type)
 {
 	struct bpf_insn prog[] = {
-		BPF_MOV64_IMM(BPF_REG_0, ret),
+		BPF_MOV64_IMM(BPF_REG_0, 42),
 		BPF_EXIT_INSN(),
 	};
 
@@ -505,15 +419,14 @@ static int create_prog_dummy_simple(enum bpf_prog_type prog_type, int ret)
 				ARRAY_SIZE(prog), "GPL", 0, NULL, 0);
 }
 
-static int create_prog_dummy_loop(enum bpf_prog_type prog_type, int mfd,
-				  int idx, int ret)
+static int create_prog_dummy2(enum bpf_prog_type prog_type, int mfd, int idx)
 {
 	struct bpf_insn prog[] = {
 		BPF_MOV64_IMM(BPF_REG_3, idx),
 		BPF_LD_MAP_FD(BPF_REG_2, mfd),
 		BPF_RAW_INSN(BPF_JMP | BPF_CALL, 0, 0, 0,
 			     BPF_FUNC_tail_call),
-		BPF_MOV64_IMM(BPF_REG_0, ret),
+		BPF_MOV64_IMM(BPF_REG_0, 41),
 		BPF_EXIT_INSN(),
 	};
 
@@ -522,9 +435,10 @@ static int create_prog_dummy_loop(enum bpf_prog_type prog_type, int mfd,
 }
 
 static int create_prog_array(enum bpf_prog_type prog_type, uint32_t max_elem,
-			     int p1key, int p2key, int p3key)
+			     int p1key)
 {
-	int mfd, p1fd, p2fd, p3fd;
+	int p2key = 1;
+	int mfd, p1fd, p2fd;
 
 	mfd = bpf_create_map(BPF_MAP_TYPE_PROG_ARRAY, sizeof(int),
 			     sizeof(int), max_elem, 0);
@@ -535,24 +449,23 @@ static int create_prog_array(enum bpf_prog_type prog_type, uint32_t max_elem,
 		return -1;
 	}
 
-	p1fd = create_prog_dummy_simple(prog_type, 42);
-	p2fd = create_prog_dummy_loop(prog_type, mfd, p2key, 41);
-	p3fd = create_prog_dummy_simple(prog_type, 24);
-	if (p1fd < 0 || p2fd < 0 || p3fd < 0)
-		goto err;
+	p1fd = create_prog_dummy1(prog_type);
+	p2fd = create_prog_dummy2(prog_type, mfd, p2key);
+	if (p1fd < 0 || p2fd < 0)
+		goto out;
 	if (bpf_map_update_elem(mfd, &p1key, &p1fd, BPF_ANY) < 0)
-		goto err;
+		goto out;
 	if (bpf_map_update_elem(mfd, &p2key, &p2fd, BPF_ANY) < 0)
-		goto err;
-	if (bpf_map_update_elem(mfd, &p3key, &p3fd, BPF_ANY) < 0) {
-err:
-		close(mfd);
-		mfd = -1;
-	}
-	close(p3fd);
+		goto out;
 	close(p2fd);
 	close(p1fd);
+
 	return mfd;
+out:
+	close(p2fd);
+	close(p1fd);
+	close(mfd);
+	return -1;
 }
 
 static int create_map_in_map(void)
@@ -723,9 +636,6 @@ static void do_test_fixup(struct bpf_test *test, enum bpf_prog_type prog_type,
 	int *fixup_map_array_small = test->fixup_map_array_small;
 	int *fixup_sk_storage_map = test->fixup_sk_storage_map;
 	int *fixup_map_event_output = test->fixup_map_event_output;
-	int *fixup_map_reuseport_array = test->fixup_map_reuseport_array;
-	int *fixup_map_ringbuf = test->fixup_map_ringbuf;
-	struct kfunc_btf_id_pair *fixup_kfunc_btf_id = test->fixup_kfunc_btf_id;
 
 	if (test->fill_helper) {
 		test->fill_insns = calloc(MAX_TEST_INSNS, sizeof(struct bpf_insn));
@@ -774,7 +684,7 @@ static void do_test_fixup(struct bpf_test *test, enum bpf_prog_type prog_type,
 	}
 
 	if (*fixup_prog1) {
-		map_fds[4] = create_prog_array(prog_type, 4, 0, 1, 2);
+		map_fds[4] = create_prog_array(prog_type, 4, 0);
 		do {
 			prog[*fixup_prog1].imm = map_fds[4];
 			fixup_prog1++;
@@ -782,7 +692,7 @@ static void do_test_fixup(struct bpf_test *test, enum bpf_prog_type prog_type,
 	}
 
 	if (*fixup_prog2) {
-		map_fds[5] = create_prog_array(prog_type, 8, 7, 1, 2);
+		map_fds[5] = create_prog_array(prog_type, 8, 7);
 		do {
 			prog[*fixup_prog2].imm = map_fds[5];
 			fixup_prog2++;
@@ -895,56 +805,12 @@ static void do_test_fixup(struct bpf_test *test, enum bpf_prog_type prog_type,
 			fixup_map_event_output++;
 		} while (*fixup_map_event_output);
 	}
-	if (*fixup_map_reuseport_array) {
-		map_fds[19] = __create_map(BPF_MAP_TYPE_REUSEPORT_SOCKARRAY,
-					   sizeof(u32), sizeof(u64), 1, 0);
-		do {
-			prog[*fixup_map_reuseport_array].imm = map_fds[19];
-			fixup_map_reuseport_array++;
-		} while (*fixup_map_reuseport_array);
-	}
-	if (*fixup_map_ringbuf) {
-		map_fds[20] = create_map(BPF_MAP_TYPE_RINGBUF, 0,
-					   0, 4096);
-		do {
-			prog[*fixup_map_ringbuf].imm = map_fds[20];
-			fixup_map_ringbuf++;
-		} while (*fixup_map_ringbuf);
-	}
-
-	/* Patch in kfunc BTF IDs */
-	if (fixup_kfunc_btf_id->kfunc) {
-		struct btf *btf;
-		int btf_id;
-
-		do {
-			btf_id = 0;
-			btf = btf__load_vmlinux_btf();
-			if (btf) {
-				btf_id = btf__find_by_name_kind(btf,
-								fixup_kfunc_btf_id->kfunc,
-								BTF_KIND_FUNC);
-				btf_id = btf_id < 0 ? 0 : btf_id;
-			}
-			btf__free(btf);
-			prog[fixup_kfunc_btf_id->insn_idx].imm = btf_id;
-			fixup_kfunc_btf_id++;
-		} while (fixup_kfunc_btf_id->kfunc);
-	}
 }
-
-struct libcap {
-	struct __user_cap_header_struct hdr;
-	struct __user_cap_data_struct data[2];
-};
 
 static int set_admin(bool admin)
 {
 	cap_t caps;
-	/* need CAP_BPF, CAP_NET_ADMIN, CAP_PERFMON to load progs */
-	const cap_value_t cap_net_admin = CAP_NET_ADMIN;
-	const cap_value_t cap_sys_admin = CAP_SYS_ADMIN;
-	struct libcap *cap;
+	const cap_value_t cap_val = CAP_SYS_ADMIN;
 	int ret = -1;
 
 	caps = cap_get_proc();
@@ -952,25 +818,10 @@ static int set_admin(bool admin)
 		perror("cap_get_proc");
 		return -1;
 	}
-	cap = (struct libcap *)caps;
-	if (cap_set_flag(caps, CAP_EFFECTIVE, 1, &cap_sys_admin, CAP_CLEAR)) {
-		perror("cap_set_flag clear admin");
-		goto out;
-	}
-	if (cap_set_flag(caps, CAP_EFFECTIVE, 1, &cap_net_admin,
+	if (cap_set_flag(caps, CAP_EFFECTIVE, 1, &cap_val,
 				admin ? CAP_SET : CAP_CLEAR)) {
-		perror("cap_set_flag set_or_clear net");
+		perror("cap_set_flag");
 		goto out;
-	}
-	/* libcap is likely old and simply ignores CAP_BPF and CAP_PERFMON,
-	 * so update effective bits manually
-	 */
-	if (admin) {
-		cap->data[1].effective |= 1 << (38 /* CAP_PERFMON */ - 32);
-		cap->data[1].effective |= 1 << (39 /* CAP_BPF */ - 32);
-	} else {
-		cap->data[1].effective &= ~(1 << (38 - 32));
-		cap->data[1].effective &= ~(1 << (39 - 32));
 	}
 	if (cap_set_proc(caps)) {
 		perror("cap_set_proc");
@@ -989,36 +840,19 @@ static int do_prog_test_run(int fd_prog, bool unpriv, uint32_t expected_val,
 	__u8 tmp[TEST_DATA_LEN << 2];
 	__u32 size_tmp = sizeof(tmp);
 	uint32_t retval;
-	int err, saved_errno;
+	int err;
 
 	if (unpriv)
 		set_admin(true);
 	err = bpf_prog_test_run(fd_prog, 1, data, size_data,
 				tmp, &size_tmp, &retval, NULL);
-	saved_errno = errno;
-
 	if (unpriv)
 		set_admin(false);
-
-	if (err) {
-		switch (saved_errno) {
-		case 524/*ENOTSUPP*/:
-			printf("Did not run the program (not supported) ");
-			return 0;
-		case EPERM:
-			if (unpriv) {
-				printf("Did not run the program (no permission) ");
-				return 0;
-			}
-			/* fallthrough; */
-		default:
-			printf("FAIL: Unexpected bpf_prog_test_run error (%s) ",
-				strerror(saved_errno));
-			return err;
-		}
+	if (err && errno != 524/*ENOTSUPP*/ && errno != EPERM) {
+		printf("Unexpected bpf_prog_test_run error ");
+		return err;
 	}
-
-	if (retval != expected_val &&
+	if (!err && retval != expected_val &&
 	    expected_val != POINTER_VALUE) {
 		printf("FAIL retval %d != %d ", retval, expected_val);
 		return 1;
@@ -1027,19 +861,13 @@ static int do_prog_test_run(int fd_prog, bool unpriv, uint32_t expected_val,
 	return 0;
 }
 
-/* Returns true if every part of exp (tab-separated) appears in log, in order.
- *
- * If exp is an empty string, returns true.
- */
 static bool cmp_str_seq(const char *log, const char *exp)
 {
-	char needle[200];
+	char needle[80];
 	const char *p, *q;
 	int len;
 
 	do {
-		if (!strlen(exp))
-			break;
 		p = strchr(exp, '\t');
 		if (!p)
 			p = exp + strlen(exp);
@@ -1053,7 +881,7 @@ static bool cmp_str_seq(const char *log, const char *exp)
 		needle[len] = 0;
 		q = strstr(log, needle);
 		if (!q) {
-			printf("FAIL\nUnexpected verifier log!\n"
+			printf("FAIL\nUnexpected verifier log in successful load!\n"
 			       "EXP: %s\nRES:\n", needle);
 			return false;
 		}
@@ -1073,7 +901,6 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 	int run_errs, run_successes;
 	int map_fds[MAX_NR_MAPS];
 	const char *expected_err;
-	int saved_errno;
 	int fixup_skips;
 	__u32 pflags;
 	int i, err;
@@ -1115,33 +942,11 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 	attr.insns = prog;
 	attr.insns_cnt = prog_len;
 	attr.license = "GPL";
-	if (verbose)
-		attr.log_level = 1;
-	else if (expected_ret == VERBOSE_ACCEPT)
-		attr.log_level = 2;
-	else
-		attr.log_level = 4;
+	attr.log_level = verbose || expected_ret == VERBOSE_ACCEPT ? 1 : 4;
 	attr.prog_flags = pflags;
 
-	if (prog_type == BPF_PROG_TYPE_TRACING && test->kfunc) {
-		attr.attach_btf_id = libbpf_find_vmlinux_btf_id(test->kfunc,
-						attr.expected_attach_type);
-		if (attr.attach_btf_id < 0) {
-			printf("FAIL\nFailed to find BTF ID for '%s'!\n",
-				test->kfunc);
-			(*errors)++;
-			return;
-		}
-	}
-
 	fd_prog = bpf_load_program_xattr(&attr, bpf_vlog, sizeof(bpf_vlog));
-	saved_errno = errno;
-
-	/* BPF_PROG_TYPE_TRACING requires more setup and
-	 * bpf_probe_prog_type won't give correct answer
-	 */
-	if (fd_prog < 0 && prog_type != BPF_PROG_TYPE_TRACING &&
-	    !bpf_probe_prog_type(prog_type, 0)) {
+	if (fd_prog < 0 && !bpf_probe_prog_type(prog_type, 0)) {
 		printf("SKIP (unsupported program type %d)\n", prog_type);
 		skips++;
 		goto close_fds;
@@ -1152,7 +957,7 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 	if (expected_ret == ACCEPT || expected_ret == VERBOSE_ACCEPT) {
 		if (fd_prog < 0) {
 			printf("FAIL\nFailed to load prog '%s'!\n",
-			       strerror(saved_errno));
+			       strerror(errno));
 			goto fail_log;
 		}
 #ifndef CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS
@@ -1168,7 +973,7 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 			printf("FAIL\nUnexpected success to load!\n");
 			goto fail_log;
 		}
-		if (!expected_err || !cmp_str_seq(bpf_vlog, expected_err)) {
+		if (!expected_err || !strstr(bpf_vlog, expected_err)) {
 			printf("FAIL\nUnexpected error message!\n\tEXP: %s\n\tRES: %s\n",
 			      expected_err, bpf_vlog);
 			goto fail_log;
@@ -1193,7 +998,7 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 
 	run_errs = 0;
 	run_successes = 0;
-	if (!alignment_prevented_execution && fd_prog >= 0 && test->runs >= 0) {
+	if (!alignment_prevented_execution && fd_prog >= 0) {
 		uint32_t expected_val;
 		int i;
 
@@ -1246,11 +1051,9 @@ fail_log:
 
 static bool is_admin(void)
 {
-	cap_flag_value_t net_priv = CAP_CLEAR;
-	bool perfmon_priv = false;
-	bool bpf_priv = false;
-	struct libcap *cap;
 	cap_t caps;
+	cap_flag_value_t sysadmin = CAP_CLEAR;
+	const cap_value_t cap_val = CAP_SYS_ADMIN;
 
 #ifdef CAP_IS_SUPPORTED
 	if (!CAP_IS_SUPPORTED(CAP_SETFCAP)) {
@@ -1263,14 +1066,11 @@ static bool is_admin(void)
 		perror("cap_get_proc");
 		return false;
 	}
-	cap = (struct libcap *)caps;
-	bpf_priv = cap->data[1].effective & (1 << (39/* CAP_BPF */ - 32));
-	perfmon_priv = cap->data[1].effective & (1 << (38/* CAP_PERFMON */ - 32));
-	if (cap_get_flag(caps, CAP_NET_ADMIN, CAP_EFFECTIVE, &net_priv))
-		perror("cap_get_flag NET");
+	if (cap_get_flag(caps, cap_val, CAP_EFFECTIVE, &sysadmin))
+		perror("cap_get_flag");
 	if (cap_free(caps))
 		perror("cap_free");
-	return bpf_priv && perfmon_priv && net_priv == CAP_SET;
+	return (sysadmin == CAP_SET);
 }
 
 static void get_unpriv_disabled()
@@ -1291,19 +1091,6 @@ static void get_unpriv_disabled()
 
 static bool test_as_unpriv(struct bpf_test *test)
 {
-#ifndef CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS
-	/* Some architectures have strict alignment requirements. In
-	 * that case, the BPF verifier detects if a program has
-	 * unaligned accesses and rejects them. A user can pass
-	 * BPF_F_ANY_ALIGNMENT to a program to override this
-	 * check. That, however, will only work when a privileged user
-	 * loads a program. An unprivileged user loading a program
-	 * with this flag will be rejected prior entering the
-	 * verifier.
-	 */
-	if (test->flags & F_NEEDS_EFFICIENT_UNALIGNED_ACCESS)
-		return false;
-#endif
 	return !test->prog_type ||
 	       test->prog_type == BPF_PROG_TYPE_SOCKET_FILTER ||
 	       test->prog_type == BPF_PROG_TYPE_CGROUP_SKB;

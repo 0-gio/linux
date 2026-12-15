@@ -30,7 +30,6 @@
 #include <linux/spinlock.h>
 #include <linux/string.h>
 #include <linux/export.h>
-#include <linux/dma-map-ops.h>
 #include <asm/hardware.h>
 #include <asm/io.h>
 #include <asm/pdc.h>
@@ -133,13 +132,14 @@ static int parisc_driver_probe(struct device *dev)
 	return rc;
 }
 
-static void __exit parisc_driver_remove(struct device *dev)
+static int __exit parisc_driver_remove(struct device *dev)
 {
 	struct parisc_device *pa_dev = to_parisc_device(dev);
 	struct parisc_driver *pa_drv = to_parisc_driver(dev->driver);
-
 	if (pa_drv->remove)
 		pa_drv->remove(pa_dev);
+
+	return 0;
 }
 	
 
@@ -882,13 +882,15 @@ void __init walk_central_bus(void)
 			&root);
 }
 
-static __init void print_parisc_device(struct parisc_device *dev)
+static void print_parisc_device(struct parisc_device *dev)
 {
-	static int count __initdata;
+	char hw_path[64];
+	static int count;
 
-	pr_info("%d. %s at %pap { type:%d, hv:%#x, sv:%#x, rev:%#x }",
-		++count, dev->name, &(dev->hpa.start), dev->id.hw_type,
-		dev->id.hversion, dev->id.sversion, dev->id.hversion_rev);
+	print_pa_hwpath(dev, hw_path);
+	pr_info("%d. %s at %pap [%s] { %d, 0x%x, 0x%.3x, 0x%.5x }",
+		++count, dev->name, &(dev->hpa.start), hw_path, dev->id.hw_type,
+		dev->id.hversion_rev, dev->id.hversion, dev->id.sversion);
 
 	if (dev->num_addrs) {
 		int k;
@@ -1077,7 +1079,7 @@ static __init int qemu_print_iodc_data(struct device *lin_dev, void *data)
 
 
 
-static __init int print_one_device(struct device * dev, void * data)
+static int print_one_device(struct device * dev, void * data)
 {
 	struct parisc_device * pdev = to_parisc_device(dev);
 

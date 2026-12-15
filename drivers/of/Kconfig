@@ -70,8 +70,21 @@ config OF_IRQ
 	def_bool y
 	depends on !SPARC && IRQ_DOMAIN
 
+config OF_NET
+	depends on NETDEVICES
+	def_bool y
+
+config OF_MDIO
+	def_tristate PHYLIB
+	depends on PHYLIB
+	select FIXED_PHY
+	help
+	  OpenFirmware MDIO bus (Ethernet PHY) accessors
+
 config OF_RESERVED_MEM
-	def_bool OF_EARLY_FLATTREE
+	bool
+	depends on OF_EARLY_FLATTREE
+	default y if DMA_DECLARE_COHERENT || DMA_CMA
 
 config OF_RESOLVE
 	bool
@@ -93,5 +106,17 @@ config OF_NUMA
 config OF_DMA_DEFAULT_COHERENT
 	# arches should select this if DMA is coherent by default for OF devices
 	bool
+
+config OF_AVM_DT
+    bool
+    def_bool y
+    help
+      Functions to populate AVM's hw_config_table and read AVM interrupt information from Device Tree
+
+config OF_AVM_DT_ENV
+    bool
+    def_bool y
+    help
+      Set this if Urlader environment is passed in the Device Tree
 
 endif # OF

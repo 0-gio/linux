@@ -18,16 +18,12 @@
 #include <linux/spinlock.h>
 #include <linux/fs.h>
 #include <linux/proc_fs.h>
-#include <linux/pseudo_fs.h>
 #include <linux/sched.h>
 #include <linux/seq_file.h>
 #include <linux/device.h>
 #include <linux/pfn.h>
 #include <linux/mm.h>
-#include <linux/mount.h>
 #include <linux/resource_ext.h>
-#include <uapi/linux/magic.h>
-#include <linux/gpio.h>
 #include <asm/io.h>
 
 
@@ -47,6 +43,39 @@ struct resource iomem_resource = {
 };
 EXPORT_SYMBOL(iomem_resource);
 
+#ifdef CONFIG_AVM_ENHANCED
+struct resource sflash_resource = {
+    .name   = "SFLASH",
+    .start  = 0,
+    .end    = 1024*1024,
+    .flags  = IORESOURCE_MEM,
+};
+EXPORT_SYMBOL(sflash_resource);
+
+struct resource nand_flash_resource = {
+    .name   = "NAND",
+    .start  = 0,
+    .end    = 1024*1024, /*--- Angaben in MByte ---*/ 
+    .flags  = IORESOURCE_MEM,
+};
+EXPORT_SYMBOL(nand_flash_resource);
+
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+#   if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) || defined (CONFIG_SOC_QCA953X)
+    .end    = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
+#   elif defined (CONFIG_ARCH_IPQ806X_DT)
+    .end    = 69,
+#   else /*--- #if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) ---*/
+    .end    = 64,
+#   endif /*--- #else ---*/ /*--- #if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) ---*/
+    .flags  = IORESOURCE_IO
+};
+EXPORT_SYMBOL(gpio_resource);
+
+#endif /* CONFIG_AVM_ENHANCED */
+
 /* constraints to be met while allocating resources */
 struct resource_constraint {
 	resource_size_t min, max, align;
@@ -57,8 +86,20 @@ struct resource_constraint {
 
 static DEFINE_RWLOCK(resource_lock);
 
-static struct resource *next_resource(struct resource *p)
+/*
+ * For memory hotplug, there is no way to free resource entries allocated
+ * by boot mem after the system is up. So for reusing the resource entry
+ * we need to remember the resource.
+ */
+static struct resource *bootmem_resource_free;
+static DEFINE_SPINLOCK(bootmem_resource_lock);
+
+static struct resource *next_resource(struct resource *p, bool sibling_only)
 {
+	/* Caller wants to traverse through siblings only */
+	if (sibling_only)
+		return p->sibling;
+
 	if (p->child)
 		return p->child;
 	while (!p->sibling && p->parent)
@@ -70,7 +111,7 @@ static void *r_next(struct seq_file *m, void *v, loff_t *pos)
 {
 	struct resource *p = v;
 	(*pos)++;
-	return (void *)next_resource(p);
+	return (void *)next_resource(p, false);
 }
 
 #ifdef CONFIG_PROC_FS
@@ -128,63 +169,77 @@ static const struct seq_operations resource_op = {
 	.show	= r_show,
 };
 
-#if defined(CONFIG_AVM_ENHANCED)
-struct resource gpio_resource = {
-    .name   = "gpio",
-    .start  = 0,
-    .end    = ARCH_NR_GPIOS,
-	.flags	= IORESOURCE_IO
-};
-EXPORT_SYMBOL(gpio_resource);
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int iogpio_open(struct inode *inode, struct file *file)
-{
-	int res = seq_open(file, &resource_op);
-	if (!res) {
-		struct seq_file *m = file->private_data;
-		m->private = &gpio_resource;
-	}
-	return res;
-}
-
-static struct proc_ops proc_gpio_operations = {
-    .proc_open		= iogpio_open,
-    .proc_read		= seq_read,
-    .proc_lseek		= seq_lseek,
-    .proc_release	= seq_release,
-};
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
 static int __init ioresources_init(void)
 {
 	proc_create_seq_data("ioports", 0, NULL, &resource_op,
 			&ioport_resource);
 	proc_create_seq_data("iomem", 0, NULL, &resource_op, &iomem_resource);
-#if defined(CONFIG_AVM_ENHANCED)
-	proc_create("iogpio", 0, NULL, &proc_gpio_operations);
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	return 0;
 }
 __initcall(ioresources_init);
 
 #endif /* CONFIG_PROC_FS */
 
+#ifdef CONFIG_AVM_ENHANCED
+void print_resource_tree(struct resource *root __attribute__ ((unused)), unsigned int level __attribute__ ((unused)))
+{
+#if defined(DEBUG_RESOURCE)
+	static const char *indent[] = {
+		"  ",
+		"    ",
+		"      ",
+		"        ",
+		"          ",
+		"            ",
+		"              ",
+		"                "
+	};
+
+	if (level == 0)
+		printk(KERN_ERR "[resource-tree] ");
+	while (root) {
+		printk(KERN_ERR "%d:%s[%s] (0x%pa - 0x%pa)\n", level, indent[level], root->name, &root->start, &root->end);
+		if (root->child) {
+			print_resource_tree(root->child, level + 1);
+		}
+		root = root->sibling;
+	}
+#endif /*--- #if defined(DEBUG_RESOURCE) ---*/
+}
+#endif
+
 static void free_resource(struct resource *res)
 {
-	/**
-	 * If the resource was allocated using memblock early during boot
-	 * we'll leak it here: we can only return full pages back to the
-	 * buddy and trying to be smart and reusing them eventually in
-	 * alloc_resource() overcomplicates resource handling.
-	 */
-	if (res && PageSlab(virt_to_head_page(res)))
+	if (!res)
+		return;
+
+	if (!PageSlab(virt_to_head_page(res))) {
+		spin_lock(&bootmem_resource_lock);
+		res->sibling = bootmem_resource_free;
+		bootmem_resource_free = res;
+		spin_unlock(&bootmem_resource_lock);
+	} else {
 		kfree(res);
+	}
 }
 
 static struct resource *alloc_resource(gfp_t flags)
 {
-	return kzalloc(sizeof(struct resource), flags);
+	struct resource *res = NULL;
+
+	spin_lock(&bootmem_resource_lock);
+	if (bootmem_resource_free) {
+		res = bootmem_resource_free;
+		bootmem_resource_free = res->sibling;
+	}
+	spin_unlock(&bootmem_resource_lock);
+
+	if (res)
+		memset(res, 0, sizeof(struct resource));
+	else
+		res = kzalloc(sizeof(struct resource), flags);
+
+	return res;
 }
 
 /* Return the conflict entry if you can't request it */
@@ -193,13 +248,30 @@ static struct resource * __request_resource(struct resource *root, struct resour
 	resource_size_t start = new->start;
 	resource_size_t end = new->end;
 	struct resource *tmp, **p;
+#if defined(CONFIG_AVM_ENHANCED) && defined(DEBUG_RESOURCE)
+	const int debug_resource = 1;
+#else
+	const int debug_resource = 0;
+#endif
 
-	if (end < start)
+	if (end < start) {
+		if (debug_resource)
+			pr_err("[request_resource] %s: end 0x%pa < start "
+			       "0x%pa\n", new->name, &end, &start);
 		return root;
-	if (start < root->start)
+	}
+	if (start < root->start) {
+		if (debug_resource)
+			pr_err("[request_resource] %s: start 0x%pa < root->start "
+			       "0x%pa\n", new->name, &start, &root->start);
 		return root;
-	if (end > root->end)
+	}
+	if (end > root->end) {
+		if (debug_resource)
+			pr_err("[request_resource] %s: end 0x%pa > root->end "
+			       "0x%pa\n", new->name, &end, &root->end);
 		return root;
+	}
 	p = &root->child;
 	for (;;) {
 		tmp = *p;
@@ -326,26 +398,29 @@ int release_resource(struct resource *old)
 EXPORT_SYMBOL(release_resource);
 
 /**
- * find_next_iomem_res - Finds the lowest iomem resource that covers part of
- *			 [@start..@end].
+ * Finds the lowest iomem resource that covers part of [@start..@end].  The
+ * caller must specify @start, @end, @flags, and @desc (which may be
+ * IORES_DESC_NONE).
  *
  * If a resource is found, returns 0 and @*res is overwritten with the part
  * of the resource that's within [@start..@end]; if none is found, returns
  * -ENODEV.  Returns -EINVAL for invalid parameters.
  *
+ * This function walks the whole tree and not just first level children
+ * unless @first_lvl is true.
+ *
  * @start:	start address of the resource searched for
  * @end:	end address of same resource
  * @flags:	flags which the resource must have
  * @desc:	descriptor the resource must have
+ * @first_lvl:	walk only the first level children, if set
  * @res:	return ptr, if resource found
- *
- * The caller must specify @start, @end, @flags, and @desc
- * (which may be IORES_DESC_NONE).
  */
 static int find_next_iomem_res(resource_size_t start, resource_size_t end,
 			       unsigned long flags, unsigned long desc,
-			       struct resource *res)
+			       bool first_lvl, struct resource *res)
 {
+	bool siblings_only = true;
 	struct resource *p;
 
 	if (!res)
@@ -356,7 +431,7 @@ static int find_next_iomem_res(resource_size_t start, resource_size_t end,
 
 	read_lock(&resource_lock);
 
-	for (p = iomem_resource.child; p; p = next_resource(p)) {
+	for (p = iomem_resource.child; p; p = next_resource(p, siblings_only)) {
 		/* If we passed the resource we are looking for, stop */
 		if (p->start > end) {
 			p = NULL;
@@ -366,6 +441,13 @@ static int find_next_iomem_res(resource_size_t start, resource_size_t end,
 		/* Skip until we find a range that matches what we look for */
 		if (p->end < start)
 			continue;
+
+		/*
+		 * Now that we found a range that matches what we look for,
+		 * check the flags and the descriptor. If we were not asked to
+		 * use only the first level, start looking at children as well.
+		 */
+		siblings_only = first_lvl;
 
 		if ((p->flags & flags) != flags)
 			continue;
@@ -378,13 +460,10 @@ static int find_next_iomem_res(resource_size_t start, resource_size_t end,
 
 	if (p) {
 		/* copy data */
-		*res = (struct resource) {
-			.start = max(start, p->start),
-			.end = min(end, p->end),
-			.flags = p->flags,
-			.desc = p->desc,
-			.parent = p->parent,
-		};
+		res->start = max(start, p->start);
+		res->end = min(end, p->end);
+		res->flags = p->flags;
+		res->desc = p->desc;
 	}
 
 	read_unlock(&resource_lock);
@@ -393,14 +472,14 @@ static int find_next_iomem_res(resource_size_t start, resource_size_t end,
 
 static int __walk_iomem_res_desc(resource_size_t start, resource_size_t end,
 				 unsigned long flags, unsigned long desc,
-				 void *arg,
+				 bool first_lvl, void *arg,
 				 int (*func)(struct resource *, void *))
 {
 	struct resource res;
 	int ret = -EINVAL;
 
 	while (start < end &&
-	       !find_next_iomem_res(start, end, flags, desc, &res)) {
+	       !find_next_iomem_res(start, end, flags, desc, first_lvl, &res)) {
 		ret = (*func)(&res, arg);
 		if (ret)
 			break;
@@ -412,9 +491,11 @@ static int __walk_iomem_res_desc(resource_size_t start, resource_size_t end,
 }
 
 /**
- * walk_iomem_res_desc - Walks through iomem resources and calls func()
- *			 with matching resource ranges.
- * *
+ * Walks through iomem resources and calls func() with matching resource
+ * ranges. This walks through whole tree and not just first level children.
+ * All the memory ranges which overlap start,end and also match flags and
+ * desc are valid candidates.
+ *
  * @desc: I/O resource descriptor. Use IORES_DESC_NONE to skip @desc check.
  * @flags: I/O resource flags
  * @start: start addr
@@ -422,16 +503,13 @@ static int __walk_iomem_res_desc(resource_size_t start, resource_size_t end,
  * @arg: function argument for the callback @func
  * @func: callback function that is called for each qualifying resource area
  *
- * All the memory ranges which overlap start,end and also match flags and
- * desc are valid candidates.
- *
  * NOTE: For a new descriptor search, define a new IORES_DESC in
  * <linux/ioport.h> and set it in 'desc' of a target resource entry.
  */
 int walk_iomem_res_desc(unsigned long desc, unsigned long flags, u64 start,
 		u64 end, void *arg, int (*func)(struct resource *, void *))
 {
-	return __walk_iomem_res_desc(start, end, flags, desc, arg, func);
+	return __walk_iomem_res_desc(start, end, flags, desc, false, arg, func);
 }
 EXPORT_SYMBOL_GPL(walk_iomem_res_desc);
 
@@ -447,9 +525,10 @@ int walk_system_ram_res(u64 start, u64 end, void *arg,
 {
 	unsigned long flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
 
-	return __walk_iomem_res_desc(start, end, flags, IORES_DESC_NONE, arg,
-				     func);
+	return __walk_iomem_res_desc(start, end, flags, IORES_DESC_NONE, true,
+				     arg, func);
 }
+EXPORT_SYMBOL_GPL(walk_system_ram_res);
 
 /*
  * This function calls the @func callback against all memory ranges, which
@@ -460,14 +539,17 @@ int walk_mem_res(u64 start, u64 end, void *arg,
 {
 	unsigned long flags = IORESOURCE_MEM | IORESOURCE_BUSY;
 
-	return __walk_iomem_res_desc(start, end, flags, IORES_DESC_NONE, arg,
-				     func);
+	return __walk_iomem_res_desc(start, end, flags, IORES_DESC_NONE, true,
+				     arg, func);
 }
 
 /*
  * This function calls the @func callback against all memory ranges of type
  * System RAM which are marked as IORESOURCE_SYSTEM_RAM and IORESOUCE_BUSY.
  * It is to be used only for System RAM.
+ *
+ * This will find System RAM ranges that are children of top-level resources
+ * in addition to top-level System RAM resources.
  */
 int walk_system_ram_range(unsigned long start_pfn, unsigned long nr_pages,
 			  void *arg, int (*func)(unsigned long, unsigned long, void *))
@@ -482,7 +564,8 @@ int walk_system_ram_range(unsigned long start_pfn, unsigned long nr_pages,
 	end = ((u64)(start_pfn + nr_pages) << PAGE_SHIFT) - 1;
 	flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
 	while (start < end &&
-	       !find_next_iomem_res(start, end, flags, IORES_DESC_NONE, &res)) {
+	       !find_next_iomem_res(start, end, flags, IORES_DESC_NONE,
+				    false, &res)) {
 		pfn = PFN_UP(res.start);
 		end_pfn = PFN_DOWN(res.end + 1);
 		if (end_pfn > pfn)
@@ -509,34 +592,6 @@ int __weak page_is_ram(unsigned long pfn)
 }
 EXPORT_SYMBOL_GPL(page_is_ram);
 
-static int __region_intersects(resource_size_t start, size_t size,
-			unsigned long flags, unsigned long desc)
-{
-	struct resource res;
-	int type = 0; int other = 0;
-	struct resource *p;
-
-	res.start = start;
-	res.end = start + size - 1;
-
-	for (p = iomem_resource.child; p ; p = p->sibling) {
-		bool is_type = (((p->flags & flags) == flags) &&
-				((desc == IORES_DESC_NONE) ||
-				 (desc == p->desc)));
-
-		if (resource_overlaps(p, &res))
-			is_type ? type++ : other++;
-	}
-
-	if (type == 0)
-		return REGION_DISJOINT;
-
-	if (other == 0)
-		return REGION_INTERSECTS;
-
-	return REGION_MIXED;
-}
-
 /**
  * region_intersects() - determine intersection of region with known resources
  * @start: region start address
@@ -560,13 +615,31 @@ static int __region_intersects(resource_size_t start, size_t size,
 int region_intersects(resource_size_t start, size_t size, unsigned long flags,
 		      unsigned long desc)
 {
-	int ret;
+	struct resource res;
+	int type = 0; int other = 0;
+	struct resource *p;
+
+	res.start = start;
+	res.end = start + size - 1;
 
 	read_lock(&resource_lock);
-	ret = __region_intersects(start, size, flags, desc);
+	for (p = iomem_resource.child; p ; p = p->sibling) {
+		bool is_type = (((p->flags & flags) == flags) &&
+				((desc == IORES_DESC_NONE) ||
+				 (desc == p->desc)));
+
+		if (resource_overlaps(p, &res))
+			is_type ? type++ : other++;
+	}
 	read_unlock(&resource_lock);
 
-	return ret;
+	if (other == 0)
+		return type ? REGION_INTERSECTS : REGION_DISJOINT;
+
+	if (type)
+		return REGION_MIXED;
+
+	return REGION_DISJOINT;
 }
 EXPORT_SYMBOL_GPL(region_intersects);
 
@@ -603,6 +676,7 @@ static int __find_resource(struct resource *root, struct resource *old,
 	struct resource *this = root->child;
 	struct resource tmp = *new, avail, alloc;
 
+	tmp.flags = new->flags;
 	tmp.start = root->start;
 	/*
 	 * Skip past an allocated resource that starts at 0, since the assignment
@@ -1118,64 +1192,30 @@ resource_size_t resource_alignment(struct resource *res)
 
 static DECLARE_WAIT_QUEUE_HEAD(muxed_resource_wait);
 
-static struct inode *iomem_inode;
-
-#ifdef CONFIG_IO_STRICT_DEVMEM
-static void revoke_iomem(struct resource *res)
-{
-	/* pairs with smp_store_release() in iomem_init_inode() */
-	struct inode *inode = smp_load_acquire(&iomem_inode);
-
-	/*
-	 * Check that the initialization has completed. Losing the race
-	 * is ok because it means drivers are claiming resources before
-	 * the fs_initcall level of init and prevent iomem_get_mapping users
-	 * from establishing mappings.
-	 */
-	if (!inode)
-		return;
-
-	/*
-	 * The expectation is that the driver has successfully marked
-	 * the resource busy by this point, so devmem_is_allowed()
-	 * should start returning false, however for performance this
-	 * does not iterate the entire resource range.
-	 */
-	if (devmem_is_allowed(PHYS_PFN(res->start)) &&
-	    devmem_is_allowed(PHYS_PFN(res->end))) {
-		/*
-		 * *cringe* iomem=relaxed says "go ahead, what's the
-		 * worst that can happen?"
-		 */
-		return;
-	}
-
-	unmap_mapping_range(inode->i_mapping, res->start, resource_size(res), 1);
-}
-#else
-static void revoke_iomem(struct resource *res) {}
-#endif
-
-struct address_space *iomem_get_mapping(void)
-{
-	/*
-	 * This function is only called from file open paths, hence guaranteed
-	 * that fs_initcalls have completed and no need to check for NULL. But
-	 * since revoke_iomem can be called before the initcall we still need
-	 * the barrier to appease checkers.
-	 */
-	return smp_load_acquire(&iomem_inode)->i_mapping;
-}
-
-static int __request_region_locked(struct resource *res, struct resource *parent,
+/**
+ * __request_region - create a new busy resource region
+ * @parent: parent resource descriptor
+ * @start: resource start address
+ * @n: resource region size
+ * @name: reserving caller's ID string
+ * @flags: IO resource flags
+ */
+struct resource * __request_region(struct resource *parent,
 				   resource_size_t start, resource_size_t n,
 				   const char *name, int flags)
 {
 	DECLARE_WAITQUEUE(wait, current);
+	struct resource *res = alloc_resource(GFP_KERNEL);
+	struct resource *orig_parent = parent;
+
+	if (!res)
+		return NULL;
 
 	res->name = name;
 	res->start = start;
 	res->end = start + n - 1;
+
+	write_lock(&resource_lock);
 
 	for (;;) {
 		struct resource *conflict;
@@ -1212,41 +1252,14 @@ static int __request_region_locked(struct resource *res, struct resource *parent
 			continue;
 		}
 		/* Uhhuh, that didn't work out.. */
-		return -EBUSY;
+		free_resource(res);
+		res = NULL;
+		break;
 	}
-
-	return 0;
-}
-
-/**
- * __request_region - create a new busy resource region
- * @parent: parent resource descriptor
- * @start: resource start address
- * @n: resource region size
- * @name: reserving caller's ID string
- * @flags: IO resource flags
- */
-struct resource *__request_region(struct resource *parent,
-				  resource_size_t start, resource_size_t n,
-				  const char *name, int flags)
-{
-	struct resource *res = alloc_resource(GFP_KERNEL);
-	int ret;
-
-	if (!res)
-		return NULL;
-
-	write_lock(&resource_lock);
-	ret = __request_region_locked(res, parent, start, n, name, flags);
 	write_unlock(&resource_lock);
 
-	if (ret) {
-		free_resource(res);
-		return NULL;
-	}
-
-	if (parent == &iomem_resource)
-		revoke_iomem(res);
+	if (res && orig_parent == &iomem_resource)
+		revoke_devmem(res);
 
 	return res;
 }
@@ -1304,6 +1317,7 @@ EXPORT_SYMBOL(__release_region);
 #ifdef CONFIG_MEMORY_HOTREMOVE
 /**
  * release_mem_region_adjustable - release a previously reserved memory region
+ * @parent: parent resource descriptor
  * @start: resource start address
  * @size: resource region size
  *
@@ -1321,28 +1335,21 @@ EXPORT_SYMBOL(__release_region);
  *   assumes that all children remain in the lower address entry for
  *   simplicity.  Enhance this logic when necessary.
  */
-void release_mem_region_adjustable(resource_size_t start, resource_size_t size)
+int release_mem_region_adjustable(struct resource *parent,
+				  resource_size_t start, resource_size_t size)
 {
-	struct resource *parent = &iomem_resource;
-	struct resource *new_res = NULL;
-	bool alloc_nofail = false;
 	struct resource **p;
 	struct resource *res;
+	struct resource *new_res;
 	resource_size_t end;
+	int ret = -EINVAL;
 
 	end = start + size - 1;
-	if (WARN_ON_ONCE((start < parent->start) || (end > parent->end)))
-		return;
+	if ((start < parent->start) || (end > parent->end))
+		return ret;
 
-	/*
-	 * We free up quite a lot of memory on memory hotunplug (esp., memap),
-	 * just before releasing the region. This is highly unlikely to
-	 * fail - let's play save and make it never fail as the caller cannot
-	 * perform any error handling (e.g., trying to re-add memory will fail
-	 * similarly).
-	 */
-retry:
-	new_res = alloc_resource(GFP_KERNEL | (alloc_nofail ? __GFP_NOFAIL : 0));
+	/* The alloc_resource() result gets checked later */
+	new_res = alloc_resource(GFP_KERNEL);
 
 	p = &parent->child;
 	write_lock(&resource_lock);
@@ -1355,6 +1362,21 @@ retry:
 		if (res->start > start || res->end < end) {
 			p = &res->sibling;
 			continue;
+		}
+
+		/*
+		 * All memory regions added from memory-hotplug path have the
+		 * flag IORESOURCE_SYSTEM_RAM. If the resource does not have
+		 * this flag, we know that we are dealing with a resource coming
+		 * from HMM/devm. HMM/devm use another mechanism to add/release
+		 * a resource. This goes via devm_request_mem_region and
+		 * devm_release_mem_region.
+		 * HMM/devm take care to release their resources when they want,
+		 * so if we are dealing with them, let us just back off here.
+		 */
+		if (!(res->flags & IORESOURCE_SYSRAM)) {
+			ret = 0;
+			break;
 		}
 
 		if (!(res->flags & IORESOURCE_MEM))
@@ -1370,23 +1392,20 @@ retry:
 			/* free the whole entry */
 			*p = res->sibling;
 			free_resource(res);
+			ret = 0;
 		} else if (res->start == start && res->end != end) {
 			/* adjust the start */
-			WARN_ON_ONCE(__adjust_resource(res, end + 1,
-						       res->end - end));
+			ret = __adjust_resource(res, end + 1,
+						res->end - end);
 		} else if (res->start != start && res->end == end) {
 			/* adjust the end */
-			WARN_ON_ONCE(__adjust_resource(res, res->start,
-						       start - res->start));
+			ret = __adjust_resource(res, res->start,
+						start - res->start);
 		} else {
-			/* split into two entries - we need a new resource */
+			/* split into two entries */
 			if (!new_res) {
-				new_res = alloc_resource(GFP_ATOMIC);
-				if (!new_res) {
-					alloc_nofail = true;
-					write_unlock(&resource_lock);
-					goto retry;
-				}
+				ret = -ENOMEM;
+				break;
 			}
 			new_res->name = res->name;
 			new_res->start = end + 1;
@@ -1397,8 +1416,9 @@ retry:
 			new_res->sibling = res->sibling;
 			new_res->child = NULL;
 
-			if (WARN_ON_ONCE(__adjust_resource(res, res->start,
-							   start - res->start)))
+			ret = __adjust_resource(res, res->start,
+						start - res->start);
+			if (ret)
 				break;
 			res->sibling = new_res;
 			new_res = NULL;
@@ -1409,68 +1429,9 @@ retry:
 
 	write_unlock(&resource_lock);
 	free_resource(new_res);
+	return ret;
 }
 #endif	/* CONFIG_MEMORY_HOTREMOVE */
-
-#ifdef CONFIG_MEMORY_HOTPLUG
-static bool system_ram_resources_mergeable(struct resource *r1,
-					   struct resource *r2)
-{
-	/* We assume either r1 or r2 is IORESOURCE_SYSRAM_MERGEABLE. */
-	return r1->flags == r2->flags && r1->end + 1 == r2->start &&
-	       r1->name == r2->name && r1->desc == r2->desc &&
-	       !r1->child && !r2->child;
-}
-
-/**
- * merge_system_ram_resource - mark the System RAM resource mergeable and try to
- *	merge it with adjacent, mergeable resources
- * @res: resource descriptor
- *
- * This interface is intended for memory hotplug, whereby lots of contiguous
- * system ram resources are added (e.g., via add_memory*()) by a driver, and
- * the actual resource boundaries are not of interest (e.g., it might be
- * relevant for DIMMs). Only resources that are marked mergeable, that have the
- * same parent, and that don't have any children are considered. All mergeable
- * resources must be immutable during the request.
- *
- * Note:
- * - The caller has to make sure that no pointers to resources that are
- *   marked mergeable are used anymore after this call - the resource might
- *   be freed and the pointer might be stale!
- * - release_mem_region_adjustable() will split on demand on memory hotunplug
- */
-void merge_system_ram_resource(struct resource *res)
-{
-	const unsigned long flags = IORESOURCE_SYSTEM_RAM | IORESOURCE_BUSY;
-	struct resource *cur;
-
-	if (WARN_ON_ONCE((res->flags & flags) != flags))
-		return;
-
-	write_lock(&resource_lock);
-	res->flags |= IORESOURCE_SYSRAM_MERGEABLE;
-
-	/* Try to merge with next item in the list. */
-	cur = res->sibling;
-	if (cur && system_ram_resources_mergeable(res, cur)) {
-		res->end = cur->end;
-		res->sibling = cur->sibling;
-		free_resource(cur);
-	}
-
-	/* Try to merge with previous item in the list. */
-	cur = res->parent->child;
-	while (cur && cur->sibling != res)
-		cur = cur->sibling;
-	if (cur && system_ram_resources_mergeable(cur, res)) {
-		cur->end = res->end;
-		cur->sibling = res->sibling;
-		free_resource(res);
-	}
-	write_unlock(&resource_lock);
-}
-#endif	/* CONFIG_MEMORY_HOTPLUG */
 
 /*
  * Managed region resource
@@ -1773,56 +1734,25 @@ static struct resource *__request_free_mem_region(struct device *dev,
 {
 	resource_size_t end, addr;
 	struct resource *res;
-	struct region_devres *dr = NULL;
 
 	size = ALIGN(size, 1UL << PA_SECTION_SHIFT);
 	end = min_t(unsigned long, base->end, (1UL << MAX_PHYSMEM_BITS) - 1);
 	addr = end - size + 1UL;
 
-	res = alloc_resource(GFP_KERNEL);
-	if (!res)
-		return ERR_PTR(-ENOMEM);
-
-	if (dev) {
-		dr = devres_alloc(devm_region_release,
-				sizeof(struct region_devres), GFP_KERNEL);
-		if (!dr) {
-			free_resource(res);
-			return ERR_PTR(-ENOMEM);
-		}
-	}
-
-	write_lock(&resource_lock);
 	for (; addr > size && addr >= base->start; addr -= size) {
-		if (__region_intersects(addr, size, 0, IORES_DESC_NONE) !=
+		if (region_intersects(addr, size, 0, IORES_DESC_NONE) !=
 				REGION_DISJOINT)
 			continue;
 
-		if (__request_region_locked(res, &iomem_resource, addr, size,
-						name, 0))
-			break;
-
-		if (dev) {
-			dr->parent = &iomem_resource;
-			dr->start = addr;
-			dr->n = size;
-			devres_add(dev, dr);
-		}
-
+		if (dev)
+			res = devm_request_mem_region(dev, addr, size, name);
+		else
+			res = request_mem_region(addr, size, name);
+		if (!res)
+			return ERR_PTR(-ENOMEM);
 		res->desc = IORES_DESC_DEVICE_PRIVATE_MEMORY;
-		write_unlock(&resource_lock);
-
-		/*
-		 * A driver is claiming this region so revoke any mappings.
-		 */
-		revoke_iomem(res);
 		return res;
 	}
-	write_unlock(&resource_lock);
-
-	free_resource(res);
-	if (dr)
-		devres_free(dr);
 
 	return ERR_PTR(-ERANGE);
 }
@@ -1862,49 +1792,5 @@ static int __init strict_iomem(char *str)
 		strict_iomem_checks = 1;
 	return 1;
 }
-
-static int iomem_fs_init_fs_context(struct fs_context *fc)
-{
-	return init_pseudo(fc, DEVMEM_MAGIC) ? 0 : -ENOMEM;
-}
-
-static struct file_system_type iomem_fs_type = {
-	.name		= "iomem",
-	.owner		= THIS_MODULE,
-	.init_fs_context = iomem_fs_init_fs_context,
-	.kill_sb	= kill_anon_super,
-};
-
-static int __init iomem_init_inode(void)
-{
-	static struct vfsmount *iomem_vfs_mount;
-	static int iomem_fs_cnt;
-	struct inode *inode;
-	int rc;
-
-	rc = simple_pin_fs(&iomem_fs_type, &iomem_vfs_mount, &iomem_fs_cnt);
-	if (rc < 0) {
-		pr_err("Cannot mount iomem pseudo filesystem: %d\n", rc);
-		return rc;
-	}
-
-	inode = alloc_anon_inode(iomem_vfs_mount->mnt_sb);
-	if (IS_ERR(inode)) {
-		rc = PTR_ERR(inode);
-		pr_err("Cannot allocate inode for iomem: %d\n", rc);
-		simple_release_fs(&iomem_vfs_mount, &iomem_fs_cnt);
-		return rc;
-	}
-
-	/*
-	 * Publish iomem revocation inode initialized.
-	 * Pairs with smp_load_acquire() in revoke_iomem().
-	 */
-	smp_store_release(&iomem_inode, inode);
-
-	return 0;
-}
-
-fs_initcall(iomem_init_inode);
 
 __setup("iomem=", strict_iomem);

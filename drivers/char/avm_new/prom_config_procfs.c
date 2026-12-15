@@ -12,7 +12,7 @@
 #include <linux/compiler.h>
 
 #include <avm/enh/prom_config.h>
-#include <avm/enh/proc_compat.h>
+#include <avm/compat/proc_fs.h>
 #include "prom_config_internal.h"
 
 #ifdef DEBUG
@@ -109,7 +109,7 @@ static ssize_t avm_prom_config_read(struct file *file, char __user *buf,
 	return simple_read_from_buffer(buf, len, ofs, data->buffer, data->size);
 }
 
-static loff_t avm_prom_config_llseek(struct file *file, loff_t offset, int origin)
+static loff_t avm_prom_config_lseek(struct file *file, loff_t offset, int origin)
 {
 	struct private_data *data = file->private_data;
 
@@ -126,12 +126,12 @@ static int avm_prom_config_release(struct inode *inode, struct file *file)
 	return 0;
 }
 
-static const PROC_COMPAT_FOPS(proc_fops,
-		avm_prom_config_open_procfs,
-		avm_prom_config_read,
-		NULL,
-		avm_prom_config_llseek,
-		avm_prom_config_release);
+static const struct proc_ops proc_ops = {
+	.proc_open = avm_prom_config_open_procfs,
+	.proc_read = avm_prom_config_read,
+	.proc_lseek = avm_prom_config_lseek,
+	.proc_release = avm_prom_config_release,
+};
 
 static const struct file_operations debugfs_fops __maybe_unused = {
 	.open = avm_prom_config_open_debugfs,
@@ -150,7 +150,7 @@ int avm_prom_create_config_proc(enum avm_prom_config_type type)
 	}
 
 	proc_create_data(avm_prom_config_type_name[type], 0, calibprocdir,
-			&proc_fops, (void *)type);
+			&proc_ops, (void *)type);
 
 	return 0;
 }

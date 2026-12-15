@@ -106,14 +106,22 @@ nla_put_failure:
 
 static struct nfc_dev *__get_device_from_cb(struct netlink_callback *cb)
 {
-	const struct genl_dumpit_info *info = genl_dumpit_info(cb);
+	struct nlattr **attrbuf = genl_family_attrbuf(&nfc_genl_family);
 	struct nfc_dev *dev;
+	int rc;
 	u32 idx;
 
-	if (!info->attrs[NFC_ATTR_DEVICE_INDEX])
+	rc = nlmsg_parse_deprecated(cb->nlh,
+				    GENL_HDRLEN + nfc_genl_family.hdrsize,
+				    attrbuf, nfc_genl_family.maxattr,
+				    nfc_genl_policy, NULL);
+	if (rc < 0)
+		return ERR_PTR(rc);
+
+	if (!attrbuf[NFC_ATTR_DEVICE_INDEX])
 		return ERR_PTR(-EINVAL);
 
-	idx = nla_get_u32(info->attrs[NFC_ATTR_DEVICE_INDEX]);
+	idx = nla_get_u32(attrbuf[NFC_ATTR_DEVICE_INDEX]);
 
 	dev = nfc_get_device(idx);
 	if (!dev)
@@ -530,7 +538,7 @@ free_msg:
 
 int nfc_genl_se_connectivity(struct nfc_dev *dev, u8 se_idx)
 {
-	const struct nfc_se *se;
+	struct nfc_se *se;
 	struct sk_buff *msg;
 	void *hdr;
 
@@ -1229,7 +1237,7 @@ static int nfc_genl_fw_download(struct sk_buff *skb, struct genl_info *info)
 	if (!dev)
 		return -ENODEV;
 
-	nla_strscpy(firmware_name, info->attrs[NFC_ATTR_FIRMWARE_NAME],
+	nla_strlcpy(firmware_name, info->attrs[NFC_ATTR_FIRMWARE_NAME],
 		    sizeof(firmware_name));
 
 	rc = nfc_fw_download(dev, firmware_name);
@@ -1442,12 +1450,8 @@ static int nfc_se_io(struct nfc_dev *dev, u32 se_idx,
 	rc = dev->ops->se_io(dev, se_idx, apdu,
 			apdu_length, cb, cb_context);
 
-	device_unlock(&dev->dev);
-	return rc;
-
 error:
 	device_unlock(&dev->dev);
-	kfree(cb_context);
 	return rc;
 }
 
@@ -1501,7 +1505,6 @@ static int nfc_genl_se_io(struct sk_buff *skb, struct genl_info *info)
 	u32 dev_idx, se_idx;
 	u8 *apdu;
 	size_t apdu_len;
-	int rc;
 
 	if (!info->attrs[NFC_ATTR_DEVICE_INDEX] ||
 	    !info->attrs[NFC_ATTR_SE_INDEX] ||
@@ -1515,44 +1518,32 @@ static int nfc_genl_se_io(struct sk_buff *skb, struct genl_info *info)
 	if (!dev)
 		return -ENODEV;
 
-	if (!dev->ops || !dev->ops->se_io) {
-		rc = -EOPNOTSUPP;
-		goto put_dev;
-	}
+	if (!dev->ops || !dev->ops->se_io)
+		return -ENOTSUPP;
 
 	apdu_len = nla_len(info->attrs[NFC_ATTR_SE_APDU]);
-	if (apdu_len == 0) {
-		rc = -EINVAL;
-		goto put_dev;
-	}
+	if (apdu_len == 0)
+		return -EINVAL;
 
 	apdu = nla_data(info->attrs[NFC_ATTR_SE_APDU]);
-	if (!apdu) {
-		rc = -EINVAL;
-		goto put_dev;
-	}
+	if (!apdu)
+		return -EINVAL;
 
 	ctx = kzalloc(sizeof(struct se_io_ctx), GFP_KERNEL);
-	if (!ctx) {
-		rc = -ENOMEM;
-		goto put_dev;
-	}
+	if (!ctx)
+		return -ENOMEM;
 
 	ctx->dev_idx = dev_idx;
 	ctx->se_idx = se_idx;
 
-	rc = nfc_se_io(dev, se_idx, apdu, apdu_len, se_io_cb, ctx);
-
-put_dev:
-	nfc_put_device(dev);
-	return rc;
+	return nfc_se_io(dev, se_idx, apdu, apdu_len, se_io_cb, ctx);
 }
 
 static int nfc_genl_vendor_cmd(struct sk_buff *skb,
 			       struct genl_info *info)
 {
 	struct nfc_dev *dev;
-	const struct nfc_vendor_cmd *cmd;
+	struct nfc_vendor_cmd *cmd;
 	u32 dev_idx, vid, subcmd;
 	u8 *data;
 	size_t data_len;
@@ -1568,21 +1559,14 @@ static int nfc_genl_vendor_cmd(struct sk_buff *skb,
 	subcmd = nla_get_u32(info->attrs[NFC_ATTR_VENDOR_SUBCMD]);
 
 	dev = nfc_get_device(dev_idx);
-	if (!dev)
+	if (!dev || !dev->vendor_cmds || !dev->n_vendor_cmds)
 		return -ENODEV;
-
-	if (!dev->vendor_cmds || !dev->n_vendor_cmds) {
-		err = -ENODEV;
-		goto put_dev;
-	}
 
 	if (info->attrs[NFC_ATTR_VENDOR_DATA]) {
 		data = nla_data(info->attrs[NFC_ATTR_VENDOR_DATA]);
 		data_len = nla_len(info->attrs[NFC_ATTR_VENDOR_DATA]);
-		if (data_len == 0) {
-			err = -EINVAL;
-			goto put_dev;
-		}
+		if (data_len == 0)
+			return -EINVAL;
 	} else {
 		data = NULL;
 		data_len = 0;
@@ -1597,14 +1581,10 @@ static int nfc_genl_vendor_cmd(struct sk_buff *skb,
 		dev->cur_cmd_info = info;
 		err = cmd->doit(dev, data, data_len);
 		dev->cur_cmd_info = NULL;
-		goto put_dev;
+		return err;
 	}
 
-	err = -EOPNOTSUPP;
-
-put_dev:
-	nfc_put_device(dev);
-	return err;
+	return -EOPNOTSUPP;
 }
 
 /* message building helper */
@@ -1724,8 +1704,7 @@ static const struct genl_ops nfc_genl_ops[] = {
 	},
 	{
 		.cmd = NFC_CMD_GET_TARGET,
-		.validate = GENL_DONT_VALIDATE_STRICT |
-			    GENL_DONT_VALIDATE_DUMP_STRICT,
+		.validate = GENL_DONT_VALIDATE_STRICT | GENL_DONT_VALIDATE_DUMP,
 		.dumpit = nfc_genl_dump_targets,
 		.done = nfc_genl_dump_targets_done,
 	},
@@ -1852,9 +1831,9 @@ static int nfc_genl_rcv_nl_event(struct notifier_block *this,
 
 	w = kmalloc(sizeof(*w), GFP_ATOMIC);
 	if (w) {
-		INIT_WORK(&w->w, nfc_urelease_event_work);
+		INIT_WORK((struct work_struct *) w, nfc_urelease_event_work);
 		w->portid = n->portid;
-		schedule_work(&w->w);
+		schedule_work((struct work_struct *) w);
 	}
 
 out:

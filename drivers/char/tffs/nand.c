@@ -15,6 +15,7 @@
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <avm/tffs/tffs.h>
+#include <avm/compat/misc.h>
 #include "local.h"
 #include "nand.h"
 
@@ -243,7 +244,7 @@ static void *TFFS3_NAND_Open(struct tffs_module *this, struct tffs_core_handle *
 	}
 
 	if (state == NULL) {
-		pr_debug("[%s] malloc(%u) failed\n", __func__, sizeof(struct TFFS_NAND_State));
+		pr_debug("[%s] malloc(%zu) failed\n", __func__, sizeof(struct TFFS_NAND_State));
 		goto err_out;
 	}
 
@@ -410,7 +411,7 @@ int num_free_blocks(struct tffs_nand_ctx *ctx)
 
 	result = 0;
 	list_for_each_entry(blk, &(ctx->blk_list), blk_list) {
-		// pr_err("[%s] addr: 0x%llx state: 0x%x free_space: 0x%x used_space: 0x%x max_block_space: 0x%x\n", __func__, blk->blk_addr, blk->state, blk->free_space, blk->used_space, max_block_space(ctx));
+		// pr_err("[%s] addr: 0x%llx state: 0x%x free_space: 0x%x used_space: 0x%zx max_block_space: 0x%x\n", __func__, blk->blk_addr, blk->state, blk->free_space, blk->used_space, max_block_space(ctx));
 		if (blk->state == tffs_blk_active && blk->free_space >= max_block_space(ctx)) {
 			++result;
 		}
@@ -829,7 +830,7 @@ static int do_read(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, lof
 	entry_hdr.revision_nr = 0;
 
 	while (bytes_left > 0) {
-		to_read	 = min(bytes_left, ctx->mtd->writesize);
+		to_read	 = min(bytes_left, (size_t)ctx->mtd->writesize);
 		data_off = mtd_mod_by_ws(read_off, ctx->mtd);
 		page_off = read_off - data_off;
 		end_sect = (data_off + to_read - 1) >> ctx->sector_sft;
@@ -1737,7 +1738,7 @@ static void add_block_entry(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *e
 	blk = entry->block_ptr;
 	if (entry->padded_len > blk->free_space) {
 		pr_debug(
-			"[%s] bogus entry for ID 0x%x at address 0x%llx: Len 0x%x > block free space 0x%x\n",
+			"[%s] bogus entry for ID 0x%x at address 0x%llx: Len 0x%x > block free space 0x%zx\n",
 			__func__, entry->ID, blk->blk_addr + entry->blk_offset, entry->Length,
 			blk->free_space);
 
@@ -1995,7 +1996,7 @@ static int scan_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *block, 
 	block->state	  = tffs_blk_active;
 
 #if 0
-	pr_err("[%s] blk_addr: 0x%llx blkseq_nr: 0x%x sect_per_pg: 0x%x num_bad_pages: 0x%x bad_seen: 0x%x free_start: 0x%llx free_space: 0x%x used_space: 0x%x, erase_cnt: 0x%x\n",
+	pr_err("[%s] blk_addr: 0x%llx blkseq_nr: 0x%x sect_per_pg: 0x%x num_bad_pages: 0x%x bad_seen: 0x%x free_start: 0x%llx free_space: 0x%x used_space: 0x%zx, erase_cnt: 0x%x\n",
 			__func__,
 			block->blk_addr,
 			block->blkseq_nr,
@@ -2498,7 +2499,7 @@ static int scan_mtd(struct tffs_nand_ctx *ctx)
 	list_for_each_entry(nand_blk, &(ctx->blk_list), blk_list) {
 		if (nand_blk->state == tffs_blk_active) {
 			pr_debug(
-				"[%s] block number 0x%x, blk_addr: 0x%llx, free_start: 0x%llx, used: 0x%x\n",
+				"[%s] block number 0x%x, blk_addr: 0x%llx, free_start: 0x%llx, used: 0x%zx\n",
 				__func__, nand_blk->blkseq_nr, nand_blk->blk_addr,
 				nand_blk->free_start, nand_blk->used_space);
 		}

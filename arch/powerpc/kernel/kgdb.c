@@ -26,7 +26,6 @@
 #include <asm/debug.h>
 #include <asm/code-patching.h>
 #include <linux/slab.h>
-#include <asm/inst.h>
 
 /*
  * This table contains the mapping between PowerPC hardware trap types, and
@@ -147,7 +146,7 @@ static int kgdb_handle_breakpoint(struct pt_regs *regs)
 		return 0;
 
 	if (*(u32 *)regs->nip == BREAK_INSTR)
-		regs_add_return_ip(regs, BREAK_INSTR_SIZE);
+		regs->nip += BREAK_INSTR_SIZE;
 
 	return 1;
 }
@@ -372,11 +371,11 @@ int dbg_set_reg(int regno, void *mem, struct pt_regs *regs)
 
 void kgdb_arch_set_pc(struct pt_regs *regs, unsigned long pc)
 {
-	regs_set_return_ip(regs, pc);
+	regs->nip = pc;
 }
 
 /*
- * This function does PowerPC specific processing for interfacing to gdb.
+ * This function does PowerPC specific procesing for interfacing to gdb.
  */
 int kgdb_arch_handle_exception(int vector, int signo, int err_code,
 			       char *remcom_in_buffer, char *remcom_out_buffer,
@@ -394,7 +393,7 @@ int kgdb_arch_handle_exception(int vector, int signo, int err_code,
 	case 'c':
 		/* handle the optional parameter */
 		if (kgdb_hex2long(&ptr, &addr))
-			regs_set_return_ip(linux_regs, addr);
+			linux_regs->nip = addr;
 
 		atomic_set(&kgdb_cpu_doing_single_step, -1);
 		/* set the trace bit if we're stepping */
@@ -402,9 +401,9 @@ int kgdb_arch_handle_exception(int vector, int signo, int err_code,
 #ifdef CONFIG_PPC_ADV_DEBUG_REGS
 			mtspr(SPRN_DBCR0,
 			      mfspr(SPRN_DBCR0) | DBCR0_IC | DBCR0_IDM);
-			regs_set_return_msr(linux_regs, linux_regs->msr | MSR_DE);
+			linux_regs->msr |= MSR_DE;
 #else
-			regs_set_return_msr(linux_regs, linux_regs->msr | MSR_SE);
+			linux_regs->msr |= MSR_SE;
 #endif
 			atomic_set(&kgdb_cpu_doing_single_step,
 				   raw_smp_processor_id());
@@ -417,18 +416,19 @@ int kgdb_arch_handle_exception(int vector, int signo, int err_code,
 
 int kgdb_arch_set_breakpoint(struct kgdb_bkpt *bpt)
 {
-	u32 instr, *addr = (u32 *)bpt->bpt_addr;
 	int err;
+	unsigned int instr;
+	unsigned int *addr = (unsigned int *)bpt->bpt_addr;
 
-	err = get_kernel_nofault(instr, addr);
+	err = probe_kernel_address(addr, instr);
 	if (err)
 		return err;
 
-	err = patch_instruction(addr, ppc_inst(BREAK_INSTR));
+	err = patch_instruction(addr, BREAK_INSTR);
 	if (err)
 		return -EFAULT;
 
-	*(u32 *)bpt->saved_instr = instr;
+	*(unsigned int *)bpt->saved_instr = instr;
 
 	return 0;
 }
@@ -437,9 +437,9 @@ int kgdb_arch_remove_breakpoint(struct kgdb_bkpt *bpt)
 {
 	int err;
 	unsigned int instr = *(unsigned int *)bpt->saved_instr;
-	u32 *addr = (u32 *)bpt->bpt_addr;
+	unsigned int *addr = (unsigned int *)bpt->bpt_addr;
 
-	err = patch_instruction(addr, ppc_inst(instr));
+	err = patch_instruction(addr, instr);
 	if (err)
 		return -EFAULT;
 

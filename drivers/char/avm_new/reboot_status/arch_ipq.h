@@ -46,8 +46,8 @@ static char *arch_get_mailbox(void)
 	}
 #endif /* defined(CONFIG_OF_AVM_DT) */
 	mailbox = (char *)AVM_REBOOT_STRING_LOCATION;
-	pr_err("No reserved memory for avm_reboot_string found. Setting mailbox to fallback 0x%08x\n",
-	       (uint32_t)mailbox);
+	pr_err("No reserved memory for avm_reboot_string found. Setting mailbox to fallback 0x%px\n",
+	       mailbox);
 	return mailbox;
 }
 
@@ -95,7 +95,7 @@ static int arch_ipq_die_notifier(struct notifier_block *self,
 			tsk = pthread->task;
 
 #if defined(CONFIG_ARCH_IPQ40XX)
-		printk_avm_console_bend(0);
+		console_verbose();
 #endif
 
 		avm_stack_check(tsk);

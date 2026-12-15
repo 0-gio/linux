@@ -103,24 +103,18 @@ static int tffs_thread(void *data)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void tffs_send_event(unsigned int event)
+void tffs_send_event(unsigned long event)
 {
-	unsigned int i = 0;
+	unsigned int i;
 
-	pr_debug("[%s] Called with event 0x%08x\n", __func__, event);
+	pr_debug("[%s] Called with event 0x%08lx\n", __func__, event);
 
-	event &= ~(TFFS_EVENT_TRIGGER);
-	if (event == 0) {
+	event &= ~TFFS_EVENT_TRIGGER;
+	if (!event)
 		return;
-	}
 
-	do {
-		i = ffs(event);
-		set_bit(i - 1, &tffs.pending_events);
-		event >>= i;
-	} while (event);
-
-	mb();
+	for_each_set_bit(i, &event, BITS_PER_LONG)
+		set_bit(i, &tffs.pending_events);
 	set_bit(TFFS_EVENT_BIT_TRIGGER, &tffs.pending_events);
 
 	// call wake.._sync so caller won't be scheduled out immediately

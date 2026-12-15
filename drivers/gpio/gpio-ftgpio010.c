@@ -149,7 +149,8 @@ static void ftgpio_gpio_irq_handler(struct irq_desc *desc)
 	stat = readl(g->base + GPIO_INT_STAT_RAW);
 	if (stat)
 		for_each_set_bit(offset, &stat, gc->ngpio)
-			generic_handle_domain_irq(gc->irq.domain, offset);
+			generic_handle_irq(irq_find_mapping(gc->irq.domain,
+							    offset));
 
 	chained_irq_exit(irqchip, desc);
 }
@@ -192,7 +193,7 @@ static int ftgpio_gpio_set_config(struct gpio_chip *gc, unsigned int offset,
 	if (val == deb_div) {
 		/*
 		 * The debounce timer happens to already be set to the
-		 * desirable value, what a coincidence! We can just enable
+		 * desireable value, what a coincidence! We can just enable
 		 * debounce on this GPIO line and return. This happens more
 		 * often than you think, for example when all GPIO keys
 		 * on a system are requesting the same debounce interval.
