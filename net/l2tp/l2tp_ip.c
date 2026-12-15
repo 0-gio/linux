@@ -47,8 +47,7 @@ static inline struct l2tp_ip_sock *l2tp_ip_sk(const struct sock *sk)
 	return (struct l2tp_ip_sock *)sk;
 }
 
-static struct sock *__l2tp_ip_bind_lookup(const struct net *net, __be32 laddr,
-					  __be32 raddr, int dif, u32 tunnel_id)
+static struct sock *__l2tp_ip_bind_lookup(struct net *net, __be32 laddr, int dif, u32 tunnel_id)
 {
 	struct sock *sk;
 
@@ -62,14 +61,21 @@ static struct sock *__l2tp_ip_bind_lookup(const struct net *net, __be32 laddr,
 		if ((l2tp->conn_id == tunnel_id) &&
 		    net_eq(sock_net(sk), net) &&
 		    !(inet->inet_rcv_saddr && inet->inet_rcv_saddr != laddr) &&
-		    (!inet->inet_daddr || !raddr || inet->inet_daddr == raddr) &&
-		    (!sk->sk_bound_dev_if || !dif ||
-		     sk->sk_bound_dev_if == dif))
+		    !(sk->sk_bound_dev_if && sk->sk_bound_dev_if != dif))
 			goto found;
 	}
 
 	sk = NULL;
 found:
+	return sk;
+}
+
+static inline struct sock *l2tp_ip_bind_lookup(struct net *net, __be32 laddr, int dif, u32 tunnel_id)
+{
+	struct sock *sk = __l2tp_ip_bind_lookup(net, laddr, dif, tunnel_id);
+	if (sk)
+		sock_hold(sk);
+
 	return sk;
 }
 
@@ -177,8 +183,7 @@ pass_up:
 	iph = (struct iphdr *)skb_network_header(skb);
 
 	read_lock_bh(&l2tp_ip_lock);
-	sk = __l2tp_ip_bind_lookup(net, iph->daddr, iph->saddr, inet_iif(skb),
-				   tunnel_id);
+	sk = __l2tp_ip_bind_lookup(net, iph->daddr, 0, tunnel_id);
 	if (!sk) {
 		read_unlock_bh(&l2tp_ip_lock);
 		goto discard;
@@ -207,14 +212,13 @@ discard:
 	return 0;
 }
 
-static int l2tp_ip_hash(struct sock *sk)
+static void l2tp_ip_hash(struct sock *sk)
 {
 	if (sk_unhashed(sk)) {
 		write_lock_bh(&l2tp_ip_lock);
 		sk_add_node(sk, &l2tp_ip_table);
 		write_unlock_bh(&l2tp_ip_lock);
 	}
-	return 0;
 }
 
 static void l2tp_ip_unhash(struct sock *sk)
@@ -294,7 +298,7 @@ static int l2tp_ip_bind(struct sock *sk, struct sockaddr *uaddr, int addr_len)
 		inet->inet_saddr = 0;  /* Use device */
 
 	write_lock_bh(&l2tp_ip_lock);
-	if (__l2tp_ip_bind_lookup(net, addr->l2tp_addr.s_addr, 0,
+	if (__l2tp_ip_bind_lookup(net, addr->l2tp_addr.s_addr,
 				  sk->sk_bound_dev_if, addr->l2tp_conn_id)) {
 		write_unlock_bh(&l2tp_ip_lock);
 		ret = -EADDRINUSE;
@@ -358,7 +362,7 @@ static int l2tp_ip_disconnect(struct sock *sk, int flags)
 	if (sock_flag(sk, SOCK_ZAPPED))
 		return 0;
 
-	return __udp_disconnect(sk, flags);
+	return udp_disconnect(sk, flags);
 }
 
 static int l2tp_ip_getname(struct socket *sock, struct sockaddr *uaddr,
@@ -448,13 +452,13 @@ static int l2tp_ip_sendmsg(struct sock *sk, struct msghdr *msg, size_t len)
 
 	/* Allocate a socket buffer */
 	rc = -ENOMEM;
-	skb = sock_wmalloc(sk, NET_SKB_PAD + sizeof(struct iphdr) + 4 + len, 0,
-			   GFP_KERNEL);
+	skb = sock_wmalloc(sk, 2 + NET_SKB_PAD + sizeof(struct iphdr) +
+			   4 + len, 0, GFP_KERNEL);
 	if (!skb)
 		goto error;
 
 	/* Reserve space for headers, putting IP header on 4-byte boundary. */
-	skb_reserve(skb, NET_SKB_PAD);
+	skb_reserve(skb, 2 + NET_SKB_PAD);
 	skb_reset_network_header(skb);
 	skb_reserve(skb, sizeof(struct iphdr));
 	skb_reset_transport_header(skb);

@@ -152,7 +152,8 @@ static void octeon_cf_set_piomode(struct ata_port *ap, struct ata_device *dev)
 		div = 8;
 	T = (int)((1000000000000LL * div) / octeon_get_io_clock_rate());
 
-	BUG_ON(ata_timing_compute(dev, dev->pio_mode, &timing, T, T));
+	if (ata_timing_compute(dev, dev->pio_mode, &timing, T, T))
+		BUG();
 
 	t1 = timing.setup;
 	if (t1)
@@ -908,11 +909,10 @@ static int octeon_cf_probe(struct platform_device *pdev)
 					return -EINVAL;
 				}
 
+				irq_handler = octeon_cf_interrupt;
 				i = platform_get_irq(dma_dev, 0);
-				if (i > 0) {
+				if (i > 0)
 					irq = i;
-					irq_handler = octeon_cf_interrupt;
-				}
 			}
 			of_node_put(dma_node);
 		}

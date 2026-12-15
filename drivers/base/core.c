@@ -925,12 +925,14 @@ static int device_add_class_symlinks(struct device *dev)
 	struct device_node *of_node = dev_of_node(dev);
 	int error;
 
+#if !IS_ENABLED(CONFIG_AVM_THIN_SYSFS)
 	if (of_node) {
 		error = sysfs_create_link(&dev->kobj, &of_node->kobj,"of_node");
 		if (error)
 			dev_warn(dev, "Error %d creating of_node link\n",error);
 		/* An error here doesn't warrant bringing down the device */
 	}
+#endif
 
 	if (!dev->class)
 		return 0;
@@ -974,8 +976,10 @@ out_devnode:
 
 static void device_remove_class_symlinks(struct device *dev)
 {
+#if !IS_ENABLED(AVM_THIN_SYSFS)
 	if (dev_of_node(dev))
 		sysfs_remove_link(&dev->kobj, "of_node");
+#endif
 
 	if (!dev->class)
 		return;
@@ -1343,7 +1347,6 @@ void device_del(struct device *dev)
 	bus_remove_device(dev);
 	device_pm_remove(dev);
 	driver_deferred_probe_del(dev);
-	device_remove_properties(dev);
 
 	/* Notify the platform of the removal, in case they
 	 * need to do anything...
@@ -2126,9 +2129,6 @@ void device_shutdown(void)
 {
 	struct device *dev, *parent;
 
-	wait_for_device_probe();
-	device_block_probing();
-
 	cpufreq_suspend();
 
 	spin_lock(&devices_kset->list_lock);
@@ -2355,10 +2355,7 @@ void set_primary_fwnode(struct device *dev, struct fwnode_handle *fwnode)
 		if (fwnode_is_primary(fn))
 			fn = fn->secondary;
 
-		if (fn) {
-			WARN_ON(fwnode->secondary);
-			fwnode->secondary = fn;
-		}
+		fwnode->secondary = fn;
 		dev->fwnode = fwnode;
 	} else {
 		if (fwnode_is_primary(fn)) {

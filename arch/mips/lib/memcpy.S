@@ -63,6 +63,33 @@
  * leaking information to user mode programs.
  */
 
+/**
+ * AVM: mbahr:
+ * Grosses Problem:
+ * fuer memcpy und copy_from_user wird gleiche Funktion verwendet
+ * die Load-Befehle werden mit Fixup-Exception-Handler "abgefangen"
+ * diese duerfen aber nur bei User-Copy zuschlagen - und erfordern ein gesetztes
+ * AT (entspricht src+len). Ein memcpy kann also je nach AT grosse Bereiche des Kernels zerschreiben,
+ * ohne das es sofort auffaellt.
+ * Absicherung:
+ * Als Indicator wird bei memcpy() initial AT auf zero gesetzt und dann ein
+ * BUG ausgeloest, wenn im Fixup-Exceptionhandler AT==zero
+ */
+
+	.data
+bug_text1: .ascii __FILE__"\0"
+bug_text2: .ascii "memcpy\0"
+bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
+	.previous
+
+#define BUG_MEMCPY(dst, src, reg, line)  \
+	movz a0, dst, reg; \
+	movz a1, src, reg; \
+1:	teq zero, reg, 12; \
+	.section __bug_debug_table,"a";\
+	PTR	1b, bug_text1, line, bug_text2, bug_text3;\
+	.previous
+
 /*
  * Implementation
  */
@@ -96,33 +123,6 @@
 #define EVA_MODE    2
 #define USEROP   1
 #define KERNELOP 2
-
-/**
- * AVM: mbahr:
- * Grosses Problem:
- * fuer memcpy und copy_from_user wird gleiche Funktion verwendet
- * die Load-Befehle werden mit Fixup-Exception-Handler "abgefangen"
- * diese duerfen aber nur bei User-Copy zuschlagen - und erfordern ein gesetztes
- * AT (entspricht src+len). Ein memcpy kann also je nach AT grosse Bereiche des Kernels zerschreiben,
- * ohne das es sofort auffaellt.
- * Absicherung:
- * Als Indicator wird bei memcpy() initial AT auf zero gesetzt und dann ein
- * BUG ausgeloest, wenn im Fixup-Exceptionhandler AT==zero
- */
-
-	.data
-bug_text1: .ascii __FILE__"\0"
-bug_text2: .ascii "memcpy\0"
-bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
-	.previous
-
-#define BUG_MEMCPY(dst, src, reg, line)  \
-    movz a0, dst, reg; \
-    movz a1, src, reg; \
-1:	teq zero, reg, 12; \
-	.section __bug_debug_table,"a";\
-	PTR	1b, bug_text1, line, bug_text2, bug_text3;\
-	.previous
 
 /*
  * Wrapper to add an entry in the exception table
@@ -283,7 +283,7 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 
 	/*
 	 * Macro to build the __copy_user common code
-	 * Arguments:
+	 * Arguements:
 	 * mode : LEGACY_MODE or EVA_MODE
 	 * from : Source operand. USEROP or KERNELOP
 	 * to   : Destination operand. USEROP or KERNELOP
@@ -716,7 +716,7 @@ LEAF(__copy_user_inatomic)
 LEAF(memcpy)					/* a0=dst a1=src a2=len */
 	move	v0, dst				/* return value */
 .L__memcpy:
-	move    AT, zero            /* AVM: mbahr: kernel space-indicator */
+	move    AT, zero			/* AVM: mbahr: kernel space-indicator */
 FEXPORT(__copy_user)
 	li	t6, 0	/* not inatomic */
 __copy_user_common:

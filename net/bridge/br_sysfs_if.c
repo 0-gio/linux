@@ -49,8 +49,9 @@ static BRPORT_ATTR(_name, S_IRUGO | S_IWUSR,			\
 static int store_flag(struct net_bridge_port *p, unsigned long v,
 		      unsigned long mask)
 {
-	unsigned long flags = p->flags;
-	int err;
+	unsigned long flags;
+
+	flags = p->flags;
 
 	if (v)
 		flags |= mask;
@@ -58,12 +59,9 @@ static int store_flag(struct net_bridge_port *p, unsigned long v,
 		flags &= ~mask;
 
 	if (flags != p->flags) {
-		err = br_switchdev_set_port_flag(p, flags, mask);
-		if (err)
-			return err;
-
 		p->flags = flags;
 		br_port_flags_change(p, mask);
+		br_ifinfo_notify(RTM_NEWLINK, p);
 	}
 	return 0;
 }
@@ -83,13 +81,6 @@ static ssize_t show_priority(struct net_bridge_port *p, char *buf)
 
 static BRPORT_ATTR(priority, S_IRUGO | S_IWUSR,
 			 show_priority, br_stp_set_port_priority);
-
-static ssize_t show_learning_limit(struct net_bridge_port *p, char *buf)
-{
-	return sprintf(buf, "%i\n", p->learning_limit);
-}
-
-static BRPORT_ATTR(learning_limit, S_IRUGO, show_learning_limit, NULL);
 
 static ssize_t show_designated_root(struct net_bridge_port *p, char *buf)
 {
@@ -183,10 +174,22 @@ BRPORT_ATTR_FLAG(proxyarp, BR_PROXYARP);
 BRPORT_ATTR_FLAG(proxyarp_wifi, BR_PROXYARP_WIFI);
 BRPORT_ATTR_FLAG(multicast_flood, BR_MCAST_FLOOD);
 BRPORT_ATTR_FLAG(broadcast_flood, BR_BCAST_FLOOD);
-BRPORT_ATTR_FLAG(isolated, BR_ISOLATED);
-BRPORT_ATTR_FLAG(mcast_dest_lookup, BR_MCAST_DEST_LOOKUP);
-BRPORT_ATTR_FLAG(mcast_src_lookup, BR_MCAST_SRC_LOOKUP);
-BRPORT_ATTR_FLAG(software_fwd, BR_SOFTWARE_FWD);
+
+static ssize_t show_isolate_mode(struct net_bridge_port *p, char *buf)
+{
+	int isolate_mode = (p->flags & BR_ISOLATE_MODE) ? 1 : 0;
+	return sprintf(buf, "%d\n", isolate_mode);
+}
+static int store_isolate_mode(struct net_bridge_port *p, unsigned long v)
+{
+	if (v)
+		p->flags |= BR_ISOLATE_MODE;
+	else
+		p->flags &= ~BR_ISOLATE_MODE;
+	return 0;
+}
+static BRPORT_ATTR(isolate_mode, S_IRUGO | S_IWUSR,
+		   show_isolate_mode, store_isolate_mode);
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 static ssize_t show_multicast_router(struct net_bridge_port *p, char *buf)
@@ -204,6 +207,10 @@ static BRPORT_ATTR(multicast_router, S_IRUGO | S_IWUSR, show_multicast_router,
 
 BRPORT_ATTR_FLAG(multicast_fast_leave, BR_MULTICAST_FAST_LEAVE);
 BRPORT_ATTR_FLAG(multicast_to_unicast, BR_MULTICAST_TO_UNICAST);
+#endif
+
+#ifdef CONFIG_AVM_BRIDGE_ISOLATION
+static BRPORT_ATTR(avm_isolated, S_IRUGO | S_IWUSR, br_isol_show, br_isol_store);
 #endif
 
 static const struct brport_attribute *brport_attrs[] = {
@@ -234,12 +241,12 @@ static const struct brport_attribute *brport_attrs[] = {
 #endif
 	&brport_attr_proxyarp,
 	&brport_attr_proxyarp_wifi,
+	&brport_attr_isolate_mode,
+#ifdef CONFIG_AVM_BRIDGE_ISOLATION
+	&brport_attr_avm_isolated,
+#endif
 	&brport_attr_multicast_flood,
 	&brport_attr_broadcast_flood,
-	&brport_attr_isolated,
-	&brport_attr_mcast_dest_lookup,
-	&brport_attr_mcast_src_lookup,
-	&brport_attr_software_fwd,
 	NULL
 };
 
@@ -279,10 +286,8 @@ static ssize_t brport_store(struct kobject *kobj,
 			spin_lock_bh(&p->br->lock);
 			ret = brport_attr->store(p, val);
 			spin_unlock_bh(&p->br->lock);
-			if (!ret) {
-				br_ifinfo_notify(RTM_NEWLINK, p);
+			if (ret == 0)
 				ret = count;
-			}
 		}
 		rtnl_unlock();
 	}

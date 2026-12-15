@@ -8,3 +8,13 @@ config AVM_MTD_PARSER
 	  are stored in the device tree, but other parts like kernel and rootfs
 	  are first stored in a single partition that needs to be further split
 	  up to make them accessible.
+
+config AVM_MTD_LEGACY_PLATRAM
+	bool "Support for a single legacy AVM mtd ram device"
+	default n
+	depends on !MTD_AVM_MTDRAM
+	select MTD_PLATRAM
+	help
+	  Support for a single avm_mtdram using the platram driver.
+	  This has been superseded by MTD_AVM_MTDRAM and should not be used on
+	  new platforms.

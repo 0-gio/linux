@@ -37,53 +37,6 @@ config MTD_NAND_ECC_BCH
 	  ECC codes. They are used with NAND devices requiring more than 1 bit
 	  of error correction.
 
-config MTD_NAND_ON_DIE_ECC
-	bool "Support for On-Die-ECC Class of NAND Flashes"
-	default n
-	help
-		This enables the support for a class of NAND flashes with
-		on-die ECC capabilities (detection & correction)
-
-if MTD_NAND_ON_DIE_ECC
-
-config MTD_NAND_BENAND
-	bool "Support BENAND (embedded ECC NAND)"
-	default n
-	help
-		This enables support for BENAND, which is an SLC NAND flash
-		solution with embedded error correction code (ECC).
-		currently supports only 128bytes OOB type.
-		In the read sequence, "status read command" is executed to check
-		the ECC status after read data.
-		The write sequence is the same as raw write.
-
-config MTD_NAND_BENAND_ENABLE
-	bool "Support for Toshiba BENAND (Built-in ECC NAND)"
-	default y
-	depends on MTD_NAND_BENAND
-	help
-	  This enables support for Toshiba BENAND.
-	  Toshiba BENAND is a SLC NAND solution that automatically
-	  generates ECC inside NAND chip.
-
-config MTD_NAND_BENAND_ECC_STATUS
-	bool "Enable ECC Status Read Command(0x7A)"
-	depends on MTD_NAND_BENAND_ENABLE
-	help
-	  This enables support for ECC Status Read Command(0x7A) of BENAND.
-	  When this enables, report the real number of bitflips.
-	  In other cases, report the assumud number.
-
-config MTD_NAND_MXIC_ECC_FREE
-        bool "Support for MXIC ECC-Free NAND (Built-in ECC NAND)"
-        default n
-        help
-          This enables support for MXIC ECC-Free NAND.
-          MXIC ECC-free NAND is a SLC NAND solution that automatically
-          generates ECC inside NAND chip.
-
-endif #MTD_NAND_ON_DIE_ECC
-
 config MTD_SM_COMMON
 	tristate
 	default n
@@ -102,7 +55,7 @@ config MTD_NAND_DENALI_PCI
 config MTD_NAND_DENALI_DT
 	tristate "Support Denali NAND controller as a DT device"
 	select MTD_NAND_DENALI
-	depends on HAS_DMA && HAVE_CLK && OF
+	depends on HAS_DMA && HAVE_CLK
 	help
 	  Enable the driver for NAND flash on platforms using a Denali NAND
 	  controller as a DT device.
@@ -121,7 +74,6 @@ config MTD_NAND_DENALI_SCRATCH_REG_ADDR
 config MTD_NAND_GPIO
 	tristate "GPIO assisted NAND Flash driver"
 	depends on GPIOLIB || COMPILE_TEST
-	depends on HAS_IOMEM
 	help
 	  This enables a NAND flash driver where control signals are
 	  connected to GPIO pins, and commands and data are communicated
@@ -135,11 +87,11 @@ config MTD_NAND_AMS_DELTA
 	  Support for NAND flash on Amstrad E3 (Delta).
 
 config MTD_NAND_OMAP2
-	tristate "NAND Flash device on OMAP2, OMAP3, OMAP4 and Keystone"
-	depends on (ARCH_OMAP2PLUS || ARCH_KEYSTONE)
+	tristate "NAND Flash device on OMAP2, OMAP3 and OMAP4"
+	depends on ARCH_OMAP2PLUS
 	help
-          Support for NAND flash on Texas Instruments OMAP2, OMAP3, OMAP4
-	  and Keystone platforms.
+          Support for NAND flash on Texas Instruments OMAP2, OMAP3 and OMAP4
+	  platforms.
 
 config MTD_NAND_OMAP_BCH
 	depends on MTD_NAND_OMAP2
@@ -358,7 +310,6 @@ config MTD_NAND_CAFE
 config MTD_NAND_CS553X
 	tristate "NAND support for CS5535/CS5536 (AMD Geode companion chip)"
 	depends on X86_32
-	depends on !UML && HAS_IOMEM
 	help
 	  The CS553x companion chips for the AMD Geode processor
 	  include NAND flash controllers with built-in hardware ECC
@@ -475,7 +426,7 @@ config MTD_NAND_ORION
 
 config MTD_NAND_FSL_ELBC
 	tristate "NAND support for Freescale eLBC controllers"
-	depends on FSL_SOC
+	depends on PPC
 	select FSL_LBC
 	help
 	  Various Freescale chips, including the 8313, include a NAND Flash
@@ -485,7 +436,7 @@ config MTD_NAND_FSL_ELBC
 
 config MTD_NAND_FSL_IFC
 	tristate "NAND support for Freescale IFC controller"
-	depends on FSL_SOC || ARCH_LAYERSCAPE
+	depends on MTD_NAND && FSL_SOC
 	select FSL_IFC
 	select MEMORY
 	help
@@ -512,7 +463,6 @@ config MTD_NAND_MPC5121_NFC
 config MTD_NAND_VF610_NFC
 	tristate "Support for Freescale NFC for VF610/MPC5125"
 	depends on (SOC_VF610 || COMPILE_TEST)
-	depends on HAS_IOMEM
 	help
 	  Enables support for NAND Flash Controller on some Freescale
 	  processors like the VF610, MPC5125, MCF54418 or Kinetis K70.
@@ -530,7 +480,7 @@ config MTD_NAND_MXC
 
 config MTD_NAND_SH_FLCTL
 	tristate "Support for NAND on Renesas SuperH FLCTL"
-	depends on SUPERH || COMPILE_TEST
+	depends on SUPERH || ARCH_SHMOBILE || COMPILE_TEST
 	depends on HAS_IOMEM
 	depends on HAS_DMA
 	help
@@ -569,13 +519,6 @@ config MTD_NAND_JZ4740
 	help
 		Enables support for NAND Flash on JZ4740 SoC based boards.
 
-config MTD_NAND_JZ4780
-	tristate "Support for NAND on JZ4780 SoC"
-	depends on MACH_JZ4780 && JZ4780_NEMC
-	help
-	  Enables support for NAND Flash connected to the NEMC on JZ4780 SoC
-	  based boards, using the BCH controller for hardware error correction.
-
 config MTD_NAND_FSMC
 	tristate "Support for NAND on ST Micros FSMC"
 	depends on PLAT_SPEAR || ARCH_NOMADIK || ARCH_U8500 || MACH_U300
@@ -585,6 +528,8 @@ config MTD_NAND_FSMC
 
 config MTD_NAND_XWAY
 	bool "Support for NAND on Lantiq XWAY SoC"
+	depends on LANTIQ && SOC_TYPE_XWAY
+	select MTD_NAND_PLATFORM
 	help
 	  Enables support for NAND Flash chips on Lantiq XWAY SoCs. NAND is attached
 	  to the External Bus Unit (EBU).
@@ -608,11 +553,54 @@ config MTD_NAND_QCOM
 	  Enables support for NAND flash chips on SoCs containing the EBI2 NAND
 	  controller. This controller is found on IPQ806x SoC.
 
-config MTD_NAND_MTK
-	tristate "Support for NAND controller on MTK SoCs"
-	depends on HAS_DMA
+config MTD_NAND_SERIAL
+	bool "Support for SERIAL NAND in QPIC"
+	depends on MTD_NAND_QCOM
 	help
-	  Enables support for NAND controller on MTK SoCs.
-	  This controller is found on mt27xx, mt81xx, mt65xx SoCs.
+	  Enables support for SERIAL NAND flash chips on SoCs containing the EBI2 NAND
+	  controller. This controller is found on IPQ501x SoC.
+
+config PAGE_SCOPE_MULTI_PAGE_READ
+	bool "Support for page scope and multi page read in QPIC"
+	depends on MTD_NAND_QCOM
+	help
+	  Enables support for page scope and multi page read support on SoCs
+          containing the EBI2 NAND controller. This controller is found on IPQ501x SoC.
+
+config MTD_NAND_RB4XX
+	tristate "NAND flash driver for RouterBoard 4xx series"
+	depends on MTD_NAND && ATH79_MACH_RB4XX
+
+config MTD_NAND_RB750
+	tristate "NAND flash driver for the RouterBoard 750"
+	depends on MTD_NAND && ATH79_MACH_RB750
+
+config MTD_NAND_RB91X
+	tristate "NAND flash driver for the RouterBOARD 91x series"
+	depends on MTD_NAND && ATH79_MACH_RB91X
+
+config MTD_NAND_AR934X
+	tristate "NAND flash driver for the Qualcomm Atheros AR934x/QCA955x SoCs"
+	depends on (SOC_AR934X || SOC_QCA955X)
+
+config MTD_NAND_AR934X_HW_ECC
+	bool "Hardware ECC support for the AR934X NAND Controller (EXPERIMENTAL)"
+	depends on MTD_NAND_AR934X
+
+config MTD_NAND_ATH79
+	tristate "Nand flash support for Qualcomm-Atheros SoCs 71xx & 93xx"
+	default n
+	depends on MTD_NAND && (SOC_AR724X || SOC_AR934X)
+	help
+	  Enables the driver for NAND flash controller on Qualcomm-Atheros System on Chips
+	  This controller is used on families AR71xx and AR9xxx.
+
+config MTD_NAND_AVM
+    tristate "Nand flash support for Qualcomm-Atheros SoCs 955X (AVM)"
+    default n
+    depends on MTD_NAND && SOC_QCA955X
+    help
+      Enables the driver for NAND flash controller on Qualcomm-Atheros System on Chips
+      This controller is used on families QCA955X.
 
 endif # MTD_NAND

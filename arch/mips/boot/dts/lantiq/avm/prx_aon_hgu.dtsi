@@ -1,7 +1,0 @@
-#include "prx_aon.dtsi"
-
-&wan {
-	ethernet@0 {
-		avm,macname = "macdsl";
-	};
-};
