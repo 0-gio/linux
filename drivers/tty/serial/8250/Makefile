@@ -2,6 +2,12 @@
 #
 # Makefile for the 8250 serial device drivers.
 #
+#
+# Includes Intel Corporation's changes/modifications dated: 2018.
+# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+#
+
+ccflags-y += -Werror
 
 obj-$(CONFIG_SERIAL_8250)		+= 8250.o 8250_base.o
 8250-y					:= 8250_core.o

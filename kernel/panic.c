@@ -39,7 +39,6 @@
 #include <linux/debugfs.h>
 #include <linux/sysfs.h>
 #include <asm/sections.h>
-#include <avm/event/event.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
@@ -253,7 +252,7 @@ void panic(const char *fmt, ...)
 {
 	static char buf[1024];
 	va_list args;
-	long len;
+    long len;
 #else
 void tiny_panic(int a, ...)
 {
@@ -325,7 +324,6 @@ void tiny_panic(int a, ...)
 	 */
 	if (!test_taint(TAINT_DIE) && oops_in_progress <= 1)
 		dump_stack();
-	dump_event_node_stats(NULL);
 #endif
 
 #ifdef CONFIG_FULL_PANIC
@@ -449,7 +447,7 @@ void tiny_panic(int a, ...)
 #ifdef CONFIG_FULL_PANIC
 	pr_emerg("---[ end Kernel panic - not syncing: %s ]---\n", buf);
 #else
-	pr_emerg("---[ end Kernel panic - not syncing\n");
+	pr_emerg("---[ end Kernel panic - not syncing]---\n");
 #endif
 
 	/* Do not scroll important messages printed above */
@@ -462,7 +460,7 @@ void tiny_panic(int a, ...)
 	 */
 	console_flush_on_panic(CONSOLE_FLUSH_PENDING);
 
-	local_irq_enable();
+	//local_irq_enable();
 	for (i = 0; ; i += PANIC_TIMER_STEP) {
 		touch_softlockup_watchdog();
 		if (i >= i_next) {
@@ -472,7 +470,6 @@ void tiny_panic(int a, ...)
 		mdelay(PANIC_TIMER_STEP);
 	}
 }
-
 #ifdef CONFIG_FULL_PANIC
 EXPORT_SYMBOL(panic);
 #else
@@ -502,7 +499,6 @@ const struct taint_flag taint_flags[TAINT_FLAGS_COUNT] = {
 	[ TAINT_LIVEPATCH ]		= { 'K', ' ', true },
 	[ TAINT_AUX ]			= { 'X', ' ', true },
 	[ TAINT_RANDSTRUCT ]		= { 'T', ' ', true },
-
 };
 
 /**

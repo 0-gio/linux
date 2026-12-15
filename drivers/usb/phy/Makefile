@@ -2,12 +2,6 @@
 #
 # Makefile for physical layer USB drivers
 #
-# Includes Intel Corporation's changes/modifications dated: 2018.
-# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
-#
-
-ccflags-y += -Werror
-
 obj-$(CONFIG_USB_PHY)			+= phy.o
 obj-$(CONFIG_OF)			+= of.o
 
@@ -31,4 +25,3 @@ obj-$(CONFIG_USB_ULPI)			+= phy-ulpi.o
 obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
 obj-$(CONFIG_KEYSTONE_USB_PHY)		+= phy-keystone.o
 obj-$(CONFIG_JZ4770_PHY)		+= phy-jz4770.o
-obj-$(CONFIG_INTEL_CHT_PHY)		+= phy-intel-cht.o

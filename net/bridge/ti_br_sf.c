@@ -19,9 +19,9 @@
  *  59 Temple Place - Suite 330, Boston MA 02111-1307, USA.
  */
 /*
-    Includes Intel Corporation's changes/modifications dated: 2018.
-    Changed/modified portions - Copyright (C) 2018, Intel Corporation.
-*/
+ * Includes Intel Corporation's changes dated: 2020.
+ * Changed portions - Copyright 2020, Intel Corporation.
+ */
 
 #include <linux/bitops.h>
 #include <linux/cpu.h>
@@ -40,12 +40,11 @@
  **************************************************************************/
 extern struct net_device *ti_netdevice[TI_MAX_DEVICE_INDEX];
 
-#if 0
 /**************************************************************************
  * FUNCTION NAME : get_enabled_bit_count
  **************************************************************************
  * DESCRIPTION   :
- *  The function counts the number of bits enabled. 
+ *  The function counts the number of bits enabled.
  *
  * RETURNS       :
  *  Number of enabled bits 0 to 32 (max)
@@ -61,12 +60,6 @@ static int get_enabled_bit_count(unsigned long long value)
     return count;
 }
 
-/*
- * Since skb->ti_selective_fwd_dev_info is 8 bytes (one bit per each interface)
- * and we increased maximum number of interfaces to 256 (32 bytes) then it
- * it breaks ti_selective_forward() internal logic. So, no one should use
- * this function until it will be aligned with 256 interfaces.
- */
 /**************************************************************************
  * FUNCTION NAME : ti_selective_forward
  **************************************************************************
@@ -81,19 +74,19 @@ static int get_enabled_bit_count(unsigned long long value)
  ***************************************************************************/
 int ti_selective_forward(struct sk_buff *skb)
 {
-    if (!skb->ti_selective_fwd_dev_info)
+    unsigned long long  interface_list = skb->ti_selective_fwd_dev_info; 
+    unsigned int        dev_index = 0, count;
+    struct sk_buff      *skb2;
+    struct net_device   *dev = skb->dev;
+
+    if (likely(!skb->ti_selective_fwd_dev_info))
     {
         /* Mark is zero. Return zero to flood the packet */
         return 0;
     }
     else
     {
-        unsigned long long  interface_list = skb->ti_selective_fwd_dev_info; 
-        unsigned int        dev_index = 0, count;
-        struct sk_buff      *skb2;
-        struct net_device   *dev = skb->dev;
-
-        /* Get number of bits that are marked */ 
+        /* Get number of bits that are marked */
         count = get_enabled_bit_count(interface_list);
 
 #ifdef CONFIG_TI_PACKET_PROCESSOR
@@ -104,7 +97,7 @@ int ti_selective_forward(struct sk_buff *skb)
             TI_HIL_ADD_PP_INFO_FLAGS(skb, TI_HIL_PACKET_FLAG_PP_SESSION_BYPASS);
         }
 #endif
-
+        rcu_read_lock();
         /* Iterate and forward the cloned packet on all interfaces that are marked */
         while (interface_list)
         {
@@ -126,11 +119,12 @@ int ti_selective_forward(struct sk_buff *skb)
                     {
                         printk ( KERN_DEBUG "Local Bridge: SKB Clone failed. Freeing original packet\n");
                         dev_kfree_skb_any(skb); 
+                        rcu_read_unlock();
                         return -1;
                     }
                 }
                 else
-                {
+                {    
                     printk ( KERN_DEBUG "Local Bridge: Device info not found for device index (%d), info = 0x%llx\n", dev_index+1, skb->ti_selective_fwd_dev_info);
                 }
                 count--;
@@ -151,19 +145,11 @@ int ti_selective_forward(struct sk_buff *skb)
         {
             dev_kfree_skb_any(skb);
         }
+        rcu_read_unlock();
         return 1;
     }
 }
-#else
-int ti_selective_forward(struct sk_buff *skb)
-{
-    /* Just so dbridge can run */
-    WARN_ONCE(1, "%s - disabled : Need to add support for more than 64 network devices\n", __func__);
 
-    return 0;
-}
-#endif
 EXPORT_SYMBOL(ti_selective_forward);
 
 #endif /* CONFIG_TI_L2_SELECTIVE_FORWARDER */
-

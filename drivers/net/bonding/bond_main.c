@@ -682,7 +682,7 @@ static int bond_update_speed_duplex(struct slave *slave)
 	{
 		slave->speed = slave->man_speed;
 		slave->duplex = slave->man_duplex;
-		return 1;
+		return 0;
 	}
 
 	slave->speed = SPEED_UNKNOWN;
@@ -1919,7 +1919,7 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 		res = -ENOMEM;
 		goto err_undo_flags;
 	}
-
+	
 	/* Create manual link params override sysfs */
 	new_slave->man_speed = SPEED_UNKNOWN;
 	new_slave->man_duplex = DUPLEX_UNKNOWN;
@@ -1927,10 +1927,6 @@ int bond_enslave(struct net_device *bond_dev, struct net_device *slave_dev,
 
 	sysfs_attr_init(&new_slave->man_linkprop.attr);
 	new_slave->man_linkprop.attr.name = kzalloc(strlen(slave_dev->name) + sizeof("_man_linkprop") + 1, GFP_KERNEL);
-	if (!new_slave->man_linkprop.attr.name) {
-		res = -ENOMEM;
-		goto err_undo_flags;
-	}
 	sprintf((char *)new_slave->man_linkprop.attr.name, "%s_man_linkprop", slave_dev->name);
 
 	new_slave->man_linkprop.attr.mode = 0644;
@@ -2572,8 +2568,6 @@ static int bond_miimon_inspect(struct bonding *bond)
 
 	bond_for_each_slave_rcu(bond, slave, iter) {
 		bond_propose_link_state(slave, BOND_LINK_NOCHANGE);
-
-		slave->link_new_state = BOND_LINK_NOCHANGE;
 
 		/* override, upcasting  */
 		if (slave->man_link != -1) {

@@ -5,11 +5,10 @@
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
  */
-
-/*
-  Includes MaxLinear's changes dated: 2021, 2022, 2023.
-  Changed portions - Copyright 2021-2023 MaxLinear, Inc.
-*/
+/* 
+ * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
+ * Changed/modified portions - Copyright © [2011], Intel Corporation.
+ */
 
 #ifndef _BR_PRIVATE_H
 #define _BR_PRIVATE_H
@@ -20,16 +19,9 @@
 #include <linux/u64_stats_sync.h>
 #include <net/route.h>
 #include <net/ip6_fib.h>
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-#include <net/br_compat.h>
-#endif
 #include <linux/if_vlan.h>
 #include <linux/rhashtable.h>
 #include <linux/refcount.h>
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-#include "../openvswitch/datapath.h"
-#include "../openvswitch/vport.h"
-#endif
 
 #define BR_HASH_BITS 8
 #define BR_HASH_SIZE (1 << BR_HASH_BITS)
@@ -66,11 +58,6 @@ enum {
 
 #define BR_FDB_NOTIFY_SETTABLE_BITS (FDB_NOTIFY_BIT | FDB_NOTIFY_INACTIVE_BIT)
 
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#define TI_PP_FDB_INACTIVE	0x0
-#define TI_PP_FDB_ACTIVE	0x1
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
-
 typedef struct bridge_id bridge_id;
 typedef struct mac_addr mac_addr;
 typedef __u16 port_id;
@@ -83,6 +70,21 @@ struct bridge_id {
 struct mac_addr {
 	unsigned char	addr[ETH_ALEN];
 };
+
+/* Packet Processor Specific Flags */
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+
+/* The status of a FDB entry is defaulted to this, indicating that there is no
+ * PP session activity corresponding to this FDB entry and can be deleted 
+ * as per bridge aging logic. */
+#define     TI_PP_FDB_INACTIVE      0x0
+
+/* When this flag is set in the status of a FDB entry, it indicates that PP has 
+ * a session active corresponding to it and it should not be deleted although
+ * "aged out" in the bridge. */
+#define     TI_PP_FDB_ACTIVE        0x1
+
+#endif //CONFIG_TI_PACKET_PROCESSOR
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 /* our own querier */
@@ -284,11 +286,21 @@ struct net_bridge_fdb_entry {
 	/* write-heavy members should not affect lookups */
 	unsigned long			updated ____cacheline_aligned_in_smp;
 	unsigned long			used;
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-	int				ti_pp_session_handle;
-	int				ti_pp_fdb_status;
-#endif /* CONFIG_TI_PACKET_PROCESSOR */
+
 	struct rcu_head			rcu;
+
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+    /* To maintain and monitor FDB entry to PP session mapping, we store 
+     * the corresponding PP session handle in the FDB entry. */
+    int                 ti_pp_session_handle;
+   
+    /* The status indicates whether a corresponding session exists 
+     * in the PP for this FDB entry. The legal values for this flag 
+     * are "TI_PP_FDB_INACTIVE" (default) and "TI_PP_FDB_ACTIVE" 
+     * (set when PP has a mapping for this FDB entry). */
+    int                 ti_pp_fdb_status;
+#endif /* CONFIG_TI_PACKET_PROCESSOR */
+
 };
 
 #define MDB_PG_FLAGS_PERMANENT	BIT(0)
@@ -362,65 +374,6 @@ struct net_bridge_mdb_entry {
 	struct net_bridge_mcast_gc	mcast_gc;
 	struct rcu_head			rcu;
 };
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-
-typedef enum {
-	IPV4 = 0,
-	IPV6,
-} ptype_t;
-
-struct ipaddr {
-	ptype_t type;
-	union {
-		struct in_addr ip4;
-		struct in6_addr ip6;
-	} addr;
-};
-
-typedef struct ipaddr ipaddr_t;
-
-enum igmp_ver {
-	IGMPV1 = 1,
-	IGMPV2,
-	IGMPV3,
-};
-
-enum mld_ver {
-	MLDV1 = 1,
-	MLDV2,
-};
-
-/* Set router port ioctl request */
-struct router_port {
-	ptype_t type;
-	u32 if_index;	/* interface index */
-	u32 expires;	/* expiry time */
-};
-
-/* Multicast group record ioctl request */
-struct br_grp_rec {
-	u32 if_index;		/* interface index */
-	ipaddr_t gaddr;		/* Group address */
-	u32 filter_mode;	/* Filter mode */
-	u32 compat;		/* Compatibility mode */
-	u32 nsrc;		/* number of sources */
-	ipaddr_t slist[0];	/* source list */
-};
-
-struct net_bridge_mg_entry
-{
-	struct hlist_node	hlist;
-	ipaddr_t		gaddr;		/* Group ipaddr */
-	u8			filter_mode;	/* 0 = EX, 1 = IN */
-	u8			compat_mode;	/* 1 = v1, 2 = v2, 3 = v3 */
-	struct net_bridge_port	*port;
-	struct rcu_head		rcu;
-	u32			saddr_cnt;
-	ipaddr_t		saddr[0];	/* Array of src ipaddr */
-};
-
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
-
 
 struct net_bridge_port {
 	struct net_bridge		*br;
@@ -454,17 +407,6 @@ struct net_bridge_port {
 	struct rcu_head			rcu;
 
 	struct net_bridge_mcast_port	multicast_ctx;
-
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-	u32			mghash_secret;
-	u32			mghash_secret6;
-	spinlock_t		mghash_lock;
-	struct hlist_head	mghash[BR_HASH_SIZE];
-	u8			igmp_router_port;
-	struct timer_list	igmp_router_timer;
-	u8			mld_router_port;
-	struct timer_list	mld_router_timer;
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
 	struct bridge_mcast_stats	__percpu *mcast_stats;
@@ -502,14 +444,7 @@ struct net_bridge_port {
 
 static inline struct net_bridge_port *br_port_get_rcu(const struct net_device *dev)
 {
-#ifdef CONFIG_OPENVSWITCH_BRCOMPAT
-	if (netif_is_ovs_port(dev))
-		return ovs_port_get_rcu ? ovs_port_get_rcu(dev) : NULL;
-	return netif_is_bridge_port(dev) ?
-		rcu_dereference(dev->rx_handler_data) : NULL;
-#else 
 	return rcu_dereference(dev->rx_handler_data);
-#endif
 }
 
 static inline struct net_bridge_port *br_port_get_rtnl(const struct net_device *dev)
@@ -546,7 +481,12 @@ enum net_bridge_opts {
 #ifdef CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING
 struct l2_sph
 {
+    /* Function that handles the packet */
     int (*packet_handler)(struct sk_buff *skb);
+    /* Priority of the function handler. Handlers installed with lower 
+     * priority number are called before a handler installed with 
+     * a higher priority number 
+     */
     int priority;
     struct l2_sph *prev;
     struct l2_sph *next;
@@ -573,20 +513,6 @@ struct net_bridge {
 		struct rtable		fake_rtable;
 		struct rt6_info		fake_rt6_info;
 	};
-	/* These non-standard parameters allow disabling the bridge-netfilter hooks 
-	   even if those hooks are enabled globally.  This is to support special bridge
-	   configurations which NEED to bypass the bridge-netfilter hooks, for example 
-	   to avoid fragmented packets being reassembled and re-fragmented, and to 
-	   avoid negative performance impact from unecessarily calling those hooks */
-	bool				nf_disable_iptables;
-	bool				nf_disable_ip6tables;
-	bool				nf_disable_arptables;
-#endif
-#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
-	atomic_t			avm_flood_credits;
-	int				avm_flood_credits_max;
-	int				avm_flood_credits_recov_rate;
-	struct timer_list		avm_flood_rl_timer;
 #endif
 	u16				group_fwd_mask;
 	u16				group_fwd_mask_required;
@@ -661,10 +587,7 @@ struct net_bridge {
 #endif /* CONFIG_TI_L2_SELECTIVE_PACKET_HANDLING */
 #ifdef CONFIG_INTEL_L2VPN_L2CP_FORWARD
     int (*l2vpn_packet_handler)(struct sk_buff *skb, int *l2vpnRelate);
-#endif
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-    bool this_br_snooping_enabled;
-#endif /* CONFIG_LTQ_MCAST_SNOOPING */
+#endif /* CONFIG_INTEL_L2VPN_L2CP_FORWARD */
 };
 
 struct br_input_skb_cb {
@@ -1043,22 +966,6 @@ struct net_bridge_mdb_entry *
 br_mdb_ip_get(struct net_bridge *br, struct br_ip *dst);
 struct net_bridge_mdb_entry *
 br_multicast_new_group(struct net_bridge *br, struct br_ip *group);
-
-int br_multicast_add_group(struct net_bridge_mcast *brmctx,
-				  struct net_bridge_mcast_port *pmctx,
-				  struct br_ip *group,
-				  const unsigned char *src,
-				  u8 filter_mode,
-				  bool igmpv2_mldv1);
-void br_multicast_leave_group(struct net_bridge_mcast *brmctx,
-			 struct net_bridge_mcast_port *pmctx,
-			 struct br_ip *group,
-			 struct bridge_mcast_other_query *other_query,
-			 struct bridge_mcast_own_query *own_query,
-			 const unsigned char *src);
-
-			   
-void br_multicast_free_pg(struct rcu_head *head);
 struct net_bridge_port_group *
 br_multicast_new_port_group(struct net_bridge_port *port, struct br_ip *group,
 			    struct net_bridge_port_group __rcu *next,
@@ -1945,21 +1852,6 @@ static inline void br_nf_core_fini(void) {}
 #define br_netfilter_rtable_init(x)
 #endif
 
-/* br_bcast_rl.c */
-#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
-int  br_flood_rl_init(void);
-void br_flood_rl_fini(void);
-void br_flood_rl_setup(struct net_bridge *br);
-int  br_flood_rl_set_credits(struct net_bridge *br, unsigned long v,
-			     struct netlink_ext_ack *extack);
-unsigned int br_flood_rl(struct net_bridge *br, struct sk_buff *skb, struct net_device *src_dev);
-#else
-#define br_flood_rl_init()	(0)
-#define br_flood_rl_fini()	do { } while (0)
-#define br_flood_rl_setup(br)	do { } while (0)
-#define br_flood_rl(br, skb, dev) (1)
-#endif
-
 /* br_stp.c */
 void br_set_state(struct net_bridge_port *p, unsigned int state);
 struct net_bridge_port *br_get_port(struct net_bridge *br, u16 port_no);
@@ -2109,20 +2001,6 @@ int br_process_vlan_info(struct net_bridge *br,
 			 struct bridge_vlan_info **vinfo_last,
 			 bool *changed,
 			 struct netlink_ext_ack *extack);
-
-#ifdef CONFIG_LTQ_MCAST_SNOOPING
-/* br_mcast_snooping.c */
-void br_mcast_port_init(struct net_bridge_port *port);
-void br_mcast_port_cleanup(struct net_bridge_port *port);
-int br_mg_del_record(struct net_bridge_port *port, ipaddr_t *gaddr);
-int br_mg_add_entry(struct net_bridge_port *port, ipaddr_t *gaddr, u8 filter, u8 compat, u32 saddr_cnt, ipaddr_t *saddr);
-int br_selective_flood(struct net_bridge_port *p, struct sk_buff *skb);
-
-extern int bridge_igmp_snooping;
-extern int bridge_mld_snooping;
-void br_mcast_snoop_init(void);
-void br_mcast_snoop_deinit(void);
-#endif
 
 #ifdef CONFIG_SYSFS
 /* br_sysfs_if.c */

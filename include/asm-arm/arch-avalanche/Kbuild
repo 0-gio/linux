@@ -1,0 +1,95 @@
+#
+# Copyright 2021-2024 MaxLinear, Inc.
+#
+# This program is free software; you can redistribute it and/or modify it
+# under the terms of the GNU General Public License version 2, as published
+# by the Free Software Foundation.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program; if not, see http://www.gnu.org/licenses/.
+#
+# SPDX-License-Identifier: GPL-2.0-only
+#
+
+no-export-headers += puma5/puma5_cppi.h
+no-export-headers += puma5/puma5_spi.h
+no-export-headers += puma5/puma5_cppi_prv.h
+no-export-headers += puma5/puma5.h
+no-export-headers += puma5/hdrc_cnf.h
+no-export-headers += puma5/puma5_clk_cntl.h
+no-export-headers += puma5/usb_vendor.h
+no-export-headers += puma5/puma5_pp.h
+no-export-headers += puma5/puma5_intc.h
+no-export-headers += puma5/puma5_hardware.h
+no-export-headers += puma5/puma5_boards.h
+
+no-export-headers += puma6/puma6_gpio_ctrl.h
+no-export-headers += puma6/puma6_cru_ctrl.h
+no-export-headers += puma6/aep_iosfsb.h
+no-export-headers += puma6/puma6_cppi_prv.h
+no-export-headers += puma6/puma6.h
+no-export-headers += puma6/puma6_spi.h
+no-export-headers += puma6/puma6_clk_cntl.h
+no-export-headers += puma6/puma6_pp.h
+no-export-headers += puma6/usb_vendor.h
+no-export-headers += puma6/aep.h
+no-export-headers += puma6/iosfsb_drv/iosfsb_api.h
+no-export-headers += puma6/puma6_bootcfg_ctrl.h
+no-export-headers += puma6/p_unit_api.h
+no-export-headers += puma6/puma6_hardware.h
+no-export-headers += puma6/aep_gpio.h
+no-export-headers += puma6/puma6_boards.h
+no-export-headers += puma6/docsis_ip_boot_params.h
+no-export-headers += puma6/puma6_cppi.h
+
+no-export-headers += generic/avalanche_intc.h
+no-export-headers += generic/avalanche_intd.h
+no-export-headers += generic/avalanche_io_power_cntl.h
+no-export-headers += generic/avalanche_vlynq_config.h
+no-export-headers += generic/avalanche_vlynq_intc.h
+no-export-headers += generic/csl_defs.h
+no-export-headers += generic/cslr_cppi41.h
+no-export-headers += generic/cslr_cppi4.h
+no-export-headers += generic/env_backcmpt.h
+no-export-headers += generic/haltypes.h
+no-export-headers += generic/hw_mutex_ctrl.h
+no-export-headers += generic/if_port.h
+no-export-headers += generic/intel_logger.h
+no-export-headers += generic/keypad.h
+no-export-headers += generic/lcd.h
+no-export-headers += generic/mcdma.h
+no-export-headers += generic/mib_ioctl.h
+no-export-headers += generic/mibIoctl.h
+no-export-headers += generic/pal_sys.h
+no-export-headers += generic/pformCfg.h
+no-export-headers += generic/pp_qos_p7.h
+no-export-headers += generic/puma_intc.h
+no-export-headers += generic/ramtest.h
+no-export-headers += generic/release.h
+no-export-headers += generic/sead2.h
+no-export-headers += generic/soc.h
+no-export-headers += generic/ssp_config.h
+no-export-headers += generic/ssp_drv.h
+no-export-headers += generic/ssp_hal.h
+no-export-headers += generic/ticfg.h
+no-export-headers += generic/ti_gpl_wrapper.h
+no-export-headers += generic/ti_linux_porting.h
+no-export-headers += generic/ti_ppd.h
+no-export-headers += generic/vlynq_enum.h
+
+no-export-headers += puma7/cppi41_hw_mbox_if.h
+no-export-headers += puma7/ppsgc_db.h
+no-export-headers += puma7/puma7_boards.h
+no-export-headers += puma7/puma7_bootcfg_ctrl.h
+no-export-headers += puma7/puma7_clk_cntl.h
+no-export-headers += puma7/puma7_cru_ctrl.h
+no-export-headers += puma7/puma7.h
+no-export-headers += puma7/puma7_hardware.h
+no-export-headers += puma7/puma7_pmu.h
+no-export-headers += puma7/puma7_spi.h
+no-export-headers += puma7/spi_master/puma_spi_master.h
