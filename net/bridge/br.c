@@ -1,14 +1,15 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *	Generic parts
  *	Linux ethernet bridge
  *
  *	Authors:
  *	Lennert Buytenhek		<buytenh@gnu.org>
- *
- *	This program is free software; you can redistribute it and/or
- *	modify it under the terms of the GNU General Public License
- *	as published by the Free Software Foundation; either version
- *	2 of the License, or (at your option) any later version.
+ */
+
+/*
+ * Includes Intel Corporation's changes/modifications dated: 2017.
+ * Changed/modified portions - Copyright (c) 2017, Intel Corporation.
  */
 
 #include <linux/module.h>
@@ -19,23 +20,13 @@
 #include <linux/llc.h>
 #include <net/llc.h>
 #include <net/stp.h>
-
-#ifdef CONFIG_E8B
-#include <linux/proc_fs.h>
-#endif
+#include <net/switchdev.h>
 
 #include "br_private.h"
 
-#if defined(CONFIG_EPON_FEATURE) || defined(CONFIG_E8B)
-#ifdef CONFIG_APOLLO_ROMEDRIVER
-#include "rtk_rg_struct.h"
-#include <dal/apollomp/dal_apollomp_switch.h>
-#else
-#include <rtk/port.h>
-#include <rtk/switch.h>
-#include <dal/apollomp/dal_apollomp_switch.h>
-#endif
-#endif
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+extern int ti_unmanaged_bridge_handler (struct net_device *dev, unsigned long event);
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
 
 /*
  * Handle changes in state of network devices enslaved to a bridge.
@@ -45,16 +36,37 @@
  */
 static int br_device_event(struct notifier_block *unused, unsigned long event, void *ptr)
 {
+	struct netlink_ext_ack *extack = netdev_notifier_info_to_extack(ptr);
+	struct netdev_notifier_pre_changeaddr_info *prechaddr_info;
 	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 	struct net_bridge_port *p;
 	struct net_bridge *br;
+	bool notified = false;
 	bool changed_addr;
 	int err;
 
-	/* register of bridge completed, add sysfs entries */
-	if ((dev->priv_flags & IFF_EBRIDGE) && event == NETDEV_REGISTER) {
-		br_sysfs_addbr(dev);
+#ifdef CONFIG_TI_UNMANAGED_BRIDGE
+	/* Pass control to the unmanaged bridge handler. */
+	if (ti_unmanaged_bridge_handler(dev, event) == 0)
+	{
+		/* The event has been handled by the unmanaged bridge handler. */
 		return NOTIFY_DONE;
+	}
+#endif /* CONFIG_TI_UNMANAGED_BRIDGE */
+
+	if (dev->priv_flags & IFF_EBRIDGE) {
+		err = br_vlan_bridge_event(dev, event, ptr);
+		if (err)
+			return notifier_from_errno(err);
+
+		if (event == NETDEV_REGISTER) {
+			/* register of bridge completed, add sysfs entries */
+			err = br_sysfs_addbr(dev);
+			if (err)
+				return notifier_from_errno(err);
+
+			return NOTIFY_DONE;
+		}
 	}
 
 	/* not a port of a bridge */
@@ -66,7 +78,18 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 
 	switch (event) {
 	case NETDEV_CHANGEMTU:
-		dev_set_mtu(br->dev, br_min_mtu(br));
+		br_mtu_auto_adjust(br);
+		break;
+
+	case NETDEV_PRE_CHANGEADDR:
+		if (br->dev->addr_assign_type == NET_ADDR_SET)
+			break;
+		prechaddr_info = ptr;
+		err = dev_pre_changeaddr_notify(br->dev,
+						prechaddr_info->dev_addr,
+						extack);
+		if (err)
+			return notifier_from_errno(err);
 		break;
 
 	case NETDEV_CHANGEADDR:
@@ -81,7 +104,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_CHANGE:
-		br_port_carrier_check(p);
+		br_port_carrier_check(p, &notified);
 		break;
 
 	case NETDEV_FEAT_CHANGE:
@@ -90,8 +113,10 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 
 	case NETDEV_DOWN:
 		spin_lock_bh(&br->lock);
-		if (br->dev->flags & IFF_UP)
+		if (br->dev->flags & IFF_UP) {
 			br_stp_disable_port(p);
+			notified = true;
+		}
 		spin_unlock_bh(&br->lock);
 		break;
 
@@ -99,6 +124,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		if (netif_running(br->dev) && netif_oper_up(dev)) {
 			spin_lock_bh(&br->lock);
 			br_stp_enable_port(p);
+			notified = true;
 			spin_unlock_bh(&br->lock);
 		}
 		break;
@@ -114,7 +140,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 
 	case NETDEV_PRE_TYPE_CHANGE:
-		/* Forbid underlaying device to change its type. */
+		/* Forbid underlying device to change its type. */
 		return NOTIFY_BAD;
 
 	case NETDEV_RESEND_IGMP:
@@ -123,10 +149,13 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 		break;
 	}
 
+	if (event != NETDEV_UNREGISTER)
+		br_vlan_port_event(p, event);
+
 	/* Events that may cause spanning tree to refresh */
-	if (event == NETDEV_CHANGEADDR || event == NETDEV_UP ||
-	    event == NETDEV_CHANGE || event == NETDEV_DOWN)
-		br_ifinfo_notify(RTM_NEWLINK, p);
+	if (!notified && (event == NETDEV_CHANGEADDR || event == NETDEV_UP ||
+			  event == NETDEV_CHANGE || event == NETDEV_DOWN))
+		br_ifinfo_notify(RTM_NEWLINK, NULL, p);
 
 	return NOTIFY_DONE;
 }
@@ -134,6 +163,202 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 static struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
+
+/* called with RTNL or RCU */
+static int br_switchdev_event(struct notifier_block *unused,
+			      unsigned long event, void *ptr)
+{
+	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
+	struct net_bridge_port *p;
+	struct net_bridge *br;
+	struct switchdev_notifier_fdb_info *fdb_info;
+	int err = NOTIFY_DONE;
+
+	p = br_port_get_rtnl_rcu(dev);
+	if (!p)
+		goto out;
+
+	br = p->br;
+
+	switch (event) {
+	case SWITCHDEV_FDB_ADD_TO_BRIDGE:
+		fdb_info = ptr;
+		err = br_fdb_external_learn_add(br, p, fdb_info->addr,
+						fdb_info->vid, false);
+		if (err) {
+			err = notifier_from_errno(err);
+			break;
+		}
+		br_fdb_offloaded_set(br, p, fdb_info->addr,
+				     fdb_info->vid, true);
+		break;
+	case SWITCHDEV_FDB_DEL_TO_BRIDGE:
+		fdb_info = ptr;
+		err = br_fdb_external_learn_del(br, p, fdb_info->addr,
+						fdb_info->vid, false);
+		if (err)
+			err = notifier_from_errno(err);
+		break;
+	case SWITCHDEV_FDB_OFFLOADED:
+		fdb_info = ptr;
+		br_fdb_offloaded_set(br, p, fdb_info->addr,
+				     fdb_info->vid, fdb_info->offloaded);
+		break;
+	case SWITCHDEV_FDB_FLUSH_TO_BRIDGE:
+		fdb_info = ptr;
+		/* Don't delete static entries */
+		br_fdb_delete_by_port(br, p, fdb_info->vid, 0);
+		break;
+	}
+
+out:
+	return err;
+}
+
+static struct notifier_block br_switchdev_notifier = {
+	.notifier_call = br_switchdev_event,
+};
+
+/* called under rtnl_mutex */
+static int br_switchdev_blocking_event(struct notifier_block *nb,
+				       unsigned long event, void *ptr)
+{
+	struct netlink_ext_ack *extack = netdev_notifier_info_to_extack(ptr);
+	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
+	struct switchdev_notifier_brport_info *brport_info;
+	const struct switchdev_brport *b;
+	struct net_bridge_port *p;
+	int err = NOTIFY_DONE;
+
+	p = br_port_get_rtnl(dev);
+	if (!p)
+		goto out;
+
+	switch (event) {
+	case SWITCHDEV_BRPORT_OFFLOADED:
+		brport_info = ptr;
+		b = &brport_info->brport;
+
+		err = br_switchdev_port_offload(p, b->dev, b->ctx,
+						b->atomic_nb, b->blocking_nb,
+						b->tx_fwd_offload, extack);
+		err = notifier_from_errno(err);
+		break;
+	case SWITCHDEV_BRPORT_UNOFFLOADED:
+		brport_info = ptr;
+		b = &brport_info->brport;
+
+		br_switchdev_port_unoffload(p, b->ctx, b->atomic_nb,
+					    b->blocking_nb);
+		break;
+	}
+
+out:
+	return err;
+}
+
+static struct notifier_block br_switchdev_blocking_notifier = {
+	.notifier_call = br_switchdev_blocking_event,
+};
+
+/* br_boolopt_toggle - change user-controlled boolean option
+ *
+ * @br: bridge device
+ * @opt: id of the option to change
+ * @on: new option value
+ * @extack: extack for error messages
+ *
+ * Changes the value of the respective boolean option to @on taking care of
+ * any internal option value mapping and configuration.
+ */
+int br_boolopt_toggle(struct net_bridge *br, enum br_boolopt_id opt, bool on,
+		      struct netlink_ext_ack *extack)
+{
+	int err = 0;
+
+	switch (opt) {
+	case BR_BOOLOPT_NO_LL_LEARN:
+		br_opt_toggle(br, BROPT_NO_LL_LEARN, on);
+		break;
+	case BR_BOOLOPT_MCAST_VLAN_SNOOPING:
+		err = br_multicast_toggle_vlan_snooping(br, on, extack);
+		break;
+	default:
+		/* shouldn't be called with unsupported options */
+		WARN_ON(1);
+		break;
+	}
+
+	return err;
+}
+
+int br_boolopt_get(const struct net_bridge *br, enum br_boolopt_id opt)
+{
+	switch (opt) {
+	case BR_BOOLOPT_NO_LL_LEARN:
+		return br_opt_get(br, BROPT_NO_LL_LEARN);
+	case BR_BOOLOPT_MCAST_VLAN_SNOOPING:
+		return br_opt_get(br, BROPT_MCAST_VLAN_SNOOPING_ENABLED);
+	default:
+		/* shouldn't be called with unsupported options */
+		WARN_ON(1);
+		break;
+	}
+
+	return 0;
+}
+
+int br_boolopt_multi_toggle(struct net_bridge *br,
+			    struct br_boolopt_multi *bm,
+			    struct netlink_ext_ack *extack)
+{
+	unsigned long bitmap = bm->optmask;
+	int err = 0;
+	int opt_id;
+
+	for_each_set_bit(opt_id, &bitmap, BR_BOOLOPT_MAX) {
+		bool on = !!(bm->optval & BIT(opt_id));
+
+		err = br_boolopt_toggle(br, opt_id, on, extack);
+		if (err) {
+			br_debug(br, "boolopt multi-toggle error: option: %d current: %d new: %d error: %d\n",
+				 opt_id, br_boolopt_get(br, opt_id), on, err);
+			break;
+		}
+	}
+
+	return err;
+}
+
+void br_boolopt_multi_get(const struct net_bridge *br,
+			  struct br_boolopt_multi *bm)
+{
+	u32 optval = 0;
+	int opt_id;
+
+	for (opt_id = 0; opt_id < BR_BOOLOPT_MAX; opt_id++)
+		optval |= (br_boolopt_get(br, opt_id) << opt_id);
+
+	bm->optval = optval;
+	bm->optmask = GENMASK((BR_BOOLOPT_MAX - 1), 0);
+}
+
+/* private bridge options, controlled by the kernel */
+void br_opt_toggle(struct net_bridge *br, enum net_bridge_opts opt, bool on)
+{
+	bool cur = !!br_opt_get(br, opt);
+
+	br_debug(br, "toggle option: %d state: %d -> %d\n",
+		 opt, cur, on);
+
+	if (cur == on)
+		return;
+
+	if (on)
+		set_bit(opt, &br->options);
+	else
+		clear_bit(opt, &br->options);
+}
 
 static void __net_exit br_net_exit(struct net *net)
 {
@@ -158,307 +383,11 @@ static const struct stp_proto br_stp_proto = {
 	.rcv	= br_stp_rcv,
 };
 
-#ifdef CONFIG_RTL9607C_SERIES
-static int lan_port_remapping[4] = {
-        0,
-        1,
-        2,
-        3,
-};
-#endif
-
-#if defined(CONFIG_EPON_FEATURE) || defined(CONFIG_E8B)
-#ifdef CONFIG_APOLLO_ROMEDRIVER
-static rtk_rg_port_idx_t get_hw_port_id(int intf)
-{
-	uint32 id, rev, sub;
-	int32 port;
-
-#ifdef CONFIG_RTL9607C_SERIES
-	if(rtk_rg_switch_phyPortId_get(lan_port_remapping[intf], &port) != 0 )
-	{
-		printk("%s rtk_rg_switch_phyPortId_get failed!\n", __FUNCTION__);
-		return -1;
-	}
-#else
-	rtk_rg_switch_version_get(&id, &rev, &sub);
-	if(id == RTL9602C_CHIP_ID)
-	{
-		intf ^= 0x1;	/* port remapping */
-	}
-	else if(id == APOLLOMP_CHIP_ID && (sub == APPOLOMP_CHIP_SUB_TYPE_RTL9602 ||
-		    sub == APPOLOMP_CHIP_SUB_TYPE_RTL9603) )
-	{
-		switch(intf)
-		{
-		case 0:
-			intf = 3;
-			break;
-		case 1:
-			intf = 2;
-			break;
-		case 2:
-			intf = 1;
-			break;
-		case 3:
-			intf = 0;
-			break;
-		}
-	}
-
-	if(rtk_rg_switch_phyPortId_get(intf, &port) != 0 )
-	{
-		printk("%s rtk_rg_switch_phyPortId_get failed!\n", __FUNCTION__);
-		return -1;
-	}
-#endif
-
-	return port;
-}
-#else
-static rtk_port_t get_hw_port_id(int intf)
-{
-	uint32 id, rev, sub;
-	int32 port;
-
-	rtk_switch_version_get(&id, &rev, &sub);
-	if(id == RTL9602C_CHIP_ID)
-	{
-		intf ^= 0x1;	/* port remapping */
-	}
-	else if(id == APOLLOMP_CHIP_ID && (sub == APPOLOMP_CHIP_SUB_TYPE_RTL9602 ||
-		    sub == APPOLOMP_CHIP_SUB_TYPE_RTL9603) )
-	{
-		switch(intf)
-		{
-		case 0:
-			intf = 3;
-			break;
-		case 1:
-			intf = 2;
-			break;
-		case 2:
-			intf = 1;
-			break;
-		case 3:
-			intf = 0;
-			break;
-		}
-	}
-
-	if(rtk_switch_phyPortId_get(intf, &port) != 0 )
-	{
-		printk("%s rtk_rg_switch_phyPortId_get failed!\n", __FUNCTION__);
-		return -1;
-	}
-
-	return port;
-}
-#endif
-#endif
-
-#ifdef CONFIG_E8B
-#ifdef CONFIG_APOLLO_ROMEDRIVER
-#include <rtk_rg_struct.h>
-#endif
-#include <dal/apollomp/dal_apollomp_switch.h>
-#include <module/intr_bcaster/intr_bcaster.h>
-
-void loopdetect_disable_intf(int intf)
-{
-        uint32 value;
-	#ifdef CONFIG_APOLLO_ROMEDRIVER
-        rtk_rg_port_idx_t port = -1;
-	#else
-	int32 port = -1;
-	#endif
-
-
-		port = get_hw_port_id(intf);
-		if(port == -1)
-        {
-			printk("%s: get_hw_port_id failed!\n", __FUNCTION__);
-                return;
-        }
-
-		rtk_port_phyReg_get(port, 0, 0, &value);
-        value |= 0x0800; /* Power down bit in standard PHY standard register */
-        rtk_port_phyReg_set(port, 0, 0, value);
-
-		//Inform OMCI
-		//printk("queue_broadcast is called to alarm\n");
-		queue_broadcast(MSG_TYPE_RLDP_LOOP_STATE_CHNG, 1/*RLDP_STS_LOOP_DETECTED*/, port, ENABLED);
-
-        //printk("Loopback detected intf %d \n" , intf);
-}
-
-void loopdetect_enable_intf(int intf)
-{
-        uint32 value;
-	#ifdef CONFIG_APOLLO_ROMEDRIVER
-        rtk_rg_port_idx_t port = -1;
-	#else 
-	int port = -1;
-	#endif
-		port = get_hw_port_id(intf);
-		if(port == -1)
-        {
-			printk("%s: get_hw_port_id failed!\n", __FUNCTION__);
-                return;
-        }
-
-        rtk_port_phyReg_get(port, 0, 0, &value);
-        value &= ~(0x0800);	/* Power down bit in standard PHY standard register */
-        rtk_port_phyReg_set(port, 0, 0, value);
-}
-#endif
-
-
-#if defined(CONFIG_EPON_FEATURE)
-#ifdef CONFIG_APOLLO_ROMEDRIVER
-void rtk_loopback_disable_intf(int intf)
-{
-	rtk_port_t port = -1;
-    uint32 value;
-
-	port = get_hw_port_id(intf);
-	if(port == -1)
-	{
-		printk("%s: get_hw_port_id failed!\n", __FUNCTION__);
-		return;
-	}
-
-	rtk_rg_port_phyReg_get(port, 0, 0, &value);
-	value |= 0x0800; /* Power down bit in standard PHY standard register */
-	rtk_rg_port_phyReg_set(port, 0, 0, value);
-}
-#else
-void rtk_loopback_disable_intf(int intf)
-{
-	rtk_port_t port = -1;
-    uint32 value;
-
-	port = get_hw_port_id(intf);
-	if(port == -1)
-	{
-		printk("%s: get_hw_port_id failed!\n", __FUNCTION__);
-		return;
-	}
-
-	rtk_port_phyReg_get(port, 0, 0, &value);
-	value |= 0x0800; /* Power down bit in standard PHY standard register */
-	rtk_port_phyReg_set(port, 0, 0, value);
-}
-#endif
-#endif
-
-struct proc_dir_entry *procLoopdetect= NULL;
-int loopdetect_start = 0;
-int loop_intf = 0xff;
-
-static int loop_detect_read(struct seq_file *seq, void *v)
-{
-	seq_printf(seq, "%d\n", loop_intf);
-	if(loopdetect_start==2)
-		loop_intf=0;
-	return 0;
-}
-
-static int loop_detect_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, loop_detect_read, inode->i_private);
-}
-
-static int loop_detect_write(struct file *filp,const char *buf,size_t count,loff_t *offp)
-{
-		char buffer[64] = {0};
-
-        if (buf && !copy_from_user(buffer, buf, count))
-        {    //call from shell
-                #define REG32(reg)      (*(volatile unsigned int   *)((unsigned int)reg))
-				if(memcmp(buffer , "startbyoam" , 10) == 0 )
-				{
-					loopdetect_start = 2;
-					loop_intf = 0;
-					printk("oam enable loopback detect \n");
-				}
-				else if(memcmp(buffer , "start" , 5) == 0 )
-                {
-#ifdef CONFIG_E8B
-						int port = get_hw_port_id(loop_intf);
-						if(port == -1)
-							printk("%s: get_hw_port_id failed!\n", __FUNCTION__);
-						else
-						{
-							//printk("queue_broadcast is called to clear alarm\n");
-							queue_broadcast(MSG_TYPE_RLDP_LOOP_STATE_CHNG, 0/*RLDP_STS_LOOP_REMOVED*/, port, ENABLED);
-						}
-#endif
-
-                        loopdetect_start = 1;
-                        //loopback_detectd = 0;
-                        loop_intf = 0xff;
-                        printk("enable loopback detect \n");
-                }
-                else if(memcmp(buffer, "enableg" , 7) == 0)
-                {
-                        enable_irq(26);
-                }
-                else if(memcmp(buffer, "disableg" , 8) == 0)
-                {
-                        disable_irq(26);
-                }
-                else if(memcmp(buffer, "stop" , 4) == 0)
-                {
-                        loopdetect_start = 0;
-                        printk("disable loopback detect \n");
-                }
-                else
-                {
-                        printk("buffer:%s , len :%d \n" , buffer , strlen(buffer));
-                        return -EFAULT;
-                }
-        }
-        return count;
-}
-
-static const struct file_operations loopdetect_fops = {
-	.owner          = THIS_MODULE,
-	.open           = loop_detect_open,
-	.read           = seq_read,
-	.write          = loop_detect_write,
-	.llseek         = seq_lseek,
-	.release        = single_release,
-};
-
-#ifdef CONFIG_RTL9607C_SERIES
-static struct ctl_table loopdetect_table[] = {
-	{
-			.procname		= "lan_port_remapping",
-			.data			= lan_port_remapping,
-			.maxlen 		= 4*sizeof(int),
-			.mode			= 0644,
-			.proc_handler	= proc_dointvec,
-	},
-	{}
-};
-
-static struct ctl_table loopdetect_root[] = {
-	{
-        .procname       = "loopback_detect",
-        .mode           = 0555,
-        .child          = loopdetect_table,
-	},
-	{}
-};
-
-
-static struct ctl_table_header *loopdetect_tbl_hdr = NULL;
-#endif
-
 static int __init br_init(void)
 {
 	int err;
+
+	BUILD_BUG_ON(sizeof(struct br_input_skb_cb) > sizeof_field(struct sk_buff, cb));
 
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
@@ -482,29 +411,36 @@ static int __init br_init(void)
 	if (err)
 		goto err_out3;
 
-	err = br_netlink_init();
+	err = register_switchdev_notifier(&br_switchdev_notifier);
 	if (err)
 		goto err_out4;
 
-	brioctl_set(br_ioctl_deviceless_stub);
+	err = register_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
+	if (err)
+		goto err_out5;
+
+	err = br_netlink_init();
+	if (err)
+		goto err_out6;
+
+	brioctl_set(br_ioctl_stub);
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
 #endif
 
-
-	procLoopdetect= proc_create("loopback_detect", 0644, NULL, &loopdetect_fops);
-
-#ifdef CONFIG_RTL9607C_SERIES
-	loopdetect_tbl_hdr = register_sysctl_table(loopdetect_root);
-#endif
-
-	pr_info("bridge: automatic filtering via arp/ip/ip6tables has been "
-		"deprecated. Update your scripts to load br_netfilter if you "
+#if IS_MODULE(CONFIG_BRIDGE_NETFILTER)
+	pr_info("bridge: filtering via arp/ip/ip6tables is no longer available "
+		"by default. Update your scripts to load br_netfilter if you "
 		"need this.\n");
+#endif
 
 	return 0;
 
+err_out6:
+	unregister_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
+err_out5:
+	unregister_switchdev_notifier(&br_switchdev_notifier);
 err_out4:
 	unregister_netdevice_notifier(&br_device_notifier);
 err_out3:
@@ -521,22 +457,9 @@ err_out:
 static void __exit br_deinit(void)
 {
 	stp_proto_unregister(&br_stp_proto);
-
-
-        if(procLoopdetect)
-        {
-                remove_proc_entry("loopback_detect", NULL);
-                procLoopdetect = NULL;
-        }
-
-#ifdef CONFIG_RTL9607C_SERIES
-	if(loopdetect_tbl_hdr){
-		unregister_sysctl_table(loopdetect_tbl_hdr);
-		loopdetect_tbl_hdr = NULL;
-	}
-#endif
-
 	br_netlink_fini();
+	unregister_switchdev_blocking_notifier(&br_switchdev_blocking_notifier);
+	unregister_switchdev_notifier(&br_switchdev_notifier);
 	unregister_netdevice_notifier(&br_device_notifier);
 	brioctl_set(NULL);
 	unregister_pernet_subsys(&br_net_ops);

@@ -1,7 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Suspend support specific for mips.
- *
- * Licensed under the GPLv2
  *
  * Copyright (C) 2009 Lemote Inc.
  * Author: Hu Hongbing <huhb@lemote.com>
@@ -10,7 +9,6 @@
 #include <asm/sections.h>
 #include <asm/fpu.h>
 #include <asm/dsp.h>
-#include <asm/radiax.h>
 
 static u32 saved_status;
 struct pt_regs saved_regs;
@@ -21,11 +19,8 @@ void save_processor_state(void)
 
 	if (is_fpu_owner())
 		save_fp(current);
-	if (cpu_has_dsp)
-		save_dsp(current);
-#ifdef CONFIG_CPU_HAS_RADIAX
-	save_radiax(current);
-#endif
+
+	save_dsp(current);
 }
 
 void restore_processor_state(void)
@@ -34,11 +29,8 @@ void restore_processor_state(void)
 
 	if (is_fpu_owner())
 		restore_fp(current);
-	if (cpu_has_dsp)
-		restore_dsp(current);
-#ifdef CONFIG_CPU_HAS_RADIAX
-	restore_radiax(current);
-#endif
+
+	restore_dsp(current);
 }
 
 int pfn_is_nosave(unsigned long pfn)

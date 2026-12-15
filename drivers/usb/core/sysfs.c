@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 /*
  * drivers/usb/core/sysfs.c
  *
@@ -7,14 +8,16 @@
  *
  * All of the sysfs file attributes for usb devices and interfaces.
  *
+ * Released under the GPLv2 only.
  */
 
 
 #include <linux/kernel.h>
 #include <linux/string.h>
 #include <linux/usb.h>
-#include <linux/usb/quirks.h>
 #include <linux/usb/hcd.h>
+#include <linux/usb/quirks.h>
+#include <linux/of.h>
 #include "usb.h"
 
 /* Active configuration fields */
@@ -24,10 +27,12 @@ static ssize_t field##_show(struct device *dev,				\
 {									\
 	struct usb_device *udev;					\
 	struct usb_host_config *actconfig;				\
-	ssize_t rc = 0;							\
+	ssize_t rc;							\
 									\
 	udev = to_usb_device(dev);					\
-	usb_lock_device(udev);						\
+	rc = usb_lock_device_interruptible(udev);			\
+	if (rc < 0)							\
+		return -EINTR;						\
 	actconfig = udev->actconfig;					\
 	if (actconfig)							\
 		rc = sprintf(buf, format_string,			\
@@ -48,10 +53,12 @@ static ssize_t bMaxPower_show(struct device *dev,
 {
 	struct usb_device *udev;
 	struct usb_host_config *actconfig;
-	ssize_t rc = 0;
+	ssize_t rc;
 
 	udev = to_usb_device(dev);
-	usb_lock_device(udev);
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
 	actconfig = udev->actconfig;
 	if (actconfig)
 		rc = sprintf(buf, "%dmA\n", usb_get_max_power(udev, actconfig));
@@ -65,10 +72,12 @@ static ssize_t configuration_show(struct device *dev,
 {
 	struct usb_device *udev;
 	struct usb_host_config *actconfig;
-	ssize_t rc = 0;
+	ssize_t rc;
 
 	udev = to_usb_device(dev);
-	usb_lock_device(udev);
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
 	actconfig = udev->actconfig;
 	if (actconfig && actconfig->string)
 		rc = sprintf(buf, "%s\n", actconfig->string);
@@ -85,17 +94,30 @@ static ssize_t bConfigurationValue_store(struct device *dev,
 					 const char *buf, size_t count)
 {
 	struct usb_device	*udev = to_usb_device(dev);
-	int			config, value;
+	int			config, value, rc;
 
 	if (sscanf(buf, "%d", &config) != 1 || config < -1 || config > 255)
 		return -EINVAL;
-	usb_lock_device(udev);
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
 	value = usb_set_configuration(udev, config);
 	usb_unlock_device(udev);
 	return (value < 0) ? value : count;
 }
 static DEVICE_ATTR_IGNORE_LOCKDEP(bConfigurationValue, S_IRUGO | S_IWUSR,
 		bConfigurationValue_show, bConfigurationValue_store);
+
+#ifdef CONFIG_OF
+static ssize_t devspec_show(struct device *dev, struct device_attribute *attr,
+			    char *buf)
+{
+	struct device_node *of_node = dev->of_node;
+
+	return sprintf(buf, "%pOF\n", of_node);
+}
+static DEVICE_ATTR_RO(devspec);
+#endif
 
 /* String fields */
 #define usb_string_attr(name)						\
@@ -106,7 +128,9 @@ static ssize_t  name##_show(struct device *dev,				\
 	int retval;							\
 									\
 	udev = to_usb_device(dev);					\
-	usb_lock_device(udev);						\
+	retval = usb_lock_device_interruptible(udev);			\
+	if (retval < 0)							\
+		return -EINTR;						\
 	retval = sprintf(buf, "%s\n", udev->name);			\
 	usb_unlock_device(udev);					\
 	return retval;							\
@@ -142,12 +166,38 @@ static ssize_t speed_show(struct device *dev, struct device_attribute *attr,
 	case USB_SPEED_SUPER:
 		speed = "5000";
 		break;
+	case USB_SPEED_SUPER_PLUS:
+		if (udev->ssp_rate == USB_SSP_GEN_2x2)
+			speed = "20000";
+		else
+			speed = "10000";
+		break;
 	default:
 		speed = "unknown";
 	}
 	return sprintf(buf, "%s\n", speed);
 }
 static DEVICE_ATTR_RO(speed);
+
+static ssize_t rx_lanes_show(struct device *dev, struct device_attribute *attr,
+			  char *buf)
+{
+	struct usb_device *udev;
+
+	udev = to_usb_device(dev);
+	return sprintf(buf, "%d\n", udev->rx_lanes);
+}
+static DEVICE_ATTR_RO(rx_lanes);
+
+static ssize_t tx_lanes_show(struct device *dev, struct device_attribute *attr,
+			  char *buf)
+{
+	struct usb_device *udev;
+
+	udev = to_usb_device(dev);
+	return sprintf(buf, "%d\n", udev->tx_lanes);
+}
+static DEVICE_ATTR_RO(tx_lanes);
 
 static ssize_t busnum_show(struct device *dev, struct device_attribute *attr,
 			   char *buf)
@@ -225,11 +275,13 @@ static ssize_t avoid_reset_quirk_store(struct device *dev,
 				      const char *buf, size_t count)
 {
 	struct usb_device	*udev = to_usb_device(dev);
-	int			val;
+	int			val, rc;
 
 	if (sscanf(buf, "%d", &val) != 1 || val < 0 || val > 1)
 		return -EINVAL;
-	usb_lock_device(udev);
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
 	if (val)
 		udev->quirks |= USB_QUIRK_RESET;
 	else
@@ -248,29 +300,6 @@ static ssize_t urbnum_show(struct device *dev, struct device_attribute *attr,
 	return sprintf(buf, "%d\n", atomic_read(&udev->urbnum));
 }
 static DEVICE_ATTR_RO(urbnum);
-
-static ssize_t removable_show(struct device *dev, struct device_attribute *attr,
-			      char *buf)
-{
-	struct usb_device *udev;
-	char *state;
-
-	udev = to_usb_device(dev);
-
-	switch (udev->removable) {
-	case USB_DEVICE_REMOVABLE:
-		state = "removable";
-		break;
-	case USB_DEVICE_FIXED:
-		state = "fixed";
-		break;
-	default:
-		state = "unknown";
-	}
-
-	return sprintf(buf, "%s\n", state);
-}
-static DEVICE_ATTR_RO(removable);
 
 static ssize_t ltm_capable_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
@@ -295,7 +324,7 @@ static ssize_t persist_store(struct device *dev, struct device_attribute *attr,
 			     const char *buf, size_t count)
 {
 	struct usb_device *udev = to_usb_device(dev);
-	int value;
+	int value, rc;
 
 	/* Hubs are always enabled for USB_PERSIST */
 	if (udev->descriptor.bDeviceClass == USB_CLASS_HUB)
@@ -304,7 +333,9 @@ static ssize_t persist_store(struct device *dev, struct device_attribute *attr,
 	if (sscanf(buf, "%d", &value) != 1)
 		return -EINVAL;
 
-	usb_lock_device(udev);
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
 	udev->persist_enabled = !!value;
 	usb_unlock_device(udev);
 	return count;
@@ -335,14 +366,6 @@ static void remove_persist_attributes(struct device *dev)
 			&dev_attr_persist.attr,
 			power_group_name);
 }
-#else
-
-#define add_persist_attributes(dev)	0
-#define remove_persist_attributes(dev)	do {} while (0)
-
-#endif	/* CONFIG_PM */
-
-#ifdef	CONFIG_PM_RUNTIME
 
 static ssize_t connected_duration_show(struct device *dev,
 				       struct device_attribute *attr, char *buf)
@@ -429,13 +452,16 @@ static ssize_t level_store(struct device *dev, struct device_attribute *attr,
 	int len = count;
 	char *cp;
 	int rc = count;
+	int rv;
 
 	warn_level();
 	cp = memchr(buf, '\n', count);
 	if (cp)
 		len = cp - buf;
 
-	usb_lock_device(udev);
+	rv = usb_lock_device_interruptible(udev);
+	if (rv < 0)
+		return -EINTR;
 
 	if (len == sizeof on_string - 1 &&
 			strncmp(buf, on_string, len) == 0)
@@ -475,13 +501,18 @@ static ssize_t usb2_hardware_lpm_store(struct device *dev,
 	bool value;
 	int ret;
 
-	usb_lock_device(udev);
+	ret = usb_lock_device_interruptible(udev);
+	if (ret < 0)
+		return -EINTR;
 
 	ret = strtobool(buf, &value);
 
 	if (!ret) {
 		udev->usb2_hw_lpm_allowed = value;
-		ret = usb_set_usb2_hardware_lpm(udev, value);
+		if (value)
+			ret = usb_enable_usb2_hardware_lpm(udev);
+		else
+			ret = usb_disable_usb2_hardware_lpm(udev);
 	}
 
 	usb_unlock_device(udev);
@@ -540,15 +571,69 @@ static ssize_t usb2_lpm_besl_store(struct device *dev,
 }
 static DEVICE_ATTR_RW(usb2_lpm_besl);
 
+static ssize_t usb3_hardware_lpm_u1_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev = to_usb_device(dev);
+	const char *p;
+	int rc;
+
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
+
+	if (udev->usb3_lpm_u1_enabled)
+		p = "enabled";
+	else
+		p = "disabled";
+
+	usb_unlock_device(udev);
+
+	return sprintf(buf, "%s\n", p);
+}
+static DEVICE_ATTR_RO(usb3_hardware_lpm_u1);
+
+static ssize_t usb3_hardware_lpm_u2_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	struct usb_device *udev = to_usb_device(dev);
+	const char *p;
+	int rc;
+
+	rc = usb_lock_device_interruptible(udev);
+	if (rc < 0)
+		return -EINTR;
+
+	if (udev->usb3_lpm_u2_enabled)
+		p = "enabled";
+	else
+		p = "disabled";
+
+	usb_unlock_device(udev);
+
+	return sprintf(buf, "%s\n", p);
+}
+static DEVICE_ATTR_RO(usb3_hardware_lpm_u2);
+
 static struct attribute *usb2_hardware_lpm_attr[] = {
 	&dev_attr_usb2_hardware_lpm.attr,
 	&dev_attr_usb2_lpm_l1_timeout.attr,
 	&dev_attr_usb2_lpm_besl.attr,
 	NULL,
 };
-static struct attribute_group usb2_hardware_lpm_attr_group = {
+static const struct attribute_group usb2_hardware_lpm_attr_group = {
 	.name	= power_group_name,
 	.attrs	= usb2_hardware_lpm_attr,
+};
+
+static struct attribute *usb3_hardware_lpm_attr[] = {
+	&dev_attr_usb3_hardware_lpm_u1.attr,
+	&dev_attr_usb3_hardware_lpm_u2.attr,
+	NULL,
+};
+static const struct attribute_group usb3_hardware_lpm_attr_group = {
+	.name	= power_group_name,
+	.attrs	= usb3_hardware_lpm_attr,
 };
 
 static struct attribute *power_attrs[] = {
@@ -558,7 +643,7 @@ static struct attribute *power_attrs[] = {
 	&dev_attr_active_duration.attr,
 	NULL,
 };
-static struct attribute_group power_attr_group = {
+static const struct attribute_group power_attr_group = {
 	.name	= power_group_name,
 	.attrs	= power_attrs,
 };
@@ -573,6 +658,11 @@ static int add_power_attributes(struct device *dev)
 		if (udev->usb2_hw_lpm_capable == 1)
 			rc = sysfs_merge_group(&dev->kobj,
 					&usb2_hardware_lpm_attr_group);
+		if ((udev->speed == USB_SPEED_SUPER ||
+		     udev->speed == USB_SPEED_SUPER_PLUS) &&
+				udev->lpm_capable == 1)
+			rc = sysfs_merge_group(&dev->kobj,
+					&usb3_hardware_lpm_attr_group);
 	}
 
 	return rc;
@@ -580,16 +670,20 @@ static int add_power_attributes(struct device *dev)
 
 static void remove_power_attributes(struct device *dev)
 {
+	sysfs_unmerge_group(&dev->kobj, &usb3_hardware_lpm_attr_group);
 	sysfs_unmerge_group(&dev->kobj, &usb2_hardware_lpm_attr_group);
 	sysfs_unmerge_group(&dev->kobj, &power_attr_group);
 }
 
 #else
 
+#define add_persist_attributes(dev)	0
+#define remove_persist_attributes(dev)	do {} while (0)
+
 #define add_power_attributes(dev)	0
 #define remove_power_attributes(dev)	do {} while (0)
 
-#endif	/* CONFIG_PM_RUNTIME */
+#endif	/* CONFIG_PM */
 
 
 /* Descriptor fields */
@@ -682,438 +776,6 @@ static ssize_t remove_store(struct device *dev, struct device_attribute *attr,
 }
 static DEVICE_ATTR_IGNORE_LOCKDEP(remove, S_IWUSR, NULL, remove_store);
 
-#ifdef CONFIG_RTK_USB_TEST
-#include <linux/usb/hcd.h>
-#include <bspchip.h>
-
-
-#define UsbSuspendResume 1
-#define UsbGetDescriptor 3
-
-static inline int is_root_hub(struct usb_device *udev)
-{
-	return (udev->parent == NULL);
-}
-
-static int usb_test_mode_suspend_flag = 0;
-static int gUsbHubSuspendResume[4] = {-1, -1, -1, -1}; /*  0:Resume, 1:Suspend */
-static int gUsbHubPortSuspendResume = 0; /*  0:Resume, 1:Suspend */
-static int gUsbHubPort = 1; /* default = 1 */
-
-static int gUsbGetDescriptor = 0;
-/*  gUsbGetDescriptor = 1 for the command phase */
-/*  gUsbGetDescriptor = 2 for the data phase */
-/*  gUsbGetDescriptor = 3 for the status phase */
-
-/*  copy from hub.c and rename */
-/*
- * USB 2.0 spec Section 11.24.2.2
- */
-static int hub_clear_port_feature(struct usb_device *hdev, int port1, int feature)
-{
-	return usb_control_msg(hdev, usb_sndctrlpipe(hdev, 0),
-			ClearPortFeature, USB_RT_PORT, feature, port1,
-			NULL, 0, 1000);
-}
-
-/*
- * USB 2.0 spec Section 11.24.2.13
- */
-static int hub_set_port_feature(struct usb_device *hdev, int port1, int feature)
-{
-	return usb_control_msg(hdev, usb_sndctrlpipe(hdev, 0),
-			SetPortFeature, USB_RT_PORT, feature, port1,
-			NULL, 0, 1000);
-}
-
-static ssize_t  show_bPortNumber (struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct usb_device *udev;
-	struct usb_host_config *actconfig;
-
-	udev = to_usb_device (dev);
-	actconfig = udev->actconfig;
-
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return sprintf (buf, "%d\n", -1);
-
-	return sprintf (buf, "%d\n", gUsbHubPort);
-
-	return 0;
-	}
-
-static ssize_t
-set_bPortNumber (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
-	{		
-	struct usb_device	*udev = udev = to_usb_device (dev);
-	int			config, value;
-
-	if ((value = sscanf (buf, "%u", &config)) != 1 || config > udev->maxchild)
-		return -EINVAL;
-
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return value;
-
-	if(gUsbHubPort != config)
-	{
-		gUsbHubPort = config;
-	}
-
-	return (value < 0) ? value : count;
-	}
-
-static DEVICE_ATTR(bPortNumber, S_IRUGO | S_IWUSR, show_bPortNumber, set_bPortNumber);
-
-static ssize_t  show_bPortDescriptor (struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct usb_device *udev;
-	struct usb_host_config *actconfig;
-
-	udev = to_usb_device (dev);
-	actconfig = udev->actconfig;
-
-	return sprintf (buf, "%d\n", gUsbGetDescriptor);
-
-	return 0;
-}
-
-extern int get_hub_descriptor_port(struct usb_device *hdev, void *data, int size, int port1);
-
-static ssize_t
-set_bPortDescriptor (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct usb_device	*udev = udev = to_usb_device (dev);
-	int			config, value;
-	//unsigned char		*data;
-	int			size, i, port;
-	int					  ret;
-		
-	if ((value = sscanf (buf, "%u", &config)) != 1 || config > UsbGetDescriptor)
-		return -EINVAL;
-	
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return sprintf ((char *)buf, "%d\n", -1);
-
-	if((config == 0) /*|| (gUsbGetDescriptor != config)*/)
-	{
-		unsigned char data[0x12];
-		gUsbGetDescriptor = config;
-		port = gUsbHubPort - 1;
-		size=0x12;
-
-		memset (data, 0, size);
-		ret = get_hub_descriptor_port(udev, data, size, gUsbHubPort);
-
-		if(gUsbGetDescriptor == 0)
-		{
-			pr_debug(" get device descriptor\n");
-			for( i = 0; i < size; i++)
-			{
-				pr_debug(" %.2x", data[i]);
-				if((i % 15) == 0 && (i != 0))
-					pr_debug("\n<1>");
-			}
-			pr_debug("\n");
-	}
-	
-		if(gUsbGetDescriptor == 3)
-			gUsbGetDescriptor = 0;
-	}
-
-	return (value < 0) ? value : count;
-}
-
-static DEVICE_ATTR(bPortDescriptor, S_IRUGO | S_IWUSR,
-		show_bPortDescriptor, set_bPortDescriptor);
-
-/*
- * USB 2.0 spec Section 11.24.2.7
- */
-static int hub_get_port_status(struct usb_device *hdev, int port1, unsigned char *buf, int length)
-{
-	return usb_control_msg(hdev, usb_rcvctrlpipe(hdev, 0),
-			GetPortStatus, USB_RT_PORT | USB_DIR_IN, 0, port1,
-			buf, length, 1000);
-}
-	
-static int hub_check_port_suspend_resume(struct usb_device *hdev, int port1)
-{
-	unsigned char *data;
-	int length = 4;
-	int ret = -1;
-	
-	data = kmalloc(length, GFP_KERNEL);
-	if(data == NULL)
-		return ret;
-	memset(data, 0, length);
-	hub_get_port_status(hdev, port1, data, length);
-	ret = (data[0] >> 2) & 0x1; /* bit 2 */
-	kfree(data);
-
-	return ret;
-	}
-	
-
-static ssize_t  show_bPortSuspendResume (struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct usb_device *udev;
-	struct usb_host_config *actconfig;
-
-	udev = to_usb_device (dev);
-	actconfig = udev->actconfig;
-
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return sprintf (buf, "%d\n", -1);
-
-	if(udev->parent == NULL) /*  root hub */
-	{
-		return sprintf (buf, "%d %d %d %d\n", gUsbHubSuspendResume[0], \
-				gUsbHubSuspendResume[1], gUsbHubSuspendResume[2], gUsbHubSuspendResume[3]);
-	}
-	else /*  not root hub */
-	{
-		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
-		return sprintf (buf, "%d\n", gUsbHubPortSuspendResume);
-}
-
-	return 0;
-}
-
-
-static ssize_t
-set_bPortSuspendResume (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct usb_device	*udev = to_usb_device (dev);
-	struct usb_hcd		*hcd = container_of(udev->bus, struct usb_hcd, self);
-	int			config, value;
-	unsigned int		port1;
-
-	if ((value = sscanf (buf, "%u", &config)) != 1 || config > UsbSuspendResume)
-		return -EINVAL;
-
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return value;
-
-	if(udev->parent == NULL) /*  root hub */
-	{
-		port1 = (unsigned int) gUsbHubPort;
-		if(gUsbHubSuspendResume[port1 - 1] != config)
-		{
-			gUsbHubSuspendResume[port1 - 1] = config;
-			pr_debug("Root Hub port %d - %s\n", port1, (gUsbHubSuspendResume[port1 - 1] == 1) ? "Suspend" : "Resume");
-			if(gUsbHubSuspendResume[port1 - 1] == 1) /* Suspend */
-			{
-				usb_test_mode_suspend_flag = 1;
-
-				pr_debug("call bus_suspend() to the root hub port %d...\n", gUsbHubPort);
-				usb_lock_device (hcd->self.root_hub);
-
-				if (hcd->driver->bus_suspend) {
-					hcd->driver->bus_suspend(hcd);
-				} else {
-					pr_err("#@# %s(%d) hcd->driver->bus_suspend(hcd) is NULL!!! Need CONFIG_PM=y\n", __func__, __LINE__);
-				}
-				
-				usb_unlock_device (hcd->self.root_hub);
-				pr_debug("call bus_suspend() OK !!!\n");
-
-			}
-			else /* Resume */
-			{
-				usb_test_mode_suspend_flag = 0;
-
-				pr_debug("call bus_resume() to the root hub port %d...\n", gUsbHubPort);
-				usb_lock_device (hcd->self.root_hub);
-
-				if (hcd->driver->bus_resume) {
-					hcd->driver->bus_resume(hcd);
-				} else {
-					pr_debug("#@# %s(%d) hcd->driver->bus_resume(hcd) is NULL!!! Need CONFIG_PM=y\n", __func__, __LINE__);
-				}
-				
-				usb_unlock_device (hcd->self.root_hub);
-				pr_debug("call bus_resume() OK !!!\n");
-
-			}
-			msleep(1000);
-		}
-	}
-	else /*  the hub which is not root hub */
-	{
-		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
-
-		if(gUsbHubPortSuspendResume != config)
-		{
-			gUsbHubPortSuspendResume = config;
-			if(gUsbHubPortSuspendResume == 1) /* Suspend */
-			{
-				pr_debug("set USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
-				hub_set_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
-				pr_debug("set OK !!!\n");
-			}
-			else /* Resume */
-			{
-				pr_debug("clear USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
-				hub_clear_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
-				pr_debug("clear OK !!!\n");
-			}
-			msleep(1000);
-		}
-	}
-
-	return (value < 0) ? value : count;
-}
-
-static DEVICE_ATTR(bPortSuspendResume, S_IRUGO | S_IWUSR,
-		show_bPortSuspendResume, set_bPortSuspendResume);
-
-#if 0 
-static ssize_t  show_bPortSuspendResume_ctrl (struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct usb_device *udev;
-	struct usb_host_config *actconfig;
-
-	udev = to_usb_device (dev);
-	actconfig = udev->actconfig;
-
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return sprintf (buf, "%d\n", -1);
-
-	if(udev->parent == NULL) /*  root hub */
-	{
-		return sprintf (buf, "%d %d %d %d\n", gUsbHubSuspendResume[0], \
-				gUsbHubSuspendResume[1], gUsbHubSuspendResume[2], gUsbHubSuspendResume[3]);
-	}
-	else /*  not root hub */
-	{
-		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
-		return sprintf (buf, "%d\n", gUsbHubPortSuspendResume);
-	}
-
-	return 0;
-}
-
-static ssize_t
-set_bPortSuspendResume_ctrl (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct usb_device	*udev = to_usb_device (dev);
-	struct usb_hcd		*hcd = container_of(udev->bus, struct usb_hcd, self);
-	int			config, value;
-	unsigned int		port1;
-
-	if ((value = sscanf (buf, "%u", &config)) != 1 || config > UsbSuspendResume)
-		return -EINVAL;
-
-	if(udev->descriptor.bDeviceClass != USB_CLASS_HUB)
-		return value;
-
-	if(udev->parent == NULL) /*  root hub */
-	{
-		port1 = (unsigned int) gUsbHubPort;
-		/* if(gUsbHubSuspendResume[port1 - 1] != config) */
-		{
-			gUsbHubSuspendResume[port1 - 1] = config;
-			pr_debug("Root Hub port %d - %s\n", port1, (gUsbHubSuspendResume[port1 - 1] == 1) ? "Suspend" : "Resume");
-			if(gUsbHubSuspendResume[port1 - 1] == 1) /* Suspend */
-			{
-				usb_test_mode_suspend_flag = 1;
-
-				pr_debug("call bus_suspend() to the root hub port %d...\n", gUsbHubPort);
-				hub_set_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
-				pr_debug("call bus_suspend() OK !!!\n");
-
-			}
-			else /* Resume */
-			{
-				usb_test_mode_suspend_flag = 0;
-
-				pr_debug("call bus_resume() to the root hub port %d...\n", gUsbHubPort);
-				hub_clear_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
-				pr_debug("call bus_resume() OK !!!\n");
-
-			}
-			msleep(1000);
-		}
-	}
-	else /*  the hub which is not root hub */
-	{
-		gUsbHubPortSuspendResume = hub_check_port_suspend_resume(udev, gUsbHubPort);
-
-		/* if(gUsbHubPortSuspendResume != config) */
-		{
-			gUsbHubPortSuspendResume = config;
-			if(gUsbHubPortSuspendResume == 1) /* Suspend */
-			{
-				pr_debug("set USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
-				hub_set_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
-				pr_debug("set OK !!!\n");
-			}
-			else /* Resume */
-			{
-				pr_debug("clear USB_PORT_FEAT_SUSPEND to the port %d of the hub ...\n", gUsbHubPort);
-				hub_clear_port_feature(udev, gUsbHubPort, USB_PORT_FEAT_SUSPEND);
-				pr_debug("clear OK !!!\n");
-			}
-			msleep(1000);
-		}
-	}
-
-	return (value < 0) ? value : count;
-}
-
-static DEVICE_ATTR(bPortSuspendResume_ctrl, S_IRUGO | S_IWUSR,
-		show_bPortSuspendResume_ctrl, set_bPortSuspendResume_ctrl);
-#endif 
-extern int rtk_usb_test_mode_set(struct usb_hcd *hcd, u8 mode);
-extern int rtk_usb_test_mode_get(struct usb_hcd *hcd, u8 *mode);
-		
-static ssize_t  show_bPortTestMode (struct device *dev, struct device_attribute *attr, char *buf)
-{
-	struct usb_device	*udev = to_usb_device (dev);
-	struct usb_hcd	*hcd = container_of(udev->bus, struct usb_hcd, self);
-	int ret;
-	u8 mode;
-	
-	if (!is_root_hub(udev)) {
-		printk("Must be root-hub\n");
-		return -EINVAL;
-	}
-
-	ret = rtk_usb_test_mode_get(hcd, &mode);
-	
-	if (!ret)	
-		return sprintf (buf, "%d\n", mode);
-
-	return ret;
-}
-
-static ssize_t
-set_bPortTestMode (struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
-{
-	struct usb_device	*udev = to_usb_device (dev);
-	struct usb_hcd	*hcd = container_of(udev->bus, struct usb_hcd, self);
-	int			config;
-	unsigned int ret;
-
-	if (sscanf (buf, "%u", &config) != 1)
-		return -EINVAL;
-
-	if (!is_root_hub(udev)) {
-		printk("Must be root-hub\n");
-		return -EINVAL;
-	}
-	
-	ret = rtk_usb_test_mode_set(hcd, config);
-	
-	return (ret<0) ? ret : count;
-}
-
-
-static DEVICE_ATTR(bPortTestMode, S_IRUGO | S_IWUSR,
-		show_bPortTestMode, set_bPortTestMode);
-
-
-#endif /* CONFIG_RTK_USB_TEST */
 
 static struct attribute *dev_attrs[] = {
 	/* current configuration's attributes */
@@ -1133,6 +795,8 @@ static struct attribute *dev_attrs[] = {
 	&dev_attr_bNumConfigurations.attr,
 	&dev_attr_bMaxPacketSize0.attr,
 	&dev_attr_speed.attr,
+	&dev_attr_rx_lanes.attr,
+	&dev_attr_tx_lanes.attr,
 	&dev_attr_busnum.attr,
 	&dev_attr_devnum.attr,
 	&dev_attr_devpath.attr,
@@ -1142,18 +806,13 @@ static struct attribute *dev_attrs[] = {
 	&dev_attr_avoid_reset_quirk.attr,
 	&dev_attr_authorized.attr,
 	&dev_attr_remove.attr,
-	&dev_attr_removable.attr,
 	&dev_attr_ltm_capable.attr,
-#ifdef CONFIG_RTK_USB_TEST	
-	&dev_attr_bPortNumber.attr,
-	&dev_attr_bPortDescriptor.attr,
-	&dev_attr_bPortSuspendResume.attr,
-	//&dev_attr_bPortSuspendResume_ctrl.attr,
-	&dev_attr_bPortTestMode.attr,
-#endif /* CONFIG_RTK_USB_TEST */	
+#ifdef CONFIG_OF
+	&dev_attr_devspec.attr,
+#endif
 	NULL,
 };
-static struct attribute_group dev_attr_grp = {
+static const struct attribute_group dev_attr_grp = {
 	.attrs = dev_attrs,
 };
 
@@ -1170,7 +829,7 @@ static struct attribute *dev_string_attrs[] = {
 static umode_t dev_string_attrs_are_visible(struct kobject *kobj,
 		struct attribute *a, int n)
 {
-	struct device *dev = container_of(kobj, struct device, kobj);
+	struct device *dev = kobj_to_dev(kobj);
 	struct usb_device *udev = to_usb_device(dev);
 
 	if (a == &dev_attr_manufacturer.attr) {
@@ -1186,7 +845,7 @@ static umode_t dev_string_attrs_are_visible(struct kobject *kobj,
 	return a->mode;
 }
 
-static struct attribute_group dev_string_attr_grp = {
+static const struct attribute_group dev_string_attr_grp = {
 	.attrs =	dev_string_attrs,
 	.is_visible =	dev_string_attrs_are_visible,
 };
@@ -1204,7 +863,7 @@ read_descriptors(struct file *filp, struct kobject *kobj,
 		struct bin_attribute *attr,
 		char *buf, loff_t off, size_t count)
 {
-	struct device *dev = container_of(kobj, struct device, kobj);
+	struct device *dev = kobj_to_dev(kobj);
 	struct usb_device *udev = to_usb_device(dev);
 	size_t nleft = count;
 	size_t srclen, n;
@@ -1215,7 +874,6 @@ read_descriptors(struct file *filp, struct kobject *kobj,
 	 * Following that are the raw descriptor entries for all the
 	 * configurations (config plus subsidiary descriptors).
 	 */
-	usb_lock_device(udev);
 	for (cfgno = -1; cfgno < udev->descriptor.bNumConfigurations &&
 			nleft > 0; ++cfgno) {
 		if (cfgno < 0) {
@@ -1236,7 +894,6 @@ read_descriptors(struct file *filp, struct kobject *kobj,
 			off -= srclen;
 		}
 	}
-	usb_unlock_device(udev);
 	return count - nleft;
 }
 
@@ -1245,6 +902,116 @@ static struct bin_attribute dev_bin_attr_descriptors = {
 	.read = read_descriptors,
 	.size = 18 + 65535,	/* dev descr + max-size raw descriptor */
 };
+
+/*
+ * Show & store the current value of authorized_default
+ */
+static ssize_t authorized_default_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct usb_device *rh_usb_dev = to_usb_device(dev);
+	struct usb_bus *usb_bus = rh_usb_dev->bus;
+	struct usb_hcd *hcd;
+
+	hcd = bus_to_hcd(usb_bus);
+	return snprintf(buf, PAGE_SIZE, "%u\n", hcd->dev_policy);
+}
+
+static ssize_t authorized_default_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t size)
+{
+	ssize_t result;
+	unsigned int val;
+	struct usb_device *rh_usb_dev = to_usb_device(dev);
+	struct usb_bus *usb_bus = rh_usb_dev->bus;
+	struct usb_hcd *hcd;
+
+	hcd = bus_to_hcd(usb_bus);
+	result = sscanf(buf, "%u\n", &val);
+	if (result == 1) {
+		hcd->dev_policy = val <= USB_DEVICE_AUTHORIZE_INTERNAL ?
+			val : USB_DEVICE_AUTHORIZE_ALL;
+		result = size;
+	} else {
+		result = -EINVAL;
+	}
+	return result;
+}
+static DEVICE_ATTR_RW(authorized_default);
+
+/*
+ * interface_authorized_default_show - show default authorization status
+ * for USB interfaces
+ *
+ * note: interface_authorized_default is the default value
+ *       for initializing the authorized attribute of interfaces
+ */
+static ssize_t interface_authorized_default_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct usb_device *usb_dev = to_usb_device(dev);
+	struct usb_hcd *hcd = bus_to_hcd(usb_dev->bus);
+
+	return sprintf(buf, "%u\n", !!HCD_INTF_AUTHORIZED(hcd));
+}
+
+/*
+ * interface_authorized_default_store - store default authorization status
+ * for USB interfaces
+ *
+ * note: interface_authorized_default is the default value
+ *       for initializing the authorized attribute of interfaces
+ */
+static ssize_t interface_authorized_default_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct usb_device *usb_dev = to_usb_device(dev);
+	struct usb_hcd *hcd = bus_to_hcd(usb_dev->bus);
+	int rc = count;
+	bool val;
+
+	if (strtobool(buf, &val) != 0)
+		return -EINVAL;
+
+	if (val)
+		set_bit(HCD_FLAG_INTF_AUTHORIZED, &hcd->flags);
+	else
+		clear_bit(HCD_FLAG_INTF_AUTHORIZED, &hcd->flags);
+
+	return rc;
+}
+static DEVICE_ATTR_RW(interface_authorized_default);
+
+/* Group all the USB bus attributes */
+static struct attribute *usb_bus_attrs[] = {
+		&dev_attr_authorized_default.attr,
+		&dev_attr_interface_authorized_default.attr,
+		NULL,
+};
+
+static const struct attribute_group usb_bus_attr_group = {
+	.name = NULL,	/* we want them in the same directory */
+	.attrs = usb_bus_attrs,
+};
+
+
+static int add_default_authorized_attributes(struct device *dev)
+{
+	int rc = 0;
+
+	if (is_usb_device(dev))
+		rc = sysfs_create_group(&dev->kobj, &usb_bus_attr_group);
+
+	return rc;
+}
+
+static void remove_default_authorized_attributes(struct device *dev)
+{
+	if (is_usb_device(dev)) {
+		sysfs_remove_group(&dev->kobj, &usb_bus_attr_group);
+	}
+}
 
 int usb_create_sysfs_dev_files(struct usb_device *udev)
 {
@@ -1262,7 +1029,14 @@ int usb_create_sysfs_dev_files(struct usb_device *udev)
 	retval = add_power_attributes(dev);
 	if (retval)
 		goto error;
+
+	if (is_root_hub(udev)) {
+		retval = add_default_authorized_attributes(dev);
+		if (retval)
+			goto error;
+	}
 	return retval;
+
 error:
 	usb_remove_sysfs_dev_files(udev);
 	return retval;
@@ -1271,6 +1045,9 @@ error:
 void usb_remove_sysfs_dev_files(struct usb_device *udev)
 {
 	struct device *dev = &udev->dev;
+
+	if (is_root_hub(udev))
+		remove_default_authorized_attributes(dev);
 
 	remove_power_attributes(dev);
 	remove_persist_attributes(dev);
@@ -1323,7 +1100,7 @@ static ssize_t interface_show(struct device *dev, struct device_attribute *attr,
 	char *string;
 
 	intf = to_usb_interface(dev);
-	string = ACCESS_ONCE(intf->cur_altsetting->string);
+	string = READ_ONCE(intf->cur_altsetting->string);
 	if (!string)
 		return 0;
 	return sprintf(buf, "%s\n", string);
@@ -1339,7 +1116,7 @@ static ssize_t modalias_show(struct device *dev, struct device_attribute *attr,
 
 	intf = to_usb_interface(dev);
 	udev = interface_to_usbdev(intf);
-	alt = ACCESS_ONCE(intf->cur_altsetting);
+	alt = READ_ONCE(intf->cur_altsetting);
 
 	return sprintf(buf, "usb:v%04Xp%04Xd%04Xdc%02Xdsc%02Xdp%02X"
 			"ic%02Xisc%02Xip%02Xin%02X\n",
@@ -1362,7 +1139,9 @@ static ssize_t supports_autosuspend_show(struct device *dev,
 {
 	int s;
 
-	device_lock(dev);
+	s = device_lock_interruptible(dev);
+	if (s < 0)
+		return -EINTR;
 	/* Devices will be autosuspended even when an interface isn't claimed */
 	s = (!dev->driver || to_usb_driver(dev->driver)->supports_autosuspend);
 	device_unlock(dev);
@@ -1370,6 +1149,51 @@ static ssize_t supports_autosuspend_show(struct device *dev,
 	return sprintf(buf, "%u\n", s);
 }
 static DEVICE_ATTR_RO(supports_autosuspend);
+
+/*
+ * interface_authorized_show - show authorization status of an USB interface
+ * 1 is authorized, 0 is deauthorized
+ */
+static ssize_t interface_authorized_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+
+	return sprintf(buf, "%u\n", intf->authorized);
+}
+
+/*
+ * interface_authorized_store - authorize or deauthorize an USB interface
+ */
+static ssize_t interface_authorized_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct usb_interface *intf = to_usb_interface(dev);
+	bool val;
+	struct kernfs_node *kn;
+
+	if (strtobool(buf, &val) != 0)
+		return -EINVAL;
+
+	if (val) {
+		usb_authorize_interface(intf);
+	} else {
+		/*
+		 * Prevent deadlock if another process is concurrently
+		 * trying to unregister intf.
+		 */
+		kn = sysfs_break_active_protection(&dev->kobj, &attr->attr);
+		if (kn) {
+			usb_deauthorize_interface(intf);
+			sysfs_unbreak_active_protection(kn);
+		}
+	}
+
+	return count;
+}
+static struct device_attribute dev_attr_interface_authorized =
+		__ATTR(authorized, S_IRUGO | S_IWUSR,
+		interface_authorized_show, interface_authorized_store);
 
 static struct attribute *intf_attrs[] = {
 	&dev_attr_bInterfaceNumber.attr,
@@ -1380,9 +1204,10 @@ static struct attribute *intf_attrs[] = {
 	&dev_attr_bInterfaceProtocol.attr,
 	&dev_attr_modalias.attr,
 	&dev_attr_supports_autosuspend.attr,
+	&dev_attr_interface_authorized.attr,
 	NULL,
 };
-static struct attribute_group intf_attr_grp = {
+static const struct attribute_group intf_attr_grp = {
 	.attrs = intf_attrs,
 };
 
@@ -1398,7 +1223,7 @@ static struct attribute *intf_assoc_attrs[] = {
 static umode_t intf_assoc_attrs_are_visible(struct kobject *kobj,
 		struct attribute *a, int n)
 {
-	struct device *dev = container_of(kobj, struct device, kobj);
+	struct device *dev = kobj_to_dev(kobj);
 	struct usb_interface *intf = to_usb_interface(dev);
 
 	if (intf->intf_assoc == NULL)
@@ -1406,7 +1231,7 @@ static umode_t intf_assoc_attrs_are_visible(struct kobject *kobj,
 	return a->mode;
 }
 
-static struct attribute_group intf_assoc_attr_grp = {
+static const struct attribute_group intf_assoc_attr_grp = {
 	.attrs =	intf_assoc_attrs,
 	.is_visible =	intf_assoc_attrs_are_visible,
 };
@@ -1427,8 +1252,10 @@ void usb_create_sysfs_intf_files(struct usb_interface *intf)
 
 	if (!alt->string && !(udev->quirks & USB_QUIRK_CONFIG_INTF_STRINGS))
 		alt->string = usb_cache_string(udev, alt->desc.iInterface);
-	if (alt->string && device_create_file(&intf->dev, &dev_attr_interface))
-		;	/* We don't actually care if the function fails. */
+	if (alt->string && device_create_file(&intf->dev, &dev_attr_interface)) {
+		/* This is not a serious error */
+		dev_dbg(&intf->dev, "interface string descriptor file not created\n");
+	}
 	intf->sysfs_files_created = 1;
 }
 

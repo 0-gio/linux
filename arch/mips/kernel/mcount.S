@@ -10,6 +10,7 @@
  * Author: Wu Zhangjin <wuzhangjin@gmail.com>
  */
 
+#include <asm/export.h>
 #include <asm/regdef.h>
 #include <asm/stackframe.h>
 #include <asm/ftrace.h>
@@ -66,6 +67,7 @@
 NESTED(ftrace_caller, PT_SIZE, ra)
 	.globl _mcount
 _mcount:
+EXPORT_SYMBOL(_mcount)
 	b	ftrace_stub
 #ifdef CONFIG_32BIT
 	 addiu sp,sp,8
@@ -114,37 +116,12 @@ ftrace_stub:
 #else	/* ! CONFIG_DYNAMIC_FTRACE */
 
 NESTED(_mcount, PT_SIZE, ra)
+EXPORT_SYMBOL(_mcount)
 	PTR_LA	t1, ftrace_stub
 	PTR_L	t2, ftrace_trace_function /* Prepare t2 for (1) */
-#if defined(CONFIG_CPU_RLX4181) || defined(CONFIG_CPU_RLX5181)
-	 nop
-#endif
-	bne	t1, t2, static_trace
+	beq	t1, t2, fgraph_trace
 	 nop
 
-#ifdef	CONFIG_FUNCTION_GRAPH_TRACER
-	PTR_L	t3, ftrace_graph_return
-#if defined(CONFIG_CPU_RLX4181) || defined(CONFIG_CPU_RLX5181)
-	 nop
-#endif
-	bne	t1, t3, ftrace_graph_caller
-	 nop
-	PTR_LA	t1, ftrace_graph_entry_stub
-	PTR_L	t3, ftrace_graph_entry
-#if defined(CONFIG_CPU_RLX4181) || defined(CONFIG_CPU_RLX5181)
-	 nop
-#endif
-	bne	t1, t3, ftrace_graph_caller
-	 nop
-#endif
-	b	ftrace_stub
-#ifdef CONFIG_32BIT
-	 addiu sp, sp, 8
-#else
-	 nop
-#endif
-
-static_trace:
 	MCOUNT_SAVE_REGS
 
 	move	a0, ra		/* arg1: self return address */
@@ -152,9 +129,23 @@ static_trace:
 	 move	a1, AT		/* arg2: parent's return address */
 
 	MCOUNT_RESTORE_REGS
+
+fgraph_trace:
+#ifdef	CONFIG_FUNCTION_GRAPH_TRACER
+	PTR_LA	t1, ftrace_stub
+	PTR_L	t3, ftrace_graph_return
+	bne	t1, t3, ftrace_graph_caller
+	 nop
+	PTR_LA	t1, ftrace_graph_entry_stub
+	PTR_L	t3, ftrace_graph_entry
+	bne	t1, t3, ftrace_graph_caller
+	 nop
+#endif
+
 #ifdef CONFIG_32BIT
 	addiu sp, sp, 8
 #endif
+
 	.globl ftrace_stub
 ftrace_stub:
 	RETURN_BACK
@@ -173,9 +164,6 @@ NESTED(ftrace_graph_caller, PT_SIZE, ra)
 #ifdef KBUILD_MCOUNT_RA_ADDRESS
 #ifdef CONFIG_DYNAMIC_FTRACE
 	PTR_L	a0, PT_R12(sp)
-#if defined(CONFIG_CPU_RLX4181) || defined(CONFIG_CPU_RLX5181)
-	 nop
-#endif
 #else
 	move	a0, MCOUNT_RA_ADDRESS_REG
 #endif

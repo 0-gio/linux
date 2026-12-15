@@ -117,11 +117,8 @@
  */
 
 typedef __u8 byte_t;
-#if defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
-#define int32 __u32
-#else
 typedef __u32 int32;
-#endif
+
 /*
  * "state" data for each active tcp conversation on the wire.  This is
  * basically a copy of the entire IP/TCP header from the last packet
@@ -130,6 +127,7 @@ typedef __u32 int32;
  */
 struct cstate {
 	byte_t	cs_this;	/* connection id number (xmit) */
+	bool	initialized;	/* true if initialized */
 	struct cstate *next;	/* next in ring (xmit) */
 	struct iphdr cs_ip;	/* ip/tcp hdr from most recent packet */
 	struct tcphdr cs_tcp;
