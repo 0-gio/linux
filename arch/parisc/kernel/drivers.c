@@ -33,7 +33,6 @@
 #include <linux/pci.h>
 #include <linux/spinlock.h>
 #include <linux/string.h>
-#include <linux/export.h>
 #include <asm/hardware.h>
 #include <asm/io.h>
 #include <asm/pdc.h>
@@ -394,7 +393,7 @@ EXPORT_SYMBOL(print_pci_hwpath);
 static void setup_bus_id(struct parisc_device *padev)
 {
 	struct hardware_path path;
-	char name[28];
+	char name[20];
 	char *output = name;
 	int i;
 

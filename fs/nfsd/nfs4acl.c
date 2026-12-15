@@ -1,4 +1,6 @@
 /*
+ *  fs/nfs4acl/acl.c
+ *
  *  Common NFSv4 ACL handling code.
  *
  *  Copyright (c) 2002, 2003 The Regents of the University of Michigan.
@@ -34,10 +36,16 @@
  *  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
+#include <linux/string.h>
 #include <linux/slab.h>
+#include <linux/list.h>
+#include <linux/types.h>
+#include <linux/fs.h>
+#include <linux/module.h>
 #include <linux/nfs_fs.h>
-#include <linux/export.h>
-#include "acl.h"
+#include <linux/posix_acl.h>
+#include <linux/nfs4.h>
+#include <linux/nfs4_acl.h>
 
 
 /* mode bit translations: */
@@ -264,7 +272,7 @@ _posix_to_nfsv4_one(struct posix_acl *pacl, struct nfs4_acl *acl,
 			ace->flag = eflag;
 			ace->access_mask = deny_mask_from_posix(deny, flags);
 			ace->whotype = NFS4_ACL_WHO_NAMED;
-			ace->who_uid = pa->e_uid;
+			ace->who = pa->e_id;
 			ace++;
 			acl->naces++;
 		}
@@ -273,7 +281,7 @@ _posix_to_nfsv4_one(struct posix_acl *pacl, struct nfs4_acl *acl,
 		ace->access_mask = mask_from_posix(pa->e_perm & pas.mask,
 						   flags);
 		ace->whotype = NFS4_ACL_WHO_NAMED;
-		ace->who_uid = pa->e_uid;
+		ace->who = pa->e_id;
 		ace++;
 		acl->naces++;
 		pa++;
@@ -300,7 +308,7 @@ _posix_to_nfsv4_one(struct posix_acl *pacl, struct nfs4_acl *acl,
 		ace->access_mask = mask_from_posix(pa->e_perm & pas.mask,
 						   flags);
 		ace->whotype = NFS4_ACL_WHO_NAMED;
-		ace->who_gid = pa->e_gid;
+		ace->who = pa->e_id;
 		ace++;
 		acl->naces++;
 		pa++;
@@ -313,7 +321,7 @@ _posix_to_nfsv4_one(struct posix_acl *pacl, struct nfs4_acl *acl,
 	deny = ~pas.group & pas.other;
 	if (deny) {
 		ace->type = NFS4_ACE_ACCESS_DENIED_ACE_TYPE;
-		ace->flag = eflag;
+		ace->flag = eflag | NFS4_ACE_IDENTIFIER_GROUP;
 		ace->access_mask = deny_mask_from_posix(deny, flags);
 		ace->whotype = NFS4_ACL_WHO_GROUP;
 		ace++;
@@ -327,9 +335,9 @@ _posix_to_nfsv4_one(struct posix_acl *pacl, struct nfs4_acl *acl,
 		if (deny) {
 			ace->type = NFS4_ACE_ACCESS_DENIED_ACE_TYPE;
 			ace->flag = eflag | NFS4_ACE_IDENTIFIER_GROUP;
-			ace->access_mask = deny_mask_from_posix(deny, flags);
+			ace->access_mask = mask_from_posix(deny, flags);
 			ace->whotype = NFS4_ACL_WHO_NAMED;
-			ace->who_gid = pa->e_gid;
+			ace->who = pa->e_id;
 			ace++;
 			acl->naces++;
 		}
@@ -345,18 +353,6 @@ _posix_to_nfsv4_one(struct posix_acl *pacl, struct nfs4_acl *acl,
 	acl->naces++;
 }
 
-static bool
-pace_gt(struct posix_acl_entry *pace1, struct posix_acl_entry *pace2)
-{
-	if (pace1->e_tag != pace2->e_tag)
-		return pace1->e_tag > pace2->e_tag;
-	if (pace1->e_tag == ACL_USER)
-		return uid_gt(pace1->e_uid, pace2->e_uid);
-	if (pace1->e_tag == ACL_GROUP)
-		return gid_gt(pace1->e_gid, pace2->e_gid);
-	return false;
-}
-
 static void
 sort_pacl_range(struct posix_acl *pacl, int start, int end) {
 	int sorted = 0, i;
@@ -367,8 +363,8 @@ sort_pacl_range(struct posix_acl *pacl, int start, int end) {
 	while (!sorted) {
 		sorted = 1;
 		for (i = start; i < end; i++) {
-			if (pace_gt(&pacl->a_entries[i],
-				    &pacl->a_entries[i+1])) {
+			if (pacl->a_entries[i].e_id
+					> pacl->a_entries[i+1].e_id) {
 				sorted = 0;
 				tmp = pacl->a_entries[i];
 				pacl->a_entries[i] = pacl->a_entries[i+1];
@@ -385,17 +381,15 @@ sort_pacl(struct posix_acl *pacl)
 	 * by uid/gid. */
 	int i, j;
 
-	/* no users or groups */
-	if (!pacl || pacl->a_count <= 4)
-		return;
-
+	if (pacl->a_count <= 4)
+		return; /* no users or groups */
 	i = 1;
 	while (pacl->a_entries[i].e_tag == ACL_USER)
 		i++;
 	sort_pacl_range(pacl, 1, i-1);
 
 	BUG_ON(pacl->a_entries[i].e_tag != ACL_GROUP_OBJ);
-	j = ++i;
+	j = i++;
 	while (pacl->a_entries[j].e_tag == ACL_GROUP)
 		j++;
 	sort_pacl_range(pacl, i, j-1);
@@ -412,10 +406,7 @@ struct posix_ace_state {
 };
 
 struct posix_user_ace_state {
-	union {
-		kuid_t uid;
-		kgid_t gid;
-	};
+	uid_t uid;
 	struct posix_ace_state perms;
 };
 
@@ -515,12 +506,13 @@ posix_state_to_acl(struct posix_acl_state *state, unsigned int flags)
 
 	/*
 	 * ACLs with no ACEs are treated differently in the inheritable
-	 * and effective cases: when there are no inheritable ACEs,
-	 * calls ->set_acl with a NULL ACL structure.
+	 * and effective cases: when there are no inheritable ACEs, we
+	 * set a zero-length default posix acl:
 	 */
-	if (state->empty && (flags & NFS4_ACL_TYPE_DEFAULT))
-		return NULL;
-
+	if (state->empty && (flags & NFS4_ACL_TYPE_DEFAULT)) {
+		pacl = posix_acl_alloc(0, GFP_KERNEL);
+		return pacl ? pacl : ERR_PTR(-ENOMEM);
+	}
 	/*
 	 * When there are no effective ACEs, the following will end
 	 * up setting a 3-element effective posix ACL with all
@@ -537,6 +529,7 @@ posix_state_to_acl(struct posix_acl_state *state, unsigned int flags)
 	if (error)
 		goto out_err;
 	low_mode_from_nfs4(state->owner.allow, &pace->e_perm, flags);
+	pace->e_id = ACL_UNDEFINED_ID;
 
 	for (i=0; i < state->users->n; i++) {
 		pace++;
@@ -546,7 +539,7 @@ posix_state_to_acl(struct posix_acl_state *state, unsigned int flags)
 			goto out_err;
 		low_mode_from_nfs4(state->users->aces[i].perms.allow,
 					&pace->e_perm, flags);
-		pace->e_uid = state->users->aces[i].uid;
+		pace->e_id = state->users->aces[i].uid;
 		add_to_mask(state, &state->users->aces[i].perms);
 	}
 
@@ -556,6 +549,7 @@ posix_state_to_acl(struct posix_acl_state *state, unsigned int flags)
 	if (error)
 		goto out_err;
 	low_mode_from_nfs4(state->group.allow, &pace->e_perm, flags);
+	pace->e_id = ACL_UNDEFINED_ID;
 	add_to_mask(state, &state->group);
 
 	for (i=0; i < state->groups->n; i++) {
@@ -566,13 +560,14 @@ posix_state_to_acl(struct posix_acl_state *state, unsigned int flags)
 			goto out_err;
 		low_mode_from_nfs4(state->groups->aces[i].perms.allow,
 					&pace->e_perm, flags);
-		pace->e_gid = state->groups->aces[i].gid;
+		pace->e_id = state->groups->aces[i].uid;
 		add_to_mask(state, &state->groups->aces[i].perms);
 	}
 
 	pace++;
 	pace->e_tag = ACL_MASK;
 	low_mode_from_nfs4(state->mask.allow, &pace->e_perm, flags);
+	pace->e_id = ACL_UNDEFINED_ID;
 
 	pace++;
 	pace->e_tag = ACL_OTHER;
@@ -580,6 +575,7 @@ posix_state_to_acl(struct posix_acl_state *state, unsigned int flags)
 	if (error)
 		goto out_err;
 	low_mode_from_nfs4(state->other.allow, &pace->e_perm, flags);
+	pace->e_id = ACL_UNDEFINED_ID;
 
 	return pacl;
 out_err:
@@ -599,34 +595,16 @@ static inline void deny_bits(struct posix_ace_state *astate, u32 mask)
 	astate->deny |= mask & ~astate->allow;
 }
 
-static int find_uid(struct posix_acl_state *state, kuid_t uid)
+static int find_uid(struct posix_acl_state *state, struct posix_ace_state_array *a, uid_t uid)
 {
-	struct posix_ace_state_array *a = state->users;
 	int i;
 
 	for (i = 0; i < a->n; i++)
-		if (uid_eq(a->aces[i].uid, uid))
+		if (a->aces[i].uid == uid)
 			return i;
 	/* Not found: */
 	a->n++;
 	a->aces[i].uid = uid;
-	a->aces[i].perms.allow = state->everyone.allow;
-	a->aces[i].perms.deny  = state->everyone.deny;
-
-	return i;
-}
-
-static int find_gid(struct posix_acl_state *state, kgid_t gid)
-{
-	struct posix_ace_state_array *a = state->groups;
-	int i;
-
-	for (i = 0; i < a->n; i++)
-		if (gid_eq(a->aces[i].gid, gid))
-			return i;
-	/* Not found: */
-	a->n++;
-	a->aces[i].gid = gid;
 	a->aces[i].perms.allow = state->everyone.allow;
 	a->aces[i].perms.deny  = state->everyone.deny;
 
@@ -666,7 +644,7 @@ static void process_one_v4_ace(struct posix_acl_state *state,
 		}
 		break;
 	case ACL_USER:
-		i = find_uid(state, ace->who_uid);
+		i = find_uid(state, state->users, ace->who);
 		if (ace->type == NFS4_ACE_ACCESS_ALLOWED_ACE_TYPE) {
 			allow_bits(&state->users->aces[i].perms, mask);
 		} else {
@@ -688,7 +666,7 @@ static void process_one_v4_ace(struct posix_acl_state *state,
 		}
 		break;
 	case ACL_GROUP:
-		i = find_gid(state, ace->who_gid);
+		i = find_uid(state, state->groups, ace->who);
 		if (ace->type == NFS4_ACE_ACCESS_ALLOWED_ACE_TYPE) {
 			allow_bits(&state->groups->aces[i].perms, mask);
 		} else {

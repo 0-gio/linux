@@ -19,23 +19,21 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/export.h>
-#include <linux/memblock.h>
-#include <linux/slab.h>
+#include <linux/module.h>
+#include <linux/memory_hotplug.h>
+#include <linux/lmb.h>
 
-#include <asm/cell-regs.h>
 #include <asm/firmware.h>
 #include <asm/prom.h>
 #include <asm/udbg.h>
 #include <asm/lv1call.h>
-#include <asm/setup.h>
 
 #include "platform.h"
 
 #if defined(DEBUG)
 #define DBG udbg_printf
 #else
-#define DBG pr_devel
+#define DBG pr_debug
 #endif
 
 enum {
@@ -78,14 +76,12 @@ enum {
  * @base: base address
  * @size: size in bytes
  * @offset: difference between base and rm.size
- * @destroy: flag if region should be destroyed upon shutdown
  */
 
 struct mem_region {
 	u64 base;
 	u64 size;
 	unsigned long offset;
-	int destroy;
 };
 
 /**
@@ -97,7 +93,7 @@ struct mem_region {
  * The HV virtual address space (vas) allows for hotplug memory regions.
  * Memory regions can be created and destroyed in the vas at runtime.
  * @rm: real mode (bootmem) region
- * @r1: highmem region(s)
+ * @r1: hotplug memory region(s)
  *
  * ps3 addresses
  * virt_addr: a cpu 'translated' effective address
@@ -223,6 +219,10 @@ void ps3_mm_vas_destroy(void)
 	}
 }
 
+/*============================================================================*/
+/* memory hotplug routines                                                    */
+/*============================================================================*/
+
 /**
  * ps3_mm_region_create - create a memory region in the vas
  * @r: pointer to a struct mem_region to accept initialized values
@@ -259,7 +259,6 @@ static int ps3_mm_region_create(struct mem_region *r, unsigned long size)
 		goto zero_region;
 	}
 
-	r->destroy = 1;
 	r->offset = r->base - map.rm.size;
 	return result;
 
@@ -277,14 +276,7 @@ static void ps3_mm_region_destroy(struct mem_region *r)
 {
 	int result;
 
-	if (!r->destroy) {
-		pr_info("%s:%d: Not destroying high region: %llxh %llxh\n",
-			__func__, __LINE__, r->base, r->size);
-		return;
-	}
-
 	DBG("%s:%d: r->base = %llxh\n", __func__, __LINE__, r->base);
-
 	if (r->base) {
 		result = lv1_release_memory(r->base);
 		BUG_ON(result);
@@ -293,35 +285,50 @@ static void ps3_mm_region_destroy(struct mem_region *r)
 	}
 }
 
-static int ps3_mm_get_repository_highmem(struct mem_region *r)
+/**
+ * ps3_mm_add_memory - hot add memory
+ */
+
+static int __init ps3_mm_add_memory(void)
 {
 	int result;
+	unsigned long start_addr;
+	unsigned long start_pfn;
+	unsigned long nr_pages;
 
-	/* Assume a single highmem region. */
+	if (!firmware_has_feature(FW_FEATURE_PS3_LV1))
+		return -ENODEV;
 
-	result = ps3_repository_read_highmem_info(0, &r->base, &r->size);
+	BUG_ON(!mem_init_done);
 
-	if (result)
-		goto zero_region;
+	start_addr = map.rm.size;
+	start_pfn = start_addr >> PAGE_SHIFT;
+	nr_pages = (map.r1.size + PAGE_SIZE - 1) >> PAGE_SHIFT;
 
-	if (!r->base || !r->size) {
-		result = -1;
-		goto zero_region;
+	DBG("%s:%d: start_addr %lxh, start_pfn %lxh, nr_pages %lxh\n",
+		__func__, __LINE__, start_addr, start_pfn, nr_pages);
+
+	result = add_memory(0, start_addr, map.r1.size);
+
+	if (result) {
+		pr_err("%s:%d: add_memory failed: (%d)\n",
+			__func__, __LINE__, result);
+		return result;
 	}
 
-	r->offset = r->base - map.rm.size;
+	lmb_add(start_addr, map.r1.size);
+	lmb_analyze();
 
-	DBG("%s:%d: Found high region in repository: %llxh %llxh\n",
-	    __func__, __LINE__, r->base, r->size);
+	result = online_pages(start_pfn, nr_pages);
 
-	return 0;
+	if (result)
+		pr_err("%s:%d: online_pages failed: (%d)\n",
+			__func__, __LINE__, result);
 
-zero_region:
-	DBG("%s:%d: No high region in repository.\n", __func__, __LINE__);
-
-	r->size = r->base = r->offset = 0;
 	return result;
 }
+
+device_initcall(ps3_mm_add_memory);
 
 /*============================================================================*/
 /* dma routines                                                               */
@@ -598,8 +605,9 @@ static int dma_ioc0_map_pages(struct ps3_dma_region *r, unsigned long phys_addr,
 				       r->ioid,
 				       iopte_flag);
 		if (result) {
-			pr_warning("%s:%d: lv1_put_iopte failed: %s\n",
-				   __func__, __LINE__, ps3_result(result));
+			printk(KERN_WARNING "%s:%d: lv1_map_device_dma_region "
+				"failed: %s\n", __func__, __LINE__,
+				ps3_result(result));
 			goto fail_map;
 		}
 		DBG("%s: pg=%d bus=%#lx, lpar=%#lx, ioid=%#x\n", __func__,
@@ -993,8 +1001,7 @@ static int dma_sb_region_create_linear(struct ps3_dma_region *r)
 		if (len > r->len)
 			len = r->len;
 		result = dma_sb_map_area(r, virt_addr, len, &tmp,
-			CBE_IOPTE_PP_W | CBE_IOPTE_PP_R | CBE_IOPTE_SO_RW |
-			CBE_IOPTE_M);
+			IOPTE_PP_W | IOPTE_PP_R | IOPTE_SO_RW | IOPTE_M);
 		BUG_ON(result);
 	}
 
@@ -1007,8 +1014,7 @@ static int dma_sb_region_create_linear(struct ps3_dma_region *r)
 		else
 			len -= map.rm.size - r->offset;
 		result = dma_sb_map_area(r, virt_addr, len, &tmp,
-			CBE_IOPTE_PP_W | CBE_IOPTE_PP_R | CBE_IOPTE_SO_RW |
-			CBE_IOPTE_M);
+			IOPTE_PP_W | IOPTE_PP_R | IOPTE_SO_RW | IOPTE_M);
 		BUG_ON(result);
 	}
 
@@ -1208,22 +1214,12 @@ void __init ps3_mm_init(void)
 	BUG_ON(map.rm.base);
 	BUG_ON(!map.rm.size);
 
-	/* Check if we got the highmem region from an earlier boot step */
 
-	if (ps3_mm_get_repository_highmem(&map.r1))
-		ps3_mm_region_create(&map.r1, map.total - map.rm.size);
+	/* arrange to do this in ps3_mm_add_memory */
+	ps3_mm_region_create(&map.r1, map.total - map.rm.size);
 
 	/* correct map.total for the real total amount of memory we use */
 	map.total = map.rm.size + map.r1.size;
-
-	if (!map.r1.size) {
-		DBG("%s:%d: No highmem region found\n", __func__, __LINE__);
-	} else {
-		DBG("%s:%d: Adding highmem region: %llxh %llxh\n",
-			__func__, __LINE__, map.rm.size,
-			map.total - map.rm.size);
-		memblock_add(map.rm.size, map.total - map.rm.size);
-	}
 
 	DBG(" <- %s:%d\n", __func__, __LINE__);
 }

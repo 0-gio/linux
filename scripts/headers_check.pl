@@ -2,7 +2,7 @@
 #
 # headers_check.pl execute a number of trivial consistency checks
 #
-# Usage: headers_check.pl dir arch [files...]
+# Usage: headers_check.pl dir [files...]
 # dir:   dir to look for included files
 # arch:  architecture
 # files: list of files to check
@@ -19,7 +19,6 @@
 # 3) Check for leaked CONFIG_ symbols
 
 use strict;
-use File::Basename;
 
 my ($dir, $arch, @files) = @ARGV;
 
@@ -29,20 +28,19 @@ my $lineno = 0;
 my $filename;
 
 foreach my $file (@files) {
+	local *FH;
 	$filename = $file;
-
-	open(my $fh, '<', $filename)
-		or die "$filename: $!\n";
+	open(FH, "<$filename") or die "$filename: $!\n";
 	$lineno = 0;
-	while ($line = <$fh>) {
+	while ($line = <FH>) {
 		$lineno++;
 		&check_include();
 		&check_asm_types();
 		&check_sizetypes();
-		&check_declarations();
+		&check_prototypes();
 		# Dropped for now. Too much noise &check_config();
 	}
-	close $fh;
+	close FH;
 }
 exit $ret;
 
@@ -63,24 +61,22 @@ sub check_include
 	}
 }
 
-sub check_declarations
+sub check_prototypes
 {
-	if ($line =~m/^(\s*extern|unsigned|char|short|int|long|void)\b/) {
-		printf STDERR "$filename:$lineno: " .
-			      "userspace cannot reference function or " .
-			      "variable defined in the kernel\n";
+	if ($line =~ m/^\s*extern\b/) {
+		printf STDERR "$filename:$lineno: extern's make no sense in userspace\n";
 	}
 }
 
 sub check_config
 {
-	if ($line =~ m/[^a-zA-Z0-9_]+CONFIG_([a-zA-Z0-9_]+)[^a-zA-Z0-9_]/) {
+	if ($line =~ m/[^a-zA-Z0-9_]+CONFIG_([a-zA-Z0-9]+)[^a-zA-Z0-9]/) {
 		printf STDERR "$filename:$lineno: leaks CONFIG_$1 to userspace where it is not valid\n";
 	}
 }
 
 my $linux_asm_types;
-sub check_asm_types
+sub check_asm_types()
 {
 	if ($filename =~ /types.h|int-l64.h|int-ll64.h/o) {
 		return;
@@ -100,39 +96,6 @@ sub check_asm_types
 }
 
 my $linux_types;
-my %import_stack = ();
-sub check_include_typesh
-{
-	my $path = $_[0];
-	my $import_path;
-
-	my $fh;
-	my @file_paths = ($path, $dir . "/" .  $path, dirname($filename) . "/" . $path);
-	for my $possible ( @file_paths ) {
-	    if (not $import_stack{$possible} and open($fh, '<', $possible)) {
-		$import_path = $possible;
-		$import_stack{$import_path} = 1;
-		last;
-	    }
-	}
-	if (eof $fh) {
-	    return;
-	}
-
-	my $line;
-	while ($line = <$fh>) {
-		if ($line =~ m/^\s*#\s*include\s+<linux\/types.h>/) {
-			$linux_types = 1;
-			last;
-		}
-		if (my $included = ($line =~ /^\s*#\s*include\s+[<"](\S+)[>"]/)[0]) {
-			check_include_typesh($included);
-		}
-	}
-	close $fh;
-	delete $import_stack{$import_path};
-}
-
 sub check_sizetypes
 {
 	if ($filename =~ /types.h|int-l64.h|int-ll64.h/o) {
@@ -147,9 +110,6 @@ sub check_sizetypes
 		$linux_types = 1;
 		return;
 	}
-	if (my $included = ($line =~ /^\s*#\s*include\s+[<"](\S+)[>"]/)[0]) {
-		check_include_typesh($included);
-	}
 	if ($line =~ m/__[us](8|16|32|64)\b/) {
 		printf STDERR "$filename:$lineno: " .
 		              "found __[us]{8,16,32,64} type " .
@@ -159,3 +119,4 @@ sub check_sizetypes
 		#$ret = 1;
 	}
 }
+

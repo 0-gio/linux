@@ -14,9 +14,8 @@
 #include <linux/i2c-algo-bit.h>
 #include <linux/init.h>
 #include <linux/platform_device.h>
-#include <linux/slab.h>
-#include <linux/io.h>
-#include <linux/of_i2c.h>
+
+#include <asm/io.h>
 
 #define I2C_CONTROL	0x00
 #define I2C_CONTROLS	0x00
@@ -77,7 +76,7 @@ static int i2c_versatile_probe(struct platform_device *dev)
 		goto err_out;
 	}
 
-	if (!request_mem_region(r->start, resource_size(r), "versatile-i2c")) {
+	if (!request_mem_region(r->start, r->end - r->start + 1, "versatile-i2c")) {
 		ret = -EBUSY;
 		goto err_out;
 	}
@@ -88,7 +87,7 @@ static int i2c_versatile_probe(struct platform_device *dev)
 		goto err_release;
 	}
 
-	i2c->base = ioremap(r->start, resource_size(r));
+	i2c->base = ioremap(r->start, r->end - r->start + 1);
 	if (!i2c->base) {
 		ret = -ENOMEM;
 		goto err_free;
@@ -100,15 +99,18 @@ static int i2c_versatile_probe(struct platform_device *dev)
 	strlcpy(i2c->adap.name, "Versatile I2C adapter", sizeof(i2c->adap.name));
 	i2c->adap.algo_data = &i2c->algo;
 	i2c->adap.dev.parent = &dev->dev;
-	i2c->adap.dev.of_node = dev->dev.of_node;
 	i2c->algo = i2c_versatile_algo;
 	i2c->algo.data = i2c;
 
-	i2c->adap.nr = dev->id;
-	ret = i2c_bit_add_numbered_bus(&i2c->adap);
+	if (dev->id >= 0) {
+		/* static bus numbering */
+		i2c->adap.nr = dev->id;
+		ret = i2c_bit_add_numbered_bus(&i2c->adap);
+	} else
+		/* dynamic bus numbering */
+		ret = i2c_bit_add_bus(&i2c->adap);
 	if (ret >= 0) {
 		platform_set_drvdata(dev, i2c);
-		of_i2c_register_devices(&i2c->adap);
 		return 0;
 	}
 
@@ -116,7 +118,7 @@ static int i2c_versatile_probe(struct platform_device *dev)
  err_free:
 	kfree(i2c);
  err_release:
-	release_mem_region(r->start, resource_size(r));
+	release_mem_region(r->start, r->end - r->start + 1);
  err_out:
 	return ret;
 }
@@ -125,15 +127,11 @@ static int i2c_versatile_remove(struct platform_device *dev)
 {
 	struct i2c_versatile *i2c = platform_get_drvdata(dev);
 
+	platform_set_drvdata(dev, NULL);
+
 	i2c_del_adapter(&i2c->adap);
 	return 0;
 }
-
-static const struct of_device_id i2c_versatile_match[] = {
-	{ .compatible = "arm,versatile-i2c", },
-	{},
-};
-MODULE_DEVICE_TABLE(of, i2c_versatile_match);
 
 static struct platform_driver i2c_versatile_driver = {
 	.probe		= i2c_versatile_probe,
@@ -141,7 +139,6 @@ static struct platform_driver i2c_versatile_driver = {
 	.driver		= {
 		.name	= "versatile-i2c",
 		.owner	= THIS_MODULE,
-		.of_match_table = i2c_versatile_match,
 	},
 };
 
