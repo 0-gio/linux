@@ -47,6 +47,7 @@
 #include <linux/syscalls.h>
 #include <linux/of.h>
 #include <linux/rcupdate.h>
+#include <linux/ratelimit.h>
 
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
@@ -368,6 +369,7 @@ static void moom_callback(struct work_struct *ignored)
 	struct oom_control oc = {
 		.zonelist = node_zonelist(first_memory_node, gfp_mask),
 		.nodemask = NULL,
+		.memcg = NULL,
 		.gfp_mask = gfp_mask,
 		.order = -1,
 	};
@@ -485,7 +487,6 @@ static struct sysrq_key_op *sysrq_key_table[36] = {
 	/* x: May be registered on sparc64 for global PMU dump */
 	NULL,				/* x */
 	/* y: May be registered on sparc64 for global register dump */
-	/* y: May be registered for mini dump */
 	NULL,				/* y */
 	&sysrq_ftrace_dump_op,		/* z */
 };
@@ -529,9 +530,15 @@ static void __sysrq_put_key_op(int key, struct sysrq_key_op *op_p)
 
 void __handle_sysrq(int key, bool check_mask)
 {
+	static DEFINE_RATELIMIT_STATE(_rs, DEFAULT_RATELIMIT_INTERVAL,
+				      DEFAULT_RATELIMIT_BURST);
 	struct sysrq_key_op *op_p;
 	int orig_log_level;
 	int i;
+
+	if (__ratelimit(&_rs) && !WARN(in_interrupt(),
+	    "sysrq triggered in interrupt with (int) %d\n", key))
+		show_parent_tasks_cmdlines(current);
 
 	rcu_sysrq_start();
 	rcu_read_lock();

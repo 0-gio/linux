@@ -52,7 +52,6 @@ Module.symvers
 /vmlinuz
 /System.map
 /Module.markers
-/GNUmakefile
 
 #
 # Debian directory (make deb-pkg)
@@ -65,10 +64,11 @@ Module.symvers
 /tar-install/
 
 #
-# git files that we don't want to ignore even it they are dot-files
+# git files that we don't want to ignore even if they are dot-files
 #
 !.gitignore
 !.mailmap
+!.cocciconfig
 
 #
 # Generated include files
@@ -115,3 +115,6 @@ all.config
 
 # Kdevelop4
 *.kdev4
+#
+# AVM extension
+/GNUmakefile

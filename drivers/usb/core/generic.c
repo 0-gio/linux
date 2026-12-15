@@ -20,10 +20,9 @@
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
 #include "usb.h"
-/* == 20160301 AVM/VGJ - CHANGESET: AVM Power Meter  == */ 
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter  == */
 #ifdef CONFIG_AVM_POWERMETER
 #include <avm/power/power.h>
-#include <linux/avm_hw_config.h>
 #endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 #if defined (CONFIG_AVM_USB_PM)
@@ -75,7 +74,7 @@ void avm_usb_pm_add_to_blacklist(struct usb_device *udev)
 		return;
 	}
 
-	mutex_lock(&usb_bus_list_lock);
+	mutex_lock(&usb_bus_idr_lock);
 
 	// Add device to blacklist
 	if (avm_usb_pm_blacklist_size < AVM_USB_PM_MAX_BLACKLIST_SIZE) {
@@ -86,7 +85,7 @@ void avm_usb_pm_add_to_blacklist(struct usb_device *udev)
 		avm_usb_pm_blacklist_size++;
 	}
 
-	mutex_unlock(&usb_bus_list_lock);
+	mutex_unlock(&usb_bus_idr_lock);
 
 	printk (KERN_INFO "USB device %04x:%04x:%04x added to suspend blacklist\n",
 						le16_to_cpu(udev->descriptor.idVendor),
@@ -179,15 +178,16 @@ int usb_choose_configuration(struct usb_device *udev)
 			insufficient_power++;
 			continue;
 		}
-/* == 20160301 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST) 
+/* == 20170828 AVM/VGJ - CHANGESET: AVM Power Meter == */
+/* == 20220531 AVM/WKR - Order of powerdevices swapped for 6660 == */
+#if defined(CONFIG_AVM_POWERMETER)
 		if (udev->level == 1) {
 			unsigned nextmA;
 			unsigned avm_powerdevice;
 
 			if (udev->speed == USB_SPEED_SUPER) {
 				nextmA = (c->desc.bMaxPower * 8);
-				if (nextmA <= 150) { 
+				if (nextmA <= 150) {
 					nextmA = 150;
 				}
 			} else {
@@ -197,10 +197,8 @@ int usb_choose_configuration(struct usb_device *udev)
 					nextmA = 100;
 				}
 			}
-			
-			// Buses 1 and 2 belong to one port and buses 3 and 4 to the other 
-			avm_powerdevice = (udev->bus->busnum < 3)? powerdevice_usb_host : powerdevice_usb_host2;
-			printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
+			avm_powerdevice = (udev->portnum & 1)? powerdevice_usb_host2 : powerdevice_usb_host;
+			printk (KERN_INFO "Port#%u config: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
 			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 		}
 #endif // CONFIG_AVM_POWERMETER

@@ -37,30 +37,7 @@
 #include <linux/refcount.h>
 #include <linux/bug.h>
 
-static bool atomic_try_cmpxchg_release_operation(atomic_t *p, unsigned int *po,
-						 unsigned int n)
-{
-	unsigned int *val = po;
-	unsigned int r, o = *val;
-
-	r = atomic_cmpxchg_release(p, o, n);
-	if (unlikely(r != o))
-		*po = r;
-	return likely(r == o);
-}
-
-static bool atomic_try_cmpxchg_relaxed_operation(atomic_t *p, unsigned int *po,
-						 unsigned int n)
-{
-	unsigned int *val = po;
-	unsigned int r, o = *val;
-
-	r = atomic_cmpxchg_relaxed(p, o, n);
-	if (unlikely(r != o))
-		*po = r;
-	return likely(r == o);
-}
-
+#ifdef CONFIG_REFCOUNT_FULL
 
 /**
  * refcount_add_not_zero - add a value to a refcount unless it is 0
@@ -82,9 +59,9 @@ static bool atomic_try_cmpxchg_relaxed_operation(atomic_t *p, unsigned int *po,
  */
 bool refcount_add_not_zero(unsigned int i, refcount_t *r)
 {
-	unsigned int new, val = atomic_read(&r->refs);
+	unsigned int old, new, val = atomic_read(&r->refs);
 
-	do {
+	for (;;) {
 		if (!val)
 			return false;
 
@@ -94,10 +71,14 @@ bool refcount_add_not_zero(unsigned int i, refcount_t *r)
 		new = val + i;
 		if (new < val)
 			new = UINT_MAX;
+		old = atomic_cmpxchg_relaxed(&r->refs, val, new);
+		if (old == val)
+			break;
 
-	} while (!atomic_try_cmpxchg_relaxed_operation(&r->refs, &val, new));
+		val = old;
+	}
 
-	WARN_ONCE(new == UINT_MAX, "refcount_t: saturated; leaking memory.\n");
+	WARN(new == UINT_MAX, "refcount_t: saturated; leaking memory.\n");
 
 	return true;
 }
@@ -121,7 +102,7 @@ EXPORT_SYMBOL(refcount_add_not_zero);
  */
 void refcount_add(unsigned int i, refcount_t *r)
 {
-	WARN_ONCE(!refcount_add_not_zero(i, r), "refcount_t: addition on 0; use-after-free.\n");
+	WARN(!refcount_add_not_zero(i, r), "refcount_t: addition on 0; use-after-free.\n");
 }
 EXPORT_SYMBOL(refcount_add);
 
@@ -139,9 +120,9 @@ EXPORT_SYMBOL(refcount_add);
  */
 bool refcount_inc_not_zero(refcount_t *r)
 {
-	unsigned int new, val = atomic_read(&r->refs);
+	unsigned int old, new, val = atomic_read(&r->refs);
 
-	do {
+	for (;;) {
 		new = val + 1;
 
 		if (!val)
@@ -150,9 +131,14 @@ bool refcount_inc_not_zero(refcount_t *r)
 		if (unlikely(!new))
 			return true;
 
-	} while (!atomic_try_cmpxchg_relaxed_operation(&r->refs, &val, new));
+		old = atomic_cmpxchg_relaxed(&r->refs, val, new);
+		if (old == val)
+			break;
 
-	WARN_ONCE(new == UINT_MAX, "refcount_t: saturated; leaking memory.\n");
+		val = old;
+	}
+
+	WARN(new == UINT_MAX, "refcount_t: saturated; leaking memory.\n");
 
 	return true;
 }
@@ -172,7 +158,7 @@ EXPORT_SYMBOL(refcount_inc_not_zero);
  */
 void refcount_inc(refcount_t *r)
 {
-	WARN_ONCE(!refcount_inc_not_zero(r), "refcount_t: increment on 0; use-after-free.\n");
+	WARN(!refcount_inc_not_zero(r), "refcount_t: increment on 0; use-after-free.\n");
 }
 EXPORT_SYMBOL(refcount_inc);
 
@@ -198,19 +184,24 @@ EXPORT_SYMBOL(refcount_inc);
  */
 bool refcount_sub_and_test(unsigned int i, refcount_t *r)
 {
-	unsigned int new, val = atomic_read(&r->refs);
+	unsigned int old, new, val = atomic_read(&r->refs);
 
-	do {
+	for (;;) {
 		if (unlikely(val == UINT_MAX))
 			return false;
 
 		new = val - i;
 		if (new > val) {
-			WARN_ONCE(new > val, "refcount_t: underflow; use-after-free.\n");
+			WARN(new > val, "refcount_t: underflow; use-after-free.\n");
 			return false;
 		}
 
-	} while (!atomic_try_cmpxchg_release_operation(&r->refs, &val, new));
+		old = atomic_cmpxchg_release(&r->refs, val, new);
+		if (old == val)
+			break;
+
+		val = old;
+	}
 
 	return !new;
 }
@@ -247,9 +238,10 @@ EXPORT_SYMBOL(refcount_dec_and_test);
  */
 void refcount_dec(refcount_t *r)
 {
-	WARN_ONCE(refcount_dec_and_test(r), "refcount_t: decrement hit 0; leaking memory.\n");
+	WARN(refcount_dec_and_test(r), "refcount_t: decrement hit 0; leaking memory.\n");
 }
 EXPORT_SYMBOL(refcount_dec);
+#endif /* CONFIG_REFCOUNT_FULL */
 
 /**
  * refcount_dec_if_one - decrement a refcount if it is 1
@@ -269,9 +261,7 @@ EXPORT_SYMBOL(refcount_dec);
  */
 bool refcount_dec_if_one(refcount_t *r)
 {
-	int val = 1;
-
-	return atomic_try_cmpxchg_release_operation(&r->refs, &val, 0);
+	return atomic_cmpxchg_release(&r->refs, 1, 0) == 1;
 }
 EXPORT_SYMBOL(refcount_dec_if_one);
 
@@ -288,9 +278,9 @@ EXPORT_SYMBOL(refcount_dec_if_one);
  */
 bool refcount_dec_not_one(refcount_t *r)
 {
-	unsigned int new, val = atomic_read(&r->refs);
+	unsigned int old, new, val = atomic_read(&r->refs);
 
-	do {
+	for (;;) {
 		if (unlikely(val == UINT_MAX))
 			return true;
 
@@ -299,11 +289,16 @@ bool refcount_dec_not_one(refcount_t *r)
 
 		new = val - 1;
 		if (new > val) {
-			WARN_ONCE(new > val, "refcount_t: underflow; use-after-free.\n");
+			WARN(new > val, "refcount_t: underflow; use-after-free.\n");
 			return true;
 		}
 
-	} while (!atomic_try_cmpxchg_release_operation(&r->refs, &val, new));
+		old = atomic_cmpxchg_release(&r->refs, val, new);
+		if (old == val)
+			break;
+
+		val = old;
+	}
 
 	return true;
 }

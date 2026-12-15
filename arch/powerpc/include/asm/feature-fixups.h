@@ -184,6 +184,11 @@ label##3:					       	\
 	FTR_ENTRY_OFFSET label##1b-label##3b;		\
 	.popsection;
 
+#ifndef __ASSEMBLY__
+void apply_feature_fixups(void);
+void setup_feature_keys(void);
+#endif
+
 #define STF_ENTRY_BARRIER_FIXUP_SECTION			\
 953:							\
 	.pushsection __stf_entry_barrier_fixup,"a";	\

@@ -51,9 +51,8 @@
 	.globl	swapper_pg_dir
 	.equ	swapper_pg_dir, KERNEL_RAM_VADDR - PG_DIR_SIZE
 
-	.macro	pgtbl, rd, phys, scratch
-	ldr     \scratch, =TEXT_OFFSET
-	add	\rd, \phys, \scratch
+	.macro	pgtbl, rd, phys
+	add	\rd, \phys, #TEXT_OFFSET
 	sub	\rd, \rd, #PG_DIR_SIZE
 	.endm
 
@@ -79,16 +78,6 @@
 
 	__HEAD
 ENTRY(stext)
-ENTRY(kernel_entry)
-
-#ifdef CONFIG_AVM_KERNEL
-	b	1f
-	.word	__avm_kernel_config_start
-	nop
-
-1:
-#endif
-
  ARM_BE8(setend	be )			@ ensure we are in BE8 mode
 
  THUMB(	badr	r9, 1f		)	@ Kernel is always entered in ARM.
@@ -189,7 +178,7 @@ ENDPROC(stext)
  *  r4 = physical page table address
  */
 __create_page_tables:
-	pgtbl	r4, r8, r0				@ page table address
+	pgtbl	r4, r8				@ page table address
 
 	/*
 	 * Clear the swapper page table

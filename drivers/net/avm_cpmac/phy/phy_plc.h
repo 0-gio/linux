@@ -2,8 +2,7 @@
 #define __AVM_NET_PHY_PLC_
 
 #include <avmnet_module.h>
-#include <avm/net/net.h>
-
+#include <linux_avmnet.h>
 
 int avmnet_phy_plc_init(avmnet_module_t *this);
 int avmnet_phy_plc_setup(avmnet_module_t *this);

@@ -1,6 +1,12 @@
 #
 # Makefile for physical layer USB drivers
 #
+# Includes Intel Corporation's changes/modifications dated: 2018.
+# Changed/modified portions - Copyright (c) 2018, Intel Corporation.
+#
+
+ccflags-y += -Werror
+
 obj-$(CONFIG_USB_PHY)			+= phy.o
 obj-$(CONFIG_OF)			+= of.o
 
@@ -23,10 +29,7 @@ obj-$(CONFIG_USB_MSM_OTG)		+= phy-msm-usb.o
 obj-$(CONFIG_USB_QCOM_8X16_PHY)	+= phy-qcom-8x16-usb.o
 obj-$(CONFIG_USB_MV_OTG)		+= phy-mv-usb.o
 obj-$(CONFIG_USB_MXS_PHY)		+= phy-mxs-usb.o
-obj-$(CONFIG_USB_RCAR_PHY)		+= phy-rcar-usb.o
 obj-$(CONFIG_USB_ULPI)			+= phy-ulpi.o
 obj-$(CONFIG_USB_ULPI_VIEWPORT)		+= phy-ulpi-viewport.o
 obj-$(CONFIG_KEYSTONE_USB_PHY)		+= phy-keystone.o
-obj-$(CONFIG_USB_QCOM_QUSB_PHY)		+= phy-msm-qusb.o
-obj-$(CONFIG_USB_QCOM_QMP_PHY)		+= phy-msm-ssusb-qmp.o
-obj-$(CONFIG_USB_QCA_M31_PHY)		+= phy-qca-m31.o
+obj-$(CONFIG_INTEL_CHT_PHY)		+= phy-intel-cht.o

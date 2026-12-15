@@ -100,6 +100,7 @@ void ubi_dump_vid_hdr(const struct ubi_vid_hdr *vid_hdr)
 		       vid_hdr, UBI_VID_HDR_SIZE, 1);
 }
 
+#ifdef CONFIG_MTD_UBI_DEBUG
 /**
  * ubi_dump_vol_info - dump volume information.
  * @vol: UBI volume description object
@@ -352,7 +353,8 @@ static ssize_t dfs_file_write(struct file *file, const char __user *user_buf,
 	} else if (dent == d->dfs_emulate_power_cut) {
 		if (kstrtoint(buf, 0, &val) != 0)
 			count = -EINVAL;
-		d->emulate_power_cut = val;
+		else
+			d->emulate_power_cut = val;
 		goto out;
 	}
 
@@ -543,3 +545,4 @@ int ubi_dbg_power_cut(struct ubi_device *ubi, int caller)
 	ubi_ro_mode(ubi);
 	return 1;
 }
+#endif /* CONFIG_MTD_UBI_DEBUG */

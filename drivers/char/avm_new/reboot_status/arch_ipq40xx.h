@@ -41,10 +41,6 @@
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(OOPS)"
-#define SOFT_REBOOT_STATUS_TEXT_BE                                             \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
-	"(c) AVM 2015, Reboot Status is: Software-Reboot\0(BE)"
 #define SOFT_REBOOT_STATUS_TEXT_UPDATE                                         \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
 	"(c) AVM 2015, Reboot Status is: Software-Reboot"                      \
@@ -115,12 +111,7 @@ static int fastirq_dump_once;
 static atomic_t crashed_cpu = ATOMIC_INIT(-1);
 
 #define SET_CRASHED_CPU(cpu) atomic_set(&crashed_cpu, cpu)
-#define GET_CRASHED_CPU()						\
-	({								\
-		int cpu;						\
-		((cpu = atomic_read(&crashed_cpu)) != -1) ? cpu : 0;	\
-	})
-
+#define GET_CRASHED_CPU() atomic_read(&crashed_cpu)
 static int arch_dakota_die_notifier(struct notifier_block *self,
 				    unsigned long cmd, void *ptr)
 {
@@ -138,7 +129,8 @@ static int arch_dakota_die_notifier(struct notifier_block *self,
 			tsk = pthread->task;
 		}
 
-		this_cpu = avm_get_crashed_cpu();
+		this_cpu = atomic_read(&crashed_cpu);
+		this_cpu = (this_cpu != -1) ? this_cpu : 0;
 		cpumask_clear(&cpu_mask);
 		cpumask_set_cpu(this_cpu, &cpu_mask);
 

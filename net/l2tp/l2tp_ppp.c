@@ -98,7 +98,6 @@
 #include <net/udp.h>
 #include <net/xfrm.h>
 #include <net/inet_common.h>
-#include <linux/if_pppox.h>
 
 #include <asm/byteorder.h>
 #include <linux/atomic.h>
@@ -135,16 +134,9 @@ struct pppol2tp_session {
 };
 
 static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
-static int pppol2tp_get_channel_protocol(struct ppp_channel *);
-static int pppol2tp_get_channel_protocol_ver(struct ppp_channel *);
-static void pppol2tp_hold_chan(struct ppp_channel *);
-static void pppol2tp_release_chan(struct ppp_channel *);
-static const struct pppol2tp_channel_ops pppol2tp_chan_ops = {
-	.ops.start_xmit =  pppol2tp_xmit,
-	.ops.get_channel_protocol = pppol2tp_get_channel_protocol,
-	.ops.get_channel_protocol_ver = pppol2tp_get_channel_protocol_ver,
-	.ops.hold = pppol2tp_hold_chan,
-	.ops.release = pppol2tp_release_chan,
+
+static const struct ppp_channel_ops pppol2tp_chan_ops = {
+	.start_xmit =  pppol2tp_xmit,
 };
 
 static const struct proto_ops pppol2tp_ops;
@@ -260,28 +252,12 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 
 	if (sk->sk_state & PPPOX_BOUND) {
 		struct pppox_sock *po;
+
 		l2tp_dbg(session, L2TP_MSG_DATA,
 			 "%s: recv %d byte data frame, passing to ppp\n",
 			 session->name, data_len);
 
-		/* We need to forget all info related to the L2TP packet
-		 * gathered in the skb as we are going to reuse the same
-		 * skb for the inner packet.
-		 * Namely we need to:
-		 * - reset xfrm (IPSec) information as it applies to
-		 *   the outer L2TP packet and not to the inner one
-		 * - release the dst to force a route lookup on the inner
-		 *   IP packet since skb->dst currently points to the dst
-		 *   of the UDP tunnel
-		 * - reset netfilter information as it doesn't apply
-		 *   to the inner packet either
-		 */
-		secpath_reset(skb);
-		skb_dst_drop(skb);
-		nf_reset(skb);
-
 		po = pppox_sk(sk);
-		skb->skb_iif = ppp_dev_index(&po->chan);
 		ppp_input(&po->chan, skb);
 	} else {
 		l2tp_dbg(session, L2TP_MSG_DATA,
@@ -384,126 +360,6 @@ error:
 	return error;
 }
 
-/* pppol2tp_hold_chan() */
-static void pppol2tp_hold_chan(struct ppp_channel *chan)
-{
-	struct sock *sk = (struct sock *)chan->private;
-
-	sock_hold(sk);
-}
-
-/* pppol2tp_release_chan() */
-static void pppol2tp_release_chan(struct ppp_channel *chan)
-{
-	struct sock *sk = (struct sock *)chan->private;
-
-	sock_put(sk);
-}
-
-/* pppol2tp_get_channel_protocol()
- * Return the protocol type of the L2TP over PPP protocol
- */
-static int pppol2tp_get_channel_protocol(struct ppp_channel *chan)
-{
-	return PX_PROTO_OL2TP;
-}
-
-/* pppol2tp_get_channel_protocol_ver()
- * Return the protocol version of the L2TP over PPP protocol
- */
-static int pppol2tp_get_channel_protocol_ver(struct ppp_channel *chan)
-{
-	struct sock *sk;
-	struct l2tp_session *session;
-	struct l2tp_tunnel *tunnel;
-	struct pppol2tp_session *ps;
-	int version = 0;
-
-	if (chan && chan->private)
-		sk = (struct sock *)chan->private;
-	else
-		return -1;
-
-	/* Get session and tunnel contexts from the socket */
-	session = pppol2tp_sock_to_session(sk);
-	if (!session)
-		return -1;
-
-	ps = l2tp_session_priv(session);
-	if (!ps->tunnel_sock) {
-		sock_put(sk);
-		return -1;
-	}
-
-	tunnel = l2tp_sock_to_tunnel(ps->tunnel_sock);
-	if (!tunnel) {
-		sock_put(sk);
-		return -1;
-	}
-
-	version = tunnel->version;
-
-	sock_put(ps->tunnel_sock);
-	sock_put(sk);
-
-	return version;
-}
-
-/* pppol2tp_get_addressing() */
-static int pppol2tp_get_addressing(struct ppp_channel *chan,
-				   struct pppol2tp_common_addr *addr)
-{
-	struct sock *sk = (struct sock *)chan->private;
-	struct sock *sk_tun;
-	struct l2tp_session *session;
-	struct l2tp_tunnel *tunnel;
-	struct pppol2tp_session *ps;
-	struct inet_sock *isk = NULL;
-	int err = -ENXIO;
-
-	/* Get session and tunnel contexts from the socket */
-	session = pppol2tp_sock_to_session(sk);
-	if (!session)
-		return err;
-
-	ps = l2tp_session_priv(session);
-	sk_tun = ps->tunnel_sock;
-	if (!sk_tun) {
-		sock_put(sk);
-		return err;
-	}
-
-	tunnel = l2tp_sock_to_tunnel(sk_tun);
-	if (!tunnel) {
-		sock_put(sk_tun);
-		sock_put(sk);
-		return err;
-	}
-	isk = inet_sk(ps->tunnel_sock);
-
-	addr->local_tunnel_id = tunnel->tunnel_id;
-	addr->remote_tunnel_id = tunnel->peer_tunnel_id;
-	addr->local_session_id = session->session_id;
-	addr->remote_session_id = session->peer_session_id;
-
-	addr->local_addr.sin_port = isk->inet_sport;
-	addr->remote_addr.sin_port = isk->inet_dport;
-	addr->local_addr.sin_addr.s_addr = isk->inet_saddr;
-	addr->remote_addr.sin_addr.s_addr = isk->inet_daddr;
-
-	sock_put(sk_tun);
-	sock_put(sk);
-	return 0;
-}
-
-/* pppol2tp_channel_addressing_get() */
-int pppol2tp_channel_addressing_get(struct ppp_channel *chan,
-				    struct pppol2tp_common_addr *addr)
-{
-	return pppol2tp_get_addressing(chan, addr);
-}
-EXPORT_SYMBOL(pppol2tp_channel_addressing_get);
-
 /* Transmit function called by generic PPP driver.  Sends PPP frame
  * over PPPoL2TP socket.
  *
@@ -556,10 +412,6 @@ static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	__skb_push(skb, 2);
 	skb->data[0] = PPP_ALLSTATIONS;
 	skb->data[1] = PPP_UI;
-	/* set incoming interface as the ppp interface */
-	if ((skb->protocol == htons(ETH_P_IP)) ||
-	    (skb->protocol == htons(ETH_P_IPV6)))
-		skb->skb_iif = ppp_dev_index(chan);
 
 	local_bh_disable();
 	l2tp_xmit_skb(session, skb, session->hdr_len);
@@ -597,6 +449,9 @@ static void pppol2tp_session_close(struct l2tp_session *session)
 			inet_shutdown(sk->sk_socket, SEND_SHUTDOWN);
 		sock_put(sk);
 	}
+
+	/* Don't let the session go away before our socket does */
+	l2tp_session_inc_refcount(session);
 }
 
 /* Really kill the session socket. (Called from sock_put() if
@@ -652,7 +507,8 @@ static int pppol2tp_release(struct socket *sock)
 	if (session != NULL) {
 		struct pppol2tp_session *ps;
 
-		l2tp_session_delete(session);
+		__l2tp_session_unhash(session);
+		l2tp_session_queue_purge(session);
 
 		ps = l2tp_session_priv(session);
 		mutex_lock(&ps->sk_lock);
@@ -728,7 +584,7 @@ out:
 	return error;
 }
 
-#if defined(CONFIG_L2TP_DEBUGFS) || defined(CONFIG_L2TP_DEBUGFS_MODULE)
+#if IS_ENABLED(CONFIG_L2TP_DEBUGFS)
 static void pppol2tp_show(struct seq_file *m, void *arg)
 {
 	struct l2tp_session *session = arg;
@@ -751,7 +607,7 @@ static void pppol2tp_session_init(struct l2tp_session *session)
 
 	session->recv_skb = pppol2tp_recv;
 	session->session_close = pppol2tp_session_close;
-#if defined(CONFIG_L2TP_DEBUGFS) || defined(CONFIG_L2TP_DEBUGFS_MODULE)
+#if IS_ENABLED(CONFIG_L2TP_DEBUGFS)
 	session->show = pppol2tp_show;
 #endif
 
@@ -897,7 +753,7 @@ static int pppol2tp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	if (tunnel->peer_tunnel_id == 0)
 		tunnel->peer_tunnel_id = peer_tunnel_id;
 
-	session = l2tp_session_get(sock_net(sk), tunnel, session_id, false);
+	session = l2tp_session_get(sock_net(sk), tunnel, session_id);
 	if (session) {
 		drop_refcnt = true;
 		ps = l2tp_session_priv(session);
@@ -964,7 +820,7 @@ static int pppol2tp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	po->chan.hdrlen = PPPOL2TP_L2TP_HDR_SIZE_NOSEQ;
 
 	po->chan.private = sk;
-	po->chan.ops	 = &pppol2tp_chan_ops.ops;
+	po->chan.ops	 = &pppol2tp_chan_ops;
 	po->chan.mtu	 = session->mtu;
 
 	error = ppp_register_net_channel(sock_net(sk), &po->chan);
@@ -1006,6 +862,7 @@ static int pppol2tp_session_create(struct net *net, struct l2tp_tunnel *tunnel,
 {
 	int error;
 	struct l2tp_session *session;
+	struct pppol2tp_session *ps;
 
 	/* Error if tunnel socket is not prepped */
 	if (!tunnel->sock) {
@@ -1034,6 +891,9 @@ static int pppol2tp_session_create(struct net *net, struct l2tp_tunnel *tunnel,
 	if (error < 0)
 		goto err_sess;
 
+	l2tp_info(session, L2TP_MSG_CONTROL, "%s: created\n",
+		  session->name);
+
 	return 0;
 
 err_sess:
@@ -1060,7 +920,7 @@ static int pppol2tp_getname(struct socket *sock, struct sockaddr *uaddr,
 	error = -ENOTCONN;
 	if (sk == NULL)
 		goto end;
-	if (sk->sk_state != PPPOX_CONNECTED)
+	if (!(sk->sk_state & PPPOX_CONNECTED))
 		goto end;
 
 	error = -EBADF;
@@ -1348,13 +1208,11 @@ static int pppol2tp_tunnel_ioctl(struct l2tp_tunnel *tunnel,
 			/* resend to session ioctl handler */
 			struct l2tp_session *session =
 				l2tp_session_get(sock_net(sk), tunnel,
-						 stats.session_id, true);
+						 stats.session_id);
 
 			if (session) {
 				err = pppol2tp_session_ioctl(session, cmd,
 							     arg);
-				if (session->deref)
-					session->deref(session);
 				l2tp_session_dec_refcount(session);
 			} else {
 				err = -EBADR;
@@ -1485,7 +1343,7 @@ static int pppol2tp_session_setsockopt(struct sock *sk,
 			err = -EINVAL;
 			break;
 		}
-		session->recv_seq = val ? -1 : 0;
+		session->recv_seq = !!val;
 		l2tp_info(session, L2TP_MSG_CONTROL,
 			  "%s: set recv_seq=%d\n",
 			  session->name, session->recv_seq);
@@ -1496,7 +1354,7 @@ static int pppol2tp_session_setsockopt(struct sock *sk,
 			err = -EINVAL;
 			break;
 		}
-		session->send_seq = val ? -1 : 0;
+		session->send_seq = !!val;
 		{
 			struct pppox_sock *po = pppox_sk(sk);
 
@@ -1514,7 +1372,7 @@ static int pppol2tp_session_setsockopt(struct sock *sk,
 			err = -EINVAL;
 			break;
 		}
-		session->lns_mode = val ? -1 : 0;
+		session->lns_mode = !!val;
 		l2tp_info(session, L2TP_MSG_CONTROL,
 			  "%s: set lns_mode=%d\n",
 			  session->name, session->lns_mode);
@@ -1767,7 +1625,7 @@ static void pppol2tp_next_tunnel(struct net *net, struct pppol2tp_seq_data *pd)
 
 static void pppol2tp_next_session(struct net *net, struct pppol2tp_seq_data *pd)
 {
-	pd->session = l2tp_session_get_nth(pd->tunnel, pd->session_idx, true);
+	pd->session = l2tp_session_get_nth(pd->tunnel, pd->session_idx);
 	pd->session_idx++;
 
 	if (pd->session == NULL) {
@@ -1820,7 +1678,7 @@ static void pppol2tp_seq_tunnel_show(struct seq_file *m, void *v)
 	seq_printf(m, "\nTUNNEL '%s', %c %d\n",
 		   tunnel->name,
 		   (tunnel == tunnel->sock->sk_user_data) ? 'Y' : 'N',
-		   atomic_read(&tunnel->ref_count) - 1);
+		   refcount_read(&tunnel->ref_count) - 1);
 	seq_printf(m, " %08x %ld/%ld/%ld %ld/%ld/%ld\n",
 		   tunnel->debug,
 		   atomic_long_read(&tunnel->stats.tx_packets),
@@ -1910,8 +1768,6 @@ static int pppol2tp_seq_show(struct seq_file *m, void *v)
 		pppol2tp_seq_tunnel_show(m, pd->tunnel);
 	} else {
 		pppol2tp_seq_session_show(m, pd->session);
-		if (pd->session->deref)
-			pd->session->deref(pd->session);
 		l2tp_session_dec_refcount(pd->session);
 	}
 
@@ -2074,5 +1930,5 @@ MODULE_AUTHOR("James Chapman <jchapman@katalix.com>");
 MODULE_DESCRIPTION("PPP over L2TP over UDP");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(PPPOL2TP_DRV_VERSION);
-MODULE_ALIAS("pppox-proto-" __stringify(PX_PROTO_OL2TP));
+MODULE_ALIAS_NET_PF_PROTO(PF_PPPOX, PX_PROTO_OL2TP);
 MODULE_ALIAS_L2TP_PWTYPE(7);
