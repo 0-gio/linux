@@ -8,31 +8,31 @@
  *		This work was derived from Ross Biro's inspirational work
  *		for the LINUX operating system.  His version numbers were:
  *
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- * 		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- * 		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- * 		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- * 		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
- *		$Id: inet.h,v 1.1.1.1 2003/06/23 22:18:42 jharrell Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ * 		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
+ *		$Id: inet.h,v 1.2 2009/06/29 09:41:01 kcsk Exp $
  *
  *		This program is free software; you can redistribute it and/or
  *		modify it under the terms of the GNU General Public License
@@ -42,11 +42,16 @@
 #ifndef _LINUX_INET_H
 #define _LINUX_INET_H
 
-#ifdef __KERNEL__
+#include <linux/types.h>
 
-extern void		inet_proto_init(struct net_proto *pro);
-extern char		*in_ntoa(__u32 in);
-extern __u32		in_aton(const char *str);
+/*
+ * These mimic similar macros defined in user-space for inet_ntop(3).
+ * See /usr/include/netinet/in.h .
+ */
+#define INET_ADDRSTRLEN		(16)
+#define INET6_ADDRSTRLEN	(48)
 
-#endif
+extern __be32 in_aton(const char *str);
+extern int in4_pton(const char *src, int srclen, u8 *dst, int delim, const char **end);
+extern int in6_pton(const char *src, int srclen, u8 *dst, int delim, const char **end);
 #endif	/* _LINUX_INET_H */

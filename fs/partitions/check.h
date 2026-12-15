@@ -1,16 +1,30 @@
+#include <linux/pagemap.h>
+#include <linux/blkdev.h>
+
 /*
- * add_partition adds a partitions details to the devices partition
+ * add_gd_partition adds a partitions details to the devices partition
  * description.
  */
-void add_gd_partition(struct gendisk *hd, int minor, int start, int size);
+struct parsed_partitions {
+	char name[BDEVNAME_SIZE];
+	struct {
+		sector_t from;
+		sector_t size;
+		int flags;
+	} parts[DISK_MAX_PARTS];
+	int next;
+	int limit;
+};
 
-typedef struct {struct page *v;} Sector;
-
-unsigned char *read_dev_sector(struct block_device *, unsigned long, Sector *);
-
-static inline void put_dev_sector(Sector p)
+static inline void
+put_partition(struct parsed_partitions *p, int n, sector_t from, sector_t size)
 {
-	page_cache_release(p.v);
+	if (n < p->limit) {
+		p->parts[n].from = from;
+		p->parts[n].size = size;
+		printk(" %s%d", p->name, n);
+	}
 }
 
 extern int warn_no_part;
+

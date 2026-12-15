@@ -2,6 +2,10 @@
  * Copyright 2001 MontaVista Software Inc.
  * Author: Jun Sun, jsun@mvista.com or jsun@junsun.net
  *
+ * Copyright (C) 2001 Ralf Baechle
+ * Copyright (C) 2005  MIPS Technologies, Inc.  All rights reserved.
+ *      Author: Maciej W. Rozycki <macro@mips.com>
+ *
  * This file define the irq handler for MIPS CPU interrupts.
  *
  * This program is free software; you can redistribute  it and/or modify it
@@ -13,86 +17,110 @@
 /*
  * Almost all MIPS CPUs define 8 interrupt sources.  They are typically
  * level triggered (i.e., cannot be cleared from CPU; must be cleared from
- * device).  The first two are software interrupts.  The last one is 
- * usually cpu timer interrupt if coutner register is present.
+ * device).  The first two are software interrupts which we don't really
+ * use or support.  The last one is usually the CPU timer interrupt if
+ * counter register is present or, for CPUs with an external FPU, by
+ * convention it's the FPU exception interrupt.
+ *
+ * Don't even think about using this on SMP.  You have been warned.
  *
  * This file exports one global function:
- *	mips_cpu_irq_init(u32 irq_base);
+ *	void mips_cpu_irq_init(void);
  */
-
-#include <linux/irq.h>
-#include <linux/types.h>
+#include <linux/init.h>
+#include <linux/interrupt.h>
 #include <linux/kernel.h>
 
+#include <irq.h>
+#include <asm/irq_cpu.h>
 #include <asm/mipsregs.h>
+#include <asm/mipsmtregs.h>
+#include <asm/system.h>
 
-static int mips_cpu_irq_base=-1;
-
-static void 
-mips_cpu_irq_enable(unsigned int irq)
+static inline void unmask_mips_irq(unsigned int irq)
 {
-	clear_cp0_cause( 1 << (irq - mips_cpu_irq_base + 8));
-	set_cp0_status(1 << (irq - mips_cpu_irq_base + 8));
+	set_c0_status(0x100 << (irq - MIPS_CPU_IRQ_BASE));
+	irq_enable_hazard();
 }
 
-static void 
-mips_cpu_irq_disable(unsigned int irq)
+static inline void mask_mips_irq(unsigned int irq)
 {
-	clear_cp0_status(1 << (irq - mips_cpu_irq_base + 8));
+	clear_c0_status(0x100 << (irq - MIPS_CPU_IRQ_BASE));
+	irq_disable_hazard();
 }
 
-static unsigned int mips_cpu_irq_startup(unsigned int irq)
+static struct irq_chip mips_cpu_irq_controller = {
+	.name		= "MIPS",
+	.ack		= mask_mips_irq,
+	.mask		= mask_mips_irq,
+	.mask_ack	= mask_mips_irq,
+	.unmask		= unmask_mips_irq,
+	.eoi		= unmask_mips_irq,
+};
+
+/*
+ * Basically the same as above but taking care of all the MT stuff
+ */
+
+#define unmask_mips_mt_irq	unmask_mips_irq
+#define mask_mips_mt_irq	mask_mips_irq
+
+static unsigned int mips_mt_cpu_irq_startup(unsigned int irq)
 {
-	mips_cpu_irq_enable(irq);
+	unsigned int vpflags = dvpe();
+
+	clear_c0_cause(0x100 << (irq - MIPS_CPU_IRQ_BASE));
+	evpe(vpflags);
+	unmask_mips_mt_irq(irq);
 
 	return 0;
 }
 
-#define	mips_cpu_irq_shutdown	mips_cpu_irq_disable
-
-static void
-mips_cpu_irq_ack(unsigned int irq)
+/*
+ * While we ack the interrupt interrupts are disabled and thus we don't need
+ * to deal with concurrency issues.  Same for mips_cpu_irq_end.
+ */
+static void mips_mt_cpu_irq_ack(unsigned int irq)
 {
-	/* although we attemp to clear the IP bit in cause reigster, I think
-	 * usually it is cleared by device (irq source)
-	 */
-	clear_cp0_cause(1 << (irq - mips_cpu_irq_base + 8));
-
-	/* disable this interrupt - so that we safe proceed to the handler */
-	mips_cpu_irq_disable(irq);
+	unsigned int vpflags = dvpe();
+	clear_c0_cause(0x100 << (irq - MIPS_CPU_IRQ_BASE));
+	evpe(vpflags);
+	mask_mips_mt_irq(irq);
 }
 
-static void
-mips_cpu_irq_end(unsigned int irq)
-{
-	if(!(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS)))
-		mips_cpu_irq_enable(irq);
-}
-
-static hw_irq_controller mips_cpu_irq_controller = {
-	"CPU_irq",
-	mips_cpu_irq_startup,
-	mips_cpu_irq_shutdown,
-	mips_cpu_irq_enable,
-	mips_cpu_irq_disable,
-	mips_cpu_irq_ack,
-	mips_cpu_irq_end,
-	NULL			/* no affinity stuff for UP */
+static struct irq_chip mips_mt_cpu_irq_controller = {
+	.name		= "MIPS",
+	.startup	= mips_mt_cpu_irq_startup,
+	.ack		= mips_mt_cpu_irq_ack,
+	.mask		= mask_mips_mt_irq,
+	.mask_ack	= mips_mt_cpu_irq_ack,
+	.unmask		= unmask_mips_mt_irq,
+	.eoi		= unmask_mips_mt_irq,
 };
 
-
-void 
-mips_cpu_irq_init(u32 irq_base)
+void __init mips_cpu_irq_init(void)
 {
-	extern irq_desc_t irq_desc[];
-	u32 i;
+	int irq_base = MIPS_CPU_IRQ_BASE;
+	int i;
 
-	for (i= irq_base; i< irq_base+8; i++) {
-		irq_desc[i].status = IRQ_DISABLED;
-		irq_desc[i].action = NULL;
-		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &mips_cpu_irq_controller;
-	}
+    printk("[%s] irq_base %d\n", __FUNCTION__, irq_base);
 
-	mips_cpu_irq_base = irq_base;
+	/* Mask interrupts. */
+	clear_c0_status(ST0_IM);
+	clear_c0_cause(CAUSEF_IP);
+
+	/*
+	 * Only MT is using the software interrupts currently, so we just
+	 * leave them uninitialized for other processors.
+	 */
+	if (cpu_has_mipsmt)
+		for (i = irq_base; i < irq_base + 2; i++) {
+			/*--- set_irq_chip(i, &mips_mt_cpu_irq_controller); ---*/
+ 			set_irq_chip_and_handler(i, &mips_mt_cpu_irq_controller,
+ 						 handle_percpu_irq);
+        }
+
+	for (i = irq_base + 2; i < irq_base + 8; i++)
+		set_irq_chip_and_handler(i, &mips_cpu_irq_controller,
+					 handle_percpu_irq);
 }

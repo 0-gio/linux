@@ -1,28 +1,16 @@
 /*
  * procfs_example.c: an example proc interface
  *
- * Copyright (C) 2001, Erik Mouw (J.A.K.Mouw@its.tudelft.nl)
+ * Copyright (C) 2001, Erik Mouw (mouw@nl.linux.org)
  *
  * This file accompanies the procfs-guide in the Linux kernel
  * source. Its main use is to demonstrate the concepts and
  * functions described in the guide.
  *
  * This software has been developed while working on the LART
- * computing board (http://www.lart.tudelft.nl/), which is
- * sponsored by the Mobile Multi-media Communications
- * (http://www.mmc.tudelft.nl/) and Ubiquitous Communications 
- * (http://www.ubicom.tudelft.nl/) projects.
- *
- * The author can be reached at:
- *
- *  Erik Mouw
- *  Information and Communication Theory Group
- *  Faculty of Information Technology and Systems
- *  Delft University of Technology
- *  P.O. Box 5031
- *  2600 GA Delft
- *  The Netherlands
- *
+ * computing board (http://www.lartmaker.nl), which was sponsored
+ * by the Delt University of Technology projects Mobile Multi-media
+ * Communications and Ubiquitous Communications.
  *
  * This program is free software; you can redistribute
  * it and/or modify it under the terms of the GNU General
@@ -47,11 +35,11 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/proc_fs.h>
-#include <linux/sched.h>
+#include <linux/jiffies.h>
 #include <asm/uaccess.h>
 
 
-#define MODULE_VERSION "1.0"
+#define MODULE_VERS "1.0"
 #define MODULE_NAME "procfs_example"
 
 #define FOOBAR_LEN 8
@@ -63,7 +51,7 @@ struct fb_data_t {
 
 
 static struct proc_dir_entry *example_dir, *foo_file,
-	*bar_file, *jiffies_file, *tty_device, *symlink;
+	*bar_file, *jiffies_file, *symlink;
 
 
 struct fb_data_t foo_data, bar_data;
@@ -75,12 +63,8 @@ static int proc_read_jiffies(char *page, char **start,
 {
 	int len;
 
-	MOD_INC_USE_COUNT;
-	
 	len = sprintf(page, "jiffies = %ld\n",
                       jiffies);
-
-	MOD_DEC_USE_COUNT;
 
 	return len;
 }
@@ -93,12 +77,9 @@ static int proc_read_foobar(char *page, char **start,
 	int len;
 	struct fb_data_t *fb_data = (struct fb_data_t *)data;
 
-	MOD_INC_USE_COUNT;
-	
+	/* DON'T DO THAT - buffer overruns are bad */
 	len = sprintf(page, "%s = '%s'\n", 
 		      fb_data->name, fb_data->value);
-
-	MOD_DEC_USE_COUNT;
 
 	return len;
 }
@@ -112,21 +93,15 @@ static int proc_write_foobar(struct file *file,
 	int len;
 	struct fb_data_t *fb_data = (struct fb_data_t *)data;
 
-	MOD_INC_USE_COUNT;
-
 	if(count > FOOBAR_LEN)
 		len = FOOBAR_LEN;
 	else
 		len = count;
 
-	if(copy_from_user(fb_data->value, buffer, len)) {
-		MOD_DEC_USE_COUNT;
+	if(copy_from_user(fb_data->value, buffer, len))
 		return -EFAULT;
-	}
 
 	fb_data->value[len] = '\0';
-
-	MOD_DEC_USE_COUNT;
 
 	return len;
 }
@@ -186,16 +161,6 @@ static int __init init_procfs_example(void)
 	bar_file->write_proc = proc_write_foobar;
 	bar_file->owner = THIS_MODULE;
 		
-	/* create tty device */
-	tty_device = proc_mknod("tty", S_IFCHR | 0666,
-				example_dir, MKDEV(5, 0));
-	if(tty_device == NULL) {
-		rv = -ENOMEM;
-		goto no_tty;
-	}
-	
-	tty_device->owner = THIS_MODULE;
-
 	/* create symlink */
 	symlink = proc_symlink("jiffies_too", example_dir, 
 			       "jiffies");
@@ -208,12 +173,10 @@ static int __init init_procfs_example(void)
 
 	/* everything OK */
 	printk(KERN_INFO "%s %s initialised\n",
-	       MODULE_NAME, MODULE_VERSION);
+	       MODULE_NAME, MODULE_VERS);
 	return 0;
 
 no_symlink:
-	remove_proc_entry("tty", example_dir);
-no_tty:
 	remove_proc_entry("bar", example_dir);
 no_bar:
 	remove_proc_entry("foo", example_dir);
@@ -229,14 +192,13 @@ out:
 static void __exit cleanup_procfs_example(void)
 {
 	remove_proc_entry("jiffies_too", example_dir);
-	remove_proc_entry("tty", example_dir);
 	remove_proc_entry("bar", example_dir);
 	remove_proc_entry("foo", example_dir);
 	remove_proc_entry("jiffies", example_dir);
 	remove_proc_entry(MODULE_NAME, NULL);
 
 	printk(KERN_INFO "%s %s removed\n",
-	       MODULE_NAME, MODULE_VERSION);
+	       MODULE_NAME, MODULE_VERS);
 }
 
 
@@ -245,5 +207,4 @@ module_exit(cleanup_procfs_example);
 
 MODULE_AUTHOR("Erik Mouw");
 MODULE_DESCRIPTION("procfs examples");
-
-EXPORT_NO_SYMBOLS;
+MODULE_LICENSE("GPL");

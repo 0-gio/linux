@@ -18,8 +18,8 @@
 
 #define	SIOCMKCLIP	_IO('a',ATMIOC_CLIP)	/* create IP interface */
 
-#ifdef __KERNEL__
-extern const unsigned char llc_oui[6];
+#ifdef CONFIG_MACH_FUSIV
+#define SIOCDLCLIP	_IO('d',ATMIOC_CLIP)	/* delete IP interface */
 #endif
 
 #endif

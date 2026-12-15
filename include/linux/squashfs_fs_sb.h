@@ -3,7 +3,8 @@
 /*
  * Squashfs
  *
- * Copyright (c) 2002, 2003, 2004 Phillip Lougher <plougher@users.sourceforge.net>
+ * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008
+ * Phillip Lougher <phillip@lougher.demon.co.uk>
  *
  * This program is free software; you can redistribute it and/or
  * modify it under the terms of the GNU General Public License
@@ -22,44 +23,62 @@
  * squashfs_fs_sb.h
  */
 
+#include <linux/LzmaDecode.h>
 #include <linux/squashfs_fs.h>
 
-typedef struct {
-	unsigned int	block;
+struct squashfs_cache_entry {
+	long long	block;
 	int		length;
-	unsigned int	next_index;
+	int		locked;
+	long long	next_index;
+	char		pending;
+	char		error;
+	int		waiting;
+	wait_queue_head_t	wait_queue;
 	char		*data;
-	} squashfs_cache;
+};
 
-struct squashfs_fragment_cache {
-	unsigned int	block;
-	int		length;
-	unsigned int	locked;
-	char		*data;
-	};
+struct squashfs_cache {
+	char *name;
+	int entries;
+	int block_size;
+	int next_blk;
+	int waiting;
+	int unused_blks;
+	int use_vmalloc;
+	spinlock_t lock;
+	wait_queue_head_t wait_queue;
+	struct squashfs_cache_entry entry[0];
+};
 
-typedef struct squashfs_sb_info {
-	squashfs_super_block	sBlk;
+struct squashfs_sb_info {
+	struct squashfs_super_block	sblk;
 	int			devblksize;
 	int			devblksize_log2;
 	int			swap;
-	squashfs_cache		*block_cache;
-	struct squashfs_fragment_cache	*fragment;
-	int			next_cache;
-	int			next_fragment;
-	squashfs_uid		*uid;
-	squashfs_uid		*guid;
-	squashfs_fragment_index		*fragment_index;
-	unsigned int		read_size;
-	char			*read_data;
+	struct squashfs_cache	*block_cache;
+	struct squashfs_cache	*fragment_cache;
+	int			next_meta_index;
+	unsigned int		*uid;
+	unsigned int		*guid;
+	long long		*fragment_index;
+	unsigned int		*fragment_index_2;
 	char			*read_page;
-	struct semaphore	read_page_mutex;
-	struct semaphore	block_cache_mutex;
-	struct semaphore	fragment_mutex;
-	wait_queue_head_t	waitq;
-	wait_queue_head_t	fragment_wait_queue;
-	struct inode		*(*iget)(struct super_block *s, squashfs_inode inode);
-	unsigned int		(*read_blocklist)(struct inode *inode, int index, int readahead_blks,
-					char *block_list, char **block_p, unsigned int *bsize);
-	} squashfs_sb_info;
+	struct mutex		read_data_mutex;
+	struct mutex		read_page_mutex;
+	struct mutex		meta_index_mutex;
+	struct meta_index	*meta_index;
+	z_stream		stream;
+	long long		*inode_lookup_table;
+	int			(*read_inode)(struct inode *i,  squashfs_inode_t \
+				inode);
+	long long		(*read_blocklist)(struct inode *inode, int \
+				index, int readahead_blks, char *block_list, \
+				unsigned short **block_p, unsigned int *bsize);
+	int			(*read_fragment_index_table)(struct super_block *s);
+
+    /*--- Erweiterung fuer LZMA ---*/
+    int use_lzma;
+    CLzmaDecoderState lzma_decoder_state;
+};
 #endif

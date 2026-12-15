@@ -2,12 +2,10 @@
 # Makefile for the linux squashfs routines.
 #
 
-O_TARGET := squashfs.o
+obj-$(CONFIG_SQUASHFS) += squashfs.o
+squashfs-y += inode.o
+squashfs-y += squashfs2_0.o
+squashfs-y += LzmaDecode.o 
 
-obj-y  := inode.o
 
-obj-m := $(O_TARGET)
-
-CFLAGS_inode.o := -I$(TOPDIR)/fs/inflate_fs
-
-include $(TOPDIR)/Rules.make
+EXTRA_CFLAGS += -DSQUASHFS_TRACE

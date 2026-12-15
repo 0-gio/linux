@@ -1,4 +1,4 @@
-/* $Id: hfc_2bs0.h,v 1.1.1.1 2003/06/23 22:18:27 jharrell Exp $
+/* $Id: hfc_2bs0.h,v 1.5.2.2 2004/01/12 22:52:26 keil Exp $
  *
  * specific defines for CCD's HFC 2BS0
  *

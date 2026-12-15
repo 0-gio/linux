@@ -13,12 +13,14 @@
  ******************************************************************************/
 
 /* 
- * Operating system-dependant definitions that have to be defined
+ * Operating system-dependent definitions that have to be defined
  * before any other header files are included.
  */
 
 // HWM (HardWare Module) Definitions
 // -----------------------
+
+#include <asm/byteorder.h>
 
 #ifdef __LITTLE_ENDIAN
 #define LITTLE_ENDIAN
