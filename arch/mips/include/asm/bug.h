@@ -4,13 +4,14 @@
 #include <linux/compiler.h>
 #include <asm/sgidefs.h>
 
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_BUG_EXTRA_INFO)
+#if defined(CONFIG_AVM_ENHANCED)
 #include <asm/avm_enh/bugtable.h>
 #else /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #ifdef CONFIG_BUG
 
 #include <asm/break.h>
+
 
 static inline void __noreturn BUG(void)
 {
