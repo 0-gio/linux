@@ -22,34 +22,19 @@
 #include <linux/kthread.h>
 #include <linux/mutex.h>
 #include <linux/freezer.h>
-#include <linux/usb/quirks.h>
 
 #include <asm/uaccess.h>
 #include <asm/byteorder.h>
 
-#ifdef CONFIG_MACH_AR934x
-#include <atheros.h>
-#endif
-
 #include "usb.h"
 #include "hcd.h"
 #include "hub.h"
-
-#ifdef CONFIG_AVM_POWERMETER
-#include <linux/avm_power.h>
-#include <linux/avm_hw_config.h>
-#endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
 /* if we are in debug mode, always announce new devices */
 #ifdef DEBUG
 #ifndef CONFIG_USB_ANNOUNCE_NEW_DEVICES
 #define CONFIG_USB_ANNOUNCE_NEW_DEVICES
 #endif
-#endif
-
-#ifdef AP_USB_LED_GPIO
-extern void ap_usb_led_on(void);
-extern void ap_usb_led_off(void);
 #endif
 
 struct usb_hub {
@@ -96,9 +81,6 @@ struct usb_hub {
 	void			**port_owners;
 };
 
-#ifdef CONFIG_MACH_AR7240
-#include <ar7240.h>
-#endif
 
 /* Protect struct usb_device->state and ->children members
  * Note: Both are also protected by ->dev.sem, except that ->state can
@@ -665,8 +647,6 @@ static void hub_init_func3(struct work_struct *ws);
 static void hub_activate(struct usb_hub *hub, enum hub_activation_type type)
 {
 	struct usb_device *hdev = hub->hdev;
-	struct usb_hcd *hcd;
-	int ret;
 	int port1;
 	int status;
 	bool need_debounce_delay = false;
@@ -705,25 +685,6 @@ static void hub_activate(struct usb_hub *hub, enum hub_activation_type type)
 			atomic_set(&to_usb_interface(hub->intfdev)->
 					pm_usage_cnt, 1);
 			return;		/* Continues at init2: below */
-		} else if (type == HUB_RESET_RESUME) {
-			/* The internal host controller state for the hub device
-			 * may be gone after a host power loss on system resume.
-			 * Update the device's info so the HW knows it's a hub.
-			 */
-			hcd = bus_to_hcd(hdev->bus);
-			if (hcd->driver->update_hub_device) {
-				ret = hcd->driver->update_hub_device(hcd, hdev,
-						&hub->tt, GFP_NOIO);
-				if (ret < 0) {
-					dev_err(hub->intfdev, "Host not "
-							"accepting hub info "
-							"update.\n");
-					dev_err(hub->intfdev, "LS/FS devices "
-							"and hubs may not work "
-							"under this hub\n.");
-				}
-			}
-			hub_power_on(hub, true);
 		} else {
 			hub_power_on(hub, true);
 		}
@@ -1429,12 +1390,6 @@ void usb_set_device_state(struct usb_device *udev,
 	unsigned long flags;
 
 	spin_lock_irqsave(&device_state_lock, flags);
-#ifdef CONFIG_FUSIV_USB_LED
-	if (new_state == USB_STATE_NOTATTACHED)
-           fusiv_usb_led_clear(udev->portnum -1 ,FUSIV_USB_LED_ATTCHD_BIT);
-         else
-           fusiv_usb_led_set(udev->portnum - 1,FUSIV_USB_LED_ATTCHD_BIT);
-#endif
 	if (udev->state == USB_STATE_NOTATTACHED)
 		;	/* do nothing */
 	else if (new_state != USB_STATE_NOTATTACHED) {
@@ -1447,11 +1402,11 @@ void usb_set_device_state(struct usb_device *udev,
 					|| new_state == USB_STATE_SUSPENDED)
 				;	/* No change to wakeup settings */
 			else if (new_state == USB_STATE_CONFIGURED)
-				device_set_wakeup_capable(&udev->dev,
+				device_init_wakeup(&udev->dev,
 					(udev->actconfig->desc.bmAttributes
 					 & USB_CONFIG_ATT_WAKEUP));
 			else
-				device_set_wakeup_capable(&udev->dev, 0);
+				device_init_wakeup(&udev->dev, 0);
 		}
 		if (udev->state == USB_STATE_SUSPENDED &&
 			new_state != USB_STATE_SUSPENDED)
@@ -1553,15 +1508,6 @@ static inline void usb_stop_pm(struct usb_device *udev)
 
 #endif
 
-static void hub_free_dev(struct usb_device *udev)
-{
-	struct usb_hcd *hcd = bus_to_hcd(udev->bus);
-
-	/* Root hubs aren't real devices, so don't free HCD resources */
-	if (hcd->driver->free_dev && udev->parent)
-		hcd->driver->free_dev(hcd, udev);
-}
-
 /**
  * usb_disconnect - disconnect a device (usbcore-internal)
  * @pdev: pointer to device being disconnected
@@ -1594,49 +1540,6 @@ void usb_disconnect(struct usb_device **pdev)
 	 */
 	usb_set_device_state(udev, USB_STATE_NOTATTACHED);
 	dev_info (&udev->dev, "USB disconnect, address %d\n", udev->devnum);
-
-#if defined(CONFIG_AVM_POWERMETER)
-	{	
-		unsigned nextmA = 0;
-		unsigned avm_powerdevice = 0;
-		int	hub_port;
-		enum _avm_hw_param param;
-
-#if defined (CONFIG_MACH_AR934x)
-		//check if internal hub is not present
-		if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port1", &hub_port, &param) != 0) {
-#else			
-		if (1) {
-#endif
-			if (udev->level == 1) {
-#if defined (CONFIG_FUSIV_VX180)
-				avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-				printk (KERN_INFO "Port#%u disconnect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-#else
-				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-				printk (KERN_INFO "Bus#%u disconnect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
-#endif
-				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
-			}
-		} else {
-			if (udev->level == 2) {
-				if (udev->portnum == hub_port) {
-					avm_powerdevice = powerdevice_usb_host;
-				} else {
-					if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port2", &hub_port, &param) == 0) {
-						if (udev->portnum == hub_port) {
-							avm_powerdevice = powerdevice_usb_host2;
-						}
-					}
-				}
-				if (avm_powerdevice) {
-					printk (KERN_INFO "HubPort#%u disconnect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
-				}
-			}
-		}
-	}
-#endif // CONFIG_AVM_POWERMETER
 
 	usb_lock_device(udev);
 
@@ -1674,8 +1577,6 @@ void usb_disconnect(struct usb_device **pdev)
 	spin_unlock_irq(&device_state_lock);
 
 	usb_stop_pm(udev);
-
-	hub_free_dev(udev);
 
 	put_device(&udev->dev);
 }
@@ -1852,17 +1753,11 @@ int usb_new_device(struct usb_device *udev)
 {
 	int err;
 
-	if (udev->parent) {
-		/* Increment the parent's count of unsuspended children */
+	/* Increment the parent's count of unsuspended children */
+	if (udev->parent)
 		usb_autoresume_device(udev->parent);
 
-		/* Initialize non-root-hub device wakeup to disabled;
-		 * device (un)configuration controls wakeup capable
-		 * sysfs power/wakeup controls wakeup enabled/disabled
-		 */
-		device_init_wakeup(&udev->dev, 0);
-	}
-
+	usb_detect_quirks(udev);
 	err = usb_enumerate_device(udev);	/* Read descriptors */
 	if (err < 0)
 		goto fail;
@@ -1875,49 +1770,6 @@ int usb_new_device(struct usb_device *udev)
 
 	/* Tell the world! */
 	announce_device(udev);
-
-#if defined(CONFIG_AVM_POWERMETER)
-	{	
-		unsigned nextmA = 100;
-		unsigned avm_powerdevice = 0;
-		int	hub_port;
-		enum _avm_hw_param param;
-
-#if defined (CONFIG_MACH_AR934x)
-		//check if internal hub is not present
-		if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port1", &hub_port, &param) != 0) {
-#else			
-		if (1) {
-#endif
-			if (udev->level == 1) {
-#if defined (CONFIG_FUSIV_VX180)
-				avm_powerdevice = (udev->portnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-				printk (KERN_INFO "Port#%u connect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-#else
-				avm_powerdevice = (udev->bus->busnum == 1)? powerdevice_usb_host : powerdevice_usb_host2;
-				printk (KERN_INFO "Bus#%u connect: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
-#endif
-				PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
-			}
-		} else {
-			if (udev->level == 2) {
-				if (udev->portnum == hub_port) {
-					avm_powerdevice = powerdevice_usb_host;
-				} else {
-					if (avm_get_hw_config(AVM_HW_CONFIG_VERSION, "usb_hub_external_port2", &hub_port, &param) == 0) {
-						if (udev->portnum == hub_port) {
-							avm_powerdevice = powerdevice_usb_host2;
-						}
-					}
-				}
-				if (avm_powerdevice) {
-					printk (KERN_INFO "HubPort#%u connect: AVM Powermeter changed to %u mA\n", udev->portnum, nextmA);
-					PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
-				}
-			}
-		}
-	}
-#endif // CONFIG_AVM_POWERMETER
 
 	/* Register the device.  The device driver is responsible
 	 * for configuring the device and invoking the add-device
@@ -2820,11 +2672,6 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 		udev->ttport = hdev->ttport;
 	} else if (udev->speed != USB_SPEED_HIGH
 			&& hdev->speed == USB_SPEED_HIGH) {
-		if (!hub->tt.hub) {
-			dev_err(&udev->dev, "parent hub has no TT\n");
-			retval = -EINVAL;
-			goto fail;
-		}
 		udev->tt = &hub->tt;
 		udev->ttport = port1;
 	}
@@ -2963,16 +2810,13 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 	else
 		i = udev->descriptor.bMaxPacketSize0;
 	if (le16_to_cpu(udev->ep0.desc.wMaxPacketSize) != i) {
-		if (udev->speed == USB_SPEED_LOW ||
+		if (udev->speed != USB_SPEED_FULL ||
 				!(i == 8 || i == 16 || i == 32 || i == 64)) {
-			dev_err(&udev->dev, "Invalid ep0 maxpacket: %d\n", i);
+			dev_err(&udev->dev, "ep0 maxpacket = %d\n", i);
 			retval = -EMSGSIZE;
 			goto fail;
 		}
-		if (udev->speed == USB_SPEED_FULL)
-			dev_dbg(&udev->dev, "ep0 maxpacket = %d\n", i);
-		else
-			dev_warn(&udev->dev, "Using ep0 maxpacket: %d\n", i);
+		dev_dbg(&udev->dev, "ep0 maxpacket = %d\n", i);
 		udev->ep0.desc.wMaxPacketSize = cpu_to_le16(i);
 		usb_ep0_reinit(udev);
 	}
@@ -3208,10 +3052,6 @@ static void hub_port_connect_change(struct usb_hub *hub, int port1,
 		if (status < 0)
 			goto loop;
 
-		usb_detect_quirks(udev);
-		if (udev->quirks & USB_QUIRK_DELAY_INIT)
-			msleep(1000);
-
 		/* consecutive bus-powered hubs aren't reliable; they can
 		 * violate the voltage drop budget.  if the new child has
 		 * a "powered" LED, users should notice we didn't enable it
@@ -3290,7 +3130,6 @@ loop_disable:
 loop:
 		usb_ep0_reinit(udev);
 		release_address(udev);
-		hub_free_dev(udev);
 		usb_put_dev(udev);
 		if ((status == -ENOTCONN) || (status == -ENOTSUPP))
 			break;

@@ -9,10 +9,6 @@
 #ifndef _ASM_SPINLOCK_H
 #define _ASM_SPINLOCK_H
 
-#ifndef __LINUX_SPINLOCK_H
-# error "please don't include this file directly"
-#endif
-
 #include <linux/compiler.h>
 
 #include <asm/barrier.h>

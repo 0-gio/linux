@@ -39,7 +39,6 @@
 #include <linux/kallsyms.h>
 #include <linux/perf_event.h>
 #include <linux/sched.h>
-#include <linux/avm_profile.h>
 
 #include <asm/uaccess.h>
 #include <asm/unistd.h>
@@ -1024,15 +1023,7 @@ static inline void __run_timers(struct tvec_base *base)
 				lock_map_acquire(&lockdep_map);
 
 				trace_timer_expire_entry(timer);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_timer_begin, (unsigned int)fn, (unsigned int)data);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-		
 				fn(data);
-#if defined(CONFIG_AVM_SIMPLE_PROFILING)
-                avm_simple_profiling_log(avm_profile_data_type_timer_end, (unsigned int)fn, (unsigned int)data);
-#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/
-
 				trace_timer_expire_exit(timer);
 
 				lock_map_release(&lockdep_map);
@@ -1182,12 +1173,6 @@ unsigned long get_next_timer_interrupt(unsigned long now)
 	struct tvec_base *base = __get_cpu_var(tvec_bases);
 	unsigned long expires;
 
-	/*
-	 * Pretend that there is no timer pending if the cpu is offline.
-	 * Possible pending timers will be migrated later to an active cpu.
-	 */
-	if (cpu_is_offline(smp_processor_id()))
-		return now + NEXT_TIMER_MAX_DELTA;
 	spin_lock(&base->lock);
 	if (time_before_eq(base->next_timer, base->timer_jiffies))
 		base->next_timer = __next_timer_interrupt(base);
@@ -1334,7 +1319,7 @@ SYSCALL_DEFINE0(getegid)
 
 #endif
 
-static inline void process_timeout(unsigned long __data)
+static void process_timeout(unsigned long __data)
 {
 	wake_up_process((struct task_struct *)__data);
 }

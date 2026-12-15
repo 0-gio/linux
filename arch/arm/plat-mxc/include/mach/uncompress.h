@@ -60,9 +60,7 @@ static void putc(int ch)
 	UART(TXR) = ch;
 }
 
-static inline void flush(void)
-{
-}
+#define flush() do { } while (0)
 
 #define MX1_UART1_BASE_ADDR	0x00206000
 #define MX25_UART1_BASE_ADDR	0x43f90000

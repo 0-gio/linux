@@ -1408,8 +1408,6 @@ static void release_one_tty(struct work_struct *work)
 	list_del_init(&tty->tty_files);
 	file_list_unlock();
 
-	put_pid(tty->pgrp);
-	put_pid(tty->session);
 	free_tty_struct(tty);
 }
 
@@ -1845,7 +1843,6 @@ got_driver:
 static int tty_open(struct inode *inode, struct file *filp)
 {
 	int ret;
-    /*--- printk("tty opened by (%s)\n", current->comm); ---*/
 
 	lock_kernel();
 	ret = __tty_open(inode, filp);

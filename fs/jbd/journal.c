@@ -1248,7 +1248,7 @@ int journal_check_used_features (journal_t *journal, unsigned long compat,
 int journal_check_available_features (journal_t *journal, unsigned long compat,
 				      unsigned long ro, unsigned long incompat)
 {
-	journal_superblock_t *sb __maybe_unused__;
+	journal_superblock_t *sb;
 
 	if (!compat && !ro && !incompat)
 		return 1;
@@ -1448,7 +1448,7 @@ int journal_flush(journal_t *journal)
 
 int journal_wipe(journal_t *journal, int write)
 {
-	journal_superblock_t *sb __maybe_unused__;
+	journal_superblock_t *sb;
 	int err = 0;
 
 	J_ASSERT (!(journal->j_flags & JFS_LOADED));
@@ -1913,7 +1913,7 @@ static void __init jbd_create_debugfs_entry(void)
 {
 	jbd_debugfs_dir = debugfs_create_dir("jbd", NULL);
 	if (jbd_debugfs_dir)
-		jbd_debug = debugfs_create_u8("jbd-debug", S_IRUGO | S_IWUSR,
+		jbd_debug = debugfs_create_u8("jbd-debug", S_IRUGO,
 					       jbd_debugfs_dir,
 					       &journal_enable_debug);
 }

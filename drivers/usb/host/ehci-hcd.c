@@ -37,13 +37,7 @@
 #include <linux/debugfs.h>
 
 #include "../core/hcd.h"
-#ifdef CONFIG_MACH_ATHEROS
-#ifdef CONFIG_MACH_AR934x
-#include "../gadget/ath_defs.h"
-#else
-#include "../gadget/ar9130_defs.h"
-#endif
-#endif
+
 #include <asm/byteorder.h>
 #include <asm/io.h>
 #include <asm/irq.h>
@@ -109,20 +103,10 @@ MODULE_PARM_DESC (ignore_oc, "ignore bogus hardware overcurrent indications");
 
 #define	INTR_MASK (STS_IAA | STS_FATAL | STS_PCD | STS_ERR | STS_INT)
 
-/* for ASPM quirk of ISOC on AMD SB800 */
-static struct pci_dev *amd_nb_dev;
-
 /*-------------------------------------------------------------------------*/
 
 #include "ehci.h"
 #include "ehci-dbg.c"
-
-/* ADI's VOX160 USB host controller & Ikanos's iIKF68XX USB host controller 
- * do not interface with PCI bus 
- */
-#ifdef CONFIG_MACH_FUSIV
-#undef  CONFIG_PCI
-#endif
 
 /*-------------------------------------------------------------------------*/
 
@@ -265,27 +249,6 @@ static int ehci_reset (struct ehci_hcd *ehci)
 	command |= CMD_RESET;
 	dbg_cmd (ehci, "reset", command);
 	ehci_writel(ehci, command, &ehci->regs->command);
-#if defined(CONFIG_MACH_ATHEROS) && !defined(CONFIG_MACH_AR7100)
-#if defined(CONFIG_MACH_AR7240) || defined(CONFIG_MACH_HORNET)
-#define ath_usb_reg_wr		ar9130_reg_wr
-#define ath_usb_reg_rd		ar9130_reg_rd
-#define ATH_USB_USB_MODE	AR9130_USB_MODE
-#endif
-	udelay(1000);
-#ifdef CONFIG_MACH_AR934x
-	ath_usb_reg_wr(ATH_USB_USB_MODE,
-			(ath_usb_reg_rd(ATH_USB_USB_MODE) | 0x13));
-#else
-	ath_usb_reg_wr(ATH_USB_USB_MODE,
-			(ath_usb_reg_rd(ATH_USB_USB_MODE) | 0x03));
-#endif
-	printk("%s Intialize USB CONTROLLER in host mode: %x\n",
-			__func__, ath_usb_reg_rd(ATH_USB_USB_MODE));
-
-	udelay(1000);
-	writel((readl(&ehci->regs->port_status[0]) | (1 << 28) ), &ehci->regs->port_status[0]);
-	printk("%s Port Status %x \n", __func__, readl(&ehci->regs->port_status[0]));
-#endif
 	ehci_to_hcd(ehci)->state = HC_STATE_HALT;
 	ehci->next_statechange = jiffies;
 	retval = handshake (ehci, &ehci->regs->command,
@@ -446,7 +409,6 @@ static void ehci_silence_controller(struct ehci_hcd *ehci)
  * This forcibly disables dma and IRQs, helping kexec and other cases
  * where the next system software may expect clean state.
  */
-static void ehci_shutdown(struct usb_hcd *hcd) __maybe_unused__;
 static void ehci_shutdown(struct usb_hcd *hcd)
 {
 	struct ehci_hcd	*ehci = hcd_to_ehci(hcd);
@@ -459,7 +421,6 @@ static void ehci_shutdown(struct usb_hcd *hcd)
 	spin_unlock_irq(&ehci->lock);
 }
 
-static void ehci_port_power (struct ehci_hcd *ehci, int is_on) __maybe_unused__;
 static void ehci_port_power (struct ehci_hcd *ehci, int is_on)
 {
 	unsigned port;
@@ -541,11 +502,6 @@ static void ehci_stop (struct usb_hcd *hcd)
 	spin_unlock_irq (&ehci->lock);
 	ehci_mem_cleanup (ehci);
 
-	if (amd_nb_dev) {
-		pci_dev_put(amd_nb_dev);
-		amd_nb_dev = NULL;
-	}
-
 #ifdef	EHCI_STATS
 	ehci_dbg (ehci, "irq normal %ld err %ld reclaim %ld (lost %ld)\n",
 		ehci->stats.normal, ehci->stats.error, ehci->stats.reclaim,
@@ -581,29 +537,17 @@ static int ehci_init(struct usb_hcd *hcd)
 	ehci->iaa_watchdog.function = ehci_iaa_watchdog;
 	ehci->iaa_watchdog.data = (unsigned long) ehci;
 
-	hcc_params = ehci_readl(ehci, &ehci->caps->hcc_params);
-
 	/*
 	 * hw default: 1K periodic list heads, one per frame.
 	 * periodic_size can shrink by USBCMD update if hcc_params allows.
 	 */
 	ehci->periodic_size = DEFAULT_I_TDPS;
 	INIT_LIST_HEAD(&ehci->cached_itd_list);
-	INIT_LIST_HEAD(&ehci->cached_sitd_list);
-
-	if (HCC_PGM_FRAMELISTLEN(hcc_params)) {
-		/* periodic schedule size can be smaller than default */
-		switch (EHCI_TUNE_FLS) {
-		case 0: ehci->periodic_size = 1024; break;
-		case 1: ehci->periodic_size = 512; break;
-		case 2: ehci->periodic_size = 256; break;
-		default:	BUG();
-		}
-	}
 	if ((retval = ehci_mem_init(ehci, GFP_KERNEL)) < 0)
 		return retval;
 
 	/* controllers may cache some of the periodic schedule ... */
+	hcc_params = ehci_readl(ehci, &ehci->caps->hcc_params);
 	if (HCC_ISOC_CACHE(hcc_params))		// full frame cache
 		ehci->i_thresh = 8;
 	else					// N microframes cached
@@ -652,6 +596,12 @@ static int ehci_init(struct usb_hcd *hcd)
 		/* periodic schedule size can be smaller than default */
 		temp &= ~(3 << 2);
 		temp |= (EHCI_TUNE_FLS << 2);
+		switch (EHCI_TUNE_FLS) {
+		case 0: ehci->periodic_size = 1024; break;
+		case 1: ehci->periodic_size = 512; break;
+		case 2: ehci->periodic_size = 256; break;
+		default:	BUG();
+		}
 	}
 	ehci->command = temp;
 
@@ -669,13 +619,11 @@ static int ehci_run (struct usb_hcd *hcd)
 	hcd->uses_new_polling = 1;
 	hcd->poll_rh = 0;
 
-#ifndef CONFIG_MACH_FUSIV
 	/* EHCI spec section 4.1 */
 	if ((retval = ehci_reset(ehci)) != 0) {
 		ehci_mem_cleanup(ehci);
 		return retval;
 	}
-#endif
 	ehci_writel(ehci, ehci->periodic_dma, &ehci->regs->frame_list);
 	ehci_writel(ehci, (u32)ehci->async->qh_dma, &ehci->regs->async_next);
 
@@ -1045,7 +993,7 @@ rescan:
 	/* endpoints can be iso streams.  for now, we don't
 	 * accelerate iso completions ... so spin a while.
 	 */
-	if (qh->hw == NULL) {
+	if (qh->hw->hw_info1 == 0) {
 		ehci_vdbg (ehci, "iso delay\n");
 		goto idle_timeout;
 	}
@@ -1059,11 +1007,10 @@ rescan:
 				tmp && tmp != qh;
 				tmp = tmp->qh_next.qh)
 			continue;
-		/* periodic qh self-unlinks on empty, and a COMPLETING qh
-		 * may already be unlinked.
-		 */
-		if (tmp)
-			unlink_async(ehci, qh);
+		/* periodic qh self-unlinks on empty */
+		if (!tmp)
+			goto nogood;
+		unlink_async (ehci, qh);
 		/* FALL THROUGH */
 	case QH_STATE_UNLINK:		/* wait for hw to finish? */
 	case QH_STATE_UNLINK_WAIT:
@@ -1080,6 +1027,7 @@ idle_timeout:
 		}
 		/* else FALL THROUGH */
 	default:
+nogood:
 		/* caller was supposed to have unlinked any requests;
 		 * that's not our job.  just leak this memory.
 		 */
@@ -1094,7 +1042,6 @@ done:
 	return;
 }
 
-static void ehci_endpoint_reset(struct usb_hcd *hcd, struct usb_host_endpoint *ep) __maybe_unused__;
 static void
 ehci_endpoint_reset(struct usb_hcd *hcd, struct usb_host_endpoint *ep)
 {
@@ -1184,16 +1131,6 @@ MODULE_LICENSE ("GPL");
 #define	PLATFORM_DRIVER		ixp4xx_ehci_driver
 #endif
 
-#ifdef CONFIG_FUSIV_VX160
-#include "ehci-vox160.c"
-#define	PLATFORM_DRIVER	        ehci_hcd_vox160_driver	
-#endif
-
-#ifdef CONFIG_FUSIV_VX180
-#include "ehci-ikf68xx.c"
-#define	PLATFORM_DRIVER	        ehci_hcd_ikf68xx_driver	
-#endif
-
 #ifdef CONFIG_USB_W90X900_EHCI
 #include "ehci-w90x900.c"
 #define	PLATFORM_DRIVER		ehci_hcd_w90x900_driver
@@ -1202,21 +1139,6 @@ MODULE_LICENSE ("GPL");
 #ifdef CONFIG_ARCH_AT91
 #include "ehci-atmel.c"
 #define	PLATFORM_DRIVER		ehci_atmel_driver
-#endif
-
-#ifdef CONFIG_USB_EHCI_AR9130
-#include "ehci-ar9130.c"
-#define PLATFORM_DRIVER		ehci_hcd_ar9130_driver
-#endif
-
-#ifdef CONFIG_USB_EHCI_ATH
-#include "ehci-ath.c"
-#define PLATFORM_DRIVER		ath_usb_ehci_hcd_driver
-#endif
-
-#ifdef CONFIG_USB_EHCI_AR7100
-#include "ehci-ar7100.c"
-#define PLATFORM_DRIVER		ehci_hcd_ar7100_driver
 #endif
 
 #if !defined(PCI_DRIVER) && !defined(PLATFORM_DRIVER) && \

@@ -1311,7 +1311,7 @@ static unsigned int *reloc_location(struct elf_info *elf,
 	int section = sechdr->sh_info;
 
 	return (void *)elf->hdr + sechdrs[section].sh_offset +
-		r->r_offset - sechdrs[section].sh_addr;
+		(r->r_offset - sechdrs[section].sh_addr);
 }
 
 static int addend_386_rel(struct elf_info *elf, Elf_Shdr *sechdr, Elf_Rela *r)
@@ -1559,10 +1559,9 @@ static void get_markers(struct elf_info *info, struct module *mod)
 			const char *name = strings + sym->st_value;
 			const char *fmt = strchr(name, '\0') + 1;
 			char *line = NULL;
-			if(asprintf(&line, "%s\t%s\t%s\n", name, mod->name, fmt) < 0) {
-                fatal("modpost: Memory allocation failure: line.\n");
-            }
-            mod->markers[n++] = line;
+			asprintf(&line, "%s\t%s\t%s\n", name, mod->name, fmt);
+			NOFAIL(line);
+			mod->markers[n++] = line;
 		}
 }
 
@@ -1980,9 +1979,8 @@ static void write_dump(const char *fname)
 static void add_marker(struct module *mod, const char *name, const char *fmt)
 {
 	char *line = NULL;
-	if(asprintf(&line, "%s\t%s\t%s\n", name, mod->name, fmt)) {
-        fatal("modpost: Memory allocation failure: line.\n");
-    }
+	asprintf(&line, "%s\t%s\t%s\n", name, mod->name, fmt);
+	NOFAIL(line);
 
 	mod->markers = NOFAIL(realloc(mod->markers, ((mod->nmarkers + 1) *
 						     sizeof mod->markers[0])));

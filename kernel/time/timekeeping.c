@@ -168,15 +168,8 @@ int __read_mostly timekeeping_suspended;
 static struct timespec xtime_cache __attribute__ ((aligned (16)));
 void update_xtime_cache(u64 nsec)
 {
-	/*
-	 * Use temporary variable so get_seconds() cannot catch
-	 * an intermediate xtime_cache.tv_sec value.
-	 * The ACCESS_ONCE() keeps the compiler from optimizing
-	 * out the intermediate value.
-	 */
-	struct timespec ts = xtime;
-	timespec_add_ns(&ts, nsec);
-	ACCESS_ONCE(xtime_cache) = ts;
+	xtime_cache = xtime;
+	timespec_add_ns(&xtime_cache, nsec);
 }
 
 /* must hold xtime_lock */
@@ -184,7 +177,7 @@ void timekeeping_leap_insert(int leapsecond)
 {
 	xtime.tv_sec += leapsecond;
 	wall_to_monotonic.tv_sec -= leapsecond;
-	update_vsyscall(&xtime, timekeeper.clock, timekeeper.mult);
+	update_vsyscall(&xtime, timekeeper.clock);
 }
 
 #ifdef CONFIG_GENERIC_TIME
@@ -344,7 +337,7 @@ int do_settimeofday(struct timespec *tv)
 	timekeeper.ntp_error = 0;
 	ntp_clear();
 
-	update_vsyscall(&xtime, timekeeper.clock, timekeeper.mult);
+	update_vsyscall(&xtime, timekeeper.clock);
 
 	write_sequnlock_irqrestore(&xtime_lock, flags);
 
@@ -829,7 +822,7 @@ void update_wall_time(void)
 	update_xtime_cache(nsecs);
 
 	/* check to see if there is a new clocksource to use */
-	update_vsyscall(&xtime, timekeeper.clock, timekeeper.mult);
+	update_vsyscall(&xtime, timekeeper.clock);
 }
 
 /**
@@ -864,7 +857,7 @@ void monotonic_to_bootbased(struct timespec *ts)
 }
 EXPORT_SYMBOL_GPL(monotonic_to_bootbased);
 
-inline unsigned long get_seconds(void)
+unsigned long get_seconds(void)
 {
 	return xtime_cache.tv_sec;
 }
@@ -906,5 +899,3 @@ struct timespec get_monotonic_coarse(void)
 				now.tv_nsec + mono.tv_nsec);
 	return now;
 }
-
-EXPORT_SYMBOL(xtime);

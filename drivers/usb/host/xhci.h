@@ -23,47 +23,11 @@
 #ifndef __LINUX_XHCI_HCD_H
 #define __LINUX_XHCI_HCD_H
 
-#include <linux/version.h>
 #include <linux/usb.h>
 #include <linux/timer.h>
 #include <linux/kernel.h>
 
 #include "../core/hcd.h"
-
-static inline __u16 SWAP16(__u16 val)
-{
-	__u16 ret;
-	ret =
-		((val&0xFF00)>>8 ) |
-		((val&0x00FF)<<8 ) ;
-	return ret;
-}
-static inline __u32 SWAP32(__u32 val)
-{
-	__u32 ret;
-	ret =
-		((val&0xFF000000)>>24) |
-		((val&0x00FF0000)>>8 ) |
-		((val&0x0000FF00)<<8 ) |
-		((val&0x000000FF)<<24) ;
-	return ret;
-}
-
-static inline __u64 SWAP64(__u64 val)
-{
-	__u64 valt,ret;
-	__u32 *reth,*retl,*valh,*vall;
-	valt=val;
-	vall=((__u32 *)(&valt))+0;
-	valh=((__u32 *)(&valt))+1;
-	retl=((__u32 *)(&ret))+1;
-	reth=((__u32 *)(&ret))+0;
-
-	(*retl) = SWAP32(*vall);
-	(*reth) = SWAP32(*valh);
-	return ret;
-}
-
 /* Code sharing between pci-quirks and xhci hcd */
 #include	"xhci-ext-caps.h"
 
@@ -268,7 +232,7 @@ struct xhci_op_regs {
  * notification type that matches a bit set in this bit field.
  */
 #define	DEV_NOTE_MASK		(0xffff)
-#define ENABLE_DEV_NOTE(x)	(1 << (x))
+#define ENABLE_DEV_NOTE(x)	(1 << x)
 /* Most of the device notification types should only be used for debug.
  * SW does need to pay attention to function wake notifications.
  */
@@ -615,11 +579,11 @@ struct xhci_ep_ctx {
 #define EP_STATE_STOPPED	3
 #define EP_STATE_ERROR		4
 /* Mult - Max number of burtst within an interval, in EP companion desc. */
-#define EP_MULT(p)		(((p) & 0x3) << 8)
+#define EP_MULT(p)		((p & 0x3) << 8)
 /* bits 10:14 are Max Primary Streams */
 /* bit 15 is Linear Stream Array */
 /* Interval - period between requests to an endpoint - 125u increments. */
-#define EP_INTERVAL(p)		(((p) & 0xff) << 16)
+#define EP_INTERVAL(p)		((p & 0xff) << 16)
 #define EP_INTERVAL_TO_UFRAMES(p)		(1 << (((p) >> 16) & 0xff))
 
 /* ep_info2 bitmasks */
@@ -1114,7 +1078,7 @@ struct xhci_hcd {
 	struct dma_pool	*device_pool;
 	struct dma_pool	*segment_pool;
 
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 	/* Poll the rings - for debugging */
 	struct timer_list	event_ring_timer;
 	int			zombie;
@@ -1142,7 +1106,7 @@ static inline struct usb_hcd *xhci_to_hcd(struct xhci_hcd *xhci)
 	return container_of((void *) xhci, struct usb_hcd, hcd_priv);
 }
 
-#ifdef CONFIG_USB_HOST_IFX_XHCI_DEBUGGING
+#ifdef CONFIG_USB_XHCI_HCD_DEBUGGING
 #define XHCI_DEBUG	1
 #else
 #define XHCI_DEBUG	0
@@ -1162,12 +1126,15 @@ static inline struct usb_hcd *xhci_to_hcd(struct xhci_hcd *xhci)
 static inline unsigned int xhci_readl(const struct xhci_hcd *xhci,
 		__u32 __iomem *regs)
 {
-	return SWAP32(readl(regs));
+	return readl(regs);
 }
 static inline void xhci_writel(struct xhci_hcd *xhci,
 		const unsigned int val, __u32 __iomem *regs)
 {
-	writel(SWAP32(val), regs);
+	xhci_dbg(xhci,
+			"`MEM_WRITE_DWORD(3'b000, 32'h%p, 32'h%0x, 4'hf);\n",
+			regs, val);
+	writel(val, regs);
 }
 
 /*
@@ -1183,8 +1150,8 @@ static inline u64 xhci_read_64(const struct xhci_hcd *xhci,
 		__u64 __iomem *regs)
 {
 	__u32 __iomem *ptr = (__u32 __iomem *) regs;
-	u64 val_lo = xhci_readl(xhci,(ptr+0));
-	u64 val_hi = xhci_readl(xhci,(ptr+1));
+	u64 val_lo = readl(ptr);
+	u64 val_hi = readl(ptr + 1);
 	return val_lo + (val_hi << 32);
 }
 static inline void xhci_write_64(struct xhci_hcd *xhci,
@@ -1194,8 +1161,11 @@ static inline void xhci_write_64(struct xhci_hcd *xhci,
 	u32 val_lo = lower_32_bits(val);
 	u32 val_hi = upper_32_bits(val);
 
-	xhci_writel(xhci,val_lo, (ptr+0));
-	xhci_writel(xhci,val_hi, (ptr+1));
+	xhci_dbg(xhci,
+			"`MEM_WRITE_DWORD(3'b000, 64'h%p, 64'h%0lx, 4'hf);\n",
+			regs, (long unsigned int) val);
+	writel(val_lo, ptr);
+	writel(val_hi, ptr + 1);
 }
 
 static inline int xhci_link_trb_quirk(struct xhci_hcd *xhci)
@@ -1266,13 +1236,8 @@ void xhci_free_dev(struct usb_hcd *hcd, struct usb_device *udev);
 int xhci_address_device(struct usb_hcd *hcd, struct usb_device *udev);
 int xhci_update_hub_device(struct usb_hcd *hcd, struct usb_device *hdev,
 			struct usb_tt *tt, gfp_t mem_flags);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
-int xhci_urb_enqueue(struct usb_hcd *hcd, struct usb_host_endpoint *ep, struct urb *urb, gfp_t mem_flags);
-int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb);
-#else
 int xhci_urb_enqueue(struct usb_hcd *hcd, struct urb *urb, gfp_t mem_flags);
 int xhci_urb_dequeue(struct usb_hcd *hcd, struct urb *urb, int status);
-#endif
 int xhci_add_endpoint(struct usb_hcd *hcd, struct usb_device *udev, struct usb_host_endpoint *ep);
 int xhci_drop_endpoint(struct usb_hcd *hcd, struct usb_device *udev, struct usb_host_endpoint *ep);
 void xhci_endpoint_reset(struct usb_hcd *hcd, struct usb_host_endpoint *ep);

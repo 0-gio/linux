@@ -291,13 +291,9 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
 	/* mandatory */
 	case OID_GEN_VENDOR_DESCRIPTION:
 		pr_debug("%s: OID_GEN_VENDOR_DESCRIPTION\n", __func__);
-		if ( rndis_per_dev_params [configNr].vendorDescr ) {
-			length = strlen (rndis_per_dev_params [configNr].vendorDescr);
-			memcpy (outbuf,
-				rndis_per_dev_params [configNr].vendorDescr, length);
-		} else {
-			outbuf[0] = 0;
-		}
+		length = strlen (rndis_per_dev_params [configNr].vendorDescr);
+		memcpy (outbuf,
+			rndis_per_dev_params [configNr].vendorDescr, length);
 		retval = 0;
 		break;
 
@@ -983,10 +979,7 @@ void rndis_free_response (int configNr, u8 *buf)
 		r = list_entry (act, rndis_resp_t, list);
 		if (r && r->buf == buf) {
 			list_del (&r->list);
-			#if defined(__IFX_USB_GADGET__)
-				gadget_free_buffer(r->buf);
-			#endif
-			kfree(r);
+			kfree (r);
 		}
 	}
 }
@@ -1017,20 +1010,10 @@ static rndis_resp_t *rndis_add_response (int configNr, u32 length)
 	rndis_resp_t	*r;
 
 	/* NOTE:  this gets copied into ether.c USB_BUFSIZ bytes ... */
-	#ifdef __IFX_USB_GADGET__
-		r = kmalloc (sizeof (rndis_resp_t), GFP_ATOMIC);
-		if (!r) return NULL;
-		r->buf = (u8 *) gadget_alloc_buffer(length);
-		if (!r->buf) 
-		{
-			kfree(r);
-			return NULL;
-		}
-	#else
-		r = kmalloc (sizeof (rndis_resp_t) + length, GFP_ATOMIC);
-		if (!r) return NULL;
-		r->buf = (u8 *) (r + 1);
-	#endif
+	r = kmalloc (sizeof (rndis_resp_t) + length, GFP_ATOMIC);
+	if (!r) return NULL;
+
+	r->buf = (u8 *) (r + 1);
 	r->length = length;
 	r->send = 0;
 
