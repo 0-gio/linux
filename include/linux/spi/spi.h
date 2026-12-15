@@ -16,23 +16,8 @@
  * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
-
-
- 
 #ifndef __LINUX_SPI_H
 #define __LINUX_SPI_H
-
-
-#define TI_FIX 1
-
-	#define kzalloc(size, flags)                            \
-	({                                                      \
-		void *__ret = kmalloc(size, flags);             \
-		if (__ret)                                      \
-			memset(__ret, 0, size);                 \
-		__ret;                                          \
-	})
-
 
 /*
  * INTERFACES between SPI master-side drivers and SPI infrastructure.
@@ -138,7 +123,7 @@ struct spi_driver {
 	int			(*probe)(struct spi_device *spi);
 	int			(*remove)(struct spi_device *spi);
 	void			(*shutdown)(struct spi_device *spi);
-	int			(*suspend)(struct spi_device *spi, int mesg);
+	int			(*suspend)(struct spi_device *spi, pm_message_t mesg);
 	int			(*resume)(struct spi_device *spi);
 	struct device_driver	driver;
 };
@@ -435,7 +420,7 @@ spi_transfer_del(struct spi_transfer *t)
  * structures so long as you don't free them while they're in use.
  */
 
-static inline struct spi_message *spi_message_alloc(unsigned ntrans, int flags)
+static inline struct spi_message *spi_message_alloc(unsigned ntrans, gfp_t flags)
 {
 	struct spi_message *m;
 
@@ -643,9 +628,6 @@ struct spi_board_info {
 	const void	*platform_data;
 	void		*controller_data;
 	int		irq;
-	#ifdef TI_FIX
-	u8		mode;
-	#endif
 
 	/* slower signaling on noisy or low voltage boards */
 	u32		max_speed_hz;
@@ -660,10 +642,14 @@ struct spi_board_info {
 	u16		bus_num;
 	u16		chip_select;
 
+	/* mode becomes spi_device.mode, and is essential for chips
+	 * where the default of SPI_CS_HIGH = 0 is wrong.
+	 */
+	u8		mode;
+
 	/* ... may need additional spi_device chip config data here.
 	 * avoid stuff protocol drivers can set; but include stuff
 	 * needed to behave without being bound to a driver:
-	 *  - chipselect polarity
 	 *  - quirks like clock rate mattering when not selected
 	 */
 };

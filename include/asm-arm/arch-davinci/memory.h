@@ -34,20 +34,16 @@
 /**************************************************************************
  * Included Files
  **************************************************************************/
-
-#include <linux/config.h>
 #include <asm/page.h>
 #include <asm/sizes.h>
-#include <asm/arch/io.h>
-#include <asm/arch/hardware.h>
 
 /**************************************************************************
  * Definitions
  **************************************************************************/
 #define DAVINCI_DDR_BASE    0x80000000
 
-/*--- #define DAVINCI_IRAM_BASE   0x00008000 ---*/ /* ARM Internal RAM (Data) */
-/*--- #define DAVINCI_IRAM_VIRT   0xe1400000 ---*/ /* after 4M of IO space (io.h) */
+#define DAVINCI_IRAM_BASE   0x00008000 /* ARM Internal RAM (Data) */
+#define DAVINCI_IRAM_VIRT   0xe1400000 /* after 4M of IO space (io.h) */
 
 /* Linux Memory Pool */
 

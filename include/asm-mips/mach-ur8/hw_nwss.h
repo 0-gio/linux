@@ -22,8 +22,8 @@ struct __nwss_channel_cfg {
     } tx_A;
     union _tx_B {
         struct __tx_B {
-            volatile unsigned int cq_index     : 3;
-            volatile unsigned int reserved0    : 5;
+            volatile unsigned int cq_index     : 6;
+            volatile unsigned int reserved0    : 2;
             volatile unsigned int packet_type  : 4;
             volatile unsigned int channel_mode : 1;
             volatile unsigned int reserved2    : 3;
@@ -50,15 +50,14 @@ struct __nwss_channel_cfg {
     union _rx_B {
         struct __rx_B {
             volatile unsigned int rq_index       : 12;
-            volatile unsigned int fdp_index      : 1;
-            volatile unsigned int reserved0      : 3;
-            volatile unsigned int sop_offset     : 8;
-            volatile unsigned int error_handling : 1;
-            volatile unsigned int channel_mode   : 1;
-            volatile unsigned int rx_endian      : 1;
-            volatile unsigned int reserved1      : 3;
-            volatile unsigned int teardown       : 1;
-            volatile unsigned int enable         : 1;
+            volatile unsigned int fdp_index      :  4;
+            volatile unsigned int sop_offset     :  8;
+            volatile unsigned int error_handling :  1;
+            volatile unsigned int channel_mode   :  1;
+            volatile unsigned int rx_endian      :  1;
+            volatile unsigned int reserved0      :  3;
+            volatile unsigned int teardown       :  1;
+            volatile unsigned int enable         :  1;
         } Bits;
         volatile unsigned int Register;
     } rx_B;

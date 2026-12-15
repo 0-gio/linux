@@ -20,10 +20,26 @@
 #define _AVM_DEBUG_H_
 
 #include "avm_sammel.h"
+#include "avm_debug.h"
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int __init avm_debug_init(void);
 void avm_debug_cleanup(void);
 
+/*--------------------------------------------------------------------------------*\
+ * Das Led-Modul ist komplett ausgelagert worden, so ist es nun notwendig
+ * den Profiler ebenfalls anders anzusteuern:
+ * echo profiler <val> >/dev/debug
+\*--------------------------------------------------------------------------------*/
+void __init avm_profiler_init(void);
+void avm_profiler_exit(void);
+
+
+/*--------------------------------------------------------------------------------*\
+ * fuer Testzwecke
+\*--------------------------------------------------------------------------------*/
+unsigned int avm_DebugAddWatchBuffer(unsigned char *pa, unsigned long size, const char *file, unsigned int line_nmb);
+int avm_DebugWatchBuffer(unsigned char *p, unsigned int idx, const char *file, unsigned int line_nmb);
+void avm_DebugDelWatchBuffer(unsigned int idx);
 #endif/*--- #ifndef _AVM_DEBUG_H_ ---*/

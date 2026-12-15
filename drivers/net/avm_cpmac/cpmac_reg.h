@@ -1,7 +1,7 @@
 /****************************************************************************
         TNETD73xx Software Support
         Copyright(c) 2000, Texas Instruments Incorporated. All Rights Reserved.
-        Copyright (C) 2006 AVM GmbH <fritzbox_info@avm.de>
+        Copyright (C) 2006,2007,2008 AVM GmbH <fritzbox_info@avm.de>
 
         FILE: cpmac_reg.h   Register definitions for the CPMAC module
 
@@ -18,9 +18,9 @@
 #endif
 
 /***************************************************************************
- *                                                                         
- *         C P M A C  M E M O R Y  M A P 
- *                                                                         
+ *
+ *         C P M A C  M E M O R Y  M A P
+ *
  **************************************************************************/
 
 #define pCPMAC_TX_IDVER(base)                 ((MEM_PTR)((base) + 0x000))
@@ -388,7 +388,7 @@
 #define MAC_IN_VECTOR_RX_INT_OR    (1 << 17)
 #define MAC_IN_VECTOR_TX_INT_OR    (1 << 16)
 #define MAC_IN_VECTOR_RX_INT_VEC   (7 << 8)
-#define MAC_IN_VECTOR_TX_INT_VEC   (7)  
+#define MAC_IN_VECTOR_TX_INT_VEC   (7)
 
 
 /*  MacStatus */

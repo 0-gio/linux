@@ -17,7 +17,6 @@
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
 
-#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/mm.h>
 #include <linux/slab.h>
@@ -41,7 +40,12 @@ enum _dual_led {
     rote_led            = 1,
     gruene_led          = 2,
     beide_two_pin_led   = 3,
-    beide_three_pin_led = 4
+    beide_three_pin_led = 4,
+    rote_led_first      = 5,
+    rote_led_6          = 6,
+    rote_led_7          = 7,
+    rote_led_last       = 8,
+    rotgruen_led        = 9
 };
 
 struct _asm_led_gpio_dual_bit_context {
@@ -268,10 +272,16 @@ handle_rote_led:
             else   on1 = 0, on2 = 0;
             break;
 
+        case rote_led_first ... rote_led_last:
         case gruene_led:
 handle_gruene_led:
             if(on) on2 = 1, on1 = 0;
             else   on2 = 0, on1 = 0;
+            break;
+            
+        case rotgruen_led:
+            if(on) on2 = 1, on1 = 0;
+            else   on2 = 0, on1 = 1;
             break;
     }
 

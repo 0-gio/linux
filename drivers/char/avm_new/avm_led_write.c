@@ -19,7 +19,6 @@
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -27,7 +26,6 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
-#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
@@ -398,8 +396,7 @@ set_format_error:
                         V->event_ptr->led = avalanche_led_get_new_id_from_handle(handle);
                     }
 #else/*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
-                    printk(KERN_ERR"[avm_led] fixme avalanche modell ???\n");
-                    V->event_ptr->led = 0;
+                    V->event_ptr->led = avalanche_led_get_new_id_from_handle(handle);
 #endif/*--- #else ---*//*--- #if defined(CONFIG_MIPS_AVALANCHE_LED) || defined(CONFIG_MIPS_AVALANCHE_LED_MODULE) ---*/
                     V->event_ptr->state = state;
                     V->event_ptr->param_len = event_len;

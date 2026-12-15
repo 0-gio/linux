@@ -25,11 +25,10 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
-#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/fs.h>
 #include <asm/semaphore.h>
 #include <asm/errno.h>
@@ -253,7 +252,7 @@ void dump_all_user_data(void) {
             return;
         } else if(D->data) {
             struct _avm_event_header *event_header; 
-            event_header = (struct _avm_event_header *)(I->data->data);
+            event_header = (struct _avm_event_header *)(D->data);
             if(count > 0) {
                 printk("[dump_all_user_data] %u unused Data(s)\n", count);
                 count = 0;

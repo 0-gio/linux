@@ -19,7 +19,6 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #include <linux/module.h>
 #include <linux/timer.h>
 #include <linux/version.h>
@@ -169,6 +168,8 @@ struct _avm_led_low_level_driver gpio_driver[] = {
         exit:       avm_led_gpio_bier_holen_driver_exit,
         action:     avm_led_gpio_bier_holen_driver_action,
         sync:       NULL
+#else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_GPIO) ---*/
+        name:       NULL
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_GPIO) ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -192,6 +193,8 @@ struct _avm_led_low_level_driver gpio_driver[] = {
         exit:       avm_led_shift_register_bier_holen_driver_exit,
         action:     avm_led_shift_register_bier_holen_driver_action,
         sync:       NULL
+#else /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER) ---*/
+        name:       NULL
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) && defined(CONFIG_AVM_LED_OUTPUT_SHIFT_REGISTER) ---*/
     },
     /*--------------------------------------------------------------------------------------*\
@@ -357,6 +360,12 @@ struct _avm_led_state avm_led_states[1][AVM_LED_STATE_TABLE_SIZE + 1]
       },
       {
         mode_index: 5
+      },
+      {
+        mode_index: 6
+      },
+      {
+        mode_index: 7
       }
   }
 #endif /*--- #if defined(CONFIG_AVM_LED_BIER_HOLEN) || defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
@@ -559,13 +568,13 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
 
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    if(virt_led_instance > AVM_LED_MAX_INSTANCE) {
+    if(virt_led_instance >= AVM_LED_MAX_INSTANCE) {
         DEB_ERR("[avm_led_register_led] instance not in range (< %u)\n", AVM_LED_MAX_INSTANCE);
         return -ENXIO;
     }
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
-    if((driver_type > AVM_LED_MAX_GPIO_DRIVER) && (driver_type != AVM_LED_GPIO_DRIVER_INCREDIBLE)) {
+    if((driver_type >= AVM_LED_MAX_GPIO_DRIVER) && (driver_type != AVM_LED_GPIO_DRIVER_INCREDIBLE)) {
         DEB_ERR("[avm_led_register_led] instance not in range (< %u)\n", AVM_LED_MAX_GPIO_DRIVER);
         return -ENXIO;
     }
@@ -607,7 +616,7 @@ int avm_led_register_led(char *virt_led_name, unsigned int virt_led_instance, un
     }
 
     virt_led->led_states = (struct _avm_led_state *)kmalloc(sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1), GFP_ATOMIC);
-
+    
     if(virt_led->led_states == NULL) {
         kfree(virt_led);
         DEB_ERR("[avm_led_register_led] no memory for led_states (%u bytes)\n", sizeof(struct _avm_led_state) * (AVM_LED_STATE_TABLE_SIZE + 1));
@@ -958,8 +967,7 @@ int avm_led_del_all_remaped_states(int handle) {
 void avm_led_virt_led_ctrl(int handle, unsigned int master, unsigned int enable) {
     struct _avm_virt_led *V = (struct _avm_virt_led *)handle;
     unsigned int i;
-
-    if(V->mapped_to_handle) {
+    if(V && V->mapped_to_handle) {
         avm_led_virt_led_ctrl(V->mapped_to_handle, master, enable);
         if(V->mapped_both == 0)
             return;

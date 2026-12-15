@@ -14,6 +14,7 @@
 #ifndef __ASM_SERIAL_H
 #define __ASM_SERIAL_H
 
-#define BASE_BAUD	(1843200 / 16)
+/*--- #define BASE_BAUD	(1843200 / 16) ---*/
+#define BASE_BAUD	(27000000 / 16)
 
 #endif

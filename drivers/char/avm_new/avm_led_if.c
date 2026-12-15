@@ -19,7 +19,6 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/timer.h>
@@ -61,7 +60,6 @@ struct _avm_led_kernel_if *avm_led_get_next_led_kernel_if(struct _avm_led_kernel
     return (struct _avm_led_kernel_if *)V->list.next;
 }
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avm_led_alloc_handle(char *name, int instance, void (*remove_call_back)(int)) {
@@ -72,8 +70,11 @@ int avm_led_alloc_handle(char *name, int instance, void (*remove_call_back)(int)
         return -ENOMEM;
 
     H->handle = (int)avm_led_get_virt_led_handle(name, instance);
+    if(H->handle == -ENXIO) {
+        kfree(H);
+        return 0;
+    }
     H->remove_call_back = remove_call_back;
-
 
     avm_led_add_to_list(&avm_led_kernel_if_list, (struct _avm_led_list_header *)H);
     return (int)H;

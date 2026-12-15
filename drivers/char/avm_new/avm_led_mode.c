@@ -21,7 +21,6 @@
  * In dieser Datei werden die moeglichen Blinkmodi definiert bzw. erzeugt.                  *
 \*------------------------------------------------------------------------------------------*/
 
-#include <linux/config.h>
 #include <linux/version.h>
 #include <linux/timer.h>
 #include <linux/mm.h>
@@ -76,7 +75,7 @@ struct _led_time_step led_mode_off[] = {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _led_time_step led_mode_on[] = {
-    { on: BRIGHTNESS(4,0), flag: TIME_STEP_FLAG_RESTART | TIME_STEP_FLAG_REFRESH_TIMER | TIME_STEP_FLAG_END, mult_factor: 1000, div_factor: 1  }
+    { on: BRIGHTNESS(4,0), flag: TIME_STEP_FLAG_RESTART | TIME_STEP_FLAG_REFRESH_TIMER | TIME_STEP_FLAG_END, mult_factor: 255, div_factor: 1  }
 };
 
 /*------------------------------------------------------------------------------------------*\
@@ -339,6 +338,9 @@ struct _avm_led_mode {
 int avm_led_mode_init(unsigned int table_index, struct _avm_virt_led *virt_led) {
     struct _avm_led_mode *mode;
     mode = (struct _avm_led_mode *)kmalloc(sizeof(struct _avm_led_mode), GFP_ATOMIC);
+    if(mode == NULL) {
+        return 0;
+    }
     if(table_index >= (sizeof(led_mode_table)/ sizeof(struct _led_mode_table) - 1)) {
         /*--- zu grosser table-Index: auf led_mode_off ---*/
         table_index = 0;
@@ -452,8 +454,9 @@ void avm_led_mode_action(int handle, unsigned int param1, unsigned int param2) {
         mode->current_param2 = mode->reload_param2 = param2;
     }
 
-    if(timer_call == 0)
+    if(timer_call == 0) {
         DEB_NOTE("[avm_led_mode_action] current_pos=%u param1=%u param2=%u\n", mode->current_pos, param1, param2);
+    }
 
     /*--- DEB_NOTE("[avm_led_mode_action] mode=%p step=%p curpos: %u f=%x p1 %u p2 %u\n", mode, step, mode->current_pos, step->flag, mode->current_param1, mode->current_param2); ---*/
     if(step->flag & TIME_STEP_PARAM1_AS_ON) {

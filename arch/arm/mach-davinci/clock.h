@@ -39,17 +39,11 @@ struct clk {
 	struct module		*owner;
 	const char		*name;
 	unsigned int		*rate;
+	int			id;
 	__s8			usecount;
 	__u8			flags;
 	__u8			lpsc;
 };
-
-typedef enum{
- 	PSC_SwRstDisable=0,
- 	PSC_SyncReset,
- 	PSC_Disable,
- 	PSC_Enable
-} t_psc_state; 
 
 
 /* Clock flags */
@@ -60,7 +54,6 @@ typedef enum{
 #define ALWAYS_ENABLED		16
 #define ENABLE_REG_32BIT	32
 
-void board_set_module_state_psc( unsigned char id, t_psc_state state);
 int clk_register(struct clk *clk);
 void clk_unregister(struct clk *clk);
 int clk_init(void);

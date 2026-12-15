@@ -1,6 +1,5 @@
-//#ifdef CONFIG_PCI
+//#define CONFIG_PCI_DEBUG
 
-#define CONFIG_PCI_DEBUG
 #ifdef CONFIG_PCI_DEBUG
 	#define DbgPrint  printk 
 #else
@@ -15,7 +14,6 @@
 *	the kernel include files for definitions 
 */
 
-#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/pci.h>
 #include <linux/kernel.h>
@@ -38,6 +36,7 @@
 #include <asm/mips-boards/ur8.h>
 #include <asm/mips-boards/ur8int.h>
 #include <asm/mach_avm.h>
+#include <asm/mach-ur8/hw_gpio.h>
 
 #include <asm/pci.h>
 #include <asm/cacheflush.h>
@@ -130,7 +129,8 @@ static struct pci_controller  ur8_pci_controller = {
 #ifdef CONFIG_UR8_EVM
 #define CFG_COMMAND( device_fn, where) ( (1<<( PCI_SLOT(device_fn)+11)) | (where & ~3) | (PCI_FUNC(device_fn)<< 8) )
 #else
-#define CFG_COMMAND( device_fn, where)   ( 0x40000000 | (where & ~3) | (PCI_FUNC(device_fn)<< 8) ) 
+//#define CFG_COMMAND( device_fn, where)   ( 0x40000000 | (where & ~3) | (PCI_FUNC(device_fn)<< 8) ) 
+#define CFG_COMMAND( device_fn, where) ( (1<<( PCI_SLOT(device_fn)+16)) | (where & ~3) | (PCI_FUNC(device_fn)<< 8) )
 #endif
 /*---APIs to access configuration space------
 * given a 32 bit data read, extract the correct byte. 
@@ -200,30 +200,33 @@ static inline void clear_aborts(void)
 static int wait_pciif_ready( )
 {
 	unsigned int i;
+	
+	DbgPrint( "%s: state %x\n" , __func__, UR8_PCI_INTR_STATE);
+	//for ( i = 0; i < ur8_pci_max_wait_time; i++ )
+	for ( i = 0; i < 16000; i++ ) {
 
-	for ( i = 0; i < ur8_pci_max_wait_time; i++ )
-	{
+		if ( UR8_PCI_INTR_STATE & UR8_PCI_MASTER_ABORT ) {
+			printk(KERN_ERR "[wait_pciif_ready] UR8_PCI_MASTER_ABORT! %08lx.\n", UR8_PCI_DATA );
+			UR8_PCI_INTR_CLEAR = UR8_PCI_MASTER_ABORT;
+			//return 0; /* 1;  */
+		}
+			/* if a target aborted things, indicate error */
+		if ( UR8_PCI_INTR_STATE & UR8_PCI_TARGET_ABORT ) {
+			DbgPrint( " %lx ", UR8_PCI_INTR_STATE );
+			DbgPrint( "Target Aborted but transaction complete ? \n" );
+			UR8_PCI_INTR_CLEAR = UR8_PCI_TARGET_ABORT;
+			return -1;
+		}
+		udelay(1);
 		
 		if ( (UR8_PCI_COMMAND & UR8_PCI_BUSY_MASK ) == UR8_PCI_BUSY )
 			continue;
-		
-		if ( UR8_PCI_INTR_STATE & UR8_PCI_MASTER_ABORT )
-		{
-			DbgPrint( "[wait_pciif_ready] UR8_PCI_MASTER_ABORT! %08lx.\n", UR8_PCI_DATA );
-			return 0; /* 1;  */
-		}
-		/* if a target aborted things, indicate error */
-		if ( UR8_PCI_INTR_STATE & UR8_PCI_TARGET_ABORT )
-		{
-			DbgPrint( " %lx ", UR8_PCI_INTR_STATE );
-			DbgPrint( "Target Aborted but transaction complete ? \n" );
-			return -1;
-		}
+
 		/* everything is ok */
 		return 0;
 	}
 	/* the pciif ready never got asserted, so indicate error */
-	DbgPrint( " %x %lx PCI Interface Not Ready\n" , i, UR8_PCI_INTR_STATE);
+	printk(KERN_ERR " PCI Interface Not Ready (i=%i), state = 0x%lu\n" , i, UR8_PCI_INTR_STATE);
 	return -1;
 }
 /*
@@ -233,12 +236,13 @@ static inline int cfg_write( u32 addr, u32 val, u32 size, u32 actual_addr )
 {
 	/* wait for the pciif to finish any earlier transaction */
 	wait_pciif_ready();
-	clear_aborts( );
+
 	/* set up the config space address in pciif */
 	UR8_PCI_ADDRESS = UR8_PCIIF_MASTER_DEVICE;		/* address the master's vendor-id reg */
 	UR8_PCI_DATA = 0xdeaddead;				/* setup a bad value on data */
 	UR8_PCI_COMMAND = UR8_PCI_WRITE_CFG | 0xf0;		/* this is a dummy dword write to the pciif slave, the reg is readonly */
 	wait_pciif_ready( );					/* this seems required to get the fifos into a known state */
+
 	UR8_PCI_ADDRESS = addr;
 	UR8_PCI_DATA = setup_bus_data( val, size, actual_addr );	/* now do the actual write */
 	UR8_PCI_COMMAND = UR8_PCI_WRITE_CFG | get_byte_enables( size,  actual_addr );
@@ -252,13 +256,15 @@ static inline int cfg_read( u32 addr, u32 *val, u32 size, u32 actual_addr )
 	int retval;
 	/* wait for the pciif to become ready */
 	wait_pciif_ready();
-	clear_aborts( );
+
 	UR8_PCI_ADDRESS = UR8_PCIIF_MASTER_DEVICE;
-	UR8_PCI_COMMAND = UR8_PCI_READ_CFG | 0xf0;		/* dummy dword read of master vendor-id, must always succeed */
+	UR8_PCI_COMMAND = UR8_PCI_READ_CFG | 0xf0;		// dummy dword read of master vendor-id, must always succeed 
 	wait_pciif_ready( );
+
 	UR8_PCI_ADDRESS = addr;
 	UR8_PCI_COMMAND = UR8_PCI_READ_CFG | get_byte_enables( size, actual_addr );
 	retval = wait_pciif_ready( );
+
 	*val = setup_bus_result( UR8_PCI_DATA, size, actual_addr );
 	return retval;
 }
@@ -282,6 +288,7 @@ static int pcibios_read_config(struct pci_bus *bus, unsigned int devfn, int wher
 	* so we configure them ourseleves when the last scan comes in at slot 0x1f
 	*/
 	//DbgPrint( "Slot# %i\n", PCI_SLOT( devfn ) );
+	DbgPrint( "%s: devfn: %x, where %x, size %x, slot: %i\n",__func__,devfn,where,size,PCI_SLOT( devfn ) );
 	if ( PCI_SLOT( devfn) == 0x1f )
 	{
 		/* bus scan is complete, so enable the slave and master, the base address has been programmed
@@ -296,32 +303,53 @@ static int pcibios_read_config(struct pci_bus *bus, unsigned int devfn, int wher
 		UR8_PCI_DATA |= UR8_PCI_SLAVE_START;			/* enable busmaster and mem, io response */
 		UR8_PCI_COMMAND = 0xf0 | UR8_PCI_WRITE_CFG;		/* give the command to the slave */
 		udelay( 20 );
-		DbgPrint( "Master and Slave Enabled\n" );
-	}
+		printk(KERN_ERR "Master and Slave Enabled\n" );
+	} 
+	
+	
 	/* this is a hack because the master abort is not reliable due to req2
 	* the pci slot is either 6 or 7 or 8, so 3 slots. others we just ignore
 	*/
 
 #ifndef CONFIG_UR8_EVM
-	if ( PCI_SLOT(devfn) != 14 )
+#	if CONFIG_AVM_PCI_DEVICE_COUNT > 0
+	if (   (PCI_SLOT(devfn) != CONFIG_AVM_PCI_DEV1_SLOT)
+#	if CONFIG_AVM_PCI_DEVICE_COUNT > 1
+		&& (PCI_SLOT(devfn) != CONFIG_AVM_PCI_DEV2_SLOT)
+#	if CONFIG_AVM_PCI_DEVICE_COUNT > 2
+		&& (PCI_SLOT(devfn) != CONFIG_AVM_PCI_DEV3_SLOT)
+#	endif /* > 2 */
+#	endif /* > 1 */
+		)
+#	endif /* > 0 */
+	{
 		return PCIBIOS_DEVICE_NOT_FOUND;
-#endif
-
+	}
+	if (where == 0)	{
+		printk(KERN_ERR "%s: accessing present PCI slot : %i, where %x, size %x\n",__func__,PCI_SLOT( devfn ),where,size);
+	}
+#else
 	if ( PCI_SLOT(devfn) < MIN_PCI_SLOT_NO )
 		return PCIBIOS_DEVICE_NOT_FOUND;
 	if ( PCI_SLOT( devfn) > MAX_PCI_SLOT_NO )
 		return PCIBIOS_DEVICE_NOT_FOUND;		
+#endif
 	/* now do the actual read */
 	data = 0;
 	state = cfg_read( CFG_COMMAND( devfn, where), &data, size, (u32) where );
+	DbgPrint( "[PCI CfgRead] state is: %d,%x\n",state,data);
 	
 	/* if -1 is returned, there was either a target abort, or the pciif has not gone back
 	* to ready state. if 1 is returned, there was a master abort, which means device_not_found
 	*/
-	if ( state < 0 )
+	if ( state < 0 ) {
+		printk(KERN_ERR "%s, state is %x, returning FUNC_NOT_SUPPORTED\n",__func__,state);
 		return PCIBIOS_FUNC_NOT_SUPPORTED;
-	if ( state )
+	}
+	if ( state ) {
+		printk(KERN_ERR "%s, state is %x, returning DEVICE_NOT_FOUND\n",__func__,state);
 		return PCIBIOS_DEVICE_NOT_FOUND;
+	}
 	/* let the kernel have the data	*/
 	*val = data;
 	/* on tests in EVMIII it was found necessary to blank the expansion ROM
@@ -360,7 +388,7 @@ static int pcibios_write_config(struct pci_bus *bus, unsigned int devfn, int whe
 		DbgPrint( "[PCI CfgWrite] Addr=%08lx Dev=%04x(At=%04x,Size=%d) <= Value=%08x Name=%s [OK]\n", UR8_PCI_ADDRESS, PCI_SLOT( devfn ), where, size, data, pci_reg_names[(where>>2) & 0x3f] );
 		return PCIBIOS_SUCCESSFUL;
 	}
-	DbgPrint( "[PCI CfgWrite] Addr=%08lx Dev=%04x(At=%04x,Size=%d) <= Value=%08x Name=%s [ERROR]\n", UR8_PCI_ADDRESS, PCI_SLOT( devfn ), where, size, data, pci_reg_names[(where>>2) & 0x3f] );
+	printk(KERN_ERR "[PCI CfgWrite] Addr=%08lx Dev=%04x(At=%04x,Size=%d) <= Value=%08x Name=%s [ERROR]\n", UR8_PCI_ADDRESS, PCI_SLOT( devfn ), where, size, data, pci_reg_names[(where>>2) & 0x3f] );
 	return PCIBIOS_FUNC_NOT_SUPPORTED;
 }
 
@@ -390,7 +418,7 @@ static void setup_pci_master()
 	*/
 	/* enable the arbiter */
 	//DbgPrint("Before Arbiter Enable UR8_PCI_ARBITER_CONTROL = %lx\n", UR8_PCI_ARBITER_CONTROL );
-	DbgPrint( "[setup_pci_master]\n");
+	printk(KERN_ERR "[setup_pci_master]\n");
 
 	UR8_PCI_ARBITER_CONTROL |= UR8_PCI_ARBITER_ON;
 
@@ -428,7 +456,7 @@ static void setup_pci_slave( )
 	u32 memsize = 0;
 	int i;
 
-	DbgPrint( "[setup_pci_slave]\n");
+	printk(KERN_ERR "[setup_pci_slave]\n");
 	/* the slave area size is supposed to be less than 2 GB because it is supposed to 
 	* conver the SDRAM only, this is checked in compile time only in yamuna_pci.h , 
 	* we check for 30 bits, because SDRAM better not be less that 256 bytes ! 
@@ -438,7 +466,7 @@ static void setup_pci_slave( )
 	else
 		memsize = simple_strtol(prom_getenv("memsize"), NULL, 0);
 
-	DbgPrint("Exposing %d memory over PCI\n",memsize);
+	printk(KERN_ERR "Exposing %d memory over PCI\n",memsize);
 
 	for  ( i = 0; i != 30; i++ )
 	{
@@ -482,24 +510,45 @@ static void setup_pci_slave( )
 	UR8_PCI_SLAVE_CMD_STATUS = 0;					/* then set all bits to 0 */
 	UR8_PCI_SLAVE_CMD_STATUS = UR8_PCI_SLAVE_RUN_CMD;		/* turn on only the bits wanted */
 }
+
+
 /*
 * The hardware initialization routine. 
 */
 
+/* >= 1ms, < 23 s, (if clock speed 360 MHz) */
+static void udelay_save(unsigned int usec) {
 
+#define time_before_32bit(a,b)		\
+	 (((int)(a) - (int)(b)) < 0)
 
+	unsigned int mips_clock  = ur8_get_clock(avm_clock_id_cpu);
+	volatile unsigned int end_tick, tick = read_c0_count();
 
+	end_tick = ((mips_clock / 2 / 1000 / 1000) * (usec)) + tick;
 
-
+	do { 
+		tick = read_c0_count();
+	} while (time_before_32bit(tick, end_tick));
+}
 
 //Ehemals: static void pci_hw_init ( void )
-static int __init ur8_pci_init ( void )
+int __init ur8_pci_init ( void )
 {
 	unsigned int ur8_mips_speed;
+	unsigned long deviceID;
+	char *p;
+	volatile struct _hw_gpio *G = (struct _hw_gpio *)UR8_GPIO_BASE;
+
 	/*-- initialize timeout for wait_pciif_ready()-----*/
 
+	printk(KERN_ERR "[ur8_pci_init]\n");
 
-	// av_mips_speed = PAL_sysClkcGetFreq(CLKC_MIPS);	
+
+	p = prom_getenv("wlan_cal");
+	if (p && !strncmp(p,"disabled",8))
+		return 0;
+
 	ur8_mips_speed = ur8_get_clock(avm_clock_id_cpu);
         ur8_pci_max_wait_time = ((ur8_mips_speed /( UR8_PCI_SPEED * 1000000 ))* UR8_PCI_SLOTS * UR8_PCI_MAX_GRANT );
 
@@ -508,54 +557,84 @@ static int __init ur8_pci_init ( void )
             ur8_pci_max_wait_time = 0x1000;
         }
 
-	/*---Set PCI Clock = 33 MHz---*/
-	// PAL_sysClkcSetFreq ( CLKC_PCI, CLK_MHZ(33) );
-	ur8_set_clock(avm_clock_id_pci,33*1000*1000);
-	/* wait for the clock to settle */
-	udelay(1000);
+
+	do {
+		/* Set PCI clock to 33 MHz */
+		ur8_set_clock(avm_clock_id_pci, UR8_PCI_SPEED * 1000 * 1000);
+        printk(KERN_ERR "[pci] default: %d MHz\n", UR8_PCI_SPEED);
+		udelay_save(1000);
+
+		/* PCI core reset */
+		ur8_put_device_into_reset(PCI_RESET_BIT);
+		udelay_save(50000);
+		ur8_take_device_out_of_reset(PCI_RESET_BIT);
+		udelay_save(2000);
+
+		/* PCI reset pin to 1/inactive */
+		ur8_take_device_out_of_reset(PCI_RESET_OUT_BIT);
+		/* PCI reset buffer enable/drive PCI reset */
+		ur8_take_device_out_of_reset(PCI_OUTPUT_EN_BIT);
+		
+#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1) && ! defined (CONFIG_AVM_PCI_REQ_AND_GNT_1)
+		/* use preq1 as GPIO for WLAN reset */
+		G->OutputData2.Bits.preq1=1;
+#endif
+
+		/* wait for 150 ms */
+		udelay_save(150000);
 	
-	/*---------Module Reset--------------------*/
+		/* WLAN and PCI reset to 0/active */	
+		ur8_put_device_into_reset(PCI_RESET_OUT_BIT);
+#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1) && ! defined (CONFIG_AVM_PCI_REQ_AND_GNT_1)
+		/* use preq1 as GPIO for WLAN reset */
+		G->OutputData2.Bits.preq1=0;
+#endif
 
-//	PAL_sysResetCtrl ( PCI_RESET_BIT, IN_RESET );
-	ur8_put_device_into_reset(PCI_RESET_BIT);
-	udelay( 2000 );
+		/* wait for 150 ms */
+		udelay_save(150000);
 
-	/*--Take module out of reset. i.e. high to PCI reset pin (bit 16)*/
-//	PAL_sysResetCtrl ( PCI_RESET_BIT, OUT_OF_RESET );
-	ur8_take_device_out_of_reset(PCI_RESET_BIT);
-	udelay( 2000 );
+		/* WLAN and PCI reset to 1/inactive */
+#if (CONFIG_AVM_PCI_DEVICE_COUNT == 1) && ! defined (CONFIG_AVM_PCI_REQ_AND_GNT_1)
+		/* use preq1 as GPIO for WLAN reset */
+		G->OutputData2.Bits.preq1=1;
+#endif
+		udelay_save(150000);
+		ur8_take_device_out_of_reset(PCI_RESET_OUT_BIT);
+		udelay_save(2000);
+	
+		/*-----Set up PCIIF config registers-------------
+		* set the pciif to enable arbiter, cfg_done  and other defaults
+		* out of reset, the cfg done is off, so first set the PCI master and slave properly
+		*/
+		setup_pci_master();
+		setup_pci_slave();
+		clear_aborts();
 
-	/*--enable PCI reset o/p buffer (bit 31)--*/
-//	PAL_sysResetCtrl ( PCI_OUTPUT_EN_BIT, IN_RESET );
-	ur8_put_device_into_reset(PCI_OUTPUT_EN_BIT);
-	udelay( 2000 );
+		/* wait for 1s due to PCI spec */
+		udelay_save(1000000);
 
-	/*--enable PCI reset o/p buffer (bit 31)--*/
-	//PAL_sysResetCtrl ( PCI_OUTPUT_EN_BIT,  OUT_OF_RESET );
-	ur8_take_device_out_of_reset(PCI_OUTPUT_EN_BIT);
-	udelay( 2000 );
+		/* Sometimes the first bus access does not succeed. Test this here and do reset again
+		 * in case of failure. 
+		 */
+		UR8_PCI_ADDRESS = UR8_PCIIF_MASTER_DEVICE;
+		UR8_PCI_COMMAND = UR8_PCI_READ_CFG | 0xf0;
 
-	/*--enable PCI reset o/p (bit 30)--*/
-	//PAL_sysResetCtrl ( PCI_RESET_OUT_BIT, IN_RESET );
-	ur8_put_device_into_reset(PCI_RESET_OUT_BIT);
-	udelay( 2000 );
+		wait_pciif_ready( );
+		
+		deviceID = setup_bus_result(UR8_PCI_DATA, 4, UR8_PCIIF_MASTER_DEVICE);
 
-	/*--low to PCI reset o/p (bit 30)--*/
-	//PAL_sysResetCtrl ( PCI_RESET_OUT_BIT, OUT_OF_RESET );
-	ur8_take_device_out_of_reset(PCI_RESET_OUT_BIT);
-	udelay( 2000 );
+		if (deviceID == 0) {
+			printk("PCI core not ready, resetting again ...\n");
+		}
 
-	/*-----Set up PCIIF config registers-------------
-	* set the pciif to enable arbiter, cfg_done  and other defaults
-	* out of reset, the cfg done is off, so first set the PCI master and slave properly
-	*/
-	setup_pci_master( );
-	setup_pci_slave( );
-//	DbgPrint("Setup Complete, Enabling PCI Interface\n");
-	/*now turn on the cfg_done, to enable pci access, delay to let everything settle down */
+	} while (deviceID == 0);
+
+	printk(KERN_ERR "Setup Complete, Enabling PCI Interface\n");
+
+	/* now turn on the cfg_done, to enable pci access, delay to let everything settle down */
 	UR8_PCI_CFG_DONE_REG |= UR8_PCI_CFG_DONE;
-	udelay( 2000 ); //RSP war 1000
-	DbgPrint( "PCI Interface Running\n" );
+
+	printk(KERN_ERR "PCI Interface Running\n");
 
 	/* setup resources, iomem is already defined with 0-~0
 	* ioport is with 0-0ffff in arch/mips, but we need 0x7fff 0000 space
@@ -569,7 +648,7 @@ static int __init ur8_pci_init ( void )
 	*/
 	register_pci_controller( &ur8_pci_controller);
 
-	DbgPrint("PCI controller initialized\n");
+	printk(KERN_ERR "PCI controller initialized\n");
 	return 0;
 }
 
@@ -577,7 +656,7 @@ static int __init ur8_pci_init ( void )
 * register for an early initialization call, before the kernel proper is initialized
 * this will be called from the initialization control routines
 */
-early_initcall( ur8_pci_init );
+//late_initcall( ur8_pci_init );
 
 
 
@@ -653,7 +732,7 @@ static u32	setup_io_result( u32 data, u32 size, u32 addr  )
 * create calls to ti_ioreadx/ti_iowritex to enable PCI io space
 */
 
-#define __TI_AVALANCHE_PCI_FIX
+//#define __TI_AVALANCHE_PCI_FIX
 
 #if defined( __TI_AVALANCHE_PCI_FIX )
 
@@ -684,7 +763,7 @@ u8 ti_ioreadb( volatile u8 *addr)
 	if ( ( (u32)addr >= UR8_PCI_IO_START ) && ( (u32)addr <= UR8_PCI_IO_END ) )
 	{
 #if defined( CONFIG_PCI_DEBUG )
-		ti_bread++;
+//		ti_bread++;
 #endif
 		wait_pciif_ready( );
 		UR8_PCI_ADDRESS = (u32) addr & ( ~0x3 );
@@ -705,7 +784,7 @@ void ti_iowritew( u16 val, volatile u16 *addr )
 	if ( ( (u32)addr >= UR8_PCI_IO_START ) && ( (u32)addr <= UR8_PCI_IO_END ) )
 	{
 #if defined( CONFIG_PCI_DEBUG )
-		ti_wwrite++;
+//		ti_wwrite++;
 #endif
 		wait_pciif_ready( );
 		UR8_PCI_ADDRESS = (u32) addr & ( ~0x3 );
@@ -728,7 +807,7 @@ u16 ti_ioreadw( volatile u16 *addr)
 	if ( ( (u32)addr >= UR8_PCI_IO_START ) && ( (u32)addr <= UR8_PCI_IO_END ) )
 	{
 #if defined( CONFIG_PCI_DEBUG )
-		ti_wread++;
+//		ti_wread++;
 #endif
 		wait_pciif_ready( );
 		UR8_PCI_ADDRESS = (u32) addr & ( ~0x3 );
@@ -752,7 +831,7 @@ void ti_iowritel(  u32 val, volatile u32 *addr)
 	if ( ( (u32)addr >= UR8_PCI_IO_START ) && ( (u32)addr <= UR8_PCI_IO_END ) )
 	{
 #if defined( CONFIG_PCI_DEBUG )
-		ti_lwrite++;
+//		ti_lwrite++;
 #endif
 		wait_pciif_ready( );
 #ifdef CONFIG_SWAP_IO_SPACE        
@@ -776,7 +855,7 @@ u32 ti_ioreadl( volatile u32 *addr)
 	{
 		wait_pciif_ready( );
 #if defined( CONFIG_PCI_DEBUG )
-		ti_lread++;
+//		ti_lread++;
 #endif
 		UR8_PCI_ADDRESS = (u32) addr & ( ~0x3 );
 		UR8_PCI_COMMAND = UR8_PCI_READ_IO | UR8_PCI_ALL_BYTES;

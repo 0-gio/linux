@@ -6,13 +6,14 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/sched.h>
 #include <linux/timer.h>
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4/ip_conntrack_protocol.h>
 
-unsigned long ip_ct_generic_timeout = 600*HZ;
+unsigned int ip_ct_generic_timeout __read_mostly = 600*HZ;
 
 static int generic_pkt_to_tuple(const struct sk_buff *skb,
 				unsigned int dataoff,
@@ -73,3 +74,5 @@ struct ip_conntrack_protocol ip_conntrack_generic_protocol =
 	.packet			= packet,
 	.new			= new,
 };
+
+EXPORT_SYMBOL(ip_ct_generic_timeout);

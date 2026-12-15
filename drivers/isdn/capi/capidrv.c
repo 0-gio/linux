@@ -955,8 +955,7 @@ static void handle_incoming_call(capidrv_contr * card, _cmsg * cmsg)
 					    NULL,/* BChannelinformation */
 					    NULL,/* Keypadfacility */
 					    NULL,/* Useruserdata */
-					    NULL,/* Facilitydataarray */
-						NULL /* SendingComplete */
+					    NULL /* Facilitydataarray */
 			);
 			plcip->msgid = cmsg->Messagenumber;
 			send_message(card, cmsg);
@@ -1635,7 +1634,6 @@ static int capidrv_command(isdn_ctrl * c, capidrv_contr * card)
 					    b1config(bchan->l2, bchan->l3),	/* B1configuration */
 					      NULL,	/* B2configuration */
 					      NULL,	/* B3configuration */
-						  NULL, /* GlobalConfiguration */
 					      NULL,	/* BC */
 					      NULL,	/* LLC */
 					      NULL,	/* HLC */
@@ -1643,8 +1641,7 @@ static int capidrv_command(isdn_ctrl * c, capidrv_contr * card)
 					      isleasedline ? AdditionalInfo : NULL,
 					      NULL,	/* Keypadfacility */
 					      NULL,	/* Useruserdata */
-					      NULL,	/* Facilitydataarray */
-						  NULL  /* SendingComplete */
+					      NULL	/* Facilitydataarray */
 			    );
 			if ((plcip = new_plci(card, (c->arg % card->nbchan))) == 0) {
 				cmd.command = ISDN_STAT_DHUP;
@@ -1679,14 +1676,13 @@ static int capidrv_command(isdn_ctrl * c, capidrv_contr * card)
 				       b1config(bchan->l2, bchan->l3),	/* B1configuration */
 				       NULL,	/* B2configuration */
 				       NULL,	/* B3configuration */
-					   NULL,    /* GlobalConfiguration */
 				       NULL,	/* ConnectedNumber */
 				       NULL,	/* ConnectedSubaddress */
 				       NULL,	/* LLC */
 				       NULL,	/* BChannelinformation */
 				       NULL,	/* Keypadfacility */
 				       NULL,	/* Useruserdata */
-				       NULL 	/* Facilitydataarray */
+				       NULL	/* Facilitydataarray */
 		);
 		capi_cmsg2message(&cmdcmsg, cmdcmsg.buf);
 		plci_change_state(card, bchan->plcip, EV_PLCI_CONNECT_RESP);
@@ -1911,7 +1907,8 @@ static int if_readstat(u8 __user *buf, int len, int id, int channel)
 	}
 
 	for (p=buf, count=0; count < len; p++, count++) {
-		put_user(*card->q931_read++, p);
+		if (put_user(*card->q931_read++, p))
+			return -EFAULT;
 	        if (card->q931_read > card->q931_end)
 	                card->q931_read = card->q931_buf;
 	}

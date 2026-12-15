@@ -4,7 +4,9 @@
 #include <linux/if.h>
 #include <linux/skbuff.h>
 
-#define AVM_NET_TRACE_VERSION		1
+#define AVM_NET_TRACE_VERSION		2
+
+#define AVM_NET_TRACE_DYNAMIC_MINOR	-1
 
 #define AVM_NET_TRACE_USE_SKB		0
 #define AVM_NET_TRACE_CLONE_SKB		1
@@ -33,6 +35,7 @@ struct avm_net_trace {
 struct avm_net_trace_device {
 	/* global */
 	char	name[IFNAMSIZ];
+	int	minor;
 	int	pcap_encap;
 	int	pcap_protocol;
 

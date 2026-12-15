@@ -3,7 +3,6 @@
 
 #ifdef CONFIG_SMP
 
-#include "linux/config.h"
 #include "linux/bitops.h"
 #include "asm/current.h"
 #include "linux/cpumask.h"
@@ -22,6 +21,8 @@ extern int ncpus;
 extern inline void smp_cpus_done(unsigned int maxcpus)
 {
 }
+
+extern struct task_struct *idle_threads[NR_CPUS];
 
 #endif
 

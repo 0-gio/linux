@@ -55,6 +55,7 @@ aic7*seq.h*
 aicasm
 aicdb.h*
 asm
+asm-offsets.h
 asm_offsets.*
 autoconf.h*
 bbootsect
@@ -134,6 +135,7 @@ tags
 times.h*
 tkparse
 trix_boot.h
+utsrelease.h*
 version.h*
 vmlinux
 vmlinux-*
@@ -141,4 +143,5 @@ vmlinux.lds
 vsyscall.lds
 wanxlfw.inc
 uImage
+utsrelease.h
 zImage

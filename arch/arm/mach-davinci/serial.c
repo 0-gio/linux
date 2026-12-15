@@ -3,7 +3,7 @@
  *
  * TI DaVinci serial driver hookup file
  *
- * Copyright (C) 2004 Texas Instruments.
+ * Copyright (C) 2006 Texas Instruments.
  *
  * ----------------------------------------------------------------------------
  *
@@ -14,27 +14,23 @@
  *
  * This program is distributed in the hope that it will be useful,
  * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.	 See the
  * GNU General Public License for more details.
  *
  *  You should have received a copy of the GNU General Public License
  *  along with this program; if not, write to the Free Software
  *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  * ----------------------------------------------------------------------------
- Modifications:
- ver. 1.0: Oct 2005, Swaminathan S
- -
  *
  */
 
-#include <linux/config.h>
-#include <linux/module.h>
-#include <linux/tty.h>
-#include <linux/ioport.h>
+#include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/console.h>
-#include <linux/serial_core.h>
-#include <linux/serial.h>
+#include <linux/serial_8250.h>
+#include <linux/serial_reg.h>
+#include <linux/platform_device.h>
+#include <linux/delay.h>
+#include <linux/clk.h>
 
 #include <asm/io.h>
 #include <asm/irq.h>
@@ -43,91 +39,92 @@
 #include <asm/arch/hardware.h>
 #include <asm/arch/irqs.h>
 
-static struct uart_port davinci_serialport = {
-	.membase    = (unsigned char __iomem *)IO_ADDRESS(DAVINCI_UART0_BASE),
-	.irq        = IRQ_UARTINT0,
-	.uartclk    = 27000000,
-	.iotype     = UPIO_MEM,
-	.regshift   = 2,
-    .type       = PORT_DAVINCI,
-	.fifosize   = 16,
-    .flags      = 0,
-    .line       = 0,
+#define UART_DAVINCI_PWREMU 0x0c
+
+static inline unsigned int davinci_serial_in(struct plat_serial8250_port *up,
+					  int offset)
+{
+	offset <<= up->regshift;
+	return (unsigned int)__raw_readb(up->membase + offset);
+}
+
+static inline void davinci_serial_outp(struct plat_serial8250_port *p, 
+				       int offset, int value)
+{
+	offset <<= p->regshift;
+	__raw_writeb(value, p->membase + offset);
+}
+
+static struct plat_serial8250_port serial_platform_data[] = {
+	{
+		.membase  = (void __iomem *)IO_ADDRESS(DAVINCI_UART0_BASE),
+		.mapbase  = (unsigned long)DAVINCI_UART0_BASE,
+		.irq	  = IRQ_UARTINT0,
+		.flags	  = UPF_BOOT_AUTOCONF | UPF_SKIP_TEST,
+		.iotype	  = UPIO_MEM,
+		.regshift = 2,
+		.uartclk  = 27000000,
+    },
+#if 0
+    {
+        .membase  = (void __iomem *)IO_ADDRESS(DAVINCI_UART1_BASE),
+        .mapbase  = (unsigned long)DAVINCI_UART1_BASE,
+        .irq      = IRQ_UARTINT1,
+        .flags    = UPF_BOOT_AUTOCONF | UPF_SKIP_TEST,
+        .iotype   = UPIO_MEM,
+        .regshift = 2,
+        .uartclk  = 27000000,
+    },
+#endif
+    {
+        .membase  = (void __iomem *)IO_ADDRESS(DAVINCI_UART2_BASE),
+        .mapbase  = (unsigned long)DAVINCI_UART2_BASE,
+        .irq      = IRQ_UARTINT2,
+        .flags    = UPF_BOOT_AUTOCONF | UPF_SKIP_TEST,
+        .iotype   = UPIO_MEM,
+        .regshift = 2,
+        .uartclk  = 27000000,
+    },
+	{
+		.flags		= 0
+	},
 };
 
-/*
- * Just setup the initial console rest is taken care by the
- * Linux 8250 serial driver
- */
-void davinci_serial_init(void)
+static struct platform_device serial_device = {
+	.name			= "serial8250",
+	.id			    = PLAT8250_DEV_PLATFORM,
+	.dev			= {
+		.platform_data	= serial_platform_data,
+	},
+};
+  
+static void __init davinci_serial_reset(unsigned int count, struct plat_serial8250_port *p)
 {
-    printk("[davinci_serial_init]\n");
-#ifdef CONFIG_SERIAL_8250
-	early_serial_setup(&davinci_serialport);
-#endif
+	/* reset both transmitter and receiver: bits 14,13 = UTRST, URRST */
+    while(count--) {
+	    unsigned int pwremu = 0;
+
+        davinci_serial_outp(p, UART_IER, 0);  /* disable all interrupts */
+
+        davinci_serial_outp(p, UART_DAVINCI_PWREMU, pwremu);
+        mdelay(10);
+
+        pwremu |= (0x3 << 13);
+        pwremu |= 0x1;
+        davinci_serial_outp(p, UART_DAVINCI_PWREMU, pwremu);
+        p++;
+    }
 }
 
-
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-#include <asm/arch/hw_uart.h>
-#define UART_CLOCK 27000000
-
-void sio_init (unsigned int baudrate) {
-	int baud_divisor;
-    struct _sio_ *const SIO = (struct _sio_ *)(IO_ADDRESS(DAVINCI_UART0_BASE));
-
-    __REG(0x1c40004) |= 1;
-
-	baud_divisor = ((UART_CLOCK / MODE_X_DIV + (baudrate>>1)) / baudrate);
-	baud_divisor = (((UART_CLOCK >> 4) + (baudrate>>1)) / baudrate);
-
-    /*--- SIO->PWREMU_MGMT = 0xE003; ---*/              /*--- bring UART out of reset ---*/
-
-	SIO->IE = 0x00;
-	SIO->LC = LCR_BKSE | LCR_WLS_8;         /*--- 8n1 mode ---*/
-	SIO->DLL = baud_divisor & 0xff;
-	SIO->DLH = (baud_divisor >> 8) & 0xff;
-	SIO->LC = LCR_WLS_8;                    /*--- 8n1 mode ---*/
-	SIO->MC = 0;                            
-	SIO->IIR = FCR_FIFO_EN | FCR_RXCLR | FCR_TXCLR | DMA_MODE;
+void __init davinci_serial_init(void)
+{
+	davinci_serial_reset(sizeof(serial_platform_data) / sizeof(serial_platform_data[0]) - 1, serial_platform_data);
 }
 
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
-void sio_putc(const char c) {
-
-    struct _sio_ *const SIO = (struct _sio_ *)(IO_ADDRESS(DAVINCI_UART0_BASE));
-
-	while ((SIO->LS & LSR_THRE) == 0);
-	if (c == '\n')
-        SIO->DAT = '\r';
-	while ((SIO->LS & LSR_THRE) == 0);
-    SIO->DAT = c;
+static int __init davinci_init(void)
+{
+	return platform_device_register(&serial_device);
 }
 
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#include <stdarg.h>
-#include <linux/kernel.h>
-
-void prom_printf(char *fmt, ...) {
-
-	va_list args;
-	char ppbuf[1024];
-	char *bptr;
-
-	va_start(args, fmt);
-	vsprintf(ppbuf, fmt, args);
-
-	bptr = ppbuf;
-
-	while (*bptr != 0) {
-		if (*bptr == '\n')
-			sio_putc('\r');
-
-		sio_putc(*bptr++);
-	}
-	va_end(args);
-}
+arch_initcall(davinci_init);
 

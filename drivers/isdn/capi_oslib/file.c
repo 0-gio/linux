@@ -46,6 +46,7 @@
 #include "capi_pipe.h"
 
 #include <linux/cdev.h>
+#include "zugriff.h"
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -325,7 +326,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
     /*--------------------------------------------------------------------------------------*\
      * AUSWERTEN der WRITE DATA  CAPI Header ist gelesen
     \*--------------------------------------------------------------------------------------*/
-    header->ApplId = open_data->ApplId; /*--- ApplId zwangsweise neu setzen ---*/
+    copy_word_to_le_unaligned((unsigned char *)&(header->ApplId), open_data->ApplId);
 
     /*--- DEB_INFO("[write] %s\n", CAPI_MESSAGE_NAME(header->Command, header->SubCommand)); ---*/
 
@@ -334,8 +335,8 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
     if(open_data->mode == SOURCE_DEV_CAPI) {
         struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)data;
         if(CA_IS_DATA_B3_REQ(data)) {
-            unsigned int b3datalen = C->capi_message_part.data_b3_req.DataLen;
-            unsigned char *b3data = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(open_data->mode, open_data->ApplId, C->capi_message_part.data_b3_req.NCCI);
+            unsigned int b3datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.DataLen);
+            unsigned char *b3data = LOCAL_CAPI_NEW_DATA_B3_REQ_BUFFER(open_data->mode, open_data->ApplId, copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.NCCI));
             if(data == NULL) {
                 DEB_ERR("[write] data b3 buffer overflow\n");
                 open_data->last_error = ERR_MessageLost;
@@ -343,7 +344,7 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
                 return -EIO;
             }
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-            if(b3datalen > sizeof(open_data->put_message_buffer) - C->capi_message_header.Length )
+            if(b3datalen > sizeof(open_data->put_message_buffer) - copy_word_from_le_aligned((unsigned char *)&C->capi_message_header.Length) )
 #else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
             if(b3datalen > open_data->AllocB3BlockSize)
 #endif /*--- #else ---*/ /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
@@ -353,16 +354,16 @@ static ssize_t capi_oslib_write(struct file *filp, const char *write_buffer, siz
                 up(&capi_oslib_sema);
                 return -EIO;
             }
-            if (copy_from_user(b3data, data + header->Length, b3datalen)) {
+            if (copy_from_user(b3data, data + copy_word_from_le_aligned((unsigned char *)&header->Length), b3datalen)) {
                 DEB_ERR("[write] copy_from_user failed\n");
                 open_data->last_error = ERR_MessageLost;
                 up(&capi_oslib_sema);
                 return -EIO;
             }
-            C->capi_message_part.data_b3_req.Data = b3data;
+            copy_dword_to_le_aligned((unsigned char *)&C->capi_message_part.data_b3_req.Data, (unsigned int)b3data);
             /*--- DEB_INFO("[b3_req] len=%u h=0x%x\n", b3datalen, C->capi_message_part.data_b3_req.Handle); ---*/
         /*--- } else if(CA_IS_DATA_B3_RESP(data)) { ---*/
-            /*--- DEB_INFO("[b3_resp] h=0x%x\n", C->capi_message_part.data_b3_resp.Handle); ---*/
+            /*--- DEB_INFO("[b3_resp] h=0x%x\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_resp.Handle)); ---*/
         }
     }
     status = LOCAL_CAPI_PUT_MESSAGE(open_data->mode, open_data->ApplId, (unsigned char *)data);
@@ -413,15 +414,17 @@ capi_oslib_read_retry:
             break;
         case 0:
             M = (struct __attribute__ ((packed)) _capi_message *)(rx_buffer);
-            rx_buffer_length = M->capi_message_header.Length;
+            rx_buffer_length = copy_word_from_le_unaligned((unsigned char *)&(M->capi_message_header.Length));
+            /*--- printk(KERN_ERR "[read] rx_buffer 0x%x 0x%x rx_buffer_length = 0x%x\n", rx_buffer[0], rx_buffer[1], rx_buffer_length); ---*/
             if(open_data->mode == SOURCE_PTR_CAPI)
                 capi_oslib_map_addr(open_data, rx_buffer);
             if(open_data->mode == SOURCE_DEV_CAPI) {
                 struct __attribute__ ((packed)) _capi_message *C = (struct __attribute__ ((packed)) _capi_message *)rx_buffer;
                 if(CA_IS_DATA_B3_IND(rx_buffer)) {
-                    unsigned char *data = C->capi_message_part.data_b3_ind.Data;
-                    unsigned int datalen = C->capi_message_part.data_b3_ind.DataLen;
-                    /*--- DEB_INFO("[b3_ind] len=%u h=0x%x\n", datalen, C->capi_message_part.data_b3_ind.Handle); ---*/
+                    unsigned char *data = (unsigned char *)copy_dword_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Data);  
+                    /*--- unsigned char *data = C->capi_message_part.data_b3_ind.Data;   ---*/
+                    unsigned int datalen = copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.DataLen);
+                    /*--- DEB_INFO("[b3_ind] data=0x%x len=%u h=0x%x\n", data, datalen, copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_ind.Handle)); ---*/
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
                     if(rx_buffer_length + datalen <= sizeof(open_data->get_message_buffer))
 #else /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
@@ -436,8 +439,8 @@ capi_oslib_read_retry:
                         up(&capi_oslib_sema);
                         return -EIO;
                     }
-                /*--- } else if(CA_IS_DATA_B3_CONF(rx_buffer)) { ---*/
-                    /*--- DEB_INFO("[b3_conf] h=0x%x\n", C->capi_message_part.data_b3_conf.Handle); ---*/
+                } else if(CA_IS_DATA_B3_CONF(rx_buffer)) {
+                    /*--- DEB_INFO("[b3_conf] h=0x%x\n", copy_word_from_le_aligned((unsigned char *)&C->capi_message_part.data_b3_conf.Handle)); ---*/
                 }
             }
             /*--- DEB_INFO("[read] %s\n", CAPI_MESSAGE_NAME(M->capi_message_header.Command, M->capi_message_header.SubCommand)); ---*/
@@ -488,7 +491,7 @@ capi_oslib_read_retry:
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
     if(copy_to_user(read_buffer, rx_buffer, copy_length)) {
         up(&capi_oslib_sema);
-        DEB_ERR("%s: tffs_read: copy_to_user failed\n", "capi_oslib_read");
+        DEB_ERR("%s: capi_read: copy_to_user failed\n", "capi_oslib_read");
         return -EFAULT;
     }
 #endif /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
@@ -643,26 +646,26 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
             break;
         case 0x06: /*--- #define	CAPI_GET_MANUFACTURER	_IOWR('C',0x06,int) ---*/	/* broken: wanted size 64 (CAPI_MANUFACTURER_LEN) */
             {
+                char *p_Manufacturer = (char *)&capi_ioctl_struct.manufacturer;
                 if (args) {
                     copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
                 }
-                char *p_Manufacturer = (char *)&capi_ioctl_struct.manufacturer;
                 CAPI_GET_MANUFACTURER(p_Manufacturer);
                 size = strlen(p_Manufacturer);
             }
             break;
         case 0x07: /*--- #define CAPI_GET_VERSION	_IOWR('C',0x07,struct capi_version) ---*/
             {
+                capi_version *p_capi_version = &capi_ioctl_struct.version;
                 if (args) {
                     copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
                 }
-                capi_version *p_capi_version = &capi_ioctl_struct.version;
                 status = CAPI_GET_VERSION( &p_capi_version->majorversion,
 	                                       &p_capi_version->minorversion,
 	                                       &p_capi_version->majormanuversion,
@@ -677,28 +680,32 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
             break;
         case 0x08: /*--- #define CAPI_GET_SERIAL		_IOWR('C',0x08,int) ---*/	/* broken: wanted size 8 (CAPI_SERIAL_LEN) */
             {
+                char *p_Serial = (char *)&capi_ioctl_struct.serial;
+
                 if (args) {
                     copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
                 }
-                char *p_Serial = (char *)&capi_ioctl_struct.serial;
+                /*--- DEB_ERR("[getserial] %4B\n", p_Serial); ---*/
                 CAPI_GET_SERIAL_NUMBER(capi_ioctl_struct.contr, p_Serial);
                 size = strlen(p_Serial);
+                /*--- DEB_ERR("[getserial] %*B\n", size, p_Serial); ---*/
             }
             break;
         case 0x09: /*--- #define CAPI_GET_PROFILE	_IOWR('C',0x09,struct capi_profile) ---*/
             {
+                capi_profile *p_capi_profile = &capi_ioctl_struct.profile;
+                unsigned char Buffer[64];
+
                 if (args) {
                     copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
                 }
-                capi_profile *p_capi_profile = &capi_ioctl_struct.profile;
-                unsigned char Buffer[64];
-
+                /*--- DEB_ERR("[getprofile]Cntrl=%d '%*B' %p %p\n", capi_ioctl_struct.contr, size, &capi_ioctl_struct, &capi_ioctl_struct, &capi_ioctl_struct.contr); ---*/
                 size = 0;
                 status = CAPI_GET_PROFILE(Buffer, capi_ioctl_struct.contr);
                 if(status == 0) {
@@ -706,12 +713,13 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
                         size = sizeof(unsigned int);
                     else
                         size = sizeof(capi_profile);
-                    memcpy(p_capi_profile, Buffer, size);
+                        memcpy(p_capi_profile, Buffer, size);
                 } else {
                     open_data->last_error = status;
-                    DEB_ERR("capi_get_version failed status=%d\n", status);
+                    DEB_ERR("capi_get_profile failed status=%d\n", status);
                     return -EIO;
                 }
+                /*--- DEB_ERR("[getprofile] '%*B'\n", size, p_capi_profile); ---*/
             }
             break;
         case 0x20: /*--- #define CAPI_MANUFACTURER_CMD	_IOWR('C',0x20, struct capi_manufacturer_cmd) ---*/
@@ -719,7 +727,7 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
                 /*--- capi_manufacturer_cmd *p_capi_manufacturer_cmd = &capi_ioctl_struct.cmd; ---*/
                 size = 0;
                 open_data->last_error = 0;
-                DEB_ERR("capi_get_version failed status=%d\n", status);
+                DEB_ERR("capi_get_manufacturer_cmd failed status=%d\n", status);
                 return -EIO;
             }
             break;
@@ -727,14 +735,14 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
         \*----------------------------------------------------------------------------------*/
         case 0x21: /*--- #define CAPI_GET_ERRCODE	_IOR('C',0x21, __u16) ---*/
             {
+                short *p_Error = &capi_ioctl_struct.errcode;
                 if (args) {
                     copy_from_user(&capi_ioctl_struct, (void *)args, size);
                 } else {
                     DEB_ERR("[ioctl] args null for ioctl nr %d, size %d from %s\n", nr, size, current->comm);
                     return -EFAULT;
                 }
-                short *p_Error = &capi_ioctl_struct.errcode;
-                *p_Error = open_data->last_error;
+                copy_word_to_le_unaligned ((unsigned char *)p_Error, open_data->last_error);
                 open_data->last_error = 0;
                 DEB_INFO("collect last error=%d\n", open_data->last_error);
                 size = sizeof(*p_Error);
@@ -745,6 +753,7 @@ int capi_oslib_ioctl(struct inode *inode, struct file *filp, unsigned int cmd, u
         case 0x22: /*--- #define CAPI_INSTALLED		_IOR('C',0x22, __u16) ---*/
             {
                 size = 0;
+                DEB_ERR("capi_installed %d\n", capi_ioctl_struct.contr);
 #if 0
                 if(capi_ioctl_struct.contr == 0) {
                     unsigned int controller;

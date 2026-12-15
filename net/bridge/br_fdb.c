@@ -22,6 +22,10 @@
 #include <linux/jhash.h>
 #include <asm/atomic.h>
 #include "br_private.h"
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+                (*ap2apBridgeFlowDelete_ptr)(void *) = NULL;
+                (*Isap2apBridgeTraffic_ptr)(void *) = NULL;
+#endif
 
 static kmem_cache_t *br_fdb_cache __read_mostly;
 static int fdb_insert(struct net_bridge *br, struct net_bridge_port *source,
@@ -67,6 +71,9 @@ static __inline__ void fdb_delete(struct net_bridge_fdb_entry *f)
 	br_fdb_put(f);
 }
 
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+short (*apAddBridgePortNewHWaddr_ptr)( struct net_bridge_port* p) = NULL;
+#endif
 void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
 {
 	struct net_bridge *br = p->br;
@@ -103,6 +110,13 @@ void br_fdb_changeaddr(struct net_bridge_port *p, const unsigned char *newaddr)
 	/* insert new address,  may fail if invalid address or dup. */
 	fdb_insert(br, p, newaddr);
 
+	#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if(apAddBridgePortNewHWaddr_ptr != NULL)
+        {
+                
+		(*apAddBridgePortNewHWaddr_ptr)(p);
+        }
+	#endif
 	spin_unlock_bh(&br->hash_lock);
 }
 
@@ -118,6 +132,16 @@ void br_fdb_cleanup(unsigned long _data)
 		struct hlist_node *h, *n;
 
 		hlist_for_each_entry_safe(f, h, n, &br->hash[i], hlist) {
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+                        if(Isap2apBridgeTraffic_ptr != NULL)
+                        {
+                                if (!(*Isap2apBridgeTraffic_ptr)((void *)f))
+                                        continue;
+                        }
+                        else
+                                printk("\n ap2ap module must required\n");
+
+#endif
 			if (!f->is_static && 
 			    time_before_eq(f->ageing_timer + delay, jiffies)) 
 				fdb_delete(f);
@@ -128,7 +152,10 @@ void br_fdb_cleanup(unsigned long _data)
 	mod_timer(&br->gc_timer, jiffies + HZ/10);
 }
 
-void br_fdb_delete_by_port(struct net_bridge *br, struct net_bridge_port *p)
+
+void br_fdb_delete_by_port(struct net_bridge *br,
+			   const struct net_bridge_port *p,
+			   int do_all)
 {
 	int i;
 
@@ -142,6 +169,8 @@ void br_fdb_delete_by_port(struct net_bridge *br, struct net_bridge_port *p)
 			if (f->dst != p) 
 				continue;
 
+			if (f->is_static && !do_all)
+				continue;
 			/*
 			 * if multiple ports all have the same device address
 			 * then when one port is deleted, assign
@@ -232,7 +261,17 @@ static void fdb_rcu_free(struct rcu_head *head)
 void br_fdb_put(struct net_bridge_fdb_entry *ent)
 {
 	if (atomic_dec_and_test(&ent->use_count))
+        {
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+        if(ap2apBridgeFlowDelete_ptr != NULL)
+        {
+                (*ap2apBridgeFlowDelete_ptr)((void *)ent);
+        }
+        else
+                printk("\nbr_fdb_put: ap2ap_lkm not initialized properly...\n");
+#endif
 		call_rcu(&ent->rcu, fdb_rcu_free);
+	}
 }
 
 /*
@@ -256,6 +295,9 @@ int br_fdb_fillbuf(struct net_bridge *br, void *buf,
 				goto out;
 
 			if (has_expired(br, f)) 
+				continue;
+			
+			if (!f->dst) 
 				continue;
 
 			if (skip) {
@@ -302,6 +344,9 @@ static struct net_bridge_fdb_entry *fdb_create(struct hlist_head *head,
 
 	fdb = kmem_cache_alloc(br_fdb_cache, GFP_ATOMIC);
 	if (fdb) {
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+                memset(fdb, 0, sizeof(*fdb));
+#endif
 		memcpy(fdb->addr.addr, addr, ETH_ALEN);
 		atomic_set(&fdb->use_count, 1);
 		hlist_add_head_rcu(&fdb->hlist, head);
@@ -364,7 +409,6 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 	if (hold_time(br) == 0)
 		return;
 
-	rcu_read_lock();
 	fdb = fdb_find(head, addr);
 	if (likely(fdb)) {
 		/* attempt to update an entry for a local interface */
@@ -379,13 +423,21 @@ void br_fdb_update(struct net_bridge *br, struct net_bridge_port *source,
 			fdb->ageing_timer = jiffies;
 		}
 	} else {
-		spin_lock_bh(&br->hash_lock);
+		spin_lock(&br->hash_lock);
 		if (!fdb_find(head, addr))
 			fdb_create(head, source, addr, 0);
 		/* else  we lose race and someone else inserts
 		 * it first, don't bother updating
 		 */
-		spin_unlock_bh(&br->hash_lock);
+		spin_unlock(&br->hash_lock);
 	}
-	rcu_read_unlock();
 }
+EXPORT_SYMBOL(br_mac_hash);
+EXPORT_SYMBOL(br_fdb_update);
+EXPORT_SYMBOL(br_fdb_get);
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+EXPORT_SYMBOL(ap2apBridgeFlowDelete_ptr);
+EXPORT_SYMBOL(Isap2apBridgeTraffic_ptr);
+EXPORT_SYMBOL(fdb_delete);
+EXPORT_SYMBOL(apAddBridgePortNewHWaddr_ptr);
+#endif

@@ -1,7 +1,6 @@
 #ifndef _ASM_IA64_IA32_H
 #define _ASM_IA64_IA32_H
 
-#include <linux/config.h>
 
 #include <asm/ptrace.h>
 #include <asm/signal.h>
@@ -12,6 +11,8 @@
 #ifndef __ASSEMBLY__
 
 # ifdef CONFIG_IA32_SUPPORT
+
+#define IA32_PAGE_OFFSET	0xc0000000
 
 extern void ia32_cpu_init (void);
 extern void ia32_mem_init (void);

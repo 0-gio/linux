@@ -25,7 +25,7 @@
  * This file exports one global function:
  *	void mips_cpu_irq_init(int irq_base);
  */
-#include <linux/config.h>
+#include <linux/autoconf.h>
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/interrupt.h>
@@ -40,6 +40,11 @@
 #include <asm/mach-ur8/hw_irq.h>
 #include <asm/mips-boards/ur8_vlynq.h>
 #include <asm/mips-boards/ur8_pci.h>
+
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+#include <asm-mips/mipsregs.h>
+#include <linux/avm_profile.h>
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
 /*------------------------------------------------------------------------------------------*\
  * Aufbau des Interrupt Systems
@@ -73,6 +78,28 @@
 #endif
 
 //#define FIND_FUNNY_IRQS
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+static int irq_prio[41], irq_prio_pointer = 0;
+
+/*------------------------------------------------------------------------------------------*\
+ * Diese Funktionen muesen geschuetzt aufgerufen werden !
+\*------------------------------------------------------------------------------------------*/
+static inline void priority_push(unsigned int prio) {
+    irq_prio[irq_prio_pointer++] = prio;
+}
+
+/*------------------------------------------------------------------------------------------*\
+ * Diese Funktionen muesen geschuetzt aufgerufen werden !
+\*------------------------------------------------------------------------------------------*/
+static inline unsigned int priority_pop(void) {
+    unsigned int prio;
+    if(irq_prio_pointer == 0)
+        prio = 40;
+    else
+        prio = irq_prio[--irq_prio_pointer];
+    return prio;
+}
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -122,10 +149,9 @@ static inline void unmask_mips_irq(unsigned int irq) {
         vlynq_irq_enable(0, irq);
 #endif /*--- #if defined(CONFIG_MIPS_VIRTUAL_IRQ) ---*/
 
-#if defined(CONFIG_PCI)
+#if defined(CONFIG_PCI) && (CONFIG_AVM_PCI_DEVICE_COUNT > 0)
     } else if(irq < UR8_INT_PCI_END) {
-        irq -= UR8_INT_END_VIRTUAL;
-        pci_irq_enable(0, irq);
+        pci_irq_enable(irq - UR8_INT_PCI_BEGIN);
 #endif /*--- #if defined(CONFIG_PCI) ---*/
     } 
 
@@ -173,10 +199,10 @@ static inline void mask_mips_irq(unsigned int irq) {
         irq -= UR8_INT_END_SECONDARY;
         vlynq_irq_disable(0, irq);
 #endif /*--- #if defined(CONFIG_MIPS_VIRTUAL_IRQ) ---*/
-#if defined(CONFIG_PCI)
+
+#if defined(CONFIG_PCI) && (CONFIG_AVM_PCI_DEVICE_COUNT > 0)
     } else if(irq < UR8_INT_PCI_END) {
-        irq -= UR8_INT_END_VIRTUAL;
-        pci_irq_disable(0, irq);
+        pci_irq_disable(irq - UR8_INT_PCI_BEGIN);
 #endif /*--- #if defined(CONFIG_PCI) ---*/
     }
 
@@ -274,7 +300,7 @@ int ur8int_ctrl_irq_pacing_register(unsigned int irq) {
         if(!ur8_pacing_list[i].used)
             handle = i;
     }
-    if(handle == 9) {
+    if(handle == 99) {
         spin_unlock_irqrestore(&ur8_irq_lock, flags);
         printk(KERN_WARNING "[ur8int_ctrl_irq_pacing_register] All IRQ pacing registers already used!\n");
         return -2;
@@ -289,6 +315,7 @@ int ur8int_ctrl_irq_pacing_register(unsigned int irq) {
     spin_unlock_irqrestore(&ur8_irq_lock, flags);
     return handle;
 }
+
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -370,6 +397,9 @@ int ur8int_ctrl_irq_pacing_set(int handle, unsigned int max) {
     return 0;
 }
 
+EXPORT_SYMBOL(ur8int_ctrl_irq_pacing_register);
+EXPORT_SYMBOL(ur8int_ctrl_irq_pacing_unregister);
+EXPORT_SYMBOL(ur8int_ctrl_irq_pacing_set);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -423,6 +453,11 @@ EXPORT_SYMBOL(ur8int_set_type);
 static void mips_cpu_irq_ack(unsigned int irq) {
     DEBUG_PRINTK("[mips_cpu_irq_ack] irq=%u\n", irq);
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    struct irq_desc *desc = irq_desc + irq;
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)desc, irq);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+
 #if defined(FIND_FUNNY_IRQS)
     if(irq < MIPS_EXCEPTION_OFFSET) {
     } else if(irq < UR8_INT_END_PRIMARY) {
@@ -446,7 +481,6 @@ static void mips_cpu_irq_ack(unsigned int irq) {
     } else if(irq < UR8_INT_END_PRIMARY) {
         struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
         irq -= MIPS_EXCEPTION_OFFSET;
-        clear_c0_cause(0x100 << 2);
 #if defined(FIND_FUNNY_IRQS)
         if(!(IRQ->status_clear_reg[irq / 32] & (1 << (irq % 32)))) {
             printk("[ack] irq %u set but not present in raw\n", irq);
@@ -463,6 +497,18 @@ static void mips_cpu_irq_ack(unsigned int irq) {
                 IRQ->status_set_reg[irq / 32] );
         }
 #endif /*--- #if defined(FIND_FUNNY_IRQS) ---*/
+
+#if 1
+        {
+            unsigned long flags;
+		    local_irq_save(flags);
+            priority_push(IRQ->priority_mask_index_reg & ((1 << 6) - 1));
+            IRQ->priority_mask_index_reg = irq - 1;
+		    local_irq_restore(flags);
+        }
+#endif
+        clear_c0_cause(0x100 << 2);
+
     /*--------------------------------------------------------------------------------------*\
     \*--------------------------------------------------------------------------------------*/
     } else if(irq < UR8_INT_END_SECONDARY) {
@@ -476,26 +522,42 @@ static void mips_cpu_irq_ack(unsigned int irq) {
         irq -= UR8_INT_END_SECONDARY;
         vlynq_irq_ack(0, irq);
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
-#if defined(CONFIG_PCI)
+
+#if defined(CONFIG_PCI) && (CONFIG_AVM_PCI_DEVICE_COUNT > 0)
+/* no pci ack needed, mips_cpu_irq_end_dummy is called anyway
     } else if(irq < UR8_INT_PCI_END) {
-	irq -= UR8_INT_END_VIRTUAL;
-        pci_irq_ack(0, irq);
+        pci_irq_ack(irq - UR8_INT_PCI_BEGIN);
+*/        
 #endif /*--- #if defined(CONFIG_PCI) ---*/
+
     }
 
 }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+static void mips_cpu_irq_end_dummy(unsigned int irq) {
+	/* needed for pci optimization */
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
 static void mips_cpu_irq_end(unsigned int irq) {
     DEBUG_PRINTK("[mips_cpu_irq_end] irq=%u\n", irq);
+
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    struct irq_desc *desc = irq_desc + irq;
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned int)desc, irq);
+#endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
+
     irq -= mips_cpu_irq_base;
 	if (!(irq_desc[irq].status & (IRQ_DISABLED | IRQ_INPROGRESS))) {
 		if(irq < MIPS_EXCEPTION_OFFSET) {
+
 		} else if(irq < UR8_INT_END_PRIMARY) {
+            struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
             unsigned int _irq = irq - (MIPS_EXCEPTION_OFFSET);
 #if defined(FIND_FUNNY_IRQS)
-            struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
 			if(irq != 15) {
 				if(IRQ->status_clear_reg[_irq / 32] & (1 << (_irq % 32))) {
 					printk("[end] new raw interrupt %u %u present ? \n", _irq, irq);
@@ -506,9 +568,27 @@ static void mips_cpu_irq_end(unsigned int irq) {
 			}
 #endif /*--- #if defined(FIND_FUNNY_IRQS) ---*/
             if(mips_cpu_double_clear_mask[_irq / 32] & (1 << (_irq % 32))) {
-                struct _irq_hw *IRQ = (struct _irq_hw *)UR8_IRQ_CTRL_BASE;
                 IRQ->status_clear_reg[_irq / 32] = (1 << (_irq % 32));
             }
+#if 1
+            {
+                unsigned long flags;
+                local_irq_save(flags);
+                IRQ->priority_mask_index_reg = priority_pop();
+                local_irq_restore(flags);
+            }
+#endif
+
+#if defined(CONFIG_VLYNQ_SUPPORT)
+		} else if(irq < UR8_INT_END_VIRTUAL) {
+#endif
+
+#if defined(CONFIG_PCI) && (CONFIG_AVM_PCI_DEVICE_COUNT > 0)
+	/* no pci_irq_end needed			
+    	} else if(irq < UR8_INT_PCI_END) {
+			pci_irq_end(irq - UR8_INT_PCI_BEGIN);
+	*/
+#endif 
 		}
 		unmask_mips_irq(irq);
 	}
@@ -516,62 +596,89 @@ static void mips_cpu_irq_end(unsigned int irq) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static hw_irq_controller mips_cpu_irq_controller_system = {
-	"UR8 System",
-	mips_cpu_irq_startup,
-	mips_cpu_irq_shutdown,
-	mips_cpu_irq_enable,
-	mips_cpu_irq_disable,
-	mips_cpu_irq_ack,
-	mips_cpu_irq_end,
-	NULL			/* no affinity stuff for UP */
+static struct irq_chip mips_cpu_irq_controller_system = {
+    name:         "UR8 System",
+	startup:      mips_cpu_irq_startup,
+	shutdown:     mips_cpu_irq_shutdown,
+	enable:       mips_cpu_irq_enable,
+	disable:      mips_cpu_irq_disable,
+	ack:          mips_cpu_irq_ack,
+    mask:         NULL,
+    mask_ack:     NULL,
+    unmask:       NULL,
+    eoi:          NULL,
+	end:          mips_cpu_irq_end,
+    set_affinity: NULL,/* no affinity stuff for UP */
+	retrigger:    NULL,			
+    set_type:     NULL,
+    set_wake:     NULL,
+    typename:     NULL
 };
 
-static hw_irq_controller mips_cpu_irq_controller_primary = {
-	"UR8 primary",
-	mips_cpu_irq_startup,
-	mips_cpu_irq_shutdown,
-	mips_cpu_irq_enable,
-	mips_cpu_irq_disable,
-	mips_cpu_irq_ack,
-	mips_cpu_irq_end,
-	NULL			/* no affinity stuff for UP */
+static struct irq_chip mips_cpu_irq_controller_primary = {
+    name:         "UR8 primary",
+	startup:      mips_cpu_irq_startup,
+	shutdown:     mips_cpu_irq_shutdown,
+	enable:       mips_cpu_irq_enable,
+	disable:      mips_cpu_irq_disable,
+	ack:          mips_cpu_irq_ack,
+    mask:         NULL,
+    mask_ack:     NULL,
+    unmask:       NULL,
+	eoi:          NULL,
+    end:          mips_cpu_irq_end,
+	set_affinity: NULL,			/* no affinity stuff for UP */
+    retrigger:    NULL,
+    set_type:     NULL,
+    set_wake:     NULL,
+    typename:     NULL
 };
 
-static hw_irq_controller mips_cpu_irq_controller_secondary = {
-	"UR8 secondary",
-	mips_cpu_irq_startup,
-	mips_cpu_irq_shutdown,
-	mips_cpu_irq_enable,
-	mips_cpu_irq_disable,
-	mips_cpu_irq_ack,
-	mips_cpu_irq_end,
-	NULL			/* no affinity stuff for UP */
+static struct irq_chip mips_cpu_irq_controller_secondary = {
+	name:         "UR8 secondary",
+	startup:      mips_cpu_irq_startup,
+	shutdown:     mips_cpu_irq_shutdown,
+	enable:       mips_cpu_irq_enable,
+	disable:      mips_cpu_irq_disable,
+	ack:          mips_cpu_irq_ack,
+    mask:         NULL,
+    mask_ack:     NULL,
+    unmask:       NULL,
+	eoi:          NULL,
+    end:          mips_cpu_irq_end,
+	set_affinity: NULL,			/* no affinity stuff for UP */
+    retrigger:    NULL,
+    set_type:     NULL,
+    set_wake:     NULL,
+    typename:     NULL
 };
 
 #if defined(CONFIG_VLYNQ_SUPPORT)
 static hw_irq_controller mips_cpu_irq_controller_vlynq = {
-	"UR8 vlynq",
-	mips_cpu_irq_startup,
-	mips_cpu_irq_shutdown,
-	mips_cpu_irq_enable,
-	mips_cpu_irq_disable,
-	mips_cpu_irq_ack,
-	mips_cpu_irq_end,
-	NULL			/* no affinity stuff for UP */
+	name:         "UR8 vlynq",
+	startup:      mips_cpu_irq_startup,
+	shutdown:     mips_cpu_irq_shutdown,
+	enable:       mips_cpu_irq_enable,
+	disable:      mips_cpu_irq_disable,
+	ack:          mips_cpu_irq_ack,
+	end:          mips_cpu_irq_end
 };
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
 
 #if defined(CONFIG_PCI)
 static hw_irq_controller mips_cpu_irq_controller_pci = {
-	"UR8 pci",
-	mips_cpu_irq_startup,
-	mips_cpu_irq_shutdown,
-	mips_cpu_irq_enable,
-	mips_cpu_irq_disable,
-	mips_cpu_irq_ack,
-	mips_cpu_irq_end,
-	NULL			// no affinity stuff for UP 
+	name:         "UR8 pci",
+	startup:      mips_cpu_irq_startup,
+	shutdown:     mips_cpu_irq_shutdown,
+	enable:       mips_cpu_irq_enable,
+	disable:      mips_cpu_irq_disable,
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+	ack:          mips_cpu_irq_ack,
+	end:          mips_cpu_irq_end
+#else
+	ack:          NULL,
+	end:          mips_cpu_irq_end_dummy /* NULL pointer would crash */
+#endif
 };
 #endif /*--- #if defined(CONFIG_PCI) ---*/
 
@@ -587,31 +694,35 @@ void __init mips_cpu_irq_init(int irq_base) {
     mips_cpu_double_clear_mask[0] = 0;
     mips_cpu_double_clear_mask[1] = 0;
 
+	for (i = irq_base; i < 41 ; i++) {
+        irq_prio[i] = 40;
+    }
+
     DEBUG_PRINTK("[mips_cpu_irq_init]\n");
 	for (i = irq_base; i < irq_base + 8 ; i++) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &mips_cpu_irq_controller_system;
+		irq_desc[i].chip = &mips_cpu_irq_controller_system;
 	}
 	for ( ; i < irq_base + UR8_INT_END_PRIMARY ; i++) {
         irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &mips_cpu_irq_controller_primary;
+		irq_desc[i].chip = &mips_cpu_irq_controller_primary;
 	}
 	for ( ; i < irq_base + UR8_INT_END_SECONDARY ; i++) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &mips_cpu_irq_controller_secondary;
+		irq_desc[i].chip = &mips_cpu_irq_controller_secondary;
 	}
 #if defined(CONFIG_VLYNQ_SUPPORT)
 	for ( ; i < irq_base + UR8_INT_END_VIRTUAL ; i++) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &mips_cpu_irq_controller_vlynq;
+		irq_desc[i].chip = &mips_cpu_irq_controller_vlynq;
 	}
 #endif /*--- #if defined(CONFIG_VLYNQ_SUPPORT) ---*/
 
@@ -620,7 +731,7 @@ void __init mips_cpu_irq_init(int irq_base) {
 		irq_desc[i].status = IRQ_DISABLED;
 		irq_desc[i].action = NULL;
 		irq_desc[i].depth = 1;
-		irq_desc[i].handler = &mips_cpu_irq_controller_pci;
+		irq_desc[i].chip = &mips_cpu_irq_controller_pci;
 	}
 #endif /*--- #if defined(CONFIG_PCI) ---*/
 

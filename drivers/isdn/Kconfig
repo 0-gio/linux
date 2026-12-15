@@ -47,6 +47,7 @@ endif
 
 endmenu
 
+
 comment "CAPI subsystem"
 	depends on NET && ISDN
 
@@ -61,6 +62,7 @@ config ISDN_CAPI
 
 config CAPI_OSLIB
 	tristate "split CAPI2.0 oslib"
+	depends on ISDN
 	help
         split oslib for fbox isdn drivers
 
@@ -86,16 +88,8 @@ config CAPI_CODEC_G729
     bool "capi driver codec G729"
     depends on CAPI_CODEC
 
-config CAPI_CODEC_FAX
-    bool "capi driver codec FAX"
-    depends on CAPI_CODEC
-
 config CAPI_CODEC_G711
     bool "capi driver codec G711"
-    depends on CAPI_CODEC
-
-config CAPI_CODEC_G722
-    bool "capi driver codec G722"
     depends on CAPI_CODEC
 
 config CAPI_CODEC_G726
@@ -109,6 +103,17 @@ config CAPI_CODEC_VAD
 config CAPI_CODEC_CNG
     bool "capi driver codec CNG (comfort noise generator)"
     depends on CAPI_CODEC
+
+config CAPI_CODEC_FAX
+    bool "capi driver codec FAX (T30/T38)"
+    depends on CAPI_CODEC
+
+config AVM_DECT
+	tristate "AVM DECT Stack"
+
+config AVM_DECT_DEBUG
+    bool "AVM DECT debug version"
+    depends on AVM_DECT
 
 source "drivers/isdn/capi/Kconfig"
 

@@ -17,7 +17,6 @@
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/init.h>
-#include <linux/config.h>
 #include <linux/isdn/capiutil.h>
 
 /* from CAPI2.0 DDK AVM Berlin GmbH */
@@ -236,11 +235,11 @@ typedef struct {
 static _cdef cdef[] =
 {
     /*00 */ 
- {_CEND},
+ {typ:_CEND},
     /*01 */ 
- {_CEND},
+ {typ:_CEND},
     /*02 */ 
- {_CEND},
+ {typ:_CEND},
     /*03 */ 
  {_CDWORD, offsetof(_cmsg, adr.adrController)},
     /*04 */ 
@@ -330,22 +329,18 @@ static _cdef cdef[] =
     /*2e */ 
  {_CWORD, offsetof(_cmsg, Reject)},
     /*2f */ 
- {_CSTRUCT, offsetof(_cmsg, Useruserdata)},
-    /*30*/
- {_CSTRUCT,    offsetof(_cmsg, SendingComplete)},
-    /*31*/
- {_CSTRUCT,    offsetof(_cmsg, Globalconfiguration)}
+ {_CSTRUCT, offsetof(_cmsg, Useruserdata)}
 };
 
 static unsigned char *cpars[] =
 {
-    /* ALERT_REQ */ [0x01] = "\x03\x04\x0c\x27\x2f\x1c\x30\x01\x01",
-    /* CONNECT_REQ */ [0x02] = "\x03\x14\x0e\x10\x0f\x11\x0d\x06\x08\x0a\x05\x07\x09\x31\x01\x0b\x28\x22\x04\x0c\x27\x2f\x1c\x30\x01\x01",
-    /* DISCONNECT_REQ */ [0x04] = "\x03\x04\x0c\x27\x2f\x1c\x30\x01\x01",
+    /* ALERT_REQ */ [0x01] = "\x03\x04\x0c\x27\x2f\x1c\x01\x01",
+    /* CONNECT_REQ */ [0x02] = "\x03\x14\x0e\x10\x0f\x11\x0d\x06\x08\x0a\x05\x07\x09\x01\x0b\x28\x22\x04\x0c\x27\x2f\x1c\x01\x01",
+    /* DISCONNECT_REQ */ [0x04] = "\x03\x04\x0c\x27\x2f\x1c\x01\x01",
     /* LISTEN_REQ */ [0x05] = "\x03\x25\x12\x13\x10\x11\x01",
-    /* INFO_REQ */ [0x08] = "\x03\x0e\x04\x0c\x27\x2f\x1c\x30\x01\x01",
+    /* INFO_REQ */ [0x08] = "\x03\x0e\x04\x0c\x27\x2f\x1c\x01\x01",
     /* FACILITY_REQ */ [0x09] = "\x03\x1f\x1e\x01",
-    /* SELECT_B_PROTOCOL_REQ */ [0x0a] = "\x03\x0d\x06\x08\x0a\x05\x07\x09\x31\x01\x01",
+    /* SELECT_B_PROTOCOL_REQ */ [0x0a] = "\x03\x0d\x06\x08\x0a\x05\x07\x09\x01\x01",
     /* CONNECT_B3_REQ */ [0x0b] = "\x03\x2b\x01",
     /* DISCONNECT_B3_REQ */ [0x0d] = "\x03\x2b\x01",
     /* DATA_B3_REQ */ [0x0f] = "\x03\x18\x1a\x19\x20\x01",
@@ -362,7 +357,7 @@ static unsigned char *cpars[] =
     /* DISCONNECT_B3_CONF */ [0x1f] = "\x03\x23\x01",
     /* DATA_B3_CONF */ [0x21] = "\x03\x19\x23\x01",
     /* RESET_B3_CONF */ [0x22] = "\x03\x23\x01",
-    /* CONNECT_IND */ [0x26] = "\x03\x14\x0e\x10\x0f\x11\x0b\x28\x22\x04\x0c\x27\x2f\x1c\x30\x01\x01",
+    /* CONNECT_IND */ [0x26] = "\x03\x14\x0e\x10\x0f\x11\x0b\x28\x22\x04\x0c\x27\x2f\x1c\x01\x01",
     /* CONNECT_ACTIVE_IND */ [0x27] = "\x03\x16\x17\x28\x01",
     /* DISCONNECT_IND */ [0x28] = "\x03\x2c\x01",
     /* MANUFACTURER_CONF */ [0x2a] = "\x03\x2a\x15\x21\x29\x01",
@@ -374,7 +369,7 @@ static unsigned char *cpars[] =
     /* DATA_B3_IND */ [0x33] = "\x03\x18\x1a\x19\x20\x01",
     /* RESET_B3_IND */ [0x34] = "\x03\x2b\x01",
     /* CONNECT_B3_T90_ACTIVE_IND */ [0x35] = "\x03\x2b\x01",
-    /* CONNECT_RESP */ [0x38] = "\x03\x2e\x0d\x06\x08\x0a\x05\x07\x09\x31\x01\x16\x17\x28\x04\x0c\x27\x2f\x1c\x30\x01\x01",
+    /* CONNECT_RESP */ [0x38] = "\x03\x2e\x0d\x06\x08\x0a\x05\x07\x09\x01\x16\x17\x28\x04\x0c\x27\x2f\x1c\x01\x01",
     /* CONNECT_ACTIVE_RESP */ [0x39] = "\x03\x01",
     /* DISCONNECT_RESP */ [0x3a] = "\x03\x01",
     /* MANUFACTURER_IND */ [0x3c] = "\x03\x2a\x15\x21\x29\x01",

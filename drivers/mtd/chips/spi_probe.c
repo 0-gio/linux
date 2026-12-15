@@ -4,7 +4,7 @@
    $Id: cfi_probe.c,v 1.83 2004/11/16 18:19:02 nico Exp $
 */
 
-#include <linux/config.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
@@ -14,6 +14,7 @@
 #include <linux/errno.h>
 #include <linux/slab.h>
 #include <linux/interrupt.h>
+#include <linux/ioport.h>
 
 #include <linux/mtd/xip.h>
 #include <linux/mtd/mtd.h>
@@ -22,6 +23,9 @@
 #include <linux/mtd/gen_probe.h>
 
 #include <asm/mips-boards/ur8.h>
+#include <asm/mach-ur8/hw_clock.h>
+#include <asm/mach-ur8/hw_reset.h>
+#include <asm/mach-ur8/hw_gpio.h>
 #include <asm/mach-ur8/hw_spi.h>
 
 /*------------------------------------------------------------------------------------------*\
@@ -38,6 +42,7 @@
 #define FASTREAD                        (0x0B << 24)       /*--- fast read data ---*/
 #define PARALLEL_MODE                   (0x55 << 24)       /*--- parallel mode ---*/
 #define SECTOR_ERASE                    (0x20 << 24)       /*--- sector erase ---*/ 
+#define BLOCK_ERASE                     (0xD8 << 24)       /*--- block erase ---*/ 
 #define CHIP_ERASE                      (0x60 << 24)       /*--- chip erase ---*/
 #define PAGE_PROGRAM                    (0x02 << 24)       /*--- page program ---*/
 #define DEEP_POWER_DOWN                 (0xB9 << 24)       /*--- deep power down ---*/
@@ -72,8 +77,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-struct _spi_register   *const SPI = (struct _spi_register *)&(*(volatile unsigned int *)(UR8_SPI_BASE));
-extern struct _hw_gpio *GPIO;
+volatile struct _spi_register   *const SPI = (struct _spi_register *)&(*(volatile unsigned int *)(UR8_SPI_BASE));
 
 struct mx25l6405 {
 	struct semaphore	lock;
@@ -356,7 +360,7 @@ int spi_erase(struct mtd_info *mtd, struct erase_info *instr) {
 
         DBG_SPI("[spi_erase_cmd] 0x%x len %d\n", address, len);
         address &= 0xFFFFFF;
-        SPI->data.Register = SECTOR_ERASE + address;
+        SPI->data.Register = BLOCK_ERASE + address;
         SPI->cmd.Register = SPI_USE_CS0 + SPI_WORD_LEN_32 + SPI_CMD_WRITE + (0 << 0);    /*--- framelength = 1 ---*/
         while (SPI->status.Bits.busy || !SPI->status.Bits.wc);
 
@@ -383,10 +387,51 @@ int spi_erase(struct mtd_info *mtd, struct erase_info *instr) {
 /*------------------------------------------------------------------------------------------*\
  * auf dem Demoboard nutzen wir SERIAL_CS1
 \*------------------------------------------------------------------------------------------*/
+static struct resource spi_resource_pins = {
+    .name  = "spi-flash (func)",
+    .flags = IORESOURCE_IO,
+    .start = 12,
+    .end   = 14
+};
+
+static struct resource spi_resource_cs0 = {
+    .name  = "spi-flash-CS0 (func)",
+    .flags = IORESOURCE_IO,
+    .start = 10,
+    .end   = 10
+};
+
+
 struct mtd_info *init_spi_flash(struct map_info *map) {
 
+    volatile struct _hw_clock *Clock = (struct _hw_clock *)UR8_CLOCK_BASE;
+    volatile union _hw_non_reset *Reset = (union _hw_non_reset *)UR8_RESET_BASE;
     struct mx25l6405 *flash;
     struct mtd_info *mtd = NULL;
+    unsigned int ret;
+
+    printk("[init_spi_flash]\n");
+
+    ret = request_resource(&gpio_resource, &spi_resource_pins);
+    if (ret) {
+        printk("[init_spi] <ERROR request_resource failed %d>\n", ret);
+        return 0;
+    }
+
+    ret = request_resource(&gpio_resource, &spi_resource_cs0);
+    if (ret) {
+        printk("[init_spi] <ERROR request_resource failed %d>\n", ret);
+        return 0;
+    }
+     
+    ur8_gpio_ctrl(10, FUNCTION_PIN, 0);
+    ur8_gpio_ctrl(12, FUNCTION_PIN, 0);
+    ur8_gpio_ctrl(13, FUNCTION_PIN, 0);
+    ur8_gpio_ctrl(14, FUNCTION_PIN, 0);
+
+    Clock->PDCR.Bits.spip = 0;          /*--- disable Powerdown SPI ---*/
+    Reset->Bits.spi_unreset = 1;        /*--- unreset SPI ---*/
+
 
 #if defined(DEBUG_SPI) 
     SPI->clk_ctrl.Bits.dclk_div = 300;  /*--- zum debuggen etwas langsamer, der Ossi ist nicht so schnell ---*/
@@ -437,6 +482,7 @@ struct mtd_info *init_spi_flash(struct map_info *map) {
         mtd->eraseregions[0].offset = 0;
         mtd->eraseregions[0].erasesize = 0x10000;
         mtd->eraseregions[0].numblocks = 128;
+        mtd->writesize = 1;
 
         /* Fill in the default mtd operations */
         mtd->erase   = spi_erase;
@@ -445,7 +491,7 @@ struct mtd_info *init_spi_flash(struct map_info *map) {
         /*--- mtd->sync    = spi_sync; ---*/
         /*--- mtd->suspend = spi_suspend; ---*/
         /*--- mtd->resume  = spi_resume; ---*/
-        mtd->flags   = (MTD_CLEAR_BITS|MTD_ERASEABLE);
+        mtd->flags   = MTD_CAP_NORFLASH;
         mtd->name    = map->name;
 
         printk(KERN_NOTICE "[spi-flash] done\n");

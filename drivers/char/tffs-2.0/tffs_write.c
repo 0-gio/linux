@@ -22,11 +22,10 @@
 #include <linux/proc_fs.h>
 #include <linux/sched.h>
 #include <asm/uaccess.h>
-#include <linux/config.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
 #include <asm/ioctl.h>
-#include <linux/devfs_fs_kernel.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <asm/semaphore.h>
 #include <asm/errno.h>
 #include <linux/wait.h>
@@ -56,7 +55,7 @@ ssize_t tffs_write(struct file *filp, const char *write_buffer, size_t write_len
         return -EOPNOTSUPP;
     }
     if(open_data->panic_mode) {
-        local_write_buffer = write_buffer;
+        local_write_buffer = (char *)write_buffer;
     } else {
         local_write_buffer = vmalloc(write_length);
         if(copy_from_user(local_write_buffer, write_buffer, write_length)) {

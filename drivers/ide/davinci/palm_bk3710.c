@@ -3,7 +3,7 @@
  *
  * TI DaVinci Palm Chip 3710 IDE driver file
  *
- * Copyright (C) 2004 Texas Instruments.
+ * Copyright (C) 2006 Texas Instruments.
  *
  * ----------------------------------------------------------------------------
  *
@@ -27,7 +27,6 @@
  *
  */
 
-#include <linux/config.h>
 #include <linux/types.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -36,15 +35,19 @@
 #include <linux/ide.h>
 #include <linux/delay.h>
 #include <linux/init.h>
+#include <linux/clk.h>
 
 #include <asm/io.h>
 #include <asm/arch/irqs.h>
+#include <asm/arch/i2c-client.h>
 #include "palm_bk3710.h"
 #include "../ide-timing.h"
+
 
 static ide_hwif_t *palm_bk3710_hwif = NULL;
 struct ide_pci_device_s palm_bk3710_dummydata;
 palm_bk3710_ideregs *palm_bk3710_base = NULL;
+long    ide_palm_clk = 0;
 /*
  *
  *  Standard (generic) timings for Taskfile modes, from ATA2 specification.
@@ -92,11 +95,15 @@ const palm_bk3710_dmatiming palm_bk3710_dmatimings[3] = {
  *        value for cycle_time (from drive identification data).
  */
 const palm_bk3710_udmatiming palm_bk3710_udmatimings[7] = {
-	{45, 160, 240},		/* UDMA Mode 0 */
-	{45, 125, 160},		/* UDMA Mode 1 */
-	{45, 100, 120}		/* UDMA Mode 2 */
+        {20, 160, 240},         /* UDMA Mode 0 */
+        {20, 125, 160},         /* UDMA Mode 1 */
+        {20, 100, 120},         /* UDMA Mode 2 */
+        {20, 100, 90},          /* UDMA Mode 3 */
+        {20, 85,  60},          /* UDMA Mode 4 */
+        {20, 85,  40}           /* UDMA Mode 5 */
 };
 
+struct clk *ideclkp = NULL;
 int palm_bk3710_chipinit(void);
 int palm_bk3710_setdmamode(palm_bk3710_ideregs *, unsigned int, unsigned int,
 			   unsigned int);
@@ -122,9 +129,9 @@ int palm_bk3710_setudmamode(palm_bk3710_ideregs * handle, unsigned int dev,
 	char ide_tenv, ide_trp, ide_t0;
 
 	/* DMA Data Setup */
-	ide_t0 = (palm_bk3710_udmatimings[level].cycletime / IDE_PALM_CLK) - 1;
-	ide_tenv = (palm_bk3710_udmatimings[level].envtime / IDE_PALM_CLK) - 1;
-	ide_trp = (palm_bk3710_udmatimings[level].rptime / IDE_PALM_CLK) - 1;
+	ide_t0 = (palm_bk3710_udmatimings[level].cycletime / ide_palm_clk) - 1;
+	ide_tenv = (palm_bk3710_udmatimings[level].envtime / ide_palm_clk) - 1;
+	ide_trp = (palm_bk3710_udmatimings[level].rptime / ide_palm_clk) - 1;
 
 	if (!is_slave) {
 		/* setup master device parameters */
@@ -132,10 +139,13 @@ int palm_bk3710_setudmamode(palm_bk3710_ideregs * handle, unsigned int dev,
 		palm_bk3710_base->config.udmatim &= 0xFFF0;
 		palm_bk3710_base->config.udmatim |= level;
 		/* udmastb Ultra DMA Access Strobe Width */
+		palm_bk3710_base->config.udmastb &= 0xFF00;
 		palm_bk3710_base->config.udmastb |= ide_t0;
 		/* udmatrp Ultra DMA Ready to Pause Time */
+		palm_bk3710_base->config.udmatrp &= 0xFF00;
 		palm_bk3710_base->config.udmatrp |= ide_trp;
 		/* udmaenv Ultra DMA envelop Time */
+		palm_bk3710_base->config.udmaenv &= 0xFF00;
 		palm_bk3710_base->config.udmaenv |= ide_tenv;
 		/* Enable UDMA for Device 0 */
 		palm_bk3710_base->config.udmactl |= 1;
@@ -145,10 +155,13 @@ int palm_bk3710_setudmamode(palm_bk3710_ideregs * handle, unsigned int dev,
 		palm_bk3710_base->config.udmatim &= 0xFF0F;
 		palm_bk3710_base->config.udmatim |= (level << 4);
 		/* udmastb Ultra DMA Access Strobe Width */
+		palm_bk3710_base->config.udmastb &= 0xFF;
 		palm_bk3710_base->config.udmastb |= (ide_t0 << 8);
 		/* udmatrp Ultra DMA Ready to Pause Time */
+		palm_bk3710_base->config.udmatrp &= 0xFF;
 		palm_bk3710_base->config.udmatrp |= (ide_trp << 8);
 		/* udmaenv Ultra DMA envelop Time */
+		palm_bk3710_base->config.udmaenv &= 0xFF;
 		palm_bk3710_base->config.udmaenv |= (ide_tenv << 8);
 		/* Enable UDMA for Device 0 */
 		palm_bk3710_base->config.udmactl |= (1 << 1);
@@ -176,20 +189,24 @@ int palm_bk3710_setdmamode(palm_bk3710_ideregs * handle, unsigned int dev,
 	}
 
 	/* DMA Data Setup */
-	ide_t0 = cycletime / IDE_PALM_CLK;
-	ide_td = palm_bk3710_dmatimings[mode].activetime / IDE_PALM_CLK;
+	ide_t0 = cycletime / ide_palm_clk;
+	ide_td = palm_bk3710_dmatimings[mode].activetime / ide_palm_clk;
 	ide_tkw = ide_t0 - ide_td - 1;
 	ide_td -= 1;
 
 	if (!is_slave) {
 		/* setup master device parameters */
+		palm_bk3710_base->config.dmastb &= 0xFF00;
 		palm_bk3710_base->config.dmastb |= ide_td;
+		palm_bk3710_base->config.dmarcvr &= 0xFF00;
 		palm_bk3710_base->config.dmarcvr |= ide_tkw;
 		palm_bk3710_base->dmaengine.bmisp |= 0x20;
 		palm_bk3710_base->config.udmactl &= 0xFF02;
 	} else {
 		/* setup slave device parameters */
+		palm_bk3710_base->config.dmastb &= 0xFF;
 		palm_bk3710_base->config.dmastb |= (ide_td << 8);
+		palm_bk3710_base->config.dmarcvr &= 0xFF;
 		palm_bk3710_base->config.dmarcvr |= (ide_tkw << 8);
 		palm_bk3710_base->dmaengine.bmisp |= 0x40;
 		/* Disable UDMA for Device 1 */
@@ -219,35 +236,43 @@ int palm_bk3710_setpiomode(palm_bk3710_ideregs * handle, unsigned int dev,
 		cycletime = palm_bk3710_piotimings[mode].cycletime;
 	}
 	/* PIO Data Setup */
-	ide_t0 = cycletime / IDE_PALM_CLK;
-	ide_t2 = palm_bk3710_piotimings[mode].activetime / IDE_PALM_CLK;
+	ide_t0 = cycletime / ide_palm_clk;
+	ide_t2 = palm_bk3710_piotimings[mode].activetime / ide_palm_clk;
 	ide_t2i = ide_t0 - ide_t2 - 1;
 	ide_t2 -= 1;
 
 	if (!is_slave) {
 		/* setup master device parameters */
+		palm_bk3710_base->config.datstb &= 0xFF00;
 		palm_bk3710_base->config.datstb |= ide_t2;
+		palm_bk3710_base->config.datrcvr &= 0xFF00;
 		palm_bk3710_base->config.datrcvr |= ide_t2i;
 		/* Disable UDMA for Device 0 */
 	} else {
 		/* setup slave device parameters */
+		palm_bk3710_base->config.datstb &= 0xFF;
 		palm_bk3710_base->config.datstb |= (ide_t2 << 8);
+		palm_bk3710_base->config.datrcvr &= 0xFF;
 		palm_bk3710_base->config.datrcvr |= (ide_t2i << 8);
 		/* Disable UDMA for Device 1 */
 	}
 
 	/* TASKFILE Setup */
-	ide_t2 = palm_bk3710_tasktimings[mode].activetime / IDE_PALM_CLK;
+	ide_t2 = palm_bk3710_tasktimings[mode].activetime / ide_palm_clk;
 	ide_t2i = ide_t0 - ide_t2 - 1;
 	ide_t2 -= 1;
 
 	if (!is_slave) {
 		/* setup master device parameters */
+		palm_bk3710_base->config.regstb &= 0xFF00;
 		palm_bk3710_base->config.regstb |= ide_t2;
+		palm_bk3710_base->config.regrcvr &= 0xFF00;
 		palm_bk3710_base->config.regrcvr |= ide_t2i;
 	} else {
 		/* setup slave device parameters */
+		palm_bk3710_base->config.regstb &= 0xFF;
 		palm_bk3710_base->config.regstb |= (ide_t2 << 8);
+		palm_bk3710_base->config.regrcvr &= 0xFF;
 		palm_bk3710_base->config.regrcvr |= (ide_t2i << 8);
 	}
 
@@ -330,8 +355,7 @@ static int palm_bk3710_hostdma(ide_drive_t * drive, u8 xferspeed)
 
 static inline int palm_bk3710_drivedma(ide_drive_t * pDrive)
 {
-	u8 speed = ide_dma_speed(pDrive, 1);	/* We have a 76.5 MHz clock hence
-						   only UDMA66 is possible */
+	u8 speed = ide_dma_speed(pDrive, 2);	/* We have a 76.5 MHz clock hence only UDMA66 is possible */
 
 	/* If no DMA/single word DMA was available or the chipset has DMA bugs
 	   then disable DMA and use PIO */
@@ -341,6 +365,8 @@ static inline int palm_bk3710_drivedma(ide_drive_t * pDrive)
 		palm_bk3710_hostdma(pDrive, speed);
 		return ide_dma_enable(pDrive);
 	}
+
+	return 0;
 }
 
 /**
@@ -418,66 +444,99 @@ static void palm_bk3710_tune_drive(ide_drive_t * drive, u8 pio)
 }
 
 /**
- *	DDA_Palm_ide_init		-	Init Palm Chip 3710
+ *	palm_bk3710_init		-	Init Palm Chip 3710
  *
  *	Initialize the Palm Chip 3710 IDE controller to default conditions.
  *
  */
 int palm_bk3710_init(void)
 {
+	int ret = 0;
 	hw_regs_t ide_ctlr_info;
 	int index = 0;
 	int pribase = IO_ADDRESS(IDE_PALM_REG_MMAP_BASE) +
-	    IDE_PALM_ATA_PRI_REG_OFFSET;
+	    		IDE_PALM_ATA_PRI_REG_OFFSET;
+	struct clk *clkp;
 
-	/* Register the IDE interface with Linux ATA Interface */
-	memset(&ide_ctlr_info, 0, sizeof(ide_ctlr_info));
+	clkp = clk_get (NULL, "IDECLK");
+	if (!IS_ERR(clkp))
+	{
+		ideclkp = clkp;
+		clk_enable (ideclkp);
+		ide_palm_clk = clk_get_rate(ideclkp)/100000;
+		ide_palm_clk = (10000/ide_palm_clk) + 1;
+		/* ATA_SEL is 1 -> Disable 0 -> Enable
+		 * CF_SEL  is 1 -> Disable 0 -> Enable
+		 *
+		 * Ensure both are not Enabled.
+		 */
+#ifdef CONFIG_DAVINCI_BLK_DEV_CF
+		davinci_i2c_expander_op (CONFIG_DAVINCI_I2C_EXPANDER_ADDR, ATA_SEL, 1);
+		davinci_i2c_expander_op (CONFIG_DAVINCI_I2C_EXPANDER_ADDR, CF_RESET, 1);
+		davinci_i2c_expander_op (CONFIG_DAVINCI_I2C_EXPANDER_ADDR, CF_SEL, 0);
+#else
+		davinci_i2c_expander_op (CONFIG_DAVINCI_I2C_EXPANDER_ADDR, CF_SEL, 1);
+		davinci_i2c_expander_op (CONFIG_DAVINCI_I2C_EXPANDER_ADDR, ATA_SEL, 0);
+#endif
+		/* Register the IDE interface with Linux ATA Interface */
+		memset(&ide_ctlr_info, 0, sizeof(ide_ctlr_info));
 
-	palm_bk3710_base =
-	    (palm_bk3710_ideregs *) IO_ADDRESS(IDE_PALM_REG_MMAP_BASE);
-	/* Configure the Palm Chip controller */
-	palm_bk3710_chipinit();
+		palm_bk3710_base =
+		    (palm_bk3710_ideregs *) IO_ADDRESS(IDE_PALM_REG_MMAP_BASE);
+		/* Configure the Palm Chip controller */
+		palm_bk3710_chipinit();
 
-	for (index = 0; index < IDE_NR_PORTS - 2; index++) {
-		ide_ctlr_info.io_ports[index] = pribase + index;
-	}
-	ide_ctlr_info.io_ports[IDE_CONTROL_OFFSET] =
-	    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE)
-	    + IDE_PALM_ATA_PRI_CTL_OFFSET;
-	ide_ctlr_info.irq = IRQ_IDE;
-	ide_ctlr_info.chipset = ide_palm3710;
-	ide_ctlr_info.ack_intr = NULL;
-	if (ide_register_hw(&ide_ctlr_info, &palm_bk3710_hwif) < 0) {
-		printk("Palm Chip BK3710 IDE Register Fail\n");
-	}
+		for (index = 0; index < IDE_NR_PORTS - 2; index++) {
+			ide_ctlr_info.io_ports[index] = pribase + index;
+		}
+		ide_ctlr_info.io_ports[IDE_CONTROL_OFFSET] =
+		    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE)
+		    + IDE_PALM_ATA_PRI_CTL_OFFSET;
+		ide_ctlr_info.irq = IRQ_IDE;
+		ide_ctlr_info.chipset = ide_palm3710;
+		ide_ctlr_info.ack_intr = NULL;
+		if (ide_register_hw(&ide_ctlr_info, &palm_bk3710_hwif) < 0) {
+			printk("Palm Chip BK3710 IDE Register Fail\n");
+			return -1;
+		}
 
-	palm_bk3710_hwif->drives[1].noprobe = 1;
-	palm_bk3710_hwif->tuneproc = &palm_bk3710_tune_drive;
-	palm_bk3710_hwif->noprobe = 0;
+		palm_bk3710_hwif->tuneproc = &palm_bk3710_tune_drive;
+
+		palm_bk3710_hwif->noprobe = 0;
 #ifndef CONFIG_DAVINCI_BLK_DEV_CF
 #ifdef  CONFIG_BLK_DEV_IDEDMA
-	/* Just put this for using the ide-dma.c init code */
-	palm_bk3710_dummydata.extra = 0;
-	palm_bk3710_hwif->cds = &palm_bk3710_dummydata;
+                palm_bk3710_hwif->speedproc = &palm_bk3710_hostdma;
+		/* Just put this for using the ide-dma.c init code */
+		palm_bk3710_dummydata.extra = 0;
+		palm_bk3710_hwif->cds = &palm_bk3710_dummydata;
 
-	/* Setup up the memory map base for this instance of hwif */
-	palm_bk3710_hwif->mmio = 2;
-	palm_bk3710_hwif->ide_dma_check = palm_bk3710_checkdma;
-	palm_bk3710_hwif->ultra_mask = 0x7;	/* Ultra DMA Mode 2 max (input clk 76.5MHz) */
-	palm_bk3710_hwif->mwdma_mask = 0x7;
-	palm_bk3710_hwif->swdma_mask = 0;
-	palm_bk3710_hwif->dma_command =
-	    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE);
-	palm_bk3710_hwif->dma_status =
-	    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE) + 2;
-	palm_bk3710_hwif->dma_prdtable =
-	    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE) + 4;
-	palm_bk3710_hwif->drives[0].autodma = 1;
-	ide_setup_dma(palm_bk3710_hwif,
-		      IO_ADDRESS(IDE_PALM_REG_MMAP_BASE), 8);
+		/* Setup up the memory map base for this instance of hwif */
+		palm_bk3710_hwif->mmio = 0;
+		palm_bk3710_hwif->ide_dma_check = palm_bk3710_checkdma;
+		palm_bk3710_hwif->ultra_mask = 0x1f;	/* Ultra DMA Mode 4 Max
+						 (input clk 99MHz) */
+		palm_bk3710_hwif->mwdma_mask = 0x7;
+		palm_bk3710_hwif->swdma_mask = 0;
+		palm_bk3710_hwif->dma_command =
+		    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE);
+		palm_bk3710_hwif->dma_status =
+		    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE) + 2;
+		palm_bk3710_hwif->dma_prdtable =
+		    IO_ADDRESS(IDE_PALM_REG_MMAP_BASE) + 4;
+		palm_bk3710_hwif->drives[0].autodma = 1;
+		palm_bk3710_hwif->drives[1].autodma = 1;
+		ide_setup_dma(palm_bk3710_hwif,
+			      IO_ADDRESS(IDE_PALM_REG_MMAP_BASE), 8);
+		palm_bk3710_checkdma (&palm_bk3710_hwif->drives[0]);
+		palm_bk3710_checkdma (&palm_bk3710_hwif->drives[1]);
 #endif
 #endif
-	return 1;
+		ret = 0;
+	} else {
+		ret = -ENODEV;
+	}
+
+	return ret;
 }
 
 /*
@@ -488,8 +547,6 @@ int palm_bk3710_init(void)
  ******************************************************************************/
 int palm_bk3710_chipinit(void)
 {
-	int atacount = 0;
-
 	/* enable the reset_en of ATA controller so that when ata signals are brought
 	 * out , by writing into device config. at that time por_n signal should not be
 	 * 'Z' and have a stable value.
@@ -497,7 +554,7 @@ int palm_bk3710_chipinit(void)
 	palm_bk3710_base->config.miscctl = 0x0300;
 
 	/* wait for some time and deassert the reset of ATA Device. */
-	for (atacount = 0; atacount < 5; atacount++) ;
+	mdelay (100);
 
 	/* Deassert the Reset */
 	palm_bk3710_base->config.miscctl = 0x0200;
@@ -561,3 +618,8 @@ int palm_bk3710_chipinit(void)
 
 	return 1;
 }
+
+
+module_init(palm_bk3710_init);
+MODULE_LICENSE("GPL");
+

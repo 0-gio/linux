@@ -16,23 +16,13 @@ union _spi_device_cfg {
         unsigned int ckp0       : 1;
         unsigned int csp0       : 1;
         unsigned int ckph0      : 1;
-        unsigned int dd0        : 1;
+        unsigned int dd0        : 2;
         unsigned int reserved0  : 3;
         unsigned int ckp1       : 1;
         unsigned int csp1       : 1;
         unsigned int ckph1      : 1;
-        unsigned int dd1        : 1;
-        unsigned int reserved1  : 3;
-        unsigned int ckp2       : 1;
-        unsigned int csp2       : 1;
-        unsigned int ckph2      : 1;
-        unsigned int dd2        : 1;
-        unsigned int reserved2  : 3;
-        unsigned int ckp3       : 1;
-        unsigned int csp3       : 1;
-        unsigned int ckph3      : 1;
-        unsigned int dd3        : 1;
-        unsigned int reserved3  : 3;
+        unsigned int dd1        : 2;
+        unsigned int reserved2  : 19;
     } Bits;
 };
 

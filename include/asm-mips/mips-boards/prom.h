@@ -23,13 +23,11 @@
  *
  */
 
-#include <linux/env.h>
-
 #ifndef _MIPS_PROM_H
 #define _MIPS_PROM_H
 
 extern char *prom_getcmdline(void);
-/*--- extern char *prom_getenv(char *name); ---*/
+extern char *prom_getenv(char *name);
 extern void setup_prom_printf(int tty_no);
 extern void prom_printf(char *fmt, ...);
 extern void prom_init_cmdline(void);
@@ -47,5 +45,27 @@ struct prom_pmemblock {
         unsigned int size;  /* In bytes. */
         unsigned int type;  /* free or prom memory */
 };
+
+/*------------------------------------------------------------------------------------------*\
+ * Header WLAN - DECT - Config
+\*------------------------------------------------------------------------------------------*/
+#define UR8_MAX_CONFIG_ENTRIES  8
+#define IKANOS_MAX_CONFIG_ENTRIES  8
+
+enum wlan_dect_type {
+    WLAN,
+    DECT,
+    WLAN2
+};
+
+struct __attribute__ ((packed)) wlan_dect_config {
+    unsigned char           Version;        /*--- z.Z. 1 ---*/
+    enum  wlan_dect_type    Type :8;        /*--- 0 - WLAN; 1 - DECT ---*/
+    unsigned short          Len;            /*--- 384 - WLAN, 128 - DECT ---*/
+};
+
+extern void set_wlan_dect_config_address(unsigned int *pConfig);
+extern int get_wlan_dect_config(enum wlan_dect_type Type, unsigned char *buffer, unsigned short len);
+extern int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
 
 #endif /* !(_MIPS_PROM_H) */

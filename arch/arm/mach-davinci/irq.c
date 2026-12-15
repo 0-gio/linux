@@ -1,7 +1,7 @@
 /*
  * linux/arch/arm/mach-davinci/irq.c
  *
- * TI DaVinci INTC config file
+ * Interrupt handler for DaVinci boards.
  *
  * Copyright (C) 2006 Texas Instruments.
  *
@@ -17,145 +17,227 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  *
- *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, write to the Free Software
- *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  * ----------------------------------------------------------------------------
- *
  */
-
-#include <linux/config.h>
+#include <linux/kernel.h>
 #include <linux/init.h>
-#include <linux/module.h>
-#include <linux/sched.h>
 #include <linux/interrupt.h>
-#include <linux/ptrace.h>
+#include <linux/irq.h>
 
 #include <asm/hardware.h>
-#include <asm/irq.h>
 #include <asm/io.h>
-
 #include <asm/mach/irq.h>
-#include <asm/arch/irq.h>
-#include <asm/arch/irqs.h>
-#include <asm/arch/memory.h>
-#include <asm/arch/hardware.h>
-
-void intcInit(void);
-
-#define INTNUM                      DAVINCI_MAXIRQNUM
-#define EXCNUM                      ( 8 - 1 )
-#define INTC_NUM_INTS_ONE_REGISTER  32
-
-#define INTC_CLEAR_INTERRUPTS           0xFFFFFFFF
-/*--- #define INTC_IDT_BASE			DAVINCI_IRAM_VIRT ---*/
-#define INTC_IDT_BASE			        IRAM_VIRT      
-#define INTC_DISABLE_WHEN_CLEARED_MODE  0x4
-#define INTC_IRQ_ENTRY_RAW				0x2
-#define INTC_FIQ_ENTRY_RAW				0x1
-#define INTC_VECT_OFFSET				0x100
-
-volatile intc_registers *pintc = (intc_registers *) IO_ADDRESS(DAVINCI_ARM_INTC_BASE);
 
 
-void davinci_intcinit(void);
+#define IRQ_BIT(irq)		((irq) & 0x1f)
+
+#define FIQ_REG0_OFFSET		0x0000
+#define FIQ_REG1_OFFSET		0x0004
+#define IRQ_REG0_OFFSET		0x0008
+#define IRQ_REG1_OFFSET		0x000C
+#define IRQ_ENT_REG0_OFFSET	0x0018
+#define IRQ_ENT_REG1_OFFSET	0x001C
+#define IRQ_INCTL_REG_OFFSET	0x0020
+#define IRQ_EABASE_REG_OFFSET	0x0024
+#define IRQ_INTPRI0_REG_OFFSET	0x0030	/* intpri0..intpri7 */
+#define IRQ_INTPRI7_REG_OFFSET	0x004C
+
+static inline unsigned int davinci_irq_readl(int offset)
+{
+	return davinci_readl(DAVINCI_ARM_INTC_BASE + offset);
+}
+
+static inline void davinci_irq_writel(unsigned long value, int offset)
+{
+	davinci_writel(value, DAVINCI_ARM_INTC_BASE + offset);
+}
 
 /* Disable interrupt */
-static void davinci_xdisable_int(unsigned int intno)
+static void davinci_mask_irq(unsigned int irq)
 {
 	unsigned int mask;
+	u32 l;
 
-	if (intno < INTC_NUM_INTS_ONE_REGISTER) {
-		mask = 1 << intno;
-		pintc->eint0 &= ~mask;
-	} else if (intno <= INTNUM) {
-		mask = 1 << (intno - INTC_NUM_INTS_ONE_REGISTER);
-		pintc->eint1 &= ~mask;
+	mask = 1 << IRQ_BIT(irq);
+
+	if (irq > 31) {
+		l = davinci_irq_readl(IRQ_ENT_REG1_OFFSET);
+		l &= ~mask;
+		davinci_irq_writel(l, IRQ_ENT_REG1_OFFSET);
+	} else {
+		l = davinci_irq_readl(IRQ_ENT_REG0_OFFSET);
+		l &= ~mask;
+		davinci_irq_writel(l, IRQ_ENT_REG0_OFFSET);
 	}
 }
 
 /* Enable interrupt */
-static void davinci_xenable_int(unsigned int intno)
+static void davinci_unmask_irq(unsigned int irq)
 {
 	unsigned int mask;
-	if (intno < INTC_NUM_INTS_ONE_REGISTER) {
-		mask = 1 << intno;
-		pintc->eint0 |= mask;
-	} else if (intno <= INTNUM) {
-		mask = 1 << (intno - INTC_NUM_INTS_ONE_REGISTER);
-		pintc->eint1 |= mask;
+	u32 l;
+
+	mask = 1 << IRQ_BIT(irq);
+
+	if (irq > 31) {
+		l = davinci_irq_readl(IRQ_ENT_REG1_OFFSET);
+		l |= mask;
+		davinci_irq_writel(l, IRQ_ENT_REG1_OFFSET);
+	} else {
+		l = davinci_irq_readl(IRQ_ENT_REG0_OFFSET);
+		l |= mask;
+		davinci_irq_writel(l, IRQ_ENT_REG0_OFFSET);
 	}
 }
 
 /* EOI interrupt */
-void davinci_xeoi_pic(unsigned int intno)
+static void davinci_ack_irq(unsigned int irq)
 {
 	unsigned int mask;
-	if (intno < INTC_NUM_INTS_ONE_REGISTER) {
-		mask = 1 << intno;
-		pintc->irq0 = mask;
-	} else if (intno < INTNUM) {
-		mask = 1 << (intno - INTC_NUM_INTS_ONE_REGISTER);
-		pintc->irq1 = mask;
-	}
+
+	mask = 1 << IRQ_BIT(irq);
+
+	if (irq > 31)
+		davinci_irq_writel(mask, IRQ_REG1_OFFSET);
+	else
+		davinci_irq_writel(mask, IRQ_REG0_OFFSET);
 }
 
-static struct irqchip irqchip_0 = {
-	.ack = davinci_xeoi_pic,
-	.mask = davinci_xdisable_int,
-	.unmask = davinci_xenable_int,
+static struct irq_chip davinci_irq_chip_0 = {
+	.name	= "AINTC",
+	.ack	= davinci_ack_irq,
+	.mask	= davinci_mask_irq,
+	.unmask = davinci_unmask_irq,
 };
 
-void davinci_irq_init(void)
+
+/* FIQ are pri 0-1; otherwise 2-7, with 7 lowest priority */
+static const u8 default_priorities[DAVINCI_N_AINTC_IRQ] __initdata = {
+	[IRQ_VDINT0]		= 0,	/* always fiq */
+	[IRQ_VDINT1]		= 6,
+	[IRQ_VDINT2]		= 6,
+	[IRQ_HISTINT]		= 6,
+	[IRQ_H3AINT]		= 6,
+	[IRQ_PRVUINT]		= 6,
+	[IRQ_RSZINT]		= 6,
+	[7]			= 7,
+	[IRQ_VENCINT]		= 6,
+	[IRQ_ASQINT]		= 6,
+	[IRQ_IMXINT]		= 6,
+	[IRQ_VLCDINT]		= 6,
+	[IRQ_USBINT]		= 4,
+	[IRQ_EMACINT]		= 4,
+	[14]			= 7,
+	[15]			= 7,
+	[IRQ_CCINT0]		= 5,	/* dma */
+	[IRQ_CCERRINT]		= 5,	/* dma */
+	[IRQ_TCERRINT0]		= 5,	/* dma */
+	[IRQ_TCERRINT]		= 5,	/* dma */
+	[IRQ_PSCIN]		= 7,
+	[21]			= 7,
+	[IRQ_IDE]		= 4,
+	[23]			= 7,
+	[IRQ_MBXINT]		= 7,
+	[IRQ_MBRINT]		= 7,
+	[IRQ_MMCINT]		= 7,
+	[IRQ_SDIOINT]		= 7,
+	[28]			= 7,
+	[IRQ_DDRINT]		= 7,
+	[IRQ_AEMIFINT]		= 7,
+	[IRQ_VLQINT]		= 4,
+	[IRQ_TINT0_TINT12]	= 2,	/* free run timer */
+	[IRQ_TINT0_TINT34]	= 2,	/* hi res timer */
+	[IRQ_TINT1_TINT12]	= 7,	/* DSP timer */
+	[IRQ_TINT1_TINT34]	= 2,	/* system tick */
+	[IRQ_PWMINT0]		= 7,
+	[IRQ_PWMINT1]		= 7,
+	[IRQ_PWMINT2]		= 7,
+	[IRQ_I2C]		= 3,
+	[IRQ_UARTINT0]		= 3,
+	[IRQ_UARTINT1]		= 3,
+	[IRQ_UARTINT2]		= 3,
+	[IRQ_SPINT0]		= 3,
+	[IRQ_SPINT1]		= 3,
+	[45]			= 7,
+	[IRQ_DSP2ARM0]		= 4,
+	[IRQ_DSP2ARM1]		= 4,
+#if defined(CONFIG_INPUT_DIRECT_IR) && (CONFIG_INPUT_DIRECT_IR_GPIO==0)
+	[IRQ_GPIO0]		= 1,
+#else /*--- #ifdef CONFIG_INPUT_DIRECT_IR ---*/
+	[IRQ_GPIO0]		= 7,
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_INPUT_DIRECT_IR ---*/
+	[IRQ_GPIO1]		= 7,
+	[IRQ_GPIO2]		= 7,
+	[IRQ_GPIO3]		= 7,
+	[IRQ_GPIO4]		= 7,
+	[IRQ_GPIO5]		= 7,
+	[IRQ_GPIO6]		= 7,
+	[IRQ_GPIO7]		= 7,
+#if defined(CONFIG_INPUT_DIRECT_IR) && (CONFIG_INPUT_DIRECT_IR_GPIO==7)
+	[IRQ_GPIO7]		= 1,
+#else /*--- #ifdef CONFIG_INPUT_DIRECT_IR ---*/
+	[IRQ_GPIO7]		= 7,
+#endif /*--- #else ---*/ /*--- #ifdef CONFIG_INPUT_DIRECT_IR ---*/
+	[IRQ_GPIOBNK0]		= 7,
+	[IRQ_GPIOBNK1]		= 7,
+	[IRQ_GPIOBNK2]		= 7,
+	[IRQ_GPIOBNK3]		= 7,
+	[IRQ_GPIOBNK4]		= 7,
+	[IRQ_COMMTX]		= 7,
+	[IRQ_COMMRX]		= 7,
+	[IRQ_EMUINT]		= 7,
+};
+
+/* ARM Interrupt Controller Initialization */
+void __init davinci_irq_init(const u8 priority[DAVINCI_N_AINTC_IRQ])
 {
-	int i;
-	unsigned int *ptr = (unsigned int *)INTC_IDT_BASE;
+	unsigned	i;
 
-	davinci_intcinit();
-
-	ptr += INTC_VECT_OFFSET / (sizeof(*ptr));
-
-	for (i = 0; i < INTNUM; i++) {
-		if (i == 0) {
-			*ptr = 0xFFFFFFFF;
-		} else {
-			*ptr = i - 1;
-		}
-		ptr++;
-	}
-	/* Proggam the irqchip structures for ARM INTC */
-
-	for (i = 0; i < NR_IRQS; i++) {
-                if (i != IRQ_TINT1_TINT34)
-                        set_irq_handler(i, do_edge_IRQ);
-                else
-                        set_irq_handler(i, do_level_IRQ);
-		set_irq_chip(i, &irqchip_0);
-		set_irq_flags(i, IRQF_VALID | IRQF_PROBE);
-	}
-}
-
-/* Interrupt Controller Initialize */
-void davinci_intcinit(void)
-{
-	/* Clear all interrupt requests - write 1 to clear the interrupt */
-	pintc->fiq0 = pintc->irq0 = INTC_CLEAR_INTERRUPTS;
-	pintc->fiq1 = pintc->irq1 = INTC_CLEAR_INTERRUPTS;
+	/* Clear all interrupt requests */
+	davinci_irq_writel(~0x0, FIQ_REG0_OFFSET);
+	davinci_irq_writel(~0x0, FIQ_REG1_OFFSET);
+	davinci_irq_writel(~0x0, IRQ_REG0_OFFSET);
+	davinci_irq_writel(~0x0, IRQ_REG1_OFFSET);
 
 	/* Disable all interrupts */
-	pintc->eint0 = pintc->eint1 = 0;
+	davinci_irq_writel(0x0, IRQ_ENT_REG0_OFFSET);
+	davinci_irq_writel(0x0, IRQ_ENT_REG1_OFFSET);
 
 	/* Interrupts disabled immediately. IRQ entry reflects all interrupts */
-	pintc->inctl = 0;
+	davinci_irq_writel(0x0, IRQ_INCTL_REG_OFFSET);
 
-	/* Set vector table base address
-	 * last two bits are zero which means 4 byte entry */
-	pintc->eabase = (unsigned int)INTC_VECT_OFFSET;
+	/* we don't use the hardware vector table, just its entry addresses */
+	davinci_irq_writel(0, IRQ_EABASE_REG_OFFSET);
 
+	/* Clear all interrupt requests */
+	davinci_irq_writel(~0x0, FIQ_REG0_OFFSET);
+	davinci_irq_writel(~0x0, FIQ_REG1_OFFSET);
+	davinci_irq_writel(~0x0, IRQ_REG0_OFFSET);
+	davinci_irq_writel(~0x0, IRQ_REG1_OFFSET);
 
-	/* Clear all interrupt requests - write 1 to clear the interrupt */
-	pintc->fiq0 = pintc->irq0 = INTC_CLEAR_INTERRUPTS;
-	pintc->fiq1 = pintc->irq1 = INTC_CLEAR_INTERRUPTS;
+	/* initialize irq priorities from hw default all=7 */
+	if (priority == NULL)
+		priority = default_priorities;
 
-	return;
+	for (i = IRQ_INTPRI0_REG_OFFSET; i <= IRQ_INTPRI7_REG_OFFSET; i += 4) {
+		unsigned	j;
+		u32		pri;
+
+		for (j = 0, pri = 0; j < 32; j += 4, priority++)
+			pri |= (*priority & 0x07) << j;
+		davinci_irq_writel(pri, i);
+	}
+
+	/* set up genirq dispatch for ARM INTC */
+	for (i = 0; i < DAVINCI_N_AINTC_IRQ; i++) {
+		set_irq_chip(i, &davinci_irq_chip_0);
+		set_irq_flags(i, IRQF_VALID | IRQF_PROBE);
+                if (i != IRQ_TINT1_TINT34)
+                        set_irq_handler(i, handle_edge_irq);
+                else
+                        set_irq_handler(i, handle_level_irq);
+	}
 }

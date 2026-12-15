@@ -22,6 +22,12 @@
  * before sending, make sure that is at least one.
  */
 #define MESSAGE_AGE_INCR	((HZ < 256) ? 1 : (HZ/256))
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+#if CONFIG_MCAST_AP_SUPPORT
+//extern void ap2apDelAllMulticastEntries (void);
+void (*ap2apDelAllMulticastEntries_ptr) (void) = NULL;
+#endif
+#endif
 
 static const char *br_port_state_names[] = {
 	[BR_STATE_DISABLED] = "disabled", 
@@ -108,6 +114,11 @@ static void br_root_selection(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
 	u16 root_port = 0;
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+#if CONFIG_MCAST_AP_SUPPORT
+        (*ap2apDelAllMulticastEntries_ptr)();
+#endif
+#endif
 
 	list_for_each_entry(p, &br->port_list, list) {
 		if (br_should_become_root_port(p, root_port))
@@ -457,3 +468,8 @@ void br_received_tcn_bpdu(struct net_bridge_port *p)
 		br_topology_change_acknowledge(p);
 	}
 }
+#if defined(CONFIG_FUSIV_KERNEL_AP_2_AP) || defined(CONFIG_FUSIV_KERNEL_AP_2_AP_MODULE)
+#if CONFIG_MCAST_AP_SUPPORT
+        EXPORT_SYMBOL(ap2apDelAllMulticastEntries_ptr);
+#endif
+#endif

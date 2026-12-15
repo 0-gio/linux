@@ -16,7 +16,6 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA 
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_SMP
 #define __SMP__
 #endif /*--- #ifdef CONFIG_SMP ---*/
@@ -24,17 +23,38 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <asm/fcntl.h>
-#include <linux/devfs_fs_kernel.h>
+/*--- #include <linux/devfs_fs_kernel.h> ---*/
 #include <linux/mtd/mtd.h>
 #include <linux/tffs.h>
 #include <linux/errno.h>
 #include <linux/vmalloc.h>
 #include <linux/zlib.h>
+#include <linux/fs.h>
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 /*--- #define TFFS_DEBUG ---*/
 #include "tffs_local.h"
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+__inline int MTD_READ(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
+    if(TFFS_mtd->read == NULL) {
+        printk("[MTD_READ] mtd_info->read is NULL\n");
+        return -EFAULT;
+    }
+	return (*TFFS_mtd->read)(TFFS_mtd, from, len, retlen, buf);
+}
+
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+__inline int MTD_WRITE(struct mtd_info *TFFS_mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
+    if(TFFS_mtd->read == NULL) {
+        printk("[MTD_WRITE] mtd_info->read is NULL\n");
+        return -EFAULT;
+    }
+	return (*TFFS_mtd->write)(TFFS_mtd, from, len, retlen, buf);
+}
 
 /*--- static unsigned int test_count; ---*/
 

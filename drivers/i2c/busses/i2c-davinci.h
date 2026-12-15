@@ -98,42 +98,42 @@
 * Register Overlay Structure
 \**************************************************************************/
 typedef struct {
-	volatile u16 icoar;
-	volatile u8 rsvd0[2];
-	volatile u16 icimr;
-	volatile u8 rsvd1[2];
-	volatile u16 icstr;
-	volatile u8 rsvd2[2];
-	volatile u16 icclkl;
-	volatile u8 rsvd3[2];
-	volatile u16 icclkh;
-	volatile u8 rsvd4[2];
-	volatile u16 iccnt;
-	volatile u8 rsvd5[2];
-	volatile u16 icdrr;
-	volatile u8 rsvd6[2];
-	volatile u16 icsar;
-	volatile u8 rsvd7[2];
-	volatile u16 icdxr;
-	volatile u8 rsvd8[2];
-	volatile u16 icmdr;
-	volatile u8 rsvd9[2];
-	volatile u16 icivr;
-	volatile u8 rsvd10[2];
-	volatile u16 icemdr;
-	volatile u8 rsvd11[2];
-	volatile u16 icpsc;
-	volatile u8 rsvd12[2];
-	volatile u16 icpid1;
-	volatile u8 rsvd13[2];
-	volatile u16 icpid2;
-	volatile u8 rsvd14[14];
-	volatile u32 ipcfunc;
-	volatile u32 icpdir;
-	volatile u32 icpdin;
-	volatile u32 icpdout;
-	volatile u32 icpdset;
-	volatile u32 icpdclr;
+	u16 icoar;
+	u8 rsvd0[2];
+	u16 icimr;
+	u8 rsvd1[2];
+	u16 icstr;
+	u8 rsvd2[2];
+	u16 icclkl;
+	u8 rsvd3[2];
+	u16 icclkh;
+	u8 rsvd4[2];
+	u16 iccnt;
+	u8 rsvd5[2];
+	u16 icdrr;
+	u8 rsvd6[2];
+	u16 icsar;
+	u8 rsvd7[2];
+	u16 icdxr;
+	u8 rsvd8[2];
+	u16 icmdr;
+	u8 rsvd9[2];
+	u16 icivr;
+	u8 rsvd10[2];
+	u16 icemdr;
+	u8 rsvd11[2];
+	u16 icpsc;
+	u8 rsvd12[2];
+	u16 icpid1;
+	u8 rsvd13[2];
+	u16 icpid2;
+	u8 rsvd14[14];
+	u32 ipcfunc;
+	u32 icpdir;
+	u32 icpdin;
+	u32 icpdout;
+	u32 icpdset;
+	u32 icpdclr;
 } davinci_i2cregs;
 
 /**************************************************************************\
@@ -142,9 +142,15 @@ typedef struct {
 typedef volatile davinci_i2cregs *davinci_i2cregsovly;
 
 struct i2c_davinci_device {
-	int cmd_complete, cmd_err;
+	int cmd_err;
+	struct completion cmd_complete;
 	wait_queue_head_t cmd_wait;
 	u8 *buf;
 	size_t buf_len;
 	davinci_i2cregsovly regs;
+
+	int irq;
+	struct i2c_adapter	adapter;
+	struct clk              *clk;
+	struct device           *dev;
 };

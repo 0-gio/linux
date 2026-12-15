@@ -2,7 +2,7 @@
  * Routines common to all CFI-type probes.
  * (C) 2001-2003 Red Hat, Inc.
  * GPL'd
- * $Id: gen_probe.c,v 1.22 2005/01/24 23:49:50 rmk Exp $
+ * $Id: gen_probe.c,v 1.24 2005/11/07 11:14:23 gleixner Exp $
  */
 
 #include <linux/kernel.h>
@@ -12,15 +12,6 @@
 #include <linux/mtd/map.h>
 #include <linux/mtd/cfi.h>
 #include <linux/mtd/gen_probe.h>
-
-/*--- #define DEBUG_GEN_PROBE ---*/ 
-
-#if defined(DEBUG_GEN_PROBE)
-#define DBG_GEN_PROBE(...)      printk(KERN_NOTICE __VA_ARGS__)
-#else
-#define DBG_GEN_PROBE(...)  
-#endif
-
 
 static struct mtd_info *check_cmd_set(struct map_info *, int);
 static struct cfi_private *genprobe_ident_chips(struct map_info *map,
@@ -33,26 +24,31 @@ struct mtd_info *mtd_do_chip_probe(struct map_info *map, struct chip_probe *cp)
 	struct mtd_info *mtd = NULL;
 	struct cfi_private *cfi;
 
-    DBG_GEN_PROBE("[mtd_do_chip_probe] map %p\n", map);
 	/* First probe the map to see if we have CFI stuff there. */
 	cfi = genprobe_ident_chips(map, cp);
-	
+
 	if (!cfi)
 		return NULL;
 
 	map->fldrv_priv = cfi;
 	/* OK we liked it. Now find a driver for the command set it talks */
 
-    DBG_GEN_PROBE("[mtd_do_chip_probe] check_cmd_set\n");
 	mtd = check_cmd_set(map, 1); /* First the primary cmdset */
 	if (!mtd)
 		mtd = check_cmd_set(map, 0); /* Then the secondary */
-	
-	if (mtd)
+
+	if (mtd) {
+		if (mtd->size > map->size) {
+			printk(KERN_WARNING "Reducing visibility of %ldKiB chip to %ldKiB\n",
+			       (unsigned long)mtd->size >> 10, 
+			       (unsigned long)map->size >> 10);
+			mtd->size = map->size;
+		}
 		return mtd;
+	}
 
 	printk(KERN_WARNING"gen_probe: No supported Vendor Command Set found\n");
-	
+
 	kfree(cfi->cfiq);
 	kfree(cfi);
 	map->fldrv_priv = NULL;
@@ -71,36 +67,26 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 
 	memset(&cfi, 0, sizeof(cfi));
 
-    DBG_GEN_PROBE("[genprobe_ident_chips] map name %s\n", map->name);
-	/* Call the probetype-specific code with all permutations of 
+	/* Call the probetype-specific code with all permutations of
 	   interleave and device type, etc. */
 	if (!genprobe_new_chip(map, cp, &cfi)) {
 		/* The probe didn't like it */
 		printk(KERN_DEBUG "%s: Found no %s device at location zero\n",
 		       cp->name, map->name);
 		return NULL;
-	}		
+	}
 
-#if 0 
-    /* Let the CFI probe routine do this sanity check. The Intel and AMD
-	   probe routines won't ever return a broken CFI structure anyway,
-	   because they make them up themselves. */
+#if 0 /* Let the CFI probe routine do this sanity check. The Intel and AMD
+	 probe routines won't ever return a broken CFI structure anyway,
+	 because they make them up themselves.
+      */
 	if (cfi.cfiq->NumEraseRegions == 0) {
 		printk(KERN_WARNING "Number of erase regions is zero\n");
 		kfree(cfi.cfiq);
 		return NULL;
 	}
 #endif
-    DBG_GEN_PROBE("[genprobe_ident_chips] cfi.cfiq->DevSize %d\n", cfi.cfiq->DevSize);
-
 	cfi.chipshift = cfi.cfiq->DevSize;
-
-#if CONFIG_ARCH_DAVINCI
-    /*--- am VideoFritz ist die höchste Adressleitung nicht angeschlossen ---*/
-    if ((CONFIG_MTD_PHYSMAP_LEN == 0x01000000) && (cfi.cfiq->DevSize == 25))
-	    cfi.chipshift--;
-#endif
-
 
 	if (cfi_interleave_is_1(&cfi)) {
 		;
@@ -113,15 +99,20 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 	} else {
 		BUG();
 	}
-		
+
 	cfi.numchips = 1;
 
-	/* 
-	 * Allocate memory for bitmap of valid chips. 
-	 * Align bitmap storage size to full byte. 
-	 */ 
+	/*
+	 * Allocate memory for bitmap of valid chips.
+	 * Align bitmap storage size to full byte.
+	 */
 	max_chips = map->size >> cfi.chipshift;
-	mapsize = (max_chips / 8) + ((max_chips % 8) ? 1 : 0);
+	if (!max_chips) {
+		printk(KERN_WARNING "NOR chip too large to fit in mapping. Attempting to cope...\n");
+		max_chips = 1;
+	}
+
+	mapsize = (max_chips + BITS_PER_LONG-1) / BITS_PER_LONG;
 	chip_map = kmalloc(mapsize, GFP_KERNEL);
 	if (!chip_map) {
 		printk(KERN_WARNING "%s: kmalloc failed for CFI chip map\n", map->name);
@@ -139,12 +130,11 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 	 */
 
 	for (i = 1; i < max_chips; i++) {
-        DBG_GEN_PROBE("[genprobe_ident_chips] 2\n");
 		cp->probe_chip(map, i << cfi.chipshift, chip_map, &cfi);
 	}
 
 	/*
-	 * Now allocate the space for the structures we need to return to 
+	 * Now allocate the space for the structures we need to return to
 	 * our caller, and copy the appropriate data into them.
 	 */
 
@@ -160,13 +150,10 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 	memcpy(retcfi, &cfi, sizeof(cfi));
 	memset(&retcfi->chips[0], 0, sizeof(struct flchip) * cfi.numchips);
 
-    DBG_GEN_PROBE("[genprobe_ident_chips] 3 cfi.numchips %d max_chips %d\n", cfi.numchips, max_chips);
 	for (i = 0, j = 0; (j < cfi.numchips) && (i < max_chips); i++) {
-        printk("[genprobe_ident_chips] 4 i %d j %d\n", i, j);
 		if(test_bit(i, chip_map)) {
 			struct flchip *pchip = &retcfi->chips[j++];
 
-            printk("[genprobe_ident_chips] 5 i %d j %d\n", i, j);
 			pchip->start = (i << cfi.chipshift);
 			pchip->state = FL_READY;
 			init_waitqueue_head(&pchip->wq);
@@ -179,7 +166,7 @@ static struct cfi_private *genprobe_ident_chips(struct map_info *map, struct chi
 	return retcfi;
 }
 
-	
+
 static int genprobe_new_chip(struct map_info *map, struct chip_probe *cp,
 			     struct cfi_private *cfi)
 {
@@ -187,25 +174,20 @@ static int genprobe_new_chip(struct map_info *map, struct chip_probe *cp,
 	int max_chips = map_bankwidth(map); /* And minimum 1 */
 	int nr_chips, type;
 
-    DBG_GEN_PROBE("[genprobe_new_chip] map 0x%p map->size 0x%lx map->name %s\n", map, map->size, map->name);
-    DBG_GEN_PROBE("[genprobe_new_chip] min_chips %d max_chips %d\n", min_chips, max_chips);
 	for (nr_chips = max_chips; nr_chips >= min_chips; nr_chips >>= 1) {
 
 		if (!cfi_interleave_supported(nr_chips))
 		    continue;
 
 		cfi->interleave = nr_chips;
-        DBG_GEN_PROBE("[genprobe_new_chip] cfi->interleave %d\n", cfi->interleave);
 
 		/* Minimum device size. Don't look for one 8-bit device
 		   in a 16-bit bus, etc. */
 		type = map_bankwidth(map) / nr_chips;
-        DBG_GEN_PROBE("[genprobe_new_chip] map_bankwidth %d type %d\n", map_bankwidth(map), type);
 
 		for (; type <= CFI_DEVICETYPE_X32; type<<=1) {
 			cfi->device_type = type;
 
-            DBG_GEN_PROBE("[genprobe_new_chip] call probe_chip\n");
 			if (cp->probe_chip(map, 0, NULL, cfi))
 				return 1;
 		}
@@ -219,30 +201,33 @@ extern cfi_cmdset_fn_t cfi_cmdset_0001;
 extern cfi_cmdset_fn_t cfi_cmdset_0002;
 extern cfi_cmdset_fn_t cfi_cmdset_0020;
 
-static inline struct mtd_info *cfi_cmdset_unknown(struct map_info *map, 
+static inline struct mtd_info *cfi_cmdset_unknown(struct map_info *map,
 						  int primary)
 {
 	struct cfi_private *cfi = map->fldrv_priv;
 	__u16 type = primary?cfi->cfiq->P_ID:cfi->cfiq->A_ID;
-#if defined(CONFIG_MODULES) && defined(HAVE_INTER_MODULE)
-	char probename[32];
+#ifdef CONFIG_MODULES
+	char probename[16+sizeof(MODULE_SYMBOL_PREFIX)];
 	cfi_cmdset_fn_t *probe_function;
 
-	sprintf(probename, "cfi_cmdset_%4.4X", type);
-		
-	probe_function = inter_module_get_request(probename, probename);
+	sprintf(probename, MODULE_SYMBOL_PREFIX "cfi_cmdset_%4.4X", type);
+
+	probe_function = __symbol_get(probename);
+	if (!probe_function) {
+		request_module(probename + sizeof(MODULE_SYMBOL_PREFIX) - 1);
+		probe_function = __symbol_get(probename);
+	}
 
 	if (probe_function) {
 		struct mtd_info *mtd;
 
 		mtd = (*probe_function)(map, primary);
 		/* If it was happy, it'll have increased its own use count */
-		inter_module_put(probename);
+		symbol_put_addr(probe_function);
 		return mtd;
 	}
 #endif
-	printk(KERN_NOTICE "Support for command set %04X not present\n",
-	       type);
+	printk(KERN_NOTICE "Support for command set %04X not present\n", type);
 
 	return NULL;
 }
@@ -251,20 +236,17 @@ static struct mtd_info *check_cmd_set(struct map_info *map, int primary)
 {
 	struct cfi_private *cfi = map->fldrv_priv;
 	__u16 type = primary?cfi->cfiq->P_ID:cfi->cfiq->A_ID;
-	
+
 	if (type == P_ID_NONE || type == P_ID_RESERVED)
 		return NULL;
 
 	switch(type){
-		/* Urgh. Ifdefs. The version with weak symbols was
-		 * _much_ nicer. Shame it didn't seem to work on
-		 * anything but x86, really.
-		 * But we can't rely in inter_module_get() because
-		 * that'd mean we depend on link order.
-		 */
+		/* We need these for the !CONFIG_MODULES case,
+		   because symbol_get() doesn't work there */
 #ifdef CONFIG_MTD_CFI_INTELEXT
 	case 0x0001:
 	case 0x0003:
+	case 0x0200:
 		return cfi_cmdset_0001(map, primary);
 #endif
 #ifdef CONFIG_MTD_CFI_AMDSTD
@@ -275,9 +257,9 @@ static struct mtd_info *check_cmd_set(struct map_info *map, int primary)
         case 0x0020:
 		return cfi_cmdset_0020(map, primary);
 #endif
+	default:
+		return cfi_cmdset_unknown(map, primary);
 	}
-
-	return cfi_cmdset_unknown(map, primary);
 }
 
 MODULE_LICENSE("GPL");

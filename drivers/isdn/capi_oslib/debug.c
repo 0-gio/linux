@@ -128,6 +128,9 @@ char *CAPI_MESSAGE_NAME(unsigned char Command, unsigned char SubCommand) {
 \*------------------------------------------------------------------------------------------*/
 #if defined(OSLIB_DEBUG)
 void CapiTrace(unsigned char *Msg, void (*print)(const char *, ...)) {
+#if defined(OSLIB_MSGDEBUG)
+    int len = Msg[0] + (Msg[1] << 8), i;
+    unsigned char test = 0;
     print("[%u %s:", Msg[2] | (Msg[3] << 8), CAPI_MESSAGE_NAME(Msg[4], Msg[5]) + 1);
     print("len=%u Nr.=%u", Msg[0] | (Msg[1] << 8), Msg[6] | (Msg[7] << 8));
     if(Msg[4] == CAPI_DATA_B3 && (Msg[5] == CAPI_CONF || Msg[5] == CAPI_RESP)) {
@@ -136,7 +139,28 @@ void CapiTrace(unsigned char *Msg, void (*print)(const char *, ...)) {
         print(" NCCI=%x len=%u Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  /* NCCI */
                                        Msg[16] | (Msg[17] << 8),  /* Data len */ Msg[18] | (Msg[19] << 8));
     }
+    if((Msg[4] == CAPI_DATA_B3) && ((Msg[5] == CAPI_IND) || (Msg[5] == CAPI_REQ))) {
+        unsigned datalen = Msg[16] | (Msg[17] << 8);
+        unsigned char *data =  (unsigned char *)(Msg[12] | (Msg[13] << 8) | (Msg[14] << 16) | (Msg[15] << 24));
+        for(i = 0 && data; i < datalen; i++) {
+            test |= data[i];
+        }
+        if(test) {
+            print("]\nData(%d)[", datalen);
+            if(datalen > 80) datalen=80;
+            while(datalen--) {
+                printk("0x%02x ", *data++);
+            }
+            print("]\n");
+        }
+    }
+    print("]\nMsg[");
+    if(len > 80) len=80;
+    while(len--) {
+        printk("0x%02x ", *Msg++);
+    }
     print("]\n");
+#endif/*--- #if defined(OSLIB_MSGDEBUG) ---*/
 }
 #endif /*--- #if defined(OSLIB_DEBUG) ---*/
 

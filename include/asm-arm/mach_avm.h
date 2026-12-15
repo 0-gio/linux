@@ -43,9 +43,14 @@
 \*------------------------------------------------------------------------------------------*/
 
 /*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+#define MAX_ENV_ENTRY               256
+#define FLASH_ENV_ENTRY_SIZE        64
+
+
+/*------------------------------------------------------------------------------------------*\
  * OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO OHIO 
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_MIPS_OHIO
 
 /*------------------------------------------------------------------------------------------*\
@@ -72,11 +77,6 @@ enum _avm_clock_id {
 #define avm_set_clock               ohio_set_clock
 #define avm_get_clock_notify        ohio_get_clock_notify
 #define avm_set_system_clock_notify ohio_set_system_clock_notify
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-#define MAX_ENV_ENTRY               256
-#define FLASH_ENV_ENTRY_SIZE        64
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -150,7 +150,6 @@ int avm_urlader_env_defrag(void);
 /*------------------------------------------------------------------------------------------*\
  * AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 AR7 
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_MIPS_AR7
 
 /*------------------------------------------------------------------------------------------*\
@@ -255,7 +254,6 @@ int avm_urlader_env_defrag(void);
 /*------------------------------------------------------------------------------------------*\
  * UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 UR8 
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_MIPS_UR8
 
 /*------------------------------------------------------------------------------------------*\
@@ -359,13 +357,11 @@ int avm_urlader_env_defrag(void);
 #define avm_int_ctrl_irq_pacing_set         ur8int_ctrl_irq_pacing_set
 #define avm_nsec_timer                      ur8_nsec_timer
 
-#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
-
+#endif /*--- #ifdef CONFIG_MIPS_OHIO ---*/
 
 /*------------------------------------------------------------------------------------------*\
- * DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI 
+ * DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI DAVINCI
 \*------------------------------------------------------------------------------------------*/
-#include <linux/config.h>
 #ifdef CONFIG_ARCH_DAVINCI
 
 /*------------------------------------------------------------------------------------------*\
@@ -413,7 +409,10 @@ int avm_urlader_env_defrag(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach-davinci/hw_gpio.h> ---*/
+#include <asm/io.h>
+#include <asm/arch/irqs.h>
+#include <asm/arch/hardware.h>
+#include <asm/arch/gpio.h>
 /*--- #include <asm/mach-davinci/davinci_gpio.h> ---*/
 
 #define avm_gpio_init        davinci_gpio_init
@@ -438,7 +437,7 @@ int avm_urlader_env_defrag(void);
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 /*--- #include <asm/mach-davinci/hw_reset.h> ---*/
-/*--- #include <asm/mach-davinci/davinci_reset.h> ---*/
+/*--- #include <asm/mach/davinci_reset.h> ---*/
 
 #define avm_reset_init                      davinci_reset_init
 #define avm_take_device_out_of_reset        davinci_take_device_out_of_reset
@@ -450,7 +449,7 @@ int avm_urlader_env_defrag(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach-davinci/davinci_vlynq.h> ---*/
+/*--- #include <asm/mach/davinci_vlynq.h> ---*/
 
 #define avm_vlynq_init                      davinci_vlynq_init
 #define avm_vlynq_init_link                 davinci_vlynq_init_link
@@ -459,7 +458,6 @@ int avm_urlader_env_defrag(void);
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-/*--- #include <asm/mach-davinci/davinciint.h> ---*/
 
 #define avm_int_init                        davinciint_init
 #define avm_int_set_type                    davinciint_set_type
@@ -470,7 +468,6 @@ int avm_urlader_env_defrag(void);
 #define avm_nsec_timer                      davinci_nsec_timer
 
 #endif /*--- #ifdef CONFIG_ARCH_DAVINCI ---*/
-
 
 
 

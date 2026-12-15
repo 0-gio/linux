@@ -248,8 +248,8 @@ unsigned int LOCAL_CAPI_RELEASE(enum _capi_source capi_source, unsigned int Appl
     }
     LA->InUse = _entry_release_pending;
 
-    *(unsigned short *)(RELEASE_REQ+0) = sizeof(RELEASE_REQ);      /*----- Len --###*/
-    *(unsigned short *)(RELEASE_REQ+2) = (unsigned short)ApplId;
+    SET_WORD( (RELEASE_REQ+0), sizeof(RELEASE_REQ));      /*----- Len --###*/
+    SET_WORD( (RELEASE_REQ+2), (unsigned short)ApplId);
     *(unsigned char  *)(RELEASE_REQ+4) = 0xfe;                     /*----- command --###*/
     *(unsigned char  *)(RELEASE_REQ+5) = 0x80;                     /*----- subcommand --###*/
 
@@ -342,7 +342,10 @@ unsigned char *LOCAL_CAPI_GET_BUFFER(enum _capi_source capi_source, unsigned int
 unsigned int LOCAL_CAPI_PUT_MESSAGE(enum _capi_source capi_source, unsigned int ApplId, unsigned char *CapiMessage) {
     /*--- unsigned char *Buffer; ---*/
     struct _local_capi_appl *LA;
-    /*--- DEB_INFO("CAPI_PUT_MESSAGE(ApplId=%u, CapiMessage=%X, %X, %X ...\n", ApplId, CapiMessage[0], CapiMessage[1], CapiMessage[2]); ---*/
+    unsigned int len = copy_word_from_le_unaligned(CapiMessage);
+#if defined(OSLIB_DEBUG)
+    CapiTrace(CapiMessage, printk);
+#endif/*--- #if defined(OSLIB_DEBUG) ---*/
 
     LA = &LocalCapiAppl[capi_source][ApplId - 1];
     if(LA->InUse != _entry_in_use_) {
@@ -455,6 +458,12 @@ unsigned int LOCAL_CAPI_GET_MESSAGE(enum _capi_source capi_source, unsigned int 
     if(Count == 0)
         return ERR_QueueEmpty;
 
+    {
+        unsigned int len = copy_word_from_le_unaligned(*pCapiMessage);
+#if defined(OSLIB_DEBUG)
+        CapiTrace(*pCapiMessage, printk);
+#endif/*--- #if defined(OSLIB_DEBUG) ---*/
+    }
     return ERR_NoError;
 }
 
