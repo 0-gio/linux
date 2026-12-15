@@ -73,6 +73,7 @@ sw_ops_t port_sysp_sw =
     .init = port_sysp_sw_init,
     .uninit = port_sysp_sw_uninit,
     .mux_port_rx = mux_get_rx_index,    // external switch does not have demux
+    .mux_free = mux_index_sw_free,
     .stats_get = port_generic_stats_get,
     .port_id_on_sw = port_sysp_sw_port_id_on_sw,
 };

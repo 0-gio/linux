@@ -13,13 +13,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-#if defined(CONFIG_BCM_BCA_EXTINTR)
-			ext_irq = <&bca_extintr 0 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-#else
-			ext_irq-gpio = <&gpioc 0 GPIO_ACTIVE_LOW>;
-			interrupt-parent = <&gpioc>;
-			interrupts = <0 IRQ_TYPE_EDGE_FALLING>;
-#endif
+			ext_irq = <&bca_extintr 0 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -28,61 +22,41 @@
 			};
 			release {
 				reset = <0>;
-			};
+			};	
 		};
 		ses_button {
-#if defined(CONFIG_BCM_BCA_EXTINTR)
-			ext_irq = <&bca_extintr 1 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-#else
-			ext_irq-gpio = <&gpioc 1 GPIO_ACTIVE_LOW>;
-			interrupt-parent = <&gpioc>;
-			interrupts = <1 IRQ_TYPE_EDGE_FALLING>;
-#endif
+			ext_irq = <&bca_extintr 1 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
 			};
 		};
 	};
-
-
-};
-
-&i2c0_gpio {
-	status = "okay";
-	gpios = <&gpioc 72 0 &gpioc 73 0>;/* sda and scl */
 };
 
 &switch0 {
-    /* Port PHY mapping:
-            port_imp -8#0- port_gphy0 <--> phy_gphy0
-                      # 1- port_gphy1 <--> phy_gphy1
-                      # 2- port_gphy2 <--> phy_gphy2
-                      # 3- port_gphy3 <--> phy_gphy3
-                      ##4- port_gphy4 <--> phy_gphy4
-    */
         ports {
-                port_gphy0 {
+                port0@0 {
                         network-leds = <&led0 &led1 &led10>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         network-leds = <&led2 &led3 &led11>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         network-leds = <&led4 &led5 &led12>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         network-leds = <&led6 &led7 &led13>;
                         status = "okay";
                 };
 
-                port_gphy4 {
+                port4@4 {
                         network-leds = <&led8 &led14>;
                         status = "okay";
                 };
@@ -93,7 +67,6 @@
 	wan-data-led = <&led15>;
 	wan-data-fail-led = <&led17>;
 	wl-sess-led = <&led20>;
-	wl0-led = <&led21>;
 };
 &led_ctrl {
     led0: port_0-led-0-pin_55 {
@@ -191,19 +164,12 @@
         active_low;
         status = "okay";
     };
-    led21: led_gpio_54 {
-        compatible = "brcm,gpio-led";
-        software_led;
-        pin = <54>;
+    led21: sw_led_30-pin_54 {
         active_low;
         status = "okay";
     };
-    led22: led_gpio_11 {
-        compatible = "brcm,gpio-led";
-        software_led;
+    led22: sw_led_10-pin_11 {
         active_low;
-        init_low;
-        pin = <11>;
         status = "okay";
     };
 
@@ -218,40 +184,3 @@
 		pinctrl-names = "default";
 };
 
-
-&dsl {
-	line0@0 {
-		pinctrl-0 = <&vdsl_ctrl_0_pin_17 &vdsl_ctrl_1_pin_18 &vdsl_ctrl_2_pin_19>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_CH0 | DSL_AFE_LD_6303 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6303_REV_12_3_70)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_0>;
-		afe-data-ctl = <DSL_AFE_VDSLCTL_1>;
-		afe-clk-ctl = <DSL_AFE_VDSLCTL_2>;
-		status = "okay";
-	};
-};
-
-&usb_ctrl {
-	pinctrl-names="default";
-	pinctrl-0 = <&usb0a_pwrflt_pin_83 &usb0a_pwron_pin_84>;
-	status = "okay";
-	xhci-enable;
-};
-
-&usb0_xhci {
-	status = "okay";
-};
-
-&usb0_ehci {
-	status = "okay";
-};
-
-&usb0_ohci {
-	status = "okay";
-};
-
-&pincontroller {
-	pinctrl-names = "default";
-	pinctrl-0 = <&wl_fem_ctrl_0_pin_34 &wl_fem_ctrl_1_pin_35  &wl_fem_ctrl_2_pin_36 &wl_fem_ctrl_6_pin_40 &wl_fem_ctrl_7_pin_41 &wl_fem_ctrl_8_pin_42>;
-};

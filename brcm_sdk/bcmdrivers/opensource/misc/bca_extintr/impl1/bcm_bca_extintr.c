@@ -1,15 +1,15 @@
 /*
 * <:copyright-BRCM:2019:DUAL/GPL:standard
-*
-*    Copyright (c) 2019 Broadcom
+* 
+*    Copyright (c) 2019 Broadcom 
 *    All Rights Reserved
-*
+* 
 * Unless you and Broadcom execute a separate written software license
 * agreement governing use of this software, this software is licensed
 * to you under the terms of the GNU General Public License version 2
 * (the "GPL"), available at http://www.broadcom.com/licenses/GPLv2.php,
 * with the following added to such license:
-*
+* 
 *    As a special exception, the copyright holders of this software give
 *    you permission to link this software with independent modules, and
 *    to copy and distribute the resulting executable under terms of your
@@ -18,19 +18,17 @@
 *    An independent module is a module which is not derived from this
 *    software.  The special exception does not apply to any modifications
 *    of the software.
-*
+* 
 * Not withstanding the above, under no circumstances may you combine
 * this software in any way with any other Broadcom software provided
 * under a license other than the GPL, without Broadcom's express prior
 * written consent.
-*
-* :>
+* 
+* :> 
 */
 
-#include <linux/version.h>
 #include <linux/io.h>
 #include <linux/of_device.h>
-#include <linux/platform_device.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/module.h>
@@ -38,24 +36,20 @@
 #include <linux/cpu.h>
 #include <linux/gpio.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
-#include <dt-bindings/gpio/gpio.h>
+
 #include <bcm_bca_extintr.h>
 
 #define INTR_NAME_MAX_LENGTH 16
-#define EXT_INT_NOT_MAPPED   0xFFFF
-#define EXT_INT_RESERVED     0xFEFE
-#define MAX_INT_SETS         5
+#define EXT_INT_NOT_MAPPED  0xFFFF
 
 struct map_t {
     unsigned int gpio;
     unsigned int irq;
-    unsigned int hw_irq;
     char *intr_name;
 };
 
 struct bcm_bca_extintr {
 	void __iomem *reg_base;
-	void __iomem *intset_base[MAX_INT_SETS];
 	spinlock_t lock;
 	struct platform_device *pdev;
     unsigned int num_ext_intr;
@@ -63,36 +57,29 @@ struct bcm_bca_extintr {
     struct map_t *map;
 };
 
-#define EI_CLEAR_SHFT                   0
-#define EI_SENSE_SHFT                   8
-#define EI_INSENS_SHFT                  16
-#define EI_LEVEL_SHFT                   24
-#define EXT_IRQ_CTRL_REG                0x1c
+#define EI_CLEAR_SHFT                 0
+#define EI_SENSE_SHFT                 8
+#define EI_INSENS_SHFT                16
+#define EI_LEVEL_SHFT                 24
+#define EXT_IRQ_CTRL_REG              0x1c
 
-#define EI_STATUS_MASK                  0xff
-#define EXT_IRQ_STATUS_REG              0x20
+#define EI_STATUS_MASK                0xff
+#define EXT_IRQ_STATUS_REG            0x20
 
-#define EXT_IRQ_SET_REG                 0x24
-#define EXT_IRQ_CLEAR_REG               0x28
-#define EXT_IRQ_MASK_STATUS_REG         0x2c
-#define EXT_IRQ_MASK_SET_REG            0x30
-#define EXT_IRQ_MASK_CLEAR_REG          0x34
+#define EXT_IRQ_SET_REG               0x24
+#define EXT_IRQ_CLEAR_REG             0x28
+#define EXT_IRQ_MASK_STATUS_REG       0x2c
+#define EXT_IRQ_MASK_SET_REG          0x30
+#define EXT_IRQ_MASK_CLEAR_REG        0x34
 
-#define EXT_IRQ_SLOT_SIZE               16
-#define EXT_IRQ_MUX_SEL0_SHIFT          4
-#define EXT_IRQ_MUX_SEL0_MASK           0xf
-#define EXT_IRQ_MUX_SEL0_REG            0x40
+#define EXT_IRQ_SLOT_SIZE             16
+#define EXT_IRQ_MUX_SEL0_SHIFT        4
+#define EXT_IRQ_MUX_SEL0_MASK         0xf
+#define EXT_IRQ_MUX_SEL0_REG          0x40
 
-#define EXT_IRQ_MUX_SEL1_SHIFT          4
-#define EXT_IRQ_MUX_SEL1_MASK           0xf
-#define EXT_IRQ_MUX_SEL1_REG            0x44
-
-#define INT_SET_IRQ_SENSE_OFFSET       0x0
-#define INT_SET_IRQ_MASK0_OFFSET       0x10
-#define INT_SET_IRQ_STATUS0_OFFSET     0x50
-#define INT_SET_IRQ_MASKX_OFFSET(x)    (INT_SET_IRQ_MASK0_OFFSET + (4*(sizeof(uint32_t))*(x)))
-#define INT_SET_IRQ_STATUSX_OFFSET(x)  (INT_SET_IRQ_STATUS0_OFFSET + (4*(sizeof(uint32_t))*(x)))
-#define INT_SET_IRQ_INTERNAL_OFFSET(x) (x * sizeof(uint32_t))
+#define EXT_IRQ_MUX_SEL1_SHIFT        4
+#define EXT_IRQ_MUX_SEL1_MASK         0xf
+#define EXT_IRQ_MUX_SEL1_REG          0x44
 
 static  struct bcm_bca_extintr *bca_ext = NULL;
 
@@ -119,7 +106,7 @@ static inline int extirq_to_gpio(unsigned int irq)
     return bca_ext->map[i].gpio;
 }
 
-static int find_and_bind_gpio_to_extintr(unsigned int gpio, unsigned int interrupt_type, unsigned int reserved_ext_id)
+static int find_and_bind_gpio_to_extintr(unsigned int gpio, unsigned int interrupt_type)
 {
     int ext = 0;
     void __iomem *reg =  bca_ext->reg_base;
@@ -129,30 +116,8 @@ static int find_and_bind_gpio_to_extintr(unsigned int gpio, unsigned int interru
     int levelOrEdge = 0, detectSense = 0, bothEdge = 0;
 
     spin_lock_irqsave(&bca_ext->lock, flags);
-    if (reserved_ext_id != EXT_INT_NOT_MAPPED)
-    {
-        if (reserved_ext_id >= bca_ext->num_ext_intr)
-        {
-            spin_unlock_irqrestore(&bca_ext->lock, flags);
-            dev_err(&bca_ext->pdev->dev, "Provided reserved External Interrupt id %d is out of range\n", reserved_ext_id);
-            return -EINVAL;
-        }
-
-        if ((bca_ext->map[reserved_ext_id].gpio != EXT_INT_RESERVED) &&
-            (bca_ext->map[reserved_ext_id].gpio != EXT_INT_NOT_MAPPED))
-        {
-            spin_unlock_irqrestore(&bca_ext->lock, flags);
-            dev_err(&bca_ext->pdev->dev, "Duplicate use of reserved External Interrupt %d\n", reserved_ext_id);
-            return -EINVAL;
-        }
-
-        ext = reserved_ext_id;
-    }
-    else
-    {
-        while ((ext < bca_ext->num_ext_intr) && (bca_ext->map[ext].gpio != EXT_INT_NOT_MAPPED))
-            ext++;
-    }
+    while (ext < bca_ext->num_ext_intr && bca_ext->map[ext].gpio != EXT_INT_NOT_MAPPED)
+        ext++;
 
     if (ext == bca_ext->num_ext_intr)
     {
@@ -172,7 +137,7 @@ static int find_and_bind_gpio_to_extintr(unsigned int gpio, unsigned int interru
     data &= mask;
     data |= value;
     writel(data, reg + EXT_IRQ_MUX_SEL0_REG);
-
+    
     mask = ~(EXT_IRQ_MUX_SEL1_MASK<<(EXT_IRQ_MUX_SEL1_SHIFT * ext));
     value = sel1<<(EXT_IRQ_MUX_SEL1_SHIFT * ext);
     data = readl(reg + EXT_IRQ_MUX_SEL1_REG);
@@ -198,13 +163,13 @@ static int find_and_bind_gpio_to_extintr(unsigned int gpio, unsigned int interru
 
     data = readl(reg + EXT_IRQ_CTRL_REG);
     writel(data | value, reg + EXT_IRQ_CTRL_REG);
-
+    
     writel(1 << ext, reg + EXT_IRQ_MASK_SET_REG);
 
     spin_unlock_irqrestore(&bca_ext->lock, flags);
     dev_info(&bca_ext->pdev->dev, "GPIO %d is mapped to ExtIntr_%d [virq %d]\n",
         gpio, ext, extirq_to_irq(ext));
-
+    
     return ext;
 }
 
@@ -224,8 +189,7 @@ static int bcm_bca_extintr_probe(struct platform_device *pdev)
     unsigned int num_intr = 0;
     int i;
     struct of_phandle_args oirq;
-    uint32_t *val_array;
-    int num_reserved_ext_intr = 0;
+    uint32_t *interrupts;
 
 	match = of_match_device(bcm_bca_extintr_of_match, dev);
 	if (!match)
@@ -241,7 +205,7 @@ static int bcm_bca_extintr_probe(struct platform_device *pdev)
         goto error;
     }
 
-    if (of_property_read_u32(pdev->dev.of_node, "num_ext_intr", &num_intr))
+    if (of_property_read_u32(pdev->dev.of_node, "num_ext_intr", &num_intr)) 
     {
         dev_err(&pdev->dev, "Missing num_ext_intr OF property\n");
         ret = -EINVAL;
@@ -250,7 +214,7 @@ static int bcm_bca_extintr_probe(struct platform_device *pdev)
 
     bca_ext->num_ext_intr = num_intr;
 
-    bca_ext->clear_workarround = of_property_read_bool(pdev->dev.of_node, "clear_workarround");
+    bca_ext->clear_workarround = of_property_read_bool(pdev->dev.of_node, "clear_workarround"); 
 
     bca_ext->map = devm_kmalloc(dev, (sizeof(struct map_t) * num_intr), GFP_KERNEL);
 
@@ -260,14 +224,14 @@ static int bcm_bca_extintr_probe(struct platform_device *pdev)
         goto error;
     }
 
-    val_array = devm_kmalloc(dev, (sizeof(uint32_t) * num_intr), GFP_KERNEL);
-    if (!val_array)
+    interrupts = devm_kmalloc(dev, (sizeof(uint32_t) * num_intr), GFP_KERNEL);
+    if (!bca_ext->map)
     {
         ret = -ENOMEM;
         goto error;
     }
 
-    ret = of_property_read_u32_array(pdev->dev.of_node, "external_interrupts", val_array, num_intr);
+    ret = of_property_read_u32_array(pdev->dev.of_node, "external_interrupts", interrupts, num_intr);
     if (ret)
     {
         dev_err(&pdev->dev, "external_interrupts property not found %d\n", ret);
@@ -281,35 +245,14 @@ static int bcm_bca_extintr_probe(struct platform_device *pdev)
     oirq.args[2] = IRQ_TYPE_LEVEL_HIGH;
     for (i = 0; i < num_intr; i++)
     {
-        oirq.args[1] = val_array[i];
-        bca_ext->map[i].hw_irq = val_array[i];
+        oirq.args[1] = interrupts[i];
         bca_ext->map[i].irq = irq_create_of_mapping(&oirq);
         bca_ext->map[i].gpio = EXT_INT_NOT_MAPPED;
         bca_ext->map[i].intr_name = NULL;
-        dev_info(&pdev->dev, "Ext_Int_%d HWIrq %d virq %d\n", i, val_array[i]+32, bca_ext->map[i].irq);
+        dev_info(&pdev->dev, "Ext_Int_%d HWIrq %d virq %d\n", i, interrupts[i]+32, bca_ext->map[i].irq);
     }
 
-    /* Try to reserve some ids for hardcodded functionality */
-
-    memset(val_array, 0, (sizeof(uint32_t) * num_intr));
-    num_reserved_ext_intr = of_property_read_variable_u32_array(pdev->dev.of_node, "reserved_ext_ids",
-        val_array, 0, num_intr);
-
-    if(num_reserved_ext_intr > 0)
-    {
-        for (i = 0; i<num_reserved_ext_intr; i++)
-        {
-            if (val_array[i] > num_intr)
-            {
-                dev_err(&pdev->dev, "The provided reserved EXT_INT id %d is out of range \n", val_array[i]);
-                BUG();
-            }
-
-            bca_ext->map[val_array[i]].gpio = EXT_INT_RESERVED;
-        }
-    }
-
-    devm_kfree(dev, val_array);
+    devm_kfree(dev, interrupts);
 
 	bca_ext->pdev = pdev;
 	platform_set_drvdata(pdev, bca_ext);
@@ -337,22 +280,6 @@ static int bcm_bca_extintr_probe(struct platform_device *pdev)
 	/* set the mux register to invalid selection to avoid default of gpio 0 */
 	writel(0xffffffff, bca_ext->reg_base + EXT_IRQ_MUX_SEL0_REG);
 	writel(0xffffffff, bca_ext->reg_base + EXT_IRQ_MUX_SEL1_REG);
-
-    /* Map optional IntSetX registers */
-
-    for (i = 0; i < MAX_INT_SETS; i++)
-    {
-        ret = of_address_to_resource(pdev->dev.of_node, (i+1), &res);
-        if (ret)
-            break;
-
-        bca_ext->intset_base[i] = devm_ioremap_resource(dev, &res);
-    	if (IS_ERR(bca_ext->intset_base[i]))
-        {
-            ret = -ENXIO;
-            goto error;
-        }
-    }
 
     return 0;
 error:
@@ -389,7 +316,7 @@ int bcm_bca_extintr_free(void *_dev, int irq, void *param)
 
     free_irq(irq, param);
     gpio_free(bca_ext->map[extirq].gpio);
-
+    
     spin_lock_irqsave(&bca_ext->lock, flags);
     bca_ext->map[extirq].gpio = EXT_INT_NOT_MAPPED;
     spin_unlock_irqrestore(&bca_ext->lock, flags);
@@ -397,15 +324,8 @@ int bcm_bca_extintr_free(void *_dev, int irq, void *param)
     return 0;
 }
 
-int bcm_bca_extintr_request(void *_dev, struct device_node *np, const char *consumer_name, irq_handler_t pfunc, void *param,
+int bcm_bca_extintr_request(void *_dev, struct device_node *np, const char *consumer_name, irq_handler_t pfunc, void *param, 
     const char *interrupt_name, irq_handler_t thread_fn)
-{
-    return bcm_bca_extintr_request_ex(_dev, np, consumer_name, pfunc, param, interrupt_name, thread_fn,
-        EXT_INT_NOT_MAPPED);
-}
-
-int bcm_bca_extintr_request_ex(void *_dev, struct device_node *np, const char *consumer_name, irq_handler_t pfunc, void *param,
-    const char *interrupt_name, irq_handler_t thread_fn, unsigned int reserved_ext_id)
 {
     struct device *dev = (struct device *)_dev;
     int ret;
@@ -416,11 +336,7 @@ int bcm_bca_extintr_request_ex(void *_dev, struct device_node *np, const char *c
     int extirq;
     char *intr_name;
     unsigned long irqflags = 0x00;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,12,0)
     unsigned long gflags = GPIOF_DIR_IN;
-#else
-    unsigned long gflags = GPIOF_IN;
-#endif
     struct device_node *node = np;
 
     if (!bca_ext)
@@ -438,28 +354,17 @@ int bcm_bca_extintr_request_ex(void *_dev, struct device_node *np, const char *c
     gpio = params.args[0];
     interrupt_type = params.args[2];
 
-    /* Check if the GPIO is already registered */
-        irq = bcm_bca_extintr_get_virq_by_gpio(gpio);
-    if ((irq > 0) && (interrupt_type & BCA_EXTINTR_SHARE_GPIO_MASK))
-    {
-        goto exit;
-    }
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,12,0)
-    if (params.args[1] & GPIO_ACTIVE_LOW)
+    if (params.args[1] & BCA_GPIO_ACTIVE_LOW)
         gflags |= GPIOF_ACTIVE_LOW;
-#else
-	printk("Revisit GPIOF_ACTIVE_LOW\n");
-#endif
 
     ret = gpio_request_one(gpio, gflags, consumer_name);
     if (ret)
     {
-        dev_err(dev, "Failed to request GPIO %d(ret = %d)\n", gpio, ret);
+        dev_err(dev, "Failed to request GPIO %d\n", gpio);
         goto exit;
     }
 
-        extirq = find_and_bind_gpio_to_extintr(gpio, interrupt_type, reserved_ext_id);
+    extirq = find_and_bind_gpio_to_extintr(gpio, interrupt_type);
     if (extirq < 0)
     {
         dev_err(dev, "No free external interrupts left\n");
@@ -478,10 +383,10 @@ int bcm_bca_extintr_request_ex(void *_dev, struct device_node *np, const char *c
         goto exit;
     }
     snprintf(intr_name, INTR_NAME_MAX_LENGTH, "%s", interrupt_name);
-
+   
     if (interrupt_type & BCA_EXTINTR_SHARED)
         irqflags |= IRQF_SHARED;
-
+    
     ret = request_threaded_irq(irq, pfunc, thread_fn, irqflags, intr_name, param);
     if (ret)
     {
@@ -512,14 +417,14 @@ void bcm_bca_extintr_clear(unsigned int irq)
     ext = irq_to_extirq(irq);
 
     spin_lock_irqsave(&bca_ext->lock, flags);
-
+    
     if(bca_ext->clear_workarround)
     {
         do {
             data = readl(reg + EXT_IRQ_CTRL_REG);
             writel(data | (0xff << EI_CLEAR_SHFT), reg + EXT_IRQ_CTRL_REG);
             writel(1 << ext, reg + EXT_IRQ_CLEAR_REG);
-        } while (((readl(reg + EXT_IRQ_STATUS_REG) & (1 << ext)) & EI_STATUS_MASK));
+        } while ((readl(reg + EXT_IRQ_STATUS_REG) & (1 << ext)) && EI_STATUS_MASK);
     }
     else
     {
@@ -578,203 +483,12 @@ void* bcm_bca_extintr_get_gpiod(unsigned int irq)
     return gpio_to_desc(gpio);
 }
 
-int bcm_bca_extintr_get_hwirq(int virq)
-{
-    int i = 0;
-    while (bca_ext->map[i].irq != virq && i <bca_ext->num_ext_intr)
-        i++;
-    return i < bca_ext->num_ext_intr ? bca_ext->map[i].hw_irq : -1;
-}
-
-int bcm_bca_extintr_get_virq_by_gpio(int gpio)
-{
-    int i;
-
-    for (i = 0; i < bca_ext->num_ext_intr; i++)
-    {
-        if (bca_ext->map[i].gpio == gpio) // Found searched GPIO
-            return bca_ext->map[i].irq;
-    }
-
-    return -1;
-}
-
-int periph_intr_sense_read(unsigned int hw_irq)
-{
-    int set_num = hw_irq / 128;
-    int int_offset = hw_irq % 128;
-    int int_set = int_offset / 32;
-    int int_shift = int_offset % 32;
-    void __iomem *reg;
-    uint32_t data;
-
-    if (!bca_ext)
-        return -ENODEV;
-    if (set_num >= MAX_INT_SETS)
-        return -EINVAL;
-
-    reg = bca_ext->intset_base[set_num];
-    if (!reg)
-        return -EINVAL;
-
-    data = readl(reg + INT_SET_IRQ_SENSE_OFFSET + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-
-    if (data & (1 << int_shift))
-        return 1;
-    else
-        return 0;
-}
-
-int periph_intr_sense_set(unsigned int hw_irq, bool is_active_high)
-{
-    int set_num = hw_irq / 128;
-    int int_offset = hw_irq % 128;
-    int int_set = int_offset / 32;
-    int int_shift = int_offset % 32;
-    void __iomem *reg;
-    uint32_t data;
-
-    if (!bca_ext)
-        return -ENODEV;
-    if (set_num >= MAX_INT_SETS)
-        return -EINVAL;
-
-    reg = bca_ext->intset_base[set_num];
-    if (!reg)
-        return -EINVAL;
-
-    data = readl(reg + INT_SET_IRQ_SENSE_OFFSET + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-
-    data |= (1 << int_shift);
-    if (is_active_high)
-        data &= ~(1 << int_shift);
-
-    writel(data, reg + INT_SET_IRQ_SENSE_OFFSET + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-    return 0;
-}
-
-int periph_intr_mask_read(unsigned int mask_num, unsigned int hw_irq)
-{
-    int set_num = hw_irq / 128;
-    int int_offset = hw_irq % 128;
-    int int_set = int_offset / 32;
-    int int_shift = int_offset % 32;
-    void __iomem *reg;
-    uint32_t data;
-
-    if (!bca_ext)
-        return -ENODEV;
-    if (set_num >= MAX_INT_SETS)
-        return -EINVAL;
-
-    reg = bca_ext->intset_base[set_num];
-    if (!reg)
-        return -EINVAL;
-
-    data = readl(reg + INT_SET_IRQ_MASKX_OFFSET(mask_num) + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-    if (data & (1 << int_shift))
-        return 1;
-    else
-        return 0;
-}
-
-int periph_intr_mask_set(unsigned int mask_num, unsigned int hw_irq, bool do_set)
-{
-    int set_num = hw_irq / 128;
-    int int_offset = hw_irq % 128;
-    int int_set = int_offset / 32;
-    int int_shift = int_offset % 32;
-    void __iomem *reg;
-    uint32_t data;
-
-    if (!bca_ext)
-        return -ENODEV;
-    if (set_num >= MAX_INT_SETS)
-        return -EINVAL;
-
-    reg = bca_ext->intset_base[set_num];
-    if (!reg)
-        return -EINVAL;
-
-    data = readl(reg + INT_SET_IRQ_MASKX_OFFSET(mask_num) + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-
-    data &= ~(1 << int_shift);
-    if (do_set)
-        data |= (1 << int_shift);
-
-    writel(data, reg + INT_SET_IRQ_MASKX_OFFSET(mask_num) + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-    return 0;
-}
-
-int periph_intr_status_read(unsigned int mask_num, unsigned int hw_irq)
-{
-    int set_num = hw_irq / 128;
-    int int_offset = hw_irq % 128;
-    int int_set = int_offset / 32;
-    int int_shift = int_offset % 32;
-    void __iomem *reg;
-    uint32_t data;
-
-    if (!bca_ext)
-        return -ENODEV;
-    if (set_num >= MAX_INT_SETS)
-        return -EINVAL;
-
-    reg = bca_ext->intset_base[set_num];
-    if (!reg)
-        return -EINVAL;
-
-    data = readl(reg + INT_SET_IRQ_STATUSX_OFFSET(mask_num) + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-
-    if (data & (1 << int_shift))
-        return 1;
-    else
-        return 0;
-}
-
-int periph_intr_status_set(unsigned int mask_num, unsigned int hw_irq, bool do_set)
-{
-    int set_num = hw_irq / 128;
-    int int_offset = hw_irq % 128;
-    int int_set = int_offset / 32;
-    int int_shift = int_offset % 32;
-    void __iomem *reg;
-    uint32_t data;
-
-    if (!bca_ext)
-        return -ENODEV;
-    if (set_num >= MAX_INT_SETS)
-        return -EINVAL;
-
-    reg = bca_ext->intset_base[set_num];
-    if (!reg)
-        return -EINVAL;
-
-    data = readl(reg + INT_SET_IRQ_STATUSX_OFFSET(mask_num) + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-
-    data &= ~(1 << int_shift);
-    if (do_set)
-        data |= (1 << int_shift);
-
-    writel(data, reg + INT_SET_IRQ_STATUSX_OFFSET(mask_num) + INT_SET_IRQ_INTERNAL_OFFSET(int_set));
-    return 0;
-}
-
 EXPORT_SYMBOL(bcm_bca_extintr_request);
-EXPORT_SYMBOL(bcm_bca_extintr_request_ex);
 EXPORT_SYMBOL(bcm_bca_extintr_free);
 EXPORT_SYMBOL(bcm_bca_extintr_clear);
 EXPORT_SYMBOL(bcm_bca_extintr_mask);
 EXPORT_SYMBOL(bcm_bca_extintr_unmask);
 EXPORT_SYMBOL(bcm_bca_extintr_get_gpiod);
-EXPORT_SYMBOL(bcm_bca_extintr_get_hwirq);
-EXPORT_SYMBOL(bcm_bca_extintr_get_virq_by_gpio);
-EXPORT_SYMBOL(periph_intr_sense_read);
-EXPORT_SYMBOL(periph_intr_sense_set);
-EXPORT_SYMBOL(periph_intr_mask_read);
-EXPORT_SYMBOL(periph_intr_mask_set);
-EXPORT_SYMBOL(periph_intr_status_read);
-EXPORT_SYMBOL(periph_intr_status_set);
 
 static int __init bcmbca_extintr_drv_reg(void)
 {

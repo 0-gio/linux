@@ -28,6 +28,16 @@ Boston, MA 02111-1307, USA.
             The following is the original disclaimer.
 
   This is a module which is used for time matching
+  It is using some modified code from dietlibc (localtime() function)
+  that you can find at http://www.fefe.de/dietlibc/
+  This file is distributed under the terms of the GNU General Public
+  License (GPL). Copies of the GPL can be obtained from: ftp://prep.ai.mit.edu/pub/gnu/GPL
+  2001-05-04 Fabrice MARIE <fabrice@netfilter.org> : initial development.
+  2001-21-05 Fabrice MARIE <fabrice@netfilter.org> : bug fix in the match code,
+     thanks to "Zeng Yu" <zengy@capitel.com.cn> for bug report.
+  2001-26-09 Fabrice MARIE <fabrice@netfilter.org> : force the match to be in LOCAL_IN or PRE_ROUTING only.
+  2001-30-11 Fabrice : added the possibility to use the match in FORWARD/OUTPUT with a little hack,
+     added Nguyen Dang Phuoc Dong <dongnd@tlnet.com.vn> patch to support timezones.
 */
 
 #include <linux/module.h>
@@ -48,31 +58,34 @@ MODULE_LICENSE("GPL");
 
 #define DEBUG_MSG(...) if (debug) printk (KERN_DEBUG "ebt_time: " __VA_ARGS__)
 
+void localtime(const time_t *timepr, struct tm *r);
 bool (*match)(const struct sk_buff *skb, struct xt_action_param *);
 
 static bool ebt_time_mt(const struct sk_buff *skb, struct xt_action_param *par)
 {
 	//const struct ebt_time_info *info = (struct ebt_time_info *)data;   /* match info for rule */
 	const struct ebt_time_info *info = par->matchinfo;
-	struct tm currenttime = {};                          /* time human readable */
+	struct tm currenttime;                          /* time human readable */
 	u_int8_t days_of_week[7] = {64, 32, 16, 8, 4, 2, 1};
 	u_int16_t packet_time;
-	time64_t packet_local_time;
+	struct timeval kerneltimeval;
+	time_t packet_local_time;
 
 	/* if kerneltime=1, we don't read the skb->timestamp but kernel time instead */
 	if (info->kerneltime)
 	{
-	    packet_local_time = ktime_get_real_seconds();
+		do_gettimeofday(&kerneltimeval);
+		packet_local_time = kerneltimeval.tv_sec;
 	}
 	else
 	{
-		struct timespec64 ts;
-		ts = ktime_to_timespec64(skb->tstamp);
+		struct timespec ts;
+		ts = ktime_to_timespec(skb->tstamp);
 		packet_local_time = ts.tv_sec;
 	}
 
 	/* Transform the timestamp of the packet, in a human readable form */
-	time64_to_tm(packet_local_time, - (sys_tz.tz_minuteswest * 60), &currenttime);
+	localtime(&packet_local_time, &currenttime);
 	DEBUG_MSG("currenttime: Y-%ld M-%d D-%d H-%d M-%d S-%d, Day: W-%d\n",
 		currenttime.tm_year, currenttime.tm_mon, currenttime.tm_mday,
 		currenttime.tm_hour, currenttime.tm_min, currenttime.tm_sec,
@@ -167,3 +180,47 @@ static void __exit ebt_time_fini(void)
 module_init(ebt_time_init);
 module_exit(ebt_time_fini);
 
+
+/* The part below is borowed and modified from dietlibc */
+
+/* seconds per day */
+#define SPD 24*60*60
+
+void localtime(const time_t *timepr, struct tm *r) {
+	time_t i;
+	time_t timep;
+	extern struct timezone sys_tz;
+	const unsigned int __spm[12] =
+		{ 0,
+		  (31),
+		  (31+28),
+		  (31+28+31),
+		  (31+28+31+30),
+		  (31+28+31+30+31),
+		  (31+28+31+30+31+30),
+		  (31+28+31+30+31+30+31),
+		  (31+28+31+30+31+30+31+31),
+		  (31+28+31+30+31+30+31+31+30),
+		  (31+28+31+30+31+30+31+31+30+31),
+		  (31+28+31+30+31+30+31+31+30+31+30),
+		};
+	register time_t work;
+
+	timep = (*timepr) - (sys_tz.tz_minuteswest * 60);
+	work=timep%(SPD);
+	r->tm_sec=work%60; work/=60;
+	r->tm_min=work%60; r->tm_hour=work/60;
+	work=timep/(SPD);
+	r->tm_wday=(4+work)%7;
+	for (i=1970; ; ++i) {
+		register time_t k= (!(i%4) && ((i%100) || !(i%400)))?366:365;
+		if (work>k)
+			work-=k;
+		else
+			break;
+	}
+	r->tm_year=i-1900;
+	for (i=11; i && __spm[i]>work; --i) ;
+	r->tm_mon=i;
+	r->tm_mday=work-__spm[i]+1;
+}

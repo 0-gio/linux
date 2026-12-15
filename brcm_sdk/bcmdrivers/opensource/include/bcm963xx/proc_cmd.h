@@ -37,66 +37,27 @@
 #define PROC_CMD_ARGS_MAX	20
 #define PROC_CMD_TABLE_SIZE_MAX	20
 
-#define pr_seq(s, ...) \
-do { \
-	if (s) \
-		seq_printf(s,  __VA_ARGS__); \
-	else \
-		pr_emerg(__VA_ARGS__); \
-} while (0)
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,17,0)
-#define pde_data PDE_DATA
-#endif
-
 struct proc_cmd_ops {
 	const char *name;
 	int (*do_command)(int argc, char *argv[]);
-	int (*do_command_data)(void *data, int argc, char *argv[]);
-	void (*do_help)(char *str);
 };
 
-struct proc_fio {
-	/*ssize_t (*write)(struct file *file, const char __user *buffer,
-			  size_t count, loff_t *pos);*/
-	ssize_t (*read)(struct file *file, char __user *buffer,
-			  size_t count, loff_t *pos);
-}
-;
 struct proc_cmd_table {
 	const char *module_name;
 	int size;
 	struct proc_cmd_ops *ops;
-	struct proc_fio *fio;
-	void *data;
-	void *data_seq_read;
-	struct mutex lock;
 };
-
-#define PROC_CMD_INIT(str, func) { .name = str, .do_command = func, .do_help = func##_help }
-#define PROC_CMD_DATA_INIT(str, func) { .name = str, .do_command_data = func, .do_help = func##_help }
 
 static int proc_cmd_open(struct inode *inode, struct file *f)
 {
 #if LINUX_VERSION_CODE > KERNEL_VERSION(3,8,0)
-	f->private_data = pde_data(inode);
+	f->private_data = PDE_DATA(inode);
 #else
 	f->private_data = PDE(inode)->data;
 #endif
 	if (!f->private_data)
 		return -EPERM;
 	return 0;
-}
-
-static ssize_t proc_read(struct file *file, char __user *buffer,
-			  size_t count, loff_t *pos)
-{
-	struct proc_cmd_table *table = (struct proc_cmd_table *) file->private_data;
-
-	if (table->fio && table->fio->read)
-		return table->fio->read(file, buffer, count, pos);
-	else
-		return -1;
 }
 
 static ssize_t proc_cmd_write(struct file *file, const char __user *buffer,
@@ -161,21 +122,11 @@ done:
 
 }
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
 static const struct file_operations proc_cmd_fops = {
 	.owner    = THIS_MODULE,
 	.open     = proc_cmd_open,
 	.write    = proc_cmd_write,
-	.read     = proc_read,
 };
-#else
-static const struct proc_ops proc_cmd_fops = {
-	//.owner    = THIS_MODULE,
-	.proc_open     = proc_cmd_open,
-	.proc_write    = proc_cmd_write,
-	.proc_read     = proc_read,
-};
-#endif
 
 static inline
 struct proc_dir_entry *proc_create_cmd(const char *name,

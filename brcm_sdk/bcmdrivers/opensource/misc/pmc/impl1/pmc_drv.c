@@ -44,10 +44,9 @@ written consent.
 #include <linux/slab.h>
 #include <linux/of_fdt.h>
 
-#if defined(CONFIG_BCM96858) || defined(PMC_IMPL_3_X)
+#if IS_BCMCHIP(6858) || defined(PMC_IMPL_3_X)
 #include "clk_rst.h"
 #endif
-#include "bcm_strap_drv.h"
 
 int pmc_mode = PMC_MODE_DQM;
 
@@ -61,7 +60,7 @@ void pmc_show_log_item(void)
 	item_sz = pmc->ctrl.hostMboxOut >> 16;
 
 	for (i = 0; i < item_sz; i++)
-		pr_cont("%c", dtcm[i]);  
+		printk("%c", dtcm[i]);  
 
 	if (item_sz) // reset the item_sz to 0
 		pmc->ctrl.hostMboxOut &= 0xffff;
@@ -88,17 +87,41 @@ void pmc_save_log_item(void)
 }
 #endif // #ifdef PMC_LOG_IN_DTCM
 
-int SendAndWait(TCommand * cmd, TCommand * rsp)
+static int SendAndWait(TCommand * cmd, TCommand * rsp)
 {
-#if defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#if defined(PMC_ON_HOSTCPU)
 	rsp->u.cmdGenericParams.params[0] = 0;
 	rsp->u.cmdGenericParams.params[1] = 0;
 	return 0;
 #else
+#if IS_BCMCHIP(63138)
+	/* translate new cmdID into old cmdID that the pmc will understand NB:
+	 * requires cmdIDs below to be the new versions
+	 */
+
+	static const unsigned char newToOldcmdIDMap[] = {
+		[cmdSetRunState] = 64,	// cmdSetRunState,
+		[cmdSetPowerState] = 65,	// cmdSetPowerState,
+		[cmdShutdownAllowed] = 66,	// cmdShutdownAllowed,
+		[cmdGetSelect0] = 67,	// cmdGetSelect0,
+		[cmdGetSelect3] = 68,	// cmdGetSelect3,
+		[cmdGetAvsDisableState] = 69,	// cmdGetAvsDisableState,
+		[cmdGetPVT] = 70,	// cmdGetPVT,
+		[cmdPowerDevOnOff] = 129,	// cmdPowerDevOnOff,
+		[cmdPowerZoneOnOff] = 130,	// cmdPowerZoneOnOff,
+		[cmdResetDevice] = 131,	// cmdResetDevice,
+		[cmdResetZone] = 132,	// cmdResetZone,
+		[cmdAllocateG2UDQM] = 133,	// cmdAllocateG2UDQM,
+		[cmdQSMAvailable] = 134,	// cmdQSMAvailable,
+		[cmdRevision] = 135,	// cmdRevision,
+	};
+
+	static int pmc_remap = 0;
+#endif
 	static uint32_t reqdID = 1;
 	int status = kPMC_COMMAND_TIMEOUT;
 	TCommand dummy;
-	int early_call = 0;
+    int early_call = 0;
 	volatile Pmc *pmc;
 #if defined(BOOT_MEMC_SRAM)
 	reqdID = 1;
@@ -135,6 +158,12 @@ int SendAndWait(TCommand * cmd, TCommand * rsp)
 		     rsp->u.cmdGenericParams.params[0],
 		     rsp->u.cmdGenericParams.params[1], rsp->word0.Bits.error);
 	}
+
+#if IS_BCMCHIP(63138)
+	if (pmc_remap && cmd->word0.Bits.cmdID < sizeof newToOldcmdIDMap &&
+	    newToOldcmdIDMap[cmd->word0.Bits.cmdID])
+		cmd->word0.Bits.cmdID = newToOldcmdIDMap[cmd->word0.Bits.cmdID];
+#endif
 
 #ifdef PMC_LOG_IN_DTCM
 	if (cmd->word0.Bits.cmdID == cmdCloseAVS)
@@ -178,6 +207,11 @@ int SendAndWait(TCommand * cmd, TCommand * rsp)
 	while (!(pmc->dqm.notEmptySts & PMC_DQM_RPL_STS) &&
 	       (pmc->ctrl.gpTmr2Ctl & (1 << 31))) 
 	{
+#if (IS_BCMCHIP(63148) || IS_BCMCHIP(4908))
+		/* Do not tight poll the PMC registers for longer command */
+		if (cmd->word0.Bits.cmdID == cmdCloseAVS)
+			udelay(1000);
+#endif
 	}
 #endif /* CONFIG_BRCM_IKOS */
 
@@ -212,10 +246,8 @@ int SendAndWait(TCommand * cmd, TCommand * rsp)
 	pmc_spin_unlock();
 
     if (early_call)
-    {
         iounmap(pmc);
-    }
-	return status;
+    return status;
 #endif
 }
 
@@ -260,7 +292,7 @@ int GetRevision(uint32_t * change, uint32_t * revision)
 }
 EXPORT_SYMBOL(GetRevision);
 
-#if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU)
 
 static int read_bpcm_reg_direct_keyhole(int devAddr, int wordOffset, int keyhole_idx, uint32_t * value)
 {
@@ -270,7 +302,7 @@ static int read_bpcm_reg_direct_keyhole(int devAddr, int wordOffset, int keyhole
 	volatile PmbBus *pmb;
 	volatile keyholeReg *keyhole;
 
-#if defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#if defined(PMC_ON_HOSTCPU)
 	pmb = &((volatile Pmc *)(g_pmc->pmc_base))->pmb;
 #else
 	pmb = &((volatile Procmon *)(g_pmc->procmon_base))->pmb;
@@ -303,7 +335,7 @@ static int write_bpcm_reg_direct_keyhole(int devAddr, int wordOffset, int keyhol
 	volatile PmbBus *pmb;
 	volatile keyholeReg *keyhole;
 
-#if defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#if defined(PMC_ON_HOSTCPU)
 	pmb = &((volatile Pmc *)(g_pmc->pmc_base))->pmb;
 #else
 	pmb = &((volatile Procmon *)(g_pmc->procmon_base))->pmb;
@@ -347,7 +379,6 @@ int write_bpcm_reg_direct_internal(int devAddr, int wordOffset, uint32_t value)
     return write_bpcm_reg_direct_keyhole(devAddr, wordOffset, 1, value);
 }
 
-#if !defined(PMC_DIRECT_MODE_ONLY)
 static int is_pvtmon_enabled = 0;
 static void pvtmon_enable(void)
 {
@@ -380,14 +411,12 @@ static void pvtmon_enable(void)
 
 	pmc_spin_unlock();
 }
-#endif
 
 #ifndef unlikely
 #define unlikely(x)	(x)
 #endif
 static int read_pvt_direct_keyhole(int index, int kh_idx, int *val)
 {
-#if !defined(PMC_DIRECT_MODE_ONLY)
 	int status;
 	uint32_t target;
 
@@ -415,10 +444,6 @@ EXIT:
 	if (kh_idx == 0)
 		pmc_spin_unlock();
 	return status;
-#else
-    *val = 0;
-    return 0;
-#endif
 }
 
 int GetPVT(int sel, int island, int *value)
@@ -430,7 +455,7 @@ int GetPVTKH2(int sel, int island, int *value)
 {
 	return read_pvt_direct_keyhole(sel, 2, value);
 }
-#else // #if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#else // #if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU)
 int read_bpcm_reg_direct(int devAddr, int wordOffset, uint32_t * value)
 {
 	int status = kPMC_NO_ERROR;
@@ -525,7 +550,7 @@ int GetPVTKH2(int sel, int island, int *value)
 {
 	return GetPVT(sel, island, value);
 }
-#endif // #if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#endif // #if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU)
 EXPORT_SYMBOL(GetPVT);
 EXPORT_SYMBOL(GetPVTKH2);
 
@@ -544,7 +569,7 @@ int GetRCalSetting(int resistor, int *rcal)
 	int rc = kPMC_NO_ERROR;
 
 	if (pmc_mode == PMC_MODE_DQM) {
-#if defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
+#if IS_BCMCHIP(63178) || IS_BCMCHIP(47622) || IS_BCMCHIP(6756)
 		TCommand rsp;
 		int status;
 
@@ -628,7 +653,7 @@ int GetRCalSetting(int resistor, int *rcal)
 
 	return rc;
 #else
-    printk("%s: SW RCAL is not needed on this platform\n", __func__);
+    printk("%s: Skipping SW RCAL as PMC_GETRCAL_SUPPORT is not defined\n", __func__);
     return kPMC_INVALID_COMMAND;
 #endif
 }
@@ -640,7 +665,7 @@ int GetRCalSetting_1UM_VERT(int *rcal)
 #ifdef RCAL_1UM_VERT
     return GetRCalSetting(RCAL_1UM_VERT, rcal);
 #else
-    printk("%s: SW RCAL_1UM_VERT is not needed on this platform\n", __func__);
+    printk("%s: Skipping SW RCAL as RCAL_1UM_VERT is not defined\n", __func__);
     return kPMC_INVALID_COMMAND;
 #endif
 }
@@ -746,8 +771,9 @@ int PowerOnDevice(int devAddr)
 		status =
 		    ReadBPCMRegister(devAddr, BPCMRegOffset(capabilities),
 				     &capabilities.Reg32);
-
-		for (ix = 0; status == kPMC_NO_ERROR && ix < capabilities.Bits.num_zones; ix++) {
+		for (ix = 0;
+		     (ix < capabilities.Bits.num_zones)
+		     && (status == kPMC_NO_ERROR); ix++) {
 			status = PowerOnZone(devAddr, ix);
 		}
 
@@ -768,15 +794,19 @@ EXPORT_SYMBOL(PowerOnDevice);
 int PowerOffDevice(int devAddr, int repower)
 {
 	if (PMC_ACCESS_BPCM_DIRECT || pmc_mode == PMC_MODE_PMB_DIRECT) {
-		int ix, status;
-		BPCM_CAPABILITES_REG capabilities;
+		/* we can power off the entire device by powering off the 0th zone. */
+		BPCM_PWR_ZONE_N_CONTROL reg;
+		int status;
 
 		status =
-		    ReadBPCMRegister(devAddr, BPCMRegOffset(capabilities),
-				     &capabilities.Reg32);
+		    ReadBPCMRegister(devAddr, BPCMRegOffset(zones[0].control),
+				     &reg.Reg32);
 
-		for (ix = capabilities.Bits.num_zones - 1; status == kPMC_NO_ERROR && ix >= 0; ix--) {
-			status = PowerOffZone(devAddr, ix);
+		if (status == kPMC_NO_ERROR && reg.Bits.pwr_off_state == 0) {
+			reg.Bits.pwr_dn_req = 1;
+			WriteBPCMRegister(devAddr,
+					  BPCMRegOffset(zones[0].control),
+					  reg.Reg32);
 		}
 
 		return status;
@@ -796,11 +826,10 @@ EXPORT_SYMBOL(PowerOffDevice);
 
 int PowerOnZone(int devAddr, int zone)
 {
-	BPCM_PWR_ZONE_N_CONTROL ctrl;
-	BPCM_PWR_ZONE_N_STATUS sts;
+	BPCM_PWR_ZONE_N_CONTROL reg;
 	int status;
 
-#if defined(CONFIG_BCM96858)
+#if IS_BCMCHIP(6858)
 	/* Do not use DQM command cmdPowerZoneOnOff for non 6858 because this command is only available if a
 	   PMC application has been uploaded to expand the PMC boot rom functionality */
 	if (pmc_mode == PMC_MODE_DQM) {
@@ -811,18 +840,18 @@ int PowerOnZone(int devAddr, int zone)
 #endif
 
 	status =
-	    ReadBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), &ctrl.Reg32);
-	status +=
-		ReadBPCMRegister(devAddr, BPCMZoneStsRegOffset(zone), &sts.Reg32);
-
-	if (status == kPMC_NO_ERROR && sts.Bits.pwr_on_state == 0) {
-		ctrl.Bits.pwr_dn_req = 0;
-		ctrl.Bits.dpg_ctl_en = 1;
-		ctrl.Bits.pwr_up_req = 1;
-		ctrl.Bits.mem_pwr_ctl_en = 1;
-		ctrl.Bits.blk_reset_assert = 1;
+	    ReadBPCMRegister(devAddr, BPCMRegOffset(zones[zone].control),
+			     &reg.Reg32);
+	if (status == kPMC_NO_ERROR && reg.Bits.pwr_on_state == 0) {
+		reg.Bits.pwr_dn_req = 0;
+		reg.Bits.dpg_ctl_en = 1;
+		reg.Bits.pwr_up_req = 1;
+		reg.Bits.mem_pwr_ctl_en = 1;
+		reg.Bits.blk_reset_assert = 1;
 		status =
-		    WriteBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), ctrl.Reg32);
+		    WriteBPCMRegister(devAddr,
+				      BPCMRegOffset(zones[zone].control),
+				      reg.Reg32);
 	}
 	return status;
 }
@@ -831,10 +860,10 @@ EXPORT_SYMBOL(PowerOnZone);
 
 int PowerOffZone(int devAddr, int zone)
 {
-	BPCM_PWR_ZONE_N_CONTROL ctrl;
+	BPCM_PWR_ZONE_N_CONTROL reg;
 	int status;
 
-#if defined(CONFIG_BCM96858)
+#if IS_BCMCHIP(6858)
 	/* Do not use DQM command cmdPowerZoneOnOff for non 6858 because this command is only available if a
 	   PMC application has been uploaded to expand the PMC boot rom functionality */
 	if (pmc_mode == PMC_MODE_DQM) {
@@ -845,12 +874,15 @@ int PowerOffZone(int devAddr, int zone)
 #endif
 
 	status =
-	    ReadBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), &ctrl.Reg32);
+	    ReadBPCMRegister(devAddr, BPCMRegOffset(zones[zone].control),
+			     &reg.Reg32);
 	if (status == kPMC_NO_ERROR) {
-		ctrl.Bits.pwr_dn_req = 1;
-		ctrl.Bits.pwr_up_req = 0;
+		reg.Bits.pwr_dn_req = 1;
+		reg.Bits.pwr_up_req = 0;
 		status =
-		    WriteBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), ctrl.Reg32);
+		    WriteBPCMRegister(devAddr,
+				      BPCMRegOffset(zones[zone].control),
+				      reg.Reg32);
 	}
 	return status;
 }
@@ -860,10 +892,10 @@ EXPORT_SYMBOL(PowerOffZone);
 int ResetDevice(int devAddr)
 {
 	/* all zones had their blk_reset_assert bits set at initial config time */
-	BPCM_PWR_ZONE_N_STATUS sts;
+	BPCM_PWR_ZONE_N_CONTROL reg;
 	int status;
 
-#if defined(CONFIG_BCM96858)
+#if IS_BCMCHIP(6858)
 	/* Do not use DQM command cmdResetDevice for non 6858 because this command is only available if a
 	   PMC application has been uploaded to expand the PMC boot rom functionality */
 	if (pmc_mode == PMC_MODE_DQM)
@@ -873,8 +905,9 @@ int ResetDevice(int devAddr)
 	status = PowerOffDevice(devAddr, 0);
 	do {
 		status =
-		    ReadBPCMRegister(devAddr, BPCMZoneStsRegOffset(0), &sts.Reg32);
-	} while ((sts.Bits.pwr_off_state != 1) && (status == kPMC_NO_ERROR));
+		    ReadBPCMRegister(devAddr, BPCMRegOffset(zones[0].control),
+				     &reg.Reg32);
+	} while ((reg.Bits.pwr_off_state != 1) && (status == kPMC_NO_ERROR));
 	if (status == kPMC_NO_ERROR)
 		status = PowerOnDevice(devAddr);
 	return status;
@@ -884,10 +917,10 @@ EXPORT_SYMBOL(ResetDevice);
 
 int ResetZone(int devAddr, int zone)
 {
-	BPCM_PWR_ZONE_N_STATUS sts;
+	BPCM_PWR_ZONE_N_CONTROL reg;
 	int status;
 
-#if defined(CONFIG_BCM96858)
+#if IS_BCMCHIP(6858)
 	/* Do not use DQM command cmdResetZone for non 6858 because this command is only available if a
 	   PMC application has been uploaded to expand the PMC boot rom functionality */
 	if (pmc_mode == PMC_MODE_DQM)
@@ -897,8 +930,10 @@ int ResetZone(int devAddr, int zone)
 	status = PowerOffZone(devAddr, zone);
 	do {
 		status =
-		    ReadBPCMRegister(devAddr,BPCMZoneStsRegOffset(zone), &sts.Reg32);
-	} while ((sts.Bits.pwr_off_state != 1) && (status == kPMC_NO_ERROR));
+		    ReadBPCMRegister(devAddr,
+				     BPCMRegOffset(zones[zone].control),
+				     &reg.Reg32);
+	} while ((reg.Bits.pwr_off_state != 1) && (status == kPMC_NO_ERROR));
 	if (status == kPMC_NO_ERROR)
 		status = PowerOnZone(devAddr, zone);
 	return status;
@@ -915,7 +950,7 @@ int CloseAVS(int island, unsigned short margin_mv_slow,
 		TCommand rsp;
 		int status;
 
-#if defined(PMC_IMPL_3_X) || defined(CONFIG_BCM963158)
+#if defined(PMC_IMPL_3_X) || IS_BCMCHIP(63158)
 		TCommandCloseAVS ca;
 
 		if (minimum_mv && maximum_mv && (minimum_mv > maximum_mv))
@@ -951,13 +986,14 @@ int StallPmc(void)
 #if defined(PMC_STALL_SUPPORT) 
 	TCommand rsp;
 	volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
+	volatile uint32_t *strap = (volatile uint32_t *)g_pmc->strap;
 
 	/* ignore if pmc not booted from flash or already stalled */
 	if (pmc_mode == PMC_MODE_PMB_DIRECT ||
 #if defined MISC_STRAP_BUS_PMC_BOOT_FLASH
-		(g_pmc->strap & MISC_STRAP_BUS_PMC_BOOT_FLASH) == 0 ||
+		(*strap & MISC_STRAP_BUS_PMC_BOOT_FLASH) == 0 ||
 #else
-		(g_pmc->strap & MISC_STRAP_BUS_PMC_BOOT_FLASH_N) != 0 ||
+		(*strap & MISC_STRAP_BUS_PMC_BOOT_FLASH_N) != 0 ||
 #endif
 		pmc->ctrl.hostMboxIn & PMC_STALLED)
 	{
@@ -977,13 +1013,14 @@ int UnstallPmc(void)
 {
 #if defined(PMC_STALL_SUPPORT) 
 	volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
+	volatile uint32_t *strap = (volatile uint32_t *)g_pmc->strap;
 
 	/* clear stalled bit if pmc booted from flash */
 	if ((pmc_mode != PMC_MODE_PMB_DIRECT) &&
 #if defined MISC_STRAP_BUS_PMC_BOOT_FLASH
-		((g_pmc->strap & MISC_STRAP_BUS_PMC_BOOT_FLASH) != 0))
+		((*strap & MISC_STRAP_BUS_PMC_BOOT_FLASH) != 0))
 #else
-		((g_pmc->strap & MISC_STRAP_BUS_PMC_BOOT_FLASH_N) == 0))
+		((*strap & MISC_STRAP_BUS_PMC_BOOT_FLASH_N) == 0))
 #endif
 	{
 		pmc->ctrl.hostMboxIn &= ~PMC_STALLED;
@@ -997,61 +1034,38 @@ EXPORT_SYMBOL(UnstallPmc);
 // initalize pmc_mode (possibly) before printk available
 void pmc_initmode(void)
 {
-	int early_call = 0;
-
-	if (!g_pmc)
-		early_call = 1;
 
 	pmc_mode = PMC_MODE_PMB_DIRECT;
 
 #if defined(PMC_IMPL_1_X)
 	#if defined MISC_STRAP_BUS_PMC_ROM_BOOT
 	{
-		uint32_t strap;
-		if (early_call)
-			strap = bcm_strap_get_val();
-		else
-			strap = g_pmc->strap;
-
-		if ((strap & MISC_STRAP_BUS_PMC_ROM_BOOT) !=0)
+		volatile uint32_t *strap = (volatile uint32_t *)g_pmc->strap;
+		if ((*strap & MISC_STRAP_BUS_PMC_ROM_BOOT) !=0) 
 			pmc_mode = PMC_MODE_DQM;
 	}
-	#else
+	#else 
 	{
-		volatile Pmc *pmc;
-		if (early_call)
-			pmc = ioremap(EARLY_PMC_BASE, EARLY_PMC_SIZE);
-		else
-			pmc = (volatile Pmc *)g_pmc->pmc_base;
+		volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
 		/* MIPS based PMC */
 		if (pmc->ctrl.softResets == 0)
 			pmc_mode = PMC_MODE_DQM;
-
-		if (early_call)
-			iounmap(pmc);
 	}
 	#endif // #if defined MISC_STRAP_BUS_PMC_ROM_BOOT
 #elif defined(PMC_IMPL_3_X)
 	{
-		volatile MaestroMisc *maestro;
-		if (early_call)
-			maestro = ioremap(EARLY_MAESTRO_BASE, EARLY_MAESTRO_SIZE);
-		else
-			maestro = (volatile MaestroMisc *)g_pmc->maestro_base;
+		volatile MaestroMisc *maestro = (volatile MaestroMisc *)g_pmc->maestro_base;
 
 		/* Maestro based PMC */
 		if (maestro->coreCtrl.coreEnable == 1)
 			pmc_mode = PMC_MODE_DQM;
-
-		if (early_call)
-			iounmap(maestro);
 	}
 #endif // #if defined PMC_IMPL_1_X
 }
 
 void pmc_reset(void)
 {
-#if defined(CONFIG_BCM963158)
+#if IS_BCMCHIP(63158)
 	volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
 	// First, make sure PMC core is held in reset
 	pmc->ctrl.softResets = 0x1;
@@ -1065,9 +1079,7 @@ void pmc_reset(void)
 
 int pmc_convert_pvtmon(int sel, int value)
 {
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96888)  || defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || \
-    defined(CONFIG_BCM96764)
+#if IS_BCMCHIP(63146) || IS_BCMCHIP(4912) || IS_BCMCHIP(6813)
 	switch (sel) {
 	case kTEMPERATURE:	// convert value to milli-degree Celsius
 		return (45000000 - 54956 * value) / 100;
@@ -1083,10 +1095,12 @@ int pmc_convert_pvtmon(int sel, int value)
 	case kTEST:
 		return 9442 * value / 1024;
 	}
-#else // #if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) ...
+#else // #if IS_BCMCHIP(63146) || IS_BCMCHIP(4912) || IS_BCMCHIP(6813)
 	switch (sel) {
 	case kTEMPERATURE:	// convert value to milli-degree Celsius
-#if defined(PMC_IMPL_3_X) || defined(CONFIG_BCM96855)		// pvt2
+#if IS_BCMCHIP(63148)		// pvt2
+		return (38887551 - 466415 * value / 10) / 100;
+#elif defined(PMC_IMPL_3_X) || IS_BCMCHIP(6878) || IS_BCMCHIP(6855)
 		return (41335000 - 49055 * value) / 100;
 #else
 		return (41004000 - 48705 * value) / 100;
@@ -1104,7 +1118,7 @@ int pmc_convert_pvtmon(int sel, int value)
 	case kTEST:
 		return 880 * value / 1024;
 	}
-#endif // #if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) ...
+#endif // #if IS_BCMCHIP(63146) || IS_BCMCHIP(4912) || IS_BCMCHIP(6813)
 
 	return -1;
 }
@@ -1134,24 +1148,3 @@ int pmc_set_tracktemp(int enable)
 	return SendCommand(cmdSetTrackTemp, 0, 0, 0, ! !enable, 0, NULL);
 }
 
-int pmc_get_tmontemp(int devAddr, int *millitemp)
-{
-#if defined(PMB_TMON)
-  	TMON_STATUS_REG tmon_status;
-        int rc;
-
-	rc = ReadBPCMRegister(devAddr, TMONBPCMRegOffset(status), &tmon_status.Reg32);
-        if (rc != kPMC_NO_ERROR) {
-                printk("TMON read error %x\n", rc);
-		return -1;
-	}
-
-	if (tmon_status.Bits.valid) {
-		*millitemp = TMONTEMP(tmon_status);
-		return 0;
-	}
-#else
-	printk("TMON not available\n");
-#endif
-	return -1;
-}

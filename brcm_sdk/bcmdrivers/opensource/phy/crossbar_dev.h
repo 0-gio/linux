@@ -38,6 +38,32 @@
 #include "phy_drv_crossbar.h"
 #include "crossbar_dev_plat.h"
 
+#if !defined(ENET_DT)
+static inline phy_dev_t *crossbar_phy_dev_get(int unit, int port)
+{
+    const sw_port_t *sp;
+    int id, endpoint;
+    phy_dev_t *phy_dev_crossbar;
+
+    /* loop thru crossbars */
+    for (id = 0, sp = crossbar_plat_int_endpoints[id]; id < MAX_CROSSBARS && sp->unit != -1; id++)
+    {   /* loop thru crossbar internal end points */
+        for (endpoint = 0; endpoint < MAX_CROSSBAR_INT_ENDPOINTS && sp->unit != -1; endpoint++, sp++)
+        {
+            if (sp->unit == unit && sp->port == port)
+            {
+                if ((phy_dev_crossbar = crossbar_group(id, endpoint)))
+                    return phy_dev_crossbar;
+
+                return phy_drv_crossbar_group_alloc(id, endpoint, &crossbar_plat_select);
+            }
+        }
+    }
+
+    return NULL;
+}
+#endif //!ENET_DT
+
 static inline int crossbar_finalize(void)
 {
     return crossbar_plat_finalize();
@@ -75,7 +101,7 @@ static inline int phy_is_mac_to_mac(phy_dev_t *phy_dev)
     }
  
     phy_dev = get_active_phy(phy_dev);
-    if(phy_dev && phy_dev->phy_drv && phy_dev->phy_drv->phy_type == PHY_TYPE_MAC2MAC)
+    if(phy_dev->phy_drv && phy_dev->phy_drv->phy_type == PHY_TYPE_MAC2MAC)
         return 1;
     return 0;
 }

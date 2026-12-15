@@ -12,7 +12,7 @@ DSL_DEFS := $(DSL_DEFS)"\#define PHY_CO\\n"
 endif
 
 DSL_HDR = "\#include \"AdsPhyMemDefs.h\""
-
+_dslmemdefs := $(DSL_DEFS)
 DSL_DEFS := $(DSL_DEFS)$(DSL_HDR)
 
 $(info $$DSL_DEFS is [${DSL_DEFS}])

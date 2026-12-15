@@ -32,26 +32,24 @@
 
 #define     UNIMAC_VER1  1  /* for PON, older runner based DSL devices */
 #define     UNIMAC_VER2  2  /* for 47622 device */
-#define     UNIMAC_VER3  3  /* for 63146 & 4912 & 6855 & 68880 & 6837 devices */
-
+#define     UNIMAC_VER3  3  /* for 63146 & 4912 devices */
 static int unimac_ver = UNIMAC_VER1;
 
-void __iomem * unimac_conf_base;
-void __iomem * unimac_mib_base;
-void __iomem * unimac_top_base;
+uintptr_t unimac_conf_base;
+uintptr_t unimac_mib_base;
+uintptr_t unimac_top_base;
 uint32_t conf_offset;
 uint32_t mib_offset;
 uint32_t top_offset;
-
-int unimac2_init(dt_device_t *pdev);
-int unimac3_init(dt_device_t *pdev);
+uint32_t mib_step;
 
 int unimac2_init(dt_device_t *pdev)
 {
     int ret;
-    void __iomem * unimac_conf_base2;
-    void __iomem * unimac_mib_base2;
-    void __iomem * unimac_top_base2;
+    uintptr_t unimac_conf_base2;
+    uintptr_t unimac_mib_base2;
+    uintptr_t unimac_top_base2;
+    dt_handle_t node = dt_dev_get_handle(pdev);
 
     unimac_ver = UNIMAC_VER2;
     unimac_conf_base = dt_dev_remap_resource(pdev, 0);
@@ -61,6 +59,14 @@ int unimac2_init(dt_device_t *pdev)
         ret = PTR_ERR(unimac_conf_base);
         unimac_conf_base = NULL;
         dev_err(&pdev->dev, "Missing unimac_conf_base entry\n");
+        goto Exit;
+    }
+
+    mib_step = dt_property_read_u32(node, "mib_step");
+    if (mib_step == (uint32_t)(-1))
+    {
+        ret = -1;
+        dev_err(&pdev->dev, "Missing mib_step entry\n");
         goto Exit;
     }
 
@@ -84,9 +90,9 @@ int unimac2_init(dt_device_t *pdev)
         goto Exit;
     }
 
-    conf_offset = (uint32_t)((unsigned long)unimac_conf_base2 - (unsigned long)unimac_conf_base);
-    mib_offset  = (uint32_t)((unsigned long)unimac_mib_base2  - (unsigned long)unimac_mib_base);
-    top_offset  = (uint32_t)((unsigned long)unimac_top_base2  - (unsigned long)unimac_top_base);
+    conf_offset = (uint32_t)unimac_conf_base2 - (uint32_t)unimac_conf_base;
+    mib_offset  = (uint32_t)unimac_mib_base2  - (uint32_t)unimac_mib_base;
+    top_offset  = (uint32_t)unimac_top_base2  - (uint32_t)unimac_top_base;
 
     return 0;
 Exit:
@@ -121,6 +127,14 @@ static int unimac_probe(dt_device_t *pdev)
         ret = PTR_ERR(unimac_conf_base);
         unimac_conf_base = NULL;
         dev_err(&pdev->dev, "Missing unimac_conf_base entry\n");
+        goto Exit;
+    }
+
+    mib_step = dt_property_read_u32(node, "mib_step");
+    if (mib_step == (uint32_t)(-1))
+    {
+        ret = -1;
+        dev_err(&pdev->dev, "Missing mib_step entry\n");
         goto Exit;
     }
 
@@ -192,12 +206,13 @@ static int unimac_probe(dt_device_t *pdev)
     }
 
 Done:
-    dev_dbg(&pdev->dev, "unimac_conf_base=0x%px\n", unimac_conf_base);
-    dev_dbg(&pdev->dev, "unimac_mib_base=0x%px\n", unimac_mib_base);
-    dev_dbg(&pdev->dev, "unimac_top_base=0x%px\n", unimac_top_base);
+    dev_dbg(&pdev->dev, "unimac_conf_base=0x%lx\n", unimac_conf_base);
+    dev_dbg(&pdev->dev, "unimac_mib_base=0x%lx\n", unimac_mib_base);
+    dev_dbg(&pdev->dev, "unimac_top_base=0x%lx\n", unimac_top_base);
     dev_dbg(&pdev->dev, "conf_offset=0x%x\n", conf_offset);
     dev_dbg(&pdev->dev, "mib_offset=0x%x\n", mib_offset);
     dev_dbg(&pdev->dev, "top_offset=0x%x\n", top_offset);
+    dev_dbg(&pdev->dev, "mib_step=0x%x\n", mib_step);
 
     dev_info(&pdev->dev, "registered\n");
 
@@ -238,9 +253,12 @@ module_platform_driver(of_platform_driver);
 /* Include files                                                             */
 /*                                                                           */
 /*****************************************************************************/
-#if !(defined(CONFIG_BCM963158) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM947622) || \
-    defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813))
+#if !(defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813))
 #include "clk_rst.h"
+#endif
+
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+#include "rdp_drv_bbh.h"
 #endif
 
 #include "unimac_drv.h"
@@ -255,7 +273,7 @@ module_platform_driver(of_platform_driver);
 #define UNIMAC_DEFAULT_IPG 			12
 #define UNIMAC_DEFAULT_PAUSE_QUANTA 0xffff
 #define UNIMAC_DEFAULT_PAUSE_TIMER 	0x1ffff
-#define UNIMAC_MAX_FRAME_LENGTH		0x3fff
+#define UNIMAC_MAX_FRAME_LENGHT		0xffff
 
 #define  mac_unlikely(a) unlikely(a)
 
@@ -274,8 +292,7 @@ static uint32_t ipgSpeedTable[UNIMAC_NUMBER_OF_SPEEDS][UNIMAC_NUMBER_OF_DUPLEXES
 
 static uint32_t enabled_emac;
 
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #define _cmd_eth_speed_get(r)   (r.eth_speed | (r.eth_speed_bit2?4:0))
 #define _cmd_eth_speed_set(r,s) r.eth_speed = s & 3; r.eth_speed_bit2 = (s & 4)?1:0
 #define _cmd_eth_speed_set_field(n,s)   \
@@ -369,19 +386,29 @@ void mac_hwapi_set_configuration(rdpa_emac emacNum,rdpa_emac_cfg_t *emac_cfg)
     /*first put the mac in reset to enable config change*/
     UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,1);
 
+
     UNIMAC_READ32_REG(emacNum,CMD,mCfgReg);
 
     /*now mac configuration can be changed */
-    _cmd_eth_speed_set(mCfgReg, emac_cfg->rate);
-    mCfgReg.hd_ena	            = !emac_cfg->full_duplex;
-    mCfgReg.rx_pause_ignore     = !emac_cfg->rx_flow_control;
-    mCfgReg.tx_pause_ignore     = !emac_cfg->tx_flow_control;
-    /*set the interframe gap*/
-    UNIMAC_WRITE_FIELD(emacNum,HD_BKP_CNTL,ipg_config_rx,ipgSpeedTable[emac_cfg->rate][(unsigned)emac_cfg->full_duplex]);
+    if(!mCfgReg.ena_ext_config) /* Change only if auto_config is not set */
+    {
+        _cmd_eth_speed_set(mCfgReg, emac_cfg->rate);
+        mCfgReg.hd_ena	            = !emac_cfg->full_duplex;
+        mCfgReg.rx_pause_ignore     = !emac_cfg->rx_flow_control;
+        mCfgReg.tx_pause_ignore     = !emac_cfg->tx_flow_control;
+        /*set the interframe gap*/
+        UNIMAC_WRITE_FIELD(emacNum,HD_BKP_CNTL,ipg_config_rx,ipgSpeedTable[emac_cfg->rate][(unsigned)emac_cfg->full_duplex]);
+    }
+    else
+    {
+        /*set the interframe gap*/
+        UNIMAC_WRITE_FIELD(emacNum,HD_BKP_CNTL,ipg_config_rx,emac_cfg->min_interframe_gap);
+    }
 
     mCfgReg.no_lgth_check	      =	!emac_cfg->check_length;
     mCfgReg.pad_en                = emac_cfg->pad_short;
     mCfgReg.rmt_loop_ena	      =	emac_cfg->loopback;
+
 
     UNIMAC_WRITE32_REG(emacNum,CMD,mCfgReg);
 
@@ -402,7 +429,7 @@ void mac_hwapi_set_configuration(rdpa_emac emacNum,rdpa_emac_cfg_t *emac_cfg)
         uintptr_t address = (uintptr_t)UNIMAC_XIB_CTRL + UNIMAC_CONF_INSTANCE_OFFSET(emacNum);
 
         READ_32(address,val);
-        if ((int)emac_cfg->rate ==  (int)UNIMAC_SPEED_2500 || (int)emac_cfg->rate ==  (int)UNIMAC_SPEED_5000)
+        if (emac_cfg->rate ==  UNIMAC_SPEED_2500 || emac_cfg->rate ==  UNIMAC_SPEED_5000)
             val |= XIB_CTRL_STRICT_PREAMBLE_DIS;
         else
             val &= ~XIB_CTRL_STRICT_PREAMBLE_DIS;
@@ -412,8 +439,190 @@ void mac_hwapi_set_configuration(rdpa_emac emacNum,rdpa_emac_cfg_t *emac_cfg)
 }
 EXPORT_SYMBOL(mac_hwapi_set_configuration);
 
+/******************************************************************************/
+/*                                                                            */
+/* Name:                                                                      */
+/*                                                                            */
+/*   mac_hwapi_get_duplex		                                              */
+/*                                                                            */
+/* Title:                                                                     */
+/*                                                                            */
+/*   MAC Driver - get port duplex                                         	  */
+/*                                                                            */
+/* Abstract:                                                                  */
+/*                                                                            */
+/* 	get the dulplex of a port												  */
+/*                                                                            */
+/* Input:                                                                     */
+/*                                                                            */
+/*   emacNum - emac Port index           	                                  */
+/*                                                                            */
+/*                                                                            */
+/* Output:                                                                    */
+/*    full_duples  :  1 = full dulplex,0 = half_duplex						  */
+/*                                                                            */
+/******************************************************************************/
+void mac_hwapi_get_duplex(rdpa_emac emacNum,int32_t *full_duplex)
+{
+    /*read field and reverse polarity*/
+    int32_t fieldData;
+
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_READ_FIELD(emacNum,CMD,hd_ena,fieldData);
+    *full_duplex = !fieldData;
+}
+EXPORT_SYMBOL(mac_hwapi_get_duplex);
+
+/******************************************************************************/
+/*                                                                            */
+/* Name:                                                                      */
+/*                                                                            */
+/*   mac_hwapi_set_duplex		                                              */
+/*                                                                            */
+/* Title:                                                                     */
+/*                                                                            */
+/*   MAC Driver - set port duplex                                         	  */
+/*                                                                            */
+/* Abstract:                                                                  */
+/*                                                                            */
+/* 	set the dulplex of a port												  */
+/*                                                                            */
+/* Input:                                                                     */
+/*                                                                            */
+/*   emacNum - emac Port index           	                                  */
+/*                                                                            */
+/*                                                                            */
+/* Output:                                                                    */
+/*    full_duples  :  1 = full dulplex,0 = half_duplex						  */
+/*                                                                            */
+/******************************************************************************/
+void mac_hwapi_set_duplex(rdpa_emac emacNum,int32_t full_duplex)
+{
+    S_UNIMAC_CMD_REG  mCfgReg;
+
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_READ32_REG(emacNum,CMD,mCfgReg);
+    if (!mCfgReg.ena_ext_config) /* Change only if auto_config is not set */
+    {
+        /*write the dulplex field in reverse polarity,must be set in sw_reset state*/
+        S_HWAPI_MAC_STATUS  macMode;
+
+        UNIMAC_READ32_REG(emacNum,MODE,macMode);
+
+        UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_ON);
+
+        UNIMAC_WRITE_FIELD(emacNum,CMD,hd_ena,full_duplex ?  0 : 1);
+
+        /*when setting the duplex we have to set new IPG value*/
+        //UNIMAC_WRITE_FIELD(emacNum,TX_IPG_LEN ,tx_ipg_len,ipgSpeedTable[macMode.mac_speed][macMode.mac_duplex]);
+
+        /*take the mac out of sw_reset*/
+        UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF);
+    }
+}
+EXPORT_SYMBOL(mac_hwapi_set_duplex);
 
 
+
+
+/******************************************************************************/
+/*                                                                            */
+/* Name:                                                                      */
+/*                                                                            */
+/*   mac_hwapi_get_speed		                                              */
+/*                                                                            */
+/* Title:                                                                     */
+/*                                                                            */
+/*   MAC Driver - get port speed rate                                      	  */
+/*                                                                            */
+/* Abstract:                                                                  */
+/*                                                                            */
+/* 	get the speed of a port													  */
+/*                                                                            */
+/* Input:                                                                     */
+/*                                                                            */
+/*   emacNum - emac Port index           	                                  */
+/*                              							                  */
+/*                                                                            */
+/* Output:                                                                    */
+/*      rate -   enum of the speed                                            */
+/******************************************************************************/
+void mac_hwapi_get_speed(rdpa_emac emacNum,rdpa_emac_rate *rate)
+{
+    S_UNIMAC_CMD_REG  mCfgReg;
+
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_READ32_REG(emacNum,CMD,mCfgReg);
+    *rate = _cmd_eth_speed_get(mCfgReg);
+}
+EXPORT_SYMBOL(mac_hwapi_get_speed);
+
+
+
+
+/******************************************************************************/
+/*                                                                            */
+/* Name:                                                                      */
+/*                                                                            */
+/*   mac_hwapi_set_speed		                                              */
+/*                                                                            */
+/* Title:                                                                     */
+/*                                                                            */
+/*   MAC Driver - set port speed rate                                      	  */
+/*                                                                            */
+/* Abstract:                                                                  */
+/*                                                                            */
+/* 	set the speed of a port													  */
+/*                                                                            */
+/* Input:                                                                     */
+/*                                                                            */
+/*   emacNum - emac Port index           	                                  */
+/*      rate -   enum of the speed   						                  */
+/*                                                                            */
+/* Output:                                                                    */
+/*                                   							              */
+/******************************************************************************/
+
+void mac_hwapi_set_speed(rdpa_emac emacNum,rdpa_emac_rate rate)
+{
+    S_UNIMAC_CMD_REG  mCfgReg;
+
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_READ32_REG(emacNum,CMD,mCfgReg);
+    if (!mCfgReg.ena_ext_config) /* Change only if auto_config is not set */
+    {
+        UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_ON);
+
+        _cmd_eth_speed_set_field(emacNum, rate);
+
+        UNIMAC_WRITE_FIELD(emacNum,HD_BKP_CNTL,ipg_config_rx,ipgSpeedTable[rate][0]);
+
+
+        UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF);
+    }
+}
+EXPORT_SYMBOL(mac_hwapi_set_speed);
+
+void mac_hwapi_set_external_conf(rdpa_emac emacNum, int enable)
+{
+    S_UNIMAC_CMD_REG  mCfgReg;
+
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_READ32_REG(emacNum,CMD,mCfgReg);
+    mCfgReg.ena_ext_config = enable;
+    UNIMAC_WRITE32_REG(emacNum,CMD,mCfgReg);
+}
+EXPORT_SYMBOL(mac_hwapi_set_external_conf);
 
 /******************************************************************************/
 /*                                                                            */
@@ -446,6 +655,7 @@ void mac_hwapi_get_rxtx_enable(rdpa_emac emacNum,int32_t *rxEnable,int32_t *txEn
     UNIMAC_READ_FIELD(emacNum,CMD,rx_ena,*rxEnable);
 }
 EXPORT_SYMBOL(mac_hwapi_get_rxtx_enable);
+
 
 
 
@@ -581,11 +791,7 @@ void mac_hwapi_get_tx_min_pkt_size(rdpa_emac emacNum,int32_t *min_pkt_size)
     if (!(enabled_emac & (1 << emacNum)))
         return;
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM947622) || \
-    defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
     UNIMAC_READ_FIELD(emacNum,TX_IPG_LEN,tx_min_pkt_size,*min_pkt_size);
-#endif
 }
 EXPORT_SYMBOL(mac_hwapi_get_tx_min_pkt_size);
 
@@ -620,9 +826,7 @@ void mac_hwapi_set_tx_min_pkt_size(rdpa_emac emacNum,int32_t min_pkt_size)
     if (!(enabled_emac & (1 << emacNum)))
         return;
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM947622) || \
-    defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     UNIMAC_WRITE_FIELD(emacNum,TX_IPG_LEN,tx_min_pkt_size,min_pkt_size);
 #endif
 }
@@ -652,16 +856,11 @@ EXPORT_SYMBOL(mac_hwapi_set_tx_min_pkt_size);
 /*    maxTxFrameLen - size of frame in bytes 								  */
 /*                                                                            */
 /******************************************************************************/
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 void mac_hwapi_get_tx_max_frame_len(rdpa_emac emacNum,uint32_t *maxTxFrameLen )
 {
     S_UNIMAC_TOPCTRL_MAX_PKT_SZ_REG cfgreg;
-#if defined(CONFIG_BCM947622)
-    uintptr_t address = (uintptr_t)UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
-#else
     uintptr_t address = (uintptr_t)UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE + UNIMAC_CONF_INSTANCE_OFFSET(emacNum);
-#endif
 
     if (!(enabled_emac & (1 << emacNum)))
         return;
@@ -712,16 +911,12 @@ EXPORT_SYMBOL(mac_hwapi_get_tx_max_frame_len);
 /*   																		  */
 /*                                                                            */
 /******************************************************************************/
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 void mac_hwapi_set_tx_max_frame_len(rdpa_emac emacNum,uint32_t maxTxFrameLen )
 {
+
     S_UNIMAC_TOPCTRL_MAX_PKT_SZ_REG cfgreg;
-#if defined(CONFIG_BCM947622)
-    uintptr_t address = (uintptr_t)UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
-#else
     uintptr_t address = (uintptr_t)UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE + UNIMAC_CONF_INSTANCE_OFFSET(emacNum);
-#endif
 
     if (!(enabled_emac & (1 << emacNum)))
         return;
@@ -733,7 +928,7 @@ void mac_hwapi_set_tx_max_frame_len(rdpa_emac emacNum,uint32_t maxTxFrameLen )
     cfgreg.max_pkt_size = maxTxFrameLen;
     WRITE_32(address,cfgreg);
 
-    UNIMAC_WRITE_FIELD(emacNum,FRM_LEN,frame_length,UNIMAC_MAX_FRAME_LENGTH);
+    UNIMAC_WRITE_FIELD(emacNum,FRM_LEN,frame_length,UNIMAC_MAX_FRAME_LENGHT);
 
     UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF );
 }
@@ -754,7 +949,7 @@ void mac_hwapi_set_tx_max_frame_len(rdpa_emac emacNum,uint32_t maxTxFrameLen )
     cfgreg.max_pkt_size = maxTxFrameLen;
     WRITE_32(address,cfgreg);
 
-    UNIMAC_WRITE_FIELD(emacNum,RX_MAX_PKT_SIZE,max_pkt_size,maxTxFrameLen);
+    UNIMAC_WRITE_FIELD(emacNum,FRM_LEN,frame_length,UNIMAC_MAX_FRAME_LENGHT);
 
     UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF );
 }
@@ -786,8 +981,7 @@ EXPORT_SYMBOL(mac_hwapi_set_tx_max_frame_len);
 /*   maxRxFrameLen - size of current MRU									  */
 /*                                                                            */
 /******************************************************************************/
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 void mac_hwapi_get_rx_max_frame_len(rdpa_emac emacNum,uint32_t *maxRxFrameLen )
 {
     if (!(enabled_emac & (1 << emacNum)))
@@ -831,16 +1025,11 @@ EXPORT_SYMBOL(mac_hwapi_get_rx_max_frame_len);
 /*   									  									  */
 /*                                                                            */
 /******************************************************************************/
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 void mac_hwapi_set_rx_max_frame_len(rdpa_emac emacNum,uint32_t maxRxFrameLen )
 {
     S_UNIMAC_TOPCTRL_MAX_PKT_SZ_REG cfgreg;
-#if defined(CONFIG_BCM947622)
-    uintptr_t address = (uintptr_t)UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
-#else
     uintptr_t address = (uintptr_t)UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE + UNIMAC_CONF_INSTANCE_OFFSET(emacNum);
-#endif
 
     if (!(enabled_emac & (1 << emacNum)))
         return;
@@ -852,7 +1041,7 @@ void mac_hwapi_set_rx_max_frame_len(rdpa_emac emacNum,uint32_t maxRxFrameLen )
     cfgreg.max_pkt_size = maxRxFrameLen;
     WRITE_32(address,cfgreg);
 
-    UNIMAC_WRITE_FIELD(emacNum,FRM_LEN,frame_length,UNIMAC_MAX_FRAME_LENGTH);
+    UNIMAC_WRITE_FIELD(emacNum,FRM_LEN,frame_length,maxRxFrameLen);
 
     UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF );
 }
@@ -907,20 +1096,26 @@ EXPORT_SYMBOL(mac_hwapi_set_rx_max_frame_len);
 /******************************************************************************/
 void mac_hwapi_set_tx_igp_len(rdpa_emac emacNum,uint32_t txIpgLen )
 {
+    /*we assume that txIpgLen called with bits time resolution*/
+    uint32_t	newIpg;
+
     if (!(enabled_emac & (1 << emacNum)))
         return;
 
     /*put emac in sw reset state*/
     UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_ON );
 
-    if (txIpgLen < 8)
+    txIpgLen += 7;
+    newIpg = txIpgLen / 8;
+
+    if (newIpg < 8)
     {
-        txIpgLen = 8;
-    } else if (txIpgLen > 64)
+        newIpg = 8;
+    } else if (newIpg > 27)
     {
-        txIpgLen = 64;
+        newIpg = 27;
     }
-    UNIMAC_WRITE_FIELD(emacNum,TX_IPG_LEN,tx_ipg_len,txIpgLen );
+    UNIMAC_WRITE_FIELD(emacNum,TX_IPG_LEN,tx_ipg_len,newIpg );
 
     /*put emac out sw reset state*/
     UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF );
@@ -991,10 +1186,7 @@ EXPORT_SYMBOL(mac_hwapi_get_tx_igp_len);
 /******************************************************************************/
 void mac_hwapi_get_mac_status(rdpa_emac emacNum,S_HWAPI_MAC_STATUS *macStatus)
 {
-    if (!(enabled_emac & (1 << emacNum)))
-        return;
 
-    UNIMAC_READ32_REG(emacNum, MODE, *macStatus);
 }
 EXPORT_SYMBOL(mac_hwapi_get_mac_status);
 
@@ -1025,13 +1217,10 @@ EXPORT_SYMBOL(mac_hwapi_get_mac_status);
 /*   flowControl - structure with parameters of tx and rx flow control		  */
 /*                                                                            */
 /******************************************************************************/
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 void mac_hwapi_get_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowControl)
 {
-    uint32_t rxFlow, txFlow;
-#if !defined(CONFIG_BCM947622)
-    uint32_t value = 0;
-    uintptr_t misc_top_address;
-#endif
+    uint32_t	rxFlow, txFlow;
 
     if (!(enabled_emac & (1 << emacNum)))
         return;
@@ -1040,20 +1229,68 @@ void mac_hwapi_get_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowCon
     UNIMAC_READ_FIELD(emacNum,CMD,tx_pause_ignore,txFlow);
     flowControl->rxFlowEnable	= !rxFlow;
     flowControl->txFlowEnable	= !txFlow;
+}
+#else //!47622
+void mac_hwapi_get_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowControl)
+{
+    uint32_t	rxFlow, txFlow, value;
+    uintptr_t	misc_top_address;
 
-#if !defined(CONFIG_BCM947622)
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
     misc_top_address = (uintptr_t)UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2 + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
     READ_32(misc_top_address, value);
 
-    if (!(value & UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT))
+
+    if(value & UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT)
+    {
+        UNIMAC_READ_FIELD(emacNum,CMD,rx_pause_ignore,rxFlow);
+        UNIMAC_READ_FIELD(emacNum,CMD,tx_pause_ignore,txFlow);
+        flowControl->rxFlowEnable	= !rxFlow;
+        flowControl->txFlowEnable	= !txFlow;
+    }
+    else
     {
         flowControl->rxFlowEnable = 0;
         flowControl->txFlowEnable = 0;
     }
-#endif
 }
+#endif //!47622
 EXPORT_SYMBOL(mac_hwapi_get_flow_control);
+/******************************************************************************/
+/*                                                                            */
+/* Name:                                                                      */
+/*                                                                            */
+/*   mac_hwapi_set_pause_params                                               */
+/*                                                                            */
+/* Title:                                                                     */
+/*                                                                            */
+/*   MAC Driver - set port flow control                                    	  */
+/*                                                                            */
+/* Abstract:                                                                  */
+/*                                                                            */
+/* 	set the flow control of a port											  */
+/*                                                                            */
+/* Input:                                                                     */
+/*                                                                            */
+/*   emacNum - emac Port index           	                                  */
+/*   flowControl - structure with parameters of tx and rx flow control        */
+/*                                                                            */
+/* Output:                                                                    */
+/*   						  												  */
+/*                                                                            */
+/******************************************************************************/
+void mac_hwapi_set_pause_params(rdpa_emac emacNum,int32_t pauseCtrlEnable,uint32_t pauseTimer,uint32_t pauseQuanta)
+{
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
 
+    UNIMAC_WRITE_FIELD(emacNum,PAUSE_CNTRL,pause_control_en,pauseCtrlEnable );
+    UNIMAC_WRITE_FIELD(emacNum,PAUSE_CNTRL,pause_timer,pauseTimer );
+    UNIMAC_WRITE_FIELD(emacNum,PAUSE_QUNAT,pause_quant,pauseQuanta );
+}
+EXPORT_SYMBOL(mac_hwapi_set_pause_params);
 
 
 /******************************************************************************/
@@ -1079,20 +1316,33 @@ EXPORT_SYMBOL(mac_hwapi_get_flow_control);
 /*   						  												  */
 /*                                                                            */
 /******************************************************************************/
+#if defined(CONFIG_BCM947622)
 void mac_hwapi_set_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowControl)
 {
-#if !defined(CONFIG_BCM947622)
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_WRITE_FIELD(emacNum,CMD,sw_override_rx, 1);
+    UNIMAC_WRITE_FIELD(emacNum,CMD,sw_override_tx, 1);
+
+    UNIMAC_WRITE_FIELD(emacNum,CMD,rx_pause_ignore, !flowControl->rxFlowEnable);
+    UNIMAC_WRITE_FIELD(emacNum,CMD,tx_pause_ignore, !flowControl->txFlowEnable);
+}
+#elif defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+void mac_hwapi_set_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowControl)
+{
     uintptr_t misc_top_address;
     uint32_t value;
-#endif
 
     if (!(enabled_emac & (1 << emacNum)))
         return;
 
+    UNIMAC_WRITE_FIELD(emacNum,CMD,sw_override_rx, 1);
+    UNIMAC_WRITE_FIELD(emacNum,CMD,sw_override_tx, 1);
+
     UNIMAC_WRITE_FIELD(emacNum,CMD,rx_pause_ignore, !flowControl->rxFlowEnable);
     UNIMAC_WRITE_FIELD(emacNum,CMD,tx_pause_ignore, !flowControl->txFlowEnable);
 
-#if !defined(CONFIG_BCM947622)
     misc_top_address = (uintptr_t)UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2 + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
     READ_32(misc_top_address, value);
 
@@ -1102,11 +1352,31 @@ void mac_hwapi_set_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowCon
         value &= ~UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT;
 
     WRITE_32(misc_top_address, value);
-#endif
 }
+#else
+void mac_hwapi_set_flow_control(rdpa_emac emacNum,S_MAC_HWAPI_FLOW_CTRL *flowControl)
+{
+    uintptr_t misc_top_address;
+    uint32_t value;
+
+    if (!(enabled_emac & (1 << emacNum)))
+        return;
+
+    UNIMAC_WRITE_FIELD(emacNum,CMD,rx_pause_ignore, !flowControl->rxFlowEnable);
+    UNIMAC_WRITE_FIELD(emacNum,CMD,tx_pause_ignore, !flowControl->txFlowEnable);
+    misc_top_address = (uintptr_t)UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2 + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
+    READ_32(misc_top_address, value);
+
+    if(flowControl->rxFlowEnable || flowControl->txFlowEnable)
+        value |= UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT;
+    else
+        value &= ~UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT;
+
+    WRITE_32(misc_top_address, value);
+}
+#endif
 EXPORT_SYMBOL(mac_hwapi_set_flow_control);
 
-#if !defined(BRCM_64B_UMAC_MIB)
 
 static rdpa_emac_rx_stat_t rxCountersLast[MAX_NUM_OF_EMACS];
 #define UNIMAC_CURRENT_RX_COUNTERS(emacNum, rxCounters, param) \
@@ -1225,6 +1495,7 @@ void mac_hwapi_get_rx_counters(rdpa_emac emacNum,rdpa_emac_rx_stat_t *rxCounters
     UNIMAC_CURRENT_RX_COUNTERS(emacNum, rxCounters, pause_control_frame);
     UNIMAC_CURRENT_RX_COUNTERS(emacNum, rxCounters, unknown_opcode);
 }
+EXPORT_SYMBOL(mac_hwapi_get_rx_counters);
 
 
 static rdpa_emac_tx_stat_t txCountersLast[MAX_NUM_OF_EMACS];
@@ -1367,227 +1638,7 @@ void mac_hwapi_get_tx_counters(rdpa_emac emacNum,rdpa_emac_tx_stat_t *txCounters
     UNIMAC_CURRENT_TX_COUNTERS(emacNum, txCounters, multiple_collision);
     UNIMAC_CURRENT_TX_COUNTERS(emacNum, txCounters, excessive_collision);
 }
-
-
-#else /* BRCM_64B_UMAC_MIB */
-
-#if defined(_BYTE_ORDER_LITTLE_ENDIAN_)
-
-#define READ_64(a, r)           (*(volatile uint64_t *)&(r) = *(volatile uint64_t *)DEVICE_ADDRESS(a))
-#define UNIMAC_READ64_MIB(e,r,o) READ_64( UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_##r + UNIMAC_MIB_INSTANCE_OFFSET(e) , (o) )
-
-#else
-
-#define UNIMAC_READ64_MIB(e,r,o) \
-    do{\
-        uint32_t valLsb, valMsb; \
-        READ_32( UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_##r + UNIMAC_MIB_INSTANCE_OFFSET(e) , valLsb ); \
-        READ_32( UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_##r##_UPPER + UNIMAC_MIB_INSTANCE_OFFSET(e) , valMsb ); \
-        (o) = (uint64_t)valMsb << 32 | valLsb; \
-    }while(0)
-
-#endif
-
-static rdpa_emac_rx_stat64_t rxCountersLast[MAX_NUM_OF_EMACS];
-static rdpa_emac_tx_stat64_t txCountersLast[MAX_NUM_OF_EMACS];
-#define UNIMAC_CURRENT_COUNTERS(emacNum, cur, last, bits, param) \
-    do{\
-        uint64_t  paramCurrent = cur->param; \
-        cur->param = (cur->param - last[emacNum].param) & (((uint64_t)1 << bits)-1); \
-        last[emacNum].param   = paramCurrent; \
-    }while(0)
-
-void mac_hwapi_get_rx_counters64(rdpa_emac emacNum,rdpa_emac_rx_stat64_t *rxCounters)
-{
-    uint64_t		tempVal;
-
-    if (!(enabled_emac & (1 << emacNum)))
-    {
-        memset(rxCounters, 0, sizeof(rdpa_emac_rx_stat64_t));
-        return;
-    }
-
-    UNIMAC_READ64_MIB(emacNum,GRALN,rxCounters->alignment_error);
-    UNIMAC_READ64_MIB(emacNum,GRBCA,rxCounters->broadcast_packet);
-    UNIMAC_READ64_MIB(emacNum,GRUC, rxCounters->unicast_packet);
-    UNIMAC_READ64_MIB(emacNum,GRBYT,rxCounters->byte);
-    UNIMAC_READ64_MIB(emacNum,RRBYT,tempVal);
-    rxCounters->byte                    +=	tempVal;
-    UNIMAC_READ64_MIB(emacNum,GRFCR,rxCounters->carrier_sense_error);
-    UNIMAC_READ64_MIB(emacNum,GRCDE,rxCounters->code_error);
-    UNIMAC_READ64_MIB(emacNum,GRXCF,rxCounters->control_frame);
-    UNIMAC_READ64_MIB(emacNum,GRFCS,rxCounters->fcs_error);
-    rxCounters->fragments				=	0;//?????
-    UNIMAC_READ64_MIB(emacNum,GR255,rxCounters->frame_128_255);
-    UNIMAC_READ64_MIB(emacNum,GR2047,tempVal);
-    rxCounters->frame_1519_mtu			=	tempVal;
-    UNIMAC_READ64_MIB(emacNum,GRMGV,tempVal);
-    rxCounters->frame_1519_mtu			+=	tempVal;
-    UNIMAC_READ64_MIB(emacNum,GR4095,tempVal);
-    rxCounters->frame_1519_mtu			+=	tempVal;
-    UNIMAC_READ64_MIB(emacNum,GR9216,tempVal);
-    rxCounters->frame_1519_mtu			+=	tempVal;
-
-    UNIMAC_READ64_MIB(emacNum,GR511,rxCounters->frame_256_511);
-
-    UNIMAC_READ64_MIB(emacNum,GR1023,rxCounters->frame_512_1023);
-
-    UNIMAC_READ64_MIB(emacNum,GR1518,rxCounters->frame_1024_1518);
-
-    UNIMAC_READ64_MIB(emacNum,GR64,rxCounters->frame_64);
-
-    UNIMAC_READ64_MIB(emacNum,GR127,rxCounters->frame_65_127);
-
-    UNIMAC_READ64_MIB(emacNum,GRFLR,rxCounters->frame_length_error);
-
-    UNIMAC_READ64_MIB(emacNum,GRJBR,rxCounters->jabber);
-
-    UNIMAC_READ64_MIB(emacNum,GRMCA,rxCounters->multicast_packet);
-
-    rxCounters->overflow				=	0;//no matched counter
-    UNIMAC_READ64_MIB(emacNum,GROVR,rxCounters->oversize_packet);
-	
-    UNIMAC_READ64_MIB(emacNum,RRPKT,rxCounters->undersize_packet);
-
-    UNIMAC_READ64_MIB(emacNum,GRPKT,rxCounters->packet);
-    
-    UNIMAC_READ64_MIB(emacNum,GRXPF,rxCounters->pause_control_frame);
-
-    UNIMAC_READ64_MIB(emacNum,GRXUO,rxCounters->unknown_opcode);
-
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, alignment_error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, broadcast_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, unicast_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_HI, byte);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, carrier_sense_error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, code_error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, control_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, fcs_error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_64);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_65_127);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_128_255);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_256_511);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_512_1023);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_1024_1518);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_1519_mtu);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, frame_length_error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, jabber);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, multicast_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, oversize_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, undersize_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, pause_control_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, rxCounters, rxCountersLast, UMAC_B64_BIT_LO, unknown_opcode);
-}
-
-
-void mac_hwapi_get_tx_counters64(rdpa_emac emacNum,rdpa_emac_tx_stat64_t *txCounters)
-{
-    /*fill the rdpa counters structure*/
-    uint64_t		tempVal;
-
-    if (!(enabled_emac & (1 << emacNum)))
-    {
-        memset(txCounters, 0, sizeof(rdpa_emac_tx_stat64_t));
-        return;
-    }
-
-    UNIMAC_READ64_MIB(emacNum,GTBYT,txCounters->byte);
-
-    UNIMAC_READ64_MIB(emacNum,GTBCA,txCounters->broadcast_packet);
-
-    UNIMAC_READ64_MIB(emacNum,GTMCA, txCounters->multicast_packet);
-
-    UNIMAC_READ64_MIB(emacNum,GTUC, txCounters->unicast_packet);
-
-    UNIMAC_READ64_MIB(emacNum,GTXCF,txCounters->control_frame);
-
-    UNIMAC_READ64_MIB(emacNum,GTDRF,txCounters->deferral_packet);
-
-
-    UNIMAC_READ64_MIB(emacNum,GTNCL,tempVal);
-    txCounters->error						= tempVal;
-    UNIMAC_READ64_MIB(emacNum,GTOVR,tempVal);
-    txCounters->error						+= tempVal;
-    UNIMAC_READ64_MIB(emacNum,GTFCS,tempVal);
-    txCounters->error						+= tempVal;
-    UNIMAC_READ64_MIB(emacNum,GTEDF,txCounters->excessive_deferral_packet);
-
-    UNIMAC_READ64_MIB(emacNum,GTFCS,txCounters->fcs_error	);
-
-    UNIMAC_READ64_MIB(emacNum,GTFRG,txCounters->fragments_frame);
-
-    UNIMAC_READ64_MIB(emacNum,TR1518,txCounters->frame_1024_1518);
-
-    UNIMAC_READ64_MIB(emacNum,TR255,  txCounters->frame_128_255);
-
-    UNIMAC_READ64_MIB(emacNum,TR2047,  tempVal);
-    txCounters->frame_1519_mtu			=   tempVal;
-    UNIMAC_READ64_MIB(emacNum,TRMGV,  tempVal);
-    txCounters->frame_1519_mtu			+=   tempVal;
-    UNIMAC_READ64_MIB(emacNum,TR4095,  tempVal);
-    txCounters->frame_1519_mtu			+=   tempVal;
-    UNIMAC_READ64_MIB(emacNum,TR9216,  tempVal);
-    txCounters->frame_1519_mtu			+=   tempVal;
-    UNIMAC_READ64_MIB(emacNum,TR511,  txCounters->frame_256_511);
-
-    UNIMAC_READ64_MIB(emacNum,TR1023, txCounters->frame_512_1023);
-
-    UNIMAC_READ64_MIB(emacNum,TR64,txCounters->frame_64);
-
-    UNIMAC_READ64_MIB(emacNum,TR127, txCounters->frame_65_127);
-
-    UNIMAC_READ64_MIB(emacNum,GTJBR, txCounters->jabber_frame);
-
-    UNIMAC_READ64_MIB(emacNum,GTLCL, txCounters->late_collision);
-
-    UNIMAC_READ64_MIB(emacNum,GTMCL, txCounters->multiple_collision);
-
-    UNIMAC_READ64_MIB(emacNum,GTOVR,txCounters->oversize_frame);
-
-    UNIMAC_READ64_MIB(emacNum,GTPOK, txCounters->packet);
-
-    UNIMAC_READ64_MIB(emacNum,GTXPF, txCounters->pause_control_frame);
-
-    UNIMAC_READ64_MIB(emacNum,GTSCL, txCounters->single_collision);
-
-    UNIMAC_READ64_MIB(emacNum,GTNCL, txCounters->total_collision);
-
-    UNIMAC_READ64_MIB(emacNum,GTXCL, txCounters->excessive_collision);
-
-    txCounters->underrun					=	0;
-    txCounters->undersize_frame				=	0;
-
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_HI, byte);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, broadcast_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, multicast_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, unicast_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, deferral_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, excessive_deferral_packet);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, control_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, jabber_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, oversize_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, pause_control_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, fragments_frame);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, fcs_error);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_64);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_65_127);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_128_255);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_256_511);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_512_1023);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_1024_1518);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, frame_1519_mtu);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, single_collision);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, total_collision);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, late_collision);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, multiple_collision);
-    UNIMAC_CURRENT_COUNTERS(emacNum, txCounters, txCountersLast, UMAC_B64_BIT_LO, excessive_collision);
-}
-
-#endif /* BRCM_64B_UMAC_MIB */
-
+EXPORT_SYMBOL(mac_hwapi_get_tx_counters);
 /******************************************************************************/
 /*                                                                            */
 /* Name:                                                                      */
@@ -1614,12 +1665,12 @@ void mac_hwapi_init_emac(rdpa_emac emacNum, int err_len_chk)
 {
     /*configure the emac and put it in automatic speed mode*/
     S_UNIMAC_CMD_REG	mCfgReg;
-    uint32_t max_frame_length = UNIMAC_MAX_FRAME_LENGTH;
+    uint32_t max_frame_length = UNIMAC_MAX_FRAME_LENGHT;
 
     /*before calling this function make sure you pull out of reset the emac */
 
     /*put the emac in sw_reset state*/
-    UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_ON);
+    //UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_ON);
 
     UNIMAC_READ32_REG(emacNum,CMD,mCfgReg);
     /* Do the initialization */
@@ -1637,7 +1688,7 @@ void mac_hwapi_init_emac(rdpa_emac emacNum, int err_len_chk)
     mCfgReg.eth_speed		=	UNIMAC_SPEED_1000;
     mCfgReg.promis_en		=	1;
     mCfgReg.pad_en			=	0;
-    mCfgReg.pause_fwd		=	0;
+    mCfgReg.pause_fwd		=	1;
     mCfgReg.crc_fwd			=	1;
     mCfgReg.ena_ext_config	=	0;
     mCfgReg.rx_pause_ignore	=	0;
@@ -1645,20 +1696,23 @@ void mac_hwapi_init_emac(rdpa_emac emacNum, int err_len_chk)
     mCfgReg.tx_addr_ins		=	0;
     mCfgReg.lcl_loop_ena	=	0;
     mCfgReg.cntl_frm_ena	=	1;
-    mCfgReg.no_lgth_check	=	err_len_chk ? 0 : 1;
+    mCfgReg.no_lgth_check	=	err_len_chk? 0 : 1;
     mCfgReg.rmt_loop_ena	=	0;
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     mCfgReg.eth_speed_bit2  =   0;
 #else
     mCfgReg.rx_err_disc		=	0;
     mCfgReg.prbl_ena		=	0;
 #endif
+    mCfgReg.cntl_frm_ena	=	1;
 
     /*write the configuration */
     UNIMAC_WRITE32_REG(emacNum,CMD,mCfgReg);
     UNIMAC_WRITE32_REG(emacNum,FRM_LEN, max_frame_length);
 
+    /*take out the emac from sw_reset state*/
+    //UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF);
+#if 0
     /*configure the pause control*/
     UNIMAC_WRITE_FIELD(emacNum,PAUSE_CNTRL,pause_timer,UNIMAC_DEFAULT_PAUSE_TIMER);
     UNIMAC_WRITE_FIELD(emacNum,PAUSE_CNTRL,pause_control_en,1);
@@ -1668,6 +1722,7 @@ void mac_hwapi_init_emac(rdpa_emac emacNum, int err_len_chk)
 
     /*write default ipg*/
     UNIMAC_WRITE_FIELD(emacNum,TX_IPG_LEN,tx_ipg_len,UNIMAC_DEFAULT_IPG);
+#endif
 
 #ifdef UNIMAC_RXERR_MASK
     if (err_len_chk) {
@@ -1678,9 +1733,6 @@ void mac_hwapi_init_emac(rdpa_emac emacNum, int err_len_chk)
         WRITE_32(address,val);
     }
 #endif
-
-    /*take out the emac from sw_reset state*/
-    UNIMAC_WRITE_FIELD(emacNum,CMD,sw_reset,UNIMAC_SWRESET_OFF);
 
     memset(&rxCountersLast, 0, MAX_NUM_OF_EMACS*sizeof(rdpa_emac_rx_stat_t));
     memset(&txCountersLast, 0, MAX_NUM_OF_EMACS*sizeof(rdpa_emac_tx_stat_t));
@@ -1779,12 +1831,10 @@ void mac_hwapi_set_loopback(rdpa_emac emacNum,MAC_LPBK loopback)
             UNIMAC_WRITE_FIELD(emacNum,CMD, lcl_loop_ena,1);
             break;
         case MAC_LPBK_LOCAL:
-            UNIMAC_WRITE_FIELD(emacNum,CMD,rmt_loop_ena,0);
             UNIMAC_WRITE_FIELD(emacNum,CMD, lcl_loop_ena,1);
             break;
         case MAC_LPBK_REMOTE:
             UNIMAC_WRITE_FIELD(emacNum,CMD,rmt_loop_ena,1);
-            UNIMAC_WRITE_FIELD(emacNum,CMD, lcl_loop_ena,0);
             break;
         case MAC_LPBK_NONE:
             UNIMAC_WRITE_FIELD(emacNum,CMD,rmt_loop_ena,0);
@@ -1802,8 +1852,7 @@ EXPORT_SYMBOL(mac_hwapi_set_loopback);
 
 void mac_hwapi_set_unimac_cfg(rdpa_emac emacNum, int32_t enabled)
 {
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855)
     if (!(enabled_emac & (1 << emacNum)))
         return;
 #else
@@ -1820,25 +1869,26 @@ void mac_hwapi_set_unimac_cfg(rdpa_emac emacNum, int32_t enabled)
 }
 EXPORT_SYMBOL(mac_hwapi_set_unimac_cfg);
 
-void mac_hwapi_modify_flow_control_pause_pkt_addr(rdpa_emac emacNum,bdmf_mac_t mac)
+void mac_hwapi_modify_flow_control_pause_pkt_addr ( rdpa_emac emacNum,bdmf_mac_t mac)
 {
-    uint32_t value;
+    uint32_t value = *(uint32_t*)(&(mac.b[4])) >> 16 ;
+    uintptr_t mac_address = (uintptr_t)UNIMAC_CONFIGURATION_UMAC_0_RDP_MAC0 + UNIMAC_CONF_INSTANCE_OFFSET(emacNum);
 
     if (!(enabled_emac & (1 << emacNum)))
         return;
 
-    value = be32_to_cpu(*((uint32_t *)&mac.b[0]));
-    UNIMAC_WRITE32_REG(emacNum, MAC0, value);
+    WRITE_32(mac_address, *(uint32_t*)mac.b);
 
-    value = be16_to_cpu(*((uint16_t *)&mac.b[4]));
-    UNIMAC_WRITE32_REG(emacNum, MAC1, value);
+    mac_address = (uintptr_t)UNIMAC_CONFIGURATION_UMAC_0_RDP_MAC1 + UNIMAC_CONF_INSTANCE_OFFSET(emacNum);
+    WRITE_32(mac_address, value);
+
 }
 EXPORT_SYMBOL(mac_hwapi_modify_flow_control_pause_pkt_addr);
 
 #if !defined(CONFIG_BCM947622)
 void mac_hwapi_set_backpressure_ext(rdpa_emac emacNum,int32_t enable)
 {
-#if defined(CONFIG_BCM963158)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158)
     S_UNIMAC_TOP_CFG2_REG cfgreg;
     uintptr_t misc_top_address = (uintptr_t)UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2 + UNIMAC_MISC_INSTANCE_OFFSET(emacNum);
 
@@ -1853,34 +1903,6 @@ void mac_hwapi_set_backpressure_ext(rdpa_emac emacNum,int32_t enable)
 EXPORT_SYMBOL(mac_hwapi_set_backpressure_ext);
 #endif //!47622
 
-void mac_hwapi_get_eee(rdpa_emac emacNum, int32_t *enable, int32_t *sleep_timer, int32_t *wakeup_timer)
-{
-    uint32_t eee_wake_timer = 0;
-    uint32_t eee_lpi_timer = 0;
-    S_UNIMAC_EEE_CTRL_REG eee_ctrl;
-    S_HWAPI_MAC_STATUS  mac_mode;
-
-
-    UNIMAC_READ32_REG(emacNum, EEE_CTRL, eee_ctrl);
-    *enable = eee_ctrl.eee_en > 0;
-
-    UNIMAC_READ32_REG(emacNum, MODE, mac_mode);
-    if (mac_mode.mac_speed == rdpa_emac_rate_100m)
-    {
-        UNIMAC_READ32_REG(emacNum, EEE_MII_LPI_TIMER, eee_lpi_timer);
-        UNIMAC_READ32_REG(emacNum, EEE_MII_WAKE_TIMER, eee_wake_timer);
-    }
-    else
-    {
-        UNIMAC_READ32_REG(emacNum, EEE_GMII_LPI_TIMER, eee_lpi_timer);
-        UNIMAC_READ32_REG(emacNum, EEE_GMII_WAKE_TIMER, eee_wake_timer);
-    }
-
-    *sleep_timer = eee_lpi_timer;
-    *wakeup_timer = eee_wake_timer;
-}
-EXPORT_SYMBOL(mac_hwapi_get_eee);
-
 void mac_hwapi_set_eee(rdpa_emac emacNum, int32_t enable)
 {
     uint32_t eee_ref_count = 0;
@@ -1893,9 +1915,7 @@ void mac_hwapi_set_eee(rdpa_emac emacNum, int32_t enable)
     /* Determine EEE timers only when EEE is enabled */
     if (enable)
     {
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM96856) || \
-        defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-        defined(CONFIG_BCM96855) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855)
         eee_ref_count = 0xfa; /* 250 Mhz */;
 #else
         get_rdp_freq(&eee_ref_count);
@@ -1934,18 +1954,15 @@ void mac_hwapi_set_eee(rdpa_emac emacNum, int32_t enable)
     UNIMAC_WRITE32_REG(emacNum, EEE_CTRL, eee_ctrl);
     UNIMAC_WRITE32_REG(emacNum, EEE_REF_COUNT, eee_ref_count);
 
-    if (enable)
+    if (mac_mode.mac_speed == rdpa_emac_rate_100m)
     {
-        if (mac_mode.mac_speed == rdpa_emac_rate_100m)
-        {
-            UNIMAC_WRITE32_REG(emacNum, EEE_MII_LPI_TIMER, eee_lpi_timer);
-            UNIMAC_WRITE32_REG(emacNum, EEE_MII_WAKE_TIMER, eee_wake_timer);
-        }
-        else
-        {
-            UNIMAC_WRITE32_REG(emacNum, EEE_GMII_LPI_TIMER, eee_lpi_timer);
-            UNIMAC_WRITE32_REG(emacNum, EEE_GMII_WAKE_TIMER, eee_wake_timer);
-        }
+        UNIMAC_WRITE32_REG(emacNum, EEE_MII_LPI_TIMER, eee_lpi_timer);
+        UNIMAC_WRITE32_REG(emacNum, EEE_MII_WAKE_TIMER, eee_wake_timer);
+    }
+    else
+    {
+        UNIMAC_WRITE32_REG(emacNum, EEE_GMII_LPI_TIMER, eee_lpi_timer);
+        UNIMAC_WRITE32_REG(emacNum, EEE_GMII_WAKE_TIMER, eee_wake_timer);
     }
 }
 EXPORT_SYMBOL(mac_hwapi_set_eee);

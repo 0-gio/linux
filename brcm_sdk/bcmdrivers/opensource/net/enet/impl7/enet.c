@@ -1,15 +1,15 @@
 /*
    <:copyright-BRCM:2015:DUAL/GPL:standard
-
+   
       Copyright (c) 2015 Broadcom 
       All Rights Reserved
-
+   
    Unless you and Broadcom execute a separate written software license
    agreement governing use of this software, this software is licensed
    to you under the terms of the GNU General Public License version 2
    (the "GPL"), available at http://www.broadcom.com/licenses/GPLv2.php,
    with the following added to such license:
-
+   
       As a special exception, the copyright holders of this software give
       you permission to link this software with independent modules, and
       to copy and distribute the resulting executable under terms of your
@@ -18,12 +18,12 @@
       An independent module is a module which is not derived from this
       software.  The special exception does not apply to any modifications
       of the software.
-
+   
    Not withstanding the above, under no circumstances may you combine
    this software in any way with any other Broadcom software provided
    under a license other than the GPL, without Broadcom's express prior
    written consent.
-
+   
    :>
  */
 
@@ -35,25 +35,24 @@
 #include <linux/module.h>
 #include <linux/etherdevice.h>
 #include <linux/workqueue.h>
-#include <linux/kthread.h>
 #include <linux/version.h>
 #include <linux/mii.h>
 #include "board.h"
-#include "bcm_dgasp.h"
 #include "mac_drv.h"
 #include "enet.h"
 #include "enet_inline_platform.h"
 #include "port.h"
+#include "bp_parsing.h"
 #include "crossbar_dev.h"
-#include "bcmenet_proc.h"
+#include "bcmenet_proc.h" 
 #include "enet_dbg.h"
-#include "enet_bonding.h"
 #ifdef RUNNER
 #include "rdpa_api.h"
 #endif
 #ifdef CONFIG_BCM_PTP_1588
 #include "ptp_1588.h"
 #endif
+#include <linux/kthread.h>
 #include <linux/bcm_skb_defines.h>
 #include <linux/rtnetlink.h>
 #ifdef PKTC
@@ -63,59 +62,34 @@
 #include <linux/if_vlan.h>      // for struct vlan_hdr
 #include <linux/if_pppox.h>     // for struct pppoe_hdr
 #include <linux/ppp_defs.h>     // for PPP_IPV6
-#include <bcmnet.h>             // for check_arp_lcp_lacp_pkt()
+#include <bcmnet.h>             // for check_arp_lcp_pkt()
 
 #include "bcm_assert_locks.h"
 #include "bcm/bcmswapitypes.h"  // for MAX_PRIORITY_VALUE
 #include "br_private.h"
-#include "enet_swqueue.h"
-#include "bp3_license.h"
-
-#ifdef CONFIG_BCM_XDP
-#include <linux/bpf.h>
-#include "enet_xdp.h"
-#else
-#define enet_xdp_get_progs_by_dev NULL
-#endif
-#include "fm_nft.h"
-
-#ifdef CONFIG_BCM_ENET_EGRESS_TC
-#include "enet_egress_tc.h"
-#endif
-#ifdef ENET_TC_INGRESS_CONFIG
-#include "bcm_tc.h"
-#endif
+#include "bcm_pktfwd.h" /* BCM_PKTFWD && BCM_PKTLIST && BCM_PKTQUEUE */
 
 #ifdef CONFIG_BCM_ETHTOOL
 #include "bcmenet_ethtool.h"
 extern const struct ethtool_ops enet_ethtool_ops;
 #endif
 
-
-void update_pbvlan_all_bridge(void);
-void phy_link_change_cb(void *ctx);
-netdev_tx_t ___enet_xmit(pNBuff_t pNBuff, struct net_device *dev);
-int __init bcm_enet_init(void);
-int chan_thread_handler(void *data);
-int bcm_enet_init_post(void);
-
-
-#ifdef BCM_ENET_FLCTL_LITE
-extern void flctl_init(void);
-extern int flctl_lite_handle(struct sk_buff *skb);
-#endif
-
 #ifdef CONFIG_AVM_PA
 #include <avm/pa/avm_pa.h>
 #endif
 
+#ifdef ENET_DT
 int register_enet_platform_device(void);
-
-#ifdef CONFIG_BCM_ENET_EGRESS_TC
-#define ENET_MAX_NUM_OF_TXQS 32
-#else
-#define ENET_MAX_NUM_OF_TXQS 1
 #endif
+
+#if defined(BCM_PKTFWD) && defined(BCM_PKTQUEUE) && !defined(CONFIG_BCM_PON)
+#define ENET_SWQUEUE
+#endif 
+
+#if defined(ENET_SWQUEUE)
+/* currently ONLY SWQUEUE needs a thread */
+#define ENET_KTHREAD
+#endif /* ENET_SWQUEUE */
 
 /*
  * Model an EAP forwarder to leverage PKTFWD handoff to WLAN
@@ -130,6 +104,142 @@ eap_xmit_schedule_hook_t    eap_xmit_schedule_hook = NULL;
 EXPORT_SYMBOL(eap_xmit_schedule_hook);
 #endif /* BCM_EAPFWD */
 
+/**
+ * =============================================================================
+ * Section: ENET Global System Object(s)
+ * =============================================================================
+ */
+
+#if defined(ENET_SWQUEUE)
+
+/* Forward declaration */
+struct enet_swqueue;
+typedef struct enet_swqueue enet_swqueue_t;
+
+#define ENET_SWQUEUE_NULL       ((enet_swqueue_t *) NULL)
+
+#endif /* ENET_SWQUEUE */
+
+
+#if defined(ENET_KTHREAD)
+/**
+ * -----------------------------------------------------------------------------
+ *
+ * Singleton global object.
+ *
+ * - enet_kthread       : ENET process decriptor
+ * - enet_kthread_wqh   : ENET wait queue
+ * - enet_swqueue       : ENET SW queue context
+ * -----------------------------------------------------------------------------
+ */
+
+struct enet_info    /* Global System State */
+{
+
+    struct task_struct    * enet_kthread;
+    wait_queue_head_t       enet_kthread_wqh;
+#if defined(ENET_SWQUEUE)
+    enet_swqueue_t        * enet_swqueue;
+#endif /* ENET_SWQUEUE */
+
+};
+
+typedef struct enet_info enet_info_t;
+
+/** Static initialization of singleton system global object */
+enet_info_t enet_info_g =
+{
+    .enet_kthread       = (struct task_struct *)NULL,
+    .enet_kthread_wqh   = { },
+#if defined(ENET_SWQUEUE)
+    .enet_swqueue       = ENET_SWQUEUE_NULL,
+#endif /* ENET_SWQUEUE */
+};
+
+#define ENET_SCHEDULE_WORK(enet_kthread_wqh)            \
+    do {                                                \
+        wake_up_interruptible((enet_kthread_wqh));      \
+    } while (0)
+
+#endif /* ENET_KTHREAD */
+
+
+#if defined(ENET_SWQUEUE)
+
+/**
+ * =============================================================================
+ * Section: ENET_SWQUEUE
+ * =============================================================================
+*/
+
+/* SW queue budget */
+#define ENET_SWQ_BOUND                  (128)
+int enet_swq_bound = ENET_SWQ_BOUND;
+
+/** ENET SW queue drop threshold */
+#define ENET_SWQUEUE_MIN_SIZE           (64)
+#define ENET_SWQUEUE_MAX_SIZE           (1024)
+
+
+/** System global lock macros mutual exclusive access */
+#if defined(CONFIG_SMP) || defined(CONFIG_PREEMPT)
+#define ENET_SWQUEUE_LOCK(swq)          spin_lock_bh(&((swq)->lock))
+#define ENET_SWQUEUE_UNLK(swq)          spin_unlock_bh(&((swq)->lock))
+#else
+#define ENET_SWQUEUE_LOCK(swq)          local_irq_disable()
+#define ENET_SWQUEUE_UNLK(swq)          local_irq_enable()
+#endif  /* ! (CONFIG_SMP || CONFIG_PREEMPT) */
+
+/** ENET_SWQUEUE construction/destruction/debug_dump : LOCKLESS */
+static  int     enet_swqueue_init(uint32_t swq_size);
+static  void    enet_swqueue_fini(void);
+static  void    enet_swqueue_dump(void);
+
+/** Callbacks registered with bcm_pktfwd */
+static  bool    enet_swqueue_flush_pkts(void * driver, pktqueue_t * pktqueue);
+static  void    enet_swqueue_flush_complete(void * driver);
+
+/* ENET_SWQUEUE function to transmit packets from SW queue */
+static inline uint32_t enet_swqueue_xmit(enet_swqueue_t * enet_swqueue,
+    pktqueue_t * pktqueue, uint32_t budget, const NBuffPtrType_t NBuffPtrType);
+
+
+/**
+ * -----------------------------------------------------------------------------
+ *  enet_swqueue
+ *
+ *  State
+ *  - Queue holding packets from ingress network devices
+ *  - Queue Size
+ *  - pktqueue_context registered with bcm_pktfwd
+ *  - SWQ thread state
+ *
+ * -----------------------------------------------------------------------------
+ */
+
+struct enet_swqueue             /* enet SW queue state */
+{
+    spinlock_t          lock;               /* Queue lock */
+
+    unsigned int        domain;             /* pktqueue_context domain */
+    pktqueue_t          skb_pktqueue;       /* ENET SKB SW queue */
+    pktqueue_t          fkb_pktqueue;       /* ENET FKB SW queue */
+    uint32_t            swq_size;           /* ENET SW queue size */
+
+    struct pktqueue_context * pktqueue_context_p;
+
+    uint8_t             swq_schedule;       /* enet swq schedule state */
+    uint32_t            schedule_cnt;       /* swq thread: swq xmit requests */
+    uint32_t            complete_cnt;       /* swq thread: scheduled cnt */
+    uint32_t            dispatches;         /* total xmit handler invocations */
+    uint32_t            pkts_count;         /* pkts counts - xmited from swq */
+    uint32_t            pkts_dropped;       /* dropped packets */
+};
+
+typedef struct enet_swqueue     enet_swqueue_t;
+
+#endif /* ENET_SWQUEUE */
+
 
 /* This non-IANA SRC MAC address will be used for ALL internal facing interfaces when no device interface exists */
 u8 eth_internal_pause_addr[ETH_ALEN] __aligned(2) = { 0x01, 0x88, 0xcc, 0x00, 0x00, 0x00 };
@@ -138,71 +248,118 @@ u8 eth_internal_pause_addr[ETH_ALEN] __aligned(2) = { 0x01, 0x88, 0xcc, 0x00, 0x
 extern int bcm_sw_gso_xmit (struct sk_buff *skb, struct net_device *dev, HardStartXmitFuncP xmit_fn);
 #endif
 
+#if IS_ENABLED(CONFIG_BLOG_LOCALIN_TCP)
+extern int bcm_tcp_v4_recv(pNBuff_t pNBuff, BlogFcArgs_t *fc_args);
+#endif
+#ifdef PHY_PON
+extern phy_drv_t phy_drv_pon;
+#endif
+
+/* Flag indicates we're in Dying Gasp and powering down - don't clear once set */
+static int dg_in_context=0;
+
 int enetx_weight_budget = 0;
 static enetx_channel *enetx_channels;
 /* Number of Linux interfaces currently opened */
 static int open_count;
 
-#if defined(CONFIG_BCM_RUNNER_GSO)
-/* BP3 HTOA license check result */
-static int bp3_htoa_license = 0;
-#endif
+/**
+ * -----------------------------------------------------------------------------
+ * Function : Dump all ENET global systems.
+ * Usage: "echo dump > /proc/driver/enet/cmd"
+ * -----------------------------------------------------------------------------
+ */
 
-#if defined(CONFIG_BRCM_QEMU)
-uint32_t g_qemu_test_rx_pkt;
-#if !defined(CONFIG_BCM_QEMU_SIM)
-extern uint8_t g_qemu_data[1536];
-#endif
-#endif
-
-enetx_port_t *root_sw;
-
-
-/* The lock to replace rtnl_lock used between delayed init and enet_ioctl.
-** The delayed init work may take a long time(4s+) because of PHY FW loading.
-** The rtnl_lock is a very big lock, holding it in a long time will block any other  
-** access to the Linux network stack from other threads.
-*/
-static struct semaphore enet_init_sem;
-bool enet_init_done = false;
-
-void wait_enet_ready(bool under_rtnl)
+void
+enet_sys_dump(void)
 {
-    /* In non delay case, there could be multiple paths calling to here from the main insmod thread and cause dead lock loop;
-        filtering out such calls here in center place will remove all these dead lock loops from different sources */
-#if defined(ENET_DELAYED_INIT)
-    if (!enet_init_done)
+#if defined(ENET_SWQUEUE)
+    enet_swqueue_dump();
+#endif /* ENET_SWQUEUE */
+
+}   /* enet_sys_dump() */
+
+
+#if defined(ENET_KTHREAD)
+/**
+ * -----------------------------------------------------------------------------
+ * Function : enet_kthread_handler
+ * -----------------------------------------------------------------------------
+ */
+
+static int
+enet_kthread_handler(void *context)
+{
+    enet_info_t       * enet_info = (enet_info_t *)context;
+#if defined(ENET_SWQUEUE)
+    enet_swqueue_t    * enet_swqueue = enet_info->enet_swqueue;
+#endif /* ENET_SWQUEUE */
+
+    ENET_ASSERT(enet_info == &enet_info_g);
+    enet_err("Instantiating ENET thread\n");
+
+    while (1)
     {
-        if (under_rtnl)
+        wait_event_interruptible(enet_info->enet_kthread_wqh,
+#if defined(ENET_SWQUEUE)
+                                 enet_swqueue->swq_schedule ||
+#endif /* ENET_SWQUEUE */
+                                 kthread_should_stop());
+
+        if (kthread_should_stop())
         {
-            /* yield rtnl to other threads, and block the caller by enet_init_sem instead */
-            ASSERT_RTNL();
-            rtnl_unlock();
+            enet_err(KERN_INFO "kthread_should_stop detected in enet\n");
+            break;
         }
-        /* block here until init done */
-        pr_notice_once("%s ...\n", __FUNCTION__); /* always prints out this to to avoid silent wait */
-        down(&enet_init_sem);
-        if (under_rtnl)
+
+#if defined(ENET_SWQUEUE)
+
+        /* Dispatch packets from SW queues bounded by ENET_SWQ_BOUND */
+        if (enet_swqueue->swq_schedule)
         {
-            /* re-acquire rtnl */
-            rtnl_lock();
+            /* Transmit packets from SKB based SW queue */
+            if (enet_swqueue->skb_pktqueue.len != 0U)
+            {
+                enet_swqueue->pkts_count += enet_swqueue_xmit(enet_swqueue,
+                    &enet_swqueue->skb_pktqueue, enet_swq_bound, SKBUFF_PTR);
+            }
+
+            /* Transmit packets from FKB based SW queue */
+            if (enet_swqueue->fkb_pktqueue.len != 0U)
+            {
+                enet_swqueue->pkts_count += enet_swqueue_xmit(enet_swqueue,
+                    &enet_swqueue->fkb_pktqueue, enet_swq_bound, FKBUFF_PTR);
+            }
+
+            enet_swqueue->dispatches++;
+            enet_swqueue->complete_cnt++;
+            if ((enet_swqueue->skb_pktqueue.len == 0U) &&
+                (enet_swqueue->fkb_pktqueue.len == 0U))
+            {
+                /* SW queue is empty, clear swq_schedule state */
+                enet_swqueue->swq_schedule = 0U;
+            }
         }
-        up(&enet_init_sem);
-        pr_notice_once("%s done\n", __FUNCTION__);
+#endif /* ENET_SWQUEUE */
+
     }
-#endif
-}
+
+    return ENET_SUCCESS;
+}   /* enet_kthread_handler() */
+
+#endif /* ENET_KTHREAD */
 
 static void enetx_work_cb(struct work_struct *work)
 {
     enetx_work_t *enetx_work = container_of(work, enetx_work_t, base_work);
+    enetx_port_t *port = enetx_work->port;
     enetx_work_func_t func = enetx_work->func;
 
-    func(enetx_work->arg1, enetx_work->arg2); 
+    func(port); 
     kfree(enetx_work);
 }
 
-int enetx_queue_work(enetx_work_func_t func, void *arg1, int arg2)
+int enetx_queue_work(enetx_port_t *port, enetx_work_func_t func)
 {
     enetx_work_t *enetx_work = kmalloc(sizeof(enetx_work_t), GFP_ATOMIC);
     if (!enetx_work)
@@ -212,8 +369,7 @@ int enetx_queue_work(enetx_work_func_t func, void *arg1, int arg2)
     }
 
     INIT_WORK(&enetx_work->base_work, enetx_work_cb);
-    enetx_work->arg1 = arg1;
-    enetx_work->arg2 = arg2;
+    enetx_work->port = port;
     enetx_work->func = func;
 
     queue_work(system_unbound_wq, &enetx_work->base_work);
@@ -221,12 +377,13 @@ int enetx_queue_work(enetx_work_func_t func, void *arg1, int arg2)
     return 0;
 }
 
-static void set_mac_cfg_by_phy(enetx_port_t *p)
+void set_mac_cfg_by_phy(enetx_port_t *p)
 {
     mac_dev_t *mac_dev = p->p.mac;
     phy_dev_t *phy_dev = p->p.phy;
     mac_cfg_t mac_cfg = {};
 
+    mac_dev_disable(mac_dev);
     mac_dev_cfg_get(mac_dev, &mac_cfg);
 
     if (phy_dev->speed == PHY_SPEED_10)
@@ -245,25 +402,22 @@ static void set_mac_cfg_by_phy(enetx_port_t *p)
         mac_cfg.speed = MAC_SPEED_UNKNOWN;
 
     mac_cfg.duplex = phy_dev->duplex == PHY_DUPLEX_FULL ? MAC_DUPLEX_FULL : MAC_DUPLEX_HALF;
-    mac_cfg.flag |= phy_dev_is_xgmii_mode(phy_dev) ? MAC_FLAG_XGMII : 0;
-    mac_dev_cfg_set(mac_dev, &mac_cfg);
 
+    mac_dev_cfg_set(mac_dev, &mac_cfg);
     if (phy_dev->link)
     {
-        mac_dev_pause_set(mac_dev, phy_dev->pause_rx, phy_dev->pause_tx, (char*)(p->dev ? p->dev->dev_addr : eth_internal_pause_addr));
+        mac_dev_pause_set(mac_dev, phy_dev->pause_rx, phy_dev->pause_tx, p->dev ? p->dev->dev_addr : eth_internal_pause_addr);
+        mac_dev_enable(mac_dev);
     }
 }
 
-static void set_mac_eee_by_phy(void *arg1, int arg2)
+void set_mac_eee_by_phy(enetx_port_t *p)
 {
-    enetx_port_t *p = arg1;
     mac_dev_t *mac_dev = p->p.mac;
     phy_dev_t *phy_dev = p->p.phy;
     int enabled = 0;
-    int autogreeen;
 
-    phy_dev_eee_mode_get(phy_dev, &autogreeen);
-    if (phy_dev->link && !phy_dev->autogreeen)
+    if (phy_dev->link)
     {
         msleep(1000);
         phy_dev_eee_resolution_get(phy_dev, &enabled);
@@ -272,45 +426,36 @@ static void set_mac_eee_by_phy(void *arg1, int arg2)
     mac_dev_eee_set(mac_dev, enabled);
 }
 
-static void synce_eth_link_change_cb(phy_dev_t *phy_dev)
+void phy_link_change_cb(void *ctx) /* ctx is a PORT_CLASS_PORT enetx_port_t */ 
 {
-    void (*cb)(phy_dev_t *) = (void (*)(phy_dev_t *))(void*)bcmFun_get(BCM_FUN_ID_SYNCE_ETH_LINK_CHANGE);
-
-    if (cb)
-        cb(phy_dev);
-}
-
-static void _set_cfg_by_phy(enetx_port_t *p)
-{
-    if (p == NULL || p->p.phy == NULL || p->p.mac == NULL)
-        return;
+    enetx_port_t *p = ctx;
 
     p->p.phy_last_change = (jiffies * 100) / HZ;
 
-    /* Print new status to console */
-    if (p->dev)
-        port_print_status(p);
+    if (p->p.mac)
+    {
+        /* Update mac cfg according to phy */
+        set_mac_cfg_by_phy(p);
 
-    mac_dev_disable(p->p.mac);
-
-    /* Align speed of previous PHY(s) */
-    phy_dev_status_propagate(p->p.phy);
-
-    /* Update the MAC configuration according to the PHY */
-    set_mac_cfg_by_phy(p);
+        /* Update mac eee according to phy */
+        enetx_queue_work(p, set_mac_eee_by_phy);
+    }
 
     if (p->dev)
     {
+        /* Print new status to console */
+        port_print_status(p);
+
         if (p->p.phy->link)
         {
-            if (!netif_carrier_ok(p->dev))
+            if(!netif_carrier_ok(p->dev))
             {
                 netif_carrier_on(p->dev);
             }
         }
         else
         {
-            if (netif_carrier_ok(p->dev))
+            if(netif_carrier_ok(p->dev))
             {
                 netif_carrier_off(p->dev);
             }
@@ -318,23 +463,11 @@ static void _set_cfg_by_phy(enetx_port_t *p)
     }
 
     port_link_change(p, p->p.phy->link);
-
     if (p->p.phy->link && p->p.phy->macsec_dev)
     {
         uint64_t restart = 0;
         phy_dev_macsec_oper(p->p.phy, &restart);
     }
-
-    synce_eth_link_change_cb(p->p.phy);
-
-    if (p->p.phy->link)
-        mac_dev_enable(p->p.mac);
-}
-
-void phy_link_change_cb(void *ctx) /* ctx is a PORT_CLASS_PORT enetx_port_t */ 
-{
-    _set_cfg_by_phy(ctx);
-    enetx_queue_work(set_mac_eee_by_phy, ctx, 0);
 }
 
 static inline void dumpHexData1(uint8_t *pHead, uint32_t len)
@@ -372,15 +505,14 @@ inline int enetx_rx_isr(enetx_channel *chan)
     return 0;
 }
 
-
+static inline void _free_fkb(FkBuff_t *fkb)
+{
+    fkb_flush(fkb, fkb->data, fkb->len, FKB_CACHE_FLUSH);
+    enetxapi_fkb_databuf_recycle(fkb, (void *)(fkb->recycle_context));
+}
 
 extern struct sk_buff *skb_header_alloc(void);
-
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-int rx_skb(FkBuff_t *fkb, enetx_port_t *port, enetx_rx_info_t *rx_info)
-#else
 static inline int rx_skb(FkBuff_t *fkb, enetx_port_t *port, enetx_rx_info_t *rx_info)
-#endif
 {
     struct net_device *dev = port->dev;
     struct sk_buff *skb;
@@ -394,33 +526,34 @@ static inline int rx_skb(FkBuff_t *fkb, enetx_port_t *port, enetx_rx_info_t *rx_
         INC_STAT_RX_DROP(port,rx_dropped_no_skb);
         return -1;
     }
-
     skb_headerinit((BCM_PKT_HEADROOM + rx_info->data_offset), 
-#if defined(CC_VARIABLE_LENGTH_PKTBUF)
-            SKB_DATA_ALIGN(fkb->len + BCM_SKB_TAILROOM),
+#if defined(CC_NBUFF_FLUSH_OPTIMIZATION)
+            SKB_DATA_ALIGN(fkb->len + BCM_SKB_TAILROOM + rx_info->data_offset),
 #else
             BCM_MAX_PKT_LEN - rx_info->data_offset,
 #endif
-            skb, (uint8_t *)fkb->data, (RecycleFuncP)(void*)enetxapi_buf_recycle,(unsigned long) port->priv, fkb->blog_p);
+            skb, (uint8_t *)fkb->data, (RecycleFuncP)enetxapi_buf_recycle,(unsigned long) port->priv, fkb->blog_p);
 
     ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_ALLOC, 0);
     ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_RX, 0);
 
     skb_trim(skb,fkb->len);
 
-    if (port->p.ops->rx_pkt_swtag_mod)
-        port->p.ops->rx_pkt_swtag_mod(port, skb);
-
     skb->recycle_flags &= SKB_NO_RECYCLE; /* no skb recycle,just do data recyle */
     skb->recycle_flags |= rx_info->extra_skb_flags;
 
-    skbuff_bcm_ext_iq_prio_set(skb, rx_info->iq_prio);
     skb->priority = fkb->priority;
     skb->dev = dev;
 
+#if defined(CONFIG_NET_SWITCHDEV)
+    if (enetxapi_offload_should_mark(dev, fkb, rx_info->reason))
+        skb->offload_fwd_mark = 1;
+	//enet_dbgv("%s rx offload_fwd_mark=%d\n", port->obj_name, skb->offload_fwd_mark);
+#endif // CONFIG_NET_SWITCHDEV
+
     if (port->p.ops->rx_pkt_mod)
         port->p.ops->rx_pkt_mod(port, skb);
-
+    
     skb->protocol = eth_type_trans(skb, dev);
 #if defined(CONFIG_BCM_CSO)
     skb->ip_summed = fkb->rx_csum_verified; /* XXX: Make sure rx_csum_verified is 1/CHECKSUM_UNNECESSARY and not something else */
@@ -435,14 +568,9 @@ static inline int rx_skb(FkBuff_t *fkb, enetx_port_t *port, enetx_rx_info_t *rx_
 #endif
 
 #if defined(CONFIG_BCM_PTP_1588) && defined(CONFIG_BCM_PON_XRDP)
-    if (unlikely(rx_info->ptp_index && hwts_rx_en))
-    {
-        /* 32bit TS is stored before the packet data. swap bytes required due to runner */
-        /* beware: fbk->data != skb->data */
-        uint32_t *mac_ts32 = (uint32_t *)(fkb->data - PTP_RX_TS_LEN);
-
-        ptp_1588_cpu_rx(skb, ntohl(*mac_ts32));
-    }
+    /* If the packet is 1588, ts32 should be extracted from the headroom */
+    if (unlikely(rx_info->ptp_index == 1))
+        ptp_1588_cpu_rx(skb, ntohl((uint32_t)*((uint32_t*)(fkb->data - PTP_TS_LEN))));
 #endif
 
     ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_EXIT, 0 );
@@ -453,12 +581,7 @@ static inline int rx_skb(FkBuff_t *fkb, enetx_port_t *port, enetx_rx_info_t *rx_
     if (eap_receive_skb_hook != NULL)
         eap_receive_skb_hook(skb);
     else
-#elif defined (BCM_ENET_FLCTL_LITE)
-    {
-        if (flctl_lite_handle(skb) == 0)
-            return 0;
-    }
-#endif /* BCM_EAPFWD / BCM_ENET_FLCTL_LITE */
+#endif /* BCM_EAPFWD */
     netif_receive_skb(skb);
     local_bh_enable();
 
@@ -471,13 +594,8 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
 {
     int rc, count = 0;
     enetx_port_t *port;
-    FkBuff_t *fkb=NULL;
+    FkBuff_t *fkb;
     struct net_device *dev;
-#ifdef CONFIG_BCM_XDP
-    enet_xdp_ingress_result_t action;
-    enetx_netdev *priv;
-    bool flush_xdp = false;
-#endif
     enetx_rx_info_t rx_info = {};
 #if defined(CONFIG_BLOG)
     BlogAction_t blog_action;
@@ -487,43 +605,18 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
 
     do
     {
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-        rc = enet_rx_blog_is_full();
-        if (unlikely(rc))
-        {
-            count = budget; // force yield
-            continue;
-        }
-#endif
+        /* TODO: bulk processing */
         rc = enetxapi_rx_pkt(hw_q_id, &fkb, &rx_info);
         if (unlikely(rc))
-        { 
-#if defined(CONFIG_BRCM_QEMU) && !defined(CONFIG_BCM_QEMU_SIM)
-            if (unlikely(rc != BDMF_ERR_NO_MORE) && unlikely(rc != BDMF_ERR_PARM))
-                printk("===>QEMU pckt[%d] not recieved\n", g_qemu_test_rx_pkt);
-#endif
             continue;
-        }
-
-#if defined(CONFIG_BRCM_QEMU) && !defined(CONFIG_BCM_QEMU_SIM)
-        if (memcmp((void*)fkb->data, (void *)&g_qemu_data, fkb->len - 14) != 0)
-        {
-            printk("==============================>len[%d]\n",fkb->len);
-            dumpHexData1(fkb->data, fkb->len);
-            printk("==============================<END\n");
-        }
-        else
-            printk("==>QEMU recieved pckt cnt[%d]\n", g_qemu_test_rx_pkt);
-        g_qemu_test_rx_pkt++;
-#endif
 
 #ifdef ENET_DEBUG_RX_CPU_TRAFFIC
         if (unlikely(g_debug_mode))
         {
             count++;
-            enetxapi_fkb_databuf_recycle(fkb);
+            enetxapi_fkb_databuf_recycle(PDATA_TO_PFKBUFF(fkb, BCM_PKT_HEADROOM), NULL);
             continue;
-        }
+        }               
 #endif
         rcu_read_lock();
         root_sw->s.ops->mux_port_rx(root_sw, &rx_info, fkb, &port);
@@ -569,49 +662,10 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
                 INC_STAT_RX_MCAST_PKT_BYTES(port,fkb->len)
         }
 
-#ifdef CONFIG_BCM_XDP
-        priv = (enetx_netdev*) netdev_priv(dev);
-        if (priv->_xdp_prog) 
-        {
-            action = enet_xdp_handle_ingress(dev,fkb, &priv->stats);
-            if (likely(action == ENET_XDP_INGRESS_REDIRECT)) 
-            {
-                flush_xdp = true;
-                goto unlock;
-            }
-            else if (unlikely(action == ENET_XDP_INGRESS_DROP)) 
-            {
-                INC_STAT_RX_DROP(port,rx_dropped_xdp);
-                goto unlock;
-            }
-        }
-#endif
-
-
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-      rc = enet_rx_blog_enqueue(fkb, port, &rx_info, &count);
-      if (unlikely(rc<0)) { // bypass
-        rc=0;
-#endif // !CONFIG_ENET_RX_BLOG_THREAD
 #if defined(CONFIG_BLOG)
         /* Copy over multicast forwarding exception indication to flow-cache */
-        fc_args.group_fwd_exception = rx_info.is_group_fwd_exception;
-#ifdef RUNNER
-        /* When blog_mcast_learn_pkt_drop_g is disabled, group_fwd_and_trap
-           will be treated as group_fwd_exception*/
-        if (unlikely(!blog_mcast_learn_pkt_drop_g))
-            fc_args.group_fwd_exception |= (rx_info.reason == rdpa_cpu_rx_reason_group_fwd_and_trap);
-#endif
-            
-        fc_args.fc_ctxt = rx_info.fc_ctxt;
-
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-        fc_args.rx_hwf_flags = 0;
-        if (rx_info.reason == rdpa_cpu_rx_reason_hw_firewall_miss)
-            fc_args.is_rx_ddos_q = 1;
-#endif
-
-        blog_action = blog_finit(fkb, dev, TYPE_ETH, port->n.set_channel_in_mark ? rx_info.flow_id :
+        fc_args.mcast_fwd_exception = rx_info.is_mcast_fwd_exception;
+        blog_action = blog_finit_args(fkb, dev, TYPE_ETH, port->n.set_channel_in_mark ? rx_info.flow_id :
             port->n.blog_chnl_rx, port->n.blog_phy, &fc_args);
         if (unlikely(blog_action == PKT_DROP))
         {
@@ -627,6 +681,22 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
             count++;
             goto unlock;
         }
+
+#ifndef CONFIG_BCM_PON_XRDP
+        /* In RDP, wlan exception packets are trapped to enet driver */
+        if (port->n.blog_phy == BLOG_WLANPHY && blog_action != PKT_NORM)
+            fkb->blog_p->wl_hw_support.is_rx_hw_acc_en = 1;
+#endif
+
+#if IS_ENABLED(CONFIG_BLOG_LOCALIN_TCP)
+        if (blog_action == PKT_TCP4_LOCAL)
+        {
+            INC_STAT_DBG(port,rx_packets_blog_done);
+            bcm_tcp_v4_recv((void*)CAST_REAL_TO_VIRT_PNBUFF(fkb,FKBUFF_PTR), &fc_args);
+            count++;
+            goto unlock;
+        }
+#endif
 #endif
 
         ///enet_dbgv("%s/%s/q%d len:%d\n", port->obj_name, dev->name, hw_q_id, fkb->len); /// one line rx info
@@ -635,16 +705,8 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
         count++;
 unlock:
         rcu_read_unlock();
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-      }
-#endif // CONFIG_ENET_RX_BLOG_THREAD
     }
     while (count < budget && likely(!rc));
-
-#ifdef CONFIG_BCM_XDP
-    if (flush_xdp)
-        xdp_do_flush();
-#endif
 
     enet_dbg_rx("read from hw_rx_q %d count %d\n", hw_q_id, count);
 
@@ -654,23 +716,6 @@ unlock:
 #endif  /* BCM_EAPFWD */
 
     return count;
-}
-
-static inline void _debug_rx_cpu_traffic_count(int rc)
-{
-#ifdef ENET_DEBUG_RX_CPU_TRAFFIC
-    if (!g_debug_mode)
-        return;
-
-#ifdef CONFIG_ARM64
-    g_debug_mode_pckt_rx += rc;
-#else
-    if((int32_t)(g_debug_mode_pckt_rx + rc) > (int32_t)(0x100000000 -1)) //2^32 - 1 = 0x100000000
-        g_debug_mode_pckt_rx = 0x100000000 -1;
-    else
-        g_debug_mode_pckt_rx += rc;
-#endif
-#endif
 }
 
 static inline int rx_pkt(enetx_channel *chan, int budget)
@@ -683,7 +728,22 @@ static inline int rx_pkt(enetx_channel *chan, int budget)
         rc = rx_pkt_from_q(chan->rx_q[i], budget - count);
         count += rc;
 
-        _debug_rx_cpu_traffic_count(rc);
+#ifdef ENET_DEBUG_RX_CPU_TRAFFIC
+        if(g_debug_mode)
+        {
+#ifdef CONFIG_ARM64
+            g_debug_mode_pckt_rx += rc;
+#else
+            if(g_debug_mode_pckt_rx + rc > 0x100000000 -1) //2^32 - 1 = 0x100000000
+                g_debug_mode_pckt_rx = 0x100000000 -1;
+            else
+                g_debug_mode_pckt_rx += rc;
+#endif
+        }
+#endif
+        /*do not continue process an empty queue*/
+        if(rc == 0)
+            continue;
     }
 
     return count;
@@ -745,7 +805,6 @@ static int enet_open(struct net_device *dev)
     enetx_channel *chan = enetx_channels;
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
 
-    wait_enet_ready(true);
     enet_opened++;
     if (port->port_class == PORT_CLASS_SW)
         return 0;
@@ -768,7 +827,7 @@ static int enet_open(struct net_device *dev)
 
     port_open(port);
 
-    netif_tx_start_all_queues(dev);
+    netif_start_queue(dev);
 
     return 0;
 }
@@ -778,15 +837,15 @@ static int enet_stop(struct net_device *dev)
     enetx_channel *chan = enetx_channels;
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
 
-    wait_enet_ready(true);
     if (port->port_class == PORT_CLASS_SW)
         return 0;
 
     enet_dbg("%s: stopped\n", dev->name);
 
-    netif_tx_stop_all_queues(dev);
+    netif_stop_queue(dev);
 
     port_stop(port);
+
     open_count--;
 
     if (open_count == 0)
@@ -804,47 +863,20 @@ static int enet_stop(struct net_device *dev)
     return 0;
 }
 
-static void set_packet_drop_eligibility(dispatch_info_t *info, pNBuff_t pNBuff)
-{
-    struct sk_buff *skb = NULL;
-
-    if (!IS_SKBUFF_PTR(pNBuff))
-        return;
-
-    skb = PNBUFF_2_SKBUFF(pNBuff);
-    info->drop_eligible = SKB_BCMMARK_GET_DROP_ELIGIBILITY(skbuff_bcm_ext_bcmmark_get(skb));
-}
-
 /* IEEE 802.3 Ethernet constant */
 #define ETH_CRC_LEN             4
 
-#ifdef ENET_ARP_LCP_HI_PRIO
-static inline struct sk_buff *_handle_arp_lcp_hi_prio(pNBuff_t pNBuff, uint32_t enabled_txq_map, uint32_t *pMark)
+void inline get_mark_pNbuff(pNBuff_t *pNBuff, uint32_t **mark)
 {
-    struct sk_buff *skb = NULL;
-    int hiPrioFlag = 0;
+    void * pBuf = PNBUFF_2_PBUF(pNBuff);
 
-    if (!IS_SKBUFF_PTR(pNBuff))
-        return NULL;
-
-    skb = PNBUFF_2_SKBUFF(pNBuff);
-
-    ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_ENTER, 0 );
-    ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_TX, 0 );
-
-    check_arp_lcp_lacp_pkt(skb->data, hiPrioFlag);
-    if (hiPrioFlag)
-    {
-        uint32_t hiPrioQ = MAX_PRIORITY_VALUE;
-        /* Give the highest possible priority to ARP/LCP/LACP packets */
-        while (hiPrioQ && !(enabled_txq_map & (1<<hiPrioQ))) hiPrioQ--;
-        *pMark = SKBMARK_SET_Q_PRIO(*pMark, hiPrioQ);
-    }
-
-    return skb;
+     if ( IS_SKBUFF_PTR(pNBuff) )
+        *mark = (uint32_t *)&(((struct sk_buff *)pBuf)->mark);
+    else
+        *mark = (uint32_t *)&(((FkBuff_t *)pBuf)->mark); 
 }
-#endif
 
+// based on impl5\bcmenet.c:bcm63xx_enet_xmit()
 static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
 {
     enetx_port_t *port = NETDEV_PRIV(dev)->port;
@@ -854,7 +886,8 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
     pNBuff_t pNBuff_next = NULL;
 #endif
     int ret = 0;
-    uint32_t len = 0, priority, rflags, dummy_mark, mark;
+    uint32_t *pMark;
+    uint32_t len = 0, priority, rflags, mark = 0;
     uint8_t *data = NULL;
     dispatch_info_t dispatch_info = {};
 #ifdef CONFIG_BCM_BPM_BUF_TRACKING
@@ -863,7 +896,12 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
 #if defined(CONFIG_BCM_BPM_BUF_TRACKING) || defined(ENET_ARP_LCP_HI_PRIO)
     struct sk_buff *skb = NULL;
 #endif
-    bool bcast = false, mcast = false;
+#if defined(CC_DROP_PRECEDENCE)
+    UBOOL8 (*vlan_lookup_dp)(struct net_device *dev, uint8 *data, unsigned int len, bool *isDpConfigured);
+#endif /* CC_DROP_PRECEDENCE */
+#if defined(CC_DROP_PRECEDENCE) || defined(DSL_DEVICES) || defined(FLOW_BASED_PRIORITY)
+    bool isDpConfigured = false;
+#endif
 
 #if defined(PKTC)
     /* for PKTC, pNBuff is chained skb */
@@ -874,18 +912,38 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
 
     do {
 #endif
-        enet_dbg_tx("The physical port_id is %d (%s)\n", port->port_info.port, port->obj_name);
+        enet_dbg_tx("The physical port_id is %d (%s)\n", port->p.mac->mac_id, port->obj_name);
 
-        mark = nbuff_get_mark(pNBuff);
-        INC_STAT_TX_Q_IN(port,SKBMARK_GET_Q_PRIO(mark));
+        get_mark_pNbuff(pNBuff, &pMark);
+        INC_STAT_TX_Q_IN(port,SKBMARK_GET_Q_PRIO(*pMark));
 
         /* adjust tx priority q based on packet type (ARP, LCP) */ 
 #ifdef PKTC
         if (!is_chained)
 #endif
-
 #ifdef ENET_ARP_LCP_HI_PRIO
-        skb = _handle_arp_lcp_hi_prio(pNBuff, port->p.enabled_txq_map, &mark);
+        {
+            int hiPrioFlag=0;
+
+            if (IS_SKBUFF_PTR(pNBuff))
+            {
+                skb = PNBUFF_2_SKBUFF(pNBuff);
+
+                ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_ENTER, 0 );
+                ETH_GBPM_TRACK_SKB( skb, GBPM_VAL_TX, 0 );
+
+                check_arp_lcp_pkt(skb->data, hiPrioFlag);
+                if (hiPrioFlag)
+                {
+                    uint32_t hiPrioQ = MAX_PRIORITY_VALUE;
+                    /* Give the highest possible priority to ARP/LCP packets */
+#ifdef RUNNER
+                    while ( hiPrioQ && BDMF_ERR_OK != rdpa_egress_tm_queue_exists(port->p.port_id, hiPrioQ) ) hiPrioQ--;
+#endif                    
+                    *pMark = SKBMARK_SET_Q_PRIO(*pMark, hiPrioQ);
+                }
+            }
+        }
 #endif
 #ifdef CONFIG_BCM_BPM_BUF_TRACKING
         if (skb == NULL)
@@ -895,15 +953,17 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
             ETH_GBPM_TRACK_FKB( fkb, GBPM_VAL_TX, 0 );
         }
 #endif
+#ifdef SF2_DEVICE
         /* external switch queue remapping */
         if (port->p.ops->tx_q_remap)
         {
-            uint32_t txq = port->p.ops->tx_q_remap(port,SKBMARK_GET_Q_PRIO(mark));
-            mark = SKBMARK_SET_Q_PRIO(mark, txq);
+            uint32_t txq = port->p.ops->tx_q_remap(port,SKBMARK_GET_Q_PRIO((*pMark)));
+            *pMark = SKBMARK_SET_Q_PRIO((*pMark), txq);
         }
+#endif        
         //TODO_DSL? do we really need to modify mark in pNBuff? or just update dispatch_info.egress_queue is enough???
 
-        if (nbuff_get_params_ext(pNBuff, &data, &len, &dummy_mark, &priority, &rflags) == NULL)
+        if (nbuff_get_params_ext(pNBuff, &data, &len, &mark, &priority, &rflags) == NULL)
         {
             INC_STAT_TX_DROP(port,tx_dropped_bad_nbuff);
             goto enet_xmit_cont;
@@ -913,7 +973,6 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
         dispatch_info.egress_queue = SKBMARK_GET_Q_PRIO(mark);
 
 #ifdef NEXT_LEVEL_MUX_REQUIRED
-        nbuff_set_mark(pNBuff,mark);  // just in case mux_port_tx is accessing pNBuff->mark
         if (port->p.mux_port_tx)
         {
             port->p.mux_port_tx(port, pNBuff, &egress_port);
@@ -941,15 +1000,44 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
         }
 #endif
 
+#ifdef SF2_DEVICE
         /* if egress port on external switch with multiple IMP connection, select a runner port */
         if (egress_port->p.ops->tx_lb_imp)
-            dispatch_info.lag_port = egress_port->p.ops->tx_lb_imp(egress_port, egress_port->port_info.port, data);
+            dispatch_info.lag_port = egress_port->p.ops->tx_lb_imp(egress_port, egress_port->p.mac->mac_id, data);
         ///enet_dbgv("%s/%s/q%d len:%d imp=%d\n", port->obj_name, port->dev->name, dispatch_info.egress_queue, len, dispatch_info.lag_port); /// one line tx info
+#endif
 
         dispatch_info.drop_eligible = 0;
-        set_packet_drop_eligibility(&dispatch_info, pNBuff);
-        /* mod function -may- consult mark, so save it. */
-        nbuff_set_mark(pNBuff,mark);
+        if (unlikely(dg_in_context))
+            dispatch_info.no_lock = 1;
+#if defined(CC_DROP_PRECEDENCE)
+        else 
+        {
+            /* Lookup drop precedence */
+            vlan_lookup_dp = (void *) bcmFun_get(BCM_FUN_ID_VLAN_LOOKUP_DP);
+            if (vlan_lookup_dp)
+                dispatch_info.drop_eligible = vlan_lookup_dp(dev, data, len, &isDpConfigured);
+        }
+#endif /* CC_DROP_PRECEDENCE */
+
+#if defined(DSL_DEVICES) || defined(FLOW_BASED_PRIORITY)
+        if ( SKBMARK_GET_TC_ID(mark) != 0 )
+        {
+            dispatch_info.drop_eligible = SKBMARK_GET_TC_ID(mark);
+        }
+        else if ( isDpConfigured )
+        {
+            /* This means the drop precedence has been configured in vlanctl module.
+               For GPON implementations, the drop precedence is set via the vlanctl module
+               and typically the TC ID value in the skb->mark is not set.
+               So, pass down the drop eligibility value to runner as a TC value with
+               possible TC values of 0 and 1 with TC value 0 being high priority and  1
+               being low priority. Note that to enforce this TC priority, the priority mask
+               in the queue configuration must be set and for GPON the omci sdk
+               sets the priority mask */
+            *pMark = SKBMARK_SET_TC_ID(*pMark, dispatch_info.drop_eligible);
+        }
+#endif
 
 #ifdef CONFIG_BLOG
         /* Pass to blog->fcache, so it can construct the customized fcache based execution stack */
@@ -964,13 +1052,7 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
                 BlogAction_t blog_action;
 
                 if(PNBUFF_2_SKBUFF(pNBuff)->blog_p)
-                {
                     PNBUFF_2_SKBUFF(pNBuff)->blog_p->lag_port = dispatch_info.lag_port;
-#ifdef CONFIG_BCM_MACSEC_FIRELIGHT
-                    if (port->p.macsec_dev.sv_tag)
-                        PNBUFF_2_SKBUFF(pNBuff)->blog_p->svtag = port->p.macsec_dev.sv_tag;
-#endif
-                }
 
                 blog_action = blog_emit(pNBuff, dev, TYPE_ETH, port->n.set_channel_in_mark ? dispatch_info.channel : port->n.blog_chnl, port->n.blog_phy);
                 if (unlikely(blog_action == PKT_DROP))
@@ -983,14 +1065,16 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
         }
 #endif /* CONFIG_BLOG */
 
+#if defined(SF2_DEVICE)
         /* if egress port is on external switch insert brcm tag as necessary */
         if (egress_port->p.ops->tx_pkt_mod)
-            if (egress_port->p.ops->tx_pkt_mod(egress_port, &pNBuff, &data, &len, (1<< egress_port->port_info.port)))
+            if (egress_port->p.ops->tx_pkt_mod(egress_port, &pNBuff, &data, &len, (1<< egress_port->p.mac->mac_id)))
                 goto enet_xmit_cont;
+#endif
         /* TODO: data demux should happen here */
 
         if (unlikely(len < ETH_ZLEN))
-        {
+        {                
             ret = nbuff_pad(pNBuff, ETH_ZLEN - len);
             if (unlikely(ret))
             {
@@ -1030,23 +1114,6 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
         enet_dbg_tx("tx %s >>>>\n", port->obj_name);
         dumpHexData1(data, len);
 #endif
-
-        /* 
-         * 1. Check the least significant bit of an address's first octet is
-         * referred to as the I/G, or Individual/Group
-         * 2. KASAN reports UAF: When packet is local out, the skb is allocated
-         * from native linux approach instead of BPM, somehow it is sent out by 
-         * dispatch_pkt(), and is recycled immediately. It needs to check pkt 
-         * type before dispatch_pkt.  
-         */ 
-        if (*data & 1)
-        {
-            if (memcmp(data, egress_port->dev->broadcast, ETH_ALEN) == 0)
-                bcast = true;
-            else
-                mcast = true;
-        }
-
         ret = egress_port->p.ops->dispatch_pkt(&dispatch_info);
 
         /* update stats */
@@ -1058,14 +1125,18 @@ static inline netdev_tx_t __enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
         {
             INC_STAT_TX_PKT_BYTES(egress_port,len+ETH_CRC_LEN);
             INC_STAT_TX_Q_OUT(egress_port,dispatch_info.egress_queue);
-            if (bcast)
-                INC_STAT_TX_BCAST_PKT_BYTES(egress_port,len+ETH_CRC_LEN)
-            else if (mcast)
-                INC_STAT_TX_MCAST_PKT_BYTES(egress_port,len+ETH_CRC_LEN)
+            if (*data & 1)
+            {
+                //dumpHexData1(data, len);
+                if (memcmp(data, egress_port->dev->broadcast, ETH_ALEN) == 0)
+                    INC_STAT_TX_BCAST_PKT_BYTES(egress_port,len+ETH_CRC_LEN)
+                else
+                    INC_STAT_TX_MCAST_PKT_BYTES(egress_port,len+ETH_CRC_LEN)
+            }
         }
 
 enet_xmit_cont:
-
+    
 #if defined(PKTC)
         if (is_chained)
         {
@@ -1078,36 +1149,16 @@ enet_xmit_cont:
     return ret;
 }
 
-netdev_tx_t ___enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
-{
-    return __enet_xmit(pNBuff, dev);
-}
-
 netdev_tx_t enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
 {
-    enetx_port_t *port = NETDEV_PRIV(dev)->port;
-
-    if (port->p.ops->tx_pkt_swtag_mod)
-    {
-        int ret;
-        ret = port->p.ops->tx_pkt_swtag_mod(port, pNBuff);
-        if (ret)
-        {
-            nbuff_free(pNBuff);
-            INC_STAT_TX_DROP(port,tx_dropped_dispatch);
-            enet_err("swtag insert error=%x\n", ret);
-            return ret;
-        }
-    }
-
-#if defined(CONFIG_BCM_SW_GSO) && (!defined(CONFIG_BCM_ARCHER_GSO))
+#if defined(CONFIG_BCM_SW_GSO)
     if (IS_SKBUFF_PTR(pNBuff) && (NETDEV_PRIV(dev)->priv_feat & BCMENET_PRIV_FEAT_SW_GSO))
-    {
-        return bcm_sw_gso_xmit(pNBuff, dev, (HardStartXmitFuncP)__enet_xmit );
-    }
-    else
+	{
+		return bcm_sw_gso_xmit(pNBuff, dev, (HardStartXmitFuncP)__enet_xmit );
+	}
+	else
 #endif
-        return  __enet_xmit(pNBuff, dev);
+		return  __enet_xmit(pNBuff, dev);
 }
 
 #ifdef CONFIG_BRCM_QEMU 
@@ -1127,7 +1178,7 @@ static int _handle_mii(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
     struct mii_ioctl_data *mii = if_mii(ifr);
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
-
+    
     if (port->port_class != PORT_CLASS_PORT || !port->p.phy)
         return -EINVAL;
 
@@ -1148,8 +1199,7 @@ static int _handle_mii(struct net_device *dev, struct ifreq *ifr, int cmd)
 
 static void enet_get_stats64(struct net_device *dev, struct rtnl_link_stats64 *net_stats)
 {
-    enetx_netdev *ndev= ((enetx_netdev *)netdev_priv(dev));
-    enetx_port_t *port = ndev->port;
+    enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
 
     port_stats_get(port, net_stats);
 }
@@ -1159,9 +1209,10 @@ static void enet_get_stats64(struct net_device *dev, struct rtnl_link_stats64 *n
 
 extern int enet_ioctl_compat(struct net_device *dev, struct ifreq *rq, int cmd);
 /* Called with rtnl_lock */
-static int enet_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
+static int enet_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 {
-    wait_enet_ready(true);
+    int rc;
+
     switch (cmd)
     {
         case SIOCGMIIPHY:
@@ -1171,35 +1222,16 @@ static int enet_eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
             return ioctl_handle_mii(dev, ifr, cmd);
 #else
             return _handle_mii(dev, ifr, cmd);
-#endif
-#ifdef CONFIG_BCM_PTP_1588
-        case SIOCSHWTSTAMP:
-            return ptp_ioctl_hwtstamp_set(dev, ifr);
-        case SIOCGHWTSTAMP:
-            return ptp_ioctl_hwtstamp_get(dev, ifr);
-#endif
+#endif            
     }
 
-#if defined(IOCTL_COMPAT) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
-    return enet_ioctl_compat(dev, ifr, cmd);
-#else
-    return -EOPNOTSUPP;
-#endif
-}
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-static int enet_ioctl_private(struct net_device *dev, struct ifreq *ifr, void *ptr, int cmd)
-{
-    wait_enet_ready(true);
-
-	ifr->ifr_data=ptr;
 #ifdef IOCTL_COMPAT
-    return enet_ioctl_compat(dev, ifr, cmd);
+    rc = enet_ioctl_compat(dev, ifr, cmd);
+    return rc;
 #else
     return -EOPNOTSUPP;
 #endif
 }
-#endif
 
 static int enet_change_mtu(struct net_device *dev, int new_mtu)
 {
@@ -1231,12 +1263,8 @@ static int enet_set_mac_addr(struct net_device *dev, void *p)
 
     /* Don't do anything if there isn't an actual address change */
     if (memcmp(dev->dev_addr, addr->sa_data, dev->addr_len)) {
-        kerSysReleaseMacAddress((unsigned char *)dev->dev_addr);
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,16,0))
-	dev_addr_mod(dev, 0, addr->sa_data, dev->addr_len);
-#else
-	memmove(dev->dev_addr, addr->sa_data, dev->addr_len);
-#endif
+        kerSysReleaseMacAddress(dev->dev_addr);
+        memmove(dev->dev_addr, addr->sa_data, dev->addr_len);
     }
 
     return 0;
@@ -1251,77 +1279,11 @@ static int enet_set_features(struct net_device *dev, netdev_features_t features)
     return 0;
 }
 
+#if defined(CONFIG_BCM_KERNEL_BONDING) && !defined(CONFIG_BCM_ETHTOOL)
+#error "CONFIG_BCM_ETHTOOL/BUILD_ETHTOOL must be defined with CONFIG_BCM_KERNEL_BONDING"
+#endif
 #if defined(CONFIG_BCM_PTP_1588) && !defined(CONFIG_BCM_ETHTOOL)
 #error "CONFIG_BCM_ETHTOOL/BUILD_ETHTOOL must be defined with CONFIG_BCM_PTP_1588"
-#endif
-
-#if defined(CONFIG_BCM_NFT_OFFLOAD)
-static int __fm_setup_tc(struct net_device *dev, enum tc_setup_type type, void *type_data) {
-    return fm_setup_tc(((enetx_netdev*) netdev_priv(dev))->fm_nft_ctx,type,type_data);
-}
-#endif
-
-static int enet_setup_tc_block(struct net_device *dev, void *type_data)
-{
-    int rc = -EOPNOTSUPP;
-
-#if defined(CONFIG_BCM_ENET_EGRESS_TC)
-    rc = enet_setup_policer_tc_block(dev, type_data);
-#endif
-
-#if defined(ENET_TC_INGRESS_CONFIG)
-    if (((struct flow_block_offload *)type_data)->binder_type == FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
-        rc = tc_ingress_setup_block(dev, type_data);
-#endif
-
-    return rc;
-}
-
-static int enet_setup_tc(struct net_device *dev, enum tc_setup_type type,
-			     void *type_data)
-{
-    switch (type) {
-#if defined(CONFIG_BCM_ENET_EGRESS_TC)
-    case TC_SETUP_QDISC_MQPRIO:
-        return enet_setup_mqprio(dev, type_data);
-    case TC_SETUP_QDISC_PON:
-        return enet_setup_pon(dev, type_data);
-    case TC_SETUP_QDISC_ETS:
-        return enet_setup_ets(dev, type_data);
-    case TC_SETUP_QDISC_HTB:
-        return enet_setup_htb(dev, type_data);
-    case TC_SETUP_QDISC_RED:
-        return enet_setup_red(dev, type_data);
-    case TC_SETUP_QDISC_GRED:
-        return enet_setup_gred(dev, type_data);
-    case TC_SETUP_QDISC_PIE:
-        return enet_setup_pie(dev, type_data);
-    case TC_SETUP_QDISC_DUALPI2:
-        return enet_setup_dualpi2(dev, type_data);
-#endif /* defined(CONFIG_BCM_ENET_EGRESS_TC) */
-    case TC_SETUP_BLOCK:
-        return enet_setup_tc_block(dev, type_data);
-#if defined(CONFIG_BCM_NFT_OFFLOAD)
-    case TC_SETUP_FT:
-        return __fm_setup_tc(dev, type, type_data);
-#endif
-    default:
-        return -EOPNOTSUPP;
-    }
-}
-
-static int enet_setup_tc_sw(struct net_device *dev, enum tc_setup_type type,
-			     void *type_data)
-{
-#if defined(ENET_TC_INGRESS_CONFIG)
-    if (is_netdev_tc_all_ports(dev))
-        return enet_setup_tc(dev, type, type_data);
-#endif
-    return -EOPNOTSUPP;
-}
-
-#ifdef CONFIG_BCM_KERNEL_TEAM
-static void enet_set_rx_mode_dummy(struct net_device *dev) {}
 #endif
 
 static const struct net_device_ops enet_netdev_ops_port =
@@ -1329,71 +1291,33 @@ static const struct net_device_ops enet_netdev_ops_port =
     .ndo_open = enet_open,
     .ndo_stop = enet_stop,
     .ndo_start_xmit = (HardStartXmitFuncP)enet_xmit,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-    .ndo_siocdevprivate = enet_ioctl_private,
-    .ndo_eth_ioctl = enet_eth_ioctl,
-#else
-    .ndo_do_ioctl = enet_eth_ioctl,
-#endif
+    .ndo_do_ioctl = enet_ioctl,
     .ndo_get_stats64 = enet_get_stats64,
     .ndo_change_mtu = enet_change_mtu,
     .ndo_set_mac_address  = enet_set_mac_addr,
     .ndo_set_features = enet_set_features,
-    .ndo_setup_tc     = enet_setup_tc,
-#ifdef CONFIG_BCM_XDP
-    .ndo_bpf = enet_xdp,
-    .ndo_xdp_xmit = enet_xdp_xmit,
-#endif
-#ifdef CONFIG_BCM_KERNEL_TEAM
-    .ndo_set_rx_mode = enet_set_rx_mode_dummy,
-#endif
 };
-
-static netdev_tx_t enet_sw_xmit(pNBuff_t pNBuff, struct net_device *dev)
-{
-    nbuff_free(pNBuff);
-    return 0;
-}
 
 static const struct net_device_ops enet_netdev_ops_sw =
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-    .ndo_siocdevprivate = enet_ioctl_private,
-#else    
-    .ndo_do_ioctl = enet_eth_ioctl,
-#endif
+    .ndo_do_ioctl = enet_ioctl,
     .ndo_get_stats64 = enet_get_stats64,
     .ndo_set_mac_address  = enet_set_mac_addr,
-    .ndo_setup_tc = enet_setup_tc_sw,
-    .ndo_start_xmit = (HardStartXmitFuncP)enet_sw_xmit,
 };
 
 extern int port_by_netdev(struct net_device *dev, enetx_port_t **match);
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+static uint32_t enet_get_sw_bonding_map(enetx_port_t *sw, uint16_t grp_no);
+static int enet_get_bond_grp_no(struct net_device *bond_dev);
+#endif
 
 static int tr_rm_wan_map(enetx_port_t *port, void *_ctx)
 {
     uint32_t *portMap = (uint32_t *)_ctx;
 
     if (port->dev && is_netdev_wan(port->dev))
-        *portMap &= ~(1 <<port->port_info.port);
+        *portMap &= ~(1 <<port->p.mac->mac_id);
     return (*portMap == 0);
-}
-
-static void dev_update_bridge_port_map(enetx_port_t *sw, struct net_device *dev, uint32_t *portMap_p)
-{
-    enetx_port_t *port;
-
-    if (bonding_update_br_pbvlan(sw, dev, portMap_p))
-        return;
-
-    if (!netdev_path_is_root(dev))
-        dev_update_bridge_port_map(sw, netdev_path_next_dev(dev), portMap_p);
-
-    if (port_by_netdev(dev, &port)==0)
-    {
-        if (port->p.parent_sw == sw)
-            *portMap_p |= 1 <<port->port_info.port;
-    }
 }
 
 static int tr_sw_update_br_pbvlan(enetx_port_t *sw, void *_ctx)
@@ -1407,25 +1331,39 @@ static int tr_sw_update_br_pbvlan(enetx_port_t *sw, void *_ctx)
     if (sw->s.ops->update_pbvlan == NULL)
         return 0;
 
-    if (!brDev)    // clear existing pmap
-    {
-        sw->s.ops->update_pbvlan(sw, 0);
-        return 0;
-    }
-
     netdev_for_each_lower_dev(brDev, dev, iter)
     {
-        if (netif_is_bridge_port(dev))
-            dev_update_bridge_port_map(sw, dev, &portMap);
+        enetx_port_t *port;
+        if (!netif_is_bridge_port(dev))
+            continue;
+
+        dev = netdev_path_get_root(dev);
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+        /* Check with Bonding Driver the Master ID to get corresponding Ethernet Interfaces */
+        if ( netif_is_bond_master(dev) )
+        {
+            int mstr_id = enet_get_bond_grp_no(dev);
+            if (mstr_id >= 0 && mstr_id < MAX_KERNEL_BONDING_GROUPS)
+                portMap |= enet_get_sw_bonding_map(sw, mstr_id);
+        }
+        else
+#endif /* defined(CONFIG_BCM_KERNEL_BONDING) */
+        if (port_by_netdev(dev, &port)==0)
+        {
+            if (port->p.parent_sw == sw)
+                portMap |= 1 <<port->p.mac->mac_id;
+        }
     }
 
     /* Remove wanPort from portmap --- These ports are always isolated */
     _port_traverse_ports(sw, tr_rm_wan_map, PORT_CLASS_PORT, &portMap, 1);
 
-    if (!portMap)
-        return 0;
-
+#if defined(CONFIG_BCM_OVS)
+    // when OVS is compiled in don't adjust switch port PBVLAN during configuration
+    return 0;
+#else
     return sw->s.ops->update_pbvlan(sw, portMap);
+#endif
 }
 
 static void bridge_update_pbvlan(struct net_device *br_dev)
@@ -1434,21 +1372,15 @@ static void bridge_update_pbvlan(struct net_device *br_dev)
     port_traverse_ports(root_sw, tr_sw_update_br_pbvlan, PORT_CLASS_SW, br_dev);
 }
 
-void update_pbvlan_all_bridge(void)
+static void update_pbvlan_all_bridge(void)
 {
     struct net_device *dev = NULL;
-    int init = 1;
     
     rcu_read_lock();
     for_each_netdev_rcu(&init_net, dev) 
     {
         if (dev->priv_flags & IFF_EBRIDGE)
         {
-            if (init)
-            {
-                init =0;
-                bridge_update_pbvlan(NULL);
-            }
             bridge_update_pbvlan(dev);
         }
     }
@@ -1460,7 +1392,7 @@ void update_pbvlan_all_bridge(void)
  * Wrapper function for other Kernel modules to check
  * if a given logical port is WAN or NOT.
  */
-#if defined(SF2_DEVICE)
+extern enetx_port_t *port_by_unit_port(int unit_port);
 static enetx_port_t* __bcmenet_get_egress_port_from_dev(void *dev)
 {
     enetx_port_t *port = NULL; 
@@ -1490,17 +1422,56 @@ static enetx_port_t* __bcmenet_get_egress_port_from_dev(void *dev)
     }
     return egress_port;
 }
+
+static int bcmenet_lag_port_get(void *dev)
+{
+    enetx_port_t *egress_port = __bcmenet_get_egress_port_from_dev(dev);;
+
+    if (!egress_port)
+    {
+        return -1;
+    }
+    if (egress_port->p.ops->tx_lb_imp)
+    {
+        return egress_port->p.ops->tx_lb_imp(egress_port, egress_port->p.mac->mac_id, NULL);
+    }
+
+    return 0;
+}
+
+static int bcmenet_is_bonded_lan_wan_port(void *ctxt)
+{
+    /* based on impl5\bcmenet.c:bcmenet_is_bonded_lan_wan_port() */
+    int ret_val = 0;
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+    int logical_port = *((int*)ctxt);
+    enetx_port_t *port = port_by_unit_port(logical_port);
+
+    if (port && port->p.bond_grp)
+    {
+        if (port->p.bond_grp->is_lan_wan_cfg &&
+            port->p.bond_grp->lan_wan_port == port )
+        {
+            ret_val = 1;
+        }
+    }
 #endif
+    return ret_val;
+}
 
 static int bcmenet_is_wan_port(void *ctxt)
 {
-#ifdef CONFIG_BLOG
-    int logical_port = *((int*)ctxt);
-    enetx_port_t *port = blog_chnl_to_port[logical_port];
-    return PORT_ROLE_IS_WAN(port);
+    int is_wan_port = FALSE;
+#ifdef CONFIG_BCM_PON
+    /* For PON platform, using is_netdev_wan to make decsion, with input parameter net_device*. */
+    struct net_device *dev = (struct net_device *)ctxt;
+    is_wan_port = is_netdev_wan(dev);
 #else
-    return 0;
+    int logical_port = *((int*)ctxt);
+    enetx_port_t *port = port_by_unit_port(logical_port);
+    is_wan_port = (port && !bcmenet_is_bonded_lan_wan_port(ctxt)) ? PORT_ROLE_IS_WAN(port) : 0;
 #endif
+    return is_wan_port;
 }
 
 #if defined(SF2_DEVICE)
@@ -1520,6 +1491,345 @@ static int bcmenet_remap_tx_queue(void *ctxt)
 #endif /* SF2_DEVICE */
 
 #endif /* CONFIG_BCM_LOG */
+
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+
+bond_info_t bond_grps[MAX_KERNEL_BONDING_GROUPS];
+
+struct tr_sw_bond_map_data
+{
+    bond_info_t *grp;
+    uint32_t pmap;
+};
+
+static int tr_sw_bond_map(enetx_port_t *port, void *_ctx)
+{
+    struct tr_sw_bond_map_data *data = (struct tr_sw_bond_map_data *)_ctx;
+
+    if (port->p.bond_grp == data->grp)
+        data->pmap |= 1 << port->p.mac->mac_id;
+    return 0;
+}
+
+static uint32_t enet_get_sw_bonding_map(enetx_port_t *sw, uint16_t grp_no)
+{
+    struct tr_sw_bond_map_data data = {};
+
+    data.grp = &bond_grps[grp_no];
+    // traverse current switch only
+    _port_traverse_ports(sw, tr_sw_bond_map, PORT_CLASS_PORT, &data, 1);
+    return data.pmap;
+}
+
+#if defined(CONFIG_BCM_LOG)
+
+struct tr_bond_chk_data
+{
+    bond_info_t *grp;
+    enetx_port_t *port;                 // port to be added/removed
+    uint32_t pmap[COMPAT_MAX_SWITCHES];
+    int lan_cnt, wan_cnt;
+};
+
+static int tr_bond_err_chk(enetx_port_t *port, void *_ctx)
+{
+    struct tr_bond_chk_data *data = (struct tr_bond_chk_data *)_ctx;
+
+    if ((port->p.bond_grp == data->grp) || (port == data->port))
+    {
+        data->pmap[PORT_ON_ROOT_SW(port)?0:1] |= 1<< port->p.mac->mac_id;
+        if (PORT_ROLE_IS_WAN(port) && data->grp->lan_wan_port != port)
+            data->wan_cnt++;
+        else
+            data->lan_cnt++;
+    }
+    return 0;
+}
+/* Function to do error check before making changes to the bonding group */
+static int enet_bonding_error_check(bond_info_t *grp, enetx_port_t *port)
+{
+    struct tr_bond_chk_data data = {};
+
+    data.grp = grp;
+    data.port = port;
+    port_traverse_ports(root_sw, tr_bond_err_chk, PORT_CLASS_PORT, &data);
+
+    if (data.wan_cnt > 1)
+    {
+        enet_err("Two WAN ports can't be bonded <0x%04x-0x%04x>\n", data.pmap[0], data.pmap[1]);
+        return -1;
+    }
+    if (data.wan_cnt && data.lan_cnt > 1)
+    {
+        enet_err("More than one LAN port can't be bonded with WAN <0x%04x-0x%04x>\n", data.pmap[0], data.pmap[1]);
+        return -1;
+    }
+    return 0;
+}
+
+struct tr_bond_wan_cfg_data
+{
+    bond_info_t *grp;
+    enetx_port_t *port;         // port to be added/removed
+    enetx_port_t *lan_port;
+    enetx_port_t *wan_port;
+};
+
+static int tr_bond_wan_cfg(enetx_port_t *port, void *_ctx)
+{
+    struct tr_bond_wan_cfg_data *data = (struct tr_bond_wan_cfg_data *)_ctx;
+
+    if ((port->p.bond_grp == data->grp) || (port == data->port))
+    {
+        if (PORT_ROLE_IS_WAN(port) && data->grp->lan_wan_port != port)
+            data->wan_port = port;
+        else
+            data->lan_port = port;
+    }
+
+    return (data->wan_port && data->lan_port)? 1 : 0;
+}
+
+/* Function to configure the switch port as WAN port based on grouping */
+static void bcmenet_do_wan_bonding_cfg_for_grp(uint16_t grp_no, uint16_t add_member, enetx_port_t *port)
+{
+    /* For the provided group and port, configuration is changed. Take care of any WAN port related configuration */
+    struct tr_bond_wan_cfg_data data = {};
+    bond_info_t *bond_grp = &bond_grps[grp_no];
+
+    data.grp = bond_grp;
+    data.port = port;
+    port_traverse_ports(root_sw, tr_bond_wan_cfg, PORT_CLASS_PORT, &data);
+
+    if (data.wan_port && data.lan_port) /* Both LAN & WAN are/were part of the group */
+    {
+        if (add_member ^ bond_grp->is_lan_wan_cfg)
+        {
+            /* modify lan port port_cap, so role_set won't fail */
+            data.lan_port->p.port_cap = add_member? PORT_CAP_LAN_WAN : PORT_CAP_LAN_ONLY;
+            port_netdev_role_set(data.lan_port, add_member? PORT_NETDEV_ROLE_WAN: PORT_NETDEV_ROLE_LAN);
+            /* also clear lan port ARL entries */
+            if (add_member && data.lan_port->p.ops->fast_age)
+                data.lan_port->p.ops->fast_age(data.lan_port);
+            bond_grp->is_lan_wan_cfg = add_member;
+            bond_grp->lan_wan_port = add_member ? data.lan_port : NULL;
+            if (add_member)
+                netdev_wan_set(bond_grp->bond_dev);
+            else
+                netdev_wan_unset(bond_grp->bond_dev);
+        }
+    }
+}
+
+#ifdef CONFIG_BLOG
+static int tr_set_grp_blog_chnl(enetx_port_t *port, void *_ctx)
+{
+    bond_info_t *bond_grp = (bond_info_t *)_ctx;
+
+    if ((port->p.bond_grp == bond_grp) && (bond_grp->blog_chnl_rx > port->n.blog_chnl))
+        bond_grp->blog_chnl_rx = port->n.blog_chnl;
+    return 0;
+}
+static int tr_set_port_blog_chnl_rx(enetx_port_t *port, void *_ctx)
+{
+    bond_info_t *bond_grp = (bond_info_t *)_ctx;
+
+    if (port->p.bond_grp == bond_grp)
+    {
+        if (bond_grp->blog_chnl_rx == port->n.blog_chnl)
+            netdev_path_set_hw_port(bond_grp->bond_dev, port->n.blog_chnl, port->n.blog_phy);
+        port->n.blog_chnl_rx = bond_grp->blog_chnl_rx;
+    }
+    return 0;
+}
+static void update_bond_grp_blog_chnl_rx(bond_info_t *bond_grp)
+{
+    if (bond_grp->port_count == 0)
+        return;
+    /* find lowest blog_chnl_rx */
+    bond_grp->blog_chnl_rx = 0xffffffff;
+    port_traverse_ports(root_sw, tr_set_grp_blog_chnl, PORT_CLASS_PORT, bond_grp);
+    enet_dbgv("bond_grp %d blog_chnl=%x\n", bond_grp->grp_idx, bond_grp->blog_chnl_rx);
+    /* set all member ports with this this blog_chnl_rx value */
+    port_traverse_ports(root_sw, tr_set_port_blog_chnl_rx, PORT_CLASS_PORT, bond_grp);
+}
+#endif /* CONFIG_BLOG */
+
+static int enet_get_bond_grp_no(struct net_device *bond_dev)
+{
+    int grp_no;
+
+    if (bond_dev) {
+        // matching valid one first
+        for (grp_no = 0; grp_no < MAX_KERNEL_BONDING_GROUPS; grp_no++)
+            if (bond_grps[grp_no].bond_dev == bond_dev)
+                return grp_no;
+        // if none found, get 1st NULL
+        for (grp_no = 0; grp_no < MAX_KERNEL_BONDING_GROUPS; grp_no++)
+            if (!bond_grps[grp_no].bond_dev)
+                return grp_no;
+    }
+    return -1;
+}
+
+static int enet_update_bond_config(int is_join, struct net_device *bond_dev, struct net_device *slave_dev, enetx_port_t *port)
+{
+    int grp_no = enet_get_bond_grp_no(bond_dev);
+    int rc = 0;
+    bond_info_t *bond_grp;
+
+    if (grp_no >= MAX_KERNEL_BONDING_GROUPS || grp_no < 0)
+    {
+        enet_err("can't locate or exceed %d trunking groups!!!\n", MAX_KERNEL_BONDING_GROUPS);
+        return -1;
+    }
+
+    bond_grp = &bond_grps[grp_no];
+    rc = enet_bonding_error_check(bond_grp, port);
+    if (rc)
+    {
+        return rc;
+    }
+    if (is_join)
+    {
+        /* Check if already a member */
+        if (port->p.bond_grp)
+        {
+            enet_err("%s already a member of bond group = %d\n", port->obj_name, grp_no);
+            return 0;
+        }
+        if (bond_grp->port_count == 0)
+            bond_grp->bond_dev = bond_dev;
+        bond_grp->port_count++;
+        bond_grp->grp_idx = grp_no;
+        port->p.bond_grp = bond_grp;
+        if (port->p.ops->stp_set)
+            port->p.ops->stp_set(port, STP_MODE_DISABLE, STP_STATE_UNCHANGED);
+    }
+    else
+    {
+        /* Check if not already a member */
+        if (!port->p.bond_grp)
+        {
+            enet_err("%s not a member of bond group = %d\n", port->obj_name, grp_no);
+            return 0;
+        }
+        bond_grp->port_count--;
+        port->p.bond_grp = NULL;
+
+#ifdef CONFIG_BLOG
+        port->n.blog_chnl_rx = port->n.blog_chnl;
+#endif
+        if (bond_grp->port_count == 0)
+            bond_grp->bond_dev = NULL;
+    }
+    /* bonding group membeship changed, update blog_chnl_rx */
+#ifdef CONFIG_BLOG
+    update_bond_grp_blog_chnl_rx(bond_grp);
+#endif
+
+    /* Update HW Switch - restricting to only External switch for now */
+    if (port->p.parent_sw->s.ops->config_trunk)
+        rc = port->p.parent_sw->s.ops->config_trunk(port->p.parent_sw, port, grp_no, is_join);
+
+    if (!rc)
+    {
+        bcmenet_do_wan_bonding_cfg_for_grp(grp_no, is_join, port);
+    }
+
+    if (bond_grp->port_count == 0) /* No more members in the bond group */
+    {
+        memset(bond_grp, 0, sizeof(*bond_grp));
+    }
+
+    return rc;
+}
+
+static int bcmenet_is_dev_in_slave_path(void *ctxt)
+{
+    struct net_device *slave_dev = ((BCM_BondDevInfo*)ctxt)->slave_dev;
+    struct net_device **bond_dev = ((BCM_BondDevInfo*)ctxt)->bond_dev;
+    enetx_port_t *port;
+
+    port_by_netdev(netdev_path_get_root(slave_dev), &port);
+    if (port == NULL || port->p.bond_grp == NULL)
+        return 0;
+
+    if (*bond_dev == NULL)  /* check if slave_dev is part of any bond group */
+    {
+        *bond_dev = port->p.bond_grp->bond_dev;
+        return 1;
+    }
+    else if (*bond_dev == port->p.bond_grp->bond_dev)
+        return 1;
+    return 0;
+}
+
+static int bcmenet_handle_bonding_change(struct net_device *slave_dev)
+{
+    struct net_device *bond_dev = netdev_master_upper_dev_get(slave_dev);
+    struct net_device *dev = slave_dev;
+    int is_join = bond_dev?1:0;
+    int print_once = 1;
+    int err = 0;
+    enetx_port_t *port;
+    /* find root device */
+    while( 1 )
+    {
+        if(netdev_path_is_root(dev))
+        {
+            break;
+        }
+        if (print_once && is_join)
+        {
+            print_once = 0;
+            /* One of the major issue with non-root device bonding is that if leaf device gets deleted/unregistered, Ethernet driver
+               won't know which physical device it was associated with and will not remove the bonding configuration */
+            enet_err("\n\n WARNING : Slave device <%s> is not a root device; Bonding must be done on physical interfaces.\n\n",dev->name);
+        }
+        /* slave_dev is on hold in Bonding driver -- don't put it back */
+        if (dev != slave_dev)
+        {
+            dev_put(dev);
+        }
+        dev = netdev_path_next_dev(dev);
+        dev_hold(dev);
+    }
+
+    /* Check if this root device is managed by Ethernet Driver */
+    if (port_by_netdev(dev, &port) == 0) 
+    {
+        if (bond_dev == NULL)
+            bond_dev = port->p.bond_grp->bond_dev;
+        err = enet_update_bond_config(is_join, bond_dev, slave_dev, port);
+    }
+    else
+    {
+        enet_err("Slave Device <%s> Root Dev <%s> not managed by Ethernet Driver\n",slave_dev->name,dev->name);
+    }
+
+    if (dev != slave_dev)
+    {
+        dev_put(dev);
+    }
+
+    /* Based on sequence of operations, like:
+       - remove ethernet interface (say eth1) from bridge => all other bridge ports will isolate this ethernet interface
+       - add bond interface to bridge prior to adding eth1 to bond interface 
+       - now add eth1 to bond interface, this will not trigger any bridge update notification and eth1 will be left out. 
+      * to avoid above condition, better to update the pbvlan mapping on every bonding update, if bond interface is in bridge. */ 
+    if (!err && netif_is_bridge_port(bond_dev))
+    {
+        /* Would have been better to only update for the bridge this bond interface is part of ...
+           but don't know any easy way to get the bridge from device. */
+        update_pbvlan_all_bridge();
+    }
+
+    return err;
+}
+#endif /* CONFIG_BCM_LOG */
+
+#endif /* CONFIG_BCM_KERNEL_BONDING */
 
 /* OAMPDU Ethernet dying gasp message */
 static unsigned char dg_ethOam_frame[64] = {
@@ -1549,22 +1859,6 @@ static void _enet_init_dg_skbp(void)
     }
 }
 
-static netdev_tx_t dg_enet_xmit(pNBuff_t pNBuff, struct net_device *dev)
-{
-    enetx_port_t *port = NETDEV_PRIV(dev)->port;
-    int (*dispatch_dg_pkt)(dispatch_info_t *);
-    dispatch_info_t dispatch_info = {};
-
-    dispatch_dg_pkt = port->p.ops->dispatch_dg_pkt;
-    if (!dispatch_dg_pkt)
-        dispatch_dg_pkt = port->p.ops->dispatch_pkt;
-
-    dispatch_info.pNBuff = pNBuff;
-    dispatch_info.port = port;
-    dispatch_info.no_lock = 1;
-    return dispatch_dg_pkt(&dispatch_info);
-}
-
 static int tr_send_dg_pkt(enetx_port_t *port, void *_ctx)
 {
     struct net_device *dev = port->dev;
@@ -1578,7 +1872,7 @@ static int tr_send_dg_pkt(enetx_port_t *port, void *_ctx)
         memcpy(dg_skbp->data + ETH_ALEN, dev->dev_addr, ETH_ALEN);
 
         /* Transmit dying gasp packet */
-        ret = dg_enet_xmit(SKBUFF_2_PNBUFF(dg_skbp), dev);
+        ret = enet_xmit(SKBUFF_2_PNBUFF(dg_skbp), dev);
         enet_dbgv("DG sent out on wan port %s (ret=%d)\n", dev->name, ret);
         return 1;
     }
@@ -1601,6 +1895,8 @@ static void enet_switch_dg_handler(void *context, int event)
 
     /* Indicate we are in a dying gasp context and can skip
        housekeeping since we're about to power down */
+    dg_in_context = 1;
+
     if (dg_skbp)
         port_traverse_ports(root_sw, tr_send_dg_pkt, PORT_CLASS_PORT, NULL);
 }
@@ -1631,47 +1927,32 @@ static int enet_dev_mac_set(enetx_port_t *p, int set)
 {
     unsigned char macaddr[ETH_ALEN];
     int mac_group = 0;
-    bool macaddr_shared = true;
     struct sockaddr sockaddr;
 
 #ifdef SEPARATE_MAC_FOR_WAN_INTERFACES
     if (!(p->port_class & PORT_CLASS_PORT))
         return -1; // don't set/get separate MAC for switch
     if ((p->p.port_cap == PORT_CAP_WAN_ONLY) || (p->p.port_cap == PORT_CAP_WAN_PREFERRED))
-    {
         mac_group = p->dev->ifindex;
-        macaddr_shared = false;
-    }
 #endif
 
 #ifdef SEPARATE_MAC_FOR_LAN_INTERFACES
     if (!(p->port_class & PORT_CLASS_PORT))
         return -1; // don't set/get separate MAC for switch
     if ((p->p.port_cap == PORT_CAP_LAN_ONLY) || (p->p.port_cap == PORT_CAP_LAN_WAN))
-    {
         mac_group = p->dev->ifindex;
-        macaddr_shared = false;
-    }
 #endif
 
     if (set)
     {
-        if (!p->dev || !is_zero_ether_addr(p->dev->dev_addr))
+        if (!is_zero_ether_addr(p->dev->dev_addr))
             return -1;
 
-        if (!is_zero_ether_addr(p->mac)) {
-            ether_addr_copy(sockaddr.sa_data, p->mac);
-        } else {
-            kerSysGetMacAddress(macaddr, mac_group);
-            memmove(sockaddr.sa_data, macaddr, ETH_ALEN);
-        }
+        kerSysGetMacAddress(macaddr, mac_group);
+        memmove(sockaddr.sa_data, macaddr, ETH_ALEN);
         sockaddr.sa_family = p->dev->type;
 
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
-        dev_set_mac_address(p->dev, &sockaddr, NULL);
-#else
         dev_set_mac_address(p->dev, &sockaddr);
-#endif
 
 #ifdef SF2_DEVICE
         extsw_set_mac_address(p);
@@ -1682,27 +1963,17 @@ static int enet_dev_mac_set(enetx_port_t *p, int set)
         if (is_zero_ether_addr(p->dev->dev_addr))
             return -1;
 
-        if (!macaddr_shared)
-        {
-            kerSysReleaseMacAddress((unsigned char*) p->dev->dev_addr);
-        }
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,16,0))
-	{
-		unsigned char addr[ETH_ALEN]={0,0,0,0,0,0};
-		dev_addr_mod(p->dev, 0, &addr, ETH_ALEN);
-	}
-#else
+        kerSysReleaseMacAddress(p->dev->dev_addr);
         memset(p->dev->dev_addr, 0, ETH_ALEN);
-#endif
     }
 
     return 0;
 }
 
-static void _enet_dev_role_update(enetx_port_t *self, int first_time)
+void _enet_dev_role_update(enetx_port_t *self, int first_time)
 {
     dev_flags_by_role(self->dev, self->n.port_netdev_role);
-
+    
     /* In bonding, device mac address is already set by bonding driver */
     if (!self->p.bond_grp) // Steven: please check if this is a good check for bonded device. Also, don't you have to set MAC in linux anyhow ?
     {
@@ -1721,34 +1992,31 @@ void enet_dev_role_update(enetx_port_t *self)
 
 int _port_role_set(enetx_port_t *self, port_netdev_role_t role);
 
-static inline int _enet_netdev_to_rdpa_port_obj(struct net_device *dev, bcm_netdev_priv_info_out_t *info_out)
+static inline int _enet_netdev_to_rdpa_if(struct net_device *dev, bcm_netdev_priv_info_out_t *info_out)
 {
     int rc = -1;
 #ifdef RUNNER
     enetx_port_t *port = NETDEV_PRIV(dev)->port;
     bdmf_object_handle port_obj = port ? port->priv : NULL;
 
-    if (port_obj)
-    {
-        info_out->bcm_netdev_to_rdpa_port_obj.rdpa_port_obj = port_obj;
-        rc = 0;
-    }
+    if (!port_obj)
+        return rc;
+    rc = rdpa_port_index_get(port_obj, (rdpa_if *)&info_out->bcm_netdev_to_rdpa_if.rdpa_if);
 #endif
     return rc;
 }
 
 int enet_priv_info_get(struct net_device *dev, bcm_netdev_priv_info_type_t info_type, bcm_netdev_priv_info_out_t *info_out)
 {
-    int rc = -1;
     switch (info_type)
     {
-        case BCM_NETDEV_TO_RDPA_PORT_OBJ:
-            rc = _enet_netdev_to_rdpa_port_obj(dev, info_out);
+        case BCM_NETDEV_TO_RDPA_IF:
+            _enet_netdev_to_rdpa_if(dev, info_out);
             break;
         default:
-            break;
+            return -1;
     }
-    return rc;
+    return 0;
 }
 
 int enet_create_netdevice(enetx_port_t *p)
@@ -1756,16 +2024,16 @@ int enet_create_netdevice(enetx_port_t *p)
     int rc;
     struct net_device *dev;
     enetx_netdev *ndev;
-
+    
     rc = _port_role_set(p, p->n.port_netdev_role);
 
-    dev = alloc_etherdev_mqs(sizeof(enetx_netdev), ENET_MAX_NUM_OF_TXQS, 1);
+    dev = alloc_etherdev(sizeof(enetx_netdev));
     if (!dev)
     {
         enet_err("failed to allocate etherdev for %s\n", p->name);
         return -1;
     }
-
+        
     p->dev = dev;
 
     if (strlen(p->name))
@@ -1773,38 +2041,25 @@ int enet_create_netdevice(enetx_port_t *p)
 
     dev->watchdog_timeo = 2 * HZ;
     netif_carrier_off(dev);
-    netif_tx_stop_all_queues(dev);
+    netif_stop_queue(dev);
 
     ndev = netdev_priv(dev);
     ndev->port = p;
     ndev->priv_feat = 0;
-#if defined(CONFIG_BCM_NFT_OFFLOAD)
-    rc = nft_init(&ndev->fm_nft_ctx, dev, enet_xdp_get_progs_by_dev);
-    if (rc) {
-      printk(KERN_ERR "enet_create_netdevice : %s failure %i\n",dev->name,rc);
-      free_netdev(dev);
-      return rc;
-    }
-#endif
-#ifdef CONFIG_BCM_ENET_EGRESS_TC
-    INIT_LIST_HEAD(&ndev->port->policer_list);
-#endif
 
     if (p->port_class == PORT_CLASS_SW)
     {
         dev->priv_flags |= IFF_DONT_BRIDGE;
         dev->netdev_ops = &enet_netdev_ops_sw;
-        if (!strcmp(dev->name, ETHERNET_ROOT_DEVICE_NAME))
-            netdev_tc_all_ports_set(dev);
     }
     else if (p->port_class == PORT_CLASS_PORT)
     {
-       dev->priv_flags |= IFF_NO_QUEUE;
 #ifdef CONFIG_BLOG
         netdev_path_set_hw_port(dev, p->n.blog_chnl, p->n.blog_phy);
+
 #endif
         dev->netdev_ops = &enet_netdev_ops_port;
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
+#if defined(CONFIG_NET_SWITCHDEV)
         if (p->p.ops->switchdev_ops.switchdev_port_attr_get)
             dev->switchdev_ops = &(p->p.ops->switchdev_ops);
 #endif
@@ -1830,36 +2085,8 @@ int enet_create_netdevice(enetx_port_t *p)
 #if defined(CONFIG_BCM_KF_EXTSTATS)
     dev->features |= NETIF_F_EXTSTATS; /* support extended statistics */
 #endif
-#if defined(CONFIG_BCM_ENET_EGRESS_TC) || defined (ENET_TC_INGRESS_CONFIG)
-    dev->features |= NETIF_F_HW_TC;
-#endif
-#ifdef CONFIG_HIGHMEM
-    if (totalhigh_pages() != 0)
-    {
-        /* Allow HIGHMEM page when system allocated highmem */
-        dev->features       |= NETIF_F_HIGHDMA;
-        dev->vlan_features  |= NETIF_F_HIGHDMA;
-        dev->hw_features    |= NETIF_F_HIGHDMA;
-    }
-#endif
-#if defined(CONFIG_BCM_ARCHER_GSO)
-     dev->features       |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-     dev->vlan_features  |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-     dev->hw_features    |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-#elif defined(CONFIG_BCM_RUNNER_GSO)
-     dev->features       |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-     dev->vlan_features  |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-     dev->hw_features    |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-     {
-         /* Check BP3 license, if fails, fall back to SW_GSO whenever possible */
-#if defined(CONFIG_BCM_SW_GSO)
-         if (bp3_htoa_license <= 0)
-             ndev->priv_feat |= BCMENET_PRIV_FEAT_SW_GSO;
-         else
-             ndev->priv_feat &= ~BCMENET_PRIV_FEAT_SW_GSO;
-#endif         
-     }
-#elif defined(CONFIG_BCM_SW_GSO)
+
+#if defined(CONFIG_BCM_PKTRUNNER_GSO) || defined(CONFIG_BCM_SW_GSO)
      switch (p->p.port_cap)
      {
          // HW-GSO is supported only on LAN ports
@@ -1867,31 +2094,28 @@ int enet_create_netdevice(enetx_port_t *p)
              dev->features       |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
              dev->vlan_features  |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
              dev->hw_features    |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
-#if defined(CONFIG_BCM_SW_GSO)
+        #if !defined(CONFIG_BCM_PKTRUNNER_GSO) && defined(CONFIG_BCM_SW_GSO)
              ndev->priv_feat |= BCMENET_PRIV_FEAT_SW_GSO;
-#endif
+        #endif
              break;
          // SW-GSO is support is selected if HW-GSO is not supported
-#if defined(CONFIG_BCM_SW_GSO)
+     #if defined(CONFIG_BCM_SW_GSO)
          case PORT_CAP_WAN_ONLY:
-         case PORT_CAP_LAN_WAN:
              dev->features       |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
              dev->vlan_features  |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
              dev->hw_features    |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
              ndev->priv_feat |= BCMENET_PRIV_FEAT_SW_GSO;
              break;
-#endif
+        #endif
          default:
 		     /* UFO not supported in 4.19 kernel */
              dev->features       &= ~(NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6 );
              dev->vlan_features  &= ~(NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6 );
      }
-#endif
-
-    /* Enet driver supports fkb xmit */
-    netdev_accel_tx_fkb_set(dev);
-#if defined(CONFIG_FCACHE_TX_THREAD)
-    netdev_accel_fc_tx_thread_set(dev);
+#elif defined(CONFIG_BCM_ARCHER_GSO)
+     dev->features       |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
+     dev->vlan_features  |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
+     dev->hw_features    |= NETIF_F_SG | NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM | NETIF_F_TSO | NETIF_F_TSO6;
 #endif
 
     dev->needs_free_netdev = true;
@@ -1900,13 +2124,8 @@ int enet_create_netdevice(enetx_port_t *p)
     if (rc)
     {
         enet_err("failed to register netdev for %s\n", p->obj_name);
-#ifdef CONFIG_BCM_NFT_OFFLOAD
-        nft_uninit(ndev->fm_nft_ctx); 
-        ndev->fm_nft_ctx = NULL;
-#endif
         free_netdev(dev);
         p->dev = NULL;
-        return rc;
     }
     else
     {
@@ -1920,7 +2139,7 @@ int enet_create_netdevice(enetx_port_t *p)
     enet_change_mtu(dev, BCM_ENET_DEFAULT_MTU_SIZE);
 
     /* Carrier is always on when no PHY connected */
-    if (p->port_class != PORT_CLASS_PORT || !(p->p.delayed_phy || p->p.phy))
+    if (p->port_class != PORT_CLASS_PORT || !p->p.phy || p->p.phy->link)
     {
         netif_carrier_on(dev);
         port_link_change(p, 1);
@@ -1937,62 +2156,42 @@ int enet_create_netdevice(enetx_port_t *p)
 #endif
     }
 
+
     return rc;
 }
 
 void enet_remove_netdevice(enetx_port_t *p)
 {
-#ifdef CONFIG_BCM_NFT_OFFLOAD
-    enetx_netdev * ndev = netdev_priv(p->dev);
-    nft_uninit(ndev->fm_nft_ctx); 
-    ndev->fm_nft_ctx = NULL;
-#endif
-
     enet_dbg("unregister_netdevice: %s\n", p->dev->name);
-
+    
     enet_dev_mac_set(p, 0);
-
-    if (p->p.delayed_init)
-    {
-        /* This may be called under delayed init context(delayed_init_work_cb), where rtnl_lock is not held, so hold it */
-        rtnl_lock();
-    }
 
     /* XXX: Should syncronize_net even when one port is removed ? */
     unregister_netdevice(p->dev);
-
-    if (p->p.delayed_init)
-    {
-        rtnl_unlock();
-    }
 
     p->dev = NULL;
 }
 
 static int enet_netdev_event(struct notifier_block *this, unsigned long event, void *ptr)
 {
-    struct netdev_notifier_changeupper_info *info = (struct netdev_notifier_changeupper_info *)ptr;
     struct net_device *dev = netdev_notifier_info_to_dev(ptr);
 
     switch (event) 
     {
-    case NETDEV_CHANGEUPPER:
-        {
-            struct net_device *upper_dev = info->upper_dev;
-
-            if (netif_is_lag_master(upper_dev) && netif_is_lag_port(dev))
-                return bonding_change_event(dev, upper_dev, info->linking) ? NOTIFY_BAD : NOTIFY_DONE;
-
+        case NETDEV_CHANGEUPPER:
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+            if (netif_is_bond_slave(dev))
+                bcmenet_handle_bonding_change(dev);
+#endif
             if (netif_is_bridge_port(dev))
             {
-                struct net_device *br_dev = changeupper_get_upper(dev, ptr);
-                if (br_dev && info->linking)
+                struct net_device *br_dev = netdev_get_bridge_master(dev, ptr);
+                if (br_dev)
                     bridge_update_pbvlan(br_dev);
                 else
                     update_pbvlan_all_bridge();
             }
             break;
-        }
     }
     return NOTIFY_DONE;
 }
@@ -2013,82 +2212,56 @@ static void bcm_enet_exit(void)
 #if defined(CONFIG_BCM_LOG)
 #if defined(SF2_DEVICE)
     bcmFun_dereg(BCM_FUN_ID_ENET_REMAP_TX_QUEUE);
-#endif
+#endif /* SF2_DEVICE*/
     bcmFun_dereg(BCM_FUN_ID_ENET_IS_WAN_PORT);
-    bonding_uninit();
+    bcmFun_dereg(BCM_FUN_ID_ENET_LAG_PORT_GET);
+    bcmFun_dereg(BCM_FUN_ID_ENET_IS_BONDED_LAN_WAN_PORT);
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+    bcmFun_dereg(BCM_FUN_ID_ENET_IS_DEV_IN_SLAVE_PATH);
+#endif /* CONFIG_BCM_KERNEL_BONDING */
 #endif
 
     /* Unregister bridge notifier hooks */
     unregister_netdevice_notifier(&enet_netdev_notifier);
 
+#if defined(ENET_SWQUEUE)
     enet_swqueue_fini();
+#endif /* ENET_SWQUEUE */
 
     enetxapi_queues_uninit(&enetx_channels);
     rtnl_lock();
     sw_free(&root_sw);
     rtnl_unlock();
 
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-    enet_rx_blog_thread_destory();
-#endif
-
-#ifdef ENET_GPON
-    if (genl_gpc_release())
-        enet_err("Failed to release GENL GPC family\n");
-#endif
-
     enet_err("ENET system destructed...\n");
 }
-
-
-int port_mac_phy_init(enetx_port_t *port);
-
-static int tr_port_delayed_init(enetx_port_t *p, void *_ctx)
-{
-    if (!p->p.delayed_mac)
-        return 0;
-
-    p->p.delayed_init = true;
-    if (!port_mac_phy_init(p) && p->dev)
-    {
-        port_generic_mtu_set(p, p->dev->mtu);
-        if (p->dev->flags & IFF_UP)
-            port_generic_open(p);
-    }
-    p->p.delayed_init = false;
-
-    return 0;
-}
-
-static void delayed_init_work_cb(void *p, int v)
-{
-    port_traverse_ports(root_sw, tr_port_delayed_init, PORT_CLASS_PORT, NULL);
-    enetxapi_post_config();
-    enet_init_done = true;
-    up(&enet_init_sem);
-}
+module_exit(bcm_enet_exit);
 
 int bcm_enet_init_post(void)
 {
     int rc;
-
-    sema_init(&enet_init_sem, 0);
+#if defined(ENET_KTHREAD)
+    char                    threadname[32] = {0};
+    struct task_struct    * enet_kthread;
+    enet_info_t           * enet_info = &enet_info_g;
+#endif /* ENET_KTHREAD */
 
     enetxapi_post_parse();
 
     rc = crossbar_finalize();
     if (rc)
         goto exit;
+    
+    rc = mac_drivers_init();
+    if (rc)
+        goto exit;
 
-#if defined(CONFIG_BCM_RUNNER_GSO)
-    /* Check BP3 license and print message once */
-    /* Note this check has to happen before net_device creation */
-    bp3_htoa_license = bcm_license_check(BP3_FEATURE_HTOA);
-    if (bp3_htoa_license <= 0)
-    {
-        printk("Missing Host_Traffic_Offload_Assist HTOA license, disable HW_GSO and switch to SW_GSO\n");
-    }
+    rc = phy_drivers_init();
+#ifdef PHY_PON
+    rc |= phy_driver_set(&phy_drv_pon);
 #endif
+    if (rc)
+        goto exit;
 
     rtnl_lock();
     rc = sw_init(root_sw);
@@ -2100,6 +2273,8 @@ int bcm_enet_init_post(void)
     if (rc)
         goto exit;
 
+    enetxapi_post_config();
+
     _enet_init_dg_skbp();
     /* Set up dying gasp handler */
     kerSysRegisterDyingGaspHandlerV2(root_sw->dev->name, &enet_switch_dg_handler, root_sw->dev);
@@ -2107,10 +2282,15 @@ int bcm_enet_init_post(void)
 #if defined(CONFIG_BCM_LOG)
     if (!bcmFun_get(BCM_FUN_ID_ENET_IS_WAN_PORT))
         bcmFun_reg(BCM_FUN_ID_ENET_IS_WAN_PORT, bcmenet_is_wan_port);
-    bonding_init();
+    bcmFun_reg(BCM_FUN_ID_ENET_LAG_PORT_GET, bcmenet_lag_port_get);
+    if (!bcmFun_get(BCM_FUN_ID_ENET_IS_BONDED_LAN_WAN_PORT))
+        bcmFun_reg(BCM_FUN_ID_ENET_IS_BONDED_LAN_WAN_PORT, bcmenet_is_bonded_lan_wan_port);
+#if defined(CONFIG_BCM_KERNEL_BONDING)
+    bcmFun_reg(BCM_FUN_ID_ENET_IS_DEV_IN_SLAVE_PATH, bcmenet_is_dev_in_slave_path);
+#endif /* CONFIG_BCM_KERNEL_BONDING */
 #if defined(SF2_DEVICE)
     bcmFun_reg(BCM_FUN_ID_ENET_REMAP_TX_QUEUE, bcmenet_remap_tx_queue);
-#endif
+#endif /* SF2_DEVICE*/
 #endif
 
     /* Register bridge notifier hooks */
@@ -2120,25 +2300,34 @@ int bcm_enet_init_post(void)
     if (rc)
         goto exit;
 
+#if defined(ENET_SWQUEUE)
     rc = enet_swqueue_init(ENET_SWQUEUE_MAX_SIZE);
     if (rc)
         goto exit;
 
-#ifdef BCM_ENET_FLCTL_LITE
-    flctl_init();
-#endif
+#endif /* ENET_SWQUEUE */
 
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-    rc = enet_rx_blog_thread_create();
-    if (rc)
+#if defined(ENET_KTHREAD)
+    /* Create ENET Kernel thread and wait queue. */
+    init_waitqueue_head(&enet_info->enet_kthread_wqh);
+
+    sprintf(threadname, ENET_THREAD_NAME);
+    enet_kthread = kthread_create(enet_kthread_handler, enet_info, threadname);
+
+    if (IS_ERR(enet_kthread)) {
+        enet_err("Failed to create %s kthread\n", threadname);
+        rc = (int)PTR_ERR(enet_kthread);
         goto exit;
-#endif
+    }
 
-#ifdef CONFIG_BCM_ENET_EGRESS_TC
-    enet_remove_tc_egress_sysfs();
-#endif
+    enet_info->enet_kthread = enet_kthread;
+    /* TODO: Should bind enet thread to a CPU core.
+     * kthread_bind()*/
+    wake_up_process(enet_kthread);
 
-     rc = enetx_queue_work(delayed_init_work_cb, 0, 0);
+    enet_err("ENET system contructed and configured %s thread\n", threadname);
+#endif /* ENET_KTHREAD*/
+
 exit:
     if (rc)
     {
@@ -2150,17 +2339,33 @@ exit:
     return rc;
 }
 
+static int has_dt(void)
+{
+#ifdef ENET_DT
+    struct device_node *np, *child;
+    int has_dt = 0;
+
+    /* XXX: Until BP is removed, this tests if a root switch is configured with active ports */
+    if ((np = of_find_compatible_node(NULL, NULL, "brcm,enet")))
+    {
+        for_each_available_child_of_node(np, child)
+        {
+            if (of_get_available_child_count(child) > 0)
+                has_dt = 1;
+        }
+    }
+
+    if (np)
+        of_node_put(np);
+
+    return has_dt;
+#endif
+    return 0;
+}
+
 int __init bcm_enet_init(void)
 {
     int rc;
-
-#ifdef ENET_GPON
-    if (genl_gpc_init())
-    {
-        enet_err("Failed to initialize GENL GPC family\n");
-        return -EIO;
-    }
-#endif
 
     if (BCM_SKB_ALIGNED_SIZE != skb_aligned_size())
     {
@@ -2172,7 +2377,24 @@ int __init bcm_enet_init(void)
     if (rc)
         goto exit;
 
-    rc = register_enet_platform_device();
+    if (!has_dt())
+    {
+#ifdef ENET_BP
+        enet_err("BP mode\n");
+        /* XXX: This will show errors if phy_dt_parsing also compiled in */
+        phy_drivers_set();
+
+        rc = bp_parse();
+        if (rc)
+            goto exit;
+#endif
+
+        rc = bcm_enet_init_post();
+    }
+#ifdef ENET_DT
+    else
+        rc = register_enet_platform_device();
+#endif
 
 exit:
     if (rc)
@@ -2181,18 +2403,382 @@ exit:
         bcm_enet_exit();
         BUG();
     }
-#ifdef CONFIG_BCM_ENET_EGRESS_TC
-    enet_create_tc_egress_sysfs();
-#endif
 
     return rc;
 }
 
-EXPORT_SYMBOL(root_sw);
-
 module_init(bcm_enet_init);
-module_exit(bcm_enet_exit);
+
+#if defined(ENET_SWQUEUE)
+
+/**
+ * =============================================================================
+ * Section: ENET SW QUEUE Functional Interface
+ * =============================================================================
+ */
+
+/**
+ * -----------------------------------------------------------------------------
+ *
+ * Function   : enet_swqueue_init
+ * Description: Construct all ENET SW queue subsystems.
+ *
+ *              Initialize SW queue and register "flush" and "flush complete"
+ *              handlers with bcm_pktfwd.
+ *              These handlers are used by ingress network devices to enqueue
+ *              packtes to SW queue and inform egress network device (ENET) for
+ *              arrival of new packets in SW queue.
+ *
+ * Impl Caveat:
+ *      ENET SW queue is serviced by DHD/WLAN-NIC device drivers and both
+ *      drivers use only SKB buffers for upstream traffic so marked ENET
+ *      pktqueue as SKBUFF_PTR.
+ *
+ * -----------------------------------------------------------------------------
+ */
+
+static int
+enet_swqueue_init(uint32_t swq_size)
+{
+    int                 mem_bytes;
+    enet_swqueue_t    * enet_swqueue;
+    enet_info_t       * enet_info = &enet_info_g;
+
+    mem_bytes = sizeof(enet_swqueue_t);
+
+    enet_swqueue = (enet_swqueue_t *) kmalloc(mem_bytes, GFP_ATOMIC);
+    if (enet_swqueue == ENET_SWQUEUE_NULL)
+    {
+        enet_err("enet_swqueue kmalloc %d failure", mem_bytes);
+        return ENET_FAILURE;
+    }
+
+    memset(enet_swqueue, 0, mem_bytes);
+
+    spin_lock_init(&enet_swqueue->lock); /* Initialize swq lock */
+
+    enet_swqueue->domain         = PKTQUEUE_XDOMAIN_IDX;
+    enet_swqueue->swq_schedule   = 0; /* Schedule ENET SW queue dispatch */
+
+    /* Validate and set queue size */
+    if (swq_size < ENET_SWQUEUE_MIN_SIZE)
+        swq_size = ENET_SWQUEUE_MIN_SIZE;
+    else if (swq_size > ENET_SWQUEUE_MAX_SIZE)
+        swq_size = ENET_SWQUEUE_MAX_SIZE;
+
+    enet_swqueue->swq_size = swq_size;
+
+    /* Initialize SKB pktqueue */
+    enet_swqueue->skb_pktqueue.NBuffPtrType = SKBUFF_PTR;
+    PKTQUEUE_RESET(&enet_swqueue->skb_pktqueue);  /* head,tail, not reset */
+
+    /* Initialize FKB pktqueue */
+    enet_swqueue->fkb_pktqueue.NBuffPtrType = FKBUFF_PTR;
+    PKTQUEUE_RESET(&enet_swqueue->fkb_pktqueue);  /* head,tail, not reset */
+
+    /* Register "flush" & "flush complete" handlers with bcm_pktfwd */
+    enet_swqueue->pktqueue_context_p =
+        pktqueue_context_register(enet_swqueue_flush_pkts,
+                                  enet_swqueue_flush_complete,
+                                  enet_info, enet_swqueue->domain);
+
+    enet_info->enet_swqueue = enet_swqueue;
+
+    PKTQUEUE_TRACE("ENET swqueue initialized swq_size[%d]", swq_size);
+
+    return ENET_SUCCESS;
+}   /* enet_swqueue_init() */
+
+
+/**
+ * -----------------------------------------------------------------------------
+ *
+ * Function   : enet_swqueue_fini
+ * Description: Destruct ENET SW queue subsystem.
+ *
+ * -----------------------------------------------------------------------------
+ */
+
+void
+enet_swqueue_fini(void)
+{
+    enet_swqueue_t        * enet_swqueue;
+    pktqueue_context_t    * pktqueue_context_p;
+    enet_info_t           * enet_info = &enet_info_g;
+
+    enet_swqueue = enet_info->enet_swqueue;
+
+    enet_info->enet_swqueue = ENET_SWQUEUE_NULL;
+
+    ENET_ASSERT(enet_swqueue != ENET_SWQUEUE_NULL);
+
+    pktqueue_context_p = enet_swqueue->pktqueue_context_p;
+    enet_swqueue->pktqueue_context_p = PKTQUEUE_CONTEXT_NULL;
+
+    if (pktqueue_context_p != PKTQUEUE_CONTEXT_NULL)
+    {
+        /* Debug dump using pktqueue_context_dump() */
+        pktqueue_context_dump(pktqueue_context_p);
+
+        /* Free pktqueue_context resources */
+        pktqueue_context_unregister(pktqueue_context_p);
+    }
+
+    memset(enet_swqueue, 0xff, sizeof(enet_swqueue_t));  /* scribble */
+    kfree(enet_swqueue);
+
+    PKTQUEUE_TRACE("ENET TX queue Destructed");
+
+}   /* enet_swqueue_fini() */
+
+
+/**
+ * -----------------------------------------------------------------------------
+ * Function : Dump ENET SW queue.
+ * -----------------------------------------------------------------------------
+ */
+
+static void
+enet_swqueue_dump(void)
+{
+    enet_swqueue_t        * enet_swqueue;
+    enet_info_t           * enet_info = &enet_info_g;
+
+    enet_swqueue = enet_info->enet_swqueue;
+
+    if (enet_swqueue == ENET_SWQUEUE_NULL)
+        return;
+
+    /* Dump enet_swqueue stats */
+    printk("\nENET SW queue stats:\n");
+    printk("domain<%u> dispatch<%u>  pkts<%u> dropped<%u>\n",
+            enet_swqueue->domain, enet_swqueue->dispatches,
+            enet_swqueue->pkts_count, enet_swqueue->pkts_dropped);
+    printk("schedule<%u>  complete<%u>\n\n", enet_swqueue->schedule_cnt,
+            enet_swqueue->complete_cnt);
+
+    if (enet_swqueue->pktqueue_context_p != PKTQUEUE_CONTEXT_NULL)
+    {
+        pktqueue_context_dump(enet_swqueue->pktqueue_context_p);
+    }
+
+}   /* enet_swqueue_dump() */
+
+
+/**
+ * =============================================================================
+ * Section: ENET SW queue Packet Processing
+ * =============================================================================
+ */
+
+/**
+ * -----------------------------------------------------------------------------
+ *
+ * Callback function registered with bcm_pktfwd.
+ *
+ * Operation: Ingress device driver (WLAN) will bin packets into its domain
+ * specific local pktqueue. Once all packets are binned, Ingress device driver
+ * will invoke enet_swqueue_flush_pkts() to "flush" packets from WLAN pktqueue
+ * to corresponding peer (ENET) pktqueue and wakeup egress network device (ENET)
+ * thread using "flush complete" handle enet_swqueue_flush_complete().
+ * enet_swqueue_flush_complete() will schedule ENET thread to transmit packets
+ * from SW queue on to appropriate egress port (net_device) using  pktfwd_key
+ * tagged to packet.
+ *
+ * enet_swqueue_flush_pkts() and enet_swqueue_flush_complete() are invoked in
+ * ingress device driver "WLAN" thread context.
+ *
+ * Helper   : Helper functions used by ENET driver to flush packets are
+ *    enet_swqueue_xfer_pkts() : Translate network buffers in ingress
+ *                               pktqueue to SKB buffers and append it
+ *                               to ENET SW queue.*
+ *
+ * -----------------------------------------------------------------------------
+ */
+
+/* Translate and transfer network buffers to enet SW queue */
+static inline void
+enet_swqueue_xfer_pkts(
+    enet_swqueue_t  * enet_swqueue,
+    pktqueue_t      * src_pktqueue,     /* producer's pktqueue */
+    pktqueue_t      * dst_pktqueue,     /* consumer's pktqueue */
+    const NBuffPtrType_t NBuffPtrType)
+{
+
+    ENET_ASSERT(src_pktqueue->len != 0U);
+
+    /* Check for queue avail */
+    /* TODO: Append avail len and drop remaining packets */
+    if ((src_pktqueue->len + dst_pktqueue->len) > enet_swqueue->swq_size)
+    {
+        enet_swqueue->pkts_dropped += src_pktqueue->len;
+        __pktqueue_free_pkts(src_pktqueue, NBuffPtrType);
+    }
+    else
+    {
+        __pktqueue_xfer_pkts(src_pktqueue, dst_pktqueue, NBuffPtrType);
+    }
+
+    PKTQUEUE_RESET(src_pktqueue); /* head,tail, not reset */
+
+}   /* enet_swqueue_xfer_pkts() */
+
+
+/** Flush pkts from Ingress pktqueue to ENET SW queue */
+static bool
+enet_swqueue_flush_pkts(void * driver, pktqueue_t * pktqueue)
+{
+    pktqueue_t        * enet_pktqueue;
+    enet_swqueue_t    * enet_swqueue;
+    enet_info_t       * enet_info = (enet_info_t *)driver;
+
+    ENET_ASSERT(enet_info == &enet_info_g);
+
+    enet_swqueue = enet_info->enet_swqueue;
+
+    ENET_ASSERT(enet_swqueue != ENET_SWQUEUE_NULL);
+
+    ENET_SWQUEUE_LOCK(enet_swqueue); // +++++++++++++++++++++++++++++++++++++++
+
+    if (pktqueue->NBuffPtrType == SKBUFF_PTR)
+    {
+        enet_pktqueue = &enet_swqueue->skb_pktqueue;
+        enet_swqueue_xfer_pkts(enet_swqueue, pktqueue,
+            enet_pktqueue, SKBUFF_PTR);
+    }
+    else /* pktqueue->NBuffPtrType == FKBUFF_PTR */
+    {
+        enet_pktqueue = &enet_swqueue->fkb_pktqueue;
+        enet_swqueue_xfer_pkts(enet_swqueue, pktqueue,
+            enet_pktqueue, FKBUFF_PTR);
+    }
+
+    ENET_SWQUEUE_UNLK(enet_swqueue); // ---------------------------------------
+
+    return true;
+}   /* enet_swqueue_flush_pkts() */
+
+
+/* Flush complete invoked by ingress driver (WLAN) */
+static void
+enet_swqueue_flush_complete(void * driver)
+{
+    enet_swqueue_t    * enet_swqueue;
+    enet_info_t       * enet_info = (enet_info_t *)driver;
+
+    ENET_ASSERT(enet_info == &enet_info_g);
+
+    enet_swqueue = enet_info->enet_swqueue;
+
+    ENET_ASSERT(enet_swqueue != ENET_SWQUEUE_NULL);
+
+    if (likely(enet_swqueue->swq_schedule == 0))
+    {
+        enet_swqueue->schedule_cnt++;
+        enet_swqueue->swq_schedule = ~0;
+
+        /* Wake up ENET thread to xmit packets from SW queue */
+        ENET_SCHEDULE_WORK(&enet_info->enet_kthread_wqh);
+    }
+}   /* enet_swqueue_flush_complete() */
+
+
+/**
+ * -----------------------------------------------------------------------------
+ *
+ * Function   : enet_swqueue_xmit
+ * Description: Extract packets from SW queue and transmit on to appropriate
+ *              egress port (net_device) using pktfwd_key tagged to packet.
+ * -----------------------------------------------------------------------------
+ */
+
+static inline uint32_t
+enet_swqueue_xmit(enet_swqueue_t  * enet_swqueue,
+                  pktqueue_t      * pktqueue,
+                  uint32_t          budget,
+                  const NBuffPtrType_t NBuffPtrType)
+{
+    uint32_t            rx_pktcnt;
+    d3lut_key_t         d3lut_key;
+    pktqueue_t          temp_pktqueue;  /* Declared on stack */
+    d3lut_elem_t      * d3lut_elem;
+    pktqueue_pkt_t    * pkt;
+
+    ENET_SWQUEUE_LOCK(enet_swqueue); // +++++++++++++++++++++++++++++++++++++++
+
+    /* Transfer packets to a local pktqueue */
+    temp_pktqueue.head   = pktqueue->head;
+    temp_pktqueue.tail   = pktqueue->tail;
+    temp_pktqueue.len    = pktqueue->len;
+
+    PKTQUEUE_RESET(pktqueue); /* head,tail, not reset */
+
+    ENET_SWQUEUE_UNLK(enet_swqueue); // ---------------------------------------
+
+    /* Now lock-less; transmit packets from local pktqueue */
+
+    d3lut_key.v16 = 0; /* 2b-radio, 2b-incarn, 12b-dest */
+    rx_pktcnt = 0;
+
+    while (budget)
+    {
+        if (temp_pktqueue.len != 0U)
+        {
+            pkt             = temp_pktqueue.head;
+            temp_pktqueue.head  = PKTQUEUE_PKT_SLL(pkt, NBuffPtrType);
+            PKTQUEUE_PKT_SET_SLL(pkt, PKTQUEUE_PKT_NULL, NBuffPtrType);
+            temp_pktqueue.len--;
+
+            d3lut_key.v16 = PKTQUEUE_PKT_KEY(pkt, NBuffPtrType);
+
+            d3lut_elem = d3lut_k2e(d3lut_gp, d3lut_key);
+            if (likely(d3lut_elem != D3LUT_ELEM_NULL))
+            {
+                 __enet_xmit((pNBuff_t) pkt, d3lut_elem->ext.net_device);
+                 ++rx_pktcnt;
+            }
+            else
+            {
+                PKTQUEUE_PKT_FREE(pkt);
+                enet_swqueue->pkts_dropped++;
+            }
+        }
+        else /* temp_pktqueue.len == 0 : No more packets to read */
+        {
+            break;
+        }
+
+        --budget;
+    } /* while (budget) */
+
+    if (temp_pktqueue.len != 0U) {
+        /* Out of budget, prepend left-over packets to ENET SWq */
+
+        ENET_SWQUEUE_LOCK(enet_swqueue); // +++++++++++++++++++++++++++++++++++
+
+        if (pktqueue->len == 0) {
+            pktqueue->tail = temp_pktqueue.tail;
+        } else {
+            PKTQUEUE_PKT_SET_SLL(temp_pktqueue.tail, pktqueue->head,
+                                    NBuffPtrType);
+        }
+
+        pktqueue->head = temp_pktqueue.head;
+        pktqueue->len += temp_pktqueue.len;
+
+        ENET_SWQUEUE_UNLK(enet_swqueue); // -----------------------------------
+
+        PKTQUEUE_RESET(&temp_pktqueue); /* head,tail, not reset */
+
+    }
+
+    return rx_pktcnt;
+
+}   /* enet_swqueue_xmit() */
+
+#endif /* ENET_SWQUEUE */
+
+
 MODULE_DESCRIPTION("BCM internal ethernet network driver");
 MODULE_LICENSE("GPL");
 
-MODULE_SOFTDEP("pre: archer");

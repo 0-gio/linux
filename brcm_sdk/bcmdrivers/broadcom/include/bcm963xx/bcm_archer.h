@@ -45,100 +45,48 @@
 **********************************
 */
 
-#include <linux/bcm_log.h>
-
 #include "pktHdr.h"
 
-#define ARCHER_WLAN_WL_PRIO(wl)     (wl).awl.wl_prio
-#define ARCHER_WLAN_RADIO_IDX(wl)   (wl).awl.radio
-#define ARCHER_WLAN_INTF_IDX(wl)    (wl).awl.ifidx
+/**
+ * skb.wl.u32 usage with Archer WLAN
+ * 
+ * 3..0: radio_index
+ * 7..4: interface index
+ * 31..8: reserved
+ */
+
+typedef struct {
+    uint32_t radio    : 4;   /* radio index */
+    uint32_t ifidx    : 4;   /* interface index */
+    uint32_t reserved : 24;
+} archer_wlan_skb_wl_t;
+
+#define ARCHER_WLAN_RADIO_IDX(skb) ((archer_wlan_skb_wl_t *)(&(skb)->wl.u32))->radio
+#define ARCHER_WLAN_INTF_IDX(skb)  ((archer_wlan_skb_wl_t *)(&(skb)->wl.u32))->ifidx
 
 typedef enum {
-    ARCHER_WLAN_RADIO_MODE_SKB = 0,
-    ARCHER_WLAN_RADIO_MODE_FKB = 1,
-    ARCHER_WLAN_RADIO_MODE_WKB = 2,
-    ARCHER_WLAN_RADIO_MODE_MAX = 3
+    ARCHER_WLAN_RADIO_MODE_SKB,
+    ARCHER_WLAN_RADIO_MODE_FKB,
+    ARCHER_WLAN_RADIO_MODE_MAX
 } archer_wlan_radio_mode_t;
 
-#if defined(BCM_PKTFWD)
 
 /* WLAN flow-miss using pktlist instead of single skb */
+#define ARCHER_WLAN_MISS_PKTLIST
 #define ARCHER_WLAN_RX_BUDGET              64
 
-typedef struct {
-    struct net_device *dev_p;
-    struct pktlist_context *wl_pktlist_context;
-    archer_wlan_radio_mode_t mode;
-    HOOK32 wl_completeHook;
-    int wl_radio_idx;
-} archer_wlan_bind_arg_t;
+extern int archer_wlan_bind(struct net_device *dev_p,
+                            struct pktlist_context *wl_pktlist_context,
+                            archer_wlan_radio_mode_t mode,
+                            HOOK32 wl_completeHook,
+                            int wl_radio_idx);
 
-static inline int archer_wlan_bind(struct net_device *dev_p,
-                                   struct pktlist_context *wl_pktlist_context,
-                                   archer_wlan_radio_mode_t mode,
-                                   HOOK32 wl_completeHook,
-                                   int wl_radio_idx)
-{
-    archer_wlan_bind_arg_t arg = { .dev_p = dev_p,
-                                   .wl_pktlist_context = wl_pktlist_context,
-                                   .mode = mode,
-                                   .wl_completeHook = wl_completeHook,
-                                   .wl_radio_idx = wl_radio_idx };
-
-    bcmFun_t *hook = bcmFun_get(BCM_FUN_ID_ARCHER_WLAN_BIND);
-
-    return hook(&arg);
-}
-
-typedef struct {
-    int radio_index;
-} archer_wlan_unbind_arg_t;
-
-static inline int archer_wlan_unbind(int radio_index)
-{
-    archer_wlan_unbind_arg_t arg = { .radio_index = radio_index };
-
-    bcmFun_t *hook = bcmFun_get(BCM_FUN_ID_ARCHER_WLAN_UNBIND);
-
-    return hook(&arg);
-}
+extern int archer_wlan_unbind(int radio_index);
 
 typedef void (* archer_wlan_rx_miss_handler_t)(void *context, pktlist_t *pktl_p);
 
-typedef struct {
-    int radio_index;
-    archer_wlan_rx_miss_handler_t handler;
-    void *context;
-} archer_wlan_rx_register_arg_t;
+extern int archer_wlan_rx_register(int radio_index, archer_wlan_rx_miss_handler_t handler, void *context);
 
-static inline int archer_wlan_rx_register(int radio_index,
-                                          archer_wlan_rx_miss_handler_t handler,
-                                          void *context)
-{
-    archer_wlan_rx_register_arg_t arg = { .radio_index = radio_index,
-                                          .handler = handler,
-                                          .context = context };
+extern void archer_wlan_rx_send(struct sk_buff *skb_p);
 
-    bcmFun_t *hook = bcmFun_get(BCM_FUN_ID_ARCHER_WLAN_RX_REGISTER);
-
-    return hook(&arg);
-}
-
-static inline void archer_wlan_rx_send(void *void_p, bcmFun_t *hook)
-{
-    hook(void_p);
-}
-#endif /* BCM_PKTFWD */
-
-static inline int archer_wlan_get_int_radio_index(int radio_index)
-{
-#if defined(CONFIG_BCM_DHD_CROSSBOW)
-    bcmFun_t *hook = bcmFun_get(BCM_FUN_ID_ARCHER_WLAN_INT_RADIO_INDEX);
-
-    return hook(&radio_index);
-#else /* !CONFIG_BCM_DHD_CROSSBOW */
-	/* Internal and External indexes are same */
-	return radio_index;
-#endif /* !CONFIG_BCM_DHD_CROSSBOW */
-}
 #endif /* __BCM_ARCHER_H__ */

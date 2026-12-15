@@ -34,7 +34,6 @@
 
 #include <linux/slab.h>
 #include "port.h"
-#include "port_group.h"
 #include "phy_drv.h"
 #include "crossbar_dev.h"
 #include "enet.h"
@@ -42,16 +41,10 @@
 
 /* port_types function; should only be used by port.c */
 extern int _assign_port_class(enetx_port_t *port, port_type_t port_type);
-#ifdef CONFIG_BCM_MACSEC
-extern const struct macsec_ops enet_macsec_ops;
-#endif
+
+enetx_port_t *root_sw;
 
 uint32_t g_enet_flags;
-
-void _sw_free(enetx_port_t **_p, int free_port);
-int _port_role_set(enetx_port_t *self, port_netdev_role_t role);
-int port_mac_phy_init(enetx_port_t *port);
-
 
 static enetx_port_t *_allocate_port(port_type_t port_type)
 {
@@ -187,7 +180,7 @@ int port_create(port_info_t *port_info, enetx_port_t *parent_sw, enetx_port_t **
 {
     int ret;
     enetx_port_t *port;
-
+    
     port = _port_create(PORT_TYPE_DETECT, 0, parent_sw);
     if (!port)
         return -1;
@@ -234,9 +227,6 @@ void _sw_free(enetx_port_t **_p, int free_port)
         return;
     }
 
-    if (p->dev)
-        enet_remove_netdevice(p);
-
     if (p->port_class & (PORT_CLASS_PORT | PORT_CLASS_PORT_DETECT))
     {
         enetx_port_t *parent_sw = p->p.parent_sw;
@@ -250,6 +240,9 @@ void _sw_free(enetx_port_t **_p, int free_port)
 
     if (p->port_class == PORT_CLASS_SW)
     {
+        if (p->s.ops->mux_free)
+            p->s.ops->mux_free(p);
+
         for (i = 0; i < p->s.port_count; i++)
         {
             if (!p->s.ports[i])
@@ -257,7 +250,7 @@ void _sw_free(enetx_port_t **_p, int free_port)
 
             sw_free(&p->s.ports[i]);
         }
-
+        
         p->s.port_count = 0;
         kfree(p->s.ports);
         p->s.ports = NULL;
@@ -279,7 +272,6 @@ void _sw_free(enetx_port_t **_p, int free_port)
         {
             phy_dev_link_change_unregister(p->p.phy);
             phy_dev_power_set(p->p.phy, 0);
-            phy_dev_uninit(p->p.phy);
             phy_dev_del(p->p.phy);
             p->p.phy = NULL;
             enet_dbg("freed PHY object\n");
@@ -295,7 +287,11 @@ void _sw_free(enetx_port_t **_p, int free_port)
         }
     }
 
-    port_group_unset(p);
+    /* Removing NetDevice must be last */
+    if (p->dev)
+        enet_remove_netdevice(p);
+
+    synchronize_rcu();
 
     if (free_port)
     {
@@ -316,59 +312,51 @@ void sw_free(enetx_port_t **_p)
 
 void phy_link_change_cb(void *ctx);
 
-#if defined(CONFIG_BCM_MACSEC)
-static void port_macsec_init(enetx_port_t *port)
+int port_init(enetx_port_t *port)
 {
-#if defined(CONFIG_BCM_MACSEC_FIRELIGHT)
-    if (port->port_info.is_macsec >= 0)
+    int rc = -1;
+
+    if (!port)
     {
-        port->p.macsec_dev.macsec_ops = bcm_macsec_get_ops();
-        port->p.macsec_dev.priv = (void *)((unsigned long)port->port_info.is_macsec);
-        bcm_macsec_port_set(port->port_info.is_macsec, port->p.mac->mac_id);
-        enet_dbg("MACSEC port %d mac port %d\n", port->port_info.is_macsec, port->p.mac->mac_id);
+        enet_err("no port object to initialize\n");
+        return -1;
+    }
+
+    if (port->is_init)
+    {
+        enet_err("port object already initialized: %s\n", port->obj_name);
+        return EALREADY;
     }
     else
-#endif
-    if (port->p.phy->macsec_ops)
     {
-        port->p.macsec_dev.macsec_ops = (struct bcm_macsec_ops *)(port->p.phy->macsec_ops);
-        port->p.macsec_dev.priv = port->p.phy;
+        enet_dbgv("init %s\n", port->obj_name);
+    }
+    
+    /* PORT_DETECT cannot be init from sw_init; they should be init by port_activate() */
+    if (port->port_class == PORT_CLASS_PORT_DETECT)
+    {
+        if (port->p.phy)
+            phy_dev_power_set(port->p.phy, 0);
+
+        return 0;
     }
 
-    if (port->p.macsec_dev.macsec_ops)
-    {
-        printk("BCMENET: %s supports MACSec HW Offloading\n", port->obj_name);
-        port->dev->macsec_ops = &enet_macsec_ops;
-        port->dev->features |= NETIF_F_HW_MACSEC;
-    }
-}
-#endif
+    if (port->p.ops->init && (rc = port->p.ops->init(port)))
+        goto exit;
 
-int port_mac_phy_init(enetx_port_t *port)
-{
-    int rc = 0;
-    mac_cfg_t mac_cfg = {0};
+    /* Port configuration must be set pre-port_init() or at p->init() callback */
+    if (_assert_class_port_defaults(port))
+        goto exit;
 
-    if (port->p.delayed_mac)
-    {
-        port->p.mac = port->p.delayed_mac;
-        port->p.phy = port->p.delayed_phy;
-        port->p.delayed_mac = NULL;
-        port->p.delayed_phy = NULL;
-    }
+    port->is_init = 1;
 
     if (port->p.mac)
     {
-        if ((rc = (mac_dev_init(port->p.mac) ||
-            mac_dev_eee_set(port->p.mac, 0))))
+        if ((rc = mac_dev_init(port->p.mac)) ||
+            (rc = mac_dev_eee_set(port->p.mac, 0)))
         {
             enet_err("failed to initialize mac for port: %s\n", port->obj_name);
             goto exit;
-        }
-
-        if(port->has_interface) {
-            mac_dev_disable(port->p.mac);   /* Clear MAC status from any old status carried over from uboot */
-            mac_dev_cfg_set(port->p.mac, &mac_cfg);
         }
 
         if ((rc = mac_dev_mtu_set(port->p.mac, ENET_MAX_MTU_PAYLOAD_SIZE + ENET_MAX_MTU_EXTRA_SIZE)))
@@ -401,60 +389,13 @@ int port_mac_phy_init(enetx_port_t *port)
         if (port->p.handle_phy_link_change)
         {
 #if defined(DSL_DEVICES)
-            if (!phy_is_pon_wan_ae_serdes(port->p.phy) && !phy_is_pon_wan_ae_serdes(port->p.phy->cascade_prev) && 
-                port->p.phy->phy_drv->phy_type != PHY_TYPE_PON)
+            if (port->p.phy->phy_drv->phy_type != PHY_TYPE_PON)
                 phy_register_polling_timer(port->p.phy, extlh_phy_link_change_cb);
             else
 #endif
                 phy_dev_link_change_register(port->p.phy, phy_link_change_cb, port);
         }
-
-#if defined(CONFIG_BCM_MACSEC)
-        port_macsec_init(port);
-#endif
     }
-
-exit:
-    return rc;
-}
-
-int port_init(enetx_port_t *port)
-{
-    int rc = -1;
-
-    if (!port)
-    {
-        enet_err("no port object to initialize\n");
-        return -1;
-    }
-
-    if (port->is_init)
-    {
-        enet_dbg("port object already initialized: %s\n", port->obj_name);
-        return EALREADY;
-    }
-    else
-    {
-        enet_dbgv("init %s, port->class=%d, port->has_interface=%d, port->p.ops=%p\n",
-            port->obj_name, port->port_class, port->has_interface, port->p.ops);
-    }
-
-    /* PORT_DETECT cannot be init from sw_init; they should be init by port_activate() */
-    if (port->port_class == PORT_CLASS_PORT_DETECT)
-        return 0;
-
-    if ((rc = port_group_set(port)))
-        return rc;
-
-    if (port->p.ops->init && (rc = port->p.ops->init(port)))
-        goto exit;
-
-    port->is_init = 1;
-
-    /* Port configuration must be set pre-port_init() or at p->init() callback */
-    rc = _assert_class_port_defaults(port);
-    if (rc)
-        goto exit;
 
     if (port->has_interface)
     {
@@ -463,21 +404,9 @@ int port_init(enetx_port_t *port)
     }
     else
     {
-        port_link_change(port, !(port->p.delayed_phy || port->p.phy));
+        port_link_change(port, !port->p.phy);
     }
 
-    if (!port->p.delayed_mac)
-    {
-        if ((rc = port_mac_phy_init(port)))
-            goto exit;
-    }
-
-    if (port->p.ops->post_init)
-    {
-        if ((rc = port->p.ops->post_init(port)))
-            goto exit;
-    }
-    
 exit:
     if (rc)
     {
@@ -545,9 +474,6 @@ init_ports:
     }
 
 exit:
-    if (rc == ENOSPC)
-        return rc;
-
     if (rc && rc != EALREADY)
     {
         enet_err("failed to %sinitialize %s\n", was_init, sw->is_init ? sw->obj_name : "switch object");
@@ -578,7 +504,7 @@ int _port_traverse_ports(enetx_port_t *port, port_traverse_cb fn, port_class_t c
             if (classes & PORT_CLASS_SW && (rc = fn(port, ctx)))
                 return rc;
         }
-
+        
         if (max_sw_depth == 0)
             return 0;
 
@@ -617,9 +543,7 @@ void port_generic_open(enetx_port_t *self)
 {
     if ((self->p.phy) && !(g_enet_flags & ENET_FLAG_IF_PHY_PWR_SYNC_DISABLE))
     {
-        phy_dev_enable_read_status(self->p.phy, 0);
         phy_dev_power_set(self->p.phy, 1);
-        phy_dev_enable_read_status(self->p.phy, 1);
     }
     else
     {
@@ -635,9 +559,7 @@ void port_generic_stop(enetx_port_t *self)
 {
     if ((self->p.phy) && !(g_enet_flags & ENET_FLAG_IF_PHY_PWR_SYNC_DISABLE))
     {
-        phy_dev_enable_read_status(self->p.phy, 0);
         phy_dev_power_set(self->p.phy, 0);
-        phy_dev_enable_read_status(self->p.phy, 1);
     }
     else
     {
@@ -663,16 +585,21 @@ int _port_role_set(enetx_port_t *self, port_netdev_role_t role)
         }
     }
 
+    self->n.port_netdev_role = role;
+
     if (self->p.ops->role_set && self->p.ops->role_set(self, role))
         return -EFAULT;
-
-    self->n.port_netdev_role = role;
 
     return 0;
 }
 
-static int port_role_set(enetx_port_t *self, port_netdev_role_t role)
+int port_role_set(enetx_port_t *self, port_netdev_role_t role)
 {
+#if defined(CONFIG_BCM_PON)
+    if (self->is_init)
+        return 0;
+#endif
+ 
     if (!self->dev)
     {
         enet_err("cannot modify role of port without network device attached\n");
@@ -692,7 +619,7 @@ int port_netdev_role_set(enetx_port_t *self, port_netdev_role_t role)
 {
     if (port_role_set(self, role))
         return -EFAULT;
-
+    
     enet_dev_role_update(self);
 
     return 0;
@@ -700,19 +627,18 @@ int port_netdev_role_set(enetx_port_t *self, port_netdev_role_t role)
 
 int port_generic_mtu_set(enetx_port_t *self, int mtu)
 {
-    // translate max payload to max frame in hw 
     if (self->p.mac)
-        return mac_dev_mtu_set(self->p.mac, mtu + ENET_MAX_MTU_EXTRA_SIZE);
+        return mac_dev_mtu_set(self->p.mac, mtu);
 
     return 0;
 }
-
+    
 static int port_type_resolve(enetx_port_t *port)
 {
     int ret, port_id;
     enetx_port_t *parent_sw = port->p.parent_sw;
     port_type_t port_type;
-
+    
     if (port->port_class != PORT_CLASS_PORT_DETECT)
         return -1;
 
@@ -739,46 +665,28 @@ static int port_type_resolve(enetx_port_t *port)
 int port_activate(enetx_port_t *port)
 {
     int ret;
-    int old_cap, old_role;
 
-    old_cap = port->p.port_cap;
-    old_role = port->n.port_netdev_role;
     ret = port_type_resolve(port);
     if (ret)
         return ret;
 
-    port->p.port_cap = old_cap;
-    port->n.port_netdev_role = old_role;
-
-    ret = port_init(port);
-    /* Don't free because we haven't actually initialized anything */
-    if (ret == ENOSPC)
-        goto error;
+    ret = sw_init(root_sw);
     if (ret && ret != EALREADY)
     {
-        _sw_free(&port, 0);
-        goto error;
+        sw_free(&port);
+        return -1;
     }
 
     /* For dynamic ports, skip looking for GBE WAN in scratchpad */
     port->port_info.is_detect = 0;
 
     return 0;
-
-error:
-    _assign_port_class(port, PORT_TYPE_DETECT);
-    port->port_info.is_detect = 1;
-
-    return -1;
 }
 
 int port_deactivate(enetx_port_t *p)
 {
     if (p->port_class != PORT_CLASS_PORT)
         return 0;
-
-    if (p->dev)
-        enet_remove_netdevice(p);
 
     if (p->p.mac)
     {
@@ -789,7 +697,6 @@ int port_deactivate(enetx_port_t *p)
     {
         phy_dev_link_change_unregister(p->p.phy);
         phy_dev_power_set(p->p.phy, 0);
-        phy_dev_uninit(p->p.phy);
     }
 
     port_link_change(p, 0);
@@ -797,8 +704,13 @@ int port_deactivate(enetx_port_t *p)
     if (p->is_init && p->p.ops->uninit)
         p->p.ops->uninit(p);
 
-    port_group_unset(p);
     p->is_init = 0;
+
+    /* Removing NetDevice must be last */
+    if (p->dev)
+        enet_remove_netdevice(p);
+
+    synchronize_rcu();
 
     if (_assign_port_class(p, PORT_TYPE_DETECT))
         return -1;
@@ -821,7 +733,7 @@ void port_generic_stats_get(enetx_port_t *self, struct rtnl_link_stats64 *net_st
 {
     int rc;
     mac_stats_t *mac_stats;
-
+    
     if (self->port_class == PORT_CLASS_SW)
     {
         _port_traverse_ports(self, tr_port_stats_get, PORT_CLASS_SW | PORT_CLASS_PORT, net_stats, 1);
@@ -831,10 +743,11 @@ void port_generic_stats_get(enetx_port_t *self, struct rtnl_link_stats64 *net_st
     if (self->port_class != PORT_CLASS_PORT)
         return;
 
-    if (!self->p.mac || !self->p.mac->mac_drv->initialized)
+    if (!self->p.mac)
         return;
 
     mac_stats = &(self->p.mac->stats);
+    memset(mac_stats, 0, sizeof(*mac_stats));
 
     if ((rc = mac_dev_stats_get(self->p.mac, mac_stats)))
     {
@@ -910,7 +823,7 @@ int port_generic_pause_get(enetx_port_t *self, int *rx_enable, int *tx_enable)
         return -1;
     }
 
-    if (phy && phy->phy_drv->caps_get && !PhyIsPortConnectedToExternalSwitch(phy) && !PhyIsFixedConnection(phy))
+    if (phy && phy->phy_drv->caps_get && !PhyIsPortConnectedToExternalSwitch(phy))
     {
         uint32_t caps;
         rc = phy_dev_caps_get(phy, CAPS_TYPE_ADVERTISE, &caps);
@@ -945,7 +858,7 @@ int port_generic_pause_set(enetx_port_t *self, int rx_enable, int tx_enable)
         return -1;
     }
 
-    if (phy && phy->phy_drv->caps_set && !PhyIsPortConnectedToExternalSwitch(phy) && !PhyIsFixedConnection(phy))
+    if (phy && phy->phy_drv->caps_set && !PhyIsPortConnectedToExternalSwitch(phy))
     {
         uint32_t caps, new_caps;
         phy_dev_caps_get(phy, CAPS_TYPE_ADVERTISE, &caps);
@@ -965,7 +878,8 @@ int port_generic_pause_set(enetx_port_t *self, int rx_enable, int tx_enable)
         if (tx_enable)
             phy->flag |= PHY_FLAG_CONF_PAUSE_TX;
 
-        rc = phy_dev_caps_set(phy, new_caps);
+        if (new_caps != caps)
+            rc = phy_dev_caps_set(phy, new_caps);
         
         phy_dev_caps_get(phy, CAPS_TYPE_ADVERTISE, &caps);
         if (caps != new_caps)
@@ -973,7 +887,7 @@ int port_generic_pause_set(enetx_port_t *self, int rx_enable, int tx_enable)
     }
     else
     {
-        rc = mac_dev_pause_set(self->p.mac, rx_enable, tx_enable, self->dev ? (uint8_t*)self->dev->dev_addr : NULL);
+        rc = mac_dev_pause_set(self->p.mac, rx_enable, tx_enable, self->dev ? self->dev->dev_addr : NULL);
     }
 
     return rc;

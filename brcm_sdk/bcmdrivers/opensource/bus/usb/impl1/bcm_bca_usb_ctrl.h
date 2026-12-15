@@ -31,11 +31,8 @@ struct bcm_bca_usb_ctrl {
     void __iomem *usb_ctrl;
     struct platform_device *pdev;
     bool xhci_enable;
-    bool port0_enable;
-    bool port1_enable;
     bool pwrflt_p_high;
     bool pwron_p_high;
-    struct gpio_desc *ctrl_gpio;
 };
 
 int hw_init(struct bcm_bca_usb_ctrl *bca_usb);

@@ -1,6 +1,5 @@
 config BCM_MCAST
 	tristate "Support for Broadcom Multicast features"
-	depends on BLOG
 	depends on BRIDGE
 	depends on INET
 	default n

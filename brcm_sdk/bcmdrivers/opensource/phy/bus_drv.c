@@ -34,11 +34,13 @@
 
 #include "bus_drv.h"
 
-extern bus_drv_t bus_drv_mdio_v1;
-extern bus_drv_t bus_drv_i2c;
-extern bus_drv_t bus_drv_sf2_ethsw;
-
-bus_drv_t *bus_drv_get_by_str(char *bus_type_str);
+extern bus_drv_t bus_6858_lport_drv;
+extern bus_drv_t bus_mdio_v1_int_drv;
+extern bus_drv_t bus_mdio_v1_ext_drv;
+extern bus_drv_t bus_i2c_drv;
+extern bus_drv_t bus_sf2_ethsw_drv;
+extern bus_drv_t bus_sf2_c45_drv;
+int bus_probe_mode;
 
 bus_drv_t *bus_drv_get(bus_type_t bus_type)
 {
@@ -46,20 +48,28 @@ bus_drv_t *bus_drv_get(bus_type_t bus_type)
 
     switch (bus_type)
     {
-#ifdef BUS_MDIO_V1
-    case BUS_TYPE_MDIO_V1:
-        bus_drv = &bus_drv_mdio_v1;
+#ifdef CONFIG_BCM96858
+    case BUS_TYPE_6858_LPORT:
+        bus_drv = &bus_6858_lport_drv;
+        break;
+#endif
+#if defined(CONFIG_BCM96846) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96855)     
+    case BUS_TYPE_MDIO_V1_INT:
+        bus_drv = &bus_mdio_v1_int_drv;
+        break;
+    case BUS_TYPE_MDIO_V1_EXT:
+        bus_drv = &bus_mdio_v1_ext_drv;
         break;
 #endif
        
 #if defined(DSL_DEVICES)
 #if defined(CONFIG_I2C) && !defined(CONFIG_I2C_GPIO)
     case BUS_TYPE_DSL_I2C:
-        bus_drv = &bus_drv_i2c;
+        bus_drv = &bus_i2c_drv;
         break;
 #endif
     case BUS_TYPE_DSL_ETHSW:
-        bus_drv = &bus_drv_sf2_ethsw;
+        bus_drv = &bus_sf2_ethsw_drv;
         break;
 #endif
     default:
@@ -72,13 +82,15 @@ EXPORT_SYMBOL(bus_drv_get);
 
 #define str(x) #x
 #define match(x, _bus_type_str) do { \
-    if (_bus_type_str && !strcmp(str(x) + strlen("BUS_TYPE_"), _bus_type_str)) \
+    if (!strcmp(str(x) + strlen("BUS_TYPE_"), _bus_type_str)) \
         return bus_drv_get(x); \
     } while (0);
 
 bus_drv_t *bus_drv_get_by_str(char *bus_type_str)
 {
-    match(BUS_TYPE_MDIO_V1, bus_type_str);
+    match(BUS_TYPE_6858_LPORT, bus_type_str);
+    match(BUS_TYPE_MDIO_V1_INT, bus_type_str);
+    match(BUS_TYPE_MDIO_V1_EXT, bus_type_str);
     match(BUS_TYPE_DSL_ETHSW, bus_type_str);
     match(BUS_TYPE_DSL_I2C, bus_type_str);
 

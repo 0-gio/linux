@@ -30,17 +30,16 @@ written consent.
 #include <linux/string.h>
 #include <linux/delay.h>
 #include <linux/bcm_log.h>
+#include "pmd.h"
 #include "board.h"
 #include "wan_drv.h"
 #include "opticaldet.h"
 #include "rdpa_types.h"
-#include "trxbus.h"
+#include "bcmsfp_i2c.h"
+extern int trxbus_is_pmd(int bus);
 
-#if defined(CONFIG_BRCM_SMC_BOOT)
-#include <bp3_license.h>
-#endif
-#include <pmc_wan.h>
 
+static int get_optics_type(uint16_t *optics_type);
 static int get_supported_wan_type_bm(SUPPORTED_WAN_TYPES_BITMAP *wan_type_bm);
 
 
@@ -49,11 +48,15 @@ static int get_supported_wan_type_bm(SUPPORTED_WAN_TYPES_BITMAP *wan_type_bm);
 #define SKIP_SENSING_WAN_TYPE   (1)
 #define KEEP_SENSING_WAN_TYPE   (0)
 
-#define REG_CHECK_TIMES            (15)
-#define SLEEP_IN_MILI_SECONDS      (50)
-#define MID_SLEEP_IN_MILI_SECONDS  (100)
-#define LONG_SLEEP_IN_MILI_SECONDS (1500)
+static int configure_pmd_wan_type(uint16_t optics_type, PMD_WAN_TYPES new_pmd_wan_type, pmd_calibration_parameters
+    *calibration_parameters_from_json);
 
+static get_non_brcm_pmd_supported_wan_type_bm   get_non_brcm_pmd_supported_wan_type_bm_cb = NULL;
+static configure_non_brcm_pmd_wan_type          configure_non_brcm_pmd_wan_type_cb = NULL;
+
+#define SLEEP_IN_MILI_SECONDS      (  50)
+#define LONG_SLEEP_IN_MILI_SECONDS (1500)
+ 
 /* GPON General Config */
 #define GPON_RCVR_STATUS_REG_OFFSET            (0x00)
 #define GPON_RCVR_CONFIG_REG_OFFSET            (0x04)
@@ -151,17 +154,13 @@ extern void *g_ngpon_rxgen_base;
 #define EPON_XPCSR_ADDR(offset)		((unsigned int *)(g_epon_xpcsr_base + offset))
 #define NGPON_RXGEN_ADDR(offset)	((unsigned int *)(g_ngpon_rxgen_base + offset))
  
-static int wan_serdes_conf(serdes_wan_type_t wan_type)
+static int is_gpon_lof_synced(uint16_t optics_type, pmd_calibration_parameters *calibration_parameters_from_json)
 {
-    bcmFun_t *cb = bcmFun_get(BCM_FUN_ID_WAN_SERDES_CONFIG);
-    return cb ? cb(&wan_type) : -1;
-}
-#define wan_serdes_config wan_serdes_conf
-
-static int is_gpon_lof_synced(void)
-{
-    unsigned int reg_value, is_sensed;
+    unsigned int ret, reg_value, is_sensed;
     volatile unsigned int *reg_address;
+
+    ret = configure_pmd_wan_type(optics_type, PMD_GPON_2_1_WAN, calibration_parameters_from_json);
+    if (SKIP_SENSING_WAN_TYPE == ret) return SENSE_RESULT_FALSE;
 
     wan_serdes_config(SERDES_WAN_TYPE_GPON);
 
@@ -191,13 +190,31 @@ static int is_gpon_lof_synced(void)
     return is_sensed;
 }
  
-static int is_epon_ae_in_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
+static int is_epon_ae_in_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type, uint16_t optics_type, pmd_calibration_parameters
+    *calibration_parameters_from_json)
 {
  
     unsigned int reg_value, is_sensed;
     volatile unsigned int *reg_address;
     char *wan_type_string;
-    int i = 0;
+    int ret;
+
+    switch (wan_type)
+    {
+        case SUPPORTED_WAN_TYPES_BIT_TURBO_EPON_2_1:
+            ret = configure_pmd_wan_type(optics_type, PMD_EPON_2_1_WAN, calibration_parameters_from_json);
+            break;
+        case SUPPORTED_WAN_TYPES_BIT_EPON_1_1:
+            ret = configure_pmd_wan_type(optics_type, PMD_EPON_1_1_WAN, calibration_parameters_from_json);
+            break;
+        case SUPPORTED_WAN_TYPES_BIT_AE_1_1:
+            ret = configure_pmd_wan_type(optics_type, PMD_GBE_1_1_WAN, calibration_parameters_from_json);
+            break;
+        default:
+            ret = KEEP_SENSING_WAN_TYPE;
+    }
+
+    if (SKIP_SENSING_WAN_TYPE == ret) return SENSE_RESULT_FALSE;
 
 #if !defined(CONFIG_BCM96855)
     reg_address = EPON_TOP_ADDR(EPON_TOP_RESET_REG_OFFSET);
@@ -236,30 +253,18 @@ static int is_epon_ae_in_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
     reg_address = EPON_LIF_ADDR(LIF_SEC_CONTROL_REG_OFFSET);
     *reg_address = LIF_SEC_CONTROL_VALUE;
     msleep(SLEEP_IN_MILI_SECONDS);
-
-    /*
-    serdes may periodicity relock which will make lif raise intRxOutOfSynchStat.
-    here use multiple short-term detections to avoid the influence of serdes relock action.
-    */
-    for (i= 0; i < REG_CHECK_TIMES; i++)
+ 
+    reg_address = EPON_LIF_ADDR(LIF_INT_STATUS_REG_OFFSET);
+    *reg_address = LIF_INT_STATUS_ALL_CLR;
+    msleep(LONG_SLEEP_IN_MILI_SECONDS);
+ 
+    reg_value = *EPON_LIF_ADDR(LIF_INT_STATUS_REG_OFFSET);
+    is_sensed = (0 == (LIF_INT_RX_OUT_OF_SYNCH_STAT & reg_value));
+ 
+    if (is_sensed && (SUPPORTED_WAN_TYPES_BIT_EPON_1_1 == wan_type))
     {
-        reg_address = EPON_LIF_ADDR(LIF_INT_STATUS_REG_OFFSET);
-        *reg_address = LIF_INT_STATUS_ALL_CLR;
-        msleep(MID_SLEEP_IN_MILI_SECONDS);
-
-        reg_value = *EPON_LIF_ADDR(LIF_INT_STATUS_REG_OFFSET);
-        is_sensed = (0 == (LIF_INT_RX_OUT_OF_SYNCH_STAT & reg_value));
-
-        if (is_sensed && (SUPPORTED_WAN_TYPES_BIT_EPON_1_1 == wan_type))
-        {
-            reg_value = *EPON_LIF_ADDR(LIF_RX_AGG_MPCP_FRM_REG_OFFSET);
-            is_sensed = reg_value > 0;
-        }
-
-        if (is_sensed)
-        {
-            break;
-        }
+        reg_value = *EPON_LIF_ADDR(LIF_RX_AGG_MPCP_FRM_REG_OFFSET);
+        is_sensed = reg_value > 0;
     }
  
     reg_address = EPON_LIF_ADDR(LIF_PON_CONTROL_REG_OFFSET);
@@ -286,11 +291,24 @@ static void disable_10g_epon_ae_mac(void)
     *reg_address = EPON_TOP_RESET_ALL;
 }
  
-static int is_10g_epon_ae_in_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
+static int is_10g_epon_ae_in_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type, uint16_t optics_type, pmd_calibration_parameters
+    *calibration_parameters_from_json)
 {
     unsigned int reg_value, is_sensed, is_locked;
     volatile unsigned int *reg_address;
     char *wan_type_string;
+    int ret;
+
+    switch (wan_type)
+    {
+        case SUPPORTED_WAN_TYPES_BIT_EPON_10_1:
+            ret = configure_pmd_wan_type(optics_type, PMD_EPON_10_1_WAN, calibration_parameters_from_json);
+            break;
+        default:
+            ret = KEEP_SENSING_WAN_TYPE;
+    }
+
+    if (SKIP_SENSING_WAN_TYPE == ret) return SENSE_RESULT_FALSE;
 
     if(EPON_XPCSR_ADDR(0) == NULL)
     {
@@ -420,15 +438,21 @@ static int is_10g_epon_ae_in_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
     return SENSE_RESULT_FALSE;
 }
 
-static int is_10g_itu_pon_frame_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
+
+static int is_10g_itu_pon_frame_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type, uint16_t optics_type,
+    pmd_calibration_parameters *calibration_parameters_from_json)
 {
     unsigned int reg_value, is_sensed, mac_mode;
     volatile unsigned int *reg_address;
     char *wan_type_string;
+    int ret;
 
     switch (wan_type)
     {
         case SUPPORTED_WAN_TYPES_BIT_XGPON:
+            ret = configure_pmd_wan_type(optics_type, PMD_XGPON1_10_2_WAN, calibration_parameters_from_json);
+            if (SKIP_SENSING_WAN_TYPE == ret) return SENSE_RESULT_FALSE;
+
             mac_mode = GPON_RX_GEN_RCVRCFG_MAC_MODE_NGPON2_2_5G;
             wan_serdes_config(SERDES_WAN_TYPE_XGPON_10G_2_5G);
             wan_type_string = "XGPON";
@@ -440,7 +464,7 @@ static int is_10g_itu_pon_frame_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
             break;
         case SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10:
             wan_type_string = "NGPON2 10G/10G";
-            __attribute__ ((__fallthrough__));
+            /* fallthru */
         case SUPPORTED_WAN_TYPES_BIT_XGSPON:
             mac_mode = GPON_RX_GEN_RCVRCFG_MAC_MODE_NGPON2_10G;
             wan_serdes_config(SERDES_WAN_TYPE_NGPON_10G_10G);
@@ -500,130 +524,58 @@ static int is_10g_itu_pon_frame_sync(SUPPORTED_WAN_TYPES_BITMAP wan_type)
     return is_sensed;
 }
  
-static int power_wan_type(SUPPORTED_WAN_TYPES_BITMAP wan_type, int enabled)
+static int configure_pmd_wan_type(uint16_t optics_type, PMD_WAN_TYPES new_pmd_wan_type, pmd_calibration_parameters
+    *calibration_parameters_from_json)
 {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-    int bp3_feature;
-#endif
-    int wan_intf;
-
-    switch (wan_type) {
-    case SUPPORTED_WAN_TYPES_BIT_GPON:
+#ifdef CONFIG_BCM_PMD     
+    int rc;
+#endif    
+    
+    if (BCM_I2C_PON_OPTICS_TYPE_NON_BRCM_PMD == optics_type)
     {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-        bp3_feature = BP3_FEATURE_GPON;
-#endif
-        wan_intf = WAN_INTF_GPON;
-        break;
-    }
-    case SUPPORTED_WAN_TYPES_BIT_TURBO_EPON_2_1:
-    case SUPPORTED_WAN_TYPES_BIT_EPON_1_1:
-    {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-        bp3_feature = BP3_FEATURE_EPON;
-#endif
-        wan_intf = WAN_INTF_EPON;
-        break;
-    }
-    case SUPPORTED_WAN_TYPES_BIT_AE_1_1:
-    {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-        bp3_feature = BP3_FEATURE_ACTIVE_ETH_2_5;
-#endif
-        wan_intf = WAN_INTF_AE;
-        break;
-    }
-    case SUPPORTED_WAN_TYPES_BIT_EPON_10_10:
-    case SUPPORTED_WAN_TYPES_BIT_EPON_10_1:
-    {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-        bp3_feature = BP3_FEATURE_10G_EPON;
-#endif
-        wan_intf = WAN_INTF_10GEPON;
-        break;
-    }
-    case SUPPORTED_WAN_TYPES_BIT_AE_10_10:
-    {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-        bp3_feature = BP3_FEATURE_ACTIVE_ETH_10;
-#endif
-        wan_intf = WAN_INTF_AE;
-        break;
-    }
-    case SUPPORTED_WAN_TYPES_BIT_XGPON:
-    case SUPPORTED_WAN_TYPES_BIT_NGPON2_10_25:
-    case SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10:
-    case SUPPORTED_WAN_TYPES_BIT_XGSPON:
-    {
-#if defined(CONFIG_BRCM_SMC_BOOT)
-        bp3_feature = BP3_FEATURE_10G_GPON;
-#endif
-        wan_intf = WAN_INTF_XGPON;
-        break;
-    }
-    default:
-        return -1;
+        configure_non_brcm_pmd_wan_type_cb(new_pmd_wan_type);
+        return KEEP_SENSING_WAN_TYPE;        
     }
 
-#if defined(CONFIG_BRCM_SMC_BOOT)
-    if (bcm_license_check_msg(bp3_feature) <= 0)
-        return -1;
-#endif
-
-    if (pmc_wan_interface_power_control(wan_intf, enabled))
-        return -1;
-
-    return 0;
+    if (BCM_I2C_PON_OPTICS_TYPE_PMD != optics_type)
+    {
+        return KEEP_SENSING_WAN_TYPE;
+    }
+#ifdef CONFIG_BCM_PMD     
+    rc = pmd_dev_reconfigure_wan_type(new_pmd_wan_type, calibration_parameters_from_json);
+    if (rc)
+    {
+        return SKIP_SENSING_WAN_TYPE;
+    }
+#endif    
+    return KEEP_SENSING_WAN_TYPE;
 }
 
-static int is_specific_wan_type_sensed(SUPPORTED_WAN_TYPES_BITMAP wan_type)
+
+static int is_specific_wan_type_sensed(SUPPORTED_WAN_TYPES_BITMAP wan_type, uint16_t optics_type,
+    pmd_calibration_parameters *calibration_parameters_from_json)
 {
-    int ret = SENSE_RESULT_FALSE;
-
-    if (power_wan_type(wan_type, 1))
-        goto Exit;
-
     switch (wan_type)
     {
         case SUPPORTED_WAN_TYPES_BIT_GPON:
-            ret = is_gpon_lof_synced();
-            break;
+            return is_gpon_lof_synced(optics_type, calibration_parameters_from_json);
         case SUPPORTED_WAN_TYPES_BIT_TURBO_EPON_2_1:
         case SUPPORTED_WAN_TYPES_BIT_EPON_1_1:
-#if defined (CONFIG_BCM96858) || defined (CONFIG_BCM96856) || defined(CONFIG_BCM96855)
         case SUPPORTED_WAN_TYPES_BIT_AE_1_1:
-#endif
-            ret = is_epon_ae_in_sync(wan_type);
-            break;
+            return is_epon_ae_in_sync(wan_type, optics_type, calibration_parameters_from_json);
         case SUPPORTED_WAN_TYPES_BIT_EPON_10_10:
         case SUPPORTED_WAN_TYPES_BIT_EPON_10_1:
-#if defined (CONFIG_BCM96858) || defined (CONFIG_BCM96856) || defined(CONFIG_BCM96855)
         case SUPPORTED_WAN_TYPES_BIT_AE_10_10:
-#endif
-            ret = is_10g_epon_ae_in_sync(wan_type);
-            break;
+            return is_10g_epon_ae_in_sync(wan_type, optics_type, calibration_parameters_from_json);
         case SUPPORTED_WAN_TYPES_BIT_XGPON:
         case SUPPORTED_WAN_TYPES_BIT_NGPON2_10_25:
         case SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10:
         case SUPPORTED_WAN_TYPES_BIT_XGSPON:
-            ret = is_10g_itu_pon_frame_sync(wan_type);
-            break;
-#if defined (CONFIG_BCM_MPCS)
-        case SUPPORTED_WAN_TYPES_BIT_AE_1_1:
-        case SUPPORTED_WAN_TYPES_BIT_AE_10_10:
-            ret = 1; /* Detect AE signal */
-            break;
-#endif
+            return is_10g_itu_pon_frame_sync(wan_type, optics_type, calibration_parameters_from_json);
         default:
             BCM_LOG_ERROR(BCM_LOG_ID_WANTYPEDET, "Error: Can't detect 0x%x WAN type\n", wan_type);
-            break;
     }
-
-    if (power_wan_type(wan_type, 0))
-        goto Exit;
-
-Exit:
-    return ret;
+    return SENSE_RESULT_FALSE;
 }
 
 
@@ -632,123 +584,172 @@ static int is_wan_type_bit_set_in_bitmap(SUPPORTED_WAN_TYPES_BITMAP supported_wa
 {
     return (supported_wan_type_bit & supported_wan_type_bm);
 }
-
 static int is_only_single_wan_type_bit_set_in_bitmap(SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bit,
     SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bm)
 {
     return (supported_wan_type_bit == supported_wan_type_bm);
 }
-
-static int do_sensing(SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bit,
-    SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bm, int signal_detect_required)
+static int should_set_wan_type_in_scratchpad(SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bit,
+    SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bm, uint16_t optics_type, pmd_calibration_parameters
+    *calibration_parameters_from_json)
 {
     if (!is_wan_type_bit_set_in_bitmap(supported_wan_type_bit, supported_wan_type_bm))
         return SENSE_RESULT_FALSE;
-    if (!signal_detect_required &&
-        is_only_single_wan_type_bit_set_in_bitmap(supported_wan_type_bit, supported_wan_type_bm))
+    if (is_only_single_wan_type_bit_set_in_bitmap(supported_wan_type_bit, supported_wan_type_bm))
         return SENSE_RESULT_TRUE;
-    if (is_specific_wan_type_sensed(supported_wan_type_bit))
+    if (is_specific_wan_type_sensed(supported_wan_type_bit, optics_type, calibration_parameters_from_json))
         return SENSE_RESULT_TRUE;
 
     return SENSE_RESULT_FALSE;
 }
 
 
-int try_wan_type_sensing(int signal_detect_required,
-    wan_type_auto_detect_result *result)
+rdpa_wan_type try_wan_type_sensing(pmd_calibration_parameters *calibration_parameters_from_json)
 {
-    int ret = 0;
+    int ret;
     SUPPORTED_WAN_TYPES_BITMAP supported_wan_type_bm;
+    uint16_t optics_type;
+
+    ret = get_optics_type(&optics_type);
+    if (ret)
+    {
+        return rdpa_wan_none;
+    }
 
     ret = get_supported_wan_type_bm(&supported_wan_type_bm);
     if (OPTICALDET_SUCCESS != ret)
     {
-        return ret;
+        return rdpa_wan_none;
     }
     BCM_LOG_DEBUG(BCM_LOG_ID_WANTYPEDET, "supported_wan_type_bm = 0x%x\n", supported_wan_type_bm);
 
-#define SPECIFIC_TYPE_SENSING(wan_type_bit) do_sensing(wan_type_bit, \
-    supported_wan_type_bm, signal_detect_required)
-#define SET_WAN_DETECT_RESULT(token, value) do    \
-    {    \
-        memcpy(token, value, strlen(value)); \
+#define SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(wan_type_bit) should_set_wan_type_in_scratchpad(wan_type_bit, \
+    supported_wan_type_bm, optics_type, calibration_parameters_from_json)
+#define SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(token, value) do    \
+    {                                                               \
+        if (kerSysScratchPadSet(token, value, strlen(value)))       \
+            return rdpa_wan_none;                                   \
     } while (0)
 
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_GPON))
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_GPON))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_GPON);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "0101");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_GPON);
+        return rdpa_wan_gpon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_TURBO_EPON_2_1))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_TURBO_EPON_2_1))
     {   /* Notice that EPON 2/1 is checked before EPON 1/1 on purpose to allow TURBO mode when possible */
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_EPON);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "2501");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_EPON);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "2501");
+        return rdpa_wan_epon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_EPON_1_1))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_EPON_1_1))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_EPON);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "0101");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_EPON);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "0101");
+        return rdpa_wan_epon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_XGSPON))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_XGSPON))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_XGS);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "1010");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_XGS);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "1010");
+        return rdpa_wan_xgpon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_EPON_10_1))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_EPON_10_1))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_EPON);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "1001");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_EPON);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "1001");
+        return rdpa_wan_xepon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_EPON_10_10))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_EPON_10_10))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_EPON);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "1010");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_EPON);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "1010");
+        return rdpa_wan_xepon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_AE_1_1))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_AE_1_1))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_GBE);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "0101");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_GBE);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_OEMAC_PSP_KEY, RDPA_WAN_OEMAC_VALUE_EPONMAC);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "0101");
+        return rdpa_wan_xepon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_AE_10_10))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_AE_10_10))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_GBE);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "1010");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_GBE);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_OEMAC_PSP_KEY, RDPA_WAN_OEMAC_VALUE_EPONMAC);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "1010");
+        return rdpa_wan_xepon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_XGPON))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_XGPON))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_XGPON1);
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_XGPON1);
+        return rdpa_wan_xgpon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_NGPON2_10_25))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_NGPON2_10_25))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_NGPON2);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "1025");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_NGPON2);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "1025");
+        return rdpa_wan_xgpon;
     }
-    if (SPECIFIC_TYPE_SENSING(SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10))
+
+    if (SHOULD_SET_WAN_TYPE_IN_SCRATCHPAD(SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10))
     {
-        SET_WAN_DETECT_RESULT(result->wan_type, RDPA_WAN_TYPE_VALUE_NGPON2);
-        SET_WAN_DETECT_RESULT(result->wan_rate, "1010");
-        return ret;
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_TYPE_PSP_KEY, RDPA_WAN_TYPE_VALUE_NGPON2);
+        SET_SCRATCHPAD_RETURN_WAN_NONE_ON_ERROR(RDPA_WAN_RATE_PSP_KEY, "1010");
+        return rdpa_wan_xgpon;
     }
 
     BCM_LOG_ERROR(BCM_LOG_ID_WANTYPEDET, "Error: Can't detect any supported WAN type at MAC layer\n");
-    return ret;
+    return rdpa_wan_none;
+}
+
+
+static int get_optics_type(uint16_t *optics_type)
+{
+    int ret;
+
+    if (get_non_brcm_pmd_supported_wan_type_bm_cb || configure_non_brcm_pmd_wan_type_cb)
+    {
+        *optics_type = BCM_I2C_PON_OPTICS_TYPE_NON_BRCM_PMD;
+        return OPTICALDET_SUCCESS;
+    }
+
+    ret = trxbus_is_pmd(wantop_bus_get());
+    if (ret < 0)
+    {
+        BCM_LOG_ERROR(BCM_LOG_ID_WANTYPEDET,
+            "Error: The PMD board profile is not configured and the optics type cannot be determined\n");
+        return -1;
+    }
+
+    if (ret > 0)
+        *optics_type = BCM_I2C_PON_OPTICS_TYPE_PMD;
+    else 
+        *optics_type = BCM_I2C_PON_OPTICS_TYPE_LEGACY;
+
+    return OPTICALDET_SUCCESS;
 }
 
 static int get_supported_wan_type_bm(SUPPORTED_WAN_TYPES_BITMAP *wan_type_bm)
 {
     int ret, bus;
 
-    bus = wan_i2c_bus_get();
+    if (get_non_brcm_pmd_supported_wan_type_bm_cb)
+    {
+        get_non_brcm_pmd_supported_wan_type_bm_cb(wan_type_bm);
+        return OPTICALDET_SUCCESS;
+    }
+
+    bus = wantop_bus_get();
     if (bus < 0)
     {
         BCM_LOG_ERROR(BCM_LOG_ID_WANTYPEDET, "Error: Can't get optical device i2c bus number\n");
@@ -763,3 +764,11 @@ static int get_supported_wan_type_bm(SUPPORTED_WAN_TYPES_BITMAP *wan_type_bm)
     return ret;
 }
 
+
+void register_non_brcm_pmd(get_non_brcm_pmd_supported_wan_type_bm get_bitmap_callback, configure_non_brcm_pmd_wan_type
+    configure_callback)
+{
+    get_non_brcm_pmd_supported_wan_type_bm_cb = get_bitmap_callback;
+    configure_non_brcm_pmd_wan_type_cb = configure_callback;
+}
+EXPORT_SYMBOL(register_non_brcm_pmd);

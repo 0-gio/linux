@@ -471,11 +471,7 @@ struct timer_list {
 };
 
 void add_timer(struct timer_list *timer);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-int timer_delete(struct timer_list *timer);
-#else
 int del_timer(struct timer_list *timer);
-#endif
 void init_timer(struct timer_list *timer);
 
 void udelay(int uSecs);
@@ -559,6 +555,7 @@ typedef struct blog_t Blog_t;
 #include <linux/ppp_defs.h>
 #include <net/ip.h>
 
+#include <linux/version.h>
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 33)
 #include <generated/autoconf.h>
 #else

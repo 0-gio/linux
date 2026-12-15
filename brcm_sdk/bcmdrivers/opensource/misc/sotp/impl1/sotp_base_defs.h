@@ -42,28 +42,6 @@ written consent.
 extern "C" {
 #endif
 
-#define SOTP_NUM_WORDS_IN_KEYSLOT 8
-#define SOTP_NUM_ROWS_IN_KEYSLOT 8
-#define SOTP_NUM_DATABITS_IN_KEYSLOT (SOTP_NUM_WORDS_IN_KEYSLOT*4*8)
-
-//* Rollback lvl section - Using general cfg sections */
-#define    STOP_FIRST_ROLLBACK_ROW              16 /* First row used for anti-rollback */
-#define    SOTP_FIRST_ROLLBACK_SECTION		4 /* First section used for anti-rollback */
-#define    SOTP_LAST_ROLLBACK_SECTION		4 /* Last section used for anti-rollback */
-#define    SOTP_NUM_REGIONS_IN_ROLLBACK_SECTION	1 /* Number of regions in each anti-rollback section */
-
-#define    SOTP_LAST_ROLLBACK_ROW               (STOP_FIRST_ROLLBACK_ROW + \
-                                                (SOTP_LAST_ROLLBACK_SECTION - \
-						 SOTP_FIRST_ROLLBACK_SECTION+1) * \
-						 SOTP_NUM_REGIONS_IN_ROLLBACK_SECTION * \
-						 SOTP_ROWS_IN_REGION -1)
-#define    SOTP_MAX_ROLLBACK_LVLS_PER_ROW	16 /* Number of rollback levels in a 32bit SOTP row */
-#define	   SOTP_ROLLBACK_LVL_MASK		0x3 /* Mask for rollback level */
-#define    SOTP_ROLLBACK_LVL_SHIFT		2 /* Shift index for rollback level */	
-#define    SOTP_MAX_ROLLBACK_ROW_VALUE		0xffffffff
-#define    SOTP_MAX_ROLLBACK_LVL		((SOTP_LAST_ROLLBACK_SECTION - SOTP_FIRST_ROLLBACK_SECTION + 1 ) \
-						 * SOTP_NUM_REGIONS_IN_ROLLBACK_SECTION * 4 * SOTP_MAX_ROLLBACK_LVLS_PER_ROW)
-
 typedef struct SotpRegs {
    uint32 sotp_otp_prog_ctrl;            /* 0x00 */  
    uint32 sotp_otp_wdata_0;              /* 0x04 */
@@ -227,7 +205,6 @@ int sotp_get_region_readlock_status( int region_num, int * result );
 int sotp_get_region_fuselock_status( int region_num, int * result );
 int sotp_get_rollback_lvl( char * lvl, int * result);
 int sotp_set_rollback_lvl( char * lvl, int * result);
-int sotp_get_info( SOTP_INFO_BLK * sotp_info_blk, int data_len, int * result );
 int sotp_init ( void * base_ptr );
 int sotp_dump_map( int * result );
 #ifdef __cplusplus

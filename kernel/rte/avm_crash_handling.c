@@ -6,6 +6,7 @@
 static bool crash_handling_enabled = 1;
 static bool avm_rte_initialized;
 static char *crash_in_init_level = "";
+unsigned int panic_oops_on_fiq;
 
 module_param(crash_handling_enabled, bool, 0644);
 MODULE_PARM_DESC(crash_handling_enabled, "Enable the usage of the RTE crash handling instead of mainline handling");

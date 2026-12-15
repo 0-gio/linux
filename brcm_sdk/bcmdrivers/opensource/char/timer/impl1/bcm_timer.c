@@ -41,12 +41,6 @@
 #include <linux/bcm_log.h>
 #include "bcm_ext_timer.h"
 #include "bcm_timer.h"
-#if defined(CONFIG_BCM_CROSSBOW)
-#include "crossbow_gpl.h"
-#if defined(CC_CROSSBOW_TIMER)
-#define CC_HW_TIMER_CROSSBOW
-#endif
-#endif
 
 /*****************************************************************************
  * Private Functions
@@ -86,46 +80,13 @@ static DEFINE_SPINLOCK(bcm_timer_lock_g);
 
 typedef struct {
     volatile int64_t jiffies_64;
-    int hw_timer_number;
+    EXT_TIMER_NUMBER ext_timer_number;
     Dll_t list;
 } bcm_timer_t;
 
 static bcm_timer_t bcm_timer_g;
 
-#if defined(CC_HW_TIMER_CROSSBOW)
-
-#define HW_TIMER_MODE_ONESHOT     0
-#define CROSSBOW_HW_TIMER_NUMBER  0
-
-static crossbow_timer_hooks_t hw_timer_hooks_g;
-
-static inline int hw_timer_alloc(int unused, crossbow_timer_handler_t handler,
-                                 unsigned long param)
-{
-    return hw_timer_hooks_g.timer_attach(CROSSBOW_HW_TIMER_NUMBER, handler, param);
-}
-
-#define hw_timer_stop hw_timer_hooks_g.timer_stop
-#define hw_timer_start hw_timer_hooks_g.timer_start
-#define hw_timer_set_period hw_timer_hooks_g.timer_set_period
-#define hw_timer_set_mode(_timer_index, _mode) 0
-#define hw_timer_set_affinity(_timer_index, _cpu_id, _force) 0
-
-#else /* !CC_HW_TIMER_CROSSBOW */
-
-#define HW_TIMER_MODE_ONESHOT EXT_TIMER_MODE_ONESHOT
-#define hw_timer_alloc ext_timer_alloc_only
-#define hw_timer_stop ext_timer_stop
-#define hw_timer_start ext_timer_start
-#define hw_timer_set_period ext_timer_set_period
-#define hw_timer_set_mode ext_timer_set_mode
-#define hw_timer_set_affinity ext_timer_set_affinity
-
-#endif /* CC_HW_TIMER_CROSSBOW */
-
 #if defined(CC_BCM_TIMER_TEST)
-#define BCM_TIMER_TEST_JIFFIES  (1000000 / BCM_TIMER_PERIOD_uSEC)
-
 static bcm_timer_user_t test_timer;
 
 static void bcm_timer_test_handler(void *arg_p)
@@ -134,7 +95,12 @@ static void bcm_timer_test_handler(void *arg_p)
 
     __print("\tTimer Test: %d\n", count++);
 
-    if(count == 100)
+    if(count < 32)
+    {
+        bcm_timer_add(&test_timer, bcm_timer_jiffies() + BCM_TIMER_HZ);
+        bcm_timer_add(&test_timer, bcm_timer_jiffies() + BCM_TIMER_HZ);
+    }
+    else
     {
         bcm_timer_delete(&test_timer);
     }
@@ -142,12 +108,9 @@ static void bcm_timer_test_handler(void *arg_p)
 
 static void bcm_timer_test_run(void)
 {
-    uint32_t jiffies = bcm_timer_jiffies() + BCM_TIMER_TEST_JIFFIES;
+    bcm_timer_init(&test_timer, bcm_timer_test_handler, NULL);
 
-    bcm_timer_init(&test_timer, BCM_TIMER_MODE_PERIODIC,
-                   BCM_TIMER_TEST_JIFFIES, bcm_timer_test_handler, NULL);
-
-    bcm_timer_add(&test_timer, jiffies);
+    bcm_timer_add(&test_timer, bcm_timer_jiffies() + BCM_TIMER_HZ);
 }
 #endif
 
@@ -155,9 +118,9 @@ static inline void bcm_timer_list_check(void)
 {
     if(dll_empty(&bcm_timer_g.list))
     {
-        if(hw_timer_stop(bcm_timer_g.hw_timer_number))
+        if(ext_timer_stop(bcm_timer_g.ext_timer_number))
         {
-            __error("Could not hw_timer_stop");
+            __error("Could not ext_timer_stop");
         }
     }
 }
@@ -204,7 +167,7 @@ static inline bcm_timer_user_t *bcm_timer_next_user(uint32_t jiffies_32)
     return NULL;
 }
 
-static void hw_timer_handler(unsigned long param)
+static void ext_timer_handler(unsigned long param)
 {
     bcm_timer_user_t *user_p;
     uint32_t jiffies_32;
@@ -282,9 +245,9 @@ int bcm_timer_add(bcm_timer_user_t *user_p, uint32_t expiration)
 
         if(dll_empty(&bcm_timer_g.list))
         {
-            if(hw_timer_start(bcm_timer_g.hw_timer_number))
+            if(ext_timer_start(bcm_timer_g.ext_timer_number))
             {
-                __error("Could not hw_timer_start");
+                __error("Could not ext_timer_start");
             }
         }
 
@@ -323,7 +286,7 @@ uint32_t bcm_timer_jiffies(void)
  * Module
  *****************************************************************************/
 
-static int __bcm_timer_construct(void)
+int bcm_timer_construct(void)
 {
     int ret;
 
@@ -333,36 +296,36 @@ static int __bcm_timer_construct(void)
 
     /* Allocate and configure the EXT timer */
 
-    bcm_timer_g.hw_timer_number = hw_timer_alloc(-1, hw_timer_handler, 0);
-    if(bcm_timer_g.hw_timer_number < 0)
+    bcm_timer_g.ext_timer_number = ext_timer_alloc_only(-1, ext_timer_handler, 0);
+    if(bcm_timer_g.ext_timer_number < 0)
     {
-        __error("Could not hw_timer_alloc");
+        __error("Could not ext_timer_alloc_only");
 
         return -1;
     }
 
-    __print("Allocated HW_TIMER number %u\n", bcm_timer_g.hw_timer_number);
+    __print("Allocated EXT_TIMER number %u\n", bcm_timer_g.ext_timer_number);
 
-    ret = hw_timer_set_period(bcm_timer_g.hw_timer_number, BCM_TIMER_PERIOD_uSEC);
+    ret = ext_timer_set_period(bcm_timer_g.ext_timer_number, BCM_TIMER_PERIOD_uSEC);
     if(ret)
     {
-        __error("Could not hw_timer_set_period: %u usec", BCM_TIMER_PERIOD_uSEC);
+        __error("Could not ext_timer_set_period: %u usec", BCM_TIMER_PERIOD_uSEC);
 
         return ret;
     }
 
-    ret = hw_timer_set_mode(bcm_timer_g.hw_timer_number, HW_TIMER_MODE_ONESHOT);
+    ret = ext_timer_set_mode(bcm_timer_g.ext_timer_number, EXT_TIMER_MODE_ONESHOT);
     if(ret)
     {
-        __error("Could not hw_timer_set_mode: HW_TIMER_MODE_ONESHOT");
+        __error("Could not ext_timer_set_mode: EXT_TIMER_MODE_ONESHOT");
 
         return ret;
     }
 
-    ret = hw_timer_set_affinity(bcm_timer_g.hw_timer_number, BCM_TIMER_CPU_ID, false);
+    ret = ext_timer_set_affinity(bcm_timer_g.ext_timer_number, BCM_TIMER_CPU_ID, false);
     if(ret)
     {
-        __error("Could not hw_timer_set_affinity: cpuId %u", BCM_TIMER_CPU_ID);
+        __error("Could not ext_timer_set_affinity: cpuId %u", BCM_TIMER_CPU_ID);
 
         return ret;
     }
@@ -375,30 +338,6 @@ static int __bcm_timer_construct(void)
 
     return 0;
 }
-
-#if defined(CC_HW_TIMER_CROSSBOW)
-
-int bcm_timer_hw_bind(void *hooks_p)
-{
-    hw_timer_hooks_g = *((crossbow_timer_hooks_t *)(hooks_p));
-
-    return __bcm_timer_construct();
-}
-EXPORT_SYMBOL(bcm_timer_hw_bind);
-
-int bcm_timer_construct(void)
-{
-    return 0;
-}
-
-#else  /* !CC_HW_TIMER_CROSSBOW */
-
-int bcm_timer_construct(void)
-{
-    return __bcm_timer_construct();
-}
-
-#endif /* CC_HW_TIMER_CROSSBOW */
 
 EXPORT_SYMBOL(bcm_timer_init);
 EXPORT_SYMBOL(bcm_timer_add);

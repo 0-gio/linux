@@ -48,7 +48,7 @@ written consent.
 
 /* USB Host contorl regs */
 typedef struct usb_ctrl {
-	uint32 setup;
+    uint32 setup;
 #define USBH_IPP                (1<<5)
 #define USBH_IOC                (1<<4)
 #define USBH_STRAP_IPP_SEL      (1<<25)
@@ -56,17 +56,28 @@ typedef struct usb_ctrl {
 #define USB2_OC_DISABLE_PORT1   (1<<29)
 #define USB3_OC_DISABLE_PORT0   (1<<30)
 #define USB3_OC_DISABLE_PORT1   (1<<31)
-	uint32 usb_pm;
-	uint32 ignore1[18];
-	uint32 ctlr_cshcr1;
-	/*bits 22,23 */
-#define HOST_NUM_U3_PORT_MASK	(3<<22)
-	uint32 ignore2[2];
-	uint32 ctlr_cshcr2;
-#define HOST_U3_PORT_DISABLE_P0 (1<<5)
-#define XHC_SOFT_RESETB         (1<<22)
-#define U3XPHY_PWRDWN           (1<<24)
+
+    uint32 usb_pm;
+
+#if (CONFIG_BRCM_CHIP_REV == 0x4912A0)
+#define XHC_SOFT_RESETB         (1<<21)
+#define U3XPHY_PWRDWN			(1<<23)
 #define USB_PWRDWN              (1<<31)
+    uint32 usb_pm_status;
+    uint32 ignore1[25];
+    uint32 p0_u2phy_cfg1;
+#define USB2_PHY_AUTORSMENB0_P0 (1<<16)
+    uint32 ignore2[21];
+    uint32 p1_u2phy_cfg1;
+#define USB2_PHY_AUTORSMENB0_P1	(1<<16)
+    uint32 ignore3[22];
+#else
+
+#define XHC_SOFT_RESETB         (1<<22)
+#define U3XPHY_PWRDWN			(1<<24)
+#define USB_PWRDWN              (1<<31)
+
+#endif
 } usb_ctrl_t;
 
 int hw_init(struct bcm_bca_usb_ctrl *bca_usb)
@@ -95,13 +106,17 @@ int hw_init(struct bcm_bca_usb_ctrl *bca_usb)
 			usb_ctrl->setup |= USBH_IPP;
 	}
 
+#if (CONFIG_BRCM_CHIP_REV == 0x4912A0)
+	/* disable autoresume for Full speed/OHCI */
+	usb_ctrl->p0_u2phy_cfg1 &= ~(USB2_PHY_AUTORSMENB0_P0);
+	usb_ctrl->p1_u2phy_cfg1 &= ~(USB2_PHY_AUTORSMENB0_P1);
+#endif
+
 	mdelay(1);
 
 	/*enable USB PHYs*/
 	if (!bca_usb->xhci_enable){
-		usb_ctrl->ctlr_cshcr2 |= (HOST_U3_PORT_DISABLE_P0);
-		usb_ctrl->ctlr_cshcr1 &= ~(HOST_NUM_U3_PORT_MASK);
-
+		/* TODO maybe rename xhci_enable to usb3x_enable or ss_enable*/
 		usb_ctrl->usb_pm |= (U3XPHY_PWRDWN);
 	}
 	mdelay(1);

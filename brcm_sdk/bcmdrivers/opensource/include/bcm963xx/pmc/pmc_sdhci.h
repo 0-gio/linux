@@ -29,7 +29,5 @@ written consent.
 
 #ifndef PMC_SDHCI_H
 #define PMC_SDHCI_H
-#include <linux/of.h>
-
-int pmc_sdhci_set_base_clk( uint32_t pll_base_clk, uint32_t sdhci_base_clk );
+int pmc_sdhci_set_base_clk( uint64_t freq );
 #endif

@@ -30,6 +30,8 @@
 #ifndef _BCM4912_XPORT_XLMAC_CORE_AG_H_
 #define _BCM4912_XPORT_XLMAC_CORE_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 
 /**************************************************************************************************/
 /* extended_hig2_en:  - Extended Higig 2 header is also known as sirius header. Setting this bit  */

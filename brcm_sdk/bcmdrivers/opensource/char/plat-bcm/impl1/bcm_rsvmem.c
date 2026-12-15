@@ -1,7 +1,7 @@
 /*
 <:copyright-BRCM:2019:GPL/GPL:standard
 
-   Copyright (c) 2019 Broadcom
+   Copyright (c) 2019 Broadcom 
    All Rights Reserved
 
 This program is free software; you can redistribute it and/or modify
@@ -33,43 +33,8 @@ Boston, MA 02111-1307, USA.
 #else
 #include <linux/dma-mapping.h>
 #endif
+#include "bcm_hwdefs.h"
 #include "bcm_rsvmem.h"
-
-static char* dt_scan_mem_str[] = {
-#if IS_ENABLED(CONFIG_BCM_ADSL)
-	ADSL_BASE_ADDR_STR,
-#endif
-#if IS_ENABLED(CONFIG_BCM_RDPA)
-	BUFMEM_BASE_ADDR_STR,
-	RNRMEM_BASE_ADDR_STR,
-#if (defined(CONFIG_BCM_HW_FIREWALL) || defined(CONFIG_BCM_HW_FIREWALL_MODULE))
-	DDOSMEM_BASE_ADDR_STR,
-#endif
-#elif IS_ENABLED(CONFIG_BCM_MPM)
-	BUFMEM_BASE_ADDR_STR,
-#endif
-#if defined(CONFIG_BCM_CROSSBOW_FULL_OFFLOAD)
-	RNRMEM_BASE_ADDR_STR,
-#endif
-#if IS_ENABLED(CONFIG_BCM_WLAN)
-	WLAN_CMA_BASE_ADDR_STR,
-#endif
-#if IS_ENABLED(CONFIG_BCM_DHD_RUNNER) || IS_ENABLED(CONFIG_BCM_DHD_ARCHER)
-	DHD_BASE_ADDR_STR,
-	DHD_BASE_ADDR_STR_1,
-	DHD_BASE_ADDR_STR_2,
-	DHD_BASE_ADDR_STR_3,
-#endif
-#if defined(CONFIG_BCM_CMA_RSVMEM)
-	CMA_BASE_ADDR_STR,
-#endif
-	NULL
-};
-
-static reserve_mem_t reserve_mem[TOTAL_RESERVE_MEM_NUM];
-static unsigned long reserved_mem_total = 0;
-static int rsvd_mem_cnt = 0;
-static bool is_memory_reserved = false;
 
 static int bcm_rsvmem_is_valid_name(const char* node_name)
 {
@@ -88,7 +53,7 @@ static int bcm_rsvmem_is_valid_name(const char* node_name)
 
 static int bcm_rsvmem_entry_exist(char* rsv_name, int* index)
 {
-	int ret = 0, i;
+        int ret = 0, i;
 
 	for ( i = 0; i < TOTAL_RESERVE_MEM_NUM; i++ ) {
 		if ( strncmp(rsv_name, reserve_mem[i].name, MAX_RESREVE_MEM_NAME_SIZE) == 0 ) {
@@ -103,7 +68,7 @@ static int bcm_rsvmem_entry_exist(char* rsv_name, int* index)
 
 static int bcm_rsvmem_next_entry(void)
 {
-	int i;
+        int i;
 
 	for ( i = 0; i < TOTAL_RESERVE_MEM_NUM; i++ ) {
 		if (reserve_mem[i].name[0] == 0x0 )
@@ -129,7 +94,7 @@ static int bcm_rsvmem_checkname(const char* node_name, char* rsv_name, int lengt
 			pr_err("invalid rsv node name %s\n", node_name);
 	}
 
-	return ret;
+	return ret; 
 }
 
 static int bcm_rsvmem_addmem(char* rsv_name, void* virt_addr, phys_addr_t phys_addr, uint32_t rsv_size, int cached)
@@ -144,20 +109,20 @@ static int bcm_rsvmem_addmem(char* rsv_name, void* virt_addr, phys_addr_t phys_a
 	if (!bcm_rsvmem_entry_exist(rsv_name, &index)) {
 		i =  bcm_rsvmem_next_entry();
 		if (i >= 0 && i < TOTAL_RESERVE_MEM_NUM) {
-			strncpy(reserve_mem[i].name, rsv_name, MAX_RESREVE_MEM_NAME_SIZE-1);
-			reserve_mem[i].virt_addr = virt_addr;
-			reserve_mem[i].phys_addr = phys_addr;
-			reserve_mem[i].size = rsv_size;
-			reserve_mem[i].mapped = cached;
-			is_memory_reserved = 1;
-			reserved_mem_total += rsv_size;
-			rsvd_mem_cnt++;
+			strncpy(reserve_mem[i].name, rsv_name, MAX_RESREVE_MEM_NAME_SIZE);
+	                reserve_mem[i].virt_addr = virt_addr;
+        	        reserve_mem[i].phys_addr = phys_addr;
+                	reserve_mem[i].size = rsv_size;
+	                reserve_mem[i].mapped = cached;
+        	        is_memory_reserved = 1;
+                	reserved_mem_total += rsv_size;
+	                rsvd_mem_cnt++;
 			ret = 0;
 			pr_info("reserved CMA memory %s virt addr %px phys addr %pa size 0x%x cached=%d\n", 
 				rsv_name, virt_addr, &phys_addr, rsv_size, cached);
 		}
 	} else
-		pr_err("Reserved memory node %s already exist!!!", rsv_name);
+		pr_err("Add reserved memory node %s already exist!!!", rsv_name);
 
 	return ret;
 }
@@ -169,34 +134,16 @@ static int bcm_rsvmem_removemem(char* rsv_name, reserve_mem_t* rsv_mem)
 	if (rsvd_mem_cnt > 0 && bcm_rsvmem_entry_exist(rsv_name, &index)) {
 		*rsv_mem = reserve_mem[index];
 		memset(&reserve_mem[index], 0x0, sizeof(reserve_mem_t));
-		reserved_mem_total -= rsv_mem->size;
-		rsvd_mem_cnt--;
+               	reserved_mem_total -= rsv_mem->size;
+                rsvd_mem_cnt--;
 		if (rsvd_mem_cnt == 0)
-			is_memory_reserved = 0;
+        	        is_memory_reserved = 0;
 		ret = 0;
 	} else
 		pr_err("Remove reserved memory node %s does not exist cur count %d!!!", rsv_name, rsvd_mem_cnt);
 
 	return ret;
 
-}
-
-static int bcm_rsvmem_get_cma_size(struct device_node *dn, uint32_t* size)
-{
-	struct device_node *node = NULL;
-	struct reserved_mem *rmem = NULL;
-	int ret = -1;
-
-	node = of_parse_phandle(dn, "memory-region", 0);
-	if (node) {
-		rmem = of_reserved_mem_lookup(node);
-		if (rmem) {
-			*size = (uint32_t)rmem->size;
-			ret = 0;
-		}
-	}
-
-	return ret;
 }
 
 static int bcm_rsvmem_probe(struct platform_device *pdev)
@@ -206,16 +153,17 @@ static int bcm_rsvmem_probe(struct platform_device *pdev)
 	void* virt_addr;
 	char rsv_name[16];
 	dma_addr_t dma_addr;
-	uint32_t rsv_size, cma_size, dsl_rsv_size = 0;
+	uint32_t rsv_size;
+	uint32_t dsl_rsv_size = 0;
 	static uint32_t total_alloc_size = 0;
-	int pad_size = -1;
+	int pad_size;
 	int cached = of_dma_is_coherent(dn);
 	int ret;
 
 	ret = of_reserved_mem_device_init(&pdev->dev);
 	if (ret && ret != -ENODEV) {
 		dev_err(&pdev->dev, "Couldn't assign reserve memory to device ret = %d\n", ret);
-			return ret;
+        	return ret;	
 	}
 
 	for_each_available_child_of_node(dn, rsv_node) {
@@ -253,8 +201,7 @@ static int bcm_rsvmem_probe(struct platform_device *pdev)
 	if (dsl_rsv_size) {
 		/* due to hardware requirement, dsl memory must be at the end of reserved memory i.e. last 3MB of 
 		   the reserved area. check if there any extra space due to alginment requirement */
-		if (bcm_rsvmem_get_cma_size(dn, &cma_size) == 0)
-			pad_size = cma_size - total_alloc_size - dsl_rsv_size;
+		pad_size = cma_size - total_alloc_size - dsl_rsv_size;
 		BUG_ON(pad_size < 0);
 		if (pad_size > 0) {
 			virt_addr = dma_alloc_coherent(&pdev->dev, pad_size, &dma_addr, GFP_KERNEL);
@@ -271,17 +218,13 @@ static int bcm_rsvmem_probe(struct platform_device *pdev)
 	return ret;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
 static int bcm_rsvmem_remove(struct platform_device *pdev)
-#else
-static void bcm_rsvmem_remove(struct platform_device *pdev)
-#endif
 {
 	struct device_node *dn = pdev->dev.of_node;
 	struct device_node *rsv_node;
 	reserve_mem_t rsv_mem;
 	char rsv_name[16];
-
+	
 	for_each_available_child_of_node(dn, rsv_node) {
 		memset(rsv_name, 0x0, 16);
 		if (bcm_rsvmem_checkname(rsv_node->name, rsv_name, 16)) {
@@ -294,36 +237,8 @@ static void bcm_rsvmem_remove(struct platform_device *pdev)
 		}
 	}
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
 	return 0;
-#else
-	return;
-#endif
 }
-
-
-int BcmMemReserveGetByName(char *name, void **virt_addr, phys_addr_t* phys_addr, unsigned int *size)
-{
-	int i;
-
-	if (is_memory_reserved == false)
-		return -1;
-
-	for (i = 0; i < rsvd_mem_cnt; i++) {
-		if (strcmp(name, reserve_mem[i].name) == 0) {
-			if (virt_addr)
-				*virt_addr = reserve_mem[i].virt_addr;
-			if (phys_addr)
-				*phys_addr = reserve_mem[i].phys_addr;
-			if (size)
-				*size =  reserve_mem[i].size;
-			return 0;
-		}
-	}
-
-	return -1;
-}
-EXPORT_SYMBOL(BcmMemReserveGetByName);
 
 static const struct of_device_id bcm_rsvmem_of_match[] = {
 	{.compatible = "brcm,plat-rsvmem"},

@@ -35,12 +35,10 @@ written consent.
 #include <linux/netdevice.h>
 
 typedef int (*br_bcm_mcast_receive_hook)(int ifindex, struct sk_buff *skb, int is_routed);
-typedef int (*br_bcm_mcast_should_deliver_hook)(int ifindex, const struct sk_buff *skb, struct net_device *src_dev, bool dst_mrouter);
-typedef int (*br_bcm_mcast_local_in_hook)(struct sk_buff *skb);
+typedef int (*br_bcm_mcast_should_deliver_hook)(int ifindex, struct sk_buff *skb, struct net_device *src_dev, bool dst_mrouter);
 
 int br_bcm_mcast_flood_forward(struct net_device *dev, struct sk_buff *skb);
-int br_bcm_mcast_bind(br_bcm_mcast_receive_hook bcm_rx_hook, 
-                      br_bcm_mcast_should_deliver_hook bcm_should_deliver_hook);
+int br_bcm_mcast_bind(br_bcm_mcast_receive_hook bcm_rx_hook, br_bcm_mcast_should_deliver_hook bcm_should_deliver_hook);
 
 #endif /* _BCM_BR_MCAST_H */
 #endif

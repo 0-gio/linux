@@ -30,6 +30,8 @@
 #ifndef _BCM63158_XPORT_MIB_CORE_AG_H_
 #define _BCM63158_XPORT_MIB_CORE_AG_H_
 
+//#include "access_macros.h"
+#include "bcmtypes.h"
 int ag_drv_xport_mib_core_grx64_set(uint8_t port_id, uint64_t count40);
 int ag_drv_xport_mib_core_grx64_get(uint8_t port_id, uint64_t *count40);
 int ag_drv_xport_mib_core_grx127_set(uint8_t port_id, uint64_t count40);

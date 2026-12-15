@@ -1,21 +1,28 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Based on arch/arm/mm/fault.c
  *
  * Copyright (C) 1995  Linus Torvalds
  * Copyright (C) 1995-2004 Russell King
  * Copyright (C) 2012 ARM Ltd.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
-#include <linux/acpi.h>
-#include <linux/bitfield.h>
 #include <linux/extable.h>
-#include <linux/kfence.h>
 #include <linux/signal.h>
 #include <linux/mm.h>
 #include <linux/hardirq.h>
 #include <linux/init.h>
-#include <linux/kasan.h>
 #include <linux/kprobes.h>
 #include <linux/uaccess.h>
 #include <linux/page-flags.h>
@@ -25,30 +32,23 @@
 #include <linux/perf_event.h>
 #include <linux/preempt.h>
 #include <linux/hugetlb.h>
-#include <linux/vm_event_item.h>
 
-#include <asm/acpi.h>
 #include <asm/bug.h>
 #include <asm/cmpxchg.h>
 #include <asm/cpufeature.h>
 #include <asm/exception.h>
-#include <asm/daifflags.h>
 #include <asm/debug-monitors.h>
 #include <asm/esr.h>
-#include <asm/kprobes.h>
-#include <asm/mte.h>
-#include <asm/processor.h>
 #include <asm/sysreg.h>
 #include <asm/system_misc.h>
+#include <asm/pgtable.h>
 #include <asm/tlbflush.h>
 #include <asm/traps.h>
-#include <asm/virt.h>
 
-#include <trace/hooks/fault.h>
-#include <trace/hooks/mm.h>
+#include <acpi/ghes.h>
 
 struct fault_info {
-	int	(*fn)(unsigned long far, unsigned int esr,
+	int	(*fn)(unsigned long addr, unsigned int esr,
 		      struct pt_regs *regs);
 	int	sig;
 	int	code;
@@ -56,17 +56,33 @@ struct fault_info {
 };
 
 static const struct fault_info fault_info[];
-static struct fault_info debug_fault_info[];
 
 static inline const struct fault_info *esr_to_fault_info(unsigned int esr)
 {
-	return fault_info + (esr & ESR_ELx_FSC);
+	return fault_info + (esr & 63);
 }
 
-static inline const struct fault_info *esr_to_debug_fault_info(unsigned int esr)
+#ifdef CONFIG_KPROBES
+static inline int notify_page_fault(struct pt_regs *regs, unsigned int esr)
 {
-	return debug_fault_info + DBG_ESR_EVT(esr);
+	int ret = 0;
+
+	/* kprobe_running() needs smp_processor_id() */
+	if (!user_mode(regs)) {
+		preempt_disable();
+		if (kprobe_running() && kprobe_fault_handler(regs, esr))
+			ret = 1;
+		preempt_enable();
+	}
+
+	return ret;
 }
+#else
+static inline int notify_page_fault(struct pt_regs *regs, unsigned int esr)
+{
+	return 0;
+}
+#endif
 
 static void data_abort_decode(unsigned int esr)
 {
@@ -95,8 +111,8 @@ static void mem_abort_decode(unsigned int esr)
 	pr_alert("Mem abort info:\n");
 
 	pr_alert("  ESR = 0x%08x\n", esr);
-	pr_alert("  EC = 0x%02lx: %s, IL = %u bits\n",
-		 ESR_ELx_EC(esr), esr_get_class_string(esr),
+	pr_alert("  Exception class = %s, IL = %u bits\n",
+		 esr_get_class_string(esr),
 		 (esr & ESR_ELx_IL) ? 32 : 16);
 	pr_alert("  SET = %lu, FnV = %lu\n",
 		 (esr & ESR_ELx_SET_MASK) >> ESR_ELx_SET_SHIFT,
@@ -104,32 +120,21 @@ static void mem_abort_decode(unsigned int esr)
 	pr_alert("  EA = %lu, S1PTW = %lu\n",
 		 (esr & ESR_ELx_EA) >> ESR_ELx_EA_SHIFT,
 		 (esr & ESR_ELx_S1PTW) >> ESR_ELx_S1PTW_SHIFT);
-	pr_alert("  FSC = 0x%02x: %s\n", (esr & ESR_ELx_FSC),
-		 esr_to_fault_info(esr)->name);
 
 	if (esr_is_data_abort(esr))
 		data_abort_decode(esr);
 }
 
-static inline unsigned long mm_to_pgd_phys(struct mm_struct *mm)
-{
-	/* Either init_pg_dir or swapper_pg_dir */
-	if (mm == &init_mm)
-		return __pa_symbol(mm->pgd);
-
-	return (unsigned long)virt_to_phys(mm->pgd);
-}
-
 /*
  * Dump out the page tables associated with 'addr' in the currently active mm.
  */
-static void show_pte(unsigned long addr)
+void show_pte(unsigned long addr)
 {
 	struct mm_struct *mm;
 	pgd_t *pgdp;
 	pgd_t pgd;
 
-	if (is_ttbr0_addr(addr)) {
+	if (addr < TASK_SIZE) {
 		/* TTBR0 */
 		mm = current->active_mm;
 		if (mm == &init_mm) {
@@ -137,7 +142,7 @@ static void show_pte(unsigned long addr)
 				 addr);
 			return;
 		}
-	} else if (is_ttbr1_addr(addr)) {
+	} else if (addr >= VA_START) {
 		/* TTBR1 */
 		mm = &init_mm;
 	} else {
@@ -146,15 +151,14 @@ static void show_pte(unsigned long addr)
 		return;
 	}
 
-	pr_alert("%s pgtable: %luk pages, %llu-bit VAs, pgdp=%016lx\n",
+	pr_alert("%s pgtable: %luk pages, %u-bit VAs, pgdp = %p\n",
 		 mm == &init_mm ? "swapper" : "user", PAGE_SIZE / SZ_1K,
-		 vabits_actual, mm_to_pgd_phys(mm));
+		 VA_BITS, mm->pgd);
 	pgdp = pgd_offset(mm, addr);
 	pgd = READ_ONCE(*pgdp);
 	pr_alert("[%016lx] pgd=%016llx", addr, pgd_val(pgd));
 
 	do {
-		p4d_t *p4dp, p4d;
 		pud_t *pudp, pud;
 		pmd_t *pmdp, pmd;
 		pte_t *ptep, pte;
@@ -162,13 +166,7 @@ static void show_pte(unsigned long addr)
 		if (pgd_none(pgd) || pgd_bad(pgd))
 			break;
 
-		p4dp = p4d_offset(pgdp, addr);
-		p4d = READ_ONCE(*p4dp);
-		pr_cont(", p4d=%016llx", p4d_val(p4d));
-		if (p4d_none(p4d) || p4d_bad(p4d))
-			break;
-
-		pudp = pud_offset(p4dp, addr);
+		pudp = pud_offset(pgdp, addr);
 		pud = READ_ONCE(*pudp);
 		pr_cont(", pud=%016llx", pud_val(pud));
 		if (pud_none(pud) || pud_bad(pud))
@@ -228,9 +226,7 @@ int ptep_set_access_flags(struct vm_area_struct *vma,
 		pteval = cmpxchg_relaxed(&pte_val(*ptep), old_pteval, pteval);
 	} while (pteval != old_pteval);
 
-	/* Invalidate a stale read-only entry */
-	if (dirty)
-		flush_tlb_page(vma, address);
+	flush_tlb_fix_spurious_fault(vma, address);
 	return 1;
 }
 
@@ -239,71 +235,24 @@ static bool is_el1_instruction_abort(unsigned int esr)
 	return ESR_ELx_EC(esr) == ESR_ELx_EC_IABT_CUR;
 }
 
-static bool is_el1_data_abort(unsigned int esr)
+static inline bool is_el1_permission_fault(unsigned int esr,
+					   struct pt_regs *regs,
+					   unsigned long addr)
 {
-	return ESR_ELx_EC(esr) == ESR_ELx_EC_DABT_CUR;
-}
-
-static inline bool is_el1_permission_fault(unsigned long addr, unsigned int esr,
-					   struct pt_regs *regs)
-{
+	unsigned int ec       = ESR_ELx_EC(esr);
 	unsigned int fsc_type = esr & ESR_ELx_FSC_TYPE;
 
-	if (!is_el1_data_abort(esr) && !is_el1_instruction_abort(esr))
+	if (ec != ESR_ELx_EC_DABT_CUR && ec != ESR_ELx_EC_IABT_CUR)
 		return false;
 
 	if (fsc_type == ESR_ELx_FSC_PERM)
 		return true;
 
-	if (is_ttbr0_addr(addr) && system_uses_ttbr0_pan())
+	if (addr < TASK_SIZE && system_uses_ttbr0_pan())
 		return fsc_type == ESR_ELx_FSC_FAULT &&
 			(regs->pstate & PSR_PAN_BIT);
 
 	return false;
-}
-
-static bool is_pkvm_stage2_abort(unsigned int esr)
-{
-	/*
-	 * S1PTW should only ever be set in ESR_EL1 if the pkvm hypervisor
-	 * injected a stage-2 abort -- see host_inject_abort().
-	 */
-	return is_pkvm_initialized() && (esr & ESR_ELx_S1PTW);
-}
-
-static bool __kprobes is_spurious_el1_translation_fault(unsigned long addr,
-							unsigned int esr,
-							struct pt_regs *regs)
-{
-	unsigned long flags;
-	u64 par, dfsc;
-
-	if (!is_el1_data_abort(esr) ||
-	    (esr & ESR_ELx_FSC_TYPE) != ESR_ELx_FSC_FAULT)
-		return false;
-
-	if (is_pkvm_stage2_abort(esr))
-		return false;
-
-	local_irq_save(flags);
-	asm volatile("at s1e1r, %0" :: "r" (addr));
-	isb();
-	par = read_sysreg_par();
-	local_irq_restore(flags);
-
-	/*
-	 * If we now have a valid translation, treat the translation fault as
-	 * spurious.
-	 */
-	if (!(par & SYS_PAR_EL1_F))
-		return true;
-
-	/*
-	 * If we got a different type of fault from the AT instruction,
-	 * treat the translation fault as spurious.
-	 */
-	dfsc = FIELD_GET(SYS_PAR_EL1_FST, par);
-	return (dfsc & ESR_ELx_FSC_TYPE) != ESR_ELx_FSC_FAULT;
 }
 
 static void die_kernel_fault(const char *msg, unsigned long addr,
@@ -314,58 +263,12 @@ static void die_kernel_fault(const char *msg, unsigned long addr,
 	pr_alert("Unable to handle kernel %s at virtual address %016lx\n", msg,
 		 addr);
 
-	trace_android_rvh_die_kernel_fault(msg, addr, esr, regs);
 	mem_abort_decode(esr);
 
 	show_pte(addr);
 	die("Oops", regs, esr);
 	bust_spinlocks(0);
-	make_task_dead(SIGKILL);
-}
-
-#ifdef CONFIG_KASAN_HW_TAGS
-static void report_tag_fault(unsigned long addr, unsigned int esr,
-			     struct pt_regs *regs)
-{
-	/*
-	 * SAS bits aren't set for all faults reported in EL1, so we can't
-	 * find out access size.
-	 */
-	bool is_write = !!(esr & ESR_ELx_WNR);
-	kasan_report(addr, 0, is_write, regs->pc);
-}
-#else
-/* Tag faults aren't enabled without CONFIG_KASAN_HW_TAGS. */
-static inline void report_tag_fault(unsigned long addr, unsigned int esr,
-				    struct pt_regs *regs) { }
-#endif
-
-static void do_tag_recovery(unsigned long addr, unsigned int esr,
-			   struct pt_regs *regs)
-{
-
-	report_tag_fault(addr, esr, regs);
-
-	/*
-	 * Disable MTE Tag Checking on the local CPU for the current EL.
-	 * It will be done lazily on the other CPUs when they will hit a
-	 * tag fault.
-	 */
-	sysreg_clear_set(sctlr_el1, SCTLR_ELx_TCF_MASK, SCTLR_ELx_TCF_NONE);
-	isb();
-}
-
-static bool is_el1_mte_sync_tag_check_fault(unsigned int esr)
-{
-	unsigned int fsc = esr & ESR_ELx_FSC;
-
-	if (!is_el1_data_abort(esr))
-		return false;
-
-	if (fsc == ESR_ELx_FSC_MTE)
-		return true;
-
-	return false;
+	do_exit(SIGKILL);
 }
 
 static void __do_kernel_fault(unsigned long addr, unsigned int esr,
@@ -380,40 +283,23 @@ static void __do_kernel_fault(unsigned long addr, unsigned int esr,
 	if (!is_el1_instruction_abort(esr) && fixup_exception(regs))
 		return;
 
-	if (WARN_RATELIMIT(is_spurious_el1_translation_fault(addr, esr, regs),
-	    "Ignoring spurious kernel translation fault at virtual address %016lx\n", addr))
-		return;
-
-	if (is_el1_mte_sync_tag_check_fault(esr)) {
-		do_tag_recovery(addr, esr, regs);
-
-		return;
-	}
-
-	if (is_el1_permission_fault(addr, esr, regs)) {
+	if (is_el1_permission_fault(esr, regs, addr)) {
 		if (esr & ESR_ELx_WNR)
 			msg = "write to read-only memory";
-		else if (is_el1_instruction_abort(esr))
-			msg = "execute from non-executable memory";
 		else
 			msg = "read from unreadable memory";
 	} else if (addr < PAGE_SIZE) {
 		msg = "NULL pointer dereference";
-	} else if (is_pkvm_stage2_abort(esr)) {
-		msg = "access to hypervisor-protected memory";
 	} else {
-		if (kfence_handle_page_fault(addr, esr & ESR_ELx_WNR, regs))
-			return;
-
 		msg = "paging request";
 	}
 
 	die_kernel_fault(msg, addr, esr, regs);
 }
 
-static void set_thread_esr(unsigned long address, unsigned int esr)
+static void __do_user_fault(struct siginfo *info, unsigned int esr)
 {
-	current->thread.fault_address = address;
+	current->thread.fault_address = (unsigned long)info->si_addr;
 
 	/*
 	 * If the faulting address is in the kernel, we must sanitize the ESR.
@@ -427,7 +313,7 @@ static void set_thread_esr(unsigned long address, unsigned int esr)
 	 * type", so we ignore this wrinkle and just return the translation
 	 * fault.)
 	 */
-	if (!is_ttbr0_addr(current->thread.fault_address)) {
+	if (current->thread.fault_address >= TASK_SIZE) {
 		switch (ESR_ELx_EC(esr)) {
 		case ESR_ELx_EC_DABT_LOW:
 			/*
@@ -466,57 +352,68 @@ static void set_thread_esr(unsigned long address, unsigned int esr)
 	}
 
 	current->thread.fault_code = esr;
+	arm64_force_sig_info(info, esr_to_fault_info(esr)->name, current);
 }
 
-static void do_bad_area(unsigned long far, unsigned int esr,
-			struct pt_regs *regs)
+static void do_bad_area(unsigned long addr, unsigned int esr, struct pt_regs *regs)
 {
-	unsigned long addr = untagged_addr(far);
-
 	/*
 	 * If we are in kernel mode at this point, we have no context to
 	 * handle this fault with.
 	 */
 	if (user_mode(regs)) {
 		const struct fault_info *inf = esr_to_fault_info(esr);
+		struct siginfo si;
 
-		set_thread_esr(addr, esr);
-		arm64_force_sig_fault(inf->sig, inf->code, far, inf->name);
+		clear_siginfo(&si);
+		si.si_signo	= inf->sig;
+		si.si_code	= inf->code;
+		si.si_addr	= (void __user *)addr;
+
+		__do_user_fault(&si, esr);
 	} else {
 		__do_kernel_fault(addr, esr, regs);
 	}
 }
 
-#define VM_FAULT_BADMAP		((__force vm_fault_t)0x010000)
-#define VM_FAULT_BADACCESS	((__force vm_fault_t)0x020000)
+#define VM_FAULT_BADMAP		0x010000
+#define VM_FAULT_BADACCESS	0x020000
 
 static vm_fault_t __do_page_fault(struct mm_struct *mm, unsigned long addr,
-				  unsigned int mm_flags, unsigned long vm_flags,
-				  struct pt_regs *regs)
+			   unsigned int mm_flags, unsigned long vm_flags,
+			   struct task_struct *tsk)
 {
-	struct vm_area_struct *vma = find_vma(mm, addr);
+	struct vm_area_struct *vma;
+	vm_fault_t fault;
 
+	vma = find_vma(mm, addr);
+	fault = VM_FAULT_BADMAP;
 	if (unlikely(!vma))
-		return VM_FAULT_BADMAP;
+		goto out;
+	if (unlikely(vma->vm_start > addr))
+		goto check_stack;
 
 	/*
 	 * Ok, we have a good vm_area for this memory access, so we can handle
 	 * it.
 	 */
-	if (unlikely(vma->vm_start > addr)) {
-		if (!(vma->vm_flags & VM_GROWSDOWN))
-			return VM_FAULT_BADMAP;
-		if (expand_stack(vma, addr))
-			return VM_FAULT_BADMAP;
-	}
-
+good_area:
 	/*
 	 * Check that the permissions on the VMA allow for the fault which
 	 * occurred.
 	 */
-	if (!(vma->vm_flags & vm_flags))
-		return VM_FAULT_BADACCESS;
-	return handle_mm_fault(vma, addr, mm_flags, regs);
+	if (!(vma->vm_flags & vm_flags)) {
+		fault = VM_FAULT_BADACCESS;
+		goto out;
+	}
+
+	return handle_mm_fault(vma, addr & PAGE_MASK, mm_flags);
+
+check_stack:
+	if (vma->vm_flags & VM_GROWSDOWN && !expand_stack(vma, addr))
+		goto good_area;
+out:
+	return fault;
 }
 
 static bool is_el0_instruction_abort(unsigned int esr)
@@ -524,32 +421,21 @@ static bool is_el0_instruction_abort(unsigned int esr)
 	return ESR_ELx_EC(esr) == ESR_ELx_EC_IABT_LOW;
 }
 
-/*
- * Note: not valid for EL1 DC IVAC, but we never use that such that it
- * should fault. EL0 cannot issue DC IVAC (undef).
- */
-static bool is_write_abort(unsigned int esr)
-{
-	return (esr & ESR_ELx_WNR) && !(esr & ESR_ELx_CM);
-}
-
-static int __kprobes do_page_fault(unsigned long far, unsigned int esr,
+static int __kprobes do_page_fault(unsigned long addr, unsigned int esr,
 				   struct pt_regs *regs)
 {
-	const struct fault_info *inf;
-	struct mm_struct *mm = current->mm;
-	vm_fault_t fault;
-	unsigned long vm_flags;
-	unsigned int mm_flags = FAULT_FLAG_DEFAULT;
-	unsigned long addr = untagged_addr(far);
-#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
-	struct vm_area_struct *vma;
-	struct vm_area_struct pvma;
-	unsigned long seq;
-#endif
+	struct task_struct *tsk;
+	struct mm_struct *mm;
+	struct siginfo si;
+	vm_fault_t fault, major = 0;
+	unsigned long vm_flags = VM_READ | VM_WRITE | VM_EXEC;
+	unsigned int mm_flags = FAULT_FLAG_ALLOW_RETRY | FAULT_FLAG_KILLABLE;
 
-	if (kprobe_page_fault(regs, esr))
+	if (notify_page_fault(regs, esr))
 		return 0;
+
+	tsk = current;
+	mm  = tsk->mm;
 
 	/*
 	 * If we're in an interrupt or have no user context, we must not take
@@ -561,31 +447,19 @@ static int __kprobes do_page_fault(unsigned long far, unsigned int esr,
 	if (user_mode(regs))
 		mm_flags |= FAULT_FLAG_USER;
 
-	/*
-	 * vm_flags tells us what bits we must have in vma->vm_flags
-	 * for the fault to be benign, __do_page_fault() would check
-	 * vma->vm_flags & vm_flags and returns an error if the
-	 * intersection is empty
-	 */
 	if (is_el0_instruction_abort(esr)) {
-		/* It was exec fault */
 		vm_flags = VM_EXEC;
-		mm_flags |= FAULT_FLAG_INSTRUCTION;
-	} else if (is_write_abort(esr)) {
-		/* It was write fault */
+	} else if ((esr & ESR_ELx_WNR) && !(esr & ESR_ELx_CM)) {
 		vm_flags = VM_WRITE;
 		mm_flags |= FAULT_FLAG_WRITE;
-	} else {
-		/* It was read fault */
-		vm_flags = VM_READ;
-		/* Write implies read */
-		vm_flags |= VM_WRITE;
-		/* If EPAN is absent then exec implies read */
-		if (!cpus_have_const_cap(ARM64_HAS_EPAN))
-			vm_flags |= VM_EXEC;
 	}
 
-	if (is_ttbr0_addr(addr) && is_el1_permission_fault(addr, esr, regs)) {
+	if (addr < TASK_SIZE && is_el1_permission_fault(esr, regs, addr)) {
+		/* regs->orig_addr_limit may be 0 if we entered from EL0 */
+		if (regs->orig_addr_limit == KERNEL_DS)
+			die_kernel_fault("access to user memory with fs=KERNEL_DS",
+					 addr, esr, regs);
+
 		if (is_el1_instruction_abort(esr))
 			die_kernel_fault("execution of user memory",
 					 addr, esr, regs);
@@ -595,118 +469,81 @@ static int __kprobes do_page_fault(unsigned long far, unsigned int esr,
 					 addr, esr, regs);
 	}
 
-	if (is_pkvm_stage2_abort(esr)) {
-		if (!user_mode(regs))
-			goto no_context;
-		arm64_force_sig_fault(SIGSEGV, SEGV_ACCERR, far, "stage-2 fault");
-		return 0;
-	}
-
 	perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS, 1, regs, addr);
-
-#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
-	/*
-	 * No need to try speculative faults for kernel or
-	 * single threaded user space.
-	 */
-	if (!(mm_flags & FAULT_FLAG_USER) || atomic_read(&mm->mm_users) == 1)
-		goto no_spf;
-
-	count_vm_event(SPF_ATTEMPT);
-	seq = mmap_seq_read_start(mm);
-	if (seq & 1) {
-		count_vm_spf_event(SPF_ABORT_ODD);
-		goto spf_abort;
-	}
-	vma = get_vma(mm, addr);
-	if (!vma) {
-		count_vm_spf_event(SPF_ABORT_UNMAPPED);
-		goto spf_abort;
-	}
-	if (!vma_can_speculate(vma, mm_flags)) {
-		put_vma(vma);
-		count_vm_spf_event(SPF_ABORT_NO_SPECULATE);
-		goto spf_abort;
-	}
-	pvma = *vma;
-	if (!mmap_seq_read_check(mm, seq, SPF_ABORT_VMA_COPY)) {
-		put_vma(vma);
-		goto spf_abort;
-	}
-	if (!(pvma.vm_flags & vm_flags)) {
-		put_vma(vma);
-		count_vm_spf_event(SPF_ABORT_ACCESS_ERROR);
-		goto spf_abort;
-	}
-	fault = do_handle_mm_fault(&pvma, addr & PAGE_MASK,
-			mm_flags | FAULT_FLAG_SPECULATIVE, seq, regs);
-	put_vma(vma);
-
-	/* Quick path to respond to signals */
-	if (fault_signal_pending(fault, regs)) {
-		if (!user_mode(regs))
-			goto no_context;
-		return 0;
-	}
-	if (!(fault & VM_FAULT_RETRY))
-		goto done;
-
-spf_abort:
-	count_vm_event(SPF_ABORT);
-no_spf:
-
-#endif	/* CONFIG_SPECULATIVE_PAGE_FAULT */
 
 	/*
 	 * As per x86, we may deadlock here. However, since the kernel only
 	 * validly references user space from well defined areas of the code,
 	 * we can bug out early if this is from code which shouldn't.
 	 */
-	if (!mmap_read_trylock(mm)) {
+	if (!down_read_trylock(&mm->mmap_sem)) {
 		if (!user_mode(regs) && !search_exception_tables(regs->pc))
 			goto no_context;
 retry:
-		mmap_read_lock(mm);
+		down_read(&mm->mmap_sem);
 	} else {
 		/*
-		 * The above mmap_read_trylock() might have succeeded in which
+		 * The above down_read_trylock() might have succeeded in which
 		 * case, we'll have missed the might_sleep() from down_read().
 		 */
 		might_sleep();
 #ifdef CONFIG_DEBUG_VM
-		if (!user_mode(regs) && !search_exception_tables(regs->pc)) {
-			mmap_read_unlock(mm);
+		if (!user_mode(regs) && !search_exception_tables(regs->pc))
 			goto no_context;
-		}
 #endif
 	}
 
-	fault = __do_page_fault(mm, addr, mm_flags, vm_flags, regs);
-
-	/* Quick path to respond to signals */
-	if (fault_signal_pending(fault, regs)) {
-		if (!user_mode(regs))
-			goto no_context;
-		return 0;
-	}
+	fault = __do_page_fault(mm, addr, mm_flags, vm_flags, tsk);
+	major |= fault & VM_FAULT_MAJOR;
 
 	if (fault & VM_FAULT_RETRY) {
+		/*
+		 * If we need to retry but a fatal signal is pending,
+		 * handle the signal first. We do not need to release
+		 * the mmap_sem because it would already be released
+		 * in __lock_page_or_retry in mm/filemap.c.
+		 */
+		if (fatal_signal_pending(current)) {
+			if (!user_mode(regs))
+				goto no_context;
+			return 0;
+		}
+
+		/*
+		 * Clear FAULT_FLAG_ALLOW_RETRY to avoid any risk of
+		 * starvation.
+		 */
 		if (mm_flags & FAULT_FLAG_ALLOW_RETRY) {
+			mm_flags &= ~FAULT_FLAG_ALLOW_RETRY;
 			mm_flags |= FAULT_FLAG_TRIED;
 			goto retry;
 		}
 	}
-	mmap_read_unlock(mm);
-#ifdef CONFIG_SPECULATIVE_PAGE_FAULT
-done:
-#endif
+	up_read(&mm->mmap_sem);
 
 	/*
 	 * Handle the "normal" (no error) case first.
 	 */
 	if (likely(!(fault & (VM_FAULT_ERROR | VM_FAULT_BADMAP |
-			      VM_FAULT_BADACCESS))))
+			      VM_FAULT_BADACCESS)))) {
+		/*
+		 * Major/minor page fault accounting is only done
+		 * once. If we go through a retry, it is extremely
+		 * likely that the page will be found in page cache at
+		 * that point.
+		 */
+		if (major) {
+			tsk->maj_flt++;
+			perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS_MAJ, 1, regs,
+				      addr);
+		} else {
+			tsk->min_flt++;
+			perf_sw_event(PERF_COUNT_SW_PAGE_FAULTS_MIN, 1, regs,
+				      addr);
+		}
+
 		return 0;
+	}
 
 	/*
 	 * If we are in kernel mode at this point, we have no context to
@@ -725,32 +562,37 @@ done:
 		return 0;
 	}
 
-	inf = esr_to_fault_info(esr);
-	set_thread_esr(addr, esr);
+	clear_siginfo(&si);
+	si.si_addr = (void __user *)addr;
+
 	if (fault & VM_FAULT_SIGBUS) {
 		/*
 		 * We had some memory, but were unable to successfully fix up
 		 * this page fault.
 		 */
-		arm64_force_sig_fault(SIGBUS, BUS_ADRERR, far, inf->name);
-	} else if (fault & (VM_FAULT_HWPOISON_LARGE | VM_FAULT_HWPOISON)) {
-		unsigned int lsb;
+		si.si_signo	= SIGBUS;
+		si.si_code	= BUS_ADRERR;
+	} else if (fault & VM_FAULT_HWPOISON_LARGE) {
+		unsigned int hindex = VM_FAULT_GET_HINDEX(fault);
 
-		lsb = PAGE_SHIFT;
-		if (fault & VM_FAULT_HWPOISON_LARGE)
-			lsb = hstate_index_to_shift(VM_FAULT_GET_HINDEX(fault));
-
-		arm64_force_sig_mceerr(BUS_MCEERR_AR, far, lsb, inf->name);
+		si.si_signo	= SIGBUS;
+		si.si_code	= BUS_MCEERR_AR;
+		si.si_addr_lsb	= hstate_index_to_shift(hindex);
+	} else if (fault & VM_FAULT_HWPOISON) {
+		si.si_signo	= SIGBUS;
+		si.si_code	= BUS_MCEERR_AR;
+		si.si_addr_lsb	= PAGE_SHIFT;
 	} else {
 		/*
 		 * Something tried to access memory that isn't in our memory
 		 * map.
 		 */
-		arm64_force_sig_fault(SIGSEGV,
-				      fault == VM_FAULT_BADACCESS ? SEGV_ACCERR : SEGV_MAPERR,
-				      far, inf->name);
+		si.si_signo	= SIGSEGV;
+		si.si_code	= fault == VM_FAULT_BADACCESS ?
+				  SEGV_ACCERR : SEGV_MAPERR;
 	}
 
+	__do_user_fault(&si, esr);
 	return 0;
 
 no_context:
@@ -758,84 +600,61 @@ no_context:
 	return 0;
 }
 
-static int __kprobes do_translation_fault(unsigned long far,
+static int __kprobes do_translation_fault(unsigned long addr,
 					  unsigned int esr,
 					  struct pt_regs *regs)
 {
-	unsigned long addr = untagged_addr(far);
+	if (addr < TASK_SIZE)
+		return do_page_fault(addr, esr, regs);
 
-	if (is_ttbr0_addr(addr))
-		return do_page_fault(far, esr, regs);
-
-	do_bad_area(far, esr, regs);
+	do_bad_area(addr, esr, regs);
 	return 0;
 }
 
-static int do_alignment_fault(unsigned long far, unsigned int esr,
+static int do_alignment_fault(unsigned long addr, unsigned int esr,
 			      struct pt_regs *regs)
 {
-	if (IS_ENABLED(CONFIG_COMPAT_ALIGNMENT_FIXUPS) &&
-	    compat_user_mode(regs))
-		return do_compat_alignment_fixup(far, regs);
-	do_bad_area(far, esr, regs);
+	do_bad_area(addr, esr, regs);
 	return 0;
 }
 
-static int do_bad(unsigned long far, unsigned int esr, struct pt_regs *regs)
+static int do_bad(unsigned long addr, unsigned int esr, struct pt_regs *regs)
 {
-	unsigned long addr = untagged_addr(far);
-	int ret = 1;
-
-	trace_android_vh_handle_tlb_conf(addr, esr, &ret);
-	return ret;
+	return 1; /* "fault" */
 }
 
-static int do_sea(unsigned long far, unsigned int esr, struct pt_regs *regs)
+static int do_sea(unsigned long addr, unsigned int esr, struct pt_regs *regs)
 {
+	struct siginfo info;
 	const struct fault_info *inf;
-	unsigned long siaddr;
-	bool can_fixup = false;
-
-	trace_android_vh_try_fixup_sea(far, esr, regs, &can_fixup);
-	if (can_fixup && fixup_exception(regs))
-		return 0;
 
 	inf = esr_to_fault_info(esr);
 
-	if (user_mode(regs) && apei_claim_sea(regs) == 0) {
-		/*
-		 * APEI claimed this as a firmware-first notification.
-		 * Some processing deferred to task_work before ret_to_user().
-		 */
-		return 0;
-	}
-
-	if (esr & ESR_ELx_FnV) {
-		siaddr = 0;
-	} else {
-		/*
-		 * The architecture specifies that the tag bits of FAR_EL1 are
-		 * UNKNOWN for synchronous external aborts. Mask them out now
-		 * so that userspace doesn't see them.
-		 */
-		siaddr  = untagged_addr(far);
-	}
-	trace_android_rvh_do_sea(siaddr, esr, regs);
-	arm64_notify_die(inf->name, regs, inf->sig, inf->code, siaddr, esr);
-
-	return 0;
-}
-
-static int do_tag_check_fault(unsigned long far, unsigned int esr,
-			      struct pt_regs *regs)
-{
 	/*
-	 * The architecture specifies that bits 63:60 of FAR_EL1 are UNKNOWN
-	 * for tag check faults. Set them to corresponding bits in the untagged
-	 * address.
+	 * Synchronous aborts may interrupt code which had interrupts masked.
+	 * Before calling out into the wider kernel tell the interested
+	 * subsystems.
 	 */
-	far = (__untagged_addr(far) & ~MTE_TAG_MASK) | (far & MTE_TAG_MASK);
-	do_bad_area(far, esr, regs);
+	if (IS_ENABLED(CONFIG_ACPI_APEI_SEA)) {
+		if (interrupts_enabled(regs))
+			nmi_enter();
+
+		ghes_notify_sea();
+
+		if (interrupts_enabled(regs))
+			nmi_exit();
+	}
+
+	clear_siginfo(&info);
+	info.si_signo = inf->sig;
+	info.si_errno = 0;
+	info.si_code  = inf->code;
+	if (esr & ESR_ELx_FnV)
+		info.si_addr = NULL;
+	else
+		info.si_addr  = (void __user *)addr;
+	arm64_notify_die(inf->name, regs, &info, esr);
+
 	return 0;
 }
 
@@ -857,7 +676,7 @@ static const struct fault_info fault_info[] = {
 	{ do_page_fault,	SIGSEGV, SEGV_ACCERR,	"level 2 permission fault"	},
 	{ do_page_fault,	SIGSEGV, SEGV_ACCERR,	"level 3 permission fault"	},
 	{ do_sea,		SIGBUS,  BUS_OBJERR,	"synchronous external abort"	},
-	{ do_tag_check_fault,	SIGSEGV, SEGV_MTESERR,	"synchronous tag check fault"	},
+	{ do_bad,		SIGKILL, SI_KERNEL,	"unknown 17"			},
 	{ do_bad,		SIGKILL, SI_KERNEL,	"unknown 18"			},
 	{ do_bad,		SIGKILL, SI_KERNEL,	"unknown 19"			},
 	{ do_sea,		SIGKILL, SI_KERNEL,	"level 0 (translation table walk)"	},
@@ -906,38 +725,76 @@ static const struct fault_info fault_info[] = {
 	{ do_bad,		SIGKILL, SI_KERNEL,	"unknown 63"			},
 };
 
-void do_mem_abort(unsigned long far, unsigned int esr, struct pt_regs *regs)
+int handle_guest_sea(phys_addr_t addr, unsigned int esr)
+{
+	return ghes_notify_sea();
+}
+
+asmlinkage void __exception do_mem_abort(unsigned long addr, unsigned int esr,
+					 struct pt_regs *regs)
 {
 	const struct fault_info *inf = esr_to_fault_info(esr);
-	unsigned long addr = untagged_addr(far);
+	struct siginfo info;
 
-	if (!inf->fn(far, esr, regs))
+	if (!inf->fn(addr, esr, regs))
 		return;
 
 	if (!user_mode(regs)) {
 		pr_alert("Unhandled fault at 0x%016lx\n", addr);
-		trace_android_rvh_do_mem_abort(addr, esr, regs);
 		mem_abort_decode(esr);
 		show_pte(addr);
 	}
 
-	/*
-	 * At this point we have an unrecognized fault type whose tag bits may
-	 * have been defined as UNKNOWN. Therefore we only expose the untagged
-	 * address to the signal handler.
-	 */
-	arm64_notify_die(inf->name, regs, inf->sig, inf->code, addr, esr);
+	clear_siginfo(&info);
+	info.si_signo = inf->sig;
+	info.si_errno = 0;
+	info.si_code  = inf->code;
+	info.si_addr  = (void __user *)addr;
+	arm64_notify_die(inf->name, regs, &info, esr);
 }
-NOKPROBE_SYMBOL(do_mem_abort);
 
-void do_sp_pc_abort(unsigned long addr, unsigned int esr, struct pt_regs *regs)
+asmlinkage void __exception do_el0_irq_bp_hardening(void)
 {
-	trace_android_rvh_do_sp_pc_abort(addr, esr, regs);
-
-	arm64_notify_die("SP/PC alignment exception", regs, SIGBUS, BUS_ADRALN,
-			 addr, esr);
+	/* PC has already been checked in entry.S */
+	arm64_apply_bp_hardening();
 }
-NOKPROBE_SYMBOL(do_sp_pc_abort);
+
+asmlinkage void __exception do_el0_ia_bp_hardening(unsigned long addr,
+						   unsigned int esr,
+						   struct pt_regs *regs)
+{
+	/*
+	 * We've taken an instruction abort from userspace and not yet
+	 * re-enabled IRQs. If the address is a kernel address, apply
+	 * BP hardening prior to enabling IRQs and pre-emption.
+	 */
+	if (addr > TASK_SIZE)
+		arm64_apply_bp_hardening();
+
+	local_irq_enable();
+	do_mem_abort(addr, esr, regs);
+}
+
+
+asmlinkage void __exception do_sp_pc_abort(unsigned long addr,
+					   unsigned int esr,
+					   struct pt_regs *regs)
+{
+	struct siginfo info;
+
+	if (user_mode(regs)) {
+		if (instruction_pointer(regs) > TASK_SIZE)
+			arm64_apply_bp_hardening();
+		local_irq_enable();
+	}
+
+	clear_siginfo(&info);
+	info.si_signo = SIGBUS;
+	info.si_errno = 0;
+	info.si_code  = BUS_ADRALN;
+	info.si_addr  = (void __user *)addr;
+	arm64_notify_die("SP/PC alignment exception", regs, &info, esr);
+}
 
 int __init early_brk64(unsigned long addr, unsigned int esr,
 		       struct pt_regs *regs);
@@ -970,71 +827,88 @@ void __init hook_debug_fault_code(int nr,
 	debug_fault_info[nr].name	= name;
 }
 
-/*
- * In debug exception context, we explicitly disable preemption despite
- * having interrupts disabled.
- * This serves two purposes: it makes it much less likely that we would
- * accidentally schedule in exception context and it will force a warning
- * if we somehow manage to schedule by accident.
- */
-static void debug_exception_enter(struct pt_regs *regs)
-{
-	preempt_disable();
+#ifdef CONFIG_ARM64_ERRATUM_1463225
+DECLARE_PER_CPU(int, __in_cortex_a76_erratum_1463225_wa);
 
-	/* This code is a bit fragile.  Test it. */
-	RCU_LOCKDEP_WARN(!rcu_is_watching(), "exception_enter didn't work");
+static int __exception
+cortex_a76_erratum_1463225_debug_handler(struct pt_regs *regs)
+{
+	if (user_mode(regs))
+		return 0;
+
+	if (!__this_cpu_read(__in_cortex_a76_erratum_1463225_wa))
+		return 0;
+
+	/*
+	 * We've taken a dummy step exception from the kernel to ensure
+	 * that interrupts are re-enabled on the syscall path. Return back
+	 * to cortex_a76_erratum_1463225_svc_handler() with debug exceptions
+	 * masked so that we can safely restore the mdscr and get on with
+	 * handling the syscall.
+	 */
+	regs->pstate |= PSR_D_BIT;
+	return 1;
 }
-NOKPROBE_SYMBOL(debug_exception_enter);
-
-static void debug_exception_exit(struct pt_regs *regs)
+#else
+static int __exception
+cortex_a76_erratum_1463225_debug_handler(struct pt_regs *regs)
 {
-	preempt_enable_no_resched();
+	return 0;
 }
-NOKPROBE_SYMBOL(debug_exception_exit);
+#endif /* CONFIG_ARM64_ERRATUM_1463225 */
 
-void do_debug_exception(unsigned long addr_if_watchpoint, unsigned int esr,
-			struct pt_regs *regs)
+asmlinkage int __exception do_debug_exception(unsigned long addr_if_watchpoint,
+					       unsigned int esr,
+					       struct pt_regs *regs)
 {
-	const struct fault_info *inf = esr_to_debug_fault_info(esr);
+	const struct fault_info *inf = debug_fault_info + DBG_ESR_EVT(esr);
 	unsigned long pc = instruction_pointer(regs);
+	int rv;
 
-	debug_exception_enter(regs);
+	if (cortex_a76_erratum_1463225_debug_handler(regs))
+		return 0;
 
-	if (user_mode(regs) && !is_ttbr0_addr(pc))
+	/*
+	 * Tell lockdep we disabled irqs in entry.S. Do nothing if they were
+	 * already disabled to preserve the last enabled/disabled addresses.
+	 */
+	if (interrupts_enabled(regs))
+		trace_hardirqs_off();
+
+	if (user_mode(regs) && pc > TASK_SIZE)
 		arm64_apply_bp_hardening();
 
-	if (inf->fn(addr_if_watchpoint, esr, regs)) {
-		arm64_notify_die(inf->name, regs, inf->sig, inf->code, pc, esr);
+	if (!inf->fn(addr_if_watchpoint, esr, regs)) {
+		rv = 1;
+	} else {
+		struct siginfo info;
+
+		clear_siginfo(&info);
+		info.si_signo = inf->sig;
+		info.si_errno = 0;
+		info.si_code  = inf->code;
+		info.si_addr  = (void __user *)pc;
+		arm64_notify_die(inf->name, regs, &info, esr);
+		rv = 0;
 	}
 
-	debug_exception_exit(regs);
+	if (interrupts_enabled(regs))
+		trace_hardirqs_on();
+
+	return rv;
 }
 NOKPROBE_SYMBOL(do_debug_exception);
 
-/*
- * Used during anonymous page fault handling.
- */
-struct page *alloc_zeroed_user_highpage_movable(struct vm_area_struct *vma,
-						unsigned long vaddr)
+#ifdef CONFIG_ARM64_PAN
+void cpu_enable_pan(const struct arm64_cpu_capabilities *__unused)
 {
-	gfp_t flags = GFP_HIGHUSER_MOVABLE | __GFP_ZERO | __GFP_CMA;
-
-	trace_android_vh_alloc_highpage_movable_gfp_adjust(&flags);
-	trace_android_vh_anon_gfp_adjust(&flags);
 	/*
-	 * If the page is mapped with PROT_MTE, initialise the tags at the
-	 * point of allocation and page zeroing as this is usually faster than
-	 * separate DC ZVA and STGM.
+	 * We modify PSTATE. This won't work from irq context as the PSTATE
+	 * is discarded once we return from the exception.
 	 */
-	if (vma->vm_flags & VM_MTE)
-		flags |= __GFP_ZEROTAGS;
+	WARN_ON_ONCE(in_interrupt());
 
-	return alloc_page_vma(flags, vma, vaddr);
+	sysreg_clear_set(sctlr_el1, SCTLR_EL1_SPAN, 0);
+	asm(SET_PSTATE_PAN(1));
 }
-
-void tag_clear_highpage(struct page *page)
-{
-	mte_zero_clear_page_tags(page_address(page));
-	page_kasan_tag_reset(page);
-	set_bit(PG_mte_tagged, &page->flags);
-}
+#endif /* CONFIG_ARM64_PAN */

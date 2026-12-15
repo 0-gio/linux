@@ -9,26 +9,6 @@
 			BP_DDR_TOTAL_WIDTH_16BIT   | \
 			BP_DDR_6756_DEFAULT)>;
 	};
-
-	sfp0: sfp0 {
-		compatible = "brcm,sfp";
-		pinctrl-names = "default", "rx-sd";
-		pinctrl-0 = <&sgmii_fiber_detect_pin_26>;
-		pinctrl-1 = <&sgmii_fiber_detect_pin_26>;
-
-		i2c-bus = <&i2c0>;
-		 mod-def0 = <&bca_extintr 9 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-	};
-
-	sfp1: sfp1 {
-		compatible = "brcm,sfp";
-		pinctrl-names = "default", "rx-sd";
-		pinctrl-0 = <&sgmii_fiber_detect_p1_pin_67>;
-		pinctrl-1 = <&sgmii_fiber_detect_p1_pin_67>;
-
-		i2c-bus = <&i2c1>;
-		 mod-def0 = <&bca_extintr 66 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-	};
 };
 
 &bcm_voice{
@@ -36,7 +16,7 @@
  };
 
 &hsspi {
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&spim_ss1_b_pin_76>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -48,20 +28,13 @@
 };
 
 &mdio_sf2 {
-   /* Port PHY mapping:
-        port_imp -8#0- port_gphy <---> phy_gphy
-                  # 5- port_sgmii0 <-> phy_serdes0 - sfp0
-                  ##6- port_sgmii1 <-> phy_serdes1 - sfp1
-     */
-	phy_gphy {
+	phy_ge:8 {
 		status = "okay";
 	};
-	phy_serdes0 {
-		trx = <&sfp0>;
+	phy_serdes0:serdes0 {
 		status = "okay";
 	};
-	phy_serdes1 {
-		trx = <&sfp1>;
+	phy_serdes1:serdes1 {
 		status = "okay";
 	};
 };
@@ -71,15 +44,15 @@
 	pinctrl-0 = <&a_rgmii_mdc_pin_68 &a_rgmii_mdio_pin_69>; 
 
 	ports {
-		port_gphy {
-			phy-handle = <&phy_gphy>;
+		port0@0 {
+			phy-handle = <&phy_ge>;
 			status = "okay";
 		};
-		port_sgmii0 {
+		port5@5 {
 			phy-handle = <&phy_serdes0>;
 			status = "okay";
 		};
-		port_sgmii1 {
+		port6@6 {
 			phy-handle = <&phy_serdes1>;
 			status = "okay";
 		};
@@ -128,8 +101,4 @@
 	pinctrl-names="default";
 	pinctrl-0 = <&a_i2c1_sda_pin_7 &a_i2c1_scl_pin_8>;
 	status = "okay";
-};
-
-&voice7 {
-	pinctrl-0 = <&c_pcm_sdin_pin_32 &c_pcm_sdout_pin_33 &c_pcm_clk_pin_34 &c_pcm_fs_pin_35>;
 };

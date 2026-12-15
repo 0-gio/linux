@@ -30,8 +30,6 @@
 #include "bcm_mcast_priv.h"
 #include "bcm_mcast_igmpsnp.h"
 #include "bcm_mcast_fc.h"
-#include <linux/blog_rule.h> 
-#include "bcm_mcast_blogrule.h"
 
 int bcm_mcast_igmp_add_entry(struct net_device *from_dev,
                              int wan_ops,
@@ -55,9 +53,7 @@ int bcm_mcast_igmp_add_entry(struct net_device *from_dev,
    t_igmp_grp_entry *mc_fdb = NULL;
    t_igmp_rep_entry *rep_entry = NULL;
    struct hlist_head *head = NULL;
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
    int ret = 0;
-#endif
 
    mc_fdb = kmem_cache_alloc(mcast_ctrl->ipv4_grp_cache, GFP_ATOMIC);
    if ( !mc_fdb )
@@ -73,8 +69,6 @@ int bcm_mcast_igmp_add_entry(struct net_device *from_dev,
       kmem_cache_free(mcast_ctrl->ipv4_grp_cache, mc_fdb);
       return -ENOMEM;
    }
-
-   memset(mc_fdb, 0, sizeof(*mc_fdb));
    mc_fdb->txGrp.s_addr = txGrp->s_addr;
    mc_fdb->rxGrp.s_addr = rxGrp->s_addr;
    memcpy(&mc_fdb->src_entry, src, sizeof(struct in_addr));
@@ -100,9 +94,7 @@ int bcm_mcast_igmp_add_entry(struct net_device *from_dev,
    head = &pif->mc_ipv4_hash[bcm_mcast_igmp_hash(txGrp->s_addr)];
    hlist_add_head(&mc_fdb->hlist, head);
 
-   bcm_mcast_notify_event(BCM_MCAST_EVT_SNOOP_ADD, BCM_MCAST_PROTO_IPV4, mc_fdb, rep_entry);
-
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
    ret = bcm_mcast_create_flow(pif, 
                                (void*)mc_fdb, 
                                BCM_MCAST_PROTO_IPV4, 
@@ -117,35 +109,14 @@ int bcm_mcast_igmp_add_entry(struct net_device *from_dev,
       return ret;
    }
 #endif
-
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-    /* Do not create whitelist entries if the RX interface is LAN.
-       LAN2LAN multicast do not require a whitelist entry */
-   if ( bcm_mcast_whitelist_add_fn && (pif->dev != from_dev) ) 
-   {
-       bcm_mcast_ipaddr_t grpaddr;
-       bcm_mcast_ipaddr_t srcaddr;
-
-       grpaddr.is_ipv4 = 1;
-       grpaddr.ipv4_addr.s_addr = rxGrp->s_addr;
-       srcaddr.is_ipv4 = 1;
-       srcaddr.ipv4_addr.s_addr = src->s_addr;
-
-       if (bcm_mcast_whitelist_nodes_add(from_dev, grpVid, &grpaddr, &srcaddr, &mc_fdb->whitelist_info) != 0)
-       {
-           __logError("Error adding whitelist nodes");
-           return -1;
-       }
-   }
-#endif
-
+   bcm_mcast_notify_event(BCM_MCAST_EVT_SNOOP_ADD, BCM_MCAST_PROTO_IPV4, mc_fdb, rep_entry);
    return 0;
 }
 
 int bcm_mcast_igmp_del_entry(bcm_mcast_ifdata *pif, 
-                             t_igmp_grp_entry *igmp_fdb,
-                             struct in_addr   *rep,
-                             unsigned char    *repMac)
+                              t_igmp_grp_entry *igmp_fdb,
+                              struct in_addr   *rep,
+                              unsigned char    *repMac)
 {
    t_igmp_rep_entry *rep_entry = NULL;
    t_igmp_rep_entry *rep_entry_n = NULL;
@@ -173,19 +144,8 @@ int bcm_mcast_igmp_del_entry(bcm_mcast_ifdata *pif,
    if(list_empty(&igmp_fdb->rep_list)) 
    {
       hlist_del(&igmp_fdb->hlist);
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
-      __logInfo("Invoking delete flow for snoopentry rxgrp %pI4 txgrp %pI4 clientdev %s udpexcludeport %d rtpseqflag %d ", 
-                           &(igmp_fdb->rxGrp.s_addr), &(igmp_fdb->txGrp.s_addr), 
-                igmp_fdb->dst_dev ? igmp_fdb->dst_dev->name : "NULL", 
-                igmp_fdb->excludePort, igmp_fdb->enRtpSeqCheck);
+#if defined(CONFIG_BLOG) 
       bcm_mcast_delete_flow(BCM_MCAST_PROTO_IPV4, &(igmp_fdb->flowhdl));
-#endif
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-      /* Whitelist entries are not created if the RX interface is LAN */
-      if ( bcm_mcast_whitelist_delete_fn && (pif->dev != igmp_fdb->from_dev) )
-      {
-          bcm_mcast_whitelist_nodes_del(&igmp_fdb->whitelist_info);
-      }
 #endif
       kmem_cache_free(mcast_ctrl->ipv4_grp_cache, igmp_fdb);
       return -ENOENT;

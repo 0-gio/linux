@@ -5,8 +5,7 @@
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
-                   BP_DDR_TOTAL_WIDTH_32BIT   | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_TOTAL_WIDTH_32BIT)>;
     };
 };
 
@@ -14,7 +13,7 @@
     buttons {
         compatible = "brcm,buttons";
         reset_button {
-            ext_irq = <&bca_extintr 54 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 54 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
    			};
@@ -33,13 +32,13 @@
         compatible = "brcm,sfp";
         i2c-bus = <&i2c1>;
         los-gpio = <&gpioc 49 GPIO_ACTIVE_HIGH>;
-        mod-def0 = <&bca_extintr 60 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+        mod-def0 = <&bca_extintr 60 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
         tx-power-gpio = <&gpioc 51 GPIO_ACTIVE_HIGH>;
         tx-power-down-gpio = <&gpioc 55 GPIO_ACTIVE_HIGH>;
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
     };
 
@@ -79,16 +78,9 @@
                                 label = "dsp0";
                         };
 
-                        port17@17 {
-                                reg = <17>;
-                                management;
-                                label = "echan0";
-                        };
-
                         port18@18 {
                                 reg = <18>;
-                                management;
-                                label = "echan1";
+                                error-sample;
                         };
                 };
         };
@@ -136,12 +128,18 @@
 };
 
 &serdes_lport {
-        lportsrds0:0 {
-              status = "okay";
+        lport_serdes0:0 {
+                compatible = "brcm,bcaphy";
+                phy-type = "SERDES";
+                reg = <0x0>;
+                caps-no-hdx;
         };
 
-        lportsrds4:4 {
-              status = "okay";
+        lport_serdes4:4 {
+                compatible = "brcm,bcaphy";
+                phy-type = "SERDES";
+                reg = <0x4>;
+                caps-no-hdx;
         };
 };
 
@@ -155,31 +153,40 @@
 };
 
 &switch0 {
+        pinctrl-names = "default", "rgmii1";
         pinctrl-0 = <&lport_m_mdc_pin_98 &lport_m_mdio_pin_99 &rgmii1_pins>;
+        pinctrl-1 = <&rgmii1_pins>;
 
+        /delete-node/ ports;
         ports {
-                port_hsgmii0 {
-                        status = "okay";
+                #address-cells = <1>;
+                #size-cells = <0>;
+
+                port0@0 {
+                        reg = <0>;
+                        mac-type = "LPORT";
+                        phy-handle = <&lport_serdes0>;
                         phy-mode = "sgmii";
                         link = <&switchdsp0port0>;
                 };
 
-                port_xfi_hsgmii1@xfi4 {
-                        status = "okay";
+                port4@4 {
+                        reg = <4>;
+                        mac-type = "LPORT";
+                        phy-handle = <&lport_serdes4>;
+                        phy-mode = "xfi";
                         link = <&switchdsp0port1>;
                 };
 
-                port_rgmii2 {
-                        status = "okay";
+                port5@5 {
+                        reg = <5>;
                         label = "eth0";
+                        mac-type = "LPORT";
                         phy-handle = <&rgmii_phy1>;
+                        phy-mode = "rgmii";
                         management;
                         rgmii-1p8v;
-                        /delete-property/ tx-delay;
-                };
-
-                port_wan {
-                        status = "okay";
+                        mii-pinctrl-state = "rgmii1";
                 };
         };
 };
@@ -192,7 +199,7 @@
     #address-cells = <1>;
     #size-cells = <0>;
 
-    dsl_dsp@1 {
+    dsl_dsp0 {
         compatible = "bcm-spi-rev2";
         reg = <1>; /* chip select 1 */
         spi-max-frequency = <20000000>;
@@ -214,7 +221,3 @@
     status = "okay";
 };
 
-
-&phy_wan_serdes {
-    status = "okay";
-};

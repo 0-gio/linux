@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
 
-#include "linux/compiler.h"
 #include <linux/cpumask.h>
 #include <linux/export.h>
 #include <avm/rte/avm_fiq_groups.h>
@@ -29,7 +28,7 @@
 
 #include <avm/rte/avm_crash_handling.h>
 
-#include <asm/mach_avm.h>
+#include <avm/enh/cycles.h>
 #include <avm/rte/avm_fiq_os.h>
 #include <avm/rte/avm_gic.h>
 #include <avm/rte/avm_gic_fiq.h>
@@ -46,7 +45,11 @@
 
 #ifdef CONFIG_AVM_FASTIRQ_TZ
 
+#if __has_include("linux/firmware/qcom/qcom_scm.h")
+#include <linux/firmware/qcom/qcom_scm.h>
+#else
 #include <linux/qcom_scm.h>
+#endif
 #include <avm/rte/avm_tz.h>
 
 #define avm_secmon_fiqhandler_install(r) (avm_tz_disable_fiq_handling_in_linux(&r))
@@ -330,6 +333,33 @@ int avm_disable_fiq_on(int cpu, unsigned int irq)
 }
 EXPORT_SYMBOL(avm_disable_fiq_on);
 
+int rte_request_interrupt(int irq, const struct cpumask *mask,
+			  irq_handler_t handler, const char *name,
+			  void *dev_id)
+{
+	return avm_request_fiq_on(mask, irq, handler, FIQ_HWIRQ, name, dev_id);
+}
+EXPORT_SYMBOL(rte_request_interrupt);
+
+int rte_free_interrupt(int irq, void *dev_id)
+{
+	int cpu, ret = -EINVAL;
+	struct avm_fiq_registration_entry_t *reg_entry;
+
+	for_each_cpu(cpu, cpu_online_mask) {
+		reg_entry = &(avm_fiq_registrations[cpu][irq]);
+		if (atomic_read(&reg_entry->is_allocated) == FIQ_REG_ENTRY_ALLOCATED) {
+			ret = avm_free_fiq_on(cpu, irq, dev_id);
+			if (ret)
+				goto exit;
+		}
+	}
+
+exit:
+	return ret;
+}
+EXPORT_SYMBOL(rte_free_interrupt);
+
 /**
  * pcmlink - Broadcom
  */
@@ -426,7 +456,7 @@ int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_
 	if (fiqflags & FIQ_1_N)
 		mode |= 1;
 
-	avm_gic_fiq_configure(irq, cpumask, FIQ_PRIO_USER, mode, 0x00);
+	ret = avm_gic_fiq_configure(irq, cpumask, FIQ_PRIO_USER, mode, 0x00);
 
 request_exit:
 	mutex_unlock(&avm_fiq_lock);
@@ -434,11 +464,11 @@ request_exit:
 }
 EXPORT_SYMBOL(avm_request_fiq_on);
 
-void avm_gic_fiq_setup(unsigned int pinNr, const struct cpumask *cpumask,
-		       unsigned int prio, unsigned int config,
-		       unsigned int mode)
+int avm_gic_fiq_setup(unsigned int pinNr, const struct cpumask *cpumask,
+		      unsigned int prio, unsigned int config,
+		      unsigned int mode)
 {
-	int cpu;
+	int cpu, ret = 0;
 	struct avm_fiq_registration_entry_t *reg_entry;
 
 	mutex_lock(&avm_fiq_lock);
@@ -452,7 +482,9 @@ void avm_gic_fiq_setup(unsigned int pinNr, const struct cpumask *cpumask,
 
 	mutex_unlock(&avm_fiq_lock);
 
-	avm_gic_fiq_configure(pinNr, cpumask, prio, config, mode);
+	ret = avm_gic_fiq_configure(pinNr, cpumask, prio, config, mode);
+
+	return ret;
 }
 EXPORT_SYMBOL(avm_gic_fiq_setup);
 
@@ -862,7 +894,11 @@ static void avm_fiq_setup_helper(void *handler)
 	unsigned long *stackStart = (unsigned long *)(__get_cpu_var(avm_fiq_stack) + THREAD_SIZE - 4);
 	struct thread_info *threadInfoStart =
 		(struct thread_info *)((unsigned long)stackStart & ~(THREAD_SIZE - 1));
+#if IS_ENABLED(CONFIG_THREAD_INFO_IN_TASK)
+	struct task_struct *taskStructStart = thread_task(threadInfoStart);
+#else
 	struct task_struct *taskStructStart = (struct task_struct *)(__get_cpu_var(avm_fiq_task));
+#endif
 	struct avm_fiq_registration_entry_t *registrationStart =
 		(struct avm_fiq_registration_entry_t *)(__get_cpu_var(avm_fiq_registration));
 
@@ -873,7 +909,9 @@ static void avm_fiq_setup_helper(void *handler)
 
 	(void)snprintf(taskStructStart->comm, TASK_COMM_LEN, "FIQ_CPU%d", CPU_NR);
 
+#if !IS_ENABLED(CONFIG_THREAD_INFO_IN_TASK)
 	threadInfoStart->task = taskStructStart;
+#endif
 	threadInfoStart->flags = 0;
 	threadInfoStart->preempt_count = INIT_PREEMPT_COUNT;
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0)
@@ -928,21 +966,6 @@ static void avm_fiq_finish_vector(void *handler)
 	__flush_icache_all();
 	local_fiq_enable();
 }
-
-/**
- * DAKOTA hat Virtualisierungseinheit (Broadcom leider nicht)
- */
-#define read_special(r) ({				\
-	u32 __val;					\
-	asm volatile(					\
-		".arch armv7-a\n"			\
-		".arch_extension  virt\n"		\
-		"mrs %0, " __stringify(r)		\
-		: "=r" (__val)				\
-		:					\
-		: "memory", "cc");			\
-		__val;					\
-})
 
 #define COPY_OTHER_BANKED_REGISTER(regs, mode) ({			\
 	asm volatile("push   {r4, r5, r6}\n"				\

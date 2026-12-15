@@ -30,7 +30,6 @@
 
 #include "bcm_mcast_priv.h"
 
-#if defined(CONFIG_BLOG)
 int bcm_mcast_blogrule_process(bcm_mcast_ifdata  *pif,
                                void              *mc_fdb,
                                int                proto,
@@ -49,7 +48,3 @@ void bcm_mcast_blogrule_get_vlan_info(blogRule_t *rule_p,
                                       uint32_t   *vlan1);
 
 uint16_t bcm_mcast_blogrule_fetch_lan_tci(blogRule_t *rule_p);
-
-int bcm_mcast_blogrule_get_whitelist_vlan_info(struct net_device *from_dev,
-                                               bcm_mcast_whitelist_info_t *whitelist_info_p);
-#endif

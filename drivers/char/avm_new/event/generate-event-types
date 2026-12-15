@@ -1,24 +1,23 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# make-wrapper for struct/avm_event_generate.pl to only update changed files.
+# Called from ../avm/make/genhdr.make via $(filechk).
 
 set -eu
 
-target="${objtree}/${obj}/event/struct"
-work="${objtree}/${obj}/event/struct/.build.tmp"
+target="${objtree?'expecting **/KERNEL_*_build/build'}/${obj?'expecting drivers/char/avm_new'}/event/struct"
+self="$(realpath "$0")"
 
-srctree="$(realpath ${1%${obj}})"
-struct="${srctree}/${obj}/event/struct"
-
-trap "rm -rf ${work}" EXIT
-mkdir -p ${work}
+mkdir -p "$target"
+work="$(mktemp -d -p "$target")"
+trap 'rm -rf "${work}"' EXIT
 
 (
-	: ${PERL5LIB:=}
-	export PERL5LIB="$PERL5LIB:${struct}"
-
 	cd "${work}"
-	perl ${struct}/avm_event_generate.pl 1>/dev/null 2>&1
-)
+	exec perl "${self%/*}/struct/avm_event_generate.pl"
+) >/dev/null
 
 rsync --quiet --recursive --checksum "${work}/" "${target}/"
 
-cat ${target}/avm_event_gen_types.h
+cat "${target}/avm_event_gen_types.h"

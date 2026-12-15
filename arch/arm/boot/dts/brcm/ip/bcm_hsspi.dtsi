@@ -6,7 +6,6 @@ clocks = <&hsspi_pll>, <&hsspi_pll>;
 clock-names = "hsspi", "pll";
 spi-max-frequency = <HS_SPI_MAX_FREQ>;
 num-cs = <8>;
-#ifdef HS_SPIM_SPI
-interrupts = <GIC_SPI HS_SPIM_SPI IRQ_TYPE_LEVEL_HIGH>;
-#endif
+cs-gpios = <0>, <0>;
+/* interrupts = <GIC_SPI HS_SPIM_SPI IRQ_TYPE_LEVEL_HIGH>; */
 status = "disabled";

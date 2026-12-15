@@ -37,10 +37,9 @@ written consent.
 
 #define PMC_IMPL_1_X
 
-#define PMC_CPU_BIG_ENDIAN    1
-#define PMC_GETRCAL_SUPPORT   1 
-#define PMC_CPUTEMP_SUPPORT   1
+#define PMC_CPU_BIG_ENDIAN   1
+#define PMC_GETRCAL_SUPPORT  1 
+#define PMC_CPUTEMP_SUPPORT 1
 #define PMC_CLOCK_SET_SUPPORT 1
-#define PMC_RESCAL_SUPPORT    1
 
 #endif // #ifndef PMC_DRV_CFG_H

@@ -247,9 +247,9 @@ int avm_gic_fiq_is(unsigned int pinNr)
 
 /**
  */
-void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
-		       unsigned int prio, unsigned int config,
-		       unsigned int mode)
+void avm_gic_fiq_configure_linux(unsigned int pinNr, const struct cpumask *cpumask,
+				 unsigned int prio, unsigned int config,
+				 unsigned int mode)
 {
 	unsigned long flags;
 	unsigned int val = 0;
@@ -272,6 +272,25 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 	set_ICDISER(pinNr, 1, IS_ATOMIC);
 
 	raw_spin_unlock_irqrestore(&irq_controller_lock, flags);
+}
+
+int avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
+			  unsigned int prio, unsigned int config,
+			  unsigned int mode)
+{
+#if defined(CONFIG_AVM_TZ_EXTENSIONS) && !defined(CONFIG_AVM_TZ_TYPE_QCA_RTE)
+	if (avm_tz_supported_features() & AVM_TZ_FEAT_REQ_FIQ) {
+		struct arm_smccc_res res;
+
+		pr_debug("irq=%u cpumask=%*pbl\n", pinNr, cpumask_pr_args(cpumask));
+		arm_smccc_1_1_smc(AVM_SMC_REQ_FIQ, pinNr, cpumask_bits(cpumask)[0], &res);
+
+		return res.a0;
+	}
+#endif
+	avm_gic_fiq_configure_linux(pinNr, cpumask, prio, config, mode);
+
+	return 0;
 }
 
 /**

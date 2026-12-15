@@ -40,25 +40,21 @@
 extern "C" {
 #endif
 
-#if !defined(__GLIBC__)
-/*
- * FIXME: SIOCGSTAMP is in sys/ioctl.h in musl. this is a mixed-used
- * kernel/userspace header. need to tidy it up.
- */
-#undef SIOCGSTAMP
-#undef SIOCGSTAMPNS
-#endif
 #include <linux/sockios.h>
 #if defined(CONFIG_COMPAT)
 #include <linux/compat.h>
 #endif
+#include "skb_defines.h"
 #include "bcmPktDma_defines.h"
 #include "bcmtypes.h"
 
 #define LINKSTATE_DOWN      0
 #define LINKSTATE_UP        1
 
-#define MAX_SYS_ETH_PORT 64
+#ifndef IFNAMSIZ
+#define IFNAMSIZ  16
+#endif
+
 /*---------------------------------------------------------------------*/
 /* Ethernet Switch Type                                                */
 /*---------------------------------------------------------------------*/
@@ -79,12 +75,15 @@ enum {
     SIOCGLINKSTATE = SIOCDEVPRIVATE + 1,
     SIOCSCLEARMIBCNTR,
     SIOCMIBINFO,
+    SIOCGENABLEVLAN,
+    SIOCGDISABLEVLAN,
+    SIOCGQUERYNUMVLANPORTS,
     SIOCGQUERYNUMPORTS,
-    SIOCPORTMIRROR,  /* set port mirror */
-    SIOCGPORTMIRROR, /* get port mirror */
+    SIOCPORTMIRROR,
     SIOCSWANPORT,
     SIOCGWANPORT,
     SIOCETHCTLOPS,
+    SIOCGPONIF,
     SIOCETHSWCTLOPS,
     SIOCGSWITCHPORT,
     SIOCIFREQ_EXT,
@@ -106,7 +105,7 @@ enum {
     ETHSETPHYEEEON,
     ETHSETPHYEEEOFF,
     ETHGETPHYEEERESOLUTION,
-    ETHPHYWAKEENABLE,
+    ETHSETPHYWOLSLEEP,
     ETHGETPHYAPD,
     ETHSETPHYAPDON,
     ETHSETPHYAPDOFF,
@@ -116,97 +115,16 @@ enum {
     ETHMOVESUBPORT,
     ETHPHYMAP,
     ETHGETPHYID,
-    ETHCDCTL,
+    ETHG9991CARRIERON,
+    ETHG9991CARRIEROFF,
+    ETHCDGET,
+    ETHCDSET,
+    ETHCDRUN,
     ETHGETSFPINFO,
     ETHPHYMACSEC,
     ETHWIRESPEEDGET,
     ETHWIRESPEEDSET,
-    ETHCTLTXFIR,
-    ETHGETPHYADMIN,
-    ETHSETPHYADMINENB,
-    ETHSETPHYADMINDIS,
-    ETHSCANEYE,
 };
-
-#pragma pack(push, 4)
-typedef uint32 uint32_t;
-#define PHY_TXFIR \
-    uint32_t speed_mbps; \
-    uint32_t pre, main, post1, post2, hpf; \
-    union { \
-        struct { \
-            uint32_t pre_reg, main_reg, post1_reg, post2_reg, hpf_reg; \
-        }; \
-        struct { \
-            uint32_t pre_def, main_def, post1_def, post2_def, hpf_def; \
-        }; \
-    }
-
-/* User-Kernal Space match enforced */
-#define PHY_TXFIR_SPEED_MBPS 1000, 2500, 5000, 10000
-/* User-Kernal Space match enforced */
-#define PHY_TXFIR_SPEED_STRING_ARRAY "1G", "2.5G", "5G", "10G"
-/* User-Kernal Space match enforced */
-#define PHY_TXFIR_SET_DEFAULT(txfir)    (((txfir)->pre + (txfir)->main + (txfir)->post1 + (txfir)->post2) == 0)
-
-typedef struct txfir_s {
-    PHY_TXFIR;
-} txfir_t;
-    
-
-/* Ethcd operation code */
-#define ETHCD_SET   1
-#define ETHCD_GET   2
-#define ETHCD_RUN   3
-#define ETHCD_QUERY 4
-
-/* Return Value */
-#define ETHCD_AUTORUN_DISABLED  0
-#define ETHCD_AUTORUN_ENABLED   1
-#define ETHCD_OK                2
-#define ETHCD_INVALID           -1
-#define ETHCD_NOT_SUPPORTED     -2
-#define ETHCD_FAILED            -3
-#define ETHCD_NO_NEXT_IF        -4
-
-/* for cable_code */
-#define ETHCD_STATUS_INVALID        -1
-#define ETHCD_STATUS_GOOD_CONNECTED 1
-#define ETHCD_STATUS_GOOD_OPEN      2
-#define ETHCD_STATUS_NO_CABLE       3
-#define ETHCD_STATUS_BAD_OPEN       4
-#define ETHCD_STATUS_MIXED_BAD      5
-
-/* Pair Code */
-#define ETHCD_PAIR_UNKNOWN      -1
-#define ETHCD_PAIR_OK           0
-#define ETHCD_PAIR_OPEN         1
-#define ETHCD_PAIR_INTRA_SHORT  2
-#define ETHCD_PAIR_INTER_SHORT  3
-
-/* Cable Pair Color */
-#define ETHCD_PAIR_BROWN    0
-#define ETHCD_PAIR_BLUE     1
-#define ETHCD_PAIR_GREEN    2
-#define ETHCD_PAIR_ORANGE   3
-
-/* Flags for Cable Diagnostic */
-#define ETHCD_FLAG_INTERFACE_NEXT    (1<<0)
-#define ETHCD_FLAG_AUTORUN_ENABLED   (1<<1)
-#define ETHCD_FLAG_DATA_VALID        (1<<2)
-
-typedef struct {
-    int op;
-    int value;
-    int return_value;
-    int phy_addr;
-    int flag;
-    int link;
-    int cable_code; /* Driver interpretation from pair code etc. */
-    int pair_len_cm[4];
-    int pair_code[4];
-    uint64 time_stamp;
-} ethcd_t; /* Enforce USER_SPACE-KERNEL matching */
 
 struct ethctl_data {
     /* ethctl ioctl operation */
@@ -215,45 +133,22 @@ struct ethctl_data {
     int num_channels;
     /* return value for get operations */
     int ret_val;
-    int ret_val2;
     /* value for set operations */
     int val;
-    int val2;
     int sub_port;
-#define ETHCTL_SUBPORT_CASCADE_ENDPHY   (1<<31)
-#define ETHCTL_SUBPORT_GET_SUBPORT(s) ((s) & ~ETHCTL_SUBPORT_CASCADE_ENDPHY )
     unsigned int phy_addr;
     unsigned int phy_reg;
-    int short_tmr_ms;
-    int long_tmr_ms;
-    int short_tmr_weight;
-    int long_tmr_weight;
     /* flags to indicate to ioctl functions */
     unsigned int flags;
-    char ifname[OBJIFNAMSIZ];
+    union {
+        char ifname[IFNAMSIZ];
+#define ETHCTL_FLAG_MPMAC_SET    (1<<0)
+        char mpmac[6];
+    };
     BCM_IOC_PTR(char *, buf);
     int buf_size;
-    ethcd_t ethcd;
-#define ETHCTL_FLAG_WAKE_MAC_SET    (1<<0)
-#define ETHCTL_FLAG_WAKE_PSW_SET    (1<<1)
-#define ETHCTL_FLAG_WAKE_REP_SET    (1<<2)
-#define ETHCTL_FLAG_WAKE_INT_SET    (1<<3)
-#define ETHCTL_FLAG_WAKE_MPD_SET    (1<<4)
-#define ETHCTL_FLAG_WAKE_ARD_SET    (1<<5)
-#define ETHCTL_FLAG_WAKE_LNK_SET    (1<<6)
-#define ETHCTL_FLAG_WAKE_SPD_SET    (1<<7)
-#define ETHCTL_FLAG_WAKE_BTN_SET    (1<<8)
-#define ETHCTL_FLAG_WAKE_TME_SET    (1<<9)
-#define ETHCTL_FLAG_WAKE_WAN_SET    (1<<10)
-#define ETHCTL_FLAG_WAKE_SW_SET     (1<<11)
-    char mac[6];
-    char psw[6];
-    int rep;
-    int spd;
-    txfir_t txfir;
+    int pair_len[4];
 };
-
-#define ETHCTL_VAL_SET_FLAG ((~(-1))|1<<31)
 
 typedef enum {
     SFP_TYPE_XPON,
@@ -263,6 +158,24 @@ typedef enum {
     SFP_TYPE_NO_MODULE,
 } sfp_type_t;
 
+enum {
+    CD_INVALID,
+    CD_OK,
+    CD_OPEN,
+    CD_INTRA_SHORT,
+    CD_INTER_SHORT,
+    CD_ENABLED,
+    CD_DISABLED,
+    CD_NOT_SUPPORTED,
+    CD_ALL_PAIR_OK=0x1111,
+    CD_ALL_PAIR_OPEN=0x2222,
+};
+#define CD_CODE_PAIR_GET(v, p)          (((v)>>((p)*4))&0xf)
+#define CD_CODE_PAIR_SET(v, p)          (((v)&0xf)<<((p)*4))
+
+/* Flags for Cable Diagnostic */
+#define INTERFACE_NEXT    (1<<0)
+#define CD_LINK_UP           (1<<1)
 /* ethctl ret_val definitions */
 enum {
     ETHCTL_RET_OK   = 0,
@@ -279,33 +192,18 @@ enum {
     ETHCTL_FLAG_ACCESS_EXT_PHY              = (1<<0),
     ETHCTL_FLAG_ACCESS_EXTSW_PHY            = (1<<1),
     ETHCTL_FLAG_ACCESS_I2C_PHY              = (1<<2),
-    ETHCTL_FLAG_ACCESS_I2C_PHY_EEPROM       = (1<<3),
-
-    ETHCTL_FLAG_ACCESS_SERDES               = (1<<4),
-    ETHCTL_FLAG_ACCESS_SERDES_POWER_MODE    = (1<<5),
-    ETHCTL_FLAG_ACCESS_32BIT                = (1<<6),
-    ETHCTL_FLAG_ACCESS_10GSERDES            = (1<<7),
-
-    ETHCTL_FLAG_ACCESS_10GPCS               = (1<<8),
-    ETHCTL_FLAG_ACCESS_SILENT_START         = (1<<9),
-    ETHCTL_FLAG_ACCESS_SERDES_TIMER         = (1<<10),
-    ETHCTL_FLAG_ACCESS_TX_POWER             = (1<<11),
+    ETHCTL_FLAG_ACCESS_SERDES               = (1<<3),
+    ETHCTL_FLAG_ACCESS_SERDES_POWER_MODE    = (1<<4),
+    ETHCTL_FLAG_ACCESS_32BIT                = (1<<5),
+    ETHCTL_FLAG_ACCESS_10GSERDES            = (1<<6),
+    ETHCTL_FLAG_ACCESS_10GPCS               = (1<<7),
+    ETHCTL_FLAG_ACCESS_SILENT_START         = (1<<8),
 };
 #define ETHCTL_FLAG_ANY_SERDES  (ETHCTL_FLAG_ACCESS_SERDES|ETHCTL_FLAG_ACCESS_10GSERDES)
 
-enum {
-    ETHCTL_SET          = (1<<0),
-};
-
-/* For Silent Start Get return value extra encoding */
-#define ETHCTL_SILENT_START_LASER_BIT_VALID (1<<31)
-#define ETHCTL_SILENT_START_LASER_ON        (1<<30)
-#define ETHCTL_SILENT_START_LASER_MASK (ETHCTL_SILENT_START_LASER_BIT_VALID | ETHCTL_SILENT_START_LASER_ON)
-
 enum ethctl_error {
-    ETHCTL_ERROR_POWER_SAVING_DOWN          = -100,
-    ETHCTL_ERROR_POWER_ADMIN_DOWN           = -101,
-    ETHCTL_ERROR_FUNCTION_NOT_SUPPORTED     = -102,
+    ETHCTL_ERROR_POWER_SAVING_DOWN = -100,
+    ETHCTL_ERROR_POWER_ADMIN_DOWN = -101,
 };
 
 enum {
@@ -314,6 +212,17 @@ enum {
     SERDES_ADVANCED_POWER_SAVING, 
     SERDES_FORCE_OFF,
     SERDES_POWER_MODE_MAX};
+
+/* Various operations through the SIOCGPONIF */
+enum {
+    GETFREEGEMIDMAP = 0,
+    SETGEMIDMAP,
+    GETGEMIDMAP,
+    CREATEGPONVPORT,
+    DELETEGPONVPORT,
+    DELETEALLGPONVPORTS,
+    SETMCASTGEMID,
+};
 
 struct interface_data{
     char ifname[IFNAMSIZ];
@@ -330,31 +239,34 @@ struct ifreq_ext {
         struct {
             BCM_IOC_PTR(char *, stringBuf);
             int bufLen;
-            int count;
         };
     };
 };
 typedef struct ifreq_ext ifreq_ext_t;
 
-#pragma pack(pop)
-/*! 
-\addtogroup ethswctl
-@{ 
-*/
-/*!
-\brief      Various ethswctl operations through SIOCIFREQ_EXT.\n
-			Definitions are in bcmnet.h
-*/
 /* Definition for opcode */
 enum
 {
-    SIOCGPORTWANONLY,           //!< CLI- ::CMD_getwanonly              \n API- bcm_enet_driver_getWANOnlyEthPortIfNameList()
-    SIOCGPORTWANPREFERRED,      //!< CLI- ::CMD_getlanwan               \n API- bcm_enet_driver_getWanPreferredPortIfNameList()
-    SIOCGPORTLANONLY,           //!< CLI- ::CMD_getlanonly              \n API- bcm_enet_driver_getLANOnlyEthPortIfNameList()
-    SIOCGPORTLANWAN,            //!< CLI- ::CMD_getlanwan               \n API- bcm_enet_driver_getLANWANEthPortIfNameList()
-    SIOCGPORTLANALL,            //!< CLI- ::CMD_getlanall               \n API- bcm_enet_driver_getLANEthPortIfNameList()
+    SIOCGPORTWANONLY,
+    SIOCGPORTWANPREFERRED,
+    SIOCGPORTLANONLY,
 };
-/*! @} end of ethswctl group */
+
+/* The enet driver subdivides queue field (mark[4:0]) in the skb->mark into
+   priority and channel */
+/* priority = queue[2:0] (=>mark[2:0]) */
+#define SKBMARK_Q_PRIO_S        (SKBMARK_Q_S)
+#define SKBMARK_Q_PRIO_M        (0x07 << SKBMARK_Q_PRIO_S)
+#define SKBMARK_GET_Q_PRIO(MARK) \
+    ((MARK & SKBMARK_Q_PRIO_M) >> SKBMARK_Q_PRIO_S)
+#define SKBMARK_SET_Q_PRIO(MARK, Q) \
+    ((MARK & ~SKBMARK_Q_PRIO_M) | (Q << SKBMARK_Q_PRIO_S))
+/* channel = queue[4:3] (=>mark[4:3]) */
+#define SKBMARK_Q_CH_S          (SKBMARK_Q_S + 3)
+#define SKBMARK_Q_CH_M          (0x03 << SKBMARK_Q_CH_S)
+#define SKBMARK_GET_Q_CHANNEL(MARK) ((MARK & SKBMARK_Q_CH_M) >> SKBMARK_Q_CH_S)
+#define SKBMARK_SET_Q_CHANNEL(MARK, CH) \
+    ((MARK & ~SKBMARK_Q_CH_M) | (CH << SKBMARK_Q_CH_S))
 
 #define SPEED_10MBIT        10000000
 #define SPEED_100MBIT       100000000
@@ -429,7 +341,7 @@ int bcmeapi_init_wan(void);
                              /* || (x) == htons(ETH_P_QINQ1) */\
                              /* || (x) == htons(ETH_P_QINQ2) */)
 
-#define check_arp_lcp_lacp_pkt(pkt_p, ret_val)   {                                                                       \
+#define check_arp_lcp_pkt(pkt_p, ret_val)   {                                                                       \
             unsigned char l3_offset = sizeof(struct ethhdr);                                                        \
             struct vlan_hdr    *vlanhdr = (struct vlan_hdr *)(pkt_p + l3_offset - sizeof(struct vlan_hdr));         \
             ret_val = 0;                                                                                            \
@@ -456,10 +368,6 @@ int bcmeapi_init_wan(void);
                     ret_val = 1;                                                                                    \
                 }                                                                                                   \
             }                                                                                                       \
-            else if ( vlanhdr->h_vlan_encapsulated_proto == htons(ETH_P_SLOW) )                                     \
-            {                                                                                                       \
-                ret_val = 1;                                                                                        \
-            }                                                                                                       \
     }
 
 enum Bcm63xxEnetStats {
@@ -470,18 +378,6 @@ enum Bcm63xxEnetStats {
     ET_RX_BYTES,
     ET_RX_PACKETS, 
     ET_RX_ERRORS,
-#ifdef CONFIG_BCM_XDP
-    ET_RX_XDP_PACKETS,
-    ET_RX_XDP_BYTES,
-    ET_RX_XDP_REDIRECT,
-    ET_RX_XDP_DROPS,
-    ET_RX_XDP_PASS,
-    ET_TX_XDP,
-    ET_TX_XDP_ERR,
-    ET_TX_XDP_XMIT,
-    ET_TX_XDP_XMIT_ERR,
-#endif
-
     MAC_RX_PKTS_GOOD,
     MAC_TX_PKTS_GOOD,
     MAC_RX_BYTES_GOOD,
@@ -528,25 +424,17 @@ enum mac_limit_set_op{
 /*------------------------------------------------------------------------*/
 /* BCM net character device for ioctl to get/set netdev BRCM private info */
 /*------------------------------------------------------------------------*/
+#define BCMNET_DRV_MAJOR            377
 #define BCMNET_DRV_NAME             "bcmnet"
 #define BCMNET_DRV_DEVICE_NAME      "/dev/" BCMNET_DRV_NAME
 
 typedef enum bcmnet_ioctl_cmd
 {
     BCMNET_IOCTL_GET_EXT_FLAGS,
-    BCMNET_IOCTL_UPDATE_FLAG,
     BCMNET_IOCTL_GET_LAST_CHANGE,
     BCMNET_IOCTL_CLR_STATS,
     BCMNET_IOCTL_ADD_NETDEV_PATH,
     BCMNET_IOCTL_MAC_LIMIT,
-    BCMNET_IOCTL_SET_ACCEL_GDX,
-    BCMNET_IOCTL_SET_ACCEL_TC_EGRESS,
-    BCMNET_IOCTL_SET_ACCEL_FC_TX_THREAD,
-    BCMNET_IOCTL_GET_ACCEL,
-    BCMNET_IOCTL_DUMP_NETDEV_DEVID,
-    BCMNET_IOCTL_SET_PKT_DROP_MONITOR,
-    BCMNET_IOCTL_INHERIT_DEV_FLAGS,
-    BCMNET_IOCTL_BCM_HOOK_SKIP,
     BCMNET_IOCTL_MAX
 } bcmnet_ioctl_cmd_t;
 
@@ -561,24 +449,12 @@ typedef struct {
     unsigned int is_wan : 1;
 } bcmnet_extflags;
 
-/* */
-typedef struct {
-    uint32 unused:26;
-    uint32 fc_tx_thread:1;
-    uint32 tc_egress:1;
-    uint32 gdx_debug:1;
-    uint32 gdx_hw:1;
-    uint32 gdx_tx:1;
-    uint32 gdx_rx:1;
-}bcmnet_accel_t;
-
 typedef struct {
     char if_name[IFNAMSIZ];
     union {
         struct {
-            bcmnet_extflags flag_val;
-        }st_ext_flags;
-        bcmnet_accel_t accel;
+            bcmnet_extflags ret_val;
+        }st_get_ext_flags;
         struct {
             unsigned long last_change;
         }st_get_last_change;
@@ -586,11 +462,6 @@ typedef struct {
             char next_if_name[IFNAMSIZ];
         }st_add_netdev_path;
         mac_limit_arg_t st_mac_limit;
-        int pktdrop_monitor;
-        struct {
-            char lower_dev_name[IFNAMSIZ];
-        }st_inherit_dev_flags;
-        unsigned int bcm_hook_skip;
     };
 }bcmnet_info_t;
 
@@ -608,17 +479,8 @@ typedef struct {
     char if_name[IFNAMSIZ];
     union {
         struct {
-            bcmnet_extflags flag_val;
-        }st_ext_flags;
-        struct {
-            uint32 unused:26;
-            uint32 fc_tx_thread:1;
-            uint32 tc_egress:1;
-            uint32 gdx_debug:1;
-            uint32 gdx_hw:1;
-            uint32 gdx_tx:1;
-            uint32 gdx_rx:1;
-        }accel;
+            bcmnet_extflags ret_val;
+        }st_get_ext_flags;
         struct {
             unsigned long last_change;
         }st_get_last_change;
@@ -635,7 +497,7 @@ typedef struct {
 #include <sys/ioctl.h>
 #include <unistd.h>
 #include <string.h>
-#include <stdio.h> 
+
 
 // return 0 if successful, -1 - error
 static inline int bcmnet_ioctl_get_ext_flags(char const* if_name, bcmnet_extflags* flags)
@@ -647,13 +509,12 @@ static inline int bcmnet_ioctl_get_ext_flags(char const* if_name, bcmnet_extflag
     if (fd < 0)
         return -1;
 
-    snprintf(info.if_name, sizeof(info.if_name), "%s", if_name);
-
+    strncpy(info.if_name, if_name, IFNAMSIZ);
     err = ioctl(fd, BCMNET_IOCTL_GET_EXT_FLAGS, &info);
     close(fd);
     if (err == -1)
         return err;
-    *flags = info.st_ext_flags.flag_val;
+    *flags = info.st_get_ext_flags.ret_val;
     return 0;
 }
 
@@ -693,7 +554,7 @@ static inline unsigned long bcmnet_ioctl_get_last_change(char* if_name)
     if (fd < 0)
         return 0;
 
-    snprintf(info.if_name, sizeof(info.if_name), "%s", if_name);
+    strncpy(info.if_name, if_name, IFNAMSIZ);
     err = ioctl(fd, BCMNET_IOCTL_GET_LAST_CHANGE, &info);
     close(fd);
     if (err == -1)
@@ -704,16 +565,14 @@ static inline unsigned long bcmnet_ioctl_get_last_change(char* if_name)
 static inline void bcmnet_ioctl_clr_stat(char* if_name)
 {
     bcmnet_info_t info;
-    int fd, err;
+    int fd;
 
     fd = open(BCMNET_DRV_DEVICE_NAME, O_RDWR);
     if (fd < 0)
         return;
 
-    snprintf(info.if_name, sizeof(info.if_name), "%s", if_name);
-    err = ioctl(fd, BCMNET_IOCTL_CLR_STATS, &info);
-    if (err == -1)
-        perror("ioctl(BCMNET_IOCTL_CLR_STATS)");
+    strncpy(info.if_name, if_name, IFNAMSIZ);
+    ioctl(fd, BCMNET_IOCTL_CLR_STATS, &info);
     close(fd);
 }
 
@@ -726,8 +585,8 @@ static inline int bcmnet_ioctl_add_netdev_path(char const* dev_name, char const*
     if (fd < 0)
         return -1;
 
-    snprintf(info.if_name, sizeof(info.if_name), "%s", dev_name);
-    snprintf(info.st_add_netdev_path.next_if_name, sizeof(info.st_add_netdev_path.next_if_name), "%s", next_dev_name);
+    strncpy(info.if_name, dev_name, IFNAMSIZ);
+    strncpy(info.st_add_netdev_path.next_if_name, next_dev_name, IFNAMSIZ);
     err = ioctl(fd, BCMNET_IOCTL_ADD_NETDEV_PATH, &info);
     close(fd);
     return err;

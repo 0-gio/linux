@@ -170,7 +170,8 @@ static const pmb_init_t xrdp_pmb[] = {
     {"xrdp_rc4", PMB_ADDR_XRDP_RC4, 0xffffffff},
     {"xrdp_rc5", PMB_ADDR_XRDP_RC5, 0xffffffff},
     {"xrdp_rc6", PMB_ADDR_XRDP_RC6, 0xffffffff},
-    {"xrdp_rc7", PMB_ADDR_XRDP_RC7, 0xffffffff}
+    {"xrdp_rc7", PMB_ADDR_XRDP_RC7, 0xffffffff},
+    {"wan",      PMB_ADDR_WAN,      PMB_NO_RESET}
 };
 
 #endif

@@ -35,7 +35,6 @@
 #include "bus_drv.h"
 #include "phy_drv.h"
 #include "phy_drv_mii.h"
-#include <linux/delay.h>
 
 int mii_phyid_get(phy_dev_t *phy_dev, uint32_t *phyid)
 {
@@ -108,7 +107,7 @@ Exit:
 
 int mii_caps_get(phy_dev_t *phy_dev, int caps_type,  uint32_t *pcaps)
 {
-    int ret=0;
+    int ret;
     uint32_t caps = 0;
 
     if (caps_type == CAPS_TYPE_ADVERTISE)
@@ -154,8 +153,6 @@ int mii_caps_get(phy_dev_t *phy_dev, int caps_type,  uint32_t *pcaps)
         uint16_t estatus = 0;
         uint16_t bmsr    = 0;
 
-        caps |= PHY_CAP_PAUSE | PHY_CAP_PAUSE_ASYM | PHY_CAP_REPEATER;
-
         if ((ret = phy_bus_read(phy_dev, MII_BMSR, &bmsr)))
             goto Exit;
 
@@ -171,8 +168,8 @@ int mii_caps_get(phy_dev_t *phy_dev, int caps_type,  uint32_t *pcaps)
         if (bmsr & BMSR_10FULL)             caps |= PHY_CAP_10_FULL;
         if (bmsr & BMSR_100HALF)            caps |= PHY_CAP_100_HALF;
         if (bmsr & BMSR_100FULL)            caps |= PHY_CAP_100_FULL;
-        if (estatus & ESTATUS_1000_THALF)   caps |= PHY_CAP_1000_HALF;
-        if (estatus & ESTATUS_1000_TFULL)   caps |= PHY_CAP_1000_FULL;
+        if (estatus & ESTATUS_1000_THALF)   caps |=  PHY_CAP_1000_HALF;
+        if (estatus & ESTATUS_1000_TFULL)   caps |=  PHY_CAP_1000_FULL;
     }
     else if (caps_type == CAPS_TYPE_LP_ADVERTISED)
     {
@@ -293,32 +290,23 @@ int mii_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex_t duplex)
     switch (speed)
     {
         case PHY_SPEED_AUTO:
-            caps |=  PHY_CAP_10_HALF | PHY_CAP_10_FULL | PHY_CAP_100_HALF | PHY_CAP_100_FULL |
-                PHY_CAP_1000_HALF | PHY_CAP_1000_FULL;
+            caps |=  PHY_CAP_1000_FULL | PHY_CAP_1000_HALF | PHY_CAP_10_HALF | PHY_CAP_10_FULL |
+                PHY_CAP_100_HALF | PHY_CAP_100_FULL;
             break;
         case PHY_SPEED_1000:
-#if defined(DSL_DEVICES)
             caps |= (duplex == PHY_DUPLEX_FULL) ? PHY_CAP_1000_FULL : PHY_CAP_1000_HALF;
+#if defined(DSL_DEVICES)
             break;
-#else
-            caps |= PHY_CAP_1000_HALF | (duplex == PHY_DUPLEX_FULL ? PHY_CAP_1000_FULL : 0);
-            __attribute__ ((__fallthrough__));
 #endif
         case PHY_SPEED_100:
-#if defined(DSL_DEVICES)
             caps |= (duplex == PHY_DUPLEX_FULL) ? PHY_CAP_100_FULL : PHY_CAP_100_HALF;
+#if defined(DSL_DEVICES)
             break;
-#else
-            caps |= PHY_CAP_100_HALF | (duplex == PHY_DUPLEX_FULL ? PHY_CAP_100_FULL : 0);
-            __attribute__ ((__fallthrough__));
 #endif
         case PHY_SPEED_10:
-#if defined(DSL_DEVICES)
             caps |= (duplex == PHY_DUPLEX_FULL) ? PHY_CAP_10_FULL : PHY_CAP_10_HALF;
+#if defined(DSL_DEVICES)
             break;
-#else
-            caps |= PHY_CAP_10_HALF | (duplex == PHY_DUPLEX_FULL ? PHY_CAP_10_FULL : 0);
-            __attribute__ ((__fallthrough__));
 #endif
         default:
             break;
@@ -333,34 +321,15 @@ Exit:
     return ret;
 }
 
-#define BMCR_RESET_RETRIES 10000
-
 int mii_init(phy_dev_t *phy_dev)
 {
     int ret;
     phy_speed_t speed = PHY_SPEED_100;
     phy_duplex_t duplex = PHY_DUPLEX_FULL;
-    uint16_t bmcr = 0;
-    int i;
 
     /* Reset phy */
     if ((ret = phy_bus_write(phy_dev, MII_BMCR, BMCR_RESET)))
         goto Exit;
-
-    /* Verify that the reset completed */
-    i = BMCR_RESET_RETRIES;
-    do
-    {
-        udelay(10);
-        ret = phy_bus_read(phy_dev, MII_BMCR, &bmcr);
-    } while (!ret && i-- && bmcr & BMCR_RESET);
-
-    if (bmcr & BMCR_RESET)
-    {
-        printk("Failed to reset PHY address 0x%x\n", phy_dev->addr);
-        ret = -1;
-        goto Exit;
-    }
 
     if ((ret = mii_caps_set(phy_dev, PHY_CAP_AUTONEG | PHY_CAP_PAUSE | PHY_CAP_REPEATER)))
         goto Exit;

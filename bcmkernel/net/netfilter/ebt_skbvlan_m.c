@@ -111,6 +111,7 @@ static bool getvlantag(const struct sk_buff *skb, __u32 expect_tag, __u8 layer, 
 static bool
 ebt_skbvlan_mt(const struct sk_buff *skb, struct xt_action_param *par)
 {
+#if IS_ENABLED(CONFIG_BCM_VLAN)
 	const struct ebt_skbvlan_m_info *info = par->matchinfo;
 	unsigned short id;    
 	unsigned char  prio;  
@@ -163,6 +164,9 @@ ebt_skbvlan_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		EXIT_ON_MISMATCH_VLANTAG(3, 1);
 
 	return true;
+#else
+   return false;
+#endif
 }
 
 static int ebt_skbvlan_mt_check(const struct xt_mtchk_param *par)

@@ -1,7 +1,8 @@
 #include "47622.dtsi"
 
+#define HS_SPIM_SPI			36
+
 / {
-	compat_chip_id = <0x47622>;
     memory_controller {
         memcfg = <(BP_DDR_TYPE_DDR4           | \
                    BP_DDR_SPEED_1067_15_15_15 | \
@@ -14,7 +15,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		ses_button {
-			ext_irq = <&bca_extintr 4 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 4 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -25,6 +26,7 @@
 
 &hsspi {
 	spi-max-frequency = <67000000>;
+	interrupts = <GIC_SPI HS_SPIM_SPI IRQ_TYPE_LEVEL_HIGH>;
 	status = "okay";
 	flash: m25p80@0 {
 		status = "okay";
@@ -45,15 +47,11 @@
 };
 
 &mdio {
-    /* Port PHY mapping:
-            port_sysp0 <-->  phy_gphy
-            port_sysp1 <-->  phy_serdes0 - phy_cascade0
-     */
-	phy_gphy {
+	phy8:8 {
 		status = "okay";
 	};
 
-	phy_cascade0 {
+	phy_cascade0:9 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EXT3";
 		reg = <1>;
@@ -63,7 +61,7 @@
 		status = "okay";
 	};
 
-	phy_serdes0 {
+	phy_serdes0:6 {
 		phy-handle = <&phy_cascade0>;
 		status = "okay";
 	};
@@ -74,34 +72,13 @@
 	pinctrl-0 = <&a_rgmii_mdc_pin_68 &a_rgmii_mdio_pin_69>; 
 	ports {
 		/* fixed port configuration */
-		port_sysp0 {
-			phy-handle = <&phy_gphy>;
-			network-leds = <&led0 &led3>;
+		sysp_port0@0 {
+			phy-handle = <&phy8>;
 			status = "okay";
 		};
-		port_sysp1 {
+		sysp_port1@1 {
 			phy-handle = <&phy_serdes0>;
 			status = "okay";
 		};
 	};
 };
-
-&led_ctrl {
-	led0: port_0-led-0-pin_0 {
-		active_low;
-		link = <(LED_SPEED_1G)>;
-		status = "okay";
-	};
-	led3: port_0-led-3-pin_3 {
-		active_low;
-		activity = <LED_SPEED_GBE>;
-		status = "okay";
-	};
-};
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	status = "okay";
-};
-#endif
-

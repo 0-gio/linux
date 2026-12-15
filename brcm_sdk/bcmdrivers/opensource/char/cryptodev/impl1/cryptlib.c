@@ -23,6 +23,7 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
  */
 
+#include <linux/crypto.h>
 #include <linux/mm.h>
 #include <linux/highmem.h>
 #include <linux/ioctl.h>
@@ -36,11 +37,15 @@
 #include <linux/rtnetlink.h>
 #include <crypto/authenc.h>
 #include "cryptodev_int.h"
-#include "cipherapi.h"
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
-extern const struct crypto_type crypto_givcipher_type;
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,19,0))
+#include <crypto/skcipher.h>
 #endif
+
+
+struct cryptodev_result {
+	struct completion completion;
+	int err;
+};
 
 static void cryptodev_complete(struct crypto_async_request *req, int err)
 {
@@ -124,19 +129,6 @@ error:
 	return ret;
 }
 
-/* Was correct key length supplied? */
-static int check_key_size(size_t keylen, const char *alg_name,
-			  unsigned int min_keysize, unsigned int max_keysize)
-{
-	if (max_keysize > 0 && unlikely((keylen < min_keysize) ||
-					(keylen > max_keysize))) {
-		ddebug(1, "Wrong keylen '%zu' for algorithm '%s'. Use %u to %u.",
-		       keylen, alg_name, min_keysize, max_keysize);
-		return -EINVAL;
-	}
-
-	return 0;
-}
 
 int cryptodev_cipher_init(struct cipher_data *out, const char *alg_name,
 				uint8_t *keyp, size_t keylen, int stream, int aead)
@@ -144,56 +136,61 @@ int cryptodev_cipher_init(struct cipher_data *out, const char *alg_name,
 	int ret;
 
 	if (aead == 0) {
-		unsigned int min_keysize, max_keysize;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0))
-		struct crypto_tfm *tfm;
-#else
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
 		struct ablkcipher_alg *alg;
-#endif
 
-		out->async.s = cryptodev_crypto_alloc_blkcipher(alg_name, 0, 0);
+		out->async.s = crypto_alloc_ablkcipher(alg_name, 0, 0);
 		if (unlikely(IS_ERR(out->async.s))) {
 			ddebug(1, "Failed to load cipher %s", alg_name);
 				return -EINVAL;
 		}
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0))
-		tfm = crypto_skcipher_tfm(out->async.s);
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(5, 4, 0))
-		if ((tfm->__crt_alg->cra_type == &crypto_ablkcipher_type)
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0))
-		    || (tfm->__crt_alg->cra_type == &crypto_givcipher_type)
-#endif
-							) {
-			struct ablkcipher_alg *alg;
-
-			alg = &tfm->__crt_alg->cra_ablkcipher;
-			min_keysize = alg->min_keysize;
-			max_keysize = alg->max_keysize;
-		} else
-#endif
-		{
-			struct skcipher_alg *alg;
-
-			alg = crypto_skcipher_alg(out->async.s);
-			min_keysize = alg->min_keysize;
-			max_keysize = alg->max_keysize;
-		}
-#else
 		alg = crypto_ablkcipher_alg(out->async.s);
-		min_keysize = alg->min_keysize;
-		max_keysize = alg->max_keysize;
+		if (alg != NULL) {
+			/* Was correct key length supplied? */
+			if (alg->max_keysize > 0 &&
+					unlikely((keylen < alg->min_keysize) ||
+					(keylen > alg->max_keysize))) {
+				ddebug(1, "Wrong keylen '%zu' for algorithm '%s'. Use %u to %u.",
+						keylen, alg_name, alg->min_keysize, alg->max_keysize);
+				ret = -EINVAL;
+				goto error;
+			}
+		}
+
+		out->blocksize = crypto_ablkcipher_blocksize(out->async.s);
+		out->ivsize = crypto_ablkcipher_ivsize(out->async.s);
+		out->alignmask = crypto_ablkcipher_alignmask(out->async.s);
+
+		ret = crypto_ablkcipher_setkey(out->async.s, keyp, keylen);
+#else
+		struct skcipher_alg *alg;
+
+		out->async.s = crypto_alloc_skcipher(alg_name, 0, CRYPTO_ALG_ASYNC);
+		if (unlikely(IS_ERR(out->async.s))) {
+			ddebug(1, "Failed to load cipher %s", alg_name);
+				return -EINVAL;
+		}
+
+		alg = crypto_skcipher_alg(out->async.s);
+		if (alg != NULL) {
+			/* Was correct key length supplied? */
+			if (alg->max_keysize > 0 &&
+					unlikely((keylen < alg->min_keysize) ||
+					(keylen > alg->max_keysize))) {
+				ddebug(1, "Wrong keylen '%zu' for algorithm '%s'. Use %u to %u.",
+						keylen, alg_name, alg->min_keysize, alg->max_keysize);
+				ret = -EINVAL;
+				goto error;
+			}
+		}
+
+		out->blocksize = crypto_skcipher_blocksize(out->async.s);
+		out->ivsize = crypto_skcipher_ivsize(out->async.s);
+		out->alignmask = crypto_skcipher_alignmask(out->async.s);
+
+		ret = crypto_skcipher_setkey(out->async.s, keyp, keylen);
 #endif
-		ret = check_key_size(keylen, alg_name, min_keysize,
-				     max_keysize);
-		if (ret)
-			goto error;
-
-		out->blocksize = cryptodev_crypto_blkcipher_blocksize(out->async.s);
-		out->ivsize = cryptodev_crypto_blkcipher_ivsize(out->async.s);
-		out->alignmask = cryptodev_crypto_blkcipher_alignmask(out->async.s);
-
-		ret = cryptodev_crypto_blkcipher_setkey(out->async.s, keyp, keylen);
 	} else {
 		out->async.as = crypto_alloc_aead(alg_name, 0, 0);
 		if (unlikely(IS_ERR(out->async.as))) {
@@ -217,19 +214,38 @@ int cryptodev_cipher_init(struct cipher_data *out, const char *alg_name,
 	out->stream = stream;
 	out->aead = aead;
 
-	init_completion(&out->async.result.completion);
+	out->async.result = kzalloc(sizeof(*out->async.result), GFP_KERNEL);
+	if (unlikely(!out->async.result)) {
+		ret = -ENOMEM;
+		goto error;
+	}
+
+	init_completion(&out->async.result->completion);
 
 	if (aead == 0) {
-		out->async.request = cryptodev_blkcipher_request_alloc(out->async.s, GFP_KERNEL);
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+		out->async.request = ablkcipher_request_alloc(out->async.s, GFP_KERNEL);
 		if (unlikely(!out->async.request)) {
 			derr(1, "error allocating async crypto request");
 			ret = -ENOMEM;
 			goto error;
 		}
 
-		cryptodev_blkcipher_request_set_callback(out->async.request,
+		ablkcipher_request_set_callback(out->async.request,
 					CRYPTO_TFM_REQ_MAY_BACKLOG,
-					cryptodev_complete, &out->async.result);
+					cryptodev_complete, out->async.result);
+#else
+		out->async.request = skcipher_request_alloc(out->async.s, GFP_KERNEL);
+		if (unlikely(!out->async.request)) {
+			derr(1, "error allocating async crypto request");
+			ret = -ENOMEM;
+			goto error;
+		}
+
+		skcipher_request_set_callback(out->async.request,
+					CRYPTO_TFM_REQ_MAY_BACKLOG,
+					cryptodev_complete, out->async.result);
+#endif
 	} else {
 		out->async.arequest = aead_request_alloc(out->async.as, GFP_KERNEL);
 		if (unlikely(!out->async.arequest)) {
@@ -240,21 +256,31 @@ int cryptodev_cipher_init(struct cipher_data *out, const char *alg_name,
 
 		aead_request_set_callback(out->async.arequest,
 					CRYPTO_TFM_REQ_MAY_BACKLOG,
-					cryptodev_complete, &out->async.result);
+					cryptodev_complete, out->async.result);
 	}
 
 	out->init = 1;
 	return 0;
 error:
 	if (aead == 0) {
-		cryptodev_blkcipher_request_free(out->async.request);
-		cryptodev_crypto_free_blkcipher(out->async.s);
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+		if (out->async.request)
+			ablkcipher_request_free(out->async.request);
+		if (out->async.s)
+			crypto_free_ablkcipher(out->async.s);
+#else
+		if (out->async.request)
+			skcipher_request_free(out->async.request);
+		if (out->async.s)
+			crypto_free_skcipher(out->async.s);
+#endif
 	} else {
 		if (out->async.arequest)
 			aead_request_free(out->async.arequest);
 		if (out->async.as)
 			crypto_free_aead(out->async.as);
 	}
+	kfree(out->async.result);
 
 	return ret;
 }
@@ -263,8 +289,17 @@ void cryptodev_cipher_deinit(struct cipher_data *cdata)
 {
 	if (cdata->init) {
 		if (cdata->aead == 0) {
-			cryptodev_blkcipher_request_free(cdata->async.request);
-			cryptodev_crypto_free_blkcipher(cdata->async.s);
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+			if (cdata->async.request)
+				ablkcipher_request_free(cdata->async.request);
+			if (cdata->async.s)
+				crypto_free_ablkcipher(cdata->async.s);
+#else
+			if (cdata->async.request)
+				skcipher_request_free(cdata->async.request);
+			if (cdata->async.s)
+				crypto_free_skcipher(cdata->async.s);
+#endif
 		} else {
 			if (cdata->async.arequest)
 				aead_request_free(cdata->async.arequest);
@@ -272,6 +307,7 @@ void cryptodev_cipher_deinit(struct cipher_data *cdata)
 				crypto_free_aead(cdata->async.as);
 		}
 
+		kfree(cdata->async.result);
 		cdata->init = 0;
 	}
 }
@@ -309,13 +345,20 @@ ssize_t cryptodev_cipher_encrypt(struct cipher_data *cdata,
 {
 	int ret;
 
-	reinit_completion(&cdata->async.result.completion);
+	reinit_completion(&cdata->async.result->completion);
 
 	if (cdata->aead == 0) {
-		cryptodev_blkcipher_request_set_crypt(cdata->async.request,
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+		ablkcipher_request_set_crypt(cdata->async.request,
 			(struct scatterlist *)src, dst,
 			len, cdata->async.iv);
-		ret = cryptodev_crypto_blkcipher_encrypt(cdata->async.request);
+		ret = crypto_ablkcipher_encrypt(cdata->async.request);
+#else
+		skcipher_request_set_crypt(cdata->async.request,
+			(struct scatterlist *)src, dst,
+			len, cdata->async.iv);
+		ret = crypto_skcipher_encrypt(cdata->async.request);
+#endif
 	} else {
 		aead_request_set_crypt(cdata->async.arequest,
 			(struct scatterlist *)src, dst,
@@ -323,7 +366,7 @@ ssize_t cryptodev_cipher_encrypt(struct cipher_data *cdata,
 		ret = crypto_aead_encrypt(cdata->async.arequest);
 	}
 
-	return waitfor(&cdata->async.result, ret);
+	return waitfor(cdata->async.result, ret);
 }
 
 ssize_t cryptodev_cipher_decrypt(struct cipher_data *cdata,
@@ -332,12 +375,19 @@ ssize_t cryptodev_cipher_decrypt(struct cipher_data *cdata,
 {
 	int ret;
 
-	reinit_completion(&cdata->async.result.completion);
+	reinit_completion(&cdata->async.result->completion);
 	if (cdata->aead == 0) {
-		cryptodev_blkcipher_request_set_crypt(cdata->async.request,
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+		ablkcipher_request_set_crypt(cdata->async.request,
 			(struct scatterlist *)src, dst,
 			len, cdata->async.iv);
-		ret = cryptodev_crypto_blkcipher_decrypt(cdata->async.request);
+		ret = crypto_ablkcipher_decrypt(cdata->async.request);
+#else
+		skcipher_request_set_crypt(cdata->async.request,
+			(struct scatterlist *)src, dst,
+			len, cdata->async.iv);
+		ret = crypto_skcipher_decrypt(cdata->async.request);
+#endif
 	} else {
 		aead_request_set_crypt(cdata->async.arequest,
 			(struct scatterlist *)src, dst,
@@ -345,7 +395,7 @@ ssize_t cryptodev_cipher_decrypt(struct cipher_data *cdata,
 		ret = crypto_aead_decrypt(cdata->async.arequest);
 	}
 
-	return waitfor(&cdata->async.result, ret);
+	return waitfor(cdata->async.result, ret);
 }
 
 /* Hash functions */
@@ -375,7 +425,13 @@ int cryptodev_hash_init(struct hash_data *hdata, const char *alg_name,
 	hdata->digestsize = crypto_ahash_digestsize(hdata->async.s);
 	hdata->alignmask = crypto_ahash_alignmask(hdata->async.s);
 
-	init_completion(&hdata->async.result.completion);
+	hdata->async.result = kzalloc(sizeof(*hdata->async.result), GFP_KERNEL);
+	if (unlikely(!hdata->async.result)) {
+		ret = -ENOMEM;
+		goto error;
+	}
+
+	init_completion(&hdata->async.result->completion);
 
 	hdata->async.request = ahash_request_alloc(hdata->async.s, GFP_KERNEL);
 	if (unlikely(!hdata->async.request)) {
@@ -386,11 +442,21 @@ int cryptodev_hash_init(struct hash_data *hdata, const char *alg_name,
 
 	ahash_request_set_callback(hdata->async.request,
 			CRYPTO_TFM_REQ_MAY_BACKLOG,
-			cryptodev_complete, &hdata->async.result);
+			cryptodev_complete, hdata->async.result);
+
+	ret = crypto_ahash_init(hdata->async.request);
+	if (unlikely(ret)) {
+		derr(0, "error in crypto_hash_init()");
+		goto error_request;
+	}
+
 	hdata->init = 1;
 	return 0;
 
+error_request:
+	ahash_request_free(hdata->async.request);
 error:
+	kfree(hdata->async.result);
 	crypto_free_ahash(hdata->async.s);
 	return ret;
 }
@@ -398,8 +464,11 @@ error:
 void cryptodev_hash_deinit(struct hash_data *hdata)
 {
 	if (hdata->init) {
-		ahash_request_free(hdata->async.request);
-		crypto_free_ahash(hdata->async.s);
+		if (hdata->async.request)
+			ahash_request_free(hdata->async.request);
+		kfree(hdata->async.result);
+		if (hdata->async.s)
+			crypto_free_ahash(hdata->async.s);
 		hdata->init = 0;
 	}
 }
@@ -423,71 +492,23 @@ ssize_t cryptodev_hash_update(struct hash_data *hdata,
 {
 	int ret;
 
-	reinit_completion(&hdata->async.result.completion);
+	reinit_completion(&hdata->async.result->completion);
 	ahash_request_set_crypt(hdata->async.request, sg, NULL, len);
 
 	ret = crypto_ahash_update(hdata->async.request);
 
-	return waitfor(&hdata->async.result, ret);
+	return waitfor(hdata->async.result, ret);
 }
 
 int cryptodev_hash_final(struct hash_data *hdata, void *output)
 {
 	int ret;
 
-	reinit_completion(&hdata->async.result.completion);
+	reinit_completion(&hdata->async.result->completion);
 	ahash_request_set_crypt(hdata->async.request, NULL, output, 0);
 
 	ret = crypto_ahash_final(hdata->async.request);
 
-	return waitfor(&hdata->async.result, ret);
+	return waitfor(hdata->async.result, ret);
 }
 
-#ifdef CIOCCPHASH
-/* import the current hash state of src to dst */
-int cryptodev_hash_copy(struct hash_data *dst, struct hash_data *src)
-{
-	int ret, statesize;
-	void *statedata = NULL;
-	struct crypto_tfm *tfm;
-
-	if (unlikely(src == NULL || !src->init ||
-		     dst == NULL || !dst->init)) {
-		return -EINVAL;
-	}
-
-	reinit_completion(&src->async.result.completion);
-
-	statesize = crypto_ahash_statesize(src->async.s);
-	if (unlikely(statesize <= 0)) {
-		return -EINVAL;
-	}
-
-	statedata = kzalloc(statesize, GFP_KERNEL);
-	if (unlikely(statedata == NULL)) {
-		return -ENOMEM;
-	}
-
-	ret = crypto_ahash_export(src->async.request, statedata);
-	if (unlikely(ret < 0)) {
-		if (unlikely(ret == -ENOSYS)) {
-			tfm = crypto_ahash_tfm(src->async.s);
-			derr(0, "cryptodev_hash_copy: crypto_ahash_export not implemented for "
-				"alg='%s', driver='%s'", crypto_tfm_alg_name(tfm),
-				crypto_tfm_alg_driver_name(tfm));
-		}
-		goto out;
-	}
-
-	ret = crypto_ahash_import(dst->async.request, statedata);
-	if (unlikely(ret == -ENOSYS)) {
-		tfm = crypto_ahash_tfm(dst->async.s);
-		derr(0, "cryptodev_hash_copy: crypto_ahash_import not implemented for "
-			"alg='%s', driver='%s'", crypto_tfm_alg_name(tfm),
-			crypto_tfm_alg_driver_name(tfm));
-	}
-out:
-	kfree(statedata);
-	return ret;
-}
-#endif /* CIOCCPHASH */

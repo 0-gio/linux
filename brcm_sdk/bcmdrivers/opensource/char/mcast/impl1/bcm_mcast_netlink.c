@@ -433,7 +433,7 @@ static int bcm_mcast_netlink_process_igmp_snoop_entry(struct nlmsghdr *nlh, unsi
                                   snoop_entry->rep_proto_ver,
                                   filter_mode, 
                                   snoop_entry->tci,
-                                  snoop_entry->wan_info[idx].mcast_vlan,
+                                  snoop_entry->grpVid,
                                   &snoop_entry->src,
                                   snoop_entry->lanppp,
                                   snoop_entry->excludePort,
@@ -453,12 +453,6 @@ static int bcm_mcast_netlink_process_igmp_snoop_entry(struct nlmsghdr *nlh, unsi
        __logInfo("No entries in WAN info array");
    }
 
-   if (pif->igmp_hostctl)
-   {
-       __logInfo("Host control mode no need to handle LAN2LAN mcast!");
-       goto igmp_snoop_exit;
-   }
-
    /* Create/Delete LAN2LAN snooping entry */
    if((snoop_entry->mode == BCM_MCAST_SNOOP_IN_CLEAR) ||
       (snoop_entry->mode == BCM_MCAST_SNOOP_EX_CLEAR)) 
@@ -466,7 +460,7 @@ static int bcm_mcast_netlink_process_igmp_snoop_entry(struct nlmsghdr *nlh, unsi
        bcm_mcast_igmp_remove(pif->dev,
                              pif,
                              to_dev, 
-                             &snoop_entry->rxGrp, 
+                             &snoop_entry->txGrp, 
                              &snoop_entry->txGrp, 
                              &snoop_entry->rep, 
                              filter_mode, 
@@ -480,22 +474,21 @@ static int bcm_mcast_netlink_process_igmp_snoop_entry(struct nlmsghdr *nlh, unsi
                           pif,
                           to_dev, 
                           to_accel_dev, 
-                          &snoop_entry->rxGrp, 
+                          &snoop_entry->txGrp, 
                           &snoop_entry->txGrp, 
                           &snoop_entry->rep,
                           snoop_entry->repMac,
                           snoop_entry->rep_proto_ver,
                           filter_mode, 
                           snoop_entry->tci,
-                          BCM_MCAST_INVALID_VID,
+                          snoop_entry->grpVid,
                           &snoop_entry->src,
                           snoop_entry->lanppp,
-                          snoop_entry->excludePort,
-                          snoop_entry->enRtpSeqCheck,
+                          -1,
+                          0,
                           info);
    }
 
-igmp_snoop_exit:
    dev_put(to_dev);
    if (to_accel_dev)
    {
@@ -623,7 +616,7 @@ static int bcm_mcast_netlink_process_mld_snoop_entry(struct nlmsghdr *nlh, unsig
                                  snoop_entry->rep_proto_ver,
                                  filter_mode, 
                                  snoop_entry->tci, 
-                                 snoop_entry->wan_info[idx].mcast_vlan,
+                                 snoop_entry->grpVid,
                                  &snoop_entry->src,
                                  snoop_entry->lanppp,
                                  info);
@@ -639,12 +632,6 @@ static int bcm_mcast_netlink_process_mld_snoop_entry(struct nlmsghdr *nlh, unsig
    if (!dbgVar) 
    {
        __logInfo("No entries in WAN info array");
-   }
-
-   if (pif->mld_hostctl)
-   {
-       __logInfo("Host control mode no need to handle LAN2LAN mcast!");
-       goto mld_snoop_exit;
    }
 
    /* Create/Delete LAN2LAN snooping entry*/
@@ -673,13 +660,11 @@ static int bcm_mcast_netlink_process_mld_snoop_entry(struct nlmsghdr *nlh, unsig
                          snoop_entry->rep_proto_ver,
                          filter_mode, 
                          snoop_entry->tci, 
-                         BCM_MCAST_INVALID_VID,
+                         snoop_entry->grpVid,
                          &snoop_entry->src,
                          snoop_entry->lanppp,
                          info);
    }
-   
-mld_snoop_exit:
    dev_put(to_dev);
    if (to_accel_dev) 
    {
@@ -689,45 +674,6 @@ mld_snoop_exit:
 #endif
    return 0;
 }
-
-#if defined(CC_MCAST_HOST_CLIENT_SUPPORT)
-static int bcm_mcast_netlink_process_host_client_entry(struct nlmsghdr *nlh, unsigned char *pdata)
-{
-   t_BCM_MCAST_HOST_CLIENT_ENTRY *hc_entry;
-
-   rcu_read_lock();
-   /* make sure length is correct, read is not accepted */
-   if ( (nlh->nlmsg_len != NLMSG_SPACE(sizeof(*hc_entry))) ||
-        ((NLM_F_CREATE|NLM_F_REPLACE|NLM_F_REQUEST) != nlh->nlmsg_flags) )
-   {
-      rcu_read_unlock();
-      return -EINVAL;
-   }
-
-   hc_entry = (t_BCM_MCAST_HOST_CLIENT_ENTRY *)pdata;
-
-   if (hc_entry->isAdd)
-   {
-       bcm_mcast_hostclient_entry_add(&hc_entry->grp,
-                                      &hc_entry->src,
-                                      hc_entry->wan_info);
-   }
-   else
-   {
-       bcm_mcast_hostclient_entry_remove(&hc_entry->grp, 
-                                         &hc_entry->src);
-   }
-
-   rcu_read_unlock();
-   return 0;
-}
-#else
-static int bcm_mcast_netlink_process_host_client_entry(struct nlmsghdr *nlh, unsigned char *pdata)
-{
-   __logError("Host Client support not available");
-   return 0;
-}
-#endif
 
 static int bcm_mcast_netlink_process_if_change(struct nlmsghdr *nlh, unsigned char *pdata)
 {
@@ -1135,100 +1081,6 @@ static int bcm_mcast_netlink_process_snoop_cfg(struct nlmsghdr *nlh, unsigned ch
    return ret;
 }
 
-static int bcm_mcast_netlink_process_hostctl_cfg(struct nlmsghdr *nlh, unsigned char *pdata)
-{
-   t_BCM_MCAST_HOSTCTL_CFG *cfg;
-   bcm_mcast_ifdata      *pif;
-   int                    ret = 0;
-
-   /* make sure length is correct */
-   if ( nlh->nlmsg_len != NLMSG_SPACE(sizeof(*cfg)) )
-   {
-       return -EINVAL;
-   }
-
-   cfg = (t_BCM_MCAST_HOSTCTL_CFG *)pdata;
-   rcu_read_lock();
-   pif = bcm_mcast_if_lookup(cfg->ifi);
-   if( NULL == pif )
-   {
-       rcu_read_unlock();
-       __logError("interface %d could not be found", cfg->ifi);
-       return -EINVAL;
-   }
-
-   do
-   {
-      /* write request */
-      if ( (NLM_F_CREATE|NLM_F_REPLACE|NLM_F_REQUEST) == nlh->nlmsg_flags )
-      {
-         if ( (cfg->enable > BCM_MCAST_SNOOPING_DISABLED_HOSTCTL_ENABLED) || 
-              ((cfg->proto != BCM_MCAST_PROTO_IPV4) &&
-               (cfg->proto != BCM_MCAST_PROTO_IPV6)) )
-         {
-            ret = -EINVAL;
-            break;
-         }
-
-         do
-         {
-#if defined(CONFIG_BR_IGMP_SNOOP)
-            if ( cfg->proto == BCM_MCAST_PROTO_IPV4 )
-            {
-               pif->igmp_hostctl = cfg->enable;
-               break;
-            }
-#endif
-#if defined(CONFIG_BR_MLD_SNOOP)
-            if ( cfg->proto == BCM_MCAST_PROTO_IPV6 )
-            {
-               pif->mld_hostctl = cfg->enable;
-               break;
-            }
-#endif
-         } while (0);
-      }
-      else if ( NLM_F_REQUEST == nlh->nlmsg_flags )
-      {
-         t_BCM_MCAST_HOSTCTL_CFG rsp;
-         if ( (cfg->proto != BCM_MCAST_PROTO_IPV4) &&
-              (cfg->proto != BCM_MCAST_PROTO_IPV6) )
-         {
-            ret = -EINVAL;
-            break;
-         }
-
-         rsp.proto = cfg->proto;
-         rsp.ifi = cfg->ifi;
-#if defined(CONFIG_BR_IGMP_SNOOP)
-         if ( cfg->proto == BCM_MCAST_PROTO_IPV4 )
-         {
-            rsp.enable = pif->igmp_hostctl;
-         }
-         else
-#endif
-#if defined(CONFIG_BR_MLD_SNOOP)
-         if ( cfg->proto == BCM_MCAST_PROTO_IPV6 )
-         {
-            rsp.enable = pif->mld_hostctl;
-         }
-         else
-#endif
-         {
-            rsp.enable = 0;
-         }
-         bcm_mcast_netlink_send(nlh->nlmsg_pid, BCM_MCAST_MSG_HOSTCTL_CFG, &rsp, sizeof(rsp));         
-      }
-      else
-      {
-         ret = -EINVAL;
-         break;
-      }
-   } while (0);
-   rcu_read_unlock();
-   return ret;
-}
-
 static int bcm_mcast_netlink_process_proto_rate_limit(struct nlmsghdr *nlh, unsigned char *pdata)
 {
    t_BCM_MCAST_PROTO_RATE_LIMIT *cfg;
@@ -1430,7 +1282,7 @@ static int bcm_mcast_netlink_process_ignore_group_list(struct nlmsghdr *nlh, uns
 static int bcm_mcast_netlink_process_blog_enable(struct nlmsghdr *nlh, unsigned char *pdata)
 {
 #if defined(CONFIG_BR_IGMP_SNOOP) || defined(CONFIG_BR_MLD_SNOOP)
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
     t_BCM_MCAST_BLOG_ENABLE *pq;
 
     /* make sure length is correct, read is not accepted */
@@ -1526,7 +1378,6 @@ process_rcv_func bcm_mcast_netlink_dispatch[BCM_MCAST_NR_MSGTYPES] =
    [BCM_MCAST_MSG_CONTROLS_ADMISSION   - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_set_admission_control,
    [BCM_MCAST_MSG_ADMISSION_RESULT     - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_admission_result,
    [BCM_MCAST_MSG_SNOOP_CFG            - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_snoop_cfg,
-   [BCM_MCAST_MSG_HOSTCTL_CFG          - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_hostctl_cfg,
    [BCM_MCAST_MSG_PROTO_RATE_LIMIT_CFG - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_proto_rate_limit,
    [BCM_MCAST_MSG_IGNORE_GROUP_LIST    - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_ignore_group_list,
    [BCM_MCAST_MSG_IGMP_DROP_GROUP      - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_igmp_drop_group,
@@ -1536,7 +1387,6 @@ process_rcv_func bcm_mcast_netlink_dispatch[BCM_MCAST_NR_MSGTYPES] =
    [BCM_MCAST_MSG_OVS_BRINFO_UPDATE    - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_ovs_brinfo_update,
    [BCM_MCAST_MSG_IGMP_PURGE_GRP_REPORTER  - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_igmp_purge_grp_reporter,
    [BCM_MCAST_MSG_MLD_PURGE_GRP_REPORTER   - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_mld_purge_grp_reporter,
-   [BCM_MCAST_MSG_HOST_CLIENT_ENTRY_UPDATE - BCM_MCAST_MSG_BASE] = bcm_mcast_netlink_process_host_client_entry,
 };
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,19,0))
@@ -1630,9 +1480,9 @@ void bcm_mcast_notify_event(int event, int proto, void *grp_entry, void *rep_ent
          notify.ifindex = grp6->dst_dev->ifindex;
          notify.proto = proto;
          memcpy(&notify.repMac[0], &rep6->repMac[0], ETH_ALEN);
-         BCM_MCAST_IN6_ASSIGN_ADDR(&notify.ipv6grp, &grp6->grp);
-         BCM_MCAST_IN6_ASSIGN_ADDR(&notify.ipv6src, &grp6->src_entry.src);
-         BCM_MCAST_IN6_ASSIGN_ADDR(&notify.ipv6rep, &rep6->rep);
+         BCM_IN6_ASSIGN_ADDR(&notify.ipv6grp, &grp6->grp);
+         BCM_IN6_ASSIGN_ADDR(&notify.ipv6src, &grp6->src_entry.src);
+         BCM_IN6_ASSIGN_ADDR(&notify.ipv6rep, &rep6->rep);
          raw_notifier_call_chain(&mcast_ctrl->mcast_snooping_chain, event, &notify);
       }
    }

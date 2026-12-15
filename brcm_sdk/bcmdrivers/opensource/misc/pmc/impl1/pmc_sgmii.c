@@ -28,14 +28,11 @@ written consent.
 */
 
 #include "pmc_drv.h"
-#include "pmc_wan.h"
 #include "BPCM.h"
 
 int sgmii_bpcm_init(void)
 {
     uint32_t data;
-
-    pmc_wan_interface_power_control(WAN_INTF_MAIN, 1);
 
     ReadBPCMRegister(PMB_ADDR_WAN, 0x10, &data);
     data |= (1 << 5); // sgmii_z2_serdes_reset_n

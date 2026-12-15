@@ -34,10 +34,9 @@ written consent.
 
 #include <linux/netfilter.h>
 #include <linux/skbuff.h>
-#include "br_private.h"
 
 unsigned int mcast_receive(struct sk_buff *skb);
-unsigned int mcast_should_deliver(const struct sk_buff *skb, const struct net_bridge_port *p);
+unsigned int mcast_should_deliver(struct sk_buff *skb, const struct nf_hook_state *state);
 
 #else /* !(CONFIG_BCM_MCAST || CONFIG_BCM_MCAST_MODULE) */
 

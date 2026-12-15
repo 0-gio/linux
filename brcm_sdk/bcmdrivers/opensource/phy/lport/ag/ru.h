@@ -41,7 +41,6 @@
 #include "ru_config.h"
 #include "ru_types.h"
 #include "ru_chip.h"
-#include "memory_access.h"
 
 /**
  * \brief Write a register

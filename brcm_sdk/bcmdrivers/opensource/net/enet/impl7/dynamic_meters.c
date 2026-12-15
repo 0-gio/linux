@@ -31,7 +31,6 @@
 #include <rdpa_api.h>
 #include <linux/kthread.h>
 #include <linux/proc_fs.h>
-#include <linux/version.h>
 
 #define RDPA_ACCUMULATED_COUNTERS
 
@@ -39,6 +38,7 @@ typedef struct {
      struct task_struct *poll_thread;
      bdmf_object_handle cpu_obj;
      int watch_qid;
+     rdpa_traffic_dir dir;
      int index; /* meter object index */
      int meter_no_drop_time; /* time interval there was no meter drops */
      int no_queued_time; /* time interval there was no queued packets */
@@ -51,7 +51,8 @@ typedef struct {
 
 } dyn_meter_data_t;
 
-static dyn_meter_data_t dyn_meter_data = {.index = -1};
+static dyn_meter_data_t dyn_meter_data_us = {.index = -1};
+static dyn_meter_data_t dyn_meter_data_ds = {.index = -1};
 
 typedef struct {
     union {
@@ -117,12 +118,12 @@ char *config_names[][2] = {
 static void reason_meter_set(dyn_meter_data_t *meter)
 {
     rdpa_cpu_reason_index_t reason_cfg_idxes[] = {
-          {.reason = rdpa_cpu_rx_reason_ip_flow_miss},
-          {.reason = rdpa_cpu_rx_reason_unknown_sa},
-          {.reason = rdpa_cpu_rx_reason_ip_frag}
+          {.dir = rdpa_dir_us, .reason = rdpa_cpu_rx_reason_ip_flow_miss},
+          {.dir = rdpa_dir_us, .reason = rdpa_cpu_rx_reason_unknown_sa},
+          {.dir = rdpa_dir_us, .reason = rdpa_cpu_rx_reason_unknown_da},
+          {.dir = rdpa_dir_us, .reason = rdpa_cpu_rx_reason_ip_frag}
         };
     rdpa_cpu_reason_cfg_t reason_cfg = {};
-    bdmf_object_handle port = NULL;
     int rc;
     int i;
 
@@ -134,43 +135,51 @@ static void reason_meter_set(dyn_meter_data_t *meter)
             return;
         }
         reason_cfg.meter = meter->index;
+        reason_cfg_idxes[i].dir = meter->dir;
+        if (reason_cfg_idxes[i].reason == rdpa_cpu_rx_reason_unknown_da)
+        {
+            if (reason_cfg_idxes[i].dir == rdpa_dir_us)
+            {
+                reason_cfg.meter_ports = rdpa_ports_all_lan();    
+            }
+            else
+            {
+                reason_cfg.meter_ports = RDPA_PORT_ALL_WAN;
+            }
+        }
         if ((rc = rdpa_cpu_reason_cfg_set(meter->cpu_obj, &reason_cfg_idxes[i], &reason_cfg)))
         {
             printk("%s: failed to set CPU rx reason cfg; rc %d\n", __func__, rc);
             return;
         }
     }
-    /* set port-port meter for unknown_da */
-    while((port = bdmf_get_next(rdpa_port_drv(), port, NULL)))
-    {
-        rdpa_port_cpu_meter_set(port, rdpa_port_meter_unknown_da, meter->index);
-    }
 }
 
 static void new_meter_set(dyn_meter_data_t *meter)
 {
-    rdpa_cpu_meter_cfg_t dummy;
-    rdpa_cpu_meter_cfg_t meter_cfg = {};
-    bdmf_index idx = 0;
-    int rc = BDMF_ERR_OK;
+    rdpa_cpu_meter_cfg_t meter_cfg;
+    rdpa_dir_index_t dir_idx = {.index = -1};
 
-    for (idx = 0; idx < RDPA_CPU_MAX_METERS; idx++)
-    {
-        rc = rdpa_cpu_meter_cfg_get(meter->cpu_obj, idx, &dummy);
-        if (rc == BDMF_ERR_NOENT)
-            break; /* Found available slot */
-    }
-    if (idx == RDPA_CPU_MAX_METERS)
+    int rc = BDMF_ERR_OK;
+    rdpa_cpu_meter_cfg_t dummy;
+
+
+    dir_idx.dir = meter->dir;
+    for (rc = rdpa_cpu_meter_cfg_get_next(meter->cpu_obj, &dir_idx);
+            rc != BDMF_ERR_NO_MORE && rdpa_cpu_meter_cfg_get(meter->cpu_obj, &dir_idx, &dummy) != BDMF_ERR_NOENT;
+            rc = rdpa_cpu_meter_cfg_get_next(meter->cpu_obj, &dir_idx));
+
+    if (rc == BDMF_ERR_NO_MORE)
     {
         printk_once("%s: can't find free meter object\n", __func__);
         return;
     }
-    log_debug("found free meter id %ld\n", idx);
+    meter->index = dir_idx.index;
+    log_debug("found free meter id %ld\n", dir_idx.index);
 
     meter->prev_rate = meter->rate = meter_cfg.sir = meter_cfg.burst_size = config.initial_rate;
     meter->meter_no_drop_time = 0;
-    meter->index = idx;
-    rdpa_cpu_meter_cfg_set(meter->cpu_obj, idx , &meter_cfg);
+    rdpa_cpu_meter_cfg_set(meter->cpu_obj, &dir_idx , &meter_cfg);
 
     reason_meter_set(meter);
 }
@@ -178,12 +187,14 @@ static void new_meter_set(dyn_meter_data_t *meter)
 static void meter_rate_modify(dyn_meter_data_t *meter, uint32_t rate)
 {
     rdpa_cpu_meter_cfg_t meter_cfg = {};
+    rdpa_dir_index_t dir_idx = {.dir = rdpa_dir_us};
     int ret;
 
     rate -= (rate % RDPA_CPU_METER_SR_QUANTA); /* align */
     meter_cfg.sir = meter_cfg.burst_size = rate;
+    dir_idx.index = meter->index;
 
-    if ((ret = rdpa_cpu_meter_cfg_set(meter->cpu_obj, meter->index , &meter_cfg)))
+    if ((ret = rdpa_cpu_meter_cfg_set(meter->cpu_obj, &dir_idx , &meter_cfg)))
     {
         printk_once("%s: rdpa_cpu_meter_cfg_set failed with %d\n", __func__, ret);
         return;
@@ -207,21 +218,23 @@ static void meter_rate_modify(dyn_meter_data_t *meter, uint32_t rate)
 
 static uint32_t meter_drop_counter_get(dyn_meter_data_t *meter)
 {
-    bdmf_number dropped = 0;
+    uint32_t dropped = 0;
+    rdpa_dir_index_t dir_idx = {.dir = rdpa_dir_us, .index = meter->index};
     int rc;
 
-    if ((rc = rdpa_cpu_meter_stat_get(meter->cpu_obj, meter->index, &dropped)))
+    dir_idx.dir = meter->dir;
+    if ((rc = rdpa_cpu_meter_stat_get(meter->cpu_obj, &dir_idx, (bdmf_number *)&dropped)))
         printk("%s: failed to get meter stats; rc %d\n", __func__, rc);
 
 #ifdef RDPA_ACCUMULATED_COUNTERS
     {
         uint32_t prev_dropped = meter->dropped_cnt;
 
-        meter->dropped_cnt = (uint32_t)dropped;
+        meter->dropped_cnt = dropped;
         return dropped - prev_dropped;
     }
 #else
-    return (uint32_t)dropped;
+    return dropped;
 #endif
 }
 
@@ -339,7 +352,8 @@ static void no_drop_time_upd(dyn_meter_data_t *meter)
 
 static int dyn_meter_poll_handler(void *arg)
 {
-    dyn_meter_data_t *meter = &dyn_meter_data;
+    dyn_meter_data_t *meter_us = &dyn_meter_data_us;
+    dyn_meter_data_t *meter_ds = &dyn_meter_data_ds;
 
     while (!kthread_should_stop())
     {
@@ -351,34 +365,39 @@ static int dyn_meter_poll_handler(void *arg)
         if (!config.enabled)
             continue;
 
-        if (queue_counters_get(meter, &dropped, &queued))  /* both meters monitor the same queue */
+        if (queue_counters_get(meter_us, &dropped, &queued))  /* both meters monitor the same queue */
             continue;
 
         if (dropped > config.drop_threshold)
         {
-            rate_decrease_on_drops(meter);
+            rate_decrease_on_drops(meter_us);
+            rate_decrease_on_drops(meter_ds);
 
             log_debug("Drops %d", dropped);
         }
         else
         {
             /* No queue drops - try to increase the rate or to remove the meter */
-            if (meter->index == -1)
+            if (meter_us->index == -1)
                 continue;
 
-            if (!meter_drop_counter_get(meter))
+            if (!meter_drop_counter_get(meter_us) &&
+                !meter_drop_counter_get(meter_ds))
             {
-                no_drop_time_upd(meter);
+                no_drop_time_upd(meter_us);
+                no_drop_time_upd(meter_ds);
 
-                if (meter->meter_no_drop_time < config.meter_remove_timeout_ms)
+                if (meter_us->meter_no_drop_time < config.meter_remove_timeout_ms)
                     continue;
 
-                meter_remove(meter);
-                log_debug("Removing meter; meter_no_drop_time %d\n", meter->meter_no_drop_time);
+                meter_remove(meter_us);
+                meter_remove(meter_ds);
+                log_debug("Removing meter; meter_no_drop_time %d\n", meter_us->meter_no_drop_time);
             }
             else
             {
-                rate_increase_on_no_drops(meter, queued);
+                rate_increase_on_no_drops(meter_us, queued);
+                rate_increase_on_no_drops(meter_ds, queued);
             }
         }
     }
@@ -396,47 +415,35 @@ static int config_param_index_get(char *name)
     return config_names[i][CONFIG_NAME_ID] ? i : -1;
 }
 
-static ssize_t help_read(struct file *file, char __user *buff, size_t len, loff_t *offset)
+static ssize_t help_read(struct file *file, char *buff, size_t len, loff_t *offset)
 {
     int i;
-    char outbuf[1536];
-    int sz = sizeof(outbuf);
 
     if (*offset)
         return 0;
 
     for (i = 0; config_names[i][CONFIG_NAME_ID] && *offset < (len - 64); i++)
-        *offset += snprintf(outbuf + *offset, sz - *offset, "%s: %s\n",  config_names[i][CONFIG_NAME_ID], config_names[i][CONFIG_HELP_ID]);
-
-    if (copy_to_user(buff, outbuf, *offset))
-        return -EFAULT;
+        *offset += sprintf(buff + *offset, "%s: %s\n",  config_names[i][CONFIG_NAME_ID], config_names[i][CONFIG_HELP_ID]);
 
     return *offset;
 }
 
-static ssize_t stats_read(struct file *file, char __user *buff, size_t len, loff_t *offset)
+static ssize_t stats_read(struct file *file, char *buff, size_t len, loff_t *offset)
 {
-    char outbuf[256];
-    int sz = sizeof(outbuf);
-
     if (*offset)
         return 0;
 
-    *offset = snprintf(outbuf, sz, "Dynamic meter statistics (clear on read):\n\tRate down: %u\n\tRate up: %u\n\tMeter remove: %u\n", 
+    *offset = sprintf(buff, "Dynamic meter statistics (clear on read):\n\tRate down: %u\n\tRate up: %u\n\tMeter remove: %u\n", 
             stats.rate_down, stats.rate_up, stats.meter_clear);
 
     stats.rate_down = stats.rate_up = stats.meter_clear = 0;
-    if (copy_to_user(buff, outbuf, *offset))
-        return -EFAULT;
 
     return *offset;
 }
 
-static ssize_t config_get(struct file *file, char __user *buff, size_t len, loff_t *offset)
+static ssize_t config_get(struct file *file, char *buff, size_t len, loff_t *offset)
 {
     int i;
-    char outbuf[64];
-    int sz = sizeof(outbuf);
 
     if (*offset)
         return 0;
@@ -444,9 +451,7 @@ static ssize_t config_get(struct file *file, char __user *buff, size_t len, loff
     if ((i = config_param_index_get(file->f_path.dentry->d_iname)) == -1)
         return 0;
 
-    *offset = snprintf(outbuf, sz, "%u\n", config.param[i]);
-    if (copy_to_user(buff, outbuf, *offset))
-        return -EFAULT;
+    *offset = sprintf(buff, "%u\n", config.param[i]);
 
     return *offset;
 }
@@ -468,29 +473,17 @@ static ssize_t config_set(struct file *file, const char *buff, size_t len, loff_
     ret = sscanf(input, "%u", &config.param[i]);
     printk("\n%s changed to %d\n", config_names[i][CONFIG_NAME_ID], config.param[i]);
 
-    if (!config.enabled && (dyn_meter_data.index != -1))
+    if (!config.enabled && 
+      ((dyn_meter_data_us.index != -1) || (dyn_meter_data_ds.index != -1)))
     {
-        log_debug("Removing meter %d\n", dyn_meter_data.index);
-        meter_remove(&dyn_meter_data);
+        log_debug("Removing meter %d and %d\n", dyn_meter_data_us.index, dyn_meter_data_ds.index);
+        meter_remove(&dyn_meter_data_us);
+        meter_remove(&dyn_meter_data_ds);
     }
 
     return len;
 }
 
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
-static struct proc_ops config_proc_ops = {
-    .proc_read  = config_get,
-    .proc_write = config_set,
-};
-
-static struct proc_ops help_proc_ops = {
-    .proc_read  = help_read,
-};
-
-static struct proc_ops stats_proc_ops = {
-    .proc_read  = stats_read,
-};
-#else
 static struct file_operations config_proc_ops = {
     .read  = config_get,
     .write = config_set,
@@ -503,7 +496,6 @@ static struct file_operations help_proc_ops = {
 static struct file_operations stats_proc_ops = {
     .read  = stats_read,
 };
-#endif
 
 static void proc_entries_create(void)
 {
@@ -523,22 +515,28 @@ void dynamic_meters_init(bdmf_object_handle cpu_obj, int watch_qid)
     rdpa_cpu_port cpu_port;
 
     /* only 1 CPU object is supported for now */
-    if (dyn_meter_data.poll_thread)
+    if (dyn_meter_data_us.poll_thread)
         return;
 
     proc_entries_create();
 
-    dyn_meter_data.cpu_obj = cpu_obj;
-    dyn_meter_data.watch_qid = watch_qid;
+    dyn_meter_data_us.cpu_obj = cpu_obj;
+    dyn_meter_data_us.watch_qid = watch_qid;
+
+    dyn_meter_data_ds.cpu_obj = cpu_obj;
+    dyn_meter_data_ds.watch_qid = watch_qid;
+
+    dyn_meter_data_us.dir = rdpa_dir_us;
+    dyn_meter_data_ds.dir = rdpa_dir_ds;
 
     rdpa_cpu_index_get(cpu_obj, &cpu_port);
 
     printk("Creating dynamic meter on cpu/index=%d queue %d\n", cpu_port, watch_qid);
-    dyn_meter_data.poll_thread = kthread_run(dyn_meter_poll_handler, cpu_obj, "dyn_meter_poll");
+    dyn_meter_data_us.poll_thread = kthread_run(dyn_meter_poll_handler, cpu_obj, "dyn_meter_poll");
 }
 
 void dynamic_meters_uninit(bdmf_object_handle cpu_obj)
 {
-    kthread_stop(dyn_meter_data.poll_thread);
-    dyn_meter_data.poll_thread = NULL;
+    kthread_stop(dyn_meter_data_us.poll_thread);
+    dyn_meter_data_us.poll_thread = NULL;
 } 

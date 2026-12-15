@@ -25,19 +25,6 @@
 #include "linux/netfilter_bridge/ebt_ip6_extend.h"
 
 static bool
-ip6_less_than(const struct in6_addr *a, const struct in6_addr *b)
-{
-	unsigned int i;
-
-	for (i = 0; i < 4; ++i) {
-		if (a->s6_addr32[i] != b->s6_addr32[i])
-			return ntohl(a->s6_addr32[i]) < ntohl(b->s6_addr32[i]);
-	}
-
-	return 0;
-}
-
-static bool
 ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
 {
 	const struct ebt_ip6_extend_info *info = par->matchinfo;
@@ -61,19 +48,6 @@ ebt_ip6_mt(const struct sk_buff *skb, struct xt_action_param *par)
 			|| ih6->flow_lbl[2] != info->flow_lbl[2]))
 			return false;
 	}
-
-	if (info->bitmask & EBT_IP6_RANGE_SRC &&
-		NF_INVF(info, EBT_IP6_RANGE_SRC,
-			ip6_less_than(&ih6->saddr, &info->range_src.ip_min) || 
-			ip6_less_than(&info->range_src.ip_max, &ih6->saddr)))
-		return false;
-
-	if (info->bitmask & EBT_IP6_RANGE_DST &&
-		NF_INVF(info, EBT_IP6_RANGE_DST,
-			ip6_less_than(&ih6->daddr, &info->range_dst.ip_min) || 
-			ip6_less_than(&info->range_dst.ip_max, &ih6->daddr)))
-		return false;
-
 	return true;
 }
 

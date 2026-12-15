@@ -56,8 +56,9 @@
 #include <bcmtypes.h>
 #include <board.h>
 
-
+#include <boardparms.h>
 #include "board_wl.h"
+#include "board_dg.h"
 #include "board_proc.h"
 #include "board_util.h"
 #include "board_image.h"
@@ -75,8 +76,6 @@ static unsigned int board_poll(struct file *filp, struct poll_table_struct *wait
 static int board_release(struct inode *inode, struct file *filp);
 
 static int board_driver_init(void);
-void brcm_board_cleanup( void );
-
 
 /* brcmboard device driver related variables */
 static struct cdev brcmboard_cdev;
@@ -89,7 +88,11 @@ wait_queue_head_t g_board_wait_queue;
 static struct file_operations board_fops =
 {
     open:       board_open,
+#if defined(HAVE_UNLOCKED_IOCTL)
     unlocked_ioctl: board_unlocked_ioctl,
+#else
+    ioctl:      board_ioctl,
+#endif
 #if defined(CONFIG_COMPAT)
     compat_ioctl: compat_board_ioctl,
 #endif    
@@ -103,6 +106,14 @@ static struct file_operations board_fops =
 static int32 board_major = 0;
 #endif
 uint32 board_init_success = -1;
+
+#ifdef CONFIG_DT_SUPPORT_ONLY
+int BpGetBoardId( char *pszBoardId)
+{
+    return (envram_get_locked(NVRAM_SZBOARDID, pszBoardId, NVRAM_BOARD_ID_STRING_LEN) <= 0) ? -1 : 0;
+}
+EXPORT_SYMBOL(BpGetBoardId);
+#endif
 
 #if defined(MODULE)
 int init_module(void)
@@ -123,18 +134,10 @@ static int board_driver_init(void)
 {
     int ret = 0;
   
-    ret = alloc_chrdev_region(&brcmboard_devId, 0, 2, "brcmboard");
-    if (ret < 0) {
-        printk(KERN_ERR "Error %s char device. Error code %d\n", "brcmboard", ret);
-        return -ENODEV;
-    }
- 
+    alloc_chrdev_region(&brcmboard_devId, 0, 2, "brcmboard");
+    
     /* Create class and device ( /sys entries ) */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0)
-    brcmboard_cl = class_create("brcmboard");
-#else
     brcmboard_cl = class_create(THIS_MODULE, "brcmboard");
-#endif
     if(brcmboard_cl == NULL)
     {
        printk(KERN_ERR "Error creating device class\n");
@@ -185,21 +188,25 @@ err_cdev_cleanup:
 
 static int __init brcm_board_init( void )
 {
-	if( board_driver_init() == 0 )
-        printk(KERN_INFO "brcmboard registered\n");
+    if( board_driver_init() == 0 )
+        printk(KERN_ALERT "brcmboard registered\n");
     else
     { 
-        printk(KERN_ERR "brcm_board_init: fail to register device.\n");
+        printk( "brcm_board_init: fail to register device.\n");
         return -1;
     }
 
-    printk(KERN_INFO "brcmboard: brcm_board_init entry\n");
+    printk("brcmboard: brcm_board_init entry\n");
     init_waitqueue_head(&g_board_wait_queue);
 
     board_util_init();
 
     board_wl_init();
     
+#ifndef CONFIG_DT_SUPPORT_ONLY
+    boardLedInit();
+#endif
+
     add_proc_files();
 
     board_init_success = 0;
@@ -290,6 +297,7 @@ module_exit( brcm_board_cleanup );
 EXPORT_SYMBOL(dumpaddr);
 EXPORT_SYMBOL(kerSysGetChipId);
 EXPORT_SYMBOL(kerSysGetChipName);
+EXPORT_SYMBOL(kerSysMacAddressNotifyBind);
 EXPORT_SYMBOL(kerSysGetMacAddressType);
 EXPORT_SYMBOL(kerSysGetMacAddress);
 EXPORT_SYMBOL(kerSysReleaseMacAddress);
@@ -299,13 +307,205 @@ EXPORT_SYMBOL(kerSysFsFileGet);
 EXPORT_SYMBOL(kerSysFsFileSet);
 EXPORT_SYMBOL(kerSysGetSdramSize);
 EXPORT_SYMBOL(kerSysGetDslPhyEnable);
-#ifndef CONFIG_BCM_QEMU_SIM
+EXPORT_SYMBOL(kerSysSetOpticalPowerValues);
+EXPORT_SYMBOL(kerSysGetOpticalPowerValues);
 #if !defined(CONFIG_BCM_BCA_LEGACY_LED_API)
 EXPORT_SYMBOL(kerSysLedCtrl);
 #endif
-#endif
+EXPORT_SYMBOL(kerSysRegisterDyingGaspHandler);
+EXPORT_SYMBOL(kerSysRegisterDyingGaspHandlerV2);
+EXPORT_SYMBOL(kerSysDeregisterDyingGaspHandler);
+EXPORT_SYMBOL(kerSysIsDyingGaspTriggered);
 EXPORT_SYMBOL(kerSysSendtoMonitorTask);
 EXPORT_SYMBOL(kerSysGetAfeId);
+EXPORT_SYMBOL(kerSysGetUbusFreq);
 
+#ifndef CONFIG_DT_SUPPORT_ONLY
+// !!!!! Warning: Using boardparams functionality deprecated and should not be used anymore. Consider using the Device tree instead !!!!!
+EXPORT_SYMBOL(kerSysInitPinmuxInterface);
+EXPORT_SYMBOL(BpGetSimInterfaces);
+EXPORT_SYMBOL(BpGetBoardId);
+EXPORT_SYMBOL(BpGetBoardIds);
+EXPORT_SYMBOL(BpGetGPIOverlays);
+EXPORT_SYMBOL(BpGetFpgaResetGpio);
+EXPORT_SYMBOL(BpGetEthernetMacInfo);
+EXPORT_SYMBOL(BpGetEthernetMacInfoArrayPtr);
+EXPORT_SYMBOL(BpGetGphyBaseAddress);
+EXPORT_SYMBOL(BpGetDeviceOptions);
+EXPORT_SYMBOL(BpGetPortConnectedToExtSwitch);
+EXPORT_SYMBOL(BpGetRj11InnerOuterPairGpios);
+EXPORT_SYMBOL(BpGetRtsCtsUartGpios);
+EXPORT_SYMBOL(BpGetAdslLedGpio);
+EXPORT_SYMBOL(BpGetAdslFailLedGpio);
+EXPORT_SYMBOL(BpGetWanDataLedGpio);
+EXPORT_SYMBOL(BpGetWanErrorLedGpio);
+EXPORT_SYMBOL(BpGetVoipLedGpio);
+EXPORT_SYMBOL(BpGetPotsLedGpio);
+EXPORT_SYMBOL(BpGetVoip2FailLedGpio);
+EXPORT_SYMBOL(BpGetVoip2LedGpio);
+EXPORT_SYMBOL(BpGetVoip1FailLedGpio);
+EXPORT_SYMBOL(BpGetVoip1LedGpio);
+EXPORT_SYMBOL(BpGetDectLedGpio);
+EXPORT_SYMBOL(BpGetWirelessSesExtIntr);
+EXPORT_SYMBOL(BpGetWirelessSesLedGpio);
+EXPORT_SYMBOL(BpGetWirelessFlags);
+EXPORT_SYMBOL(BpGetWirelessPowerDownGpio);
+EXPORT_SYMBOL(BpUpdateWirelessSromMap);
+EXPORT_SYMBOL(BpGetSecAdslLedGpio);
+EXPORT_SYMBOL(BpGetSecAdslFailLedGpio);
+EXPORT_SYMBOL(BpGetDslPhyAfeIds);
+EXPORT_SYMBOL(BpGetAFELDPwrBoostGpio);
+EXPORT_SYMBOL(BpGetExtAFEResetGpio);
+EXPORT_SYMBOL(BpGetExtAFELDPwrGpio);
+/* AVMpsi */
+EXPORT_SYMBOL(BpGetIntAFELDPwrGpioAVM);
+/* AVMpsi end*/
+EXPORT_SYMBOL(BpGetExtAFELDModeGpio);
+EXPORT_SYMBOL(BpGetIntAFELDPwrGpio);
+EXPORT_SYMBOL(BpGetIntAFELDModeGpio);
+EXPORT_SYMBOL(BpGetAFELDRelayGpio);
+EXPORT_SYMBOL(BpGetExtAFELDDataGpio);
+EXPORT_SYMBOL(BpGetExtAFELDClkGpio);
+EXPORT_SYMBOL(BpGetAFEVR5P3PwrEnGpio);
+EXPORT_SYMBOL(BpGetUart2SdoutGpio);
+EXPORT_SYMBOL(BpGetUart2SdinGpio);
+EXPORT_SYMBOL(BpGet6829PortInfo);
+EXPORT_SYMBOL(BpGetEthSpdLedGpio);
+EXPORT_SYMBOL(BpGetLaserDisGpio);
+EXPORT_SYMBOL(BpGetLaserTxPwrEnGpio);
+EXPORT_SYMBOL(BpGetVregSel1P2);
+EXPORT_SYMBOL(BpGetVregAvsMin);
+EXPORT_SYMBOL(BpGetI2cGpios);
+EXPORT_SYMBOL(BpGetMiiOverGpioFlag);
+EXPORT_SYMBOL(BpGetSwitchPortMap);
+EXPORT_SYMBOL(BpGetPhyResetGpio);
+EXPORT_SYMBOL(BpGetPhyAddr);
+EXPORT_SYMBOL(BpGetBatteryEnable);
+EXPORT_SYMBOL(BpGetI2cDefXponBus);
+
+#if defined(CONFIG_EPON_SDK)
+EXPORT_SYMBOL(BpGetNumFePorts);
+EXPORT_SYMBOL(BpGetNumGePorts);
+EXPORT_SYMBOL(BpGetNumVoipPorts);
+#endif
+#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158)
+EXPORT_SYMBOL(BpGetPonSMTCTxDisGpio);
+EXPORT_SYMBOL(BpGetPonTxEnGpio);
+EXPORT_SYMBOL(BpGetPonRxEnGpio);
+EXPORT_SYMBOL(BpGetPonResetGpio);
+#endif
+EXPORT_SYMBOL(BpGetOpticalModulePresenceExtIntr);
+EXPORT_SYMBOL(BpGetOpticalModulePresenceExtIntrGpio);
+EXPORT_SYMBOL(BpGetOpticalModuleTxPwrDownGpio);
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)
+EXPORT_SYMBOL(BpGetExtAFELDPwrDslCtl);
+EXPORT_SYMBOL(BpGetExtAFELDModeDslCtl);
+EXPORT_SYMBOL(BpGetIntAFELDPwrDslCtl);
+EXPORT_SYMBOL(BpGetIntAFELDModeDslCtl);
+EXPORT_SYMBOL(BpGetIntAFELDDataDslCtl);
+EXPORT_SYMBOL(BpGetIntAFELDClkDslCtl);
+EXPORT_SYMBOL(BpGetExtAFELDDataDslCtl);
+EXPORT_SYMBOL(BpGetExtAFELDClkDslCtl);
+#endif
+
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908)
+EXPORT_SYMBOL(BpGetSgmiiGpios);
+#endif
+EXPORT_SYMBOL(BpGetSfpDetectGpio);
+
+EXPORT_SYMBOL(BpGetOpticalWan);
+EXPORT_SYMBOL(BpGetRogueOnuEn);
+EXPORT_SYMBOL(BpGetGpioLedSim);
+EXPORT_SYMBOL(BpGetGpioLedSimITMS);
+
+#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158)
+EXPORT_SYMBOL(BpGetTsyncPonUnstableGpio);
+EXPORT_SYMBOL(BpGetTsync1ppsPin);
+EXPORT_SYMBOL(BpGetPmdAlarmExtIntr);
+EXPORT_SYMBOL(BpGetPmdAlarmExtIntrGpio);
+EXPORT_SYMBOL(BpGetWanSignalDetectedExtIntr);
+EXPORT_SYMBOL(BpGetWanSignalDetectedExtIntrGpio);
+EXPORT_SYMBOL(BpGetPmdMACEwakeEn);
+EXPORT_SYMBOL(BpGetPmdInvSerdesRxPol);
+EXPORT_SYMBOL(BpGetPmdInvSerdesTxPol);
+EXPORT_SYMBOL(BpGetGpioPmdReset);
+EXPORT_SYMBOL(BpGetPmdFunc);
+
+EXPORT_SYMBOL(BpGetTrplxrTxFailExtIntr);
+EXPORT_SYMBOL(BpGetTrplxrTxFailExtIntrGpio);
+EXPORT_SYMBOL(BpGetTrplxrSdExtIntr);
+EXPORT_SYMBOL(BpGetTrplxrSdExtIntrGpio);
+EXPORT_SYMBOL(BpGetTxLaserOnOutN);
+EXPORT_SYMBOL(BpGet1ppsStableGpio);
+EXPORT_SYMBOL(BpGetLteResetGpio);
+EXPORT_SYMBOL(BpGetStrapTxEnGpio);
+EXPORT_SYMBOL(BpGetWifiOnOffExtIntr);
+EXPORT_SYMBOL(BpGetWifiOnOffExtIntrGpio);
+EXPORT_SYMBOL(BpGetLteExtIntr);
+EXPORT_SYMBOL(BpGetLteExtIntrGpio);
+EXPORT_SYMBOL(BpGetAePolarity);
+EXPORT_SYMBOL(BpGetWanSignalDetectedGpio);
+#endif
+
+EXPORT_SYMBOL(BpGetWL0ActLedGpio);
+EXPORT_SYMBOL(BpGetWL1ActLedGpio);
+
+EXPORT_SYMBOL(BpGetUsbPwrOn0);
+EXPORT_SYMBOL(BpGetUsbPwrOn1);
+EXPORT_SYMBOL(BpGetUsbPwrFlt0);
+EXPORT_SYMBOL(BpGetUsbPwrFlt1);
+
+EXPORT_SYMBOL(BpGetAttachedInfo);
+
+EXPORT_SYMBOL(BpGetAggregateLnkLedGpio);
+EXPORT_SYMBOL(BpGetAggregateActLedGpio);
+
+#if defined CONFIG_BCM963138 || defined CONFIG_BCM963148
+EXPORT_SYMBOL(BpGetBitbangSclGpio);
+EXPORT_SYMBOL(BpGetBitbangSdaGpio);
+#endif
+
+#ifdef CONFIG_BP_PHYS_INTF
+EXPORT_SYMBOL(BpInitPhyIntfInfo);
+EXPORT_SYMBOL(BpGetAllPhyIntfInfo);
+EXPORT_SYMBOL(BpGetPhyIntfInfo);
+EXPORT_SYMBOL(BpGetPhyIntfInfoByType);
+EXPORT_SYMBOL(BpGetPhyIntfNumByType);
+EXPORT_SYMBOL(BpGetDslPhyAfeIdByIntfIdx);
+EXPORT_SYMBOL(BpGetAFELDClkGpio);
+EXPORT_SYMBOL(BpGetAFELDModeGpio);
+EXPORT_SYMBOL(BpGetAFELDDataGpio);
+EXPORT_SYMBOL(BpGetAFELDPwrGpio);
+EXPORT_SYMBOL(BpGetAFELDClkDslCtl);
+EXPORT_SYMBOL(BpGetAFELDModeDslCtl);
+EXPORT_SYMBOL(BpGetAFELDPwrDslCtl);
+EXPORT_SYMBOL(BpGetAFELDDataDslCtl);
+EXPORT_SYMBOL(BpGetAFEResetGpio);
+EXPORT_SYMBOL(BpGetWanActLedGpio);
+EXPORT_SYMBOL(BpGetWanErrLedGpio);
+EXPORT_SYMBOL(BpGetWanLinkLedGpio);
+EXPORT_SYMBOL(BpGetWanLinkFailLedGpio);
+EXPORT_SYMBOL(BpGetSfpModDetectGpio);
+EXPORT_SYMBOL(BpGetSfpSigDetect);
+EXPORT_SYMBOL(BpGetIntfMgmtType);
+EXPORT_SYMBOL(BpGetIntfMgmtBusNum);
+EXPORT_SYMBOL(BpGetAllAdvLedInfo);
+EXPORT_SYMBOL(BpGetAdvLedInfo);
+#endif
+
+#if defined(_BCM947189_) || defined(CONFIG_BCM947189)
+EXPORT_SYMBOL(BpGetSpiClkGpio);
+EXPORT_SYMBOL(BpGetSpiCsGpio);
+EXPORT_SYMBOL(BpGetSpiMisoGpio);
+EXPORT_SYMBOL(BpGetSpiMosiGpio);
+#endif 
+
+EXPORT_SYMBOL(BpGetUsbDis);
+EXPORT_SYMBOL(BpGetPciDis);
+EXPORT_SYMBOL(BpGetSataDis);
+
+EXPORT_SYMBOL(BpGetMemoryConfig);
+EXPORT_SYMBOL(BpGrepPinmuxListByPort);
+#endif
 
 MODULE_LICENSE("GPL");

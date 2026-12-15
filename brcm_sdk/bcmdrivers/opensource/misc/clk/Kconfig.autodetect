@@ -25,13 +25,6 @@ config BCM_COMMON_CLK_I2S_TDM
 	help
 	  Enable Merritt I2S common clock framework support for Broadcom 63xx SoCs
 
-config BCM_COMMON_CLK_I2S_TDM_SINGLE_CLK
-	bool "Broadcom 63xx i2s/tdm common clock signal clock support"
-	select MFD_SYSCON
-	select COMMON_CLK
-	help
-	  Enable Merritt I2S common clock framework support for Broadcom 63xx SoCs
-
 config BCM_COMMON_CLK_PCM
 	bool "Broadcom 63xx PCM common clock support"
 	select MFD_SYSCON

@@ -8,7 +8,11 @@ wantypedet-objs += detect_wan_type.o
  
 wantypedet-objs += wan_type_detection.o
 
-ccflags-y += $(INC_RDP_FLAGS) -Werror -Wall
+ifneq ($(strip $(CONFIG_BCM_PMD)),)
+    EXTRA_CFLAGS += -DCONFIG_BCM_PMD
+endif
+
+EXTRA_CFLAGS += $(INC_RDP_FLAGS) -Werror -Wall
 -include $(TOPDIR)/Rules.make
 
 clean:

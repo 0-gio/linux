@@ -5,9 +5,12 @@
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/init_task.h>
+#if __has_include("linux/firmware/qcom/qcom_scm.h")
+#include <linux/firmware/qcom/qcom_scm.h>
+#else
 #include <linux/qcom_scm.h>
+#endif
 #include <linux/mm.h>
-#include <linux/qcom_scm.h>
 #include <linux/of.h>
 #include <linux/string.h>
 #include <linux/memory.h>
@@ -17,7 +20,6 @@
 
 #include <asm/cacheflush.h>
 #include <avm/rte/avm_tz.h>
-#include <avm/rte/avm_fiq.h>
 #include <avm/rte/avm_sbl.h>
 
 static struct {
@@ -39,7 +41,7 @@ uint64_t avm_tz_supported_features(void)
 }
 EXPORT_SYMBOL(avm_tz_supported_features);
 
-#if defined(CONFIG_AVM_TZ_TYPE_ATF_RTE) || defined(CONFIG_AVM_FASTIRQ_OPTEE)
+#if defined(CONFIG_AVM_TZ_EXTENSIONS) && !defined(CONFIG_AVM_TZ_TYPE_QCA_RTE)
 
 static struct platform_device *avm_scm_pdev;
 
@@ -72,6 +74,7 @@ static __init bool __avm_get_tz_version(char *avm_tz_version)
 	char *dma_version_str;
 	dma_addr_t dma_handle;
 	struct device *dev = &avm_scm_pdev->dev;
+	struct arm_smccc_res res;
 
 	dma_version_str = kzalloc(AVM_TZ_VERSION_SIZE, GFP_KERNEL);
 	if (!dma_version_str) {
@@ -87,25 +90,22 @@ static __init bool __avm_get_tz_version(char *avm_tz_version)
 		goto error_free;
 	}
 
-	asm volatile(".arch_extension sec\n"
-		     "mov r0, %3\n"
-		     "mov r1, %4\n"
-		     "mov r2, %5\n"
-		     "smc	#0	@ switch to secure world\n"
-		     "mov %0, r0\n"
-		     "mov %1, r1\n"
-		     : "=r"(err), "=r"(version_len),
-		       "=m"(*(char(*)[AVM_TZ_VERSION_SIZE])dma_version_str)
-		     : "r"(AVM_SMC_GET_TZ_VERSION), "r"(dma_handle), "r"(AVM_TZ_VERSION_SIZE)
-		     : "r0", "r1", "r2", "cc", "memory");
+	arm_smccc_smc(AVM_SMC_GET_TZ_VERSION, dma_handle, AVM_TZ_VERSION_SIZE, 0, 0, 0, 0, 0, &res);
+	err = res.a0;
 
 	dma_unmap_single(dev, dma_handle, AVM_TZ_VERSION_SIZE, DMA_FROM_DEVICE);
 
-	if (err) {
+	if (err > 0) {
+		/* Airoha ATF will return version size in r0 */
+		version_len = err;
+	} else if (err < 0) {
 		dev_err(dev, "AVM_SMC_GET_TZ_VERSION (%08x) did not return SMC_OK: %d.\n",
 			AVM_SMC_GET_TZ_VERSION, err);
 		ret = -EIO;
 		goto error_free;
+	} else {
+		/* QCA ATF will return version size in r1 if r0 == SMC_OK */
+		version_len = res.a1;
 	}
 
 	if (version_len >= AVM_TZ_VERSION_SIZE) {
@@ -596,9 +596,9 @@ struct ocimem_oem_avm_alder_miami {
 };
 #endif
 
-#if defined(CONFIG_PROC_FS) && (defined(CONFIG_AVM_TZ_TYPE_QCA_RTE) || defined(CONFIG_AVM_TZ_TYPE_ATF_RTE))
+#if defined(CONFIG_PROC_FS) && defined(CONFIG_AVM_TZ_EXTENSIONS)
 #include <avm/sammel/simple_proc.h>
-
+#if defined(CONFIG_AVM_TZ_TYPE_QCA_RTE) || defined(CONFIG_AVM_TZ_TYPE_ATF_RTE)
 static void tz_proc_reboot_status(struct seq_file *m, void *data)
 {
 	seq_printf(m, "SBL reboot status: 0x%x\n", reset_status_register);
@@ -627,11 +627,6 @@ static void tz_proc_fault_register(struct seq_file *m, void *data)
 	seq_printf(m, "SBL fault register content(secure): DFSR = 0x%08x, IFSR = 0x%08x, DFAR = 0x%08x, IFAR = 0x%08x\n",
 			fault_register.DFSR, fault_register.IFSR,
 			fault_register.DFAR, fault_register.IFAR);
-}
-
-static void tz_proc_show_version(struct seq_file *m, void *data __maybe_unused)
-{
-	seq_puts(m, avm_tz_info.version);
 }
 
 static void tz_proc_is_sec_wdt_enabled(struct seq_file *m, void *data __maybe_unused)
@@ -686,7 +681,7 @@ static int is_alder_miami_xbl_supported(union sbl_boot_status *sbl_status)
 	return avm_tag_version_valid(booted_sbl_version);
 }
 
-static int tz_proc_setup(void)
+static int tz_proc_setup_arch(void)
 {
 	/* AVM: to define a pointer and set it on the node from device tree */
 	struct device_node *np = of_find_node_by_path("/avm_boot_shared_imem");
@@ -699,7 +694,6 @@ static int tz_proc_setup(void)
 
 	union boot_shared_imem_cookie_type *boot_shared_imem_cookie_ptr;
 
-	add_simple_proc_file("avm/tz_version", NULL, tz_proc_show_version, NULL);
 	add_simple_proc_file("avm/tz_is_sec_wdt_enabled", NULL, tz_proc_is_sec_wdt_enabled, NULL);
 
 	if (!np) {
@@ -830,6 +824,27 @@ error:
 	iounmap(boot_shared_imem_cookie_ptr);
 
 	return err_code;
+}
+#else
+static int tz_proc_setup_arch(void)
+{
+	return 0;
+}
+#endif
+static void tz_proc_show_version(struct seq_file *m, void *data __maybe_unused)
+{
+	seq_printf(m, "%s\n", avm_tz_info.version);
+}
+
+static int tz_proc_setup(void)
+{
+	add_simple_proc_file("avm/tz_version", NULL, tz_proc_show_version, NULL);
+
+	tz_proc_setup_arch();
+
+	pr_info("%s finished!\n", __func__);
+
+	return 0;
 }
 late_initcall(tz_proc_setup);
 #endif

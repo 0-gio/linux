@@ -323,9 +323,8 @@ typedef struct Procmon {
 #define BAC_CPU_REG_OFFSET          0x81060300
 #define BAC_CPU_REG_SIZE            0x100
 #define BAC_CPU_THERM_OFFSET        0x7c
+#define PCMBUS_PHYS_BASE            0x83010A00
 #define EARLY_PMC_BASE              0x80301018
 #define EARLY_PMC_SIZE              0x5080
-#define EARLY_MAESTRO_BASE          0x80300400
-#define EARLY_MAESTRO_SIZE          0x5d0
 #endif
 

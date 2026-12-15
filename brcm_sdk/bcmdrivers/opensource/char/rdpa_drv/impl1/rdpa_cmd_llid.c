@@ -41,6 +41,7 @@
 #include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/bcm_log.h>
+#include "bcmenet.h"
 #include "bcmtypes.h"
 #include "bcmnet.h"
 #include "rdpa_types.h"
@@ -49,7 +50,7 @@
 #include "rdpa_drv.h"
 #include "rdpa_cmd_llid.h"
 #include "rdpa_cmd_misc.h"
-#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM96813)
+#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158)
 #include <rdpa_epon.h>
 #include "rdpa_ag_epon.h"
 #endif
@@ -80,28 +81,34 @@
 #define CMD_LLID_LOG_DEBUG(fmt, arg...) BCM_LOG_DEBUG(fmt, arg...)
 #endif
 
+
 /*******************************************************************************/
 /* static routines Functions                                                   */
 /*******************************************************************************/
-#if (defined(CONFIG_BCM_XRDP) && !defined(CONFIG_BRCM_QEMU) && \
-    !defined(CONFIG_BRCM_TC_QCONF) && !defined(CONFIG_BRCM_TC_QCONF_MODULE))
+#ifdef CONFIG_BCM_XRDP
 
 static Bool epon_mode_get(rdpa_epon_mode *mode)
 {
+    rdpa_wan_type wan_type;
     bdmf_object_handle epon_obj = NULL;
     Bool ret = FALSE;
+    rdpa_if wan_if = rdpa_wan_type_to_if(rdpa_wan_epon);
 
-    if (rdpa_epon_get(&epon_obj))
+    get_rdpa_wan_type(wan_if, &wan_type);
+    if ((wan_type == rdpa_wan_epon || wan_type == rdpa_wan_xepon) && !is_ae_enable(wan_if))
     {
-        CMD_LLID_LOG_ERROR("rdpa_epon_get failed\n");
-    }
-    else
-    {
-        if (rdpa_epon_mode_get(epon_obj, mode))
-            CMD_LLID_LOG_ERROR("rdpa_epon_mode_get failed\n");
+        if (rdpa_epon_get(&epon_obj))
+        {
+            CMD_LLID_LOG_ERROR("rdpa_epon_get failed\n");
+        }
         else
-            ret = TRUE;
-        bdmf_put(epon_obj);
+        {
+            if (rdpa_epon_mode_get(epon_obj, mode))
+                CMD_LLID_LOG_ERROR("rdpa_epon_mode_get failed\n");
+            else
+                ret = TRUE;
+            bdmf_put(epon_obj);
+        }
     }
     return ret;
 }
@@ -126,14 +133,7 @@ int rdpa_cmd_llid_ioctl(unsigned long arg)
     bdmf_error_t rc = BDMF_ERR_OK;
     int ret = 0;
 
-    BDMF_MATTR_ALLOC(tm_mattrs, rdpa_egress_tm_drv());
-    BDMF_MATTR_ALLOC(link_attrs, rdpa_llid_drv());
-
-    if(copy_from_user(&llid, userLlid_p, sizeof(rdpa_drv_ioctl_llid_t)))
-    {
-        pr_debug("%s:%d: copy_from_user failed", __FUNCTION__, __LINE__ );
-        return RDPA_DRV_ERROR;
-    }
+    copy_from_user(&llid, userLlid_p, sizeof(rdpa_drv_ioctl_llid_t));
 
     CMD_LLID_LOG_DEBUG("RDPA LLID CMD(%d)", llid.cmd);
 
@@ -143,30 +143,29 @@ int rdpa_cmd_llid_ioctl(unsigned long arg)
     {
         case RDPA_IOCTL_LLID_CMD_NEW: 
         {
-#if (!defined(CONFIG_BRCM_TC_QCONF) && !defined(CONFIG_BRCM_TC_QCONF_MODULE))
             rdpa_tm_queue_cfg_t queue_cfg = {};
-            bdmf_object_handle egress_tm = NULL;
-#endif
             bdmf_object_handle tmp_llid = NULL;
             bdmf_object_handle port_obj = NULL;    
+            bdmf_object_handle egress_tm = NULL;
             rdpa_port_tm_cfg_t tm_cfg;
-            
-            port_obj = get_rdpa_epon_port_obj();
-            if (!port_obj)
+    
+            BDMF_MATTR(tm_mattrs, rdpa_egress_tm_drv());
+            BDMF_MATTR(link_attrs, rdpa_llid_drv());
+
+
+            if ((rc = rdpa_port_get(rdpa_wan_type_to_if(rdpa_wan_epon), &port_obj)))
             {
                 CMD_LLID_LOG_ERROR("rdpa_port_get FAILED: rc(%d)", rc);
                 ret = RDPA_DRV_NEW_LLID_ALLOC;
                 goto ioctl_exit;
             }
-
+            
             if ((rc = rdpa_port_tm_cfg_get(port_obj, &tm_cfg)))
             {
                 CMD_LLID_LOG_ERROR("rdpa_port_tm_cfg_get FAILED rc=%d", rc);
                 ret = RDPA_DRV_NEW_LLID_ALLOC;
-                bdmf_put(port_obj);
                 goto ioctl_exit;
             }
-            bdmf_put(port_obj);
 
             if (tm_cfg.sched != NULL)
             {
@@ -182,7 +181,6 @@ int rdpa_cmd_llid_ioctl(unsigned long arg)
                 goto ioctl_exit;
             }
             
-#if (!defined(CONFIG_BRCM_TC_QCONF) && !defined(CONFIG_BRCM_TC_QCONF_MODULE))
             if (tm_cfg.sched != NULL && llid.llid_index == 0)
             {
                 // Create queue onece
@@ -210,22 +208,23 @@ int rdpa_cmd_llid_ioctl(unsigned long arg)
             
             if (rc == 0 && egress_tm == NULL)
             {
-#if (defined(CONFIG_BCM_XRDP) && !defined(CONFIG_BRCM_QEMU))
+#ifdef CONFIG_BCM_XRDP
                 rdpa_epon_mode epon_mode = rdpa_epon_none;
 #endif
 
+                rdpa_egress_tm_dir_set(tm_mattrs, rdpa_dir_us);
                 rdpa_egress_tm_level_set(tm_mattrs, rdpa_tm_level_queue); 
                 rdpa_egress_tm_mode_set(tm_mattrs, rdpa_tm_sched_sp);
                  
-#if (defined(CONFIG_BCM_XRDP) && !defined(CONFIG_BRCM_QEMU))
+#ifdef CONFIG_BCM_XRDP
                 /* 6858 dpoe control and data share tm,  so need special setting here */
                 epon_mode_get(&epon_mode);
 
                 if (epon_mode == rdpa_epon_dpoe)
                 { 
                     rdpa_egress_tm_mode_set(tm_mattrs, rdpa_tm_sched_sp_wrr);
-                    rdpa_egress_tm_num_queues_set(tm_mattrs, 16);
-                    rdpa_egress_tm_num_sp_elements_set(tm_mattrs, 8);
+                    rdpa_egress_tm_num_queues_set(tm_mattrs, 32);
+                    rdpa_egress_tm_num_sp_elements_set(tm_mattrs, 16);
                     rdpa_egress_tm_rl_rate_mode_set(tm_mattrs, rdpa_tm_rl_dual_rate);
                 }
 #endif
@@ -237,7 +236,7 @@ int rdpa_cmd_llid_ioctl(unsigned long arg)
                 }
                 
                 memset(&queue_cfg, 0, sizeof(queue_cfg));
-#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM96813)
+#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158)
                 queue_cfg.queue_id           = RDPA_EPON_CONTROL_QUEUE_ID;
 #endif
                 queue_cfg.drop_alg           = rdpa_tm_drop_alg_dt;
@@ -273,8 +272,6 @@ int rdpa_cmd_llid_ioctl(unsigned long arg)
                 goto ioctl_exit;
             }
             
-#endif /* (!defined(CONFIG_BRCM_TC_QCONF) && !defined(CONFIG_BRCM_TC_QCONF_MODULE)) */
-
             break;
         }
         
@@ -290,14 +287,7 @@ ioctl_exit:
 
     bdmf_unlock();
 
-    if(copy_to_user(userLlid_p, &llid, sizeof(rdpa_drv_ioctl_llid_t)))
-    {
-        pr_debug("%s:%d: copy_to_user failed", __FUNCTION__, __LINE__ );
-        rc=(bdmf_error_t)RDPA_DRV_ERROR;
-    }
-
-    BDMF_MATTR_FREE(tm_mattrs);
-    BDMF_MATTR_FREE(link_attrs);
+    copy_to_user(userLlid_p, &llid, sizeof(rdpa_drv_ioctl_llid_t));
 
     return ret;
 }

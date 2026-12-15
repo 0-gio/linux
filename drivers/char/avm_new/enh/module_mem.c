@@ -9,10 +9,11 @@
 #include <linux/memblock.h>
 #include <linux/of.h>
 #include <linux/ioport.h>
-#include <linux/env.h>
+#include <avm/enh/prom_env.h>
 #include <linux/version.h>
 #include <linux/kmemleak.h>
 #include <linux/random.h>
+#include <avm/compat/misc.h>
 
 #include <asm-generic/sections.h>
 #include <asm/pgtable.h>
@@ -220,9 +221,8 @@ static unsigned long module_reserved_size(const char *name)
 		return 0;
 
 	for (; mod->name; mod++) {
-		if (!strcmp(mod->name, name)) {
+		if (!strcmp(mod->name, name))
 			return reserved_module_size(mod);
-		}
 	}
 
 	return 0;
@@ -309,7 +309,7 @@ static __init void mark_space_executable(void *_start, unsigned long size)
 	 * First map the space we need to be executable.
 	 */
 	map.virtual = start;
-	map.pfn = virt_to_pfn(start);
+	map.pfn = virt_to_pfn((void*)start);
 	map.length = size;
 	map.type = MT_MEMORY_RWX;
 
@@ -323,7 +323,7 @@ static __init void mark_space_executable(void *_start, unsigned long size)
 	 */
 
 	map.virtual = start + size;
-	map.pfn = virt_to_pfn(map.virtual);
+	map.pfn = virt_to_pfn((void*)map.virtual);
 	map.length = remap_end - map.virtual;
 	map.type = MT_MEMORY_RW;
 
@@ -406,7 +406,7 @@ static __init unsigned long alloc_space(unsigned long size)
 
 static __init void free_space(unsigned long base, unsigned long size)
 {
-	memblock_free(base, size);
+	memblock_phys_free(base, size);
 }
 
 #else
@@ -510,6 +510,8 @@ void __init avm_module_mem_init(void)
 {
 	unsigned long base, size;
 	unsigned int array_size;
+
+	avm_fw_info_init();
 
 	size = calc_space_size(&module_spaces_count);
 	if (!size) {
@@ -800,7 +802,7 @@ static void *module_space_alloc(size_t size, char *name,
 			goto out;
 		}
 
-		strlcpy(space->name, name, sizeof(space->name));
+		strscpy(space->name, name, sizeof(space->name));
 
 		pr_info("give 0x%zx bytes at %p to module '%s' (0x%zx bytes left)\n",
 			space->size, space->base, space->name,
@@ -850,11 +852,10 @@ static void module_alloc_proc_allocated(struct seq_file *file, void *ctx)
 
 		reserved = module_reserved_size(space->name);
 
-		if (reserved == 0) {
+		if (reserved == 0)
 			seq_printf(file, " %15s", "-");
-		} else {
+		else
 			seq_printf(file, " %15ld", reserved);
-		}
 
 		seq_puts(file, "\n");
 	}

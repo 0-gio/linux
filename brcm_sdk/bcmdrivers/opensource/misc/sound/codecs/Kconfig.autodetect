@@ -23,13 +23,6 @@ config SND_SOC_MAPLETREE
 	  the  I2S interface. You will also need
 	  to select the audio interfaces to support it.
 
-config SND_SOC_MAPLEGROVE
-	bool "TI TAS2536 TLV320ADC5120 CODECS"
-	help
-	  Say Y if you want to add support for codecs attached to
-	  the  I2S interface. You will also need
-	  to select the audio interfaces to support it.
-
 config SND_SOC_CS4345
 	bool "Cirrus Logic CS4345 CODEC"
 	help

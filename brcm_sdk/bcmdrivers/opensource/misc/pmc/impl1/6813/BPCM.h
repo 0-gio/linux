@@ -355,8 +355,10 @@ typedef union {
 typedef union {
 	struct {
 		uint32_t ndiv_int:10;		// 09:00
-		uint32_t ndiv_frac:20;		// 29:10
-		uint32_t ndiv_frac_mode_sel:1;	// 30
+		uint32_t reserved0:2;		// 11:10
+		uint32_t fref_eff_info:8;	// 19:12
+		uint32_t auto_cnfg_dsbl:8;	// 27:20
+		uint32_t reserved1:3;		// 30:28
 		uint32_t ndiv_override:1;	// 31
 	} Bits;
 	uint32_t Reg32;
@@ -365,7 +367,8 @@ typedef union {
 typedef union {
 	struct {
 		uint32_t pdiv:4;	// 03:00
-		uint32_t reserved0:27;	// 30:4
+		uint32_t ndiv_frac:24;	// 27:04
+		uint32_t reserved0:3;	// 30:28
 		uint32_t ndiv_pdiv_override:1;	// 31:31
 	} Bits;
 	uint32_t Reg32;
@@ -475,9 +478,8 @@ typedef union {
 
 typedef union {
 	struct {
-		uint32_t ndiv_int:10;	// 9:0
-		uint32_t reserved:2;	// 11:10
-		uint32_t ndiv_frac:20;	// 31:12
+		uint32_t ndiv_int:10;	// 9:0	  
+		uint32_t ndiv_frac:22;	// 31:10
 	} Bits;
 	uint32_t Reg32;
 } PLL_DECNDIV_REG;
@@ -488,17 +490,7 @@ typedef union {
 		uint32_t mdiv5:9;	// 12:04
 		uint32_t mdiv0:9;	// 21:13
 		uint32_t mdiv1:9;	// 30:22
-		uint32_t reserved0:1;// 31:31
-	} Bits;
-	uint32_t Reg32;
-} RDPPLL_DECPDIV_REG;
-
-typedef union {
-	struct {
-		uint32_t pdiv:4;	// 03:00
-		uint32_t reserved:12;// 15:04
-		uint32_t mdiv0:8;	// 23:16
-		uint32_t mdiv1:8;	// 31:24
+		uint32_t reserved0:1;	// 31:31
 	} Bits;
 	uint32_t Reg32;
 } PLL_DECPDIV_REG;
@@ -508,17 +500,7 @@ typedef union {
 		uint32_t mdiv2:9;	// 08:00
 		uint32_t mdiv3:9;	// 17:09
 		uint32_t mdiv4:9;	// 26:18
-		uint32_t reserved0:5;// 31:27
-	} Bits;
-	uint32_t Reg32;
-} RDPPLL_DECCH25_REG;
-
-typedef union {
-	struct {
-		uint32_t mdiv2:8;	// 07:00
-		uint32_t mdiv3:8;	// 15:08
-		uint32_t mdiv4:8;	// 23:16
-		uint32_t mdiv5:8;	// 31:24
+		uint32_t reserved0:5;	// 31:27
 	} Bits;
 	uint32_t Reg32;
 } PLL_DECCH25_REG;
@@ -775,8 +757,8 @@ typedef struct {
 	PLL_STAT_REG stat;	// offset = 0x3c
 	uint32_t strap;		// offset = 0x40
 	PLL_DECNDIV_REG decndiv;// offset = 0x44
-	RDPPLL_DECPDIV_REG decpdiv;// offset = 0x48
-	RDPPLL_DECCH25_REG decch25;// offset = 0x4c
+	PLL_DECPDIV_REG decpdiv;// offset = 0x48
+	PLL_DECCH25_REG decch25;// offset = 0x4c
 } RDPPLL_BPCM_REGS;
 
 #define RDPPLLBPCMOffset(reg)		offsetof(RDPPLL_BPCM_REGS,reg)

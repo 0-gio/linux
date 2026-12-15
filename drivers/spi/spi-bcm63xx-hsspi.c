@@ -20,10 +20,7 @@
 #include <linux/spi/spi.h>
 #include <linux/mutex.h>
 #include <linux/of.h>
-#include <linux/reset.h>
-#include <linux/pm_runtime.h>
 #if defined(CONFIG_BCM_KF_SPI)
-#include <linux/spi/spi-mem.h>
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 
@@ -93,7 +90,6 @@
 
 #define HSSPI_FIFO_REG(x)			(0x200 + (x) * 0x200)
 
-
 #define HSSPI_OP_MULTIBIT			BIT(11)
 #define HSSPI_OP_CODE_SHIFT			13
 #define HSSPI_OP_SLEEP				(0 << HSSPI_OP_CODE_SHIFT)
@@ -110,7 +106,7 @@
 #define HSSPI_MAX_SYNC_CLOCK			30000000
 
 #define HSSPI_SPI_MAX_CS			8
-#define HSSPI_BUS_NUM				1 /* 0 is legacy SPI */
+#define HSSPI_BUS_NUM				1	/* 0 is legacy SPI */
 
 struct bcm63xx_hsspi {
 	struct completion done;
@@ -133,8 +129,6 @@ struct bcm63xx_hsspi {
 };
 
 #if defined(CONFIG_BCM_KF_SPI)
-#define BCM63XX_MUTEX_LOCK(m) do { if(!oops_in_progress) mutex_lock(m); } while(0)
-#define BCM63XX_MUTEX_UNLOCK(m) do { if(!oops_in_progress) mutex_unlock(m); } while(0)
 
 static void bcm63xx_hsspi_set_clk(struct bcm63xx_hsspi *bs,
 				  struct spi_device *spi, int hz);
@@ -164,11 +158,11 @@ static void bcm63xx_hsspi_set_clk_gate(struct bcm63xx_hsspi *bs,
 	u32 reg = 0;
 
 	if (bcm63xx_hsspi_dev_no_clk_gate(spi)) {
-		BCM63XX_MUTEX_LOCK(&bs->bus_mutex);
+		mutex_lock(&bs->bus_mutex);
 		reg = __raw_readl(bs->regs + HSSPI_GLOBAL_CTRL_REG);
 		reg |= GLOBAL_CTRL_CLK_GATE_SSOFF;
 		__raw_writel(reg, bs->regs + HSSPI_GLOBAL_CTRL_REG);
-		BCM63XX_MUTEX_UNLOCK(&bs->bus_mutex);
+		mutex_unlock(&bs->bus_mutex);
 	}
 }
 
@@ -192,7 +186,7 @@ static bool bcm63xx_check_msg_prependable(struct spi_master *master,
 	 */
 	bs->prepend_cnt = 0;
 	list_for_each_entry(t, &msg->transfers, transfer_list) {
-		if ((spi_delay_to_ns(&t->delay, t) > 0) || t->cs_change) {
+		if (t->delay_usecs || t->cs_change) {
 			dev_warn(&bs->pdev->dev,
 				 "prepend does not support delay or cs change between transfers!\n");
 			break;
@@ -273,15 +267,9 @@ static int bcm63xx_hsspi_do_prepend_txrx(struct spi_device *spi,
 		opcode |= HSSPI_OP_MULTIBIT;
 
 		if (t->rx_nbits == SPI_NBITS_DUAL)
-		{
 			reg |= 1 << MODE_CTRL_MULTIDATA_RD_SIZE_SHIFT;
-			reg |= bs->prepend_cnt << MODE_CTRL_MULTIDATA_RD_STRT_SHIFT;
-		}
 		if (t->tx_nbits == SPI_NBITS_DUAL)
-		{
 			reg |= 1 << MODE_CTRL_MULTIDATA_WR_SIZE_SHIFT;
-			reg |= bs->prepend_cnt << MODE_CTRL_MULTIDATA_WR_STRT_SHIFT;
-		}
 	}
 
 	reg |= bs->prepend_cnt << MODE_CTRL_PREPENDBYTE_CNT_SHIFT;
@@ -330,11 +318,7 @@ static void bcm63xx_hsspi_set_cs(struct bcm63xx_hsspi *bs, unsigned int cs,
 {
 	u32 reg;
 
-#if defined(CONFIG_BCM_KF_SPI)
-	BCM63XX_MUTEX_LOCK(&bs->bus_mutex);
-#else
 	mutex_lock(&bs->bus_mutex);
-#endif
 	reg = __raw_readl(bs->regs + HSSPI_GLOBAL_CTRL_REG);
 
 	reg &= ~BIT(cs);
@@ -342,11 +326,7 @@ static void bcm63xx_hsspi_set_cs(struct bcm63xx_hsspi *bs, unsigned int cs,
 		reg |= BIT(cs);
 
 	__raw_writel(reg, bs->regs + HSSPI_GLOBAL_CTRL_REG);
-#if defined(CONFIG_BCM_KF_SPI)
-	BCM63XX_MUTEX_UNLOCK(&bs->bus_mutex);
-#else
 	mutex_unlock(&bs->bus_mutex);
-#endif
 }
 
 static void bcm63xx_hsspi_set_clk(struct bcm63xx_hsspi *bs,
@@ -366,16 +346,13 @@ static void bcm63xx_hsspi_set_clk(struct bcm63xx_hsspi *bs,
 		reg &= ~SIGNAL_CTRL_ASYNC_INPUT_PATH;
 	__raw_writel(reg, bs->regs + HSSPI_PROFILE_SIGNAL_CTRL_REG(profile));
 
-#if defined(CONFIG_BCM_KF_SPI)
-	BCM63XX_MUTEX_LOCK(&bs->bus_mutex);
-#else
 	mutex_lock(&bs->bus_mutex);
-#endif
 	/* setup clock polarity */
 	reg = __raw_readl(bs->regs + HSSPI_GLOBAL_CTRL_REG);
 	reg &= ~GLOBAL_CTRL_CLK_POLARITY;
 	if (spi->mode & SPI_CPOL)
 		reg |= GLOBAL_CTRL_CLK_POLARITY;
+
 #if defined(CONFIG_BCM_KF_SPI)
 	if (bcm63xx_hsspi_dev_no_clk_gate(spi))
 		reg &= ~GLOBAL_CTRL_CLK_GATE_SSOFF;
@@ -383,11 +360,7 @@ static void bcm63xx_hsspi_set_clk(struct bcm63xx_hsspi *bs,
 		reg |= GLOBAL_CTRL_CLK_GATE_SSOFF;
 #endif
 	__raw_writel(reg, bs->regs + HSSPI_GLOBAL_CTRL_REG);
-#if defined(CONFIG_BCM_KF_SPI)
-	BCM63XX_MUTEX_UNLOCK(&bs->bus_mutex);
-#else
 	mutex_unlock(&bs->bus_mutex);
-#endif
 }
 
 static int bcm63xx_hsspi_do_txrx(struct spi_device *spi, struct spi_transfer *t)
@@ -399,16 +372,16 @@ static int bcm63xx_hsspi_do_txrx(struct spi_device *spi, struct spi_transfer *t)
 	int step_size = HSSPI_BUFFER_LEN;
 	const u8 *tx = t->tx_buf;
 	u8 *rx = t->rx_buf;
-	u32 val = 0;
 #if defined(CONFIG_BCM_KF_SPI)
 	u32 reg = 0;
 #endif
 
 	bcm63xx_hsspi_set_clk(bs, spi, t->speed_hz);
+
 #if defined(CONFIG_BCM_KF_SPI)
 	if (bs->use_cswar)
 #endif
-	bcm63xx_hsspi_set_cs(bs, spi->chip_select, true);
+		bcm63xx_hsspi_set_cs(bs, spi->chip_select, true);
 
 	if (tx && rx)
 		opcode = HSSPI_OP_READ_WRITE;
@@ -420,18 +393,28 @@ static int bcm63xx_hsspi_do_txrx(struct spi_device *spi, struct spi_transfer *t)
 	if (opcode != HSSPI_OP_READ)
 		step_size -= HSSPI_OPCODE_LEN;
 
+#if defined(CONFIG_BCM_KF_SPI)
 	if ((opcode == HSSPI_OP_READ && t->rx_nbits == SPI_NBITS_DUAL) ||
 	    (opcode == HSSPI_OP_WRITE && t->tx_nbits == SPI_NBITS_DUAL)) {
 		opcode |= HSSPI_OP_MULTIBIT;
 
 		if (t->rx_nbits == SPI_NBITS_DUAL)
-			val |= 1 << MODE_CTRL_MULTIDATA_RD_SIZE_SHIFT;
+			reg |= 1 << MODE_CTRL_MULTIDATA_RD_SIZE_SHIFT;
 		if (t->tx_nbits == SPI_NBITS_DUAL)
-			val |= 1 << MODE_CTRL_MULTIDATA_WR_SIZE_SHIFT;
+			reg |= 1 << MODE_CTRL_MULTIDATA_WR_SIZE_SHIFT;
 	}
 
-	__raw_writel(val | 0xff,
+	__raw_writel(reg | 0xff,
 		     bs->regs + HSSPI_PROFILE_MODE_CTRL_REG(chip_select));
+#else
+	if ((opcode == HSSPI_OP_READ && t->rx_nbits == SPI_NBITS_DUAL) ||
+	    (opcode == HSSPI_OP_WRITE && t->tx_nbits == SPI_NBITS_DUAL))
+		opcode |= HSSPI_OP_MULTIBIT;
+
+	__raw_writel(1 << MODE_CTRL_MULTIDATA_WR_SIZE_SHIFT |
+		     1 << MODE_CTRL_MULTIDATA_RD_SIZE_SHIFT | 0xff,
+		     bs->regs + HSSPI_PROFILE_MODE_CTRL_REG(chip_select));
+#endif
 
 	while (pending > 0) {
 		int curr_step = min_t(int, step_size, pending);
@@ -441,7 +424,6 @@ static int bcm63xx_hsspi_do_txrx(struct spi_device *spi, struct spi_transfer *t)
 			memcpy_toio(bs->fifo + HSSPI_OPCODE_LEN, tx, curr_step);
 			tx += curr_step;
 		}
-
 #if defined(CONFIG_BCM_KF_SPI)
 		__raw_writew(cpu_to_be16(opcode | curr_step), bs->fifo);
 #else
@@ -451,7 +433,6 @@ static int bcm63xx_hsspi_do_txrx(struct spi_device *spi, struct spi_transfer *t)
 		/* enable interrupt */
 		__raw_writel(HSSPI_PINGx_CMD_DONE(0),
 			     bs->regs + HSSPI_INT_MASK_REG);
-
 #if defined(CONFIG_BCM_KF_SPI)
 		/* start the transfer */
 		if (!bs->use_cswar)
@@ -474,11 +455,10 @@ static int bcm63xx_hsspi_do_txrx(struct spi_device *spi, struct spi_transfer *t)
 #ifdef CONFIG_BCM_KF_SPI
 		if (!oops_in_progress && !bs->polling) {
 #endif
-		if (wait_for_completion_timeout(&bs->done, HZ) == 0) {
-			dev_err(&bs->pdev->dev, "transfer timed out!\n");
-			return -ETIMEDOUT;
-		}
-
+			if (wait_for_completion_timeout(&bs->done, HZ) == 0) {
+				dev_err(&bs->pdev->dev, "transfer timed out!\n");
+				return -ETIMEDOUT;
+			}
 #ifdef CONFIG_BCM_KF_SPI
 		} else {
 			while (__raw_readl(bs->regs +
@@ -513,11 +493,7 @@ static int bcm63xx_hsspi_setup(struct spi_device *spi)
 	__raw_writel(reg, bs->regs +
 		     HSSPI_PROFILE_SIGNAL_CTRL_REG(spi->chip_select));
 
-#if defined(CONFIG_BCM_KF_SPI)
-	BCM63XX_MUTEX_LOCK(&bs->bus_mutex);
-#else
 	mutex_lock(&bs->bus_mutex);
-#endif
 	reg = __raw_readl(bs->regs + HSSPI_GLOBAL_CTRL_REG);
 
 	/* only change actual polarities if there is no transfer */
@@ -534,11 +510,7 @@ static int bcm63xx_hsspi_setup(struct spi_device *spi)
 	else
 		bs->cs_polarity &= ~BIT(spi->chip_select);
 
-#if defined(CONFIG_BCM_KF_SPI)
-	BCM63XX_MUTEX_UNLOCK(&bs->bus_mutex);
-#else
 	mutex_unlock(&bs->bus_mutex);
-#endif
 
 	return 0;
 }
@@ -585,8 +557,8 @@ static int bcm63xx_hsspi_transfer_one(struct spi_master *master,
 #if defined(CONFIG_BCM_KF_SPI)
 	if (bs->use_cswar) {
 #endif
-	dummy_cs = !spi->chip_select;
-	bcm63xx_hsspi_set_cs(bs, dummy_cs, true);
+		dummy_cs = !spi->chip_select;
+		bcm63xx_hsspi_set_cs(bs, dummy_cs, true);
 #if defined(CONFIG_BCM_KF_SPI)
 	}
 #endif
@@ -598,7 +570,8 @@ static int bcm63xx_hsspi_transfer_one(struct spi_master *master,
 
 		msg->actual_length += t->len;
 
-		spi_transfer_delay_exec(t);
+		if (t->delay_usecs)
+			udelay(t->delay_usecs);
 
 #if defined(CONFIG_BCM_KF_SPI)
 		/*
@@ -622,18 +595,19 @@ static int bcm63xx_hsspi_transfer_one(struct spi_master *master,
 #endif
 			bcm63xx_hsspi_set_cs(bs, spi->chip_select, false);
 #if defined(CONFIG_BCM_KF_SPI)
+
 		restore_polarity = !t->cs_change;
 #endif
 	}
 
 #if defined(CONFIG_BCM_KF_SPI)
 	if (restore_polarity && bs->use_cswar) {
-		BCM63XX_MUTEX_LOCK(&bs->bus_mutex);
+		mutex_lock(&bs->bus_mutex);
 		reg = __raw_readl(bs->regs + HSSPI_GLOBAL_CTRL_REG);
 		reg &= ~GLOBAL_CTRL_CS_POLARITY_MASK;
 		reg |= bs->cs_polarity;
 		__raw_writel(reg, bs->regs + HSSPI_GLOBAL_CTRL_REG);
-		BCM63XX_MUTEX_UNLOCK(&bs->bus_mutex);
+		mutex_unlock(&bs->bus_mutex);
 	}
 
 	/* restore the default clk gate setting in case some
@@ -656,26 +630,6 @@ msg_done:
 
 	return 0;
 }
-#if defined(CONFIG_BCM_KF_SPI)
-static bool bcm63xx_hsspi_mem_supports_op(struct spi_mem *mem,
-			    const struct spi_mem_op *op)
-{
-	struct bcm63xx_hsspi *bs = spi_master_get_devdata(mem->spi->master);
-
-	if (!spi_mem_default_supports_op(mem, op))
-		return false;
-
-	/* this controller does not support spi mem dual/quad io read cmd in prepend mode */
-	if (!bs->use_cswar && ((op->cmd.opcode == 0xbb) || (op->cmd.opcode == 0xeb)))
-		return false;
-
-	return true;
-}
-
-static const struct spi_controller_mem_ops bcm63xx_hsspi_mem_ops = {
-	.supports_op = bcm63xx_hsspi_mem_supports_op,
-};
-#endif
 
 static irqreturn_t bcm63xx_hsspi_interrupt(int irq, void *dev_id)
 {
@@ -696,32 +650,50 @@ static int bcm63xx_hsspi_probe(struct platform_device *pdev)
 {
 	struct spi_master *master;
 	struct bcm63xx_hsspi *bs;
+#if defined(CONFIG_BCM_KF_SPI)
+	struct resource res_mem;
+#else
+	struct resource *res_mem;
+#endif
 	void __iomem *regs;
 	struct device *dev = &pdev->dev;
 	struct clk *clk, *pll_clk = NULL;
 	int irq, ret;
 	u32 reg, rate, num_cs = HSSPI_SPI_MAX_CS;
-	struct reset_control *reset;
 #if defined(CONFIG_BCM_KF_SPI)
 	int polling = 0;
+
+	irq = irq_of_parse_and_map(pdev->dev.of_node, 0);
+#else
+	irq = platform_get_irq(pdev, 0);
 #endif
 
-	irq = platform_get_irq(pdev, 0);
 #if defined(CONFIG_BCM_KF_SPI)
-	if (irq < 0) {
+	if (!irq) {
 		/*
 		 * switch to polling if intr is not defined and
 		 * for better throughput as well
 		 */
-		dev_info(dev, "spi driver using polling mode\n");
+		dev_err(dev, "spi driver using polling mode\n");
 		polling = 1;
 	}
 #else
-	if (irq < 0)
+	if (irq < 0) {
+		dev_err(dev, "no irq: %d\n", irq);
 		return irq;
+	}
 #endif
 
-	regs = devm_platform_ioremap_resource(pdev, 0);
+#if defined(CONFIG_BCM_KF_SPI)
+	ret = of_address_to_resource(pdev->dev.of_node, 0, &res_mem);
+	if (ret)
+		return -EINVAL;
+
+	regs = devm_ioremap_resource(dev, &res_mem);
+#else
+	res_mem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	regs = devm_ioremap_resource(dev, res_mem);
+#endif
 	if (IS_ERR(regs))
 		return PTR_ERR(regs);
 
@@ -730,19 +702,9 @@ static int bcm63xx_hsspi_probe(struct platform_device *pdev)
 	if (IS_ERR(clk))
 		return PTR_ERR(clk);
 
-	reset = devm_reset_control_get_optional_exclusive(dev, NULL);
-	if (IS_ERR(reset))
-		return PTR_ERR(reset);
-
 	ret = clk_prepare_enable(clk);
 	if (ret)
 		return ret;
-
-	ret = reset_control_reset(reset);
-	if (ret) {
-		dev_err(dev, "unable to reset device: %d\n", ret);
-		goto out_disable_clk;
-	}
 
 	rate = clk_get_rate(clk);
 	if (!rate) {
@@ -776,7 +738,7 @@ static int bcm63xx_hsspi_probe(struct platform_device *pdev)
 	bs->pll_clk = pll_clk;
 	bs->regs = regs;
 	bs->speed_hz = rate;
-	bs->fifo = (u8 __iomem *)(bs->regs + HSSPI_FIFO_REG(0));
+	bs->fifo = (u8 __iomem *) (bs->regs + HSSPI_FIFO_REG(0));
 #if defined(CONFIG_BCM_KF_SPI)
 	bs->polling = polling;
 	bs->prepend_buf = kmalloc(HSSPI_BUFFER_LEN, GFP_KERNEL);
@@ -784,8 +746,6 @@ static int bcm63xx_hsspi_probe(struct platform_device *pdev)
 		ret = -ENOMEM;
 		goto out_put_master;
 	}
-
-	master->mem_ops = &bcm63xx_hsspi_mem_ops;
 
 	/* check if dummy cs workaround is needed */
 	if (of_property_read_u32
@@ -816,7 +776,7 @@ static int bcm63xx_hsspi_probe(struct platform_device *pdev)
 	}
 #endif
 	master->mode_bits = SPI_CPOL | SPI_CPHA | SPI_CS_HIGH |
-			    SPI_RX_DUAL | SPI_TX_DUAL;
+	    SPI_RX_DUAL | SPI_TX_DUAL;
 	master->bits_per_word_mask = SPI_BPW_MASK(8);
 	master->auto_runtime_pm = true;
 
@@ -842,21 +802,16 @@ static int bcm63xx_hsspi_probe(struct platform_device *pdev)
 
 	if (ret)
 		goto out_put_master;
-
-	pm_runtime_enable(&pdev->dev);
-
 #if defined(CONFIG_BCM_KF_SPI)
 	}
 #endif
 	/* register and we are done */
 	ret = devm_spi_register_master(dev, master);
 	if (ret)
-		goto out_pm_disable;
+		goto out_put_master;
 
 	return 0;
 
-out_pm_disable:
-	pm_runtime_disable(&pdev->dev);
 out_put_master:
 	spi_master_put(master);
 out_disable_pll_clk:
@@ -865,7 +820,6 @@ out_disable_clk:
 	clk_disable_unprepare(clk);
 	return ret;
 }
-
 
 static int bcm63xx_hsspi_remove(struct platform_device *pdev)
 {
@@ -921,19 +875,20 @@ static SIMPLE_DEV_PM_OPS(bcm63xx_hsspi_pm_ops, bcm63xx_hsspi_suspend,
 			 bcm63xx_hsspi_resume);
 
 static const struct of_device_id bcm63xx_hsspi_of_match[] = {
-	{ .compatible = "brcm,bcm6328-hsspi", },
-	{ },
+	{.compatible = "brcm,bcm6328-hsspi",},
+	{},
 };
+
 MODULE_DEVICE_TABLE(of, bcm63xx_hsspi_of_match);
 
 static struct platform_driver bcm63xx_hsspi_driver = {
 	.driver = {
-		.name	= "bcm63xx-hsspi",
-		.pm	= &bcm63xx_hsspi_pm_ops,
-		.of_match_table = bcm63xx_hsspi_of_match,
-	},
-	.probe		= bcm63xx_hsspi_probe,
-	.remove		= bcm63xx_hsspi_remove,
+		   .name = "bcm63xx-hsspi",
+		   .pm = &bcm63xx_hsspi_pm_ops,
+		   .of_match_table = bcm63xx_hsspi_of_match,
+		   },
+	.probe = bcm63xx_hsspi_probe,
+	.remove = bcm63xx_hsspi_remove,
 };
 
 module_platform_driver(bcm63xx_hsspi_driver);

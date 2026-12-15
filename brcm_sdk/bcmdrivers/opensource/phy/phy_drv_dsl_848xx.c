@@ -40,41 +40,11 @@
 #include <linux/pm.h>
 #include <linux/reboot.h>
 #include "clk_rst.h"
-#include "8486x_defs.h"
 
 typedef struct phy_cl45_s {
     phy_dsl_priv_m;
     void *descriptor;
-    int forced_100m_10m_fd;
-    phy_drv_t *public_drv;
-    int support_speed_caps; /* The hardware does not tell us correct thing, so need to guess and save here */
-    int full_support_speed_caps; /* Including half duplex that MAC does not support */
 } phy_cl45_t;
-
-int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev);
-
-static void phy_drv_hd_workaround(phy_dev_t *phy_dev, uint32_t *adv_phy_caps) /* Half Duplex workaround */
-{
-    uint32_t phy_supported_caps;
-
-    phy_dev_caps_get(phy_dev, CAPS_TYPE_FULL_SUPPORTED, &phy_supported_caps);
-    /* Work around for our Half Duplex link partner */
-    if (*adv_phy_caps & PHY_CAP_AUTONEG)
-    {
-        if ((*adv_phy_caps & PHY_CAP_100_FULL) && (phy_supported_caps & PHY_CAP_100_HALF))
-            *adv_phy_caps |= PHY_CAP_100_HALF;
-        if ((*adv_phy_caps & PHY_CAP_10_FULL) && (phy_supported_caps & PHY_CAP_10_HALF))
-            *adv_phy_caps |= PHY_CAP_10_HALF;
-    }
-}
-
-static int phy_drv_can_hd_workaround(phy_dev_t *phy_dev, phy_speed_t speed)
-{
-    uint32_t speed_caps, speed_caps2;
-    speed_caps = speed_caps2 = phy_speed_to_cap(speed, PHY_DUPLEX_FULL);
-    phy_drv_hd_workaround(phy_dev, &speed_caps);
-    return speed_caps != speed_caps2;
-}
 
 #define PHY_SPEED_HIGHEST_SUPPORT PHY_SPEED_10000
 #define SET_1GFD(p, v) do { \
@@ -88,14 +58,7 @@ static int phy_drv_can_hd_workaround(phy_dev_t *phy_dev, phy_speed_t speed)
     uint16 v16; \
     phy_bus_c45_read32(p, CL45_REG_COP_AN, &v16); \
     v16 &= ~CL45_REG_COP_AN_100M_ADV_MASK; \
-    if (v>0) v16 |= phy_drv_can_hd_workaround(p,PHY_SPEED_100)? CL45_REG_COP_AN_100M_FHD_ADV: CL45_REG_COP_AN_100M_FD_ADV; \
-    phy_bus_c45_write32(p, CL45_REG_COP_AN, v16);} while(0)
-
-#define SET_10MFD(p, v) do { \
-    uint16 v16; \
-    phy_bus_c45_read32(p, CL45_REG_COP_AN, &v16); \
-    v16 &= ~CL45_REG_COP_AN_10M_ADV_MASK; \
-    if (v>0) v16 |= phy_drv_can_hd_workaround(p,PHY_SPEED_10)? CL45_REG_COP_AN_10M_FHD_ADV: CL45_REG_COP_AN_10M_FD_ADV; \
+    if (v>0) v16 |= CL45_REG_COP_AN_100M_FD_ADV; \
     phy_bus_c45_write32(p, CL45_REG_COP_AN, v16);} while(0)
 
 #define SET_2P5G(p, v) do { \
@@ -109,23 +72,23 @@ static int phy_drv_can_hd_workaround(phy_dev_t *phy_dev, phy_speed_t speed)
     } \
     else \
     { \
-        phy_bus_c45_read32(p, CL45_REG_10GBASET_AN_DEF_CTL, &v16); \
+        phy_bus_c45_read32(p, CL45REG_10GBASET_AN_DEF_CTL, &v16); \
         v16 = v>0? v16|CL45_10GAN_2P5G_ABL: v16&~CL45_10GAN_2P5G_ABL; \
-        phy_bus_c45_write32(p, CL45_REG_10GBASET_AN_DEF_CTL, v16); \
+        phy_bus_c45_write32(p, CL45REG_10GBASET_AN_DEF_CTL, v16); \
     } } while(0)
 
 #define SET_5G(p, v) do { \
     uint16 v16; \
-    phy_bus_c45_read32(p, CL45_REG_10GBASET_AN_DEF_CTL, &v16); \
+    phy_bus_c45_read32(p, CL45REG_10GBASET_AN_DEF_CTL, &v16); \
     v16 = v>0? v16|CL45_10GAN_5G_ABL : v16&~CL45_10GAN_5G_ABL; \
-    phy_bus_c45_write32(p, CL45_REG_10GBASET_AN_DEF_CTL, v16); \
+    phy_bus_c45_write32(p, CL45REG_10GBASET_AN_DEF_CTL, v16); \
     } while(0)
 
 #define SET_10G(p, v) do { \
     uint16 v16; \
-    phy_bus_c45_read32(p, CL45_REG_10GBASET_AN_DEF_CTL, &v16); \
+    phy_bus_c45_read32(p, CL45REG_10GBASET_AN_DEF_CTL, &v16); \
     v16 = v>0? v16|CL45_10GAN_10G_ABL : v16&~CL45_10GAN_10G_ABL; \
-    phy_bus_c45_write32(p, CL45_REG_10GBASET_AN_DEF_CTL, v16); \
+    phy_bus_c45_write32(p, CL45REG_10GBASET_AN_DEF_CTL, v16); \
     } while(0)
 
 typedef struct phyDesc {
@@ -166,40 +129,14 @@ static inline int IsBrcm10GPhy(phy_dev_t *phy_dev)
     return (IsBrcm2P5G10GPhy(phy_dev) & CL45PHY_BRCM10G_CAP);
 }
 
-/* Adjust single port USXGMII_M or USXGMII_S so that single board ID applies */
-static void dsl_usxgmii_single_port_adjustment(phy_dev_t *phy_dev)
-{
-    if (IS_USXGMII_MULTI_PORTS(phy_dev))
-        return;
-
-    if (!(phy_dev->inter_phy_types & INTER_PHY_TYPE_USXGMII_MP_M))
-        phy_dev->usxgmii_m_type = USXGMII_S;
-}
-
 static int dsl_cl45phy_read_status(phy_dev_t *phy_dev);
 static int dsl_cl45phy_set_speed(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex_t duplex);
 static int dsl_cl45phy_get_config_speed(phy_dev_t *phy_dev, phy_speed_t *speed, phy_duplex_t *duplex);
 static int dsl_cl45phy_caps_get(phy_dev_t *phy_dev, int caps_type, uint32_t *caps);
+static int dsl_cl45phy_caps_set(phy_dev_t *phy_dev, uint32_t caps);
 static int dsl_cl45phy_loopback_set(phy_dev_t *phy_dev, int enable, phy_speed_t speed);
 static int dsl_cl45phy_loopback_get(phy_dev_t *phy_dev, int *enable, phy_speed_t *speed);
-static int dsl_cl45phy_wol_enable(phy_dev_t *phy_dev, wol_params_t *wol_params);
-
-static int dsl_cl45phy_caps_set(phy_dev_t *phy_dev, uint32_t caps)
-{
-    phy_cl45_t *phy_cl45 = phy_dev->priv;
-    uint32_t supported_caps;
-
-    phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported_caps);
-    if (caps & (~supported_caps))
-        return -1;
-
-    phy_drv_hd_workaround(phy_dev, &caps);
-
-    if (!phy_dev->phy_drv->caps_set)
-        return 0;
-
-    return phy_cl45->public_drv->caps_set(phy_dev, caps);
-}
+static int dsl_cl45phy_set_wol_sleep(phy_dev_t *phy_dev, phy_wol_info *pwi);
 
 #define MAX_CL45_PHYS 8
 int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev)
@@ -208,23 +145,9 @@ int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev)
     static int init;
     phy_drv_t *phy_drv = phy_dev->phy_drv;
     phy_cl45_t *phy_cl45;
-    static phy_drv_t _phy_drv;
+    phy_drv_t _phy_drv = *phy_drv;
     uint32_t phy_id;
-    uint32_t caps, support_caps;
-    int i, rc;
-    u16 v16;
-
-    phy_dev->inter_phy_types = 0;
-    if (phy_dev->priv)
-        return 0;
-
-    if ((rc = phy_bus_c45_read32(phy_dev, 0x10000, &v16)))
-    {
-        BUG_CHECK("No PHY device at address %d exist.\n", phy_dev->addr);
-        return rc;
-    }
-
-    phy_dev->autogreeen = 1;    /* By default, we use AutoGreeen mode for EEE */
+    int i;
 
     if (init > (MAX_CL45_PHYS - 1))
     {
@@ -234,60 +157,45 @@ int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev)
 
     if (init == 0)
     {
-        _phy_drv.read_status = dsl_cl45phy_read_status;
-        _phy_drv.phy_type = phy_drv->phy_type;
-        _phy_drv.name = phy_drv->name;
-        _phy_drv.initialized = phy_drv->initialized;
-        _phy_drv.speed_set = dsl_cl45phy_set_speed;
-        _phy_drv.caps_get = dsl_cl45phy_caps_get;
-        _phy_drv.caps_set = dsl_cl45phy_caps_set;
-        _phy_drv.config_speed_get = dsl_cl45phy_get_config_speed;
-        _phy_drv.phyid_get = phy_drv->phyid_get;
-        _phy_drv.init = dsl_runner_ext3_phy_init;
-        _phy_drv.loopback_set = dsl_cl45phy_loopback_set;
-        _phy_drv.loopback_get = dsl_cl45phy_loopback_get;
-        _phy_drv.pair_swap_set = phy_drv->pair_swap_set;
-        _phy_drv.isolate_phy = phy_drv->isolate_phy;
-        _phy_drv.super_isolate_phy = phy_drv->super_isolate_phy;
-        _phy_drv.apd_get = phy_drv->apd_get;
-        _phy_drv.apd_set = phy_drv->apd_set;
-        _phy_drv.eee_get = phy_drv->eee_get;
-        _phy_drv.eee_set = phy_drv->eee_set;
-        _phy_drv.eee_resolution_get = phy_drv->eee_resolution_get;
-        _phy_drv.eee_mode_set = phy_drv->eee_mode_set;
-        _phy_drv.eee_mode_get = phy_drv->eee_mode_get;
-        _phy_drv.cable_diag_run = phy_drv->cable_diag_run;
-        _phy_drv.inter_phy_types_get = phy_drv->inter_phy_types_get;
-        _phy_drv.configured_inter_phy_types_set = phy_drv->configured_inter_phy_types_set;
-        _phy_drv.priv_fun = dsl_phy_exp_op;
-        _phy_drv.power_set = phy_drv->power_set;
-        _phy_drv.power_get = phy_drv->power_get;
-        _phy_drv.get_phy_name = phy_drv->get_phy_name;
-        _phy_drv.current_inter_phy_type_get = phy_drv->current_inter_phy_type_get;
+        memset(phy_drv, 0, sizeof(*phy_drv));
+
+        phy_drv->read_status = dsl_cl45phy_read_status;
+        phy_drv->phy_type = _phy_drv.phy_type;
+        phy_drv->name = _phy_drv.name;
+        phy_drv->initialized = _phy_drv.initialized;
+        phy_drv->speed_set = dsl_cl45phy_set_speed;
+        phy_drv->caps_get = dsl_cl45phy_caps_get;
+        phy_drv->caps_set = dsl_cl45phy_caps_set;
+        phy_drv->config_speed_get = dsl_cl45phy_get_config_speed;
+        phy_drv->phyid_get = _phy_drv.phyid_get;
+        phy_drv->init = dsl_runner_ext3_phy_init;
+        phy_drv->loopback_set = dsl_cl45phy_loopback_set;
+        phy_drv->loopback_get = dsl_cl45phy_loopback_get;
+        phy_drv->pair_swap_set = _phy_drv.pair_swap_set;
+        phy_drv->isolate_phy = _phy_drv.isolate_phy;
+        phy_drv->super_isolate_phy = _phy_drv.super_isolate_phy;
+        phy_drv->apd_get = _phy_drv.apd_get;
+        phy_drv->apd_set = _phy_drv.apd_set;
+        phy_drv->eee_get = _phy_drv.eee_get;
+        phy_drv->eee_set = _phy_drv.eee_set;
+        phy_drv->eee_resolution_get = _phy_drv.eee_resolution_get;
+        phy_drv->cable_diag_run = _phy_drv.cable_diag_run;
+        phy_drv->inter_phy_types_get = _phy_drv.inter_phy_types_get;
+        phy_drv->configured_inter_phy_types_set = _phy_drv.configured_inter_phy_types_set;
+        phy_drv->priv_fun = dsl_phy_exp_op;
+        phy_drv->power_set = _phy_drv.power_set;
+        phy_drv->power_get = _phy_drv.power_get;
+        phy_drv->get_phy_name = _phy_drv.get_phy_name;
+        phy_drv->current_inter_phy_type_get = _phy_drv.current_inter_phy_type_get;
 #ifdef MACSEC_SUPPORT
-        _phy_drv.macsec_oper = phy_drv->macsec_oper;
-#endif
-        _phy_drv.wol_enable = dsl_cl45phy_wol_enable;
-		_phy_drv.an_restart = phy_drv->an_restart;
-        _phy_drv.configured_inter_phy_speed_type_set = phy_drv->configured_inter_phy_speed_type_set;
-        _phy_drv.xfi_tx_polarity_inverse_set = phy_drv->xfi_tx_polarity_inverse_set;
-        _phy_drv.xfi_rx_polarity_inverse_set = phy_drv->xfi_rx_polarity_inverse_set;
-        _phy_drv.wirespeed_get = phy_drv->wirespeed_get;
-        _phy_drv.wirespeed_set = phy_drv->wirespeed_set;
-        _phy_drv.mdix_mode_set = phy_drv->mdix_mode_set;
-        _phy_drv.mdix_mode_get = phy_drv->mdix_mode_get;
-        _phy_drv.mdix_status_get = phy_drv->mdix_status_get,
-        _phy_drv.leds_init = dsl_phy_leds_init;
-        _phy_drv.drv_init = phy_drv->drv_init;
-        _phy_drv.tx_pwr_get = phy_drv->tx_pwr_get;
-        _phy_drv.tx_pwr_set = phy_drv->tx_pwr_set;
+        phy_drv->macsec_oper = _phy_drv.macsec_oper;
+#endif        
+        phy_drv->set_wol_sleep = dsl_cl45phy_set_wol_sleep;
+        phy_drv->an_restart = _phy_drv.an_restart;
     }
 
     phy_cl45 = phy_dev->priv = &phys_cl45[init++];
     phy_cl45->config_speed = -1;
-    phy_cl45->public_drv = phy_drv;
-    phy_dev->phy_drv = &_phy_drv;
-
     for (i=0; i<ARRAY_SIZE(phyDesc); i++)
     {
         phy_dev_phyid_get(phy_dev, &phy_id);
@@ -298,11 +206,10 @@ int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev)
         }
     }
 
-    dsl_usxgmii_single_port_adjustment(phy_dev);
-
     /* Reset PHY */
     phy_bus_c45_write32(phy_dev, 0x10000, 0x8000);
     {
+        u16 v16;
         u16 timeout = 4000;
         while (--timeout) {
             phy_bus_c45_read32(phy_dev, 0x10000, &v16);
@@ -319,8 +226,7 @@ int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev)
 #endif
     }
 
-    if (phy_dev->cascade_prev)
-        cascade_phy_set_common_inter_types(phy_dev->cascade_prev);
+    cascade_phy_set_common_inter_types(phy_dev->cascade_prev);
     phy_dev_configured_inter_phy_types_set(phy_dev, INTER_PHY_TYPE_UP, phy_dev->common_inter_phy_types);
     phy_dev_pair_swap_set(phy_dev, phy_dev->swap_pair);
     phy_dev_speed_set(phy_dev, PHY_SPEED_AUTO, PHY_DUPLEX_FULL);
@@ -336,22 +242,6 @@ int dsl_runner_ext3_phy_init(phy_dev_t *phy_dev)
         bcm_disable_xtal_clk();
     }
 
-    if (phy_dev->xfi_tx_polarity_inverse)
-        printk("Invert XFI Tx Polarity of PHY %s at %d\n", phy_dev_get_phy_name(phy_dev), phy_dev->addr);
-    phy_dev_xfi_tx_polarity_set(phy_dev, phy_dev->xfi_tx_polarity_inverse);
-
-    if (phy_dev->xfi_rx_polarity_inverse)
-        printk("Invert XFI Rx Polarity of PHY %s at %d\n", phy_dev_get_phy_name(phy_dev), phy_dev->addr);
-    phy_dev_xfi_rx_polarity_set(phy_dev, phy_dev->xfi_rx_polarity_inverse);
-
-    phy_dev_wirespeed_set(phy_dev, 0);
-    
-    /* Correct default Speed Caps and Repeter bit by read caps and write it back */
-    phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &support_caps);
-    caps = phy_xfi_speed_cap_adjust(phy_dev, support_caps);
-    caps |= support_caps & PHY_CAP_NON_SPEED_CAPS;
-    phy_dev_caps_set(phy_dev, caps);
-
     return 0;
 }
 
@@ -359,47 +249,50 @@ static int dsl_cl45phy_set_speed(phy_dev_t *phy_dev, phy_speed_t speed, phy_dupl
 {
     u16 v16;
     phy_cl45_t *phy_cl45 = phy_dev->priv;
-    u32 supported_caps;
-    uint32_t speed_cap = phy_speed_to_cap(speed, duplex);
-
+    u32 caps;
 
     if (speed == phy_cl45->config_speed) return 0;
 
-    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported_caps);
-    if ((supported_caps & speed_cap) == 0)
-        goto not_supported;
+    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &caps);
 
     switch(speed)
     {
         case  PHY_SPEED_AUTO:
-            phy_dev_caps_set(phy_dev, supported_caps);
+            SET_10G(phy_dev, ((caps & PHY_CAP_10000)>0));
+            SET_5G(phy_dev, ((caps & PHY_CAP_5000)>0));
+            SET_2P5G(phy_dev, ((caps & PHY_CAP_2500)>0));
+            SET_1GFD(phy_dev, 1);
+            SET_100MFD(phy_dev, 1);
             break;
 
         case PHY_SPEED_10000:
+            if (!(caps & PHY_CAP_10000))
+                goto not_supported;
             SET_10G(phy_dev, 1);
             SET_5G(phy_dev, 0);
             SET_2P5G(phy_dev, 0);
             SET_1GFD(phy_dev, 0);
             SET_100MFD(phy_dev, 0);
-            SET_10MFD(phy_dev, 0);
             break;
 
         case PHY_SPEED_5000:
+            if (!(caps & PHY_CAP_5000))
+                goto not_supported;
             SET_10G(phy_dev, 0);
             SET_5G(phy_dev, 1);
             SET_2P5G(phy_dev, 0);
             SET_1GFD(phy_dev, 0);
             SET_100MFD(phy_dev, 0);
-            SET_10MFD(phy_dev, 0);
             break;
 
         case PHY_SPEED_2500:
+            if (!(caps & PHY_CAP_2500))
+                goto not_supported;
             SET_10G(phy_dev, 0);
             SET_5G(phy_dev, 0);
             SET_2P5G(phy_dev, 1);
             SET_1GFD(phy_dev, 0);
             SET_100MFD(phy_dev, 0);
-            SET_10MFD(phy_dev, 0);
             break;
 
         case PHY_SPEED_1000:
@@ -408,7 +301,6 @@ static int dsl_cl45phy_set_speed(phy_dev_t *phy_dev, phy_speed_t speed, phy_dupl
             SET_2P5G(phy_dev, 0);
             SET_1GFD(phy_dev, 1);
             SET_100MFD(phy_dev, 0);
-            SET_10MFD(phy_dev, 0);
             break;
 
         case PHY_SPEED_100:
@@ -417,18 +309,7 @@ static int dsl_cl45phy_set_speed(phy_dev_t *phy_dev, phy_speed_t speed, phy_dupl
             SET_2P5G(phy_dev, 0);
             SET_1GFD(phy_dev, 0);
             SET_100MFD(phy_dev, 1);
-            SET_10MFD(phy_dev, 0);
             break;
-
-        case PHY_SPEED_10:
-            SET_10G(phy_dev, 0);
-            SET_5G(phy_dev, 0);
-            SET_2P5G(phy_dev, 0);
-            SET_1GFD(phy_dev, 0);
-            SET_100MFD(phy_dev, 0);
-            SET_10MFD(phy_dev, 1);
-            break;
-
         default:
             goto not_supported;
     }
@@ -436,14 +317,23 @@ static int dsl_cl45phy_set_speed(phy_dev_t *phy_dev, phy_speed_t speed, phy_dupl
     phy_dev->an_enabled = 1;
 
     /* Restart 10G level AN for IEEE2.5G */
-    phy_bus_c45_read32(phy_dev, CL45_REG_10GBASET_AN_CTL, &v16);
+    phy_bus_c45_read32(phy_dev, CL45REG_10GBASET_AN_CTL, &v16);
     v16 |= CL45_REG_10G_AN_ENABLE | CL45_REG_10G_AN_RESTART;
-    phy_bus_c45_write32(phy_dev, CL45_REG_10GBASET_AN_CTL, v16);
+    phy_bus_c45_write32(phy_dev, CL45REG_10GBASET_AN_CTL, v16);
 
     /* Restart Auto Negotiation */
     phy_bus_c45_read32(phy_dev, CL45_REG_1G100M_CTL, &v16);
     v16 |= CL45_REG_1G100M_AN_ENABLED | CL45_REG_1G100M_AN_RESTART;
     phy_bus_c45_write32(phy_dev, CL45_REG_1G100M_CTL, v16);
+
+    /* Restart XIFI Auto Negotiation */
+    /* Below not correct, need to add TBD */
+    #if 0
+    phy_bus_c45_read32(phy_dev, 0, &v16);
+    v16 |= CL45_REG_1G100M_AN_ENABLED | CL45_REG_1G100M_AN_RESTART;
+    phy_bus_c45_read32(phy_dev, 0x10000, &v16);
+    phy_bus_c45_write32(phy_dev, 0, v16);
+    #endif
 
     phy_cl45->config_speed = speed;
 
@@ -452,32 +342,26 @@ static int dsl_cl45phy_set_speed(phy_dev_t *phy_dev, phy_speed_t speed, phy_dupl
 
     return 0;
 not_supported:
-    printk("Not Supported Speed %x attempted to set on PHY at %d\n", speed, phy_dev->addr);
+    printk("Not Supported Speed %x attempted to set on this interface\n", speed);
     return -1;
 }
 
 static int dsl_cl45phy_caps_get(phy_dev_t *phy_dev, int caps_type, uint32_t *caps)
 {
     u16 v16;
-    phy_cl45_t *phy_cl45 = phy_dev->priv;
 
-    *caps = 0;
-    if (caps_type == CAPS_TYPE_SUPPORTED || caps_type == CAPS_TYPE_FULL_SUPPORTED)
+    if (caps_type == CAPS_TYPE_SUPPORTED)
     {
-        if (phy_cl45->support_speed_caps)
-        {
-            *caps = caps_type == CAPS_TYPE_SUPPORTED? phy_cl45->support_speed_caps: phy_cl45->full_support_speed_caps;
-            return 0;
-        }
+        phy_bus_c45_read32(phy_dev, CL45_REG_PMA_PMD_EXT_ABL, &v16);
 
-        /* Use hardware power on advertisement caps as its support caps, since hw caps is not always correct in every chips */
-        dsl_cl45phy_caps_get(phy_dev, CAPS_TYPE_ADVERTISE, caps);
-        *caps |= PHY_CAP_PAUSE | PHY_CAP_PAUSE_ASYM | PHY_CAP_REPEATER;
-        *caps = phy_xfi_speed_cap_adjust(phy_dev, *caps);
-
-        phy_cl45->full_support_speed_caps = *caps;
-        phy_cl45->support_speed_caps = *caps & ~PHY_CAP_HALF_DUPLEX;
-        return 0;
+        *caps = PHY_CAP_AUTONEG;
+        if (v16 & CL45_REG_CAP_5G)          *caps |= PHY_CAP_5000;
+        if (v16 & CL45_REG_CAP_2P5G)        *caps |= PHY_CAP_2500;
+        if (v16 & CL45_REG_CAP_100M)        *caps |= PHY_CAP_100_FULL|PHY_CAP_100_HALF;
+        if (v16 & CL45_REG_CAP_1G)          *caps |= PHY_CAP_1000_FULL|PHY_CAP_1000_HALF;
+        if (v16 & CL45_REG_CAP_10G)         *caps |= PHY_CAP_10000;
+        if (IsBrcm2P5GPhy(phy_dev))         *caps |= PHY_CAP_2500;
+        if (IsBrcm10GPhy(phy_dev))          *caps |= PHY_CAP_10000;
     }
     else if (caps_type == CAPS_TYPE_ADVERTISE)
     {
@@ -491,8 +375,6 @@ static int dsl_cl45phy_caps_get(phy_dev_t *phy_dev, int caps_type, uint32_t *cap
         if (v16 & CL45_REG_COP_PAUSE_ASYM)        *caps |= PHY_CAP_PAUSE_ASYM;
         if (v16 & CL45_REG_COP_AN_100M_HD_ADV)    *caps |= PHY_CAP_100_HALF;
         if (v16 & CL45_REG_COP_AN_100M_FD_ADV)    *caps |= PHY_CAP_100_FULL;
-        if (v16 & CL45_REG_COP_AN_10M_FD_ADV)     *caps |= PHY_CAP_10_FULL;
-        if (v16 & CL45_REG_COP_AN_10M_HD_ADV)     *caps |= PHY_CAP_10_HALF;
 
         /* 1000Base-T control */
         phy_bus_c45_read32(phy_dev, CL45_REG_1G_CTL, &v16);
@@ -508,40 +390,39 @@ static int dsl_cl45phy_caps_get(phy_dev_t *phy_dev, int caps_type, uint32_t *cap
         }
         else
         {
-            phy_bus_c45_read32(phy_dev, CL45_REG_10GBASET_AN_DEF_CTL, &v16);
-            if (v16 & CL45_10GAN_10G_ABL)      *caps |= PHY_CAP_10000;
-            if (v16 & CL45_10GAN_5G_ABL)       *caps |= PHY_CAP_5000;
+            phy_bus_c45_read32(phy_dev, CL45REG_10GBASET_AN_DEF_CTL, &v16);
             if (v16 & CL45_10GAN_2P5G_ABL)     *caps |= PHY_CAP_2500;
+            if (v16 & CL45_10GAN_5G_ABL)       *caps |= PHY_CAP_5000;
+            if (v16 & CL45_10GAN_10G_ABL)      *caps |= PHY_CAP_10000;
         }
-
-        if (phy_cl45->support_speed_caps)
-            *caps &= ~PHY_CAP_HALF_DUPLEX;
     }
-    else if (caps_type == CAPS_TYPE_LP_ADVERTISED)
-    {
-        phy_bus_c45_read32(phy_dev, CL45_REG_AN_STATUS, &v16);
-        if (!(v16 & CL45_REG_AN_COMPLETE) || !(v16 & CL45_REG_LP_AN_ABLTY))
-            return 0;
-
-        *caps |= PHY_CAP_AUTONEG;
-
-        phy_bus_c45_read32(phy_dev, CL45_REG_LP_AN_STATUS, &v16);
-        if (v16 & CL45_REG_LP_10GBASE_T)  *caps |= PHY_CAP_10000;
-        if (v16 & CL45_REG_LP_5GBASE_T)  *caps |= PHY_CAP_5000;
-        if (v16 & CL45_REG_LP_2P5GBASE_T)  *caps |= PHY_CAP_2500;
-
-        phy_bus_c45_read32(phy_dev, CL45_REG_LP_ABLTY, &v16);
-        if (v16 & CL45_REG_LP_ASYM_PAUSE)  *caps |= PHY_CAP_PAUSE_ASYM;
-        if (v16 & CL45_REG_LP_PAUSE) *caps |= PHY_CAP_PAUSE;
-        if (v16 & CL45_REG_LP_100BASE_T_FULL)  *caps |= PHY_CAP_100_FULL;
-        if (v16 & CL45_REG_LP_100BASE_T_HALF)  *caps |= PHY_CAP_100_HALF;
-
-        phy_bus_c45_read32(phy_dev, CL45_REG_1000BASE_T_STATUS, &v16);
-        if (v16 & CL45_REG_LP_1GBASE_T_FULL) *caps |= PHY_CAP_1000_FULL;
-        if (v16 & CL45_REG_LP_1GBASE_T_HALF) *caps |= PHY_CAP_1000_HALF;
-    }
+    else
+        *caps = 0;
 
     return 0;
+}
+
+#define PHY_CAP_AUTO_SPEED_MASK ((PHY_CAP_AUTONEG<<1)-1)
+static int dsl_cl45phy_caps_set(phy_dev_t *phy_dev, uint32_t caps)
+{
+    int rc = 0;
+    u16 v16;
+    phy_speed_t speed;
+
+    if (caps & PHY_CAP_AUTO_SPEED_MASK) {
+        if (caps & PHY_CAP_AUTONEG)
+            speed = PHY_SPEED_AUTO;
+        else
+            speed = phy_caps_to_max_speed(caps);
+        rc = dsl_cl45phy_set_speed(phy_dev, speed, PHY_DUPLEX_FULL);
+    }
+
+    rc += phy_bus_c45_read32(phy_dev, CL45_REG_COP_AN, &v16);
+    v16 &= ~(CL45_REG_COP_PAUSE|CL45_REG_COP_PAUSE_ASYM);
+    v16 |= (caps&PHY_CAP_PAUSE?CL45_REG_COP_PAUSE:0)|(caps&PHY_CAP_PAUSE_ASYM?CL45_REG_COP_PAUSE_ASYM:0);
+    rc += phy_bus_c45_write32(phy_dev, CL45_REG_COP_AN, v16);
+
+    return rc;
 }
 
 static int dsl_cl45phy_get_config_speed(phy_dev_t *phy_dev, phy_speed_t *speed, phy_duplex_t *duplex)
@@ -646,83 +527,54 @@ static int dsl_cl45phy_loopback_get(phy_dev_t *phy_dev, int *enable, phy_speed_t
     return rc;
 }
 
-static int phy_bus_c45_xfi_read32(phy_dev_t *phy_dev, int reg, uint16_t *v16)
-{
-    phy_bus_c45_write32(phy_dev, 0x1e4110, 0x2004);
-    phy_bus_c45_write32(phy_dev, 0x1e4111, 0x2004);
-    phy_bus_c45_write32(phy_dev, 0x1e4113, 0x2004);
-
-    phy_bus_c45_read32(phy_dev, reg, v16);
-
-    phy_bus_c45_write32(phy_dev, 0x1e4110, 0x0001);
-    phy_bus_c45_write32(phy_dev, 0x1e4111, 0x0001);
-    phy_bus_c45_write32(phy_dev, 0x1e4113, 0x1002);
-
-    return 0;
-}
-
+void phy_shortfin_short_amble_workaround(phy_dev_t *phy_dev);
 static int dsl_cl45phy_read_status(phy_dev_t *phy_dev)
 {
     u16 v16;
     phy_cl45_t *phy_cl45 = phy_dev->priv;
-    phy_speed_t org_speed = phy_dev->speed, new_speed;
+    phy_speed_t org_speed = phy_dev->speed;
     int org_link = phy_dev->link;
-    int i = 0;
 
     if (phy_cl45->link_changed)
     {
+        phy_dev->link = 0;
         phy_cl45->link_changed = 0;
-        goto ret;
+        return 0;
     }
 
-    phy_cl45->public_drv->read_status(phy_dev);
-
     phy_bus_c45_read32(phy_dev, CL45_REG_UDEF_STATUS, &v16);
-    phy_dev->mac_link = ((v16 & CL45_UDEF_STATUS_MAC_LINK)> 0) | PHY_MAC_LINK_VALID;
+    phy_dev->link = (v16 & CL45_UDEF_STATUS_COPPER_LINK)> 0;
+
+    switch (v16 & CL45_UDEF_STATUS_COPPER_SPD_M)
+    {
+        case CL45_UDEF_STATUS_COPPER_SPD_10G:
+            phy_dev->speed = PHY_SPEED_10000;
+            break;
+        case CL45_UDEF_STATUS_COPPER_SPD_5G:
+            phy_dev->speed = PHY_SPEED_5000;
+            break;
+        case CL45_UDEF_STATUS_COPPER_SPD_2P5G:
+            phy_dev->speed = PHY_SPEED_2500;
+            break;
+        case CL45_UDEF_STATUS_COPPER_SPD_1G:
+            phy_dev->speed = PHY_SPEED_1000;
+            break;
+        case CL45_UDEF_STATUS_COPPER_SPD_100M:
+            phy_dev->speed = PHY_SPEED_100;
+            break;
+    }
+
+    phy_dev->duplex = PHY_DUPLEX_FULL;
+
+    phy_bus_c45_read32(phy_dev, CL45_REG_1G100M_AUX_STATUS , &v16);
+    phy_dev->pause_rx = (v16 & CL45_AN_STATUS_RX_PAUSE)>0;
+    phy_dev->pause_tx = (v16 & CL45_AN_STATUS_TX_PAUSE)>0;
 
     if (org_link && phy_dev->link && org_speed != phy_dev->speed)
         phy_dev->link = 0;
 
-    if (!phy_dev->link)
-        goto ret;
-
-    /* Check Half Duplex or AN off link partner speed specially */
-    if (phy_dev->speed <= PHY_SPEED_100 && phy_dev->duplex == PHY_DUPLEX_HALF)
-    {
-        new_speed = phy_dev->speed;
-        /* Set wrong speed to force current link down for XFI */
-        phy_bus_c45_xfi_read32(phy_dev, 0x10000, &v16);
-        if (v16)
-        {
-            phy_bus_c45_write32(phy_dev, CL45_REG_1G100M_CTL, CL45_REG_1000M_SPEED);
-            for (i=0; i<30 && phy_dev->link; i++, msleep(100))
-                phy_cl45->public_drv->read_status(phy_dev);
-        }
-
-        /* Our MAC does not support half duplex, so set to AN off Full duplex no matter Link Partner is AN On or Off */
-        if (new_speed == PHY_SPEED_100)
-            phy_bus_c45_write32(phy_dev, CL45_REG_1G100M_CTL, CL45_REG_FORCED_100MFD_CTRL);
-        else
-            phy_bus_c45_write32(phy_dev, CL45_REG_1G100M_CTL, CL45_REG_FORCED_10MFD_CTRL);
-        msleep(1000);
-        for (i=0; i<60 && (!phy_dev->link || phy_dev->duplex == PHY_DUPLEX_HALF); i++, msleep(100))
-            phy_cl45->public_drv->read_status(phy_dev);
-        phy_cl45->forced_100m_10m_fd = 1;
-    }
-
-ret:
-    if (phy_dev->link == 0)
-    {
-        if (phy_cl45->forced_100m_10m_fd)
-        {
-            phy_bus_c45_write32(phy_dev, CL45_REG_1G100M_CTL, REGULAR_CTRL_REG0_VAL);
-            phy_cl45->forced_100m_10m_fd = 0;
-        }
-        phy_dev->speed = 0; /* For uboot trick borrowing NON DSL code */
-    }
-
-    if ((org_link ^ phy_dev->link) && phy_dev->configured_current_inter_phy_type == INTER_PHY_TYPE_AUTO)
-        phy_dev_configured_inter_phy_types_set(phy_dev, INTER_PHY_TYPE_UP, phy_dev->configured_inter_phy_types);
+    if (phy_dev->link)
+        phy_shortfin_short_amble_workaround(phy_dev);
 
     return 0;
 }
@@ -738,7 +590,7 @@ static void dsl_cl45phy_pm_power_off(void)
     printk("%s:%d sleeping for wake-on-lan\n", __func__, __LINE__);
     // set phy speed to 100Mbps to save more power
     dsl_cl45phy_set_speed(phy_dev_for_pm_power_off, PHY_SPEED_100, PHY_DUPLEX_HALF);
-    phy_bus_c45_write32(phy_dev_for_pm_power_off, 0x1d800, 0x0c01);  // enable wake-on-lan
+    phy_bus_c45_write32(phy_dev_for_pm_power_off, 0x1d800, 0x0c01);  // enable wake-on-lan 
     phy_bus_c45_write32(phy_dev_for_pm_power_off, 0x1a8ec, 0x401f);  // invert led4 to sleep
 
     // in case power off failed
@@ -749,16 +601,15 @@ static void dsl_cl45phy_pm_power_off(void)
     orderly_reboot();
 }
 
-static int dsl_cl45phy_wol_enable(phy_dev_t *phy_dev, wol_params_t *wol_params)
+static int dsl_cl45phy_set_wol_sleep(phy_dev_t *phy_dev, phy_wol_info *pwi)
 {
     phy_bus_c45_write32(phy_dev, 0x1d813, 0);  // clear wol intr mask
     phy_bus_c45_write32(phy_dev, 0x1d804,      // set wol pkt1 bits 15..0
-        (wol_params->mac_addr[4] << 8) | wol_params->mac_addr[5]);
+        (pwi->mac_addr[4] << 8) | pwi->mac_addr[5]);
     phy_bus_c45_write32(phy_dev, 0x1d805,      // set wol pkt1 bits 31..16
-        (wol_params->mac_addr[2] << 8) | wol_params->mac_addr[3]);
+        (pwi->mac_addr[2] << 8) | pwi->mac_addr[3]);
     phy_bus_c45_write32(phy_dev, 0x1d806,      // set wol pkt1 bits 47..32
-        (wol_params->mac_addr[0] << 8) | wol_params->mac_addr[1]);
-
+        (pwi->mac_addr[0] << 8) | pwi->mac_addr[1]);
     phy_bus_c45_write32(phy_dev, 0x1d807, 0);  // set wol pkt2 bits 15..0
     phy_bus_c45_write32(phy_dev, 0x1d808, 0);  // set wol pkt2 bits 31..16
     phy_bus_c45_write32(phy_dev, 0x1d809, 0);  // set wol pkt2 bits 47..32

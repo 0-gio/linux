@@ -71,7 +71,4 @@ void btnHook_Ses(unsigned long timeInMs, void* param);
 void __init  board_wl_init(void);
 void __exit  board_wl_deinit(void);
 
-int kerSysGetWlanSromParamsLen(void );
-int kerSysGetWlanSromParams( unsigned char *wlanParams, unsigned short len);
-
 #endif

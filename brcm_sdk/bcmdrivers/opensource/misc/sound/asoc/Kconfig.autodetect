@@ -21,23 +21,11 @@ config SND_BCM63xx_I2S_MERRITT
 	  Say Y if you want to add support for SoC audio on
 	  I2S MERRITT.
 
-config SND_BCM63xx_I2S_TDM_SINGLE_CLK
-	bool "SoC Audio Broadcom TDM single clock setting"
-	help
-	  Say Y if you want to add support for SoC audio on
-	  I2S HOPE.
-
 config SND_BCM63xx_PCM_SQUAMISH
 	bool "SoC Audio Broadcom SQUAMISH PCM module"
 	help
 	  Say Y if you want to add support for SoC audio on
 	  PCM SQUAMISH BLOCK.
-
-config SND_SOC_MAPLEGROVE_SW_LOOPBACK
-	bool "SoC Audio Broadcom MAPLEGROVE PCM loopback module"
-	depends on SND_SOC_MAPLEGROVE
-	help
-	  Say Y if you want to use PCM loopback driver code.
 
 config SND_BCM63xx_SOC_I2S_ENG
 	bool "SoC Audio Broadcom BLACKCOMB I2S module"

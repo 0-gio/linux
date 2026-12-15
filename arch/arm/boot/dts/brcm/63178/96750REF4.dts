@@ -12,7 +12,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 0 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 0 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -24,7 +24,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 21 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 21 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -34,35 +34,28 @@
 };
 
 &switch0 {
-    /* Port PHY mapping:
-            port_imp -8#0- port_gphy0 <--> phy_gphy0
-                      # 1- port_gphy1 <--> phy_gphy1
-                      # 2- port_gphy2 <--> phy_gphy2
-                      # 3- port_gphy3 <--> phy_gphy3
-                      ##4- port_gphy4 <--> phy_gphy4
-     */
 	ports {
-		port_gphy0 {
+		port0@0 {
 			status = "okay";
 			network-leds = <&led0>;
 		};
 
-		port_gphy1 {
+		port1@1 {
 			status = "okay";
 			network-leds = <&led1>;
 		};
 
-		port_gphy2 {
+		port2@2 {
 			status = "okay";
 			network-leds = <&led2>;
 		};
 
-		port_gphy3 {
+		port3@3 {
 			status = "okay";
 			network-leds = <&led3>;
 		};
 
-		port_gphy4 {
+		port4@4 {
 			status = "okay";
 			network-leds = <&led4>;
 		};
@@ -74,6 +67,7 @@
 };
 
 &led_ctrl {
+	status = "okay";
 	led0: port_0-led-3-pin_47 {
 		active_low;
 		activity = <LED_SPEED_GBE>;
@@ -103,17 +97,9 @@
 		active_low;
 		status = "okay";
 	};
-	led6: led_gpio_57 {
-		compatible = "brcm,gpio-led";
-		software_led;
+	led6: sw_led_02-pin_57 {
 		active_low;
-		init_low;
-		pin=<57>;
 		status = "okay";
 	};
 
-};
-&pincontroller {
-	pinctrl-names = "default";
-	pinctrl-0 = <&wl_fem_ctrl_0_pin_34 &wl_fem_ctrl_1_pin_35 &wl_fem_ctrl_2_pin_36 &wl_fem_ctrl_6_pin_40 &wl_fem_ctrl_8_pin_42  &wl_fem_ctrl_10_pin_44>;
 };

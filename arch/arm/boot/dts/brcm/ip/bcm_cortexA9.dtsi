@@ -60,10 +60,6 @@ cpus {
 	};
 };
 
-scu: scu@8001e000 {
-		compatible = "arm,cortex-a9-scu";
-		reg = <0x8001e000 0x100>;
-};
 
 gic: interrupt-controller@8001f000 {
 	compatible = "arm,cortex-a9-gic";
@@ -79,22 +75,6 @@ L2_0: cache-controller@8001d000 {
 	reg = <L2_CACHE_BASE 0x1000>;
 	cache-unified;
 	cache-level = <2>;
-};
-
-
-global_timer: timer@1e200 {
-	compatible = "arm,cortex-a9-global-timer";
-	reg = <0x8001E200 0x20>;
-	interrupts = <GIC_PPI 11 IRQ_TYPE_EDGE_RISING>;
-	clocks = <&axi_clk>;
-};
-
-local_timer: local-timer@1e600 {
-	compatible = "arm,cortex-a9-twd-timer";
-	reg = <0x8001E600 0x20>;
-	interrupts = <GIC_PPI 13 (GIC_CPU_MASK_SIMPLE(2) |
-				  IRQ_TYPE_EDGE_RISING)>;
-	clocks = <&axi_clk>;
 };
 
 pmu {
@@ -119,7 +99,7 @@ clocks {
 	#address-cells = <1>;
 	#size-cells = <1>;
 	ranges;
-
+	u-boot,dm-pre-reloc;
 
 	armcpu: armcpu {
 		#clock-cells = <0>;
@@ -131,7 +111,7 @@ clocks {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <PERIPH_CLK>;
-
+		u-boot,dm-pre-reloc;
 	};
 
 	refclk50mhz: refclk50mhz {
@@ -144,14 +124,6 @@ clocks {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <HS_SPI_PLL_CLK>;
-
-	};
-
-	axi_clk: axi_clk {
-		#clock-cells = <0>;
-		compatible = "fixed-factor-clock";
-		clocks = <&armcpu>;
-		clock-div = <2>;
-		clock-mult = <1>;
-	};
+		u-boot,dm-pre-reloc;		
+	};	
 };

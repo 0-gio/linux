@@ -30,17 +30,16 @@ written consent.
 #include "pmc_drv.h"
 #include "BPCM.h"
 
-void pmc_rgmii_clk_en(void);
 void pmc_rgmii_clk_en(void)
 {
-#if defined(CONFIG_BCM963146)
+#if IS_BCMCHIP(63146)
     // turn on RGMII clk 250 en
     uint32_t data;
     ReadBPCMRegister(PMB_ADDR_EGPHY, BPCMETHRegOffset(rgmii_cntrl), &data);
     data |= (1 << 1);  // bpcm_clk_en
     WriteBPCMRegister(PMB_ADDR_EGPHY, BPCMETHRegOffset(rgmii_cntrl), data);
 #endif
-#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96888)
+#if IS_BCMCHIP(4912)
     uint32_t data;
     ReadBPCMRegister(PMB_ADDR_ETH, BPCMETHRegOffset(rgmii_cntrl), &data);
     // bpcm_pwrdown_n(b4)=1 bpcm_reset_n(b3)=1 bpcm_rgmii_en(b2)=0 bpcm_clk_en(b1)=1 bpcm_mux_sel(b0)=0

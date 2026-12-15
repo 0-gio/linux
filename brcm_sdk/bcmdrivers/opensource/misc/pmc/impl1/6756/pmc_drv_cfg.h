@@ -41,6 +41,5 @@ written consent.
 #define PMC_LOG_IN_DTCM		1
 #define PMC_GETRCAL_SUPPORT 1
 #define PMC_CPUTEMP_SUPPORT 1
-#define PMC_RESCAL_SUPPORT  1
 
 #endif // #ifndef PMC_DRV_CFG_H

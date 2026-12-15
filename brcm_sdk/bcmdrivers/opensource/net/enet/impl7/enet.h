@@ -39,14 +39,7 @@
 #include "port.h"
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
-
-#ifdef CONFIG_BCM_XDP
-#include "enet_xdp.h"
-#endif
  
-#if defined(CONFIG_BCM_NFT_OFFLOAD)
-#include "fm_nft.h"
-#endif
 
 #define ENET_THREAD_NAME        "enet-kthrd"
 
@@ -55,24 +48,6 @@
 #define ENET_SUCCESS            (0)
 
 #define ENET_ASSERT(exp)        BCM_ASSERT_A(exp)
-
-#if defined(CONFIG_BLOG)
-#if defined(CONFIG_BCM94912)
-#define CONFIG_ENET_RX_BLOG_THREAD  
-#endif /* 4912 */
-#endif /* BLOG */
-
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-int enet_rx_blog_thread_create(void);
-void enet_rx_blog_thread_destory(void);
-int enet_rx_blog_is_full(void);
-int enet_rx_blog_enqueue(struct fkbuff * fkb_p, enetx_port_t  *port, enetx_rx_info_t *rx_info_p, int *count_p);
-
-int enet_rx_blog_dump(int argc, char *argv[]);
-int enet_rx_blog_en(int argc, char *argv[]);
-
-int rx_skb(FkBuff_t *fkb, enetx_port_t *port, enetx_rx_info_t *rx_info);
-#endif
 
 #define RXQ_MAX 8
 typedef struct _enetx_channel {
@@ -98,34 +73,26 @@ typedef struct
     uint32_t     priv_feat;
 
     enetx_port_t *port;
-
-#ifdef CONFIG_BCM_XDP
-    struct bpf_prog         *_xdp_prog;
-    struct xdp_rxq_info     xdp_rxq;
-    struct enet_xdp_stats   stats;
-#endif
-#if defined(CONFIG_BCM_NFT_OFFLOAD)
-    fm_nft_ctx_t * fm_nft_ctx;
-#endif
-
 } enetx_netdev;
 
-typedef void (*enetx_work_func_t)(void *arg1, int arg2);
+
+typedef void (*enetx_work_func_t)(enetx_port_t *port);
+
 typedef struct
 {
     struct work_struct base_work;
-    void *arg1; 
-    int arg2;
+    enetx_port_t *port;
     enetx_work_func_t func;
 } enetx_work_t;
 
-int enetx_queue_work(enetx_work_func_t func, void *arg1, int arg2);
+int enetx_queue_work(enetx_port_t *port, enetx_work_func_t func);
 
+#define ROOT_SW_NETDEV    ((enetx_netdev*)netdev_priv(root_sw->dev))
 #define NETDEV_PRIV(dev)  ((enetx_netdev *)netdev_priv(dev))
+
 
 /* Called from platform ISR implementation */
 int enetx_rx_isr(enetx_channel *chan);
-void wait_enet_ready(bool under_rtnl);
 
 /* Called from port init */
 int enet_create_netdevice(enetx_port_t *p);
@@ -135,11 +102,7 @@ void enet_dev_role_update(enetx_port_t *p);
 /* Dump ENET system statistics, called from bcmenet_proc */
 extern void enet_sys_dump(void);
 
-extern enetx_port_t *root_sw;
-
 /* External per-platform APIs */
-
-#if defined(ARCHER_DEVICE) || defined(RUNNER)
 
 /* read a linked list of fkbs */
 int enetxapi_rx_pkt(int queue_id, FkBuff_t **fkb, enetx_rx_info_t *rx_info);
@@ -154,35 +117,19 @@ void enetxapi_queue_int_enable(enetx_channel *chan, int q_id);
 /* Return if queue interrupt handler need to be rescheduled */
 int enetxapi_queue_need_reschedule(enetx_channel *chan, int q_id);
 /* FKB recycle callback */
-void enetxapi_fkb_databuf_recycle(FkBuff_t *fkb);
+void enetxapi_fkb_databuf_recycle(FkBuff_t *fkb, void *context);
 /* SKB recycle callback */
 void enetxapi_buf_recycle(struct sk_buff *skb, uint32_t context, uint32_t flags);
-
-/* Check if should dump the packet in case of source port demux error. */
-int enetxapi_rx_pkt_dump_on_demux_err(enetx_rx_info_t *rx_info);
-
-#else  // for compiling enet without runner, archer
-
-#define enetxapi_rx_pkt(q, f, r)                0
-#define enetxapi_queues_init(c)                 0
-#define enetxapi_queues_uninit(c)
-#define enetxapi_queue_int_disable(c, q)
-#define enetxapi_queue_int_enable(c, q)
-#define enetxapi_queue_need_reschedule(c, q)    0
-#define enetxapi_fkb_databuf_recycle(f)
-#define enetxapi_buf_recycle                    0
-#define enetxapi_rx_pkt_dump_on_demux_err(r)    0
-
-#endif
-
 /* Initialize platform dependent configuration */
 int enetxapi_post_parse(void);
 int enetxapi_post_config(void);
+void set_mac_cfg_by_phy(enetx_port_t *p);
+void set_mac_eee_by_phy(enetx_port_t *p);
 int sw_print_mac_phy_info(enetx_port_t *sw, char **buf, int *sz);
 netdev_tx_t enet_xmit(pNBuff_t pNBuff, struct net_device *dev);
 
-int enet_priv_info_get(struct net_device *dev, bcm_netdev_priv_info_type_t info_type
-                                    , bcm_netdev_priv_info_out_t *info_out);
+/* Check if should dump the packet in case of source port demux error. */
+int enetxapi_rx_pkt_dump_on_demux_err(enetx_rx_info_t *rx_info);
 
 #ifdef CONFIG_BCM_BPM_BUF_TRACKING
 #include <linux/gbpm.h>
@@ -199,30 +146,4 @@ int enet_priv_info_get(struct net_device *dev, bcm_netdev_priv_info_type_t info_
 int qemu_enet_rx_pkt(int budget);
 #endif
 
-#ifdef ENET_GPON
-int genl_gpc_init(void);
-int genl_gpc_release(void);
-#endif
-
-#ifdef CONFIG_BLOG
-#define BLOG_EGPHY_CHNL_MAX 128
-extern enetx_port_t *blog_chnl_to_port[];
-void blog_chnl_with_mark_set(int blog_phy, enetx_port_t *p);
-void blog_chnl_set(int blog_phy, int blog_channel_rx, int blog_channel_tx, enetx_port_t *p);
-void blog_chnl_unit_port_set(enetx_port_t *p);
-void blog_chnl_unit_port_unset(enetx_port_t *p);
-#else
-static inline void blog_chnl_with_mark_set(int blog_phy, enetx_port_t *p) {}
-static inline void blog_chnl_set(int blog_phy, int blog_channel_rx, int blog_channel_tx, enetx_port_t *p) {}
-static inline void blog_chnl_unit_port_set(enetx_port_t *p) {}
-static inline void blog_chnl_unit_port_unset(enetx_port_t *p) {}
-#endif
-
-static inline void _free_fkb(FkBuff_t *fkb)
-{
-    fkb_flush(fkb, fkb->data, fkb->len, FKB_CACHE_FLUSH);
-    fkb_release_blog(fkb);
-    enetxapi_fkb_databuf_recycle(fkb);
-}
 #endif /* _ENET_H_ */
-

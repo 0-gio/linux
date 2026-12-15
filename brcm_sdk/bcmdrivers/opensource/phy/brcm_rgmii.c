@@ -30,12 +30,17 @@
 #include "phy_drv.h"
 #include "dt_access.h"
 #include "brcm_rgmii.h"
+#if defined(DSL_DEVICES)
+/* access_macros.h is not available for non runner based devices */
+#define WRITE_32(a, r)                  ( *(volatile uint32_t*)(a) = *(uint32_t*)&(r) )
+#define READ_32(a, r)                   ( *(volatile uint32_t*)&(r) = *(volatile uint32_t*) (a) )
+#else
+#include "access_macros.h"
+#endif
 
 #include <linux/of_platform.h>
-#include <linux/platform_device.h>
 #include <linux/io.h>
 #include <linux/module.h>
-#include "memory_access.h"
 
 #define MAX_RGMII_INSTANCES     5
 static void __iomem *rgmii_base[MAX_RGMII_INSTANCES];
@@ -43,14 +48,14 @@ static void __iomem *rgmii_pad_base[MAX_RGMII_INSTANCES]; // used by v3, v5
 static void __iomem *gpio_base;
 static void __iomem *top_rgmii_base;                      // used by v6 
 
-#define     RGMII_VER1  1   /* for PON devices              rgmii_ctrl   gpio_pad_ctrl      top_rgmii_ctrl */
-#define     RGMII_VER2  2   /* for 63146,4912,6888 devices  rgmii_ctrl   gpio_pad_ctrl */
-#define     RGMII_VER3  3   /* for 63178 device             rgmii_ctrl   rgmii_pad_ctrl */
-#define     RGMII_VER4  4   /* for 47622 device             rgmii_ctrl   gpio_pad_ctrl */
-#define     RGMII_VER5  5   /* for 63158,148,138 devices    rgmii_ctrl[] rgmii_pad_ctrl[] */
-#define     RGMII_VER6  6   /* for 4908 device              rgmii_ctrl   gpio_pad_ctrl      top_rgmii_ctrl */
-#define     RGMII_VER7  7   /* for 6756 device              rgmii_ctrl   gpio_pad_ctrl */
-#define     RGMII_VER8  8   /* for 6855 device              rgmii_ctrl   gpio_pad_ctrl      top_rgmii_ctrl */
+#define     RGMII_VER1  1   /* for PON devices          rgmii_ctrl   gpio_pad_ctrl */
+#define     RGMII_VER2  2   /* for 63146 & 4912 devices rgmii_ctrl   gpio_pad_ctrl */
+#define     RGMII_VER3  3   /* for 63178 device         rgmii_ctrl   rgmii_pad_ctrl */
+#define     RGMII_VER4  4   /* for 47622 device         rgmii_ctrl   gpio_pad_ctrl */
+#define     RGMII_VER5  5   /* for 63158,148,138 device rgmii_ctrl[] rgmii_pad_ctrl[] */
+#define     RGMII_VER6  6   /* for 4908 device          rgmii_ctrl   gpio_pad_ctrl      top_rgmii_ctrl */
+#define     RGMII_VER7  7   /* for 6756 device          rgmii_ctrl   gpio_pad_ctrl */
+#define     RGMII_VER8  8   /* for 6855 device          rgmii_ctrl   gpio_pad_ctrl      top_rgmii_ctrl */
 static int rgmii_ver = RGMII_VER1;
 
 #define RGMII_CTRL_REG              (rgmii_base[params->instance] + 0x0000)
@@ -94,7 +99,7 @@ static void bcm_misc_hw_xmii_pads_init(rgmii_params *params)
     for (num = 0; num < params->num_pins ;num++)
     {
         tp_data = 0;
-        if (rgmii_ver == RGMII_VER1 || rgmii_ver == RGMII_VER2 || rgmii_ver == RGMII_VER7 || rgmii_ver == RGMII_VER8)
+        if (rgmii_ver == RGMII_VER1 || rgmii_ver == RGMII_VER8)
         {
             tp_data |= ((num < 6 ? 0 : 1) << 16);                       /* pad_ind - 0 for RX pads, 1 for TX pads */
             tp_data |= ((params->is_1p8v && num < 6 ? 1 : 0) << 15);    /* pad_amp_en - 1 for RX pads */
@@ -103,6 +108,11 @@ static void bcm_misc_hw_xmii_pads_init(rgmii_params *params)
         {
             tp_data |= ((params->is_1p8v ? 1 : 0) << 15);   /* pad_amp_en */
             tp_data |= ((params->is_3p3v ? 1 : 0) << 17);   /* pad_sel_gmii */
+        }
+        else if ((rgmii_ver == RGMII_VER2) || (rgmii_ver == RGMII_VER7)) 
+        {
+            tp_data |= (((params->is_1p8v && (num < 6)) ? 1 : 0) << 15);    /* pad_amp_en */
+            tp_data |= ((num < 6 ? 0 : 1) << 16);       /*pad_ind - 0 for RX pads, 1 for TX pads */
         }
         else if (rgmii_ver == RGMII_VER4)
         {
@@ -140,9 +150,7 @@ int rgmii_attach(rgmii_params *params)
         return -1;
 
     if (rgmii_ver == RGMII_VER2)
-    {
         pmc_rgmii_clk_en();
-    }
 
     READ_32(RGMII_CTRL_REG, val);
     val |= (1 << 0); /* RGMII_MODE_EN=1 */
@@ -188,7 +196,7 @@ int rgmii_attach(rgmii_params *params)
             if (params->is_1p8v)
                 val = (val & ~(1<<6)) | (1<<3);             // 1.8v: & ~MISC_XMII_PAD_MODEHV | MISC_XMII_PAD_AMP_EN
             else if (params->is_3p3v)
-                val = ((val | (1<<6)) | (1<<4)) & ~(1<<3);  // 3.3v: | MISC_XMII_PAD_MODEHV | MISC_XMII_PAD_SEL_GMII & ~MISC_XMII_PAD_AMP_EN
+                val = (val | (1<<6)) | (1<<4) & ~(1<<3);    // 3.3v: | MISC_XMII_PAD_MODEHV | MISC_XMII_PAD_SEL_GMII & ~MISC_XMII_PAD_AMP_EN
             else
                 val = (val | (1<<6)) & ~(1<<4) & ~(1<<3);   // 2.5v: | MISC_XMII_PAD_MODEHV & ~MISC_XMII_PAD_SEL_GMII & ~MISC_XMII_PAD_AMP_EN
             WRITE_32(RGMII_PAD_CTRL, val);
@@ -208,7 +216,7 @@ int rgmii_attach(rgmii_params *params)
             if (params->is_1p8v)
                 val = (val & ~(1<<8)) | (1<<10);             // 1.8v: & ~MISC_XMII_PAD_MODEHV | MISC_XMII_PAD_AMP_EN
             else if (params->is_3p3v)
-                val = ((val | (1<<8)) | (1<<9)) & ~(1<<10);  // 3.3v: | MISC_XMII_PAD_MODEHV | MISC_XMII_PAD_SEL_GMII & ~MISC_XMII_PAD_AMP_EN
+                val = (val | (1<<8)) | (1<<9) & ~(1<<10);    // 3.3v: | MISC_XMII_PAD_MODEHV | MISC_XMII_PAD_SEL_GMII & ~MISC_XMII_PAD_AMP_EN
             else
                 val = (val | (1<<8)) & ~(1<<9) & ~(1<<10);   // 2.5v: | MISC_XMII_PAD_MODEHV & ~MISC_XMII_PAD_SEL_GMII & ~MISC_XMII_PAD_AMP_EN
             WRITE_32(GPIO_PAD_CTRL, val);
@@ -277,7 +285,7 @@ static int rgmii_probe(dt_device_t *pdev)
 {
     int ret, instance = 0;
 
-    rgmii_ver = (int) (long)of_device_get_match_data(&pdev->dev);
+    rgmii_ver = (int) of_device_get_match_data(&pdev->dev);
 
     rgmii_base[instance] = dt_dev_remap_resource(pdev, 0);
     if (IS_ERR(rgmii_base[instance]))

@@ -33,45 +33,63 @@
  */
 
 #include "bus_drv.h"
-#include "mdio_drv_v1.h"
+#include "mdio_drv_impl5.h"
 
-static int _mdio_cfg_get(bus_cfg_t *bus_cfg)
+/* Internal MDIO bus */
+static int bus_mdio_v1_int_c22_read(uint32_t addr, uint16_t reg, uint16_t *val)
 {
-    return mdio_config_get(&bus_cfg->probe_mode, &bus_cfg->fast_mode);
+    return mdio_read_c22_register(MDIO_INT, addr, reg, val);
 }
 
-static int _mdio_cfg_set(bus_cfg_t *bus_cfg)
+static int bus_mdio_v1_int_c22_write(uint32_t addr, uint16_t reg, uint16_t val)
 {
-    return mdio_config_set(bus_cfg->probe_mode, bus_cfg->fast_mode);
+    return mdio_write_c22_register(MDIO_INT, addr, reg, val);
 }
 
-static int _mdio_c22_read(uint32_t addr, uint16_t reg, uint16_t *val)
+static int bus_mdio_v1_int_c45_read(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t *val)
 {
-    return mdio_read_c22_register(addr, reg, val);
+    return mdio_read_c45_register(MDIO_INT, addr, dev, reg, val);
 }
 
-static int _mdio_c22_write(uint32_t addr, uint16_t reg, uint16_t val)
+static int bus_mdio_v1_int_c45_write(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t val)
 {
-    return mdio_write_c22_register(addr, reg, val);
+    return mdio_write_c45_register(MDIO_INT, addr, dev, reg, val);
 }
 
-static int _mdio_c45_read(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t *val)
+bus_drv_t bus_mdio_v1_int_drv =
 {
-    return mdio_read_c45_register(addr, dev, reg, val);
-}
-
-static int _mdio_c45_write(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t val)
-{
-    return mdio_write_c45_register(addr, dev, reg, val);
-}
-
-bus_drv_t bus_drv_mdio_v1 =
-{
-    .cfg_get = _mdio_cfg_get,
-    .cfg_set = _mdio_cfg_set,
-    .c22_read = _mdio_c22_read,
-    .c22_write = _mdio_c22_write,
-    .c45_read = _mdio_c45_read,
-    .c45_write = _mdio_c45_write,
+    .c22_read = bus_mdio_v1_int_c22_read,
+    .c22_write = bus_mdio_v1_int_c22_write,
+    .c45_read = bus_mdio_v1_int_c45_read,
+    .c45_write = bus_mdio_v1_int_c45_write,
 };
 
+
+/* External MDIO bus */
+static int bus_mdio_v1_ext_c22_read(uint32_t addr, uint16_t reg, uint16_t *val)
+{
+    return mdio_read_c22_register(MDIO_EXT, addr, reg, val);
+}
+
+static int bus_mdio_v1_ext_c22_write(uint32_t addr, uint16_t reg, uint16_t val)
+{
+    return mdio_write_c22_register(MDIO_EXT, addr, reg, val);
+}
+
+static int bus_mdio_v1_ext_c45_read(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t *val)
+{
+    return mdio_read_c45_register(MDIO_EXT, addr, dev, reg, val);
+}
+
+static int bus_mdio_v1_ext_c45_write(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t val)
+{
+    return mdio_write_c45_register(MDIO_EXT, addr, dev, reg, val);
+}
+
+bus_drv_t bus_mdio_v1_ext_drv =
+{
+    .c22_read = bus_mdio_v1_ext_c22_read,
+    .c22_write = bus_mdio_v1_ext_c22_write,
+    .c45_read = bus_mdio_v1_ext_c45_read,
+    .c45_write = bus_mdio_v1_ext_c45_write,
+};

@@ -1,10 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /* SIP extension for IP connection tracking.
  *
  * (C) 2005 by Christian Hentschel <chentschel@arnet.com.ar>
  * based on RR's ip_conntrack_ftp.c and other modules.
  * (C) 2007 United Security Providers
  * (C) 2007, 2008 Patrick McHardy <kaber@trash.net>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
@@ -17,8 +20,6 @@
 #include <linux/udp.h>
 #include <linux/tcp.h>
 #include <linux/netfilter.h>
-#include <linux/netfilter_ipv4.h>
-#include <linux/netfilter_ipv6.h>
 
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_core.h>
@@ -26,19 +27,16 @@
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_sip.h>
-
 #if defined(CONFIG_BCM_KF_NETFILTER_SIP)
 #include <net/netfilter/nf_conntrack_tuple.h>
 #include <linux/iqos.h>
 #endif
 
-#define HELPER_NAME "sip"
-
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Christian Hentschel <chentschel@arnet.com.ar>");
 MODULE_DESCRIPTION("SIP connection tracking helper");
 MODULE_ALIAS("ip_conntrack_sip");
-MODULE_ALIAS_NFCT_HELPER(HELPER_NAME);
+MODULE_ALIAS_NFCT_HELPER("sip");
 
 #define MAX_PORTS	8
 static unsigned short ports[MAX_PORTS];
@@ -59,11 +57,6 @@ static int sip_direct_media __read_mostly = 1;
 module_param(sip_direct_media, int, 0600);
 MODULE_PARM_DESC(sip_direct_media, "Expect Media streams between signalling "
 				   "endpoints only (default 1)");
-
-static int sip_external_media __read_mostly = 0;
-module_param(sip_external_media, int, 0600);
-MODULE_PARM_DESC(sip_external_media, "Expect Media streams between external "
-				     "endpoints (default 0)");
 
 const struct nf_nat_sip_hooks *nf_nat_sip_hooks;
 EXPORT_SYMBOL_GPL(nf_nat_sip_hooks);
@@ -482,7 +475,7 @@ static int ct_sip_walk_headers(const struct nf_conn *ct, const char *dptr,
 				return ret;
 			if (ret == 0)
 				break;
-			dataoff = *matchoff;
+			dataoff += *matchoff;
 		}
 		*in_header = 0;
 	}
@@ -494,7 +487,7 @@ static int ct_sip_walk_headers(const struct nf_conn *ct, const char *dptr,
 			break;
 		if (ret == 0)
 			return ret;
-		dataoff = *matchoff;
+		dataoff += *matchoff;
 	}
 
 	if (in_header)
@@ -616,7 +609,7 @@ int ct_sip_parse_numerical_param(const struct nf_conn *ct, const char *dptr,
 	start += strlen(name);
 	*val = simple_strtoul(start, &end, 0);
 	if (start == end)
-		return -1;
+		return 0;
 	if (matchoff && matchlen) {
 		*matchoff = start - dptr;
 		*matchlen = end - start;
@@ -852,8 +845,6 @@ static void flush_expectations(struct nf_conn *ct, bool media)
 static void bcm_sip_expectfn(struct nf_conn *ct,
 		struct nf_conntrack_expect *exp)
 {
-#if defined(CONFIG_BCM_TC) || defined(CONFIG_BCM_TC_MODULE) || \
-	defined(CONFIG_BCM_INGQOS_MODULE)
 	iqos_add_L4port(IPPROTO_UDP,
 			ntohs(ct->tuplehash[IP_CT_DIR_REPLY].tuple.dst.u.udp.port),
 			IQOS_ENT_DYN, IQOS_PRIO_HIGH );
@@ -862,7 +853,6 @@ static void bcm_sip_expectfn(struct nf_conn *ct,
 			IQOS_ENT_DYN,
 			IQOS_PRIO_HIGH );
 	set_bit(IPS_IQOS_BIT, &ct->status);
-#endif
 }
 static inline unsigned int bcm_nf_sip_sdp_media(struct sk_buff *skb, unsigned int protoff,
 		unsigned int dataoff,
@@ -879,8 +869,8 @@ static inline unsigned int bcm_nf_sip_sdp_media(struct sk_buff *skb, unsigned in
 	rtp_exp->expectfn = bcm_sip_expectfn;
 	rtcp_exp->expectfn = bcm_sip_expectfn;
 
-	if (nf_ct_expect_related(rtp_exp, 0) == 0) {
-		if (nf_ct_expect_related(rtcp_exp, 0) != 0)
+	if (nf_ct_expect_related(rtp_exp) == 0) {
+		if (nf_ct_expect_related(rtcp_exp) != 0)
 			nf_ct_unexpect_related(rtp_exp);
 		else{
 			return NF_ACCEPT;
@@ -889,7 +879,6 @@ static inline unsigned int bcm_nf_sip_sdp_media(struct sk_buff *skb, unsigned in
 	return NF_DROP;
 }
 #endif
-
 
 static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 				 unsigned int dataoff,
@@ -915,36 +904,6 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 		if (!nf_inet_addr_cmp(daddr, &ct->tuplehash[dir].tuple.src.u3))
 			return NF_ACCEPT;
 		saddr = &ct->tuplehash[!dir].tuple.src.u3;
-	} else if (sip_external_media) {
-		struct net_device *dev = skb_dst(skb)->dev;
-		struct net *net = dev_net(dev);
-		struct flowi fl;
-		struct dst_entry *dst = NULL;
-
-		memset(&fl, 0, sizeof(fl));
-
-		switch (nf_ct_l3num(ct)) {
-			case NFPROTO_IPV4:
-				fl.u.ip4.daddr = daddr->ip;
-				nf_ip_route(net, &dst, &fl, false);
-				break;
-
-			case NFPROTO_IPV6:
-				fl.u.ip6.daddr = daddr->in6;
-				nf_ip6_route(net, &dst, &fl, false);
-				break;
-		}
-
-		/* Don't predict any conntracks when media endpoint is reachable
-		 * through the same interface as the signalling peer.
-		 */
-		if (dst) {
-			bool external_media = (dst->dev == dev);
-
-			dst_release(dst);
-			if (external_media)
-				return NF_ACCEPT;
-		}
 	}
 
 	/* We need to check whether the registration exists before attempting
@@ -975,22 +934,14 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 		    nfct_help(exp->master)->helper != nfct_help(ct)->helper ||
 		    exp->class != class)
 			break;
-#if IS_ENABLED(CONFIG_NF_NAT)
+#ifdef CONFIG_NF_NAT_NEEDED
 		if (!direct_rtp &&
 		    (!nf_inet_addr_cmp(&exp->saved_addr, &exp->tuple.dst.u3) ||
 		     exp->saved_proto.udp.port != exp->tuple.dst.u.udp.port) &&
 		    ct->status & IPS_NAT_MASK) {
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		   if (exp->saved_addr.ip != 0) {
 			*daddr			= exp->saved_addr;
 			tuple.dst.u3		= exp->saved_addr;
 			tuple.dst.u.udp.port	= exp->saved_proto.udp.port;
-		   }
-#else
-			*daddr			= exp->saved_addr;
-			tuple.dst.u3		= exp->saved_addr;
-			tuple.dst.u.udp.port	= exp->saved_proto.udp.port;
-#endif
 			direct_rtp = 1;
 		} else
 #endif
@@ -1039,15 +990,11 @@ static int set_expected_rtp_rtcp(struct sk_buff *skb, unsigned int protoff,
 		/* -EALREADY handling works around end-points that send
 		 * SDP messages with identical port but different media type,
 		 * we pretend expectation was set up.
-		 * It also works in the case that SDP messages are sent with
-		 * identical expect tuples but for different master conntracks.
 		 */
-		int errp = nf_ct_expect_related(rtp_exp,
-						NF_CT_EXP_F_SKIP_MASTER);
+		int errp = nf_ct_expect_related(rtp_exp);
 
 		if (errp == 0 || errp == -EALREADY) {
-			int errcp = nf_ct_expect_related(rtcp_exp,
-						NF_CT_EXP_F_SKIP_MASTER);
+			int errcp = nf_ct_expect_related(rtcp_exp);
 
 			if (errcp == 0 || errcp == -EALREADY)
 				ret = NF_ACCEPT;
@@ -1273,7 +1220,7 @@ static int process_bye_request(struct sk_buff *skb, unsigned int protoff,
 #if defined(CONFIG_BCM_KF_NETFILTER_SIP) && defined(CONFIG_BCM_NF_DERIVED_CONN)
 	struct nf_conn *child;
 
-	BCM_DERIVED_CONN_LOCK_BH();
+ 	BCM_DERIVED_CONN_LOCK_BH();
 	list_for_each_entry(child, &ct->bcm_ext.derived_connections, bcm_ext.derived_list) {
 
 	/* cdrouter_sip_60 */
@@ -1293,7 +1240,7 @@ static int process_bye_request(struct sk_buff *skb, unsigned int protoff,
 		nf_ct_refresh(child, skb, 5*HZ);
 		set_bit(IPS_FIXED_TIMEOUT_BIT, &child->status);  /* dont refresh */
 	}
-	BCM_DERIVED_CONN_UNLOCK_BH();
+ 	BCM_DERIVED_CONN_UNLOCK_BH();
 #endif
 
 	flush_expectations(ct, true);
@@ -1388,7 +1335,7 @@ static int process_register_request(struct sk_buff *skb, unsigned int protoff,
 		ret = hooks->expect(skb, protoff, dataoff, dptr, datalen,
 				    exp, matchoff, matchlen);
 	else {
-		if (nf_ct_expect_related(exp, 0) != 0) {
+		if (nf_ct_expect_related(exp) != 0) {
 			nf_ct_helper_log(skb, ct, "cannot add expectation");
 			ret = NF_DROP;
 		} else
@@ -1754,16 +1701,14 @@ static void __exit nf_conntrack_sip_fini(void)
 	int i;
 
 	for (i = 0; i < ports_c; i++) {
-#if defined(CONFIG_BCM_TC) || defined(CONFIG_BCM_TC_MODULE) || \
-	defined(CONFIG_BCM_INGQOS_MODULE)
+
 		/* unregister the SIP ports with ingress QoS classifier */
 		iqos_rem_L4port( IPPROTO_UDP, ports[i], IQOS_ENT_STAT );
 		iqos_rem_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT );
-#endif
 	}
 #endif
-
 	nf_conntrack_helpers_unregister(sip, ports_c * 4);
+
 }
 
 static int __init nf_conntrack_sip_init(void)
@@ -1776,33 +1721,22 @@ static int __init nf_conntrack_sip_init(void)
 		ports[ports_c++] = SIP_PORT;
 
 	for (i = 0; i < ports_c; i++) {
-		nf_ct_helper_init(&sip[4 * i], AF_INET, IPPROTO_UDP,
-				  HELPER_NAME, SIP_PORT, ports[i], i,
-				  sip_exp_policy, SIP_EXPECT_MAX, sip_help_udp,
+		nf_ct_helper_init(&sip[4 * i], AF_INET, IPPROTO_UDP, "sip",
+				  SIP_PORT, ports[i], i, sip_exp_policy,
+				  SIP_EXPECT_MAX, sip_help_udp,
 				  NULL, THIS_MODULE);
-		nf_ct_helper_init(&sip[4 * i + 1], AF_INET, IPPROTO_TCP,
-				  HELPER_NAME, SIP_PORT, ports[i], i,
-				  sip_exp_policy, SIP_EXPECT_MAX, sip_help_tcp,
+		nf_ct_helper_init(&sip[4 * i + 1], AF_INET, IPPROTO_TCP, "sip",
+				  SIP_PORT, ports[i], i, sip_exp_policy,
+				  SIP_EXPECT_MAX, sip_help_tcp,
 				  NULL, THIS_MODULE);
-		nf_ct_helper_init(&sip[4 * i + 2], AF_INET6, IPPROTO_UDP,
-				  HELPER_NAME, SIP_PORT, ports[i], i,
-				  sip_exp_policy, SIP_EXPECT_MAX, sip_help_udp,
+		nf_ct_helper_init(&sip[4 * i + 2], AF_INET6, IPPROTO_UDP, "sip",
+				  SIP_PORT, ports[i], i, sip_exp_policy,
+				  SIP_EXPECT_MAX, sip_help_udp,
 				  NULL, THIS_MODULE);
-		nf_ct_helper_init(&sip[4 * i + 3], AF_INET6, IPPROTO_TCP,
-				  HELPER_NAME, SIP_PORT, ports[i], i,
-				  sip_exp_policy, SIP_EXPECT_MAX, sip_help_tcp,
+		nf_ct_helper_init(&sip[4 * i + 3], AF_INET6, IPPROTO_TCP, "sip",
+				  SIP_PORT, ports[i], i, sip_exp_policy,
+				  SIP_EXPECT_MAX, sip_help_tcp,
 				  NULL, THIS_MODULE);
-
-#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
-		/* register the SIP ports with ingress QoS classifier */
-#if defined(CONFIG_BCM_TC) || defined(CONFIG_BCM_TC_MODULE) || \
-	defined(CONFIG_BCM_INGQOS_MODULE)
-		iqos_add_L4port( IPPROTO_UDP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
-		iqos_add_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
-#endif
-#endif
-
-
 	}
 
 	ret = nf_conntrack_helpers_register(sip, ports_c * 4);
@@ -1810,6 +1744,13 @@ static int __init nf_conntrack_sip_init(void)
 		pr_err("failed to register helpers\n");
 		return ret;
 	}
+
+#if defined(CONFIG_BCM_KF_NETFILTER_SIP)
+		/* register the SIP ports with ingress QoS classifier */
+		iqos_add_L4port( IPPROTO_UDP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
+		iqos_add_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
+#endif
+
 	return 0;
 }
 

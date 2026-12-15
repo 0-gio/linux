@@ -80,7 +80,16 @@ written consent.
 
 /*******************************************************************************
  *
- * Layout of an MPM buffer: Refer bcm_pkt_lengths.h
+ * Layout of an MPM buffer
+ *
+ * FkBuff_t|BCM_PKT_HEADROOM|BCM_MAX_PKT_LEN|BCM_SKB_TAILROOM|BCM_SKB_SHAREDINFO
+ *
+ * ^       ^                ^               ^                ^
+ * |       |                |               |                |
+ * fkb     |              pData             |                |
+ *         |                |               |                |
+ *         |                |               |                |
+ *      skb:head         skb:data        skb:tail         skb:end
  *
  * Note: The data pointer may move anywhere between head and end.
  *
@@ -94,8 +103,6 @@ written consent.
 #define MPM_FREE_OPCODE_SKB_LIST_FREE       3
 #define MPM_FREE_OPCODE_SKB_DATA_LIST_FREE  4
 #define MPM_FREE_OPCODE_FKB_LIST_FREE       5
-
-#define MPM_BUFFER_IDX_INVALID              ((uint32_t)-1)
 
 typedef unsigned int mpm_ring_index_t;
 
@@ -196,15 +203,7 @@ int mpm_free_ring_array_write(mpm_ring_index_t ring_index, int count, void **buf
  */
 static inline FkBuff_t *mpm_alloc_fkb(mpm_ring_index_t ring_index)
 {
-    void *buffer_p = mpm_alloc_ring_single_read(ring_index);
-    FkBuff_t *fkb = NULL;
-
-    if(likely(buffer_p))
-    {
-        fkb = BCM_PSTART_TO_PFKBUFF(buffer_p);
-    }
-
-    return fkb;
+    return mpm_alloc_ring_single_read(ring_index);
 }
 
 /*
@@ -234,9 +233,7 @@ static inline FkBuff_t *mpm_alloc_fkb_list(mpm_ring_index_t ring_index, int coun
 static inline int mpm_alloc_fkb_array(mpm_ring_index_t ring_index, int count,
                                       FkBuff_t **fkb_array)
 {
-    const uintptr_t offset = (uintptr_t)BCM_PSTART_TO_PFKBUFF(NULL);
-
-    return mpm_alloc_ring_array_read(ring_index, count, (void **)fkb_array, offset);
+    return mpm_alloc_ring_array_read(ring_index, count, (void **)fkb_array, 0);
 }
 
 /*
@@ -250,14 +247,13 @@ static inline int mpm_alloc_fkb_array(mpm_ring_index_t ring_index, int count,
 static inline uint8_t *mpm_alloc_pdata(mpm_ring_index_t ring_index)
 {
     void *buffer_p = mpm_alloc_ring_single_read(ring_index);
-    uint8_t *pData = NULL;
 
     if(likely(buffer_p))
     {
-        pData = BCM_PSTART_TO_PDATA(buffer_p);
+        buffer_p = PFKBUFF_TO_PDATA(buffer_p, BCM_PKT_HEADROOM);
     }
 
-    return pData;
+    return buffer_p;
 }
 
 /*
@@ -273,7 +269,7 @@ static inline uint8_t *mpm_alloc_pdata(mpm_ring_index_t ring_index)
 static inline int mpm_alloc_pdata_array(mpm_ring_index_t ring_index, int count,
                                         uint8_t **pdata_array)
 {
-    const uintptr_t offset = (uintptr_t)BCM_PSTART_TO_PDATA(NULL);
+    const uintptr_t offset = (uintptr_t)PFKBUFF_TO_PDATA(NULL, BCM_PKT_HEADROOM);
 
     return mpm_alloc_ring_array_read(ring_index, count, (void **)pdata_array, offset);
 }
@@ -399,7 +395,7 @@ static inline void mpm_fkb_init(FkBuff_t *fkb, int data_len)
 static inline void mpm_skb_and_data_init(struct sk_buff *skb, int data_len,
                                          RecycleFuncP recycle_hook,
                                          unsigned long recycle_context,
-                                         void *blog_p)
+                                         Blog_t *blog_p)
 {
     skb->truesize = data_len + sizeof(struct sk_buff);
 
@@ -419,7 +415,7 @@ static inline void mpm_skb_and_data_init(struct sk_buff *skb, int data_len,
     if(blog_p)
     {
         skb->blog_p = blog_p;
-        ((Blog_t *)blog_p)->skb_p = skb;
+        blog_p->skb_p = skb;
     }
 #endif
 }
@@ -438,9 +434,9 @@ static inline void mpm_skb_and_data_init(struct sk_buff *skb, int data_len,
 static inline void mpm_skb_header_init(struct sk_buff *skb, uint8_t *pData,
                                        int data_len, RecycleFuncP recycle_hook,
                                        unsigned long recycle_context,
-                                       void *blog_p)
+                                       Blog_t *blog_p)
 {
-    skb->head = BCM_PDATA_TO_PHEAD(pData);
+    skb->head = pData - BCM_PKT_HEADROOM;
     skb->data = pData;
 
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
@@ -466,7 +462,7 @@ static inline void mpm_skb_header_init(struct sk_buff *skb, uint8_t *pData,
 static inline void mpm_skb_header_and_shinfo_init(struct sk_buff *skb, uint8_t *pData,
                                                   int data_len, RecycleFuncP recycle_hook,
                                                   unsigned long recycle_context,
-                                                  void *blog_p)
+                                                  Blog_t *blog_p)
 {
     mpm_skb_header_init(skb, pData, data_len, recycle_hook, recycle_context, blog_p);
 
@@ -489,12 +485,11 @@ static inline void mpm_skb_header_and_shinfo_init(struct sk_buff *skb, uint8_t *
  */
 static inline int mpm_free_fkb(mpm_ring_index_t ring_index, FkBuff_t *fkb)
 {
-    void *buffer = BCM_PFKBUFF_TO_PSTART(fkb);
     mpm_free_cmd_t free_cmd = { .u32 = 0 };
 
     free_cmd.opcode = MPM_FREE_OPCODE_BUFF_FREE;
 
-    return mpm_free_ring_write(ring_index, buffer, free_cmd);
+    return mpm_free_ring_write(ring_index, fkb, free_cmd);
 }
 
 /*
@@ -527,12 +522,11 @@ static inline int mpm_free_fkb_array(mpm_ring_index_t ring_index, int count,
                                      FkBuff_t **fkb_array)
 {
     mpm_free_cmd_t free_cmd = { .u32 = 0 };
-    const uintptr_t offset = (uintptr_t)BCM_PSTART_TO_PFKBUFF(NULL);
 
     free_cmd.opcode = MPM_FREE_OPCODE_BUFF_FREE;
 
     return mpm_free_ring_array_write(ring_index, count, (void **)fkb_array,
-                                     offset, free_cmd);
+                                     0, free_cmd);
 }
 
 /*
@@ -545,7 +539,7 @@ static inline int mpm_free_fkb_array(mpm_ring_index_t ring_index, int count,
  */
 static inline int mpm_free_pdata(mpm_ring_index_t ring_index, uint8_t *pData)
 {
-    void *buffer = BCM_PDATA_TO_PSTART(pData);
+    void *buffer = PDATA_TO_PFKBUFF(pData, BCM_PKT_HEADROOM);
     mpm_free_cmd_t free_cmd = { .u32 = 0 };
 
     free_cmd.opcode = MPM_FREE_OPCODE_BUFF_FREE;
@@ -567,7 +561,7 @@ static inline int mpm_free_pdata_array(mpm_ring_index_t ring_index, int count,
                                        uint8_t **pData_array)
 {
     mpm_free_cmd_t free_cmd = { .u32 = 0 };
-    const uintptr_t offset = (uintptr_t)BCM_PSTART_TO_PDATA(NULL);
+    const uintptr_t offset = (uintptr_t)PFKBUFF_TO_PDATA(NULL, BCM_PKT_HEADROOM);
 
     free_cmd.opcode = MPM_FREE_OPCODE_BUFF_FREE;
 
@@ -694,41 +688,6 @@ static inline int mpm_free_skb_and_data_array(mpm_ring_index_t ring_index, int c
  * Buffer Info API
  *
  *******************************************************************************/
-
-typedef struct {
-    uintptr_t virt_base;
-    uintptr_t virt_end;
-    phys_addr_t phys_base;
-} mpm_mem_map_t;
-
-extern mpm_mem_map_t mpm_mem_map_g;
-
-#define MPM_IS_MPM_BUFFER(_buffer_p)                           \
-    ( ((uintptr_t)(_buffer_p) >= mpm_mem_map_g.virt_base &&    \
-       (uintptr_t)(_buffer_p) <= mpm_mem_map_g.virt_end) )
-
-#define MPM_VIRT_TO_BYTE_OFFSET(_buffer_p)                      \
-    ( (uintptr_t)(_buffer_p) - mpm_mem_map_g.virt_base )
-
-#define MPM_BYTE_OFFSET_TO_VIRT(_byte_offset)                   \
-    ( (void *)(mpm_mem_map_g.virt_base + (_byte_offset)) )
-
-#define MPM_VIRT_TO_PHYS(_buffer_p)                                     \
-    (  mpm_mem_map_g.phys_base + MPM_VIRT_TO_BYTE_OFFSET(_buffer_p) )
-
-#define MPM_BYTE_OFFSET_TO_PHYS(_byte_offset)                   \
-    ( mpm_mem_map_g.phys_base + (_byte_offset) )
-
-#define MPM_PHYS_BASE_ADDR()                    \
-    ( mpm_mem_map_g.phys_base )
-
-int mpm_bcm_pkt_headroom_offset(void);
-int mpm_bcm_pkt_headroom(void);
-int mpm_bcm_pkt_pdata_offset(void);
-int mpm_bcm_max_pkt_len(void);
-int mpm_bcm_skb_tailroom(void);
-int mpm_data_shinfo_offset(void);
-
 /*
  *------------------------------------------------------------------------------
  * Function   : mpm_virt_to_idx
@@ -750,57 +709,6 @@ uint32_t mpm_virt_to_idx(void *buffer_ptr);
  *------------------------------------------------------------------------------
  */
 void *mpm_idx_to_virt(uint32_t buffer_idx);
-
-/*******************************************************************************
- *
- * System Info API
- *
- *******************************************************************************/
-/*
- * Function   : mpm_get_free_ebuf_cnt
- * Description: Obtain free ebuf_cnt
- *              Returns uint32_t value
- */
-uint32_t mpm_get_free_ebuf_cnt(void);
-
-/*
- *------------------------------------------------------------------------------
- * Function   : mpm_get_total_ebuf_cnt
- * Description: Obtain total ebuf count
- *              Returns uint32_t value
- *------------------------------------------------------------------------------
- */
-uint32_t mpm_get_total_ebuf_cnt(void);
-
-/*
- *------------------------------------------------------------------------------
- * Function   : mpm_get_bcm_pkt_size_buf_pool_id
- * Description: Obtain mpm pool id whose size is BCM_PKTBUF_SIZE
- *              Returns uint32_t value
- *------------------------------------------------------------------------------
- */
-uint32_t mpm_get_bcm_pkt_size_buf_pool_id(void);
-
-/*
- *------------------------------------------------------------------------------
- * Function   : mpm_is_multiple_bufpool_configured
- * Description: checks if MPM is configured for multiple buffer pool
- *              Returns boolean value
- *------------------------------------------------------------------------------
- */
-bool mpm_is_multiple_bufpool_configured(void);
-
-/*
- *------------------------------------------------------------------------------
- * Function   : mpm_ebuf_info_get
- * Description: Obtain the configured ebuf size, total available ebuf, and pool
- *              sizes (the array has to be 4 entries of int, return pool_sizes
- *              are in ascending order).
- *              Success: Return 0
- *              Failure: Return -1
- *------------------------------------------------------------------------------
- */
-int mpm_ebuf_info_get(int *ebuf_size, int *ebuf_total, int *pool_size_array);
 
 /*
  *------------------------------------------------------------------------------

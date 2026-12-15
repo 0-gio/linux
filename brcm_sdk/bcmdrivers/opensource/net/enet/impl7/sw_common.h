@@ -50,7 +50,6 @@ int ioctl_extsw_regaccess(struct ethswctl_data *e, enetx_port_t *port);
 int ioctl_extsw_port_mirror_ops(struct ethswctl_data *e);
 int ioctl_extsw_port_trunk_ops(struct ethswctl_data *e);
 int ioctl_extsw_control(struct ethswctl_data *e);
-int ioctl_extsw_defvlan(struct ethswctl_data *e);
 int ioctl_extsw_pbvlan(struct ethswctl_data *e);
 int ioctl_extsw_vlan(struct ethswctl_data *e);
 int ioctl_extsw_arl_access(struct ethswctl_data *e);
@@ -58,7 +57,6 @@ int ioctl_extsw_port_jumbo_control(struct ethswctl_data *e);
 int ioctl_extsw_port_irc_get(struct ethswctl_data *e);
 int ioctl_extsw_port_irc_set(struct ethswctl_data *e);
 int ioctl_extsw_dos_ctrl(struct ethswctl_data *e);
-int ioctl_extsw_snoop_ctrl(struct ethswctl_data *e, char *buf, int usz);
 int ioctl_extsw_port_storm_ctrl(struct ethswctl_data *e);
 
 void extsw_rreg_wrap(int unit, int page, int reg, void *vptr, int len);

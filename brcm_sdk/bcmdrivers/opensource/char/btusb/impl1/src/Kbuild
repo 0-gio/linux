@@ -11,11 +11,11 @@ gkiobjs := \
         gki/gki_klinux.o
 
 # Specify Include folders
-ccflags-y += -I$(MYBASEDIR)
-ccflags-y += -I$(MYBASEDIR)/inc
-ccflags-y += -I$(MYBASEDIR)/src
-ccflags-y += -I$(MYBASEDIR)/src/gki
-ccflags-y += -DEXPORT_SYMTAB
+EXTRA_CFLAGS += -I$(MYBASEDIR)
+EXTRA_CFLAGS += -I$(MYBASEDIR)/inc
+EXTRA_CFLAGS += -I$(MYBASEDIR)/src
+EXTRA_CFLAGS += -I$(MYBASEDIR)/src/gki
+EXTRA_CFLAGS += -DEXPORT_SYMTAB
 
 ifeq ($(CONFIG_PROC_FS),y)
 usbobjs += \

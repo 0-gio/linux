@@ -1,8 +1,6 @@
 #include "47622.dtsi"
-#include "../bcm_voice.dtsi"
 
 / {
-	compat_chip_id = <0x47622>;
     memory_controller {
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
@@ -14,7 +12,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		ses_button {
-			ext_irq = <&bca_extintr 4 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 4 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -62,14 +60,7 @@
 };
 
 &mdio {
-    /* Port PHY mapping:
-            port_sysp0 <---> phy_gphy
-            port_sysp1 <---> phy_m2m <--> port_ext_imp -8#0- port_ext_gphy0 <--> phy_ext_gphy0
-                                                        # 1- port_ext_gphy1 <--> phy_ext_gphy1
-                                                        # 2- port_ext_gphy2 <--> phy_ext_gphy2
-                                                        ##3- port_ext_gphy3 <--> phy_ext_gphy3
-     */
-	phy_gphy {
+	phy8:8 {
 		status = "okay";
 	};
 
@@ -82,25 +73,25 @@
 	};
 
 	/* PHYs on external SF2 switch */
-	phy_ext_gphy0:phy_ext_gphy0 {
+	sf2_gphy0:0 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <0>;
 		status = "okay";
 	};
-	phy_ext_gphy1:phy_ext_gphy1 {
+	sf2_gphy1:1 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <1>;
 		status = "okay";
 	};
-	phy_ext_gphy2:phy_ext_gphy2 {
+	sf2_gphy2:2 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <2>;
 		status = "okay";
 	};
-	phy_ext_gphy3:phy_ext_gphy3 {
+	sf2_gphy3:3 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <3>;
@@ -121,45 +112,45 @@
 	reg = <0x80411020 0x40>,
 	      <0xff800500 0x78>,
 	      <0x80411004 0x04>;
-	switch-reset-gpio = <&gpioc 10 GPIO_ACTIVE_LOW>;
+	switch-reset = <&gpioc 10 GPIO_ACTIVE_LOW>;
 
 	ports {
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		port_ext_gphy0 {
-			phy-handle = <&phy_ext_gphy0>;
+		sf2_port0@0 {
+			phy-handle = <&sf2_gphy0>;
 			reg = <0>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy1 {
-			phy-handle = <&phy_ext_gphy1>;
+		sf2_port1@1 {
+			phy-handle = <&sf2_gphy1>;
 			reg = <1>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy2 {
-			phy-handle = <&phy_ext_gphy2>;
+		sf2_port2@2 {
+			phy-handle = <&sf2_gphy2>;
 			reg = <2>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy3 {
-			phy-handle = <&phy_ext_gphy3>;
+		sf2_port3@3 {
+			phy-handle = <&sf2_gphy3>;
 			reg = <3>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_imp {
+		sf2_port8@8 {
 			management;                     /* sf2.p8 <--> sysp.p1 */
 			reg = <8>;
 			mac-type = "SF2MAC";
@@ -178,12 +169,12 @@
 
 	ports {
 		/* fixed port configuration */
-		port_sysp0 {
-			network-leds = <&led0 &led3>;
-			phy-handle = <&phy_gphy>;
+		sysp_port0@0 {
+			network-leds = <&led0>;
+			phy-handle = <&phy8>;
 			status = "okay";
 		};
-		port_sysp1 {
+		sysp_port1@1 {
 			phy-handle = <&phy_m2m>;
 			mii-pinctrl-state = "rgmii";
 			phy-mode = "rgmii";
@@ -199,17 +190,19 @@
 
 &legacy_leds {
 	wl-sess-led = <&led2>;
-	wl0-led = <&led4>;
-	wl1-led = <&led5>;
+	wl0-led = <&led3>;
+	wl1-led = <&led4>;
 };
 &led_ctrl {
 	led0: port_0-led-0-pin_0 {
 		active_high;
+		hardware_high;
 		link = <(LED_SPEED_100|LED_SPEED_1G)>;
 		status = "okay";
 	};
-	led3: port_0-led-3-pin_3 {
+	led1: port_0-led-3-pin_3 {
 		active_low;
+		hardware_led;
 		activity = <LED_SPEED_GBE>;
 		status = "okay";
 	};
@@ -218,7 +211,7 @@
 		active_low;
 		status = "okay";
 	};
-	led5:led_gpio_7 {
+	led3:led_gpio_7 {
 		compatible = "brcm,gpio-led";
 		software_led;
 		pin = <7>;
@@ -230,70 +223,5 @@
 		pin = <36>;
 		active_low;
 	};
-};
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	status = "okay";
-};
-#endif
-
-&i2c {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c_sda_pin_16 &i2c_scl_pin_17>;
-	status = "okay";
-};
-
-&bcm_voice{
-	sliclist = SLICSLAC_LIST_COMMON_NOFXO;
- };
-
-&hsspi {
-	voice@1 {
-		pinctrl-0 = <&spim_ss1_b_pin_76>;
-		pinctrl-names = "default";
-		compatible = "bcm-spi-voice";
-		reg = <1>; /* chip select 1 */
-		spi-max-frequency = <1024000>;
-		reset-gpio = <&gpioc 26 GPIO_ACTIVE_LOW>;
-		spi-index = <0>;/* voice header index */
-	};
-	voice@2 {
-		pinctrl-0 = <&spim_ss2_b_pin_10>;
-		pinctrl-names = "default";
-		compatible = "bcm-spi-voice";
-		reg = <2>; /* chip select 2 */
-		spi-max-frequency = <1024000>;
-		/*reset-gpio = NA*/
-		spi-index = <1>;/* voice header index */
-	};
-};
-
-&usb_ctrl {
-	status = "okay";
-	xhci-enable;
-	pinctrl-names = "default";
-	pinctrl-0 = <&usb0_pwr_pins &usb1_pwr_pins>;
-	pwron-bias-pull-up;
-};
-
-&usb0_xhci {
-	status = "okay";
-};
-
-&usb0_ehci {
-	status = "okay";
-};
-
-&usb0_ohci {
-	status = "okay";
-};
-
-&usb1_ehci {
-	status = "okay";
-};
-
-&usb1_ohci {
-	status = "okay";
 };
 

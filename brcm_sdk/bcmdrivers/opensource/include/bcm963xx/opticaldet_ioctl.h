@@ -44,6 +44,7 @@ typedef enum {
      TRX_SFF = 0x2,
      TRX_SFP = 0x3,
      TRX_XFP = 0x6,
+     TRX_PMD = 0xff,
 } TRX_FORM_FACTOR; 
 
 typedef enum {
@@ -79,8 +80,6 @@ typedef struct
     uint8_t  vendor_name[16+1];
     uint8_t  vendor_pn[16+1];
     uint8_t  vendor_sn[16];
-    uint8_t  vendor_rev[4+1];
-    uint8_t  date_code[8+1];
     SUPPORTED_WAN_TYPES_BITMAP wan_types_bitmap;
     TRX_POWER_BUDGETS power_budget;
     uint16_t tx_wavlen;

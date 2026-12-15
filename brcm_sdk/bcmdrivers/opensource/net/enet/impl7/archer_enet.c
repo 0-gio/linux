@@ -31,17 +31,14 @@
  *  Implementation of enetxapi and data structure for enet driver using CPU queues (Archer)
  */
 
-#include <linux/nbuff.h>
-#include <linux/kthread.h>
-#include <linux/bcm_log.h>
-#include <linux/bcm_skb_defines.h>
-
 #include "enet.h"
 #include "enet_types.h"
 
-#include "archer_gpl.h"
 #include "archer_enet.h"
-#include "mpm.h"
+
+#include <linux/nbuff.h>
+#include <linux/kthread.h>
+#include <linux/bcm_log.h>
 
 #include "bcm_prefetch.h"
 #if (defined(CONFIG_BCM_BPM) || defined(CONFIG_BCM_BPM_MODULE))
@@ -51,10 +48,12 @@
 #error "bpm not defined"
 #endif
 
+#include "bcm_map_part.h"
+
 #if (defined(CONFIG_BCM_SPDSVC) || defined(CONFIG_BCM_SPDSVC_MODULE))
 #include <linux/bcm_log.h>
 #include <bcmenet_common.h>
-#include "bcm_archer_spdsvc.h"
+#include "spdsvc_defs.h"
 
 _STATIC_ void archer_spdsvc_init(void);
 
@@ -91,17 +90,6 @@ typedef struct cpu_queue_recycle_info_t
 {
     pNBuff_t pNBuff;
 } cpu_queue_recycle_info_t;
-
-#if defined(CONFIG_BCM_ARCHER_MPM)
-static int archer_enet_mpm_init(void);
-#endif
-
-int archer_enet_tx_queue_notifier_register (int q_id, TX_NOTIFIER tx_notifier);
-int archer_enet_tx_queue_read (int q_id, pNBuff_t *ppNBuff, int *egress_port_p, int *egress_queue_p);
-int archer_enet_tx_queue_not_empty (int q_id);
-int archer_enet_rx_queue_write (int q_id, uint8_t *pData, archer_cpu_rx_info_t cpu_rx_info);
-void archer_enet_recycle_queue_write(pNBuff_t pNBuff);
-void archer_enet_cpu_queue_stats(void);
 
 static int cpu_queues_init (cpu_queues_t * cpu_queues);
 static int cpu_queues_free (cpu_queues_t * cpu_queues);
@@ -163,14 +151,6 @@ int enetxapi_queues_init (enetx_channel ** _chan)
         enetxapi_queues_uninit (_chan);
     }
 
-#if defined(CONFIG_BCM_ARCHER_MPM)
-    rc = archer_enet_mpm_init();
-    if(rc)
-    {
-        return rc;
-    }
-#endif
-
     rc = archer_enet_host_bind();
     if(rc)
     {
@@ -217,32 +197,16 @@ _STATIC_ void archer_spdsvc_init(void)
     BCM_ASSERT(archer_spdsvc_receive_hook != NULL);
 }
 
-_STATIC_INLINE_ int archer_spdsvc_transmit(dispatch_info_t *dispatch_info)
+_STATIC_INLINE_ int archer_spdsvc_transmit(pNBuff_t pNBuff, struct net_device *dev)
 {
-    pNBuff_t pNBuff = dispatch_info->pNBuff;
+    spdsvcHook_transmit_t spdsvc_transmit = {};
 
-    if(IS_SKBUFF_PTR(pNBuff))
-    {
-        struct sk_buff *skb = PNBUFF_2_SKBUFF(pNBuff);
-        spdsvcHook_transmit_t spdsvc_transmit = {};
-        archer_spdsvc_tag_t tag;
+    spdsvc_transmit.pNBuff = pNBuff;
+    spdsvc_transmit.dev = dev;
+    spdsvc_transmit.header_type = SPDSVC_HEADER_TYPE_ETH;
+    spdsvc_transmit.phy_overhead = BCM_ENET_OVERHEAD;
 
-        spdsvc_transmit.pNBuff = pNBuff;
-        spdsvc_transmit.dev = dispatch_info->port->dev;
-        spdsvc_transmit.header_type = SPDSVC_HEADER_TYPE_ETH;
-        spdsvc_transmit.phy_overhead = BCM_ENET_OVERHEAD;
-        spdsvc_transmit.egress_type = SPDSVC_EGRESS_TYPE_ENET;
-        spdsvc_transmit.transmit_helper = NULL;
-
-        tag.enet.egress_port = dispatch_info->port->n.blog_chnl;
-        tag.enet.egress_queue = dispatch_info->egress_queue;
-        tag.enet.tc = SKBMARK_GET_TC_ID(skb->mark);
-        spdsvc_transmit.tag = tag.u32;
-
-        return archer_spdsvc_transmit_hook(&spdsvc_transmit);
-    }
-
-    return 0;
+    return archer_spdsvc_transmit_hook(&spdsvc_transmit);
 }
 
 _STATIC_INLINE_ int archer_spdsvc_receive(pNBuff_t pNBuff)
@@ -256,61 +220,15 @@ _STATIC_INLINE_ int archer_spdsvc_receive(pNBuff_t pNBuff)
     return archer_spdsvc_receive_hook(&spdsvc_receive);
 }
 #else
-#define archer_spdsvc_transmit(_dispatch_info)  0
-#define archer_spdsvc_receive(_pNBuff)  0
+_STATIC_INLINE_ int archer_spdsvc_transmit(pNBuff_t pNBuff, struct net_device *dev) { return 0; }
+_STATIC_INLINE_ int archer_spdsvc_receive(pNBuff_t pNBuff) { return 0; }
 #endif /* CONFIG_BCM_SPDSVC || CONFIG_BCM_SPDSVC_MODULE */
-
-#if defined(CONFIG_BCM_ARCHER_MPM)
-#define CC_ARCHER_ENET_MPM_ERROR_CHECK
-
-#define ARCHER_ENET_MPM_FREE_RING_SIZE_LOG2   6 // 64
-
-typedef struct {
-    mpm_ring_index_t free_ring_index;
-} archer_enet_mpm_t;
-
-static archer_enet_mpm_t archer_enet_mpm_g;
-
-static int archer_enet_mpm_init(void)
-{
-    int ret;
-
-    ret = mpm_free_ring_alloc(ARCHER_ENET_MPM_FREE_RING_SIZE_LOG2,
-                              &archer_enet_mpm_g.free_ring_index);
-    if(ret)
-    {
-        enet_err("Could not mpm_free_ring_alloc");
-    }
-
-    return ret;
-}
-
-_STATIC_INLINE_ void archer_enet_mpm_buffer_free(uint8_t *pData)
-{
-    int retry_count = 1000;
-
-    do {
-        if(likely(!mpm_free_pdata(archer_enet_mpm_g.free_ring_index, pData)))
-        {
-            return;
-        }
-    } while(--retry_count);
-
-#if defined(CC_ARCHER_ENET_MPM_ERROR_CHECK)
-    enet_err("Could not mpm_free_pData");
-#endif
-}
-#endif /* CC_SYSPORT_MPM */
 
 static inline void enet_recycle_pdata(uint8_t *pData)
 {
     ETH_GBPM_TRACK_BUF(fkb, GBPM_VAL_FREE, 0);
 
-#if defined(CONFIG_BCM_ARCHER_MPM)
-    archer_enet_mpm_buffer_free(pData);
-#else
     gbpm_free_buf(pData);
-#endif
 }
 
 _STATIC_INLINE_ void enet_recycle_handler(pNBuff_t pNBuff, unsigned long context, uint32_t flags)
@@ -321,7 +239,7 @@ _STATIC_INLINE_ void enet_recycle_handler(pNBuff_t pNBuff, unsigned long context
 
         FkBuff_t* fkb = PNBUFF_2_FKBUFF(pNBuff);
 
-        enet_recycle_pdata(BCM_PFKBUFF_TO_PDATA(fkb));
+        enet_recycle_pdata(PFKBUFF_TO_PDATA(fkb, BCM_PKT_HEADROOM));
     }
     else /* skb */
     {
@@ -330,13 +248,50 @@ _STATIC_INLINE_ void enet_recycle_handler(pNBuff_t pNBuff, unsigned long context
         if (likely(flags & SKB_DATA_RECYCLE))
         {
 #if !defined(CONFIG_BCM_GLB_COHERENCY)
-            void *data_startp = BCM_PHEAD_TO_PDATA(skb->head);
-            void *data_endp = (void *)(skb_shinfo(skb)) + sizeof(struct skb_shared_info);
+            void *data_startp = (void *)((uint8_t *)(skb->head) + BCM_PKT_HEADROOM);
+            void *data_endp;
+#if defined(CC_NBUFF_FLUSH_OPTIMIZATION)
+            {
+                void *dirty_p = skb_shinfo(skb)->dirty_p;
+                void *shinfoBegin = (void*) skb_shinfo(skb);
+
+                /* BPM skbs benefit from below. Linux skbs continue to relocate
+                 * via skb_headerinit(). Caller would need to inform skb_headerinit
+                 * of what is the true end of the data buffer. skb_headerinit
+                 * may not assume bcm_pkt_lengths.h definitions.
+                 */
+                if ( (uintptr_t)shinfoBegin < ((uintptr_t)data_startp +
+                                               (BPM_BUF_TO_END_OFFSET)) )
+                {
+                    void *shinfoEnd;
+            
+                    /* skb_shared_info is located in a DMA-able region.
+                     * nr_frags could be ++/-- during sk_buff life.
+                     */
+                    shinfoEnd = shinfoBegin + sizeof(struct skb_shared_info);
+                    cache_invalidate_region(shinfoBegin, shinfoEnd);
+                }
+
+                if (dirty_p) {
+                    if ((dirty_p < (void *)skb->head) || (dirty_p > shinfoBegin)) {
+                        printk("invalid dirty_p detected: %px valid=[%px %px]\n",
+                               dirty_p, skb->head, shinfoBegin);
+                        data_endp = shinfoBegin;
+                    } else {
+                        data_endp = (dirty_p < data_startp) ? data_startp : dirty_p;
+                    }
+                } else {
+                    data_endp = shinfoBegin;
+                }
+            }
+#else
+            data_endp = (void *)(skb_shinfo(skb)) + sizeof(struct skb_shared_info);
+#endif
             cache_invalidate_region(data_startp, data_endp);
 #endif /* !CONFIG_BCM_GLB_COHERENCY */
 
             /* free the data buffer */
-            enet_recycle_pdata(BCM_PHEAD_TO_PDATA(skb->head));
+            enet_recycle_pdata((uint8_t *)(skb->head) + BCM_PKT_HEADROOM);
         }
 #if defined(CC_ARCHER_ENET_DEBUG)
         else
@@ -388,7 +343,7 @@ int enetxapi_rx_pkt (int q_id, FkBuff_t **fkb, enetx_rx_info_t *rx_info)
         rx_info->src_port = entry.info.ingress_port;
         rx_info->extra_skb_flags = 0;
         rx_info->data_offset = 0;
-        rx_info->is_group_fwd_exception = entry.info.group_fwd_exception;
+        rx_info->is_mcast_fwd_exception = entry.info.mcast_fwd_exception;
 
         if(likely(!archer_spdsvc_receive(FKBUFF_2_PNBUFF((*fkb)))))
         {
@@ -404,11 +359,11 @@ int enetxapi_queue_need_reschedule (enetx_channel *chan, int q_id)
     return (int)(bcm_async_queue_not_empty(&enet_cpu_queues->rxq[q_id]));
 }
 
-void enetxapi_fkb_databuf_recycle(FkBuff_t *fkb)
+void enetxapi_fkb_databuf_recycle(FkBuff_t *fkb, void *context)
 {
     ETH_GBPM_TRACK_FKB(fkb, GBPM_VAL_RECYCLE, 0);
 
-    enet_recycle_pdata(BCM_PFKBUFF_TO_PDATA(fkb));
+    enet_recycle_pdata(PFKBUFF_TO_PDATA(fkb, BCM_PKT_HEADROOM));
 }
 
 void enetxapi_buf_recycle(struct sk_buff *skb, uint32_t context, uint32_t flags)
@@ -427,12 +382,11 @@ void enetxapi_buf_recycle(struct sk_buff *skb, uint32_t context, uint32_t flags)
     enet_recycle_handler(skb, context, flags);
 }
 
-_STATIC_INLINE_ int _cpu_queues_tx_send (int tx_type, dispatch_info_t *dispatch_info)
+int cpu_queues_tx_send (int tx_type, dispatch_info_t *dispatch_info)
 {
-    int rc;
+    int rc = -1;
 
-    rc = archer_spdsvc_transmit(dispatch_info);
-    if (likely(!rc))
+    if(likely(!archer_spdsvc_transmit(dispatch_info->pNBuff, dispatch_info->port->dev)))
     {
         unsigned long flags;
 
@@ -450,6 +404,8 @@ _STATIC_INLINE_ int _cpu_queues_tx_send (int tx_type, dispatch_info_t *dispatch_
             bcm_async_queue_entry_enqueue (&enet_cpu_queues->txq[tx_type]);
 
             ENET_CPU_STATS_UPDATE(enet_cpu_queues->txq[tx_type].stats.writes);
+
+            rc = 0;
         }
         else
         {
@@ -460,8 +416,6 @@ _STATIC_INLINE_ int _cpu_queues_tx_send (int tx_type, dispatch_info_t *dispatch_
             nbuff_flushfree(dispatch_info->pNBuff);
 #endif
             ENET_CPU_STATS_UPDATE(enet_cpu_queues->txq[tx_type].stats.discards);
-
-            rc = -1;
         }
 
         ENET_CPU_TX_UNLOCK(tx_type, flags);
@@ -473,15 +427,6 @@ _STATIC_INLINE_ int _cpu_queues_tx_send (int tx_type, dispatch_info_t *dispatch_
     return rc;
 }
 
-int cpu_queues_tx_send_dg(int tx_type, dispatch_info_t *dispatch_info)
-{
-    return _cpu_queues_tx_send(tx_type, dispatch_info);
-}
-
-int cpu_queues_tx_send(int tx_type, dispatch_info_t *dispatch_info)
-{
-    return _cpu_queues_tx_send(tx_type, dispatch_info);
-}
 
 _STATIC_INLINE_ void enet_cpu_queue_recycle_buffers(bcm_async_queue_t *recycleqp)
 {
@@ -651,16 +596,16 @@ static int cpu_queues_free (cpu_queues_t * cpu_queues)
 #if defined(CC_ENET_CPU_QUEUE_STATS)
 static void enet_cpu_queue_dump(bcm_async_queue_t *queue_p, char *name, int index)
 {
-    printk("%s[%u]: Level %u/%u, Writes %u, Reads %u, Discards %u, Writes+Discards %u\n", name, index,
-           bcm_async_queue_avail_entries(queue_p), queue_p->depth,
+    printk("%s[%d]: Depth %d, Level %d, Writes %d, Reads %d, Discards %d, Writes+Discards %d\n", name, index,
+           queue_p->depth, queue_p->depth - bcm_async_queue_free_entries(queue_p),
            queue_p->stats.writes, queue_p->stats.reads, queue_p->stats.discards,
            queue_p->stats.writes + queue_p->stats.discards);
 }
 #else
 static void enet_cpu_queue_dump(bcm_async_queue_t *queue_p, char *name, int index)
 {
-    printk("%s[%u]: Level %u/%u, Write %u, Read %u\n", name, index,
-           bcm_async_queue_avail_entries(queue_p), queue_p->depth,
+    printk("%s[%d]: Depth %d, Level %d, Write %d, Read %d\n", name, index,
+           queue_p->depth, queue_p->depth - bcm_async_queue_free_entries(queue_p),
            queue_p->write, queue_p->read);
 }
 #endif
@@ -681,7 +626,7 @@ void archer_enet_cpu_queue_stats(void)
 
     enet_cpu_queue_dump(&enet_cpu_queues->recycleq, "ENET RCQ", 0);
 
-    printk("rx notify 0x%x (pending %u) chan->work_avail %lu\n",
+    printk("rx notify 0x%x (pending %d) chan->work_avail %lu\n",
            enet_cpu_queues->rx_notify_enable, enet_cpu_queues->rx_notify_pending_disable,
            enet_cpu_queues->chanp->rxq_cond);
 }
@@ -785,10 +730,43 @@ void archer_enet_recycle_queue_write(pNBuff_t pNBuff)
     ENET_CPU_QUEUE_WAKEUP_RECYCLE_WORKER(enet_cpu_queues);
 }
 
+static int archer_enet_cpu_affinity_set(struct task_struct *task_p)
+{
+    int retry = 10;
+    int rc;
+
+    do {
+        rc = set_cpus_allowed_ptr(task_p, cpumask_of(CONFIG_BCM_ARCHER_CPU_AFFINITY));
+        udelay(500);
+    } while(rc && --retry);
+
+    if(rc)
+    {
+        enet_err("Could not set Archer CPU Affinity = %d, ret %d\n",
+                 CONFIG_BCM_ARCHER_CPU_AFFINITY, rc);
+        BUG();
+    }
+    else
+    {
+        printk("Archer CPU Affinity = %d\n",
+               CONFIG_BCM_ARCHER_CPU_AFFINITY);
+    }
+
+    return rc;
+}
+
 static int archer_enet_host_bind(void)
 {
+    bcmFun_t *archer_driver_host_bind = bcmFun_get(BCM_FUN_ID_ARCHER_HOST_BIND);
     archer_host_hooks_t hooks;
     int rc;
+
+    if(!archer_driver_host_bind)
+    {
+        enet_err("Archer binding is not available\n");
+
+        return -1;
+    }
 
     hooks.host_type = ARCHER_HOST_TYPE_ENET;
     hooks.tx_queue_notifier_register = archer_enet_tx_queue_notifier_register;
@@ -797,14 +775,19 @@ static int archer_enet_host_bind(void)
     hooks.rx_queue_write = archer_enet_rx_queue_write;
     hooks.recycle_queue_write = archer_enet_recycle_queue_write;
     hooks.queue_stats = archer_enet_cpu_queue_stats;
+    hooks.archer_task_p = NULL;
 
-    rc = archer_gpl_enet_bind(&hooks);
+    rc = archer_driver_host_bind(&hooks);
     if(rc)
     {
         enet_err("Could not bind to Archer\n");
+
+        return rc;
     }
 
-    return rc;
+    BCM_ASSERT(hooks.archer_task_p);
+
+    return archer_enet_cpu_affinity_set(hooks.archer_task_p);
 }
 
 #if defined(CC_ARCHER_ENET_DEBUG)
@@ -815,7 +798,7 @@ int cpu_queue_proc_print (int tick)
     printk(" CPU RX queues\n");
     for (i=0; i < NUM_RX_QUEUES; i++)
     {
-        printk ("rxq %u read 0x%x write 0x%x\n", i, 
+        printk ("rxq %d read 0x%x write 0x%x\n", i, 
             enet_cpu_queues->rxq[i].read, enet_cpu_queues->rxq[i].write);
     }
     printk(" enet_rx notify enable 0x%x rx qfull 0x%x\n", enet_cpu_queues->rx_notify_enable, enet_cpu_queues->rx_full);
@@ -823,7 +806,7 @@ int cpu_queue_proc_print (int tick)
     printk("\n CPU TX queues\n");
     for (i=0; i < NUM_TX_QUEUES; i++)
     {
-        printk ("txq %u read 0x%x write 0x%x\n", i, 
+        printk ("txq %d read 0x%x write 0x%x\n", i, 
                 enet_cpu_queues->txq[i].read, enet_cpu_queues->txq[i].write);
     }
 

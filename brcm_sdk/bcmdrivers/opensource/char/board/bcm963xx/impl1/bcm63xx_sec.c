@@ -53,14 +53,16 @@
 #include <linux/mtd/ubi.h>
 #include <drivers/mtd/ubi/ubi.h>
 #include <linux/magic.h>
+#include <bcm_map_part.h>
 #include <board.h>
-
+#include <boardparms.h>
 #include <shared_utils.h>
 #include <bcmtypes.h>
 #include <crypto/sha.h>
 #include <crypto/sha256_base.h>
 #include <linux/crypto.h>
 #include "bcm_assert_locks.h"
+#include "bcm_mbox_map.h"
 #include <linux/lsm_hooks.h>
 
 #if defined(_HASH_DBG_)

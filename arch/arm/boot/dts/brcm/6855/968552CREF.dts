@@ -7,8 +7,7 @@
 					BP_DDR_TOTAL_SIZE_512MB   | \
 					BP_DDR_DEVICE_WIDTH_16    | \
 					BP_DDR_TOTAL_WIDTH_16BIT  | \
-					BP_DDR_SSC_CONFIG_1       | \
-					BP_DDR_CONFIG_DEBUG)>;
+					BP_DDR_SSC_CONFIG_1)>;
 	};
 };
 
@@ -18,7 +17,7 @@
       buttons {
         compatible = "brcm,buttons";
         reset_button {
-            ext_irq = <&bca_extintr 14 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 14 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
             };
@@ -42,7 +41,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             tx-polarity-invert;
             pon-led = <&led9>;
@@ -120,33 +119,30 @@
 
 &switch0 {
         ports {
-                port_gphy0 {
+                port0@0 {
                         network-leds = <&led0 &led1>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         network-leds = <&led2 &led3>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         network-leds = <&led4 &led5>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         network-leds = <&led6 &led7>;
-                        status = "okay";
-                };
-
-                port_wan {
                         status = "okay";
                 };
         };
 };
 
 &legacy_leds {
+    usb-led = <&led11>;
     wl0-led = <&led12>;
 };
 
@@ -231,10 +227,8 @@
     led11: sw_parallel_led_5{
         active_low;
         pinctrl-0 = <&a_per_led_16_pin_6>;
-        label = "USB";
+        label = "USB1";
         status = "okay";
-        trigger-sources = <&xhci_port &ehci0_port &ohci0_port &ehci1_port &ohci1_port>;
-        linux,default-trigger = "usbport";
     };
 
     led12: sw_parallel_led_6{
@@ -250,14 +244,11 @@
     status = "okay";
 };
 #endif
+
 &bcm_voice{
-    sliclist = "NOSLIC", "LE9641_ZSI_BB";
+	sliclist = SLICSLAC_LIST_COMMON_NOFXO;
 };
 
 &hsspi {
 	status = "okay";
-};
-
-&phy_wan_serdes {
-    status = "okay";
 };

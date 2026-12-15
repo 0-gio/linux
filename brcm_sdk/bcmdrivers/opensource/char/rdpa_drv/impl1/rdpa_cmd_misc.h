@@ -40,9 +40,9 @@
  */
 int rdpa_cmd_misc_ioctl(unsigned long arg);
 void rdpa_cmd_misc_init(void);
+int get_rdpa_wan_type(rdpa_if if_, rdpa_wan_type *wan_type);
+int is_ae_enable(rdpa_if if_);
 
-int is_ae_enable(void);
-bdmf_object_handle get_rdpa_epon_port_obj(void);
 
 #endif /* __RDPA_CMD_MISC_H_INCLUDED__ */
 

@@ -77,6 +77,7 @@ sw_ops_t port_sysp_sw =
     .init = port_sysp_sw_init,
     .uninit = port_sysp_sw_uninit,
     .mux_port_rx = mux_get_rx_index,    // external switch does not have demux
+    .mux_free = mux_index_sw_free,
     .stats_get = port_generic_stats_get,
     .port_id_on_sw = port_sysp_sw_port_id_on_sw,
     .config_trunk = sw_config_trunk_chnl_rx,
@@ -91,7 +92,7 @@ port_ops_t port_sysp_port =
     .pause_get = port_generic_pause_get,
     .pause_set = port_generic_pause_set,
     .open = port_sf2_generic_open,
-    .mtu_set = port_generic_mtu_set,
+    .mtu_set = port_sysp_mtu_set,
     .mib_dump = port_sysp_mib_dump,
     .print_status = port_print_status_verbose,
     .role_set = port_sysp_port_role_set,
@@ -117,6 +118,7 @@ static int dispatch_pkt_sf2_lan(dispatch_info_t *dispatch_info)
 }
 
 // =========== sf2 switch ops ===========================
+/* map SF2 external switch phyical port ID to rdpa_if */
 static int port_sf2_sw_port_id_on_sw(port_info_t *port_info, int *port_id, port_type_t *port_type)
 {
     *port_type = PORT_TYPE_SF2_PORT;
@@ -135,6 +137,7 @@ sw_ops_t port_sf2_sw =
     .uninit = port_sf2_sw_uninit,
     .mux_port_rx = mux_get_rx_index,    // external switch does not have demux
 //  .mux_port_tx = port_sf2_sw_mux,
+    .mux_free = mux_index_sw_free,
     .stats_get = port_generic_stats_get,
     .port_id_on_sw = port_sf2_sw_port_id_on_sw,
     .hw_sw_state_set = port_sf2_sw_hw_sw_state_set,
@@ -165,7 +168,7 @@ port_ops_t port_sf2_port =
     .role_set = port_sw_port_role_set,
     .stp_set = port_sw_port_stp_set,
     .fast_age = port_sw_port_fast_age,
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
+#if defined(CONFIG_NET_SWITCHDEV)
     .switchdev_ops = 
     {
         .switchdev_port_attr_get = sf2_switchdev_port_attr_get,

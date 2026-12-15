@@ -34,11 +34,7 @@ written consent.
 /* Forward declaration */
 struct net_device;
 
-#if defined(CONFIG_BCM_GPON_MODULE)
 #define NETDEV_PATH_HW_SUBPORTS_MAX  CONFIG_BCM_MAX_GEM_PORTS
-#else
-#define NETDEV_PATH_HW_SUBPORTS_MAX  0
-#endif
 struct netdev_path
 {
         /* this reference counter indicates the number of interfaces

@@ -55,7 +55,5 @@ written consent.
 #define WLAN_NETDEVPATH_SSID(hw_port)       WLAN_SSID_GET((hw_port))
 #endif /* !WL_NUM_OF_SSID_PER_UNIT */
 
-#define WLAN_OBJECT_PORTNAME_TEMPLATE       "wlan%u"
-
 #endif
 

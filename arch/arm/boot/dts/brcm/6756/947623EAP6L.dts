@@ -13,7 +13,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		ses_button {
-			ext_irq = <&bca_extintr 4 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 4 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -24,20 +24,16 @@
 
 
 &mdio_sf2 {
-   /* Port PHY mapping:
-        port_imp -8#0- port_gphy <---> phy_gphy
-                  ##5- port_sgmii0 <-> phy_serdes0 - phy_casade0
-     */
-	phy_gphy {
+	phy_ge:8 {
 		status = "okay";
 	};
-	phy_cascade0 {
+	phy_cascade0:cascade0 {
 		reg = <1>;
 		phy-reset = <&gpioc 33 GPIO_ACTIVE_LOW>;
 		enet-phy-lane-swap;
 		status = "okay";
 	};
-	phy_serdes0 {
+	phy_serdes0:serdes0 {
 		phy-handle = <&phy_cascade0>;
 		status = "okay";    /* HSGMII 5GE */
 	};
@@ -48,27 +44,13 @@
 	pinctrl-0 = <&a_rgmii_mdc_pin_68 &a_rgmii_mdio_pin_69>; 
 
 	ports {
-		port_gphy {
-			phy-handle = <&phy_gphy>;
+		port0@0 {
+			phy-handle = <&phy_ge>;
 			status = "okay";
 		};
-		port_sgmii0 {
+		port5@5 {
 			phy-handle = <&phy_serdes0>;
 			status = "okay";
 		};
 	};
-};
-
-&sdhci {
-	pinctrl-names="default";
-	pinctrl-0 = <&emmc_ctrl_pins>;
-	status = "okay";
-};
-
-&spinand {
-	status = "disabled";
-};
-
-&spinor {
-	status = "okay";
 };

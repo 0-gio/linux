@@ -27,22 +27,26 @@
 :>
 */
 /*
- *  xport_intr.h
+ *  lport_intr.h
  *
- *  XPORT interrupt layer
+ *  LPORT interrupt layer
  * 
- *  Created on: Dec 2022
- *  Author: Marc Jalfon mj889415
+ *  Created on: Dec 2017
+ *  Author: Kosta Sopov kosta@broadcom.com
  */
 
-#ifndef SHARED_OPENSOURCE_DRV_XPORT_XPORT_INT_H_
-#define SHARED_OPENSOURCE_DRV_XPORT_XPORT_INT_H_
+#ifndef SHARED_OPENSOURCE_DRV_LPORT_LPORT_INT_H_
+#define SHARED_OPENSOURCE_DRV_LPORT_LPORT_INT_H_
 
 typedef enum 
 {
-    XPORT_TIMESYNC_FIFO,
-    XPORT_INTR_LAST
-} XPORT_INTR_ID;
+    LPORT_MDIO_DONE,
+    LPORT_MDIO_READ_ERROR,
+    LPORT_PORT_LINK,
+    LPORT_REMOTE_FAULT,
+    LPORT_TIMESYNC_FIFO,
+    LPORT_INTR_LAST
+} LPORT_INTR_ID;
 
 typedef struct 
 {
@@ -51,7 +55,6 @@ typedef struct
     /* Entity Id:
         PORT(0-7), SERDES(0-3), QGPHY(0-3) or XMLAC(0-1), 
         depends on intr_id that was requested
-        68880 PTP uses only XPORT_TIMESYNC_FIFO which has only one entity, 4 bits in each of 3 regs
     */
     uint32_t entity_id; 
 
@@ -63,17 +66,18 @@ typedef struct
         LPORT_UBUS_ERROR, LPORT_MDIO_DONE, LPORT_MDIO_READ_ERROR: ignore, always 0
     */
     int status;
-} xport_intr_info_s;
+} lport_intr_info_s;
 
-typedef void(*xport_intr_cb_t)(const xport_intr_info_s *info, void *priv);
+typedef void(*lport_intr_cb_t)(const lport_intr_info_s *info, void *priv);
 
-int xport_intr_init(int irq0, int irq1, int irq2);
+int lport_intr_init(void);
 
-/* Note: interrupt must be enabled using xport_intr_enable in order to start getting interrupts */
-int xport_intr_register(XPORT_INTR_ID intr_id, uint32_t entity_id, xport_intr_cb_t cb, void *priv);
-void xport_intr_unregister(XPORT_INTR_ID intr_id, uint32_t entity_id, uint32_t register_num);
-void xport_intr_enable(XPORT_INTR_ID intr_id, uint32_t entity_id, int enable, uint32_t register_num);
-void xport_intr_clear(XPORT_INTR_ID intr_id, uint32_t entity_id, uint32_t register_num);
+/* Note: interrupt must be enabled using lport_intr_enable in order to start getting interrupts */
+int lport_intr_register(LPORT_INTR_ID intr_id, uint32_t entity_id, lport_intr_cb_t cb, void *priv);
+
+void lport_intr_unregister(LPORT_INTR_ID intr_id, uint32_t entity_id);
+void lport_intr_enable(LPORT_INTR_ID intr_id, uint32_t entity_id, int enable);
+void lport_intr_clear(LPORT_INTR_ID intr_id, uint32_t entity_id);
 
 #define lport_mdio_intr_register(intr_id, cb, cb_priv) lport_intr_register(intr_id, 0, cb, cb_priv)
 #define lport_mdio_intr_unregister(intr_id) lport_intr_unregister(intr_id, 0)

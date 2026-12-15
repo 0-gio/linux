@@ -30,8 +30,6 @@
 #include "bcm_mcast_priv.h"
 #include "bcm_mcast_mldsnp.h"
 #include "bcm_mcast_fc.h"
-#include <linux/blog_rule.h> 
-#include "bcm_mcast_blogrule.h"
 
 int bcm_mcast_mld_add_entry(struct net_device *from_dev,
                             int wan_ops,
@@ -52,9 +50,7 @@ int bcm_mcast_mld_add_entry(struct net_device *from_dev,
    t_mld_grp_entry *mc_fdb;
    t_mld_rep_entry *rep_entry = NULL;
    struct hlist_head *head = NULL;
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
    int ret = 0;
-#endif
 
    mc_fdb = kmem_cache_alloc(mcast_ctrl->ipv6_grp_cache, GFP_ATOMIC);
    if (!mc_fdb)
@@ -69,9 +65,8 @@ int bcm_mcast_mld_add_entry(struct net_device *from_dev,
       return -ENOMEM;
    }
    
-   memset(mc_fdb, 0, sizeof(*mc_fdb));
-   BCM_MCAST_IN6_ASSIGN_ADDR(&mc_fdb->grp, grp);
-   BCM_MCAST_IN6_ASSIGN_ADDR(&mc_fdb->src_entry, src);
+   BCM_IN6_ASSIGN_ADDR(&mc_fdb->grp, grp);
+   BCM_IN6_ASSIGN_ADDR(&mc_fdb->src_entry, src);
    mc_fdb->src_entry.filt_mode = mode;
    mc_fdb->dst_dev = dst_dev;
    mc_fdb->to_accel_dev = to_accel_dev;
@@ -84,7 +79,7 @@ int bcm_mcast_mld_add_entry(struct net_device *from_dev,
    mc_fdb->info = info;
    mc_fdb->lanppp = lanppp;
    INIT_LIST_HEAD(&mc_fdb->rep_list);
-   BCM_MCAST_IN6_ASSIGN_ADDR(&rep_entry->rep, rep);
+   BCM_IN6_ASSIGN_ADDR(&rep_entry->rep, rep);
    rep_entry->tstamp = jiffies + (mcast_ctrl->mld_general_query_timeout_secs * HZ);
    memcpy(rep_entry->repMac, repMac, ETH_ALEN);
    rep_entry->rep_proto_ver = rep_proto_ver;
@@ -93,8 +88,7 @@ int bcm_mcast_mld_add_entry(struct net_device *from_dev,
    head = &pif->mc_ipv6_hash[bcm_mcast_mld_hash(grp)];
    hlist_add_head(&mc_fdb->hlist, head);
 
-   bcm_mcast_notify_event(BCM_MCAST_EVT_SNOOP_ADD, BCM_MCAST_PROTO_IPV6, mc_fdb, rep_entry);
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
    ret = bcm_mcast_create_flow(pif, 
                                (void *)mc_fdb, 
                                BCM_MCAST_PROTO_IPV6, 
@@ -109,29 +103,7 @@ int bcm_mcast_mld_add_entry(struct net_device *from_dev,
       return ret;
    }
 #endif
-
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-    /* Get the whitelist list point from group info and add the whitelist.
-       Do not create whitelist entries if the RX interface is LAN.
-       LAN2LAN multicast do not require a whitelist entry */
-   if ( bcm_mcast_whitelist_add_fn && (pif->dev != from_dev) ) 
-   {
-       bcm_mcast_ipaddr_t grpaddr;
-       bcm_mcast_ipaddr_t srcaddr;
-
-       grpaddr.is_ipv4 = 0;
-       BCM_MCAST_IN6_ASSIGN_ADDR(&grpaddr.ipv6_addr, grp);
-       srcaddr.is_ipv4 = 0;
-       BCM_MCAST_IN6_ASSIGN_ADDR(&srcaddr.ipv6_addr, src);
-
-       if (bcm_mcast_whitelist_nodes_add(from_dev, grpVid, &grpaddr, &srcaddr, &mc_fdb->whitelist_info) != 0)
-       {
-           __logError("Error adding whitelist nodes");
-           return -1;
-       }
-   }
-#endif
-
+   bcm_mcast_notify_event(BCM_MCAST_EVT_SNOOP_ADD, BCM_MCAST_PROTO_IPV6, mc_fdb, rep_entry);
    return 0;
 }
 
@@ -147,7 +119,7 @@ int bcm_mcast_mld_del_entry(bcm_mcast_ifdata *pif,
                             rep_entry_n, &mld_fdb->rep_list, list) 
    {
       if (((NULL == rep) && (NULL == repMac)) ||
-          (rep && BCM_MCAST_IN6_ARE_ADDR_EQUAL(&rep_entry->rep, rep)) ||
+          (rep && BCM_IN6_ARE_ADDR_EQUAL(&rep_entry->rep, rep)) ||
           (repMac && (0 == memcmp(rep_entry->repMac, repMac, ETH_ALEN))))
       {
          bcm_mcast_notify_event(BCM_MCAST_EVT_SNOOP_DEL, BCM_MCAST_PROTO_IPV6, mld_fdb, rep_entry);
@@ -162,19 +134,8 @@ int bcm_mcast_mld_del_entry(bcm_mcast_ifdata *pif,
    if(list_empty(&mld_fdb->rep_list)) 
    {
       hlist_del(&mld_fdb->hlist);
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG) 
       bcm_mcast_delete_flow(BCM_MCAST_PROTO_IPV6, &(mld_fdb->flowhdl));
-#endif
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-      /* Whitelist entries are not created if the RX interface is LAN */
-      if ( bcm_mcast_whitelist_delete_fn && (pif->dev != mld_fdb->from_dev))
-      {
-          if ( bcm_mcast_whitelist_nodes_del(&mld_fdb->whitelist_info) )
-          {
-              __logError("Whitelist delete failed");
-              return -1;
-          }
-      }
 #endif
       kmem_cache_free(mcast_ctrl->ipv6_grp_cache, mld_fdb);
       return -ENOENT;
@@ -199,9 +160,9 @@ void bcm_mcast_mld_remove_entry(struct net_device *from_dev,
    head = &pif->mc_ipv6_hash[bcm_mcast_mld_hash(grp)];
    hlist_for_each_entry_safe(mc_fdb, n, head, hlist) 
    {
-      if ((BCM_MCAST_IN6_ARE_ADDR_EQUAL(&mc_fdb->grp, grp)) && 
+      if ((BCM_IN6_ARE_ADDR_EQUAL(&mc_fdb->grp, grp)) && 
           (mode == mc_fdb->src_entry.filt_mode) &&
-          (BCM_MCAST_IN6_ARE_ADDR_EQUAL(&mc_fdb->src_entry.src, src)) &&
+          (BCM_IN6_ARE_ADDR_EQUAL(&mc_fdb->src_entry.src, src)) &&
           (mc_fdb->from_dev == from_dev) &&
           (mc_fdb->dst_dev == dst_dev) &&
           (bcm_mcast_blog_cmp_wlan_reporter_info(dst_dev, mc_fdb->info, info) == 0))
@@ -231,9 +192,9 @@ int bcm_mcast_mld_update_entry(bcm_mcast_ifdata *pif,
     head = &pif->mc_ipv6_hash[bcm_mcast_mld_hash(grp)];
     hlist_for_each_entry(dst, head, hlist)
     {
-        if ( BCM_MCAST_IN6_ARE_ADDR_EQUAL(&dst->grp, grp) )
+        if ( BCM_IN6_ARE_ADDR_EQUAL(&dst->grp, grp) )
         {
-            if ( (BCM_MCAST_IN6_ARE_ADDR_EQUAL(src, &dst->src_entry.src)) &&
+            if ( (BCM_IN6_ARE_ADDR_EQUAL(src, &dst->src_entry.src)) &&
                  (mode == dst->src_entry.filt_mode) &&
                  (dst->from_dev == from_dev) &&
                  (dst->dst_dev == dst_dev) &&
@@ -246,7 +207,7 @@ int bcm_mcast_mld_update_entry(bcm_mcast_ifdata *pif,
                     reporter = kmem_cache_alloc(mcast_ctrl->ipv6_rep_cache, GFP_ATOMIC);
                     if ( reporter )
                     {
-                        BCM_MCAST_IN6_ASSIGN_ADDR(&reporter->rep, rep);
+                        BCM_IN6_ASSIGN_ADDR(&reporter->rep, rep);
                         reporter->tstamp = jiffies + (mcast_ctrl->mld_general_query_timeout_secs * HZ);
                         memcpy(reporter->repMac, repMac, ETH_ALEN);
                         reporter->rep_proto_ver = rep_proto_ver;
@@ -275,7 +236,7 @@ t_mld_rep_entry *bcm_mcast_mld_rep_find(const t_mld_grp_entry *mc_fdb,
 
    list_for_each_entry(rep_entry, &mc_fdb->rep_list, list)
    {
-      if((rep && BCM_MCAST_IN6_ARE_ADDR_EQUAL(&rep_entry->rep, rep)) ||
+      if((rep && BCM_IN6_ARE_ADDR_EQUAL(&rep_entry->rep, rep)) ||
          (repMac && (0 == memcmp(rep_entry->repMac, repMac, ETH_ALEN))))
       {
          return rep_entry;

@@ -13,7 +13,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 0 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 0 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -25,7 +25,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 1 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 1 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -33,19 +33,12 @@
 		};
 	};
 };
-
-&i2s {
-	pinctrl-0 = <&b_i2s_sclk_pin_6 &b_i2s_lrck_pin_7 &b_i2s_rx_sdata_pin_8 &b_i2s_tx_sdata_pin_9 &b_i2s_mclk_pin_10>;
-	pinctrl-names = "default";
-	status = "okay";
-};
-
 &bcm_voice{
 	sliclist = SLICSLAC_LIST_COMMON_NOFXO;
  };
 
 &hsspi {
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&spim_ss1_b_pin_80>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -56,15 +49,7 @@
 	};	
 };
 &mdio_sf2 {
-    /* Port PHY mapping:
-            port_imp -8#0- port_gphy0 <--> phy_gphy0
-                      # 1- port_gphy1 <--> phy_gphy1
-                      # 2- port_gphy2 <--> phy_gphy2
-                      # 3- port_gphy3 <--> phy_gphy3
-                      # 4- port_gphy4 <--> phy_gphy4
-                      ##5- port_rgmii <--> phy_rgmii
-    */
-	phy_rgmii {
+	phy_rgmii: rgmii {
 		reg = <25>;
 		status = "okay";
 	};
@@ -76,31 +61,31 @@
 	pinctrl-1 = <&rgmii_pins>; 
 
 	ports {
-		port_gphy0 {
+		port0@0 {
 			network-leds = <&led0 &led15>;
 			status = "okay";
 		};
 
-		port_gphy1 {
+		port1@1 {
 			network-leds = <&led2 &led16>;
 			status = "okay";
 		};
 
-		port_gphy2 {
+		port2@2 {
 			network-leds = <&led4 &led17>;
 			status = "okay";
 		};
 
-		port_gphy3 {
+		port3@3 {
 			network-leds = <&led6 &led18>;
 			status = "okay";
 		};
 
-		port_gphy4 {
+		port4@4 {
 			network-leds = <&led8 &led19>;
 			status = "okay";
 		};
-		port_rgmii {
+		port5@5 {
 			mii-pinctrl-state = "rgmii";
 			rgmii-1p8v;
 			gmii-direct;
@@ -195,56 +180,3 @@
     };
 };
 
-&dsl {
-	line0@0 {
-		pinctrl-0 = <&vdsl_ctrl_0_pin_17 &vdsl_ctrl_1_pin_18 &vdsl_ctrl_2_pin_19>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_CH0 | DSL_AFE_LD_6303 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6303_REV_12_3_70)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_0>;
-		afe-data-ctl = <DSL_AFE_VDSLCTL_1>;
-		afe-clk-ctl = <DSL_AFE_VDSLCTL_2>;
-		status = "okay";
-	};
-};
-
-&hs_uart0 {
-	pinctrl-0 = <&b_hs_uart_cts_pin_22 &b_hs_uart_rts_pin_12 &b_hs_uart_sin_pin_21 &b_hs_uart_sout_pin_20>;
-	pinctrl-names = "default";
-};
-
-&usb_ctrl {
-	pinctrl-names="default";
-	pinctrl-0 = <&usb0a_pwrflt_pin_83 &usb0a_pwron_pin_84 &usb1a_pwrflt_pin_85 &usb1a_pwron_pin_86>;
-	status = "okay";
-	xhci-enable;
-};
-
-&usb0_xhci {
-	status = "okay";
-};
-
-&usb0_ehci {
-	status = "okay";
-};
-
-&usb0_ohci {
-	status = "okay";
-};
-
-&usb1_ehci {
-	status = "okay";
-};
-
-&usb1_ohci {
-	status = "okay";
-};
-
-&pincontroller {
-	pinctrl-names = "default";
-	pinctrl-0 = <&wl_fem_ctrl_0_pin_34 &wl_fem_ctrl_1_pin_35 &wl_fem_ctrl_2_pin_36 &wl_fem_ctrl_3_pin_37 &wl_fem_ctrl_4_pin_38 &wl_fem_ctrl_5_pin_39 &wl_fem_ctrl_6_pin_40 &wl_fem_ctrl_7_pin_41 &wl_fem_ctrl_8_pin_42 &wl_fem_ctrl_9_pin_43  &wl_fem_ctrl_10_pin_44 &wl_fem_ctrl_11_pin_45>;
-};
-
-&nand {
-	status = "okay";
-};

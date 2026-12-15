@@ -1,7 +1,6 @@
 #include "47622.dtsi"
 
 / {
-	compat_chip_id = <0x47622>;
     memory_controller {
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
@@ -13,7 +12,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 39 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 39 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -25,36 +24,22 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 38 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 38 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
 			};
 		};
 	};
-
-	sfp0: sfp0 {
-		compatible = "brcm,sfp";
-		pinctrl-names = "default", "rx-sd";
-		pinctrl-0 = <&sgmii_fiber_detect_pin_26>;
-		pinctrl-1 = <&sgmii_fiber_detect_pin_26>;
-		i2c-bus = <&i2c>;
-		mod-def0-gpio = <&gpioc 9 GPIO_ACTIVE_LOW>;
-	};
 };
 
 
 &mdio {
-    /* Port PHY mapping:
-            port_sysp0 <-->  phy_gphy
-            port_sysp1 <-->  phy_serdes0 - sfp0
-     */
-	phy_gphy {
+	phy8:8 {
 		status = "okay";
 	};
 
-	phy_serdes0 {
-		trx = <&sfp0>;
+	phy_serdes0:6 {
 		status = "okay";
 	};
 
@@ -65,53 +50,13 @@
 	pinctrl-0 = <&a_rgmii_mdc_pin_68 &a_rgmii_mdio_pin_69>; 
 	ports {
 		/* fixed port configuration */
-		port_sysp0 {
-			phy-handle = <&phy_gphy>;
+		sysp_port0@0 {
+			phy-handle = <&phy8>;
 			status = "okay";
 		};
-		port_sysp1 {
+		sysp_port1@1 {
 			phy-handle = <&phy_serdes0>;
 			status = "okay";
 		};
 	};
 };
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	status = "okay";
-};
-#endif
-
-&i2c {
-	pinctrl-names = "default";
-	pinctrl-0 = <&i2c_sda_pin_16 &i2c_scl_pin_17>;
-	status = "okay";
-};
-
-&usb_ctrl {
-	status = "okay";
-	xhci-enable;
-	pinctrl-names = "default";
-	pinctrl-0 = <&usb0_pwr_pins &usb1_pwr_pins>;
-};
-
-&usb0_xhci {
-	status = "okay";
-};
-
-&usb0_ehci {
-	status = "okay";
-};
-
-&usb0_ohci {
-	status = "okay";
-};
-
-&usb1_ehci {
-	status = "okay";
-};
-
-&usb1_ohci {
-	status = "okay";
-};
-

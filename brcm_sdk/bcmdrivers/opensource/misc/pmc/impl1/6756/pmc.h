@@ -328,15 +328,4 @@ typedef struct Procmon {
 
 #define EARLY_PMC_BASE              0x80301018
 #define EARLY_PMC_SIZE              0x5080
-#define EARLY_MAESTRO_BASE          0x80300400
-#define EARLY_MAESTRO_SIZE          0x5d0
-
-#define RESCAL_CTRL_REG_BASE        0xFF85A050
-#define RESCAL_CTRL_REG_SIZE        0x4
-#define RESCAL_CTRL_CFG_OFFSET      0x0
-#define RESCAL_RSTB_SHIFT           0
-#define RESCAL_RSTB                 (0x1<<RESCAL_RSTB_SHIFT)
-#define RESCAL_PWRDN_SHIFT          14
-#define RESCAL_PWRDN                (0x1<<RESCAL_PWRDN_SHIFT)
-
 #endif

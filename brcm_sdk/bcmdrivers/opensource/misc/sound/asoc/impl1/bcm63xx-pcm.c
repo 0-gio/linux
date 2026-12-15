@@ -44,6 +44,16 @@
 extern struct regmap   *regmap_i2s;
 static struct resource *r_irq;
 
+#if defined(CONFIG_BCM963148) || defined(CONFIG_BCM963138)
+static struct resource bcm63138_i2s_resources[] = {
+	[0] =	{
+			.start = INTERRUPT_ID_I2S,
+			.end   = INTERRUPT_ID_I2S,
+			.flags = IORESOURCE_IRQ,
+		},
+};
+#endif
+
 struct i2s_dma_desc
 {
    char *         buffer_addr;      /* Buffer address */
@@ -376,8 +386,12 @@ static struct snd_soc_component_driver bcm63xx_soc_platform =
 
 static int bcm63xx_soc_platform_probe(struct platform_device *pdev)
 {
+#if defined(CONFIG_BCM963148) || defined(CONFIG_BCM963138)
+   r_irq = &bcm63138_i2s_resources[0]; /* pick irq resource from array instead of DT */
+#else
    r_irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
-   if (!r_irq) {
+#endif
+	 if (!r_irq) {
       dev_err(&pdev->dev, "Unable to get register irq resource.\n");
       return -ENODEV;
    }

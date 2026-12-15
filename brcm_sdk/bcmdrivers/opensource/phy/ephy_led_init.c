@@ -40,16 +40,7 @@
 #include "dt_access.h"
 
 #define MAX_LED_SW_NUM             2
-
-#if defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-#define MAX_LED_PORT_NUM           16
-#elif defined(CONFIG_BCM968375)
-#define MAX_LED_PORT_NUM           7
-#else
 #define MAX_LED_PORT_NUM           12
-#endif
-
-int ephy_leds_init(void *_leds_info);
 
 typedef union {
     struct {
@@ -74,15 +65,13 @@ typedef union {
 
 typedef union {
     struct {
-        uint32_t sel_no_link_encode        :3 ; // [02:00]
+        uint32_t sel_no_link_encode        :3 ; // [02:00] 
         uint32_t sel_10m_encode            :3 ; // [05:03]
         uint32_t sel_100m_encode           :3 ; // [08:06]
         uint32_t sel_1000m_encode          :3 ; // [11:09]
         uint32_t sel_2500m_encode          :3 ; // [14:12]
         uint32_t sel_10g_encode            :3 ; // [17:15]
-        uint32_t sel_5000m_encode          :3 ; // [20:18]
-        uint32_t sel_xrdp_2500m_encode     :3 ; // [23:21]
-        uint32_t r1                        :8 ; // [31:24]
+        uint32_t r1                        :14; // [31:18]
     }Bits;
     uint32_t Reg32;
 }EPHY_LED_LINK_SPEED_ENC_SEL;
@@ -95,9 +84,7 @@ typedef union {
         uint32_t m1000_encode              :3 ; // [11:09]
         uint32_t m2500_encode              :3 ; // [14:12]
         uint32_t m10g_encode               :3 ; // [17:15]
-        uint32_t m5000_encode              :3 ; // [20:18]
-        uint32_t m2500_xrdp_encode         :3 ; // [23:21]
-        uint32_t r1                        :8 ; // [31:24]
+        uint32_t r1                        :14; // [31:18]
     }Bits;
     uint32_t Reg32;
 }EPHY_LED_LINK_SPEED_ENC;
@@ -123,7 +110,6 @@ typedef struct led_reg {
 static int driver_init_done=0;
 struct EphyLedRegs {
     int                               max_led_regs;
-    bool                              workarround_5g;
     LED_REG                           **led_reg;
     uint32_t                          *led_blink_rate_ctrl;
     uint32_t                          *led_pwm_ctrl;
@@ -138,7 +124,7 @@ struct EphyLedRegs {
 #define PEPHY_LED            ((volatile struct EphyLedRegs * const) &EphyLedRegs)
 
 /*
- * mapping for the led reg idx based on led port info(sw:port). See ephyled node
+ * mapping for the led reg idx based on led port info(sw:port). See ephyled node 
  * in the chip.dtsi for led idx. Each led register used has the name of led_reg_<idx>.
  */
 int led_port2idx_map[MAX_LED_SW_NUM][MAX_LED_PORT_NUM] = {
@@ -147,27 +133,24 @@ int led_port2idx_map[MAX_LED_SW_NUM][MAX_LED_PORT_NUM] = {
     { -1, -1, -1, -1,  6,  7, -1, -1, -1, -1, -1, -1},
     /* sw 1 sf2: port 0-3, 4, 6 map to sw led reg */
     {  0,  1,  2,  3,  4, -1,  5, -1, -1, -1, -1, -1}
-#elif defined(CONFIG_BCM94912)
+#elif defined(CONFIG_BCM94908)
+    /* sw 0 rnr: only port 3 map to sw led reg*/
+    { -1, -1, -1,  5,  -1, -1, -1, -1, -1, -1, -1, -1},
+    /* sw 1 sf2: port 0-3, 7 map to sw led reg */
+    {  0,  1,  2,  3,  -1, -1, -1,  4, -1, -1, -1, -1}
+#elif defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     {  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, -1},
     {  0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}
-#elif defined(CONFIG_BCM96813)
-    {  0,  1,  2,  3,  5,  4,  6,  7,  8,  9, 10, -1},
-    {  0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}
-#elif defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-    {  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15},
-    {  0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}
-#elif defined(CONFIG_BCM968375)
-    {  3,  4,  5,  6,  0,  1,  2}, /* For A0 only*/
-    {  0, -1, -1, -1, -1, -1, -1}
 #else
     /* default one to one direct mapping for one switch*/
     {  0,  1,  2,  3,  4,  5,  6,  7, -1, -1, -1, -1},
     {  0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}
-#endif
+#endif	
 };
 
 static int ephyled_probe(dt_device_t *pdev)
 {
+    int ret;
     struct resource *res;
     int index=0;
     char led_reg_str[25];
@@ -175,7 +158,7 @@ static int ephyled_probe(dt_device_t *pdev)
 
     // assume that there is only 1 led_reg if led_reg_max is not defined
     PEPHY_LED->max_led_regs=1;
-    of_property_read_u32(pdev->dev.of_node, "led_reg_max", (u32 *)&PEPHY_LED->max_led_regs);
+    of_property_read_u32(pdev->dev.of_node, "led_reg_max", &PEPHY_LED->max_led_regs);
 
     PEPHY_LED->led_reg = kzalloc(PEPHY_LED->max_led_regs*sizeof(LED_REG*), GFP_KERNEL);
     if(PEPHY_LED->led_reg == NULL)
@@ -188,12 +171,11 @@ static int ephyled_probe(dt_device_t *pdev)
         sprintf(led_reg_str, "led_reg_%d", index);
         res = platform_get_resource_byname(pdev, IORESOURCE_MEM, led_reg_str);
         //some may have missing led register for certain led
-        if (res == NULL || IS_ERR((void*)(uintptr_t)res->start))
+        if (res == NULL || IS_ERR((void*)res->start))
             continue;
         PEPHY_LED->led_reg[index] = devm_ioremap_resource(&pdev->dev, res);
     } while(++index < PEPHY_LED->max_led_regs);
 
-    PEPHY_LED->workarround_5g = of_property_read_bool(pdev->dev.of_node, "5g-led-workarround");
 
     res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "aggregate_ctrl");
     PEPHY_LED->led_aggregate_ctrl = devm_ioremap_resource(&pdev->dev, res);
@@ -210,6 +192,11 @@ static int ephyled_probe(dt_device_t *pdev)
         agg_ctrl.Bits.act_sel = 0;
         agg_ctrl.Bits.act_pol_sel = 0;
         agg_ctrl.Bits.lnk_pol_sel = 0;
+#if defined(CONFIG_BCM94908)
+	/* link led polarity is reversed from hw.  Suppose to be active low but it is active high.
+	 * change the polarity in led ctrl registr and also enable all 5 GPHY ports */
+        agg_ctrl.Bits.lnk_pol_sel = 1;
+#endif
         PEPHY_LED->led_aggregate_ctrl->Reg32 = agg_ctrl.Reg32;
 
     }
@@ -217,21 +204,24 @@ static int ephyled_probe(dt_device_t *pdev)
     driver_init_done=1;
 
     return 0;
+
+Exit:
+    return ret;
 }
 
-static const struct of_device_id ephy_led_match_table[] = {
+static const struct of_device_id of_platform_table[] = {
     { .compatible = "brcm,ephy-led" },
     { /* end of list */ },
 };
 
-static struct platform_driver ephy_led_platform_driver = {
+static struct platform_driver of_platform_driver = {
     .driver = {
         .name = "brcm-ephyled",
-        .of_match_table = ephy_led_match_table,
+        .of_match_table = of_platform_table,
     },
     .probe = ephyled_probe,
 };
-module_platform_driver(ephy_led_platform_driver);
+module_platform_driver(of_platform_driver);
 
 int ephy_leds_init(void *_leds_info)
 {
@@ -275,8 +265,6 @@ int ephy_leds_init(void *_leds_info)
         return -1;
     }
 
-    spdlnk_sel.Bits.sel_xrdp_2500m_encode = 0;
-    spdlnk_sel.Bits.sel_5000m_encode = 0;
     spdlnk_sel.Bits.sel_10g_encode = 0;
     spdlnk_sel.Bits.sel_1000m_encode = 0;
     spdlnk_sel.Bits.sel_100m_encode = 0;
@@ -284,8 +272,6 @@ int ephy_leds_init(void *_leds_info)
     spdlnk_sel.Bits.sel_10m_encode = 0;
     spdlnk_sel.Bits.sel_no_link_encode = 0;
 
-    spdlnk.Bits.m2500_xrdp_encode = 7;
-    spdlnk.Bits.m5000_encode = 7;
     spdlnk.Bits.m10g_encode = 7;
     spdlnk.Bits.m2500_encode = 7;
     spdlnk.Bits.m1000_encode = 7;
@@ -294,14 +280,11 @@ int ephy_leds_init(void *_leds_info)
     spdlnk.Bits.no_link_encode = 7;
 
     led_ctrl.Reg32 = PEPHY_LED->led_reg[led_idx]->led_ctrl.Reg32;
-#if defined(CONFIG_BCM968375)
-    led_ctrl.Bits.lnk_status_ovrd = 1;
-    led_ctrl.Bits.lnk_ovrd_en = 1;
-#endif
+
 
     if ( PEPHY_LED->led_aggregate_ctrl != NULL )
     {
-#if defined(CONFIG_BCM963158)
+#if defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158)
         if (!leds_info->skip_in_aggregate && sw == 1)
 #else
         if (!leds_info->skip_in_aggregate && sw == 0)
@@ -322,53 +305,24 @@ int ephy_leds_init(void *_leds_info)
         if (led_mux & LED_SPEED_10G)
             spdlnk.Bits.m10g_encode &= ~(1<<j);
         if (led_mux & LED_SPEED_2500)
-        {
-#if defined(CONFIG_BCM968375)
-            spdlnk.Bits.m2500_xrdp_encode &= ~(1<<j);
-#endif
             spdlnk.Bits.m2500_encode &= ~(1<<j);
-        }
         if (led_mux & LED_SPEED_1G)
             spdlnk.Bits.m1000_encode &= ~(1<<j);
         if (led_mux & LED_SPEED_100)
             spdlnk.Bits.m100_encode &= ~(1<<j);
-#if !defined(CONFIG_BCM968375) /* Workarround for HW issue no 10Mb/s monitoring */
         if (led_mux & LED_SPEED_10)
             spdlnk.Bits.m10_encode &= ~(1<<j);
-#endif
-        if (led_mux & LED_SPEED_5G)
-        {
-            if (PEPHY_LED->workarround_5g)
-                spdlnk.Bits.m10_encode &= ~(1<<j);
-            else
-                spdlnk.Bits.m5000_encode &= ~(1<<j);
-        }
-
 
         if (led_activity & LED_SPEED_10G)
             spdlnk_sel.Bits.sel_10g_encode |= (1<<j);
         if (led_activity & LED_SPEED_2500)
-        {
-#if defined(CONFIG_BCM968375)
-            spdlnk_sel.Bits.sel_xrdp_2500m_encode |= (1<<j);
-#endif
             spdlnk_sel.Bits.sel_2500m_encode |= (1<<j);
-        }
         if (led_activity & LED_SPEED_1G)
             spdlnk_sel.Bits.sel_1000m_encode |= (1<<j);
         if (led_activity & LED_SPEED_100)
             spdlnk_sel.Bits.sel_100m_encode |= (1<<j);
-#if !defined(CONFIG_BCM968375) /* Workarround for HW issue no 10Mb/s monitoring */
         if (led_activity & LED_SPEED_10)
             spdlnk_sel.Bits.sel_10m_encode |= (1<<j);
-#endif
-        if (led_activity & LED_SPEED_5G)
-        {
-            if (PEPHY_LED->workarround_5g)
-                spdlnk_sel.Bits.sel_10m_encode |= (1<<j);
-            else
-                spdlnk_sel.Bits.sel_5000m_encode |= (1<<j);
-        }
 
         /* to configure the speed led to show activity only for specified
            speeds */
@@ -396,9 +350,9 @@ int ephy_leds_init(void *_leds_info)
     PEPHY_LED->led_reg[led_idx]->led_link_speed_enc_sel.Reg32 = spdlnk_sel.Reg32;
     PEPHY_LED->led_reg[led_idx]->led_link_speed_enc.Reg32 = spdlnk.Reg32;
     PEPHY_LED->led_reg[led_idx]->led_ctrl.Reg32 = led_ctrl.Reg32;
-    printk("[%s:%d]: SW %d Port %d led idx %d configured as:\n",
-        __FUNCTION__, __LINE__,sw, port, led_idx);
-    printk("[%s:%d]:led ctrl 0x%08x encode 0x%08x encode sel 0x%08x\n",__FUNCTION__, __LINE__,
+    printk("%s SW %d Port %d led idx %d configured as:\n",
+        __FUNCTION__, sw, port, led_idx);
+    printk("led ctrl 0x%08x encode 0x%08x encode sel 0x%08x\n",
         led_ctrl.Reg32, spdlnk.Reg32, spdlnk_sel.Reg32);
 
     return ret;

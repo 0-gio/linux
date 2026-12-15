@@ -46,9 +46,7 @@
 };
 
 &nand {
-	pinctrl-0 = <&nand_data_pins &nand_ctrl_pins &nand_wp_b_pin_25>;
-	/delete-property/ brcm,wp-not-connected;
-	status = "okay";
+	write-protect = <1>;
 };
 
 #if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
@@ -64,31 +62,26 @@
 };
 
 &mdio {
-    /* Port PHY mapping:
-            port_gphy3 <----> phy_gphy3
-            port_xgphy <----> phy_serdes0   - phy_cascade0
-            port_sgmii2 <---> phy_serdes2   - sfp0
-     */
-	phy_gphy3 {
+	phy4:4 {
 		status = "okay";
 	};
-	phy_gphy0 {
-		status = "okay";    /* since phy4 is used, also need to enable QGPHY base (phy1) for PHY AFE config */
+	phy1:1 {
+		status = "okay";
 	};
-	phy_rgmii {
+	phy_rgmii: rgmii {
 		status = "disabled";
 	};
 
-	phy_cascade0 {
+	phy_cascade0:9 {
 		status = "okay";
 	};
 
-	phy_serdes0 {
+	phy_serdes0:6 {
 		phy-handle = <&phy_cascade0>;
 		status = "okay";
 	};
 
-	phy_serdes2 {
+	phy_serdes2:8 {
 		trx = <&sfp0>;
 		status = "okay";
 	};
@@ -96,17 +89,20 @@
 
 &switch0 {
 	ports {
-		port_gphy3 {
+		port0@0 {
+			status = "okay";
+		};
+		port3@3 {
 			network-leds = <&led6 &led7>;
 			status = "okay";
 		};
 
-		port_xgphy {
+		port5@5 {
 			network-leds = <&led8 &led9>;
 			status = "okay";
 		};
 
-		port_sgmii2 {
+		port7@7 {
 			network-leds = <&led12 &led13>;
 			status = "okay";
 		};

@@ -41,37 +41,27 @@ endif
 
 obj-$(CONFIG_BCM_WIFI_FORWARDING_DRV) += $(MODULE_NAME).o
 
-ccflags-y += -I$(obj)
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/net/xtmrt/impl$(CONFIG_BCM_XTMRT_IMPL) 
-ccflags-y += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD) -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
-ccflags-y += -I$(INC_RDPA_MW_PATH) 
-
-ifneq ($(strip $(CONFIG_BCM_TC)),)
-ccflags-y += -DWFD_TC_INGRESS_CONFIG
-endif
+EXTRA_CFLAGS += -I$(obj)
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/net/xtmrt/impl$(CONFIG_BCM_XTMRT_IMPL) 
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD) -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
+EXTRA_CFLAGS += -I$(INC_RDPA_MW_PATH) 
 
 ifneq ($(strip $(CONFIG_BCM_WLAN)),)
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/include
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/main/src/include
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/shared/impl1
-ccflags-y += -DDSLCPE -DBCMDRIVER -DPKTC
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/include
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/main/src/include
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/shared/impl1
+EXTRA_CFLAGS += -DDSLCPE -DBCMDRIVER -DPKTC
 ifneq ($(strip $(CONFIG_BCM_PKTFWD)),)
-	ccflags-y += -DBCM_PKTFWD
+	EXTRA_CFLAGS += -DBCM_PKTFWD
     # Enable credit based Host Flow Control
     ifneq ($(strip $(CONFIG_BCM_PKTFWD_FLCTL)),)
-        ccflags-y += -DBCM_PKTFWD_FLCTL
+        EXTRA_CFLAGS += -DBCM_PKTFWD_FLCTL
     endif
-    ifneq ($(strip $(CONFIG_BCM_WKB)),)
-        ifneq ($(strip $(CONFIG_BCM_PKTFWD_SPC)),)
-            ccflags-y += -DBCM_PKTFWD_SPC
-        endif # CONFIG_BCM_PKTFWD_SPC
-        ccflags-y += -DBCM_WKB
-    endif # CONFIG_BCM_WKB
 endif
-EXTRA_INCLUDES  += -I$(INC_BRCMDRIVER_PUB_PATH)/bcm963xx -I$(BRCMDRIVERS_DIR)/opensource/net/enet/share
+EXTRA_INCLUDES  += -I$(INC_BRCMSHARED_PUB_PATH)/bcm963xx -I$(INC_BRCMDRIVER_PUB_PATH)/bcm963xx -I$(BRCMDRIVERS_DIR)/opensource/net/enet/share
 endif
 
-ccflags-y += $(INC_RDP_FLAGS) $(EXTRA_INCLUDES) -Werror -Wall -g
+EXTRA_CFLAGS += $(INC_RDP_FLAGS) $(EXTRA_INCLUDES) -Werror -Wall -g
 
 -include $(TOPDIR)/Rules.make
 

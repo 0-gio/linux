@@ -41,24 +41,40 @@ int pmc_usb_power_up(unsigned int usb_block)
 {
     int ret;
 
+#if defined CONFIG_BCM963138 || defined CONFIG_BCM963148
     if( usb_block == PMC_USB_HOST_ALL)
     {
-#if defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856)
+        ret = PowerOnDevice(PMB_ADDR_USB30_2X);
+    }
+#elif defined CONFIG_BCM94908
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        /*TODO check if this will power on USB device also */
+        ret = PowerOnDevice(PMB_ADDR_USB30_2X);
+    }
+#elif defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
         ret = PowerOnDevice(PMB_ADDR_USB30_2X);
         ubus_register_port(UCB_NODE_ID_SLV_USB);
         ubus_register_port(UCB_NODE_ID_MST_USB);
-#elif defined(CONFIG_BCM96855)
-        ret = PowerOnDevice(PMB_ADDR_USB20_2X);
-#elif defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)|| defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
-        ret = PowerOnDevice(PMB_ADDR_USB30_2X);
-#elif defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
-        ret = PowerOnDevice(PMB_ADDR_USB31_20);
-#elif defined(CONFIG_BCM96888) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM96765) || defined (CONFIG_BCM96766) || defined (CONFIG_BCM96764)
-        ret = PowerOnDevice(PMB_ADDR_USB);
-#else
-#error Platform is not supported
-#endif
     }
+#elif defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96855)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        ret = PowerOnDevice(PMB_ADDR_USB20_2X);
+    }
+#elif defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)|| defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        ret = PowerOnDevice(PMB_ADDR_USB30_2X);
+    }
+#elif defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        ret = PowerOnDevice(PMB_ADDR_USB31_20);
+    }
+#endif
     else {
         printk("pmc_usb_power_up: Error unsupported usb_block=%u\n",usb_block);
         return -1;
@@ -82,58 +98,51 @@ EXPORT_SYMBOL(pmc_usb_power_up);
 
 int pmc_usb_power_down(unsigned int usb_block)
 {
-    int zone, status, dev_addr;
+#if defined CONFIG_BCM963138 || defined CONFIG_BCM963148
+	// Powering-down zone 0 doesn't power-down the whole device;
+	// Individually power-down each zone
+	int zone, status;
 
     if( usb_block == PMC_USB_HOST_ALL)
     {
-#if defined PMB_ADDR_USB30_2X
-        dev_addr = PMB_ADDR_USB30_2X;
-        zone = PMB_ZONES_USB30_2X;
-#if defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856)
-        ubus_deregister_port(UCB_NODE_ID_SLV_USB);
-        ubus_deregister_port(UCB_NODE_ID_MST_USB);
-#endif
-#elif defined(PMB_ADDR_USB20_2X)
-        dev_addr = PMB_ADDR_USB20_2X;
-        zone = PMB_ZONES_USB20_2X;
-#elif defined(PMB_ADDR_USB31_20)
-        dev_addr = PMB_ADDR_USB31_20;
-        zone = PMB_ZONES_USB31_20;
-#elif defined(PMB_ADDR_USB)
-        dev_addr = PMB_ADDR_USB;
-        zone = PMB_ZONES_USB;
-#else
-#error Platform is not supported
-#endif
-
-        // Powering-down zone 0 doesn't power-down the whole device;
-        // Individually power-down each zone
-
-        for (zone-=1; zone >=0 ; zone--)
-        {
-            status = PowerOffZone(dev_addr, zone);
-            if (status)
-                return status;
+        for (zone = 0; zone < PMB_ZONES_USB30_2X; zone++) {
+            status = PowerOffZone(PMB_ADDR_USB30_2X, zone);
+            if (status) return status;
         }
         return 0;
     }
-#if defined(PMB_ADDR_USB)
-    /*
-      Shutting down Zone0 disables USB functionality on port0 (Use only when disables whole USB subsystem)
-      Shutting down Zone1 disables USB functionality on port1
-      Shutting down Zone2 disables USB3 functionality on Port0
-      Shutting down Zone3 disables USBD functionality
-    */
-    else if (usb_block == PMC_USB_PORT_1)
+#elif defined CONFIG_BCM94908
+    if( usb_block == PMC_USB_HOST_ALL)
     {
-    	PowerOffZone(PMB_ADDR_USB, 1);
+        /*TODO check if this will power off USB device also */
+        return PowerOffDevice(PMB_ADDR_USB30_2X, 0);
+    }
+#elif defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        ubus_deregister_port(UCB_NODE_ID_SLV_USB);
+        ubus_deregister_port(UCB_NODE_ID_MST_USB);
+        return PowerOffDevice(PMB_ADDR_USB30_2X, 0);
+    }
+#elif defined CONFIG_BCM96846 || defined CONFIG_BCM96878 || defined(CONFIG_BCM96855)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        return PowerOffDevice(PMB_ADDR_USB20_2X,0);
+    }
+#elif defined (CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)|| defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        return PowerOffDevice(PMB_ADDR_USB30_2X, 0);
+    }
+#elif defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
+    if( usb_block == PMC_USB_HOST_ALL)
+    {
+        return PowerOffDevice(PMB_ADDR_USB31_20, 0);
     }
 #endif
-    else
     {
         printk("pmc_usb_power_down: Error unsupported usb_block=%u\n",usb_block);
         return -1;
     }
-    return 0;
 }
 EXPORT_SYMBOL(pmc_usb_power_down);

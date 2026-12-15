@@ -130,7 +130,7 @@ static int nat_rtsp_channel (struct sk_buff *skb, unsigned int protoff, struct n
 	spin_unlock_bh(&nf_conntrack_expect_lock);
 
 	if (exp_exist) {
-		NF_CT_EXPECT_RELATED(rtp_exp);
+		nf_ct_expect_related(rtp_exp);
 		goto modify_message;
 	}
 
@@ -138,7 +138,7 @@ static int nat_rtsp_channel (struct sk_buff *skb, unsigned int protoff, struct n
 	for (nated_port = ntohs(rtp_exp->tuple.dst.u.udp.port);
 	     nated_port != 0; nated_port++) {
 		rtp_exp->tuple.dst.u.udp.port = htons(nated_port);
-		if (NF_CT_EXPECT_RELATED(rtp_exp) == 0)
+		if (nf_ct_expect_related(rtp_exp) == 0)
 			break;
 	}
 
@@ -203,8 +203,8 @@ static int nat_rtsp_channel2 (struct sk_buff *skb, unsigned int protoff, struct 
 	spin_unlock_bh(&nf_conntrack_expect_lock);
 
 	if (exp_exist) {
-		NF_CT_EXPECT_RELATED(rtp_exp);
-		NF_CT_EXPECT_RELATED(rtcp_exp);
+		nf_ct_expect_related(rtp_exp);
+		nf_ct_expect_related(rtcp_exp);
 		goto modify_message;
 	}
 
@@ -212,10 +212,10 @@ static int nat_rtsp_channel2 (struct sk_buff *skb, unsigned int protoff, struct 
 	for (nated_port = ntohs(rtp_exp->tuple.dst.u.udp.port) & (~1);
 	     nated_port != 0; nated_port += 2) {
 		rtp_exp->tuple.dst.u.udp.port = htons(nated_port);
-		if (NF_CT_EXPECT_RELATED(rtp_exp) == 0) {
+		if (nf_ct_expect_related(rtp_exp) == 0) {
 			rtcp_exp->tuple.dst.u.udp.port =
 			    htons(nated_port + 1);
-			if (NF_CT_EXPECT_RELATED(rtcp_exp) == 0)
+			if (nf_ct_expect_related(rtcp_exp) == 0)
 				break;
 			nf_ct_unexpect_related(rtp_exp);
 		}

@@ -27,7 +27,6 @@ written consent.
 :>
 */
 
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
@@ -143,11 +142,7 @@ void bcm_mcast_igmp_set_timer( bcm_mcast_ifdata *pif)
 
    if ( (BCM_MCAST_SNOOPING_DISABLED_FLOOD == pif->igmp_snooping) && (0 == found))
    {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-      timer_delete(&pif->igmp_timer);
-#else
       del_timer(&pif->igmp_timer);
-#endif
       return;
    }
 
@@ -180,11 +175,7 @@ void bcm_mcast_igmp_set_timer( bcm_mcast_ifdata *pif)
   
    if ( 0 == found )
    {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-      timer_delete(&pif->igmp_timer);
-#else
       del_timer(&pif->igmp_timer);
-#endif
    }
    else
    {
@@ -245,9 +236,6 @@ static void bcm_mcast_igmp_reporter_timeout(bcm_mcast_ifdata *pif)
          {
             if (time_after_eq(jiffies, reporter_group->tstamp)) 
             {
-                __logInfo("Snoopentry timeout rxgrp %pI4 txgrp %pI4 clientdev %s ", 
-                           &(mcast_group->rxGrp.s_addr), &(mcast_group->txGrp.s_addr), 
-                           mcast_group->dst_dev ? mcast_group->dst_dev->name:"NULL");
                if (bcm_mcast_igmp_del_entry(pif, mcast_group, &reporter_group->rep, NULL))
                {
                   break;
@@ -321,17 +309,12 @@ void bcm_mcast_igmp_init(bcm_mcast_ifdata *pif)
    setup_timer(&pif->igmp_timer, bcm_mcast_igmp_timer, (unsigned long)pif->ifindex);
 #endif
    pif->igmp_snooping = BCM_MCAST_SNOOPING_BLOCKING_MODE;
-   pif->igmp_hostctl = 0;
    pif->igmp_rate_limit = 0;
 }
 
 void bcm_mcast_igmp_fini(bcm_mcast_ifdata *pif)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-   timer_delete_sync(&pif->igmp_timer);
-#else
    del_timer_sync(&pif->igmp_timer);
-#endif
 }
 
 int bcm_mcast_igmp_admission_queue(bcm_mcast_ifdata *pif, struct sk_buff *skb)
@@ -414,7 +397,7 @@ void bcm_mcast_igmp_update_bydev( bcm_mcast_ifdata *pif, struct net_device *dev,
 {
    t_igmp_grp_entry *mc_fdb;
    int i;
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
    int ret;
 #endif
 
@@ -424,6 +407,7 @@ void bcm_mcast_igmp_update_bydev( bcm_mcast_ifdata *pif, struct net_device *dev,
    {
       return;
    }
+
 
    /* remove all entries if dev is NULL or activate is false otherwise 
       deactivate root entries and remove all other entries involving dev */
@@ -444,7 +428,7 @@ void bcm_mcast_igmp_update_bydev( bcm_mcast_ifdata *pif, struct net_device *dev,
          else if ( (mc_fdb->dst_dev == dev) ||
                    (mc_fdb->from_dev == dev) )
          {
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
             if (0 == activate)
             {
                 __logInfo("Invoke bcm_mcast_igmp_del_entry for grp 0x%x dstdev %s srcdev %s num_tags %d dev %s",
@@ -473,7 +457,7 @@ void bcm_mcast_igmp_update_bydev( bcm_mcast_ifdata *pif, struct net_device *dev,
    }
 
    /* activate entries for dev */
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
    if ((dev != NULL) && (1 == activate))
    {
       for (i = 0; i < BCM_MCAST_HASH_SIZE; i++) 
@@ -616,7 +600,7 @@ void bcm_mcast_igmp_wipe_grp_reporter_for_port (bcm_mcast_ifdata *pif,
     spin_unlock_bh(&pif->mc_igmp_lock);
 }
 
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
 void bcm_mcast_igmp_process_blog_enable( bcm_mcast_ifdata *pif, int enable )
 {
    t_igmp_grp_entry *mc_fdb;
@@ -752,11 +736,6 @@ int bcm_mcast_igmp_add(struct net_device *from_dev,
 
    bcm_mcast_igmp_set_timer(pif);
    spin_unlock_bh(&pif->mc_igmp_lock);
-
-#if defined(CC_MCAST_HOST_CLIENT_SUPPORT)
-   /* Check if there is a hostclient and set fwd_and_trap flag */
-   bcm_mcast_hostclient_lkup_and_update_flow_igmp(rxGrp, src);
-#endif
    return 0;
 }
 
@@ -821,75 +800,62 @@ int bcm_mcast_igmp_should_deliver(bcm_mcast_ifdata *pif,
 {
    t_igmp_grp_entry  *dst;
    struct hlist_head *head = NULL;
-   int                should_deliver=0;
-   int                grp_match=0;
+   int                should_deliver;
 
    if (0 == bcm_mcast_igmp_control_filter(pip->daddr))
    {
       /* accept packet */
-      /*__logDebug("IGMP Control filter Accept pkt: src %s, dst %s "
-                   "dstip %x", src_dev->name, dst_dev->name, ntohl(pip->daddr));*/
+        __logDebug("source device %s, dst device %s control filter applied", src_dev->name, dst_dev->name);
       return 1;
    }
 
-   /* 
-    * Forward logic is simplified as below.
-    *
-    * should_deliver is initially set to 0 for all the snooping modes (dont forward) until we get one of
-    * the conditions below to enable forward.
-    * 1) Matching group/member found.
-    * 2) standard snooping mode & no mcast group exists.
-    * 3) snooping disabled & host control is not enabled. ( in the case snoop disabled & host ctl enabled modes, snoop entries are not created 
-    *    via join but the userspace application like EPON OAM create the snoop entries via bcm_mcast_api() calls.
-    */
+   /* drop traffic by default when snooping is enabled
+      in blocking mode */
+   if (BCM_MCAST_SNOOPING_BLOCKING_MODE == pif->igmp_snooping)
+   {
+      should_deliver = 0;
+   }
+   else
+   {
+      should_deliver = 1;
+   }
 
-
-   /* Adhere to forwarding entries regardless of snooping mode */
+   /* adhere to forwarding entries regardless of snooping mode */
 
    spin_lock_bh(&pif->mc_igmp_lock);
    head = &pif->mc_ipv4_hash[bcm_mcast_igmp_hash(pip->daddr)];
-
    hlist_for_each_entry(dst, head, hlist)
    {
-      if (dst->txGrp.s_addr == pip->daddr)
+      if ( (dst->txGrp.s_addr != pip->daddr) ||
+           (dst->dst_dev != dst_dev) )
       {
-         if ((dst->src_entry.filt_mode != MCAST_INCLUDE) /* ASM, Exclude filter - exclude source not supported for now. Ref- RFC4607/5771 */
-               ||
-             ((dst->src_entry.filt_mode == MCAST_INCLUDE) &&
-              (pip->saddr == dst->src_entry.src.s_addr))) /* SSM, if this is an include entry source must match */
-         {
-            grp_match = 1 ;
-         }
+         continue;
+      }
 
-         if ((dst->dst_dev == dst_dev) && (grp_match == 1))
-         {
-            /* Forward as long as the snooping entry matches the group info for now.
-               TODO: The plan is to have the snooping entries maintain a list of
+      /* Forward as long as the snooping entry matches the group info for now.
+         TODO: The plan is to have the snooping entries maintain a list of
                allowed source interfaces received from mcpd.conf. ANY would be one
                of the options in mcpd.conf which would enable the multicast driver
-               to allow all different source interfaces. */
+               to allow all different source interfaces */
 
-             should_deliver = 1;
-             break;
-         } /* if dst_dev match && grp_match is set */
-      } /* if group match */
-   } /* hlist scan across groups */
-
-   if (!should_deliver && (BCM_MCAST_SNOOPING_BLOCKING_MODE != pif->igmp_snooping))
-   {
-      if (((BCM_MCAST_SNOOPING_STANDARD_MODE == pif->igmp_snooping) && (grp_match == 0))
-            ||
-           ((BCM_MCAST_SNOOPING_DISABLED_FLOOD == pif->igmp_snooping)
-            &&
-            (BCM_MCAST_SNOOPING_DISABLED_HOSTCTL_ENABLED != pif->igmp_hostctl)))
-          should_deliver = 1 ;
+      /* if this is an include entry source must match */
+      if(dst->src_entry.filt_mode == MCAST_INCLUDE)
+      {
+         if (pip->saddr == dst->src_entry.src.s_addr)
+         {
+            /* matching entry */
+            should_deliver = 1;
+            break;
+         }
+      }
+      else
+      {
+         /* exclude filter - exclude source not supported RFC4607/5771 */
+         should_deliver = 1;
+         break;
+      }
    }
-
    spin_unlock_bh(&pif->mc_igmp_lock);
-
-   __logDebug("source device %s, dst device %s dstip %x forward: %s", 
-              src_dev->name, dst_dev->name, ntohl(pip->daddr), should_deliver ? "Yes":"No");
-
    return should_deliver;
 }
 
@@ -904,7 +870,7 @@ static void bcm_mcast_igmp_display_entry(struct seq_file *seq,
    unsigned char    *rxAddressP = (unsigned char *)&(dst->rxGrp.s_addr);
    unsigned char    *srcAddressP = (unsigned char *)&(dst->src_entry.src.s_addr);
 
-   seq_printf(seq, "%-6s %-6s\t%-6s\t%-7s %4d\t%02d    0x%04x   0x%04x%04x 0x%x",
+   seq_printf(seq, "%-6s %-6s %-6s %-7s %4d %02d    0x%04x   0x%04x%04x 0x%x",
               pif->dev->name, 
               dst->dst_dev->name, 
               dst->to_accel_dev->name, 
@@ -918,7 +884,7 @@ static void bcm_mcast_igmp_display_entry(struct seq_file *seq,
 
    seq_printf(seq, " %03u.%03u.%03u.%03u", txAddressP[0],txAddressP[1],txAddressP[2],txAddressP[3]);
 
-   seq_printf(seq, "\t%-4s %03u.%03u.%03u.%03u %03u.%03u.%03u.%03u", 
+   seq_printf(seq, " %-4s %03u.%03u.%03u.%03u %03u.%03u.%03u.%03u", 
               (dst->src_entry.filt_mode == MCAST_EXCLUDE) ? 
               "EX" : "IN",  
               rxAddressP[0],rxAddressP[1],rxAddressP[2],rxAddressP[3], 
@@ -940,13 +906,13 @@ static void bcm_mcast_igmp_display_entry(struct seq_file *seq,
 
       if(first)
       {
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
          bcm_mcast_flowhdl_t *flowhdl_p = (bcm_mcast_flowhdl_t *)dst->flowhdl;
-         seq_printf(seq, " %03u.%03u.%03u.%03u       %-7d  %-5d     %d \n", 
+         seq_printf(seq, " %03u.%03u.%03u.%03u %-7d %-5d  %d \n", 
                     repAddressP[0],repAddressP[1],repAddressP[2],repAddressP[3],
                     tstamp, dst->excludePort, flowhdl_p ? flowhdl_p->numkeys : -1);
 #else
-         seq_printf(seq, " %03u.%03u.%03u.%03u       %-7d  %5d\n",
+         seq_printf(seq, " %03u.%03u.%03u.%03u %-7d %d\n",
                     repAddressP[0],repAddressP[1],repAddressP[2],repAddressP[3],
                     tstamp, dst->excludePort);
 #endif
@@ -954,7 +920,7 @@ static void bcm_mcast_igmp_display_entry(struct seq_file *seq,
       }
       else
       {
-         seq_printf(seq, "%124s %03u.%03u.%03u.%03u       %-7d\n", " ", 
+         seq_printf(seq, "%100s %03u.%03u.%03u.%03u %-7d\n", " ", 
                     repAddressP[0],repAddressP[1],repAddressP[2],repAddressP[3],
                     tstamp);
       }
@@ -985,11 +951,11 @@ int bcm_mcast_igmp_display(struct seq_file *seq, bcm_mcast_ifdata *pif)
          dev_put(lowerDev);
       }
    }
-   seq_printf(seq, "bridge dstdev dstaccdev src-dev   type #tags  lan-tci   wan-tci   info");
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
-   seq_printf(seq, "     group       mode    RxGroup          source         reporter          timeout ExcludPt   Index      \n");
+   seq_printf(seq, "bridge dstdev dstaccdev src-dev type #tags lan-tci  wan-tci info");
+#if defined(CONFIG_BLOG)
+   seq_printf(seq, "    group           mode RxGroup         source          reporter        timeout ExcludPt Index      \n");
 #else
-   seq_printf(seq, "     group       mode    RxGroup          source         reporter            timeout ExcludPt\n");
+   seq_printf(seq, "    group           mode RxGroup         source          reporter        timeout ExcludPt\n");
 #endif
 
    spin_lock_bh(&pif->mc_igmp_lock);
@@ -1003,26 +969,11 @@ int bcm_mcast_igmp_display(struct seq_file *seq, bcm_mcast_ifdata *pif)
    }
    spin_unlock_bh(&pif->mc_igmp_lock);
 
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-   /* No whitelists in provisioning mode */
-   if (!bcm_mcast_mode_prv)
-   {
-       bcm_mcast_dump_whitelist(seq);
-   }
-#endif
-
-#if defined(CC_MCAST_HOST_CLIENT_SUPPORT)
-   bcm_mcast_hostclient_entries_dump();
-#endif
-
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
    if (bcmLog_logIsEnabled(BCM_LOG_ID_MCAST, BCM_LOG_LEVEL_INFO)) 
    {
        bcm_mcast_fc_flowhdl_dump();
        bcm_mcast_dump_grpinfo_all();
    }
-#endif
-
    return 0;
 }
 

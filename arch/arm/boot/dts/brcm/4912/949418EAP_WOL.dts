@@ -1,10 +1,6 @@
 #include "949418EAP.dtsi"
 &mdio {
-    /* Port PHY mapping:
-            port_xgphy <----> phy_serdes0   - phy_cascade0
-            port_sgmii1 <---> phy_serdes1   - phy_cascade1
-     */
-	phy_cascade0 {
+	phy_cascade0:9 {
 		wake-on-lan;
 		status = "okay";
 	};

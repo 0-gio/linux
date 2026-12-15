@@ -49,6 +49,12 @@
 #include "hs_uart.h"
 #include "shared_utils.h"
 
+#if defined(CONFIG_BCM963138)
+#include "bcm_ioremap_shared.h"
+#define ARMUARTEN 0x04
+volatile uint32_t* prog_out_reg = NULL;
+#endif
+
 /* Note on locking policy: All uart ops take the
    port->lock, except startup shutdown and termios */
 
@@ -57,9 +63,6 @@
 #define HS_UART_DUMP_REGS         0
 #define HS_UART_API_DEBUG         0
 #define HS_UART_MIN_BAUD          9600     /* Arbitrary value, this can be as low as 9600 */
-#define HS_UART_MIN_HIGHRATE_BAUD 3125000
-#define HS_UART_MAX_HIGHRATE_BAUD 6250000
-#define HS_UART_MIN_HIGHRATE_UART_CLK_PER_BIT 8 /* We need a minimum of 8 sampling clocks in highrate mode */
 #define HS_UART_CALCULATE_DLHBR   1        /* 1 - Calculate dl/hbr values for any baudrates, 0 - use predefined values */
 
 #define HS_UART_LOOPBACK_ENABLE   0
@@ -98,12 +101,8 @@ static void hs_uart_enable_ms( struct uart_port * port );
 static void hs_uart_break_ctl( struct uart_port * port, int break_state );
 static int hs_uart_startup( struct uart_port * port );
 static void hs_uart_shutdown( struct uart_port * port );
-static int hs_uart_set_baud_rate( struct uart_port *port, int baud, struct ktermios *termios );
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,9,0)
+static int hs_uart_set_baud_rate( struct uart_port *port, int baud );
 static void hs_uart_set_termios( struct uart_port * port, struct ktermios *termios, struct ktermios *old );
-#else
-static void hs_uart_set_termios( struct uart_port * port, struct ktermios *termios, const struct ktermios *old );
-#endif
 static const char * hs_uart_type( struct uart_port * port );
 static void hs_uart_release_port( struct uart_port * port );
 static int hs_uart_request_port( struct uart_port * port );
@@ -144,7 +143,7 @@ struct uart_port hs_uart_ports[] =
       .uartclk    = 50000000,
       .fifosize   = 1040,
       .ops        = &hs_uart_pops,
-      .flags      = UPF_BOOT_AUTOCONF,
+      .flags      = ASYNC_BOOT_AUTOCONF,
       .line       = 0,
    }
 };
@@ -160,15 +159,6 @@ static struct uart_driver hs_uart_reg =
 };
 
 /******* Functions ********/
-int __init __attribute__ ((weak)) hs_uart_decode_rx_init(void);
-int __exit __attribute__ ((weak)) hs_uart_decode_rx_exit(void);
-int __attribute__ ((weak)) hs_uart_decode_rx_startup(struct uart_port *port);
-int __attribute__ ((weak)) hs_uart_decode_rx_shutdown(struct uart_port *port);
-int __attribute__ ((weak)) hs_uart_decode_rx_error(struct uart_port *port);
-int __attribute__ ((weak)) hs_uart_decode_rx_comp(struct uart_port *port);
-int __attribute__ ((weak)) hs_uart_decode_rx_char(struct uart_port *port, unsigned char ch, int *stopRx);
-
-
 int __init __attribute__ ((weak)) hs_uart_decode_rx_init(void) { return 0;};
 int __exit __attribute__ ((weak)) hs_uart_decode_rx_exit(void) { return 0;};
 int __attribute__ ((weak)) hs_uart_decode_rx_startup(struct uart_port *port) { return 0;};
@@ -446,12 +436,7 @@ static void hs_uart_rx_chars(struct uart_port *port)
  */
 static void hs_uart_tx_chars(struct uart_port *port)
 {
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10,0)
    struct circ_buf *xmit = &port->state->xmit;
-#else
-   struct tty_port *tport =  &port->state->port;
-#endif
 
    HS_UART_REG(port)->uart_int_en   &= ~HS_UART_TXFIFOAEMPTY;
    HS_UART_REG(port)->uart_int_stat  = HS_UART_TXFIFOFULL;
@@ -480,11 +465,7 @@ static void hs_uart_tx_chars(struct uart_port *port)
    /* Write data until TX-FIFO is full OR circbuff is empty */
    while ( 1 )
    {
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10,0)
       if ( uart_circ_empty(xmit) )
-#else
-      if (kfifo_is_empty(&tport->xmit_fifo))
-#endif
       {
          break;
       }
@@ -497,7 +478,6 @@ static void hs_uart_tx_chars(struct uart_port *port)
          break;
       }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10,0)
 #if HS_UART_PRINT_CHARS
       printk(KERN_INFO "%s: Sent char: %02x\n", __FUNCTION__, (unsigned char)xmit->buf[xmit->tail]);
 #endif
@@ -505,16 +485,9 @@ static void hs_uart_tx_chars(struct uart_port *port)
       /* UART_XMIT_SIZE is power of 2 */
       xmit->tail = (xmit->tail + 1) & (UART_XMIT_SIZE - 1);
       port->icount.tx++;
-#else
-     printk("ERROR: Revisit for 6.x \n");
-#endif
    }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 10,0)
    if (uart_circ_chars_pending(xmit) < WAKEUP_CHARS)
-#else
-   if (kfifo_len(&tport->xmit_fifo) < WAKEUP_CHARS)
-#endif
       uart_write_wakeup(port);
 }
 
@@ -581,77 +554,46 @@ static unsigned int hs_uart_tx_empty(struct uart_port *port)
 /*
  * Set hs uart baudrate registers
  */
-static int hs_uart_set_baud_rate( struct uart_port *port, int baud, struct ktermios *termios)
+static int hs_uart_set_baud_rate( struct uart_port *port, int baud )
 {
 #if HS_UART_CALCULATE_DLHBR
-   int ret = 0;
-   if ( baud <= HS_UART_MAX_HIGHRATE_BAUD )
+   unsigned int extraCyc;
+   unsigned int intDiv;
+
+   HS_UART_DEBUG("%s: requested baud: %d\n", __FUNCTION__, baud);
+   intDiv = port->uartclk / (16 * baud);
+   if (0 == intDiv)
    {
-      if( baud >= HS_UART_MIN_HIGHRATE_BAUD )
+      /* Calculate the integer divider */
+      printk(KERN_WARNING "%s: Unable to set baudrate to: %d\n", __FUNCTION__, baud);
+   }
+   else
+   {
+      /* Calculate the integer divider */
+      HS_UART_REG(port)->dlbr = 256 - intDiv;
+      HS_UART_REG(port)->MCR &= ~HS_UART_MCR_HIGH_RATE;
+
+      /* Calculate the extra cycles of uartclk required to full-  *
+       * -fill the bit timing requirements for required baudrate  */
+      extraCyc =  ( ( (port->uartclk * 10) / baud ) - (intDiv*16*10) + 5 ) / 10;
+      if( extraCyc )
       {
-         unsigned int uart_clks_per_bit;
-
-         /* Use HIGHRATE mode */
-         uart_clks_per_bit = port->uartclk / baud;
-         if( uart_clks_per_bit >= HS_UART_MIN_HIGHRATE_UART_CLK_PER_BIT )
-         {
-            HS_UART_REG(port)->dlbr = 256 - uart_clks_per_bit;
-            HS_UART_REG(port)->dhbr = 0;
-            HS_UART_REG(port)->MCR |= HS_UART_MCR_HIGH_RATE;
-
-            /* Must set 2 stop bits when operating at highest baudrate */
-            if( uart_clks_per_bit == HS_UART_MIN_HIGHRATE_UART_CLK_PER_BIT )
-            {
-               if( !(termios->c_cflag & CSTOPB) )
-               {
-                  printk(KERN_WARNING "%s: Must set 2 stop bits for baudrate of %d!",
-                      __FUNCTION__, baud);
-               }
-            }
-         }
-         else
-         {
-            printk(KERN_WARNING "%s: Unable to set baudrate to: %d, Invalid clks per bit: %d\n", 
-               __FUNCTION__, baud, uart_clks_per_bit);
-            ret = -EINVAL;
-         }
+         /* Equally distribute the extraCycles at the start and end of bit interval */
+         HS_UART_REG(port)->dhbr = ( extraCyc/2 | (extraCyc/2) << 4 ) + extraCyc % 2;
       }
       else
       {
-         unsigned int extraCyc;
-         unsigned int intDiv;
-
-         /* Calculate the integer divider */
-         intDiv = port->uartclk / (16 * baud);
-         HS_UART_REG(port)->dlbr = 256 - intDiv;
-         HS_UART_REG(port)->MCR &= ~HS_UART_MCR_HIGH_RATE;
-
-         /* Calculate the extra cycles of uartclk required to full-  *
-          * -fill the bit timing requirements for required baudrate  */
-         extraCyc =  ( ( (port->uartclk * 10) / baud ) - (intDiv*16*10) + 5 ) / 10;
-         if( extraCyc )
-         {
-            /* Equally distribute the extraCycles at the start and end of bit interval */
-            HS_UART_REG(port)->dhbr = ( extraCyc/2 | (extraCyc/2) << 4 ) + extraCyc % 2;
-         }
-         else
-         {
-            HS_UART_REG(port)->dhbr = 0;
-         }
-
-         if( extraCyc > 16 )
-         {
-            printk(KERN_WARNING "hs_uart_set_baud_rate: Cannot set required extra cycles %d ", extraCyc);
-            ret = -EINVAL;
-         }
+         HS_UART_REG(port)->dhbr = 0;
       }
 
-      if( !ret )
+      if( extraCyc > 16 )
       {
-         HS_UART_DEBUG("dlbr: 0x%08x, dhbr: 0x%08x\n", (unsigned int)HS_UART_REG(port)->dlbr,
-                                                       (unsigned int)HS_UART_REG(port)->dhbr);
-         HS_UART_DEBUG("%s: Setting baudrate to: %d\n", __FUNCTION__, baud);
+         printk(KERN_WARNING "hs_uart_set_baud_rate: Cannot set required extra cycles %d ", extraCyc);
       }
+
+      HS_UART_DEBUG("dlbr: 0x%08x, dhbr: 0x%08x\n", (unsigned int)HS_UART_REG(port)->dlbr,
+                                                    (unsigned int)HS_UART_REG(port)->dhbr);
+      HS_UART_DEBUG("%s: Setting baudrate to: %d\n", __FUNCTION__, baud);
    }
 
 #else
@@ -679,13 +621,8 @@ static int hs_uart_set_baud_rate( struct uart_port *port, int baud, struct kterm
 /*
  * Set terminal options
  */
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,9,0)
 static void hs_uart_set_termios(struct uart_port *port,
    struct ktermios *termios, struct ktermios *old)
-#else
-static void hs_uart_set_termios(struct uart_port *port,
-   struct ktermios *termios, const struct ktermios *old)
-#endif
 {
    unsigned long flags;
    unsigned int baud;
@@ -701,17 +638,13 @@ static void hs_uart_set_termios(struct uart_port *port,
    baud = uart_get_baud_rate(port, termios, old, HS_UART_MIN_BAUD, port->uartclk/8);
 
    /* Set baud rate registers */
-   hs_uart_set_baud_rate(port, baud, termios);
+   hs_uart_set_baud_rate(port, baud);
 
    /* Set stop bits */
    if (termios->c_cflag & CSTOPB)
-   {
       HS_UART_REG(port)->LCR |= HS_UART_LCR_STB;
-   }
    else
-   {
       HS_UART_REG(port)->LCR &= ~(HS_UART_LCR_STB);
-   }
 
    /* Set Parity */
    if (termios->c_cflag & PARENB)
@@ -784,6 +717,11 @@ static int init_hs_uart_port( struct uart_port * port )
 
    /* Assign HC data */
    HS_UART_REG(port)->ptu_hc = HS_UART_PTU_HC_DATA;
+
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+   /* Route hsuart signals out on uart2 pins */
+   *prog_out_reg |= ARMUARTEN;
+#endif
 
    /* Disable/Clear interrupts */
    HS_UART_REG(port)->uart_int_stat = HS_UART_INT_MASK;
@@ -931,6 +869,13 @@ static int bcm_hs_uart_probe(struct platform_device *pdev)
     if (IS_ERR(port->membase))
         return PTR_ERR(port->membase);
 
+#if defined(CONFIG_BCM963138)
+    res_mem = platform_get_resource_byname(pdev, IORESOURCE_MEM, "prog_out");
+    if (res_mem)
+    {
+        prog_out_reg=devm_ioremap_shared_resource(&pdev->dev, res_mem);
+    }
+#endif
     res_irq = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
     if (!res_irq)
     {
@@ -950,11 +895,7 @@ static int bcm_hs_uart_probe(struct platform_device *pdev)
     return 0;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
 static int bcm_hs_uart_remove(struct platform_device *pdev)
-#else
-static void bcm_hs_uart_remove(struct platform_device *pdev)
-#endif
 {
     struct uart_port *port;
 
@@ -962,11 +903,7 @@ static void bcm_hs_uart_remove(struct platform_device *pdev)
     uart_remove_one_port(&hs_uart_reg, port);
     /* mark port as free */
     hs_uart_ports[pdev->id].membase = NULL;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
     return 0;
-#else
-    return; 
-#endif
 }
 
 

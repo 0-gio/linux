@@ -41,8 +41,7 @@ typedef enum
 {
     LOG_ERROR,
     LOG_INFO,
-    LOG_DEBUG,
-    LOG_REG_DEBUG,
+    LOG_DEBUG
 } phy_macsec_log_level_t;
 
 /** SecY role: either egress only or ingress only */
@@ -274,8 +273,8 @@ typedef struct
     secy_device_access_t secy_device_access;
     uint8_t fInitialized;
     secy_vPortHandle_t  vport_handlers[VPORT_NUM_MAX];
-    secy_RuleHandle_t   rule_handlers[RULE_NUM_MAX];
-    secy_SAHandle_t     sa_handlers[SA_NUM_MAX];
+    secy_RuleHandle_t   rule_handlers[SA_NUM_MAX];
+    secy_SAHandle_t     sa_handlers[RULE_NUM_MAX];
 } secy_device_t;
 
 /* Validate frame values, */
@@ -1173,7 +1172,6 @@ typedef struct
     uint8_t             initialized;
     uint8_t             enabled;
     secy_device_t       secy_devices[2]; /* device 0 is egress, device 1 is ingress */
-    uint32_t            tx_active_sa_index;
 } phy_macsec_dev;
 
 /**---------------------------------------------------------------------------
@@ -1215,17 +1213,17 @@ void _phy_macsec_write(phy_dev_t *phy_dev, uint16_t base_addr, uint16_t offset_a
 uint32_t _phy_macsec_read(phy_dev_t *phy_dev, uint16_t base_addr, uint16_t offset_addr);
 
 
-extern int macsec_log_level;
+static int log_level = LOG_INFO;
 
-#define phy_macsec_log(level, fmt, arg...) ({ if (level <= macsec_log_level) (printk("MACSEC[%s:%d] " fmt, __func__, __LINE__, ##arg));})
+#define phy_macsec_log(level, fmt, arg...) ({ if (level <= log_level) (level == LOG_DEBUG ? printk("[%s:%d] " fmt, __func__, __LINE__, ##arg) : printk("MACSEC: " fmt, ##arg));})
 
 #define phy_macsec_write(phy_dev, base_addr, offset_addr, val) ({\
                         _phy_macsec_write(phy_dev, base_addr, offset_addr, val); \
-                        phy_macsec_log(LOG_REG_DEBUG, "phy_macsec_write: addr=0x%04x%04x, val=0x%08x, read_val=0x%08x\n", base_addr, offset_addr, val, _phy_macsec_read(phy_dev, base_addr, offset_addr)); \
+                        phy_macsec_log(LOG_DEBUG, "phy_macsec_write: addr=0x%04x%04x, val=0x%08x, read_val=0x%08x\n", base_addr, offset_addr, val, _phy_macsec_read(phy_dev, base_addr, offset_addr)); \
                     })
 #define phy_macsec_read(phy_dev, base_addr, offset_addr) ({\
                         uint32_t val = _phy_macsec_read(phy_dev, base_addr, offset_addr); \
-                        phy_macsec_log(LOG_REG_DEBUG, "phy_macsec_read: addr=0x%04x%04x, val=0x%08x\n", base_addr, offset_addr, val); \
+                        phy_macsec_log(LOG_DEBUG, "phy_macsec_read: addr=0x%04x%04x, val=0x%08x\n", base_addr, offset_addr, val); \
                         val; \
                     })
 

@@ -294,15 +294,13 @@ typedef struct cfpTcamCtl_s
     u16 argFlag;    /* Command line argument flag */
 } cfpTcamCtl_t;
 
-#define TOTAL_SWITCH_PORTS   9
-
 /*
     CFP control structures describing each port enabling status 
     and reference count by rules.
 */
 typedef struct cfpCtl_s
 {
-    int portRefCnt[TOTAL_SWITCH_PORTS];
+    int portRefCnt[MAX_SWITCH_PORTS];
     u16 portEnbMap;
 } cfpCtl_t;
 
@@ -335,6 +333,7 @@ enum {
 /****************************************************************************
    Shared Defines for bcmsw.c and ethsw.c files
 ****************************************************************************/
+#define TOTAL_SWITCH_PORTS   9
 #define PBMAP_ALL            0x1FF
 #define PBMAP_MIPS           0x100
 #define PBMAP_MIPS_N_GPON    0x180

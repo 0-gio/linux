@@ -27,13 +27,11 @@ written consent.
 :>
 */
 
-#include <linux/version.h>
 #include <linux/gfp.h>
 #include <linux/kobject.h>
 #include <linux/slab.h>
 #include <linux/sysfs.h>
 #include "pmc_drv.h"
-#include "command.h"
 #include "BPCM.h"
 #include "bcm_ubus4.h"
 #include <linux/delay.h>
@@ -50,7 +48,7 @@ int dacValue = 0;
 static const struct attribute blockreg_attrs[] = {
         { "id",                  0644 }, /* offset = 0x00, actual offset =  0 */
         { "capabilities",        0644 }, /* offset = 0x04, actual offset =  1 */
-#if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
+#if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU)
         { "rsvd2",               0644 }, /* offset = 0x08, actual offset = 2 */
         { "rsvd3",               0644 }, /* offset = 0x0c, actual offset = 3 */
         { "control",             0644 }, /* offset = 0x10, actual offset = 4 */
@@ -114,15 +112,15 @@ static ssize_t power_show(struct kobject *kobj, struct kobj_attribute *attr, cha
 {
         struct bpcm_attribute *pmc = (struct bpcm_attribute *) attr;
         unsigned zone = pmc->zoneno >= 0 ? pmc->zoneno : 0;
-        BPCM_PWR_ZONE_N_STATUS sts;
+        BPCM_PWR_ZONE_N_CONTROL control;
         int rc;
 
-        rc = ReadBPCMRegister(pmc->devno, BPCMZoneStsRegOffset(zone), &sts.Reg32);
+        rc = ReadZoneRegister(pmc->devno, zone, BPCMZoneRegOffset(control), &control.Reg32);
         if (rc)
                 return sprintf(buf, "name %s, dev %d, error %x\n", pmc->attr.name, pmc->devno, rc);
-        if (sts.Reg32 == 0xdeaddead)
-                return sprintf(buf, "%x\n", (unsigned) sts.Reg32);
-        return sprintf(buf, "%d\n", sts.Bits.pwr_on_state);
+        if (control.Reg32 == 0xdeaddead)
+                return sprintf(buf, "%x\n", (unsigned) control.Reg32);
+        return sprintf(buf, "%d\n", control.Bits.pwr_on_state);
 }
 
 static ssize_t power_store(struct kobject *kobj, struct kobj_attribute *attr, const char *buf, size_t count)
@@ -167,15 +165,15 @@ static ssize_t reset_show(struct kobject *kobj, struct kobj_attribute *attr, cha
 {
         struct bpcm_attribute *pmc = (struct bpcm_attribute *) attr;
         unsigned zone = pmc->zoneno >= 0 ? pmc->zoneno : 0;
-        BPCM_PWR_ZONE_N_STATUS sts;
+        BPCM_PWR_ZONE_N_CONTROL control;
         int rc;
 
-        rc = ReadBPCMRegister(pmc->devno, BPCMZoneStsRegOffset(zone), &sts.Reg32);
+        rc = ReadZoneRegister(pmc->devno, zone, BPCMZoneRegOffset(control), &control.Reg32);
         if (rc)
                 return sprintf(buf, "name %s, dev %d, error %x\n", pmc->attr.name, pmc->devno, rc);
-        if (sts.Reg32 == 0xdeaddead)
-                return sprintf(buf, "%x\n", (unsigned) sts.Reg32);
-        return sprintf(buf, "%d\n", sts.Bits.reset_state);
+        if (control.Reg32 == 0xdeaddead)
+                return sprintf(buf, "%x\n", (unsigned) control.Reg32);
+        return sprintf(buf, "%d\n", control.Bits.reset_state);
 }
 
 static ssize_t reset_store(struct kobject *kobj, struct kobj_attribute *attr, const char *buf, size_t count)
@@ -311,8 +309,6 @@ static int pmc_sysfs_init_block(const struct bpcm_device *dev, struct kobject *k
                         pmcattr[r].zoneno = -1;
                         pmcattr[r].regno = -1;
                         error = sysfs_create_file(blkobj, (struct attribute *)&pmcattr[r]);
-                        if(error)
-                            printk("sysfs_create_file error %s:%d %d\n", __func__, __LINE__, error);
                 }
         }
 
@@ -328,8 +324,6 @@ static int pmc_sysfs_init_block(const struct bpcm_device *dev, struct kobject *k
                 pmcattr[r].zoneno = -1;
                 pmcattr[r].regno = r;
                 error = sysfs_create_file(blkobj, (struct attribute *)&pmcattr[r]);
-                if(error)
-                    printk("sysfs_create_file error %s:%d %d\n", __func__, __LINE__, error);
         }
 
         return pmc_sysfs_init_zones(dev, blkobj);
@@ -503,11 +497,9 @@ static ssize_t volts_set (struct kobject *kobj, struct kobj_attribute *kattr, co
         char s_val[16];
 
         sscanf(buf, "%s %s", s_addr, s_val);
-        if(kstrtouint (s_addr, 0, &address))
-                printk("volts_set: scanning address failed\n");
-        if(kstrtouint (s_val, 0, &value))
-                printk("volts_set: scanning value failed\n");
-        pvtmon = (pvtmon_regs *)ioremap(address, 0x100);
+        kstrtouint (s_addr, 0, &address);
+        kstrtouint (s_val, 0, &value);
+        pvtmon = (pvtmon_regs *)ioremap_nocache(address, 0x100);
 
         dacValue = value;
         if (value) {
@@ -647,46 +639,6 @@ static ssize_t get_all_roscs(struct kobject *kobj, struct kobj_attribute *kattr,
 }
 
 #endif
-
-static ssize_t
-pmc_cmd_help(struct kobject *kobj, struct kobj_attribute *kattr, char *buf)
-{
-    return sprintf(buf,
-        "Usage: echo 0x<cmdw0> [0x<cmdw1> [0x<cmdw2> [0x<cmdw3>]]] > pmc_cmd\n");
-}
-
-static ssize_t
-pmc_cmd_set(struct kobject *kobj, struct kobj_attribute *kattr,
-                const char *buf, size_t count)
-{
-        unsigned int status, cmd[4] = { 0 }, rsp[4] = { 0 };
-
-        if (sscanf(buf, "0x%x 0x%x 0x%x 0x%x",
-                    &cmd[0], &cmd[1], &cmd[2], &cmd[3]) < 1) {
-                pr_err("Error: invalid cmd words\n");
-                return -EINVAL;
-        }
-
-	status = SendAndWait((TCommand *)cmd, (TCommand *)rsp);
-	printk("cmd.word[0-3]=0x[%08x %08x %08x %08x] status=%u "
-               "rsp.word[0-3]=0x[%08x %08x %08x %08x]\n",
-               cmd[0], cmd[1], cmd[2], cmd[3], status,
-               rsp[0], rsp[1], rsp[2], rsp[3]); 
-        return count;
-}
-#if defined(PMB_TMON)
-static ssize_t tmon_show(struct kobject *kobj, struct kobj_attribute *kattr, char *buf)
-{
-        struct bpcm_attribute *pmc = (struct bpcm_attribute *) kattr;
-        int millitemp;
-
-	if (pmc_get_tmontemp(pmc->devno, &millitemp))
-		return sprintf(buf, "Wifi%dTemp: Invalid\n", pmc->regno);
-	else
-		return sprintf(buf, "Wifi%dTemp: %d.%03d C\n", pmc->regno, millitemp / 1000, abs(millitemp) % 1000);
-}
-#endif
-
 static const struct bpcm_attribute root_attrs[] = {
         { { "revision",    0444, }, revision_show,    NULL          },
         { { "select0",     0444, }, pvtmon_show,      NULL, 0, 0, 0, kTEMPERATURE },
@@ -706,20 +658,13 @@ static const struct bpcm_attribute root_attrs[] = {
         { { "get_roscs",   0444, }, get_roscs ,        NULL, 0, 0, 0, 0 },
         { { "get_all_roscs",   0444, }, get_all_roscs , NULL, 0, 0, 0, 0 },
 #endif
-        { { "pmc_cmd",    0644, }, pmc_cmd_help,      pmc_cmd_set, 0, 0, 0, 0 },
-#if defined(PMB_TMON)
-        { { "select12",    0644, }, tmon_show,     NULL, PMB_ADDR_WIFI0_TMON, 0, 0, 0 },
-	{ { "select13",    0644, }, tmon_show,     NULL, PMB_ADDR_WIFI1_TMON, 0, 0, 1 },
-#endif
 };
 
 #if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU)
 #ifdef PMC_LOG_IN_DTCM
 #define PMC_LOG_BUF_SZ	CFG_BOOT_PMC_LOG_SIZE
 #define get_pmc_log_start()  phys_to_virt(CFG_BOOT_PMC_LOG_ADDR)
-#ifndef MIN
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
-#endif
 #ifndef time_is_after_jiffies64
 #define time_is_after_jiffies64(a) time_before64(get_jiffies_64(), a)
 #endif
@@ -730,13 +675,8 @@ char *get_pmc_log_start(void);
 #define get_pmc_log_start() NULL
 #define PMC_LOG_BUF_SZ	128
 #endif // #ifdef PMC_LOG_IN_DTCM
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,15,0))
 static ssize_t pmc_log_read(struct file *file, struct kobject *kobj,
 		struct bin_attribute *battr, char *buf, loff_t pos, size_t cnt)
-#else
-static ssize_t pmc_log_read(struct file *file, struct kobject *kobj,
-		const struct bin_attribute *battr, char *buf, loff_t pos, size_t cnt)
-#endif
 {
 	char *virt = get_pmc_log_start();
 
@@ -744,11 +684,7 @@ static ssize_t pmc_log_read(struct file *file, struct kobject *kobj,
 	unsigned short *log_len = (unsigned short *) virt;
 	u64 stop_time;
 	volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
-	extern int pmc_mode;
 
-	if (pmc_mode != PMC_MODE_DQM)
-		goto log_not_enabled;
- 
 	if (!*log_len) {
 		pmc->ctrl.hostMboxOut = 1; // request sync dtcm log
 		stop_time = get_jiffies_64() + msecs_to_jiffies(2000);
@@ -764,18 +700,16 @@ static ssize_t pmc_log_read(struct file *file, struct kobject *kobj,
 	}
 	cnt = MIN(cnt, *log_len - pos);
 	memcpy(buf, virt + sizeof(*log_len) + pos, cnt);
-	return cnt;
-log_not_enabled:
 #else // #ifdef PMC_LOG_IN_DTCM
 
 	if (virt) {
 		memcpy(buf, virt + pos, cnt);
-		return cnt;
+	} else {
+		memset(buf, 0, cnt);
+		if (pos == 0)
+			snprintf(buf, cnt, "Log is not enabled in PMC\n");
 	}
 #endif // #ifdef PMC_LOG_IN_DTCM
-	memset(buf, 0, cnt);
-	if (pos == 0)
-		snprintf(buf, cnt, "Log is not enabled in PMC\n");
 	return cnt;
 }
 
@@ -807,25 +741,10 @@ extern struct kobject *power_kobj;
 struct kobject *power_kobj = NULL;
 #endif
 
-static ssize_t avs_status_show(struct kobject *kobj, struct kobj_attribute *kattr, char *buf)
-{
-        int rc, avs_disabled = 1;
-
-        rc = GetAvsDisableState(0, &avs_disabled);
-        if (rc != kPMC_NO_ERROR)
-                pr_err("failed to get avs %s, error=%d, assuming it's disabled\n",
-                                kattr->attr.name, rc);
-        return sprintf(buf, "%d\n", avs_disabled ? 0 : 1);
-}
-
-static struct kobj_attribute avs_attrs[] = {
-        { { "status",    0444, }, avs_status_show,    NULL          },
-};
-
 static int __init pmc_sysfs_init(void)
 {
         struct bpcm_attribute *pmcattr;
-        struct kobject *bpcmkobj, *avs_kobj;
+        struct kobject *bpcmkobj;
         unsigned d;
         int error;
 
@@ -850,33 +769,11 @@ static int __init pmc_sysfs_init(void)
                 error = sysfs_create_file(bpcmkobj, (struct attribute *)&pmcattr[d]);
         }
 #if defined(PMC_IMPL_3_X) || defined(PMC_ON_HOSTCPU) 
-        if(sysfs_create_bin_file(bpcmkobj, &bin_attr_pmc_log) != 0)
-	{
-                pr_err("%s:%d failed sysfs_create_bin_file\n", __func__, __LINE__);
-	}
+        sysfs_create_bin_file(bpcmkobj, &bin_attr_pmc_log);
 #endif
 
         for (d = 0; d < ARRAY_SIZE(bpcm_devs); d++)
                 pmc_sysfs_init_block(&bpcm_devs[d], bpcmkobj);
-
-        /* create avs subdirectory under bpcm */
-        avs_kobj = kobject_create_and_add("avs", bpcmkobj);
-        if (!avs_kobj) {
-                pr_err("failed to create subdirectory avs under bpcm\n");
-                return -ENOMEM;
-        }
-        d = ARRAY_SIZE(avs_attrs);
-        while (d--) {
-                struct attribute *pattr = &avs_attrs[d].attr;
-                sysfs_attr_init(pattr);
-                error = sysfs_create_file(avs_kobj, pattr);
-                if (error) {
-                        pr_err("failed to create avs attr %s, error=%d\n",
-                                                pattr->name, error);
-                        return error;
-                }
-        }
-
         return 0;
 }
 

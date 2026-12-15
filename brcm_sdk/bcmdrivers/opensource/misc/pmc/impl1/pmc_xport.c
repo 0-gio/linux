@@ -30,11 +30,8 @@ written consent.
 #include "pmc_drv.h"
 #include "BPCM.h"
 
-int pmc_xport_power_on(int xport_id);
-
 int pmc_xport_power_on(int xport_id)
 {
-#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
     uint32_t data;
     int port_offset;
 
@@ -46,11 +43,6 @@ int pmc_xport_power_on(int xport_id)
         case 1:
             port_offset = BPCMETHRegOffset(xport1_cntrl);
             break;
-#if defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-        case 2:
-            port_offset = BPCMETHRegOffset(xport2_cntrl);
-            break;
-#endif
         default:
             return kPMC_INVALID_DEVICE;
     }
@@ -58,6 +50,5 @@ int pmc_xport_power_on(int xport_id)
 
     data = 0x7e;  
     WriteBPCMRegister(PMB_ADDR_ETH, port_offset, data);
-#endif
     return kPMC_NO_ERROR;
 }

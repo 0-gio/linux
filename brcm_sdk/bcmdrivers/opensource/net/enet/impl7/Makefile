@@ -6,115 +6,79 @@ NAME = bcm_enet
 
 obj-$(CONFIG_BCM_ENET) = $(NAME).o
 
+ifneq (,$(filter $(BRCM_CHIP),6858 6846 6856 6878 6855))
+ifneq ($(wildcard $(BRCMDRIVERS_DIR)/opensource/net/enet/impl7/enet_ingress),)
 obj-y += enet_ingress/
+endif
+endif
 
-ccflags-y += -g
-ccflags-y += -Werror
+EXTRA_CFLAGS += -g
 
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/include/bcm963xx
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/include/bcm963xx/pmc
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/include/bcm963xx
-ccflags-y += -I$(KERNEL_DIR)/net/bridge
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/include/bcm963xx
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/include/bcm963xx/pmc
+EXTRA_CFLAGS += -I$(SHARED_DIR)/opensource/include/bcm963xx
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/include/bcm963xx
+EXTRA_CFLAGS += -I$(KERNEL_DIR)/net/bridge
 
-$(NAME)-objs += enet_swqueue.o
 ifneq ($(strip $(CONFIG_BCM_PKTFWD)),)
-ccflags-y += -DBCM_PKTFWD
-
-ifneq ($(strip $(CONFIG_BCM_WKB)),)
-    EXTRA_CFLAGS += -DBCM_WKB
-endif # CONFIG_BCM_WKB
+EXTRA_CFLAGS += -DBCM_PKTFWD
 
 ifneq ($(strip $(CONFIG_BCM_EAPFWD)),)
-ccflags-y += -DBCM_EAPFWD
+EXTRA_CFLAGS += -DBCM_EAPFWD
 endif
 
-else # ! CONFIG_BCM_PKTFWD
-
-ifneq ($(strip $(CONFIG_BCM_HND_EAP)),)
-ccflags-y += -DBCM_ENET_FLCTL_LITE
-$(NAME)-objs += flctl_lite.o
 endif
-
-endif # ! CONFIG_BCM_PKTFWD
 
 ifneq ($(CONFIG_BCM_ARCHER),)
-ifneq ($(strip $(CONFIG_BCM_CROSSBOW_FULL_OFFLOAD)),)
-$(NAME)-objs += crossbow_enet.o
-else
 $(NAME)-objs += archer_enet.o
-endif
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/char/archer/impl1
-ccflags-y += -DARCHER_DEVICE
 else
-ccflags-y += -DEMBEDDED_BRCMTAG_TX_INSERT
-ccflags-y += -DEMBEDDED_BRCMTAG_RX_REMOVE
+EXTRA_CFLAGS += -DEMBEDDED_BRCMTAG_TX_INSERT
+EXTRA_CFLAGS += -DEMBEDDED_BRCMTAG_RX_REMOVE
 endif
 
-$(NAME)-objs += enet.o port.o mux_index.o port_types.o port_group.o
-enet_objs-$(CONFIG_BLOG) += enet_blog.o
-enet_objs-$(CONFIG_BCM_KERNEL_BONDING) += enet_bonding.o
-enet_objs-$(CONFIG_BCM_KERNEL_TEAM) += enet_bonding.o
+$(NAME)-objs += enet.o port.o mux_index.o port_types.o
+$(NAME)-objs += stub.o
 
-ifneq ($(strip $(CONFIG_BCM_XDP)),)
-$(NAME)-objs += enet_xdp.o
-endif
-
-
-ifneq ($(strip $(CONFIG_BCM_NFT_OFFLOAD)),)
-$(NAME)-objs += fm_nft.o
-
-ifneq (,$(filter $(BRCM_CHIP),6858 6856 6855 6888 68880 6837))
-ifneq (,$(filter $(BRCM_CHIP),6858 6856))
-$(NAME)-objs += fm_nft_rnr_4g.o
-else
-$(NAME)-objs += fm_nft_rnr_6g.o
-endif
-$(NAME)-objs += fm_nft_rnr.o
-endif
-
-ifneq ($(strip $(CONFIG_BCM_XDP)),)
-$(NAME)-objs += fm_nft_xdp.o
-endif
-endif
-
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/phy
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/phy
+EXTRA_CFLAGS += -DENET_DT
 $(NAME)-objs += dt_parsing.o
 
 # proc interface
 $(NAME)-objs += bcmenet_proc.o
-ccflags-y += -DENET_PROC
-enet_objs-$(CONFIG_BRCM_QEMU) += bcmenet_proc_qemu.o
+EXTRA_CFLAGS += -DENET_PROC
+
+ifneq ($(strip $(CONFIG_BRCM_QEMU)),)
+$(NAME)-objs += bcmenet_proc_qemu.o
+endif
 
 # Debug capability rx cpu traffic; depends on proc interface
-# ccflags-y += -DENET_DEBUG_RX_CPU_TRAFFIC
+# EXTRA_CFLAGS += -DENET_DEBUG_RX_CPU_TRAFFIC
 
-ccflags-y += -I$(INC_BRCMSHARED_PUB_PATH)/drv -I$(SHARED_DIR)/opensource
+EXTRA_CFLAGS += -I$(INC_BRCMSHARED_PUB_PATH)/drv -I$(SHARED_DIR)/opensource
 
 ifneq ($(strip $(CONFIG_BCM_RDPA)),)
-ccflags-y += $(INC_RDP_FLAGS)
-ccflags-y += -DRUNNER
-ccflags-y += -DONE_CHNL_TWO_QUEUE_PER_CHANNEL
-ifneq ($(strip $(CONFIG_BCM_TC)),)
-ccflags-y += -DENET_TC_INGRESS_CONFIG
-endif
-
-enet_objs-$(CONFIG_BCM_ENET_EGRESS_TC) += runner_egress_tc.o enet_egress_tc.o
-ifneq ($(strip $(CONFIG_BCM_ENET_EGRESS_TC)),)
-ifeq ($(findstring _$(strip $(BRCM_CHIP))_,_4912_63146_6813_),_$(strip $(BRCM_CHIP))_)
-ccflags-y += -DRDPA_XRDP_US_DS_AGNOSTIC
-endif
-endif
-
+EXTRA_CFLAGS += $(INC_RDP_FLAGS)
+EXTRA_CFLAGS += -DRUNNER
+EXTRA_CFLAGS += -DONE_CHNL_TWO_QUEUE_PER_CHANNEL
 $(NAME)-objs += runner.o
-ifeq (,$(filter $(BRCM_CHIP),63158))
+ifeq (,$(filter $(BRCM_CHIP),63138 63148 4908 63158))
 $(NAME)-objs += runner_standalone.o
-enet_objs-$(CONFIG_NET_SWITCHDEV) += runner_sdev.o
+ifneq ($(strip $(CONFIG_NET_SWITCHDEV)),)
+$(NAME)-objs += runner_sdev.o
 endif
-enet_objs-$(CONFIG_BCM_RNR_CPU_RX_DYN_METER) += dynamic_meters.o
-enet_objs-$(CONFIG_BCM_PTP_1588) += ptp_1588_hwts_impl2.o
+endif
+ifneq ($(strip $(CONFIG_BCM_RNR_CPU_RX_DYN_METER)),)
+$(NAME)-objs += dynamic_meters.o
+endif
+ifneq ($(strip $(CONFIG_BCM_PTP_1588)),)
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/char/time_sync/impl$(CONFIG_BCM_TIME_SYNC_IMPL)
+ifneq ($(findstring _$(strip $(BRCM_CHIP))_,_6858_6846_6856_63158_6878_6855_),)
+$(NAME)-objs += ptp_1588_hwts.o
+endif
+endif
 
 # CPU ring implementation
-ifneq ($(findstring _$(strip $(BRCM_CHIP))_,_6858_6856_63158_63146_4912_6813_6855_6888_68880_6837_68375_68850_),)
+ifneq ($(findstring _$(strip $(BRCM_CHIP))_,_6858_6846_6856_63158_6878_63146_4912_6813_6855_),)
 RDP_RING = 1
 endif
 ifneq ($(strip $(RDP_RING)),)
@@ -123,109 +87,129 @@ else
 $(NAME)-objs += enet_ring.o
 endif
 
-ccflags-y += -DENET_INT_COALESCING_ENABLE -DENET_INTERRUPT_COALESCING_TIMEOUT_US=500 -DENET_INTERRUPT_COALESCING_MAX_PKT_CNT=32 
+EXTRA_CFLAGS += -DENET_INT_COALESCING_ENABLE -DENET_INTERRUPT_COALESCING_TIMEOUT_US=500 -DENET_INTERRUPT_COALESCING_MAX_PKT_CNT=32 
 
+
+ifneq ($(strip $(CONFIG_BCM_FTTDP_G9991)),)
+$(NAME)-objs += g9991.o
+endif
 endif
 
-enet_objs-$(CONFIG_BCM_ETHTOOL) += enet_ethtool.o ../shared/bcmenet_ethtool.o
-enet_objs-$(CONFIG_BCM_MACSEC) += enet_macsec.o
+ifneq ($(strip $(CONFIG_BCM_ETHTOOL)),)
+$(NAME)-objs += enet_ethtool.o
+$(NAME)-objs += ../shared/bcmenet_ethtool.o
+endif
 
 ifneq ($(strip $(CONFIG_BCM_GPON)),)
-$(NAME)-objs += gpon.o
-ccflags-y += -DENET_GPON
-ccflags-y += -DCC_DROP_PRECEDENCE
+EXTRA_CFLAGS += -DGPON
+EXTRA_CFLAGS += -DCC_DROP_PRECEDENCE
 endif
-ifneq ($(CONFIG_BCM_EPON_STACK),)
-$(NAME)-objs += epon.o
-ccflags-y += -DENET_EPON
+ifneq ($(strip $(CONFIG_BCM_EPON)),)
+EXTRA_CFLAGS += -DEPON
 endif
 
-ifeq ($(strip $(CONFIG_BCM_PON)),)
-ccflags-y += -DENET_ARP_LCP_HI_PRIO
+ifneq (,$(filter $(BRCM_CHIP),6858 6846 6856 63158 6878 6855))
+ifeq ($(strip $(CONFIG_BCM_ARCHER)),)
+$(NAME)-objs += phy_drv_pon.o
+EXTRA_CFLAGS += -DPHY_PON
+endif
 endif
 
-ifneq (,$(filter $(BRCM_CHIP),63158 63146 6756 4912 6813 6765 6766 6764))
-    ccflags-y += -DHALT_ON_ANY_PORT_FAILURE
+# Except HNDROUTER, all BCACPE platforms
+ifneq ($(strip $(BUILD_BRCM_HNDROUTER)),)
+else
+EXTRA_CFLAGS += -DSEPARATE_MAC_FOR_WAN_INTERFACES
 endif
 
 ifneq (,$(filter $(BRCM_CHIP),63158))
+    EXTRA_CFLAGS += -DRUNNER_PFC_TX
+endif
+
+ifeq ($(strip $(CONFIG_BCM_PON)),)
+ifeq ($(strip $(CONFIG_BCM_DSL_XRDP)),)
+EXTRA_CFLAGS += -DENET_ARP_LCP_HI_PRIO
+endif
+endif
+
+ifneq (,$(filter $(BRCM_CHIP),63158 63146 6756 4912 6813))
+    EXTRA_CFLAGS += -DHALT_ON_ANY_PORT_FAILURE
+endif
+
+ifneq (,$(filter $(BRCM_CHIP),63138 63148 4908 63158))
+ifeq ($(CONFIG_BCM_ARCHER),)
     $(NAME)-objs += runner_with_switch.o
-# DSL devices with starfighter2
-    ccflags-y += -DDSL_DEVICES -DPHY_SF2_SERDES
-    ccflags-y += -DNETDEV_HW_SWITCH -DSF2_DEVICE -DSF2_CFP
+else
+    $(NAME)-objs += sf2_standalone.o
+    EXTRA_CFLAGS += -DARCHER_DEVICE
+endif
+# DSL devices
+    EXTRA_CFLAGS += -DDSL_DEVICES -DPHY_SF2_SERDES
+# devices with starfighter2
+    EXTRA_CFLAGS += -DNETDEV_HW_SWITCH -DSF2_DEVICE -DSF2_CFP
     $(NAME)-objs += sf2.o sf2_sdev.o sf2_cfp.o enet_extlh.o
     $(NAME)-objs += sw_common.o
-    ccflags-y += -DACB_ALGORITHM2
-    ccflags-y += -DRUNNER_PFC_TX
+ifneq (,$(filter $(BRCM_CHIP),63138 63158 4908))
+    EXTRA_CFLAGS += -DACB_ALGORITHM2
+endif
+ifneq (,$(filter $(BRCM_CHIP),63138))
+    EXTRA_CFLAGS += -DCRB_5X3_QGPHY3_WORKAROUND
+endif
 endif
 
 ifneq (,$(filter $(BRCM_CHIP),63178))
-    ccflags-y += -DNETDEV_HW_SWITCH -DDSL_DEVICES
+    EXTRA_CFLAGS += -DNETDEV_HW_SWITCH -DDSL_DEVICES
+    EXTRA_CFLAGS += -DARCHER_DEVICE
     $(NAME)-objs += sf2_standalone.o
-    ccflags-y += -DSF2_DEVICE
+    EXTRA_CFLAGS += -DSF2_DEVICE
     $(NAME)-objs += sf2.o  sf2_sdev.o enet_extlh.o
     $(NAME)-objs += sw_common.o
-    ccflags-y += -DACB_ALGORITHM2
+    EXTRA_CFLAGS += -DACB_ALGORITHM2
 endif
 
 ifneq (,$(filter $(BRCM_CHIP),47622))
-    ccflags-y += -DNETDEV_HW_SWITCH -DDSL_DEVICES
-    ccflags-y += -DSYSPVSW_DEVICE
+    EXTRA_CFLAGS += -DNETDEV_HW_SWITCH -DDSL_DEVICES
+    EXTRA_CFLAGS += -DARCHER_DEVICE
+    EXTRA_CFLAGS += -DSYSPVSW_DEVICE
     $(NAME)-objs += syspvsw.o
     
-    ccflags-y += -DSF2_DEVICE -DSF2_EXTERNAL
+    EXTRA_CFLAGS += -DSF2_DEVICE -DSF2_EXTERNAL
     $(NAME)-objs += sf2.o sf2_sdev.o syspvsw_with_switch.o enet_extlh.o
     $(NAME)-objs += sw_common.o
 endif
 
-ifneq (,$(filter $(BRCM_CHIP),6756 6765 6766 6764))
-    ccflags-y += -DNETDEV_HW_SWITCH -DDSL_DEVICES
+ifneq (,$(filter $(BRCM_CHIP),6756))
+    EXTRA_CFLAGS += -DNETDEV_HW_SWITCH -DDSL_DEVICES
+    EXTRA_CFLAGS += -DARCHER_DEVICE
     $(NAME)-objs += sf2_with_switch.o
-    ccflags-y += -DSF2_DEVICE
-    ccflags-y += -DSF2_DUAL -DBONDING_DUAL
+    EXTRA_CFLAGS += -DSF2_DEVICE
+    EXTRA_CFLAGS += -DSF2_DUAL
     $(NAME)-objs += sf2.o sf2_sdev.o enet_extlh.o
     $(NAME)-objs += sw_common.o
-    ccflags-y += -DACB_ALGORITHM2
-endif
-
-ifneq (,$(filter $(BRCM_CHIP),6764 6765 6766 6813))
-    ccflags-y += -DWOL_HW_SWITCH
-endif
-
-ifneq ($(findstring _$(strip $(BRCM_CHIP))_,_68880_6837_68375_),)
-    ccflags-y += -DBCM_DEEP_SLEEP
+    EXTRA_CFLAGS += -DACB_ALGORITHM2
 endif
 
 ifneq (,$(filter $(BRCM_CHIP),63146 4912 6813))
-    ccflags-y += -DDSL_DEVICES
+    EXTRA_CFLAGS += -DDSL_DEVICES
     $(NAME)-objs += enet_extlh.o
 endif
 
-ccflags-y += -DIOCTL_COMPAT -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
-enet_objs-y += bcmenet_ioctl_compat.o bcmenet_wol.o
-
-$(NAME)-objs += $(enet_objs-y)
+EXTRA_CFLAGS += -DIOCTL_COMPAT -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
+$(NAME)-objs += bcmenet_ioctl_compat.o
 
 # data demuxing example: (TODO: (de)mux working, vlan_id add/strip not implemented)
-# ccflags-y += -DVLANTAG -DNEXT_LEVEL_MUX_REQUIRED -DNEXT_LEVEL_DEMUX_REQUIRED
+# EXTRA_CFLAGS += -DVLANTAG -DNEXT_LEVEL_MUX_REQUIRED -DNEXT_LEVEL_DEMUX_REQUIRED
 # $(NAME)-objs += vlan_tag.o
 
 ifneq ($(strip $(CONFIG_BCM_WLAN)),)
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/include
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/main/src/include
-ccflags-y += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/shared/impl1
-ccflags-y += -DDSLCPE -DBCMDRIVER -DPKTC
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/include
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP)/main/src/include
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/net/wl/shared/impl1
+EXTRA_CFLAGS += -DDSLCPE -DBCMDRIVER -DPKTC
 endif
 
 -include $(TOPDIR)/Rules.make
 
-ccflags-y += -Werror -Wall
-
-# heatmap: Add bcm_asan hooks for desired files
-ifneq ($(strip $(CONFIG_BCM_HEATMAP_BLOG)),)
-CFLAGS_enet.o       += $(HEATMAP_CFLAGS)
-CFLAGS_enet_blog.o  += $(HEATMAP_CFLAGS)
-endif # CONFIG_BCM_HEATMAP_BLOG
+EXTRA_CFLAGS += -Werror -Wall
 
 clean:
 	rm -f core *.o *.a *.s *.ko .*.cmd .*.o.d Module.symvers modules.builtin modules.order *.mod.c
@@ -233,24 +217,3 @@ clean:
 
 .PHONY: clean
 
-bcm_headers_install:
-	echo enet installing header
-	$(INSTALL_HEADERS_WITH_CP) enet_defs.h  $(INC_BCMDRIVER_PATH)/include/
-
-.PHONY: bcm_headers_install
-
-SF2_DBG_SCRIPTS= _util info vlan shape maclmt fc tc cfp acb xgmii
-INSTALL_DONE=$(src)/.done_install.o
-INSTALL_PATH=$(INSTALL_DIR)/etc/sf2
-INSTALL_SRC = $(addprefix $(src)/sf2_scripts/, $(SF2_DBG_SCRIPTS))
-
-clean-files := $(notdir $(INSTALL_DONE))
-
-$(INSTALL_PATH):
-	mkdir -p $(INSTALL_PATH)
-
-$(INSTALL_DONE): $(INSTALL_SRC) | $(INSTALL_PATH)
-	$(Q)install -m 755 $^ $(INSTALL_PATH)
-	$(Q)touch $@
-
-$(obj)/sf2.o:

@@ -34,7 +34,6 @@
 #include <linux/blog_net.h>
 #include <linux/nbuff.h>
 #include <linux/skbuff.h>
-#include <linux/bitops.h>
 
 #include <net/rtnetlink.h>
 #include <net/net_namespace.h>
@@ -44,12 +43,6 @@
 #include <net/ip6_tunnel.h>
 
 #include "blog_inline.h"
-
-int blog_rcv_chk_gre(struct fkbuff *fkb_p, uint32_t h_proto, uint16_t *gflags_p);
-int blog_xmit_chk_gre(struct sk_buff *skb_p, uint32_t h_proto);
-int __bcm_pptp_rcv_check(uint16_t call_id, uint32_t *rcv_pktSeq, uint32_t rcv_pktAck, uint32_t saddr);
-int bcm_pptp_rcv_check(uint16_t call_id, uint32_t *rcv_pktSeq, uint32_t rcv_pktAck, uint32_t saddr);
-int bcm_pptp_xmit_update(uint16_t call_id, uint32_t* seqNum, uint32_t* ackNum, uint32_t daddr);
 
 #if IS_ENABLED(CONFIG_NET_IPGRE)
 
@@ -67,12 +60,7 @@ static inline int __bcm_gre_rcv_check(struct ip_tunnel *tunnel, struct iphdr *ip
 
 	flags = p[0];
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
-	if (tunnel->parms.i_flags & TUNNEL_CSUM)
-#else
-	if (test_bit(IP_TUNNEL_CSUM_BIT, (const volatile unsigned long *)&tunnel->parms.i_flags))
-#endif
-	{
+	if (tunnel->parms.i_flags & TUNNEL_CSUM) {
 		uint16_t csum;
 
 		grehlen += 4;
@@ -92,18 +80,10 @@ static inline int __bcm_gre_rcv_check(struct ip_tunnel *tunnel, struct iphdr *ip
 	}
 
 no_csum:
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if ((tunnel->parms.i_flags & TUNNEL_KEY) && (flags&GRE_KEY))
-#else
-	if (test_bit(IP_TUNNEL_KEY_BIT, (const volatile unsigned long *)&tunnel->parms.i_flags) && (flags&GRE_KEY))
-#endif
 		grehlen += 4;
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if (tunnel->parms.i_flags & TUNNEL_SEQ) {
-#else
-	if (test_bit(IP_TUNNEL_SEQ_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
 		uint32_t seqno = *(((__be32 *)p) + (grehlen / 4));
 		*pkt_seqno = seqno;
 		if (tunnel->i_seqno && (s32)(seqno - tunnel->i_seqno) == 0) {
@@ -137,11 +117,7 @@ int bcm_gre_rcv_check(struct net_device *dev, struct iphdr *iph,
 	struct gre_base_hdr *greh = (struct gre_base_hdr *)((uint8_t *)iph+iph_len);
     __be32 *options =(__be32*)(__be32 *)(greh + 1);
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	tpi.flags = gre_flags_to_tnl_flags(greh->flags);
-#else
-	gre_flags_to_tnl_flags((unsigned long *)&tpi.flags, greh->flags);
-#endif
     tpi.proto = greh->protocol;
 
 	if (greh->flags & GRE_CSUM) {
@@ -176,39 +152,23 @@ void __bcm_gre_xmit_update(struct ip_tunnel *tunnel, struct iphdr *iph,
 	uint16_t len)
 {
 	/* IPV4 Tunnel doesn't use GRE flags, uses TUNNEL flags */
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if (tunnel->parms.o_flags&(TUNNEL_KEY|TUNNEL_CSUM|TUNNEL_SEQ)) {
-#else
-	if (test_bit(IP_TUNNEL_KEY_BIT|IP_TUNNEL_CSUM_BIT|IP_TUNNEL_SEQ_BIT, (const volatile long unsigned int *)&tunnel->parms.o_flags)) {
-#endif
 		int iph_len = iph->ihl<<2;
 		/* tunnel->encap_hlen is only used for FOU, GUE. Otherwise it's 0 */
 		__be32 *ptr = (__be32*)(((u8*)iph) + iph_len + tunnel->hlen - 4);
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 		if (tunnel->parms.o_flags&TUNNEL_SEQ) {
-#else
-		if (test_bit(IP_TUNNEL_SEQ_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
-			atomic_inc(&tunnel->o_seqno);
-			*ptr = htonl(atomic_read(&tunnel->o_seqno));
+			++tunnel->o_seqno;
+			*ptr = htonl(tunnel->o_seqno);
 			ptr--;
 		}
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 		if (tunnel->parms.o_flags&TUNNEL_KEY) {
-#else
-		if (test_bit(IP_TUNNEL_KEY_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
-			*ptr = (__be32 )tunnel->parms.o_key;
+			*ptr = tunnel->parms.o_key;
 			ptr--;
 		}
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 		if (tunnel->parms.o_flags&TUNNEL_CSUM) {
-#else
-		if (test_bit(IP_TUNNEL_CSUM_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
 			*ptr = 0;
 			*(__sum16*)ptr = ip_compute_csum((void*)(iph+1), len - iph_len);
 		}
@@ -232,7 +192,6 @@ blog_gre_xmit_upd_t blog_gre_xmit_update_fn = (blog_gre_xmit_upd_t) bcm_gre_xmit
 
 
 #if IS_ENABLED(CONFIG_IPV6_GRE)
-void bcm_gre6_xmit_update(struct ip6_tnl *tunnel, struct ipv6hdr *ipv6h, uint16_t len);
 
 extern struct ip6_tnl *ip6gre_tunnel_lookup(struct net_device *dev,
 		const struct in6_addr *remote, const struct in6_addr *local,
@@ -251,11 +210,7 @@ static inline int __bcm_gre6_rcv_check(struct ip6_tnl *tunnel, struct ipv6hdr *i
 
 	flags = p[0];
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if (tunnel->parms.i_flags & TUNNEL_CSUM) {
-#else
-	if (test_bit(IP_TUNNEL_CSUM_BIT, (const volatile unsigned long *)&tunnel->parms.i_flags)) {
-#endif
 		uint16_t csum;
 
 		grehlen += 4;		csum = *(((__be16 *)p) + 2);
@@ -274,18 +229,10 @@ static inline int __bcm_gre6_rcv_check(struct ip6_tnl *tunnel, struct ipv6hdr *i
 	}
 
 no_csum:
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if ((tunnel->parms.i_flags & TUNNEL_KEY) && (flags&GRE_KEY))
-#else
-	if (test_bit(IP_TUNNEL_KEY_BIT, (const volatile unsigned long *)&tunnel->parms.i_flags) && (flags&GRE_KEY))
-#endif
 		grehlen += 4;
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if (tunnel->parms.i_flags & TUNNEL_SEQ) {
-#else
-	if (test_bit(IP_TUNNEL_SEQ_BIT, (const volatile unsigned long *)&tunnel->parms.i_flags)) {
-#endif
 		__be32 seqno = *(((__be32 *)p) + (grehlen / 4));
 		*pkt_seqno = seqno;
 		if (tunnel->i_seqno && (s32)(ntohl(seqno) - tunnel->i_seqno) < 0) {
@@ -341,39 +288,23 @@ static inline
 void __bcm_gre6_xmit_update(struct ip6_tnl *tunnel, struct ipv6hdr *ipv6h,
 	uint16_t len)
 {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 	if (tunnel->parms.o_flags&(TUNNEL_KEY|TUNNEL_CSUM|TUNNEL_SEQ)) {
-#else
-	if (test_bit(IP_TUNNEL_KEY_BIT|IP_TUNNEL_CSUM_BIT|IP_TUNNEL_SEQ_BIT, (const volatile long unsigned int *)&tunnel->parms.o_flags)) {
-#endif
 		/* ip6 tunnel hlen is precalculated GRE header length (includes encap). */
 		u8 dst_option_len = (ipv6h->nexthdr == NEXTHDR_DEST) ? BLOG_IPV6EXT_HDR_LEN : 0;
 		__be32 *ptr = (__be32*)(((u8*)(ipv6h+1)) + dst_option_len + tunnel->hlen - 4);
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 		if (tunnel->parms.o_flags&TUNNEL_SEQ) {
-#else
-		if (test_bit(IP_TUNNEL_SEQ_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
-			atomic_inc(&tunnel->o_seqno);
-			*ptr = htonl(atomic_read(&tunnel->o_seqno));
+			++tunnel->o_seqno;
+			*ptr = htonl(tunnel->o_seqno);
 			ptr--;
 		}
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 		if (tunnel->parms.o_flags&TUNNEL_KEY) {
-#else
-		if (test_bit(IP_TUNNEL_KEY_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
-			*ptr = (__be32)tunnel->parms.o_key;
+			*ptr = tunnel->parms.o_key;
 			ptr--;
 		}
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(6,10,0))
 		if (tunnel->parms.o_flags&TUNNEL_CSUM) {
-#else
-		if (test_bit(IP_TUNNEL_CSUM_BIT, (const volatile unsigned long *)&tunnel->parms.o_flags)) {
-#endif
 			*ptr = 0;
 			*(__sum16*)ptr = ip_compute_csum((void*)((u8 *)(ipv6h+1)+dst_option_len), 
 							len - BLOG_IPV6_HDR_LEN - dst_option_len);
@@ -850,27 +781,26 @@ int __bcm_pptp_rcv_check(uint16_t call_id, uint32_t *rcv_pktSeq, uint32_t rcv_pk
     {
         opt=&sock->proto.pptp;
         if (opt->dst_addr.sin_addr.s_addr!=saddr) 
-        {
+		{
             sock=NULL;
-        }
+		}
         else 
         {   
             sock_hold(sk_pppox(sock));
             //printk(KERN_INFO "PPTP: bcm_pptp_rcv_check() current seq_recv is %d \n", opt->seq_recv);
             if (bcm_ppp_rcv_decomp_run(&sock->chan)) {
                 ret = BLOG_PPTP_ENCRYPTED;
+                rcu_read_unlock();
                 return ret;
             } else if (opt->seq_recv && ((*rcv_pktSeq) > opt->seq_recv)) 
             {
                 opt->seq_recv = (*rcv_pktSeq);
                 ret = BLOG_PPTP_RCV_IN_SEQ;
             } else if (opt->seq_recv && ((*rcv_pktSeq) - opt->seq_recv) <= 0) {
-                if (printk_ratelimit())
-                    printk(KERN_INFO "bcm_pptp_rcv_check():[BLOG_PPTP_RCV_OOS_LT] current seq_recv is %d pkt_seq=%d \n", opt->seq_recv, *rcv_pktSeq);
+                printk(KERN_INFO "bcm_pptp_rcv_check():[BLOG_PPTP_RCV_OOS_LT] current seq_recv is %d pkt_seq=%d \n", opt->seq_recv, *rcv_pktSeq);
                 ret = BLOG_PPTP_RCV_OOS_LT;
             } else {
-                if (printk_ratelimit())
-                    printk(KERN_INFO "bcm_pptp_rcv_check():[BLOG_PPTP_RCV_OOS_GT] current seq_recv is %d pkt_seq=%d \n", opt->seq_recv, *rcv_pktSeq);
+                printk(KERN_INFO "bcm_pptp_rcv_check():[BLOG_PPTP_RCV_OOS_GT] current seq_recv is %d pkt_seq=%d \n", opt->seq_recv, *rcv_pktSeq);
                 opt->seq_recv = (*rcv_pktSeq);
                 ret = BLOG_PPTP_RCV_OOS_GT;
             }       
@@ -1005,6 +935,7 @@ void blog_pptp_xmit(struct sk_buff *skb_p, uint32_t h_proto)
         BlogGreIeFlagsVer_t gre_flags = {.u16 = 0 };
         uint16_t call_id = 0;
         uint32_t seqNum = 0, ackNum = 0;
+        uint32_t        saddr;        
         uint32_t        daddr;
     
         /* non-accelerated PPTP tunnel US case we need to sync seqno */
@@ -1027,25 +958,10 @@ void blog_pptp_xmit(struct sk_buff *skb_p, uint32_t h_proto)
             {	
             	call_id = ntohs(*(uint16_t*) (grehdr_p + 3));
             	daddr  = blog_read32_align16( (uint16_t *)&ip_p->dAddr );
-            	
-                /* Save the outgoing pkt's seq/ack number */
-                seqNum = ntohl(*(uint32_t*) (grehdr_p + 4));
-                if(gre_flags.ackIe)
-                    ackNum = ntohl(*(uint32_t*) (grehdr_p + 6));
-                	
-                blog_lock(); /*TODO remove this lock and add PPTP specific lock inside pptp driver
-                             to protect seq & ack */
-                
-                /* -----------------------------------------------------------
-                 * [pptp tunnel mode local out pkt case] 
-                 *  Find the corresponding pptp tunnel via call_id/daddr 
-                 *  and then update seq/ack number
-                 * -----------------------------------------------------------
-                 * [pptp passthrough but enable fc gre case]
-                 *  pptp tunnel not found in the local machine,
-                 *  so seq/ack number was not updated, keep the original number 
-                 * -----------------------------------------------------------
-                */
+
+				blog_lock(); /*TODO remove this lock and add PPTP specific lock inside pptp driver
+                to protect seq & ack */
+
                 blog_pptp_xmit_update_fn(call_id, &seqNum, &ackNum, daddr);
 
             	*(uint32_t*) (grehdr_p + 4) = htonl(seqNum);
@@ -1085,26 +1001,14 @@ int l2tp_rcv_check(struct net_device *dev, uint16_t tunnel_id, uint16_t session_
     tunnel = l2tp_tunnel_get(net, tunnel_id);
     if (tunnel)
 	{   //printk("*** l2tp tunnel found!!!\n"); 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,11,0))
-		session = l2tp_session_get( net, tunnel->sock, tunnel->version, tunnel_id, session_id);
-#else
 		session = l2tp_tunnel_get_session( tunnel, session_id);
-#endif
 		if (session)
 		{   
 			//printk("*** l2tp session found!!!\n");    
 			ret = BLOG_L2TP_RCV_TUNNEL_FOUND;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,11,0))
-			l2tp_session_put(session);
-#else
 			l2tp_session_dec_refcount(session);
-#endif
 		}
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,11,0))
-		l2tp_tunnel_put(tunnel);
-#else
 		l2tp_tunnel_dec_refcount(tunnel);
-#endif
 	}   
 return ret; 
 }

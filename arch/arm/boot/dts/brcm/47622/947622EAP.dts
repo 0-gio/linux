@@ -1,7 +1,8 @@
 #include "47622.dtsi"
 
+#define HS_SPIM_SPI			36
+
 / {
-	compat_chip_id = <0x47622>;
     memory_controller {
         memcfg = <(BP_DDR_TYPE_DDR4           | \
                    BP_DDR_SPEED_1067_15_15_15 | \
@@ -14,7 +15,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		ses_button {
-			ext_irq = <&bca_extintr 4 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 4 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -63,6 +64,7 @@
 
 &hsspi {
 	spi-max-frequency = <67000000>;
+	interrupts = <GIC_SPI HS_SPIM_SPI IRQ_TYPE_LEVEL_HIGH>;
 	status = "okay";
 	flash: m25p80@0 {
 		status = "okay";
@@ -83,42 +85,35 @@
 };
 
 &mdio {
-    /* Port PHY mapping:
-            port_sysp0 <---> phy_gphy
-            port_sysp1 <---> phy_serdes0 <--> port_ext_imp -8#0- port_ext_gphy0 <--> phy_ext_gphy0
-                                                            # 1- port_ext_gphy1 <--> phy_ext_gphy1
-                                                            # 2- port_ext_gphy2 <--> phy_ext_gphy2
-                                                            ##3- port_ext_gphy3 <--> phy_ext_gphy3
-     */
-	phy_gphy {
+	phy8:8 {
 		status = "okay";
 	};
 
-	phy_serdes0 {
+	phy_serdes0:6 {
 		phy-extswitch;
 		status = "okay";
 	};
 
 	/* PHYs on external SF2 switch */
-	phy_ext_gphy0:phy_ext_gphy0 {
+	sf2_gphy0:0 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <0>;
 		status = "okay";
 	};
-	phy_ext_gphy1:phy_ext_gphy1 {
+	sf2_gphy1:1 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <1>;
 		status = "okay";
 	};
-	phy_ext_gphy2:phy_ext_gphy2 {
+	sf2_gphy2:2 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <2>;
 		status = "okay";
 	};
-	phy_ext_gphy3:phy_ext_gphy3 {
+	sf2_gphy3:3 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <3>;
@@ -136,45 +131,45 @@
 	reg-names ="systemport-serdes-cntrl";
 	reg = <0x804110a8 0x8>;
 	extswsgmii_addr = <0x6>;
-	switch-reset-gpio = <&gpioc 10 GPIO_ACTIVE_LOW>;
+	switch-reset = <&gpioc 10 GPIO_ACTIVE_LOW>;
 
 	ports {
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		port_ext_gphy0 {
-			phy-handle = <&phy_ext_gphy0>;
+		sf2_port0@0 {
+			phy-handle = <&sf2_gphy0>;
 			reg = <0>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy1 {
-			phy-handle = <&phy_ext_gphy1>;
+		sf2_port1@1 {
+			phy-handle = <&sf2_gphy1>;
 			reg = <1>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy2 {
-			phy-handle = <&phy_ext_gphy2>;
+		sf2_port2@2 {
+			phy-handle = <&sf2_gphy2>;
 			reg = <2>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy3 {
-			phy-handle = <&phy_ext_gphy3>;
+		sf2_port3@3 {
+			phy-handle = <&sf2_gphy3>;
 			reg = <3>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_imp {
+		sf2_port8@8 {
 			management;                     /* sf2.p8 <--> sysp.p1 */
 			reg = <8>;
 			mac-type = "SF2MAC";
@@ -192,12 +187,11 @@
 
 	ports {
 		/* fixed port configuration */
-		port_sysp0 {
-			phy-handle = <&phy_gphy>;
-			network-leds = <&led0 &led3>;
+		sysp_port0@0 {
+			phy-handle = <&phy8>;
 			status = "okay";
 		};
-		port_sysp1 {
+		sysp_port1@1 {
 			phy-handle = <&phy_serdes0>;
 			link = <&switch_sf2>;           /* sysp.p1 <--> sf2.p8 */
 			shrink-ipg;
@@ -205,29 +199,3 @@
 		};
 	};
 };
-
-
-&led_ctrl {
-	led0: port_0-led-0-pin_0 {
-		active_low;
-		link = <(LED_SPEED_1G)>;
-		status = "okay";
-	};
-	led3: port_0-led-3-pin_3 {
-		active_low;
-		activity = <LED_SPEED_GBE>;
-		status = "okay";
-	};
-};
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	status = "okay";
-};
-#endif
-
-&pincontroller {
-	pinctrl-names = "default";
-	pinctrl-0 = <&wifi1_gci_gpio_0_pin_30 &wifi1_gci_gpio_1_pin_31 &wifi1_gci_gpio_2_pin_32>;
-};
-

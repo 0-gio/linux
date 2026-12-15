@@ -52,24 +52,23 @@
 #include "access_macros.h"
 #endif
 
+#if !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148) && !defined(CONFIG_BCM963148) && !defined(CONFIG_BCM94908)
 #define swap4bytes(x)    (x)
+#endif
 
-#if defined(USE_SOC_BASE_ADDR)
+#if defined(CONFIG_BCM94908)
 // remove dependency to soc_base_address
 #undef DEVICE_ADDRESS
-#if (__SIZEOF_POINTER__ == 8)
 #define DEVICE_ADDRESS(_a) ( (volatile uint8_t * const) ((uint64_t)(_a) ) )
-#else
-#define DEVICE_ADDRESS(_a) ( (volatile uint8_t * const) ((uint32_t)(_a) ) )
-#endif
 #endif
 
-extern void __iomem * unimac_conf_base;
-extern void __iomem * unimac_mib_base;
-extern void __iomem * unimac_top_base;
+extern uintptr_t unimac_conf_base;
+extern uintptr_t unimac_mib_base;
+extern uintptr_t unimac_top_base;
 extern uint32_t conf_offset;
 extern uint32_t mib_offset;
 extern uint32_t top_offset;
+extern uint32_t mib_step;
 
 #define UNIMAC_CFG_BASE                     unimac_conf_base
 #define UNIMAC_MIB_BASE                     unimac_mib_base
@@ -79,6 +78,7 @@ extern uint32_t top_offset;
 #define UNIMAC_CONF_INSTANCE_OFFSET(e)      ((e) * conf_offset)
 #define UNIMAC_MIB_INSTANCE_OFFSET(e)       ((e) * mib_offset)
 #define UNIMAC_MISC_INSTANCE_OFFSET(e)      ((e) * top_offset)
+#define MIB_STEP                            mib_step
 
 /******************************************************************************/
 /*                                                                            */
@@ -111,70 +111,73 @@ extern uint32_t top_offset;
 
 #ifndef BRCM_64B_UMAC_MIB
 
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR64      UNIMAC_MIB_BASE + 0x0000   /* Receive 64B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR127     UNIMAC_MIB_BASE + 0x0004   /* Receive 65B to 127B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR255     UNIMAC_MIB_BASE + 0x0008   /* Receive 128B to 255B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR511     UNIMAC_MIB_BASE + 0x000c   /* Receive 256B to 511B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR1023    UNIMAC_MIB_BASE + 0x0010   /* Receive 512B to 1023B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR1518    UNIMAC_MIB_BASE + 0x0014   /* Receive 1024B to 1518B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRMGV     UNIMAC_MIB_BASE + 0x0018   /* Receive 1519B to 1522B Good VLAN Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR2047    UNIMAC_MIB_BASE + 0x001c   /* Receive 1519B to 2047B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR4095    UNIMAC_MIB_BASE + 0x0020   /* Receive 2048B to 4095B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR9216    UNIMAC_MIB_BASE + 0x0024   /* Receive 4096B to 9216B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRPKT     UNIMAC_MIB_BASE + 0x0028   /* Receive Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRBYT     UNIMAC_MIB_BASE + 0x002c   /* Receive Byte Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRMCA     UNIMAC_MIB_BASE + 0x0030   /* Receive Multicast Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRBCA     UNIMAC_MIB_BASE + 0x0034   /* Receive Broadcast Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRFCS     UNIMAC_MIB_BASE + 0x0038   /* Receive FCS Error Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRXCF     UNIMAC_MIB_BASE + 0x003c   /* Receive Control Frame Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRXPF     UNIMAC_MIB_BASE + 0x0040   /* Receive Pause Frame Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRXUO     UNIMAC_MIB_BASE + 0x0044   /* Receive Unknown OP Code Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRALN     UNIMAC_MIB_BASE + 0x0048   /* Receive Alignmenet Error Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRFLR     UNIMAC_MIB_BASE + 0x004c   /* Receive Frame Length Out Of Range Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRCDE     UNIMAC_MIB_BASE + 0x0050   /* Receive Code Error Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRFCR     UNIMAC_MIB_BASE + 0x0054   /* Receive Carrier Sense Error Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GROVR     UNIMAC_MIB_BASE + 0x0058   /* Receive Oversize Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRJBR     UNIMAC_MIB_BASE + 0x005c   /* Receive Jabber Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRMTUE    UNIMAC_MIB_BASE + 0x0060   /* Receive MTU Error Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRPOK     UNIMAC_MIB_BASE + 0x0064   /* Receive Good Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRUC      UNIMAC_MIB_BASE + 0x0068   /* Receive Unicast Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRPPP     UNIMAC_MIB_BASE + 0x006c   /* Receive PPP Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRCRC     UNIMAC_MIB_BASE + 0x0070   /* Receive CRC Match Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR64      UNIMAC_MIB_BASE + 0x0080   /* Transmit 64B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR127     UNIMAC_MIB_BASE + 0x0084   /* Transmit 65B to 127B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR255     UNIMAC_MIB_BASE + 0x0088   /* Transmit 128B to 255B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR511     UNIMAC_MIB_BASE + 0x008c   /* Transmit 256B to 511B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR1023    UNIMAC_MIB_BASE + 0x0090   /* Transmit 512B to 1023B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR1518    UNIMAC_MIB_BASE + 0x0094   /* Transmit 1024B to 1518B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TRMGV     UNIMAC_MIB_BASE + 0x0098   /* Transmit 1519B to 1522B Good VLAN Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR2047    UNIMAC_MIB_BASE + 0x009c   /* Transmit 1519B to 2047B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR4095    UNIMAC_MIB_BASE + 0x00a0   /* Transmit 2048B to 4095B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR9216    UNIMAC_MIB_BASE + 0x00a4   /* Transmit 4096B to 9216B Frame Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTPKT     UNIMAC_MIB_BASE + 0x00a8   /* Transmit Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTMCA     UNIMAC_MIB_BASE + 0x00ac   /* Transmit Multicast Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTBCA     UNIMAC_MIB_BASE + 0x00b0   /* Transmit Broadcast Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTXPF     UNIMAC_MIB_BASE + 0x00b4   /* Transmit Pause Frame Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTXCF     UNIMAC_MIB_BASE + 0x00b8   /* Transmit Control Frame Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTFCS     UNIMAC_MIB_BASE + 0x00bc   /* Transmit FCS Error Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTOVR     UNIMAC_MIB_BASE + 0x00c0   /* Transmit Oversize Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTDRF     UNIMAC_MIB_BASE + 0x00c4   /* Transmit Deferral Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTEDF     UNIMAC_MIB_BASE + 0x00c8   /* Transmit Excessive Deferral Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTSCL     UNIMAC_MIB_BASE + 0x00cc   /* Transmit Single Collision Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTMCL     UNIMAC_MIB_BASE + 0x00d0   /* Transmit Multiple Collision Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTLCL     UNIMAC_MIB_BASE + 0x00d4   /* Transmit Late Collision Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTXCL     UNIMAC_MIB_BASE + 0x00d8   /* Transmit Excessive Collision Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTFRG     UNIMAC_MIB_BASE + 0x00dc   /* Transmit Fragments Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTNCL     UNIMAC_MIB_BASE + 0x00e0   /* Transmit Total Collision Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTJBR     UNIMAC_MIB_BASE + 0x00e4   /* Transmit Jabber Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTBYT     UNIMAC_MIB_BASE + 0x00e8   /* Transmit Byte Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTPOK     UNIMAC_MIB_BASE + 0x00ec   /* Transmit Good Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTUC      UNIMAC_MIB_BASE + 0x00f0   /* Transmit Unicast Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRPKT     UNIMAC_MIB_BASE + 0x0100   /* Receive RUNT Packet Counter */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRUND     UNIMAC_MIB_BASE + 0x0104   /* Receive RUNT Packet And Contain A Valid FCS */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRFRG     UNIMAC_MIB_BASE + 0x0108   /* Receive RUNT Packet And Contain Invalid FCS or Alignment Error */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRBYT     UNIMAC_MIB_BASE + 0x010c   /* Receive RUNT Packet Byte Counter */
-
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_CNTRL UNIMAC_MIB_BASE + 0x0180   /* MIB Control Register */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR64      UNIMAC_MIB_BASE + 0x0000*MIB_STEP   /* Receive 64B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR127     UNIMAC_MIB_BASE + 0x0004*MIB_STEP   /* Receive 65B to 127B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR255     UNIMAC_MIB_BASE + 0x0008*MIB_STEP   /* Receive 128B to 255B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR511     UNIMAC_MIB_BASE + 0x000c*MIB_STEP   /* Receive 256B to 511B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR1023    UNIMAC_MIB_BASE + 0x0010*MIB_STEP   /* Receive 512B to 1023B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR1518    UNIMAC_MIB_BASE + 0x0014*MIB_STEP   /* Receive 1024B to 1518B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRMGV     UNIMAC_MIB_BASE + 0x0018*MIB_STEP   /* Receive 1519B to 1522B Good VLAN Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR2047    UNIMAC_MIB_BASE + 0x001c*MIB_STEP   /* Receive 1519B to 2047B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR4095    UNIMAC_MIB_BASE + 0x0020*MIB_STEP   /* Receive 2048B to 4095B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GR9216    UNIMAC_MIB_BASE + 0x0024*MIB_STEP   /* Receive 4096B to 9216B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRPKT     UNIMAC_MIB_BASE + 0x0028*MIB_STEP   /* Receive Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRBYT     UNIMAC_MIB_BASE + 0x002c*MIB_STEP   /* Receive Byte Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRMCA     UNIMAC_MIB_BASE + 0x0030*MIB_STEP   /* Receive Multicast Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRBCA     UNIMAC_MIB_BASE + 0x0034*MIB_STEP   /* Receive Broadcast Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRFCS     UNIMAC_MIB_BASE + 0x0038*MIB_STEP   /* Receive FCS Error Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRXCF     UNIMAC_MIB_BASE + 0x003c*MIB_STEP   /* Receive Control Frame Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRXPF     UNIMAC_MIB_BASE + 0x0040*MIB_STEP   /* Receive Pause Frame Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRXUO     UNIMAC_MIB_BASE + 0x0044*MIB_STEP   /* Receive Unknown OP Code Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRALN     UNIMAC_MIB_BASE + 0x0048*MIB_STEP   /* Receive Alignmenet Error Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRFLR     UNIMAC_MIB_BASE + 0x004c*MIB_STEP   /* Receive Frame Length Out Of Range Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRCDE     UNIMAC_MIB_BASE + 0x0050*MIB_STEP   /* Receive Code Error Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRFCR     UNIMAC_MIB_BASE + 0x0054*MIB_STEP   /* Receive Carrier Sense Error Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GROVR     UNIMAC_MIB_BASE + 0x0058*MIB_STEP   /* Receive Oversize Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRJBR     UNIMAC_MIB_BASE + 0x005c*MIB_STEP   /* Receive Jabber Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRMTUE    UNIMAC_MIB_BASE + 0x0060*MIB_STEP   /* Receive MTU Error Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRPOK     UNIMAC_MIB_BASE + 0x0064*MIB_STEP   /* Receive Good Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRUC      UNIMAC_MIB_BASE + 0x0068*MIB_STEP   /* Receive Unicast Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRPPP     UNIMAC_MIB_BASE + 0x006c*MIB_STEP   /* Receive PPP Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GRCRC     UNIMAC_MIB_BASE + 0x0070*MIB_STEP   /* Receive CRC Match Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR64      UNIMAC_MIB_BASE + 0x0080*MIB_STEP   /* Transmit 64B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR127     UNIMAC_MIB_BASE + 0x0084*MIB_STEP   /* Transmit 65B to 127B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR255     UNIMAC_MIB_BASE + 0x0088*MIB_STEP   /* Transmit 128B to 255B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR511     UNIMAC_MIB_BASE + 0x008c*MIB_STEP   /* Transmit 256B to 511B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR1023    UNIMAC_MIB_BASE + 0x0090*MIB_STEP   /* Transmit 512B to 1023B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR1518    UNIMAC_MIB_BASE + 0x0094*MIB_STEP   /* Transmit 1024B to 1518B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TRMGV     UNIMAC_MIB_BASE + 0x0098*MIB_STEP   /* Transmit 1519B to 1522B Good VLAN Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR2047    UNIMAC_MIB_BASE + 0x009c*MIB_STEP   /* Transmit 1519B to 2047B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR4095    UNIMAC_MIB_BASE + 0x00a0*MIB_STEP   /* Transmit 2048B to 4095B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_TR9216    UNIMAC_MIB_BASE + 0x00a4*MIB_STEP   /* Transmit 4096B to 9216B Frame Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTPKT     UNIMAC_MIB_BASE + 0x00a8*MIB_STEP   /* Transmit Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTMCA     UNIMAC_MIB_BASE + 0x00ac*MIB_STEP   /* Transmit Multicast Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTBCA     UNIMAC_MIB_BASE + 0x00b0*MIB_STEP   /* Transmit Broadcast Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTXPF     UNIMAC_MIB_BASE + 0x00b4*MIB_STEP   /* Transmit Pause Frame Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTXCF     UNIMAC_MIB_BASE + 0x00b8*MIB_STEP   /* Transmit Control Frame Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTFCS     UNIMAC_MIB_BASE + 0x00bc*MIB_STEP   /* Transmit FCS Error Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTOVR     UNIMAC_MIB_BASE + 0x00c0*MIB_STEP   /* Transmit Oversize Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTDRF     UNIMAC_MIB_BASE + 0x00c4*MIB_STEP   /* Transmit Deferral Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTEDF     UNIMAC_MIB_BASE + 0x00c8*MIB_STEP   /* Transmit Excessive Deferral Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTSCL     UNIMAC_MIB_BASE + 0x00cc*MIB_STEP   /* Transmit Single Collision Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTMCL     UNIMAC_MIB_BASE + 0x00d0*MIB_STEP   /* Transmit Multiple Collision Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTLCL     UNIMAC_MIB_BASE + 0x00d4*MIB_STEP   /* Transmit Late Collision Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTXCL     UNIMAC_MIB_BASE + 0x00d8*MIB_STEP   /* Transmit Excessive Collision Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTFRG     UNIMAC_MIB_BASE + 0x00dc*MIB_STEP   /* Transmit Fragments Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTNCL     UNIMAC_MIB_BASE + 0x00e0*MIB_STEP   /* Transmit Total Collision Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTJBR     UNIMAC_MIB_BASE + 0x00e4*MIB_STEP   /* Transmit Jabber Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTBYT     UNIMAC_MIB_BASE + 0x00e8*MIB_STEP   /* Transmit Byte Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTPOK     UNIMAC_MIB_BASE + 0x00ec*MIB_STEP   /* Transmit Good Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_GTUC      UNIMAC_MIB_BASE + 0x00f0*MIB_STEP   /* Transmit Unicast Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRPKT     UNIMAC_MIB_BASE + 0x0100*MIB_STEP   /* Receive RUNT Packet Counter */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRUND     UNIMAC_MIB_BASE + 0x0104*MIB_STEP   /* Receive RUNT Packet And Contain A Valid FCS */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRFRG     UNIMAC_MIB_BASE + 0x0108*MIB_STEP   /* Receive RUNT Packet And Contain Invalid FCS or Alignment Error */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRBYT     UNIMAC_MIB_BASE + 0x010c*MIB_STEP   /* Receive RUNT Packet Byte Counter */
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_CNTRL UNIMAC_MIB_BASE + 0x0140*MIB_STEP   /* MIB Control Register */
+#else
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_CNTRL UNIMAC_MIB_BASE + 0x0180*MIB_STEP   /* MIB Control Register */
+#endif
 
 #else /* BRCM_64B_UMAC_MIB */
 
@@ -302,29 +305,20 @@ extern uint32_t top_offset;
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRFRG_UPPER     UNIMAC_MIB_BASE + 0x0214    /* Receive RUNT Packet And Contain Invalid FCS or Alignment Error */
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRBYT           UNIMAC_MIB_BASE + 0x0218    /* Receive RUNT Packet Byte Counter */
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_RRBYT_UPPER     UNIMAC_MIB_BASE + 0x021c    /* Receive RUNT Packet Byte Counter */
-
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_CNTRL       UNIMAC_MIB_BASE + 0x0280    /* MIB Control Register */
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_READ        UNIMAC_MIB_BASE + 0x0284    /* MIB read data */
-#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_WRITE       UNIMAC_MIB_BASE + 0x0288    /* MIB read data */
+#define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_WRITE      UNIMAC_MIB_BASE + 0x0288    /* MIB read data */
 
-#if defined(UMAC_32B_WRAP)
-#define UMAC_B64_BIT_HI     32
-#define UMAC_B64_BIT_LO     32
-#else
-#define UMAC_B64_BIT_HI     48
-#define UMAC_B64_BIT_LO     40
-#endif
 #endif /* !BRCM_64B_UMAC_MIB */
 
 #if defined(CONFIG_BCM947622)
 #define UNIMAC_RXERR_MASK(e)                               (UNIMAC_TOP_BASE + 0x0024 + UNIMAC_CONF_INSTANCE_OFFSET(e))
 #define UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE                     UNIMAC_TOP_BASE + 0x0028    /* Value by MIB to differentiate regular and oversized packets */
 
-#elif defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-      defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM96855)
+#elif defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #define UNIMAC_RXERR_MASK(e)                               (UNIMAC_CFG_BASE + 0x0784 + UNIMAC_CONF_INSTANCE_OFFSET(e))
 #define UNIMAC_XIB_CTRL                                     UNIMAC_CFG_BASE + 0x0740    /* XIB Control Register */
-#define XIB_CTRL_STRICT_PREAMBLE_DIS                        (1<<18)
+#define     XIB_CTRL_STRICT_PREAMBLE_DIS                    (1<<18)
 #define UNIMAC_TOPCTRL_MIB_MAX_PKT_SIZE                     UNIMAC_CFG_BASE + 0x0788    /* Value by MIB to differentiate regular and oversized packets */
 #define UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2              UNIMAC_TOP_BASE + 0x0008    /* UNIMAC_EXT_CFG2 Register */
 
@@ -340,8 +334,7 @@ extern uint32_t top_offset;
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_HD_BKP_CNTL_ipg_config_rx_SHIFT         2
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_HD_BKP_CNTL_hd_fc_ena_MASK              0x00000001
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_HD_BKP_CNTL_hd_fc_ena_SHIFT             0
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM96855)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_eth_speed_bit2_MASK                 0x80000000
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_eth_speed_bit2_SHIFT                31
 #endif
@@ -353,10 +346,12 @@ extern uint32_t top_offset;
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_rmt_loop_ena_SHIFT                  25
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_cntl_frm_ena_MASK                   0x00800000
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_cntl_frm_ena_SHIFT                  23
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_sw_override_rx_MASK                 0x00040000
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_sw_override_rx_SHIFT                18
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_sw_override_tx_MASK                 0x00020000
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_sw_override_tx_SHIFT                17
+#endif
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_lcl_loop_ena_MASK                   0x00008000
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_lcl_loop_ena_SHIFT                  15
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_CMD_sw_reset_MASK                       0x00002000
@@ -392,7 +387,7 @@ extern uint32_t top_offset;
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_PAUSE_QUNAT_pause_quant_MASK            0x0000ffff
 #define UNIMAC_CONFIGURATION_UMAC_0_RDP_PAUSE_QUNAT_pause_quant_SHIFT           0
 
-#define UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT          (1 << 16)
+#define UNIMAC_TOP_UNIMAC_MISC_UNIMAC_EXT_CFG2_BACKPRESSURE_ENABLE_INT          1 << 16
 
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_CNTRL_rx_cnt_st_MASK      0x00000001
 #define UNIMAC_CONFIGURATION_UMAC_MIB_0Module_RDP_MIB_CNTRL_rx_cnt_st_SHIFT     0
@@ -630,7 +625,7 @@ typedef struct
 	uint32_t	tx_addr_ins:1;          //b09
 	/* Ignored when RTH_SPEED[1]==1, gigabit mode. 1: half duplex 0: full duplex Reset value is 0x0.*/
 	uint32_t	hd_ena:1;               //b10
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)  || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    rx_low_latency_en:1;    //b11
     uint32_t    overflow_en:1;          //b12
 #else
@@ -639,7 +634,7 @@ typedef struct
 #endif
 	/*RX and RX engines are put in reset. 0: come out of SW reset.Reset value is 0x0. */
 	uint32_t	sw_reset:1;             //b13
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    fcs_corrupt_urun_en:1;  //b14
 #else 
 	/*Reserved bit must be written with 0.  A read returns an unknown value. */
@@ -647,11 +642,11 @@ typedef struct
 #endif
 	/*Enable GMII/MII loopback 1: Loopback enabled. 0: Normal operation.Reset value is 0x0. */
 	uint32_t 	lcl_loop_ena:1;         //b15
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM96855)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    mac_loop_con:1;         //b16
     uint32_t    sw_override_tx:1;       //b17
     uint32_t    sw_override_rx:1;       //b18
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    oob_efc_mode:1;         //b19
     uint32_t    bypass_oob_efc_sync:1;  //b20
 #else
@@ -673,7 +668,7 @@ typedef struct
 	uint32_t	no_lgth_check:1;        //b24
 	/*Enable remote loopback at the fifo system side. 0: Normal operation.Reset value is 0x0. */
 	uint32_t	rmt_loop_ena:1;         //b25
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    reserved26:1;
     uint32_t    fd_tx_urun_fix_en:1;    //b27
 #else
@@ -684,7 +679,7 @@ typedef struct
 #endif
 	/*Ignore TX PAUSE frame transmit request.Reset value is 0x0. */
 	uint32_t	tx_pause_ignore:1;      //b28
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    oob_efc_disab:1;        //b29
 #else
 	/*	This mode only works in auto-config mode: 
@@ -694,8 +689,7 @@ typedef struct
 #endif
 	/*Disable RX side RUNT filtering. 0: Enable  RUNT filtering.Reset value is 0x0. */
 	uint32_t	runt_filter_dis:1;      //b30
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM96855)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     uint32_t    eth_speed_bit2:1;       //b31
 #else
 	/*Reserved bit must be written with 0.  A read returns an unknown value.*/
@@ -721,8 +715,7 @@ typedef struct
 
 }S_UNIMAC_STAT_REG;
 
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
-    defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)  || defined(CONFIG_BCM96855)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 typedef struct
 {
     uint32_t    max_pkt_size:14;

@@ -40,49 +40,25 @@ written consent.
 #include <asm/cacheflush.h>
 #include <asm/smp_plat.h>
 #include <linux/version.h>
-#include <linux/of_address.h>
-#include <linux/of.h>
+
+/*
+#include <asm/mach-types.h>
+#ifdef CONFIG_PLAT_CA9_MPCORE
+#include <plat/ca9mpcore.h>
+#endif
+#include <plat/bsp.h>
+#include <mach/hardware.h>
+*/
 #include <bcm_arm_smp.h>
+#include <bcm_map_part.h>
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)
 #define __cpuinit
 #endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
-volatile int pen_release=-1;
-#endif
-
 extern void platform_secondary_startup(void);
 
 static DEFINE_RAW_SPINLOCK(boot_lock);
-
-#ifdef CONFIG_BCM_CA9_MPCORE
-void __iomem *scu_base = NULL;
-
-void __iomem * scu_base_addr(void)
-{
-	struct device_node *np;
-
-	if (scu_base)
-		return scu_base;
-
-	np = of_find_compatible_node(NULL, NULL, "arm,cortex-a9-scu");
-	if (np) {
-		scu_base = of_iomap(np, 0);
-		of_node_put(np);
-	} else {
-		pr_err("scu arm,cortex-a9-scu node not found!\n");
-		return NULL;
-	}
-
-	if (IS_ERR_OR_NULL(scu_base)) {
-		pr_warn("Failed to map scu base addr 0x%px\n", scu_base);
-		scu_base = NULL;
-	}
-
-	return scu_base;
-}
-#endif
 
 /* write pen_release in a way that is guaranteed to be visible to all
  * observers, irrespective of whatever they'are taking part in coherency
@@ -115,25 +91,6 @@ static void __cpuinit platform_secondary_init(unsigned int cpu)
 static int __cpuinit platform_boot_secondary(unsigned int cpu, struct task_struct *idle)
 {
 	unsigned long timeout;
-	struct device_node *dn;
-	u32 addr;
-	void __iomem *reg;
-
-	dn = of_get_cpu_node(cpu, NULL);
-	if (dn && of_property_read_u32(dn, "cpu-release-addr", &addr) == 0) {
-		reg = ioremap((resource_size_t)addr, 4);
-		of_node_put(dn);
-		if (reg == NULL)
-			return -ENOMEM;
-
-		/* covert the virtual starting address into physical, then
-		 * write it to register for the bootloader to read from */
-		writel(virt_to_phys(platform_secondary_startup), reg);
-		iounmap(reg);
-	} else {
-		pr_err("CPU %d: missing or invalid smp-release-addr property\n", cpu);
-		return -EINVAL;
-	}
 
 	/*
 	 * set synchronisation state between this boot processor
@@ -176,18 +133,45 @@ static int __cpuinit platform_boot_secondary(unsigned int cpu, struct task_struc
 	return pen_release != -1 ? -ENOSYS : 0;
 }
 
+#ifdef CONFIG_PLAT_CA9_MPCORE
+static void __init platform_smp_init_cpus(void)
+{
+    void __iomem *scu_base = scu_base_addr();
+    unsigned int i, ncores;
+
+    ncores = scu_base ? scu_get_core_count(scu_base) : 1;
+
+	/* sanity check */
+	if (ncores > nr_cpu_ids) {
+		pr_warn("SMP: %u cores greater than maximum (%u), clipping\n",
+			ncores, nr_cpu_ids);
+		ncores = nr_cpu_ids;
+	}
+
+	for (i = 0; i < ncores; i++)
+		set_cpu_possible(i, true);
+}
+#endif
+
 static void __init platform_smp_prepare_cpus(unsigned int max_cpus)
 {
 	/*
 	 * Initialise the SCU and wake up the secondary core using
 	 * wakeup_secondary().
 	 */
-#ifdef CONFIG_BCM_CA9_MPCORE
+#ifdef CONFIG_PLAT_CA9_MPCORE
 	scu_enable(scu_base_addr());
 #endif
+
+    /* 1) covert the virtual starting address into physical, then
+       * write it to register for the bootloader to read from */
+    GPIO->GeneralPurpose = virt_to_phys(platform_secondary_startup);
 }
 
 struct smp_operations bcm_smp_ops __initdata = {
+#ifdef CONFIG_PLAT_CA9_MPCORE
+	.smp_init_cpus		= platform_smp_init_cpus,
+#endif
 	.smp_prepare_cpus	= platform_smp_prepare_cpus,
 	.smp_secondary_init	= platform_secondary_init,
 	.smp_boot_secondary	= platform_boot_secondary,

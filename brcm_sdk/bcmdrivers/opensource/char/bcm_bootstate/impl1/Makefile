@@ -4,8 +4,8 @@
 
 obj-$(CONFIG_BCM_BOOTSTATE) += bcm_bootstate.o
 
-ccflags-y += -I. -I$(src)/../include/
-ccflags-y += -Werror -Wfatal-errors
+EXTRA_CFLAGS += -I. -I$(src)/../include/
+EXTRA_CFLAGS += -Werror -Wfatal-errors
 
 clean:
 	rm -f core *.ko *.o *.a *.s

@@ -52,8 +52,23 @@ written consent.
 #define I2S_TX_SCLKS_PER_1FS_DIV32_MASK  ( 0x0f<<I2S_TX_SCLKS_PER_1FS_DIV32_SHIFT )
 #define CLK_DENOM                        0x0000FFFF
 
+#if (CONFIG_BRCM_CHIP_REV == 0x63158A0)
+#define CLK_SRC_PLL                      3
+#define CLK_SRC_MASK                     0x00030000
+#define CLK_SRC_SHIFT                    16
+#define CLK_DIV_RST_N                    ( 1 << 1 )    
+#define NTR_REET_REG                     ( 0x0000 )
+#define NTR_CLK_I2S_PRGDIVCFG1           ( 0x0000 )
+#define NTR_CLK_I2S_PRGDIVCFG2           ( 0x0000 )
+#define CLK_SEL_SHIFT                    29
+#define NTR_CLK_SEL_MASK                 (7 << CLK_SEL_SHIFT )
+#define CLK_DIV_MASK                     0x0FFFFFFF
+#define CLK_SEL_250MHZ_SYNCE_PLL         ( 0x0000 )
+#define CLK_DENOM_MASK                   0x0000FFFF
+#else
 #define CLK_DENOM_MASK                   0xFFFFFFFF
 #define CLK_NOMIN_MASK                   0xFFFFFFFF
+#endif
 #define CLK_NUMERATOR(x,y)              ( y <= 48000 ? ( x*CLK_DENOM/1024/y ):( x*CLK_DENOM/128/y ) )/* based on denominator=65535 */
 
 
@@ -82,8 +97,22 @@ static int bcm_i2s_clk_set_rate(struct clk_hw *hw, unsigned long rate, unsigned 
    regmap_update_bits(pdata->regmap_i2scfg,I2S_TX_CFG, I2S_TX_SCLKS_PER_1FS_DIV32_MASK, I2S_TX_64BITS_PERFRAME ); 
    regmap_update_bits(pdata->regmap_i2scfg,I2S_TX_CFG, I2S_TX_MCLK_RATIO_MASK, 
                                            (rate <= 48000 ? 8 : 1) << I2S_TX_MCLK_RATIO_SHIFT);    
+#if (CONFIG_BRCM_CHIP_REV == 0x63158A0)
+   regmap_update_bits(pdata->regmap_reset, NTR_REET_REG, CLK_DIV_RST_N, 0 );  // Low
+   regmap_update_bits(pdata->regmap_reset, NTR_REET_REG, CLK_DIV_RST_N, CLK_DIV_RST_N ); //High 
+   regmap_update_bits(pdata->regmap_numer, NTR_CLK_I2S_PRGDIVCFG1, 
+                                           NTR_CLK_SEL_MASK | CLK_DIV_MASK, 
+                                           (CLK_SEL_250MHZ_SYNCE_PLL << CLK_SEL_SHIFT) |
+                                           (CLK_NUMERATOR(parent_rate,rate) & CLK_DIV_MASK) );
+   regmap_update_bits(pdata->regmap_denom, NTR_CLK_I2S_PRGDIVCFG2, 
+                                           CLK_DENOM_MASK, 
+                                           CLK_DENOM & CLK_DENOM_MASK );
+   regmap_update_bits(pdata->regmap_i2scfg,I2S_TX_CFG, CLK_SRC_MASK,
+                                           CLK_SRC_PLL << CLK_SRC_SHIFT);
+#else
    regmap_update_bits(pdata->regmap_i2scfg,I2S_CLKDENOM_CFG, CLK_DENOM_MASK,CLK_DENOM);
    regmap_update_bits(pdata->regmap_i2scfg,I2S_CLKNUMER_CFG, CLK_NOMIN_MASK,CLK_NUMERATOR(parent_rate,rate));
+#endif
                                            
    return 0;
 }
@@ -95,7 +124,12 @@ static unsigned long bcm_i2s_clk_recalc_rate(struct clk_hw *hw, unsigned long pa
    struct clk_i2s_data *pdata = i2s->i2s_data;
    unsigned int numerator,mclk_rate;
 
+#if (CONFIG_BRCM_CHIP_REV == 0x63158A0)
+   regmap_read(pdata->regmap_numer, NTR_CLK_I2S_PRGDIVCFG1,&numerator);
+   numerator   = numerator   & CLK_DIV_MASK;
+#else
    regmap_read(pdata->regmap_i2scfg,I2S_CLKNUMER_CFG, &numerator);
+#endif
 
    regmap_read(pdata->regmap_i2scfg,I2S_TX_CFG, &mclk_rate);
    mclk_rate = ( mclk_rate & I2S_TX_MCLK_RATIO_MASK ) >> I2S_TX_MCLK_RATIO_SHIFT;

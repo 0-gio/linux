@@ -30,6 +30,7 @@ written consent.
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#define printk printk
 
 #include "pmc_drv.h"
 #include "pmc_xrdp.h"
@@ -90,7 +91,7 @@ int pmc_xrdp_init(void)
         }
     }
 
-#if defined(CONFIG_BCM96858)
+#if IS_BCMCHIP(6858)
     apply_ubus_credit_each_master(UBUS_PORT_ID_QM);
     apply_ubus_credit_each_master(UBUS_PORT_ID_DQM);
     apply_ubus_credit_each_master(UBUS_PORT_ID_NATC);
@@ -104,7 +105,7 @@ int pmc_xrdp_init(void)
     ubus_master_rte_cfg();
 #endif
 
-#if defined(CONFIG_BCM963158)
+#if IS_BCMCHIP(63158)
     apply_ubus_credit_each_master(UBUS_PORT_ID_QM);
     apply_ubus_credit_each_master(UBUS_PORT_ID_DQM);
     apply_ubus_credit_each_master(UBUS_PORT_ID_NATC);
@@ -128,9 +129,6 @@ int pmc_xrdp_init(void)
 #ifdef UBUS_PORT_ID_DMA2
     ubus_cong_threshold_wr(UBUS_PORT_ID_DMA2, 0);
 #endif
-#ifdef UBUS_PORT_ID_DMA3
-    ubus_cong_threshold_wr(UBUS_PORT_ID_DMA3, 0);
-#endif
     ubus_cong_threshold_wr(UBUS_PORT_ID_RQ0, 0);
 #ifdef UBUS_PORT_ID_RQ1
     ubus_cong_threshold_wr(UBUS_PORT_ID_RQ1, 0);
@@ -144,12 +142,6 @@ int pmc_xrdp_init(void)
 #ifdef UBUS_PORT_ID_SWH
     ubus_cong_threshold_wr(UBUS_PORT_ID_SWH, 0);
 #endif
-#ifdef UBUS_PORT_ID_XRDP_BUFF
-    ubus_cong_threshold_wr(UBUS_PORT_ID_XRDP_BUFF, 0);
-#endif
-#ifdef UBUS_PORT_ID_QM
-    ubus_cong_threshold_wr(UBUS_PORT_ID_QM, 0);
-#endif
 #endif // #ifdef CONFIG_BCM_UBUS4_DCM
 
     return status;
@@ -160,7 +152,7 @@ int pmc_xrdp_shutdown(void)
     int status = 0;
     int i;
 
-    for (i = 0; i < sizeof(xrdp_pmb)/sizeof(pmb_init_t);i++)
+    for (i = 0; i <= sizeof(xrdp_pmb)/sizeof(pmb_init_t);i++)
     {
         status =  PowerOffDevice(xrdp_pmb[i].pmb_addr, 0);
         if(status)

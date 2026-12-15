@@ -42,8 +42,6 @@
 #include <proc_cmd.h>
 #include <linux/rtnetlink.h>
 
-extern enetx_port_t *root_sw;
-
 static enum
 {
     FUNC_NONE,
@@ -85,28 +83,26 @@ inline int enetx_rx_isr(enetx_channel *chan)
     return 0;
 }
 
-netdev_tx_t enet_xmit_ingress(pNBuff_t pNBuff, bdmf_object_handle port_obj, uint32_t flow_id)
+netdev_tx_t enet_xmit_ingress(pNBuff_t pNBuff, uint32_t port_id, uint32_t flow_id)
 {
-    bdmf_boolean is_wan;
-    rdpa_port_type type;    
     rdpa_cpu_tx_info_t info = {};
 
     info.method = rdpa_cpu_tx_ingress;
-    info.port_obj = port_obj;
+    info.port = port_id;
     info.cpu_port = rdpa_cpu_host;
     info.drop_precedence = 0;
     info.flags = 0;
 
-    if (rdpa_port_is_wan_get(port_obj, &is_wan))
-        return BDMF_ERR_INTERNAL;
-
-    if (rdpa_port_type_get(port_obj, &type))
-        return BDMF_ERR_INTERNAL;
-
-    if (is_wan && (type != rdpa_port_emac))
+    if (rdpa_if_is_wan(port_id))
         info.x.wan.flow = flow_id;
 
     return rdpa_cpu_send_sysb(pNBuff, &info);
+}
+
+static inline void _free_fkb(FkBuff_t *fkb)
+{
+    fkb_flush(fkb, fkb->data, fkb->len, FKB_CACHE_FLUSH);
+    enetxapi_fkb_databuf_recycle(fkb, (void *)(fkb->recycle_context));
 }
 
 extern struct sk_buff *skb_header_alloc(void);
@@ -122,8 +118,8 @@ static inline struct sk_buff *rx_skb(FkBuff_t *fkb, enetx_rx_info_t *rx_info)
         return NULL;
     }
     skb_headerinit((BCM_PKT_HEADROOM + rx_info->data_offset), 
-#if defined(CC_VARIABLE_LENGTH_PKTBUF)
-            SKB_DATA_ALIGN(fkb->len + BCM_SKB_TAILROOM),
+#if defined(CC_NBUFF_FLUSH_OPTIMIZATION)
+            SKB_DATA_ALIGN(fkb->len + BCM_SKB_TAILROOM + rx_info->data_offset),
 #else
             BCM_MAX_PKT_LEN - rx_info->data_offset,
 #endif
@@ -134,30 +130,22 @@ static inline struct sk_buff *rx_skb(FkBuff_t *fkb, enetx_rx_info_t *rx_info)
     skb->recycle_flags &= SKB_NO_RECYCLE; /* no skb recycle,just do data recyle */
     skb->recycle_flags |= rx_info->extra_skb_flags;
 
-    nbuff_set_priority(skb, nbuff_get_priority(fkb));
+    skb->priority = fkb->priority;
 
     return skb;
 }
 
-static netdev_tx_t enet_xmit_egress(pNBuff_t pNBuff, bdmf_object_handle port_obj, uint32_t flow_id, int egress_queue)
+static netdev_tx_t enet_xmit_egress(pNBuff_t pNBuff, uint32_t port_id, uint32_t flow_id, int egress_queue)
 {
-    bdmf_boolean is_wan;
-    rdpa_port_type type;    
     rdpa_cpu_tx_info_t info = {};
 
     info.method = rdpa_cpu_tx_port;
-    info.port_obj = port_obj;
+    info.port = port_id;
     info.cpu_port = rdpa_cpu_host;
     info.drop_precedence = rdpa_discard_prty_low;
     info.flags = 0;
 
-    if (rdpa_port_is_wan_get(port_obj, &is_wan))
-        return BDMF_ERR_INTERNAL;
-
-    if (rdpa_port_type_get(port_obj, &type))
-        return BDMF_ERR_INTERNAL;
-
-    if (is_wan && (type != rdpa_port_emac))
+    if (rdpa_if_is_wan(port_id))
     {
         info.x.wan.flow = flow_id;
         info.x.wan.queue_id = egress_queue;
@@ -166,17 +154,16 @@ static netdev_tx_t enet_xmit_egress(pNBuff_t pNBuff, bdmf_object_handle port_obj
     {
         info.x.lan.queue_id = egress_queue;
     }
+
     return rdpa_cpu_send_sysb(FKBUFF_2_PNBUFF(pNBuff), &info);
 }
 
-static int g_proxy_egress_flow_id, g_proxy_egress_egress_queue;
-static int g_inject_flow_id;
-static bdmf_object_handle g_inject_port_obj = NULL;
-static bdmf_object_handle g_proxy_egress_port_obj = NULL;
+static int g_proxy_egress_port_id, g_proxy_egress_flow_id, g_proxy_egress_egress_queue;
+static int g_inject_src_port, g_inject_flow_id;
 
 static inline int proxy_egress(FkBuff_t *fkb, enetx_rx_info_t *rx_info)
 {
-    return enet_xmit_egress(fkb, g_proxy_egress_port_obj, g_proxy_egress_flow_id, g_proxy_egress_egress_queue);
+    return enet_xmit_egress(fkb, g_proxy_egress_port_id, g_proxy_egress_flow_id, g_proxy_egress_egress_queue);
 }
 
 /* Read up to budget packets from queue.
@@ -186,25 +173,13 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
     int rc, count = 0;
     FkBuff_t *fkb;
     struct sk_buff *skb;
-    enetx_rx_info_t rx_info={};
-    enetx_port_t *port;
+    enetx_rx_info_t rx_info;
 
     do
     {
         rc = enetxapi_rx_pkt(hw_q_id, &fkb, &rx_info);
         if (unlikely(rc))
             continue;
-
-        rcu_read_lock();
-        root_sw->s.ops->mux_port_rx(root_sw, &rx_info, fkb, &port);
-        rcu_read_unlock();
-        if (unlikely(!port) && (g_func == FUNC_PROXY_INGRESS))
-        {
-            printk("enet_ingress: %s: failed to get port\n", __FUNCTION__);
-            _free_fkb(fkb);
-            count++;
-            continue;
-        }
 
         switch (g_func)
         {
@@ -216,7 +191,7 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
                      * i.e learn MAC; etc
                      */
 
-                enet_xmit_ingress(skb, port->priv, rx_info.flow_id);
+                    enet_xmit_ingress(skb, rx_info.src_port, rx_info.flow_id);
                 }
                 break;
             case FUNC_INJECT:
@@ -235,7 +210,7 @@ static inline int rx_pkt_from_q(int hw_q_id, int budget)
                 rc = proxy_egress(fkb, &rx_info);
                 break;
             default:
-                printk("enet_ingress: %s: cmd not supported \n", __FUNCTION__);
+                printk("enet_ingress: %s: function undefined\n", __FUNCTION__);
                 _free_fkb(fkb);
         }
 
@@ -373,7 +348,7 @@ static netdev_tx_t inject_xmit(struct sk_buff *skb, struct net_device *dev)
         return NETDEV_TX_OK;
     }
 
-    rc = enet_xmit_ingress(skb, g_inject_port_obj, g_inject_flow_id);
+    rc = enet_xmit_ingress(skb, g_inject_src_port, g_inject_flow_id);
     if (rc)
         return NETDEV_TX_BUSY;
 
@@ -409,11 +384,7 @@ static int inject_init(void)
     }
     
     rtnl_lock();
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
-    dev_open(inject_dev, NULL);
-#else
     dev_open(inject_dev);
-#endif
     rtnl_unlock();
 
     return ret;
@@ -433,14 +404,14 @@ static struct proc_dir_entry *cmd_proc_file;
 static int proc_cmd_help(int argc, char *argv[])
 {
 #define P(x) printk(x"\n")
-    P("proxy_egress: Forward packets RXQ[1] -> TX egress <dest_port_name> <flow_id> <queue_id>");
+    P("proxy_egress: Forward packets RXQ[1] -> TX egress <dest_rdpa_if> <flow_id> <queue_id>");
     P("--------------------------------------------------------------");
-    P("Example for proxy mirroring rx of eth1 to eth0:");
-    P("  echo proxy_egress eth0 0 0 > /proc/driver/enet_ingress/cmd");
+    P("Example for proxy mirroring rx of LAN1 to LAN0:");
+    P("  echo proxy_egress 3 0 0 > /proc/driver/enet_ingress/cmd");
     P("  brctl delif br0 eth0.0");
     P("  bs /b/c system cpu_reason_to_tc[cpu_mirroring]=1");
     P("  bs /b/c system cfg={options=0x8}");
-    P("  bs /b/c port/name=eth1 mirror_cfg={rx_dst_port={port/name=cpu}}");
+    P("  bs /b/c port/index=lan1 mirror_cfg={rx_dst_port={port/index=cpu0}}");
     P("");
     P("");
     P("proxy_ingress: Forward packets RXQ[1] -> TX ingress (from packet src port)");
@@ -448,11 +419,11 @@ static int proc_cmd_help(int argc, char *argv[])
     P("echo proxy_ingress > /proc/driver/enet_ingress/cmd");
     P("");
     P("");
-    P("inject_ingress: Linux interface ingress -> TX ingress <rdpa_if> <src_port_name> <redirect>");
+    P("inject_ingress: Linux interface ingress -> TX ingress <rdpa_if> <flow_id> <redirect>");
     P("proxy_inject: Forward RXQ[1] -> Linux interface ingress");
     P("--------------------------------------------------------------------");
-    P("Example for injecting packets to from eth0:");
-    P("  echo inject eth0 0 > /proc/driver/enet_ingress/cmd");
+    P("Example for injecting packets to from LAN0:");
+    P("  echo inject 3 0 > /proc/driver/enet_ingress/cmd");
     P("  tcpdump -nei inject &");
     P("  sendpackets -i inject -t 100000 -c1 -p aabbccddeeff000102030405060708090a");
     P("");
@@ -463,62 +434,53 @@ static int proc_cmd_help(int argc, char *argv[])
 
 static int proc_cmd_inject(int argc, char *argv[])
 {
-    int flow_id,  rc = -1;
+    int port_id, flow_id;
 
     if (argc != 3)
-        goto Exit;
+        goto Error;
 
-    rc = rdpa_port_get(argv[1], &g_inject_port_obj);
-    if (rc)
-        goto Exit;
+    if (kstrtos32(argv[1], 10, &port_id))
+        goto Error;
 
     if (kstrtos32(argv[2], 10, &flow_id))
-    {
-        rc = -1;
-        goto Exit;
-    }
+        goto Error;
 
+    g_inject_src_port = port_id;
     g_inject_flow_id = flow_id;
     g_func = FUNC_INJECT;
 
-Exit:
-    if (g_inject_port_obj)
-        bdmf_put(g_inject_port_obj);
+    return 0;
 
-    if (rc)
-        printk("Usage: inject <src_port_name> <flow_id>\n");
+Error:
+    printk("Usage: inject <src_rdpa_if> <flow_id>\n");
     return 0;
 }
 
 static int proc_cmd_proxy_egress(int argc, char *argv[])
 {
-    int flow_id, queue_id,  rc = -1;
+    int port_id, flow_id, queue_id;
 
     if (argc != 4)
-        goto Exit;
+        goto Error;
 
-    rc = rdpa_port_get(argv[1], &g_proxy_egress_port_obj);
-    if (rc)
-        goto Exit;
+    if (kstrtos32(argv[1], 10, &port_id))
+        goto Error;
 
     if (kstrtos32(argv[2], 10, &flow_id))
-        goto Exit;
+        goto Error;
     
     if (kstrtos32(argv[3], 10, &queue_id))
-        goto Exit;
+        goto Error;
 
+    g_proxy_egress_port_id = port_id;
     g_proxy_egress_flow_id = flow_id;
     g_proxy_egress_egress_queue = queue_id;
     g_func = FUNC_PROXY_EGRESS;
 
+    return 0;
 
-Exit:
-    if (g_proxy_egress_port_obj)
-        bdmf_put(g_proxy_egress_port_obj);
-
-    if (rc)
-        printk("Usage: proxy_egress <dest_port_name> <flow_id> <queue_id>\n");
-
+Error:
+    printk("Usage: proxy_egress <dest_rdpa_if> <flow_id> <queue_id>\n");
     return 0;
 }
 
@@ -666,11 +628,11 @@ int is_pkt_ptp_1588(pNBuff_t pNBuff, rdpa_cpu_tx_info_t *info, char **ptp_offset
     return 0;
 }
 
-int ptp_1588_cpu_send_sysb(bdmf_sysb sysb, rdpa_cpu_tx_info_t *info, char *ptp_header, enetx_port_t *enetx_port_p)
+int ptp_1588_cpu_send_sysb(bdmf_sysb sysb, rdpa_cpu_tx_info_t *info, char *ptp_header)
 {
     return 0;
 }
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
+#if defined(CONFIG_NET_SWITCHDEV)
 int runner_port_attr_get(struct net_device *dev, struct switchdev_attr *attr)
 {
     return 0;
@@ -680,6 +642,3 @@ int runner_port_attr_set(struct net_device *dev, const struct switchdev_attr *at
     return 0;
 }
 #endif /* CONFIG_NET_SWITCHDEV */
-#ifdef CONFIG_BCM_MACSEC
-const struct macsec_ops enet_macsec_ops = {};
-#endif

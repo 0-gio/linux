@@ -40,56 +40,26 @@
 #include "BPCM.h"
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/of_fdt.h>
-#include <linux/libfdt.h>
-#include <linux/of_irq.h>
-#include <dt-bindings/interrupt-controller/arm-gic.h>
-#include "bcm_strap_drv.h"
 
-#ifdef  CONFIG_BRCM_IKOS
-#define PMC_RESOURCE_PRINT(fmt, ...)
-#else
-#define PMC_RESOURCE_PRINT(fmt, ...) printk(fmt, ##__VA_ARGS__)
-#endif
-
-int __init bcm_pmc_early_scan_dt(unsigned long node, const char *uname, int depth, void *data);
 struct g_pmc_t *g_pmc = NULL;
 
-static int __init fdt_get_reg_prop(unsigned long node, int index, uint64_t* base, uint64_t* size)
+static int __init fdt_get_memory_prop(unsigned long node, int index, uint64_t* base, uint64_t* size)
 {
-    const __be32 *endp, *reg, *as;
-    int regsize, offset, addr_cells, size_cells;
+    const __be32 *endp;
+    const __be32 *reg;
+    int regsize;
     int idx = 0;
-    uint64_t value;
 
     reg = of_get_flat_dt_prop(node, "reg", &regsize);
     if (reg == NULL)
         return 0;
     endp = reg + (regsize / sizeof(__be32));
-
-    offset = fdt_parent_offset(initial_boot_params, node);
-    as = of_get_flat_dt_prop(offset, "#size-cells", NULL);
-    if (as)
-        size_cells = be32_to_cpup(as);
-    else
-        size_cells = dt_root_size_cells;
-
-    as = of_get_flat_dt_prop(offset, "#address-cells", NULL);
-    if (as)
-        addr_cells = be32_to_cpup(as);
-    else
-        addr_cells = dt_root_addr_cells;
-
-    while ((endp - reg) >= (addr_cells + size_cells))
+    while ((endp - reg) >= (dt_root_addr_cells + dt_root_size_cells))
     {
-        value = dt_mem_next_cell(addr_cells, &reg);
-        if (base)
-            *base = value;
-        value = dt_mem_next_cell(size_cells, &reg);
-        if (size)
-            *size = value;
+        *base = dt_mem_next_cell(dt_root_addr_cells, &reg);
+        *size = dt_mem_next_cell(dt_root_size_cells, &reg);
         if (idx == index)
             return 1;
 
@@ -107,9 +77,6 @@ static int __init fdt_get_resource_byname(unsigned long node, const char *name, 
     int found = 0;
 
     resource_name = of_get_flat_dt_prop(node, "reg-names", &ret_size);
-    if (!resource_name)
-        return -ENODEV;
-
     while (ret_size > 0)
     {
         if (strncmp(resource_name, name, ret_size) == 0)
@@ -124,14 +91,7 @@ static int __init fdt_get_resource_byname(unsigned long node, const char *name, 
     if (!found)
         return -ENODEV;
 
-    *base = of_flat_dt_translate_address_idx(node, idx);
-    if (*base == OF_BAD_ADDR)
-    {
-        printk("Failed to translate %s base address\n", name);
-        return -ENXIO;
-    }
-
-    found = fdt_get_reg_prop(node, idx, NULL, size);
+    found = fdt_get_memory_prop(node, idx, base, size);
     if (!found)
         return -EINVAL;
 
@@ -145,9 +105,12 @@ static void pmc_1_x_unmap(struct g_pmc_t *g_pmc)
 
     if (!IS_ERR_OR_NULL(g_pmc->procmon_base))
         iounmap(g_pmc->procmon_base);
+
+    if (!IS_ERR_OR_NULL(g_pmc->strap))
+        iounmap(g_pmc->strap);
 }
 
-static __init int dt_parse_1_x(unsigned long node, struct g_pmc_t *g_pmc)
+static int __init dt_parse_1_x(unsigned long node, struct g_pmc_t *g_pmc)
 {
     int ret;
     uint64_t base, size;
@@ -168,7 +131,7 @@ static __init int dt_parse_1_x(unsigned long node, struct g_pmc_t *g_pmc)
         return -ENXIO;
     }
 
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->pmc_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->pmc_base, size);
     ret = fdt_get_resource_byname(node, "procmon", &base, &size);
     if (ret)
     {
@@ -182,10 +145,24 @@ static __init int dt_parse_1_x(unsigned long node, struct g_pmc_t *g_pmc)
         printk("Failed to map the procmon resource\n");
         return -ENXIO;
     }
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->procmon_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->procmon_base, size);
 
-    g_pmc->strap = bcm_strap_get_val();
+#if defined(MISC_STRAP_BUS_PMC_ROM_BOOT)
+    ret = fdt_get_resource_byname(node, "strap", &base, &size);
+    if (ret)
+    {
+        printk("Failed to find starp resource\n");
+        return ret;
+    }
 
+    g_pmc->strap = ioremap(base, size);
+    if (IS_ERR(g_pmc->strap)) 
+    {
+        printk("Failed to map the strap resource\n");
+        return -ENXIO;
+    }
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->strap, size);
+#endif
     return 0;
 }
 
@@ -206,7 +183,7 @@ static void pmc_3_x_unmap(struct g_pmc_t *g_pmc)
 #endif
 }
 
-static __init int dt_parse_3_x(unsigned long node, struct g_pmc_t *g_pmc)
+static int __init dt_parse_3_x(unsigned long node, struct g_pmc_t *g_pmc)
 {
     int ret;
     uint64_t base, size;
@@ -226,7 +203,7 @@ static __init int dt_parse_3_x(unsigned long node, struct g_pmc_t *g_pmc)
         printk("Failed to map the pmc resource\n");
         return -ENXIO;
     }
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->pmc_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->pmc_base, size);
 
     ret = fdt_get_resource_byname(node, "procmon", &base, &size);
     if (ret)
@@ -241,7 +218,7 @@ static __init int dt_parse_3_x(unsigned long node, struct g_pmc_t *g_pmc)
         printk("Failed to map the procmon resource\n");
         return -ENXIO;
     }
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->procmon_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->procmon_base, size);
 
     ret = fdt_get_resource_byname(node, "maestro", &base, &size);
     if (ret)
@@ -256,7 +233,7 @@ static __init int dt_parse_3_x(unsigned long node, struct g_pmc_t *g_pmc)
         printk("Failed to map the maestro resource\n");
         return -ENXIO;
     }
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->maestro_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->maestro_base, size);
 
 #if defined(PMC_LOG_IN_DTCM)
     ret = fdt_get_resource_byname(node, "dtcm", &base, &size);
@@ -272,9 +249,8 @@ static __init int dt_parse_3_x(unsigned long node, struct g_pmc_t *g_pmc)
         printk("Failed to map the dtcm resource\n");
         return -ENXIO;
     }
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->dtcm_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->dtcm_base, size);
 #endif
-
     return 0;
 }
 
@@ -284,7 +260,7 @@ static void pmc_lite_unmap(struct g_pmc_t *g_pmc)
         iounmap(g_pmc->pmc_base);
 }
 
-static __init  int dt_parse_lite(unsigned long node, struct g_pmc_t *g_pmc)
+static int __init dt_parse_lite(unsigned long node, struct g_pmc_t *g_pmc)
 {
     int ret;
     uint64_t base, size;
@@ -304,7 +280,7 @@ static __init  int dt_parse_lite(unsigned long node, struct g_pmc_t *g_pmc)
         printk("Failed to map the pmc resource\n");
         return -ENXIO;
     }
-    PMC_RESOURCE_PRINT("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->pmc_base, size);
+    printk("     0x%016llx 0x%016llx 0x%08llx\n", base, (uint64_t)(uintptr_t)g_pmc->pmc_base, size);
 
     return 0;
 }
@@ -324,7 +300,7 @@ static const struct of_device_id* fdt_match_node(unsigned long node, const struc
     if (!match_table)
         return NULL;
 
-    while (match_table->compatible[0])
+    while (match_table->compatible)
     {
         if (of_flat_dt_is_compatible(node, match_table->compatible))
             return match_table;
@@ -334,16 +310,12 @@ static const struct of_device_id* fdt_match_node(unsigned long node, const struc
     return NULL;
 }
 
-/* Scan function return zero to continue scan the next node and non-zero value
- * stop the scan. Return positive value for successful and otherwise failed case
- */
 int __init bcm_pmc_early_scan_dt(unsigned long node, const char *uname, int depth, void *data)
 {
     const struct of_device_id *match;
     int(*parse_func)(unsigned long, struct g_pmc_t *);
-    int rc = 0;
 
-    if (strncmp(uname, "pmc", strlen(uname)) != 0)
+    if (strncmp(uname, "pmc", 3) != 0)
         return 0;
 
     match = fdt_match_node(node, bcm_pmc_of_match);
@@ -357,44 +329,11 @@ int __init bcm_pmc_early_scan_dt(unsigned long node, const char *uname, int dept
         printk("%s match PMC %s\n", uname, match->compatible);
     }
 
-    PMC_RESOURCE_PRINT("     Remapping PMC IO memories...\n");
-    PMC_RESOURCE_PRINT("             phys              virt          size\n");
+    printk("     Remapping PMC IO memories...\n");
+    printk("             phys              virt          size\n");
     parse_func = (int(*)(unsigned long, struct g_pmc_t *))match->data;
-
-    rc = parse_func(node, g_pmc) ? -ENXIO : 1;
-    return rc;
+    return parse_func(node, g_pmc);
 }
-
-void install_pmc_isr(uint32_t virq);
-void install_pmc_temp_warn_isr(uint32_t virq);
-
-static int bcm_pmc_probe(struct platform_device *pdev)
-{
-    int virq;
-
-    virq = platform_get_irq_byname_optional(pdev, "pmc-irq");
-    if (virq > 0)
-    {
-        printk("IRQ virt [%d] registered as pmc interrupt\n", virq);
-        install_pmc_isr(virq);
-    }
-
-    virq = platform_get_irq_byname_optional(pdev, "pmc-temp-irq");
-    if (virq > 0)
-    {
-        printk("IRQ virt [%d] registered as pmc temp warning interrupt\n", virq);
-        install_pmc_temp_warn_isr(virq);
-    }
-    return 0;
-}
-
-static struct platform_driver bca_pmc_driver = {
-	.driver = {
-			.name = "bca_pmc",
-			.of_match_table = bcm_pmc_of_match,
-	},
-	.probe = bcm_pmc_probe,
-};
 
 static int __init bcm_pmc_drv_reg(void)
 {
@@ -411,7 +350,7 @@ static int __init bcm_pmc_drv_reg(void)
 
     printk("PMC driver scanning DT\n");
     ret = of_scan_flat_dt(bcm_pmc_early_scan_dt, NULL);
-    if (ret < 0)
+    if (ret) 
         goto error;
 
 #if defined(PMC_CPUTEMP_SUPPORT)
@@ -427,7 +366,7 @@ static int __init bcm_pmc_drv_reg(void)
 
     pmc_init();
 
-    return platform_driver_register(&bca_pmc_driver);
+    return 0;
 
 error:
 

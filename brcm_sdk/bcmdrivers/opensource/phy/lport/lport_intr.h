@@ -70,7 +70,7 @@ typedef struct
 
 typedef void(*lport_intr_cb_t)(const lport_intr_info_s *info, void *priv);
 
-int lport_intr_init(int irq0, int irq1);
+int lport_intr_init(void);
 
 /* Note: interrupt must be enabled using lport_intr_enable in order to start getting interrupts */
 int lport_intr_register(LPORT_INTR_ID intr_id, uint32_t entity_id, lport_intr_cb_t cb, void *priv);

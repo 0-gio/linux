@@ -36,64 +36,6 @@
  * Phy drivers for 63138, 63148, 4908
  */
 
-#include "phy_drv.h"
-
-#define SWITCH_REG_SINGLE_SERDES_CNTRL     ((volatile uint32_t *)(serdes_base+4))
-    #define SWITCH_REG_SERDES_IDDQ       (1<<0)
-    #define SWITCH_REG_SERDES_PWRDWN     (1<<1)
-    #define SWITCH_REG_SERDES_RESETPLL   (1<<3)
-    #define SWITCH_REG_SERDES_RESETMDIO  (1<<4)
-    #define SWITCH_REG_SERDES_RESET      (1<<5)
-
-#define SWITCH_SINGLE_SERDES_STAT      ((volatile uint32_t *)(serdes_base+8))
-    #define SWITCH_REG_SSER_LINK_STAT   (1<<0)
-    #define SWITCH_REG_SSER_RXSIG_DET   (1<<1)
-    #define SWITCH_REG_SSER_RXSIG_1G    (1<<2)
-    #define SWITCH_REG_SSER_SGMII       (1<<3)
-    #define SWITCH_REG_SSER_SYNC_STAT   (1<<4)
-    #define SWITCH_REG_SSER_POLL_LOCK   (1<<5)
-    #define SWITCH_REG_SSER_EXTFB_DET   (1<<6)
-
-static void __iomem *serdes_base;
-
-static int serdes_probe(dt_device_t *pdev)
-{
-    int ret;
-
-    serdes_base = dt_dev_remap(pdev, 0);
-    if (IS_ERR(serdes_base))
-    {
-        ret = PTR_ERR(serdes_base);
-        serdes_base = NULL;
-        dev_err(&pdev->dev, "Missing serdes_base entry\n");
-        goto Exit;
-    }
-
-    dev_dbg(&pdev->dev, "serdes_base=0x%p\n", serdes_base);
-    dev_info(&pdev->dev, "registered\n");
-
-    return 0;
-
-Exit:
-    return ret;
-}
-
-static const struct of_device_id of_platform_table[] = {
-    { .compatible = "brcm,serdes138" },
-    { /* end of list */ },
-};
-
-static struct platform_driver of_platform_driver = {
-    .driver = {
-        .name = "brcm-serdes138",
-        .of_match_table = of_platform_table,
-    },
-    .probe = serdes_probe,
-};
-module_platform_driver(of_platform_driver);
-
-
-
 #include "phy_drv_dsl_serdes.h"
 #include <pmc_core_api.h>
 
@@ -307,7 +249,7 @@ static void dsl_config_serdes_2p5g(phy_dev_t *phy_dev)
     phy_serdes->current_speed = PHY_SPEED_2500;
 }
 
-inline static void dsl_config_serdes_forced_2p5g(phy_dev_t *phy_dev)
+static void inline dsl_config_serdes_forced_2p5g(phy_dev_t *phy_dev)
 {
     dsl_config_serdes_2p5g(phy_dev);
     msleep(20);
@@ -438,6 +380,13 @@ int phy_drv_serdes_138class_init_lock(phy_dev_t *phy_dev)
 
     phy_dsl_serdes_init(phy_dev);
 
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+    if (phy_serdes->signal_detect_gpio == 36)
+        MISC->miscSGMIIFiberDetect = MISC_SGMII_FIBER_GPIO36;
+    else
+        MISC->miscSGMIIFiberDetect = 0;
+#endif
+
     /* Power Reset to make things clean */
     dsl_powerdown_serdes(phy_dev);
     dsl_powerup_serdes(phy_dev);
@@ -475,13 +424,16 @@ static phy_serdes_t serdes_138class[] =
 {
     {
         .phy_type = PHY_TYPE_138CLASS_SERDES,
+#if defined(CONFIG_BP_PHYS_INTF)
+        .bp_intf_type = BP_INTF_TYPE_SGMII,
+#endif
         .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_1000_FULL|PHY_CAP_100_FULL
 #if !defined(PHY_138CLASS_SERDES_NO_2P5G)
             |PHY_CAP_2500
 #endif
             ,
 #if !defined(PHY_138CLASS_SERDES_NO_2P5G)
-        .inter_phy_types = INTER_PHY_TYPES_S0F1K2K_M|INTER_PHY_TYPE_2P5GBASE_X_M,
+        .inter_phy_types = INTER_PHY_TYPES_S0F1K2K_M,
         .current_speed = PHY_SPEED_2500,
 #else
         .inter_phy_types = INTER_PHY_TYPES_S0F1K_M,
@@ -576,8 +528,6 @@ static int dsl_powerop_serdes(phy_dev_t *phy_dev, int powerLevel)
         return 0;
 
     val32 = *(u32 *)SWITCH_REG_SINGLE_SERDES_CNTRL;
-    val32 &= ~(0x1f << 8);
-    val32 |= (phy_dev->addr << 8);
     switch(powerLevel)
     {
         case SERDES_POWER_UP:
@@ -623,7 +573,7 @@ static void dsl_config_serdes_1kx(phy_dev_t *phy_dev)
     phy_serdes->current_speed = PHY_SPEED_1000;
 }
 
-inline static void dsl_config_serdes_forced_1kx(phy_dev_t *phy_dev)
+static void inline dsl_config_serdes_forced_1kx(phy_dev_t *phy_dev)
 {
     dsl_sgmii_serdes_reset(phy_dev);
     dsl_config_serdes_1kx(phy_dev);
@@ -643,7 +593,7 @@ static void dsl_config_serdes_100fx(phy_dev_t *phy_dev)
     phy_serdes->current_speed = PHY_SPEED_100;
 }
 
-inline static void dsl_config_serdes_forced_100fx(phy_dev_t *phy_dev)
+static void inline dsl_config_serdes_forced_100fx(phy_dev_t *phy_dev)
 {
     dsl_sgmii_serdes_reset(phy_dev);
     dsl_config_serdes_100fx(phy_dev);
@@ -742,9 +692,6 @@ static int dsl_serdes_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duple
             return -1;
     }
 
-    if (phy_dev->configured_an_enable != PHY_CFG_AN_AUTO)
-        phy_dev->an_enabled = phy_dev->configured_an_enable == PHY_CFG_AN_ON;
-    
     return 0;
 }
 
@@ -828,26 +775,36 @@ static int dsl_serdes_eee_resolution_get(phy_dev_t *phy_dev, int *enable)
     return 0;
 }
 
-static int phy_138_priv_fun_lock(phy_dev_t *phy_dev, int op_code, va_list ap)
+static  int dsl_serdes_caps_set(phy_dev_t *phy_dev, uint32_t caps)
+{
+    phy_speed_t speed;
+
+    if (caps & PHY_CAP_AUTONEG)
+        speed = PHY_SPEED_AUTO;
+    else
+        speed = phy_caps_to_max_speed(caps);
+    return dsl_serdes_cfg_speed_set(phy_dev, speed, PHY_DUPLEX_FULL);
+}
+
+static int phy_138_reg_op_lock(phy_dev_t *phy_dev, int op, va_list ap)
 {
     int ret = 0;
 
     mutex_lock(&serdes_mutex);
+    if ((ret = dsl_serdes_check_power(phy_dev)))
+        goto end;
 
-    switch (op_code)
-    {
-        case PHY_OP_RD_MDIO:
-        case PHY_OP_WR_MDIO:
-            if ((ret = dsl_serdes_check_power(phy_dev)))
-                goto end;
-            dsl_phy_exp_op(phy_dev, op_code, ap);
-            break;
-        default:
-            ret = dsl_serdes_priv_fun(phy_dev, op_code, ap);
-    }
+    dsl_phy_exp_op(phy_dev, op, ap);
 end:
     mutex_unlock(&serdes_mutex);
     return 0;
+}
+
+extern int ephy_leds_init(void *leds_info);
+
+static int _phy_leds_init(phy_dev_t *phy_dev, void *leds_info)
+{
+    return ephy_leds_init(leds_info);
 }
 
 phy_drv_t phy_drv_serdes_138class =
@@ -864,16 +821,14 @@ phy_drv_t phy_drv_serdes_138class =
     .eee_resolution_get = dsl_serdes_eee_resolution_get,
     .speed_set = dsl_serdes_cfg_speed_set_lock,
     .caps_get = dsl_serdes_caps_get,
-    .caps_set = dsl_serdes_caps_set_lock,
+    .caps_set = dsl_serdes_caps_set,
     .isolate_phy = mii_isolate_phy,
-    .config_speed_get = dsl_serdes_speed_get,
+    .config_speed_get = dsl_serdes_speed_get_lock,
     .inter_phy_types_get = dsl_serdes_inter_phy_types_get,
     .get_phy_name = dsl_serdes_get_phy_name,
-    .priv_fun = phy_138_priv_fun_lock,
-    .leds_init = dsl_phy_leds_init,	
-    .dev_add = phy_dsl_serdes_dev_add_lock,
+    .priv_fun = phy_138_reg_op_lock,
+    .leds_init = _phy_leds_init,
     .dt_priv = phy_dsl_serdes_dt_priv,
-    .configured_inter_phy_speed_type_set = dsl_serdes_cfg_speed_mode_set_lock,
 
     .name = "2.5AE",
 };

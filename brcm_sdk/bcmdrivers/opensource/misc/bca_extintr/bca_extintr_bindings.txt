@@ -28,7 +28,7 @@ Ex:
     device: my_device@68 {
         compatible = "brcm,'name";
       
-        my_extint = <&bca_extintr 22 GPIO_ACTIVE_HIGH (BCA_EXTINTR_HIGH_LEVEL | BCA_EXTINTR_TYPE_BOTH_EDGE)>;
+        my_extint = <&bca_extintr 22 BCA_GPIO_ACTIVE_HIGH (BCA_EXTINTR_HIGH_LEVEL | BCA_EXTINTR_TYPE_BOTH_EDGE)>;
     };
 
 
@@ -40,6 +40,8 @@ The extintr_type_mask could be a combination of the following flags:
 #define BCA_EXTINTR_TYPE_BOTH_EDGE      (0x1 << 3)
 #define BCA_EXTINTR_NOT_SHARED          (0x0 << 4)
 #define BCA_EXTINTR_SHARED              (0x1 << 4)
+#define BCA_GPIO_ACTIVE_HIGH            (0x0 << 1)
+#define BCA_GPIO_ACTIVE_LOW             (0x1 << 1)
 
 The consumer driver must include the bcm_bca_extintr.h to use API.
 

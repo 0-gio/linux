@@ -269,7 +269,7 @@ static inline void aesInverseTransform(uint32_t *rk)
         for (j = 0; j < 32; j+=8)
         {
             nTeElem = nTe[(rk[i] >> j) & 0xff];
-            TdTemp  = (Td[nTeElem] << j ) | (Td[nTeElem] >> (-j & 31));
+            TdTemp  = Td[nTeElem] >> (32-j);
             TdTemp |= Td[nTeElem] << j;
             TdXor ^= TdTemp;
         }
@@ -337,7 +337,8 @@ static inline void aesCompleteDecrypt(const uint32_t *rk,
             for (k = 0, n = 3; k < 32; k+=8, n-- )
             {
                 TdRaw = Td[(s[sIdx[j][n]] >> k) & 0xff];
-                TdElem = (TdRaw << k) | (TdRaw >> (-k & 31));
+                TdElem  = TdRaw >> (32-k);
+                TdElem |= TdRaw << k;
                 t[j] ^= TdElem;
             } 
         }
@@ -351,7 +352,8 @@ static inline void aesCompleteDecrypt(const uint32_t *rk,
                 for (k = 0, n = 3; k < 32; k+=8, n-- )
                 {
                     TdRaw = Td[(t[sIdx[j][n]] >> k) & 0xff];
-                    TdElem = (TdRaw << k) | (TdRaw >> (-k & 31));
+                    TdElem  = TdRaw >> (32-k);
+                    TdElem |= TdRaw << k;
                     s[j] ^= TdElem;
                 }
             }

@@ -34,34 +34,47 @@
 
 #include <linux/of_platform.h>
 #include <linux/of_address.h>
-#include <linux/of_net.h>
-
 #include <linux/pinctrl/consumer.h>
 #include "port.h"
-
-unsigned int bandwidth = 0, bandwidth_sum = 0;
 
 #define RGMII_PINS_MAX 20
 extern int bcmbca_pinctrl_get_pins_by_state(struct pinctrl_state *state, int *pins, int *num_pins);
 
-static int of_sw_probe(struct device *dev, struct device_node *np, enetx_port_t *parent_port);
+int of_sw_probe(struct device *dev, struct device_node *np, enetx_port_t *parent_port);
 extern int bcm_enet_init_post(void);
-
-int register_enet_platform_device(void);
 
 #define REMOVE_ME
 #ifdef REMOVE_ME
+extern int unit_port_oam_idx_array[COMPAT_MAX_SWITCHES][COMPAT_MAX_SWITCH_PORTS];
+
 /* Add translation array - port-> unit,port */
-static void unit_port_compat_set(int unit, int port, enetx_port_t *p)
+static void unit_port_compat_set(int unit, int port, struct device_node *port_dn, enetx_port_t *p, int set_oam)
 {
+    static int g_oam_idx = 0;
+    int oam_idx = -1;
+    const unsigned int *oam_reg;
+
+    if (set_oam)
+    {
+        oam_reg = of_get_property(port_dn, "oam-idx", NULL);
+        if (oam_reg)
+            oam_idx = be32_to_cpup(oam_reg);
+
+        /* use oam_idx defined in boardparams if available, for unit 0 use port index, else use increasing g_oam_idx */
+        unit_port_oam_idx_array[unit][port] = (oam_idx >= 0) ? oam_idx : (unit == 0) ? port : g_oam_idx;
+        enet_dbg("backward oam unit %d port %d -> %d\n", unit, port, unit_port_oam_idx_array[unit][port]);
+
+        g_oam_idx++;
+    }
+
     unit_port_array[unit][port] = p;
     enet_dbg("backward compat unit %d port %d -> %s\n", unit, port, p->obj_name);
 }
 #endif
 
-static port_cap_t port_cap_get(struct device_node *port_dn, enetx_port_t *p)
+#include "drivers/bcm_chip_arch.c"
+static port_cap_t port_cap_get(int unit, int port, struct device_node *port_dn, enetx_port_t *p)
 {
-    const char *full_name = of_node_full_name(port_dn);
     port_cap_t port_cap = PORT_CAP_NONE;
 #if defined(enet_dbg_enabled)
     static char *cap2string[PORT_CAP_MAX] = 
@@ -75,42 +88,46 @@ static port_cap_t port_cap_get(struct device_node *port_dn, enetx_port_t *p)
 
     if (of_property_read_bool(port_dn, "wan-only"))
     {
-        if (of_property_read_bool(port_dn, "cap-lan-only"))
-            enet_err("ERROR: ****** Conflict WAN Only Defined on %s:\n", full_name);
+        if (chip_arch_lan_only_portmap[unit] & (1<<port))
+            enet_err("ERROR: ****** Conflict WAN Only Defined on Switch %d, port %d:\n", unit, port);
         else
             port_cap = PORT_CAP_WAN_ONLY;
     }
     else if (of_property_read_bool(port_dn, "wan-preferred"))
     {
-        if (of_property_read_bool(port_dn, "cap-lan-only") ||
-                of_property_read_bool(port_dn, "cap-wan-only"))
-            enet_err("ERROR: ****** Conflict WAN Prefered Defined on %s:\n", full_name);
+        if ((chip_arch_lan_only_portmap[unit] & (1<<port)) ||
+            (chip_arch_wan_only_portmap[unit] & (1<<port)))
+            enet_err("ERROR: ****** Conflict WAN Prefered Defined on Switch %d, port %d:\n", unit, port);
         else
             port_cap = PORT_CAP_WAN_PREFERRED;
     }
     else if (of_property_read_bool(port_dn, "lan-only"))
     {
-        if (of_property_read_bool(port_dn, "cap-wan-only"))
-            enet_err("ERROR: ****** Conflict LAN Only Defined on %s\n", full_name);
+        if (chip_arch_wan_only_portmap[unit] & (1<<port))
+            enet_err("ERROR: ****** Conflict LAN Only Defined on Switch %d, port %d:\n", unit, port);
         else
             port_cap = PORT_CAP_LAN_ONLY;
     }
 
     if (port_cap == PORT_CAP_NONE)
     {
-        if (of_property_read_bool(port_dn, "cap-lan-only"))
+        if (chip_arch_lan_only_portmap[unit] & (1<<port))
             port_cap = PORT_CAP_LAN_ONLY;
-        else if (of_property_read_bool(port_dn, "cap-wan-only"))
+        else if (chip_arch_wan_only_portmap[unit] & (1<<port))
             port_cap = PORT_CAP_WAN_ONLY;
-        else if (of_property_read_bool(port_dn, "cap-wan-preferred"))
+        else if (chip_arch_wan_pref_portmap[unit] & (1<<port))
             port_cap = PORT_CAP_WAN_PREFERRED;
         else
             port_cap = PORT_CAP_LAN_WAN;
     }
 
-    enet_dbg("port %s: %s LAN/WAN Capability: %s\n", full_name, p->dev->name, cap2string[port_cap]);
+    enet_dbg("Unit %d, Port %d, %s LAN/WAN Capability: %s\n", unit, port, p->dev->name, cap2string[port_cap]);
     return port_cap;
 }
+
+#ifdef ENET_DT_TEST
+extern enetx_port_t *root_sw2;
+#endif
 
 static const char *port_type_string[] =
 {
@@ -166,129 +183,20 @@ static void port_request_network_leds(struct device_node *dn, enetx_port_t *p)
 }
 #endif
 
-#if defined(CONFIG_BRCM_SMC_BOOT)
-#include <bp3_license.h>
-
-#if defined(CONFIG_BCM968880)
-#define WANAE  6
-#define XGPHY0 5
-#define XGPHY1 7
-#elif defined(CONFIG_BCM96837)
-#define WANAE  4
-#define XGPHY0 -1
-#define XGPHY1 -2
-#elif defined(CONFIG_BCM968375)
-#define WANAE  4
-#define XGPHY0 -1
-#define XGPHY1 -2
-#else
-#error
-#endif
-
-static int enet_port_macsec_license_check(uint32_t port_index)
+static int of_port_probe(struct device *dev, enetx_port_t *sw, struct device_node *port_dn, int unit)
 {
-    switch (port_index)
-    {
-    case XGPHY0:
-        return bcm_license_check(BP3_FEATURE_XGPHY0_2_5_MACSEC)
-            || bcm_license_check(BP3_FEATURE_XGPHY0_5_MACSEC)
-            || bcm_license_check(BP3_FEATURE_XGPHY0_10_MACSEC);
-        break;
-    case XGPHY1:
-        return bcm_license_check(BP3_FEATURE_XGPHY1_2_5_MACSEC)
-            || bcm_license_check(BP3_FEATURE_XGPHY1_5_MACSEC)
-            || bcm_license_check(BP3_FEATURE_XGPHY1_10_MACSEC);
-        break;
-    case WANAE:
-        return bcm_license_check(BP3_FEATURE_ACTIVE_ETH_2_5_MACSEC)
-            || bcm_license_check(BP3_FEATURE_ACTIVE_ETH_5_MACSEC)
-            || bcm_license_check(BP3_FEATURE_ACTIVE_ETH_10_MACSEC);
-        break;
-    }
-
-    return 0;
-}
-#endif
-
-extern phy_speed_t dt_port_speed_get(const dt_handle_t port_handle, int port_index);
-
-static int check_port_limit(struct device_node *port_dn, uint32_t port_index, enetx_port_t *p)
-{
-#if !defined(DSL_DEVICES)
-    phy_speed_t speed = PHY_SPEED_UNKNOWN;
-
-    if (!p->p.phy)
-        return 0;
-    
-    speed = dt_port_speed_get(port_dn, port_index);
-
-    if (speed == PHY_SPEED_UNKNOWN)
-    {
-        enet_err("Skipping port named %s due to insufficient license\n",
-            of_node_full_name(port_dn));
-    }
-    else if (bandwidth)
-    {
-        if (bandwidth_sum + speed > bandwidth)
-        {
-            enet_err("Skipping port named %s due to bandwidth overflow: %d > %d\n",
-                of_node_full_name(port_dn), bandwidth_sum + speed, bandwidth);
-            speed = PHY_SPEED_UNKNOWN;
-        }
-        else
-        {
-            bandwidth_sum += speed;
-        }
-    }
-
-    if (speed < PHY_SPEED_100000)
-        p->p.phy->caps_mask &= ~PHY_CAP_100000;
-
-    if (speed < PHY_SPEED_50000)
-        p->p.phy->caps_mask &= ~PHY_CAP_50000;
-
-    if (speed < PHY_SPEED_25000)
-        p->p.phy->caps_mask &= ~PHY_CAP_25000;
-
-    if (speed < PHY_SPEED_10000)
-        p->p.phy->caps_mask &= ~PHY_CAP_10000;
-
-    if (speed < PHY_SPEED_5000)
-        p->p.phy->caps_mask &= ~PHY_CAP_5000;
-
-    if (speed < PHY_SPEED_2500)
-        p->p.phy->caps_mask &= ~PHY_CAP_2500;
-
-    if (speed == PHY_SPEED_UNKNOWN)
-    {
-        phy_dev_del(p->p.phy);
-        mac_dev_del(p->p.mac);
-        p->p.phy = NULL;
-        p->p.mac = NULL;
-    }
-
-    return speed == PHY_SPEED_UNKNOWN;
-#else
-    return 0;
-#endif
-}
-
-static int of_port_probe(struct device *dev, enetx_port_t *sw, struct device_node *port_dn, int unit, int compat_port)
-{
-    struct device_node *phy_dn, *link_dn, *macsec_dn;
-    enetx_port_t *p = NULL;
+    struct device_node *phy_dn, *link_dn;
+    enetx_port_t *p;
     uint32_t is_management = of_property_read_bool(port_dn, "management"); // PORT_FLAG_MGMT, ATTACHED_FLAG_CONTROL
     uint32_t is_detect = of_property_read_bool(port_dn, "detect");
     uint32_t is_wan = of_property_read_bool(port_dn, "is-wan");
     uint32_t is_attached = of_property_read_bool(port_dn, "error-sample"); // ATTACHED_FLAG_ES
     phy_mii_type_t mii_type;
     const char *mac_type_str;
-    const char *full_name = of_node_full_name(port_dn);
     const unsigned int *port_reg;
-    uint32_t port_index = -1;
+    uint32_t port_index;
     char *port_name = (char *)of_get_property(port_dn, "label", NULL);
     rgmii_params params = {};
-    int rc = -1;
 
     port_info_t port_info =
     {
@@ -299,58 +207,33 @@ static int of_port_probe(struct device *dev, enetx_port_t *sw, struct device_nod
         .is_detect = is_detect,
         .is_wan = is_wan,
         .is_attached = is_attached,
-        .is_wanconf_ae = of_property_read_bool(port_dn, "is-wanconf-ae"),
-        .is_wanconf_mux_ae = of_property_read_bool(port_dn, "is-wanconf-mux-ae"),
-        .is_wanconf_mux_pon = of_property_read_bool(port_dn, "is-wanconf-mux-pon"),
-        .swtag_use_pvid =  of_property_read_bool(port_dn, "extswtag-use-pvid"),
-        .wan_use_8txq = of_property_read_bool(port_dn, "wan-use-8txq"),
-        .is_macsec = (-1),
-        .port_group = -1,
     };
-
-    of_property_read_u32(port_dn, "port-group", &port_info.port_group);
 
     port_reg = of_get_property(port_dn, "reg", NULL);
     if (!port_reg)
     {
         enet_err("Missing reg property\n");
-        goto error;
+        return -1;
     }
 
     port_index = be32_to_cpup(port_reg);
     port_info.port = port_index;
+    port_info.is_epon_ae = is_detect;
 
     link_dn = of_parse_phandle(port_dn, "link", 0);
     if (link_dn) /* Used by G9991 lag */
         port_info.is_attached = 1;
 
-    macsec_dn = of_parse_phandle(port_dn, "macsec-handle", 0);
-#if defined(CONFIG_BRCM_SMC_BOOT)
-    if (macsec_dn)
-    {
-        if (enet_port_macsec_license_check(port_index))
-            of_property_read_u32(macsec_dn, "index", &port_info.is_macsec);
-        else
-            enet_err("No valid MACSEC license was found for %s\n", of_node_full_name(port_dn));
-    }
-#endif
-
     if (port_create(&port_info, sw, &p) > 0)
     {
-        enet_dbg("Skipping port_create for %s\n", full_name);
-        return 1;
+        enet_dbg("Skipping port_create for unit %d port %d\n", unit, port_index);
+        return 0;
     }
     else if (!p)
     {
-        enet_err("Failed to create %s\n", full_name);
-        goto error;
+        enet_err("Failed to create unit %d port %d\n", unit, port_index);
+        return -1;
     }
-
-    strncpy(p->obj_name, full_name, sizeof(p->obj_name)-1);
-    p->obj_name[sizeof(p->obj_name)-1]='\0';
-
-    if (of_get_mac_address(port_dn, p->mac))
-	    eth_zero_addr(p->mac);
 
     mii_type = dt_get_phy_mode_mii_type(port_dn);
 
@@ -368,33 +251,35 @@ static int of_port_probe(struct device *dev, enetx_port_t *sw, struct device_nod
     {
         if (!(p->p.phy = phy_drv_find_device(phy_dn)))
         {
-            enet_err("Failed to find phy of devicenode (%s)\n", of_node_full_name(phy_dn));
-            goto error;
+            enet_err("Failed to find phy for port %d\n", port_index);
+#ifndef ENET_DT_TEST
+            return -1;
+#endif
         }
 
+#ifndef ENET_DT_TEST
         phy_dev_attach(p->p.phy, mii_type, !params.delay_rx, !params.delay_tx, params.instance);
-
+#endif
 #if defined(DSL_DEVICES)
 		// FIXME_DT: unify DSL & PON cascade handling
         // DSL devices port points 1st of cascade PHY instead of last
         p->p.phy->sw_port = p;
-        if (!phy_is_pon_wan_ae_serdes(p->p.phy))
-        {
-            if (p->p.phy->cascade_next)
-                p->p.phy->cascade_next->sw_port = p;
-        }
-        else
+        if (p->p.phy->cascade_next)
+            p->p.phy->cascade_next->sw_port = p;
+#else 
+        p->p.phy = cascade_phy_get_last(p->p.phy);
 #endif
-            p->p.phy = cascade_phy_get_last(p->p.phy);
     }
 
     if ((mac_type_str = of_get_property(port_dn, "mac-type", NULL)))
     {
+#ifndef ENET_DT_TEST
         if (!(p->p.mac = mac_dev_dt_probe(port_dn, port_index)))
         {
             enet_err("Failed to create mac for port %d\n", port_index);
-            goto error;
+            return -1;
         }
+#endif
 
         if (mii_type == PHY_MII_TYPE_RGMII)
         {
@@ -413,83 +298,41 @@ static int of_port_probe(struct device *dev, enetx_port_t *sw, struct device_nod
     {
         p->has_interface = 1;
         if (port_name)
-        {
-            strncpy(p->name, port_name, sizeof(p->name)-1);
-            p->name[sizeof(p->name)-1]='\0';
-        }
+            strncpy(p->name, port_name, IFNAMSIZ);
     }
 
     /* XXX: TODO CAPS */
     if (port_info.is_management)
         p->p.port_cap = PORT_CAP_MGMT;
     else
-        p->p.port_cap = port_cap_get(port_dn, p);
+        p->p.port_cap = port_cap_get(unit, port_index, port_dn, p);
 
 #if defined(CONFIG_BCM_BCA_LED)
     port_request_network_leds(port_dn, p);
 #endif
 
-    if (port_info.is_detect)
-        goto done;
-
-    if (check_port_limit(port_dn, port_index, p))
-    {
-        sw_free(&p);
-        return 0;
-    }
-
-#if defined(ENET_DELAYED_INIT)
-    /* enable parallel mac/phy init for non-detect ports */
-    p->p.delayed_mac = p->p.mac;
-    p->p.delayed_phy = p->p.phy;
-    p->p.mac = NULL;
-    p->p.phy = NULL;
-#endif /* ENET_DELAYED_INIT */
+#ifdef REMOVE_ME
+#ifdef CONFIG_BCM_FTTDP_G9991
+    if (p->has_interface && !port_info.is_management)
+#endif
+        unit_port_compat_set(unit, port_index, port_dn, p, p->has_interface && !port_info.is_management);
+#endif
 
     if (link_dn)
-    {
-        if ((rc = of_sw_probe(dev, link_dn, p)))
-            goto error;
-    }
+        return of_sw_probe(dev, link_dn, p);
 
-done:
-#ifdef REMOVE_ME
-#if defined(DSL_DEVICES)
-    if (!phy_is_pon_wan_ae_serdes(p->p.phy))
-        unit_port_compat_set(unit, p->port_info.port, p);
-    else
-#endif
-        unit_port_compat_set(unit, compat_port, p);
-#endif
-
-    enet_dbg("port create: success: devicenode: (%s)\n", full_name);
     return 0;
-
-error:
-    enet_err("port create: failed: initialize port index (%d) from devicenode: (%s)\n", port_index, full_name);
-    return rc;
 }
 
-static int of_sw_probe(struct device *dev, struct device_node *np, enetx_port_t *parent_port)
+int of_sw_probe(struct device *dev, struct device_node *np, enetx_port_t *parent_port)
 {
     struct device_node *child, *port;
     const char *port_name;
     port_type_t sw_type;
     enetx_port_t *sw;
     int rc;
-    static int g_unit = -1;
-    int unit, compat_port = 0;
+    int unit = 0;
     char *sw_type_str = (char *)of_get_property(np, "sw-type", NULL);
-    const unsigned int *pbandwidth = of_get_property(np, "bandwidth", NULL);
-
-    if (!parent_port && pbandwidth)
-        bandwidth = be32_to_cpup(pbandwidth);
-
-    if (sw_type_str == NULL)
-    {
-        enet_err("failed to create switch sw-type missing in dts\n");
-        return -1;
-    }
 
     sw_type = sw_type_get(sw_type_str);
     if (!(sw = sw_create(sw_type, parent_port)))
@@ -501,15 +344,16 @@ static int of_sw_probe(struct device *dev, struct device_node *np, enetx_port_t 
     if ((port_name = (char *)of_get_property(np, "label", NULL)))
     {
         sw->has_interface = 1;
-        strncpy(sw->name, port_name, sizeof(sw->name)-1);
-		sw->name[sizeof(sw->name)-1]='\0';
+        strncpy(sw->name, port_name, IFNAMSIZ);
     }
 
     if (!parent_port)
+#ifndef ENET_DT_TEST
         root_sw = sw;
+#else
+        root_sw2 = sw;
+#endif
 
-    g_unit++;
-    unit = g_unit;
 #ifdef REMOVE_ME
     {
         const unsigned int *unit_reg;
@@ -520,33 +364,19 @@ static int of_sw_probe(struct device *dev, struct device_node *np, enetx_port_t 
     }
 #endif
 
-    if (sw->s.parent_port && sw->s.parent_port->port_info.swtag_use_pvid)
-        sw->port_info.swtag_use_pvid = 1;
-
     for_each_available_child_of_node(np, child)
     {
         for_each_available_child_of_node(child, port)
         {
-            if ((rc = of_port_probe(dev, sw, port, unit, compat_port)) < 0)
+            if ((rc = of_port_probe(dev, sw, port, unit)) < 0)
                 return rc;
-
-            if (rc == 0)
-                compat_port++;
         };
     };
 
-    if (of_get_mac_address(np, sw->mac))
-	    eth_zero_addr(sw->mac);
-
-
-    sw->s.reset_gpiod = devm_fwnode_gpiod_get(dev,
-				of_fwnode_handle(np),
-				"switch-reset",
-				GPIOD_ASIS,
-				"SW reset");
+    sw->s.reset_gpiod = gpiod_get_from_of_node(np, "switch-reset", 0, GPIOD_ASIS, "SW reset");
     if (PTR_ERR(sw->s.reset_gpiod) == -ENOENT || PTR_ERR(sw->s.reset_gpiod) == -ENOSYS)
         sw->s.reset_gpiod = NULL;
-
+		
     return 0;
 }
 

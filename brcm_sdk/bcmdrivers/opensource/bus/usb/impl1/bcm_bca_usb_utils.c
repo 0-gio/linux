@@ -29,16 +29,6 @@ written consent.
 #include <linux/types.h>
 #include <linux/delay.h>
 
-void usb_mdio_write(volatile uint32_t *mdio, uint32_t reg, uint32_t val, int mode);
-uint32_t usb_mdio_read(volatile uint32_t *mdio, uint32_t reg, int mode);
-uint32_t xhci_ecira_read(uint32_t *base, uint32_t reg);
-void xhci_ecira_write(uint32_t *base, uint32_t reg, uint32_t value);
-void usb3_ssc_enable(uint32_t *mdio);
-void usb3_enable_pipe_reset(uint32_t *mdio);
-void usb3_enable_sigdet(uint32_t *mdio);
-void usb3_enable_skip_align(uint32_t *mdio);
-void usb2_eye_fix(uint32_t *mdio);
-
 void usb_mdio_write(volatile uint32_t *mdio, uint32_t reg, uint32_t val, int mode)
 {
     uint32_t data;

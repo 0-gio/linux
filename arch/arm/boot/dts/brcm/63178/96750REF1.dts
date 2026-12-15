@@ -12,7 +12,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 0 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 0 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -24,7 +24,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 1 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 1 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -34,36 +34,29 @@
 };
 
 &switch0 {
-    /* Port PHY mapping:
-            port_imp -8#0- port_gphy0 <--> phy_gphy0
-                      # 1- port_gphy1 <--> phy_gphy1
-                      # 2- port_gphy2 <--> phy_gphy2
-                      # 3- port_gphy3 <--> phy_gphy3
-                      ##4- port_gphy4 <--> phy_gphy4
-     */
 	ports {
-		port_gphy0 {
-			network-leds = <&led0 &led15>;
+		port0@0 {
+			network-leds = <&led0>;
 			status = "okay";
 		};
 
-		port_gphy1 {
-			network-leds = <&led2 &led16>;
+		port1@1 {
+			network-leds = <&led2>;
 			status = "okay";
 		};
 
-		port_gphy2 {
-			network-leds = <&led4 &led17>;
+		port2@2 {
+			network-leds = <&led4>;
 			status = "okay";
 		};
 
-		port_gphy3 {
-			network-leds = <&led6 &led18>;
+		port3@3 {
+			network-leds = <&led6>;
 			status = "okay";
 		};
 
-		port_gphy4 {
-			network-leds = <&led8 &led19>;
+		port4@4 {
+			network-leds = <&led8>;
 			status = "okay";
 		};
 	};
@@ -74,6 +67,7 @@
 };
 
 &led_ctrl {
+    status = "okay";
     pinctrl-names = "default";
     pinctrl-0 = <&b_ser_led_clk_pin_27 &b_ser_led_data_pin_26 &b_ser_led_mask_pin_28>;
     serial-shifters-installed = <2>;
@@ -156,43 +150,3 @@
 		pinctrl-names = "default";
 };
 
-&hs_uart0 {
-	pinctrl-0 = <&b_hs_uart_cts_pin_22 &b_hs_uart_rts_pin_12 &b_hs_uart_sin_pin_21 &b_hs_uart_sout_pin_20>;
-	pinctrl-names = "default";
-};
-
-&usb_ctrl {
-	pinctrl-names="default";
-	pinctrl-0 = <&usb0a_pwrflt_pin_83 &usb0a_pwron_pin_84 &usb1a_pwrflt_pin_85 &usb1a_pwron_pin_86>;
-	status = "okay";
-	xhci-enable;
-};
-
-&usb0_xhci {
-	status = "okay";
-};
-
-&usb0_ehci {
-	status = "okay";
-};
-
-&usb0_ohci {
-	status = "okay";
-};
-
-&usb1_ehci {
-	status = "okay";
-};
-
-&usb1_ohci {
-	status = "okay";
-};
-
-&pincontroller {
-	pinctrl-names = "default";
-	pinctrl-0 = <&a_wl_gci_00_pin_30 &a_wl_gci_01_pin_33 &a_wl_gci_02_pin_32 &a_wl_gci_03_pin_31>;
-};
-
-&nand {
-	status = "okay";
-};

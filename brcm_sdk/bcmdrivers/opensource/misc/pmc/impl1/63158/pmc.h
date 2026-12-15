@@ -41,7 +41,7 @@ typedef struct PmcCtrlReg {
    uint32_t l1IrqMipsStatus;
    /* 0x10 */
    uint32_t l2IrqGpMask;
-   uint32_t l2_irq_gp_status;
+   uint32_t l2IrqGpStatus;
    uint32_t gpTmr0Ctl;
    uint32_t gpTmr0Cnt;
    /* 0x20 */
@@ -382,19 +382,9 @@ typedef struct ProcessMonitorRegs {
 #define BAC_CPU_REG_OFFSET          0x81060300
 #define BAC_CPU_REG_SIZE            0x100
 #define BAC_CPU_THERM_OFFSET        0x7c
+#define PCMBUS_PHYS_BASE            0x83034600 
 #define EARLY_PMC_BASE              0x80201000
 #define EARLY_PMC_SIZE              0x3800
 #define EARLY_PROCMON_BASE          0x80280000
 #define EARLY_PROCMON_SIZE          0x184
-#define RESCAL_CTRL_REG_BASE        0x8014401C
-#define RESCAL_CTRL_REG_SIZE        0x8
-#define RESCAL_CTRL_CFG_OFFSET      0x0
-#define RESCAL_RSTB_SHIFT           15
-#define RESCAL_RSTB                 (0x1<<RESCAL_RSTB_SHIFT)
-#define RESCAL_PWRDN_SHIFT          13
-#define RESCAL_PWRDN                (0x1<<RESCAL_PWRDN_SHIFT)
-#define RESCAL_CTRL_STATUS_OFFSET   0x4
-#define RESCAL_DONE_SHIFT           26
-#define RESCAL_DONE                 (0x1<<RESCAL_DONE_SHIFT)
-
 #endif

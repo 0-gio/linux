@@ -76,7 +76,6 @@ typedef struct
 #if defined(CONFIG_BR_IGMP_SNOOP)
    struct timer_list       igmp_timer;
    int                     igmp_snooping;
-   int                     igmp_hostctl;
    spinlock_t              mc_igmp_lock;
    struct hlist_head       mc_ipv4_hash[BCM_MCAST_HASH_SIZE];
    t_BCM_MCAST_DELAYED_SKB igmp_delayed_skb[BCM_MCAST_MAX_DELAYED_SKB_COUNT];
@@ -93,7 +92,6 @@ typedef struct
 #if defined(CONFIG_BR_MLD_SNOOP)
    struct timer_list       mld_timer;
    int                     mld_snooping;
-   int                     mld_hostctl;
    spinlock_t              mc_mld_lock;
    struct hlist_head       mc_ipv6_hash[BCM_MCAST_HASH_SIZE];
    t_BCM_MCAST_DELAYED_SKB mld_delayed_skb[BCM_MCAST_MAX_DELAYED_SKB_COUNT];
@@ -112,7 +110,7 @@ bcm_mcast_ifdata *bcm_mcast_if_lookup(int ifindex);
 void bcm_mcast_if_process_device_change(struct net_device *dev);
 
 void bcm_mcast_process_ovs_brinfo_update(t_ovs_mcpd_brcfg_info *pBrcfg);
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
 void bcm_mcast_if_process_blog_enable( int enable );
 #if defined(CONFIG_BCM_WLAN) || defined(CONFIG_BCM_WLAN_MODULE)
 int bcm_mcast_if_wlan_client_disconnect(struct net_device *dev, char *mac);

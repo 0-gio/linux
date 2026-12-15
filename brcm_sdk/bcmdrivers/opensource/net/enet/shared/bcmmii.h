@@ -225,6 +225,12 @@ typedef struct {
         #define REG_PORT_STP_SHIFT                        5
         #define REG_PORT_STP_MASK                         (0x7 << REG_PORT_STP_SHIFT)
         
+#if defined (CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908)
+    #define EPHY_PORTS       0
+    #define NUM_RGMII_PORTS  4
+    #define RGMII_PORT_ID    5
+#endif
+
 #define USB_PORT_ID     6
 #define MIPS_PORT_ID    8
 #define EXTSW_RGMII_PORT 5
@@ -245,10 +251,6 @@ typedef struct {
         #define REG_MII_PORT_CONTROL_TX_DISABLE           0x02
         #define REG_MII_PORT_CONTROL_RX_DISABLE           0x01
 
-    #define REG_RX_GLOBAL_CTL                             0x0a
-
-        #define REG_RX_GLOBAL_CTL_DIS_RX_MASK             0x40  // source pruning bypassed
-
     #define REG_SWITCH_MODE                               0x0b
 
         #define REG_SWITCH_MODE_FRAME_MANAGE_MODE         0x01
@@ -265,8 +267,6 @@ typedef struct {
         /* Below two bits : bit03:02 for speed */
         #define REG_CONTROL_MPSO_SPEED100                 0x04
         #define REG_CONTROL_MPSO_SPEED1000                0x08
-        #define REG_CONTROL_MPSO_SPEED10G                 0x40 // for 6765
-        #define REG_CONTROL_MPSO_SPEED5G                  0x44 // for 6765
         #define REG_CONTROL_MPSO_FDX                      0x02
         #define REG_CONTROL_MPSO_LINKPASS                 0x01
         #define IMP_LINK_OVERRIDE               (REG_CONTROL_MPSO_MII_SW_OVERRIDE |  \
@@ -275,7 +275,6 @@ typedef struct {
                                                  REG_CONTROL_MPSO_SPEED1000)
         #define IMP_LINK_OVERRIDE_2000FDX       (IMP_LINK_OVERRIDE_1000FDX | \
                                                  REG_CONTROL_MPSO_2000M_MII)
-        #define IMP_LINK_OVERRIDE_10GFDX        (IMP_LINK_OVERRIDE | REG_CONTROL_MPSO_SPEED10G | REG_PORT_STATE_XGMII_MODE)
     #define REG_PORT_FORWARD                              0x21
         #define REG_PORT_FORWARD_MCST                     0x80
         #define REG_PORT_FORWARD_UCST                     0x40
@@ -332,18 +331,17 @@ typedef struct {
         // use PORT_OVERIDE_PAGE, PORT_OVERIDE_REG(n) for compatibility
 
         #define REG_PORT_STATE_RESERVE_0                  0xffffff00  /* Read unknown, write must be 0 */
-        #define REG_PORT_STATE_XGMII_MODE                0x100  /* 6765 */
         #define REG_PORT_GMII_SPEED_UP_2G                 0x80 /* Valid only for SF2 (4908 and above); Reserved for others */
         #define REG_PORT_STATE_OVERRIDE                   0x40
         #define REG_PORT_STATE_TX_FLOWCTL                 0x20
         #define REG_PORT_STATE_RX_FLOWCTL                 0x10
         #define REG_PORT_STATE_100                        0x04
         #define REG_PORT_STATE_1000                       0x08
-        #define REG_PORT_STATE_2500                       0x0c  /* 6756, 6765 */
-        #define REG_PORT_STATE_10000                      0x80  /* 6756, 6765 */
-        #define REG_PORT_STATE_5000                       0x84  /* 6756, 6765 */
+        #define REG_PORT_STATE_2500                       0x0c  /* 6756 */
+        #define REG_PORT_STATE_10000                      0x80  /* 6756 */
+        #define REG_PORT_STATE_5000                       0x84  /* 6756 */
         #define REG_PORT_STATE_EXT_SPD_MSK                0x8c
-        #define REG_PORT_STATE_IMP_SPD_MSK                0x4c
+        #define REG_PORT_STATE_IMP_SPD_MSK                0x0c
         #define REG_PORT_STATE_FDX                        0x02
         #define REG_PORT_STATE_LNK                        0x01
         #define LINK_OVERRIDE_1000FDX  (REG_PORT_STATE_OVERRIDE |  \
@@ -452,29 +450,6 @@ typedef struct {
         #define REG_LSTACK_FWD_MAP2_WORKAROUND                (0x3f<<24)
 
 /****************************************************************************
-    External switch pseudo PHY: Page (0x01)
-****************************************************************************/
-
-#define PAGE_STATUS                                       0x01
-
-    #define REG_LNKSTS                                    0x00
-        #define LNKSTS_UP(v,p)                            (((v) >> (p))& 1)
-        
-    #define REG_SPDSTS                                    0x04
-        #define SPDSTS(v,p)                               (((v) >> (p)*2)& 3)
-
-    #define REG_DUPSTS                                    0x08
-        #define DUPSTS(v,p)                               (((v) >> (p))& 1)
-        
-    #define REG_PAUSESTS                                  0x0a
-        #define PAUSETXSTS(v,p)                           (((v) >> (p))& 1)
-        #define PAUSERXSTS(v,p)                           (((v) >> ((p)+9))& 1)
-
-    #define REG_NEW_SPDSTS                                0x94  // 6756, 6765
-        #define NSPDSTS(v,p)                              (((v) >> (p)*3)& 7)
-
-    #define REG_XGMSTS                                    0x98  // 6765
-/****************************************************************************
     External switch pseudo PHY: Page (0x02)
 ****************************************************************************/
 
@@ -495,7 +470,7 @@ typedef struct {
         #define BRCM_HDR_EN_GMII_PORT_5                   0x02
         #define BRCM_HDR_EN_IMP_PORT                      0x01  /* Port8 */
 
-    #define REG_AGING_TIME_CTRL                           0x06
+    #define REG_AGING_TIME_CTRL                           0x08
 
         #define REG_AGE_CHANGE                            0x100000
         #define REG_AGE_TIME_MASK                         0x0FFFFF
@@ -527,22 +502,9 @@ typedef struct {
         #define DEV_ID_BCM53134_A0                        0x5035
         #define DEV_ID_BCM53134_B0_B1                     0x5075
 
-    #define REG_HL_PRTC_CTRL                              0x50
-
     #define REG_RST_MIB_CNT_EN                            0x54
 
         #define REG_RST_MIB_CNT_EN_PORT_M                 0x1FF
-
-    #define REG_IPG_SHRINK_10G_WA                         0x58  // 6765
-    #define REG_STRICT_RXIPG_CTRL                         0x79  // 6765
-    #define REG_XGMII_EARLY_TX_CTRL                       0x7a  // 6765
-    #define REG_XGMII_TX_UFLOW_DIS                        0x7c  // 6765
-
-    #define REG_TXIPG_PORT0                               0x80  // 6756, 6765
-#define TXIPG_REG(p)                (REG_TXIPG_PORT0+(p))
-        #define TXIPG_LEN_OVR                                   0x80
-
-    #define REG_TXIPG_DIC_DIS                             0x8a  // 6765
 
 /****************************************************************************
     ARL CTRL Regsiters: Page (0x04)
@@ -595,11 +557,6 @@ typedef struct {
     #define REG_ARL_SRCH_MAC_LO_ENTRY                     0x34
     #define REG_ARL_SRCH_VID_MAC_HI_ENTRY                 0x38
     #define REG_ARL_SRCH_DATA_ENTRY                       0x3C
-    #define REG_ARL_MAC_LIMIT_OP                          0x4C      // 6765
-        #define MAC_LIMIT_OP_EN                             (1<<5)
-        #define MAC_LIMIT_OP_DEC                            (0<<4)
-        #define MAC_LIMIT_OP_INC                            (1<<4)
-        #define MAC_LIMIT_OP_PORTID_M                       (0xf)
     #define REG_VLAN_TBL_CTRL                             0x60
     #define REG_VLAN_TBL_INDX                             0x62
     #define REG_VLAN_TBL_ENTRY                            0x64
@@ -755,10 +712,10 @@ typedef struct {
 /****************************************************************************
    QOS : Page (0x30)
 ****************************************************************************/
-#if defined(CONFIG_BCM947622)
-    #define QOS_REG_SHIFT       0
-#else
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96756)
     #define QOS_REG_SHIFT       4   // reg 0x28 to 0x64 need to shift 4 bytes
+#else
+    #define QOS_REG_SHIFT       0
 #endif
 
 #define PAGE_QOS                                          0x30
@@ -831,7 +788,6 @@ typedef struct {
     #define REG_VLAN_CTRL_P6                              0x0c
     #define REG_VLAN_CTRL_P7                              0x0e
     #define REG_VLAN_CTRL_P8                              0x10
-#define REG_VLAN_CTRL(p)                        (REG_VLAN_CTRL_P0+2*(p))
 
 /****************************************************************************
     MAC-BASED Port Trunking (LAG - Link Aggregation) : Page (0x32)
@@ -1060,7 +1016,7 @@ typedef struct {
 
 #define CTL_OVERIDE_REG(p)     (((p)==IMP_PORT_ID)?REG_CONTROL_MII1_PORT_STATE_OVERRIDE:REG_PORT_STATE+(p))
 
-#if !defined(CONFIG_BCM947622)
+#if defined (CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96756)
 /****************************************************************************
    63158 expanded page_control Registers
 ****************************************************************************/
@@ -1079,7 +1035,6 @@ typedef struct {
 
         #define REG_PORT0_STATE_EXP_SHIFT               2
 
-    #define REG_PORT_SIB_MODE                             0x12  // 6765
     #define REG_PAUSE_CAPBILITY_EXP                       0x18  // see REG_PAUSE_CAPBILITY bit definitions
 
 #define PORT_OVERIDE_PAGE       PAGE_CONTROL_EXP

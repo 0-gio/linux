@@ -151,13 +151,6 @@ irqreturn_t __handle_irq_event_percpu(struct irq_desc *desc, unsigned int *flags
 	for_each_action_of_desc(desc, action) {
 		irqreturn_t res;
 
-		/*
-		 * If this IRQ would be threaded under force_irqthreads, mark it so.
-		 */
-		if (irq_settings_can_thread(desc) &&
-		    !(action->flags & (IRQF_NO_THREAD | IRQF_PERCPU | IRQF_ONESHOT)))
-			lockdep_hardirq_threaded();
-
 		trace_irq_handler_entry(irq, action);
 #if defined(CONFIG_BCM_KF_BUZZZ) && defined(CONFIG_BUZZZ_KEVT)
 		BUZZZ_KNL3(IRQ_ENT, irq, action->handler);
@@ -168,7 +161,7 @@ irqreturn_t __handle_irq_event_percpu(struct irq_desc *desc, unsigned int *flags
 #endif
 		trace_irq_handler_exit(irq, action, res);
 
-		if (WARN_ONCE(!irqs_disabled(),"irq %u handler %pS enabled interrupts\n",
+		if (WARN_ONCE(!irqs_disabled(),"irq %u handler %pF enabled interrupts\n",
 			      irq, action->handler))
 			local_irq_disable();
 
@@ -185,7 +178,7 @@ irqreturn_t __handle_irq_event_percpu(struct irq_desc *desc, unsigned int *flags
 
 			__irq_wake_thread(desc, action);
 
-			fallthrough;	/* to add to randomness */
+			/* Fall through to add to randomness */
 		case IRQ_HANDLED:
 			*flags |= action->flags;
 			break;
@@ -207,9 +200,9 @@ irqreturn_t handle_irq_event_percpu(struct irq_desc *desc)
 
 	retval = __handle_irq_event_percpu(desc, &flags);
 
-	add_interrupt_randomness(desc->irq_data.irq);
+	add_interrupt_randomness(desc->irq_data.irq, flags);
 
-	if (!irq_settings_no_debug(desc))
+	if (!noirqdebug)
 		note_interrupt(desc, retval);
 	return retval;
 }

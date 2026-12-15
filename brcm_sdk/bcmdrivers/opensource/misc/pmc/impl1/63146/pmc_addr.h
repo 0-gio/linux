@@ -70,9 +70,11 @@ written consent.
 #define PMB_ADDR_PCIE2		(8 | PMB_BUS_PCIE2 << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_PCIE2		1
 
+#if (CONFIG_BRCM_CHIP_REV != 0x63146A0)
 #define PMB_BUS_MPM		0
 #define PMB_ADDR_MPM		(9 | PMB_BUS_MPM << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MPM		1
+#endif
 
 #define PMB_BUS_PERIPH		1
 #define PMB_ADDR_PERIPH		(9 | PMB_BUS_PERIPH << PMB_BUS_ID_SHIFT)
@@ -142,7 +144,9 @@ static const struct bpcm_device bpcm_devs[] = {
         { "pcie1",             PMB_ADDR_PCIE1,             PMB_ZONES_PCIE1             },
         { "pcie2",             PMB_ADDR_PCIE2,             PMB_ZONES_PCIE2             },
         { "xrdp",              PMB_ADDR_XRDP,              PMB_ZONES_XRDP,             },
+#if (CONFIG_BRCM_CHIP_REV != 0x63146A0)
         { "mpm",               PMB_ADDR_MPM,               PMB_ZONES_MPM               },
+#endif
         { "vdsl3_core",        PMB_ADDR_VDSL3_CORE,        PMB_ZONES_VDSL3_CORE        },
         { "vdsl3_pmd",         PMB_ADDR_VDSL3_PMD,         PMB_ZONES_VDSL3_PMD         },
         { "memc",              PMB_ADDR_MEMC,              PMB_ZONES_MEMC              },

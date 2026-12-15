@@ -57,31 +57,28 @@ typedef enum {
     rdpa_gpon_attr_overhead_cfg = 8, /* overhead_cfg : R : aggregate/19 gpon_overhead_cfg(rdpa_gpon_overhead_cfg_t) : Overhead configuration */
     rdpa_gpon_attr_transceiver_power_level = 9, /* transceiver_power_level : R : number/1 : Transceiver power level configuration */
     rdpa_gpon_attr_equalization_delay = 10, /* equalization_delay : R : number/4 : Equalization delay */
-    rdpa_gpon_attr_initial_equalization_delay = 11, /* initial_equalization_delay : R : number/4 : Equalization delay *on entry to o5 */
-    rdpa_gpon_attr_encryption_key = 12, /* encryption_key : R : buffer/16 : Encryption key */
-    rdpa_gpon_attr_tcont_counter_assigment = 13, /* tcont_counter_assigment : RW : number/4 : TCONT counter assigment */
-    rdpa_gpon_attr_ds_fec_state = 14, /* ds_fec_state : R : bool/1 : DS FEC enable state */
-    rdpa_gpon_attr_send_ploam = 15, /* send_ploam : W : aggregate/16 send_ploam(rdpa_send_ploam_params_t) : Send ploam */
-    rdpa_gpon_attr_dba_interval = 16, /* dba_interval : RW : enum/4 : DBA Status Report */
-    rdpa_gpon_attr_rogue_onu = 17, /* rogue_onu : RW : aggregate/16 rogue_onu(rdpa_rogue_onu_t) : rogue onu */
-    rdpa_gpon_attr_misc_tx = 18, /* misc_tx : RW : aggregate/24 _misc_tx(rdpa__misc_tx_t) : misc transmit */
-    rdpa_gpon_attr_gem_block_size = 19, /* gem_block_size : RW : number/4 : Gem block size */
-    rdpa_gpon_attr_gem_enable = 20, /* gem_enable : RWF : bool/1[256(object)] : Enable GEM */
-    rdpa_gpon_attr_gem_ds_cfg = 21, /* gem_ds_cfg : RWF : aggregate/13 [256(object)] gem_ds_cfg(rdpa_gpon_gem_ds_cfg_t) : Downstream GEM configuration */
-    rdpa_gpon_attr_gem_encryption = 22, /* gem_encryption : RWF : bool/1[256(object)] : Downstream GEM flow Encryption mode */
-    rdpa_gpon_attr_tcont_alloc_id = 23, /* tcont_alloc_id : RWDF : number/4[32(object)] : TCONT Alloc ID */
-    rdpa_gpon_attr_tcont_assign_ploam_flag = 24, /* tcont_assign_ploam_flag : RF : bool/1[32(object)] : TCONT Assign alloc id message arrived */
-    rdpa_gpon_attr_tcont_stat = 25, /* tcont_stat : RF : aggregate/16[32(object)] tcont_stat(rdpa_tcont_stat_t) : TCONT statistics */
-    rdpa_gpon_attr_tcont_flush = 26, /* tcont_flush : W : bool/1[32(number)] : Flush TCONT Front End Buffer and BBH Queue */
-    rdpa_gpon_attr_tcont_stop = 27, /* tcont_stop : W : bool/1[32(number)] : Stop traffic thru TCONT  */
-    rdpa_gpon_attr_tcont_restart = 28, /* tcont_flush : W : bool/1[32(number)] : Restart traffic thru TCONT */    
-    rdpa_gpon_attr_encryption_error_stat = 29, /* encryption_error_stat : R : number/4 : Encryption errors statistics */
-    rdpa_gpon_attr_pon_id_parameters = 30, /* pon_id_parameters : R : aggregate/10 pon_id_param(rdpa_gpon_pon_id_param_t) : PON ID PLOAM paramters */
-    rdpa_gpon_attr_mcast_enc_key_parameters = 31, /* multicast encryption keys : RW : aggregate/32 mcast_enc_key_param(rdpa_gpon_mcast_enc_key_param_t) : Mcast enc key paramters */
-    rdpa_gpon_attr_stack_mode = 32, /* stack mode : RW : enum/4 stack_mode_param(rdpa_gpon_stack_mode_t) : GPON/NGPON2 stack mode */
-    rdpa_gpon_attr_bw_record_cfg = 33, /* bw_record_cfg : RWF : aggregate/10 bw_record_cfg(rdpa_gpon_bw_record_cfg_t) : BW recording cfg */
-    rdpa_gpon_attr_bw_record_result_gpon = 34, /* bw_record_result_gpon : R : aggregate/24[64] bw_record_result(rdpa_gpon_bw_record_result_gpon_t) : BW recording result */
-    rdpa_gpon_attr_bw_record_result_ngpon = 35 /* bw_record_result_ngpon : R : aggregate/13[512] bw_record_result(rdpa_gpon_bw_record_result_ngpon_t) : BW recording result */
+    rdpa_gpon_attr_encryption_key = 11, /* encryption_key : R : buffer/16 : Encryption key */
+    rdpa_gpon_attr_tcont_counter_assigment = 12, /* tcont_counter_assigment : RW : number/4 : TCONT counter assigment */
+    rdpa_gpon_attr_ds_fec_state = 13, /* ds_fec_state : R : bool/1 : DS FEC enable state */
+    rdpa_gpon_attr_send_ploam = 14, /* send_ploam : W : aggregate/16 send_ploam(rdpa_send_ploam_params_t) : Send ploam */
+    rdpa_gpon_attr_dba_interval = 15, /* dba_interval : RW : enum/4 : DBA Status Report */
+    rdpa_gpon_attr_rogue_onu = 16, /* rogue_onu : RW : aggregate/16 rogue_onu(rdpa_rogue_onu_t) : rogue onu */
+    rdpa_gpon_attr_misc_tx = 17, /* misc_tx : RW : aggregate/24 _misc_tx(rdpa__misc_tx_t) : misc transmit */
+    rdpa_gpon_attr_gem_block_size = 18, /* gem_block_size : RW : number/4 : Gem block size */
+    rdpa_gpon_attr_gem_enable = 19, /* gem_enable : RWF : bool/1[256(object)] : Enable GEM */
+    rdpa_gpon_attr_gem_ds_cfg = 20, /* gem_ds_cfg : RWF : aggregate/13 [256(object)] gem_ds_cfg(rdpa_gpon_gem_ds_cfg_t) : Downstream GEM configuration */
+    rdpa_gpon_attr_gem_encryption = 21, /* gem_encryption : RWF : bool/1[256(object)] : Downstream GEM flow Encryption mode */
+    rdpa_gpon_attr_tcont_alloc_id = 22, /* tcont_alloc_id : RWDF : number/4[32(object)] : TCONT Alloc ID */
+    rdpa_gpon_attr_tcont_assign_ploam_flag = 23, /* tcont_assign_ploam_flag : RF : bool/1[32(object)] : TCONT Assign alloc id message arrived */
+    rdpa_gpon_attr_tcont_stat = 24, /* tcont_stat : RF : aggregate/16[32(object)] tcont_stat(rdpa_tcont_stat_t) : TCONT statistics */
+    rdpa_gpon_attr_tcont_flush = 25, /* tcont_flush : W : bool/1[32(object)] : Flush TCONT Front End Buffer and BBH Queue */
+    rdpa_gpon_attr_encryption_error_stat = 26, /* encryption_error_stat : R : number/4 : Encryption errors statistics */
+    rdpa_gpon_attr_pon_id_parameters = 27, /* pon_id_parameters : R : aggregate/10 pon_id_param(rdpa_gpon_pon_id_param_t) : PON ID PLOAM paramters */
+    rdpa_gpon_attr_mcast_enc_key_parameters = 28, /* multicast encryption keys : RW : aggregate/32 mcast_enc_key_param(rdpa_gpon_mcast_enc_key_param_t) : Mcast enc key paramters */
+    rdpa_gpon_attr_stack_mode = 29, /* stack mode : RW : enum/4 stack_mode_param(rdpa_gpon_stack_mode_t) : GPON/NGPON2 stack mode */
+    rdpa_gpon_attr_bw_record_cfg = 30, /* bw_record_cfg : RWF : aggregate/10 bw_record_cfg(rdpa_gpon_bw_record_cfg_t) : BW recording cfg */
+    rdpa_gpon_attr_bw_record_result_gpon = 31, /* bw_record_result_gpon : R : aggregate/24[64] bw_record_result(rdpa_gpon_bw_record_result_gpon_t) : BW recording result */
+    rdpa_gpon_attr_bw_record_result_ngpon = 32 /* bw_record_result_ngpon : R : aggregate/13[512] bw_record_result(rdpa_gpon_bw_record_result_ngpon_t) : BW recording result */
 } rdpa_gpon_attr_types;
 
 extern int (*f_rdpa_gpon_get)(bdmf_object_handle *pmo);
@@ -335,23 +332,6 @@ static inline int rdpa_gpon_equalization_delay_get(bdmf_object_handle mo_, bdmf_
     bdmf_number _nn_;
     int _rc_;
     _rc_ = bdmf_attr_get_as_num(mo_, rdpa_gpon_attr_equalization_delay, &_nn_);
-    *equalization_delay_ = (bdmf_number)_nn_;
-    return _rc_;
-}
-
-/** Get gpon/initial_equalization_delay attribute.
- *
- * Get Equalization delay on entry to o5.
- * \param[in]   mo_ gpon object handle or mattr transaction handle
- * \param[out]  equalization_delay_ Attribute value
- * \return 0 or error code < 0
- * The function can be called in task context only.
- */
-static inline int rdpa_gpon_initial_equalization_delay_get(bdmf_object_handle mo_, bdmf_number *equalization_delay_)
-{
-    bdmf_number _nn_;
-    int _rc_;
-    _rc_ = bdmf_attr_get_as_num(mo_, rdpa_gpon_attr_initial_equalization_delay, &_nn_);
     *equalization_delay_ = (bdmf_number)_nn_;
     return _rc_;
 }

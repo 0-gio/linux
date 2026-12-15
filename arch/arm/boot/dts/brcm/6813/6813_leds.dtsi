@@ -11,36 +11,23 @@ HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_2-led_2, 2, 2,  8);
 HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_3-led_0, 3, 0,  9);
 HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_3-led_1, 3, 1, 10);
 HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_3-led_2, 3, 2, 11);
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_0, 4, 0, 16); /* WAN port */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_1, 4, 1, 17); /* WAN port */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_2, 4, 2, 18); /* WAN port */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_3, 4, 3, 19); /* WAN port */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_0, 5, 0, 12); /* SGMII 0 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_1, 5, 1, 13); /* SGMII 0 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_2, 5, 2, 14); /* SGMII 0 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_3, 5, 3, 15); /* SGMII 0 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_0, 6, 0, 20); /* SGMII 1 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_1, 6, 1, 21); /* SGMII 1 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_2, 6, 2, 22); /* SGMII 1 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_3, 6, 3, 23); /* SGMII 1 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_0, 7, 0, 24); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_1, 7, 1, 25); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_2, 7, 2, 26); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_3, 7, 3, 27); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_8-led_0, 8, 0, 28); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_8-led_1, 8, 1, 29); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_8-led_2, 8, 2, 30); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_8-led_3, 8, 3, 31); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_9-led_0, 9, 0, 32); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_9-led_1, 9, 1, 33); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_9-led_2, 9, 2, 34); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_9-led_3, 9, 3, 35); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_10-led_0, 10, 0, 36); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_10-led_1, 10, 1, 37); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_10-led_2, 10, 2, 38); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_10-led_3, 10, 3, 39); /* SGMII 2 */
-HW_CROSSBAR_SERIAL_AGGREGATE_BIT(serial-aggregate_activity, 41);
-HW_CROSSBAR_SERIAL_AGGREGATE_BIT(serial-aggregate_link, 42);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_0, 4, 0, 12);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_1, 4, 1, 13);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_4-led_2, 4, 2, 14);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_0, 5, 0, 15);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_1, 5, 1, 16);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_2, 5, 2, 17);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_5-led_3, 5, 3, 18);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_0, 6, 0, 19);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_1, 6, 1, 20);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_2, 6, 2, 21);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_6-led_3, 6, 3, 22);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_0, 7, 0, 23);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_1, 7, 1, 24);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_2, 7, 2, 25);
+HW_CROSSBAR_SERIAL_PORT_LED_BIT(serial-port_7-led_3, 7, 3, 26);
+HW_CROSSBAR_SERIAL_AGGREGATE_BIT(serial-aggregate_link, 27);
+HW_CROSSBAR_SERIAL_AGGREGATE_BIT(serial-aggregate_activity, 28);
 
 // Software Serial LED options
 SW_CROSSBAR_SERIAL_BIT(sw_serial_led_0 ,  0);
@@ -89,36 +76,23 @@ HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_2-led_2, 2, 2,  8);
 HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_3-led_0, 3, 0,  9);
 HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_3-led_1, 3, 1, 10);
 HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_3-led_2, 3, 2, 11);
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_0, 4, 0, 16); /* WAN port */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_1, 4, 1, 17); /* WAN port */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_2, 4, 2, 18); /* WAN port */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_3, 4, 3, 19); /* WAN port */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_0, 5, 0, 12); /* SGMII 0 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_1, 5, 1, 13); /* SGMII 0 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_2, 5, 2, 14); /* SGMII 0 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_3, 5, 3, 15); /* SGMII 0 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_0, 6, 0, 20); /* SGMII 1 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_1, 6, 1, 21); /* SGMII 1 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_2, 6, 2, 22); /* SGMII 1 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_3, 6, 3, 23); /* SGMII 1 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_0, 7, 0, 24); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_1, 7, 1, 25); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_2, 7, 2, 26); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_3, 7, 3, 27); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_8-led_0, 8, 0, 28); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_8-led_1, 8, 1, 29); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_8-led_2, 8, 2, 30); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_8-led_3, 8, 3, 31); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_9-led_0, 9, 0, 32); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_9-led_1, 9, 1, 33); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_9-led_2, 9, 2, 34); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_9-led_3, 9, 3, 35); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_10-led_0, 10, 0, 36); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_10-led_1, 10, 1, 37); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_10-led_2, 10, 2, 38); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_10-led_3, 10, 3, 39); /* SGMII 2 */
-HW_CROSSBAR_PARALLEL_AGGREGATE_BIT(parallel-aggregate_activity, 41);
-HW_CROSSBAR_PARALLEL_AGGREGATE_BIT(parallel-aggregate_link, 42);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_0, 4, 0, 12);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_1, 4, 1, 13);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_4-led_2, 4, 2, 14);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_0, 5, 0, 15);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_1, 5, 1, 16);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_2, 5, 2, 17);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_5-led_3, 5, 3, 18);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_0, 6, 0, 19);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_1, 6, 1, 20);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_2, 6, 2, 21);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_6-led_3, 6, 3, 22);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_0, 7, 0, 23);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_1, 7, 1, 24);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_2, 7, 2, 25);
+HW_CROSSBAR_PARALLEL_PORT_LED_BIT(parallel-port_7-led_3, 7, 3, 26);
+HW_CROSSBAR_PARALLEL_AGGREGATE_BIT(parallel-aggregate_link, 27);
+HW_CROSSBAR_PARALLEL_AGGREGATE_BIT(parallel-aggregate_activity, 28);
 
 // Software Parallel LED options:
 SW_CROSSBAR_PARALLEL_BIT(sw_parallel_led_0 ,  0);

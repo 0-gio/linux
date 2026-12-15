@@ -36,13 +36,16 @@
 #include <linux/fs.h>
 #include <linux/pci.h>
 #include <asm/uaccess.h>
-#include <linux/version.h>
 
 #include <bcmtypes.h>
+#include <bcm_map_part.h>
 #include <board.h>
+#include <boardparms.h>
+#include <bcm_intr.h>
 #include <shared_utils.h>
+#include <bcm_pinmux.h>
+#include <bcmpci.h>
 
-#include "board_util.h"
 #include "board_wl.h"
 #include "board_image.h"
 #if defined (WIRELESS)
@@ -62,6 +65,9 @@ static void sesBtn_releaseAction(unsigned long time, void* param);
 #define LONG_PUSH_BUTTON_PERIOD (3000)  //three seconds
 #define SHORT_PUSH_BUTTON_PERIOD (1)
 
+#ifndef CONFIG_DT_SUPPORT_ONLY
+static void __init kerSysScreenPciDevices(void);
+#endif
 
 /* This spinlock is used to avoid race conditions caused by the
  * non-atomic test-and-set of sesBtn_active in sesBtn_read */
@@ -114,10 +120,21 @@ static void sesBtn_releaseAction(unsigned long time, void* param) {
 unsigned char kerSysGetWlanFeature(void)
 {
    unsigned char wlfeature=0;
-   char features[16]={0};
-   long feature=0;
-   if(envram_get_locked(NVRAM_WLFEATURE,features,16) && !kstrtol(features, 16, &feature))
-      wlfeature = (unsigned char)feature;
+   if(is_cfe_boot()) {
+      NVRAM_DATA *pNvramData;
+      if (NULL == (pNvramData = readNvramData()))
+      {
+         printk("%s: could not read nvram data.\n", __FUNCTION__);
+         return -1;
+      }
+      wlfeature= (unsigned char)(pNvramData ->wlanParams[NVRAM_WLAN_PARAMS_LEN-1]);
+      kfree(pNvramData);
+   } else {
+      char features[16]={0};
+      long feature=0;
+      if(envram_get_locked(NVRAM_WLFEATURE,features,16) && !kstrtol(features, 16, &feature))
+         wlfeature = (unsigned char)feature;
+   }
    return wlfeature;
 }
 
@@ -132,16 +149,24 @@ int _get_wl_nandmanufacture(void ) {
     int is_nand=0,is_m=0,has_size=0;
     unsigned int rootfs_ofs=0;
     unsigned char wlFeature=0;
+    NVRAM_DATA *pNvramData;
     
     is_nand =( kerSysBlParmsGetInt(NAND_RFS_OFS_NAME, (int *) &rootfs_ofs) != -1 )? WLAN_MFG_PARTITION_ISNAND:0;
     wlFeature = kerSysGetWlanFeature();
     is_m = (wlFeature & WLAN_FEATURE_DHD_MFG_ENABLE)?WLAN_MFG_PARTITION_MFGSET:0;
 
-    /*TODO: to be depend on UBOOT environment to decide if there is a similar partition existing to hold 
-     * srom files for wifi card*/
-    has_size = 0; // | WLAN_MFG_PARTITION_HASSIZE;
-    has_size |= WLAN_BOOTMODE_IS_UBOOT;
-
+    if (is_cfe_boot()) {
+        if (NULL != (pNvramData = readNvramData()))  {
+            has_size = (pNvramData->part_info[WLAN_MFG_PARTITION_INDEX].size>0 &&
+            pNvramData->part_info[WLAN_MFG_PARTITION_INDEX].size<0xffff)?WLAN_MFG_PARTITION_HASSIZE:0;
+            kfree(pNvramData);
+        }
+    } else {
+        /*TODO: to be depend on UBOOT environment to decide if there is a similar partition existing to hold 
+         * srom files for wifi card*/
+        has_size = 0; // | WLAN_MFG_PARTITION_HASSIZE;
+        has_size |= WLAN_BOOTMODE_IS_UBOOT;
+    }
     return is_nand|is_m|has_size;
 }
 
@@ -156,17 +181,12 @@ int _get_wl_nandmanufacture(void ) {
 int _wlsrom_write_file(char *name,char *content,int size) {
        struct file *fp=filp_open(name,O_WRONLY|O_CREAT,0);
        int err=0;
-       loff_t pos=0L;
-
        if(!IS_ERR(fp)) {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
           mm_segment_t old_fs=get_fs();
+          loff_t pos=0L;
           set_fs(KERNEL_DS);
-#endif
           vfs_write(fp,(void __user *)(content),size,&pos);
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
           set_fs(old_fs);
-#endif
           err=vfs_fsync(fp,0);
           if(err) 
               printk("SYNC to disk error!!!\n");
@@ -224,16 +244,78 @@ ssize_t sesBtn_read(struct file *file,  char __user *buffer, size_t count, loff_
     if (exit)
         return ret;
 
-    if(! __copy_to_user((char*)buffer, (char*)&event, sizeof(event))) {
-        count -= sizeof(event);
-       buffer += sizeof(event);
-       ret += sizeof(event);
-    }
-    else
-        ret=-1;
+    __copy_to_user((char*)buffer, (char*)&event, sizeof(event));
+    count -= sizeof(event);
+    buffer += sizeof(event);
+    ret += sizeof(event);
     return ret;
 }
 
+#ifndef CONFIG_DT_SUPPORT_ONLY
+/***********************************************************************
+* Function Name: kerSysScreenPciDevices
+* Description  : Screen Pci Devices before loading modules
+***********************************************************************/
+static void __init kerSysScreenPciDevices(void)
+{
+    unsigned short wlFlag;
+
+    if((BpGetWirelessFlags(&wlFlag) == BP_SUCCESS) && (wlFlag & BP_WLAN_EXCLUDE_ONBOARD)) {
+        /*
+        * scan all available pci devices and delete on board BRCM wireless device
+        * if external slot presents a BRCM wireless device
+        */
+        int foundPciAddOn = 0;
+        struct pci_dev *pdevToExclude = NULL;
+        struct pci_dev *dev = NULL;
+
+        while((dev=pci_get_device(PCI_ANY_ID, PCI_ANY_ID, dev))!=NULL) {
+            printk("kerSysScreenPciDevices: 0x%x:0x%x:(slot %d) detected\n", dev->vendor, dev->device, PCI_SLOT(dev->devfn));
+            if((dev->vendor == BRCM_VENDOR_ID) &&
+                (((dev->device & 0xff00) == BRCM_WLAN_DEVICE_IDS)|| 
+                ((dev->device/1000) == BRCM_WLAN_DEVICE_IDS_DEC))) {
+                    if(PCI_SLOT(dev->devfn) != WLAN_ONBOARD_SLOT) {
+                        foundPciAddOn++;
+                    } else {
+                        pdevToExclude = dev;
+                    }                
+            }
+        }
+
+#ifdef CONFIG_PCI
+        if(((wlFlag & BP_WLAN_EXCLUDE_ONBOARD_FORCE) || foundPciAddOn) && pdevToExclude) {
+            printk("kerSysScreenPciDevices: 0x%x:0x%x:(onboard) deleted\n", pdevToExclude->vendor, pdevToExclude->device);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 4, 0)
+            pci_remove_bus_device(pdevToExclude);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3, 14, 0)
+                ; //do nothing
+#else
+            __pci_remove_bus_device(pdevToExclude);
+#endif
+        }
+#else
+#error ATTEMPT TO COMPILE WIRELESS WITHOUT PCI
+#endif
+    }
+}
+
+/***********************************************************************
+* Function Name: kerSetWirelessPD
+* Description  : Control Power Down by Hardware if the board supports
+***********************************************************************/
+void kerSetWirelessPD(int state)
+{
+    unsigned short wlanPDGpio;
+    if((BpGetWirelessPowerDownGpio(&wlanPDGpio)) == BP_SUCCESS) {
+        if (wlanPDGpio != BP_NOT_DEFINED) {
+            if(state == WLAN_OFF)
+                kerSysSetGpioState(wlanPDGpio, kGpioActive);
+            else
+                kerSysSetGpioState(wlanPDGpio, kGpioInactive);
+        }
+    }
+}
+#endif
 
 void sesLed_ctrl(int action)
 {
@@ -279,17 +361,22 @@ int kerSysGetWlanSromParamsLen(void )
 {
     int nm=_get_wl_nandmanufacture();
     if(nm<WLAN_MFG_PARTITION_HASSIZE) {
-       char *hexstring =  kmalloc(2*NVRAM_WLAN_PARAMS_LEN+3, GFP_KERNEL); //*may starts with 0x and '0' end of string
-       int len=0, hexstring_len;
-       if (hexstring) {
-           hexstring_len = envram_get_locked(NVRAM_WLANPARAMS,hexstring,2*NVRAM_WLAN_PARAMS_LEN+3);
-           if(hexstring_len >=3) { /* either null or at least 3 */
-               if (!strncasecmp(hexstring,"0x",2)) len=(hexstring_len-3)/2;
-               else len = (hexstring_len-1)/2;
-           }
-           kfree(hexstring);
-       }
+        if (is_cfe_boot()) {
+            /*  there is no size when it is NAND or it is not NAND */
+            return NVRAM_WLAN_PARAMS_LEN-1;
+        } else {
+          char *hexstring =  kmalloc(2*NVRAM_WLAN_PARAMS_LEN+3, GFP_KERNEL); //*may starts with 0x and '0' end of string
+          int len=0, hexstring_len;
+          if (hexstring) {
+              hexstring_len = envram_get_locked(NVRAM_WLANPARAMS,hexstring,2*NVRAM_WLAN_PARAMS_LEN+3);
+              if(hexstring_len >=3) { /* either null or at least 3 */
+                  if (!strncasecmp(hexstring,"0x",2)) len=(hexstring_len-3)/2;
+                  else len = (hexstring_len-1)/2;
+              }
+              kfree(hexstring);
+          }
           return len;
+        }
     } else {
         struct file *fp=filp_open(WL_SROM_CUSTOMER_FILE,O_RDONLY,0);
         if(!IS_ERR(fp)) {
@@ -309,22 +396,37 @@ int kerSysGetWlanSromParams( unsigned char *wlanParams, unsigned short len)
 {
     int nm=_get_wl_nandmanufacture();
     if(nm<WLAN_MFG_PARTITION_HASSIZE) {
-       char *hexstring =  kmalloc(2*len + 3 , GFP_KERNEL); //*may starts with 0x and '0' end of string
-       if (hexstring) {
-           int  hexstring_len = envram_get_locked(NVRAM_WLANPARAMS,hexstring,len);
-           if(hexstring_len > 2*len) {
-               int startIdx=0,i=0;
-               if (!strncasecmp(hexstring,"0x",2))  startIdx = 2;
-               for (i = 0; i < len; ++i) 
-                   sscanf(hexstring+startIdx+2*i,"%02hhx",wlanParams+i);
-           }
-           kfree(hexstring);
-           return 0;
-       } else {
-           printk("Failed to alloca memory!!\n");
-       }
-       printk("%s:%d failed to get wlanParams, expecting get len:%d\n",__FUNCTION__,__LINE__,len);
-       return -1;
+      if (is_cfe_boot()) {
+         NVRAM_DATA *pNvramData;
+         if (NULL == (pNvramData = readNvramData()))
+         {
+            printk("kerSysGetWlanSromParams: could not read nvram data\n");
+            return -1;
+         }
+
+         memcpy( wlanParams,
+               (char *)pNvramData + ((size_t) &((NVRAM_DATA *)0)->wlanParams),
+               len );
+         kfree(pNvramData);
+
+      } else {
+          char *hexstring =  kmalloc(2*len + 3 , GFP_KERNEL); //*may starts with 0x and '0' end of string
+          if (hexstring) {
+              int  hexstring_len = envram_get_locked(NVRAM_WLANPARAMS,hexstring,len);
+              if(hexstring_len > 2*len) {
+                  int startIdx=0,i=0;
+                  if (!strncasecmp(hexstring,"0x",2))  startIdx = 2;
+                  for (i = 0; i < len; ++i) 
+                      sscanf(hexstring+startIdx+2*i,"%02hhx",wlanParams+i);
+              }
+              kfree(hexstring);
+              return 0;
+          } else {
+              printk("Failed to alloca memory!!\n");
+          }
+          printk("%s:%d failed to get wlanParams, expecting get len:%d\n",__FUNCTION__,__LINE__,len);
+          return -1;
+      }
     } else {
         struct file *fp=filp_open(WL_SROM_CUSTOMER_FILE,O_RDONLY,0);
         if(!IS_ERR(fp)) {
@@ -393,6 +495,10 @@ EXPORT_SYMBOL(kerSysWifiLed);
 
 void __init board_wl_init(void)
 {
+#if defined(WIRELESS) && !defined(CONFIG_DT_SUPPORT_ONLY)
+    kerSysScreenPciDevices();
+    kerSetWirelessPD(WLAN_ON);
+#endif
     ses_board_init();
 
     return;

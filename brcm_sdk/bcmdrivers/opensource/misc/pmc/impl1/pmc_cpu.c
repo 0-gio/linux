@@ -32,11 +32,11 @@ written consent.
 
 int pmc_cpu_init(unsigned int cpu_id)
 {
-	BPCM_PWR_ZONE_N_STATUS sts;
+	BPCM_PWR_ZONE_N_CONTROL zctl;
 	int rc;
 
-	rc = ReadBPCMRegister(cpu_pmb[cpu_id], BPCMZoneStsRegOffset(0), &sts.Reg32);
-	if (rc == 0 && sts.Bits.reset_state) 
+	rc = ReadZoneRegister(cpu_pmb[cpu_id], 0, BPCMZoneOffset(control), &zctl.Reg32);
+	if (rc == 0 && zctl.Bits.reset_state) 
 		PowerOnZone(cpu_pmb[cpu_id], 0);
 
     return rc;

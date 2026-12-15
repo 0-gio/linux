@@ -40,6 +40,10 @@
 #ifdef SF2_DEVICE
 #include "sf2.h"
 #endif
+#ifdef CONFIG_BCM_FTTDP_G9991
+#include "g9991.h"
+#endif
+#include "runner_wifi.h"
 
 #ifdef VLANTAG
 extern sw_ops_t port_vlan_sw;
@@ -55,10 +59,10 @@ extern port_ops_t port_dma_port;
 extern sw_ops_t port_runner_sw;
 extern port_ops_t port_runner_port;
 extern port_ops_t port_runner_port_mac;
-#ifdef ENET_EPON
+#ifdef EPON
 extern port_ops_t port_runner_epon;
 #endif
-#ifdef ENET_GPON
+#ifdef GPON
 extern port_ops_t port_runner_gpon;
 #endif
 #endif
@@ -69,14 +73,8 @@ extern port_ops_t port_sysp_port;
 extern port_ops_t port_sysp_port_mac;
 #endif 
 
-#if defined(SF2_DUAL)
-extern sw_ops_t port_nonbrcm_sw;
-extern port_ops_t port_nonbrcm_port;
-#endif 
 
 static int dbg_port_count, dbg_sw_count;
-
-int _assign_port_class(enetx_port_t *port, port_type_t port_type);
 
 int _assign_port_class(enetx_port_t *port, port_type_t port_type)
 {
@@ -131,25 +129,35 @@ int _assign_port_class(enetx_port_t *port, port_type_t port_type)
             port_class = PORT_CLASS_PORT;
             break;
 #endif
-#if defined(SF2_DUAL)
-        case PORT_TYPE_NONBRCM_SW:
-            sw_ops = &port_nonbrcm_sw;
-            port_class = PORT_CLASS_SW;
-            break;
-        case PORT_TYPE_NONBRCM_PORT:
-            port_ops = &port_nonbrcm_port;
+#ifdef ENET_RUNNER_WIFI
+        case PORT_TYPE_RUNNER_WIFI:
+            port_ops = &port_runner_wifi;
             port_class = PORT_CLASS_PORT;
             break;
 #endif
-#ifdef ENET_EPON
+#ifdef EPON
         case PORT_TYPE_RUNNER_EPON:
             port_ops = &port_runner_epon;
             port_class = PORT_CLASS_PORT;
             break;
 #endif
-#ifdef ENET_GPON
+#ifdef GPON
         case PORT_TYPE_RUNNER_GPON:
             port_ops = &port_runner_gpon;
+            port_class = PORT_CLASS_PORT;
+            break;
+#endif
+#ifdef CONFIG_BCM_FTTDP_G9991
+        case PORT_TYPE_G9991_SW:
+            sw_ops = &port_g9991_sw;
+            port_class = PORT_CLASS_SW;
+            break;
+        case PORT_TYPE_G9991_PORT:
+            port_ops = &port_g9991_port;
+            port_class = PORT_CLASS_PORT;
+            break;
+        case PORT_TYPE_G9991_ES_PORT:
+            port_ops = &port_g9991_es_port;
             port_class = PORT_CLASS_PORT;
             break;
 #endif

@@ -8,10 +8,6 @@
                    BP_DDR_TOTAL_WIDTH_32BIT   | \
                    BP_DDR_SSC_CONFIG_1)>;
     };
-
-      wan_serdes {
-          status = "okay";
-      };
 };
 
 / {
@@ -20,7 +16,7 @@
 	 buttons {
         compatible = "brcm,buttons";
         reset_button {
-            ext_irq = <&bca_extintr 82 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 82 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
    	 };
@@ -32,7 +28,7 @@
             };	
         };
         ses_button {
-            ext_irq = <&bca_extintr 83 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 83 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             release {
                 ses_short_period = <0>;
                 ses_long_period = <3>;
@@ -85,33 +81,32 @@
         pinctrl-0 = <&per_mdc_pin_60 &per_mdio_pin_61>;
 
         ports {
-                port_gphy0 {
+                port0@0 {
                         network-leds = <&led3 &led4>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         network-leds = <&led5 &led6>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         network-leds = <&led7 &led8>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         network-leds = <&led9 &led10>;
                         status = "okay";
                 };
 
-                port_hsgmii {
+                port5@5 {
                         network-leds = <&led11 &led12 &led13 &led14>;
                         status = "okay";
                 };
 
-                port_wan {
-                        phy-mode = "xfi";
+                port_detect@6 {
                         status = "okay";
                 };
         };
@@ -201,8 +196,6 @@
               active_low; 
               label = "USB_1";
               status = "okay";
-              trigger-sources = <&xhci_port &ehci0_port &ohci0_port>;
-              linux,default-trigger = "usbport";
           };
     led16: sw_led-bit_16 {
               active_low; 
@@ -231,8 +224,6 @@
               active_low; 
               label = "USB_2";
               status = "okay";
-              trigger-sources = <&ehci1_port &ohci1_port>;
-              linux,default-trigger = "usbport";
           };
 };
 
@@ -240,6 +231,7 @@
     wan-data-led = <&led1>;
     voip1-ok-led = <&led16>;
     voip2-ok-led = <&led17>;
+    usb-led = <&led15>;
     wl-sess-led = <&led2>;
 };
 
@@ -285,7 +277,7 @@
 &hsspi {
 	status = "okay";
 
-    voice@1 {
+    voice1 {
         pinctrl-0 = <&spim_ss1_b_pin_81>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -301,9 +293,4 @@
 };
 &pcie2 {
 	status = "okay";
-};
-
-&phy_wan_serdes {
-    status = "okay";
-	phy-handle = <&phy_detect>;
 };

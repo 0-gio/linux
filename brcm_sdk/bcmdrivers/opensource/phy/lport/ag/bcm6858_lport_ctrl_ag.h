@@ -30,6 +30,8 @@
 #ifndef _BCM6858_LPORT_CTRL_AG_H_
 #define _BCM6858_LPORT_CTRL_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 typedef struct
 {
     uint8_t timeout_rst_disable;

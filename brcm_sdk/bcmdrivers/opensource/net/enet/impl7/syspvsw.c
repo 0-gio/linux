@@ -33,6 +33,7 @@
  */
 
 #include "bcmenet_common.h"
+#include "bcmenet.h"
 #include "syspvsw.h"
 #include "crossbar_dev.h"
 #include "mux_index.h"
@@ -52,8 +53,9 @@ int port_sysp_port_init(enetx_port_t *self)
     phy_dev_t *phy_dev;
 
     if (self->has_interface) {
-        int blog_chnlX = root_sw->n.blog_chnl++;
-        blog_chnl_set(BLOG_ENETPHY, blog_chnlX, blog_chnlX, self);
+        self->n.blog_phy = BLOG_ENETPHY;
+        self->n.blog_chnl = self->n.blog_chnl_rx = root_sw->n.blog_chnl++;
+        enet_dbgv("%s port_id=%d blog_chnl=%d\n", self->obj_name, self->p.port_id, self->n.blog_chnl);
 
         if (mux_set_rx_index(self->p.parent_sw, self->n.blog_chnl, self))
             return -1;
@@ -61,14 +63,11 @@ int port_sysp_port_init(enetx_port_t *self)
 
     enet_dbg("Initialized %s role %s\n", self->obj_name, (self->n.port_netdev_role==PORT_NETDEV_ROLE_WAN)?"wan":"lan" );
 
-    phy_dev = self->p.phy? self->p.phy : self->p.delayed_phy;
+    phy_dev = self->p.phy;
     if (phy_dev && (phy_dev->mii_type==PHY_MII_TYPE_RGMII))
     {
         // select crossbar RGMII endpoint
-        /* This structure is not using crossbar definition in DT but
-            use a short cut logic in 47622, 4755 that only two possible values for RGMII connection,
-            Logic needs to be changed if more possible values exit in future chip */
-        *SWITCH_CROSSBAR_REG |= 1 << self->port_info.port;
+        SYSPORT_MISC->SYSTEMPORT_MISC_CROSSBAR3X2_CONTROL |= 1 << self->p.mac->mac_id;
         enet_dbgv("crossbar: %s - RGMII\n", self->obj_name);
     }
     return 0;
@@ -77,107 +76,106 @@ int port_sysp_port_init(enetx_port_t *self)
 int port_sysp_mib_dump(enetx_port_t *self, int all)
 {
     /* based on impl5\bcmsw_runner.c bcmeapi_ethsw_dump_mib() */
-    mac_stats_t         *mac_stats = &(self->p.mac->stats);
-    int                 port = self->port_info.port;
+    mac_stats_t         mac_stats;
+    int                 port = self->p.mac->mac_id;
     uint64_t            errcnt = 0;
 
-    if (mac_dev_stats_get(self->p.mac, mac_stats))
-        return -1;
+    mac_dev_stats_get(self->p.mac, &mac_stats);
 
     printk("\nSysport Stats : Port# %d\n",port);
 
     /* Display Tx statistics */
      /* Display Tx statistics */
     printk("\n");
-    printk("TxUnicastPkts:          %10llu \n", mac_stats->tx_unicast_packet);
-    printk("TxMulticastPkts:        %10llu \n", mac_stats->tx_multicast_packet);
-    printk("TxBroadcastPkts:        %10llu \n", mac_stats->tx_broadcast_packet);
-    printk("TxDropPkts:             %10llu \n", mac_stats->tx_error);
+    printk("TxUnicastPkts:          %10llu \n", mac_stats.tx_unicast_packet);
+    printk("TxMulticastPkts:        %10llu \n", mac_stats.tx_multicast_packet);
+    printk("TxBroadcastPkts:        %10llu \n", mac_stats.tx_broadcast_packet);
+    printk("TxDropPkts:             %10llu \n", mac_stats.tx_error);
 
     /* Display remaining tx stats only if requested */
     if (all) {
-        printk("TxBytes:                %10llu \n", mac_stats->tx_byte);
-        printk("TxFragments:            %10llu \n", mac_stats->tx_fragments_frame);
-        printk("TxCol:                  %10llu \n", mac_stats->tx_total_collision);
-        printk("TxSingleCol:            %10llu \n", mac_stats->tx_single_collision);
-        printk("TxMultipleCol:          %10llu \n", mac_stats->tx_multiple_collision);
-        printk("TxDeferredTx:           %10llu \n", mac_stats->tx_deferral_packet);
-        printk("TxLateCol:              %10llu \n", mac_stats->tx_late_collision);
-        printk("TxExcessiveCol:         %10llu \n", mac_stats->tx_excessive_collision);
-        printk("TxPausePkts:            %10llu \n", mac_stats->tx_pause_control_frame);
-        printk("TxExcessivePkts:        %10llu \n", mac_stats->tx_excessive_deferral_packet);
-        printk("TxJabberFrames:         %10llu \n", mac_stats->tx_jabber_frame);
-        printk("TxFcsError:             %10llu \n", mac_stats->tx_fcs_error);
-        printk("TxCtrlFrames:           %10llu \n", mac_stats->tx_control_frame);
-        printk("TxOverSzFrames:         %10llu \n", mac_stats->tx_oversize_frame);
-        printk("TxUnderSzFrames:        %10llu \n", mac_stats->tx_undersize_frame);
-        printk("TxUnderrun:             %10llu \n", mac_stats->tx_underrun);
-        printk("TxPkts64Octets:         %10llu \n", mac_stats->tx_frame_64);
-        printk("TxPkts65to127Octets:    %10llu \n", mac_stats->tx_frame_65_127);
-        printk("TxPkts128to255Octets:   %10llu \n", mac_stats->tx_frame_128_255);
-        printk("TxPkts256to511Octets:   %10llu \n", mac_stats->tx_frame_256_511);
-        printk("TxPkts512to1023Octets:  %10llu \n", mac_stats->tx_frame_512_1023);
-        printk("TxPkts1024to1518Octets: %10llu \n", mac_stats->tx_frame_1024_1518);
-        printk("TxPkts1519toMTUOctets:  %10llu \n", mac_stats->tx_frame_1519_mtu);
+        printk("TxBytes:                %10llu \n", mac_stats.tx_byte);
+        printk("TxFragments:            %10llu \n", mac_stats.tx_fragments_frame);
+        printk("TxCol:                  %10llu \n", mac_stats.tx_total_collision);
+        printk("TxSingleCol:            %10llu \n", mac_stats.tx_single_collision);
+        printk("TxMultipleCol:          %10llu \n", mac_stats.tx_multiple_collision);
+        printk("TxDeferredTx:           %10llu \n", mac_stats.tx_deferral_packet);
+        printk("TxLateCol:              %10llu \n", mac_stats.tx_late_collision);
+        printk("TxExcessiveCol:         %10llu \n", mac_stats.tx_excessive_collision);
+        printk("TxPausePkts:            %10llu \n", mac_stats.tx_pause_control_frame);
+        printk("TxExcessivePkts:        %10llu \n", mac_stats.tx_excessive_deferral_packet);
+        printk("TxJabberFrames:         %10llu \n", mac_stats.tx_jabber_frame);
+        printk("TxFcsError:             %10llu \n", mac_stats.tx_fcs_error);
+        printk("TxCtrlFrames:           %10llu \n", mac_stats.tx_control_frame);
+        printk("TxOverSzFrames:         %10llu \n", mac_stats.tx_oversize_frame);
+        printk("TxUnderSzFrames:        %10llu \n", mac_stats.tx_undersize_frame);
+        printk("TxUnderrun:             %10llu \n", mac_stats.tx_underrun);
+        printk("TxPkts64Octets:         %10llu \n", mac_stats.tx_frame_64);
+        printk("TxPkts65to127Octets:    %10llu \n", mac_stats.tx_frame_65_127);
+        printk("TxPkts128to255Octets:   %10llu \n", mac_stats.tx_frame_128_255);
+        printk("TxPkts256to511Octets:   %10llu \n", mac_stats.tx_frame_256_511);
+        printk("TxPkts512to1023Octets:  %10llu \n", mac_stats.tx_frame_512_1023);
+        printk("TxPkts1024to1518Octets: %10llu \n", mac_stats.tx_frame_1024_1518);
+        printk("TxPkts1519toMTUOctets:  %10llu \n", mac_stats.tx_frame_1519_mtu);
     }
     else {
         errcnt = 0;
-        errcnt += mac_stats->tx_total_collision;
-        errcnt += mac_stats->tx_single_collision;
-        errcnt += mac_stats->tx_multiple_collision;
-        errcnt += mac_stats->tx_deferral_packet;
-        errcnt += mac_stats->tx_late_collision;
-        errcnt += mac_stats->tx_excessive_collision;
-        errcnt += mac_stats->tx_excessive_deferral_packet;
-        errcnt += mac_stats->tx_jabber_frame;
-        errcnt += mac_stats->tx_fcs_error;
-        errcnt += mac_stats->tx_undersize_frame;
-        errcnt += mac_stats->tx_underrun;
+        errcnt += mac_stats.tx_total_collision;
+        errcnt += mac_stats.tx_single_collision;
+        errcnt += mac_stats.tx_multiple_collision;
+        errcnt += mac_stats.tx_deferral_packet;
+        errcnt += mac_stats.tx_late_collision;
+        errcnt += mac_stats.tx_excessive_collision;
+        errcnt += mac_stats.tx_excessive_deferral_packet;
+        errcnt += mac_stats.tx_jabber_frame;
+        errcnt += mac_stats.tx_fcs_error;
+        errcnt += mac_stats.tx_undersize_frame;
+        errcnt += mac_stats.tx_underrun;
         printk("TxOtherErrors:          %10llu \n", errcnt);
     }
 
     /* Display Rx statistics */
     printk("\n");
-    printk("RxUnicastPkts:          %10llu \n", mac_stats->rx_unicast_packet);
-    printk("RxMulticastPkts:        %10llu \n", mac_stats->rx_multicast_packet);
-    printk("RxBroadcastPkts:        %10llu \n", mac_stats->rx_broadcast_packet);
+    printk("RxUnicastPkts:          %10llu \n", mac_stats.rx_unicast_packet);
+    printk("RxMulticastPkts:        %10llu \n", mac_stats.rx_multicast_packet);
+    printk("RxBroadcastPkts:        %10llu \n", mac_stats.rx_broadcast_packet);
 
     /* Display remaining rx stats only if requested */
     if (all) {
-        printk("RxBytes:                %10llu \n", mac_stats->rx_byte);
-        printk("RxJabbers:              %10llu \n", mac_stats->rx_jabber);
-        printk("RxAlignErrs:            %10llu \n", mac_stats->rx_alignment_error);
-        printk("RxFCSErrs:              %10llu \n", mac_stats->rx_fcs_error);
-        printk("RxFragments:            %10llu \n", mac_stats->rx_fragments);
-        printk("RxOversizePkts:         %10llu \n", mac_stats->rx_oversize_packet);
-        printk("RxUndersizePkts:        %10llu \n", mac_stats->rx_undersize_packet);
-        printk("RxPausePkts:            %10llu \n", mac_stats->rx_pause_control_frame);
-        printk("RxOverflow:             %10llu \n", mac_stats->rx_overflow);
-        printk("RxCtrlPkts:             %10llu \n", mac_stats->rx_control_frame);
-        printk("RxUnknownOp:            %10llu \n", mac_stats->rx_unknown_opcode);
-        printk("RxLenError:             %10llu \n", mac_stats->rx_frame_length_error);
-        printk("RxCodeError:            %10llu \n", mac_stats->rx_code_error);
-        printk("RxCarrierSenseErr:      %10llu \n", mac_stats->rx_carrier_sense_error);
-        printk("RxPkts64Octets:         %10llu \n", mac_stats->rx_frame_64);
-        printk("RxPkts65to127Octets:    %10llu \n", mac_stats->rx_frame_65_127);
-        printk("RxPkts128to255Octets:   %10llu \n", mac_stats->rx_frame_128_255);
-        printk("RxPkts256to511Octets:   %10llu \n", mac_stats->rx_frame_256_511);
-        printk("RxPkts512to1023Octets:  %10llu \n", mac_stats->rx_frame_512_1023);
-        printk("RxPkts1024to1522Octets: %10llu \n", mac_stats->rx_frame_1024_1518);
-        printk("RxPkts1523toMTU:        %10llu \n", mac_stats->rx_frame_1519_mtu);
+        printk("RxBytes:                %10llu \n", mac_stats.rx_byte);
+        printk("RxJabbers:              %10llu \n", mac_stats.rx_jabber);
+        printk("RxAlignErrs:            %10llu \n", mac_stats.rx_alignment_error);
+        printk("RxFCSErrs:              %10llu \n", mac_stats.rx_fcs_error);
+        printk("RxFragments:            %10llu \n", mac_stats.rx_fragments);
+        printk("RxOversizePkts:         %10llu \n", mac_stats.rx_oversize_packet);
+        printk("RxUndersizePkts:        %10llu \n", mac_stats.rx_undersize_packet);
+        printk("RxPausePkts:            %10llu \n", mac_stats.rx_pause_control_frame);
+        printk("RxOverflow:             %10llu \n", mac_stats.rx_overflow);
+        printk("RxCtrlPkts:             %10llu \n", mac_stats.rx_control_frame);
+        printk("RxUnknownOp:            %10llu \n", mac_stats.rx_unknown_opcode);
+        printk("RxLenError:             %10llu \n", mac_stats.rx_frame_length_error);
+        printk("RxCodeError:            %10llu \n", mac_stats.rx_code_error);
+        printk("RxCarrierSenseErr:      %10llu \n", mac_stats.rx_carrier_sense_error);
+        printk("RxPkts64Octets:         %10llu \n", mac_stats.rx_frame_64);
+        printk("RxPkts65to127Octets:    %10llu \n", mac_stats.rx_frame_65_127);
+        printk("RxPkts128to255Octets:   %10llu \n", mac_stats.rx_frame_128_255);
+        printk("RxPkts256to511Octets:   %10llu \n", mac_stats.rx_frame_256_511);
+        printk("RxPkts512to1023Octets:  %10llu \n", mac_stats.rx_frame_512_1023);
+        printk("RxPkts1024to1522Octets: %10llu \n", mac_stats.rx_frame_1024_1518);
+        printk("RxPkts1523toMTU:        %10llu \n", mac_stats.rx_frame_1519_mtu);
     }
     else {
         errcnt = 0;
-        errcnt += mac_stats->rx_jabber;
-        errcnt += mac_stats->rx_alignment_error;
-        errcnt += mac_stats->rx_fcs_error;
-        errcnt += mac_stats->rx_oversize_packet;
-        errcnt += mac_stats->rx_undersize_packet;
-        errcnt += mac_stats->rx_overflow;
-        errcnt += mac_stats->rx_unknown_opcode;
-        errcnt += mac_stats->rx_frame_length_error;
-        errcnt += mac_stats->rx_code_error;
-        errcnt += mac_stats->rx_carrier_sense_error;
+        errcnt += mac_stats.rx_jabber;
+        errcnt += mac_stats.rx_alignment_error;
+        errcnt += mac_stats.rx_fcs_error;
+        errcnt += mac_stats.rx_oversize_packet;
+        errcnt += mac_stats.rx_undersize_packet;
+        errcnt += mac_stats.rx_overflow;
+        errcnt += mac_stats.rx_unknown_opcode;
+        errcnt += mac_stats.rx_frame_length_error;
+        errcnt += mac_stats.rx_code_error;
+        errcnt += mac_stats.rx_carrier_sense_error;
         printk("RxOtherErrors:          %10llu \n", errcnt);
     }
     return 0;
@@ -192,7 +190,7 @@ int port_sysp_port_role_set(enetx_port_t *self, port_netdev_role_t role)
     {
         BCM_EnetPortRole_t port_role;
 
-        port_role.sysport = self->port_info.port;
+        port_role.sysport = self->p.mac->mac_id;
         port_role.switch_id = 0;
         port_role.port = 0;
         port_role.is_wan = (role == PORT_NETDEV_ROLE_WAN);
@@ -201,6 +199,13 @@ int port_sysp_port_role_set(enetx_port_t *self, port_netdev_role_t role)
     }
 
     return 0;
+}
+
+int port_sysp_mtu_set(enetx_port_t *self, int mtu)
+{
+    // translate max payload to max frame in hw 
+    mtu += ENET_MAX_MTU_EXTRA_SIZE;
+    return port_generic_mtu_set(self, mtu);
 }
 
 // =========== sysp switch ops ===========================

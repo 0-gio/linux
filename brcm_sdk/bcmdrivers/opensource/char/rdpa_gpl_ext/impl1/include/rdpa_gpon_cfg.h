@@ -59,7 +59,7 @@ typedef struct
     uint8_t fec_type;        /* AkivaS for NGPON2 */
     uint8_t delimiter[DELIMITER_MAX_LENGTH];
     uint8_t preamble_len;
-    uint16_t preamble_repeat_counter ;
+    uint8_t preamble_repeat_counter ;
     uint8_t preamble[PREAMBLE_MAX_LENGTH];
     uint8_t pon_tag[PON_TAG_SIZE];
 #ifdef G989_3_AMD2

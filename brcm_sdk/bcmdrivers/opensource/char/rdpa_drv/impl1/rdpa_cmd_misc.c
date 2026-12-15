@@ -45,7 +45,6 @@
 #include "rdpa_drv.h"
 #include "rdpa_cmd_misc.h"
 #include "rdpa_mw_qos.h"
-#include "bcm_rsvmem.h"
 
 
 #define __BDMF_LOG__
@@ -74,21 +73,6 @@
 #define CMD_MISC_LOG_DEBUG(fmt, arg...) BCM_LOG_DEBUG(fmt, arg...)
 #endif
 
-#define ONE_MB (1024 * 1024)
-extern int BcmMemReserveGetByName(char *name, void **virt_addr, phys_addr_t* phys_addr, unsigned int *size);
-static int get_tm_memory_info(rdpa_drv_ioctl_misc_t *misc)
-{
-    void *fpm_pool_addr;
-    uint32_t fpm_pool_size;
-    phys_addr_t fpm_pool_phys_addr;
-    /* fetch the reserved-memory from device tree */
-    if (BcmMemReserveGetByName(FPMPOOL_BASE_ADDR_STR, &fpm_pool_addr, &fpm_pool_phys_addr, &fpm_pool_size))
-    {
-        return RDPA_DRV_ERROR;
-    }
-    misc->fpm_pool_memory_size = fpm_pool_size / ONE_MB;
-    return 0;
-}
 
 /*******************************************************************************/
 /* global routines                                                             */
@@ -109,13 +93,11 @@ int rdpa_cmd_misc_ioctl(unsigned long arg)
     int ret = 0;
     int rc = BDMF_ERR_OK;
     
-    if(copy_from_user(&misc_cfg, userMisc_p, sizeof(rdpa_drv_ioctl_misc_t)))
-    {
-        pr_debug("%s:%d: copy_from_user failed", __FUNCTION__, __LINE__ );
-        return RDPA_DRV_ERROR;
-    }
+    copy_from_user(&misc_cfg, userMisc_p, sizeof(rdpa_drv_ioctl_misc_t));
 
     CMD_MISC_LOG_DEBUG("RDPA MISC CMD(%d)", misc_cfg.cmd);
+
+    bdmf_lock();
 
     switch(misc_cfg.cmd)
     {
@@ -127,10 +109,8 @@ int rdpa_cmd_misc_ioctl(unsigned long arg)
                 "RDPA_IOCTL_MISC_CMD_PKT_BASED_QOS_GET dir=%d type=%d", \
                 misc_cfg.dir, misc_cfg.type);
 
-            bdmf_lock();
             rc = rdpa_mw_pkt_based_qos_get(
                 misc_cfg.dir, misc_cfg.type, &enable);
-            bdmf_unlock();
 
             if (rc != 0)
             {
@@ -142,12 +122,8 @@ int rdpa_cmd_misc_ioctl(unsigned long arg)
             else
             {
                 misc_cfg.enable = enable;
-                if(copy_to_user(
-                    userMisc_p, &misc_cfg, sizeof(rdpa_drv_ioctl_misc_t)))
-                {
-                    pr_debug("%s:%d: copy_to_user failed", __FUNCTION__, __LINE__ );
-                    return RDPA_DRV_ERROR;
-                }
+                copy_to_user(
+                    userMisc_p, &misc_cfg, sizeof(rdpa_drv_ioctl_misc_t));
             }
 
             break;
@@ -158,11 +134,9 @@ int rdpa_cmd_misc_ioctl(unsigned long arg)
             CMD_MISC_LOG_DEBUG(
                 "RDPA_IOCTL_MISC_CMD_PKT_BASED_QOS_SET dir=%d type=%d en=%d", \
                 misc_cfg.dir, misc_cfg.type, misc_cfg.enable);
-
-            bdmf_lock();            
+            
             rc = rdpa_mw_pkt_based_qos_set(
                 misc_cfg.dir, misc_cfg.type, &misc_cfg.enable);
-            bdmf_unlock();
             
             if (rc != 0)
             {
@@ -174,26 +148,7 @@ int rdpa_cmd_misc_ioctl(unsigned long arg)
             
             break;
         }
-
-        case RDPA_IOCTL_MISC_CMD_GET_TM_MEMORY_INFO: 
-        {
-            bdmf_lock();
-            ret = get_tm_memory_info(&misc_cfg);
-            bdmf_unlock();
-
-            if (ret)
-            {
-                CMD_MISC_LOG_ERROR("get_tm_memory_info() failed: rc(%d)", ret);
-            }
-            if(copy_to_user(
-                    userMisc_p, &misc_cfg, sizeof(rdpa_drv_ioctl_misc_t)))
-            {
-                pr_debug("%s:%d: copy_to_user failed", __FUNCTION__, __LINE__ );
-                rc = RDPA_DRV_ERROR;
-            }
-            break;
-        }
- 
+        
         default:
             CMD_MISC_LOG_ERROR("Invalid IOCTL cmd %d", misc_cfg.cmd);
             rc = RDPA_DRV_ERROR;
@@ -206,6 +161,7 @@ int rdpa_cmd_misc_ioctl(unsigned long arg)
             misc_cfg.cmd, ret);
     }
 
+    bdmf_unlock();
     return ret;
 }
 
@@ -223,31 +179,32 @@ void rdpa_cmd_misc_init(void)
 
 /*******************************************************************************
  *
- * Function: get_rdpa_epon_port_obj
+ * Function: get_rdpa_wan_type 
+ * 
  *
- *
- * Return epon port object
+ * Return wan_type
  *
  *******************************************************************************/
-bdmf_object_handle get_rdpa_epon_port_obj(void)
+int get_rdpa_wan_type(rdpa_if if_, rdpa_wan_type *wan_type)
 {
-    bdmf_object_handle port_obj = NULL;
-    rdpa_port_type port_type = rdpa_port_type_none;
+    bdmf_object_handle port_obj;
     int rc;
 
-    while (1)
+    *wan_type = rdpa_wan_none;
+
+    rc = rdpa_port_get(if_, &port_obj);
+    if (rc)
     {
-        port_obj = bdmf_get_next(rdpa_port_drv(), port_obj, NULL);
-        if (!port_obj)
-            break;
-       
-        rc = rdpa_port_type_get(port_obj, &port_type);
-        if (rc)
-            continue;
-        if ((port_type == rdpa_port_epon) || (port_type == rdpa_port_xepon))
-            return port_obj;
+        BCM_LOG_INFO(BCM_LOG_ID_PLOAM_PORT, "RDPA WAN type not configured!?");
+        return -1;
     }
-    return NULL;
+
+    rdpa_port_wan_type_get(port_obj, wan_type);
+    bdmf_put(port_obj);
+
+    CMD_MISC_LOG_DEBUG(" wan_type=[%d]", *wan_type);
+
+    return 0;
 }
 
 /*******************************************************************************
@@ -259,32 +216,22 @@ bdmf_object_handle get_rdpa_epon_port_obj(void)
  *
  *******************************************************************************/
 
-int is_ae_enable(void)
+int is_ae_enable(rdpa_if if_)
 {
-    bdmf_object_handle port_obj = NULL;
-    rdpa_port_type port_type = rdpa_port_type_none;    
-    bdmf_boolean is_wan = FALSE;
-    int rc = 0;
+    bdmf_object_handle port_obj;
+    rdpa_port_dp_cfg_t port_cfg = {0};
+    int rc;
 
-    while (1)
+    rc = rdpa_port_get(if_, &port_obj);
+    if (rc)
     {
-        port_obj = bdmf_get_next(rdpa_port_drv(), port_obj, NULL);
-        if (!port_obj)
-            break;
-                
-        rc = rdpa_port_type_get(port_obj, &port_type);
-        rdpa_port_is_wan_get(port_obj, &is_wan);        
-        if (rc)
-            continue;
-
-        if ((port_type == rdpa_port_epon_ae) && is_wan)
-        {
-            bdmf_put(port_obj);
-            return 1;
-        }
+        BCM_LOG_INFO(BCM_LOG_ID_PLOAM_PORT, "RDPA WAN type not configured!?");
+        return -1;
     }
 
-    return 0;
+    rdpa_port_cfg_get(port_obj, &port_cfg);
+    bdmf_put(port_obj);
+    return port_cfg.ae_enable;
 }
 
 EXPORT_SYMBOL(rdpa_cmd_misc_ioctl);

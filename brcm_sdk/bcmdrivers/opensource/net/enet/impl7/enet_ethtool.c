@@ -1,15 +1,15 @@
 /*
    <:copyright-BRCM:2017:DUAL/GPL:standard
-
-      Copyright (c) 2017 Broadcom
+   
+      Copyright (c) 2017 Broadcom 
       All Rights Reserved
-
+   
    Unless you and Broadcom execute a separate written software license
    agreement governing use of this software, this software is licensed
    to you under the terms of the GNU General Public License version 2
    (the "GPL"), available at http://www.broadcom.com/licenses/GPLv2.php,
    with the following added to such license:
-
+   
       As a special exception, the copyright holders of this software give
       you permission to link this software with independent modules, and
       to copy and distribute the resulting executable under terms of your
@@ -18,12 +18,12 @@
       An independent module is a module which is not derived from this
       software.  The special exception does not apply to any modifications
       of the software.
-
+   
    Not withstanding the above, under no circumstances may you combine
    this software in any way with any other Broadcom software provided
    under a license other than the GPL, without Broadcom's express prior
    written consent.
-
+   
    :>
  */
 
@@ -36,9 +36,6 @@
 #include "bcmenet_ethtool.h"
 #include "enet.h"
 #include "port.h"
-#include "trxbus.h"
-#include "wan_drv.h"
-
 #ifdef CONFIG_BCM_PTP_1588
 extern int ptp_1588_get_ts_info(struct net_device *net, struct ethtool_ts_info *info);
 #endif
@@ -47,8 +44,7 @@ static void enet_get_ethtool_stats(struct net_device *dev, struct ethtool_stats 
 {
     const struct rtnl_link_stats64 *ethStats;
     struct rtnl_link_stats64 temp;
-    enetx_netdev *ndev= ((enetx_netdev *)netdev_priv(dev));
-    enetx_port_t *port = ndev->port;
+    enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
     phy_dev_t *phy_dev;
     u64 speed = 0;
 
@@ -63,18 +59,6 @@ static void enet_get_ethtool_stats(struct net_device *dev, struct ethtool_stats 
     data[ET_RX_BYTES] =     ethStats->rx_bytes;
     data[ET_RX_PACKETS] =   ethStats->rx_packets;
     data[ET_RX_ERRORS] =    ethStats->rx_errors;
-
-#ifdef CONFIG_BCM_XDP
-    data[ET_RX_XDP_PACKETS] =  ndev->stats.xdp_packets;
-    data[ET_RX_XDP_BYTES] =    ndev->stats.xdp_bytes;
-    data[ET_RX_XDP_REDIRECT] = ndev->stats.xdp_redirect;
-    data[ET_RX_XDP_PASS]     = ndev->stats.xdp_pass;
-    data[ET_RX_XDP_DROPS] =    ndev->stats.xdp_drops;
-    data[ET_TX_XDP] =          ndev->stats.xdp_tx;
-    data[ET_TX_XDP_ERR] =      ndev->stats.xdp_tx_err;
-    data[ET_TX_XDP_XMIT] =     ndev->stats.xdp_xmit;
-    data[ET_TX_XDP_XMIT_ERR] = ndev->stats.xdp_xmit_err;
-#endif
 
     data[MAC_RX_PKTS_GOOD] = ethStats->rx_packets;
     data[MAC_TX_PKTS_GOOD] = ethStats->tx_packets;
@@ -106,7 +90,6 @@ static void enet_get_ethtool_stats(struct net_device *dev, struct ethtool_stats 
 }
 
 #define LM_SET(lm,b)    test_and_set_bit(b, lm)
-#define LM_GET(lm,b)    test_bit(b, lm)
 
 static void phy_caps_to_link_mode(uint32_t caps, unsigned long* lm)
 {
@@ -119,85 +102,16 @@ static void phy_caps_to_link_mode(uint32_t caps, unsigned long* lm)
     if (caps&PHY_CAP_2500)          LM_SET(lm,ETHTOOL_LINK_MODE_2500baseT_Full_BIT);
     if (caps&PHY_CAP_5000)          LM_SET(lm,ETHTOOL_LINK_MODE_5000baseT_Full_BIT);
     if (caps&PHY_CAP_10000)         LM_SET(lm,ETHTOOL_LINK_MODE_10000baseT_Full_BIT);
-    if (caps&PHY_CAP_25000)         LM_SET(lm,ETHTOOL_LINK_MODE_25000baseKR_Full_BIT);
-    if (caps&PHY_CAP_50000)         LM_SET(lm,ETHTOOL_LINK_MODE_50000baseKR2_Full_BIT);
-    if (caps&PHY_CAP_100000)        LM_SET(lm,ETHTOOL_LINK_MODE_100000baseKR4_Full_BIT);
     if (caps&PHY_CAP_PAUSE)         LM_SET(lm,ETHTOOL_LINK_MODE_Pause_BIT);
     if (caps&PHY_CAP_PAUSE_ASYM)    LM_SET(lm,ETHTOOL_LINK_MODE_Asym_Pause_BIT);
     if (caps&PHY_CAP_AUTONEG)       LM_SET(lm,ETHTOOL_LINK_MODE_Autoneg_BIT);
 }
 
-#if defined(CONFIG_BCM_ENERGY_EFFICIENT_ETHERNET)
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,8,0))
-
-static void phy_caps_to_link_mode_u32(uint32_t caps, uint32_t *_lm)
-{
-    __ETHTOOL_DECLARE_LINK_MODE_MASK(lm) = {0};
-    phy_caps_to_link_mode(caps, lm);
-    *_lm = lm[0];
-}
-#endif
-#endif
-
-static void link_mode_to_phy_caps(const unsigned long* lm, uint32_t *caps)
-{
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_10baseT_Half_BIT))      *caps |= PHY_CAP_10_HALF;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_10baseT_Full_BIT))      *caps |= PHY_CAP_10_FULL;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_100baseT_Half_BIT))     *caps |= PHY_CAP_100_HALF;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_100baseT_Full_BIT))     *caps |= PHY_CAP_100_FULL;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_1000baseT_Half_BIT))    *caps |= PHY_CAP_1000_HALF;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_1000baseT_Full_BIT))    *caps |= PHY_CAP_1000_FULL;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_2500baseT_Full_BIT))    *caps |= PHY_CAP_2500;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_5000baseT_Full_BIT))    *caps |= PHY_CAP_5000;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_10000baseT_Full_BIT))   *caps |= PHY_CAP_10000;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_25000baseKR_Full_BIT))  *caps |= PHY_CAP_25000;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_50000baseKR2_Full_BIT)) *caps |= PHY_CAP_50000;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_100000baseKR4_Full_BIT))*caps |= PHY_CAP_100000;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_Pause_BIT))             *caps |= PHY_CAP_PAUSE;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_Asym_Pause_BIT))        *caps |= PHY_CAP_PAUSE_ASYM;
-    if (LM_GET(lm,ETHTOOL_LINK_MODE_Autoneg_BIT))           *caps |= PHY_CAP_AUTONEG;
-}
-
-// print advertise bit definition if no bit is specified
-static int advertise_help(const unsigned long *lm, phy_dev_t *phy_dev)
-{
-    uint32_t caps = 0, supported = 0;
-    unsigned long lm_adv = 0, lm_supported = 0;
-
-    if (*lm) return 0;
-
-    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_ADVERTISE, &caps);
-    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported);
-    phy_caps_to_link_mode(caps, &lm_adv);
-    phy_caps_to_link_mode(supported, &lm_supported);
-
-
-    printk("advertise bit positions: (supported=%lx advertised=%lx)\n", lm_supported, lm_adv);
-    pr_cont("%d=autoneg ",  ETHTOOL_LINK_MODE_Autoneg_BIT);
-    pr_cont("%d=10h ",  ETHTOOL_LINK_MODE_10baseT_Half_BIT);
-    pr_cont("%d=10f ",  ETHTOOL_LINK_MODE_10baseT_Full_BIT);
-    pr_cont("%d=100h ", ETHTOOL_LINK_MODE_100baseT_Half_BIT);
-    pr_cont("%d=100f ", ETHTOOL_LINK_MODE_100baseT_Full_BIT);
-    pr_cont("%d=1Gh ",  ETHTOOL_LINK_MODE_1000baseT_Half_BIT);
-    pr_cont("%d=1Gf ",  ETHTOOL_LINK_MODE_1000baseT_Full_BIT);
-    pr_cont("%d=2.5G ", ETHTOOL_LINK_MODE_2500baseT_Full_BIT);
-    pr_cont("%d=5G ",   ETHTOOL_LINK_MODE_5000baseT_Full_BIT);
-    pr_cont("%d=10G ",  ETHTOOL_LINK_MODE_10000baseT_Full_BIT);
-    pr_cont("%d=25G ",  ETHTOOL_LINK_MODE_25000baseKR_Full_BIT);
-    pr_cont("%d=50G ",  ETHTOOL_LINK_MODE_50000baseKR2_Full_BIT);
-    pr_cont("%d=100G ", ETHTOOL_LINK_MODE_100000baseKR4_Full_BIT);
-    pr_cont("\n");
-    return 1;
-}
-
 static int enet_ethtool_get_ksettings(struct net_device *dev, struct ethtool_link_ksettings *ecmd)
 {
-#ifndef CONFIG_BCM_QEMU_SIM
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
     phy_dev_t *phy_dev;
     uint32_t caps = 0, lp_caps = 0, supported = 0;
-    phy_mdix_t mdix_mode = PHY_MDIX_UNKNOWN;
-    phy_mdix_t mdix_status = PHY_MDIX_UNKNOWN;
 
     if (!port || port->port_class != PORT_CLASS_PORT)
         return -EOPNOTSUPP;
@@ -222,9 +136,6 @@ static int enet_ethtool_get_ksettings(struct net_device *dev, struct ethtool_lin
 
     switch(phy_dev->speed)
     {
-    case PHY_SPEED_100000:
-    case PHY_SPEED_50000:
-    case PHY_SPEED_25000:
     case PHY_SPEED_10000:
     case PHY_SPEED_5000:
     case PHY_SPEED_2500:
@@ -235,63 +146,22 @@ static int enet_ethtool_get_ksettings(struct net_device *dev, struct ethtool_lin
     case 0:
         break;
     default:
-        printk("Error: Unknown ethernet speed (%d)\n", phy_dev->speed);
+        enet_err("Unknown ethernet speed (%d)\n", phy_dev->speed);
         return -1;
     }
-    if (!phy_dev->link)
-        ecmd->base.speed = PHY_SPEED_UNKNOWN;
 
     ecmd->base.duplex = (phy_dev->duplex == PHY_DUPLEX_FULL)? DUPLEX_FULL: DUPLEX_HALF;
     ecmd->base.autoneg = (caps & PHY_CAP_AUTONEG) ? AUTONEG_ENABLE : AUTONEG_DISABLE;
     ecmd->base.phy_address = phy_dev->addr;
 
-    enet_dbg("(%s) sup=%lx adv=%lx\n", dev->name, ecmd->link_modes.supported[0], ecmd->link_modes.advertising[0]);
-
-    phy_dev_mdix_mode_get(phy_dev, &mdix_mode);
-
-    if (mdix_mode == PHY_MDIX_AUTO)
-        ecmd->base.eth_tp_mdix_ctrl = ETH_TP_MDI_AUTO;
-    else if (mdix_mode == PHY_MDIX_OFF)
-        ecmd->base.eth_tp_mdix_ctrl = ETH_TP_MDI;
-    else if (mdix_mode == PHY_MDIX_ON)
-        ecmd->base.eth_tp_mdix_ctrl = ETH_TP_MDI_X;
-    else
-        ecmd->base.eth_tp_mdix_ctrl = ETH_TP_MDI_INVALID;
-
-    phy_dev_mdix_status_get(phy_dev, &mdix_status);
-
-    ecmd->base.eth_tp_mdix = mdix_status == PHY_MDIX_ON ? ETH_TP_MDI_X : ETH_TP_MDI;
-#else
-    ecmd->base.speed = phy_speed_2_mbps(PHY_SPEED_10);
-    ecmd->base.duplex = DUPLEX_FULL;
-    ecmd->base.autoneg = AUTONEG_DISABLE;
-    ecmd->base.eth_tp_mdix_ctrl = ETH_TP_MDI_INVALID;
-    ecmd->base.eth_tp_mdix = ETH_TP_MDI;
-    LM_SET(ecmd->link_modes.supported, ETHTOOL_LINK_MODE_TP_BIT);
-    LM_SET(ecmd->link_modes.supported, ETHTOOL_LINK_MODE_Autoneg_BIT);
-    LM_SET(ecmd->link_modes.supported, ETHTOOL_LINK_MODE_Pause_BIT);
-    LM_SET(ecmd->link_modes.supported, ETHTOOL_LINK_MODE_Asym_Pause_BIT);
-    LM_SET(ecmd->link_modes.supported, ETHTOOL_LINK_MODE_10baseT_Full_BIT);
-    LM_SET(ecmd->link_modes.advertising , ETHTOOL_LINK_MODE_10baseT_Full_BIT);
-    LM_SET(ecmd->link_modes.lp_advertising , ETHTOOL_LINK_MODE_10baseT_Full_BIT);
-#endif
-
-    return 0;
+  return 0;
 }
 
-/*
-    To force fix speed use          "ethtool -s ethX speed 1000 duplex full autoneg off"
-    To advertise single speed use   "ethtool -s ethX speed 1000 duplex full autoneg on"
-    To advertise multiple speeds use"ethtool -s ethX advertise 7f"  specify "advertise 0" to get help on bit positions
-*/
 static int enet_ethtool_set_ksettings(struct net_device *dev, const struct ethtool_link_ksettings *ecmd)
 {
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
     phy_dev_t *phy_dev;
     uint32_t caps;
-    uint8_t cur_duplex, cur_autoneg;
-    uint32_t cur_speed;
-    phy_mdix_t mdix_mode = PHY_MDIX_UNKNOWN;
 
     if (!port || port->port_class != PORT_CLASS_PORT)
         return -EOPNOTSUPP;
@@ -299,69 +169,48 @@ static int enet_ethtool_set_ksettings(struct net_device *dev, const struct ethto
     phy_dev = port->p.phy;
     if (!phy_dev)
     {
-        printk("Error: %s has no PHY connect\n", dev->name);
+        enet_err("%s has no PHY connect\n", dev->name);
         return -EOPNOTSUPP;
-    }
-
-    if (!ecmd->base.autoneg && !ecmd->base.speed)
-    {
-        printk("Error: when autoneg off please specify speed and duplex\n");
-        return -1;
     }
 
     phy_dev = cascade_phy_get_last_active(phy_dev);
 
-    if (advertise_help(ecmd->link_modes.advertising, phy_dev))
-        return -1;
-
-    printk("set_ksettings(%s):base[autoneg=%d speed=%d duplex=%d] advertise=%lx\n", dev->name, 
-        ecmd->base.autoneg, ecmd->base.speed, ecmd->base.duplex, ecmd->link_modes.advertising[0]);
-
     if (cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_ADVERTISE, &caps))
         return -1;
 
-    cur_autoneg = (caps & PHY_CAP_AUTONEG) ? AUTONEG_ENABLE : AUTONEG_DISABLE;
-    cur_speed = phy_speed_2_mbps(phy_dev->speed);
-    cur_duplex = (phy_dev->duplex == PHY_DUPLEX_FULL)? DUPLEX_FULL: DUPLEX_HALF;
-
     caps &= PHY_CAP_PAUSE | PHY_CAP_PAUSE_ASYM | PHY_CAP_REPEATER;  // preserve these caps
 
-    // if any of base.autoneg, speed, duplex is modified, use these values to set  
-    // otherwise use link_modes.advertising
-    if ((ecmd->base.autoneg != cur_autoneg) || (ecmd->base.speed != cur_speed) || (ecmd->base.duplex != cur_duplex))
+    if (ecmd->base.autoneg == AUTONEG_ENABLE) {
+        u32 advertising;
+
+        caps |= PHY_CAP_AUTONEG;
+
+        ethtool_convert_link_mode_to_legacy_u32(&advertising, ecmd->link_modes.advertising);
+
+        if (advertising & ADVERTISED_10000baseT_Full) {caps |= PHY_CAP_10000;}
+        if (advertising & ADVERTISED_2500baseX_Full)  {caps |= PHY_CAP_2500;}
+        if (advertising & ADVERTISED_1000baseT_Full)  {caps |= PHY_CAP_1000_FULL;}
+        if (advertising & ADVERTISED_1000baseT_Half)  {caps |= PHY_CAP_1000_HALF;}
+        if (advertising & ADVERTISED_100baseT_Full)   {caps |= PHY_CAP_100_FULL;}
+        if (advertising & ADVERTISED_100baseT_Half)   {caps |= PHY_CAP_100_HALF;}
+        if (advertising & ADVERTISED_10baseT_Full)    {caps |= PHY_CAP_10_FULL;}
+        if (advertising & ADVERTISED_10baseT_Half)    {caps |= PHY_CAP_10_HALF;}
+        if (advertising & ADVERTISED_Pause)           {caps |= PHY_CAP_PAUSE;}
+        if (advertising & ADVERTISED_Asym_Pause)      {caps |= PHY_CAP_PAUSE_ASYM;}
+    } else {
+    switch(ecmd->base.speed)
     {
-        if (ecmd->base.autoneg == AUTONEG_ENABLE) {
-            link_mode_to_phy_caps(ecmd->link_modes.advertising, &caps);
-            caps |= PHY_CAP_AUTONEG;
-        } else {
-        switch(ecmd->base.speed)
-        {
-            case SPEED_100000:  caps |= PHY_CAP_100000;break;
-            case SPEED_50000:   caps |= PHY_CAP_50000; break;
-            case SPEED_25000:   caps |= PHY_CAP_25000; break;
-            case SPEED_10000:   caps |= PHY_CAP_10000; break;
-            case SPEED_5000:    caps |= PHY_CAP_5000;  break;
-            case SPEED_2500:    caps |= PHY_CAP_2500;  break;
-            case SPEED_1000:    caps |= (ecmd->base.duplex == DUPLEX_HALF ? PHY_CAP_1000_HALF : PHY_CAP_1000_FULL); break;
-            case SPEED_100:     caps |= (ecmd->base.duplex == DUPLEX_HALF ? PHY_CAP_100_HALF : PHY_CAP_100_FULL); break;
-            case SPEED_10:      caps |= (ecmd->base.duplex == DUPLEX_HALF ? PHY_CAP_10_HALF : PHY_CAP_10_FULL); break;
-            case 0:             caps |= PHY_CAP_PURE_SPEED_CAPS; break;
-            default:
-                printk("Error: Unknown Ethernet Speed Requested: (%d)Mbps\n", ecmd->base.speed);
-                return -1;
-        }
-        }
-    } else
-        link_mode_to_phy_caps(ecmd->link_modes.advertising, &caps);
-
-    if (ecmd->base.eth_tp_mdix_ctrl == ETH_TP_MDI_AUTO)
-        mdix_mode = PHY_MDIX_AUTO;
-    else if (ecmd->base.eth_tp_mdix_ctrl == ETH_TP_MDI)
-        mdix_mode = PHY_MDIX_OFF;
-    else if (ecmd->base.eth_tp_mdix_ctrl == ETH_TP_MDI_X)
-        mdix_mode = PHY_MDIX_ON;
-
-    phy_dev_mdix_mode_set(phy_dev, mdix_mode);
+        case SPEED_10000:   caps |= PHY_CAP_10000; break;
+        case SPEED_5000:    caps |= PHY_CAP_5000;  break;
+        case SPEED_2500:    caps |= PHY_CAP_2500;  break;
+        case SPEED_1000:    caps |= PHY_CAP_1000_HALF | ((ecmd->base.duplex == DUPLEX_FULL) ? PHY_CAP_1000_FULL : 0); break;
+        case SPEED_100:     caps |= PHY_CAP_100_HALF | ((ecmd->base.duplex == DUPLEX_FULL) ? PHY_CAP_100_FULL : 0); break;
+        case SPEED_10:      caps |= PHY_CAP_10_HALF | ((ecmd->base.duplex == DUPLEX_FULL) ? PHY_CAP_10_FULL : 0); break;
+        default:
+            enet_err("Unknown Ethernet Speed Requested: (%d)Mbps\n", ecmd->base.speed);
+            return -1;
+    }
+    }
 
     return cascade_phy_dev_caps_set(phy_dev, caps);
 }
@@ -411,26 +260,19 @@ static int enet_ethtool_set_pauseparam(struct net_device *dev, struct ethtool_pa
 }
 
 #if defined(CONFIG_BCM_ENERGY_EFFICIENT_ETHERNET)
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,8,0))
 static int enet_ethtool_get_eee(struct net_device *dev, struct ethtool_eee *info)
-#else
-static int enet_ethtool_get_eee(struct net_device *dev, struct ethtool_keee *info)
-#endif
 {
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
-    mac_dev_t *mac_dev;
     phy_dev_t *phy_dev;
-    int enabled = 0, sleep_timer = 0, wakeup_timer = 0;
-    uint32_t supported_caps = 0, adv_caps = 0, lp_caps = 0;
+    int enabled;
 
     if (!port || port->port_class != PORT_CLASS_PORT)
         return -1;
 
-    mac_dev = port->p.mac;
     phy_dev = port->p.phy;
-    if (!phy_dev || !mac_dev)
+    if (!phy_dev)
     {
-        printk("Error: %s has no PHY or no MAC connected\n", dev->name);
+        enet_err("%s has no PHY connect\n", dev->name);
         return -1;
     }
     phy_dev = cascade_phy_get_last_active(phy_dev);
@@ -440,33 +282,11 @@ static int enet_ethtool_get_eee(struct net_device *dev, struct ethtool_keee *inf
     phy_dev_eee_resolution_get(phy_dev, &enabled);
     info->eee_active = enabled;
 
-    phy_dev = cascade_phy_get_last_active(phy_dev);
-    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported_caps);
-    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_ADVERTISE, &adv_caps);
-    cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_LP_ADVERTISED, &lp_caps);
-
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,8,0))
-    phy_caps_to_link_mode_u32(supported_caps, &info->supported);
-    phy_caps_to_link_mode_u32(adv_caps, &info->advertised);
-    phy_caps_to_link_mode_u32(lp_caps, &info->lp_advertised);
-#else
-    phy_caps_to_link_mode(supported_caps, &info->supported[0]);
-    phy_caps_to_link_mode(adv_caps, &info->advertised[0]);
-    phy_caps_to_link_mode(lp_caps, &info->lp_advertised[0]);
-#endif
-
-    mac_dev_eee_get(mac_dev, &enabled, &sleep_timer, &wakeup_timer);
-    info->tx_lpi_enabled = enabled;
-    info->tx_lpi_timer = sleep_timer;
-
+    info->supported = SUPPORTED_TP; // need to be non-zero to display above values;
     return 0;
 }
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,8,0))
 static int enet_ethtool_set_eee(struct net_device *dev, struct ethtool_eee *info)
-#else
-static int enet_ethtool_set_eee(struct net_device *dev, struct ethtool_keee *info)
-#endif
 {
    enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
     phy_dev_t *phy_dev;
@@ -477,7 +297,7 @@ static int enet_ethtool_set_eee(struct net_device *dev, struct ethtool_keee *inf
     phy_dev = port->p.phy;
     if (!phy_dev)
     {
-        printk("Error: %s has no PHY connect\n", dev->name);
+        enet_err("%s has no PHY connect\n", dev->name);
         return -1;
     }
 
@@ -485,7 +305,8 @@ static int enet_ethtool_set_eee(struct net_device *dev, struct ethtool_keee *inf
 }
 #endif
 
-#if defined(CONFIG_BCM_SFP)
+#if defined(CONFIG_BCM_I2C_CHIP) && defined(DSL_DEVICES)
+#include "bcmsfp_i2c.h"
 #include "crossbar_dev.h"
 
 static int dev_get_i2c_bus(struct net_device *dev)
@@ -500,13 +321,7 @@ static int dev_get_i2c_bus(struct net_device *dev)
     while ( phy && phy->cascade_next)
         phy = phy->cascade_next;
 
-    if (!phy)
-        return -1;
-
-    if (phy->phy_drv->phy_type == PHY_TYPE_PON || phy->phy_drv->phy_type == PHY_TYPE_WAN_AE)
-        return wan_i2c_bus_get();
-
-    if (phy->phy_drv->phy_type != PHY_TYPE_I2C_PHY)
+    if (!phy || phy->phy_drv->phy_type != PHY_TYPE_I2C_PHY)
         return -1;
 
     return phy->addr;
@@ -514,66 +329,51 @@ static int dev_get_i2c_bus(struct net_device *dev)
 
 static int enet_ethtool_get_module_info(struct net_device *dev, struct ethtool_modinfo *modinfo)
 {
-    int bus = dev_get_i2c_bus(dev);
-    uint8_t sff8472_compliance;
-    uint8_t diag_mon_type;
+    int bus;
+    uint8_t a0, a2;
 
+    bus = dev_get_i2c_bus(dev);
     if (bus < 0)
         return -ENODEV;
 
-    trxbus_module_read_raw(bus, SFP_I2C_A0_ADDR, 92, &diag_mon_type, 1);
-    trxbus_module_read_raw(bus, SFP_I2C_A0_ADDR, 94, &sff8472_compliance, 1);
-    if (sff8472_compliance & !(diag_mon_type & SFP_DIAGMON_ADDRMODE))
+    if (bcmsfp_get_page_info((uint8_t)bus, &a0, &a2) != 0)
+        return -ENODEV;
+
+    if (a2)
     {
         modinfo->type = ETH_MODULE_SFF_8472;
         modinfo->eeprom_len = ETH_MODULE_SFF_8472_LEN;
-    }
+    } 
     else
     {
         modinfo->type = ETH_MODULE_SFF_8079;
         modinfo->eeprom_len = ETH_MODULE_SFF_8079_LEN;
-    }
+    } 
+
     return 0;
 }
 
-static int enet_ethtool_get_module_eeprom(struct net_device *dev, struct ethtool_eeprom *ee, uint8_t *data)
+static int enet_ethtool_get_module_eeprom(struct net_device *dev, struct ethtool_eeprom *ee, u8 *data)
 {
-    int len, offset;
-    int ret = 0;
-    int bus = dev_get_i2c_bus(dev);
-    int section_len = ETH_MODULE_SFF_8472_LEN/2;
-#define MIN(a,b) (a<b? a: b)
-	
-    if (bus < 0)
+    int bus;
+    uint8_t buf[ETH_MODULE_SFF_8472_LEN];
+
+    bus = dev_get_i2c_bus(dev);
+    if (bus <0)
         return -ENODEV;
 
-    offset = ee->offset;
-    if (offset < section_len)
-    {
-        len = MIN((section_len - offset), ee->len);
-        ret |= trxbus_module_read_raw(bus, SFP_I2C_A0_ADDR, offset, data, len);
+    if (bcmsfp_read_page((uint8_t)bus, SFP_CLIENT_EEPROM, buf) != 0)
+        return -ENODEV;
 
-        /* some SFP module don't specify phy dev ID, set to SFP so ethtool will parse correctly */
-        if (ee->offset == 0 && data[0] == 0)
-            data[0] = 3;
+    if (ee->offset + ee->len > ETH_MODULE_SFF_8079_LEN)
+        if (bcmsfp_read_page((uint8_t)bus, SFP_CLIENT_DIAG, &buf[ETH_MODULE_SFF_8079_LEN]) != 0)
+            return -ENXIO;
 
-        offset = offset + len - section_len;
-        data += len;
-        len = ee->len - len;
-    }
-    else
-    {
-        offset -= section_len;
-        len = ee->len;
-    }
+    // some SFP module don't specify phy dev ID, set to SFP so ethtool will parse correctly
+    if (buf[0] == 0) buf[0] = 3;
 
-    if (offset >= 0)
-    {
-        len = MIN((section_len - offset), len);
-        ret |= trxbus_module_read_raw(bus, SFP_I2C_A2_ADDR, offset, data, len);
-    }
-
-    return ret < 0? -ENODEV: 0;
+    memcpy(data, &buf[ee->offset], ee->len);
+    return 0;
 }
 #endif
 
@@ -592,7 +392,7 @@ const struct ethtool_ops enet_ethtool_ops =
 #ifdef CONFIG_BCM_PTP_1588
     .get_ts_info = ptp_1588_get_ts_info,
 #endif
-#if defined(CONFIG_BCM_SFP)
+#if defined(CONFIG_BCM_I2C_CHIP) && defined(DSL_DEVICES)
     .get_module_info =      enet_ethtool_get_module_info,
     .get_module_eeprom =    enet_ethtool_get_module_eeprom,
 #endif

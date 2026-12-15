@@ -793,12 +793,10 @@ static int do_read(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, lof
 	struct mtd_oob_ops oob_ops;
 	uint8_t *read_buf, *data_ptr, *dst_ptr;
 	loff_t page_off, read_off, data_off, total_skip, skip;
-	uint32_t end_sect;
 	size_t bytes_read, bytes_left, buffer_left, read_len, to_read, to_copy;
 	int result;
 
 	result	 = 0;
-	read_buf = NULL;
 
 	if (ctx == NULL) {
 		pr_debug("[%s] ctx == NULL\n", __func__);
@@ -837,7 +835,6 @@ static int do_read(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Entry *entry, lof
 		to_read	 = min(bytes_left, (size_t)ctx->mtd->writesize);
 		data_off = mtd_mod_by_ws(read_off, ctx->mtd);
 		page_off = read_off - data_off;
-		end_sect = (data_off + to_read - 1) >> ctx->sector_sft;
 
 		oob_ops.datbuf	= read_buf;
 		oob_ops.len	= ctx->mtd->writesize;
@@ -1128,7 +1125,6 @@ static int clean_block(struct tffs_nand_ctx *ctx, struct TFFS_NAND_Block *blk)
 	unsigned int cnt;
 
 	result = 0;
-	entry  = NULL;
 	cnt    = 0;
 
 	if (!list_empty(&(blk->blk_entry_list))) {
@@ -1182,7 +1178,6 @@ static int recycle_blocks(struct tffs_nand_ctx *ctx, unsigned int async)
 	num_before_recycle = num_free_blocks(ctx);
 
 	while (num_free_blocks(ctx) < MIN_FREE_BLOCKS || async != 0) {
-		curr_ratio = 0;
 		best_blk   = NULL;
 		list_for_each_entry(blk, &(ctx->blk_list), blk_list) {
 			// pr_err("[%s] addr: 0x%llx state: 0x%x used: 0x%x free: 0x%x\n", __func__, blk->blk_addr, blk->state, blk->used_space, blk->free_space);
@@ -1254,12 +1249,10 @@ err_out:
 static int TFFS3_NAND_Cleanup(struct tffs_module *this, void *handle)
 {
 	struct tffs_nand_ctx *ctx;
-	struct TFFS_NAND_State *state;
 	struct TFFS_NAND_Block *blk;
 	int result;
 
 	result = 0;
-	state  = (struct TFFS_NAND_State *)handle;
 	ctx    = (struct tffs_nand_ctx *)this->priv;
 
 	if (ctx == NULL) {

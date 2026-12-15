@@ -22,7 +22,7 @@ static inline bool __is_tcf_gact_act(const struct tc_action *a, int act,
 #ifdef CONFIG_NET_CLS_ACT
 	struct tcf_gact *gact;
 
-	if (a->ops && a->ops->id != TCA_ID_GACT)
+	if (a->ops && a->ops->type != TCA_ACT_GACT)
 		return false;
 
 	gact = to_gact(a);
@@ -48,27 +48,6 @@ static inline bool is_tcf_gact_trap(const struct tc_action *a)
 {
 	return __is_tcf_gact_act(a, TC_ACT_TRAP, false);
 }
-
-#if defined(CONFIG_BCM_KF_TC)
-static inline bool is_tcf_gact_rtrap(const struct tc_action *a)
-{
-	return __is_tcf_gact_act(a, TC_ACT_RTRAP, true);
-}
-
-static inline u32 tcf_gact_rtrap_reason(const struct tc_action *a)
-{
-	return READ_ONCE(a->tcfa_action) & TC_ACT_EXT_VAL_MASK;
-}
-static inline bool is_tcf_gact_iq_prio(const struct tc_action *a)
-{
-	return __is_tcf_gact_act(a, TC_ACT_IQ_PRIO, true);
-}
-
-static inline u32 tcf_gact_iq_prio_priority(const struct tc_action *a)
-{
-	return READ_ONCE(a->tcfa_action) & TC_ACT_EXT_VAL_MASK;
-}
-#endif
 
 static inline bool is_tcf_gact_goto_chain(const struct tc_action *a)
 {

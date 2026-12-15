@@ -79,7 +79,7 @@ void bcm_mcast_print_sysfs_file_path(struct net_device *dev)
         kernfs_path(parent, buf, PATH_MAX);
 
         bcm_printk("*** dev %s bcm_mcastrouter file path %s/%s ***\n", 
-                   dev->name, buf, kobject_name(devkobj) );
+               dev->name, buf, kobject_name(devkobj) );
 
         kfree(buf);
     }

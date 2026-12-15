@@ -78,6 +78,7 @@ written consent.
 #define XTMRT_CMD_SET_ATMBOND_SID_MODE             18
 #define XTMRT_CMD_STOP_ALL_TX_QUEUE                19
 #define XTMRT_CMD_START_ALL_TX_QUEUE               20
+#define XTMRT_CMD_SET_TX_PORT_SHAPER_INFO          21
 
 #define XTMRT_CMD_PORT_DATA_STATUS_DISABLED  0
 #define XTMRT_CMD_PORT_DATA_STATUS_ENABLED   1
@@ -93,10 +94,8 @@ typedef enum {
    XTM_LOG_NOT,                  //Notice
    XTM_LOG_INF,                  //Info
    XTM_LOG_DBG,                  //Debug
-   XTM_LOG_CMD,                  //Command (Always on o/p)
    XTM_LOG_MAX
 }Xtm_LogLevel;
-
 
 #define BCM_XTM_LOG      
 #define BCM_XTM_RX_LOG  
@@ -220,6 +219,12 @@ typedef struct XtmrtCellHdlr
     XTMRT_CALLBACK pfnCellHandler;
     void *pContext;
 } XTMRT_CELL_HDLR, *PXTMRT_CELL_HDLR;
+
+typedef struct XtmrtPortShaperInfo
+{
+    UINT32 ulShapingRate;        /* 0 indicates no shaping */
+    UINT16 usShapingBurstSize;
+} XTMRT_PORT_SHAPER_INFO, *PXTMRT_PORT_SHAPER_INFO;
 
 #define XTM_HIGH_SUB_PRIORITY       MAX_SUB_PRIORITIES-1
 #define XTM_LOW_SUB_PRIORITY        0

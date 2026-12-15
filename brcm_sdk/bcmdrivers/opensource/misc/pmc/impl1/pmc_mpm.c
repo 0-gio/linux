@@ -29,16 +29,11 @@ written consent.
 
 #include "pmc_drv.h"
 #include "BPCM.h"
-#include "bcm_ubus4.h"
-
-void pmc_mpm_en(void);
 
 void pmc_mpm_en(void)
 {
+#if (CONFIG_BRCM_CHIP_REV != 0x63146A0)
     PowerOnDevice(PMB_ADDR_MPM);
-
-#if defined(CONFIG_BCM_UBUS4_DCM)
-    ubus_cong_threshold_wr(UBUS_PORT_ID_MPM, 0);
 #endif
 }
 

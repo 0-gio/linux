@@ -41,11 +41,14 @@
 
 #include "mdio_drv_common.h"
 
-int32_t mdio_config_get(uint16_t *probe_mode, uint16_t *fast_mode);
-int32_t mdio_config_set(uint16_t probe_mode, uint16_t fast_mode);
-int32_t mdio_read_c22_register(uint32_t addr, uint32_t reg, uint16_t *val);
-int32_t mdio_write_c22_register(uint32_t addr, uint32_t reg, uint16_t val);
-int32_t mdio_read_c45_register(uint32_t addr, uint32_t dev, uint16_t reg, uint16_t *val);
-int32_t mdio_write_c45_register(uint32_t addr, uint32_t dev, uint16_t reg, uint16_t val);
+typedef enum
+{
+    MDIO_SF2,   // for SF2 based, this type is not used.
+} mdio_type_t;
+
+int32_t mdio_read_c22_register(mdio_type_t type, uint32_t addr, uint32_t reg, uint16_t *val);
+int32_t mdio_write_c22_register(mdio_type_t type, uint32_t addr, uint32_t reg, uint16_t val);
+int32_t mdio_read_c45_register(mdio_type_t type, uint32_t addr, uint32_t dev, uint16_t reg, uint16_t *val);
+int32_t mdio_write_c45_register(mdio_type_t type, uint32_t addr, uint32_t dev, uint16_t reg, uint16_t val);
 
 #endif

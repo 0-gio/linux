@@ -19,3 +19,9 @@ config AVM_GENERIC_RTE
 	help
 	 Use a generic implementation of the RTE framework instead of a hardware
 	 specific one located in the arch/ directory.
+
+config AVM_TZ_EXTENSIONS
+	bool "proprietary AVM TrustZone extensions"
+	help
+	 If you are using a TrustZone with AVM extensions to get the version
+	 and features, enable this.

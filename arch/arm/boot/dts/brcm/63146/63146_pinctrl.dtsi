@@ -1058,6 +1058,21 @@ pincontroller-functions {
             function = <2>;
         };
 
+        hs_spim_clk_pin_23: hs_spim_clk_pinmux {
+            pins = <23>;
+            function = <0>;
+        };
+
+        hs_spim_miso_pin_26: hs_spim_miso_pinmux {
+            pins = <26>;
+            function = <0>;
+        };
+
+        hs_spim_mosi_pin_83: hs_spim_mosi_pinmux {
+            pins = <83>;
+            function = <0>;
+        };
+
         hs_spim_ss_0_b_pin_36: hs_spim_ss_0_b_pinmux {
             pins = <36>;
             function = <0>;

@@ -29,14 +29,14 @@
 
 #include "bcm4912_drivers_xport_ag.h"
 #include "bcm4912_xport_xlmac_core_ag.h"
-
+#include "xport_xlmac_indirect_access.h"
 #define BLOCK_ADDR_COUNT_BITS 3
 #define BLOCK_ADDR_COUNT (1<<BLOCK_ADDR_COUNT_BITS)
 
 #undef  RU_REG_WRITE
 #undef  RU_REG_READ
-#define RU_REG_WRITE(i,b,r,v) WRITE_64(RU_BLK(b).addr[i] + RU_REG_OFFSET(b,r),v)
-#define RU_REG_READ(i,b,r,v)  READ_64(RU_BLK(b).addr[i] + RU_REG_OFFSET(b,r),v)
+#define RU_REG_WRITE XPORT_XLMAC_INDIRECT_WRITE
+#define RU_REG_READ  XPORT_XLMAC_INDIRECT_READ
 
 int ag_drv_xport_xlmac_core_ctrl_set(uint8_t port_id, const xport_xlmac_core_ctrl *ctrl)
 {

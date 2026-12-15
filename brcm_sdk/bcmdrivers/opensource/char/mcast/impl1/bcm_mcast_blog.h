@@ -33,9 +33,6 @@ written consent.
 #if defined(CONFIG_BLOG)
 int bcm_mcast_blog_get_wlan_reporter_info(struct net_device *repDev, unsigned char *repMac, uint32_t *info);
 int bcm_mcast_blog_cmp_wlan_reporter_info(struct net_device *repDev, uint32_t info_1, uint32_t info_2);
-int bcm_mcast_blog_fill_rx_info(struct net_device *from_dev,
-                                Blog_t *blog_p,
-                                struct net_device **root_dev);
 #else
 #define bcm_mcast_blog_cmp_wlan_reporter_info(a, b, c) 0
 static inline int bcm_mcast_blog_get_wlan_reporter_info(struct net_device *repDev, unsigned char *repMac, uint32_t *info)

@@ -31,7 +31,6 @@ written consent.
 
 /* Referenced and Reused the code form i2c-algo-bcm.c file */
 
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/delay.h>
@@ -315,11 +314,11 @@ static int i2c_write(struct bcm63000_i2c_dev* i2c_dev, struct i2c_msg *p, int fi
     unsigned int len = p->len;
     unsigned char *buf = p->buf;
     unsigned char addr = p->addr;
-    /* smb quick command has zero length data */
-    int loops = (len == 0) ? 1: (len + (fifo_len - 1))/fifo_len;
+    int loops = (len + (fifo_len - 1))/fifo_len;
     int i2c_enable_val = 0;
 
     BCM_LOG_DEBUG(BCM_LOG_ID_I2C, "Entering the function %s \n", __FUNCTION__);
+
     for (i = 0; i < loops; i++)
     {
         /* Make sure IIC_Enable bit is zero before start of a new transaction.
@@ -329,52 +328,34 @@ static int i2c_write(struct bcm63000_i2c_dev* i2c_dev, struct i2c_msg *p, int fi
         reg_write((uint32 *)&i2c_dev->reg_base->IICEnable, 0);
 
         /* Transfer size for the last iteration will be the remaining size */
-        if (len == 0)
-            xfer_cnt = 0;
-        else
-            xfer_cnt = (i==loops-1) ? (len - (i * fifo_len)) : fifo_len;
+        xfer_cnt = (i==loops-1) ? (len - (i * fifo_len)) : fifo_len;
 
         /* Set the address, transfer count, and data transfer format */
         i2c_rd_wr_common(i2c_dev, addr, xfer_cnt, I2C_CTL_REG_DTF_WRITE);
 
         /* Write the data */
-        if (len)
+        if (fifo_len == 8) 
         {
-            if (fifo_len == 8) 
+            for (j = 0; j < xfer_cnt; j++) 
+                reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, buf[i * fifo_len + j]);
+        }
+        else 
+        {
+            int num_dwords = (xfer_cnt + 3)/4;
+            for (j = 0; j < num_dwords; j++) 
             {
-                for (j = 0; j < xfer_cnt; j++) 
-                    reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, buf[i * fifo_len + j]);
-            }
-            else 
-            {
-                int num_dwords = xfer_cnt / 4;
-                int left_over  = xfer_cnt % 4;
-                for (j = 0; j < num_dwords; j++) 
-                {
 #ifdef __LITTLE_ENDIAN
-                    reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, 
+                reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, 
                           *((int *)&buf[i * fifo_len + j*4]));
 #else
-                    reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, 
+                reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, 
                           swab32(*((int *)&buf[i * fifo_len + j*4])));
 #endif
-                }
-                if (left_over) {
-                    unsigned char tmp[4] = {};
-                    memcpy(tmp, &buf[i * fifo_len + j*4], left_over);
-#ifdef __LITTLE_ENDIAN
-                    reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, 
-                          *((int *)tmp));
-#else
-                    reg_write((uint32 *)&i2c_dev->reg_base->DataIn0 + j, 
-                          swab32(*((int *)tmp)));
-#endif
-                  
-                }
             }
         }
 
         /* Start the I2C transaction */
+
         i2c_enable_val = I2C_IIC_ENABLE;
 
         if(loops > 1)      /* multiple loops */
@@ -406,7 +387,6 @@ static int i2c_write(struct bcm63000_i2c_dev* i2c_dev, struct i2c_msg *p, int fi
 end:
     /* I2C bus transaction is complete, so set the IIC_Enable to zero */
     reg_write((uint32 *)&i2c_dev->reg_base->IICEnable, 0);
-
     return ret;
 }
 
@@ -732,11 +712,7 @@ static int bcm63000_i2c_probe(struct platform_device *pdev)
     i2c_set_adapdata(adap, i2c_dev);
     adap->owner = THIS_MODULE;
     adap->class = I2C_CLASS_HWMON;
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,8,0)
-    strscpy(adap->name, "bcm6xxxx I2C adapter", sizeof(adap->name));
-#else
     strlcpy(adap->name, "bcm6xxxx I2C adapter", sizeof(adap->name));
-#endif
     adap->algo = &bcm63000_algo;
     adap->dev.parent = &pdev->dev;
     adap->dev.of_node = pdev->dev.of_node;
@@ -749,21 +725,13 @@ static int bcm63000_i2c_probe(struct platform_device *pdev)
     return i2c_add_adapter(adap);
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
-static int  bcm63000_i2c_remove(struct platform_device *pdev)
-#else
-static void bcm63000_i2c_remove(struct platform_device *pdev)
-#endif
+static int bcm63000_i2c_remove(struct platform_device *pdev)
 {
     struct bcm63000_i2c_dev *i2c_dev = platform_get_drvdata(pdev);
 
     i2c_del_adapter(&i2c_dev->adapter);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
     return 0;
-#else
-    return;
-#endif
 }
 
 static const struct of_device_id bcm63000_i2c_of_match[] = {

@@ -40,6 +40,56 @@ written consent.
     extern "C" {
 #endif
 
+#if defined(CONFIG_BCM963138)
+#include <63138_intr.h>
+#endif
+#if defined(CONFIG_BCM963148)
+#include <63148_intr.h>
+#endif
+#if defined(CONFIG_BCM94908)
+#include <4908_intr.h>
+#endif
+#if defined(CONFIG_BCM96858)
+#include <6858_intr.h>
+#endif
+#if defined(CONFIG_BCM947189)
+#include <47189_intr.h>
+#endif
+#if defined(CONFIG_BCM963158)
+#include <63158_intr.h>
+#endif
+#if defined(CONFIG_BCM96846)
+#include <6846_intr.h>
+#endif
+#if defined(CONFIG_BCM947622)
+#include <47622_intr.h>
+#endif
+#if defined(CONFIG_BCM963178)
+#include <63178_intr.h>
+#endif
+#if defined(CONFIG_BCM96856)
+#include <6856_intr.h>
+#endif
+#if defined(CONFIG_BCM96878)
+#include <6878_intr.h>
+#endif
+#if defined(CONFIG_BCM963146)
+#include <63146_intr.h>
+#endif
+#if defined(CONFIG_BCM94912)
+#include <4912_intr.h>
+#endif
+#if defined(CONFIG_BCM96813)
+#include <6813_intr.h>
+#endif
+#if defined(CONFIG_BCM96855)
+#include <6855_intr.h>
+#endif
+#if defined(CONFIG_BCM96756)
+#include <6756_intr.h>
+#endif      
+
+
 /* defines */
 /* The following definitions must match the definitions in linux/interrupt.h for 
    irqreturn_t and irq_handler_t */
@@ -83,8 +133,7 @@ extern void enable_brcm_irq(unsigned int irq);
 extern void disable_brcm_irq(unsigned int irq);
 #endif /* KERNEL_VERSION */
 
-extern unsigned int BcmHalMapInterrupt(FN_HANDLER isr, const char *name, void* param, unsigned int interruptId);
-extern void BcmHalMapInterruptFree(void* param, unsigned int interruptId);
+extern unsigned int BcmHalMapInterrupt(FN_HANDLER isr, void* param, unsigned int interruptId);
 extern unsigned int BcmHalMapInterruptThreaded(FN_HANDLER isr, void* param, unsigned int interruptId, irq_handler_t thread_fn);
 extern unsigned int BcmHalMapInterruptEx(FN_HANDLER isr,
                                          void* param,
@@ -99,6 +148,9 @@ extern unsigned int BcmHalMapInterruptExThreaded(FN_HANDLER isr,
                                          INTR_REARM_MODE_ENUM rearmMode,
                                          INTR_AFFINITY_MODE_ENUM affinMode,
                                          irq_handler_t thread_fn);
+extern void BcmHalExternalIrqClear(unsigned int irq);
+extern void BcmHalExternalIrqMask(unsigned int irq);
+extern void BcmHalExternalIrqUnmask(unsigned int irq);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3,2,0)
 extern void BcmHalSetIrqAffinity(unsigned int irq, struct cpumask *mask);
 #endif
@@ -136,7 +188,6 @@ struct cpumask;
 int bcm_irq_set_affinity_hint(int irq, const struct cpumask *mask);
 int bcm_set_affinity(int irq, int cpu_id, int force);
 int BcmHalSetMsiIrqDescOff(unsigned int irq_base, unsigned int irq_offset, struct msi_desc *entry);
-int bcm_rdpa_irq_get_byname(const char *node_name, const char *irq_name);
 
 #ifdef __cplusplus
     }

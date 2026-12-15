@@ -27,7 +27,6 @@ Boston, MA 02111-1307, USA.
 #include <linux/module.h>
 #include <linux/skbuff.h>
 #include <linux/proc_fs.h>
-#include <linux/version.h>
 #include <net/ip.h>
 #include <net/dsfield.h>
 #include <net/netfilter/nf_conntrack.h>
@@ -37,7 +36,7 @@ Boston, MA 02111-1307, USA.
 #include <net/ipv6.h>
 #include <linux/netfilter_ipv6.h>
 #endif
-#include <linux/bcm_skb_defines.h>
+#include "skb_defines.h"
 #if defined(CONFIG_BLOG)
 #include <linux/blog.h>
 #endif
@@ -210,22 +209,6 @@ int setWanIfFlag(char *name)
 	 }
 }
 
-#if defined(CONFIG_IPV6)
-/*
- * updating tos field before pulling ipv6 header leads checksum error
- * Fix: pull header before tos update and push after tos update
- * TODO: need to check why UDP csum is considering entire IPV6 header
- */
-static void set_ipv6_dsfield(struct sk_buff *skb, struct ipv6hdr *ipv6h, __u8 mask, __u8 ipv6_tclass)
-{
-	skb_postpull_rcsum(skb, ipv6h, 4);
-
-	ipv6_change_dsfield(ipv6h, mask, ipv6_tclass);
-
-	skb_postpush_rcsum(skb, ipv6h, 4);
-}
-#endif
-
 /* Entry point into dyndscp module at pre-routing
  * this  function is the core engine of this module
  * */
@@ -250,7 +233,7 @@ static unsigned int nf_dyndscp_in(void *priv,
 			DEBUG_DSCP1((KERN_INFO "%s: changing tos in pkt to %x \n",__FUNCTION__,
                 ct->bcm_ext.dyndscp.dscp[CTINFO2DIR(ctinfo)]));
 
-			if (skb_ensure_writable(skb, sizeof(struct iphdr)))
+			if (!skb_make_writable(skb, sizeof(struct iphdr)))
 				 return NF_DROP;
 
 			ipv4_change_dsfield(ip_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
@@ -277,7 +260,7 @@ static unsigned int nf_dyndscp_in(void *priv,
 
 				 if(pktDscp != DYNDSCP_LAN2WAN_DEFAULT_DSCP) {
 
-						if (skb_ensure_writable(skb, sizeof(struct iphdr)))
+						if (!skb_make_writable(skb, sizeof(struct iphdr)))
 							 return NF_DROP;
 
 						ipv4_change_dsfield(ip_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
@@ -288,7 +271,7 @@ static unsigned int nf_dyndscp_in(void *priv,
 				 /* WAN -> LAN packet */
 
 				 DEBUG_DSCP1(("%s: initializing case wan->lan packet \n",__FUNCTION__));
-				 if (skb_ensure_writable(skb, sizeof(struct iphdr)))
+				 if (!skb_make_writable(skb, sizeof(struct iphdr)))
 						return NF_DROP;
 
 				 /* inherit tos from packet */
@@ -314,13 +297,7 @@ static unsigned int nf_dyndscp_in(void *priv,
 
 						if(ip_hdr(skb)->protocol == IPPROTO_UDP){
 							blog_lock();
-							if ((ct->bcm_ext.blog_key[IP_CT_DIR_ORIGINAL] != BLOG_KEY_FC_INVALID)
-								|| (ct->bcm_ext.blog_key[IP_CT_DIR_REPLY] != BLOG_KEY_FC_INVALID)) {
-								blog_notify(DESTROY_FLOWTRACK, (void*)ct,
-									(uint32_t)ct->bcm_ext.blog_key[IP_CT_DIR_ORIGINAL],
-									(uint32_t)ct->bcm_ext.blog_key[IP_CT_DIR_REPLY]);
-							}
-							set_bit(IPS_BLOG_BIT, &ct->status);  /* re-enable conntrack blogging */
+							blog_notify(DYNAMIC_DSCP_EVENT, (void*)ct, 0, 0);
 							blog_unlock();
 
 							 DEBUG_DSCP(("%s:blog_notify:DYNAMIC_DSCP_EVENT for\n",__FUNCTION__));
@@ -375,7 +352,7 @@ static unsigned int nf_dyndscp_local(void *priv,
 
 	 if(ct->bcm_ext.dyndscp.status == DYNDSCP_INHERITED) {
 
-			if (skb_ensure_writable(skb, sizeof(struct iphdr)))
+			if (!skb_make_writable(skb, sizeof(struct iphdr)))
 				 return NF_DROP;
 
 			/* LOCAL -> WAN packet */
@@ -419,10 +396,10 @@ static unsigned int nf_dyndscp_in6(void *priv,
 			DEBUG_DSCP1((KERN_INFO "%s: changing tos in pkt to %x \n",__FUNCTION__,
                 ct->bcm_ext.dyndscp.dscp[CTINFO2DIR(ctinfo)]));
 
-			if (skb_ensure_writable(skb, sizeof(struct ipv6hdr)))
+			if (!skb_make_writable(skb, sizeof(struct ipv6hdr)))
 				 return NF_DROP;
 
-			set_ipv6_dsfield(skb, ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
+			ipv6_change_dsfield(ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
 						ct->bcm_ext.dyndscp.dscp[CTINFO2DIR(ctinfo)] << DYNDSCP_DSCP_SHIFT);
 
 	 } else if(ct->bcm_ext.dyndscp.status == DYNDSCP_INITIALIZING) {
@@ -448,10 +425,10 @@ static unsigned int nf_dyndscp_in6(void *priv,
 
 				 if(pktDscp != DYNDSCP_LAN2WAN_DEFAULT_DSCP) {
 
-						if (skb_ensure_writable(skb, sizeof(struct ipv6hdr)))
+						if (!skb_make_writable(skb, sizeof(struct ipv6hdr)))
 							 return NF_DROP;
 
-						set_ipv6_dsfield(skb, ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
+						ipv6_change_dsfield(ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
 									DYNDSCP_LAN2WAN_DEFAULT_DSCP << DYNDSCP_DSCP_SHIFT);
 				 }
 
@@ -459,7 +436,7 @@ static unsigned int nf_dyndscp_in6(void *priv,
 				 /* WAN -> LAN packet */
 
 				 DEBUG_DSCP1(("%s: initializing case wan->lan packet \n",__FUNCTION__));
-				 if (skb_ensure_writable(skb, sizeof(struct ipv6hdr)))
+				 if (!skb_make_writable(skb, sizeof(struct ipv6hdr)))
 						return NF_DROP;
 
 				 /* inherit tos from packet */
@@ -468,14 +445,14 @@ static unsigned int nf_dyndscp_in6(void *priv,
 						ct->bcm_ext.dyndscp.dscp[IP_CT_DIR_REPLY] = pktDscp;
 						ct->bcm_ext.dyndscp.dscp[IP_CT_DIR_ORIGINAL] = getDscpfromTransTbl(pktDscp);
 
-						set_ipv6_dsfield(skb, ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
+						ipv6_change_dsfield(ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
 									ct->bcm_ext.dyndscp.dscp[IP_CT_DIR_ORIGINAL] << DYNDSCP_DSCP_SHIFT);
 				 } else {
 						/*connection intiated from LAN or LOCAL*/
 						ct->bcm_ext.dyndscp.dscp[IP_CT_DIR_ORIGINAL] = pktDscp;
 						ct->bcm_ext.dyndscp.dscp[IP_CT_DIR_REPLY] = getDscpfromTransTbl(pktDscp);
 
-						set_ipv6_dsfield(skb, ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
+						ipv6_change_dsfield(ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
 									ct->bcm_ext.dyndscp.dscp[IP_CT_DIR_REPLY] << DYNDSCP_DSCP_SHIFT);
 #if defined(CONFIG_BLOG)
 						/* Notify associated flows in flow cache, so they will relearn with
@@ -486,14 +463,7 @@ static unsigned int nf_dyndscp_in6(void *priv,
 						if(ipv6_hdr(skb)->nexthdr == IPPROTO_UDP){
 
 							blog_lock();
-							if ((ct->bcm_ext.blog_key[IP_CT_DIR_ORIGINAL] != BLOG_KEY_FC_INVALID)
-								|| (ct->bcm_ext.blog_key[IP_CT_DIR_REPLY] != BLOG_KEY_FC_INVALID)) {
-								blog_notify(DESTROY_FLOWTRACK, (void*)ct,
-										(uint32_t)ct->bcm_ext.blog_key[IP_CT_DIR_ORIGINAL],
-										(uint32_t)ct->bcm_ext.blog_key[IP_CT_DIR_REPLY]);
-
-							}
-							set_bit(IPS_BLOG_BIT, &ct->status);  /* re-enable conntrack blogging */
+							blog_notify(DYNAMIC_DSCP_EVENT, (void*)ct, 0, 0);
 							blog_unlock();
 
 							 DEBUG_DSCP(("%s:blog_notify:DYNAMIC_DSCP_EVENT for\n",__FUNCTION__));
@@ -547,11 +517,11 @@ static unsigned int nf_dyndscp_local6(void *priv,
 
 	 if(ct->bcm_ext.dyndscp.status == DYNDSCP_INHERITED) {
 
-			if (skb_ensure_writable(skb, sizeof(struct ipv6hdr)))
+			if (!skb_make_writable(skb, sizeof(struct ipv6hdr)))
 				 return NF_DROP;
 
 			/* LOCAL -> WAN packet */
-			set_ipv6_dsfield(skb, ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
+			ipv6_change_dsfield(ipv6_hdr(skb), (__u8)(~DYNDSCP_DSCP_MASK),
 						ct->bcm_ext.dyndscp.dscp[CTINFO2DIR(ctinfo)] << DYNDSCP_DSCP_SHIFT);
 
 	 } else if(ct->bcm_ext.dyndscp.status == DYNDSCP_INITIALIZING) {
@@ -695,15 +665,6 @@ static ssize_t nf_dyndscp_proc_write(struct file *file, const char *buffer,
 	 return len;
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static struct proc_ops dyndscp_proc_fops = {
-	 .proc_open    = nf_dyndscp_proc_open,
-	 .proc_read    = seq_read,
-	 .proc_write   = nf_dyndscp_proc_write,
-	 .proc_lseek  = seq_lseek,
-	 .proc_release = seq_release,
-};
-#else
 static struct file_operations dyndscp_proc_fops = {
 	 .owner	 = THIS_MODULE,
 	 .open    = nf_dyndscp_proc_open,
@@ -712,7 +673,6 @@ static struct file_operations dyndscp_proc_fops = {
 	 .llseek  = seq_lseek,
 	 .release = seq_release,
 };
-#endif
 
 static int __net_init nf_dyndscp_proc_init(struct net *net)
 {
@@ -726,15 +686,15 @@ static int __net_init nf_dyndscp_proc_init(struct net *net)
 	 proc_set_size(dyndscp_proc_file, 80);
 	 proc_set_user(dyndscp_proc_file, KUIDT_INIT(0), KGIDT_INIT(0));
 
-	 printk(KERN_DEBUG "/proc/net/netfilter/%s created\n", DYNDSCP_PROC_TRANSTBL_FILENAME);
+	 printk(KERN_INFO "/proc/net/netfilter/%s created\n", DYNDSCP_PROC_TRANSTBL_FILENAME);
 
 	 return 0; /* success */
 }
 
 static void __net_exit nf_dyndscp_proc_fini(struct net *net)
 {
-	 remove_proc_entry(DYNDSCP_PROC_TRANSTBL_FILENAME, net->nf.proc_netfilter);
-	 printk(KERN_DEBUG "/proc/net/netfilter/%s removed\n", DYNDSCP_PROC_TRANSTBL_FILENAME);
+	 remove_proc_entry(DYNDSCP_PROC_TRANSTBL_FILENAME, net->proc_net);
+	 printk(KERN_INFO "/proc/net/netfilter/%s removed\n", DYNDSCP_PROC_TRANSTBL_FILENAME);
 }
 
 static struct pernet_operations nf_dyndscp_net_ops = {
@@ -746,9 +706,7 @@ static int __init nf_dyndscp_init(void)
 {
 	 int ret = 0;
 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,20,0))
 	 need_conntrack();
-#endif
 
 	 transMarkTbl.size = DSCP_MAPPINGTABLE_MAX_SIZE;
 	 transMarkTbl.dscp = kmalloc((transMarkTbl.size * sizeof(struct dscpMapping)),

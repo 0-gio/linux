@@ -28,6 +28,7 @@
 #ifndef _BCMXTMRT_DMA_H_
 #define _BCMXTMRT_DMA_H_
 
+#include "bcm_intr.h"
 #include "bcmPktDma.h"
 
 /* 32-bit recycle context definition */
@@ -91,6 +92,8 @@ void bcmxapi_StopTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                               volatile BcmPktDma_XtmTxDma *txdma);
 void bcmxapi_StartTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                               volatile BcmPktDma_XtmTxDma *txdma);
+int  bcmxapi_SetTxPortShaperInfo(PBCMXTMRT_GLOBAL_INFO pGi, 
+                             PXTMRT_PORT_SHAPER_INFO pShaperInfo);
 void bcmxapi_SetPtmBondPortMask(UINT32 portMask);
 void bcmxapi_SetPtmBonding(UINT32 bonding);
 void bcmxapi_XtmGetStats(PBCMXTMRT_DEV_CONTEXT pDevCtx, UINT32 *rxDropped, UINT32 *txDropped);
@@ -145,9 +148,15 @@ static inline struct sk_buff *xtm_skb_alloc(BcmXtm_RxDma *rxdma)
 {
    struct sk_buff *skb;
    spinlock_t     *xtmlock_rx = &g_GlobalInfo.xtmlock_rx;
-
-   spin_lock_bh(xtmlock_rx);
-
+      
+#if defined (CONFIG_BCM963138) || defined (CONFIG_BCM963148)
+   UINT32   irqFlags;
+      
+   spin_lock_irqsave(xtmlock_rx, irqFlags);
+#else
+   spin_lock_bh(xtmlock_rx);   
+#endif
+      
    if (rxdma->freeSkbList)
    {
       skb = rxdma->freeSkbList;
@@ -156,9 +165,14 @@ static inline struct sk_buff *xtm_skb_alloc(BcmXtm_RxDma *rxdma)
    else
       skb = kmem_cache_alloc(g_GlobalInfo.xtmSkbCache, GFP_ATOMIC);
 
-   spin_unlock_bh(xtmlock_rx);
-
+#if defined (CONFIG_BCM963138) || defined (CONFIG_BCM963148)
+   spin_unlock_irqrestore(xtmlock_rx, irqFlags);
+#else
+   spin_unlock_bh(xtmlock_rx);   
+#endif
+      
    return skb;
+   
 }  /* xtm_skb_alloc() */
 
 
@@ -169,12 +183,18 @@ static inline struct sk_buff *xtm_skb_alloc(BcmXtm_RxDma *rxdma)
  * Returns: void
  *---------------------------------------------------------------------------
  */
-static inline void xtm_skb_free(BcmXtm_RxDma *rxdma, struct sk_buff *skb)
+static inline void xtm_skb_free(BcmXtm_RxDma *rxdma, struct sk_buff *skb) 
 {
    spinlock_t  *xtmlock_rx = &g_GlobalInfo.xtmlock_rx;
-
-   spin_lock_bh(xtmlock_rx);
-
+      
+#if defined (CONFIG_BCM963138) || defined (CONFIG_BCM963148)
+   UINT32   irqFlags;
+      
+   spin_lock_irqsave(xtmlock_rx, irqFlags);
+#else
+   spin_lock_bh(xtmlock_rx);   
+#endif
+      
    if ((UINT8 *)skb < rxdma->skbs_p || (UINT8 *)skb >= rxdma->end_skbs_p)
    {
       kmem_cache_free(g_GlobalInfo.xtmSkbCache, skb);
@@ -184,8 +204,12 @@ static inline void xtm_skb_free(BcmXtm_RxDma *rxdma, struct sk_buff *skb)
       skb->next_free     = rxdma->freeSkbList;
       rxdma->freeSkbList = skb;
    }
-
-   spin_unlock_bh(xtmlock_rx);
+   
+#if defined (CONFIG_BCM963138) || defined (CONFIG_BCM963148)
+   spin_unlock_irqrestore(xtmlock_rx, irqFlags);
+#else
+   spin_unlock_bh(xtmlock_rx);   
+#endif
 }  /* xtm_skb_free() */
 
 
@@ -556,6 +580,8 @@ static inline void bcmxapi_clear_xtmrxint(UINT32 mask)
           * bcmxtmrt_rxisr handling */
 #if defined(CONFIG_ARM)
          rxdma->pktDmaRxInfo.rxDma->intMask = DMA_DONE | DMA_NO_DESC | DMA_BUFF_DONE;
+#else
+         BcmHalInterruptEnable(SAR_RX_INT_ID_BASE+rxdma->pktDmaRxInfo.channel);
 #endif
       }
    }

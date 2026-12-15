@@ -30,6 +30,8 @@
 #ifndef _BCM4912_XPORT_XLMAC_REG_AG_H_
 #define _BCM4912_XPORT_XLMAC_REG_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 
 /**************************************************************************************************/
 /* err:  - Transaction Status. When transaction completes (START_BUSY = 0 after it was set to 1)  */

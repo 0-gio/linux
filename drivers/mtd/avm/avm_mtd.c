@@ -165,7 +165,7 @@ void rename_ubi(struct mtd_info *mtd)
 			kfree(oldname);
 		} else {
 			mtd->name = oldname;
-			pr_warn("[%s] Unable to rename mtd %s.\n", __func__,
+			pr_warning("[%s] Unable to rename mtd %s.\n", __func__,
 				   mtd->name);
 		}
 	}
@@ -189,11 +189,7 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 	if (mtd->type == MTD_UBIVOLUME)
 		rename_ubi(mtd);
 
-	/* ubi volumes don't get associated mtdblock devices on linux 5.14.
-	 * (See mtd_blkdevs.c) They can be accessed via /dev/ubiblock?_? instead.
-	 * Changes to those get notified via ubi_add_notifier()
-	 */
-	if (mtd_is_rootfs(mtd) && !prioritize_ram && mtd->type != MTD_UBIVOLUME) {
+	if (mtd_is_rootfs(mtd) && !prioritize_ram) {
 		prioritize_ram = mtd_is_ram(mtd);
 		announce_root(mtd);
 #if defined(CONFIG_TFFS)

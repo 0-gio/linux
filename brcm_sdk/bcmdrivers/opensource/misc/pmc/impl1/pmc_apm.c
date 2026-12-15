@@ -38,13 +38,13 @@ written consent.
 
 void pmc_apm_power_up(void)
 {
-   BPCM_PWR_ZONE_N_STATUS bpcmPwrZoneStatus;
+   BPCM_PWR_ZONE_N_CONTROL bpcmPwrZoneControl;
    BPCM_SR_CONTROL sr_control;
    int clkrst_zone0 = 0;
      
    /* Enable power only if it is currently down */
-   ReadBPCMRegister(PMB_ADDR_APM, BPCMZoneStsRegOffset(APM_Zone_Main), &bpcmPwrZoneStatus.Reg32);
-   if (!bpcmPwrZoneStatus.Bits.pwr_on_state) {
+   ReadZoneRegister(PMB_ADDR_APM, APM_Zone_Main, BPCMZoneRegOffset(control), &bpcmPwrZoneControl.Reg32);
+   if (!bpcmPwrZoneControl.Bits.pwr_on_state) {
       /* Enable 200Mhz Clock via BPCM. All FCW calculations are based on this 200Mhz Clock */
       /* XXX 63138/63148 don't have this register */
       WriteZoneRegister(PMB_ADDR_CHIP_CLKRST, clkrst_zone0, BPCMZoneRegOffset(config2), 0);

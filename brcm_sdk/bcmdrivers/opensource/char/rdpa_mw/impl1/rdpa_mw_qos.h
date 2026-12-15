@@ -29,7 +29,12 @@
 
 #include <rdpa_api.h>
 #include "bcmtypes.h"
-#include "rdpa_mw_arch.h"
+
+#if !defined(RDP_SIM)
+#include "bcm_OS_Deps.h"
+#include <linux/bcm_log.h>
+#endif
+
 #include "rdpa_drv.h"
 
 

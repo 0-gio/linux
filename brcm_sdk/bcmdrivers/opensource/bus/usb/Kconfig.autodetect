@@ -1,5 +1,5 @@
 config BCM_BCA_USB
-	tristate "Broadcom BCA USB Host Driver"
+	bool "Broadcom BCA USB Host Driver"
 	depends on BCM_BCA_PINCTRL
 	default n
 	help

@@ -52,7 +52,6 @@ static struct xt_target ebt_skiplog_tg_reg __read_mostly = {
 	.revision	= 0,
 	.family		= NFPROTO_BRIDGE,
 	.target		= ebt_skiplog_tg,
-	.targetsize	= sizeof(int),
 	.me		= THIS_MODULE,
 };
 

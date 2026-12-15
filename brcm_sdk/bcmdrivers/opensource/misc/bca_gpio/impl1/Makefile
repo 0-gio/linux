@@ -1,13 +1,7 @@
 obj-$(CONFIG_BCM_BCA_GPIO) += gpio-bcm-bca.o
-obj-$(CONFIG_BCM_BCA_GPIO) += bcm_bca_periph_intr.o
-ccflags-y += -Werror -Wfatal-errors
-
-# periph intr APIs are originally included in bca extintr driver.
-# when use this gpio driver replacing bca extintr driver, include
-# the periph intr APIs
-ifeq ($(CONFIG_BCM_BCA_EXTINTR),)
-ccflags-y += -DPERIPH_INTR
-endif
+EXTRA_CFLAGS += -Werror -Wfatal-errors
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
 
 clean:
 	rm -f core *.o *.a *.s .*.cmd *.ko

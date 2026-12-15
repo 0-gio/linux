@@ -30,6 +30,20 @@ written consent.
 #ifndef _BCM_MCAST_IPV6_H_
 #define _BCM_MCAST_IPV6_H_
 
+#define BCM_IN6_ARE_ADDR_EQUAL(a,b)                                       \
+       ((((__const uint32_t *) (a))[0] == ((__const uint32_t *) (b))[0])  \
+    &&  (((__const uint32_t *) (a))[1] == ((__const uint32_t *) (b))[1])  \
+    &&  (((__const uint32_t *) (a))[2] == ((__const uint32_t *) (b))[2])  \
+    &&  (((__const uint32_t *) (a))[3] == ((__const uint32_t *) (b))[3])) 
+
+#define BCM_IN6_ASSIGN_ADDR(a,b)                                  \
+    do {                                                          \
+        ((uint32_t *) (a))[0] = ((__const uint32_t *) (b))[0];    \
+        ((uint32_t *) (a))[1] = ((__const uint32_t *) (b))[1];    \
+        ((uint32_t *) (a))[2] = ((__const uint32_t *) (b))[2];    \
+        ((uint32_t *) (a))[3] = ((__const uint32_t *) (b))[3];    \
+    } while(0)
+
 #define BCM_IN6_IS_ADDR_MULTICAST(a) (((__const uint8_t *) (a))[0] == 0xff)
 
 #define BCM_IN6_IS_ADDR_MC_NODELOCAL(a) \
@@ -92,9 +106,7 @@ typedef struct mld_grp_entry
    int                num_tags;
    char               type;
    uintptr_t          flowhdl;
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-   bcm_mcast_whitelist_info_t whitelist_info;
-#endif
+   uintptr_t          whitelisthdl;
    uint32_t           info; 
    int                lanppp;
    struct net_device *from_dev;

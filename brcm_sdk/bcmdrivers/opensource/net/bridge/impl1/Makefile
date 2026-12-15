@@ -29,28 +29,28 @@
 # Makefile for the Bridge MW
 #
 
-ifeq ($(strip $(CONFIG_BCM_PLATFORM_RDP_PRV)),y)
 bcmbrfp-objs += br_fp.o 
+
 obj-$(CONFIG_BCM_RDPA_BRIDGE) += bcmbrfp.o
 
-ccflags-y += -I$(obj)
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
-ccflags-y += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-y += -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
-ccflags-y += -I$(INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
-ccflags-y += -I$(INC_RDPA_MW_PATH)
-ccflags-y += $(INC_RDP_FLAGS)
+EXTRA_CFLAGS += -I$(obj)
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMSHARED_PRIV_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
+EXTRA_CFLAGS += -I$(INC_RDPA_MW_PATH)
+EXTRA_CFLAGS += $(INC_RDP_FLAGS)
 
-ccflags-y += -I$(KERNEL_DIR)/net/bridge
+EXTRA_CFLAGS += -I$(KERNEL_DIR)/net/bridge
 ifneq ($(CONFIG_NET_SWITCHDEV),)
 bcmbrfp-objs += br_sdev.o
 endif
 
-ccflags-y += -Werror -Wall 
+EXTRA_CFLAGS += -Werror -Wall 
 
 -include $(TOPDIR)/Rules.make
-endif
 
 clean:
 	rm -f core *.o *.a *.s .*.cmd *.ko

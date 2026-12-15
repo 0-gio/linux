@@ -7,8 +7,7 @@
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
                    BP_DDR_TOTAL_WIDTH_16BIT   | \
-                   BP_DDR_SSC_CONFIG_1        | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_SSC_CONFIG_1)>;
     };
 };
 
@@ -16,11 +15,10 @@
     model = "968360BSFP";
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             rx-polarity-invert;
             pon-led = <&led20>;
             alarm-led = <&led0>;
-            trx = <&xfp_sfp>;
     };
 
     xfp_sfp: xfp_sfp {
@@ -30,14 +28,18 @@
         pinctrl-1 = <&pon_lbe_p_pin_22 &a_rogue_onu_in_pin_10>;
         i2c-bus = <&i2c0>;
         los-gpio = <&gpioc 8 GPIO_ACTIVE_HIGH>;
-        mod-def0 = <&bca_extintr 23 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+        mod-def0 = <&bca_extintr 23 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
         tx-power-gpio = <&gpioc 12 GPIO_ACTIVE_HIGH>;
         tx-power-down-gpio = <&gpioc 9 GPIO_ACTIVE_HIGH>;
+    };
+
+    wan_serdes {
+            compatible = "brcm,pon-drv";
+            trx = <&xfp_sfp>;
     };
 };
 
 &hs_uart0 {
-    pinctrl-names = "default";
     pinctrl-0 = <&d_uart2_sin_pin_7 &a_uart2_sout_pin_25>;
 	status = "okay";
 };
@@ -86,37 +88,33 @@
         pinctrl-1 = <&rgmii1_pins>;
 
         ports {
-                port_gphy0 {
+                port0@0 {
                         network-leds = <&led3 &led4>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         network-leds = <&led5 &led6>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         network-leds = <&led7 &led8>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         network-leds = <&led9 &led10>;
                         status = "okay";
                 };
 
-                port_rgmii {
+                port4@4 {
                         mii-pinctrl-state = "rgmii1";
                         status = "okay";
                 };
 
-                port_hsgmii {
+                port5@5 {
                         network-leds = <&led11 &led12 &led13 &led14>;
-                        status = "okay";
-                };
-
-                port_wan {
                         status = "okay";
                 };
         };
@@ -206,8 +204,6 @@
               active_low; 
               label = "USB_1";
               status = "okay";
-              trigger-sources = <&xhci_port &ehci0_port &ohci0_port>;
-              linux,default-trigger = "usbport";
           };
     led16: sw_led-bit_16 {
               active_low; 
@@ -236,8 +232,6 @@
               active_low; 
               label = "USB_2";
               status = "okay";
-              trigger-sources = <&ehci1_port &ohci1_port>;
-              linux,default-trigger = "usbport";
           };
 };
 
@@ -245,6 +239,7 @@
     wan-data-led = <&led1>;
     voip1-ok-led = <&led16>;
     voip2-ok-led = <&led17>;
+    usb-led = <&led15>;
     wl-sess-led = <&led2>;
 };
 
@@ -302,7 +297,7 @@
 
 &hsspi {
 	status = "okay";
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&spim_ss1_b_pin_81>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -311,8 +306,4 @@
 		reset-gpio = <&gpioc 11 GPIO_ACTIVE_LOW>;
 		spi-index = <0>;/* voice header index */
 	};
-};
-
-&phy_wan_serdes {
-    status = "okay";
 };

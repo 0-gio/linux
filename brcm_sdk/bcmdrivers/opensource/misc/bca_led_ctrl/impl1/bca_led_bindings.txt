@@ -77,12 +77,9 @@ All LED initially declared as disabled, to enable the LED it must be appended in
                                                Optional */
     flash_rate = <0..7>;                    /* for Software LEDs only allows to controll the initial blinking speed 
                                                Optional */
-    label = "led_name";                      /* for Software LEDs only allows to set custom sysfs represantation name
+    label = "led_name"                      /* for Software LEDs only allows to set custom sysfs represantation name
                                                Optional */
-    default-state = <1/0>;    		   /* for Software LEDs only allows to set initial state Optional
-						1 = default on
-						0 = default off
-					   */
+    default-state = <STATE_ON/STATE_OFF>    /* for Software LEDs only allows to set initial state Optional */
 }
 
 Ex.:
@@ -146,10 +143,7 @@ All LED initially declared as disabled, to enable the LED it must be appended in
     brightness = <0..255>;               /* for Software LEDs only allows to controll the initial brightness level Optional */
     flash_rate = <0..7>;                 /* for Software LEDs only allows to controll the initial blinking speed Optional */
     label = "led_name"                   /* for Software LEDs only allows to set custom sysfs represantation name Optional */
-    default-state = <1/0>;               /* for Software LEDs only allows to set initial state Optional
-                                            1 = default on
-                                            0 = default off
-                                         */
+    default_state = <STATE_ON/STATE_OFF> /* for Software LEDs only allows to set initial state Optional */
 }
 
 Ex.:
@@ -239,22 +233,4 @@ Each specific port could be ignored in aggregation.
 To do so "no_aggregate" property should be added in any of the LEDs of specific port.
 NOTE: due to HW design limitation appearence of the no_aggregate property in any of the ports specific LED will mark it
 out of aggregation, even it was done only for activity LED (for example).
-
-Linux Triggers Support by Software driven LEDs
-===============================================
-
-The Software driven LEDs supports Linux Tirggers framework for userspace applications, it also support the
-linux,default-trigger option.
-
-The Linux support for triggers "default-on", "timer" and "usbhost" is enabled by default. Any other triggers could be
-enabled by Customer via Linux config menus.
-
-In order to set the default trigger for specific led, the following property should be added to the specific LED node.
-&led1 {
-    ...
-    linux,default-trigger = "trigger_name";
-    ...
-};
-
-The linux,default-trigger = "timer"; exist for every software driven led to enable software operated blinking support.
 

@@ -36,6 +36,7 @@
 #include <rdpa_api.h>
 #include <rdpa_cpu_helper.h>
 #include <rdp_mm.h>
+#include <rdp_cpu_ring_defs.h>
 #include "enet.h"
 #include "enet_dbg.h"
 
@@ -56,7 +57,7 @@ typedef struct
 static enet_ring_t enet_ring[RXQ_MAX]; /* Not all used */
 static int rxq_stats_received[RXQ_MAX];
 static int rxq_stats_dropped[RXQ_MAX];
-static int rxq_reason_stats[rdpa_cpu_reason__num_of];
+static int rxq_reason_stats[2][rdpa_cpu_reason__num_of];
 
 inline void *_databuf_alloc(enet_ring_t *p_ring)
 {
@@ -76,32 +77,27 @@ inline void *_databuf_alloc(enet_ring_t *p_ring)
     /* no cache invalidation of buffers is needed for buffers coming from BPM */
 
     /* buff_cache[i] points to data buffer,
-     * space for "pStart to pData preceeds" this data buffer
+     * space for "FkBuff_t + BCM_PKT_HEADROOM preceeds" this data buffer
      */
     p_ring->buff_cache_cnt = ENET_RING_MAX_BUFF_IN_CACHE;
 #else
-    {
-        void *pStart;
+    /* allocate from kernel directly */
+    data_p = kmalloc(BCM_PKTBUF_SIZE, GFP_ATOMIC);
+    if (!data_p)
+        return NULL;
 
-        /* allocate from kernel directly */
-        pStart = kmalloc(BCM_PKTBUF_SIZE, GFP_ATOMIC);
-        if (!pStart)
-            return NULL;
+    /* reserve space for headroom & FKB */
+    p_ring->buff_cache[0] = (void *)PFKBUFF_TO_PDATA((void *)data_p, BCM_PKT_HEADROOM);
 
-        /* reserve space for headroom & FKB */
-        data_p = BCM_PSTART_TO_PDATA(pStart);
-        p_ring->buff_cache[0] = data_p;
+    /* buffer allocate from kmalloc always requires cache invalidate */
+    cache_invalidate_len(data_p, BCM_MAX_PKT_LEN);
 
-        /* buffer allocate from kmalloc always requires cache invalidate */
-        cache_invalidate_len(data_p, BCM_MAX_PKT_LEN);
+    /* NOTE: p_ring->buff_cache[0] is offset into kmalloc data_p.
+     * Hence, may not kfree(p_ring->buff_cache[0]) !
+     */
 
-        /* NOTE: p_ring->buff_cache[0] is offset into kmalloc data_p.
-         * Hence, may not kfree(p_ring->buff_cache[0]) !
-         */
-
-        /* always return only one buffer when BPM is not enabled */
-        p_ring->buff_cache_cnt = 1;
-    }
+    /* always return only one buffer when BPM is not enabled */
+    p_ring->buff_cache_cnt = 1;
 #endif
 
 alloc_buff_cache_ready:
@@ -125,6 +121,7 @@ inline int runner_get_pkt_from_ring(int hw_q_id, rdpa_cpu_rx_info_t *info)
     enet_ring_t *p_ring = &enet_ring[hw_q_id];
     CPU_RX_DESCRIPTOR *p_desc = p_ring->head;
     void *pNewBuf;
+    rdpa_traffic_dir dir;
 
     ret = rdpa_cpu_rx_pd_get(p_desc, info);
     if (unlikely(ret)) /* Not an actual error, asserted when is_no_more */
@@ -154,7 +151,8 @@ inline int runner_get_pkt_from_ring(int hw_q_id, rdpa_cpu_rx_info_t *info)
         goto error;
     }
 
-    rxq_reason_stats[info->reason]++;
+    dir = rdpa_if_is_wan(info->src_port) ? rdpa_dir_ds : rdpa_dir_us;
+    rxq_reason_stats[dir][info->reason]++;
     rxq_stats_received[hw_q_id]++;
 
     return 0;
@@ -170,7 +168,7 @@ static void _rdp_databuff_free(void *databuff)
 #if (defined(CONFIG_BCM_BPM) || defined(CONFIG_BCM_BPM_MODULE))
     gbpm_free_buf((void *)databuff);
 #else
-    kfree((void*)BCM_PDATA_TO_PSTART(databuff));
+    kfree((void*)(PDATA_TO_PFKBUFF(databuff, BCM_PKT_HEADROOM)));
 #endif
 }
 
@@ -191,7 +189,7 @@ static int delete_ring(uint32_t ring_id)
     for (p_desc = (volatile CPU_RX_DESCRIPTOR *)p_ring->base, entry = 0; entry < p_ring->ring_size; p_desc++, entry++)
     {
         /* TODO: FIX CRASH WHEN FREEING */
-        //_rdp_databuff_free((void *)phys_to_virt((phys_addr_t)XXXX(p_desc)));
+        //_rdp_databuff_free((void *)phys_to_virt((phys_addr_t)rdpa_cpu_ring_get_data_ptr(p_desc)));
 
     }
 
@@ -329,8 +327,8 @@ static void bcmenet_reason_stat_cb(uint32_t *stat, rdpa_cpu_reason_index_t *rind
     if (!stat || !rindex)
         return;
 
-    *stat = rxq_reason_stats[rindex->reason];
-    rxq_reason_stats[rindex->reason] = 0;
+    *stat = rxq_reason_stats[rindex->dir][rindex->reason];
+    rxq_reason_stats[rindex->dir][rindex->reason] = 0;
 }
 
 static int set_unset_reason_cb(int set)

@@ -14,7 +14,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 39 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 39 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -26,22 +26,12 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 38 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 38 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
 			};
 		};
-	};
-
-	sfp0: sfp0 {
-		compatible = "brcm,sfp";
-		pinctrl-names = "default", "rx-sd";
-		pinctrl-0 = <&sgmii_fiber_detect_pin_26>;
-		pinctrl-1 = <&sgmii_fiber_detect_pin_26>;
-
-		i2c-bus = <&i2c0>;
-		 mod-def0 = <&bca_extintr 9 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 	};
 };
 
@@ -50,33 +40,27 @@
  };
 
 &hsspi {
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&spim_ss1_b_pin_76>;
-		/* pinctrl-0 = <&spim_ss1_b_pin_76 &ntr_pulse_in_pin_37>; */ /* enable it for ntr testing */ 
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
 		reg = <1>; /* chip select 1 */
 		spi-max-frequency = <1024000>;
-		reset-gpio = <&gpioc 20 GPIO_ACTIVE_LOW>;
+		reset-gpio = <&gpioc 32 GPIO_ACTIVE_LOW>;
+		/*reset-gpio = <&gpioc 20 GPIO_ACTIVE_LOW>;*//*per schematic*/
 		spi-index = <0>;/* voice header index */
 	};
 };
 
 &mdio_sf2 {
-   /* Port PHY mapping:
-        port_imp -8#0- port_gphy <---> phy_gphy
-                  # 1- port_rgmii <--> phy_rgmii
-                  ##5- port_sgmii0 <-> phy_serdes0 - sfp0
-     */
-	phy_gphy {
+	phy_ge:8 {
 		status = "okay";
 	};
-	phy_rgmii {
+	phy_rgmii:rgmii {
 		reg = <24>;
 		status = "okay";
 	};
-	phy_serdes0 {
-		trx = <&sfp0>;
+	phy_serdes0:serdes0 {
 		status = "okay";
 	};
 };
@@ -87,18 +71,18 @@
 	pinctrl-1 = <&rgmii_pins>; 
 
 	ports {
-		port_gphy {
-			phy-handle = <&phy_gphy>;
+		port0@0 {
+			phy-handle = <&phy_ge>;
 			status = "okay";
 		};
-		port_rgmii {
+		port1@1 {
 			phy-handle = <&phy_rgmii>;
 			mii-pinctrl-state = "rgmii";
 			phy-mode = "rgmii";
 			rgmii-1p8v;
-			status = "okay";
+			status = "disabled";
 		};
-		port_sgmii0 {
+		port5@5 {
 			phy-handle = <&phy_serdes0>;    /* SFP */
 			status = "okay";
 		};

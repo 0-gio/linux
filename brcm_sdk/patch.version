@@ -1,9 +1,7 @@
 --- # YAML format
-reference: '$File: //depot/CommEngine/release/REL_6.3/patch.version $'
-changelist: '$Change: 565932 $'
-version: '6'
-release: '3'
-extraversion: '0'
+version: '5'
+release: '04'
+extraversion: '02p1'
 
 platforms_in_use:
 # one row per platform starting with hiphen+space e.g. - 63138
@@ -11,4 +9,4 @@ platforms_in_use:
 
 patches:
 # one row per patch starting with hiphen+space e.g.:
-- {csp: CSxx, ref: RNxx, chg: CLxx} # Mandatory Comment
+- {csp: CSxx, ref: RNxx, chg: CLxx} # Comment if desired

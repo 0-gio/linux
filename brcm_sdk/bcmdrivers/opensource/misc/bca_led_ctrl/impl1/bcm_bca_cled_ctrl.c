@@ -30,9 +30,7 @@
 #include <linux/io.h>
 #include <linux/leds.h>
 #include <linux/of_device.h>
-#include <linux/of_platform.h>
 #include <linux/of_address.h>
-#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/version.h>
 
@@ -56,7 +54,6 @@ enum LP_CLED_REGS {
 struct bcm_bca_cled_ops {
     void (*sw_led_set)(int led_num);
     void (*sw_led_clr)(int led_num);
-    int  (*sw_led_get)(int led_num);
 };
 
 struct bcm_bca_cled_reg_map {
@@ -85,16 +82,6 @@ struct bcm_bca_cled_ctrl {
 
 static struct bcm_bca_cled_ctrl *bca_cled = NULL;
 
-int bca_cled_set_flash_rate(unsigned int led_num, unsigned int value);
-int bca_cled_set_brightness(unsigned int led_num, unsigned int value);
-int bca_cled_get_brightness(unsigned int led_num, bool is_hw, unsigned int *value);
-int bca_hw_cled_set_value(unsigned int led_num, unsigned int value);
-int bca_cled_set_value(unsigned int led_num, unsigned int value);
-int bca_cled_setup_parallel(unsigned int led_num, int polarity, int is_hw, const struct device_node *np, 
-    bool is_crossbar);
-int bca_cled_setup_serial(unsigned int led_num, unsigned int polarity, unsigned int is_hw, 
-    const struct device_node *np, bool is_crossbar);
-
 static void cled_sw_led_set(int led_num)
 {
     uint32_t led_mask = 1 << led_num;
@@ -107,13 +94,6 @@ static void cled_sw_led_clr(int led_num)
     *(volatile uint32_t *)(bca_cled->led_regs[CLED_SW_CLEAR]) = led_mask;
 }
 
-static int cled_sw_led_get(int led_num)
-{
-    uint32_t led_mask = 1 << led_num;
-    
-    return (*(volatile uint32_t *)(bca_cled->led_regs[CLED_SW_STATUS]) & led_mask) ? 1 : 0;
-}
-
 static void cled_legacy_sw_led_set(int led_num)
 {
     uint32_t led_mask = 1 << led_num;
@@ -124,12 +104,6 @@ static void cled_legacy_sw_led_clr(int led_num)
 {
     uint32_t led_mask = 1 << led_num;
     *(volatile uint32_t *)(bca_cled->led_regs[CLED_SW_SET]) &= ~led_mask;
-}
-
-static int cled_legacy_sw_led_get(int led_num)
-{
-    uint32_t led_mask = 1 << led_num;
-    return (*(volatile uint32_t *)(bca_cled->led_regs[CLED_SW_SET]) & led_mask) ? 1 : 0;
 }
 
 static struct bcm_bca_cled_reg_map cled_reg_map[] = {
@@ -166,13 +140,11 @@ static struct bcm_bca_cled_reg_map cled_legacy_reg_map[] = {
 static struct bcm_bca_cled_ops ops = {
     .sw_led_set = cled_sw_led_set,
     .sw_led_clr = cled_sw_led_clr,
-    .sw_led_get = cled_sw_led_get,
 }; 
 
 static struct bcm_bca_cled_ops legacy_ops = {
     .sw_led_set = cled_legacy_sw_led_set,
     .sw_led_clr = cled_legacy_sw_led_clr,
-    .sw_led_get = cled_legacy_sw_led_get,
 }; 
 
 static struct bcm_bca_cled_params_set cled_set_v2 = {
@@ -441,7 +413,7 @@ int bca_cled_setup_serial(unsigned int led_num, unsigned int polarity, unsigned 
     const struct device_node *np, bool is_crossbar)
 {
     unsigned long flags;
-    uint32_t led_mask = 0;
+    uint32_t led_mask = 1 << led_num;
     volatile uint32_t *polarity_reg;
     uint32_t led_map = 0;
     uint8_t missed_pins;
@@ -463,10 +435,7 @@ int bca_cled_setup_serial(unsigned int led_num, unsigned int polarity, unsigned 
         dev_err(&bca_cled->pdev->dev,"Serial LED%d is requested, but no serial LED interface defined\n", led_num);
         return -EINVAL;
     }
-
-    if(led_num < 32)
-        led_mask = 1 << led_num;
-
+    
     if (is_crossbar)
     {
         int output_serial_ch = setup_crossbar(np, led_num);
@@ -484,13 +453,6 @@ int bca_cled_setup_serial(unsigned int led_num, unsigned int polarity, unsigned 
     else
     {
         bca_cled->serial_led_map |= led_mask;
-    }
-
-    if (led_mask == 0 || return_led_num > 31)
-    {
-        dev_err(&bca_cled->pdev->dev,"invalid led num %d or return led num %d\n",
-            led_num, return_led_num);
-        return -EINVAL;
     }
 
     polarity_reg = (volatile uint32_t *)bca_cled->led_regs[CLED_SERIAL_POLARITY];
@@ -535,7 +497,7 @@ int bca_cled_setup_parallel(unsigned int led_num, int polarity, int is_hw, const
     bool is_crossbar)
 {
     unsigned long flags;
-    uint32_t led_mask = 0;
+    uint32_t led_mask = 1 << led_num;
     volatile uint32_t *polarity_reg;
     struct device_node *led_pinctrl;
     int return_led_num = led_num;
@@ -549,9 +511,6 @@ int bca_cled_setup_parallel(unsigned int led_num, int polarity, int is_hw, const
             bca_cled->max_supported_leds);
         return -EINVAL;
     }
-
-    if(led_num < 32)
-        led_mask = 1 << led_num;
 
     if(is_crossbar)
     {
@@ -573,14 +532,6 @@ int bca_cled_setup_parallel(unsigned int led_num, int polarity, int is_hw, const
             return_led_num = crossbar_output;
         }
     }
-
-    if (led_mask == 0 || return_led_num > 31)
-    {
-        dev_err(&bca_cled->pdev->dev,"invalid led num %d or return led num %d\n",
-            led_num, return_led_num);
-        return -EINVAL;
-    }
-
     polarity_reg = (volatile uint32_t *)bca_cled->led_regs[CLED_PARALLEL_POLARITY];
 
     spin_lock_irqsave(&bca_cled->lock, flags);
@@ -621,67 +572,11 @@ int bca_cled_set_value(unsigned int led_num, unsigned int value)
     return 0;
 }
 
-int bca_hw_cled_set_value(unsigned int led_num, unsigned int value)
-{
-    unsigned long flags;
-    uint32_t led_mask = 1 << led_num;
-
-    if(!bca_cled)
-        return -ENODEV;
-
-    if (led_num > bca_cled->max_supported_leds)
-    {
-        dev_err(&bca_cled->pdev->dev,"requested LED %d is out of supported range(%d)\n", led_num,
-            bca_cled->max_supported_leds);
-        return -EINVAL;
-    }
-    spin_lock_irqsave(&bca_cled->lock, flags);
-    if (value)
-        *(volatile uint32_t *)(bca_cled->led_regs[CLED_HW_EN]) |= led_mask;
-    else
-        *(volatile uint32_t *)(bca_cled->led_regs[CLED_HW_EN]) &= ~led_mask;
-
-    spin_unlock_irqrestore(&bca_cled->lock, flags);
-    return 0;
-}
-
-int bca_cled_get_brightness(unsigned int led_num, bool is_hw, unsigned int *value)
-{
-    volatile struct cled_cfg *led_config;
-    uint32_t val;
-
-    if(!bca_cled)
-        return -ENODEV;
-
-    if (led_num > bca_cled->max_supported_leds)
-    {
-        dev_err(&bca_cled->pdev->dev,"requested LED %d is out of supported range(%d)\n", led_num,
-            bca_cled->max_supported_leds);
-        return -EINVAL;
-    }
-
-    led_config = (volatile struct cled_cfg *)(bca_cled->led_regs[CLED_XX_CONFIG]);
-
-    val = led_config[led_num].cfg0.Bits.bright_ctrl;
-
-    if (!is_hw)
-    {
-        *value = bca_cled->ops->sw_led_get(led_num) ? val : 0;
-    }
-    else
-    {
-        *value = val;
-    }
-
-    return 0;
-}
-
 int bca_cled_set_brightness(unsigned int led_num, unsigned int value)
 {
     unsigned long flags;
     uint32_t led_mask = 1 << led_num;
     volatile struct cled_cfg *led_config;
-    volatile uint32_t count;
 
     if(!bca_cled)
         return -ENODEV;
@@ -698,13 +593,9 @@ int bca_cled_set_brightness(unsigned int led_num, unsigned int value)
     spin_lock_irqsave(&bca_cled->lock, flags);
     led_config[led_num].cfg0.Bits.bright_ctrl = value;
     *(volatile uint32_t *)(bca_cled->led_regs[CLED_CH_ACT]) = led_mask;
+
     spin_unlock_irqrestore(&bca_cled->lock, flags);
-
-    /* Wait till activate commad is complete */
-    count = 1000;
-    while (count && ((*(volatile uint32_t *)(bca_cled->led_regs[CLED_CH_ACT]) & led_mask) == led_mask))
-        count--;
-
+    
     return 0;
 }
 
@@ -713,7 +604,6 @@ int bca_cled_set_flash_rate(unsigned int led_num, unsigned int value)
     unsigned long flags;
     uint32_t led_mask = 1 << led_num;
     volatile struct cled_cfg *led_config;
-    volatile uint32_t count;
 
     if(!bca_cled)
         return -ENODEV;
@@ -730,13 +620,8 @@ int bca_cled_set_flash_rate(unsigned int led_num, unsigned int value)
     spin_lock_irqsave(&bca_cled->lock, flags);
     led_config[led_num].cfg0.Bits.flash_ctrl = value;
     *(volatile uint32_t *)(bca_cled->led_regs[CLED_CH_ACT]) = led_mask;
+
     spin_unlock_irqrestore(&bca_cled->lock, flags);
-
-    /* Wait till activate commad is complete */
-    count = 1000;
-    while (count && ((*(volatile uint32_t *)(bca_cled->led_regs[CLED_CH_ACT]) & led_mask) == led_mask))
-        count--;
-
     
     return 0;
 }
@@ -744,8 +629,6 @@ int bca_cled_set_flash_rate(unsigned int led_num, unsigned int value)
 EXPORT_SYMBOL(bca_cled_setup_serial);
 EXPORT_SYMBOL(bca_cled_setup_parallel);
 EXPORT_SYMBOL(bca_cled_set_value);
-EXPORT_SYMBOL(bca_hw_cled_set_value);
-EXPORT_SYMBOL(bca_cled_get_brightness);
 EXPORT_SYMBOL(bca_cled_set_brightness);
 EXPORT_SYMBOL(bca_cled_set_flash_rate);
     

@@ -30,6 +30,8 @@
 #ifndef _BCM4912_XPORT_PORTRESET_AG_H_
 #define _BCM4912_XPORT_PORTRESET_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 
 /**************************************************************************************************/
 /* enable_xlmac_rx_disab:  - ...                                                                  */

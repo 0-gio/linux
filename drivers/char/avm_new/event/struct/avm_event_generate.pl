@@ -3,7 +3,8 @@
 use strict;
 use warnings;
 
-use lib '.';
+use FindBin;
+use lib "$FindBin::Bin";
 use input_enum;
 use input_params;
 use avm_event_generate_enum;
@@ -205,7 +206,7 @@ sub endian_tabelle_erzeugen {
     push @convert_forward_defs, ( "\tunsigned char bit_offset; \n" );
     push @convert_forward_defs, ( "\tuint32_t size; \n" );
     push @convert_forward_defs, ( "\tstruct _endian_convert *substruct; \n" );
-    push @convert_forward_defs, ( "\tuint32_t (*enum_check_function )(uint32_t, unsigned int E); \n" );
+    push @convert_forward_defs, ( "\tuint32_t (*enum_check_function )(unsigned int); \n" );
     push @convert_forward_defs, ( "\tuint32_t ab_version;  /* 0 immer gültig */\n" );
     push @convert_forward_defs, ( "\tuint32_t bis_version;  /* 0 immer gültig */\n" );
     push @convert_forward_defs, ( "\tuint32_t default_value;  /* wird auf type des feldes gecarstet */\n" );
@@ -672,8 +673,7 @@ sub endian_tabelle_erzeugen {
                 my $substruct = $i->{type};
                 $substruct =~ s/ /_/g;
                 $that_dot =~ s/ /_/g;
-                print $handle "\t\t.enum_check_function = (uint32_t (*)(uint32_t,uint32_t))" .
-                        "check_enum_for_" . $substruct . ",\n";
+                print $handle "\t\t.enum_check_function = check_enum_for_" . $substruct . ",\n";
                 $substruct = "convert_message_" . $substruct;
                 print $handle "\t\t.substruct = " . $substruct . ",\n";
                 push @convert_forward, ("extern struct _endian_convert " . $substruct . "[];" );
@@ -708,7 +708,7 @@ sub endian_tabelle_erzeugen {
                 # check_enum_range Funktionen generieren, aber nur wenn keine Enum-Maske
                 print $handle "\t\t.enum_check_function = ";
                 if(defined($i->{selectkey}) && $i->{selectkey} eq "set") {
-                  print $handle "(uint32_t (*)(uint32_t,uint32_t))" . $prefix . "check_enum_range_" . $enumName;
+                  print $handle $prefix . "check_enum_range_" . $enumName;
                 } else {
                   print $handle "NULL // enum field, but possibly a mask, so not check function";
                 }
@@ -805,13 +805,13 @@ sub endian_tabelle_erzeugen {
             $U->{selecttype} = "int";
         }
         print $enum_range_h
-            "extern int check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E, unsigned int version __attribute__((unused)));\n";
+            "extern uint32_t check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E);\n";
 
         print $enum_range
             "\n/*------------------------------------------------------------------------------------------*\\\n" .
             " * Endian check für : 'union " . $U->{name} . "'\n" .
             "\\*------------------------------------------------------------------------------------------*/\n" .
-            "int check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E, unsigned int version __attribute__((unused))) {\n" .
+            "uint32_t check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E) {\n" .
             "\tswitch(E) {\n";
 
         foreach my $i ( @{$U->{union}} ) {

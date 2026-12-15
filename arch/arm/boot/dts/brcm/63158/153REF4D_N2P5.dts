@@ -12,7 +12,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 46 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 46 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -24,40 +24,15 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 38 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 38 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
 			};
 		};
-	};
-
-	pmd: pmd {
-		compatible = "brcm,pmd";
-		pinctrl-names = "default", "state_ewake";
-		pinctrl-0 = <&a_pmd_ext_los_pin_10>;
-		pinctrl-1 = <&a_pmd_ext_los_pin_10 &c_wan_early_txen_pin_41>;
-		ewake-gpio = <&gpioc 41 GPIO_ACTIVE_HIGH>;
-		rstn-gpio = <&gpioc 5 GPIO_ACTIVE_LOW>;
-		alarm = <&bca_extintr 40 GPIO_ACTIVE_HIGH (BCA_EXTINTR_TYPE_HIGH_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-		i2c-bus = <&i2c0>;
-	};
-
-	wan_serdes {
-            status = "okay";
-            trx = <&pmd>;
-            tx-polarity-invert;
-            rx-polarity-invert;
-            pon-led = <&led26>;
-    };
+	};    
 };
 
-&i2c0 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&b0_i2c_scl_0_pin_25 &b0_i2c_sda_0_pin_24>;
-	status = "okay";
-};
-	
 &usb_ctrl {
 	pinctrl-names="default";
 	pinctrl-0 = <&usb0a_pwr_pins &usb1a_pwr_pins>;
@@ -90,24 +65,17 @@
 };
 
 &mdio_sf2 {
-        /* Port PHY mapping:
-            port_runner_p0  <-->  port_sf2_p8 -###- port_sf2_p0 <------------------> phy_gphy0
-            port_runner_p1  <-->  port_sf2_p5 -# #- port_sf2_p1 <------------------> phy_gphy1
-            port_runner_p2  <-->  port_sf2_p7 -# #- port_sf2_p2 <------------------> phy_gphy2
-                                               ###- port_sf2_p3 <------------------> phy_gphy3
-                                                 port_runner_P3 <------------------> PON
-         */
 	/* PHYs directly connected to SF2 */
-	phy_gphy0 {
+	gphy8:8 {
 		status = "okay";
 	};
-	phy_gphy1 {
+	gphy9:9 {
 		status = "okay";
 	};
-	phy_gphy2 {
+	gphya:a {
 		status = "okay";
 	};
-	phy_gphy3 {
+	gphyb:b {
 		status = "okay";
 	};
 
@@ -116,26 +84,26 @@
 
 &switch_sf2 {
 	ports {
-		port_sf2_p0 {
-			phy-handle = <&phy_gphy0>;
+		sf2_port0@0 {
+			phy-handle = <&gphy8>;
 			network-leds = <&led0 &led1 &led20>;
 			status = "okay";
 		};
 
-		port_sf2_p1 {
-			phy-handle = <&phy_gphy1>;
+		sf2_port1@1 {
+			phy-handle = <&gphy9>;
 			network-leds = <&led2 &led3 &led21>;
 			status = "okay";
 		};
 
-		port_sf2_p2 {
-			phy-handle = <&phy_gphy2>;
+		sf2_port2@2 {
+			phy-handle = <&gphya>;
 			network-leds = <&led4 &led5 &led22>;
 			status = "okay";
 		};
 
-		port_sf2_p3 {
-			phy-handle = <&phy_gphy3>;
+		sf2_port3@3 {
+			phy-handle = <&gphyb>;
 			network-leds = <&led6 &led7 &led23>;
 			status = "okay";
 		};
@@ -144,50 +112,6 @@
 
 &switch0 {
 		ports {
-
-			port_runner_p3 {
-				status = "okay";
-			};
 			
 		};
-};
-
-&dsl {
-	line0@0 {
-		pinctrl-0 = <&vdsl_ctrl_0_pin_32>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_GFAST_CH0 | DSL_AFE_LD_6305 | DSL_AFE_FE_REV_6305_REV_12_5_60_2| DSL_AFE_FE_RNC)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_0>;
-		pwrboost-gpio = <&gpioc 11 GPIO_ACTIVE_HIGH>;
-		status = "okay";
-	};
-
-	line1@1 {
-		pinctrl-0 = <&vdsl_ctrl_3_pin_35>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_GFAST_CH1 | DSL_AFE_LD_6305 | DSL_AFE_FE_REV_6305_REV_12_5_60_1| DSL_AFE_FE_RNC)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_3>;
-		pwrboost-gpio = <&gpioc 11 GPIO_ACTIVE_HIGH>;
-		status = "okay";
-	};
-};
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	brcm,dual-lane;
-	status = "okay";
-};
-&pcie2 {
-	status = "okay";
-};
-&pcie3 {
-	status = "okay";
-};
-#endif //#if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
-
-
-&phy_wan_serdes {
-    status = "okay";
 };

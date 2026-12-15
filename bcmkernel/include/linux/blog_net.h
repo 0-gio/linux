@@ -79,12 +79,15 @@ typedef enum {
     BLOG_DECL(BLOG_EPONPHY)
     BLOG_DECL(BLOG_USBPHY)
     BLOG_DECL(BLOG_WLANPHY)
-    BLOG_DECL(BLOG_GENPHY)
-    BLOG_DECL(BLOG_TCP_LOCALPHY)
+    BLOG_DECL(BLOG_MOCAPHY)
+    BLOG_DECL(BLOG_EXTRA1PHY)
+    BLOG_DECL(BLOG_LTEPHY)
+    BLOG_DECL(BLOG_SIDPHY)
+    BLOG_DECL(BLOG_TCP4_LOCALPHY)
     BLOG_DECL(BLOG_SPU_DS)
     BLOG_DECL(BLOG_SPU_US)
+    BLOG_DECL(BLOG_NETXLPHY)
     BLOG_DECL(BLOG_SPDTST)
-    BLOG_DECL(BLOG_WGPHY)
     BLOG_DECL(BLOG_MAXPHY)
 } BlogPhy_t;
 
@@ -114,7 +117,6 @@ typedef enum {
         BLOG_DECL(TYPE_ETH)             /* LAN: ETH, WAN: EoA, MER, PPPoE     */
         BLOG_DECL(TYPE_PPP)             /*           WAN: PPPoA               */
         BLOG_DECL(TYPE_IP)              /*           WAN: IPoA                */
-        BLOG_DECL(TYPE_VLAN)            /*          VLAN from generic hook    */
 } BlogLinkType_t;
 
 #define BLOG_SET_PHYHDR(a, b)   ( (((a) & 0xf) << 4) | ((b) & 0xf) )
@@ -206,6 +208,7 @@ typedef enum {
 #define BLOG_DNS_SERVER_PORT      53
 #define BLOG_DHCP_SERVER_PORT     67
 #define BLOG_DHCP_CLIENT_PORT     68
+#define BLOG_TEREDO_SERVER_PORT   3544
 
 /*----- Ethernet IEEE 802.3 definitions ------------------------------------- */
 #define BLOG_LLC_SAP_SNAP       (0xAA)
@@ -614,8 +617,7 @@ typedef struct BlogTcpHdr {
 
 
 /*----- User Datagram Protocol: RFC 768 definitions --------------------------*/
-#define BLOG_UDP_HDR_LEN            8
-#define BLOG_UDP_HDR_CSUM_OFFSET    6
+#define BLOG_UDP_HDR_LEN        8
 
 typedef struct BlogUdpHdr {
     union {

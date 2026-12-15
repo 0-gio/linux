@@ -36,10 +36,8 @@ written consent.
 
 #include "br_private.h"
 
-#if defined(CONFIG_BLOG)
-#include <linux/bcm_br_fdbid.h>
-#endif
 #include "bcm_br_hooks_mcast.h"
+#include "bcm_br_hooks_ieee1905.h"
 #include "bcm_br_hooks_local_switching.h"
 #include "bcm_br_hooks_maclimit.h"
 
@@ -60,6 +58,9 @@ static unsigned int bcm_br_nf_pre_routing(void *priv, struct sk_buff *skb, const
 {
     unsigned int ret;
 
+    if (bcm_br_ieee1905_nf(skb) == NF_DROP)
+        return NF_DROP;
+
     ret = mcast_receive(skb);
 
     return ret;
@@ -69,8 +70,9 @@ static unsigned int bcm_br_nf_pre_routing(void *priv, struct sk_buff *skb, const
 static inline int bcm_br_blog_hook(struct sk_buff *skb, int hooknum)
 {
 #if defined(CONFIG_BLOG)
-    struct net_device *brdev;
+    struct net_device *brdev = BR_INPUT_SKB_CB(skb)->brdev;
     struct net_bridge *br;
+
     struct net_bridge_fdb_entry *src = NULL;
     struct net_bridge_fdb_entry *dst = NULL;
     u16 vid = 0;
@@ -81,26 +83,17 @@ static inline int bcm_br_blog_hook(struct sk_buff *skb, int hooknum)
     struct net_bridge_vlan *v;
     u16 blog_vid = 0;
 
-    if (netif_is_bridge_port(skb->dev)) {
-        struct net_bridge_port *p = br_port_get_rcu(skb->dev);
-        br = p->br;
-    } else if (netif_is_bridge_master(skb->dev)) {
-        br = netdev_priv(skb->dev);
-    } else {
-        if (printk_ratelimit())
-            printk("Broadcom Bridge Hook: unexpected device %s\n", skb->dev->name);
-        return 0;
-    }
-
-    brdev = br->dev;
-
-    if (is_netdev_bcm_hook_skip(brdev))
-        return 0;
-    
     br_vlan_get_tag(skb, &vid);
 
+    /* brdev can be NULL for pkt_type Multicast */
+    if ( !brdev )
+    {
+        return 0;
+    }
+    br = netdev_priv(brdev);
+
     /* link FDB */
-    if (pkt_type == BR_PKT_UNICAST || pkt_type == BR_PKT_MULTICAST) {
+    if (br && (pkt_type == BR_PKT_UNICAST || pkt_type == BR_PKT_MULTICAST)) {
 
         src = br_fdb_find_rcu(br, eth_hdr(skb)->h_source, vid);
         /* unlikely case: src is NULL in NF_BR_FORWARD/NF_BR_LOCAL_IN/NF_BR_LOCAL_OUT hooks.
@@ -147,32 +140,30 @@ static inline int bcm_br_blog_hook(struct sk_buff *skb, int hooknum)
     if (hooknum == NF_BR_LOCAL_IN)
         blog_link(IF_DEVICE, blog_ptr(skb), (void *)brdev, DIR_RX, skb->len);
 
-    if (blog_ptr(skb) && BLOG_RX_UNKNOWN_UCAST(blog_ptr(skb)))
-    {
-        /* The bridge calls should_deliver() prior to cloning the skb/blog. So shared_info will
-           be null when should_deliver is called for the first 2 ports. Check br_flood() logic
-           for reference */
-        blog_alloc_shared_info_if_null(skb);
-        blog_inc_client_count(skb);
-    }
 #endif
     return 0;
 }
 
 static unsigned int bcm_br_nf_forward(void *priv, struct sk_buff *skb, const struct nf_hook_state *state)
 {
+    unsigned int ret;
+
     if (bcm_br_local_switching_should_deliver(skb, state) == NF_DROP)
         return NF_DROP;
 
     bcm_br_blog_hook(skb, NF_BR_FORWARD);
+    ret = mcast_should_deliver(skb, state);
 
-    return NF_ACCEPT;
+    return ret;
 }
 
 static unsigned int bcm_br_nf_local_out(void *priv, struct sk_buff *skb, const struct nf_hook_state *state)
 {
+    unsigned int ret = NF_ACCEPT;
+
     bcm_br_blog_hook(skb, NF_BR_LOCAL_OUT);
-    return NF_ACCEPT;
+    ret = mcast_should_deliver(skb, state);
+    return ret;
 }
 
 static unsigned int bcm_br_nf_local_in(void *priv, struct sk_buff *skb, const struct nf_hook_state *state)
@@ -232,15 +223,16 @@ static int __init bcm_br_hooks_init(void)
     if ((ret = register_pernet_subsys(&bcm_br_net_ops)))
         return ret;
 
-#if defined(CONFIG_BLOG)
-    bcm_fdbid_tbl_init();
-#endif
+    bcm_br_ieee1905_pt_add();
+
     printk(KERN_NOTICE "Bridge Broadcom hooks registered\n");
     return 0;
 }
 
 static void __exit bcm_br_hooks_cleanup(void)
 {
+    bcm_br_ieee1905_pt_del();
+
     unregister_pernet_subsys(&bcm_br_net_ops);
 }
 

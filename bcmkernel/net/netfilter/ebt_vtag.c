@@ -54,15 +54,17 @@ ebt_vtag_tg(struct sk_buff *skb, const struct xt_action_param *par)
 		 * if this is not a vlan frame, we want to add a 8021p tag to it, with
 		 * vid=0 and p-bit=the 8021p priority in vtag.
 		 */
-		if (skb_vlan_tag_present(skb)) {
-			TCI = skb->vlan_tci;
+		if ((skb->protocol == __constant_htons(ETH_P_8021Q))) {
+			struct vlan_hdr *frame = (struct vlan_hdr *)(skb_network_header(skb));
+
+			TCI = ntohs(frame->h_vlan_TCI);
 
 			/* Since the 8021p priority value in vtag had been incremented by 1,
 			 * we need to minus 1 from it to get the exact value.
 			 */
 			TCI = (TCI & 0x1fff) | (((vtag & 0xf) - 1) << 13);
 
-			skb->vlan_tci = TCI;
+			frame->h_vlan_TCI = htons(TCI);
 		}
 		else {
 			if ((skb_mac_header(skb) - skb->head) < VLAN_HLEN) {

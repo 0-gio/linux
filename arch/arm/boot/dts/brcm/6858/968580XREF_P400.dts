@@ -5,8 +5,7 @@
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
-                   BP_DDR_TOTAL_WIDTH_32BIT   | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_TOTAL_WIDTH_32BIT)>;
     };
 };
 
@@ -14,7 +13,7 @@
     buttons {
         compatible = "brcm,buttons";
         reset_button {
-            ext_irq = <&bca_extintr 54 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 54 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
    			};
@@ -26,7 +25,7 @@
             };	
         };
         ses_button {
-            ext_irq = <&bca_extintr 53 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 53 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             release {
                 ses_short_period = <0>;
                 ses_long_period = <3>;
@@ -38,15 +37,15 @@
         pinctrl-names = "tx-sd";
         pinctrl-0 = <&a_rogue_onu_in_pin_56>;
         compatible = "brcm,sfp";
-        i2c-bus = <&i2c1mux2>;
+        i2c-bus = <&i2c1mux1>;
         los-gpio = <&gpioc 49 GPIO_ACTIVE_HIGH>;
-        mod-def0 = <&bca_extintr 32 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+        mod-def0 = <&bca_extintr 32 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
         tx-power-gpio = <&gpioc 51 GPIO_ACTIVE_HIGH>;
         tx-power-down-gpio = <&gpioc 55 GPIO_ACTIVE_HIGH>;
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             pon-led = <&led8>;
             alarm-led = <&led5>;
@@ -68,13 +67,13 @@
         i2c-parent = <&i2c1>;
 
         i2c1mux1: i2c@1 {
-            reg = <0>;
+            reg = <1>;
             #address-cells = <1>;
             #size-cells = <0>;
         };
 
         i2c1mux2: i2c@2 {
-            reg = <1>;
+            reg = <2>;
             #address-cells = <1>;
             #size-cells = <0>;
         };
@@ -84,14 +83,12 @@
 #ifdef CONFIG_BCM_TIME_SYNC_MODULE
     /* UART 2*/
 	&uart1 {
-		pinctrl-names = "default";
 		pinctrl-0 = <&a_uart1_sin_pin_27 &a_uart1_sout_pin_28>;
 	    status = "okay";
 	};
 #endif
 
 &hs_uart0 {
-    pinctrl-names = "default";
     pinctrl-0 = <&b_uart2_sin_pin_16 &b_uart2_sout_pin_17 &b_uart2_cts_pin_18 &b_uart2_rts_pin_19>;
 	status = "okay";
 };
@@ -116,28 +113,24 @@
 
 &switch0 {
         ports {
-                port_gphy0 {
+                port0@0 {
                         status = "okay";
                         network-leds = <&led0 &led1>;
                 };
 
-                port_gphy1 {
+                port1@1 {
                         status = "okay";
                         network-leds = <&led3 &led4>;
                 };
 
-                port_gphy2 {
+                port2@2 {
                         status = "okay";
                         network-leds = <&led6 &led7>;
                 };
 
-                port_gphy3 {
+                port3@3 {
                         status = "okay";
                         network-leds = <&led9 &led10>;
-                };
-
-                port_wan {
-                        status = "okay";
                 };
         };
 };
@@ -215,18 +208,6 @@
               status = "okay";
               label = "VOIP_1";
           };
-    led12: sw_led-bit_12 {
-              active_low; 
-              brightness = <255>;
-              flash_rate = <0>;
-              status = "okay";
-          };
-    led13: sw_led-bit_13 {
-              active_low; 
-              brightness = <255>;
-              flash_rate = <0>;
-              status = "okay";
-          };
     led14: sw_led-bit_14 {
               active_low; 
               brightness = <255>;
@@ -239,27 +220,15 @@
               brightness = <255>;
               flash_rate = <0>;
               status = "okay";
+              label = "USB_1";
           };
     led16: sw_led-bit_16 {
               active_low; 
               brightness = <255>;
               flash_rate = <0>;
               status = "okay";
-              label = "USB1";
-              trigger-sources = <&xhci_port &ehci0_port &ohci0_port>;
-              linux,default-trigger = "usbport";
           };
     led17: sw_led-bit_17 {
-              active_low; 
-              brightness = <255>;
-              flash_rate = <0>;
-              status = "okay";
-              label = "USB2";
-              trigger-sources = <&ehci1_port &ohci1_port>;
-              linux,default-trigger = "usbport";
-          };
-
-    led18: sw_led-bit_18 {
               active_low; 
               brightness = <255>;
               flash_rate = <0>;
@@ -272,7 +241,8 @@
     wan-data-led = <&led2>;
     voip1-ok-led = <&led11>;
     voip2-ok-led = <&led14>;
-    wl-sess-led = <&led18>;
+    usb-led = <&led15>;
+    wl-sess-led = <&led17>;
 };
 
 &nand {
@@ -316,7 +286,7 @@
 &hsspi {
 	status = "okay";
 
-    voice@3 {
+    voice1 {
         pinctrl-0 = <&a_spim_ss3_b_pin_13>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -325,7 +295,7 @@
         reset-gpio = <&gpioc 21 GPIO_ACTIVE_LOW>;
     };
 
-    voice@4 {
+    voice2 {
         pinctrl-0 = <&a_spim_ss4_b_pin_12>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -334,7 +304,7 @@
         reset-gpio = <&gpioc 22 GPIO_ACTIVE_LOW>;
     };
 
-    voice@5 {
+    voice3 {
         pinctrl-0 = <&a_spim_ss5_b_pin_11>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -343,7 +313,7 @@
         reset-gpio = <&gpioc 20 GPIO_ACTIVE_LOW>;
     };
 
-    voice@1 {
+    voice4 {
         pinctrl-0 = <&spim_ss1_b_pin_106>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -352,7 +322,7 @@
         reset-gpio = <&gpioc 4 GPIO_ACTIVE_LOW>;
     };
 
-    voice@7 {
+    voice7 {
         pinctrl-0 = <&a_pcm_sdin_pin_0 &a_pcm_sdout_pin_1 &a_pcm_clk_pin_2 &a_pcm_fs_pin_3>;
         pinctrl-names = "default";
     };
@@ -368,11 +338,3 @@
 	status = "okay";
 };
 
-
-&phy_wan_serdes {
-    status = "okay";
-};
-
-&sata0 {
-	status = "okay";
-};

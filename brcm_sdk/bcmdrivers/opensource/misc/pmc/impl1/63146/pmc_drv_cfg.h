@@ -42,6 +42,4 @@ written consent.
 #define PMC_FW_IN_ITCM          1
 #define PMC_CPUTEMP_SUPPORT     1
 
-#define PMC_BOOT_TMO_SECONDS	30
-
 #endif // #ifndef PMC_DRV_CFG_H

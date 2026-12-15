@@ -30,7 +30,6 @@
  * xport_proc_4912.c
  *
  */
-
 void xport_reset_p0_ctrl_dump(uint8_t xlmac_id)
 {
     uint8_t port_sw_reset;
@@ -727,24 +726,22 @@ blk_addr_range blk_addr[] = {
     {eINVALID,0,0}
 };
 
+
 static int xport_proc_cmd_reg_dump(int argc, char *argv[])
 {
     int instance = 0;
-    char xport_reg_dump_usage[256];
-    int instance_max = XPORT_NUM_OF_XLMACS - 1;
+    char *xport_reg_dump_usage = 
+        "Usage: reg_dump       #dump all xport registers\n"
+        "       reg_dump XLMAC_CORE <port_id 0..7>\n"
+        "       reg_dump XLMAC_WRAP | MIB_WRAP | XPORT_TOP | MAB | PORTRESET  <xlmac_id 0..1>\n"
+        "       reg_dump addr <Qualifying string>\n";
+    int instance_max = 1;
     int blk_idx = 1;
     char *blk_p = argv[1];
     char *q_str_p = NULL;
     enum_blk_type blk_type = eINVALID;
     uint32_t reg_phy_addr = 0;
     uintptr_t reg_addr;
-    char usage_format[] = 
-        "Usage: reg_dump       #dump all xport registers\n" 
-        "       reg_dump XLMAC_CORE <port_id 0..%d>\n"
-        "       reg_dump XLMAC_WRAP | MIB_WRAP | XPORT_TOP | MAB | PORTRESET  <xlmac_id 0..%d>\n"
-        "       reg_dump addr <Qualifying string>\n\n";
-
-    sprintf(xport_reg_dump_usage, usage_format, XPORT_NUM_OF_PORTS - 1, instance_max);
 
     if (argc == 1)
     {
@@ -754,11 +751,12 @@ static int xport_proc_cmd_reg_dump(int argc, char *argv[])
     }
     if (argc < 2)
     {
+        pr_info("\n");
         pr_info("%s\n", xport_reg_dump_usage);
         return 0;
     }
 
-    if (!strcmp(blk_p, "XLMAC_CORE")) { blk_type = eXLMAC_CORE; instance_max = XPORT_NUM_OF_PORTS - 1; } 
+    if (!strcmp(blk_p, "XLMAC_CORE")) { blk_type = eXLMAC_CORE; instance_max = 7; } 
     else if (!strcmp(blk_p, "XLMAC_WRAP")) blk_type = eXLMAC_REG;
     else if (!strcmp(blk_p, "XPORT_TOP")) blk_type = eXPORT_REG;
     else if (!strcmp(blk_p, "MIB_WRAP")) blk_type = eMIB_REG;
@@ -770,10 +768,7 @@ static int xport_proc_cmd_reg_dump(int argc, char *argv[])
         int i;
         uint32_t v32;
         uint64_t v64;
-        if (kstrtou32(argv[2], 16, &reg_phy_addr)) {
-            pr_info("Address parsing error\n");
-            return 0;
-        }
+        kstrtou32(argv[2], 16, &reg_phy_addr);
         for (i=0; blk_addr[i].blk_type != eINVALID;i++) {
             if (reg_phy_addr >= (blk_addr[i].start_addr) && reg_phy_addr <= (blk_addr[i].start_addr+blk_addr[i].size)) {
                 blk_type = blk_addr[i].blk_type;
@@ -785,12 +780,12 @@ static int xport_proc_cmd_reg_dump(int argc, char *argv[])
             pr_info("Reg Address <0x%08x> Outside of XPORT block range\n", reg_phy_addr);
             return 0;
         }
-        reg_addr = (uintptr_t)XPORT_BASE + (reg_phy_addr - XPORT_PHYS_BASE);
+        reg_addr = (uintptr_t)XPORT_BASE + ( reg_phy_addr - XPORT_PHYS_BASE+XPORT_OFFSET );
 
         switch ( blk_type )
         {
         case eXLMAC_CORE:
-            READ_64(reg_addr, v64);
+            xport_xlmac_indirect_read(0, (reg_phy_addr>=XPORT1_PHYS_BASE)?1:0, reg_addr, &v64);
             printk(" 0x%08x = 0x%016llx \n",reg_phy_addr,v64);
             break;
         case eXLMAC_REG:

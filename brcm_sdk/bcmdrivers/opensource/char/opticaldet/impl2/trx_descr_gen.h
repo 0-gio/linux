@@ -31,7 +31,7 @@ written consent.
 #ifndef TRX_DESCR_GEN_H_INCLUDED
 #define TRX_DESCR_GEN_H_INCLUDED
 
-void ltw2601_activation(int bus);
+void ltw2601_activation(struct device *dev);
 
 /*
  * List of xPON and AE transcievers used by BRCM.
@@ -159,51 +159,6 @@ static TRX_DESCRIPTOR trx_lst[] = {
     .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_EPON_10_10 | SUPPORTED_WAN_TYPES_BIT_XGSPON,
     .rx_wavlen             = 1577,
     .power_budget          = TRX_PB_PR30
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_XPON,
-    .vendor_name           = "Hisense",
-    .vendor_pn             = "LTF7219-BHA+",
-    .lbe_polarity          = TRX_ACTIVE_LOW,
-    .tx_sd_polarity        = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_polarity  = TRX_ACTIVE_LOW,
-    .tx_pwr_down_cfg_req   = false,
-    .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
-    .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_EPON_10_10 | SUPPORTED_WAN_TYPES_BIT_XGSPON,
-    .rx_wavlen             = 1577,
-    .power_budget          = TRX_PB_PR30
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_XPON,
-    .vendor_name           = "Hisense",
-    .vendor_pn             = "LTF7219-BC+",
-    .lbe_polarity          = TRX_ACTIVE_LOW,
-    .tx_sd_polarity        = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_polarity  = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_cfg_req   = true,
-    .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
-    .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_EPON_10_10 | SUPPORTED_WAN_TYPES_BIT_XGSPON,
-    .rx_wavlen             = 1577,
-    .power_budget          = TRX_PB_PR30
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_XPON,
-    .vendor_name           = "Hisense",
-    .vendor_pn             = "LTF7219-BCA+",
-    .lbe_polarity          = TRX_ACTIVE_LOW,
-    .tx_sd_polarity        = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_polarity  = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_cfg_req   = true,
-    .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
-    .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_EPON_10_10 | SUPPORTED_WAN_TYPES_BIT_XGSPON,
-    .rx_wavlen             = 1577,
-    .power_budget          = TRX_PB_PR30
   },  
   {
     .form_factor           = TRX_SFP,
@@ -231,7 +186,7 @@ static TRX_DESCRIPTOR trx_lst[] = {
     .tx_pwr_down_cfg_req   = false,
     .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
     .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_EPON_10_10 | SUPPORTED_WAN_TYPES_BIT_XGSPON, 
+    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_EPON_10_10,
     .rx_wavlen             = 1577,
     .power_budget          = TRX_PB_PR30
   },
@@ -372,32 +327,6 @@ static TRX_DESCRIPTOR trx_lst[] = {
     .form_factor           = TRX_SFP,
     .type                  = TRX_TYPE_XPON,
     .vendor_name           = "Ligent Photonics",
-    .vendor_pn             = "LTF7221-BCA+",
-    .lbe_polarity          = TRX_ACTIVE_LOW,
-    .tx_sd_polarity        = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_polarity  = TRX_ACTIVE_LOW,
-    .tx_pwr_down_cfg_req   = false,
-    .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
-    .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_XGPON
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_XPON,
-    .vendor_name           = "Hisense",
-    .vendor_pn             = "LTF7221-BCA+",
-    .lbe_polarity          = TRX_ACTIVE_LOW,
-    .tx_sd_polarity        = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_polarity  = TRX_ACTIVE_LOW,
-    .tx_pwr_down_cfg_req   = false,
-    .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
-    .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_XGPON
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_XPON,
-    .vendor_name           = "Ligent Photonics",
     .vendor_pn             = "LTF7225-BC",
     .lbe_polarity          = TRX_ACTIVE_LOW,
     .tx_sd_polarity        = TRX_ACTIVE_HIGH,
@@ -462,7 +391,7 @@ static TRX_DESCRIPTOR trx_lst[] = {
     .vendor_name           = "JDSU",
     .vendor_pn             = "PLRXPLSCS4322N",
     .tx_pwr_down_cfg_req   = false, /* TX Rate Select (LVTTL) This pin has an internal 30 k?? pulldown to ground. A signal on this pin will not affect module performance. */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10
+    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_1_1 | SUPPORTED_WAN_TYPES_BIT_AE_10_10
   },
   {
     .form_factor           = TRX_SFP,      
@@ -486,61 +415,13 @@ static TRX_DESCRIPTOR trx_lst[] = {
     .vendor_name           = "FINISAR CORP.",
     .vendor_pn             = "FTLX8571D3BCL",
     .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10
-  },
-  {
-    .form_factor           = TRX_SFP,      
-    .type                  = TRX_TYPE_ETHERNET, 
-    .vendor_name           = "FINISAR CORP.",
-    .vendor_pn             = "FTLX8574D3BCL",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10
-  },
-  {
-    .form_factor           = TRX_SFP,      
-    .type                  = TRX_TYPE_ETHERNET, 
-    .vendor_name           = "FINISAR CORP.",
-    .vendor_pn             = "FTLX1471D3BCL",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_ETHERNET,
-    .vendor_name           = "MODULETEK",
-    .vendor_pn             = "SFP-10G-T",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10,
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_ETHERNET,
-    .vendor_name           = "ModuleTek",
-    .vendor_pn             = "SFP10-T-D10",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10,
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_UNKNOWN,
-    .vendor_name           = "OEM",
-    .vendor_pn             = "SFP-10G-SR",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10,
+    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_1_1 | SUPPORTED_WAN_TYPES_BIT_AE_10_10
   },
   {
     .form_factor           = TRX_SFP,      
     .type                  = TRX_TYPE_ETHERNET, 
     .vendor_name           = "SOURCEPHOTONICS",
     .vendor_pn             = "SPP10ESRCDFF",
-    .tx_pwr_down_cfg_req   = false, /* Rate Select 1, NOT implement | The pins are pulled low to VCCT with a >30k?? resistor in the module. */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10
-  },
-  {
-    .form_factor           = TRX_SFP,      
-    .type                  = TRX_TYPE_ETHERNET, 
-    .vendor_name           = "SOURCEPHOTONICS",
-    .vendor_pn             = "SPP10ELRCDFF",
     .tx_pwr_down_cfg_req   = false, /* Rate Select 1, NOT implement | The pins are pulled low to VCCT with a >30k?? resistor in the module. */
     .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10
   },
@@ -625,35 +506,6 @@ static TRX_DESCRIPTOR trx_lst[] = {
     .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
     .activation_func       = (f_activation) NULL,
     .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_GPON
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_ETHERNET,
-    .vendor_name           = "SOURCEPHOTONICS",
-    .vendor_pn             = "SPGBSXCDFB",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_1_1,
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_ETHERNET,
-    .vendor_name           = "FORMERICAOE",
-    .vendor_pn             = "TAS-A2NH1-P11",
-    .tx_pwr_down_cfg_req   = false, /* Receiver ground (common with transmitter ground) */
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_AE_10_10,
-  },
-  {
-    .form_factor           = TRX_SFP,
-    .type                  = TRX_TYPE_XPON,
-    .vendor_name           = "ZKTEL",
-    .vendor_pn             = "ZP7762049-XIS",
-    .lbe_polarity          = TRX_ACTIVE_LOW,
-    .tx_sd_polarity        = TRX_ACTIVE_HIGH,
-    .tx_pwr_down_polarity  = TRX_ACTIVE_LOW,
-    .tx_pwr_down_cfg_req   = false,
-    .tx_sd_supported       = TRX_SIGNAL_SUPPORTED,
-    .activation_func       = (f_activation) NULL,
-    .wan_types_bitmap      = SUPPORTED_WAN_TYPES_BIT_XGPON
   },
 } ;
 

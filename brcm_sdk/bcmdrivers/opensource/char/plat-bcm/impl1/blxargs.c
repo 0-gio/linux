@@ -51,12 +51,6 @@ Boston, MA 02111-1307, USA.
 #define xparms_print_dbg(xargs,...) 
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,17,0)
-#define pde_data PDE_DATA
-#endif
-int __init bcm_blxparms_init(struct proc_dir_entry *pentry);
-void __init bl_xparms_setup(const unsigned char* blparms, unsigned int size);
-
 /* if defined  parsed bl parms data will be copied to
 	to compiled time defined buffer otherwise, allocated
  */
@@ -67,20 +61,14 @@ static ssize_t bl_xparms_proc_read(struct file* file, char __user *buf,
 				size_t size, loff_t *_pos)
 {
  /* start by dragging the command into memory */
-	char* rval = (char*)pde_data(file_inode(file)); 
+	char* rval = (char*)PDE_DATA(file_inode(file)); 
 	return simple_read_from_buffer(buf,size,_pos, rval, strlen(rval)); 
 } 
 
 /* Procfs reflection */
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
 struct file_operations bl_xparms_procfs_fops = {
         .read    = bl_xparms_proc_read,
 };
-#else
-struct proc_ops bl_xparms_procfs_fops = {
-        .proc_read    = bl_xparms_proc_read,
-};
-#endif
 
 /*main buffer to maintain parsed bl data for procfs access */
 static unsigned char* bl_xparms_data;
@@ -348,6 +336,9 @@ void __init bl_xparms_setup(const unsigned char* blparms, unsigned int size)
 #endif
 }
 
+#ifdef CONFIG_BCM_CFE_XARGS_EARLY
+EXPORT_SYMBOL(bl_xparms_setup);
+#endif
 
 static int __init bl_xparms_setup_proc(struct proc_dir_entry *pentry)
 {
@@ -395,3 +386,4 @@ int __init bcm_blxparms_init(struct proc_dir_entry *pentry)
 
 #endif
 
+EXPORT_SYMBOL(bcm_blxparms_init);

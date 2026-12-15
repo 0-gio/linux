@@ -32,13 +32,13 @@
  *      Author: ido@broadcom.com
  */
 
-#include <linux/version.h>
 #include "enet.h"
 #include "port.h"
 #include "enet_dbg.h"
 #include <bcm/bcmswapitypes.h>
 #include <board.h>
 #include <bcmnet.h>
+#include <bcmenet.h>
 #ifdef RUNNER
 #include "runner.h"
 #endif
@@ -48,13 +48,12 @@
 #ifdef SF2_DEVICE
 #include "sf2.h"
 #endif
-#if defined(CONFIG_BCM_EPON_STACK) || defined(CONFIG_BCM_EPON_STACK_MODULE)
-#include "mac_drv_epon_ae.h"
+#ifdef CONFIG_BCM_PTP_1588
+#include "ptp_1588.h"
 #endif
 #if defined(DSL_DEVICES)
 #include "phy_drv_dsl_phy.h"
 #include "phy_drv_dsl_serdes.h"
-void extlh_link_change_handler(enetx_port_t *port, int linkstatus, int speed, int duplex);
 #endif
 #include "opticaldet.h"
 #include "bcmenet_common.h"
@@ -62,80 +61,11 @@ void extlh_link_change_handler(enetx_port_t *port, int linkstatus, int speed, in
 #include "phy_drv.h"
 #include "phy_drv_brcm.h"
 #include "phy_macsec_common.h"
-#include "clk_rst.h"
-
-static void port_info_revert(enetx_port_t *p);
 
 extern int apd_enabled;
 extern int eee_enabled;
 
-
-int enet_ioctl_compat(struct net_device *dev, struct ifreq *rq, int cmd);
-int sw_get_mac_addresses(enetx_port_t *sw, char **buf, int *sz);
-int port_by_port_id(enetx_port_t *sw, int port_id, enetx_port_t **match);
-int port_by_netdev(struct net_device *dev, enetx_port_t **match);
-int get_port_by_leaf_dev(struct net_device *leaf_dev, enetx_port_t **port);
-int eth_get_gpon_sfp_info(sfp_type_t *sfp_type);
-int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd);
-int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd);
-int enet_get_next_port(enetx_port_t *port, enetx_port_t **next_port);
-enetx_port_t *port_by_unit_port(int unit_port);
-char *get_inter_phy_types(phy_dev_t *phy_dev);
-
-
-/**
- * @brief splits asymmetric input speed into up&down stream speeds
- * @param[i] asym_speed 
- * @param[o] up_speed 
- * @param[o] down_speed 
- * @return int 0 on success, -1 if asym_speed is not supported
- */
-static int parse_asym_speed(const int asym_speed, int *up_speed, int *down_speed)
-{
-    int rc = 0;
-
-    switch (asym_speed)
-    {
-    case NET_PORT_SPEED_0101:
-        *up_speed = *down_speed = PHY_CAP_1000_FULL;
-        break;
-    case NET_PORT_SPEED_0201:
-        *down_speed = PHY_CAP_2500;
-        *up_speed   = PHY_CAP_1000_FULL;
-        break;
-    case NET_PORT_SPEED_0202:
-        *up_speed = *down_speed = PHY_CAP_2500;
-        break;
-    case NET_PORT_SPEED_2501:
-        *down_speed = PHY_CAP_2500;
-        *up_speed   = PHY_CAP_1000_FULL;
-        break;
-    case NET_PORT_SPEED_1001:
-        *down_speed = PHY_CAP_10000;
-        *up_speed   = PHY_CAP_1000_FULL;
-        break;
-    case NET_PORT_SPEED_1025:
-        *down_speed = PHY_CAP_10000;
-        *up_speed   = PHY_CAP_2500;
-        break;
-    case NET_PORT_SPEED_1010:
-        *up_speed = *down_speed = PHY_CAP_10000;
-        break;
-    default:
-        *up_speed = *down_speed = NET_PORT_SPEED_NONE;
-        rc = -1;
-        break;
-    }
-
-    return rc;
-}
-
 #if defined(CONFIG_BCM_ETH_PWRSAVE)
-static int pm_apd_get(void)
-{
-    return apd_enabled;
-}
-
 static int pm_apd_set_single(enetx_port_t *p, void *ctx)
 {
     phy_dev_t *phy_dev = p->p.phy;
@@ -144,6 +74,29 @@ static int pm_apd_set_single(enetx_port_t *p, void *ctx)
         cascade_phy_dev_apd_set(phy_dev, apd_enabled);
 
     return 0;
+}
+#endif
+
+#if defined(CONFIG_BCM_ENERGY_EFFICIENT_ETHERNET)
+static int pm_eee_set_single(enetx_port_t *p, void *ctx)
+{
+    mac_dev_t *mac_dev = p->p.mac;
+    phy_dev_t *phy_dev = p->p.phy;
+
+    if (mac_dev)
+        mac_dev_eee_set(mac_dev, 0);
+
+    if (phy_dev)
+        cascade_phy_dev_eee_set(phy_dev, eee_enabled);
+
+    return 0;
+}
+#endif
+
+#if defined(CONFIG_BCM_ETH_PWRSAVE)
+static int pm_apd_get(void)
+{
+    return apd_enabled;
 }
 
 static void pm_apd_set(int enabled)
@@ -159,169 +112,130 @@ static int pm_eee_get(void)
     return eee_enabled;
 }
 
-static int pm_eee_set_single(enetx_port_t *p, void *ctx)
-{
-    phy_dev_t *phy_dev = p->p.phy;
-
-    if (phy_dev)
-        cascade_phy_dev_eee_set(phy_dev, eee_enabled);
-
-    return 0;
-}
-
 static void pm_eee_set(int enabled)
 {
-    if (eee_enabled != enabled) {
-        eee_enabled = enabled;
-        port_traverse_ports(root_sw, pm_eee_set_single, PORT_CLASS_PORT, NULL);
-    }
-}
-#endif
 
-static int pm_lan_pwr_set_single(enetx_port_t *p, void *ctx)
-{
-    int enabled = (int)(uintptr_t)ctx;
-
-    if (PORT_ROLE_IS_WAN(p) || !p->dev)
-        return 0;
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0))
-    if (enabled)
-        dev_change_flags(p->dev, p->dev->flags | IFF_UP);
-    else
-        dev_change_flags(p->dev, p->dev->flags & ~IFF_UP);
-#else
-    if (enabled)
-        dev_change_flags(p->dev, p->dev->flags | IFF_UP, NULL);
-    else
-        dev_change_flags(p->dev, p->dev->flags & ~IFF_UP, NULL);
-#endif
-
-    return 0;
-}
-
-static void pm_lan_pwr_set(int enabled)
-{
-    port_traverse_ports(root_sw, pm_lan_pwr_set_single, PORT_CLASS_PORT, (void *)(uintptr_t)enabled);
-}
-
-static int pm_lan_pwr_get_single(enetx_port_t *p, void *ctx)
-{
-    if (PORT_ROLE_IS_WAN(p) || !p->dev)
-        return 0;
-
-    if (p->dev->flags & IFF_UP)
-        return 1;
-    
-    return 0;
-}
-
-static int pm_lan_pwr_get(void)
-{
-    return port_traverse_ports(root_sw, pm_lan_pwr_get_single, PORT_CLASS_PORT, NULL);
-}
-
-#if defined(CONFIG_BCM_PON)
-#define CONFIG_BCM_PHY_SPEED_LIMIT
-#endif
-
-#if defined(CONFIG_BCM_PHY_SPEED_LIMIT)
-static int phy_speed_max = -1;
-
-static int pm_physpeed_get(void)
-{
-    return phy_speed_max;
-}
-
-static int pm_physpeed_set_single(enetx_port_t *p, void *ctx)
-{
-    phy_dev_t *phy_dev = p->p.phy;
-    phy_speed_t phy_speed = PHY_SPEED_UNKNOWN;
-
-    if (PORT_ROLE_IS_WAN(p) || !p->dev)
-        return 0;
-
-    if (phy_dev->phy_drv->phy_type == PHY_TYPE_SHORTFIN ||
-        phy_dev->phy_drv->phy_type == PHY_TYPE_SHASTA ||
-        phy_dev->phy_drv->phy_type == PHY_TYPE_MERLIN8_PHY1)
-    {
-        return 0;
-    }
-
-    if (phy_speed_max > 0)
-        phy_speed = phy_speed_max;
-
-    if (phy_speed_max == 0)
-    {
-        uint32_t supported_caps = 0, peer_caps = 0;
-
-        phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported_caps);
-        phy_dev_caps_get(phy_dev, CAPS_TYPE_LP_ADVERTISED, &peer_caps);
-
-        if (peer_caps)
-            supported_caps &= peer_caps;
-
-        phy_speed = phy_caps_to_min_speed(supported_caps);
-    }
-
-    phy_dev_speed_set(phy_dev, phy_speed, PHY_DUPLEX_FULL);
-
-    return 0;
-}
-
-static void pm_physpeed_set(unsigned int speed)
-{
-    phy_speed_max = speed;
-    port_traverse_ports(root_sw, pm_physpeed_set_single, PORT_CLASS_PORT, NULL);
+    eee_enabled = enabled;
+    port_traverse_ports(root_sw, pm_eee_set_single, PORT_CLASS_PORT, NULL);
 }
 #endif
 
 enetx_port_t *unit_port_array[COMPAT_MAX_SWITCHES][COMPAT_MAX_SWITCH_PORTS] = {};
+
+int unit_port_oam_idx_array[COMPAT_MAX_SWITCHES][COMPAT_MAX_SWITCH_PORTS] = {[0 ... COMPAT_MAX_SWITCHES-1][0 ... COMPAT_MAX_SWITCH_PORTS-1] = -1};
 #define COMPAT_PORT(u, p) ((unit_port_array[u][p] && (unit_port_array[u][p]->port_class & (PORT_CLASS_PORT))) ? \
     unit_port_array[u][p] : NULL)
+#define COMPAT_OAM_IDX(u, p) (COMPAT_PORT(u, p) ? unit_port_oam_idx_array[u][p] : -1)
 
 #ifdef RUNNER
 #define COMPAT_RPDA(u, p) _port_rdpa_object_by_port(_compat_port_object_from_unit_port(u, p))
 #endif
 
-#ifdef ENET_GPON
-int gpon_mcast_gem_set(int mcast_idx);
-#else
+static int tr_port_by_net_port(enetx_port_t *port, void *_ctx);
+
 static int gpon_mcast_gem_set(int mcast_idx)
 {
+#ifdef GPON
+    int net_port = NET_PORT_GPON;
+    void *in_out = (void *)(unsigned long)net_port;
+    enetx_port_t *port;
+    
+    if (mcast_idx >= CONFIG_BCM_MAX_GEM_PORTS)
+        return -1;
+
+    if (port_traverse_ports(root_sw, tr_port_by_net_port, PORT_CLASS_PORT, &in_out) <= 0)
+        return -1;
+
+    port = (enetx_port_t *)in_out;
+    return netdev_path_set_hw_subport_mcast_idx(port->dev, mcast_idx);
+#else
     return -1;
-}
 #endif
+}
+
+static int _handle_epon(enetx_port_t **port)
+{
+    enetx_port_t *epon_port;
+    port_info_t port_info =
+    {
+        .is_epon = 1,
+        .is_detect = 1,
+    };
+
+    if (port_create(&port_info, root_sw, &epon_port))
+        return -1;
+
+    epon_port->has_interface = 1;
+    if ((epon_port->p.phy = phy_dev_add(PHY_TYPE_PON, 0, NULL)) == NULL)
+    {
+        printk("Error adding PON PHY device\n");
+        sw_free(&epon_port);
+        return -1;
+    }
+
+    if (phy_driver_init(PHY_TYPE_PON))
+    {
+        printk("Error initializing PON PHY driver\n");
+        sw_free(&epon_port);
+        return -1;
+    }
+
+    if ((epon_port->p.mac = mac_dev_add(MAC_TYPE_xEPON, 0, NULL)) == NULL)
+    {
+        printk("Error adding EPON MAC device\n");
+        sw_free(&epon_port);
+        return -1;
+    }
+
+    strcpy(epon_port->name, "epon0");
+
+    *port = epon_port;
+
+    return 0;
+}
 
 static int tr_port_by_net_port(enetx_port_t *port, void *_ctx)
 {
-    struct net_port_t *net_port = *(struct net_port_t **)_ctx;
+    int net_port = *(uint32_t *)_ctx;
 
-    switch (net_port->port)
+    switch (net_port)
     {
-        case NET_PORT_AE:
-            if (port->port_info.is_wanconf_ae || port->port_info.is_wanconf_mux_ae)
-                goto match;
-            break;
         case NET_PORT_GPON:
+            if (port->port_info.is_gpon)
+            {
+                *(enetx_port_t **)_ctx = port;
+                return 1;
+            }
+            break;
         case NET_PORT_EPON:
-            if (port->port_info.is_wanconf_mux_pon)
-                goto match;
+            if (port->port_info.is_epon)
+            {
+                *(enetx_port_t **)_ctx = port;
+                return 1;
+            }
+            break;
+        case NET_PORT_EPON_AE:
+            if (port->port_info.is_epon_ae)
+            {
+                *(enetx_port_t **)_ctx = port;
+                return 1;
+            }
+            break;
+        case NET_PORT_LAN_0 ... NET_PORT_LAN_7:
+            if (!port->port_info.is_gpon && !port->port_info.is_epon && !port->port_info.is_epon_ae && port->p.mac && port->p.mac->mac_id == net_port)
+            {
+                *(enetx_port_t **)_ctx = port;
+                return 1;
+            }
             break;
     }
 
     return 0;
-match:
-    if (net_port->port_group != -1 && net_port->port_group != port->port_info.port_group)
-        return 0;
-
-    *(enetx_port_t **)_ctx = port;
-    return 1;
 }
 
-static int get_port_by_net_port(enetx_port_t *sw, port_class_t port_class, struct net_port_t *net_port, enetx_port_t **match)
+static int get_port_by_net_port(enetx_port_t *sw, port_class_t port_class, unsigned long net_port, enetx_port_t **match)
 {
-    void *in_out = (void *)net_port;
+    void *in_out = (void *)(unsigned long)net_port;
 
     if (port_traverse_ports(sw, tr_port_by_net_port, port_class, &in_out) <= 0)
         return -1;
@@ -331,9 +245,40 @@ static int get_port_by_net_port(enetx_port_t *sw, port_class_t port_class, struc
     return 0;
 }
 
-static int _handle_add_port_gpon(struct net_port_t *net_port, enetx_port_t *p)
+static int _handle_add_port_gpon(struct net_port_t *net_port, enetx_port_t **_p)
 {
     mac_cfg_t mac_cfg = {};
+    enetx_port_t *p;
+    port_info_t port_info =
+    {
+        .is_detect = 1,
+        .is_gpon = 1,
+    };
+
+    if (port_create(&port_info, root_sw, &p))
+        return -1;
+
+    p->has_interface = 1;
+    if ((p->p.phy = phy_dev_add(PHY_TYPE_PON, 0, NULL)) == NULL)
+    {
+        printk("Error adding PON PHY device\n");
+        sw_free(&p);
+        return -1;
+    }
+
+    if (phy_driver_init(PHY_TYPE_PON))
+    {
+        printk("Error initializing PON PHY driver\n");
+        sw_free(&p);
+        return -1;
+    }
+
+    if ((p->p.mac = mac_dev_add(MAC_TYPE_xGPON, net_port->sub_type, NULL)) == NULL)
+    {
+        printk("Error adding GPON MAC device\n");
+        sw_free(&p);
+        return -1;
+    }
 
     switch (net_port->speed)
     {
@@ -344,211 +289,120 @@ static int _handle_add_port_gpon(struct net_port_t *net_port, enetx_port_t *p)
             mac_cfg.speed = MAC_SPEED_2500;
         /* GPON mode ignores speed in mac_dev */
     }
-
+    
     mac_dev_cfg_set(p->p.mac, &mac_cfg);
+    strcpy(p->name, "gpondef");
+    *_p = p;
 
     return 0;
 }
-
-static int _handle_pon_serdes_mux(struct net_port_t *net_port, enetx_port_t *p)
+            
+static int _handle_add_port_ae(enetx_port_t **_p)
 {
-    mac_type_t mac_type;
-    int mac_id = 0;
+    enetx_port_t *p = *_p;
     void *priv = NULL;
-    char *netdev_name = NULL;
 
-    p->has_interface = 1;
-
-    switch (net_port->port)
+    if (!p)
     {
-#if defined(CONFIG_BCM_EPON_STACK) || defined(CONFIG_BCM_EPON_STACK_MODULE)
-        case NET_PORT_AE:
+        port_info_t port_info =
         {
-            static mac_priv_epon_ae_t epon_ae_priv;
+            .is_epon_ae = 1,
+            .is_detect = 1,
+        };
 
-            mac_type = MAC_TYPE_EPON_AE;
-            p->port_info.is_epon_ae = 1;
-            epon_ae_priv.phy_dev = (void *)p->p.phy;
-            epon_ae_priv.rdpa_port_obj = &p->priv; /* rdpa_port_object */
-            priv = (void *)&epon_ae_priv;
+        if (port_create(&port_info, root_sw, &p))
+            return -1;
 
-            unit_port_array[0][p->port_info.port] = p;
-            break;
+        if ((p->p.phy = phy_dev_add(PHY_TYPE_PON, 0, NULL)) == NULL)
+        {
+            printk("Error adding PON PHY device\n");
+            sw_free(&p);
+            return -1;
         }
-        case NET_PORT_EPON:
-            mac_type = MAC_TYPE_xEPON;
-            p->port_info.is_epon = 1;
-            netdev_name = "epon0";
-            priv = &p->priv; /* rdpa_port_object */
-            break;
-#endif
-        case NET_PORT_GPON:
-            mac_type = MAC_TYPE_xGPON;
-            mac_id = net_port->sub_type;
-            p->port_info.is_gpon = 1;
-            netdev_name = "gpondef";
-            priv = &p->priv; /* rdpa_port_object */
-            break;
-        default:
-            return 0;
+
+        if (phy_driver_init(PHY_TYPE_PON))
+        {
+            printk("Error initializing PON PHY driver\n");
+            sw_free(&p);
+            return -1;
+        }
     }
 
-    if (!(p->p.mac = mac_dev_add(mac_type, mac_id, priv)))
+    /* internal PHY or external PHY */
+    if (p->p.phy != NULL)
     {
-        printk("Error adding MAC device mac_type %d\n", mac_type);
+        priv = p->p.phy;
+    }
+
+    /* put port into tail of unit_port_array */
+    unit_port_array[0][MAX_SWITCH_PORTS-1] = p;
+    p->has_interface = 1;
+
+    /* Skip creating mac if device was already enabled */
+    if (!p->p.mac && (p->p.mac = mac_dev_add(MAC_TYPE_EPON_AE, 0, priv)) == NULL)
+    {
+        printk("Error adding AE MAC device\n");
+        sw_free(&p);
         return -1;
     }
 
-    if (netdev_name)
-        strcpy(p->name, netdev_name);
+    *_p = p;
 
     return 0;
-}
-
-static int should_handle_serdes_mux(enetx_port_t *p)
-{
-    return p->port_info.is_wanconf_mux_pon || p->port_info.is_wanconf_mux_ae;
 }
 
 static int _handle_add_port(struct net_port_t *net_port)
 {
     int port = net_port->port;
+    int is_wan = net_port->is_wan;
     int rc = 0;
     char *ifname = net_port->ifname;
     enetx_port_t *p = NULL;
 
-    if (get_port_by_net_port(root_sw, PORT_CLASS_PORT_DETECT, net_port, &p) < 0)
+    if (get_port_by_net_port(root_sw, PORT_CLASS_PORT_DETECT, port, &p) < 0)
     {
-        printk("Error: No port found in \"detect\" state for net_port->port %d\n", net_port->port);
-        if (net_port->port_group != -1)
-            printk("       net_port->port_group %d\n", net_port->port_group);
-        return -1;
+        if (port == NET_PORT_EPON_AE)
+            rc = _handle_add_port_ae(&p);
+        else if (port == NET_PORT_EPON)
+            rc = _handle_epon(&p);
+        else if (port == NET_PORT_GPON)
+            rc = _handle_add_port_gpon(net_port, &p);
+        else
+            return -1;
     }
+    /* NET_PORT_EPON_AE port might have been created by bp_parsing, so attach it a MAC_TYPE_EPON_AE */
+    else if (port == NET_PORT_EPON_AE)
+        rc = _handle_add_port_ae(&p);
 
-    if (port == NET_PORT_AE)
-    {
-#if defined(CONFIG_BCM96813)
-        /* On 6813, All Ethernet ports are configured as lan in runner */
-        net_port->is_wan = 0;
-
-        /* add to unit_port_array */
-        unit_port_array[0][p->port_info.port] = p;
-#elif defined(CONFIG_BCM968375)
-        printk("Error: ioctl supported; Use port_propagate command to create ethernet port\n");
-        return -1;
-#endif
-    }
-
-    if (should_handle_serdes_mux(p))
-        rc = _handle_pon_serdes_mux(net_port, p);
     if (rc)
         return -1;
 
-    p->port_info.is_wan = net_port->is_wan;
+    p->port_info.is_wan = is_wan;
+
     if (*ifname)
-    {
-        strncpy(p->name, ifname, sizeof(p->name)-1);
-        p->name[sizeof(p->name)-1]='\0';
-    }
+        strncpy(p->name, ifname, IFNAMSIZ);
 
-    if (port == NET_PORT_GPON)
-        _handle_add_port_gpon(net_port, p);
-
-    if (port_activate(p) || !p->p.phy)
-    {
-        if (should_handle_serdes_mux(p))
-        {
-            mac_dev_del(p->p.mac);
-            p->p.mac = NULL;
-            port_info_revert(p);
-        }
+    if (port_activate(p))
         return -1;
-    }
 
-    if (port == NET_PORT_AE)
-    {
-        phy_speed_t speed = PHY_SPEED_UNKNOWN;
-
-        if (net_port->speed == NET_PORT_SPEED_1010)
-            speed = PHY_SPEED_10000;
-        else if (net_port->speed == NET_PORT_SPEED_0202)
-            speed = PHY_SPEED_2500;
-        else if (net_port->speed == NET_PORT_SPEED_0101)
-            speed = PHY_SPEED_1000;
-
-        if (speed != PHY_SPEED_UNKNOWN)
-            phy_dev_speed_set(p->p.phy, speed, PHY_DUPLEX_FULL);
-    }
-    else /*E&GPON*/
-    {
-        int us, ds;
-
-        if (!parse_asym_speed(net_port->speed, &us, &ds))
-            phy_dev_caps_set(p->p.phy, us | ds);
-    }
+    /* This is a hack since there is no post-netdev_register event in enet, and it is not initialized anywhere else */
+    if (port == NET_PORT_GPON)
+        p->dev->bcm_nd_ext.path.hw_subport_mcast_idx = NETDEV_PATH_HW_SUBPORTS_MAX;
 
     /* Copy interface name back to userspace */
-    strncpy(net_port->ifname, p->dev->name, sizeof(net_port->ifname)-1);
-    net_port->ifname[sizeof(net_port->ifname)-1]='\0';
+    strncpy(net_port->ifname, p->dev->name, IFNAMSIZ);
 
     return 0;
 }
 
-static void port_info_revert(enetx_port_t *p)
-{
-    p->port_info.is_epon_ae = 0;
-    p->port_info.is_epon = 0;
-    p->port_info.is_gpon = 0;
-    /* On purpose not reverting p->port_info.is_wan */
-}
-
-static int get_port_by_if_name(char *ifname, enetx_port_t **port);
-
-static int _handle_del_port(struct net_port_t *net_port)
+static int _handle_del_port(int port)
 {
     enetx_port_t *p = NULL;
 
-    if (net_port->ifname[0] != 0)
-    {
-        if (get_port_by_if_name(net_port->ifname, &p))
-        {
-            printk("Error: _handle_del_port: No port found: %s\n", net_port->ifname);
-            return -1;
-        }
-    }
-    else
-    {
-        if (get_port_by_net_port(root_sw, PORT_CLASS_PORT, net_port, &p) < 0)
-        {
-            printk("Error: _handle_del_port: No port found\n");
-            return -1;
-        }
-    }
+    if (get_port_by_net_port(root_sw, PORT_CLASS_PORT, port, &p) < 0)
+        return -1;
 
     port_deactivate(p);
-
-    if (should_handle_serdes_mux(p))
-    {
-        mac_dev_del(p->p.mac);
-        p->p.mac = NULL;
-        port_info_revert(p);
-    }
-
-    return 0;
-}
-
-static int _handle_serdes_name(struct net_port_t *net_port)
-{
-    enetx_port_t *p = NULL;
-
-    if (get_port_by_net_port(root_sw, PORT_CLASS_PORT, net_port, &p) < 0)
-    {
-        printk("Error: _handle_serdes_name: No port found\n");
-        return -1;
-    }
-
-    /* Copy interface name back to userspace */
-    strncpy(net_port->ifname, p->dev->name, sizeof(net_port->ifname));
 
     return 0;
 }
@@ -577,7 +431,6 @@ int port_by_netdev(struct net_device *dev, enetx_port_t **match)
 typedef struct list_ctx
 {
     int maxlen;
-    int count;
     char *str;
     int op_code;
 } list_ctx;
@@ -611,26 +464,12 @@ static int tr_wan_devname_concat(enetx_port_t *port, void *_ctx)
 {
     list_ctx *ctx = (list_ctx *)_ctx;
 
-    if (port->n.port_netdev_role == PORT_NETDEV_ROLE_WAN)
+    if (port->n.port_netdev_role == PORT_NETDEV_ROLE_WAN &&
+        _devname_concat(port, ctx->str, ctx->maxlen) < 0)
     {
-        if (_devname_concat(port, ctx->str, ctx->maxlen) < 0)
-            return -1;
-        ctx->count++;
+        return -1;
     }
-    return 0;
-}
 
-static int tr_ifreq_landevname_concat(enetx_port_t *port, void *_ctx)
-{
-    list_ctx *ctx = (list_ctx *)_ctx;
-
-    if ((port->dev) && (port->p.port_cap == PORT_CAP_LAN_WAN || port->p.port_cap == PORT_CAP_LAN_ONLY) && 
-        (port->n.port_netdev_role != PORT_NETDEV_ROLE_WAN))
-    {
-        if ( _devname_concat(port, ctx->str, ctx->maxlen) < 0)
-            return -1;
-        ctx->count++;
-    }
     return 0;
 }
 
@@ -638,12 +477,9 @@ static int tr_ifreq_devname_concat(enetx_port_t *port, void *_ctx)
 {
     list_ctx *ctx = (list_ctx *)_ctx;
 
-    if (port->p.port_cap == ctx->op_code)
-    {
-        if ( _devname_concat(port, ctx->str, ctx->maxlen) < 0)
-            return -1;
-        ctx->count++;
-    }
+    if (port->p.port_cap == ctx->op_code && _devname_concat(port, ctx->str, ctx->maxlen) < 0)
+        return -1;
+
     return 0;
 }
 
@@ -702,7 +538,7 @@ static int get_root_dev_by_dev(struct net_device *dev, struct net_device **_dev)
 }
 
 
-static int get_port_by_if_name(char *ifname, enetx_port_t **port)
+int get_port_by_if_name(char *ifname, enetx_port_t **port)
 {
     struct net_device *dev;
 
@@ -739,7 +575,7 @@ struct tr_portphy_info {
     int  mapping;
 };
 
-#if defined(DSL_DEVICES)
+#ifdef DSL_DEVICES
 static int tr_get_next_portphy_info(enetx_port_t *port, void *_ctx)
 {
     struct tr_portphy_info *info = (struct tr_portphy_info *)_ctx;
@@ -774,6 +610,11 @@ static int tr_get_subport_info(enetx_port_t *port, void *_ctx)
     return 0;
 }
 
+#if defined(CONFIG_BCM963138)
+extern void handle_phy_move(enetx_port_t *port, phy_dev_t *phy_dev, int external_endpoint);
+#else
+#define handle_phy_move(port, phy, ee)
+#endif
 #endif // DSL_DEVICES
 
 static int tr_stats_clear(enetx_port_t *self, void *_ctx)
@@ -798,7 +639,6 @@ static int tr_stats_clear(enetx_port_t *self, void *_ctx)
 #define ESTATS_VAL1b(v1) #v1, v1? "True": "False"
 #define ESTATS_VAL1(v1) #v1, v1
 #define ESTATS_VAL2(v1, v2) #v1, v1, #v2, v2
-#define ESTATS_VAL_1(v1) #v1, estats->v1
 typedef struct counterSum
 {
     unsigned long rxIn, rx2Kernel, rx2Blog, rxDrops,
@@ -853,9 +693,6 @@ static int display_enet_dev_stats(enetx_port_t *port, void *ctx)
         buf += snprintf(buf, buf_end-buf, ESTATS_FMT "\n", ESTATS_VAL(tx_dropped_no_skb, tx_dropped_bad_nbuff ));
         buf += snprintf(buf, buf_end-buf, ESTATS_FMT "\n", ESTATS_VAL(tx_dropped_blog_drop, tx_dropped_no_fkb));
         buf += snprintf(buf, buf_end-buf, ESTATS_FMT "\n", ESTATS_VAL(tx_dropped_accelerator_lan_fail, tx_dropped_accelerator_wan_fail));
-#ifdef CONFIG_BCM_XDP
-        buf += snprintf(buf, buf_end-buf, ESTATS_FMT1 "\n", ESTATS_VAL_1(rx_dropped_xdp));
-#endif
     }
 
     for(i = 0; i<MAX_NUM_OF_PRI_QS; i++)
@@ -870,9 +707,6 @@ static int display_enet_dev_stats(enetx_port_t *port, void *ctx)
     portCnt.rxDrops =   estats->rx_dropped_no_rxdev +
         estats->rx_dropped_blog_drop +
         estats->rx_dropped_no_skb +
-#ifdef CONFIG_BCM_XDP
-        estats->rx_dropped_xdp +
-#endif
         estats->rx_dropped_no_srcport;
 
     portCnt.txDrops = estats->tx_dropped_bad_nbuff +
@@ -1048,6 +882,7 @@ int port_by_port_id(enetx_port_t *sw, int port_id, enetx_port_t **match)
 
 enetx_port_t *port_by_unit_port(int unit_port)
 {
+
 #if defined(DSL_DEVICES)
     return _compat_port_object_from_unit_port(LOGICAL_PORT_TO_UNIT_NUMBER(unit_port), LOGICAL_PORT_TO_PHYSICAL_PORT(unit_port));
 #else
@@ -1055,7 +890,7 @@ enetx_port_t *port_by_unit_port(int unit_port)
 #endif
 }
 
-static phy_dev_t *enet_dev_get_phy_dev(struct net_device *dev, int sub_port)
+static phy_dev_t* enet_dev_get_phy_dev(struct net_device *dev, int sub_port)
 {
     enetx_port_t *port = ((enetx_netdev *)netdev_priv(dev))->port;
     phy_dev_t *phy_dev;
@@ -1088,7 +923,6 @@ int ioctl_handle_mii(struct net_device *dev, struct ifreq *ifr, int cmd)
     if (phy->sw_port != port)
         return -EINVAL;
 
-    phy = cascade_phy_get_last_active(phy);
     switch (cmd)
     {
         case SIOCGMIIREG: /* Read MII PHY register. */
@@ -1098,9 +932,6 @@ int ioctl_handle_mii(struct net_device *dev, struct ifreq *ifr, int cmd)
         case SIOCSMIIREG: /* Write MII PHY register. */
             rc = phy_bus_write(phy, mii->reg_num & 0x1f, mii->val_in);
             return rc? -EINVAL : 0;
-        case SIOCGMIIPHY: /* Get address of MII PHY in use by dev */
-            mii->phy_id = phy->addr;
-            return 0;
     }
 
     return -EINVAL;
@@ -1115,16 +946,32 @@ int ioctl_handle_mii(struct net_device *dev, struct ifreq *ifr, int cmd)
 static int cat_snprintf(char **buf, int *sz, char *fmt, ...)
 {
     va_list valist;
-    int new_sz;
+    int nc;
+    int len = 128;
+    int crLen = 0;
+    char *bf;
     va_start(valist, fmt);
 
-    new_sz = *sz + vsnprintf(0, 0, fmt, valist) + 1;
-    *buf = krealloc(*sz? *buf: 0, new_sz, GFP_KERNEL);
-    BUG_ON(!*buf);
-    if (*sz == 0)
-        **buf = 0;
-    *sz = new_sz;
-    vsnprintf(*buf + strlen(*buf), *sz, fmt, valist);
+    if(*sz)
+        crLen = strlen(*buf);
+    else
+        *buf = 0;
+
+    bf = *buf + crLen;
+    len = *sz - crLen;
+    nc = vsnprintf(bf, len, fmt, valist);
+    if (nc > len - 1) {
+        *sz = crLen + nc + 1;
+        *buf = krealloc(*buf, *sz, GFP_KERNEL);
+        if(*buf == NULL) {
+            *sz = 0;
+            goto end;
+        }
+        bf = *buf + crLen;
+        len = *sz - crLen;
+        nc = vsnprintf(bf, len, fmt, valist);
+    }
+end:
     va_end(valist);
     return *sz;
 }
@@ -1134,43 +981,34 @@ static char *print_net_dev_info(enetx_port_t *port)
     static char buf[256];
     struct net_device *dev = port->dev;
     mac_dev_t *mac_dev = port->p.mac;
-    mac_cfg_t mac_cfg= {0};
+    mac_cfg_t mac_cfg;
     int netdev_link;
-    mac_status_t mac_status;
-    mac_status.link = -1;
 
     if (mac_dev)
-    {
         mac_dev_cfg_get(mac_dev, &mac_cfg);
-        mac_dev_read_status(mac_dev, &mac_status);
-        mac_dev_stats_get(mac_dev, &port->p.mac->stats);
-    }
 
     if (dev)
+    {
         netdev_link = netif_carrier_ok(dev);
-
-    snprintf(buf, sizeof(buf), "%-10s: %2s Rx:%4d Tx:%4d %-4s:%-4s",
-            dev? dev->name: "<IntnlDev>", 
-            dev? netdev_link? "Up": "Dn": "Up",
-            mac_dev? ((uint32_t)port->p.mac->stats.rx_packet)%10000:-1,
-            mac_dev? ((uint32_t)port->p.mac->stats.tx_packet)%10000:-1,
-            mac_dev? mac_dev_speed_to_short_str(mac_cfg.speed):"", 
-            mac_dev? mac_status.link==-1? "": mac_status.link? mac_dev_speed_to_short_str(mac_status.speed): "Dn":"NA"
-        );
+        snprintf(buf, sizeof(buf), "%-10s: %4s %8s %02X:%02X:%02X:%02X:%02X:%02X",
+                dev->name, netdev_link?"Up":"Down",
+                netdev_link? mac_dev_speed_to_str(mac_cfg.speed): "",
+                dev->dev_addr[0], dev->dev_addr[1], dev->dev_addr[2],
+                dev->dev_addr[3], dev->dev_addr[4], dev->dev_addr[5]);
+    }
+    else
+    {   /* Internal device */
+        snprintf(buf, sizeof(buf), "%-10s: %4s %8s %02X:%02X:%02X:%02X:%02X:%02X",
+                "<IntnlDev>", "Up", mac_dev?mac_dev_speed_to_str(mac_cfg.speed):"", 0, 0, 0, 0, 0, 0);
+    }
 
     return buf;
 }
 
-static char *print_phy_link_status(phy_dev_t *phy_dev)
+static char *print_phy_link_down(phy_dev_t *phy_dev)
 {
 #if defined(DSL_DEVICES)
     phy_serdes_t *phy_serdes = phy_dev->priv;
-
-    if (phy_is_pon_wan_ae_serdes(phy_dev->cascade_prev))
-        return  phy_dev->link?"Up":"Down";
-
-    if (phy_dev->link)
-        return phy_dev_speed_to_short_str(phy_dev->speed);
 
     if (!PHY_IS_SERDES(phy_dev))
         return "Down";
@@ -1180,12 +1018,12 @@ static char *print_phy_link_status(phy_dev_t *phy_dev)
         case SFP_FIXED_PHY:
             return "Down";
         case SFP_NO_MODULE:
-            return "NoSFP";
+            return "No SFP Module";
         default:
-            return "SFPIn";
+            return "SFP Module In";
     }
 #else
-        return  phy_dev->link?"Up":"Down";
+    return "Down";
 #endif
 }
 
@@ -1193,17 +1031,38 @@ static char *print_phy_link_status(phy_dev_t *phy_dev)
 #if defined(INTER_PHY_TYPE_100BASE_FX_M) /* FIXME DT Temporary for shared/ and bcmdriver/ transition */
 static char *inter_phy_type_string(phy_dev_t *phy_dev, int inter_phy_type)
 {
-    int configured_inter_type;
     static char buf[64];
-    static char *serdes_inter_phy_string[] = { SERDES_INTER_TYPE_STRING };
+    static char *inter_phy_string[] = {
+        [INTER_PHY_TYPE_100BASE_FX] = "100Base-FX",
+        [INTER_PHY_TYPE_1000BASE_X] = "1000Base-X",
+        [INTER_PHY_TYPE_1GBASE_X]   = "1GBase-X",
+        [INTER_PHY_TYPE_1GBASE_R]   = "1GBase-R",
 
-    if (inter_phy_type >= ARRAY_SIZE(serdes_inter_phy_string))
+        [INTER_PHY_TYPE_2P5GBASE_X] = "2.5GBase-X",
+        [INTER_PHY_TYPE_2P5GBASE_R] = "2.5GBase-R",
+        [INTER_PHY_TYPE_2500BASE_X] = "2500Base-X",
+        [INTER_PHY_TYPE_2P5GIDLE]   = "2.5GIdle",
+
+        [INTER_PHY_TYPE_5GBASE_R]   = "5GBase-R",
+        [INTER_PHY_TYPE_5GBASE_X]   = "5GBase-X",
+        [INTER_PHY_TYPE_5000BASE_X] = "5000Base-X",
+        [INTER_PHY_TYPE_5GIDLE]     = "5GIdel",
+
+        [INTER_PHY_TYPE_10GBASE_R]  = "10GBase-R",
+        [INTER_PHY_TYPE_SGMII]      = "SGMII",
+        [INTER_PHY_TYPE_USXGMII]    = "USXGMII",
+        [INTER_PHY_TYPE_MLTI_SPEED_BASE_X_AN] = "MultiSpeedAN",
+
+        [INTER_PHY_TYPE_USXGMII_MP]    = "USXGMII_M",
+
+        [INTER_PHY_TYPE_UNKNOWN]    = "Uknown",
+    };
+
+    if (inter_phy_type >= ARRAY_SIZE(inter_phy_string))
         inter_phy_type = INTER_PHY_TYPE_UNKNOWN;
 
-    configured_inter_type = phy_dev_configured_current_inter_phy_type_get(phy_dev);
-    strncpy(buf, serdes_inter_phy_string[inter_phy_type],sizeof(buf)-1);
-    buf[sizeof(buf)-1]='\0';
-    if (phy_dev->an_enabled)
+    strcpy(buf, inter_phy_string[inter_phy_type]);
+    if (phy_dev->an_enabled && inter_phy_type != INTER_PHY_TYPE_UNKNOWN)
         strcat(buf, "_A");
     return buf;
 }
@@ -1223,37 +1082,33 @@ static char *inter_phy_types_string(int inter_phy_types)
         return "";
 
     /* Note: The order below matters, for matching the coding flag convention */
-    if (inter_phy_types & INTER_PHY_TYPE_MULTI_SPEED_AN_M)
+    if (inter_phy_types & INTER_PHY_TYPE_MLTI_SPEED_BASE_X_AN_M)
         n += snprintf(buf+n, sz-n, "A");
-    if (inter_phy_types & INTER_PHY_TYPE_SXGMII_M)
-        n += snprintf(buf+n, sz-n, "Q");
     if (inter_phy_types & INTER_PHY_TYPE_USXGMII_MP_M)
         n += snprintf(buf+n, sz-n, "M");
     if (inter_phy_types & INTER_PHY_TYPE_USXGMII_M)
         n += snprintf(buf+n, sz-n, "U");
     if (inter_phy_types & INTER_PHY_TYPE_SGMII_M)
         n += snprintf(buf+n, sz-n, "S");
-    if (inter_phy_types & INTER_PHY_TYPE_RGMII_M)
-        n += snprintf(buf+n, sz-n, "R");
 
     if (inter_phy_types & INTER_PHY_TYPE_100BASE_FX_M)
         n += snprintf(buf+n, sz-n, "0F");
 
     if (inter_phy_types & INTER_PHY_TYPE_1000BASE_X_M)
         n += snprintf(buf+n, sz-n, "%sK", f1g++? "":"1");
-    if (inter_phy_types & INTER_PHY_TYPE_1GBASE_X_M)
-        n += snprintf(buf+n, sz-n, "%sX", f1g++? "":"1");
     if (inter_phy_types & INTER_PHY_TYPE_1GBASE_R_M)
         n += snprintf(buf+n, sz-n, "%sR", f1g++? "":"1");
+    if (inter_phy_types & INTER_PHY_TYPE_1GBASE_X_M)
+        n += snprintf(buf+n, sz-n, "%sX", f1g++? "":"1");
 
     if (inter_phy_types & INTER_PHY_TYPE_2500BASE_X_M)
         n += snprintf(buf+n, sz-n, "%sK", f2g++? "":"2");
     if (inter_phy_types & INTER_PHY_TYPE_2P5GIDLE_M)
         n += snprintf(buf+n, sz-n, "%sI", f2g++? "":"2");
-    if (inter_phy_types & INTER_PHY_TYPE_2P5GBASE_X_M)
-        n += snprintf(buf+n, sz-n, "%sX", f2g++? "":"2");
     if (inter_phy_types & INTER_PHY_TYPE_2P5GBASE_R_M)
         n += snprintf(buf+n, sz-n, "%sR", f2g++? "":"2");
+    if (inter_phy_types & INTER_PHY_TYPE_2P5GBASE_X_M)
+        n += snprintf(buf+n, sz-n, "%sX", f2g++? "":"2");
 
     if (inter_phy_types & INTER_PHY_TYPE_5000BASE_X_M)
         n += snprintf(buf+n, sz-n, "%sK", f5g++? "":"5");
@@ -1288,6 +1143,7 @@ static char *get_common_inter_types(phy_dev_t *phy_dev)
 
 char *get_inter_phy_types(phy_dev_t *phy_dev)
 {
+#if defined(INTER_PHY_TYPE_100BASE_FX_M) /* FIXME DT Temporary for shared/ and bcmdriver/ transition */
     uint32_t inter_types;
     uint32_t config_types;
     uint32_t current_type;
@@ -1298,14 +1154,14 @@ char *get_inter_phy_types(phy_dev_t *phy_dev)
         
     if cascade_phy_get_next(phy_dev)
     {
-        phy_dev_inter_phy_types_get2(phy_dev, INTER_PHY_TYPE_DOWN, CAPS_TYPE_SUPPORTED, &inter_types);
-        current_type = phy_dev_current_inter_phy_type_get(phy_dev);
+        phy_dev_inter_phy_types_get(phy_dev, INTER_PHY_TYPE_DOWN, &inter_types);
+        current_type = phy_dev_current_inter_phy_types_get(phy_dev);
         phy_dev_configured_inter_phy_types_get(phy_dev, &config_types);
     }
     else
     {
-        phy_dev_inter_phy_types_get2(phy_dev, INTER_PHY_TYPE_UP, CAPS_TYPE_SUPPORTED, &inter_types);
-        current_type = phy_dev_current_inter_phy_type_get(phy_dev);
+        phy_dev_inter_phy_types_get(phy_dev, INTER_PHY_TYPE_UP, &inter_types);
+        current_type = phy_dev_current_inter_phy_types_get(phy_dev);
         phy_dev_configured_inter_phy_types_get(phy_dev, &config_types);
     }
 
@@ -1314,9 +1170,14 @@ char *get_inter_phy_types(phy_dev_t *phy_dev)
 
     phy_dev_config_speed_get(phy_dev, &config_speed, &config_duplex);
         n += snprintf(buf+n, sz-n, "%20s:", inter_phy_types_string(inter_types));
-        n += snprintf(buf+n, sz-n, "%16s", inter_phy_type_string(phy_dev, current_type));
+        n += snprintf(buf+n, sz-n, "%20s:%16s", 
+            inter_phy_types_string(config_types),
+            inter_phy_type_string(phy_dev, current_type));
 
     return buf;
+#else
+    return "";
+#endif
 }
 
 static char *print_phy_link(phy_dev_t *phy_dev)
@@ -1325,9 +1186,6 @@ static char *print_phy_link(phy_dev_t *phy_dev)
     uint32_t caps = 0;
     phy_speed_t max_spd;
     int an, sz = sizeof(buf), n = 0;
-    int configured_inter_type;
-    int configured_an_enable;
-    uint32_t inter_types;
 
     if (phy_dev->phy_drv && !phy_dev->phy_drv->caps_get)
     {
@@ -1341,51 +1199,12 @@ static char *print_phy_link(phy_dev_t *phy_dev)
         max_spd = phy_caps_to_max_speed(caps);
     }
 
-    phy_dev_inter_phy_types_get(phy_dev, INTER_PHY_TYPE_DOWN, &inter_types);
-    configured_an_enable = phy_dev_configured_an_enabled_get(phy_dev);
-    configured_inter_type = phy_dev_configured_current_inter_phy_type_get(phy_dev);
+    n += snprintf(buf+n, sz-n, "Cfg: %s%8s;", an?"ANG.":"FIX.", phy_dev_speed_to_str(max_spd));
+    n += snprintf(buf+n, sz-n, " %16s %16s", phy_dev->link?"Up": print_phy_link_down(phy_dev), 
+        phy_dev->link?phy_dev_speed_to_str(phy_dev->speed):"");
 
-    n += snprintf(buf+n, sz-n, "Spd:%4s:%-4s ", an?"Auto":"Fix", phy_dev_speed_to_short_str(max_spd));
+    n += snprintf(buf+n, sz-n, "  %s", get_inter_phy_types(phy_dev));
 
-    if (inter_types != INTER_PHY_TYPE_UNKNOWN_M)
-    {
-        n += snprintf(buf+n, sz-n, "XFI:%-2s:%4s ", 
-                configured_inter_type==INTER_PHY_TYPE_AUTO?"Au":"Fx",
-                configured_an_enable==PHY_CFG_AN_AUTO? "AnAu": 
-                    configured_an_enable==PHY_CFG_AN_ON? "AnOn": "AnOf");
-        n += snprintf(buf+n, sz-n, "  %s", get_inter_phy_types(phy_dev));
-    }
-
-    n += snprintf(buf+n, sz-n, "%5s", (phy_dev->mac_link & PHY_MAC_LINK_VALID)?
-        (phy_dev->mac_link & 1)? "McUp": "McDn": "");
-
-    n += snprintf(buf+n, sz-n, "%8s", print_phy_link_status(phy_dev)); 
-
-    return buf;
-}
-
-static char *phy_show_polarity_swap(phy_dev_t *phy_dev)
-{
-    static char buf[64];
-    int n = 0;
-    char *tr_inverse_string[2][2] = {{"  ", "Tx"}, {"Rx", "TR"}};
-
-    n += sprintf(buf+n, "%s%3s ", 
-        tr_inverse_string[phy_dev->xfi_rx_polarity_inverse][phy_dev->xfi_tx_polarity_inverse],
-        !phy_dev->xfi_rx_polarity_inverse&&!phy_dev->xfi_tx_polarity_inverse? "": "Inv");
-    n += sprintf(buf+n, "%3s", phy_dev->swap_pair? "Swp": "");
-    return buf;
-}
-
-static char *phy_show_ref_clk(phy_dev_t *phy_dev)
-{
-    static char buf[64];
-    int n = 0;
-
-    buf[0] = 0;
-    if (!phy_dev->shared_ref_clk_mhz)
-        return buf;
-    n += sprintf(buf+n, "%3dMRC", phy_dev->shared_ref_clk_mhz);
     return buf;
 }
 
@@ -1397,20 +1216,16 @@ static char *_print_phy_info(phy_dev_t *phy_dev, char *bf, int indent)
     static char buf[2024];
     int sz = sizeof(buf), n;
     phy_speed_t max_spd;
-    int admin_on;
     int power_up;
     int apd_enable;
-    char *phy_name;
     static char *apd_status[] = {
         [SERDES_NO_POWER_SAVING] = "NoApd",
         [SERDES_BASIC_POWER_SAVING] = "ApdOn", 
         [SERDES_ADVANCED_POWER_SAVING] = "AvApd",
         [SERDES_FORCE_OFF] = "FrcDn",
-    }; 
-    int cascaded_phy = 0;
-    int eee_support, eee_config, eee_resolution, autogreeen;
+    };
 
-    if (!phy_dev || (phy_dev->flag & PHY_FLAG_NOT_PRESENTED))
+    if (phy_dev->flag & PHY_FLAG_NOT_PRESENTED)
         return "";
 
     if (bf == 0)
@@ -1420,47 +1235,27 @@ static char *_print_phy_info(phy_dev_t *phy_dev, char *bf, int indent)
     sz -= (bf - buf); /* Set initial printed bufer size */
     max_spd = phy_max_speed_get(phy_dev);
     if (bf != buf) /* If it is cascaded PHY, add new line and indent space */
-    {
         n += snprintf(bf+n, sz-n, "\n%*c", PHY_MAP_INDENT, ' ');
-        cascaded_phy = 1;
-    }
     else if (phy_dev->cascade_next) /* If it first PHY and cascade, print common inter phy types */
     {
         n += snprintf(bf+n, sz-n, "%s", get_common_inter_types(phy_dev));
         n += snprintf(bf+n, sz-n, "\n%*c", PHY_MAP_INDENT, ' ');
-        cascaded_phy = 1;
     }
 
-    admin_on = PhyIsAdminEnabled(phy_dev);
     phy_dev_power_get(phy_dev, &power_up);
     phy_dev_apd_get(phy_dev, &apd_enable);
 
-    phy_name = phy_dev_get_phy_name(phy_dev);
-    n += snprintf(bf+n, sz-n, "@:%02d:%4s %4s %5s %s %s %4s Max:%-4s %*s %s",
+    n += snprintf(bf+n, sz-n, "PHY_ID:0x%02x:%6s %5s %5s %8s %12s %12s %s",
             phy_dev->addr,
-            (PhyIsExtPhyId(phy_dev)||phy_dev->phy_drv->phy_type==PHY_TYPE_I2C_PHY)? "Extn":"OnCp",
-            (phy_dev->mii_type==PHY_MII_TYPE_RGMII)? "RGMI": phy_dev->cascade_prev? "Cscd": "",
+            (PhyIsExtPhyId(phy_dev)||phy_dev->phy_drv->phy_type==PHY_TYPE_I2C_PHY)? "Extrnl":"OnChip",
+            (phy_dev->mii_type==PHY_MII_TYPE_RGMII)? "RGMII": phy_dev->cascade_prev? "Cscde": "",
             apd_status[apd_enable],
-
-            phy_show_polarity_swap(phy_dev),
-            phy_show_ref_clk(phy_dev),
-            admin_on? (power_up? "PwUp": "PwDn"): "AmOf",
-            phy_dev_speed_to_short_str(max_spd),
-
-            cascaded_phy? 20: 8, PhyIsPortConnectedToExternalSwitch(phy_dev)? "2_EXTSW":
-                PhyIsFixedConnection(phy_dev)? "PHY_FIX": phy_name,
+            power_up? "PwrUp": "PwrDn",
+            phy_dev_speed_to_str(max_spd),
+            PhyIsPortConnectedToExternalSwitch(phy_dev)? "2_EXTSW":
+            PhyIsFixedConnection(phy_dev)? "PHY_FIX":
+            phy_dev_get_phy_name(phy_dev),
             print_phy_link(phy_dev));
-
-    phy_dev_eee_support(phy_dev, &eee_support);
-    if (eee_support)
-    {
-        phy_dev_eee_get(phy_dev, &eee_config);
-        phy_dev_eee_resolution_get(phy_dev, &eee_resolution);
-        phy_dev_eee_mode_get(phy_dev, &autogreeen);
-        n += snprintf(bf+n, sz-n, " EEE:%3s", eee_config == 0? "Dis": eee_resolution == 0? "Off": autogreeen? "Gre": "Ntv");
-    }
-    n += snprintf(bf+n, sz-n, " %04d/%04d", phy_dev->link_flaps, phy_dev->link_flaps_per_min);
-
     if (phy_dev->cascade_next)
         _print_phy_info(phy_dev->cascade_next, bf+n, indent);
 
@@ -1503,52 +1298,18 @@ static char *print_port_info(enetx_port_t *p)
 {
     static char buf[512];
     enetx_port_t *sw = p->p.parent_sw;
+    mac_dev_t *mac = p->p.mac;
     int root = IS_ROOT_SW(sw);
     struct net_device *dev = p->dev;
 
-    snprintf(buf, sizeof(buf), "%sSw:P%-2d Lgcl:%2d %3s",
-            (root?"Int":"Ext"), p->port_info.port,
-            PHYSICAL_PORT_TO_LOGICAL_PORT(p->port_info.port, root?0:1),
+    snprintf(buf, sizeof(buf), "%sSw:P%d Lgcl:%2d %3s",
+            (root?"Int":"Ext"), mac->mac_id,
+            PHYSICAL_PORT_TO_LOGICAL_PORT(mac->mac_id, root?0:1),
             dev? (PORT_IS_CFG_AS_WAN(p)? "Wan": (p->p.port_cap == PORT_CAP_WAN_ONLY? "Dwn": "LAN")):"");
 
     return buf;
 }
 
-int sw_get_mac_addresses(enetx_port_t *sw, char **buf, int *sz)
-{
-    int i, j;
-    enetx_port_t *p;
-    char *lan_mac = 0, *wan_mac = 0;
-
-    for (j = 0; j < 2; j++)
-    {
-        for (i = 0; i < sw->s.port_count; i++)
-        {
-            if(!(p = sw->s.ports[i]) || p->port_class != PORT_CLASS_PORT || !p->dev)
-                continue;
-
-            if (PORT_ROLE_IS_WAN(p))
-                wan_mac = (char*)p->dev->dev_addr;
-            else
-                lan_mac = (char*)p->dev->dev_addr;
-
-            if (wan_mac && lan_mac)
-                break;
-        }
-    }
-
-    if (wan_mac)
-        cat_snprintf(buf, sz, "    WAN MAC Address : %02X:%02X:%02X:%02X:%02X:%02X\n", 
-                wan_mac[0], wan_mac[1], wan_mac[2],
-                wan_mac[3], wan_mac[4], wan_mac[5]);
-
-    if (lan_mac)
-        cat_snprintf(buf, sz, "    LAN MAC Address : %02X:%02X:%02X:%02X:%02X:%02X\n", 
-                lan_mac[0], lan_mac[1], lan_mac[2],
-                lan_mac[3], lan_mac[4], lan_mac[5]);
-
-    return 0;
-}
 
 int sw_print_mac_phy_info(enetx_port_t *sw, char **buf, int *sz)
 {
@@ -1556,7 +1317,6 @@ int sw_print_mac_phy_info(enetx_port_t *sw, char **buf, int *sz)
     enetx_port_t *p;
     int indent, s1;
 
-    sw_get_mac_addresses(sw, buf, sz);
     for (j = 0; j < 2; j++)
     {
         for (i = 0; i < sw->s.port_count; i++)
@@ -1564,10 +1324,7 @@ int sw_print_mac_phy_info(enetx_port_t *sw, char **buf, int *sz)
             if(!(p = sw->s.ports[i]))
                 continue;
 
-            if (p->port_class != PORT_CLASS_PORT ||
-                p->port_info.is_gpon ||
-                p->port_info.is_epon ||
-                p->port_info.is_epon_ae )
+            if (p->port_class != PORT_CLASS_PORT)
                 continue;
 
             if (j == 0)    /* Parent round */
@@ -1626,8 +1383,8 @@ static int sw_print_board_ver_mac_phy_info(enetx_port_t *sw, char **buf, int *sz
 #if !defined(CONFIG_BRCM_QEMU)
     char board_id[64];
 
-    kerSysNvRamGetBoardId(board_id, sizeof(board_id));
-    cat_snprintf(buf, sz, "           Board ID : %s\n", board_id);
+    BpGetBoardId(board_id);
+    cat_snprintf(buf, sz, "Board ID  : %s\n", board_id);
 #endif
     sw_print_mac_phy_info(sw, buf, sz);
     return *sz;
@@ -1647,20 +1404,18 @@ void print_mac_phy_info_all(void)
 void port_print_status_verbose(enetx_port_t *p)
 {
     phy_dev_t *phy = get_active_phy(p->p.phy);
-    if (!phy) return;
     if (phy->link)
     {
-        printk((KERN_INFO "%s (%s switch port: %d) (Logical Port: %d) (phyId: %x) Link Up at %d mbps %s duplex AN: %s\n"),
-                p->dev->name, PORT_ON_ROOT_SW(p)?"Int":"Ext", p->port_info.port, 
-                PHYSICAL_PORT_TO_LOGICAL_PORT(p->port_info.port, PORT_ON_ROOT_SW(p)?0:1), phy->addr,
-                phy_speed_2_mbps(phy->speed), (phy->duplex==PHY_DUPLEX_FULL)?"full":"half",
-                phy->an_enabled? "On": "Off");
+        printk((KERN_INFO "%s (%s switch port: %d) (Logical Port: %d) (phyId: %x) Link Up at %d mbps %s duplex\n"),
+                p->dev->name, PORT_ON_ROOT_SW(p)?"Int":"Ext", p->p.mac->mac_id, 
+                PHYSICAL_PORT_TO_LOGICAL_PORT(p->p.mac->mac_id, PORT_ON_ROOT_SW(p)?0:1), phy->addr,
+                phy_speed_2_mbps(phy->speed), (phy->duplex==PHY_DUPLEX_FULL)?"full":"half");
     }
     else
     {
         printk((KERN_INFO "%s (%s switch port: %d) (Logical Port: %d) (phyId: %x) Link DOWN.\n"),
-                p->dev->name, PORT_ON_ROOT_SW(p)?"Int":"Ext", p->port_info.port, 
-                    PHYSICAL_PORT_TO_LOGICAL_PORT(p->port_info.port, PORT_ON_ROOT_SW(p)?0:1), phy->addr);
+                p->dev->name, PORT_ON_ROOT_SW(p)?"Int":"Ext", p->p.mac->mac_id, 
+                    PHYSICAL_PORT_TO_LOGICAL_PORT(p->p.mac->mac_id, PORT_ON_ROOT_SW(p)?0:1), phy->addr);
     }
 }
 
@@ -1799,7 +1554,7 @@ static int tr_find_port_type(enetx_port_t *port, void *_ctx)
 int eth_get_gpon_sfp_info(sfp_type_t *sfp_type)
 {
     phy_dev_t *phy_dev;
-    TRX_TYPE trx_type = (TRX_TYPE)SFP_TYPE_UNKNOWN;
+    TRX_TYPE trx_type = SFP_TYPE_UNKNOWN;
     tr_find_port_type_t port_type = {PHY_TYPE_158CLASS_SERDES};
     int rc;
     enetx_port_t *port;
@@ -1828,7 +1583,6 @@ int eth_get_gpon_sfp_info(sfp_type_t *sfp_type)
         case OPTICALDET_INVPARM:
             printk("********** BUG bus %d\n", phy_dev->cascade_next->addr);
             BUG();
-            break;
         default:
             switch (trx_type) {
                 case TRX_TYPE_XPON:
@@ -1845,34 +1599,10 @@ int eth_get_gpon_sfp_info(sfp_type_t *sfp_type)
     }
 #endif
 
-    *sfp_type = (sfp_type_t)trx_type;
+    *sfp_type = trx_type;
 
     return 0;
 }
-
-#if defined(BCM_DEEP_SLEEP)
-extern int bcm_wake_on_lan(mac_dev_t *mac_dev, phy_dev_t *phy_dev, int is_internal, int is_lnk);
-extern int bcm_wake_on_button(void);
-extern int bcm_wake_on_timer(int minutes);
-extern int bcm_wake_on_wan(void);
-extern int bcm_deepsleep_start(void);
-static int bcm_wake_on_net_intf(char* intf, wol_params_t* param) { return 0; };
-#else
-static int bcm_wake_on_lan(mac_dev_t *mac_dev, phy_dev_t *phy_dev, int is_internal, int is_lnk) { return 0; }
-static int bcm_wake_on_button(void) { return 0; }
-static int bcm_wake_on_timer(int minutes) { return 0; }
-static int bcm_wake_on_wan(void) { return 0; }
-static int bcm_deepsleep_start(void) { return 0; }
-static int bcm_wake_on_net_intf(char* intf, wol_params_t* wol)
-{
-    wol_enable(intf, wol);
-    return 0;
-};
-#endif
-
-#if defined(CONFIG_BCM968375)
-int merlin_pon_eye(uint32_t buf[64][63]);
-#endif
 
 int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
@@ -1880,8 +1610,7 @@ int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd)
     struct ethctl_data *ethctl = &rq_data;
     enetx_port_t *port = NULL;
     phy_dev_t *phy_dev;
-    int ret = 0;
-    ethcd_t *ethcd;
+    int ret;
 
     if (copy_from_user(ethctl, rq->ifr_data, sizeof(struct ethctl_data)))
         return -EFAULT;
@@ -1893,11 +1622,6 @@ int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd)
             char *buf;
             port = ((enetx_netdev *)netdev_priv(dev))->port;
             
-            if(ethctl->buf_size <= 0)
-                return -EINVAL;
-
-            /* coverity[tainted_data] */
-            /* various buf_size are possible supress warning */
             buf = kmalloc(ethctl->buf_size, GFP_KERNEL);
             display_software_stats(buf, ethctl->buf_size, port);
             buf[ethctl->buf_size-1] = 0;
@@ -1910,34 +1634,26 @@ int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd)
             kfree(buf);
             return 0;
         }
-        /* MII read/write functions for EGPHY compatible PHYs, will not work correctly on other PHY types */
+    /* MII read/write functions for EGPHY compatible PHYs, will not work correctly on other PHY types */
     case ETHGETPHYID: /* Get address of MII PHY in use by dev */
         port = NETDEV_PRIV(dev)->port;
 
         if (port->port_class != PORT_CLASS_PORT || !port->p.phy)
             return -EINVAL;
 
-        phy_dev = enet_dev_get_phy_dev(dev, ETHCTL_SUBPORT_GET_SUBPORT(ethctl->sub_port));
+        phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
         if(!phy_dev)
             return -EFAULT;
 
         if (phy_dev->phy_drv->phy_type == PHY_TYPE_MAC2MAC)
             return -EINVAL;
 
-        if (ethctl->sub_port & ETHCTL_SUBPORT_CASCADE_ENDPHY)
-            phy_dev = cascade_phy_get_last(phy_dev);
-        ethctl->sub_port = ETHCTL_SUBPORT_GET_SUBPORT(ethctl->sub_port);
-
         ethctl->phy_addr = phy_dev->addr;
         ethctl->flags = 0;
 
         /* Let us also return phy flags needed for accessing the phy */
-        if (cascade_phy_get_prev(phy_dev))
-            phy_dev = cascade_phy_get_prev(phy_dev); /* Get Serdes Pointer */
         switch (phy_dev->phy_drv->phy_type) {
             case PHY_TYPE_138CLASS_SERDES:
-            case PHY_TYPE_146CLASS_SERDES:
-            case PHY_TYPE_6756CLASS_SERDES:
                 ethctl->flags = ETHCTL_FLAG_ACCESS_SERDES;
                 break;
             case PHY_TYPE_158CLASS_SERDES:
@@ -1955,9 +1671,6 @@ int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd)
         {
             char *buf;
 
-            if(ethctl->buf_size <= 0)
-                return -EINVAL;
-
             ethctl->val = 0;
             BCM_IOC_PTR_ZERO_EXT(ethctl->buf);
             if (sw_print_board_ver_mac_phy_info(root_sw, &buf, &ethctl->val) == 0)
@@ -1965,7 +1678,6 @@ int enet_ioctl_compat_ethctl(struct net_device *dev, struct ifreq *rq, int cmd)
 
             if (copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)))
                 goto freeMapFail;
-            /* coverity[tainted_data] */
             buf[ethctl->buf_size-1] = 0;
             if (copy_to_user(ethctl->buf, buf, ethctl->buf_size))
                 goto freeMapFail;
@@ -1978,32 +1690,16 @@ mapFail:
             return -EFAULT;
         }
 
-#if defined(DSL_DEVICES)
-        case ETHCTLTXFIR:
-            phy_dev = phy_dev_get(PHY_TYPE_UNKNOWN, ethctl->phy_addr);
-            if(!phy_dev || !phy_dev->phy_drv)
-            {
-                enet_err("No PHY at address %d has been found.\n", ethctl->phy_addr);
-                return -EFAULT;
-            }
-            if (ethctl->flags & ETHCTL_SET)
-                ret = phy_priv_fun(phy_dev, PHY_OP_SET_TXFIR, &ethctl->txfir);
-            else
-                ret = phy_priv_fun(phy_dev, PHY_OP_GET_TXFIR, &ethctl->txfir);
-            ethctl->ret_val = ret;
-            if (copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)))
-                return -EFAULT;
-            return ret;
-#endif
-        case ETHCDCTL:
+        case ETHCDGET:
+        case ETHCDSET:
+        case ETHCDRUN:
             ret = 0;
-            ethcd = &ethctl->ethcd;
 #ifdef DSL_DEVICES
-            if (ethcd->flag & ETHCD_FLAG_INTERFACE_NEXT)
+            if (ethctl->flags & INTERFACE_NEXT)
             {
                 if(enet_get_next_phy(&dev, &ethctl->sub_port) == 0)
                 {
-                    ethcd->return_value = ETHCD_NO_NEXT_IF;
+                    ethctl->flags &= ~INTERFACE_NEXT;
                     goto cd_end;
                 }
             }
@@ -2016,37 +1712,32 @@ mapFail:
             if(!phy_dev)
                 return -EFAULT;
             phy_dev = cascade_phy_get_last(phy_dev);
-            ethctl->phy_addr = ethcd->phy_addr = phy_dev->addr;
+            ethctl->phy_addr = phy_dev->addr;
 
 
-            phy_dev->ethcd.op = ethcd->op;
-            switch(ethcd->op)
-            {
-                case ETHCD_GET:
-                    phy_dev_cable_diag_get(phy_dev, &ethcd->return_value);
-                    *ethcd = *(ethcd_t *)&phy_dev->ethcd;
-                    break;
-
-                case ETHCD_SET:
-                    phy_dev_cable_diag_set(phy_dev, ethcd->value);
-                    *ethcd = *(ethcd_t *)&phy_dev->ethcd;
-                    break;
-
-                case ETHCD_QUERY:
-                    phy_dev_cable_diag_query(phy_dev);
-                    *ethcd = *(ethcd_t *)&phy_dev->ethcd;
-                    break;
-
-                case ETHCD_RUN:
-                    phy_dev_cable_diag_run(phy_dev);
-                    *ethcd = *(ethcd_t *)&phy_dev->ethcd;
-                    break;
+            if (!phy_dev_cable_diag_is_supported(phy_dev)) {
+                ethctl->ret_val = CD_NOT_SUPPORTED;
+                goto cd_end;
             }
-#ifdef DSL_DEVICES
+
+            if(ethctl->op == ETHCDGET) {
+                ethctl->ret_val = phy_dev_cable_diag_is_enabled(phy_dev)? CD_ENABLED: CD_DISABLED;
+                goto cd_end;
+            }
+
+            if(ethctl->op == ETHCDSET) {
+                phy_dev_cable_diag_set(phy_dev, ethctl->val);
+                ethctl->ret_val = phy_dev_cable_diag_is_enabled(phy_dev)? CD_ENABLED: CD_DISABLED;
+                goto cd_end;
+            }
+
+            if (phy_dev->link)
+                ethctl->flags |= CD_LINK_UP;
+            else
+                ethctl->flags &= ~CD_LINK_UP;
+            ret = phy_dev_cable_diag_run(phy_dev, &ethctl->ret_val, ethctl->pair_len);
 cd_end:
-#endif
             strcpy(ethctl->ifname, dev->name);
-            ethctl->phy_addr = ethcd->phy_addr = phy_dev->addr;
             if (copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)))
                 return -EFAULT;
             return ret;
@@ -2065,7 +1756,7 @@ cd_end:
                 [PHY_TYPE_158CLASS_SERDES] = "PHY_TYPE_158CLASS_SERDES",
             };
 
-            if (ethctl->flags & (ETHCTL_FLAG_ACCESS_I2C_PHY | ETHCTL_FLAG_ACCESS_I2C_PHY_EEPROM))
+            if (ethctl->flags & ETHCTL_FLAG_ACCESS_I2C_PHY)
                 phy_type = PHY_TYPE_I2C_PHY;
             else if (ethctl->flags & (ETHCTL_FLAG_ACCESS_10GSERDES|ETHCTL_FLAG_ACCESS_10GPCS))
                 phy_type = PHY_TYPE_158CLASS_SERDES;
@@ -2086,7 +1777,7 @@ cd_end:
             {
                 /* The single PHY is specified, so should not operate on cascade */
                 if (ethctl->op == ETHSETMIIREG)
-                    ret = phy_dev_silent_start_set(phy_dev, ethctl->val); 
+                    ret = phy_dev_silent_start_set(phy_dev, ethctl->phy_reg); 
                 else
                     ret = phy_dev_silent_start_get(phy_dev, &ethctl->val);
             }
@@ -2094,7 +1785,7 @@ cd_end:
             {
                 /* The single PHY is specified, so should not operate on cascade */
                 if (ethctl->op == ETHSETMIIREG)
-                    ret = phy_dev_apd_set(phy_dev, ethctl->val); 
+                    ret = phy_dev_apd_set(phy_dev, ethctl->phy_reg); 
                 else
                     ret = phy_dev_apd_get(phy_dev, &ethctl->val);
             }
@@ -2119,40 +1810,7 @@ cd_end:
                 {
                     ret = phy_priv_fun(phy_dev, SERDES_OP_WR_PCS, ethctl->phy_reg, ethctl->val<<16);
                 }
-            } 
-            else if (ethctl->flags & ETHCTL_FLAG_ACCESS_SERDES_TIMER) 
-            {
-                if (ethctl->op == ETHGETMIIREG)
-                {
-                    ret = phy_priv_fun(phy_dev, SERDES_OP_TMR_GET,
-                        &ethctl->short_tmr_ms, &ethctl->short_tmr_weight,
-                        &ethctl->long_tmr_ms, &ethctl->long_tmr_weight);
-                }
-                else
-                {
-                    ret = phy_priv_fun(phy_dev, SERDES_OP_TMR_SET,
-                        ethctl->short_tmr_ms, ethctl->short_tmr_weight,
-                        ethctl->long_tmr_ms, ethctl->long_tmr_weight, ethctl->val);
-                }
-            } 
-            else if (ethctl->flags & ETHCTL_FLAG_ACCESS_I2C_PHY_EEPROM)
-            {
-                void *buf;
-
-                phy_dev = cascade_phy_get_prev(phy_dev);
-                if (!(buf = kzalloc(ethctl->buf_size, GFP_KERNEL)))
-                    return -EFAULT;
-                ret = phy_priv_fun(phy_dev, SERDES_OP_DUMP_EEPROM, ethctl->val/2, ethctl->phy_reg, buf, ethctl->buf_size);
-                ret += copy_to_user(ethctl->buf, buf, ethctl->buf_size);
-                kfree(buf);
             }
-            else if (ethctl->flags & ETHCTL_FLAG_ACCESS_TX_POWER) 
-            {
-                if (ethctl->op == ETHGETMIIREG)
-                    ret = phy_dev_tx_pwr_get(phy_dev, &ethctl->val, &ethctl->val2);
-                else
-                    ret = phy_dev_tx_pwr_set(phy_dev, ethctl->val, ethctl->val2);
-            } 
             else
             {
                 uint16_t val = ethctl->val;
@@ -2162,6 +1820,7 @@ cd_end:
                         ret = phy_priv_fun(phy_dev, PHY_OP_RD_MDIO, ethctl->phy_reg, &ethctl->val);
                     else
                         ret = phy_priv_fun(phy_dev, PHY_OP_WR_MDIO, ethctl->phy_reg, ethctl->val);
+                    ret = 0;
                 }
                 else
                 {
@@ -2191,8 +1850,9 @@ cd_end:
 
             return 0;
         }
-#elif (defined(CONFIG_BCM_PON) && !defined(CONFIG_BRCM_QEMU))
+#elif defined(CONFIG_BCM_PON)
         {
+            uint16_t val = ethctl->val;
             phy_dev_t *phy_dev = phy_dev_get(PHY_TYPE_UNKNOWN, ethctl->phy_addr);
 
             if (!phy_dev || !phy_dev->phy_drv)
@@ -2201,28 +1861,15 @@ cd_end:
                 return -EFAULT;
             }
 
-            if (ethctl->flags == ETHCTL_FLAG_ACCESS_SILENT_START)
-            {
-                /* The single PHY is specified, so should not operate on cascade */
-                if (ethctl->op == ETHSETMIIREG)
-                    ret = phy_dev_silent_start_set(phy_dev, ethctl->val); 
-                else
-                    ret = phy_dev_silent_start_get(phy_dev, &ethctl->val);
-            }
+            if (ethctl->op == ETHGETMIIREG)
+                ret = ethsw_phy_exp_read(phy_dev, ethctl->phy_reg, &val);
             else
-            {
-                uint16_t val = ethctl->val;
-
-                if (ethctl->op == ETHSETMIIREG)
-                    ret = ethsw_phy_exp_write(phy_dev, ethctl->phy_reg, val);
-                else
-                    ret = ethsw_phy_exp_read(phy_dev, ethctl->phy_reg, &val);
-
-                ethctl->val = val;
-            }
+                ret = ethsw_phy_exp_write(phy_dev, ethctl->phy_reg, val);
 
             if (ret)
                 return ret;
+
+            ethctl->val = val;
 
             if (copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)))
                 return -EFAULT;
@@ -2238,8 +1885,7 @@ cd_end:
 
             if (port == root_sw) {  // get next interface-phy mapping
                 struct tr_portphy_info info = {};
-                strncpy(info.ifname, ethctl->ifname, sizeof(info.ifname)-1);
-                info.ifname[sizeof(info.ifname)-1]='\0';
+                strcpy(info.ifname, ethctl->ifname);
                 if (port_traverse_ports(root_sw, tr_get_next_portphy_info, PORT_CLASS_PORT, &info) <= 0)
                     return -ENODATA;
 
@@ -2267,6 +1913,7 @@ cd_end:
 
                     info.phy->sw_port = port;
                     crossbar_phy_add(port->p.phy, info.phy, info.external_endpoint);
+                    handle_phy_move(port, info.phy, info.external_endpoint);
                     crossbar_finalize();
                 }
             }
@@ -2274,27 +1921,12 @@ cd_end:
             return copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)) ? -EFAULT : 0;
         }
 #endif
-    case ETHGETPHYADMIN:
-        phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
-        if (!phy_dev)
-            return -EFAULT;
-        phy_dev_admin_get(phy_dev, &ethctl->ret_val);
-        return copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)) ? -EFAULT : 0;
-
-    case ETHSETPHYADMINENB:
-    case ETHSETPHYADMINDIS:
-        phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
-        if (!phy_dev)
-            return -EFAULT;
-        return phy_dev_admin_set(phy_dev, ethctl->op == ETHSETPHYADMINENB) ? -EFAULT : 0;
-
     case ETHGETPHYPWR:
         phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
         if (!phy_dev)
             return -EFAULT;
         phy_dev_power_get(phy_dev, &ethctl->ret_val);
         return copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)) ? -EFAULT : 0;
-
     case ETHSETPHYPWRON:
     case ETHSETPHYPWROFF:
         phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
@@ -2302,116 +1934,39 @@ cd_end:
             return -EFAULT;
         return phy_dev_power_set(phy_dev, ethctl->op == ETHSETPHYPWRON) ? -EFAULT : 0;
 
-    case ETHPHYWAKEENABLE:
+    case ETHSETPHYWOLSLEEP:
         {
-            wol_params_t wol_params = {};
-            mac_dev_t *mac_dev;
-            int is_internal;
-
-            phy_dev_link_change_unregister(NULL);
-
-            if (!ethctl->flags)
-                return bcm_deepsleep_start();
-
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_BTN_SET)
-                return bcm_wake_on_button();
-
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_TME_SET)
-                return bcm_wake_on_timer(ethctl->val);
-
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_WAN_SET)
-                return bcm_wake_on_wan();
-
-            mac_dev = ((enetx_netdev *)netdev_priv(dev))->port->p.mac;
-            if (!mac_dev)
-                return -EFAULT;
+            phy_wol_info pwi;
 
             phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
             if (!phy_dev)
                 return -EFAULT;
 
-            phy_dev = cascade_phy_get_last(phy_dev);
-
-            /* Reduce PHY speed in order to save power */
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_SPD_SET)
-                phy_dev_speed_set(phy_dev, ethctl->spd, PHY_DUPLEX_FULL);
-
-            /* Set magic packet if provided or from network device */
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_MAC_SET)
-                memcpy(wol_params.mac_addr, ethctl->mac, ETH_ALEN);
+            if (ethctl->flags & ETHCTL_FLAG_MPMAC_SET)
+                memcpy(pwi.mac_addr, ethctl->mpmac, ETH_ALEN);
             else
-                memcpy(wol_params.mac_addr, dev->dev_addr, ETH_ALEN);
-
-            /* Set password if provided */
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_PSW_SET)
-            {
-                wol_params.en_psw = 1;
-                memcpy(wol_params.password, ethctl->psw, ETH_ALEN);
-            }
-
-            /* Set number of repetitions if provided */
-            if (ethctl->flags & ETHCTL_FLAG_WAKE_REP_SET)
-                wol_params.repetitions = ethctl->rep;
-
-           /* Set the detect method (magic packet, ARP or link up) */
-            wol_params.en_mpd = (ethctl->flags & ETHCTL_FLAG_WAKE_MPD_SET) ? 1 : 0;
-            wol_params.en_ard = (ethctl->flags & ETHCTL_FLAG_WAKE_ARD_SET) ? 1 : 0;
-            wol_params.en_lnk = (ethctl->flags & ETHCTL_FLAG_WAKE_LNK_SET) ? 1 : 0;
-            is_internal = (ethctl->flags & ETHCTL_FLAG_WAKE_INT_SET) ? 1 : 0;
-
-	    if (ethctl->flags & ETHCTL_FLAG_WAKE_SW_SET)
-		return bcm_wake_on_net_intf(ethctl->ifname, &wol_params);
-
-            /* Set the detect location (MAC or PHY) */
-            if (is_internal)
-                ret = mac_dev_wol_enable(mac_dev, &wol_params);
-            else
-                ret = phy_dev_wol_enable(phy_dev, &wol_params);
-
-            bcm_wake_on_lan(mac_dev, phy_dev, is_internal, wol_params.en_lnk);
-
-            return ret ? EFAULT : 0;
+                memcpy(pwi.mac_addr, dev->dev_addr, ETH_ALEN);
+            return phy_dev_set_wol_sleep(phy_dev, &pwi) ? -EFAULT : 0;
         }
 
 #if defined(CONFIG_BCM_ENERGY_EFFICIENT_ETHERNET)
     case ETHGETPHYEEE:
         phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
-        phy_dev = cascade_phy_get_last_active(phy_dev);
         if (!phy_dev)
             return -EFAULT;
-    
-        if (ethctl->val2 & ETHCTL_VAL_SET_FLAG) {
-            if ((ret = cascade_phy_dev_eee_mode_set(phy_dev, ethctl->val2 & ~(ETHCTL_VAL_SET_FLAG)))) {
-                ethctl->ret_val2 = -1;
-                if(copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data))) return -EFAULT; 
-                return -EFAULT;
-            }
-            return 0;
-        }
-
         cascade_phy_dev_eee_get(phy_dev, &ethctl->ret_val);
-        ethctl->ret_val2 = phy_dev->autogreeen;
         return copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)) ? -EFAULT : 0;
     case ETHGETPHYEEERESOLUTION:
         phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
-        phy_dev = cascade_phy_get_last_active(phy_dev);
         if (!phy_dev)
             return -EFAULT;
         cascade_phy_dev_eee_resolution_get(phy_dev, &ethctl->ret_val);
-        ethctl->ret_val2 = phy_dev->autogreeen;
         return copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data)) ? -EFAULT : 0;
     case ETHSETPHYEEEON:
     case ETHSETPHYEEEOFF:
         phy_dev = enet_dev_get_phy_dev(dev, ethctl->sub_port);
         if (!phy_dev)
             return -EFAULT;
-        if (ethctl->val2 & ETHCTL_VAL_SET_FLAG) {
-            if ((ret = cascade_phy_dev_eee_mode_set(phy_dev, ethctl->val2 & ~(ETHCTL_VAL_SET_FLAG)))) {
-                ethctl->ret_val2 = -1;
-                if(copy_to_user(rq->ifr_data, ethctl, sizeof(struct ethctl_data))) return -EFAULT;
-                return -EFAULT;
-            }
-        }
         return cascade_phy_dev_eee_set(phy_dev, ethctl->op == ETHSETPHYEEEON ? 1 : 0);
 #endif // #if defined(CONFIG_BCM_ENERGY_EFFICIENT_ETHERNET)
 #if defined(CONFIG_BCM_ETH_PWRSAVE)
@@ -2428,6 +1983,23 @@ cd_end:
             return -EFAULT;
         return cascade_phy_dev_apd_set(phy_dev, ethctl->op == ETHSETPHYAPDON ? 1 : 0);
 #endif // #if defined(CONFIG_BCM_ETH_PWRSAVE)
+    case ETHG9991CARRIERON:
+    case ETHG9991CARRIEROFF:
+        {
+            char ifname[IFNAMSIZ];
+
+            sprintf(ifname, "sid%d", ethctl->val);
+
+            if (get_port_by_if_name(ifname, &port))
+                return -EFAULT;
+
+            if (port->port_type != PORT_TYPE_G9991_PORT)
+                return -EFAULT;
+
+            port->p.phy->priv = (void *)((((unsigned long)port->p.phy->priv) & ~0x3) | (ethctl->op == ETHG9991CARRIERON)); /* Reuse and reset 2 LSB for state */
+            phy_dev_link_change_notify(port->p.phy);
+            return 0;
+        }
 
     case ETHGETSFPINFO:
         eth_get_gpon_sfp_info((sfp_type_t *)&ethctl->ret_val);
@@ -2445,7 +2017,7 @@ cd_end:
 #else  
         phy = port->p.phy;      
 #endif 
-        if(copy_from_user(&data, rq->ifr_data + sizeof(struct ethctl_data), sizeof(macsec_api_data))) return -EFAULT;
+        copy_from_user(&data, rq->ifr_data + sizeof(struct ethctl_data), sizeof(macsec_api_data));
         
         phy_dev_macsec_oper(phy, &data);
         return copy_to_user(rq->ifr_data + sizeof(struct ethctl_data), &data, sizeof(macsec_api_data)) ? -EFAULT : 0;
@@ -2472,32 +2044,6 @@ cd_end:
 
         return ret;
     }
-#if defined(CONFIG_BCM968375)
-    case ETHSCANEYE:
-    {
-		uint32_t *eye_buf;
-        if(ethctl->buf_size <= 0)
-            return -EINVAL;
-
-        eye_buf = kmalloc(ethctl->buf_size, GFP_KERNEL);
-        if (!eye_buf)
-            return -EFAULT;
-
-        ret = merlin_pon_eye((uint32_t (*)[63])eye_buf);
-		if (ret)
-            return -EFAULT;
-
-        BCM_IOC_PTR_ZERO_EXT(ethctl->buf);
-        ret = copy_to_user(ethctl->buf, eye_buf, ethctl->buf_size);
-        if (eye_buf)
-            kfree(eye_buf);
-
-        if (ret)
-            return -EFAULT;
-
-        return ret;
-    }
-#endif
     default:
         return -EOPNOTSUPP;
     }
@@ -2511,7 +2057,7 @@ static int tr_get_soft_sw_map(enetx_port_t *port, void *_ctx)
     int *map = (int *)_ctx;
 
     if (port->dev && port->p.port_cap != PORT_CAP_MGMT &&  !is_netdev_hw_switch(port->dev)) {
-        *map |= 1<< PHYSICAL_PORT_TO_LOGICAL_PORT(port->port_info.port, PORT_ON_ROOT_SW(port)?0:1);
+        *map |= 1<< PHYSICAL_PORT_TO_LOGICAL_PORT(port->p.mac->mac_id, PORT_ON_ROOT_SW(port)?0:1);
     }
 
     return 0;
@@ -2598,6 +2144,52 @@ static void _enet_ioctl_hw_switch_flag_set(struct ethswctl_data *ethswctl)
 #define ethswctl_field_len_copy_to_user(f,l)      \
     copy_to_user((void*)((char*)rq->ifr_data +((char*)&(ethswctl->f) - (char*)&rq_data)), &(ethswctl->f), ethswctl->l)
 
+#if defined(DSL_DEVICES)
+static void auto_caps_to_speed(int caps, phy_speed_t *speed)
+{
+    int speeds = 0;
+
+    if (caps & PHY_CAP_10000)
+    {
+        *speed = PHY_SPEED_10000;
+        speeds++;
+    }
+
+    if (caps & PHY_CAP_5000)
+    {
+        *speed = PHY_SPEED_5000;
+        speeds++;
+    }
+
+    if (caps & PHY_CAP_2500)
+    {
+        *speed = PHY_SPEED_2500;
+        speeds++;
+    }
+
+    if (caps & (PHY_CAP_1000_FULL|PHY_CAP_1000_HALF))
+    {
+        *speed = PHY_SPEED_1000;
+        speeds++;
+    }
+
+    if (caps & (PHY_CAP_100_FULL|PHY_CAP_100_HALF))
+    {
+        *speed = PHY_SPEED_100;
+        speeds++;
+    }
+
+    if (caps & (PHY_CAP_10_FULL|PHY_CAP_10_HALF))
+    {
+        *speed = PHY_SPEED_10;
+        speeds++;
+    }
+
+    if (speeds > 1)
+        *speed = PHY_SPEED_AUTO;
+}
+#endif
+
 static int tr_port_mib_dump(enetx_port_t *port, void *_ctx)
 {
     struct ethswctl_data *ethswctl = (struct ethswctl_data *) _ctx;
@@ -2605,108 +2197,9 @@ static int tr_port_mib_dump(enetx_port_t *port, void *_ctx)
     case 0:  if (!PORT_ON_ROOT_SW(port)) return 0; break;
     case 1:  if (PORT_ON_ROOT_SW(port)) return 0; break;
     }
-    port_mib_dump(port, ethswctl->type, ethswctl->sub_type);
+    port_mib_dump(port, ethswctl->type);
     return 0;
 }
-
-typedef struct obj_name_ctx 
-{
-    char *name;
-    enetx_port_t *port;
-}obj_name_ctx_t;
-
-static int tr_find_port_obj_name(enetx_port_t *port, void *_ctx)
-{
-    obj_name_ctx_t *c = (obj_name_ctx_t *)_ctx;
-    if (strncmp(port->obj_name, c->name, OBJIFNAMSIZ))
-        return 0;
-    c->port = port;
-    return 1;
-}
-
-static enetx_port_t *get_port_by_obj_name(char *name)
-{
-    obj_name_ctx_t ctx;
-    ctx.name = name;
-    ctx.port = NULL;
-    port_traverse_ports(root_sw, tr_find_port_obj_name, PORT_CLASS_PORT, &ctx);
-    return ctx.port;
-}
-
-static enetx_port_t *get_ioctl_port(struct net_device *dev, struct ethswctl_data *ethswctl)
-{
-    enetx_port_t *port = NULL;
-    if (ethswctl->addressing_flag & ETHSW_ADDRESSING_DEV)
-        port = ((enetx_netdev *)netdev_priv(dev))->port;
-    else 
-        port = get_port_by_obj_name(ethswctl->ifname);
-    return port;
-}
-
-#if defined(CONFIG_BCM_PON_XRDP)
-static int _handle_port_rx_rate(struct ethswctl_data *ethswctl)
-{
-    int rc;
-    enetx_port_t *port = NULL;
-    bdmf_object_handle port_obj;
-    rdpa_port_flow_ctrl_t fc_cfg;
-    bdmf_boolean is_wan;
-
-    if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
-    {
-        enet_err("_compat_port_object_from_unit_port failed\n");
-        return -EFAULT;
-    }
-
-    if (!(port_obj = _port_rdpa_object_by_port(port)))
-    {
-        enet_err("_port_rdpa_object_by_port failed on %s\n", port->obj_name);
-        return -EFAULT;
-    }
-
-    rc = rdpa_port_is_wan_get(port_obj, &is_wan);
-    if (rc)
-    {
-        enet_err("rdpa_port_is_wan_get failed, rc[%d]\n", rc);
-        return -EFAULT;
-    }
-
-    if (is_wan)
-    {
-        enet_err("%s is not a lan port!\n", port->obj_name);
-        return -EFAULT;
-    }
-
-    rc = rdpa_port_flow_control_get(port_obj, &fc_cfg);
-    if (rc)
-    {
-        enet_err("rdpa_port_flow_control_get failed, rc[%d]\n", rc);
-        return -EFAULT;
-    }
-
-    if (ethswctl->type == TYPE_GET)
-    {
-        do_div(fc_cfg.rate, 1000);                                // bps -> kbps
-        ethswctl->limit = (uint32_t)fc_cfg.rate; 
-        ethswctl->burst_size = (fc_cfg.mbs/1000)*8;               // bytes -> kbits
-    }
-    else
-    {
-        fc_cfg.rate = (bdmf_rate_t)(ethswctl->limit*1000ULL);     // kbps -> bps
-        fc_cfg.mbs = (ethswctl->burst_size>>3)*1000;              // kbits->bits-> bytes
-        if (fc_cfg.mbs < 20000)
-            fc_cfg.mbs = 20000;                                   // mbs/2 > jumbo packet
-        fc_cfg.threshold = fc_cfg.mbs/2;                          // kbits->bits->bytes, a half of mbs
-
-        rc = rdpa_port_flow_control_set(port_obj, &fc_cfg);
-        if (rc)
-        {
-            enet_err("rdpa_port_flow_control_set failed on %s\n", port->obj_name);
-        }
-    }
-    return rc ? -EFAULT : 0;
-}
-#endif
 
 int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
@@ -2714,11 +2207,10 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
     struct ethswctl_data *ethswctl = &rq_data;
     phy_dev_t *phy_dev;
     enetx_port_t *port = NULL;
-    uint32_t supported_caps = 0;
     int i;
+#if defined(DSL_DEVICES) || defined(CONFIG_BCM96855)
     int ret;
-
-    ret = 0;
+#endif
 
     if (copy_from_user(ethswctl, rq->ifr_data, sizeof(struct ethswctl_data)))
         return -EFAULT;
@@ -2739,46 +2231,13 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
             return 0;
         case ETHSWPORTDELETE:
-            if (_handle_del_port(&ethswctl->net_port))
+            if (_handle_del_port(ethswctl->net_port.port))
                 return -EFAULT;
 
             return 0;
-        case ETHSWPORTSERDESNAME:
-            if (_handle_serdes_name(&ethswctl->net_port))
-                return -EFAULT;
-
-            if (copy_to_user((void *)rq->ifr_data, ethswctl, sizeof(struct ethswctl_data)))
-                return -EFAULT;
-
-            return 0;
-        case ETHSWPORTTXQSTATE:
-            {
-                uint32_t bitmap = 1 << ethswctl->queue;
-
-                if (get_port_by_if_name(ethswctl->ifname, &port))
-                    return -EFAULT;
-
-                switch (ethswctl->type) {
-                case TYPE_ENABLE:
-                    if (!(port->p.enabled_txq_map & bitmap)) {  // enable txq
-                        port->p.enabled_txq_map |= bitmap;
-                    }
-                    break;
-                case TYPE_DISABLE:
-                    if (port->p.enabled_txq_map & bitmap) {     // disable txq
-                        // flush flow?
-                        port->p.enabled_txq_map &= ~bitmap;
-                    }
-                    break;
-                }
-                return 0;
-            }
-            
         case ETHSWPORTTRAFFICCTRL:
             {
-               port = get_ioctl_port(dev, ethswctl);
-
-               if (!port)
+                if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                     return -EFAULT;
 
                 if (ethswctl->type == TYPE_GET)
@@ -2790,9 +2249,9 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 if (ethswctl->type == TYPE_SET)
                 {
                     if (ethswctl->val)
-                        port_generic_open(port);
-                    else
                         port_generic_stop(port);
+                    else
+                        port_generic_open(port);
                 }
 
                 return 0;
@@ -2807,76 +2266,10 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 }
                 if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                     return -EFAULT;
-                return port_mib_dump(port, ethswctl->type, ethswctl->sub_type);
+                return port_mib_dump(port, ethswctl->type);
             }
 
-        case ETHSWPORTIPG:
-            {
-                enet_dbg("ethswctl ETHSWPORTIPG : ioctl\n");
 
-                if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
-                    return -EFAULT;
-
-                if (!port->p.mac)
-                {
-                    enet_err("failed to get mac_dev\n");
-                    return -EFAULT;
-                }
-
-                if (ethswctl->type == TYPE_SET)
-                {
-                    if (mac_dev_ipg_set(port->p.mac, ethswctl->val))
-                    {
-                        enet_err("%s ipg op not supported!!\n", port->p.mac->mac_drv->name);
-                        return -EFAULT;
-                    }
-                    return 0;
-                }
-                else if (ethswctl->type == TYPE_GET)
-                {
-                    if (mac_dev_ipg_get(port->p.mac, &i))
-                    {
-                        enet_err("%s ipg op not supported!!\n", port->p.mac->mac_drv->name);
-                        return -EFAULT;
-                    }
-                    ethswctl->ret_val = i;
-                    if (ethswctl_field_copy_to_user(ret_val))
-                        return -EFAULT;
-                    return 0;
-                }
-                else
-                    return -EFAULT;
-            }
-
-        case ETHSWBONDCHK:
-            {
-                enetx_port_t *port1, *port2;
-                char *errStr = NULL;
-                
-                if (get_port_by_if_name(ethswctl->bond_chk.ifname1, &port1) ||
-                    get_port_by_if_name(ethswctl->bond_chk.ifname2, &port2))
-                    errStr = "Device not found";
-                else {
-#if defined(SF2_DUAL) || defined(SF2_EXTERNAL)
-#if !defined(BONDING_DUAL)
-                    if (port1->p.parent_sw != port2->p.parent_sw)
-                        errStr = "Devices on different switch units";
-#endif
-#endif                    
-                }
-                if (errStr) {
-                    BCM_IOC_PTR_ZERO_EXT(ethswctl->bond_chk.uptr);
-                    ethswctl->bond_chk.len = strlen(errStr);
-                    if(copy_to_user(ethswctl->bond_chk.uptr, errStr, ethswctl->bond_chk.len))
-                        return -EFAULT;
-                } else
-                    ethswctl->bond_chk.len=0;
-
-                if (copy_to_user((void *)rq->ifr_data, ethswctl, sizeof(struct ethswctl_data)))
-                    return -EFAULT;
-                return errStr ? -1 : 0;
-            }
-            
 #if defined(SF2_DEVICE)
 #if !defined(SF2_EXTERNAL)
         case ETHSWACBCONTROL:
@@ -2930,15 +2323,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 return -EFAULT;
             return 0;
 #endif
-        case ETHSWPDEFVLAN:
-            if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
-
-            ret = ioctl_extsw_defvlan(ethswctl);
-            if (!ret && (ethswctl->type == TYPE_GET))
-                if (ethswctl_field_copy_to_user(vid))
-                    return -EFAULT;
-
-            return ret;
         case ETHSWPBVLAN:
             if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
 
@@ -2968,13 +2352,10 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             return ret;
         case ETHSWREGACCESS:
             if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
-            if (ethswctl->offset & IS_PHY_ADDR_FLAG) {
-                port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->offset & PORT_ID_M);
-                if (!port) return BCM_E_ERROR;
-                ret = ioctl_extsw_regaccess(ethswctl, port);
-            } 
-            else
-                ret = ioctl_extsw_regaccess(ethswctl, port);
+            if ((ethswctl->offset & IS_PHY_ADDR_FLAG) &&
+                    !(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->offset & PORT_ID_M)))
+                return BCM_E_ERROR;
+            ret = ioctl_extsw_regaccess(ethswctl, port);
             if (!ret && ethswctl->length)
                 if (ethswctl_field_len_copy_to_user(data[0], length))
                     return -EFAULT;
@@ -3098,7 +2479,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
 
             return ioctl_extsw_port_shaper_config(ethswctl);
-
         case ETHSWDOSCTRL:
             if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
 
@@ -3108,24 +2488,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                     return -EFAULT;
             return ret;
 
-        case ETHSWSNOOPCTRL:
-            {
-                char *buf = NULL;                
-                if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
-
-                if (ethswctl->type == TYPE_GET || ethswctl->type == TYPE_HELP)
-                    if (!(buf = kzalloc(ethswctl->snoopCtrl.usz, GFP_KERNEL)))
-                        return -EFAULT;
-                if (buf) buf[0]='\0';
-                ret = ioctl_extsw_snoop_ctrl(ethswctl, buf, ethswctl->snoopCtrl.usz);
-                if (!ret && buf) {
-                    BCM_IOC_PTR_ZERO_EXT(ethswctl->snoopCtrl.uptr);
-                    if (copy_to_user(ethswctl->snoopCtrl.uptr, buf, strlen(buf)+1) || ethswctl_field_copy_to_user(snoopCtrl.val))
-                        ret = -EFAULT;
-                }
-                if (buf) kfree(buf);
-                return ret;
-            }
         case ETHSWHWSTP:
             if (!sf2_sw) return -(EOPNOTSUPP);
             if (ethswctl->type == TYPE_GET)
@@ -3144,13 +2506,8 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                     port->p.ops->stp_set(port, (ethswctl->type == TYPE_ENABLE)?STP_MODE_ENABLE:STP_MODE_DISABLE, STP_STATE_UNCHANGED);
                     if ((ethswctl->type == TYPE_ENABLE) && (port->dev->flags & IFF_UP))
                     {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0))
                         dev_change_flags(port->dev, (port->dev->flags & ~IFF_UP));
                         dev_change_flags(port->dev, (port->dev->flags | IFF_UP));
-#else
-                        dev_change_flags(port->dev, (port->dev->flags & ~IFF_UP), NULL);
-                        dev_change_flags(port->dev, (port->dev->flags | IFF_UP), NULL);
-#endif
                     }
                 }
                 return 0;
@@ -3201,9 +2558,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
             return 0;
 
-#if ((defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855) || \
-    defined(CONFIG_BCM96837) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96855) || defined(CONFIG_BCM968375)) && \
-    (!defined(CONFIG_BRCM_QEMU)))
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855)
         case ETHSWDOSCTRL:            
             ret = _runner_rdpa_dos_ctrl(ethswctl);
             if (!ret && (ethswctl->type == TYPE_GET))
@@ -3212,48 +2567,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             return ret;
 #endif
             
-        case ETHSWMACLOOPBACK:
-            {
-                enet_dbg("ethswctl ETHSWMACLOOPBACK : ioctl\n");
-
-                if (!(port = get_ioctl_port(dev, ethswctl)))
-                {
-                    enet_err("failed to get port_obj from unit_port %d\n", ethswctl->port);
-                    return -EFAULT;
-                }
-
-                if (!port->p.mac)
-                {
-                    enet_err("failed to get mac_dev\n");
-                    return -EFAULT;
-                }
-
-                if (ethswctl->type == TYPE_SET)
-                {
-                    if (mac_dev_loopback_set(port->p.mac, ethswctl->val))
-                    {
-                        enet_err("%s loopback op not supported!!\n", port->p.mac->mac_drv->name);
-                        return -EFAULT;
-                    }
-                    return 0;
-                }
-                else if (ethswctl->type == TYPE_GET)
-                {
-                    mac_loopback_t op;
-                    if (mac_dev_loopback_get(port->p.mac, &op))
-                    {
-                        enet_err("%s loopback op not supported!!\n", port->p.mac->mac_drv->name);
-                        return -EFAULT;
-                    }
-                    ethswctl->ret_val = op;
-                    if (ethswctl_field_copy_to_user(ret_val))
-                        return -EFAULT;
-                    return 0;
-                }
-                else
-                    return -EFAULT;
-            }
-
 #if defined(DSL_DEVICES)
 #if defined(CONFIG_BCM_ETH_DEEP_GREEN_MODE)
         case ETHSWDEEPGREENMODE:
@@ -3268,7 +2581,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             return 0;
 #endif
         case ETHSWPORTLOOPBACK:
-            if (!(port = get_ioctl_port(dev, ethswctl)))
+            if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
             {
                 enet_err("failed to get port_obj from unit_port %d\n", ethswctl->port);
                 return -EFAULT;
@@ -3309,7 +2622,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
                 if (ethswctl->type == TYPE_SET)
                 {
-                    if (!(port = get_ioctl_port(dev, ethswctl)))
+                    if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                     {
                         enet_err("failed to get port_obj from unit_port %d\n", ethswctl->port);
                         return -EFAULT;
@@ -3341,15 +2654,8 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
 #endif /* !defined(DSL_DEVICES) */
         case ETHSWPORTRXRATE:
-#if defined(CONFIG_BCM_PON_XRDP)
-            ret = _handle_port_rx_rate(ethswctl);
-            if (!ret && ethswctl->type == TYPE_GET)
-            {
-                if ((ethswctl_field_copy_to_user(limit) || ethswctl_field_copy_to_user(burst_size)))
-                    ret = -EFAULT;
-            }
-            return ret ? -EFAULT : 0;
-#elif defined(SF2_DEVICE)
+#if defined(DSL_DEVICES)
+#if defined(SF2_DEVICE)
             if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
             if (ethswctl->type == TYPE_GET)
             {
@@ -3361,10 +2667,73 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 ret = ioctl_extsw_port_irc_set(ethswctl);
             return ret;
 #else
-            enet_err("Not supported!!\n");
             return -(EOPNOTSUPP);
 #endif // SF2_DEVICE
+#else /* !defined(DSL_DEVICES) */
+            {
+                bdmf_object_handle port_obj;
+                rdpa_port_flow_ctrl_t flowctl_cfg;
+
+                enet_dbg("ethswctl ETHSWPORTRXRATE : ioctl\n");
+
+                /* it's about LAN ports */
+                port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port);
+
+                if (!(port_obj = _port_rdpa_object_by_port(port)))
+                {
+                    enet_err("failed to get port_obj for %s\n", port->obj_name);
+                    return -EFAULT;
+                }
+
+                if (rdpa_port_flow_control_get(port_obj , &flowctl_cfg))
+                {
+                    enet_err("failed to get port_obj for %s\n", port->obj_name);
+                    return -EFAULT;
+                }
+
+                if (ethswctl->type == TYPE_GET)
+                {
+                    enet_dbg("ethswctl->type : GET\n");
+
+                    ethswctl->limit = flowctl_cfg.rate/1000;           /* bps -> kbps */
+                    ethswctl->burst_size = (flowctl_cfg.mbs*8)/1000;   /* bytes -> kbits */
+
+                    if (ethswctl_field_copy_to_user(limit) || ethswctl_field_copy_to_user(burst_size))
+                        return -EFAULT;
+                }
+                else if (ethswctl->type == TYPE_SET)
+                {
+                    enet_dbg("ethswctl->type : SET  limit=%u burst_size=%u \n", ethswctl->limit, ethswctl->burst_size);
+
+#ifdef CONFIG_BCM96846
+#define PEAK_RATE 1000000000UL
+#else
+#define PEAK_RATE 10000000000UL
+#endif
+
+                    if(ethswctl->limit != 0)
+                        memcpy(flowctl_cfg.src_address.b, port->dev->dev_addr, ETH_ALEN);
+                    else
+                        memset(flowctl_cfg.src_address.b, 0, ETH_ALEN);
+
+                    flowctl_cfg.rate = ethswctl->limit*1000;            /* kbps -> bps per second */
+                    flowctl_cfg.mbs = (ethswctl->burst_size*1000)/8;    /* kbits->bits->bytes */
+                    if (flowctl_cfg.mbs < 20000)
+                        flowctl_cfg.mbs = 20000;                         /* mbs/2 > jumbo packet*/
+                    flowctl_cfg.threshold = flowctl_cfg.mbs/2;          /* kbits->bits->bytes, a half of mbs */
+
+                    if (rdpa_port_flow_control_set(port_obj, &flowctl_cfg))
+                    {
+                        enet_err("failed to set rdpa port flow control data %s\n", port->obj_name);
+                        return -EFAULT;
+                    }
+                }
+
+                return 0;
+            }
+#endif /* !defined(DSL_DEVICES) */
         case ETHSWPORTTXRATE:
+#if defined(DSL_DEVICES) 
 #if defined(SF2_DEVICE)
             if (!IS_UNIT_SF2(ethswctl->unit)) return -(EOPNOTSUPP);
 
@@ -3375,12 +2744,55 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 return -EFAULT;
             return ret;
 #else
-            enet_err("Use tmctl command for tx rate control on non-sf2 port!!\n");
             return -(EOPNOTSUPP);
 #endif // SF2_DEVICE
+#elif defined(RUNNER) /* !defined(DSL_DEVICES) */
+            {
+                bdmf_object_handle port_obj = NULL;
+                rdpa_port_tm_cfg_t  port_tm_cfg;
+                rdpa_tm_rl_cfg_t  tm_rl_cfg = {0};
+
+                if (ethswctl->type == TYPE_SET)
+                {
+                    port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port);
+
+                    if (!(port_obj = _port_rdpa_object_by_port(port)))
+                    {
+                        enet_err("failed to get port_obj for %s\n", port->obj_name);
+                        return -EFAULT;
+                    }
+
+                    if (rdpa_port_tm_cfg_get(port_obj, &port_tm_cfg))
+                    {
+                        enet_err("rdpa_port_tm_cfg_get failed\n");
+                        return -EFAULT;
+                    }
+
+                    if (!port_tm_cfg.sched)
+                    {
+                        enet_err("can't configure rate limiter\n");
+                        return -EFAULT;
+                    }
+
+                    tm_rl_cfg.af_rate = ethswctl->limit*1000LL;
+                    if (rdpa_egress_tm_rl_set(port_tm_cfg.sched, &tm_rl_cfg) != 0)
+                    {
+                        enet_err("rdpa_egress_tm_rl_set failed\n");
+                        return -EFAULT;
+                    }
+                }
+                else
+                {
+                    enet_err("%s ETHSWPORTTXRATE: Unsupported request\n", __FUNCTION__);
+                    return -EFAULT;
+                }
+
+                return 0;
+            }
+#endif /* !defined(DSL_DEVICES) */
         case ETHSWEMACCLEAR:
             {
-                if (!(port = get_ioctl_port(dev, ethswctl)))
+                if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                     return -EFAULT;
 
                 if (!port->p.mac)
@@ -3393,19 +2805,18 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             }
         case ETHSWEMACGET:
             {
-                mac_stats_t *mac_stats;
+                mac_stats_t mac_stats = {0};
 
-                if (!(port = get_ioctl_port(dev, ethswctl)))
+                if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                     return -EFAULT;
 
                 if (!port->p.mac)
                     return -EFAULT;
-                mac_stats = &(port->p.mac->stats);
 
-                if (mac_dev_stats_get(port->p.mac, mac_stats))
+                if (mac_dev_stats_get(port->p.mac, &mac_stats))
                     return -EFAULT;
 
-                mac_dev_stats_to_emac_stats(&ethswctl->emac_stats_s, mac_stats);
+                mac_dev_stats_to_emac_stats(&ethswctl->emac_stats_s, &mac_stats);
                 if (ethswctl_field_copy_to_user(emac_stats_s))
                     return -EFAULT;
 
@@ -3414,45 +2825,41 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
         case ETHSWPORTPAUSECAPABILITY:
             enet_dbg("ethswctl ETHSWPORTPAUSECAPABILITY ioctl: %s\n", ethswctl->type == TYPE_GET ? "get" : "set");
-            port = get_ioctl_port(dev, ethswctl);
-            if (!port)
+            if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
             if (ethswctl->type == TYPE_GET)
             {
                 int rx_enable = 0, tx_enable = 0, pfc_rx_enable = 0, pfc_tx_enable = 0;
-                phy_dev = get_active_phy(port->p.phy);
-
+                    
                 if (port_pause_get(port, &rx_enable, &tx_enable))
                     return -EFAULT;
 
                 if (port_pfc_capable(port) && port_pfc_get(port, &pfc_rx_enable, &pfc_tx_enable))
                     return -EFAULT;
 
-                if (pfc_pause_encoding(tx_enable, rx_enable, pfc_tx_enable, pfc_rx_enable, &ethswctl->pfc_ret))
+                if ((rx_enable || tx_enable) && (pfc_rx_enable || pfc_tx_enable))
                     return -EFAULT;
-
-                if (phy_dev)
-                {
-                    if (phy_dev->link)
-                        pfc_pause_encoding(phy_dev->pause_tx, phy_dev->pause_rx, 0, 0, &ethswctl->pfc_resolution);
+                else if (rx_enable == 0 && tx_enable== 0 && pfc_rx_enable == 0 && pfc_tx_enable == 0)
+                    ethswctl->pfc_ret = PAUSE_FLOW_CTRL_NONE;
+                else if (rx_enable || tx_enable) {
+                    if (rx_enable)
+                        ethswctl->pfc_ret = tx_enable ? PAUSE_FLOW_CTRL_BOTH : PAUSE_FLOW_CTRL_RX;
                     else
-                        ethswctl->pfc_resolution = PAUSE_FLOW_CTRL_OVER;
+                        ethswctl->pfc_ret = PAUSE_FLOW_CTRL_TX;
                 }
-                else    /* For internal node connection to sf2 */
-                    ethswctl->pfc_resolution = ethswctl->pfc_ret;
-
-                if (pfc_tx_enable)
-                {
-                    for (i=0; i<8; i++)
-                        if (port_pfc_tx_timer_get(port, i, &ethswctl->pfc_timer[i]))
-                            return -EFAULT;
+                else {
+                    if (pfc_rx_enable)
+                        ethswctl->pfc_ret = pfc_tx_enable ? PAUSE_FLOW_PFC_BOTH : PAUSE_FLOW_PFC_RX;
+                    else {
+                        ethswctl->pfc_ret = PAUSE_FLOW_PFC_TX;
+                        for (i=0; i<8; i++)
+                            if (port_pfc_tx_timer_get(port, i, &ethswctl->pfc_timer[i]))
+                                return -EFAULT;
+                    }
                 }
-
+                        
                 if (ethswctl_field_copy_to_user(pfc_ret))
-                    return -EFAULT;
-
-                if (ethswctl_field_copy_to_user(pfc_resolution))
                     return -EFAULT;
 
                 if (ethswctl_field_copy_to_user(pfc_timer))
@@ -3467,27 +2874,17 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 int pfc_rx_enable = (ethswctl->val == PAUSE_FLOW_PFC_RX) || (ethswctl->val == PAUSE_FLOW_PFC_BOTH);
                 int pfc_tx_enable = (ethswctl->val == PAUSE_FLOW_PFC_TX) || (ethswctl->val == PAUSE_FLOW_PFC_BOTH);
 
-                if (ethswctl->val >= PAUSE_FLOW_CTRL_OVER)
+                if (ethswctl->val > PAUSE_FLOW_PFC_RX)
                     return -EFAULT;
 
-                if (ethswctl->val == 0)
-                {
-                    if (port_pause_set(port, 0, 0) || port_pfc_set(port, 0, 0))
-                        return -EFAULT;
-                }
-                else if (ethswctl->val < PAUSE_FLOW_REGULAR_OVER)
-                {
-                    if (port_pause_set(port, rx_enable, tx_enable))
-                        return -EFAULT;
-                }
-                else
-                {
-                    if (!port_pfc_capable(port))
-                        return -EFAULT;
+                if (port_pause_set(port, rx_enable, tx_enable))
+                    return -EFAULT;
 
-                    if (port_pfc_set(port, pfc_rx_enable, pfc_tx_enable))
-                        return -EFAULT;
-                }
+                if ((pfc_rx_enable || pfc_tx_enable) && !port_pfc_capable(port))
+                    return -EFAULT;
+
+                if (port_pfc_capable(port) && port_pfc_set(port, pfc_rx_enable, pfc_tx_enable))
+                    return -EFAULT;
 
                 return 0;
             }
@@ -3497,23 +2894,16 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
         case ETHSWUNITPORT:
             {
                 int u, p;
-                struct net_device *leaf_dev;
-                struct net_device *root_dev;
+                struct net_device *dev;
 
-                if (get_root_dev_by_name(ethswctl->ifname, &root_dev))
-                    return -EFAULT;
-
-                leaf_dev = dev_get_by_name(&init_net, ethswctl->ifname);
-                if (!leaf_dev)
+                if (get_root_dev_by_name(ethswctl->ifname, &dev))
                     return -EFAULT;
 
                 for (u = 0; u < COMPAT_MAX_SWITCHES; u++)
                 {
                     for (p = 0; p < COMPAT_MAX_SWITCH_PORTS; p++)
                     {
-                        if (!COMPAT_PORT(u, p) ||
-                        (COMPAT_PORT(u, p)->dev != leaf_dev &&
-                        COMPAT_PORT(u, p)->dev != root_dev))
+                        if (!COMPAT_PORT(u, p) || COMPAT_PORT(u, p)->dev != dev)
                             continue;
 
                         ethswctl->unit = u;
@@ -3524,8 +2914,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                     if (p != COMPAT_MAX_SWITCH_PORTS)
                         break;
                 }
-
-                dev_put(leaf_dev);
 
                 if (p == COMPAT_MAX_SWITCH_PORTS)
                     return -EFAULT;
@@ -3539,7 +2927,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             }
 
         case ETHSWSTATPORTCLR:
-            if (!(port = get_ioctl_port(dev, ethswctl)))
+            if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
             port_stats_clear(port);
@@ -3554,10 +2942,10 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                     return -EFAULT;
                 }
 
-                if (!(port = get_ioctl_port(dev, ethswctl)))
+                if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                     return -EFAULT;
 
-                if (configure_bc_rate_limit_meter(port->priv, ethswctl->cpu_meter_rate_limit.rate_limit))
+                if (configure_bc_rate_limit_meter(port->p.port_id, ethswctl->cpu_meter_rate_limit.rate_limit))
                 {
                     enet_err("%s ETHSWCPUMETER: Configure CPU BC rate limit failed!\n", __FUNCTION__);
                     return -EFAULT;
@@ -3574,24 +2962,34 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 if (ethswctl->type != TYPE_SET)
                     return -EFAULT;
 
-                if (!(port = get_ioctl_port(dev, ethswctl)))
-                    return -EFAULT;
-                
-                if (!(port_obj = _port_rdpa_object_by_port(port)))
-                    return -EFAULT;
-
-                if (!(rc = rdpa_port_cfg_get(port_obj , &cfg)))
+                if (ethswctl->unit) /* unit == 0 for modifying lan ports, unit == 1 for rdpa_if_wan0 */
                 {
-                    cfg.sal_enable = cfg.dal_enable = ethswctl->sal_dal_en;
-                    cfg.sal_miss_action = cfg.dal_miss_action = rdpa_forward_action_host;
-                    if ((rc = rdpa_port_cfg_set(port_obj, &cfg)))
-                    {
-                        enet_err("failed to set rdpa sal/dal port configuration on %s\n", port->obj_name);
-                    }
+                    if ((rc = rdpa_port_get(rdpa_if_wan0, &port_obj))) /* FIXME: MULTI-WAN XPON */
+                        return -EFAULT;
+                }
+                else
+                {
+                    port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port);
+
+                    if (!(port_obj = _port_rdpa_object_by_port(port)))
+                        return -EFAULT;
                 }
 
-                return rc ? -EFAULT : 0;
+            if (!(rc = rdpa_port_cfg_get(port_obj , &cfg)))
+            {
+                cfg.sal_enable = cfg.dal_enable = ethswctl->sal_dal_en;
+                cfg.sal_miss_action = cfg.dal_miss_action = rdpa_forward_action_host;
+                if ((rc = rdpa_port_cfg_set(port_obj, &cfg)))
+                {
+                    enet_err("failed to set rdpa sal/dal port configuration on %s\n", port->obj_name);
+                }
             }
+
+            if (ethswctl->unit)
+                bdmf_put(port_obj);
+
+            return rc ? -EFAULT : 0;
+        }
     case ETHSWPORTTRANSPARENT:
         {
             bdmf_object_handle port_obj;
@@ -3603,10 +3001,10 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             if (ethswctl->type != TYPE_SET)
                 return -EFAULT;
 
-            if (!(port = get_ioctl_port(dev, ethswctl)))
+            if (!(port_obj = COMPAT_RPDA(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
-            if (!(port_obj = _port_rdpa_object_by_port(port)))
+            if ((rc = rdpa_port_transparent_set(port_obj, ethswctl->transparent)))
                 return -EFAULT;
 
             rc = rdpa_port_vlan_isolation_get(port_obj, &vlan_isolation);
@@ -3630,10 +3028,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             if (ethswctl->type != TYPE_SET)
                 return -EFAULT;
 
-            if (!(port = get_ioctl_port(dev, ethswctl)))
-                return -EFAULT;
-
-            if (!(port_obj = _port_rdpa_object_by_port(port)))
+            if (!(port_obj = COMPAT_RPDA(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
             rc = rdpa_port_vlan_isolation_get(port_obj, &vlan_isolation);
@@ -3646,17 +3041,29 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
             return rc ? -EFAULT : 0;
         }
+    case ETHSWRDPAPORTGETFROMNAME:
+        {
+            rdpa_if index;
+
+            if (get_port_by_if_name(ethswctl->ifname, &port))
+            {
+                return -ENOTTY;			/* Inappropriate ioctl for device */
+            }
+
+            if (_port_rdpa_if_by_port(port, &index))
+            {
+                enet_err("cannot retreive an rdpa index for %s\n", ethswctl->ifname);
+                return -ENOTTY;
+            }
+
+            ethswctl->val = index;
+
+            if (ethswctl_field_copy_to_user(val))
+                return -EFAULT;
+
+            return 0;
+        }
 #endif
-    case ETHSWGETOBJNAME:
-        if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
-            return -EFAULT;
-
-        strcpy(ethswctl->ifname, port->obj_name);
-        if (ethswctl_field_copy_to_user(ifname))
-            return -EFAULT;
-
-        return 0;
-
     case ETHSWGETIFNAME:
         if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
             return -EFAULT;
@@ -3681,7 +3088,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
         return 0;
 
     case ETHSWSWITCHING:
-        /* coverity[user_pointer] */
         _enet_ioctl_hw_switching_set(ethswctl);
  
         if (ethswctl_field_copy_to_user(ret_val))
@@ -3740,20 +3146,8 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
     case ETHSWLINKSTATUS:
         // enet_dbg("ETHSWLINKSTATUS\n");
 
-        if (ethswctl->type == TYPE_SET)
-        {
-           if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
-                return -EFAULT;
-
-            if (!port->p.phy)
-                return -EFAULT;
-        }
-        else
-        {
-            if (!(port = get_ioctl_port(dev, ethswctl)) || !port->p.phy)
-                return -EFAULT;
-            
-        }
+        if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)) || !port->p.phy)
+            return -EFAULT;
 
         if (ethswctl->type != TYPE_GET)
         {
@@ -3779,8 +3173,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             uint32_t adCaps;
             uint32_t localCaps;
 
-            port = get_ioctl_port(dev, ethswctl);
-            if (!port)
+            if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
             if (!port->p.phy)
@@ -3816,12 +3209,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 if (adCaps & PHY_CAP_1000_FULL)
                     ethswctl->autoneg_ad |= AN_1000M_FULL;
 
-                if (adCaps & PHY_CAP_2500)
-                    ethswctl->autoneg_ad |= AN_2500;
-
-                if (adCaps & PHY_CAP_5000)
-                    ethswctl->autoneg_ad |= AN_5000;
-
                 if (adCaps & PHY_CAP_10000)
                     ethswctl->autoneg_ad |= AN_10000;
 
@@ -3851,12 +3238,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
 
                 if (localCaps & PHY_CAP_1000_FULL)
                     ethswctl->autoneg_local |= AN_1000M_FULL;
-
-                if (localCaps & PHY_CAP_2500)
-                    ethswctl->autoneg_local |= AN_2500;
-
-                if (localCaps & PHY_CAP_5000)
-                    ethswctl->autoneg_local |= AN_5000;
 
                 if (localCaps & PHY_CAP_10000)
                     ethswctl->autoneg_local |= AN_10000;
@@ -3905,8 +3286,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             if (ethswctl->type != TYPE_SET)
                 return -EFAULT;
 
-            port = get_ioctl_port(dev, ethswctl);
-            if (!port)
+            if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
             if (!port->p.phy)
@@ -3947,13 +3327,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             if (ethswctl->autoneg_ad & AN_1000M_FULL)
                 caps |= PHY_CAP_1000_FULL;
 
-            if (ethswctl->autoneg_ad & AN_2500)
-                caps |= PHY_CAP_2500;
-
-            if (ethswctl->autoneg_ad & AN_5000)
-                caps |= PHY_CAP_5000;
-
-            if (ethswctl->autoneg_ad & AN_10000)
+            if (ethswctl->autoneg_local & AN_10000)
                 caps |= PHY_CAP_10000;
 
             return phy_dev_caps_set(port->p.phy, caps) ? -EFAULT : 0;
@@ -3961,11 +3335,10 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
     
     case ETHSWAUTOMDIX:
         {
-            phy_mdix_t mdix_mode;
+            int enable;
             int ret;
 
-            port = get_ioctl_port(dev, ethswctl);
-            if (!port)
+            if (!(port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port)))
                 return -EFAULT;
 
             if (!port->p.phy)
@@ -3976,7 +3349,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
        
             if (ethswctl->type == TYPE_GET)
             {
-                ret = phy_dev_mdix_mode_get(port->p.phy, &mdix_mode);
+                ret = phy_dev_auto_mdix_get(port->p.phy, &enable);
 
                 if (ret == -1)
                 {
@@ -3985,7 +3358,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                 else
                 {
                     ethswctl->ret_val = 0;
-                    ethswctl->val = mdix_mode == PHY_MDIX_AUTO ? 1 : 0;
+                    ethswctl->val = enable;
                 }
                   
                 if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
@@ -3995,7 +3368,7 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
             }
             else if (ethswctl->type == TYPE_SET)
             {
-                ret = phy_dev_mdix_mode_set(port->p.phy, ethswctl->val ? PHY_MDIX_AUTO : PHY_MDIX_OFF);
+                ret = phy_dev_auto_mdix_set(port->p.phy, ethswctl->val);
                 if (ret == -1)
                 {
                     return -EFAULT;
@@ -4006,146 +3379,109 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
         }
     
     case ETHSWPHYMODE:
-        port = get_ioctl_port(dev, ethswctl);
-        if (!port)
-            return -EFAULT;
-
-        if (!port->p.phy)
         {
-            enet_err("port - %s has no PHY connected \n", port->name);
-            return -EFAULT;
-        }
+            uint32_t supported_caps = 0;
 
-        if (phy_is_crossbar(port->p.phy))
-            if (ethswctl->addressing_flag & ETHSW_ADDRESSING_SUBPORT)
-                phy_dev = crossbar_group_phy_get(port->p.phy, (ethswctl->sub_port>=CROSSBAR_PORT_BASE)?
-                    PHY_PORT_TO_CROSSBAR_PORT(ethswctl->sub_port):ethswctl->sub_port);
+            if (ethswctl->addressing_flag & ETHSW_ADDRESSING_DEV)
+                port = ((enetx_netdev *)netdev_priv(dev))->port;
             else
-                phy_dev = crossbar_phy_dev_active(port->p.phy);
-        else
-            phy_dev = port->p.phy;
+                port = _compat_port_object_from_unit_port(ethswctl->unit, ethswctl->port);
 
-        phy_dev = cascade_phy_get_last_active(phy_dev);
-
-        if (!phy_dev)
-        {
-            if (port->port_class == PORT_CLASS_PORT)
-                enet_err("port - %s has no PHY connected \n", port->name);
-            return -EFAULT;
-        }
-
-        /* Get PHY supported speed capability */
-        if (cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported_caps))
-            return -EFAULT;
-            
-        if (phy_is_crossbar(port->p.phy))
-            if (ethswctl->addressing_flag & ETHSW_ADDRESSING_SUBPORT)
-                phy_dev = crossbar_group_phy_get(port->p.phy, (ethswctl->sub_port>=CROSSBAR_PORT_BASE)?PHY_PORT_TO_CROSSBAR_PORT(ethswctl->sub_port):ethswctl->sub_port);
-            else
-                phy_dev = crossbar_phy_dev_active(port->p.phy);
-        else
-            phy_dev = port->p.phy;
-
-        phy_dev = cascade_phy_get_last_active(phy_dev);
-
-        if (!phy_dev)
-        {
-            if (port->port_class == PORT_CLASS_PORT)
-                enet_err("port - %s has no PHY connected \n", port->name);
-            return -EFAULT;
-        }
-
-        ethswctl->speed_mode_caps = cascade_phy_get_common_inter_types(phy_dev);
-
-        if (ethswctl->type == TYPE_SET)
-        {
-            phy_speed_t speed;
-            phy_duplex_t duplex = ethswctl->duplex ? PHY_DUPLEX_FULL : PHY_DUPLEX_HALF;
-            uint32_t curAdvCaps;
-
-            /* Get PHY current advertisement capability */
-            if (cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_ADVERTISE, &curAdvCaps))
+            if (!port)
                 return -EFAULT;
 
-            switch (ethswctl->speed)
+            if (!port->p.phy)
             {
-                case 10: case 100: case 1000: case 2500: case 5000: case 10000: case 25000: case 50000: case 100000:
-                    speed = phy_mbps_2_speed(ethswctl->speed); break;
-                case 0:     speed = PHY_SPEED_AUTO; break;
-                default:    speed = PHY_SPEED_UNKNOWN;
-            }
-
-            if (ethswctl->advPhyCaps == PHY_CAP_AUTONEG)    /* Set full support speed if Auto flag only */
-                ethswctl->advPhyCaps |= supported_caps;
-            else if (ethswctl->advPhyCaps == 0)         /* If not set, for the backward compatibility */
-                ethswctl->advPhyCaps = phy_speed_to_cap(speed, duplex);
-
-            /* Set non speed flags from current flag set */
-            ethswctl->advPhyCaps = (ethswctl->advPhyCaps & PHY_CAP_PURE_SPEED_AN_CAPS) | (curAdvCaps & PHY_CAP_NON_SPEED_CAPS);
-
-            if ((ethswctl->advPhyCaps & supported_caps) == 0)
-            {
-                printk("Not Supported Speed %dmbps attempted\n", ethswctl->speed);
+                enet_err("port - %s has no PHY connected \n", port->name);
                 return -EFAULT;
             }
 
-#if defined(DSL_DEVICES)
-            if (phy_is_pon_wan_ae_serdes(port->p.phy))
-#endif
-            {
-                if (ethswctl->addressing_flag == 0)
-                    return phy_dev_speed_set(phy_dev, speed, duplex) ? -EFAULT : 0;
+            if (phy_is_crossbar(port->p.phy))
+                if (ethswctl->addressing_flag & ETHSW_ADDRESSING_SUBPORT)
+                    phy_dev = crossbar_group_phy_get(port->p.phy, (ethswctl->sub_port>=CROSSBAR_PORT_BASE)?PHY_PORT_TO_CROSSBAR_PORT(ethswctl->sub_port):ethswctl->sub_port);
                 else
-                    return phy_dev_caps_set(phy_dev, ethswctl->advPhyCaps) ? -EFAULT : 0;
-            }
-#if defined(DSL_DEVICES)
+                    phy_dev = crossbar_phy_dev_active(port->p.phy);
             else
+                phy_dev = port->p.phy;
+
+            phy_dev = cascade_phy_get_last_active(phy_dev);
+
+            if (!phy_dev)
             {
-                if ((ret = cascade_phy_dev_speed_type_set(phy_dev, ethswctl->advPhyCaps, ethswctl->duplex,
-                                ethswctl->config_speed_mode, ethswctl->config_an_enable)))
-                    ethswctl->ret_val = RET_ERR_NOT_SUPPORTED;
-
-                if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
-                    return -EFAULT;
-
-                return ret? -EFAULT: 0;
-            }
-#endif
-        }
-        else if (ethswctl->type == TYPE_GET)
-        {
-            phy_speed_t speed;
-            phy_duplex_t duplex;
-            uint32_t caps = 0;
-
-            if (phy_dev->phy_drv->config_speed_get)
-            {
-                if (phy_dev_config_speed_get(phy_dev, &speed, &duplex))
-                    return -EFAULT;
+                if (port->port_class == PORT_CLASS_PORT)
+                    enet_err("port - %s has no PHY connected \n", port->name);
+                return -EFAULT;
             }
 
-            if (phy_dev->phy_drv->caps_get)
+            /* Get PHY supported speed capability */
+            if (cascade_phy_dev_caps_get(phy_dev, CAPS_TYPE_SUPPORTED, &supported_caps))
+                return -EFAULT;
+
+            if (ethswctl->type == TYPE_SET)
             {
-#if defined(DSL_DEVICES)
-                if (!phy_is_pon_wan_ae_serdes(port->p.phy))
+                phy_speed_t speed;
+                phy_duplex_t duplex = ethswctl->duplex ? PHY_DUPLEX_FULL : PHY_DUPLEX_HALF;
+                uint32_t cap = 0, adCaps = 0;
+
+                switch (ethswctl->speed)
                 {
-                    if (cascade_phy_dev_caps_get(port->p.phy, CAPS_TYPE_ADVERTISE, &ethswctl->advPhyCaps))
-                        return -EFAULT;
-
-                    speed = phy_caps_to_auto_speed(ethswctl->advPhyCaps);
-                    duplex = (ethswctl->advPhyCaps & (PHY_CAP_AUTONEG|PHY_CAP_10000|PHY_CAP_5000|PHY_CAP_2500|
-                                PHY_CAP_1000_FULL|PHY_CAP_100_FULL|PHY_CAP_10_FULL))? PHY_DUPLEX_FULL : PHY_DUPLEX_HALF;
+                    case 10: case 100: case 1000: case 2500: case 5000: case 10000:
+                                speed = phy_mbps_2_speed(ethswctl->speed); break;
+                    case 0:     speed = PHY_SPEED_AUTO; break;
+                    default:    speed = PHY_SPEED_UNKNOWN;
                 }
-                else
-#endif
+
+                cap = phy_speed_to_cap(speed, duplex);
+                if ((cap & supported_caps) == 0)
                 {
+                    printk("Not Supported Speed %dmbps attempted\n", ethswctl->speed);
+                    return -EFAULT;
+                }
+
+#if !defined(DSL_DEVICES)
+                if (ethswctl->addressing_flag == 0)
+#endif
+                    return cascade_phy_dev_speed_set(phy_dev, speed, duplex) ? -EFAULT : 0;
+
+                adCaps = supported_caps;
+
+                if (speed != PHY_SPEED_AUTO)
+                {
+                    adCaps &= ~(PHY_CAP_AUTONEG |
+                        PHY_CAP_10_HALF | PHY_CAP_10_FULL |
+                        PHY_CAP_100_HALF | PHY_CAP_100_FULL |
+                        PHY_CAP_1000_HALF | PHY_CAP_1000_FULL |
+                        PHY_CAP_2500 | PHY_CAP_5000 | PHY_CAP_10000);
+                    adCaps |= cap;
+                }
+
+                return phy_dev_caps_set(phy_dev, adCaps) ? -EFAULT : 0;
+
+            }
+            else if (ethswctl->type == TYPE_GET)
+            {
+                phy_speed_t speed;
+                phy_duplex_t duplex;
+
+                if (phy_dev->phy_drv->config_speed_get)
+                {
+                    if (phy_dev_config_speed_get(phy_dev, &speed, &duplex))
+                        return -EFAULT;
+                }
+                else if (phy_dev->phy_drv->caps_get)
+                {
+                    uint32_t caps = 0;
+#if defined(DSL_DEVICES)
                     if (phy_dev_caps_get(port->p.phy, CAPS_TYPE_ADVERTISE, &caps))
                         return -EFAULT;
-                    ethswctl->advPhyCaps = caps;
+
+                    auto_caps_to_speed(caps, &speed);
+                    duplex = (caps & (PHY_CAP_AUTONEG|PHY_CAP_10000|PHY_CAP_5000|PHY_CAP_2500|
+                        PHY_CAP_1000_FULL|PHY_CAP_100_FULL|PHY_CAP_10_FULL))? PHY_DUPLEX_FULL : PHY_DUPLEX_HALF;
+#else                
+                    if (phy_dev_caps_get(port->p.phy, CAPS_TYPE_ADVERTISE, &caps))
+                        return -EFAULT;
                     speed = (caps&PHY_CAP_AUTONEG)? PHY_SPEED_AUTO :
-                        (caps&PHY_CAP_100000)? PHY_SPEED_100000 :
-                        (caps&PHY_CAP_50000)? PHY_SPEED_50000 :
-                        (caps&PHY_CAP_25000)? PHY_SPEED_25000 :
                         (caps&PHY_CAP_10000)? PHY_SPEED_10000 :
                         (caps&PHY_CAP_5000)? PHY_SPEED_5000 :
                         (caps&PHY_CAP_2500)? PHY_SPEED_2500 :
@@ -4153,9 +3489,6 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                         (caps&(PHY_CAP_100_FULL|PHY_CAP_100_HALF))? PHY_SPEED_100 :
                         (caps&(PHY_CAP_10_FULL|PHY_CAP_10_HALF))? PHY_SPEED_10 : PHY_SPEED_UNKNOWN;
                     duplex = (caps&PHY_CAP_AUTONEG)? PHY_DUPLEX_FULL :
-                        (caps&PHY_CAP_100000)? PHY_DUPLEX_FULL :
-                        (caps&PHY_CAP_50000)? PHY_DUPLEX_FULL :
-                        (caps&PHY_CAP_25000)? PHY_DUPLEX_FULL :
                         (caps&PHY_CAP_10000)? PHY_DUPLEX_FULL :
                         (caps&PHY_CAP_5000)? PHY_DUPLEX_FULL :
                         (caps&PHY_CAP_2500)? PHY_DUPLEX_FULL :
@@ -4165,45 +3498,54 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
                         (caps&PHY_CAP_100_HALF)? PHY_DUPLEX_HALF :
                         (caps&PHY_CAP_10_FULL)? PHY_DUPLEX_FULL :
                         (caps&PHY_CAP_10_HALF)? PHY_DUPLEX_HALF : PHY_DUPLEX_UNKNOWN;
+#endif
                 }
-            }
-            else
-                return -EFAULT;
-
-            ethswctl->cfgSpeed = phy_speed_2_mbps(speed);
-
-            if (duplex == PHY_DUPLEX_FULL)
-                ethswctl->cfgDuplex = 1;
-            else
-                ethswctl->cfgDuplex = 0;
-
-
-            ethswctl->phyCap = supported_caps;
-            if (phy_dev->link)
-            {
-                ethswctl->duplex = (phy_dev->duplex == PHY_DUPLEX_FULL) ? 1 : 0;
-
-                if (phy_dev->speed == PHY_SPEED_UNKNOWN)
-                    return -EFAULT;
                 else
-                    ethswctl->speed = phy_speed_2_mbps(phy_dev->speed);
+                    return -EFAULT;
+
+                ethswctl->cfgSpeed = phy_speed_2_mbps(speed);
+
+                if (duplex == PHY_DUPLEX_FULL)
+                    ethswctl->cfgDuplex = 1;
+                else
+                    ethswctl->cfgDuplex = 0;
+
+
+                ethswctl->phyCap = 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_AUTONEG) ? PHY_CFG_AUTO_NEGO : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_10_HALF) ? PHY_CFG_10HD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_10_FULL) ? PHY_CFG_10FD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_100_HALF) ? PHY_CFG_100HD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_100_FULL) ? PHY_CFG_100FD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_1000_HALF) ? PHY_CFG_1000HD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_1000_FULL) ? PHY_CFG_1000FD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_2500) ? PHY_CFG_2500FD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_5000) ? PHY_CFG_5000FD : 0;
+                ethswctl->phyCap |= (supported_caps & PHY_CAP_10000) ? PHY_CFG_10000FD : 0;
+
+                if (phy_dev->link)
+                {
+                    ethswctl->duplex = (phy_dev->duplex == PHY_DUPLEX_FULL) ? 1 : 0;
+
+                    if (phy_dev->speed == PHY_SPEED_UNKNOWN)
+                        return -EFAULT;
+                    else
+                        ethswctl->speed = phy_speed_2_mbps(phy_dev->speed);
+                }
+                else
+                {
+                    ethswctl->speed = 0;
+                    ethswctl->duplex = 0;
+                }
+
+                if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
+                    return -EFAULT;
+
+                return 0;
             }
-            else
-            {
-                ethswctl->speed = 0;
-                ethswctl->duplex = 0;
-            }
 
-            ethswctl->config_speed_mode = phy_dev_configured_current_inter_phy_type_get(phy_dev); 
-            ethswctl->config_an_enable = phy_dev_configured_an_enabled_get(phy_dev);
-
-            if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
-                return -EFAULT;
-
-            return 0;
+            return -EFAULT;
         }
-
-        return -EFAULT;
 
 #if defined(CONFIG_BCM_ETH_PWRSAVE)
     case ETHSWPHYAPD:
@@ -4233,55 +3575,73 @@ int enet_ioctl_compat_ethswctl(struct net_device *dev, struct ifreq *rq, int cmd
         return 0;
 #endif
 
-#if defined(CONFIG_BCM_PHY_SPEED_LIMIT)
-    case ETHSWPHYSPEED:
-        if (ethswctl->type == TYPE_GET)
-            ethswctl->val = pm_physpeed_get();
-        else
-            pm_physpeed_set(ethswctl->val);
+#ifdef RUNNER
+    case ETHSWOAMIDXMAPPING:
+        if (ethswctl->oam_idx_str.map_sub_type == OAM_MAP_SUB_TYPE_FROM_UNIT_PORT)
+        {
+            if (_compat_validate_unit_port(ethswctl->unit, ethswctl->port))
+                return -EFAULT;
 
-        ethswctl->ret_val = 1;
-        if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
-            return -EFAULT;
-
-        return 0;
+#if defined(DSL_DEVICES)
+            /* We don't need to check Unit#0 for OAM_IDX */
+            if (ethswctl->unit == 0)
+                return -EFAULT;
 #endif
-    case ETHSWLANPWR:
-        if (ethswctl->type == TYPE_GET)
-            ethswctl->val = pm_lan_pwr_get();
+
+            ethswctl->oam_idx_str.oam_idx = COMPAT_OAM_IDX(ethswctl->unit, ethswctl->port);
+            if (ethswctl->oam_idx_str.oam_idx == -1)
+                return -EFAULT;
+
+            if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
+                return -EFAULT;
+            return 0;
+        }
         else
-            pm_lan_pwr_set(ethswctl->val);
+        {
+            int u, p;
 
-        ethswctl->ret_val = 1;
-        if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
-            return -EFAULT;
+#if defined(DSL_DEVICES)
+            /* We only need to check Unit#1 for OAM_IDX */
+            for (u = 1; u < COMPAT_MAX_SWITCHES; u++)
+#else
+            for (u = 0; u < COMPAT_MAX_SWITCHES; u++)
+#endif
+            {
+                for (p = 0; p < COMPAT_MAX_SWITCH_PORTS; p++)
+                {
+                    if (COMPAT_OAM_IDX(u, p) == ethswctl->oam_idx_str.oam_idx)
+                        break;
+                }
 
-        return 0;
+                if (p != COMPAT_MAX_SWITCH_PORTS)
+                    break;
+            }
 
-    case ETHSWXRDPDIV:
-        if (ethswctl->type == TYPE_GET)
-            ret = xrdp_div_get(&ethswctl->val);
-        else
-            ret = xrdp_div_set(ethswctl->val);
+            if (p == COMPAT_MAX_SWITCH_PORTS)
+                return -EFAULT;
 
-        if (ret)
-            return -EFAULT;
-          
-        ethswctl->ret_val = 1;
-        if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
-            return -EFAULT;
+            ethswctl->unit = u;
+            ethswctl->port = p;
 
-        return 0;
+            if (ethswctl->oam_idx_str.map_sub_type == OAM_MAP_SUB_TYPE_TO_RDPA_IF)
+            {
+                rdpa_if index;
 
-    case ETHSWDYINGGASP:
-        if (ethswctl->type == TYPE_SET)
-            kerSysStartDyingGasp();
+                if (_port_rdpa_if_by_port(unit_port_array[u][p], &index))
+                    return -EFAULT;
 
-        ethswctl->ret_val = 1;
-        if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
-            return -EFAULT;
+                ethswctl->oam_idx_str.rdpa_if = index;
+            }
 
-        return 0;
+            if (copy_to_user(rq->ifr_data , ethswctl, sizeof(struct ethswctl_data)))
+                return -EFAULT;
+
+            return 0;
+
+        }
+#endif
+
+        return -EFAULT;
     }
 
     enet_dbgv(" dev=%s, cmd=%x(SIOCETHSWCTLOPS), unknown ops=%d u/p=%d/%d\n", NETDEV_PRIV(dev)->port->obj_name, cmd, ethswctl->op, ethswctl->unit, ethswctl->port);
@@ -4415,7 +3775,7 @@ int enet_ioctl_compat(struct net_device *dev, struct ifreq *rq, int cmd)
         {
             list_ctx ctx;
             port_cap_t port_cap;
-            port_traverse_cb fn;
+
             if (copy_from_user(ifx, rq->ifr_data, sizeof(*ifx)))
                 return -EFAULT;
 
@@ -4428,16 +3788,9 @@ int enet_ioctl_compat(struct net_device *dev, struct ifreq *rq, int cmd)
             case SIOCGPORTWANPREFERRED:
                 port_cap = PORT_CAP_WAN_PREFERRED;
                 break;
-            case SIOCGPORTLANWAN:
-                port_cap = PORT_CAP_LAN_WAN;
-                break;
             case SIOCGPORTLANONLY:
                 port_cap = PORT_CAP_LAN_ONLY;
                 break;
-            case SIOCGPORTLANALL:
-                port_cap = PORT_CAP_MAX;
-                break;
-                
             default:
                 return -EFAULT;
             }
@@ -4451,23 +3804,12 @@ int enet_ioctl_compat(struct net_device *dev, struct ifreq *rq, int cmd)
             ctx.maxlen = ifx->bufLen;
             ctx.op_code = port_cap;
             ctx.str[0] = '\0';
-            ctx.count = 0;
-                
-            if (ifx->opcode == SIOCGPORTLANALL)
-                fn = tr_ifreq_landevname_concat;
-            else
-                fn = tr_ifreq_devname_concat;
-
-            if (!port_traverse_ports(root_sw, fn, PORT_CLASS_PORT, &ctx))
+            if (!port_traverse_ports(root_sw, tr_ifreq_devname_concat, PORT_CLASS_PORT, &ctx))
             {
-                ifx->count = ctx.count;
-                if (copy_to_user(rq->ifr_data , ifx, sizeof(ifreq_ext_t)))
-                    return -EFAULT;
-
                 if (copy_to_user(ifx->stringBuf, ctx.str, ifx->bufLen))
                     return -EFAULT;
-
             }
+
             kfree(ctx.str);
 
             return 0;
@@ -4498,10 +3840,17 @@ int enet_ioctl_compat(struct net_device *dev, struct ifreq *rq, int cmd)
     case SIOCETHSWCTLOPS:
         return enet_ioctl_compat_ethswctl(dev, rq, cmd);
 
+#ifdef CONFIG_BCM_PTP_1588
+    case SIOCSHWTSTAMP:
+        return ptp_ioctl_hwtstamp_set(dev, rq);
+
+    case SIOCGHWTSTAMP:
+        return ptp_ioctl_hwtstamp_get(dev, rq);
+#endif
+
     }
 
     enet_dbgv(" dev=%s, unknown cmd=%x ...\n", NETDEV_PRIV(dev)->port->obj_name, cmd);
     return -EOPNOTSUPP;
 }
-
 

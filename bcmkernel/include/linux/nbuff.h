@@ -1,5 +1,3 @@
-#if defined(CONFIG_BCM_KF_NBUFF)
-
 #ifndef __NBUFF_H_INCLUDED__
 #define __NBUFF_H_INCLUDED__
 
@@ -50,7 +48,7 @@ written consent.
  * Implementation Note:
  *
  * One may view NBuff as a base class from which other buff types are derived.
- * Examples of derived network buffer types are sk_buff, fkbuff, wkbuff, tgbuff
+ * Examples of derived network buffer types are sk_buff, fkbuff, fpbuff, tgbuff
  *
  * A pointer to a buffer is converted to a pointer to a special (derived) 
  * network buffer type by encoding the type into the least significant 2 bits
@@ -73,6 +71,7 @@ written consent.
 #include <linux/skbuff.h>           /* include corresponding BSD style mbuf   */
 #include <bcm_pkt_lengths.h>
 #include <linux/netdevice.h>
+
 #ifdef CONFIG_BLOG
 #include <linux/blog.h>
 #endif
@@ -152,6 +151,8 @@ extern int nbuff_dbg;
 #define fkb_dbg(lvl, fmt, arg...)      do {} while(0)
 #define FKB_DBG(debug_code)     NULL_STMT
 #endif
+
+#define CC_NBUFF_FLUSH_OPTIMIZATION
 
 /* CACHE OPERATIONS */
 #define FKB_CACHE_FLUSH         0
@@ -248,7 +249,7 @@ static inline void cache_invalidate_len_outer_first(void *virt_addr, int len)
 #endif
 
 #if defined(CONFIG_OUTER_CACHE)
-	outer_spin_lock_irqsave();
+	unsigned long flags = outer_spin_lock_irqsave();
 #endif
 	/* 1st, flush & invalidate if start addr and / or end addr are not
 	 * cache line aligned */
@@ -303,7 +304,7 @@ static inline void cache_invalidate_len_outer_first(void *virt_addr, int len)
 
 	dsb();
 #if defined(CONFIG_OUTER_CACHE)
-	outer_spin_unlock_irqrestore();
+	outer_spin_unlock_irqrestore(flags);
 #endif
 
 	if ((len >= PAGE_SIZE) && (((uintptr_t)virt_addr & ~PAGE_MASK) == 0))
@@ -326,7 +327,7 @@ static inline void cache_invalidate_len(void *virt_addr, int len)
 #endif
 
 #if defined(CONFIG_OUTER_CACHE)
-	outer_spin_lock_irqsave();
+	unsigned long flags = outer_spin_lock_irqsave();
 #endif
 	/* 1st, flush & invalidate if start addr and / or end addr are not
 	 * cache line aligned */
@@ -374,7 +375,7 @@ static inline void cache_invalidate_len(void *virt_addr, int len)
 	}
 #if defined(CONFIG_OUTER_CACHE)
 	outer_sync_no_lock();
-	outer_spin_unlock_irqrestore();
+	outer_spin_unlock_irqrestore(flags);
 #else
 	dsb();
 #endif
@@ -418,7 +419,7 @@ static inline void _cache_flush_len(void *addr, int len)
 #endif
 
 #if defined(CONFIG_OUTER_CACHE)
-	outer_spin_lock_irqsave();
+	unsigned long flags = outer_spin_lock_irqsave();
 #endif
 #if defined(CONFIG_OPTIMIZED_CACHE_FLUSH)
 	/* this function has been optimized in a non-recommended way, if any
@@ -464,7 +465,7 @@ static inline void _cache_flush_len(void *addr, int len)
 	wmb();
 #endif
 #if defined(CONFIG_OUTER_CACHE)
-	outer_spin_unlock_irqrestore();
+	outer_spin_unlock_irqrestore(flags);
 #endif
 }
 
@@ -586,13 +587,13 @@ struct blog_t;
 struct net_device;
 typedef int (*HardStartXmitFuncP) (struct sk_buff *skb,
                                    struct net_device *dev);
+
 struct fkbuff;
 typedef struct fkbuff FkBuff_t;
 
 #define FKB_NULL                    ((FkBuff_t *)NULL)
 
 #include <linux/nbuff_types.h>
-#include <linux/wkbuff.h>
 
 /*
  *------------------------------------------------------------------------------
@@ -621,7 +622,6 @@ typedef struct fkbuff FkBuff_t;
 
 #define SKBUFF_2_PNBUFF(skb)        ((pNBuff_t)(skb)) /* see MUST_BE_ZERO */
 #define FKBUFF_2_PNBUFF(fkb)        PBUF_2_PNBUFF(fkb,FKBUFF_PTR)
-#define WKBUFF_2_PNBUFF(wkb)        PBUF_2_PNBUFF(wkb,WKBUFF_PTR)
 
 /*
  *------------------------------------------------------------------------------
@@ -638,7 +638,7 @@ typedef struct fkbuff FkBuff_t;
  *  skb_p = CAST_VIRT_TO_REAL_PNBUFF(pNBuff2Skb, struct sk_buff *);
  *  fkb_p = CAST_VIRT_TO_REAL_PNBUFF(pNBuff2Fkb, struct fkbuff  *);
  * or,
- *  fkb_p = PNBUFF_2_FKBUFF(pNBuff2Fkb);
+ *  fkb_p = PNBUFF_2_FKBUFF(pNBuff2Fkb);  
  *------------------------------------------------------------------------------
  */
 
@@ -648,28 +648,9 @@ typedef struct fkbuff FkBuff_t;
 #define CAST_VIRT_TO_REAL_PNBUFF(pVirtNBuff,realType) \
             ( (realType) PNBUFF_2_PBUF(pVirtNBuff) )
 
-#define PNBUFF_2_FKBUFF(pNBuff)     \
-            CAST_VIRT_TO_REAL_PNBUFF((pNBuff), struct fkbuff *)
+#define PNBUFF_2_FKBUFF(pNBuff) CAST_VIRT_TO_REAL_PNBUFF((pNBuff), struct fkbuff*)
 
-#if defined(CONFIG_BCM_WKB) && !IS_ENABLED(CONFIG_BCM_WLAN_REMOVE_INTERNAL_DEBUG)
-/* XXX: BCM_WKB_TODO: For debug only. Remove it once WKB is stabilized */
-static inline void
-wkbuff_ptr_sanity(pNBuff_t pNBuff, const char * func, int line)
-{
-    if (!((pNBuff == NULL) || IS_WKBUFF_PTR(pNBuff))) {
-        printk("XXX %s: %d: WKB_ASSERT pNBuff %p XXX\n", func, line, pNBuff);
-        WKB_ASSERT(0);
-    }
-}
-#else /* CONFIG_BCM_WLAN_REMOVE_INTERNAL_DEBUG */
-#define wkbuff_ptr_sanity(pNBuff, func, line)   do { } while(0)
-#endif /* CONFIG_BCM_WLAN_REMOVE_INTERNAL_DEBUG */
 
-#define PNBUFF_2_WKBUFF(pNBuff)		\
-({ \
-        wkbuff_ptr_sanity(pNBuff, __func__, __LINE__);	\
-        CAST_VIRT_TO_REAL_PNBUFF((pNBuff), struct wkbuff *); \
-})
 
 /*
  *------------------------------------------------------------------------------
@@ -721,22 +702,12 @@ struct fkbuff
             BE_DECL(
                 uint32_t  rx_csum_verified:1;
                 uint32_t  spdtst:1;
-                uint32_t  data_hw_recycle_capable:1;
-                uint32_t  data_hw_recycle_done:1;
-                uint32_t  svc_q_en:1; 
-                uint32_t  svc_q_id:5;   /* WAR for DHD when mark is overwitten with queue */
-                uint32_t  iq_prio:1;
-                uint32_t  reserved:1;
-                uint32_t  len:20;              /* Packet length               */
+                uint32_t  reserved:6;
+                uint32_t  len:24;              /* Packet length               */
             )
             LE_DECL(
-                uint32_t  len:20;
-                uint32_t  reserved:1;
-                uint32_t  iq_prio:1;
-                uint32_t  svc_q_id:5;   /* WAR for DHD when mark is overwitten with queue */
-                uint32_t  svc_q_en:1;
-                uint32_t  data_hw_recycle_done:1;
-                uint32_t  data_hw_recycle_capable:1;
+                uint32_t  len:24;
+                uint32_t  reserved:6;
                 uint32_t  spdtst:1;
                 uint32_t  rx_csum_verified:1;
             )
@@ -745,8 +716,14 @@ struct fkbuff
     };
 
     union {
-        uint32_t  mark;             /* Custom arg1, e.g. tag or mark field    */
+        /* only the lower 32 bit in mark is used in 64 bit system,
+         * but we delcare it as unsigned long for the ease for fcache
+         * to handle it in different architecture, since it is part
+         * of union with a dst_entry pointer */
+        unsigned long mark;             /* Custom arg1, e.g. tag or mark field    */
         void      *queue;          /* Single link list queue of FKB | SKB    */
+        void      *dst_entry;       /* rtcache entry for locally termiated pkts */
+        uint32_t       fc_ctxt; /* hybrid flow cache context              */
     };
     union {
         uint32_t    priority;       /* Custom arg2, packet priority, tx info  */
@@ -758,7 +735,7 @@ struct fkbuff
     RecycleFuncP  recycle_hook;   /* Nbuff recycle handler   */
     union {
              /* recycle hook for Clone FKB is used in DHD pointing to extra info
-	      * BE CAREFULL when using this recylce_context for free etc....  
+	      * BE CAREFULL when using this recyle_context for free etc....  
 	      */ 
 	    void *dhd_pkttag_info_p;		  
 	    unsigned long recycle_context;     /* Rx network device/channel or pool */
@@ -767,9 +744,8 @@ struct fkbuff
 
 } ____cacheline_aligned;   /* 2 cache lines wide */
 
-#define FKB_CLEAR_LEN_WORD_FLAGS(len_word) (len_word &= 0x000FFFFF)
+#define FKB_CLEAR_LEN_WORD_FLAGS(len_word) (len_word &= 0x00FFFFFF)
 
-static_assert (sizeof(FkBuff_t) == BCM_PKT_FKB_BYTES);
 
 /*
  *------------------------------------------------------------------------------
@@ -913,7 +889,7 @@ typedef enum {
 static inline uint32_t _get_master_users_(FkBuff_t * fkbM_p)
 {
     uint32_t users;
-    users = atomic_long_read(&fkbM_p->users);
+    users = atomic_read(&fkbM_p->users);
 
     FKB_AUDIT(
         if ( users == 0 )
@@ -1027,20 +1003,24 @@ static inline FkBuff_t * _get_fkb_master_ptr_(FkBuff_t * fkb_p)
  *------------------------------------------------------------------------------
  * Placement of a FKB object in the Rx DMA buffer:
  *
- * RX DMA Buffer:   |----- FKB ----|--- reserve headroom ---|---......
+ * RX DMA Buffer:   |----- FKB ----|--- reserve headroom ---|---...... 
  *                  ^              ^                        ^
  *                pFkb           pHead                    pData
- *                                                        pBuf
- *
+ *                pBuf
  *------------------------------------------------------------------------------
  */
-#define PDATA_TO_PFKBUFF(pData, headroom)   \
-            (BCM_PHEAD_TO_PFKBUFF((uint8_t *)(pData) - (headroom)))
-#define PFKBUFF_TO_PDATA(pFkb, headroom)    \
-            (BCM_PFKBUFF_TO_PHEAD(pFkb) + (headroom))
+#define PFKBUFF_PHEAD_OFFSET        sizeof(FkBuff_t)
+#define PFKBUFF_TO_PHEAD(pFkb)      ((uint8_t*)((FkBuff_t*)(pFkb) + 1))
+#define PHEAD_TO_PFKBUFF(pHead)    \
+            (FkBuff_t *)((uint8_t*)(pHead)-PFKBUFF_PHEAD_OFFSET)
 
-#define NBUFF_ALIGN_MASK_8          0x07
+#define PDATA_TO_PFKBUFF(pData,headroom)    \
+            (FkBuff_t *)((uint8_t*)(pData)-(headroom)-PFKBUFF_PHEAD_OFFSET)
+#define PFKBUFF_TO_PDATA(pFkb,headroom)     \
+            (uint8_t*)((uint8_t*)(pFkb) + PFKBUFF_PHEAD_OFFSET + (headroom))
 
+
+#define NBUFF_ALIGN_MASK_8   0x07
 pNBuff_t nbuff_align_data(pNBuff_t pNBuff, uint8_t **data_pp,
                           uint32_t len, unsigned long alignMask);
 
@@ -1147,8 +1127,20 @@ FKB_FN( fkb_dec_ref,
  * FKB object into rx buffers, when they are created. FKB objects preceeds
  * the reserved headroom.
  */
-extern void fkb_preinit(uint8_t * pBuf, RecycleFuncP recycle_hook,
-                        unsigned long recycle_context);
+static inline void fkb_preinit(uint8_t * pBuf, RecycleFuncP recycle_hook,
+                               unsigned long recycle_context)
+{
+    FkBuff_t *fkb_p = (FkBuff_t *)pBuf;
+    fkb_p->recycle_hook = recycle_hook;         /* never modified */
+    fkb_p->recycle_context = recycle_context;   /* never modified */
+
+    fkb_p->ptr = NULL;                  /* resets dirty_p, blog_p */
+    fkb_p->data = NULL;
+    fkb_p->len_word = 0;
+    fkb_p->mark = 0;
+    fkb_p->priority = 0;
+    fkb_set_ref(fkb_p, 0);
+}
 
 /*
  * Function   : fkb_init
@@ -1156,9 +1148,30 @@ extern void fkb_preinit(uint8_t * pBuf, RecycleFuncP recycle_hook,
  * network device on extract the packet from a buffer descriptor and associating
  * a FKB context to the received packet.
  */
-extern FkBuff_t *_fkb_init(uint8_t * pBuf, uint32_t headroom,
-                           uint8_t * pData, uint32_t len);
+static inline FkBuff_t * _fkb_init(uint8_t * pBuf, uint32_t headroom,
+                                   uint8_t * pData, uint32_t len)
+{
+    FkBuff_t * fkb_p = PDATA_TO_PFKBUFF(pBuf, headroom);
+    fkb_dbg( 1, "fkb_p<%px> pBuf<%px> headroom<%u> pData<%px> len<%d>",
+              fkb_p, pBuf, (int)headroom, pData, len );
 
+#if defined(CC_FKB_HEADROOM_AUDIT)
+    if ( headroom < BCM_PKT_HEADROOM )
+        printk("NBUFF: Insufficient headroom <%u>, need <%u> %-10s\n",
+               headroom, BCM_PKT_HEADROOM, __FUNCTION__);
+#endif
+
+    fkb_p->data = pData;
+    fkb_p->len_word = 0;/*clear flags */
+    fkb_p->len  = len;
+    fkb_p->ptr  = (void*)NULL;   /* resets dirty_p, blog_p */
+    fkb_p->mark = 0;
+    fkb_p->priority = 0;
+    
+    fkb_set_ref( fkb_p, 1 );
+
+    return fkb_p;
+}
 FKB_FN( fkb_init,
         FkBuff_t * fkb_init(uint8_t * pBuf, uint32_t headroom,
                             uint8_t * pData, uint32_t len),
@@ -1184,11 +1197,11 @@ FKB_FN( fkb_qinit,
         return _fkb_qinit(pBuf, headroom, pData, len, qcontext) )
 
 /*
- * Function   : fkb_release_blog
+ * Function   : fkb_release
  * Description: Release any associated blog and set ref count to 0. A fkb
  * may be released multiple times (not decrement reference count).
  */
-static inline void _fkb_release_blog(FkBuff_t * fkb_p)
+static inline void _fkb_release(FkBuff_t * fkb_p)
 {
     fkb_dbg(1, "fkb_p<%p> fkb_p->blog_p<%px>", fkb_p, fkb_p->blog_p );
 #if defined(CONFIG_BLOG)
@@ -1199,9 +1212,9 @@ static inline void _fkb_release_blog(FkBuff_t * fkb_p)
 
     fkb_set_ref( fkb_p, 0 );    /* fkb_release may be invoked multiple times */
 }
-FKB_FN( fkb_release_blog,
-        void fkb_release_blog(FkBuff_t * fkb_p),
-        _fkb_release_blog(fkb_p) )
+FKB_FN( fkb_release,
+        void fkb_release(FkBuff_t * fkb_p),
+        _fkb_release(fkb_p) )
 
 /*
  * Function   : fkb_headroom
@@ -1209,7 +1222,7 @@ FKB_FN( fkb_release_blog,
  */
 static inline int _fkb_headroom(const FkBuff_t *fkb_p)
 {
-    return (int)( (uintptr_t)(fkb_p->data) - (uintptr_t)BCM_PFKBUFF_TO_PHEAD(fkb_p) );
+    return (int)( (uintptr_t)(fkb_p->data) - (uintptr_t)(fkb_p+1) );
 }
 FKB_FN( fkb_headroom,
         int fkb_headroom(const FkBuff_t *fkb_p),
@@ -1329,26 +1342,67 @@ FKB_FN( fkb_blog,
  * (basically a FKB copy).
  *
  */
-extern FkBuff_t * _fkb_clone(FkBuff_t *fkb_p);
+static inline FkBuff_t * _fkb_clone(FkBuff_t * fkb_p)
+{
+    FkBuff_t *fkbM_p;
 
+    FKB_AUDIT( 
+        if ( smp_processor_id() )
+            printk("FKB ASSERT %s not supported on CP 1\n", __FUNCTION__); );
+
+    /* Fetch a pointer to the Master FKB */
+    fkbM_p = _get_fkb_master_ptr_( fkb_p );
+
+    if ( !is_dptr_tag_(fkbM_p->dirty_p ) && _is_in_skb_tag_(fkbM_p->ptr, fkbM_p->flags) )
+    {
+        /* FKB Alloc and copy */
+        fkbM_p = fkb_alloc( FkbMaster_e );
+        if (fkbM_p == FKB_NULL)
+        {
+            fkb_dbg(1, "fkb_clone FKB fkb_alloc failure");
+            return FKB_NULL;
+        }
+        fkb_set_ref(fkbM_p, 1);
+
+        fkbM_p->data = PFKBUFF_TO_PDATA(fkbM_p, BCM_PKT_HEADROOM);
+
+        fkbM_p->len_word = fkb_p->len_word;
+        fkbM_p->mark = fkb_p->mark;
+        fkbM_p->priority = fkb_p->priority;
+        fkbM_p->dirty_p = _to_dptr_from_kptr_(fkbM_p->data + fkbM_p->len);
+
+        memcpy(fkbM_p->data, fkb_p->data, fkb_p->len);
+
+        fkb_dbg(1, "fkbM_p<%p> ---> fkb_p<%p>", fkbM_p, fkb_p );
+
+        return fkbM_p;
+    }
+    else
+    {
+        FkBuff_t *fkbC_p = fkb_alloc( FkbCloned_e );  /* Allocate FKB from Cloned pool */
+
+        if ( unlikely(fkbC_p != FKB_NULL) )
+        {
+            fkb_inc_ref( fkbM_p );
+            fkbC_p->master_p   = fkbM_p;
+            fkbC_p->ptr   = fkbM_p->ptr;
+
+            fkbC_p->data       = fkbM_p->data;
+            fkbC_p->len_word   = fkbM_p->len_word;
+            fkbC_p->mark       = fkbM_p->mark;
+            fkbC_p->priority   = fkbM_p->priority;
+        }
+
+        fkb_dbg(1, "fkbC_p<%p> ---> fkbM_p<%p>", fkbC_p, fkbM_p );
+
+        return fkbC_p;       /* May be null */
+    }
+}
 FKB_FN( fkb_clone,
         FkBuff_t * fkb_clone(FkBuff_t * fkbM_p),
         return _fkb_clone(fkbM_p) )
 
 extern void fkb_flush(FkBuff_t * fkb_p, uint8_t * data_p, int len, int cache_op);
-
-
-#if defined(CONFIG_BCM_WKB)
-/*
- *------------------------------------------------------------------------------
- *  WKB: Wireless Kernel Buffers placed directly into Rx DMA Buffer
- *  Refer: wkbuff.h
- *------------------------------------------------------------------------------
- */
-void dev_kfree_wkb_thread(wkbuff_t * wkb);
-void dev_kfree_wkb_thread_bulk(wkbuff_t *head, wkbuff_t *tail, uint32_t len);
-#endif /* ! CONFIG_BCM_WKB */
-
 
 /*
  *------------------------------------------------------------------------------
@@ -1363,7 +1417,7 @@ static inline void nbuff_set_##MEMBER(pNBuff_t pNBuff, TYPE MEMBER) \
     void * pBuf = PNBUFF_2_PBUF(pNBuff);                                       \
     if ( IS_SKBUFF_PTR(pNBuff) )                                               \
         ((struct sk_buff *)pBuf)->MEMBER = MEMBER;                             \
-    /* else if IS_WKBUFF_PTR, else if IS_TGBUFF_PTR */                         \
+    /* else if IS_FPBUFF_PTR, else if IS_TGBUFF_PTR */                         \
     else                                                                       \
         ((FkBuff_t *)pBuf)->MEMBER = MEMBER;                                   \
 }
@@ -1375,7 +1429,7 @@ static inline TYPE nbuff_get_##MEMBER(pNBuff_t pNBuff)                         \
     void * pBuf = PNBUFF_2_PBUF(pNBuff);                                       \
     if ( IS_SKBUFF_PTR(pNBuff) )                                               \
         return (TYPE)(((struct sk_buff *)pBuf)->MEMBER);                       \
-    /* else if IS_WKBUFF_PTR, else if IS_TGBUFF_PTR */                         \
+    /* else if IS_FPBUFF_PTR, else if IS_TGBUFF_PTR */                         \
     else                                                                       \
         return (TYPE)(((FkBuff_t *)pBuf)->MEMBER);                             \
 }
@@ -1509,7 +1563,7 @@ static inline uint8_t * nbuff_push(pNBuff_t pNBuff, uint32_t len)
     void * pBuf = PNBUFF_2_PBUF(pNBuff);
     if ( IS_SKBUFF_PTR(pNBuff) )
         data = skb_push(((struct sk_buff *)pBuf), len);
-    /* else if IS_WKBUFF_PTR, else if IS_TGBUFF_PTR */
+    /* else if IS_FPBUFF_PTR, else if IS_TGBUFF_PTR */
     else
         data = fkb_push((FkBuff_t*)pBuf, len);
     fkb_dbg(1, "pNBuff<%px> pBuf<%px> data<%px> len<%u>",
@@ -1527,7 +1581,7 @@ static inline uint8_t * nbuff_pull(pNBuff_t pNBuff, uint32_t len)
     void * pBuf = PNBUFF_2_PBUF(pNBuff);
     if ( IS_SKBUFF_PTR(pNBuff) )
         data = skb_pull(((struct sk_buff *)pBuf), len);
-    /* else if IS_WKBUFF_PTR, else if IS_TGBUFF_PTR */
+    /* else if IS_FPBUFF_PTR, else if IS_TGBUFF_PTR */
     else
         data = fkb_pull((FkBuff_t *)pBuf, len);
     fkb_dbg(1, "pNBuff<%px> pBuf<%px> data<%px> len<%u>",
@@ -1546,7 +1600,7 @@ static inline uint8_t * nbuff_put(pNBuff_t pNBuff, uint32_t len)
     void * pBuf = PNBUFF_2_PBUF(pNBuff);
     if ( IS_SKBUFF_PTR(pNBuff) )
         tail = skb_put(((struct sk_buff *)pBuf), len);
-    /* else if IS_WKBUFF_PTR, else if IS_TGBUFF_PTR */
+    /* else if IS_FPBUFF_PTR, else if IS_TGBUFF_PTR */
     else
         tail = fkb_put((FkBuff_t *)pBuf, len);
     fkb_dbg(1, "pNBuff<%px> pBuf<%px> tail<%px> len<%u>",
@@ -1554,13 +1608,11 @@ static inline uint8_t * nbuff_put(pNBuff_t pNBuff, uint32_t len)
     return tail;
 }
 
+#ifdef CONFIG_BCM_SKB_FREE_THREAD
+extern void dev_kfree_skb_thread(struct sk_buff *skb);
+#endif
 extern void nbuff_free_ex(pNBuff_t pNBuff, int in_thread);
-static inline void nbuff_free(pNBuff_t pNBuff)
-{
-    nbuff_free_ex(pNBuff, 1);
-}
-
-extern void nbuff_free_pktlist(pNBuff_t head, pNBuff_t tail, uint32_t len);
+extern void nbuff_free(pNBuff_t pNBuff);
 
 /*
  * Function   : nbuff_unshare
@@ -1594,88 +1646,6 @@ static inline pNBuff_t nbuff_unshare(pNBuff_t pNBuff)
     return pNBuff;
 }
 
- /* Function   : nbuff_is_shared
- * Description: check if there are more than one references to the data buffer
- * associated with the network buffer
- */
-static inline bool nbuff_is_shared(pNBuff_t pNBuff)
-{
-    if ( IS_SKBUFF_PTR(pNBuff) )
-    {
-        struct sk_buff *skb_p = PNBUFF_2_SKBUFF(pNBuff);
-        return (skb_shared(skb_p) || skb_cloned(skb_p));
-    }
-    else
-    {
-        FkBuff_t *fkb_p = PNBUFF_2_FKBUFF(pNBuff);
-        if ( unlikely(_is_fkb_cloned_pool_(fkb_p)) )     /* Cloned FKB */
-            return atomic_long_read(&(fkb_p->master_p->users)) > 1;
-        else
-            return atomic_long_read(&fkb_p->users) > 1;
-    }
-}
-
- /* Function   : nbuff_is_hw_recycle_capable
- * Description: check if the data buffer associated with the network buffer
- * can be recycled by HW/Accelerator 
- */
-static inline bool nbuff_is_hw_recycle_capable(pNBuff_t pNBuff)
-{
-    if ( IS_SKBUFF_PTR(pNBuff) )
-    {
-        struct sk_buff *skb_p = PNBUFF_2_SKBUFF(pNBuff);
-
-        if(skb_p->recycle_flags & SKB_DATA_HW_RECYCLE_CAPABLE)
-            return true;
-    }
-    else
-    {
-        FkBuff_t *fkb_p = PNBUFF_2_FKBUFF(pNBuff);
-        if(fkb_p->data_hw_recycle_capable)
-            return true;
-    }
-    return false;
-}
-
-/* Function   : nbuff_is_mark_hw_recycle_done
- * Description:  Mark the network buffer to indicate the associated data buffer
- * is recyled by HW/Accelerator, i.e after this data buffer should not be 
- * accessed any more
- */
-static inline void nbuff_mark_hw_recycle_done(pNBuff_t pNBuff)
-{
-    if ( IS_SKBUFF_PTR(pNBuff) )
-    {
-        struct sk_buff *skb_p = PNBUFF_2_SKBUFF(pNBuff);
-        skb_p->recycle_flags |= SKB_DATA_HW_RECYCLE_DONE;
-    }
-    else
-    {
-        FkBuff_t *fkb_p = PNBUFF_2_FKBUFF(pNBuff);
-        fkb_p->data_hw_recycle_done=1;
-    }
-}
-
-/* Function   : nbuff_data_hw_recycle_prep
- * Description:  If data buffer associated with the netwrok buffer is capable  
- * HW recyle  then free th network buffer now and the data buffer will be
- * recycled by HW/Accelerator later 
- */
-static inline bool nbuff_data_hw_recycle_prep(pNBuff_t pNBuff)
-{
-    if(nbuff_is_hw_recycle_capable(pNBuff) && !nbuff_is_shared(pNBuff))
-    {
-        nbuff_mark_hw_recycle_done(pNBuff);
-        /*this will free only skb or fkb structure */
-        nbuff_free(pNBuff);
-        return true;
-    }
-    return false;
-
-    /*TODO do we need an optimized version of this i.e reduce number of skbuff/fkbuff checks
-     * or the compiler otimization is good enough */
-}
-
 /*
  * Function   : nbuff_invalidate_headroom
  * Description: invalidate datacache lines of memory prefixing "data" pointer.
@@ -1703,8 +1673,8 @@ static inline void nbuff_invalidate_headroom(pNBuff_t pNBuff, uint8_t * data)
         if ( _is_fkb_cloned_pool_(fkb_p) )
             fkb_p = fkb_p->master_p;
 
-        inv_len =  data - BCM_PFKBUFF_TO_PHEAD(fkb_p) - L1_CACHE_BYTES;
-        fkb_flush(fkb_p, BCM_PFKBUFF_TO_PHEAD(fkb_p), inv_len, FKB_CACHE_INV);
+        inv_len =  data - PFKBUFF_TO_PHEAD(fkb_p) - L1_CACHE_BYTES;
+        fkb_flush(fkb_p, PFKBUFF_TO_PHEAD(fkb_p), inv_len, FKB_CACHE_INV); 
     }
     fkb_dbg(1, " len<%d>", inv_len);
     fkb_dbg(2, "<<");
@@ -1712,7 +1682,6 @@ static inline void nbuff_invalidate_headroom(pNBuff_t pNBuff, uint8_t * data)
 
 extern void nbuff_flush(pNBuff_t pNBuff, uint8_t * data, int len);
 extern void nbuff_flushfree(pNBuff_t pNBuff);
-extern void nbuff_invalidatefree(pNBuff_t pNBuff);
 
 /*
  * Function   : nbuff_xlate
@@ -1735,7 +1704,7 @@ static inline struct sk_buff * nbuff_xlate( pNBuff_t pNBuff )
 
     if ( IS_SKBUFF_PTR(pNBuff) )
         return (struct sk_buff *)pBuf;
-    /* else if IS_WKBUFF_PTR, else if IS_TGBUFF_PTR */
+    /* else if IS_FPBUFF_PTR, else if IS_TGBUFF_PTR */
     else
         return fkb_xlate( (FkBuff_t *)pBuf );
 }
@@ -1816,24 +1785,4 @@ static inline void dump_pkt(const char * fname, uint8_t * pBuf, uint32_t len)
 #define DUMP_PKT(pBuf,len)      do {} while(0)
 #endif
 
-/*
- *------------------------------------------------------------------------------
- * SECTION: nbuff_xlate_to_XXX: Translation of nbuff_type for data packets
- *------------------------------------------------------------------------------
- */
-
-/* Translate a pNBuff (SKB|WKB) to FKB */
-extern pNBuff_t     nbuff_xlate_to_fkb(pNBuff_t pNBuff);
-
-
-/*
- *------------------------------------------------------------------------------
- * SECTION: Telemetry BCM_SCORE
- *------------------------------------------------------------------------------
- */
-
-typedef int (*bcm_score_qstat_wlan_func_t)(void *);
-extern bcm_score_qstat_wlan_func_t	bcm_score_qstat_wlan_nic_func;
-extern bcm_score_qstat_wlan_func_t	bcm_score_qstat_wlan_nic_set_egress_ts;
 #endif  /* defined(__NBUFF_H_INCLUDED__) */
-#endif /* CONFIG_BCM_KF_NBUFF */

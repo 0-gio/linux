@@ -56,55 +56,6 @@ static int port_lport_init(mac_dev_t *mac_dev)
     return 0;
 }
 
-static int port_lport_read_status(mac_dev_t *mac_dev, mac_status_t *mac_status)
-{
-    uint32_t port_id = mac_dev->mac_id;
-    lport_port_cfg_s port_cfg = {};
-    lport_flow_ctrl_cfg_s flow_ctrl = {};
-    uint8_t rx_enable, tx_enable;
-
-    if (lport_get_port_rxtx_enable(port_id, &rx_enable, &tx_enable))
-    {
-        printk("Failed to get status for lport mac %d\n", port_id);
-        return -1;
-    }
-
-    if (lport_get_port_configuration(port_id, &port_cfg))
-    {
-        printk("Failed to get configuration for lport mac %d\n", port_id);
-        return -1;
-    }
-
-    if (lport_get_pause_configuration(port_id, &flow_ctrl))
-    {
-        printk("Failed to get flow ctrl for lport mac %d\n", port_id);
-        return -1;
-    }
-
-    mac_status->link = rx_enable && tx_enable;
-
-    if (port_cfg.speed == LPORT_RATE_10MB)
-        mac_status->speed = MAC_SPEED_10;
-    else if (port_cfg.speed== LPORT_RATE_100MB)
-        mac_status->speed = MAC_SPEED_100;
-    else if (port_cfg.speed== LPORT_RATE_1000MB)
-        mac_status->speed = MAC_SPEED_1000;
-    else if (port_cfg.speed== LPORT_RATE_2500MB)
-        mac_status->speed = MAC_SPEED_2500;
-    else if (port_cfg.speed== LPORT_RATE_10G)
-        mac_status->speed = MAC_SPEED_10000;
-    else
-        mac_status->speed = MAC_SPEED_UNKNOWN;
-
-    if (mac_status->speed != MAC_SPEED_UNKNOWN)
-        mac_status->duplex = MAC_DUPLEX_FULL;
-
-    mac_status->pause_rx = flow_ctrl.rx_pause_en ? 1 : 0;
-    mac_status->pause_tx = flow_ctrl.tx_pause_en ? 1 : 0;
-
-    return 0;
-}
-
 static int port_lport_enable(mac_dev_t *mac_dev)
 {
     uint32_t port_id = mac_dev->mac_id;
@@ -208,9 +159,6 @@ static int port_lport_cfg_set(mac_dev_t *mac_dev, mac_cfg_t *mac_cfg)
         printk("Failed to set configuration for lport mac %d\n", port_id);
         return -1;
     }
-    
-    if (port_cfg.speed != LPORT_RATE_UNKNOWN)
-        mac_dev->stats_refresh_interval = mac_dev_get_stats_refresh_interval(mac_dev, 48, 40, mac_cfg->speed);
 
     return 0;
 }
@@ -265,14 +213,11 @@ static int port_lport_pause_set(mac_dev_t *mac_dev, int rx_enable, int tx_enable
     return 0;
 }
 
-static mac_stats_t cached_stats[LPORT_NUM_OF_PORTS];
-
 static int port_lport_stats_get(mac_dev_t *mac_dev, mac_stats_t *mac_stats)
 {
     uint32_t port_id = mac_dev->mac_id;
     lport_rx_stats_s rx_stats;
     lport_tx_stats_s tx_stats;
-    mac_stats_t *cached;
 
     if (lport_stats_get_rx(port_id, &rx_stats))
     {
@@ -286,65 +231,62 @@ static int port_lport_stats_get(mac_dev_t *mac_dev, mac_stats_t *mac_stats)
         return -1;
     }
 
-    cached = &cached_stats[port_id];
-    cached->rx_byte += rx_stats.GRXBYT + rx_stats.GRXRBYT;
-    cached->rx_packet += rx_stats.GRXPOK;
-    cached->rx_frame_64 += rx_stats.GRX64;
-    cached->rx_frame_65_127 += rx_stats.GRX127;
-    cached->rx_frame_128_255 += rx_stats.GRX255;
-    cached->rx_frame_256_511 += rx_stats.GRX511;
-    cached->rx_frame_512_1023 += rx_stats.GRX1023;
-    cached->rx_frame_1024_1518 += rx_stats.GRX1518;
-    cached->rx_frame_1519_mtu += rx_stats.GRX2047 + rx_stats.GRX4095 +
+    mac_stats->rx_byte = rx_stats.GRXBYT + rx_stats.GRXRBYT;
+    mac_stats->rx_packet = rx_stats.GRXPOK;
+    mac_stats->rx_frame_64 = rx_stats.GRX64;
+    mac_stats->rx_frame_65_127 = rx_stats.GRX127;
+    mac_stats->rx_frame_128_255 = rx_stats.GRX255;
+    mac_stats->rx_frame_256_511 = rx_stats.GRX511;
+    mac_stats->rx_frame_512_1023 = rx_stats.GRX1023;
+    mac_stats->rx_frame_1024_1518 = rx_stats.GRX1518;
+    mac_stats->rx_frame_1519_mtu = rx_stats.GRX2047 + rx_stats.GRX4095 +
         rx_stats.GRX9216 + rx_stats.GRX16383;
-    cached->rx_multicast_packet += rx_stats.GRXMCA;
-    cached->rx_broadcast_packet += rx_stats.GRXBCA;
-    cached->rx_unicast_packet += rx_stats.GRXUCA;
-    cached->rx_alignment_error += rx_stats.GRXALN;
-    cached->rx_frame_length_error += rx_stats.GRXFLR;
-    cached->rx_code_error += rx_stats.GRXFRERR;
-    cached->rx_carrier_sense_error += rx_stats.GRXFCR;
-    cached->rx_fcs_error += rx_stats.GRXFCS;
-    cached->rx_undersize_packet += rx_stats.GRXUND;
-    cached->rx_oversize_packet += rx_stats.GRXOVR;
-    cached->rx_fragments += rx_stats.GRXFRG;
-    cached->rx_jabber += rx_stats.GRXJBR;
-    cached->rx_overflow += rx_stats.GRXTRFU;
-    cached->rx_control_frame += rx_stats.GRXCF;
-    cached->rx_pause_control_frame += rx_stats.GRXPF;
-    cached->rx_unknown_opcode += rx_stats.GRXUO;
-    cached->tx_byte += tx_stats.GTXBYT;
-    cached->tx_packet += tx_stats.GTXPOK;
-    cached->tx_frame_64 += tx_stats.GTX64;
-    cached->tx_frame_65_127 += tx_stats.GTX127;
-    cached->tx_frame_128_255 += tx_stats.GTX255;
-    cached->tx_frame_256_511 += tx_stats.GTX511;
-    cached->tx_frame_512_1023 += tx_stats.GTX1023;
-    cached->tx_frame_1024_1518 += tx_stats.GTX1518;
-    cached->tx_frame_1519_mtu += tx_stats.GTX2047 + tx_stats.GTX4095 +
+    mac_stats->rx_multicast_packet = rx_stats.GRXMCA;
+    mac_stats->rx_broadcast_packet = rx_stats.GRXBCA;
+    mac_stats->rx_unicast_packet = rx_stats.GRXUCA;
+    mac_stats->rx_alignment_error = rx_stats.GRXALN;
+    mac_stats->rx_frame_length_error = rx_stats.GRXFLR;
+    mac_stats->rx_code_error = rx_stats.GRXFRERR;
+    mac_stats->rx_carrier_sense_error = rx_stats.GRXFCR;
+    mac_stats->rx_fcs_error = rx_stats.GRXFCS;
+    mac_stats->rx_undersize_packet = rx_stats.GRXUND;
+    mac_stats->rx_oversize_packet = rx_stats.GRXOVR;
+    mac_stats->rx_fragments = rx_stats.GRXFRG;
+    mac_stats->rx_jabber = rx_stats.GRXJBR;
+    mac_stats->rx_overflow = rx_stats.GRXTRFU;
+    mac_stats->rx_control_frame = rx_stats.GRXCF;
+    mac_stats->rx_pause_control_frame = rx_stats.GRXPF;
+    mac_stats->rx_unknown_opcode = rx_stats.GRXUO;
+    mac_stats->tx_byte = tx_stats.GTXBYT;
+    mac_stats->tx_packet = tx_stats.GTXPOK;
+    mac_stats->tx_frame_64 = tx_stats.GTX64;
+    mac_stats->tx_frame_65_127 = tx_stats.GTX127;
+    mac_stats->tx_frame_128_255 = tx_stats.GTX255;
+    mac_stats->tx_frame_256_511 = tx_stats.GTX511;
+    mac_stats->tx_frame_512_1023 = tx_stats.GTX1023;
+    mac_stats->tx_frame_1024_1518 = tx_stats.GTX1518;
+    mac_stats->tx_frame_1519_mtu = tx_stats.GTX2047 + tx_stats.GTX4095 +
         tx_stats.GTX9216 + tx_stats.GTX16383;
-    cached->tx_fcs_error += tx_stats.GTXFCS;
-    cached->tx_multicast_packet += tx_stats.GTXMCA;
-    cached->tx_broadcast_packet += tx_stats.GTXBCA;
-    cached->tx_unicast_packet += tx_stats.GTXUCA;
-    cached->tx_total_collision += tx_stats.GTXNCL;
-    cached->tx_jabber_frame += tx_stats.GTXJBR;
-    cached->tx_oversize_frame += tx_stats.GTXOVR;
-    cached->tx_undersize_frame += tx_stats.GTXRPKT;
-    cached->tx_fragments_frame += tx_stats.GTXFRG;
-    cached->tx_error += tx_stats.GTXERR;
-    cached->tx_underrun += tx_stats.GTXUFL;
-    cached->tx_excessive_collision += tx_stats.GTXXCL;
-    cached->tx_late_collision += tx_stats.GTXLCL;
-    cached->tx_single_collision += tx_stats.GTXSCL;
-    cached->tx_multiple_collision += tx_stats.GTXMCL;
-    cached->tx_pause_control_frame += tx_stats.GTXPF;
-    cached->tx_deferral_packet += tx_stats.GTXDFR;
-    cached->tx_excessive_deferral_packet += tx_stats.GTXEDF;
-    cached->tx_control_frame += tx_stats.GTXCF;
-    cached->tx_fifo_errors += tx_stats.GTXUFL;
-
-    memcpy(mac_stats, cached, sizeof(mac_stats_t));
+    mac_stats->tx_fcs_error = tx_stats.GTXFCS;
+    mac_stats->tx_multicast_packet = tx_stats.GTXMCA;
+    mac_stats->tx_broadcast_packet = tx_stats.GTXBCA;
+    mac_stats->tx_unicast_packet = tx_stats.GTXUCA;
+    mac_stats->tx_total_collision = tx_stats.GTXNCL;
+    mac_stats->tx_jabber_frame = tx_stats.GTXJBR;
+    mac_stats->tx_oversize_frame = tx_stats.GTXOVR;
+    mac_stats->tx_undersize_frame = tx_stats.GTXRPKT;
+    mac_stats->tx_fragments_frame = tx_stats.GTXFRG;
+    mac_stats->tx_error = tx_stats.GTXERR;
+    mac_stats->tx_underrun = tx_stats.GTXUFL;
+    mac_stats->tx_excessive_collision = tx_stats.GTXXCL;
+    mac_stats->tx_late_collision = tx_stats.GTXLCL;
+    mac_stats->tx_single_collision = tx_stats.GTXSCL;
+    mac_stats->tx_multiple_collision = tx_stats.GTXMCL;
+    mac_stats->tx_pause_control_frame = tx_stats.GTXPF;
+    mac_stats->tx_deferral_packet = tx_stats.GTXDFR;
+    mac_stats->tx_excessive_deferral_packet = tx_stats.GTXEDF;
+    mac_stats->tx_control_frame = tx_stats.GTXCF;
+    mac_stats->tx_fifo_errors = tx_stats.GTXUFL;
 
     return 0;
 }
@@ -385,8 +327,6 @@ static int port_lport_stats_clear(mac_dev_t *mac_dev)
         return -1;
     }
 
-    memset(&cached_stats[port_id], 0, sizeof(cached_stats[0]));
-
     return 0;
 }
 
@@ -415,6 +355,8 @@ static int port_lport_drv_init(mac_drv_t *mac_drv)
         printk("Failed to initialize the lport driver\n");
         return -1;
     }
+
+    mac_drv->initialized = 1;
 
     return 0;
 }
@@ -453,67 +395,6 @@ static int port_lport_loopback_set(mac_dev_t *mac_dev, mac_loopback_t loopback_s
     return 0;
 }
 
-static int port_lport_loopback_get(mac_dev_t *mac_dev, mac_loopback_t *op)
-{
-    uint32_t port_id = mac_dev->mac_id;
-    lport_port_cfg_s port_cfg = {};
-
-    if (lport_get_port_configuration(port_id, &port_cfg))
-    {
-        printk("Failed to get configuration for lport mac %d\n", port_id);
-        return -1;
-    }
-
-    *op =  (port_cfg.local_loopback) ? MAC_LOOPBACK_LOCAL : MAC_LOOPBACK_NONE;
-
-    return 0;
-}
-
-static int port_lport_ipg_set(mac_dev_t *mac_dev, int ipg)
-{
-    uint32_t port_id = mac_dev->mac_id;
-    lport_port_cfg_s port_cfg = {};
-
-    if (ipg < 8 || ipg > 127)
-    {
-        printk("LPORT[%d]: Valid IPG range is 8 .. 127!\n", mac_dev->mac_id);
-        return 0;
-    }
-
-    if (lport_get_port_configuration(port_id, &port_cfg))
-    {
-        printk("Failed to get configuration for lport mac %d\n", port_id);
-        return -1;
-    }
-    
-    port_cfg.average_igp = ipg;
-    
-    if (lport_set_port_configuration(port_id, &port_cfg))
-    {
-        printk("Failed to set configuration for lport mac %d\n", port_id);
-        return -1;
-    }
-
-    printk("lport[%d] set ipg to %d bytes\n", port_id, port_cfg.average_igp);
-    return 0;
-}
-
-static int port_lport_ipg_get(mac_dev_t *mac_dev, int *ipg)
-{
-    uint32_t port_id = mac_dev->mac_id;
-    lport_port_cfg_s port_cfg = {};
-
-    if (lport_get_port_configuration(port_id, &port_cfg))
-    {
-        printk("Failed to get configuration for lport mac %d\n", port_id);
-        return -1;
-    }
-    
-    *ipg = port_cfg.average_igp;
-
-    return 0;
-}
-
 static int port_lport_dt_priv(const dt_handle_t handle, int mac_id, void **priv)
 {
     uint32_t mux_sel = PORT_UNAVAIL;
@@ -541,7 +422,14 @@ static int port_lport_dt_priv(const dt_handle_t handle, int mac_id, void **priv)
             mux_sel = PORT_XFI;
             break;
         case PHY_MII_TYPE_SGMII:
-            mux_sel = PORT_SGMII;
+#ifdef CONFIG_BCM_FTTDP_G9991
+                mux_sel = PORT_SGMII;
+#else
+            if (dt_is_valid(phy_handle))
+                mux_sel = PORT_SGMII_AN_SLAVE;
+            else
+                mux_sel = PORT_SGMII_AN_IEEE_CL37;
+#endif
             break;
         default:
             break;
@@ -557,7 +445,6 @@ mac_drv_t mac_drv_lport =
     .mac_type = MAC_TYPE_LPORT,
     .name = "LPORT",
     .init = port_lport_init,
-    .read_status = port_lport_read_status,
     .enable = port_lport_enable,
     .disable = port_lport_disable,
     .cfg_get = port_lport_cfg_get,
@@ -572,9 +459,6 @@ mac_drv_t mac_drv_lport =
     .dev_del = port_lport_dev_del,
     .drv_init = port_lport_drv_init,
     .loopback_set = port_lport_loopback_set,
-    .loopback_get = port_lport_loopback_get,
-    .ipg_set = port_lport_ipg_set,
-    .ipg_get = port_lport_ipg_get,
     .dt_priv = port_lport_dt_priv,
 };
 

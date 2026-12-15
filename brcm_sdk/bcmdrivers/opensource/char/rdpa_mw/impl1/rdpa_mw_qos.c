@@ -27,7 +27,13 @@
 * :>
 */
 
-#include "rdpa_mw_arch.h"
+#if defined(RDP_SIM)
+#include "pktrunner_rdpa_sim.h"
+#else
+#include "bcm_OS_Deps.h"
+#include "bcmenet_common.h"
+#endif
+
 #include "rdpa_mw_qos.h"
 
 #define PBIT_VAL_MAX 7

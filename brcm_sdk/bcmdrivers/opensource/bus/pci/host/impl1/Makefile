@@ -4,13 +4,15 @@
 #
 
 PCIE_HCD_PATH=$(BRCMDRIVERS_DIR)/opensource/bus/pci/host/impl1
-ccflags-y += -I. -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
-ccflags-y += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc
-ccflags-y += -I$(PCIE_HCD_PATH)
+EXTRA_CFLAGS += -I. -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PRIV_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc
+EXTRA_CFLAGS += -I$(PCIE_HCD_PATH)
 
-obj-pcie-hcd-$(CONFIG_BCM_PCIE_HCD)        += pcie_hcd.o pcie_wlep.o bcm_pcie.o
-obj-pcie-hcd-$(CONFIG_BCM_PCIE_963XX_HC)   += pcie-bcm963xx.o pcie_phy.o
+
+obj-pcie-hcd-$(CONFIG_BCM_PCIE_HCD)        += pcie_hcd.o
+obj-pcie-hcd-$(CONFIG_BCM_963XX_PCIE_HC)   += pcie-bcm963xx.o
+obj-pcie-hcd-$(CONFIG_BCM_947XX_PCIE_HC)   += pcie-bcm947xx.o
 obj-pcie-hcd-$(CONFIG_BCM_PCIE_VCD)        += pcie-vcore.o
 
 MODULE_OBJS += $(obj-pcie-hcd-y) $(obj-pcie-hcd-m)

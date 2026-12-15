@@ -31,7 +31,6 @@
 #include <linux/leds.h>
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/version.h>
@@ -63,11 +62,10 @@ struct bca_legacy_led legacy_leds[] = {
     {.consumer_name = "voip2-ok-led", .led_name = kLedVoip2, .led_type = kLedOK},
     {.consumer_name = "voip2-fail-led", .led_name = kLedVoip2, .led_type = kLedFail},
     {.consumer_name = "pots-led", .led_name = kLedPots, .led_type = kLedOK},
+    {.consumer_name = "dect-led", .led_name = kLedDect, .led_type = kLedOK},
     {.consumer_name = "wl0-led", .led_name = kLedWL0, .led_type = kLedOK},
     {.consumer_name = "wl1-led", .led_name = kLedWL1, .led_type = kLedOK},
     {.consumer_name = "usb-led", .led_name = kLedUSB, .led_type = kLedOK},
-    {.consumer_name = "usb1-led", .led_name = kLedUSB1, .led_type = kLedOK},
-    {.consumer_name = "usb2-led", .led_name = kLedUSB2, .led_type = kLedOK},
     {.consumer_name = "sim-led", .led_name = kLedSim, .led_type = kLedOK},
     {.consumer_name = "sim-itms-led", .led_name = kLedSimITMS, .led_type = kLedOK},
     {.led_name = kLedEnd}, 
@@ -144,8 +142,6 @@ static int bca_led_ctrl(BOARD_LED_NAME led_name, BOARD_LED_STATE led_state)
     led = find_led_device_by_led_name(led_name, kLedOK);
     if (!led)
         return -ENODEV;
-    if(led->brightness_set == NULL || led->blink_set == NULL)
-        return -ENODEV;
 
     led_fail = find_led_device_by_led_name(led_name, kLedFail);
 
@@ -162,12 +158,12 @@ static int bca_led_ctrl(BOARD_LED_NAME led_name, BOARD_LED_STATE led_state)
         led->brightness_set(led, LED_ON);
         break;
     case kLedStateFail:
-        if(led_fail && led_fail->brightness_set != NULL )
+        if(led_fail)
         {
             led_fail->brightness_set(led, LED_ON);
             break;
         } /* If fail led does not defined use slow blink */
-         __attribute__((__fallthrough__));
+        __attribute__((fallthrough));
     case kLedStateSlowBlinkContinues:
         delay_ms_off = 500;
         delay_ms_on = 500;

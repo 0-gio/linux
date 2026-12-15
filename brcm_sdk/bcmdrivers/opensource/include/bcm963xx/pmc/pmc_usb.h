@@ -1,7 +1,7 @@
 /*
-<:copyright-BRCM:2013:DUAL/GPL:standard
+<:copyright-BRCM:2013:DUAL/GPL:standard 
 
-   Copyright (c) 2013 Broadcom
+   Copyright (c) 2013 Broadcom 
    All Rights Reserved
 
 Unless you and Broadcom execute a separate written software license
@@ -24,7 +24,7 @@ this software in any way with any other Broadcom software provided
 under a license other than the GPL, without Broadcom's express prior
 written consent.
 
-:>
+:> 
 */
 
 #ifndef PMC_USB_H
@@ -36,12 +36,6 @@ enum{
     PMC_USB_HOST_20,
     PMC_USB_HOST_30,
     PMC_USB_DEVICE,
-    PMC_USB_PORT_0,
-    PMC_USB_PORT_1,
-    PMC_USB_PORT_2_P0,
-    PMC_USB_PORT_2_P1,
-    PMC_USB_PORT_3_P0,
-    PMC_USB_PORT_3_P1,
     PMC_USB_MAX
 };
 

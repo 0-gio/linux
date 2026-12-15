@@ -13,7 +13,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 39 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 39 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -25,7 +25,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 38 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 38 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -36,14 +36,10 @@
 
 
 &mdio_sf2 {
-   /* Port PHY mapping:
-        port_imp -8#0- port_gphy <---> phy_gphy
-                  ##1- port_rgmii <--> phy_rgmii
-     */
-	phy_gphy {
+	phy_ge:8 {
 		status = "okay";
 	};
-	phy_rgmii {
+	phy_rgmii:rgmii {
 		reg = <24>;
 		status = "okay";
 	};
@@ -55,11 +51,11 @@
 	pinctrl-1 = <&rgmii_pins>; 
 
 	ports {
-		port_gphy {
-			phy-handle = <&phy_gphy>;
+		port0@0 {
+			phy-handle = <&phy_ge>;
 			status = "okay";
 		};
-		port_rgmii {
+		port1@1 {
 			phy-handle = <&phy_rgmii>;
 			mii-pinctrl-state = "rgmii";
 			phy-mode = "rgmii";

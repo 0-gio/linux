@@ -25,7 +25,7 @@
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_conntrack_seqadj.h>
 #include <linux/netfilter/nf_conntrack_rtsp.h>
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
 #include <linux/iqos.h>
 #endif
 
@@ -331,7 +331,7 @@ static int expect_rtsp_channel(struct sk_buff *skb, unsigned int protoff, struct
 		ret = nat_rtsp_channel(skb, protoff, ct, ctinfo, portoff, portlen,
 				       rtp_exp, delta);
 	} else {		/* Conntrack only */
-		if (NF_CT_EXPECT_RELATED(rtp_exp) == 0) {
+		if (nf_ct_expect_related(rtp_exp) == 0) {
 			pr_debug("nf_ct_rtsp: expect RTP ");
 			nf_ct_dump_tuple(&rtp_exp->tuple);
 		} else
@@ -380,8 +380,8 @@ static int expect_rtsp_channel2(struct sk_buff *skb, unsigned int protoff, struc
 		ret = nat_rtsp_channel2(skb, protoff, ct, ctinfo, portoff, portlen,
 				   	rtp_exp, rtcp_exp, dash, delta);
 	} else {		/* Conntrack only */
-		if (NF_CT_EXPECT_RELATED(rtp_exp) == 0) {
-			if (NF_CT_EXPECT_RELATED(rtcp_exp) == 0) {
+		if (nf_ct_expect_related(rtp_exp) == 0) {
+			if (nf_ct_expect_related(rtcp_exp) == 0) {
 				pr_debug("nf_ct_rtsp: expect RTP ");
 				nf_ct_dump_tuple(&rtp_exp->tuple);
 				pr_debug("nf_ct_rtsp: expect RTCP ");
@@ -609,7 +609,7 @@ static int help(struct sk_buff *skb, unsigned int protoff,
 		while(get_next_client_port(tcpdata, tpoff, tplen,
 					   &portoff, &portlen,
 					   &rtpport, &rtcpport, &dash)) {
-			int ret=0, delta=0;
+			int ret=0, delta;
 
 			if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
 			   	   &ct->tuplehash[!dir].tuple.dst.u3,
@@ -668,7 +668,7 @@ static int help(struct sk_buff *skb, unsigned int protoff,
 
             /* register the RTP ports with ingress QoS classifier */
             pr_debug("\n RTP Port = %d, RTCP Port = %d\n", rtpport, rtcpport);
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
             iqos_add_L4port(IPPROTO_UDP, rtpport, IQOS_ENT_DYN, IQOS_PRIO_HIGH);
             iqos_add_L4port(IPPROTO_UDP, rtcpport, IQOS_ENT_DYN, IQOS_PRIO_HIGH);
 #endif
@@ -702,7 +702,7 @@ static int help(struct sk_buff *skb, unsigned int protoff,
 		while(get_next_dest_ipport(tcpdata, tpoff, tplen,
 					   &destoff, &destlen, &dest,
 					   &portoff, &portlen, &rtpport, nf_ct_l3num(ct))) {
-			int ret = 0, delta = 0;
+			int ret = 0, delta;
 
 			/* Process the port part */
 			if (memcmp(&ct->tuplehash[dir].tuple.src.u3,
@@ -728,7 +728,7 @@ static int help(struct sk_buff *skb, unsigned int protoff,
             
             /* register the RTP ports with ingress QoS classifier */
             pr_debug("\n RTP Port = %d\n", rtpport);
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
             iqos_add_L4port(IPPROTO_UDP, rtpport, IQOS_ENT_DYN, IQOS_PRIO_HIGH);
 #endif
 
@@ -861,7 +861,7 @@ static void nf_conntrack_rtsp_fini(void)
 			nf_conntrack_helper_unregister(&rtsp[i][j]);
 		}
 		
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
         /* unregister the RTSP ports with ingress QoS classifier */
 		iqos_rem_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT );
 #endif
@@ -900,8 +900,7 @@ static int __init nf_conntrack_rtsp_init(void)
 				sprintf(tmpname, "rtsp");
 			else
 				sprintf(tmpname, "rtsp-%d", ports[i]);
-			strncpy(rtsp[i][j].name, tmpname, NF_CT_HELPER_NAME_LEN);
-			rtsp[i][j].name[NF_CT_HELPER_NAME_LEN-1]='\0'; 
+			strncpy(rtsp[i][j].name, tmpname, NF_CT_HELPER_NAME_LEN); 
 
 			pr_debug("nf_ct_rtsp: registering helper for port %d\n",
 			       	 ports[i]);
@@ -913,7 +912,7 @@ static int __init nf_conntrack_rtsp_init(void)
 				return ret;
 			}
 		}
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
     /* register the RTSP ports with ingress QoS classifier */
     iqos_add_L4port( IPPROTO_TCP, ports[i], IQOS_ENT_STAT, IQOS_PRIO_HIGH );
 #endif

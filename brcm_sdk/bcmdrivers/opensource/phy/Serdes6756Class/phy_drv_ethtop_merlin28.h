@@ -1,14 +1,19 @@
 #ifndef MERLIN_HOST_H
 #define MERLIN_HOST_H
 
+#define SERDES_CORE_BASE            0x000000
+#define SERDES_CORE_OFFSET          0x080000
+#define SERDES_INDIR_ACC_CNTRL_BASE 0x080100
+#define SERDES_MISC_REG_BASE        0x080000
 #define SERDES_REG_OFFSET           0x000000
 
-#define MERLIN_REVID           0x000
-#define MERLIN_CTRL            0x014
-#define MERLIN_STATUS          0x018
-#define MERLIN_INDIR_ACC_CNTRL 0x100
-#define MERLIN_INDIR_ACC_ADDR  0x004
-#define MERLIN_INDIR_ACC_MASK  0x008
+#define MERLIN_REVID           0x82000
+#define MERLIN_CTRL            0x82014
+#define MERLIN_STATUS          0x82018
+#define MERLIN_APD_CTRL        0x000C
+#define MERLIN_INDIR_ACC_CNTRL 0x82100
+#define MERLIN_INDIR_ACC_ADDR  0x82004
+#define MERLIN_INDIR_ACC_MASK  0x82008
 
 //cross check with vlib/host_sim_model.v
 #define MERLIN_SERDES_CTRL_TESTSEL_OFFSET      20

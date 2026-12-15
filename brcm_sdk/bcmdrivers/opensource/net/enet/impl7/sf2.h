@@ -45,7 +45,6 @@ void sf2_pseudo_mdio_switch_write(int page, int reg, void *data_in, int len);
 
 extern enetx_port_t *sf2_sw;       /* 1st SF2 switch */
 extern enetx_port_t *sf2_sw_ext;   /* 2nd SF2 switch */
-extern enetx_port_t *nb_sw_ext;    /* external non-brcm switch */
 extern uint32_t sf2_unit_bmap;
 
 extern sw_ops_t port_sf2_sw;
@@ -65,7 +64,7 @@ int ioctl_extsw_que_map(struct ethswctl_data *e);
 int ioctl_extsw_cosq_port_mapping(struct ethswctl_data *e);
 int ioctl_extsw_pcp_to_priority_mapping(struct ethswctl_data *e);
 int ioctl_extsw_pid_to_priority_mapping(struct ethswctl_data *e);
-int ioctl_extsw_set_multiport_address(int unit, const uint8_t *addr);
+int ioctl_extsw_set_multiport_address(int unit, uint8_t *addr);
 int ioctl_extsw_que_mon(struct ethswctl_data *e);
 int ioctl_extsw_maclmt(struct ethswctl_data *e);
 int ioctl_extsw_prio_control(struct ethswctl_data *e);
@@ -77,7 +76,7 @@ int ioctl_extsw_port_shaper_config(struct ethswctl_data *e);
 int ioctl_extsw_cfp(struct ethswctl_data *e);    /* in sf2_cfp.c */
 void extsw_set_mac_address(enetx_port_t *port);
 
-#define IS_UNIT_SF2(u)  (((unsigned int)(u)<MAX_SWITCHES)&&(sf2_unit_bmap & (1 << (u))))
+#define IS_UNIT_SF2(u)  (sf2_unit_bmap & (1 << (u)))
 
 #endif
 

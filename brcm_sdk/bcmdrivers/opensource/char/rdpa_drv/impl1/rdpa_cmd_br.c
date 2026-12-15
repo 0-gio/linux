@@ -41,9 +41,7 @@
 #include <linux/bcm_log.h>
 #include "rdpa_types.h"
 #include "rdpa_api.h"
-#if defined(CONFIG_RNR_BRIDGE_SUPPORT)
 #include "rdpa_ag_bridge.h"
-#endif
 #include "rdpa_drv.h"
 #include "rdpa_cmd_br.h"
 
@@ -92,12 +90,7 @@ int rdpa_cmd_br_ioctl(unsigned long arg)
     int ret = 0;
     bdmf_error_t rc = BDMF_ERR_OK;
 
-    if(copy_from_user(&br_para, userBr_p, sizeof(rdpa_drv_ioctl_br_t)))
-    {
-	
-        CMD_BR_LOG_DEBUG("copy_from_user_failed\n");
-        return RDPA_DRV_ERROR;
-    }
+    copy_from_user(&br_para, userBr_p, sizeof(rdpa_drv_ioctl_br_t));
 
     CMD_BR_LOG_DEBUG("RDPA BRIDGE CMD(%d)", br_para.cmd);
 
@@ -171,11 +164,7 @@ ioctl_exit:
     }
 
     bdmf_unlock();
-    if(copy_to_user(userBr_p, &br_para, sizeof(rdpa_drv_ioctl_br_t)))
-    {
-        CMD_BR_LOG_DEBUG("copy_from_user_failed\n");
-        rc=RDPA_DRV_ERROR;
-    }
+    copy_to_user(userBr_p, &br_para, sizeof(rdpa_drv_ioctl_br_t));
 
     return ret;
 }

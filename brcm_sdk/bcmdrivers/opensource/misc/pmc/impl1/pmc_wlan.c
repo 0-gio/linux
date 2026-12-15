@@ -35,60 +35,42 @@ written consent.
 #include "shared_utils.h"
 
 #define MAX_WLAN_PMB_ADDR   8
-#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756) || defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
 #define MAX_WLAN_UNIT       2
-#elif defined(CONFIG_BCM963178) || defined(CONFIG_BCM96855)
+#elif defined(CONFIG_BCM963178) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96855)
 #define MAX_WLAN_UNIT       1
-#else
-#error "pmc_wlan is not supported"
 #endif
 
-#ifndef PMB_ADDR_WLAN0_PHY1
-#define PMB_ADDR_WLAN0_PHY1 -1
-#define PMB_ADDR_WLAN0_PHY2 -1
-#endif
-
-#ifndef PMB_ADDR_WLAN1_PHY1
-#define PMB_ADDR_WLAN1_PHY1 -1
-#define PMB_ADDR_WLAN1_PHY2 -1
-#endif
 
 static int pmc_wlan_pmb_addr[][MAX_WLAN_PMB_ADDR]= {
-#if (MAX_WLAN_UNIT == 2)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
 	{ PMB_ADDR_WLAN0, PMB_ADDR_WLAN0_PHY1, PMB_ADDR_WLAN0_PHY2, -1},
 	{ PMB_ADDR_WLAN1, PMB_ADDR_WLAN1_PHY1, PMB_ADDR_WLAN1_PHY2, -1},
-#else
+#elif defined(CONFIG_BCM963178) || defined(CONFIG_BCM96855)
 	{ PMB_ADDR_WLAN0, PMB_ADDR_WLAN0_PHY1, PMB_ADDR_WLAN0_PHY2, -1},
+#elif defined(CONFIG_BCM96878)
+	{ PMB_ADDR_WLAN0, -1},
 #endif
 };
 
 #if defined(CONFIG_BCM_UBUS_DECODE_REMAP)
 int pmc_wlan_ubus_mport[MAX_WLAN_UNIT] = {
 	UBUS_PORT_ID_WIFI,
-#if (MAX_WLAN_UNIT == 2)
+#if defined(CONFIG_BCM947622) || defined(CONFIG_BCM96756)
 	UBUS_PORT_ID_WIFI1,
-#endif /* MAX_WLAN_UNIT = 2 */
+#endif /* CONFIG_BCM947622 */
 };
 #endif /* CONFIG_BCM_UBUS_DECODE_REMAP */
-
-#if defined(CONFIG_BCM_UBUS4_DCM) && defined(UBUS_PORT_ID_MLO)
-int pmc_mlo_ubus_mport[MAX_WLAN_UNIT] = {
-	UBUS_PORT_ID_MLO,
-#if (MAX_WLAN_UNIT == 2)
-	UBUS_PORT_ID_MLO1,
-#endif /* MAX_WLAN_UNIT = 2 */
-};
-#endif /* CONFIG_BCM_UBUS4_DCM && UBUS_PORT_ID_MLO */
-
-
-void pcm_wlan_power_init(void);
 
 int pmc_wlan_power_up(int unit)
 {
 	int *wlan_pmb_addr, addr, i, rc = 0;
+#if defined(CONFIG_BCM947622)
+	BPCM_CLKRST_CONTROL control;
+#endif
 
 	if (unit >= MAX_WLAN_UNIT) {
-		printk("%s invalid unit %d!\n", __FUNCTION__, unit);
+		printk("pmc_wlan_power_up invalid unit %d!\n", unit);
 		return -1;
 	}
 
@@ -109,7 +91,6 @@ int pmc_wlan_power_up(int unit)
 #if defined(CONFIG_BCM947622)
 	/* Workaround for A0: turn on the WLAN RF clock */
 	if (UtilGetChipRev() == 0xa0) {
-		BPCM_CLKRST_CONTROL control;
 		rc = ReadBPCMRegister(PMB_ADDR_CHIP_CLKRST, CLKRSTBPCMRegOffset(clkrst_control), &control.Reg32); 
 		if (unit == 0)
 			control.Bits.wl0_rf_enable = 1;
@@ -119,18 +100,8 @@ int pmc_wlan_power_up(int unit)
 	}
 #endif
 
-#if defined(CONFIG_BCM_UBUS4_DCM)
-	ubus_cong_threshold_wr(pmc_wlan_ubus_mport[unit], 0);
-#if defined(UBUS_PORT_ID_MLO)
-	ubus_cong_threshold_wr(pmc_mlo_ubus_mport[unit], 0);
-#endif
-#endif
-
 #if defined(CONFIG_BCM_UBUS_DECODE_REMAP)
-	ubus_master_remap_port(pmc_wlan_ubus_mport[unit]);
-#if defined(UBUS_PORT_ID_MLO)
-	ubus_master_remap_port(pmc_mlo_ubus_mport[unit]);
-#endif
+    ubus_master_remap_port(pmc_wlan_ubus_mport[unit]);
 #endif
 
 	return rc; 
@@ -139,7 +110,9 @@ int pmc_wlan_power_up(int unit)
 int pmc_wlan_power_down(int unit)
 {
 	int *wlan_pmb_addr, addr, i, rc = 0;
-
+#if defined(CONFIG_BCM947622)
+	BPCM_CLKRST_CONTROL control;
+#endif
 	if (unit >= MAX_WLAN_UNIT) {
 		printk("pmc_wlan_power_down invalid unit %d!\n", unit);
 		return -1;
@@ -147,7 +120,6 @@ int pmc_wlan_power_down(int unit)
 #if defined(CONFIG_BCM947622)
 	/* turn off the WLAN RF clock */
 	if (UtilGetChipRev() == 0xa0) {
-		BPCM_CLKRST_CONTROL control;
 		rc = ReadBPCMRegister(PMB_ADDR_CHIP_CLKRST, CLKRSTBPCMRegOffset(clkrst_control), &control.Reg32); 
 		if (unit == 0)
 			control.Bits.wl0_rf_enable = 0;

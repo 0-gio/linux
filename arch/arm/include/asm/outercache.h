@@ -1,9 +1,21 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * arch/arm/include/asm/outercache.h
  *
  * Copyright (C) 2010 ARM Ltd.
  * Written by Catalin Marinas <catalin.marinas@arm.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
  */
 
 #ifndef __ASM_OUTERCACHE_H
@@ -28,11 +40,11 @@ struct outer_cache_fns {
 	void (*write_sec)(unsigned long, unsigned);
 	void (*configure)(const struct l2x0_regs *);
 #if defined(CONFIG_BCM_KF_L2CACHE_OPTIMIZATION)
-	void (*_spin_lock_irqsave)(void);
-	void (*spin_unlock_irqrestore)(void);
+	unsigned long (*spin_lock_irqsave)(void);
+	void (*spin_unlock_irqrestore)(unsigned long flags);
 	void (*sync_no_lock)(void);
-	void (*flush_line_no_lock)(unsigned long x);
-	void (*inv_line_no_lock)(unsigned long x);
+	void (*flush_line_no_lock)(unsigned long);
+	void (*inv_line_no_lock)(unsigned long);
 #endif
 };
 
@@ -110,14 +122,14 @@ static inline void outer_resume(void)
 		outer_cache.resume();
 }
 #if defined(CONFIG_BCM_KF_L2CACHE_OPTIMIZATION)
-static inline void outer_spin_lock_irqsave(void)
+static inline unsigned long outer_spin_lock_irqsave(void)
 {
-	outer_cache._spin_lock_irqsave();
+	return outer_cache.spin_lock_irqsave();
 }
 
-static inline void outer_spin_unlock_irqrestore(void)
+static inline void outer_spin_unlock_irqrestore(unsigned long flags)
 {
-	outer_cache.spin_unlock_irqrestore();
+	outer_cache.spin_unlock_irqrestore(flags);
 }
 
 static inline void outer_sync_no_lock(void)

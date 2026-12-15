@@ -49,13 +49,15 @@ static inline int page_ref_count(struct page *page)
 #define NON_CLASSIFIED_PAGEMASK  ((BIT(NR_PAGEFLAGS) - 1) & ~(BIT(PG_compound)))
 #endif
 
-#define DBG_TRC(args...) \
+#define DBG_TRC(args...) do { \
 	if (IS_ENABLED(CONFIG_AVM_PAGE_STATISTICS_DEBUG)) \
-		{ pr_info(args); }
+		pr_info(args); \
+} while (0)
 
-#define DBG_LIST(args...) \
+#define DBG_LIST(args...) do { \
 	if (IS_ENABLED(CONFIG_AVM_PAGE_STATISTICS_DEBUG_NON_FREE_PAGES)) \
-		{ pr_info(args); }
+		pr_info(args); \
+} while (0)
 
 static atomic_t lock_memstat;
 
@@ -134,7 +136,7 @@ static void add_to_page_scorelist(struct _avm_pagealloc_score_table *score_table
 		pr_err("%s: warning: invalid order=%u\n", __func__, order);
 		return;
 	}
-	if ((current_pc == 0)) {
+	if (current_pc == 0) {
 		/*--- pr_err("warning: no current_pc order=%u\n", order); ---*/
 		increase_page_sum(&score_table->pagealloc_score[order][0], refcnt);
 		return;
@@ -241,12 +243,10 @@ static inline unsigned int __mark_continues_free(unsigned int free,
 						 mem_count_t table[],
 						 unsigned int max_entries)
 {
-	if (free == 0) {
+	if (free == 0)
 		return free;
-	}
-	if (free >= max_entries) {
+	if (free >= max_entries)
 		free = max_entries - 1;
-	}
 	table[free]++;
 	return 0;
 }
@@ -265,9 +265,8 @@ static void display_page_scorelist(struct seq_file *file,
 
 	for (order = 0; order < (MAX_ORDER + 1); order++) {
 		score = &score_table->pagealloc_score[order][0];
-		if ((score[0].sum == 0) && (score[1].sum == 0)) {
+		if ((score[0].sum == 0) && (score[1].sum == 0))
 			continue;
-		}
 		sseq_printf(file, "%s%s-Pages order=%u  (%u KiB):\n", prefix,
 			    order ? "Head" : "Single", order, 4 << order);
 		for (i = 0; i < ARRAY_SIZE(score_table->pagealloc_score[0]);
@@ -275,9 +274,8 @@ static void display_page_scorelist(struct seq_file *file,
 			score = &score_table->pagealloc_score[order][i];
 
 			if (score->sum == 0) {
-				if (i == 0) {
+				if (i == 0)
 					continue;
-				}
 				break;
 			}
 			sum += (unsigned int)score->sum << order;
@@ -286,8 +284,9 @@ static void display_page_scorelist(struct seq_file *file,
 				snprintf(txt, sizeof(txt), " [refcnt>1: pages=%5u (%6u KiB)]",
 					 (unsigned int)score->refcnt_more_than_one << order,
 					 ((unsigned int)score->refcnt_more_than_one << order) * 4);
-			} else
+			} else {
 				txt[0] = 0;
+			}
 
 			if (order == 0) {
 				sseq_printf(file, "[%3u] %5u (%6u KiB)%s %pS\n", i,
@@ -329,9 +328,8 @@ static inline int is_free_page(struct page *page)
 {
 	if ((page_mapcount(page) | (page->mapping != NULL) |
 	     (page_ref_count(page) != 0) |
-	     (page->flags & PAGE_FLAGS_CHECK_AT_FREE))) {
+	     (page->flags & PAGE_FLAGS_CHECK_AT_FREE)))
 		return 0;
-	}
 	return 1;
 }
 /**
@@ -342,9 +340,8 @@ static void add_pagetype_field(unsigned int page_flags,
 	unsigned int i = 0;
 
 	while (page_flags) {
-		if (page_flags & 0x01) {
+		if (page_flags & 0x01)
 			flag_statistic[i] += (1 << order);
-		}
 		i++;
 		page_flags >>= 1;
 	}
@@ -365,9 +362,8 @@ static int save_page_cmp(struct page *dst, unsigned long *last_pc, struct page *
 	if ((dst->flags == act->flags) &&
 	    (compound_order(dst) == compound_order(act)) &&
 	    (page_ref_count(dst) == page_ref_count(act)) &&
-	    (*last_pc == act_pc)) {
+	    (*last_pc == act_pc))
 		ret = 0;
-	}
 	memcpy(dst, act, sizeof(*dst));
 	*last_pc = act_pc;
 
@@ -383,7 +379,7 @@ static int check_memmap_page_reserved(void)
 	pg_data_t *pgdat;
 	void *memmap_start, *memmap_end;
 	struct page *pagememmap_start, *pagememmap_end;
-	unsigned long pfnmemmap_start, pfnmemmap_end;
+	unsigned long pfnmemmap_start = 0, pfnmemmap_end = 0;
 
 	for (pgdat = first_online_pgdat(); pgdat;
 	     pgdat = next_online_pgdat(pgdat)) {
@@ -448,9 +444,8 @@ static void avm_page_statistic_print(struct seq_file *file, bool _complete)
 	unsigned long current_pc, last_pc = 0;
 	int point_flag = 0, gap_flag = 0;
 
-	if (atomic_add_return(1, &lock_memstat) > 1) {
+	if (atomic_add_return(1, &lock_memstat) > 1)
 		return;
-	}
 	memset(&last_page, -1, sizeof(last_page));
 	memset(pagealloc_score_table, 0, sizeof(pagealloc_score_table));
 	memset(pmemstat, 0, sizeof(struct _avm_memory_statistic));
@@ -480,11 +475,10 @@ static void avm_page_statistic_print(struct seq_file *file, bool _complete)
 			pfn = pgdat->node_start_pfn + page_count;
 			if (!pfn_valid(pfn)) {
 				/*--- es kann gaps in der page struct-Table geben, da auch der memory gaps enthalten kann ! ---*/
-				if (gap_flag == 0) {
+				if (gap_flag == 0)
 					DBG_TRC("gaps at page #%u\n", page_count);
-				} else if (gap_flag == 1) {
+				else if (gap_flag == 1)
 					DBG_TRC("...\n");
-				}
 				gap_flag++;
 				continue;
 			}
@@ -519,11 +513,10 @@ static void avm_page_statistic_print(struct seq_file *file, bool _complete)
 				continue;
 			}
 			current_pc = avm_get_page_current_pc(page);
-			if (save_page_cmp(&last_page, &last_pc, page)) {
+			if (save_page_cmp(&last_page, &last_pc, page))
 				point_flag = 0;
-			} else {
+			else
 				point_flag++;
-			}
 			if (PageHead(page)) {
 				order = compound_order(page);
 				if (order > MAX_ORDER) {
@@ -637,12 +630,10 @@ static void avm_page_statistic_print(struct seq_file *file, bool _complete)
 		sum_pages += pgdat->node_spanned_pages;
 	}
 	/*------------ Ausgabe -------------*/
-	if (_complete) {
+	if (_complete)
 		sseq_printf(file, "Free pages statistic\n");
-	}
-	if (_complete) {
+	if (_complete)
 		sseq_printf(file, "Count([KiB]): on-LRU   free    Buddy Sum( max)\n");
-	}
 	buddy_pages = 0;
 	for (i = 1; i < MAX_MEMORY_FREE_STATISTIC; i++) {
 		n_order = (i & ~((1 << ffs(i)) - 1)) == 0 ? ffs(i) : 0;

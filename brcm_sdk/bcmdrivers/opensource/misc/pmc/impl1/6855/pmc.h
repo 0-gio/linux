@@ -152,5 +152,6 @@ typedef struct Pmc {
     PmbBus pmb;                         /* 0x20100 */
 } Pmc;
 
+#define PCMBUS_PHYS_BASE            0x83010A00
 #define AVS_MODE                    0xff80262c
 #endif

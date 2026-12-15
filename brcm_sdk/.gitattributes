@@ -18,4 +18,3 @@ Coverage filter=gu-artifact binary
 BinaryBuilder filter=gu-artifact binary
 RegsFinder filter=gu-artifact binary
 
-/bcmdrivers/opensource/phy/xflow/include/soc/mcm/memregs.h filter=gu-artifact

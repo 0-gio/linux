@@ -59,7 +59,7 @@
 
 #define MII_ECD_CABLE_LEN 0xc2
 
-int brcm_cable_diag_run(phy_dev_t *phy_dev);
+int brcm_cable_diag_run(phy_dev_t *phy_dev, int *result, int *pair_len);
 int brcm_read_status(phy_dev_t *phy_dev);
 int brcm_read_status_rgmii_ib_override(phy_dev_t *phy_dev);
 
@@ -79,9 +79,6 @@ int brcm_rdb_write(phy_dev_t *phy_dev, uint16_t reg, uint16_t val);
 int brcm_egphy_read(phy_dev_t *phy_dev, uint16_t reg, uint16_t *val);
 int brcm_egphy_write(phy_dev_t *phy_dev, uint16_t reg, uint16_t val);
 
-int brcm_egphy_mdix_mode_set(phy_dev_t *phy_dev, phy_mdix_t mdix_mode);
-int brcm_egphy_mdix_mode_get(phy_dev_t *phy_dev, phy_mdix_t *mdix_mode);
-int brcm_egphy_mdix_status_get(phy_dev_t *phy_dev, phy_mdix_t *mdix_mode);
 int brcm_egphy_force_auto_mdix_set(phy_dev_t *phy_dev, int enable);
 int brcm_egphy_force_auto_mdix_get(phy_dev_t *phy_dev, int *enable);
 
@@ -101,19 +98,11 @@ int brcm_ephy_eee_get(phy_dev_t *phy_dev, int *enable);
 int brcm_ephy_eee_set(phy_dev_t *phy_dev, int enable);
 int brcm_ephy_eee_resolution_get(phy_dev_t *phy_dev, int *enable);
 
-int brcm_egphy_rx_short_ipg_en(phy_dev_t *phy_dev);
-
 int brcm_shadow_18_read(phy_dev_t *phy_dev, uint16_t reg, uint16_t *val);
 int brcm_shadow_18_write(phy_dev_t *phy_dev, uint16_t reg, uint16_t val);
 int brcm_shadow_1c_read(phy_dev_t *phy_dev, uint16_t reg, uint16_t *val);
 int brcm_shadow_1c_write(phy_dev_t *phy_dev, uint16_t reg, uint16_t val);
 
-int brcm_shadow_18_ext_pkt_len_set(phy_dev_t *phy_dev, int enable);
-int brcm_shadow_18_ext_pkt_len_get(phy_dev_t *phy_dev, int *enable);
-
-int brcm_shadow_18_mdix_mode_set(phy_dev_t *phy_dev, phy_mdix_t mdix_mode);
-int brcm_shadow_18_mdix_mode_get(phy_dev_t *phy_dev, phy_mdix_t *mdix_mode);
-int brcm_shadow_18_mdix_status_get(phy_dev_t *phy_dev, phy_mdix_t *mdix_mode);
 int brcm_shadow_18_force_auto_mdix_set(phy_dev_t *phy_dev, int enable);
 int brcm_shadow_18_force_auto_mdix_get(phy_dev_t *phy_dev, int *enable);
 
@@ -127,9 +116,8 @@ int brcm_shadow_rgmii_init(phy_dev_t *phy_dev);
 int brcm_loopback_set(phy_dev_t *phy_dev, int enable, phy_speed_t speed);
 int brcm_loopback_get(phy_dev_t *phy_dev, int *enable, phy_speed_t *speed);
 
-int brcm_egphy_eee_mode_set(phy_dev_t *phy_dev, int autogreeen);
 
-#define IsC45Phy(phy) (phy->phy_drv && phy->phy_drv->phy_type == PHY_TYPE_EXT3)
+#define IsC45Phy(phy) (phy->phy_drv->phy_type == PHY_TYPE_EXT3)
 
 static inline int phy_bus_c45_read32(phy_dev_t *phy_dev, uint32_t reg32, uint16_t *val_p)
 {

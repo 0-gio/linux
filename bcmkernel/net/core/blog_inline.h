@@ -53,6 +53,6 @@
 #endif
 
 #define blog_error(fmt, arg...)                                         \
-    printk( CLRerr "BLOG ERROR [%s: %d]: " fmt CLRnl, __FUNCTION__, __LINE__, ##arg)
+    printk( CLRerr "BLOG ERROR %s :" fmt CLRnl, __FUNCTION__, ##arg)
 
 #endif /* _BLOG_INLINE_H_ */

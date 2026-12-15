@@ -10,7 +10,7 @@
     |         arc: | TODO |
     |         arm: | TODO |
     |       arm64: | TODO |
-    |        csky: |  ok  |
+    |         c6x: | TODO |
     |       h8300: | TODO |
     |     hexagon: | TODO |
     |        ia64: | TODO |
@@ -20,13 +20,14 @@
     |       nds32: | TODO |
     |       nios2: | TODO |
     |    openrisc: | TODO |
-    |      parisc: |  ok  |
+    |      parisc: | TODO |
     |     powerpc: |  ok  |
-    |       riscv: |  ok  |
-    |        s390: |  ok  |
+    |       riscv: | TODO |
+    |        s390: | TODO |
     |          sh: | TODO |
     |       sparc: | TODO |
     |          um: | TODO |
+    |   unicore32: | TODO |
     |         x86: |  ok  |
     |      xtensa: | TODO |
     -----------------------

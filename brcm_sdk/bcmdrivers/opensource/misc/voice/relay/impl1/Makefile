@@ -4,7 +4,7 @@
 
 obj-$(CONFIG_BCM_VOICE_RELAY)	+= pstn-relay.o
 
-ccflags-y += -Werror -Wfatal-errors
+EXTRA_CFLAGS += -Werror -Wfatal-errors
 
 clean:
 	rm -f core *.ko *.o *.a *.s

@@ -31,6 +31,8 @@
 #include <linux/module.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
+#include <bcm_pinmux.h>
+#include <boardparms.h>
 #include <board.h>
 #include "bcm63xx-i2stdm.h"
 
@@ -38,33 +40,15 @@
 #define MCLK_RATIO		(params_rate(params)<=48000 ? 8 : 1)
 #define MCLK_RATIO_FACTOR	2
 
-static int playback_hw_params(struct snd_pcm_substream *substream,
+static int tlv320dac3203_hw_params(struct snd_pcm_substream *substream,
 			struct snd_pcm_hw_params *params)
 {
-	int ret;
-	unsigned int width = 32;
-	unsigned int channels;
-#if !defined(CONFIG_SND_SOC_MAPLEGROVE)
+	int ret = 0;
 	unsigned int mclk; 
-#endif
-	unsigned int mask  = I2S_TDM_VALID_SLOT_MASK | I2S_BIT_PER_SLOT_MASK;
-
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
+	struct snd_soc_dai *codec_dai = rtd->codec_dai;
 	struct device *dev = rtd->card->dev;
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
-#if !defined(CONFIG_SND_SOC_MAPLEGROVE)
-	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
-#endif
 
-	channels = params_channels(params);
-	ret = snd_soc_dai_set_tdm_slot(cpu_dai, mask, mask, channels, width);
-	if (ret < 0) {
-		dev_err(dev, "%s Failed to set cpu dai tdm time slot.\n",
-		__func__);
-		return ret;
-	}
-
-#if !defined(CONFIG_SND_SOC_MAPLEGROVE)
 	mclk = params_rate(params)*SCLK_BIT_PER_CHANNEL*
 			2*MCLK_RATIO*MCLK_RATIO_FACTOR;
 
@@ -76,21 +60,19 @@ static int playback_hw_params(struct snd_pcm_substream *substream,
 			__func__);
 		return ret;
 	}
-#endif
-
 	return 0;
 }
 
-static int capture_hw_params(struct snd_pcm_substream *substream,
+static int tlv320adc5140_hw_params(struct snd_pcm_substream *substream,
 			struct snd_pcm_hw_params *params)
 {
-	int ret;
+	int ret = 0,slots = 8;
 	unsigned int width = 32;
 	unsigned int mask = I2S_TDM_VALID_SLOT_MASK | I2S_BIT_PER_SLOT_MASK;
 	unsigned int channels;
 	struct snd_soc_pcm_runtime *rtd = substream->private_data;
-	struct snd_soc_dai *cpu_dai = asoc_rtd_to_cpu(rtd, 0);
-	struct snd_soc_dai *codec_dai = asoc_rtd_to_codec(rtd, 0);
+	struct snd_soc_dai *cpu_dai = rtd->cpu_dai;
+	struct snd_soc_dai *codec_dai = rtd->codec_dai;
 	struct device *dev = rtd->card->dev;
 
 	channels = params_channels(params);
@@ -101,7 +83,7 @@ static int capture_hw_params(struct snd_pcm_substream *substream,
 		return ret;
 	}
 
-	ret = snd_soc_dai_set_tdm_slot(codec_dai, mask, mask, channels, width);
+	ret = snd_soc_dai_set_tdm_slot(codec_dai, mask, mask, slots, width);
 	if (ret < 0) {
 		dev_err(dev, "%s Failed to set codec dai tdm time slot.\n",
 			__func__);
@@ -111,74 +93,44 @@ static int capture_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static struct snd_soc_ops playback_ops = {
-	.hw_params = playback_hw_params,
+static struct snd_soc_ops tlv320dac3203_ops = {
+	.hw_params = tlv320dac3203_hw_params,
 };
 
-static struct snd_soc_ops capture_ops = {
-	.hw_params = capture_hw_params,
+static struct snd_soc_ops tlv320adc5140_ops = {
+	.hw_params = tlv320adc5140_hw_params,
 };
-
-#if defined(CONFIG_SND_SOC_MAPLEGROVE)
-SND_SOC_DAILINK_DEFS(tas2563,
-	DAILINK_COMP_ARRAY(COMP_CPU("merritt-cpu-dai")),
-	DAILINK_COMP_ARRAY(COMP_CODEC("tas2563.0-0048", "tas2563-hifi")),
-	DAILINK_COMP_ARRAY(COMP_PLATFORM("ff802080.bcm63xx-i2s")));
-
-SND_SOC_DAILINK_DEFS(tlv320adc5120,
-	DAILINK_COMP_ARRAY(COMP_CPU("merritt-cpu-dai")),
-	DAILINK_COMP_ARRAY(COMP_CODEC("tlv320adc5120.0-004e", "tlv320adc5120-hifi")),
-	DAILINK_COMP_ARRAY(COMP_PLATFORM("ff802080.bcm63xx-i2s")));
-#else //for other sound card
-SND_SOC_DAILINK_DEFS(tlv320dac3203,
-	DAILINK_COMP_ARRAY(COMP_CPU("merritt-cpu-dai")),
-#if defined(CONFIG_BCM963146)
-	DAILINK_COMP_ARRAY(COMP_CODEC("tlv320dac3203.1-0018", "tlv320dac3203-hifi")),
-#else
-	DAILINK_COMP_ARRAY(COMP_CODEC("tlv320dac3203.0-0018", "tlv320dac3203-hifi")),
-#endif
-	DAILINK_COMP_ARRAY(COMP_PLATFORM("ff802080.bcm63xx-i2s")));
-
-SND_SOC_DAILINK_DEFS(tlv320adc5140,
-	DAILINK_COMP_ARRAY(COMP_CPU("merritt-cpu-dai")),
-#if defined(CONFIG_BCM963146) 
-	DAILINK_COMP_ARRAY(COMP_CODEC("tlv320adc5140.1-004e", "tlv320adc5140-hifi")),
-#else
-	DAILINK_COMP_ARRAY(COMP_CODEC("tlv320adc5140.0-004e", "tlv320adc5140-hifi")),
-#endif
-	DAILINK_COMP_ARRAY(COMP_PLATFORM("ff802080.bcm63xx-i2s")));
-#endif //end of other sound card
 
 static struct snd_soc_dai_link bcm63xx_soc_card_dai[] = 
 {
 	{
 		.name		= "Maple Speaker",
 		.stream_name	= "Playback",
-		.ops		= &playback_ops,
-#if defined(CONFIG_SND_SOC_MAPLEGROVE)
-		SND_SOC_DAILINK_REG(tas2563),
+		.platform_name	= "ff802080.bcm63xx-i2s",
+		.cpu_dai_name	= "merritt-cpu-dai",
+		.codec_dai_name	= "tlv320dac3203-hifi",
+#if defined(CONFIG_BCM96756)
+		.codec_name	= "tlv320dac3203.0-0018",
 #else
-		SND_SOC_DAILINK_REG(tlv320dac3203),
+		.codec_name	= "tlv320dac3203.1-0018",
 #endif
-#if defined(CONFIG_SND_SOC_MAPLEGROVE)
-		.dai_fmt	= (SND_SOC_DAIFMT_DSP_A |
-				   SND_SOC_DAIFMT_CBS_CFS	 |
-				   SND_SOC_DAIFMT_NB_NF),
-#else
+		.ops		= &tlv320dac3203_ops,
 		.dai_fmt	= (SND_SOC_DAIFMT_I2S |
 				   SND_SOC_DAIFMT_CBS_CFS |
 				   SND_SOC_DAIFMT_NB_NF),
-#endif
 	},
 	{
 		.name		= "Maple Mic Array",
 		.stream_name	= "Capture",
-		.ops		= &capture_ops,
-#if defined(CONFIG_SND_SOC_MAPLEGROVE)
-		SND_SOC_DAILINK_REG(tlv320adc5120),
+		.platform_name	= "ff802080.bcm63xx-i2s",
+		.cpu_dai_name	= "merritt-cpu-dai",
+		.codec_dai_name	= "tlv320adc5140-hifi",
+#if defined(CONFIG_BCM96756)
+		.codec_name	= "tlv320adc5140.0-004e",
 #else
-		SND_SOC_DAILINK_REG(tlv320adc5140),
+		.codec_name	= "tlv320adc5140.1-004e",
 #endif
+		.ops		= &tlv320adc5140_ops,
 		.dai_fmt	= (SND_SOC_DAIFMT_DSP_A |
 				   SND_SOC_DAIFMT_CBS_CFS | 
 				   SND_SOC_DAIFMT_NB_NF),
@@ -187,11 +139,7 @@ static struct snd_soc_dai_link bcm63xx_soc_card_dai[] =
 
 static struct snd_soc_card snd_soc_bcm63xx_SoundCard = 
 {
-#if defined(CONFIG_SND_SOC_MAPLEGROVE)
-	.name		=	"MapleGrove",	
-#else
 	.name		=	"MapleTree",	
-#endif
 	.owner		=	THIS_MODULE,
 	.dai_link	=	bcm63xx_soc_card_dai,
 	.num_links	=	ARRAY_SIZE(bcm63xx_soc_card_dai),
@@ -224,5 +172,5 @@ static void __exit bcm63xx_audio_exit(void)
 module_exit(bcm63xx_audio_exit);
 
 MODULE_AUTHOR("Kevin Li kevin-ke.li@broadcom.com");
-MODULE_DESCRIPTION("ALSA SoC BCM Maple series sound card machine driver");
+MODULE_DESCRIPTION("ALSA SoC BCM Maple sound card machine driver");
 MODULE_LICENSE("GPL");

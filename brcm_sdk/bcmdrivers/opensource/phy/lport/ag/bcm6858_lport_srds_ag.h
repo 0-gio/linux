@@ -30,6 +30,8 @@
 #ifndef _BCM6858_LPORT_SRDS_AG_H_
 #define _BCM6858_LPORT_SRDS_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 typedef struct
 {
     uint8_t serdes_test_en;

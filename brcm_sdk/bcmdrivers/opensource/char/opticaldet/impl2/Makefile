@@ -8,7 +8,8 @@ opticaldet-objs += detect_dev_trx_data.o
 opticaldet-objs += detect_dev_legacy.o
 opticaldet-objs += trx_activation.o
 
-ccflags-y +=  -Werror -Wall
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/char/plat-bcm/impl1/
+EXTRA_CFLAGS +=  -Werror -Wall
 
 -include $(TOPDIR)/Rules.make
 

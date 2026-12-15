@@ -33,48 +33,11 @@ written consent.
 #include <linux/dpi.h>
 #include <linux/ndi.h>
 #include <linux/sgs.h>
-#include <linux/kqoe.h>
-
-#if IS_ENABLED(CONFIG_BCM_NFT_SCORE)
-#define MAX_SCORE_DCP_INFO_ENTRIES  8
-#define MAX_BINIDX                  (1<<3)
-#define MAX_APP_GROUP_ID            (1<<5)
-typedef  union {
-    struct {
-        uint32_t   orig_binidx     : 3;    // bin idx for orig direction
-        uint32_t   reply_binidx    : 3;    // bin indx for reply direction
-        uint32_t   app_group_id    : 5;
-        uint32_t   reserved        : 5;
-    };
-    uint32_t    val16;
-} ct_score_entry_t;
-
-#define SCORE_DCP_ENTRY_SET(info, ndx)  (info)->dcp_bmap |= (1<<(ndx))
-#define SCORE_DCP_ENTRY_CLR(info, ndx)  (info)->dcp_bmap &= ~(1<<(ndx))
-
-typedef struct {
-    uint8_t             dcp_bmap;
-    ct_score_entry_t    entries[MAX_SCORE_DCP_INFO_ENTRIES];
-} ct_score_info_t;
-#endif
 
 struct bcm_nf_conn_ext {
 #if defined(CONFIG_BLOG)
 	unsigned int blog_key[2];	/* Associating 2=IP_CT_DIR_MAX blogged flows */
 	unsigned long extra_jiffies;	/* connection timeout value */
-	uint8_t blog_learned; /* indicates CT has completed blog/fc learning atleast once */
-	union {
-		struct {
-			uint8_t orig_tcp_ts_en:1; /* has tcp timestamp in orig */
-			uint8_t reply_tcp_ts_en:1; /* has tcp timestamp in reply*/
-			uint8_t reply_confirmed:1; /* reply direction confirmed */
-			uint8_t rsvd:5;
-		};
-		uint8_t flags;
-	};
-	uint16_t bnl_idx;
-	uint16_t score_stream_id;
-	uint16_t score_dcp_bitmask;	/* score data collection profile bitmask*/
 #endif
 
 #if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
@@ -90,7 +53,7 @@ struct bcm_nf_conn_ext {
 	unsigned int derived_timeout;		/* if non-zero override linux timeout */
 #endif
 
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
 	uint8_t iq_prio;			/* Ingress QoS Prio */
 	uint8_t unused0;
 	uint16_t unused1;
@@ -103,26 +66,6 @@ struct bcm_nf_conn_ext {
 	} dyndscp;
 #endif
 
-#if IS_ENABLED(CONFIG_BCM_NF_SCS)
-#define CT_SCS_INITED(ct)  (ct)->bcm_ext.scs.lock
-	struct nf_scs {
-	    struct list_head    entry;
-	    spinlock_t          *lock;  /* per rule */
-	} scs;
-#endif
-
-#if IS_ENABLED(CONFIG_NF_MSCS)
-#define CT_MSCS_INITED(ct)  (ct)->bcm_ext.mscs.lock
-	struct nf_mscs {
-	    struct list_head    entry;
-	    spinlock_t          *lock;  /* per rule */
-	    u_int8_t            priority;
-	    u_int8_t            up_limit;
-	    u_int8_t            up_bitmap;
-	    u_int8_t            dir;
-	} mscs;
-#endif
-
 #if IS_ENABLED(CONFIG_BCM_NDI)
 	struct ndi_info ndi;
 #endif
@@ -132,15 +75,7 @@ struct bcm_nf_conn_ext {
 #endif
 
 #if IS_ENABLED(CONFIG_BCM_SGS)
-	struct sgs_ct_info sgs;
-#endif
-
-#if IS_ENABLED(CONFIG_BCM_KQOE)
-	struct kqoe_ct_info qos;
-#endif
-
-#if IS_ENABLED(CONFIG_BCM_NFT_SCORE)
-    ct_score_info_t *score;
+	struct sgs_info sgs;
 #endif
 };
 
@@ -157,12 +92,5 @@ extern spinlock_t bcm_derived_conn_lock;
 
 int ct_show_bcm_ext(struct seq_file *s, const struct nf_conn *ct);
 
-#include <linux/version.h>
-
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5, 10, 0))
-#define NF_CT_EXPECT_RELATED(e)     nf_ct_expect_related(e,0)
-#else
-#define NF_CT_EXPECT_RELATED(e)     nf_ct_expect_related(e)
-#endif
 
 #endif /*_BCM_NFCONN_EXT_H */

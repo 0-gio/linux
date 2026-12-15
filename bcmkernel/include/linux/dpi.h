@@ -1,25 +1,29 @@
+#if defined(CONFIG_BCM_KF_DPI)
 #ifndef _LINUX_DPI_H
 #define _LINUX_DPI_H
 
 #include <linux/if_ether.h>
 #include <linux/list.h>
-#include <linux/if.h>
-#include <linux/in.h>
-#include <linux/spinlock.h>
 
-#define DPI_APPID_IDENTIFIED_BIT	0
-#define DPI_APPID_FINAL_BIT		1
-#define DPI_APPID_STOP_CLASSIFY_BIT	2
-#define DPI_DEVID_STOP_CLASSIFY_BIT	3
-#define DPI_URL_STOP_CLASSIFY_BIT	4
-#define DPI_CLASSIFICATION_STOP_BIT	5
-#define DPI_CT_INIT_FROM_WAN_BIT	6
+#define DPI_APPID_ONGOING_BIT		0
+#define DPI_APPID_IDENTIFIED_BIT	1
+#define DPI_APPID_FINAL_BIT		2
+#define DPI_APPID_STOP_CLASSIFY_BIT	3
+#define DPI_APPID_RESYNC_BIT		4
+#define DPI_DEVID_ONGOING_BIT		5
+#define DPI_DEVID_IDENTIFIED_BIT	6
+#define DPI_DEVID_FINAL_BIT		7
+#define DPI_DEVID_STOP_CLASSIFY_BIT	8
+#define DPI_URL_STOP_CLASSIFY_BIT	9
+#define DPI_CLASSIFICATION_STOP_BIT	14
+#define DPI_CT_INIT_FROM_WAN_BIT	15
 #define DPI_CT_DS_BYPASS_BIT		29
 #define DPI_CT_US_BYPASS_BIT		30
 #define DPI_CT_BLOCK_BIT		31
 
 #define DPI_NL_CHANGE_MASK		(1 << DPI_CT_BLOCK_BIT)
 
+#define DPI_URLINFO_MAX_HOST_LEN	64
 /* 256 was chosen as the max length of a hostname in a DHCP packet is 255. */
 #define DPI_HOSTNAME_MAX_LEN		256
 
@@ -32,14 +36,13 @@ struct dpi_ct_stats {
 };
 
 struct dpi_app {
-	u64			app_id;
+	u32			app_id;
 	atomic_t		refcount;
 	struct hlist_node	node;
 };
 
 struct dpi_dev {
 	u8			mac[ETH_ALEN];
-	u8			ignore;
 
 	u32			dev_id;
 	u16			category;
@@ -49,13 +52,10 @@ struct dpi_dev {
 	u16			os_class;
 	u16			prio;
 	char			hostname[DPI_HOSTNAME_MAX_LEN];
-	char			intf[IFNAMSIZ];
-	u32			flags;
 
 	struct dpi_ct_stats	us;
 	struct dpi_ct_stats	ds;
 
-	u32			ndi_id;
 	atomic_t		refcount;
 	struct hlist_node	node;
 };
@@ -71,23 +71,9 @@ struct dpi_appinst {
 
 struct dpi_url {
 	u32			len;
-	char			hostname[DPI_HOSTNAME_MAX_LEN];
-	u64			app_id;
-	u64			hits;
+	char			hostname[DPI_URLINFO_MAX_HOST_LEN];
 	atomic_t		refcount;
 	struct hlist_node	node;
-};
-
-struct dpi_ip {
-	union {
-		struct in_addr	ip;
-		struct in6_addr	ip6;
-	};
-	u8			l3proto;
-	u64			app_id;
-	atomic_t		refcount;
-	struct hlist_node	node;
-	struct list_head	lru_node;
 };
 
 struct dpi_info {
@@ -95,10 +81,7 @@ struct dpi_info {
 	struct dpi_app		*app;
 	struct dpi_appinst	*appinst;
 	struct dpi_url		*url;
-	struct dpi_ip		*ip;
 	unsigned long		flags;
-	u8			eg_prio;
-	struct net_device	*net_dev;
 };
 
 struct nf_conn;
@@ -111,8 +94,6 @@ struct dpi_ct_hooks {
 	int (*event_report)(int eventmask, struct nf_conn *ct, u32 portid,
 			    int report);
 };
-
-extern spinlock_t dpi_ct_lock;
 
 /* ----- dpi functions ----- */
 struct dpi_info *dpi_info_get(struct nf_conn *conn);
@@ -131,32 +112,14 @@ int dpi_nf_ct_event_report(struct nf_conn *ct, u32 portid);
 void dpi_conntrack_init(void);
 void dpi_conntrack_cleanup(void);
 
-#define DPI_DECLARE_REFCOUNT_OPS(name, type) \
-	type *dpi_##name##_get_ct(struct nf_conn *ct); \
-	type *dpi_##name##_get(type *data); \
-	int dpi_##name##_put(type *data);
-DPI_DECLARE_REFCOUNT_OPS(app, struct dpi_app);
-DPI_DECLARE_REFCOUNT_OPS(dev, struct dpi_dev);
-DPI_DECLARE_REFCOUNT_OPS(appinst, struct dpi_appinst);
-DPI_DECLARE_REFCOUNT_OPS(url, struct dpi_url);
-
 /* dpi notification chain */
 struct notifier_block;
 enum {
 	DPI_NOTIFY_DEVICE,
 };
-
 int dpi_register_notifier(struct notifier_block *nb);
 int dpi_unregister_notifier(struct notifier_block *nb);
 int dpi_notify(long event, void *data);
 
-extern int (*dpi_tdts_shell_dpi_l2_eth)(void *p);
-extern int (*dpi_tdts_shell_dpi_l3_skb)(struct sk_buff *skb, void *p);
-extern int (*dpi_tdts_shell_system_setting_tcp_conn_max_get)(unsigned *p);
-extern int (*dpi_tdts_shell_system_setting_tcp_conn_timeout_get)(unsigned *p);
-extern int (*dpi_tdts_shell_system_setting_udp_conn_max_get)(unsigned *p);
-extern int (*dpi_tdts_shell_tcp_conn_remove)(uint8_t ip_ver, uint8_t *sip,
-		uint8_t *dip, uint16_t sport, uint16_t dport);
-extern int (*dpi_tdts_shell_udp_conn_remove)(uint8_t ip_ver, uint8_t *sip,
-		uint8_t *dip, uint16_t sport, uint16_t dport);
 #endif /* _LINUX_DPI_H */
+#endif /* defined(CONFIG_BCM_KF_DPI) */

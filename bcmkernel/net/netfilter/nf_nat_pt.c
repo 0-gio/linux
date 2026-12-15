@@ -36,11 +36,11 @@ written consent.
 #include <net/checksum.h>
 #include <net/udp.h>
 #include <net/tcp.h>
+
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_nat_helper.h>
 #include <linux/netfilter/nf_conntrack_pt.h>
-#include <linux/string.h> // For strscpy
 
 #define PT_PROTO_TCP    1
 #define PT_PROTO_UDP    2
@@ -50,11 +50,11 @@ written consent.
 // add/del entry 
 - add trigger port (tcp, 100, 200) open port (udp, 300, 400) on interface eth0.1
 - add trigger port (udp, 6000, 6000) open port (both, 8000, 8001) on interface ppp0
-# echo a 1 100 200 2 300 400 eth0.1 > /proc/net/nf_nat_pt
-# echo a 1 6000 6000 3 8000 8001 ppp0 > /proc/net/nf_nat_pt
+# echo a 1 100 200 2 300 400 eth0.1 > /proc/net/nat_pt
+# echo a 1 6000 6000 3 8000 8001 ppp0 > /proc/net/nat_pt
 
 // Read entry
-# cat /proc/net/nf_nat_pt
+# cat /proc/net/nat_pt
 idx: trigger port(protocol,start,end) : open port(protocol,start,end)  intf
   0:                1  100  200               2  300  400  eth0.1
   1:                1 6000 6000               3 8000 8001  ppp0
@@ -95,7 +95,6 @@ static void trigger_ports(struct nf_conn *ct, int dir, int idx)
             iproto = IPPROTO_UDP;
         else {
             if ((exp2 = nf_ct_expect_alloc(ct)) == NULL) {
-                nf_ct_expect_put(exp);
                 pr_debug("nf_nat_pt: "
                 "nf_ct_expect_alloc() error\n");
                 return;
@@ -109,7 +108,7 @@ static void trigger_ports(struct nf_conn *ct, int dir, int idx)
             exp2->flags = NF_CT_EXPECT_PERMANENT;
             exp2->saved_proto.all = port;
             exp2->dir = !dir;
-            if(NF_CT_EXPECT_RELATED(exp2) == 0) {
+            if(nf_ct_expect_related(exp2) == 0) {
                 pr_debug("nf_nat_pt: expect incoming "
                      "connection to %pI4:%hu %s\n",
                      &exp2->tuple.dst.u3.ip, iport,
@@ -133,7 +132,7 @@ static void trigger_ports(struct nf_conn *ct, int dir, int idx)
         exp->flags = NF_CT_EXPECT_PERMANENT;
         exp->saved_proto.all = port;
         exp->dir = !dir;
-        if(NF_CT_EXPECT_RELATED(exp) == 0) {
+        if(nf_ct_expect_related(exp) == 0) {
             pr_debug("nf_nat_pt: expect incoming connection to "
                      "%pI4:%hu %s\n", &exp->tuple.dst.u3.ip, iport,
                      iproto == IPPROTO_TCP? "tcp" : "udp");
@@ -337,10 +336,10 @@ static int nat_pt_helper_unregister(int idx)
 }
 
 ssize_t nat_pt_read_proc(struct file *file, char __user *buf, size_t size, loff_t *offset)
+//static int nat_pt_read_proc(char* page, char ** start, off_t off, int count, int* eof, void * data)
 {
     int i;
     char *p, *np;
-    char str1[256] = "";
 
     if(*offset !=0)
     {
@@ -348,159 +347,119 @@ ssize_t nat_pt_read_proc(struct file *file, char __user *buf, size_t size, loff_
     }
 
     p = np = buf;
-    np += sprintf(str1, "idx: trigger port(protocol,start,end) : open port(protocol,start,end)        intf\n");
-    if (copy_to_user(p, str1, sizeof(str1)))
-        pr_err("Data Send : Err!\n");
-
+    np += sprintf(p, "idx: trigger port(protocol,start,end) : open port(protocol,start,end)        intf\n");
     p = np;
-
     for (i = 0; i < max_idx_used; i++) {
         if( (outport[i*3] & (PT_PROTO_TCP|PT_PROTO_UDP)) != 0)
-        {
-            np += sprintf(str1, "%3d:             %2d %6d %6d              %2d %6d %6d                %s\n", 
+            np += sprintf(p, "%3d:             %2d %6d %6d              %2d %6d %6d                %s\n", 
                  i, outport[i*3], outport[i*3+1], outport[i*3+2], inport[i*3], inport[i*3+1], inport[i*3+2], iface[i]);
-
-            if (copy_to_user(p, str1, sizeof(str1)))
-                pr_err("Data Send : Err!\n");
-        }
-        p = np;        
+        p = np;
     }
-
-    np += sprintf(str1, "total_outport_cnt=%d, total_inport_cnt=%d\n", total_outport_cnt, total_inport_cnt);
+    np += sprintf(p, "total_outport_cnt=%d, total_inport_cnt=%d\n", total_outport_cnt, total_inport_cnt);
  
-    if (copy_to_user(p, str1, sizeof(str1)) )
-        pr_err("Data Send : Err!\n");
-
-    *offset = (np -buf);
-
     return (np - buf);
 }
 
-ssize_t nat_pt_write_proc(struct file *f, const char __user *buf, size_t cnt, loff_t *pos)
+static ssize_t nat_pt_write_proc(struct file *f, const char *buf, size_t cnt, loff_t *pos)
+//static int nat_pt_write_proc(struct file* file, const char* buf, unsigned long cnt, void *data)
 {
-    char input[64], intf[IFNAMSIZ], op;
+    char input[64], intf[16], op;
     int argc, idx;
     int trigger[3], open[3];
 
-    // Ensure cnt is within the bounds of the input buffer
-    if (cnt >= sizeof(input)) {
-        pr_err("%s: input too long\n",__func__);
-        return -EINVAL;
-    }
-
-    // Copy data from user space to kernel space
     if (copy_from_user(input, buf, cnt) != 0)
         return -EFAULT;
 
-    // Null-terminate the input buffer
-    input[cnt] = '\0';
-
-    // Parse the input string
-    argc = sscanf(input, "%c %d %d %d %d %d %d %s\n", &op, &trigger[0], &trigger[1], &trigger[2], &open[0], &open[1], &open[2], intf);
-    if (argc < 7) {
+    argc = sscanf(input, "%c %d %d %d %d %d %d %s\n", &op, (int *)&trigger[0], (int *)&trigger[1], (int *)&trigger[2], (int *)&open[0], (int *)&open[1], (int *)&open[2], intf);
+    if( argc < 7) {
         printk("nf_nat_pt: wrong number of argument !\n");
         printk("Format : echo op trigger_protocol trigger_start_port trigger_end_port open_protocol open_start_port open_end_port [interface_name] > /proc/net/nf_nat_pt\n");
         printk("         --op a(add), d(del)        --protocol TCP=1, UDP=2, Both=3\n");
         return cnt;
     }
 
-    // Validate operation
-    if ((op != 'a') && (op != 'd')) {
+    if((op != 'a') && (op != 'd')) {
         printk("nf_nat_pt: Unknown op=%c --op a(add) or d(del)\n", op);
         return cnt;
     }
 
-    // Validate protocol
-    if ((trigger[0] > PT_PROTO_ALL) || trigger[0] <= 0) {
+    if((trigger[0] > PT_PROTO_ALL) || trigger[0] <= 0) {
         printk("nf_nat_pt: Unknown protocol : TCP=1, UDP=2, Both=3\n");
         return cnt;
     }
 
-    // Validate port ranges
-    if ((trigger[1] > trigger[2]) || (open[1] > open[2])) {
+    if((trigger[1] > trigger[2]) || (open[1] > open[2]) ) {
         printk("nf_nat_pt: Error (end-start) < 0  \n");
         return cnt;
     }
 
-    // Add entry
-    if (op == 'a') {
-        for (idx = 0; idx < max_idx_used; idx++) {
-            // Find available entry index
-            if (outport[idx * 3] == 0) {
+    // add entry
+    if(op == 'a') {
+        for(idx = 0; idx < max_idx_used; idx++) {
+            // find available entry index
+            if(outport[idx*3] == 0) {
                 break;
             }
         }
-
-        if (idx >= PT_MAX_ENTRIES) {
+        
+        if(idx >= PT_MAX_ENTRIES) {
             printk("nf_nat_pt: index = %d, should be 0~99 !\n", idx);
             return cnt;
         }
 
-        // Check total outport count
+        // sum of the outports of all configuration entries <= PT_MAX_PORTS
         if ((total_outport_cnt + (trigger[2] - trigger[1] + 1)) > PT_MAX_PORTS) {
-            printk("nf_nat_pt: outport range is greater than maximum number total %d. Total inport used = %d.\n",
-                   PT_MAX_PORTS, total_outport_cnt);
+            printk("nf_nat_pt: outport range is greater than maximum number total %d. Total inport used = %d.\n", 
+                    PT_MAX_PORTS, total_outport_cnt);
             return cnt;
         }
 
-        // Check total inport count
-        if (total_inport_cnt + (open[2] - open[1] + 1) > PT_MAX_EXPECTED) {
-            printk("nf_nat_pt: inport range is greater than maximum number total %d. Total inport used = %d.\n",
-                   PT_MAX_EXPECTED, total_inport_cnt);
-            return cnt;
+        // sum of the inports <= PT_MAX_EXPECTED
+        if(total_inport_cnt + (open[2] - open[1] + 1) > PT_MAX_EXPECTED) 
+        {
+            printk("nf_nat_pt: inport range is greater than maximum number total %d. Total inport used = %d.\n", 
+                    PT_MAX_EXPECTED, total_inport_cnt);
+        return cnt;
         }
         total_inport_cnt += (open[2] - open[1] + 1);
 
-        // Set trigger and open ports
-        outport[idx * 3] = trigger[0];
-        outport[idx * 3 + 1] = trigger[1];
-        outport[idx * 3 + 2] = trigger[2];
-        inport[idx * 3] = open[0];
-        inport[idx * 3 + 1] = open[1];
-        inport[idx * 3 + 2] = open[2];
+        outport[idx*3] = trigger[0];
+        outport[idx*3+1] = trigger[1];
+        outport[idx*3+2] = trigger[2];
+        inport[idx*3] = open[0];
+        inport[idx*3+1] = open[1];
+        inport[idx*3+2] = open[2];
 
-        // Allocate memory for interface name if provided
-        if (argc == 8) {
-            // Use strscpy to safely copy the interface name
-            iface[idx] = kzalloc(IFNAMSIZ, GFP_KERNEL);
-            if (!iface[idx]) {
-                pr_err("%s: allocate ifname buf error\n", __func__);
+        if(argc == 8) {
+            if ((iface[idx] = kzalloc(sizeof(intf), GFP_KERNEL)) == NULL) {
+                printk("nf_nat_pt: allocate ifname buf error\n");
                 return -ENOMEM;
             }
-            if (strscpy(iface[idx], intf, IFNAMSIZ) < 0) {
-                pr_err("%s: failed to copy interface name\n", __func__);
-                kfree(iface[idx]);
-                iface[idx] = NULL;
-                return -EIO;
-            }
+            strcpy(iface[idx], intf);
         } else {
             iface[idx] = NULL;
         }
 
-        // Register helper
         nat_pt_helper_register(idx);
 
-        // Update max index used
-        if (idx == max_idx_used)
+        if(idx == max_idx_used)
             max_idx_used++;
 
-        pr_debug("nf_nat_pt: op=%c idx=%d trigger=%4d %4d %4d  open=%4d %4d %4d   %s\n",
-                 op, idx, trigger[0], trigger[1], trigger[2], open[0], open[1], open[2], iface[idx]);
+        pr_debug("nf_nat_pt: op=%c idx=%d trigger=%4d %4d %4d  open=%4d %4d %4d   %s\n", 
+                    op, idx, trigger[0], trigger[1], trigger[2], open[0], open[1], open[2], iface[idx]);
 
-    } else if (op == 'd') { // Delete entry
-        for (idx = 0; idx < max_idx_used; idx++) {
-            if ((trigger[0] == outport[idx * 3]) && (trigger[1] == outport[idx * 3 + 1]) && (trigger[2] == outport[idx * 3 + 2]) &&
-                (open[0] == inport[idx * 3]) && (open[1] == inport[idx * 3 + 1]) && (open[2] == inport[idx * 3 + 2])) {
+    } else if(op =='d') {
+        // remove matched entry
+        for(idx=0; idx < max_idx_used; idx++) {
+
+           if((trigger[0] == outport[idx*3]) && (trigger[1] == outport[idx*3+1]) && (trigger[2] == outport[idx*3+2]) &&
+               (open[0] == inport[idx*3]) && (open[1] == inport[idx*3+1]) && (open[2] == inport[idx*3+2])) {
 
                 pr_debug("nf_nat_pt: delete index=%d\n", idx);
-                total_inport_cnt -= (inport[idx * 3 + 2] - inport[idx * 3 + 1] + 1);
+                total_inport_cnt -= (inport[idx*3+2] - inport[idx*3+1] + 1);
 
-                outport[idx * 3] = 0;
-                outport[idx * 3 + 1] = 0;
-                outport[idx * 3 + 2] = 0;
-                inport[idx * 3] = 0;
-                inport[idx * 3 + 1] = 0;
-                inport[idx * 3 + 2] = 0;
+                outport[idx*3] = 0; outport[idx*3+1] = 0; outport[idx*3+2] = 0;
+                inport[idx*3] = 0;  inport[idx*3+1] = 0;  inport[idx*3+2] = 0;
                 kfree(iface[idx]);
                 iface[idx] = NULL;
 
@@ -508,35 +467,29 @@ ssize_t nat_pt_write_proc(struct file *f, const char __user *buf, size_t cnt, lo
                 break;
             }
         }
-        if (idx == max_idx_used) {
-            printk("nf_nat_pt: delete fail - op=%c trigger=%d %d %d open=%d %d %d is not found\n",
-                   op, trigger[0], trigger[1], trigger[2], open[0], open[1], open[2]);
-        } else if (idx == (max_idx_used - 1)) {
-            max_idx_used--;
-            while (max_idx_used > 0) {
-                if (outport[(max_idx_used - 1) * 3] != 0)
+        if(idx == max_idx_used) {
+            printk("nf_nat_pt: delete fail - op=%c trigger=%d %d %d open=%d %d %d is not found\n", 
+                    op, trigger[0], trigger[1], trigger[2], open[0], open[1], open[2]);
+        }
+        else if(idx == (max_idx_used-1)) {
+            max_idx_used--; 
+            while(max_idx_used > 0) {
+                if(outport[(max_idx_used-1)*3] != 0)
                     break;
                 max_idx_used--;
             }
         }
     }
-
     return cnt;
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-static struct proc_ops proc_fops = {
-    .proc_read    = nat_pt_read_proc,
-    .proc_write   = nat_pt_write_proc,
-};
-#else
 static struct file_operations proc_fops = {
     .owner      = THIS_MODULE,
     .read       = nat_pt_read_proc,
     .write      = nat_pt_write_proc,
 };
-#endif
 
+/* register the proc file */
 static void nat_pt_init_proc(void)
 {
     struct proc_dir_entry *p;
@@ -544,12 +497,14 @@ static void nat_pt_init_proc(void)
     p = proc_create("nf_nat_pt", 0644, init_net.proc_net, &proc_fops);
     if (p == NULL)
         printk("nf_nat_pt: create proc - nf_nat_ptfail !\n");
-}
 
+    return;  
+}
 static void nat_pt_cleanup_proc(void)
 {
     remove_proc_entry("nf_nat_pt", init_net.proc_net);
 }
+
 
 static void fini(void)
 {

@@ -36,19 +36,19 @@
 #ifndef _BOARD_H
 #define _BOARD_H
 
-#include "bcm_memc.h"
-#include "bcm_dgasp.h" /* To be removed after WLAN src is updated to include proper hdr */
+#include "bcm_hwdefs.h"
+#include "bcmTag.h"
+#include "boardparms.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define BOOTED_IMAGE_ID_NAME        "boot_image"
 
 /* BOARD_H_API_VER increases when other modules (such as PHY) depend on */
-/* a new function in the board driver or in board_defs.h                */
+/* a new function in the board driver or in boardparms.h                */
 
-#define BOARD_H_API_VER 26
+#define BOARD_H_API_VER 19
 
 /*****************************************************************************/
 /*          board ioctl calls for flash, led and some other utilities        */
@@ -102,21 +102,22 @@ extern "C" {
 #define BOARD_IOCTL_SPI_SLAVE_READ              _IOWR(BOARD_IOCTL_MAGIC, 39, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_SPI_SLAVE_WRITE             _IOWR(BOARD_IOCTL_MAGIC, 40, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_NUM_VOIP_PORTS          _IOWR(BOARD_IOCTL_MAGIC, 43, BOARD_IOCTL_PARMS)
+#define BOARD_IOCTL_GET_EPON_GPIOS              _IOWR(BOARD_IOCTL_MAGIC, 46, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_SPI_SLAVE_SET_BITS          _IOWR(BOARD_IOCTL_MAGIC, 47, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_SPI_SLAVE_CLEAR_BITS        _IOWR(BOARD_IOCTL_MAGIC, 48, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_SPI_SLAVE_WRITE_BUF         _IOWR(BOARD_IOCTL_MAGIC, 49, BOARD_IOCTL_PARMS)
+#define BOARD_IOCTL_GET_GPIOVERLAYS             _IOWR(BOARD_IOCTL_MAGIC, 50, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_BATTERY_ENABLE          _IOWR(BOARD_IOCTL_MAGIC, 51, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_MEM_ACCESS                  _IOWR(BOARD_IOCTL_MAGIC, 53, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_SET_DYING_GASP_INTERRUPT    _IOWR(BOARD_IOCTL_MAGIC, 54, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_BTRM_BOOT               _IOWR(BOARD_IOCTL_MAGIC, 55, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_BOOT_SECURE             _IOWR(BOARD_IOCTL_MAGIC, 56, BOARD_IOCTL_PARMS)
+#define BOARD_IOCTL_SATA_TEST                   _IOWR(BOARD_IOCTL_MAGIC, 57, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_BT_GPIO                     _IOWR(BOARD_IOCTL_MAGIC, 58, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_BOOT_MFG_SECURE         _IOWR(BOARD_IOCTL_MAGIC, 59, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_FLASH_TYPE              _IOWR(BOARD_IOCTL_MAGIC, 60, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GET_SEQUENCE_NUMBER         _IOWR(BOARD_IOCTL_MAGIC, 61, BOARD_IOCTL_PARMS)
 #define BOARD_IOCTL_GETSET_BOOT_INACTIVE_IMAGE  _IOWR(BOARD_IOCTL_MAGIC, 62, BOARD_IOCTL_PARMS)
-#define BOARD_IOCTL_GET_NUM_MAC_ADDRESSES       _IOWR(BOARD_IOCTL_MAGIC, 63, BOARD_IOCTL_PARMS)
-
 # define BOARD_IOCTL_BT_GPIO_RESET 1
 # define BOARD_IOCTL_BT_GPIO_WAKE 2
 
@@ -173,6 +174,19 @@ typedef struct boardMemaccessIoctlParms
     char *buf;
 } BOARD_MEMACCESS_IOCTL_PARMS;
 
+//DGASP defines
+typedef enum
+{   
+    DG_ENABLE = 0,
+    DG_ENABLE_FORCE,            //Enable DG, overriding any checks which are preventing the enable
+    DG_DISABLE,                             
+    DG_DISABLE_PREVENT_ENABLE,  //Disable DG, DG can then only be enabled via DG_ENABLE_FORCE
+} DGASP_ENABLE_OPTS;
+
+typedef enum {
+    DGASP_EVT_PWRDOWN,	// power down unnecessary blocks
+    DGASP_EVT_SENDMSG,	// send the dying gasp message
+} DGASP_EVENT;
 
 // LED defines 
 #ifdef CONFIG_BCM_BCA_LEGACY_LED_API
@@ -190,13 +204,19 @@ typedef enum
     kLedPots,
     kLedDect,
     kLedGpon,
+    kLedEth0Duplex,
+    kLedEth0Spd100,
+    kLedEth0Spd1000,
+    kLedEth1Duplex,
+    kLedEth1Spd100,
+    kLedEth1Spd1000,
+#if defined(BCM_PON) || defined(CONFIG_BCM_PON) || defined(CONFIG_BCM963158)
     kLedOpticalLink,
     kLedUSB,
-    kLedUSB1,
-    kLedUSB2,
     kLedSim,
     kLedSimITMS,
     kLedEpon,
+#endif
     kLedWL0,
     kLedWL1,
     kLedEnd                             // NOTE: Insert the new led name before this one.
@@ -236,6 +256,24 @@ typedef struct cs_config_pars_tag
   int   hold_time;
 } cs_config_pars_t;
 
+typedef enum
+{
+    MAC_ADDRESS_OP_GET=0,
+    MAC_ADDRESS_OP_RELEASE,
+    MAC_ADDRESS_OP_MAX
+} MAC_ADDRESS_OPERATION;
+
+typedef enum
+{
+	USB_HOST_FUNC,
+	USB_DEVICE_FUNC,
+	USB_ALL_FUNC
+} USB_FUNCTION;
+
+
+typedef void (* kerSysMacAddressNotifyHook_t)(unsigned char *pucaMacAddr, MAC_ADDRESS_OPERATION op);
+
+#define UBUS_BASE_FREQUENCY_IN_MHZ  160
 
 #define IF_NAME_ETH    "eth"
 #define IF_NAME_USB    "usb"
@@ -245,7 +283,6 @@ typedef struct cs_config_pars_tag
 #define IF_NAME_GPON   "gpon"
 #define IF_NAME_EPON   "epon"
 #define IF_NAME_VEIP   "veip"
-
 
 #define MAC_ADDRESS_ANY         (unsigned long) -1
 
@@ -266,8 +303,6 @@ typedef struct cs_config_pars_tag
 #define MAC_ADDRESS_ATM         0xE0000000
 #define MAC_ADDRESS_PTM         0xF0000000
 
-#define NVRAM_WLAN_PARAMS_LEN      	256
-#define NVRAM_MAC_ADDRESS_LEN		6
 
 /* board event definition */
 /* wps button events */
@@ -281,8 +316,6 @@ typedef struct cs_config_pars_tag
 
 
 #define UNUSED_PARAM(a)        (a = a)
-
-#define		DYING_GASP_API
 
 /*****************************************************************************/
 /*          Function Prototypes                                              */
@@ -298,24 +331,32 @@ extern void kerSysFlashInit( void );
 extern void kerSysFlashAddrInfoGet(PFLASH_ADDR_INFO pflash_addr_info);
 extern int kerSysCfeVersionGet(char *string, int stringLength);
 
-extern void kerSysNvRamGetBoardId(char *boardId, int len);
+extern int kerSysNvRamSet(const char *string, int strLen, int offset);
+extern void kerSysNvRamGet(char *string, int strLen, int offset);
+extern void kerSysNvRamLoad(void * mtd_ptr);
+extern void kerSysNvRamGetBootline(char *bootline);
+extern void kerSysNvRamGetBootlineLocked(char *bootline);
+extern void kerSysNvRamGetBoardId(char *boardId);
+extern void kerSysNvRamGetBoardIdLocked(char *boardId);
+extern void kerSysNvRamGetBaseMacAddr(unsigned char *baseMacAddr);
+extern unsigned long kerSysNvRamGetVersion(void);
 
 extern int kerSysIsRootfsSet(void);
 extern int kerSysIsIkosBootSet(void);
+extern PFILE_TAG kerSysImageTagGet(void);
+extern PFILE_TAG kerSysUpdateTagSequenceNumber(int imageNumber);
 
 extern void kerSysSendtoMonitorTask(int msgType, char *msgData, int msgDataLen);
 
-extern void kerSysRegisterPanicNotifier(void *notifier);
-extern void kerSysUnregisterPanicNotifier(void *notifier);
+extern void kerSysDisableDyingGaspInterrupt(void);
+extern void kerSysEnableDyingGaspInterrupt(void);
 
-#ifdef CONFIG_BCM_BMU
-extern int bcm_bmu_is_battery_enabled(void);
-#else
-static inline int bcm_bmu_is_battery_enabled(void)
-{
-	return 0;
-}
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)
+extern void kerSysDisableDyingGaspOverride(void);
+extern void kerSysGetDyingGaspConfig( unsigned int * afe_reg0, unsigned int * bg_bias0);
 #endif
+
+extern int kerSysIsBatteryEnabled(void);
 extern int kerSysGetResetStatus(void);
 
 extern int kerSysFsFileSet(const char *filename, char *buf, int len);
@@ -330,6 +371,11 @@ extern int kerSysScratchPadList(char *tokBuf, int tokLen);
 extern int kerSysScratchPadGet(char *tokName, char *tokBuf, int tokLen);
 extern int kerSysScratchPadSet(char *tokName, char *tokBuf, int tokLen);
 extern int kerSysScratchPadClearAll(void);
+extern int kerSysBcmImageSet( int flash_start_addr, char *string, int size,
+    int should_yield);
+extern int kerSysGetSequenceNumber(int imageNumber);
+extern int kerSysSetBootImageState( int state );
+extern int kerSysGetBootImageState( void );
 extern int kerSysSetOpticalPowerValues(unsigned short rxReading, unsigned short rxOffset, 
     unsigned short txReading);
 extern int kerSysGetOpticalPowerValues(unsigned short *prxReading, unsigned short *prxOffset, 
@@ -337,15 +383,14 @@ extern int kerSysGetOpticalPowerValues(unsigned short *prxReading, unsigned shor
 extern int kerSysBlParmsGetInt( char *name, int *pvalue );
 extern int kerSysBlParmsGetStr( char *name, char *pvalue, int size );
 extern unsigned long kerSysGetMacAddressType( unsigned char *ifName );
+extern int kerSysMacAddressNotifyBind(kerSysMacAddressNotifyHook_t hook);
 extern int kerSysGetMacAddress( unsigned char *pucaAddr, unsigned long ulId );
 extern int kerSysReleaseMacAddress( unsigned char *pucaAddr );
 extern int kerSysGetMacAddresses( unsigned char *pucaMacAddr, unsigned int num_addresses, unsigned long ulId );
 extern int kerSysReleaseMacAddresses( unsigned char *pucaMacAddr, unsigned int num_addresses );
 extern void kerSysGetGponSerialNumber( unsigned char *pGponSerialNumber);
 extern void kerSysGetGponPassword( unsigned char *pGponPassword);
-/* Legacy dram size API. Keep it here only for adsl driver. Repalced by kerSysGetMemorySize */
-extern unsigned long long kerSysGetSdramSize(void);
-extern unsigned long long kerSysGetMemorySize(void);
+extern unsigned long kerSysGetSdramSize( void );
 extern void kerSysGetBootline(char *string, int strLen);
 extern void kerSysSetBootline(char *string, int strLen);
 extern void kerSysSoftReset(void);
@@ -357,14 +402,21 @@ extern int kerSysMemoryMappedFlashSizeGet(void);
 extern unsigned long kerSysReadFromFlash( void *toaddr, unsigned long fromaddr, unsigned long len );
 extern int kerSysEraseFlash(unsigned long eraseaddr, unsigned long len);
 extern int kerSysWriteToFlash( unsigned long toaddr, void * fromaddr, unsigned long len);
+extern void kerSysRegisterDyingGaspHandler(char *devname, void *cbfn, void *context);
+extern void kerSysRegisterDyingGaspHandlerV2(char *devname, void *cbfn, void *context);
+extern void kerSysDeregisterDyingGaspHandler(char *devname);
+extern int kerSysIsDyingGaspTriggered(void);
 extern int kerConfigCs(BOARD_IOCTL_PARMS *parms);
 
+extern int kerSysGetPciePortEnable(int port);
+extern int kerSysGetPciePortMode(int port);
+extern int kerSysGetSataPortEnable(void);
+extern int kerSysGetUsbHostPortEnable(int port);
+extern int kerSysGetUsbDeviceEnable(void);
+extern int kerSysGetUsb30HostEnable(void);
 extern void kerSysSetBootParm(char *name, char *value);
 extern void kerSysInitPinmuxInterface(unsigned int interface);
 extern int bcmbca_wd_start(unsigned int timeout);
-#if defined(CONFIG_BCM96XXX_WDT)	    
-extern int bcmbca_wd_timeout_pending(void);
-#endif
 
 #if defined(WIRELESS)
 extern void kerSysSesEventTrigger( int forced );
@@ -389,22 +441,65 @@ void kerSysWifiLed(unsigned int led, unsigned int on);
  */
 //#include <linux/spinlock.h>
 //extern spinlock_t bcm_gpio_spinlock;
+extern void kerSysSetGpioState(unsigned short bpGpio, GPIO_STATE_t state);
+extern void kerSysSetGpioStateLocked(unsigned short bpGpio, GPIO_STATE_t state);
+extern void kerSysSetGpioDir(unsigned short bpGpio);
+extern void kerSysSetGpioDirLocked(unsigned short bpGpio);
+extern int kerSysSetGpioDirInput(unsigned short bpGpio);
+extern int kerSysGetGpioValue(unsigned short bpGpio);
 
+
+// for the voice code, which has too many kernSysSetGpio to change
+#define kerSysSetGpio kerSysSetGpioState
+
+// For sdhci code to select pll clock source
+extern int kerSysSetSdhciBaseClkSrc(int set_pll);
+
+extern unsigned int kerSysGetUbusFreq(unsigned int miscStrapBus);
 extern int kerSysGetAfeId( unsigned int *afeId );
 #define __kerSysGetAfeId  kerSysGetAfeId
+
+extern unsigned int kerSysGetExtIntInfo(unsigned int irq);
 
 /* implement in arch dependent setup.c */
 extern void* kerSysGetDslPhyMemory(unsigned int requested_size);
 
+#if defined(CONFIG_BCM_DDR_SELF_REFRESH_PWRSAVE)
+#if defined(CONFIG_BCM963138)
+#define CONFIG_BCM_PWRMNGT_DDR_SR_API
+// The structure below is to be declared in ADSL PHY MIPS LMEM, if ADSL is compiled in
+typedef struct _PWRMNGT_DDR_SR_CTRL_ {
+  union {
+   struct {
+      unsigned int   phyBusy:1;
+      unsigned int   phy1Busy:1;
+      unsigned int   reserved0:14;
+      unsigned int   tp0Busy:1;
+      unsigned int   tp1Busy:1;
+      unsigned int   tp2Busy:1;
+      unsigned int   tp3Busy:1;
+      unsigned int   reserved1:12;
+    };
+   struct {
+      unsigned int phy:16;
+      unsigned int host:16;
+    };
+    unsigned int     word;
+  };
+} PWRMNGT_DDR_SR_CTRL;
+
+void BcmPwrMngtRegisterLmemAddr(PWRMNGT_DDR_SR_CTRL *pDdrSr);
+#endif
+#endif
+
 extern const unsigned char* bcm_get_blparms(void);
 unsigned int  bcm_get_blparms_size(void);
 
-#define RUNNER_PORTS_TM_0               "PortsTm0"
-#define RUNNER_PORTS_TM_1               "PortsTm1"
 #define RDPA_WAN_TYPE_PSP_KEY           "RdpaWanType"
+#define RDPA_WAN_OEMAC_PSP_KEY          "WanOEMac"
 #define RDPA_EPON_SPEED_PSP_KEY         "EponSpeed"
 #define RDPA_WAN_RATE_PSP_KEY           "WanRate"
-#define RDPA_WAN_PORT_GROUP_PSP_KEY     "WanPortGroup"
+#define RDPA_GBE_WAN_EMAC_PSP_KEY       "GbeWanEMac"
 #define BDMF_HISTORY_BUFF_SIZE_PSP_KEY  "BdmfHistSize"
 //BPM Dynamic Buffer Grow/Shrink variables
 #define BPM_MAX_PRCNT_BUFFER_PSP_KEY      "BpmMaxPrcntBuff"
@@ -414,16 +509,6 @@ unsigned int  bcm_get_blparms_size(void);
 #define BPM_BUF_AVAIL_LOWER_THRESHOLD_PSP_KEY "BufAvailLowTh"
 #define BPM_BUF_EXPAND_STEP_PSP_KEY     "BufExpandStep"
 #define BPM_BUF_SHRINK_STEP_PSP_KEY     "BufShrinkStep"
-#define BPM_BUF_EXP_POOL_FAST_SHRINK_TH_PSP_KEY "BufFastShrinkTh"
-/* BPM HW Buffer cache dynamic config variables */
-#define BPM_HWBUF_MAX_PRCNT_BUFFER_PSP_KEY      "BpmHwMaxPrcnt"
-#define BPM_HWBUF_INITIAL_PRCNT_BUFFER_PSP_KEY  "BpmHwInitPrcnt"
-#define BPM_HWBUF_MAX_NUM_BUFFER_PSP_KEY      "BpmHwMaxNum"
-#define BPM_HWBUF_INITIAL_NUM_BUFFER_PSP_KEY  "BpmHwInitNum"
-#define BPM_HWBUF_AVAIL_LOWER_THRESHOLD_PSP_KEY "HwAvailLowTh"
-#define BPM_HWBUF_EXPAND_STEP_PSP_KEY     "HwExpandStep"
-#define BPM_HWBUF_SHRINK_STEP_PSP_KEY     "HwShrinkStep"
-
 #define BPM_SOAK_TIMER_DURATION_PSP_KEY "BpmSoakTimer"
 #define PSP_BUFLEN_16                   16
 
@@ -431,16 +516,18 @@ unsigned int  bcm_get_blparms_size(void);
 #define EPON_SPEED_NORMAL 	"Normal"
 #define EPON_SPEED_TURBO  	"Turbo"
 
+/* value sets for oemac */
+#define RDPA_WAN_OEMAC_VALUE_EPONMAC "EPONMAC"
 
 /* value sets for wan_type */
 #define RDPA_WAN_TYPE_VALUE_NONE    "NONE"
 #define RDPA_WAN_TYPE_VALUE_GBE     "GBE"
+#define RDPA_WAN_TYPE_VALUE_AE      "AE"
 #define RDPA_WAN_TYPE_VALUE_EPON    "EPON"
 #define RDPA_WAN_TYPE_VALUE_GPON    "GPON"
 #define RDPA_WAN_TYPE_VALUE_XGPON1  "XGPON1"
 #define RDPA_WAN_TYPE_VALUE_NGPON2  "NGPON2"
 #define RDPA_WAN_TYPE_VALUE_XGS     "XGS"
-#define RDPA_WAN_TYPE_VALUE_XDSL    "XDSL"   
 #define RDPA_WAN_TYPE_VALUE_AUTO    "AUTO"
 
 /* value sets for wan_rate */
@@ -449,12 +536,14 @@ unsigned int  bcm_get_blparms_size(void);
 #define RDPA_WAN_RATE_2G			"02"
 #define RDPA_WAN_RATE_1G			"01"
 
+/* 2ndWAN related defines : Format 0xAB; bit7=valid; bit6=unit; bit5-0=port */
+#define WAN_2nd_PORT_PSP_KEY            "2ndWAN"
+#define WAN_2nd_PORT_PSP_VALUE_LEN      4  
+#define WAN_2nd_PORT_IS_VALID(x)        ( ( (x) & (1<<7) ) >> 7 )
+#define WAN_2nd_PORT_GET_UNIT(x)        ( ( (x) & (1<<6) ) >> 6 )
+#define WAN_2nd_PORT_GET_PORT(x)        ( ( (x) & (0x3F<<0) ) >> 0 )
+
 extern int rdp_post_init(void);
-
-/* 6765 only: enabling crossbow SPU */
-#define CROSSBOW_CSPU_ENABLE        "CrossbowSpu"
-
-
 
 #endif
 

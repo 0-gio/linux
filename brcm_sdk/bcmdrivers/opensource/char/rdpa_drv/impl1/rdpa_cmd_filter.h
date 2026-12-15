@@ -42,11 +42,13 @@
 #if defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE)
 
 #define RDPA_IQ_INGRESS_FILTER_SUPPORT_FIELD (IQ_KEY_MASK_IP_PROTO | \
-            IQ_KEY_MASK_SRC_PORT | IQ_KEY_MASK_DST_PORT | IQ_KEY_MASK_ETHER_TYPE)
+            IQ_KEY_MASK_DST_PORT | IQ_KEY_MASK_ETHER_TYPE)
 
 int rdpa_iq_filter_add(void *iq_param);
 int rdpa_iq_filter_rem(void *iq_param);
 #endif
+
+int rdpa_cmd_filter_ioctl(unsigned long arg);
 
 #endif /* __RDPA_CMD_FILTER_H_INCLUDED__ */
 

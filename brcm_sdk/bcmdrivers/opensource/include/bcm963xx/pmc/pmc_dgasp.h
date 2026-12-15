@@ -32,7 +32,6 @@ written consent.
 
 void pmc_dgasp_init(void);
 void pmc_dgasp_override_disable(void);
-void pmc_dgasp_override_enable(void);
 void pmc_dgasp_get_config( unsigned int * afe_reg0, unsigned int * bg_bias0 );
 
 #endif

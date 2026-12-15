@@ -34,9 +34,7 @@ written consent.
 #include <linux/types.h>
 
 /********* Definitons and Data Structures **************/
-#ifndef IFNAMSIZ
-#define	IFNAMSIZ                      16
-#endif
+
 #define SPDT_NUM_OF_STREAMS           4
 #define SPDT_OTHER_STAT_MAX_LEN       256
 
@@ -60,14 +58,8 @@ typedef struct
 {
     struct sockaddr_storage server_addr;
     struct sockaddr_storage local_addr;
-    struct sockaddr_storage outer_server_addr;
-    struct sockaddr_storage outer_local_addr;
-    int is_tunnel;
     uint8_t tos;
     uint8_t force_swoffl_mode;
-    uint8_t priority;
-    uint64_t rate; /* bits/sec */
-    char if_name[IFNAMSIZ];
 } __attribute__ ((packed)) spdt_conn_params_t;
 
 
@@ -144,8 +136,6 @@ typedef struct
         char                other[SPDT_OTHER_STAT_MAX_LEN];
     } msg;
     int32_t status;
-    uint64_t total_rx_bytes;
-    uint64_t total_tx_bytes;
 } __attribute__ ((packed)) tcp_spdt_rep_t; 
 
 /* Iperf3 UDP statistics. Not supported yet, placeholder for future usage */
@@ -197,34 +187,6 @@ typedef enum
 
 typedef struct
 {
-    uint32_t has_sock_fd:1;
-    uint32_t has_srv_sock_fd:1;
-    uint32_t reserved:31;
-    int sock_fd;
-    spdt_stream_dir_t dir;
-    spdt_proto_t protocol;
-    spdt_conn_params_t conn_params;
-} __attribute__ ((packed)) udp_spdt_stream_options_t;
-
-typedef struct
-{
-    union {
-        udp_spdt_stream_options_t udp_options;
-        /* Currently not in use for TCP */
-    } proto;
-} __attribute__ ((packed)) spdt_stream_options_t;
-
-typedef struct
-{
-    union
-    {
-        uint32_t flags;
-        struct
-        {
-            uint32_t is_server_fd : 1;
-            uint32_t reserved : 31;
-        };
-    };
     spdt_proto_t protocol;
     spdt_conn_params_t conn_params;
     int sock_fd;

@@ -36,7 +36,7 @@ int bcm_br_fdb_notify(struct net_bridge *br,
 		       const struct net_bridge_fdb_entry *fdb, int type,
 		       bool swdev_notify);
 
-int bcm_br_fdb_init(struct net_bridge *br, struct net_bridge_fdb_entry *fdb);
+int bcm_br_fdb_init(struct net_bridge_fdb_entry *fdb);
 
 int bcm_br_fdb_fill_info(const struct net_bridge_fdb_entry *fdb);
 

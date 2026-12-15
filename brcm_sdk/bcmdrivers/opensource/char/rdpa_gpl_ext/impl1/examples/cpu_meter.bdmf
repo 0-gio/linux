@@ -44,22 +44,19 @@ config cpu/index=host meter_cfg[{dir=us,index=1}]={sir=2000}
 # trace debug cpu
 
 # Configure CPU metering/0 for reason unknown_da on lan1, lan2, lan3
-config port/index=lan1 cpu_meter[unknown_da]=0
-config port/index=lan2 cpu_meter[unknown_da]=0
-config port/index=lan3 cpu_meter[unknown_da]=0
+config cpu/index=host reason_cfg[{dir=us,reason=unknown_da}]={queue=1,meter=0,meter_ports=lan1+lan2+lan3}
 
 # Configure CPU metering/1 for reason unknown_da on lan0, lan3
 # ports lan1+lan2 are metered by meter/0, ports lan0+lan3 - by meter/1
-config port/index=lan0 cpu_meter[unknown_da]=1
-config port/index=lan3 cpu_meter[unknown_da]=1
+config cpu/index=host reason_cfg[{dir=us,reason=unknown_da}]={meter=1,meter_ports=lan0+lan3}
 
 # Configure CPU metering/0 for reason unknown_da on lan1
 # port lan2 becomes un-metered
 # ports lan1 is metered by meter/0, ports lan0+lan3 - by meter/1
-config port/index=lan1 cpu_meter[unknown_da]=0
+config cpu/index=host reason_cfg[{dir=us,reason=unknown_da}]={meter=0,meter_ports=lan1}
 
 # Disable CPU metering for reason unknown_da on port lan3
-config port/index=lan3 cpu_meter[unknown_da]=-1
+config cpu/index=host reason_cfg[{dir=us,reason=unknown_da}]={meter=-1,meter_ports=lan3}
 
 ex cpu/index=host reason_cfg
 

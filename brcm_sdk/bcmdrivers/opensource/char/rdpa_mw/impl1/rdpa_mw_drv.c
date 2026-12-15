@@ -36,34 +36,34 @@
 #include "rdpa_mw_blog_parse.h"
 #include "rdpa_mw_qos.h"
 #endif
+#include "rdpa_mw_vlan.h"
 #include "br_private.h"
 #include "rdd_fw_defs.h"
 
-#ifdef CONFIG_BCM_BPM_HW_ENABLED
-#include <linux/gbpm.h>
-#endif
-
-#include "bcm_vlan_defs.h"
-
-
+/* taken from bcm_vlan.h: */
 #define BCM_VLAN_MAX_TPID_VALUES 4
+
+/* taken from bcm_vlan_local.h: */
+#define BCM_VLAN_PBITS_MASK 0xE000
+#define BCM_VLAN_PBITS_SHIFT 13
+#define BCM_VLAN_VID_MASK 0x0FFF
+#define BCM_VLAN_CFI_MASK 0x1000
+#define BCM_VLAN_FILTER_FLAGS_IS_UNICAST   0x0001
+#define BCM_VLAN_FILTER_FLAGS_IS_MULTICAST 0x0002
+#define BCM_VLAN_FILTER_FLAGS_IS_BROADCAST 0x0004
 
 
 #define protoLogDebug bcmLog_logIsEnabled(BCM_LOG_ID_RDPA, BCM_LOG_LEVEL_DEBUG)
 #define protoDebug(fmt, arg...) BCM_LOG_DEBUG(BCM_LOG_ID_RDPA, fmt, ##arg)
-#define protoError(fmt, arg...) BCM_LOG_ERROR(BCM_LOG_ID_RDPA, fmt, ##arg)
 #define protoInfo(fmt, arg...) BCM_LOG_INFO(BCM_LOG_ID_RDPA, fmt, ##arg)
 
-/* Setting bit 15 to guarantee BLOG_KEY_FROM_DIR_IC_FLOW will never be zero. The zero value is reserved for
-    BLOG_KEY_INVALID and BLOG_KEY_NONE.
-    IC flow_idx does not exceed 1024, so 15 bits are more than enough for it. */
 #define BLOG_KEY_FROM_DIR_IC_FLOW(dir, ingress_class_idx, flow_idx, egress_port) \
-    (((uint32_t)dir) << 31 | ((uint32_t)egress_port) << 24 | ((uint32_t)ingress_class_idx) << 16 | 1 << 15 | ((uint32_t)flow_idx))
-#define BLOG_HASH_FROM_KEY(blog_key) (blog_key & ~(BLOG_KEY_FROM_DIR_IC_FLOW(0, 0, 0, 0x3F) & ~(1L << 15)))
+    (dir << 31 | egress_port << 24 | ingress_class_idx << 16 | flow_idx)
+#define BLOG_HASH_FROM_KEY(blog_key) (blog_key & ~BLOG_KEY_FROM_DIR_IC_FLOW(0, 0, 0, 0x3F))
 #define DIR_FROM_BLOG_KEY(blog_key) (blog_key >> 31)
-#define _EGRESS_PORT_FROM_BLOG_KEY(blog_key) ((blog_key >> 24) & 0x3F)
+#define EGRESS_PORT_FROM_BLOG_KEY(blog_key) ((blog_key >> 24) & 0x3F)
 #define IC_IDX_FROM_BLOG_KEY(blog_key) ((blog_key >> 16) & 0xFF)
-#define FLOW_IDX_FROM_BLOG_KEY(blog_key) (blog_key & 0x7FFF)
+#define FLOW_IDX_FROM_BLOG_KEY(blog_key) (blog_key & 0xFFFF)
 
 int rdpa_mw_packet_based_forward = 1; /* Packet based forwarding is always in use */
 int rdpa_init_system(void);
@@ -71,21 +71,7 @@ int rdpa_init_system(void);
 static bdmf_object_handle rdpa_system = NULL;
 static rdpa_operation_mode mode;
 
-int __init rdpa_mw_init(void);
-void __exit rdpa_mw_exit(void);
-
 #if defined(CONFIG_BLOG)
-
-static int EGRESS_PORT_FOR_BLOG_KEY(bdmf_object_handle port_obj)
-{
-    bdmf_number handle;
-
-    if (rdpa_port_handle_get(port_obj, &handle))
-        return -1;
-
-    return handle;
-}
-
 struct blog_flow_entry
 {
     DLIST_ENTRY(blog_flow_entry) list;
@@ -97,8 +83,7 @@ typedef struct blog_flow_entry blog_flow_entry_t;
 DLIST_HEAD(blog_flow_list_t, blog_flow_entry);
 static struct blog_flow_list_t blog_flow_list;
 
-/* Compare ALL ic flow fields except the egress port object, which is not a part of the context for the packet based
- * forwarding (function is used for packet based forwarding only). */
+/* Compare ALL ic flow fields */
 static int compare_ic_flows(rdpa_ic_info_t *a, rdpa_ic_info_t *b)
 {
 #define COMPARE(field) do \
@@ -127,7 +112,7 @@ static int compare_ic_flows(rdpa_ic_info_t *a, rdpa_ic_info_t *b)
     COMPARE(key.etype);
     COMPARE(key.dscp);
     COMPARE(key.ssid);
-    COMPARE(key.port_ingress_obj);
+    COMPARE(key.ingress_port);
     COMPARE(key.gem_flow);
     COMPARE(key.outer_pbits);
     COMPARE(key.inner_pbits);
@@ -139,8 +124,19 @@ static int compare_ic_flows(rdpa_ic_info_t *a, rdpa_ic_info_t *b)
     COMPARE(result.qos_method);
     COMPARE(result.wan_flow);
     COMPARE(result.action);
+    COMPARE(result.policer);
     COMPARE(result.forw_mode);
+    COMPARE(result.egress_port);
     COMPARE(result.queue_id);
+    COMPARE(result.vlan_action);
+    COMPARE(result.opbit_remark);
+    COMPARE(result.opbit_val);
+    COMPARE(result.ipbit_remark);
+    COMPARE(result.ipbit_val);
+    COMPARE(result.dscp_remark);
+    COMPARE(result.dscp_val);
+    COMPARE(result.ecn_val);
+    COMPARE(result.pbit_to_gem_table);
 
     return 0;
 }
@@ -191,7 +187,7 @@ static void match_ic_flow(bdmf_object_handle ingress_class_obj, rdpa_ic_info_t *
     while (rdpa_ingress_class_flow_get_next(ingress_class_obj, flow_idx) != BDMF_ERR_NO_MORE)
     {
         rdpa_ingress_class_flow_get(ingress_class_obj, *flow_idx, &flow_tmp);
-
+        flow_tmp.result.vlan_action = NULL;
         if (!compare_ic_flows(&flow_tmp, flow))
         {
             protoDebug("IC flow match found idx(%d)", (int)*flow_idx);
@@ -203,36 +199,73 @@ static void match_ic_flow(bdmf_object_handle ingress_class_obj, rdpa_ic_info_t *
     protoDebug("IC flow no match found");
 }
 
-static int ds_dal_enabled_get(bdmf_object_handle port_obj)
+static int ds_dal_enabled_get(rdpa_if wan_port, int *enabled)
 {
+    bdmf_object_handle port_obj = NULL;
     rdpa_port_dp_cfg_t cfg;
+    int rc;
+
+    rc = rdpa_port_get(wan_port, &port_obj);
+    if (rc)
+        BDMF_TRACE_RET(rc, "Failed to get wan interface object\n");
 
     rdpa_port_cfg_get(port_obj, &cfg);
-    return cfg.dal_enable;
+    *enabled = cfg.dal_enable;
+    bdmf_put(port_obj);
+
+    return 0;
 }
 
-static int rdpa_port_is_wifi(bdmf_object_handle port_obj)
+static int configure_action_per_port(bdmf_object_handle ingress_class_obj, uint32_t flow_idx, rdpa_if port,
+    bdmf_object_handle vlan_action_obj, int drop)
 {
-    int rc = 0;
-    rdpa_port_type port_type = rdpa_port_type_none;
+    rdpa_port_action_key_t pa_key = { .flow = flow_idx, .port = port };
+    rdpa_port_action_t pa = { .vlan_action = vlan_action_obj, .drop = drop };
+    int rc;
 
-    rc = rdpa_port_type_get(port_obj, &port_type);
-    if (rc)
-        return 1;
+    protoDebug("per-port action config: flow_idx %d, port %d, drop %d vlan %p", (int)flow_idx, (int)port, drop,
+        vlan_action_obj);
+    rc = rdpa_ingress_class_port_action_set(ingress_class_obj, &pa_key, &pa);
+    if (rc < 0)
+        BDMF_TRACE_RET(rc, "Failed to update port action flow attribute\n");
 
-    return port_type == rdpa_port_wlan;
+    return 0;
 }
 
-static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_handle ingress_class_obj,
-    rdpa_traffic_dir dir, uint32_t *flow_idx_p, bdmf_object_handle *port_egress_obj)
+static int deconfigure_action_per_port(bdmf_object_handle ingress_class_obj, uint32_t flow_idx, rdpa_if port)
+{
+    rdpa_port_action_key_t pa_key = { .flow = flow_idx, .port = port };
+    rdpa_port_action_t pa ;
+    int rc;
+
+    rc = rdpa_ingress_class_port_action_get(ingress_class_obj, &pa_key, &pa);
+
+    /* if no vlan_action is configured with this flow_idx and port */
+    if (rc == BDMF_ERR_NOENT)
+        return 0;
+
+    /* if other error returned during find port action */
+    if (rc < 0)
+        BDMF_TRACE_RET(rc, "get port action returns %d\n", rc);
+
+    /* if port action is found */
+    if (pa.vlan_action)
+        bdmf_put(pa.vlan_action);
+
+    return 0;
+}
+
+static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_handle ingress_class_obj, rdpa_traffic_dir dir,
+    uint32_t *flow_idx_p, rdpa_if *egress_port)
 {
     int rc = BDMF_ERR_OK, is_drop_rule, blog_out;
     bdmf_index flow_idx = BDMF_INDEX_UNASSIGNED;
     rdpa_ic_info_t flow = {};
     blogRule_t *blog_rule = blog->blogRule_p;
     blogRuleFilter_t *filter = &blog_rule->filter;
+    bdmf_object_handle vlan_action_obj = NULL;
     uint32_t blog_queue_id = 0;
-    bdmf_object_handle port_ingress_obj;
+    rdpa_if ingress_port;
 
     is_drop_rule = !blog_rule_mapping_get(blog_rule, BLOG_RULE_CMD_DROP, NULL);
 
@@ -277,9 +310,13 @@ static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_han
         flow.key.inner_tpid = filter->vlan[0].value.h_vlan_encapsulated_proto;
 
     flow.key.number_of_vlans = filter->nbrOfVlanTags;
-
+    flow.result.policer = NULL;
     flow.result.qos_method = rdpa_qos_method_flow;
     flow.result.queue_id = 0; /* XXX: insert qos queue mapping function here */
+    if (!blog_rule_mapping_get(blog_rule, BLOG_RULE_CMD_SET_DEI, &blog_out))
+        flow.result.dei_command = blog_out;
+    else
+        flow.result.dei_command = RDPA_IC_DEI_COPY;
 
     if (!is_drop_rule && (blog->tx.info.phyHdrType == BLOG_GPONPHY || blog->tx.info.phyHdrType == BLOG_EPONPHY))
     {
@@ -288,7 +325,7 @@ static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_han
             if (blog->tx.info.phyHdrType == BLOG_GPONPHY)
             {
                 rc = BDMF_ERR_PARM;
-                protoError("skb port not set for xPON, skipping blog (0x%p) rule\n", blog);
+                BDMF_TRACE_ERR("skb port not set for xPON, skipping blog (0x%p) rule\n", blog);
                 goto Error;
             }
             else
@@ -297,8 +334,10 @@ static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_han
 
         flow.result.wan_flow = blog_out;
     }
-    /* update flow action */
-    flow.result.action = (!is_drop_rule) ? rdpa_forward_action_forward : rdpa_forward_action_drop;
+
+    /* DS will use per-port vlan_action drop instead of forward_action_drop */
+    flow.result.action = (dir == rdpa_dir_ds || !is_drop_rule) ? rdpa_forward_action_forward : rdpa_forward_action_drop;
+
     if (!blog_rule_mapping_get(blog_rule, BLOG_RULE_CMD_SET_SKB_MARK_QUEUE, &blog_out))
     {
         blog_queue_id = blog_out;
@@ -310,21 +349,16 @@ static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_han
         protoDebug("Queue %d not specified in BLOG, dir %d\n", blog_queue_id, dir);
     }
 
-    port_ingress_obj = blog_parse_ingress_port_get(blog);
-    if (!port_ingress_obj)
-    {
-        rc = BDMF_ERR_INTERNAL;
-        protoError("Could not retrieve ingress port object from blog\n");
-        blog_dump(blog);
-        goto Error;
-    }
-    flow.key.port_ingress_obj = port_ingress_obj;
-
     if (dir == rdpa_dir_us)
     {
-        if (rdpa_port_is_wifi(flow.key.port_ingress_obj))
-            flow.key.ssid = rdpa_mw_root_dev2rdpa_ssid((struct net_device *)blog->rx_dev_p);
+        flow.key.ingress_port = blog_parse_ingress_port_get(blog);
+        if (rdpa_if_is_wifi(flow.key.ingress_port))
+        {
+            flow.key.ssid = flow.key.ingress_port;
+            flow.key.ingress_port = rdpa_if_wlan0;
+        }
 
+        *egress_port = 0; /* egress_port is passed on for the blog_key mask */
         flow.result.queue_id = blog_queue_id;
         flow.result.forw_mode = rdpa_forwarding_mode_flow;
     }
@@ -340,14 +374,20 @@ static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_han
             flow.key.gem_flow = filter->skb.markPort - 1;
         }
 
+        *egress_port = blog_parse_egress_port_get(blog);
+        ingress_port = blog_parse_ingress_port_get(blog);
+
         flow.result.queue_id = blog_queue_id;
 
-        /* XXX: ds_dal is not supposed to change during runtime, should be moved to init after rdpa script is eliminated
-         * */
-        rdpa_mw_packet_based_forward = ds_dal_enabled_get(port_ingress_obj);
+        /* XXX: ds_dal is not supposed to change during runtime, should be moved to init after rdpa script is eliminated */
+        if (ds_dal_enabled_get(ingress_port, &rdpa_mw_packet_based_forward))
+            return -1;
         if (rdpa_mw_packet_based_forward)
         {
             flow.result.forw_mode = rdpa_forwarding_mode_pkt;
+            /* XXX: rdpa_ingress_class should ignore egress_port when rdpa_forwarding_mode_pkt */
+            flow.result.egress_port = rdpa_if_lan0;
+
             /* This should always be the last line after flow configuration, check if the same flow exists besides the
                vlan_action */
             match_ic_flow(ingress_class_obj, &flow, &flow_idx);
@@ -355,21 +395,94 @@ static int add_modify_ic_flow(uint32_t field_mask, Blog_t *blog, bdmf_object_han
         else
         {
             flow.result.forw_mode = rdpa_forwarding_mode_flow;
+            flow.result.egress_port = *egress_port;
         }
     }
-    if (flow_idx == BDMF_INDEX_UNASSIGNED)
+
+    if (!is_drop_rule)
+    {
+        rc = blog_rule_to_vlan_action(blog_rule, dir, &vlan_action_obj);
+        if (rc < 0)
+        {
+            BDMF_TRACE_ERR("Failed to assign a valid vlan_action\n");
+            goto Error;
+        }
+    }
+
+    /* US flows and new DS flows have vlan_action set, otherwise set port_action */
+    if (flow_idx != BDMF_INDEX_UNASSIGNED)
+    {
+        if (dir == rdpa_dir_ds)
+        {
+            if (!rdpa_mw_packet_based_forward)
+            {
+                rc = BDMF_ERR_INTERNAL;
+                BDMF_TRACE_ERR("Flow based forwarding cannot assign multiple ports to same flow (%d)\n", (int)flow_idx);
+                goto Error;
+            }
+
+            protoDebug("Reusing flow_idx %d:", (int)flow_idx);
+            rc = configure_action_per_port(ingress_class_obj, flow_idx, *egress_port, vlan_action_obj, is_drop_rule);
+            if (rc)
+            {
+                BDMF_TRACE_ERR("configure_action_per_port fail with rc %d, port %d\n", rc, *egress_port);
+                goto Error;
+            }
+        }
+        else
+        {
+            rc = BDMF_ERR_INTERNAL;
+            BDMF_TRACE_ERR("US flow already assigned to flow %d\n", (int)flow_idx);
+            goto Error;
+        }
+    }
+    else
     {
         /* Packet based forwarding sets vlan_action per-port only */
+        if (!rdpa_mw_packet_based_forward || dir == rdpa_dir_us)
+            flow.result.vlan_action = vlan_action_obj;
+
         rc = rdpa_ingress_class_flow_add(ingress_class_obj, &flow_idx, &flow);
         if (rc < 0)
         {
-            protoError("rdpa_ingress_class_flow_add fail with rc %d, flow_idx %d\n", rc, (int)flow_idx);
+            BDMF_TRACE_ERR("rdpa_ingress_class_flow_add fail with rc %d, flow_idx %d\n", rc, (int)flow_idx);
+            goto Error;
+        }
+
+        if (rdpa_mw_packet_based_forward && dir == rdpa_dir_ds)
+        {
+            rdpa_if lan_port;
+
+            /* Since this is a new flow, initialize all non-configured lan egress ports to drop */
+#if defined(CONFIG_BCM_XRDP)
+            for (lan_port = rdpa_if_lan0; lan_port <= rdpa_if_wlan2; ++lan_port)
+#else
+            for (lan_port = rdpa_if_lan0; lan_port <= rdpa_if_ssid0; ++lan_port)
+#endif
+            {
+                int this_rule_port = (lan_port == *egress_port);
+
+                /* Per-port vlan action can set rdpa_if_lan + wlan port (only one action for all ssids) */
+                if (!rdpa_if_is_lan(lan_port) || rdpa_if_is_wlan(lan_port))
+                    continue;
+
+                protoDebug("this_rule_port %d: ", this_rule_port);
+                rc = configure_action_per_port(ingress_class_obj, flow_idx, lan_port,
+                    this_rule_port ? vlan_action_obj : NULL, is_drop_rule);
+                if (rc)
+                {
+                    BDMF_TRACE_ERR("configure_action_per_port fail with rc %d, port %d\n", rc, lan_port);
+                    goto Error;
+                }
+            }
         }
     }
 
 Error:
     if (rc)
     {
+        if (vlan_action_obj)
+            bdmf_put(vlan_action_obj);
         return rc;
     }
 
@@ -381,26 +494,16 @@ static int add_ic_cfg(uint32_t field_mask, rdpa_traffic_dir dir, int prty, bdmf_
 {
     rdpa_ic_cfg_t cfg = { .type = RDPA_IC_TYPE_FLOW, .field_mask = field_mask, .prty = prty };
     int rc;
-    BDMF_MATTR_ALLOC(ingress_class_attrs, rdpa_ingress_class_drv());
+    BDMF_MATTR(ingress_class_attrs, rdpa_ingress_class_drv());
 
     rdpa_ingress_class_dir_set(ingress_class_attrs, dir);
     rdpa_ingress_class_cfg_set(ingress_class_attrs, &cfg);
     rc = bdmf_new_and_set(rdpa_ingress_class_drv(), NULL, ingress_class_attrs, ingress_class_obj);
-    BDMF_MATTR_FREE(ingress_class_attrs);
     if (rc < 0)
-    {
-        protoError("Failed to create ingress_class object\n");
-        return rc;
-    }
+        BDMF_TRACE_RET(rc, "Failed to create ingress_class object\n");
 
     return 0;
 }
-
-static inline int is_tpid(uint16_t h_proto)
-{
-    return h_proto == 0x8100 || h_proto == 0x88A8;
-}
-
 
 static int filter_to_mask(blogRuleFilter_t *filter, rdpa_traffic_dir dir, int is_us_wifi, uint32_t *mask)
 {
@@ -499,7 +602,7 @@ static void find_prty_and_ic_by_field_mask(uint32_t field_mask, rdpa_traffic_dir
 
         used_prio[cfg.prty] = 1;
 
-        if (!*ingress_class_obj && cfg.field_mask == field_mask)
+        if (ingress_class_obj && !*ingress_class_obj && cfg.field_mask == field_mask)
         {
             bdmf_number idx;
 
@@ -616,16 +719,12 @@ static uint32_t activate_blogRule(Blog_t *blog)
     int next_prty, rc, reuse = 0;
     uint8_t *ref_cnt;
     bdmf_number ic_idx;
-    int port_egress_handle;
-    bdmf_object_handle port_egress_obj;
+    rdpa_if egress_port;
 
     rc = filter_to_mask(&((blogRule_t*)blog->blogRule_p)->filter, dir,
-        rdpa_port_is_wifi(blog_parse_ingress_port_get(blog)), &field_mask);
+        rdpa_if_is_wifi(blog_parse_ingress_port_get(blog)), &field_mask);
     if (rc < 0)
-    {
-        protoError("blogRule filter not supported for blog %p\n", blog);
-        return BLOG_KEY_INVALID;
-    }
+        BDMF_TRACE_RET(BLOG_KEY_INVALID, "blogRule filter not supported for blog %p\n", blog);
 
     find_prty_and_ic_by_field_mask(field_mask, dir, &ingress_class_obj, &next_prty);
     if (!ingress_class_obj)
@@ -640,8 +739,7 @@ static uint32_t activate_blogRule(Blog_t *blog)
         */
         if (next_prty == -1)
         {
-            protoError("Cannot create IC: all priorities are in use\n");
-            return BLOG_KEY_INVALID;
+            BDMF_TRACE_RET(BLOG_KEY_INVALID, "Cannot create IC: all priorities are in use\n");
         }
 
         protoDebug("<prty=%d>", next_prty);
@@ -656,34 +754,27 @@ static uint32_t activate_blogRule(Blog_t *blog)
     protoDebug("%s ingress_class/dir=%s,index=%d", reuse ? "Reusing" : "Created", dir == rdpa_dir_ds ? "ds" : "us",
         (int)ic_idx);
 
-    rc = add_modify_ic_flow(field_mask, blog, ingress_class_obj, dir, &flow_idx, &port_egress_obj);
+    rc = add_modify_ic_flow(field_mask, blog, ingress_class_obj, dir, &flow_idx, &egress_port);
     if (rc)
     {
-        protoError("Failed to create ic flow. blogRule not supported, rc=%d\n", rc);
-        goto Error;
-    }
-
-    if ((port_egress_handle = EGRESS_PORT_FOR_BLOG_KEY(port_egress_obj)) < 0)
-    {
-        protoError("Failed to get port handle\n");
+        BDMF_TRACE_ERR("Failed to create ic flow. blogRule not supported, rc=%d\n", rc);
         goto Error;
     }
 
     protoDebug("Created flow dir %d, ic_idx %d, flow_idx %d, blog_key %x", dir, (int)ic_idx, (int)flow_idx,
-        (uint32_t)BLOG_KEY_FROM_DIR_IC_FLOW(dir, ic_idx, flow_idx, port_egress_handle));
+        (uint32_t)BLOG_KEY_FROM_DIR_IC_FLOW(dir, ic_idx, flow_idx, egress_port));
 
     /* inc. ref_cnt of blog_flow_hash - matching flows with different egress_port share same entry */
     ref_cnt = find_blog_flow_hash(BLOG_KEY_FROM_DIR_IC_FLOW(dir, ic_idx, flow_idx, 0), 1);
     if (!ref_cnt)
     {
         rdpa_ingress_class_flow_delete(ingress_class_obj, flow_idx);
-        protoError("malloc failed for find_blog_flow_hash\n");
+        BDMF_TRACE_ERR("malloc failed for find_blog_flow_hash\n");
         goto Error;
     }
 
     ++(*ref_cnt);
-
-    return BLOG_KEY_FROM_DIR_IC_FLOW(dir, ic_idx, flow_idx, port_egress_handle);
+    return BLOG_KEY_FROM_DIR_IC_FLOW(dir, ic_idx, flow_idx, egress_port);
 
 Error:
     if (!reuse)
@@ -705,10 +796,7 @@ static uint32_t rdpa_config_fp(Blog_t *blog_p, BlogTraffic_t traffic)
     }
 
     if (traffic != BlogTraffic_Layer2_Flow)
-    {
-        protoError("rdpa_mw handles only L2 blog rule flows\n");
-        return BLOG_KEY_INVALID;
-    }
+        BDMF_TRACE_RET(BLOG_KEY_INVALID, "rdpa_mw handles only L2 blog rule flows\n");
 
     return activate_blogRule(blog_p);
 }
@@ -735,21 +823,30 @@ static Blog_t *deactivate_blogRule(uint32_t blog_key)
     rdpa_ingress_class_get(&key, &ingress_class_obj);
     if (!ingress_class_obj)
     {
-        protoError("Cannot find ingress_class/dir=%s,index=%d\n", dir_str, (int)key.index);
+        BDMF_TRACE_ERR("Cannot find ingress_class/dir=%s,index=%d\n", dir_str, (int)key.index);
         return BLOG_NULL;
     }
     bdmf_put(ingress_class_obj); /* above rdpa_ingress_class_get, obj still locked by 'blog-flow' so its safe to put */
+
+    deconfigure_action_per_port(ingress_class_obj, FLOW_IDX_FROM_BLOG_KEY(blog_key), EGRESS_PORT_FROM_BLOG_KEY(blog_key));
     if (--(*ref_cnt))
     {
+        protoDebug("IC flow still in use, setting port-action to drop, still in use by %d ports", *ref_cnt);
+        configure_action_per_port(ingress_class_obj, FLOW_IDX_FROM_BLOG_KEY(blog_key),
+            EGRESS_PORT_FROM_BLOG_KEY(blog_key), NULL, 1);
         return BLOG_NULL; /* Do nothing because there are still ports using the same flow */
     }
 
     rc = rdpa_ingress_class_flow_get(ingress_class_obj, FLOW_IDX_FROM_BLOG_KEY(blog_key), &ic_flow);
+    if ((!rc) && (ic_flow.result.vlan_action))
+    {
+        bdmf_put(ic_flow.result.vlan_action);
+    }
 
     rc = rdpa_ingress_class_flow_delete(ingress_class_obj, FLOW_IDX_FROM_BLOG_KEY(blog_key));
     if (rc)
     {
-        protoError("Cannot delete ingress_class/dir=%s,index=%d flow[%d], rc=%d\n",
+        BDMF_TRACE_ERR("Cannot delete ingress_class/dir=%s,index=%d flow[%d], rc=%d\n",
             dir_str, (int)key.index, FLOW_IDX_FROM_BLOG_KEY(blog_key), rc);
     }
 
@@ -777,6 +874,206 @@ static void rdpa_disable_all_tpid(void)
     for(tpid=0; tpid< rdpa_tpid_detect__num_of; ++tpid)
         rdpa_system_tpid_detect_set(rdpa_system, tpid, &entry);
 }
+
+#if defined(CONFIG_BCM_RUNNER_VLAN_ACTION)
+static int rdpa_vlan_add(struct net_device *vlan_dev)
+{
+    BDMF_MATTR(vlan_attr, rdpa_vlan_drv());
+    bdmf_object_handle vlan_object, port_object = NULL;
+    rdpa_if port;
+    int ret = -1;
+
+    port = rdpa_mw_root_dev2rdpa_if(netdev_path_get_root(vlan_dev));
+    if (port == rdpa_if_none)
+    {
+        BDMF_TRACE_ERR("Can't find RDPA port interface for %s\n", vlan_dev->name);
+        goto Exit;
+    }
+
+    rdpa_port_get(port, &port_object);
+    if (!port_object)
+    {
+        BDMF_TRACE_ERR("Can't find RDPA port object for %s\n", vlan_dev->name);
+        goto Exit;
+    }
+
+    rdpa_vlan_name_set(vlan_attr, vlan_dev->name);
+
+    if (bdmf_new_and_set(rdpa_vlan_drv(), port_object, vlan_attr, &vlan_object))
+    {
+        BDMF_TRACE_ERR("Failed to add RDPA vlan object for %s\n", vlan_dev->name);
+        goto Exit;
+    }
+
+    ret = 0;
+
+Exit:
+    if (port_object)
+        bdmf_put(port_object);
+
+    return ret;
+}
+
+static int rdpa_vlan_del(struct net_device *vlan_dev)
+{
+    bdmf_object_handle vlan_object = NULL;
+    int ret = -1;
+
+    if (rdpa_vlan_get(vlan_dev->name, &vlan_object))
+    {
+        BDMF_TRACE_ERR("Can't find RDPA vlan object for %s\n", vlan_dev->name);
+        goto Exit;
+    }
+
+    if (bdmf_destroy(vlan_object))
+    {
+        BDMF_TRACE_ERR("Failed to remove RDPA vlan object for %s\n", vlan_dev->name);
+        goto Exit;
+    }
+
+    ret = 0;
+
+Exit:
+    if (vlan_object)
+        bdmf_put(vlan_object);
+
+    return ret;
+}
+
+static int rdpa_vlan_vid_set(const char *name, unsigned int vid, int enable)
+{
+    bdmf_object_handle vlan_object;
+
+    if (rdpa_vlan_get(name, &vlan_object))
+    {
+        BDMF_TRACE_ERR("Can't find RDPA vlan object for %s\n", name);
+        return -1;
+    }
+
+    bdmf_put(vlan_object);
+    rdpa_vlan_vid_enable_set(vlan_object, vid, enable ? 1 : 0);
+
+    return 0;
+}
+
+#define BCM_VLAN_DONT_CARE         ~0
+
+static int rdpa_vlan_set(vlanctl_vlan_t *vlanctl_vlan)
+{    
+    BDMF_TRACE_DBG("rdpa_vlan_set: op=%s dev=%s vid=%u\n",
+        vlanctl_vlan->enable ? "add" : "del",
+        vlanctl_vlan->vlan_dev->name,
+        vlanctl_vlan->vid);
+
+    if (vlanctl_vlan->vid == BCM_VLAN_DONT_CARE)
+    {
+        if (vlanctl_vlan->enable)
+            return rdpa_vlan_add(vlanctl_vlan->vlan_dev);
+        else
+            return rdpa_vlan_del(vlanctl_vlan->vlan_dev);
+    }
+    else
+    {
+        return rdpa_vlan_vid_set(vlanctl_vlan->vlan_dev->name, vlanctl_vlan->vid, vlanctl_vlan->enable);
+    } 
+}
+#endif
+
+#if defined(CONFIG_BCM_PON) && CHIP_VER < RDP_GEN_60
+static int rdpa_route_mac_add(bdmf_mac_t *p_mac)
+{
+
+    bdmf_error_t rc = 0;
+    bdmf_object_handle ip_class = NULL;
+    bdmf_mac_t wan_mac = {};
+    int is_found = 0;
+    int loop;
+
+    bdmf_lock();
+
+    rc = rdpa_ip_class_get(&ip_class);
+    if (rc)
+    {
+        bdmf_unlock();
+        BDMF_TRACE_RET(rc, "get ip_class object return errors\n");
+    }
+
+    for (loop = 0; !rc && loop < RDPA_MAX_ROUTED_MAC; loop ++)
+    {
+        rc = rdpa_ip_class_routed_mac_get(ip_class, loop, &wan_mac);
+        if (!rc && bdmf_mac_is_zero(&wan_mac))
+        {
+            is_found = 1;
+            memcpy(&wan_mac, p_mac, sizeof(wan_mac));
+            rc = rc ? rc : rdpa_ip_class_routed_mac_set(ip_class, loop, &wan_mac);
+            break;
+        }
+    }
+
+    if (!rc && !is_found)
+    {
+        rc = BDMF_ERR_NORES;
+        BDMF_TRACE_ERR("ip_class route mac table full\n");
+    }
+
+    if (ip_class)
+        bdmf_put(ip_class);
+
+    bdmf_unlock();
+    return rc;
+}
+
+static int rdpa_route_mac_del(bdmf_mac_t *p_mac)
+{
+
+    bdmf_error_t rc = 0;
+    bdmf_object_handle ip_class = NULL;
+    bdmf_mac_t wan_mac = {};
+    bdmf_mac_t zero_mac = {};
+    int is_found = 0;
+    int loop;
+
+    bdmf_lock();
+    rc = rdpa_ip_class_get(&ip_class);
+    if(rc)
+    {
+        bdmf_unlock();
+        BDMF_TRACE_RET(rc, "get ip_class object return error\n");
+    }
+
+    for (loop = 0; !rc && loop < RDPA_MAX_ROUTED_MAC; loop ++)
+    {
+        rc = rc ? rc : rdpa_ip_class_routed_mac_get(ip_class, loop, &wan_mac);
+        if (!rc && !memcmp(&wan_mac, p_mac, sizeof(wan_mac)))
+        {
+            is_found = 1;
+            rc = rc ? rc : rdpa_ip_class_routed_mac_set(ip_class, loop, &zero_mac);
+            break;
+        }
+    }
+
+    if (!rc && !is_found)
+    {
+        rc = BDMF_ERR_NOENT;
+        BDMF_TRACE_ERR("mac not found in ip_class\n");
+    }
+
+    if (ip_class)
+        bdmf_put(ip_class);
+
+    bdmf_unlock();
+    return rc;
+}
+
+static int rdpa_route_mac_set(vlanctl_route_mac_t *vlanctl_route_mac)
+{
+    bdmf_mac_t mac;
+
+    memcpy(mac.b, vlanctl_route_mac->mac, sizeof(mac.b));
+    return (vlanctl_route_mac->enable)?rdpa_route_mac_add(&mac):rdpa_route_mac_del(&mac);
+}
+
+#endif
 
 static void rdpa_setTpidTable(unsigned int *tpidTable)
 {
@@ -829,8 +1126,18 @@ static void rdpa_notify_fp( vlanctl_bind_Notify_t event, void *ptr)
         protoDebug("Activating blog tpid set");
         rdpa_setTpidTable(ptr);   
         break;
-    case VLANCTL_BIND_NOTIFY_VLAN:      
+    case VLANCTL_BIND_NOTIFY_VLAN:
+#if defined(CONFIG_BCM_RUNNER_VLAN)    
+        protoDebug("Setting vlan");
+        rdpa_vlan_set(ptr);
+#endif        
         break;        
+    case VLANCTL_BIND_NOTIFY_ROUTE_MAC:
+        protoDebug("Setting route mac");
+#if defined(CONFIG_BCM_PON) && CHIP_VER < RDP_GEN_60
+        rdpa_route_mac_set(ptr);
+#endif
+        break;
     case VLANCTL_BIND_DROP_PRECEDENCE_SET:
     {
         const struct rdpa_mw_drop_precedence_args *args = ptr;
@@ -866,14 +1173,8 @@ static void rdpa_bind_vlanctl(int enabled)
 }
 #endif
 
-#if defined(CONFIG_BCM_BPM_HW_ENABLED) && !defined(CONFIG_BRCM_QEMU)
-extern struct gbpm_hw_buffer_mngr rdpa_buffer_hw_buffer_mngr;
-#endif
-
 int __init rdpa_mw_init(void)
 {
-    int ret = 0;
-
     rdpa_system_init_cfg_t sys_init_cfg;
 
     bcmLog_setLogLevel(BCM_LOG_ID_RDPA, BCM_LOG_LEVEL_ERROR);
@@ -892,16 +1193,7 @@ int __init rdpa_mw_init(void)
     rdpa_bind_vlanctl(1);
 #endif
 
-#if defined(CONFIG_BCM_BPM_HW_ENABLED) && !defined(CONFIG_BRCM_QEMU)
-    ret = gbpm_register_hw_buffer_manager(&rdpa_buffer_hw_buffer_mngr);
-    if (ret) {
-        BDMF_TRACE_ERR("Unable to create RDPA Buffer HW BPM\n");
-        return ret;
-    }
-    BCM_LOG_INFO(BCM_LOG_ID_RDPA, "RDPA Buffer HW BPM created\n");
-#endif
-
-    return ret;
+    return 0;
 }
 
 void __exit rdpa_mw_exit(void)

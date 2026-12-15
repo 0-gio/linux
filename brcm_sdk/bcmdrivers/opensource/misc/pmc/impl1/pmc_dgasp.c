@@ -176,9 +176,8 @@ void pmc_dgasp_init(void)
 
 EXPORT_SYMBOL(pmc_dgasp_init);
 
-static void pmc_dgasp_override_ctl( int enable )
+void pmc_dgasp_override_disable(void)
 {
-
 	int status = 0;
 	int dev = PMB_ADDR_VDSL_DGASP_PMD;
 	volatile int phy_cntl_reg_val;
@@ -190,28 +189,14 @@ static void pmc_dgasp_override_ctl( int enable )
 
 	if(status == kPMC_NO_ERROR)
 	{
-		if( !enable )
-		{
 #if defined(CONFIG_BCM963146)
-			/* For 63146 the host always has control, setting this bit
-			 * simply allows the phy to take control whenever it needs to
-			 */
-			phy_cntl_reg_val |= BPCM_PHY_CNTL_OVERRIDE;
+		/* For 63146 the host always has control, setting this bit
+		 * simply allows the phy to take control whenever it needs to
+		 */
+		phy_cntl_reg_val |= BPCM_PHY_CNTL_OVERRIDE;
 #else		
-			phy_cntl_reg_val &= ~BPCM_PHY_CNTL_OVERRIDE;
+		phy_cntl_reg_val &= ~BPCM_PHY_CNTL_OVERRIDE;
 #endif		
-		}
-		else
-		{
-#if defined(CONFIG_BCM963146)
-			/* For 63146 the host always has control, setting this bit
-			 * simply allows the phy to take control whenever it needs to
-			 */
-			phy_cntl_reg_val &= ~BPCM_PHY_CNTL_OVERRIDE;
-#else		
-			phy_cntl_reg_val |= BPCM_PHY_CNTL_OVERRIDE;
-#endif		
-		}
 		status = WriteBPCMRegister(dev, BPCMVDSLRegOffset(BPCM_VDSL_PHY_CTL_REG), phy_cntl_reg_val);
 #if DGASP_DBG	
 		printk("PMB addr 0x%08x: Wrote 0x%08x @offset 0x%08x, ret:%d\n", 
@@ -220,18 +205,7 @@ static void pmc_dgasp_override_ctl( int enable )
 	}
 	BUG_ON(status != kPMC_NO_ERROR);
 }
-
-void pmc_dgasp_override_disable(void)
-{
-	pmc_dgasp_override_ctl(0);
-}
 EXPORT_SYMBOL(pmc_dgasp_override_disable);
-
-void pmc_dgasp_override_enable(void)
-{
-	pmc_dgasp_override_ctl(1);
-}
-EXPORT_SYMBOL(pmc_dgasp_override_enable);
 
 void pmc_dgasp_get_config( unsigned int * afe_reg0, unsigned int * bg_bias0 )
 {

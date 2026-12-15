@@ -39,21 +39,19 @@
 #include "proc_cmd.h"
 #include "xport_drv.h"
 #include "xport_ag.h"
-#include "memory_access.h"
+#include "xport_xlmac_indirect_access.h"
+
+#include "bcm_map_part.h"
 
 #define PROC_DIR           "driver/xport"
 #define CMD_PROC_FILE      "cmd"
-
-extern void __iomem *xport_virt_base;
-
-#define XPORT_BASE      (const uintptr_t)xport_virt_base
 
 static struct proc_dir_entry *proc_dir;
 static struct proc_dir_entry *cmd_proc_file;
 
 static int xport_port_validate(int argc, char *argv[], int port_pos, int min, int max)
 {
-    int port = -1;
+    int port;
 
     if (argc < port_pos+1)
         goto error;
@@ -77,28 +75,22 @@ static char *xport_duplex_to_str(XPORT_PORT_DUPLEX duplex)
 static int xport_proc_cmd_status(int argc, char *argv[])
 {
     int port;
-    xport_port_status_s port_status = {0};
-#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968375)
+    xport_port_status_s port_status;
+#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
     char *xport_status_usage = "Usage: status <port id (0-7)>";
 
     if ((port = xport_port_validate(argc, argv, 1, 0, 7)) == -1)
-#elif defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-    char *xport_status_usage = "Usage: status <port id (0-11)>";
-
-    if ((port = xport_port_validate(argc, argv, 1, 0, 11)) == -1)
-#elif defined(CONFIG_BCM963158)
+#else //!4912
     char *xport_status_usage = "Usage: status <port id (0-1)>";
 
     if ((port = xport_port_validate(argc, argv, 1, 0, 1)) == -1)
-#else
-#error undefined chip
-#endif
+#endif //!4912
     {
         pr_info("%s\n",xport_status_usage);
         return -1;
     }
 
-    if (xport_get_port_status(port, &port_status)) return -1;
+    xport_get_port_status(port, &port_status);
     pr_info("Port %d status:\n", port);
     pr_info("\tautoneg_en: %d\n", port_status.autoneg_en);
     pr_info("\tport_up: %d\n", port_status.port_up);
@@ -113,7 +105,6 @@ static int xport_proc_cmd_status(int argc, char *argv[])
     return 0;
 }
 
-void xport_proc_xlmac_core_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_ctrl ctrl;
@@ -134,7 +125,6 @@ void xport_proc_xlmac_core_ctrl_dump(uint8_t port_id)
     pr_info("tx_en                                              = 0x%02x\n",ctrl.tx_en);
 
 }
-void xport_proc_xlmac_core_mode_dump(uint8_t port_id);
 void xport_proc_xlmac_core_mode_dump(uint8_t port_id)
 {
     uint8_t speed_mode, no_sop_for_crc_hg, hdr_mode;
@@ -146,19 +136,16 @@ void xport_proc_xlmac_core_mode_dump(uint8_t port_id)
     pr_info("hdr_mode                                           = 0x%02x\n",hdr_mode);
 
 }
-void xport_proc_xlmac_core_spare0_dump(uint8_t port_id);
 void xport_proc_xlmac_core_spare0_dump(uint8_t port_id)
 {
 }
-void xport_proc_xlmac_core_spare1_dump(uint8_t port_id);
 void xport_proc_xlmac_core_spare1_dump(uint8_t port_id)
 {
 }
-void xport_proc_xlmac_core_tx_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_tx_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_tx_ctrl ctrl;
-    if (ag_drv_xport_xlmac_core_tx_ctrl_get(port_id,&ctrl)) return;
+    ag_drv_xport_xlmac_core_tx_ctrl_get(port_id,&ctrl);
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_TX_CTRL                   :\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id));
     pr_info("tx_threshold                                       = 0x%02x\n",ctrl.tx_threshold);
@@ -173,7 +160,6 @@ void xport_proc_xlmac_core_tx_ctrl_dump(uint8_t port_id)
     pr_info("discard                                            = 0x%02x\n",ctrl.discard);
     pr_info("crc_mode                                           = 0x%02x\n",ctrl.crc_mode);
 }
-void xport_proc_xlmac_core_tx_mac_sa_dump(uint8_t port_id);
 void xport_proc_xlmac_core_tx_mac_sa_dump(uint8_t port_id)
 {
     uint64_t ctrl_sa;
@@ -181,7 +167,6 @@ void xport_proc_xlmac_core_tx_mac_sa_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_TX_MAC_SA                 = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&ctrl_sa);
 }
-void xport_proc_xlmac_core_rx_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_rx_ctrl rx_ctrl;
@@ -200,7 +185,6 @@ void xport_proc_xlmac_core_rx_ctrl_dump(uint8_t port_id)
     pr_info("rsvd_1                                             = 0x%02x\n",rx_ctrl.rsvd_1);
 
 }
-void xport_proc_xlmac_core_rx_mac_sa_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_mac_sa_dump(uint8_t port_id)
 {
     uint64_t rx_sa;
@@ -208,7 +192,6 @@ void xport_proc_xlmac_core_rx_mac_sa_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_RX_MAC_SA                 = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&rx_sa);
 }
-void xport_proc_xlmac_core_rx_max_size_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_max_size_dump(uint8_t port_id)
 {
     uint16_t rx_max_size;
@@ -217,7 +200,6 @@ void xport_proc_xlmac_core_rx_max_size_dump(uint8_t port_id)
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_RX_MAX_SIZE               = <%d>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),rx_max_size);
 
 }
-void xport_proc_xlmac_core_rx_vlan_tag_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_vlan_tag_dump(uint8_t port_id)
 {
     uint8_t outer_vlan_tag_enable; uint8_t inner_vlan_tag_enable; uint16_t outer_vlan_tag; uint16_t inner_vlan_tag;
@@ -230,7 +212,6 @@ void xport_proc_xlmac_core_rx_vlan_tag_dump(uint8_t port_id)
     pr_info("inner_vlan_tag                                     = 0x%02x\n",inner_vlan_tag);
 
 }
-void xport_proc_xlmac_core_rx_lss_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_lss_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_rx_lss_ctrl rx_lss_ctrl;
@@ -247,7 +228,6 @@ void xport_proc_xlmac_core_rx_lss_ctrl_dump(uint8_t port_id)
     pr_info("local_fault_disable                                = 0x%02x\n",rx_lss_ctrl.local_fault_disable);
 
 }
-void xport_proc_xlmac_core_rx_lss_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_lss_status_dump(uint8_t port_id)
 {
     uint8_t link_interruption_status; uint8_t remote_fault_status; uint8_t local_fault_status;
@@ -258,7 +238,6 @@ void xport_proc_xlmac_core_rx_lss_status_dump(uint8_t port_id)
     pr_info("remote_fault_status                                = 0x%02x\n",remote_fault_status);
     pr_info("local_fault_status                                 = 0x%02x\n",local_fault_status);
 }
-void xport_proc_xlmac_core_clear_rx_lss_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_clear_rx_lss_status_dump(uint8_t port_id)
 {
     uint8_t clear_link_interruption_status; uint8_t clear_remote_fault_status; uint8_t clear_local_fault_status;
@@ -270,7 +249,6 @@ void xport_proc_xlmac_core_clear_rx_lss_status_dump(uint8_t port_id)
     pr_info("clear_local_fault_status                           = 0x%02x\n",clear_local_fault_status);
 
 }
-void xport_proc_xlmac_core_pause_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_pause_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_pause_ctrl pause_ctrl;
@@ -286,7 +264,6 @@ void xport_proc_xlmac_core_pause_ctrl_dump(uint8_t port_id)
     pr_info("pause_refresh_timer                                = 0x%02x\n",pause_ctrl.pause_refresh_timer);
 
 }
-void xport_proc_xlmac_core_pfc_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_pfc_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_pfc_ctrl pfc_ctrl;
@@ -303,7 +280,6 @@ void xport_proc_xlmac_core_pfc_ctrl_dump(uint8_t port_id)
     pr_info("pfc_refresh_timer                                  = 0x%02x\n",pfc_ctrl.pfc_refresh_timer);
 
 }
-void xport_proc_xlmac_core_pfc_type_dump(uint8_t port_id);
 void xport_proc_xlmac_core_pfc_type_dump(uint8_t port_id)
 {
     uint16_t pfc_eth_type;
@@ -311,7 +287,6 @@ void xport_proc_xlmac_core_pfc_type_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_PFC_TYPE                  = <0x%04u>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),pfc_eth_type);
 }
-void xport_proc_xlmac_core_pfc_opcode_dump(uint8_t port_id);
 void xport_proc_xlmac_core_pfc_opcode_dump(uint8_t port_id)
 {
     uint16_t pfc_opcode;
@@ -319,7 +294,6 @@ void xport_proc_xlmac_core_pfc_opcode_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_PFC_OPCODE                = <0x%04u>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),pfc_opcode);
 }
-void xport_proc_xlmac_core_pfc_da_dump(uint8_t port_id);
 void xport_proc_xlmac_core_pfc_da_dump(uint8_t port_id)
 {
     uint64_t pfc_macda;
@@ -327,7 +301,6 @@ void xport_proc_xlmac_core_pfc_da_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_PFC_DA                    = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&pfc_macda);
 }
-void xport_proc_xlmac_core_llfc_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_llfc_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_llfc_ctrl llfc_ctrl;
@@ -343,7 +316,6 @@ void xport_proc_xlmac_core_llfc_ctrl_dump(uint8_t port_id)
     pr_info("tx_llfc_en                                         = 0x%02x\n",llfc_ctrl.tx_llfc_en);		
 
 }
-void xport_proc_xlmac_core_tx_llfc_msg_fields_dump(uint8_t port_id);
 void xport_proc_xlmac_core_tx_llfc_msg_fields_dump(uint8_t port_id)
 {
     uint16_t llfc_xoff_time; uint8_t tx_llfc_fc_obj_logical; uint8_t tx_llfc_msg_type_logical;
@@ -354,7 +326,6 @@ void xport_proc_xlmac_core_tx_llfc_msg_fields_dump(uint8_t port_id)
     pr_info("tx_llfc_fc_obj_logical                             = 0x%02x\n",tx_llfc_fc_obj_logical);
     pr_info("tx_llfc_msg_type_logical                           = 0x%02x\n",tx_llfc_msg_type_logical);
 }
-void xport_proc_xlmac_core_rx_llfc_msg_fields_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_llfc_msg_fields_dump(uint8_t port_id)
 {
     uint8_t rx_llfc_fc_obj_physical; uint8_t rx_llfc_msg_type_physical; uint8_t rx_llfc_fc_obj_logical; uint8_t rx_llfc_msg_type_logical;
@@ -366,7 +337,6 @@ void xport_proc_xlmac_core_rx_llfc_msg_fields_dump(uint8_t port_id)
     pr_info("rx_llfc_fc_obj_logical                             = 0x%02x\n",rx_llfc_fc_obj_logical);
     pr_info("rx_llfc_msg_type_logical                           = 0x%02x\n",rx_llfc_msg_type_logical);
 }
-void xport_xlmac_core_tx_timestamp_fifo_data_dump(uint8_t port_id);
 void xport_xlmac_core_tx_timestamp_fifo_data_dump(uint8_t port_id)
 {
     uint8_t ts_entry_valid; uint16_t sequence_id; uint32_t time_stamp;
@@ -377,7 +347,6 @@ void xport_xlmac_core_tx_timestamp_fifo_data_dump(uint8_t port_id)
     pr_info("sequence_id                                        = 0x%04x\n",sequence_id);
     pr_info("time_stamp                                         = 0x%08x\n",time_stamp);
 }
-void xport_proc_xlmac_core_tx_timestamp_fifo_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_tx_timestamp_fifo_status_dump(uint8_t port_id)
 {
     uint8_t entry_count;
@@ -386,7 +355,6 @@ void xport_proc_xlmac_core_tx_timestamp_fifo_status_dump(uint8_t port_id)
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_TX_TIMESTAMP_FIFO_STATUS  :\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id));
     pr_info("entry_count                                        = 0x%02x\n",entry_count);
 }
-void xport_proc_xlmac_core_fifo_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_fifo_status_dump(uint8_t port_id)
 {
     xport_xlmac_core_fifo_status fifo_status;
@@ -404,7 +372,6 @@ void xport_proc_xlmac_core_fifo_status_dump(uint8_t port_id)
     pr_info("rsvd_1                                             = 0x%02x\n",fifo_status.rsvd_1);		
 
 }
-void xport_proc_xlmac_core_clear_fifo_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_clear_fifo_status_dump(uint8_t port_id)
 {
     xport_xlmac_core_clear_fifo_status clear_fifo_status;
@@ -421,7 +388,6 @@ void xport_proc_xlmac_core_clear_fifo_status_dump(uint8_t port_id)
     pr_info("rsvd_1                                             = 0x%02x\n",clear_fifo_status.rsvd_1);
 
 }
-void xport_proc_xlmac_core_lag_failover_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_lag_failover_status_dump(uint8_t port_id)
 {
     uint8_t rsvd; uint8_t lag_failover_loopback;
@@ -431,7 +397,6 @@ void xport_proc_xlmac_core_lag_failover_status_dump(uint8_t port_id)
     pr_info("rsvd                                               = 0x%02x\n",rsvd);
     pr_info("lag_failover_loopback                              = 0x%02x\n",lag_failover_loopback);
 }
-void xport_proc_xlmac_core_eee_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_eee_ctrl_dump(uint8_t port_id)
 {
     uint8_t rsvd; uint8_t eee_en;
@@ -441,7 +406,6 @@ void xport_proc_xlmac_core_eee_ctrl_dump(uint8_t port_id)
     pr_info("rsvd                                               = 0x%02x\n",rsvd);
     pr_info("eee_en                                             = 0x%02x\n",eee_en);
 }
-void xport_proc_xlmac_core_eee_timers_dump(uint8_t port_id);
 void xport_proc_xlmac_core_eee_timers_dump(uint8_t port_id)
 {
     uint16_t eee_ref_count; uint16_t eee_wake_timer; uint32_t eee_delay_entry_timer;
@@ -452,7 +416,6 @@ void xport_proc_xlmac_core_eee_timers_dump(uint8_t port_id)
     pr_info("eee_wake_timer                                     = 0x%04x\n",eee_wake_timer);
     pr_info("eee_delay_entry_timer                              = 0x%08x\n",eee_delay_entry_timer);
 }
-void xport_proc_xlmac_core_eee_1_sec_link_status_timer_dump(uint8_t port_id);
 void xport_proc_xlmac_core_eee_1_sec_link_status_timer_dump(uint8_t port_id)
 {
     uint32_t one_second_timer;
@@ -462,7 +425,6 @@ void xport_proc_xlmac_core_eee_1_sec_link_status_timer_dump(uint8_t port_id)
     pr_info("one_second_timer                                   = 0x%04x\n",one_second_timer);
 
 }
-void xport_proc_xlmac_core_higig_hdr_0_dump(uint8_t port_id);
 void xport_proc_xlmac_core_higig_hdr_0_dump(uint8_t port_id)
 {
     uint64_t higig_hdr_0;
@@ -470,7 +432,6 @@ void xport_proc_xlmac_core_higig_hdr_0_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_HIGIG_HDR_0               = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&higig_hdr_0);
 }
-void xport_proc_xlmac_core_higig_hdr_1_dump(uint8_t port_id);
 void xport_proc_xlmac_core_higig_hdr_1_dump(uint8_t port_id)
 {
     uint64_t higig_hdr_1;
@@ -478,7 +439,6 @@ void xport_proc_xlmac_core_higig_hdr_1_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_HIGIG_HDR_1               = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&higig_hdr_1);
 }
-void xport_proc_xlmac_core_gmii_eee_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_gmii_eee_ctrl_dump(uint8_t port_id)
 {
     uint8_t gmii_lpi_predict_mode_en; uint16_t gmii_lpi_predict_threshold;
@@ -488,7 +448,6 @@ void xport_proc_xlmac_core_gmii_eee_ctrl_dump(uint8_t port_id)
     pr_info("gmii_lpi_predict_mode_en                           = 0x%02x\n",gmii_lpi_predict_mode_en);
     pr_info("gmii_lpi_predict_threshold                         = 0x%04x\n",gmii_lpi_predict_threshold);
 }
-void xport_proc_xlmac_core_timestamp_adjust_dump(uint8_t port_id);
 void xport_proc_xlmac_core_timestamp_adjust_dump(uint8_t port_id)
 {
     uint8_t ts_use_cs_offset; uint8_t ts_tsts_adjust; uint16_t ts_osts_adjust;
@@ -499,7 +458,6 @@ void xport_proc_xlmac_core_timestamp_adjust_dump(uint8_t port_id)
     pr_info("ts_tsts_adjust                                     = 0x%02x\n",ts_tsts_adjust);
     pr_info("ts_osts_adjust                                     = 0x%04x\n",ts_osts_adjust);
 }
-void xport_proc_xlmac_core_timestamp_byte_adjust_dump(uint8_t port_id);
 void xport_proc_xlmac_core_timestamp_byte_adjust_dump(uint8_t port_id)
 {
     uint8_t rx_timer_byte_adjust_en; uint16_t rx_timer_byte_adjust; uint8_t tx_timer_byte_adjust_en; uint16_t tx_timer_byte_adjust;
@@ -511,7 +469,6 @@ void xport_proc_xlmac_core_timestamp_byte_adjust_dump(uint8_t port_id)
     pr_info("tx_timer_byte_adjust_en                            = 0x%04x\n",tx_timer_byte_adjust_en);
     pr_info("tx_timer_byte_adjust                               = 0x%04x\n",tx_timer_byte_adjust);
 }
-void xport_proc_xlmac_core_tx_crc_corrupt_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_tx_crc_corrupt_ctrl_dump(uint8_t port_id)
 {
     uint32_t prog_tx_crc; uint8_t tx_crc_corruption_mode; uint8_t tx_crc_corrupt_en; uint8_t tx_err_corrupts_crc;
@@ -523,7 +480,6 @@ void xport_proc_xlmac_core_tx_crc_corrupt_ctrl_dump(uint8_t port_id)
     pr_info("tx_crc_corrupt_en                                  = 0x%04x\n",tx_crc_corrupt_en);
     pr_info("tx_err_corrupts_crc                                = 0x%04x\n",tx_err_corrupts_crc);
 }
-void xport_proc_xlmac_core_e2e_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2e_ctrl_dump(uint8_t port_id)
 {
     xport_xlmac_core_e2e_ctrl e2e_ctrl;
@@ -537,7 +493,6 @@ void xport_proc_xlmac_core_e2e_ctrl_dump(uint8_t port_id)
     pr_info("e2e_enable                                         = 0x%02x\n",e2e_ctrl.e2e_enable);
 
 }
-void xport_proc_xlmac_core_e2ecc_module_hdr_0_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2ecc_module_hdr_0_dump(uint8_t port_id)
 {
     uint64_t e2ecc_module_hdr_0;
@@ -545,7 +500,6 @@ void xport_proc_xlmac_core_e2ecc_module_hdr_0_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2ECC_MODULE_HDR_0        = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2ecc_module_hdr_0);
 }
-void xport_proc_xlmac_core_e2ecc_module_hdr_1_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2ecc_module_hdr_1_dump(uint8_t port_id)
 {
     uint64_t e2ecc_module_hdr_1;
@@ -553,7 +507,6 @@ void xport_proc_xlmac_core_e2ecc_module_hdr_1_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2ECC_MODULE_HDR_1        = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2ecc_module_hdr_1);
 }
-void xport_proc_xlmac_core_e2ecc_data_hdr_0_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2ecc_data_hdr_0_dump(uint8_t port_id)
 {
     uint64_t e2ecc_data_hdr_0;
@@ -561,7 +514,6 @@ void xport_proc_xlmac_core_e2ecc_data_hdr_0_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2ECC_DATA_HDR_0          = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2ecc_data_hdr_0);
 }
-void xport_proc_xlmac_core_e2ecc_data_hdr_1_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2ecc_data_hdr_1_dump(uint8_t port_id)
 {
     uint64_t e2ecc_data_hdr_1;
@@ -569,7 +521,6 @@ void xport_proc_xlmac_core_e2ecc_data_hdr_1_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2ECC_DATA_HDR_1          = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2ecc_data_hdr_1);
 }
-void xport_proc_xlmac_core_e2efc_module_hdr_0_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2efc_module_hdr_0_dump(uint8_t port_id)
 {
     uint64_t e2efc_module_hdr_0;
@@ -577,7 +528,6 @@ void xport_proc_xlmac_core_e2efc_module_hdr_0_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2EFC_MODULE_HDR_0        = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2efc_module_hdr_0);
 }
-void xport_proc_xlmac_core_e2efc_module_hdr_1_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2efc_module_hdr_1_dump(uint8_t port_id)
 {
     uint64_t e2efc_module_hdr_1;
@@ -585,7 +535,6 @@ void xport_proc_xlmac_core_e2efc_module_hdr_1_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2EFC_MODULE_HDR_1        = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2efc_module_hdr_1);
 }
-void xport_proc_xlmac_core_e2efc_data_hdr_0_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2efc_data_hdr_0_dump(uint8_t port_id)
 {
     uint64_t e2efc_data_hdr_0;
@@ -593,7 +542,6 @@ void xport_proc_xlmac_core_e2efc_data_hdr_0_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2EFC_DATA_HDR_0          = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2efc_data_hdr_0);
 }
-void xport_proc_xlmac_core_e2efc_data_hdr_1_dump(uint8_t port_id);
 void xport_proc_xlmac_core_e2efc_data_hdr_1_dump(uint8_t port_id)
 {
     uint64_t e2efc_data_hdr_1;
@@ -601,7 +549,6 @@ void xport_proc_xlmac_core_e2efc_data_hdr_1_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_E2EFC_DATA_HDR_1          = <0x%016llu>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),*(uint64_t*)&e2efc_data_hdr_1);
 }
-void xport_proc_xlmac_core_txfifo_cell_cnt_dump(uint8_t port_id);
 void xport_proc_xlmac_core_txfifo_cell_cnt_dump(uint8_t port_id)
 {
     uint8_t cell_cnt;
@@ -609,7 +556,6 @@ void xport_proc_xlmac_core_txfifo_cell_cnt_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_TXFIFO_CELL_CNT           = <0x%02u>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),cell_cnt);
 }
-void xport_proc_xlmac_core_txfifo_cell_req_cnt_dump(uint8_t port_id);
 void xport_proc_xlmac_core_txfifo_cell_req_cnt_dump(uint8_t port_id)
 {
     uint8_t cell_req_cnt;
@@ -617,7 +563,6 @@ void xport_proc_xlmac_core_txfifo_cell_req_cnt_dump(uint8_t port_id)
     pr_info("\n");
     pr_info("XPORT_XLMAC_CORE_%d_PORT%d_TXFIFO_CELL_REQ_CNT       = <0x%02u>\n",PID_XLMAC_NUM(port_id), PID_XPORT_NUM(port_id),cell_req_cnt);
 }
-void xport_proc_xlmac_core_mem_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_mem_ctrl_dump(uint8_t port_id)
 {
     uint16_t tx_cdc_mem_ctrl_tm; uint16_t rx_cdc_mem_ctrl_tm;
@@ -627,7 +572,6 @@ void xport_proc_xlmac_core_mem_ctrl_dump(uint8_t port_id)
     pr_info("tx_cdc_mem_ctrl_tm                                 = 0x%04x\n",tx_cdc_mem_ctrl_tm);
     pr_info("rx_cdc_mem_ctrl_tm                                 = 0x%04x\n",rx_cdc_mem_ctrl_tm);
 }
-void xport_proc_xlmac_core_ecc_ctrl_dump(uint8_t port_id);
 void xport_proc_xlmac_core_ecc_ctrl_dump(uint8_t port_id)
 {
     uint8_t tx_cdc_ecc_ctrl_en; uint8_t rx_cdc_ecc_ctrl_en;
@@ -637,7 +581,6 @@ void xport_proc_xlmac_core_ecc_ctrl_dump(uint8_t port_id)
     pr_info("tx_cdc_ecc_ctrl_en                                 = 0x%04x\n",tx_cdc_ecc_ctrl_en);
     pr_info("rx_cdc_ecc_ctrl_en                                 = 0x%04x\n",rx_cdc_ecc_ctrl_en);
 }
-void xport_proc_xlmac_core_ecc_force_double_bit_err_dump(uint8_t port_id);
 void xport_proc_xlmac_core_ecc_force_double_bit_err_dump(uint8_t port_id)
 {
     uint8_t tx_cdc_force_double_bit_err; uint8_t rx_cdc_force_double_bit_err;
@@ -647,7 +590,6 @@ void xport_proc_xlmac_core_ecc_force_double_bit_err_dump(uint8_t port_id)
     pr_info("tx_cdc_force_double_bit_err                        = 0x%02x\n",tx_cdc_force_double_bit_err);
     pr_info("rx_cdc_force_double_bit_err                        = 0x%02x\n",rx_cdc_force_double_bit_err);
 }
-void xport_proc_xlmac_core_ecc_force_single_bit_err_dump(uint8_t port_id);
 void xport_proc_xlmac_core_ecc_force_single_bit_err_dump(uint8_t port_id)
 {
     uint8_t tx_cdc_force_single_bit_err; uint8_t rx_cdc_force_single_bit_err;
@@ -657,7 +599,6 @@ void xport_proc_xlmac_core_ecc_force_single_bit_err_dump(uint8_t port_id)
     pr_info("tx_cdc_force_single_bit_err                        = 0x%02x\n",tx_cdc_force_single_bit_err);
     pr_info("rx_cdc_force_single_bit_err                        = 0x%02x\n",rx_cdc_force_single_bit_err);
 }
-void xport_proc_xlmac_core_rx_cdc_ecc_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_rx_cdc_ecc_status_dump(uint8_t port_id)
 {
     uint8_t rx_cdc_double_bit_err; uint8_t rx_cdc_single_bit_err;
@@ -667,7 +608,6 @@ void xport_proc_xlmac_core_rx_cdc_ecc_status_dump(uint8_t port_id)
     pr_info("rx_cdc_double_bit_err                              = 0x%02x\n",rx_cdc_double_bit_err);
     pr_info("rx_cdc_single_bit_err                              = 0x%02x\n",rx_cdc_single_bit_err);
 }
-void xport_proc_xlmac_core_tx_cdc_ecc_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_tx_cdc_ecc_status_dump(uint8_t port_id)
 {
     uint8_t tx_cdc_double_bit_err; uint8_t tx_cdc_single_bit_err;
@@ -677,7 +617,6 @@ void xport_proc_xlmac_core_tx_cdc_ecc_status_dump(uint8_t port_id)
     pr_info("tx_cdc_double_bit_err                              = 0x%02x\n",tx_cdc_double_bit_err);
     pr_info("tx_cdc_single_bit_err                              = 0x%02x\n",tx_cdc_single_bit_err);
 }
-void xport_proc_xlmac_core_clear_ecc_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_clear_ecc_status_dump(uint8_t port_id)
 {
     uint8_t clear_tx_cdc_double_bit_err; uint8_t clear_tx_cdc_single_bit_err; uint8_t clear_rx_cdc_double_bit_err; uint8_t clear_rx_cdc_single_bit_err;
@@ -689,7 +628,6 @@ void xport_proc_xlmac_core_clear_ecc_status_dump(uint8_t port_id)
     pr_info("clear_rx_cdc_double_bit_err                        = 0x%02x\n",clear_rx_cdc_double_bit_err);
     pr_info("clear_rx_cdc_single_bit_err                        = 0x%02x\n",clear_rx_cdc_single_bit_err);
 }
-void xport_proc_xlmac_core_intr_status_dump(uint8_t port_id);
 void xport_proc_xlmac_core_intr_status_dump(uint8_t port_id)
 {
     xport_xlmac_core_intr_status intr_status;
@@ -712,7 +650,6 @@ void xport_proc_xlmac_core_intr_status_dump(uint8_t port_id)
     pr_info("sum_tx_pkt_underflow                               = 0x%02x\n",intr_status.sum_tx_pkt_underflow);
 
 }
-void xport_proc_xlmac_core_intr_enable_dump(uint8_t port_id);
 void xport_proc_xlmac_core_intr_enable_dump(uint8_t port_id)
 {
     xport_xlmac_core_intr_enable intr_enable;
@@ -734,7 +671,6 @@ void xport_proc_xlmac_core_intr_enable_dump(uint8_t port_id)
     pr_info("en_tx_pkt_overflow                                 = 0x%02x\n",intr_enable.en_tx_pkt_overflow);
     pr_info("en_tx_pkt_underflow                                = 0x%02x\n",intr_enable.en_tx_pkt_underflow);
 }
-void xport_proc_xlmac_core_version_id_dump(uint8_t port_id);
 void xport_proc_xlmac_core_version_id_dump(uint8_t port_id)
 {
     uint16_t xlmac_version;
@@ -825,46 +761,10 @@ static void xport_proc_cmd_xlmac_core_reg_dump(uint8_t port_id, char *reg_str)
     }
 }
 
-#if !defined(CONFIG_BCM963158)
-
-#define XPORT_PHYS_BASE         0x837f0000
-#define XPORT1_PHYS_BASE        0x837f4000
-#define XPORT2_PHYS_BASE        0x837f8000
-
-#define XPORT_XLMAC_CORE_OFFSET 0x00000
-#define XPORT_XLMAC_CORE_SIZE   0x00DC0
-#define XPORT_MIB_CORE_OFFSET   0x01000
-#define XPORT_MIB_CORE_SIZE     0x00F68
-#define XPORT_REG_OFFSET        0x02000
-#define XPORT_REG_SIZE          0x00010
-#define XPORT_XLMAC_REG_OFFSET  0x03000
-#define XPORT_XLMAC_REG_SIZE    0x0004C
-#define XPORT_MIB_REG_OFFSET    0x03100
-#define XPORT_MIB_REG_SIZE      0x00068
-#define XPORT_MAB_REG_OFFSET    0x03300
-#define XPORT_MAB_REG_SIZE      0x00010
-#define XPORT_PORTRESET_OFFSET  0x03400
-#define XPORT_PORTRESET_SIZE    0x000f4
-
+#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #include <xport_proc_4912.c>
+#else //!4912
 
-#else
-
-#define XPORT_PHYS_BASE         0x80138000
-#define XPORT_XLMAC_CORE_OFFSET 0x00000
-#define XPORT_XLMAC_CORE_SIZE   0x00DBC
-#define XPORT_MIB_CORE_OFFSET   0x01000
-#define XPORT_MIB_CORE_SIZE     0x00F64
-#define XPORT_REG_OFFSET        0x02000
-#define XPORT_REG_SIZE          0x0020C
-#define XPORT_XLMAC_REG_OFFSET  0x03000
-#define XPORT_XLMAC_REG_SIZE    0x00044
-#define XPORT_MIB_REG_OFFSET    0x03100
-#define XPORT_MIB_REG_SIZE      0x00068
-#define XPORT_MAB_REG_OFFSET    0x03300
-#define XPORT_MAB_REG_SIZE      0x0001C
-
-void xport_reg_xport_revision_dump(void);
 void xport_reg_xport_revision_dump(void)
 {
     uint32_t xport_rev;
@@ -872,7 +772,6 @@ void xport_reg_xport_revision_dump(void)
     pr_info("\n");
     pr_info("XPORT_REG_XPORT_REVISION                           = <0x%08u>\n",xport_rev);
 }
-void xport_reg_led_0_cntrl_dump(void);
 void xport_reg_led_0_cntrl_dump(void)
 {
     xport_reg_led_0_cntrl led_0_cntrl;
@@ -895,7 +794,6 @@ void xport_reg_led_0_cntrl_dump(void)
     pr_info("rx_act_en                                          = 0x%02x\n",led_0_cntrl.rx_act_en);
 
 }
-void xport_reg_led_0_link_and_speed_encoding_sel_dump(void);
 void xport_reg_led_0_link_and_speed_encoding_sel_dump(void)
 {
     xport_reg_led_0_link_and_speed_encoding_sel led_0_link_and_speed_encoding_sel;
@@ -912,7 +810,6 @@ void xport_reg_led_0_link_and_speed_encoding_sel_dump(void)
     pr_info("sel_no_link_encode                                 = 0x%02x\n",led_0_link_and_speed_encoding_sel.sel_no_link_encode);
 
 }
-void xport_reg_led_0_link_and_speed_encoding_dump(void);
 void xport_reg_led_0_link_and_speed_encoding_dump(void)
 {
     xport_reg_led_0_link_and_speed_encoding led_0_link_and_speed_encoding;
@@ -928,7 +825,6 @@ void xport_reg_led_0_link_and_speed_encoding_dump(void)
     pr_info("m10_encode                                         = 0x%02x\n",led_0_link_and_speed_encoding.m10_encode);
     pr_info("no_link_encode                                     = 0x%02x\n",led_0_link_and_speed_encoding.no_link_encode);
 }
-void xport_reg_led_1_cntrl_dump(void);
 void xport_reg_led_1_cntrl_dump(void)
 {
     xport_reg_led_1_cntrl led_1_cntrl;
@@ -951,7 +847,6 @@ void xport_reg_led_1_cntrl_dump(void)
     pr_info("rx_act_en                                          = 0x%02x\n",led_1_cntrl.rx_act_en);
 
 }
-void xport_reg_led_1_link_and_speed_encoding_sel_dump(void);
 void xport_reg_led_1_link_and_speed_encoding_sel_dump(void)
 {
     xport_reg_led_1_link_and_speed_encoding_sel led_1_link_and_speed_encoding_sel;
@@ -968,7 +863,6 @@ void xport_reg_led_1_link_and_speed_encoding_sel_dump(void)
     pr_info("sel_no_link_encode                                 = 0x%02x\n",led_1_link_and_speed_encoding_sel.sel_no_link_encode);
 
 }
-void xport_reg_led_1_link_and_speed_encoding_dump(void);
 void xport_reg_led_1_link_and_speed_encoding_dump(void)
 {
     xport_reg_led_1_link_and_speed_encoding led_1_link_and_speed_encoding;
@@ -984,7 +878,6 @@ void xport_reg_led_1_link_and_speed_encoding_dump(void)
     pr_info("m10_encode                                         = 0x%02x\n",led_1_link_and_speed_encoding.m10_encode);
     pr_info("no_link_encode                                     = 0x%02x\n",led_1_link_and_speed_encoding.no_link_encode);
 }
-void xport_reg_led_blink_rate_cntrl_dump(void);
 void xport_reg_led_blink_rate_cntrl_dump(void)
 {
     uint16_t led_on_time; uint16_t led_off_time;
@@ -994,7 +887,6 @@ void xport_reg_led_blink_rate_cntrl_dump(void)
     pr_info("led_on_time                                        = 0x%02x\n",led_on_time);
     pr_info("led_off_time                                       = 0x%02x\n",led_off_time);
 }
-void xport_reg_led_serial_ctrl_dump(void);
 void xport_reg_led_serial_ctrl_dump(void)
 {
     xport_reg_led_serial_ctrl led_serial_ctrl;
@@ -1008,7 +900,6 @@ void xport_reg_led_serial_ctrl_dump(void)
     pr_info("port_en                                            = 0x%02x\n",led_serial_ctrl.port_en);
 
 }
-void xport_reg_refresh_period_cntrl_dump(void);
 void xport_reg_refresh_period_cntrl_dump(void)
 {
     uint32_t refresh_period_cnt;
@@ -1017,7 +908,6 @@ void xport_reg_refresh_period_cntrl_dump(void)
     pr_info("XPORT_REG_REFRESH_PERIOD_CNTRL                     = \n");
     pr_info("refresh_period_cnt                                 = 0x%08x\n",refresh_period_cnt);
 }
-void xport_reg_aggregate_led_cntrl_dump(void);
 void xport_reg_aggregate_led_cntrl_dump(void)
 {
     uint8_t lnk_pol_sel; uint8_t act_pol_sel; uint8_t act_sel; uint16_t port_en;
@@ -1029,7 +919,6 @@ void xport_reg_aggregate_led_cntrl_dump(void)
     pr_info("act_sel                                            = 0x%04x\n",act_sel);
     pr_info("port_en                                            = 0x%04x\n",port_en);
 }
-void xport_reg_aggregate_led_blink_rate_cntrl_dump(void);
 void xport_reg_aggregate_led_blink_rate_cntrl_dump(void)
 {
     uint16_t led_on_time; uint16_t led_off_time;
@@ -1039,7 +928,6 @@ void xport_reg_aggregate_led_blink_rate_cntrl_dump(void)
     pr_info("led_on_time                                        = 0x%04x\n",led_on_time);
     pr_info("led_off_time                                       = 0x%04x\n",led_off_time);
 }
-void xport_reg_spare_cntrl_dump(void);
 void xport_reg_spare_cntrl_dump(void)
 {
     uint32_t spare_reg;
@@ -1049,7 +937,6 @@ void xport_reg_spare_cntrl_dump(void)
     pr_info("spare_reg                                          = 0x%04x\n",spare_reg);
 
 }
-void xport_reg_xport_cntrl_1_dump(void);
 void xport_reg_xport_cntrl_1_dump(void)
 {
     uint8_t msbus_clk_sel; uint8_t wan_led0_sel; uint8_t timeout_rst_disable; uint8_t p0_mode;
@@ -1061,7 +948,6 @@ void xport_reg_xport_cntrl_1_dump(void)
     pr_info("timeout_rst_disable                                = 0x%04x\n",timeout_rst_disable);
     pr_info("p0_mode                                            = 0x%04x\n",p0_mode);
 }
-void xport_reg_crossbar_status_dump(void);
 void xport_reg_crossbar_status_dump(void)
 {
     xport_reg_crossbar_status crossbar_status;
@@ -1078,7 +964,6 @@ void xport_reg_crossbar_status_dump(void)
     pr_info("link_status                                        = 0x%02x\n",crossbar_status.link_status);
 
 }
-void xport_reg_pon_ae_serdes_status_dump(void);
 void xport_reg_pon_ae_serdes_status_dump(void)
 {
     xport_reg_pon_ae_serdes_status pon_ae_serdes_status;
@@ -1115,7 +1000,6 @@ reg_name_func0 xport_reg_name_func_array[] = {
 };
 
 
-static void xport_proc_cmd_xport_reg_reg_dump(char *reg_str);
 static void xport_proc_cmd_xport_reg_reg_dump(char *reg_str)
 {
     reg_name_func0 *p_array = &xport_reg_name_func_array[0];
@@ -1126,7 +1010,6 @@ static void xport_proc_cmd_xport_reg_reg_dump(char *reg_str)
     }
 }
 
-void xport_mab_ctrl_dump(void);
 void xport_mab_ctrl_dump(void)
 {
     xport_mab_ctrl ctrl;
@@ -1139,7 +1022,6 @@ void xport_mab_ctrl_dump(void)
     pr_info("xgmii_rx_rst                                       = 0x%02x\n",ctrl.xgmii_rx_rst);
     pr_info("gmii_rx_rst                                        = 0x%02x\n",ctrl.gmii_rx_rst);
 }
-void xport_mab_tx_wrr_ctrl_dump(void);
 void xport_mab_tx_wrr_ctrl_dump(void)
 {
     xport_mab_tx_wrr_ctrl tx_wrr_ctrl;
@@ -1153,7 +1035,6 @@ void xport_mab_tx_wrr_ctrl_dump(void)
     pr_info("p0_weight                                          = 0x%02x\n",tx_wrr_ctrl.p0_weight);
 
 }
-void xport_mab_tx_threshold_dump(void);
 void xport_mab_tx_threshold_dump(void)
 {
     xport_mab_tx_threshold tx_threshold;
@@ -1167,7 +1048,6 @@ void xport_mab_tx_threshold_dump(void)
     pr_info("gmii0_tx_threshold                                 = 0x%02x\n",tx_threshold.gmii0_tx_threshold);
 
 }
-void xport_mab_link_down_tx_data_dump(void);
 void xport_mab_link_down_tx_data_dump(void)
 {
     uint8_t txctl; uint8_t txd;
@@ -1177,7 +1057,6 @@ void xport_mab_link_down_tx_data_dump(void)
     pr_info("txctl                                              = 0x%02x\n",txctl);
     pr_info("txd                                                = 0x%02x\n",txd);
 }
-void xport_mab_status_dump(void);
 void xport_mab_status_dump(void)
 {
     xport_mab_status status;
@@ -1202,7 +1081,6 @@ reg_name_func0 mab_reg_name_func_array[] = {
     { "", NULL},
 };
 
-static void xport_proc_cmd_mab_reg_dump(char *reg_str);
 static void xport_proc_cmd_mab_reg_dump(char *reg_str)
 {
     reg_name_func0 *p_array = &mab_reg_name_func_array[0];
@@ -1213,39 +1091,30 @@ static void xport_proc_cmd_mab_reg_dump(char *reg_str)
     }
 }
 
-void xlmac_reg_dir_acc_data_write_dump(void);
 void xlmac_reg_dir_acc_data_write_dump(void)
 {
 }
-void xlmac_reg_dir_acc_data_read_dump(void);
 void xlmac_reg_dir_acc_data_read_dump(void)
 {
 }
-void xlmac_reg_indir_acc_addr_0_dump(void);
 void xlmac_reg_indir_acc_addr_0_dump(void)
 {
 }
-void xlmac_reg_indir_acc_data_low_0_dump(void);
 void xlmac_reg_indir_acc_data_low_0_dump(void)
 {
 }
-void xlmac_reg_indir_acc_data_high_0_dump(void);
 void xlmac_reg_indir_acc_data_high_0_dump(void)
 {
 }
-void xlmac_reg_indir_acc_addr_1_dump(void);
 void xlmac_reg_indir_acc_addr_1_dump(void)
 {
 }
-void xlmac_reg_indir_acc_data_low_1_dump(void);
 void xlmac_reg_indir_acc_data_low_1_dump(void)
 {
 }
-void xlmac_reg_indir_acc_data_high_1_dump(void);
 void xlmac_reg_indir_acc_data_high_1_dump(void)
 {
 }
-void xlmac_reg_config_dump(void);
 void xlmac_reg_config_dump(void)
 {
     xport_xlmac_reg_config config;
@@ -1261,7 +1130,6 @@ void xlmac_reg_config_dump(void)
     pr_info("bypass_osts                                        = 0x%02x\n",config.bypass_osts);
     pr_info("egr_1588_timestamping_mode                         = 0x%02x\n",config.egr_1588_timestamping_mode);
 }
-void xlmac_reg_interrupt_check_dump(void);
 void xlmac_reg_interrupt_check_dump(void)
 {
     uint8_t xlmac_intr_check;
@@ -1270,7 +1138,6 @@ void xlmac_reg_interrupt_check_dump(void)
     pr_info("XLMAC_REG_INTERRUPT_CHECK                          = \n");
     pr_info("xlmac_intr_check                                   = 0x%02x\n",xlmac_intr_check);
 }
-void xlmac_reg_port_0_rxerr_mask_dump(void);
 void xlmac_reg_port_0_rxerr_mask_dump(void)
 {
     uint32_t rsv_err_mask;
@@ -1279,7 +1146,6 @@ void xlmac_reg_port_0_rxerr_mask_dump(void)
     pr_info("XLMAC_REG_PORT_0_RXERR_MASK                        = \n");
     pr_info("rsv_err_mask                                       = 0x%02x\n",rsv_err_mask);
 }
-void xlmac_reg_port_1_rxerr_mask_dump(void);
 void xlmac_reg_port_1_rxerr_mask_dump(void)
 {
     uint32_t rsv_err_mask;
@@ -1288,7 +1154,6 @@ void xlmac_reg_port_1_rxerr_mask_dump(void)
     pr_info("XLMAC_REG_PORT_1_RXERR_MASK                        = \n");
     pr_info("rsv_err_mask                                       = 0x%02x\n",rsv_err_mask);
 }
-void xlmac_reg_port_2_rxerr_mask_dump(void);
 void xlmac_reg_port_2_rxerr_mask_dump(void)
 {
     uint32_t rsv_err_mask;
@@ -1297,7 +1162,6 @@ void xlmac_reg_port_2_rxerr_mask_dump(void)
     pr_info("XLMAC_REG_PORT_2_RXERR_MASK                        = \n");
     pr_info("rsv_err_mask                                       = 0x%02x\n",rsv_err_mask);
 }
-void xlmac_reg_port_3_rxerr_mask_dump(void);
 void xlmac_reg_port_3_rxerr_mask_dump(void)
 {
     uint32_t rsv_err_mask;
@@ -1306,11 +1170,10 @@ void xlmac_reg_port_3_rxerr_mask_dump(void)
     pr_info("XLMAC_REG_PORT_3_RXERR_MASK                        = \n");
     pr_info("rsv_err_mask                                       = 0x%02x\n",rsv_err_mask);
 }
-void xlmac_reg_rmt_lpbk_cntrl_dump(void);
 void xlmac_reg_rmt_lpbk_cntrl_dump(void)
 {
     xport_xlmac_reg_rmt_lpbk_cntrl rmt_lpbk_cntrl;
-    ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_get(0, &rmt_lpbk_cntrl);
+    ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_get(&rmt_lpbk_cntrl);
     pr_info("\n");
     pr_info("XLMAC_REG_RMT_LPBK_CNTRL                           = \n");
     pr_info("read_threshold                                     = 0x%02x\n",rmt_lpbk_cntrl.read_threshold);
@@ -1342,7 +1205,6 @@ reg_name_func0 xlmac_reg_name_func_array[] = {
     { "", NULL},
 };
 
-static void xport_proc_cmd_xlmac_reg_dump(char *reg_str);
 static void xport_proc_cmd_xlmac_reg_dump(char *reg_str)
 {
     reg_name_func0 *p_array = &xlmac_reg_name_func_array[0];
@@ -1353,7 +1215,6 @@ static void xport_proc_cmd_xlmac_reg_dump(char *reg_str)
     }
 }
 
-void mib_reg_cntrl_dump(void);
 void mib_reg_cntrl_dump(void)
 {
     uint8_t eee_cnt_mode; uint8_t saturate_en; uint8_t cor_en; uint8_t cnt_rst;
@@ -1365,7 +1226,6 @@ void mib_reg_cntrl_dump(void)
     pr_info("cor_en                                             = 0x%02x\n",cor_en);
     pr_info("cnt_rst                                            = 0x%02x\n",cnt_rst);
 }
-void mib_reg_eee_pulse_duration_cntrl_dump(void);
 void mib_reg_eee_pulse_duration_cntrl_dump(void)
 {
     uint8_t cnt;
@@ -1374,7 +1234,6 @@ void mib_reg_eee_pulse_duration_cntrl_dump(void)
     pr_info("MIB_REG_EEE_PULSE_DURATION_CNTRL                   = \n");
     pr_info("cnt                                                = 0x%02x\n",cnt);
 }
-void mib_reg_gport0_max_pkt_size_dump(void);
 void mib_reg_gport0_max_pkt_size_dump(void)
 {
     uint16_t max_pkt_size;
@@ -1383,7 +1242,6 @@ void mib_reg_gport0_max_pkt_size_dump(void)
     pr_info("MIB_REG_GPORT0_MAX_PKT_SIZE                        = \n");
     pr_info("max_pkt_size                                       = 0x%04x\n",max_pkt_size);
 }
-void mib_reg_gport1_max_pkt_size_dump(void);
 void mib_reg_gport1_max_pkt_size_dump(void)
 {
     uint16_t max_pkt_size;
@@ -1392,7 +1250,6 @@ void mib_reg_gport1_max_pkt_size_dump(void)
     pr_info("MIB_REG_GPORT1_MAX_PKT_SIZE                        = \n");
     pr_info("max_pkt_size                                       = 0x%04x\n",max_pkt_size);
 }
-void mib_reg_gport2_max_pkt_size_dump(void);
 void mib_reg_gport2_max_pkt_size_dump(void)
 {
     uint16_t max_pkt_size;
@@ -1401,7 +1258,6 @@ void mib_reg_gport2_max_pkt_size_dump(void)
     pr_info("MIB_REG_GPORT2_MAX_PKT_SIZE                        = \n");
     pr_info("max_pkt_size                                       = 0x%04x\n",max_pkt_size);
 }
-void mib_reg_gport3_max_pkt_size_dump(void);
 void mib_reg_gport3_max_pkt_size_dump(void)
 {
     uint16_t max_pkt_size;
@@ -1410,7 +1266,6 @@ void mib_reg_gport3_max_pkt_size_dump(void)
     pr_info("MIB_REG_GPORT3_MAX_PKT_SIZE                        = \n");
     pr_info("max_pkt_size                                       = 0x%04x\n",max_pkt_size);
 }
-void mib_reg_ecc_cntrl_dump(void);
 void mib_reg_ecc_cntrl_dump(void)
 {
     uint8_t tx_mib_ecc_en; uint8_t rx_mib_ecc_en;
@@ -1421,7 +1276,6 @@ void mib_reg_ecc_cntrl_dump(void)
     pr_info("rx_mib_ecc_en                                      = 0x%04x\n",rx_mib_ecc_en);
 
 }
-void mib_reg_force_sb_ecc_err_dump(void);
 void mib_reg_force_sb_ecc_err_dump(void)
 {
     xport_mib_reg_force_sb_ecc_err force_sb_ecc_err;
@@ -1439,7 +1293,6 @@ void mib_reg_force_sb_ecc_err_dump(void)
     pr_info("force_rx_mem0_serr                                 = 0x%02x\n",force_sb_ecc_err.force_rx_mem0_serr);
 
 }
-void mib_reg_force_db_ecc_err_dump(void);
 void mib_reg_force_db_ecc_err_dump(void)
 {
     xport_mib_reg_force_db_ecc_err force_db_ecc_err;
@@ -1457,7 +1310,6 @@ void mib_reg_force_db_ecc_err_dump(void)
     pr_info("force_rx_mem0_derr                                 = 0x%02x\n",force_db_ecc_err.force_rx_mem0_derr);
 
 }
-void mib_reg_rx_mem0_ecc_status_dump(void);
 void mib_reg_rx_mem0_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1469,7 +1321,6 @@ void mib_reg_rx_mem0_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_rx_mem1_ecc_status_dump(void);
 void mib_reg_rx_mem1_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1481,7 +1332,6 @@ void mib_reg_rx_mem1_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_rx_mem2_ecc_status_dump(void);
 void mib_reg_rx_mem2_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1493,7 +1343,6 @@ void mib_reg_rx_mem2_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_rx_mem3_ecc_status_dump(void);
 void mib_reg_rx_mem3_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1505,7 +1354,6 @@ void mib_reg_rx_mem3_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_rx_mem4_ecc_status_dump(void);
 void mib_reg_rx_mem4_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1517,7 +1365,6 @@ void mib_reg_rx_mem4_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_tx_mem0_ecc_status_dump(void);
 void mib_reg_tx_mem0_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1529,7 +1376,6 @@ void mib_reg_tx_mem0_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_tx_mem1_ecc_status_dump(void);
 void mib_reg_tx_mem1_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1541,7 +1387,6 @@ void mib_reg_tx_mem1_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_tx_mem2_ecc_status_dump(void);
 void mib_reg_tx_mem2_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1553,7 +1398,6 @@ void mib_reg_tx_mem2_ecc_status_dump(void)
     pr_info("multi_ecc_err                                      = 0x%02x\n",multi_ecc_err);
     pr_info("ecc_err                                            = 0x%02x\n",ecc_err);
 }
-void mib_reg_tx_mem3_ecc_status_dump(void);
 void mib_reg_tx_mem3_ecc_status_dump(void)
 {
     uint8_t mem_addr; uint8_t double_bit_ecc_err; uint8_t multi_ecc_err; uint8_t ecc_err;
@@ -1588,7 +1432,6 @@ reg_name_func0 mib_reg_name_func_array[] = {
     { "", NULL},
 };
 
-static void xport_proc_cmd_mib_reg_dump(char *reg_str);
 static void xport_proc_cmd_mib_reg_dump(char *reg_str)
 {
     reg_name_func0 *p_array = &mib_reg_name_func_array[0];
@@ -1628,7 +1471,6 @@ blk_addr_range blk_addr[] = {
 };
 
 
-static int xport_proc_cmd_reg_dump(int argc, char *argv[]);
 static int xport_proc_cmd_reg_dump(int argc, char *argv[])
 {
     int port = 0;
@@ -1665,8 +1507,7 @@ static int xport_proc_cmd_reg_dump(int argc, char *argv[])
         int i;
         uint32_t v32;
         uint64_t v64;
-        if(kstrtou32(argv[2], 16, &reg_phy_addr))
-		reg_phy_addr=0;
+        kstrtou32(argv[2], 16, &reg_phy_addr);
         for (i=0; blk_addr[i].blk_type != eINVALID;i++) {
             if (reg_phy_addr >= (blk_addr[i].start_addr) && reg_phy_addr <= (blk_addr[i].start_addr+blk_addr[i].size)) {
                 blk_type = blk_addr[i].blk_type;
@@ -1678,12 +1519,12 @@ static int xport_proc_cmd_reg_dump(int argc, char *argv[])
             pr_info("Reg Address <0x%08x> Outside of XPORT block range\n", reg_phy_addr);
             return 0;
         }
-        reg_addr = (uintptr_t)XPORT_BASE + (reg_phy_addr - XPORT_PHYS_BASE);
+        reg_addr = (uintptr_t)XPORT_BASE + ( reg_phy_addr - XPORT_PHYS_BASE+XPORT_OFFSET );
 
         switch ( blk_type )
         {
         case eXLMAC_CORE:
-            READ_64(reg_addr, v64);
+            xport_xlmac_indirect_read(0, reg_addr, &v64);
             printk(" 0x%08x = 0x%016llx \n",reg_phy_addr,v64);
             break;
         case eXLMAC_REG:
@@ -1751,9 +1592,8 @@ DUMP_REGS:
     } while (argc == 1 && blk_type != eLAST_BLK+1);
     return 0;
 }
-#endif
+#endif //!4912
 
-static int xport_proc_cmd_reg_set(int argc, char *argv[]);
 static int xport_proc_cmd_reg_set(int argc, char *argv[])
 {
     char *xport_reg_set_usage = "Usage: reg_set <Reg addr (hex)> <Value (hex)> <field Position> <Width>";
@@ -1814,24 +1654,24 @@ static int xport_proc_cmd_reg_set(int argc, char *argv[])
     field_mask <<= field_pos;
 
 
-    reg_addr = (uintptr_t)XPORT_BASE + (reg_phy_addr - XPORT_PHYS_BASE);
+    reg_addr = (uintptr_t)XPORT_BASE + ( reg_phy_addr - XPORT_PHYS_BASE+XPORT_OFFSET );
 
     pr_info ("Address <0x%08x : 0x%px> Val <0x%08x> Pos <%u> width <%u> mask <0x%016llx>\n",reg_phy_addr,(void*)reg_addr, v32_Lo, field_pos, width_tmp, field_mask);
 
     switch ( blk_type )
     {
     case eXLMAC_CORE:
-#if !defined(CONFIG_BCM963158)
-        READ_64(reg_addr, v64);
+#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+        xport_xlmac_indirect_read(0, (reg_phy_addr>=XPORT1_PHYS_BASE)?1:0, reg_addr, &v64);
         v64 &= ~field_mask ;
         v64 |= ((((uint64_t)v32_Lo) << field_pos) & field_mask);
-        WRITE_64(reg_addr, v64);
-#else
-        READ_64(reg_addr, v64);
+        xport_xlmac_indirect_write(0, (reg_phy_addr>=XPORT1_PHYS_BASE)?1:0, reg_addr, v64);
+#else //!4912
+        xport_xlmac_indirect_read(0, reg_addr, &v64);
         v64 &= ~field_mask ;
         v64 |= ((((uint64_t)v32_Lo) << field_pos) & field_mask);
-        WRITE_64(reg_addr, v64);
-#endif
+        xport_xlmac_indirect_write(0, reg_addr, v64);
+#endif //!4912
         break;
     case eXLMAC_REG:
     case eXPORT_REG:
@@ -1849,58 +1689,8 @@ static int xport_proc_cmd_reg_set(int argc, char *argv[])
     return 0;
 }
 
-static int xport_proc_cmd_ipg(int argc, char *argv[])
-{
-    int port;
-    xport_port_cfg_s port_conf;
-    uint8_t ipg;
-#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM968375)
-    char *xport_ipg_usage = "Usage: ipg <port id (0-7)> [8-127]";
-
-    if ((port = xport_port_validate(argc, argv, 1, 0, 7)) == -1)
-#elif defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-    char *xport_ipg_usage = "Usage: ipg <port id (0-11)> [8-127]";
-
-    if ((port = xport_port_validate(argc, argv, 1, 0, 11)) == -1)
-#elif defined(CONFIG_BCM963158)
-    char *xport_ipg_usage = "Usage: ipg <port id (0-1)> [8-127]";
-
-    if ((port = xport_port_validate(argc, argv, 1, 0, 1)) == -1)
-#else
-#error undefined chip
-#endif
-    {
-        pr_info("%s\n", xport_ipg_usage);
-        return -1;
-    }
-
-    xport_get_port_configuration(port, &port_conf);
-
-    if (argc == 2)
-    {
-        pr_info("Port %d ipg: %d\n", port, port_conf.average_igp);
-        return 0;
-    }
-    if (argc < 3)
-    {
-        pr_info("Wrong number of params\n%s\n", xport_ipg_usage);
-        return -1;
-    }
-    if (kstrtou8(argv[2], 10, &ipg) || (ipg < 8) || (ipg > 127))
-    {
-        pr_info("Wrong param\n%s\n", xport_ipg_usage);
-        return -1;
-    }
-
-    port_conf.average_igp = ipg;
-    xport_set_port_configuration(port, &port_conf);
-
-    return 0;
-}
-
 static struct proc_cmd_ops command_entries[] = {
     { .name = "status", .do_command	= xport_proc_cmd_status},
-    { .name = "ipg", .do_command = xport_proc_cmd_ipg},
     { .name = "reg_dump", .do_command	= xport_proc_cmd_reg_dump},
     { .name = "reg_set", .do_command	= xport_proc_cmd_reg_set},
 };
@@ -1927,7 +1717,6 @@ static void xport_proc_exit(void)
     }	
 }
 
-int __init xport_proc_init(void);
 int __init xport_proc_init(void)
 {
     int status = 0;

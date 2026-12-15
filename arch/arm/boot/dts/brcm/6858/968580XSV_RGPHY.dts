@@ -6,8 +6,7 @@
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
-                   BP_DDR_TOTAL_WIDTH_32BIT   | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_TOTAL_WIDTH_32BIT)>;
     };
 };
 
@@ -21,7 +20,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             pon-led = <&led8>;
             alarm-led = <&led5>;
@@ -29,7 +28,6 @@
 };
 
 &hs_uart0 {
-    pinctrl-names = "default";
     pinctrl-0 = <&b_uart2_sin_pin_16 &b_uart2_sout_pin_17 &b_uart2_cts_pin_18 &b_uart2_rts_pin_19>;
 	status = "okay";
 };
@@ -65,52 +63,70 @@
 };
 
 &switch0 {
+        pinctrl-names = "default", "rgmii1", "rgmii2", "rgmii3";
         pinctrl-0 = <&lport_m_mdc_pin_98 &lport_m_mdio_pin_99 &rgmii1_pins &rgmii2_pins &rgmii3_pins>;
+        pinctrl-1 = <&rgmii1_pins>;
+        pinctrl-2 = <&rgmii2_pins>;
+        pinctrl-3 = <&rgmii3_pins>;
 
         ports {
-                port_gphy0 {
+                port0@0 {
                         status = "okay";
                         network-leds = <&led0 &led1>;
                 };
 
-                port_gphy1 {
+                port1@1 {
                         status = "okay";
                         network-leds = <&led3 &led4>;
                 };
 
-                port_gphy2 {
+                port2@2 {
                         status = "okay";
                         network-leds = <&led6 &led7>;
                 };
 
-                port_gphy3 {
+                port3@3 {
                         status = "okay";
                         network-leds = <&led9 &led10>;
                 };
 
-                port_rgmii2 {
-                        status = "okay";
-                        label = "eth4";
-                        phy-handle = <&lportphy7>;
-                        network-leds = <&led15 &led16>;
-                };
-
-                port_rgmii3 {
-                        status = "okay";
-                        label = "eth5";
-                        phy-handle = <&lportphy6>;
-                        network-leds = <&led18 &led19>;
-                };
-
-                port_rgmii1 {
-                        status = "okay";
+                port_rgmii_4@4 {
+                        reg = <4>;
                         label = "eth6";
+                        mac-type = "LPORT";
                         phy-handle = <&lportphy5>;
+                        phy-mode = "rgmii";
+                        tx-delay;
+                        oam-idx = <6>;
+                        mii-pinctrl-state = "rgmii3";
+                        status = "okay";
                         network-leds = <&led12 &led13>;
                 };
 
-                port_wan {
+                port_rgmii_5@5 {
+                        reg = <5>;
+                        label = "eth4";
+                        mac-type = "LPORT";
+                        phy-handle = <&lportphy7>;
+                        phy-mode = "rgmii";
+                        tx-delay;
+                        oam-idx = <4>;
+                        mii-pinctrl-state = "rgmii1";
                         status = "okay";
+                        network-leds = <&led15 &led16>;
+                };
+
+                port_rgmii_6@6 {
+                        reg = <6>;
+                        label = "eth5";
+                        mac-type = "LPORT";
+                        phy-handle = <&lportphy6>;
+                        phy-mode = "rgmii";
+                        tx-delay;
+                        oam-idx = <5>;
+                        mii-pinctrl-state = "rgmii2";
+                        status = "okay";
+                        network-leds = <&led18 &led19>;
                 };
         };
 };
@@ -280,7 +296,7 @@
 
 &hsspi {
 	status = "okay";
-	voice@3 {
+	voice0 {
 		pinctrl-0 = <&a_spim_ss3_b_pin_13>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -289,7 +305,7 @@
 		reset-gpio = <&gpioc 21 GPIO_ACTIVE_LOW>;
 		spi-index = <0>;
 	};
-	voice@4 {
+	voice1 {
 		pinctrl-0 = <&a_spim_ss4_b_pin_12>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -298,7 +314,7 @@
 		reset-gpio = <&gpioc 22 GPIO_ACTIVE_LOW>;
 		spi-index = <1>;
 	};
-	voice@5 {
+	voice2 {
 		pinctrl-0 = <&a_spim_ss5_b_pin_11>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -307,7 +323,7 @@
 		reset-gpio = <&gpioc 20 GPIO_ACTIVE_LOW>;
 		spi-index = <2>;
 	};
-	voice@1 {
+	voice3 {
 		pinctrl-0 = <&spim_ss1_b_pin_106>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -332,11 +348,3 @@
 	sliclist = SLICSLAC_LIST_COMMON_NOFXO;
  };
 
-
-&phy_wan_serdes {
-    status = "okay";
-};
-
-&sata0 {
-	status = "okay";
-};

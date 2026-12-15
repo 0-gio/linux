@@ -3,13 +3,13 @@
 #include <asm/avm_enh/avm_hw_breakpoint.h>
 
 struct wp_info {
-	unsigned long address;
-	avm_wp_callback callback;
+        unsigned long address;
+        avm_wp_callback callback;
 };
 
 #define MAX_WP 4
 
-static struct wp_info wps[MAX_WP];
+struct wp_info wps[MAX_WP];
 
 static void avm_configure_wp(int n, u32 addr, u32 ctrl)
 {
@@ -38,7 +38,7 @@ static void avm_configure_wp(int n, u32 addr, u32 ctrl)
 			WCP14_DBGWCR3(ctrl);
 			isb();
 			break;
-	}
+        }
 }
 
 static int wp_find(unsigned long addr)
@@ -46,10 +46,10 @@ static int wp_find(unsigned long addr)
 	int n;
 
 	for (n = 0; n < MAX_WP; n++) {
-		if (wps[n].address == addr)
-			return n;
+		if (wps[n].address == addr) break;
 	}
-	return -1;
+	if (n == MAX_WP) return -1;
+	return n;
 }
 
 void avm_wp_disable(unsigned long addr)

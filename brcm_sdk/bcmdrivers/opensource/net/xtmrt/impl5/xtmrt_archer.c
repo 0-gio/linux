@@ -56,6 +56,8 @@ written consent.
 #include <linux/string.h>
 #include <linux/ip.h>
 #include <bcmtypes.h>
+#include <bcm_map_part.h>
+#include <bcm_intr.h>
 #include <board.h>
 #include "bcmnet.h"
 #include "bcm_mm.h"
@@ -400,7 +402,7 @@ void bcmxtmrt_recycle_handler (pNBuff_t pNBuff, unsigned long context, uint32_t 
 
         FkBuff_t* fkb = PNBUFF_2_FKBUFF(pNBuff);
 
-        xtm_recycle_pdata(BCM_PFKBUFF_TO_PDATA(fkb));
+        xtm_recycle_pdata(PFKBUFF_TO_PDATA(fkb, BCM_PKT_HEADROOM));
     }
     else /* skb */
     {
@@ -409,13 +411,50 @@ void bcmxtmrt_recycle_handler (pNBuff_t pNBuff, unsigned long context, uint32_t 
         if (likely(flag & SKB_DATA_RECYCLE))
         {
 #if !defined(CONFIG_BCM_GLB_COHERENCY)
-            void *data_startp = (void *)BCM_PHEAD_TO_PDATA(skb->head);
-            void *data_endp   = (void *)(skb_shinfo(skb)) + sizeof(struct skb_shared_info);
+            void *data_startp = (void *)((uint8_t *)(skb->head) + BCM_PKT_HEADROOM);
+            void *data_endp;
+#if defined(CC_NBUFF_FLUSH_OPTIMIZATION)
+            {
+                void *dirty_p = skb_shinfo(skb)->dirty_p;
+                void *shinfoBegin = (void*) skb_shinfo(skb);
+
+                /* BPM skbs benefit from below. Linux skbs continue to relocate
+                 * via skb_headerinit(). Caller would need to inform skb_headerinit
+                 * of what is the true end of the data buffer. skb_headerinit
+                 * may not assume bcm_pkt_lengths.h definitions.
+                 */
+                if ( (uintptr_t)shinfoBegin < ((uintptr_t)data_startp +
+                                               (BPM_BUF_TO_END_OFFSET)) )
+                {
+                    void *shinfoEnd;
+            
+                    /* skb_shared_info is located in a DMA-able region.
+                     * nr_frags could be ++/-- during sk_buff life.
+                     */
+                    shinfoEnd = shinfoBegin + sizeof(struct skb_shared_info);
+                    cache_invalidate_region(shinfoBegin, shinfoEnd);
+                }
+
+                if (dirty_p) {
+                    if ((dirty_p < (void *)skb->head) || (dirty_p > shinfoBegin)) {
+                        BCM_XTM_ERROR("invalid dirty_p detected: %p valid=[%p %p]",
+                               dirty_p, skb->head, shinfoBegin);
+                        data_endp = shinfoBegin;
+                    } else {
+                        data_endp = (dirty_p < data_startp) ? data_startp : dirty_p;
+                    }
+                } else {
+                    data_endp = shinfoBegin;
+                }
+            }
+#else
+            data_endp = (void *)(skb_shinfo(skb)) + sizeof(struct skb_shared_info);
+#endif
             cache_invalidate_region(data_startp, data_endp);
 #endif /* !CONFIG_BCM_GLB_COHERENCY */
 
             /* free the data buffer */
-            xtm_recycle_pdata(BCM_PHEAD_TO_PDATA(skb->head));
+            xtm_recycle_pdata((uint8_t *)(skb->head) + BCM_PKT_HEADROOM);
         }
     }
 
@@ -498,7 +537,7 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
     uint8_t *pData;
     int i, len, data_len;
     int desc_status;
-    int group_fwd_exception;
+    int mcast_fwd_exception;
 
     if (xtm_cpu_queues->rx_notify_pending_disable)
     {
@@ -536,7 +575,7 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
                 bcm_async_queue_entry_dequeue (&xtm_cpu_queues->rxq[i]);
 
                 data_len = info.data_len;
-                group_fwd_exception = info.group_fwd_exception;
+                mcast_fwd_exception = info.mcast_fwd_exception;
                 desc_status = info.desc_status;
 
                 if(likely(bcm_async_queue_not_empty(queue_p)))
@@ -618,7 +657,7 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
             {
                 /* pBuf is just a pointer to the rx iudma buffer. */
                 bcmxtmrt_processRxPkt(pDevCtx, NULL, pData,
-                                      desc_status, data_len, 0, group_fwd_exception, 0);
+                                      desc_status, data_len, 0, mcast_fwd_exception);
             
                 ulRxPktGood++;
                 ulBudget--;
@@ -792,11 +831,7 @@ int bcmxapi_DoGlobUninitReq(void)
     if (pGi->ulDrvState == XTMRT_UNINITIALIZED)
         return -EPERM;
       
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-    timer_delete_sync(&pGi->Timer);
-#else
     del_timer_sync(&pGi->Timer);
-#endif
     BCM_XTM_NOTICE("D-RXIntr");
     bcmxapi_disable_rx_interrupt();
       
@@ -831,6 +866,8 @@ static int xtm_bpm_txq_thresh( PBCMXTMRT_DEV_CONTEXT pDevCtx,
     BCM_XTM_DEBUG("XTM Tx qId[%d] ulLoThresh=%d, ulHiThresh=%d",
         pTxQId->ulQueueIndex, (int) pTxQId->ulLoThresh, (int) pTxQId->ulHiThresh);
 
+    pTxQId->usQueueSize = XTM_CPU_TX_QUEUE_SIZE;
+
     return GBPM_SUCCESS;
 }
 
@@ -847,7 +884,6 @@ static int xtm_bpm_txq_thresh( PBCMXTMRT_DEV_CONTEXT pDevCtx,
 int bcmxapi_DoSetTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                          PXTMRT_TRANSMIT_QUEUE_ID pTxQId)
 {
-    int rc;
     UINT32 ulQueueSize, ulPort;
     BcmPktDma_XtmTxDma  *txdma;
     PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
@@ -857,13 +893,6 @@ int bcmxapi_DoSetTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
     BCM_XTM_NOTICE("SetTxQueue for InfoSize %d QueueIndex %d", pDevCtx->ulTxQInfosSize,
             pTxQId->ulQueueIndex);
 
-    rc = archer_xtm_hooks.txdmaSetQSize(pTxQId->usQueueSize);
-    if (rc != 0)
-    {
-        BCM_XTM_ERROR("Unable to configure QueneIndex %d to size %d",
-            pTxQId->ulQueueIndex, pTxQId->usQueueSize);
-        return rc;
-    }
 
     local_bh_enable();  /* needed to avoid kernel error */
 
@@ -1024,6 +1053,20 @@ void bcmxapi_StartTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
 
 {
 }
+
+/*---------------------------------------------------------------------------
+ * int bcmxapi_SetPortShaperInfo (PBCMXTMRT_GLOBAL_INFO pGi)
+ * Description:
+ *    Set/UnSet the global port shaper information.
+ * Returns: void
+ * Notes:
+ *    pDevCtx is not used.
+ *---------------------------------------------------------------------------
+ */
+int bcmxapi_SetTxPortShaperInfo(PBCMXTMRT_GLOBAL_INFO pGi, PXTMRT_PORT_SHAPER_INFO pShaperInfo)
+{
+   return (0) ;
+}  /* bcmxapi_SetTxPortShaperInfo () */
 
 /*---------------------------------------------------------------------------
  * void bcmxapi_SetPtmBondPortMask(UINT32 portMask)
@@ -1344,17 +1387,16 @@ static int xtm_recycle_thread (void *arg)
 #if defined(CC_XTM_CPU_QUEUE_STATS)
 static void xtm_cpu_queue_dump(bcm_async_queue_t *queue_p, char *name, int index)
 {
-    printk("%s[%u]: Level %u/%u, Writes %u, Reads %u, Discards %u, Writes+Discards %u\n",
-           name, index,
-           bcm_async_queue_avail_entries(queue_p), queue_p->depth,
+    printk("%s[%d]: Depth %d, Level %d, Writes %d, Reads %d, Discards %d, Writes+Discards %d\n", name, index,
+           queue_p->depth, queue_p->depth - bcm_async_queue_free_entries(queue_p),
            queue_p->stats.writes, queue_p->stats.reads, queue_p->stats.discards,
            queue_p->stats.writes + queue_p->stats.discards);
 }
 #else
 static void xtm_cpu_queue_dump(bcm_async_queue_t *queue_p, char *name, int index)
 {
-    printk("%s[%u]: Level %u/%u, Write %u, Read %u\n", name, index,
-           bcm_async_queue_avail_entries(queue_p), queue_p->depth,
+    printk("%s[%d]: Depth %d, Level %d, Write %d, Read %d\n", name, index,
+           queue_p->depth, queue_p->depth - bcm_async_queue_free_entries(queue_p),
            queue_p->write, queue_p->read);
 }
 #endif
@@ -1372,7 +1414,7 @@ void archer_xtm_cpu_queue_stats(void)
 
     xtm_cpu_queue_dump(&xtm_cpu_queues->recycleq, "XTM RCQ", 0);
 
-    BCM_XTM_NOTICE("Archer XTM rx notify 0x%x (pending %u)",
+    BCM_XTM_NOTICE("Archer XTM rx notify 0x%x (pending %d)",
                    xtm_cpu_queues->rx_notify_enable, xtm_cpu_queues->rx_notify_pending_disable);
 }
 

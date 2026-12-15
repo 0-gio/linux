@@ -1,35 +1,35 @@
 
 # Specify Include folders
-ccflags-y += -I$(SUBDIRS)
-ccflags-y += -I$(SUBDIRS)/inc
-ccflags-y += -I$(SUBDIRS)/src
-ccflags-y += -I$(SUBDIRS)/src/gki
-ccflags-y += -DEXPORT_SYMTAB
+EXTRA_CFLAGS += -I$(SUBDIRS)
+EXTRA_CFLAGS += -I$(SUBDIRS)/inc
+EXTRA_CFLAGS += -I$(SUBDIRS)/src
+EXTRA_CFLAGS += -I$(SUBDIRS)/src/gki
+EXTRA_CFLAGS += -DEXPORT_SYMTAB
 
 LITE ?= FALSE
 ifeq ($(strip $(LITE)),TRUE)
-ccflags-y += -DBUILDCFG
-ccflags-y += -DBTUSB_LITE
-ccflags-y += -I$(SUBDIRS)/../btpcm
-ccflags-y += -I$(SUBDIRS)/../btsbc
+EXTRA_CFLAGS += -DBUILDCFG
+EXTRA_CFLAGS += -DBTUSB_LITE
+EXTRA_CFLAGS += -I$(SUBDIRS)/../btpcm
+EXTRA_CFLAGS += -I$(SUBDIRS)/../btsbc
 COMPONENTS_PATH := $(SUBDIRS)/../../../../../Components
-ccflags-y += -I$(COMPONENTS_PATH)/bta/include
-ccflags-y += -I$(COMPONENTS_PATH)/stack/include
-ccflags-y += -I$(COMPONENTS_PATH)/hcis
+EXTRA_CFLAGS += -I$(COMPONENTS_PATH)/bta/include
+EXTRA_CFLAGS += -I$(COMPONENTS_PATH)/stack/include
+EXTRA_CFLAGS += -I$(COMPONENTS_PATH)/hcis
 endif
 
 SEC ?= FALSE
 ifeq ($(strip $(SEC)),TRUE)
-ccflags-y += -DBTUSB_LITE_SEC
-ccflags-y += -I$(SUBDIRS)/../btsec
+EXTRA_CFLAGS += -DBTUSB_LITE_SEC
+EXTRA_CFLAGS += -I$(SUBDIRS)/../btsec
 endif
 
-ccflags-y += -DEXPORT_SYMTAB
+EXTRA_CFLAGS += -DEXPORT_SYMTAB
 
 # BTUSB_VID and BTUSB_PID can be defined to support a single BT controller type
 # The following definitions are examples for 20702A1 chip
-#ccflags-y += -DBTUSB_VID=0x0A5C
-#ccflags-y += -DBTUSB_PID=0x22BE
+#EXTRA_CFLAGS += -DBTUSB_VID=0x0A5C
+#EXTRA_CFLAGS += -DBTUSB_PID=0x22BE
 
 usbobjs := \
         src/btusb.o \

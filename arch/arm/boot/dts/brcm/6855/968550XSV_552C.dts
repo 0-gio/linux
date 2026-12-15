@@ -7,8 +7,7 @@
 					BP_DDR_TOTAL_SIZE_1024MB  | \
 					BP_DDR_DEVICE_WIDTH_16    | \
 					BP_DDR_TOTAL_WIDTH_32BIT  | \
-					BP_DDR_SSC_CONFIG_1       | \
-					BP_DDR_CONFIG_DEBUG)>;
+					BP_DDR_SSC_CONFIG_1)>;
 	};
 };
 
@@ -26,7 +25,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             tx-polarity-invert;
     };
@@ -109,7 +108,7 @@
 
 &hsspi {
 	status = "okay";
-	voice@0 {
+	voice0 {
 		pinctrl-0 = <&spim_ss0_b_pin_75>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -152,33 +151,25 @@
         pinctrl-0 = <&per_mdc_pin_68 &per_mdio_pin_69>;
 
         ports {
-                port_gphy0 {
+                port0@0 {
                         phy-handle = <&phy2>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         phy-handle = <&phy3>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         phy-handle = <&phy4>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         phy-handle = <&phy5>;
-                        status = "okay";
-                };
-
-                port_wan {
                         status = "okay";
                 };
         };
 };
 
-
-&phy_wan_serdes {
-    status = "okay";
-};

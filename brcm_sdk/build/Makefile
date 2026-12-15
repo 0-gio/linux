@@ -19,86 +19,62 @@ CREATE_INSTALL = $(SUB_BUILD_DIR)/.done_create_install
 PRE_KERNELBUILD = $(SUB_BUILD_DIR)/.done_pre_kernelbuild
 KERNELLINKS = $(SUB_BUILD_DIR)/.done_kernellinks
 BCMDRIVERS_AUTOGEN = $(SUB_BUILD_DIR)/.done_bcmdrivers_autogen
-IMAGE_GOAL_COOKIE = $(CURDIR)/.image_goal
-
-#  This section sets HOSTCC to a version of gcc >= 6
-ifeq ($(HOSTCC),)
-HOSTCC=gcc
-hostccversion=$(shell expr `$(HOSTCC) -dumpversion | cut -f1 -d.` \< 6)
-ifneq ($(GCC6),)
-HOSTCC := $(GCC6)
-endif
-bcmitgcc6 := /tools/oss/packages/x86_64-rhel6/gcc/6.3.0/bin/gcc
-ifneq ($(wildcard $(bcmitgcc6)),)
-ifeq ($(strip $(hostccversion)),1)
-HOSTCC := $(subst $\",,$(bcmitgcc6))
-endif
-endif
-CCVERSIONLE6 := $(shell expr `$(HOSTCC) -dumpversion | cut -f1 -d.` \< 6)
-ifeq ($(strip $(CCVERSIONLE6)),1)
-HOSTCC := cc
-$(error Linux compile requires a host compiler version >=6.  If not the default, ser the HOSTCC or GCCVER variable to point at a newer gcc)
-endif # CC < 6
-endif # HOSTCC
-
-export HOSTCC
-
 
 ###########################################
 # This is the first target in the Makefile,
 # so it is also the default target.
-###########################################
-# Sanity_check is run separately to ensure
-# that .last_profile is created before
-# any build artifact
 ############################################
 
-all: sanity_check
-	$(MAKE) -f build/Makefile default;ret=$$?;$(MAKE) -f build/post_kernelbuild.mk all;exit $$ret;
+default: mkenv prebuild_checks all_postcheck1
 
-default: mkenv prebuild_checks all_postcheck1 packages
+all: cfebuild
+	$(MAKE) -f build/Makefile default
 
-nand emmc: default
-
-ifneq ($(strip $(filter default,$(MAKECMDGOALS))),)
-$(shell rm -f $(IMAGE_GOAL_COOKIE))
-endif
-ifneq ($(strip $(filter nand emmc,$(MAKECMDGOALS))),)
-$(shell echo $(strip $(filter nand emmc,$(MAKECMDGOALS))) > $(IMAGE_GOAL_COOKIE))
-endif
-
-ifneq ("$(wildcard $(IMAGE_GOAL_COOKIE))","")
-IMAGE_GOAL=$(shell cat $(IMAGE_GOAL_COOKIE))
-endif
-
-$(info IMAGE GOAL is $(IMAGE_GOAL))
-
-all_postcheck1: profile_saved_check rdp_link\
+all_postcheck1: profile_saved_check sanity_check rdp_link\
+     pinmuxcheck dynamic_cfe \
      parallel_targets gdbserver full_buildimage
 
 # Order-only rules
 #----------------------------------------------------------------------------
+# work around ld internal bug when building/linking the same obj concurrently:
+#	  make[3]: Entering directory `/auto/jenkins_workspace_pre/workspace/Preflight_CommEngine_Dev_962118GW/cfe/build/broadcom/build_cferam_emmc'
+#	  make[4]: Entering directory `/auto/jenkins_workspace_pre/workspace/Preflight_CommEngine_Dev_962118GW/hostTools'
+#	  building lzma host tool ...
+#	  make[3]: Entering directory `/auto/jenkins_workspace_pre/workspace/Preflight_CommEngine_Dev_962118GW/cfe/build/broadcom/build_cferam_nand'
+#	  make[4]: Entering directory `/auto/jenkins_workspace_pre/workspace/Preflight_CommEngine_Dev_962118GW/hostTools'
+#	  building lzma host tool ...
+#	  /tools/oss/packages/x86_64-rhel6/binutils/default/bin/ld: BFD (GNU Binutils) 2.22 internal error, aborting at merge.c line 873 in _bfd_merged_section_offset
+#
+#	  /tools/oss/packages/x86_64-rhel6/binutils/default/bin/ld: Please report this bug.
+#
+#	  collect2: ld returned 1 exit status
+#	  make[4]: *** [build_cmplzma] Error 1
+#----------------------------------------------------------------------------
+#build_cfe_nand : | build_cfe_emmc
+#build_cfe_emmc : | build_cfe_sec_nand
+#build_cfe_sec_nand : | build_cfe_sec_emmc
 
 prebuild_checks : mkenv prebuild_atom
-	#$(MAKE) -f build/prebuild_checks.mk default
 
 profile_saved_check : prebuild_checks
 
 sanity_check : profile_saved_check
 
-rdp_link kernelbuild : sanity_check
+rdp_link pinmuxcheck kernelbuild : sanity_check
 
 modbuild : kernelbuild rdp_link
 
 gdbserver : $(CREATE_INSTALL)
 
-full_buildimage gen_credits linux_tools : parallel_targets gdbserver
+full_buildimage libcreduction gen_credits linux_tools : parallel_targets gdbserver
 
 
 .PHONY: mkenv all_postcheck1
 
 # These post kernel top level targets can compile concurrently
-parallel_targets: uboot hnd_dongle kernelbuild prepare_linux_image modbuild userspace optee atf rtpolicy_gen_metadata hosttools_image
+parallel_targets: kernelbuild modbuild userspace optee atf rtpolicy_gen_metadata hosttools_image
+
+dynamic_cfe: hosttools_bootloader
 
 mkenv:
 ifneq ($(MY_MKENV_FIRST_RECURSION),0)	# run the recipes only once per build
@@ -115,7 +91,7 @@ ifneq ($(MY_MKENV_FIRST_RECURSION),0)	# run the recipes only once per build
 
 export MY_MKENV_FIRST_RECURSION := 0
 
-ifeq ($(strip $(filter-out nand emmc default,$(MAKECMDGOALS))),)
+ifeq ($(strip $(MAKECMDGOALS)),)
 IS_DEFAULT_TOP_BUILD := 1
 endif #ifeq ($(strip $(MAKECMDGOALS)),)
 
@@ -156,8 +132,8 @@ inside_internal_check:
 # Currently, RDKB uplayer build recipes call these recipes.
 ############################################################################
 recipe_prebuild: hosttools_common headers_install
-recipe_bootloader: uboot optee atf
-recipe_kernel: hnd_dongle modbuild dtbs prepare_linux_image
+recipe_bootloader: dynamic_cfe optee atf
+recipe_kernel: modbuild dtbs
 recipe_userspace: hosttools_image userspace rtpolicy_gen_metadata
 recipe_buildimage: buildimage
 
@@ -172,9 +148,6 @@ BRCM_VOICE_INCLUDE_MAKE_TARGETS=1
 include $(BUILD_DIR)/make.voice
 endif
 
-ifneq ($(strip $(BRCM_BCM_PCM_VER)),)
-export BRCM_BCM_PCM_VER
-endif
 ############################################################################
 #
 # Make info for RDP modules
@@ -264,6 +237,9 @@ export ADSL_PHY_MODE=file
 #Set up ADSL_SELF_TEST
 export ADSL_SELF_TEST=$(BRCM_ADSL_SELF_TEST)
 
+#Set up ADSL_PLN_TEST
+export ADSL_PLN_TEST=$(BUILD_TR69_XBRCM)
+
 #WLIMPL command
 ifneq ($(strip $(WLIMPL)),)
 export WLIMPL
@@ -319,15 +295,14 @@ endif
 # 4 10 02.  This allows device drivers which support multiple releases
 # with a single driver image to test for version numbers.
 #
-BCM_SWVERSION_DIR := $(KERNEL_DIR)/include/linux/
-BCM_SWVERSION_FILE := $(BCM_SWVERSION_DIR)/bcm_swversion.h
+BCM_SWVERSION_FILE := $(KERNEL_DIR)/include/linux/bcm_swversion.h
 BCM_VERSION_LEVEL := $(strip $(BRCM_VERSION))
 BCM_RELEASE_LEVEL := $(strip $(BRCM_RELEASE))
 BCM_RELEASE_LEVEL := $(shell echo $(BCM_RELEASE_LEVEL) | sed -e 's/^0*//')
 BCM_PATCH_LEVEL := $(strip $(shell echo $(BRCM_EXTRAVERSION) | cut -c1-2))
 BCM_PATCH_LEVEL := $(shell echo $(BCM_PATCH_LEVEL) | sed -e 's/^0*//')
 
-$(BCM_SWVERSION_FILE): $(BUILD_DIR)/$(VERSION_MAKE_FILE) $(PRE_KERNELBUILD)
+$(BCM_SWVERSION_FILE): $(BUILD_DIR)/$(VERSION_MAKE_FILE)
 ifneq ($(RELEASE_BUILD),)
 	@if egrep -q '^BRCM_(VERSION|RELEASE|EXTRAVERSION)=.*[^a-zA-Z0-9]' $(VERSION_MAKE_FILE) ; then \
 		echo "error ... illegal character detected within version in $(VERSION_MAKE_FILE)" ; \
@@ -335,7 +310,6 @@ ifneq ($(RELEASE_BUILD),)
 	fi
 endif
 	@echo "creating bcm release version header file"
-	@mkdir -p $(BCM_SWVERSION_DIR)
 	@echo "/* IGNORE_BCM_KF_EXCEPTION */" > $(BCM_SWVERSION_FILE)
 	@echo "/* this file is automatically generated from top level Makefile */" >> $(BCM_SWVERSION_FILE)
 	@echo "#ifndef __BCM_SWVERSION_H__" >> $(BCM_SWVERSION_FILE)
@@ -347,23 +321,39 @@ endif
 	@echo "#define BCM_SW_VERSION(a,b,c) (((a) << 16) + ((b) << 8) + (c))" >> $(BCM_SWVERSION_FILE)
 	@echo "#endif" >> $(BCM_SWVERSION_FILE)
 
-#
-# Top level userspace target
-#
+BCM_KF_TXT_FILE := $(BUILD_DIR)/kernel/BcmKernelFeatures.txt
+bcm_kf_kernel_txt_file := $(wildcard $(BUILD_DIR)/kernel/BcmKernelFeatures_$(PROFILE_KERNEL_VER).txt)
+ifneq ($(strip $(bcm_kf_kernel_txt_file)),)
+BCM_KF_TXT_FILE := $(BUILD_DIR)/kernel/BcmKernelFeatures_$(PROFILE_KERNEL_VER).txt
+endif
+BCM_KF_KCONFIG_FILE := $(KERNEL_DIR)/Kconfig.bcm_kf
+MAKEFNOTES_PL := $(HOSTTOOLS_DIR)/makefpatch/makefnotes.pl
+
+havefeatures := $(wildcard $(BCM_KF_TXT_FILE))
+
+ifneq ($(strip $(havefeatures)),)
+.PHONY: bcm_kf_auto
+# Add support for compiling vanilla kernel if BCM_KF is unset, to better
+# utilize the Coverity tool.
+# Use "BCM_KF= " in the command line to trigger, e.g.,
+# 	$make PROFILE=962118GW BCM_KF= kernelbuild
+# Back to normal with the usual command line, e.g.,
+# 	$make PROFILE=962118GW kernelbuild
+
+$(BCM_KF_KCONFIG_FILE) : $(BCM_KF_TXT_FILE)
+	perl $(MAKEFNOTES_PL) -kconfig -fl $(BCM_KF_TXT_FILE) > $(BCM_KF_KCONFIG_FILE)
+endif
+
+
+
+
 prepare_userspace: sanity_check $(CREATE_INSTALL) data-model $(BCM_SWVERSION_FILE) $(KERNELLINKS) rdp_link hosttools_userspace
 
 ifneq ($(strip $(SKIP_USERSPACE)),)
 userspace:
 	@echo "SKIPPING USERSPACE BUILD!"
 else
-ifneq ($(strip $(RDK_BUILD)),)
-# RDK case, split bstorm to two targets, no dependency.
-else
-ifneq ($(strip $(BUILD_BCM_BSTORM)),)
-userspace: kernelbuild
-endif
-endif
-userspace: prepare_userspace headers_install openwrt prepare_opensync_gw openjdk
+userspace: prepare_userspace headers_install openwrt
 	@echo "USERSPACE STARTED"
 	$(MAKE) -C userspace
 	@echo "USERSPACE ENDED"
@@ -371,117 +361,45 @@ endif
 
 .PHONY: prepare_userspace userspace
 
-
-
-# TODO begin: building userspace with WLAUX is special where userspace still depends on kernelspace.
-# expect to remove the dependency in future.
-ifneq ($(strip $(BUILD_BCM_WLAUX)),)
+# TODO begin: building userspace with WLAN is special. Still did not cut off the dependency yet. 
+# expect to do it in further.
+ifneq ($(strip $(BCM_WLIMPL)),)
 userspace: modbuild
-endif # BUILD_BCM_WLAUX
+endif # BCM_WLIMPL
 # TODO end
-
-
-
-#
-# OpenWrt targets. There are several flavors of OpenWrt support in BDK.
-# 
-# 1. BUILD_BRCM_OPENWRT: will result in an Openwrt system. The Openwrt mode is
-#     divided into 2 sub-modes:
-# 1.1 Native Mode: No CMS or BDK (basically BASESHELL, see NATIVEOPENWRT.arch).
-# 1.2 non-Native (or Carrier Managed) mode: Combines BDK components (e.g. DSL,
-#     GPON, tr69c) with OpenWrt management system. Includes Broadcom ATOM.
-#
-# There is also a customer addon option. (TODO: provide some explanation for it).
-#
-#
-
-# We have installed certain libraries to /lib manually in altsdk/openwrt/Makefile
-# Exclude those libraries from the openwrt fs tarball.
-OPENWRT_ROOTFS_UNTAR_ARGS=--exclude-from=$(BUILD_DIR)/altsdk/openwrt/exclude_openwrt_libs.txt
-
-ifeq ($(strip $(BUILD_OPENWRT_NATIVE)),)
-ifeq ($(strip $(BUILD_PRPL_FEEDS)),)
-# Non-native (Full Openwrt Carrier Managed) build.  Exclude some native Openwrt files that are in the rootfs tarball.
-OPENWRT_ROOTFS_UNTAR_ARGS+=-X $(BUILD_DIR)/altsdk/openwrt/exclude_files.txt
-endif
-endif
-
 
 prepare_openwrt: sanity_check $(CREATE_INSTALL) $(KERNELLINKS)
 
-ifeq ($(strip $(BUILD_BRCM_OPENWRT)),y)
-openwrt: prepare_openwrt modbuild
-	@echo "==>>ALTSDK OPENWRT build STARTED"
-	$(MAKE) -C altsdk/openwrt install_full
-	@echo "==>>ALTSDK OPENWRT build ENDED"
-openwrt_rootfs_install: openwrt userspace
-	@echo "==>>untar openwrt fs tarball to install_dir"
-	# Full Openwrt build creates a tarball which we need to transfer to the BDK rootfs (INSTALL_DIR).
-	# If this is a Native Openwrt build, delete some Broadcom apps (do this elsewhere?)
-ifneq ($(strip $(BUILD_OPENWRT_NATIVE)),)
-	find $(INSTALL_DIR) -name hostapd\* -exec rm {} \;
-	find $(INSTALL_DIR) -name wpa_\* -exec rm {} \;
-	find $(INSTALL_DIR) -name iw -exec rm {} \;
-	find $(INSTALL_DIR) -name brctl -exec rm {} \;
-endif
-	if [ -f $(BUILD_DIR)/altsdk/openwrt/$(OPENWRT_TAGVER)/bin/targets/brcmbca/bcm9$(BRCM_CHIP)/openwrt-*-rootfs.tar.gz ]; then \
-		tar zxvf $(BUILD_DIR)/altsdk/openwrt/$(OPENWRT_TAGVER)/bin/targets/brcmbca/bcm9$(BRCM_CHIP)/openwrt-*-rootfs.tar.gz \
-		$(OPENWRT_ROOTFS_UNTAR_ARGS) -C $(INSTALL_DIR); \
-	fi
-else
+ifeq ($(strip $(BUILD_BRCM_OPENWRT)),)
 openwrt:
-	@echo "SKIPPING ALTSDK OPENWRT BUILD (not configured)"
-openwrt_rootfs_install:
-	@echo "SKIPPING ALTSDK OPENWRT FS_INSTALL"
+	@echo "SKIPPING ALTSDK OPENWRT BUILD!"
+else
+openwrt: prepare_openwrt modbuild
+	@echo "ALTSDK OPENWRT STARTED";
+	$(MAKE) -C altsdk/openwrt
+	@echo "ALTSDK OPENWRT ENDED";
 endif
-
 
 ifeq ($(strip $(BUILD_BRCM_OPENWRT_CUSTOMER)),)
 prebuild_atom:
 	@echo "SKIPPING ALTSDK OPENWRT ATOM PREBUILD!"
 else
 prebuild_atom:
-	@echo "==>>ALTSDK OPENWRT ATOM PREBUILD STARTED"
-	$(MAKE) -C altsdk/atom -f Makefile.openwrt prebuild
-	@echo "==>>ALTSDK OPENWRT ATOM PREBUILD ENDED"
+	$(MAKE) -C altsdk/atom prebuild
 endif
 
 .PHONY: prepare_openwrt openwrt prebuild_atom
 
 
 #
-# Opensync Gateway
-# Opensync Gateway uses a few of the apps from ATOM.  Basically, we just
-# need to symlink those apps into the BDK build system and build them inside
-# the BDK build system.
+# Always run Make in the libcreduction directory.  In most non-voice configs,
+# mklibs.py will be invoked to analyze user applications
+# and libraries to eliminate unused functions thereby reducing image size.
+# However, for voice configs, gdb server, oprofile and maybe some other
+# special cases, the libcreduction makefile will just copy unstripped
+# system libraries to fs.install for inclusion in the image.
 #
-ifeq ($(strip $(BUILD_OPENSYNC_GW)),)
-prepare_opensync_gw:
-	@echo "SKIPPING OPENSYNC_GW BUILD!"
-else
-prepare_opensync_gw:
-	@echo "PREPARING ATOM Apps for OPENSYNC_GW BUILD..."
-	$(MAKE) -C altsdk/atom -f Makefile.bdk prepare_atom
-endif
-
-#
-# Open JDK
-#
-ifeq ($(strip $(BUILD_OPENJDK)),y)
-openjdk:
-	@echo "==>>ALTSDK OPENJDK build STARTED"
-	$(MAKE) -C altsdk/openjdk conditional_build
-	@echo "==>>ALTSDK OPENJDK build ENDED"
-else
-openjdk:
-	@echo "SKIPPING ALTSDK OPENJDK BUILD (not configured)"
-endif
-
-#
-# libcreduction is a misleading name from the old days.   See comments at the
-# top of hostTools/libcreduction/Makefile to see what it really does.
-#
-libcreduction: parallel_targets gdbserver openwrt_rootfs_install
+libcreduction:
 ifeq ($(strip $(DESKTOP_LINUX)),)
 	$(MAKE) -C hostTools/libcreduction install
 else
@@ -525,16 +443,15 @@ $(KERNEL_ARM_INCLUDE_LINK): $(PRE_KERNELBUILD)
 	ln -s -f -T $(KERNEL_DIR)/arch/arm/$(INC_DIR) $(KERNEL_ARM_INCLUDE_LINK)
 	@touch $@
 
-.PHONY: clean_bcmdrivers_autogen prepare_kernel_pkgs clean_kernel_pkgs
+.PHONY: clean_bcmdrivers_autogen
 
-prepare_kernel_pkgs clean_kernel_pkgs:
 
 BCMD_AG_MAKEFILE:=Makefile.autogen
 BCMD_AG_KCONFIG:=Kconfig.autogen
 BCMD_AG_MAKEFILE_TMP:=$(BCMD_AG_MAKEFILE).tmp
 BCMD_AG_KCONFIG_TMP:=$(BCMD_AG_KCONFIG).tmp
 
-$(BCMDRIVERS_AUTOGEN): $(KERNEL_DIR)/bcmkernel/Kconfig.bcm prepare_kernel_pkgs
+$(BCMDRIVERS_AUTOGEN): $(KERNEL_DIR)/Kconfig.bcm
 	@cd $(BRCMDRIVERS_DIR); echo -e "\n# Automatically generated file -- do not modify manually\n\n" > $(BCMD_AG_KCONFIG_TMP)
 	@cd $(BRCMDRIVERS_DIR); echo -e "\n# Automatically generated file -- do not modify manually\n\n" > $(BCMD_AG_MAKEFILE_TMP)
 	@cd $(BRCMDRIVERS_DIR); echo -e "\n\$$(info READING AG MAKEFILE)\n\n" >> $(BCMD_AG_MAKEFILE_TMP)
@@ -568,91 +485,57 @@ $(BCMDRIVERS_AUTOGEN): $(KERNEL_DIR)/bcmkernel/Kconfig.bcm prepare_kernel_pkgs
 	@cd $(BRCMDRIVERS_DIR); rm -f $(BCMD_AG_MAKEFILE_TMP) $(BCMD_AG_KCONFIG_TMP)
 	@touch $@
 
+clean1: clean_bcmdrivers_autogen
 
-clean_bcmdrivers_autogen: kernel_clean clean_kernel_pkgs
+clean_bcmdrivers_autogen: kernel_clean
 	rm -f $(BRCMDRIVERS_DIR)/$(BCMD_AG_MAKEFILE_TMP) $(BRCMDRIVERS_DIR)/$(BCMD_AG_KCONFIG_TMP) $(BRCMDRIVERS_DIR)/$(BCMD_AG_MAKEFILE) $(BRCMDRIVERS_DIR)/$(BCMD_AG_KCONFIG)
 	rm -f $(BCMDRIVERS_AUTOGEN)
 
 $(PRE_KERNELBUILD): $(CREATE_INSTALL)
 
 ifdef BCM_KF
-$(PRE_KERNELBUILD): $(BCMDRIVERS_AUTOGEN)
+$(PRE_KERNELBUILD): $(BCM_SWVERSION_FILE) $(BCM_KF_KCONFIG_FILE) $(BCMDRIVERS_AUTOGEN)
 else
-$(PRE_KERNELBUILD): 
+$(PRE_KERNELBUILD): $(BCM_KF_KCONFIG_FILE)
 endif
-#	TOOLCHAIN_TOP= $(MAKE) -f build/pre_kernelbuild.mk
-#	TOOLCHAIN_TOP= $(MAKE) -f build/Bcmkernel.mk prepare_bcm_driver
+#	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f pre_kernelbuild.mk
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk prepare_bcm_driver
 	@touch $@
 
-kmbuild: headers_install \
-		$(if $(BCM_KF),rdp_link) \
-		$(if $(BCM_KF),$(if $(BUILD_BRCM_CPEROUTER),version_info))
-	OLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk
-
-kernelbuild: headers_install \
-		$(if $(BCM_KF),rdp_link) \
-		$(if $(BCM_KF),$(if $(BUILD_BRCM_CPEROUTER),version_info))
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk vmlinux
-ifeq ($(strip $(KERNEL_ARCH)),aarch64)
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk Image.gz
-else
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk zImage
-endif
-
-
-#
-# Targets related to installing kernel, bcmdriver headers to an external location.
-# Install kernel headers of both archs (aarch64 and arm)
-#
 ifdef BCM_KF
-kernel_headers_install: $(PRE_KERNELBUILD) $(BCM_SWVERSION_FILE)
+kernelbuild: headers_install hnd_dongle rdp_link
 else
-kernel_headers_install: $(PRE_KERNELBUILD)
+kernelbuild: headers_install
 endif
-	CURRENT_KARCH=aarch64 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/aarch64 KERN_TARGET=
-	CURRENT_KARCH=arm TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/arm KERN_TARGET=
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk
+
+
+# Install kernel headers of both archs
+kernel_headers_install: $(PRE_KERNELBUILD)
+	CURRENT_ARCH=aarch64 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/aarch64 KERN_TARGET=
+	CURRENT_ARCH=arm TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/arm KERN_TARGET=
 
 bcmkernel_headers_install: kernel_headers_install
-	CURRENT_KARCH=aarch64 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk bcmkernel_headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/aarch64 KERN_TARGET=
-	CURRENT_KARCH=arm TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk bcmkernel_headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/arm KERN_TARGET=
+	CURRENT_ARCH=aarch64 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk bcmkernel_headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/aarch64 KERN_TARGET=
+	CURRENT_ARCH=arm TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk bcmkernel_headers_install INSTALL_HDR_PATH=$(INC_KERNELAPI_PATH)/arm KERN_TARGET=
 
 bcm_headers_install: $(PRE_KERNELBUILD)
-	CURRENT_KARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -f build/Bcmkernel.mk bcm_headers_install KERN_TARGET=
-
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -f build/Bcmkernel.mk bcm_headers_install KERN_TARGET=
 
 ifneq ($(strip $(PREBUILD_DONE)),y)
 headers_install: kernel_headers_install bcmkernel_headers_install bcm_headers_install $(KERNELLINKS)
 else
 headers_install:
 endif
-
 .PHONY: headers_install
+
 
 
 linux_tools: linux_tools_perf
 
 ifneq ($(strip $(BUILD_LINUX_PERF)),)
-# If BRCM_GLIBC is not defined, tell perf LIBC_SUPPORT is there
-# since perf cannot auto-detect and will try to look for glibc
-# version header, which doesn't exist in MUSL.
-ifeq ($(strip $(BRCM_GLIBC)),)
-PERF_LIBC_SUPPORT := LIBC_SUPPORT=1
-endif
-
-# Enable BCMKF overrides
-ifdef BCM_KF
-PERF_EXTRA_CFLAGS := -DCONFIG_BCM_KF_MISC_BACKPORTS
-endif
-
-# Map USER_ARCH to proper arch for userspace build of a kernel source app
-ifeq ($(strip $(USER_ARCH)),aarch64)
-PERF_ARCH=$(KARCH)
-else
-PERF_ARCH=$(USER_ARCH)
-endif
-
 linux_tools_perf: $(PRE_KERNELBUILD) $(CREATE_INSTALL)
-	$(MAKE) ARCH=$(PERF_ARCH) -C $(KERNEL_DIR)/tools/perf WERROR=0 EXTRA_CFLAGS="-fcommon $(PERF_EXTRA_CFLAGS)" $(PERF_LIBC_SUPPORT)
+	$(MAKE) -C $(KERNEL_DIR)/tools/perf WERROR=0
 	install -m 755 $(KERNEL_DIR)/tools/perf/perf $(INSTALL_DIR)/bin/
 else
 linux_tools_perf:
@@ -668,28 +551,22 @@ kernel_config_test: $(PRE_KERNELBUILD)
 
 .PHONY: kernel_config_test
 
-ifneq ($(findstring $(strip $(KERNEL_ARCH)),aarch64 arm armsfp armhfp),)
+ifneq ($(findstring $(strip $(KERNEL_ARCH)),aarch64 arm),)
 .PHONY:dtbs justdtbs
 
 justdtbs: profile_changed_check
 dtbs: modbuild
 
 justdtbs dtbs: headers_install
-	@echo "Build dts for chip $(BRCM_CHIP)..."
-	@echo "$(CURRENT_KARCH) $(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk boot=$(DTS_DIR)  dtbs"
-ifneq ($(findstring 4.19, $(strip $(LINUX_VER_STR))),)
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk boot=$(DTS_DIR) dtbs
-else
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk dtstree=$(DTS_DIR)/dts  dtbs
-endif
-
+	@echo "Build dts for chip $(BRCM_CHIP)... "
+	@echo "CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk boot=$(DTS_DIR)  dtbs"
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk boot=$(DTS_DIR)  dtbs
 DTBS := dtbs
 
 .PHONY:dtbs_clean
 dtbs_clean:
 	@echo "Clean dts for chip $(BRCM_CHIP)... "
-	TOOLCHAIN_TOP= $(MAKE) -C $(FULL_DTS_DIR)/dts/$(BRCM_CHIP) dtbs_clean
-	TOOLCHAIN_TOP= $(MAKE) -C $(FULL_DTS_DIR)/dts/overlays/voice dtbs_clean
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(DTS_DIR)/dts/$(BRCM_CHIP) dtbs_clean
 DTBS_CLEAN := dtbs_clean
 else
 DTBS :=
@@ -701,44 +578,45 @@ kernel: sanity_check $(CREATE_INSTALL) kernelbuild $(HOSTTOOLS_SET) full_buildim
 
 modbuild: kernelbuild
 	@echo "******************** Starting modbuild ********************";
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk modules INSTALL_MOD_PATH=$(PROFILE_DIR)/modules
-	TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk modules_install INSTALL_MOD_PATH=$(PROFILE_DIR)/modules 
-ifneq ($(strip $(BRCM_DRIVER_WIRELESS)),)
-	$(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl modules_postinstall
-endif
-ifneq ($(strip $(RDK_BUILD)),)
-ifneq ($(strip $(BUILD_BCM_BSTORM)),)
-	$(MAKE) -C $(BUILD_DIR)/packages/ai/bstorm -f Bcmbuild.mk default_kmod
-endif
-endif
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk modules_install INSTALL_MOD_PATH=$(PROFILE_DIR)/modules
 	@echo "******************** DONE modbuild ********************";
 
+mocamodbuild:
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_MOCACFGDRV_PATH) modules
+mocamodclean:
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_MOCACFGDRV_PATH) clean
+
 adslmodbuild:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ADSLDRV_PATH) modules
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ADSLDRV_PATH) modules
 adslmodbuildclean:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ADSLDRV_PATH) clean
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ADSLDRV_PATH) clean
 
 spumodbuild:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_SPUDRV_PATH) modules
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_SPUDRV_PATH) modules
 spumodbuildclean:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_SPUDRV_PATH) clean
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_SPUDRV_PATH) clean
+
+pwrmngtmodbuild:
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_PWRMNGTDRV_PATH) modules
+pwrmngtmodclean:
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_PWRMNGTDRV_PATH) clean
 
 enetmodbuild:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ENETDRV_PATH) modules
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ENETDRV_PATH) modules
 enetmodclean:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ENETDRV_PATH) clean
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_ENETDRV_PATH) clean
 
-.PHONY: modbuild adslmodbuild spumodbuild enetmodbuild modules eponmodbuild gponmodbuild adslmodule
+.PHONY: modbuild mocamodbuild adslmodbuild spumodbuild pwrmngtmodbuild enetmodbuild modules eponmodbuild gponmodbuild adslmodule
 
 eponmodbuild:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_EPONDRV_PATH) modules
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_EPONDRV_PATH) modules
 eponmodclean:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_EPONDRV_PATH) clean
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_EPONDRV_PATH) clean
 
 gponmodbuild:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_GPON_PATH) modules
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_GPON_PATH) modules
 gponmodclean:
-	 TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_GPON_PATH) clean
+	CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk M=$(INC_GPON_PATH) clean
 
 modules: sanity_check $(CREATE_INSTALL) modbuild $(HOSTTOOLS_SET) full_buildimage
 
@@ -747,6 +625,9 @@ adslmoduleclean: adslmodbuildclean
 
 spumodule: spumodbuild
 spumoduleclean: spumodbuildclean
+
+pwrmngtmodule: pwrmngtmodbuild
+pwrmngtmoduleclean: pwrmngtmodclean
 
 CMS2BBF_APP := cms2bbf
 CMS2BBF_DIR := $(HOSTTOOLS_DIR)/$(CMS2BBF_APP)
@@ -812,25 +693,18 @@ ifneq ($(strip $(BUILD_4_LEVEL_QOS)),)
 export BUILD_4_LEVEL_QOS=y
 endif
 
-ifneq ($(strip $(BUILD_BRCM_CPEROUTER)),)
-ifneq ($(strip $(RDK_BUILD)),)
-hnd_dongle: TDARG=$(if $(DEFAULT_TOOLCHAIN_LINUX_5_15_0_ARM_2), \
-  TOOLSDIR=$(DEFAULT_TOOLCHAIN_LINUX_5_15_0_ARM_2)/bin,)
-else
-hnd_dongle: TDARG=$(if $(DEFAULT_TOOLCHAIN_LINUX_5_15_0_ARM), \
-  TOOLSDIR=$(DEFAULT_TOOLCHAIN_LINUX_5_15_0_ARM)/usr/bin,)
-endif
-
+ifneq ($(strip $(BCA_HNDROUTER)),)
 hnd_dongle: version_info
-ifneq ($(strip $(BUILD_HND_NIC))$(strip $(BUILD_43602NIC)),)
-	$(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) $(TDARG) PROFILE_FILE=$(PROFILE_FILE) version
+ifneq ($(strip $(BUILD_HND_NIC)),)
+	$(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) PROFILE_FILE=$(PROFILE_FILE) version
 else
-	$(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) $(TDARG) PROFILE_FILE=$(PROFILE_FILE) pciefd
+	$(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) PROFILE_FILE=$(PROFILE_FILE) pciefd
 endif
 else
 hnd_dongle:
 	@true
 endif
+
 
 ifneq ($(strip $(BUILD_DIAGAPP)),)
 diagapp:
@@ -862,8 +736,6 @@ else
 BRCM_BUILD_USR=root
 endif
 
-
-# These are the main targets for building the hostTools
 HOSTTOOLS_SET = hosttools_bootloader hosttools_kernelspace hosttools_userspace hosttools_image
 
 $(HOSTTOOLS_SET): hosttools_common
@@ -879,11 +751,10 @@ endif
 # Just to keep legacy target. No internal targets depends on hosttools anymore.
 hosttools: $(HOSTTOOLS_SET)
 
-.PHONY: hosttools_common $(HOSTTOOLS_SET) 
-# needed by hostTools/Makefile
-export BUILD_MODSW_EE
-export BUILD_LCM
+hosttools_nandcfe:
+	$(MAKE) -C $(HOSTTOOLS_DIR) perlmods mkjffs2 build_imageutil build_cmplzma build_secbtutils build_mtdutils
 
+.PHONY: hosttools_common $(HOSTTOOLS_SET) hosttools_nandcfe
 
 ############################################################################
 #
@@ -904,52 +775,73 @@ gen_credits:
 	  perl gen_credits.pl; \
 	fi
 
-
 ############################################################################
 #
-# Packages: is this just for SGS?
+# PinMuxCheck
 #
 ############################################################################
-packages: | all_postcheck1
-ifneq ($(strip $(BUILD_SGS)),)
-	if [ -f $(BUILD_DIR)/userspace/private/apps/sgs/Bcmbuild.mk ]; then \
-		$(MAKE) -C $(BUILD_DIR)/userspace/private/apps/sgs -f Bcmbuild.mk build_package; \
-	fi
+pinmuxcheck:
+ifeq ($(wildcard $(HOSTTOOLS_DIR)/PinMuxCheck/Makefile),)
+	@echo "No PinMuxCheck needed"
+else
+	cd $(HOSTTOOLS_DIR); $(MAKE) build_pinmuxcheck BUILD_DISABLE_PINMUXTEST=$(BUILD_DISABLE_PINMUXTEST) BP_PHYS_INTF=$(BP_PHYS_INTF);
 endif
 
+.PHONY: pinmuxcheck
 
-############################################################################
-#
-# Final image build
-#
-############################################################################
+-include build/legacyimage.mk
 
+ifeq ($(wildcard build/legacyimage.mk),)
+BUILD_DYNAMIC_CFE=
+endif
 
-#
-# full_buildimage is building image WITH dependency checking (kernelbuild, $(DTBS) libcreduction, etc.
-# buildimage is building image WITHOUT dependency checking (faster).
-# Note this whole block of code, down to the "END full_buildimage buildimage" comment is basically one
-# single target.  There are a lot of ifdefs and blank lines which makes it hard to read/misleading.
-# If full_buildimage is used, the first one is executed, the dependencies are satisifed,
-# and then the execution falls through to the second full_buildimage.
-#
+ifneq ($(strip $(BUILD_OPENWRT_NATIVE)),)
+ROOTFS_UNTAR_ARGS=
+else
+ROOTFS_UNTAR_ARGS=-X $(BUILD_DIR)/altsdk/openwrt/exclude_files.txt
+endif
+
 full_buildimage: kernelbuild $(DTBS) libcreduction gen_credits linux_tools
 
 full_buildimage buildimage:
-	@echo "=>BUILDIMAGE Starting...<="
+ifeq ($(BUILD_DISABLE_EXEC_STACK),y)
+ifneq ($(execstack_exec),)
+	@echo no need to build execstack $(execstack_exec)
+else
+	make -C $(HOSTTOOLS_DIR) build_execstack;
+endif
+endif
 
-ifeq ($(BUILD_BREAKPAD),y)
-	$(BUILD_DIR)/userspace/public/apps/breakpad/mdsyms.sh $(PROFILE_DIR)/fs.install $(PROFILE_DIR)/bcm$(PROFILE)_breakpad_symbols.gz;
+ifneq ($(strip $(BUILD_SYSTEMD)),)
+	@echo do systemd special part
+	cd $(PROFILE_DIR) && rm -f special-buildFS && ln -s ../buildFS_SYSTEMD special-buildFS
 endif
 
 ifneq ($(strip $(BUILD_BRCM_OPENWRT)),)
-	# Openwrt, including Native Openwrt builds and Eos, use Openwrt rootfs
+ifneq ($(strip $(BUILD_OPENWRT_NATIVE)),)
+	find $(INSTALL_DIR) -name hostapd\* -exec rm {} \;
+	find $(INSTALL_DIR) -name wpa_\* -exec rm {} \;
+	find $(INSTALL_DIR) -name iw -exec rm {} \;
+	find $(INSTALL_DIR) -name openwrt_wifi_agent -exec rm {} \;
+	find $(INSTALL_DIR) -name smd -exec rm {} \;
+endif
+	if [ -f $(BUILD_DIR)/altsdk/openwrt/$(OPENWRT_TAGVER)/bin/targets/brcmbca/bcm9$(BRCM_CHIP)/openwrt-*-rootfs.tar.gz ]; then \
+		cd $(INSTALL_DIR); \
+		tar zxvf $(BUILD_DIR)/altsdk/openwrt/$(OPENWRT_TAGVER)/bin/targets/brcmbca/bcm9$(BRCM_CHIP)/openwrt-*-rootfs.tar.gz \
+		$(ROOTFS_UNTAR_ARGS); \
+		cd $(BUILD_DIR); \
+	fi
 	cd $(TARGETS_DIR); ./buildFSopenwrt;
 else
-	# Normal BDK builds use our BDK rootfs/buildFS
 	cd $(TARGETS_DIR); ./buildFS;
 endif
 
+################
+# BEEP related #
+################
+ifneq ($(and $(strip $(BUILD_MODSW_EE)),$(strip $(BUILD_BRCM_CMS))),)
+	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_BEE
+endif
 ifneq ($(BUILD_MODSW_EXAMPLEEE),)
 	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_EXAMPLEEE
 	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_EXAMPLEEE2
@@ -958,8 +850,12 @@ endif
 ifneq ($(BUILD_MODSW_DOCKEREE),)
 	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_DOCKEREE
 endif
+ifneq ($(BUILD_MODSW_OPENWRTEE),)
+	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_OPENWRTEE
+endif
 
 ifneq ($(BUILD_MODSW_EE),)
+	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_BEEPPREINSTALL
 	$(MAKE) -C $(BUILD_DIR)/build -f Bcmbeep.mk buildFS_OPSPREINSTALL
 	cd $(TARGETS_DIR); ./buildFS;
 endif
@@ -968,43 +864,38 @@ ifeq ($(strip $(BRCM_RAMDISK_BOOT_EN)),y)
 	cd $(TARGETS_DIR); ./buildFS_RD
 endif
 
-	cd $(TARGETS_DIR); ./buildROOTFS
+	cd $(TARGETS_DIR); \
+		./buildROOTFS
+
+ifneq ($(BUILD_DYNAMIC_CFE)$(wildcard $(CFE_RAM_FILE)),)
+	cd $(TARGETS_DIR); \
+		export CFE_RAM_FILE CFE_RAM_EMMC_FILE  ; \
+		./buildFS2
+
+endif
 
 ifneq ($(BUILD_UBOOT),)
-	$(MAKE) -f build/make.uboot image_linux INCLUDE_OPTEE=$(BCM_OPTEE) INCLUDE_ATF=$(BCM_ARMTF) IMAGE_GOAL=$(IMAGE_GOAL)
+	$(MAKE) -f build/make.uboot INCLUDE_OPTEE=$(BCM_OPTEE) INCLUDE_ATF=$(BCM_ARMTF)
 endif
 
 	@mkdir -p $(IMAGES_DIR)
-
-# END OF full_buildimage buildimage target
-
-
-.PHONY : uboot
-uboot: hosttools_bootloader
-ifneq ($(BUILD_UBOOT),)
-	$(MAKE) -f build/make.uboot all INCLUDE_OPTEE=$(BCM_OPTEE) INCLUDE_ATF=$(BCM_ARMTF) IMAGE_GOAL=$(IMAGE_GOAL)
+ifneq ($(BUILD_DYNAMIC_CFE),)
+	$(MAKE) -f build/Makefile buildimage_final
 endif
 
-prepare_uboot: 
-	$(MAKE) -f build/make.uboot prepare_uboot
-
-prepare_linux_image: kernelbuild hosttools_image
-	cd $(TARGETS_DIR); ./buildFS vmlinux
+uboot:
 ifneq ($(BUILD_UBOOT),)
-	$(MAKE) -f build/make.uboot $@ INCLUDE_OPTEE=$(BCM_OPTEE) INCLUDE_ATF=$(BCM_ARMTF) IMAGE_GOAL=$(IMAGE_GOAL)
+	$(MAKE) -f build/make.uboot INCLUDE_OPTEE=$(BCM_OPTEE) INCLUDE_ATF=$(BCM_ARMTF)
 endif
 
 shell:
 	@echo "You are in a shell that includes the Makefile environment.  "exit" to return to normal"
 	PS1='!_' bash --norc --noprofile
 
-
 ########################
 #  BEEP package build  #
 ########################
 -include $(BUILD_DIR)/make.beep
-
-
 ###########################################
 #
 # System code clean-up
@@ -1014,17 +905,15 @@ CLEAN_WITH_SANITY_CHECK :=
 
 .PHONY : clean clean1 bcmdrivers_clean data-model_clean clean_with_sanity_check
 
-# Keep clean1 just for Preflight
-clean1: clean
+clean: uboot_clean
+	$(MAKE) -f build/Makefile -j1 BRCM_MAX_JOBS=1  clean1
 
-clean: bcmdrivers_clean data-model_clean optee_clean atf_clean\
-	rdp_clean $(DTBS_CLEAN) clean_with_sanity_check openwrt_clean opensync_gw_clean openjdk_clean\
-	clean_bcmdrivers_autogen uboot_clean
+clean1: bcmdrivers_clean data-model_clean dynamic_cfe_clean optee_clean atf_clean\
+	rdp_clean $(DTBS_CLEAN) clean_with_sanity_check openwrt_clean
 	rm -f $(HOSTTOOLS_DIR)/scripts/lxdialog/*.o
 	rm -f .tmpconfig*
 	-mv -f $(LAST_PROFILE_COOKIE) .check_clean
 	rm -f $(LAST_PROFILE_COOKIE)
-	rm -f $(IMAGE_GOAL_COOKIE)
 	rm -f $(HOST_PERLARCH_COOKIE)
 	rm -f bcmdrivers/broadcom/char/adsl/impl1/adsl_phy.bin
 	rm -f bcmdrivers/broadcom/char/adsl/impl1/adslcore*/AdslPhyBld
@@ -1032,6 +921,10 @@ clean: bcmdrivers_clean data-model_clean optee_clean atf_clean\
 uboot_clean:
 	$(MAKE) -f build/make.uboot clean
 
+dynamic_cfe_clean:
+	-rm -rf cfe/build/broadcom/build_cfe*
+	-rm  -f cfe/build/broadcom/bcm63xx_rom/*.S
+	-rm  -f cfe/build/broadcom/bcm63xx_rom/*.cferamlz
 
 cleanall: clean_local_tools clean
 
@@ -1057,10 +950,9 @@ fssrc_clean:
 CLEAN_WITH_SANITY_CHECK += kernel_clean
 
 kernel_clean: sanity_check hnd_dongle_clean
-	- TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk mrproper
+	- CURRENT_ARCH=$(KERNEL_ARCH) TOOLCHAIN_TOP= $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk mrproper clean
 	rm -f $(KERNEL_DIR)/arch/arm/defconfig
 	rm -f $(KERNEL_DIR)/arch/arm64/defconfig
-	rm -f $(KERNEL_DIR)/arch/x86/defconfig
 	rm -f $(HOSTTOOLS_DIR)/lzma/decompress/*.o
 	rm -f $(KERNEL_INCLUDE_LINK)
 	rm -f $(KERNEL_ARM_INCLUDE_LINK)
@@ -1070,16 +962,13 @@ kernel_clean: sanity_check hnd_dongle_clean
 	rm -f $(KERNELLINKS)
 	rm -f $(KERNEL_DIR)/*_flags.txt
 	rm -f $(BCM_SWVERSION_FILE)
-	rm -f $(INC_KERNEL_BASE)/.menuconfig.log
-ifneq ($(BCM_WLIMPL),)
-ifeq ($(strip $(BUILD_BRCM_CPEROUTER)),)
+ifeq ($(strip $(BCA_HNDROUTER)),)
 	-find bcmdrivers/broadcom/net/wl/impl$(BCM_WLIMPL) -name build -type d -prune -exec rm -rf {} \; 2> /dev/null
 else
 	-rm -f bcmdrivers/broadcom/net/wl/impl$(BCM_WLIMPL)/Makefile
 endif
-endif
 ifneq ($(strip $(BUILD_LINUX_PERF)),)
-	-$(MAKE) ARCH=$(PERF_ARCH) -C $(KERNEL_DIR)/tools/perf clean
+	-$(MAKE) -C $(KERNEL_DIR)/tools/perf clean
 endif
 
 bcmdrivers_clean:
@@ -1087,6 +976,7 @@ bcmdrivers_clean:
 
 CLEAN_WITH_SANITY_CHECK += userspace_clean
 userspace_clean: sanity_check fssrc_clean
+	-rm -fr $(BCM_FSBUILD_DIR)
 	-rm -f $(BUILD_DIR)/cflags_snapshot.h
 	-$(MAKE) -C userspace clean
 
@@ -1098,22 +988,6 @@ openwrt_clean:
 	-$(MAKE) -C altsdk/openwrt clean
 endif
 
-ifeq ($(strip $(BUILD_OPENSYNC_GW)),)
-opensync_gw_clean:
-	@echo "SKIPPING OPENSYNC GW CLEAN!"
-else
-opensync_gw_clean:
-	-$(MAKE) -C altsdk/atom -f Makefile.bdk clean
-endif
-
-ifeq ($(strip $(BUILD_OPENJDK)),)
-openjdk_clean:
-	@echo "SKIPPING OPENJDK CLEAN!"
-else
-openjdk_clean:
-	-$(MAKE) -C altsdk/openjdk clean
-endif
-
 data-model_clean:
 	-$(MAKE) -C data-model clean
 
@@ -1121,9 +995,8 @@ unittests_clean:
 	-$(MAKE) -C unittests clean
 
 CLEAN_WITH_SANITY_CHECK += target_clean
-target_clean: sanity_check userspace_clean
+target_clean: sanity_check
 	rm -f $(PROFILE_DIR)/*.img
-	rm -f $(PROFILE_DIR)/*.img.raw
 	rm -f $(PROFILE_DIR)/*.bin
 	rm -f $(PROFILE_DIR)/*.ini
 	rm -f $(PROFILE_DIR)/rootfs*.ubifs
@@ -1138,6 +1011,9 @@ target_clean: sanity_check userspace_clean
 	rm -f $(PROFILE_DIR)/*.gz
 	rm -f $(PROFILE_DIR)/*.srec
 	rm -f $(PROFILE_DIR)/ramdisk
+	rm -f $(PROFILE_DIR)/$(FS_KERNEL_IMAGE_NAME)*
+	rm -f $(PROFILE_DIR)/$(CFE_FS_KERNEL_IMAGE_NAME)*
+	rm -f $(PROFILE_DIR)/$(FLASH_IMAGE_NAME)*
 	rm -fr $(PROFILE_DIR)/modules
 	rm -fr $(PROFILE_DIR)/imagebuild/
 	rm -fr $(PROFILE_DIR)/op
@@ -1147,7 +1023,7 @@ target_clean: sanity_check userspace_clean
 	-find targets -name vmlinux -print -exec rm -f "{}" ";"
 	rm -fr targets/TEMP
 	rm -fr $(TARGET_FS)
-	# rm -f release/*credits.txt
+	rm -f release/*credits.txt
 	rm -f $(CREATE_INSTALL)
 ifeq ($(strip $(BRCM_KERNEL_ROOTFS)),all)
 	rm -fr $(TARGET_BOOTFS)
@@ -1159,9 +1035,9 @@ hosttools_clean:
 
 .PHONY : hnd_dongle_clean
 hnd_dongle_clean:
-ifneq ($(strip $(BUILD_BRCM_CPEROUTER)),)
+ifneq ($(strip $(BCA_HNDROUTER)),)
 	# need to make sure soft link still exists
-	-[ ! -d $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) ] || $(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) PROFILE_FILE=$(PROFILE_FILE) clean
+	-$(MAKE) -C $(BRCMDRIVERS_DIR)/broadcom/net/wl/bcm9$(BRCM_CHIP) PROFILE_FILE=$(PROFILE_FILE) clean
 endif
 
 .PHONY : $(CLEAN_WITH_SANITY_CHECK)
@@ -1204,7 +1080,8 @@ patch:
 
 version_info: sanity_check $(PRE_KERNELBUILD)
 	@echo "$(MAKECMDGOALS):";\
-	$(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk --silent version_info;
+	CURRENT_ARCH=$(KERNEL_ARCH) $(MAKE) -C $(BUILD_DIR)/build -f Bcmkernel.mk -j1 --silent version_info;
+	# FIXME -- should not need -j1 here
 
 ###########################################
 #
@@ -1236,12 +1113,14 @@ BRCM_VERSION               \
 BUILD_CMFD                 \
 BUILD_XDSLCTL              \
 BUILD_XTMCTL               \
+BUILD_VLANCTL              \
 BUILD_BRCM_VLAN            \
 BUILD_BRCTL                \
 BUILD_DDNSD                \
 BUILD_DEBUG_TOOLS          \
 BUILD_DIAGAPP              \
 BUILD_DIR                  \
+BUILD_DPROXY               \
 BUILD_EBTABLES             \
 BUILD_EPITTCP              \
 BUILD_ETHWAN               \
@@ -1255,7 +1134,9 @@ BUILD_L2TPAC               \
 BUILD_ACCEL_PPTP           \
 BUILD_WPS_BTN              \
 BUILD_WSC                  \
+BUILD_BCMSHARED            \
 BUILD_MKSQUASHFS           \
+BUILD_NAS                  \
 BUILD_PORT_MIRRORING       \
 BUILD_PPPD                 \
 PPP_AUTODISCONN            \
@@ -1270,11 +1151,16 @@ BUILD_SSHD_MIPS_GENKEY     \
 BUILD_TOD                  \
 BUILD_BRCM_CMS             \
 BUILD_TR69C                \
+BUILD_TR69_QUEUED_TRANSFERS \
 BUILD_TR69C_SSL            \
+BUILD_TR69_XBRCM           \
+BUILD_TR69_UPLOAD          \
+BUILD_TR69C_VENDOR_RPC     \
 BUILD_OMCI                 \
 BUILD_UDHCP                \
 BUILD_UDHCP_RELAY          \
 BUILD_VCONFIG              \
+BUILD_SUPERDMZ             \
 BUILD_WLCTL                \
 BUILD_DHDCTL               \
 BUILD_ZEBRA                \
@@ -1287,6 +1173,7 @@ PROFILE_DIR                \
 WEB_POPUP                  \
 BUILD_VIRT_SRVR            \
 BUILD_PORT_TRIG            \
+BUILD_TR69C_BCM_SSL        \
 BUILD_IPV6                 \
 BUILD_BOARD_LOG_SECTION    \
 BRCM_LOG_SECTION_SIZE      \
@@ -1294,12 +1181,17 @@ BRCM_FLASHBLK_SIZE         \
 BRCM_AUXFS_PERCENT         \
 BRCM_BACKUP_PSI            \
 BUILD_IPSEC                \
+BUILD_MoCACTL              \
+BUILD_MoCACTL2             \
+BUILD_6802_MOCA            \
+BRCM_MOCA_AVS              \
 BUILD_GPON                 \
 BUILD_GPONCTL              \
 BUILD_PMON                 \
 BUILD_BUZZZ                \
 BUILD_BOUNCE               \
 BUILD_HELLO                \
+BUILD_SPUCTL               \
 RELEASE_BUILD              \
 NO_PRINTK_AND_BUG          \
 FLASH_NAND_BLOCK_128KB     \
@@ -1314,26 +1206,26 @@ BUILD_BPMCTL                \
 BUILD_EPONCTL               \
 BUILD_ETHTOOL               \
 BUILD_TMS                   \
+IMAGE_VERSION               \
 TOOLCHAIN_PREFIX            \
 PROFILE_KERNEL_VER          \
 KERNEL_LINKS_DIR            \
 LINUX_VER_STR               \
 KERNEL_DIR                  \
 FORCE                       \
+BUILD_VLAN_AGGR             \
 BUILD_DPI                   \
 BUILD_MAP                   \
 BUILD_BRCM_CMS              \
 BUILD_WEB_SOCKETS           \
+BUILD_WEB_SOCKETS_TEST      \
+BRCM_1905_TOPOLOGY_WEB_PAGE \
+BUILD_DISABLE_EXEC_STACK    \
 BUILD_DBUS                  \
 BUILD_LXC                   \
 NO_MINIFY                   \
 BRCM_PARTITION_CFG_FILE     \
-BUILD_VXLAN_TUNNEL          \
-BUILD_MACSEC                \
-BCM_QEMU_SIM                \
-SKIP_RTPOLICY               \
-BRCM_GLIBC                  \
-UBOOT_DIR
+BCM_SPEEDYGET
 
 ###########################################
 # End of the real part

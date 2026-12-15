@@ -327,6 +327,4 @@ typedef struct Procmon {
 #define PCMBUS_PHYS_BASE            0x83010A00
 #define EARLY_PMC_BASE              0x80301018
 #define EARLY_PMC_SIZE              0x5080
-#define EARLY_MAESTRO_BASE          0x80300400
-#define EARLY_MAESTRO_SIZE          0x5d0
 #endif

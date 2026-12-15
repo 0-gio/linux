@@ -30,6 +30,8 @@
 #ifndef _BCM63158_XPORT_XLMAC_REG_AG_H_
 #define _BCM63158_XPORT_XLMAC_REG_AG_H_
 
+//#include "access_macros.h"
+#include "bcmtypes.h"
 typedef struct
 {
     uint8_t err;
@@ -99,8 +101,8 @@ int ag_drv_xport_xlmac_reg_port_2_rxerr_mask_set(uint32_t rsv_err_mask);
 int ag_drv_xport_xlmac_reg_port_2_rxerr_mask_get(uint32_t *rsv_err_mask);
 int ag_drv_xport_xlmac_reg_port_3_rxerr_mask_set(uint32_t rsv_err_mask);
 int ag_drv_xport_xlmac_reg_port_3_rxerr_mask_get(uint32_t *rsv_err_mask);
-int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_set(uint8_t dummy_xlmac_id, const xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl);
-int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_get(uint8_t dummy_xlmac_id, xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl);
+int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_set(const xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl);
+int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_get(xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl);
 
 #ifdef USE_BDMF_SHELL
 bdmfmon_handle_t ag_drv_xport_xlmac_reg_cli_init(bdmfmon_handle_t driver_dir);

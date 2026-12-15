@@ -29,9 +29,6 @@
  * This file is generated automatically. Do not edit!
  */
 
-bdmf_type_handle rdpa_gpon_drv(void);
-int rdpa_gpon_get(bdmf_object_handle *gpon_obj);
-
 bdmf_type_handle (*f_rdpa_gpon_drv)(void);
 
 EXPORT_SYMBOL(f_rdpa_gpon_drv);

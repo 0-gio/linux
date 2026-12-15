@@ -5,6 +5,8 @@
 #include <linux/module.h>
 #include <linux/irqreturn.h>
 #include <linux/seq_file.h>
+#include <linux/interrupt.h>
+#include <avm/rte/rte.h>
 
 enum {
 	/*
@@ -55,9 +57,30 @@ extern int avm_rte_ipi_free(int ipi);
  */
 extern int avm_rte_ipi_trigger(const struct cpumask *mask, unsigned int ipi);
 
+#if defined(CONFIG_ARM64_PSEUDO_NMI)
+void __weak arch_irq_work_raise(void)
+{
+
+}
+#endif
+
 static inline void avm_rte_ipi_trigger_on(int cpu, unsigned int ipi)
 {
+#if defined(CONFIG_AVM_FASTIRQ)
 	avm_rte_ipi_trigger(get_cpu_mask(cpu), ipi);
+#elif defined(CONFIG_ARM64_PSEUDO_NMI)
+	unsigned long flags = 0;
+
+	preempt_disable();
+	if (cpu != raw_smp_processor_id()) {
+		rte_pnmi_local_irq_save(flags);
+		arch_send_call_function_single_ipi(cpu);
+		rte_pnmi_local_irq_restore(flags);
+	} else {
+		arch_irq_work_raise();
+	}
+	preempt_enable();
+#endif
 }
 
 /*

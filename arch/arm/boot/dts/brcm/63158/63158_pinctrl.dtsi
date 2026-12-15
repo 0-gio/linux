@@ -24,18 +24,13 @@ pincontroller-functions {
             function = <2>;
         };
 
-        mii_pins: mii_pinmux {
-            pins = <64 66 67 68 69 70 71 72 74 75 76 77>;
-            function = <1>;
-        };
-
         rgmii1_pins: rgmii1_pinmux {
-            pins = <80 81 82 83 84 85 86 87 88 89 90 91>;
+            pins = <80 81 82 83 84 85 86 88 89 90 91>;
             function = <1>;
         };
 
         rgmii2_pins: rgmii2_pinmux {
-            pins = <92 93 94 95 96 97 98 99 100 101 102 103>;
+            pins = <92 93 94 95 96 97 98 100 101 102 103>;
             function = <1>;
         };
 
@@ -45,13 +40,18 @@ pincontroller-functions {
         };
 
         nand_ctrl_pins: nand_ctrl_pinmux {
-            pins = <49 50 59 60 61>;
-            function = <3>;
+            pins = <48 49 50 59 60 61 62 63>;
+            function = <3 3 3 3 3 3 2 2>;
         };
 
         emmc_ctrl_pins: emmc_ctrl_pinmux {
             pins = <62 63>;
             function = <3>;
+        };
+
+        vdsl_ctrl_pins: vdsl_ctrl_pinmux {
+            pins = <32 33 34 35 36 37>;
+            function = <2>;
         };
 
         a_i2c_scl_0_pin_12: a_i2c_scl_0_pinmux {
@@ -833,6 +833,66 @@ pincontroller-functions {
             function = <2>;
         };
 
+        mii_rxclk_pin_64: mii_rxclk_pinmux {
+            pins = <64>;
+            function = <1>;
+        };
+
+        mii_rxdv_pin_66: mii_rxdv_pinmux {
+            pins = <66>;
+            function = <1>;
+        };
+
+        mii_rxd_00_pin_67: mii_rxd_00_pinmux {
+            pins = <67>;
+            function = <1>;
+        };
+
+        mii_rxd_01_pin_68: mii_rxd_01_pinmux {
+            pins = <68>;
+            function = <1>;
+        };
+
+        mii_rxd_02_pin_69: mii_rxd_02_pinmux {
+            pins = <69>;
+            function = <1>;
+        };
+
+        mii_rxd_03_pin_70: mii_rxd_03_pinmux {
+            pins = <70>;
+            function = <1>;
+        };
+
+        mii_txclk_pin_71: mii_txclk_pinmux {
+            pins = <71>;
+            function = <1>;
+        };
+
+        mii_txd_00_pin_74: mii_txd_00_pinmux {
+            pins = <74>;
+            function = <1>;
+        };
+
+        mii_txd_01_pin_75: mii_txd_01_pinmux {
+            pins = <75>;
+            function = <1>;
+        };
+
+        mii_txd_02_pin_76: mii_txd_02_pinmux {
+            pins = <76>;
+            function = <1>;
+        };
+
+        mii_txd_03_pin_77: mii_txd_03_pinmux {
+            pins = <77>;
+            function = <1>;
+        };
+
+        mii_txen_pin_72: mii_txen_pinmux {
+            pins = <72>;
+            function = <1>;
+        };
+
         moca_0_failover_pin_17: moca_0_failover_pinmux {
             pins = <17>;
             function = <3>;
@@ -860,21 +920,6 @@ pincontroller-functions {
 
         moca_1_q_off_1_pin_16: moca_1_q_off_1_pinmux {
             pins = <16>;
-            function = <3>;
-        };
-
-        nand_ce1_b_pin_63: nand_ce1_b_pinmux {
-            pins = <63>;
-            function = <2>;
-        };
-
-        nand_ce2_b_pin_62: nand_ce2_b_pinmux {
-            pins = <62>;
-            function = <2>;
-        };
-
-        nand_ce_b_pin_48: nand_ce_b_pinmux {
-            pins = <48>;
             function = <3>;
         };
 
@@ -1021,6 +1066,16 @@ pincontroller-functions {
         reset_out_b_pin_125: reset_out_b_pinmux {
             pins = <125>;
             function = <0>;
+        };
+
+        rgmii1_txen_pin_87: rgmii1_txen_pinmux {
+            pins = <87>;
+            function = <1>;
+        };
+
+        rgmii2_txen_pin_99: rgmii2_txen_pinmux {
+            pins = <99>;
+            function = <1>;
         };
 
         rgmii_mdc_pin_104: rgmii_mdc_pinmux {
@@ -1286,36 +1341,6 @@ pincontroller-functions {
         upi_sw_en_pin_7: upi_sw_en_pinmux {
             pins = <7>;
             function = <7>;
-        };
-
-        vdsl_ctrl_0_pin_32: vdsl_ctrl_0_pinmux {
-            pins = <32>;
-            function = <2>;
-        };
-
-        vdsl_ctrl_1_pin_33: vdsl_ctrl_1_pinmux {
-            pins = <33>;
-            function = <2>;
-        };
-
-        vdsl_ctrl_2_pin_34: vdsl_ctrl_2_pinmux {
-            pins = <34>;
-            function = <2>;
-        };
-
-        vdsl_ctrl_3_pin_35: vdsl_ctrl_3_pinmux {
-            pins = <35>;
-            function = <2>;
-        };
-
-        vdsl_ctrl_4_pin_36: vdsl_ctrl_4_pinmux {
-            pins = <36>;
-            function = <2>;
-        };
-
-        vdsl_ctrl_5_pin_37: vdsl_ctrl_5_pinmux {
-            pins = <37>;
-            function = <2>;
         };
 
         wan_mdc_pin_104: wan_mdc_pinmux {

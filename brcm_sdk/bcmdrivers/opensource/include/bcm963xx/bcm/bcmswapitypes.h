@@ -76,89 +76,70 @@ typedef int bcm_cos_t;
 /* bcm_cos_queue_t */
 typedef int bcm_cos_queue_t;
 
-/*! 
-\addtogroup ethswctl
-@{ 
-*/
-/*!
-\brief      Various ethswctl operations through SIOCETHSWCTLOPS.\n
-            Some operations are exposed to command line (see CLI- below)\n
-			Definitions are in bcmswapitypes.h
-*/
-enum ethsw_op {
-    ETHSWDUMPMIB = 0,           //!< CLI- ::CMD_mibdump              \n API- ethswctl_mibdump()
-    ETHSWPORTCREATE,            //!< CLI- ::CMD_createport           \n API- bcm_port_create()
-    ETHSWPORTDELETE,            //!< CLI- ::CMD_deleteport           \n API- bcm_port_delete()
-    ETHSWPORTMCASTGEMSET,       //!< CLI- ::CMD_gponmcastgemset      \n API- ethswctl_gpon_mcast_gem_set()
-    ETHSWSWITCHING,             //!< CLI- ::CMD_hwswitching          \n API- ethswctl_enable_switching() ethswctl_disable_switching() ethswctl_get_switching_status()
-    ETHSWCONTROL,               //!< CLI- ::CMD_swctrl ::CMD_swflowctrl  \n API- bcm_switch_control_set() bcm_switch_control_setX() bcm_switch_control_get()
-    ETHSWPRIOCONTROL,           //!< CLI- ::CMD_swprioctrl           \n API- bcm_switch_control_priority_setX() bcm_switch_control_priority_getX()
-    ETHSWPORTPAUSECAPABILITY,   //!< CLI- ::CMD_pause                \n API- bcm_port_pause_capability_set() bcm_port_pause_capability_get2()
-    ETHSWVLAN,                  //!< CLI- ::CMD_vlan                 \n API- bcm_vlan_port_set() bcm_vlan_port_get()
-    ETHSWPORTIPG,               //!< CLI- ::CMD_ipg                  \n API - bcm_port_ipg_set() bcm_port_ipg_get()
-    ETHSWPDEFVLAN,              //!< CLI- ::CMD_pdefvlan             \n API- bcm_port_defvlan_set() bcm_port_defvlan_get()
-    ETHSWPBVLAN,                //!< CLI- ::CMD_pbvlanmap            \n API- bcm_port_pbvlanmap_set() bcm_port_pbvlanmap_get()
-    ETHSWCOSSCHED,              //!< CLI- ::CMD_cosqsched ::CMD_cosqsched_sf2  \n API- bcm_cosq_sched_get_X() bcm_cosq_sched_set_X()
-    ETHSWCOSPORTMAP,            //!< CLI- ::CMD_cosq                 \n API- bcm_cosq_port_mapping_get() bcm_cosq_port_mapping_set()
-    ETHSWSTATPORTCLR,           //!< CLI- ::CMD_clearstats           \n API- bcm_stat_port_clear()
-    ETHSWPORTRXRATE,            //!< CLI- ::CMD_rxratectrl           \n API- bcm_port_rate_ingress_set() bcm_port_rate_ingress_get()
-    ETHSWPORTTXRATE,            //!< CLI- ::CMD_txratectrl ::CMD_txratectrl_sf2  \n API- bcm_port_rate_egress_set_X() bcm_port_rate_egress_get_X()
-    ETHSWTEST1,                 //!< CLI- ::CMD_test                 \n API- bcm_enet_driver_test_config_get() 
-    ETHSWARLACCESS,             //!< CLI- ::CMD_arl ::CMD_arldump :: CMD_arlflush  \n API- bcm_arl_read2() bcm_arl_write2() bcm_arl_dump() bcm_arl_flush()
-    ETHSWCOSPRIORITYMETHOD,     //!< CLI- ::CMD_cosqpriomethod ::CMD_cosqpriomethod_sf2  \n API- bcm_cosq_priority_method_get_X() bcm_cosq_priority_method_set_X()
-    ETHSWREGACCESS,             //!< CLI- ::CMD_regaccess            \n API- bcm_reg_write_X() bcm_reg_read_X()
-    ETHSWPSEUDOMDIOACCESS,      //!< CLI- ::CMD_pmdioaccess          \n API- bcm_pseudo_mdio_write() bcm_pseudo_mdio_read()
-    ETHSWINFO,                  //!< CLI- ::CMD_switchinfo           \n API- bcm_get_switch_info()
-    ETHSWLINKSTATUS,            //!< CLI- ::CMD_setlinkstatus        \n API- bcm_set_linkstatus() bcm_get_linkstatus()
-    ETHSWPORTTRAFFICCTRL,       //!< CLI- ::CMD_portctrl             \n API- bcm_port_traffic_control_set()
-    ETHSWPORTLOOPBACK,          //!< CLI- ::CMD_portloopback         \n API- bcm_port_subport_loopback_set() bcm_port_subport_loopback_get()
-    ETHSWMACLOOPBACK,           //!< CLI- ::CMD_macloopback          \n API- bcm_mac_loopback_set() bcm_mac_loopback_get()
-    ETHSWPHYMODE,               //!< CLI- ::CMD_phymode              \n API- bcm_phy_mode_set() bcm_phy_mode_get()
-    ETHSWMACLMT,                //!< CLI- ::CMD_maclmt               \n API- bcm_port_maclmt_set() bcm_port_maclmt_get()
-    ETHSWJUMBO,                 //!< CLI- ::CMD_jumbo                \n API- bcm_port_jumbo_control_set() bcm_port_jumbo_control_get()
-    ETHSWCOSDSCPPRIOMAP,        //!< CLI- ::CMD_dscp2prio            \n API- bcm_cosq_dscp_priority_mapping_set() bcm_cosq_dscp_priority_mapping_get()
-    ETHSWPHYCFG,                //!<                                 \n API- bcm_phy_config_get()
-    ETHSWGETIFNAME,             //!<                                 \n API- bcm_ifname_get()
-    ETHSWMULTIPORT,             //!<                                 \n API- bcm_multiport_set()
-    ETHSWUNITPORT,              //!<                                 \n API- bcm_enet_map_ifname_to_unit_portmap()
-    ETHSWDOSCTRL,               //!< CLI- ::CMD_dosctrl              \n API- bcm_dos_ctrl_set() bcm_dos_ctrl_get()
-    ETHSWSNOOPCTRL,             //!< CLI- ::CMD_snoopctrl            \n API- bcm_snoop_ctrl_set() bcm_snoop_ctrl_get()
-    ETHSWHWSTP,                 //!< CLI- ::CMD_hwstp                \n API- bcm_enet_driver_hw_stp_set() bcm_enet_driver_get_hw_stp_status()
-    ETHSWSOFTSWITCHING,         //!< CLI- ::CMD_softswitch           \n API- bcm_enet_driver_enable_soft_switching_port() bcm_enet_driver_get_soft_switching_status()
-    ETHSWEMACGET,               //!<                                 \n API- bcm_stat_get_emac()
-    ETHSWEMACCLEAR,             //!<                                 \n API- bcm_stat_clear_emac()
-    ETHSWPHYAUTONEG,            //!<                                 \n API- bcm_phy_autoneg_info_set() bcm_phy_autoneg_info_get()
-    ETHSWPORTSALDAL,            //!<                                 \n API- bcm_port_learning_ind_set()
-    ETHSWPORTTRANSPARENT,       //!<                                 \n API- bcm_port_transparent_set()
-    ETHSWPORTVLANISOLATION,     //!<                                 \n API- bcm_port_vlan_isolation_set()
-    ETHSWACBCONTROL,            //!< CLI- ::CMD_acb_cfg              \n API- bcm_acb_cfg_set() bcm_acb_cfg_get()
-    ETHSWMIRROR,                //!< CLI- ::CMD_mirror               \n API- bcm_port_mirror_set() bcm_port_mirror_get()
-    ETHSWPORTTRUNK,             //!< CLI- ::CMD_trunk                \n API- bcm_port_trunk_set() bcm_port_trunk_get()
-    ETHSWIFSTP,                 //!< CLI- ::CMD_ifstp                \n API- bcm_enet_driver_if_stp_set() bcm_enet_driver_if_stp_get()
-    ETHSWCPUMETER,              //!<                                 \n API- bcm_port_bc_rate_limit_set()
-    ETHSWPORTSHAPERCFG,         //!< CLI- ::CMD_txratecfg            \n API- bcm_port_shaper_cfg()
-    ETHSWCOSPCPPRIOMAP,         //!< CLI- ::CMD_pcp2prio             \n API- bcm_cosq_pcp_priority_mapping_set() bcm_cosq_pcp_priority_mapping_get()
-    ETHSWCOSPIDPRIOMAP,         //!< CLI- ::CMD_pid2prio             \n API- bcm_cosq_pid_priority_mapping_set() bcm_cosq_pid_priority_mapping_get()
-    ETHSWPHYAPD,                //!<                                 \n API- bcm_phy_apd_set() bcm_phy_apd_get()
-    ETHSWPHYEEE,                //!<                                 \n API- bcm_phy_eee_set() bcm_phy_eee_get()
-    ETHSWDEEPGREENMODE,         //!<                                 \n API- bcm_DeepGreenMode_set() bcm_DeepGreenMode_get()
-    ETHSWPHYAUTONEGCAPADV,      //!<                                 \n API- bcm_phy_autoneg_cap_adv_set()
-    ETHSWQUEMON,                //!< CLI- ::CMD_quemon               \n API- ethswctl_quemon_get()
-    ETHSWQUEMAP,                //!< CLI- ::CMD_quemap               \n API- ethswctl_quemap_call()
-    ETHSWPORTSTORMCTRL,         //!< CLI- ::CMD_stormctrl            \n API- bcm_port_storm_ctrl_set() bcm_port_storm_ctrl_get()
-    ETHSWCFP,                   //!< CLI- ::CMD_cfp                  \n API- bcm_cfp_op()
-    ETHSWSWITCHFLAG,            //!<                                 \n API- ethswctl_set_switch_flag()
-    ETHSWAUTOMDIX,              //!<                                 \n API- bcm_phy_force_auto_mdix_set() bcm_phy_force_auto_mdix_get()
-    ETHSWBONDCHK,               //!< CLI- ::CMD_bondchk              \n API- bcm_enet_driver_bonding_check()
-    ETHSWPORTTXQSTATE,          //!<                                 \n API- bcm_port_txq_set()
-    ETHSWPORTSERDESNAME,
-    ETHSWPHYSPEED,
-    ETHSWLANPWR,
-    ETHSWXRDPDIV,
-    ETHSWDYINGGASP,
-    ETHSWGETOBJNAME,            //!<                                 \n API- bcm_port_obj_name_get
+/* Various operations through the SIOCETHSWCTLOPS */
+enum {
+    ETHSWDUMPMIB = 0,
+    ETHSWPORTCREATE,
+    ETHSWPORTDELETE,
+    ETHSWPORTMCASTGEMSET,
+    ETHSWSWITCHING,
+    ETHSWCONTROL,
+    ETHSWPRIOCONTROL,
+    ETHSWPORTPAUSECAPABILITY,
+    ETHSWVLAN,
+    ETHSWPBVLAN,
+    ETHSWCOSSCHED,              /* 10 */
+    ETHSWCOSPORTMAP,
+    ETHSWSTATPORTCLR,
+    ETHSWPORTRXRATE,
+    ETHSWPORTTXRATE,
+    ETHSWTEST1,
+    ETHSWARLACCESS,
+    ETHSWCOSPRIORITYMETHOD,
+    ETHSWREGACCESS,
+    ETHSWPSEUDOMDIOACCESS,
+    ETHSWINFO,                  /* 20 */
+    ETHSWLINKSTATUS,
+    ETHSWPORTTRAFFICCTRL,
+    ETHSWPORTLOOPBACK,
+    ETHSWPHYMODE,
+    ETHSWMACLMT,
+    ETHSWJUMBO, 
+    ETHSWCOSDSCPPRIOMAP,
+    ETHSWPHYCFG,
+    ETHSWGETIFNAME,
+    ETHSWMULTIPORT,             /* 30 */ 
+    ETHSWUNITPORT,
+    ETHSWDOSCTRL,
+    ETHSWHWSTP,
+    ETHSWSOFTSWITCHING,
+    ETHSWEMACGET,
+    ETHSWEMACCLEAR,
+    ETHSWPHYAUTONEG,
+    ETHSWPORTSALDAL,
+    ETHSWPORTTRANSPARENT,
+    ETHSWPORTVLANISOLATION,     /* 40 */
+    ETHSWACBCONTROL,
+    ETHSWMIRROR,
+    ETHSWPORTTRUNK,
+    ETHSWIFSTP,
+    ETHSWCPUMETER,
+    ETHSWPORTSHAPERCFG,
+    ETHSWCOSPCPPRIOMAP,
+    ETHSWCOSPIDPRIOMAP,
+    ETHSWRDPAPORTGETFROMNAME,
+    ETHSWPHYAPD,                /* 50 */
+    ETHSWPHYEEE,
+    ETHSWDEEPGREENMODE,
+    ETHSWPHYAUTONEGCAPADV,
+    ETHSWQUEMON,
+    ETHSWQUEMAP,
+    ETHSWPORTSTORMCTRL,
+    ETHSWOAMIDXMAPPING,
+    ETHSWCFP,
+    ETHSWSWITCHFLAG,
+    ETHSWAUTOMDIX,              /* 60 */
 };
-/*! @} end of ethswctl group */
 
 typedef struct cfpArg_s {
     unsigned int rc; 
@@ -337,10 +318,9 @@ enum {
     MACLMT_MAX_TYPES,
 };
     
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || \
-    defined(CONFIG_BCM963146) || defined(CONFIG_BCM96756) || defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || \
-    defined(CHIP_63158) || defined(CHIP_63178)  || defined(CHIP_47622) || defined(CHIP_63146) || defined(CHIP_6756) || defined(CHIP_6765) || defined(CHIP_6766) || \
-    defined(CONFIG_BCM96764) || defined(CHIP_6764)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158) || \
+    defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM96756) || \
+    defined(CHIP_63138) || defined(CHIP_63148) || defined(CHIP_4908) || defined(CHIP_63158) || defined(CHIP_63178)  || defined(CHIP_47622) || defined(CHIP_63146) || defined(CHIP_6756)
 #define BCM_COS_COUNT  8
 #else
 #define BCM_COS_COUNT  4
@@ -354,96 +334,25 @@ enum {
     QOS_QUEUE_SHAPER_CAP    = 1 << 5,
 };
 
-#define PHY_CAP_10_HALF         (1 << 0)
-#define PHY_CAP_10_FULL         (1 << 1)
-#define PHY_CAP_100_HALF        (1 << 2)
-#define PHY_CAP_100_FULL        (1 << 3)
+/* PHY Configuration Mode value between User Space and driver */
+enum phy_cfg_flag {
+    PHY_CFG_AUTO_NEGO   = 1 << 0,
+    PHY_CFG_10FD        = 1 << 1,
+    PHY_CFG_10HD        = 1 << 2,
+    PHY_CFG_100FD       = 1 << 3,
 
-#define PHY_CAP_1000_HALF       (1 << 4)
-#define PHY_CAP_1000_FULL       (1 << 5)
-#define PHY_CAP_2500            (1 << 6)
-#define PHY_CAP_5000            (1 << 7)
-#define PHY_CAP_10000           (1 << 8)
-#define PHY_CAP_25000           (1 << 9)
-#define PHY_CAP_50000           (1 << 10)
-#define PHY_CAP_100000          (1 << 11)
-#define PHY_CAP_AUTONEG         (1 << 12)
-#define PHY_CAP_PAUSE           (1 << 13)
-#define PHY_CAP_PAUSE_ASYM      (1 << 14)
+    PHY_CFG_100HD       = 1 << 4,
+    PHY_CFG_1000FD      = 1 << 5,
+    PHY_CFG_1000HD      = 1 << 6,
+    PHY_CFG_2500FD      = 1 << 7,
+    PHY_CFG_5000FD      = 1 << 8,
+    PHY_CFG_10000FD     = 1 << 9,
+};
 
-#define PHY_CAP_REPEATER        (1 << 15)
-#define PHY_CAP_SYNCE           (1 << 16)
-#define PHY_CAP_LAST            (1 << 17)
-#define PHY_CAP_ALL             (PHY_CAP_LAST - 1)
+#ifndef IFNAMSIZ
+#define IFNAMSIZ  16
+#endif
 
-#define PHY_CAP_PURE_SPEED_CAPS (PHY_CAP_AUTONEG - 1)
-#define PHY_CAP_PURE_SPEED_AN_CAPS ((PHY_CAP_AUTONEG<<1) - 1)
-#define PHY_CAP_NON_SPEED_CAPS  (PHY_CAP_ALL & (~PHY_CAP_PURE_SPEED_AN_CAPS))
-#define PHY_CAP_HALF_DUPLEX     (PHY_CAP_1000_HALF|PHY_CAP_100_HALF|PHY_CAP_10_HALF);
-
-#define INTER_PHY_TYPE_MIN          0
-#define INTER_PHY_TYPE_UNKNOWN      INTER_PHY_TYPE_MIN
-#define INTER_PHY_TYPE_AUTO         INTER_PHY_TYPE_UNKNOWN
-#define INTER_PHY_TYPE_100BASE_FX   1
-#define INTER_PHY_TYPE_1000BASE_X   2
-#define INTER_PHY_TYPE_1GBASE_X     3
-
-#define INTER_PHY_TYPE_1GBASE_R     4
-#define INTER_PHY_TYPE_2P5GBASE_X   5
-#define INTER_PHY_TYPE_2P5GBASE_R   6
-#define INTER_PHY_TYPE_2500BASE_X   7
-
-#define INTER_PHY_TYPE_2P5GIDLE     8
-#define INTER_PHY_TYPE_5GBASE_R     9
-#define INTER_PHY_TYPE_5GBASE_X     10
-#define INTER_PHY_TYPE_5000BASE_X   11
-
-#define INTER_PHY_TYPE_5GIDLE       12
-#define INTER_PHY_TYPE_10GBASE_R    13
-#define INTER_PHY_TYPE_10GBASE_X    14
-#define INTER_PHY_TYPE_SGMII        15
-
-#define INTER_PHY_TYPE_USXGMII      16
-#define INTER_PHY_TYPE_SXGMII       17
-#define INTER_PHY_TYPE_USXGMII_MP   18
-#define INTER_PHY_TYPE_MULTI_SPEED_AN 19
-#define INTER_PHY_TYPE_RGMII        20
-
-#define INTER_PHY_TYPE_MAX (INTER_PHY_TYPE_RGMII + 1)
-
-#define PHY_CFG_AN_AUTO 0
-#define PHY_CFG_AN_OFF  1
-#define PHY_CFG_AN_ON   2
-
-static inline int phy_speed_mbps_to_cap(int speed_mbps, int duplex)
-{
-    uint32 i;
-    static int caps[][2] = {
-        {0, PHY_CAP_AUTONEG},
-        {10, PHY_CAP_10_FULL},
-        {100, PHY_CAP_100_FULL},
-        {1000, PHY_CAP_1000_FULL},
-        {2500, PHY_CAP_2500},
-        {5000, PHY_CAP_5000},
-        {10000, PHY_CAP_10000},
-        {25000, PHY_CAP_25000},
-        {50000, PHY_CAP_50000},
-        {100000, PHY_CAP_100000}
-    };
-    int cap = PHY_CAP_AUTONEG;
-
-    for (i=0; i<sizeof(caps)/sizeof(caps[0]); i++)
-        if (caps[i][0] == speed_mbps)
-        {
-            cap = caps[i][1];
-            break;
-        }
-
-    if (speed_mbps <= 1000 && speed_mbps != 0 && duplex == 0)
-        cap >>= 1;
-    return cap;
-}
-/* Defines for set/get of various fields in VLAN TAG */
 struct ethswctl_data
 {
     /* NOTE : Common attribute for all messages */
@@ -486,9 +395,11 @@ struct ethswctl_data
 #define TYPE_DUMP    4
 #define TYPE_FLUSH   5
 #define TYPE_CLEAR   6
-#define TYPE_HELP    7
             int sub_type;
+#define SUBTYPE_ISRCFG      0
+#define SUBTYPE_RXDUMP      1
 #define SUBTYPE_RESETMIB    2
+#define SUBTYPE_RESETSWITCH 3
             /* hardware switching enable/disable status */
             int status;
 #define STATUS_DISABLED 0
@@ -505,7 +416,6 @@ struct ethswctl_data
 #define  REPLACE_VLAN_CFI  5
             int op_map;
             int ret_val;
-#define  RET_ERR_NOT_SUPPORTED -1
             int val;
             int max_pkts_per_iter;
             int rx_queues;
@@ -539,11 +449,16 @@ struct ethswctl_data
             int counter_type;
             unsigned int offset;
             int length;
+            int speed;
+            int duplex;
             unsigned int port_map;
             unsigned int phy_portmap;
+            int cfgSpeed;
+            int cfgDuplex;
+            int phyCap;
             int phycfg;
             int epon_port;
-            char ifname[OBJIFNAMSIZ];
+            char ifname[IFNAMSIZ];
 #define AUTONEG_CTRL_MASK 0x01
 #define AUTONEG_RESTART_MASK 0x02
             unsigned char autoneg_info;
@@ -551,42 +466,6 @@ struct ethswctl_data
             unsigned short autoneg_ad;
             BCM_IOC_PTR(void *, vptr);
         };
-
-        struct
-        {
-            int speed;
-            int duplex;
-            int cfgSpeed;
-            int cfgDuplex;
-            int phyCap;
-            int advPhyCaps;
-            int speed_mode_caps;
-            int config_speed_mode;
-            int config_an_enable;
-        };
-
-#define PHY_SPEED_MODE_100BASE_FX_M     (1<<PHY_SPEED_MODE_100BASE_FX)
-#define PHY_SPEED_MODE_1000BASE_X_M     (1<<PHY_SPEED_MODE_1000BASE_X)
-#define PHY_SPEED_MODE_1GBASE_X_M       (1<<PHY_SPEED_MODE_1GBASE_X)
-#define PHY_SPEED_MODE_1GBASE_R_M       (1<<PHY_SPEED_MODE_1GBASE_R)
-
-#define PHY_SPEED_MODE_2P5GBASE_X_M     (1<<PHY_SPEED_MODE_2P5GBASE_X)
-#define PHY_SPEED_MODE_2P5GBASE_R_M     (1<<PHY_SPEED_MODE_2P5GBASE_R)
-#define PHY_SPEED_MODE_2500BASE_X_M     (1<<PHY_SPEED_MODE_2500BASE_X)
-#define PHY_SPEED_MODE_2P5GIDLE_M       (1<<PHY_SPEED_MODE_2P5GIDLE)
-
-#define PHY_SPEED_MODE_5GBASE_X_M       (1<<PHY_SPEED_MODE_5GBASE_X)
-#define PHY_SPEED_MODE_5GBASE_R_M       (1<<PHY_SPEED_MODE_5GBASE_R)
-#define PHY_SPEED_MODE_5000BASE_X_M       (1<<PHY_SPEED_MODE_5000BASE_X)
-#define PHY_SPEED_MODE_5GIDLE_M         (1<<PHY_SPEED_MODE_5GIDLE)
-
-#define PHY_SPEED_MODE_10GBASE_R_M      (1<<PHY_SPEED_MODE_10GBASE_R)
-#define PHY_SPEED_MODE_SGMII_M          (1<<PHY_SPEED_MODE_SGMII)
-#define PHY_SPEED_MODE_MLTI_SPEED_BASE_X_AN_M  (1<<PHY_SPEED_MODE_MLTI_SPEED_BASE_X_AN)
-#define PHY_SPEED_MODE_USXGMII_M        (1<<PHY_SPEED_MODE_USXGMII)
-
-#define PHY_SPEED_MODE_USXGMII_MP_M     (1<<PHY_SPEED_MODE_USXGMII_MP)
-
         struct dos_ctrl_params
         {
             unsigned char da_eq_sa_drop_en;
@@ -605,31 +484,17 @@ struct ethswctl_data
             unsigned char icmpv6_longping_drop_en;
             unsigned char dos_disable_lrn;
         }dosCtrl;
-        struct snoop_ctrl_params
-        {
-            unsigned int val;
-			int         usz;
-            BCM_IOC_PTR(void *, uptr);  // return help, or decoded string
-        }snoopCtrl;
         struct up_len_s
         {
             BCM_IOC_PTR(void *, uptr);
             unsigned int len;
         }up_len;
-        struct bond_chk_s
-        {
-            char ifname1[IFNAMSIZ];
-            char ifname2[IFNAMSIZ];
-            BCM_IOC_PTR(void *, uptr);
-            unsigned int len;
-        } bond_chk;
         struct port_qos_sched_s
         {
             unsigned short sched_mode;        // configured val  -- SP/WRR
             unsigned short num_spq;           // configured SP q value in Combo mode
             unsigned short wrr_type;          // WRR or WDR?              
             unsigned short weights_upper;     // when setting, upper/lower 4 weights -- useful for CLI
-#define Q_WEIGHT_ALL    2
             unsigned short max_egress_spq;    // CAP -  max SP q in Combo mode 
             unsigned short max_egress_q;      // CAP - per port max queues supported 
             unsigned int port_qos_caps;       // CAP - scheduling/shaping capabilities
@@ -731,14 +596,18 @@ struct ethswctl_data
         struct oam_idx_str
         {
             #define OAM_MAP_SUB_TYPE_TO_UNIT_PORT 0
+            #define OAM_MAP_SUB_TYPE_TO_RDPA_IF   1
             #define OAM_MAP_SUB_TYPE_FROM_UNIT_PORT   2
             int map_sub_type;
             int oam_idx;
+            union {
+                int rdpa_if;
+            };
+
         }oam_idx_str;
         struct
         {
             int pfc_ret;
-            int pfc_resolution;
             int pfc_timer[8];
         };
         net_port_t net_port;
@@ -887,9 +756,8 @@ typedef struct {
 #define BCM_COSQ_COMBO   2
 #define BCM_COSQ_SP      0
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM96756) || defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) \
-    || defined(CHIP_63158) || defined(CHIP_63178) || defined(CHIP_63146) || defined(CHIP_6756) || defined(CHIP_6765) || defined(CHIP_6766) \
-    || defined(CONFIG_BCM96764) || defined(CHIP_6764)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146) \
+    || defined(CHIP_63138) || defined(CHIP_63148) || defined(CHIP_4908) || defined(CHIP_63158) || defined(CHIP_63178) || defined(CHIP_63146)
 #define NUM_EGRESS_QUEUES  8
 #else
 #define NUM_EGRESS_QUEUES  4
@@ -907,12 +775,9 @@ typedef struct {
 #define PAUSE_FLOW_CTRL_BOTH 2
 #define PAUSE_FLOW_CTRL_TX   3
 #define PAUSE_FLOW_CTRL_RX   4
-#define PAUSE_FLOW_REGULAR_OVER 5
 #define PAUSE_FLOW_PFC_BOTH  5
 #define PAUSE_FLOW_PFC_TX    6
 #define PAUSE_FLOW_PFC_RX    7
-#define PAUSE_FLOW_CTRL_OVER 8
-
 #define PAUSE_FLOW_CTRL_BCMSWITCH_OFF  8
 #define PAUSE_FLOW_CTRL_BCMSWITCH_ON   9
 #define SWITCH_PORTS_ALL_PHYS  255
@@ -946,28 +811,6 @@ typedef struct {
 #define ETHSW_LINK_MIGHT_CHANGED    (1<<0)
 #define ETHSW_LINK_FORCE_CHECK      (1<<1)
 #define ETHSW_LINK_CHANGED          (1<<2)
-
-static inline int pfc_pause_encoding(int tx_enable, int rx_enable, int pfc_tx_enable, int pfc_rx_enable, int *pfc_code)
-{
-    if ((rx_enable || tx_enable) && (pfc_rx_enable || pfc_tx_enable))
-        return -1;
-
-    else if (rx_enable == 0 && tx_enable== 0 && pfc_rx_enable == 0 && pfc_tx_enable == 0)
-        *pfc_code = PAUSE_FLOW_CTRL_NONE;
-    else if (rx_enable || tx_enable) {
-        if (rx_enable)
-            *pfc_code = tx_enable ? PAUSE_FLOW_CTRL_BOTH : PAUSE_FLOW_CTRL_RX;
-        else
-            *pfc_code = PAUSE_FLOW_CTRL_TX;
-    }
-    else {
-        if (pfc_rx_enable)
-            *pfc_code = pfc_tx_enable ? PAUSE_FLOW_PFC_BOTH : PAUSE_FLOW_PFC_RX;
-        else
-            *pfc_code = PAUSE_FLOW_PFC_TX;
-    }
-    return 0;
-}
 
 /* Spanning Tree states */
 enum {

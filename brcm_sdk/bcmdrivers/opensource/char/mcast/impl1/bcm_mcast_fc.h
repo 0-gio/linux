@@ -70,18 +70,17 @@ typedef struct bcm_mcast_grpinfo_node
     int mcast_excl_udp_port;
     char enRtpSeqCheck;
     struct list_head clientinfo_list;
+    struct list_head white_list;
 }bcm_mcast_grpinfo_node_t;
 
 typedef struct bcm_mcast_clientinfo_node
 {
-    struct net_device *client_dev_p;
+    struct net_device *to_accel_dev;
     uint32_t wl_info;
     unsigned char clientmac[ETH_ALEN];
-#if defined(CONFIG_BLOG)
     BlogActivateKey_t blog_idx;
     Blog_t *fc_blog_p;
     BlogTraffic_t traffic;
-#endif
     bcm_mcast_grpinfo_node_t *parent_grpinfo_node;
     struct list_head rxinfo_list;
     struct list_head list;
@@ -89,12 +88,21 @@ typedef struct bcm_mcast_clientinfo_node
 
 typedef struct bcm_mcast_rxinfo_node
 {
-#if defined(CONFIG_BLOG)
     Blog_t *blog_p;
-#endif
     bcm_mcast_clientinfo_node_t *parent_clientinfo_node;
     struct list_head list;
 }bcm_mcast_rxinfo_node_t;
+
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+typedef struct bcm_mcast_whitelist_node
+{
+    uint16_t outer_vlanid;
+    uint8_t refcnt;
+    bcm_mcast_grpinfo_node_t *parent_grpinfo_node;
+    whitelist_key_t whitelist_key;
+    struct list_head list;
+}bcm_mcast_whitelist_node_t; 
+#endif
 
 #define BCM_MCAST_FLOWCTRL_HASH_BITS 9
 #define BCM_MCAST_FLOWCTRL_HASH_SIZE (1 << BCM_MCAST_FLOWCTRL_HASH_BITS)
@@ -105,6 +113,9 @@ typedef struct bcm_mcast_flowctrl
     struct kmem_cache *grpinfo_cache;
     struct kmem_cache *clientinfo_cache;
     struct kmem_cache *rxinfo_cache;
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    struct kmem_cache *whitelist_cache;
+#endif
     int hash_salt;
 }bcm_mcast_flowctrl_t;
 

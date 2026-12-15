@@ -34,6 +34,7 @@
  */
 
 #include <crypto/hash.h>
+#include <linux/crypto.h>
 #include <linux/mm.h>
 #include <linux/highmem.h>
 #include <linux/ioctl.h>
@@ -52,7 +53,11 @@
 #include "cryptodev_int.h"
 #include "zc.h"
 #include "version.h"
-#include "cipherapi.h"
+
+#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,19,0))
+#include <linux/syscalls.h>
+#include <crypto/skcipher.h>
+#endif
 
 MODULE_AUTHOR("Nikos Mavrogiannopoulos <nmav@gnutls.org>");
 MODULE_DESCRIPTION("CryptoDev driver");
@@ -147,15 +152,6 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 	case CRYPTO_AES_ECB:
 		alg_name = "ecb(aes)";
 		break;
-	case CRYPTO_AES_CFB:
-		alg_name = "cfb(aes)";
-		break;
-	case CRYPTO_AES_OFB:
-		alg_name = "ofb(aes)";
-		break;
-	case CRYPTO_AES_XTS:
-		alg_name = "xts(aes)";
-		break;
 	case CRYPTO_CAMELLIA_CBC:
 		alg_name = "cbc(camellia)";
 		break;
@@ -166,21 +162,6 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 	case CRYPTO_AES_GCM:
 		alg_name = "gcm(aes)";
 		stream = 1;
-		aead = 1;
-		break;
-	case CRYPTO_AES_CCM:
-		alg_name = "ccm(aes)";
-		stream = 1;
-		aead = 1;
-		break;
-	case CRYPTO_TLS11_AES_CBC_HMAC_SHA1:
-		alg_name = "tls11(hmac(sha1),cbc(aes))";
-		stream = 0;
-		aead = 1;
-		break;
-	case CRYPTO_TLS12_AES_CBC_HMAC_SHA256:
-		alg_name = "tls12(hmac(sha256),cbc(aes))";
-		stream = 0;
 		aead = 1;
 		break;
 	case CRYPTO_NULL:
@@ -252,8 +233,7 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 		return -EINVAL;
 	}
 
-	/* Create a session and put it to the list. Zeroing the structure helps
-	 * also with a single exit point in case of errors */
+	/* Create a session and put it to the list. */
 	ses_new = kzalloc(sizeof(*ses_new), GFP_KERNEL);
 	if (!ses_new)
 		return -ENOMEM;
@@ -265,19 +245,19 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 		if (unlikely(ret < 0)) {
 			ddebug(1, "Setting key failed for %s-%zu.",
 				alg_name, (size_t)sop->keylen*8);
-			goto session_error;
+			goto error_cipher;
 		}
 
 		ret = cryptodev_get_cipher_key(keys.ckey, sop, aead);
 		if (unlikely(ret < 0))
-			goto session_error;
+			goto error_cipher;
 
 		ret = cryptodev_cipher_init(&ses_new->cdata, alg_name, keys.ckey,
 						keylen, stream, aead);
 		if (ret < 0) {
 			ddebug(1, "Failed to load cipher for %s", alg_name);
 			ret = -EINVAL;
-			goto session_error;
+			goto error_cipher;
 		}
 	}
 
@@ -286,13 +266,13 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 			ddebug(1, "Setting key failed for %s-%zu.",
 				hash_name, (size_t)sop->mackeylen*8);
 			ret = -EINVAL;
-			goto session_error;
+			goto error_hash;
 		}
 
 		if (sop->mackey && unlikely(copy_from_user(keys.mkey, sop->mackey,
 					    sop->mackeylen))) {
 			ret = -EFAULT;
-			goto session_error;
+			goto error_hash;
 		}
 
 		ret = cryptodev_hash_init(&ses_new->hdata, hash_name, hmac_mode,
@@ -300,12 +280,7 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 		if (ret != 0) {
 			ddebug(1, "Failed to load hash for %s", hash_name);
 			ret = -EINVAL;
-			goto session_error;
-		}
-
-		ret = cryptodev_hash_reset(&ses_new->hdata);
-		if (ret != 0) {
-			goto session_error;
+			goto error_hash;
 		}
 	}
 
@@ -322,7 +297,7 @@ crypto_create_session(struct fcrypt *fcr, struct session_op *sop)
 	if (ses_new->sg == NULL || ses_new->pages == NULL) {
 		ddebug(0, "Memory error");
 		ret = -ENOMEM;
-		goto session_error;
+		goto error_hash;
 	}
 
 	/* put the new session to the list */
@@ -346,22 +321,21 @@ restart:
 
 	/* Fill in some values for the user. */
 	sop->ses = ses_new->sid;
+
 	return 0;
 
-	/* We count on ses_new to be initialized with zeroes
-	 * Since hdata and cdata are embedded within ses_new, it follows that
-	 * hdata->init and cdata->init are either zero or one as they have been
-	 * initialized or not */
-session_error:
-	cryptodev_hash_deinit(&ses_new->hdata);
+error_hash:
 	cryptodev_cipher_deinit(&ses_new->cdata);
 	kfree(ses_new->sg);
 	kfree(ses_new->pages);
+error_cipher:
 	kfree(ses_new);
+
 	return ret;
+
 }
 
-/* Everything that needs to be done when removing a session. */
+/* Everything that needs to be done when remowing a session. */
 static inline void
 crypto_destroy_session(struct csession *ses_ptr)
 {
@@ -447,82 +421,6 @@ crypto_get_session_by_sid(struct fcrypt *fcr, uint32_t sid)
 
 	return retval;
 }
-
-static void mutex_lock_double(struct mutex *a, struct mutex *b)
-{
-	if (b < a)
-		swap(a, b);
-
-	mutex_lock(a);
-	mutex_lock_nested(b, SINGLE_DEPTH_NESTING);
-}
-
-int
-crypto_get_sessions_by_sid(struct fcrypt *fcr,
-			   uint32_t sid_1, struct csession **ses_ptr_1,
-			   uint32_t sid_2, struct csession **ses_ptr_2)
-{
-	struct csession *ses_ptr;
-	int retval;
-
-	if (unlikely(fcr == NULL)) {
-		retval = -ENOENT;
-		goto out;
-	}
-
-	if (sid_1 == sid_2) {
-		retval = -EDEADLK;
-		goto out;
-	}
-
-	mutex_lock(&fcr->sem);
-
-	list_for_each_entry(ses_ptr, &fcr->list, entry) {
-		if (ses_ptr->sid == sid_1)
-			*ses_ptr_1 = ses_ptr;
-		else if (ses_ptr->sid == sid_2)
-			*ses_ptr_2 = ses_ptr;
-	}
-
-	if (*ses_ptr_1 && *ses_ptr_2) {
-		mutex_lock_double(&(*ses_ptr_1)->sem, &(*ses_ptr_2)->sem);
-		retval = 0;
-	} else {
-		retval = -ENOENT;
-	}
-
-	mutex_unlock(&fcr->sem);
-
-out:
-	if (retval) {
-		*ses_ptr_1 = NULL;
-		*ses_ptr_2 = NULL;
-	}
-	return retval;
-}
-
-#ifdef CIOCCPHASH
-/* Copy the hash state from one session to another */
-static int
-crypto_copy_hash_state(struct fcrypt *fcr, uint32_t dst_sid, uint32_t src_sid)
-{
-	struct csession *src_ses, *dst_ses;
-	int ret;
-
-	ret = crypto_get_sessions_by_sid(fcr, src_sid, &src_ses,
-					 dst_sid, &dst_ses);
-	if (unlikely(ret)) {
-		derr(1, "Failed to get sesssions with sid=0x%08X sid=%0x08X!",
-		     src_sid, dst_sid);
-		return ret;
-	}
-
-	ret = cryptodev_hash_copy(&dst_ses->hdata, &src_ses->hdata);
-	crypto_put_session(src_ses);
-	crypto_put_session(dst_ses);
-	return ret;
-}
-#endif /* CIOCCPHASH */
 
 static void cryptask_routine(struct work_struct *work)
 {
@@ -872,7 +770,11 @@ static int get_session_info(struct fcrypt *fcr, struct session_info_op *siop)
 
 	if (ses_ptr->cdata.init) {
 		if (ses_ptr->cdata.aead == 0)
-			tfm = cryptodev_crypto_blkcipher_tfm(ses_ptr->cdata.async.s);
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+			tfm = crypto_ablkcipher_tfm(ses_ptr->cdata.async.s);
+#else
+			tfm = crypto_skcipher_tfm(ses_ptr->cdata.async.s);
+#endif
 		else
 			tfm = crypto_aead_tfm(ses_ptr->cdata.async.as);
 		tfm_info_to_alg_info(&siop->cipher_info, tfm);
@@ -913,9 +815,6 @@ cryptodev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg_)
 	struct crypt_priv *pcr = filp->private_data;
 	struct fcrypt *fcr;
 	struct session_info_op siop;
-#ifdef CIOCCPHASH
-	struct cphash_op cphop;
-#endif
 	uint32_t ses;
 	int ret, fd;
 
@@ -931,12 +830,10 @@ cryptodev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg_)
 		fd = clonefd(filp);
 		ret = put_user(fd, p);
 		if (unlikely(ret)) {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 17, 0))
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
 			sys_close(fd);
-#elif (LINUX_VERSION_CODE < KERNEL_VERSION(5, 11, 0))
-			ksys_close(fd);
 #else
-			close_fd(fd);
+			ksys_close(fd);
 #endif
 			return ret;
 		}
@@ -968,12 +865,6 @@ cryptodev_ioctl(struct file *filp, unsigned int cmd, unsigned long arg_)
 		if (unlikely(ret))
 			return ret;
 		return copy_to_user(arg, &siop, sizeof(siop));
-#ifdef CIOCCPHASH
-	case CIOCCPHASH:
-		if (unlikely(copy_from_user(&cphop, arg, sizeof(cphop))))
-			return -EFAULT;
-		return crypto_copy_hash_state(fcr, cphop.dst_ses, cphop.src_ses);
-#endif /* CIOCPHASH */
 	case CIOCCRYPT:
 		if (unlikely(ret = kcop_from_user(&kcop, fcr, arg))) {
 			dwarning(1, "Error copying from user");
@@ -1180,7 +1071,7 @@ cryptodev_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg_)
 static unsigned int cryptodev_poll(struct file *file, poll_table *wait)
 {
 	struct crypt_priv *pcr = file->private_data;
-	unsigned int ret = 0;
+	int ret = 0;
 
 	poll_wait(file, &pcr->user_waiter, wait);
 
@@ -1204,7 +1095,7 @@ static const struct file_operations cryptodev_fops = {
 };
 
 static struct miscdevice cryptodev = {
-	.minor = MISC_DYNAMIC_MINOR,
+	.minor = 70,
 	.name = "crypto",
 	.fops = &cryptodev_fops,
 	.mode = S_IRUSR|S_IWUSR|S_IRGRP|S_IWGRP|S_IROTH|S_IWOTH,
@@ -1289,6 +1180,3 @@ static void __exit exit_cryptodev(void)
 module_init(init_cryptodev);
 module_exit(exit_cryptodev);
 
-#ifdef MODULE_IMPORT_NS
-MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
-#endif

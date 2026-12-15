@@ -1,15 +1,15 @@
 /*
 * <:copyright-BRCM:2016:DUAL/GPL:standard
-*
-*    Copyright (c) 2016 Broadcom
+* 
+*    Copyright (c) 2016 Broadcom 
 *    All Rights Reserved
-*
+* 
 * Unless you and Broadcom execute a separate written software license
 * agreement governing use of this software, this software is licensed
 * to you under the terms of the GNU General Public License version 2
 * (the "GPL"), available at http://www.broadcom.com/licenses/GPLv2.php,
 * with the following added to such license:
-*
+* 
 *    As a special exception, the copyright holders of this software give
 *    you permission to link this software with independent modules, and
 *    to copy and distribute the resulting executable under terms of your
@@ -18,13 +18,13 @@
 *    An independent module is a module which is not derived from this
 *    software.  The special exception does not apply to any modifications
 *    of the software.
-*
+* 
 * Not withstanding the above, under no circumstances may you combine
 * this software in any way with any other Broadcom software provided
 * under a license other than the GPL, without Broadcom's express prior
 * written consent.
-*
-* :>
+* 
+* :> 
 */
 
 /***************************************************************************
@@ -36,15 +36,11 @@
 ***************************************************************************/
 
 /* Includes. */
-#include <linux/version.h>
 #include <linux/uaccess.h>
 #include <linux/fs.h>
 #include <linux/compat.h>
 #include "compat_board.h"
 #include <board.h>
-#include <linux/slab.h>
-
-#include "board_ioctl.h"
 
 typedef struct compatBoardIoctParms
 {
@@ -52,7 +48,7 @@ typedef struct compatBoardIoctParms
     compat_uptr_t buf;
     compat_int_t strLen;
     compat_int_t offset;
-    compat_int_t action;
+    compat_int_t action;        
     compat_int_t result;
 } COMPAT_BOARD_IOCTL_PARMS;
 
@@ -85,9 +81,9 @@ typedef struct compatBoardMemaccessIoctlParms
 #define COMPAT_BOARD_IOCTL_GET_NUM_ENET_PORTS          _IOWR(BOARD_IOCTL_MAGIC, 16, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_SET_MONITOR_FD              _IOWR(BOARD_IOCTL_MAGIC, 17, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_WAKEUP_MONITOR_TASK         _IOWR(BOARD_IOCTL_MAGIC, 18, COMPAT_BOARD_IOCTL_PARMS)
-#define COMPAT_BOARD_IOCTL_SET_TRIGGER_EVENT           _IOWR(BOARD_IOCTL_MAGIC, 19, COMPAT_BOARD_IOCTL_PARMS)
-#define COMPAT_BOARD_IOCTL_GET_TRIGGER_EVENT           _IOWR(BOARD_IOCTL_MAGIC, 20, COMPAT_BOARD_IOCTL_PARMS)
-#define COMPAT_BOARD_IOCTL_UNSET_TRIGGER_EVENT         _IOWR(BOARD_IOCTL_MAGIC, 21, COMPAT_BOARD_IOCTL_PARMS)
+#define COMPAT_BOARD_IOCTL_SET_TRIGGER_EVENT           _IOWR(BOARD_IOCTL_MAGIC, 19, COMPAT_BOARD_IOCTL_PARMS)        
+#define COMPAT_BOARD_IOCTL_GET_TRIGGER_EVENT           _IOWR(BOARD_IOCTL_MAGIC, 20, COMPAT_BOARD_IOCTL_PARMS)        
+#define COMPAT_BOARD_IOCTL_UNSET_TRIGGER_EVENT         _IOWR(BOARD_IOCTL_MAGIC, 21, COMPAT_BOARD_IOCTL_PARMS) 
 #define COMPAT_BOARD_IOCTL_GET_WLAN_ANT_INUSE          _IOWR(BOARD_IOCTL_MAGIC, 22, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_SET_SES_LED                 _IOWR(BOARD_IOCTL_MAGIC, 23, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_SET_CS_PAR                  _IOWR(BOARD_IOCTL_MAGIC, 25, COMPAT_BOARD_IOCTL_PARMS)
@@ -112,164 +108,159 @@ typedef struct compatBoardMemaccessIoctlParms
 #define COMPAT_BOARD_IOCTL_SPI_SLAVE_SET_BITS          _IOWR(BOARD_IOCTL_MAGIC, 47, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_SPI_SLAVE_CLEAR_BITS        _IOWR(BOARD_IOCTL_MAGIC, 48, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_SPI_SLAVE_WRITE_BUF         _IOWR(BOARD_IOCTL_MAGIC, 49, COMPAT_BOARD_IOCTL_PARMS)
+#define COMPAT_BOARD_IOCTL_GET_GPIOVERLAYS             _IOWR(BOARD_IOCTL_MAGIC, 50, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_GET_BATTERY_ENABLE          _IOWR(BOARD_IOCTL_MAGIC, 51, COMPAT_BOARD_IOCTL_PARMS)
+#define COMPAT_BOARD_IOCTL_FTTDP_DSP_BOOTER            _IOWR(BOARD_IOCTL_MAGIC, 52, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_MEM_ACCESS                  _IOWR(BOARD_IOCTL_MAGIC, 53, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_SET_DYING_GASP_INTERRUPT    _IOWR(BOARD_IOCTL_MAGIC, 54, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_GET_BTRM_BOOT               _IOWR(BOARD_IOCTL_MAGIC, 55, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_GET_BOOT_SECURE             _IOWR(BOARD_IOCTL_MAGIC, 56, COMPAT_BOARD_IOCTL_PARMS)
+#define COMPAT_BOARD_IOCTL_SATA_TEST                   _IOWR(BOARD_IOCTL_MAGIC, 57, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_BT_GPIO                     _IOWR(BOARD_IOCTL_MAGIC, 58, COMPAT_BOARD_IOCTL_PARMS)
 #define COMPAT_BOARD_IOCTL_GET_BOOT_MFG_SECURE         _IOWR(BOARD_IOCTL_MAGIC, 59, COMPAT_BOARD_IOCTL_PARMS)
-
+  
 #define COMPAT_TO_REG_IOCTL(cmd) ( ((cmd) & (~(IOCSIZE_MASK))) | ((BOARD_IOCTL_FLASH_WRITE) & (IOCSIZE_MASK)) )
 
-#if !defined(CONFIG_BRCM_IKOS)
 static int compat_put_board_ioctl_parms( COMPAT_BOARD_IOCTL_PARMS __user *ioctlParms32,
                                          BOARD_IOCTL_PARMS __user *ioctlParms)
 {
+    compat_uptr_t ptr;
+    compat_int_t i;
     int err = 0;
-    COMPAT_BOARD_IOCTL_PARMS temp_ioctl_parms;
 
-    memset(&temp_ioctl_parms, '\0', sizeof(temp_ioctl_parms));
-    temp_ioctl_parms.strLen=ioctlParms->strLen;
-    temp_ioctl_parms.offset=ioctlParms->offset;
-    temp_ioctl_parms.action=ioctlParms->action;
-    temp_ioctl_parms.result=ioctlParms->result;
-
-    err=copy_to_user(ioctlParms32, &temp_ioctl_parms, sizeof(temp_ioctl_parms));
-
-
-    return err;  
-}
-#endif
+    err  = get_user(ptr, (uintptr_t *)&ioctlParms->string);
+    err |= put_user(ptr, (compat_uptr_t *)&ioctlParms32->string);
+    err |= get_user(ptr, (uintptr_t *)&ioctlParms->buf);
+    err |= put_user(ptr, (compat_uptr_t *)&ioctlParms32->buf);
+    err |= get_user(i, &ioctlParms->strLen);
+    err |= put_user(i, &ioctlParms32->strLen);
+    err |= get_user(i, &ioctlParms->offset);    
+    err |= put_user(i, &ioctlParms32->offset);    
+    err |= get_user(i, &ioctlParms->action);    
+    err |= put_user(i, &ioctlParms32->action);    
+    err |= get_user(i, &ioctlParms->result);        
+    err |= put_user(i, &ioctlParms32->result);        
+    
+    return err;  	
+}                                         
 
 static int compat_get_board_ioctl_parms( COMPAT_BOARD_IOCTL_PARMS __user *ioctlParms32,
                                          BOARD_IOCTL_PARMS __user *ioctlParms)
 {
+    compat_uptr_t ptr;
+    compat_int_t i;
     int err = 0;
-    COMPAT_BOARD_IOCTL_PARMS temp_ioctl_parms;
 
+    err  = get_user(ptr, (compat_uptr_t *)&ioctlParms32->string);
+    err |= put_user(ptr, (uintptr_t *)&ioctlParms->string);
+    err |= get_user(ptr, (compat_uptr_t *)&ioctlParms32->buf);
+    err |= put_user(ptr, (uintptr_t *)&ioctlParms->buf);
+    err |= get_user(i, &ioctlParms32->strLen);
+    err |= put_user(i, &ioctlParms->strLen);
+    err |= get_user(i, &ioctlParms32->offset);    
+    err |= put_user(i, &ioctlParms->offset);    
+    err |= get_user(i, &ioctlParms32->action);    
+    err |= put_user(i, &ioctlParms->action);    
+    err |= get_user(i, &ioctlParms32->result);        
+    err |= put_user(i, &ioctlParms->result);        
+    
+    return err;    	
+}                                         
 
-    if( (err=copy_from_user(&temp_ioctl_parms, ioctlParms32, sizeof(temp_ioctl_parms))) == 0)
-    {
-        ioctlParms->string=compat_ptr(temp_ioctl_parms.string);
-        ioctlParms->buf=compat_ptr(temp_ioctl_parms.buf);
-        ioctlParms->strLen=temp_ioctl_parms.strLen;
-        ioctlParms->offset=temp_ioctl_parms.offset;
-        ioctlParms->action=temp_ioctl_parms.action;
-        ioctlParms->result=temp_ioctl_parms.result;
-    }
+static int compat_put_board_ioctl_mem_access_parms( COMPAT_BOARD_MEMACCESS_IOCTL_PARMS __user *memAccIoctlParms32,
+                                                    BOARD_MEMACCESS_IOCTL_PARMS __user *memAccIoctlParms)
+{
+    compat_uptr_t ptr;
+    compat_int_t i;
+    compat_u64 j;
+    int err = 0;
 
-    return err;    
-}
+    err  = get_user(j, &memAccIoctlParms->address);
+    err |= put_user(j, &memAccIoctlParms32->address);
+    err |= get_user(ptr, (uintptr_t *)&memAccIoctlParms->buf);
+    err |= put_user(ptr, (compat_uptr_t *)&memAccIoctlParms32->buf);
+    err |= get_user(i, &memAccIoctlParms->op);
+    err |= put_user(i, &memAccIoctlParms32->op);
+    err |= get_user(i, &memAccIoctlParms->space);    
+    err |= put_user(i, &memAccIoctlParms32->space);    
+    err |= get_user(i, &memAccIoctlParms->size);    
+    err |= put_user(i, &memAccIoctlParms32->size);    
+    err |= get_user(i, &memAccIoctlParms->count);        
+    err |= put_user(i, &memAccIoctlParms32->count);        
+    
+    return err;    		
+}                                                    
 
 static int compat_get_board_ioctl_mem_access_parms( COMPAT_BOARD_MEMACCESS_IOCTL_PARMS __user *memAccIoctlParms32,
                                                     BOARD_MEMACCESS_IOCTL_PARMS __user *memAccIoctlParms)
 {
-
+    compat_uptr_t ptr;
+    compat_int_t i;
+    compat_u64 j;
     int err = 0;
-    COMPAT_BOARD_MEMACCESS_IOCTL_PARMS temp_parms;
 
-    if(! (err=copy_from_user(&temp_parms, memAccIoctlParms32, sizeof(temp_parms)))) {
-        memAccIoctlParms->address=temp_parms.address;
-        memAccIoctlParms->buf=compat_ptr(temp_parms.buf);
-        memAccIoctlParms->op=temp_parms.op;
-        memAccIoctlParms->space=temp_parms.space;
-        memAccIoctlParms->size=temp_parms.size;
-        memAccIoctlParms->count=temp_parms.count;
-    }
-
-    return err;    
-}
+    err  = get_user(j, &memAccIoctlParms32->address);
+    err |= put_user(j, &memAccIoctlParms->address);
+    err |= get_user(ptr, (compat_uptr_t *)&memAccIoctlParms32->buf);
+    err |= put_user(ptr, (uintptr_t *)&memAccIoctlParms->buf);
+    err |= get_user(i, &memAccIoctlParms32->op);
+    err |= put_user(i, &memAccIoctlParms->op);
+    err |= get_user(i, &memAccIoctlParms32->space);    
+    err |= put_user(i, &memAccIoctlParms->space);    
+    err |= get_user(i, &memAccIoctlParms32->size);    
+    err |= put_user(i, &memAccIoctlParms->size);    
+    err |= get_user(i, &memAccIoctlParms32->count);        
+    err |= put_user(i, &memAccIoctlParms->count);        
+    
+    return err;    		
+}                                       
 
 long compat_board_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 {
-    long ret = 0;
+    long ret;
     int err;
-    void *user_val_string_bufp = NULL;
-    void *temp_string_bufp = NULL;
-
-    if (!filp->f_op->unlocked_ioctl)
-        return -ENOENT;
-
+       
+    if (!filp->f_op->unlocked_ioctl)    
+        return -ENOENT;             
+        
     switch (cmd) {
         case COMPAT_BOARD_IOCTL_MEM_ACCESS:
         {
             COMPAT_BOARD_MEMACCESS_IOCTL_PARMS __user *memAccIoctlParms32;
-            BOARD_MEMACCESS_IOCTL_PARMS memAccIoctlParms;
-
+            BOARD_MEMACCESS_IOCTL_PARMS __user *memAccIoctlParms;
+            
             memAccIoctlParms32 = compat_ptr(arg);
-
-            err = compat_get_board_ioctl_mem_access_parms(memAccIoctlParms32, &memAccIoctlParms);
+            memAccIoctlParms = compat_alloc_user_space(sizeof(*memAccIoctlParms));
+            if (memAccIoctlParms == NULL)
+                return -EFAULT;
+            
+            err = compat_get_board_ioctl_mem_access_parms(memAccIoctlParms32, memAccIoctlParms);
             if (err)
                 return err;
-            if (memAccIoctlParms.op == BOARD_MEMACCESS_IOCTL_OP_FILL)
-                memAccIoctlParms.count=1;
-
-            ret = memaccess(&memAccIoctlParms, memAccIoctlParms.size * memAccIoctlParms.count);
-            return ret ? ret : err;
+                
+            ret = filp->f_op->unlocked_ioctl(filp, COMPAT_TO_REG_IOCTL(cmd), (unsigned long)memAccIoctlParms);
+            err = compat_put_board_ioctl_mem_access_parms(memAccIoctlParms32, memAccIoctlParms);
+            return ret ? ret : err;            
         }
         break;
-
-        default:
+        
+        default:        
         {
             COMPAT_BOARD_IOCTL_PARMS __user *ioctlParms32;
-            BOARD_IOCTL_PARMS ioctlParms;
-
+            BOARD_IOCTL_PARMS __user *ioctlParms;	
+                    
             ioctlParms32 = compat_ptr(arg);
-            err = compat_get_board_ioctl_parms(ioctlParms32, &ioctlParms);
+            ioctlParms = compat_alloc_user_space(sizeof(*ioctlParms));
+            if (ioctlParms == NULL)
+                return -EFAULT;
+            
+            err = compat_get_board_ioctl_parms(ioctlParms32, ioctlParms);
             if (err)
                 return err;
-
-            /* Copy over data from union ioctlParms.string OR ioctlParms.value */
-            if (ioctlParms.string && ioctlParms.strLen)
-            {
-                /* allocate one extra byte due to legacy reasons */
-                temp_string_bufp = kmalloc(ioctlParms.strLen+1, GFP_KERNEL);
-                if (temp_string_bufp)
-                {
-                    memset(temp_string_bufp, 0, ioctlParms.strLen+1);
-                    if (copy_from_user((void*)temp_string_bufp, (void*)(ioctlParms.string), ioctlParms.strLen) == 0) {
-                        user_val_string_bufp = (void*)ioctlParms.string;
-                        ioctlParms.string = temp_string_bufp;
-                    }
-                    else
-                    {
-                        kfree(temp_string_bufp);
-                        printk("board_compat_ioctl: command %x failed copying string/value from userspace , cmd %d .\n",cmd,_IOC_NR(cmd));
-                        ret = -EFAULT;
-                    }
-                }
-                else
-                {
-                    printk("board_compat_ioctl: command %x failed to allocate memory for string/value , cmd %d .\n",cmd,_IOC_NR(cmd));
-                    ret = -EFAULT;
-                }
-            }
-
-#if !defined(CONFIG_BRCM_IKOS)
-            if (!ret)
-            {
-                // coverity[tainted_data] : too many scenarios to check for max possible value
-                ret = board_ioctl_cmd_handler(filp, COMPAT_TO_REG_IOCTL(cmd), arg, &ioctlParms);
-    
-                /* Copy to user ioctlParms and memory pointed to by ioctlParms.string OR ioctlParms.value */
-                if(!ret && ioctlParms.string && ioctlParms.strLen)
-                {
-                    temp_string_bufp = ioctlParms.string;
-                    ioctlParms.string = user_val_string_bufp;
-                    if (copy_to_user((void*)ioctlParms.string, temp_string_bufp, ioctlParms.strLen))
-                    {
-      	                printk("__copy_to_user failed %s:%d, string : %s #%i\n", __FILE__, __LINE__,(char *)temp_string_bufp, (int) ioctlParms.strLen);
-                        ret = -EFAULT;
-                    }
-                }
-                kfree(temp_string_bufp);
-                err = compat_put_board_ioctl_parms(ioctlParms32, &ioctlParms);
-            }
-            return ret ? ret : err;
-#else
-            return -ENOENT;
-#endif
+                
+            ret = filp->f_op->unlocked_ioctl(filp, COMPAT_TO_REG_IOCTL(cmd), (unsigned long)ioctlParms);
+            err = compat_put_board_ioctl_parms(ioctlParms32, ioctlParms);
+            return ret ? ret : err;            
         }
         break;
     }

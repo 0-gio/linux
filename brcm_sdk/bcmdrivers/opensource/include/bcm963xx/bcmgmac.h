@@ -38,10 +38,13 @@ written consent.
 #include <linux/types.h>
 #include <linux/interrupt.h>
 #include <linux/netdevice.h>
+#include <bcm_map_part.h>
+#include <bcm_intr.h>
 
 #define GMAC_VERSION            "v0.1"
 #define GMAC_VER_STR            GMAC_VERSION
 #define GMAC_MODNAME            "Broadcom GMAC"
+#define GMAC_DRV_MAJOR          326 /* GMAC Character Device */
 
 #define GMAC_ERROR              (-1)
 #define GMAC_SUCCESS            0

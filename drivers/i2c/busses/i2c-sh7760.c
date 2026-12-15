@@ -443,8 +443,9 @@ static int sh7760_i2c_probe(struct platform_device *pdev)
 		goto out0;
 	}
 
-	id = kzalloc(sizeof(*id), GFP_KERNEL);
+	id = kzalloc(sizeof(struct cami2c), GFP_KERNEL);
 	if (!id) {
+		dev_err(&pdev->dev, "no mem for private data\n");
 		ret = -ENOMEM;
 		goto out0;
 	}
@@ -470,10 +471,7 @@ static int sh7760_i2c_probe(struct platform_device *pdev)
 		goto out2;
 	}
 
-	ret = platform_get_irq(pdev, 0);
-	if (ret < 0)
-		goto out3;
-	id->irq = ret;
+	id->irq = platform_get_irq(pdev, 0);
 
 	id->adap.nr = pdev->id;
 	id->adap.algo = &sh7760_i2c_algo;

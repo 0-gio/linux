@@ -527,6 +527,8 @@ int ntfs_index_block_inconsistent(const struct INDEX_BLOCK *ib, u32 block_size,
 				(unsigned long long)inum);
 		return -1;
 	}
+	if (ntfs_ie_stream_inconsistent(&ib->index, inum))
+		return -1;
 
 	return (0);
 }
@@ -580,6 +582,39 @@ int ntfs_index_entry_inconsistent(const struct INDEX_ENTRY *ie,
 			}
 		}
 	return (ret);
+}
+
+int ntfs_ie_stream_inconsistent(const struct INDEX_HEADER *ih, u64 inum)
+{
+	const u8 *ies_start = (const u8 *)ih + le32_to_cpu(ih->entries_offset);
+	const u8 *ies_end = (const u8 *)ih + le32_to_cpu(ih->index_length);
+	const u8 *ie;
+
+	antfs_log_enter("Entering\n");
+
+	for (ie = ies_start; ie < ies_end; ) {
+		u32 len;
+		const struct INDEX_ENTRY *ent = (const struct INDEX_ENTRY *)ie;
+
+		if ((size_t)(ies_end - ie) < sizeof(struct INDEX_ENTRY_HEADER))
+			goto err;
+		len = le16_to_cpu(ent->length);
+		if (len < sizeof(struct INDEX_ENTRY_HEADER) || (len & 7))
+			goto err;
+		if ((size_t)(ies_end - ie) < len)
+			goto err;
+		if (ent->ie_flags & INDEX_ENTRY_END) {
+			/* END must terminate the stream exactly. */
+			if (ie + len != ies_end)
+				goto err;
+			return 0;
+		}
+		ie += len;
+	}
+err:
+	antfs_log_error("Corrupt index entry stream in inode %lld\n",
+			(long long)inum);
+	return -1;
 }
 
 /**
@@ -1183,6 +1218,7 @@ out:
  */
 static struct INDEX_BLOCK *ntfs_ir_to_ib(struct INDEX_ROOT *ir, VCN ib_vcn)
 {
+	u32 ib_size;
 	struct INDEX_BLOCK *ib;
 	struct INDEX_ENTRY *ie_last;
 	char *ies_start, *ies_end;
@@ -1190,8 +1226,8 @@ static struct INDEX_BLOCK *ntfs_ir_to_ib(struct INDEX_ROOT *ir, VCN ib_vcn)
 
 	antfs_log_enter("Entering for VCN %lld", ib_vcn);
 
-	ib = ntfs_ib_alloc(ib_vcn, le32_to_cpu(ir->index_block_size),
-			   LEAF_NODE);
+	ib_size = le32_to_cpu(ir->index_block_size);
+	ib = ntfs_ib_alloc(ib_vcn, ib_size, LEAF_NODE);
 	if (!ib)
 		return NULL;
 
@@ -1203,6 +1239,17 @@ static struct INDEX_BLOCK *ntfs_ir_to_ib(struct INDEX_ROOT *ir, VCN ib_vcn)
 	 * as well, which can never have any data.
 	 */
 	i = (char *)ie_last - ies_start + le16_to_cpu(ie_last->length);
+
+	if (offsetof(struct INDEX_BLOCK, index) + le32_to_cpu(ib->index.entries_offset)
+			+ i > ib_size)
+	{
+		antfs_log_error("Last entry in index root overflows the index "
+				"block size: %d (index block size: %lu)\n",
+				i, (unsigned long)ib_size);
+		ntfs_free(ib);
+		return NULL;
+	}
+
 	memcpy(ntfs_ie_get_first(&ib->index), ies_start, i);
 
 	ib->index.ih_flags = ir->index.ih_flags;
@@ -1243,7 +1290,7 @@ static int ntfs_ib_copy_tail(struct ntfs_index_context *icx,
 {
 	u8 *ies_end;
 	struct INDEX_ENTRY *ie_head;	/* first entry after the median */
-	int tail_size, err;
+	int tail_size, dst_capacity, err;
 	struct INDEX_BLOCK *dst;
 
 	antfs_log_enter();
@@ -1258,6 +1305,24 @@ static int ntfs_ib_copy_tail(struct ntfs_index_context *icx,
 	ies_end = (u8 *) ntfs_ie_get_end(&src->index);
 	/* Tail size is bytes from entry after median to index end */
 	tail_size = ies_end - (u8 *) ie_head;
+	dst_capacity = (int)(le32_to_cpu(dst->index.allocated_size)
+			     - le32_to_cpu(dst->index.entries_offset));
+
+	/*
+	 * src->index.entries_offset (on-disk, only required to be >=
+	 * sizeof(INDEX_HEADER) by ntfs_index_block_inconsistent) may be smaller
+	 * than dst's, which ntfs_ib_alloc fixes (40 on a 4 KiB block).  When
+	 * the median lands near the start of the source stream the gap lets
+	 * tail_size exceed dst's usable space.  The < 0 guard catches a
+	 * negative tail_size before memcpy sign-extends it into a huge size_t.
+	 */
+	if (tail_size < 0 || tail_size > dst_capacity) {
+		antfs_log_error("Invalid tail_size %d (dst capacity %d) in "
+				"ntfs_ib_copy_tail\n", tail_size, dst_capacity);
+		ntfs_free(dst);
+		return STATUS_ERROR;
+	}
+
 	/* Copy tail as defined above to start of new index and update size. */
 	memcpy(ntfs_ie_get_first(&dst->index), ie_head, tail_size);
 
@@ -2285,6 +2350,12 @@ static struct INDEX_ENTRY *ntfs_index_walk_down(struct INDEX_ENTRY *ie,
 			/* down from non-zero level */
 
 			ictx->pindex++;
+			if (ictx->pindex >= MAX_PARENT_VCN) {
+				antfs_log_error("Index is over %d level deep",
+						MAX_PARENT_VCN);
+				entry = (struct INDEX_ENTRY*)NULL;
+				break;
+			}
 		}
 		ictx->parent_pos[ictx->pindex] = 0;
 		ictx->parent_vcn[ictx->pindex] = vcn;

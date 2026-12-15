@@ -81,19 +81,19 @@
 	led13: rnr_port_4-led_0-bit_13 {
 		active_high;
 		link = <(LED_SPEED_10|LED_SPEED_100|LED_SPEED_2500)>;
-		activity = <(LED_SPEED_10|LED_SPEED_100|LED_SPEED_2500)>;
+		/* activity = <(LED_SPEED_10|LED_SPEED_100|LED_SPEED_2500)>; */
 		status = "okay";
 	};
 	led14: rnr_port_4-led_1-bit_14 {
 		active_high;
 		link = <(LED_SPEED_100|LED_SPEED_1G)>;
-		activity = <(LED_SPEED_100|LED_SPEED_1G)>;
+		/* activity = <(LED_SPEED_100|LED_SPEED_1G)>; */
 		status = "okay";
 	};
 	led15: rnr_port_4-led_2-bit_15 {
 		active_high;
 		link = <(LED_SPEED_2500|LED_SPEED_10G)>;
-		activity = <(LED_SPEED_2500|LED_SPEED_10G)>;
+		/* activity = <(LED_SPEED_2500|LED_SPEED_10G)>; */
 		status = "okay";
 	};
 	led16: rnr_port_5-led_0-bit_16 {
@@ -151,10 +151,18 @@
 		status = "okay";
 	};
 	/* software led for GPON ranging activity */
-	led26: sw_led-bit_26 {
+	/* led26: sw_led-bit_26 {
 		active_high;
 		status = "okay";
+	}; */
+
+	led26: rnr_port_4-led_3-bit_26 {
+		active_high;
+		activity = <(LED_SPEED_GBE|LED_SPEED_2500|LED_SPEED_10G)>;
+		link = <(LED_SPEED_GBE|LED_SPEED_2500|LED_SPEED_10G)>;
+		status = "okay";
 	};
+
 	led27: rnr_port_5-led_3-bit_27 {
 		active_high;
 		activity = <LED_SPEED_GBE>;

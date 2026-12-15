@@ -35,6 +35,7 @@ override PROFILE_FILE := $(SDK_DIR)/963138BGWV_$(PROFILE_SUFFIX)
 include $(SDK_DIR)/make.common
 export CROSS_COMPILE
 
+$(info BCM_KF: $(BCM_KF))
 export INC_BCMDRIVER_PATH
 export INC_BCMLIBS_PATH
 export BUILD_ETHTOOL
@@ -61,6 +62,7 @@ $(SDK_DIR)/bcmdrivers/Makefile.autogen:
 	$(MAKE) -C $(SDK_DIR)/build BUILD_DIR=$(SDK_DIR) PROFILE_FILE=$(PROFILE_FILE) version_info
 	$(MAKE) -C $(SDK_DIR)/bcmdrivers version_info
 
+
 bcm-header-dirs := $(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) \
 		$(INC_BRCMSHARED_PUB_PATH)/pmc \
 		$(INC_BRCMSHARED_PUB_PATH)/drv/phys \
@@ -71,8 +73,9 @@ bcm-header-dirs := $(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) \
 		$(BRCMDRIVERS_DIR)/opensource/phy \
 		$(BRCMDRIVERS_DIR)/broadcom/char/wlcsm_ext/impl1/include \
 		$(BRCMDRIVERS_DIR)/opensource/misc/pmc/impl1 \
-		$(BRCMDRIVERS_DIR)/opensource/misc/pmc/impl1/$(BRCM_CHIP) \
+		$(BRCMDRIVERS_DIR)/opensource/misc/pmc/impl1/63178 \
 		$(KERNEL_DIR)/bcmkernel/include
+
 
 bcm_kernel: $(SDK_DIR)/bcmdrivers/Makefile.autogen
 	@echo "BCMDRIVERS AUTOGEN DONE"
@@ -83,9 +86,7 @@ install: $(FILESYSTEM)/usr/src/sdk
 $(FILESYSTEM)/usr/src/sdk:
 	$(call cmd_install,$(PROFILE_FILE),$@/$(PROFILE))
 	$(call cmd_install,$(SDK_DIR)/make.common,$@/make.common)
-	$(call cmd_install,$(SDK_DIR)/make.toolchain,$@/make.toolchain)
 	$(call cmd_install,$(SDK_DIR)/version.make,$@/version.make)
-	$(call cmd_install,$(SDK_DIR)/make.deprules,$@/make.deprules)
 
 copy_recursively = $(cpio) --pass-through --unconditional --make-directories --dereference --preserve-modification-time $(1)
 
@@ -117,5 +118,6 @@ bcmdrivers_clean:
 .clean.files += $(SDK_DIR)/build/.done_bcmdrivers_autogen
 .clean.files += $(SDK_DIR)/build/.done_create_install
 .clean.files += $(SDK_DIR)/build/.done_pre_kernelbuild
+
 
 clean: bcmdrivers_clean

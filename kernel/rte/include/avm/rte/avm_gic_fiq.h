@@ -42,9 +42,9 @@ void reinit_GIC(void);
 
 void avm_gic_fiq_enable(unsigned int pinNr, unsigned int cpu);
 void avm_gic_fiq_disable(unsigned int pinNr, unsigned int cpu);
-void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
-			   unsigned int prio, unsigned int config,
-			   unsigned int mode);
+int avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
+			  unsigned int prio, unsigned int config,
+			  unsigned int mode);
 
 static inline void __rte_gicd_write(uint32_t offset, uint32_t data)
 {

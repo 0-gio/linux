@@ -33,56 +33,128 @@
 #ifdef CONFIG_BLOG
 #include <linux/blog_rule.h>
 #endif
-
+#include "boardparms.h"
 #include "board.h"
 #include "clk_rst.h"
 #include "wan_drv.h"
 #ifdef CONFIG_BCM_TIME_SYNC_MODULE
 #include "time_sync.h"
 #endif
-#include "rdpa_drv.h"
-#include "bp3_license.h"
 
 /* init system params */
 #define BP_NO_EXT_SW 30
 #define RDPA_SWITCHING_MODE_PSP_KEY "SwitchingMode"
+#define RDPA_OPERATION_MODE_PSP_KEY "OperationMode"
 #define RDPA_IPCLASS_METHOD_PSP_KEY "IpClassMethod" /* Backward compatibility. */
 #define RDPA_US_DDR_QUEUE_ENABLE "UsDDRQueueEn"
-
+#define RDPA_VLAN_STATS_ENABLE "VlanStatsEn"
 #define RDPA_IPTV_TABLE_SIZE "IptvTableSize"
 #define RDPA_QM_US_QUEUE_SIZE "QmUsQueueSize"
 #define RDPA_QM_DS_QUEUE_SIZE "QmDsQueueSize"
 #define RDPA_QM_SERVICE_QUEUE_SIZE "QmServiceSize"
 
 #define FC_TCP_ACK_PRIO_ENABLE "FcTcpAckPrioEn"
+#define FW_CLANG_DISABLE "FwClangDis"
 
 
-#define NVRAM_RNR_MAX_KEYS                    2
-#define NVRAM_RNR_KEY_STR_LEN                 32
-#define NVRAM_RNR_RES_STR_LEN                 32
+#if defined(CONFIG_BCM96878)
+#define FW_ASM_SUPPORTED_MASK   0x20    /* 6878 compiled in bitmask of tasks */
+#define FW_CLANG_DEFAULT_MASK   0x00    /* 6878 default - All C */
+#elif defined(RDP_UFC)
+#define FW_ASM_SUPPORTED_MASK   0x40    /* only cpu rx copy asm supported */
+#define FW_CLANG_DEFAULT_MASK   0x00    /* all 'C' */
+#elif defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+#define FW_ASM_SUPPORTED_MASK   0xff    /* all supported */
+#define FW_CLANG_DEFAULT_MASK   0x40    /* all 'C' except cpu rx copy*/
+#else
+#define FW_ASM_SUPPORTED_MASK   0xff    /* Other platforms asm only */
+#define FW_CLANG_DEFAULT_MASK   0xff    /* all assembly */
+#endif
 
-#define NVRAM_DOL_KEY_DHD_OFFL_OVERRIDE       0
-#define NVRAM_RNR_KEY_DHD_OFFL_OVERRIDE       1
-
-extern char *nvram_k_get(char *name);
-
-int operation_mode_get(rdpa_operation_mode *operation_mode);
-int fc_tcp_ack_prio_ena_get(int *tcp_ack_prio_ena);
-int dhd_offload_config_get(uint32_t *dhd_offload_bitmask);
-int qm_queues_size_get(rdpa_qm_cfg_t *qm_cfg_table);
-int iptv_table_size_get(rdpa_iptv_table_size *iptv_table_size);
-int rdpa_init_system(void);
-
-/* storage key id vs format str */
-char runner_key_fmt_str[NVRAM_RNR_MAX_KEYS][NVRAM_RNR_KEY_STR_LEN] = {
-    "dol_cap_offload_override",
-    "dhd_rnr_offload_override",
-};
+#ifndef CONFIG_BCM_PON
+static int emac_map = 0;
+#endif
 
 static int ext_sw_pid = BP_NO_EXT_SW;
+#if !defined(CONFIG_BCM_DSL_XRDP) && !defined(CONFIG_BCM_DSL_RDP)/* All PON Platforms */
+/* scratchpad defaults */
+#ifndef CONFIG_BRCM_QEMU
+static char *gbe_wan_defautl_emac = "NONE";
+#endif
+#define base(x) ((x >= '0' && x <= '9') ? '0' : \
+    (x >= 'a' && x <= 'f') ? 'a' - 10 : \
+    (x >= 'A' && x <= 'F') ? 'A' - 10 : \
+    '\255')
 
+#define TOHEX(x) (x - base(x))
+#endif
+
+extern int drv_qm_get_max_dynamic_queue_number(void);
 extern int bdmf_history_init(uint32_t size, bdmf_boolean record_on);
+#if !defined(CONFIG_BCM_DSL_XRDP) && !defined(CONFIG_BCM_DSL_RDP) && !defined(CONFIG_BRCM_QEMU)/* All PON Platforms */
+static int gbewan_scratchpad_get(rdpa_emac *wan_emac);
+#endif
+#ifndef CONFIG_BCM_PON
+#include <linux/of.h>
 
+static int rdpa_get_init_system_dt_params(rdpa_system_init_cfg_t  *init_cfg)
+{
+    int rc = 0;
+#ifdef CONFIG_BRCM_QEMU
+    emac_map = 0xF;
+#else // !QEMU
+    struct device_node *np, *child, *child_p;
+    const unsigned int *port_reg;
+    uint32_t port_index;
+
+    if ((np = of_find_compatible_node(NULL, NULL, "brcm,enet")))
+    {
+        for_each_available_child_of_node(np, child)
+        {
+            for_each_available_child_of_node(child, child_p)
+            {
+                port_reg = of_get_property(child_p, "reg", NULL);
+                port_index = be32_to_cpup(port_reg);
+
+                if (of_property_read_bool(child_p, "management")) continue;
+
+                emac_map |= 1 << port_index;
+                if (of_parse_phandle(child_p, "link", 0))
+                    ext_sw_pid = port_index;
+#if !defined(CONFIG_BCM963146) && !defined(CONFIG_BCM94912) && !defined(CONFIG_BCM96813)
+                else
+                    init_cfg->gbe_wan_emac = port_index;
+#endif
+            }
+        }
+    }
+
+    if (np)
+        of_node_put(np);
+
+#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+    for_each_compatible_node(np, NULL, "brcm,bcaphy")
+    {
+        const char *m_type_str = of_get_property(np, "usxgmii-m-type", NULL);
+
+        if (!m_type_str) continue;
+        if (!strcasecmp(m_type_str, "10G-SXGMII"))      init_cfg->usxgmiim_port_cfg = rdpa_usxgmiim_1_port;
+        else if (!strcasecmp(m_type_str, "10G-DXGMII")) init_cfg->usxgmiim_port_cfg = rdpa_usxgmiim_2_port;
+        else if (!strcasecmp(m_type_str, "10G-QXGMII")) init_cfg->usxgmiim_port_cfg = rdpa_usxgmiim_4_port;
+        else if (!strcasecmp(m_type_str, "5G-SXGMII"))  init_cfg->usxgmiim_port_cfg = rdpa_usxgmiim_1_port;
+        else if (!strcasecmp(m_type_str, "5G-DXGMII"))  init_cfg->usxgmiim_port_cfg = rdpa_usxgmiim_2_port;
+        else if (!strcasecmp(m_type_str, "2.5G-SXGMII"))init_cfg->usxgmiim_port_cfg = rdpa_usxgmiim_1_port;
+        break;
+    }
+#endif //4912
+#endif // !QEMU
+
+    printk("rdpa_get_init_system_dt_params: emac_map=%x ext_sw_pid=%d wan_emac=%d usxgmiim_cnt=%d\n", emac_map, ext_sw_pid, init_cfg->gbe_wan_emac, init_cfg->usxgmiim_port_cfg);
+    return rc;
+}
+#endif
+
+#if !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148) && !defined(CONFIG_BCM94908)
 typedef enum
 {
     scratchpad_func_get_or_init = 0,
@@ -139,52 +211,37 @@ Exit:
     return count;
 }
 
+#if !defined(CONFIG_BCM_DSL_XRDP) && !defined(CONFIG_BRCM_QEMU)/* All PON Platforms */
+static int gbewan_scratchpad_get(rdpa_emac *wan_emac)
+{
+    int rc;
+    char buf[PSP_BUFLEN_16];
+
+    rc = scratchpad_get_or_init(RDPA_GBE_WAN_EMAC_PSP_KEY, buf, sizeof(buf), gbe_wan_defautl_emac, scratchpad_func_get_or_init);
+    if (rc < 0)
+        return rc;
+
+    if (!strncasecmp(buf ,"EMAC",4) && (strlen(buf) == strlen("EMACX")))
+    {
+        if (wan_emac)
+            *wan_emac = (rdpa_emac)(TOHEX(buf[4]));
+    }
+
+    return 0;
+}
+#endif
+
 int operation_mode_get(rdpa_operation_mode *operation_mode)
 {
     *operation_mode = rdpa_method_fc;
+#if defined(CONFIG_BCM_PLATFORM_RDP_PRV)
+    *operation_mode = rdpa_method_prv;
+#endif
 
    return 0;
 }
 
-static int nvram_runner_key_get(int key_id, char *buff, int len)
-{
-#if !defined(CONFIG_BRCM_QEMU) && !defined(RDP_ARCH_QEMU_SIM)
-    char val_str[NVRAM_RNR_RES_STR_LEN];
-#endif /* CONFIG_BRCM_QEMU */
-    char *key_str = NULL;
-
-    if (key_id >= NVRAM_RNR_MAX_KEYS)
-        return 0;
-
-#if !defined(CONFIG_BRCM_QEMU) && !defined(RDP_ARCH_QEMU_SIM)
-    /* Read uboot environment first */
-    memset(val_str, 0, sizeof(val_str));
-    if (eNvramGet(runner_key_fmt_str[key_id], val_str, NVRAM_RNR_RES_STR_LEN) > 0) {
-        key_str = val_str;
-    }
-    else
-#endif /* CONFIG_BRCM_QEMU */
-    {
-        key_str = nvram_k_get(runner_key_fmt_str[key_id]);
-    }
-
-    if (key_str)
-    {
-        /* Copy the key value */
-        snprintf(buff, len, "%s", key_str);
-        len = strlen(key_str);
-        if (len < strlen(key_str))
-        {
-            printk("runner NVRAM param [%s] exceeds local buffer len [%d]\r\n", key_str, len);
-        }
-    } else
-    {
-        /* No key present in the NVRAM */
-        len = 0;
-    }
-    return len;
-}
-
+#ifdef XRDP
 /************************************************************************/
 /* bdmf_history_buff_size_get - get history buffer size from scratchpad */
 /* return 0 - ok-1 error                                                */
@@ -242,7 +299,7 @@ int fc_tcp_ack_prio_ena_get(int *tcp_ack_prio_ena)
     *tcp_ack_prio_ena = 0; /* Default */
 
     rc = scratchpad_get_or_init(FC_TCP_ACK_PRIO_ENABLE, buf, sizeof(buf), NULL, scratchpad_func_get);
-    if (rc <= 0)
+    if (rc < 0)
         return rc;
 
     if (!strcmp(buf ,"1"))
@@ -254,41 +311,44 @@ int fc_tcp_ack_prio_ena_get(int *tcp_ack_prio_ena)
 }
 #endif /* CONFIG_BLOG */
 
-int dhd_offload_config_get(uint32_t *dhd_offload_bitmask)
+int fw_clang_dis_get(int *fw_clang_dis)
 {
-    char buff[NVRAM_RNR_RES_STR_LEN];
-    int  length = 0;
+#if defined(CONFIG_BCM96878) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+    int rc;
+    uint32_t val;
+    char buf[PSP_BUFLEN_16];
+#endif
 
-    /*
-     * Fetch the offlaod override Configuration information of the radio,
-     * if present. Try dol_xxx setting first and then dhd_rnr_xxx setting
-     */
-    memset(buff, 0, sizeof(buff));
-#ifdef CONFIG_BCM_DHD_OFFLOAD
-    length = nvram_runner_key_get(NVRAM_DOL_KEY_DHD_OFFL_OVERRIDE, buff, sizeof(buff));
-#endif /* CONFIG_BCM_DHD_OFFLOAD */
-    if (length == 0) {
-        length = nvram_runner_key_get(NVRAM_RNR_KEY_DHD_OFFL_OVERRIDE, buff, sizeof(buff));
-    }
+    *fw_clang_dis = FW_CLANG_DEFAULT_MASK;
 
-    if (length == 0)
+    /* For 96878 and 963146/4912 we allow to change the default */
+#if defined(CONFIG_BCM96878) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+    rc = scratchpad_get_or_init(FW_CLANG_DISABLE, buf, sizeof(buf), NULL, scratchpad_func_get);
+    if (rc <= 0)
+        return rc;
+
+    sscanf(buf, "%u", &val);
+    *fw_clang_dis = (int)val;
+    if (*fw_clang_dis & ~FW_ASM_SUPPORTED_MASK)
     {
-        *dhd_offload_bitmask = 0xff;
+        *fw_clang_dis &= FW_ASM_SUPPORTED_MASK;
+        printk("Trying to disable C on asm unsupported task, setting fw_clang_dis to 0x%x\n", *fw_clang_dis);
     }
-    else
-    {
-        sscanf(buff, "%d", dhd_offload_bitmask);
-    }
+#endif
 
     return 0;
 }
-
+#endif
 
 int qm_queues_size_get(rdpa_qm_cfg_t *qm_cfg_table)
 {
     int rc;
     uint32_t val;
     char buf[PSP_BUFLEN_16];
+#ifdef XRDP
+    uint16_t max_dynamic_queue_number = (uint16_t)drv_qm_get_max_dynamic_queue_number();
+    uint16_t requested_queue_number;
+#endif
 
     rc = scratchpad_get_or_init(RDPA_QM_US_QUEUE_SIZE, buf, sizeof(buf), NULL, scratchpad_func_get);
     if (rc <= 0)
@@ -307,6 +367,16 @@ int qm_queues_size_get(rdpa_qm_cfg_t *qm_cfg_table)
         return -1;
     sscanf(buf, "%u", &val);
     qm_cfg_table->number_of_service_queues = (uint16_t)val;
+
+#ifdef XRDP
+    requested_queue_number = qm_cfg_table->number_of_ds_queues + qm_cfg_table->number_of_us_queues + qm_cfg_table->number_of_service_queues;
+    if (requested_queue_number > max_dynamic_queue_number)
+    {
+        printk("%s:%d Illegal queue numbers us %d, ds %d, service %d, max queues allowed %d\n", __FUNCTION__, __LINE__,
+            qm_cfg_table->number_of_ds_queues, qm_cfg_table->number_of_us_queues, qm_cfg_table->number_of_service_queues, max_dynamic_queue_number);
+        return -1;
+    }
+#endif
 
     return 0;
 }
@@ -334,62 +404,20 @@ int iptv_table_size_get(rdpa_iptv_table_size *iptv_table_size)
     return 0;
 }
 
-
-static int rdpa_create_cpu_port_and_filter(void)
+int vlan_stats_enable_get(bdmf_boolean *vlan_stats_enable)
 {
     int rc;
-    bdmf_object_handle rdpa_cpu_port_obj = NULL;
-    bdmf_object_handle cpu =  NULL;
-    bdmf_object_handle rdpa_filter_obj = NULL;
-    BDMF_MATTR_ALLOC(rdpa_port_attrs, rdpa_port_drv());
-    BDMF_MATTR_ALLOC(rdpa_filter_attrs, rdpa_filter_drv());
-    rdpa_filter_ctrl_t filter_ctrl;
-    uint8_t filter;
+    char buf[6];
 
-    rdpa_port_name_set(rdpa_port_attrs, DEF_RDPA_CPU_PORT_OBJ_NAME);
-    rdpa_port_type_set(rdpa_port_attrs, rdpa_port_cpu);
-    rdpa_port_index_set(rdpa_port_attrs, 0);
-    rdpa_port_is_wan_set(rdpa_port_attrs, 0);
-    rdpa_port_handle_set(rdpa_port_attrs, PORT_HANDLE_SELECT(0, 0));
-
-    rc = bdmf_new_and_set(rdpa_port_drv(), NULL, rdpa_port_attrs, &rdpa_cpu_port_obj);
+    *vlan_stats_enable = BDMF_FALSE;
+    rc = scratchpad_get_or_init(RDPA_VLAN_STATS_ENABLE, buf, sizeof(buf), NULL, scratchpad_func_get);
     if (rc < 0)
-    {
-        BDMF_TRACE_ERR("Failed to create cpu port object\n");
-        goto exit;
-    }
+        return rc;
 
-    rc = rdpa_cpu_get(rdpa_cpu_host, &cpu);
+    if (!strcmp(buf ,"YES"))
+        *vlan_stats_enable = BDMF_TRUE;
 
-    rc = rc ? rc : rdpa_port_cpu_obj_set(rdpa_cpu_port_obj, cpu);
-    if (rc)
-    {
-        BDMF_TRACE_ERR("Failed to connect cpu port object and cpu host object\n");
-        goto exit;
-    }
-
-    rc = bdmf_new_and_set(rdpa_filter_drv(), NULL, rdpa_filter_attrs, &rdpa_filter_obj);
-    if (rc)
-    {
-        printk("%s %s Failed to create rdpa filter object rc(%d)\n", __FILE__, __FUNCTION__, rc);
-        goto exit;
-    }
-
-    filter_ctrl.enabled = 1;
-    filter_ctrl.action = rdpa_forward_action_host;
-    filter = RDPA_FILTER_HDR_ERR;
-    rc = rdpa_port_ingress_filter_set(rdpa_cpu_port_obj, filter, &filter_ctrl);
-    if (rc < 0)
-        BDMF_TRACE_ERR("Failed to assign RDPA_FILTER_HDR_ERR to cpu port object\n");
-
-exit:
-    BDMF_MATTR_FREE(rdpa_port_attrs);
-    BDMF_MATTR_FREE(rdpa_filter_attrs);
-    if (cpu)
-        bdmf_put(cpu);
-
-    return rc;
-
+    return 0;
 }
 
 #ifdef CONFIG_BCM_PON
@@ -414,33 +442,41 @@ static int us_ddr_queue_enable_get(bdmf_boolean *us_ddr_queue_enable)
 
 int rdpa_init_system(void)
 {
-    BDMF_MATTR_ALLOC(rdpa_system_attrs, rdpa_system_drv());
+    BDMF_MATTR(rdpa_system_attrs, rdpa_system_drv());
     bdmf_object_handle rdpa_system_obj = NULL;
-#if defined(CONFIG_BCM_RUNNER_QOS_MAPPER)
+    bdmf_object_handle rdpa_filter_obj = NULL;
+#if !defined(RDP_UFC)
+    bdmf_object_handle rdpa_tc_to_queue_obj = NULL;
     bdmf_object_handle rdpa_pbit_to_queue_obj = NULL;
-    BDMF_MATTR_ALLOC(rdpa_pbit_to_queue_attrs, rdpa_pbit_to_queue_drv());
-
+    BDMF_MATTR(rdpa_tc_to_queue_attrs, rdpa_tc_to_queue_drv());
+    BDMF_MATTR(rdpa_pbit_to_queue_attrs, rdpa_pbit_to_queue_drv());
     int i;
 #endif
+    BDMF_MATTR(rdpa_filter_attrs, rdpa_filter_drv());
     int rc;
     rdpa_system_init_cfg_t sys_init_cfg = {};
     int rc_dqm;
+    int rc_cntr_cfg;
 #ifdef CONFIG_BLOG
     int tcp_ack_prio_ena = 0;
 #endif /* CONFIG_BLOG */
-    int dhd_offload_bitmask = 0;
+    int fw_clang_dis = 0;
     rdpa_qm_cfg_t qm_cfg = {};
-    rdpa_counter_cfg_t counter_cfg = {};
+	rdpa_counter_cfg_t counter_cfg = {};
+    bdmf_object_handle rdpa_cpu_port_obj = NULL;
+    BDMF_MATTR(rdpa_port_attrs, rdpa_port_drv());
+#ifdef XRDP
 
-#if !defined(BUFMNG_HW_RUNNER_SUPPORT)
+#if !(defined(CHIP_63158) || defined(CHIP_6856) || defined(CHIP_6878))
     rdpa_packet_buffer_cfg_t packet_buffer_cfg = {};
 #endif
+#endif
     rdpa_system_cfg_t sys_cfg = {};
-
-
+    bdmf_object_handle cpu =  NULL;
 
     /* Default values */
     sys_init_cfg.enabled_emac = RDPA_PORT_ALL_EMACS;
+    sys_init_cfg.gbe_wan_emac = rdpa_emac_none;
     sys_init_cfg.operation_mode = rdpa_method_fc;
     sys_init_cfg.runner_ext_sw_cfg.enabled = 0;
     sys_init_cfg.switching_mode = rdpa_switching_none;
@@ -448,23 +484,22 @@ int rdpa_init_system(void)
 
     /* configure bdmf history if scratchpad key exist */
     bdmf_history_buff_size_config();
-
-    sys_cfg.def_max_pkt_size = BCM_MAX_PKT_LEN_MTU_BASED;
-
-    if (bcm_license_check(BP3_FEATURE_AQM))
-    {
-#ifdef BUFFER_CONGESTION_MGT
-        sys_cfg.buffer_cong_mgmt = 1;
+#ifndef CONFIG_BRCM_QEMU
+    gbewan_scratchpad_get(&sys_init_cfg.gbe_wan_emac);
 #endif
-#ifdef XRDP_FLUSH_STALE_PACKETS
-        sys_cfg.fw_flush = 1;
-#endif
-    }
+
+    sys_cfg.mtu_size = RDPA_MTU;
+
     sys_cfg.car_mode = 1;
 
     sys_init_cfg.runner_ext_sw_cfg.emac_id = (ext_sw_pid == BP_NO_EXT_SW) ? rdpa_emac_none:(rdpa_emac)ext_sw_pid;
     sys_init_cfg.runner_ext_sw_cfg.enabled = (ext_sw_pid == BP_NO_EXT_SW) ? 0 : 1;
+#if defined(G9991)
+    sys_init_cfg.runner_ext_sw_cfg.enabled = 1;
+    sys_init_cfg.runner_ext_sw_cfg.type = rdpa_brcm_fttdp;
+#else
     sys_init_cfg.runner_ext_sw_cfg.type = rdpa_brcm_hdr_opcode_0;
+#endif
 
     rc = operation_mode_get(&sys_init_cfg.operation_mode);
     if (rc)
@@ -472,20 +507,21 @@ int rdpa_init_system(void)
 
 #ifdef CONFIG_BLOG
     rc = fc_tcp_ack_prio_ena_get(&tcp_ack_prio_ena);
-    if (rc<0)
+    if (rc)
         goto exit;
-    if (rc>0)
-        blog_support_set_tcp_ack_mflows(tcp_ack_prio_ena);
+    blog_support_set_tcp_ack_mflows(tcp_ack_prio_ena);
 #endif /* CONFIG_BLOG */
 
-    dhd_offload_config_get(&dhd_offload_bitmask);
-    sys_init_cfg.dhd_offload_bitmask = dhd_offload_bitmask;
+    rc = fw_clang_dis_get(&fw_clang_dis);
+    if (rc)
+        goto exit;
+    sys_init_cfg.fw_clang_dis = fw_clang_dis;
 
 #if !defined(RDP_UFC)
     rc = rc ? : iptv_table_size_get(&sys_init_cfg.iptv_table_size);
     if (rc)
         goto exit;
-
+    rc_cntr_cfg = vlan_stats_enable_get(&counter_cfg.vlan_stats_enable);
 #endif
     rc_dqm = qm_queues_size_get(&qm_cfg);
 
@@ -497,20 +533,21 @@ int rdpa_init_system(void)
 
     rdpa_system_cfg_set(rdpa_system_attrs, &sys_cfg);
     rdpa_system_init_cfg_set(rdpa_system_attrs, &sys_init_cfg);
+#ifdef XRDP
 
-#if !defined(BUFMNG_HW_RUNNER_SUPPORT)
+#if !(defined(CHIP_63158) || defined(CHIP_6856) || defined(CHIP_6878))
     packet_buffer_cfg.us_prio_rsv_thrs.min_buf_rsv_threshold = 1;
     packet_buffer_cfg.ds_prio_rsv_thrs.min_buf_rsv_threshold = 1;
     packet_buffer_cfg.wlan_prio_rsv_thrs.high_prio_buf_threshold = 2;
     packet_buffer_cfg.wlan_prio_rsv_thrs.excl_prio_buf_threshold = 5;
     rdpa_system_packet_buffer_cfg_set(rdpa_system_attrs, &packet_buffer_cfg);
 #endif
-
+#endif
 
     if (rc_dqm == 0)
         rdpa_system_qm_cfg_set(rdpa_system_attrs, &qm_cfg);
-
-    rdpa_system_counter_cfg_set(rdpa_system_attrs, &counter_cfg);
+    if (rc_cntr_cfg == 0)
+        rdpa_system_counter_cfg_set(rdpa_system_attrs, &counter_cfg);
 
 
     rc = bdmf_new_and_set(rdpa_system_drv(), NULL, rdpa_system_attrs, &rdpa_system_obj);
@@ -520,14 +557,47 @@ int rdpa_init_system(void)
         goto exit;
     }
 
-    rc = rdpa_create_cpu_port_and_filter();
-    if (rc)
+    rdpa_port_index_set(rdpa_port_attrs, rdpa_if_cpu);
+    rc = bdmf_new_and_set(rdpa_port_drv(), NULL, rdpa_port_attrs, &rdpa_cpu_port_obj);
+    if (rc < 0)
     {
-        BDMF_TRACE_ERR("Failed to create cpu port and filter\n");
+        BDMF_TRACE_ERR("Failed to create cpu port object\n");
         goto exit;
     }
 
-#if defined(CONFIG_BCM_RUNNER_QOS_MAPPER)
+    rc = rdpa_cpu_get(rdpa_cpu_host, &cpu);
+
+    /*CPU Interrupts are no longer automatically connected as part of CPU object
+     *creation. They need to be explicitly using below rdpa call.*/
+    rc = rc ? rc : rdpa_cpu_int_connect_set(cpu, 1 /*true*/);
+    if (rc < 0)
+    {
+        BDMF_TRACE_ERR("Failed to connect cpu interrupts\n");
+        goto exit;
+    }
+
+    rc = rdpa_port_cpu_obj_set(rdpa_cpu_port_obj, cpu);
+    if (rc)
+    {
+        BDMF_TRACE_ERR("Failed to connect cpu port object and cpu host object\n");
+        goto exit;
+    }
+
+    rc = bdmf_new_and_set(rdpa_filter_drv(), NULL, rdpa_filter_attrs, &rdpa_filter_obj);
+    if (rc)
+        printk("%s %s Failed to create rdpa filter object rc(%d)\n", __FILE__, __FUNCTION__, rc);
+
+#if !defined(RDP_UFC)
+    /* Configure tc to q table - id 0 direction DS */
+    rdpa_tc_to_queue_table_set(rdpa_tc_to_queue_attrs, 0);
+    rdpa_tc_to_queue_dir_set(rdpa_tc_to_queue_attrs, rdpa_dir_ds);
+    rc = bdmf_new_and_set(rdpa_tc_to_queue_drv(), NULL, rdpa_tc_to_queue_attrs, &rdpa_tc_to_queue_obj);
+    if (rc)
+    {
+        printk("%s %s Failed to create rdpa tc_to_queue object rc(%d)\n", __FILE__, __FUNCTION__, rc);
+        goto exit;
+    }
+
     /* Configure pbit to q table - id 0 direction DS */
     rdpa_pbit_to_queue_table_set(rdpa_pbit_to_queue_attrs, 0);
     rc = bdmf_new_and_set(rdpa_pbit_to_queue_drv(), NULL, rdpa_pbit_to_queue_attrs, &rdpa_pbit_to_queue_obj);
@@ -539,6 +609,7 @@ int rdpa_init_system(void)
 
     for (i = 0; i < 8; ++i)
     {
+        rdpa_tc_to_queue_tc_map_set(rdpa_tc_to_queue_obj, i, 0);
         rdpa_pbit_to_queue_pbit_map_set(rdpa_pbit_to_queue_obj, i, 0);
     }
 #endif
@@ -547,11 +618,6 @@ exit:
     if (rc && rdpa_system_obj)
         bdmf_destroy(rdpa_system_obj);
 
-    BDMF_MATTR_FREE(rdpa_system_attrs);
-#if defined(CONFIG_BCM_RUNNER_QOS_MAPPER)
-    BDMF_MATTR_FREE(rdpa_pbit_to_queue_attrs);
-#endif
-
     return rc;
 }
 
@@ -559,20 +625,23 @@ exit:
 
 int rdpa_init_system(void)
 {
-    BDMF_MATTR_ALLOC(rdpa_system_attrs, rdpa_system_drv());
+    BDMF_MATTR(rdpa_system_attrs, rdpa_system_drv());
     bdmf_object_handle rdpa_system_obj = NULL;
+    bdmf_object_handle rdpa_filter_obj = NULL;
     int rc;
-    int dhd_offload_bitmask = 0;
+    int fw_clang_dis = 0;
     rdpa_system_init_cfg_t sys_init_cfg = {};
+    bdmf_object_handle rdpa_cpu_port_obj = NULL;
+    BDMF_MATTR(rdpa_filter_attrs, rdpa_filter_drv());
+    BDMF_MATTR(rdpa_port_attrs, rdpa_port_drv());
 
     rdpa_system_cfg_t sys_cfg = {};
-#if !defined(BUFMNG_HW_RUNNER_SUPPORT)
     rdpa_packet_buffer_cfg_t packet_buffer_cfg = {};
-#endif
     bdmf_object_handle cpu =  NULL;
 
     /* Default values */
     sys_init_cfg.enabled_emac = 0;
+    sys_init_cfg.gbe_wan_emac = rdpa_emac_none;
     sys_init_cfg.operation_mode = rdpa_method_fc;
     sys_init_cfg.runner_ext_sw_cfg.enabled = 0;
     sys_init_cfg.switching_mode = rdpa_switching_none;
@@ -581,26 +650,33 @@ int rdpa_init_system(void)
     /* configure bdmf history if scratchpad key exist */
     bdmf_history_buff_size_config();
 
-    sys_cfg.def_max_pkt_size = BCM_MAX_PKT_LEN_MTU_BASED;
+    rc = rdpa_get_init_system_dt_params(&sys_init_cfg);
+    if (rc)
+        goto exit;
+
+    sys_cfg.mtu_size = RDPA_MTU;
+
     sys_cfg.car_mode = 1;
+
+    sys_init_cfg.enabled_emac = emac_map;
 
     sys_init_cfg.runner_ext_sw_cfg.emac_id = (ext_sw_pid == BP_NO_EXT_SW) ? rdpa_emac_none:(rdpa_emac)ext_sw_pid;
     sys_init_cfg.runner_ext_sw_cfg.enabled = (ext_sw_pid == BP_NO_EXT_SW) ? 0 : 1;
     sys_init_cfg.runner_ext_sw_cfg.type = rdpa_brcm_hdr_opcode_0;
 
-    dhd_offload_config_get(&dhd_offload_bitmask);
-    sys_init_cfg.dhd_offload_bitmask = dhd_offload_bitmask;
-
-    rdpa_system_cfg_set(rdpa_system_attrs, &sys_cfg);
-    rdpa_system_init_cfg_set(rdpa_system_attrs, &sys_init_cfg);
-
-#if !defined(BUFMNG_HW_RUNNER_SUPPORT)
     packet_buffer_cfg.us_prio_rsv_thrs.high_prio_buf_threshold = 5;
     packet_buffer_cfg.us_prio_rsv_thrs.min_buf_rsv_threshold = 10;
     packet_buffer_cfg.wlan_prio_rsv_thrs.high_prio_buf_threshold = 2;
     packet_buffer_cfg.wlan_prio_rsv_thrs.excl_prio_buf_threshold = 5;
+
+    rc = fw_clang_dis_get(&fw_clang_dis);
+    if (rc)
+        goto exit;
+    sys_init_cfg.fw_clang_dis = fw_clang_dis;
+
+    rdpa_system_cfg_set(rdpa_system_attrs, &sys_cfg);
+    rdpa_system_init_cfg_set(rdpa_system_attrs, &sys_init_cfg);
     rdpa_system_packet_buffer_cfg_set(rdpa_system_attrs, &packet_buffer_cfg);
-#endif
 
     rc = bdmf_new_and_set(rdpa_system_drv(), NULL, rdpa_system_attrs, &rdpa_system_obj);
     if (rc)
@@ -609,16 +685,37 @@ int rdpa_init_system(void)
         goto exit;
     }
 
-    rc = rdpa_create_cpu_port_and_filter();
-    if (rc)
+    rdpa_port_index_set(rdpa_port_attrs, rdpa_if_cpu);
+    rc = bdmf_new_and_set(rdpa_port_drv(), NULL, rdpa_port_attrs, &rdpa_cpu_port_obj);
+    if (rc < 0)
     {
-        BDMF_TRACE_ERR("Failed to create cpu port and filter\n");
+        BDMF_TRACE_ERR("Failed to create cpu port object\n");
         goto exit;
     }
 
-exit:
-    BDMF_MATTR_FREE(rdpa_system_attrs);
+    rc = rdpa_cpu_get(rdpa_cpu_host, &cpu);
 
+    /*CPU Interrupts are no longer automatically connected as part of CPU object
+     *creation. They need to be explicitly using below rdpa call.*/
+    rc = rc ? rc : rdpa_cpu_int_connect_set(cpu, 1 /*true*/);
+    if (rc < 0)
+    {
+        BDMF_TRACE_ERR("Failed to connect cpu interrupts\n");
+        goto exit;
+    }
+
+    rc = rdpa_port_cpu_obj_set(rdpa_cpu_port_obj, cpu);
+    if (rc)
+    {
+        BDMF_TRACE_ERR("Failed to connect cpu port object and cpu host object\n");
+        goto exit;
+    }
+
+    rc = bdmf_new_and_set(rdpa_filter_drv(), NULL, rdpa_filter_attrs, &rdpa_filter_obj);
+    if (rc)
+        printk("%s %s Failed to create rdpa filter object rc(%d)\n", __FILE__, __FUNCTION__, rc);
+
+exit:
     if (cpu)
         bdmf_put(cpu);
     if (rc && rdpa_system_obj)
@@ -627,4 +724,67 @@ exit:
     return rc;
 }
 #endif /* defined(CONFIG_BCM_PON)*/
+
+#elif defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908)
+
+int rdpa_init_system(void)
+{
+    BDMF_MATTR(rdpa_system_attrs, rdpa_system_drv());
+    bdmf_object_handle rdpa_system_obj = NULL;
+    BDMF_MATTR(rdpa_filter_attrs, rdpa_filter_drv());
+    bdmf_object_handle rdpa_filter_obj = NULL;
+    int rc;
+    rdpa_system_init_cfg_t sys_init_cfg = {};
+    bdmf_object_handle cpu =  NULL;
+
+    /* Default values */
+    sys_init_cfg.enabled_emac = 0;
+    sys_init_cfg.gbe_wan_emac = rdpa_emac_none;
+    sys_init_cfg.operation_mode = rdpa_method_fc;
+    sys_init_cfg.runner_ext_sw_cfg.enabled = 0;
+    sys_init_cfg.switching_mode = rdpa_switching_none;
+    sys_init_cfg.us_ddr_queue_enable = 0;
+
+    rc = rdpa_get_init_system_dt_params(&sys_init_cfg);
+    if (rc)
+        goto exit;
+
+    sys_init_cfg.enabled_emac = emac_map;
+    sys_init_cfg.runner_ext_sw_cfg.emac_id = (ext_sw_pid == BP_NO_EXT_SW) ? rdpa_emac_none:(rdpa_emac)ext_sw_pid;
+    sys_init_cfg.runner_ext_sw_cfg.enabled = (ext_sw_pid == BP_NO_EXT_SW) ? 0 : 1;
+    sys_init_cfg.runner_ext_sw_cfg.type = rdpa_brcm_hdr_opcode_0;
+    sys_init_cfg.switching_mode = rdpa_switching_none;
+    sys_init_cfg.operation_mode = rdpa_method_fc;
+
+    rdpa_system_init_cfg_set(rdpa_system_attrs, &sys_init_cfg);
+
+    rc = bdmf_new_and_set(rdpa_system_drv(), NULL, rdpa_system_attrs, &rdpa_system_obj);
+    if (rc)
+    {
+        printk("%s %s Failed to create rdpa system object rc(%d)\n", __FILE__, __FUNCTION__, rc);
+        goto exit;
+    }
+
+    rc = rdpa_cpu_get(rdpa_cpu_host, &cpu);
+
+    /*CPU Interrupts are no longer automatically connected as part of CPU object
+     *creation. They need to be explicitly using below rdpa call.*/
+    rc = rc ? rc : rdpa_cpu_int_connect_set(cpu, 1 /*true*/);
+    if (rc < 0)
+    {
+        BDMF_TRACE_RET(BDMF_ERR_INTERNAL, "Failed to connect cpu interrupts\n");
+        goto exit;
+    }
+
+    rc = bdmf_new_and_set(rdpa_filter_drv(), NULL, rdpa_filter_attrs, &rdpa_filter_obj);
+    if (rc)
+        printk("%s %s Failed to create rdpa filter object rc(%d)\n", __FILE__, __FUNCTION__, rc);
+
+exit:
+    if (rc && rdpa_system_obj)
+        bdmf_destroy(rdpa_system_obj);
+    return rc;
+}
+
+#endif
 

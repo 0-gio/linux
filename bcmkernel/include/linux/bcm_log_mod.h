@@ -42,20 +42,9 @@ typedef enum {
 /* To support a new module, create a new log ID in bcmLogId_t,
    and a new entry in BCM_LOG_MODULE_INFO */
 
+
 typedef enum {
-    /*
-     * Start section
-     * These must be unchanged during patching to avoid binary release issues
-     */
     BCM_LOG_ID_LOG=0,
-    BCM_LOG_ID_BP3=1,
-    BCM_LOG_ID_CMDLIST=2,
-    BCM_LOG_ID_ARCHER=3,
-    /*
-     * End section
-     * These must be unchanged during patching to avoid binary release issues
-     */
-    
     BCM_LOG_ID_VLAN,
     BCM_LOG_ID_GPON,
     BCM_LOG_ID_PLOAM,
@@ -81,9 +70,10 @@ typedef enum {
     BCM_LOG_ID_PMD,
     BCM_LOG_ID_TM,
     BCM_LOG_ID_SPDSVC,
-    BCM_LOG_ID_TC,
     BCM_LOG_ID_MCAST,
     BCM_LOG_ID_DPI,
+    BCM_LOG_ID_CMDLIST,
+    BCM_LOG_ID_ARCHER,
     BCM_LOG_ID_TOD,
     BCM_LOG_ID_PON_PWM,
     BCM_LOG_ID_OPTICALDET,
@@ -91,20 +81,12 @@ typedef enum {
     BCM_LOG_ID_XPORT,
     BCM_LOG_ID_BCMLIBS_BIT_POOL,
     BCM_LOG_ID_MPM,
-    BCM_LOG_ID_FPI,
-    BCM_LOG_ID_HWF,
-    BCM_LOG_ID_BNL,
-    BCM_LOG_ID_SCORE,
-    BCM_LOG_ID_PCIE_PHY,
     BCM_LOG_ID_MAX
 } bcmLogId_t;
 
 #define BCM_LOG_MODULE_INFO                             \
     {                                                   \
         {.logId = BCM_LOG_ID_LOG, .name = "bcmlog", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
-        {.logId = BCM_LOG_ID_BP3, .name = "bp3", .logLevel = BCM_LOG_LEVEL_DEBUG}, \
-        {.logId = BCM_LOG_ID_CMDLIST, .name = "cmdlist", .logLevel = BCM_LOG_LEVEL_ERROR}, \
-        {.logId = BCM_LOG_ID_ARCHER, .name = "archer", .logLevel = BCM_LOG_LEVEL_ERROR}, \
         {.logId = BCM_LOG_ID_VLAN, .name = "vlan", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_GPON, .name = "gpon", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_PLOAM, .name = "ploam", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
@@ -115,7 +97,7 @@ typedef enum {
         {.logId = BCM_LOG_ID_OMCI, .name = "omci", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_I2C, .name = "i2c", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_ENET, .name = "enet", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
-        {.logId = BCM_LOG_ID_GPON_SERDES, .name = "ponserdes", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
+        {.logId = BCM_LOG_ID_GPON_SERDES, .name = "gponSerdes", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_AE, .name = "ae", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_XTM, .name = "xtm", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_IQ, .name = "iq", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
@@ -130,9 +112,10 @@ typedef enum {
         {.logId = BCM_LOG_ID_PMD, .name = "pmd", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_TM, .name = "tm", .logLevel = BCM_LOG_LEVEL_ERROR}, \
         {.logId = BCM_LOG_ID_SPDSVC, .name = "spdsvc", .logLevel = BCM_LOG_LEVEL_ERROR}, \
-        {.logId = BCM_LOG_ID_TC, .name = "tc", .logLevel = BCM_LOG_LEVEL_DEBUG}, \
         {.logId = BCM_LOG_ID_MCAST, .name = "mcast", .logLevel = BCM_LOG_LEVEL_ERROR}, \
         {.logId = BCM_LOG_ID_DPI, .name = "dpi", .logLevel = BCM_LOG_LEVEL_ERROR}, \
+        {.logId = BCM_LOG_ID_CMDLIST, .name = "cmdlist", .logLevel = BCM_LOG_LEVEL_ERROR}, \
+        {.logId = BCM_LOG_ID_ARCHER, .name = "archer", .logLevel = BCM_LOG_LEVEL_ERROR}, \
         {.logId = BCM_LOG_ID_TOD, .name = "tod", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_PON_PWM, .name = "pon_pwm", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_OPTICALDET, .name = "opticaldet", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
@@ -140,43 +123,13 @@ typedef enum {
         {.logId = BCM_LOG_ID_XPORT, .name = "xport", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_BCMLIBS_BIT_POOL, .name = "bitpool", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
         {.logId = BCM_LOG_ID_MPM, .name = "mpm", .logLevel = BCM_LOG_LEVEL_ERROR}, \
-        {.logId = BCM_LOG_ID_FPI, .name = "fpi", .logLevel = BCM_LOG_LEVEL_DEBUG}, \
-        {.logId = BCM_LOG_ID_HWF, .name = "hwf", .logLevel = BCM_LOG_LEVEL_DEBUG}, \
-        {.logId = BCM_LOG_ID_BNL, .name = "bnl", .logLevel = BCM_LOG_LEVEL_ERROR}, \
-        {.logId = BCM_LOG_ID_SCORE, .name = "score", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
-        {.logId = BCM_LOG_ID_PCIE_PHY, .name = "pcie_phy", .logLevel = BCM_LOG_LEVEL_NOTICE}, \
     }
 
 /* To support a new registered function,
  * create a new BCM_FUN_ID */
 
 typedef enum {
-    /*
-     * Start section
-     * These must be unchanged during patching to avoid binary release issues
-     */
-    BCM_FUN_ID_LICENSE_CHECK=0,
-    /* GDX hooks to read/write prepend header */
-    BCM_FUN_ID_HWACC_GDX_BIND=1,
-    BCM_FUN_ID_HWACC_GDX_UNBIND=2,
-    BCM_FUN_ID_PREPEND_FILL_BUF=3,
-    BCM_FUN_ID_PREPEND_FILL_INFO_FROM_BUF=4,
-    /* hooks for Crossbow CSPU offload */
-    BCM_FUN_ID_ARCHER_CRYPTO_PROGRAM_PARM=5,
-    BCM_FUN_ID_ARCHER_CRYPTO_STATS=6,
-    BCM_FUN_ID_ARCHER_CRYPTO_US_SEND=7,
-    BCM_FUN_ID_ARCHER_CRYPTO_OFFLOAD_BIND=8,
-    BCM_FUN_ID_ARCHER_CRYPTO_OFFLOAD_UNBIND=9,
-    BCM_FUN_ID_ARCHER_CRYPTO_TUNNEL_MAP=10,
-    BCM_FUN_ID_ARCHER_CRYPTO_SYNC_FORWARD=11,
-    /* Ethernet */
-    BCM_FUN_ID_ENET_PORT_ROLE_NOTIFY=12,
-    /*
-     * End section
-     * These must be unchanged during patching to avoid binary release issues
-     */
-    
-    BCM_FUN_ID_RESET_SWITCH,
+    BCM_FUN_ID_RESET_SWITCH=0,
     BCM_FUN_ID_ENET_LINK_CHG,
     BCM_FUN_ID_ENET_CHECK_SWITCH_LOCKUP,
     BCM_FUN_ID_ENET_GET_PORT_BUF_USAGE,
@@ -186,6 +139,8 @@ typedef enum {
     BCM_FUN_IN_ENET_CLEAR_ARL_ENTRY,
     BCM_FUN_ID_ENET_IS_WAN_PORT, /* Take Logical port number as argument */
     BCM_FUN_ID_ENET_IS_SWSWITCH_PORT,
+    BCM_FUN_ID_ENET_LAG_PORT_GET,
+    BCM_FUN_ID_ENET_PORT_ROLE_NOTIFY,
     BCM_FUN_ID_ENET_BOND_RX_PORT_MAP,
     BCM_FUN_ID_ENET_SYSPORT_CONFIG,
     BCM_FUN_ID_ENET_SYSPORT_QUEUE_MAP,
@@ -208,88 +163,20 @@ typedef enum {
     BCM_FUN_ID_ENET_IS_BONDED_LAN_WAN_PORT, /* Expects Logical port number as argument */
     BCM_FUN_ID_ENET_IS_DEV_IN_SLAVE_PATH, 
     BCM_FUN_ID_BOND_RX_HANDLER, 
+    /* DSL Runner Hooks */
+    BCM_FUN_ID_RUNNER_PREPEND,
     BCM_FUN_ID_TCPSPDTEST_CONNECT,
     /* Archer Hooks */
     BCM_FUN_ID_ARCHER_HOST_BIND,
     BCM_FUN_ID_ARCHER_XTMRT_BIND,
     BCM_FUN_ID_ARCHER_WFD_BIND,
     BCM_FUN_ID_ARCHER_WFD_CONFIG,
-    BCM_FUN_ID_ARCHER_WLAN_RX_REGISTER,
-    BCM_FUN_ID_ARCHER_WLAN_RX_SEND,
-    BCM_FUN_ID_ARCHER_WLAN_BIND,
-    BCM_FUN_ID_ARCHER_WLAN_UNBIND,
-    BCM_FUN_ID_ARCHER_WLAN_INT_RADIO_INDEX,
-    BCM_FUN_ID_ARCHER_DHD_BDMF_NEW_AND_SET,
-    BCM_FUN_ID_ARCHER_DHD_INIT_CFG_SET,
-    BCM_FUN_ID_ARCHER_DHD_FLUSH_SET,
-    BCM_FUN_ID_ARCHER_DHD_FLOW_RING_ENABLE_SET,
-    BCM_FUN_ID_ARCHER_DHD_FLOW_RING_UPDATE_SET,
-    BCM_FUN_ID_ARCHER_DHD_RX_POST_INIT,
-    BCM_FUN_ID_ARCHER_DHD_RX_POST_UNINIT,
-    BCM_FUN_ID_ARCHER_DHD_RX_POST_REINIT,
-    BCM_FUN_ID_ARCHER_DHD_CPU_GET,
-    BCM_FUN_ID_ARCHER_DHD_CPU_NUM_QUEUES_GET,
-    BCM_FUN_ID_ARCHER_DHD_CPU_RXQ_CFG_SET,
-    BCM_FUN_ID_ARCHER_DHD_CPU_RXQ_EMPTY,
-    BCM_FUN_ID_ARCHER_DHD_CPU_INDEX_GET,
-    BCM_FUN_ID_ARCHER_DHD_CPU_INT_ENABLE,
-    BCM_FUN_ID_ARCHER_DHD_CPU_INT_DISABLE,
-    BCM_FUN_ID_ARCHER_DHD_CPU_INT_CLEAR,
-    BCM_FUN_ID_ARCHER_DHD_WAKEUP_INFORMATION_GET,
-    BCM_FUN_ID_ARCHER_DHD_COMPLETE_RING_CREATE,
-    BCM_FUN_ID_ARCHER_DHD_COMPLETE_RING_DESTROY,
-    BCM_FUN_ID_ARCHER_DHD_SEND_PACKET_TO_DONGLE,
-    BCM_FUN_ID_ARCHER_DHD_CPU_PACKET_GET,
-    BCM_FUN_ID_ARCHER_DHD_COMPLETE_MESSAGE_GET,
-    BCM_FUN_ID_ARCHER_DHD_COMPLETE_WAKEUP,
-    BCM_FUN_ID_ARCHER_DHD_PCAP_PACKET_GET,
-    BCM_FUN_ID_ARCHER_DHD_PCAP_CFG_SET,
-    BCM_FUN_ID_ARCHER_DHD_BDMF_SYSB_RECYCLE,
-    BCM_FUN_ID_ARCHER_DHD_BDMF_SYSB_DATABUF_FREE,
-    BCM_FUN_ID_ARCHER_SCORE_QSTAT_DHD_WRITE,
-    BCM_FUN_ID_ARCHER_SCORE_QSTAT_DHD_NOTIFY,
     BCM_FUN_ID_VLAN_LOOKUP_DP,
     /* WLAN Hooks */
     BCM_FUN_ID_WLAN_QUERY_BRIDGEFDB,
     BCM_FUN_ID_WLAN_UPDATE_BRIDGEFDB,
-    BCM_FUN_ID_WLAN_PKTFWD_DEL_BY_MAC,
+    BCM_FUN_ID_WLAN_PKTC_DEL_BY_MAC,
     BCM_FUN_ID_SPDT_RNR_TRANSMIT,
-    BCM_FUN_ID_WMT_SCORE_BIN_CFG,
-    BCM_FUN_ID_WMT_SCORE_MONITOR_OPS,
-    /* hook for SPU offload session params */
-    BCM_FUN_ID_SPUOFFLOAD_SESSION_PARM,
-    BCM_FUN_ID_PMD_PRBS,
-    BCM_FUN_ID_WAN_SERDES_CONFIG,
-    BCM_FUN_ID_SEND_MESSAGE_TO_PON_DRV_TASK,
-    BCM_FUN_ID_WAN_SERDES_TYPE_GET,
-    BCM_FUN_ID_NETLINK_INVOKE_SERDES_JOB_WITH_OUTPUT,
-    BCM_FUN_ID_NETLINK_INVOKE_SERDES_JOB,
-    BCM_FUN_ID_EYESCOPE_MSG,
-    BCM_FUN_ID_SYNCE_ETH_LINK_CHANGE,
-    BCM_FUN_ID_WAN_SERDES_RESET_TXFIFO,
-    BCM_FUN_ID_WAN_SERDES_SYNC_LOSS,
-    BCM_FUN_ID_GPIO_REQUEST,
-    BCM_FUN_ID_GPIO_DIR_OUT,
-    BCM_FUN_ID_NCO_SW_HOLD_VAL_GET,
-    /* hook for SPU offload stats update */
-    BCM_FUN_ID_SPUOFFLOAD_STATS_UPDATE,
-    /* hooks for Flow Stats */
-    BCM_FUN_ID_FLOW_STAT_NF_UPDATE_SLOW,
-    /* hook for xPON */
-    BCM_FUN_ID_INIT_PON_MODULE,
-    /* SPU session cleanup */
-    BCM_FUN_ID_SPU_SESSION_DELETE,
-    BCM_FUN_ID_SPU_PREPEND_HDR,
-    BCM_FUN_ID_SPU_FPI_TUNNEL_CREATE,
-    BCM_FUN_ID_SPU_FPI_TUNNEL_REMAP,
-    BCM_FUN_ID_SPU_FPI_TUNNEL_DELETE,
-    /* packet telemetry related */
-    BCM_FUN_ID_PKT_TLM_HW_TS_GET,
-    BCM_FUN_ID_WAN_SERDES_BUS_GET,
-    /* SPU device change */
-    BCM_FUN_ID_SPU_DEV_MAP,
-    /* DPI QOS */
-    BCM_FUN_ID_GET_DPI_QOS,
     BCM_FUN_ID_MAX
 } bcmFunId_t;
 
@@ -351,29 +238,17 @@ typedef struct {
     uint8_t enable; /* enable/disable the clock */
 }BCM_CmfFfeClk_t;
 
-#define BCM_HW_ACCEL_PREPEND_SIZE_MAX  120  /* Changing the size of the prepend data buffer will require
-                                             recompiling the cmdlist driver files released as binary */
+#define BCM_RUNNER_PREPEND_SIZE_MAX  32 /* Increasing the size of the prepend data buffer will require
+                                           recompiling the pktrunner driver files released as binary */
 
 typedef struct {
     void *blog_p;      /* INPUT: Pointer to the Blog_t structure that triggered the Runner flow creation */
-    uint8_t data[BCM_HW_ACCEL_PREPEND_SIZE_MAX]; /* INPUT: The data that will be be prepended to all packets
+    uint8_t data[BCM_RUNNER_PREPEND_SIZE_MAX]; /* INPUT: The data that will be be prepended to all packets
                                                   forwarded by Runner that match the given Blog/Flow.
                                                   The data must be stored in NETWWORK BYTE ORDER */
-    unsigned int size; /* OUTPUT: Size of the prepend data, up to 120 bytes long.
+    unsigned int size; /* OUTPUT: Size of the prepend data, up to 32 bytes long.
                           When no data is to be prepended, specify size = 0 */
-    union
-    {
-        uint32_t flags_union;
-        struct
-        {
-            unsigned int extention_header_present : 1;
-            unsigned int g9111_header_present : 1;
-            unsigned int reserved       : 22;
-            unsigned int bcm_tag_action : 8;
-        };
-    };
-    uint32_t bcm_tag;
-} BCM_HwAccelPrepend_t;
+} BCM_runnerPrepend_t;
 
 typedef struct {
     unsigned int sysport;
@@ -391,7 +266,6 @@ typedef enum {
     BCM_ENET_SYSPORT_MODE_INTERNAL_BRCM_SW,
     BCM_ENET_SYSPORT_MODE_EXTERNAL_BRCM_SW,
     BCM_ENET_SYSPORT_MODE_STACKED_BRCM_SW,
-    BCM_ENET_SYSPORT_MODE_STACKED_VLAN_SW,
     BCM_ENET_SYSPORT_MODE_MAX
 } bcmSysport_Mode_t;
 
@@ -439,41 +313,6 @@ typedef struct {
     struct net_device *dev;
     int kbps;
 } bcmSysport_PhySpeed_t;
-
-typedef struct {
-	uint16_t enable;
-	uint8_t prbs_mode;
-}pmd_pbrs_param;
-
-typedef struct
-{
-    uint8_t *prepend_data;
-    void *blog_p;
-    int max_prep_size;
-}GDX_prepend_fill_args_t;
-
-typedef struct {
-    int initialized;
-    int (* gdx_acc_send_pkt)(void *arg_p);
-    int (* gdx_miss_pkt_handler_cb)(void *arg_p);
-    int (* gdx_fwd_pkt_prep_cb)(void);
-    int (* gdx_hit_pkt_handler_cb)(void *arg_p, uint32_t val32);
-    int (* gdx_fwd_pkt_done_cb)(void);
-} gdx_acc_bind_arg_t;
-
-typedef int (*bcm_score_qstat_wlan_func_t)(void *);
-extern bcm_score_qstat_wlan_func_t bcm_score_qstat_wlan_nic_func;
-extern bcm_score_qstat_wlan_func_t bcm_score_qstat_wlan_nic_set_egress_ts;
-
-typedef struct {
-    /* inputs */
-    uint8_t dpi_queue;
-    void *rx_dev_p;
-    /* input/output */
-    uint32_t queue_id;
-    /* output */
-    uint8_t is_service_queue;
-} BCM_DPI_t;
 
 #endif /* _BCM_LOG_MODULES_ */
 

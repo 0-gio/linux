@@ -6,7 +6,7 @@
 #define SP_MAX_PATH_LEN 4096
 #define sp_debug_print(                                                        \
 	format,                                                                \
-	arg...) // printk(KERN_ERR "[%s/%d] " format, __func__, __LINE__, ##arg)
+	arg...) // pr_err("[%s/%d] " format, __func__, __LINE__, ##arg)
 
 /*
  * add_simple_proc_file creates a simple procfile:

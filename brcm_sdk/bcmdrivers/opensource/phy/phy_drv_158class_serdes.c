@@ -32,143 +32,6 @@
  *      Author: li.xu@broadcom.com
  */
 
-#include "phy_drv.h"
-
-typedef struct WanTopRegs {
-	uint32_t WAN_TOP_SCRATCH;//0x80144000
-	uint32_t WAN_TOP_RESET;//0x80144004
-#define WAN_TOP_OUT_RESET (1<<0)
-	uint32_t GPON_GEARBOX_0;//0x80144008
-	uint32_t GPON_PATTERN_CFG1;//0x8014400c
-	uint32_t GPON_PATTERN_CFG2;//0x80144010
-	uint32_t GPON_GEARBOX_2;//0x80144014
-	uint32_t EARLY_TXEN;//0x80144018
-	uint32_t WAN_TOP_RESCAL_CFG;//0x8014401c
-#define RESCAL_RSTB_SHIFT           15
-#define RESCAL_RSTB                 (0x1<<RESCAL_RSTB_SHIFT)
-#define RESCAL_PWRDN_SHIFT          13
-#define RESCAL_PWRDN                (0x1<<RESCAL_PWRDN_SHIFT)
-	uint32_t WAN_TOP_RESCAL_STATUS_0;//0x80144020
-#define RESCAL_DONE_SHIFT           26
-#define RESCAL_DONE                 (0x1<<RESCAL_DONE_SHIFT)
-	uint32_t WAN_TOP_RESCAL_STATUS_1;//0x80144024
-	uint32_t WAN_TOP_MISC_0;//0x80144028
-	uint32_t WAN_TOP_MISC_1;//0x8014402c
-	uint32_t WAN_TOP_MISC_2;//0x80144030
-	uint32_t WAN_TOP_MISC_3;//0x80144034
-	uint32_t WAN_SERDES_PLL_CTL;//0x80144038
-	uint32_t WAN_SERDES_TEMP_CTL;//0x8014403c
-	uint32_t WAN_SERDES_PRAM_CTL;//0x80144040
-	uint32_t WAN_SERDES_PRAM_CTL_2;//0x80144044
-	uint32_t WAN_SERDES_PRAM_CTL_3;//0x80144048
-	uint32_t WAN_TOP_PMI_LP_0;//0x8014404c
-#define PMI_LP0_SERDES_WR  0x03
-#define PMI_LP0_SERDES_RD  0x02
-#define PMI_LP0_PCS_WR     0x05
-#define PMI_LP0_PCS_RD     0x04
-	uint32_t WAN_TOP_PMI_LP_1;//0x80144050
-	uint32_t WAN_TOP_PMI_LP_2;//0x80144054
-	uint32_t WAN_TOP_PMI_LP_3;//0x80144058
-	uint32_t WAN_TOP_PMI_LP_4;//0x8014405c
-#define PMI_LP3or4_PCS_PMI_LP_ERR (1<<17)
-#define PMI_LP3or4_PCS_PMI_LP_ACK (1<<16)
-#define PMI_LP3or4_PCS_PMI_LP_DATA_MASK (0xffff)
-
-	uint32_t WAN_TOP_TOD_CONFIG_0;//0x80144060
-	uint32_t WAN_TOP_TOD_CONFIG_1;//0x80144064
-	uint32_t WAN_TOP_TOD_CONFIG_2;//0x80144068
-	uint32_t WAN_TOP_TOD_CONFIG_3;//0x8014406c
-	uint32_t WAN_TOP_TOD_CONFIG_4;//0x80144070
-	uint32_t WAN_TOP_TOD_CONFIG_5;//0x80144074
-	uint32_t WAN_TOD_TS48_MSB;//0x80144078
-	uint32_t WAN_TOD_TS48_LSB;//0x8014407c
-	uint32_t WAN_TOD_TS64_MSB;//0x80144080
-	uint32_t WAN_TOD_TS64_LSB;//0x80144084
-	uint32_t WAN_TOP_TOD_STATUS_0;//0x80144088
-	uint32_t WAN_TOP_TOD_STATUS_1;//0x8014408c
-	uint32_t WAN_TOP_SERDES_STATUS;//0x80144090
-	uint32_t WAN_TOP_GPON_GEARBOX_STATUS;//0x80144094
-	uint32_t WAN_INT_STATUS;//0x80144098
-	uint32_t WAN_INT_MASK;//0x8014409c
-	uint32_t WAN_CLK_DEJITTER_SAMPLING_CTL_0;//0x801440a0
-	uint32_t WAN_CLK_DEJITTER_SAMPLING_CTL_1;//0x801440a4
-	uint32_t WAN_CLK_SAMPLE_COUNTER;//0x801440a8
-	uint32_t WAN_SYNCE_PLL_CONFIG;//0x801440ac
-	uint32_t WAN_TOP_GPON_GEARBOX_PRBS_CONTROL_0;//0x801440b0
-	uint32_t WAN_TOP_OSR_CONTROL;//0x801440b4
-	uint32_t WAN_TOP_GPON_GEARBOX_PRBS_CONTROL_1;//0x801440b8
-	uint32_t WAN_TOP_GPON_GEARBOX_PRBS_STATUS_0;//0x801440bc
-	uint32_t WAN_TOP_GPON_GEARBOX_PRBS_STATUS_1;//0x801440c0
-	uint32_t WAN_TOP_AE_GEARBOX_CONTROL_0;//0x801440c4
-#define VREG_CFG_VREG_CLK_BYPASS_SHIFT 9
-#define VREG_CFG_VREG_CLK_BYPASS_MASK (0x1 << VREG_CFG_VREG_CLK_BYPASS_SHIFT)
-#define VREG_CFG_VREG_CLK_SRC_SHIFT 8
-#define VREG_CFG_VREG_CLK_SRC_MASK (0x1 << VREG_CFG_VREG_CLK_SRC_SHIFT)
-#define VREG_CFG_VREG_DIV_SHIFT 0
-#define VREG_CFG_VREG_DIV_MASK (0xff << VREG_CFG_VREG_DIV_SHIFT)
-	uint32_t WAN_VOLTAGE_REGULATOR_DIVIDER;//0x801440c8
-	uint32_t WAN_CLOCK_SYNC_CONFIG;//0x801440cc
-	uint32_t WAN_AEPCS_IEEE_REGID;//0x801440d0
-	uint32_t WAN_TOP_FORCE_LBE_CONTROL;//0x801440d4
-        #define LBE_CFG_FORCE_LBE           (0x1<<0)
-        #define LBE_CFG_FORCE_LBE_VALUE     (0x1<<1)
-        #define LBE_CFG_FORCE_LBE_OE        (0x1<<2)
-        #define LBE_CFG_FORCE_LBE_OE_VALUE  (0x1<<3)
-	uint32_t NGPON_GEARBOX_RX_CTL_0;//0x801440d8
-	uint32_t NGPON_GEARBOX_RX_CTL_1;//0x801440dc
-	uint32_t NGPON_GEARBOX_RX_CTL_2;//0x801440e0
-	uint32_t NGPON_GEARBOX_RX_CTL_3;//0x801440e4
-	uint32_t NGPON_GEARBOX_TX_CTL;//0x801440e8
-	uint32_t NGPON_GEARBOX_STATUS;//0x801440ec
-	uint32_t EPON_10G_GEARBOX;//0x801440f0
-	uint32_t WAN_TOP_MISC_4;//0x801440f4
-	uint32_t WAN_TOP_STATUS;//0x801440f8
-}WanTopRegs;
-
-#define WAN_TOP         ((volatile WanTopRegs * const) serdes_base)
-
-static void __iomem *serdes_base;
-
-int dsl_xgae_lbe_op(phy_dev_t *phy_dev, int enable);
-
-static int serdes_probe(dt_device_t *pdev)
-{
-    int ret;
-
-    serdes_base = dt_dev_remap(pdev, 0);
-    if (IS_ERR(serdes_base))
-    {
-        ret = PTR_ERR(serdes_base);
-        serdes_base = NULL;
-        dev_err(&pdev->dev, "Missing serdes_base entry\n");
-        goto Exit;
-    }
-
-    dev_dbg(&pdev->dev, "serdes_base=0x%p\n", serdes_base);
-    dev_info(&pdev->dev, "registered\n");
-
-    return 0;
-
-Exit:
-    return ret;
-}
-
-static const struct of_device_id of_platform_table[] = {
-    { .compatible = "brcm,serdes158" },
-    { /* end of list */ },
-};
-
-static struct platform_driver of_platform_driver = {
-    .driver = {
-        .name = "brcm-serdes158",
-        .of_match_table = of_platform_table,
-    },
-    .probe = serdes_probe,
-};
-module_platform_driver(of_platform_driver);
-
-
-
 /*
  * Phy drivers for 10G Active Ethernet Serdes
  */
@@ -194,16 +57,8 @@ enum {eSPEED_1_1, eSPEED_10_10, eSPEED_5_5, eSPEED_2_1,
 #define SERDES_0                     0
 #define SERDES_1                     1
 
-#define DEVID(x)    ((x)<<27)
-#define DEVID_0     DEVID(0)
-#define DEVID_1     DEVID(1)
-#define DEVID_2     DEVID(2)
-#define DEVID_3     DEVID(3)
-#define DEVID_4     DEVID(4)
-#define DEVID_5     DEVID(5)
-#define DEVID_6     DEVID(6)
-#define DEVID_7     DEVID(7)
-
+#define DEVID_0                      0x00000000
+#define DEVID_1                      0x08000000
 #define PLL_0                        0x00000000
 #define PLL_1                        0x01000000
 #define LANE_0                       0x00000000
@@ -497,8 +352,6 @@ enum {eSPEED_1_1, eSPEED_10_10, eSPEED_5_5, eSPEED_2_1,
 #define SerdesDigital_Control1000X1 0x8300
     #define SerdesDigital_SgmiiMasterMode (1<<5)
     #define SerdesDigital_SgmiiAutoMode (1<<4)
-    #define SerdesDigital_InvertSigDet  (1<<3)
-    #define SerdesDigital_SigDetEn      (1<<2)
     #define SerdesDigital_FibreSgmiiModeFibre (1<<0)
 #define SerdesDigital_Control1000X2 0x8301
     #define SerdesDigital_AutoNegoFastTimer (1<<6)
@@ -543,7 +396,7 @@ enum {eSPEED_1_1, eSPEED_10_10, eSPEED_5_5, eSPEED_2_1,
     (v) = (v) & PMI_LP3or4_PCS_PMI_LP_DATA_MASK; \
 } while(0)
 
-static inline uint32_t _writeXgaeSerdesReg(uint32_t pcs, uint32_t addr, uint32_t value, uint32_t mask) /* mask: 0 valid */
+static inline uint32_t _writeXgaeSerdesReg(uint32_t pcs, uint32_t addr, uint32_t value, uint32_t mask)
 {
     uint32_t ret;
     REG_WRITE_32(&WAN_TOP->WAN_TOP_PMI_LP_1, addr);
@@ -553,12 +406,6 @@ static inline uint32_t _writeXgaeSerdesReg(uint32_t pcs, uint32_t addr, uint32_t
     REG_WRITE_32(&WAN_TOP->WAN_TOP_PMI_LP_0, 0x0);
     udelay(5);
     return 0;
-}
-
-static inline uint32_t writeIEEESpace(phy_dev_t *phy_dev, int devid, int reg, int value, int mask) /* mask: 1 valid */
-{
-    int pcs = devid != 1; 
-    return _writeXgaeSerdesReg(pcs, DEVID(devid)|reg, value, (~mask)&0xffff);
 }
 
 #define writeXgaeSerdesReg(addr, val) _writeXgaeSerdesReg(0, addr, ((val)>>16)&0xffff, (val)&0xffff)
@@ -579,14 +426,6 @@ static inline int _readXgaeSerdesReg(uint32_t pcs, uint32_t addr, uint32_t *val)
     REG_WRITE_32(&WAN_TOP->WAN_TOP_PMI_LP_0, 0x0);
     udelay(5);
     return 0;
-}
-
-static inline uint32_t readIEEESpace(phy_dev_t *phy_dev, int devid, int reg, int *val)
-{
-    int pcs = devid != 1; 
-    int ret;
-    ret = _readXgaeSerdesReg(pcs, DEVID(devid)|reg, val);
-    return ret;
 }
 
 static inline uint32_t rd_xgae_serdes_reg(int serdes_inst, uint32_t addr)
@@ -613,21 +452,32 @@ static inline int rd_ver_xgae_serdes_reg (uint32_t serdes_inst, uint32_t addr, u
 
 #define error_log printk
 
+#define wr_xgae_serdes_reg(serdes_inst, addr, wr_data, mask_data) \
+    _writeXgaeSerdesReg(serdes_inst==SERDES_1, addr, wr_data, mask_data)
+
 #define set_mask_read_data(d) udelay(1000)
 #define clr_mask_read_data() udelay(1000)
 static int xgae_wan_top_init(phy_dev_t *phy_dev);
 
-int dsl_xgae_lbe_op(phy_dev_t *phy_dev, int enable)
+void dsl_xgae_lbe_op(phy_dev_t *phy_dev, laser_op_t lbe_op)
 {
     int val;
 
-    if (enable)
-        val = LBE_CFG_FORCE_LBE|LBE_CFG_FORCE_LBE_OE|LBE_CFG_FORCE_LBE_OE_VALUE;
-    else
-        val = LBE_CFG_FORCE_LBE|LBE_CFG_FORCE_LBE_VALUE|LBE_CFG_FORCE_LBE_OE|LBE_CFG_FORCE_LBE_OE_VALUE;
-
+    switch (lbe_op) {
+        case LASER_FLOAT:
+            val = 0;
+            break;
+        case LASER_ON:
+            val = LBE_CFG_FORCE_LBE|LBE_CFG_FORCE_LBE_OE|LBE_CFG_FORCE_LBE_OE_VALUE;
+            break;
+        case LASER_OFF:
+            val = LBE_CFG_FORCE_LBE|LBE_CFG_FORCE_LBE_VALUE|LBE_CFG_FORCE_LBE_OE|LBE_CFG_FORCE_LBE_OE_VALUE;
+            break;
+        default:
+            printk("Unknown lbe_op %d\n", lbe_op);
+            val = 0;
+    }
     REG_WRITE_32(&WAN_TOP->WAN_TOP_FORCE_LBE_CONTROL, val);
-    return 0;
 }
 
 static inline void xgae_pll_powerdown_reset(phy_dev_t *phy_dev, int rx_pll, int tx_pll)
@@ -887,8 +737,6 @@ static int serdes_power_op(phy_dev_t *phy_dev, int power_level)
     _serdes_power_op(phy_dev, power_level);
     if (power_level == SERDES_POWER_UP)
         rc =  _dsl_xgae_speed_set(phy_dev, phy_serdes->current_speed, phy_dev->duplex, 1);
-    else
-        phy_serdes->laser_enable = 0;
 
     return rc;
 }
@@ -926,7 +774,7 @@ static int serdes_enable(phy_dev_t *phy_dev, int serdes_rate_mode)
     //reg_model.wan_top_reg_blk.wan_top_misc_0_reg
     wr_data = 0x00000000;
     wr_data = (wr_data | ((0x00000000 & 0x0000ffff) << 16)); // cr_xgwan_top_wan_misc_pmd_lane_mode.set(0);
-    wr_data = (wr_data | ((phy_dev->addr & 0x0000001f) << 06)); // cr_xgwan_top_wan_misc_onu2g_phya.set(phy_dev->addr);
+    wr_data = (wr_data | ((0x00000000 & 0x0000001f) << 06)); // cr_xgwan_top_wan_misc_onu2g_phya.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 05)); // cr_xgwan_top_wan_misc_epon_tx_fifo_off_ld.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 04)); // cr_xgwan_top_wan_misc_mdio_fast_mode.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 03)); // cr_xgwan_top_wan_misc_mdio_mode.set(0);
@@ -1154,10 +1002,6 @@ static int phy_speed_to_serdes_speed(phy_dev_t *phy_dev)
         default:
             return -1;
     }
-
-    if (phy_dev->configured_an_enable != PHY_CFG_AN_AUTO)
-        phy_dev->an_enabled = phy_dev->configured_an_enable == PHY_CFG_AN_ON;
-    
     return 0;
 }
 
@@ -1167,8 +1011,6 @@ static int silent_start_light_detected(phy_dev_t *phy_dev)
     int val;
     int rc = 0;
 
-    /* Read twice to clear latch */
-    readXgaePcsReg(DEVID_0 | LANE_0 | XGXSBLK4_xgxsStatus1, &val);
     readXgaePcsReg(DEVID_0 | LANE_0 | XGXSBLK4_xgxsStatus1, &val);
     /* Don't set link status yet, but just qualify silent start light here,
         since we have much more complicate filtering to qualify a real link up */
@@ -1209,7 +1051,6 @@ static int silent_start_light_detected(phy_dev_t *phy_dev)
 static int _dsl_xgae_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex_t duplex, int force)
 {
     phy_serdes_t *phy_serdes = phy_dev->priv;
-    phy_dev_t *phy_i2c = phy_dev->cascade_next;
     int rc = 0;
     int prbs_type = -1;
 
@@ -1265,9 +1106,8 @@ static int _dsl_xgae_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex
     phy_serdes->serdes_rate_mode = eFULL_RATE;
     phy_serdes->sgmii_an_status = 0;
     if (phy_serdes->sfp_module_type == SFP_FIXED_PHY &&
-            speed == PHY_SPEED_1000 &&
-        phy_dev->current_inter_phy_type == INTER_PHY_TYPE_SGMII)
-        phy_dev->current_inter_phy_type = INTER_PHY_TYPE_1000BASE_X;
+            speed == PHY_SPEED_100)
+        phy_dev->current_inter_phy_type = INTER_PHY_TYPE_SGMII;
 
     if(phy_speed_to_serdes_speed(phy_dev)) {
         rc = -1;
@@ -1532,7 +1372,7 @@ static int _dsl_xgae_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex
     //reg_model.wan_top_reg_blk.wan_top_misc_0_reg
     wr_data = 0x00000000;
     wr_data = (wr_data | ((0x00000000 & 0x0000ffff) << 16)); // cr_xgwan_top_wan_misc_pmd_lane_mode.set(0);
-    wr_data = (wr_data | ((phy_dev->addr & 0x0000001f) << 06)); // cr_xgwan_top_wan_misc_onu2g_phya.set(phy_dev->addr);
+    wr_data = (wr_data | ((0x00000000 & 0x0000001f) << 06)); // cr_xgwan_top_wan_misc_onu2g_phya.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 05)); // cr_xgwan_top_wan_misc_epon_tx_fifo_off_ld.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 04)); // cr_xgwan_top_wan_misc_mdio_fast_mode.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 03)); // cr_xgwan_top_wan_misc_mdio_mode.set(0);
@@ -2864,10 +2704,8 @@ static int _dsl_xgae_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex
 
         // Set SGMII mode for Copper SFP module no greater than 1G speed
         rd_data = rd_xgae_serdes_reg(SERDES_1, (DEVID_0 | LANE_BRDCST | SerdesDigital_Control1000X1));
-        rd_data &= ~(SerdesDigital_FibreSgmiiModeFibre|SerdesDigital_SigDetEn|SerdesDigital_InvertSigDet);
+        rd_data &= ~(SerdesDigital_FibreSgmiiModeFibre);
         rd_data |= SerdesDigital_SgmiiMasterMode;
-        if (phy_i2c && (phy_i2c->flag & PHY_FLAG_COPPER_CONFIGURABLE_SFP_TYPE)) // SGMII SFP_COPPER
-            rd_data |= SerdesDigital_SigDetEn|SerdesDigital_InvertSigDet;
         //rd_data |= SerdesDigital_SgmiiAutoMode;
         rd_data &= ~SerdesDigital_SgmiiAutoMode;
         wr_xgae_serdes_reg(SERDES_1, (DEVID_0 | LANE_BRDCST | SerdesDigital_Control1000X1), rd_data, ~(0xffff));
@@ -2925,7 +2763,6 @@ static int _dsl_xgae_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex
     else {
         /* Set Fibre Mode */
         rd_data = rd_xgae_serdes_reg(SERDES_1, (DEVID_0 | LANE_BRDCST | SerdesDigital_Control1000X1));
-        rd_data &= ~(SerdesDigital_SigDetEn|SerdesDigital_InvertSigDet);
         rd_data |= SerdesDigital_FibreSgmiiModeFibre;
         wr_xgae_serdes_reg(SERDES_1, (DEVID_0 | LANE_BRDCST | SerdesDigital_Control1000X1), rd_data, ~(0xffff));
 
@@ -3048,9 +2885,6 @@ ret:
         *serdes_status = SERDES_PCS_CONFIGURED;
         msleep(50);
     }
-        
-    _writeXgaeSerdesReg(1, DEVID_7 | 0x0010, 
-            phy_serdes->adv_caps & (PHY_CAP_PAUSE|PHY_CAP_PAUSE_ASYM), (~(PHY_CAP_PAUSE|PHY_CAP_PAUSE_ASYM))&0xffff);
     return rc;
 }
 
@@ -3080,7 +2914,7 @@ static int xgae_wan_top_init(phy_dev_t *phy_dev)
     //reg_model.wan_top_reg_blk.wan_top_misc_0_reg
     wr_data = 0x00000000;
     wr_data = (wr_data | ((0x00000000 & 0x0000ffff) << 16)); // cr_xgwan_top_wan_misc_pmd_lane_mode.set(0);
-    wr_data = (wr_data | ((phy_dev->addr & 0x0000001f) << 06)); // cr_xgwan_top_wan_misc_onu2g_phya.set(phy_dev->addr);
+    wr_data = (wr_data | ((0x00000000 & 0x0000001f) << 06)); // cr_xgwan_top_wan_misc_onu2g_phya.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 05)); // cr_xgwan_top_wan_misc_epon_tx_fifo_off_ld.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 04)); // cr_xgwan_top_wan_misc_mdio_fast_mode.set(0);
     wr_data = (wr_data | ((0x00000000 & 0x00000001) << 03)); // cr_xgwan_top_wan_misc_mdio_mode.set(0);
@@ -3239,11 +3073,23 @@ static int xgae_wan_top_init(phy_dev_t *phy_dev)
     return error_cnt;
 }
 
+static int xgae_gpio_init(phy_dev_t *phy_dev)
+{
+    bcm_i2c_optics_tx_control(BCM_I2C_OPTICS_ENABLE);
+
+    return 0;
+}
+
+#if 0
+#define SILENT_START_ENABLED
+#endif
+
 static void dsl_xgae_serdes_link_stats(phy_dev_t *phy_dev);
 static phy_serdes_t serdes_158class[] =
 {
     {
         .phy_type = PHY_TYPE_158CLASS_SERDES,
+        .bp_intf_type = BP_INTF_TYPE_xPON,
         .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_10000|PHY_CAP_5000|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL,
         .inter_phy_types = INTER_PHY_TYPES_S0F1K2K5R10R_M,
         .link_stats = dsl_xgae_serdes_link_stats,
@@ -3256,9 +3102,23 @@ static phy_serdes_t serdes_158class[] =
         .light_detected = dsl_xgae_light_detected,
         .silent_start_light_detected = silent_start_light_detected,
         .power_set = serdes_power_op,
-        .laser_op = dsl_xgae_lbe_op,
+        .lbe_op = dsl_xgae_lbe_op,
+#if defined(SILENT_START_ENABLED)
+        .silent_start_enabled = 1,
+#endif
     }
 };
+
+extern int kerSysScratchPadGet(char *tokName, char *tokBuf, int tokLen);
+static int scratchpad_get(char *key, char **str)
+{
+    static char buf[256];
+    *str = 0;
+    if (kerSysScratchPadGet(key, buf, sizeof(buf)) <= 0)
+        return -1;
+    *str = buf;
+    return 0;
+}
 
 static int phy_drv_serdes_158class_init_lock(phy_dev_t *phy_dev)
 {
@@ -3275,6 +3135,15 @@ static int phy_drv_serdes_158class_init_lock(phy_dev_t *phy_dev)
     phy_serdes->phy_dev = phy_dev;
     phy_serdes->priv = serdes_status;
     printk("\n\n10G Active Ethernet Initialization Started\n");
+    xgae_gpio_init(phy_dev);
+
+#if !defined(SILENT_START_ENABLED)
+    {
+        char *str = 0;
+        if (scratchpad_get("silent-start", &str) == 0 && !strcmp(str, "enable"))
+            phy_serdes->silent_start_enabled = 1;
+    }
+#endif
 
     phy_dsl_serdes_init(phy_dev);
     phy_serdes->inited = 1;
@@ -3310,15 +3179,7 @@ static void dsl_xgae_serdes_link_stats(phy_dev_t *phy_dev)
 
     if (phy_dev->current_inter_phy_type == INTER_PHY_TYPE_SGMII) {
         if (!phy_dev->an_enabled)
-        {
-            /* Read twice to clear latch */
-            readXgaePcsReg(DEVID_0 | LANE_0 | XGXSBLK4_xgxsStatus1, &val);
-            readXgaePcsReg(DEVID_0 | LANE_0 | XGXSBLK4_xgxsStatus1, &val);
-            phy_dev->link = (val & XgxsStatus1_LinkStat) > 0;
-            phy_dev->speed = phy_serdes->current_speed;
-            phy_dev->duplex = PHY_DUPLEX_FULL;
             goto end;
-        }
 
         reg5 = rd_xgae_serdes_reg(SERDES_1, (DEVID_0 | LANE_BRDCST | ieee5Blk_AnLinkParterAbi));
         phy_dev->link = (reg5 & ieee5_SgmiiLink) > 0;
@@ -3391,8 +3252,6 @@ static void dsl_xgae_serdes_link_stats(phy_dev_t *phy_dev)
         goto end;
     }
     else {
-        /* Read twice to clear latch */
-        readXgaePcsReg(DEVID_0 | LANE_0 | XGXSBLK4_xgxsStatus1, &val);
         readXgaePcsReg(DEVID_0 | LANE_0 | XGXSBLK4_xgxsStatus1, &val);
         phy_dev->link = (val & XgxsStatus1_LinkStat) > 0;
 
@@ -3454,55 +3313,33 @@ end:
 
 static int dsl_xgae_priv_fun_lock(phy_dev_t *phy_dev, int op_code, va_list ap)
 {
-    int reg;
+    int reg = va_arg(ap, int);
     int val;
     uint32_t *valp;
     int ret = 0;
     mutex_lock(&serdes_mutex);
 
-    if ((op_code == SERDES_OP_RD_PMD ||
-            op_code == SERDES_OP_WR_PMD ||
-            op_code == SERDES_OP_RD_PCS ||
-            op_code == SERDES_OP_WR_PCS ||
-            op_code == PHY_OP_RD_MDIO ||
-            op_code == PHY_OP_WR_MDIO) &&
-            (ret = dsl_serdes_check_power(phy_dev)))
+    if ((ret = dsl_serdes_check_power(phy_dev)))
         goto end;
 
     switch(op_code)
     {
         case SERDES_OP_RD_PMD:
-            reg = va_arg(ap, int);
             valp = va_arg(ap, uint32_t *);
             ret += readXgaeSerdesReg(reg, valp);
             break;
         case SERDES_OP_WR_PMD:
-            reg = va_arg(ap, int);
             val = va_arg(ap, int);
             ret += writeXgaeSerdesReg(reg, val);
             break;
         case SERDES_OP_RD_PCS:
-            reg = va_arg(ap, int);
             valp = va_arg(ap, uint32_t *);
             ret += readXgaePcsReg(reg, valp);
             break;
         case SERDES_OP_WR_PCS:
-            reg = va_arg(ap, int);
             val = va_arg(ap, int);
             ret += writeXgaePcsReg(reg, val);
             break;
-        case PHY_OP_RD_MDIO:
-            reg = va_arg(ap, int);
-            valp = va_arg(ap, uint32_t *);
-            ret += readIEEESpace(phy_dev, (reg>>16)&0xffff, reg&0xffff, valp);
-            break;
-        case PHY_OP_WR_MDIO:
-            reg = va_arg(ap, int);
-            val = va_arg(ap, int);
-            ret += writeIEEESpace(phy_dev, (reg>>16)&0xffff, reg&0xffff, val, 0xffff);
-            break;
-        default:
-            ret = dsl_serdes_priv_fun(phy_dev, op_code, ap);
     }
 
 end:
@@ -3511,6 +3348,11 @@ end:
 }
 
 extern int ephy_leds_init(void *leds_info);
+
+static int _phy_leds_init(phy_dev_t *phy_dev, void *leds_info)
+{
+    return ephy_leds_init(leds_info);
+}
 
 phy_drv_t phy_drv_serdes_158class =
 {
@@ -3522,18 +3364,16 @@ phy_drv_t phy_drv_serdes_158class =
     .speed_set = dsl_serdes_cfg_speed_set_lock,
     .caps_get = dsl_serdes_caps_get,
     //.isolate_phy = phy_xgae_isolate_phy,
-    .config_speed_get = dsl_serdes_speed_get,
+    .config_speed_get = dsl_serdes_speed_get_lock,
     .priv_fun = dsl_xgae_priv_fun_lock,
     .power_set = phy_dsl_serdes_power_set_lock,
     .power_get = phy_dsl_serdes_power_get,
     .inter_phy_types_get = dsl_serdes_inter_phy_types_get,
     .get_phy_name = dsl_serdes_get_phy_name,
-    .leds_init = dsl_phy_leds_init,	
+    .leds_init = _phy_leds_init,
     .silent_start_get = phy_dev_sltstt_get,
-    .silent_start_set = phy_dev_sltstt_set_lock,
-    .dev_add = phy_dsl_serdes_dev_add_lock,
+    .silent_start_set = phy_dev_sltstt_set,
     .dt_priv = phy_dsl_serdes_dt_priv,
-    .configured_inter_phy_speed_type_set = dsl_serdes_cfg_speed_mode_set_lock,
 
     .name = "10GAE",
 };

@@ -31,48 +31,57 @@ written consent.
 #include "pmc_sdhci.h"
 #include "BPCM.h"
 #include "board.h"
-#include <asm/div64.h>
 
 typedef struct {
+    uint64_t freq;
     uint32_t pll_addr;
     uint32_t ch;
     uint32_t offset;
-} SDHCI_PLL_MAP;
+    uint16_t mdiv;
+} SDHCI_FREQ_MAP;
 
-static SDHCI_PLL_MAP pll_map =  
+
+static SDHCI_FREQ_MAP freq_map[] = { 
 #if defined(CONFIG_BCM963146)
-	{PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg)};
-#elif defined(CONFIG_BCM94912) 
-	{PMB_ADDR_BIU_PLL,5,PLLBPCMRegOffset(ch45_cfg)}; 
-#elif defined(CONFIG_BCM96813)
-	{PMB_ADDR_BIU_PLL,5,PLLBPCMRegOffset(ch45_cfg)};
-#elif defined(CONFIG_BCM96756)
-	{PMB_ADDR_BIU_PLL,4,PLLBPCMRegOffset(ch45_cfg)};
-#elif defined(CONFIG_BCM96888)
-	{PMB_ADDR_SYSPLL,3,PLLBPCMRegOffset(ch23_cfg)};
-#elif defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766)  || defined(CONFIG_BCM96764) 
-	{PMB_ADDR_SYSPLL,3,SYSPLLBPCMRegOffset(ch23_cfg)};
-#else 
-	{0,0,0}; 
-#endif
+	{100000000,PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg),0x32}, // 100Mhz
+	{125000000,PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg),0x28}, // 125Mhz
+	{147000000,PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg),0x22}, // 147Mhz
+	{180000000,PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg),0x1c}, // 178Mhz
+	{185000000,PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg),0x1b}, // 185Mhz
+	{200000000,PMB_ADDR_RDPPLL,1,RDPPLLBPCMRegOffset(ch01_cfg),0x19}, // 200Mhz
+#endif 
+#if defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+	{100000000,PMB_ADDR_BIU_PLL,5,PLLBPCMRegOffset(ch45_cfg),0x28}, // 100Mhz
+	{160000000,PMB_ADDR_BIU_PLL,5,PLLBPCMRegOffset(ch45_cfg),0x19}, // 160Mhz
+	{180000000,PMB_ADDR_BIU_PLL,5,PLLBPCMRegOffset(ch45_cfg),0x16}, // 180Mhz
+	{200000000,PMB_ADDR_BIU_PLL,5,PLLBPCMRegOffset(ch45_cfg),0x14}, // 200Mhz
+#endif 
+	{0,0,0,0} 
+	};
 
-int pmc_sdhci_set_base_clk( uint32_t pll_base_clk, uint32_t sdhci_base_clk )
+
+int pmc_sdhci_set_base_clk( uint64_t freq )
 {
 	int ret = -1;
-	uint32_t mdiv;
+	SDHCI_FREQ_MAP * pll_freq_map = &freq_map[0];
 	
-	printk("%s: PLL pll_baseclk_mhz freq: %uMhz\n", __FUNCTION__, pll_base_clk);
-	if( pll_base_clk && sdhci_base_clk )
+	while( pll_freq_map->freq )
 	{
-		/* calculate divisor value */
-		mdiv = pll_base_clk/sdhci_base_clk;
-		printk("%s: Setting sdhci base clock freq to: %uMhz, mdiv: %u\n", 
-			__FUNCTION__, sdhci_base_clk, mdiv);
-		ret = pll_ch_freq_set_offs(pll_map.pll_addr, 
-			pll_map.ch, 
-			mdiv,
-			pll_map.offset); 
+		if( pll_freq_map->freq == freq )
+		{
+			printk("%s: Setting sdhci base clock freq to: %llu\n", __FUNCTION__, freq);
+			ret = pll_ch_freq_set_offs(pll_freq_map->pll_addr, 
+				pll_freq_map->ch, 
+				pll_freq_map->mdiv,
+				pll_freq_map->offset); 
+#ifndef CONFIG_BRCM_QEMU
+			kerSysSetSdhciBaseClkSrc(1);
+#endif
+			break;
+		}
+		pll_freq_map++;
 	}
+	
 	return ret;
 }
 EXPORT_SYMBOL(pmc_sdhci_set_base_clk);

@@ -30,6 +30,8 @@
 #ifndef _BCM6858_LPORT_XLMAC_AG_H_
 #define _BCM6858_LPORT_XLMAC_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 typedef struct
 {
     uint8_t extended_hig2_en;

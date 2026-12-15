@@ -95,11 +95,7 @@ int rdpa_cmd_dscp_to_pbit_ioctl(unsigned long arg)
     int ret = 0;
     int rc = BDMF_ERR_OK;
 
-    if(copy_from_user(&dscp_to_pbit, userDtoP_p, sizeof(rdpa_drv_ioctl_dscp_to_pbit_t)))
-    {
-        CMD_D_TO_P_LOG_ERROR("copy_from_user failed\n"); 
-        return RDPA_DRV_ERROR;
-    }
+    copy_from_user(&dscp_to_pbit, userDtoP_p, sizeof(rdpa_drv_ioctl_dscp_to_pbit_t));
 
     CMD_D_TO_P_LOG_DEBUG("RDPA DSCP TO PBIT CMD(%d)", dscp_to_pbit.cmd);
 
@@ -229,12 +225,11 @@ int rdpa_cmd_dscp_to_pbit_ioctl(unsigned long arg)
 
             if (!dscp_to_pbit.found)
             {
-                BDMF_MATTR_ALLOC(dscp_to_pbit_attrs, rdpa_dscp_to_pbit_drv());
+                BDMF_MATTR(dscp_to_pbit_attrs, rdpa_dscp_to_pbit_drv());
                 rdpa_dscp_to_pbit_qos_mapping_set(dscp_to_pbit_attrs, TRUE);
 
                 rc = bdmf_new_and_set(
                     rdpa_dscp_to_pbit_drv(), NULL, dscp_to_pbit_attrs, &d_to_p_obj);
-                BDMF_MATTR_FREE(dscp_to_pbit_attrs);
                 if (rc || (d_to_p_obj == NULL))
                 {
                     CMD_D_TO_P_LOG_ERROR(
@@ -276,12 +271,8 @@ int rdpa_cmd_dscp_to_pbit_ioctl(unsigned long arg)
 
 d_to_p_ioctl_exit:
 
-    if(copy_to_user(
-        userDtoP_p, &dscp_to_pbit, sizeof(rdpa_drv_ioctl_dscp_to_pbit_t)))
-    {
-        CMD_D_TO_P_LOG_ERROR("copy_to_user failed\n"); 
-        ret=RDPA_DRV_ERROR;
-    }
+    copy_to_user(
+        userDtoP_p, &dscp_to_pbit, sizeof(rdpa_drv_ioctl_dscp_to_pbit_t));
     
     if (ret) 
     {

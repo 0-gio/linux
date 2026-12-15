@@ -57,23 +57,14 @@ extern "C" {
 #define PCIE_VDEV_BUS_NUM                   0x118
 #define PCIE_VDEV_SLOT_NUM                  0x119
 
-#define PCIE_VDEV_CFG_SIZE                  \
-	(PCI_CFG_REGS_SIZE + VDEV_CFG_REGS_SIZE)
+#define PCIE_VDEV_CFG_SIZE                  (PCI_CFG_REGS_SIZE + VDEV_CFG_REGS_SIZE)
 #define PCIE_VDEV_CFG_SIZEW                 (PCIE_VDEV_CFG_SIZE/4)
 
-#define PCIE_VDEV_IRQ_IDX_CCM               0
-#define PCIE_VDEV_IRQ_IDX_D11MAC            1
-#define PCIE_VDEV_IRQ_IDX_M2MDMA            2
-#define PCIE_VDEV_IRQ_IDX_WDRST             3
-#define PCIE_VDEV_IRQ_IDX_M2MDMA1           4
-#define PCIE_VDEV_IRQ_IDX_MLC               5
-#define PCIE_VDEV_IRQ_IDX_PHY               6
-#define PCIE_VDEV_IRQ_IDX_THERM_HIGH        7
-#define PCIE_VDEV_IRQ_IDX_THERM_LOW         8
-#define PCIE_VDEV_IRQ_IDX_THERM_SHUTDOWN    9
-#define PCIE_VDEV_IRQ_IDX_MAX               10
+#define PCIE_VDEV_CFG_LIST_SIZE             \
+	(sizeof(pcie_vdev_cfg_list)/sizeof(struct bcmvpcie_vdev_cfg_info))
 
-#define PCIE_VDEV_IRQ_OFFSET(irq_idx)       (4 + sizeof(uint16) * (irq_idx))
+#define NUM_PCIE_VDEV_DEF_CFG               1
+#define NUM_PCIE_VDEV_CFG                   (PCIE_VDEV_CFG_LIST_SIZE - NUM_PCIE_VDEV_DEF_CFG)
 
 /*
  * +-----------------------------------------------------
@@ -82,63 +73,60 @@ extern "C" {
  */
 
 /*
- * 00: dev_vend_id    sts_cmd          revid_classcode hdrtype_lat_cachelinesz
- * 10: bar_1          bar_2            bar_3           bar_4
- * 20: bar_5          bar_6            cardbus_cis     subsystem_id_vendor_id
- * 30: exp_rom_bar    cap_pointer      reserved       lat_min_grant_int_pin_line
- * 40: Reserved       reserved         pm_cap          pm_csr
- * 50: Reserved       reserved         msi_cap         msi_addr_l
- * 60: msi_addr_h     msi_data         vendor-specific unknown
- * 70: unknown        unknown          unknown         unknown
- * 80: unknown        unknown          unknown         unknown
- * 90: unknown        unknown          unknown         unknown
- * a0: msi_cap        msix_tbl_off_bir msix_pba_bir_off  pcie_cap
- * b0: dev_cap        dev_sts_control  link_cap        link_sts_ctrl
- * c0: slot_cap       slot_ctrl_status root_cap_ctrl   root_sts
- * d0: dev_cap_2      dev_sts_ctrl_2   link_cap_2      link_sts_ctrl_2
- * e0: reserved       reserved         reserved        reserved
- * f0: reserved       reserved         reserved        reserved
- * 100: bar_size_1    bar_size_2       bar_size_3      bar_size_4
- * 110: bar_size_5    bar_size_6       dev_bus         reserved
+ * 00: device_vendor_id    status_command          rev_id_class_code headertype_lat_cachelinesize
+ * 10: bar_1               bar_2                   bar_3             bar_4
+ * 20: bar_5               bar_6                   cardbus_cis       subsystem_id_vendor_id
+ * 30: exp_rom_bar         cap_pointer             reserved          lat_min_grant_int_pin_int_line
+ * 40: Reserved            reserved                pm_cap            pm_csr
+ * 50: Reserved            reserved                msi_cap           msi_addr_l
+ * 60: msi_addr_h          msi_data                vendor-specific   unknown
+ * 70: unknown             unknown                 unknown           unknown
+ * 80: unknown             unknown                 unknown           unknown
+ * 90: unknown             unknown                 unknown           unknown
+ * a0: msi_cap             msix_tbl_off_bir        msix_pba_bir_off  pcie_capability
+ * b0: device_capability   device_status_control   link_capability   link_status_control
+ * c0: slot_capability     slot_control_status     root_cap_control  root_status
+ * d0: device_capability_2 device_status_control_2 link_capability_2 link_status_control_2
+ * e0: reserved            reserved                reserved          reserved
+ * f0: reserved            reserved                reserved          reserved
+ * 100: bar_size_1          bar_size_2              bar_size_3        bar_size_4
+ * 110: bar_size_5          bar_size_6              dev_bus           reserved
  */
-#define PCIE_VDEV_FILL_CFG_REG(DevVend, ClassRevId, BAR_1_Addr, IntLinePin)  \
-	DevVend, 0x00100000, ClassRevId, 0x00000000, /* 00 */                    \
-	BAR_1_Addr, 0x00000000, 0x00000004, 0x00000000, /* 10 */                 \
-	0x0000000c, 0x00000000, 0x00000000, DevVend, /* 20 */                    \
-	0x00000000, 0x00000048, 0x00000000, IntLinePin, /* 30 */                 \
-	0x00000000, 0x00000000, 0x06035801, 0x00004108, /* 40 */                 \
-	0x00000000, 0x00000000, 0x008b6805, 0x00000000, /* 50 */                 \
-	0x00000000, 0x00000000, 0x0000a009, 0x00000000, /* 60 */                 \
-	0x28100000, 0x00000000, 0x00000000, 0x00000000, /* 70 */                 \
-	0x28000000, 0x00000000, 0x00000080, 0x00000000, /* 80 */                 \
-	0x00000000, 0x00000100, 0x00000000, 0x00000000, /* 90 */                 \
-	0x003fac11, 0x00008000, 0x00008800, 0x00020010, /* a0 */                 \
-	0x00008f82, 0x00102c10, 0x0046dc22, 0x10220000, /* b0 */                 \
-	0x00000000, 0x00000000, 0x00000000, 0x00000000, /* c0 */                 \
-	0x0008081f, 0x00000000, 0x00000006, 0x00000002, /* d0 */                 \
-	0x00000000, 0x00000000, 0x00000000, 0x00000000, /* e0 */                 \
+#define PCIE_VDEV_FILL_CFG_REG(DeviceVend, ClassRevId, BAR_1_Addr, IntLinePin)              \
+	DeviceVend, 0x00100000, ClassRevId, 0x00000000, /* 00 */                            \
+	BAR_1_Addr, 0x00000000, 0x00000004, 0x00000000, /* 10 */                            \
+	0x0000000c, 0x00000000, 0x00000000, DeviceVend, /* 20 */                            \
+	0x00000000, 0x00000048, 0x00000000, IntLinePin, /* 30 */                            \
+	0x00000000, 0x00000000, 0x06035801, 0x00004108, /* 40 */                            \
+	0x00000000, 0x00000000, 0x008b6805, 0x00000000, /* 50 */                            \
+	0x00000000, 0x00000000, 0x0000a009, 0x00000000, /* 60 */                            \
+	0x28100000, 0x00000000, 0x00000000, 0x00000000, /* 70 */                            \
+	0x28000000, 0x00000000, 0x00000080, 0x00000000, /* 80 */                            \
+	0x00000000, 0x00000100, 0x00000000, 0x00000000, /* 90 */                            \
+	0x003fac11, 0x00008000, 0x00008800, 0x00020010, /* a0 */                            \
+	0x00008f82, 0x00102c10, 0x0046dc22, 0x10220000, /* b0 */                            \
+	0x00000000, 0x00000000, 0x00000000, 0x00000000, /* c0 */                            \
+	0x0008081f, 0x00000000, 0x00000006, 0x00000002, /* d0 */                            \
+	0x00000000, 0x00000000, 0x00000000, 0x00000000, /* e0 */                            \
 	0x00000000, 0x00000000, 0x00000000, 0x00000000  /* f0 */
 
-#define PCIE_VDEV_FILL_CFG_EXT(BAR_1_Size, ModSlotBus)                       \
-	BAR_1_Size, 0x00000000, 0x00000000, 0x00000000, /* 100 */                \
+#define PCIE_VDEV_FILL_CFG_EXT(BAR_1_Size, ModSlotBus)                                      \
+	BAR_1_Size, 0x00000000, 0x00000000, 0x00000000, /* 100 */                           \
 	0x00000000, 0x00000000, ModSlotBus, 0x00000000  /* 110 */
 
-#define PCIE_VDEV_FILL_CFG(DevVend, ClassRevId, BAR_1_Addr, IntLinePin,      \
-	                       BAR_1_Size, ModSlotBus)                           \
-	PCIE_VDEV_FILL_CFG_REG(DevVend, ClassRevId, BAR_1_Addr, IntLinePin),     \
+#define PCIE_VDEV_FILL_CFG(DeviceVend, ClassRevId, BAR_1_Addr, IntLinePin,                  \
+	                       BAR_1_Size, ModSlotBus)                                      \
+	PCIE_VDEV_FILL_CFG_REG(DeviceVend, ClassRevId, BAR_1_Addr, IntLinePin),             \
 	PCIE_VDEV_FILL_CFG_EXT(BAR_1_Size, ModSlotBus)
 
-#define PCIE_VDEV_INIT_CFG(dev, rev, bar_1, int_line, bar_1_size, bus, slot) \
-	PCIE_VDEV_FILL_CFG_REG((((dev) << 16) | 0x14e4), (0x02800000|rev),       \
-	                       ((bar_1 | 0x04)), (0x100 | (int_line))),          \
+#define PCIE_VDEV_INIT_CFG(dev, rev, bar_1, int_line, bar_1_size, bus, slot)                \
+	PCIE_VDEV_FILL_CFG_REG((((dev) << 16) | 0x14e4), (0x02800000|rev),                  \
+	                       ((bar_1 | 0x04)), (0x100 | (int_line))),                     \
 	PCIE_VDEV_FILL_CFG_EXT((bar_1_size), (((slot) << 8) | (bus)))
 
-#define PCIE_VDEV_LIST_ELEM(chip, rev, elem) {                               \
-{                                                                            \
-	.chip_id = chip, .rev_id = rev,                                          \
-	.size = sizeof(elem)/PCIE_VDEV_CFG_SIZE,                                 \
-	.pcfg = (struct bcmvpcie_vdev_cfg*)(&elem)                               \
-}
+#define PCIE_VDEV_LIST_ELEM(chip, rev, elem)                                                \
+	{.chip_id = chip, .rev_id = rev,                                                    \
+	 .size = sizeof(elem)/PCIE_VDEV_CFG_SIZE, .pcfg = (struct bcmvpcie_vdev_cfg*)(&elem)}
 
 
 /*
@@ -146,35 +134,6 @@ extern "C" {
  *  Structures
  * +-----------------------------------------------------
  */
-
-/*
- *  PCI_CAP_ID_VNDR format:
- *
- * |----------------------------------------|---- |
- * |    3    |    2    |    1     |    0    |     |
- * |----------------------------------------|-----|
- * | version | length  | next_ptr |  cap_id | 00h |
- * |----------------------------------------|-----|
- * |     d11mac_irq    |     ccm_irq        | 04h |
- * |----------------------------------------|-----|
- * |     wdrst_irq     |    m2mdma_irq      | 08h |
- * |----------------------------------------|-----|
- * |      mlc_irq      |    m2mdma1_irq     | 0ah |
- * |----------------------------------------|-----|
- * |  therm_high_irq   |      phy_irq       | 0ch |
- * |----------------------------------------|-----|
- * | therm_shutdn_irq  |  therm_low_irq     | 10h |
- * |----------------------------------------|-----|
- */
-struct pcie_vdev_cap_vndr {
-	uint8 cap_id;
-	uint8 next_ptr;
-	uint8 length;
-	uint8 version;
-	uint16 wifi_irq[PCIE_VDEV_IRQ_IDX_MAX];
-	uint32 reserved[8];
-};
-
 /* Note: Structure assumes Little Endian platform with sizeof(uint32) = 4 */
 /* 48 (pm) -> 58 (msi) -> 68 (vendor) -> a0 (msix) -> ac (pcie) */
 struct pcie_cfg_space_regs {
@@ -239,12 +198,12 @@ struct pcie_cfg_space_regs {
 };
 
 /*
- * PCIe Virtual Device configuration
+ * PCIe Vitual Device configuration
  *
- * @regs    : Configuration space registers
+ * @regs    : Config space registers
  * @bar_size: bar memory size
  * @bus     : bus number this device to be enumerated as
- * @slot    : slot number this device to be enumerated as
+ * @slot    : slot number this device to be enuerated as
  *          : <domain>:<bus>:<slot>.0
  * @rsvd    : padding to make it 32 byte aligned
  * @rsvd1   : padding to make it 32 byte aligned
@@ -259,11 +218,11 @@ struct bcmvpcie_vdev_cfg {
 };
 
 /*
- * PCIe Virtual Device configuration information
+ * PCIe Vitual Device configuration information
  *
  * @chip_id : BCA Chip Identifier
  * @rev_id  : BCA Chip Revision
- * @size    : Number of configurations per core
+ * @size    : Number of configuraitons per core
  * @pcfg    : pointer to virtual device configuration
  */
 struct bcmvpcie_vdev_cfg_info {
@@ -285,10 +244,75 @@ struct bcmvpcie_vdev_cfg_info {
  * If chip specific configuration is not available, this will be used
  * - device 0xf6ca, bar_1: 0x0, size: 0x0, bus: 1, slot: 0
  */
-const uint32 pcie_wifidefdev_cfg[2*PCIE_VDEV_CFG_SIZEW] = {
-	/* 2 -  WIFI device, 1 - Virtual Core */
-	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0xf6ca, 0x2, 0x00, 0x00, 0x00, 1, 0),
-	/* 0:1:1.0 */ PCIE_VDEV_INIT_CFG(0xf6ca, 0x2, 0x00, 0x00, 0x00, 1, 1)
+const uint32 pcie_wifidefdev_cfg[PCIE_VDEV_CFG_SIZEW] = {
+	/* 1 -  WIFI device, 1 - Virtual Core */
+	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0xf6ca, 0x2, 0x00000000, 0x00, 0x00000000, 1, 0)
+};
+
+/*
+ * Chip specific WIFI device configurations
+ */
+
+#if defined(CONFIG_BCM963178)
+const uint32 pcie_wifi0dev_cfg[PCIE_VDEV_CFG_SIZEW] = {
+	/* 1 -  WIFI device, 1 - Virtual Core */
+	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0xf6ca, 0x2, WLAN0_PHYS_BASE, 0, WLAN0_SIZE, 1, 0)
+};
+#endif /* CONFIG_BCM963178 */
+
+#if defined(CONFIG_BCM947622)
+const uint32 pcie_wifi01dev_cfg[2*PCIE_VDEV_CFG_SIZEW] = {
+	/* 2 -  WIFI devices, 1 - Virtual Core */
+	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0xf6ca, 0x2, WLAN0_PHYS_BASE, 0, WLAN0_SIZE, 1, 0),
+	/* 0:1:1.0 */ PCIE_VDEV_INIT_CFG(0xf6ca, 0x2, WLAN1_PHYS_BASE, 0, WLAN1_SIZE, 1, 1)
+};
+#endif /* CONFIG_BCM947622 */
+
+#if defined(CONFIG_BCM96878)
+const uint32 pcie_wifi_6878_dev_cfg[PCIE_VDEV_CFG_SIZEW] = {
+	/* 1 -  WIFI device, 1 - Virtual Core */
+	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0x6878, 0x2, WLAN0_PHYS_BASE, 0, WLAN0_SIZE, 1, 0)
+};
+#endif /* CONFIG_BCM96878 */
+
+#if defined(CONFIG_BCM96855)
+const uint32 pcie_wifi_6855_dev_cfg[PCIE_VDEV_CFG_SIZEW] = {
+	/* 1 -  WIFI device, 1 - Virtual Core */
+	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0x6756, 0x2, WLAN0_PHYS_BASE, 0, WLAN0_SIZE, 1, 0)
+};
+#endif /* CONFIG_BCM96855 */
+
+#if defined(CONFIG_BCM96756)
+const uint32 pcie_wifi6756dev_cfg[2*PCIE_VDEV_CFG_SIZEW] = {
+	/* 2 -  WIFI devices, 1 - Virtual Core */
+	/* 0:1:0.0 */ PCIE_VDEV_INIT_CFG(0x6756, 0x2, WLAN0_PHYS_BASE, 0, WLAN0_SIZE, 1, 0),
+	/* 0:1:1.0 */ PCIE_VDEV_INIT_CFG(0x6756, 0x2, WLAN1_PHYS_BASE, 0, WLAN1_SIZE, 1, 1)
+};
+#endif /* CONFIG_BCM96756 */
+
+/*
+ * List of available wifi device configurations
+ *
+ * - Add SoC Specific virtual device to the list based on the number of cores
+ * - Last one is default that can be applied to any SoC
+ */
+struct bcmvpcie_vdev_cfg_info pcie_vdev_cfg_list[] = {
+#if defined(CONFIG_BCM963178)
+	PCIE_VDEV_LIST_ELEM(0x63178, 0xA0, pcie_wifi0dev_cfg),
+#endif /* CONFIG_BCM963178 */
+#if defined(CONFIG_BCM947622)
+	PCIE_VDEV_LIST_ELEM(0x47622, 0xA0, pcie_wifi01dev_cfg),
+#endif /* CONFIG_BCM947622 */
+#if defined(CONFIG_BCM96878)
+	PCIE_VDEV_LIST_ELEM(0x6878, 0xA0, pcie_wifi_6878_dev_cfg),
+#endif /* CONFIG_BCM96878 */
+#if defined(CONFIG_BCM96855)
+	PCIE_VDEV_LIST_ELEM(0x6855, 0xA0, pcie_wifi_6855_dev_cfg),
+#endif /* CONFIG_BCM96878 */
+#if defined(CONFIG_BCM96756)
+	PCIE_VDEV_LIST_ELEM(0x6756, 0xA0, pcie_wifi6756dev_cfg),
+#endif /* CONFIG_BCM96756 */
+	PCIE_VDEV_LIST_ELEM(0x0, 0x0, pcie_wifidefdev_cfg) /* Delimiter, default */
 };
 
 #ifdef __cplusplus

@@ -1,2 +1,0 @@
-
-compatible = "brcm,rng-shim", "brcm,rng-smc";

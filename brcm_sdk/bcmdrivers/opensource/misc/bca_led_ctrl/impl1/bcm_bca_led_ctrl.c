@@ -31,8 +31,6 @@
 #include <linux/leds.h>
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#include <linux/of_platform.h>
-#include <linux/platform_device.h>
 #include <linux/module.h>
 #include <linux/version.h>
 
@@ -65,14 +63,6 @@ struct bcm_bca_led_ctrl {
 };
 
 static struct bcm_bca_led_ctrl *bca_led = NULL;
-
-int bca_led_set_flash_rate(unsigned int led_num, unsigned int value);
-int bca_led_set_brightness(unsigned int led_num, unsigned int value);
-int bca_led_get_brightness(unsigned int led_num, bool is_hw, unsigned int *value);
-int bca_hw_led_set_value(unsigned int led_num, unsigned int value);
-int bca_led_set_value(unsigned int led_num, unsigned int value);
-int bca_led_setup_parallel(unsigned int led_num, int polarity, int is_hw);
-int bca_led_setup_serial(unsigned int led_num, unsigned int polarity, unsigned int is_hw);
 
 static const struct of_device_id bca_led_ctrl_of_match[] = {
 	{ .compatible = "brcm,bca-leds-ctrl", },
@@ -350,65 +340,6 @@ int bca_led_set_value(unsigned int led_num, unsigned int value)
     return 0;
 }
 
-int bca_hw_led_set_value(unsigned int led_num, unsigned int value)
-{
-    unsigned long flags;
-    uint32_t led_mask = 1 << led_num;
-
-    if(!bca_led)
-        return -ENODEV;
-
-    if (led_num > bca_led->max_supported_leds)
-    {
-        dev_err(&bca_led->pdev->dev,"requested LED %d is out of supported range(%d)\n", led_num,
-            bca_led->max_supported_leds);
-        return -EINVAL;
-    }
-    spin_lock_irqsave(&bca_led->lock, flags);
-    if (value)
-        *(volatile uint32_t *)(bca_led->led_regs[LED_HW_EN]) |= led_mask;
-    else
-        *(volatile uint32_t *)(bca_led->led_regs[LED_HW_EN]) &= ~led_mask;
-
-    spin_unlock_irqrestore(&bca_led->lock, flags);
-    return 0;
-}
-
-int bca_led_get_brightness(unsigned int led_num, bool is_hw, unsigned int *value)
-{
-    uint8_t reg_idx = (led_num >> 3);
-    uint32_t led_shift = (led_num & 0x7) << 2;
-    uint32_t led_mask = 0xf << led_shift;
-    uint32_t val;
-    uint32_t sw_led_mask = 1 << led_num;
-    volatile uint32_t *led_bright;
-
-    if(!bca_led)
-        return -ENODEV;
-
-    if (led_num > bca_led->max_supported_leds)
-    {
-        dev_err(&bca_led->pdev->dev,"requested LED %d is out of supported range(%d)\n", led_num,
-            bca_led->max_supported_leds);
-        return -EINVAL;
-    }
-
-    led_bright = (volatile uint32_t *)(bca_led->led_regs[LED_BRIGHTNESS]);
-
-    val = (led_bright[reg_idx] & led_mask) >> led_shift;
-    
-    if (!is_hw)
-    {
-        *value = (*(volatile uint32_t *)(bca_led->led_regs[LED_SW_DATA]) & sw_led_mask) ? val : 0;
-    }
-    else
-    {
-        *value = val;
-    }
-
-    return 0;
-}
-
 int bca_led_set_brightness(unsigned int led_num, unsigned int value)
 {
     unsigned long flags;
@@ -467,8 +398,6 @@ int bca_led_set_flash_rate(unsigned int led_num, unsigned int value)
 EXPORT_SYMBOL(bca_led_setup_serial);
 EXPORT_SYMBOL(bca_led_setup_parallel);
 EXPORT_SYMBOL(bca_led_set_value);
-EXPORT_SYMBOL(bca_hw_led_set_value);
-EXPORT_SYMBOL(bca_led_get_brightness);
 EXPORT_SYMBOL(bca_led_set_brightness);
 EXPORT_SYMBOL(bca_led_set_flash_rate);
     

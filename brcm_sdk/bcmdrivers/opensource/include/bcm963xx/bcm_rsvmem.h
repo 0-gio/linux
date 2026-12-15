@@ -3,42 +3,6 @@
 
 #include <linux/types.h>
 
-#define ADSL_BASE_ADDR_STR          "adsl"
-#define BUFMEM_BASE_ADDR_STR        "bufmem"
-#define RNRMEM_BASE_ADDR_STR        "rnrmem"
-#define DDOSMEM_BASE_ADDR_STR       "ddosmem"
-#define TM_BASE_ADDR_STR            PARAM1_BASE_ADDR_STR
-#define TM_MC_BASE_ADDR_STR         PARAM2_BASE_ADDR_STR
-#if (defined(CONFIG_BCM_HW_FIREWALL) || defined(CONFIG_BCM_HW_FIREWALL_MODULE))
-#define DDOSTBLS_BASE_ADDR_STR      DDOSMEM_BASE_ADDR_STR
-#endif
-#if defined(CONFIG_BCM_XRDP)
-#define FPMPOOL_BASE_ADDR_STR       BUFMEM_BASE_ADDR_STR
-#define RNRTBLS_BASE_ADDR_STR       RNRMEM_BASE_ADDR_STR
-#endif
-#define DHD_BASE_ADDR_STR           "dhd0"
-#define DHD_BASE_ADDR_STR_1         "dhd1"
-#define DHD_BASE_ADDR_STR_2         "dhd2"
-#define DHD_BASE_ADDR_STR_3         "dhd3"
-#if defined(CONFIG_BCM_WLAN) || defined(CONFIG_BCM_WLAN_MODULE)
-#define WLAN_CMA_BASE_ADDR_STR      "wlan_cma"
-#endif
-#define PLC_BASE_ADDR_STR           "plc"
-#define CMA_BASE_ADDR_STR           "cma"
-#define CMA_PAD_BASE_ADDR_STR       "pad0"
-#define B15_MEGA_BARRIER            "b15_mega_br"
-#define DT_RSVD_PREFIX_STR          "dt_reserved_"
-#define DT_RSVD_NODE_STR            "reserved-memory"
-#define DT_CMA_CACHED_NODE_STR      "plat_rsvmem_cached_device"
-#define DT_CMA_UNCACHED_NODE_STR    "plat_rsvmem_uncached_device"
-#define DT_CMA_RSVSIZE_PROP_STR     "rsvd-size"
-
-#if (defined(CONFIG_BCM_HW_FIREWALL) || defined(CONFIG_BCM_HW_FIREWALL_MODULE))
-#define DDOS_RESERVE_MEM_NUM            1
-#else
-#define DDOS_RESERVE_MEM_NUM            0
-#endif
-
 #if defined(CONFIG_BCM_ADSL) || defined(CONFIG_BCM_ADSL_MODULE)
 #define ADSL_RESERVE_MEM_NUM            1
 #else
@@ -58,12 +22,6 @@
 #endif
 #endif
 
-#if defined(CONFIG_BCM_WLAN) || defined(CONFIG_BCM_WLAN_MODULE)
-#define WLAN_CMA_RESERVE_MEM_NUM        1
-#else
-#define WLAN_CMA_RESERVE_MEM_NUM        0
-#endif
-
 #if defined(CONFIG_BCM_DHD_RUNNER) || defined(CONFIG_BCM_DHD_RUNNER_MODULE) || IS_ENABLED(CONFIG_BCM_DHD_ARCHER)
 #define DHD_RESERVE_MEM_NUM             3
 #else
@@ -76,10 +34,16 @@
 #define OPTEE_RESERVE_MEM_NUM           0
 #endif
 
+#if defined(CONFIG_BCM_B15_MEGA_BARRIER)
+#define BARRIER_RESERVE_MEM_NUM         1
+#else
+#define BARRIER_RESERVE_MEM_NUM         0
+#endif
+
 /* one extra for CMA padding reserve memory */
-#define TOTAL_RESERVE_MEM_NUM           (ADSL_RESERVE_MEM_NUM+RDPA_RESERVE_MEM_NUM+\
-                                        DHD_RESERVE_MEM_NUM+WLAN_CMA_RESERVE_MEM_NUM+\
-                                        OPTEE_RESERVE_MEM_NUM+MPM_RESERVE_MEM_NUM+DDOS_RESERVE_MEM_NUM+1)
+#define TOTAL_RESERVE_MEM_NUM           (ADSL_RESERVE_MEM_NUM+RDPA_RESERVE_MEM_NUM+DHD_RESERVE_MEM_NUM+\
+                                        BARRIER_RESERVE_MEM_NUM+OPTEE_RESERVE_MEM_NUM+\
+                                        MPM_RESERVE_MEM_NUM+1)
 
 #define MAX_RESREVE_MEM_NAME_SIZE       32
 
@@ -93,6 +57,14 @@ typedef struct _reserve_mem_t{
     */
     int          mapped;
 }reserve_mem_t;
+
+extern phys_addr_t cma_phys_addr;
+extern unsigned int cma_size;
+extern char* dt_scan_mem_str[];
+extern bool is_memory_reserved;
+extern unsigned long reserved_mem_total;
+extern int rsvd_mem_cnt;
+extern reserve_mem_t reserve_mem[TOTAL_RESERVE_MEM_NUM];
 
 #define BcmMemReserveVirtToPhys(vbase, pbase, virt)  \
         (phys_addr_t)((phys_addr_t)(pbase) + (phys_addr_t)((unsigned char*)(virt) - (unsigned char*)(vbase)))

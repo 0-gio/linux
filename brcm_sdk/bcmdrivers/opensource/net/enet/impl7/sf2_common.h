@@ -35,7 +35,6 @@
 #ifndef _SF2_COMMON_H_
 #define _SF2_COMMON_H_
 #include "sw_common.h"
-#include <linux/version.h>
 
 int port_sf2_sw_init(enetx_port_t *self);
 int port_sf2_sw_uninit(enetx_port_t *self);
@@ -53,10 +52,8 @@ void port_sf2_generic_open(enetx_port_t *self);
 void extlh_mac2mac_port_handle(enetx_port_t *self);
 
 #if defined(CONFIG_NET_SWITCHDEV)
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
 int sf2_switchdev_port_attr_get(struct net_device *dev, struct switchdev_attr *attr);
 int sf2_switchdev_port_attr_set(struct net_device *dev, const struct switchdev_attr *attr, struct switchdev_trans *trans);
-#endif
 int sf2_switchdev_init(void);
 #endif
 

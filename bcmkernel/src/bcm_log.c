@@ -35,7 +35,7 @@
 #include <linux/proc_fs.h>
 #include <linux/interrupt.h>
 #include <linux/bcm_log.h>
-#include <linux/gpio.h>
+
 
 
 #define VERSION     "0.1"
@@ -163,6 +163,7 @@ static void setMem(void *start, uint32_t val, uint32_t len, uint32_t unitSize) {
 static void dumpHexData(void *start, uint32_t len, uint32_t unitSize)
 {
     int i;
+    unsigned int temp;
     /*Force natural alignment*/
     uint8_t* curPtr;
 
@@ -492,17 +493,10 @@ static ssize_t log_proc_write(struct file *f, const char *buf, size_t cnt, loff_
     return cnt;
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-static struct proc_ops log_proc_fops = {
-    .proc_read = log_proc_read,
-    .proc_write = log_proc_write,
-};
-#else
 static struct file_operations log_proc_fops = {
     .read = log_proc_read,
     .write = log_proc_write,
 };
-#endif
 
 
 
@@ -637,16 +631,6 @@ bcmFun_t* bcmFun_get(bcmFunId_t funId) {
   return funTable[funId];
 }
 
-int exp_gpio_request(int gpio, char *name)
-{
-    return gpio_request(gpio, name);
-}
-
-int exp_gpio_dir_out(int gpio, int val)
-{
-    return gpio_direction_output(gpio, val);
-}
-
 #if defined(BCM_DATADUMP_SUPPORTED)
 /*Dummy implementation*/
 void bcm_dataDumpRegPrinter(uint32_t qId, uint32_t dataDumpId, Bcm_DataDumpPrintFunc *printFun) {
@@ -746,8 +730,7 @@ int __init bcmLog_init( void ) {
         bcm_printk("bcmlog: unable to create /proc/%s!\n", PROC_ENTRY_NAME);
         return -1;
     }
-    bcmFun_reg(BCM_FUN_ID_GPIO_REQUEST, (bcmFun_t *)exp_gpio_request);
-    bcmFun_reg(BCM_FUN_ID_GPIO_DIR_OUT, (bcmFun_t *)exp_gpio_dir_out);
+
     bcm_printk("Broadcom Logger %s\n", VER_STR);
     return 0;
 }
@@ -777,16 +760,6 @@ extern int vprintk_func(const char *fmt, va_list args);
     va_end(args);
 
     return r;
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-extern int vprintk(const char *fmt, va_list args);
-    va_list args;
-    int r;
-
-    va_start(args, fmt);
-    r = vprintk(fmt, args);
-    va_end(args);
-
-    return r;
 #else
 #error "bcm_printk implemented required for this kernel version"
 #endif
@@ -806,13 +779,6 @@ extern int vprintk(const char *fmt, va_list args);
 __visible void bcm_seq_printf(struct seq_file *s, const char *fmt, ...)
 {
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4, 19, 0)) && (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
-extern void seq_vprintf(struct seq_file *s, const char *fmt, va_list args);
-    va_list args;
-
-    va_start(args, fmt);
-    seq_vprintf(s, fmt, args);
-    va_end(args);
-#elif (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
 extern void seq_vprintf(struct seq_file *s, const char *fmt, va_list args);
     va_list args;
 

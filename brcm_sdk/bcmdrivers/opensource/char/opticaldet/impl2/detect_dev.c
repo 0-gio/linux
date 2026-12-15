@@ -27,27 +27,16 @@ written consent.
 :>
 */
 
-#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/fs.h>
 #include <linux/types.h>
 #include <linux/uaccess.h>
-#include <linux/cdev.h>
 #include "opticaldet.h"
-#include "trxbus.h"
-#include "wan_drv.h"
+extern void trxbus_register_detect(void *(*insert)(void *dev, int is_pmd));
+void *opticaldet_trx_register(void *dev, int is_pmd);
 
-void *opticaldet_trx_register(int bus);
-
+#define OPTICAL_DET_DEV_MAJOR 320
 #define OPTICAL_DET_DEV_CLASS "opticaldetect"
-
-struct detect_io_info {
-    struct class *class;
-    struct device *device;
-    struct cdev cdev;
-    int major;
-};
-static struct detect_io_info detect_info;
 
 static int _file_open(struct inode *inode, struct file *file)
 {
@@ -66,12 +55,8 @@ static long _file_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
         case OPTDETECT_IOCTL_GET_TRX_INFO:
             {
                 TRX_INFOMATION trx_info;
-                int bus;
 
-                memset(&trx_info, 0, sizeof(trx_info));
-                bus = wan_i2c_bus_get();
-                // coverity[tainted_data] - false alarm, bus validated in bus2sfp comment already added
-                if ((bus < 0) || trx_get_full_info(bus, &trx_info))
+                if (trx_get_full_info(0, &trx_info))
                 {
                     return -1;
                 }
@@ -102,86 +87,28 @@ static const struct file_operations detect_file_ops =
 #endif
 };
 
-static void detect_deinit(void)
-{
-    if (!IS_ERR(detect_info.device)) {
-        device_destroy(detect_info.class, MKDEV(detect_info.major, 0));
-        cdev_del(&detect_info.cdev);
-    }
-
-    if (!IS_ERR(detect_info.class))
-        class_destroy(detect_info.class);
-
-    if (detect_info.major)
-        unregister_chrdev_region(MKDEV(detect_info.major, 0), 1);
-}
-
 static int __init detect_init(void)
 {
-    dev_t dev = 0;
-    dev_t devno;
     int ret;
-
-    memset(&detect_info, 0, sizeof(detect_info));
 
     trxbus_register_detect(opticaldet_trx_register);
 
-    ret = alloc_chrdev_region(&dev, 0, 1, OPTICAL_DET_DEV_CLASS);
-    if (ret < 0) {
-        pr_err("%s:alloc_chrdev_region() failed\n", __func__);
-        return -ENODEV;
-    }
-    detect_info.major = MAJOR(dev);
-
-    /* create device and class */
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0)
-    detect_info.class = class_create(OPTICAL_DET_DEV_CLASS);
-#else
-    detect_info.class = class_create(THIS_MODULE, OPTICAL_DET_DEV_CLASS);
-#endif
-    if (IS_ERR(detect_info.class)) {
-        ret = PTR_ERR(detect_info.class);
-        pr_err("%s:Fail to create class %s, ret = %d\n", __func__,
-               OPTICAL_DET_DEV_CLASS, ret);
-        goto fail;
-    }
-
-    devno = MKDEV(detect_info.major, 0);
-    cdev_init(&detect_info.cdev, &detect_file_ops);
-    detect_info.cdev.owner = THIS_MODULE;
-
-    ret = cdev_add(&detect_info.cdev, devno, 1);
+    ret = register_chrdev(OPTICAL_DET_DEV_MAJOR, OPTICAL_DET_DEV_CLASS, &detect_file_ops);
     if (ret) {
-        pr_err("%s:Fail to add cdev %s, ret = %d\n", __func__,
-               OPTICAL_DET_DEV_CLASS, ret);
-        goto fail;
+        printk(KERN_ALERT "\nOptical detection module failed to load.\n");
+    } else {
+        printk(KERN_INFO "\nOptical detection module loaded.\n");
     }
 
-    detect_info.device = device_create(detect_info.class, NULL, devno, NULL,
-                      OPTICAL_DET_DEV_CLASS);
-    if (IS_ERR(detect_info.device)) {
-        ret = PTR_ERR(detect_info.device);
-        pr_err("%s:Fail to create device %s, ret = %d\n", __func__,
-               OPTICAL_DET_DEV_CLASS, ret);
-        goto fail;
-    }
-
-    pr_info("\nOptical detection module loaded.\n");
-
-    return ret;
-
-fail:
-    detect_deinit();
-    pr_alert("\nOptical detection module failed to load.\n");
     return ret;
 }
 module_init(detect_init);
 
 static void __exit detect_exit(void)
 {
-    detect_deinit();
+    unregister_chrdev(OPTICAL_DET_DEV_MAJOR, OPTICAL_DET_DEV_CLASS);
     trxbus_register_detect(NULL);
-    pr_info("\nOptical detection module unloaded.\n");
+    printk(KERN_INFO "\nOptical detection module unloaded.\n");
 }
 module_exit(detect_exit);
 

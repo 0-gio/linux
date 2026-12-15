@@ -32,10 +32,6 @@
 
 #include <linux/netdevice.h>
 #include <linux/skbuff.h>
-#if defined(BCM_BLOG)
-#include <linux/blog.h>
-#include <nbuff_pkt.h>
-#endif
 
 typedef struct {
     uint tx_tag_nobuf;
@@ -81,83 +77,55 @@ enum WLEMF_CMD {
 #endif
 
 #ifdef bcm_netdev_ext_field_get
-#define bcm_netdev_blog_stats_flags(dev)  bcm_netdev_ext_field_get(dev, blog_stats_flags)
+#define bcm_netdev_blog_stats_flags(dev)  bcm_netdev_ext_field_get(dev,blog_stats_flags)
 #else
 #define bcm_netdev_blog_stats_flags(dev)  (dev)->blog_stats_flags
 #endif
 
 #ifndef skbuff_bcm_ext_wlan_get
-#define skbuff_bcm_ext_wlan_get(skb, f)  (skb)->f
+#define skbuff_bcm_ext_wlan_get(skb,f) (skb)->f
 #endif
 
 /* DWDS related macros */
 #ifndef netdev_wlan_set_dwds_ap
-#define netdev_wlan_set_dwds_ap(wlif) \
-		((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_DWDS_AP) : BCM_REFERENCE(wlif))
+#define netdev_wlan_set_dwds_ap(wlif)           ((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_DWDS_AP) : BCM_REFERENCE(wlif))
 #endif
 #ifndef netdev_wlan_unset_dwds_ap
-#define netdev_wlan_unset_dwds_ap(wlif) \
-		((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_DWDS_AP) : BCM_REFERENCE(wlif))
+#define netdev_wlan_unset_dwds_ap(wlif)         ((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_DWDS_AP) : BCM_REFERENCE(wlif))
 #endif
 #ifndef is_netdev_wlan_dwds_ap
-#define is_netdev_wlan_dwds_ap(wlif)  ((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_DWDS_AP) : false)
+#define is_netdev_wlan_dwds_ap(wlif)            ((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_DWDS_AP) : false)
 #endif
 
 #ifndef netdev_wlan_set_dwds_client
-#define netdev_wlan_set_dwds_client(wlif) \
-		((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_DWDS_CLIENT) : BCM_REFERENCE(wlif))
+#define netdev_wlan_set_dwds_client(wlif)       ((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_DWDS_CLIENT) : BCM_REFERENCE(wlif))
 #endif
 #ifndef netdev_wlan_unset_dwds_client
-#define netdev_wlan_unset_dwds_client(wlif) \
-		((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_DWDS_CLIENT) : BCM_REFERENCE(wlif))
+#define netdev_wlan_unset_dwds_client(wlif)     ((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_DWDS_CLIENT) : BCM_REFERENCE(wlif))
 #endif
 #ifndef is_netdev_wlan_dwds_client
-#define is_netdev_wlan_dwds_client(wlif) \
-		((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_DWDS_CLIENT) : false)
+#define is_netdev_wlan_dwds_client(wlif)        ((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_DWDS_CLIENT) : false)
 #endif
 
 /* interface up/down macros */
 #ifndef netdev_wlan_set_if_up
-#define netdev_wlan_set_if_up(wlif) \
-		((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_UP) : BCM_REFERENCE(wlif))
+#define netdev_wlan_set_if_up(wlif)             ((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_UP) : BCM_REFERENCE(wlif))
 #endif
 #ifndef netdev_wlan_unset_if_up
-#define netdev_wlan_unset_if_up(wlif) \
-		((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_UP) : BCM_REFERENCE(wlif))
+#define netdev_wlan_unset_if_up(wlif)           ((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_UP) : BCM_REFERENCE(wlif))
 #endif
 #ifndef is_netdev_wlan_if_up
-#define is_netdev_wlan_if_up(wlif) \
-		((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_UP) : false)
+#define is_netdev_wlan_if_up(wlif)              ((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_UP) : false)
 #endif
 
-#ifndef netdev_wlan_set_dwds_disconnected
-#define netdev_wlan_set_dwds_disconnected(wlif) \
-	((wlif) ? ((wlif)->flags |= D3FWD_WLIF_FLAGS_DWDS_DISCONNECTED) : BCM_REFERENCE(wlif))
-#endif
-#ifndef netdev_wlan_unset_dwds_disconnected
-#define netdev_wlan_unset_dwds_disconnected(wlif) \
-	((wlif) ? ((wlif)->flags &= ~D3FWD_WLIF_FLAGS_DWDS_DISCONNECTED) : BCM_REFERENCE(wlif))
-#endif
-#ifndef is_netdev_wlan_dwds_disconnected
-#define is_netdev_wlan_dwds_disconnected(wlif) \
-	((wlif) ? ((wlif)->flags & D3FWD_WLIF_FLAGS_DWDS_DISCONNECTED) : false)
-#endif
-
-#if defined(BCM_DHD_LOCK) && defined(BCMDONGLEHOST)
+#ifdef BCM_DHD_LOCK
+#if defined(BCM_ROUTER_DHD) && defined(BCM_GMAC3)
 #define DHD_LOCK(dhdp)        dhd_perim_lock(dhdp)
 #define DHD_UNLOCK(dhdp)      dhd_perim_unlock(dhdp)
-#endif /* BCM_DHD_LOCK && BCMDONGLEHOST */
-
-#ifndef BCM_AWL
-extern int inject_to_fastpath;
-#endif
-
-#if defined(BCM_WLAN_MCAST_BLOG_SHARED_INFO) && defined(BCM_BLOG)
-extern void wl_mcast_blog_client_handler(void *sdu);
-extern void wl_mcast_blog_clone_handler(void *sdu, void *sdu2);
-#else /* ! (BCM_WLAN_MCAST_BLOG_SHARED_INFO && BCM_BLOG) */
-#define wl_mcast_blog_client_handler(sdu) do {} while (0)
-#define wl_mcast_blog_clone_handler(sdu) do {} while (0)
-#endif /* ! (BCM_WLAN_MCAST_BLOG_SHARED_INFO && BCM_BLOG) */
+#else
+#define DHD_LOCK(dhdp)        do {} while (0)
+#define DHD_UNLOCK(dhdp)      do {} while (0)
+#endif /* BCM_ROUTER_DHD && BCM_GMAC3 */
+#endif /* BCM_DHD_LOCK */
 
 #endif /* __DHD_NIC_COMMON_H__ */

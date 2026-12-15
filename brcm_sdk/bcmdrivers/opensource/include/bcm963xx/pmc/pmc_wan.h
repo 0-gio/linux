@@ -37,20 +37,12 @@ written consent.
 #ifndef _PMC_WAN_H_
 #define _PMC_WAN_H_
 
-typedef enum
-{
-  WAN_INTF_MAIN,
-  WAN_INTF_GPON,
-  WAN_INTF_EPON,
-  WAN_INTF_XGPON,
-  WAN_INTF_10GEPON,
-  WAN_INTF_AE,
-
+typedef enum {
   WAN_INTF_XPON,
   WAN_INTF_XDSL,
   WAN_INTF_AETH,
-  WAN_INTF_ETH,
-} WAN_INTF;
+  WAN_INTF_ETH
+}WAN_INTF;
 
 /* Power zone lists terminated by -1 */
 #if defined (CONFIG_BCM963158) || defined(_BCM963158_)
@@ -66,14 +58,10 @@ typedef enum
 #endif
 
 int pmc_wan_init(void);
-int pmc_wan_uninit(void);
+int pmc_wan_power_down(void);
 int pmc_wan_interface_power_control(WAN_INTF interface, int ctrl);
 #if defined (CONFIG_BCM963158)
 int pmc_wan_ae_reset(void);
+int pmc_wan_power_up(void);
 #endif
-
-#if defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-int pmc_wan_interface_get_power_state(WAN_INTF interface);
-#endif
-
 #endif /* _PMC_WAN_H_ */

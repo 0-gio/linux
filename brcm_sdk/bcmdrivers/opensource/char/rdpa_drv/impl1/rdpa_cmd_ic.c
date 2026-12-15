@@ -39,6 +39,7 @@
 #include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/bcm_log.h>
+#include "bcmenet.h"
 #include "bcmtypes.h"
 #include "bcmnet.h"
 #include "rdpa_types.h"
@@ -77,28 +78,13 @@
 #define CMD_IC_LOG_DEBUG(fmt, arg...) BCM_LOG_DEBUG(fmt, arg...)
 #endif
 
-#define COPY_TO_USER(a, b, c) if(copy_to_user(a, b, c)){ printk("%s:%d: copy_to_user failed", __FUNCTION__, __LINE__ );}
-#define COPY_FROM_USER(a, b, c) if(copy_from_user(a, b, c)){ printk("%s:%d: copy_from_user failed", __FUNCTION__, __LINE__ );}
-
-int rdpa_cmd_ds_wan_udp_filter_ioctl(unsigned long arg);
-
-static bdmf_object_handle ic_get_rdpa_port(const char *if_name)
+static rdpa_if ic_get_rdpa_port(uint8_t port)
 {
-    bdmf_object_handle port_obj = NULL;
-    int ret;
-
-    if (!if_name || (if_name[0]==0))
-        return NULL;
-
-    ret = rdpa_port_get(if_name, &port_obj);
-    if (ret)
-    {
-        CMD_IC_LOG_ERROR("failed to get port for %s, ret=%d", if_name, ret);
-        return NULL;
-    }
-
-    bdmf_put(port_obj);
-    return port_obj;
+    if ((RDPACTL_IF_LAN0 <= port) && (RDPACTL_IF_LAN7 >= port))
+        return (port - RDPACTL_IF_LAN0 + rdpa_if_lan0);
+    else
+        return rdpa_wan_type_to_if(rdpa_wan_epon); /* Ilyal : As far as i know, it's used only by EPON code at the moment. 
+                                                  So we can either use hard coded rdpa_if_wan0 or hardcoded  epon in get_if. */
 }
 
 static int delete_ic(bdmf_object_handle ingress_class_obj)
@@ -154,7 +140,7 @@ static int add_ic(rdpactl_classification_rule_t *rule, bdmf_object_handle *ingre
 {
     rdpa_ic_cfg_t cfg;
     int rc;
-    BDMF_MATTR_ALLOC(ingress_class_attrs, rdpa_ingress_class_drv());
+    BDMF_MATTR(ingress_class_attrs, rdpa_ingress_class_drv());
 
     CMD_IC_LOG_INFO("dir:%d, field_mask:0x%x", rule->dir, rule->field_mask);
 
@@ -162,6 +148,7 @@ static int add_ic(rdpactl_classification_rule_t *rule, bdmf_object_handle *ingre
     cfg.generic_filter_location = rule->generic_filter_location;
     cfg.field_mask = rule->field_mask;
     cfg.prty = rule->prty;
+    cfg.port_mask = 0;
     cfg.acl_mode = RDPA_ACL_MODE_BLACK;
 
     cfg.gen_rule_cfg1.type = rule->gen_rule_cfg1.type;
@@ -174,18 +161,54 @@ static int add_ic(rdpactl_classification_rule_t *rule, bdmf_object_handle *ingre
     rc = rdpa_ingress_class_dir_set(ingress_class_attrs, rule->dir);
     rc = rc ? : rdpa_ingress_class_cfg_set(ingress_class_attrs, &cfg);
     rc = rc ? : bdmf_new_and_set(rdpa_ingress_class_drv(), NULL, ingress_class_attrs, ingress_class_obj);
-
-    BDMF_MATTR_FREE(ingress_class_attrs);
     if (rc < 0)
     {
         CMD_IC_LOG_ERROR("Failed to create ingress_class object, rc=%d", rc);
         return -1;
     }
-    else
+
+    return 0;
+}
+
+static void ic_vlan_action_find(rdpa_vlan_action_cfg_t *action, 
+    rdpa_traffic_dir dir, 
+    bdmf_object_handle *vlan_action_obj)
+{
+    bdmf_object_handle obj = NULL;
+    rdpa_vlan_action_cfg_t action_tmp;
+    rdpa_traffic_dir dir_tmp;
+
+    *vlan_action_obj = NULL;
+
+    while ((obj = bdmf_get_next(rdpa_vlan_action_drv(), obj, NULL)))
     {
-        return 0;
+        rdpa_vlan_action_dir_get(obj, &dir_tmp);
+        if (dir != dir_tmp)
+            continue;
+
+        rdpa_vlan_action_action_get(obj, &action_tmp);
+        if (!memcmp(action, &action_tmp, sizeof(action_tmp)))
+        {
+            *vlan_action_obj = obj;
+            return;
+        }
     }
 }
+
+
+static int ic_vlan_action_add(rdpa_vlan_action_cfg_t *action, rdpa_traffic_dir dir, bdmf_object_handle *vlan_action_obj)
+{
+    int rc;
+    BDMF_MATTR(vlan_action_attr, rdpa_vlan_action_drv());
+
+    rc = rdpa_vlan_action_dir_set(vlan_action_attr, dir);
+    rc = rc ? : rdpa_vlan_action_action_set(vlan_action_attr, action);
+    /* index will be picked automatically by rdpa */
+    rc = rc ? : bdmf_new_and_set(rdpa_vlan_action_drv(), NULL, vlan_action_attr, vlan_action_obj);
+
+    return rc; 
+}
+
 
 static int create_ic_flow_result(uint8_t action, rdpactl_classification_rule_t *rule, rdpa_ic_info_t *flow, rdpa_traffic_dir dir)
 {
@@ -201,11 +224,49 @@ static int create_ic_flow_result(uint8_t action, rdpactl_classification_rule_t *
 
     flow->result.forw_mode = rule->forw_mode;
 
+    flow->result.egress_port = ic_get_rdpa_port(rule->egress_port);
+
     flow->result.queue_id = rule->queue_id & (~RDPACTL_WANFLOW_MASK); 
+
+    //vlan action parse
+    if (rule->vlan_action.cmd != RDPA_VLAN_CMD_TRANSPARENT)
+    {
+        bdmf_object_handle vlan_action_obj;
+        ic_vlan_action_find(&rule->vlan_action, dir, &vlan_action_obj);
+        if (!vlan_action_obj)//no same vlan_action existed, should create a new one.
+        {
+            if (action)
+                rc = ic_vlan_action_add(&rule->vlan_action, dir, &vlan_action_obj);
+        }
+        else
+        {
+            bdmf_number idx;
+            rdpa_vlan_action_index_get(vlan_action_obj, &idx);
+        }
+
+        if (!rc)
+            flow->result.vlan_action = vlan_action_obj;
+    }
+
+    flow->result.opbit_remark = (rule->opbit_remark != -1); 
+    flow->result.opbit_val =(rule->opbit_remark == -1) ? 0 : rule->opbit_remark; 
+
+    flow->result.ipbit_remark = (rule->ipbit_remark != -1); 
+    flow->result.ipbit_val =(rule->ipbit_remark == -1) ? 0 : rule->ipbit_remark; 
+
+    flow->result.dscp_remark = (rule->dscp_remark != -1); 
+    flow->result.dscp_val =(rule->dscp_remark == -1) ? 0 : rule->dscp_remark;
 #if defined(CONFIG_BCM_RDPA_INGRESS_QOS)
     flow->result.iq_priority = rule->iq_priority;
 #endif
-  
+    flow->result.policer = NULL;  //Sarah: TBD
+
+    if(rule->service_queue_info & RDPACTL_SERVICEACT_Q_MASK)
+    {
+        flow->result.action_vec |= rdpa_ic_action_service_q;
+        flow->result.service_q_id = 
+            rule->service_queue_info & RDPACTL_SERVICEQUEUE_MASK;
+    }
 
     return rc;
 }
@@ -272,15 +333,16 @@ static void create_ic_flow_key(rdpactl_classification_rule_t *rule, rdpa_ic_info
     if (rule->field_mask & RDPA_IC_MASK_DSCP)
         flow->key.dscp = rule->dscp;
 
+#if defined(CONFIG_BCM_XRDP)   
     if (rule->field_mask & RDPA_IC_MASK_TOS)
     {
         flow->key.tos = rule->tos;
         flow->key.tos_mask = rule->tos_mask;
     }
-
+#endif
     if (rule->field_mask & RDPA_IC_MASK_INGRESS_PORT)
-        flow->key.port_ingress_obj = ic_get_rdpa_port(rule->ingress_port_name);
-    
+        flow->key.ingress_port = (rule->dir == rdpa_dir_ds) ? rule->ingress_port_id : ic_get_rdpa_port(rule->ingress_port_id);
+
     if (rule->field_mask & RDPA_IC_MASK_OUTER_PBIT)
         flow->key.outer_pbits = rule->outer_pbits;
 
@@ -348,7 +410,7 @@ static int rdpactl_compare_ic_flows(rdpa_ic_info_t *a, rdpa_ic_info_t *b)
     COMPARE(key.etype);
     COMPARE(key.dscp);
     COMPARE(key.ssid);
-    COMPARE(key.port_ingress_obj);
+    COMPARE(key.ingress_port);
     COMPARE(key.gem_flow);
     COMPARE(key.outer_pbits);
     COMPARE(key.inner_pbits);
@@ -362,8 +424,19 @@ static int rdpactl_compare_ic_flows(rdpa_ic_info_t *a, rdpa_ic_info_t *b)
     COMPARE(result.qos_method);
     COMPARE(result.wan_flow);
     COMPARE(result.action);
+    COMPARE(result.policer);
     COMPARE(result.forw_mode);
+    COMPARE(result.egress_port);
     COMPARE(result.queue_id);
+    COMPARE(result.vlan_action);
+    COMPARE(result.opbit_remark);
+    COMPARE(result.opbit_val);
+    COMPARE(result.ipbit_remark);
+    COMPARE(result.ipbit_val);
+    COMPARE(result.dscp_remark);
+    COMPARE(result.dscp_val);
+    COMPARE(result.ecn_val);
+    COMPARE(result.pbit_to_gem_table);
 
     return 0;
 }
@@ -379,7 +452,7 @@ static void rdpactl_match_ic_flow(bdmf_object_handle ingress_class_obj, rdpa_ic_
     while (rdpa_ingress_class_flow_get_next(ingress_class_obj, flow_idx) != BDMF_ERR_NO_MORE)
     {
         rdpa_ingress_class_flow_get(ingress_class_obj, *flow_idx, &flow_tmp);
-
+        flow_tmp.result.vlan_action = NULL;
         if (!rdpactl_compare_ic_flows(&flow_tmp, flow))
         {
             CMD_IC_LOG_DEBUG("IC flow match found idx(%d)", (int)*flow_idx);
@@ -400,7 +473,7 @@ static int rdpa_ic_add_class(rdpactl_classification_rule_t *pRule)
     int icAdd = 0;
     bdmf_number ic_idx;
     
-    CMD_IC_LOG_DEBUG("rdpa_ic_add_class: type(0x%x) field(0x%x) port_name(%s)", pRule->type, pRule->field_mask, pRule->ingress_port_name);
+    CMD_IC_LOG_DEBUG("rdpa_ic_add_class: type(0x%x) field(0x%x) port_id(%d)", pRule->type, pRule->field_mask, pRule->ingress_port_id);
     
     bdmf_lock();
     
@@ -434,7 +507,7 @@ static int rdpa_ic_find_class(rdpactl_classification_rule_t *pRule)
     bdmf_number ic_idx;
     uint8_t prty = 0xFF;
         
-    CMD_IC_LOG_DEBUG("rdpa_ic_find_class: type(0x%x) field(0x%x) port_name(%s)", pRule->type, pRule->field_mask, pRule->ingress_port_name);
+    CMD_IC_LOG_DEBUG("rdpa_ic_find_class: type(0x%x) field(0x%x) port_id(%d)", pRule->type, pRule->field_mask, pRule->ingress_port_id);
     
     bdmf_lock();
 
@@ -458,7 +531,7 @@ static int rdpa_ic_del_class(rdpactl_classification_rule_t *pRule)
     bdmf_number ic_idx;
     bdmf_number nflows;
     
-    CMD_IC_LOG_DEBUG("RDPA_IOCTL_IC_CMD_DEL: type(0x%x)field(0x%x) port_name(%s)",pRule->type, pRule->field_mask, pRule->ingress_port_name);
+    CMD_IC_LOG_DEBUG("RDPA_IOCTL_IC_CMD_DEL: type(0x%x)field(0x%x) port_id(%d)",pRule->type, pRule->field_mask, pRule->ingress_port_id);
     
     bdmf_lock();   
     
@@ -500,7 +573,7 @@ static int rdpa_ic_add_flow(rdpactl_classification_rule_t *pRule, uint8_t *pPrio
     bdmf_index ic_flow_idx;
     rdpa_ic_info_t ic_flow;
     
-    CMD_IC_LOG_DEBUG("rdpa_ic_add_flow: field(0x%x) port_name(%s)", pRule->field_mask, pRule->ingress_port_name);
+    CMD_IC_LOG_DEBUG("rdpa_ic_add_flow: field(0x%x) port_id(%d)", pRule->field_mask, pRule->ingress_port_id);
 
     bdmf_lock();
     
@@ -579,7 +652,7 @@ static int rdpa_ic_del_flow(rdpactl_classification_rule_t *pRule)
     bdmf_number ic_idx;
     bdmf_number nflows;
     
-    CMD_IC_LOG_DEBUG("rdpa_ic_del_flow: field(0x%x) port_name(%s)", pRule->field_mask, pRule->ingress_port_name);
+    CMD_IC_LOG_DEBUG("rdpa_ic_del_flow: field(0x%x) port_id(%d)", pRule->field_mask, pRule->ingress_port_id);
     
     bdmf_lock();
     if (!find_ic(pRule, &ingress_class_obj, &ic_idx, &prty))
@@ -598,6 +671,10 @@ static int rdpa_ic_del_flow(rdpactl_classification_rule_t *pRule)
         bdmf_put(ingress_class_obj);
         goto del_flow_exit;
     }
+
+    if (ic_flow.result.vlan_action) 
+        bdmf_put(ic_flow.result.vlan_action);
+
     CMD_IC_LOG_INFO("Delete flow: ic_idx %d, flow_idx %d",(int)ic_idx, (int)ic_flow_idx);          
     rc = rdpa_ingress_class_flow_delete(ingress_class_obj, ic_flow_idx);
     if (rc)
@@ -643,8 +720,8 @@ int rdpa_cmd_ic_ioctl(unsigned long arg)
     int ret = 0;
     uint8_t prty = 0xFF;
 
-    COPY_FROM_USER(&ic, userIc_p, sizeof(rdpa_drv_ioctl_ic_t));
-    COPY_FROM_USER(&rule, ic.param.rule, sizeof(rdpactl_classification_rule_t));
+    copy_from_user(&ic, userIc_p, sizeof(rdpa_drv_ioctl_ic_t));
+    copy_from_user(&rule, ic.param.rule, sizeof(rdpactl_classification_rule_t));
 
     CMD_IC_LOG_DEBUG("RDPA IC CMD(%d)", ic.cmd);
 
@@ -652,7 +729,7 @@ int rdpa_cmd_ic_ioctl(unsigned long arg)
     {
     case RDPA_IOCTL_IC_CMD_ADD_CLASSIFICATION_RULE: {
         ret = rdpa_ic_add_flow(&rule, &prty);  
-        COPY_TO_USER(&(userIc_p->param.prty), &prty, sizeof(uint8_t));
+        copy_to_user(&(userIc_p->param.prty), &prty, sizeof(uint8_t));
         break;
         }
 
@@ -687,6 +764,8 @@ int rdpa_cmd_ic_ioctl(unsigned long arg)
     return ret;
 }
 
+/* DSL RDP platform does not rely on ingress classification for DS WAN UDP filter */
+#if !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148) && !defined(CONFIG_BCM94908)
 #define MAX_GEN_RULES   4
 
 bdmf_object_handle ic_objs[MAX_GEN_RULES];
@@ -713,7 +792,7 @@ static int parse_index(int32_t index, uint8_t *prty, bdmf_index *flow_idx, bdmf_
     *prty = index >> 10;
     *flow_idx = index & 0x3ff;
 
-    if (*prty >= MAX_GEN_RULES)
+    if (*prty < 0 || *prty >= MAX_GEN_RULES)
     {
         CMD_IC_LOG_ERROR("Invalid index: %d", index);
         return -1;
@@ -735,7 +814,7 @@ int rdpa_cmd_ds_wan_udp_filter_ioctl(unsigned long arg)
     rdpa_drv_ioctl_ds_wan_udp_filter_t ds_wan_udp_filter;
     int ret = 0;
 
-    COPY_FROM_USER(&ds_wan_udp_filter, user_ds_wan_udp_filter_p, sizeof(rdpa_drv_ioctl_ds_wan_udp_filter_t));
+    copy_from_user(&ds_wan_udp_filter, user_ds_wan_udp_filter_p, sizeof(rdpa_drv_ioctl_ds_wan_udp_filter_t));
 
     CMD_IC_LOG_DEBUG("RDPA DS_WAN_UDP_FILTER CMD: %d", ds_wan_udp_filter.cmd);
 
@@ -823,7 +902,7 @@ int rdpa_cmd_ds_wan_udp_filter_ioctl(unsigned long arg)
 
             ds_wan_udp_filter.filter.index = (int32_t)rule.prty << 10 | (int32_t)flow_idx;
 
-            COPY_TO_USER(&user_ds_wan_udp_filter_p->filter.index, &ds_wan_udp_filter.filter.index, sizeof(ds_wan_udp_filter.filter.index));
+            copy_to_user(&user_ds_wan_udp_filter_p->filter.index, &ds_wan_udp_filter.filter.index, sizeof(ds_wan_udp_filter.filter.index));
 
 flow_error:
             if (ret)
@@ -921,7 +1000,7 @@ flow_error:
             ds_wan_udp_filter.filter.mask = flow_info.key.generic_mask;
             ds_wan_udp_filter.filter.hits = flow_stat.packets;
 
-            COPY_TO_USER(user_ds_wan_udp_filter_p, &ds_wan_udp_filter, sizeof(rdpa_drv_ioctl_ds_wan_udp_filter_t));
+            copy_to_user(user_ds_wan_udp_filter_p, &ds_wan_udp_filter, sizeof(rdpa_drv_ioctl_ds_wan_udp_filter_t));
 
             break;
         }
@@ -938,6 +1017,7 @@ ioctl_exit:
 
     return ret;
 }
+#endif /* !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148) && !defined(CONFIG_BCM94908) */
 
 #if defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE)
 static int iq_param_to_rdpactl_classification(iq_param_t *iq_param,
@@ -1072,9 +1152,9 @@ int rdpa_iq_ingress_class_add(void *iq_param)
     int ret = RDPA_DRV_SUCCESS;
 
     memset(&rule, 0, sizeof(rdpactl_classification_rule_t));
-    /* set default to a port name that exists on every board configuration
-     * for every chip in order to prevent "port doesn't exist" errors */
-    sprintf(rule.egress_port_name, "eth1");
+    /* set default to LAN0, or else if this field is not used, it will cause a bug
+     * in rdpa_port look up in RDPA */
+    rule.egress_port = RDPACTL_IF_LAN0;
     iq_param_to_rdpactl_classification((iq_param_t *)iq_param, &rule);
 
     /* ingress QoS priority is the lower the value, the higher the priority. */
@@ -1085,14 +1165,25 @@ int rdpa_iq_ingress_class_add(void *iq_param)
         return 0;
 
     rule.type = RDPA_IC_TYPE_GENERIC_FILTER;
-    rule.dir = rdpa_dir_ds; /* In FC there is 1 table for both US & DS, so US traffic will be catched as well */
+    rule.dir = rdpa_dir_ds;
+#if defined(RDP_UFC)
+    rule.generic_filter_location = RDPA_ALL_TRAFFIC;
+#else
     rule.generic_filter_location = RDPA_FLOW_MISSED_TRAFFIC;
+#endif
 
     if (action->type == IQ_ACTION_TYPE_PRIO)
     {
-        rule.iq_priority = rdpa_iq_priority_high;
+#if defined(CONFIG_BCM_DSL_XRDP) && (defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813))
+        rule.action = rdpa_forward_action_none;
         rule.trap_reason = RDPACTL_IC_TRAP_REASON_HIGH;
+#elif !defined(CONFIG_BCM_RDPA_INGRESS_QOS)       
         rule.action = rdpa_forward_action_host;
+        rule.trap_reason = RDPACTL_IC_TRAP_REASON_HIGH;
+#else
+        rule.iq_priority = rdpa_iq_priority_high;
+        rule.action = rdpa_forward_action_none;
+#endif   
     }
 
 #if defined(CONFIG_BCM_RDPA_INGRESS_QOS)       
@@ -1105,6 +1196,11 @@ int rdpa_iq_ingress_class_add(void *iq_param)
     if (action->type == IQ_ACTION_TYPE_DROP)
         rule.action = rdpa_forward_action_drop;
 
+    ret = rdpa_ic_add_flow(&rule, &prty);
+    if (ret) 
+        CMD_IC_LOG_ERROR("Add ingress qos rule failed");
+
+    rule.dir = rdpa_dir_us;
     ret = rdpa_ic_add_flow(&rule, &prty);
     if (ret) 
         CMD_IC_LOG_ERROR("Add ingress qos rule failed");
@@ -1132,10 +1228,11 @@ int rdpa_iq_ingress_class_rem(void *iq_param)
     rule.generic_filter_location = RDPA_FLOW_MISSED_TRAFFIC;
     if (action->type == IQ_ACTION_TYPE_PRIO)
     {
-        rule.action = rdpa_forward_action_host;
 #if defined(CONFIG_BCM_RDPA_INGRESS_QOS)
+        rule.action = rdpa_forward_action_none;
         rule.iq_priority = rdpa_iq_priority_high;
 #else
+        rule.action = rdpa_forward_action_host;
         rule.trap_reason = RDPACTL_IC_TRAP_REASON_HIGH;
 #endif
     }
@@ -1149,6 +1246,11 @@ int rdpa_iq_ingress_class_rem(void *iq_param)
     if (action->type == IQ_ACTION_TYPE_DROP)
         rule.action = rdpa_forward_action_drop;
 
+    ret = rdpa_ic_del_flow(&rule);
+    if (ret) 
+        CMD_IC_LOG_ERROR("Delete ingress qos rule failed");
+
+    rule.dir = rdpa_dir_us;
     ret = rdpa_ic_del_flow(&rule);
     if (ret) 
         CMD_IC_LOG_ERROR("Delete ingress qos rule failed");

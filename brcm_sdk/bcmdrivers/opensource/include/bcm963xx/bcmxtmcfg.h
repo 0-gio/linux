@@ -308,14 +308,6 @@ typedef enum BcmXtmStatus
 #define IDLE_CELL_VPI                 0x00
 #define IDLE_CELL_VCI                 0x00
 
-typedef struct XtmHwInfo
-{
-    UINT32   sar_clk_freq;
-    void     *sar_virt_base;
-    void     *txpaf_virt_base;
-    UINT32   sar_phy_base;
-}XTM_HW_INFO, *PXTM_HW_INFO;
-
 typedef struct AtmAddr
 {
     UINT32 ulPortMask;
@@ -385,8 +377,8 @@ typedef struct XtmConfiguration
     UINT32        ulSingleLineTimeoutSeconds;
 } XTM_CONFIGURATION_PARMS, *PXTM_CONFIGURATION_PARMS;
 
-#define XTM_PORT_SHAPING_OFF   0
-#define XTM_PORT_SHAPING_ON    1
+#define PORT_Q_SHAPING_OFF   0
+#define PORT_Q_SHAPING_ON    1
 
 typedef struct XtmInterfaceCfg
 {
@@ -399,7 +391,7 @@ typedef struct XtmInterfaceCfg
 #if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)
     UINT32 ulPortShaping;             /* Port Shaping enable/disable */
     UINT32 ulShapeRate;               /* Port Shaping */
-    UINT32 usMbs;                     /* Port Shaping */
+    UINT16 usMbs;                     /* Port Shaping */
 #endif
 } XTM_INTERFACE_CFG, *PXTM_INTERFACE_CFG;
 
@@ -417,7 +409,6 @@ typedef struct XtmThreshold
         UINT32  vdslParam;      /* Indicates threshold for VDSL */
         UINT32  vdslRtxParam;   /* Indicates threshold for VDSL GINP */
         UINT32  gfastParam;     /* Indicates threshold for GFAST */
-        UINT32  mgfastParam;    /* Indicates threshold for MGFAST */
     } sParams;
 
     /* The actual parameters to operate */
@@ -425,12 +416,8 @@ typedef struct XtmThreshold
     UINT32        vdslThreshold;
     UINT32        vdslRtxThreshold;
     UINT32        gfastThreshold;
-    UINT32        mgfastThreshold;
 } XTM_THRESHOLD_PARMS, *PXTM_THRESHOLD_PARMS;
 
-
-#define XTM_Q_SHAPING_OFF   0
-#define XTM_Q_SHAPING_ON    1
 
 /* XTM_TRAFFIC_DESCR_PARM_ENTRY contains the fields needed to create a Traffic
  * Descriptor Table parameter entry.
@@ -466,8 +453,12 @@ typedef struct XtmTransmitQueueParms
     UINT8  ucHiMaxThresh;           /* WRED High Class max threshold in % of queue size */
     UINT32 ulMinBitRate;            /* 0 indicates no shaping */
     UINT32 ulShapingRate;           /* 0 indicates no shaping */
-    UINT32 usShapingBurstSize;
+    UINT16 usShapingBurstSize;
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
     UINT32 usSize;
+#else    
+    UINT16 usSize;
+#endif    
     UINT32 ulMBR;
     UINT32 ulTxQueueIdx;            /* RD-Only. transmit channel index. O/P parameter. */
 } XTM_TRANSMIT_QUEUE_PARMS, *PXTM_TRANSMIT_QUEUE_PARMS;
@@ -504,15 +495,6 @@ typedef struct XtmErrorStats
     UINT32 ulOverflowErrorsRx;	/* Not supported in impl1 */
     UINT32 ulFramesDropped;
 } XTM_ERROR_STATS, *PXTM_ERROR_STATS;
-
-typedef struct XtmXtmPStatus 
-{
-   UINT32 ulPendUpEventPort[MAX_BOND_PORTS] ;
-   UINT32 ulPendDownEventPort[MAX_BOND_PORTS] ;
-   UINT32 ulPendInUseEventPort[MAX_BOND_PORTS] ;
-   UINT32 ulSRAEvents[MAX_BOND_PORTS] ;
-   UINT32 ulSRAEventsSkipped[MAX_BOND_PORTS] ;
-} XTM_XTMP_STATUS, *PXTM_XTMP_STATUS ;
 
 typedef struct XtmInterfaceStats
 {
@@ -580,52 +562,15 @@ typedef struct XtmBondInfo {
     XTM_BOND_GROUP_INFO grpInfo [MAX_BOND_GROUPS] ;
 } XTM_BOND_INFO, *PXTM_BOND_INFO ;
 
-typedef enum SarRegCategory {
-    TXDMA_CTRL_REGS    = 0,
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)
-    TXPBUF_PAD_REGS,
-#endif //63158/63178/63146
-    TX_CTRL_REGS,
-    RX_CTRL_REGS,
-    TX_VPI_VCI_REGS,
-    RX_VCAM_REGS,
-    SHPR_REGS,
-#if defined(CONFIG_BCM963146)
-    TXIF_CFG_REGS,
-#endif //63146
-    RX_PBUF_REGS,
-    MIB_REGS,
-    RXPAF_REGS,
-    RX_BOND_REGS,
-    TMUEXT_REGS,
-    ALL,
-} XTM_SAR_REG_CATEGORY, *PXTM_SAR_REG_CATEGORY;
-
-typedef enum SarDbgRegCategory {
-    DBG_MIB_REGS = ALL + 1,
-    DBG_TXBBH_FIFO,
-    DBG_TXPKT_FIFO,
-    DBG_TXUTO_FIFO,
-    DBG_MAX,
-} XTM_SAR_DBG_REG_CATEGORY, *PXTM_SAR_DBG_REG_CATEGORY;
-
-typedef struct 
-{
-    UINT32 regCategoryId;
-    void   *regBuff;
-    UINT32 buffSize;
-    UINT32 baseAddr;
-    UINT32 numRegs;
-} XTM_SAR_REG_DUMP, *PXTM_SAR_REG_DUMP; 
 
 /***************************************************************************
  * Function Prototypes
  ***************************************************************************/
 
 
-BCMXTM_STATUS BcmXtm_Initialize( PXTM_INITIALIZATION_PARMS pInitParms, PXTM_HW_INFO hwInfo );
+BCMXTM_STATUS BcmXtm_Initialize( PXTM_INITIALIZATION_PARMS pInitParms );
 #if defined(CONFIG_BCM_55153_DPU)
-BCMXTM_STATUS BcmXtm_Initialize_DPU( PXTM_INITIALIZATION_PARMS pInitParms, PXTM_HW_INFO hwInfo );
+BCMXTM_STATUS BcmXtm_Initialize_DPU( PXTM_INITIALIZATION_PARMS pInitParms );
 #endif   //CONFIG_BCM_55153_DPU
 BCMXTM_STATUS BcmXtm_Uninitialize( void );
 BCMXTM_STATUS BcmXtm_Configure( PXTM_CONFIGURATION_PARMS pConfigParms );
@@ -654,9 +599,6 @@ BCMXTM_STATUS BcmXtm_GetBondingInfo ( PXTM_BOND_INFO pBondingInfo) ;
 BCMXTM_STATUS BcmXtm_ReInitialize( void );
 BCMXTM_STATUS BcmXtm_SetDsPtmBondingDeviation ( UINT32 ulDeviation ) ;
 BCMXTM_STATUS BcmXtm_GetErrorStatistics( PXTM_ERROR_STATS pStatistics );
-BCMXTM_STATUS BcmXtm_AccessSAR( UINT8 bSarIO );
-BCMXTM_STATUS BcmXtm_SarRegDump(UINT32 regCategory, void *regBuff, UINT32 *regBase, UINT32 *numRegs);
-BCMXTM_STATUS BcmXtm_GetXTMPStatus( PXTM_XTMP_STATUS pXTMPStatus );
 
 #define XTM_USE_DSL_MIB       /* needed for dsl line monitoring */
 
@@ -664,7 +606,7 @@ BCMXTM_STATUS BcmXtm_GetXTMPStatus( PXTM_XTMP_STATUS pXTMPStatus );
 
 #define XTM_SUPPORT_DSL_SRA
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM963146)
 #define XTM_USE_DSL_SYSCTL    /* needed for XTM traffic/mode sensing functionality */
 
 /* Support for non bonding connection on port 1*/
@@ -693,9 +635,6 @@ BCMXTM_STATUS BcmXtm_GetXTMPStatus( PXTM_XTMP_STATUS pXTMPStatus );
 #define XTM_LINK_MODE_VDSL                    0x2
 #define XTM_LINK_MODE_VDSL_RTX                0x4
 #define XTM_LINK_MODE_GFAST                   0x8
-#define XTM_LINK_MODE_MGFAST                  0x10
-
-#define XTM_CHECK_GFAST_MODES(linkmode)       ((linkmode)&(XTM_LINK_MODE_GFAST|XTM_LINK_MODE_MGFAST))
 
 #define XTM_UNKNOWN_MODE_QUEUE_DROP_THRESHOLD   0    /* Unknown Mode               */
 #define XTM_XDSL_MODE_MIN_THRESHOLD            32    /* Min Threshold              */
@@ -704,29 +643,13 @@ BCMXTM_STATUS BcmXtm_GetXTMPStatus( PXTM_XTMP_STATUS pXTMPStatus );
 #define XTM_VDSL_QUEUE_DROP_THRESHOLD         128    /* VDSL PTM, PTM_BONDED       */
 #define XTM_VDSL_RTX_QUEUE_DROP_THRESHOLD     512    /* VDSL PTM, PTM_BONDED, ReTx */
 #define XTM_GFAST_QUEUE_DROP_THRESHOLD        512    /* GFAST PTM, PTM_BONDED      */
-#define XTM_MGFAST_QUEUE_DROP_THRESHOLD      1024    /* MGFAST PTM, PTM_BONDED     */
-
-#if defined(CONFIG_BCM963178)
-/* This limit is associated with the ARCHER IUDMA ring size of XTM Transmit
-   channels. If the ARCHER XTM TX IUDMA ring size is changed make sure the
-   following definition is matched with that size. */
-#define XTM_TX_QUEUE_SIZE_MAX                 512
-#endif   //CONFIG_BCM63178
 
 #define XTMCFG_QUEUE_DROP_THRESHOLD          XTM_VDSL_RTX_QUEUE_DROP_THRESHOLD /* For Non RDP/XRDP platforms. For RDP/XRDP platforms, the above feature of
                                                                                   varying thresholds based on mode is active */
 /* in ms */
 
 /* Minimum Buffer Reservation Configurations */
-#define XTM_TXQ_DEFAULT_MBR                   10 /* per every 100Mbps traffic served in bursts */
-
-#if !defined(CONFIG_BCM963146)
-#define XTM_MAX_MBS                           16383 /* Ref Errata - 158/178 */
-#else
-#define XTM_MAX_MBS                           32768 /* Ref Errata - 158/178 */
-#endif
-
-#define XTM_MIN_MBS                               0 /* Ref Errata - 158/178 */
+#define XTM_TXQ_DEFAULT_MBR                   100 /* per every 100Mbps traffic served in bursts */
 
 /*
 In rtx mode (G.inp and G.fast) you don't have fixed delay between the lines, so maxBondlingDelay from DSL MIB is useless. 
@@ -735,9 +658,8 @@ Any line can fall behind when rtx start. Unfortunately rtx maxDelay is not repor
   G.fast     16ms
  
 To give extra margin let's use
-  G.inp       160ms   
-  G.fast       48ms  
-  MG.fast      96ms 
+  G.inp       160ms   0x16E 
+  G.fast       48ms    0x6E
  
 and that's for both lines.
 */
@@ -747,7 +669,6 @@ and that's for both lines.
 #define XTM_VDSL_MODE_BONDING_DELAY            16    /* PTM_BONDED */
 #define XTM_VDSL_RTX_BONDING_DELAY             160   /* PTM_BONDED, ReTx */
 #define XTM_GFAST_BONDING_DELAY                48    /* GFAST PTM_BONDED */
-#define XTM_MGFAST_BONDING_DELAY               96    /* MGFAST PTM_BONDED */
 
 #if defined(__cplusplus)
 }

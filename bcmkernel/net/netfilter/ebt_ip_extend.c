@@ -41,18 +41,6 @@ ebt_ip_extend_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	   NF_INVF(info, EBT_IP_DSCP_EXTEND,info->dscp != (ih->tos & 0xFC)))
 		return false;
 
-	if (info->bitmask & EBT_IP_RANGE_SRC &&
-		NF_INVF(info, EBT_IP_RANGE_SRC,
-			(ntohl(ih->saddr) < ntohl(info->range_src.ip_min)) || 
-			(ntohl(ih->saddr) > ntohl(info->range_src.ip_max))))
-		return false;
-
-	if (info->bitmask & EBT_IP_RANGE_DST &&
-		NF_INVF(info, EBT_IP_RANGE_DST,
-			(ntohl(ih->daddr) < ntohl(info->range_dst.ip_min)) || 
-			(ntohl(ih->daddr) > ntohl(info->range_dst.ip_max))))
-		return false;
-
 	return true;
 }
 

@@ -40,7 +40,6 @@ written consent.
 #include <net/sock.h>
 #include <linux/bcm_log.h>
 #include <linux/version.h>
-#include <linux/proc_fs.h>
 
 #include <bcm_mcast.h>
 #include "bcm_mcast_if.h"
@@ -55,7 +54,7 @@ written consent.
 #else
 #include "br_bcm_mcast.h"
 #endif
-#include "bcm_mcast_hostclient.h"
+
 
 #define __logDebug(fmt, arg...)   BCM_LOG_DEBUG(BCM_LOG_ID_MCAST, fmt, ##arg)
 #define __logInfo(fmt, arg...)    BCM_LOG_INFO(BCM_LOG_ID_MCAST, fmt, ##arg)
@@ -92,19 +91,14 @@ typedef struct
    struct notifier_block     netdev_notifier;
    struct raw_notifier_head  mcast_snooping_chain;
    int                       mcastPriQueue;
-   int                       ipv4_hash_salt;
-   int                       ipv6_hash_salt;
 #if defined(CONFIG_BLOG)
    int                       blog_enable;
 #endif
 #if defined(CONFIG_BR_IGMP_SNOOP)
    struct proc_dir_entry    *ipv4_proc_entry;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,6,0))
-   struct proc_ops           ipv4_file_io;
-#else
    struct file_operations    ipv4_file_io;
-#endif
    struct seq_operations     ipv4_seq_ops;
+   int                       ipv4_hash_salt;
    struct kmem_cache        *ipv4_grp_cache;
    struct kmem_cache        *ipv4_rep_cache;
    int                       igmp_admission;
@@ -114,12 +108,9 @@ typedef struct
 #endif
 #if defined(CONFIG_BR_MLD_SNOOP)
    struct proc_dir_entry    *ipv6_proc_entry;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,6,0))
-   struct proc_ops           ipv6_file_io;
-#else
    struct file_operations    ipv6_file_io;
-#endif
    struct seq_operations     ipv6_seq_ops;
+   int                       ipv6_hash_salt;
    struct kmem_cache        *ipv6_grp_cache;
    struct kmem_cache        *ipv6_rep_cache;
    int                       mld_admission;
@@ -131,13 +122,7 @@ typedef struct
 #if defined(CONFIG_BR_IGMP_SNOOP) || defined(CONFIG_BR_MLD_SNOOP)
    int                       thereIsAnUplink;
    spinlock_t                cfgLock;
-#if defined(CC_MCAST_HOST_CLIENT_SUPPORT)
-   struct kmem_cache        *hostclient_cache;
-   spinlock_t                hostclient_lock;
-   struct hlist_head         hostclient_hash[BCM_MCAST_HASH_SIZE];
 #endif
-#endif
-   struct kmem_cache        *netdev_cache;
 } bcm_mcast_ctrl;
 
 extern bcm_mcast_ctrl *mcast_ctrl;
@@ -145,7 +130,7 @@ extern bcm_mcast_ctrl *mcast_ctrl;
 void bcm_mcast_set_pri_queue(int queue);
 void bcm_mcast_set_uplink(int uplinkExists);
 void bcm_mcast_set_admission(int proto, int enable);
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
 void bcm_mcast_process_blog_enable(int enable);
 #endif
 
@@ -156,35 +141,6 @@ struct net_device * bcm_mcast_find_root_dev(struct net_device *dev_p);
 static inline int bcm_mcast_igmp_hash(const u32 grp)
 {
    return (jhash_1word(grp, mcast_ctrl->ipv4_hash_salt) & (BCM_MCAST_HASH_SIZE - 1));
-}
-
-static inline int bcm_mcast_mld_hash(const struct in6_addr *grp)
-{
-   return (jhash_1word((grp->s6_addr32[0] | grp->s6_addr32[3]), mcast_ctrl->ipv6_hash_salt) & (BCM_MCAST_HASH_SIZE - 1));
-}
-
-static inline int bcm_mcast_ip_hash(bcm_mcast_ipaddr_t *ipaddr)
-{
-    if (ipaddr->is_ipv4)
-    {
-        return bcm_mcast_igmp_hash(ipaddr->ipv4_addr.s_addr);
-    }
-    else
-    {
-        return bcm_mcast_mld_hash(&ipaddr->ipv6_addr);
-    }
-}
-
-static inline void bcm_mcast_log_ipaddr_info(bcm_mcast_ipaddr_t *ipaddr)
-{
-    if (ipaddr->is_ipv4)
-    {
-        __logInfo("IP: %pI4", &(ipaddr->ipv4_addr));
-    }
-    else
-    {
-        __logInfo("IPv6: %pI6", &(ipaddr->ipv6_addr));
-    }
 }
 
 static inline struct net_device *mc_fdb_get_fromdev(void *mc_fdb, int proto)

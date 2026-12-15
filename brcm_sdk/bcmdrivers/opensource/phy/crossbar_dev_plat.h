@@ -35,7 +35,7 @@
 #ifndef __CROSSBAR_DEV_PLAT_H__
 #define __CROSSBAR_DEV_PLAT_H__
 
-#include "bcmethsw.h"
+#include "bcm_map_part.h"
 
 #define MAX_CROSSBARS 3
 #define MAX_CROSSBAR_INT_ENDPOINTS 4
@@ -110,6 +110,11 @@ static inline uint32_t cb_sel_set_ext_ep(uint32_t val32, int int_ep, int ext_ep)
 static inline int crossbar_plat_select(int crossbar_id, int int_ep, int ext_ep, phy_dev_t *phy_dev)
 {
     uint32_t val32 = 0;
+#if defined(CONFIG_BCM947622)
+    volatile uint32_t *crb_reg = (void *)&(SYSPORT_MISC->SYSTEMPORT_MISC_CROSSBAR3X2_CONTROL);
+#else
+    volatile uint32_t *crb_reg = (void *)(SWITCH_CROSSBAR_REG);
+#endif
     int i, old_ext_ep;
 
     if (phy_dev && crossbar_info_by_phy(phy_dev, &crossbar_id, &int_ep, &ext_ep))
@@ -122,7 +127,7 @@ static inline int crossbar_plat_select(int crossbar_id, int int_ep, int ext_ep, 
     crossbar_set_active_external_endpoint(crossbar_id, int_ep, ext_ep);
 
     // ignore crossbar_id for now, since all devices contain just one configurable crossbar 
-    val32 = *SWITCH_CROSSBAR_REG;
+    val32 = *crb_reg;
     old_ext_ep = cb_sel_get_ext_ep(val32, int_ep);
     
     if (old_ext_ep == ext_ep)   // no change, no op
@@ -132,7 +137,7 @@ static inline int crossbar_plat_select(int crossbar_id, int int_ep, int ext_ep, 
     for (i = 0; i < CB0_INT_EPS; i++)
         if (i != int_ep && cb_sel_get_ext_ep(val32, i) == ext_ep)
             val32 = cb_sel_set_ext_ep(val32, i, old_ext_ep);
-    *SWITCH_CROSSBAR_REG = val32; 
+    *crb_reg = val32; 
 
     return 0;
 }
@@ -211,7 +216,6 @@ static inline void _crossbar_plat_qgphy3_work_around(void)
 
 int crossbar_get_int_ext_mapping(int crossbar_id, int max_internal_endpoint, int max_external_endpoint, int *endpoint_pairs);
 
-int crossbar_is_not_initialized(int crossbar_id);
 static inline int crossbar_plat_finalize(void)
 {
     const sw_port_t *sp;
@@ -222,11 +226,6 @@ static inline int crossbar_plat_finalize(void)
     // do crossbar configuration
     for (id = 0, sp = crossbar_plat_int_endpoints[id]; id < MAX_CROSSBARS && sp->unit != -1; id++)
     {   // find max internal endpoint
-
-        /* If we are not using Crossbar structure in DT file like in 47622, skip touching hardware */
-        if (crossbar_is_not_initialized(id))    
-            continue;
-
         for (endpoint = 0; endpoint < MAX_CROSSBAR_INT_ENDPOINTS && sp->unit != -1; endpoint++, sp++);
         max_int_ep = endpoint; 
         max_ext_ep = sp->port;

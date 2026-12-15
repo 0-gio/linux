@@ -36,18 +36,13 @@
 #ifndef _XRDP_LED_INIT_H_
 #define _XRDP_LED_INIT_H_
 
-#if defined(EPHY_LED)
-int ephy_leds_init(void * _leds_info);
-#define xrdp_leds_init ephy_leds_init
-#else
 #if !defined(XRDP_LED)
 static inline
 #endif
 int xrdp_leds_init(void * _leds_info)
-#if !defined(XRDP_LED) 
+#if !defined(XRDP_LED)
 { return 0; }
 #endif
 ;
-#endif
 
 #endif

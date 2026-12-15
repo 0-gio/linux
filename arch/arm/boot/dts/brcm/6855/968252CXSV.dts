@@ -1,5 +1,4 @@
 #include "inc/6753.dtsi"
-#include "../bcm_voice.dtsi"
 
 / {
 	memory_controller {
@@ -7,8 +6,7 @@
 					BP_DDR_TOTAL_SIZE_512MB  | \
 					BP_DDR_DEVICE_WIDTH_16    | \
 					BP_DDR_TOTAL_WIDTH_16BIT  | \
-					BP_DDR_SSC_CONFIG_1       | \
-					BP_DDR_CONFIG_DEBUG)>;
+					BP_DDR_SSC_CONFIG_1)>;
 	};
 };
 
@@ -18,7 +16,7 @@
     buttons {
         compatible = "brcm,buttons";
         reset_button {
-            ext_irq = <&bca_extintr 14 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 14 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
             };
@@ -30,7 +28,7 @@
             };
         };
         ses_button {
-            ext_irq = <&bca_extintr 26 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 26 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             release {
                 ses_short_period = <0>;
                 ses_long_period = <3>;
@@ -49,7 +47,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             tx-polarity-invert;
     };
@@ -112,6 +110,11 @@
     status = "okay";
 };
 
+&rgmii {
+        rgmii-disabled;
+        status = "okay";
+};
+
 &egphy {
         base-addr = <2>;
 };
@@ -140,7 +143,6 @@
 
         phy_ext_serdes: ext_serdes {
                 reg = <0x1e>;
-                enet-phy-lane-swap;
                 status = "okay";
         };
 };
@@ -150,31 +152,28 @@
         pinctrl-0 = <&per_mdc_pin_68 &per_mdio_pin_69>;
 
         ports {
-                port_gphy0 {
+                port0@0 {
                         phy-handle = <&phy2>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         phy-handle = <&phy3>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         phy-handle = <&phy4>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         phy-handle = <&phy5>;
                         status = "okay";
                 };
 
-                port_sgmii {
-                        status = "okay";
-                };
-
-                port_wan {
+                port5@5 {
+                        oam-idx = <4>;
                         status = "okay";
                 };
         };
@@ -188,14 +187,6 @@
     status = "okay";
 };
 #endif
-
-&bcm_voice{
-	sliclist = SLICSLAC_LIST_COMMON_NOFXO;
-};
-
-&hsspi {
-	status = "okay";
-};
 
 &pincontroller {
     pinctrl-names = "default";
@@ -267,7 +258,3 @@
     };
 };
 
-
-&phy_wan_serdes {
-    status = "okay";
-};

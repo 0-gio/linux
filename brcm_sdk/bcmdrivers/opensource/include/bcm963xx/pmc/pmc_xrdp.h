@@ -36,18 +36,7 @@ written consent.
 #ifndef _PMC_XRDP_H_
 #define _PMC_XRDP_H_
 
-enum{
-    PMC_XRDP_0,
-    PMC_XRDP_1,
-    PMC_XRDP_2,
-    PMCXRDP_MAX
-};
-
-
 int pmc_xrdp_init(void);
 int pmc_xrdp_shutdown(void);
-
-int pmc_xrdp_power_up(unsigned int xrdp_num);
-int pmc_xrdp_power_down(unsigned int xrdp_num);
 
 #endif /* _PMC_XRDP_H_ */

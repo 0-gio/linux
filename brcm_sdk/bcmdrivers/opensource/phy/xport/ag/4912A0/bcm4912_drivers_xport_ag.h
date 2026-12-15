@@ -32,6 +32,7 @@
 
 
 #include <linux/printk.h>
+#include "bcmtypes.h"
 #include "ru.h"
 #include "XPORT_AG.h"
 

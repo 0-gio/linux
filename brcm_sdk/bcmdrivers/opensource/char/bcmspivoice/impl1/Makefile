@@ -1,8 +1,8 @@
 obj-$(CONFIG_BCM_SPIDEV_VOICE) += bcmspidev_voice.o
 
-ccflags-y += -Werror -Wall
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
-ccflags-y += -DEXPORT_SYMTAB
+EXTRA_CFLAGS += -Werror -Wall
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -DEXPORT_SYMTAB
 
 -include $(TOPDIR)/Rules.make
 

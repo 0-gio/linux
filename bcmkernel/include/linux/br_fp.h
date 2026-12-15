@@ -27,8 +27,7 @@
 #define BR_FP_PORT_ADD 5
 #define BR_FP_PORT_REMOVE 6
 #define BR_FP_LOCAL_SWITCHING_DISABLE 7
-#define BR_FP_BRIDGE_TYPE_SET 8
-#define BR_FP_BRIDGE_TYPE_GET 9
+#define BR_FP_BRIDGE_TYPE 8
 
 #if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
 struct br_fp_data

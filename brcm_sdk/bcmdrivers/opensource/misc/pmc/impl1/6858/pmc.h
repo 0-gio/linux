@@ -40,7 +40,7 @@ typedef struct PmcCtrlReg {
     uint32_t l1IrqMipsStatus;
     /* 0x10 */
     uint32_t l2IrqGpMask;
-    uint32_t l2_irq_gp_status;
+    uint32_t l2IrqGpStatus;
     uint32_t gpTmr0Ctl;
     uint32_t gpTmr0Cnt;
     /* 0x20 */
@@ -354,6 +354,7 @@ typedef struct ProcessMonitorRegs {
 #define MISC_STRAP_BUS_PMC_ROM_BOOT             (0x1 << 13) /* 1 = PMC boot */
 #define MISC_STRAP_BUS_PMC_BOOT_AVS             (1 << 20) /* 1 = PMC run AVS */
 #define MISC_STRAP_BUS_PMC_BOOT_FLASH           (1 << 21) /* 1 = PMC boot from flash */ 
+#define PCMBUS_PHYS_BASE                        0x83058600
 #define EARLY_PMC_BASE              0x80201000
 #define EARLY_PMC_SIZE              0x3800
 #define EARLY_PROCMON_BASE          0x80280000

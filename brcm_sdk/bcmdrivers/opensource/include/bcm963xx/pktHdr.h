@@ -33,14 +33,14 @@ written consent.
 #undef PRINT
 #if defined( __KERNEL__ )
 #include "bcm_OS_Deps.h"
-#include "bcm_mm.h"
 #define  PRINT                  printk
 #else
 #include <stdint.h>             /* ISO C99 7.18 Integer types */
 #include <stdio.h>
 #define  PRINT                  printf
-#define __force
 #endif
+
+#include "bcm_mm.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -98,12 +98,6 @@ extern "C" {
 #define ROUNDUP(addr, align)        ( ((addr) + (align) - 1) & ~((align) - 1) )
 #endif
 
-#if defined(__GNUC__) && __GNUC__ >= 7
-#define FALL_THROUGH __attribute__ ((__fallthrough__))
-#else
-#define FALL_THROUGH ((void)0)
-#endif /* __GNUC__ >= 7 */
-
 /*
  * Hooks: Generic Function Pointer 
  */
@@ -115,8 +109,6 @@ typedef int (* HOOKP3)( void * arg_vp, void * arg_vp2,
 typedef int (* HOOKP32)( void * arg_vp, uint32_t arg32 );   /* int func ptr with one void * and one uint32_t arg */
 typedef int (* HOOK16)( uint16_t arg16 );                   /* int func ptr with uint16_t arg */
 typedef int (* HOOK32)( uint32_t arg32 );                   /* int func ptr with uint32_t arg */
-typedef int (* HOOK2PARMUL)( uint32_t parm1,
-        unsigned long parm2 );                               /* int func ptr with one uint32_t and one unsigned long arg */
 typedef int (* HOOK2PARM)( uint32_t parm1, uint32_t parm2 );/* int func ptr with two parameters */
 typedef int (* HOOK3PARM)( uint32_t parm1, unsigned long parm2, 
         unsigned long parm3);                               /* int func ptr with three parameters */
@@ -292,17 +284,17 @@ void _u16cpy( uint16_t * dst, const uint16_t * src, const uint32_t bytes )
     switch ( bytes )    /* common lengths, using half word alignment copy */
     {
         case 14: *(dst+ 6)=*(src+ 6);
-            FALL_THROUGH;
+            /* FALL THROUGH */
         case 12: *(dst+ 5)=*(src+ 5);
-            FALL_THROUGH;
+            /* FALL THROUGH */
         case 10: *(dst+ 4)=*(src+ 4);
-            FALL_THROUGH;
+            /* FALL THROUGH */
         case  8: *(dst+ 3)=*(src+ 3);
-            FALL_THROUGH;
+            /* FALL THROUGH */
         case  6: *(dst+ 2)=*(src+ 2);
-            FALL_THROUGH;
+            /* FALL THROUGH */
         case  4: *(dst+ 1)=*(src+ 1);
-            FALL_THROUGH;
+            /* FALL THROUGH */
         case  2: *(dst+ 0)=*(src+ 0);
                  break;
         default:
@@ -547,7 +539,19 @@ void _bitprint(uint32_t word)
 static inline
 int _count_leading_zeros(uint32_t bitmap)
 {
-    return bitmap == 0 ? 32:__builtin_clz(bitmap);
+#if defined(__mips__) && defined (__GNUC__) && defined( __KERNEL__ )
+    register int zeros;
+        /* Count leading (higher order) zeros */
+    __asm__ volatile (
+                "clz    %0, %1 \n"
+                : "=r" (zeros)
+                : "r"  (bitmap));
+    return zeros;
+#else
+    int shifts = 0;
+    while (bitmap) { shifts++; bitmap >>= 1; }
+    return (32U - shifts);
+#endif  /* ! defined(__KERNEL__) */
 }
 
 /*
@@ -582,7 +586,7 @@ int _find_trailing_set_bit(uint32_t bitmap)
     bitmap = (bitmap ^ (bitmap - 1)) & bitmap;
         /* bitmap would now have a single 1 bit and the rest all 0s */
     zeros = _count_leading_zeros(bitmap);
-    return 31 - zeros;  /* excluding the 1, trailing zeros */
+    return 31U - zeros;  /* excluding the 1, trailing zeros */
 }
 
 /*
@@ -601,13 +605,19 @@ static inline
 int _find_trailing_set_bit_64(uint64_t bitmap)
 {
     int zeros;
+    uint32_t bitmap_l, bitmap_h;
 
-    /* Clear all ones except for the trailing "lowest order" 1 */
-    bitmap = (bitmap ^ (bitmap - 1)) & bitmap;
-    /* bitmap would now have a single 1 bit and the rest all 0s */
-    zeros = bitmap == 0 ? 64:__builtin_clzll(bitmap);
+    bitmap_l = (uint32_t)(bitmap & 0xffffffff);
+    zeros = _find_trailing_set_bit(bitmap_l);
+    if(zeros >= 0)
+        return zeros;
+
+    bitmap_h = (uint32_t)(bitmap>>32);
+    zeros = _find_trailing_set_bit(bitmap_h);
+    if(zeros >= 0)
+        return (zeros + 32U);
     
-    return (63 - zeros);
+    return zeros;    
 }
 
 /*

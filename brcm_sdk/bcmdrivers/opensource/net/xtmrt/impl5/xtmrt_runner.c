@@ -27,18 +27,18 @@ written consent.
 :>
 */
 
-#include <linux/version.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
 #include <linux/init.h>
 #include <linux/skbuff.h>
-#include <linux/netdevice.h>
 #include <linux/ppp_channel.h>
 #include <linux/blog.h>
 #include <linux/string.h>
 #include <linux/bcm_log.h>
 #include <bcmtypes.h>
+#include <bcm_map_part.h>
+#include <bcm_intr.h>
 #include "bcmnet.h"
 #include "bcmxtmrt.h"
 #include <linux/nbuff.h>
@@ -64,7 +64,6 @@ static int cfg_cpu_rx_queue(int queue_id, UINT32 queue_size, void *rx_isr);
 static void cpu_rxq_isr(int queue_id);
 
 bdmf_object_handle rdpa_cpu_xtm_obj = NULL;
-bdmf_object_handle wan_port_obj = NULL;
 int g_xtm_rxq_stats_received[XTM_RNR_CPU_RX_QUEUES]  = {};
 int g_xtm_rxq_stats_dropped[XTM_RNR_CPU_RX_QUEUES]  = {};
 
@@ -109,6 +108,7 @@ static void bcmxtmrt_timer(struct timer_list *timer)
  *    Initialize the following runner bdmf objects:
  *    - xtm system object
  *    - wan1 port object owned by xtm
+ *    - egress tm orl object
  *    - 16 xtm transmit queues
  * Returns:
  *    0 or bdmf error code
@@ -118,50 +118,45 @@ static int runner_xtm_objects_init(void)
 {
    int   rc = 0;
    bdmf_object_handle   xtm;
+   bdmf_object_handle   wan;
+   bdmf_object_handle   xtm_orl_tm = NULL ;
       
-   BDMF_MATTR_ALLOC(xtm_attr,  rdpa_xtm_drv());
-   BDMF_MATTR_ALLOC(port_attr, rdpa_port_drv());
+   BDMF_MATTR(xtm_attr,  rdpa_xtm_drv());
+   BDMF_MATTR(port_attr, rdpa_port_drv());
 
    /* Create the xtm system object */   
    rc = bdmf_new_and_set(rdpa_xtm_drv(), NULL, xtm_attr, &xtm);
    if (rc)
    {
       BCM_LOG_NOTICE(BCM_LOG_ID_XTM, "Failed to create xtm object, rc %d", rc);
-      goto exit;
+      return rc;
    }
       
    /* Create logical ports object on top of the physical wan */
-   rdpa_port_name_set(port_attr, "dsl");
-   rdpa_port_type_set(port_attr, rdpa_port_dsl);
-   rdpa_port_index_set(port_attr, 0);
-   rdpa_port_is_wan_set(port_attr, 1);
+   rdpa_port_index_set(port_attr, rdpa_wan_type_to_if (rdpa_wan_dsl));
+   rdpa_port_wan_type_set(port_attr, rdpa_wan_dsl);
 
-   rc = bdmf_new_and_set(rdpa_port_drv(), xtm, port_attr, &wan_port_obj); 
+   rc = bdmf_new_and_set(rdpa_port_drv(), xtm, port_attr, &wan); 
    if (rc)
    {
       BCM_LOG_NOTICE(BCM_LOG_ID_XTM,"Problem creating xtm wan port object");
       bdmf_destroy(xtm);
-      goto exit;
+      return rc;
    }
 
-   rc = bcmxapiex_runner_xtm_objects_init(wan_port_obj);
+   rc = bcmxapiex_runner_xtm_objects_init(wan, &xtm_orl_tm);
 
    if (rc)
    {
-      BCM_LOG_NOTICE(BCM_LOG_ID_XTM, "Failed to init extended objects for WAN %s, error %d", bdmf_object_name(wan_port_obj), rc);
-      goto exit;
+      BCM_LOG_NOTICE(BCM_LOG_ID_XTM, "Failed to init extended objects for WAN %s, error %d", bdmf_object_name(wan), rc);
+      return rc;
    }
 
    /* xtmchannel and egress tm objects for all tx queues will be initialized dynamically at the request time as and when the tx queues are added. */
    g_GlobalInfo.bdmfXtm = xtm;
-   g_GlobalInfo.bdmfWan = wan_port_obj;
-
-   g_GlobalInfo.qLogCurrIndex = 0 ;
-   memset (&g_GlobalInfo.qDbgStatus [0], 0, sizeof(BcmXtmQDbgStatus)*MAX_Q_LOGS) ;
+   g_GlobalInfo.bdmfWan = wan;
+   g_GlobalInfo.bdmfXtm_Orl_Tm = xtm_orl_tm;
       
-exit:
-   BDMF_MATTR_FREE(xtm_attr);
-   BDMF_MATTR_FREE(port_attr);
    return rc;
    
 }  /* runner_xtm_objects_init() */
@@ -186,9 +181,11 @@ static void runner_xtm_objects_uninit(void)
       bdmf_destroy(g_GlobalInfo.bdmfXtm);
       g_GlobalInfo.bdmfXtm = NULL;
    }
-
-   g_GlobalInfo.qLogCurrIndex = 0 ;
-      
+   if (g_GlobalInfo.bdmfXtm_Orl_Tm != NULL)
+   {
+      bdmf_destroy(g_GlobalInfo.bdmfXtm_Orl_Tm);
+      g_GlobalInfo.bdmfXtm_Orl_Tm = NULL;
+   }
 }  /* runner_xtm_objects_uninit() */
 
 
@@ -217,8 +214,8 @@ static int runner_tx_queue_init(bdmf_object_handle xtm, int queueIdx)
    bdmf_object_handle tm;
    int rc = 0;
 
-   BDMF_MATTR_ALLOC(xtmchannel_attr, rdpa_xtmchannel_drv());
-   BDMF_MATTR_ALLOC(tm_attr, rdpa_egress_tm_drv());
+   BDMF_MATTR(xtmchannel_attr, rdpa_xtmchannel_drv());
+   BDMF_MATTR(tm_attr, rdpa_egress_tm_drv());
 
    /* create xtmchannel for this tx queue */
    /* set xtmchannel index as queueIdx */
@@ -227,25 +224,17 @@ static int runner_tx_queue_init(bdmf_object_handle xtm, int queueIdx)
 
    if (rc) {
       BCM_XTM_ERROR( "Failed to create xtm channel for this tx queue %d", queueIdx);
-      goto exit;
+      return rc;
    }
    pGi->txBdmfObjs[queueIdx].xtmchannel = xtmchannel;
 
    /* create egress tm for this xtmchannel */
+   rc = rdpa_egress_tm_dir_set(tm_attr, rdpa_dir_us);
    rc = rc? rc : rdpa_egress_tm_level_set(tm_attr, rdpa_tm_level_queue);
-   if (queueIdx == 0) {
-      rc = rc? rc : bcmxapiex_us_sq_egress_tm_rl_rate_mode_set(tm_attr,
+   if (queueIdx == 0)
+      rc = rc? rc : bcmxapiex_dpi_egress_tm_rl_rate_mode_set(tm_attr,
                       rdpa_tm_rl_dual_rate);
-#if (IS_ENABLED(CONFIG_BCM_DPI_QOS) || IS_ENABLED(CONFIG_BCM_KQOE)) && defined(TM_C_CODE)
-      rc = rc? rc : rdpa_egress_tm_mode_set(tm_attr, rdpa_tm_sched_sp);
-      rc = rc? rc : rdpa_egress_tm_num_queues_set(tm_attr, 2);
-#else
-      rc = rc? rc : rdpa_egress_tm_mode_set(tm_attr, rdpa_tm_sched_disabled);
-#endif
-   }
-   else
-      rc = rc? rc : rdpa_egress_tm_mode_set(tm_attr, rdpa_tm_sched_disabled);
-
+   rc = rc? rc : rdpa_egress_tm_mode_set(tm_attr, rdpa_tm_sched_disabled);
    rc = rc? rc : bdmf_new_and_set(rdpa_egress_tm_drv(), xtmchannel, tm_attr, &tm);
 
    if (rc) {
@@ -254,7 +243,7 @@ static int runner_tx_queue_init(bdmf_object_handle xtm, int queueIdx)
          bdmf_destroy(xtmchannel);
          pGi->txBdmfObjs[queueIdx].xtmchannel = NULL;
       }
-      goto exit;
+      return rc;
    }
    pGi->txBdmfObjs[queueIdx].egress_tm = tm;
 
@@ -273,9 +262,25 @@ static int runner_tx_queue_init(bdmf_object_handle xtm, int queueIdx)
       }
    }
 
-exit:
-   BDMF_MATTR_FREE(xtmchannel_attr);
-   BDMF_MATTR_FREE(tm_attr);
+   /* Set xtmchannel/ORL priority to low. */
+   rc = rc? rc : rdpa_xtmchannel_orl_prty_set (xtmchannel, rdpa_tm_orl_prty_low);
+
+   if (rc) {
+      BCM_XTM_ERROR( "Failed to set ORL priority for this tx queue with xtm channel %d", queueIdx);
+      if (xtmchannel != NULL) {
+         bdmf_destroy(xtmchannel);
+         pGi->txBdmfObjs[queueIdx].xtmchannel = NULL;
+      }
+      if (tm != NULL) {
+         bdmf_destroy(tm);
+         pGi->txBdmfObjs[queueIdx].egress_tm = NULL;
+      }
+   }
+
+   /* Link xtmchannel & ORL */
+   if (g_GlobalInfo.bdmfXtm_Orl_Tm != NULL)
+      bdmf_link (pGi->bdmfXtm_Orl_Tm, xtmchannel, NULL) ;
+
    return rc;
 }
 
@@ -312,13 +317,15 @@ static void runner_tx_queue_uninit(int queueIdx)
       pGi->txBdmfObjs[queueIdx].egress_tm = NULL;
    }
 
-   /* Unlink xtmchannel.
+   /* Unlink xtmchannel & ORL
    ** Uninitialize xtmchanel
    **/
    xtmchannel = pGi->txBdmfObjs[queueIdx].xtmchannel;
 
    if (xtmchannel != NULL)
    {
+      if (g_GlobalInfo.bdmfXtm_Orl_Tm != NULL)
+         bdmf_unlink (pGi->bdmfXtm_Orl_Tm, xtmchannel) ;
       bdmf_destroy(xtmchannel);
       pGi->txBdmfObjs[queueIdx].xtmchannel = NULL;
    }
@@ -340,18 +347,18 @@ static int cfg_xtmflows(UINT32 queueIdx, UINT32 trafficType, UINT32 hdrType, UIN
    int      rc   = 0;
    UINT32   flag = CNI_USE_ALT_FSTAT | CNI_HW_ADD_HEADER;
    
-   BDMF_MATTR_ALLOC(packet_attr, rdpa_xtmflow_drv());
+   BDMF_MATTR(packet_attr, rdpa_xtmflow_drv());
    
    if ((trafficType & TRAFFIC_TYPE_ATM_MASK) == TRAFFIC_TYPE_ATM)
    {
-      BDMF_MATTR_ALLOC(f4_seg_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(f4_e2e_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(f5_seg_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(f5_e2e_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(asm_p0_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(asm_p1_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(asm_p2_attr, rdpa_xtmflow_drv());
-      BDMF_MATTR_ALLOC(asm_p3_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(f4_seg_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(f4_e2e_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(f5_seg_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(f5_e2e_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(asm_p0_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(asm_p1_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(asm_p2_attr, rdpa_xtmflow_drv());
+      BDMF_MATTR(asm_p3_attr, rdpa_xtmflow_drv());
       
       UINT32 packet_fstat = calc_xtmflow_fstat(XCT_AAL5, hdrType, vcid, flag);
       UINT32 f4_seg_fstat = calc_xtmflow_fstat(XCT_OAM_F4_SEG, 0, vcid, flag);
@@ -372,15 +379,6 @@ static int cfg_xtmflows(UINT32 queueIdx, UINT32 trafficType, UINT32 hdrType, UIN
       rc = rc? rc : add_xtmflow(asm_p1_attr, XCT_ASM_P1,     queueIdx, hdrType, asm_p1_fstat, BC_PTM_BONDING_DISABLE);
       rc = rc? rc : add_xtmflow(asm_p2_attr, XCT_ASM_P2,     queueIdx, hdrType, asm_p2_fstat, BC_PTM_BONDING_DISABLE);
       rc = rc? rc : add_xtmflow(asm_p3_attr, XCT_ASM_P3,     queueIdx, hdrType, asm_p3_fstat, BC_PTM_BONDING_DISABLE);
-
-      BDMF_MATTR_FREE(f4_seg_attr);
-      BDMF_MATTR_FREE(f4_e2e_attr);
-      BDMF_MATTR_FREE(f5_seg_attr);
-      BDMF_MATTR_FREE(f5_e2e_attr);
-      BDMF_MATTR_FREE(asm_p0_attr);
-      BDMF_MATTR_FREE(asm_p1_attr);
-      BDMF_MATTR_FREE(asm_p2_attr);
-      BDMF_MATTR_FREE(asm_p3_attr);
    }
    else
    {
@@ -397,8 +395,6 @@ static int cfg_xtmflows(UINT32 queueIdx, UINT32 trafficType, UINT32 hdrType, UIN
    }
    
    BCM_XTM_DEBUG ("xtm: hdrType = %x\n", HT_TYPE(hdrType));
-
-   BDMF_MATTR_FREE(packet_attr);
    return rc;
    
 }  /* cfg_xtmflows() */
@@ -565,10 +561,6 @@ static void cpu_rxq_isr(int queue_id)
    rdpa_cpu_int_disable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_LO_RX_QUEUE_ID);
    rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HI_RX_QUEUE_ID);
    rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_LO_RX_QUEUE_ID);
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-   rdpa_cpu_int_disable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-   rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-#endif
 
    BCMXTMRT_WAKEUP_RXWORKER(&g_GlobalInfo);
 }  /* cpu_rxq_isr() */
@@ -640,22 +632,12 @@ int bcmxapi_module_init(void)
       return -EFAULT;
    }
 
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-   rdpa_cpu_int_disable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-   rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-
-   rc = cfg_cpu_rx_queue(RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID, RDPA_XTM_CPU_RX_QUEUE_SIZE,
-                         &cpu_rxq_isr);
-   if (rc)
-   {
-      BCM_XTM_ERROR( CARDNAME ": Error(%d) cfg CPU high priority rx queue", rc);
-      return -EFAULT;
-   }
-#endif
    for (reason = rdpa_cpu_reason_min; reason < rdpa_cpu_reason__num_of; reason++) {
 
       if ((reason == rdpa_cpu_rx_reason_oam) ||
           (reason == rdpa_cpu_rx_reason_omci) ||
+          (reason == rdpa_cpu_rx_reason_direct_flow) ||
+          (reason == rdpa_cpu_rx_reason_ipsec) ||
           (reason == rdpa_cpu_rx_reason_tcpspdtst))
       {
          continue;
@@ -669,19 +651,15 @@ int bcmxapi_module_init(void)
           reason == rdpa_cpu_rx_reason_igmp ||
           reason == rdpa_cpu_rx_reason_dhcp ||
           reason == rdpa_cpu_rx_reason_hit_trap_high ||
-          reason == rdpa_cpu_rx_reason_dns ||
+#ifndef XRDP
+          reason == rdpa_cpu_rx_reason_l4_icmp ||
+          reason == rdpa_cpu_rx_reason_l4_udef_0 ||
+#endif
           reason == rdpa_cpu_rx_reason_ingqos)
       {
          tc = rdpa_cpu_tc_high ;
          queue_id = RDPA_XTM_CPU_HI_RX_QUEUE_ID ;
       }
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-      else if (reason == rdpa_cpu_rx_reason_hw_firewall_miss) {
-         /* HW_FIREWALL should be lowest priority */
-         tc = XTM_RDPA_CPU_TC_HW_FIREWALL;
-         queue_id = RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID;
-      }
-#endif
       else {
          tc = XTM_RDPA_CPU_TC_LOW ;
          queue_id = RDPA_XTM_CPU_LO_RX_QUEUE_ID ;
@@ -732,9 +710,6 @@ int bcmxapi_enable_rx_interrupt(void)
 {
    rdpa_cpu_int_enable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_LO_RX_QUEUE_ID);
    rdpa_cpu_int_enable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HI_RX_QUEUE_ID);
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-   rdpa_cpu_int_enable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-#endif
     
    return 0;
    
@@ -758,11 +733,6 @@ int bcmxapi_disable_rx_interrupt(void)
    rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_LO_RX_QUEUE_ID);
    rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HI_RX_QUEUE_ID);
 
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-   rdpa_cpu_int_disable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-   rdpa_cpu_rxq_flush_set(rdpa_cpu_xtm_obj, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID, TRUE);
-   rdpa_cpu_int_clear(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-#endif
    return 0;
    
 }  /* bcmxapi_disable_rx_interrupt() */
@@ -793,6 +763,9 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
    rdpa_cpu_rx_info_t info = {};
    FkBuff_t *pFkb = NULL;
    UINT32 flow_key = 0;
+#if defined(CONFIG_BCM_FCACHE_CLASSIFICATION_BYPASS)
+    fc_class_ctx_t fc_key;
+#endif
    
    /* Receive packets from every receive queue in a round robin order until
    * there are no more packets to receive.
@@ -819,30 +792,9 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
 
           if (rc == BDMF_ERR_NO_MORE)
           {
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-             /* Receive packet from the lowest priority cpu rx queue for firewall miss */
-             rc = bcmxapiex_get_pkt_from_ring (RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID, &pFkb, &info);
-             if (rc == BDMF_ERR_NO_MORE)
-             {
-                ulRxPktGood |= XTM_POLL_DONE;
-                spin_unlock_irqrestore(&pGi->xtmlock_rx, irqFlags);
-                break;
-             }
-             else if (!rc) 
-                g_xtm_rxq_stats_received[XTM_RDPA_CPU_HW_FIREWALL_RX_QUEUE_IDX]++;
-             else
-             {
-                spin_unlock_irqrestore(&pGi->xtmlock_rx, irqFlags);
-                g_xtm_rxq_stats_dropped[XTM_RDPA_CPU_HW_FIREWALL_RX_QUEUE_IDX]++;
-                BCM_XTM_ERROR( "Error in bcmxapiex_get_pkt_from_ring() qid %d rc (%d)", 
-                        RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID, rc);
-                goto drop_pkt;
-             }
-#else
              ulRxPktGood |= XTM_POLL_DONE;
              spin_unlock_irqrestore(&pGi->xtmlock_rx, irqFlags);
              break;
-#endif
           }
           else if (!rc) 
           {
@@ -888,7 +840,7 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
             unsigned long flags;
 
             /* create a sysb and initilize it with packet data & len */
-            skb = bdmf_sysb_header_alloc(bdmf_sysb_skb, (uint8_t *)info.data, info.data_offset, info.size, 0, 0);
+            skb = bdmf_sysb_header_alloc(bdmf_sysb_skb, (uint8_t *)info.data, info.size, 0, 0);
             if (!skb)
             {
                 /* free the data buffer */
@@ -926,18 +878,21 @@ UINT32 bcmxapi_rxtask(UINT32 ulBudget, UINT32 *pulMoreToDo)
              BCM_XTM_DEBUG("Pkt_len=%d, offset=%x, reason=%d", info.size, info.data_offset, info.reason);
                  
              /* Extract flow_ctxt from hit_trap hybrid flow */
-             info.data_offset += sizeof(flow_key);
-             info.size -= sizeof(flow_key);
+             info.data_offset += L2_FLOW_P_LEN;
+             info.size -= L2_FLOW_P_LEN;
         
              flow_key = *((uint32_t*)info.data);
+             fc_key.word = flow_key;
+             fc_key.id.src_port = 0x0;
+             flow_key = fc_key.word;
         
-             info.data += sizeof(flow_key);
+             info.data += L2_FLOW_P_LEN;
              BCM_XTM_DEBUG("Flw_key=%x, data=%p, Pkt_len=%d", flow_key, info.data, info.size);
          }
 #endif
          bcmxtmrt_processRxPkt(pDevCtx, NULL, (UINT8 *)info.data,
                                (UINT16)info.reason_data, info.size, flow_key,
-                               info.reason == rdpa_cpu_rx_reason_group_exception? 1 : 0, info.iq_prio);
+                               info.reason == rdpa_cpu_rx_reason_mcast_exception? 1 : 0);
          ulRxPktGood++;
          ulBudget--;
       }
@@ -1073,11 +1028,7 @@ int bcmxapi_DoGlobUninitReq(void)
       return -EPERM;
    }
       
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-   timer_delete_sync(&pGi->Timer);
-#else
    del_timer_sync(&pGi->Timer);
-#endif
       
    runner_xtm_objects_uninit();
      
@@ -1107,9 +1058,6 @@ int bcmxapi_DoSetTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
    BcmPktDma_XtmTxDma  *txdma;
    bdmf_object_handle   egress_tm ;
    PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
-   BcmXtmQDbgStatus   *pQDbgStatus ;
-      
-   pQDbgStatus  = &pGi->qDbgStatus[pGi->qLogCurrIndex] ;
 
    BCM_XTM_DEBUG("DoSetTxQueue\n");
 
@@ -1128,155 +1076,133 @@ int bcmxapi_DoSetTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
 
    if ((ulPort < MAX_PHY_PORTS) && (pTxQId->ucSubPriority < MAX_SUB_PRIORITIES)) {
 
-       /* Configure a TM egress queue */
-       queueIdx  = pTxQId->ulQueueIndex;
-       egress_tm = pGi->txBdmfObjs[queueIdx].egress_tm;
+      /* Configure a TM egress queue */
+      queueIdx  = pTxQId->ulQueueIndex;
+      egress_tm = pGi->txBdmfObjs[queueIdx].egress_tm;
 
-       if (egress_tm == NULL) {
+      if (egress_tm == NULL) {
 
-           rc = runner_tx_queue_init (pGi->bdmfXtm, queueIdx);
-           if (rc) 
-               goto _End ;
-           egress_tm = pGi->txBdmfObjs[queueIdx].egress_tm;
-       }/* egress_tm */
+         rc = runner_tx_queue_init (pGi->bdmfXtm, queueIdx);
+         if (rc) 
+            goto _End ;
+         egress_tm = pGi->txBdmfObjs[queueIdx].egress_tm;
+      }/* egress_tm */
 
-       if (egress_tm != NULL) {
+      if (egress_tm != NULL) {
 
-           rdpa_tm_queue_cfg_t  *pQueueCfg = &pGi->txBdmfObjs[queueIdx].queue_cfg; /* For save & restore */
+         rdpa_tm_queue_cfg_t  queue_cfg = {};
 
-           pQueueCfg->queue_id       = queueIdx;
-           pQueueCfg->weight         = 0;
-           BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) Size = %d \n", queueIdx, pTxQId->usQueueSize) ;
-           pQueueCfg->drop_threshold = QUEUE_DROP_THRESHOLD(pTxQId->usQueueSize) ;
-#if defined(TM_C_CODE)
-           /* best effort queues in TMC are implemented as subsidery egress tm, that why no need for best_effort bit set in the queue cfg */
-           pQueueCfg->best_effort    = 0;
-#else
-           pQueueCfg->best_effort    = (queueIdx == 0);
-#endif
-           BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) CMBR = %d, Prio-%d \n", queueIdx, pTxQId->ulMBR,
-                   pTxQId->ucSubPriority);
-           resvBuffers = (int) QUEUE_RESV_BUFFERS(pTxQId->ulMBR,pTxQId->ucSubPriority);
-           pQueueCfg->reserved_packet_buffers = (resvBuffers<0) ? 0 : resvBuffers;
-           BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) Actual MBR = %d \n", queueIdx, pQueueCfg->reserved_packet_buffers) ;
+         queue_cfg.queue_id       = queueIdx;
+         queue_cfg.weight         = 0;
+         BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) Size = %d \n", queueIdx, pTxQId->usQueueSize) ;
+         queue_cfg.drop_threshold = QUEUE_DROP_THRESHOLD(pTxQId->usQueueSize) ;
+         queue_cfg.stat_enable    = 1;
+         queue_cfg.best_effort    = (queueIdx == 0);
+         BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) CMBR = %d, Prio-%d \n", queueIdx, pTxQId->ulMBR,
+                  pTxQId->ucSubPriority);
+         resvBuffers = (int) QUEUE_RESV_BUFFERS(pTxQId->ulMBR,pTxQId->ucSubPriority);
+         queue_cfg.reserved_packet_buffers = (resvBuffers<0) ? 0 : resvBuffers;
+         BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) Actual MBR = %d \n", queueIdx, queue_cfg.reserved_packet_buffers) ;
 
-           BCM_XTM_INFO(" bcmxtmrt:  Set TxQ : Current DropAlg = %d:%d \n", queueIdx, pTxQId->ucDropAlg);
+         if (pTxQId->ucDropAlg == WA_RED)
+         {
+            /* Currently Runner firmware does not support RED.
+             * RED can be implemented as WRED with equal low and high
+             * class thresholds.
+             */
+            queue_cfg.drop_alg = rdpa_tm_drop_alg_wred;
+            queue_cfg.low_class.min_threshold  = (pTxQId->ucLoMinThresh * queue_cfg.drop_threshold) / 100;
+            queue_cfg.low_class.max_threshold  = (pTxQId->ucLoMaxThresh * queue_cfg.drop_threshold) / 100;
+            queue_cfg.high_class.min_threshold = queue_cfg.low_class.min_threshold;
+            queue_cfg.high_class.max_threshold = queue_cfg.low_class.max_threshold;
+         }
+         else if (pTxQId->ucDropAlg == WA_WRED)
+         {
+            queue_cfg.drop_alg = rdpa_tm_drop_alg_wred;
+            queue_cfg.low_class.min_threshold  = (pTxQId->ucLoMinThresh * queue_cfg.drop_threshold) / 100;
+            queue_cfg.low_class.max_threshold  = (pTxQId->ucLoMaxThresh * queue_cfg.drop_threshold) / 100;
+            queue_cfg.high_class.min_threshold = (pTxQId->ucHiMinThresh * queue_cfg.drop_threshold) / 100;
+            queue_cfg.high_class.max_threshold = (pTxQId->ucHiMaxThresh * queue_cfg.drop_threshold) / 100;
+         }
+         else
+         {
+            /* DT */
+            queue_cfg.drop_alg = rdpa_tm_drop_alg_dt;
+            queue_cfg.low_class.min_threshold  = 0;
+            queue_cfg.low_class.max_threshold  = 0;
+            queue_cfg.high_class.min_threshold = 0;
+            queue_cfg.high_class.max_threshold = 0;
+         }
 
-           if (pTxQId->ucDropAlg == WA_RED)
-           {
-               pQueueCfg->drop_alg = rdpa_tm_drop_alg_wred;
-               pQueueCfg->low_class.min_threshold  = (pTxQId->ucLoMinThresh * pQueueCfg->drop_threshold) / 100;
-               pQueueCfg->low_class.max_threshold  = (pTxQId->ucLoMaxThresh * pQueueCfg->drop_threshold) / 100;
-               pQueueCfg->high_class.min_threshold = pQueueCfg->low_class.min_threshold;
-               pQueueCfg->high_class.max_threshold = pQueueCfg->low_class.max_threshold;
-           }
-           else if (pTxQId->ucDropAlg == WA_WRED)
-           {
-               pQueueCfg->drop_alg = rdpa_tm_drop_alg_wred;
-               pQueueCfg->low_class.min_threshold  = (pTxQId->ucLoMinThresh * pQueueCfg->drop_threshold) / 100;
-               pQueueCfg->low_class.max_threshold  = (pTxQId->ucLoMaxThresh * pQueueCfg->drop_threshold) / 100;
-               pQueueCfg->high_class.min_threshold = (pTxQId->ucHiMinThresh * pQueueCfg->drop_threshold) / 100;
-               pQueueCfg->high_class.max_threshold = (pTxQId->ucHiMaxThresh * pQueueCfg->drop_threshold) / 100;
-           }
-           else
-           {
-               /* DT */
-               pQueueCfg->drop_alg = rdpa_tm_drop_alg_dt;
-               pQueueCfg->low_class.min_threshold  = 0;
-               pQueueCfg->low_class.max_threshold  = 0;
-               pQueueCfg->high_class.min_threshold = 0;
-               pQueueCfg->high_class.max_threshold = 0;
-           }
+         BCM_XTM_NOTICE("bcmxtmrt: Egress TM Q %d Setup. Buffering/Q - %d ", (unsigned int)queueIdx, 
+                (unsigned int) queue_cfg.drop_threshold );
+         BCM_XTM_DEBUG("ulTrafficType:%u, ulHdrType:%u, ucTxVcid:%u, ulTxPafEnabled:%u",
+                                                          pDevCtx->ulTrafficType,
+                                                          pDevCtx->ulHdrType,
+                                                          pDevCtx->ucTxVcid,
+                                                          pDevCtx->ulTxPafEnabled);
+         rc = rdpa_egress_tm_queue_cfg_set(egress_tm, 0, &queue_cfg);
+         if (rc)
+         {
+            BCM_XTM_ERROR(CARDNAME "DoSetTxQueue: rdpa_egress_tm_queue_cfg_set error rc=%d", rc);
+            goto _End;
+         }
 
-           BCM_XTM_NOTICE("bcmxtmrt: Egress TM Q %d Setup. Buffering/Q - %d ", (unsigned int)queueIdx, 
-                   (unsigned int) pQueueCfg->drop_threshold );
-           BCM_XTM_DEBUG("ulTrafficType:%u, ulHdrType:%u, ucTxVcid:%u, ulTxPafEnabled:%u",
-                   pDevCtx->ulTrafficType,
-                   pDevCtx->ulHdrType,
-                   pDevCtx->ucTxVcid,
-                   pDevCtx->ulTxPafEnabled);
-           rc = rdpa_egress_tm_queue_cfg_set(egress_tm, 0, pQueueCfg);
-           if (rc)
-           {
-               BCM_XTM_ERROR(CARDNAME "DoSetTxQueue: rdpa_egress_tm_queue_cfg_set error rc=%d", rc);
+         if (queue_cfg.best_effort) {
+            rc = bcmxapiex_dpi_add_best_effort_sub_queues(egress_tm,
+                            &queue_cfg, 0, rdpa_dir_us);
+            if (rc) {
+               BCM_XTM_ERROR(CARDNAME "DoSetTxQueue: bcmxapiex_dpi_add_best_effort_sub_queues error rc=%d", rc);
                goto _End;
-           }
+            }
+	 }
 
-           if (queueIdx == 0) {
-               int idx = 0;
-#ifdef TM_C_CODE
-               uint8_t max_queues;
-               rdpa_egress_tm_num_queues_get(egress_tm, &max_queues); 
+         /* create rdpa xtmflows for this queue */
+         if (cfg_xtmflows(queueIdx, pDevCtx->ulTrafficType, pDevCtx->ulHdrType,
+                               pDevCtx->ucTxVcid, pDevCtx->ulTxPafEnabled) != 0)
+         {
+            BCM_XTM_ERROR(CARDNAME "DoSetTxQueue: Failed to create xtmflows for Q %d",
+                   (unsigned int)queueIdx);
+            rc = -EFAULT;
+         }
+         else
+         {
+            UINT32 ulPtmPrioIdx = PTM_FLOW_PRI_LOW;
 
-               /*  Subsidiary egress TM replaces one of queues of primary egress TM. Take the last one */
-               idx =  max_queues - 1;
-#endif
-               rc = bcmxapiex_us_sq_add_best_effort_sub_queues(egress_tm, pQueueCfg, idx);
-               if (rc) {
-                   BCM_XTM_ERROR(CARDNAME "DoSetTxQueue: bcmxapiex_us_sq_add_best_effort_sub_queues error rc=%d", rc);
-                   goto _End;
-               }
-           }
+            txdma->ulPort        = ulPort;
+            txdma->ulPtmPriority = pTxQId->ulPtmPriority;
+            txdma->ulSubPriority = pTxQId->ucSubPriority;
+            txdma->ucDropAlg     = pTxQId->ucDropAlg;
+            txdma->ucLoMinThresh = pTxQId->ucLoMinThresh;
+            txdma->ucLoMaxThresh = pTxQId->ucLoMaxThresh;
+            txdma->ucHiMinThresh = pTxQId->ucHiMinThresh;
+            txdma->ucHiMaxThresh = pTxQId->ucHiMaxThresh;
+            txdma->ulQueueSize   = pTxQId->usQueueSize ;
+            txdma->ulMBR         = pTxQId->ulMBR ;
+           
+            if ((pDevCtx->Addr.ulTrafficType == TRAFFIC_TYPE_PTM) ||
+                (pDevCtx->Addr.ulTrafficType == TRAFFIC_TYPE_PTM_BONDED))
+               ulPtmPrioIdx = (txdma->ulPtmPriority == PTM_PRI_HIGH)?
+                              PTM_FLOW_PRI_HIGH : PTM_FLOW_PRI_LOW;
 
-           /* create rdpa xtmflows for this queue */
-           if (cfg_xtmflows(queueIdx, pDevCtx->ulTrafficType, pDevCtx->ulHdrType,
-                       pDevCtx->ucTxVcid, pDevCtx->ulTxPafEnabled) != 0) {
+            pDevCtx->pTxPriorities[ulPtmPrioIdx][ulPort][txdma->ulSubPriority] = txdma;
+            pDevCtx->pTxQids[pTxQId->ucQosQId] = txdma;
 
-               BCM_XTM_ERROR(CARDNAME "DoSetTxQueue: Failed to create xtmflows for Q %d",
-                       (unsigned int)queueIdx);
-               rc = -EFAULT;
-           }
-           else
-           {
-               UINT32 ulPtmPrioIdx = PTM_FLOW_PRI_LOW;
+            if (pDevCtx->pHighestPrio == NULL ||
+                pDevCtx->pHighestPrio->ulSubPriority < txdma->ulSubPriority)
+               pDevCtx->pHighestPrio = txdma;
 
-               txdma->ulPort        = ulPort;
-               txdma->ulPtmPriority = pTxQId->ulPtmPriority;
-               txdma->ulSubPriority = pTxQId->ucSubPriority;
-               txdma->ucDropAlg     = pTxQId->ucDropAlg;
-               txdma->ucLoMinThresh = pTxQId->ucLoMinThresh;
-               txdma->ucLoMaxThresh = pTxQId->ucLoMaxThresh;
-               txdma->ucHiMinThresh = pTxQId->ucHiMinThresh;
-               txdma->ucHiMaxThresh = pTxQId->ucHiMaxThresh;
-               txdma->ulQueueSize   = pTxQId->usQueueSize ;
-               txdma->ulMBR         = pTxQId->ulMBR ;
+            /* Increment channels per dev context */
+            pDevCtx->txdma[pDevCtx->ulTxQInfosSize++] = txdma;
 
-               if ((pDevCtx->Addr.ulTrafficType == TRAFFIC_TYPE_PTM) ||
-                       (pDevCtx->Addr.ulTrafficType == TRAFFIC_TYPE_PTM_BONDED))
-                   ulPtmPrioIdx = (txdma->ulPtmPriority == PTM_PRI_HIGH)?
-                       PTM_FLOW_PRI_HIGH : PTM_FLOW_PRI_LOW;
+            txdma->ulDmaIndex = queueIdx;
+            txdma->txEnabled  = 1;
 
-               pDevCtx->pTxPriorities[ulPtmPrioIdx][ulPort][txdma->ulSubPriority] = txdma;
-               pDevCtx->pTxQids[pTxQId->ucQosQId] = txdma;
+            bcmxapiex_SetOrStartTxQueue(&queue_cfg, egress_tm) ;
 
-               if (pDevCtx->pHighestPrio == NULL ||
-                       pDevCtx->pHighestPrio->ulSubPriority < txdma->ulSubPriority)
-                   pDevCtx->pHighestPrio = txdma;
-
-               /* Increment channels per dev context */
-               pDevCtx->txdma[pDevCtx->ulTxQInfosSize++] = txdma;
-
-               txdma->ulDmaIndex = queueIdx;
-               txdma->txEnabled  = 1;
-
-               bcmxapiex_SetOrStartTxQueue(pQueueCfg, egress_tm) ;
-           }
-
-           pQDbgStatus->qId = queueIdx ;
-           pQDbgStatus->status = rc ;
-           pQDbgStatus->occupancy = pQueueCfg->drop_threshold ;
-           pQDbgStatus->jiffies = jiffies ;
-           pQDbgStatus->operation = Q_SETUP ;
-
-           pGi->qLogCurrIndex++ ;
-           if (pGi->qLogCurrIndex == MAX_Q_LOGS)
-               pGi->qLogCurrIndex = 0 ;
-
-           if (rc==0)
-               return rc ;
-
-       } /* if (egress_tm != NULL) */
-
+            return 0;
+         }
+      } /* if (egress_tm != NULL) */
    } /* if ((ulPort < MAX_PHY_PORTS) && (pTxQId->ucSubPriority < MAX_SUB_PRIORITIES)) */
 
 _End :
@@ -1300,7 +1226,9 @@ _End :
 void bcmxapi_ShutdownTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                              volatile BcmPktDma_XtmTxDma *txdma)
 {
+   PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
    UINT32   queueIdx;
+   bdmf_object_handle   egress_tm;
    BCM_XTM_DEBUG("ShutdownTxQueue");
 
    /* Changing txEnabled to 0 prevents any more packets
@@ -1311,6 +1239,11 @@ void bcmxapi_ShutdownTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
    
    queueIdx = txdma->ulDmaIndex ;
    
+   egress_tm = pGi->txBdmfObjs[queueIdx].egress_tm;
+
+   if (egress_tm != NULL)
+      bcmxapiex_ShutdownTxQueue (queueIdx, egress_tm) ;
+
    runner_tx_queue_uninit (queueIdx) ;
 
 }  /* bcmxapi_ShutdownTxQueue() */
@@ -1376,37 +1309,23 @@ void bcmxapi_StopTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
    if (egress_tm != NULL)
    {
       int   rc = 0;
-      rdpa_tm_queue_cfg_t  queue_cfg = {} ;
-      rdpa_tm_queue_cfg_t  *pQueueCfg = &pGi->txBdmfObjs[queueIdx].queue_cfg; /* For save & restore */
+      rdpa_tm_queue_cfg_t  queue_cfg = {};
       
-      if ((rc = rdpa_egress_tm_queue_cfg_get(egress_tm, 0, pQueueCfg)))
-      {
-         BCM_XTM_ERROR(CARDNAME "StopTxQueue: rdpa_egress_tm_queue_cfg_get error rc=%d", rc);
-         return ;
-      }
-
-      BCM_XTM_NOTICE(" bcmxtmrt:  Stop TxQ:CurDropAlg:CThr = %d:%d:%d \n", queueIdx, pQueueCfg->drop_alg,
-                       pQueueCfg->drop_threshold);
-
       queue_cfg.queue_id                 = queueIdx;
       queue_cfg.weight                   = 0;
       queue_cfg.drop_alg                 = rdpa_tm_drop_alg_dt;
       queue_cfg.drop_threshold           = 0;
+      queue_cfg.stat_enable              = 1;
       queue_cfg.high_class.min_threshold = 0;
       queue_cfg.high_class.max_threshold = 0;
       queue_cfg.low_class.min_threshold  = 0;
       queue_cfg.low_class.max_threshold  = 0;
       queue_cfg.reserved_packet_buffers  = 0;
-#ifdef TM_C_CODE
-      queue_cfg.best_effort              = 0;
-#else
       queue_cfg.best_effort              = (queueIdx == 0);
-#endif
 
       if ((rc = rdpa_egress_tm_queue_cfg_set(egress_tm, 0, &queue_cfg)))
       {
          BCM_XTM_ERROR(CARDNAME "StopTxQueue: rdpa_egress_tm_queue_cfg_set error rc=%d", rc);
-         return ;
       }
 
       bcmxapiex_StopTxQueue(&queue_cfg, egress_tm) ;
@@ -1432,6 +1351,7 @@ void bcmxapi_StartTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
    PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
    UINT32   queueIdx;
    bdmf_object_handle   egress_tm;
+   int resvBuffers;
 
    queueIdx  = txdma->ulDmaIndex;
    BCM_XTM_DEBUG("StartTxQueue queueIdx:%u",queueIdx);
@@ -1440,29 +1360,88 @@ void bcmxapi_StartTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
    if (egress_tm != NULL)
    {
       int   rc = 0;
-      rdpa_tm_queue_cfg_t  *pQueueCfg = &pGi->txBdmfObjs[queueIdx].queue_cfg;
+      rdpa_tm_queue_cfg_t  queue_cfg = {};
       
-      BCM_XTM_INFO(" bcmxtmrt:  Start TxQ: Current DropAlg = %d:%d \n", queueIdx, pQueueCfg->drop_alg);
+      queue_cfg.queue_id       = queueIdx;
+      queue_cfg.weight         = 0;
+      BCM_XTM_NOTICE(" bcmxtmrt:  Start Tx Q(%d) Size = %d ", queueIdx, txdma->ulQueueSize) ;
+      queue_cfg.drop_threshold = QUEUE_DROP_THRESHOLD(txdma->ulQueueSize) ;
+      queue_cfg.stat_enable    = 1;
+      queue_cfg.best_effort    = (queueIdx == 0);
+      BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) CMBR = %d, Prio-%d \n", queueIdx, txdma->ulMBR,
+            txdma->ulSubPriority);
+      resvBuffers = (int) QUEUE_RESV_BUFFERS(txdma->ulMBR,txdma->ulSubPriority);
+      queue_cfg.reserved_packet_buffers = (resvBuffers<0) ? 0 : resvBuffers;
+      BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) Actual MBR = %d \n", queueIdx, queue_cfg.reserved_packet_buffers) ;
 
-      pQueueCfg->queue_id       = queueIdx;
-#ifdef TM_C_CODE
-      pQueueCfg->best_effort    = 0;
-#else
-      pQueueCfg->best_effort    = (queueIdx == 0);
-#endif
-      BCM_XTM_NOTICE(" bcmxtmrt:  Start Tx Q(%d) Size = %d \n ", queueIdx, txdma->ulQueueSize) ;
-      BCM_XTM_NOTICE(" bcmxtmrt:  Tx Q(%d) Actual MBR = %d \n", queueIdx, pQueueCfg->reserved_packet_buffers) ;
-
-      if ((rc = rdpa_egress_tm_queue_cfg_set(egress_tm, 0, pQueueCfg)))
+      BCM_XTM_DEBUG(" bcmxtmrt:  DropAlg = %d ", txdma->ucDropAlg) ;
+      if (txdma->ucDropAlg == WA_RED)
       {
-         BCM_XTM_ERROR(CARDNAME "StartTxQueue: rdpa_egress_tm_queue_cfg_set error rc=%d", rc);
-         return;
+         /* Currently Runner firmware does not support RED.
+          * RED can be implemented as WRED with equal low and high
+          * class thresholds.
+          */
+         queue_cfg.drop_alg = rdpa_tm_drop_alg_wred;
+         queue_cfg.low_class.min_threshold  = (txdma->ucLoMinThresh * queue_cfg.drop_threshold) / 100;
+         queue_cfg.low_class.max_threshold  = (txdma->ucLoMaxThresh * queue_cfg.drop_threshold) / 100;
+         queue_cfg.high_class.min_threshold = queue_cfg.low_class.min_threshold;
+         queue_cfg.high_class.max_threshold = queue_cfg.low_class.max_threshold;
+      }
+      else if (txdma->ucDropAlg == WA_WRED)
+      {
+         queue_cfg.drop_alg = rdpa_tm_drop_alg_wred;
+         queue_cfg.low_class.min_threshold  = (txdma->ucLoMinThresh * queue_cfg.drop_threshold) / 100;
+         queue_cfg.low_class.max_threshold  = (txdma->ucLoMaxThresh * queue_cfg.drop_threshold) / 100;
+         queue_cfg.high_class.min_threshold = (txdma->ucHiMinThresh * queue_cfg.drop_threshold) / 100;
+         queue_cfg.high_class.max_threshold = (txdma->ucHiMaxThresh * queue_cfg.drop_threshold) / 100;
+      }
+      else
+      {
+         /* DT */
+         queue_cfg.drop_alg = rdpa_tm_drop_alg_dt;
+         queue_cfg.low_class.min_threshold  = 0;
+         queue_cfg.low_class.max_threshold  = 0;
+         queue_cfg.high_class.min_threshold = 0;
+         queue_cfg.high_class.max_threshold = 0;
       }
 
-      bcmxapiex_SetOrStartTxQueue(pQueueCfg, egress_tm) ;
+
+      if ((rc = rdpa_egress_tm_queue_cfg_set(egress_tm, 0, &queue_cfg)))
+      {
+         BCM_XTM_ERROR(CARDNAME "StartTxQueue: rdpa_egress_tm_queue_cfg_set error rc=%d", rc);
+      }
+
+      bcmxapiex_SetOrStartTxQueue(&queue_cfg, egress_tm) ;
    }/* egress_tm */
 
 }  /* bcmxapi_StartTxQueue() */
+
+/*---------------------------------------------------------------------------
+ * int bcmxapi_SetPortShaperInfo (PBCMXTMRT_GLOBAL_INFO pGi)
+ * Description:
+ *    Set/UnSet the global port shaper information.
+ * Returns: void
+ * Notes:
+ *    pDevCtx is not used.
+ *---------------------------------------------------------------------------
+ */
+int bcmxapi_SetTxPortShaperInfo(PBCMXTMRT_GLOBAL_INFO pGi, PXTMRT_PORT_SHAPER_INFO pShaperInfo)
+{
+   int nRet = -1 ;
+   bdmf_object_handle   Xtm_Orl_tm;
+
+   Xtm_Orl_tm  = pGi->bdmfXtm_Orl_Tm ;
+
+   BCM_XTM_DEBUG("bcmxtmrt: Set TxPortShaper") ;
+   
+   if (Xtm_Orl_tm != NULL)
+   {
+      nRet = bcmxapiex_runner_xtm_orl_rl_set (Xtm_Orl_tm, pShaperInfo) ;
+   }/* Xtm_Orl_tm */
+   
+   return (nRet) ;
+
+}  /* bcmxapi_SetTxPortShaper () */
 
 /*---------------------------------------------------------------------------
  * void bcmxapi_SetPtmBondPortMask(UINT32 portMask)
@@ -1501,19 +1480,31 @@ void bcmxapi_SetPtmBonding(UINT32 bonding)
  */
 void bcmxapi_XtmGetStats(PBCMXTMRT_DEV_CONTEXT pDevCtx, UINT32 *rxDropped, UINT32 *txDropped)
 {
-    /* used to go through all TX queues for discarded/drop count,
-     * but that's already taken care from rdpa_port */
     int rc;
-    rdpa_port_stat_t stat = {};
+    uint32_t index;
+    rdpa_tm_queue_index_t ai = {};
+    rdpa_stat_1way_t egress_tm_stat = {};
+    *rxDropped = 0;
+    *txDropped = 0;
+    BCM_LOG_INFO(BCM_LOG_ID_XTM, "num queues:%u", pDevCtx->ulTxQInfosSize);
 
-    rc = rdpa_port_stat_get(g_GlobalInfo.bdmfWan, &stat);
-    if (rc)
+    for (index=0;index < pDevCtx->ulTxQInfosSize; index++)
     {
-        BCM_XTM_ERROR("rdpa_port_stat_get returned error rc %d", rc);
+        egress_tm_stat.discarded.packets = 0;
+        ai.channel  = 0;
+        ai.queue_id = 0;
+        rc = rdpa_egress_tm_queue_stat_get(g_GlobalInfo.txBdmfObjs[pDevCtx->txdma[index]->ulDmaIndex].egress_tm,
+                                           &ai,
+                                           &egress_tm_stat);
+        if(!rc)
+        {
+           *txDropped += egress_tm_stat.discarded.packets;
+        }
+        else 
+        {
+           BCM_XTM_ERROR("rdpa_egress_tm_queue_stat_get failed rc %d", rc);
+        }
     }
-
-    *txDropped += stat.tx_discard;
-    *rxDropped += stat.discard_pkt;
 
 }  /* bcmxapi_XtmGetStats() */
 

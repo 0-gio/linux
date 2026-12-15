@@ -31,32 +31,19 @@
 obj-$(CONFIG_BCM_RDPA_MW) := rdpa_mw.o
 
 SRCS := $(subst rdpa_mw.mod.c,,$(notdir $(shell ls $(src)/*.c)))
-SRCS := $(filter-out rdpa_mw_xpm_bind_bpm.c, $(SRCS))
 OBJS := $(SRCS:.c=.o)
 rdpa_mw-objs += $(OBJS)
 
-# RDPA Buffer bind to GBPM
-ifeq ($(strip $(CONFIG_BRCM_QEMU)),)
-rdpa_mw-objs += rdpa_mw_xpm_bind_bpm.o
-endif
-
-# add in module if we compile for QEMU_SIM
-ifneq ($(strip $(CONFIG_BCM_QEMU_SIM)),)
-rdpa_mw-objs += rdpa_mw_xpm_bind_bpm.o
-endif
-
-
-
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/char/time_sync/impl$(CONFIG_BCM_TIME_SYNC_IMPL)
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
-ccflags-y += -I$(BRCMDRIVERS_DIR)/opensource/char/rdpa_gpl/impl1/include
-ccflags-y += $(EXTRA_INCLUDES) $(INC_RDP_FLAGS)
-ccflags-y += -I$(KERNEL_DIR)/net/bridge
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc
-ccflags-y += -Werror -Wall -Werror=undef
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/broadcom/char/time_sync/impl$(CONFIG_BCM_TIME_SYNC_IMPL)
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/net/enet/shared
+EXTRA_CFLAGS += -I$(BRCMDRIVERS_DIR)/opensource/char/rdpa_gpl/impl1/include
+EXTRA_CFLAGS += $(EXTRA_INCLUDES) $(INC_RDP_FLAGS)
+EXTRA_CFLAGS += -I$(KERNEL_DIR)/net/bridge
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc
+EXTRA_CFLAGS += -Werror -Wall
 
 ifneq ($(strip $(BUILD_BRCM_CMS)),)
-	ccflags-y += -DBRCM_CMS_BUILD
+	EXTRA_CFLAGS += -DBRCM_CMS_BUILD
 endif
 
 -include $(TOPDIR)/Rules.make

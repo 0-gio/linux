@@ -7,8 +7,9 @@ avmwdt-$(CONFIG_AVM_WATCHDOG_SHIM)      += hw_shim.o
 
 avmwdt-$(CONFIG_AVM_WATCHDOG_GRX500)    += hw_grx.o
 avmwdt-$(CONFIG_ATH79)                  += hw_ath.o
+avmwdt-$(CONFIG_AVM_WATCHDOG_FIQ_GENERIC)       += hw_fiq_generic.o
 ifeq ($(CONFIG_AVM_GENERIC_RTE),y)
-avmwdt-$(CONFIG_AVM_ARCH_BCM)  		+= hw_brcm.o hw_fiq_generic.o
+avmwdt-$(CONFIG_AVM_ARCH_BCM)  		+= hw_brcm.o
 else
 avmwdt-$(CONFIG_AVM_ARCH_BCM)  		+= hw_brcm_legacy.o
 endif

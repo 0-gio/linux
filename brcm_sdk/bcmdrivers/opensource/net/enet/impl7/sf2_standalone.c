@@ -58,16 +58,8 @@ static int dispatch_pkt_sf2_lan(dispatch_info_t *dispatch_info)
     return 0;
 }
 
-static int dispatch_dg_pkt_sf2_lan(dispatch_info_t *dispatch_info)
-{
-    int rc;
-    /* TODO : hardcode the dispatch is through LAN interface for now */
-    rc = cpu_queues_tx_send_dg (LAN_CPU_TX, dispatch_info);
-
-    return rc;
-}
-
 // =========== sf2 switch ops ===========================
+/* map SF2 external switch phyical port ID to rdpa_if */
 static int port_sf2_sw_port_id_on_sw(port_info_t *port_info, int *port_id, port_type_t *port_type)
 {
     *port_type = PORT_TYPE_SF2_PORT;
@@ -86,6 +78,7 @@ sw_ops_t port_sf2_sw =
     .uninit = port_sf2_sw_uninit,
     .mux_port_rx = mux_get_rx_index,    // external switch does not have demux
 //  .mux_port_tx = port_sf2_sw_mux,
+    .mux_free = mux_index_sw_free,
     .stats_get = port_generic_stats_get,
     .port_id_on_sw = port_sf2_sw_port_id_on_sw,
     .hw_sw_state_set = port_sf2_sw_hw_sw_state_set,
@@ -101,7 +94,6 @@ port_ops_t port_sf2_port =
 {
     .init = port_sf2_port_init,
     .dispatch_pkt = dispatch_pkt_sf2_lan,
-    .dispatch_dg_pkt = dispatch_dg_pkt_sf2_lan,
     .stats_clear = port_generic_stats_clear,
 #ifdef EMBEDDED_BRCMTAG_TX_INSERT
     .tx_pkt_mod = port_sf2_tx_pkt_mod,  /* insert brcm tag for port on external switch */
@@ -117,7 +109,7 @@ port_ops_t port_sf2_port =
     .role_set = port_sw_port_role_set,
     .stp_set = port_sw_port_stp_set,
     .fast_age = port_sw_port_fast_age,
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
+#if defined(CONFIG_NET_SWITCHDEV)
     .switchdev_ops = 
     {
         .switchdev_port_attr_get = sf2_switchdev_port_attr_get,

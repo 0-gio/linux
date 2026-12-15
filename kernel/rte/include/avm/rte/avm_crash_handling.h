@@ -30,6 +30,8 @@ int in_avm_crash_handling(void);
 void set_avm_wdt_handling(int val);
 void avm_die(void);
 
+extern unsigned int panic_oops_on_fiq;
+
 #else
 
 static inline void start_avm_crash_path(struct pt_regs *regs) { }

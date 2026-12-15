@@ -30,6 +30,8 @@
 #ifndef _BCM4912_XPORT_INTR_AG_H_
 #define _BCM4912_XPORT_INTR_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 
 /**************************************************************************************************/
 /* link_down_intr:  - Link down interrupt for P3:P0. Interrupt corresponds to the attached PHY/in */

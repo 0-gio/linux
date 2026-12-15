@@ -29,11 +29,9 @@
 
 #include "bcm63158_drivers_xport_ag.h"
 #include "bcm63158_xport_mib_core_ag.h"
-
+#include "xport_xlmac_indirect_access.h"
 #define BLOCK_ADDR_COUNT_BITS 2
 #define BLOCK_ADDR_COUNT (1<<BLOCK_ADDR_COUNT_BITS)
-#define XPORT_MIB_INDIRECT_WRITE(i,b,r,v) WRITE_64(RU_BLK(b).addr[i] + RU_REG_OFFSET(b,r),v)
-#define XPORT_MIB_INDIRECT_READ(i,b,r,v)  READ_64(RU_BLK(b).addr[i] + RU_REG_OFFSET(b,r),v)
 
 int ag_drv_xport_mib_core_grx64_set(uint8_t port_id, uint64_t count40)
 {

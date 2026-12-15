@@ -34,6 +34,11 @@
 /*                                                                         */
 /***************************************************************************/
 
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <asm/avm_enh/avm_fiq_groups.h>
+#define CLIENT_FIQ_PRIO FIQ_PRIO_WATCHDOG
+#endif
+
 #include <linux/module.h>
 #include <linux/irqflags.h>
 #include <linux/interrupt.h>
@@ -41,7 +46,6 @@
 #include <linux/spinlock.h>
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#include <linux/platform_device.h>
 #include <linux/of_irq.h>
 #include <linux/module.h>
 #include <bcm_intr.h>
@@ -50,11 +54,22 @@
 #include <bcm_timer.h>
 #endif
 
+#if !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148) && !defined(CONFIG_BCM94908)
 #define TIMER_64BIT 1
+#endif
 
 #define __error(fmt, arg...) printk("%s,%u: " fmt, __FUNCTION__, __LINE__, ##arg)
 
-irqreturn_t ext_timer_isr(int irq, void *param);
+#if defined(CONFIG_AVM_FASTIRQ)
+
+#include <asm/avm_enh/avm_fiq_os.h>
+#define __BUILD_AVM_CONTEXT_FUNC(func) firq_##func
+
+#else
+
+#define __BUILD_AVM_CONTEXT_FUNC(func) func
+#endif
+
 void __iomem *timers_reg;
 
 #ifdef TIMER_64BIT
@@ -121,11 +136,6 @@ typedef struct Timer {
 #define TIMER_CNT_MAX           ((0x1 << 30) - 1)
 #endif
 
-
-#if defined(CONFIG_BCM96766)
-int ext_timer_early_init(struct device_node *np);
-#endif
-
 typedef struct
 {
     int allocated; /* if non-zero this timer is in use */
@@ -149,6 +159,13 @@ irqreturn_t ext_timer_isr(int irq, void *param)
 {
     int index;
     
+#if defined(CONFIG_BCM963138)
+    unsigned long flags;
+
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
+#endif
+
+
     index = irq - timer_base_irq;
     if( index < EXT_TIMER_NUM ) {
         /* clear the interrupt */
@@ -158,6 +175,9 @@ irqreturn_t ext_timer_isr(int irq, void *param)
             timers[index].callback(timers[index].callback_arg);
     }
 
+#if defined(CONFIG_BCM963138)
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
+#endif
 
     return IRQ_HANDLED;
 }
@@ -166,7 +186,7 @@ static int map_hw_timer_interrupt(unsigned long interrupt_id)
 {
     printk("%s,%u: interrupt_id %ld\n", __FUNCTION__, __LINE__, interrupt_id);
 
-    if (BcmHalMapInterrupt((FN_HANDLER)ext_timer_isr, "brcm_timer", (void*)interrupt_id, interrupt_id))
+    if (BcmHalMapInterrupt((FN_HANDLER)ext_timer_isr, (void*)interrupt_id, interrupt_id))
     {
         __error("Could not BcmHalMapInterrupt: Interrupt ID %lu\n", interrupt_id);
         return -1;
@@ -194,7 +214,7 @@ int ext_timer_alloc(EXT_TIMER_NUMBER timer_num, unsigned long timer_period, ExtT
         return -1;
     }
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if(timer_num < 0)
     {
@@ -207,42 +227,29 @@ int ext_timer_alloc(EXT_TIMER_NUMBER timer_num, unsigned long timer_period, ExtT
 
     if( (timer_num < 0) || timers[timer_num].allocated)
     {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
     timers[timer_num].callback = timer_callback;
     timers[timer_num].callback_arg = param;
 
-    if (timer_period)
-    {
-        timer_count = TIMER_FREQ_MHZ * timer_period - 1;
-        if (timer_count > TIMER_CNT_MAX) {
-            __error("timer count %lld(%ld) exceed max hw counter\n", timer_count, timer_period);
-            spin_unlock_irqrestore(&timer_spinlock, flags); 
-            return -1;
-        }
+    timer_count = TIMER_FREQ_MHZ * timer_period - 1;
+    if (timer_count > TIMER_CNT_MAX) {
+        __error("timer count %lld(%ld) exceed max hw counter\n", timer_count, timer_period);
+        return -1;
+    }
 
 #ifdef TIMER_64BIT
-        *(timers[timer_num].timer_ctrl_reg) = (uint64_t)timer_count;
+    *(timers[timer_num].timer_ctrl_reg) = (uint64_t)timer_count;
 #else
-        *(timers[timer_num].timer_ctrl_reg) = (uint32_t)timer_count;
+    *(timers[timer_num].timer_ctrl_reg) = (uint32_t)timer_count;
 #endif
-    }
-    else
-    {
-#ifdef TIMER_64BIT
-        *(timers[timer_num].timer_ctrl_reg) = (uint64_t)TIMER_CNT_MAX;
-#else
-        *(timers[timer_num].timer_ctrl_reg) = (uint32_t)TIMER_CNT_MAX;
-#endif
-        *(timers[timer_num].timer_ctrl_reg) &= ~(RSTCNTCLR);
-    }
     TIMER->TimerMask |= (TIMER0EN << timer_num);
     *(timers[timer_num].timer_ctrl_reg) |= TIMERENABLE ;
     timers[timer_num].allocated = 1;
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
     return timer_num;
 
 }
@@ -258,7 +265,7 @@ int ext_timer_alloc_only(EXT_TIMER_NUMBER timer_num, ExtTimerHandler timer_callb
     if (timer_num >= EXT_TIMER_NUM)
         return -1;
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if (timer_num < 0) {
         for (timer_num = EXT_TIMER_NUM-1; timer_num >= 0 ; timer_num--) {
@@ -268,7 +275,7 @@ int ext_timer_alloc_only(EXT_TIMER_NUMBER timer_num, ExtTimerHandler timer_callb
     }
 
     if ((timer_num < 0) || timers[timer_num].allocated) {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -277,7 +284,7 @@ int ext_timer_alloc_only(EXT_TIMER_NUMBER timer_num, ExtTimerHandler timer_callb
 
     timers[timer_num].allocated = 1;
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
     return timer_num;
 
 }
@@ -294,11 +301,11 @@ int ext_timer_free(EXT_TIMER_NUMBER timer_num)
     if( (timer_num >= EXT_TIMER_NUM) || (timer_num < 0) )
         return -1;
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if ( !timers[timer_num].allocated )
     {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -311,7 +318,7 @@ int ext_timer_free(EXT_TIMER_NUMBER timer_num)
     TIMER->TimerInts |= (TIMER0 << timer_num);
     timers[timer_num].allocated = 0;
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
 
     return 0;
 }
@@ -327,11 +334,11 @@ int ext_timer_stop(EXT_TIMER_NUMBER timer_num)
     if( (timer_num >= EXT_TIMER_NUM) || (timer_num < 0) )
         return -1;
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if ( !timers[timer_num].allocated )
     {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -342,7 +349,7 @@ int ext_timer_stop(EXT_TIMER_NUMBER timer_num)
     /* clear interrupt */
     TIMER->TimerInts |= (TIMER0 << timer_num);
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
 
     return 0;
 
@@ -360,11 +367,11 @@ int ext_timer_start(EXT_TIMER_NUMBER timer_num)
     if( (timer_num >= EXT_TIMER_NUM) || (timer_num < 0) )
         return -1;
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if ( !timers[timer_num].allocated )
     {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -374,7 +381,7 @@ int ext_timer_start(EXT_TIMER_NUMBER timer_num)
     if (timers[timer_num].callback != NULL)
         TIMER->TimerMask |= (TIMER0EN << timer_num);
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
 
     return 0;
 
@@ -401,22 +408,6 @@ int  ext_timer_read_count(EXT_TIMER_NUMBER timer_num, uint64_t* count)
 EXPORT_SYMBOL(ext_timer_read_count);
 
 /***************************************************************************/
-/*     allows to access count register of the allocated timer              */
-/***************************************************************************/
-uint32_t  ext_timer_read_32b_ms(EXT_TIMER_NUMBER timer_num)
-{
-    if( (timer_num >= EXT_TIMER_NUM) || (timer_num < 0) )
-        return 0;
-
-
-    if (!timers[timer_num].allocated)
-        return 0;
-
-    return (uint32_t)(div_u64(*timers[timer_num].timer_cnt_reg & TIMER_COUNT_MASK, TIMER_FREQ_MHZ*1000/*usec to msec*/));
-}
-EXPORT_SYMBOL(ext_timer_read_32b_ms);
-
-/***************************************************************************/
 /*     set up the new timercount on the timer                              */ 
 /***************************************************************************/
 int ext_timer_set_count(EXT_TIMER_NUMBER timer_num, uint64_t count)
@@ -431,10 +422,10 @@ int ext_timer_set_count(EXT_TIMER_NUMBER timer_num, uint64_t count)
         return -1;
     }
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if (!timers[timer_num].allocated) {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -445,7 +436,7 @@ int ext_timer_set_count(EXT_TIMER_NUMBER timer_num, uint64_t count)
     *(timers[timer_num].timer_ctrl_reg) = (uint32_t)count;
 #endif
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
     return 0;
 }
 EXPORT_SYMBOL(ext_timer_set_count);
@@ -467,10 +458,10 @@ int ext_timer_set_period(EXT_TIMER_NUMBER timer_num, unsigned long timer_period)
         return -1;
     }
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if (!timers[timer_num].allocated) {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -481,7 +472,7 @@ int ext_timer_set_period(EXT_TIMER_NUMBER timer_num, unsigned long timer_period)
     *(timers[timer_num].timer_ctrl_reg) = (uint32_t)timer_count;
 #endif
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
     return 0;
 }
 EXPORT_SYMBOL(ext_timer_set_period);
@@ -496,10 +487,10 @@ int ext_timer_set_mode(EXT_TIMER_NUMBER timer_num, unsigned int mode)
     if( (timer_num >= EXT_TIMER_NUM) || (timer_num < 0) )
         return -1;
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if (!timers[timer_num].allocated) {
-        spin_unlock_irqrestore(&timer_spinlock, flags); 
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -508,7 +499,7 @@ int ext_timer_set_mode(EXT_TIMER_NUMBER timer_num, unsigned int mode)
     else if (mode == EXT_TIMER_MODE_ONESHOT)
         *(timers[timer_num].timer_ctrl_reg) |= RSTCNTCLR;
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
     return 0;
 }
 EXPORT_SYMBOL(ext_timer_set_mode);
@@ -527,15 +518,15 @@ int ext_timer_set_affinity(EXT_TIMER_NUMBER timer_num, unsigned int cpuId, int f
     if( (timer_num >= EXT_TIMER_NUM) || (timer_num < 0) )
         return -1;
 
-    spin_lock_irqsave(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&timer_spinlock, flags);
 
     if (!timers[timer_num].allocated) {
-        spin_unlock_irqrestore(&timer_spinlock, flags);
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
-    if (cpuId >= NR_CPUS) {
-        spin_unlock_irqrestore(&timer_spinlock, flags);
+    if (cpuId < 0 || cpuId >= NR_CPUS) {
+        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
         return -1;
     }
 
@@ -547,7 +538,7 @@ int ext_timer_set_affinity(EXT_TIMER_NUMBER timer_num, unsigned int cpuId, int f
     if (!ret && force && !cpu_online(cpuId))
         ret = irq_force_affinity(irq, mask);
 
-    spin_unlock_irqrestore(&timer_spinlock, flags); 
+    __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&timer_spinlock, flags);
 
     return ret;
 #else
@@ -556,17 +547,17 @@ int ext_timer_set_affinity(EXT_TIMER_NUMBER timer_num, unsigned int cpuId, int f
 }
 EXPORT_SYMBOL(ext_timer_set_affinity);
 
-#if defined(CONFIG_BCM96766)
-int ext_timer_early_init(struct device_node *np)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+int init_hw_timers(struct device_node *np)
 {
     int ret;
     int i;
     void __iomem *reg_base;
-    int res_irq;
+    int res_irq;    
 
     if(initialized)
         return -1;
-
+   
     reg_base = of_iomap(np, 0);
     if (!reg_base) {
         pr_err("%s: Missing reg description in Device Tree\n",  __func__);
@@ -593,11 +584,11 @@ int ext_timer_early_init(struct device_node *np)
     for (i=0; i<EXT_TIMER_NUM; i++)
     {
         timers[i].allocated = 0;
-        res_irq = irq_of_parse_and_map(np, i);
-        if (!res_irq) {
-            pr_err("%s: Missing interrupt description in Device Tree\n",  __func__);
-            return -EINVAL;
-        }
+	res_irq = irq_of_parse_and_map(np, i);
+	if (!res_irq) {
+		pr_err("%s: Missing interrupt description in Device Tree\n",  __func__);
+		return -EINVAL;
+	}
 
         if((ret = map_hw_timer_interrupt(res_irq)))
         {
@@ -609,10 +600,11 @@ int ext_timer_early_init(struct device_node *np)
 
     timer_max_irq = res_irq;
 
+    initialized = 1;
+
 #if defined(CONFIG_BCM_TIMER)
     bcm_timer_construct();
 #endif
-    initialized = 1;
 
     return 0;
 }
@@ -632,7 +624,7 @@ static int bcm_timer_probe(struct platform_device *pdev)
     const struct of_device_id *match;
 
     if(initialized)
-        return 0;
+        return -1;
 
     match = of_match_device(bcm_timer_match, &pdev->dev);
     if (!match)

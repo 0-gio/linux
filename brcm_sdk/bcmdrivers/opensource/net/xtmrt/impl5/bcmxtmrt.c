@@ -65,11 +65,10 @@ written consent.
 #include <linux/ip.h>
 #include <linux/if_pppox.h>
 #include <bcmtypes.h>
-#include <shared_utils.h>
+#include <bcm_map_part.h>
 #include "bcmnet.h"
 #include "bcmxtmcfg.h"
 #include "bcmxtmrt.h"
-#include <linux/bcm_skb_defines.h>
 #include <asm/io.h>
 #include <asm/uaccess.h>
 #include <linux/nbuff.h>
@@ -82,7 +81,7 @@ written consent.
 #else
 #include "xtmrt_runner.h"
 #endif
-#include "xtmrt_dbg.h"
+
 static UINT32 bcmxtmrt_pad (pNBuff_t pNBuf, UINT8 **ppData, UINT32 len, UINT32 isAtmCell, UINT32 hdrType, UINT32 ulTrafficType) ;
 
 #if (defined(CONFIG_BCM_SPDSVC) || defined(CONFIG_BCM_SPDSVC_MODULE))
@@ -133,6 +132,10 @@ static PBCMXTMRT_DEV_CONTEXT FindDevCtx(short vpi, int vci);
 
 static pNBuff_t AddRfc2684Hdr(pNBuff_t pNBuf, UINT32 hdrType);
 static void MirrorPacket(char *mirrorIntf, pNBuff_t pNBuf);
+
+#if IS_ENABLED(CONFIG_BLOG_LOCALIN_TCP)
+extern int bcm_tcp_v4_recv(pNBuff_t pNBuff, BlogFcArgs_t *fc_args);
+#endif
 
 static int bcm63xx_xtmrt_rx_thread(void *arg);
 
@@ -212,15 +215,6 @@ static ssize_t data_path_dbg_write(struct file *file, const char __user *buf, si
    return len;
 }
 
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
-static const struct proc_ops data_path_dbg_proc_fops = {
-   .proc_open = data_path_dbg_open,
-   .proc_read = seq_read,
-   .proc_lseek = seq_lseek,
-   .proc_write = data_path_dbg_write,
-   .proc_release = single_release
-};
-#else
 static const struct file_operations data_path_dbg_proc_fops = {
    .open = data_path_dbg_open,
    .read = seq_read,
@@ -228,7 +222,6 @@ static const struct file_operations data_path_dbg_proc_fops = {
    .write = data_path_dbg_write,
    .release = single_release
 };
-#endif
 
 #endif
 /*---------------------------------------------------------------------------
@@ -274,8 +267,8 @@ static int del_proc_dir()
  */
 static int __init bcmxtmrt_init(void)
 {
-   UINT16 usChipId  = UtilGetChipId();
-   UINT16 usChipRev = UtilGetChipRev();
+   UINT16 usChipId  = (PERF->RevID & CHIP_ID_MASK) >> CHIP_ID_SHIFT;
+   UINT16 usChipRev = (PERF->RevID & REV_ID_MASK);
 
 #if !defined(NO_XDSL_MODULE)
    if (!kerSysGetDslPhyEnable())
@@ -291,10 +284,10 @@ static int __init bcmxtmrt_init(void)
 
    memset(&g_GlobalInfo, 0x00, sizeof(g_GlobalInfo));
 
-   g_GlobalInfo.ulChipRev = UtilGetChipRev();
+   g_GlobalInfo.ulChipRev = PERF->RevID;
 
-   //Set Default loglevel for XTM (RT & CFG drivers)
-   bcmLog_setLogLevel(BCM_LOG_ID_XTM, BCM_LOG_LEVEL_ERROR);
+   //Set Loglevel for XTM (RT & CFG drivers)
+   bcmLog_setLogLevel(BCM_LOG_ID_XTM, BCM_LOG_LEVEL_NOTICE);
 
 #ifdef CONFIG_PPP
    register_atm_ioctl(&g_PppoAtmIoctlOps);
@@ -447,14 +440,13 @@ static int bcmxtmrt_atm_ioctl(struct socket *sock, unsigned int cmd, unsigned lo
             break;
 
          case ATM_BACKEND_PPP_BCM_CLOSE_DEV:
-            pDevCtx = (PBCMXTMRT_DEV_CONTEXT)pAtmVcc->user_back;
-            if (pDevCtx || ((pDevCtx = FindDevCtx(pAtmVcc->vpi, pAtmVcc->vci)) != NULL))
+            if ((pDevCtx = FindDevCtx(pAtmVcc->vpi, pAtmVcc->vci)) != NULL)
             {
                bcmxtmrt_pppoatm_send(&pDevCtx->Chan, NULL);
                ppp_unregister_channel(&pDevCtx->Chan);
                pDevCtx->Chan.private = NULL;
             }
-            nRet = (pDevCtx) ? 0 : -EFAULT;
+            nRet = 0;
             break;
 
          default:
@@ -637,12 +629,11 @@ static int bcmxtmrt_atmdev_send(struct atm_vcc *pVcc, struct sk_buff *skb)
  */
 static int bcmxtmrt_pppoatm_send(struct ppp_channel *pChan, struct sk_buff *skb)
 {
-   int nRet;
    if (skb)
       skb->dev = (struct net_device *)pChan->private;
-   nRet = bcmxtmrt_xmit(SKBUFF_2_PNBUFF(skb), (struct net_device *)pChan->private);
+   bcmxtmrt_xmit(SKBUFF_2_PNBUFF(skb), (struct net_device *)pChan->private);
    
-   return (nRet < 0) ? nRet : 1;
+   return 1;   /* Note: must return 1 for success */
    
 }  /* bcmxtmrt_pppoatm_send() */
 #endif
@@ -815,8 +806,6 @@ static int speed_service_check (pNBuff_t pNBuf, UINT32 phyOverhead, struct net_d
    spdsvc_transmit.header_type = SPDSVC_HEADER_TYPE_ETH;
    spdsvc_transmit.phy_overhead = phyOverhead;
    spdsvc_transmit.so_mark = 0;
-   spdsvc_transmit.egress_type = SPDSVC_EGRESS_TYPE_DSL;
-   spdsvc_transmit.transmit_helper = NULL;
 
    rc = xtmrt_spdsvc_transmit(&spdsvc_transmit);
    *spdsvc_ctx = spdsvc_transmit.so_mark;
@@ -840,7 +829,7 @@ static UINT32 bcmxtmrt_pad (pNBuff_t pNBuf, UINT8 **ppData, UINT32 len, UINT32 i
 
 // #if !defined (CONFIG_BCM963158) /* No padding required for 158 onwards platforms due to short packet support. Currently DEFERRED. */
 
-   /* RDP FW pads for these platform so we save extra CPU cycles for this path */
+#if !defined (CONFIG_BCM963138) && !defined (CONFIG_BCM963148) /* RDP FW pads for these platform so we save extra CPU cycles for this path */
    if (len < ETH_ZLEN &&
        !isAtmCell &&
        (hdrType == HT_PTM ||
@@ -849,6 +838,15 @@ static UINT32 bcmxtmrt_pad (pNBuff_t pNBuf, UINT8 **ppData, UINT32 len, UINT32 i
       goto _doPad ;
    else
       goto _doNoPad ;
+#else
+      /* PTM bonded fragments cant go less than MinFragSize which is 64 per
+      ** standards. */
+   if ( (trafficType == TRAFFIC_TYPE_PTM_BONDED) &&
+        (len < ETH_ZLEN) )
+      goto _doPad ;
+   else 
+      goto _doNoPad ;
+#endif
 
 _doPad :
    nbuff_pad(pNBuf, ETH_ZLEN - len) ; /* Pad the buffer at the end, as SAR packet mode can not handle packets of lesser
@@ -859,7 +857,6 @@ _doPad :
 _doNoPad :
    return (len) ;
 }
-
 
 /*---------------------------------------------------------------------------
  * int bcmxtmrt_xmit(pNBuff_t pNBuf, struct net_device *dev)
@@ -931,33 +928,19 @@ int bcmxtmrt_xmit(pNBuff_t pNBuf, struct net_device *dev)
       else 
       {
           int hiPrioFlag=0;
-          check_arp_lcp_lacp_pkt(skb->data, hiPrioFlag);
+          check_arp_lcp_pkt(skb->data, hiPrioFlag);
           if (hiPrioFlag)
           {
-              /* Give the highest possible priority to ARP/LCP/LACP packets */
+              /* Give the highest possible priority to ARP and LCP packets */
               skbMark |= 0x7;
           }
       }
 #ifdef CONFIG_BLOG
       if (pDevCtx->Addr.ulTrafficType == TRAFFIC_TYPE_PTM_BONDED)
          bcmxapi_blog_ptm_us_bonding (pDevCtx->ulTxPafEnabled, skb) ;
-
-#if !defined(HW_ACCEL_MIRRORING)
-      if (pDevCtx->szMirrorIntfOut[0] != '\0' &&
-            !isAtmCell &&
-            (hdrType == HT_PTM ||
-             hdrType == HT_LLC_SNAP_ETHERNET ||
-             hdrType == HT_VC_MUX_ETHERNET)) {
-
-         blog_hw_accel_force_disable (pNBuf, BLOG_HW_ACCEL_FORCE_DISABLE_ON) ;
-      }
-      else {
-         blog_hw_accel_force_disable (pNBuf, BLOG_HW_ACCEL_FORCE_DISABLE_OFF) ;
-      }
-#endif /* HW_Accel_Mirroring */
 #endif
 
-   } /* if (SKB) */
+   }
 
    BCM_XTM_TX_DEBUG("XTM TX: pNBuf<0x%08x> skb<0x%08x> pData<0x%08x>", pNBuf,skb,pData);
 
@@ -1098,21 +1081,15 @@ int bcmxtmrt_xmit(pNBuff_t pNBuf, struct net_device *dev)
       }
 
       nbuff_get_context(pNBuf, &pData, (uint32_t *)&len);
+
    } /* pNBuf may have been changed by ptm bonding add header. Update pData and len.  */
-#if defined(XTM_DEBUG_PHY_VECTOR_PKTS)
-   if (IS_SKBUFF_PTR(pNBuf))
-   {
-      // debug code for dumping the timestamp for vector packet
-      dump_phy_error_vector_frame_info(skb);
-   }
-#endif //XTM_DEBUG_PHY_VECTOR_PKTS
 
    BCM_XTM_DEBUG  ("XTM TX: Len=%d \n", len) ;
    rc = bcmxapi_xmit_packet(&pNBuf, &pData, &len, txdma, txdma->ulDmaIndex,
                             bufStatus, skbMark, is_spdsvc_setup_packet, &spdsvc_so_mark);
    if (rc)
    {
-#if defined(CONFIG_BCM963158)
+#if defined (CONFIG_BCM963138) || defined (CONFIG_BCM963148) || defined(CONFIG_BCM963158)
       pDevCtx->DevStats.tx_dropped++;
       goto unlock_done_xmit ;
 #else
@@ -1129,25 +1106,27 @@ int bcmxtmrt_xmit(pNBuff_t pNBuf, struct net_device *dev)
        hdrType == HT_LLC_SNAP_ETHERNET || 
        hdrType == HT_VC_MUX_ETHERNET)
    {
-#if defined(CONFIG_BCM_KF_EXTSTATS)
       /* Yes, this is Ethernet.  Test for multicast packet */
-      if (is_multicast_ether_addr(pData))
+      if (pData[0]  == 0x01)
       {
+         /* Multicast packet - record statistics */
+         pDevCtx->DevStats.tx_multicast_packets++;
+         pDevCtx->DevStats.tx_multicast_bytes += len;                    
+      }
+
+      /* Test for broadcast packet */
+      if (pData[0] == 0xFF)
+      {
+         /* Constant value to test for Ethernet broadcast address */
+         const unsigned char pucEtherBroadcastAddr[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+      
          /* Low byte indicates we might be broadcast - check against the rest */
-         if (is_broadcast_ether_addr(pData))
+         if (memcmp(pData, pucEtherBroadcastAddr, 5) == 0)
          {
             /* Broadcast packet - record statistics */
-            pDevCtx->DevStats.tx_broadcast_packets++;
-         }
-         else
-         {
-            /* Multicast packet - record statistics */
-            pDevCtx->DevStats.tx_multicast_packets++;
-            pDevCtx->DevStats.tx_multicast_bytes += len;
+            pDevCtx->DevStats.rx_broadcast_packets++;
          }
       }
-#endif
-
    }
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
    pDevCtx->pDev->trans_start = jiffies;
@@ -1246,7 +1225,7 @@ static pNBuff_t AddRfc2684Hdr(pNBuff_t pNBuf, UINT32 hdrType)
  */
 UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
                              UINT8  *pData, UINT16 bufStatus, UINT32 len, UINT32 flow_key,
-                             UINT8 is_group_fwd_exp, INT iq_prio)
+                             UINT8 is_mcast_fwd_exp)
 {
    struct sk_buff *skb  = NULL;
    FkBuff_t       *pFkb = NULL;
@@ -1258,11 +1237,8 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
    pNBuff_t pNBuf = NULL;
    int    delLen        = 0;
    int    trailerDelLen = 0;
-#if !defined(HW_ACCEL_MIRRORING)
-   int    hw_accel_force_disable;
-#endif
 #ifdef CONFIG_BLOG
-   BlogFcArgs_t fcArgs={};
+   BlogFcArgs_t fcArgs;
    BlogAction_t blogAction;
 #endif
 #ifdef PHY_LOOPBACK
@@ -1353,19 +1329,20 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
       /* Check for a multicast MAC address and increment multicast counters if so */
       if (is_multicast_ether_addr(pData))
       {
+         /* Multicast Ethernet frame -- set flag */
+         bIsMcast = 1;
+      }         
+        
+      /* Test for broadcast MAC address */
+      else if (pData[0] == 0xFF)
+      {
          /* Low byte indicates we might be broadcast - check against the rest */
          if (is_broadcast_ether_addr(pData))
          {
             /* Broadcast Ethernet frame - set flag */
             bIsBcast = 1;
          }
-         else
-         {
-            /* Multicast Ethernet frame -- set flag */
-            bIsMcast = 1;
-         }
-      }         
-        
+      }      
 
       /* If the packet does not have a multicast or broadcast Ethernet address,  
          check PPPoE packets for the IP address as well.  */
@@ -1401,7 +1378,6 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
          }
       }
 
-#if defined(CONFIG_BCM_KF_EXTSTATS)
       /* Record statistics for multicast or broadcast packets */
       if (bIsMcast != 0)
       {
@@ -1414,16 +1390,14 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
          /* Broadcast packet - record statistics */
          pDevCtx->DevStats.rx_broadcast_packets++;
       }
-#endif
    }
 
    /* Initialize the FKB context for the received packet. */
    pFkb = bcmxapi_fkb_qinit(pBuf, pData, len, rxdma);
-   pFkb->iq_prio = iq_prio;
 
 #if defined(CONFIG_BCM_FCACHE_CLASSIFICATION_BYPASS)
    if (flow_key) 
-        fcArgs.fc_ctxt = flow_key;   
+        pFkb->fc_ctxt = flow_key;   
 #endif
 
    /* convert pFkb to pNBuf */
@@ -1434,20 +1408,13 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
         hdrType == HT_LLC_SNAP_ETHERNET ||
         hdrType == HT_VC_MUX_ETHERNET))
    {
-#if !defined(HW_ACCEL_MIRRORING)
-      hw_accel_force_disable = BLOG_HW_ACCEL_FORCE_DISABLE_ON ;
-#endif
+      // printk(KERN_INFO "%s mirror packet\n", __FUNCTION__);
       MirrorPacket(pDevCtx->szMirrorIntfIn, pNBuf);
-   }
-   else {
-#if !defined(HW_ACCEL_MIRRORING)
-      hw_accel_force_disable = BLOG_HW_ACCEL_FORCE_DISABLE_OFF ;
-#endif
    }
 
 #ifdef CONFIG_BLOG
-   fcArgs.group_fwd_exception = is_group_fwd_exp;
-   blogAction = blog_finit(pFkb, pDevCtx->pDev, pDevCtx->ulEncapType,
+   fcArgs.mcast_fwd_exception = is_mcast_fwd_exp;
+   blogAction = blog_finit_args(pFkb, pDevCtx->pDev, pDevCtx->ulEncapType,
                            (bufStatus & FSTAT_MATCH_ID_MASK),
                            BLOG_SET_PHYHDR(rfc2684_type, BLOG_XTMPHY),&fcArgs);
    
@@ -1466,20 +1433,26 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
       retStatus = PACKET_NORMAL;
       // printk(KERN_INFO "%s %d drop (blogAction)\n", __FUNCTION__, __LINE__);
    }
+#if IS_ENABLED(CONFIG_BLOG_LOCALIN_TCP)
+   else if (blogAction == PKT_TCP4_LOCAL)
+   {
+      bcm_tcp_v4_recv((void *)CAST_REAL_TO_VIRT_PNBUFF(pFkb,FKBUFF_PTR),&fcArgs);
+      retStatus = PACKET_BLOG;
+   }
+#endif
    else
 #endif
    {
       /* Get an skb to return to the network stack. */
       skb = bcmxapi_skb_alloc(rxdma, pNBuf, delLen, trailerDelLen);
-      if ((skb != NULL))
+      if (skb == NULL)
+      {
+         fkb_free(pFkb);
+         pDevCtx->DevStats.rx_dropped++;
+      }
+      if (skb)
       {
          skb->dev = pDevCtx->pDev;
-         skbuff_bcm_ext_iq_prio_set(skb, iq_prio); 
-         
-#if !defined(HW_ACCEL_MIRRORING)
-         blog_hw_accel_force_disable (pNBuf, hw_accel_force_disable) ;
-#endif
-
          BCM_XTM_RX_DEBUG ("skb forward to net stack ") ;
          //DUMP_PKT(skb->data, skb->len);
 
@@ -1538,12 +1511,6 @@ UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
 #endif // FRITZ_OS
             break;
          }
-      }
-      else
-      {
-         fkb_release_blog(pFkb);
-         fkb_free(pFkb);
-         pDevCtx->DevStats.rx_dropped++;
       }
 
       retStatus = PACKET_NORMAL;

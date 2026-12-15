@@ -8,5 +8,4 @@ config BCM_CPUFREQ
 config BCM_CPUFREQ_IMPL
 	int "Implementation index for CPUFreq driver"
 	depends on BCM_CPUFREQ
-	default 2 if BRCM_SMC_BOOT
 	default 1

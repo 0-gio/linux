@@ -33,15 +33,12 @@
 #include <linux/blog.h>
 #include <linux/dpi.h>
 #include <linux/bcm_nf_conntrack.h>
-#include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_ecache.h>
 
 /* ----- variables ----- */
 static struct dpi_core_hooks dpi_core_hooks;
 static struct dpi_ct_hooks dpi_ct_hooks;
 static ATOMIC_NOTIFIER_HEAD(notify_chain);
-DEFINE_SPINLOCK(dpi_ct_lock);
-EXPORT_SYMBOL(dpi_ct_lock);
 
 /* ----- local functions ----- */
 static int dir_downstream(struct nf_conn *ct, int dir)
@@ -185,7 +182,7 @@ int dpi_nf_ct_event_report(struct nf_conn *ct, u32 portid)
 	rcu_read_lock();
 	fun = rcu_dereference(dpi_ct_hooks.event_report);
 	if (fun)
-		ret = fun(1 << IPCT_BCM, ct, portid, 0);
+		ret = fun(1 << IPCT_DPI, ct, portid, 0);
 	rcu_read_unlock();
 
 	return ret;
@@ -209,80 +206,3 @@ int dpi_notify(long event, void *data)
 	return atomic_notifier_call_chain(&notify_chain, event, data);
 }
 EXPORT_SYMBOL(dpi_notify);
-
-#define DPI_REFCOUNT_OPS(name, type, bcm_ext_member) \
-	type *dpi_##name##_get_ct(struct nf_conn *ct) \
-	{ \
-		type *val; \
-		\
-		spin_lock_bh(&dpi_ct_lock); \
-		val = ct->bcm_ext.bcm_ext_member; \
-		if (val) { \
-			atomic_inc(&val->refcount); \
-			pr_debug("%s: %p %d\n", __func__, val, \
-				 atomic_read(&val->refcount)); \
-		} \
-		spin_unlock_bh(&dpi_ct_lock); \
-		\
-		return val; \
-	} \
-	EXPORT_SYMBOL(dpi_##name##_get_ct); \
-	\
-	type *dpi_##name##_get(type *data) \
-	{ \
-		if (data) { \
-			spin_lock_bh(&dpi_ct_lock); \
-			atomic_inc(&data->refcount); \
-			spin_unlock_bh(&dpi_ct_lock); \
-			pr_debug("%s: %p %d\n", __func__, data, \
-				 atomic_read(&data->refcount)); \
-		} \
-		\
-		return data; \
-	} \
-	EXPORT_SYMBOL(dpi_##name##_get); \
-	\
-	int dpi_##name##_put(type *data) \
-	{ \
-		int ret; \
-		\
-		if (!data) \
-			return 0; \
-		\
-		spin_lock_bh(&dpi_ct_lock); \
-		ret = atomic_dec_and_test(&data->refcount); \
-		spin_unlock_bh(&dpi_ct_lock); \
-		\
-		pr_debug("%s: %p %d\n", __func__, data, \
-			 atomic_read(&data->refcount)); \
-		return ret; \
-	} \
-	EXPORT_SYMBOL(dpi_##name##_put) \
-
-DPI_REFCOUNT_OPS(app, struct dpi_app, dpi.app);
-DPI_REFCOUNT_OPS(dev, struct dpi_dev, dpi.dev);
-DPI_REFCOUNT_OPS(appinst, struct dpi_appinst, dpi.appinst);
-DPI_REFCOUNT_OPS(url, struct dpi_url, dpi.url);
-
-int (*dpi_tdts_shell_dpi_l2_eth)(void *p);
-EXPORT_SYMBOL(dpi_tdts_shell_dpi_l2_eth);
-
-int (*dpi_tdts_shell_dpi_l3_skb)(struct sk_buff *skb, void *p);
-EXPORT_SYMBOL(dpi_tdts_shell_dpi_l3_skb);
-
-int (*dpi_tdts_shell_system_setting_tcp_conn_max_get)(unsigned *p);
-EXPORT_SYMBOL(dpi_tdts_shell_system_setting_tcp_conn_max_get);
-
-int (*dpi_tdts_shell_system_setting_tcp_conn_timeout_get)(unsigned *p);
-EXPORT_SYMBOL(dpi_tdts_shell_system_setting_tcp_conn_timeout_get);
-
-int (*dpi_tdts_shell_system_setting_udp_conn_max_get)(unsigned *p);
-EXPORT_SYMBOL(dpi_tdts_shell_system_setting_udp_conn_max_get);
-
-int (*dpi_tdts_shell_tcp_conn_remove)(uint8_t ip_ver, uint8_t *sip,
-		uint8_t *dip, uint16_t sport, uint16_t dport);
-EXPORT_SYMBOL(dpi_tdts_shell_tcp_conn_remove);
-
-int (*dpi_tdts_shell_udp_conn_remove)(uint8_t ip_ver, uint8_t *sip,
-		uint8_t *dip, uint16_t sport, uint16_t dport);
-EXPORT_SYMBOL(dpi_tdts_shell_udp_conn_remove);

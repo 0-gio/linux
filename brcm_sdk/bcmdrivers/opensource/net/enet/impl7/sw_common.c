@@ -44,6 +44,7 @@
 #include "bcmmii_xtn.h"
 #include "sw_common.h"
 #include "bcmenet_common.h"
+#include "bcmenet.h"
 #include <linux/spinlock.h>
 
 #ifdef SF2_DEVICE
@@ -59,12 +60,6 @@ void sf2_sw_wreg(int unit, int page, int reg, void *data_in, int len);
 extern spinlock_t       extsw_reg_config;
 
 enetx_port_t *sw_p = NULL;   /* switch */
-
-void _ethsw_set_stp_mode(unsigned int unit, unsigned int port, unsigned char stpState);
-void _enet_arl_dump_ext_multiport_arl(int unit);
-int extsw_arl_write_ext_mlo(int unit, uint8_t *mac, uint16_t vid, uint32_t v32, uint8_t mac_lmt_op);
-int _ethsw_get_stp_state(unsigned int unit, unsigned int port);
-int _enet_arl_entry_op(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op, int *count, u8 *mac_vid, u32 data, uint8_t mlo);
 
 void extsw_rreg_wrap(int unit, int page, int reg, void *vptr, int len)
 {
@@ -221,7 +216,7 @@ void extsw_wreg_wrap(int unit, int page, int reg, void *vptr, int len)
             break;
         default:
             printk("Length %d not supported\n", len);
-            return;
+            break;
     } // switch len
     sw_wreg(unit, page, reg, val, len);
 }
@@ -252,7 +247,6 @@ static int _ethsw_phy_access(struct ethswctl_data *e, enetx_port_t *port)
     uint16 phy_reg_val;
     uint32_t data = 0;
     int reg_offset;
-    int rc = 0;
     phy_dev_t *phy = get_active_phy(port->p.phy);
 
     reg_offset = (e->offset >> PHY_REG_S) & PHY_REG_M;
@@ -260,9 +254,9 @@ static int _ethsw_phy_access(struct ethswctl_data *e, enetx_port_t *port)
     if (e->type == TYPE_GET) {
         down(&sw_p->s.conf_sem);
         if (phy->phy_drv && phy->phy_drv->priv_fun)
-            rc = phy_priv_fun(phy, PHY_OP_RD_MDIO, reg_offset, &phy_reg_val);
+            phy_priv_fun(phy, PHY_OP_RD_MDIO, reg_offset, &phy_reg_val);
         else
-            rc = phy_bus_read(phy, reg_offset, &phy_reg_val);
+            phy_bus_read(phy, reg_offset, &phy_reg_val);
         data = phy_reg_val;
         up(&sw_p->s.conf_sem);
         data = __le32_to_cpu(data);
@@ -273,13 +267,13 @@ static int _ethsw_phy_access(struct ethswctl_data *e, enetx_port_t *port)
         phy_reg_val = __cpu_to_le16(phy_reg_val);
         down(&sw_p->s.conf_sem);
         if (phy->phy_drv && phy->phy_drv->priv_fun)
-            rc = phy_priv_fun(phy, PHY_OP_WR_MDIO, reg_offset, phy_reg_val);
+            phy_priv_fun(phy, PHY_OP_WR_MDIO, reg_offset, phy_reg_val);
         else
-            rc = phy_bus_write(phy, reg_offset, phy_reg_val);
+            phy_bus_write(phy, reg_offset, phy_reg_val);
         up(&sw_p->s.conf_sem);
     }
 
-    return rc;
+    return 0;
 }
 
 int ioctl_extsw_regaccess(struct ethswctl_data *e, enetx_port_t *port)
@@ -288,7 +282,7 @@ int ioctl_extsw_regaccess(struct ethswctl_data *e, enetx_port_t *port)
     unsigned char data[8] = {0};
 
     if (e->offset & IS_PHY_ADDR_FLAG)
-        return (port) ? _ethsw_phy_access(e, port) : -EINVAL;
+        return _ethsw_phy_access(e, port);
 
     if ( ((e->length != 1) && (e->length % 2)) || (e->length > 8)) {
         enet_err("Invalid length");
@@ -363,7 +357,7 @@ int ioctl_extsw_port_mirror_ops(struct ethswctl_data *e)
             e->port_mirror_cfg.enable = 0;
         }
     } else {
-        if (e->port_mirror_cfg.enable && (e->port_mirror_cfg.ing_pmap || e->port_mirror_cfg.eg_pmap))
+        if (e->port_mirror_cfg.enable)
         {
             v16 = REG_MIRROR_ENABLE;
             v16 |= (e->port_mirror_cfg.mirror_port & REG_CAPTURE_PORT_M);
@@ -379,8 +373,6 @@ int ioctl_extsw_port_mirror_ops(struct ethswctl_data *e)
         {
             v16  = 0;
             SF2SW_WREG(e->unit, PAGE_MANAGEMENT, REG_MIRROR_CAPTURE_CTRL, &v16, sizeof(v16));
-            SF2SW_WREG(e->unit, PAGE_MANAGEMENT, REG_MIRROR_INGRESS_CTRL, &v16, sizeof(v16));
-            SF2SW_WREG(e->unit, PAGE_MANAGEMENT, REG_MIRROR_EGRESS_CTRL, &v16, sizeof(v16));
         }
     }
 
@@ -582,32 +574,6 @@ int ioctl_extsw_pbvlan(struct ethswctl_data *e)
     return 0;
 }
 
-// ----------- SIOCETHSWCTLOPS ETHSWPDEFVLAN functions ---
-int ioctl_extsw_defvlan(struct ethswctl_data *e)
-{
-    uint16_t val16;
-
-    //enet_dbg("Given Port: 0x%02x \n ", e->port);
-    if (e->port >= TOTAL_SWITCH_PORTS) {
-        printk("Invalid Switch Port \n");
-        return BCM_E_ERROR;
-    }
-
-    if (e->type == TYPE_GET) {
-        down(&sw_p->s.conf_sem);
-        SF2SW_RREG(e->unit, PAGE_8021Q_VLAN, REG_VLAN_DEFAULT_TAG + (e->port*2), &val16, 2);
-        up(&sw_p->s.conf_sem);
-        e->vid = val16;
-    } else {
-        val16 = (uint32_t)e->vid;
-        down(&sw_p->s.conf_sem);
-        SF2SW_WREG(e->unit, PAGE_8021Q_VLAN, REG_VLAN_DEFAULT_TAG + (e->port*2), &val16, 2);
-        up(&sw_p->s.conf_sem);
-    }
-
-    return 0;
-}
-
 // ----------- SIOCETHSWCTLOPS ETHSWVLAN functions ---
 static int _read_vlan_table(int unit, bcm_vlan_t vid, uint32_t *val32)
 {
@@ -685,11 +651,10 @@ int ioctl_extsw_vlan(struct ethswctl_data *e)
 static inline int enet_arl_remove(char *mac) {return 0;}
 
 // based on bcmsw.h
-int _enet_arl_search_ext(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op, uint8_t mlo);
-#define _enet_arl_dump_ext(u) _enet_arl_search_ext(u, 0, 0, 0, TYPE_DUMP, 0)
-#define _enet_arl_read_ext(u, mc, vd, vl) _enet_arl_search_ext(u, mc, vd, vl, TYPE_GET, 0)
-#define _enet_arl_remove_ext(u, mc)                 _enet_arl_search_ext(u, mc, 0, 0, TYPE_SET, 0)
-#define _enet_arl_remove_ext_mac_lmt(u, mc, mlo)    _enet_arl_search_ext(u, mc, 0, 0, TYPE_SET, mlo)
+int _enet_arl_search_ext(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op);
+#define _enet_arl_dump_ext(u) _enet_arl_search_ext(u, 0, 0, 0, TYPE_DUMP)
+#define _enet_arl_read_ext(u, mc, vd, vl) _enet_arl_search_ext(u, mc, vd, vl, TYPE_GET)
+#define _enet_arl_remove_ext(u, mc) _enet_arl_search_ext(u, mc, 0, 0, TYPE_SET)
 
 
 static int _enet_arl_access_reg_op(int unit, uint8_t v8)
@@ -714,7 +679,7 @@ static int _enet_arl_access_reg_op(int unit, uint8_t v8)
 
 /* v32: b31 is raw bit,
     If raw: register format; etherwise: b15 is Valid bit */
-int extsw_arl_write_ext_mlo(int unit, uint8_t *mac, uint16_t vid, uint32_t v32, uint8_t mac_lmt_op)
+int extsw_arl_write_ext(int unit, uint8_t *mac, uint16_t vid, uint32_t v32)
 {
     uint8_t mac_vid[8];
     uint32_t cur_v32;
@@ -761,9 +726,6 @@ int extsw_arl_write_ext_mlo(int unit, uint8_t *mac, uint16_t vid, uint32_t v32, 
         SF2SW_WREG(unit, PAGE_AVTBL_ACCESS, REG_ARL_DATA_ENTRY + bin*0x10,(uint8_t *)&v32, 4);
 
         /* Initiate a write transaction */
-        if (mac_lmt_op) {
-            SF2SW_WREG(unit, PAGE_AVTBL_ACCESS, REG_ARL_MAC_LIMIT_OP, &mac_lmt_op, 1);
-        }
         if (!_enet_arl_access_reg_op(unit, ARL_TBL_CTRL_START_DONE)) return 0;
         return 1;
     }
@@ -771,17 +733,12 @@ int extsw_arl_write_ext_mlo(int unit, uint8_t *mac, uint16_t vid, uint32_t v32, 
     return 0;
 }
 
-int extsw_arl_write_ext(int unit, uint8_t *mac, uint16_t vid, uint32_t v32)
-{
-    return extsw_arl_write_ext_mlo(unit, mac, vid, v32, 0);
-}
-
-int _enet_arl_entry_op(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op, int *count, u8 *mac_vid, u32 data, uint8_t mlo)
+int _enet_arl_entry_op(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op, int *count, u8 *mac_vid, u32 data)
 {
     switch(op)
     {
         case TYPE_DUMP:
-            if (*count == 0) printk("\nSwitch ARL Dump:\n");
+            if (*count == 0) printk("\nExternal Switch ARL Dump:\n");
             if ((((*count)++) % 10)==0)
             {
                 printk("  No: VLAN  MAC          DATA" "(15:Valid,14:Static,13:Age,12-10:Pri,8-0:Port/Pmap)\n");
@@ -795,7 +752,7 @@ int _enet_arl_entry_op(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int
         case TYPE_SET:
             if (memcmp(&mac[0], &mac_vid[2], 6) == 0)
             {
-                extsw_arl_write_ext_mlo(unit, mac, *(u16*)mac_vid, 0, mlo);
+                extsw_arl_write_ext(unit, mac, *(u16*)mac_vid, 0);
                 (*count)++;
             }
             break;
@@ -821,7 +778,7 @@ int _enet_arl_entry_op(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int
     return FALSE;
 }
 
-int _enet_arl_search_ext(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op, uint8_t mlo)
+int _enet_arl_search_ext(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, int op)
 {
     int timeout = 1000, count = 0, hash_ent;
     uint32_t cur_data;
@@ -856,7 +813,7 @@ int _enet_arl_search_ext(int unit, uint8_t *mac, uint32_t *vid, uint32_t *val, i
 
             if ((cur_data & ARL_DATA_ENTRY_VALID_531xx))
             {
-                if (_enet_arl_entry_op(unit, mac, vid, val, op, &count, mac_vid, cur_data, mlo)) return TRUE;
+                if (_enet_arl_entry_op(unit, mac, vid, val, op, &count, mac_vid, cur_data)) return TRUE;
             }
         }
     }
@@ -883,7 +840,7 @@ void _enet_arl_dump_ext_multiport_arl(int unit)
     enabled = v16 & ((MULTIPORT_CTRL_EN_M << (5*2))| (MULTIPORT_CTRL_EN_M << (4*2))| (MULTIPORT_CTRL_EN_M << (3*2))|
             (MULTIPORT_CTRL_EN_M << (2*2))| (MULTIPORT_CTRL_EN_M << (1*2))| (MULTIPORT_CTRL_EN_M << (0*2)));
 
-    printk("\nSwitch Multiport Address Dump: Function %s\n", enabled? "Enabled": "Disabled");
+    printk("\nExternal Switch Multiport Address Dump: Function %s\n", enabled? "Enabled": "Disabled");
     if (!enabled) return;
 
     printk("  Mapping to ARL matching: %s\n", v16 & (1<<MULTIPORT_CTRL_DA_HIT_EN)? "Lookup Hit": "Lookup Failed");
@@ -902,7 +859,7 @@ void _enet_arl_dump_ext_multiport_arl(int unit)
                 addr[7],
                 (int)vect, cmp_type[enabled & MULTIPORT_CTRL_EN_M]);
     }
-    printk("Switch Multiport Address Dump Done\n");
+    printk("External Switch Multiport Address Dump Done\n");
 }
 
 static void _fast_age_start_done_ext(int unit, uint8_t ctrl);
@@ -986,41 +943,11 @@ int ioctl_extsw_arl_access(struct ethswctl_data *e)
 int remove_arl_entry_wrapper(void *ptr)
 {
     int ret = 0;
-    int sw_unit;
-    uint32_t vid, val = 0;
-
-    for (sw_unit=0; sw_unit < MAX_SWITCHES; sw_unit++) {
-        if (!IS_UNIT_SF2(sw_unit)) continue;
-        if (!_enet_arl_read_ext(sw_unit, ptr, &vid, &val)) {  // found entry
-            uint8_t port = val & 0xf;
-
-            SF2SW_RREG(sw_unit, PAGE_SA_LIMIT, REG_SA_LIMIT_EN, &val, 4);
-            if (val & 1<<port) { // port mac limit enable, use port fast ageing so mac learn counter is correct
-#if defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
-                if (sw_unit==0) { // 6765A0 or later support decrement of MAC counter
-                    uint32_t age;
-                    // disable aging while removing mac with mac limit counter adjustment
-                    SF2SW_RREG(sw_unit, PAGE_MANAGEMENT, REG_AGING_TIME_CTRL, &age, 4);
-                    val = 0 | REG_AGE_CHANGE;
-                    SF2SW_WREG(sw_unit, PAGE_MANAGEMENT, REG_AGING_TIME_CTRL, &val, 4);
-
-                    ret |= _enet_arl_remove_ext_mac_lmt(sw_unit, ptr, port | MAC_LIMIT_OP_EN | MAC_LIMIT_OP_DEC);
-
-                    age |= REG_AGE_CHANGE;
-                    SF2SW_WREG(sw_unit, PAGE_MANAGEMENT, REG_AGING_TIME_CTRL, &age, 4);  // restore previous aging config
-                } else
-#endif
-              {
-                uint8_t ctrl;
-                SF2SW_WREG(sw_unit, PAGE_CONTROL, REG_FAST_AGING_PORT, &port, 1);
-                ctrl = FAST_AGE_START_DONE | FAST_AGE_DYNAMIC | FAST_AGE_PORT;
-                _fast_age_start_done_ext(sw_unit, ctrl);
-              }
-            } else {							// otherwise delete entry
-                ret |= _enet_arl_remove_ext(sw_unit, ptr);
-            }
-        }
-    }
+    ret = enet_arl_remove(ptr);         /* remove entry from internal switch */
+    if (IS_UNIT_SF2(0))
+        ret |= _enet_arl_remove_ext(0, ptr);
+    if (IS_UNIT_SF2(1))
+        ret |= _enet_arl_remove_ext(1, ptr);
     return ret;
 }
 
@@ -1114,7 +1041,6 @@ int ioctl_extsw_port_irc_set(struct ethswctl_data *e)
 {
     // based on impl5:bcmeapi_ioctl_ethsw_port_irc_set()
     uint32_t  val32, bs = 0, rf = 0;
-    bool hg_enable = FALSE;
 
     down(&sw_p->s.conf_sem);
 
@@ -1159,52 +1085,17 @@ int ioctl_extsw_port_irc_set(struct ethswctl_data *e)
         {
             rf = rf / 1000 + 27;
         }
-#if !defined(SF2_DUAL)
         else
         {
             rf = rf / 1000 / 8 + 115;
             if ( rf > 240) rf = 240;
         }
-#else
-        else if (e->unit != 0 )
-        {
-            rf = rf / 1000 / 8 + 115;
-            if ( rf > 240) rf = 240;
-        }
-        else if (rf <= 1000000)
-        {
-            rf = rf / 1000 / 8 + 115;
-        }
-        // high-giga mode
-        else if (rf <= 2500000)
-        {
-            hg_enable = TRUE;
-            rf = rf * 2 / 5000 / 8 - 50;
-        }
-        else if (rf <= 5000000)
-        {
-            hg_enable = TRUE;
-            rf = rf / 5000 / 8 + 13;
-        }
-        else
-        {
-            hg_enable = TRUE;
-            rf = rf / 2 / 5000 / 8 + 76;
-            if ( rf > 201) rf = 201;
-        }
-#endif
 
         SF2SW_RREG(e->unit, PAGE_PORT_STORM_CONTROL, REG_PN_STORM_CTL_RATE_PORT_0 + e->port * 4, &val32, 4);
         val32 &= ~((REG_PN_BUCK1_SIZE_M << REG_PN_BUCK1_SIZE_S)| (REG_PN_BUCK1_REF_CNT_M << REG_PN_BUCK1_REF_CNT_S));
         val32 |= REG_PN_BUCK1_ENABLE_MASK | REG_PN_BUCK1_MODE_MASK; // use bucket 1
         val32 |= (rf & REG_PN_BUCK1_REF_CNT_M) << REG_PN_BUCK1_REF_CNT_S;
         val32 |= bs  << REG_PN_BUCK1_SIZE_S;
-
-        if ( hg_enable == TRUE)
-            val32 |= REG_PN_BUCK1_HG_ENABLE_MASK;
-        else
-            val32 &= ~REG_PN_BUCK1_HG_ENABLE_MASK;
-
         SF2SW_WREG(e->unit, PAGE_PORT_STORM_CONTROL, REG_PN_STORM_CTL_RATE_PORT_0 + e->port * 4, &val32, 4);
 
         SF2SW_RREG(e->unit, PAGE_PORT_STORM_CONTROL, REG_PN_STORM_CTL_CFG_PORT_0 + e->port * 2, &val32, 4);
@@ -1234,37 +1125,18 @@ int ioctl_extsw_port_irc_get(struct ethswctl_data *e)
     else
     {
         rf  = (val32 >> REG_PN_BUCK1_REF_CNT_S) & REG_PN_BUCK1_REF_CNT_M;
-        if ( val32 & REG_PN_BUCK1_HG_ENABLE_MASK)
+        if (rf <= 28)
         {
-            if (rf <= 75)
-            {
-                e->limit = (rf + 50) * 8 * 5000 / 2;
-            }
-            else if (rf <= 138)
-            {
-                e->limit = (rf - 13 ) * 8 * 5000;
-            }
-            else
-            {
-                if (rf > 201) rf = 201;
-                e->limit = (rf - 76) * 2 * 8 * 5000;
-            }
+            e->limit = rf * 8000 / 125;
+        }
+        else if (rf <= 127)
+        {
+            e->limit = (rf - 27 ) * 1000;
         }
         else
         {
-            if (rf <= 28)
-            {
-                e->limit = rf * 8000 / 125;
-            }
-            else if (rf <= 127)
-            {
-                e->limit = (rf - 27 ) * 1000;
-            }
-            else
-            {
-                if (rf > 240) rf = 240;
-                e->limit = (rf - 115) * 1000 * 8;
-            }
+            if (rf > 240) rf = 240;
+            e->limit = (rf - 115) * 1000 * 8;
         }
 
         e->burst_size = 4 << ((val32 >> REG_PN_BUCK1_SIZE_S) & REG_PN_BUCK1_SIZE_M);
@@ -1336,61 +1208,6 @@ int ioctl_extsw_dos_ctrl(struct ethswctl_data *e)
             v8 = 0;
         }
         SF2SW_WREG(e->unit, PAGE_DOS_PREVENT_531xx, REG_DOS_DISABLE_LRN, (uint8 *)&v8, 1);
-    }
-    return BCM_E_NONE;
-}
-
-#define RDBIT(n)    ((v32>>(n))&1)
-// ----------- SIOCETHSWCTLOPS ETHSWSNOOPCTRL functions ---
-int ioctl_extsw_snoop_ctrl(struct ethswctl_data *e, char *buf, int usz)
-{
-    uint32_t v32;
-    
-    if (e->type == TYPE_SET)
-    {
-        v32 = e->snoopCtrl.val;
-        SF2SW_WREG(e->unit, PAGE_MANAGEMENT, REG_HL_PRTC_CTRL, (uint8 *)&v32, 4);
-    }
-    else if (e->type == TYPE_GET)
-    {
-        SF2SW_RREG(e->unit, PAGE_MANAGEMENT, REG_HL_PRTC_CTRL, (uint8 *)&v32, 4);
-        e->snoopCtrl.val = v32;
-#if defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
-      if (e->unit == 0)
-        sprintf(buf,"    protocol:enable/mode(1=cpuOnly;0=L2result+cpu)\n"
-                    "        arp:%d/%d rarp:%d/%d dhcp:%d/%d icmpv4:%d/%d icmpv6:%d/%d\n"
-                    "        dns:%d/%d https:%d/%d\n"
-                    "        igmp] dip:%d/- report_leave:%d/%d query:%d/%d unknown:%d/%d\n"
-                    "        mld ] report_done:%d/%d query:%d/%d\n",
-            RDBIT(0),RDBIT(20),  RDBIT(1),RDBIT(21), RDBIT(2),RDBIT(22),  RDBIT(3),RDBIT(23), RDBIT(4),RDBIT(5),
-            RDBIT(24),RDBIT(25), RDBIT(26),RDBIT(27),
-            RDBIT(8),            RDBIT(9),RDBIT(10), RDBIT(11),RDBIT(12), RDBIT(13),RDBIT(14),
-            RDBIT(15),RDBIT(16), RDBIT(17),RDBIT(18));
-      else
-#endif
-        sprintf(buf,"    protocol:enable/mode(1=cpuOnly;0=L2result+cpu)\n"
-                    "        arp:%d/- rarp:%d/- dhcp:%d/- icmpv4:%d/- icmpv6:%d/%d\n"
-                    "        igmp] dip:%d/- report_leave:%d/%d query:%d/%d unknown:%d/%d\n"
-                    "        mld ] report_done:%d/%d query:%d/%d\n",
-            RDBIT(0),            RDBIT(1),           RDBIT(2),            RDBIT(3),           RDBIT(4),RDBIT(5),
-            RDBIT(8),            RDBIT(9),RDBIT(10), RDBIT(11),RDBIT(12), RDBIT(13),RDBIT(14),
-            RDBIT(15),RDBIT(16), RDBIT(17),RDBIT(18));
-    }
-    else if (e->type == TYPE_HELP)
-    {
-#if defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
-      if (e->unit == 0)
-        strcat(buf, "               protocol:en_bit/mode_bit(1=cpuOnly;0=L2result+cpu)\n"
-                    "     <value> = arp:0/20 rarp:1/21 dhcp:2/22 icmpv4:3/23 icmpv6:4/5\n"
-                    "               dns:24/25 https:26/27\n"
-                    "               igmp] dip:8/- report_leave:9/10 query:11/12 unknown:13/14\n"
-                    "               mld ] report_done:15/16 query:17/18\n");
-      else
-#endif
-        strcat(buf, "               protocol:en_bit/mode_bit(1=cpuOnly;0=L2result+cpu)\n"
-                    "     <value> = arp:0/- rarp:1/- dhcp:2/- icmpv4:3/- icmpv6:4/5\n"
-                    "               igmp] dip:8/- report_leave:9/10 query:11/12 unknown:13/14\n"
-                    "               mld ] report_done:15/16 query:17/18\n");
     }
     return BCM_E_NONE;
 }
@@ -1491,7 +1308,7 @@ int port_sw_port_stp_set(enetx_port_t *self, int mode, int state)
 {
     // based on impl5:bcm_set_hw_stp()
     int unit = PORT_ON_ROOT_SW(self)?0:1;
-    int port = self->port_info.port;
+    int port = self->p.mac->mac_id;
     int swPort= PHYSICAL_PORT_TO_LOGICAL_PORT(port, unit);
     unsigned char stpVal;
 
@@ -1541,7 +1358,7 @@ void port_sw_port_fast_age(enetx_port_t *port)
     int unit = PORT_ON_ROOT_SW(port)?0:1;
 
     //enet_dbgv(" port=%s\n", port->obj_name);
-    ctrl = port->port_info.port;
+    ctrl = port->p.mac->mac_id;
     SF2SW_WREG(unit, PAGE_CONTROL, REG_FAST_AGING_PORT, &ctrl, 1);
     ctrl = FAST_AGE_START_DONE | FAST_AGE_DYNAMIC | FAST_AGE_PORT;
     _fast_age_start_done_ext(unit, ctrl);
@@ -1563,27 +1380,22 @@ int port_sw_port_role_set(enetx_port_t *self, port_netdev_role_t role)
     if (role < PORT_NETDEV_ROLE_NONE || role > PORT_NETDEV_ROLE_WAN)
         return 0;
 
-    self->n.port_netdev_role = role;
+   /* Configure WAN port */
+    SF2SW_RREG(unit, PAGE_CONTROL, REG_WAN_PORT_MAP, &wan_port_map, sizeof(wan_port_map));
 
-    if (!self->port_info.swtag_use_pvid || role == PORT_NETDEV_ROLE_NONE)
+    if (role == PORT_NETDEV_ROLE_LAN)
     {
-       /* Configure WAN port */
-        SF2SW_RREG(unit, PAGE_CONTROL, REG_WAN_PORT_MAP, &wan_port_map, sizeof(wan_port_map));
-
-        if (role == PORT_NETDEV_ROLE_LAN)
-        {
-            wan_port_map &= ~(1<<self->port_info.port); /* remove the WAN port in the port map */
-        }
-        else
-        {
-            wan_port_map |= (1<<self->port_info.port); /* Add the WAN port in the port map */
-        }
-        SF2SW_WREG(unit, PAGE_CONTROL, REG_WAN_PORT_MAP, &wan_port_map, sizeof(wan_port_map));
-
-        enet_dbg(" %s port %s as WAN; wan_pmap <0x%02x>\n", (role!=PORT_NETDEV_ROLE_LAN)?"Add":"Remove", self->obj_name, wan_port_map);
-        /* Disable learning */
-        SF2SW_WREG(unit, PAGE_CONTROL, REG_DISABLE_LEARNING, &wan_port_map, sizeof(wan_port_map));
+        wan_port_map &= ~(1<<self->p.mac->mac_id); /* remove the WAN port in the port map */
     }
+    else
+    {
+        wan_port_map |= (1<<self->p.mac->mac_id); /* Add the WAN port in the port map */
+    }
+    SF2SW_WREG(unit, PAGE_CONTROL, REG_WAN_PORT_MAP, &wan_port_map, sizeof(wan_port_map));
+
+    enet_dbg(" %s port %s as WAN; wan_pmap <0x%02x>\n", (role!=PORT_NETDEV_ROLE_LAN)?"Add":"Remove", self->obj_name, wan_port_map);
+    /* Disable learning */
+    SF2SW_WREG(unit, PAGE_CONTROL, REG_DISABLE_LEARNING, &wan_port_map, sizeof(wan_port_map));
 
     /* NOTE : No need to change the PBVLAN map -- switch logic does not care about pbvlan when the port is WAN */
 
@@ -1596,18 +1408,15 @@ int port_sw_port_role_set(enetx_port_t *self, port_netdev_role_t role)
     {
         BCM_EnetPortRole_t port_role;
 
-#if defined(SF2_DUAL)
+#if defined(CONFIG_BCM96756)
         port_role.sysport = 0;
         port_role.switch_id = unit;
 #else
-        port_role.sysport = PORT_ON_ROOT_SW(self) ? 0 : self->p.parent_sw->s.parent_port->port_info.port;
+        port_role.sysport = PORT_ON_ROOT_SW(self) ? 0 : self->p.parent_sw->s.parent_port->p.mac->mac_id;
         port_role.switch_id = 0;
 #endif
-        port_role.port = self->port_info.port;
-        if (self->p.parent_sw->port_info.swtag_use_pvid)
-            port_role.is_wan = 0;       // for !brcm switch tag always treat as lan
-        else
-            port_role.is_wan = (self->n.port_netdev_role == PORT_NETDEV_ROLE_WAN);
+        port_role.port = self->p.mac->mac_id;
+        port_role.is_wan = (self->n.port_netdev_role == PORT_NETDEV_ROLE_WAN);
 
         enet_port_role_notify(&port_role);
 #if defined(ARCHER_DEVICE)
@@ -1615,8 +1424,7 @@ int port_sw_port_role_set(enetx_port_t *self, port_netdev_role_t role)
 #endif
     }
 
-    if (!self->port_info.swtag_use_pvid)
-        port_set_wan_role_link(self, role);
+    port_set_wan_role_link(self, role);
 
     return 0;
 }
@@ -1629,7 +1437,7 @@ int port_sw_mib_dump(enetx_port_t *self, int all)
     /* based on impl5:sf2_bcmsw_dump_mib_ext() */
     unsigned int v32, errcnt;
     uint8_t data[8] = {0};
-    int port = self->port_info.port;
+    int port = self->p.mac->mac_id;
     int unit = PORT_ON_ROOT_SW(self)?0:1;
 
     {

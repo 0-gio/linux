@@ -71,6 +71,8 @@ void bcmxapi_StopTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                               volatile BcmPktDma_XtmTxDma *txdma);
 void bcmxapi_StartTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                               volatile BcmPktDma_XtmTxDma *txdma);
+int  bcmxapi_SetTxPortShaperInfo(PBCMXTMRT_GLOBAL_INFO pGi, 
+                             PXTMRT_PORT_SHAPER_INFO pShaperInfo);
 void bcmxapi_SetPtmBondPortMask(UINT32 portMask);
 void bcmxapi_SetPtmBonding(UINT32 bonding);
 void bcmxapi_XtmGetStats(PBCMXTMRT_DEV_CONTEXT pDevCtx, UINT32 *rxDropped, UINT32 *txDropped);
@@ -142,7 +144,7 @@ static inline FkBuff_t *bcmxapi_fkb_qinit(UINT8 *pBuf, UINT8 *pData,
    /* Unused parameters: len, rxdma */
    /* Fkb already initialized. Just update
       pData, len and the recycle fields */
-   FkBuff_t *pFkb = BCM_PDATA_TO_PFKBUFF(pBuf);
+   FkBuff_t *pFkb = PDATA_TO_PFKBUFF(pBuf, BCM_PKT_HEADROOM); 
       
    pFkb->data = pData;
    pFkb->len = len;

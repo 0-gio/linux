@@ -55,6 +55,8 @@ written consent.
 #define BPM_DBG_ASSERT(cond)    do { /* noop */ } while (0)
 #endif
 
+#define BPM_HIGH_PRIO_ALLOC     (1)
+#define BPM_LOW_PRIO_ALLOC      (0)
 /*
  * CAUTION!!! 
  * It is highly recommended NOT to change the tuning parameters
@@ -66,7 +68,7 @@ written consent.
 /* The memory used for buffers is defined in terms of percent of 
  * total SDRAM memory on the system */
 #define BPM_MAX_MEMSIZE         (64 * 1024) // each memory chunk of 64KB
-#define BPM_MAX_MEM_POOL_IX     (16 * 1024) // how many memory chunks of 64KB
+#define BPM_MAX_MEM_POOL_IX     (16*1024)   // how many memory chunks of 64KB
 
 #define BPM_MAX_BUF_POOL_IX       \
     ((BPM_MAX_MEMSIZE * BPM_MAX_MEM_POOL_IX)/BCM_PKTBUF_SIZE)
@@ -74,11 +76,33 @@ written consent.
 
 #define MB (1024*1024)
 
+#if defined(CONFIG_BCM_BPM_BUF_TRACKING)
+#define BPM_TRACKING_HDR        L1_CACHE_BYTES
+#define BPM_BUF_SIZE            (BCM_PKTBUF_SIZE + BPM_TRACKING_HDR)
+#define BPM_TRK_DEF_LEN         10
+#define BPM_TRK_MAX_LEN         100
+#else
+#define BPM_BUF_SIZE            BCM_PKTBUF_SIZE
+#endif
+
+
 /*
  *------------------------------------------------------------------------------
- * Layout of a BPM buffer: Refer bcm_pkt_lengths.h
+ * Layout of a BPM buffer
  *
- * CAUTION: BPM buf_pool[] maintains pBuf pointers (and not start pointers).
+ * FkBuff_t|BCM_PKT_HEADROOM|BCM_MAX_PKT_LEN|BCM_SKB_TAILROOM|BCM_SKB_SHAREDINFO
+ *
+ * ^       ^                ^               ^                ^
+ * |       |                |               |                |
+ * pFkb    |                pData           |                |
+ *         |                |               |                |
+ *         |                |               |                |
+ *      skb:head         skb:data        skb:tail         skb:end
+ *                          |
+ *                          |
+ *                        "pBuf"
+ *
+ * CAUTION: BPM buf_pool[] maintains pBuf pointers (and not FkBuff_t pointers).
  *
  * Note: The data pointer may travel, between head and end.
  *
@@ -95,6 +119,17 @@ written consent.
  *------------------------------------------------------------------------------
  */
 
+
+/* Constant offset of skb_shared_info from pData in a BPM managed buffer */
+#define BPM_BUF_TO_END_OFFSET \
+    BCM_DCACHE_ALIGN(BCM_MAX_PKT_LEN + BCM_SKB_TAILROOM)
+
+#define BPM_PFKBUFF_TO_BUF(pFkb)   ( PFKBUFF_TO_PDATA(pFkb, BCM_PKT_HEADROOM) )
+#define BPM_BUF_TO_PFKBUFF(buf)    ( PDATA_TO_PFKBUFF((buf), BCM_PKT_HEADROOM) )
+
+#define BPM_BUF_TO_PHEAD(buf)      ( ((uint8_t*)(buf)) - BCM_PKT_HEADROOM )
+#define BPM_PHEAD_TO_BUF(head)     ( ((uint8_t*)(head)) + BCM_PKT_HEADROOM )
+
 #ifdef NET_SKBUFF_DATA_USES_OFFSET
 
 /* skb:tail and skb:end are specified as offsets from skb:head */
@@ -102,7 +137,7 @@ written consent.
     ( (sk_buff_data_t) (BCM_PKT_HEADROOM + (datalen)) )
 
 #define BPM_BUF_TO_END(buf) \
-   ( (sk_buff_data_t) (BCM_PKT_HEADROOM + BCM_PDATA_TO_PEND_OFFSET) )
+   ( (sk_buff_data_t) (BCM_PKT_HEADROOM + BPM_BUF_TO_END_OFFSET) )
 
 #else  /* ! NET_SKBUFF_DATA_USES_OFFSET */
 
@@ -111,11 +146,13 @@ written consent.
     ( (sk_buff_data_t) ( ((sk_buff_data_t)(buf)) + (datalen) ) )
 
 #define BPM_BUF_TO_END(buf) \
-    ( (sk_buff_data_t) ( (uint8_t*)(buf) + BCM_PDATA_TO_PEND_OFFSET) )
+    ( (sk_buff_data_t) ( (uint8_t*)(buf) + BPM_BUF_TO_END_OFFSET) )
 
 #endif /* ! NET_SKBUFF_DATA_USES_OFFSET */
 
-#define BPM_BUF_TO_PSHINFO(buf)     BCM_PDATA_TO_PSHINFO(buf)
+#define BPM_BUF_TO_PSHINFO(buf) \
+    (struct skb_shared_info *)( (uint8_t*)(buf) + BPM_BUF_TO_END_OFFSET)
+
 
 /*
  * An interface can request additional buffers from global BPM, when a 
@@ -258,52 +295,5 @@ written consent.
 #define BPM_SKB_POOL_PCT_INIT             80
 
 #define BPM_PRINT_FREQ(val)      (((val) & ((val) -1)) == 0)
-
-#ifdef CONFIG_BCM_BPM_HW_ENABLED
-struct bpm_hw_pool_ops {
-	/* this function has to be registered or registration of the HW
-	 * pool will fail
-	 */
-	bool (*is_hw_buffer)(void *buf_p);
-	uint32_t (*get_avail_cnt)(void);
-	void (*get_ebuf_info)(int *token_sz, int *total_token);
-	uint32_t (*get_buf_idx)(void *buf_p);
-	void *(*alloc_fkb)(unsigned long ring_index);
-	int (*alloc_mult_fkb)(unsigned long ring_index, uint32_t num,
-			void **fkb_p);
-	void (*free_fkb)(unsigned long ring_index, void *fkb_p);
-	void (*free_mult_fkb)(unsigned long ring_index, uint32_t num, void **fkb_p);
-
-	void *(*alloc_buf)(unsigned long ring_index);
-	int (*alloc_mult_buf)(unsigned long ring_index, uint32_t num,
-			      void **buf_p);
-	void (*free_buf)(unsigned long ring_index, void *buf_p);
-	void (*free_mult_buf)(unsigned long ring_index, uint32_t num, void **buf_p);
-
-	void *(*alloc_skb_hdr)(unsigned long ring_index);
-	void *(*alloc_skb_hdr_list)(unsigned long ring_index, uint32_t num);
-	void *(*alloc_skb_data)(unsigned long ring_index, uint32_t datalen);
-	void (*free_skb_hdr)(unsigned long ring_index, void *skbp);
-	void (*free_mult_skb_hdr)(unsigned long ring_index, uint32_t num, void **skb_p);
-	void (*free_skb_hdr_list)(unsigned long ring_index, void *skbp);
-	void (*free_skb_data_list)(unsigned long ring_index, void *head, void *tail,
-				   uint32_t num);
-};
-
-struct bpm_hw_pool_def_ring_id {
-	unsigned long alloc;
-	unsigned long alloc_mult;
-	unsigned long alloc_mult_hiprio;
-	unsigned long free;
-	unsigned long free_mult;
-
-	unsigned long skb_hdr_alloc;
-	unsigned long skb_hdr_list_alloc;
-	unsigned long skb_data_alloc;
-	unsigned long skb_hdr_free;
-	unsigned long skb_hdr_list_free;
-	unsigned long skb_data_list_free;
-};
-#endif
 
 #endif /*  __BPM_H_INCLUDED__ */

@@ -30,10 +30,6 @@
 #ifndef _BCM_NF_REGARDLESSDROP_
 #define _BCM_NF_REGARDLESSDROP_
 
-#if defined(CONFIG_BCM_INGRESS_QOS)
-#include <linux/iqos.h>
-#endif
-
 #define NF_CT_SAFE_LISTS_MAX 6
 /* regardless drop of connection when conntrack table is full */
 struct safe_list {
@@ -81,14 +77,14 @@ static inline void ct_set_curr_safe_list(struct nf_conn *ct)
 {
 	/*first try to move to HW list */
 	if(ct->bcm_ext.hw_accel_flows) {
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
 		if (ct->bcm_ext.iq_prio == IQOS_PRIO_HIGH)
 			ct->bcm_ext.curr_safe_list = &ct_safe_lists.hi_hw_accel;
 		else
 #endif
 			ct->bcm_ext.curr_safe_list = &ct_safe_lists.low_hw_accel;
 	}else if(ct->bcm_ext.sw_accel_flows) {
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
 		if (ct->bcm_ext.iq_prio == IQOS_PRIO_HIGH)
 			ct->bcm_ext.curr_safe_list = &ct_safe_lists.hi_sw_accel;
 		else
@@ -96,7 +92,7 @@ static inline void ct_set_curr_safe_list(struct nf_conn *ct)
 			ct->bcm_ext.curr_safe_list = &ct_safe_lists.low_sw_accel;
 	}else{
 		/*move to SW only list */
-#if defined(CONFIG_BCM_INGRESS_QOS)
+#if IS_ENABLED(CONFIG_BCM_INGQOS)
 		if (ct->bcm_ext.iq_prio == IQOS_PRIO_HIGH)
 			ct->bcm_ext.curr_safe_list = &ct_safe_lists.hi;
 		else
@@ -142,11 +138,7 @@ static inline void __ct_blog_flow_accel_activate_event(struct nf_conn *ct,
 {
 	spin_lock_bh(&ct_safe_lists.lock);
 	/* ensure ct is not being deleted */
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 41))
 	if(likely(atomic_read(&ct->ct_general.use) >= 1))
-#else
-	if(likely(refcount_read(&ct->ct_general.use) >= 1))
-#endif
 	{
 		if(info->flow_event_type == FLOW_EVENT_TYPE_HW)
 			ct->bcm_ext.hw_accel_flows++;
@@ -182,11 +174,7 @@ static inline void __ct_blog_flow_accel_deactivate_event(struct nf_conn *ct,
 {
 	spin_lock_bh(&ct_safe_lists.lock);
 	/* ensure ct is not being deleted */
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 41))
 	if(likely(atomic_read(&ct->ct_general.use) >= 1)){
-#else
-	if(likely(refcount_read(&ct->ct_general.use) >= 1)){
-#endif
 
 		if(info->flow_event_type == FLOW_EVENT_TYPE_HW)
 			ct->bcm_ext.hw_accel_flows--;
@@ -255,11 +243,7 @@ static inline struct nf_conn* __ct_find_drop_candidate(struct net *net, struct l
 
 			if (likely(!test_bit(IPS_OFFLOAD_BIT, &ct->status) && nf_ct_is_confirmed(ct) 
 				&& !nf_ct_is_dying(ct) && net_eq(nf_ct_net(ct), net) 
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 41))
 				&& atomic_inc_not_zero(&ct->ct_general.use))) {
-#else
-				&& refcount_inc_not_zero(&ct->ct_general.use))) {
-#endif
 
 			/* we dont need to check if connection is expired or not to drop it,
 			 * or trrigger gc, as we are already using LRU

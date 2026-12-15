@@ -48,9 +48,8 @@ static void dump_data(const char *prefix, const unsigned char *data,
 		      unsigned int len)
 {
 	DBG_TRC(KERN_ERR "%s: data %p len=%d:", prefix, data, len);
-	while (data && len--) {
+	while (data && len--)
 		DBG_TRC(KERN_CONT "%02x,", *data++);
-	}
 	DBG_TRC(KERN_ERR "\n");
 }
 #else /*--- #if defined(DEBUG_AVM_EVENT_MAIN) ---*/
@@ -155,9 +154,8 @@ static int avm_event_source_mask_ignore(struct _avm_event_id_mask *id_mask)
 					ignore = 1;
 				}
 			}
-			if (ignore == 0) {
+			if (ignore == 0)
 				break;
-			}
 		}
 	}
 	return ignore;
@@ -173,9 +171,8 @@ static int avm_event_check_source_mask(const char *prefix, char *name,
 	unsigned int i;
 	int idx;
 
-	if (avm_event_source_mask_ignore(id_mask)) {
+	if (avm_event_source_mask_ignore(id_mask))
 		return 0;
-	}
 	for (i = 0; i < ARRAY_SIZE(avm_event_source); i++) {
 		if (avm_event_source[i]) {
 			idx = check_id_masks(&avm_event_source[i]->event_mask,
@@ -207,9 +204,8 @@ alloc_local_event_source(struct _avm_event_source *new)
 			break;
 		}
 	}
-	if (i == ARRAY_SIZE(avm_event_source)) {
+	if (i == ARRAY_SIZE(avm_event_source))
 		return NULL;
-	}
 	return new;
 }
 
@@ -219,7 +215,7 @@ static int free_local_event_source(struct _avm_event_source *pevent)
 {
 	unsigned int i;
 
-	if (pevent == NULL) {
+	if (!pevent) {
 		DBG_ERR("[%s]: null-pointer\n", __func__);
 		return -EFAULT;
 	}
@@ -253,7 +249,7 @@ static void atomic_add_to_front_of_queue(struct _avm_event_open_data *open_data)
 
 	LOCAL_LOCK();
 
-	if (last == NULL) { /*--- aller erster Eintrag ---*/
+	if (!last) { /*--- aller erster Eintrag ---*/
 		last = open_data;
 	} else {
 		first->prev = open_data;
@@ -272,22 +268,19 @@ static void atomic_rm_from_queue(struct _avm_event_open_data *open_data)
 
 	LOCAL_LOCK();
 
-	if (open_data->prev) {
+	if (open_data->prev)
 		open_data->prev->next = open_data->next;
-	} else { /*--- (first == open_data) wenn es keinen Vorgaenger gibt, muss dieser Eintrag der erste sein ---*/
+	else /*--- (first == open_data) wenn es keinen Vorgaenger gibt, muss dieser Eintrag der erste sein ---*/
 		first = open_data->next;
-	}
-	if (open_data->next) {
+	if (open_data->next)
 		open_data->next->prev = open_data->prev;
-	} else { /*--- (last == open_data) wenn es keine Nachfolger, muss dieser Eintrag der letzte sein ---*/
+	else /*--- (last == open_data) wenn es keine Nachfolger, muss dieser Eintrag der letzte sein ---*/
 		last = open_data->prev;
-	}
 	LOCAL_UNLOCK();
 
 	/*--- falls noch gerade noch was eingequeued/per proc zugegriffen wird  ---*/
-	while (atomic_read(&open_data->busy)) {
+	while (atomic_read(&open_data->busy))
 		schedule();
-	}
 }
 
 #if !defined(CONFIG_NO_PRINTK)
@@ -332,9 +325,8 @@ static void dump_pending_events(void)
 	struct _avm_event_item *I;
 	unsigned int count = 0, i = 0, events = 0;
 
-	if (__ratelimit(&_rs) == 0) {
+	if (__ratelimit(&_rs) == 0)
 		return;
-	}
 	memset(&evstat, 0, sizeof(evstat));
 	LOCAL_LOCK();
 	open_data = (struct _avm_event_open_data *)first;
@@ -357,13 +349,13 @@ static void dump_pending_events(void)
 
 			i++;
 			data = (struct _avm_event_data *)I->data;
-			if (data == NULL) {
+			if (!data) {
 				pr_err("%s\t\titem %u: ERROR no DATA\n", text,
 				       i);
 				break;
 			}
-			event_header = (struct _avm_event_header *)(data->data);
-			if (event_header == NULL) {
+			event_header = data->data;
+			if (!event_header) {
 				pr_err("%s\t\titem: %u ERROR no DATAPOINTER: len %u\n",
 				       text, i, data->data_length);
 				break;
@@ -378,13 +370,11 @@ static void dump_pending_events(void)
 			events++;
 			evstat[id].count++;
 
-			if (evstat[id].max_datalength < data->data_length) {
+			if (evstat[id].max_datalength < data->data_length)
 				evstat[id].max_datalength = data->data_length;
-			}
 			link_count = atomic_read(&data->link_count);
-			if (evstat[id].max_linkcount < link_count) {
+			if (evstat[id].max_linkcount < link_count)
 				evstat[id].max_linkcount = link_count;
-			}
 
 			I = (struct _avm_event_item *)I->next;
 		}
@@ -412,6 +402,8 @@ int avm_event_register(struct _avm_event_open_data *open_data,
 
 	DBG_INFO("[%s]: Name=%s Mask=%llx\n", __func__, data->Name,
 		 data->mask.mask[0]);
+	if (open_data->registered)
+		return -EEXIST;
 	atomic_add_to_front_of_queue(open_data);
 	DBG_INFO("[%s]: open_data=0x%p first=0x%p last=0x%p\n", __func__,
 		 open_data, first, last);
@@ -453,9 +445,8 @@ static void do_sink_event(struct work_struct *work)
 	for (;;) {
 		avm_event_get(open_data, &rx_buffer, &rx_buffer_length,
 			      &event_pos);
-		if (rx_buffer_length == 0) {
+		if (rx_buffer_length == 0)
 			break;
-		}
 		open_data->event_received(open_data->context, rx_buffer,
 					  rx_buffer_length);
 		avm_event_commit(open_data, event_pos);
@@ -479,15 +470,15 @@ void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
 
 	DBG_INFO("[%s]:\n", __func__);
 
-	if (id_mask == NULL) {
+	if (!id_mask) {
 		DBG_ERR("[%s] no id_mask\n", __func__);
 		return NULL;
 	}
-	if (event_received == NULL) {
+	if (!event_received) {
 		DBG_ERR("%s: invalid param\n", __func__);
 		return NULL;
 	}
-	open_data = (struct _avm_event_open_data *)kzalloc(
+	open_data = kzalloc(
 		sizeof(struct _avm_event_open_data), GFP_KERNEL);
 	if (!open_data) {
 		DBG_ERR("%s: malloc failed\n", __func__);
@@ -497,7 +488,7 @@ void *avm_event_sink_register(char *name, struct _avm_event_id_mask *id_mask,
 
 	open_data->pwq_sink_handle =
 		alloc_workqueue("eventsink_wq", WQ_MEM_RECLAIM, 1);
-	if (open_data->pwq_sink_handle == NULL) {
+	if (!open_data->pwq_sink_handle) {
 		DBG_ERR("%s: create_workqueue failed\n", __func__);
 		kfree(open_data);
 		return NULL;
@@ -521,7 +512,7 @@ void avm_event_sink_release(void *handle)
 		(struct _avm_event_open_data *)handle;
 	struct workqueue_struct *pwq_sh;
 
-	if (open_data == NULL) {
+	if (!open_data) {
 		DBG_ERR("%s: invalid handle\n", __func__);
 		return;
 	}
@@ -530,9 +521,8 @@ void avm_event_sink_release(void *handle)
 
 	pwq_sh = (struct workqueue_struct *)open_data->pwq_sink_handle;
 
-	if (pwq_sh) {
+	if (pwq_sh)
 		destroy_workqueue(pwq_sh);
-	}
 	kfree(open_data);
 }
 EXPORT_SYMBOL(avm_event_sink_release);
@@ -550,9 +540,8 @@ int avm_event_release(struct _avm_event_open_data *open_data,
 	for (id = 0; id < avm_event_last; id++) {
 		if (check_id_mask_with_id(&open_data->event_mask_registered,
 					  id)) {
-			while (open_data->item) {
+			while (open_data->item)
 				avm_event_commit(open_data, id);
-			}
 		}
 	}
 	DBG_INFO("[%s]: (first=%p last=%p) success\n", __func__, first, last);
@@ -565,8 +554,8 @@ int avm_event_release(struct _avm_event_open_data *open_data,
  *
  * The notifier then fills in the event data.
  */
-int avm_event_local_notifier(struct _avm_event_open_data *open_data,
-			     struct _avm_event_cmd_param_trigger *data)
+static int avm_event_local_notifier(struct _avm_event_open_data *open_data,
+				    struct _avm_event_cmd_param_trigger *data)
 {
 	DBG_INFO("[%s]: Id %u\n", __func__, data->id);
 
@@ -637,7 +626,7 @@ void avm_event_source_notify(enum _avm_event_id id)
 	int i;
 
 	for (i = 0; i < MAX_AVM_EVENT_SOURCES; i++) {
-		if (avm_event_source[i] == NULL)
+		if (!avm_event_source[i])
 			continue;
 		if (avm_event_source[i]->notify &&
 		    check_id_mask_with_id(&avm_event_source[i]->event_mask,
@@ -665,21 +654,20 @@ avm_event_local_source_register(char *name, struct _avm_event_id_mask *id_mask,
 		DBG_ERR("[%s]: Event name '%s' is too long!\n", __func__, name);
 		return NULL;
 	}
-	if (avm_event_check_source_mask(__func__, name, id_mask)) {
+	if (avm_event_check_source_mask(__func__, name, id_mask))
 		return NULL;
-	}
 	S = kzalloc(sizeof(struct _avm_event_source), GFP_KERNEL);
-	if (S == NULL) {
+	if (!S) {
 		DBG_ERR("[%s]: out of memory\n", __func__);
 		return NULL;
 	}
-	strlcpy(S->Name, name, sizeof(S->Name));
+	strscpy(S->Name, name, sizeof(S->Name));
 	S->notify = notify;
 	S->Context = Context;
 	memcpy(&S->event_mask, id_mask, sizeof(S->event_mask));
 	S->send_count = 0;
 
-	if (alloc_local_event_source(S) == NULL) {
+	if (!alloc_local_event_source(S)) {
 		kfree(S);
 		DBG_ERR("[%s]: out of resources\n", __func__);
 		return NULL;
@@ -728,14 +716,13 @@ void *avm_event_source_register(char *name, struct _avm_event_id_mask *id_mask,
 	int result;
 	void *handle;
 
-	if (id_mask == NULL) {
+	if (!id_mask) {
 		DBG_ERR("[%s] no id_mask\n", __func__);
 		return NULL;
 	}
 	handle = avm_event_local_source_register(name, id_mask, notify, Context);
-	if (handle == NULL) {
+	if (!handle)
 		return handle;
-	}
 	result = avm_event_remote_source_register(handle, name, id_mask);
 	if (result != 0) {
 		DBG_ERR("[%s] avm_event_remote_source_register(%s) failed: %d\n",
@@ -757,12 +744,12 @@ void avm_event_source_release(void *handle)
 	int err;
 
 	DBG_INFO("[%s]: handle=%p\n", __func__, handle);
-	if (S == NULL) {
+	if (!S) {
 		DBG_ERR("[%s] %p failed.\n", __func__, S);
 		return;
 	}
 	err = avm_event_remote_source_release(S, &S->event_mask);
-	if (err != -ESHUTDOWN) {
+	if (err && err != -ESHUTDOWN) {
 		DBG_ERR("[%s] %p avm_event_remote_source_release() failed: %d\n",
 			__func__, handle, err);
 	}
@@ -784,7 +771,7 @@ int avm_event_source_check_id(void *handle, enum _avm_event_id id)
 	int ret = 0;
 
 	DBG_INFO("[%s]: handle=0x%p id=%u\n", __func__, handle, id);
-	if (handle == NULL) {
+	if (!handle) {
 		DBG_ERR("[%s]: not registered\n", __func__);
 		return 0;
 	}
@@ -862,11 +849,12 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	if (unlikely(avm_check_event_msg)) {
 		if (check_event_msg(id, data, data_length)) {
 			dump_stack();
+			kfree(data);
 			return -1;
 		}
 	}
 	LOCAL_LOCK();
-	if ((S == NULL) || (S->signatur != AVM_EVENT_SIGNATUR)) {
+	if (!S || (S->signatur != AVM_EVENT_SIGNATUR)) {
 		LOCAL_UNLOCK();
 		DBG_ERR("[%s]: invalid handle %p\n", __func__, S);
 		dump_stack();
@@ -875,7 +863,7 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	}
 	S->send_count++;
 	LOCAL_UNLOCK();
-	H = (struct _avm_event_header *)data;
+	H = data;
 	if (!H || (H->id != id)) {
 		DBG_ERR("[%s]: avm_event_header incorrect id=%s(%d) data_length=%u!\n",
 			__func__, get_enum__avm_event_id_name(id), id,
@@ -887,7 +875,7 @@ int avm_event_local_source_trigger(void *handle, enum _avm_event_id id,
 	}
 
 	D = avm_event_alloc_data();
-	if (D == NULL) {
+	if (!D) {
 		printk_ratelimited(
 			"[%s]: out of memory (data descriptors) context=%s\n",
 			__func__, current->comm);
@@ -972,7 +960,7 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 	struct _avm_event_item *I;
 
 	I = avm_event_alloc_item();
-	if (I == NULL) {
+	if (!I) {
 		DBG_ERR("[%s]: out of memory (items) context=%s\n", __func__,
 			current->comm);
 		dump_pending_events();
@@ -988,7 +976,7 @@ int avm_event_source_trigger_one(struct _avm_event_open_data *O,
 	 * geschuetztes verketten (einhaengen)
 	 */
 	LOCAL_LOCK();
-	if (O->item == NULL) { /*--- erster ---*/
+	if (!O->item) { /*--- erster ---*/
 		O->item = I;
 	} else { /*--- ende finden und anhaengen ---*/
 		struct _avm_event_item *i = (struct _avm_event_item *)O->item;
@@ -1039,15 +1027,13 @@ static void avm_event_print_function_mask_names(struct seq_file *seq,
 
 		p = get_enum__avm_event_id_name(id);
 		if (p) {
-			if (strstr(p, "_avm_event_id_name_unknown")) {
+			if (strstr(p, "_avm_event_id_name_unknown"))
 				p = NULL;
-			} else {
+			else
 				seq_printf(seq, "%s ", p);
-			}
 		}
-		if (p == NULL) {
+		if (!p)
 			seq_printf(seq, "undef-%d ", id);
-		}
 	}
 }
 
@@ -1064,7 +1050,7 @@ static int source_show(struct seq_file *seq, void *data)
 	for (count = 0; count < ARRAY_SIZE(avm_event_source); count++) {
 		S = avm_event_source[count];
 
-		if (S == NULL)
+		if (!S)
 			continue;
 
 		seq_printf(seq,
@@ -1132,7 +1118,7 @@ static int sink_open(struct inode *inode, struct file *file)
 
 /**
  */
-void show_event_stat(struct seq_file *seq,
+static void show_event_stat(struct seq_file *seq,
 		     struct _dump_event_stat *event_stat_tab)
 {
 	unsigned int i;
@@ -1158,7 +1144,7 @@ void show_event_stat(struct seq_file *seq,
 
 /**
  */
-int events_show(struct seq_file *seq, void *data)
+static int events_show(struct seq_file *seq, void *data)
 {
 	struct _avm_event_open_data *open_data;
 	struct _dump_event_stat evstat[avm_event_last];
@@ -1186,13 +1172,13 @@ int events_show(struct seq_file *seq, void *data)
 
 			i++;
 
-			if (I->data == NULL) {
+			if (!I->data) {
 				seq_printf(seq, "\t\titem %u: ERROR no DATA\n",
 					   i);
 				break;
 			}
 
-			if (I->data->data == NULL) {
+			if (!I->data->data) {
 				seq_printf(
 					seq,
 					"\t\titem: %u ERROR no DATAPOINTER: len %u\n",
@@ -1200,8 +1186,7 @@ int events_show(struct seq_file *seq, void *data)
 				break;
 			}
 
-			event_header =
-				(struct _avm_event_header *)(I->data->data);
+			event_header = I->data->data;
 			if (event_header->id >= avm_event_last) {
 				seq_printf(seq,
 					   "\t\titem %u ERROR invalid id: %u\n",

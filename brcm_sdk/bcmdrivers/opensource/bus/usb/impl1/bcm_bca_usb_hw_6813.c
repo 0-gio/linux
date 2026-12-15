@@ -62,15 +62,8 @@ typedef struct usb_ctrl {
 #define XHC_SOFT_RESETB         (1<<22)
 #define U3XPHY_PWRDWN			(1<<24)
 #define USB_PWRDWN              (1<<31)
-	uint32 ignore1[18];
-	uint32 ctlr_cshcr1;
-	/*bits 22,23 */
-#define HOST_NUM_U3_PORT_MASK	(3<<22)
-	uint32 ignore2[2];
-	uint32 ctlr_cshcr2;
-#define HOST_U3_PORT_DISABLE_P0 (1<<5)
-} usb_ctrl_t;
 
+} usb_ctrl_t;
 
 int hw_init(struct bcm_bca_usb_ctrl *bca_usb)
 {
@@ -103,11 +96,6 @@ int hw_init(struct bcm_bca_usb_ctrl *bca_usb)
 	/*enable USB PHYs*/
 	if (!bca_usb->xhci_enable){
 		/* TODO maybe rename xhci_enable to usb3x_enable or ss_enable*/
-		
-		
-		usb_ctrl->ctlr_cshcr2 |= (HOST_U3_PORT_DISABLE_P0);
-		usb_ctrl->ctlr_cshcr1 &= ~(HOST_NUM_U3_PORT_MASK);
-
 		usb_ctrl->usb_pm |= (U3XPHY_PWRDWN);
 	}
 	mdelay(1);

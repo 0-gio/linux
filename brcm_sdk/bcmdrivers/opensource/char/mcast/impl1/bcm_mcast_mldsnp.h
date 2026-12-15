@@ -72,3 +72,8 @@ t_mld_rep_entry *bcm_mcast_mld_rep_find(const t_mld_grp_entry *mc_fdb,
                                         const struct in6_addr *rep,
                                         unsigned char *repMac);
 
+static inline int bcm_mcast_mld_hash(const struct in6_addr *grp)
+{
+   return (jhash_1word((grp->s6_addr32[0] | grp->s6_addr32[3]), mcast_ctrl->ipv6_hash_salt) & (BCM_MCAST_HASH_SIZE - 1));
+}
+

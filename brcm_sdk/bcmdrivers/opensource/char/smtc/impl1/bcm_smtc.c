@@ -40,8 +40,10 @@ written consent.
 #include <linux/of_platform.h>
 #include <linux/gpio/consumer.h>
 #include "board.h"
+#include "bcm_pinmux.h"
+#include "bcm_gpio.h"
 #include "wan_drv.h"
-#include "trxbus.h"
+#include "bcmsfp.h"
 #include "bcm_smtc.h"
 
 #define KEEP_EEPROM 1
@@ -62,6 +64,7 @@ written consent.
 #define PRINTK(format, ...) printk("%s.%d.%s: " format, __FILE__, __LINE__, __FUNCTION__, ##__VA_ARGS__);
 
 extern int kerSysFsFileGet(const char *filename, char *buf, int len);
+extern struct device *bcm_i2c_legacy_sfp_get_dev(int bus);
 
 enum smtc_board_mode {
     unknown,
@@ -181,7 +184,7 @@ static inline int i2c_read_byte(struct i2c_adapter *i2c, u8 addr, u8 offset, u8 
 
 static int i2c_write(struct i2c_adapter *i2c, u8 addr, u8 offset, const u8 *buf, int count)
 {
-    u8 _buf[5];
+    u8 _buf[count + 1];
     int rc;
     struct i2c_msg msg = {
         .addr = addr,
@@ -1191,7 +1194,6 @@ static void __exit detect_exit(void)
     if (!IS_ERR(smtc_thread) && smtc_thread)
         kthread_stop(smtc_thread);
     msleep(1500);
-    platform_driver_unregister(&of_platform_smtc_driver);
 }
 module_exit(detect_exit);
 

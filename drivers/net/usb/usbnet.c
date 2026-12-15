@@ -1,8 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * USB Network driver infrastructure
  * Copyright (C) 2000-2005 by David Brownell
  * Copyright (C) 2003-2005 David Hollis <dhollis@davehollis.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, see <http://www.gnu.org/licenses/>.
  */
 
 /*
@@ -45,6 +57,9 @@
 
 #include <avm/pa/avm_pa.h>
 
+#define DRIVER_VERSION		"22-Aug-2005"
+
+
 /*-------------------------------------------------------------------------*/
 
 /*
@@ -80,29 +95,15 @@
 
 /*-------------------------------------------------------------------------*/
 
+// randomly generated ethernet address
+static u8	node_id [ETH_ALEN];
+
 /* use ethtool to change the level for any given device */
 static int msg_level = -1;
 module_param (msg_level, int, 0);
 MODULE_PARM_DESC (msg_level, "Override default message level");
 
 /*-------------------------------------------------------------------------*/
-
-static const char * const usbnet_event_names[] = {
-	[EVENT_TX_HALT]		   = "EVENT_TX_HALT",
-	[EVENT_RX_HALT]		   = "EVENT_RX_HALT",
-	[EVENT_RX_MEMORY]	   = "EVENT_RX_MEMORY",
-	[EVENT_STS_SPLIT]	   = "EVENT_STS_SPLIT",
-	[EVENT_LINK_RESET]	   = "EVENT_LINK_RESET",
-	[EVENT_RX_PAUSED]	   = "EVENT_RX_PAUSED",
-	[EVENT_DEV_ASLEEP]	   = "EVENT_DEV_ASLEEP",
-	[EVENT_DEV_OPEN]	   = "EVENT_DEV_OPEN",
-	[EVENT_DEVICE_REPORT_IDLE] = "EVENT_DEVICE_REPORT_IDLE",
-	[EVENT_NO_RUNTIME_PM]	   = "EVENT_NO_RUNTIME_PM",
-	[EVENT_RX_KILL]		   = "EVENT_RX_KILL",
-	[EVENT_LINK_CHANGE]	   = "EVENT_LINK_CHANGE",
-	[EVENT_SET_RX_MODE]	   = "EVENT_SET_RX_MODE",
-	[EVENT_NO_IP_ALIGN]	   = "EVENT_NO_IP_ALIGN",
-};
 
 /* handles CDC Ethernet and many other network "bulk data" interfaces */
 int usbnet_get_endpoints(struct usbnet *dev, struct usb_interface *intf)
@@ -137,7 +138,7 @@ int usbnet_get_endpoints(struct usbnet *dev, struct usb_interface *intf)
 				if (!usb_endpoint_dir_in(&e->desc))
 					continue;
 				intr = 1;
-				fallthrough;
+				/* FALLTHROUGH */
 			case USB_ENDPOINT_XFER_BULK:
 				break;
 			default:
@@ -178,13 +179,12 @@ EXPORT_SYMBOL_GPL(usbnet_get_endpoints);
 
 int usbnet_get_ethernet_addr(struct usbnet *dev, int iMACAddress)
 {
-	u8		addr[ETH_ALEN];
 	int 		tmp = -1, ret;
 	unsigned char	buf [13];
 
 	ret = usb_string(dev->udev, iMACAddress, buf, sizeof buf);
 	if (ret == 12)
-		tmp = hex2bin(addr, buf, 6);
+		tmp = hex2bin(dev->net->dev_addr, buf, 6);
 	if (tmp < 0) {
 		dev_dbg(&dev->udev->dev,
 			"bad MAC string %d fetch, %d\n", iMACAddress, tmp);
@@ -192,7 +192,6 @@ int usbnet_get_ethernet_addr(struct usbnet *dev, int iMACAddress)
 			ret = -EINVAL;
 		return ret;
 	}
-	eth_hw_addr_set(dev->net, addr);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(usbnet_get_ethernet_addr);
@@ -334,10 +333,9 @@ static void __usbnet_status_stop_force(struct usbnet *dev)
  * Some link protocols batch packets, so their rx_fixup paths
  * can return clones as well as just modify the original skb.
  */
-#if defined(CONFIG_BCM_KF_USBNET)
 void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 {
-	struct pcpu_sw_netstats *stats64;
+	struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->stats64);
 	unsigned long flags;
 	int	status;
 
@@ -346,17 +344,17 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 		return;
 	}
 
-#if (defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
 	{
 		int blog_action;
 		unsigned int len;
-		BlogFcArgs_t fcArgs = {};
 
-		if (!skb->bcm_ext.clone_fc_head) {
+		if(skb->bcm_ext.clone_fc_head == NULL)
+		{
 			/* Make sure fcache does not expand the skb->data if clone_fc_head
 			 * is not set by the dongle driver's(ex:rndis_host.c, asix.c etc..)
 			 * we expect dongle/class drivers using fcache to set minumun headroom
-			 * available for all packets in an aggregated skb by calling
+			 * available for all packets in an aggregated skb by calling 
 			 * skb_clone_headers_set() before calling usbnet_skb_return.
 			 *
 			 * Ex:rndis based drivers have 8 bytes spacig between 2 packets in an
@@ -365,40 +363,38 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 			 * By setting this we are telling fcache or enet driver can expand
 			 * skb->data for upto 8 bytes. This is helpful to avoid packet
 			 * copy incase of LAN VLAN's, External Switch tag's  etc..
-			 *
+			 *   
 			 */
 			skb_clone_headers_set(skb, 0);
 		}
 
 		len =  skb->len - ETH_HLEN;
-		blog_action = blog_sinit(skb, skb->dev, TYPE_ETH, 0, BLOG_USBPHY, &fcArgs);
+		blog_action = blog_sinit(skb, skb->dev, TYPE_ETH, 0, BLOG_USBPHY);
 
-		if (likely(blog_action == PKT_DONE)) {
+		if (likely(PKT_DONE == blog_action)){ 
 			dev->net->stats.rx_packets++;
 			dev->net->stats.rx_bytes += len;
 			return;
 		}
 
-		if (blog_action == PKT_DROP) {
+		if (PKT_DROP == blog_action){ 
 			dev->net->stats.rx_packets++;
 			dev->net->stats.rx_bytes += len;
 			dev->net->stats.rx_dropped++;
 			dev_kfree_skb_any(skb);
 			return;
 		}
+
 	}
 #endif
 	/* only update if unset to allow minidriver rx_fixup override */
 	if (skb->protocol == 0)
 		skb->protocol = eth_type_trans (skb, dev->net);
 
-	preempt_disable();
-	stats64 = this_cpu_ptr(dev->net->tstats);
 	flags = u64_stats_update_begin_irqsave(&stats64->syncp);
 	stats64->rx_packets++;
 	stats64->rx_bytes += skb->len;
 	u64_stats_update_end_irqrestore(&stats64->syncp, flags);
-	preempt_enable();
 
 	netif_dbg(dev, rx_status, dev->net, "< rx, len %zu, type 0x%x\n",
 		  skb->len + sizeof (struct ethhdr), skb->protocol);
@@ -407,7 +403,7 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 	if (skb_defer_rx_timestamp(skb))
 		return;
 
-#if (defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
 
 #if defined(CONFIG_BCM_USBNET_THREAD)
 	local_bh_disable();
@@ -424,40 +420,6 @@ void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
 		netif_dbg(dev, rx_err, dev->net,
 			  "netif_rx status %d\n", status);
 }
-#else
-void usbnet_skb_return (struct usbnet *dev, struct sk_buff *skb)
-{
-	struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->net->tstats);
-	unsigned long flags;
-	int	status;
-
-	if (test_bit(EVENT_RX_PAUSED, &dev->flags)) {
-		skb_queue_tail(&dev->rxq_pause, skb);
-		return;
-	}
-
-	/* only update if unset to allow minidriver rx_fixup override */
-	if (skb->protocol == 0)
-		skb->protocol = eth_type_trans (skb, dev->net);
-
-	flags = u64_stats_update_begin_irqsave(&stats64->syncp);
-	stats64->rx_packets++;
-	stats64->rx_bytes += skb->len;
-	u64_stats_update_end_irqrestore(&stats64->syncp, flags);
-
-	netif_dbg(dev, rx_status, dev->net, "< rx, len %zu, type 0x%x\n",
-		  skb->len + sizeof (struct ethhdr), skb->protocol);
-	memset (skb->cb, 0, sizeof (struct skb_data));
-
-	if (skb_defer_rx_timestamp(skb))
-		return;
-
-	status = netif_rx (skb);
-	if (status != NET_RX_SUCCESS)
-		netif_dbg(dev, rx_err, dev->net,
-			  "netif_rx status %d\n", status);
-}
-#endif
 EXPORT_SYMBOL_GPL(usbnet_skb_return);
 
 /* must be called if hard_mtu or rx_urb_size changed */
@@ -486,13 +448,13 @@ void usbnet_update_max_qlen(struct usbnet *dev)
 insanity:
 		dev->rx_qlen = dev->tx_qlen = 4;
 	}
+
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-	if (dev->rx_qlen < USBNET_RX_BUDGET)
+	if(dev->rx_qlen < USBNET_RX_BUDGET)
 		dev->rx_qlen = USBNET_RX_BUDGET;
 
 	dev->pending_rx_skb_thresh = 2 * dev->rx_qlen;
 #endif
-
 }
 EXPORT_SYMBOL_GPL(usbnet_update_max_qlen);
 
@@ -562,37 +524,41 @@ static inline struct sk_buff *bcm_skb_done_dequeue(struct usbnet *dev)
 
 	spin_lock_irqsave(&dev->done.lock, flags);
 	result = __skb_dequeue(&dev->done);
-
-	if (result && (((struct skb_data *)result->cb)->state != tx_done))
+	
+	if(result && (((struct skb_data *) result->cb)->state != tx_done))
 		dev->pending_rx_skb_count--;
-
+	
 	spin_unlock_irqrestore(&dev->done.lock, flags);
 	return result;
 }
 
-static void usbnet_bh(struct timer_list *t);
+static void usbnet_bh (struct timer_list *t);
+
 
 static int usbnet_thread_func(void *thread_data)
 {
-	struct usbnet *dev = (struct usbnet *)thread_data;
+	struct usbnet *dev =(struct usbnet *)thread_data;
 
 	while (1) {
-		wait_event_interruptible(dev->thread_wq,
-			(bcm_skb_queue_len(&dev->done) | dev->usbnet_thread_resched
-			 | kthread_should_stop()));
 
-		if (unlikely(kthread_should_stop()))
+		wait_event_interruptible(dev->thread_wq, 
+				(bcm_skb_queue_len(&dev->done) | dev->usbnet_thread_resched 
+				 | kthread_should_stop()));
+
+		if(unlikely(kthread_should_stop()))
+		{
 			return 0;
+		}
 
 		/*clear all conditions */
-		dev->usbnet_thread_resched = 0;
+		dev->usbnet_thread_resched=0;
 
 		usbnet_bh(&dev->delay);
 
 		if (dev->usbnet_thread_resched || (bcm_skb_queue_len(&dev->done) >= 1)) {
 			//cond_resched();
 			yield();
-		}
+		} 
 	}
 	return 0;
 }
@@ -605,14 +571,12 @@ static inline void usbnet_thread_wakeup(struct usbnet *dev)
 static inline void usbnet_thread_schedule(struct usbnet *dev)
 {
 	dev->usbnet_thread_resched = 1;
-
 	usbnet_thread_wakeup(dev);
 }
 
 static void usbnet_bh_timer(struct timer_list *t)
 {
 	struct usbnet		*dev = from_timer(dev, t, delay);
-
 	usbnet_thread_schedule(dev);
 }
 
@@ -621,14 +585,14 @@ struct task_struct *create_usbnet_thread(void *thread_data)
 	struct task_struct *tsk;
 	struct sched_param param;
 
-	/*TODO fix thread name when multiple devices are present
-	 * this is just a cosmetic issue
-	 */
+	/*TODO fix thread name when multiple devices are present 
+      * this is just a cosmetic issue
+      */
 
 	tsk = kthread_create(usbnet_thread_func, thread_data, "usbnet_thread");
 
 	if (IS_ERR(tsk)) {
-		netdev_dbg(((struct usbnet*)thread_data)->net, "usbnet_thread_free_task creation failed\n");
+		printk("usbnet_thread_free_task creation failed\n");
 		return NULL;
 	}
 
@@ -636,7 +600,7 @@ struct task_struct *create_usbnet_thread(void *thread_data)
 	sched_setscheduler(tsk, SCHED_RR, &param);
 	wake_up_process(tsk);
 
-	netdev_dbg(((struct usbnet*)thread_data)->net, "usbnet_thread created successfully\n");
+	printk("usbnet_thread created successfully \n");
 	return tsk;
 }
 #endif
@@ -667,7 +631,8 @@ static enum skb_state defer_bh(struct usbnet *dev, struct sk_buff *skb,
 	__skb_queue_tail(&dev->done, skb);
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
 	/* restrict number of pending urbs/skb's to avoid irq flooding */
-	if (state != tx_done) {
+	if((state != tx_done))
+	{
 		++dev->pending_rx_skb_count;
 		old_state = unlink_start;
 	}
@@ -692,15 +657,10 @@ static enum skb_state defer_bh(struct usbnet *dev, struct sk_buff *skb,
 void usbnet_defer_kevent (struct usbnet *dev, int work)
 {
 	set_bit (work, &dev->flags);
-	if (!usbnet_going_away(dev)) {
-		if (!schedule_work(&dev->kevent))
-			netdev_dbg(dev->net,
-				   "kevent %s may have been dropped\n",
-				   usbnet_event_names[work]);
-		else
-			netdev_dbg(dev->net,
-				   "kevent %s scheduled\n", usbnet_event_names[work]);
-	}
+	if (!schedule_work (&dev->kevent))
+		netdev_dbg(dev->net, "kevent %d may have been dropped\n", work);
+	else
+		netdev_dbg(dev->net, "kevent %d scheduled\n", work);
 }
 EXPORT_SYMBOL_GPL(usbnet_defer_kevent);
 
@@ -772,8 +732,7 @@ static int rx_submit (struct usbnet *dev, struct urb *urb, gfp_t flags)
 #endif
 			break;
 		case 0:
-			if (!usbnet_going_away(dev))
-				__usbnet_queue_skb(&dev->rxq, skb, rx_start);
+			__usbnet_queue_skb(&dev->rxq, skb, rx_start);
 		}
 	} else {
 		netif_dbg(dev, ifdown, dev->net, "rx: stopped\n");
@@ -817,11 +776,11 @@ static inline void rx_process (struct usbnet *dev, struct sk_buff *skb)
 done:
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
 	/* there is no need to queue the skb back to done queue just for freeing,
-	 * we can just call free here as we are in thread context
+	 * we can just call free here as we are in thread context 
 	 */
 
-	usb_free_urb(((struct skb_data *)skb->cb)->urb);
-	dev_kfree_skb(skb);
+	usb_free_urb (((struct skb_data *)skb->cb)->urb);
+	dev_kfree_skb (skb);
 #else
 	skb_queue_tail(&dev->done, skb);
 #endif
@@ -854,7 +813,7 @@ static void rx_complete (struct urb *urb)
 	case -EPIPE:
 		dev->net->stats.rx_errors++;
 		usbnet_defer_kevent (dev, EVENT_RX_HALT);
-		fallthrough;
+		// FALLTHROUGH
 
 	/* software-driven interface shutdown */
 	case -ECONNRESET:		/* async unlink */
@@ -885,7 +844,7 @@ block:
 	/* data overrun ... flush fifo? */
 	case -EOVERFLOW:
 		dev->net->stats.rx_over_errors++;
-		fallthrough;
+		// FALLTHROUGH
 
 	default:
 		state = rx_cleanup;
@@ -1014,6 +973,7 @@ void usbnet_unlink_rx_urbs(struct usbnet *dev)
 {
 	if (netif_running(dev->net)) {
 		(void) unlink_urbs (dev, &dev->rxq);
+
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
 		usbnet_thread_schedule(dev);
 #else
@@ -1064,7 +1024,7 @@ static void usbnet_terminate_urbs(struct usbnet *dev)
 int usbnet_stop (struct net_device *net)
 {
 	struct usbnet		*dev = netdev_priv(net);
-	const struct driver_info *info = dev->driver_info;
+	struct driver_info	*info = dev->driver_info;
 	int			retval, pm, mpn;
 
 	clear_bit(EVENT_DEV_OPEN, &dev->flags);
@@ -1098,28 +1058,17 @@ int usbnet_stop (struct net_device *net)
 
 	mpn = !test_and_clear_bit(EVENT_NO_RUNTIME_PM, &dev->flags);
 
-	/* deferred work (timer, softirq, task) must also stop */
-	dev->flags = 0;
-	del_timer_sync(&dev->delay);
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-	/* no need to do anything here for now*/
-#else
-	tasklet_kill(&dev->bh);
-#endif
-	cancel_work_sync(&dev->kevent);
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-	/* no need to do anything here for now*/
-#else
-
-	/* We have cyclic dependencies. Those calls are needed
-	 * to break a cycle. We cannot fall into the gaps because
-	 * we have a flag
+	/* deferred work (task, timer, softirq) must also stop.
+	 * can't flush_scheduled_work() until we drop rtnl (later),
+	 * else workers could deadlock; so make workers a NOP.
 	 */
-	tasklet_kill(&dev->bh);
+	dev->flags = 0;
+	del_timer_sync (&dev->delay);
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
+	/* no need to do anything here for now*/
+#else
+	tasklet_kill (&dev->bh);
 #endif
-	del_timer_sync(&dev->delay);
-	cancel_work_sync(&dev->kevent);
-
 	if (!pm)
 		usb_autopm_put_interface(dev->intf);
 
@@ -1142,7 +1091,7 @@ int usbnet_open (struct net_device *net)
 {
 	struct usbnet		*dev = netdev_priv(net);
 	int			retval;
-	const struct driver_info *info = dev->driver_info;
+	struct driver_info	*info = dev->driver_info;
 
 	if ((retval = usb_autopm_get_interface(dev->intf)) < 0) {
 		netif_info(dev, ifup, dev->net,
@@ -1170,7 +1119,7 @@ int usbnet_open (struct net_device *net)
 
 	// insist peer be connected
 	if (info->check_connect && (retval = info->check_connect (dev)) < 0) {
-		netif_err(dev, ifup, dev->net, "can't open; %d\n", retval);
+		netif_dbg(dev, ifup, dev->net, "can't open; %d\n", retval);
 		goto done;
 	}
 
@@ -1231,10 +1180,7 @@ EXPORT_SYMBOL_GPL(usbnet_open);
  * they'll probably want to use this base set.
  */
 
-/* These methods are written on the assumption that the device
- * uses MII
- */
-int usbnet_get_link_ksettings_mii(struct net_device *net,
+int usbnet_get_link_ksettings(struct net_device *net,
 			      struct ethtool_link_ksettings *cmd)
 {
 	struct usbnet *dev = netdev_priv(net);
@@ -1246,30 +1192,9 @@ int usbnet_get_link_ksettings_mii(struct net_device *net,
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(usbnet_get_link_ksettings_mii);
+EXPORT_SYMBOL_GPL(usbnet_get_link_ksettings);
 
-int usbnet_get_link_ksettings_internal(struct net_device *net,
-					struct ethtool_link_ksettings *cmd)
-{
-	struct usbnet *dev = netdev_priv(net);
-
-	/* the assumption that speed is equal on tx and rx
-	 * is deeply engrained into the networking layer.
-	 * For wireless stuff it is not true.
-	 * We assume that rx_speed matters more.
-	 */
-	if (dev->rx_speed != SPEED_UNSET)
-		cmd->base.speed = dev->rx_speed / 1000000;
-	else if (dev->tx_speed != SPEED_UNSET)
-		cmd->base.speed = dev->tx_speed / 1000000;
-	else
-		cmd->base.speed = SPEED_UNKNOWN;
-
-	return 0;
-}
-EXPORT_SYMBOL_GPL(usbnet_get_link_ksettings_internal);
-
-int usbnet_set_link_ksettings_mii(struct net_device *net,
+int usbnet_set_link_ksettings(struct net_device *net,
 			      const struct ethtool_link_ksettings *cmd)
 {
 	struct usbnet *dev = netdev_priv(net);
@@ -1289,7 +1214,38 @@ int usbnet_set_link_ksettings_mii(struct net_device *net,
 
 	return retval;
 }
-EXPORT_SYMBOL_GPL(usbnet_set_link_ksettings_mii);
+EXPORT_SYMBOL_GPL(usbnet_set_link_ksettings);
+
+void usbnet_get_stats64(struct net_device *net, struct rtnl_link_stats64 *stats)
+{
+	struct usbnet *dev = netdev_priv(net);
+	unsigned int start;
+	int cpu;
+
+	netdev_stats_to_stats64(stats, &net->stats);
+
+	for_each_possible_cpu(cpu) {
+		struct pcpu_sw_netstats *stats64;
+		u64 rx_packets, rx_bytes;
+		u64 tx_packets, tx_bytes;
+
+		stats64 = per_cpu_ptr(dev->stats64, cpu);
+
+		do {
+			start = u64_stats_fetch_begin_irq(&stats64->syncp);
+			rx_packets = stats64->rx_packets;
+			rx_bytes = stats64->rx_bytes;
+			tx_packets = stats64->tx_packets;
+			tx_bytes = stats64->tx_bytes;
+		} while (u64_stats_fetch_retry_irq(&stats64->syncp, start));
+
+		stats->rx_packets += rx_packets;
+		stats->rx_bytes += rx_bytes;
+		stats->tx_packets += tx_packets;
+		stats->tx_bytes += tx_bytes;
+	}
+}
+EXPORT_SYMBOL_GPL(usbnet_get_stats64);
 
 u32 usbnet_get_link (struct net_device *net)
 {
@@ -1324,6 +1280,7 @@ void usbnet_get_drvinfo (struct net_device *net, struct ethtool_drvinfo *info)
 	struct usbnet *dev = netdev_priv(net);
 
 	strlcpy (info->driver, dev->driver_name, sizeof info->driver);
+	strlcpy (info->version, DRIVER_VERSION, sizeof info->version);
 	strlcpy (info->fw_version, dev->driver_info->description,
 		sizeof info->fw_version);
 	usb_make_path (dev->udev, info->bus_info, sizeof info->bus_info);
@@ -1354,8 +1311,8 @@ static const struct ethtool_ops usbnet_ethtool_ops = {
 	.get_msglevel		= usbnet_get_msglevel,
 	.set_msglevel		= usbnet_set_msglevel,
 	.get_ts_info		= ethtool_op_get_ts_info,
-	.get_link_ksettings	= usbnet_get_link_ksettings_mii,
-	.set_link_ksettings	= usbnet_set_link_ksettings_mii,
+	.get_link_ksettings	= usbnet_get_link_ksettings,
+	.set_link_ksettings	= usbnet_set_link_ksettings,
 };
 
 /*-------------------------------------------------------------------------*/
@@ -1388,13 +1345,12 @@ static void __handle_link_change(struct usbnet *dev)
 	clear_bit(EVENT_LINK_CHANGE, &dev->flags);
 }
 
-void usbnet_set_rx_mode(struct net_device *net)
+static void usbnet_set_rx_mode(struct net_device *net)
 {
 	struct usbnet		*dev = netdev_priv(net);
 
 	usbnet_defer_kevent(dev, EVENT_SET_RX_MODE);
 }
-EXPORT_SYMBOL_GPL(usbnet_set_rx_mode);
 
 static void __handle_set_rx_mode(struct usbnet *dev)
 {
@@ -1453,11 +1409,10 @@ fail_halt:
 					   status);
 		} else {
 			clear_bit (EVENT_RX_HALT, &dev->flags);
-			if (!usbnet_going_away(dev))
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-				usbnet_thread_schedule(dev);
+			usbnet_thread_schedule(dev);
 #else
-				tasklet_schedule(&dev->bh);
+			tasklet_schedule (&dev->bh);
 #endif
 		}
 	}
@@ -1483,17 +1438,16 @@ fail_halt:
 			usb_autopm_put_interface(dev->intf);
 fail_lowmem:
 			if (resched)
-				if (!usbnet_going_away(dev))
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-					usbnet_thread_schedule(dev);
+				usbnet_thread_schedule(dev);
 #else
-					tasklet_schedule(&dev->bh);
+				tasklet_schedule (&dev->bh);
 #endif
 		}
 	}
 
 	if (test_bit (EVENT_LINK_RESET, &dev->flags)) {
-		const struct driver_info *info = dev->driver_info;
+		struct driver_info	*info = dev->driver_info;
 		int			retval = 0;
 
 		clear_bit (EVENT_LINK_RESET, &dev->flags);
@@ -1536,7 +1490,7 @@ static void tx_complete (struct urb *urb)
 	struct usbnet		*dev = entry->dev;
 
 	if (urb->status == 0) {
-		struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->net->tstats);
+		struct pcpu_sw_netstats *stats64 = this_cpu_ptr(dev->stats64);
 		unsigned long flags;
 
 		flags = u64_stats_update_begin_irqsave(&stats64->syncp);
@@ -1584,7 +1538,7 @@ static void tx_complete (struct urb *urb)
 
 /*-------------------------------------------------------------------------*/
 
-void usbnet_tx_timeout (struct net_device *net, unsigned int txqueue)
+void usbnet_tx_timeout (struct net_device *net)
 {
 	struct usbnet		*dev = netdev_priv(net);
 
@@ -1627,11 +1581,11 @@ static int build_dma_sg(const struct sk_buff *skb, struct urb *urb)
 	total_len += skb_headlen(skb);
 
 	for (i = 0; i < skb_shinfo(skb)->nr_frags; i++) {
-		skb_frag_t *f = &skb_shinfo(skb)->frags[i];
+		struct skb_frag_struct *f = &skb_shinfo(skb)->frags[i];
 
 		total_len += skb_frag_size(f);
-		sg_set_page(&urb->sg[i + s], skb_frag_page(f), skb_frag_size(f),
-			    skb_frag_off(f));
+		sg_set_page(&urb->sg[i + s], f->page.p, f->size,
+				f->page_offset);
 	}
 	urb->transfer_buffer_length = total_len;
 
@@ -1645,28 +1599,30 @@ netdev_tx_t usbnet_start_xmit (struct sk_buff *skb,
 	unsigned int			length;
 	struct urb		*urb = NULL;
 	struct skb_data		*entry;
-	const struct driver_info *info = dev->driver_info;
+	struct driver_info	*info = dev->driver_info;
 	unsigned long		flags;
 	int retval;
 
-#if (defined(CONFIG_BCM_KF_USBNET) && \
-	defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
-	if (skb) {
+#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_ACCELERATION) && defined(CONFIG_BLOG))
+	if(skb)
+	{
 		struct sk_buff *orig_skb = skb;
-
-		if (unlikely(netif_queue_stopped(net)))
+		
+		if(unlikely(netif_queue_stopped(net)))
 			skb = NULL;
 		else
-			skb = nbuff_xlate((pNBuff_t)skb);
+			skb = nbuff_xlate((pNBuff_t )skb);
 
-		if (!skb) {
+		if (skb == NULL)
+		{
 			dev->net->stats.tx_dropped++;
-			nbuff_free((pNBuff_t)orig_skb);
+			nbuff_free((pNBuff_t) orig_skb);
 			return NETDEV_TX_OK;
 		}
-		blog_emit(skb, net, TYPE_ETH, 0, BLOG_USBPHY);
+		blog_emit( skb, net, TYPE_ETH, 0, BLOG_USBPHY );
 	}
 #endif
+
 	if (skb)
 		skb_tx_timestamp(skb);
 
@@ -1836,11 +1792,11 @@ static void usbnet_bh (struct timer_list *t)
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
 	int rx_budget = USBNET_RX_BUDGET;
 
-	while ((skb = bcm_skb_done_dequeue(dev))) {
-		entry = (struct skb_data *)skb->cb;
+	while ((skb = bcm_skb_done_dequeue (dev))) {
+		entry = (struct skb_data *) skb->cb;
 
-		/*TODO: try to add separate tx_done queue*/
-		if (entry->state != tx_done)
+		/*TODO: try to add seperate tx_done queue*/
+		if(entry->state != tx_done)
 			rx_budget--;
 #else
 	while ((skb = skb_dequeue (&dev->done))) {
@@ -1853,7 +1809,6 @@ static void usbnet_bh (struct timer_list *t)
 			continue;
 		case tx_done:
 			kfree(entry->urb->sg);
-			fallthrough;
 		case rx_cleanup:
 			usb_free_urb (entry->urb);
 			dev_kfree_skb (skb);
@@ -1861,11 +1816,11 @@ static void usbnet_bh (struct timer_list *t)
 		default:
 			netdev_dbg(dev->net, "bogus skb state %d\n", entry->state);
 		}
+
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-		if (rx_budget == 0)
+		if(rx_budget == 0) 
 			break;
 #endif
-
 	}
 
 	/* restart RX again after disabling due to high error rate */
@@ -1882,15 +1837,14 @@ static void usbnet_bh (struct timer_list *t)
 	} else if (netif_running (dev->net) &&
 		   netif_device_present (dev->net) &&
 		   netif_carrier_ok(dev->net) &&
-		   !usbnet_going_away(dev) &&
 		   !timer_pending(&dev->delay) &&
 		   !test_bit(EVENT_RX_PAUSED, &dev->flags) &&
 		   !test_bit(EVENT_RX_HALT, &dev->flags)) {
 		int	temp = dev->rxq.qlen;
 
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-		if (dev->pending_rx_skb_count < dev->pending_rx_skb_thresh  &&
-		    temp < RX_QLEN(dev)) {
+		if ( (dev->pending_rx_skb_count < dev->pending_rx_skb_thresh)  &&
+				(temp < RX_QLEN(dev)) ) {
 			if (rx_alloc_submit(dev, GFP_KERNEL) == -ENOLINK)
 #else
 		if (temp < RX_QLEN(dev)) {
@@ -1913,16 +1867,6 @@ static void usbnet_bh (struct timer_list *t)
 	}
 }
 
-#if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-#else
-static void usbnet_bh_tasklet(struct tasklet_struct *t)
-{
-	struct usbnet *dev = from_tasklet(dev, t, bh);
-
-	usbnet_bh(&dev->delay);
-}
-#endif
-
 
 /*-------------------------------------------------------------------------
  *
@@ -1937,13 +1881,11 @@ void usbnet_disconnect (struct usb_interface *intf)
 	struct usbnet		*dev;
 	struct usb_device	*xdev;
 	struct net_device	*net;
-	struct urb		*urb;
 
 	dev = usb_get_intfdata(intf);
 	usb_set_intfdata(intf, NULL);
 	if (!dev)
 		return;
-	usbnet_mark_going_away(dev);
 
 	xdev = interface_to_usbdev (intf);
 
@@ -1955,24 +1897,21 @@ void usbnet_disconnect (struct usb_interface *intf)
 	net = dev->net;
 	unregister_netdev (net);
 
-	while ((urb = usb_get_from_anchor(&dev->deferred))) {
-		dev_kfree_skb(urb->context);
-		kfree(urb->sg);
-		usb_free_urb(urb);
-	}
+	cancel_work_sync(&dev->kevent);
+
+	usb_scuttle_anchored_urbs(&dev->deferred);
 
 	if (dev->driver_info->unbind)
-		dev->driver_info->unbind(dev, intf);
+		dev->driver_info->unbind (dev, intf);
 
 	usb_kill_urb(dev->interrupt);
 	usb_free_urb(dev->interrupt);
 	kfree(dev->padding_pkt);
 
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-	kthread_stop(dev->usbnet_thread);
+	kthread_stop(dev->usbnet_thread );
 #endif
-
-	free_percpu(net->tstats);
+	free_percpu(dev->stats64);
 	free_netdev(net);
 }
 EXPORT_SYMBOL_GPL(usbnet_disconnect);
@@ -1984,7 +1923,7 @@ static const struct net_device_ops usbnet_netdev_ops = {
 	.ndo_tx_timeout		= usbnet_tx_timeout,
 	.ndo_set_rx_mode	= usbnet_set_rx_mode,
 	.ndo_change_mtu		= usbnet_change_mtu,
-	.ndo_get_stats64	= dev_get_tstats64,
+	.ndo_get_stats64	= usbnet_get_stats64,
 	.ndo_set_mac_address 	= eth_mac_addr,
 	.ndo_validate_addr	= eth_validate_addr,
 };
@@ -2007,7 +1946,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	struct usbnet			*dev;
 	struct net_device		*net;
 	struct usb_host_interface	*interface;
-	const struct driver_info	*info;
+	struct driver_info		*info;
 	struct usb_device		*xdev;
 	int				status;
 	const char			*name;
@@ -2023,7 +1962,7 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	}
 
 	name = udev->dev.driver->name;
-	info = (const struct driver_info *) prod->driver_info;
+	info = (struct driver_info *) prod->driver_info;
 	if (!info) {
 		dev_dbg (&udev->dev, "blacklisted by %s\n", name);
 		return -ENODEV;
@@ -2046,11 +1985,9 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	dev->intf = udev;
 	dev->driver_info = info;
 	dev->driver_name = name;
-	dev->rx_speed = SPEED_UNSET;
-	dev->tx_speed = SPEED_UNSET;
 
-	net->tstats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
-	if (!net->tstats)
+	dev->stats64 = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
+	if (!dev->stats64)
 		goto out0;
 
 	dev->msg_enable = netif_msg_init (msg_level, NETIF_MSG_DRV
@@ -2063,15 +2000,15 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
 	init_waitqueue_head(&dev->thread_wq);
 	dev->usbnet_thread = create_usbnet_thread(dev);
-	if (!dev->usbnet_thread)
+	if(dev->usbnet_thread == NULL)
 		goto out1;
-	dev->usbnet_thread_resched = 0;
-	dev->pending_rx_skb_thresh = USBNET_PENDING_RX_SKB_THRESH_DEFAULT;
-	dev->pending_rx_skb_count = 0;
+	dev->usbnet_thread_resched=0;
+	dev->pending_rx_skb_thresh=USBNET_PENDING_RX_SKB_THRESH_DEFAULT;
+	dev->pending_rx_skb_count=0;
 #else
-	tasklet_setup(&dev->bh, usbnet_bh_tasklet);
+	dev->bh.func = (void (*)(unsigned long))usbnet_bh;
+	dev->bh.data = (unsigned long)&dev->delay;
 #endif
-
 	INIT_WORK (&dev->kevent, usbnet_deferred_kevent);
 	init_usb_anchor(&dev->deferred);
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
@@ -2084,7 +2021,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	dev->interrupt_count = 0;
 
 	dev->net = net;
-	strscpy(net->name, "usb%d", sizeof(net->name));
+	strcpy (net->name, "usb%d");
+	memcpy (net->dev_addr, node_id, sizeof node_id);
 
 	/* rx and tx sides can use different message sizes;
 	 * bind() should set rx_urb_size in that case.
@@ -2109,15 +2047,14 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		// can rename the link if it knows better.
 		if ((dev->driver_info->flags & FLAG_ETHER) != 0 &&
 		    ((dev->driver_info->flags & FLAG_POINTTOPOINT) == 0 ||
-		     /* somebody touched it*/
-		     !is_zero_ether_addr(net->dev_addr)))
-			strscpy(net->name, "eth%d", sizeof(net->name));
+		     (net->dev_addr [0] & 0x02) == 0))
+			strcpy (net->name, "eth%d");
 		/* WLAN devices should always be named "wlan%d" */
 		if ((dev->driver_info->flags & FLAG_WLAN) != 0)
-			strscpy(net->name, "wlan%d", sizeof(net->name));
+			strcpy(net->name, "wlan%d");
 		/* WWAN devices should always be named "wwan%d" */
 		if ((dev->driver_info->flags & FLAG_WWAN) != 0)
-			strscpy(net->name, "wwan%d", sizeof(net->name));
+			strcpy(net->name, "wwan%d");
 
 		/* devices that cannot do ARP */
 		if ((dev->driver_info->flags & FLAG_NOARP) != 0)
@@ -2129,10 +2066,6 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	} else if (!info->in || !info->out)
 		status = usbnet_get_endpoints (dev, udev);
 	else {
-		u8 ep_addrs[3] = {
-			info->in + USB_DIR_IN, info->out + USB_DIR_OUT, 0
-		};
-
 		dev->in = usb_rcvbulkpipe (xdev, info->in);
 		dev->out = usb_sndbulkpipe (xdev, info->out);
 		if (!(info->flags & FLAG_NO_SETINT))
@@ -2142,8 +2075,6 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 		else
 			status = 0;
 
-		if (status == 0 && !usb_check_bulk_endpoints(udev, ep_addrs))
-			status = -EINVAL;
 	}
 	if (status >= 0 && dev->status)
 		status = init_status (dev, udev);
@@ -2153,15 +2084,10 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	if (!dev->rx_urb_size)
 		dev->rx_urb_size = dev->hard_mtu;
 	dev->maxpacket = usb_maxpacket (dev->udev, dev->out, 1);
-	if (dev->maxpacket == 0) {
-		/* that is a broken device */
-		status = -ENODEV;
-		goto out4;
-	}
 
-	/* this flags the device for user space */
-	if (!is_valid_ether_addr(net->dev_addr))
-		eth_hw_addr_random(net);
+	/* let userspace know we have a random address */
+	if (ether_addr_equal(net->dev_addr, node_id))
+		net->addr_assign_type = NET_ADDR_RANDOM;
 
 	if ((dev->driver_info->flags & FLAG_WLAN) != 0)
 		SET_NETDEV_DEVTYPE(net, &wlan_type);
@@ -2179,6 +2105,8 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 			goto out4;
 		}
 	}
+
+	avm_pa_dev_register(dev->net);
 
 	status = register_netdev (net);
 	if (status)
@@ -2198,8 +2126,6 @@ usbnet_probe (struct usb_interface *udev, const struct usb_device_id *prod)
 	if (dev->driver_info->flags & FLAG_LINK_INTR)
 		usbnet_link_change(dev, 0, 0);
 
-	avm_pa_dev_register(dev->net);
-
 	return 0;
 
 out5:
@@ -2215,15 +2141,13 @@ out1:
 	 * may trigger an error resubmitting itself and, worse,
 	 * schedule a timer. So we kill it all just in case.
 	 */
-	usbnet_mark_going_away(dev);
 	cancel_work_sync(&dev->kevent);
 	del_timer_sync(&dev->delay);
-	free_percpu(net->tstats);
+	free_percpu(dev->stats64);
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
-	if (dev->usbnet_thread)
-		kthread_stop(dev->usbnet_thread);
+	if(dev->usbnet_thread)
+		kthread_stop(dev->usbnet_thread );
 #endif
-
 out0:
 	free_netdev(net);
 out:
@@ -2313,6 +2237,7 @@ int usbnet_resume (struct usb_interface *intf)
 
 			if (!(dev->txq.qlen >= TX_QLEN(dev)))
 				netif_tx_wake_all_queues(dev->net);
+
 #if (defined(CONFIG_BCM_KF_USBNET) && defined(CONFIG_BCM_USBNET_THREAD))
 			usbnet_thread_schedule(dev);
 #else
@@ -2379,7 +2304,7 @@ static int __usbnet_read_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
 		   cmd, reqtype, value, index, size);
 
 	if (size) {
-		buf = kmalloc(size, GFP_NOIO);
+		buf = kmalloc(size, GFP_KERNEL);
 		if (!buf)
 			goto out;
 	}
@@ -2388,12 +2313,12 @@ static int __usbnet_read_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
 			      cmd, reqtype, value, index, buf, size,
 			      USB_CTRL_GET_TIMEOUT);
 	if (err > 0 && err <= size) {
-		if (data)
-			memcpy(data, buf, err);
-		else
-			netdev_dbg(dev->net,
-				   "Huh? Data requested but thrown away.\n");
-	}
+        if (data)
+            memcpy(data, buf, err);
+        else
+            netdev_dbg(dev->net,
+                "Huh? Data requested but thrown away.\n");
+    }
 	kfree(buf);
 out:
 	return err;
@@ -2411,7 +2336,7 @@ static int __usbnet_write_cmd(struct usbnet *dev, u8 cmd, u8 reqtype,
 		   cmd, reqtype, value, index, size);
 
 	if (data) {
-		buf = kmemdup(data, size, GFP_NOIO);
+		buf = kmemdup(data, size, GFP_KERNEL);
 		if (!buf)
 			goto out;
 	} else {
@@ -2512,7 +2437,7 @@ static void usbnet_async_cmd_cb(struct urb *urb)
 int usbnet_write_cmd_async(struct usbnet *dev, u8 cmd, u8 reqtype,
 			   u16 value, u16 index, const void *data, u16 size)
 {
-	struct usb_ctrlrequest *req;
+	struct usb_ctrlrequest *req = NULL;
 	struct urb *urb;
 	int err = -ENOMEM;
 	void *buf = NULL;
@@ -2530,7 +2455,7 @@ int usbnet_write_cmd_async(struct usbnet *dev, u8 cmd, u8 reqtype,
 		if (!buf) {
 			netdev_err(dev->net, "Error allocating buffer"
 				   " in %s!\n", __func__);
-			goto fail_free_urb;
+			goto fail_free;
 		}
 	}
 
@@ -2554,21 +2479,14 @@ int usbnet_write_cmd_async(struct usbnet *dev, u8 cmd, u8 reqtype,
 	if (err < 0) {
 		netdev_err(dev->net, "Error submitting the control"
 			   " message: status=%d\n", err);
-		goto fail_free_all;
+		goto fail_free;
 	}
 	return 0;
 
-fail_free_all:
-	kfree(req);
 fail_free_buf:
 	kfree(buf);
-	/*
-	 * avoid a double free
-	 * needed because the flag can be set only
-	 * after filling the URB
-	 */
-	urb->transfer_flags = 0;
-fail_free_urb:
+fail_free:
+	kfree(req);
 	usb_free_urb(urb);
 fail:
 	return err;
@@ -2581,8 +2499,9 @@ static int __init usbnet_init(void)
 {
 	/* Compiler should optimize this out. */
 	BUILD_BUG_ON(
-		sizeof_field(struct sk_buff, cb) < sizeof(struct skb_data));
+		FIELD_SIZEOF(struct sk_buff, cb) < sizeof(struct skb_data));
 
+	eth_random_addr(node_id);
 	return 0;
 }
 module_init(usbnet_init);

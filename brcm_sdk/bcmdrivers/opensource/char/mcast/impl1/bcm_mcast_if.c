@@ -27,7 +27,6 @@ written consent.
 :>
 */
 
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/spinlock.h>
@@ -40,14 +39,6 @@ written consent.
 #include <linux/timer.h>
 #include <linux/proc_fs.h>
 #endif
-
-typedef struct {
-    struct net_device *dev_p;
-    struct list_head   list;
-}bcm_mcast_netdev_node_t;
-
-struct list_head g_dev_list;
-
 /* must be called with rcu lock */
 bcm_mcast_ifdata *bcm_mcast_if_lookup(int ifindex)
 {
@@ -287,38 +278,10 @@ void bcm_mcast_if_update_bydev(int proto, struct net_device *ndev, int activate)
 int bcm_mcast_if_is_snooping_enabled(struct net_device *dev, int proto)
 {
    bcm_mcast_ifdata *pif = NULL;
-   int               found = 0;
    int               rv = 0;
 
    rcu_read_lock();
-   if ( dev->priv_flags & IFF_OVS_DATAPATH )
-   {
-      hlist_for_each_entry_rcu(pif, &mcast_ctrl->if_hlist, hlist)
-      {
-         if ( pif->ifindex == dev->ifindex )
-         {
-            found = 1;
-            break;
-         }
-
-         if ( pif->brtype == BRTYPE_OVS )
-         {
-            bcm_mcast_lower_port* lowerPort = NULL;
-
-            spin_lock_bh(&pif->config_lock);
-            lowerPort = bcm_mcast_if_get_lower_port_by_ifindex(pif, dev->ifindex);
-            spin_unlock_bh(&pif->config_lock);
-            if ( lowerPort )
-            {
-               found = 1;
-               break;
-            }
-         }
-      }
-      if ( found == 0 )
-          pif = NULL;
-   } 
-   else if ( 0 == (dev->priv_flags & IFF_EBRIDGE) )
+   if ( 0 == (dev->priv_flags & IFF_EBRIDGE) )
    {
       struct net_device *upperdev;
       struct list_head  *iter;
@@ -477,18 +440,10 @@ static void bcm_mcast_if_handle_lower_down(struct net_device *dev)
       if (NULL != lowerPort)
       {
 #if defined(CONFIG_BR_IGMP_SNOOP)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-         timer_delete(&lowerPort->querying_port_timer);
-#else
          del_timer(&lowerPort->querying_port_timer);
 #endif
-#endif
 #if defined(CONFIG_BR_MLD_SNOOP)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-         timer_delete(&lowerPort->mld_querying_port_timer);
-#else
          del_timer(&lowerPort->mld_querying_port_timer);
-#endif
 #endif
          hlist_del(&lowerPort->hlist);
          kfree(lowerPort);
@@ -514,18 +469,10 @@ static void bcm_mcast_if_handle_lower_flush(struct net_device *lowerDev)
       if (NULL != lowerPort)
       {
 #if defined(CONFIG_BR_IGMP_SNOOP)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-         timer_delete(&lowerPort->querying_port_timer);
-#else
          del_timer(&lowerPort->querying_port_timer);
 #endif
-#endif
 #if defined(CONFIG_BR_MLD_SNOOP)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-         timer_delete(&lowerPort->mld_querying_port_timer);
-#else
          del_timer(&lowerPort->mld_querying_port_timer);
-#endif
 #endif
          hlist_del(&lowerPort->hlist);
          kfree(lowerPort);
@@ -639,61 +586,6 @@ void bcm_mcast_if_handle_dev_up_or_down(void *net, bool dev_up)
 
 EXPORT_SYMBOL(bcm_mcast_if_handle_dev_up_or_down);
 
-bool bcm_mcast_if_is_netdev_reg(struct net_device *dev_p)
-{
-   bcm_mcast_netdev_node_t *netdev_node = NULL;
-
-   list_for_each_entry(netdev_node, &g_dev_list, list)
-   {
-      if (netdev_node->dev_p == dev_p)
-      {
-         return true;
-      }
-   }
-   return false;
-}
-
-int bcm_mcast_if_netdev_reg(struct net_device *dev_p)
-{
-   if (!bcm_mcast_if_is_netdev_reg(dev_p))
-   {
-       bcm_mcast_netdev_node_t *netdev_node;
-       netdev_node = kmem_cache_alloc(mcast_ctrl->netdev_cache, GFP_ATOMIC);
-       if (netdev_node == NULL)
-       {
-           __logError("netdev node memory allocation error");
-           return -1;
-       }
-       netdev_node->dev_p = dev_p;
-       list_add_tail(&netdev_node->list, &g_dev_list);
-       __logDebug("device %s successfully registered", dev_p->name);
-   }
-   else
-   {
-       __logError("device %s already registered", dev_p->name);
-       return -1;
-   }
-   return 0;
-}
-
-int bcm_mcast_if_netdev_unreg(struct net_device *dev_p)
-{
-   bcm_mcast_netdev_node_t *netdev_node = NULL;
-
-   list_for_each_entry(netdev_node, &g_dev_list, list)
-   {
-      if (netdev_node->dev_p == dev_p)
-      {
-         list_del(&netdev_node->list);
-         kmem_cache_free(mcast_ctrl->netdev_cache, netdev_node);
-         __logDebug("device %s successfully unregistered", dev_p->name);
-         return 0;
-      }
-   }
-   __logDebug("device %s not found/Already unregistered", dev_p->name);
-   return -1;
-}
-
 static int bcm_mcast_if_netdev_notifier(struct notifier_block *this, unsigned long event, void *ptr)
 {
    struct net_device *dev = netdev_notifier_info_to_dev(ptr);
@@ -723,11 +615,8 @@ static int bcm_mcast_if_netdev_notifier(struct notifier_block *this, unsigned lo
 
       case NETDEV_REGISTER:
           __logInfo("NETDEV_REGISTER for dev %s", dev ? dev->name : "all");
+         bcm_mcast_sysfs_create_file(dev);
          bcm_mcast_if_handle_dev_up_or_down(dev, true);
-         if (bcm_mcast_if_netdev_reg(dev) == 0)
-         {
-             bcm_mcast_sysfs_create_file(dev);
-         }
          break;
 
       case NETDEV_UP:
@@ -737,10 +626,10 @@ static int bcm_mcast_if_netdev_notifier(struct notifier_block *this, unsigned lo
 
       case NETDEV_UNREGISTER:
          __logInfo("NETDEV_UNREGISTER for dev %s", dev ? dev->name : "all");
-         if (bcm_mcast_if_netdev_unreg(dev) == 0)
-         {
-             bcm_mcast_sysfs_remove_file(dev);
-         }
+         // Make sure to only delete the file once, because NETDEV_UNREGISTER
+         // event might get broadcasted again by netdev_wait_allrefs().
+         if (dev->reg_state == NETREG_UNREGISTERING)
+            bcm_mcast_sysfs_remove_file(dev);
          rcu_read_lock();
          pif = bcm_mcast_if_lookup(dev->ifindex);
          if (pif)
@@ -920,7 +809,7 @@ static int bcm_mcast_if_seq_show_ipv6(struct seq_file *seq, void *v)
 }
 #endif
 
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
 void bcm_mcast_if_process_blog_enable( int enable )
 {
    bcm_mcast_ifdata *pif;
@@ -970,7 +859,7 @@ int bcm_mcast_if_wlan_client_disconnect(struct net_device *dev, char *mac)
    return 0;
 }
 #endif /* CONFIG_BCM_WLAN */
-#endif /* CONFIG_BCM_PKTFLOW */
+#endif /* CONFIG_BLOG */
 #endif /* CONFIG_BR_IGMP_SNOOP || CONFIG_BR_MLD_SNOOP */
 
 void bcm_mcast_if_exit( void )
@@ -996,18 +885,6 @@ void bcm_mcast_if_exit( void )
 
 __init int bcm_mcast_if_init( void )
 {
-   mcast_ctrl->netdev_cache = kmem_cache_create("bcm_mcast_if_netdev_cache",
-                                                sizeof(bcm_mcast_netdev_node_t),
-                                                0,
-                                                SLAB_HWCACHE_ALIGN, NULL);
-   if (NULL == mcast_ctrl->netdev_cache)
-   {
-      printk("bcm_mcast_init: failed to allocate netdev cache\n");
-      return -ENOMEM;
-   }
-
-   INIT_LIST_HEAD(&g_dev_list);
-
    /* discover existing interfaces before installing notifier to ensure
       we only have one writer of if_list */
    bcm_mcast_if_discover();
@@ -1016,18 +893,11 @@ __init int bcm_mcast_if_init( void )
    register_netdevice_notifier( &mcast_ctrl->netdev_notifier );
 
 #if defined(CONFIG_BR_IGMP_SNOOP)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,6,0))
-   mcast_ctrl->ipv4_file_io.proc_open = bcm_mcast_if_seq_open_ipv4;
-   mcast_ctrl->ipv4_file_io.proc_read = seq_read; 
-   mcast_ctrl->ipv4_file_io.proc_lseek = seq_lseek;
-   mcast_ctrl->ipv4_file_io.proc_release = seq_release;
-#else
    mcast_ctrl->ipv4_file_io.owner = THIS_MODULE;
    mcast_ctrl->ipv4_file_io.open = bcm_mcast_if_seq_open_ipv4;
    mcast_ctrl->ipv4_file_io.read = seq_read; 
    mcast_ctrl->ipv4_file_io.llseek = seq_lseek;
    mcast_ctrl->ipv4_file_io.release = seq_release;
-#endif
 
    mcast_ctrl->ipv4_seq_ops.start = bcm_mcast_if_seq_start;
    mcast_ctrl->ipv4_seq_ops.next = bcm_mcast_if_seq_next;
@@ -1042,18 +912,11 @@ __init int bcm_mcast_if_init( void )
 #endif
 
 #if defined(CONFIG_BR_MLD_SNOOP)
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,6,0))
-   mcast_ctrl->ipv6_file_io.proc_open = bcm_mcast_if_seq_open_ipv6;
-   mcast_ctrl->ipv6_file_io.proc_read = seq_read; 
-   mcast_ctrl->ipv6_file_io.proc_lseek = seq_lseek;
-   mcast_ctrl->ipv6_file_io.proc_release = seq_release;
-#else
    mcast_ctrl->ipv6_file_io.owner = THIS_MODULE;
    mcast_ctrl->ipv6_file_io.open = bcm_mcast_if_seq_open_ipv6;
    mcast_ctrl->ipv6_file_io.read = seq_read; 
    mcast_ctrl->ipv6_file_io.llseek = seq_lseek;
    mcast_ctrl->ipv6_file_io.release = seq_release;
-#endif
 
    mcast_ctrl->ipv6_seq_ops.start = bcm_mcast_if_seq_start;
    mcast_ctrl->ipv6_seq_ops.next = bcm_mcast_if_seq_next;

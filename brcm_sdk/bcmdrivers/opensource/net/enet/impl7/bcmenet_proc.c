@@ -35,20 +35,13 @@
 #include "crossbar_dev.h"
 #include <net_port.h>
 #include <proc_cmd.h>
-#ifdef BCM_ENET_FLCTL_LITE
-#include <linux/gbpm.h>
-#endif
-#include "enet_swqueue.h"
+
 
 extern int phy_devices_internal_index(phy_dev_t *phy_dev);
 extern int mac_devices_internal_index(mac_dev_t *mac_dev);
-extern int mac_proc_cmd_stats(int id);
 #ifdef CONFIG_BRCM_QEMU
 extern int run_qemu_test(int argc, char *argv[]);
 #endif
-
-void enet_proc_exit(void);
-int enet_proc_init(void);
 
 static const char *port_type_string[] =
 {
@@ -63,34 +56,14 @@ static const char *net_port_type_string[] =
 #define PROC_DIR           "driver/enet"
 #define CMD_PROC_FILE      "cmd"
 
-static int lanindex;
-
 static struct proc_dir_entry *proc_dir;
 static struct proc_dir_entry *cmd_proc_file;
-#ifdef BCM_ENET_FLCTL_LITE
-#define FLCTL_PROC_FILE      "flctl_lite"
-#define STATS_PROC_FILE      "stats"
-static struct proc_dir_entry *flctl_proc_file;
-static struct proc_dir_entry *stats_proc_file;
-extern unsigned int        flctl_exhaustion_lo;
-extern unsigned int        flctl_exhaustion_hi;
-extern unsigned short      flctl_pkt_prio_favor;
-extern unsigned int        flctl_enable;
-extern unsigned int        count_flctl_pktdrops;
-#endif /* BCM_ENET_FLCTL_LITE */
 
 
 #ifdef CONFIG_BRCM_QEMU  
 #define QEMU_TEST_PROC_FILE  "qemu_mod"
 static struct proc_dir_entry *qemu_cmd_proc_file;
 #endif
-
-#ifdef WOL_HW_SWITCH
-#define WOL_PROC_FILE   "/wol_status"
-extern int wol_status_show(struct seq_file *m, void *v);
-static struct proc_dir_entry *wol_proc_file;
-#endif
-
 
 #ifdef ENET_DEBUG_RX_CPU_TRAFFIC
 #define DEBUG_MODE_PROC_FILE        "debug_mode"
@@ -104,8 +77,8 @@ uint32_t g_debug_mode_pckt_rx;
 #endif
 
 uint32_t g_debug_mode;
-struct timespec64 g_start_time;
-struct timespec64 g_end_time;
+struct timeval g_start_time;
+struct timeval g_end_time;
 
 int debug_mode_set(int argc, char *argv[])
 {
@@ -150,9 +123,9 @@ int debug_mode_get_pps(int argc, char *argv[])
     if (argc < 1)
         goto wrong_params;
     
-    ktime_get_real_ts64(&g_end_time);
+    do_gettimeofday(&g_end_time);
     
-    time_diff = (g_end_time.tv_sec - g_start_time.tv_sec) + (g_end_time.tv_nsec - g_start_time.tv_nsec) / 1000000000L;
+    time_diff = (g_end_time.tv_sec - g_start_time.tv_sec) + (g_end_time.tv_usec - g_start_time.tv_usec) / 1000000;
 
 #ifdef CONFIG_ARM64
     printk("\x1b[32m DEBUG_MODE: pckt_rx[%lld] end_time[%ldsec] start_time[%ldsec] PPS[%lld]\x1b[0m\n", 
@@ -160,11 +133,11 @@ int debug_mode_get_pps(int argc, char *argv[])
     printk("\x1b[32m DEBUG_MODE: pckt_rx[%d] end_time[%ldsec] start_time[%ldsec] PPS[%d]\x1b[0m\n", 
 #endif
            g_debug_mode_pckt_rx,
-           (long int)g_end_time.tv_sec,
-           (long int)g_start_time.tv_sec,
+           g_end_time.tv_sec,
+           g_start_time.tv_sec,
            g_debug_mode_pckt_rx / time_diff);
 
-    memcpy(&g_start_time, &g_end_time, sizeof(g_end_time)); 
+    memcpy(&g_start_time, &g_end_time, sizeof(struct timespec)); 
     g_debug_mode_pckt_rx = 0;
     
     return rc;                      
@@ -198,7 +171,7 @@ static struct proc_cmd_ops qemu_mode_command_entries[] =
     }
 };
 
-static struct proc_cmd_table qemu_mode_command_table = 
+static struct proc_cmd_table debug_mode_command_table = 
 {
     .module_name = "run_qemu_test",
     .size = sizeof(qemu_mode_command_entries) / sizeof(qemu_mode_command_entries[0]),
@@ -206,27 +179,9 @@ static struct proc_cmd_table qemu_mode_command_table =
 };
 #endif
 
-static int tr_port_stats(enetx_port_t *p, void *_ctx)
+static int port_proc_cmd_status(int argc, char *argv[])
 {
-    int mac_internal_index;
-    int id = *(int *)_ctx;
-
-    if (!p->p.mac)
-        return 0;
-
-    if ((mac_internal_index = mac_devices_internal_index(p->p.mac)) < 0)
-        return 0;
-
-    if (id != mac_internal_index)
-        return 0;
-
-    return mac_proc_cmd_stats(id);
-}
-
-
-static int port_proc_cmd_stats(int argc, char *argv[])
-{
-    int id = 0;
+    int id;
 
     if (argc < 2)
         goto Error;
@@ -234,12 +189,12 @@ static int port_proc_cmd_stats(int argc, char *argv[])
     if (kstrtos32(argv[1], 10, &id) || id < 0 || id >= 18)
         goto Error;
 
-    port_traverse_ports(root_sw, tr_port_stats, PORT_CLASS_PORT, &id);
+    /* XXX: Do something with port here */
 
     return 0;
 
 Error:
-    printk("Usage: stats <MAC>\n");
+    printk("Usage: status <id>\n");
     return 0;
 }
 
@@ -259,8 +214,8 @@ static int tr_port_list(enetx_port_t *p, void *_ctx)
     }
 
     pr_cont("| %4s ", class_str);
-    pr_cont("| %-14.14s  ", p->obj_name);
-    pr_cont("| %-10s  ", p->dev ? p->dev->name : "-");
+    pr_cont("| %9s  ", p->obj_name);
+    pr_cont("| %10s  ", p->dev ? p->dev->name : "-");
     pr_cont("| %s     ", !p->is_init ? "y" : " ");
     pr_cont("| %13s  ", port_type_string[p->port_type] + sizeof("PORT_TYPE_") - 1);
 
@@ -297,10 +252,6 @@ static int tr_port_list(enetx_port_t *p, void *_ctx)
 
         if (p->p.ops && p->p.ops->print_priv)
             pr_cont("| %17s  ", p->p.ops->print_priv(p));
-#ifdef CONFIG_BLOG
-        else if (p->has_interface && p->dev)
-            pr_cont("| blog_ch=%2d/RX%2d    ", p->n.blog_chnl, p->n.blog_chnl_rx);
-#endif
         else
             pr_cont("| %17s  ", "");
     }
@@ -323,117 +274,13 @@ static int tr_port_list(enetx_port_t *p, void *_ctx)
 
 static int port_proc_cmd_list(int argc, char *argv[])
 {
-    printk("|===================================================================================================================|\n");
-    printk("| Clss |  DT Name        | Dev Name    | !Init |  Type          |  Parent    |PrtID| PHY | MAC | Extra              |\n");
-    printk("|===================================================================================================================|\n");
-
+    printk("|==============================================================================================================|\n");
+    printk("| Clss |  Name      | Dev Name    | !Init |  Type          |  Parent    |PrtID| PHY | MAC | Extra              |\n");
+    printk("|==============================================================================================================|\n");
+        
     port_traverse_ports(root_sw, tr_port_list, PORT_CLASS_SW | PORT_CLASS_PORT | PORT_CLASS_PORT_DETECT, NULL);
 
-    printk("|===================================================================================================================|\n");
-
-    return 0;
-}
-
-static int find_unit(enetx_port_t *port)
-{
-    int u, p;
-
-    for (u = 0; u < COMPAT_MAX_SWITCHES; u++)
-    {
-        for (p = 0; p < COMPAT_MAX_SWITCH_PORTS; p++)
-        {
-            if (unit_port_array[u][p] == port)
-                return u;
-        }
-    }
-
-    return -1;
-}
-
-static int find_port(enetx_port_t *port)
-{
-    int u, p;
-
-    for (u = 0; u < COMPAT_MAX_SWITCHES; u++)
-    {
-        for (p = 0; p < COMPAT_MAX_SWITCH_PORTS; p++)
-        {
-            if (unit_port_array[u][p] == port)
-                return p;
-        }
-    }
-
-    return -1;
-}
-static int is_lan_port(enetx_port_t *port)
-{
-    if ((port->dev) && (port->p.port_cap == PORT_CAP_LAN_WAN || port->p.port_cap == PORT_CAP_LAN_ONLY) && 
-        (port->n.port_netdev_role != PORT_NETDEV_ROLE_WAN))
-    {
-		return 1;
-    }
-	
-    return 0;
-}
-
-static int tr_port_list_oam(enetx_port_t *p, void *_ctx)
-{
-    int mac_internal_index, phy_internal_index;
-    int _port = find_port(p), _unit = find_unit(p), oam = -1;
-	
-    if (is_lan_port(p))
-    {
-        lanindex++;
-        oam = lanindex;
-    }
-	
-    pr_cont("| %-14.14s  ", p->obj_name);
-    pr_cont("| %-10s  ", p->dev ? p->dev->name : "-");
-
-    pr_cont("| %04d ", _unit);
-    pr_cont("| %04d ", _port);
-    pr_cont("| %03d ", oam);
-    pr_cont("| %05d ", p->p.port_id);
-
-    if (p->p.phy)
-    {
-        {
-            phy_internal_index = phy_devices_internal_index(p->p.phy);
-            if (phy_internal_index >= 0)
-                pr_cont("| %02d  ", phy_internal_index);
-        }
-    }
-    else
-        pr_cont("| %2s  ", "");
-
-    mac_internal_index = p->p.mac ? mac_devices_internal_index(p->p.mac) : -1;
-    if (mac_internal_index >= 0)
-        pr_cont("| %02d  ", mac_internal_index);
-    else
-        pr_cont("| %2s  ", "");
-
-#ifdef CONFIG_BLOG
-    pr_cont("| %12d ", p->n.blog_chnl_rx);
-#else
-    pr_cont("| %12d ", 0);
-#endif
-
-    pr_cont("|\n");
-
-    return 0;
-}
-
-static int port_proc_cmd_list_oam(int argc, char *argv[])
-{
-    lanindex = -1;
-    
-    printk("|======================================================================================|\n");
-    printk("|  DT Name        | Dev Name    | unit | port | oam | PrtID | PHY | MAC | blog_chnl_rx |\n");
-    printk("|======================================================================================|\n");
-
-    port_traverse_ports(root_sw, tr_port_list_oam, PORT_CLASS_PORT | PORT_CLASS_PORT_DETECT, NULL);
-
-    printk("|======================================================================================|\n");
+    printk("|==============================================================================================================|\n");
 
     return 0;
 }
@@ -463,7 +310,21 @@ static int crossbar_status_show(struct seq_file *m, void *v)
 #if defined(CONFIG_BCM963158)
     static const char *intPortName[] = {"Switch Port 4", "Switch Port 6", "WAN Port"};
     static const char *extPortName[]= {"AE", "GPHY4", "RGMII1", "RGMII0"};
+#endif
+#if defined(CONFIG_BCM963138)
+    static const char *intPortName[] = {"Switch Port 3", "Switch Port 4", "WAN Port"};
+    static const char *extPortName[]= {"AE", "GPHY4", "RGMII3", "xMII", "GPHY3"};
+#endif
+#if defined(CONFIG_BCM963148)
+    static const char *intPortName[] = {"Switch Port 4", "WAN Port"};
+    static const char *extPortName[]= {"AE", "GPHY4", "RGMII3", "xMII"};
+#endif
+#if defined(CONFIG_BCM94908)
+    static const char *intPortName[] = {"Switch Port 7", "WAN Port"};
+    static const char *extPortName[]= {"AE", "GPHY4", "xMII"};
+#endif
 
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908)
     phy_dev_t *phy_crossbar;
     int extPort, intPort;
     enetx_port_t *port;
@@ -495,7 +356,10 @@ static int port_proc_cmd_net_port(int argc, char *argv[])
     printk("|=================|\n");
     printk("|    |  Name      |\n");
     printk("|=================|\n");
-
+        
+    for (i = NET_PORT_LAN_0; i < NET_PORT_LAST; i++)
+        printk("| %2d | %s\n", i, net_port_type_string[i] + sizeof("NET_") - 1);
+    
     for (i = NET_PORT_SUBTYPE_GPON; i < NET_PORT_SUBTYPE_LAST; i++)
         printk("| %2d | %s\n", i, net_port_type_string[NET_PORT_NONE + 1 + i] + sizeof("NET_PORT_") - 1); 
 
@@ -511,157 +375,20 @@ static int port_proc_cmd_dump(int argc, char *argv[])
     return 0;
 }
 
-extern phy_speed_t port_license_check(uint32_t port_index, phy_speed_t speed);
-
-static int tr_port_port_propagate(enetx_port_t *p, void *_ctx)
-{
-    /* We might want to change this in the future, making creating ports more
-     * flexible */
-    if (p->port_info.port_group == -1)
-        return 0;
-
-    if (!p->port_info.is_wanconf_ae)
-        return 0;
-
-    if (PHY_SPEED_UNKNOWN == port_license_check(p->port_info.port, PHY_SPEED_1000))
-    {
-        printk("skipping port %d - no license\n", p->p.port_id);
-        return 0;
-    }
-
-    port_activate(p);
-
-    return 0;
-}
-
-static int port_proc_cmd_port_propagate(int argc, char *argv[])
-{
-    rtnl_lock();
-    port_traverse_ports(root_sw, tr_port_port_propagate, PORT_CLASS_PORT_DETECT, NULL);
-    rtnl_unlock();
-
-    return 0;
-}
-
 /* Command usage: echo "<name> <arg>" > /proc/driver/enet/cmd */
 static struct proc_cmd_ops command_entries[] = {
-    { .name = "stats",    .do_command = port_proc_cmd_stats},
+    { .name = "status",   .do_command = port_proc_cmd_status},
     { .name = "list",     .do_command = port_proc_cmd_list},
-    { .name = "oam",      .do_command = port_proc_cmd_list_oam},
     { .name = "net_port", .do_command = port_proc_cmd_net_port},
     { .name = "dump",     .do_command = port_proc_cmd_dump},
-    { .name = "port_propagate",    .do_command = port_proc_cmd_port_propagate},
     { .name = "if_phy_pwr_sync",   .do_command = port_proc_cmd_if_phy_pwr_sync},
-#if defined(CONFIG_ENET_RX_BLOG_THREAD)
-    { .name = "rx_blog",  .do_command = enet_rx_blog_dump},
-    { .name = "rx_blog_en",  .do_command = enet_rx_blog_en},
-#endif
 };
 
 static struct proc_cmd_table port_command_table = {
+    .module_name = "ENET",
     .size = ARRAY_SIZE(command_entries),
     .ops = command_entries,
 };
-
-#ifdef BCM_ENET_FLCTL_LITE
-#define TMPBUFSZ 512
-static ssize_t flctl_rd_func(struct file *filep, char __user *buf, size_t count, loff_t *offset)
-{
-    char tmpbuf[TMPBUFSZ];
-
-    if (*offset != 0)
-        return 0;
-
-    *offset += snprintf(tmpbuf + *offset, TMPBUFSZ - *offset,
-        "BPM system total SKB <%u> avail<%u>\n", gbpm_total_skb(), gbpm_avail_skb());
-    *offset += snprintf(tmpbuf + *offset, TMPBUFSZ - *offset,
-        "BPM system total bufs <%u> avail<%u>\n", gbpm_get_total_bufs(), gbpm_get_avail_bufs());
-    *offset += snprintf(tmpbuf + *offset, TMPBUFSZ - *offset,
-        "ExhaustionLO ExhaustionHI PktPrioFavor Enabled\n");
-
-    *offset += snprintf(tmpbuf + *offset, TMPBUFSZ - *offset, "%12u %12u %12u %7u\n",
-        flctl_exhaustion_lo, flctl_exhaustion_hi, flctl_pkt_prio_favor, flctl_enable);
-
-    if (copy_to_user(buf, tmpbuf, *offset))
-        return -EFAULT;
-
-    return *offset;
-
-} /* flctl_rd_func */
-
-#define ENET_FLCTL_PROC_CMD_MAX_LEN    64
-static ssize_t flctl_wr_func(struct file *filep, const char __user *buf, size_t len, loff_t *offset)
-{
-    int ret;
-    char input[ENET_FLCTL_PROC_CMD_MAX_LEN];
-    uint32_t exhaustion_lo, exhaustion_hi, pkt_prio_favor, enable;
-
-    if (copy_from_user(input, buf, len) != 0)
-        return -EFAULT;
-    ret = sscanf(input, "%u %u %u %u",
-        &exhaustion_lo, &exhaustion_hi, &pkt_prio_favor, &enable);
-    if (ret < 4)
-        goto Usage;
-    if (exhaustion_lo < exhaustion_hi) {
-        printk("Invalid exhaustion level lo<%u> hi<%u>\n",
-            exhaustion_lo, exhaustion_hi);
-        goto Usage;
-    }
-    if (pkt_prio_favor > 7) { /* prio 0 .. 7 */
-        printk("Invalid pkt priority <%u>\n", pkt_prio_favor);
-        goto Usage;
-    }
-    if (enable != 0 && enable != 1) { /* enable 0, 1 */
-        printk("Enable must be 0 or 1 <%u>\n", enable);
-        goto Usage;
-    }
-    flctl_exhaustion_lo  = exhaustion_lo;
-    flctl_exhaustion_hi  = exhaustion_hi;
-    flctl_pkt_prio_favor = pkt_prio_favor;
-    flctl_enable         = enable;
-    printk("exhaustion level lo<%u> hi<%u>, favor pkt prio >= %u enabled<%u>\n",
-        exhaustion_lo, exhaustion_hi, pkt_prio_favor, enable);
-    goto Exit;
-Usage:
-    printk("\nUsage: <exhaustion_lo> <exhaustion_hi> <pkt_prio_favor> <enable(0/1)>\n");
-    return -EFAULT;
-Exit:
-    return len;
-} /* flctl_wr_func */
-
-static ssize_t stats_rd_func(struct file *filep, char __user *buf, size_t count, loff_t *offset)
-{
-    if (*offset != 0)
-        return 0;
-
-    *offset += sprintf(buf + *offset, "flctl_pktdrops = %u\n", count_flctl_pktdrops);
-
-    return *offset;
-
-} /* stats_rd_func */
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
-static const struct file_operations flctl_fops = {
-        .owner = THIS_MODULE,
-        .read  = flctl_rd_func,
-        .write = flctl_wr_func,
-};
-
-static const struct file_operations stats_fops = {
-        .owner = THIS_MODULE,
-        .read  = stats_rd_func,
-};
-#else
-static struct proc_ops flctl_fops = {
-       .proc_read = flctl_rd_func,
-       .proc_write = flctl_wr_func,
-};
-
-static struct proc_ops stats_fops = {
-       .proc_read = stats_rd_func,
-};
-#endif
-#endif /* BCM_ENET_FLCTL_LITE */
 
 void enet_proc_exit(void)
 {
@@ -670,18 +397,6 @@ void enet_proc_exit(void)
         remove_proc_entry(CMD_PROC_FILE, proc_dir);
         cmd_proc_file = NULL;
     }	
-#ifdef BCM_ENET_FLCTL_LITE
-    if (flctl_proc_file)
-    {
-        remove_proc_entry(FLCTL_PROC_FILE, proc_dir);
-        flctl_proc_file = NULL;
-    }
-    if (stats_proc_file)
-    {
-        remove_proc_entry(STATS_PROC_FILE, proc_dir);
-        stats_proc_file = NULL;
-    }
-#endif
 #ifdef ENET_DEBUG_RX_CPU_TRAFFIC
     if (debug_cmd_proc_file) 
     {
@@ -695,14 +410,6 @@ void enet_proc_exit(void)
     {
         remove_proc_entry(QEMU_TEST_PROC_FILE, proc_dir);
         qemu_cmd_proc_file = NULL;
-    }
-#endif
-
-#ifdef WOL_HW_SWITCH
-    if (wol_proc_file)
-    {
-        remove_proc_entry(WOL_PROC_FILE, proc_dir);
-        wol_proc_file = NULL;
     }
 #endif
 
@@ -731,22 +438,6 @@ int enet_proc_init(void)
         goto error;
     }
 
-#ifdef BCM_ENET_FLCTL_LITE
-    flctl_proc_file = proc_create(FLCTL_PROC_FILE, 0666, proc_dir, &flctl_fops);
-    if (!flctl_proc_file) 
-    {
-        pr_err("Failed to create %s\n", FLCTL_PROC_FILE);
-        goto error;
-    }
-
-    stats_proc_file = proc_create(STATS_PROC_FILE, 0666, proc_dir, &stats_fops);
-    if (!stats_proc_file) 
-    {
-        pr_err("Failed to create %s\n", STATS_PROC_FILE);
-        goto error;
-    }
-#endif
-
 #ifdef ENET_DEBUG_RX_CPU_TRAFFIC
     debug_cmd_proc_file = proc_create_cmd(DEBUG_MODE_PROC_FILE, proc_dir, &debug_mode_command_table);
     if (!debug_cmd_proc_file) 
@@ -757,28 +448,18 @@ int enet_proc_init(void)
 
     g_debug_mode = 0;
     g_debug_mode_pckt_rx = 0;
-    ktime_get_real_ts64(&g_start_time);
+    do_gettimeofday(&g_start_time);
 #endif
 
-
 #ifdef CONFIG_BRCM_QEMU
-    qemu_cmd_proc_file = proc_create_cmd(QEMU_TEST_PROC_FILE, proc_dir, &qemu_mode_command_table);
+    qemu_cmd_proc_file = proc_create_cmd(QEMU_TEST_PROC_FILE, proc_dir, &debug_mode_command_table);
     if (!qemu_cmd_proc_file) 
     {
         pr_err("Failed to create %s\n", QEMU_TEST_PROC_FILE);
         goto error;
     }
 #endif
-
-#ifdef WOL_HW_SWITCH
-    wol_proc_file = proc_create_single(PROC_DIR WOL_PROC_FILE, S_IRUGO, NULL, wol_status_show);
-    if (!wol_proc_file)
-    {
-        pr_err("Failed to create %s\n", WOL_PROC_FILE);
-        goto error;
-    }
-#endif
-
+    
     proc_dir = proc_mkdir(PROC_ETHERNET_DIR, NULL);
     if (!proc_create_single(PROC_CROSSBAR_STATUS, 0, proc_dir, crossbar_status_show))
         goto error;

@@ -32,8 +32,8 @@
 #define _BOARD_IOCTL_H_
 
 int board_ioctl( struct inode *inode, struct file *flip, unsigned int command, unsigned long arg );
+#if defined(HAVE_UNLOCKED_IOCTL)
 long board_unlocked_ioctl(struct file *filep, unsigned int cmd, unsigned long arg);
-int memaccess(BOARD_MEMACCESS_IOCTL_PARMS *parms, int blen);
-int board_ioctl_cmd_handler(struct file *flip, unsigned int command, unsigned long arg, BOARD_IOCTL_PARMS *ctrlParms);
+#endif
 
 #endif

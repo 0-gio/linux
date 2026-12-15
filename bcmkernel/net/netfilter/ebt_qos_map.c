@@ -41,9 +41,9 @@ Boston, MA 02111-1307, USA.
 
 static unsigned int ebt_qos_map_tg(struct sk_buff *skb, const struct xt_action_param *par)
 {
-#if defined(CONFIG_BLOG)
 	const struct ebt_qos_map_info *info = par->targinfo;
 
+#if defined(CONFIG_BLOG)
 	if (skb->blog_p) {
 		skb->blog_p->dscp2pbit = info->dscp2pbit ? 1:0;
 		skb->blog_p->dscp2q = info->dscp2q ? 1:0;

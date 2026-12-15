@@ -43,12 +43,11 @@ typedef enum
     SUPPORTED_WAN_TYPES_BIT_EPON_10_1          = (1<< 3),
     SUPPORTED_WAN_TYPES_BIT_EPON_10_10         = (1<< 4),
     SUPPORTED_WAN_TYPES_BIT_AE_1_1             = (1<< 5),
-    SUPPORTED_WAN_TYPES_BIT_AE_2_2             = (1<< 6),
-    SUPPORTED_WAN_TYPES_BIT_AE_10_10           = (1<< 7),
-    SUPPORTED_WAN_TYPES_BIT_XGPON              = (1<< 8),
-    SUPPORTED_WAN_TYPES_BIT_NGPON2_10_25       = (1<< 9),
-    SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10       = (1<<10),
-    SUPPORTED_WAN_TYPES_BIT_XGSPON             = (1<<11),
+    SUPPORTED_WAN_TYPES_BIT_AE_10_10           = (1<< 6),
+    SUPPORTED_WAN_TYPES_BIT_XGPON              = (1<< 7),
+    SUPPORTED_WAN_TYPES_BIT_NGPON2_10_25       = (1<< 8),
+    SUPPORTED_WAN_TYPES_BIT_NGPON2_10_10       = (1<< 9),
+    SUPPORTED_WAN_TYPES_BIT_XGSPON             = (1<<10),
 } SUPPORTED_WAN_TYPES;
 
 typedef uint32_t SUPPORTED_WAN_TYPES_BITMAP;
@@ -62,7 +61,11 @@ typedef enum
     PMD_GBE_1_1_WAN,
     PMD_XGPON1_10_2_WAN,
     PMD_EPON_10_1_WAN,
+    PMD_AUTO_DETECT_WAN, /* gpon, epon auto detect */
 } PMD_WAN_TYPES;
 
+
+typedef void (*get_non_brcm_pmd_supported_wan_type_bm)(SUPPORTED_WAN_TYPES_BITMAP *wan_type_bm);
+typedef void (*configure_non_brcm_pmd_wan_type)(PMD_WAN_TYPES new_pmd_wan_type);
 
 #endif /* WAN_TYPES_H_INCLUDED */

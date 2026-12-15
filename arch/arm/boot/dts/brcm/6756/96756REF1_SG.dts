@@ -3,9 +3,7 @@
 
 / {
 	memory_controller {
-		memcfg = <(
-			/* CUSTOM speed 1026MHz */
-			BP_DDR_SPEED_CUSTOM_1      | \
+		memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
 			BP_DDR_TOTAL_SIZE_512MB    | \
 			BP_DDR_DEVICE_WIDTH_16     | \
 			BP_DDR_TOTAL_WIDTH_16BIT   | \
@@ -15,7 +13,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		ses_button {
-			ext_irq = <&bca_extintr 4 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 4 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -51,51 +49,43 @@
 };
 
 &mdio_sf2 {
-   /* Port PHY mapping:
-        port_imp -8#0- port_gphy <---> phy_gphy
-                  ##5- port_sgmii0 <-> phy_serdes0 <--> port_ext_imp -8#0- port_ext_gphy0 <--> phy_ext_gphy0
-                                                                      # 1- port_ext_gphy1 <--> phy_ext_gphy1
-                                                                      # 2- port_ext_gphy2 <--> phy_ext_gphy2
-                                                                      ##3- port_ext_gphy3 <--> phy_ext_gphy3
-     */
-	phy_gphy {
+	phy_ge:8 {
 		status = "okay";
 	};
 
-	phy_m2m:phy_m2m {
+	phy_m2m:m2m {
 		compatible = "brcm,bcaphy";
 		phy-type = "MAC2MAC";
 		reg = <1>;
 		status = "disabled";
 	};
 
-	phy_serdes0 {
+	phy_serdes0:serdes0 {
 		phy-extswitch;
-        force-2p5g-10gvco;
-        config-speed = <2500>;
+        config_speed = <2500>;
 		status = "okay";
 	};
 
 	/* PHYs on external SF2 switch */
-	phy_ext_gphy0:phy_ext_gphy0 {
+	sf2_gphy0:0 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <0>;
 		status = "okay";
 	};
-	phy_ext_gphy1:phy_ext_gphy1 {
+	sf2_gphy1:1 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <1>;
 		status = "okay";
 	};
-	phy_ext_gphy2:phy_ext_gphy2 {
+	sf2_gphy2:2 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <2>;
 		status = "okay";
 	};
-	phy_ext_gphy3:phy_ext_gphy3 {
+	sf2_gphy3:3 {
 		compatible = "brcm,bcaphy";
 		phy-type = "EGPHY";
 		reg = <3>;
@@ -109,45 +99,45 @@
 
 	compatible = "brcm,bcmbca-extsw";
 	extswsgmii_addr = <0x6>;
-	switch-reset-gpio = <&gpioc 10 GPIO_ACTIVE_LOW>;
+	switch-reset = <&gpioc 10 GPIO_ACTIVE_LOW>;
 
 	ports {
 		#address-cells = <1>;
 		#size-cells = <0>;
 
-		port_ext_gphy0 {
-			phy-handle = <&phy_ext_gphy0>;
+		sf2_port0@0 {
+			phy-handle = <&sf2_gphy0>;
 			reg = <0>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy1 {
-			phy-handle = <&phy_ext_gphy1>;
+		sf2_port1@1 {
+			phy-handle = <&sf2_gphy1>;
 			reg = <1>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy2 {
-			phy-handle = <&phy_ext_gphy2>;
+		sf2_port2@2 {
+			phy-handle = <&sf2_gphy2>;
 			reg = <2>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_gphy3 {
-			phy-handle = <&phy_ext_gphy3>;
+		sf2_port3@3 {
+			phy-handle = <&sf2_gphy3>;
 			reg = <3>;
 			mac-type = "SF2MAC";
 			phy-mode = "gmii";
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_p5 {
+		sf2_port5@5 {
 			management;                     /* sf2_ext.p5 <--> root.p5  when P8_SGMII_SEL=0 */
 			reg = <5>;
 			mac-type = "SF2MAC";
@@ -156,7 +146,7 @@
 			gmii-direct;
 			status = "okay";
 		};
-		port_ext_imp {
+		sf2_port8@8 {
 			management;                     /* sf2_ext.p8 <--> root.p5  when P8_SGMII_SEL=1 */
 			reg = <8>;
 			mac-type = "SF2MAC";
@@ -173,12 +163,11 @@
 	pinctrl-0 = <&a_rgmii_mdc_pin_68 &a_rgmii_mdio_pin_69>; 
 
 	ports {
-		port_gphy {
-			phy-handle = <&phy_gphy>;
-			network-leds=<&led0 &led1>;
+		port0@0 {
+			phy-handle = <&phy_ge>;
 			status = "okay";
 		};
-		port_sgmii0 {
+		port5@5 {
 			phy-handle = <&phy_serdes0>;           /* root.p5 <--> sf2.p8 */
 			link = <&switch_sf2_ext>;
 			shrink-ipg;
@@ -217,12 +206,12 @@
 
 &legacy_leds {
 	wl-sess-led = <&led2>;
-	wl0-led = <&led4>;
-	wl1-led = <&led3>;
+	wl0-led = <&led3>;
+	wl1-led = <&led4>;
 };
 &led_ctrl {
 	led0: port_0-led-0 {
-		active_low;
+		active_high;
 		link = <(LED_SPEED_100|LED_SPEED_1G)>;
 		pinctrl-0=<&a_per_led_00_pin_0>;
 		status = "okay";
@@ -257,7 +246,7 @@
 };
 
 &hsspi {
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&spim_ss1_b_pin_76>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -266,7 +255,7 @@
 		reset-gpio = <&gpioc 26 GPIO_ACTIVE_LOW>;
 		spi-index = <0>;/* voice header index */
 	};
-	voice@2 {
+	voice1 {
 		pinctrl-0 = <&spim_ss2_b_pin_10>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -275,12 +264,6 @@
 		/*reset-gpio = NA*/
 		spi-index = <1>;/* voice header index */
 	};
-};
-
-&sdhci {
-	pinctrl-names="default";
-	pinctrl-0 = <&emmc_ctrl_pins>;
-	status = "okay";
 };
 
 /* For 3-wire BT Coex */

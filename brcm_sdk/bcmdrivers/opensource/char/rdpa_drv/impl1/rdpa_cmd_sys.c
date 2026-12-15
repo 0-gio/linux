@@ -39,6 +39,7 @@
 #include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/bcm_log.h>
+#include "bcmenet.h"
 #include "bcmtypes.h"
 #include "bcmnet.h"
 #include "rdpa_types.h"
@@ -91,11 +92,22 @@ static bdmf_object_handle system_obj = NULL;
 int rdpa_iq_sys_set_cong_ctrl(void *iq_param)
 {
     int rc = BDMF_ERR_OK;
-#if defined(CONFIG_BCM_DSL_XRDP)
+#if defined(CONFIG_BCM_DSL_RDP)
+    bdmf_number threshold_num;
+#elif defined(CONFIG_BCM_DSL_XRDP)
     bdmf_boolean enable;
 #endif
 
-#if defined(CONFIG_BCM_DSL_XRDP)
+#if defined(CONFIG_BCM_DSL_RDP)
+    if (((iq_param_t *)iq_param)->status > 0)
+        threshold_num = RDPA_IQ_IH_CONG_THRESHOLD_NUM;
+    else 
+        threshold_num = 0;
+
+    rdpa_system_get(&system_obj);
+    rc = rdpa_system_ih_cong_threshold_set(system_obj, threshold_num);
+    bdmf_put(system_obj);
+#elif defined(CONFIG_BCM_DSL_XRDP)
     if (((iq_param_t *)iq_param)->status > 0)
         enable = 1;
     else 
@@ -114,18 +126,26 @@ int rdpa_iq_sys_set_cong_ctrl(void *iq_param)
 int rdpa_iq_sys_get_cong_ctrl(void *iq_param)
 {
     int rc = BDMF_ERR_OK;
-#if defined(CONFIG_BCM_DSL_XRDP)
+#if defined(CONFIG_BCM_DSL_RDP)
+    bdmf_number threshold_num;
+#elif defined(CONFIG_BCM_DSL_XRDP)
     bdmf_boolean enable;
 #endif
 
     ((iq_param_t *)iq_param)->status = 0;
-#if defined(CONFIG_BCM_DSL_XRDP)
+#if defined(CONFIG_BCM_DSL_RDP)
+    rdpa_system_get(&system_obj);
+    rc = rdpa_system_ih_cong_threshold_get(system_obj, &threshold_num);
+    bdmf_put(system_obj);
+    if ((rc == BDMF_ERR_OK) && (threshold_num != 0))
+        ((iq_param_t *)iq_param)->status = 1;
+#elif defined(CONFIG_BCM_DSL_XRDP)
     rdpa_system_get(&system_obj);
     rc = rdpa_system_ingress_congestion_ctrl_get(system_obj, &enable);
     bdmf_put(system_obj);
     if ((rc == BDMF_ERR_OK) && (enable != 0))
         ((iq_param_t *)iq_param)->status = 1;
-#else
+#elif defined(CONFIG_BCM_PON_XRDP)
     ((iq_param_t *)iq_param)->status = 1;
 #endif
 
@@ -147,11 +167,7 @@ int rdpa_cmd_sys_ioctl(unsigned long arg)
     int rc = BDMF_ERR_OK;
     int copy2user=0;
 
-    if(copy_from_user(&sys, userSys_p, sizeof(rdpa_drv_ioctl_sys_t)))
-    {
-        pr_debug("%s:%d: copy_from_user failed", __FUNCTION__, __LINE__ );
-        return RDPA_DRV_ERROR;
-    }
+    copy_from_user(&sys, userSys_p, sizeof(rdpa_drv_ioctl_sys_t));
 
     CMD_SYS_LOG_DEBUG("RDPA SYS CMD(%d)", sys.cmd);
 
@@ -159,6 +175,16 @@ int rdpa_cmd_sys_ioctl(unsigned long arg)
 	
     switch(sys.cmd)
     {
+        case RDPA_IOCTL_SYS_CMD_WANTYPE_GET:
+        {
+            rdpa_wan_type wan_type = rdpa_wan_none;
+
+            get_rdpa_wan_type(sys.param.rdpa_if, &wan_type);
+            sys.param.wan_type = wan_type;
+            copy2user=1;
+            break;
+        }
+		
         case RDPA_IOCTL_SYS_CMD_IN_TPID_GET:
         {
             rdpa_system_cfg_t system_cfg;
@@ -261,7 +287,8 @@ int rdpa_cmd_sys_ioctl(unsigned long arg)
             bdmf_put(system_obj);
             break;
         }
-#if !(defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912))
+//#if defined(CONFIG_BCM_EPON)
+#if !(defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)) /* TBD_6813 */
         case RDPA_IOCTL_SYS_CMD_EPON_MODE_SET:
         {
             /* temporary. this will move to the rdpa_cmd_epon
@@ -286,6 +313,35 @@ int rdpa_cmd_sys_ioctl(unsigned long arg)
                 bdmf_put(system_obj);
             }
             sys.param.epon_mode = epon_mode;
+            copy2user=1;
+            break;
+        }
+
+        case RDPA_IOCTL_SYS_CMD_EPON_STATUS_GET:
+        {
+            bdmf_object_handle port_obj = NULL;
+            rdpa_port_dp_cfg_t port_cfg;
+            rdpa_if port = rdpa_wan_type_to_if(rdpa_wan_epon);
+
+            if (rdpa_port_get(port, &port_obj))
+            {
+                CMD_SYS_LOG_ERROR("WAN port is not initialized\n");
+                sys.param.epon_enable = 0;
+                break;
+            }
+            
+            if ((rc = rdpa_port_cfg_get(port_obj, &port_cfg)))
+            {
+                CMD_SYS_LOG_ERROR("Failed to get port configuration for WAN port\n");
+                bdmf_put(port_obj);
+                break;
+            }
+            else
+            {
+                sys.param.epon_enable = !port_cfg.ae_enable;
+                bdmf_put(port_obj);
+            }
+
             copy2user=1;
             break;
         }
@@ -360,11 +416,8 @@ int rdpa_cmd_sys_ioctl(unsigned long arg)
 
     if(copy2user)
     {
-        if((rc=copy_to_user((rdpa_drv_ioctl_sys_t *)arg, &sys,
-                sizeof(rdpa_drv_ioctl_sys_t))))
-        {
-            pr_debug("%s:%d: copy_to_user failed", __FUNCTION__, __LINE__ );
-        }
+        copy_to_user((rdpa_drv_ioctl_sys_t *)arg, &sys,
+                sizeof(rdpa_drv_ioctl_sys_t));
     }
 
     return rc;

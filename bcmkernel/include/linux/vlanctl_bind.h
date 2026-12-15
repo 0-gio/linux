@@ -79,6 +79,7 @@ typedef struct {
 typedef enum {
         VLANCTL_BIND_NOTIFY_TPID,       /* set interface tpid */
         VLANCTL_BIND_NOTIFY_VLAN,       /* set vlan object */
+        VLANCTL_BIND_NOTIFY_ROUTE_MAC,  /* route mac create and delete */
         VLANCTL_BIND_NOTIFY_VLAN_AGGREGATE,       /* set vlan aggregation */        
         VLANCTL_BIND_DROP_PRECEDENCE_SET,       /* rdpa_mw_drop_precedence_set */
 } vlanctl_bind_Notify_t;

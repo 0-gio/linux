@@ -35,7 +35,7 @@ int ag_drv_xport_xlmac_reg_dir_acc_data_write_set(uint32_t write_data)
 
 #ifdef VALIDATE_PARMS
 #endif
-    // coverity[result_independent_of_operands] : field 32bit long result in constant_expression_result
+
     reg_dir_acc_data_write = RU_FIELD_SET(0, XPORT_XLMAC_REG, DIR_ACC_DATA_WRITE, WRITE_DATA, reg_dir_acc_data_write, write_data);
 
     RU_REG_WRITE(0, XPORT_XLMAC_REG, DIR_ACC_DATA_WRITE, reg_dir_acc_data_write);
@@ -155,7 +155,7 @@ int ag_drv_xport_xlmac_reg_indir_acc_data_low_0_set(uint32_t data_low)
 
 #ifdef VALIDATE_PARMS
 #endif
-    // coverity[result_independent_of_operands] : field 32bit long result in constant_expression_result
+
     reg_indir_acc_data_low_0 = RU_FIELD_SET(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_LOW_0, DATA_LOW, reg_indir_acc_data_low_0, data_low);
 
     RU_REG_WRITE(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_LOW_0, reg_indir_acc_data_low_0);
@@ -188,7 +188,7 @@ int ag_drv_xport_xlmac_reg_indir_acc_data_high_0_set(uint32_t data_high)
 
 #ifdef VALIDATE_PARMS
 #endif
-    // coverity[result_independent_of_operands] : field 32bit long result in constant_expression_result
+
     reg_indir_acc_data_high_0 = RU_FIELD_SET(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_HIGH_0, DATA_HIGH, reg_indir_acc_data_high_0, data_high);
 
     RU_REG_WRITE(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_HIGH_0, reg_indir_acc_data_high_0);
@@ -275,7 +275,7 @@ int ag_drv_xport_xlmac_reg_indir_acc_data_low_1_set(uint32_t data_low)
 
 #ifdef VALIDATE_PARMS
 #endif
-    // coverity[result_independent_of_operands] : field 32bit long result in constant_expression_result
+
     reg_indir_acc_data_low_1 = RU_FIELD_SET(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_LOW_1, DATA_LOW, reg_indir_acc_data_low_1, data_low);
 
     RU_REG_WRITE(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_LOW_1, reg_indir_acc_data_low_1);
@@ -308,7 +308,7 @@ int ag_drv_xport_xlmac_reg_indir_acc_data_high_1_set(uint32_t data_high)
 
 #ifdef VALIDATE_PARMS
 #endif
-    // coverity[result_independent_of_operands] : field 32bit long result in constant_expression_result
+
     reg_indir_acc_data_high_1 = RU_FIELD_SET(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_HIGH_1, DATA_HIGH, reg_indir_acc_data_high_1, data_high);
 
     RU_REG_WRITE(0, XPORT_XLMAC_REG, INDIR_ACC_DATA_HIGH_1, reg_indir_acc_data_high_1);
@@ -589,7 +589,7 @@ int ag_drv_xport_xlmac_reg_port_3_rxerr_mask_get(uint32_t *rsv_err_mask)
     return 0;
 }
 
-int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_set(uint8_t dummy_xlmac_id, const xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl)
+int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_set(const xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl)
 {
     uint32_t reg_rmt_lpbk_cntrl=0;
 
@@ -625,7 +625,7 @@ int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_set(uint8_t dummy_xlmac_id, const xpor
     return 0;
 }
 
-int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_get(uint8_t dummy_xlmac_id, xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl)
+int ag_drv_xport_xlmac_reg_rmt_lpbk_cntrl_get(xport_xlmac_reg_rmt_lpbk_cntrl *rmt_lpbk_cntrl)
 {
     uint32_t reg_rmt_lpbk_cntrl=0;
 

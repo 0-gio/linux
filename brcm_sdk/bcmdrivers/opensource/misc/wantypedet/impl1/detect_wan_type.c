@@ -32,12 +32,11 @@ written consent.
 #include <linux/uaccess.h>
 #include <linux/of_device.h>
 #include <linux/miscdevice.h>
-#include <linux/slab.h> 
 #include "opticaldet.h"
+#include "pmd.h"
 #include "bcm_ioremap_shared.h"
  
-extern int try_wan_type_sensing(int signal_detect_required,
-    wan_type_auto_detect_result *result);
+extern int try_wan_type_sensing(pmd_calibration_parameters *calibration_parameters_from_json);
  
 void *g_gpon_rcvr_base = NULL;
 void *g_epon_top_base = NULL;
@@ -55,36 +54,25 @@ static int _file_release(struct inode *inode, struct file *file)
     return 0;
 }
 
+/* The frame size is larger than 1024 bytes [-Werror=frame-larger-than=] */
+static pmd_wan_type_auto_detect_settings pmd_wan_auto_detect = {0};
 static long _detect_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
-    int ret = 0;
-    wan_type_auto_detect_info *p_wan_auto_detect = NULL;
+    unsigned long detectVal = 0;
 
     switch (cmd)
     {
         case OPTICALDET_IOCTL_DETECT:
             {
-                p_wan_auto_detect = kmalloc(sizeof(wan_type_auto_detect_info), GFP_KERNEL);
-                if (!p_wan_auto_detect)
-                {
-                    printk(KERN_ERR "\nkmalloc failure.\n");
-                    ret = -1;
-                    goto exit;
-                }
-
-                ret = copy_from_user(p_wan_auto_detect, (void *)arg, sizeof(wan_type_auto_detect_info));
-                if (ret)
+                if (copy_from_user(&pmd_wan_auto_detect, (void *)arg, sizeof(pmd_wan_type_auto_detect_settings)))
                 {
                     printk(KERN_ERR "\nError in Optical WAN type auto-detection module - OPTICALDET_IOCTL_DETECT.\n");
-                    goto exit;
                 }
 
-                ret = try_wan_type_sensing(p_wan_auto_detect->signal_detect_required,
-                              &(p_wan_auto_detect->result));
-                if (ret)
-                {
-                    printk("%s: try_wan_type_sensing failed!\n", __FUNCTION__);
-                    goto exit;
+                if (pmd_wan_auto_detect.is_calibration_file_valid) {
+                    detectVal = try_wan_type_sensing(&(pmd_wan_auto_detect.calibration_parameters_from_json));
+                } else {
+                    detectVal = try_wan_type_sensing(NULL);
                 }
             }
             break;
@@ -93,18 +81,13 @@ static long _detect_ioctl(struct file *file, unsigned int cmd, unsigned long arg
             return -1;
     }
 
-    ret = copy_to_user((void*)arg, (void*)p_wan_auto_detect, sizeof(wan_type_auto_detect_info));
-    if (ret)
-    {
-        printk(KERN_ERR "%s: failed to copy data to user!\n", __FUNCTION__);
-        goto exit;
-    }
+    if (copy_to_user((void*)arg, (void*)&detectVal, sizeof(unsigned long)))
+	{
+	    printk(KERN_ERR "%s: failed copy data to user!\n", __FUNCTION__);
+		return -1;
+	}
 
-exit:
-    if (p_wan_auto_detect)
-        kfree(p_wan_auto_detect);
-
-    return ret;
+    return 0;
 }
 
 static const struct file_operations detect_file_ops =

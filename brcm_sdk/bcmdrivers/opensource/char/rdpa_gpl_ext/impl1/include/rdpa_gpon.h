@@ -32,8 +32,27 @@
 
 #include "bcm_ploam_api.h"
 #include "rdpa_types.h"
+#include "bcm_intr.h"
 #include "rdpa_gpon_cfg.h"
 #include <bcm_ploam_api.h>
+
+#define RDPA_IC_GPON_RX_IRQ   INTERRUPT_ID_WAN_GPON_RX   /**< GPON rx IRQ in IC */
+#define RDPA_IC_GPON_TX_IRQ   INTERRUPT_ID_WAN_GPON_TX   /**< GPON tx IRQ in IC */
+
+#if defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM96855)
+#define RDPA_IC_NGPON_RX_IRQ     INTERRUPT_ID_WAN_XGRX         /**< XGPON/NGPON rx IRQ in IC */
+#define RDPA_IC_NGPON_TX_1_IRQ   INTERRUPT_ID_WAN_XGTX_INTR1   /**< XGPON/NGPON tx IRQ #1 in IC */
+#define RDPA_IC_NGPON_TX_0_IRQ   INTERRUPT_ID_WAN_XGTX_INTR0   /**< XGPON/NGPON tx IRQ #0 in IC */
+#elif defined(CONFIG_BCM963158)
+#define RDPA_IC_NGPON_RX_IRQ     INTERRUPT_ID_WAN_XGRX         /**< XGPON/NGPON rx IRQ in IC */
+#define RDPA_IC_NGPON_TX_1_IRQ   INTERRUPT_ID_WAN_XGTX_INTR1   /**< XGPON/NGPON tx IRQ #1 in IC */
+#define RDPA_IC_NGPON_TX_0_IRQ   INTERRUPT_ID_WAN_XGTX_INTR0   /**< XGPON/NGPON tx IRQ #0 in IC */
+#else
+#define RDPA_IC_NGPON_RX_IRQ     0         
+#define RDPA_IC_NGPON_TX_1_IRQ   0   
+#define RDPA_IC_NGPON_TX_0_IRQ   0  
+#endif
+
 
 /** \defgroup xgpon xGPON Management
  * Objects in this group control xGPON-related configuration
@@ -81,7 +100,6 @@ typedef enum
     rdpa_indication_reboot_msg,                     /**< Reboot Message */
     rdpa_indication_save_o_state,
     rdpa_indication_save_act_dbg_ploam,
-    rdpa_indication_sa_ploam,
     rdpa_indication_none = 0xffff
 }rdpa_pon_indication;
 
@@ -263,8 +281,6 @@ typedef UINT32 PON_SAVE_O_STATE_VAL;
 
 typedef UINT32 PON_SAVE_ACT_DBG_PLOAM_VAL;
 
-typedef bdmf_boolean PON_SA_PLOAM_VAL;
-
 /* GPON Callback Indication */
 typedef union
 {
@@ -289,7 +305,6 @@ typedef union
     PON_REBOOT_PLOAM_FLAGS reboot_ploam_flags;                  /* reboot ploam flags */
     PON_SAVE_O_STATE_VAL o_state_val;
     PON_SAVE_ACT_DBG_PLOAM_VAL act_dbg_ploam_val;
-    PON_SA_PLOAM_VAL sa_ploam_val;
 } rdpa_callback_indication;
 
 /** PON-level counters.
@@ -299,10 +314,7 @@ typedef struct
 {
     uint32_t bip_errors;        /**< BIP error counter */
     uint32_t psbd_hec_errors;   /**< PSBd HEC error count */
-    uint32_t fs_hec_errors;     /**< FS HEC error count (HLEND)*/
-    uint32_t fs_fixed_hec_errors;     /**< FS fixed HEC error count (HLEND) */
-    uint32_t bwmap_hec_errors;        /**< BWMAP HEC error count */
-    uint32_t bwmap_fixed_hec_errors;  /**< BWMAP fixed HEC error count */
+    uint32_t xgtc_hec_errors;   /**< XGTC HEC error count */
     uint32_t xgem_key_errors;   /**< XGEM encryption key error count */
     uint32_t xgem_hec_errors;   /**< XGEM HEC error count */
     uint32_t fec_corrected_bits;/**< FEC corrected bits  */
@@ -317,8 +329,6 @@ typedef struct
     uint32_t rx_ploam;          /**< Total Rx PLOAM counter */
     uint32_t rx_profiles;       /**< Rx profile PLOAMs counter */
     uint32_t rx_ranging;        /**< Rx ranging PLOAMs counter */
-    uint32_t rx_ranging_in_o5;  /**< Rx ranging PLOAMs in O5 counter */
-    uint32_t rx_ranging_adj;    /**< Rx ranging adjustment PLOAMs counter (GPON) */
     uint32_t rx_deactivate;     /**< Rx deactivate PLOAMs counter */
     uint32_t rx_disable;        /**< Rx disable PLOAMs counter */
     uint32_t rx_reg_req;        /**< Rx registration request PLOAM counter */
@@ -335,10 +345,8 @@ typedef struct
     uint32_t tx_sleep_request;  /**< Tx sleep request PLOAM counter */
     uint32_t fec_errors;        /**< obsolete, duplicates fec_uncorr_cw*/
     uint32_t hec_errors;        /**< obsolete, duplicates psbd_hec_errors*/
-    uint32_t del_pass_pkt_counter; /**< XGEM packets with non zero PLI before Port-ID filtering */
 
     uint32_t success_act;       /**< successful activations counter*/
-    uint32_t rogue_onu_counter; /**< rogue onu event counter */
 } rdpa_gpon_stat_t;
 
 /** ONU serial number.
@@ -360,7 +368,6 @@ typedef struct
 /** Send PLOAM type */
 typedef enum
 {
-    gpon_ploam_type_poll, /**< Dying Gasp */
     gpon_ploam_type_dgasp, /**< Dying Gasp */
     gpon_ploam_type_pee, /**< PEE */
     gpon_ploam_type_pst, /**< PST */
@@ -411,9 +418,6 @@ typedef enum
 /** GPON MAC Operational Mode */
 typedef enum 
 {
-    rdpa_stack_mode_hsp_50g,          /**< ITU-  G.9804.2 HSP 50G */
-    rdpa_stack_mode_hsp_25g,          /**< ITU-  G.9804.2 HSP 25G */
-    rdpa_stack_mode_hsp_12_5g,        /**< ITU-  G.9804.2 HSP 12.5G */
     rdpa_stack_mode_xgpon,            /**< ITU-T G.987 XGPON */
     rdpa_stack_mode_ngpon2_10g,       /**< ITU-T G.989 NGPON2 10Gbps US */
     rdpa_stack_mode_ngpon2_2_5g,      /**< ITU-T G.989 NGPON2 10Gbps DS - 2.5Gbps US */
@@ -437,6 +441,8 @@ typedef enum
     rdpa_gpon_flow_type_omci        /**< OMCI Flow */
 } rdpa_gpon_flow_type;
 
+
+void _ploam_isr_callback(void);
 
 /** GEM flow DS configuration.
  * Underlying type for rdpa_gpon_gem_ds_cfg_t aggregate

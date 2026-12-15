@@ -18,7 +18,9 @@
 #include <avm/enh/reboot_status.h>
 #include <avm/tffs/tffs.h>
 #include <avm/compat/proc_fs.h>
+#ifdef CONFIG_MACH_PUMA7
 #include <linux/env.h>
+#endif
 #include "local.h"
 
 #ifdef CONFIG_SYSCTL
@@ -153,10 +155,7 @@ static int avm_urlader_getenv_proc(struct ctl_table *ctl, int write,
 	return avm_urlader_sysctl_environ(ctl, false, buffer, lenp, ppos);
 }
 
-/**
- */
-#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || \
-	defined(CONFIG_MACH_PUMA7)
+#ifdef CONFIG_MACH_PUMA7
 static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer, size_t *lenp,
 				  loff_t *ppos)
 {
@@ -205,7 +204,7 @@ static int avm_urlader_get_config(struct ctl_table *ctl, int write, void *buffer
 	}
 	return -EFAULT;
 }
-#endif /*--- #if defined(CONFIG_ARCH_PUMA5)  || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3)---*/
+#endif /* CONFIG_MACH_PUMA7 */
 
 static int __legacy_env_cache_update(struct ctl_table *ctl)
 {
@@ -230,9 +229,6 @@ static int __legacy_env_cache_update(struct ctl_table *ctl)
 
 		id  = nametbl[i].id;
 		var = nametbl[i].Name;
-
-		if (!id)
-			break;
 
 		result = avm_urlader_getenv_by_id(id, val, sizeof(val));
 		if (result) {
@@ -281,9 +277,6 @@ static int avm_urlader_count_environ(void)
 		const char *name = TFFS_Name_Table[i].Name;
 		unsigned int id  = TFFS_Name_Table[i].id;
 
-		if (!id)
-			break;
-
 		if (*name && !avm_urlader_env_hidden_id(id))
 			cnt++;
 	}
@@ -304,8 +297,6 @@ static struct ctl_table_header *register_urlader_environ_sysctl(void)
 		const char *name = TFFS_Name_Table[i].Name;
 		unsigned long id  = TFFS_Name_Table[i].id;
 
-		if (!id)
-			break;
 		if (!*name || avm_urlader_env_hidden_id(id))
 			continue;
 
@@ -359,9 +350,8 @@ static int avm_urlader_setenv_sysctl(struct ctl_table *ctl, int write, void *buf
 	}
 
 	tmp_buf[*lenp] = '\0';
-	if (tmp_buf[*lenp - 1] == '\n') {
+	if (*lenp && tmp_buf[*lenp - 1] == '\n')
 		tmp_buf[*lenp - 1] = '\0';
-	}
 
 	*ppos = *lenp;
 
@@ -461,8 +451,7 @@ struct ctl_table urlader_sysctl_tbl[] = {
 	  .maxlen	= URLADER_ENV_VALUE_MAX,
 	  .mode		= 0644,
 	  .proc_handler = &avm_urlader_reset_status_proc },
-#if defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_GEN3) || \
-	defined(CONFIG_MACH_PUMA7)
+#ifdef CONFIG_MACH_PUMA7
 	{
 	  .procname	= "config",
 	  .data		= NULL,

@@ -48,7 +48,7 @@
 #define LPORT_LAST_EGPHY_PORT 3
 #define LPORT_FIRST_RGMII_PORT 4
 #define LPORT_IS_SERDES_PORT(mux) (mux >= PORT_SGMII && mux <= PORT_XFI)
-#define LPORT_IS_XFI_PORT(mux) (mux == PORT_XFI)
+#define LPORT_IS_XFI_PORT(mux) (mux >= PORT_SFI && mux <= PORT_XFI)
 
 /* TSC_CLK = 644MHz = 1.553ns, TS_CLK = 250MHz = 4ns
  * ts_tsts_adjust = 2.5 TSC_CLK period + One TS_CLK period = 2.5 * 1.553 + 4 = 7.88
@@ -73,7 +73,12 @@ typedef enum
 {
     PORT_UNAVAIL = 0,
     PORT_SGMII,
+    PORT_SGMII_AN_IEEE_CL37,
+    PORT_SGMII_AN_USER_CL37,
+    PORT_SGMII_AN_SLAVE,
+    PORT_SGMII_AN_MASTER,
     PORT_HSGMII,
+    PORT_SFI,
     PORT_XFI,
     PORT_GPHY,
     PORT_RGMII

@@ -90,9 +90,9 @@ written consent.
 #define PMB_ADDR_MPM		(14 | PMB_BUS_MPM << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MPM		1
 
-#define PMB_BUS_RDPPLL		0
-#define PMB_ADDR_RDPPLL		(15 | PMB_BUS_RDPPLL << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_RDPPLL	0
+#define PMB_BUS_XRDPPLL		0
+#define PMB_ADDR_XRDPPLL	(15 | PMB_BUS_XRDPPLL << PMB_BUS_ID_SHIFT)
+#define PMB_ZONES_XRDPPLL	0
 
 #define PMB_BUS_PERIPH_ARS	0
 #define PMB_ADDR_PERIPH_ARS	(16 | PMB_BUS_PERIPH_ARS << PMB_BUS_ID_SHIFT)
@@ -208,7 +208,7 @@ static const struct bpcm_device bpcm_devs[] = {
         { "pcie0",             PMB_ADDR_PCIE0,             PMB_ZONES_PCIE0             },
         { "eth",               PMB_ADDR_ETH,               PMB_ZONES_ETH               },
         { "mpm",               PMB_ADDR_MPM,               PMB_ZONES_MPM               },
-        { "xrdp_pll",          PMB_ADDR_RDPPLL,            PMB_ZONES_RDPPLL            },
+        { "xrdp_pll",          PMB_ADDR_XRDPPLL,           PMB_ZONES_XRDPPLL           },
         { "biu_pll",           PMB_ADDR_BIU_PLL,           PMB_ZONES_BIU_PLL           },
         { "biu",               PMB_ADDR_BIU_BPCM,          PMB_ZONES_BIU_BPCM          },
         { "orion_cpu0",        PMB_ADDR_ORION_CPU0,        PMB_ZONES_ORION_CPU0        },

@@ -30,7 +30,7 @@ written consent.
 #ifndef PMC_PCIE_H
 #define PMC_PCIE_H
 
-int pmc_pcie_power_up(int unit, int is_dual_lane);
-int pmc_pcie_power_down(int unit, int is_dual_lane);
+void pmc_pcie_power_up(int unit, int is_dual_lane);
+void pmc_pcie_power_down(int unit, int is_dual_lane);
 
 #endif

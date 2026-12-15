@@ -59,6 +59,10 @@ ENTRY(_start)
 
 	.align	4
 	.literal_position
+.Lstartup:
+	.word	_startup
+
+	.align	4
 _SetupOCD:
 	/*
 	 * Initialize WB, WS, and clear PS.EXCM (to allow loop instructions).
@@ -95,12 +99,12 @@ _SetupMMU:
 1:
 #endif
 #endif
+	.end	no-absolute-literals
 
-	movi	a0, _startup
+	l32r	a0, .Lstartup
 	jx	a0
 
 ENDPROC(_start)
-	.end	no-absolute-literals
 
 	__REF
 	.literal_position
@@ -193,7 +197,7 @@ ENTRY(_startup)
 	movi	a1, start_info
 	l32i	a1, a1, 0
 
-	movi	a2, PS_WOE_MASK | LOCKLEVEL
+	movi	a2, (1 << PS_WOE_BIT) | LOCKLEVEL
 					# WOE=1, INTLEVEL=LOCKLEVEL, UM=0
 	wsr	a2, ps			# (enable reg-windows; progmode stack)
 	rsync
@@ -212,7 +216,7 @@ ENTRY(_startup)
 	 *
 	 * The linker script used to build the Linux kernel image
 	 * creates a table located at __boot_reloc_table_start
-	 * that contains the information what data needs to be unpacked.
+	 * that contans the information what data needs to be unpacked.
 	 *
 	 * Uses a2-a7.
 	 */
@@ -222,7 +226,7 @@ ENTRY(_startup)
 
 1:	beq	a2, a3, 3f	# no more entries?
 	l32i	a4, a2, 0	# start destination (in RAM)
-	l32i	a5, a2, 4	# end destination (in RAM)
+	l32i	a5, a2, 4	# end desination (in RAM)
 	l32i	a6, a2, 8	# start source (in ROM)
 	addi	a2, a2, 12	# next entry
 	beq	a4, a5, 1b	# skip, empty entry
@@ -259,13 +263,6 @@ ENTRY(_startup)
 	isync
 	___invalidate_icache_all a2 a3
 	isync
-
-#ifdef CONFIG_XIP_KERNEL
-	/* Setup bootstrap CPU stack in XIP kernel */
-
-	movi	a1, start_info
-	l32i	a1, a1, 0
-#endif
 
 	movi	a6, 0
 	xsr	a6, excsave1
@@ -362,10 +359,10 @@ ENDPROC(cpu_restart)
  * DATA section
  */
 
-	__REFDATA
-	.align  4
+        .section ".data.init.refok"
+        .align  4
 ENTRY(start_info)
-	.long	init_thread_union + KERNEL_STACK_SIZE
+        .long   init_thread_union + KERNEL_STACK_SIZE
 
 /*
  * BSS section

@@ -7,12 +7,9 @@
         "SI32173_ISI_LQC",              \
         "SI32182_ISI_CB",               \
         "SI32192_ISI_CB",               \
-        "SI32291_ISI_UB",               \
-        "SI32295_ISI_UB",               \
         "SI32280_ISI_CB",               \
         "SI32281_ISI_CB",               \
         "SI32284_ISI_CB",               \
-        "SI32284_ISI_CB_WB",            \
         "SI32267"
 
 #define SLICSLAC_LIST_ZSI_NOFXO         \
@@ -44,14 +41,9 @@
         "SI32282_CB",                   \
         "SI32184_CB",                   \
         "SI32286_CB",                   \
-        "SI32287_CB_8FXS",              \
-        "SI32260_FB_8FXS",              \
-        "SI32287_16FXS",                \
         "SI32260",                      \
         "Si32260_LCUB",                 \
-        "Si32260_LCQC",                 \
-        "SI32293_UB",                   \
-        "SI32297_UB"
+        "Si32260_LCQC"
 
 #define SLICSLAC_LIST_COMMON_FXO        \
         SLICSLAC_LIST_COMMON_NOFXO,     \

@@ -99,9 +99,8 @@ x86_profiling_special_enable(enum _simple_profile_enable_mode on,
 	if ((on == sp_enable_on) || (on == sp_enable_wrap)) {
 		for_each_online_cpu(cpu) {
 			event = per_cpu(pmu_ev, cpu);
-			if (event == NULL) {
+			if (!event)
 				continue;
-			}
 
 			event->pending_disable = 0;
 			smp_mb();
@@ -110,9 +109,8 @@ x86_profiling_special_enable(enum _simple_profile_enable_mode on,
 	} else {
 		for_each_online_cpu(cpu) {
 			event = per_cpu(pmu_ev, cpu);
-			if (event == NULL) {
+			if (!event)
 				continue;
-			}
 
 			event->pending_disable = 1;
 			smp_mb();
@@ -172,14 +170,12 @@ static int nmi_profiler_init(int cpu)
 	result = 0;
 
 	/* is it already setup and enabled? */
-	if (event && event->state > PERF_EVENT_STATE_OFF) {
+	if (event && event->state > PERF_EVENT_STATE_OFF)
 		goto err_out;
-	}
 
 	/* it is setup but not enabled */
-	if (event != NULL) {
+	if (event)
 		goto err_out;
-	}
 
 	hw_attr = &per_cpu(pmu_attr, cpu);
 	hw_attr->type = PERF_TYPE_HARDWARE;

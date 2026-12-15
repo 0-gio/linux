@@ -83,9 +83,9 @@ static int port_vlan_sw_mux(enetx_port_t *tx_port, pNBuff_t pNBuff, enetx_port_t
 
 static int port_vlan_sw_demux(enetx_port_t *sw, int rx_port, FkBuff_t *fkb, enetx_port_t **out_port)
 {
-    int vlan_id = 0; /* XXX: get vlan_id from fkb. Note that it will break if vlan id is bigger than MUX_PORTS */
+    int vlan_id = 0; /* XXX: get vlan_id from fkb */
     
-    if (unlikely(vlan_id >= MUX_PORTS))
+    if (unlikely(vlan_id > sw->s.demux_count))
         return -1;
 
     /* XXX: strip vlan tag */

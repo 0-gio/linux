@@ -41,6 +41,7 @@
 #include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/bcm_log.h>
+#include "bcmenet.h"
 #include "bcmtypes.h"
 #include "bcmnet.h"
 #include "rdpa_types.h"
@@ -78,12 +79,130 @@
 #define CMD_FILTER_LOG_DEBUG(fmt, arg...) BCM_LOG_DEBUG(fmt, arg...)
 #endif
 
-int rdpa_iq_filter_add(void *iq_param);
-int rdpa_iq_filter_rem(void *iq_param);
 
 /*******************************************************************************/
 /* global routines                                                             */
 /*******************************************************************************/
+
+/*******************************************************************************
+ *
+ * Function: rdpa_cmd_filter_ioctl
+ *
+ * IOCTL interface to the RDPA FILTER API.
+ *
+ *******************************************************************************/
+int rdpa_cmd_filter_ioctl(unsigned long arg)
+{
+    rdpa_drv_ioctl_filter_t *userFilter_p = (rdpa_drv_ioctl_filter_t *)arg;
+    rdpa_drv_ioctl_filter_t filter;
+    rdpa_filter_tpid_vals_t tpid_curr_vals = { };
+    bdmf_object_handle filter_obj = NULL;
+    int rc = BDMF_ERR_OK;
+
+    copy_from_user(&filter, userFilter_p, sizeof(rdpa_drv_ioctl_filter_t));
+    CMD_FILTER_LOG_DEBUG("RDPA FILTER CMD(%d)", filter.cmd);
+
+    bdmf_lock();
+    rc = rdpa_filter_get( &filter_obj );
+
+    if (rc)
+    {
+        bdmf_unlock();
+        return rc;
+    }
+
+    switch(filter.cmd)
+    {
+        case RDPA_IOCTL_FILTER_CMD_ADD_ENTRY: 
+        {
+            rdpa_ports ports = filter.param.key.ports;
+            while (1)
+            {
+                rdpa_if port_idx = rdpa_port_get_next(&ports);
+                bdmf_object_handle port_obj;
+
+                if (port_idx == rdpa_if_none)
+                    break;
+
+                rc = rdpa_port_get(port_idx, &port_obj);
+                if (rc)
+                {
+                    CMD_FILTER_LOG_DEBUG("Attemp to add filter '%u' for port '%d' failed, port not found\n",
+                        filter.param.key.filter, port_idx);
+                    continue;
+                }
+                rc = rdpa_port_ingress_filter_set(port_obj, filter.param.key.filter, &filter.param.ctrl);
+                CMD_FILTER_LOG_DEBUG("Adding filter '%u' for port '%d', rc=%d\n",
+                    filter.param.key.filter, port_idx, rc);
+                bdmf_put(port_obj);
+                if (rc)
+                    break;
+            }
+            break;
+        }
+
+        case RDPA_IOCTL_FILTER_CMD_GLOBAL_CFG: 
+        {
+            rc = rdpa_filter_global_cfg_set(filter_obj, &filter.param.global_cfg);
+            break;
+        }
+
+        case RDPA_IOCTL_FILTER_CMD_ETYPE_UDEF_CFG: 
+        {            
+            rc = rdpa_filter_etype_udef_set(filter_obj, filter.param.udef_inx, filter.param.udef_val);
+            break;
+        }
+
+        case RDPA_IOCTL_FILTER_CMD_TPID_VALS_CFG: 
+        {
+            /* Change only the related value, read modify write */
+            rc = rdpa_filter_tpid_vals_get(filter_obj, &tpid_curr_vals);
+            if (rc)
+            {
+                /* If was not configured before configure with the default dont care value */
+                tpid_curr_vals.val_ds = 0xffff;
+                tpid_curr_vals.val_us = 0xffff;
+            }
+
+            /* US direction = 1 */
+            if (filter.param.tpid_direction)
+                filter.param.tpid_vals.val_ds = tpid_curr_vals.val_ds;
+            else
+                filter.param.tpid_vals.val_us = tpid_curr_vals.val_us;
+
+            rc = rdpa_filter_tpid_vals_set(filter_obj, &filter.param.tpid_vals);
+            break;
+        }
+
+        case RDPA_IOCTL_FILTER_CMD_OUI_CFG: 
+        {
+            rc = rdpa_filter_oui_val_set(filter_obj, &filter.param.oui_val_key, filter.param.oui_val);
+            break;
+        }
+
+        case RDPA_IOCTL_FILTER_CMD_GET_STAT: 
+        {
+            rc = rdpa_filter_stats_get(filter_obj, &filter.param.stats_params, &filter.param.stats_val);
+            if (!rc)
+            {
+                copy_to_user((rdpa_drv_ioctl_filter_t *)arg, &filter, sizeof(rdpa_drv_ioctl_filter_t));
+            }
+            break;
+        }
+
+        default:
+            CMD_FILTER_LOG_ERROR("Invalid IOCTL cmd %d", filter.cmd);
+            rc = RDPA_DRV_ERROR;
+    }
+
+    bdmf_put(filter_obj);
+    if (rc) {
+        CMD_FILTER_LOG_ERROR("rdpa_cmd_filter_ioctl() OUT: FAILED: rc(%d)", rc);
+    }
+    bdmf_unlock();
+
+    return rc;
+}
 
 #if (defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE))
 static int rdpa_iq_filter_get_idx(iq_param_t *iq_param)
@@ -121,28 +240,11 @@ static int rdpa_iq_filter_get_idx(iq_param_t *iq_param)
     }
     else if (((key_mask ^ (IQ_KEY_MASK_IP_PROTO | IQ_KEY_MASK_DST_PORT)) == 0) &&
         ((key_data->l4_dst_port == 67) || (key_data->l4_dst_port == 68) ||
-         (key_data->l4_dst_port == 546) || (key_data->l4_dst_port == 547)) &&
-        (key_data->ip_proto == IPPROTO_UDP))
+         (key_data->l4_dst_port == 546) || (key_data->l4_dst_port == 547)))
     {
-        /* DHCP, ip_proto must be UDP */
+        /* DHCP */
         filter_idx = RDPA_FILTER_DHCP;
     }
-#if defined(XRDP_RGEN6)
-    else if (((key_mask ^ (IQ_KEY_MASK_IP_PROTO | IQ_KEY_MASK_DST_PORT)) == 0) &&
-        (key_data->l4_dst_port == 53) && 
-        ((key_data->ip_proto == IPPROTO_UDP) || (key_data->ip_proto == IPPROTO_TCP)))
-    {
-        /* DNS, dst_port=53, ip_proto could be UDP or TCP */
-        filter_idx = RDPA_FILTER_DNS;
-    }    
-    else if (((key_mask ^ (IQ_KEY_MASK_IP_PROTO | IQ_KEY_MASK_SRC_PORT)) == 0) &&
-        (key_data->l4_src_port == 53) && 
-        ((key_data->ip_proto == IPPROTO_UDP) || (key_data->ip_proto == IPPROTO_TCP)))
-    {
-        /* DNS, src_port=53, ip_proto could be UDP or TCP */
-        filter_idx = RDPA_FILTER_DNS;
-    }
-#endif
     else
         return -EINVAL;
 
@@ -152,9 +254,9 @@ static int rdpa_iq_filter_get_idx(iq_param_t *iq_param)
 int rdpa_iq_filter_add(void *iq_param)
 {
     iq_action_t *action = &((iq_param_t *)iq_param)->action;
-    bdmf_object_handle port_obj = NULL;
+    bdmf_object_handle port_obj;
     rdpa_filter_ctrl_t filter_ctrl;
-    int filter_idx, rc;
+    int i, filter_idx, rc;
 
     filter_idx = rdpa_iq_filter_get_idx((iq_param_t *)iq_param);
     if (filter_idx < 0)
@@ -167,19 +269,26 @@ int rdpa_iq_filter_add(void *iq_param)
         filter_ctrl.action = rdpa_forward_action_drop;
 
     /* the current implementation will add the filter on all the WAN/LAN port */
-    while ((port_obj = bdmf_get_next(rdpa_port_drv(), port_obj, NULL)))
+    for (i = rdpa_if_first; i <= rdpa_if_lan_max; i++)
     {
+        rc = rdpa_port_get(i, &port_obj);
+        if (!rc)
+        {
             rc = rdpa_port_ingress_filter_set(port_obj, filter_idx, &filter_ctrl);
-            CMD_FILTER_LOG_DEBUG("Adding filter '%u', rc=%d\n", filter_idx, rc);
+            CMD_FILTER_LOG_DEBUG("Adding filter '%u' for port '%d', rc=%d\n",
+                filter_idx, i, rc);
+            bdmf_put(port_obj);
+        }
     }
+
     return 0;
 }
 
 int rdpa_iq_filter_rem(void *iq_param)
 {
-    bdmf_object_handle port_obj = NULL;
+    bdmf_object_handle port_obj;
     rdpa_filter_ctrl_t filter_ctrl;
-    int filter_idx, rc;
+    int i, filter_idx, rc;
 
     filter_idx = rdpa_iq_filter_get_idx((iq_param_t *)iq_param);
     if (filter_idx < 0)
@@ -188,11 +297,18 @@ int rdpa_iq_filter_rem(void *iq_param)
     filter_ctrl.enabled = FALSE;
 
     /* the current implementation will configure the filter on all the WAN/LAN port */
-    while ((port_obj = bdmf_get_next(rdpa_port_drv(), port_obj, NULL)))
+    for (i = rdpa_if_first; i <= rdpa_if_lan_max; i++)
     {
-        rc = rdpa_port_ingress_filter_set(port_obj, filter_idx, &filter_ctrl);
-        CMD_FILTER_LOG_DEBUG("Adding filter '%u', rc=%d\n", filter_idx, rc);
+        rc = rdpa_port_get(i, &port_obj);
+        if (!rc)
+        {
+            rc = rdpa_port_ingress_filter_set(port_obj, filter_idx, &filter_ctrl);
+            CMD_FILTER_LOG_DEBUG("Adding filter '%u' for port '%d', rc=%d\n",
+                filter_idx, i, rc);
+            bdmf_put(port_obj);
+        }
     }
+
     return 0;
 }
 #endif

@@ -11,15 +11,15 @@
 #include <linux/module.h>
 #include <avm/rte/avm_fiq.h>
 #include <asm/spinlock.h>
-#include <asm/mach_avm.h>
+#include <avm/enh/cycles.h>
 #include <avm/rte/avm_crash_handling.h>
+#include <avm/rte/rte_work.h>
 
 #define firq_is_avm_rte()                           (is_cpu_mode_fiq() || in_avm_wdt_handling())
 #define firq_is_avm_rte_restricted_mem_access()     (is_cpu_mode_fiq())
 #define firq_spin_lock_init(_lock)                  spin_lock_init(_lock)
 #define firq_raw_spin_lock_init(_rlock)             raw_spin_lock_init(_rlock)
-
-extern unsigned int panic_oops_on_fiq;
+#define firq_trigger_linux_ipi(_cpu, _obj)          rte_trigger_linux_ipi(_cpu, _obj)
 
 /**
  * Achtung! für alle folgenden Funktionen gilt, das sie mit der jeweiligen Instanz
@@ -337,69 +337,6 @@ static inline void firq_stop_critical_timings(void)
 		stop_critical_timings();
 }
 
-/**
- * bestimmte Linuxfunktionalitaeten vom FASTIRQ aus triggern
- */
-struct _firq_to_linux_ipi {
-	enum  _firq_to_linux_ipi_func_type {
-		wake_up_type = 0,
-		schedule_work_type,
-		schedule_delayed_work_type,
-		queue_work_on_type,
-		tasklet_hi_schedule_type,
-		try_module_get_type,
-		module_put_type,
-		panic_type,
-		call_type,
-		wake_up_state_type,
-		max_ipi_type
-	} ipi_func_type;
-	union  _firq_to_linux_ipi_params {
-		struct _firq_wake_up_param {
-			wait_queue_head_t *q;
-			unsigned int mode;
-			int nr_exclusive;
-			void *key;
-		} wake_up_param;
-		struct _firq_schedule_work_param {
-			struct work_struct *work;
-		} schedule_work_param;
-		struct _firq_schedule_delayed_work_param {
-			struct delayed_work *dwork;
-			unsigned long delay;
-		} schedule_delayed_work_param;
-		struct _firq_queue_work_on_param {
-			int cpu;
-			struct workqueue_struct *wq;
-			struct work_struct *work;
-		} queue_work_on_param;
-		struct _firq_tasklet_hi_schedule_param {
-			struct tasklet_struct *t;
-		} tasklet_hi_schedule_param;
-		struct _firq_module_param {
-			struct module *module;
-		} module_param;
-		struct _panic_param {
-			const char *debugstr;
-		} panic_param;
-		struct _call_param {
-			void (*func)(void *func_param);
-			void *func_param;
-		} call_param;
-		struct _firq_wake_up_state_param {
-			struct task_struct *tsk;
-			unsigned int state;
-		} wake_up_state_param;
-	} u;
-	unsigned long cycle;
-	unsigned long ts_jiffies;
-	unsigned long ret_ip;
-};
-
-/**
- */
-extern int firq_trigger_linux_ipi(int cpu, struct _firq_to_linux_ipi *obj);
-
 /*--- #define TEST_FASTIRQ_IPI ---*/
 
 /**
@@ -409,7 +346,7 @@ extern int firq_trigger_linux_ipi(int cpu, struct _firq_to_linux_ipi *obj);
 static inline void __firq_wake_up(wait_queue_head_t *q, unsigned int mode,
 				    int nr_exclusive, void *key)
 {
-	struct _firq_to_linux_ipi params;
+	struct _rte_to_linux_ipi params;
 
 #if !defined(TEST_FASTIRQ_IPI)
 	if (!firq_is_avm_rte()) {
@@ -420,22 +357,22 @@ static inline void __firq_wake_up(wait_queue_head_t *q, unsigned int mode,
 	unsigned long flags;
 
 	firq_local_irq_save(flags);
-	pr_err("[%s](%p)\n", __func__, q);
+	pr_err("[%s](%px)\n", __func__, q);
 #endif
 	params.ipi_func_type                 = wake_up_type;
 	params.u.wake_up_param.q             = q;
 	params.u.wake_up_param.mode          = mode;
 	params.u.wake_up_param.nr_exclusive  = nr_exclusive;
 	params.u.wake_up_param.key           = key;
-	firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
+	rte_trigger_linux_ipi(raw_smp_processor_id(), &params);
 #if defined(TEST_FASTIRQ_IPI)
 	firq_local_irq_restore(flags);
 #endif/*--- #if defined(TEST_FASTIRQ_IP) ---*/
 }
 
-#define firq_wake_up(x)			__firq_wake_up(x, TASK_NORMAL, 1, NULL)
-#define firq_wake_up_nr(x, nr)	__firq_wake_up(x, TASK_NORMAL, nr, NULL)
-#define firq_wake_up_all(x)		__firq_wake_up(x, TASK_NORMAL, 0, NULL)
+#define firq_wake_up(x)                      __firq_wake_up(x, TASK_NORMAL, 1, NULL)
+#define firq_wake_up_nr(x, nr)               __firq_wake_up(x, TASK_NORMAL, nr, NULL)
+#define firq_wake_up_all(x)                  __firq_wake_up(x, TASK_NORMAL, 0, NULL)
 
 #define firq_wake_up_interruptible(x)        __firq_wake_up(x, TASK_INTERRUPTIBLE, 1, NULL)
 #define firq_wake_up_interruptible_nr(x, nr) __firq_wake_up(x, TASK_INTERRUPTIBLE, nr, NULL)
@@ -447,15 +384,7 @@ static inline void __firq_wake_up(wait_queue_head_t *q, unsigned int mode,
  */
 static inline bool firq_schedule_work(struct work_struct *work)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte())
-		return schedule_work(work);
-
-	params.ipi_func_type               = schedule_work_type;
-	params.u.schedule_work_param.work  = work;
-	firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
-	return true;
+	return _rte_schedule_work(work);
 }
 
 /**
@@ -464,19 +393,7 @@ static inline bool firq_schedule_work(struct work_struct *work)
 static inline bool firq_queue_work_on(int cpu, struct workqueue_struct *wq,
 					struct work_struct *work)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte())
-		return queue_work_on(cpu, wq, work);
-
-	params.ipi_func_type               = queue_work_on_type;
-	params.u.queue_work_on_param.cpu   = cpu;
-	params.u.queue_work_on_param.wq    = wq;
-	params.u.queue_work_on_param.work  = work;
-	if (cpu >= nr_cpu_ids || !cpu_online(cpu))
-		cpu = raw_smp_processor_id();
-	firq_trigger_linux_ipi(cpu, &params);
-	return true;
+	return _rte_queue_work_on(cpu, wq, work);
 }
 
 /**
@@ -486,16 +403,7 @@ static inline bool firq_queue_work_on(int cpu, struct workqueue_struct *wq,
  */
 static inline bool firq_schedule_delayed_work(struct delayed_work *dwork, unsigned long delay)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte())
-		return schedule_delayed_work(dwork, delay);
-
-	params.ipi_func_type                       = schedule_delayed_work_type;
-	params.u.schedule_delayed_work_param.dwork = dwork;
-	params.u.schedule_delayed_work_param.delay = delay;
-	firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
-	return true;
+	return _rte_schedule_delayed_work(dwork, delay);
 }
 
 /**
@@ -503,16 +411,7 @@ static inline bool firq_schedule_delayed_work(struct delayed_work *dwork, unsign
  */
 static inline bool firq_try_module_get(struct module *module)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte())
-		return try_module_get(module);
-
-	params.ipi_func_type         = try_module_get_type;
-	params.u.module_param.module = module;
-	/*--- gleiche CPU wie firq_module_put() um Nebenlaeufigkeiten zu verhindern! ---*/
-	firq_trigger_linux_ipi(cpumask_first(cpu_online_mask), &params);
-	return true;
+	return _rte_try_module_get(module);
 }
 
 /**
@@ -520,16 +419,7 @@ static inline bool firq_try_module_get(struct module *module)
  */
 static inline void firq_module_put(struct module *module)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte()) {
-		module_put(module);
-		return;
-	}
-	params.ipi_func_type         = module_put_type;
-	params.u.module_param.module = module;
-	/*--- gleiche CPU wie firq_module_put() um Nebenlaeufigkeiten zu verhindern! ---*/
-	firq_trigger_linux_ipi(cpumask_first(cpu_online_mask), &params);
+	_rte_module_put(module);
 }
 
 /**
@@ -539,16 +429,7 @@ static inline void firq_module_put(struct module *module)
  */
 static inline void firq_tasklet_hi_schedule(struct tasklet_struct *t)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte())
-		tasklet_hi_schedule(t);
-
-	if ((t->state & (1 << TASKLET_STATE_SCHED)) == 0) {
-		params.ipi_func_type                 = tasklet_hi_schedule_type;
-		params.u.tasklet_hi_schedule_param.t = t;
-		firq_trigger_linux_ipi(raw_smp_processor_id(), &params);
-	}
+	_rte_tasklet_hi_schedule(t);
 }
 
 /**
@@ -558,20 +439,7 @@ static inline void firq_tasklet_hi_schedule(struct tasklet_struct *t)
  */
 static inline void firq_panic(const char *debugstr)
 {
-	struct _firq_to_linux_ipi params;
-	int cpu;
-
-	if (!firq_is_avm_rte()) {
-		panic("%s\n", debugstr);
-		return;
-	}
-	params.ipi_func_type          = panic_type;
-	params.u.panic_param.debugstr = debugstr;
-	for_each_online_cpu(cpu) {
-		firq_trigger_linux_ipi(cpu, &params);  /* trigger other cpus and hold on irq */
-	}
-	for (;;)
-		;
+	_rte_panic(debugstr);
 }
 
 /**
@@ -579,59 +447,21 @@ static inline void firq_panic(const char *debugstr)
  */
 static inline void firq_call(int cpu, void (*call_func)(void *func_param), void *func_param)
 {
-	struct _firq_to_linux_ipi params;
-
-	params.ipi_func_type           = call_type;
-	params.u.call_param.func       = call_func;
-	params.u.call_param.func_param = func_param;
-	if (cpu >= nr_cpu_ids || !cpu_online(cpu))
-		cpu = raw_smp_processor_id();
-	firq_trigger_linux_ipi(cpu, &params);
+	_rte_call(cpu, call_func, func_param);
 }
 
 /**
  */
 static inline int firq_wake_up_state(struct task_struct *p, unsigned int state)
 {
-	struct _firq_to_linux_ipi params;
-
-	if (!firq_is_avm_rte())
-		return wake_up_state(p, state);
-
-	params.ipi_func_type               = wake_up_state_type;
-	params.u.wake_up_state_param.tsk   = p;
-	params.u.wake_up_state_param.state = state;
-	get_task_struct(p);
-	if (firq_trigger_linux_ipi(raw_smp_processor_id(), &params)) {
-		put_task_struct(p);
-		return false;
-	}
-	return true;
-}
-
-/**
- */
-static inline int firq_wake_up_process(struct task_struct *p)
-{
-	return firq_wake_up_state(p, TASK_NORMAL);
+	return _rte_wake_up_state(p, state);
 }
 
 /**
  */
 static inline void firq_up(struct semaphore *sem)
 {
-	unsigned long flags;
-	struct task_struct *waiter = NULL;
-
-	firq_raw_spin_lock_irqsave(&sem->lock, flags);
-	if (likely(list_empty(&sem->wait_list)))
-		sem->count++;
-	else
-		waiter = __rte_sem_partial_wake(sem);
-	firq_raw_spin_unlock_irqrestore(&sem->lock, flags);
-
-	if (waiter)
-		firq_wake_up_process(waiter);
+	return _rte_up(sem);
 }
 
 /**
@@ -646,6 +476,9 @@ static inline void firq_up(struct semaphore *sem)
  *	0 timeout
  *
  */
-int firq_to_linux_sync_ipi(int timeout);
+static inline int firq_to_linux_sync_ipi(int timeout)
+{
+	return rte_to_linux_sync_ipi(timeout);
+}
 
 #endif // #ifndef _AVM_FIQ_OS_H_

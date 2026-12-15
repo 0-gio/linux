@@ -1,9 +1,9 @@
 obj-$(CONFIG_BCM_RESET_BUTTON) += reset_button.o
-ccflags-y += -Werror -Wfatal-errors
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -Werror -Wfatal-errors
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
 
 ifneq ($(strip $(CONFIG_BCM_WLAN)),)
-    ccflags-y += -DWIRELESS
+    EXTRA_CFLAGS += -DWIRELESS
 endif
  
 clean:

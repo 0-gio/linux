@@ -48,5 +48,11 @@ void unregister_simple_dma_device(struct device *dev);
 
 ssize_t time_to_ascii(time64_t local_time, char *buf, int len);
 
+#if BITS_PER_LONG == 64
+#define div64_ul_rem(a, b, r) div64_u64_rem((a), (b), (u64 *)(r))
+#else
+#define div64_ul_rem(a, b, r) div_u64_rem((a), (b), (u32 *)(r))
+#endif
+
 #define _AVM_HELPERS_H_
 #endif /* _AVM_HELPERS_H */

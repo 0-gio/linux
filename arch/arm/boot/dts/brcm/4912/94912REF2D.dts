@@ -35,9 +35,7 @@
 };
 
 &nand {
-	pinctrl-0 = <&nand_data_pins &nand_ctrl_pins &nand_wp_b_pin_25>;
-	/delete-property/ brcm,wp-not-connected;
-	status = "okay";
+	write-protect = <1>;
 };
 
 #if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
@@ -73,76 +71,68 @@
 };
 
 &mdio {
-    /* Port PHY mapping:
-            port_gphy0 <----> phy_gphy0
-            port_gphy1 <----> phy_gphy1
-            port_gphy2 <----> phy_gphy2
-            port_gphy3 <----> phy_gphy3
-            port_xgphy <----> phy_serdes0   - phy_cascade0
-            port_sgmii1 <---> phy_serdes1   
-     */
-	phy_gphy0 {
+	phy1:1 {
 		status = "okay";
 	};
 
-	phy_gphy1 {
+	phy2:2 {
 		status = "okay";
 	};
 
-	phy_gphy2 {
+	phy3:3 {
 		status = "okay";
 	};
 
-	phy_gphy3 {
+	phy4:4 {
 		status = "okay";
 	};
 
-	phy_rgmii {
+	phy_rgmii: rgmii {
 		status = "disabled";
 	};
 
-	phy_cascade0 {
+	phy_cascade0:9 {
 		status = "okay";
 	};
 
-	phy_serdes0 {
+	phy_serdes0:6 {
 		phy-handle = <&phy_cascade0>;
 		status = "okay";
 	};
 
-	phy_serdes1 {
+	phy_serdes1:7 {
 		status = "okay";
 	};
 };
 
 &switch0 {
 	ports {
-		port_gphy0 {
+		port0@0 {
 			network-leds = <&led0 &led1>;
 			status = "okay";
 		};
 
-		port_gphy1 {
+		port1@1 {
 			network-leds = <&led2 &led3>;
 			status = "okay";
 		};
 
-		port_gphy2 {
+		port2@2 {
 			network-leds = <&led4 &led5>;
 			status = "okay";
 		};
 
-		port_gphy3 {
+		port3@3 {
 			network-leds = <&led6 &led7>;
 			status = "okay";
 		};
 
-		port_xgphy {
+		port5@5 {
 			status = "okay";
 			network-leds = <&led11 &led12 &led13>;
 		};
 
-		port_sgmii1 {
+		port6@6 {
 			status = "okay";
 			network-leds = <&led14 &led15 &led16>;
 		};
@@ -150,7 +140,7 @@
 };
 &hsspi {
 	status = "okay";
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&hs_spim_ss_1_b_pin_20>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";

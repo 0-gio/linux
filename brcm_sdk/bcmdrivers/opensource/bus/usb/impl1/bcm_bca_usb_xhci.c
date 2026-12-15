@@ -40,9 +40,6 @@ written consent.
 #include <linux/bug.h>
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,20,0))
-#include <linux/dma-map-ops.h>
-#endif
 
 #include <pmc_usb.h>
 #include <board.h>
@@ -53,22 +50,14 @@ written consent.
 #define XHCI_REFCLKPER_MASK 	0xffc00000
 #define XHCI_REFCLKPER_125ms 	0x0a000000
 
-#define USB_XHCI_GBL_GFLADJ 0x530
-#define REFCLK_LPM_SEL  (1<<23)
-
 #define USB_XHCI_GBL_GUCTL4 0x534
 #define CSR_TIMEOUT_VAL  0xefff 
 
 struct bcm_bca_xhci_data {
     struct platform_device *pdev;
     struct platform_device *xhci;
+    struct property_entry lpm_cap;
 };
-
-extern bool usb_enable;
-extern bool usb3_enable;
-
-int __init bcmbca_usb_xhci_drv_reg(void);
-void bcmbca_usb_xhci_drv_unreg(void);
 
 static void erdy_nump_bypass(void __iomem *base_addr)
 {
@@ -114,27 +103,8 @@ static int bcm_bca_usb_xhci_probe(struct platform_device *pdev)
     int ret;
     struct bcm_bca_xhci_data *bca_pdata = NULL;
     struct resource *res;
+    bool coherency_enable = false;
     void __iomem *xhci_ecira_base = NULL;
-
-    static const struct property_entry properties[] = {
-        PROPERTY_ENTRY_BOOL("usb3-lpm-capable"),
-        { }
-    };
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(4, 20, 0))
-
-    static const struct software_node usb_software_node = {
-        .properties = properties,
-    };
-#endif
-
-    if (!usb_enable)
-        return 0;
-
-    /* when EHCI & OHCI companion controllers are present and usb3 is disabled
-     * no need to register xhci
-     */ 
-    if(!of_property_read_bool(pdev->dev.of_node, "xhci-no-companion") && !usb3_enable)
-        return 0;
 
     bca_pdata = devm_kzalloc(&pdev->dev, sizeof(*bca_pdata), GFP_KERNEL);
     if (!bca_pdata)
@@ -143,6 +113,8 @@ static int bcm_bca_usb_xhci_probe(struct platform_device *pdev)
         goto error;
     }
 
+    bca_pdata->lpm_cap.name = "usb3-lpm-capable";
+    
     platform_set_drvdata(pdev, bca_pdata);
 
     bca_pdata->pdev = pdev;
@@ -159,7 +131,6 @@ static int bcm_bca_usb_xhci_probe(struct platform_device *pdev)
     {
         volatile void __iomem *xhci_gbl;
         uint32_t *regaddr;
-        uint32_t regval;
 
         xhci_gbl = devm_ioremap_resource(&pdev->dev, res);
         if (IS_ERR((void*)xhci_gbl))
@@ -169,12 +140,17 @@ static int bcm_bca_usb_xhci_probe(struct platform_device *pdev)
            goto error;
         }
 
-        if(!usb3_enable) {
-            regaddr = (uint32_t *)(xhci_gbl + USB_XHCI_GBL_GFLADJ);
+#if (CONFIG_BRCM_CHIP_REV == 0x4912A0) || (CONFIG_BRCM_CHIP_REV == 0x63146A0)
+        {
+            uint32_t regval;
+            /*set the ref clk to 125us */
+            regaddr = (uint32_t *)(xhci_gbl + USB_XHCI_GBL_GUCTL);
             regval = *regaddr;
-            regval &= ~REFCLK_LPM_SEL;
+            regval &= ~XHCI_REFCLKPER_MASK;
+            regval |= XHCI_REFCLKPER_125ms;
             *regaddr = regval;
         }
+#endif
 
         /* adjust csr timeout to be shorted than ubus timeout */
         regaddr = (uint32_t *)(xhci_gbl + USB_XHCI_GBL_GUCTL4);
@@ -192,17 +168,14 @@ static int bcm_bca_usb_xhci_probe(struct platform_device *pdev)
     platform_device_add_resources(bca_pdata->xhci, pdev->resource, pdev->num_resources);
     
     if(of_property_read_bool(pdev->dev.of_node, "usb3-lpm-capable"))
-    {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
-        platform_device_add_properties(bca_pdata->xhci, properties);
-#else
-        device_add_software_node(&bca_pdata->xhci->dev, &usb_software_node);
+        platform_device_add_properties(bca_pdata->xhci, &bca_pdata->lpm_cap);
+
+#if defined(CONFIG_BCM_GLB_COHERENCY) 
+    if (of_property_read_bool(pdev->dev.of_node, "coherency_enable"))
+        coherency_enable = true;
 #endif
-    }
-
+    arch_setup_dma_ops(&bca_pdata->xhci->dev, 0,0, NULL, coherency_enable);
     dma_coerce_mask_and_coherent(&bca_pdata->xhci->dev, DMA_BIT_MASK(32));
-
-    bca_pdata->xhci->dev.parent = &pdev->dev;
 
     if (platform_device_add(bca_pdata->xhci))
     {
@@ -253,26 +226,11 @@ error:
     return ret;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
 static int bcm_bca_usb_xhci_remove(struct platform_device *pdev)
-#else
-static void bcm_bca_usb_xhci_remove(struct platform_device *pdev)
-#endif
 {
     struct bcm_bca_xhci_data *bca_pdata = platform_get_drvdata(pdev);
-
-    if(bca_pdata) 
-    {
-        platform_device_del(bca_pdata->xhci);
-        platform_set_drvdata(pdev, NULL);
-        devm_kfree(&pdev->dev, bca_pdata);
-    }
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
+    platform_device_unregister(bca_pdata->xhci);
     return 0;
-#else
-    return;
-#endif
 }
 
 static struct platform_driver bcm_bca_usb_xhci_driver = {
@@ -284,16 +242,13 @@ static struct platform_driver bcm_bca_usb_xhci_driver = {
     .remove = bcm_bca_usb_xhci_remove,
 };
 
-int __init bcmbca_usb_xhci_drv_reg(void)
+static int __init bcmbca_usb_xhci_drv_reg(void)
 {
 	return platform_driver_register(&bcm_bca_usb_xhci_driver);
 }
 
-void bcmbca_usb_xhci_drv_unreg(void)
-{
-    platform_driver_unregister(&bcm_bca_usb_xhci_driver);
-}
+device_initcall(bcmbca_usb_xhci_drv_reg);
 
 MODULE_AUTHOR("Samyon Furman (samyon.furman@broadcom.com)");
-MODULE_DESCRIPTION("Broadcom BCA USB XHCI Driver");
+MODULE_DESCRIPTION("Broadcom BCA USB EHCI Driver");
 MODULE_LICENSE("GPL v2");

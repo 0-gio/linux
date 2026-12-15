@@ -4,42 +4,32 @@ endif
 BRCMDRIVERS_DIR_RELATIVE = brcm_sdk/bcmdrivers
 
 #saves  from copying files to linux-*/include/*
-LINUXINCLUDE += -I$(BRCMDRIVERS_DIR_RELATIVE)/opensource/include/bcm963xx/ -I$(BRCMDRIVERS_DIR_RELATIVE)/broadcom/include/bcm963xx
+LINUXINCLUDE += -I$(BRCMDRIVERS_DIR_RELATIVE)/opensource/include/bcm963xx/
 export LINUXINCLUDE
 
-ifneq ($(strip $(CONFIG_BCM_HEATMAP)),)
-export HEATMAP_CFLAGS := -fsanitize=address --param=asan-instrumentation-with-call-threshold=0 \
-  --param asan-stack=0 --param asan-instrument-allocas=0 --param asan-globals=0 -Wframe-larger-than=3072
-endif
 
 ifdef BCM_KF # defined(CONFIG_BCM_KF_MISC_MAKEFILE)
 # Read in config
 -include include/config/auto.conf
 export HPATH 	:= $(TOPDIR)/include
 export CONFIG_SYSTEM := linux
-brcmdrivers-y	:= $(BRCMDRIVERS_DIR_RELATIVE)/ bcmkernel/
-
 ifeq ($(strip $(CONFIG_BRCM_IKOS)),$(strip $(CONFIG_BRCM_QEMU)))
-checkmore := 1
-endif
-
-ifneq ($(strip $(CONFIG_BCM_QEMU_SIM)),)
-checkmore := 1
-endif
-
-ifneq ($(checkmore),)
+brcmdrivers-y	:= $(INC_BRCMBOARDPARMS_PATH)/$(BRCM_BOARD)/ $(BRCMDRIVERS_DIR_RELATIVE)/ $(INC_UTILS_PATH)/  $(INC_FLASH_PATH)/ bcmkernel/
 # Other chip specific compilations
 ifneq ($(findstring _$(strip $(CONFIG_BCM_ENET))_,_m_y_),)
 brcmdrivers-y += $(BRCMDRIVERS_DIR_RELATIVE)/opensource/phy/
 endif
-ifneq ($(findstring _$(strip $(BRCM_CHIP))_,_6858_63138_63148_4908_63158_6856_63146_4912_6813_6855_6888_6837_68880_68375_68850_),)
-ifneq "$(wildcard $(RDP_PROJECT_DIR_RELATIVE)/target )" ""
-brcmdrivers-y += $(RDP_PROJECT_DIR_RELATIVE)/target/bdmf/ $(RDP_PROJECT_DIR_RELATIVE)/target/rdpa/ $(RDP_PROJECT_DIR_RELATIVE)/target/rdpa_gpl/ $(RDP_PROJECT_DIR_RELATIVE)/target/rdpa_user/
+ifneq ($(findstring _$(strip $(BRCM_CHIP))_,_6858_63138_63148_4908_63158_6846_6856_6878_63146_4912_6855_6813_),)
+ifneq "$(wildcard $(PROJECT_DIR)/target )" ""
+brcmdrivers-y += $(PROJECT_DIR)/target/bdmf/ $(PROJECT_DIR)/target/rdpa/ $(PROJECT_DIR)/target/rdpa_gpl/ $(PROJECT_DIR)/target/rdpa_user/
 endif
 ifneq ($(RDP_PROJECT2),)
 brcmdrivers-y += $(subst FC,PRV,$(PROJECT_DIR))/target/rdpa/
 endif
 endif
+brcmdrivers-y += $(SHARED_DIR)/opensource/drivers/
+else
+brcmdrivers-y	:= $(BRCMDRIVERS_DIR_RELATIVE)/ $(INC_UTILS_PATH)/ bcmkernel/
 endif
 
 LINUXINCLUDE  += -I$(srctree)/bcmkernel/include
@@ -50,7 +40,7 @@ USERINCLUDE  += -I$(srctree)/bcmkernel/include/uapi
 ifeq ($(strip $(CONFIG_BCM_WLCSM_DEBUG)),y)
 CFLAGS_MODULE += -g -DWLCSM_DEBUG
 CFLAGS_KERNEL += -g
-CFLAGS_MODULE +=  -I$(BRCMDRIVERS_DIR)/opensource/char/bcm_knvram/impl1/include -DWL_DEFAULT_NUM_SSID=$(BRCM_DEFAULT_NUM_MBSS) -include wlcsm_linux.h
+CFLAGS_MODULE +=  -I$(BRCMDRIVERS_DIR)/broadcom/char/wlcsm_ext/impl1/include -DWL_DEFAULT_NUM_SSID=$(BRCM_DEFAULT_NUM_MBSS) -include wlcsm_linux.h
 endif
 
 ifneq ($(CONFIG_BRIDGE),)
@@ -64,24 +54,23 @@ endif
 ifeq ($(KBUILD_VERBOSE),1)
 $(info * bcmdrivers-y = $(brcmdrivers-y))
 $(info * bcmdrivers-m = $(brcmdrivers-m))
+$(info * INC_BRCMBOARDPARMS_PATH = $(INC_BRCMBOARDPARMS_PATH))
 $(info * BRCM_BOARD = $(BRCM_BOARD))
 $(info * BRCMDRIVERS_DIR = $(BRCMDRIVERS_DIR))
+$(info * INC_FLASH_PATH = $(INC_FLASH_PATH))
 endif
 BRCMDRIVERS	:= $(brcmdrivers-y)
 endif # BCM_KF # CONFIG_BCM_KF_MISC_MAKEFILE
 
+ext=o
+ifeq ("$(VERSION)$(PATCHLEVEL)","419")
 ext=a
-
+endif 
 
 brcmdrv-dirs        := $(patsubst %/,%,$(filter %/, \
                     $(brcmdrivers-y) $(brcmdrivers-m)))
 
 vmlinux-dirs += $(brcmdrv-dirs)
-ifeq ("$(VERSION)","5")
-build-dirs += $(brcmdrv-dirs)
-endif
-
-export ARCH_DRIVERS += $(brcmdrivers-y) $(brcmdrivers-m)
 
 
 brcmdriver-dirs := $(patsubst %/,%,$(filter %/, \
@@ -91,15 +80,9 @@ vmlinux-alldirs +=  $(sort $(brcmdriver-dirs) $(patsubst %/,%,$(filter %/, \
                      $(brcmdrivers-n) $(brcmdrivers-))))
 brcmdrivers-y   := $(patsubst %/, %/built-in.$(ext), $(brcmdrivers-y))
 
-subdir-modorder += $(addsuffix /modules.order, $(brcmdrv-dirs))
 
-
-ifeq ("$(VERSION)$(PATCHLEVEL)","515")
 KBUILD_VMLINUX_MAIN += $(brcmdrivers-y)
 export KBUILD_VMLINUX_MAIN
-KBUILD_VMLINUX_OBJS += $(brcmdrivers-y)
-export KBUILD_VMLINUX_OBJS
-endif
 
 PHONY += $(brcmdriver-dirs)
 
@@ -145,17 +128,13 @@ LDFLAGS_vmlinux += -z max-page-size=0x8000 -Map vmlinux.map
 
 #$(clean-dirs): | prepare_bcm_driver
 
-ifeq ($(shell test "$(VERSION)$(PATCHLEVEL)" -ge "515"; echo $$?),0)
-clean-dirs += $(brcmdriver-dirs)
-endif
-
 
 export RCS_FIND_IGNORE := $(subst .git,.git -o -name '*prebuilt*',$(RCS_FIND_IGNORE))
 
 clean: bcmdrivers_clean clean_brcm
 
 clean_brcm:
-	rm -f vmlinux.map
+	-rm vmlinux.map
 	find $(BUILD_DIR)/kernel/dts \
 		\( -name '*.dtb' -o -name '*.dtb.S' \
 		-o -name '.*.tmp' -o -name '.*.cmd'  \
@@ -169,35 +148,28 @@ bcmdrivers_clean:
 	       -o -name '.*.d' -o -name '.*.tmp' -o -name '*.mod.c' \
 	       -o -name '*.symtypes' -o -name 'modules.order' \
 	       -o -name modules.builtin -o -name '.tmp_*.o.*' \
-	       -o -name '*.mod' \
 	       -o -name '*.gcno' \) -type f -print | xargs rm -f
-
-
-bcmlinks_clean: clean
 	@echo Cleaning bcmlinks
 	$(Q)$(MAKE) -C $(BRCMDRIVERS_DIR) cleanlinks
 
-
+# Here, '-u' option in $(HEADER_INSTALL) doesn't work because the dst file is always
+# removed by kernel_headers_install first. So, add '--preserve=timestamps'.
 bcmkernel_headers_install:
 	@echo Install bcmkernel/include/uapi headers
-	$(INSTALL_HEADERS_WITH_CP) $(BUILD_DIR)/bcmkernel/include/uapi/linux/*.h  $(INSTALL_HDR_PATH)/include/linux/
-	$(INSTALL_HEADERS_WITH_CP) $(BUILD_DIR)/bcmkernel/include/uapi/linux/netfilter/*.h  $(INSTALL_HDR_PATH)/include/linux/netfilter/
-	$(INSTALL_HEADERS_WITH_CP) $(BUILD_DIR)/bcmkernel/include/uapi/linux/netfilter_bridge/*.h  $(INSTALL_HDR_PATH)/include/linux/netfilter_bridge/
-
+	$(HEADER_INSTALL) --preserve=timestamps $(BUILD_DIR)/kernel/bcmkernel/include/uapi/linux/*.h  $(INSTALL_HDR_PATH)/include/linux/
+	$(HEADER_INSTALL) --preserve=timestamps $(BUILD_DIR)/kernel/bcmkernel/include/uapi/linux/netfilter/*.h  $(INSTALL_HDR_PATH)/include/linux/netfilter/
+	$(HEADER_INSTALL) --preserve=timestamps $(BUILD_DIR)/kernel/bcmkernel/include/uapi/linux/netfilter_bridge/*.h  $(INSTALL_HDR_PATH)/include/linux/netfilter_bridge/
 
 ifeq ($(strip $(CONFIG_ARM)),y)
 # always use LINUX_START_ADDR defined in bcm_mem_reserve.h
-ifeq ($(CONFIG_BCM963178),y)
+ifeq ($(CONFIG_OPTEE),y)
 KERNEL_TEXT_OFFSET := 0x02008000
 else
-ifeq ($(CONFIG_OPTEE),y)
-KERNEL_TEXT_OFFSET := 0x01008000
-else
-KERNEL_TEXT_OFFSET := 0x00108000
-endif
+KERNEL_TEXT_OFFSET := 0x02008000
 endif
 
 textofs-$(CONFIG_ARCH_MULTI_V7) := $(KERNEL_TEXT_OFFSET)
+textofs-$(CONFIG_ARCH_BCM947XXX) := $(KERNEL_TEXT_OFFSET)
 textofs-$(CONFIG_ARCH_BCM63XX) := $(KERNEL_TEXT_OFFSET)
 
 # The byte offset of the kernel image in RAM from the start of RAM.
@@ -207,10 +179,11 @@ export TEXT_OFFSET
 endif
 
 # Add custom CFLAGS or compiler warning switches here
-ifneq ($(strip $(CONFIG_BCM_CPEROUTER)),)
-KBUILD_CFLAGS += -DBCA_HNDROUTER -DBCA_CPEROUTER
-# Required by sys/src/dhd/config/dhd_router.mk
-export BCM_EXTFDIMAGE_PATH
+ifneq ($(strip $(BCA_HNDROUTER)),)
+KBUILD_CFLAGS += -DBCA_HNDROUTER
+endif
+ifneq ($(strip $(BCA_CPEROUTER)),)
+KBUILD_CFLAGS += -DBCA_CPEROUTER
 endif
 
 #
@@ -224,10 +197,5 @@ endif
 # Ignored warnings
 KBUILD_CFLAGS   += -Wno-array-bounds \
 		   -Wno-maybe-uninitialized
-ifeq ($(strip $(BRCM_DRIVER_WIRELESS)), )
-ifeq ("$(VERSION)$(PATCHLEVEL)","419")
-KBUILD_CFLAGS   += -Wtype-limits
-endif
-endif
 
 

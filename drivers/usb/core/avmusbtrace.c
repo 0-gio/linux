@@ -62,7 +62,7 @@ struct pcap_usb_hdr_189 {
 void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int status) {
 	struct pcap_usb_hdr_189 *usb_hdr;
 	struct sk_buff *skb;
-	struct timespec64 tv;
+	struct timeval tv;
 	int ant_dir;
 
 	if (urb->setup_packet && (USB_TYPE_VENDOR == (USB_TYPE_MASK & urb->setup_packet[0]))) {
@@ -74,8 +74,8 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		return;
 	}
 
-	ktime_get_real_ts64 (&tv);
-	skb->tstamp = timespec64_to_ktime (tv);
+	do_gettimeofday (&tv);
+	skb->tstamp = ktime_set (tv.tv_sec, tv.tv_usec * NSEC_PER_USEC);
 	usb_hdr = (struct pcap_usb_hdr_189 *) skb_put(skb, sizeof(*usb_hdr));
 
 	usb_hdr->id = (unsigned long)urb;
@@ -87,7 +87,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 	usb_hdr->flag_setup = '-';
 	usb_hdr->flag_data = usb_urb_dir_in(urb)? '<': '>';
 	usb_hdr->ts_sec = tv.tv_sec;
-	usb_hdr->ts_usec = tv.tv_nsec / 1000;
+	usb_hdr->ts_usec = tv.tv_usec;
 	usb_hdr->status = status;
 
 	memset(&usb_hdr->setup, 0, sizeof (usb_hdr->setup));

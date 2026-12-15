@@ -32,30 +32,50 @@ Boston, MA 02111-1307, USA.
 #include <linux/sizes.h>
 #include <asm/pgtable.h>
 #include <asm/system_misc.h>
+#include <bcm_map_part.h>
 #include <board.h>
 #include <bcm_rsvmem.h>
 #include "pmc_core_api.h"
+#if !defined(CONFIG_BCM94908)
 #include <bcm_ubus4.h>
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0))
-#include <linux/panic_notifier.h>
 #endif
+#include <bcm_pinmux.h>
 
-#if defined(CONFIG_BCM_BOOTSTATE)
-#include <bcm_bootstate.h>
-#endif
-
-#if defined(CONFIG_BCM_GLB_COHERENCY)
-extern void bcm_coherency_init(void);
-#endif
 extern void check_if_rootfs_is_set(char *cmdline);
 extern void check_if_ikosboot(char *cmdline);
 extern int bcm_early_scan_dt(unsigned long node, const char *uname, int depth, void *data);
-#ifdef CONFIG_BCM_STRAP
-extern int __init init_strap_register(void);
-#endif
 
-static struct notifier_block restart_handler_struct;
+#ifdef CONFIG_OF
+
+static int __init bcm_create_reserved_memory_mapping(void)
+{
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+    int i;
+    void* virt;
+    uint32_t size;
+    phys_addr_t phys;
+
+    for(i = 0; i < rsvd_mem_cnt; i++ ) {
+        phys = reserve_mem[i].phys_addr;
+        virt = phys_to_virt(phys);
+        reserve_mem[i].virt_addr = virt;
+
+        if (reserve_mem[i].mapped == 0) {
+            size = reserve_mem[i].size;
+            create_pgd_mapping(&init_mm, phys, (unsigned long)virt, size,  __pgprot(PROT_NORMAL_NC));
+            printk("creating mapping for reserved memory phys %pa virt 0x%p size 0x%08x for %s\n", &phys, virt, (uint32_t)size, reserve_mem[i].name);
+        } else {
+            /* kernel mapped as cached memory already */
+            printk("Do not need to create mapping for reserved memory phys "
+                   "%pa virt 0x%p size 0x%08x for %s\n", &reserve_mem[i].phys_addr, virt,
+                   reserve_mem[i].size, reserve_mem[i].name);
+        }
+    }
+#endif
+    return 0;
+}
+
+#endif
 
 static void bcm_sys_restart(enum reboot_mode reboot_mode, const char *cmd)
 {
@@ -64,95 +84,69 @@ static void bcm_sys_restart(enum reboot_mode reboot_mode, const char *cmd)
 #endif
 }
 
-static int _reset_restart_handler(struct notifier_block *nb,
-    unsigned long reboot_mode, void *data)
+#if defined(CONFIG_BCM_GLB_COHERENCY)
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
+/* Before kernel has CCI port control for ARMv8 support, we need 
+   this function to enable snoop. This can be done in CFE but then
+   we can't control it with CONFIG option.
+*/
+static void cci_coherent_enable(void) 
 {
-    bcm_sys_restart(reboot_mode, data);
-    return NOTIFY_DONE;
+    /* enable snoop in the cpu cluster interface */
+    CCI500->si[SLAVEINTF_CPU_CLUSTER].snoop_ctrl |= SNOOP_CTRL_ENABLE_SNOOP;
+    while (readl_relaxed(&CCI500->status) & STATUS_CHANGE_PENDING)
+        ;
+
+    printk("CCI hardware cache coherency enabled\n");
+
+    return;
 }
-
-#if defined(CONFIG_BCM_BOOTSTATE)
-static int reboot_handler(struct notifier_block *self, unsigned long val, void*data)
+#elif defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856)
+static void cci_coherent_enable(void)
 {
-    /*
-     * Do not overwrite the BCM_BOOT_REASON_ACTIVATE reason.
-     */
-    if((bcmbca_get_boot_reason() & BCM_BOOT_REASON_ACTIVATE) == 0)
-    {
-        bcmbca_set_boot_reason(BCM_BOOT_REASON_REBOOT);
-    }
-    return NOTIFY_DONE;
+    /*config XRDP for CCI */
+    CCI400->si[3].snoop_ctrl |= SNOOP_CTRL_ENABLE_SNOOP;
+
+    printk("CCI hardware cache coherency enabled\n");
+
+    return;
 }
-
-static struct notifier_block reboot_notifier = {
-     .notifier_call = reboot_handler,
-};
-
-static int panic_handler(struct notifier_block *this, unsigned long event, void *ptr)
-{
-    uint32_t previous = bcmbca_get_boot_reason();
-
-    /*
-     * 1, Do not overwrite the BCM_BOOT_REASON_ACTIVATE reason.
-     * 2, Do not set BCM_BOOT_REASON_PANIC before phase BCM_BOOT_PHASE_LINUX_RUN.
-     *    This is for uboot auto fall back feature.
-     * 3, Do not set BCM_BOOT_REASON_PANIC if triggered by watchdog pretimeout_panic.
-     *    This will keep the boot reason of BCM_BOOT_REASON_WATCHDOG
-     */
-    if(((previous & BCM_BOOT_REASON_ACTIVATE) == 0) &&
-        ((previous & BCM_BOOT_PHASE_MASK) == BCM_BOOT_PHASE_LINUX_RUN) &&
-        (strstr((char *)ptr, "watchdog pretimeout") == NULL))
-    {
-#if defined(CONFIG_BCM96XXX_WDT)
-        /* If wdt is about to timeout, then this means the panic has been manually
-         * triggered by the WDT driver. In this case we want to keep the original
-         * reset reason of WDT timeout, so we dont overwrite it with PANIC reason
-         */
-        if(!bcmbca_wd_timeout_pending())
 #endif
-            bcmbca_set_boot_reason(BCM_BOOT_REASON_PANIC);
-    }
-    return NOTIFY_DONE;
-}
-
-static struct notifier_block panic_notifier = {
-    .notifier_call = panic_handler,
-};
 #endif
 
 static int __init bcm_arch_early_init(void)
 {
-    memset(&restart_handler_struct, '\0', sizeof(restart_handler_struct));
-    restart_handler_struct.notifier_call = _reset_restart_handler;
-    restart_handler_struct.priority = 255;
-    register_restart_handler(&restart_handler_struct);
-
-#if defined(CONFIG_BCM_BOOTSTATE)
-    register_reboot_notifier(&reboot_notifier);
-    atomic_notifier_chain_register(&panic_notifier_list, &panic_notifier);
-#endif
-
+    /* replace with PSCI in future release */
+    arm_pm_restart = bcm_sys_restart;
 
     memset((void*)bcm_get_blparms(), 0x0, bcm_get_blparms_size());
 #ifdef CONFIG_OF
+    memset(reserve_mem, 0x0, sizeof(reserve_mem_t)*TOTAL_RESERVE_MEM_NUM);
     of_scan_flat_dt(bcm_early_scan_dt, NULL);
-#ifdef CONFIG_BCM_STRAP
-    init_strap_register();
-#endif
+
+    bcm_create_reserved_memory_mapping();
 #endif
     check_if_rootfs_is_set(boot_command_line);
     check_if_ikosboot(boot_command_line);
 
-#if defined(CONFIG_BCM_GLB_COHERENCY)
-    bcm_coherency_init();
+#if defined(CONFIG_BCM_GLB_COHERENCY) && (defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM96858) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813))
+    cci_coherent_enable();
 #endif
 
     /* 68360 arch should be modified after PMC support!!! */
 #if !defined(CONFIG_BRCM_IKOS)
     kerSysEarlyFlashInit();
+    kerSysFlashInit();
 
+#ifndef CONFIG_DT_SUPPORT_ONLY
+    bcm_init_pinmux();
 #endif
 
+#if !defined(CONFIG_BCM94908)
+    ubus_master_port_init();
+#endif
+
+#endif
     return 0;
 }
 

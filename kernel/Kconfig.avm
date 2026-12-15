@@ -42,24 +42,21 @@ config OF_AVM_DT_ENV
 	  device tree. This option may only be enabled if the environment is passed via
 	  the device tree. (e.g. 4080)
 
-config HAVE_NO_AVM_GPIO
-	bool "don't use AVM proprietary gpio config functions"
-	default y
-
 config AVM_WP
 	bool "AVM Watchpoint Handler"
 	default n
 	help
 	  Simple interface to configure ARM watchpoints
 
+config HAVE_NO_AVM_GPIO
+	bool
+
 config GPIOLIB_AVM_EXTENSION
 	bool
 
-config AVM_WAR_FIT_PHYS_OFS
-        hex "WAR FIT PHYS OFS"
-        default 0xc0000000
-        help
-         Simple workaround to adjust FIT addresses. Try not to use this.
+source "kernel/rte/Kconfig"
+
+endif # AVM_KERNEL
 
 config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
 	int "Ask AVM ISDN-stack (ubik2) to bind itself to the given CPU"
@@ -70,7 +67,3 @@ config PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU
 	  range maximum specified here is one too big, due to kconfig
 	  constraints, and must not be given here as value for
 	  PLATFORM_WANTS_UBIK2_ISDNSTACK_ON_CPU.
-
-source "kernel/rte/Kconfig"
-
-endif # AVM_KERNEL

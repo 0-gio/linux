@@ -79,9 +79,7 @@ prog_seq_tbl PMD_setup_50_10p3125_VCO[] = {
 }; 
 //Figure 24 PMD Setup 50MHz, 9.375GHz VCO
 prog_seq_tbl PMD_setup_50_9p375_VCO[] = {
-  {"PLL_CTRL_9",                 0x1,  0xd0b9, 0x0001, 0x0000}, // mmb_resetb[0] = 0x0
   {"PLL_CTRL_3",                 0x1,  0xd0b3, 0xf800, 0xd000},  //div[15:11] = 0x1a
-  {"PLL_CTRL_9",                 0x1,  0xd0b9, 0x0001, 0x0001}, // i_pll_frac_mode, mmd_resetb [2:0] = 0x3
   {"main control register",      0x3,  0x9100, 0xe000, 0xc000},  //refclk_sel[15:13] = 3'h6
   //{"TLB TX Misc. Control",       0x1,  0xd0e3, 0x0002, 0x0002},  //tx_pcs_native_ana_frmt_en[1] = 0x1; bypass pmd tx oversampling (per lane)
   {"",                           0x0,  0x0000, 0x0000, 0x0000}
@@ -104,16 +102,7 @@ prog_seq_tbl PMD_clr_bypass_tx_osr_lane[] = {
    CL36
 -------------------------------------------------------------------- */
 //Figure 28 Force Speed 2.5G
-prog_seq_tbl force_speed_2p5g_vco9g[] = {
-  {"Miscellaneous digital  control1 register", 0x3,  0xc30b, 0x087f, 0x0043},  //merged [11]=0x0, [06]=0x1 [00]=0x3
-  {"cl36_rx_0 register",                       0x3,  0xC456, 0x0010, 0x0010},  //spd_2p5G_sel[04] = 1'b1 for 2.5G at 9.375G VCO
-  {"pma_control_0 register",                   0x3,  0xc457, 0x0001, 0x0001},  //00:00 rx rstb_lane = 1'b1 
-  {"Miscellaneous digital  control1 register", 0x3,  0xc30b, 0x0080, 0x0080},  //07:07 mac_creditenable = 1'b1
-  {"Misc register",                            0x3,  0xc433, 0x0003, 0x0003},  //merged [01] = 1'b1, [00] = 1'b1
-  {"",                                         0x0,  0x0000, 0x0000, 0x0000}
-}; 
-prog_seq_tbl force_speed_2p5g_vco10g[]= {
-  {"Credit",                                   0x3,  0x9270, 0x3fff, 0x0021},  // Credit needs to be set on the top
+prog_seq_tbl force_speed_2p5g[] = {
   {"Miscellaneous digital  control1 register", 0x3,  0xc30b, 0x087f, 0x0043},  //merged [11]=0x0, [06]=0x1 [00]=0x3
   {"cl36_rx_0 register",                       0x3,  0xC456, 0x0010, 0x0010},  //spd_2p5G_sel[04] = 1'b1 for 2.5G at 9.375G VCO
   {"pma_control_0 register",                   0x3,  0xc457, 0x0001, 0x0001},  //00:00 rx rstb_lane = 1'b1 
@@ -410,9 +399,8 @@ prog_seq_tbl sgmii_an_1g_credit_vco10p3125g[] = {  //41*3+21*2 = 165 ; Q(41/5)=8
 -------------------------------------------------------------------- */
 //Figure 42 Change Speed
 prog_seq_tbl change_speed[] = {
-  //{"Main0_setup",                              0x3,  0x9100, 0x0002, 0x0002},  //01:01 pmd_ieee_rst_decouple_en = 1'b1
   {"LANE_CLK_RESET_N_POWERDOWN_CONTROL",       0x1,  0xd081, 0x0002, 0x0000},  //01:01 ln_dp_s_rstb = 1'b0 (AL: move here to get rid of junk on GMII RXD after lane_reset)
-  //{"PCS Control 1",                            0x3,  0x0000, 0x8000, 0x8000},  //15:15 lane reset = 1'b1
+  {"PCS Control 1",                            0x3,  0x0000, 0x8000, 0x8000},  //15:15 lane reset = 1'b1
   //{"LANE_CLK_RESET_N_POWERDOWN_CONTROL",       0x1,  0xd081, 0x0002, 0x0000},  //01:01 ln_dp_s_rstb = 1'b0
   {"timeout_100ns",                            0x3,  0x0000, 0x0000, 0x0000}, // timeout_ns 300ns; observed ~250us strech in waveform
   {"TLB TX Misc. Control",                     0x1,  0xd0e3, 0x0002, 0x0002},  //01:01 bypass pmd tx oversampling (per lane) = 1'b1
@@ -522,18 +510,23 @@ prog_seq_tbl pmd_lock_speedup[] = {
 
 //Figure 55 AN Speed Up
 prog_seq_tbl AN_speedup[] = {
-  {"TICK GENERATION CONTROL REGISTER 1",       0x3,  0x9107, 0x8000, 0x0000},    //15:15 tick_override = 1'b1
-  {"CL37 AUTO-NEG RESTART TIMER",              0x3,  0x9250, 0xffff, 0x029a},    //15:00 cl73_restart_timer = 16'h001F
-  {"CL37 AUTO-NEG COMPLETE-ACKNOWLEDGE TIMER", 0x3,  0x9251, 0xffff, 0x029a},    //15:00 cl37_ack_timer = 16'h001F
-  {"CL37 AUTO-NEG TIMEOUT-ERROR TIMER",        0x3,  0x9252, 0xffff, 0xa000},    //15:00 cl37_error_timer = 16'h0000
-  {"CL73 AUTO-NEG BREAK-LINK TIMER",           0x3,  0x9253, 0xffff, 0x10ee},    //15:00 cl73_break_link_timer = 16'h0005
-  {"CL73 AUTO-NEG TIMEOUT-ERROR TIMER",        0x3,  0x9254, 0xffff, 0xa000},    //15:00 cl73_error_timer = default
-  {"CL73 PARALLEL-DETECT DME-CLOCK TIMER",     0x3,  0x9255, 0xffff, 0x0bb8},    //15:00 cl73_pd_dme_lock_tikmer = default
-  {"CL73 LINK-UP TIMER",                       0x3,  0x9256, 0xffff, 0x1b00},    //15:00 cl73_link_up = 16'h001F
-  {"TIMER FOR QUALIFYING A LINK_STATUS",       0x3,  0x9257, 0xffff, 0x8235},    //15:00 link_fail_inhibit_timer_cl72 = default
-  {"Timer FOR QUALIFYING A LINK_STATUS",       0x3,  0x9258, 0xffff, 0x8235},    //15:00 link_fail_inhibit_timer_ncl72 = default
-  {"MAXIMUM TRAINING TIME",                    0x3,  0x925a, 0xffff, 0x8235},    //15:00 cl72_max_wait_timer = default
-  {"PERIOD TO IGNORE THE LINK",                0x3,  0x925C, 0xffff, 0x000f},    //15:00 ignore_link_timer = 16'h000F //ALEX
+  //{"TICK GENERATION CONTROL REGISTER 1",       0x3,  0x9107, 0x8000, 0x8000},    //15:15 tick_override = 1'b1
+  //{"TICK GENERATION CONTROL REGISTER 1",       0x3,  0x9107, 0x7fff, 0x0001},    //14:00 tick_numberator_upper = 1'b1
+  {"TICK GENERATION CONTROL REGISTER 1",       0x3,  0x9107, 0xffff, 0x8001},    //merged [15:0]
+  {"TICK GENERATION CONTROL REGISTER 0",       0x3,  0x9108, 0x0ffc, 0x0004},    //11:02 tick_denominator = 10'h1
+  {"CL37 AUTO-NEG RESTART TIMER",              0x3,  0x9250, 0xffff, 0x001f},    //15:00 cl37_restart_timer = 16'h001F
+  {"CL37 AUTO-NEG COMPLETE-ACKNOWLEDGE TIMER", 0x3,  0x9251, 0xffff, 0x001f},    //15:00 cl37_ack_timer = 16'h001F
+  {"CL37 AUTO-NEG TIMEOUT-ERROR TIMER",        0x3,  0x9252, 0xffff, 0x0000},    //15:00 cl37_error_timer = 16'h0000
+  {"CL73 AUTO-NEG BREAK-LINK TIMER",           0x3,  0x9253, 0xffff, 0x0005},    //15:00 cl73_break_link_timer = 16'h0005
+  //{"CL73 AUTO-NEG TIMEOUT-ERROR TIMER",        0x3,  0x9254, 0xffff, 0x0000},    //15:00 cl73_error_timer = default
+  //{"CL73 PARALLEL-DETECT DME-CLOCK TIMER",     0x3,  0x9255, 0xffff, 0x0000},    //15:00 cl73_pd_dme_lock_tikmer = default
+  {"CL73 LINK-UP TIMER",                       0x3,  0x9256, 0xffff, 0x001f},    //15:00 cl73_link_up = 16'h001F
+  //{"TIMER FOR QUALIFYING A LINK_STATUS",       0x3,  0x9257, 0xffff, 0x0000},    //15:00 link_fail_inhibit_timer_cl72 = default
+  //{"Timer FOR QUALIFYING A LINK_STATUS",       0x3,  0x9258, 0xffff, 0x0000},    //15:00 link_fail_inhibit_timer_ncl72 = default
+  //{"MAXIMUM TRAINING TIME",                    0x3,  0x925a, 0xffff, 0x0000},    //15:00 cl72_max_wait_timer = default
+  //{"PERIOD TO IGNORE THE LINK",                0x3,  0x925C, 0xffff, 0x000f},    //15:00 ignore_link_timer = 16'h000F //ALEX
+  {"PERIOD TO IGNORE THE LINK",                0x3,  0x925C, 0xffff, 0x001e},    //15:00 ignore_link_timer = 16'h001e
+  {"TX RESET TIMER PERIOD",                    0x3,  0x924A, 0xffff, 0x000f},    //15:00 tx_reset_timer_period = 16'h000F
   {"",                                         0x0,  0x0000, 0x0000, 0x0000}
 }; 
 
@@ -572,9 +565,9 @@ prog_seq_tbl powerup_lane[] = {
   //PMD analog power up
   {"LANE_AFE_RESET_PWRDWN_CONTROL_CONTROL",    0x1,  0xd082, 0x0033, 0x0000},    //05:04 afe_tx_pwrdn_frc_val = 0 ; afe_tx_pwrdn_frc = 0; 01:00: afe_rx_pwrdn_frc_val = 0; afe_rx_pwrdn_frc=0
   //PCS digital power up
-  {"TX_X4_Control0_misc",                      0x3,  0xc433, 0x0003, 0x0003},    //01:00 tx rstb_lane = 1 ; enable_tx_lane = 1
-  {"Digital_MiscDigControl",                   0x3,  0xc30b, 0x0080, 0x0080},    //07:07 mac_creditenable = 1
   {"RX_X4_Control0_pma_control_0",             0x3,  0xc457, 0x0001, 0x0001},    //00:00 rx rstb_lane = 1
+  //{"Digital_MiscDigControl",                   0x3,  0xc30b, 0x0080, 0x0080},    //07:07 mac_creditenable = 1
+  {"TX_X4_Control0_misc",                      0x3,  0xc433, 0x0003, 0x0003},    //01:00 tx rstb_lane = 1 ; enable_tx_lane = 1
   {"LANE_CLK_RESET_N_POWERDOWN_CONTROL",       0x1,  0xd081, 0x0002, 0x0002},    //01:01 ln_dp_s_rstb = 1
   {"",                                         0x0,  0x0000, 0x0000, 0x0000}
 }; 

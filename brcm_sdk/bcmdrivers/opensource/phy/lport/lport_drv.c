@@ -47,17 +47,17 @@
 #include "lport_compat.h"
 #include "lport_drv.h"
 #include "lport_intr.h"
+#include "lport_mdio.h"
+#include "serdes_access.h"
 #include "bcm_bca_leds_dt_bindings.h"
 #include "bcm_bca_leds.h"
 #include "dt_access.h"
 
-static void __iomem *lport_phys_base;
-static void __iomem *lport_virt_base;
-static void __iomem *misc_virt_base;
-static void __iomem *xlif_virt_base;
-#ifdef LPORT_INTERRUPTS
-static int lport_irq0, lport_irq1;
-#endif
+static uintptr_t lport_phys_base;
+static uintptr_t lport_virt_base;
+static uintptr_t misc_virt_base;
+static uintptr_t xlif_virt_base;
+static uint16_t base_addr = 1;
 
 static void remap_ru_block_single_virtbase(const ru_block_rec *ru_block, uintptr_t virt_offset)
 {
@@ -70,7 +70,7 @@ static void remap_ru_block_single_virtbase(const ru_block_rec *ru_block, uintptr
         virt_addr = ru_block->addr[addr_itr] + virt_offset;
         ru_block->addr[addr_itr] = virt_addr;
 
-        pr_debug("%-11s %1d Remapped physical 0x%lx to virtual 0x%lx\n",
+        pr_err("%-11s %1d Remapped physical 0x%lx to virtual 0x%lx\n",
             ru_block->name, addr_itr, phys_addr, virt_addr);
     }
 }
@@ -94,6 +94,7 @@ static void remap_ru_block_addrs(void)
 static int lport_probe(dt_device_t *pdev)
 {
     int ret;
+    dt_handle_t node = dt_dev_get_handle(pdev);
 
     lport_virt_base = dt_dev_remap_resource(pdev, 0);
     if (IS_ERR(lport_virt_base))
@@ -126,26 +127,11 @@ static int lport_probe(dt_device_t *pdev)
         goto Exit;
     }
 
-#ifdef LPORT_INTERRUPTS
-    lport_irq0 = platform_get_irq(pdev, 0);
-    if (lport_irq0 < 0) 
-    {
-        dev_err(&pdev->dev, "Failed to get lport0 irq\n");
-        ret = -1;
-        goto Exit;
-    }
-
-    lport_irq1 = platform_get_irq(pdev, 1);
-    if (lport_irq1 < 0) 
-    {
-        dev_err(&pdev->dev, "Failed to get lport1 irq\n");
-        ret = -1;
-        goto Exit;
-    }
-#endif
-
     remap_ru_block_addrs();
 
+    base_addr = dt_property_read_u32_default(node, "base-addr", base_addr);
+
+    dev_dbg(&pdev->dev, "base-addr=%d\n", base_addr);
     dev_info(&pdev->dev, "registered\n");
 
     return 0;
@@ -170,6 +156,7 @@ module_platform_driver(of_platform_driver);
 
 int lport_set_rgmii_ib_status(uint32_t rgmii_id, lport_port_status_s *port_status);
 
+#define LPORT_XLMAC_G9991_RSV_MASK (0x20058)
 /*
  *LPORT MUX OPTIONS:
  *
@@ -348,6 +335,19 @@ static int xlmac_init(lport_init_s *init_params)
             rc = ag_drv_lport_xlmac_ctrl_get(i, &ctrl);
             rc = rc ? rc : ag_drv_lport_xlmac_tx_ctrl_get(i, &tx_ctrl);
 
+#ifdef G9991
+            /*In G9991 Application, DSP engine sends to XLMAC segmented frames which are not
+             * native ethernet frames, XLMAC will try to match ethertype to EthernetII and will fail
+             * then it will pass to BBH RX failure signal, need to mask this failure bit to prevent it*/
+            rc = rc ? rc : ag_drv_xlmac_conf_port_0_rxerr_mask_set(0, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_1_rxerr_mask_set(0, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_2_rxerr_mask_set(0, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_3_rxerr_mask_set(0, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_0_rxerr_mask_set(1, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_1_rxerr_mask_set(1, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_2_rxerr_mask_set(1, LPORT_XLMAC_G9991_RSV_MASK);
+            rc = rc ? rc : ag_drv_xlmac_conf_port_3_rxerr_mask_set(1, LPORT_XLMAC_G9991_RSV_MASK);
+#endif
             /*TODO: Change crc_mode to PER_PACKET when HW confirm usage
              * when doing REPLACE packet must be padded by 4 bytes*/
             tx_ctrl.crc_mode = XLMAC_CRC_PERPKT;
@@ -363,7 +363,7 @@ static int xlmac_init(lport_init_s *init_params)
 
             switch (prt_mux_sel)
             {
-            case PORT_XFI:
+            case PORT_SFI ... PORT_XFI:
                 rc = rc ? rc : ag_drv_lport_xlmac_mode_set(i, lport_speed_to_xlmac(LPORT_RATE_10G), 0, 0);
                 break;
             case PORT_HSGMII:
@@ -814,6 +814,98 @@ int lport_set_rgmii_cfg(uint32_t portid, lport_rgmii_cfg_s *rgmii_cfg)
     return rc;
 }
 
+static int qgphy_init(lport_init_s *init_params)
+{
+    uint32_t i;
+    uint8_t ports_enabled = 0;
+    lport_ctrl_qegphy_cntrl qegphy_cntrl ;
+    lport_ctrl_qegphy_status qegphy_status;
+    uint8_t pll_refclk_sel, pll_sel_div5, pll_clk125_250_sel, phy_test_en;
+
+    /* To ensure minimum power consumption, the following steps should be
+     * applied to the GPHY control signals. This should be done immediately
+     * upon startup, before the decision is made to enable the GPHY or not,
+     * in order to cover all cases.
+     */
+
+    ag_drv_lport_ctrl_qegphy_cntrl_get(&qegphy_cntrl);
+    ag_drv_lport_ctrl_qegphy_test_cntrl_get(&pll_refclk_sel, &pll_sel_div5, &pll_clk125_250_sel, &phy_test_en);
+
+    /* Assert reset_n (active low) */
+    qegphy_cntrl.phy_reset = 1;
+    ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+    UDELAY(900);
+
+    /* Set GPHY's pll_clk125_250_sel to 250MHz */
+    ag_drv_lport_ctrl_qegphy_test_cntrl_set(pll_refclk_sel, pll_sel_div5, 1, phy_test_en);
+    UDELAY(900);
+
+    /* Deassert iddq_global_pwr and iddq_bias */
+    qegphy_cntrl.iddq_global_pwr = 0;
+    qegphy_cntrl.iddq_bias = 0;
+    ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+    UDELAY(900);
+
+    for (i = 0; i <= LPORT_LAST_EGPHY_PORT; i++)
+    {
+        if (init_params->prt_mux_sel[i] == PORT_GPHY)
+        {
+            ports_enabled |= (1 << i);
+        }
+    }
+
+    if (!ports_enabled)
+    {
+        /* Assert iddq_global_pwr and iddq_bias */
+        qegphy_cntrl.iddq_global_pwr = 1;
+        qegphy_cntrl.iddq_bias = 1;
+        ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+        UDELAY(900);
+
+        /* Deassert reset_n */
+        qegphy_cntrl.phy_reset = 0;
+        ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+        UDELAY(900);
+
+        ag_drv_lport_ctrl_qegphy_test_cntrl_set(pll_refclk_sel, pll_sel_div5, 0, phy_test_en);
+        UDELAY(900);
+
+        /* Assert reset_n (active low) */
+        qegphy_cntrl.phy_reset = 1;
+        ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+
+        pr_err("LPORT EGPHY not muxed, skipping init\n");
+        return LPORT_ERR_OK;
+    }
+
+    qegphy_cntrl.phy_phyad = base_addr;
+
+    qegphy_cntrl.ext_pwr_down = ~ports_enabled & 0x0f;
+    ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+    UDELAY(900);
+
+    ag_drv_lport_ctrl_qegphy_test_cntrl_set(pll_refclk_sel, pll_sel_div5, 0, phy_test_en);
+    UDELAY(900);
+
+    /* Deassert reset_n */
+    qegphy_cntrl.phy_reset = 0;
+    ag_drv_lport_ctrl_qegphy_cntrl_set(&qegphy_cntrl);
+    UDELAY(900);
+
+    /* Check for PLL Lock */
+    ag_drv_lport_ctrl_qegphy_status_get(&qegphy_status);
+
+    if (!qegphy_status.pll_lock)
+        pr_info("LPORT QEGPHY PLL is not Locked!");
+
+    return LPORT_ERR_OK;
+}
+
+uint16_t lport_qgphy_base_addr_get(void)
+{
+    return base_addr;
+}
+
 int lport_led_init(void *_leds_info)
 {
     bca_leds_info_t *leds_info = (bca_leds_info_t *)_leds_info;
@@ -926,6 +1018,8 @@ int lport_led_init(void *_leds_info)
     return 0;
 }
 
+void lport_serdes_drv_register(void);
+
 int lport_init_driver(lport_init_s *init_params)
 {
     static int init = 0;
@@ -939,7 +1033,7 @@ int lport_init_driver(lport_init_s *init_params)
     if (!init)
     {
 #ifdef LPORT_INTERRUPTS
-        if (lport_intr_init(lport_irq0, lport_irq1))
+        if (lport_intr_init())
         {
             pr_err("Init LPORT interrupts failed\n");
             return LPORT_ERR_PARAM;
@@ -948,8 +1042,26 @@ int lport_init_driver(lport_init_s *init_params)
         pr_err("INTR!\n");
 #endif
 
+        lport_serdes_drv_register();
+
+        if (lport_mdio_bus_init())
+        {
+            pr_err("Init LPORT interrupts failed\n");
+            return LPORT_ERR_PARAM;
+        }
+        UDELAY(1000);
+        pr_err("MDIO!\n");
+
         init = 1;
     }
+
+    if (qgphy_init(init_params))
+    {
+        pr_err("Init LPORT EGPHY failed\n");
+        return LPORT_ERR_PARAM;
+    }
+    UDELAY(1000);
+    pr_err("QEGPHY!\n");
 
     if (xlmac_init(init_params))
     {
@@ -966,6 +1078,14 @@ int lport_init_driver(lport_init_s *init_params)
     }
     UDELAY(1000);
     pr_err("MUX!\n");
+
+    if (lport_serdes_init(init_params))
+    {
+        pr_err("Failed to initialize Merlin Serdes\n");
+        return LPORT_ERR_PARAM;
+    }
+    UDELAY(1000);
+    pr_err("SERDES!\n");
 
     if (msbus_init(init_params))
     {
@@ -1009,6 +1129,10 @@ int lport_set_port_mux(uint32_t portid, LPORT_PORT_MUX_SELECT prt_mux_sel)
         return LPORT_ERR_PARAM;
 
     if (lport_mux_init(&init_params))
+        return LPORT_ERR_PARAM;
+    UDELAY(1000);
+
+    if (lport_serdes_init(&init_params))
         return LPORT_ERR_PARAM;
     UDELAY(1000);
 
@@ -1064,6 +1188,10 @@ int lport_set_port_configuration(uint32_t portid, lport_port_cfg_s *port_conf)
     {
         LPORT_PORT_MUX_SELECT new_mux = curr_mux;
 
+#ifdef LPORT_SERDES_LINK_POWER_DOWN
+        if (port_conf->speed == LPORT_RATE_UNKNOWN)
+            new_mux = PORT_UNAVAIL;
+#endif
         if (port_conf->speed == LPORT_RATE_100MB)
             new_mux = PORT_SGMII;
         if (port_conf->speed == LPORT_RATE_1000MB)
@@ -1074,6 +1202,13 @@ int lport_set_port_configuration(uint32_t portid, lport_port_cfg_s *port_conf)
             new_mux = PORT_XFI;
 
         rc = rc ? rc : lport_set_port_mux(portid, new_mux);
+#ifndef LPORT_SERDES_LINK_POWER_DOWN
+        if (port_conf->speed == LPORT_RATE_UNKNOWN)
+            return 0;
+#endif
+
+        if (port_conf->speed == LPORT_RATE_100MB)
+            rc = rc ? : lport_serdes_speed_set(portid, port_conf->speed);
     }
 
     if (port_conf->speed == LPORT_RATE_UNKNOWN)
@@ -1327,6 +1462,104 @@ int lport_set_port_rxtx_enable(uint32_t portid, uint8_t rx_en, uint8_t tx_en)
     return rc ? rc : ag_drv_lport_xlmac_ctrl_set(portid, &xlmac_ctrl);
 }
 
+int  lport_get_phyid(uint32_t port, uint16_t *phyid)
+{
+    lport_ctrl_qegphy_cntrl qegphy_cntrl;
+    int rc = LPORT_ERR_OK;
+
+    if (lport_curr_cfg.prt_mux_sel[port] == PORT_UNAVAIL)
+    {
+        pr_err("%s(%d):LPORT failed to reset phy,Port %d is not configured\n"
+            ,__FUNCTION__, __LINE__, port);
+        return LPORT_ERR_STATE;
+    }
+
+    if (lport_curr_cfg.prt_mux_sel[port] == PORT_GPHY)
+    {
+        rc = ag_drv_lport_ctrl_qegphy_cntrl_get(&qegphy_cntrl);
+        *phyid = qegphy_cntrl.phy_phyad + port;
+    }
+    else if (lport_curr_cfg.prt_mux_sel[port] == PORT_RGMII)
+    {
+        if (local_lport_rgmii_cfg[port - LPORT_FIRST_RGMII_PORT].phy_attached)
+        {
+            *phyid = local_lport_rgmii_cfg[port - LPORT_FIRST_RGMII_PORT].phyid;
+        }
+        else
+        {
+            pr_err("%s(%d):LPORT No phy attached to RGMII port %d\n"
+                ,__FUNCTION__, __LINE__, port);
+            return LPORT_ERR_STATE;
+        }
+    }
+    return rc;
+}
+
+#define MII_AUXSTA  0x19	/* aux status register */
+
+/*This status analysis is for Broadcom's PHYs only as it described in the EGPHY register specification */
+int lport_get_brcm_phy_status(uint16_t phyid,lport_port_status_s *port_status)
+{
+    int rc;
+    uint16_t    regval = 0;
+    uint8_t     autoneg_hcd;
+
+    rc = lport_mdio22_rd(phyid, MII_AUXSTA, &regval);
+    if (rc)
+        return rc;
+
+    /*check if link is up*/
+    port_status->port_up = (regval & 0x4) ? 1: 0;
+
+    if (!port_status->port_up)
+    {
+        port_status->rate = LPORT_RATE_UNKNOWN;
+        port_status->duplex = 0;
+        return LPORT_ERR_OK;
+    }
+
+    port_status->autoneg_en = ( regval & 0x8000)?  1 : 0;
+
+    autoneg_hcd = (regval & 0x0700) >> 8;
+    switch (autoneg_hcd)
+    {
+    case 0x1:
+        port_status->duplex = LPORT_HALF_DUPLEX;
+        port_status->rate = LPORT_RATE_10MB;
+        break;
+    case 0x2:
+        port_status->duplex = LPORT_FULL_DUPLEX;
+        port_status->rate = LPORT_RATE_10MB;
+        break;
+    case 0x3:
+        port_status->duplex = LPORT_HALF_DUPLEX;
+        port_status->rate = LPORT_RATE_100MB;
+        break;
+    case 0x5:
+        port_status->duplex = LPORT_FULL_DUPLEX;
+        port_status->rate = LPORT_RATE_100MB;
+        break;
+    case 0x6:
+        port_status->duplex = LPORT_HALF_DUPLEX;
+        port_status->rate = LPORT_RATE_1000MB;
+        break;
+    case 0x7:
+        port_status->duplex = LPORT_FULL_DUPLEX;
+        port_status->rate = LPORT_RATE_1000MB;
+        break;
+    case 0x4:
+    default:
+        pr_err("%s(%d):LPORT phy autoneg bad status %d\n"
+            ,__FUNCTION__, __LINE__, autoneg_hcd);
+        port_status->port_up = 0;
+        return LPORT_ERR_STATE;
+    }
+    port_status->rx_pause_en = (regval & 0x1) ? 1 : 0;
+    port_status->tx_pause_en = (regval & 0x2) ? 1 : 0;
+
+    return rc;
+}
+
 int lport_set_rgmii_ib_status(uint32_t rgmii_id, lport_port_status_s *port_status)
 {
     int rc;
@@ -1387,6 +1620,101 @@ int lport_get_rgmii_ib_status(uint32_t rgmii_id, lport_port_status_s *port_statu
         port_status->rate = LPORT_RATE_UNKNOWN;
     }
 
+    return rc;
+}
+
+int lport_get_port_status(uint32_t port, lport_port_status_s *port_status)
+{
+    int rc = LPORT_ERR_OK;
+    lport_ctrl_qegphy_status qegphy_status;
+    uint32_t    portstatus;
+    uint16_t    phyid;
+
+    switch (lport_curr_cfg.prt_mux_sel[port])
+    {
+    case PORT_UNAVAIL:
+        port_status->port_up = 0;
+        port_status->rate = LPORT_RATE_UNKNOWN;
+        port_status->duplex = 0;
+        break;
+
+    case PORT_GPHY:
+        /*first try to check for link status through the direct status register*/
+        rc = ag_drv_lport_ctrl_qegphy_status_get(&qegphy_status);
+        portstatus = qegphy_status.recovered_clk_lock & (1 << port);
+
+        /*only when link is up go further*/
+        if (rc || !portstatus)
+        {
+            port_status->port_up = 0;
+            port_status->rate = LPORT_RATE_UNKNOWN;
+            return rc;
+        }
+
+        rc = lport_get_phyid(port, &phyid);
+        rc = rc ? rc : lport_get_brcm_phy_status(phyid, port_status);
+        break;
+
+        /*in case of RGMII, check if IB status is enabled before trying to go to phy*/
+    case PORT_RGMII:
+        if (local_lport_rgmii_cfg[port-LPORT_FIRST_RGMII_PORT].valid)
+        {
+            if (local_lport_rgmii_cfg[port-LPORT_FIRST_RGMII_PORT].phy_attached &&
+                local_lport_rgmii_cfg[port-LPORT_FIRST_RGMII_PORT].ib_status_overide)
+            {
+                rc = lport_get_phyid(port, &phyid);
+                rc = rc ? rc : lport_get_brcm_phy_status(phyid, port_status);
+                if (rc)
+                {
+                    local_lport_rgmii_cfg[port-LPORT_FIRST_RGMII_PORT].phy_attached = 0;
+                    pr_err("Port %d: External PHY not attached\n", port);
+                }
+                rc = rc ? rc : lport_set_rgmii_ib_status(port - LPORT_FIRST_RGMII_PORT, port_status);
+            }
+            else
+            {
+                rc = lport_get_rgmii_ib_status(port - LPORT_FIRST_RGMII_PORT, port_status);
+            }
+        }
+        else
+        {
+            rc = LPORT_ERR_STATE;
+        }
+        break;
+
+    case PORT_SGMII ... PORT_XFI:
+        {
+            uint8_t msk = 0x2;
+            lport_srds_dual_serdes_0_status srds_0_status = {};
+            lport_srds_dual_serdes_1_status srds_1_status = {};
+            uint8_t port_stts = 0;
+
+            switch (port)
+            {
+            case 0:
+            case 7:
+                msk = 0x1;
+            case 1:
+            case 4:
+                rc = ag_drv_lport_srds_dual_serdes_0_status_get(&srds_0_status);
+                port_stts = (srds_0_status.link_status & msk) ? 1 : 0; 
+                break;
+            case 2:
+            case 5:
+                msk = 0x1;
+            case 3:
+            case 6:
+                rc = ag_drv_lport_srds_dual_serdes_1_status_get(&srds_1_status);
+                port_stts = (srds_1_status.link_status & msk) ? 1 : 0; 
+                break;
+            }
+
+            if (port_stts)
+                rc = lport_serdes_get_status(port, port_status);
+            else
+                port_status->port_up = port_stts;
+        }
+    }
     return rc;
 }
 
@@ -1471,6 +1799,38 @@ int lport_port_mtu_set(uint32_t portid, uint16_t port_mtu)
         pr_err("%s(%d):Wrong portid %d",__FUNCTION__, __LINE__, portid);
         return LPORT_ERR_PARAM;
     }
+}
+
+int lport_get_port_link_status(uint32_t port, uint8_t *link_up)
+{
+    lport_ctrl_qegphy_status qegphy_status;
+
+    switch (lport_curr_cfg.prt_mux_sel[port])
+    {
+    case PORT_GPHY:
+        ag_drv_lport_ctrl_qegphy_status_get(&qegphy_status);
+        *link_up = qegphy_status.recovered_clk_lock & (1 << port) ? 1 : 0;
+        break;
+    case PORT_RGMII:
+        {
+            uint8_t ib_status_ovrd;
+            uint8_t link_decode;
+            uint8_t duplex_decode;
+            uint8_t speed_decode;
+
+            ag_drv_lport_rgmii_ib_status_get(port - LPORT_FIRST_RGMII_PORT, &ib_status_ovrd, &link_decode,
+                &duplex_decode, &speed_decode);
+            *link_up = link_decode;
+            break;
+        }
+    case PORT_SGMII ... PORT_XFI:
+        break;
+    case PORT_UNAVAIL:
+        *link_up = 0;
+        break;
+    }
+
+    return LPORT_ERR_OK;
 }
 
 int lport_port_eee_set(uint32_t portid, uint8_t enable)

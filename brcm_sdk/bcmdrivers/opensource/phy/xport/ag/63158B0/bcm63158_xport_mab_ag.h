@@ -30,6 +30,8 @@
 #ifndef _BCM63158_XPORT_MAB_AG_H_
 #define _BCM63158_XPORT_MAB_AG_H_
 
+//#include "access_macros.h"
+#include "bcmtypes.h"
 typedef struct
 {
     uint8_t link_down_rst_en;

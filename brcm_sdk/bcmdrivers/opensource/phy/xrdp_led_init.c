@@ -37,7 +37,7 @@
 #include "bcm_bca_leds.h"
 #include "dt_access.h"
 
-static void __iomem *xrdpled_base;
+static uintptr_t xrdpled_base;
 
 static int xrdpled_probe(dt_device_t *pdev)
 {
@@ -52,7 +52,7 @@ static int xrdpled_probe(dt_device_t *pdev)
         goto Exit;
     }
 
-    dev_dbg(&pdev->dev, "xrdpled_base=0x%px\n", xrdpled_base);
+    dev_dbg(&pdev->dev, "xrdpled_base=0x%lx\n", xrdpled_base);
     dev_info(&pdev->dev, "registered\n");
 
     return 0;
@@ -214,7 +214,7 @@ int xrdp_leds_init(void *_leds_info)
             spdlnk.Bits.m1000_encode &= ~(1<<j);
         if (led_mux & LED_SPEED_100)
             spdlnk.Bits.m100_encode &= ~(1<<j);
-        if ((led_mux & LED_SPEED_10) || (led_mux & LED_SPEED_5G))
+        if (led_mux & LED_SPEED_10)
             spdlnk.Bits.m10_encode &= ~(1<<j);
 
         if (led_activity & LED_SPEED_10G)
@@ -225,7 +225,7 @@ int xrdp_leds_init(void *_leds_info)
             spdlnk_sel.Bits.sel_1000m_encode |= (1<<j);
         if (led_activity & LED_SPEED_100)
             spdlnk_sel.Bits.sel_100m_encode |= (1<<j);
-        if ((led_activity & LED_SPEED_10) || (led_activity & LED_SPEED_5G))
+        if (led_activity & LED_SPEED_10)
             spdlnk_sel.Bits.sel_10m_encode |= (1<<j);
 
         /* to configure the speed led to show activity only for specified

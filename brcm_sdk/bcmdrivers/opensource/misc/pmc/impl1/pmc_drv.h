@@ -39,6 +39,11 @@ written consent.
 #ifndef PMC_DRV_H
 #define PMC_DRV_H
 
+#ifndef IS_BCMCHIP
+#define IS_BCMCHIP(num) (defined(_BCM9##num##_) || \
+		defined(CONFIG_BCM9##num) || defined(CONFIG_BCM##num))
+#endif
+
 #include <linux/module.h>
 #include <linux/delay.h>
 #include <linux/io.h>
@@ -50,9 +55,9 @@ struct g_pmc_t {
     void __iomem *procmon_base;
     void __iomem *maestro_base;
     void __iomem *dtcm_base;
+    void __iomem *strap;
     void __iomem *bac_cpu_base;
     void (*unmap)(struct g_pmc_t *);
-    uint32_t strap;
 };
 
 extern struct g_pmc_t *g_pmc;
@@ -68,7 +73,6 @@ extern struct g_pmc_t *g_pmc;
 #define FALSE 0
 #endif
 
-#define INVALID_IRQ  0xFFFFFFFF
 #define PMB_NO_RESET 0xDEADBEAF
 typedef struct {
     char * name;
@@ -98,18 +102,6 @@ typedef struct {
 #define PMC_ACCESS_BPCM_DIRECT	1
 #else
 #define PMC_ACCESS_BPCM_DIRECT	0
-#endif
-
-#if !defined(BPCM_ZONE_HAS_STATUS)
-
-#define BPCM_PWR_ZONE_N_STATUS		BPCM_PWR_ZONE_N_CONTROL
-
-#define BPCMZoneCtrlOffset(zone)	BPCMOffset(zones[zone].control)
-#define BPCMZoneCtrlRegOffset(zone)	(BPCMZoneCtrlOffset(zone) >> 2)
-
-#define BPCMZoneStsOffset			BPCMZoneCtrlOffset
-#define BPCMZoneStsRegOffset		BPCMZoneCtrlRegOffset
-
 #endif
 
 // ---------------------------- Returned log entry structure --------------------------
@@ -209,5 +201,4 @@ int GetAllROs(uint32_t pa);
 int pmc_get_tracktemp(int *status);
 int pmc_set_tracktemp(int enable);
 int pmc_init(void);
-int pmc_get_tmontemp(int devAddr, int *temp);
 #endif // PMC_DRV

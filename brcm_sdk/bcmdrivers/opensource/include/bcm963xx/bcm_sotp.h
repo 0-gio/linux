@@ -34,19 +34,9 @@ written consent.
 
 #define SOTP_IOCTL_MAGIC       'S'
 
-typedef enum sotpVersion
-{
-    SOTP_VERSION_SOTP = 1,
-    SOTP_VERSION_SKP
-} SOTP_VERSION;
-
-typedef struct sotpInfoBlk
-{
-    uint32_t version;
-    uint32_t max_rollback_lvl;
-    uint32_t num_words_in_keyslot;
-} SOTP_INFO_BLK;
-
+#define SOTP_NUM_WORDS_IN_KEYSLOT 8
+#define SOTP_NUM_ROWS_IN_KEYSLOT 8
+#define SOTP_NUM_DATABITS_IN_KEYSLOT (SOTP_NUM_WORDS_IN_KEYSLOT*4*8)
 typedef enum
 {
     SOTP_ROW,
@@ -56,7 +46,6 @@ typedef enum
     SOTP_KEYSLOT_READLOCK,
     SOTP_MAP,
     SOTP_ROLLBACK_LVL,
-    SOTP_INFO,
 } SOTP_ELEMENT;
 
 typedef struct sotpIoctlParms
@@ -77,5 +66,23 @@ typedef struct sotpIoctlParms
 
 #define SOTP_IOCTL_GET             _IOWR(SOTP_IOCTL_MAGIC, 0, SOTP_IOCTL_PARMS)
 #define SOTP_IOCTL_SET             _IOWR(SOTP_IOCTL_MAGIC, 1, SOTP_IOCTL_PARMS)
+
+//* Rollback lvl section - Using general cfg sections */
+#define    STOP_FIRST_ROLLBACK_ROW              16 /* First row used for anti-rollback */
+#define    SOTP_FIRST_ROLLBACK_SECTION		4 /* First section used for anti-rollback */
+#define    SOTP_LAST_ROLLBACK_SECTION		4 /* Last section used for anti-rollback */
+#define    SOTP_NUM_REGIONS_IN_ROLLBACK_SECTION	1 /* Number of regions in each anti-rollback section */
+
+#define    SOTP_LAST_ROLLBACK_ROW               (STOP_FIRST_ROLLBACK_ROW + \
+                                                (SOTP_LAST_ROLLBACK_SECTION - \
+						 SOTP_FIRST_ROLLBACK_SECTION+1) * \
+						 SOTP_NUM_REGIONS_IN_ROLLBACK_SECTION * \
+						 SOTP_ROWS_IN_REGION -1)
+#define    SOTP_MAX_ROLLBACK_LVLS_PER_ROW	16 /* Number of rollback levels in a 32bit SOTP row */
+#define	   SOTP_ROLLBACK_LVL_MASK		0x3 /* Mask for rollback level */
+#define    SOTP_ROLLBACK_LVL_SHIFT		2 /* Shift index for rollback level */	
+#define    SOTP_MAX_ROLLBACK_ROW_VALUE		0xffffffff
+#define    SOTP_MAX_ROLLBACK_LVL		((SOTP_LAST_ROLLBACK_SECTION - SOTP_FIRST_ROLLBACK_SECTION + 1 ) \
+						 * SOTP_NUM_REGIONS_IN_ROLLBACK_SECTION * 4 * SOTP_MAX_ROLLBACK_LVLS_PER_ROW)
 
 #endif

@@ -89,8 +89,9 @@
 		link = <(LED_SPEED_100|LED_SPEED_1G)>;
 		status = "okay";
 	};
-	led15: sw_led-bit_15 {
+	led15: rnr_port_4-led_2-bit_15 {
 		active_high;
+		link = <(LED_SPEED_10|LED_SPEED_100|LED_SPEED_2500)>;
 		status = "okay";
 	};
 	led16: sw_led-bit_16 {
@@ -145,8 +146,10 @@
 		link = <(LED_SPEED_GBE|LED_SPEED_2500)>;
 		status = "okay";
 	};
-	led26: sw_led-bit_26 {
+	led26: rnr_port_4-led_3-bit_26 {
 		active_high;
+		activity = <(LED_SPEED_GBE|LED_SPEED_2500|LED_SPEED_10G)>;
+		link = <(LED_SPEED_GBE|LED_SPEED_2500|LED_SPEED_10G)>;
 		status = "okay";
 	};
 	led27: sw_led-bit_27 {

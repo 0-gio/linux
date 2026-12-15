@@ -37,72 +37,49 @@
 #include "linux/kernel.h"
 #include "linux/spinlock.h"
 #include "bcmnet.h"
-#include "trxbus.h"
+#include "bcmsfp_i2c.h"
 
 /* SF2 MDIO bus */
-static int _mdio_cfg_get(bus_cfg_t *bus_cfg)
+int bus_sf2_ethsw_c22_read(uint32_t addr, uint16_t reg, uint16_t *val)
 {
-    return mdio_config_get(&bus_cfg->probe_mode, &bus_cfg->fast_mode);
+    return mdio_read_c22_register(MDIO_SF2, addr, reg, val);
 }
 
-static int _mdio_cfg_set(bus_cfg_t *bus_cfg)
+int bus_sf2_ethsw_c22_write(uint32_t addr, uint16_t reg, uint16_t val)
 {
-    return mdio_config_set(bus_cfg->probe_mode, bus_cfg->fast_mode);
+    return mdio_write_c22_register(MDIO_SF2, addr, reg, val);
 }
 
-static int _mdio_c22_read(uint32_t addr, uint16_t reg, uint16_t *val)
+static int bus_sf2_ethsw_c45_read(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t *val)
 {
-    return mdio_read_c22_register(addr, reg, val);
+    return mdio_read_c45_register(MDIO_SF2, addr, dev, reg, val);
 }
 
-static int _mdio_c22_write(uint32_t addr, uint16_t reg, uint16_t val)
+static int bus_sf2_ethsw_c45_write(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t val)
 {
-    return mdio_write_c22_register(addr, reg, val);
+    return mdio_write_c45_register(MDIO_SF2, addr, dev, reg, val);
 }
 
-static int _mdio_c45_read(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t *val)
+bus_drv_t bus_sf2_ethsw_drv =
 {
-    return mdio_read_c45_register(addr, dev, reg, val);
-}
-
-static int _mdio_c45_write(uint32_t addr, uint16_t dev, uint16_t reg, uint16_t val)
-{
-    return mdio_write_c45_register(addr, dev, reg, val);
-}
-
-bus_drv_t bus_drv_sf2_ethsw =
-{
-    .cfg_get = _mdio_cfg_get,
-    .cfg_set = _mdio_cfg_set,
-    .c22_read  = _mdio_c22_read,
-    .c22_write = _mdio_c22_write,
-    .c45_read  = _mdio_c45_read,
-    .c45_write = _mdio_c45_write,
+    .c22_read  = bus_sf2_ethsw_c22_read,
+    .c22_write = bus_sf2_ethsw_c22_write,
+    .c45_read  = bus_sf2_ethsw_c45_read,
+    .c45_write = bus_sf2_ethsw_c45_write,
 };
 
 #if defined(CONFIG_I2C) && !defined(CONFIG_I2C_GPIO)
 static int _sfp_i2c_phy_read(uint32_t addr, uint16_t reg,  uint16_t *val)
 {
-    long value;
-    int ret;
-  
-    ret = trxbus_mon_read(addr, bcmsfp_mon_phy_reg, reg, &value);
-    *val = (uint16_t)value;
-
-    return ret;
+    return bcmsfp_read_word(addr, SFP_CLIENT_PHY, reg, val);
 }
     
 static int _sfp_i2c_phy_write(uint32_t addr, uint16_t reg,  uint16_t val)
 {
-    long value = (long)val;
-    int ret;
-  
-    ret = trxbus_mon_write(addr, bcmsfp_mon_phy_reg, reg, value);
-
-    return ret;
+    return bcmsfp_write_word(addr, SFP_CLIENT_PHY, reg, val);
 }
    
-bus_drv_t bus_drv_i2c =
+bus_drv_t bus_i2c_drv =
 {
     .c22_read = _sfp_i2c_phy_read,
     .c22_write = _sfp_i2c_phy_write,

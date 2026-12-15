@@ -96,7 +96,6 @@ int pmc_convert_pvtmon(int sel, int value);
 int GetPVT(int sel, int island, int *value);
 int GetPVTKH2(int sel, int island, int *value);
 #endif
-
 int StallPmc(void);
 int UnstallPmc(void);
 int GetAvsDisableState(int island, int *state);

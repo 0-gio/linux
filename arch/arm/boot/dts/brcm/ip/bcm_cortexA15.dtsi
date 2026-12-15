@@ -7,11 +7,6 @@
 #define PMU_CORE0_SPI			8
 #define PMU_CORE1_SPI			9
 
-#define TIMER_HYP_PPI			10
-#define TIMER_VIRT_PPI			11
-#define TIMER_PHYS_SECURE_PPI		13
-#define TIMER_PHYS_NONSECURE_PPI	14
-
 model = MODEL;
 compatible = COMPATIBLE;
 interrupt-parent = <&gic>;
@@ -72,14 +67,6 @@ gic: interrupt-controller@80031000 {
 	      <GIC_CPUI_BASE 0x0100>;
 };
 
-timer {
-	compatible = "arm,armv7-timer";
-	interrupts = <GIC_PPI TIMER_PHYS_SECURE_PPI    (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
-		      <GIC_PPI TIMER_PHYS_NONSECURE_PPI (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
-		      <GIC_PPI TIMER_VIRT_PPI           (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>,
-		      <GIC_PPI TIMER_HYP_PPI            (GIC_CPU_MASK_SIMPLE(4) | IRQ_TYPE_LEVEL_LOW)>;
-};
-
 pmu {
 	compatible = "arm,cortex-a15-pmu";
 	interrupts = <GIC_SPI PMU_CORE0_SPI IRQ_TYPE_LEVEL_HIGH>,
@@ -101,7 +88,7 @@ clocks {
 	#address-cells = <1>;
 	#size-cells = <1>;
 	ranges;
-
+	u-boot,dm-pre-reloc;
 
 	armcpu: armcpu {
 		#clock-cells = <0>;
@@ -113,7 +100,7 @@ clocks {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <PERIPH_CLK>;
-
+		u-boot,dm-pre-reloc;
 	};
 
 	refclk50mhz: refclk50mhz {
@@ -126,6 +113,6 @@ clocks {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
 		clock-frequency = <HS_SPI_PLL_CLK>;
-
+		u-boot,dm-pre-reloc;		
 	};
 };

@@ -40,12 +40,24 @@ extern "C" {
  */
 
 /* Number of virtual cores */
-#define NUM_VCORE                           MAX_NUM_VIRT_PCIE_CORES
+#if defined(WLAN1_PHYS_BASE) || defined(WLAN0_PHYS_BASE)
+#define NUM_VCORE                           1
+#else
+#define NUM_VCORE                           0
+#endif
 
 /*
  * Maximum virtual devices per domain
+ *
+ * When two devices are present, default pcie enumeration is
+ *   <domain>:<bus>:<slot0>
+ *   <domain>:<bus>:<slot1>
+ *
+ * This can be changed to below by changing the NUM_VCORE to 2
+ *   <domain0>:<bus>:<slot0>
+ *   <domain1>:<bus>:<slot0>
  */
-#define MAX_NUM_VDEV                        1
+#define MAX_NUM_VDEV                        2
 
 #define BCMVPCIE_HC_DEV_NAME                "pcie-vcore"
 #define BCMVPCIE_HC_DRV_NAME                BCMVPCIE_HC_DEV_NAME

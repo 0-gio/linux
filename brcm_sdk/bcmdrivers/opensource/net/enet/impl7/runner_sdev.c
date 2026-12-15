@@ -32,6 +32,7 @@
  *      Author: nikolai.iosifov@broadcom.com
  */
 
+#if defined(CONFIG_NET_SWITCHDEV)
 
 #include <linux/if_bridge.h>
 #include <linux/netdevice.h>
@@ -43,8 +44,6 @@
 #include "runner.h"
 #include "runner_common.h"
 #include <bdmf_dev.h>
-
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
 
 static int __find_upper_bridge(struct net_device *dev, void *data)
 {

@@ -33,28 +33,12 @@
 #include <linux/blog_rule.h>
 #include "bcm_mcast_blogrule.h"
 
-#define BLOG_RULE_HOOK blogRuleVlanHook 
-
 extern int bcm_mcast_activate_blog(bcm_mcast_ifdata *pif,
                                                   blogRule_t       *rule_p,
                                                   void             *mc_fdb,
                                                   int               proto,
                                                   void             *arg_p,
                                                   uintptr_t         flowhdl);
-
-static uint8_t bcm_mcast_blogrule_filter_empty(blogRuleFilter_t *filter_p)
-{
-    int i = 0;
-    uint8_t *filter_data_p = (uint8_t *)filter_p;
-
-    for (i=0; i<sizeof(blogRuleFilter_t); i++)
-    {
-        if (*(filter_data_p+i) != 0)
-            return 0;
-    }
-
-    return 1;
-}
 
 static void bcm_mcast_add_wlan_blog_rule(blogRule_t        *rule_p,
                                          void              *mc_fdb,
@@ -172,14 +156,6 @@ void bcm_mcast_blogrule_get_vlan_info(blogRule_t *rule_p,
     blogRuleFilter_t  *rule_filter = NULL;
     uint32_t vid;
 
-    /* Make sure numtags and vlan0 are non NULL. If vlan1 is NULL then the
-       caller is not interested in getting the vlan1(inner vlan) info */
-    if (!rule_p || !numtags || !vlan0  )
-    {
-        __logError("Input params NULL numtags %px vlan0 %px", numtags, vlan0);
-        return;
-    }
-
     rule_filter = &(rule_p->filter);
     *numtags = rule_filter->nbrOfVlanTags;
     if (rule_filter->vlan[0].mask.h_vlan_TCI)
@@ -189,25 +165,20 @@ void bcm_mcast_blogrule_get_vlan_info(blogRule_t *rule_p,
     }
     else
     {
-        vid = BCM_MCAST_INVALID_VID;
+        vid = 0xFFF;
     }
     *vlan0 = vid; 
-
-    if ( vlan1 )
+    if (rule_filter->vlan[1].mask.h_vlan_TCI)
     {
-        if ( rule_filter->vlan[1].mask.h_vlan_TCI )
-        {
-            vid = ((rule_filter->vlan[1].value.h_vlan_TCI &
-                rule_filter->vlan[1].mask.h_vlan_TCI) & 0xFFF);
-        }
-        else
-        {
-            vid = BCM_MCAST_INVALID_VID;
-        }
-        *vlan1 = vid;
+        vid = ((rule_filter->vlan[1].value.h_vlan_TCI &
+            rule_filter->vlan[1].mask.h_vlan_TCI) & 0xFFF);
     }
+    else
+    {
+        vid = 0xFFF;
+    }
+    *vlan1 = vid;
 }
-
 static int bcm_mcast_blog_rule_count(blogRule_t *rule_p)
 {
     blogRule_t *temp_rule_p = rule_p;
@@ -234,6 +205,9 @@ int bcm_mcast_blogrule_vlan_process(bcm_mcast_ifdata  *pif,
     int         activates = 0;
     blogRule_t *rule_p = *list_rule_p;
     uint32_t    pre_vid = 0;
+    uint32_t    vlan0;
+    uint32_t    vlan1;
+    uint8_t     vtag_num;
 
     __logDebug("ENTER rule_p 0x%px", rule_p);
     if(!mc_fdb || !rule_p || !pif)
@@ -317,14 +291,9 @@ int bcm_mcast_blogrule_vlan_process(bcm_mcast_ifdata  *pif,
         /* it is configured by host control, check if the vlan of blog rule is expected */
         if(pre_vid != BCM_MCAST_INVALID_VID) 
         {
-            uint8_t     vtag_num;
-            uint32_t    vlan0, vlan1;
-
             bcm_mcast_blogrule_get_vlan_info(rule_p, &vtag_num, &vlan0, &vlan1);
 
-            if((vlan0 != BCM_MCAST_INVALID_VID) &&
-               (pre_vid != vlan0) && 
-               !bcm_mcast_blogrule_filter_empty(&rule_p->filter))
+            if(pre_vid != vlan0)
             {
                 __logDebug("previd 0x%x != vlan 0 0x%x", pre_vid, vlan0);
                /* skip this rule */
@@ -333,7 +302,7 @@ int bcm_mcast_blogrule_vlan_process(bcm_mcast_ifdata  *pif,
                 rule_p = *list_rule_p;
                 continue;
             }
-            __logDebug("previd 0x%x, vlan 0 0x%x, use vlan 0 to continue", pre_vid, vlan0);
+            __logDebug("previd 0x%x == vlan 0 0x%x", pre_vid, vlan0);
         }
         else
         {
@@ -542,11 +511,11 @@ int bcm_mcast_blogrule_process(bcm_mcast_ifdata  *pif,
                wan_vlan_dev_p ? wan_vlan_dev_p->name:"NULL", lan_vlan_dev_p ? lan_vlan_dev_p->name:"NULL");
 
     /* add vlan blog rules, if any vlan interfaces were found */
-    if(BLOG_RULE_HOOK && (wan_vlan_dev_p || lan_vlan_dev_p)) 
+    if(blogRuleVlanHook && (wan_vlan_dev_p || lan_vlan_dev_p)) 
     {
-        if(BLOG_RULE_HOOK(arg_p, wan_vlan_dev_p, lan_vlan_dev_p) < 0) 
+        if(blogRuleVlanHook(arg_p, wan_vlan_dev_p, lan_vlan_dev_p) < 0) 
         {
-            __logError("VLAN hook error");
+            __logError("blogRuleVlanHook error");
             blog_rule_free_list(*list_rule_p);
             return -1;
         }
@@ -557,7 +526,7 @@ int bcm_mcast_blogrule_process(bcm_mcast_ifdata  *pif,
     {
         /* blogRule_p == NULL may be valid if there are no 
            VLAN rules and the default behavior for either interface is DROP */
-        __logDebug("blogRuleHook no blog rules returned");
+        __logDebug("blogRuleVlanHook no blog rules returned");
         return -1;
     }
 
@@ -582,95 +551,4 @@ int bcm_mcast_blogrule_process(bcm_mcast_ifdata  *pif,
                                            flowhdl);
 }
 
-int bcm_mcast_blogrule_get_whitelist_vlan_info(struct net_device *from_dev,
-                                               bcm_mcast_whitelist_info_t *whitelist_info_p)
-{
-    blogRule_t *rule_p;
-    bcm_mcast_vlandev_list_t wan_vlandev_list = { 0 };
-    Blog_t blog;
-    int i=0;
 
-    __logDebug("ENTER");
-
-    if ( !from_dev || !whitelist_info_p )
-    {
-        __logError("Input NULL from_dev %px whitelist_vlan_info_p %px", from_dev, whitelist_info_p);
-        return -1;
-    }
-
-    whitelist_info_p->num_entries = 0;
-
-    bcm_mcast_find_vlan_devs(from_dev, &wan_vlandev_list);
-
-    memset(&blog, 0, sizeof(blog));
-
-    if (bcm_mcast_blog_fill_rx_info(from_dev, &blog, NULL) != 0)
-    {
-        __logError("bcm_mcast_blog_fill_rx_info returned error for from_dev %s", from_dev->name);
-        return -1;
-    }
-
-    /* Note that the bcm_mcast_blogrule_get_vlan_info process function
-       must be called even if there are no lower layer (virtual) devices.
-       This just means that the WAN from_dev received from MCPD does not have any 
-       lower devices. For example, the WAN from device could be a bridge with
-       no virtual devices. Another example is RDK platforms where virtual devices management
-	   driver is not enabled. In this case, both lan and wan virtual devices would be empty/NULL
-       and the blog rule would have no actions */
-    i = 0;
-    do
-    {
-        /* allocate blog rule */
-        blog.blogRule_p = blog_rule_alloc();
-        if(blog.blogRule_p == NULL)
-        {
-           __logError("blog rule allocation failure");
-           return -1;
-        }
-
-        blog_rule_init(blog.blogRule_p);
-
-        __logInfo("loopidx %d from_dev %s wan_vlan_dev_p %s", i,
-                  from_dev ? from_dev->name : "NULL",
-                  wan_vlandev_list.vlandev[i] ? wan_vlandev_list.vlandev[i]->name:"NULL");
-
-        /* add vlan blog rules, if any vlan interfaces were found */
-        if ( BLOG_RULE_HOOK && wan_vlandev_list.vlandev[i] )
-        {
-            if(BLOG_RULE_HOOK((void *)&blog, wan_vlandev_list.vlandev[i], NULL) < 0) 
-            {
-                __logError("blogRuleVlanHook error");
-                blog_rule_free_list(blog.blogRule_p);
-                return -1;
-            }
-        }
-
-        /* blog must have at least one rule */
-        if (NULL == blog.blogRule_p)
-        {
-            /* blogRule_p == NULL may be valid if there are no 
-               VLAN rules and the default behavior for either interface is DROP */
-            __logDebug("blogRuleVlanHook no blog rules returned");
-            return -1;
-        }
-
-        rule_p = blog.blogRule_p;
-        while( rule_p && 
-               (whitelist_info_p->num_entries < BCM_MCAST_WHITELIST_VLANINFO_COUNT) )
-        {
-            bcm_mcast_blogrule_get_vlan_info(rule_p, 
-                                             &whitelist_info_p->num_tags[whitelist_info_p->num_entries],
-                                             &whitelist_info_p->outervlan[whitelist_info_p->num_entries],
-                                             NULL);
-
-            whitelist_info_p->num_entries++;
-
-            blog.blogRule_p = rule_p->next_p;
-            blog_rule_free(rule_p);
-            rule_p = blog.blogRule_p;
-        }
-        i++;
-    }while ( i < wan_vlandev_list.vlandev_count );    
-    __logDebug("EXIT whitelist_info_p->num_entries %d", whitelist_info_p->num_entries);
-    return 0;
-}

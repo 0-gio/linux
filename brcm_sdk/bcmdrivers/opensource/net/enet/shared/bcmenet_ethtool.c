@@ -34,9 +34,6 @@ written consent.
 
 #if defined(CONFIG_BCM_ETHTOOL)
 
-
-void bcm63xx_ethtool_dummy(void);
-
 /* Implementation specific Ethernet Driver private ethtool_ops
  * Driver should register private ethtool_ops here for any
  * functionality that differs from generic implementation */
@@ -51,18 +48,6 @@ static char ethtool_stats_strings[][ETH_GSTRING_LEN] = {
     [ET_RX_BYTES] =     "RxOctetsOK          ",
     [ET_RX_PACKETS] =   "RxPacketsOK         ",
     [ET_RX_ERRORS] =    "RxErrors            ",
-#ifdef CONFIG_BCM_XDP
-    [ET_RX_XDP_PACKETS] =  "xdp_packets         ",
-    [ET_RX_XDP_BYTES] =    "xdp_bytes           ",
-    [ET_RX_XDP_REDIRECT] = "xdp_redirect        ",
-    [ET_RX_XDP_DROPS] =    "xdp_drops           ",
-    [ET_RX_XDP_PASS] =     "xdp_pass            ",
-    [ET_TX_XDP] =          "xdp_tx              ",
-    [ET_TX_XDP_ERR] =      "xdp_tx_err          ",
-    [ET_TX_XDP_XMIT] =     "xdp_xmit            ",
-    [ET_TX_XDP_XMIT_ERR] = "xdp_xmit_err        ",
-#endif
-
     [MAC_RX_PKTS_GOOD]	    = "mac_rx_pkts_good",
     [MAC_TX_PKTS_GOOD]	    = "mac_tx_pkts_good",
     [MAC_RX_BYTES_GOOD]	    = "mac_rx_bytes_good",
@@ -118,11 +103,7 @@ static char ethtool_pflags_strings[ET_PF_MAX][ETH_GSTRING_LEN] = {
     [ET_PF_LIVE_RENAME_OK]          = "LIVE_RENAME_OK       ",
 };
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,10,0))
 static int bcm63xx_get_ts_info(struct net_device *dev, struct ethtool_ts_info *info)
-#else
-static int bcm63xx_get_ts_info(struct net_device *dev, struct kernel_ethtool_ts_info *info)
-#endif
 {
     if (bcmenet_private_ethtool_ops && bcmenet_private_ethtool_ops->get_ts_info) {
         return bcmenet_private_ethtool_ops->get_ts_info(dev, info);
@@ -208,11 +189,7 @@ static int bcm63xx_ethtool_set_pauseparam(struct net_device *dev, struct ethtool
 }
 
 #if defined(CONFIG_BCM_ENERGY_EFFICIENT_ETHERNET)
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,8,0))
 static int bcm63xx_ethtool_get_eee(struct net_device *dev, struct ethtool_eee *info)
-#else
-static int bcm63xx_ethtool_get_eee(struct net_device *dev, struct ethtool_keee *info)
-#endif
 {
     if (bcmenet_private_ethtool_ops && bcmenet_private_ethtool_ops->get_eee) {
         return bcmenet_private_ethtool_ops->get_eee(dev, info);
@@ -220,11 +197,7 @@ static int bcm63xx_ethtool_get_eee(struct net_device *dev, struct ethtool_keee *
     return -EOPNOTSUPP;
 }
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,8,0))
 static int bcm63xx_ethtool_set_eee(struct net_device *dev, struct ethtool_eee *info)
-#else
-static int bcm63xx_ethtool_set_eee(struct net_device *dev, struct ethtool_keee *info)
-#endif
 {
     if (bcmenet_private_ethtool_ops && bcmenet_private_ethtool_ops->set_eee) {
         return bcmenet_private_ethtool_ops->set_eee(dev, info);
@@ -287,12 +260,8 @@ void bcm63xx_ethtool_dummy(void)
     COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_NO_RX_HANDLER) == IFF_NO_RX_HANDLER);
     COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_FAILOVER) == IFF_FAILOVER);
     COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_FAILOVER_SLAVE) == IFF_FAILOVER_SLAVE);
-    COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_L3MDEV_RX_HANDLER) == IFF_L3MDEV_RX_HANDLER);
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,2,0))
+	COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_L3MDEV_RX_HANDLER) == IFF_L3MDEV_RX_HANDLER);
     COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_LIVE_RENAME_OK) == IFF_LIVE_RENAME_OK);
-#else
-    COMPILE_TIME_CHECK(ET_PF_2_IFF(ET_PF_LIVE_RENAME_OK) == IFF_NO_ADDRCONF);
-#endif
 }
 
 const struct ethtool_ops bcm63xx_enet_ethtool_ops = {

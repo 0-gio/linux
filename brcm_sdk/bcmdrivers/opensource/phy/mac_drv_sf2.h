@@ -40,18 +40,14 @@
 #define SF2MAC_DRV_PRIV_FLAG_SHRINK_IPG         (1<<2)  // for IMP port with clock speed can't support full line rate due to brcm tag
 #define SF2MAC_DRV_PRIV_FLAG_SW_EXT             (1<<3)  // for SF2_DUAL indicating MAC/port is on external switch1
 #define SF2MAC_DRV_PRIV_FLAG_EXTSW_CONNECTED    (1<<4)  // for SF2_DUAL indicating MAC/port is connected to external switch
-#define SF2MAC_DRV_PRIV_FLAG_RMT_LPBK_EN        (1<<5)  // remote loopback is enabled for this MAC
-#define SF2MAC_DRV_PRIV_FLAG_64_40BIT_MIB       (1<<6)  // 64/40bit mib counters instead of 64/32bit 
 
 typedef struct
 {
     unsigned long priv_flags;
     void (*rreg)(int page, int reg, void *data_out, int len);
     void (*wreg)(int page, int reg, void *data_in,  int len);
-    uint16_t saved_pmap;    // save port based vlan map to be restored when remote loopback is disabled
-    mac_stats_t mac_stats;  // accumulated software counters
-    mac_stats_t last_mac_stats; // last hw counters
-    mac_stats_t scratch_stats; // current hw counters
+    mac_stats_t mac_stats;
+    mac_stats_t last_mac_stats;
 } sf2_mac_dev_priv_data_t;
 
 #endif

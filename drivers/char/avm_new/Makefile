@@ -11,15 +11,16 @@ obj-$(CONFIG_AVM_SAMMEL) += avm.o
 # which implies ordering of initcalls.
 
 avm-objs  = avm_sammel.o
-avm-objs += avm_factory_reset.o
+avm-objs-$(CONFIG_AVM_EVENT) += avm_factory_reset.o
 avm-objs += avm_helpers.o
-avm-objs += avm_oom_status.o
+avm-objs-$(CONFIG_AVM_OOM_STATUS) += avm_oom_status.o
 avm-objs-$(CONFIG_AVM_PAGE_STATISTICS) += page-statistics.o
 avm-objs-$(CONFIG_AVM_PAGE_TRACE) += page-trace.o
 obj-$(CONFIG_AVM_REBOOT_STATUS) += reboot_status/
-avm-objs += avm_stack_usage.o
+avm-objs-$(CONFIG_AVM_STACK_USAGE) += avm_stack_usage.o
 avm-$(CONFIG_AVM_RTE) += simple_mempool.o
 avm-objs += simple_proc.o
+avm-$(CONFIG_AVM_PROM_ENV_SAMMEL) += prom_env.o
 avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config_procfs.o
 avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config.o
 avm-objs += compat.o
@@ -30,9 +31,6 @@ obj-$(CONFIG_AVM_SIMPLE_PROFILING) += profiling/
 
 ### AVM Event
 obj-$(CONFIG_AVM_EVENT) += event/
-
-# FIXME: remotecpu_irq.o should probably depend on something else
-avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA7) += remotecpu_irq.o
 
 # Must follow the event code in linking order, since it depends on it.
 obj-$(CONFIG_AVM_WATCHDOG) += watchdog/
@@ -69,6 +67,9 @@ avm-objs-$(CONFIG_AVM_DT_URLADER_ENV) += dt_urlader_env.o
 
 ### AVM Device Tree overlays from the command line
 avm-objs-$(CONFIG_AVM_OF_OVERLAY_CMDLINE) += avm_of_overlay_cmdline.o
+
+### AVM system load logging
+obj-$(CONFIG_AVM_SYSTEM_LOAD) += avm_system_load.o
 
 obj-y += enh/
 

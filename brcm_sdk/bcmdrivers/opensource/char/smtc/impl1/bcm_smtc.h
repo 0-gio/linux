@@ -31,24 +31,7 @@ written consent.
 
 #include <linux/string.h>
 #include "linux/ctype.h"
-
-/* XFP/SFP/SFF I2C client address. These addresses are 7-bit addresses without the LSB bit */
-#define SFP_I2C_EEPROM_ADDR     0x50
-#define SFP_I2C_DIAG_ADDR       0x51 /* SFP/SFF only */
-#define SFP_I2C_PHY_ADDR        0x56 /* SFP/SFF only */
-#define SFP_I2C_SMTC_EEPROMLESS_ADDR        0x55 /* SMTC only */
-
-/* SFP/SFF I2C client number assignment for above address */
-#define SFP_CLIENT_EEPROM       0x0
-#define SFP_CLIENT_DIAG         0x1
-#define SFP_CLIENT_PHY          0x2
-#define SFP_CLIENT_SMTC_EEPROMLESS          0x3
-
-#define TRANSCEIVER_IDENTIFIER_OFFSET          0
-#define TRANSCEIVER_IDENTIFIER_SFF             2
-#define TRANSCEIVER_IDENTIFIER_SFP             3
-#define TRANSCEIVER_IDENTIFIER_XFP             6 /* INF 8077 */
-
+#include "bcmsfp_i2c.h"
 
 #define TABLE_SEL               0x7F
 #define Ax_CRC_EN               0x60

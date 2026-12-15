@@ -38,11 +38,10 @@
 #include "port.h"
 #include "enet.h"
 #include <rdpa_api.h>
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912)  || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855) || \
-    defined(CONFIG_BCM96888)  || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM968375)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855)
 #include <bcm/bcmswapitypes.h>
 #endif
-extern int configure_bc_rate_limit_meter(void *enet_priv, unsigned int rate_limit);
+extern int configure_bc_rate_limit_meter(int port_id, unsigned int rate_limit);
 
 static inline bdmf_object_handle _port_rdpa_object_by_port(enetx_port_t *port)
 {
@@ -52,6 +51,7 @@ static inline bdmf_object_handle _port_rdpa_object_by_port(enetx_port_t *port)
     switch (port->port_type)
     {
     case PORT_TYPE_RUNNER_PORT:
+    case PORT_TYPE_G9991_PORT:
     case PORT_TYPE_RUNNER_GPON:
     case PORT_TYPE_RUNNER_EPON:
     case PORT_TYPE_SF2_PORT:
@@ -61,6 +61,16 @@ static inline bdmf_object_handle _port_rdpa_object_by_port(enetx_port_t *port)
     }
 }
 
+static inline int _port_rdpa_if_by_port(enetx_port_t *port, rdpa_if *index)
+{
+    bdmf_object_handle port_obj = _port_rdpa_object_by_port(port);
+
+    if (port_obj)
+        return rdpa_port_index_get(port_obj, index);
+
+    return -1;
+}
+
 #if (defined(CONFIG_BCM_SPDSVC) || defined(CONFIG_BCM_SPDSVC_MODULE))
 // based on enet\shared\bcmenet_common.h
 #define BCM_ENET_IFG        20 /* bytes */
@@ -68,8 +78,7 @@ static inline bdmf_object_handle _port_rdpa_object_by_port(enetx_port_t *port)
 #define BCM_ENET_OVERHEAD   (BCM_ENET_CRC_LEN + BCM_ENET_IFG) /* bytes */
 #endif
 
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855) || \
-    defined(CONFIG_BCM96837) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96855) || defined(CONFIG_BCM968375)
+#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined(CONFIG_BCM96855)
 int _runner_rdpa_dos_ctrl(struct ethswctl_data *e);
 #endif
 

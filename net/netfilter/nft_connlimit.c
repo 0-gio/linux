@@ -12,12 +12,9 @@
 #include <net/netfilter/nf_conntrack_core.h>
 #include <net/netfilter/nf_conntrack_tuple.h>
 #include <net/netfilter/nf_conntrack_zones.h>
-#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
-#include <net/ip6_tunnel.h>
-#endif
 
 struct nft_connlimit {
-	struct nf_conncount_list	*list;
+	struct nf_conncount_list	list;
 	u32				limit;
 	bool				invert;
 };
@@ -46,43 +43,12 @@ static inline void nft_connlimit_do_eval(struct nft_connlimit *priv,
 		return;
 	}
 
-#if defined(CONFIG_BCM_KF_MAP) && IS_ENABLED(CONFIG_BCM_MAP)
-	if (nft_pf(pkt) == NFPROTO_IPV4 && nft_hook(pkt) == NF_INET_POST_ROUTING) {
-		const struct net_device *out = nft_out(pkt);
-		bool found = false;
-
-		if (out->type == ARPHRD_TUNNEL6) {
-			struct ip6_tnl *tnl = netdev_priv(out);
-
-			if (tnl->parms.proto == IPPROTO_IPIP)
-				found = true;
-		} else {
-			u32 sig = *((u32 *)netdev_priv(out));
-
-			if (sig == NAT46_DEVICE_SIGNATURE)
-				found = true;
-		}
-
-		if (found) {
-			count = priv->list->count;
-
-			/* check the existing connetion count, don't add new connections
-			 * to this once limit is reached (needed for SNAT)
-			 */
-			if (count >= priv->limit && !priv->invert) {
-				regs->verdict.code = NFT_BREAK;
-				return;
-			}
-		}
-	}
-#endif
-
-	if (nf_conncount_add(nft_net(pkt), priv->list, tuple_ptr, zone)) {
+	if (nf_conncount_add(nft_net(pkt), &priv->list, tuple_ptr, zone)) {
 		regs->verdict.code = NF_DROP;
 		return;
 	}
 
-	count = priv->list->count;
+	count = priv->list.count;
 
 	if ((count > priv->limit) ^ priv->invert) {
 		regs->verdict.code = NFT_BREAK;
@@ -96,7 +62,6 @@ static int nft_connlimit_do_init(const struct nft_ctx *ctx,
 {
 	bool invert = false;
 	u32 flags, limit;
-	int err;
 
 	if (!tb[NFTA_CONNLIMIT_COUNT])
 		return -EINVAL;
@@ -111,31 +76,18 @@ static int nft_connlimit_do_init(const struct nft_ctx *ctx,
 			invert = true;
 	}
 
-	priv->list = kmalloc(sizeof(*priv->list), GFP_KERNEL_ACCOUNT);
-	if (!priv->list)
-		return -ENOMEM;
-
-	nf_conncount_list_init(priv->list);
+	nf_conncount_list_init(&priv->list);
 	priv->limit	= limit;
 	priv->invert	= invert;
 
-	err = nf_ct_netns_get(ctx->net, ctx->family);
-	if (err < 0)
-		goto err_netns;
-
-	return 0;
-err_netns:
-	kfree(priv->list);
-
-	return err;
+	return nf_ct_netns_get(ctx->net, ctx->family);
 }
 
 static void nft_connlimit_do_destroy(const struct nft_ctx *ctx,
 				     struct nft_connlimit *priv)
 {
 	nf_ct_netns_put(ctx->net, ctx->family);
-	nf_conncount_cache_free(priv->list);
-	kfree(priv->list);
+	nf_conncount_cache_free(&priv->list);
 }
 
 static int nft_connlimit_do_dump(struct sk_buff *skb,
@@ -243,16 +195,12 @@ static void nft_connlimit_destroy(const struct nft_ctx *ctx,
 	nft_connlimit_do_destroy(ctx, priv);
 }
 
-static int nft_connlimit_clone(struct nft_expr *dst, const struct nft_expr *src, gfp_t gfp)
+static int nft_connlimit_clone(struct nft_expr *dst, const struct nft_expr *src)
 {
 	struct nft_connlimit *priv_dst = nft_expr_priv(dst);
 	struct nft_connlimit *priv_src = nft_expr_priv(src);
 
-	priv_dst->list = kmalloc(sizeof(*priv_dst->list), gfp);
-	if (!priv_dst->list)
-		return -ENOMEM;
-
-	nf_conncount_list_init(priv_dst->list);
+	nf_conncount_list_init(&priv_dst->list);
 	priv_dst->limit	 = priv_src->limit;
 	priv_dst->invert = priv_src->invert;
 
@@ -264,8 +212,7 @@ static void nft_connlimit_destroy_clone(const struct nft_ctx *ctx,
 {
 	struct nft_connlimit *priv = nft_expr_priv(expr);
 
-	nf_conncount_cache_free(priv->list);
-	kfree(priv->list);
+	nf_conncount_cache_free(&priv->list);
 }
 
 static bool nft_connlimit_gc(struct net *net, const struct nft_expr *expr)
@@ -274,7 +221,7 @@ static bool nft_connlimit_gc(struct net *net, const struct nft_expr *expr)
 	bool ret;
 
 	local_bh_disable();
-	ret = nf_conncount_gc_list(net, priv->list);
+	ret = nf_conncount_gc_list(net, &priv->list);
 	local_bh_enable();
 
 	return ret;
@@ -333,4 +280,3 @@ MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Pablo Neira Ayuso");
 MODULE_ALIAS_NFT_EXPR("connlimit");
 MODULE_ALIAS_NFT_OBJ(NFT_OBJECT_CONNLIMIT);
-MODULE_DESCRIPTION("nftables connlimit rule support");

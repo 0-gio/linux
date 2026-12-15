@@ -1,7 +1,6 @@
 #include <linux/io.h>
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#include <linux/platform_device.h>
 #include <linux/of_irq.h>
 #include <linux/module.h>
 #include <linux/gpio.h>
@@ -12,9 +11,7 @@
 #include <linux/ctype.h>
 #include <linux/sched/types.h>
 #include <linux/input.h>
-#include <linux/interrupt.h>
 #include <button.h>
-#include <linux/version.h>
 
 #define CONSUMER_NAME           "ext_irq"
 #define BTN_EVENT_NUM           3
@@ -106,8 +103,6 @@ static DEFINE_SPINLOCK(lock);
 static BtnInfo btnInfo[PB_BUTTON_MAX] = {};
 static unsigned short btn_keymap[PB_BUTTON_MAX] = {0};
 static struct input_dev *btn_input_dev = NULL;
-
-void do_button_release(PB_BUTTON_ID btn, unsigned long currentJiffies);
 
 static void reset_hooks_array(PB_BUTTON_ID btn)
 {
@@ -402,15 +397,10 @@ static int btn_thread(void * arg)
 {
     BtnInfo *btn = (BtnInfo*)arg;
     unsigned long flags;
-
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,20,0))
-    sched_set_fifo(current);
-#else
     struct sched_param sp = { .sched_priority = 20 };
 
     // set to be realtime thread with somewhat high priority:
     sched_setscheduler(current, SCHED_FIFO, &sp);
-#endif
 
     while(1) {     
 
@@ -457,13 +447,14 @@ static int btn_thread(void * arg)
 static irqreturn_t btn_press_isr(int irq, void *info) {
     BtnInfo *btn = (BtnInfo*)info;
     unsigned long currentJiffies = jiffies;
+    int wasTimerActive;
     unsigned long flags;
     
     spin_lock_irqsave(&btn->lock, flags);
     btn->active=1;
     btn->lastPressJiffies=currentJiffies;
     if ( btn->releaseIsr == NULL && btn->poll != NULL){
-        mod_timer(&btn->timer, (currentJiffies + msecs_to_jiffies(BTN_POLLFREQ)));
+        wasTimerActive = mod_timer(&btn->timer, (currentJiffies + msecs_to_jiffies(BTN_POLLFREQ)));
     }
     btn->events |= BTN_EV_PRESSED;
     btn->disableIrqs(btn);
@@ -475,24 +466,21 @@ static irqreturn_t btn_press_isr(int irq, void *info) {
 static void __btn_poll(BtnInfo *btn)
 {
     unsigned long currentJiffies = jiffies;
+    int wasTimerActive;
     unsigned long flags;
 
     spin_lock_irqsave(&btn->lock, flags);
     if (btn->active) {
         if ( btn->isDown(btn) ) {
             btn->lastHoldJiffies = currentJiffies;
-            mod_timer(&btn->timer, currentJiffies + msecs_to_jiffies(BTN_POLLFREQ)); 
+            wasTimerActive=mod_timer(&btn->timer, currentJiffies + msecs_to_jiffies(BTN_POLLFREQ)); 
             btn->events |= BTN_EV_HOLD;
             wake_up(&btn->waitq);
         }
         else if (btn->releaseIsr == NULL) {
             btn->lastReleaseJiffies = currentJiffies;
             btn->active = 0;
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-            timer_delete(&btn->timer);
-#else
             del_timer(&btn->timer);
-#endif
             btn->events |= BTN_EV_RELEASED;
             wake_up(&btn->waitq);
         } 
@@ -517,11 +505,7 @@ static void __btn_poll(BtnInfo *btn)
  ***************************************************************************/
 static void btn_poll(struct timer_list * arg) {
 
-#if (LINUX_VERSION_CODE <= KERNEL_VERSION(6,15,0))
     BtnInfo *btn = from_timer(btn, arg, timer);
-#else
-    BtnInfo *btn = timer_container_of(btn, arg, timer);
-#endif
     __btn_poll(btn);
 }
 
@@ -542,12 +526,8 @@ static bool btn_is_gpio_btn_down(BtnInfo *btn) {
  * Description  : enable a buttons Irqs
  ***************************************************************************/
 static void btn_enable_irq(BtnInfo *btn) {
-#if defined(CONFIG_BCM_BCA_EXTINTR)
     bcm_bca_extintr_clear(btn->extIrq);
     bcm_bca_extintr_unmask(btn->extIrq);
-#else
-    enable_irq(btn->extIrq);
-#endif
 }
 
 /***************************************************************************
@@ -555,13 +535,8 @@ static void btn_enable_irq(BtnInfo *btn) {
  * Description  : enable a buttons Irqs
  ***************************************************************************/
 static void btn_disable_irq(BtnInfo *btn) {
-#if defined(CONFIG_BCM_BCA_EXTINTR)
     bcm_bca_extintr_mask(btn->extIrq);
     bcm_bca_extintr_clear(btn->extIrq);
-#else
-    if (!in_interrupt())
-        disable_irq(btn->extIrq);
-#endif
 }
 
 static struct button_events btn_events[BTN_EVENT_NUM] =
@@ -651,9 +626,6 @@ static int button_probe(struct platform_device *pdev)
     int ret;
     int i;
     struct device *dev = &pdev->dev;
-#if !defined(CONFIG_BCM_BCA_EXTINTR)
-    unsigned long irqflags = 0;
-#endif
 
     btn_input_dev = devm_input_allocate_device(dev);
     if (!btn_input_dev) 
@@ -686,7 +658,7 @@ static int button_probe(struct platform_device *pdev)
 
         spin_lock_init(&btnInfo[i].lock);
 
-        strncpy(btnInfo[i].name, btn_np->name, sizeof(btnInfo[i].name)-1);
+        strncpy(btnInfo[i].name, btn_np->name, 32);
 
         btnInfo[i].btnId = i;
         btnInfo[i].active = 0;
@@ -710,7 +682,6 @@ static int button_probe(struct platform_device *pdev)
             btnInfo[i].timer.expires  = jiffies + msecs_to_jiffies(BTN_POLLFREQ);
         }
 
-#if defined(CONFIG_BCM_BCA_EXTINTR)
         ret = bcm_bca_extintr_request(&pdev->dev, btn_np, CONSUMER_NAME, btnInfo[i].pressIsr, &btnInfo[i], btn_np->name , NULL);
         if (ret < 0)
         {
@@ -728,37 +699,7 @@ static int button_probe(struct platform_device *pdev)
             dev_err(&pdev->dev, "bcm_bca_extintr_get_gpiod for irq %d failed\n",  btnInfo[i].extIrq);
             continue;
         }
-#else
-        ret = 0;
-        btnInfo[i].gd = devm_fwnode_gpiod_get(&pdev->dev, of_fwnode_handle(btn_np),
-            CONSUMER_NAME, GPIOD_IN, btn_np->name);
-        if (btnInfo[i].gd == ERR_PTR(-EPROBE_DEFER))
-            return -EPROBE_DEFER;
 
-        if (IS_ERR(btnInfo[i].gd)) {
-            dev_err(&pdev->dev, "devm_fwnode_gpiod_get failed for button %s err %ld\n",
-                btn_np->name, PTR_ERR(btnInfo[i].gd));
-            continue;
-        }
-
-        btnInfo[i].extIrq = irq_of_parse_and_map(btn_np, 0);
-        if (!btnInfo[i].extIrq) {
-            /* interupt not defined, try gpiod_to_irq with default both edge interrupt type */
-            btnInfo[i].extIrq = gpiod_to_irq(btnInfo[i].gd);
-            irqflags |= IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING;
-        }
-
-        if (btnInfo[i].extIrq) {
-            ret = devm_request_threaded_irq(dev, btnInfo[i].extIrq, btnInfo[i].pressIsr,
-                 NULL, irqflags, btn_np->name, &btnInfo[i]);
-        }
-
-        if (ret || !btnInfo[i].extIrq) {
-            dev_err(&pdev->dev, "set up irq %d for button %s failed ret %d\n",
-                btnInfo[i].extIrq, btn_np->name, ret);
-            continue;
-        }
-#endif
         if(!of_property_read_u32(btn_np, KEY_CODE_NAME, &key_code))
         {
             btn_keymap[i] = btnInfo[i].linux_key_code = key_code;

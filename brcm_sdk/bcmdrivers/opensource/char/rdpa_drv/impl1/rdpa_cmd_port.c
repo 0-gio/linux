@@ -41,6 +41,7 @@
 #include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/bcm_log.h>
+#include "bcmenet.h"
 #include "bcmtypes.h"
 #include "bcmnet.h"
 #include "rdpa_types.h"
@@ -91,21 +92,17 @@ int rdpa_cmd_port_ioctl(unsigned long arg)
     rdpa_drv_ioctl_port_t *userPort_p = (rdpa_drv_ioctl_port_t *)arg;
     rdpa_drv_ioctl_port_t port;
     bdmf_object_handle port_obj = NULL;
-    bdmf_boolean is_wan;
     rdpa_port_dp_cfg_t cfg;
+    rdpa_port_sa_limit_t sa_limit;
     int rc = BDMF_ERR_OK;
 
-    if(copy_from_user(&port, userPort_p, sizeof(rdpa_drv_ioctl_port_t)))
-    {
-        CMD_PORT_LOG_ERROR("copy_from_user failed\n"); 
-        return RDPA_DRV_ERROR;
-    }
+    copy_from_user(&port, userPort_p, sizeof(rdpa_drv_ioctl_port_t));
 
     CMD_PORT_LOG_DEBUG("RDPA PORT CMD(%d)", port.cmd);
 
     bdmf_lock();
 
-    rc = rdpa_port_get(port.ifname, &port_obj);
+    rc = rdpa_port_get(port.port_idx, &port_obj);
     if (rc)
     {
         bdmf_unlock();
@@ -114,6 +111,29 @@ int rdpa_cmd_port_ioctl(unsigned long arg)
 
     switch (port.cmd)
     {
+        case RDPA_IOCTL_PORT_CMD_SA_LIMIT_GET:
+        {
+            rc = rdpa_port_sa_limit_get(port_obj, &sa_limit);
+            if (!rc)
+            {
+                port.param.sa_limit.max_sa = sa_limit.max_sa;
+                port.param.sa_limit.num_sa = sa_limit.num_sa;
+                copy_to_user((rdpa_drv_ioctl_port_t *)arg, &port, sizeof(rdpa_drv_ioctl_port_t));
+            }
+            break;
+        }
+
+        case RDPA_IOCTL_PORT_CMD_SA_LIMIT_SET:
+        {
+            rc = rdpa_port_sa_limit_get(port_obj, &sa_limit);
+            if (!rc)
+            {
+                sa_limit.max_sa = port.param.sa_limit.max_sa;
+                rc = rdpa_port_sa_limit_set(port_obj, &sa_limit);
+            }
+            break;
+        }
+
         case RDPA_IOCTL_PORT_CMD_PARAM_GET:
         {
             rc = rdpa_port_cfg_get(port_obj, &cfg);
@@ -124,11 +144,7 @@ int rdpa_cmd_port_ioctl(unsigned long arg)
                 port.param.sal_enable = cfg.sal_enable;
                 port.param.dal_enable = cfg.dal_enable;
 
-                if(copy_to_user((rdpa_drv_ioctl_port_t *)arg, &port, sizeof(rdpa_drv_ioctl_port_t)))
-                {
-                    CMD_PORT_LOG_ERROR("copy_to_user failed\n"); 
-                    rc = RDPA_DRV_ERROR;
-                }
+                copy_to_user((rdpa_drv_ioctl_port_t *)arg, &port, sizeof(rdpa_drv_ioctl_port_t));
             }
             break;
         }
@@ -142,7 +158,7 @@ int rdpa_cmd_port_ioctl(unsigned long arg)
                 cfg.sal_miss_action = port.param.sal_miss_action;
                 cfg.sal_enable = port.param.sal_enable;
                 cfg.dal_enable = port.param.dal_enable;
-
+#ifdef XRDP
                 if (rdpa_forward_action_forward == port.param.sal_miss_action)
                 {
                     cfg.sal_enable = 0;
@@ -151,26 +167,23 @@ int rdpa_cmd_port_ioctl(unsigned long arg)
                 {
                     cfg.sal_enable = 1;
                 }
-                rc = rdpa_port_is_wan_get(port_obj, &is_wan);
-                if (!rc)
+
+                if (rdpa_if_is_wan(port.port_idx))
                 {
-                    if (is_wan)
+                    if (rdpa_forward_action_forward == port.param.dal_miss_action)
                     {
-                        if (rdpa_forward_action_forward == port.param.dal_miss_action)
-                        {
-                            cfg.dal_enable = 0;
-                        }
-                        else
-                        {
-                            cfg.dal_enable = 1;
-                        }
+                        cfg.dal_enable = 0;
+                    }
+                    else
+                    {
+                        cfg.dal_enable = 1;
                     }
                 }
                 else
                 {
                     cfg.dal_enable = 1;
                 }
-                
+#endif
                 rc = rdpa_port_cfg_set(port_obj, &cfg);
             }
             break;

@@ -29,8 +29,6 @@
 #ifndef _BCMMII_XTN_H_
 #define _BCMMII_XTN_H_
 
-#include "bcmethsw.h"
-
 #if defined(CONFIG_BCM963158)
     #define PBMAP_P7_IMP                        (1<<P7_PORT_ID)
     #define PBMAP_P5_IMP                        (1<<P5_PORT_ID)
@@ -97,6 +95,10 @@ enum {
 
 #define PAGE_SWITCH_EXTEND_REG     0x100
 
+#if defined(CONFIG_BCM94908)
+#define SF2_P11_RGMII_CTRL_REGS             0x53UL
+#define SF2_P11_RGMII_RX_CLK_DELAY_CTRL     0x55UL
+#else
 //  SF2 P5 RGMII Control Register
 #define SF2_P5_RGMII_CTRL_REGS              0x1cUL
 #define SF2_P5_RGMII_RX_CLK_DELAY_CTRL      0x1eUL
@@ -109,6 +111,7 @@ enum {
 //  SF2 P12 RGMII Control Register
 #define SF2_P12_RGMII_CTRL_REGS             0x35UL
 #define SF2_P12_RGMII_RX_CLK_DELAY_CTRL     0x37UL
+#endif /* !4908 */
 
 #define SF2_QUAD_PHY_BASE_REG               0x40024UL  // default quad phy adr base = 1
 #define SF2_QUAD_PHY_SYSTEM_RESET           0x100
@@ -144,6 +147,12 @@ enum {
 #else /* 4x2_CROSSBAR_SUPPORT */
 #define CB_PHY_PORT_MASK                    0x3
 #define CB_PHY_PORT_SHIFT                   0x2
+#if defined(CONFIG_BCM963148)
+#define CB_WAN_LNK_STATUS_SHIFT             4
+#define CB_WAN_LNK_STATUS_MASK              (1<<CB_WAN_LNK_STATUS_SHIFT)
+#define CB_WAN_LNK_STATUS_SRC_SHIFT         5   /* Dummy Constant */
+#define CB_WAN_LNK_STATUS_SRC_MASK          (0<<CB_WAN_LNK_STATUS_SRC_SHIFT)
+#endif
 #endif
 #define SF2_MDIO_COMMAND_REG                (SWITCH_MDIO_BASE)
     #define SF2_MDIO_BUSY                       (1 << 29)
@@ -299,6 +308,13 @@ enum {
 #define REG_FC_QUE_CONG_STATUS              0x80
 #define REG_FC_QUE_TOTAL_CONG_STATUS        0x9a
 
+/************************************************************
+ * SF2 Queue Hardware Constances                            *
+ ************************************************************/
+#if !defined(SF2_MAX_BUFFER_IN_PAGE)
+    #define SF2_MAX_BUFFER_IN_PAGE          0x600
+#endif
+    #define SF2_BYTES_PER_PAGE              0x100
 
 /************************************************************
  * SF2 Flow Control Hardware Reset Default Threshold Values *
@@ -566,8 +582,6 @@ enum {
     #define REG_PN_BUCK1_SIZE_S                                19
     #define REG_PN_BUCK0_ENABLE_MASK                           0x400000
     #define REG_PN_BUCK1_ENABLE_MASK                           0x800000
-    #define REG_PN_BUCK0_HG_ENABLE_MASK                        0x1000000
-    #define REG_PN_BUCK1_HG_ENABLE_MASK                        0x2000000
     #define REG_PN_BUCK0_MODE_MASK                             0x20000000
     #define REG_PN_BUCK1_MODE_MASK                             0x40000000
 

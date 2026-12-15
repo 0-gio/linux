@@ -28,13 +28,12 @@ written consent.
 */
  
 #include <linux/string.h>
-#include <trxbus.h>
+#include <bcmsfp.h>
 
-void ltw2601_activation(int bus);
-void ltw2601_activation(int bus)
+void ltw2601_activation(struct device *dev)
 {
     uint8_t trx_act_seq[4] = {0x12, 0x34, 0x56, 0x78};
 
-    trxbus_mon_write_buf(bus, bcmsfp_mon_xfp_password, 0, trx_act_seq, sizeof(trx_act_seq));
+    sfp_mon_write_buf(dev, bcmsfp_mon_xfp_password, 0, trx_act_seq, sizeof(trx_act_seq));
 }
 

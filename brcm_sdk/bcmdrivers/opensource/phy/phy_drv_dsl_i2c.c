@@ -37,11 +37,9 @@
  */
 
 #include "phy_drv_dsl_serdes.h"
-#include "trxbus.h"
 
 DEFINE_MUTEX(i2c_mutex);
 
-int phy_drv_dsl_i2c_create_lock(phy_dev_t *phy_dev);
 static int phy_i2c_speed_set_lock(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex_t duplex);
 static int phy_i2c_get_speed_caps(phy_dev_t *phy_dev, int caps_type, uint32_t *caps);
 static int phy_i2c_power_get(phy_dev_t *phy_dev, int *enable)
@@ -53,32 +51,17 @@ static int phy_i2c_power_get(phy_dev_t *phy_dev, int *enable)
 static char *i2c_get_phy_name(phy_dev_t *phy_dev)
 {
     static char buf[64];
-    phy_serdes_t *phy_serdes = cascade_phy_get_prev(phy_dev)->priv;
+    phy_serdes_t *phy_serdes = phy_dev->priv;
     char *sfp_type;
 
-    switch (phy_serdes->sfp_module_type)
-    {
-        case SFP_NO_MODULE:
-            sfp_type = "NoSFP";
-            break;
-        case SFP_GPON_MODULE:
-            sfp_type = "GPON";
-            break;
-        case SFP_AE_OPTICAL_MODULE:
-            sfp_type = "OpiticalSFP";
-            break;
-        case SFP_AE_COPPER_MODULE:
-            if (phy_dev->flag & PHY_FLAG_COPPER_CONFIGURABLE_SFP_TYPE)
-                sfp_type = "SgmiiSFP";
-            else
-                sfp_type = "CopperSFP";
-            break;
-        case SFP_DAC_CABLE:
-            sfp_type = "DacCable";
-            break;
-        default:
-            sfp_type = "SFP Module";
-    }
+    if (phy_serdes->sfp_module_type == SFP_GPON_MODULE)
+        sfp_type = "GPON Module";
+    else if (phy_dev->flag & PHY_FLAG_COPPER_CONFIGURABLE_SFP_TYPE)
+        sfp_type = "SGMII SFP";
+    else if (phy_dev->flag & (PHY_FLAG_COPPER_SFP_TYPE))
+        sfp_type = "CopperSFP";
+    else
+        sfp_type = "SFP Module";
     sprintf(buf, "%s#%d", sfp_type, phy_dev->addr);
     return buf;
 }
@@ -100,7 +83,6 @@ typedef struct phy_i2c_priv_s {
     int inited;
     int sgmii_mode;
     int an_restart_int;
-    int sfp_mod_in;
 } phy_i2c_priv_t;
 
 static int phy_i2c_config_speed_get(phy_dev_t *phy_dev, phy_speed_t *speed, phy_duplex_t *duplex)
@@ -109,40 +91,6 @@ static int phy_i2c_config_speed_get(phy_dev_t *phy_dev, phy_speed_t *speed, phy_
     *speed = phy_i2c_priv->config_speed;
     *duplex = PHY_DUPLEX_FULL;
     return 0;
-}
-
-static int phy_i2c_module_detect_cb(int bus, void *opticaldet_desc)
-{
-    int rc = 0;
-    phy_i2c_priv_t *phy_i2c_priv;
-    phy_dev_t* phy_i2c = phy_dev_get_force(PHY_TYPE_I2C_PHY, bus);
-
-    if (phy_i2c) {
-        phy_i2c_priv = phy_i2c->priv;
-        mutex_lock(&i2c_mutex);
-        phy_i2c_priv->sfp_mod_in = 1;
-        mutex_unlock(&i2c_mutex);
-        rc = 1;
-    }
-	
-    return rc;
-}
-
-static int phy_i2c_module_remove_cb(int bus)
-{
-    int rc = 0;
-    phy_dev_t* phy_i2c = phy_dev_get_force(PHY_TYPE_I2C_PHY, bus);
-    phy_i2c_priv_t *phy_i2c_priv;
-
-    if (phy_i2c) {
-        phy_i2c_priv = phy_i2c->priv;
-        mutex_lock(&i2c_mutex);
-        phy_i2c_priv->sfp_mod_in = 0;
-        mutex_unlock(&i2c_mutex);
-        rc = 1;
-    }
-
-    return rc;
 }
 
 static phy_i2c_priv_t phy_i2c_priv[MAX_SERDES_NUMBER];
@@ -166,17 +114,39 @@ int phy_drv_dsl_i2c_create_lock(phy_dev_t *phy_dev)
     switch (phy_drv->phy_type)
     {
         case PHY_TYPE_138CLASS_SERDES:
-        case PHY_TYPE_158CLASS_SERDES:
-        case PHY_TYPE_146CLASS_SERDES:
-        case PHY_TYPE_6756CLASS_SERDES:
-            if ((bus_num = trxbus_dt_bus_get(phy_dev->dt_handle)) < 0) {
+            if( opticaldet_get_sgmii_i2c_bus_num(&bus_num) == OPTICALDET_NOBUS) {
                 printk("Error: ***** No I2C bus number defined for %s Serdes addr %d.\n",
                         phy_dev_speed_to_str(phy_serdes->highest_speed), phy_dev->addr);
-                printk("              Wrong board dts definition or wrong board design.\n");
+                printk("              Wrong board parameters or wrong board design.\n");
                 BUG();
             }
             break;
-
+        case PHY_TYPE_158CLASS_SERDES:
+            if( opticaldet_get_xpon_i2c_bus_num(&bus_num) == OPTICALDET_NOBUS) {
+                printk("Error: ***** No I2C bus number defined for %s Serdes addr %d.\n",
+                        phy_dev_speed_to_str(phy_serdes->highest_speed), phy_dev->addr);
+                printk("              Wrong board parameters or wrong board design.\n");
+                BUG();
+            }
+            break;
+#if defined(CONFIG_BP_PHYS_INTF)
+        case PHY_TYPE_146CLASS_SERDES:
+            if( opticaldet_get_i2c_bus_num(BP_INTF_TYPE_SGMII, phy_dev->core_index, &bus_num) == OPTICALDET_NOBUS) {
+                printk("Error: ***** No I2C bus number defined for %s Serdes addr %d.\n",
+                        phy_dev_speed_to_str(phy_serdes->highest_speed), phy_dev->addr);
+                printk("              Wrong board parameters or wrong board design.\n");
+                BUG();
+            }
+            break;
+        case PHY_TYPE_6756CLASS_SERDES:
+            if( opticaldet_get_i2c_bus_num(BP_INTF_TYPE_SGMII, phy_dev->lane_index, &bus_num) == OPTICALDET_NOBUS) {
+                printk("Error: ***** No I2C bus number defined for %s Serdes addr %d.\n",
+                        phy_dev_speed_to_str(phy_serdes->highest_speed), phy_dev->addr);
+                printk("              Wrong board parameters or wrong board design.\n");
+                BUG();
+            }
+            break;
+#endif
         default:
             printk(" Unknown Serdes Type: %d\n", phy_drv->phy_type);
             BUG();
@@ -197,13 +167,10 @@ int phy_drv_dsl_i2c_create_lock(phy_dev_t *phy_dev)
     i2c_priv = i2c_phy->priv = &phy_i2c_priv[phy_i2c_num++];
     i2c_priv->sgmii_mode = NONSGMII_MODE;
 
-    mutex_unlock(&i2c_mutex);
-
-    trxbus_register_mac(bus_num, 1, phy_i2c_module_detect_cb, phy_i2c_module_remove_cb);
-
     printk("Created I2C PHY driver at bus %d, for Serdes %s Core %d, address %d",
             bus_num, phy_drv->name, phy_serdes->core_num, phy_dev->addr);
 
+    mutex_unlock(&i2c_mutex);
     return ret;
 }
 
@@ -282,16 +249,17 @@ static int phy_i2c_get_speed_caps(phy_dev_t *phy_dev, int caps_type, uint32_t *c
 {
     uint32_t speed_caps = 0;
     phy_i2c_priv_t *phy_i2c_priv = phy_dev->priv;
-    long val = 0;
+    uint8_t val = 0;
 
     if (phy_i2c_priv->speed_caps == 0)
     {
-        trxbus_mon_read(phy_dev->addr, bcmsfp_mon_trx_compliance, 0, &val);
-        if (val & BCM_SFF8472_CC_10GBASE_R)
+        bcmsfp_read_byte(phy_dev->addr, SFP_CLIENT_EEPROM, 3, &val);
+        if (val & 0xf0)
             speed_caps |= PHY_CAP_10000|PHY_CAP_5000|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL;
 
-        if (val & BCM_SFF8472_CC_1GBASE_X)
-            speed_caps |= PHY_CAP_5000|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL;
+        bcmsfp_read_byte(phy_dev->addr, SFP_CLIENT_EEPROM, 6, &val);
+        if (val & 0xf)
+            speed_caps |= PHY_CAP_1000_FULL|PHY_CAP_100_FULL;
 
         /* If no speed caps read out from SFP module,
            We set it to SFP module maximum ones */
@@ -301,7 +269,18 @@ static int phy_i2c_get_speed_caps(phy_dev_t *phy_dev, int caps_type, uint32_t *c
         phy_i2c_priv->speed_caps = speed_caps|PHY_CAP_AUTONEG;
     }
 
-    *caps = phy_i2c_priv->speed_caps;
+    switch (caps_type)
+    {
+        case CAPS_TYPE_SUPPORTED:
+            *caps = phy_i2c_priv->speed_caps;
+            break;
+        case CAPS_TYPE_ADVERTISE:
+            if ( phy_i2c_priv->config_speed == PHY_SPEED_AUTO)
+                *caps = phy_i2c_priv->speed_caps;
+            else
+                *caps = phy_speed_to_cap(phy_i2c_priv->current_speed, PHY_DUPLEX_FULL);
+            break;
+    }
     return 0;
 }
 
@@ -321,21 +300,30 @@ static int phy_i2c_writable(phy_dev_t *phy_i2c)
     return rc;
 }
 
+#define I2C_RESCAN_WAIT_MS 1500
 #define I2C_LASER_ON_WAIT  250
-
 int phy_i2c_module_detect(phy_dev_t *phy_dev)
 {
     phy_dev_t *phy_i2c = phy_dev->cascade_next;
-    phy_i2c_priv_t *phy_i2c_priv;
+    phy_i2c_priv_t *phy_i2c_priv = phy_i2c->priv;
+    int i2c_status;
     int rc = 0;
 
     if (phy_i2c == NULL) return 0;
 
-    phy_i2c_priv = phy_i2c->priv;
     mutex_lock(&i2c_mutex);
-    rc = phy_i2c_priv->sfp_mod_in;
-    mutex_unlock(&i2c_mutex);
 
+    i2c_status = bcm_i2c_sfp_get_status(phy_i2c->addr);
+    /* check if SFP i2c driver is fully initialized first */
+    if( i2c_status != SFP_STATUS_INSERTED ) {
+        /* sfp module is detected but bcmsfp driver is not finished initializing yet.
+         continue to wait */
+        phy_i2c_priv->sgmii_mode = NONSGMII_MODE;
+        goto ret;
+    }
+    rc = 1;
+ret:
+    mutex_unlock(&i2c_mutex);
     return rc;
 }
 
@@ -343,31 +331,25 @@ void phy_i2c_module_type_detect(phy_dev_t *phy_dev)
 {
     uint16_t v16;
     phy_dev_t *phy_i2c = phy_dev->cascade_next;
-    phy_i2c_priv_t *phy_i2c_priv;
-    phy_serdes_t *phy_serdes = phy_dev->priv;
-    int org_laser_enable = phy_serdes->laser_enable;
+    phy_i2c_priv_t *phy_i2c_priv = phy_i2c->priv;
 
-    if (phy_i2c == NULL)
-        return;
-
-    phy_i2c_priv = phy_i2c->priv;
+    if (phy_i2c == NULL) return;
 
     if (!(phy_i2c->flag & PHY_FLAG_NOT_PRESENTED)) /* I2C detected. Skip rescan if SFP module detected already */
         return;
 
     mutex_lock(&i2c_mutex);
-    if (phy_i2c_priv->sfp_mod_in == 0) {
-        mutex_unlock(&i2c_mutex);
-        return;
-    }
 
     /* 
-        We have to turn on laser here or SGMII SFP module using TX_DISABLE as
+        We have to turn on LBE here or SGMII SFP module using TX_DISABLE as
         PHY address access enabling signal will not respond to the 0xAC scanning 
     */
-    dsl_serdes_sfp_laser_op(phy_dev, 1); 
+    dsl_serdes_sfp_lbe_op(phy_dev, LASER_ON); 
     msleep(I2C_LASER_ON_WAIT);
-  
+
+    bcm_i2c_sfp_rescan(phy_i2c->addr);
+    msleep(I2C_RESCAN_WAIT_MS);
+
     /* If I2C read operation succeeds, I2C module is connected
        and which means it is a copper SFP module */
     phy_i2c->inter_phy_types = 0;
@@ -385,8 +367,8 @@ void phy_i2c_module_type_detect(phy_dev_t *phy_dev)
     }
 
     /* For Writable SFP module, we only support SGMII */
-    if (!(phy_i2c->flag & PHY_FLAG_COPPER_CONFIGURABLE_SFP_TYPE))
-    {
+    if (!(phy_i2c->flag & PHY_FLAG_COPPER_CONFIGURABLE_SFP_TYPE)) 
+    {   
         if (phy_i2c_priv->speed_caps & PHY_CAP_10000)
             phy_i2c->inter_phy_types |= INTER_PHY_TYPE_10GBASE_R_M;
 
@@ -397,7 +379,7 @@ void phy_i2c_module_type_detect(phy_dev_t *phy_dev)
             phy_i2c->inter_phy_types |= INTER_PHY_TYPE_2P5GBASE_R_M|INTER_PHY_TYPE_2P5GBASE_X_M|INTER_PHY_TYPE_2500BASE_X_M;
 
         if (phy_i2c_priv->speed_caps & PHY_CAP_1000_FULL)
-            phy_i2c->inter_phy_types |= INTER_PHY_TYPE_1000BASE_X_M|INTER_PHY_TYPE_1GBASE_X_M|INTER_PHY_TYPE_1GBASE_R;
+            phy_i2c->inter_phy_types |= INTER_PHY_TYPE_1000BASE_X_M;
 
         if (phy_i2c_priv->speed_caps & PHY_CAP_100_FULL)
             phy_i2c->inter_phy_types |= INTER_PHY_TYPE_100BASE_FX_M;
@@ -405,12 +387,12 @@ void phy_i2c_module_type_detect(phy_dev_t *phy_dev)
         if (phy_i2c->inter_phy_types == 0)
             phy_i2c->inter_phy_types = INTER_PHY_TYPE_FULLTYPES_M;
 
-        phy_i2c->inter_phy_types |= INTER_PHY_TYPE_MULTI_SPEED_AN_M;
+        phy_i2c->inter_phy_types |= INTER_PHY_TYPE_MULTI_SPEED_AN_MASK_M;
     }
 
-    if (!org_laser_enable)
-        dsl_serdes_sfp_laser_op(phy_dev, 0);
-
+    if (!(phy_i2c->flag & PHY_FLAG_COPPER_SFP_TYPE) && dsl_serdes_silent_start_light_detected(phy_dev))
+        dsl_serdes_sfp_lbe_op(phy_dev, LASER_OFF);
+        
     mutex_unlock(&i2c_mutex);
 }
 

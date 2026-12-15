@@ -3,8 +3,7 @@
 #ifndef _AVM_SMC_IDS_H
 #define _AVM_SMC_IDS_H
 
-
-#if defined(CONFIG_AVM_TZ_TYPE_ATF_RTE) || defined(CONFIG_AVM_FASTIRQ_OPTEE)
+#if defined(CONFIG_AVM_TZ_EXTENSIONS) && !defined(CONFIG_AVM_TZ_TYPE_QCA_RTE)
 
 #include <linux/arm-smccc.h>
 
@@ -32,6 +31,7 @@
 #define AVM_SMC_SEC_WDT_PET       AVM_SMC_FN(8)
 #define AVM_SMC_SEC_WDT_CFG       AVM_SMC_FN(9)
 #define AVM_SMC_GET_LAST_LOG      AVM_SMC_FN(10)
+#define AVM_SMC_REQ_FIQ           AVM_SMC_FN(11)
 
 #else
 
@@ -49,6 +49,6 @@
 #define AVM_SMC_SEC_WDT_CFG     0x2800A000
 #define AVM_SMC_SET_FIQ_HANDLER 0x2800B000
 
-#endif /* CONFIG_AVM_TZ_TYPE_ATF_RTE */
+#endif /* CONFIG_AVM_TZ_EXTENSIONS */
 
 #endif /* _AVM_SMC_IDS_H */

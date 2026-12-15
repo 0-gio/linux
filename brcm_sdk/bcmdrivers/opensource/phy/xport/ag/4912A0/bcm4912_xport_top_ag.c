@@ -145,7 +145,6 @@ int ag_drv_xport_top_spare_cntrl_set(uint8_t xlmac_id, uint32_t spare_reg)
     }
 #endif
 
-    /* coverity[result_independent_of_operands] */
     reg_spare_cntrl = RU_FIELD_SET(xlmac_id, XPORT_TOP, SPARE_CNTRL, SPARE_REG, reg_spare_cntrl, spare_reg);
 
     RU_REG_WRITE(xlmac_id, XPORT_TOP, SPARE_CNTRL, reg_spare_cntrl);

@@ -10,7 +10,6 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/file.h>
-#include <asm/mach_avm.h>
 #include <linux/of_reserved_mem.h>
 #include <avm/rte/avm_sbl.h>
 #if defined(CONFIG_OF_AVM_DT)
@@ -25,6 +24,11 @@ union sbl_boot_status *get_sbl_boot_status(void)
 	struct device_node *np;
 
 	np = of_find_node_by_name(NULL, "avm_sbl_boot_string");
+	if (!np) {
+		pr_warn("[%s] avm_sbl_boot_string not defined in device-tree\n", __func__);
+		return 0;
+	}
+
 	rmem = of_reserved_mem_lookup(np);
 	if (rmem) {
 		sbl_status = (union sbl_boot_status *)phys_to_virt(rmem->base);

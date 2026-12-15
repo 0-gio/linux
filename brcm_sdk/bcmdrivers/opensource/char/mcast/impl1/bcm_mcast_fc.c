@@ -27,14 +27,12 @@ written consent.
 :>
 */
 
-#include <linux/spinlock.h>
 #include "bcm_mcast_priv.h"
 /* Global variable to hold mode = PRV/Flow-cache */
 int bcm_mcast_mode_prv = 0;
 static int bcm_mcast_fc_flow_add(Blog_t *blog_p, BlogTraffic_t traffic, bcm_mcast_flowkey_t *flow_key_p);
 static Blog_t* bcm_mcast_fc_flow_delete(bcm_mcast_flowkey_t flow_key, BlogTraffic_t traffic);
 
-DEFINE_SPINLOCK(flowhdl_list_lock);
 struct list_head      flowhdl_list;
 struct kmem_cache    *flowhdl_cache = NULL;
 struct kmem_cache    *flowkey_cache = NULL;
@@ -104,11 +102,8 @@ void bcm_mcast_fc_flowhdl_dump()
 {
     bcm_mcast_flowhdl_t *flowhdl_p = NULL;
 
-    spin_lock_bh(&flowhdl_list_lock);
-
     if ( list_empty(&flowhdl_list) )
     {
-        spin_unlock_bh(&flowhdl_list_lock);
         printk("***No flowhdl entries found***\n");
         return;
     }
@@ -120,8 +115,6 @@ void bcm_mcast_fc_flowhdl_dump()
             bcm_mcast_flowhdl_dump(flowhdl_p);
         }
     }
-
-    spin_unlock_bh(&flowhdl_list_lock);
 }
 
 static inline int bcm_mcast_flowhdl_init(uintptr_t flowhdl)
@@ -167,11 +160,8 @@ int bcm_mcast_create_flow(bcm_mcast_ifdata  *pif,
     __logInfo("numactivates %d", numactivates);
     if ( numactivates > 0 )
     {
-        spin_lock_bh(&flowhdl_list_lock);
         list_add(&flowhdl_p->list, &flowhdl_list); //success
-        spin_unlock_bh(&flowhdl_list_lock);
-    } 
-    else
+    } else
     {
         // failure
         *flowhdl = 0;
@@ -189,10 +179,8 @@ void bcm_mcast_delete_flow(int proto, uintptr_t *flowhdl)
     //Check if flowhdl is non NULL
     if ( !flowhdl || !(*flowhdl) )
     {
-        __logError("flowhdl NULL");
         return;
     }
-    __logDebug("ENTER");
 
     flowhdl_p =  (bcm_mcast_flowhdl_t *)*flowhdl;
 
@@ -210,14 +198,11 @@ void bcm_mcast_delete_flow(int proto, uintptr_t *flowhdl)
         __logError("Number of flowkeys %d not 0 before deleting flow handle", flowhdl_p->numkeys);
         flowhdl_p->numkeys = 0;
     }
-    spin_lock_bh(&flowhdl_list_lock);
     list_del(&flowhdl_p->list);
-    spin_unlock_bh(&flowhdl_list_lock);
     bcm_mcast_flowhdl_free(flowhdl_p);
 
     //Reset the flow handle in the mcast fdb
     *flowhdl = 0;
-    __logDebug("EXIT");
 }
 
 int bcm_mcast_add_flowkey_to_flowhdl(uintptr_t flowhdl, 
@@ -244,10 +229,23 @@ static inline int bcm_mcast_hash_3words(const u32 w1, const u32 w2, const u32 w3
     return (jhash_3words(w1, w2, w3, flowctrl_p->hash_salt) & (BCM_MCAST_FLOWCTRL_HASH_SIZE - 1));
 }
 
+static inline int bcm_mcast_match_ipaddr(bcm_mcast_ipaddr_t *addr1,
+                                                                           bcm_mcast_ipaddr_t *addr2)
+{
+    if ( addr1->is_ipv4 )
+    {
+        return (addr1->ipv4_addr == addr2->ipv4_addr);
+    }
+    else
+    {
+        return (BCM_IN6_ARE_ADDR_EQUAL(&addr1->ipv6_addr, &addr2->ipv6_addr));
+    }
+}
+
 void bcm_mcast_dump_clientinfo(bcm_mcast_clientinfo_node_t *clientinfo_p)
 {
-    printk("\nclient_dev_p %s wl info 0x%x clientmac %pM\n", 
-           clientinfo_p->client_dev_p ? clientinfo_p->client_dev_p->name:"NULL", 
+    printk("\tto_accel_dev %s wl info 0x%x clientmac %pM\n", 
+           clientinfo_p->to_accel_dev ? clientinfo_p->to_accel_dev->name:"NULL", 
            clientinfo_p->wl_info, clientinfo_p->clientmac);
 }
 
@@ -256,10 +254,21 @@ void bcm_mcast_dump_rxinfo(bcm_mcast_rxinfo_node_t *rxinfo_p)
     printk("\t\trxinfo blog_p 0x%px\n", rxinfo_p->blog_p);
 }
 
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+void bcm_mcast_dump_whitelistinfo(bcm_mcast_whitelist_node_t *whitelistinfo_p)
+{
+    printk("\tWhitelist outervlanid 0x%x whitelistidx 0x%x refcnt %d\n", 
+           whitelistinfo_p->outer_vlanid, whitelistinfo_p->whitelist_key, whitelistinfo_p->refcnt);
+}
+#endif
+
 void bcm_mcast_dump_grpinfo(bcm_mcast_grpinfo_node_t *grpinfo_p)
 {
     bcm_mcast_rxinfo_node_t *rxinfo_p;
     bcm_mcast_clientinfo_node_t *clientinfo_p;
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    bcm_mcast_whitelist_node_t *whitelistinfo_p;
+#endif
 
     if ( grpinfo_p->grp.is_ipv4 )
     {
@@ -309,6 +318,24 @@ void bcm_mcast_dump_grpinfo(bcm_mcast_grpinfo_node_t *grpinfo_p)
             }
         }
     }
+
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    if ( list_empty(&grpinfo_p->white_list) )
+    {
+        printk("\t***No Whitelist Entries found***\n");
+    }
+    else
+    {
+        printk("\t***Whitelist Entries***\n");
+        list_for_each_entry(whitelistinfo_p, &grpinfo_p->white_list, list)
+        {
+            if ( whitelistinfo_p )
+            {
+                bcm_mcast_dump_whitelistinfo(whitelistinfo_p);
+            }
+        }
+    }
+#endif
 }
 
 void bcm_mcast_dump_grpinfo_all(void)
@@ -318,11 +345,6 @@ void bcm_mcast_dump_grpinfo_all(void)
     int hashix=0;
     int cnt=0;
 
-    if (flowctrl_p == NULL)
-    {
-        printk("***No Group entries found\n");
-        return;
-    }
     for (hashix = 0; hashix < BCM_MCAST_FLOWCTRL_HASH_SIZE; hashix++)
     {
         head = &flowctrl_p->grpinfo_hash[hashix];
@@ -380,6 +402,21 @@ static inline bcm_mcast_rxinfo_node_t* bcm_mcast_rxinfo_node_alloc(void)
     return rxinfo_node_p;
 }
 
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+static inline bcm_mcast_whitelist_node_t* bcm_mcast_whitelist_node_alloc(void)
+{
+    bcm_mcast_whitelist_node_t *whitelist_node_p = NULL;
+
+    whitelist_node_p = kmem_cache_alloc(flowctrl_p->whitelist_cache, GFP_ATOMIC);
+    if ( !whitelist_node_p )
+    {
+        __logError("Unable to allocate whitelist node");
+        return NULL;
+    }
+    return whitelist_node_p;
+}
+#endif
+
 static inline void bcm_mcast_grpinfo_node_free(bcm_mcast_grpinfo_node_t *grpinfo_node_p)
 {
     kmem_cache_free(flowctrl_p->grpinfo_cache, grpinfo_node_p);
@@ -395,20 +432,27 @@ static inline void bcm_mcast_rxinfo_node_free(bcm_mcast_rxinfo_node_t *rxinfo_no
     kmem_cache_free(flowctrl_p->rxinfo_cache, rxinfo_node_p);
 }
 
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+static inline void bcm_mcast_whitelist_node_free(bcm_mcast_whitelist_node_t *whitelist_node_p)
+{
+    kmem_cache_free(flowctrl_p->whitelist_cache, whitelist_node_p);
+}
+#endif
+
 static inline int bcm_mcast_get_hashidx_for_grpinfo(bcm_mcast_grpinfo_node_t *grpinfo_p)
 {
     int hashix = 0;
     if ( grpinfo_p->grp.is_ipv4 )
     {
-        hashix = bcm_mcast_hash_3words(grpinfo_p->grp.ipv4_addr.s_addr,
-                                       grpinfo_p->is_ssm,
-                                       grpinfo_p->src.ipv4_addr.s_addr);
+        hashix = bcm_mcast_hash_3words(grpinfo_p->grp.ipv4_addr,
+                                                                        grpinfo_p->is_ssm,
+                                                                        grpinfo_p->src.ipv4_addr);
     }
     else
     {
-        hashix = bcm_mcast_hash_3words((grpinfo_p->grp.ipv6_addr.s6_addr32[0] | grpinfo_p->grp.ipv6_addr.s6_addr32[3]),
-                                       grpinfo_p->is_ssm,
-                                       (grpinfo_p->src.ipv6_addr.s6_addr32[0] | grpinfo_p->src.ipv6_addr.s6_addr32[3]));
+        hashix = bcm_mcast_hash_3words((grpinfo_p->grp.ipv6_addr.p32[0] | grpinfo_p->grp.ipv6_addr.p32[3]),
+                                                                          grpinfo_p->is_ssm,
+                                                                        (grpinfo_p->src.ipv6_addr.p32[0] | grpinfo_p->src.ipv6_addr.p32[3]));
     }
     return hashix;
 }
@@ -452,14 +496,14 @@ static inline int bcm_mcast_grpinfo_node_fill_from_blog(bcm_mcast_grpinfo_node_t
     if ( traffic == BlogTraffic_IPV4_MCAST )
     {
         grpinfo_p->grp.is_ipv4 = 1;
-        grpinfo_p->grp.ipv4_addr.s_addr = blog_p->rx.tuple.daddr;
+        grpinfo_p->grp.ipv4_addr = blog_p->rx.tuple.daddr;
         grpinfo_p->src.is_ipv4 = 1;
-        grpinfo_p->src.ipv4_addr.s_addr = blog_p->rx.tuple.saddr;
+        grpinfo_p->src.ipv4_addr = blog_p->rx.tuple.saddr;
     }
     else
     {
-        BCM_MCAST_IN6_ASSIGN_ADDR(&grpinfo_p->src.ipv6_addr, &blog_p->tupleV6.saddr);
-        BCM_MCAST_IN6_ASSIGN_ADDR(&grpinfo_p->grp.ipv6_addr, &blog_p->tupleV6.daddr);
+        BCM_IN6_ASSIGN_ADDR(&grpinfo_p->src.ipv6_addr, &blog_p->tupleV6.saddr);
+        BCM_IN6_ASSIGN_ADDR(&grpinfo_p->grp.ipv6_addr, &blog_p->tupleV6.daddr);
     }
     grpinfo_p->enRtpSeqCheck = blog_p->rtp_seq_chk;
     grpinfo_p->mcast_excl_udp_port = blog_p->mcast_excl_udp_port;
@@ -500,6 +544,7 @@ bcm_mcast_grpinfo_node_t* bcm_mcast_grpinfo_node_add(bcm_mcast_grpinfo_node_t *g
         memset(grpinfo_node_p, 0, sizeof(*grpinfo_node_p));
         memcpy((char *)grpinfo_node_p, (char *)grpinfo_p, sizeof(*grpinfo_p));
         INIT_LIST_HEAD(&grpinfo_node_p->clientinfo_list);
+        INIT_LIST_HEAD(&grpinfo_node_p->white_list);
 
         hashix = bcm_mcast_get_hashidx_for_grpinfo(grpinfo_node_p);
         head = &flowctrl_p->grpinfo_hash[hashix];
@@ -528,6 +573,15 @@ int bcm_mcast_grpinfo_node_del(bcm_mcast_grpinfo_node_t *grpinfo_node_p)
     {
         __logDebug("Clientinfo list not empty, not deleting group");
         return 0;
+    }
+
+    if ( !list_empty(&grpinfo_node_p->white_list) )
+    {
+        /* This is an error condition. Client list is empty but whitelist is not.
+           Flag error */
+        __logError("Client list empty but white list is not empty, not deleting group");
+        bcm_mcast_dump_grpinfo(grpinfo_node_p);
+        return -1;
     }
 
     hlist_del(&grpinfo_node_p->hlist);
@@ -603,7 +657,7 @@ int bcm_mcast_rxinfo_node_del(bcm_mcast_rxinfo_node_t *rxinfo_node_p)
     if ( !rxinfo_node_p || !rxinfo_node_p->blog_p )
     {
         __logError("rxinfo node 0x%px or rxinfo node blog_p 0x%px NULL", 
-                   rxinfo_node_p, (rxinfo_node_p)? rxinfo_node_p->blog_p : 0);
+                   rxinfo_node_p, rxinfo_node_p->blog_p);
         return -1;
     }
     parent_clientinfo_node_p = rxinfo_node_p->parent_clientinfo_node;
@@ -621,27 +675,123 @@ int bcm_mcast_rxinfo_node_del(bcm_mcast_rxinfo_node_t *rxinfo_node_p)
     return 0;
 }
 
-static inline bcm_mcast_clientinfo_node_t* bcm_mcast_clientinfo_node_lookup(void *client_dev_p,
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+static inline bcm_mcast_whitelist_node_t* bcm_mcast_whitelist_node_lookup(uint16_t vid,
+                                                                          struct list_head *whitelist_head_p)
+{
+    bcm_mcast_whitelist_node_t *node_p;
+    __logDebug("vid = %u whitelist_head_p = 0x%px",vid, whitelist_head_p);
+
+    list_for_each_entry(node_p, whitelist_head_p, list)
+    {
+        if ( node_p && (node_p->outer_vlanid == vid) )
+        {
+            __logDebug("FOUND : vid = %u node_p = 0x%px",vid, node_p);
+            return node_p;
+        }
+    }
+    __logDebug("Not FOUND : vid = %u whitelist_head_p = 0x%px",vid, whitelist_head_p);
+    return NULL;
+}
+
+bcm_mcast_whitelist_node_t* bcm_mcast_whitelist_node_add(uint16_t vid,
+                                                         bcm_mcast_grpinfo_node_t* grpinfo_node_p)
+{
+    bcm_mcast_whitelist_node_t *node_p;
+    struct list_head *whitelist_head_p = &grpinfo_node_p->white_list;
+
+    __logDebug("vid = %u grpinfo = 0x%px",vid, grpinfo_node_p);
+
+    node_p = bcm_mcast_whitelist_node_lookup(vid, whitelist_head_p);
+
+    if ( node_p == NULL )
+    {
+        __logDebug("Allocate new whitelist node");
+        node_p = bcm_mcast_whitelist_node_alloc();
+        if ( node_p == NULL )
+            return NULL;
+        memset(node_p, 0, sizeof(*node_p));
+        node_p->outer_vlanid = vid;
+        node_p->parent_grpinfo_node = grpinfo_node_p;
+        list_add(&node_p->list, whitelist_head_p);
+    }
+
+    node_p->refcnt++;
+
+    if ( node_p->refcnt == 1 )
+    {
+        bcm_mcast_whitelist_info_t whitelist_info = {};
+        whitelist_key_t wl_key;
+
+        whitelist_info.outer_vlanid = vid;
+        whitelist_info.is_ssm = grpinfo_node_p->is_ssm;
+        memcpy(&whitelist_info.grp, &grpinfo_node_p->grp, sizeof(whitelist_info.grp));
+        memcpy(&whitelist_info.src, &grpinfo_node_p->src, sizeof(whitelist_info.src));
+        if ( bcm_mcast_whitelist_add_fn(&whitelist_info, &wl_key) )
+        {
+            list_del(&node_p->list);
+            bcm_mcast_whitelist_node_free(node_p);
+            return NULL;
+        }
+        node_p->whitelist_key = wl_key;
+    }
+    return node_p;
+}
+
+int bcm_mcast_whitelist_node_del(uint16_t vid,
+                                 bcm_mcast_grpinfo_node_t* grpinfo_node_p)
+{
+    bcm_mcast_whitelist_node_t *node_p;
+    struct list_head *whitelist_head_p = &grpinfo_node_p->white_list;
+
+    __logDebug("vid = %u grpinfo = 0x%px",vid, grpinfo_node_p);
+
+    node_p = bcm_mcast_whitelist_node_lookup(vid, whitelist_head_p);
+
+    if ( node_p == NULL )
+    {
+        /* Error handling */
+        __logError("No whitelist node found vid = %u grpinfo = 0x%px",vid, grpinfo_node_p);
+        return -1;
+    }
+
+    __logDebug("vid = %u node_p = 0x%px",vid, node_p);
+    node_p->refcnt--;
+
+    if ( node_p->refcnt == 0 )
+    {
+        if ( bcm_mcast_whitelist_delete_fn(node_p->whitelist_key) )
+        {
+            /* Error handling*/
+        }
+        list_del(&node_p->list);
+        bcm_mcast_whitelist_node_free(node_p);
+    }
+    return 0;
+}
+#endif
+
+static inline bcm_mcast_clientinfo_node_t* bcm_mcast_clientinfo_node_lookup(void *to_accel_dev,
                                                                             uint32_t wl_info,
+                                                                            unsigned char *clientmac,
                                                                             struct list_head *clientinfo_head_p)
 {
     bcm_mcast_clientinfo_node_t *clientinfo_node_p;
-    __logDebug("client_dev_p = %s wl_info = 0x%x clientinfo_head_p = 0x%px",
-               ((struct net_device *)client_dev_p)->name, wl_info, clientinfo_head_p);
+    __logDebug("to_accel_dev = %s wl_info = 0x%x clientmac = %pM clientinfo_head_p = 0x%px",
+               ((struct net_device *)to_accel_dev)->name, wl_info, clientmac, clientinfo_head_p);
 
     list_for_each_entry(clientinfo_node_p, clientinfo_head_p, list)
     {
-        if ( clientinfo_node_p && (clientinfo_node_p->client_dev_p == client_dev_p) &&
-             (clientinfo_node_p->wl_info == wl_info) )
+        if ( clientinfo_node_p && (clientinfo_node_p->to_accel_dev == to_accel_dev) &&
+             (clientinfo_node_p->wl_info == wl_info) && !(memcmp(clientinfo_node_p->clientmac, clientmac, sizeof(clientinfo_node_p->clientmac))) )
         {
             return clientinfo_node_p;
         }
     }
     return NULL;
 }
-
 bcm_mcast_clientinfo_node_t* bcm_mcast_clientinfo_node_add(Blog_t *blog_p, BlogTraffic_t traffic, 
-                                                           void *client_dev_p,
+                                                           void *to_accel_dev,
                                                            uint32_t wl_info,
                                                            uint8_t *clientmac,
                                                            bcm_mcast_grpinfo_node_t* grpinfo_node_p)
@@ -649,10 +799,10 @@ bcm_mcast_clientinfo_node_t* bcm_mcast_clientinfo_node_add(Blog_t *blog_p, BlogT
     bcm_mcast_clientinfo_node_t *clientinfo_node_p;
     struct list_head *clientinfo_head_p = &grpinfo_node_p->clientinfo_list;
 
-    __logInfo("client_dev_p = %s wl_info = 0x%x clientmac = %pM clientinfo_head_p = 0x%px grpinfo_node_p = 0x%px",
-              ((struct net_device *)client_dev_p)->name, wl_info, clientmac, clientinfo_head_p, grpinfo_node_p);
+    __logInfo("to_accel_dev = %s wl_info = 0x%x clientmac = %pM clientinfo_head_p = 0x%px grpinfo_node_p = 0x%px",
+              ((struct net_device *)to_accel_dev)->name, wl_info, clientmac, clientinfo_head_p, grpinfo_node_p);
 
-    clientinfo_node_p = bcm_mcast_clientinfo_node_lookup(client_dev_p, wl_info, clientinfo_head_p);
+    clientinfo_node_p = bcm_mcast_clientinfo_node_lookup(to_accel_dev, wl_info, clientmac, clientinfo_head_p);
 
     if ( clientinfo_node_p == NULL )
     {
@@ -664,7 +814,7 @@ bcm_mcast_clientinfo_node_t* bcm_mcast_clientinfo_node_add(Blog_t *blog_p, BlogT
         if ( clientinfo_node_p == NULL )
             return NULL;
         memset(clientinfo_node_p, 0, sizeof(*clientinfo_node_p));
-        clientinfo_node_p->client_dev_p = client_dev_p;
+        clientinfo_node_p->to_accel_dev = to_accel_dev;
         clientinfo_node_p->wl_info = wl_info;
         memcpy(clientinfo_node_p->clientmac, clientmac, sizeof(clientinfo_node_p->clientmac));
         clientinfo_node_p->parent_grpinfo_node = grpinfo_node_p;
@@ -708,15 +858,15 @@ int bcm_mcast_clientinfo_node_del(bcm_mcast_clientinfo_node_t *clientinfo_node_p
     bcm_mcast_grpinfo_node_t *grpinfo_node_p = clientinfo_node_p->parent_grpinfo_node;
     struct list_head *clientinfo_head_p = &grpinfo_node_p->clientinfo_list;
 
-    __logInfo("client_dev_p = 0x%px wl_info = 0x%x clientmac = %pM grpinfo_node_p = 0x%px grpinfo_node_p = 0x%px",
-               clientinfo_node_p->client_dev_p, clientinfo_node_p->wl_info, clientinfo_node_p->clientmac, clientinfo_head_p, grpinfo_node_p);
+    __logInfo("to_accel_dev = 0x%px wl_info = 0x%x clientmac = %pM grpinfo_node_p = 0x%px grpinfo_node_p = 0x%px",
+               clientinfo_node_p->to_accel_dev, clientinfo_node_p->wl_info, clientinfo_node_p->clientmac, clientinfo_head_p, grpinfo_node_p);
 
-    if ( bcm_mcast_clientinfo_node_lookup(clientinfo_node_p->client_dev_p, clientinfo_node_p->wl_info, 
-                                          clientinfo_head_p) == NULL )
+    if ( bcm_mcast_clientinfo_node_lookup(clientinfo_node_p->to_accel_dev, clientinfo_node_p->wl_info, 
+                                          clientinfo_node_p->clientmac, clientinfo_head_p) == NULL )
     {
         /* Error handling */
-        __logError("No node client_dev_p = 0x%px wl_info = 0x%x clientmac = %pM grpinfo_node_p = 0x%px grpinfo_node_p = 0x%px",
-                   clientinfo_node_p->client_dev_p, clientinfo_node_p->wl_info, clientinfo_node_p->clientmac, clientinfo_head_p, grpinfo_node_p);
+        __logError("No node to_accel_dev = 0x%px wl_info = 0x%x clientmac = %pM grpinfo_node_p = 0x%px grpinfo_node_p = 0x%px",
+                   clientinfo_node_p->to_accel_dev, clientinfo_node_p->wl_info, clientinfo_node_p->clientmac, clientinfo_head_p, grpinfo_node_p);
         return -1;
     }
 
@@ -745,6 +895,9 @@ static int bcm_mcast_fc_flow_add(Blog_t *blog_p, BlogTraffic_t traffic, bcm_mcas
     bcm_mcast_grpinfo_node_t    *grpinfo_node_p;
     bcm_mcast_clientinfo_node_t *clientinfo_node_p;
     bcm_mcast_rxinfo_node_t     *rxinfo_node_p;
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    bcm_mcast_whitelist_node_t  *whitelist_node_p;
+#endif
 
     __logDebug("ENTER");
     /* Build the Multicast group info from blog */
@@ -786,6 +939,27 @@ static int bcm_mcast_fc_flow_add(Blog_t *blog_p, BlogTraffic_t traffic, bcm_mcas
         return -1;
     }
 
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    /* Get the whitelist list point from group info and add the whitelist.
+       Do not create whitelist entries if the RX interface is LAN.
+       LAN2LAN multicast do not require a whitelist entry */
+    if ( bcm_mcast_whitelist_add_fn &&
+         blog_p->rx.info.channel != BCM_MCAST_RX_CHAN_LAN) 
+    {
+        whitelist_node_p = bcm_mcast_whitelist_node_add(blog_p->vtag[0], grpinfo_node_p);
+
+        if ( whitelist_node_p == NULL )
+        {
+            __logError("Error adding whitelist node");
+            bcm_mcast_dump_grpinfo(grpinfo_node_p);
+            bcm_mcast_rxinfo_node_del(rxinfo_node_p);
+            bcm_mcast_clientinfo_node_del(clientinfo_node_p);
+            bcm_mcast_grpinfo_node_del(grpinfo_node_p);
+            return -1;
+        }
+    }
+#endif
+
     flow_key_p->hdl_p = rxinfo_node_p;
 
     __logDebug("EXIT");
@@ -800,6 +974,20 @@ static Blog_t* bcm_mcast_fc_flow_delete(bcm_mcast_flowkey_t flow_key, BlogTraffi
     Blog_t *blog_p = rxinfo_node_p->blog_p;
 
     __logDebug("ENTER");
+
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    /* Whitelist entries are not created if the RX interface is LAN */
+    if ( bcm_mcast_whitelist_delete_fn &&
+         blog_p->rx.info.channel != BCM_MCAST_RX_CHAN_LAN)
+    {
+        if ( bcm_mcast_whitelist_node_del(blog_p->vtag[0], grpinfo_node_p) )
+        {
+            __logError("Whitelist delete failed");
+            bcm_mcast_dump_grpinfo(grpinfo_node_p);
+            return NULL;
+        }
+    }
+#endif
 
     /* Delete the rxinfo_node */
     if ( bcm_mcast_rxinfo_node_del(rxinfo_node_p) )
@@ -834,6 +1022,10 @@ static Blog_t* bcm_mcast_fc_flow_delete(bcm_mcast_flowkey_t flow_key, BlogTraffi
 
 int bcm_mcast_fc_init()
 {
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    int err = 0;
+#endif
+
     /* Initialize common stuff across PRV/FlowCache */
     flowhdl_cache = kmem_cache_create("bcm_mcast_fc_flowhdl_cache",
                                       sizeof(bcm_mcast_flowhdl_t),
@@ -902,6 +1094,25 @@ int bcm_mcast_fc_init()
         return -ENOMEM;
     }
 
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    flowctrl_p->whitelist_cache = kmem_cache_create("bcm_mcast_whitelist_node_cache", 
+                                                    sizeof(bcm_mcast_whitelist_node_t), 
+                                                    0, 
+                                                    SLAB_HWCACHE_ALIGN, NULL);
+
+    if ( NULL == flowctrl_p->whitelist_cache )
+    {
+        __logError("failed to allocate whitelist_cache\n");
+        return -ENOMEM;
+    }
+
+    err = bcm_mcast_whitelist_init();
+    if ( err )
+    {
+       __logError("bcm_mcast_whitelist_init error\n");
+       return err;
+    }   
+#endif
     return 0;
 }
 
@@ -909,13 +1120,11 @@ void bcm_mcast_fc_exit()
 {
     bcm_mcast_flowhdl_t *flowhdl_p;
 
-    spin_lock_bh(&flowhdl_list_lock);
     list_for_each_entry(flowhdl_p, &flowhdl_list, list)
     {
         list_del(&flowhdl_p->list);
         kmem_cache_free(flowhdl_cache, flowhdl_p);
     }
-    spin_unlock_bh(&flowhdl_list_lock);
 
     if ( flowhdl_cache )
     {
@@ -945,5 +1154,13 @@ void bcm_mcast_fc_exit()
         kmem_cache_destroy(flowctrl_p->rxinfo_cache);
     }
 
+#if defined(CC_MCAST_WHITELIST_SUPPORT)
+    if ( flowctrl_p->whitelist_cache )
+    {
+        kmem_cache_destroy(flowctrl_p->whitelist_cache);
+    }
+
+    bcm_mcast_whitelist_exit();
+#endif
     kfree(flowctrl_p);
 }

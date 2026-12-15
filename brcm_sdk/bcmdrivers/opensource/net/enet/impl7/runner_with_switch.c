@@ -49,6 +49,7 @@
 #endif
 
 #include <bcmnet.h>
+#include <bcmenet.h>
 #include "bcmenet_common.h"
 
 #if (defined(CONFIG_BCM_SPDSVC) || defined(CONFIG_BCM_SPDSVC_MODULE))
@@ -58,30 +59,67 @@ static bcmFun_t *enet_spdsvc_transmit;
 
 static struct task_struct *house_keeping_thread;
 
-
-int port_sf2_mux_get_rx_index(enetx_port_t *sw, enetx_rx_info_t *rx_info, FkBuff_t *fkb, enetx_port_t **out_port);
-
 // =========== DSL runner port ops =============================
 static int _port_sf2_port_init(enetx_port_t *self)
 {
-    int create_ingress_filters = 1;
-    net_device_handle_t handle = PHYSICAL_PORT_TO_LOGICAL_PORT(self->port_info.port, PORT_ON_ROOT_SW(self)?0:1);
+    bdmf_error_t rc;
+    rdpa_if rdpaif = self->p.port_id;
+    rdpa_emac emac = rdpa_emac_none;
+    bdmf_object_handle switch_port_obj = NULL;
 
-    if (mux_set_rx_index(root_sw, handle, self))
+    if (mux_set_rx_index(self->p.parent_sw, self->p.port_id, self))
         return -1;
 
-    blog_chnl_unit_port_set(self);
+    /* also register demux at root for receive processing if port not on root sw */
+    if (!PORT_ON_ROOT_SW(self))
+        if (mux_set_rx_index(root_sw, self->p.port_id, self))
+            return -1;
 
-    if (!(self->priv = create_rdpa_port(self, handle, NULL, 1, 0, create_ingress_filters)))
+#ifdef CONFIG_BLOG
+    self->n.blog_phy = BLOG_ENETPHY;
+    self->n.blog_chnl = self->n.blog_chnl_rx = PHYSICAL_PORT_TO_LOGICAL_PORT(self->p.mac->mac_id, PORT_ON_ROOT_SW(self)?0:1);
+    enet_dbgv("%s blog_chnl=%x\n", self->obj_name, self->n.blog_chnl);
+#endif
+    /* create_rdpa_port only for port on external switch */
+    if (PORT_ON_ROOT_SW(self))
+    {
+        if (rdpa_if_is_wan(rdpaif))
+            emac = rdpa_emac0 + self->p.mac->mac_id;
+        else
+            goto PORT_INIT_CONT;
+    }
+    else
+    {       
+        /* get the rdpa switch port in order to configure as owner to extswitch lan ports */
+        rc = rdpa_port_get(rdpa_if_switch, &switch_port_obj);
+        if (rc)
+        {
+            enet_err("Failed to get rdpa switch port. rc=%d\n", rc);
+            return -1;
+        }
+    }
+
+    if (!(self->priv = create_rdpa_port(rdpaif, emac, switch_port_obj, rdpa_if_none)))
     {
         enet_err("Failed to create RDPA port object for %s\n", self->obj_name);
         return -1;
     }
 
-    port_runner_wan_role_set(self, self->port_info.is_wan ? PORT_NETDEV_ROLE_WAN : PORT_NETDEV_ROLE_LAN);
+    if (rdpa_if_is_lag_and_switch(rdpaif) && (rc = link_switch_to_rdpa_port(self->priv)))
+    {
+        enet_err("Failed to link RDPA switch to port object %s. rc =%d\n", self->obj_name, rc);
+        return rc;
+    }
+
+PORT_INIT_CONT:
     enet_dbg("Initialized %s role %s\n", self->obj_name, (self->n.port_netdev_role==PORT_NETDEV_ROLE_WAN)?"wan":"lan" );
 
     return 0;
+}
+
+int _demux_id_runner_port(enetx_port_t *self)
+{
+    return self->p.port_id; // rdpa_if
 }
 
 static int port_runner_port_init(enetx_port_t *self)
@@ -110,8 +148,6 @@ static int dispatch_pkt_gbe_wan(dispatch_info_t *dispatch_info)
         spdsvc_transmit.header_type = SPDSVC_HEADER_TYPE_ETH;
         spdsvc_transmit.phy_overhead = BCM_ENET_OVERHEAD;
         spdsvc_transmit.so_mark = 0;
-        spdsvc_transmit.egress_type = SPDSVC_EGRESS_TYPE_ENET;
-        spdsvc_transmit.transmit_helper = NULL;
 
         rc = enet_spdsvc_transmit(&spdsvc_transmit);
         if(rc < 0)
@@ -126,20 +162,20 @@ static int dispatch_pkt_gbe_wan(dispatch_info_t *dispatch_info)
 
 #if !defined(CONFIG_BCM963158) /* XXX: Is this code in use for 63146/4912? */
         rc = rdpa_cpu_tx_port_enet_or_dsl_wan((bdmf_sysb)dispatch_info->pNBuff, dispatch_info->egress_queue,
-                                              (rdpa_flow)GBE_WAN_FLOW_ID, dispatch_info->port->priv, extra_info);
+                                              (rdpa_flow)GBE_WAN_FLOW_ID, dispatch_info->port->p.port_id, extra_info);
 #else
         {
         rdpa_cpu_tx_info_t info = {};
 
         info.method = rdpa_cpu_tx_port;
-        info.port_obj = dispatch_info->port->priv;
+        info.port = dispatch_info->port->p.port_id;
         info.cpu_port = rdpa_cpu_host;
         info.x.wan.queue_id = dispatch_info->egress_queue;
         info.drop_precedence = dispatch_info->drop_eligible;
         info.bits.no_lock = dispatch_info->no_lock;
 
 #if (defined(CONFIG_BCM_SPDSVC) || defined(CONFIG_BCM_SPDSVC_MODULE))
-        // on BCM63158 and others, spdsvc info is part of rdpa_cpu_tx_info_t
+        // on BCM63158 (or XRDP), spdsvc info is part of rdpa_cpu_tx_info_t
         info.bits.is_spdsvc_setup_packet = rc;
         info.spdt_so_mark = spdsvc_transmit.so_mark;
 #endif
@@ -328,55 +364,22 @@ static int port_runner_with_switch_sw_uninit(enetx_port_t *self)
     return 0;
 }
 
-static int _port_runner_sw_port_id_on_sw(port_info_t *port_info, int *port_id, port_type_t *port_type)
-{
-#if defined(CONFIG_BCM963158)
-#define IS_ETH_WAN(p)   (p==4 || p==5)
-static uint32_t runner_wan_map;
-    // check multiple ethernet WAN ports are defined
-    if (IS_ETH_WAN(port_info->port)) {
-        if (runner_wan_map && (runner_wan_map != (1 << port_info->port))) {
-            runner_wan_map |= 1 << port_info->port;
-            enet_err("Only one ethernet WAN port is supported!! (current map=%x)\n", runner_wan_map);
-            BUG();
-        } else
-            runner_wan_map = 1 << port_info->port;
-    }
-#endif
-    port_info->is_wan = 1;
-    return port_runner_sw_port_id_on_sw(port_info, port_id, port_type);
-}
-
 /* only root switch does demux */
 int port_sf2_mux_get_rx_index(enetx_port_t *sw, enetx_rx_info_t *rx_info, FkBuff_t *fkb, enetx_port_t **out_port)
 {
-    int rc;
-
-    rc = mux_get_rx_index(sw, rx_info, fkb, out_port);
-    if (rc) return rc;
-
-    if (!(*out_port && (*out_port)->port_info.is_wan)) {
+    if (!rdpa_if_is_wan(rx_info->src_port))
+    {
+        int ret = mux_get_rx_index(sf2_sw, rx_info, fkb, out_port);
+        
 #if defined(CONFIG_BCM_KERNEL_BONDING)
         /* Packet received from LAN/SF2-port configured as WAN; No BRCM TAG */
-        if (!((*out_port)->p.bond_grp && (*out_port)->p.bond_grp->is_lan_wan_cfg))
+        if (!(*out_port && (*out_port)->p.bond_grp && (*out_port)->p.bond_grp->is_lan_wan_cfg))
 #endif
             ((BcmEnet_hdr2*)(fkb->data))->brcm_type = htons(BRCM_TYPE2);
+
+        return ret;
     }
-    
-    return rc;
-}
-
-static int port_runner_role_set(enetx_port_t *port, port_netdev_role_t role)
-{
-#if defined(CONFIG_BCM_XRDP)
-    int rc;
-
-    rc = port_runner_wan_role_set(port, role);
-    if (rc)
-         return rc;
-#endif
-
-    return port_set_wan_role_link(port, role);
+    return mux_get_rx_index(sw, rx_info, fkb, out_port);
 }
 
 static void port_extlh_runner_open(enetx_port_t *self)
@@ -390,8 +393,9 @@ sw_ops_t port_runner_sw =
     .init = port_runner_with_switch_sw_init,
     .uninit = port_runner_with_switch_sw_uninit,
     .mux_port_rx = port_sf2_mux_get_rx_index,
+    .mux_free = mux_index_sw_free,
     .stats_get = port_generic_stats_get,
-    .port_id_on_sw = _port_runner_sw_port_id_on_sw,
+    .port_id_on_sw = port_runner_sw_port_id_on_sw,
     .config_trunk = port_runner_sw_config_trunk,
 };
 
@@ -399,7 +403,6 @@ sw_ops_t port_runner_sw =
 port_ops_t port_runner_port =
 {
     .init = port_runner_port_init,
-    .post_init = port_runner_port_post_init,
     .uninit = port_runner_port_uninit,
     .dispatch_pkt = dispatch_pkt_gbe_wan,
     .stats_get = port_runner_port_stats_get,
@@ -413,7 +416,7 @@ port_ops_t port_runner_port =
     .pfc_tx_timer_get = port_runner_pfc_tx_timer_get,
 #endif
     .mtu_set = port_runner_mtu_set,
-    .role_set = port_runner_role_set,
+    .role_set = port_set_wan_role_link,
     .mib_dump = port_runner_mib_dump,
     .print_status = port_print_status_verbose,
     .print_priv = port_runner_print_priv,
@@ -430,6 +433,9 @@ static int dispatch_pkt_sf2_lan(dispatch_info_t *dispatch_info)
     extra_info.u32 = 0; /* Initialize */
 
     {
+#if !defined(CONFIG_BCM963158)
+        uint32_t phys_port = dispatch_info->port->p.mac->mac_id;
+#endif
 #if (defined(CONFIG_BCM_SPDSVC) || defined(CONFIG_BCM_SPDSVC_MODULE))
         spdsvcHook_transmit_t spdsvc_transmit = {};
 
@@ -437,8 +443,6 @@ static int dispatch_pkt_sf2_lan(dispatch_info_t *dispatch_info)
         spdsvc_transmit.dev = NULL;
         spdsvc_transmit.header_type = SPDSVC_HEADER_TYPE_ETH_BCMTAG;
         spdsvc_transmit.phy_overhead = BCM_ENET_OVERHEAD;
-        spdsvc_transmit.egress_type = SPDSVC_EGRESS_TYPE_ENET;
-        spdsvc_transmit.transmit_helper = NULL;
 
         rc = enet_spdsvc_transmit(&spdsvc_transmit);
         if(rc < 0)
@@ -452,15 +456,15 @@ static int dispatch_pkt_sf2_lan(dispatch_info_t *dispatch_info)
         extra_info.lag_port = dispatch_info->lag_port;
         extra_info.tc_id = dispatch_info->drop_eligible;
 
-#if !defined(CONFIG_BCM963158)
+#if !defined(CONFIG_BCM963158) /* XXX: Is this code in use for 63146/4912? */
         rc = rdpa_cpu_tx_port_enet_lan((bdmf_sysb)dispatch_info->pNBuff, dispatch_info->egress_queue,
-                                       dispatch_info->port->priv, extra_info);
+                                       phys_port, extra_info);
 #else
         {
         rdpa_cpu_tx_info_t info = {};
 
         info.method = rdpa_cpu_tx_port;
-        info.port_obj = dispatch_info->port->priv;
+        info.port = dispatch_info->port->p.port_id;
         info.cpu_port = rdpa_cpu_host;
         info.x.lan.queue_id = dispatch_info->egress_queue;
         info.drop_precedence = dispatch_info->drop_eligible;
@@ -508,7 +512,7 @@ static int dispatch_pkt_sf2_lan_imp(dispatch_info_t *dispatch_info)
 
     if (!tx_port) 
     {
-        printk("No LAN ports -- drop IMP port (%d) packet\n", dispatch_info->port->port_info.port);
+        printk("No LAN ports -- drop IMP port (%d) packet\n", dispatch_info->port->p.mac->mac_id);
         nbuff_free(dispatch_info->pNBuff);
         return -1;
     }
@@ -520,13 +524,24 @@ static int dispatch_pkt_sf2_lan_imp(dispatch_info_t *dispatch_info)
 }
 
 // =========== sf2 switch ops ===========================
+/* map SF2 external switch phyical port ID to rdpa_if */
 static int port_sf2_sw_port_id_on_sw(port_info_t *port_info, int *port_id, port_type_t *port_type)
 {
     *port_type = PORT_TYPE_SF2_PORT;
-    *port_id = port_info->port;
+    *port_id = rdpa_if_lan0 + port_info->port;
 
     if (port_info->is_undef)
         *port_type = PORT_TYPE_SF2_MAC;
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+    if (*port_id == rdpa_if_lan7)
+        *port_id = rdpa_if_lan6;
+#elif defined(CONFIG_BCM94908)
+    if (*port_id == rdpa_if_lan7)
+        *port_id = rdpa_if_lan4;
+#elif defined(CONFIG_BCM963158)
+    if (*port_id == rdpa_if_lan6)
+        *port_id = rdpa_if_lan5;
+#endif
     return 0;
 }
 
@@ -575,13 +590,12 @@ sw_ops_t port_sf2_sw =
 port_ops_t port_sf2_port =
 {
     .init = _port_sf2_port_init,
-    .post_init = port_runner_port_post_init,
     .dispatch_pkt = dispatch_pkt_sf2_lan,
+    .stats_clear = port_generic_stats_clear,
     .tx_pkt_mod = port_sf2_tx_pkt_mod,  /* insert brcm tag for port on external switch */
     .rx_pkt_mod = port_sf2_rx_pkt_mod,  /* remove brcm tag for port on external switch */
     .uninit = port_runner_port_uninit,
     .stats_get = port_runner_port_stats_get,
-    .stats_clear = port_runner_port_stats_clear,
     .print_priv = port_runner_print_priv,
     .pause_get = port_generic_pause_get,
     .pause_set = port_generic_pause_set,
@@ -596,7 +610,7 @@ port_ops_t port_sf2_port =
     .role_set = port_sw_port_role_set,
     .stp_set = port_sw_port_stp_set,
     .fast_age = port_sw_port_fast_age,
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,1,0))
+#if defined(CONFIG_NET_SWITCHDEV)
     .switchdev_ops = 
     {
         .switchdev_port_attr_get = sf2_switchdev_port_attr_get,
@@ -640,15 +654,23 @@ port_ops_t port_sf2_port_imp =
 
 static int tr_reassign_undef_ports(enetx_port_t *self, void *_ctx)
 {
-    if (self->p.mac && self->port_info.port == IMP_PORT_ID)
+    if (self->p.mac && self->p.mac->mac_id == IMP_PORT_ID)
     {
         self->p.ops = &port_sf2_port_imp;
         strncpy(&self->name[0], "bcmswlpbk%d", IFNAMSIZ);
-        blog_chnl_unit_port_set(self);
+        self->p.port_id = rdpa_if_switch;
+#ifdef CONFIG_BLOG
+        self->n.blog_phy = BLOG_ENETPHY;
+        self->n.blog_chnl = self->n.blog_chnl_rx = PHYSICAL_PORT_TO_LOGICAL_PORT(self->p.mac->mac_id, PORT_ON_ROOT_SW(self)?0:1);
+        enet_dbgv("%s blog_chnl=%x\n", self->obj_name, self->n.blog_chnl);
+#endif
         rtnl_lock();
         enet_create_netdevice(self);
         rtnl_unlock();
-        mux_set_rx_index(root_sw, self->p.port_id, self);
+        mux_set_rx_index(self->p.parent_sw, self->p.port_id, self);
+        /* also register demux at root for receive processing if port not on root sw */
+        if (!PORT_ON_ROOT_SW(self))
+            mux_set_rx_index(root_sw, self->p.port_id, self);
         return 1; // no need to traverse further
     }
     return 0;

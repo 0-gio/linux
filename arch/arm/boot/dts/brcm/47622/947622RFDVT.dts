@@ -1,7 +1,6 @@
 #include "47622.dtsi"
 
 / {
-	compat_chip_id = <0x47622>;
     memory_controller {
         memcfg = <(BP_DDR_TYPE_DDR4           | \
                    BP_DDR_SPEED_1067_15_15_15 | \
@@ -14,7 +13,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 39 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 39 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -26,7 +25,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 38 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 38 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -36,15 +35,11 @@
 };
 
 &mdio {
-    /* Port PHY mapping:
-            port_sysp0 <-->  phy_gphy
-            port_sysp1 <-->  phy_rgmii
-     */
-	phy_gphy {
+	phy8:8 {
 		status = "okay";
 	};
 
-	phy_rgmii {
+	phy_rgmii:rgmii {
 		reg = <24>;
 		status = "okay";
 		phy-external;
@@ -59,14 +54,12 @@
 
 	ports {
 		/* fixed port configuration */
-		port_sysp0 {
-			phy-handle = <&phy_gphy>;
+		sysp_port0@0 {
+			phy-handle = <&phy8>;
 			status = "okay";
-			network-leds = <&led0 &led1 &led2 &led3>;
 		};
-		port_sysp1 {
+		sysp_port1@1 {
 			phy-handle = <&phy_rgmii>;
-			network-leds = <&led4 &led5 &led6 &led7>;
 			mii-pinctrl-state = "rgmii";
 			phy-mode = "rgmii";
 			rgmii-1p8v;
@@ -74,53 +67,3 @@
 		};
 	};
 };
-
-&led_ctrl {
-	led0: port_0-led-0-pin_0 {
-		active_low;
-		link = <(LED_SPEED_10)>;
-		status = "okay";
-	};
-	led1: port_0-led-1-pin_1 {
-		active_low;
-		link = <(LED_SPEED_100)>;
-		status = "okay";
-	};
-	led2: port_0-led-2-pin_2 {
-		active_low;
-		link = <(LED_SPEED_1G)>;
-		status = "okay";
-	};
-	led3: port_0-led-3-pin_3 {
-		active_low;
-		activity = <LED_SPEED_GBE>;
-		status = "okay";
-	};
-	led4: port_1-led-0-pin_4 {
-		active_low;
-		link = <(LED_SPEED_10)>;
-		status = "okay";
-	};
-	led5: port_1-led-1-pin_5 {
-		active_low;
-		link = <(LED_SPEED_100)>;
-		status = "okay";
-	};
-	led6: port_1-led-2-pin_6 {
-		active_low;
-		link = <(LED_SPEED_1G)>;
-		status = "okay";
-	};
-	led7: port_1-led-3-pin_7 {
-		active_low;
-		activity = <LED_SPEED_GBE>;
-		status = "okay";
-	};
-};
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	status = "okay";
-};
-#endif
-

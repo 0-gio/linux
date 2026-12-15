@@ -34,37 +34,39 @@
 #include <linux/delay.h>
 #include <asm/uaccess.h>
 #include <asm/io.h>
-#include <linux/env.h>
+#include <asm/prom.h>
 #include <bcmnetlink.h>
 #include <net/sock.h>
 
 #include <bcmtypes.h>
+#include <bcm_map_part.h>
 #include <board.h>
-
+#include <boardparms.h>
+#include <boardparms_voice.h>
 #include <flash_api.h>
 #include <flash_common.h>
 #include <shared_utils.h>
+#include <bcm_pinmux.h>
+#include <bcmpci.h>
 #include <linux/bcm_log.h>
+#include <bcmSpiRes.h>
 #include "bcm_otp.h"
 
 #include "board_util.h"
 #include "board_image.h"
-#include "board_dt.h"
-#if defined(CONFIG_BCM_BOOTSTATE)
-#include "bcm_bootstate.h"
+#include "board_dg.h"
+
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+#if defined(CONFIG_SMP)
+#include <linux/cpu.h>
+#endif
+#include "pmc_dsl.h"
+#include "pmc_apm.h"
 #endif
 
-#include <bcm_strap_drv.h>
-
-
-#include <linux/bcm_version_compat.h>
-#include <linux/panic_notifier.h>
-#include <linux/etherdevice.h>
-
-
-void getNvram_ucaBaseMacAddr(unsigned char *ucaBaseMacAddr, int len);
-void __init set_mac_info( void );
-void kerSysRecvFrmMonitorTask(struct sk_buff *skb);
+#if defined(CONFIG_BCM94908)
+#include "clk_rst.h"
+#endif
 
 extern int g_ledInitialized;
 
@@ -73,22 +75,23 @@ extern int g_ledInitialized;
 static PMAC_INFO g_pMacInfo = NULL;
 static DEFINE_SPINLOCK(macAddrLock);
 static PGPON_INFO g_pGponInfo = NULL;
-static unsigned long long g_ulSdramSize;
+static unsigned long g_ulSdramSize;
 
 #define MAX_PAYLOAD_LEN 64
 static struct sock *g_monitor_nl_sk;
 static int g_monitor_nl_pid = 0 ;
 
+static kerSysMacAddressNotifyHook_t kerSysMacAddressNotifyHook = NULL;
+
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+/*SATA Test module callback */
+int (*bcm_sata_test_ioctl_fn)(void *) = NULL; 
+EXPORT_SYMBOL(bcm_sata_test_ioctl_fn);
+#endif
+
 /* A global variable used by Power Management and other features to determine if Voice is idle or not */
 volatile int isVoiceIdle = 1;
 EXPORT_SYMBOL(isVoiceIdle);
-
-u32 __iomem *mbox_base = NULL;
-  
-static void board_init_mbox_base(void)
-{
-    return;
-}
 
 BOARD_IOC* board_ioc_alloc(void)
 {
@@ -115,7 +118,99 @@ int ConfigCs (BOARD_IOCTL_PARMS *parms)
     return( retv );
 }
 
+int kerSysGetResetReason(void)
+{
+    int resetReason = 0;
 
+#if !defined(CONFIG_BCM947189) && !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148)
+#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96856) || defined (CONFIG_947622) || \
+    defined (CONFIG_BCM963178) || defined(CONFIG_BCM94908)  || defined(CONFIG_BCM96858) || defined(CONFIG_BCM96878) || \
+    defined(CONFIG_BCM96855) || defined(CONFIG_BCM96756)
+    resetReason = TIMER->ResetReason;
+#endif    
+#endif    
+
+    return resetReason;
+}
+
+int kerSysGetResetStatus(void)
+{
+    
+    int resetStatus = 0;
+#if !defined(CONFIG_BCM947189)
+
+#if defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96856) || defined(CONFIG_947622) || \
+    defined(CONFIG_BCM963178) || defined(CONFIG_BCM96855) || defined(CONFIG_BCM96756) || \
+    (defined(CONFIG_BCM963158) && (CONFIG_BRCM_CHIP_REV != 0x63158A0))
+    resetStatus = TOPCTRL->ResetStatus & RESET_STATUS_MASK;
+#elif defined(CONFIG_BCM94908) || defined(CONFIG_BCM96858) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+    resetStatus = TIMER->ResetStatus & RESET_STATUS_MASK;
+#endif
+
+#endif
+
+    return resetStatus;
+}
+EXPORT_SYMBOL(kerSysGetResetStatus);
+
+void print_rst_status(void)
+{
+#if !defined(CONFIG_BCM947189)
+    int resetStatus = kerSysGetResetStatus();
+#if !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148)
+    int resetReason = kerSysGetResetReason();
+#endif
+
+    printk("Last RESET due to ");
+    switch ( resetStatus )
+    {
+       case PCIE_RESET_STATUS:
+          printk(KERN_CONT "PCIE reset\n");
+          break;
+       case SW_RESET_STATUS:
+          printk(KERN_CONT "SW reset\n");
+          break;
+       case HW_RESET_STATUS:
+          printk(KERN_CONT "HW reset\n");
+          break;
+       case POR_RESET_STATUS:
+          printk(KERN_CONT "POR reset\n");
+          break;
+       default:
+          printk(KERN_CONT "Unknown\n");
+    }
+#if !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148)
+    printk("RESET reason: 0x%08x\n", resetReason);
+#endif
+        
+#endif    
+}
+
+int kerSysIsBatteryEnabled(void)
+{
+#if defined(CONFIG_BCM_BMU)
+    unsigned short bmuen;
+
+    if (BpGetBatteryEnable(&bmuen) == BP_SUCCESS) {
+        return (bmuen);
+    }
+#endif
+    return 0;
+}
+
+void __init kerSysInitBatteryManagementUnit(void)
+{
+#if defined(CONFIG_BCM_BMU)
+    if (kerSysIsBatteryEnabled()) {
+        pmc_apm_power_up();
+#if defined(CONFIG_BCM963148)
+        // APM_ANALOG_BG_BOOST and APM_LDO_VREGCNTL_7 default to 0 in 63148 and need to be set
+        APM_PUB->reg_apm_analog_bg |= APM_ANALOG_BG_BOOST;
+        APM_PUB->reg_codec_config_4 |= APM_LDO_VREGCNTL_7;
+#endif
+    }
+#endif
+}
 
 PMAC_INFO get_mac_info(void)
 {
@@ -179,16 +274,44 @@ void __init set_mac_info( void )
         ulNumMacAddrs);
 }
 
+static int does_nvram_data_support_gpon_params(void)
+{
+    char value[10];
+    int ret=0, ulVersion, r=0;
+
+    r=envram_get_locked(NVRAM_ULVERSION, value, sizeof(value));
+    if ( r > 0)
+    {
+        sscanf(value, "%d", &ulVersion);
+        if(ulVersion > NVRAM_FULL_LEN_VERSION_NUMBER)
+            ret=1;
+    }
+return ret;
+}
+
+
 static void get_gpon_params_from_nvram(PGPON_INFO g_pGponInfo)
 {
 char value[256];
-int erased=1,r=0, len;
+int erased=1,i,r=0, len;
 
     memset(value, '\0', sizeof(value));
     r=envram_get_locked(NVRAM_GPONPASSWORD, value, sizeof(value));
     if ( r > 0) 
     {
-       {
+        if(is_cfe_boot())
+        {
+            len = NVRAM_GPON_PASSWORD_LEN;
+            for(i=0; i<NVRAM_GPON_PASSWORD_LEN-1; ++i) {
+               if((value[i] != (char) 0xFF) &&
+                    (value[i] != (char) 0x00)) {
+                   erased = 0;
+                   break;
+               }
+            }
+        }
+        else
+        {
             len = NVRAM_XGPON_PASSWORD_LEN;
             erased = 0;
         }
@@ -203,7 +326,18 @@ int erased=1,r=0, len;
     if (r > 0)
     {
         erased=1;
-       {
+        if(is_cfe_boot())
+        {
+            for(i=0; i<NVRAM_GPON_SERIAL_NUMBER_LEN-1; ++i) {
+               if((value[i] != (char) 0xFF) &&
+                    (value[i] != (char) 0x00)) {
+                   erased = 0;
+                   break;
+               }
+            }
+        }
+        else
+        {
                 erased = 0;
         }
         if(!erased) {
@@ -222,8 +356,11 @@ void __init set_gpon_info( void )
     {
         strcpy( g_pGponInfo->gponSerialNumber, DEFAULT_GPON_SN );
         strcpy( g_pGponInfo->gponPassword, DEFAULT_GPON_PW );
-        //this cheks for the erased as well 
-        get_gpon_params_from_nvram(g_pGponInfo);
+        if (!is_cfe_boot() || does_nvram_data_support_gpon_params())
+        {
+            //this cheks for the erased as well 
+            get_gpon_params_from_nvram(g_pGponInfo);
+        }
     }
     else
     {
@@ -296,37 +433,52 @@ void kerSysSoftReset(void)
     unsigned long cpu;
     cpu = smp_processor_id();
     printk(KERN_INFO "kerSysSoftReset: called on cpu %lu\n", cpu);
+    // FIXME - Once in many thousands of reboots, this function could 
+    // fail to complete a reboot.  Arm the watchdog just in case.
 
-#if defined(CONFIG_BCM96XXX_WDT) 
-    /* Arm the watchdog for a 3s expiry just incase we experience a hang/crash in the
-     * subsequent reset handlers. This will also call the pre-timout handlers
-     */
-    bcmbca_wd_start(3000000);
-#endif
+    // give enough time(25ms) for resetPwrmgmtDdrMips and other function to finish
+    // 4908 need to access some BPCM register which takes very long time to read/write
+    bcmbca_wd_start(25000);
+
     resetPwrmgmtDdrMips();
 }
 
-void kerSysRegisterPanicNotifier(void *notifier)
-{
-    atomic_notifier_chain_register(&panic_notifier_list, (struct notifier_block *) notifier);
-}
-EXPORT_SYMBOL(kerSysRegisterPanicNotifier);
-
-void kerSysUnregisterPanicNotifier(void *notifier)
-{
-    atomic_notifier_chain_unregister(&panic_notifier_list, (struct notifier_block *) notifier);
-}
-EXPORT_SYMBOL(kerSysUnregisterPanicNotifier);
+extern void stop_other_cpu(void);  // in arch/mips/kernel/smp.c
 
 /* this function is only called in SPI nor kernel flash update */
 void stopOtherCpu(void)
 {
+#if defined(CONFIG_BCM96858) || defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM96856) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #if defined(CONFIG_SMP)
     /* This cause call stack dump unless we hack the system_state to reboot. See
        ipi_cpu_stop() in arch/arm64/kernel/smp.c. But not a big deal as this function
-       is only used in SPI nor which is not offically supported in 63158/6858 */
+       is only used in SPI nor which is not offically supported in 63158/4908/6858 */
     smp_send_stop();
 #endif
+
+#elif defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+#if defined(CONFIG_SMP)
+    /* in ARM, CPU#0 should be the last one to get shut down, and for
+     * both 63138 and 63148, we have dualcore system, so we can hardcode
+     * cpu_down() on CPU#1. Also, if this function is handled by the 
+     * CPU which is going to be shut down, kernel will transfer the
+     * current task to another CPU.  Thus when we return from cpu_down(),
+     * the task is still running. */
+    cpu_down(1);
+#endif
+#elif defined(CONFIG_BCM947189)
+#elif defined(CONFIG_BCM96846)
+#elif defined(CONFIG_BCM947622)
+#elif defined(CONFIG_BCM963178)
+#elif defined(CONFIG_BCM96878)
+#elif defined(CONFIG_BCM96855)
+#elif defined(CONFIG_BCM96756)    
+    // FIXMET 6846 47622 63178 6878 6855
+#else
+#if defined(CONFIG_SMP)
+    stop_other_cpu();
+#endif
+#endif /* !defined(CONFIG_BCM963138) && !defined(CONFIG_BCM963148) */
 }
 
 #if defined(CONFIG_BCM947622)
@@ -339,7 +491,7 @@ void stopOtherCpu(void)
 
 static void bcm47622a0_war(void)
 {
-    volatile unsigned char *regs = ioremap(WLAN_SLICE_A_D11_MWR0_ADDR, 4096);
+    volatile unsigned char *regs = ioremap_nocache(WLAN_SLICE_A_D11_MWR0_ADDR, 4096);
 
     if (regs == NULL) {
         return;
@@ -358,21 +510,30 @@ void resetPwrmgmtDdrMips(void)
 #if defined(CONFIG_BCM947622)
     bcm47622a0_war();
 #endif /* CONFIG_BCM947622 */
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+    /* stop SF2 switch from sending packet to runner, or the DMA might get stuck.
+     * Also give it time to complete the ongoing DMA transaction. */
+    ETHSW_CORE->imp_port_state &= ~ETHSW_IPS_LINK_PASS;
+#endif
+
+#if defined(CONFIG_BCM94908)
+    /* reset the pll manually to bypass mode if strap for slow clock */
+    if (MISC->miscStrapBus&MISC_STRAP_BUS_CPU_SLOW_FREQ)
+    {
+        bcm_change_cpu_clk(BCM_CPU_CLK_LOW);
+    }
+#endif
 
     // let UART finish printing
     udelay(100);
 
-#if defined(CONFIG_WATCHDOG)
-#if defined(CONFIG_BRCM_SMC_BASED) && !defined(CONFIG_BRCM_SMC_BOOT)
-    {
-        // VVV temporary code only for bring up of XIP mode
-        volatile unsigned int* sw_reset_reg = ioremap(0x842100B8, 4);
-        *sw_reset_reg |= 0x40000000;
-    }
+#if defined(CONFIG_BCM947189)
+    GPIO_WATCHDOG->watchdog = 1;
+#else
+    bcmbca_wd_start(1);
 #endif
-#endif    
 
-    /* Return and allow ATF based reset handler to trigger the reset */
+    for(;;) {} // spin and wait soft reset to take effect
 }
 
 unsigned long kerSysGetMacAddressType( unsigned char *ifName )
@@ -409,6 +570,32 @@ unsigned long kerSysGetMacAddressType( unsigned char *ifName )
     }
 
     return macAddressType;
+}
+
+static inline void kerSysMacAddressNotify(unsigned char *pucaMacAddr, MAC_ADDRESS_OPERATION op)
+{
+    if(kerSysMacAddressNotifyHook)
+    {
+        kerSysMacAddressNotifyHook(pucaMacAddr, op);
+    }
+}
+
+int kerSysMacAddressNotifyBind(kerSysMacAddressNotifyHook_t hook)
+{
+    int nRet = 0;
+
+    if(hook && kerSysMacAddressNotifyHook)
+    {
+        printk("ERROR: kerSysMacAddressNotifyHook already registered! <0x%p>\n",
+               kerSysMacAddressNotifyHook);
+        nRet = -EINVAL;
+    }
+    else
+    {
+        kerSysMacAddressNotifyHook = hook;
+    }
+
+    return nRet;
 }
 
 #ifndef AVM_URLADER_MAC
@@ -529,7 +716,6 @@ int kerSysGetMacAddresses( unsigned char *pucaMacAddr, unsigned int num_addresse
        /* Start with the base address */
        pr_debug("WARNING: No MAC address! Returning default %s for Id %lu\n", (prom_getenv("maca")), ulId);
        ether_atoe(prom_getenv("maca"), pucaMacAddr);
-       nRet = 0;
     }
     spin_unlock(&macAddrLock);
     return nRet;
@@ -548,33 +734,56 @@ int kerSysGetMacAddresses( unsigned char *pucaMacAddr, unsigned int num_addresse
     /* Start with the base address */
     memcpy( pucaMacAddr, g_pMacInfo->ucaBaseMacAddr, NVRAM_MAC_ADDRESS_LEN);
 
-    for( i = 0, pMai = g_pMacInfo->MacAddrs; i < g_pMacInfo->ulNumMacAddrs;
-        i++, pMai++ )
+#if defined(CONFIG_BCM_PON)
+    /*As epon mac should not be dynamicly changed, always use last 1(SLLID) or 8(MLLID) mac address(es)*/
+    if (ulId == MAC_ADDRESS_EPONONU)
     {
-        if( ulId == pMai->ulId || ulId == MAC_ADDRESS_ANY )
-        {
-            /* This MAC address has been used by the caller in the past. */
-            getNthMacAddr( pucaMacAddr, i );
-            pMai->chInUse = 1;
-            pMaiFreeId = NULL;
-            nRet = 0;
-            break;
-        } else if( pMai->chInUse == 0 ) {
-            /* check if it there are num_addresses to be checked starting from found MAC address */
-            if ((i + num_addresses - 1) >= g_pMacInfo->ulNumMacAddrs) {
+        i = g_pMacInfo->ulNumMacAddrs - num_addresses; 
+
+        for (j = 0, pMai = &g_pMacInfo->MacAddrs[i]; j < num_addresses; j++) {
+            pMaiFreeIdTemp = pMai + j;
+            if (pMaiFreeIdTemp->chInUse != 0 && pMaiFreeIdTemp->ulId != MAC_ADDRESS_EPONONU) {
+                printk("kerSysGetMacAddresses: epon mac address allocate failed, g_pMacInfo[%ld] reserved by 0x%lx\n", i+j, pMaiFreeIdTemp->ulId);    
                 break;
             }
-
-            for (j = 1; j < num_addresses; j++) {
-                pMaiFreeIdTemp = pMai + j;
-                if (pMaiFreeIdTemp->chInUse != 0) {
+        }
+        
+        if (j >= num_addresses) {
+            pMaiFreeId = pMai;
+            ulIdxId = i;
+        }
+    }
+    else
+#endif    
+    {
+        for( i = 0, pMai = g_pMacInfo->MacAddrs; i < g_pMacInfo->ulNumMacAddrs;
+            i++, pMai++ )
+        {
+            if( ulId == pMai->ulId || ulId == MAC_ADDRESS_ANY )
+            {
+                /* This MAC address has been used by the caller in the past. */
+                getNthMacAddr( pucaMacAddr, i );
+                pMai->chInUse = 1;
+                pMaiFreeId = NULL;
+                nRet = 0;
+                break;
+            } else if( pMai->chInUse == 0 ) {
+                /* check if it there are num_addresses to be checked starting from found MAC address */
+                if ((i + num_addresses - 1) >= g_pMacInfo->ulNumMacAddrs) {
                     break;
                 }
-            }
-            if (j == num_addresses) {
-                pMaiFreeId = pMai;
-                ulIdxId = i;
-                break;
+    
+                for (j = 1; j < num_addresses; j++) {
+                    pMaiFreeIdTemp = pMai + j;
+                    if (pMaiFreeIdTemp->chInUse != 0) {
+                        break;
+                    }
+                }
+                if (j == num_addresses) {
+                    pMaiFreeId = pMai;
+                    ulIdxId = i;
+                    break;
+                }
             }
         }
     }
@@ -609,16 +818,11 @@ int kerSysReleaseMacAddresses( unsigned char *pucaMacAddr, unsigned int num_addr
     unsigned long ulIdx = 0;
     return 0;
 
-    /* Check if we release a zero mac. If yes, return directly. */
-    if( is_zero_ether_addr(pucaMacAddr) )
-        return 0;
-
     spin_lock(&macAddrLock);
 
     ulIdx = getIdxForNthMacAddr(g_pMacInfo->ucaBaseMacAddr, pucaMacAddr);
 
-    /*ulIdx = 0 means basemac, don't release it.*/
-    if (ulIdx && (ulIdx < g_pMacInfo->ulNumMacAddrs))
+    if( ulIdx < g_pMacInfo->ulNumMacAddrs )
     {
         for(i=0; i<num_addresses; i++) {
             if ((ulIdx + i) < g_pMacInfo->ulNumMacAddrs) {
@@ -663,7 +867,7 @@ void kerSysGetGponPassword( unsigned char *pGponPassword )
     pGponPassword[NVRAM_XGPON_PASSWORD_LEN - 1] = 0;
 }
 
-unsigned long long kerSysGetSdramSize( void )
+unsigned long kerSysGetSdramSize( void )
 {
     return( g_ulSdramSize );
 } /* kerSysGetSdramSize */
@@ -684,13 +888,11 @@ int kerSysGetAfeId( unsigned int *afeId )
 }
 
 #if !defined(CONFIG_BCM_BCA_LEGACY_LED_API)
-#ifndef CONFIG_BCM_QEMU_SIM
 void kerSysLedCtrl(BOARD_LED_NAME ledName, BOARD_LED_STATE ledState)
 {
     if (g_ledInitialized)
        boardLedCtrl(ledName, ledState);
 }
-#endif
 #endif
 
 /*functionto receive message from usersapce
@@ -883,6 +1085,33 @@ int kerSysBlParmsGetStr( char *name, char *pvalue, int size )
     return( ret );
 }
 
+#ifndef CONFIG_DT_SUPPORT_ONLY
+static DEFINE_SPINLOCK(pinmux_spinlock);
+
+void kerSysInitPinmuxInterface(unsigned int interface) {
+    unsigned long flags;
+    spin_lock_irqsave(&pinmux_spinlock, flags); 
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM94908) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96855)
+    bcm_init_pinmux_interface(interface);
+#endif
+    spin_unlock_irqrestore(&pinmux_spinlock, flags); 
+}
+#endif
+
+
+/***************************************************************************
+ * Function Name: kerSysGetUbusFreq
+ * Description  : Chip specific computation.
+ * Returns      : the UBUS frequency value in MHz.
+ ***************************************************************************/
+unsigned int kerSysGetUbusFreq(unsigned int miscStrapBus)
+{
+   unsigned int ubus = UBUS_BASE_FREQUENCY_IN_MHZ;
+
+
+   return (ubus);
+
+}  /* kerSysGetUbusFreq */
 
 
 /***************************************************************************
@@ -895,10 +1124,16 @@ int kerSysGetChipId() {
         int r;
 #if defined(CONFIG_BCM96858)
         r = 0x6858;
+#elif defined(CONFIG_BCM96846)
+        r = 0x68460;
+#elif defined(CONFIG_BCM96878)
+        r = 0x6878;
 #elif defined(CONFIG_BCM96855)
         r = 0x6855;
 #elif defined(CONFIG_BCM96856)
         r = 0x68560;
+#elif defined(CONFIG_BCM947189)
+        r = 0x47189;
 #else
         r = UtilGetChipId();
 #endif
@@ -913,9 +1148,9 @@ int kerSysGetChipId() {
  ***************************************************************************/
 int kerSysGetDslPhyEnable() {
 #if IS_ENABLED(CONFIG_BCM_ADSL)
-    uint32 id = UtilGetChipId();
+    uint32 id = ((PERF->RevID & CHIP_ID_MASK) >> CHIP_ID_SHIFT);
 
-    if (((id & 0xffff0) != 0x6750) && (id != 0x63141))
+    if ((id != 0x63169) && (id != 0x63269) && ((id & 0xffff0) != 0x6750))
         return 1;
 #endif
     return 0;
@@ -929,6 +1164,404 @@ int kerSysGetDslPhyEnable() {
 char *kerSysGetChipName(char *buf, int n) {
     return(UtilGetChipName(buf, n));
 }
+
+int kerSysGetPciePortEnable(int port)
+{
+    int ret = 1;
+#ifndef CONFIG_DT_SUPPORT_ONLY
+    int dual_lane;
+    unsigned short pci_dis = 0;
+#endif
+#if defined( CONFIG_BCM947622 ) || defined (CONFIG_BCM94912) || defined(CONFIG_BCM96813) || defined (CONFIG_BCM96756)
+    unsigned int otp_value = 0;
+    if( bcm_otp_is_pcie_port_disabled(port, &otp_value) == 0 && otp_value )
+        return 0;
+#endif
+		    
+#if defined (CONFIG_BCM96858)
+    unsigned int chipId;
+    bcm_otp_get_chipid(&chipId);
+
+    switch (chipId)
+    {
+        case 0:
+        case 1:     // 68580X
+        case 8:     // 62119
+        case 9:     // 68580XP
+        case 10:    // 62119P
+        case 13:    // 68580XF
+            if ((port == 0) || (port == 1) || ((port == 2) && (MISC->miscStrapBus & MISC_STRAP_BUS_PCIE_SATA_MASK)))
+                ret = 1;
+            else            
+                ret = 0;
+            break;
+        case 3:     // 68580H
+            if ((port == 0) || (port == 1))
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 2:     // 55040
+        case 5:     // 55045
+            if (port == 0)
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 4:     // 55040P
+        case 11:    // 55040B
+        case 12:    // 55040M
+                ret = 0;
+            break;
+        case 7:     // 49508
+                ret = 1;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#elif defined (CONFIG_BCM963158)
+    if ((port == 0) || (port == 1) || (port == 3)
+        || ((port == 2) && (MISC->miscStrapBus & MISC_STRAP_BUS_PCIE_SATA_MASK))
+       )
+        ret = 1;
+    else
+        ret = 0;
+#elif defined (CONFIG_BCM96846)
+    unsigned int chipId = (PERF->RevID & CHIP_ID_MASK) >> CHIP_ID_SHIFT;
+
+    switch (chipId)
+    {
+        case 0x68460:
+        case 0x68461:
+        case 0x68464:    // 68461S
+            if ((port==0) || (port==1))
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 0x68462:
+        case 0x68463:    // 6846U
+            ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#elif defined (CONFIG_BCM96878)
+    unsigned int chipId = (PERF->RevID & CHIP_ID_MASK) >> CHIP_ID_SHIFT;
+
+    switch (chipId)
+    {
+        case 0x68780:    // 68780
+        case 0x68782:    // 68782
+        case 0x6878A:    // 68782G
+        case 0x6878C:    // 687789
+        case 0x6878E:    // 68782N
+            if (port==0)
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 0x68781:    // 68781
+        case 0x6878D:    // 68781G
+        case 0x68789:    // 68781H
+            ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#elif defined (CONFIG_BCM96856) || defined(CONFIG_BCM963146)
+    unsigned int chipId = UtilGetChipId();
+
+    if (chipId==0x68560B)
+        ret = 0;
+    else
+    {
+        if ((port==0) || (port==1) || (port==2))
+            ret = 1;
+        else
+            ret = 0;
+    }
+#elif defined (CONFIG_BCM96855)
+    unsigned int chipId = UtilGetChipId();
+
+     switch (chipId)
+    {
+        case 0x06753:    // 6753
+        case 0x68252d:    // 68252R
+        case 0x68552:    // 68552
+        case 0x68252:    // 68252
+            if ((port==0) || (port==1))
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 0x68552c:
+        case 0x68252c:
+            if (port==0)
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+
+#endif
+
+#ifndef CONFIG_DT_SUPPORT_ONLY
+    /* In case of dual lane on PCIe0, PCIe1 isn't used */
+    if (port == 1 && (BpGetPciPortDualLane(0, &dual_lane) == BP_SUCCESS) && dual_lane)
+        ret = 0;
+
+    if (BpGetPciDis(&pci_dis) == BP_SUCCESS && pci_dis)
+        ret = 0;
+#endif
+    return ret;
+}
+EXPORT_SYMBOL(kerSysGetPciePortEnable);
+
+/***************************************************************************
+ * Function Name: kerSysGetPciePortMode
+ * Description  : returns PCIe port Mode for port#0 
+ * Returns      : 1: RC mode (default), 0: EP mode
+ ***************************************************************************/
+int kerSysGetPciePortMode(int port)
+{
+    int ret = 1;
+
+	/* SoC's with PCIE0 EP/RC mode option defines MISC_STRAP_BUS_PCIE0_RC_MODE */
+#if defined(MISC_STRAP_BUS_PCIE0_RC_MODE)
+    if (port == 0) {
+        ret = (MISC->miscStrapBus & MISC_STRAP_BUS_PCIE0_RC_MODE) ? 1 : 0;
+    }
+#endif /* MISC_STRAP_BUS_PCIE0_RC_MODE */
+
+	/* SoC's with PCIE3 EP/RC mode option defines MISC_STRAP_BUS_PCIE3_RC_MODE */
+#if defined(MISC_STRAP_BUS_PCIE3_RC_MODE)
+    if (port == 3) {
+        ret = (MISC->miscStrapBus & MISC_STRAP_BUS_PCIE3_RC_MODE) ? 1 : 0;
+    }
+#endif /* MISC_STRAP_BUS_PCIE3_RC_MODE */
+
+    return ret;
+}
+EXPORT_SYMBOL(kerSysGetPciePortMode);
+
+int kerSysGetSataPortEnable(void)
+{
+#ifndef CONFIG_DT_SUPPORT_ONLY
+    unsigned short sata_dis = 0;
+#endif
+    
+#if defined(CONFIG_BCM96858) || defined (CONFIG_BCM963158)
+	/* check if port is configured for SATA */
+    if(MISC->miscStrapBus & MISC_STRAP_BUS_PCIE_SATA_MASK)
+	{
+	    /*confgured for PCIe */
+		return 0;
+	}
+#endif    
+
+#if defined(CONFIG_BCM96858) || defined(CONFIG_BCM94908)
+    {
+        unsigned int otp_value = 0;
+        if( bcm_otp_is_sata_disabled(&otp_value) == 0 && otp_value )
+        { 
+            return 0;
+        }
+    }
+#endif       
+
+#ifndef CONFIG_DT_SUPPORT_ONLY
+#pragma message "!!!!! Warning: Using boardparams functionality deprecated and should not be used anymore. Consider using the Device tree instead !!!!!"
+    if (BpGetSataDis(&sata_dis) == BP_SUCCESS && sata_dis)
+        return 0;
+#endif
+
+    return 1;
+}
+EXPORT_SYMBOL(kerSysGetSataPortEnable);
+
+int kerSysGetUsbHostPortEnable(int port)
+{
+    int ret = 1;
+#ifndef CONFIG_DT_SUPPORT_ONLY
+    unsigned short usb_dis = 0;
+#endif
+#if defined (CONFIG_BCM96858)
+    unsigned int chipId;
+    unsigned int port_disable;
+
+    bcm_otp_get_usb_port_disabled(port, &port_disable);
+
+    if(port_disable)
+        return 0;
+
+    bcm_otp_get_chipid(&chipId);
+
+    switch (chipId)
+    {
+        case 0:
+        case 1:    // 68580X
+        case 3:    // 68580H
+        case 7:    // 49508
+        case 8:    // 62119
+        case 9:    // 68580XP
+        case 10:   // 62119P
+        case 13:   // 68580XF
+            ret = 1;
+            break;
+        case 2:    // 55040
+        case 4:    // 55040P
+        case 11:   // 55040B
+            ret = 0;
+            break;
+        case 12:   // 55040M
+            if (port==0)
+            	ret = 1;
+            else ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#elif defined(CONFIG_BCM96846)
+    unsigned int chipId = (PERF->RevID & CHIP_ID_MASK) >> CHIP_ID_SHIFT;
+
+    switch (chipId)
+    {
+        case 0x68460:
+        case 0x68461:
+        case 0x68463:    // 6846U
+        case 0x68464:    // 68461S
+            if ((port==0) || (port==1))
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 0x68462:
+            if (port==1)
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#elif defined(CONFIG_BCM96878)
+    unsigned int chipId = (PERF->RevID & CHIP_ID_MASK) >> CHIP_ID_SHIFT;
+
+    switch (chipId)
+    {
+        case 0x68780:    // 68780
+        case 0x68782:    // 68782
+        case 0x6878A:    // 68782G
+        case 0x6878C:    // 68789
+        case 0x6878E:    // 68782H
+        case 0x6878D:    // 68781G
+            if ((port==0) || (port==1))
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        case 0x68781:    // 68781
+        case 0x68789:    // 68781H
+            if (port==0)
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#elif defined(CONFIG_BCM96856)
+    unsigned int chipId = UtilGetChipId();
+
+    if (chipId==0x68560B)
+        ret = 0;
+    else
+    {
+        if ((port==0) || (port==1))
+            ret = 1;
+        else
+            ret = 0;
+    }
+#elif defined(CONFIG_BCM96855)
+    unsigned int chipId = UtilGetChipId();
+
+    switch (chipId)
+    {
+        case 0x68552:    // 68552
+        case 0x68552C:   // 68552C
+        case 0x68252:    // 68252
+        case 0x68252C:   // 68252C
+        case 0x68252d:   // 68252R
+        case 0x06753:   // 6753
+            if ((port==0) || (port==1))
+                ret = 1;
+            else
+                ret = 0;
+            break;
+        default:
+            ret = 0;
+            break;
+    }
+#endif	
+
+#ifndef CONFIG_DT_SUPPORT_ONLY
+#pragma message "!!!!! Warning: Using boardparams functionality deprecated and should not be used anymore. Consider using the Device tree instead !!!!!"
+    if (BpGetUsbDis(&usb_dis) == BP_SUCCESS && usb_dis)
+        ret = 0;
+#endif
+
+    return ret;
+}
+EXPORT_SYMBOL(kerSysGetUsbHostPortEnable);
+
+int kerSysGetUsbDeviceEnable(void)
+{
+    int ret = 1;
+#if defined(CONFIG_BCM96858) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96856) || defined (CONFIG_BCM96878) || defined(CONFIG_BCM96855)
+    ret = 0;
+#endif    
+
+    return ret;
+}
+EXPORT_SYMBOL(kerSysGetUsbDeviceEnable);
+
+int kerSysGetUsb30HostEnable(void)
+{
+    int ret = 1;
+    
+#if defined(CONFIG_BCM947622)
+	{
+		unsigned int usb3_disable = 0;
+		bcm_otp_is_usb3_disabled(&usb3_disable);
+		if(usb3_disable)
+			ret = 0;
+    }
+#elif defined (CONFIG_BCM96855)
+    unsigned int chipId = UtilGetChipId();
+
+    switch (chipId)
+    {
+    case 0x68252d:      // 68252R
+    case 0x68252c:      // 68252C
+        ret = 0;
+    default:
+        break;
+    }
+#endif
+
+    return ret;
+}
+EXPORT_SYMBOL(kerSysGetUsb30HostEnable);
 
 extern const struct obs_kernel_param __setup_start[], __setup_end[];
 extern const struct kernel_param __start___param[], __stop___param[];
@@ -960,6 +1593,21 @@ void kerSysSetBootParm(char *name, char *value)
 }
 EXPORT_SYMBOL(kerSysSetBootParm);
 
+int kerSysSetSdhciBaseClkSrc(int set_pll)
+{
+	int clk_sel = 0;
+#ifdef MISC_PERIPH_CTRL_SDIO_EMMC_CLK_SEL_MASK	
+	if( set_pll )
+		MISC->miscPeriphCtrl |= MISC_PERIPH_CTRL_SDIO_EMMC_CLK_SEL_MASK;
+	else
+		MISC->miscPeriphCtrl &= ~(MISC_PERIPH_CTRL_SDIO_EMMC_CLK_SEL_MASK);
+
+	clk_sel = MISC->miscPeriphCtrl & MISC_PERIPH_CTRL_SDIO_EMMC_CLK_SEL_MASK;
+#endif		
+	return clk_sel;
+}
+EXPORT_SYMBOL(kerSysSetSdhciBaseClkSrc);
+
 int board_ioctl_mem_access(BOARD_MEMACCESS_IOCTL_PARMS* parms, char* kbuf, int len)
 {
     int i, j;
@@ -974,7 +1622,7 @@ int board_ioctl_mem_access(BOARD_MEMACCESS_IOCTL_PARMS* parms, char* kbuf, int l
 
     switch(parms->space) {
         case BOARD_MEMACCESS_IOCTL_SPACE_REG:
-            va = ioremap((phys_addr_t)parms->address, len);
+            va = ioremap_nocache((long)parms->address, len);
             break;
         case BOARD_MEMACCESS_IOCTL_SPACE_KERN:
             va = (void*)(uintptr_t)parms->address;
@@ -983,8 +1631,7 @@ int board_ioctl_mem_access(BOARD_MEMACCESS_IOCTL_PARMS* parms, char* kbuf, int l
             va = NULL;
             return EFAULT;
     }
-    //printk("memacecssioctl address started 0x%08llx mapped to 0x%px size is %d count is %d space %d, map len %d\n",
-    //  parms->address, va, parms->size, parms->count, parms->space, len);
+    // printk("memacecssioctl address started %08x mapped to %08x size is %d count is %d\n",(int)parms.address, (int)va,parms.size, parms.count);
     cp = (unsigned char *)va;
     sp = (unsigned short *)((long)va & ~1);
     ip = (unsigned int *)((long)va & ~3);
@@ -1031,19 +1678,23 @@ int board_ioctl_mem_access(BOARD_MEMACCESS_IOCTL_PARMS* parms, char* kbuf, int l
 
 void __init board_util_init(void)
 {
-    g_ulSdramSize = kerSysGetMemorySize();
+    g_ulSdramSize = getMemorySize();
     set_mac_info();
     set_gpon_info();
 
-    board_init_mbox_base();
+    /* Print status of last reset */
+    print_rst_status();
 
-    kerSysInitMonitorSocket();
+     kerSysInitMonitorSocket();
+     kerSysInitDyingGaspHandler();
+     kerSysInitBatteryManagementUnit();
 
     return;
 }
 
 void __exit board_util_deinit(void)
 {
+    kerSysDeinitDyingGaspHandler();
     kerSysCleanupMonitorSocket();
     return;
 }

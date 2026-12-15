@@ -7,8 +7,7 @@
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
-                   BP_DDR_TOTAL_WIDTH_32BIT   | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_TOTAL_WIDTH_32BIT)>;
     };
 };
 
@@ -17,31 +16,19 @@
     buttons {
         compatible = "brcm,buttons";
         reset_button {
-#if defined(CONFIG_BCM_BCA_EXTINTR)
-            ext_irq = <&bca_extintr 54 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-#else
-            ext_irq-gpio = <&gpioc 54 GPIO_ACTIVE_LOW>;
-            interrupt-parent = <&gpioc>;
-            interrupts = <54 IRQ_TYPE_EDGE_FALLING>;
-#endif
+            ext_irq = <&bca_extintr 54 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
-            };
+   			};
             hold {
                 rst_to_dflt = <5>;
             };
             release {
                 reset = <0>;
-            };
+            };	
         };
         ses_button {
-#if defined(CONFIG_BCM_BCA_EXTINTR)
-            ext_irq = <&bca_extintr 53 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-#else
-            ext_irq-gpio = <&gpioc 53 GPIO_ACTIVE_LOW>;
-            interrupt-parent = <&gpioc>;
-            interrupts = <53 IRQ_TYPE_EDGE_FALLING>;
-#endif
+            ext_irq = <&bca_extintr 53 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             release {
                 ses_short_period = <0>;
                 ses_long_period = <3>;
@@ -53,17 +40,13 @@
         compatible = "brcm,sfp";
         i2c-bus = <&i2c1>;
         los-gpio = <&gpioc 49 GPIO_ACTIVE_HIGH>;
-#if defined(CONFIG_BCM_BCA_EXTINTR)
-        mod-def0 = <&bca_extintr 32 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-#else
-        mod-def0-gpio = <&gpioc 32 GPIO_ACTIVE_LOW>;
-#endif
+        mod-def0 = <&bca_extintr 32 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
         tx-power-gpio = <&gpioc 50 GPIO_ACTIVE_HIGH>;
         tx-power-down-gpio = <&gpioc 55 GPIO_ACTIVE_HIGH>;
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             pon-led = <&led8>;
             alarm-led = <&led5>;
@@ -81,14 +64,12 @@
 #ifdef CONFIG_BCM_TIME_SYNC_MODULE
     /* UART 2*/
 	&uart1 {
-		pinctrl-names = "default";
 		pinctrl-0 = <&a_uart1_sin_pin_27 &a_uart1_sout_pin_28>;
 	    status = "okay";
 	};
 #endif
 
 &hs_uart0 {
-    pinctrl-names = "default";
     pinctrl-0 = <&b_uart2_sin_pin_16 &b_uart2_sout_pin_17 &b_uart2_cts_pin_18 &b_uart2_rts_pin_19>;
 	status = "okay";
 };
@@ -113,28 +94,24 @@
 
 &switch0 {
         ports {
-                port_gphy0 {
+                port0@0 {
                         status = "okay";
                         network-leds = <&led0 &led1>;
                 };
 
-                port_gphy1 {
+                port1@1 {
                         status = "okay";
                         network-leds = <&led3 &led4>;
                 };
 
-                port_gphy2 {
+                port2@2 {
                         status = "okay";
                         network-leds = <&led6 &led7>;
                 };
 
-                port_gphy3 {
+                port3@3 {
                         status = "okay";
                         network-leds = <&led9 &led10>;
-                };
-
-                port_wan {
-                        status = "okay";
                 };
         };
 };
@@ -210,18 +187,6 @@
               flash_rate = <0>;
               status = "okay";
           };
-    led12: sw_led-bit_12 {
-              active_low; 
-              brightness = <255>;
-              flash_rate = <0>;
-              status = "okay";
-          };
-    led13: sw_led-bit_13 {
-              active_low; 
-              brightness = <255>;
-              flash_rate = <0>;
-              status = "okay";
-          };
     led14: sw_led-bit_14 {
               active_low; 
               brightness = <255>;
@@ -239,20 +204,8 @@
               brightness = <255>;
               flash_rate = <0>;
               status = "okay";
-              label = "USB1";
-              trigger-sources = <&xhci_port &ehci0_port &ohci0_port>;
-              linux,default-trigger = "usbport";
           };
     led17: sw_led-bit_17 {
-              active_low; 
-              brightness = <255>;
-              flash_rate = <0>;
-              status = "okay";
-              label = "USB2";
-              trigger-sources = <&ehci1_port &ohci1_port>;
-              linux,default-trigger = "usbport";
-          };
-    led18: sw_led-bit_18 {
               active_low; 
               brightness = <255>;
               flash_rate = <0>;
@@ -264,6 +217,7 @@
     wan-data-led = <&led2>;
     voip1-ok-led = <&led11>;
     voip2-ok-led = <&led14>;
+    usb-led = <&led15>;
     wl-sess-led = <&led17>;
 };
 
@@ -307,7 +261,7 @@
 };
 &hsspi {
 	status = "okay";
-	voice@3 {
+	voice0 {
 		pinctrl-0 = <&a_spim_ss3_b_pin_13>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -316,7 +270,7 @@
 		reset-gpio = <&gpioc 21 GPIO_ACTIVE_LOW>;
 		spi-index = <0>;
 	};
-	voice@4 {
+	voice1 {
 		pinctrl-0 = <&a_spim_ss4_b_pin_12>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -325,7 +279,7 @@
 		reset-gpio = <&gpioc 22 GPIO_ACTIVE_LOW>;
 		spi-index = <1>;
 	};
-	voice@5 {
+	voice2 {
 		pinctrl-0 = <&a_spim_ss5_b_pin_11>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -334,7 +288,7 @@
 		reset-gpio = <&gpioc 20 GPIO_ACTIVE_LOW>;
 		spi-index = <2>;
 	};
-	voice@1 {
+	voice3 {
 		pinctrl-0 = <&spim_ss1_b_pin_106>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -357,12 +311,4 @@
 
 &bcm_voice{
  	sliclist = SLICSLAC_LIST_COMMON_NOFXO, "ZL88601x2", "SI32260x2", "LE9661_ZSI", "LE9642_ZSI_BB", "ZL88601x4_8FXS";
-};
-
-&phy_wan_serdes {
-    status = "okay";
-};
-
-&sata0 {
-	status = "okay";
 };

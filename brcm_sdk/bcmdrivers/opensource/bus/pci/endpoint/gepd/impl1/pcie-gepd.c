@@ -80,8 +80,7 @@ typedef struct pcie_gepd_bar_res {
 
 typedef struct pcie_gepd {
 	pcie_gepd_bar_res_t bar[PCI_NUM_BAR_RESOURCES];
-	int irq_start;
-	int irq_end;
+	int irq;
 } pcie_gepd_t;
 
 /*
@@ -136,16 +135,7 @@ static unsigned short pcie_gepd_sup_dev[] = {
 };
 
 static struct pcie_gepd pcie_gepdriver_cb;
-u32 gepd_nr_msi;
-u16 gepd_sup_vendor;
 
-/* Number of MSI interrupts to be tested */
-int nr_msi = 0;
-module_param(nr_msi, int, 0644);
-
-/* enumerate based on vendor id */
-int sup_vend = 0;
-module_param(sup_vend, int, 0644);
 
 /*
  * +-----------------------------------------------------
@@ -171,7 +161,6 @@ module_param(sup_vend, int, 0644);
 static irqreturn_t pcie_gepd_isr(int irq, void *arg)
 {
 	/* Nothing to do, Just return success */
-	GEPD_LOG("%s irq %d\n", __FUNCTION__, irq);
 	return IRQ_HANDLED;
 }
 
@@ -190,8 +179,7 @@ static irqreturn_t pcie_gepd_isr(int irq, void *arg)
  *
  *  Return: 0 on success, -ve on failure
  */
-static int pcie_gepd_probe(struct pci_dev *pdev,
-	const struct pci_device_id *ent)
+static int pcie_gepd_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 {
 	int ret = 0;
 	int res, i;
@@ -206,11 +194,6 @@ static int pcie_gepd_probe(struct pci_dev *pdev,
 	        found++;
 	        GEPD_LOG("found supported device 0x%x\r\n", pdev->device);
 	    }
-	}
-
-	if ((gepd_sup_vendor != 0) && (gepd_sup_vendor == pdev->vendor)) {
-	    found++;
-	    GEPD_LOG("found supported vendor 0x%x\r\n", pdev->vendor);
 	}
 
 	/* Not supported */
@@ -234,7 +217,7 @@ static int pcie_gepd_probe(struct pci_dev *pdev,
 
 	    if (epd->bar[res].phys && epd->bar[res].size) {
 	        GEPD_LOG("Found bar [%d] size 0x%lx\r\n", res, epd->bar[res].size);
-	        epd->bar[res].virt = (volatile char*)ioremap(
+	        epd->bar[res].virt = (volatile char*)ioremap_nocache(
 	            (unsigned long)epd->bar[res].phys,
 	            (unsigned long)epd->bar[res].size);
 	        if (epd->bar[res].virt == NULL) {
@@ -242,42 +225,21 @@ static int pcie_gepd_probe(struct pci_dev *pdev,
 	            ret = -ENODEV;
 	            break;
 	        }
-	        GEPD_LOG("bar %d, phys 0x%llx size 0x%lx, virt 0x%p\r\n",
-	            res, epd->bar[res].phys, epd->bar[res].size,
-	            epd->bar[res].virt);
+	        GEPD_LOG("bar %d, phys 0x%08x size 0x%lx, virt 0x%p\r\n",
+	            res, epd->bar[res].phys, epd->bar[res].size, epd->bar[res].virt);
 	    }
+	}
+
+	if (request_irq(pdev->irq, pcie_gepd_isr, IRQF_SHARED, GEPD_DRV_NAME, epd) < 0) {
+	    GEPD_LOG("request_irq(%d) failed\n", pdev->irq);
+	} else {
+	    epd->irq = pdev->irq;
 	}
 
 	/* Enable device */
 	pci_restore_state(pdev);
 	ret = pci_enable_device(pdev);
 	if (!ret) pci_set_master(pdev);
-
-	epd->irq_start = pdev->irq;
-	if (gepd_nr_msi > 0) {
-	    if (pci_alloc_irq_vectors(pdev, gepd_nr_msi, gepd_nr_msi,
-	            PCI_IRQ_MSI) == gepd_nr_msi)
-	    {
-	        epd->irq_start = pdev->irq;
-	    } else {
-	        gepd_nr_msi = 0;
-	    }
-	}
-	epd->irq_end = epd->irq_start + ((gepd_nr_msi) ? (gepd_nr_msi-1) : 0);
-
-	GEPD_LOG("Using %s irqs [%d - %d]\r\n",
-	    (gepd_nr_msi == 0) ? "Regular" : "MSI", pdev->irq, epd->irq_end);
-
-	i = 0;
-	do {
-	    if (request_irq(pdev->irq + i, pcie_gepd_isr, IRQF_SHARED,
-	        GEPD_DRV_NAME, epd) < 0) {
-	        GEPD_LOG("request_irq(%d) failed\n", pdev->irq);
-	    } else {
-	        GEPD_LOG("request_irq(%d) success\n", pdev->irq);
-	    }
-	    i++;
-	} while (i < gepd_nr_msi);
 
 	return ret;
 }
@@ -291,8 +253,7 @@ static int pcie_gepd_probe(struct pci_dev *pdev,
  *    pdev ... pointer to pci device  data structure
  *
  *   Description:
- *    disable the pcie device and release all resources corresponding to the
- *    device
+ *    disable the pcie device and release all resources corresponding to the device
  *
  *  Return: 0 on success, -ve on failure
  */
@@ -300,7 +261,6 @@ static void pcie_gepd_remove(struct pci_dev *pdev)
 {
 	struct pcie_gepd *epd;
 	int res;
-	int irq;
 
 	GEPD_LOG("%s\r\n", __FUNCTION__);
 
@@ -316,17 +276,11 @@ static void pcie_gepd_remove(struct pci_dev *pdev)
 	        }
 	    }
 
-	    /* free irqs */
-	    irq = epd->irq_start;
-
-	    while (irq <= epd->irq_end) {
-	        free_irq(irq, epd);
-	        irq++;
+	    /* free irq */
+	    if (epd->irq != 0) {
+	        free_irq(epd->irq, epd);
+	        epd->irq = 0;
 	    }
-
-	    if (gepd_nr_msi)
-		pci_free_irq_vectors(pdev);
-
 	    kfree(epd);
 	}
 
@@ -357,9 +311,6 @@ static int __init pcie_gepd_init(void)
 	int ret = -1;
 
 	GEPD_LOG("%s\r\n", __FUNCTION__);
-
-	gepd_nr_msi = nr_msi;
-	gepd_sup_vendor = sup_vend;
 
 	ret = pci_register_driver(&pcie_gepdriver);
 

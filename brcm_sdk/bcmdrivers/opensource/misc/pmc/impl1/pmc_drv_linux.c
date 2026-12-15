@@ -36,6 +36,7 @@ written consent.
 #include <linux/interrupt.h>
 #include <linux/reboot.h>
 #include <avm/enh/reboot_status.h>
+#include <bcm_intr.h>
 #include "pmc_drv.h"
 #include "pmc_dsl.h"
 #include "board.h"
@@ -44,14 +45,10 @@ written consent.
 #include "BPCM.h"
 #include "shared_utils.h"
 #include "pmc_spu.h"
-#include "bcm_otp.h"
 
 extern int pmc_mode;
 
 static DEFINE_SPINLOCK(pmc_lock);
-
-void install_pmc_temp_warn_isr(uint32_t virq);
-void install_pmc_isr(uint32_t virq);
 
 void pmc_spin_lock(void)
 {
@@ -146,10 +143,6 @@ EXPORT_SYMBOL(GetNumZones);
 
 int GetAvsDisableState(int island, int *state)
 {
-#if defined(PMC_ON_HOSTCPU) || defined(PMC_DIRECT_MODE_ONLY)
-	*state = 0;
-	return kPMC_NO_ERROR;
-#else
 	if (pmc_mode == PMC_MODE_DQM) {
 		TCommand rsp;
 		int status =
@@ -161,7 +154,6 @@ int GetAvsDisableState(int island, int *state)
 		return status;
 	} else
 		return kPMC_INVALID_COMMAND;
-#endif
 }
 
 EXPORT_SYMBOL(GetAvsDisableState);
@@ -201,38 +193,40 @@ int GetAllROs(uint32_t pa)
 
 EXPORT_SYMBOL(GetAllROs);
 
+#if defined(CONFIG_BCM963158)
 static irqreturn_t pmc_isr(int irq, void *dev_id)
 {
-#if !defined(PMC_ON_HOSTCPU) && !defined(PMC_DIRECT_MODE_ONLY)
 	volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
 	/* Clear the PMC mailbox interrupt */
-	pmc->ctrl.l2_irq_gp_status |= 1 << 3;
+	pmc->ctrl.l2IrqGpStatus |= 1 << 3;
 
 	if (pmc->ctrl.hostMboxOut == -1)
 	{
 		orderly_reboot();
 		pr_emerg("%s: !!! CPU Too HOT, performing orderly reboot ...\n",
 			 __func__);
-	}
+	} 
 	else
 	{
 		pr_info("%s: pmc->ctrl.hostMboxOut=0x%08x\n",
 			__func__, pmc->ctrl.hostMboxOut);
 	}
 
-#endif
 	return IRQ_HANDLED;
 }
 
-void install_pmc_isr(uint32_t virq)
+void install_pmc_isr(void)
 {
-    if (request_irq(virq, pmc_isr, 0, "pmc_mbox", NULL))
-        pr_err("ERROR: failed to configure PMC interrupt\n");
+	if (request_irq(INTERRUPT_ID_PMC, pmc_isr, 0, "pmc_mbox", NULL))
+		pr_err("ERROR: failed to configure INTERRUPT_ID_PMC\n");
 }
+#endif /* CONFIG_BCM963158 */
 
+#if defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || \
+	defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
+        defined(CONFIG_BCM96756)
 static irqreturn_t pmc_temp_warn_isr(int irq, void *dev_id)
 {
-#if defined(PMB_ADDR_PVTMON)
 	uint32_t val;
 	int status = read_bpcm_reg_direct(PMB_ADDR_PVTMON, 0x54 >> 2, &val);
 
@@ -254,24 +248,27 @@ static irqreturn_t pmc_temp_warn_isr(int irq, void *dev_id)
 		 status ? : pmc_convert_pvtmon(kTEMPERATURE, val));
 	avm_set_reset_status(RS_TEMP_REBOOT);
 	panic("OVERHEAT! Thermal shutdown to prevent damage: crash\n");
-#endif
 	return IRQ_HANDLED;
 }
 
-void install_pmc_temp_warn_isr(uint32_t virq)
+void install_pmc_temp_warn_isr(void)
 {
-    if (request_irq(virq, pmc_temp_warn_isr, 0, "pmc_temp_warn", NULL))
-        pr_err("ERROR: failed to configure irq pmc_temp_warn\n");
+	if (request_irq(INTERRUPT_ID_PMC_TEMP_WARN, pmc_temp_warn_isr, 0,
+			"pmc_temp_warn", NULL))
+		pr_err("ERROR: failed to configure irq pmc_temp_warn\n");
 }
+#endif /* #if defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || \
+	  defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) ||
+          defined(CONFIG_BCM96756) */
 
 int RecloseAVS(int iscold)
 {
-#if defined(PMC_RECLOSE_SUPPORT)
+#if defined(PMC_RECLOSE_SUPPORT) 
 	static int last_slow, last_fast;
 	int slow, fast;		// margins
 
-	void __iomem *res = ioremap(JTAG_OTP_PHYS_BASE, 0x4);
-	uint32_t cap = readl(res);
+	void __iomem *res = ioremap(JTAG_OTP_PHYS_BASE, 0x4); 
+	uint32_t cap = readl(res); 
 
 	iounmap(res);
 
@@ -292,56 +289,56 @@ int RecloseAVS(int iscold)
 
 EXPORT_SYMBOL(RecloseAVS);
 
+#if defined(CONFIG_BCM963138)
+static void pmc_patch_63138(void)
+{
+#define logsize (8 << 10)
+	static const __attribute__ ((aligned(logsize)))
+#include "restart.h"
+	unsigned linkaddr = 0x9fc10000;	// translated code start
+	const void *physaddr = restart_bin;
+	TCommand rsp;
+	volatile Pmc *pmc = (volatile Pmc *)g_pmc->pmc_base;
+
+	if (((pmc->ctrl.hostMboxIn >> 24) & 7) !=
+	    kPMCRunStateAVSCompleteWaitingForImage)
+		return;
+
+	/* window 2 baseout specifies destination of pmcapp image */
+	/* e4k will translate the block at BaseIn to BaseOut */
+	/* pmc ram command at linkaddr */
+	pmc->ctrl.addr2WndwMask = -(logsize);
+	pmc->ctrl.addr2WndwBaseIn = linkaddr & 0x1fffffff;
+	pmc->ctrl.addr2WndwBaseOut = virt_to_phys(physaddr);
+
+	// register command
+	SendCommand(cmdRegisterCmdHandler, 0, 0, 0, 96, linkaddr, &rsp);
+	if (rsp.word0.Bits.error)
+		printk("%s %d\n", "cmdRegisterCmdHandler",
+		       rsp.word0.Bits.error);
+	else {
+		// send command with option to enable AVS
+		SendCommand(96, 1, 0, 0, 75, 75, &rsp);
+		printk("%s:%x %x %x\n", __func__,
+		       rsp.word1.Reg32, rsp.u.cmdResponse.word2,
+		       rsp.u.cmdResponse.word3);
+	}
+}
+#endif
+
 #if defined(PMC_ON_HOSTCPU)
 void pmc_tracking_init(void);
 #endif
-
-static void pmc_init_rescal(void)
-{
-	/* only 28nm chip need HW RESCAL. This include 63158, 6756.
-	 * 16nm chips has RESCAL enabled by default. The old 28nm chip like
-	 * 63138, 63148 need call GetRCalSetting to read resister value
-	 * and program to serdes/pcie manually
-	 */
-#ifdef PMC_RESCAL_SUPPORT
-	void __iomem *rescal_base = NULL;
-	uint32_t value;
-
-	/* only do calibration when chip enable rescal feature */
-	bcm_otp_is_rescal_enabled(&value);
-	if (!value)
-		return;
-
-	rescal_base = ioremap(RESCAL_CTRL_REG_BASE, RESCAL_CTRL_REG_SIZE);
-	if (!rescal_base)
-		return;
-
-	/* start the resistor calibrator by setting RSTB and then clearing the PWRDN bit */
-	value = readl(rescal_base + RESCAL_CTRL_CFG_OFFSET);
-	value |= RESCAL_RSTB;
-	writel(value, rescal_base + RESCAL_CTRL_CFG_OFFSET);
-	udelay(10);
-
-	value = readl(rescal_base + RESCAL_CTRL_CFG_OFFSET);
-	value &= ~RESCAL_PWRDN;
-	writel(value, rescal_base + RESCAL_CTRL_CFG_OFFSET);
-	udelay(10);
-#ifdef RESCAL_CTRL_STATUS_OFFSET
-	do {
-		value = readl(rescal_base + RESCAL_CTRL_STATUS_OFFSET);
-	} while(!(value&RESCAL_DONE));
-#endif
-
-	iounmap(rescal_base);
-#endif
-
-}
 
 int pmc_init(void)
 {
 	int rc = 0;
 
 	pmc_initmode();
+
+#if defined(CONFIG_BCM963158)
+	install_pmc_isr();
+#endif
 
 #if defined(PMC_ON_HOSTCPU) && !defined(CONFIG_BRCM_IKOS)
 	pmc_tracking_init();
@@ -352,9 +349,16 @@ int pmc_init(void)
 	if (pmc_mode == PMC_MODE_PMB_DIRECT)
 		return 0;
 
+#if defined CONFIG_BCM963138
+	pmc_patch_63138();
+#endif
+
+#if defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || \
+	defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) || \
+        defined(CONFIG_BCM96756)
+	install_pmc_temp_warn_isr();
+#endif
+
 	_devices_power_down_init();
-
-	pmc_init_rescal();
-
 	return rc;
 }

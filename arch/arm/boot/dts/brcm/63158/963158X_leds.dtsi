@@ -24,19 +24,16 @@
 	led13: rnr_port_4-led_0-pin_77 {
 		active_high;
 		link = <(LED_SPEED_10|LED_SPEED_100|LED_SPEED_2500)>;
-		activity = <(LED_SPEED_10|LED_SPEED_100|LED_SPEED_2500)>;
 		status = "okay";
 	};
 	led14: rnr_port_4-led_1-pin_78 {
 		active_high;
 		link = <(LED_SPEED_100|LED_SPEED_1G)>;
-		activity = <(LED_SPEED_100|LED_SPEED_1G)>;
 		status = "okay";
 	};
 	led15: rnr_port_4-led_2-pin_79 {
 		active_high;
 		link = <(LED_SPEED_2500|LED_SPEED_10G)>;
-		activity = <(LED_SPEED_2500|LED_SPEED_10G)>;
 		status = "okay";
 	};
 	led18: sw_led_18-pin_18 {
@@ -49,8 +46,10 @@
 		link = <(LED_SPEED_GBE|LED_SPEED_2500)>;
 		status = "okay";
 	};
-	led26: sw_led_26-pin_90 {
+	led26: rnr_port_4-led_3-pin_26 {
 		active_high;
+		activity = <(LED_SPEED_GBE|LED_SPEED_2500|LED_SPEED_10G)>;
+		link = <(LED_SPEED_GBE|LED_SPEED_2500|LED_SPEED_10G)>;
 		status = "okay";
 	};
 	led30: dsl_act_0-pin_30 {

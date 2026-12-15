@@ -36,24 +36,16 @@
 #include <linux/sched.h>
 #include <linux/fs.h>
 #include <linux/mtd/mtd.h>
-#include <linux/cpu.h>
-#include <linux/clk.h>
 
 #include <bcmtypes.h>
+#include <bcm_map_part.h>
 #include <board.h>
+#include <boardparms.h>
 
-
-#include "board_util.h"
 #include "board_proc.h"
 #include "board_image.h"
 #include "board_wl.h"
-#include "clk_rst.h"
-
-ssize_t __proc_get_param_string(char *page, int cnt, void *data);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,17,0)
-#define pde_data PDE_DATA
-#endif
+#include "bcm_mbox_map.h"
 
 #if defined(CONFIG_BCM96858)
 int proc_show_rdp_mem( struct file *file, char __user *buf, size_t len, loff_t *pos);
@@ -65,9 +57,6 @@ static ssize_t proc_get_wl_nandmanufacture(struct file * file, char * buff, size
 static ssize_t proc_get_wl_mtdname(struct file * file, char * buff, size_t len, loff_t *offset);
 #endif
 #endif
-
-int bcm_memc_get_spd_mhz(unsigned int *spd_mhz);
-int bcm_memc_get_ddr_size(unsigned int *size);
 
 static ssize_t proc_get_param_string(struct file *, char *, size_t, loff_t *);
 static ssize_t proc_set_param(struct file *, const char *, size_t, loff_t *);
@@ -81,11 +70,6 @@ static ssize_t __proc_get_socinfo(char *buf, int cnt)
     char socname[15] = {0};
     int i;
     int n=0;
-    unsigned long cpu;
-    struct device *cpu_dev;
-    struct clk *cpu_clk;
-    unsigned long freq = 0;
-    unsigned int spd_mhz;
 
     kerSysGetChipName( socname, strlen(socname));
 
@@ -101,37 +85,59 @@ static ssize_t __proc_get_socinfo(char *buf, int cnt)
     n += sprintf(buf,   "SoC Name        :BCM%s\n", socname);
     n += sprintf(buf+n, "Revision        :%s\n", &socname[i+1]);
 
-    cpu = get_cpu();
-    cpu_dev = get_cpu_device(cpu);
-    put_cpu();
-    cpu_clk = clk_get(cpu_dev, NULL);
-    if (!IS_ERR(cpu_clk)) {
-        freq = clk_get_rate(cpu_clk)/1000000;
-        clk_put(cpu_clk);
-    } else {
-#if defined(CONFIG_BCM_PMC)
-        /* try pmc driver directly */
-        /* getting only 32 least significant bits*/
-	unsigned int biu_freq = 0; 
-        biu_ch_freq_get(0, (unsigned int*)&biu_freq);
-	freq = biu_freq;
-#endif
-    }
-
-    n += sprintf(buf+n, "CPU Clock       :%ldMHz\n", freq);
-    bcm_memc_get_spd_mhz(&spd_mhz);
-    n += sprintf(buf+n, "DDR Clock       :%dMhz\n", spd_mhz);
-    bcm_memc_get_ddr_size(&spd_mhz);
-    n += sprintf(buf+n, "DDR Size        :%dMB\n", spd_mhz);
-
     return n;
 }
 static ssize_t __proc_get_wan_type(char *buf)
 {
     int n = 0;
 
+#ifdef CONFIG_DT_SUPPORT_ONLY
     n=sprintf(buf, "none");
     return n;
+#else
+    unsigned int wan_type = 0, t;
+    int i, j, len = 0;
+
+    BpGetOpticalWan(&wan_type);
+    if (wan_type == BP_NOT_DEFINED)
+    {
+        n=sprintf(buf, "none");
+        return n;
+    }
+
+    for (i = 0, j = 0; wan_type; i++)
+    {
+        t = wan_type & (1 << i);
+        if (!t)
+            continue;
+
+        wan_type &= ~(1 << i);
+        if (j++)
+        {
+            sprintf(buf + len, "\n");
+            len++;
+        }
+
+        switch (t)
+        {
+        case BP_OPTICAL_WAN_GPON:
+            n+=sprintf(buf + len, "gpon");
+            break;
+        case BP_OPTICAL_WAN_EPON:
+            n+=sprintf(buf + len, "epon");
+            break;
+        case BP_OPTICAL_WAN_AE:
+            n+=sprintf(buf + len, "ae");
+            break;
+        default:
+            n+=sprintf(buf + len, "unknown");
+            break;
+        }
+        len += n;
+    }
+
+    return len;
+#endif
 }
 
 static ssize_t proc_get_socinfo( struct file *file,
@@ -267,25 +273,16 @@ static ssize_t __proc_set_param(struct file *f, const char *buf, unsigned long c
 
     memset(input, '\0', sizeof(input));
 
-    if ((cnt > sizeof(input)) || (copy_from_user(input, buf, cnt) != 0))
+    if ((cnt > 32) || (copy_from_user(input, buf, cnt) != 0))
         return -EFAULT;
 
     for (i = 0; i < r; i ++)
     {
         if (!isxdigit(input[i]) && input[i] != ':')
         {
-            if(strcmp((char*)data, "ethaddr") == 0)
-            {
-                if(input[i] == '\r' || input[i] == '\n')
-                {
-                    input[i]='\0'; 
-                }
-            }
-            if (i + 1 < sizeof(input)) { 
-                memmove(&input[i], &input[i + 1], r - i - 1);
-                r --;
-                i --;
-            }
+            memmove(&input[i], &input[i + 1], r - i - 1);
+            r --;
+            i --;
         }
     }
 
@@ -307,9 +304,7 @@ ssize_t __proc_get_param_string(char *page, int cnt, void *data)
     if(value != NULL)
     {
         r=envram_get_locked((char*)data, value, cnt);
-        if ((r > 0) && !value[r-1])
-            r--;
-        if(r < 0 || copy_to_user(page, value, r > cnt ? cnt:r))
+        if(copy_to_user(page, value, r > cnt ? cnt:r))
         {
             r=-EFAULT;
         }
@@ -321,7 +316,7 @@ static ssize_t __proc_set_led(struct file *f, const char *buf, unsigned long cnt
 {
     // char leddata[16];
     unsigned int leddata;
-    char input[32] = {0};
+    char input[32];
     int i;
 
     if (cnt > 31)
@@ -338,6 +333,7 @@ static ssize_t __proc_set_led(struct file *f, const char *buf, unsigned long cnt
             input[i] = 0;
         }
     }
+    input[i] = 0;
 
     if (0 != kstrtouint(input, 16, &leddata)) 
         return -EFAULT;
@@ -352,7 +348,7 @@ static ssize_t proc_get_param_string(struct file * file, char * buff, size_t len
     int ret=0;
     if(*offset == 0)
     {
-        *offset =__proc_get_param_string(buff, len, pde_data(file_inode(file))); 
+        *offset =__proc_get_param_string(buff, len, PDE_DATA(file_inode(file))); 
         if(likely(*offset != 0)) //something went wrong
             ret=*offset;
     }
@@ -360,14 +356,14 @@ static ssize_t proc_get_param_string(struct file * file, char * buff, size_t len
 }
 static ssize_t proc_set_param(struct file *file, const char *buff, size_t len, loff_t *offset)
 {
-    return __proc_set_param(file,buff,len,pde_data(file_inode(file)));
+    return __proc_set_param(file,buff,len,PDE_DATA(file_inode(file)));
 }
 static ssize_t proc_set_led(struct file *file, const char *buff, size_t len, loff_t *offset)
 {
     int ret=-1;
     if(*offset == 0)
     {
-        *offset=__proc_set_led(file, buff, len, pde_data(file_inode(file)));
+        *offset=__proc_set_led(file, buff, len, PDE_DATA(file_inode(file)));
         if(likely(*offset != 0)) //something went wrong
             ret=*offset;
     }    
@@ -375,6 +371,46 @@ static ssize_t proc_set_led(struct file *file, const char *buff, size_t len, lof
 
 }
 
+#if defined(CONFIG_BCM_FAILSAFE_BOOT)
+static ssize_t proc_set_failsafe_boot(struct file *f, const char *buf, size_t cnt, loff_t *data)
+{
+    char __in[8] = {0};
+    unsigned int complete = 0;
+   
+    if (cnt < 1 ||  cnt > 4 || 
+        copy_from_user(__in, buf, 1)) {
+        return -EFAULT;
+    }
+
+    if (sscanf(__in, "%u", &complete) != 1) {
+        printk("\nError format, it is as:\n");
+        return -EFAULT;
+    }
+    if (complete) {
+        if (BCM_MBOX1_STATUS()) {
+            /* Done tracing failsafe*/
+            unsigned int st = BCM_MBOX_MSG1_GET();
+            BCM_BLR_BOOT_STATE_SET_ERR(st, 0x0);
+            BCM_MBOX_MSG1_SET(st);
+        }
+    }
+    return cnt;
+}
+
+static ssize_t proc_get_failsafe_boot(struct file *file, char __user *buff, size_t len, loff_t *offset)
+{
+    char kbuf[32];
+    unsigned int st;
+
+    if(*offset != 0)
+        return 0;
+    st = BCM_BLR_BOOT_STATE_GET_INFO(BCM_MBOX_MSG1_GET());
+     
+    *offset = sprintf(kbuf, "BOOTED  %s IMAGE\n",(st&CFE_BOOT_INFO_SECONDARY)?"FAILSAFE PREVIOUS":"ACTIVE");
+    return (copy_to_user(buff, kbuf, *offset)) ? -EFAULT : *offset;
+}
+
+#endif
 
 #if defined(WIRELESS)
 /*  for higher version 4.1 kernel */
@@ -411,53 +447,17 @@ static ssize_t proc_get_wl_mtdname(struct file * file, char * buff, size_t len, 
 #endif
 
 #ifdef WIRELESS
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
    static struct file_operations wl_get_nandmanufacture_proc = {
        .read=proc_get_wl_nandmanufacture,
        .write=NULL,
     };
-#else
-   static struct proc_ops wl_get_nandmanufacture_proc = {
-       .proc_read=proc_get_wl_nandmanufacture,
-       .proc_write=NULL,
-    };
-#endif
 #ifdef BUILD_NAND
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
    static struct file_operations wl_get_mtdname_proc = {
        .read=proc_get_wl_mtdname,
        .write=NULL,
     };
-#else
-   static struct proc_ops wl_get_mtdname_proc = {
-       .proc_read=proc_get_wl_mtdname,
-       .proc_write=NULL,
-    };
 #endif
 #endif
-#endif
-
-#if defined(CONFIG_BRCM_SMC_BOOT)
-static ssize_t proc_set_param_string(struct file *f, const char *buf, unsigned long cnt, loff_t *offset)
-{
-    char input[32];
-    void *data = pde_data(file_inode(f));
-    int ret;
-
-    memset(input, '\0', sizeof(input));
-
-    if ((cnt > 32) || (copy_from_user(input, buf, cnt) != 0))
-        return -EFAULT;
-
-    ret = envram_set_locked((char*)data, input);
-    sync_nvram_with_flash();
-    if(ret != -1)
-        ret = cnt;
-    return ret;
-}
-#endif
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
    static struct file_operations base_mac_add_proc = {
        .read=proc_get_param_string,
        .write=proc_set_param,
@@ -472,6 +472,12 @@ static ssize_t proc_set_param_string(struct file *f, const char *buf, unsigned l
     static struct file_operations supp_optical_wan_types_proc = {
        .read=proc_get_wan_type,
     };
+#if defined(CONFIG_BCM_FAILSAFE_BOOT)
+    static struct file_operations failsafe_boot_proc = {
+       .write = proc_set_failsafe_boot,
+       .read = proc_get_failsafe_boot,
+    };
+#endif
     static struct file_operations boardid_proc = {
        .read=proc_get_param_string,
     };
@@ -485,54 +491,6 @@ static ssize_t proc_set_param_string(struct file *f, const char *buf, unsigned l
     static struct file_operations base_set_proc = {
        .write=proc_set_set
     };
-#if defined(CONFIG_BRCM_SMC_BOOT)
-   static struct file_operations param_rw_proc = {
-       .read=proc_get_param_string,
-       .write=proc_set_param_string,
-    };
-#endif
-
-#else
-   static struct proc_ops base_mac_add_proc = {
-       .proc_read=proc_get_param_string,
-       .proc_write=proc_set_param,
-    };
-   static struct proc_ops bootline_proc = {
-       .proc_read=proc_get_param_string,
-       .proc_write=NULL,
-    };
-    static struct proc_ops led_proc = {
-       .proc_write=proc_set_led,
-    };
-    static struct proc_ops supp_optical_wan_types_proc = {
-       .proc_read=proc_get_wan_type,
-    };
-    static struct proc_ops boardid_proc = {
-       .proc_read=proc_get_param_string,
-    };
-    static struct proc_ops socinfo_proc = {
-       .proc_read=proc_get_socinfo,
-    };
-    static struct proc_ops base_query_proc = {
-       .proc_read=proc_get_query,
-       .proc_write=proc_set_query
-    };
-    static struct proc_ops base_set_proc = {
-       .proc_write=proc_set_set
-    };
-#if defined(CONFIG_BRCM_SMC_BOOT)
-   static struct proc_ops param_rw_proc = {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5,15,0))
-       .read=proc_get_param_string,
-       .write=proc_set_param_string,
-#else
-       .proc_read=proc_get_param_string,
-       .proc_write=proc_set_param_string,
-#endif
-    };
-#endif
-
-#endif
 
 int add_proc_files(void)
 {
@@ -622,29 +580,18 @@ int add_proc_files(void)
         return -1;
     }
 
-#if defined(CONFIG_BRCM_SMC_BOOT)
-    p1 = proc_create_data("COMMITTED", S_IRUSR | S_IWUSR, p0, &param_rw_proc, "COMMITTED");
-    if (p1 == NULL)
-    {
+#if defined(CONFIG_BCM_FAILSAFE_BOOT)
+    p0 = proc_mkdir("boot", NULL);
+    if (p0 == NULL) {
         printk("add_proc_files: failed to create proc files!\n");
         return -1;
     }
-
-    p1 = proc_create_data("VALID", S_IRUSR | S_IWUSR, p0, &param_rw_proc, "VALID");
-    if (p1 == NULL)
-    {
-        printk("add_proc_files: failed to create proc files!\n");
-        return -1;
-    }
-
-    p1 = proc_create_data("SEQ", S_IRUSR | S_IWUSR, p0, &param_rw_proc, "SEQ");
-    if (p1 == NULL)
-    {
-        printk("add_proc_files: failed to create proc files!\n");
+    p2 = proc_create("failsafe", S_IRUSR|S_IWUSR, p0, &failsafe_boot_proc );
+    if (p2 == NULL) {
+        printk("add_proc_files: failed to create failsafe proc file!\n");
         return -1;
     }
 #endif
-
     return 0;
 }
 
@@ -653,5 +600,8 @@ int del_proc_files(void)
     remove_proc_entry("nvram", NULL);
     remove_proc_entry("led", NULL);
 
+#if defined(CONFIG_BCM_FAILSAFE_BOOT)
+    remove_proc_entry("failsafe", NULL);
+#endif
     return 0;
 }

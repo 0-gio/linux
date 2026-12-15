@@ -39,6 +39,7 @@ written consent.
 #include <linux/types.h>
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
+#include <linux/version.h>
 #include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/delay.h>
@@ -60,6 +61,8 @@ written consent.
 #include <linux/etherdevice.h>
 #include <linux/ip.h>
 #include <bcmtypes.h>
+#include <bcm_map_part.h>
+#include <bcm_intr.h>
 #include <board.h>
 #include "bcmnet.h"
 #include "bcmxtmcfg.h"
@@ -72,9 +75,6 @@ written consent.
 #include "xtmrt_archer.h"
 #else
 #include "xtmrt_runner.h"
-#endif
-#ifdef XTMRT_TC_INGRESS_CONFIG
-#include "bcm_tc.h"
 #endif
 
 #ifdef CONFIG_AVM_PA
@@ -95,14 +95,7 @@ int bcmxtmrt_in_init_dev = 0;
 static int bcmxtmrt_open(struct net_device *dev);
 static int bcmxtmrt_close(struct net_device *dev);
 static int bcmxtmrt_ioctl(struct net_device *dev, struct ifreq *Req, int nCmd);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,15,0))
-static int bcmxtmrt_ioctl_private(struct net_device *dev, struct ifreq *Req, void *ptr, int nCmd);
-#endif
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
-static void bcmxtmrt_timeout(struct net_device *dev, unsigned int txqueue);
-#else
 static void bcmxtmrt_timeout(struct net_device *dev);
-#endif
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,19,0))
 static void bcmxtmrt_query(struct net_device *dev, struct rtnl_link_stats64 *pStats);
 #else
@@ -113,7 +106,6 @@ static void bcmxtmrt_clrStats(struct net_device *dev);
 static int bcmxtmrt_ethtool_ioctl(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *useraddr);
 
 static int bcmxtmrt_change_mtu(struct net_device *dev, int new_mtu);
-static int bcmxtmrt_setup_tc(struct net_device *dev, enum tc_setup_type type, void *type_data);
 static int bcmxtmrt_set_MacAddress (struct net_device *dev, void *p);
 static int DoGlobReInitReq(PXTMRT_GLOBAL_INIT_PARMS pGip);
 static int DoCreateDeviceReq(PXTMRT_CREATE_NETWORK_DEVICE pCnd);
@@ -137,6 +129,8 @@ static int DoGetNetDevTxChannel(PXTMRT_NETDEV_TXCHANNEL pParm);
 static int DoTogglePortDataStatusReq(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                                      PXTMRT_TOGGLE_PORT_DATA_STATUS_CHANGE pParm);
 
+static int DoSetTxPortShaperInfo (PXTMRT_PORT_SHAPER_INFO pShaperInfo) ;
+
 /**** Statics ****/
 
 static const struct header_ops bcmXtmRt_headerOps =
@@ -149,16 +143,11 @@ static const struct net_device_ops bcmXtmRt_netdevops =
       .ndo_open            = bcmxtmrt_open,
       .ndo_stop            = bcmxtmrt_close,
       .ndo_start_xmit      = (HardStartXmitFuncP)bcmxtmrt_xmit,
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,15,0))
-      .ndo_siocdevprivate  = bcmxtmrt_ioctl_private,
-#else
       .ndo_do_ioctl        = bcmxtmrt_ioctl,
-#endif
       .ndo_set_mac_address = bcmxtmrt_set_MacAddress,
       .ndo_tx_timeout      = bcmxtmrt_timeout,
       .ndo_get_stats64     = bcmxtmrt_query,
-      .ndo_change_mtu      = bcmxtmrt_change_mtu,
-      .ndo_setup_tc        = bcmxtmrt_setup_tc,
+      .ndo_change_mtu      = bcmxtmrt_change_mtu
    };
 
 
@@ -237,7 +226,6 @@ static int bcmxtmrt_ioctl(struct net_device *dev, struct ifreq *Req, int nCmd)
 {
    PBCMXTMRT_DEV_CONTEXT pDevCtx = netdev_priv(dev);
    MirrorCfg mirrorCfg;
-	BlogFlushParams_t params = {};
    int *data = (int*)Req->ifr_data;
    int status;
    int nRet = 0;
@@ -282,37 +270,6 @@ static int bcmxtmrt_ioctl(struct net_device *dev, struct ifreq *Req, int nCmd)
             else
                memset(pDevCtx->szMirrorIntfOut, 0x00, MIRROR_INTF_SIZE);
          }
-
-         /* Fill parameters for device + metadata based flush mechanism */
-         params.flush_dev = 1 ;
-         params.flush_meta = 0 ;
-         params.devid = dev->ifindex ;
-         params.metadata_p = (void*)NULL ;
-         params.func_p = NULL ;
-
-         /* Notify blog to flush based on device + metadata */
-         blog_notify_async_wait(FLUSH, dev, (unsigned long)&params, 0);
-      }
-      break;
-
-   case SIOCGPORTMIRROR:
-      if (copy_from_user((void*)&mirrorCfg,data,sizeof(MirrorCfg)))
-         nRet=-EFAULT;
-      else
-      {
-         char *pMirrorIntf;
-         if (mirrorCfg.nDirection == MIRROR_DIR_IN)
-         {
-            pMirrorIntf = pDevCtx->szMirrorIntfIn;
-         }
-         else /* MIRROR_DIR_OUT */
-         {
-            pMirrorIntf = pDevCtx->szMirrorIntfOut;
-         }
-         mirrorCfg.nStatus = (pMirrorIntf[0] != '\0') ? MIRROR_ENABLED : MIRROR_DISABLED;
-         strcpy(mirrorCfg.szMirrorInterface, pMirrorIntf);
-         if (copy_to_user((void*)data, (void*)&mirrorCfg, sizeof(MirrorCfg)))
-            nRet = -EFAULT;
       }
       break;
 
@@ -329,14 +286,6 @@ static int bcmxtmrt_ioctl(struct net_device *dev, struct ifreq *Req, int nCmd)
     
 }  /* bcmxtmrt_ioctl() */
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5,15,0))
-static int bcmxtmrt_ioctl_private(struct net_device *dev, struct ifreq *Req, void *ptr, int nCmd)
-{
-   Req->ifr_data = ptr;
-   return bcmxtmrt_ioctl(dev, Req, nCmd);
-}
-#endif
-
 /*---------------------------------------------------------------------------
  * int bcmxtmrt_set_MacAddress (struct net_device *dev, void *addr)
  * Description:
@@ -348,39 +297,30 @@ static int bcmxtmrt_ioctl_private(struct net_device *dev, struct ifreq *Req, voi
  */
 static int bcmxtmrt_set_MacAddress(struct net_device *dev, void *p)
 {
-   int ret;
    struct sockaddr *addr = p;
 
-   ret = eth_prepare_mac_addr_change(dev, p);
-   if (ret < 0)
+   if (netif_running(dev))
    {
-       BCM_XTM_ERROR("Failed to change the mac address for %s\n",dev->name);
-       return ret;
+      BCM_XTM_ERROR("Device is BUSY");
+      return -EBUSY;
    }
-   
-   /* Don't do anything if there isn't an actual address change */
-   if (memcmp(dev->dev_addr, addr->sa_data, dev->addr_len)) {
-       kerSysReleaseMacAddress(dev->dev_addr);
-       memmove(dev->dev_addr, addr->sa_data, dev->addr_len);
+   if (!is_valid_ether_addr(addr->sa_data))
+   {
+      BCM_XTM_ERROR("Is not a valid ethernet address");
+      return -EADDRNOTAVAIL;
    }
+   memcpy(dev->dev_addr, addr->sa_data, dev->addr_len);
 
    return 0;
 }
-
- /*---------------------------------------------------------------------------
+ 
+/*---------------------------------------------------------------------------
  * void bcmxtmrt_timeout(struct net_device *dev)
  * Description:
  *    Called when there is a transmit timeout.
  * Returns: void.
  *---------------------------------------------------------------------------
  */
-#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
-static void bcmxtmrt_timeout(struct net_device *dev, unsigned int txqueue)
-{
-   netif_wake_queue(dev);
-}
-#else
-
 static void bcmxtmrt_timeout(struct net_device *dev)
 {
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
@@ -389,7 +329,7 @@ static void bcmxtmrt_timeout(struct net_device *dev)
    netif_wake_queue(dev);
     
 } /* bcmxtmrt_timeout() */
-#endif
+
 
 /*---------------------------------------------------------------------------
  * struct rtnl_link_stats64 *bcmxtmrt_query(struct net_device *dev,
@@ -425,15 +365,6 @@ static struct rtnl_link_stats64 *bcmxtmrt_query(struct net_device *dev,
    /* Copy the current driver stats to local copy */
    memcpy(pStats, &pDevCtx->DevStats, sizeof(*pStats));
 
-   /* Ensure for stats update the device is still registered */
-   if (dev->reg_state != NETREG_REGISTERED) {
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
-      return pStats;
-#else
-      return;
-#endif
-   }
-
    for (i = 0; i < MAX_DEFAULT_MATCH_IDS; i++)
    {
       if (pGi->pDevCtxsByMatchId[i] == pDevCtx)
@@ -449,6 +380,10 @@ static struct rtnl_link_stats64 *bcmxtmrt_query(struct net_device *dev,
 
    if(found)
    {
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148)
+       pDevCtx->DevStats.rx_dropped += rxTotalDropped;
+       pDevCtx->DevStats.tx_dropped += txTotalDropped;
+#endif
        pStats->rx_dropped += rxTotalDropped;
        pStats->tx_dropped += txTotalDropped;
    }
@@ -495,29 +430,6 @@ static int bcmxtmrt_change_mtu(struct net_device *dev, int new_mtu)
 
     dev->mtu = new_mtu;
     return 0;
-}
-
-
-static int bcmxtmrt_setup_tc_block(struct net_device *dev,  void *type_data)
-{
-    int rc = -EOPNOTSUPP;
-
-#if defined(XTMRT_TC_INGRESS_CONFIG)
-    if (((struct flow_block_offload *)type_data)->binder_type == FLOW_BLOCK_BINDER_TYPE_CLSACT_INGRESS)
-        rc = tc_ingress_setup_block(dev, type_data);
-#endif
-
-    return rc;
-}
-
-static int bcmxtmrt_setup_tc(struct net_device *dev, enum tc_setup_type type, void *type_data)
-{
-    switch (type) {
-    case TC_SETUP_BLOCK:
-        return bcmxtmrt_setup_tc_block(dev, type_data);
-    default:
-        return -EOPNOTSUPP;
-    }
 }
 
 
@@ -707,6 +619,10 @@ int bcmxtmrt_request(XTMRT_HANDLE hDev, UINT32 ulCommand, void *pParm)
          nRet = DoStartTxQueues(pDevCtx);
          break;
 
+      case XTMRT_CMD_SET_TX_PORT_SHAPER_INFO:
+         nRet = DoSetTxPortShaperInfo((PXTMRT_PORT_SHAPER_INFO)pParm);
+         break;
+
       default:
          nRet = -EINVAL;
          break;
@@ -747,52 +663,6 @@ static int DoGlobReInitReq(PXTMRT_GLOBAL_INIT_PARMS pGip)
     
 }  /* DoGlobReInitReq() */
 
-#if defined(CONFIG_BCM_KF_NETDEV_EXT)
-/*---------------------------------------------------------------------------
- * int _xtmrt_netdev_to_rdpa_port_obj
- * Description:
- *    Return RDPA port object.
- * Returns:
- *    0 if successful or error status
- *---------------------------------------------------------------------------
- */
-static inline int _xtmrt_netdev_to_rdpa_port_obj(struct net_device *dev, bcm_netdev_priv_info_out_t *info_out)
-{
-    int rc = -1;
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
-    PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
-
-    if (pGi->bdmfWan)
-    {
-        info_out->bcm_netdev_to_rdpa_port_obj.rdpa_port_obj = pGi->bdmfWan;
-        rc = 0;
-    }
-#endif
-    return rc;
-}
-
-/*---------------------------------------------------------------------------
- * int xtmrt_priv_info_get
- * Description:
- *    Return Broadcom specific net device information.
- * Returns:
- *    0 if successful or error status
- *---------------------------------------------------------------------------
- */
-int xtmrt_priv_info_get(struct net_device *dev, bcm_netdev_priv_info_type_t info_type, bcm_netdev_priv_info_out_t *info_out)
-{
-    int rc = -1;
-    switch (info_type)
-    {
-        case BCM_NETDEV_TO_RDPA_PORT_OBJ:
-            rc = _xtmrt_netdev_to_rdpa_port_obj(dev, info_out);
-            break;
-        default:
-            break;
-    }
-    return rc;
-}
-#endif
 
 /*---------------------------------------------------------------------------
  * int DoCreateDeviceReq(PXTMRT_CREATE_NETWORK_DEVICE pCnd)
@@ -826,8 +696,6 @@ static int DoCreateDeviceReq(PXTMRT_CREATE_NETWORK_DEVICE pCnd)
                            ether_setup)) != NULL)
    {
 #if defined(CONFIG_BCM_KF_NETDEV_EXT)
-      /* Initialize the bcm_netdevice callback function */
-      bcm_netdev_ext_field_set(dev, bcm_netdev_cb_fn, xtmrt_priv_info_get);
       /* Mark device as BCM */
       netdev_bcm_dev_set(dev);
 #endif
@@ -903,10 +771,7 @@ static int DoCreateDeviceReq(PXTMRT_CREATE_NETWORK_DEVICE pCnd)
       /* Indicate we're supporting extended statistics */
       dev->features |= NETIF_F_EXTSTATS;
 #endif
-#if defined(ENET_TC_CONFIG) || defined (XTMRT_TC_INGRESS_CONFIG) 
-    dev->features |= NETIF_F_HW_TC;
-#endif
-
+        
 #if defined(CONFIG_BLOG)
 #if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
       dev->clr_stats      = bcmxtmrt_clrStats;
@@ -967,9 +832,6 @@ static int DoCreateDeviceReq(PXTMRT_CREATE_NETWORK_DEVICE pCnd)
       /* Embed HT_TYPE() info for provisioned mcast case */
       blogPhyType |= BLOG_SET_HW_ACT(hwAction);
       netdev_path_set_hw_port(dev, 0, blogPhyType);
-
-      /* XTM driver supports fkb xmit */
-      netdev_accel_tx_fkb_set(dev);
 
 #ifdef CONFIG_AVM_PA
       /* AVM/TMA: avm_pa_dev_register() must be called before
@@ -1314,11 +1176,7 @@ static int DoLinkUp(PBCMXTMRT_DEV_CONTEXT pDevCtx,
          add_timer(&pGi->Timer);
 
          if (pDevCtx->ulOpenState == XTMRT_DEV_OPENED)
-         {
             netif_start_queue(pDevCtx->pDev);
-            bcmxapi_enable_rx_interrupt();
-         }
-
       }
    }
    pDevCtx->ulPortDataMask = pLsc->ulLinkDataMask;
@@ -1368,11 +1226,7 @@ static int DoLinkDownRx(UINT32 ulPortId)
 
 
       /* Stop the timer. */
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(6,15,0))
-      timer_delete_sync(&pGi->Timer);
-#else
       del_timer_sync(&pGi->Timer);
-#endif
    }
 
    return (nRet);
@@ -1697,8 +1551,7 @@ static int DoSendCellReq(PBCMXTMRT_DEV_CONTEXT pDevCtx, PXTMRT_CELL pC)
 
          skb->protocol |= htons(SKB_PROTO_ATM_CELL);
 
-         if (bcmxtmrt_xmit(SKBUFF_2_PNBUFF(skb), pDevCtx->pDev) < 0 )
-             nRet = -EPERM;  // We're probably not UP anymore, mark an error!
+         bcmxtmrt_xmit(SKBUFF_2_PNBUFF(skb), pDevCtx->pDev);
       }
       else
         nRet = -ENOMEM;
@@ -1843,6 +1696,29 @@ static int DoTogglePortDataStatusReq(PBCMXTMRT_DEV_CONTEXT pDevCtx,
    return (0) ;
 
 }  /* DoTogglePortDataStatusReq() */
+
+
+/*---------------------------------------------------------------------------
+ * int DoSetTxPortShaperInfo (PXTMRT_PORT_SHAPER_INFO pShaperInfo)
+ * Description:
+ *    Processes an XTMRT_CMD_SET_TX_PORT_SHAPER_INFO command.
+ *    This can be called to set as well as unset the overall port shaping
+ *    feature on the tx side.
+ * Returns:
+ *    0 if successful or error status
+ *---------------------------------------------------------------------------
+ */
+static int DoSetTxPortShaperInfo (PXTMRT_PORT_SHAPER_INFO pShaperInfo)
+{
+   int nRet = 0;
+
+   PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
+
+   nRet = bcmxapi_SetTxPortShaperInfo (pGi, pShaperInfo) ;
+
+   return (nRet);
+
+}  /* DoSetTxPortShaperInfo() */
 
 
 EXPORT_SYMBOL(bcmxtmrt_request);

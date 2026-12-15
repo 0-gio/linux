@@ -1,4 +1,4 @@
-/*
+/**
  *
  *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
  *
@@ -41,6 +41,23 @@ extern void pl011_console_start(void);
  */
 const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last_pc, int user);
 
+void print_code_range(struct seq_file *seq, const char *prefix, unsigned long addr, unsigned int thumb);
+
+/**
+ */
+void ai_add_to_scorelist(unsigned long pc, int user);
+/**
+ * ret: summe der unaligneds
+ */
+unsigned long ai_show_scorelist(struct seq_file *seq, int user);
+
+char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long addr, int include_addr_prefix);
+#define print_memory_classifier arch_print_memory_classifier
+
+void arch_show_register_memory_classifier(const struct pt_regs *pregs);
+#define show_register_memory_classifier arch_show_register_memory_classifier
+void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs);
+#define show_stacktrace_memoryclassifier arch_show_stacktrace_memoryclassifier
 /**
  * vmalloc.c
  */

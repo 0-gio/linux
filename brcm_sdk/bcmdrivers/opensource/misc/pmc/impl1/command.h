@@ -161,7 +161,7 @@ typedef struct {
 } TCommandJumpApp;
 
 typedef struct {
-#if defined(PMC_IMPL_3_X) || defined(CONFIG_BCM963158)
+#if defined(PMC_IMPL_3_X) || IS_BCMCHIP(63158)
 	union {
 		uint32_t word2;
 		struct {
@@ -244,57 +244,56 @@ enum {
 enum {
 	// low-level commands
 	cmdReserved = 0,
-	cmdGetDevPresence = 1,
-	cmdGetSWStrap = 2,
-	cmdGetHWRev = 3,
-	cmdGetNumZones = 4,
-	cmdPing = 5,
-	cmdGetNextLogEntry = 6,
-	cmdGetRMON = 7,
-	cmdSetClockHighGear = 8,
-	cmdSetClockLowGear = 9,
-	cmdSetClockGear = 10,
-	cmdReadBpcmReg = 11,
-	cmdReadZoneReg = 12,
-	cmdWriteBpcmReg = 13,
-	cmdWriteZoneReg = 14,
+	cmdGetDevPresence,
+	cmdGetSWStrap,
+	cmdGetHWRev,
+	cmdGetNumZones,
+	cmdPing,
+	cmdGetNextLogEntry,
+	cmdGetRMON,
+	cmdSetClockHighGear,
+	cmdSetClockLowGear,
+	cmdSetClockGear,
+	cmdReadBpcmReg,
+	cmdReadZoneReg,
+	cmdWriteBpcmReg,
+	cmdWriteZoneReg,
 	// general-purpose high-level commands
-	cmdSetRunState = 15,
-	cmdSetPowerState = 16,
-	cmdShutdownAllowed = 17,
-	cmdGetSelect0 = 18,
-	cmdGetSelect3 = 19,
-	cmdGetAvsDisableState = 20,
-	cmdGetPVT = 21,
+	cmdSetRunState,
+	cmdSetPowerState,
+	cmdShutdownAllowed,
+	cmdGetSelect0,
+	cmdGetSelect3,
+	cmdGetAvsDisableState,
+	cmdGetPVT,
 	// specific-purpose high-level commands
-	cmdPowerDevOnOff = 22,
-	cmdPowerZoneOnOff = 23,
-	cmdResetDevice = 24,
-	cmdResetZone = 25,
-	cmdAllocateG2UDQM = 26,
-	cmdQSMAvailable = 27,
-	cmdRevision = 28,
-	cmdRegisterCmdHandler = 29,
-	cmdFindUnusedCommand = 30,
-	cmdLockCmdTable = 31,
-	cmdJumpApp = 32,
-	cmdStall = 33,
-	cmdCloseAVS = 34,
-	cmdReadROs = 35,
-	cmdGetTrackTemp = 36,
-	cmdSetTrackTemp = 37,
+	cmdPowerDevOnOff,
+	cmdPowerZoneOnOff,
+	cmdResetDevice,
+	cmdResetZone,
+	cmdAllocateG2UDQM,
+	cmdQSMAvailable,
+	cmdRevision,
+	cmdRegisterCmdHandler,
+	cmdFindUnusedCommand,
+	cmdLockCmdTable,
+	cmdJumpApp,
+	cmdStall,
+	cmdCloseAVS,
+	cmdReadROs,
+	cmdGetTrackTemp,
+	cmdSetTrackTemp,
 #ifdef PMC_IMPL_3_X
-	cmdGetIslandStatus = 38,
-	cmdGetTMON = 39,
-	cmdSetTemperatureThresholds = 40,
-	cmdResetTemperatureWarning = 41,
+	cmdGetIslandStatus,
+	cmdGetTMON,
+	cmdSetTemperatureThresholds,
+	cmdResetTemperatureWarning,
 #endif
 };
 
 extern void ProcessCommand(TCommand * cmd, TCommand * response);
 extern int SendCommand(int cmdID, int devAddr, int zone, int island, uint32_t word2,
 		uint32_t word3, TCommand *rsp);
-int SendAndWait(TCommand * cmd, TCommand * rsp);
 
 
 #endif // PMCCOMMAND_H

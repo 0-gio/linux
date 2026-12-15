@@ -28,20 +28,14 @@ psci {
 #define ENABLE_METHOD "spin-table"
 #endif
 
-firmware {
 #if defined (CONFIG_OPTEE)
+firmware {
 	optee {
 		compatible = "linaro,optee-tz";
 		method = "smc";
 	};
-#endif /* CONFIG_OPTEE */
-#if defined (CONFIG_ARM_SDE_INTERFACE)
-	sdei {
-		compatible = "arm,sdei-1.0";
-		method = "smc";
-	};
-#endif /* CONFIG_ARM_SDE_INTERFACE */
 };
+#endif /* CONFIG_OPTEE */
 
 cpus {
 	#address-cells = <2>;
@@ -71,6 +65,32 @@ cpus {
 memory {
 	device_type = "memory";
 	reg = <0x0 0x0 0x0 0x8000000>;
+};
+
+clocks: clocks {
+	compatible = "simple-bus";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	ranges;
+	u-boot,dm-pre-reloc;
+
+	periph_osc: periph-osc {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <PERIPH_CLK>;
+		u-boot,dm-pre-reloc;
+	};
+	refclk50mhz: refclk50mhz {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <50000000>;
+	};
+	hsspi_pll: hsspi-pll {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <HS_SPI_PLL_CLK>;
+		u-boot,dm-pre-reloc;		
+	};	
 };
 
 gic: interrupt-controller@81000000 {

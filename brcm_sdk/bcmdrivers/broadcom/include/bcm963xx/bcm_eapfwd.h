@@ -31,13 +31,7 @@ int wl_eap_bind(void * wl, struct net_device * wl_dev, int _radio_idx,
                 d3lut_t * lut, pktlist_context_t * wl_pktlist_context,
                 HOOKP wl_pktfwd_xfer_hook);
 
-int dhd_eap_bind(struct net_device * dhd_dev, int radio_idx,
-            d3lut_t * lut, pktlist_context_t * dhd_pktlist_context,
-            HOOKP dhd_pktfwd_xfer_hook);
-
-int wl_eap_unbind(int radio_idx);
-
-int dhd_eap_unbind(int radio_idx);
+int wl_eap_unbind(int _radio_idx);
 
 extern void (*eap_receive_skb_hook)(struct sk_buff * skb);
 extern void (*eap_xmit_schedule_hook)(void);

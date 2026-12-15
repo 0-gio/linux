@@ -26,7 +26,6 @@
     :> 
 */
 
-#include <linux/version.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/spi/spi.h>
@@ -47,22 +46,9 @@ struct bcm_spidev
     struct gpio_desc *reset_gpio;
 };
 
-#define SPI_STATUS_OK			(0)
-#define SPI_STATUS_INVALID_LEN		(-1)
-#define SPI_STATUS_ERR			(-2)
-
-/* used to specify ctrlState for the interface BcmSpiReserveSlave2 
- *    SPI_CONTROLLER_STATE_SET is used to differentiate a value of 0 which results in
- *       the controller using default values and the case where CPHA_EXT, GATE_CLK_SSOFF,
- *          CLK_POLARITY, and ASYNC_CLOCK all need to be 0 */
-#define SPI_CONTROLLER_STATE_SET		(1 << 31)
-#define SPI_CONTROLLER_STATE_CPHA_EXT		(1 << 30)
-#define SPI_CONTROLLER_STATE_GATE_CLK_SSOFF	(1 << 29)
-#define SPI_CONTROLLER_STATE_ASYNC_CLOCK	(1 << 28)
-#define SPI_CONTROLLER_STATE_MASK		(0xf0000000)
-
 #define LEGACY
 #ifdef LEGACY
+#include <bcmSpiRes.h>
 
 #define MAX_SLAVES 10
 static struct device *slaves[MAX_SLAVES];
@@ -97,9 +83,70 @@ static void find_slave_dev_remove(struct device *dev)
             slaves[i] = NULL;
     }
 }
+
+static struct device *find_slave_dev(int slave_id)
+{
+    return slaves[slave_id];
+}
+
+int compat_kerSysBcmSpiSlaveInit(int dev)
+{
+    struct device *slave_dev = find_slave_dev(dev);
+    struct bcm_spidev *pdata;
+
+    if (!slave_dev)
+        return SPI_STATUS_ERR;
+
+    pdata = dev_get_drvdata(slave_dev);
+    if (pdata->rev->init && pdata->rev->init(slave_dev))
+        return SPI_STATUS_ERR;
+
+    return SPI_STATUS_OK;
+}
+
+int compat_kerSysBcmSpiSlaveRead(int dev, unsigned int addr, unsigned int *data, unsigned int len)
+{
+    struct device *slave_dev = find_slave_dev(dev);
+    struct bcm_spidev *pdata;
+
+    if (!slave_dev)
+        return SPI_STATUS_ERR;
+
+    pdata = dev_get_drvdata(slave_dev);
+    if (pdata->rev->read && pdata->rev->read(slave_dev, addr, data, len))
+    {
+        dev_err(slave_dev, "rev_read failed\n");
+        return SPI_STATUS_ERR;
+    }
+
+    return SPI_STATUS_OK;
+}
+
+int compat_kerSysBcmSpiSlaveWrite(int dev, unsigned int addr, unsigned int data, unsigned int len)
+{
+    return SPI_STATUS_ERR;
+}
+
+int compat_kerSysBcmSpiSlaveWriteBuf(int dev, unsigned int addr, unsigned int *data, unsigned int len, unsigned int unitSize)
+{
+    struct device *slave_dev = find_slave_dev(dev);
+    struct bcm_spidev *pdata;
+
+    if (!slave_dev)
+        return SPI_STATUS_ERR;
+
+    pdata = dev_get_drvdata(slave_dev);
+    if (pdata->rev->write_buf && pdata->rev->write_buf(slave_dev, addr, data, len, unitSize))
+    {
+        dev_err(slave_dev, "rev_write_buf failed\n");
+        return SPI_STATUS_ERR;
+    }
+
+    return SPI_STATUS_OK;
+}
 #endif
 
-static ssize_t bcm_sync(struct device *dev, unsigned char *txBuf, unsigned char *rxBuf, int prependcnt, size_t nbytes)
+ssize_t bcm_sync(struct device *dev, unsigned char *txBuf, unsigned char *rxBuf, int prependcnt, size_t nbytes)
 {
     struct spi_transfer xfer[2];
     int                 status;
@@ -108,7 +155,7 @@ static ssize_t bcm_sync(struct device *dev, unsigned char *txBuf, unsigned char 
 
     spi_message_init(&message);
     memset(xfer, 0, (sizeof xfer));
-#if defined(CONFIG_SPI_BCM63XX_HSSPI) || defined(CONFIG_SPI_BCMBCA_HSSPI)
+#if defined(CONFIG_SPI_BCM63XX_HSSPI)
     if( prependcnt > 0 ) 
     { 
          xfer[0].tx_buf = txBuf;
@@ -188,7 +235,7 @@ static int rev2_add_command_and_address_to_buffer(uint8_t *buf, spi_command_rev2
     return (cmd == SPI_FAST_READ? 4: 3);
 }
 
-static int rev2_read(struct device *dev, unsigned int addr, unsigned int *data, size_t len)
+int rev2_read(struct device *dev, unsigned int addr, unsigned int *data, size_t len)
 {
     uint8_t buf[8] = {0, 0, 0, 0, 0, 0, 0};
     int prependcnt;
@@ -205,7 +252,7 @@ static int rev2_read(struct device *dev, unsigned int addr, unsigned int *data, 
     return 0;
 }
 
-static int rev2_write_buf(struct device *dev, unsigned int addr, unsigned int *data, size_t len, int unit_size)
+int rev2_write_buf(struct device *dev, unsigned int addr, unsigned int *data, size_t len, int unit_size)
 {
     uint8_t buf[7] = {0, 0, 0, 0, 0, 0, 0};
     uint32_t le32_data = cpu_to_le32(*data);
@@ -281,20 +328,12 @@ err_free:
     return 0;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
 static int spi_rev_remove(struct spi_device *spi)
-#else
-static void spi_rev_remove(struct spi_device *spi)
-#endif
 {
     // release gpio
     find_slave_dev_remove(&spi->dev);
     put_device(&spi->dev);
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
     return 0;
-#else
-    return;
-#endif
 }
 
 static const struct spi_device_id spi_rev_id_table[] = {

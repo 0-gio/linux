@@ -45,7 +45,7 @@ written consent.
 #include <linux/blog.h>
 #include <linux/blog_rule.h>
 #include <linux/bcm_dslcpe_wlan_info.h>
-#include <linux/bcm_skb_defines.h>
+#include <skb_defines.h>
 #include "bcm_mcast_priv.h"
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,19,0))
 #include <linux/bcm_netdevice.h>
@@ -57,20 +57,6 @@ written consent.
 bcm_mcast_flow_add_hook_t bcm_mcast_flow_add_hook = NULL;
 bcm_mcast_flow_delete_hook_t bcm_mcast_flow_delete_hook = NULL;
 
-bool bcm_mcast_is_gdxtx_in_root_path(struct net_device *dev)
-{
-   do 
-   {
-       if (is_netdev_accel_gdx_tx(dev))
-       {
-           return true;            
-       }
-       dev = netdev_path_next_dev(dev);
-   }while(dev);
-
-   return false;
-}
-
 int bcm_mcast_blog_get_wlan_reporter_info(struct net_device *repDev, unsigned char *repMac, uint32_t *info)
 { 
    wlan_client_info_t wlInfo = { 0 };
@@ -79,14 +65,15 @@ int bcm_mcast_blog_get_wlan_reporter_info(struct net_device *repDev, unsigned ch
    wlan_client_get_info_t wlan_client_get_info_func_ptr;
 
    /* Get root reporting device since wlan_client_get_info hook is only registered
-      on the root device. */
+      on the root device. Any VLANCtl interfaces created on top of the root
+      devices do not have this function pointer set. */
    struct net_device *rootRepDev = netdev_path_get_root(repDev);
 
    *info = 0;
 
    wlan_client_get_info_func_ptr = netdev_wlan_client_get_info(rootRepDev);
-   if( (BLOG_WLANPHY == BLOG_GET_PHYTYPE(phyType) && wlan_client_get_info_func_ptr && 
-       !bcm_mcast_is_gdxtx_in_root_path(repDev)) )
+   if( (BLOG_WLANPHY == BLOG_GET_PHYTYPE(phyType) || (BLOG_NETXLPHY == BLOG_GET_PHYTYPE(phyType))) &&
+        wlan_client_get_info_func_ptr)
    {
       rc = wlan_client_get_info_func_ptr(rootRepDev, repMac, mcast_ctrl->mcastPriQueue, &wlInfo);
       if ( rc != 0 )
@@ -112,7 +99,7 @@ int bcm_mcast_blog_cmp_wlan_reporter_info(struct net_device *repDev, uint32_t in
    wlInfo_2.wl = info_2;
 
    /* not wlan */
-   if (BLOG_WLANPHY != BLOG_GET_PHYTYPE(phyType))
+   if ((BLOG_WLANPHY != BLOG_GET_PHYTYPE(phyType)) && (BLOG_NETXLPHY != BLOG_GET_PHYTYPE(phyType)))
       goto exit;
 
    if (wlInfo_1.wfd.mcast.is_wfd != wlInfo_2.wfd.mcast.is_wfd)
@@ -173,6 +160,22 @@ void bcm_mcast_blog_release(int proto, bcm_mcast_flowkey_t flow_key)
 
    return;
 }
+
+
+#if defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE)
+static void bcm_mcast_blog_vlan_notify_for_blog_update(struct net_device             *ndev,
+                                                       blogRuleVlanNotifyDirection_t  direction,
+                                                       uint32_t                       nbrOfTags)
+{
+   if(is_netdev_wan(ndev) && (direction == BLOG_RULE_VLAN_NOTIFY_DIR_TX))
+   {
+      return;
+   }
+
+   bcm_mcast_if_update_bydev(BCM_MCAST_PROTO_ALL, ndev, 1);
+   return;
+}
+#endif
 
 int bcm_mcast_activate_blog(bcm_mcast_ifdata  *pif,
                                            blogRule_t        *rule_p,
@@ -241,7 +244,7 @@ int bcm_mcast_activate_blog(bcm_mcast_ifdata  *pif,
                        new_blog_p->vtag_num, ((struct net_device *)rxDev)->name, ((struct net_device *)txDev)->name,
                       new_blog_p->wl, new_blog_p->wlsta_id);
         }
-        else if (BCM_MCAST_PROTO_IPV6 == proto)
+        else
         {
             __logInfo("%pS failed vlan0 0x%x vlan1 0x%x numtags %d rxdev %s txdev %s "
                       "wl 0x%x  wlsta_id/wlinfo 0x%x", bcm_mcast_flow_add_hook,
@@ -272,8 +275,6 @@ int bcm_mcast_activate_blog(bcm_mcast_ifdata  *pif,
                       new_blog_p->wlsta_id);
             BCM_MCAST_DBG_PRINT_V6_ADDR("Group", blog_p->tupleV6.daddr.p16);
         }
-
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
         if (bcm_mcast_add_flowkey_to_flowhdl(flowhdl, &flow_key) != 0)
         {
             /* Flowkey add failed. Delete the flow */
@@ -282,96 +283,10 @@ int bcm_mcast_activate_blog(bcm_mcast_ifdata  *pif,
             blog_put(new_blog_p);
             return -1;
         }
-#endif
     }
     __logDebug("EXIT");
     return 0;
 }    
-
-int bcm_mcast_blog_fill_rx_info(struct net_device *from_dev,
-                                Blog_t *blog_p,
-                                struct net_device **root_dev)
-{
-    struct net_device *root_wan_dev_p;
-    uint32_t phyType;
-
-    if (!from_dev || !blog_p)
-    {
-        return -1;
-    }
-
-    root_wan_dev_p = bcm_mcast_find_root_dev(from_dev);
-
-    if (root_dev)
-    {
-        *root_dev = root_wan_dev_p;
-    }
-
-    __logInfo("from_dev %s root_wan_dev_p %s", from_dev->name, root_wan_dev_p->name);
-
-    blog_p->rx.multicast = 1;
-    phyType = netdev_path_get_hw_port_type(root_wan_dev_p);
-    blog_p->rx.info.phyHdrType = BLOG_GET_PHYTYPE(phyType);
-    blog_p->rx.info.phyHdrLen = BLOG_GET_PHYLEN(phyType);
-    phyType = BLOG_GET_HW_ACT(phyType);
-
-    if(blog_p->rx.info.phyHdrType == BLOG_GPONPHY)
-    {
-        unsigned int hw_subport_mcast_idx;
-
-        hw_subport_mcast_idx = netdev_path_get_hw_subport_mcast_idx(root_wan_dev_p);
-
-        __logDebug("hw_subport_mcast_idx %d(0x%x)", hw_subport_mcast_idx, hw_subport_mcast_idx);
-#if NETDEV_PATH_HW_SUBPORTS_MAX > 0
-        if(hw_subport_mcast_idx < NETDEV_PATH_HW_SUBPORTS_MAX)
-        { 
-            blog_p->rx.info.channel = hw_subport_mcast_idx;
-        }
-        else
-#endif
-        {
-            /* Not a GPON Multicast WAN device */
-            __logError("Not a GPON Multicast WAN device hw_subport_mcast_idx 0x%x from_dev %s", 
-                       NETDEV_PATH_HW_SUBPORTS_MAX, from_dev->name);
-            return -1;
-        }
-    }
-    else if (blog_p->rx.info.phyHdrType == BLOG_EPONPHY)
-    {  /* For EPON, the mcast data can come from any LLID */
-        blog_p->rx.info.channel = BLOG_CHAN_XPON_MCAST_ANY;		
-    }
-    else /* Ethernet or DSL WAN device */
-    {
-        blog_p->rx.info.channel = netdev_path_get_hw_port(root_wan_dev_p);
-    }
-
-    if( (blog_p->rx.info.phyHdrType == BLOG_XTMPHY) &&
-        ((phyType == VC_MUX_PPPOA) ||
-         (phyType == VC_MUX_IPOA) ||
-         (phyType == LLC_SNAP_ROUTE_IP) ||
-         (phyType == LLC_ENCAPS_PPP)) )
-    {
-        blog_p->insert_eth = 1;
-    }
-
-    if( (blog_p->rx.info.phyHdrType == BLOG_XTMPHY) &&
-        ((phyType == VC_MUX_PPPOA) ||
-         (phyType == LLC_ENCAPS_PPP)) )
-    {
-        blog_p->pop_pppoa = 1;
-    }
-
-    if(blog_p->rx.info.phyHdrType == BLOG_ENETPHY)
-    {
-        blog_p->rx.info.bmap.BCM_SWC = 1;
-    }
-    else
-    {
-        blog_p->rx.info.bmap.BCM_XPHY = 1;
-    }
-    return 0;
-}
-
 
 /*
  * returns
@@ -457,13 +372,6 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
        __logError("Unable to find root lan dev for %s", dst_dev->name);
        return -1;
    }
-
-   if ((lan_dev_p->rtnl_link_ops != NULL) && (!strcmp(lan_dev_p->rtnl_link_ops->kind, "veth")))
-   {
-       __logInfo("Ignore veth dst %s", lan_dev_p->name);
-       return 0;
-   }
-
    if (to_accel_dev != NULL && !netif_is_bond_master(lan_dev_p))
    {
        lan_dev_p = to_accel_dev;
@@ -500,12 +408,63 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
    else
    {
       /* find WAN devices */
-      bcm_mcast_find_vlan_devs(from_dev, &vlandev_list);
+       bcm_mcast_find_vlan_devs(from_dev, &vlandev_list);
+       wan_dev_p = bcm_mcast_find_root_dev(from_dev);
 
-      if (bcm_mcast_blog_fill_rx_info(from_dev, blog_p, &wan_dev_p) != 0)
+      phyType = netdev_path_get_hw_port_type(wan_dev_p);
+      blog_p->rx.info.phyHdrType = BLOG_GET_PHYTYPE(phyType);
+      blog_p->rx.info.phyHdrLen = BLOG_GET_PHYLEN(phyType);
+      phyType = BLOG_GET_HW_ACT(phyType);
+
+      if(blog_p->rx.info.phyHdrType == BLOG_GPONPHY)
       {
-          blog_put(blog_p);
-          return -1;
+         unsigned int hw_subport_mcast_idx;
+
+         hw_subport_mcast_idx = netdev_path_get_hw_subport_mcast_idx(wan_dev_p);
+
+         if(hw_subport_mcast_idx < CONFIG_BCM_MAX_GEM_PORTS)
+         {
+            blog_p->rx.info.channel = hw_subport_mcast_idx;
+         }
+         else
+         {
+            /* Not a GPON Multicast WAN device */
+            blog_put(blog_p);
+            return -1;
+         }
+      }
+      else if (blog_p->rx.info.phyHdrType == BLOG_EPONPHY)
+      {  /* For EPON, the mcast data can come from any LLID */
+         blog_p->rx.info.channel = BLOG_CHAN_XPON_MCAST_ANY;		
+      }
+      else /* Ethernet or DSL WAN device */
+      {
+         blog_p->rx.info.channel = netdev_path_get_hw_port(wan_dev_p);
+      }
+
+      if( (blog_p->rx.info.phyHdrType == BLOG_XTMPHY) &&
+          ((phyType == VC_MUX_PPPOA) ||
+           (phyType == VC_MUX_IPOA) ||
+           (phyType == LLC_SNAP_ROUTE_IP) ||
+           (phyType == LLC_ENCAPS_PPP)) )
+      {
+         blog_p->insert_eth = 1;
+      }
+
+      if( (blog_p->rx.info.phyHdrType == BLOG_XTMPHY) &&
+          ((phyType == VC_MUX_PPPOA) ||
+           (phyType == LLC_ENCAPS_PPP)) )
+      {
+         blog_p->pop_pppoa = 1;
+      }
+
+      if(blog_p->rx.info.phyHdrType == BLOG_ENETPHY)
+      {
+         blog_p->rx.info.bmap.BCM_SWC = 1;
+      }
+      else
+      {
+         blog_p->rx.info.bmap.BCM_XPHY = 1;
       }
    }
 
@@ -561,7 +520,6 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
       blog_p->tx.info.bmap.PLD_IPv4 = 1;
       blog_p->wl = igmp_fdb->info;
       blog_p->wlsta_id=blog_p->wfd.mcast.sta_id;
-      blog_p->tx_vtag[0] = igmp_fdb->lan_tci;
 
       repMac = (list_last_entry(&((t_igmp_grp_entry *)mc_fdb)->rep_list, t_igmp_rep_entry, list)->repMac);
    }
@@ -569,13 +527,12 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
 #if defined(CONFIG_BR_MLD_SNOOP)
    if(BCM_MCAST_PROTO_IPV6 == proto)
    {
-      BCM_MCAST_IN6_ASSIGN_ADDR(&blog_p->tupleV6.saddr, &mld_fdb->src_entry.src);
-      BCM_MCAST_IN6_ASSIGN_ADDR(&blog_p->tupleV6.daddr, &mld_fdb->grp);
+      BCM_IN6_ASSIGN_ADDR(&blog_p->tupleV6.saddr, &mld_fdb->src_entry.src);
+      BCM_IN6_ASSIGN_ADDR(&blog_p->tupleV6.daddr, &mld_fdb->grp);
       blog_p->rx.info.bmap.PLD_IPv6 = 1;
       blog_p->tx.info.bmap.PLD_IPv6 = 1;
       blog_p->wl = mld_fdb->info;
       blog_p->wlsta_id=blog_p->wfd.mcast.sta_id;
-      blog_p->tx_vtag[0] = mld_fdb->lan_tci;
 
       /* SSM is defined as "Multicast with non-zero Source Address" */
       if (!( ( blog_p->tupleV6.saddr.p32[0] == 0 ) &&
@@ -595,17 +552,18 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
 
    if (blog_p->wl && ((BlogWfd_t *)(&blog_p->wl))->mcast.is_wmf_enabled) 
    {
-       blog_p->client_type = BLOG_MCAST_CLIENT_TYPE_TXDEV_WLINFO;
+       blog_p->mcast_client_type = BLOG_MCAST_CLIENT_TYPE_TXDEV_WLINFO;
    }
    else
-       blog_p->client_type = BLOG_MCAST_CLIENT_TYPE_TXDEV;
+       blog_p->mcast_client_type = BLOG_MCAST_CLIENT_TYPE_TXDEV;
 
-   __logInfo("client_type %d wl 0x%x src mac %pM wmf enabled %d", 
-              blog_p->client_type, blog_p->wl, repMac, 
+   __logInfo("mcast_client_type %d wl 0x%x src mac %pM wmf enabled %d", 
+              blog_p->mcast_client_type, blog_p->wl, repMac, 
               blog_p->wl ? ((BlogWfd_t *)(&blog_p->wl))->mcast.is_wmf_enabled:0);
 
    blog_p->rx_dev_p = wan_dev_p;
-   blog_p->tx_dev_p = dst_dev;
+   blog_p->rx.multicast = 1;
+   blog_p->tx_dev_p = lan_dev_p;
 
    if (phyType != BLOG_XTMPHY)
    {
@@ -628,11 +586,11 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
    }
 
    /* Note that the blogrule process function must be called even if there are no
-      lower layer (virtual) devices. This just means that it is either a LAN2LAN
+      vlandevices in the vlandev list. This just means that it is either a LAN2LAN
       scenario or the WAN from_dev received from MCPD does not have any lower
-      devices. For example, the WAN from device could be a bridge with
-      no virtual devices. Another example is RDK platforms where virtual devices management driver 
-      is not enabled. In this case, both lan and wan virtual devices would be empty/NULL
+      VLANctl devices. For example, the WAN from device could be a bridge with
+      no vlanctl devices. Another example is RDK platforms where vlanctl driver is
+      not enabled. In this case, both lan and wan vlan devices would be empty/NULL
       and the blog rule would have no actions */
    i = 0;
    do
@@ -660,11 +618,17 @@ int bcm_mcast_blog_process(bcm_mcast_ifdata *pif,
 
 __init int bcm_mcast_blog_init(void)
 {
+#if defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE)
+    blogRuleVlanNotifyHook = bcm_mcast_blog_vlan_notify_for_blog_update;
+#endif
    return 0;
 }
 
 void bcm_mcast_blog_exit(void)
 {
+#if defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE)
+    blogRuleVlanNotifyHook = NULL;
+#endif   
 }
 
 #endif /* CONFIG_BLOG */

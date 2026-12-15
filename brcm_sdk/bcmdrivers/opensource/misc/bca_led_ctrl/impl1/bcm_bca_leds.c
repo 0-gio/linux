@@ -46,8 +46,6 @@ struct gpio_led_timer{
 struct bca_led {
     struct led_classdev cdev;
     uint32_t pin;
-    uint32_t dt_pin;
-    bool     is_hw;
     struct {
         spinlock_t lock;
         unsigned int stop;
@@ -59,16 +57,12 @@ struct bca_led {
 };
 
 extern int bca_led_set_value(unsigned int led_num, unsigned int value);
-extern int bca_hw_led_set_value(unsigned int led_num, unsigned int value);
-extern int bca_led_get_brightness(unsigned int led_num, bool is_hw, unsigned int *value);
 extern int bca_led_set_brightness(unsigned int led_num, unsigned int value);
 extern int bca_led_set_flash_rate(unsigned int led_num, unsigned int value);
 extern int bca_led_setup_serial(unsigned int led_num, unsigned int polarity, unsigned int is_hw);
 extern int bca_led_setup_parallel(unsigned int led_num, unsigned int polarity, unsigned int is_hw);
 /*CLED controller APIs*/
 extern int bca_cled_set_value(unsigned int led_num, unsigned int value);
-extern int bca_hw_cled_set_value(unsigned int led_num, unsigned int value);
-extern int bca_cled_get_brightness(unsigned int led_num, bool is_hw, unsigned int *value);
 extern int bca_cled_set_brightness(unsigned int led_num, unsigned int value);
 extern int bca_cled_set_flash_rate(unsigned int led_num, unsigned int value);
 extern int bca_cled_setup_serial(unsigned int led_num, unsigned int polarity, unsigned int is_hw,
@@ -90,7 +84,7 @@ static struct bca_led* find_led_device_by_pin(uint32_t pin)
     list_for_each_entry(p, &leds_list, node)
     {
         struct bca_led *led = container_of(p, struct bca_led, cdev);
-        if (pin == led->dt_pin)
+        if (pin == led->pin)
             return led;
     }
     return NULL;
@@ -152,7 +146,6 @@ static int bca_gpio_led_blink(struct led_classdev *led_cdev, unsigned long *dela
 {
     struct bca_led *led = container_of(led_cdev, struct bca_led, cdev);
     unsigned long flags;
-    unsigned long exp;
     if (*delay_on == 0)
         *delay_on = 320;
     if (*delay_off == 0)
@@ -163,11 +156,11 @@ static int bca_gpio_led_blink(struct led_classdev *led_cdev, unsigned long *dela
     led->gpio_led.interval_on = *delay_on;
     led->gpio_led.interval_off = *delay_off;
     if (led->gpio_led.cur_state)
-        exp = jiffies + msecs_to_jiffies(*delay_on);
+        led->gpio_led.timer.timer.expires = jiffies + msecs_to_jiffies(*delay_on);
     else
-        exp = jiffies + msecs_to_jiffies(*delay_off);
+        led->gpio_led.timer.timer.expires = jiffies + msecs_to_jiffies(*delay_off);
     spin_unlock_irqrestore(&led->gpio_led.lock, flags);
-    mod_timer(&led->gpio_led.timer.timer,exp);
+    add_timer(&led->gpio_led.timer.timer);
     return 0;
 }
 
@@ -175,11 +168,7 @@ static int gpio_led_parse(struct device *dev, struct bca_led *led)
 {
     uint32_t gpio;
     int ret;
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,12,0)
     unsigned long gflags = GPIOF_DIR_OUT;
-#else
-    unsigned long gflags = GPIOF_OUT_INIT_HIGH;
-#endif
 
     if (!of_property_read_bool(dev->of_node, "software_led"))
     {
@@ -193,14 +182,8 @@ static int gpio_led_parse(struct device *dev, struct bca_led *led)
         return -EINVAL;
     }
 
-    led->dt_pin = gpio;
-
     if (of_property_read_bool(dev->of_node, "active_low"))
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,12,0)
         gflags |= GPIOF_ACTIVE_LOW;
-#else
-        gflags |= GPIOF_OUT_INIT_LOW;
-#endif
 
     if (of_property_read_bool(dev->of_node, "init_low"))
         gflags |= GPIOF_OUT_INIT_LOW;
@@ -228,28 +211,6 @@ static int gpio_led_parse(struct device *dev, struct bca_led *led)
     return 0;
 }
 
-static enum led_brightness common_bca_led_get(struct led_classdev *led_cdev, int is_cled)
-{
-    struct bca_led *led = container_of(led_cdev, struct bca_led, cdev);
-    unsigned int ret;
-    unsigned int full_bright, real_bright = 0;
-
-    if (is_cled)
-    {
-        bca_cled_get_brightness(led->pin, led->is_hw, &real_bright); 
-        full_bright = 128;
-    }
-    else
-    {
-        bca_led_get_brightness(led->pin, led->is_hw, &real_bright); 
-        full_bright = 8;
-    }
-    
-    ret = (real_bright * LED_FULL)/full_bright;
-
-    return ret;
-}
-
 static void common_bca_led_set(struct led_classdev *led_cdev, enum led_brightness value, int is_cled)
 {
     int (* led_set_value)(unsigned int led_num, unsigned int value) = NULL;
@@ -261,10 +222,6 @@ static void common_bca_led_set(struct led_classdev *led_cdev, enum led_brightnes
     if (is_cled)
     {
         led_set_value = bca_cled_set_value;
-        if(led->is_hw)
-        {
-            led_set_value = bca_hw_cled_set_value;
-        }
         led_set_brightness = bca_cled_set_brightness;
         led_set_flash_rate = bca_cled_set_flash_rate;
         full_bright = 128;
@@ -272,10 +229,6 @@ static void common_bca_led_set(struct led_classdev *led_cdev, enum led_brightnes
     else
     {
         led_set_value = bca_led_set_value;
-        if(led->is_hw)
-        {
-            led_set_value = bca_hw_led_set_value;
-        }
         led_set_brightness = bca_led_set_brightness;
         led_set_flash_rate = bca_led_set_flash_rate;
         full_bright = 8;
@@ -293,23 +246,13 @@ static void common_bca_led_set(struct led_classdev *led_cdev, enum led_brightnes
     else if ((value <= LED_FULL) && (value > LED_ON))
     {
         real_bright = (full_bright * value)/LED_FULL;
-        led_set_brightness(led->pin, real_bright);
+        led_set_brightness(led->pin, value);
         led_set_value(led->pin, 1);
     }
     else
     {
         dev_err(led_cdev->dev,"\nUnsupported bridhtness value(%d)\n", value);
     }
-}
-
-static enum led_brightness bca_cled_get(struct led_classdev *led_cdev)
-{
-    return common_bca_led_get(led_cdev, 1);
-}
-
-static enum led_brightness bca_led_get(struct led_classdev *led_cdev)
-{
-    return common_bca_led_get(led_cdev, 0);
 }
 
 static void bca_cled_set(struct led_classdev *led_cdev, enum led_brightness value)
@@ -403,8 +346,6 @@ static int serial_led_parse(struct device *dev, struct bca_led *led)
         return ret;
     }
 
-    led->dt_pin = led_num;
-
     ret = of_property_read_u32(dev->of_node, "brightness", &init_brightness);
     ret = of_property_read_u32(dev->of_node, "flash_rate", &init_flash_rate);
 
@@ -412,24 +353,23 @@ static int serial_led_parse(struct device *dev, struct bca_led *led)
         1 : init_brightness/31);
     bca_led_set_flash_rate(led_num, init_flash_rate & 0x7);
 
-    ret = of_property_read_u32(dev->of_node, "default-state", &default_state);
+    ret = of_property_read_u32(dev->of_node, "default_state", &default_state);
     if (!ret)
     {
         bca_led_set_value(led_num, default_state);
     }
 
     led->pin = led_num;
-    led->is_hw = is_hw;
     if (is_hw)
     {
+        led->cdev.brightness_set = NULL;
         led->cdev.blink_set = NULL;
     }
     else
     {
+        led->cdev.brightness_set = bca_led_set;
         led->cdev.blink_set = bca_blink_set;
     }
-    led->cdev.brightness_set = bca_led_set;
-    led->cdev.brightness_get = bca_led_get;
     led->cdev.name = of_get_property(dev->of_node, "label", NULL) ? : dev->of_node->name;
 
     return 0;
@@ -463,9 +403,7 @@ static int serial_cled_parse(struct device *dev, struct bca_led *led)
         return ret;
     }
 
-    led->dt_pin = led_num;
-
-    led_num = (uint32_t)ret; /* In some Led controllers the operational bit is changed to a new one */
+    led_num = (uint32_t)ret; /* In some Led controllers the operational bit is changed to new one */
 
     ret = of_property_read_u32(dev->of_node, "brightness", &init_brightness);
     ret = of_property_read_u32(dev->of_node, "flash_rate", &init_flash_rate);
@@ -473,24 +411,23 @@ static int serial_cled_parse(struct device *dev, struct bca_led *led)
     bca_cled_set_brightness(led_num, init_brightness);
     bca_cled_set_flash_rate(led_num, init_flash_rate & 0x7);
 
-    ret = of_property_read_u32(dev->of_node, "default-state", &default_state);
+    ret = of_property_read_u32(dev->of_node, "default_state", &default_state);
     if (!ret)
     {
         bca_cled_set_value(led_num, default_state);
     }
 
     led->pin = led_num;
-    led->is_hw = is_hw;
     if (is_hw)
     {
+        led->cdev.brightness_set = NULL;
         led->cdev.blink_set = NULL;
     }
     else
     {
+        led->cdev.brightness_set = bca_cled_set;
         led->cdev.blink_set = bca_c_blink_set;
     }
-    led->cdev.brightness_set = bca_cled_set;
-    led->cdev.brightness_get = bca_cled_get;
     led->cdev.name = of_get_property(dev->of_node, "label", NULL) ? : dev->of_node->name;
 
     return 0;
@@ -523,8 +460,6 @@ static int parallel_led_parse(struct device *dev, struct bca_led *led)
         return ret;
     }
 
-    led->dt_pin = led_num;
-
     ret = of_property_read_u32(dev->of_node, "brightness", &init_brightness);
     ret = of_property_read_u32(dev->of_node, "flash_rate", &init_flash_rate);
 
@@ -532,24 +467,23 @@ static int parallel_led_parse(struct device *dev, struct bca_led *led)
         1 : init_brightness/31);
     bca_led_set_flash_rate(led_num, init_flash_rate & 0x7);
 
-    ret = of_property_read_u32(dev->of_node, "default-state", &default_state);
+    ret = of_property_read_u32(dev->of_node, "default_state", &default_state);
     if (!ret)
     {
         bca_led_set_value(led_num, default_state);
     }
 
     led->pin = led_num;
-    led->is_hw = is_hw;
     if (is_hw)
     {
+        led->cdev.brightness_set = NULL;
         led->cdev.blink_set = NULL;
     }
     else
     {
+        led->cdev.brightness_set = bca_led_set;
         led->cdev.blink_set = bca_blink_set;
     }
-    led->cdev.brightness_set = bca_led_set;
-    led->cdev.brightness_get = bca_led_get;
     led->cdev.name = of_get_property(dev->of_node, "label", NULL) ? : dev->of_node->name;
 
     return 0;
@@ -583,7 +517,6 @@ static int parallel_cled_parse(struct device *dev, struct bca_led *led)
         return ret;
     }
 
-    led->dt_pin = led_num;
     led_num = (uint32_t)ret; /* In some Led controllers the operational bit is changed to new one */
 
     ret = of_property_read_u32(dev->of_node, "brightness", &init_brightness);
@@ -592,24 +525,23 @@ static int parallel_cled_parse(struct device *dev, struct bca_led *led)
     bca_cled_set_brightness(led_num, init_brightness);
     bca_cled_set_flash_rate(led_num, init_flash_rate & 0x7);
 
-    ret = of_property_read_u32(dev->of_node, "default-state", &default_state);
+    ret = of_property_read_u32(dev->of_node, "default_state", &default_state);
     if (!ret)
     {
         bca_cled_set_value(led_num, default_state);
     }
 
     led->pin = led_num;
-    led->is_hw = is_hw;
     if (is_hw)
     {
+        led->cdev.brightness_set = NULL;
         led->cdev.blink_set = NULL;
     }
     else
     {
+        led->cdev.brightness_set = bca_cled_set;
         led->cdev.blink_set = bca_c_blink_set;
     }
-    led->cdev.brightness_set = bca_cled_set;
-    led->cdev.brightness_get = bca_cled_get;
     led->cdev.name = of_get_property(dev->of_node, "label", NULL) ? : dev->of_node->name;
 
     return 0;
@@ -653,25 +585,23 @@ static int bca_leds_probe(struct platform_device *pdev)
     if (ret)
         goto error; 
     
-
-    of_property_read_string(dev->of_node, "linux,default-trigger", &led->cdev.default_trigger);
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5, 15, 0))
-    ret = devm_of_led_classdev_register(dev, dev->of_node, &led->cdev);
-#else
-    ret = devm_led_classdev_register_ext(dev, &led->cdev, NULL);
-#endif
-    if (ret)
+    if (led->cdev.brightness_set) /* Software leds will be registered in Linux framework */
     {
-        dev_err(dev, "Failed to register SW LED %d error %d \n", led->pin, ret);
-        goto error;
+        ret = devm_of_led_classdev_register(dev, dev->of_node, &led->cdev);
+        if (ret)
+        {
+            dev_err(dev, "Failed to register SW LED %d error %d \n", led->pin, ret);
+            goto error;
+        }
+        dev_info(dev, "SW led %d registered\n", led->pin);
+        
+        bca_leds_init_done = 1;
     }
-    led->cdev.dev->fwnode = of_fwnode_handle(dev->of_node);
-    led->cdev.dev->of_node = dev->of_node;
-
-    dev_info(dev, "led %d registered\n", led->pin);
-
-    bca_leds_init_done = 1;
+    else
+    {
+        dev_info(dev, "HW led %d registered\n", led->pin);
+        devm_kfree(dev, led); /* Free not needed led object */
+    }
 
     return 0;
 error:
@@ -691,7 +621,6 @@ static struct platform_driver bcm_bca_leds_driver = {
     printk(KERN_ERR "%s:L%d "fmt, __FUNCTION__, __LINE__, ##__VA_ARGS__)
 #define led_info(fmt, ...) \
     printk(KERN_INFO "%s:L%d "fmt, __FUNCTION__, __LINE__, ##__VA_ARGS__)
-#define led_warn(fmt, ...) do {}while(0) 
 
 struct led_classdev *bca_led_request_sw_led(struct device_node *dn, const char *consumer_led_name)
 {
@@ -702,7 +631,7 @@ struct led_classdev *bca_led_request_sw_led(struct device_node *dn, const char *
     led_node = of_parse_phandle(dn, consumer_led_name, 0);
     if (!led_node)
     {
-        led_warn("%s led not found\n", consumer_led_name);
+        led_info("%s led not found\n", consumer_led_name);
         return NULL;
     }
 
@@ -789,21 +718,13 @@ void bca_led_request_network_leds(struct device_node *dn, bca_leds_info_t *led_i
              * Switch port should match led port number. In case of crossbar switch port, 
              * the external endpoint number should match led port number.
              */
-            if ((cb_ep_num != -1 && cb_ep_num != port)
-#if !defined(CONFIG_BCM968880) && !defined(CONFIG_BCM96858) && !defined(CONFIG_BCM96837) && !defined(CONFIG_BCM968375)
-                    || (cb_ep_num == -1 && sw_port != port)
-#endif
-                    )
-            {
+            if ((cb_ep_num != -1 && cb_ep_num != port) ||
+                (cb_ep_num == -1 && sw_port != port)) {
                 led_err("Invalid HW LED assigned to sw port %d cb ext ep %d referenced from led port %d node %s\n",
                     sw_port, cb_ep_num, port, led_node->name);
                 continue;
             }
 
-#if defined(CONFIG_BCM968880) || defined(CONFIG_BCM96858) || defined(CONFIG_BCM96837) || defined(CONFIG_BCM968375)
-                if (sw_port != port)
-                    sw_port = port;
-#endif
             ret = of_property_read_u32(led_node, "led", &led);
             if (ret)
             {

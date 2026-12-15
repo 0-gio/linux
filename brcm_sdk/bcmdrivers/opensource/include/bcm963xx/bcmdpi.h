@@ -29,20 +29,39 @@
  * :>
  */
 #include <linux/types.h>
-#include <linux/kqoe.h>
-#include "us_sq.h"
 
 #define DPI_DIR_DS		0
 #define DPI_DIR_US		1
+#define DPI_XRDP_US_SQ_OFFSET	100
+
+/* put netlink defines here since toolchain does not have updated
+ * uapi headers */
+#define CTA_DPI			25
+#define CTA_DPI_APP_ID		1
+#define CTA_DPI_MAC		2
+#define CTA_DPI_STATUS		3
+#define CTA_DPI_URL		4
+#define CTA_DPI_MAX		4
 
 #define DPI_RESET_APPINST_BIT	0
 #define DPI_RESET_APP_BIT	1
 #define DPI_RESET_DEV_BIT	2
 #define DPI_RESET_URL_BIT	3
-#define DPI_RESET_IP_BIT	4
 
-#define DPI_DEV_MSCS_BIT	0
-#define DPI_INVALID_TID		0xFF
+enum dpi_nlmsg_id {
+	DPI_NL_ENABLE,
+	DPI_NL_DISABLE,
+	DPI_NL_STATUS,
+	DPI_NL_MAXPKT,
+	DPI_NL_RESET_STATS,
+	DPI_NL_MAX
+};
+
+struct dpi_nlmsg_hdr {
+	__u16 type;
+	__u16 length;
+};
+
 enum {
 	DQNLGRP_NONE,
 	DQNLGRP_APPINST,
@@ -78,7 +97,6 @@ enum {
 	DQA_AI_UNSPEC,
 	DQA_AI_APP_ID,
 	DQA_AI_MAC,
-	DQA_AI_INTF_NAME,
 	DQA_AI_DEV_VENDOR,
 	DQA_AI_DEV_OS,
 	DQA_AI_DEV_OS_CLASS,
@@ -88,9 +106,6 @@ enum {
 	DQA_AI_DS_QUEUE,
 	DQA_AI_US_QUEUE,
 	DQA_AI_EG_PRIO,
-	DQA_AI_US_TID,
-	DQA_AI_DS_TID,
-	DQA_AI_PAD,
 	__DQA_AI_MAX
 };
 #define DQA_AI_MAX	(__DQA_AI_MAX - 1)
@@ -126,20 +141,30 @@ enum {
 };
 #define DQA_CFG_MAX	(__DQA_CFG_MAX - 1)
 
+enum {
+	EG_PRIO_LOW_LATENCY,
+	EG_PRIO_IMPORTANT,
+	EG_PRIO_NORMAL,
+	EG_PRIO_BACKGROUND,
+	__EG_PRIO_MAX
+};
+#define EG_PRIO_MAX		(__EG_PRIO_MAX - 1)
+
+
 /* --- common functions --- */
-static inline __u64 dpi_make_app_id(__u8 cat_id, __u16 app_id, __u8 beh_id)
+static inline __u32 dpi_make_app_id(__u8 cat_id, __u16 app_id, __u8 beh_id)
 {
 	return ((cat_id << 24) | (app_id << 8) | beh_id);
 }
-static inline __u8 dpi_get_cat_id(__u64 app_id)
+static inline __u8 dpi_get_cat_id(__u32 app_id)
 {
 	return (__u8)(app_id >> 24);
 }
-static inline __u16 dpi_get_app_id(__u64 app_id)
+static inline __u16 dpi_get_app_id(__u32 app_id)
 {
 	return (__u16)((app_id >> 8) & 0xFFFF);
 }
-static inline __u8 dpi_get_beh_id(__u64 app_id)
+static inline __u8 dpi_get_beh_id(__u32 app_id)
 {
 	return (__u8)(app_id & 0xFF);
 }

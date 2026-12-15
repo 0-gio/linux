@@ -37,18 +37,6 @@
 #include <linux/if_bridge.h>
 #include <linux/br_fp.h>
 
-#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-static ssize_t bridge_type_show(struct device *d,
-    struct device_attribute *attr, char *buf)
-{
-    struct net_device *br_dev = to_net_dev(d);
-    unsigned long val;
-
-    br_fp_hook(br_dev, BR_FP_BRIDGE_TYPE_GET, br_dev, (void *)&val);
-
-    return sprintf(buf, "%lu (%s)\n", val, val == 0 ? "802.1d" : "802.1q");
-}
-
 static ssize_t bridge_type_store(struct device *d,
     struct device_attribute *attr, const char *buf, size_t len)
 {
@@ -63,42 +51,14 @@ static ssize_t bridge_type_store(struct device *d,
     if (endp == buf)
         return -EINVAL;
 
-    br_fp_hook(br_dev, BR_FP_BRIDGE_TYPE_SET, br_dev, (void *)&val);
-
-    return len;
-}
-
-static DEVICE_ATTR_RW(bridge_type);
-
-static ssize_t local_switching_disable_show(struct device *d,
-    struct device_attribute *attr, char *buf)
-{
-    struct net_device *br_dev = to_net_dev(d);
-
-    return sprintf(buf, "%u\n", bridge_local_switching_disable_get(br_dev));
-}
-
-static ssize_t local_switching_disable_store(struct device *d,
-    struct device_attribute *attr, const char *buf, size_t len)
-{
-    struct net_device *br_dev = to_net_dev(d);
-    char *endp;
-    unsigned long val;
-
-    if (!ns_capable(dev_net(br_dev)->user_ns, CAP_NET_ADMIN))
-        return -EPERM;
-
-    val = simple_strtoul(buf, &endp, 0);
-    if (endp == buf)
-        return -EINVAL;
-
-    bridge_local_switching_disable_set(br_dev, val);
-    br_fp_hook(br_dev, BR_FP_LOCAL_SWITCHING_DISABLE, br_dev, NULL);
-    return len;
-}
-
-static DEVICE_ATTR_RW(local_switching_disable);
+#if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
+    br_fp_hook(br_dev, BR_FP_BRIDGE_TYPE, br_dev, (void *)&val);
 #endif
+
+    return len;
+}
+
+static DEVICE_ATTR_WO(bridge_type);
 
 static ssize_t mac_entry_discard_counter_show(struct device *d,
     struct device_attribute *attr, char *buf)
@@ -129,12 +89,42 @@ static ssize_t mac_entry_discard_counter_store(struct device *d,
 
 static DEVICE_ATTR_RW(mac_entry_discard_counter);
 
-static struct attribute *bcm_br_attrs[] = {
+static ssize_t local_switching_disable_show(struct device *d,
+    struct device_attribute *attr, char *buf)
+{
+    struct net_device *br_dev = to_net_dev(d);
+
+    return sprintf(buf, "%u\n", bridge_local_switching_disable_get(br_dev));
+}
+
+static ssize_t local_switching_disable_store(struct device *d,
+    struct device_attribute *attr, const char *buf, size_t len)
+{
+    struct net_device *br_dev = to_net_dev(d);
+    char *endp;
+    unsigned long val;
+
+    if (!ns_capable(dev_net(br_dev)->user_ns, CAP_NET_ADMIN))
+        return -EPERM;
+
+    val = simple_strtoul(buf, &endp, 0);
+    if (endp == buf)
+        return -EINVAL;
+
+    bridge_local_switching_disable_set(br_dev, val);
 #if defined(CONFIG_BCM_RDPA_BRIDGE) || defined(CONFIG_BCM_RDPA_BRIDGE_MODULE)
-    &dev_attr_bridge_type.attr,
-    &dev_attr_local_switching_disable.attr,
+    br_fp_hook(br_dev, BR_FP_LOCAL_SWITCHING_DISABLE, br_dev, NULL);
 #endif
+
+    return len;
+}
+
+static DEVICE_ATTR_RW(local_switching_disable);
+
+static struct attribute *bcm_br_attrs[] = {
+    &dev_attr_bridge_type.attr,
     &dev_attr_mac_entry_discard_counter.attr,
+    &dev_attr_local_switching_disable.attr,
     NULL
 };
 

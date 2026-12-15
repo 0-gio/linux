@@ -37,16 +37,34 @@ written consent.
 
 void pmc_pcm_power_up(void)
 {
-   BPCM_PWR_ZONE_N_STATUS bpcmPwrZoneStatus;
+#if !(defined(CONFIG_BCM96856) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878) \
+      || defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) \
+      || defined(CONFIG_BCM96756)  || defined(CONFIG_BCM96855))
+   BPCM_PWR_ZONE_N_CONTROL bpcmPwrZoneControl;
    BPCM_SR_CONTROL sr_control;
+#endif
 
+#if defined(PCMBUS_PHYS_BASE)
+   void __iomem *res = ioremap(PCMBUS_PHYS_BASE, 0x4);
+   uint32_t val = 0x5; 
+
+   printk("Configuring PCM bus mux\n"); 
+   /* This is needed to swap the endianness on the BUS */
+   writel(val, res);
+   msleep(5);
+   iounmap(res);
+#endif
+
+#if !(defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96856) \
+      || defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) \
+      || defined(CONFIG_BCM96756)  || defined(CONFIG_BCM96855)) 
    /* Enable power only if it is currently down */
-   ReadBPCMRegister(PMB_ADDR_PCM, BPCMZoneStsRegOffset(PCM_Zone_Main), &bpcmPwrZoneStatus.Reg32);
+   ReadZoneRegister(PMB_ADDR_PCM, PCM_Zone_Main, BPCMZoneRegOffset(control), &bpcmPwrZoneControl.Reg32);
 
-#if defined(CONFIG_PMC_PCM_V1)
+#if defined(CONFIG_BCM96858)
    {
 #else
-   if (!bpcmPwrZoneStatus.Bits.pwr_on_state) {
+   if (!bpcmPwrZoneControl.Bits.pwr_on_state) {
 #endif
       /* zone0 is not powered so the whole device is powered off */
       /* just power on the device */
@@ -68,10 +86,14 @@ void pmc_pcm_power_up(void)
        /* Sleep to ensure full soft reset */
       msleep(10);
    }
+#endif 
 }
 
 void pmc_pcm_power_down(void)
 {
+#if !(defined(CONFIG_BCM963158) || defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878) || defined(CONFIG_BCM96856) \
+      || defined(CONFIG_BCM963178) || defined(CONFIG_BCM947622) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813) \
+      || defined(CONFIG_BCM96756)  || defined(CONFIG_BCM96855))
    BPCM_SR_CONTROL sr_control;
 
    /* Assert PCM SoftResets via BPCM */
@@ -84,6 +106,7 @@ void pmc_pcm_power_down(void)
 
    /* Power off PCM zone */
    PowerOffZone(PMB_ADDR_PCM, PCM_Zone_PCM  );
+#endif
 }
 
 EXPORT_SYMBOL(pmc_pcm_power_up);

@@ -1,1 +1,0 @@
-source "bcmkernel/Kconfig.bcm_kf.$(VERSION).$(PATCHLEVEL)"

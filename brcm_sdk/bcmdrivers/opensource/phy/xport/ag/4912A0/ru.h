@@ -44,7 +44,7 @@
 #include "ru_config.h"
 #include "ru_types.h"
 #include "ru_chip.h"
-#include "memory_access.h"
+#include "access_macros.h"
 
 //#define RU_TO_BBS /* <- uncomment to enable BBS register access */
 #ifdef RU_TO_BBS
@@ -566,7 +566,7 @@ uint32_t ru_field_set(ru_block_inst blk_inst,
                       uint32_t fld_val);
 #if !RU_FUNCTION_REG_ACCESS
 #define RU_FIELD_SET(i,b,r,f,rv,fv)                                         \
-    (((uint64_t)(rv) & ~RU_FLD_MASK(b,r,f)) | ((uint64_t)(fv) << RU_FLD_SHIFT(b,r,f)))
+    (((rv) & ~RU_FLD_MASK(b,r,f)) | (fv << RU_FLD_SHIFT(b,r,f)))
 #else
 #define RU_FIELD_SET(i,b,r,f,rv,fv) ru_field_set(i,&RU_BLK(b),              \
                                                  &RU_REG(b,r),              \

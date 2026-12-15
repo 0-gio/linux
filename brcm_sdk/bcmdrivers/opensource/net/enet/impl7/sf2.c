@@ -42,10 +42,6 @@
 
 #include "linux/bcm_log.h"
 
-#if defined(ARCHER_DEVICE)
-#include "archer_gpl.h"
-#endif
-
 #ifdef PKTC
 #include <osl.h>
 #endif
@@ -62,61 +58,19 @@
 #undef OFFSETOF
 #define OFFSETOF(STYPE, MEMBER)     ((size_t) &((STYPE *)0)->MEMBER)
 
-#include "bcmethsw.h"
+#include "bcm_map_part.h"
 #include "bcmmii.h"
 #include "bcmmii_xtn.h"
-
-void link_change_sf2_conf_que_thread(enetx_port_t *port, int up);
-void _extsw_set_port_imp_map_2_5g(int unit);
-void _extsw_set_port_imp_map_non_2_5g(int unit);
-void _sf2_conf_acb_conges_profile(int profile);
-void link_change_sf2_led_config(enetx_port_t *port, int linkstatus, int speed);
-int enetxapi_post_sf2_parse(void);
-int sw_config_trunk_chnl_rx(enetx_port_t *sw, enetx_port_t *port, int grp_no, int add);
-void link_change_sf2_conf_que_thread(enetx_port_t *port, int up);
-void _extsw_set_port_imp_map_2_5g(int unit);
-void _extsw_set_port_imp_map_non_2_5g(int unit);
-void _sf2_conf_acb_conges_profile(int profile);
-void link_change_sf2_led_config(enetx_port_t *port, int linkstatus, int speed);
-int enetxapi_post_sf2_parse(void);
-int sw_config_trunk_chnl_rx(enetx_port_t *sw, enetx_port_t *port, int grp_no, int add);
-int bcmenet_sysport_q_map(uint32_t queRemap);
-
 
 // =========== global/static variables ====================
 enetx_port_t *sf2_sw;       /* 1st SF2 switch */
 enetx_port_t *sf2_sw_ext;   /* 2nd SF2 switch */
-enetx_port_t *nb_sw_ext;    /* external non-brcm switch */
 uint32_t sf2_unit_bmap;
-
-static int tr_all_portmap(enetx_port_t *port, void *_ctx)
-{
-    uint32_t *platform_all_portmap = (uint32_t *)_ctx;
-    *platform_all_portmap |= 1<<port->port_info.port;
-    return 0;
-}
-
-static uint32_t platform_scan_portmap(enetx_port_t *sw, int sw_unit)
-{
-    static uint32_t platform_all_portmap[MAX_SWITCHES] = {0};
-    if (sw_unit < 0 || sw_unit >= MAX_SWITCHES)
-        return 0;
-    if (sw == 0)
-        return platform_all_portmap[sw_unit];
-
-    _port_traverse_ports(sw, tr_all_portmap, PORT_CLASS_PORT, &platform_all_portmap[sw_unit], 1);
-    return 0;
-}
-#define PLATFORM_ALL_PORTMAP(sw_unit) platform_scan_portmap(0, sw_unit)
 
 #define SF2SW_RREG      extsw_rreg_wrap
 #define SF2SW_WREG      extsw_wreg_wrap
 
 #include "sf2_platform.h"
-
-#if defined(PORT_WITH_8TXQ)
-static int port_with_8txq = PORT_WITH_8TXQ;
-#endif
 
 #if defined(CONFIG_NET_SWITCHDEV)
 #define SW_SET_HW_FWD(s)      (s)->n.flags |= PORT_FLAG_HW_FWD
@@ -289,7 +243,7 @@ static int sf2_get_nonimp_port_cnt(void)
     return cnt;
 }
 
-inline int sf2_imp_port_cnt (void)
+int inline sf2_imp_port_cnt (void)
 {
     static int imp_port_cnt;
 
@@ -298,7 +252,7 @@ inline int sf2_imp_port_cnt (void)
     return imp_port_cnt;
 }
 
-inline int sf2_nonimp_port_cnt (void)
+int inline sf2_nonimp_port_cnt (void)
 {
     static int nonimp_port_cnt;
 
@@ -357,26 +311,19 @@ static uint32_t acb_xoff_threshold;
 static int acb_port_xoff_threshold;
 
 #define TTL_DROP_MAX_FACTOR  53/100     /* Max Percentage of Drop Thred to total buffer */
-#define PAUSE_DELAY_BUF_IN_PAGE  40     /* IEEE requested Pause buffering */
+#define PAUSE_DELAY_BUF_IN_PAGE  33     /* IEEE requested Pause buffering */
 #define TTL_PAUSE_MAX_FACTOR  10/100    /* Max Total Pause thread reduction from Drop Total Pause Thread in percentage of total buffer */
-#define PORT_PAUSE_MAX_FACTOR 5/100    /* Max Port Pause Thread reduction from Port Pause Thread in percentage of total buffer */
+#define PORT_PAUSE_MAX_FACTOR 3/100    /* Max Port Pause Thread reduction from Port Pause Thread in percentage of total buffer */
 #define TXQ_RSRVD_MAX_FACTOR  5/100     /* Max TXQ Reserved Thread percentage to total buffer */
 
 static void _sf2_conf_que_thred(int unit)
 {
     int q, q1, t;
     int thredBase[FC_THRED_TOTAL_TYPES],
-        maxFrameLength, lastLanQue, lastWanQue, wanUpPorts, lanUpPorts;
+        maxFrameLength = 4096, lastLanQue, lastWanQue, wanUpPorts, lanUpPorts;
     int available_switch_buf = SF2_MAX_BUFFER_IN_PAGE;
     int impPortCnt;
     int acb_xoff = acb_port_xoff_threshold > acb_xoff_threshold? acb_port_xoff_threshold: acb_xoff_threshold;
-
-#if defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
-    if (ENET_MAX_MTU_SIZE > 8000)
-        maxFrameLength = 45 * SF2_BYTES_PER_PAGE;
-    else
-#endif
-    maxFrameLength = 4096;
 
 #if defined(SF2_DUAL)
     if (unit == 1)
@@ -601,9 +548,8 @@ static int tr_imp_ports_op(enetx_port_t *port, void *ctx)
 {
     int unit = PORT_ON_ROOT_SW(port)?0:1;
     int *op = ctx;
-    int id = port->port_info.port;
+    int id = port->p.mac->mac_id;
     uint8_t val8, reg, bit;
-    uint16_t val16;
 
 #if defined(CONFIG_BCM_ENET_MULTI_IMP_SUPPORT)
     if (port->p.port_cap != PORT_CAP_MGMT)
@@ -624,15 +570,11 @@ static int tr_imp_ports_op(enetx_port_t *port, void *ctx)
         
         // enable link - port override register
         if (id == IMP_PORT_ID)
-#if defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
-            val16 = IMP_LINK_OVERRIDE_10GFDX;
-#else
-            val16 = IMP_LINK_OVERRIDE_2000FDX;
-#endif
+            val8 = IMP_LINK_OVERRIDE_2000FDX /*| REG_CONTROL_MPSO_FLOW_CONTROL*/; /* FIXME : Enabling flow control creates some issues */
         else 
-            val16 = (id == P4_PORT_ID) ? LINK_OVERRIDE_1000FDX : LINK_OVERRIDE_1000FDX | REG_PORT_GMII_SPEED_UP_2G;
-        SF2SW_WREG(unit, PORT_OVERIDE_PAGE, PORT_OVERIDE_REG(id), &val16, sizeof(val16));
-        __attribute__((__fallthrough__));
+            val8 = (id == P4_PORT_ID) ? LINK_OVERRIDE_1000FDX : LINK_OVERRIDE_1000FDX | REG_PORT_GMII_SPEED_UP_2G;
+        SF2SW_WREG(unit, PORT_OVERIDE_PAGE, PORT_OVERIDE_REG(id), &val8, sizeof(val8));
+        __attribute__((fallthrough));
         
         // intentional fall thru to _ENABLE
     case IMP_PORTS_ENABLE:
@@ -709,18 +651,11 @@ static void _extsw_setup_imp_ports(int unit)
     SF2SW_WREG(unit, PAGE_CONTROL, REG_DISABLE_LEARNING, &val16, sizeof(val16));
 }
 
+#include "bcm_chip_arch.h"
+
 static void _extsw_set_pbvlan(int unit, int port, uint16_t fwdMap)
 {
     SF2SW_WREG(unit, PAGE_PORT_BASED_VLAN, REG_VLAN_CTRL_P0 + (port * 2), (uint8_t *)&fwdMap, 2);
-}
-
-static void _extsw_or_pbvlan(int unit, int port, uint16_t fwdMap)
-{
-    uint16_t val16;
-
-    SF2SW_RREG(unit, PAGE_PORT_BASED_VLAN, REG_VLAN_CTRL_P0 + (port * 2), (uint8_t *)&val16, 2);
-    val16 |= fwdMap;
-    SF2SW_WREG(unit, PAGE_PORT_BASED_VLAN, REG_VLAN_CTRL_P0 + (port * 2), (uint8_t *)&val16, 2);
 }
 
 #if defined(CONFIG_BCM_ENET_MULTI_IMP_SUPPORT)
@@ -803,7 +738,7 @@ static int tr_imp_grp_pmap_get(enetx_port_t *port, void *ctx)
 {
     unsigned long *port_map = ctx;
     if (port->has_interface)
-        *port_map |= 1 << port->port_info.port;
+        *port_map |= 1 << port->p.mac->mac_id;
     return 0; 
 }
 
@@ -826,7 +761,7 @@ static void _extsw_cfg_port_imp_grouping(int unit, int port_imp_map[])
         v16 = 0;
         if ( !(DEFAULT_IMP_PBMAP & (1<<port)) && (port_imp_map[port] != -1) && ( (1<<port) & port_map ) )
         {
-            v16 = _extsw_get_pbvlan(unit, port) & PLATFORM_ALL_PORTMAP(1); /* Get current PBVLAN Map */
+            v16 = _extsw_get_pbvlan(unit, port) & chip_arch_all_portmap[1]; /* Get current PBVLAN Map */
             v16 &= ~(imp_pbmap[1]); /* Remove all IMP Ports from PBVLAN Map for external switch*/
             v16 |= (1<<port_imp_map[port]); /* Add back the desired IMP Port */
             _extsw_set_pbvlan(unit, port, v16);
@@ -839,7 +774,7 @@ static void _extsw_cfg_port_imp_grouping(int unit, int port_imp_map[])
              * Broadcom tag (that has destination port as other IMP), this results in packet getting 
              * looped back; In order to avoid this issue temporarily, following is done. 
              * Below change could be kept as permanent, though not needed. */ 
-            v16 = _extsw_get_pbvlan(unit, port) & PLATFORM_ALL_PORTMAP(1); /* Get current PBVLAN Map */
+            v16 = _extsw_get_pbvlan(unit, port) & chip_arch_all_portmap[1]; /* Get current PBVLAN Map */
             v16 &= ~(imp_pbmap[1]); /* Remove all IMP Ports from PBVLAN Map for external switch*/
             v16 |= (1<<port); /* Add back this IMP Port - Not required though */
             _extsw_set_pbvlan(unit, port, v16);
@@ -910,7 +845,7 @@ static void _sf2_tc_to_cos_default(int unit)
 
     for (i = 0; i <= SF2_IMP0_PORT; i++) // all ports except 6
     {
-        if (!(PLATFORM_ALL_PORTMAP(unit) & (1<<i))) continue; // skip undefined ports
+        if (!(chip_arch_all_portmap[unit] & (1<<i))) continue; // skip undefined ports
         reg_addr = SF2_REG_PORTN_TC_TO_COS + i * 4;
         val32 = 0;
         for (j = 0; j <= SF2_QOS_TC_MAX; j++) // all TC s
@@ -933,7 +868,7 @@ static void _sf2_qos_default(int unit)
     /* set SP scheduling on all ports (including IMP) by default */
     for (port=0; port <= SF2_IMP0_PORT;  port++)
     {
-        if (!(PLATFORM_ALL_PORTMAP(unit) & (1<<port))) continue; // skip undefined ports
+        if (!(chip_arch_all_portmap[unit] & (1<<port))) continue; // skip undefined ports
         SF2SW_RREG(unit, PAGE_QOS_SCHEDULER, REG_PN_QOS_PRI_CTL_PORT_0 + (port), &val32, 4);
         val32 &= ~(PN_QOS_SCHED_SEL_M<<PN_QOS_SCHED_SEL_S); /* Clear Bits */
         val32 |= (SF2_ALL_Q_SP<<PN_QOS_SCHED_SEL_S); /* Set SP for all */
@@ -960,10 +895,6 @@ static void config_wan_queue_acb_map(void)
     }
 #endif
 }
-
-#if defined(CONFIG_BCM963158)
-#define ACB_ALG2_OPTION     1   //  chips after 63158 always use ALG2 so no more option
-#endif
 
 #if !defined(SF2_EXTERNAL)
 typedef struct acb_config_s {
@@ -1018,20 +949,9 @@ void _sf2_conf_acb_conges_profile(int profile)
                           (p->xon_hyst & SF2_ACB_BUFS_THRESH_M) << SF2_ACB_XON_BUFS_S;
 
     // compute proper acb_xoff_threshold based on MTU size a buffer is 256 bytes
-#if defined(CONFIG_BCM963178)
+#if defined(CONFIG_BCM963178) || defined(CONFIG_BCM96756)
     acb_xoff_threshold = 32;    // fixed threshold as 178 has limited number of buffers
     acb_port_xoff_threshold = acb_xoff_threshold * 3/2;     /* Scale up per port XOFF thread to 1.5 times of per queue */
-#elif defined(CONFIG_BCM96756)
-    acb_xoff_threshold = 48;    // fixed threshold as 6756 has limited number of buffers
-    acb_port_xoff_threshold = acb_xoff_threshold * 3/2;     /* Scale up per port XOFF thread to 1.5 times of per queue */
-#elif defined(CONFIG_BCM96765) || defined(CONFIG_BCM96766) || defined(CONFIG_BCM96764)
-    if (ENET_MAX_MTU_SIZE > 8000) {
-        acb_xoff_threshold = 90;
-        acb_port_xoff_threshold = 339;
-    } else {
-        acb_xoff_threshold = 48;    // fixed threshold as 6756 has limited number of buffers
-        acb_port_xoff_threshold = acb_xoff_threshold * 3/2;     /* Scale up per port XOFF thread to 1.5 times of per queue */
-    }
 #else
     acb_xoff_threshold = (ENET_MAX_MTU_SIZE + SF2_BYTES_PER_PAGE - 1) / SF2_BYTES_PER_PAGE;  // get number of buffers needed
     acb_xoff_threshold = ((acb_xoff_threshold < 8) ? 8 : acb_xoff_threshold) * 2;   // need to be at least 2 times max packet
@@ -1060,8 +980,7 @@ void _sf2_conf_acb_conges_profile(int profile)
         *(sf2_acb_que_config + q) =  val32;
     }
     // acb enable
-    
-#if defined(ACB_ALGORITHM2) && defined(ACB_ALG2_OPTION)
+#if defined(ACB_ALGORITHM2) && !defined(CONFIG_BCM963178) && !defined(CONFIG_BCM96756)   // For 138, Algorithm2 is applied
     *sf2_acb_control |= SF2_ACB_EN | (SF2_ACB_ALGORITHM_M << SF2_ACB_ALGORITHM_S);
 #else
     *sf2_acb_control |= SF2_ACB_EN;
@@ -1072,7 +991,7 @@ void _sf2_conf_acb_conges_profile(int profile)
         // due to jira37197 strict priorty use acb_xoff_threshold * 3 queues + extra as port xoff limit
         // instead of using acb_port_xoff_threshold which is still used in Congestion calculation.
 #if defined(PORT_WITH_8TXQ)
-        if (q == port_with_8txq)
+        if (q == PORT_WITH_8TXQ)
             // for port with 8 txqs use 7.5 multiplier to support 8 SP.
             *(sf2_acb_port_config + q) = SF2_ACB_PORT_XOFF_EN | (acb_xoff_threshold*15/2);
         else
@@ -1089,7 +1008,7 @@ void _sf2_conf_acb_conges_profile(int profile)
 // =========== public ioctl functions =====================
 // ----------- SIOCETHSWCTLOPS ETHSWINFO functions ---
 typedef struct sw_info_s {
-    phy_dev_t *phy;
+    phy_dev_t *gphy;
     int pbmap;
 } sw_info_t;
 
@@ -1099,9 +1018,9 @@ static int tr_sw_info_get(enetx_port_t *port, void *ctx)
     phy_dev_t *phy = get_active_phy(port->p.phy);
 
     if (port->has_interface)
-        info->pbmap |= 1 << port->port_info.port;
-    if (!info->phy && phy)
-        info->phy = phy;
+        info->pbmap |= 1 << port->p.mac->mac_id;
+    if (!info->gphy && phy->mii_type == PHY_MII_TYPE_GMII)
+        info->gphy = phy;
     return 0;
 }
 
@@ -1111,6 +1030,8 @@ int ioctl_extsw_info(struct ethswctl_data *e)
     sw_info_t info;
     int bus_type;
     unsigned int vend_id = 0, dev_id = 0, rev_id = 0;
+    u16 v16;
+    phy_drv_t *phy_drv;
 
     if (!IS_UNIT_SF2(e->val))
         return -EFAULT;
@@ -1123,17 +1044,16 @@ int ioctl_extsw_info(struct ethswctl_data *e)
     bus_type = (sw == sf2_sw_ext) ? MBUS_MDIO : MBUS_MMAP;
 #endif
 
-    info.phy = NULL; 
+    info.gphy = NULL; 
     info.pbmap = 0;
     _port_traverse_ports(sw, tr_sw_info_get, PORT_CLASS_PORT, &info, 1);
 
-    if (info.phy) {
-        uint32_t phyid = 0;
-
-        phy_dev_phyid_get(info.phy, &phyid);
-        vend_id = phyid >> 16;      vend_id = __le32_to_cpu(vend_id);
-        dev_id = phyid & 0xffff;    dev_id = __le32_to_cpu(dev_id);;
-        
+    if (info.gphy) {
+        phy_drv = info.gphy->phy_drv;
+        phy_bus_read(info.gphy, 2, &v16);
+        vend_id = v16; vend_id = __le32_to_cpu(vend_id);
+        phy_bus_read(info.gphy, 3, &v16);
+        dev_id = v16;  dev_id = __le32_to_cpu(dev_id);
         enet_dbgv("vendor=%x dev=%x\n", vend_id, dev_id);
         if (dev_id >= 0xb000) {
             rev_id = dev_id & 0xf;
@@ -1243,16 +1163,9 @@ int ioctl_extsw_cosq_sched(enetx_port_t *self, struct ethswctl_data *e)
                       // some or all queues in weighted mode.
             SF2SW_RREG(e->unit, PAGE_QOS_SCHEDULER, REG_PN_QOS_WEIGHT_PORT_0 +
                            e->port * REG_PN_QOS_WEIGHTS, data, DATA_TYPE_HOST_ENDIAN | REG_PN_QOS_WEIGHTS);
-            if (e->port_qos_sched.weights_upper == Q_WEIGHT_ALL) {
-                for (i = 0; i < BCM_COS_COUNT; i++) {
-                    data[i] = e->weights[i];
-                }
-                
-            } else {
-                i = e->port_qos_sched.weights_upper? (BCM_COS_COUNT/2): 0;
-                for (j = 0; j < BCM_COS_COUNT/2; i++, j++) {
-                    data[i] = e->weights[i];
-                }
+            i = e->port_qos_sched.weights_upper? (BCM_COS_COUNT/2): 0;
+            for (j = 0; j < BCM_COS_COUNT/2; i++, j++) {
+                data[i] = e->weights[i];
             }
             SF2SW_WREG(e->unit, PAGE_QOS_SCHEDULER, REG_PN_QOS_WEIGHT_PORT_0 + e->port * REG_PN_QOS_WEIGHTS,
                             data, DATA_TYPE_HOST_ENDIAN | REG_PN_QOS_WEIGHTS);
@@ -1340,7 +1253,7 @@ static int _sf2_prio_control(struct ethswctl_data *e)
         page = PAGE_FC_IMP0_TXQ;
     } else if(e->port == SF2_WAN_IMP1_PORT) {
         page = PAGE_FC_IMP1_TXQ;
-    } else if ((e->port < SF2_IMP0_PORT) && (PLATFORM_ALL_PORTMAP(e->unit) & (1<<e->port))) {
+    } else if ((e->port < SF2_IMP0_PORT) && (chip_arch_all_portmap[e->unit] & (1<<e->port))) {
         page = PAGE_FC_LAN_TXQ;
     } else {
         enet_err("port # %d error \n", e->port);
@@ -1407,7 +1320,6 @@ static int _sf2_prio_control(struct ethswctl_data *e)
                 curMaxStreamNumber = maxStreamNumber;
                 maxStreamNumber = e->val;
                 if (maxStreamNumber == -1) maxStreamNumber = MaxStreamNumber;
-                /* coverity[copy_paste_error] */
                 if (curMaxStreamNumber != maxStreamNumber && queThreConfMode != ThreModeManual )
                 {
                     _sf2_conf_que_thred(e->unit);
@@ -1445,25 +1357,6 @@ int ioctl_extsw_prio_control(struct ethswctl_data *e)
 
 // ----------- SIOCETHSWCTLOPS ETHSWQUEMAP functions ---
 #if defined(ARCHER_DEVICE)
-static int tr_set_port_num_of_q(enetx_port_t *port, void *ctxt)
-{
-    int ndx;
-
-    if (!port->has_interface) return 0;
-
-    for (ndx = 0; ndx < BCM_ENET_SYSPORT_QUEUE_MAP_PRIORITY_MAX; ndx++) {
-#if defined(PORT_WITH_8TXQ)
-        if ((port->port_info.port == port_with_8txq) && PORT_ON_ROOT_SW(port) &&
-            (port->n.port_netdev_role == PORT_NETDEV_ROLE_WAN)) {
-            port->n.flags |= PORT_FLAG_8_TXQS;
-        } else
-#endif
-            port->n.flags &= ~PORT_FLAG_8_TXQS;
-    }
-
-    return 0;
-}
-
 static int tr_port_q_map(enetx_port_t *port, void *ctxt)
 {
     uint32_t *queRemap = (uint32_t *)ctxt;
@@ -1479,9 +1372,12 @@ static int tr_port_q_map(enetx_port_t *port, void *ctxt)
     map.blog_chnl = port->n.blog_chnl;
 
     for (ndx = 0; ndx < BCM_ENET_SYSPORT_QUEUE_MAP_PRIORITY_MAX; ndx++) {
-        if (PORT_HAS_8_TXQS(port))
+#if defined(PORT_WITH_8TXQ)
+        if ((port->p.mac->mac_id == PORT_WITH_8TXQ) && PORT_ON_ROOT_SW(port) &&
+            (port->n.port_netdev_role == PORT_NETDEV_ROLE_WAN))
             map.priority_to_switch_queue[ndx] = ndx;
         else
+#endif
             map.priority_to_switch_queue[ndx] = (*queRemap >> (ndx *4)) & 0xf;
     }
 
@@ -1491,7 +1387,6 @@ static int tr_port_q_map(enetx_port_t *port, void *ctxt)
 int bcmenet_sysport_q_map(uint32_t queRemap)
 {
     uint32_t map = queRemap;
-    port_traverse_ports(root_sw, tr_set_port_num_of_q, PORT_CLASS_PORT, NULL);
     return port_traverse_ports(root_sw, tr_port_q_map, PORT_CLASS_PORT, &map);
 }
 #endif // ARCHER_DEVICE
@@ -1697,7 +1592,7 @@ int ioctl_extsw_cosq_port_mapping(struct ethswctl_data *e)
     uint16_t reg_len;
 
     //enet_dbg("Given port: %02d priority: %02d \n ", e->port, e->priority);
-    if (e->port >= TOTAL_SWITCH_PORTS || !(PLATFORM_ALL_PORTMAP(e->unit) & (1<<e->port))) {
+    if (e->port >= TOTAL_SWITCH_PORTS || !(chip_arch_all_portmap[e->unit] & (1<<e->port))) {
         printk("Invalid Switch Port %02d \n", e->port);
         return -BCM_E_ERROR;
     }
@@ -1732,7 +1627,7 @@ int ioctl_extsw_cosq_port_mapping(struct ethswctl_data *e)
 
 #if !defined(SF2_EXTERNAL)
 // ----------- SIOCETHSWCTLOPS ETHSWACBCONTROL functions ---
-#if defined(ACB_ALGORITHM2) && defined(ACB_ALG2_OPTION)
+#if defined(ACB_ALGORITHM2) && !defined(CONFIG_BCM963178) && !defined(CONFIG_BCM96756)
 static void _sf2_set_acb_algorithm(int algorithm)
 {
     volatile uint32_t *sf2_acb_control    = (void *) (SF2_ACB_CONTROL_REG);
@@ -1806,7 +1701,7 @@ static void dump_sf2_fc_info(int unit)
 #endif
         uint32_t mon[8];
 
-        if (!(PLATFORM_ALL_PORTMAP(unit) & (1<<i))) continue; // skip undefined ports
+        if (!(chip_arch_all_portmap[unit] & (1<<i))) continue; // skip undefined ports
 
         SF2SW_WREG(unit, PAGE_FLOW_CTRL_XTN, REG_FC_DIAG_CTRL, &i, 4);
         printk("p%d", i);
@@ -1878,7 +1773,7 @@ int ioctl_extsw_cfg_acb(struct ethswctl_data *e)
 {
     /* based on impl5:sf2_config_acb() */
     uint32_t val32, val;
-    acb_q_params_t acb_conf_info = {0};
+    acb_q_params_t acb_conf_info;
     volatile uint32_t *sf2_acb_control    = (void *) (SF2_ACB_CONTROL_REG);
     volatile uint32_t *sf2_acb_xon_thresh = (void *) (sf2_acb_control + 1);
     volatile uint32_t *sf2_acb_que_config = (void *) (sf2_acb_control + 2);
@@ -1905,7 +1800,7 @@ int ioctl_extsw_cfg_acb(struct ethswctl_data *e)
                 acb_conf_info.flush =  (*sf2_acb_control >> SF2_ACB_FLUSH_S) & SF2_ACB_FLUSH_M;
                 break;
             case acb_algorithm:
-#if defined(ACB_ALG2_OPTION)
+#if !defined(CONFIG_BCM963178) && !defined(CONFIG_BCM96756)
                 acb_conf_info.algorithm =  (*sf2_acb_control >> SF2_ACB_ALGORITHM_S) & SF2_ACB_ALGORITHM_M;
 #else
                 acb_conf_info.algorithm = 1;
@@ -1958,7 +1853,7 @@ int ioctl_extsw_cfg_acb(struct ethswctl_data *e)
 #if defined(ACB_ALGORITHM2)   // For 138, Algorithm2 is applied
                 acb_conf_info.eop_delay =  (*sf2_acb_control >> SF2_ACB_EOP_DELAY_S) & SF2_ACB_EOP_DELAY_M;
                 acb_conf_info.flush =  (*sf2_acb_control >> SF2_ACB_FLUSH_S) & SF2_ACB_FLUSH_M;
-#if defined(ACB_ALG2_OPTION)
+#if !defined(CONFIG_BCM963178) && !defined(CONFIG_BCM96756)
                 acb_conf_info.algorithm =  (*sf2_acb_control >> SF2_ACB_ALGORITHM_S) & SF2_ACB_ALGORITHM_M;
 #else
                 acb_conf_info.algorithm = 1;
@@ -1987,9 +1882,8 @@ int ioctl_extsw_cfg_acb(struct ethswctl_data *e)
 #endif
                 break;
             case 100:
-                if (e->unit >= 0 && e->unit < MAX_SWITCHES)
-                    dump_sf2_fc_info(e->unit);
-                return 0;
+                dump_sf2_fc_info(e->unit);
+                break;
             default:
                 printk("%s: Get op %#x Unsupported \n", __FUNCTION__, e->sw_ctrl_type);
                 return BCM_E_PARAM;
@@ -2021,7 +1915,7 @@ int ioctl_extsw_cfg_acb(struct ethswctl_data *e)
                 *sf2_acb_control |= SF2_ACB_EN;
                 return 0;
             case acb_algorithm:
-#if defined(ACB_ALG2_OPTION)
+#if !defined(CONFIG_BCM963178) && !defined(CONFIG_BCM96756)
                 _sf2_set_acb_algorithm(e->val);
 #endif
                 return 0;
@@ -2188,14 +2082,14 @@ int ioctl_extsw_cos_priority_method_cfg(struct ethswctl_data *e)
     int i, enable_qos;
 
     reg_addr = SF2_REG_PORTN_TC_SELECT_TABLE + e->port * 2;
-#if defined(SF2_DUAL)
+#if defined(CONFIG_BCM96756)
     if (e->unit) reg_addr -= QOS_REG_SHIFT;   // external switch 
 #endif
     down(&sf2_sw->s.conf_sem);
 
     //enet_dbg("%s port %d pkt_type 0x%x Given method: %02d \n ",__FUNCTION__,
     //        e->port, e->pkt_type_mask, e->val);
-    if (e->port < 0 || e->port > SF2_IMP0_PORT ||  !(PLATFORM_ALL_PORTMAP(e->unit) & (1<<e->port))) {
+    if (e->port < 0 || e->port > SF2_IMP0_PORT ||  !(chip_arch_all_portmap[e->unit] & (1<<e->port))) {
         enet_dbg("parameter error, port %d \n", e->port);
         return -BCM_E_PARAM;
     }
@@ -2281,11 +2175,11 @@ int ioctl_extsw_pcp_to_priority_mapping(struct ethswctl_data *e)
         return BCM_E_ERROR;
     }
 
-#if defined(SF2_DUAL)
+#if defined(CONFIG_BCM96756)
     if (e->unit) adjust = -QOS_REG_SHIFT;   // external switch 
 #endif
 
-    if (e->port < 0 || e->port > SF2_IMP0_PORT ||  !(PLATFORM_ALL_PORTMAP(e->unit) & (1<<e->port))) {
+    if (e->port < 0 || e->port > SF2_IMP0_PORT ||  !(chip_arch_all_portmap[e->unit] & (1<<e->port))) {
         enet_err("Invalid port number %02d \n", e->port);
         return BCM_E_ERROR;
     }
@@ -2335,11 +2229,11 @@ int ioctl_extsw_pid_to_priority_mapping(struct ethswctl_data *e)
 
     enet_dbg("Given uint %02d port %02d \n ", e->unit, e->port);
 
-    if (e->port < 0 || e->port > SF2_IMP0_PORT || !(PLATFORM_ALL_PORTMAP(e->unit) & (1<<e->port))) {
+    if (e->port < 0 || e->port > SF2_IMP0_PORT || !(chip_arch_all_portmap[e->unit] & (1<<e->port))) {
         enet_err("Invalid port number %02d \n", e->port);
         return BCM_E_ERROR;
     }
-#if defined(SF2_DUAL)
+#if defined(CONFIG_BCM96756)
     if (e->unit) reg_port_id_prio_map -= QOS_REG_SHIFT;   // external switch 
 #endif
     down(&sf2_sw->s.conf_sem);
@@ -2385,7 +2279,7 @@ int ioctl_extsw_dscp_to_priority_mapping(struct ethswctl_data *e)
         return BCM_E_ERROR;
     }
 
-#if defined(SF2_DUAL)
+#if defined(CONFIG_BCM96756)
     if (e->unit) reg_qos_dscp_prio_map0lo -= QOS_REG_SHIFT;   // external switch 
 #endif
     down(&sf2_sw->s.conf_sem);
@@ -2423,11 +2317,6 @@ int ioctl_extsw_dscp_to_priority_mapping(struct ethswctl_data *e)
 }
 
 // ----------- SIOCETHSWCTLOPS ETHSWPORTTXRATE functions ---
-#if defined(SF2_DUAL)
-int sf2_sw_ext_txrate[MAX_SWITCH_PORTS];    // in kbits
-void port_sf2_dual_tx_shape(enetx_port_t *port, int speed);
-#endif
-
 int shaper_byte_unit[] = {8, 16, 32, 64, 128, 256, 512}; // *kbps
 int shaper_pkt_unit[] = {125, 250, 500, 1000, 2000, 4000, 8000}; // */8 pps 
 #define DIVIDE_RU(x,y)  ((x)+(y)-1)/(y)
@@ -2456,13 +2345,8 @@ int ioctl_extsw_port_erc_config(struct ethswctl_data *e)
     unsigned char q_shaper = e->queue >= 0;
     uint32_t tick = 3; // 128Khz default
 
-    if (e->unit<0 || e->unit>=ARRAY_SIZE(unit_port_array) || 
-        e->port<0 || e->port>=ARRAY_SIZE(unit_port_array[0]) || 
-        !unit_port_array[e->unit][e->port])
-        return BCM_E_ERROR;
-
     // get current shaper tick
-#if defined(SF2_DUAL)
+#if defined(CONFIG_BCM96756)
     if (e->unit == 0) {
         SF2SW_RREG(e->unit, PAGE_AVB_TICK_CTRL, SF2_REG_AVB_GLOBAL_TICK_CTRL, &tick, 4);
         SF2SW_RREG(e->unit, PAGE_AVB_TICK_CTRL, SF2_REG_AVB_TICK_CTRL_P0_OVERRIDE+e->port, &val32, 4);
@@ -2501,9 +2385,6 @@ int ioctl_extsw_port_erc_config(struct ethswctl_data *e)
         /* configure shaper burst size */
         val32 = 0; /* reset burst size by default */
         if (e->limit) { /* Only set burst size if shaper is getting enabled */
-            uint32_t min_burst = (ENET_MAX_MTU_SIZE > 4000) ? ENET_MAX_MTU_SIZE : 2*ENET_MAX_MTU_SIZE;
-            uint32_t min_val32 = DIVIDE_RU(min_burst * 9 /*bytes x 8bits x 1.125*/, 8*64);
-
             if (pkt_flag == SHAPER_PACKET_MODE) {
                 val32 = e->burst_size; /* shaper burst config in 1 packet units */
             }
@@ -2513,8 +2394,10 @@ int ioctl_extsw_port_erc_config(struct ethswctl_data *e)
                 else
                     val32 = DIVIDE_RU(e->burst_size /* Kbits */ * 1000, 8*64); /* shaper burst config in 64Byte units */
             }
-            /* burst value need to be greater than min value */
-            val32 = ((val32 < min_val32)? min_val32 : val32) & SHAPER_RATE_BURST_VAL_MASK;
+            if (!val32) {
+                val32 = 1;
+            }
+            val32 = val32 & SHAPER_RATE_BURST_VAL_MASK;
         }
         reg  =   pkt_flag == SHAPER_PACKET_MODE? SF2_REG_PN_SHAPER_BURST_SZ_PKT:
                                                   SF2_REG_PN_SHAPER_BURST_SZ_BYTE;
@@ -2532,17 +2415,6 @@ int ioctl_extsw_port_erc_config(struct ethswctl_data *e)
         val16 |= e->limit? (1 << e->port): 0; /* Enable Shaper, if needed */
         SF2SW_WREG(e->unit, page, SF2_REG_SHAPER_ENB, &val16, 2);
 
-#if defined(SF2_DUAL)
-        {
-            enetx_port_t *port = unit_port_array[e->unit][e->port];
-            // if byte shaping port on ext sw, need to update interconnect port tx q shaping
-            if (port && e->unit && e->port + LS_PORT_TXQ_OFFSET < 8 &&
-                (!e->limit || pkt_flag != SHAPER_PACKET_MODE)) {
-                sf2_sw_ext_txrate[e->port] = e->limit;
-                port_sf2_dual_tx_shape(port, port->p.phy->speed);
-            }
-        }
-#endif
         return 0;
     } else {
         /* Egress shaper stats*/
@@ -2675,7 +2547,7 @@ int ioctl_extsw_port_shaper_config(struct ethswctl_data *e)
 }
 
 // ----------- SIOCETHSWCTLOPS ETHSWMULTIPORT functions ---
-int ioctl_extsw_set_multiport_address(int unit, const uint8_t *addr)
+int ioctl_extsw_set_multiport_address(int unit, uint8_t *addr)
 {
     // based on impl5:bcmsw_set_multiport_address_ext()
     int i;
@@ -2731,24 +2603,24 @@ int ioctl_extsw_set_multiport_address(int unit, const uint8_t *addr)
 
 static int tr_imp_port_down(enetx_port_t *self, void *_ctx)
 {
-    if (self->p.mac && self->port_info.port == IMP_PORT_ID && self->dev != NULL)
+    if (self->p.mac && self->p.mac->mac_id == IMP_PORT_ID && self->dev != NULL)
     {
         netif_carrier_off(self->dev);
         printk((KERN_INFO "%s (%s switch port: %d) (Logical Port: %d) Virtual link DOWN\n"),
-               self->dev->name, PORT_ON_ROOT_SW(self)?"Int":"Ext", self->port_info.port, 
-               PHYSICAL_PORT_TO_LOGICAL_PORT(self->port_info.port, PORT_ON_ROOT_SW(self)?0:1));
+               self->dev->name, PORT_ON_ROOT_SW(self)?"Int":"Ext", self->p.mac->mac_id, 
+               PHYSICAL_PORT_TO_LOGICAL_PORT(self->p.mac->mac_id, PORT_ON_ROOT_SW(self)?0:1));
         return 1;
     }
     return 0;
 }
 static int tr_imp_port_up(enetx_port_t *self, void *_ctx)
 {
-    if (self->p.mac && self->port_info.port == IMP_PORT_ID && self->dev != NULL)
+    if (self->p.mac && self->p.mac->mac_id == IMP_PORT_ID && self->dev != NULL)
     {
         netif_carrier_on(self->dev);
         printk((KERN_INFO "%s (%s switch port: %d) (Logical Port: %d) Virtual link UP\n"),
-               self->dev->name, PORT_ON_ROOT_SW(self)?"Int":"Ext", self->port_info.port,
-               PHYSICAL_PORT_TO_LOGICAL_PORT(self->port_info.port, PORT_ON_ROOT_SW(self)?0:1));
+               self->dev->name, PORT_ON_ROOT_SW(self)?"Int":"Ext", self->p.mac->mac_id,
+               PHYSICAL_PORT_TO_LOGICAL_PORT(self->p.mac->mac_id, PORT_ON_ROOT_SW(self)?0:1));
         return 1;
     }
     return 0;
@@ -2892,7 +2764,7 @@ void link_change_sf2_led_config(enetx_port_t *port, int linkstatus, int speed)
 
 void extsw_set_mac_address(enetx_port_t *port)
 {
-    const uint8_t *addr;
+    uint8_t *addr;
     int unit = 1;
     // only operate if port is on sf2
     if (port->port_type != PORT_TYPE_SF2_PORT && port->port_type != PORT_TYPE_SF2_SW)
@@ -2907,7 +2779,7 @@ void extsw_set_mac_address(enetx_port_t *port)
         unit = IS_ROOT_SW(port)?0:1;
     else
         unit = PORT_ON_ROOT_SW(port)?0:1;
-    extsw_arl_write_ext(unit, (uint8_t *)addr, 0, ARL_DATA_ENTRY_VALID|ARL_DATA_ENTRY_STATIC|platform_imp_port(unit));
+    extsw_arl_write_ext(unit, addr, 0, ARL_DATA_ENTRY_VALID|ARL_DATA_ENTRY_STATIC|platform_imp_port(unit));
 #endif
 }
 
@@ -2949,6 +2821,28 @@ void sf2_force_mac_up(int port)
 
 #endif /* defined(CRB_5X3_QGPHY3_WORKAROUND) */
 
+//#define CC_PREPEND_DATA_TEST
+
+#if defined(CC_PREPEND_DATA_TEST)
+#define PREPEND_DATA_TEST_SIZE 16
+
+static int __prepend_data_test(void *arg_p)
+{
+    BCM_runnerPrepend_t *prepend_p = arg_p;
+    int i;
+
+    for(i=0; i<PREPEND_DATA_TEST_SIZE; ++i)
+    {
+        prepend_p->data[i] = i;
+    }
+
+    prepend_p->size = PREPEND_DATA_TEST_SIZE;
+
+    return 0;
+}
+#endif
+
+
 
 #if defined(ARCHER_DEVICE)
 static enetx_port_t *blog_chnl_array[BCM_ENET_SYSPORT_BLOG_CHNL_MAX] = {};
@@ -2969,33 +2863,31 @@ static int tr_fill_sysp_conf(enetx_port_t *port, void *ctxt)
 #if defined(CONFIG_BCM963178) || defined(CONFIG_BCM963158)
         ch->sysport = 0;
         ch->switch_id = 0;
-        ch->port = port->port_info.port;
+        ch->port = port->p.mac->mac_id;
 #if defined(PORT_WITH_8TXQ)
-        ch->nbr_of_queues = (port->port_info.port == port_with_8txq) ? 8 : 4;
+        ch->nbr_of_queues = (port->p.mac->mac_id == PORT_WITH_8TXQ) ? 8 : 4;
 #else
         ch->nbr_of_queues = 4;
 #endif
 #elif defined(CONFIG_BCM947622)
         if (PORT_ON_ROOT_SW(port)) {
-            ch->sysport = port->port_info.port;
+            ch->sysport = port->p.mac->mac_id;
             ch->port = 0;
         } else {
-            ch->sysport = port->p.parent_sw->s.parent_port->port_info.port;
-            ch->port = port->port_info.port;
+            ch->sysport = port->p.parent_sw->s.parent_port->p.mac->mac_id;
+            ch->port = port->p.mac->mac_id;
         }
         ch->switch_id = 0;
         ch->nbr_of_queues = 8;
-#elif defined(SF2_DUAL)
+#elif defined(CONFIG_BCM96756)
         ch->sysport = 0;
         ch->switch_id = PORT_ON_ROOT_SW(port)?0:1;
-        ch->port = port->port_info.port;
+        ch->port = port->p.mac->mac_id;
 #if defined(PORT_WITH_8TXQ)
-        ch->nbr_of_queues = (port->port_info.port == port_with_8txq && PORT_ON_ROOT_SW(port)) ? 8 : 4;
+        ch->nbr_of_queues = (port->p.mac->mac_id == PORT_WITH_8TXQ && PORT_ON_ROOT_SW(port)) ? 8 : 4;
 #else
         ch->nbr_of_queues = 4;
 #endif
-#else
-        ch->nbr_of_queues = 4;
 #endif
         blog_chnl_array[port->n.blog_chnl] = port;
         ch->dev = port->dev;
@@ -3007,7 +2899,14 @@ static int tr_fill_sysp_conf(enetx_port_t *port, void *ctxt)
 
 static int bcmenet_sysport_config(void)
 {
+    bcmFun_t *enet_sysport_config = bcmFun_get(BCM_FUN_ID_ENET_SYSPORT_CONFIG);
     bcmSysport_Config_t conf;
+
+    if(!enet_sysport_config)
+    {
+        enet_err("Sysport Configuration is not available\n");
+        return -1;
+    }
 
     memset(&conf, 0, sizeof(conf));
 #if defined(CONFIG_BCM963178) || defined(CONFIG_BCM963158)
@@ -3016,42 +2915,22 @@ static int bcmenet_sysport_config(void)
     conf.switch_parent_port = NO_EXT_SWITCH;
     enet_dbgv(" sysport0 mode= internal_sw\n");
 #elif defined(CONFIG_BCM947622)
-    conf.switch_parent_port = NO_EXT_SWITCH;
+    conf.nbr_of_sysports = 2;
     conf.sysport[0].mode = unit_port_array[0][0]->p.child_sw ? BCM_ENET_SYSPORT_MODE_EXTERNAL_BRCM_SW : BCM_ENET_SYSPORT_MODE_PORT;
+    conf.sysport[1].mode = unit_port_array[0][1]->p.child_sw ? BCM_ENET_SYSPORT_MODE_EXTERNAL_BRCM_SW : BCM_ENET_SYSPORT_MODE_PORT;
+    conf.switch_parent_port = NO_EXT_SWITCH;
     enet_dbgv(" sysport0 mode= %s\n", conf.sysport[0].mode == BCM_ENET_SYSPORT_MODE_PORT ? "port" :"ext_sw" );
-    if (unit_port_array[0][1]) 
-    {
-        conf.sysport[1].mode = unit_port_array[0][1]->p.child_sw ? BCM_ENET_SYSPORT_MODE_EXTERNAL_BRCM_SW : BCM_ENET_SYSPORT_MODE_PORT;
-        enet_dbgv(" sysport1 mode= %s\n", conf.sysport[1].mode == BCM_ENET_SYSPORT_MODE_PORT ? "port" :"ext_sw" );
-        conf.nbr_of_sysports = 2;
-    }
-    else
-    {
-        conf.nbr_of_sysports = 1;
-    }
-#elif defined(SF2_DUAL)
+    enet_dbgv(" sysport1 mode= %s\n", conf.sysport[1].mode == BCM_ENET_SYSPORT_MODE_PORT ? "port" :"ext_sw" );
+#elif defined(CONFIG_BCM96756)
     conf.nbr_of_sysports = 1;
-    if (nb_sw_ext)
-    {
-        conf.sysport[0].mode = BCM_ENET_SYSPORT_MODE_STACKED_VLAN_SW;
-        conf.switch_parent_port = nb_sw_ext->s.parent_port->port_info.port;
-    }
-    else if (sf2_sw_ext)
-    {
-        conf.sysport[0].mode = sf2_sw_ext->s.parent_port->port_info.swtag_use_pvid ? BCM_ENET_SYSPORT_MODE_STACKED_VLAN_SW : BCM_ENET_SYSPORT_MODE_STACKED_BRCM_SW;
-        conf.switch_parent_port = sf2_sw_ext->s.parent_port->port_info.port;
-    }
-    else
-    {
-        conf.sysport[0].mode = BCM_ENET_SYSPORT_MODE_INTERNAL_BRCM_SW;
-        conf.switch_parent_port = NO_EXT_SWITCH;
-    }
+    conf.sysport[0].mode =    (sf2_sw_ext) ? BCM_ENET_SYSPORT_MODE_STACKED_BRCM_SW : BCM_ENET_SYSPORT_MODE_INTERNAL_BRCM_SW;
+    conf.switch_parent_port = (sf2_sw_ext) ? sf2_sw_ext->s.parent_port->p.mac->mac_id : NO_EXT_SWITCH;
     enet_dbgv(" sysport0 mode= internal_sw %s\n", (sf2_sw_ext)? "with external_sw":"");
     conf.ls_port_q_offset = (sf2_sw_ext) ? LS_PORT_TXQ_OFFSET : 0;
 #endif
     port_traverse_ports(root_sw, tr_fill_sysp_conf, PORT_CLASS_PORT, &conf);
 
-    archer_gpl_enet_config(&conf);
+    enet_sysport_config(&conf);
     bcmenet_sysport_q_map(queRemap);
     return 0;
 }
@@ -3119,6 +2998,9 @@ int enetxapi_post_sf2_config(void)
     bcmFun_reg(BCM_FUN_ID_ENET_IS_BONDED_LAN_WAN_PORT, bcmenet_is_bonded_lan_wan_port);
     bcmenet_sysport_config();
 #endif
+#if defined(CC_PREPEND_DATA_TEST)
+    bcmFun_reg(BCM_FUN_ID_RUNNER_PREPEND, __prepend_data_test);
+#endif
 
 #if defined(CONFIG_NET_SWITCHDEV)
     sf2_switchdev_init();
@@ -3130,11 +3012,6 @@ static int tr_find_sf2_sw(enetx_port_t *sw, void *_ctx)
 {
     int unit = IS_ROOT_SW(sw)?0:1;
 
-    if (sw->port_type == PORT_TYPE_NONBRCM_SW)
-    {
-        nb_sw_ext = sw;
-        return 0;
-    }
     if (sw->port_type != PORT_TYPE_SF2_SW)
         return 0;
 
@@ -3152,7 +3029,6 @@ static int tr_find_sf2_sw(enetx_port_t *sw, void *_ctx)
         gpiod_set_value(gpio, 1);   /* reset active */
         mdelay(100);
         gpiod_set_value(gpio, 0);   /* reset clear */
-        mdelay(100);
     }
     return 0;
 }
@@ -3203,8 +3079,6 @@ int port_sf2_sw_init(enetx_port_t *self)
     platform_enable_p8_rdp_sel();
     platform_set_imp_speed(self);
 
-    platform_scan_portmap(self, unit);
-
     _extsw_setup_imp_ports(unit);
     _extsw_setup_imp_fwding(unit);
 
@@ -3221,10 +3095,10 @@ int port_sf2_sw_init(enetx_port_t *self)
 
     // set tx shaper to L1 mode (+IFG_BYTES) by default, use "txratecfg" to overwrite
     val16 = 0x1ff;
-#if defined(CONFIG_BCM96756)
-    // set lightstacking port to L2 rate for 6756
+#if defined(SF2_DUAL)
+    // set lightstacking port to L2 rate
     if ((unit == 0) && sf2_sw_ext)
-        val16 &= ~(1<< sf2_sw_ext->s.parent_port->port_info.port); 
+        val16 &= ~(1<< sf2_sw_ext->s.parent_port->p.mac->mac_id); 
 #endif
     SF2SW_WREG(unit, PAGE_PORT_EGRESS_SHAPER, SF2_REG_SHAPER_IFG_BYTES, &val16, 2);
 
@@ -3307,12 +3181,12 @@ int port_sf2_sw_config_trunk(enetx_port_t *sw, enetx_port_t *port, int grp_no, i
     SF2SW_RREG(unit, PAGE_MAC_BASED_TRUNK, REG_TRUNK_GRP_CTL + (2*grp_no), &v16, 2);
     if (add)
     {
-        v16 |= ( ( (1<< port->port_info.port) & TRUNK_EN_GRP_M ) << TRUNK_EN_GRP_S );
+        v16 |= ( ( (1<< port->p.mac->mac_id) & TRUNK_EN_GRP_M ) << TRUNK_EN_GRP_S );
         enet_dbg("ADD : port %s to group <%d>; New pmap <0x%02x>\n", port->obj_name, grp_no, v16);
     }
     else
     {
-        v16 &= ~( ( (1<< port->port_info.port) & TRUNK_EN_GRP_M ) << TRUNK_EN_GRP_S );
+        v16 &= ~( ( (1<< port->p.mac->mac_id) & TRUNK_EN_GRP_M ) << TRUNK_EN_GRP_S );
         enet_dbg("REM : port %s to group <%d>; New pmap <0x%02x>\n", port->obj_name, grp_no, v16);
     }
     SF2SW_WREG(unit, PAGE_MAC_BASED_TRUNK, REG_TRUNK_GRP_CTL + (2*grp_no), &v16, 2);
@@ -3321,33 +3195,23 @@ int port_sf2_sw_config_trunk(enetx_port_t *sw, enetx_port_t *port, int grp_no, i
     return sw_config_trunk_chnl_rx(sw, port, grp_no, add);
 }
 
-// if pmap == 0, init all set only IMP and itself so isolate each port
-// if pmap != 0, OR pmap
 int port_sf2_sw_update_pbvlan(enetx_port_t *sw, unsigned int pmap)
 {
     int unit = IS_ROOT_SW(sw)?0:1;
     int i;
-    unsigned int all_pmap = ((1<<(MAX_SWITCH_PORTS+1)) - 1) ^ DEFAULT_IMP_PBMAP;
 
-    // pbvlan include port with external switch
-    if (pmap && sw == sf2_sw && sf2_sw_ext)
-        pmap |= 1 << (sf2_sw_ext->s.parent_port->port_info.port);
+    if (pmap == 0) return 0;    //nothing to do
 
-    for (i=0; i <= MAX_SWITCH_PORTS; i++ )
+    for (i=0; i < MAX_SWITCH_PORTS; i++ )
     {
-        if (pmap == 0) 
+        if (pmap & (1<<i))
         {
-            if (DEFAULT_IMP_PBMAP & (1<<i))
-                _extsw_set_pbvlan(unit, i, (1 << i) | all_pmap);
-            else
 #if defined(CONFIG_BCM_ENET_MULTI_IMP_SUPPORT)
-                _extsw_set_pbvlan(unit, i, (1 << i) | (1 << cur_port_imp_map[i]));
+            _extsw_set_pbvlan(unit, i, pmap | (1 << cur_port_imp_map[i]));
 #else
-                _extsw_set_pbvlan(unit, i, (1 << i) | (1 << platform_imp_port(unit)));
+            _extsw_set_pbvlan(unit, i, pmap | (1 << platform_imp_port(unit)));
 #endif
-        } 
-        else if (pmap & (1<<i))
-            _extsw_or_pbvlan(unit, i, pmap);
+        }
     }
     return 0;
 }
@@ -3397,10 +3261,10 @@ int port_sf2_sw_hw_sw_state_get(enetx_port_t *sw)
 // =========== sf2 port ops =============================
 int port_sf2_port_init(enetx_port_t *self)
 {
-#ifdef CONFIG_BLOG
     if (self->has_interface) {
-        int blog_chnlX = root_sw->n.blog_chnl++;
-        blog_chnl_set(BLOG_ENETPHY, blog_chnlX, blog_chnlX, self);
+        self->n.blog_phy = BLOG_ENETPHY;
+        self->n.blog_chnl = self->n.blog_chnl_rx = root_sw->n.blog_chnl++;
+        enet_dbgv("%s port_id=%d blog_chnl=%d\n", self->obj_name, self->p.port_id, self->n.blog_chnl);
 
         if (mux_set_rx_index(self->p.parent_sw, self->n.blog_chnl, self))
             return -1;
@@ -3410,15 +3274,9 @@ int port_sf2_port_init(enetx_port_t *self)
             if (mux_set_rx_index(root_sw, self->n.blog_chnl, self))
                 return -1;
     }
-#endif
 
     enet_dbg("Initialized %s role %s\n", self->obj_name, (self->n.port_netdev_role==PORT_NETDEV_ROLE_WAN)?"wan":"lan" );
 
-#if defined(PORT_WITH_8TXQ)
-    if (PORT_ON_ROOT_SW(self) && self->port_info.wan_use_8txq) {
-        port_with_8txq = self->port_info.port;
-    }
-#endif
     return 0;
 }
 
@@ -3426,6 +3284,7 @@ void port_sf2_generic_open(enetx_port_t *self)
 {
     if (self->p.parent_sw->s.parent_port)
     {
+        PORT_SET_EXT_SW(self);
         // port is on external switch, also enable connected runner/sysp port
         port_open(self->p.parent_sw->s.parent_port);
     }
@@ -3638,8 +3497,11 @@ int port_sf2_rx_pkt_mod(enetx_port_t *port, struct sk_buff *skb)
 
 uint32_t port_sf2_tx_q_remap(enetx_port_t *port, uint32_t txq)
 {
+    // based on impl5:bcmeapi_enet_prepare_xmit()
 #if defined(PORT_WITH_8TXQ)
-    if PORT_HAS_8_TXQS(port)
+    // no remap if port has 8 txqs and is WAN
+    if ((port->p.mac->mac_id == PORT_WITH_8TXQ) &&
+        (port->n.port_netdev_role == PORT_NETDEV_ROLE_WAN))
         return txq;
 #endif
     return (queRemap >> (txq * 4)) & 0xf;
@@ -3652,7 +3514,7 @@ uint16_t port_sf2_tx_lb_imp(enetx_port_t *port, uint16_t port_id, void* pHdr)
 }
 #endif /* defined(CONFIG_BCM_ENET_MULTI_IMP_SUPPORT) */
 
-#if defined(SF2_DUAL)
+#if defined(ARCHER_DEVICE) && defined(SF2_DUAL)
 void port_sf2_dual_tx_shape(enetx_port_t *port, int speed)
 {
     if (port->p.parent_sw == sf2_sw_ext)
@@ -3661,8 +3523,8 @@ void port_sf2_dual_tx_shape(enetx_port_t *port, int speed)
         uint16_t val;
 
         e.unit = 0;
-        e.port = sf2_sw_ext->s.parent_port->port_info.port;
-        e.queue = port->port_info.port + LS_PORT_TXQ_OFFSET;
+        e.port = sf2_sw_ext->s.parent_port->p.mac->mac_id;
+        e.queue = port->p.mac->mac_id + LS_PORT_TXQ_OFFSET;
         
         // set AVB mode
         SF2SW_RREG(e.unit, PAGE_Q0_EGRESS_SHAPER + e.queue, SF2_REG_SHAPER_ENB_AVB, &val, sizeof(val));
@@ -3672,27 +3534,56 @@ void port_sf2_dual_tx_shape(enetx_port_t *port, int speed)
         e.type = TYPE_SET;
         e.sub_type = 0; /* BYTE_MODE */
         e.limit = speed * 1000;
-        // also check current port shaping value, if lower use lower value
-        if (sf2_sw_ext_txrate[port->port_info.port] && e.limit > sf2_sw_ext_txrate[port->port_info.port])
-            e.limit = sf2_sw_ext_txrate[port->port_info.port];
         e.burst_size = 0;   // calculate in function below
         ioctl_extsw_port_erc_config(&e);
         enet_dbgv("set tx shaper unit%d port%d q%d to %dkbps burst%dkbps\n", e.unit, e.port, e.queue, e.limit, e.burst_size);
     }
-#if defined(CONFIG_BCM96765)
-    // 6765 XPHY XGMII mode workaround interop issue
-    if (PORT_ON_ROOT_SW(port) && (port->port_info.port == 0)) {
-        volatile uint32_t *reg_p = (volatile uint32_t *) SWITCH_LFH_PORT0_CONTROL_REG;
-
-        if (speed && !phy_dev_is_xgmii_mode(port->p.phy))
-            *reg_p &= ~LFH_XGMII_SEL;
-        else
-            *reg_p |= LFH_XGMII_SEL;
-        *reg_p |= LFH_XGMII_SEL_OVRD;
-    }
-#endif
 }
 #endif //SF2_DUAL
+
+#if defined(CONFIG_BCM963138)
+
+#include "bcm_led.h"
+#include "bcm_pinmux.h"
+
+static void _handle_phy_move_led(enetx_port_t *port, unsigned short gpionum, enum bp_id id)
+{
+    // assume when GPHY4 when configured for LAN is on sf2 p4
+    short lkup_port = PORT_ON_ROOT_SW(port) ? 0 : 4;
+    short reverse_lkup = PORT_ON_ROOT_SW(port) ? 4 : 0;
+    unsigned int mux_info, mux_cur;
+
+    if ((gpionum != BP_GPIO_NONE) && (BpGrepPinmuxListByPort(id, lkup_port, gpionum, &mux_info) == 0)) {
+        // update new pinmux and update optled map
+        bcm_set_pinmux(gpionum, (mux_info & BP_PINMUX_VAL_MASK) >> BP_PINMUX_VAL_SHIFT);
+        bcm_pinmux_update_optled_map(gpionum, mux_info);
+
+        if (BpGrepPinmuxListByPort(id, reverse_lkup, gpionum, &mux_cur) == 0) {
+            unsigned short led_cur, led_new;
+            led_cur = (mux_cur & BP_PINMUX_OPTLED_VALID) ? ((mux_cur & BP_PINMUX_OPTLED_MASK) >> BP_PINMUX_OPTLED_SHIFT): gpionum;
+            led_new = (mux_info & BP_PINMUX_OPTLED_VALID) ? ((mux_info & BP_PINMUX_OPTLED_MASK) >> BP_PINMUX_OPTLED_SHIFT): gpionum;
+            if ((led_cur != led_new) && (mux_cur & BP_PINMUX_HWLED) && (mux_info & BP_PINMUX_HWLED)) {
+                // update LED mapping and disable flashing
+                bcm_led_update_source(0, 0, 1UL<<led_new, 1UL<<led_cur);
+                bcm_led_zero_flash_rate(led_new);
+            }
+            
+        }
+    }
+}
+
+void handle_phy_move(enetx_port_t *port, phy_dev_t *phy_dev, int external_endpoint)
+{
+    // handle GPHY4 LAN/WAN move updating link/speed LED pinmux
+    if (external_endpoint == 1 && phy_dev->priv) {
+        LED_INFO *led = phy_dev->priv;
+
+        _handle_phy_move_led(port, led->LedLink & BP_GPIO_NUM_MASK, bp_usLinkLed);
+        _handle_phy_move_led(port, led->speedLed100 & BP_GPIO_NUM_MASK, bp_usSpeedLed100);
+        _handle_phy_move_led(port, led->speedLed1000 & BP_GPIO_NUM_MASK, bp_usSpeedLed1000);
+    }
+}
+#endif // 63138
 
 #if defined(enet_dbg_sf2_proc)
 #include "sf2_dbg_proc.c"

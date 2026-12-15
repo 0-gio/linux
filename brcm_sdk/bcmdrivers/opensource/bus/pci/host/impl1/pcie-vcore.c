@@ -40,6 +40,8 @@ written consent.
 #include <board.h>
 #include <pmc_pcie.h>
 #include <shared_utils.h>
+#include <bcm_map_part.h>
+#include <bcm_intr.h>
 
 #include <pcie_hcd.h>
 #include <pcie-vcore.h>
@@ -58,15 +60,6 @@ written consent.
 #define BCMVPCIE_HC_REV_MASK                0x0000FFFF
 #define BCMVPCIE_HC_REV_OFFSET              0xb0
 
-/* SAT_TIMER: PCIe Precision Timing Management Satellite Timer Registers */
-#define MLO_SAT_TIMER_REGS_OFFSET           0x0080
-#define SAT_TIMER_CTRL_OFFSET               (MLO_SAT_TIMER_REGS_OFFSET+0x0000)
-#define SAT_TIMER_SET_L_OFFSET              (MLO_SAT_TIMER_REGS_OFFSET+0x000C)
-#define SAT_TIMER_SET_H_OFFSET              (MLO_SAT_TIMER_REGS_OFFSET+0x0010)
-#define SAT_TIMER_INC_L_OFFSET              (MLO_SAT_TIMER_REGS_OFFSET+0x0014)
-#define SAT_TIMER_INC_H_OFFSET              (MLO_SAT_TIMER_REGS_OFFSET+0x0018)
-
-
 /*
  * +-----------------------------------------------------
  *  Macros
@@ -80,35 +73,31 @@ written consent.
  */
 
 /*
- * PCIe Virtual Device control block
+ * PCIe Vitual Device control block
  *
- * @mlo_reg     : WIFI_MLO register base
  * @cfg         : virtual device configuration
- * @active      : flag to specify device configuration exists
  * @enabled     : flag to specify powered and enabled
  * @irq         : device irq (if present)
  */
 struct bcmvpcie_vdev
 {
-	struct resource      mlo_reg;
 	struct bcmvpcie_vdev_cfg cfg;
-	bool                 active;
 	bool                 enabled;
-	int                  irq[PCIE_VDEV_IRQ_IDX_MAX];
+	int                  irq;
 };
 
 /*
- * PCIe Virtual Core control block
+ * PCIe Vitual Core control block
  *
  * @vid      : virtual core id
  * @num_dev  : number of virtual devices per core
- * @dev      : virtual device control block
+ * @dev      : virual device control block
  */
 struct bcmvpcie_hc_cb
 {
 	int                     vid;
 	int                     num_dev;
-	struct bcmvpcie_vdev    dev[MAX_NUM_VDEV];
+	struct bcmvpcie_vdev        dev[MAX_NUM_VDEV];
 };
 
 /*
@@ -116,7 +105,7 @@ struct bcmvpcie_hc_cb
  *  Local Function prototype
  * +-----------------------------------------------------
  */
-/* Configuration Space Access */
+/* Config Space Access */
 static int bcmvpcie_hc_config_read(struct pci_bus *bus, unsigned int devfn,
 	int where, int size, u32 *val);
 static int bcmvpcie_hc_config_write(struct pci_bus *bus, unsigned int devfn,
@@ -129,8 +118,6 @@ static int bcmvpcie_hc_map_irq(const struct pci_dev *pcidev,
 /* Core setup */
 static int bcmvpcie_hc_core_config(struct pcie_hc_core *phc);
 
-static int bcmvpcie_hc_parse_slot_dt(struct pcie_hc_core *phc,
-	struct device_node *np, struct device_node *np_slot);
 static int bcmvpcie_hc_parse_dt(struct pcie_hc_core *phc);
 static int bcmvpcie_hc_init_dev(struct pcie_hc_core *phc);
 
@@ -178,41 +165,6 @@ static u32 bcmvpcie_hc_core_reg[] = {
  *  Local inline functions
  * +-----------------------------------------------------
  */
-#if defined(CONFIG_BRCM_IKOS) || defined(CONFIG_BCM_PCIE_PMC_BRD_STUBS)
-static inline int bcmvpcie_pmc_power_up(int core) {
-	return 0;
-}
-static inline int bcmvpcie_pmc_power_down(int core) {
-	return 0;
-}
-static inline int bcmvpcie_get_chip_id(void) {
-	unsigned long chipid = 0;
-	int res;
-	char chipidstr[32];
-
-	snprintf(chipidstr, sizeof(chipidstr), "0x%d", CONFIG_BCM_CHIP_NUMBER);
-
-	res = kstrtoul(chipidstr, 0, &chipid);
-
-	if (res != 0) {
-	    HCD_ERROR("kstrtoul for 0x%d with [%s] returned res %d\r\n",
-	        CONFIG_BCM_CHIP_NUMBER, chipidstr, res);
-	}
-
-	return chipid;
-}
-#else /* !CONFIG_BRCM_IKOS && !CONFIG_BCM_PCIE_PMC_BRD_STUBS */
-static inline int bcmvpcie_pmc_power_up(int core) {
-	return pmc_wlan_power_up(core);
-}
-static inline int bcmvpcie_pmc_power_down(int core) {
-	return pmc_wlan_power_down(core);
-}
-static inline int bcmvpcie_get_chip_id(void) {
-	return kerSysGetChipId();
-}
-#endif /* !CONFIG_BRCM_IKOS && !CONFIG_BCM_PCIE_PMC_BRD_STUBS */
-
 static inline bool bcmvpcie_hc_access_valid(struct bcmvpcie_hc_cb *phc_cb,
 	uint32 bus, uint32 dev, uint32 func, uint *pidx)
 {
@@ -248,7 +200,7 @@ static inline int bcmvpcie_hc_pwrup_dev(struct pcie_hc_core *phc, int devidx)
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
 
 	phc_cb->dev[devidx].enabled = FALSE;
-	rc = bcmvpcie_pmc_power_up(phc_cb->dev[devidx].cfg.slot);
+	rc = pmc_wlan_power_up(phc_cb->vid*phc_cb->num_dev + devidx);
 	if (rc == kPMC_NO_ERROR) {
 	    phc_cb->dev[devidx].enabled = TRUE;
 	    HCD_INFO("vcore [%d] vdev [%d] powered up\n", phc_cb->vid, devidx);
@@ -264,7 +216,7 @@ static inline void bcmvpcie_hc_pwrdn_dev(struct pcie_hc_core *phc, int devidx)
 {
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
 
-	bcmvpcie_pmc_power_down(phc_cb->dev[devidx].cfg.slot);
+	pmc_wlan_power_down(phc_cb->vid*phc_cb->num_dev + devidx);
 
 	phc_cb->dev[devidx].enabled = FALSE;
 	HCD_INFO("vcore [%d] vdev [%d] powered down\n", phc_cb->vid, devidx);
@@ -272,29 +224,22 @@ static inline void bcmvpcie_hc_pwrdn_dev(struct pcie_hc_core *phc, int devidx)
 	return;
 }
 
-/* read 32bit PCIe register space */
+/* read 32bit pcie register space */
 static inline u32 bcmvpcie_hc_read(struct pcie_hc_core *phc, unsigned offset)
 {
-	u32 data = 0xdeaddead;
+	u32 data;
 
-	if (offset < sizeof(bcmvpcie_hc_core_reg)) {
-	    data = bcmvpcie_hc_core_reg[offset/sizeof(u32)];
-	}
+	data = bcmvpcie_hc_core_reg[offset/sizeof(u32)];
 
-	HCD_LOG_REG("read_reg [0x%px + 0x%04x] = 0x%08x\n", phc->info.base, offset,
-	    data);
+	HCD_LOG_REG("read_reg [0x%px + 0x%04x] = 0x%08x\n", phc->info.base, offset, data);
 	return data;
 }
 
-/* write 32bit PCIe register space */
-static inline void bcmvpcie_hc_write(u32 data, struct pcie_hc_core *phc,
-	unsigned offset)
+/* write 32bit pcie register space */
+static inline void bcmvpcie_hc_write(u32 data, struct pcie_hc_core *phc, unsigned offset)
 {
-	if (offset < sizeof(bcmvpcie_hc_core_reg)) {
-	    bcmvpcie_hc_core_reg[offset/sizeof(u32)] = data;
-	    HCD_LOG_REG("write_reg [0x%px + 0x%04x] = 0x%08x\n", phc->info.base,
-	        offset, data);
-	}
+	bcmvpcie_hc_core_reg[offset/sizeof(u32)] = data;
+	HCD_LOG_REG("write_reg [0x%px + 0x%04x] = 0x%08x\n", phc->info.base, offset, data);
 }
 
 /*
@@ -307,24 +252,22 @@ static inline void bcmvpcie_hc_write(u32 data, struct pcie_hc_core *phc,
  * Function bcmvpcie_hc_config_read (bus, devfn, where, size, val)
  *
  *   Parameters:
- *    bus   ... pointer to PCI bus data structure
- *    devfn ... PCI device, function mapping
+ *    bus   ... pointer to pci bus data structure
+ *    devfn ... pci device, function mapping
  *    where ... offset from the device base
  *    size  ... access size
  *    val   ... pointer to read data to be written
  *
  *   Description:
- *    Check and write to virtual device first, if not, go back to external
- *    device
+ *    Check and write to virtual device first, if not, go back to external device
  *
  *   Return: PCIBIOS_DEVICE: SUCCESS or DEVICE_NOT_FOUND on failure
  */
 static int bcmvpcie_hc_config_read(struct pci_bus *bus, unsigned int devfn,
 	int where, int size, u32 *val)
 {
-	struct pcie_hc_core *phc = pcie_hcd_get_hccore_from_bus(bus);
+	struct pcie_hc_core *phc = bus->sysdata;
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
-	struct bcmvpcie_vdev_cfg *pvcfg;
 	int slot = PCI_SLOT(devfn);
 	int ret = PCIBIOS_DEVICE_NOT_FOUND;
 	ulong addr = 0;
@@ -333,8 +276,7 @@ static int bcmvpcie_hc_config_read(struct pci_bus *bus, unsigned int devfn,
 
 	HCD_FN_ENT();
 
-	valid = bcmvpcie_hc_access_valid(phc_cb, bus->number, slot, PCI_FUNC(devfn),
-	    &devidx);
+	valid = bcmvpcie_hc_access_valid(phc_cb, bus->number, slot, PCI_FUNC(devfn), &devidx);
 	if (valid == FALSE) {
 	    HCD_INFO("%s: invalid access bus %d, slot %d, func %d where %d\r\n",
 	        __FUNCTION__, bus->number, slot, PCI_FUNC(devfn), where);
@@ -348,8 +290,7 @@ static int bcmvpcie_hc_config_read(struct pci_bus *bus, unsigned int devfn,
 	    goto done;
 	}
 
-	pvcfg = &phc_cb->dev[devidx].cfg;
-	addr =  (ulong)(pvcfg) + where;
+	addr =  (ulong)(&phc_cb->dev[devidx].cfg) + where;
 
 	if (size == 1)
 	    *((uint8 *)val) = *((uint8 *)(addr));
@@ -368,7 +309,7 @@ static int bcmvpcie_hc_config_read(struct pci_bus *bus, unsigned int devfn,
 	     */
 	    if ((*val == 0xffffffff) &&
 	        ((where >= PCI_BASE_ADDRESS_0) && (where <= PCI_BASE_ADDRESS_5))) {
-	        *val = ~(pvcfg->bar_size[(where - PCI_BASE_ADDRESS_0)/4]-1);
+	        *val = ~(phc_cb->dev[devidx].cfg.bar_size[(where - PCI_BASE_ADDRESS_0)/4]-1);
 	    } else if (where == PCI_ROM_ADDRESS) {
 	        *val = 0xffffffff;
 	    }
@@ -388,22 +329,21 @@ done:
  * Function bcmvpcie_hc_config_write (bus, devfn, where, size, val)
  *
  *   Parameters:
- *    bus   ... pointer to PCI bus data structure
- *    devfn ... PCI device, function mapping
+ *    bus   ... pointer to pci bus data structure
+ *    devfn ... pci device, function mapping
  *    where ... offset from the device base
  *    size  ... access size
  *    val   ... value to be written
  *
  *   Description:
- *    Check and write to virtual device first, if not, go back to external
- *    device
+ *    Check and write to virtual device first, if not, go back to external device
  *
  *   Return: PCIBIOS_DEVICE: SUCCESS or DEVICE_NOT_FOUND on failure
  */
 static int bcmvpcie_hc_config_write(struct pci_bus *bus, unsigned int devfn,
 	int where, int size, u32 val)
 {
-	struct pcie_hc_core *phc = pcie_hcd_get_hccore_from_bus(bus);
+	struct pcie_hc_core *phc = bus->sysdata;
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
 	int slot = PCI_SLOT(devfn);
 	int ret = PCIBIOS_DEVICE_NOT_FOUND;
@@ -413,8 +353,7 @@ static int bcmvpcie_hc_config_write(struct pci_bus *bus, unsigned int devfn,
 
 	HCD_FN_ENT();
 
-	valid = bcmvpcie_hc_access_valid(phc_cb, bus->number, slot, PCI_FUNC(devfn),
-	    &devidx);
+	valid = bcmvpcie_hc_access_valid(phc_cb, bus->number, slot, PCI_FUNC(devfn), &devidx);
 	if (valid == FALSE) {
 	    HCD_LOG("%s: invalid access bus %d, slot %d, func %d where %d\r\n",
 	        __FUNCTION__, bus->number, slot, PCI_FUNC(devfn), where);
@@ -455,18 +394,19 @@ done:
  * Function bcmvpcie_hc_map_irq (pcidev, slot, pin)
  *
  *   Parameters:
- *    pcidev ... pointer to PCI device data structure
- *    slot   ... PCI slot/device id
+ *    pcidev ... pointer to pci device data structure
+ *    slot   ... pci slot/device id
  *    pin    ... pin number (not used)
  *
  *   Description:
- *    Get the PCIe core irq number.
+ *    Get the pcie core irq number.
  *
- *   Return: PCIe core irq number
+ *   Return: pcie core irq number
  */
-int bcmvpcie_hc_map_irq(const struct pci_dev *pcidev, u8 slot, u8 pin)
+int bcmvpcie_hc_map_irq(const struct pci_dev *pcidev,
+	u8 slot, u8 pin)
 {
-	struct pcie_hc_core *phc = pcie_hcd_get_hccore_from_bus(pcidev->bus);
+	struct pcie_hc_core *phc = pcidev->bus->sysdata;
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
 	int idx;
 	int irq = -1;
@@ -478,7 +418,7 @@ int bcmvpcie_hc_map_irq(const struct pci_dev *pcidev, u8 slot, u8 pin)
 
 	for (idx = 0; idx < phc_cb->num_dev; idx++) {
 	    if (slot == phc_cb->dev[idx].cfg.slot) {
-	        irq = phc_cb->dev[idx].irq[PCIE_VDEV_IRQ_IDX_D11MAC];
+	        irq = phc_cb->dev[idx].irq;
 	        break;
 	    }
 	}
@@ -488,43 +428,36 @@ int bcmvpcie_hc_map_irq(const struct pci_dev *pcidev, u8 slot, u8 pin)
 }
 
 /*
- * Function bcmvpcie_hc_set_power(phc, devidx, up, type)
+ * Function bcmvpcie_hc_set_power(phc, devidx, up)
  *
  *   Parameters:
  *    phc    ... pointer to core control block
  *    devidx ... core device index
- *    up     ... flag to specify power up/down
- *    type   ... mask to specify EP and/or RC device type
+ *    up     ... flag to sepcify power up/down
  *
  *   Description:
  *    power up/down the core device
  *
  *   Return: 0 success, -ve on failure
  */
-int bcmvpcie_hc_set_power(struct pcie_hc_core *phc, unsigned int devidx,
-	bool up, int type)
+int bcmvpcie_hc_set_power(struct pcie_hc_core *phc, unsigned int devidx, bool up)
 {
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
 	int ret = 0;
 
 	HCD_FN_ENT();
 
-	if (type & HCD_DEV_RC) {
-	    if (phc_cb->dev[devidx].active == false)
-	        return 0;
-
-	    if (up == true) {
-	        ret = bcmvpcie_hc_pwrup_dev(phc, devidx);
-	        if (ret == 0)
-	            phc_cb->dev[devidx].enabled = true;
-	        else
-	            phc_cb->dev[devidx].enabled = false;
-	    } else {
-	        bcmvpcie_hc_pwrdn_dev(phc, devidx);
+	if (up == true) {
+	    ret = bcmvpcie_hc_pwrup_dev(phc, devidx);
+	    if (ret == 0)
+	        phc_cb->dev[devidx].enabled = true;
+	    else
 	        phc_cb->dev[devidx].enabled = false;
-	        /* Make resource not available */
-	        phc->res.owin[devidx].start = 0x0;
-	    }
+	} else {
+	    bcmvpcie_hc_pwrdn_dev(phc, devidx);
+	    phc_cb->dev[devidx].enabled = false;
+	    /* Make resource not available */
+	    phc->res.owin[devidx].start = 0x0;
 	}
 
 	HCD_FN_EXT();
@@ -532,194 +465,13 @@ int bcmvpcie_hc_set_power(struct pcie_hc_core *phc, unsigned int devidx,
 }
 
 /*
- * Function bcmvpcie_hc_parse_slot_dt (phc, np, np_slot)
- *
- *   Parameters:
- *    phc ... pointer to PCIe core HCD data structure
- *    np ... Pointer to vpcie core device tree node
- *    np_slot ... Pointer to vpcie slot device tree node
- *
- *   Description:
- *    Parse PCIe slot device tree entries. Currently supported resources
- *    - PCIe core base, memory window, PCI bus range
- *
- *   Return: 0 on success, -ve on failure
- */
-static int bcmvpcie_hc_parse_slot_dt(struct pcie_hc_core *phc,
-	struct device_node *np, struct device_node *np_slot)
-{
-	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
-	int devidx;
-	int slot;
-	int win = OWIN0;
-	struct resource      *owin;
-
-	struct resource base;
-	struct bcmvpcie_vdev *pvdev;
-	struct pcie_cfg_space_regs *regs;
-	u32 dt_val;
-	int err;
-
-	HCD_FN_ENT();
-
-	devidx = phc_cb->num_dev;
-
-	/* Update the WLAN device register base and size */
-	slot = 0;
-
-	err = of_property_read_u32(np_slot, "brcm,coreid", &dt_val);
-	if (err == 0) {
-	    HCD_INFO("Updating coreid from DT entry\n");
-	    slot = dt_val & 0xF;
-	} else {
-	    HCD_WARN("No DT entry for WiFi Coreid, skipping\n");
-	    return -EINVAL;
-	}
-
-	/* This slot status is disabled */
-	if (!of_device_is_available(np_slot)) {
-	    HCD_INFO("DT entry disabled for core [%d], skipping core\n", slot);
-	    return -EINVAL;
-	}
-
-	/* Virtual PCIe device id */
-	err = of_property_read_u32(np_slot, "brcm,devid", &dt_val);
-	if (err != 0) {
-	    HCD_WARN("No DT entry for devid, skipping core\n");
-	    return -EINVAL;
-	}
-
-	HCD_INFO("Updating devid from DT entry\n");
-
-	pvdev = &phc_cb->dev[devidx];
-	pvdev->cfg.slot = slot;
-	regs = &pvdev->cfg.regs;
-
-	dt_val &= 0xFFFF;
-	regs->device_vendor_id &= 0x0000FFFF;
-	regs->device_vendor_id |= (dt_val << 16);
-	regs->subsystem_id_vendor_id = regs->device_vendor_id;
-
-	/* WIFI core register base */
-	err = of_address_to_resource(np, 0, &base);
-	if (err != 0) {
-	    HCD_ERROR("No reg DT entry for core [%d] , skipping core\n", slot);
-	    return -EINVAL;
-	}
-
-	/* Store the base information device (for display only, not for mapping) */
-	memcpy(&phc->res.base, &base, sizeof(struct resource));
-	phc->res.base.flags = 0;
-
-	/* WIFI MLO core register base (optional) */
-	err = of_address_to_resource(np, 1, &pvdev->mlo_reg);
-	if (err == 0) {
-	    HCD_INFO("Using WIFI MLO register base for core [%d]\n", slot);
-	}
-
-	/* WIFI core interrupts */
-	{
-	    struct pcie_vdev_cap_vndr *vend_cap;
-	    int irq_idx;
-
-	    vend_cap = (struct pcie_vdev_cap_vndr*)(regs->vendor_specific);
-	    vend_cap->cap_id = PCI_CAP_ID_VNDR;
-	    vend_cap->version = 0x01; /* v0.1 */
-
-	    for (irq_idx = 0; irq_idx < PCIE_VDEV_IRQ_IDX_MAX; irq_idx++) {
-	        err = of_irq_get(np, irq_idx + devidx * PCIE_VDEV_IRQ_IDX_MAX);
-	        if (err > 0) {
-	            HCD_INFO("Updating irq_idx [%d] from DT entry\n", irq_idx);
-	            pvdev->irq[irq_idx] = err;
-	            vend_cap->wifi_irq[irq_idx] = err;
-	            if (irq_idx == PCIE_VDEV_IRQ_IDX_D11MAC) {
-	                regs->cfg3c.int_line = err;
-	            }
-	        } else {
-	            vend_cap->wifi_irq[irq_idx] = 0;
-	            HCD_INFO("No DT entry for core [%d] irq [%d], skip rest\n",
-	                devidx, irq_idx);
-	            break;
-	        }
-	    }
-	    vend_cap->length = 1 + irq_idx * sizeof(uint16);
-	}
-
-	pvdev->active = true;
-
-	pvdev->cfg.bar_size[0] = base.end - base.start + 1;
-	regs->bar_1 = base.start | PCI_BASE_ADDRESS_MEM_TYPE_64;
-
-	owin = &phc->res.owin[win];
-	if (pvdev->cfg.bar_size[0]) {
-	    owin->name = dev_name(&phc->pdev->dev);
-	    owin->start = regs->bar_1 & PCI_BASE_ADDRESS_MEM_MASK;
-	    owin->end = owin->start + pvdev->cfg.bar_size[0] - 1;
-	    owin->flags = IORESOURCE_MEM;
-	    win++;
-	}
-
-	if (pvdev->mlo_reg.start) {
-	    pvdev->cfg.bar_size[2] = pvdev->mlo_reg.end - pvdev->mlo_reg.start + 1;
-	    regs->bar_3 = pvdev->mlo_reg.start | PCI_BASE_ADDRESS_MEM_TYPE_64;
-	}
-
-	if (pvdev->cfg.bar_size[2]) {
-	    owin = &phc->res.owin[win];
-	    owin->name = dev_name(&phc->pdev->dev);
-	    owin->start = regs->bar_3 & PCI_BASE_ADDRESS_MEM_MASK;
-	    owin->end = owin->start + pvdev->cfg.bar_size[2] - 1;
-	    owin->flags = IORESOURCE_MEM;
-	    win++;
-	}
-
-	/* Virtual PCIe device revision id */
-	{
-	    err = of_property_read_u32(np_slot, "brcm,revid", &dt_val);
-	    if (err == 0) {
-	        HCD_INFO("Updating revid from DT entry\n");
-
-	        regs->rev_id_class_code &= 0xFFFFFF00;
-	        regs->rev_id_class_code |= (dt_val & 0xFF);
-	    } else {
-	        HCD_WARN("No DT entry for revid, using defaults\n");
-	    }
-	}
-
-
-	/* PCIe force power on setting */
-	{
-	    err = of_property_read_u32(np, "brcm,apon", &dt_val);
-	    if (err == 0) {
-	        HCD_INFO("Updating apon settings from DT entry\n");
-	        phc->cfg.apon = dt_val & 0xFF;
-	    } else {
-	        HCD_WARN("No DT entry for apon, using defaults\n");
-	    }
-	}
-
-	HCD_LOG("vcore [%d] found vdev [%d] \r\n", phc_cb->vid, devidx);
-
-	HCD_INFO("  device_vendor [0x%x] d11mac [%d] m2mdma [%d]\r\n",
-	        regs->device_vendor_id, pvdev->irq[PCIE_VDEV_IRQ_IDX_D11MAC],
-	        pvdev->irq[PCIE_VDEV_IRQ_IDX_M2MDMA]);
-
-	HCD_INFO("  owin: start [0x%llx] end [0x%llx] flags [0x%lx]\r\n",
-	        (u64)owin->start, (u64)owin->end, owin->flags);
-
-	HCD_FN_EXT();
-
-	return 0;
-}
-
-/*
  * Function bcmvpcie_hc_parse_dt (phc)
  *
  *   Parameters:
- *    phc ... pointer to PCIe core HCD data structure
+ *    phc ... pointer to pcie core hcd data structure
  *
  *   Description:
- *    Parse PCIe core HCD device tree entries. Currently supported resources
+ *    Parse pcie core hcd device tree entries. Currently supported resources
  *    - PCIe core base, memory window, PCI bus range
  *
  *   Return: 0 on success, -ve on failure
@@ -728,40 +480,67 @@ static int bcmvpcie_hc_parse_dt(struct pcie_hc_core *phc)
 {
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
 	struct device_node *np = NULL;
-	struct device_node *np_slot = NULL;
+	int devidx;
+	int win = OWIN0;
+	struct resource      *owin;
 
 	HCD_FN_ENT();
 
 	/* Initialize attributes from device tree if present */
 	np = phc->pdev->dev.of_node;
-	if (!np) {
-	    HCD_ERROR("[%d] DT node not available\n", phc->info.id);
+	if (np) {
+	    HCD_LOG("[%d] DT node available: %s\n", phc->info.id, np->full_name);
+
+	    /* Check if DT entry status is enabled or okay to load */
+	    if (!of_device_is_available(np)) {
+	        dev_err(&phc->pdev->dev, "DT status disabled\n");
 	        return -ENODEV;
-	}
-
-	HCD_LOG("[%d] DT node available: %s\n", phc->info.id, np->full_name);
-
-	/* Check if DT entry status is enabled or okay to load */
-	if (!of_device_is_available(np)) {
-	    dev_err(&phc->pdev->dev, "DT status disabled\n");
-	    return -ENODEV;
-	}
-
-	/* Check if parent node has the single device information */
-	phc_cb->num_dev = 0;
-	if (bcmvpcie_hc_parse_slot_dt(phc, np, np) == 0) {
-	    /* Parent node has single device */
-	    phc_cb->num_dev++;
-	} else {
-	    /* Go through each slot device tree nodes */
-	    for_each_child_of_node(np, np_slot) {
-	        bcmvpcie_hc_parse_slot_dt(phc, np, np_slot);
-	        phc_cb->num_dev++;
 	    }
-	}
 
-	if (phc_cb->num_dev) {
-	    phc->info.devs = phc_cb->num_dev;
+	    /* Update the WLAN device register base and size */
+	    for (devidx = 0; devidx < MAX_NUM_VDEV; devidx++) {
+	        struct resource base;
+	        struct bcmvpcie_vdev *pvdev = &phc_cb->dev[devidx];
+
+	        /* WIFI core register base */
+	        if (of_address_to_resource(np, devidx, &base))
+	            break;
+
+	        pvdev->cfg.bar_size[0] = base.end - base.start + 1;
+	        pvdev->cfg.regs.bar_1 = base.start | PCI_BASE_ADDRESS_MEM_TYPE_64;
+
+	        owin = &phc->res.owin[win];
+	        if (pvdev->cfg.bar_size[0]) {
+	            owin->name = dev_name(&phc->pdev->dev);
+	            owin->start = pvdev->cfg.regs.bar_1 & PCI_BASE_ADDRESS_MEM_MASK;
+	            owin->end = owin->start + pvdev->cfg.bar_size[0] - 1;
+	            owin->flags = IORESOURCE_MEM;
+		    win++;
+	        }
+
+	        {
+	            u8 dt_val;
+	            int err = 0;
+
+	            /* PCIe force power on setting */
+	            err = of_property_read_u8(np, "brcm,apon", &dt_val);
+	            if (err == 0) {
+	                phc->cfg.apon = dt_val;
+	            }
+	            if (err) {
+	                HCD_WARN("No DT entry for apon, using defaults\n");
+	            } else {
+	                HCD_INFO("Updating apon settings from DT entry\n");
+	            }
+	        }
+
+	        HCD_INFO("vcore [%d] vdev [%d] device_vendor [0x%x] int [%d]\r\n",
+	            phc_cb->vid, devidx, pvdev->cfg.regs.device_vendor_id, pvdev->irq);
+
+	        HCD_INFO("vcore [%d] vdev [%d] owin: start [0x%llx] end [0x%llx] flags [0x%lx]\r\n",
+	            phc_cb->vid, devidx, (u64)owin->start, (u64)owin->end,
+	            owin->flags);
+	    }
 	}
 
 	HCD_FN_EXT();
@@ -773,7 +552,7 @@ static int bcmvpcie_hc_parse_dt(struct pcie_hc_core *phc)
  * Function bcmvpcie_hc_core_config (phc)
  *
  *   Parameters:
- *    phc ... pointer to PCIe core HC data structure
+ *    phc ... pointer to pcie core hc data structure
  *
  *   Description:
  *    Dummy
@@ -783,50 +562,25 @@ static int bcmvpcie_hc_parse_dt(struct pcie_hc_core *phc)
 static int bcmvpcie_hc_core_config(struct pcie_hc_core *phc)
 {
 	struct bcmvpcie_hc_cb *phc_cb = (struct bcmvpcie_hc_cb*)(phc->phc_cb);
-	struct bcmvpcie_vdev *pvdev = NULL;
-	int devidx;
-
 	HCD_FN_ENT();
-
-	for (devidx = 0; devidx < MAX_NUM_VDEV; devidx++) {
-	    pvdev = &phc_cb->dev[devidx];
-
-	    if ((pvdev->mlo_reg.start != 0) && (phc->info.ctmr != NULL) &&
-	        (phc->cfg.ptm_disable == 0)) {
-	        void __iomem *mlo_base;
-
-	        /* Get access to registers */
-	        mlo_base = ioremap(pvdev->mlo_reg.start, pvdev->cfg.bar_size[2]);
-	        if (IS_ERR(mlo_base)) {
-	            HCD_ERROR("Core [%d] Vcore [%d] get mlo base failure\n",
-	                phc->info.id, phc_cb->vid);
-	            HCD_FN_RET_VAL(PTR_ERR(mlo_base));
-	        }
-
-	        /* Synchronize satellite timer counters */
-	        pcie_hcd_sync_stmr(phc->pdrv, (mlo_base+MLO_SAT_TIMER_REGS_OFFSET));
-
-	        /* Release resources, no longer used by vpcie */
-	        iounmap(mlo_base);
-	    }
-	}
 
 	HCD_LOG("[%d] vcore [%d] initialized with [%d] device%s\r\n",
 	    phc->info.id, phc_cb->vid, phc_cb->num_dev,
 	    (phc_cb->num_dev > 1) ? "s" : "");
 
-	HCD_FN_RET_VAL(0);
+	HCD_FN_EXT();
+
+	return 0;
 }
 
 /*
  * Function bcmvpcie_hc_init_dev (phc)
  *
  *   Parameters:
- *    phc ... pointer to PCIe core HCD data structure
+ *    phc ... pointer to pcie core hcd data structure
  *
  *   Description:
- *    Initialize the HCD resource entries to default values. Currently supported
- *    resources
+ *    Initialize the HCD resource entries to default values. Currently supported resources
  *    - PCIe virtual core base as memory window, PCI bus range
  *
  *   Return: 0 on success, -ve on failure
@@ -847,43 +601,77 @@ static int bcmvpcie_hc_init_dev(struct pcie_hc_core *phc)
 	vid = phc_cb->vid;
 
 	/* Get the virtual device configuration. Hierarchy
-	 * - nvram full configuration (TODO: pcie_vdev%d_cfg_path)
+	 * - nvram full configruation (TODO: pcie_vdev%d_cfg_path)
+	 * - built-in chip sepcific configuration
 	 * - Default built-in configuration
 	 * - nvram specific configuration parameters
-	 * - Device Tree
 	 */
-	/* Copy Default built-in configuration */
-	pvcfg = (struct bcmvpcie_vdev_cfg*)pcie_wifidefdev_cfg;
+	if (vid < NUM_PCIE_VDEV_CFG) {
+	     /* copy built-in chip sepcific configuration */
+	    pvcfg = pcie_vdev_cfg_list[vid].pcfg;
+	    phc_cb->num_dev = pcie_vdev_cfg_list[vid].size;
+	} else {
+	    /* Chip specific info not available, Copy Default built-in configuration */
+	    HCD_ERROR("vcore [%d] default configuration not available\r\n", vid);
+	    pvcfg = (struct bcmvpcie_vdev_cfg*)pcie_wifidefdev_cfg;
+	    phc_cb->num_dev = sizeof(pcie_wifidefdev_cfg)/sizeof(struct bcmvpcie_vdev_cfg);
+	}
+
+	HCD_INFO("vcore [%d] found with [%d] device(s)\r\n", vid, phc_cb->num_dev);
 
 	bus_range.start = 0xFF;
 	bus_range.end = 0;
-	phc->cfg.apon = 0x00;
 
-	for (devidx = 0; devidx < MAX_NUM_VDEV; devidx++) {
+	for (devidx = 0; devidx < phc_cb->num_dev; devidx++) {
 	    pvdev = &phc_cb->dev[devidx];
 
+	    HCD_INFO("vcore [%d] vdev [%d] pvdev [0x%px] pvcfg [0x%px]\r\n",
+	        vid, devidx, pvdev, pvcfg);
 
 	    if (pvcfg) {
 	        memcpy(&pvdev->cfg, pvcfg, sizeof(struct bcmvpcie_vdev_cfg));
 	        pvcfg++;
 	    }
-	    pvdev->active = false;
-	    phc->cfg.apon |= (HCD_APON_OFF << (devidx * HCD_APON_SHIFT));
 
+	    /* If bar0 is not specified, fill with default */
+	    if (pvdev->cfg.bar_size[0] == 0) {
+	        switch (devidx) {
+	            case 0:
+	                pvdev->cfg.bar_size[0] = WLAN0_SIZE;
+	                pvdev->cfg.regs.bar_1 = WLAN0_PHYS_BASE | PCI_BASE_ADDRESS_MEM_TYPE_64;
+	            break;
 
-	    /* Initialize device id and revision from SoC */
-	    {
-	        uint32 dev_vend = PCI_VENDOR_ID_BROADCOM;
-	        uint32 class_rev = (PCI_CLASS_NETWORK_OTHER << 16);
+#if defined(WLAN1_PHYS_BASE)
+	            case 1:
+	                pvdev->cfg.bar_size[0] = WLAN1_SIZE;
+	                pvdev->cfg.regs.bar_1 = WLAN1_PHYS_BASE | PCI_BASE_ADDRESS_MEM_TYPE_64;
+	            break;
+#endif /* WLAN1_PHYS_BASE */
 
-	        /* ChipId as device Id, vendor Broadcom */
-	        dev_vend |= ((bcmvpcie_get_chip_id() & 0xFFFF) << 16);
-	        pvdev->cfg.regs.device_vendor_id = dev_vend;
-	        pvdev->cfg.regs.subsystem_id_vendor_id = dev_vend;
+	            default:
+	                HCD_ERROR("vcore [%d] vdev [%d] not supported\n", vid, devidx);
+	                return -ENODEV;
+	        }
+	    }
 
-	        /* Chip revision as device revision, class network */
-	        class_rev |= (UtilGetChipRev() & 0xFF);
-	        pvdev->cfg.regs.rev_id_class_code = class_rev;
+	    /* If interrupt is not specified, fill with default */
+	    if (pvdev->cfg.regs.cfg3c.int_line == 0) {
+	        switch (devidx) {
+	            case 0:
+	                pvdev->cfg.regs.cfg3c.int_line = INTERRUPT_ID_WLAN0_D11MAC;
+	            break;
+
+#if defined(WLAN1_PHYS_BASE)
+	            case 1:
+	                pvdev->cfg.regs.cfg3c.int_line = INTERRUPT_ID_WLAN1_D11MAC;
+	            break;
+#endif /* WLAN1_PHYS_BASE */
+
+	            default:
+	                HCD_ERROR("vcore [%d] vdev [%d] not supported\n",
+	                    vid, devidx);
+	                return -ENODEV;
+	        }
 	    }
 
 	    /* TODO: Add nvram control for
@@ -906,7 +694,7 @@ static int bcmvpcie_hc_init_dev(struct pcie_hc_core *phc)
 	    }
 
 	    /* PCI_INTERRUPT_PIN */
-	    pvdev->irq[PCIE_VDEV_IRQ_IDX_D11MAC] = pvdev->cfg.regs.cfg3c.int_line;
+	    pvdev->irq = pvdev->cfg.regs.cfg3c.int_line;
 
 	    if (pvdev->cfg.bus > bus_range.end) {
 	        bus_range.end = pvdev->cfg.bus;
@@ -915,21 +703,19 @@ static int bcmvpcie_hc_init_dev(struct pcie_hc_core *phc)
 	        bus_range.start = pvdev->cfg.bus;
 	    }
 
-	    if (pvdev->cfg.bar_size[0]) {
-	        HCD_INFO("vcore [%d] vdev [%d] pvdev [0x%px] pvcfg [0x%px]\r\n",
-	            vid, devidx, pvdev, pvcfg);
+	    HCD_INFO("vcore [%d] vdev [%d] device_vendor [0x%x] int [%d]\r\n",
+	        vid, devidx, pvdev->cfg.regs.device_vendor_id, pvdev->irq);
 
-	        HCD_INFO("  device_vendor [0x%x] int [%d]\r\n",
-	            pvdev->cfg.regs.device_vendor_id,
-	            pvdev->irq[PCIE_VDEV_IRQ_IDX_D11MAC]);
-
-	        HCD_INFO("owin: start [0x%llx] end [0x%llx] flags [0x%lx]\r\n",
-	            (u64)owin->start, (u64)owin->end, owin->flags);
-	    }
+	    HCD_INFO("vcore [%d] vdev [%d] owin: start [0x%llx] end [0x%llx] flags [0x%lx]\r\n",
+	        vid, devidx, (u64)owin->start, (u64)owin->end,
+	        owin->flags);
 	}
 
-	phc->res.bus_range.start = bus_range.start;
-	phc->res.bus_range.end = bus_range.end;
+	if (phc_cb->num_dev) {
+	    phc->info.devs = phc_cb->num_dev;
+	    phc->res.bus_range.start = bus_range.start;
+	    phc->res.bus_range.end = bus_range.end;
+	}
 
 	HCD_FN_EXT();
 
@@ -940,10 +726,10 @@ static int bcmvpcie_hc_init_dev(struct pcie_hc_core *phc)
  * Function bcmvpcie_hc_probe (phc)
  *
  *   Parameters:
- *    phc ... pointer to PCIe core data structure
+ *    phc ... pointer to pcie core data structure
  *
  *   Description:
- *    PCIe HC driver probe. Called for each instance of the PCIe core.
+ *    PCIe hc driver probe. Called for each instance of the PCIe core.
  *    Allocate control block and initialize the default resources
  *
  *   Return: 0 on success, -ve on failure
@@ -969,15 +755,13 @@ int bcmvpcie_hc_probe(struct pcie_hc_core *phc)
 	/* Allocate HC control block */
 	phc_cb = (struct bcmvpcie_hc_cb*) kzalloc(sizeof(*phc_cb), GFP_KERNEL);
 	if (!phc_cb) {
-	    HCD_ERROR("[%d] vcore [%d] Unable to allocate memory for CB\r\n",
-	        phc->info.id, vid);
+	    HCD_ERROR("[%d] vcore [%d] Unable to allocate memory for CB\r\n", phc->info.id, vid);
 	    err =  -ENOMEM;
 	    goto done;
 	}
-	HCD_INFO("[%d] vcore [%d] Allocated [0x%px] HC CB\r\n", phc->info.id, vid,
-	    phc_cb);
+	HCD_INFO("[%d] vcore [%d] Allocated [0x%px] hc CB\r\n", phc->info.id, vid, phc_cb);
 
-	/* Initialize HC elements */
+	/* Initialize hc elements */
 	phc->phc_cb = (void*)phc_cb;
 	phc->cfg.core_rev_offset = BCMVPCIE_HC_REV_OFFSET;
 	phc->cfg.core_rev_mask = BCMVPCIE_HC_REV_MASK;
@@ -1013,10 +797,10 @@ done:
  * Function bcmvpcie_hc_remove (phc)
  *
  *   Parameters:
- *    phc ... pointer to PCIe core HC data structure
+ *    phc ... pointer to pcie core hc data structure
  *
  *   Description:
- *    PCIe HC driver remove - Free the allocated resources
+ *    PCIe hc driver remove - Free the allocated resources
  *
  *   Return: 0 on success, -ve on failure
  */
@@ -1043,10 +827,10 @@ static void bcmvpcie_hc_remove(struct pcie_hc_core *phc)
  * Function pcie_vhc_plt_init (hc_cfg)
  *
  *   Parameters:
- *    hc_cfg ... pointer to PCIe host controller configuration data structure
+ *    hc_cfg ... pointer to pcie host controller configuration data structure
  *
  *   Description:
- *    fill the HC configuration
+ *    fill the hc configuration
  *
  *   Return: 0 on success, -ve on failure
  */
@@ -1084,7 +868,6 @@ int pcie_vhc_plt_init(struct pcie_hc_plt_cfg *hc_cfg)
 	hc_cfg->read_reg = bcmvpcie_hc_read;
 	hc_cfg->write_reg = bcmvpcie_hc_write;
 	hc_cfg->config_core = bcmvpcie_hc_core_config;
-	hc_cfg->unconfig_core = NULL;
 	hc_cfg->set_power = bcmvpcie_hc_set_power;
 
 	hc_cfg->reset_core = NULL;

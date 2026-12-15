@@ -45,8 +45,8 @@
 #define BCA_EXTINTR_SHARE_MASK              (0x1 << BCA_EXTINTR_SHARE_SHIFT)
 #define BCA_EXTINTR_NOT_SHARED              (0x0 << BCA_EXTINTR_SHARE_SHIFT)
 #define BCA_EXTINTR_SHARED                  (0x1 << BCA_EXTINTR_SHARE_SHIFT)
-#define BCA_EXTINTR_SHARE_GPIO_SHIFT        5
-#define BCA_EXTINTR_SHARE_GPIO_MASK         (0x1 << BCA_EXTINTR_SHARE_GPIO_SHIFT)
-#define BCA_EXTINTR_SHARED_GPIO             (0x1 << BCA_EXTINTR_SHARE_GPIO_SHIFT)
+
+#define BCA_GPIO_ACTIVE_HIGH                (0x0 << 1)
+#define BCA_GPIO_ACTIVE_LOW                 (0x1 << 1)
 
 #endif

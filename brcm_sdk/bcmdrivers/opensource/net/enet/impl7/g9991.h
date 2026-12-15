@@ -42,5 +42,7 @@ extern sw_ops_t port_g9991_sw;
 extern port_ops_t port_g9991_port;
 extern port_ops_t port_g9991_es_port;
 
+rdpa_if get_first_high_priority_sid_from_sw(enetx_port_t *sw);
+
 #endif
 

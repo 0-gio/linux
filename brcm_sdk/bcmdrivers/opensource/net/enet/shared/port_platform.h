@@ -36,15 +36,14 @@
 #define _PORT_PLATFORM_H_
 
 #define MAX_SWITCHES               2
-
 #if defined(CONFIG_BCM96858) || defined(_BCM96858_) || \
     defined(CONFIG_BCM96856) || defined(_BCM96856_) || \
+    defined(CONFIG_BCM96846) || defined(_BCM96846_) || \
+    defined(CONFIG_BCM96878) || defined(_BCM96878_) || \
     defined(CONFIG_BCM96855) || defined(_BCM96855_)
 #define MAX_SWITCH_PORTS             9
 #elif defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)
 #define MAX_SWITCH_PORTS            12
-#elif defined(CONFIG_BCM96888)
-#define MAX_SWITCH_PORTS            16
 #else
 #define MAX_SWITCH_PORTS             8
 #endif

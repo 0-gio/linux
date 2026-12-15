@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-2.0
 #
 # For a description of the syntax of this configuration file,
-# see Documentation/kbuild/kconfig-language.rst.
+# see Documentation/kbuild/kconfig-language.txt.
 #
 mainmenu "Linux/$(ARCH) $(KERNELVERSION) Kernel Configuration"
+
+comment "Compiler: $(CC_VERSION_TEXT)"
 
 source "scripts/Kconfig.include"
 
@@ -29,10 +31,15 @@ source "lib/Kconfig"
 
 source "lib/Kconfig.debug"
 
-source "Documentation/Kconfig"
-
-# ANDROID: Set KCONFIG_EXT_PREFIX to decend into an external project.
-source "$(KCONFIG_EXT_PREFIX)Kconfig.ext"
-
 #IGNORE_BCM_KF_EXCEPTION
-source "Kconfig.bcmconfig"
+
+menu "Broadcom Specific Configurations"
+
+source "Kconfig.bcm_kf"
+source "Kconfig.bcm"
+
+endmenu
+
+config BCM_IN_KERNEL
+	bool
+	default y

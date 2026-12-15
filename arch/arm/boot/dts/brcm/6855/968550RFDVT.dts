@@ -6,8 +6,7 @@
 					BP_DDR_TOTAL_SIZE_1024MB  | \
 					BP_DDR_DEVICE_WIDTH_16    | \
 					BP_DDR_TOTAL_WIDTH_32BIT  | \
-					BP_DDR_SSC_CONFIG_1       | \
-					BP_DDR_CONFIG_DEBUG)>;
+					BP_DDR_SSC_CONFIG_1)>;
 	};
 };
 
@@ -17,7 +16,7 @@
       buttons {
         compatible = "brcm,buttons";
         reset_button {
-            ext_irq = <&bca_extintr 14 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 14 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             press {
                 print = "Button Press -- Hold for 5s to do restore to default";
      };
@@ -29,7 +28,7 @@
             };
         };
         ses_button {
-            ext_irq = <&bca_extintr 26 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+            ext_irq = <&bca_extintr 26 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
             release {
                 ses_short_period = <0>;
                 ses_long_period = <3>;
@@ -49,7 +48,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             tx-polarity-invert;
     };
@@ -127,19 +126,21 @@
         pinctrl-0 = <&per_mdc_pin_68 &per_mdio_pin_69>;
 
         ports {
-                port_gphy0 {
+                port0@0 {
+                        label = "eth0";
+                        oam-idx = <0>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
+                        label = "eth1";
+                        oam-idx = <1>;
                         status = "okay";
                 };
 
-                port_sgmii {
-                        status = "okay";
-                };
-
-                port_wan {
+                port5@5 {
+                        label = "eth2";
+                        oam-idx = <2>;
                         status = "okay";
                 };
         };
@@ -151,7 +152,3 @@
     status = "okay";
 };
 #endif // defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
-
-&phy_wan_serdes {
-    status = "okay";
-};

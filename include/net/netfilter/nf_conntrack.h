@@ -13,35 +13,28 @@
 #ifndef _NF_CONNTRACK_H
 #define _NF_CONNTRACK_H
 
+#include <linux/netfilter/nf_conntrack_common.h>
+
 #include <linux/bitops.h>
 #include <linux/compiler.h>
-#include <linux/android_vendor.h>
-#include <linux/android_kabi.h>
+#include <linux/atomic.h>
 
-#include <linux/netfilter/nf_conntrack_common.h>
 #include <linux/netfilter/nf_conntrack_tcp.h>
 #include <linux/netfilter/nf_conntrack_dccp.h>
 #include <linux/netfilter/nf_conntrack_sctp.h>
 #include <linux/netfilter/nf_conntrack_proto_gre.h>
-
-#if defined(CONFIG_BCM_KF_PROTO_IPSEC) && IS_ENABLED(CONFIG_NF_CONNTRACK_IPSEC)
+#if defined(CONFIG_BCM_KF_PROTO_IPSEC) && \
+	(defined(CONFIG_NF_CONNTRACK_IPSEC) || defined(CONFIG_NF_CONNTRACK_IPSEC_MODULE))
 #include <linux/netfilter/nf_conntrack_ipsec.h>
-#endif
-#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
 #include <linux/netfilter/nf_conntrack_proto_esp.h>
 #endif
-
+#include <net/netfilter/ipv6/nf_conntrack_icmpv6.h>
 
 #include <net/netfilter/nf_conntrack_tuple.h>
-
 
 #if defined(CONFIG_BCM_KF_NETFILTER)
 #include <linux/bcm_nfconn_ext.h>
 #endif
-
-struct nf_ct_udp {
-	unsigned long	stream_ts;
-};
 
 /* per conntrack: protocol private data */
 union nf_conntrack_proto {
@@ -49,9 +42,9 @@ union nf_conntrack_proto {
 	struct nf_ct_dccp dccp;
 	struct ip_ct_sctp sctp;
 	struct ip_ct_tcp tcp;
-	struct nf_ct_udp udp;
 	struct nf_ct_gre gre;
-#if defined(CONFIG_BCM_KF_PROTO_ESP) && IS_ENABLED(CONFIG_NF_CT_PROTO_ESP)
+#if defined(CONFIG_BCM_KF_PROTO_ESP) && \
+	(defined(CONFIG_NF_CT_PROTO_ESP) || defined(CONFIG_NF_CT_PROTO_ESP_MODULE))
 	struct nf_ct_esp esp;
 #endif
 	unsigned int tmpl_padto;
@@ -62,23 +55,8 @@ union nf_conntrack_expect_proto {
 };
 
 struct nf_conntrack_net {
-	/* only used when new connection is allocated: */
-	atomic_t count;
-	unsigned int expect_count;
-	u8 sysctl_auto_assign_helper;
-	bool auto_assign_helper_warned;
-
-	/* only used from work queues, configuration plane, and so on: */
 	unsigned int users4;
 	unsigned int users6;
-	unsigned int users_bridge;
-#ifdef CONFIG_SYSCTL
-	struct ctl_table_header	*sysctl_header;
-#endif
-#ifdef CONFIG_NF_CONNTRACK_EVENTS
-	struct delayed_work ecache_dwork;
-	struct netns_ct *ct_net;
-#endif
 };
 
 #include <linux/types.h>
@@ -94,15 +72,16 @@ struct nf_conn {
 	 * Hint, SKB address this struct and refcnt via skb->_nfct and
 	 * helpers nf_conntrack_get() and nf_conntrack_put().
 	 * Helper nf_ct_put() equals nf_conntrack_put() by dec refcnt,
-	 * except that the latter uses internal indirection and does not
-	 * result in a conntrack module dependency.
 	 * beware nf_ct_get() is different and don't inc refcnt.
 	 */
 	struct nf_conntrack ct_general;
 
 	spinlock_t	lock;
-	/* jiffies32 when this ct is considered dead */
-	u32 timeout;
+	u16		cpu;
+
+#if defined(CONFIG_BCM_KF_NETFILTER)
+	struct bcm_nf_conn_ext bcm_ext;
+#endif
 
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	struct nf_conntrack_zone zone;
@@ -114,13 +93,10 @@ struct nf_conn {
 	/* Have we seen traffic both ways yet? (bitset) */
 	unsigned long status;
 
-	u16		cpu;
+	/* jiffies32 when this ct is considered dead */
+	u32 timeout;
 
-#if defined(CONFIG_BCM_KF_NETFILTER)
-	struct bcm_nf_conn_ext bcm_ext;
-#endif
 	possible_net_t ct_net;
-
 
 #if IS_ENABLED(CONFIG_NF_NAT)
 	struct hlist_node	nat_bysource;
@@ -144,17 +120,7 @@ struct nf_conn {
 
 	/* Storage reserved for other modules, must be the last member */
 	union nf_conntrack_proto proto;
-
-	ANDROID_OEM_DATA(1);
-	ANDROID_KABI_RESERVE(1);
-	ANDROID_KABI_RESERVE(2);
 };
-
-static inline struct nf_conn *
-nf_ct_to_nf_conn(const struct nf_conntrack *nfct)
-{
-	return container_of(nfct, struct nf_conn, ct_general);
-}
 
 static inline struct nf_conn *
 nf_ct_tuplehash_to_ctrack(const struct nf_conntrack_tuple_hash *hash)
@@ -194,25 +160,23 @@ void nf_conntrack_alter_reply(struct nf_conn *ct,
 int nf_conntrack_tuple_taken(const struct nf_conntrack_tuple *tuple,
 			     const struct nf_conn *ignored_conntrack);
 
+#define NFCT_INFOMASK	7UL
+#define NFCT_PTRMASK	~(NFCT_INFOMASK)
+
 /* Return conntrack_info and tuple hash for given skb. */
 static inline struct nf_conn *
 nf_ct_get(const struct sk_buff *skb, enum ip_conntrack_info *ctinfo)
 {
-	unsigned long nfct = skb_get_nfct(skb);
+	*ctinfo = skb->_nfct & NFCT_INFOMASK;
 
-	*ctinfo = nfct & NFCT_INFOMASK;
-	return (struct nf_conn *)(nfct & NFCT_PTRMASK);
+	return (struct nf_conn *)(skb->_nfct & NFCT_PTRMASK);
 }
-
-void nf_ct_destroy(struct nf_conntrack *nfct);
-
-void nf_conntrack_tcp_set_closing(struct nf_conn *ct);
 
 /* decrement reference count on a conntrack */
 static inline void nf_ct_put(struct nf_conn *ct)
 {
-	if (ct && refcount_dec_and_test(&ct->ct_general.use))
-		nf_ct_destroy(&ct->ct_general);
+	WARN_ON(!ct);
+	nf_conntrack_put(&ct->ct_general);
 }
 
 /* Protocol module loading */
@@ -235,26 +199,28 @@ bool nf_ct_delete(struct nf_conn *ct, u32 pid, int report);
 bool nf_ct_get_tuplepr(const struct sk_buff *skb, unsigned int nhoff,
 		       u_int16_t l3num, struct net *net,
 		       struct nf_conntrack_tuple *tuple);
+bool nf_ct_invert_tuplepr(struct nf_conntrack_tuple *inverse,
+			  const struct nf_conntrack_tuple *orig);
 
 void __nf_ct_refresh_acct(struct nf_conn *ct, enum ip_conntrack_info ctinfo,
 			  const struct sk_buff *skb,
-			  u32 extra_jiffies, bool do_acct);
+			  unsigned long extra_jiffies, int do_acct);
 
 /* Refresh conntrack for this many jiffies and do accounting */
 static inline void nf_ct_refresh_acct(struct nf_conn *ct,
 				      enum ip_conntrack_info ctinfo,
 				      const struct sk_buff *skb,
-				      u32 extra_jiffies)
+				      unsigned long extra_jiffies)
 {
-	__nf_ct_refresh_acct(ct, ctinfo, skb, extra_jiffies, true);
+	__nf_ct_refresh_acct(ct, ctinfo, skb, extra_jiffies, 1);
 }
 
 /* Refresh conntrack for this many jiffies */
 static inline void nf_ct_refresh(struct nf_conn *ct,
 				 const struct sk_buff *skb,
-				 u32 extra_jiffies)
+				 unsigned long extra_jiffies)
 {
-	__nf_ct_refresh_acct(ct, 0, skb, extra_jiffies, false);
+	__nf_ct_refresh_acct(ct, 0, skb, extra_jiffies, 0);
 }
 
 /* kill conntrack and do accounting */
@@ -313,10 +279,10 @@ static inline bool nf_is_loopback_packet(const struct sk_buff *skb)
 #define nfct_time_stamp ((u32)(jiffies))
 
 #if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-extern bool bcm_nf_blog_ct_is_expired(const struct nf_conn *ct);
+extern bool bcm_nf_blog_ct_is_expired(struct nf_conn *ct);
 
 /* jiffies until ct expires, 0 if already expired */
-static inline unsigned long nf_ct_expires(const struct nf_conn *ct)
+static inline unsigned long nf_ct_expires(struct nf_conn *ct)
 {
 	s32 timeout = ct->timeout - nfct_time_stamp;
 
@@ -349,14 +315,13 @@ static inline bool nf_ct_should_gc(struct nf_conn *ct)
 /* jiffies until ct expires, 0 if already expired */
 static inline unsigned long nf_ct_expires(const struct nf_conn *ct)
 {
-	s32 timeout = READ_ONCE(ct->timeout) - nfct_time_stamp;
+	s32 timeout = ct->timeout - nfct_time_stamp;
 
 	return timeout > 0 ? timeout : 0;
 }
-
 static inline bool nf_ct_is_expired(const struct nf_conn *ct)
 {
-	return (__s32)(READ_ONCE(ct->timeout) - nfct_time_stamp) <= 0;
+	return (__s32)(ct->timeout - nfct_time_stamp) <= 0;
 }
 
 /* use after obtaining a reference count */
@@ -364,23 +329,6 @@ static inline bool nf_ct_should_gc(const struct nf_conn *ct)
 {
 	return nf_ct_is_expired(ct) && nf_ct_is_confirmed(ct) &&
 	       !nf_ct_is_dying(ct);
-}
-#endif // defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
-
-#define	NF_CT_DAY	(86400 * HZ)
-
-/* Set an arbitrary timeout large enough not to ever expire, this save
- * us a check for the IPS_OFFLOAD_BIT from the packet path via
- * nf_ct_is_expired().
- */
-#if defined(CONFIG_BCM_KF_NF_REGARDLESS_DROP)
-void nf_ct_offload_timeout(struct nf_conn *ct);
-// move definition to nf_conntrack_core.c
-#else
-static inline void nf_ct_offload_timeout(struct nf_conn *ct)
-{
-	if (nf_ct_expires(ct) < NF_CT_DAY / 2)
-		WRITE_ONCE(ct->timeout, nfct_time_stamp + NF_CT_DAY);
 }
 #endif
 
@@ -391,7 +339,7 @@ int nf_conntrack_hash_resize(unsigned int hashsize);
 
 extern struct hlist_nulls_head *nf_conntrack_hash;
 extern unsigned int nf_conntrack_htable_size;
-extern seqcount_spinlock_t nf_conntrack_generation;
+extern seqcount_t nf_conntrack_generation;
 extern unsigned int nf_conntrack_max;
 
 /* must be called with rcu read lock held */
@@ -417,19 +365,11 @@ struct nf_conn *nf_ct_tmpl_alloc(struct net *net,
 void nf_ct_tmpl_free(struct nf_conn *tmpl);
 
 u32 nf_ct_get_id(const struct nf_conn *ct);
-u32 nf_conntrack_count(const struct net *net);
 
 static inline void
 nf_ct_set(struct sk_buff *skb, struct nf_conn *ct, enum ip_conntrack_info info)
 {
-	skb_set_nfct(skb, (unsigned long)ct | info);
-}
-
-extern unsigned int nf_conntrack_net_id;
-
-static inline struct nf_conntrack_net *nf_ct_pernet(const struct net *net)
-{
-	return net_generic(net, nf_conntrack_net_id);
+	skb->_nfct = (unsigned long)ct | info;
 }
 
 #define NF_CT_STAT_INC(net, count)	  __this_cpu_inc((net)->ct.stat->count)

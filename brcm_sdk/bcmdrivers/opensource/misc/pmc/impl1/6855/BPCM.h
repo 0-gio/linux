@@ -887,10 +887,10 @@ typedef struct {
 	APVTMON_CONTROL_REG control;	// offset 0x40, PMB reg index 16
 	APVTMON_CONFIG_STATUS_REG config;	// offset 0x44, PMB reg index 17
 	APVTMON_DATA_REG adc_data;	// offset 0x48, PMB reg index 18
-    APVTMON_AVS_LOCK_REG avs_lock;           // offset 0x4c, PMB reg index 19
+	APVTMON_AVS_LOCK_REG avs_lock;           // offset 0x4c, PMB reg index 19
 	APVTMON_ACQ_CONFIG_REG accum_config;	// offset 0x50, PMB reg index 20
 	APVTMON_TEMP_WARN_RESET_REG warn_rst;	// offset 0x54, PMB reg index 21
-    APVTMON_AVS_THESHOLD_REG avs_threshold; // offset 0x58, PMB reg index 22
+	APVTMON_AVS_THESHOLD_REG avs_threshold; // offset 0x58, PMB reg index 22
 	uint32_t reserved3;	// offset 0x5c, PMB reg index 23
 	APVTMON_ACCUM_REG acq_accum_regs[8];	// offset 0x60, PMB reg index 24-31
 	ROSC_CTRL_STS_REG rosc_ctrl_sts;	// offset 0x80, PMB reg index 32

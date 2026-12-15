@@ -35,12 +35,8 @@
 #ifndef _PORT_H_
 #define _PORT_H_
 
-#include <linux/version.h>
 #include <linux/netdevice.h>
-#if defined(CONFIG_BCM_KF_NBUFF)
 #include <linux/nbuff.h>
-#endif
-#include <net/flow_offload.h>
 #include <phy_drv.h>
 #include <phy_drv_crossbar.h>
 #include <mac_drv.h>
@@ -48,21 +44,10 @@
 #include "enet_dbg.h"
 #include "port_types.h"
 #include "bcm_bca_leds.h"
-#include "bcmtypes.h"
-
-#if defined(CONFIG_BCM_MACSEC)  
-#include "bcm_macsec.h"
-#endif
 
 #if defined(CONFIG_NET_SWITCHDEV)
 #include <net/switchdev.h>
 #endif
-
-#if !defined(DSL_DEVICES)
-#define ENET_DELAYED_INIT
-#endif
-
-struct tc_mqprio_qopt_offload;
 
 typedef enum
 {
@@ -150,9 +135,6 @@ typedef struct
     unsigned long rx_dropped_blog_drop;
     unsigned long rx_dropped_no_rxdev;
     unsigned long rx_dropped_no_srcport;
-#ifdef CONFIG_BCM_XDP
-    unsigned long rx_dropped_xdp;
-#endif
 
     unsigned long rx_packets_blog_done;
     unsigned long rx_packets_netif_receive_skb;
@@ -195,25 +177,15 @@ typedef struct
 typedef struct port_info_t
 {
     int port;
-    uint32_t is_management      :1;
-    uint32_t is_attached        :1;
-    uint32_t is_detect          :1;
-    uint32_t is_gpon            :1;
-    uint32_t is_epon            :1;
-    uint32_t is_epon_ae         :1;
-    uint32_t is_undef           :1;
-    uint32_t is_wan             :1;
-    uint32_t is_wanconf_ae      :1;
-    uint32_t is_wanconf_mux_ae  :1;
-    uint32_t is_wanconf_mux_pon :1;
-    uint32_t swtag_use_pvid     :1;
-    uint32_t wan_use_8txq       :1;  // Archer based only
-    uint32_t reserved           :19;
-    int is_macsec;
-    int port_group;
+    int is_management;
+    int is_attached;
+    int is_detect;
+    int is_gpon;
+    int is_epon;
+    int is_epon_ae;
+    int is_undef;
+    int is_wan;
 } port_info_t;
-
-#define EXT_SW_VLAN_TAG_PREFIX  1000
 
 typedef struct enetx_port_t
 {
@@ -227,11 +199,9 @@ typedef struct enetx_port_t
     char name[IFNAMSIZ];
     /* Set by port_init() function */
     int is_init;
-    /* Set by port_open() or port_stop() function */
-    int is_open;
 
-    /* Name for debug */
-    char obj_name[OBJIFNAMSIZ];
+    /* TODO: for debug, can be removed later */
+    char obj_name[IFNAMSIZ];
 
     struct net_device *dev;
 
@@ -251,18 +221,15 @@ typedef struct enetx_port_t
             /* mac, phy must be set before calling port_init() */
             /* Mac port object to perform operations such as read statistics and set speed */
             mac_dev_t *mac;
-            mac_dev_t *delayed_mac;
             /* Phy port object to perform operations such as read status and eee enable */
             phy_dev_t *phy;
-            phy_dev_t *delayed_phy;
-            bool delayed_init; /* whether under delayed init context */
             /* 1/100 of a second from system uptime, updated at PHY link status change */
             uint32_t phy_last_change;
             /* Defaults to 1; when set, enet will handle phy link changes */
             int handle_phy_link_change;
 
             /* Physical device identifier on switch, used for muxing */
-            int port_id; /* i.e: bbh_rx index */
+            int port_id; /* i.e: rdpaif type */
 
             /* Role this port is allowed to act as */
             port_cap_t port_cap;
@@ -276,12 +243,8 @@ typedef struct enetx_port_t
             int (*mux_port_tx)(struct enetx_port_t *tx_port, pNBuff_t pNBuff, struct enetx_port_t **out_port);
 
             bond_info_t *bond_grp;
-            uint32_t enabled_txq_map;
 #if defined(CONFIG_BCM_BCA_LED)
             bca_leds_info_t leds_info[MAX_PHYS_PER_CROSSBAR_GROUP];
-#endif
-#if defined(CONFIG_BCM_MACSEC)
-            struct bcm_macsec_dev macsec_dev;
 #endif
         } p;
         struct
@@ -296,41 +259,19 @@ typedef struct enetx_port_t
             struct enetx_port_t **ports;
             int port_count;
 
-#define MUX_PORTS 128
             /* mux_index: Support for index based mapping (de/)mux capabilities */
+            int mux_count;
             /* child->port_id -> enetx_port_t map, register here with mux_set_tx_index() */
-            struct enetx_port_t *mux_map[MUX_PORTS];
+            struct enetx_port_t **mux_map;
+            int demux_count;
             /* parent->port_id -> enetx_port_t map, register here with mux_set_rx_index() */
-            struct enetx_port_t *demux_map[MUX_PORTS];
+            struct enetx_port_t **demux_map;
 
             /* TODO_DSL? need to init, only root_switch is used, need to complete STP implementation */
             int stpDisabledPortMap;
             struct gpio_desc *reset_gpiod;
         } s;
     };
-
-#if defined(CONFIG_BCM_ENET_EGRESS_TC)
-    struct egress_tm_node *root_node;
-    DECLARE_HASHTABLE(nodes_hash_table, 8);
-
-    /* Setup Egress TM configurations */
-    int (*tc_setup_egress_tm)(struct enetx_port_t *self, bool init);
-    void (*tc_remove_egress_tm)(struct enetx_port_t *self, struct egress_tm_node *node);
-
-    /* Update statistics */
-    void (*tc_ets_update_stat)(struct enetx_port_t *self, struct egress_tm_node *ets);
-
-    /* Get port capability */
-    void (*tc_get_egress_tm_caps)(struct enetx_port_t *self, void *caps);
-
-    /* Setup mqprio configurations */
-    int (*tc_setup_mqprio)(struct enetx_port_t *self, struct tc_mqprio_qopt_offload *mqprio);
-
-    struct list_head policer_list;
-    int (*tc_setup_policer)(struct flow_action_entry *act);
-    int (*tc_remove_policer)(int index);
-#endif
-
     struct
     {
         /* When active, RX/TX will set channel to/from skb mark */
@@ -349,10 +290,7 @@ typedef struct enetx_port_t
 #endif // CONFIG_NET_SWITCHDEV
 #define     PORT_CFG_AS_WAN     (1<<1)  /* When this port is configured as WAN, for DSL Dev */
 #define     PORT_IS_CFG_AS_WAN(port) ((port)->n.flags & PORT_CFG_AS_WAN)
-#define     PORT_FLAG_8_TXQS    (1<<2)  /* for SF2 switch ports */
-#define     PORT_HAS_8_TXQS(port)    ((port)->n.flags & PORT_FLAG_8_TXQS)
     } n;
-    unsigned char mac[ETH_ALEN];
 } enetx_port_t;
  
 /* dispatch_pkt() information. */
@@ -373,7 +311,6 @@ typedef struct port_ops_t
     int (*init)(enetx_port_t *self);
     int (*uninit)(enetx_port_t *self);
     int (*dispatch_pkt)(dispatch_info_t *dispatch_info);
-    int (*dispatch_dg_pkt)(dispatch_info_t *dispatch_info);
     /* Will be called by .ndo_get_stats, should collect statistics (eg: from MAC/other HW) */
     void (*stats_get)(enetx_port_t *self, struct rtnl_link_stats64 *net_stats);
     void (*stats_clear)(enetx_port_t *self);
@@ -400,10 +337,6 @@ typedef struct port_ops_t
     int (*tx_pkt_mod)(enetx_port_t *port, pNBuff_t *pNBuff, uint8_t **data, uint32_t *len, unsigned int port_map);
     /* for SF2 based external switch removing BRCM tag when rx */
     int (*rx_pkt_mod)(enetx_port_t *port, struct sk_buff *skb);
-    /* for non-brcm external switch using pvid */
-    int (*tx_pkt_swtag_mod)(enetx_port_t *port, pNBuff_t pNBuff);
-    int (*rx_pkt_swtag_mod)(enetx_port_t *port, struct sk_buff *skb);
-
     int (*mib_dump)(enetx_port_t *self, int all);   /* ETHSWDUMPMIB */
     void (*print_status)(enetx_port_t *self);
     /* fast age ARL for port */
@@ -417,10 +350,9 @@ typedef struct port_ops_t
     int (*pfc_tx_timer_set)(enetx_port_t *port, int priority, int pfc_tx_timer);
     int (*pfc_tx_timer_get)(enetx_port_t *port, int priority, int *pfc_tx_timer);
 
-#if defined(CONFIG_NET_SWITCHDEV) && (LINUX_VERSION_CODE < KERNEL_VERSION(5,0,0))
+#if defined(CONFIG_NET_SWITCHDEV)
     struct switchdev_ops switchdev_ops;
 #endif
-    int (*post_init)(enetx_port_t *self);
 } port_ops_t;
 
 typedef struct sw_ops_t
@@ -442,6 +374,7 @@ typedef struct sw_ops_t
     int (*mux_port_rx)(enetx_port_t *sw, enetx_rx_info_t *rx_info, FkBuff_t *fkb, enetx_port_t **out_port);
     /* Mux tx_port->port_id and fkb on tx_port->parent_sw to out_port */
     int (*mux_port_tx)(enetx_port_t *tx_port, pNBuff_t pNBuff, enetx_port_t **out_port);
+    void (*mux_free)(struct enetx_port_t *sw);
 
     /* hardware switching configuration ETHSWSWITCHING */
     int (*hw_sw_state_set)(enetx_port_t *sw, unsigned long state);
@@ -462,6 +395,12 @@ typedef struct sw_ops_t
     /* Return private data string for proc interface */
     char *(*print_priv)(enetx_port_t *port);
 } sw_ops_t;
+
+#if defined(CONFIG_NET_SWITCHDEV)
+#define PORT_SET_EXT_SW(p)
+#else
+#define PORT_SET_EXT_SW(p)      if ((p)->dev) (p)->dev->priv_flags |= IFF_EXT_SWITCH
+#endif
 
 /* Functions used to create port tree */
 /* Create switch object */
@@ -644,28 +583,24 @@ static inline int port_pause_set(enetx_port_t *port, int rx_enable, int tx_enabl
 
 static inline void port_open(enetx_port_t *self)
 {
-    if (self->port_class != PORT_CLASS_PORT || self->is_open)
+    if (self->port_class != PORT_CLASS_PORT)
         return;
 
     if (self->p.ops->open)
         self->p.ops->open(self);
     else
         port_generic_open(self);
-
-    self->is_open = 1;
 }
 
 static inline void port_stop(enetx_port_t *self)
 {
-    if (self->port_class != PORT_CLASS_PORT || !self->is_open)
+    if (self->port_class != PORT_CLASS_PORT)
         return;
 
     if (self->p.ops->stop)
         self->p.ops->stop(self);
     else
         port_generic_stop(self);
-
-    self->is_open = 0;
 }
     
 static inline int port_mtu_set(enetx_port_t *self, int mtu)
@@ -681,6 +616,19 @@ static inline int port_mtu_set(enetx_port_t *self, int mtu)
     return -1;
 }
 
+static inline int port_mib_dump(enetx_port_t *self, int all)
+{
+    //enet_dbg("port mib dump %s: all=%d\n", self->obj_name, all);
+
+    if (!(self->port_class & (PORT_CLASS_PORT)))
+        return -1;
+
+    if (self->p.ops->mib_dump)
+        return self->p.ops->mib_dump(self, all);
+    
+    return -1;
+}
+
 static inline void port_mib_clear(enetx_port_t *self)
 {
     //enet_dbg("port mib clear %s:\n", self->obj_name);
@@ -691,24 +639,6 @@ static inline void port_mib_clear(enetx_port_t *self)
     if (self->p.ops->stats_clear)
         self->p.ops->stats_clear(self);
     
-}
-
-static inline int port_mib_dump(enetx_port_t *self, int all, int reset)
-{
-    int rc;
-    //enet_dbg("port mib dump %s: all=%d\n", self->obj_name, all);
-
-    if (!(self->port_class & (PORT_CLASS_PORT)))
-        return -1;
-
-    if (self->p.ops->mib_dump) {
-        rc = self->p.ops->mib_dump(self, all);
-        if (reset)
-            port_mib_clear(self);
-        return rc;
-    }
-
-    return -1;
 }
 
 static inline void port_print_status(enetx_port_t *self)

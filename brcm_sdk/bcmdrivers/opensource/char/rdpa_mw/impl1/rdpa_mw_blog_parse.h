@@ -27,28 +27,22 @@
 * :>
 */
 
-#ifndef _RDPA_MW_BLOG_PARSE_H_
-#define _RDPA_MW_BLOG_PARSE_H_
-
-#include "rdpa_mw_arch.h"
-
+#if !defined(RDP_SIM)
+#include <linux/bcm_log.h>
+#include <rdpa_api.h>
+#endif
 struct net_device;
-typedef enum
-{
-    RDPA_DIR_RX,
-    RDPA_DIR_TX,
-    RDPA_DIR_NA
-}RdpaDir_t;
+rdpa_if rdpa_mw_root_dev2rdpa_if(struct net_device *root_dev);
+uint8_t rdpa_mw_root_dev2rdpa_ssid(struct net_device *root_dev);
 
-#define rdpa_mw_get_port_object_by_dev(dev) rdpa_mw_get_port_object_by_dev_dir(dev, RDPA_DIR_NA)
 #ifdef CONFIG_BLOG
 int blog_parse_mcast_result_get(Blog_t *blog, rdpa_ic_result_t *mcast_result);
 void blog_parse_mcast_result_put(rdpa_ic_result_t *mcast_result);
-bdmf_object_handle blog_parse_egress_port_get(Blog_t *blog);
-bdmf_object_handle blog_parse_ingress_port_get(Blog_t *blog);
+rdpa_if rdpa_mw_root_dev2rdpa_if(struct net_device *root_dev);
+uint8_t rdpa_mw_root_dev2rdpa_ssid(struct net_device *root_dev);
+rdpa_if blog_parse_egress_port_get(Blog_t *blog);
+rdpa_if blog_parse_ingress_port_get(Blog_t *blog);
 #if defined(POLICER_SUPPORT)
 void blog_parse_policer_get(Blog_t *blog_p, bdmf_object_handle *policer);
 #endif
-#endif
-
 #endif

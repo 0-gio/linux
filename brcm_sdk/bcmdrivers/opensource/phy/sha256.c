@@ -31,9 +31,6 @@
  * SUCH DAMAGE.
  */
 
-#include <linux/version.h>
-
-#if (LINUX_VERSION_CODE < KERNEL_VERSION(5,10,0))
 #if 0
 #define UNROLL_LOOPS /* Enable loops unrolling */
 #endif
@@ -358,7 +355,6 @@ void sha256_final(sha256_ctx *ctx, unsigned char *digest)
    UNPACK32(ctx->h[7], &digest[28]);
 #endif /* !UNROLL_LOOPS */
 }
-#endif //#if (LINUX_VERSION_CODE > KERNEL_VERSION(5,10,0))
 
 
 

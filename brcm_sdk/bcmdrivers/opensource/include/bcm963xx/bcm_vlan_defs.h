@@ -51,12 +51,5 @@
 #define BCM_VLAN_VID_MASK    0x0FFF
 #define BCM_VLAN_VID_SHIFT   0
 
-/* Default values. */
-#define BCM_VLAN_DEFAULT_TAG_TPID  0x8100
-#define BCM_VLAN_DEFAULT_TAG_PBITS 0
-#define BCM_VLAN_DEFAULT_TAG_CFI   0
-#define BCM_VLAN_DEFAULT_TAG_VID   1 /* IEEE 802.1Q, Table 9-2 */
-
-
 #endif /* _BCM_VLAN_DEFS_H_ */
 

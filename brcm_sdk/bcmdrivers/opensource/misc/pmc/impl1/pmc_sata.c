@@ -35,9 +35,6 @@ written consent.
 #include "BPCM.h"
 #include "bcm_ubus4.h"
 
-int pmc_sata_power_up(void);
-int pmc_sata_power_down(void);
-
 int pmc_sata_power_up(void)
 {
 	int ret;
@@ -74,7 +71,7 @@ int pmc_sata_power_up(void)
 }
 EXPORT_SYMBOL(pmc_sata_power_up);
 
-int pmc_sata_power_down(void)
+int pmc_sata_power_down(int block)
 {
 	int ret = 0;
 

@@ -15,7 +15,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 46 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 46 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -27,7 +27,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 41 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 41 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -38,34 +38,6 @@
 	pstn_relay:pstn_relay {
 		compatible = "brcm,voice-pstn-relay";
 		pstnrelay-gpio = <&gpioc 13 GPIO_ACTIVE_HIGH>;
-	};
-
-	sfp0: sfp0 {
-		compatible = "brcm,sfp";
-		pinctrl-names = "default", "tx-sd", "rx-sd";
-		pinctrl-0 = <&a_pmd_ext_los_pin_10 &a_rogue_onu_in_pin_40>;
-		pinctrl-1 = <&a_rogue_onu_in_pin_40>;
-		pinctrl-2 = <&a_pmd_ext_los_pin_10>;
-		
-		i2c-bus = <&i2c0>;
-		mod-def0 = <&bca_extintr 9 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-		tx-power-gpio = <&gpioc 3 GPIO_ACTIVE_HIGH>;
-	};
-
-	sfp1: sfp1 {
-		compatible = "brcm,sfp";
-		pinctrl-names = "default", "rx-sd";
-		pinctrl-0 = <&c_sgmii_fiber_detect0_pin_21>;
-		pinctrl-1 = <&c_sgmii_fiber_detect0_pin_21>;
-		
-		i2c-bus = <&i2c1>;
-		mod-def0 = <&bca_extintr 20 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
-	};
-
-	wan_serdes {
-            status = "okay";
-		trx = <&sfp0>;
-        pon-led = <&led26>;
 	};
 };
 
@@ -95,79 +67,69 @@
 };
 
 &mdio_sf2 {
-        /* Port PHY mapping:
-            port_runner_p0  <-->  port_sf2_p8 -###- port_sf2_p0 <------------------> phy_gphy0
-            port_runner_p1  <-->  port_sf2_p5 -# #- port_sf2_p1 <------------------> phy_gphy1
-            port_runner_p2  <-->  port_sf2_p7 -# #- port_sf2_p2 <------------------> phy_gphy2
-                                               ###- port_sf2_p3 <------------------> phy_gphy3
-                                                 port_runner_p5 <--> xbar_grp2 -+-+- phy_serdes1 - sfp1
-                                                                                  +- phy_gphy4
-                                                 port_runner_P3 <------------------> PON
-         */
 	/* PHYs directly connected to SF2 */
-	phy_gphy0 {
+	gphy8:8 {
 		status = "okay";
 	};
-	phy_gphy1 {
+	gphy9:9 {
 		status = "okay";
 	};
-	phy_gphy2 {
+	gphya:a {
 		status = "okay";
 	};
-	phy_gphy3 {
+	gphyb:b {
 		status = "okay";
 	};
 
 	/* PHYs connected to crossbar */
-	phy_rgmii0 {
+	phy_rgmii:rgmii {
 		status = "disabled";
 	};
-	phy_gphy4 {
+	gphyc:c {
 		status = "okay";
 	};
-	phy_serdes1 {
-		trx = <&sfp1>;
+	phy_serdes1:serdes1 {
 		status = "okay";
 	};
 
 	/* Crossbar groups */
-	xbar_grp0 {
-		phy-handle = <&phy_rgmii0>;
+	xbar_grp0:0 {
+		phy-handle = <&phy_rgmii>;
 		status = "disabled";
 	};
-	xbar_grp2 {
-		phy-handle = <&phy_gphy4 &phy_serdes1>;
+	xbar_grp2:2 {
+		phy-handle = <&gphyc &phy_serdes1>;
 		status = "okay";
 	};
 };
 
 &switch_sf2 {
 	ports {
-		port_sf2_p0 {
-			phy-handle = <&phy_gphy0>;
+		sf2_port0@0 {
+			phy-handle = <&gphy8>;
 			network-leds = <&led0 &led1 &led20>;
 			status = "okay";
 		};
 
-		port_sf2_p1 {
-			phy-handle = <&phy_gphy1>;
+		sf2_port1@1 {
+			phy-handle = <&gphy9>;
 			network-leds = <&led2 &led3 &led21>;
 			status = "okay";
 		};
 
-		port_sf2_p2 {
-			phy-handle = <&phy_gphy2>;
+		sf2_port2@2 {
+			phy-handle = <&gphya>;
 			network-leds = <&led4 &led5 &led22>;
 			status = "okay";
 		};
 
-		port_sf2_p3 {
-			phy-handle = <&phy_gphy3>;
+		sf2_port3@3 {
+			phy-handle = <&gphyb>;
 			network-leds = <&led6 &led7 &led23>;
 			status = "okay";
 		};
 
-		port_sf2_p4 {
+		sf2_port4@4 {
 			phy-handle = <&xbar_grp0>;
 			/* For runtime GPHY4 switching from WAN */ 
 			/* xbar ext ep 1 sgphy leds to LAN port */
@@ -179,7 +141,7 @@
 
 &switch0 {
 		ports {
-			port_runner_p5 {
+			port5@5 {
 				phy-handle = <&xbar_grp2>;
 				/* xbar ext ep 0 serdes leds */
 				network-leds-0 = <&led10 &led11 &led12 &led25>;
@@ -187,23 +149,7 @@
 				network-leds-1 = <&led8 &led9 &led24>;	
 				status = "okay";
 			};
-
-			port_runner_p3 {
-				status = "okay";
-			};
 		};
-};
-
-&i2c0 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&b0_i2c_scl_0_pin_25 &b0_i2c_sda_0_pin_24>;
-	status = "okay";
-};
-
-&i2c1 {
-	pinctrl-names = "default";
-	pinctrl-0 = <&b1_i2c_sda_1_pin_15 &b1_i2c_scl_1_pin_16>;
-	status = "okay";
 };
 
 &bcm_voice{
@@ -211,7 +157,7 @@
  };
 
 &hsspi {
-	voice@1 {
+	voice0 {
 		pinctrl-0 = <&spim_ss1_b_pin_112>;
 		pinctrl-names = "default";
 		compatible = "bcm-spi-voice";
@@ -225,58 +171,4 @@
 &vreg_sync {
 		pinctrl-0 = <&a_vreg_sync_pin_19>;
 		pinctrl-names = "default";
-};
-
-&dsl {
-	line0@0 {
-		pinctrl-0 = <&vdsl_ctrl_0_pin_32 &vdsl_ctrl_1_pin_33 &vdsl_ctrl_2_pin_34>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_GFAST_CH0 | DSL_AFE_LD_6304 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6304_REV_12_4_60|DSL_AFE_FE_RNC)>;
-		secondary-afeid = <(DSL_AFE_CHIP_GFAST_CH0 | DSL_AFE_LD_6304 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6304_REV_12_4_60|DSL_AFE_FE_RNC)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_0>;
-		afe-data-ctl = <DSL_AFE_VDSLCTL_1>;
-		afe-clk-ctl = <DSL_AFE_VDSLCTL_2>;
-		pwrboost-gpio = <&gpioc 38 GPIO_ACTIVE_HIGH>;
-		status = "okay";
-	};
-
-	line1@1 {
-		pinctrl-0 = <&vdsl_ctrl_3_pin_35 &vdsl_ctrl_4_pin_36 &vdsl_ctrl_5_pin_37>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_GFAST_CH1 | DSL_AFE_LD_6304 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6304_REV_12_4_60|DSL_AFE_FE_RNC)>;
-		secondary-afeid = <(DSL_AFE_CHIP_GFAST_CH1 | DSL_AFE_LD_6304 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6304_REV_12_4_60|DSL_AFE_FE_RNC)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_3>;
-		afe-data-ctl = <DSL_AFE_VDSLCTL_4>;
-		afe-clk-ctl = <DSL_AFE_VDSLCTL_5>;
-		pwrboost-gpio = <&gpioc 38 GPIO_ACTIVE_HIGH>;
-
-		status = "okay";
-	};
-};
-
-#if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
-&pcie0 {
-	brcm,dual-lane;
-	status = "okay";
-};
-&pcie2 {
-	status = "okay";
-};
-&pcie3 {
-	status = "okay";
-};
-#endif //#if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
-
-
-&phy_wan_serdes {
-    status = "okay";
-};
-
-&nand {
-	pinctrl-0 = <&nand_data_pins &nand_ctrl_pins &nand_ce_b_pin_48 &nand_wp_pin_47>;
-	pinctrl-names = "default";
-	/delete-property/ brcm,wp-not-connected;
-	status = "okay";
 };

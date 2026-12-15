@@ -27,6 +27,7 @@ Boston, MA 02111-1307, USA.
 #include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/sizes.h>
+#include "bcm_map_part.h"
 #include "board.h"
 #include "bcm_rsvmem.h"
 #include "bcm_mm.h"
@@ -38,19 +39,14 @@ Boston, MA 02111-1307, USA.
 #endif
 
 unsigned char g_blparms_buf[BLPARMS_SIZE];
-unsigned long long memsize = SZ_16M;
+unsigned long memsize = SZ_16M;
+reserve_mem_t reserve_mem[TOTAL_RESERVE_MEM_NUM];
+unsigned long reserved_mem_total = 0;
+int rsvd_mem_cnt = 0;
+bool is_memory_reserved = false;
 int is_rootfs_set = 0;
 int is_ikosboot_set = 0;
 
-
-
-void *_Znwj(unsigned int sz);
-void *_Znaj(unsigned int sz);
-void *ZnwjPv(unsigned int size, void *ptr);
-void _ZdlPv(void *m);
-void _ZdaPv(void *m);
-void __init check_if_rootfs_is_set(char *cmdline);
-void __init check_if_ikosboot(char *cmdline);
 
 /***************************************************************************
  * C++ New and delete operator functions
@@ -137,11 +133,11 @@ int kerSysIsIkosBootSet(void)
 }
 EXPORT_SYMBOL(kerSysIsIkosBootSet);
 
-unsigned long long kerSysGetMemorySize(void)
+unsigned long getMemorySize(void)
 {
     return memsize;
 }
-EXPORT_SYMBOL(kerSysGetMemorySize);
+EXPORT_SYMBOL(getMemorySize);
 
 #if IS_ENABLED(CONFIG_BCM_ADSL)
 
@@ -179,3 +175,25 @@ void *kerSysGetDslPhyMemory(unsigned int requested_size)
 EXPORT_SYMBOL(kerSysGetDslPhyMemory);
 #endif
 
+int BcmMemReserveGetByName(char *name, void **virt_addr, phys_addr_t* phys_addr, unsigned int *size)
+{
+    int i;
+
+    if (is_memory_reserved == false)
+        return -1;
+
+    for (i = 0; i < rsvd_mem_cnt; i++) {
+        if (strcmp(name, reserve_mem[i].name) == 0) {
+            if (virt_addr)
+                *virt_addr = reserve_mem[i].virt_addr;
+            if (phys_addr)
+                *phys_addr = reserve_mem[i].phys_addr;
+            if (size)
+                *size =  reserve_mem[i].size;
+            return 0;
+        }
+    }
+
+    return -1;
+}
+EXPORT_SYMBOL(BcmMemReserveGetByName);

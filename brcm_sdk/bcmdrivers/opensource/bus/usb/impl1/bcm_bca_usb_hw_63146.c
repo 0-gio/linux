@@ -61,19 +61,14 @@ typedef struct usb_ctrl {
 #define XHC_SOFT_RESETB         (1<<21)
 #define U3XPHY_PWRDWN			(1<<23)
 #define USB_PWRDWN              (1<<31)
-    uint32 ignore1[18];
-    uint32 ctlr_cshcr1;
-	/*bits 22,23 */
-#define HOST_NUM_U3_PORT_MASK	(3<<22)
-    uint32 p0_ctlr_cshcr1;
-#define HOST_U3_PORT_DISABLE_P0 (1<<20)
-    uint32 ignore2[6];
+    uint32 usb_pm_status;
+    uint32 ignore1[25];
     uint32 p0_u2phy_cfg1;
 #define USB2_PHY_AUTORSMENB0_P0 (1<<16)
-    uint32 ignore3[21];
+    uint32 ignore2[21];
     uint32 p1_u2phy_cfg1;
 #define USB2_PHY_AUTORSMENB0_P1	(1<<16)
-    uint32 ignore4[22];
+    uint32 ignore3[22];
 } usb_ctrl_t;
 
 int hw_init(struct bcm_bca_usb_ctrl *bca_usb)
@@ -101,14 +96,17 @@ int hw_init(struct bcm_bca_usb_ctrl *bca_usb)
 		else
 			usb_ctrl->setup |= USBH_IPP;
 	}
+#if (CONFIG_BRCM_CHIP_REV == 0x63146A0)
+	/* disable autoresume for Full speed/OHCI */
+	usb_ctrl->p0_u2phy_cfg1 &= ~(USB2_PHY_AUTORSMENB0_P0);
+	usb_ctrl->p1_u2phy_cfg1 &= ~(USB2_PHY_AUTORSMENB0_P1);
+#endif
 
 	mdelay(1);
 
 	/*enable USB PHYs*/
 	if (!bca_usb->xhci_enable){
-		usb_ctrl->p0_ctlr_cshcr1 |= HOST_U3_PORT_DISABLE_P0;
-		mdelay(1);
-		usb_ctrl->ctlr_cshcr1 &= ~(HOST_NUM_U3_PORT_MASK);
+		/* TODO maybe rename xhci_enable to usb3x_enable or ss_enable*/
 		usb_ctrl->usb_pm |= (U3XPHY_PWRDWN);
 	}
 	mdelay(1);

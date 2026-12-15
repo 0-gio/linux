@@ -64,7 +64,6 @@
 #ifdef CONFIG_BCM_LOG
 #undef CONFIG_BRCM_COLORIZE_PRINTS
 #define BCM_ASSERT_SUPPORTED
-#define BCM_WARN_SUPPORTED
 #define BCM_LOG_SUPPORTED
 #define BCM_DATADUMP_SUPPORTED
 #define BCM_ERROR_SUPPORTED
@@ -78,12 +77,6 @@
 #else
 #define BCM_ASSERTCODE(code)
 #endif /*defined(BCM_ASSERT_SUPPORTED)*/
-
-#if defined(BCM_WARN_SUPPORTED)
-#define BCM_WARNCODE(code)    code
-#else
-#define BCM_WARNCODE(code)
-#endif /*defined(BCM_WARN_SUPPORTED)*/
 
 #if defined(BCM_LOG_SUPPORTED)
 #define BCM_LOGCODE(code)    code
@@ -204,17 +197,6 @@ bcmLogModuleInfo_t *bcmLog_logIsEnabled(bcmLogId_t logId, bcmLogLevel_t logLevel
                         BUG();                                          \
                      } )
 
-/**
- * Warn API: Activate by #defining BCM_WARN_SUPPORTED
- **/
-
-#define BCM_WARN(cond)                                         \
-    BCM_WARNCODE( if ( !(cond) ) {                                    \
-                        bcm_printk(CLRerr "[WARN " "%s" "] %-10s,%d: " #cond CLRnl, \
-                               __FILE__, __FUNCTION__, __LINE__); \
-                        WARN_ON(1);                                          \
-                     } )
-
 
 /**
  * Datadump API: Activate by #defining BCM_DATADUMP_SUPPORTED
@@ -291,8 +273,6 @@ void bcm_dataDumpDeleteQ(uint32_t qid);
  * API Function Prototypes
  **/
 
-typedef int (bcmFun_t)(void *);
-
 #ifdef CONFIG_BCM_LOG
 
 void bcmLog_setGlobalLogLevel(bcmLogLevel_t logLevel);
@@ -302,6 +282,8 @@ void bcmLog_setLogLevel(bcmLogId_t logId, bcmLogLevel_t logLevel);
 bcmLogLevel_t bcmLog_getLogLevel(bcmLogId_t logId);
 
 char *bcmLog_getModName(bcmLogId_t logId);
+
+typedef int (bcmFun_t)(void *);
 
 /*Register a function with the bcmLog driver*/
 void bcmFun_reg(bcmFunId_t funId, bcmFun_t *f);
@@ -324,6 +306,7 @@ static inline bcmLogLevel_t bcmLog_getGlobalLogLevel(void)                      
 static inline char *bcmLog_getModName(bcmLogId_t logId)                          { return NULL; }
 static inline void bcmLog_setLogLevel(bcmLogId_t logId, bcmLogLevel_t logLevel)  {}
 static inline bcmLogLevel_t bcmLog_getLogLevel(bcmLogId_t logId)                 { return 0; }
+typedef int (bcmFun_t)(void *);
 static inline void bcmFun_reg(bcmFunId_t funId, bcmFun_t f)                      {}
 static inline void bcmFun_dereg(bcmFunId_t funId)                                {}
 static inline bcmFun_t* bcmFun_get(bcmFunId_t funId)                             { return NULL; }

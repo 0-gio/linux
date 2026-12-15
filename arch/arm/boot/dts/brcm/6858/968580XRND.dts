@@ -5,8 +5,7 @@
         memcfg = <(BP_DDR_SPEED_1067_14_14_14 | \
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
-                   BP_DDR_TOTAL_WIDTH_32BIT   | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_TOTAL_WIDTH_32BIT)>;
     };
 };
 
@@ -17,12 +16,12 @@
         compatible = "brcm,sfp";
         i2c-bus = <&mux7_i2c>;
         los-gpio = <&gpioc 49 GPIO_ACTIVE_HIGH>;
-        mod-def0 = <&bca_extintr 61 GPIO_ACTIVE_HIGH (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+        mod-def0 = <&bca_extintr 61 BCA_GPIO_ACTIVE_HIGH (BCA_EXTINTR_TYPE_BOTH_EDGE | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
         tx-power-gpio = <&gpioc 50 GPIO_ACTIVE_HIGH>;
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             pon-led = <&led8>;
             alarm-led = <&led5>;
@@ -30,7 +29,7 @@
 };
 
 &serdes_lport {
-        lportsrds4:4 {
+        lportphy_opt4:opt4 {
                 pinctrl-names = "default";
                 pinctrl-0 = <&sfp_dserdes0_sig_det_1_pin_58 &sfp_dserdes0_mod_def_1_pin_25>;
                 tx-disable = <&gpioc 52 GPIO_ACTIVE_HIGH>;
@@ -39,13 +38,11 @@
 };
 
 &uart1 {
-    pinctrl-names = "default";
     pinctrl-0 = <&a_uart1_sin_pin_27 &a_uart1_sout_pin_28>;
     status = "okay";
 };
 
 &hs_uart0 {
-    pinctrl-names = "default";
     pinctrl-0 = <&b_uart2_sin_pin_16 &b_uart2_sout_pin_17 &b_uart2_cts_pin_18 &b_uart2_rts_pin_19>;
     status = "okay";
 };
@@ -62,21 +59,20 @@
 
 &switch0 {
         ports {
-                port_gphy0 {
+                port0@0 {
                         status = "okay";
                         network-leds = <&led0 &led1>;
                 };
 
-                port_gphy1 {
-                        status = "okay";
+                port1@1 {
                         network-leds = <&led3 &led4>;
-                };
-
-                port_xfi_hsgmii1@xfi4 {
                         status = "okay";
                 };
 
-                port_wan {
+                port_xfi4@4 {
+                        phy-handle = <&lportphy_opt4>;
+                        oam-idx = <2>;
+                        network-leds = <&led12 &led13>;
                         status = "okay";
                 };
         };
@@ -195,6 +191,7 @@
     wan-data-led = <&led2>;
     voip1-ok-led = <&led11>;
     voip2-ok-led = <&led14>;
+    usb-led = <&led12>;
     wl-sess-led = <&led13>;
 };
 
@@ -216,13 +213,5 @@
 	status = "okay";
 };
 &hsspi {
-	status = "okay";
-};
-
-&phy_wan_serdes {
-    status = "okay";
-};
-
-&sata0 {
 	status = "okay";
 };

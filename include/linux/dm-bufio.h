@@ -55,10 +55,6 @@ void dm_bufio_set_sector_offset(struct dm_bufio_client *c, sector_t start);
 void *dm_bufio_read(struct dm_bufio_client *c, sector_t block,
 		    struct dm_buffer **bp);
 
-void *dm_bufio_read_with_ioprio(struct dm_bufio_client *c, sector_t block,
-				struct dm_buffer **bp, unsigned short ioprio);
-
-
 /*
  * Like dm_bufio_read, but return buffer from cache, don't read
  * it. If the buffer is not in the cache, return NULL.
@@ -80,10 +76,6 @@ void *dm_bufio_new(struct dm_bufio_client *c, sector_t block,
  */
 void dm_bufio_prefetch(struct dm_bufio_client *c,
 		       sector_t block, unsigned n_blocks);
-
-void dm_bufio_prefetch_with_ioprio(struct dm_bufio_client *c,
-				sector_t block, unsigned int n_blocks,
-				unsigned short ioprio);
 
 /*
  * Release a reference obtained with dm_bufio_{read,get,new}. The data
@@ -127,11 +119,6 @@ int dm_bufio_write_dirty_buffers(struct dm_bufio_client *c);
 int dm_bufio_issue_flush(struct dm_bufio_client *c);
 
 /*
- * Send a discard request to the underlying device.
- */
-int dm_bufio_issue_discard(struct dm_bufio_client *c, sector_t block, sector_t count);
-
-/*
  * Like dm_bufio_release but also move the buffer to the new
  * block. dm_bufio_write_dirty_buffers is needed to commit the new block.
  */
@@ -143,13 +130,6 @@ void dm_bufio_release_move(struct dm_buffer *b, sector_t new_block);
  * does nothing.
  */
 void dm_bufio_forget(struct dm_bufio_client *c, sector_t block);
-
-/*
- * Free the given range of buffers.
- * This is just a hint, if the buffer is in use or dirty, this function
- * does nothing.
- */
-void dm_bufio_forget_buffers(struct dm_bufio_client *c, sector_t block, sector_t n_blocks);
 
 /*
  * Set the minimum number of buffers before cleanup happens.

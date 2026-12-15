@@ -19,6 +19,11 @@ pincontroller-functions {
             function = <1>;
         };
 
+        vdsl_ctrl_pins: vdsl_ctrl_pinmux {
+            pins = <17 18 19>;
+            function = <6>;
+        };
+
         a_hs_uart_cts_pin_71: a_hs_uart_cts_pinmux {
             pins = <71>;
             function = <3>;
@@ -1143,21 +1148,6 @@ pincontroller-functions {
         usb1b_pwron_pin_84: usb1b_pwron_pinmux {
             pins = <84>;
             function = <2>;
-        };
-
-        vdsl_ctrl_0_pin_17: vdsl_ctrl_0_pinmux {
-            pins = <17>;
-            function = <6>;
-        };
-
-        vdsl_ctrl_1_pin_18: vdsl_ctrl_1_pinmux {
-            pins = <18>;
-            function = <6>;
-        };
-
-        vdsl_ctrl_2_pin_19: vdsl_ctrl_2_pinmux {
-            pins = <19>;
-            function = <6>;
         };
 
         vreg_sync_pin_2: vreg_sync_pinmux {

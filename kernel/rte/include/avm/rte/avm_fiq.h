@@ -206,9 +206,9 @@ typedef irqreturn_t (*avm_fiq_cb_t)(int, void *);
 int avm_request_fiq_on(const struct cpumask *cpumask, unsigned int irq, avm_fiq_cb_t handler,
 		       unsigned long fiqflags, const char *devname, void *dev_id);
 
-void avm_gic_fiq_setup(unsigned int pinNr, const struct cpumask *cpumask,
-		       unsigned int prio, unsigned int config,
-		       unsigned int mode);
+int avm_gic_fiq_setup(unsigned int pinNr, const struct cpumask *cpumask,
+		      unsigned int prio, unsigned int config,
+		      unsigned int mode);
 
 /**
  * compatibility-mode - Broadcom

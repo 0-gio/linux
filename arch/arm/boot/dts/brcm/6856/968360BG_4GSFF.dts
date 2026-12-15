@@ -6,8 +6,7 @@
                    BP_DDR_TOTAL_SIZE_512MB    | \
                    BP_DDR_DEVICE_WIDTH_16     | \
                    BP_DDR_TOTAL_WIDTH_16BIT   | \
-                   BP_DDR_SSC_CONFIG_1        | \
-                   BP_DDR_CONFIG_DEBUG)>;
+                   BP_DDR_SSC_CONFIG_1)>;
     };
 };
 
@@ -26,7 +25,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             pon-led = <&led20>;
             alarm-led = <&led0>;
@@ -34,7 +33,6 @@
 };
 
 &hs_uart0 {
-    pinctrl-names = "default";
     pinctrl-0 = <&d_uart2_sin_pin_7 &a_uart2_sout_pin_25>;
 	status = "okay";
 };
@@ -59,27 +57,23 @@
 
 &switch0 {
         ports {
-                port_gphy0 {
+                port0@0 {
                         network-leds = <&led3 &led4>;
                         status = "okay";
                 };
 
-                port_gphy1 {
+                port1@1 {
                         network-leds = <&led5 &led6>;
                         status = "okay";
                 };
 
-                port_gphy2 {
+                port2@2 {
                         network-leds = <&led7 &led8>;
                         status = "okay";
                 };
 
-                port_gphy3 {
+                port3@3 {
                         network-leds = <&led9 &led10>;
-                        status = "okay";
-                };
-
-                port_wan {
                         status = "okay";
                 };
         };
@@ -165,8 +159,6 @@
               active_low; 
               label = "USB_1";
               status = "okay";
-              trigger-sources = <&xhci_port &ehci0_port &ohci0_port>;
-              linux,default-trigger = "usbport";
           };
     led16: sw_led-bit_16 {
               active_low; 
@@ -195,8 +187,6 @@
               active_low; 
               label = "USB_2";
               status = "okay";
-              trigger-sources = <&ehci1_port &ohci1_port>;
-              linux,default-trigger = "usbport";
           };
 };
 
@@ -204,6 +194,7 @@
     wan-data-led = <&led1>;
     voip1-ok-led = <&led16>;
     voip2-ok-led = <&led17>;
+    usb-led = <&led15>;
     wl-sess-led = <&led2>;
 };
 
@@ -249,7 +240,7 @@
 &hsspi {
 	status = "okay";
 
-    voice@1 {
+    voice1 {
         pinctrl-0 = <&spim_ss1_b_pin_81>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -269,7 +260,3 @@
 	status = "okay";
 };
 
-
-&phy_wan_serdes {
-    status = "okay";
-};

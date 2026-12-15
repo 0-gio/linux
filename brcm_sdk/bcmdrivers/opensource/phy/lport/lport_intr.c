@@ -39,17 +39,20 @@
 #include "bcm_intr.h"
 #include "ru.h"
 #include "bcm6858_lport_intr_ag.h"
+#include "6858_intr.h"
 #include "lport_defs.h"
 #include "lport_intr.h"
 
 #define ENTITY_ID_COUNT 7
 
-typedef struct intr_handler_s
+typedef struct _intr_handler_s intr_handler_s;
+
+typedef struct _intr_handler_s
 {
     lport_intr_info_s info;
     uint32_t register_num;
     uint32_t mask;
-    int (*status_get_cb)(struct intr_handler_s *, uint32_t);
+    int (*status_get_cb)(intr_handler_s *, uint32_t);
     lport_intr_cb_t isr_cb;
     void *isr_priv;
 } intr_handler_s;
@@ -62,38 +65,38 @@ intr_handler_s
 
 intr_handler_s
     port0_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 0}, .register_num = 1,
-        .mask = (1U << LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT) | (1U << LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT),
+        .mask = (1U << LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT) | (1U << LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT), 
         .status_get_cb = port_link_status_get},
     port1_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 1}, .register_num = 1,
-        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 1)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 1)),
+        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 1)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 1)), 
         .status_get_cb = port_link_status_get},
-    port2_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 2}, .register_num = 1,
-        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 2)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 2)),
+    port2_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 2}, .register_num = 1, 
+        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 2)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 2)), 
         .status_get_cb = port_link_status_get},
-    port3_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 3}, .register_num = 1,
-        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 3)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 3)),
+    port3_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 3}, .register_num = 1, 
+        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 3)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 3)), 
         .status_get_cb = port_link_status_get},
-    port4_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 4}, .register_num = 1,
-        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 4)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 4)),
+    port4_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 4}, .register_num = 1, 
+        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 4)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 4)), 
         .status_get_cb = port_link_status_get},
     port5_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 5}, .register_num = 1,
-        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 5)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 5)),
+        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 5)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 5)), 
         .status_get_cb = port_link_status_get},
-    port6_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 6}, .register_num = 1,
-        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 6)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 6)),
+    port6_link_h = { .info = {.intr_id = LPORT_PORT_LINK, .entity_id = 6}, .register_num = 1, 
+        .mask = (1U << (LPORT_INTR_1_CPU_STATUS_LINK_DOWN_INTR_FIELD_SHIFT + 6)) | (1U << (LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 6)), 
         .status_get_cb = port_link_status_get},
-    port0_remote_fault_h = { .info = {.intr_id = LPORT_REMOTE_FAULT, .entity_id = 0}, .register_num = 1,
+    port0_remote_fault_h = { .info = {.intr_id = LPORT_REMOTE_FAULT, .entity_id = 0}, .register_num = 1, 
         .mask = (1U << LPORT_INTR_1_CPU_STATUS_RX_REMOTE_FAULT_INTR_FIELD_SHIFT)},
-    port4_remote_fault_h = { .info = {.intr_id = LPORT_REMOTE_FAULT, .entity_id = 1}, .register_num = 1,
+    port4_remote_fault_h = { .info = {.intr_id = LPORT_REMOTE_FAULT, .entity_id = 1}, .register_num = 1, 
         .mask = (1U << (LPORT_INTR_1_CPU_STATUS_RX_REMOTE_FAULT_INTR_FIELD_SHIFT + 1))};
 
 intr_handler_s
-    tx_timesync_fifo_h = { .info = {.intr_id = LPORT_TIMESYNC_FIFO}, .register_num = 0, .mask = LPORT_INTR_0_CPU_SET_TX_TIMESYNC_FIFO_ENTRY_VALID_INTR_FIELD_MASK};
+    tx_timesync_fifo_h = { .info = {.intr_id = LPORT_TIMESYNC_FIFO}, .mask = LPORT_INTR_0_CPU_SET_TX_TIMESYNC_FIFO_ENTRY_VALID_INTR_FIELD_MASK};
 
 /* Interrupt info registry - 2 registers, 32 bits each */
-static intr_handler_s *bit_to_handler[2][32] =
+static intr_handler_s *bit_to_handler[2][32] = 
 {
-[0] =
+[0] = 
    {
        [LPORT_INTR_0_CPU_STATUS_MDIO_DONE_INTR_FIELD_SHIFT] = &mdio_done_h,
        [LPORT_INTR_0_CPU_STATUS_MDIO_ERR_INTR_FIELD_SHIFT] = &mdio_error_h,
@@ -107,7 +110,7 @@ static intr_handler_s *bit_to_handler[2][32] =
        [LPORT_INTR_0_CPU_SET_TX_TIMESYNC_FIFO_ENTRY_VALID_INTR_FIELD_SHIFT+7] = &tx_timesync_fifo_h,
 
    },
-[1] =
+[1] = 
    {
        [LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT] = &port0_link_h,
        [LPORT_INTR_1_CPU_STATUS_LINK_UP_INTR_FIELD_SHIFT + 1] = &port1_link_h,
@@ -128,7 +131,7 @@ static intr_handler_s *bit_to_handler[2][32] =
     }
 };
 
-static intr_handler_s *id_to_handler[LPORT_INTR_LAST][ENTITY_ID_COUNT] =
+static intr_handler_s *id_to_handler[LPORT_INTR_LAST][ENTITY_ID_COUNT] = 
 {
     [LPORT_MDIO_DONE] = {&mdio_done_h},
     [LPORT_MDIO_READ_ERROR] = {&mdio_error_h},
@@ -139,6 +142,17 @@ static intr_handler_s *id_to_handler[LPORT_INTR_LAST][ENTITY_ID_COUNT] =
 
 #define INTR_DISABLE 0
 #define INTR_ENABLE 1
+
+static void intr0_mask_set(uint32_t mask);
+static void intr1_mask_set(uint32_t mask);
+static void intr0_mask_clear(uint32_t mask);
+static void intr1_mask_clear(uint32_t mask);
+
+void (*intr_enable_op[2][2])(uint32_t) = 
+{
+    {intr0_mask_set, intr0_mask_clear}, 
+    {intr1_mask_set, intr1_mask_clear}  
+};
 
 static int port_link_status_get(intr_handler_s *handler, uint32_t reg_val)
 {
@@ -167,13 +181,7 @@ static void intr1_mask_clear(uint32_t mask)
     RU_REG_WRITE(0, LPORT_INTR, 1_CPU_MASK_CLEAR, mask);
 }
 
-static void (* const intr_enable_op[2][2])(uint32_t) =
-{
-    {intr0_mask_set, intr0_mask_clear},
-    {intr1_mask_set, intr1_mask_clear}
-};
-
-static irqreturn_t lport_isr(int irq, void *priv)
+static int lport_isr(int irq, void *priv)
 {
     uint32_t status_reg_val = 0, active_bit;
     uint32_t register_num = (uint64_t)priv;
@@ -190,7 +198,6 @@ static irqreturn_t lport_isr(int irq, void *priv)
         RU_REG_READ(0, LPORT_INTR, 1_CPU_MASK_STATUS, mask);
     }
 
-    status_reg_val &= ~mask; /* ignore masked interrupts */
     while (status_reg_val)
     {
         intr_handler_s *handler;
@@ -198,49 +205,45 @@ static irqreturn_t lport_isr(int irq, void *priv)
         active_bit = ffs(status_reg_val) - 1;
         handler = bit_to_handler[register_num][active_bit];
 
-        if (handler)
-        {
-            if (handler->status_get_cb)
-                handler->info.status = handler->status_get_cb(handler, status_reg_val);
-            else
-                handler->info.status = status_reg_val & handler->mask;
+        if (!handler || !(status_reg_val & ~mask)) 
+            goto cont;
 
-            if (handler->isr_cb)
-                handler->isr_cb(&handler->info, handler->isr_priv);
-            status_reg_val &= ~(handler->mask);
-        }
+        if (handler->status_get_cb)
+            handler->info.status = handler->status_get_cb(handler, status_reg_val);
         else
-            status_reg_val &= ~(1U << active_bit);
+            handler->info.status = status_reg_val & handler->mask;
+
+        if (handler->isr_cb)
+            handler->isr_cb(&handler->info, handler->isr_priv);
+cont:
+        /* prepare status for next iteration */
+        status_reg_val &= handler ? ~(handler->mask) : ~(1U << active_bit);
     }
 
     return IRQ_HANDLED;
 }
 
 static void do_intr_clear(intr_handler_s *intr_handler)
-{
+{ 
     if (intr_handler->register_num == 0)
         RU_REG_WRITE(0, LPORT_INTR, 0_CPU_CLEAR, intr_handler->mask);
     else
         RU_REG_WRITE(0, LPORT_INTR, 1_CPU_CLEAR, intr_handler->mask);
 }
 
-int lport_intr_init(int irq0, int irq1)
+int lport_intr_init(void)
 {
-#ifdef CONFIG_BCM_PTP_1588
-    uint32_t mask = 0x7f807fff; /* don't mask ts_fifo lport ints that were enabled by lport_intr_enable() (this function is called after 1588 enable) */
-#else
-    uint32_t mask = 0x7fffffff;
-#endif
-    int res;
+    uint32_t mask = 0xffffffff;
+    int res = 0;
 
     RU_REG_WRITE(0, LPORT_INTR, 0_CPU_MASK_SET, mask);
     RU_REG_WRITE(0, LPORT_INTR, 1_CPU_MASK_SET, mask);
-    if ((res = BcmHalMapInterrupt((FN_HANDLER)lport_isr, "lport", (void *)0, irq0)))
+    if ((res = BcmHalMapInterrupt((FN_HANDLER)lport_isr, (void *)0, INTERRUPT_ID_LPORT_INTR_0_CPU_OUT)))
         return res;
-    if ((res = BcmHalMapInterrupt((FN_HANDLER)lport_isr, "lport", (void *)1, irq1)))
+    if ((res = BcmHalMapInterrupt((FN_HANDLER)lport_isr, (void *)1, INTERRUPT_ID_LPORT_INTR_1_CPU_OUT)))
         return res;
 
-    return 0;
+    return res;
 }
 
 int lport_intr_register(LPORT_INTR_ID intr_id, uint32_t entity_id, lport_intr_cb_t isr_cb, void *priv)
@@ -274,7 +277,6 @@ void lport_intr_unregister(LPORT_INTR_ID intr_id, uint32_t entity_id)
     intr_enable_op[intr_handler->register_num][INTR_DISABLE](intr_handler->mask);
     intr_handler->isr_cb = NULL;
 }
-EXPORT_SYMBOL(lport_intr_unregister);
 
 void lport_intr_enable(LPORT_INTR_ID intr_id, uint32_t entity_id, int enable)
 {

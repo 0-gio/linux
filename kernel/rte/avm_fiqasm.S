@@ -121,8 +121,9 @@ jump_into_linux:
 	@ invalidate avm_fiqhandler_regsave area for actual cpu
 	@ registers r0-r1 are arguments, r2-r3 are free according to calling convention
 	mov	r0, r5
-	add	r1, r5, #L1_CACHE_BYTES
-	bl	v7_dma_inv_range
+	mov	r1, #L1_CACHE_BYTES
+	mov	r2, #DMA_FROM_DEVICE
+	bl	v7_dma_map_area
 
 	@ restore original registers r0-r3
 	ldr     r0, [r5]

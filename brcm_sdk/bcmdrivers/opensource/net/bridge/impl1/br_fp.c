@@ -53,12 +53,24 @@
 #include "bcmenet_common.h"
 #include <bdmf_dev.h>
 #include "br_sdev.h"
-#include "rdpa_drv.h"
+
+#if defined(CONFIG_ONU_TYPE_SFU) && defined(CONFIG_BCM_PON_XRDP)
+static char *aggr_br_name_prefix = "br_aggr";
+#endif
 
 static bdmf_fastlock bridge_lock;
-static bdmf_object_handle system_obj = NULL;
+static bdmf_mac_t zero_mac;
 
 static int br_fp_rdpa_hook(int cmd, void *param1, void *param2);
+
+#ifdef CONFIG_BCM_DW_CXC_DATA_MODE
+#define DUMMY_PORT_PREFIX  "eth"
+#define DUMMY_PORT_SUFFIX  ".d"
+static int isLocalWebAccessDev(struct net_device *dev)
+{
+    return dev && dev->name && strstr(dev->name, DUMMY_PORT_PREFIX) && strstr(dev->name, DUMMY_PORT_SUFFIX);
+}
+#endif
 
 static int is_wlan_accl_enabled(void)
 {
@@ -81,6 +93,17 @@ static rdpa_bridge_type rdpa_bridge_type_get(bdmf_object_handle bridge_object)
     return br_cfg.type;
 }
 
+static rdpa_if dev2rdpa_if(struct net_device *dev)
+{
+    bcm_netdev_priv_info_get_cb_fn_t priv_info_get = bcm_netdev_ext_field_get(dev, bcm_netdev_cb_fn);
+    bcm_netdev_priv_info_out_t info_out = {};
+
+    if (!priv_info_get || priv_info_get(dev, BCM_NETDEV_TO_RDPA_IF, &info_out))
+        return rdpa_if_none;
+
+    return info_out.bcm_netdev_to_rdpa_if.rdpa_if;
+}
+
 static void br_fp_rdpa_fdb_key_set(uint8_t *mac_addr, uint16_t vid, rdpa_fdb_key_t *key, bdmf_object_handle br_obj)
 {
     memset(key, 0, sizeof(*key));
@@ -94,15 +117,14 @@ bdmf_error_t rdpa_add_or_modify_mac_tbl_entry(struct net_bridge_port *br_port, u
     bdmf_object_handle bridge;
     rdpa_fdb_key_t key;
     rdpa_fdb_data_t data;
-    bdmf_object_handle port_object;
-    rdpa_port_type port_type;
+    rdpa_if port;
     struct net_device *root_dev;
     bdmf_error_t rc;
 
     root_dev = netdev_path_get_root(br_port->dev);
-    port_object = rdpa_mw_get_port_object_by_dev(root_dev);
 
-    if (!port_object)
+    port = dev2rdpa_if(root_dev);
+    if (port == rdpa_if_none)
     {
        	BDMF_TRACE_RET(0, "%s MAC entry: no matching rdpa port. src dev name[%s] mac[%pM]",
             is_add ? "ADD" : "MOD", root_dev->name, mac_addr);
@@ -121,19 +143,16 @@ bdmf_error_t rdpa_add_or_modify_mac_tbl_entry(struct net_bridge_port *br_port, u
     {
         /*when using ingress classifier we have a usecase which there is an extra entry in RDPA which will not be deleted
          *thus we have to add it anyway with the real bridge port*/
-        rdpa_port_type_get(data.port_obj, &port_type);
-
-        if (port_type != rdpa_port_cpu)
+        if (!(data.ports & rdpa_if_id(rdpa_if_cpu)))
         {
             rc = BDMF_ERR_ALREADY; /* The MAC entry already exists for this bridge. */
             goto exit;
         }
     }
 
-    data.port_obj = port_object;
+    data.ports = rdpa_if_id(port);
     data.sa_action = rdpa_forward_action_forward;
-
-    if ((port_type == rdpa_port_wlan) && !is_wlan_accl_enabled())
+    if (rdpa_if_is_wifi(port) && !is_wlan_accl_enabled())
         data.da_action = rdpa_forward_action_host;
     else
         data.da_action = rdpa_forward_action_forward;
@@ -150,7 +169,7 @@ bdmf_error_t rdpa_add_or_modify_mac_tbl_entry(struct net_bridge_port *br_port, u
 
 exit:
     bdmf_fastlock_unlock(&bridge_lock);
-    return rc;    
+    return rc;
 }
 
 /* can be called under RCU lock or RTNL lock from switchdev notifier
@@ -159,11 +178,9 @@ static bdmf_error_t br_fp_add_or_modify_mac_tbl_entry(struct net_bridge_fdb_entr
 {
     bdmf_error_t rc = -1;
     struct net_bridge_port *port;
-    const struct net_bridge_port *dst = NULL;
 
     rcu_read_lock();
-    dst = READ_ONCE(fdb->dst);
-    port = br_port_get_rcu(dst->dev);
+    port = br_port_get_rcu(fdb->dst->dev);
     if (port)
         rc = rdpa_add_or_modify_mac_tbl_entry(port, (uint8_t *)GET_FDB_ADDR(fdb).addr, GET_FDB_VLAN(fdb), fdb->is_static, is_add);
     rcu_read_unlock();
@@ -171,18 +188,17 @@ static bdmf_error_t br_fp_add_or_modify_mac_tbl_entry(struct net_bridge_fdb_entr
 }
 
 bdmf_error_t rdpa_remove_mac_tbl_entry(struct net_bridge_port *br_port, uint8_t *mac_addr, uint16_t vid, int remove_dups)
-{    
+{
     bdmf_object_handle bridge;
     rdpa_fdb_key_t key = {};
-    bdmf_object_handle port_object;
+    rdpa_if port;
     struct net_device *root_dev;
     bdmf_error_t rc;
 
     root_dev = netdev_path_get_root(br_port->dev);
 
-    port_object = rdpa_mw_get_port_object_by_dev(root_dev);
-
-    if (!port_object)
+    port = dev2rdpa_if(root_dev);
+    if (port == rdpa_if_none)
         BDMF_TRACE_RET(0, "REM MAC entry: no matching rdpa port. src dev name[%s] mac[%pM]", root_dev->name, mac_addr);
 
     bridge = (bdmf_object_handle)bridge_fp_data_obj_get(br_port->br->dev);
@@ -204,12 +220,10 @@ bdmf_error_t rdpa_remove_mac_tbl_entry(struct net_bridge_port *br_port, uint8_t 
 static int br_fp_remove_mac_tbl_entry(struct net_bridge_fdb_entry *fdb, int remove_dups)
 {
     struct net_bridge_port *port;
-    const struct net_bridge_port *dst = NULL;
     int rc = -1;
 
     rcu_read_lock();
-    dst = READ_ONCE(fdb->dst);
-    port = br_port_get_rcu(dst->dev);
+    port = br_port_get_rcu(fdb->dst->dev);
     if (port)
         rc = rdpa_remove_mac_tbl_entry(port, GET_FDB_ADDR(fdb).addr, GET_FDB_VLAN(fdb), remove_dups);
     rcu_read_unlock();
@@ -223,14 +237,8 @@ static int br_fp_ageing_mac_tbl_entry(struct net_bridge_fdb_entry *fdb, int *age
     bdmf_boolean _age_valid = 0;
     bdmf_object_handle bridge;
     rdpa_fdb_key_t key = {};
-    const struct net_bridge_port *dst = READ_ONCE(fdb->dst);
 
-#if defined(CONFIG_NET_SWITCHDEV)
-    if (!runner_switchdev_learning_enabled(dst->dev))
-        return 0;
-#endif
-
-    bridge = (bdmf_object_handle)bridge_fp_data_obj_get(dst->br->dev);
+    bridge = (bdmf_object_handle)bridge_fp_data_obj_get(fdb->dst->br->dev);
     if (!bridge)
         return BDMF_ERR_NOENT;
 
@@ -240,13 +248,28 @@ static int br_fp_ageing_mac_tbl_entry(struct net_bridge_fdb_entry *fdb, int *age
     if (rc)
     {
         if (rc != BDMF_ERR_NOENT)
-    	    BDMF_TRACE_ERR("Aging check failed(%d). src dev name[%s] mac[%pM]\n", rc, dst->dev->name, GET_FDB_ADDR(fdb).addr);
+    	    BDMF_TRACE_ERR("Aging check failed(%d). src dev name[%s] mac[%pM]\n", rc, fdb->dst->dev->name, GET_FDB_ADDR(fdb).addr);
         _age_valid = 0; /* return status, which will cause deletion of fdb entry in kernel bridge */
     }
 
     *age_valid = _age_valid;
 
     return 0;
+}
+
+static bdmf_object_handle dev2rdpa_port(struct net_device *dev)
+{
+    bdmf_object_handle port_obj = NULL;
+    rdpa_if port;
+
+    port = dev2rdpa_if(dev);
+    if (port == rdpa_if_none)
+        return NULL;
+
+    if (rdpa_port_get(port, &port_obj))
+        return NULL;
+    else
+        return port_obj;
 }
 
 static int local_switching_set(struct net_device *dev)
@@ -259,7 +282,7 @@ static int bridge_create(struct net_bridge *br, rdpa_bridge_type type, bdmf_bool
 {
     bdmf_object_handle br_obj = NULL;
     int ret;
-    BDMF_MATTR_ALLOC(bridge_attr, rdpa_bridge_drv());
+    BDMF_MATTR(bridge_attr, rdpa_bridge_drv());
     rdpa_bridge_cfg_t rdpa_bridge_cfg = {
         .type = type,
         .learning_mode = rdpa_bridge_learn_svl,
@@ -269,7 +292,6 @@ static int bridge_create(struct net_bridge *br, rdpa_bridge_type type, bdmf_bool
 
     rdpa_bridge_config_set(bridge_attr, &rdpa_bridge_cfg);
     ret = bdmf_new_and_set(rdpa_bridge_drv(), NULL, bridge_attr, &br_obj);
-    BDMF_MATTR_FREE(bridge_attr);
     if (ret)
         return -1;
 
@@ -302,14 +324,20 @@ static int br_fp_rdpa_bridge_add(struct net_bridge *br)
     }
 #endif
 
+#if defined(CONFIG_ONU_TYPE_SFU) && defined(CONFIG_BCM_PON_XRDP)
+    /*
+     *  br_aggr interface is created by epon oam ctc only
+     */ 
+    if (!memcmp(br->dev->name, aggr_br_name_prefix, strlen(aggr_br_name_prefix)))
+    {
+        type = rdpa_bridge_802_1q;
+        auto_aggregate = 1;
+    }
+#endif
+
     rc = bridge_create(br, type, auto_aggregate);
     if (rc < 0)
         BDMF_TRACE_ERR("Failed to add RDPA bridge object for %s, error %d\n", br->dev->name, rc);
-
-#if defined(CONFIG_BCM_KF_NETDEV_EXT)
-    /* For locally terminated traffic, "link" rdpa_port_cpu object to bridge devices to open connections */
-    bcm_netdev_ext_field_set(br->dev, bcm_netdev_cb_fn, bcm_netdev_def_cpu_port_obj_get);
-#endif
 
     return rc;
 }
@@ -342,37 +370,20 @@ static int is_vlan_vid_enabled(bdmf_object_handle vlan_object)
 static bdmf_object_handle get_link_object(bdmf_object_handle bridge_object, struct net_device *dev)
 {
     bdmf_object_handle link_object = NULL, port_object = NULL, vlan_object = NULL;
-    const bool is_q = rdpa_bridge_type_get(bridge_object) == rdpa_bridge_802_1q;
 
-    if (is_q && is_netdev_vlan(dev) && !rdpa_vlan_get(dev->name, &vlan_object) && is_vlan_vid_enabled(vlan_object))
+    if (rdpa_bridge_type_get(bridge_object) == rdpa_bridge_802_1q &&
+        is_netdev_vlan(dev) && !rdpa_vlan_get(dev->name, &vlan_object) && is_vlan_vid_enabled(vlan_object))
     {
         link_object = vlan_object;
-    }
-    else if (is_q && is_netdev_vfrwd(dev)) {
-        BDMF_MATTR_ALLOC(vlan_attr, rdpa_vlan_drv());
-        bdmf_object_handle po;
-
-        if (!rdpa_vlan_get(dev->name, &link_object))
-            goto out;
-
-        po = rdpa_mw_get_port_object_by_dev(netdev_path_get_root(dev));
-        if (!po)
-            goto out;
-
-        rdpa_vlan_name_set(vlan_attr, dev->name);
-        if (bdmf_new_and_set(rdpa_vlan_drv(), po, vlan_attr, &link_object))
-            BDMF_TRACE_ERR("Can't create link object for %s\n", dev->name);
-out:
-        BDMF_MATTR_FREE(vlan_attr);
     }
     else /* XXX: Should fail here if it did not find a vlan object, however some usecases still try to
             link a non-vlan interface to a 802.1q bridge (in HGU mode+interface grouping)
             if (rdpa_bridge_type_get(bridge_object) == rdpa_bridge_802_1d) */
     {
-        link_object = port_object = rdpa_mw_get_port_object_by_dev(netdev_path_get_root(dev));
+        link_object = port_object = dev2rdpa_port(netdev_path_get_root(dev));
     }
 
-    if (vlan_object)
+    if (port_object && vlan_object)
         bdmf_put(vlan_object);
 
     return link_object;
@@ -387,13 +398,19 @@ static int get_link_usage(bdmf_object_handle bridge_object, const char *object_n
     {
         bdmf_object_handle link_object;
 
+#ifdef CONFIG_BCM_DW_CXC_DATA_MODE
+        if (isLocalWebAccessDev(br_port->dev))
+            continue;
+#endif
         link_object = get_link_object(bridge_object, br_port->dev);
 
-        if (!link_object || link_object->state != bdmf_state_active)
+        if (!link_object)
             continue;
 
         if (!strcmp(bdmf_object_name(link_object), object_name))
             count++;
+
+        bdmf_put(link_object);
     }
 
     return count;
@@ -426,6 +443,14 @@ static int br_fp_del_port(struct net_bridge *br, struct net_device *dev)
 
     rcu_read_lock();
 
+#ifdef CONFIG_BCM_DW_CXC_DATA_MODE
+    if (isLocalWebAccessDev(dev))
+    {
+        ret = 0;
+        goto Exit;
+    }
+#endif
+
     if ((ret = get_rdpa_objects(br, dev, &bridge_object, &link_object)) || !link_object)
         goto Exit;
 
@@ -443,24 +468,27 @@ static int br_fp_del_port(struct net_bridge *br, struct net_device *dev)
     }
 
 Exit:
+    if (link_object)
+        bdmf_put(link_object);
+
     rcu_read_unlock();
 
     return ret;
 }
 
-/* We supports rdpa port per radio; should skip linking operation if radio is linked to another bridge */
+/* XRDP supports rdpa_if per radio; should skip linking operation if radio is linked to another bridge */
 static int wlan_radio_link_object_linked_to_any_bridge(bdmf_object_handle link_object)
 {
 #if defined(CONFIG_BCM_PON_XRDP)
+    rdpa_if port;
     bdmf_link_handle link;
-    rdpa_port_type port_type;
-
+        
     if (link_object->drv != rdpa_port_drv())
         return 0;
 
-    rdpa_port_type_get(link_object, &port_type);
+    rdpa_port_index_get(link_object, &port);
 
-    if (port_type == rdpa_port_wlan)
+    if (!rdpa_if_is_wlan(port))
         return 0;
 
     while ((link = bdmf_get_next_us_link(link_object, NULL)))
@@ -471,6 +499,7 @@ static int wlan_radio_link_object_linked_to_any_bridge(bdmf_object_handle link_o
             return 1;
     }
 #endif
+
     return 0;
 }
 
@@ -481,6 +510,14 @@ static int br_fp_add_port(struct net_bridge *br, struct net_device *dev)
     int ret = -1;
 
     rcu_read_lock();
+
+#ifdef CONFIG_BCM_DW_CXC_DATA_MODE
+    if (isLocalWebAccessDev(dev))
+    {
+        ret = 0;
+        goto Exit;
+    }
+#endif
 
     if ((ret = get_rdpa_objects(br, dev, &bridge_object, &link_object)) || !link_object)
         goto Exit;
@@ -502,6 +539,9 @@ static int br_fp_add_port(struct net_bridge *br, struct net_device *dev)
     }
 
 Exit:
+    if (link_object)
+        bdmf_put(link_object);
+
     rcu_read_unlock();
 
     return ret;
@@ -511,14 +551,20 @@ static int is_rdpa_bridge_supported_device(struct net_device *root_dev)
 {
 #if defined(CONFIG_ONU_TYPE_SFU) 
     int ret;
+    bdmf_object_handle system_obj = NULL;
     rdpa_system_init_cfg_t init_cfg;
+
+    if (rdpa_system_get(&system_obj))
+    {
+        printk("Failed to get RDPA System object\n");
+        return 1;
+    }
 
     rdpa_system_init_cfg_get(system_obj, &init_cfg);
 
     if (init_cfg.operation_mode == rdpa_method_fc)
     {
         /* Bridging accelerated by ip/l2_class flows in when fc is enabled in SFU */
-        /* XXX: For NLDP, should we always return 0 here??? */
         if (is_netdev_wan(root_dev))
             ret = 0;
         else
@@ -529,6 +575,7 @@ static int is_rdpa_bridge_supported_device(struct net_device *root_dev)
         ret = 1;
     }
 
+    bdmf_put(system_obj);
     return ret;
 #else
     /* Bridging accelerated by ip/l2_class flows in HGU */
@@ -537,16 +584,6 @@ static int is_rdpa_bridge_supported_device(struct net_device *root_dev)
     else
         return 1;
 #endif
-}
-
-static int br_fp_bridge_type_get(struct net_device *dev)
-{
-    bdmf_object_handle br_obj = (bdmf_object_handle)bridge_fp_data_obj_get(dev);
-    rdpa_bridge_cfg_t cfg;
-
-    rdpa_bridge_config_get(br_obj, &cfg);
-
-    return cfg.type;
 }
 
 static int br_fp_bridge_type_set(struct net_device *dev, rdpa_bridge_type type)
@@ -592,32 +629,41 @@ out:
 
 static int br_fp_rdpa_hook(int cmd, void *param1, void *param2)
 {
-    struct net_device *dev = param1;
-    rdpa_bridge_type type;
-    int rc = -1;
+    struct net_device *dev = NULL;
+    struct net_bridge_fdb_entry *fdb = NULL;
+    int *age_valid = NULL;
+    rdpa_bridge_type type = rdpa_bridge_802_1q;
+
+    if (cmd == BR_FP_LOCAL_SWITCHING_DISABLE)
+    {
+        dev = param1;
+        return local_switching_set(dev);
+    }
+    else if (cmd == BR_FP_BRIDGE_TYPE)
+    {
+        dev = param1;
+        type = (rdpa_bridge_type)*(unsigned long *)param2;
+        return br_fp_bridge_type_set(dev, type);
+    }
+    else
+    {
+        fdb = param1;
+        age_valid = param2;
+        dev = fdb->dst->dev;
+    }
 
     switch (cmd)
     {
-    case BR_FP_LOCAL_SWITCHING_DISABLE:
-        rc = local_switching_set(dev);
-        break;
-    case BR_FP_BRIDGE_TYPE_SET:
-        type = (rdpa_bridge_type)*(unsigned long *)param2;
-        rc = br_fp_bridge_type_set(dev, type);
-        break;
-    case BR_FP_BRIDGE_TYPE_GET:
-        type = br_fp_bridge_type_get(dev) ;
-        *(unsigned long *)param2 = type;
-        rc = 0;
-        break;
     case BR_FP_FDB_CHECK_AGE:
-        {
-            struct net_bridge_fdb_entry *fdb = param1;
-            int *age_valid = param2;
-            rc = br_fp_ageing_mac_tbl_entry(fdb, age_valid);
-        }
+#if defined(CONFIG_NET_SWITCHDEV)
+        if (!runner_switchdev_learning_enabled(fdb->dst->dev))
+            return 0;
+#endif
+        return br_fp_ageing_mac_tbl_entry(fdb, age_valid);
+    default:
+        break;
     }
-    return rc;
+    return -1;
 }
 
 static inline void handle_fdb_entry(struct net_bridge_fdb_entry *f, int add)
@@ -648,17 +694,12 @@ static void do_fdb_entries(struct net_device *brdev, int add)
     rcu_read_unlock();
 }
 
-#define BR_MACS_NUM 9
-typedef struct br_mac {
-    struct net_device *br_dev;
-    bdmf_index mac_idx;
-} br_mac_t;
-static br_mac_t br_macs[BR_MACS_NUM];
-
 /* this function is registered to device events. we are interested in mac change of the bridge*/
 static int br_fp_notifier_call(struct notifier_block *nb, unsigned long event, void *ptr)
 {
     struct net_device *dev = NETDEV_NOTIFIER_GET_DEV(ptr);
+    static int up_br_ref_cnt = 0;
+    bdmf_error_t rc;
     struct net_bridge *br;
 
     switch (event)
@@ -677,92 +718,45 @@ static int br_fp_notifier_call(struct notifier_block *nb, unsigned long event, v
             else
                 return br_fp_rdpa_bridge_del(br);
         }
-        break;
     case NETDEV_UP:
     case NETDEV_DOWN:
     case NETDEV_CHANGEADDR:
         if (dev->priv_flags & IFF_EBRIDGE)
         {
-            int rc, i, empty_i;
-
-            if (!is_rdpa_bridge_supported_device(dev))
-                break;
+            bdmf_mac_t lan_mac;
+            br = (struct net_bridge *)netdev_priv(dev);
 
             if (event == NETDEV_UP)
             {
-                if (bdmf_mac_is_zero((bdmf_mac_t *)dev->dev_addr))
+                up_br_ref_cnt++;
+                if (up_br_ref_cnt > 1)
                 {
-                    /* Skip adding zero mac address */
-                    return 0;
+                    /* This is not the first bridge that we add, skip LAN mac configuration */
+                    break;
                 }
-                for (i = 0, empty_i = BR_MACS_NUM; i < BR_MACS_NUM; i++)
-                {
-                    if (br_macs[i].br_dev == dev)
-                    {
-                        /* un-expected double-call for NETDEV_UP, ignore */
-                        return 0;
-                    }
-                    if (!br_macs[i].br_dev && empty_i == BR_MACS_NUM)
-                        empty_i = i;
-                }
-                if (empty_i == BR_MACS_NUM)
-                {
-                    printk("No empty slot to add a MAC address, dev %s, mac %pM\n", dev->name, dev->dev_addr);
-                    return 0;
-                }
-                rc = rdpa_system_host_mac_address_table_add(system_obj, &br_macs[empty_i].mac_idx,
-                    (bdmf_mac_t *)dev->dev_addr);
-                if (rc < 0)
-                {
-                    printk("unable to add LAN MAC address %pM, dev %s, rc %d\n", dev->dev_addr, dev->name, rc);
-                    return 0;
-                }
-                br_macs[empty_i].br_dev = dev;
             }
-            else /* NETDEV_DOWN || NETDEV_CHANGEADDR */
+            else if (event == NETDEV_DOWN)
             {
-                for (i = 0, empty_i = BR_MACS_NUM; i < BR_MACS_NUM; i++)
+                up_br_ref_cnt--;
+                if (up_br_ref_cnt)
                 {
-                    if (br_macs[i].br_dev == dev)
-                        break;
-                    if (!br_macs[i].br_dev && empty_i == BR_MACS_NUM)
-                        empty_i = i;
-                }
-                if (i == BR_MACS_NUM)
-                {
-                    /* Mac doesn't exist; thus can happen if same mac was already added for another bridge device and
-                     * now it's changed. Use empty if found */
-                    i = empty_i;
-                }
-                else
-                {
-                    rc = rdpa_system_host_mac_address_table_delete(system_obj, br_macs[i].mac_idx);
-                    if (rc < 0)
-                    {
-                        printk("unable to delete LAN MAC address %pM, dev %s, rc %d\n", br_macs[i].br_dev->dev_addr,
-                            br_macs[i].br_dev->name, rc);
-                        return 0;
-                    }
-                }
-                if (event == NETDEV_CHANGEADDR && !bdmf_mac_is_zero((bdmf_mac_t *)dev->dev_addr)
-                    && i != BR_MACS_NUM)
-                {
-                    rc = rdpa_system_host_mac_address_table_add(system_obj, &br_macs[i].mac_idx,
-                        (bdmf_mac_t *)dev->dev_addr);
-                    if (rc < 0)
-                    {
-                        printk("unable to add LAN MAC address %pM, dev %s, rc %d\n", dev->dev_addr, dev->name, rc);
-                        br_macs[i].br_dev = NULL;
-                        return 0;
-                    }
-                    br_macs[i].br_dev = dev;
-                }
-                else
-                {
-                    /* Deleted, free the slot */
-                    br_macs[i].br_dev = NULL;
+                    /* This is not the single bridge remained, skip LAN mac configuration */
+                    break;
                 }
             }
+
+            bdmf_lock();
+            if (bridge_fp_data_obj_get(br->dev))
+            {
+                memcpy(&lan_mac.b, event == NETDEV_DOWN ? zero_mac.b : dev->dev_addr, sizeof(lan_mac));
+                rc = rdpa_bridge_lan_mac_set((bdmf_object_handle)bridge_fp_data_obj_get(br->dev), &lan_mac);
+            }
+            else
+                rc = BDMF_ERR_NOENT;
+            bdmf_unlock();
+
+            if (rc < 0)
+                BDMF_TRACE_ERR("unable to change LAN MAC address, rc %d\n", rc);
         }
         break;
     case NETDEV_CHANGEUPPER:
@@ -802,12 +796,6 @@ static int br_fp_init(void)
 
     printk("Bridge fastpath module\n");
 
-    if (rdpa_system_get(&system_obj))
-    {
-        printk("Failed to get RDPA System object\n");
-        return -1;
-    }
-
     for_each_netdev(&init_net, dev)
     {
         if (dev->priv_flags & IFF_EBRIDGE)
@@ -833,9 +821,6 @@ static int br_fp_init(void)
 #if defined(CONFIG_NET_SWITCHDEV)
     runner_switchdev_init();
 #endif
-
-    memset(br_macs, 0, sizeof(br_macs));
-
     return 0;
 }
 
@@ -856,7 +841,6 @@ static void br_fp_cleanup(void)
     }
 
     unregister_netdevice_notifier(&nb);
-    bdmf_put(system_obj);
 }
 
 MODULE_LICENSE("GPL");

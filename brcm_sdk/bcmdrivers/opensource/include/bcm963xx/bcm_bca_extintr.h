@@ -40,23 +40,13 @@ written consent.
 #define IsExtIntrSenseEdge(irq)         ((irq&BCA_EXTINTR_TYPE_SENSE_MASK) == BCA_EXTINTR_TYPE_SENSE_EDGE)
 #define IsExtIntrBothEdge(irq)          ((irq&BCA_EXTINTR_TYPE_BOTH_EDGE_MASK) == BCA_EXTINTR_TYPE_BOTH_EDGE)
 
-extern int bcm_bca_extintr_request(void *dev, struct device_node *np, const char *consumer_name, irq_handler_t pfunc,
-    void *param, const char *interrupt_name, irq_handler_t thread_fn);
-extern int bcm_bca_extintr_request_ex(void *dev, struct device_node *np, const char *consumer_name,
-    irq_handler_t pfunc, void *param, const char *interrupt_name, irq_handler_t thread_fn, unsigned int reserved_id);
+extern int bcm_bca_extintr_request(void *dev, struct device_node *np, const char *consumer_name, irq_handler_t pfunc, void *param,
+    const char *interrupt_name, irq_handler_t thread_fn);
 extern int bcm_bca_extintr_free(void *_dev, int irq, void *param);
 extern void bcm_bca_extintr_clear(unsigned int irq);
 extern void bcm_bca_extintr_mask(unsigned int irq);
 extern void bcm_bca_extintr_unmask(unsigned int irq);
 extern void* bcm_bca_extintr_get_gpiod(unsigned int irq);
 #endif
-extern int bcm_bca_extintr_get_hwirq(int virq);
-extern int bcm_bca_extintr_get_virq_by_gpio(int gpio);
-extern int periph_intr_sense_read(unsigned int hw_irq);
-extern int periph_intr_sense_set(unsigned int hw_irq, bool is_active_high);
-extern int periph_intr_mask_read(unsigned int mask_num, unsigned int hw_irq);
-extern int periph_intr_mask_set(unsigned int mask_num, unsigned int hw_irq, bool do_set);
-extern int periph_intr_status_read(unsigned int mask_num, unsigned int hw_irq);
-extern int periph_intr_status_set(unsigned int mask_num, unsigned int hw_irq, bool do_set);
 
 #endif

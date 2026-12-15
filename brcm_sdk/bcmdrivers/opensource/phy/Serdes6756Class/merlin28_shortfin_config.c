@@ -36,6 +36,7 @@
  * Phy drivers for 10G Active Ethernet Serdes
  */
 #include "phy_drv_dsl_serdes.h"
+#include "bcm_physical_map_part.h"
 #include "phy_drv_merlin28.h"
 #include "M2_merlin.h"
 
@@ -90,6 +91,7 @@ static int log_level = 2;
 
 #endif
 
+enum {VCO_NOT_SET, VCO_9P375G, VCO_10G};
 static void merlin28_reg_prog(prog_seq_tbl *prog_seq_tbl_ptr, uint32 CoreNum, uint32 LANE);
 static int parse_sim_opts(char *str)
 {
@@ -125,6 +127,16 @@ static int parse_sim_opts(char *str)
 }
 
 #if 0
+int logger_write(int message_verbose_level, const char *format, ...)
+{
+    va_list ap;
+    int len;
+    va_start(ap, format);
+    printk("level: %d;", message_verbose_level);
+    len = vprintk(format, ap);
+    va_end(ap);
+    return len;
+}
 /** Read a register from the currently selected Serdes IP Lane.
  * @param sa__ is an opaque state vector passed through to device access functions.
  * @param address Address of register to be read
@@ -153,7 +165,7 @@ int merlin28_pmi_write16_delay(uint32_t CoreNum, uint32_t LANE, uint32_t DEV_ADD
     uint32_t acc_ctrl_addr;
     uint32_t acc_addr_addr;
     uint32_t acc_mask_addr;
-    uint16_t reg_addr = REG_ADDR;
+    uint16_t reg_addr;
     uint32_t acc_ctrl_read;
     int watch_dog;
 
@@ -175,6 +187,8 @@ int merlin28_pmi_write16_delay(uint32_t CoreNum, uint32_t LANE, uint32_t DEV_ADD
         acc_addr_addr = (CoreNum*0x100) + MERLIN_INDIR_ACC_ADDR;
         acc_mask_addr = (CoreNum*0x100) + MERLIN_INDIR_ACC_MASK; // 1: No write
     }
+
+    reg_addr = (REG_ADDR >> 12) < 8 ?  (DEV_ADDR << 12) | (REG_ADDR & 0xfff) : REG_ADDR;
 
     acc_addr_data = ((DEV_ADDR & 0x1f) << 27) |  //[31:27]: device address
         ((LANE & 0x7ff) << 16)    |  //[26:16]: lane address
@@ -521,13 +535,24 @@ static void merlin28_powerdn_lane (uint32 CoreNum, uint32 LaneNum)
     merlin28_reg_prog(powerdn_lane, CoreNum, LaneNum);
 }
 
-/* Enable PCS tx,rx and then PMD */
 static void merlin28_powerup_lane (uint32 CoreNum, uint32 LaneNum)
 {
     int LANE = LaneNum;
 
     print_log("MerlinSupport::%s(): powering up core #0x%x lane #0x%x\n", __func__, CoreNum, LaneNum);
     merlin28_reg_prog(powerup_lane, CoreNum, LaneNum);
+}
+
+static void merlin28_mptwo_poll_uc_dsc_ready_for_cmd_equals_1 (uint32 CoreNum, uint32 LaneNum);
+static void merlin28_lane_init(phy_dev_t *phy_dev)
+{
+    int CoreNum = phy_dev->core_index;
+    int LANE = phy_dev->lane_index;
+    //[1:0] prbs_chk_en_timer_mode 2'b10: use heatbeat_toggle_1us for the timer
+    merlin28_pmi_write16(CoreNum, phy_dev->lane_index, 0x1, 0xd0d4, 0x0002, 0xfffc);
+
+    print_log("%s(): Step 4.c wait for uc_dsc_ready_for_cmd = 1 \n", __func__);
+    // merlin28_mptwo_poll_uc_dsc_ready_for_cmd_equals_1 (CoreNum, phy_dev->lane_index);
 }
 
 int merlin28_lane_power_op(phy_dev_t *phy_dev, int power_level)
@@ -541,9 +566,9 @@ int merlin28_lane_power_op(phy_dev_t *phy_dev, int power_level)
     switch(power_level)
     {
         case SERDES_POWER_UP:
-            /* The Lane power up could be called from top down before Core Init is called */
-            merlin28_serdes_init(phy_dev);  /* Serdes init is calling merlin28_powerup_lane() in the end */
+            merlin28_powerup_lane(phy_dev->core_index, phy_dev->lane_index);
             msleep(10);
+            merlin28_lane_init(phy_dev);
             break;
         case SERDES_POWER_DOWN:
             merlin28_powerdn_lane(phy_dev->core_index, phy_dev->lane_index);
@@ -971,8 +996,9 @@ static void merlin28_reg_prog(prog_seq_tbl *prog_seq_tbl_ptr, uint32 CoreNum, ui
             iter = prog_seq_tbl_ptr->dev_addr & 0xffff;
             //print_log("%s(timeout_100ns): %d loops \n", __func__, iter);
             //print_log("BEGIN : \n");
-            for (i=0; i<iter;i++)
-                timeout_ns(1000);
+            for (i=0; i<iter;i++) {
+                timeout_ns(100);
+            }
             //print_log(" DONE with %d loops of timeout_100ns \n", iter);
             prog_seq_tbl_ptr++;
         } else {
@@ -1046,11 +1072,7 @@ static void merlin28_cfg_core_ram_var (uint32 CoreNum, uint16_t vco_rate)
     addr = core_var_ram_base;
     wr_val = (((core_config_word & 0xFF) << 8) | (core_config_word >> 8));  /* Swapping upper byte and lower byte to compensate for endianness in Serdes 8051 */
     /* Micro RAM Word Write */
-    merlin28_mptwo_wrw_uc_ram(CoreNum, addr, wr_val);
-
-    /* Set HW version to 1 */
-    wr_val = 1;
-    merlin28_mptwo_wrw_uc_ram(CoreNum, addr + 0xf, wr_val);
+    merlin28_mptwo_wrw_uc_ram(CoreNum, addr,wr_val);
 
 }
 
@@ -1157,7 +1179,7 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
     phy_serdes_t *serdes_core = phy_serdes->priv;
 
     /* Patch for Second lane 2.5G under 10G VCO */
-    if (phy_dev->lane_index == 1 && serdes_core->vco == SERDES_VCO_10P3125G && phy_serdes->current_speed == PHY_SPEED_2500)
+    if (phy_dev->lane_index == 1 && serdes_core->vco == VCO_10G && phy_serdes->current_speed == PHY_SPEED_2500)
     {
         merlin28_pmi_write16(phy_dev->core_index, phy_dev->lane_index, 0x3, 0x9270, 0x0021, 0xc000);
     }
@@ -1230,32 +1252,28 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
                 0x21, 0xc000, CoreNum, LaneNum, 0x3, 0x9270);
             merlin28_pmi_write16(CoreNum, LaneNum, 0x3, 0x9270, 0x0021, 0xc000);
         }
-
-        if (serdes_core->vco == SERDES_VCO_10P3125G)
-            merlin28_reg_prog(force_speed_2p5g_vco10g, CoreNum, LaneNum);
-        else
-            merlin28_reg_prog(force_speed_2p5g_vco9g, CoreNum, LaneNum);
+        merlin28_reg_prog(force_speed_2p5g, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_FORCE_1G) {  //Force 1G
         print_log("CONFIGURING FOR FORCE 1G\n");
         merlin28_reg_prog(force_speed_1g, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_1G_KX_IEEE_CL73) {  //AN 1G KX - IEEE CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 1G KX - IEEE CL73\n");
         merlin28_reg_prog(auto_neg_1g_kx_ieee_cl73, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_1G_USER_CL73) {  //AN 1G - USER CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 1G - USER SPACE CL73\n");
         merlin28_reg_prog(auto_neg_1g_user_cl73, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_1G_IEEE_CL37) {  //AN 1G - IEEE CL37
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 1G - IEEE CL37\n");
         merlin28_reg_prog(auto_neg_1g_ieee_cl37, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_1G_USER_CL37) {  //AN 1G - USER CL37
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 1G - USER SPACE CL37\n");
         merlin28_reg_prog(auto_neg_1g_user_cl37, CoreNum, LaneNum);
         //CL49
@@ -1266,23 +1284,23 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         print_log("CONFIGURING FOR FORCE 10G BASE-R with CL74 FEC\n");
         merlin28_reg_prog(force_speed_10g_R_cl74_fec, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_10G_KR_IEEE_CL73) {  //AN CL49 10G BASE-KR with IEEE CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 10G KR - IEEE CL73\n");
         merlin28_reg_prog(auto_neg_10g_kr_cl73, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_10G_KR_IEEE_CL73_CL74) {  //AN CL49 10G BASE-KR +CL74 FEC with IEEE CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 10G KR + CL74 FEC - IEEE CL73\n");
         merlin28_reg_prog(auto_neg_10g_kr_cl73_cl74_fec, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_10G_USER_CL73) {  //AN CL49 10G with User Space CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 10G - User Space CL73 \n");
         merlin28_reg_prog(auto_neg_10g_user_cl73, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_10G_USER_CL73_CL74) {  //AN CL49 10G with User Space CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 10G + CL74 FEC - User Space CL73 \n");
         merlin28_reg_prog(auto_neg_10g_user_cl73_cl74_fec, CoreNum, LaneNum);
         //CL129
@@ -1293,13 +1311,13 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         print_log("CONFIGURING FOR FORCE 2P5G BASE-R\n");
         merlin28_reg_prog(force_speed_2p5g_R, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_5G_KR_IEEE_CL73) {  //AN CL129 5G BASE-KR with IEEE CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 5G KR - IEEE CL73\n");
         merlin28_reg_prog(auto_neg_5g_kr_cl73, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_5G_USER_CL73) {  //AN CL129 5G with User Space CL73
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR AN 5G - User Space CL73 \n");
         merlin28_reg_prog(auto_neg_5g_user_cl73, CoreNum, LaneNum);
         //SGMII
@@ -1310,8 +1328,8 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         print_log("CONFIGURING FOR FORCE 10M SGMII\n");
         merlin28_reg_prog(force_speed_10m, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_1G_SGMII) {  //AN 1G SGMII
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         if (parse_sim_opts("-d ML_C_VCO_10P3125")) {
             print_log("Apply 1G credit for 10.3125GHz of VCO ");
             merlin28_reg_prog(sgmii_an_1g_credit_vco10p3125g, CoreNum, LaneNum);
@@ -1319,8 +1337,8 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         print_log("CONFIGURING FOR AN 1G SGMII\n");
         merlin28_reg_prog(sgmii_an_speed_1g_master, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_100M_SGMII) {  //AN 100M SGMII
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         if (parse_sim_opts("-d ML_C_VCO_10P3125")) {
             print_log("Apply 1G credit for 10.3125GHz of VCO ");
             merlin28_reg_prog(sgmii_an_1g_credit_vco10p3125g, CoreNum, LaneNum);
@@ -1328,8 +1346,8 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         print_log("CONFIGURING FOR AN 100M SGMII\n");
         merlin28_reg_prog(sgmii_an_speed_100m_master, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_10M_SGMII) {  //AN 10M SGMII
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         if (parse_sim_opts("-d ML_C_VCO_10P3125")) {
             print_log("Apply 1G credit for 10.3125GHz of VCO ");
             merlin28_reg_prog(sgmii_an_1g_credit_vco10p3125g, CoreNum, LaneNum);
@@ -1337,8 +1355,8 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         print_log("CONFIGURING FOR AN 100M SGMII\n");
         merlin28_reg_prog(sgmii_an_speed_10m_master, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_SGMII_SLAVE) {  //AN SGMII SLAVE
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         if (parse_sim_opts("-d ML_C_VCO_10P3125")) {
             print_log("Apply 1G credit for 10.3125GHz of VCO ");
             merlin28_reg_prog(sgmii_an_1g_credit_vco10p3125g, CoreNum, LaneNum);
@@ -1347,21 +1365,18 @@ static void merlin28_lane_config_speed(phy_dev_t *phy_dev, uint32 LNK_SPD, int a
         merlin28_reg_prog(sgmii_an_slave, CoreNum, LaneNum);
         //CL73
     } else if (LNK_SPD == MLN_SPD_AN_IEEE_CL73) {  //CL73 IEEE AN ALL speed
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR CL73 IEEE AN ALL SPEED\n");
         merlin28_reg_prog(auto_neg_ieee_cl73, CoreNum, LaneNum);
     } else if (LNK_SPD == MLN_SPD_AN_USER_CL73) {  //CL73 USER AN ALL speed
-        print_log("AN speed up\n");
-        merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
+        //print_log("AN speed up\n");
+        //merlin28_reg_prog(AN_speedup, CoreNum, LaneNum);   //---- for simulation speed up -----
         print_log("CONFIGURING FOR CL73 USER AN ALL SPEED\n");
         merlin28_reg_prog(auto_neg_user_cl73, CoreNum, LaneNum);
     } else {
         fatal_log("ERROR !!! %s():Merlin Core #%d lane #%d Mode %x is not supported \n", __func__, CoreNum, LaneNum, LNK_SPD);
     }
-
-    merlin28_pmi_write16(CoreNum, 0x0, 0x7, 0x0010, 
-        (phy_serdes->adv_caps & (PHY_CAP_PAUSE|PHY_CAP_PAUSE_ASYM)), ~(PHY_CAP_PAUSE|PHY_CAP_PAUSE_ASYM));
 
     //relese per-lane's ln_dp_s_rstb. Merlin Programmers Guide.pdf subchapter 3.1 #10.c
     merlin28_reg_prog(datapath_reset_lane, CoreNum, LaneNum);
@@ -1391,7 +1406,6 @@ static void merlin28_check_pll_lock (uint32 CoreNum, int LANE, bool VCO_9P375G)
         rd_addr = (CoreNum<<8) + MERLIN_STATUS;
     } else {
         fatal_log("ERROR !!! %s():Merlin Core #%d\n is not supported", __func__, CoreNum);
-        return;
     }
 
     if (VCO_9P375G) {
@@ -1603,17 +1617,20 @@ static int merlin28_get_current_inter_phy_type(phy_dev_t *phy_dev)
 
 void merlin28_chk_lane_link_status(phy_dev_t *phy_dev)
 {
-    uint32 rd_data, rd_data2;
+    uint32 rd_data;
     uint32 rd_addr;
     uint32 CoreNum = phy_dev->core_index;
     uint32 LaneNum = phy_dev->lane_index;
+    int    watch_dog;
+    int    timeout;
     int i;
     int old_link = phy_dev->link;
-    static char *serdes_inter_phy_string[] = { SERDES_INTER_TYPE_STRING };
 
     rd_data = 0;
     rd_addr = (CoreNum<<8) + MERLIN_STATUS;
 
+    watch_dog=0;
+    timeout = 7000; //observed 130~280us for forced 10G mode; 50~230us for AN 10G mode
 
     for(i=0; i<10; i++) {  /* To filter out certain speed false link up */
         rd_data = host_reg_read(rd_addr);
@@ -1663,86 +1680,58 @@ void merlin28_chk_lane_link_status(phy_dev_t *phy_dev)
 
     /* If it first time link up and the speed is 5G or 10G, we do intensive check
         to filter out false link up */
-    if (!old_link)
+    if (!old_link && phy_dev->speed == PHY_SPEED_5000)
     {
-        if (phy_dsl_serdes_is_cl49_pcs(phy_dev))
+        int error_cnt = 0;
+        int i;
+
+#define TotalCheckCycles 200
+#define ErrorCountLinkDown 1
+        for (i=0; i < TotalCheckCycles; i++)
         {
-            /* Read to clear latch bit; then wait 500ms */
-            rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc466);
-            msleep(500);
             rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc466);
 
             // Checking BAD_R_TYPE, R_TYPE_E, Latched_RX_E or current RX_E
             if ((rd_data & (1<<7)) || (rd_data&0x7) == 4
-                    || ((rd_data>>12) & 0xf) == 0xf || ((rd_data>>12) & 0xf) == 0 )
+                || ((rd_data>>12) & 0xf) == 0xf || ((rd_data>>12) & 0xf) == 0 )
             {
-                phy_dev->link = 0;
-                printk("Serdes %d False Link Up with Error Symbol 0x%04x at 3.c466h at speed %dMbps mode %s\n",
-                        phy_dev->addr, rd_data, phy_dev->speed, serdes_inter_phy_string[phy_dev_current_inter_phy_type_get(phy_dev)]);
-                goto end;
+                error_cnt++;
+                if (error_cnt >= ErrorCountLinkDown)
+                {
+                    phy_dev->link = 0;
+                    printk("Serdes %d False Link Up with Error Symbol 0x%04x at 3.c466h %d times at speed %dMbps\n",
+                        phy_dev->addr, rd_data, error_cnt, phy_dev->speed);
+                    goto end;
+                }
             }
-
-            /* Checking missing RX_C. This was observed in 5GBase-R to 2500Base-X mis-linkup */
-            rd_data2 = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc466);
-            if (((rd_data|rd_data2) & (1<<4)) == 0 && (rd_data & 7) != 1 && (rd_data2 & 7) != 1 && 
-                (rd_data != 0x5005 && rd_data2 != 0x5005) /* LPI pattern */)
-            {
-                phy_dev->link = 0;
-                printk("Serdes %d False Link Up with No RX_C Symbols 0x%04x,0x%04x at 3.c466h at speed %dMbps mode %s\n",
-                        phy_dev->addr, rd_data, rd_data2, phy_dev->speed, 
-                        serdes_inter_phy_string[phy_dev_current_inter_phy_type_get(phy_dev)]);
-                goto end;
-            }
-        }
-        else /* For CL36 mode */
-        {
-            rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc46d); /* Status1, Read to clear first */
-            rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc46d);
-            msleep(500);
-            rd_data2 = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc46d);
-            if (rd_data != rd_data2) {
-                phy_dev->link = 0;
-                printk("Serdes %d False Link Up with 3.c46dh changed from 0x%04x to 0x%04x at speed %dMbps mode %s\n",
-                        phy_dev->addr, rd_data, rd_data2, phy_dev->speed, 
-                        serdes_inter_phy_string[phy_dev_current_inter_phy_type_get(phy_dev)]);
-                goto end;
-            }
-        }
-    }
-    else /* during link up */
-    {
-        if (phy_dsl_serdes_is_cl49_pcs(phy_dev))
-        {
-            /* Checking missing RX_C. This was observed in 5GBase-R to 2500Base-X mis-linkup */
-            rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc466);
-            if ((rd_data & (1<<4)) == 0 && (rd_data & 7) != 1 && rd_data != 0x5005/* LPI pattern */)
-            {
-                phy_dev->link = 0;
-                printk("Serdes %d False Link Up with No RX_C Symbols 0x%04x at 3.c466h at speed %dMbps mode %s\n",
-                        phy_dev->addr, rd_data, phy_dev->speed, 
-                        serdes_inter_phy_string[phy_dev_current_inter_phy_type_get(phy_dev)]);
-                goto end;
-            }
+            msleep(1);
         }
     }
 
-    if (phy_dev->an_enabled)
+        /* If this is the first time link up and speed is 1G, check the mis-link up between 1000Base-X vs. SGMII */
+    if (!old_link && (phy_dev->speed == PHY_SPEED_1000))
     {
-        rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 0x3, 0xc4ab);
-        rd_data = (rd_data >> 10) & 0x3;
-        phy_dev->pause_tx = 0;
-        phy_dev->pause_rx = 0;
-        if (rd_data == 1)
-            phy_dev->pause_tx = 1;
-        else if (rd_data == 2)
-            phy_dev->pause_rx = 1;
-        else if (rd_data == 3)
-            phy_dev->pause_tx = phy_dev->pause_rx = 1;
-    }
-    else
-    {
-        phy_dev->pause_tx = PhyIsPauseTxConfigEnabled(phy_dev)>0;
-        phy_dev->pause_rx = PhyIsPauseRxConfigEnabled(phy_dev)>0;
+        int error_cnt = 0;
+        int i;
+        int rd;
+
+        rd_data = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc460); /* Check Error counter */
+        for (i=0; i < TotalCheckCycles; i++)
+        {
+            rd = merlin28_pmi_read16(CoreNum, LaneNum, 3, 0xc460);
+            if (rd_data != rd)
+            {
+                error_cnt++;
+                if (error_cnt >= ErrorCountLinkDown)
+                {
+                    phy_dev->link = 0;
+                    printk("Serdes %d 1G False Link Up with error at 3.c460h 0x%04x from 0x%04x %d times\n",
+                        phy_dev->addr, rd, rd_data, error_cnt);
+                    goto end;
+                }
+            }
+            msleep(1);
+        }
     }
 
 end:
@@ -1760,77 +1749,56 @@ static void merlin28_pcs_loopback(int CoreNum)
 static int phy_speed_to_merlin28_speed(phy_dev_t *phy_dev)
 {
     phy_serdes_t *phy_serdes = phy_dev->priv;
-    phy_dev_t *phy_next = cascade_phy_get_next(phy_dev);
 
-    switch(phy_dev->current_inter_phy_type)
+    switch(phy_dev->current_inter_phy_type) 
     {
         case INTER_PHY_TYPE_SGMII:
-            if (phy_dev->an_enabled == 0)
-                return -1;
-
-            if (phy_serdes->sfp_module_type != SFP_FIXED_PHY || !phy_dev_is_broadcom_phy(phy_next))
-                /* SFP module or Non Broadcom PHYs */
+            if (phy_serdes->sfp_module_type != SFP_FIXED_PHY) /* SFP module */
+            {
                 phy_serdes->serdes_speed_mode = MLN_SPD_AN_SGMII_SLAVE;
+                phy_dev->an_enabled = 1;
+            }
             else    /* Copper PHY, no AN support */
             {
-                switch ( phy_serdes->config_speed)
-                {
-                    case PHY_SPEED_1000:
-                        phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_1G;
-                        break;
-                    case PHY_SPEED_100:
-                        phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_100M;
-                        break;
-                    case PHY_SPEED_10:
-                        phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_10M;
-                        break;
-                    default:
-                        if (phy_next->link)
-                            printkwarn(" Invalid speed setting on SGMII: addr: %d, config_speed: %d\n",
-                                    phy_dev->addr, phy_serdes->config_speed);
-                }
+                phy_dev->an_enabled = 0;
+                if (phy_serdes->config_speed == PHY_SPEED_100)
+                    phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_100M;
+                else
+                    phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_1G;
             }
             break;
 
         case INTER_PHY_TYPE_10GBASE_R:
-            if (phy_dev->an_enabled == 0)
-                phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_10G_R;
-            else
-                phy_serdes->serdes_speed_mode = MLN_SPD_AN_10G_KR_IEEE_CL73_CL74;
+            phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_10G_R;
+            phy_dev->an_enabled = 0;
+            //phy_serdes->serdes_speed_mode = MLN_SPD_AN_10G_KR_IEEE_CL73_CL74;
+            //phy_dev->an_enabled = 1;
             break;
 
         case INTER_PHY_TYPE_5GBASE_R:
-            if (phy_dev->an_enabled == 0)
-                phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_5G_R;
-            else
-                phy_serdes->serdes_speed_mode = MLN_SPD_AN_5G_KR_IEEE_CL73;
+            phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_5G_R;
+            phy_dev->an_enabled = 0;
+            //phy_serdes->serdes_speed_mode = MLN_SPD_AN_5G_KR_IEEE_CL73;
+            //phy_dev->an_enabled = 1;
             break;
 
         case INTER_PHY_TYPE_2500BASE_X:
-        case INTER_PHY_TYPE_2P5GBASE_X:
-            if (phy_dev->an_enabled == 1)
-                return -1;
-            else
-                phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_2P5G;
+            phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_2P5G;
+            phy_dev->an_enabled = 0;
             break;
         case INTER_PHY_TYPE_2P5GBASE_R:
-            if (phy_dev->an_enabled == 1)
-                return -1;
-            else
-                phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_2P5G_R;
+            phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_2P5G_R;
+            phy_dev->an_enabled = 0;
             break;
 
         case INTER_PHY_TYPE_1000BASE_X:
-            if (phy_dev->an_enabled == 0)
-                phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_1G;
-            else
-                phy_serdes->serdes_speed_mode = MLN_SPD_AN_1G_IEEE_CL37;
+            phy_serdes->serdes_speed_mode = MLN_SPD_FORCE_1G;
+            phy_dev->an_enabled = 0;
             break;
 
         default:
             return -1;
     }
-
     return 0;
 }
 
@@ -1846,32 +1814,29 @@ static int max_lanes;
 static int merlin28_speed_set_core(phy_dev_t *phy_dev);
 int merlin28_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex_t duplex)
 {
-    int rc;
     phy_serdes_t *phy_serdes = phy_dev->priv;
 
 
-    if ((rc = phy_speed_to_merlin28_speed(phy_dev)))
-        return rc;
+    if (phy_speed_to_merlin28_speed(phy_dev) == -1)
+        return 0;
 
     if (phy_serdes->cur_power_level == SERDES_POWER_DOWN)
         return 0;
 
-    rc = merlin28_speed_set_core(phy_dev);
-    return rc;
+    merlin28_speed_set_core(phy_dev);
+    return 0;
 }
 
 static int merlin28_get_vco(phy_dev_t *phy_dev)
 {
     int vco;
-    phy_serdes_t *phy_serdes = phy_dev->priv;
 
-    if (((phy_dev->lane_index == 0 || phy_lane0) &&
-         (phy_lane0->current_inter_phy_type == INTER_PHY_TYPE_5GBASE_R ||
-          phy_lane0->current_inter_phy_type == INTER_PHY_TYPE_2P5GBASE_R)) ||
-        (phy_serdes->config_speed == PHY_SPEED_2500 && PhyIsForced2p5g10GVco(phy_dev)))
-        vco = SERDES_VCO_10P3125G;
+    if ((phy_dev->lane_index == 0 || (phy_lane0 && phy_lane0->link)) &&
+        (phy_lane0->current_inter_phy_type == INTER_PHY_TYPE_5GBASE_R ||
+        phy_lane0->current_inter_phy_type == INTER_PHY_TYPE_2P5GBASE_R))
+        vco = VCO_10G;
     else
-        vco = SERDES_VCO_9P375G;
+        vco = VCO_9P375G;
 
     return vco;
 }
@@ -1898,13 +1863,13 @@ static int merlin28_speed_set_core(phy_dev_t *phy_dev)
     {
         if (max_lanes > 1)
         {
-            for(lane = 0; lane < MAX_LANES_PER_CORE; lane++)
+            for(lane = 0; lane < max_lanes; lane++)
             {
-                if (phy_dev == phy_dev_lanes[lane] || !phy_dev_lanes[lane])
+                if (phy_dev == phy_dev_lanes[lane])
                     continue;
 
                 merlin28_set_status_for_speed_change(phy_dev_lanes[lane]);
-                restore_regs_lane(CoreNum, lane);
+                restore_regs_lane(CoreNum, phy_dev_lanes[lane]->lane_index);
             }
         }
         restore_regs_core(CoreNum, 0);  // Restore all registers to default values for new speed programing
@@ -1913,13 +1878,13 @@ static int merlin28_speed_set_core(phy_dev_t *phy_dev)
 
         //---Step 5. PLL Configuration
         print_log("%s(): Step 8. PLL Configuration \n", __func__);
-        if (vco == SERDES_VCO_9P375G) {
+        if (vco == VCO_9P375G) {
             print_log("%s(): Initialize 9.375G VCO programming \n", __func__);
             merlin28_reg_prog(Initialize_9p375_VCO, CoreNum, phy_dev->lane_index);
         }
         //--- PLL/PMD setup configuration
         if (parse_sim_opts("-d ML_REFCLK_156P25")) {
-            if (vco == SERDES_VCO_9P375G) {
+            if (vco == VCO_9P375G) {
                 print_log("%s(): PMD Setup 156.25MHz, 12.5GHz VCO programming \n", __func__);
                 merlin28_reg_prog(PMD_setup_156p25_9p375_VCO, CoreNum, phy_dev->lane_index);
             } else {
@@ -1927,7 +1892,7 @@ static int merlin28_speed_set_core(phy_dev_t *phy_dev)
                 merlin28_reg_prog(PMD_setup_156p25_10p3125_VCO, CoreNum, phy_dev->lane_index); //CoreNum = 0x1f for broadcast
             }
         } else {  //default to 50MHz
-            if (vco == SERDES_VCO_9P375G) {
+            if (vco == VCO_9P375G) {
                 print_log("%s(): PMD Setup 50MHz, 9.375GHz VCO programming \n", __func__);
                 merlin28_reg_prog(PMD_setup_50_9p375_VCO, CoreNum, 0x0);
             } else {
@@ -1947,7 +1912,7 @@ static int merlin28_speed_set_core(phy_dev_t *phy_dev)
             //--- Step ??. Set core_congif_from_pcs
             print_log("%s(): Step 10. Set core_congif_from_pcs \n", __func__);
             //??
-            if (vco == SERDES_VCO_9P375G) {
+            if (vco == VCO_9P375G) {
                 vco_rate_real = (9.375 * 4.0) - 22.0;     //28
             } else {
                 vco_rate_real = (10.3125 * 4.0) - 22.0;  //19.25
@@ -1988,17 +1953,14 @@ static int merlin28_speed_set_core(phy_dev_t *phy_dev)
     if (vco != org_vco && max_lanes > 1)
     {
         //Program the other lane's speed mode
-        if (max_lanes > 1)
+        for(lane=0; lane<max_lanes; lane++)
         {
-            for(lane = 0; lane < MAX_LANES_PER_CORE; lane++)
-            {
-                phy_serdes_t *_phy_serdes = phy_dev_lanes[lane]->priv;
+            phy_serdes_t *_phy_serdes = phy_dev_lanes[lane]->priv;
 
-                if (phy_dev == phy_dev_lanes[lane] || !phy_dev_lanes[lane])
-                    continue;
+            if (phy_dev == phy_dev_lanes[lane])
+                continue;
 
-                merlin28_lane_config_speed(phy_dev_lanes[lane], _phy_serdes->serdes_speed_mode, phy_dev_lanes[lane]->an_enabled);
-            }
+            merlin28_lane_config_speed(phy_dev_lanes[lane], _phy_serdes->serdes_speed_mode, phy_dev_lanes[lane]->an_enabled);
         }
     }
 
@@ -2015,6 +1977,7 @@ static void merlin28_mptwo_uc_active_enable (uint32 CoreNum, uint8_t enable)
     uint16_t wr_val;
 
     wr_val = (enable & 0x1) << 0x6;
+
     merlin28_pmi_write16(CoreNum, 0x0, 0x1, 0xd0f2, wr_val, 0xffbf);  //uc_active
 }
 
@@ -2025,23 +1988,23 @@ int merlin28_serdes_init(phy_dev_t *phy_dev)
     uint32 CoreNum = phy_dev->core_index;
     uint32 LANE = phy_dev->lane_index;
     int lane;
-    phy_speed_t saved_config_speed = phy_serdes->config_speed;
-    int saved_xfi_mode = phy_dev->current_inter_phy_type;
-
-    if (phy_dev_lanes[LANE] == 0)
+    phy_dev_lanes[max_lanes] = phy_dev;
+    max_lanes++;
+ 
+   switch(phy_dev->lane_index)
     {
-        phy_dev_lanes[LANE] = phy_dev;
-        max_lanes++;
+        case 0:
+            phy_lane0 = phy_dev;
+            break;
+        case 1:
+            phy_lane1 = phy_dev;
+            break;
+    }
 
-        switch(phy_dev->lane_index)
-        {
-            case 0:
-                phy_lane0 = phy_dev;
-                break;
-            case 1:
-                phy_lane1 = phy_dev;
-                break;
-        }
+    if (serdes_core->inited)
+    {
+        merlin28_lane_init(phy_dev);
+        return 0;
     }
 
     //--- Step 0 powerup/reset sequence
@@ -2049,52 +2012,51 @@ int merlin28_serdes_init(phy_dev_t *phy_dev)
     {
         print_log("--- Step 0 powerup/reset sequence of core #%d at address %d\n", CoreNum, phy_dev->addr);
 
-        /* Power Reset whole core */
-        _merlin28_core_power_op(phy_dev, SERDES_POWER_UP); /* Dummy power up for real power down to bypass software initial status */
         _merlin28_core_power_op(phy_dev, SERDES_POWER_DOWN);
         _merlin28_core_power_op(phy_dev, SERDES_POWER_UP);
 
-
-        /* PMD Core Reset */
-        merlin28_core_init(phy_dev);
-        timeout_ns(1000);
-        
-        /* Disable PMD All Lanes */
         for (lane = 0; lane < MAX_LANES_PER_CORE; lane++)
-            merlin28_powerdn_lane(CoreNum, lane);
+            merlin28_powerdn_lane (phy_dev->core_index, lane);
+    }
+    merlin28_powerup_lane (phy_dev->core_index, phy_dev->lane_index);
 
-		/* Set Broadcast MDIO address to the same address to avoid occupying 0 address */
-        merlin28_pmi_write16(CoreNum, 0x0, 0x1, 0xffdc, phy_dev->addr, 0xffe0);
+    if (serdes_core->inited)
+        return 0;
 
-        if (parse_sim_opts("-d MERLIN_LOAD_FIRMWARE") ) {
-            merlin28_pmi_write16(CoreNum, phy_dev->lane_index, 0x1, 0xd0d4, 0x0002, 0xfffc);  //[1:0] prbs_chk_en_timer_mode 2'b10: use heatbeat_toggle_1us for the timer
+    merlin28_core_init(phy_dev);
 
-            //---Step 4.a Step 4.a Set uc_active = 1
-            print_log("%s(): Step 4.a Set uc_active = 1 \n", __func__);
-            merlin28_mptwo_uc_active_enable(CoreNum, 0x1);
+    timeout_ns(1000);
 
-            //--- --- Load firmware ?  TBD
-            //--- Step 4. Assert micro reset (merlin28_shortfin_uc_reset(1))
-            print_log("%s(): Step 4. Assert micro reset \n", __func__);
-            merlin28_uc_reset(CoreNum, 0x1);
+    /* Set Broadcast MDIO address to the same address to avoid occupying 0 address */
+    merlin28_pmi_write16(CoreNum, 0x0, 0x1, 0xffdc, phy_dev->addr, 0xffe0);
 
-            //-----------Micro code load and verify
-            print_log("%s(): Step 4.a.2 Micro code load and verify \n", __func__);
-            merlin28_load_firmware(phy_dev);
+    if (parse_sim_opts("-d MERLIN_LOAD_FIRMWARE") ) {
+        merlin28_pmi_write16(CoreNum, phy_dev->lane_index, 0x1, 0xd0d4, 0x0002, 0xfffc);  //[1:0] prbs_chk_en_timer_mode 2'b10: use heatbeat_toggle_1us for the timer
 
-            if (parse_sim_opts("-d MERLIN_UC_VERIFY_CRC")) { //verify CRC
-                merlin28_mptwo_ucode_load_verify (CoreNum);
-            }
+        //---Step 4.a Step 4.a Set uc_active = 1
+        print_log("%s(): Step 4.a Set uc_active = 1 \n", __func__);
+        merlin28_mptwo_uc_active_enable(CoreNum, 0x1);
 
-            //---Step 4.b De-assert 8051 reset
-            print_log("%s(): Step 4.b De-assert micro reset  \n", __func__);
-            merlin28_uc_reset(CoreNum, 0x0);
+        //--- --- Load firmware ?  TBD
+        //--- Step 4. Assert micro reset (merlin28_shortfin_uc_reset(1))
+        print_log("%s(): Step 4. Assert micro reset \n", __func__);
+        merlin28_uc_reset(CoreNum, 0x1);
 
-            //---Step 4.c wait for uc_dsc_ready_for_cmd = 1
-            print_log("%s(): Step 4.c wait for uc_dsc_ready_for_cmd = 1 \n", __func__);
-            merlin28_mptwo_poll_uc_dsc_ready_for_cmd_equals_1 (CoreNum, phy_dev->lane_index);
+        //-----------Micro code load and verify
+        print_log("%s(): Step 4.a.2 Micro code load and verify \n", __func__);
+        merlin28_load_firmware(phy_dev);
+
+        if (parse_sim_opts("-d MERLIN_UC_VERIFY_CRC")) { //verify CRC
+            merlin28_mptwo_ucode_load_verify (CoreNum);
         }
-        serdes_core->inited = 1;
+
+        //---Step 4.b De-assert 8051 reset
+        print_log("%s(): Step 4.b De-assert micro reset  \n", __func__);
+        merlin28_uc_reset(CoreNum, 0x0);
+
+        //---Step 4.c wait for uc_dsc_ready_for_cmd = 1
+        print_log("%s(): Step 4.c wait for uc_dsc_ready_for_cmd = 1 \n", __func__);
+        merlin28_mptwo_poll_uc_dsc_ready_for_cmd_equals_1 (CoreNum, phy_dev->lane_index);
     }
 
 #if 0
@@ -2102,21 +2064,8 @@ int merlin28_serdes_init(phy_dev_t *phy_dev)
         wr_ext_los_en(1);
 #endif
 
-    /* Set speed default 1000Base-X to fully exercise hardware before enabling LANE */
-    if (phy_serdes->inited < 2)
-    {
-        phy_dev->current_inter_phy_type = INTER_PHY_TYPE_1000BASE_X;
-        phy_serdes->config_speed = PHY_SPEED_1000;
-        merlin28_speed_set(phy_dev, phy_serdes->config_speed, PHY_DUPLEX_FULL);
-        phy_serdes->config_speed = saved_config_speed;
-        phy_dev->current_inter_phy_type = saved_xfi_mode;
-        phy_serdes->inited = 2;
-
-        /* Enable LPI passing through */
-        merlin28_reg_prog(lpi_enable, CoreNum, LANE);
-    }
-
-    merlin28_powerup_lane(CoreNum, LANE);
+    serdes_core->inited = 1;
+    phy_serdes->inited = 1;
 
     print_log("INFO %s(): END Merlin Initialization procedure\n", __func__);
 

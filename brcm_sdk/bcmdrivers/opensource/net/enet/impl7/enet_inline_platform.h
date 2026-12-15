@@ -39,11 +39,20 @@ written consent.
 
 #include <linux/nbuff.h>
 #include <linux/netdevice.h>
+/* Check if SKB should be marked as offloaded */
+inline int enetxapi_offload_should_mark(struct net_device *dev, FkBuff_t *fkb, uint32_t reason) __attribute__((always_inline));
 
 #endif /* CONFIG_NET_SWITCHDEV */
 
 #if defined(RUNNER)
 #include "enet_inline_runner.h"
+#elif defined(SF2_DEVICE)
+#include "enet_inline_sf2.h"
+#else
+/* Unimplemented APIs */
+
+#define enetxapi_offload_should_mark(...) 0
+
 #endif
 
 #endif /* _ENET_INLINE_PLATFORM_H_ */

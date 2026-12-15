@@ -8,10 +8,10 @@ ifdef CONFIG_PLAT_BCM63XX_AMBA_PL081
 hs_uart_drv-y += hs_uart_dma.o
 endif
 
-ccflags-y += -Werror -Wall
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc
-ccflags-y += -DEXPORT_SYMTAB
-ccflags-y += -g
+EXTRA_CFLAGS += -Werror -Wall
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD) -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)/pmc
+EXTRA_CFLAGS += -DEXPORT_SYMTAB
+EXTRA_CFLAGS += -g
 
 -include $(TOPDIR)/Rules.make
 

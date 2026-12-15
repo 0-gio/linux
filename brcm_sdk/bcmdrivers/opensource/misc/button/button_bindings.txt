@@ -4,7 +4,7 @@ This driver has its own device tree structure:
 buttons{
       	compatible = "brcm,buttons";
    	reset_button {
-			ext_irq = <&bca_extintr 54 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 54 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
    			print = "Button Press -- Hold for 5s to do restore to default";
    		};
@@ -16,7 +16,7 @@ buttons{
 			};	
   		};
 		ses_button {
-			ext_irq = <&bca_extintr 53 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 53 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
   				ses = <1>;
 			};
@@ -57,7 +57,7 @@ Ex:
 #include <dt-bindings/input/linux-event-codes.h>
 
 test_button {
-    ext_irq = <&bca_extintr 53 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+    ext_irq = <&bca_extintr 53 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
     linux,code = <KEY_F12>;
 
     press {

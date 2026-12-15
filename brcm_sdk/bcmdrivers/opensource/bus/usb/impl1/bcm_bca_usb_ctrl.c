@@ -40,19 +40,10 @@ written consent.
 #include <linux/bug.h>
 #include <linux/of_device.h>
 #include <linux/of_address.h>
-#include <linux/of_gpio.h>
 
+#include <pmc_usb.h>
 #include "bcm_bca_usb_ctrl.h"
 #include "bcm_bca_usb_utils.h"
-
-bool usb_enable = 1;
-#if defined(CONFIG_USB_XHCI_PLATFORM) || defined(CONFIG_USB_XHCI_PLATFORM_MODULE)
-bool usb3_enable = 1;
-#else
-bool usb3_enable = 0;
-#endif
-
-module_param(usb3_enable, bool, S_IRUGO);
 
 static struct of_device_id const bcm_bca_usb_ctrl_of_match[] = {
     { .compatible = "brcm,bcmbca-usb-ctrl" },
@@ -91,32 +82,13 @@ static int bcm_bca_usb_ctrl_probe(struct platform_device *pdev)
         ret = -ENXIO;
         goto error;
     }
+
     bca_usb->xhci_enable = of_property_read_bool(pdev->dev.of_node, "xhci-enable");
-
-    /* if usb3 is disabled in device tree keep it disabled
-     * but if it's enabled, then use the module param to enable or disable usb3 
-     */
-    if (bca_usb->xhci_enable)
-    {
-        if (!usb3_enable)
-            bca_usb->xhci_enable = 0;
-    }
-    else
-        /*clear this to avoid xhci init when ehci/ohci are present */
-        usb3_enable = 0; 
-
     bca_usb->pwrflt_p_high = of_property_read_bool(pdev->dev.of_node, "pwrflt-bias-pull-up");
     bca_usb->pwron_p_high = of_property_read_bool(pdev->dev.of_node, "pwron-bias-pull-up");
     
-    bca_usb->port0_enable = !of_property_read_bool(pdev->dev.of_node, "port0-disabled");
-    bca_usb->port1_enable = !of_property_read_bool(pdev->dev.of_node, "port1-disabled");
-    bca_usb->ctrl_gpio = devm_gpiod_get_optional(&pdev->dev, "usbpwrctl", GPIOD_OUT_LOW);
-
     if (hw_init(bca_usb))
-    {
-        usb_enable = 0; 
         goto error;
-    }
     
     return 0;
 error:
@@ -128,24 +100,11 @@ error:
     return ret;
 }
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
 static int bcm_bca_usb_ctrl_remove(struct platform_device *pdev)
-#else
-static void bcm_bca_usb_ctrl_remove(struct platform_device *pdev)
-#endif
 {
     struct bcm_bca_usb_ctrl *bca_usb = platform_get_drvdata(pdev);
-    
     hw_uninit(bca_usb);
-    mdelay(1);
-    platform_set_drvdata(pdev, NULL);
-    devm_kfree(&pdev->dev, bca_usb);
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6,11,0)
     return 0;
-#else
-    return;
-#endif
 }
 
 static struct platform_driver bcm_bca_usb_ctrl_driver = {
@@ -157,29 +116,12 @@ static struct platform_driver bcm_bca_usb_ctrl_driver = {
     .remove = bcm_bca_usb_ctrl_remove,
 };
 
-int __init bcmbca_usb_xhci_drv_reg(void);
-
 static int __init bcmbca_usb_ctrl_drv_reg(void)
 {
-    int rc = 0;
-
-    rc = platform_driver_register(&bcm_bca_usb_ctrl_driver);
-    rc = rc ? rc : bcmbca_usb_xhci_drv_reg();
-
-	return rc; 
+	return platform_driver_register(&bcm_bca_usb_ctrl_driver);
 }
 
-void bcmbca_usb_xhci_drv_unreg(void);
-
-static void bcmbca_usb_ctrl_drv_cleanup(void)
-{
-    bcmbca_usb_xhci_drv_unreg();
-    mdelay(1);
-    platform_driver_unregister(&bcm_bca_usb_ctrl_driver);
-}
-
-module_init(bcmbca_usb_ctrl_drv_reg);
-module_exit(bcmbca_usb_ctrl_drv_cleanup);
+device_initcall(bcmbca_usb_ctrl_drv_reg);
 
 MODULE_AUTHOR("Samyon Furman (samyon.furman@broadcom.com)");
 MODULE_DESCRIPTION("Broadcom BCA USB CTRL Driver");

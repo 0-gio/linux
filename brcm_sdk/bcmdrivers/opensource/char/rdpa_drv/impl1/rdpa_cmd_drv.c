@@ -46,13 +46,13 @@
 #include <linux/bcm_log.h>
 #include <linux/sysrq.h>
 #include <linux/device.h>
-#include <linux/cdev.h>
-#include <linux/cdev.h>
 
 
 #include <linux/sysrq.h>
 
 #include <rdpa_drv.h>
+#include <rdpa_cmd_tm.h>
+#include <rdpa_cmd_iptv.h>
 #include <rdpa_cmd_ic.h>
 #include <rdpa_cmd_sys.h>
 #include <rdpa_cmd_port.h>
@@ -62,6 +62,7 @@
 #include <rdpa_cmd_filter.h>
 #include <rdpa_api.h>
 #include <rdpa_cmd_dscp_to_pbit.h>
+#include <rdpa_cmd_pbit_to_q.h>
 #include <rdpa_cmd_misc.h>
 #include <rdpa_cmd_cpu.h>
 #ifdef CONFIG_BCM_TIME_SYNC_MODULE
@@ -70,6 +71,30 @@
 #if (defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE))
 #include <linux/iqos.h>
 #include <ingqos.h>
+#endif
+
+#undef RDPA_CMD_DECL
+#define RDPA_CMD_DECL(x) #x,
+
+#if defined(CONFIG_BCM_LOG)
+static const char *rdpa_cmd_ioctl_name[] =
+{
+    RDPA_CMD_DECL(RDPA_IOC_TM)
+    RDPA_CMD_DECL(RDPA_IOC_IPTV)
+    RDPA_CMD_DECL(RDPA_IOC_IC)
+    RDPA_CMD_DECL(RDPA_IOC_SYS)
+    RDPA_CMD_DECL(RDPA_IOC_PORT)
+    RDPA_CMD_DECL(RDPA_IOC_BRIDGE)
+    RDPA_CMD_DECL(RDPA_IOC_LLID)
+    RDPA_CMD_DECL(RDPA_IOC_DS_WAN_UDP_FILTER)
+    RDPA_CMD_DECL(RDPA_IOC_RDPA_MW_SET_MCAST_DSCP_REMARK)
+    RDPA_CMD_DECL(RDPA_IOC_TIME_SYNC)
+    RDPA_CMD_DECL(RDPA_IOC_FILTERS)
+    RDPA_CMD_DECL(RDPA_IOC_DSCP_TO_PBIT)
+    RDPA_CMD_DECL(RDPA_IOC_PBIT_TO_Q)
+    RDPA_CMD_DECL(RDPA_IOC_MISC)
+    RDPA_CMD_DECL(RDPA_IOC_MAX)
+};
 #endif
 
 #if defined(CONFIG_BCM_PON_XRDP)
@@ -87,18 +112,11 @@ static int set_mcast_dscp_remark(int arg)
 }
 #endif
 #endif
-#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM_GPON) || defined(CONFIG_BCM_GPON_MODULE) || \
-    defined(CONFIG_BCM963158) || defined(CONFIG_BCM96813)
+#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM_GPON) || defined(CONFIG_BCM_GPON_MODULE) || defined(CONFIG_BCM963158)
 extern int rdpa_init_system_fiber(void);
 #endif
 
 static struct class *rdpa_cmd_class = NULL;
-static struct device *rdpa_cmd_device = NULL;
-static struct cdev rdpa_cmd_cdev;
-static int rdpa_cmd_major = 0;
-
-int __init rdpa_cmd_drv_init(void);
-void __exit rdpa_cmd_drv_exit(void);
 
 /*
  *------------------------------------------------------------------------------
@@ -117,14 +135,33 @@ static long rdpa_cmdIoctl(struct file *filep, unsigned int command, unsigned lon
     else
         cmd = (rdpa_drv_ioctl_t) command;
 
-    BCM_LOG_INFO(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA Char Device: cmd<%d> arg<0x%08lX>",
-                 command, arg);
+    BCM_LOG_INFO(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA Char Device: cmd<%d> %s arg<0x%08lX>",
+                 command, rdpa_cmd_ioctl_name[command], arg);
 
     switch( cmd )
     {
+        case RDPA_IOC_TM:
+        {
+            ret = rdpa_cmd_tm_ioctl(arg);
+            break;
+        }
+
+        case RDPA_IOC_IPTV:
+        {
+#if defined(CONFIG_BCM_DSL_RDP) || defined(CONFIG_BCM_DSL_XRDP) || defined (CONFIG_BCM96855)
+            BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA_IOC_IPTV is not supported");
+            ret = RDPA_DRV_ERROR;
+#else
+#if !defined(CONFIG_BRCM_QEMU)            
+            ret = rdpa_cmd_iptv_ioctl(arg);
+#endif            
+#endif
+            break;
+        }
+
         case RDPA_IOC_IC:
         {
-#if defined(CONFIG_BCM_DSL_XRDP)
+#if defined(CONFIG_BCM_DSL_RDP) || defined(CONFIG_BCM_DSL_XRDP)
             BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA_IOC_IC is not supported");
             ret = RDPA_DRV_ERROR;
 #else
@@ -135,13 +172,18 @@ static long rdpa_cmdIoctl(struct file *filep, unsigned int command, unsigned lon
 
         case RDPA_IOC_SYS:
         {
+#if defined(CONFIG_BCM_DSL_RDP)
+            BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA_IOC_SYS is not supported");
+            ret = RDPA_DRV_ERROR;
+#else
             ret = rdpa_cmd_sys_ioctl(arg);
+#endif
             break;
         }
 
         case RDPA_IOC_PORT:
         {
-#if defined(CONFIG_BCM_DSL_XRDP) 
+#if defined(CONFIG_BCM_DSL_RDP) || defined(CONFIG_BCM_DSL_XRDP) 
             BCM_LOG_INFO(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA_IOC_PORT is not supported");
             ret = RDPA_DRV_UNSUPPORTED;
 #else
@@ -152,14 +194,19 @@ static long rdpa_cmdIoctl(struct file *filep, unsigned int command, unsigned lon
 
         case RDPA_IOC_BRIDGE:
         {
+#if !defined(CONFIG_BCM_RUNNER_BRIDGE)
             BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "RDPA_IOC_BRIDGE is not supported");
             ret = RDPA_DRV_ERROR;
+#else
+            ret = rdpa_cmd_br_ioctl(arg);
+#endif
             break;
         }
 
         case RDPA_IOC_LLID:
         {
-#if defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912)
+//#if !defined(CONFIG_BCM_EPON)
+#if defined(CONFIG_BCM_DSL_RDP) || defined(CONFIG_BCM963146) || defined(CONFIG_BCM94912) || defined(CONFIG_BCM96813)  /* TBD_6813 */
             /* It used to have defined(CONFIG_BCM_DSL_XRDP) as well, but we only
              * have 63158 as the only DSL_XRDP as this point and it supports EPON.
              * We might need adjustment to the ifdef in the future. */
@@ -189,8 +236,7 @@ static long rdpa_cmdIoctl(struct file *filep, unsigned int command, unsigned lon
         }
 #endif
 
-#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM_GPON) || defined(CONFIG_BCM_GPON_MODULE) || \
-    defined(CONFIG_BCM963158) || defined(CONFIG_BCM96813)
+#if defined(CONFIG_BCM_PON) || defined(CONFIG_BCM_GPON) || defined(CONFIG_BCM_GPON_MODULE) || defined(CONFIG_BCM963158)
         case RDPA_IOC_TIME_SYNC:
         {
 #ifdef CONFIG_BCM_TIME_SYNC_MODULE
@@ -206,11 +252,27 @@ static long rdpa_cmdIoctl(struct file *filep, unsigned int command, unsigned lon
             ret = rdpa_cmd_dscp_to_pbit_ioctl(arg);
             break;
         }
+        case RDPA_IOC_PBIT_TO_Q:
+        {
+            ret = rdpa_cmd_pbit_to_q_ioctl(arg);
+            break;
+        }
 #endif
-
+        
         case RDPA_IOC_MISC:
         {
             ret = rdpa_cmd_misc_ioctl(arg);
+            break;
+        }
+
+        case RDPA_IOC_FILTERS:
+        {
+#if defined(CONFIG_BCM_DSL_RDP) || defined(CONFIG_BCM_DSL_XRDP)
+            BCM_LOG_ERROR(RDPA_IOC_FILTERS, "RDPA_IOC_FILTERS is not supported");
+            ret = RDPA_DRV_ERROR;
+#else
+            ret = rdpa_cmd_filter_ioctl(arg);
+#endif
             break;
         }
 
@@ -274,30 +336,23 @@ static int rdpa_iq_entry_add(void *iq_param)
         break;
 
     case IQ_ACTION_TYPE_TRAP:
-        /* Some platforms can support either filter or ingress_class,
-         * where others only allow filter, check CONFIG_BCM_RDPA_INGRESS_QOS flag
-         * to find out which platforms support what */
+        if (if_mask_supported)
+        {
+            rc = rdpa_iq_filter_add(iq_param);
+            if (rc)
+                break;
+        }
 #if defined(CONFIG_BCM_RDPA_INGRESS_QOS)
-        if (if_mask_supported)
-            rc = rdpa_iq_filter_add(iq_param);
-
-        /* Add ingress_class rule only if filter fails */
-        if (rc && ic_mask_supported)
+        if (ic_mask_supported)
             rc = rdpa_iq_ingress_class_add(iq_param);
-#else
-        if (if_mask_supported)
-            rc = rdpa_iq_filter_add(iq_param);
 #endif
         break;
-
     case IQ_ACTION_TYPE_DROP:
         if (if_mask_supported)
         {
             rc = rdpa_iq_filter_add(iq_param);
-            /* return if the rule is successfully added into ingress filter,
-             * else add the rule to ingress class */
-            if (rc == 0)
-                return rc;
+            if (rc)
+                break;
         }
         if (ic_mask_supported)
             rc = rdpa_iq_ingress_class_add(iq_param);
@@ -325,26 +380,23 @@ static int rdpa_iq_entry_rem(void *iq_param)
         break;
 
     case IQ_ACTION_TYPE_TRAP:
+        if (if_mask_supported)
+        {
+            rc = rdpa_iq_filter_rem(iq_param);
+            if (rc)
+                break;
+        }
 #if defined(CONFIG_BCM_RDPA_INGRESS_QOS)
-        if (if_mask_supported)
-            rc = rdpa_iq_filter_rem(iq_param);
-
-        /* Check ingress_class rule only if filter fails */
-        if (rc && ic_mask_supported)
+        if (ic_mask_supported)
             rc = rdpa_iq_ingress_class_rem(iq_param);
-#else
-        if (if_mask_supported)
-            rc = rdpa_iq_filter_rem(iq_param);
 #endif
         break;
     case IQ_ACTION_TYPE_DROP:
         if (if_mask_supported)
         {
             rc = rdpa_iq_filter_rem(iq_param);
-            /* return if the rule is successfully deleted from ingress filter,
-             * else delete the rule from ingress class */
-            if (rc == 0)
-                return rc;
+            if (rc)
+                break;
         }
         if (ic_mask_supported)
             rc = rdpa_iq_ingress_class_rem(iq_param);
@@ -368,6 +420,9 @@ static const iq_hw_info_t hw_info_db = {
 };
 #endif
 
+#ifdef CONFIG_DEVTMPFS //AVM
+static int rdpa_major = 0;
+#endif
 /*
  *------------------------------------------------------------------------------
  * Function Name: rdpa_cmd_drv_init
@@ -378,58 +433,50 @@ static const iq_hw_info_t hw_info_db = {
  */
 int __init rdpa_cmd_drv_init(void)
 {
-    dev_t dev = 0;
-    dev_t devno;
     int ret = 0;
 
-    bcmLog_setLogLevel(BCM_LOG_ID_RDPA_CMD_DRV, BCM_LOG_LEVEL_ERROR);
+    /* debugging only */
+    bcmLog_setLogLevel(BCM_LOG_ID_RDPA_CMD_DRV, BCM_LOG_LEVEL_ERROR /* <-- Temporary / Need to be ---> BCM_LOG_LEVEL_ERROR*/);
 
-    ret = alloc_chrdev_region(&dev, 0, 1, RDPADRV_NAME);
-    if (ret < 0) {
-        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "alloc_chrdev_region() failed\n");
-        return -ENODEV;
-    }
-    rdpa_cmd_major = MAJOR(dev);
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6,4,0)
-    rdpa_cmd_class = class_create( RDPADRV_NAME);
+#ifndef CONFIG_DEVTMPFS //AVM
+    if((ret = register_chrdev(RDPADRV_MAJOR, RDPADRV_NAME, &rdpa_cmdFops)))
 #else
-    rdpa_cmd_class = class_create(THIS_MODULE, RDPADRV_NAME);
+    if((ret = register_chrdev(0, RDPADRV_NAME, &rdpa_cmdFops)) < 0)
 #endif
+    {
+#ifndef CONFIG_DEVTMPFS //AVM
+        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "Unable to get major number <%d>", RDPADRV_MAJOR);
+#else
+        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "Unable to get major number <%d>", rdpa_major);
+#endif
+
+        goto out;
+    }
+
+#ifndef CONFIG_DEVTMPFS //AVM
+    BCM_LOG_INFO(BCM_LOG_ID_RDPA_CMD_DRV, RDPA_DRV_MODNAME " Char Driver " RDPA_DRV_VER_STR " Registered. Device: " RDPADRV_NAME " Ver:<%d>\n", RDPADRV_MAJOR);
+#else
+    BCM_LOG_INFO(BCM_LOG_ID_RDPA_CMD_DRV, RDPA_DRV_MODNAME " Char Driver " RDPA_DRV_VER_STR " Registered. Device: " RDPADRV_NAME " Ver:<%d>\n", rdpa_major);
+#endif
+
+    rdpa_cmd_class = class_create(THIS_MODULE, RDPADRV_NAME);
     if (IS_ERR(rdpa_cmd_class)) {
-        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "Unable to class_create() for "
-                      "the device [%s]", RDPADRV_NAME);
+        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "Unable to class_create() for the device [%s]", RDPADRV_NAME);
         ret = PTR_ERR(rdpa_cmd_class);
-        goto fail_free_chrdev_region;
+        goto out_chrdev;
     }
 
-    devno = MKDEV(rdpa_cmd_major, 0);
-    cdev_init(&rdpa_cmd_cdev, &rdpa_cmdFops);
-    rdpa_cmd_cdev.owner = THIS_MODULE;
+    /* not a big deal if we fail here :-) */
+#ifndef CONFIG_DEVTMPFS //AVM
+    device_create(rdpa_cmd_class, NULL, MKDEV(RDPADRV_MAJOR, 0), NULL, RDPADRV_NAME);
+#else
+	device_create(rdpa_cmd_class, NULL, MKDEV(rdpa_major, 0), NULL, RDPADRV_NAME);
+#endif
 
-    ret = cdev_add(&rdpa_cmd_cdev, devno, 1);
-    if (ret) {
-        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "Fail to add cdev %s, ret = %d\n",
-                      RDPADRV_NAME, ret);
-        goto fail_free_class;
-    }
-
-    rdpa_cmd_device = device_create(rdpa_cmd_class, NULL, devno, NULL, RDPADRV_NAME);
-    if (IS_ERR(rdpa_cmd_device)) {
-        ret = PTR_ERR(rdpa_cmd_device);
-        BCM_LOG_ERROR(BCM_LOG_ID_RDPA_CMD_DRV, "Fail to create device %s, "
-                      "rc = %d\n", RDPADRV_NAME, ret);
-    }
-
-    BCM_LOG_INFO(BCM_LOG_ID_RDPA_CMD_DRV, RDPA_DRV_MODNAME " Char Driver "
-                 RDPA_DRV_VER_STR " Registered. Device: " RDPADRV_NAME
-                 " Ver:<%d>\n", rdpa_cmd_major);
-
+    rdpa_cmd_tm_init();
 #if defined(CONFIG_BCM_PON_XRDP)
     rdpa_cmd_ic_init();
-#if defined(CONFIG_RNR_BRIDGE_SUPPORT)
     rdpa_cmd_br_init();
-#endif
 #endif
 
 #if (defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE))
@@ -440,14 +487,13 @@ int __init rdpa_cmd_drv_init(void)
 
     return 0;
 
-fail_free_class:
-
-    class_destroy(rdpa_cmd_class);
-
-fail_free_chrdev_region:
-
-    unregister_chrdev_region(MKDEV(rdpa_cmd_major, 0), 1);
-
+out_chrdev:
+#ifndef CONFIG_DEVTMPFS //AVM
+    unregister_chrdev(RDPADRV_MAJOR, RDPADRV_NAME);
+#else
+	unregister_chrdev(rdpa_major, RDPADRV_NAME);
+#endif
+out:
     return ret;
 }
 
@@ -460,22 +506,37 @@ fail_free_chrdev_region:
  */
 void __exit rdpa_cmd_drv_exit(void)
 {
-    device_destroy(rdpa_cmd_class, MKDEV(rdpa_cmd_major, 0));
-    cdev_del(&rdpa_cmd_cdev);
-    class_destroy(rdpa_cmd_class);
-    unregister_chrdev_region(MKDEV(rdpa_cmd_major, 0), 1);
+    rdpa_cmd_tm_exit();
+#ifndef CONFIG_DEVTMPFS //AVM
+    unregister_chrdev(RDPADRV_MAJOR, RDPADRV_NAME);
+#else
+    unregister_chrdev(rdpa_major, RDPADRV_NAME);
+#endif
 
+#ifndef CONFIG_DEVTMPFS //AVM
+    device_destroy(rdpa_cmd_class, MKDEV(RDPADRV_MAJOR, 0));
+#else
+    device_destroy(rdpa_cmd_class, MKDEV(rdpa_major, 0));
+#endif
+    class_destroy(rdpa_cmd_class);
 #if (defined(CONFIG_BCM_INGQOS) || defined(CONFIG_BCM_INGQOS_MODULE))
     bcm_iq_unregister_hw((iq_hw_info_t *)&hw_info_db);
 #endif
-
-    BCM_LOG_NOTICE(BCM_LOG_ID_RDPA_CMD_DRV, RDPA_DRV_MODNAME " Char Driver "
-                   RDPA_DRV_VER_STR " Unregistered<%d>", rdpa_cmd_major);
+    BCM_LOG_NOTICE(BCM_LOG_ID_RDPA_CMD_DRV, RDPA_DRV_MODNAME " Char Driver " RDPA_DRV_VER_STR
+#ifndef CONFIG_DEVTMPFS //AVM
+                   " Unregistered<%d>", RDPADRV_MAJOR);
+#else
+                   " Unregistered<%d>", rdpa_major);
+#endif
 }
 
 module_init(rdpa_cmd_drv_init);
 module_exit(rdpa_cmd_drv_exit);
 
 MODULE_LICENSE("GPL");
+#ifndef CONFIG_DEVTMPFS //AVM
 MODULE_ALIAS_CHARDEV(RDPADRV_MAJOR, 0);
+#else
+MODULE_ALIAS_CHARDEV(rdpa_major, 0);
+#endif
 MODULE_ALIAS("devname:rdpa_cmd");

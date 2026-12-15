@@ -73,7 +73,7 @@ typedef union {
         uint8_t ingress_port;
         struct {
             uint8_t rx_csum_verified    : 4;
-            uint8_t group_fwd_exception : 4;
+            uint8_t mcast_fwd_exception : 4;
         };
     };
     uint32_t u32;
@@ -83,7 +83,7 @@ typedef union {
     struct {
         struct {
             uint16_t data_len             : 15;
-            uint16_t group_fwd_exception  : 1;
+            uint16_t mcast_fwd_exception  : 1;
         };
         uint16_t desc_status;
     };
@@ -142,7 +142,6 @@ typedef struct {
     int (* setTxChanDropAlg)(int queue_id, archer_drop_config_t *cfg);
     int (* txdmaGetQStats)(int queue_id, archer_txq_stats_t *pstats);
     uint32_t (* txdmaGetQSize)(void);
-    int (* txdmaSetQSize)(int queue_size);
 } archer_xtm_hooks_t;
 
 #endif /* __ARCHER_CPU_QUEUES_H_INCLUDED__ */

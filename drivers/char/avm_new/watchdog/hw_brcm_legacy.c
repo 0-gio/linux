@@ -290,7 +290,7 @@ void register_wdt_irq(int irq)
 static int wdt_of_init(void)
 {
 	struct device_node *node;
-	struct clk *clk;
+	struct clk *clk = NULL;
 	struct irq_desc *irq_desc = 0;
 	int virt_irq;
 	int ret = 0;
@@ -340,8 +340,8 @@ static int wdt_of_init(void)
 	}
 
 err_out:
-	if (node)
-		of_node_put(node);
+	clk_put(clk);
+	of_node_put(node);
 	return ret;
 }
 

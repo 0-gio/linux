@@ -63,6 +63,7 @@ written consent.
 #include <linux/proc_fs.h>
 #include <linux/string.h>
 #include <linux/nbuff.h>
+#include <bcm_map_part.h>
 #include "bcmxtmrtimpl.h"
 
 #if (defined(CONFIG_BCM963178)) && defined(CONFIG_BCM_ARCHER)

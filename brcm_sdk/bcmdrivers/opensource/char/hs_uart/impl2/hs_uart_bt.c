@@ -38,6 +38,7 @@
 #include <linux/seq_file.h>
 #include <asm/uaccess.h>
 #include <board.h>
+#include <bcm_intr.h>
 
 #include "hs_uart.h"
 
@@ -92,10 +93,6 @@ struct hs_uart_bt_info
    struct proc_dir_entry    *rx_decode_proc_entry;
 };
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5,17,0)
-#define pde_data PDE_DATA
-#endif
-
 #if HS_UART_BT_API_DBG
 #  define HS_UART_BT_DEBUG(fmt, args...) printk( KERN_DEBUG "hs_uart_bt: " fmt, ## args)
 #else
@@ -118,15 +115,6 @@ static char *rx_decode_map[] =
    "Bluetooth RX decode enabled with SW SLIP",
    "null",
 };
-
-int hs_uart_decode_rx_error(struct uart_port *port);
-int hs_uart_decode_rx_comp(struct uart_port *port);
-int hs_uart_decode_rx_char(struct uart_port *port, unsigned char ch, int *stopRx);
-int hs_uart_decode_rx_shutdown( struct uart_port *port );
-int hs_uart_decode_rx_startup( struct uart_port *port );
-int __init hs_uart_decode_rx_init(void);
-void __exit hs_uart_decode_rx_exit(void);
-
 
 static int hs_uart_bt_decode_slip_header( unsigned char *pEncode, int encLen, unsigned char *pDecode, int maxDecLen)
 {
@@ -631,7 +619,7 @@ static ssize_t hs_uart_write_mode(struct file *file, const char __user *buffer,
 {
    char locald[16] = {0};
    unsigned long mode;
-   char *endp = NULL;
+   char *endp;
 
    if(!hs_uart_probed)
    {
@@ -683,21 +671,12 @@ static int hs_uart_show_mode(struct seq_file *seq, void *offset)
 static int hs_uart_bt_seq_open(struct inode *inode, struct file *file)
 {
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4,1,0)
-    return single_open(file, hs_uart_show_mode, pde_data(inode));
+    return single_open(file, hs_uart_show_mode, PDE_DATA(inode));
 #else
     return single_open(file, hs_uart_show_mode, PDE(inode)->data);
 #endif
 }
 
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(4,20,0))
-static struct proc_ops hs_uart_bt_fops = {
-   .proc_open = hs_uart_bt_seq_open,
-   .proc_read = seq_read,
-   .proc_write = hs_uart_write_mode,
-   .proc_lseek = seq_lseek,
-   .proc_release = single_release,
-};
-#else
 static struct file_operations hs_uart_bt_fops = {
    .owner = THIS_MODULE,
    .open = hs_uart_bt_seq_open,
@@ -706,7 +685,6 @@ static struct file_operations hs_uart_bt_fops = {
    .llseek = seq_lseek,
    .release = single_release,
 };
-#endif
 
 static int hs_uart_bt_create_proc_entries( void )
 {

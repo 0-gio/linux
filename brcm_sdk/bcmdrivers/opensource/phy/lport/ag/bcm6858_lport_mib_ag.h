@@ -30,6 +30,8 @@
 #ifndef _BCM6858_LPORT_MIB_AG_H_
 #define _BCM6858_LPORT_MIB_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 int ag_drv_lport_mib_grx64_set(uint8_t port_id, uint64_t count40);
 int ag_drv_lport_mib_grx64_get(uint8_t port_id, uint64_t *count40);
 int ag_drv_lport_mib_grx127_set(uint8_t port_id, uint64_t count40);

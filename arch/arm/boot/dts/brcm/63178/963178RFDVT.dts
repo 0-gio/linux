@@ -12,7 +12,7 @@
 	buttons {
 		compatible = "brcm,buttons";
 		reset_button {
-			ext_irq = <&bca_extintr 0 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 0 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			press {
 				print = "Button Press -- Hold for 5s to do restore to default";
 			};
@@ -24,7 +24,7 @@
 			};	
 		};
 		ses_button {
-			ext_irq = <&bca_extintr 1 GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
+			ext_irq = <&bca_extintr 1 BCA_GPIO_ACTIVE_LOW (BCA_EXTINTR_TYPE_LOW_LEVEL | BCA_EXTINTR_TYPE_SENSE_EDGE)>;
 			release {
 				ses_short_period = <0>;
 				ses_long_period = <3>;
@@ -34,17 +34,13 @@
 };
 
 &switch0 {
-    /* Port PHY mapping:
-            port_imp -8#0- port_gphy0 <--> phy_gphy0
-                      ##1- port_gphy1 <--> phy_gphy1
-    */
 	ports {
-		port_gphy0 {
+		port0@0 {
 			status = "okay";
 			 network-leds = <&led0 &led1 &led2>;
 		};
 
-		port_gphy1 {
+		port1@1 {
 			status = "okay";
 			 network-leds = <&led3 &led4 &led5>;
 		};
@@ -54,18 +50,6 @@
 &vreg_sync {
 		pinctrl-0 = <&vreg_sync_pin_2>;
 		pinctrl-names = "default";
-};
-
-&dsl {
-	line0@0 {
-		pinctrl-0 = <&vdsl_ctrl_0_pin_17 &vdsl_ctrl_1_pin_18>;
-		pinctrl-names = "default";
-
-		afeid = <(DSL_AFE_CHIP_CH0 | DSL_AFE_LD_6303 | DSL_AFE_FE_ANNEXA | DSL_AFE_FE_REV_6303_REV_12_3_70)>;
-		afe-pwr-ctl = <DSL_AFE_VDSLCTL_0>;
-		afe-data-ctl = <DSL_AFE_VDSLCTL_1>;
-		status = "okay";
-	};
 };
 
 &legacy_leds {
@@ -119,13 +103,4 @@
 		status = "okay";
 	};
 
-};
-
-&pincontroller {
-	pinctrl-names = "default";
-	pinctrl-0 = <&wl_gpio_3_pin_3 &wl_gpio_4_pin_4 &wl_gpio_0_pin_19 &wl_gpio_1_pin_20 &wl_gpio_2_pin_21>;
-};
-
-&nand {
-	status = "okay";
 };

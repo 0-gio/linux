@@ -25,7 +25,6 @@ Linux PCI driver specific properties
 - ranges             : ranges for the PCI memory regions (I/O space region is not supported by hardware)
                        <flags:1> <pci addr:2> <cpu addr:2> <size:2>
                        Please refer to the standard PCI bus binding document for a more detailed explanation
-                       set <size:2> bit0 to 1 if size is greater than PCIe core supported size
 
 - interrupt-names    : Set to "intr" to use PCIe core interrupts
                      : Add "msi" to use in-band (MSI) interrupts
@@ -54,88 +53,12 @@ Broadcom 963xx specific properties
 - brcm,phypwrmode    : Optional property. To operate PCIe PHY at different power levels (0: Full Power, 1: Reduced Power)
                        Default "Full Power"
 
-- brcm,phyrxfilter   : Optional property. To enable/disable the Rx Signal Detection Filter. (0: disable 1: enable RC, 2: enable EP, 3 enable RC+EP)
-                         Default: Bypass Filter
-                         Entry  : brcm,phrxfilter = <3>;
-
 - brcm,num-lanes     : Optional property. To operate PCIe with single lane on a dual lane hardware to save power (0: Auto detect, 1: force to single lane)
                        Default "Auto detect"
 
 - brcm,acc           : Optional property. To enable PCIe Ack and Credit Coalescing (0: disable 1: enable)
                        Default: "Enable"
                        Entry  : brcm,acc = <0>;
-
-- brcm,strap-pcie-sata : Optional property. To specify the strap register bit and its value to allow specific PCIe core
-                          to be initialised. 
-                          Format: brcm,strap-pcie-sata=<(0..31) (0..1)>;
-                          Default: Skip validation.
-- brcm,strap-pcie-rc-mode : Optional property. To specify the strap register bit and its value to define the PCIe core
-                            as Root Complex
-                            Format: brcm,strap-pcie-rc-mode=<(0..31) (0..1)>;
-                            Default: Root complex.
-- brcm,linkupretries: Optional property. To specify the number of retries on a link training failure before switching to single lane mode on a dual lane capable core. (0: disable, 1 ... 15: Number of retires)
-                         Default: No retries
-
-- brcm,barmask:       Optional property. To specify the BAR numbers usage mask for DDR memory access. (bit:0 reserved, bit 1..6 for each BAR, bit 7..31 reserved)
-                       Default: BAR1, BAR3 for DDR memory access
-                       Entry  : brcm,barmask = <0xA>;
-
-- brcm,supply-names:     Optional property. To specify the list of regulator supply names used for the external connected card
-
-- brcm,vreg-supply:      Optional property. To specify the regulator instance corresponding to the supply-names above
-
-- brcm,serdes:         Optional property. To specify the flags for phy serdes.
-                       This is a bitmask with the following meaning
-                       ------------------------------------------------------------------
-                       | Bit# |       Name              |        Values                 |
-                       ------------------------------------------------------------------
-                       |  0   |  process type           |  (0: 28hfc, 1: 16ffc)         |
-                       |  1   |  Analog core            |  (0: Viper, 1: Black shark)   |
-                       |  2   |  Reference Clock/Xtal   |  (0: 50MHz, 1: 80MHz)         |
-                       ------------------------------------------------------------------
-- brcm,prioqueue:      Optional property. To enable usage of priority queues for traffic if supported by the SoC. (0: Disable, 1: Enable)
-                       Default Enable.
-                       Entry  : brcm,prioqueue = <0x00>;
-
-- brcm,fastpath:       Optional property. Fastpath configuration for Mutex and Broadcast messages.
-                       Default Enable incoming with exclusive clear and auto mutex master selection.
-                       Entry  : brcm,fastpath = <0x109>;
-                       This is a bitmask with the following meaning
-                       ------------------------------------------------------------------------
-                       | Bit# |       Name              |        Values                       |
-                       ------------------------------------------------------------------------
-                       |  0   |  Incoming fastpath      |  (0: disable, 1: enable)            |
-                       |  1   |  Outgoing fastpath      |  (0: disable, 1: enable)            |
-                       |  2   |  Mutex clear            |  (0: Exclusive, 1: non-exclusive)   |
-                       |  3   |  Mutex Master Selection |  (0: Auto, 1: manual)               |
-                       | 7-4  |  Reserved               |                                     |
-                       | 11-8 |  Manual Mutex Master    |  (0: PCIe0, 1: PCIe1)               |
-                       |31-12 |  Reserved               |                                     |
-                       ------------------------------------------------------------------------
-
-- brcm,gen3-eq-presets: Optional property. To specify the GEN3 equalization presets for each lane
-                        Default SoC reset value
-                        Entry  : brcm,gen3-eq-presets <0x07050507 0x02050502>;
-
-                        This is a u32 array value with one u32 value per lane starting with lane#0,
-                        lane#1 .. and so on. If array has only one u32 value, the same value will be
-                        applied to all lanes of the core.
-
-                        The u32 array value has the following encoding
-                         --------------------------------------------
-                         | Bits# |   Name                  | Values |
-                         --------------------------------------------
-                         | 31:24 |  US (EP) Rx preset hint |  0-07  |
-                         | 23:16 |  US (EP) Tx preset      |  0-11  |
-                         | 15:07 |  DS (RC) Rx preset hint |  0-07  |
-                         | 07:00 |  DS (RC) Tx Preset      |  0-11  |
-                         --------------------------------------------
-  
-Broadcom Virtual PCIe Core (WLAN) specific properties
------------------------------------------------------
-- brcm,devid        : Optional property to specify the device id for the virutal PCIe core
-
-- brcm,revid        : Optional property to specify the revision id for the virutal PCIe core
 
 Common to all cores   (32bit, each nibble respresent a core (similar to nvram) in little endian format)
 -------------------------------------------------------------------------------------------------------
@@ -147,77 +70,61 @@ Common to all cores   (32bit, each nibble respresent a core (similar to nvram) i
                        Default disabled.
                        Entry  : brcm,ssc = <0x0011>;
 
-- reg                : Optional property. The PERIPH_MISC block register base and size for MISC_PCIECtrl register access if supported.
-
-                       Default - not supported
 
 
 
 How to enable device tree entries for PCIe driver (example 4912 below)
 
-===========================================================================
-SOC specific Device Tree file (<soc>.dtsi) with optional internal WiFi core
-===========================================================================
+=============================================
+SOC specific Device Tree file (<soc>.dtsi)
+=============================================
 
 #if defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE)
-	/* PCIe common */
+	/* pcie common */
 	pcie: pcie {
 		compatible = "brcm,bcm-pcie";
 		device_type = "cpci";
 		brcm,pllclkid = <0x3210>;
 	}
 
-	/* virtual PCIe core 0  (internal wifi first) */
-	vpcie0: vpcie@0 {
-		compatible = "brcm,bcm963xx-vpcie";
-		device_type = "vpci";
-		reg = <0x85000000 0x01000000>,                /* WIFI0 base */
-			  <0x86000000 0x01000000>;                /* WIFI1 base */
-
-		brcm,coreid = <0>;
-		brcm,devid = <0x6756>;                        /* 6756 */
-		interrupts = <GIC_SPI 47 IRQ_TYPE_LEVEL_HIGH  /* WIFI0 d11mac */
-					 GIC_SPI 51 IRQ_TYPE_LEVEL_HIGH>; /* WIFI1 d11mac */
-	};
-
-	/* PCIe core 0 */
-	pcie0: pcie@0 {
+	/* pcie core 0 */
+	pcie0: pcie0 {
 		#define PCIE_ID				0
 		#define PCIE_SPI			68
-		#define PCIE_ADDR			0x80080000
-		#define PCIE_SIZE			0x0000A000
-		#define PCIE_RANGE_ADDR		0xC0000000
-		#define PCIE_RANGE_SIZE		0x10000000
+		#define PCIE_ADDR			0 0x80080000
+		#define PCIE_SIZE			0 0x0000A000
+					      /*           flags    pci_addr     cpu_addr     size */
+		#define PCIE_RANGE			0x02000000 0 0xC0000000 0 0xC0000000 0 0x10000000
 		#include "../ip/bcm_pcie_core.dtsi"
 	};
-	/* PCIe core 1 */
-	pcie1: pcie@1 {
+	/* pcie core 1 */
+	pcie1: pcie1 {
 		#define PCIE_ID				1
 		#define PCIE_SPI			69
-		#define PCIE_ADDR			0x80090000
-		#define PCIE_SIZE			0x0000A000
-		#define PCIE_RANGE_ADDR		0xD0000000
-		#define PCIE_RANGE_SIZE		0x10000000
+		#define PCIE_ADDR			0 0x80090000
+		#define PCIE_SIZE			0 0x0000A000
+					      /*           flags    pci_addr     cpu_addr     size */
+		#define PCIE_RANGE			0x02000000 0 0xD0000000 0 0xD0000000 0 0x10000000
 		#include "../ip/bcm_pcie_core.dtsi"
 	};
-	/* PCIe core 2 */
-	pcie2: pcie@2 {
+	/* pcie core 2 */
+	pcie2: pcie2 {
 		#define PCIE_ID				2
 		#define PCIE_SPI			70
-		#define PCIE_ADDR			0x800A0000
-		#define PCIE_SIZE			0x0000A000
-		#define PCIE_RANGE_ADDR		0xE0000000
-		#define PCIE_RANGE_SIZE		0x10000000
+		#define PCIE_ADDR			0 0x800A0000
+		#define PCIE_SIZE			0 0x0000A000
+					      /*           flags    pci_addr     cpu_addr     size */
+		#define PCIE_RANGE			0x02000000 0 0xE0000000 0 0xE0000000 0 0x10000000
 		#include "../ip/bcm_pcie_core.dtsi"
 	};
-	/* PCIe core 3 */
-	pcie3: pcie@3 {
+	/* pcie core 3 */
+	pcie3: pcie3 {
 		#define PCIE_ID				3
 		#define PCIE_SPI			71
-		#define PCIE_ADDR			0x800B0000
-		#define PCIE_SIZE			0x0000B000
-		#define PCIE_RANGE_ADDR		0xA0000000
-		#define PCIE_RANGE_SIZE		0x20000000
+		#define PCIE_ADDR			0 0x800B0000
+		#define PCIE_SIZE			0 0x0000B000
+					      /*           flags    pci_addr     cpu_addr     size */
+		#define PCIE_RANGE			0x02000000 0 0xA0000000 0 0xA0000000 0 0x20000000
 		#include "../ip/bcm_pcie_core.dtsi"
 	};
 #endif /* defined(CONFIG_BCM_PCIE_HCD) || defined(CONFIG_BCM_PCIE_HCD_MODULE) */

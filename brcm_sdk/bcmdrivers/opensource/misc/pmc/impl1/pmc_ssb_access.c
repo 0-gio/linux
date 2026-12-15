@@ -33,10 +33,6 @@
 #include "BPCM.h"
 #include <linux/delay.h>
 
-unsigned int read_ssbm_reg(unsigned int addr);
-void write_ssbm_reg(unsigned int addr, unsigned int data, int force);
-void enable_over_current_watchdog(void);
-
 unsigned int read_ssbm_reg(unsigned int addr) 
 {
     volatile Procmon *procmon = (volatile Procmon *)g_pmc->procmon_base;

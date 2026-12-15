@@ -65,7 +65,7 @@ static inline int xtm_bpm_free_buf(BcmXtm_RxDma *rxdma, UINT8 *pData);
  */
 static inline int xtm_bpm_alloc_buf( BcmXtm_RxDma *rxdma )
 {
-    UINT8 *pData, *pStart;
+    UINT8 *pData, *pFkBuf;
     int buf_ix;
     void **pDataBufs = xtm_alloc_buf_addr;
     PBCMXTMRT_GLOBAL_INFO pGi = &g_GlobalInfo;
@@ -99,11 +99,11 @@ static inline int xtm_bpm_alloc_buf( BcmXtm_RxDma *rxdma )
         {
             /* Locate the FkBuff_t structure preceeding the BPM data buf */
             pData  = (UINT8 *) pDataBufs[buf_ix];
-            pStart = (UINT8 *) BCM_PDATA_TO_PSTART(pData);
+            pFkBuf = (UINT8 *) PDATA_TO_PFKBUFF(pData, BCM_PKT_HEADROOM);
 
             /* Align data buffers on 16-byte boundary - Apr 2010 */
             FlushAssignRxBuffer(rxdma->pktDmaRxInfo.channel, pData,
-                                 pStart + BCM_PKTBUF_SIZE);
+                                 pFkBuf + BCM_PKTBUF_SIZE);
         }
     }
 

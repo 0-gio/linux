@@ -43,9 +43,9 @@ struct device;
 #define TRX_EEPROM_LEN_SN      16
 
 
-typedef void (*f_activation)(int bus); 
+typedef void (*f_activation)(struct device *dev); 
 
-struct _TRX_DESCRIPTOR
+typedef struct
 {
     TRX_FORM_FACTOR form_factor;
     TRX_TYPE type;
@@ -63,6 +63,6 @@ struct _TRX_DESCRIPTOR
     TRX_POWER_BUDGETS power_budget;
     uint16_t tx_wavlen;
     uint16_t rx_wavlen;
-};
+}  TRX_DESCRIPTOR;
 
 #endif /* TRX_DESCR_H_INCLUDED */

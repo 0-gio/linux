@@ -3,10 +3,6 @@
 / {
 	model = "968552IKOS";
 
-
-      wan_serdes {
-          status = "okay";
-      };
 };
 
 &uart0 {

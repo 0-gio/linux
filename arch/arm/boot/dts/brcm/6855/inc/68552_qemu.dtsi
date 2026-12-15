@@ -14,5 +14,6 @@
         conf_offset = <0x1000>;
         mib_offset = <0x400>;
         top_offset = <0x400>;
+        mib_step = <0x2>;
     };
 };

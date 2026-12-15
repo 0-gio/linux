@@ -3,10 +3,6 @@
 / {
 	model = "968552QEMU";
 
-
-      wan_serdes {
-          status = "okay";
-      };
 };
 
 &uart0 {

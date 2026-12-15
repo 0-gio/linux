@@ -34,24 +34,36 @@
 
 #include "mux_index.h"
 
-static int mux_set_index(char *sw_name, enetx_port_t **map, int index, enetx_port_t *port)
+static int mux_set_index(char *sw_name, enetx_port_t ***map, int *count, int index, enetx_port_t *port)
 {
-    if (unlikely(index >= MUX_PORTS))
+    int old_count = *count;
+
+    if (!port)
     {
-        enet_err("cannot de/mux %s: %s:%d out of range\n",
-            port->obj_name, sw_name, index);
-        return -1;
+        if (index >= old_count)
+            return -1;
+    }
+    else if (index >= old_count)
+    {
+        enetx_port_t **ports = krealloc(*map, sizeof(void *)*(index + 1), GFP_KERNEL);
+        if (!ports)
+        {
+            enet_err("cannot de/mux %s: %s:%d not enough memory\n", port->obj_name, sw_name, index);
+            return -ENOMEM;
+        }
+
+        memset(&(ports[old_count]), 0, sizeof(void *)*(index - old_count));
+        *count = index + 1;
+        *map = ports;
+    }
+    else if ((*map)[index])
+    {
+        enet_err("cannot de/mux %s: %s:%d already taken by %s\n", port->obj_name, sw_name, index, ((*map)[index])->obj_name);
+        return -EBUSY;
     }
 
-    if (port && rcu_dereference(map[index]))
-    {
-        enet_err("cannot de/mux %s: %s:%d already taken by %s\n",
-            port->obj_name, sw_name, index, rcu_dereference(map[index])->obj_name);
-        return -1;
-    }
-
-    rcu_assign_pointer(map[index], port);
-
+    rcu_assign_pointer((*map)[index], port);
+    
     return 0;
 }
 
@@ -60,7 +72,7 @@ int mux_set_rx_index(enetx_port_t *sw, int index, enetx_port_t *port)
 {
     int rc;
 
-    if (!(rc = mux_set_index(sw->obj_name, sw->s.demux_map, index, port)))
+    if (!(rc = mux_set_index(sw->obj_name, &sw->s.demux_map, &sw->s.demux_count, index, port)))
     {
         if (!port)
         {
@@ -80,7 +92,7 @@ int mux_set_tx_index(enetx_port_t *from, enetx_port_t *sw, int index, enetx_port
 {
     int rc;
 
-    if (!(rc = mux_set_index(sw->obj_name, sw->s.mux_map, index, to)))
+    if (!(rc = mux_set_index(sw->obj_name, &sw->s.mux_map, &sw->s.mux_count, index, to)))
     {
         if (!to)
         {
@@ -99,7 +111,7 @@ int mux_set_tx_index(enetx_port_t *from, enetx_port_t *sw, int index, enetx_port
 /* This function must be called under rcu_read_lock() */
 int mux_get_rx_index(enetx_port_t *sw, enetx_rx_info_t *rx_info, FkBuff_t *fkb, enetx_port_t **out_port)
 {
-    if (unlikely(rx_info->src_port >= MUX_PORTS))
+    if (unlikely(rx_info->src_port >= sw->s.demux_count))
     {
         *out_port = NULL;
         return -1;
@@ -137,3 +149,12 @@ int mux_get_tx_index(enetx_port_t *tx_port, pNBuff_t pNBuff, enetx_port_t **out_
 
     return 0;
 }
+
+void mux_index_sw_free(enetx_port_t *sw)
+{
+    kfree(sw->s.demux_map);
+    sw->s.demux_map = NULL;
+    kfree(sw->s.mux_map);
+    sw->s.mux_map = NULL;
+}
+

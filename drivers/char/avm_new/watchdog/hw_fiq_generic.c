@@ -5,7 +5,6 @@
 
 #include <linux/clk.h>
 #include <asm/delay.h>
-#include <linux/io.h>
 #include <linux/cpumask.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -15,28 +14,25 @@
 #include <linux/of_irq.h>
 #include <linux/platform_device.h>
 #include <linux/reboot.h>
-#include <linux/watchdog.h>
 #include <linux/interrupt.h>
 #include <linux/sched.h>
 #include <asm/cacheflush.h>
-#include <linux/nmi.h>
 #include <linux/version.h>
 #include <linux/console.h>
 #include <linux/kmsg_dump.h>
+#include <linux/tick.h>
 #include <avm/watchdog/watchdog.h>
-#include <asm/system_misc.h>
 #if LINUX_VERSION_CODE > KERNEL_VERSION(5, 13, 0)
 #include <linux/panic_notifier.h>
 #endif
 
 #ifdef CONFIG_AVM_FASTIRQ
+#include <avm/rte/avm_tz.h>
 #if defined(CONFIG_AVM_GENERIC_RTE)
 #include <avm/rte/avm_crash_handling.h>
-#include <avm/rte/avm_tz.h>
 #include <avm/rte/rte.h>
 #else
 #include <asm/avm_enh/avm_crash_handling.h>
-#include <asm/avm_enh/avm_tz.h>
 #include <asm/avm_enh/avm_gic.h>
 #include <asm/avm_enh/avm_fiq.h>
 #include <asm/avm_enh/avm_fiq_os.h>
@@ -51,11 +47,6 @@
 #include "avm_sammel.h"
 #include "ar7wdt_private.h"
 #include "hw_fiq_generic.h"
-
-/* IO_ADDR */
-#if IS_ENABLED(CONFIG_ARM)
-#include <asm/mach/map.h>
-#endif
 
 #define __get_cpu_var(var)     (*(raw_cpu_ptr((&var))))
 
@@ -148,9 +139,9 @@ struct pt_regs *collect_pregs(void)
 	/* Hier kommen wir also aus einer Exception oder aber panic(...) wurde direkt gerufen */
 	else {
 		/* EXCEPTION, p_avm_die_pregs transportiert den uns übergebenen ptregs-Struktur-Pointer */
-		if (p_avm_die_pregs != NULL) {
+		if (p_avm_die_pregs) {
 			pregs = get_exc_regs(avm_get_crashed_cpu());
-			if (pregs == NULL)
+			if (!pregs)
 				pregs = get_fiq_regs_save_per_cpu(avm_get_crashed_cpu());
 			set_fiq_regs_save_per_cpu(pregs, avm_get_crashed_cpu());
 			set_exc_regs_per_cpu(NULL, avm_get_crashed_cpu());
@@ -237,7 +228,7 @@ int is_wdt_int(int intNr)
 
 /**
  */
-void avm_wdt_skip_reboot_cause(void)
+static void avm_wdt_skip_reboot_cause(void)
 {
 	atomic_set(&wd_skip_reboot_cause, 1);
 }
@@ -263,16 +254,15 @@ static enum avm_rte_die_return_code avm_handle_die_panic(const char *str,
 	console_verbose();
 
 	if (wdt.initialized) {
-		if (regs == NULL) {
+		if (!regs)
 			p_avm_die_pregs = NULL;
-		}
 		atomic_set(&handling_master, raw_smp_processor_id());
 		avm_set_crashed_cpu(atomic_read(&handling_master));
 		avm_wdt_skip_reboot_cause();
 		atomic_long_set(&wd_reboot_str, (unsigned long)str);
 		return force_wd_handling();
 	} else {
-		if (regs == NULL) {
+		if (!regs) {
 			pregs = collect_pregs();
 		} else {
 			avm_die_pregs = *regs;
@@ -358,7 +348,7 @@ static int wdt_restart(struct notifier_block *nb,
  * aus dem FIQ heraus gesichert wurden. Dann das finale Dumpen.
  */
 
-void avm_finalize_session(void)
+static void avm_finalize_session(void)
 {
 	static DEFINE_SPINLOCK(avm_die_lock);
 
@@ -529,71 +519,14 @@ static inline unsigned long read_EL1_Physical_Fault_Address_Register(void)
 {
 	unsigned long value = 0UL;
 	unsigned long valid;
+
 	__asm__ __volatile__ ("   MRS %0, ESR_EL1\n" : "=r" (valid));
-    if ((valid & (1 << 14)) == 0) {
-        return (unsigned long)-1L;
-    }
+	if ((valid & (1 << 14)) == 0)
+		return (unsigned long)-1L;
 
 //	__asm__ __volatile__ ("   MRS %0, PFAR_EL1\n" : "=r" (value));
 	return value;
 }
-
-
-static const char *ExceptionSyndromeRegister_IFSC_Name[] = {
-	[0b000000] = "ESR_EL1, Exception SyndromeMeaning Address size fault, level 0 of translation or translation table base register.",
-	[0b000001] = "Address size fault, level 1.",
-	[0b000010] = "Address size fault, level 2.",
-	[0b000011] = "Address size fault, level 3.",
-	[0b000100] = "Translation fault, level 0.",
-	[0b000101] = "Translation fault, level 1.",
-	[0b000110] = "Translation fault, level 2.",
-	[0b000111] = "Translation fault, level 3.",
-	[0b001001] = "Access flag fault, level 1.",
-	[0b001010] = "Access flag fault, level 2.",
-	[0b001011] = "Access flag fault, level 3.",
-	[0b001000] = "Access flag fault, level 0.",
-	[0b001100] = "Permission fault, level 0.",
-	[0b001101] = "Permission fault, level 1.",
-	[0b001110] = "Permission fault, level 2.",
-	[0b001111] = "Permission fault, level 3.",
-	[0b010000] = "Synchronous External abort, not on translation table walk or hardware update of translation table.",
-	[0b010010] = "Synchronous External abort on translation table walk or hardware update of translation table, level -2.",
-	[0b010011] = "Synchronous External abort on translation table walk or hardware update of translation table, level -1.",
-	[0b010100] = "Synchronous External abort on translation table walk or hardware update of translation table, level 0.",
-	[0b010101] = "Synchronous External abort on translation table walk or hardware update of translation table, level 1.",
-	[0b010110] = "Synchronous External abort on translation table walk or hardware update of translation table, level 2.",
-	[0b010111] = "Synchronous External abort on translation table walk or hardware update of translation table, level 3.",
-	[0b011000] = "Synchronous parity or ECC error on memory access, not on translation table walk.  Synchronous parity or ECC",
-	[0b011011] = "Error on memory access on translation table walk or hardware update of translation table, level -1.",
-	[0b011100] = "Synchronous parity or ECC error on memory access on translation table walk or hardware update of translation table, level 0.",
-	[0b011101] = "Synchronous parity or ECC error on memory access on translation table walk or Register (EL1) Applies when hardware update of translation table, level 1.",
-	[0b011110] = "Synchronous parity or ECC error on memory access on translation table walk or hardware update of translation table, level 2.",
-	[0b011111] = "Synchronous parity or ECC error on memory access on translation table walk or hardware update of translation table, level 3.",
-	[0b100010] = "Granule Protection Fault on translation table walk or hardware update of translation table, level -2.",
-	[0b100011] = "Granule Protection Fault on translation table walk or hardware update of translation table, level -1.",
-	[0b100100] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 0.",
-	[0b100101] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 1.",
-	[0b100110] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 2.",
-	[0b100111] = "Granule Protection Fault on translation table walk or hardware update of translation table, level 3.",
-	[0b101000] = "Granule Protection Fault, not on translation table walk or hardware update of translation table.",
-	[0b101001] = "Address size fault, level -1.",
-	[0b101010] = "Translation fault, level -2.",
-	[0b101011] = "Translation fault, level -1.",
-	[0b101100] = "Address Size fault, level -2.",
-	[0b110000] = "TLB conflict abort.",
-	[0b110001] = "Unsupported atomic hardware update fault."
-};
-
-const char *get_ExceptionSyndromeRegister_IFSC_Name(unsigned int IFSC) {
-    if (IFSC < ARRAY_SIZE(ExceptionSyndromeRegister_IFSC_Name)) {
-        const char *name = ExceptionSyndromeRegister_IFSC_Name[IFSC];
-        if (name)
-            return name;
-    }
-    return "Unknown cause";
-}
-
-
 
 #endif // #ifdef CONFIG_ARM64
 
@@ -640,9 +573,8 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 
 #if defined(CONFIG_AVM_FASTIRQ)
 		/* Secure watchdog reset */
-		if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ) {
+		if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ)
 			avm_secure_wdt_pet();
-		}
 #endif
 
 		/* Non-secure watchdog reset */
@@ -736,9 +668,8 @@ static irqreturn_t wdt_bark_isr(int irq, void *arg)
 
 				reinit_GIC();
 
-				for_each_online_cpu(core) {
+				for_each_online_cpu(core)
 					set_exc_regs_per_cpu(NULL, core);
-				}
 
 				bust_spinlocks(1);
 
@@ -879,9 +810,8 @@ static irqreturn_t wdt_bite_isr(int irq, void *arg)
 
 static irqreturn_t wdt_secure_bark_isr(int irq, void *arg)
 {
-	if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ) {
+	if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ)
 		wdt_bark_isr(irq, arg);
-	}
 
 	return IRQ_HANDLED;
 }
@@ -933,9 +863,8 @@ void register_wdt_bark_irq(int irq)
 				return;
 			} else {
 				for (cpu = 0; cpu < num_possible_cpus();
-				     cpu++) {
+				     cpu++)
 					(void)avm_free_fiq_on(cpu, irq, NULL);
-				}
 			}
 #else
 			return;
@@ -1001,9 +930,8 @@ int generic_wdt_probe(struct device_node *np)
 	}
 
 	ret = of_irq_to_resource_table(np, &irqres, 1);
-	if (ret) {
+	if (ret)
 		wdt.non_sec_wd_irq = try_irq_to_desc(irqres.start);
-	}
 
 	if (of_property_read_u32(np, "wdt_secure_irq", &val)) {
 		pr_info("[%s] ERROR wdt_secure_irq not set in dt\n",
@@ -1063,9 +991,8 @@ void generic_ar7wdt_hw_init(void)
 		}
 #endif
 
-		if (wdt.non_sec_wd_irq) {
+		if (wdt.non_sec_wd_irq)
 			register_wdt_bark_irq(wdt.non_sec_wd_irq);
-		}
 
 		if (wdt.sec_wd_irq) {
 			/*
@@ -1078,9 +1005,8 @@ void generic_ar7wdt_hw_init(void)
 			 * the FIQ is still handled inside the TZ, which resets the wdog timer.
 			 */
 #if defined(CONFIG_AVM_FASTIRQ)
-			if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ) {
+			if (avm_tz_supported_features() & AVM_TZ_IS_AVM_TZ)
 				avm_secure_wdt_pet();
-			}
 #endif
 			register_secure_wdt_bark_irq(wdt.sec_wd_irq);
 		}

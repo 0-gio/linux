@@ -3,10 +3,11 @@
 #
 obj-$(CONFIG_BCM_CPUFREQ) += bcm63xx-cpufreq.o
 
-ccflags-y += -I. -I$(src)/../include/
-ccflags-y += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I. -I$(src)/../include/
+EXTRA_CFLAGS += -I$(INC_BRCMDRIVER_PUB_PATH)/$(BRCM_BOARD)
+EXTRA_CFLAGS += -I$(INC_BRCMSHARED_PUB_PATH)/$(BRCM_BOARD)
 
-ccflags-y += -Werror -Wfatal-errors
+EXTRA_CFLAGS += -Werror -Wfatal-errors
 
 clean:
 	rm -f core *.ko *.o *.a *.s

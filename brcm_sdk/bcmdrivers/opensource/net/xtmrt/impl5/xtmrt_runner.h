@@ -28,9 +28,6 @@
 #ifndef _BCMXTM_RUNNER_H_
 #define _BCMXTM_RUNNER_H_
 
-/*
- *   XTM subsystem Runner - Host CPU queue Ids
- */
 #include "xtmrt_runner_ex.h"
 #if (defined(CONFIG_BCM_SPDTEST) || defined(CONFIG_BCM_SPDTEST_MODULE))
 #include "linux/bcm_log.h"
@@ -39,24 +36,22 @@ extern bcmFun_t *xtmrt_tcpspdtest_connect;
 #endif
 #include "bcmxtmrt.h"
 
+#if defined(CONFIG_BCM_XRDP)
 #define RDPA_XTM_CPU_RX_QUEUE_SIZE  1024
+#else
+#define RDPA_XTM_CPU_RX_QUEUE_SIZE  256
+#endif
 
 #define bcmxapi_XtmCreateDevice(_devId, _encapType, _headerLen, _trailerLen)
 #define bcmxapi_XtmLinkUp(_devId, _matchId)
 
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-#define XTM_RDPA_CPU_TC_HW_FIREWALL 0
-#define XTM_RDPA_CPU_TC_LOW      1
-#define XTM_RNR_CPU_RX_QUEUES    3
-#else
 #define XTM_RDPA_CPU_TC_LOW      0
-#define XTM_RNR_CPU_RX_QUEUES    2
-#endif
+#define XTM_RDPA_CPU_TC_HIGH     1
 
-/**** Externs ****/
-extern bdmf_object_handle wan_port_obj;
+#define XTM_RNR_CPU_RX_QUEUES    2
 
 /**** Prototypes ****/
+
 int bcmxapi_module_init(void);
 void bcmxapi_module_cleanup(void);
 int bcmxapi_enable_rx_interrupt(void);
@@ -79,6 +74,8 @@ void bcmxapi_StopTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                               volatile BcmPktDma_XtmTxDma *txdma);
 void bcmxapi_StartTxQueue(PBCMXTMRT_DEV_CONTEXT pDevCtx,
                               volatile BcmPktDma_XtmTxDma *txdma);
+int  bcmxapi_SetTxPortShaperInfo(PBCMXTMRT_GLOBAL_INFO pGi, 
+                             PXTMRT_PORT_SHAPER_INFO pShaperInfo);
 void bcmxapi_SetPtmBondPortMask(UINT32 portMask);
 void bcmxapi_SetPtmBonding(UINT32 bonding);
 void bcmxapi_XtmGetStats(PBCMXTMRT_DEV_CONTEXT pDevCtx, UINT32 *rxDropped, UINT32 *txDropped);
@@ -165,7 +162,7 @@ static inline FkBuff_t *bcmxapi_fkb_qinit(UINT8 *pBuf, UINT8 *pData,
    /* Unused parameters: len, rxdma */
    /* Fkb already initialized in rdpa_get_pkt_from_ring(). Just update
       pData, len and the recycle fields */
-   FkBuff_t *pFkb = BCM_PDATA_TO_PFKBUFF(pBuf); 
+   FkBuff_t *pFkb = PDATA_TO_PFKBUFF(pBuf, BCM_PKT_HEADROOM); 
       
    pFkb->data = pData;
    pFkb->len = len;
@@ -294,7 +291,6 @@ static inline int bcmxapi_xmit_packet(pNBuff_t *ppNBuf, UINT8 **ppData, UINT32 *
    UINT32 ctType;
    UINT16 wanFlow;
    rdpa_cpu_tx_extra_info_t extra_info;
-
    extra_info.u32 = 0;
 
    ctType  = ((UINT32)bufStatus & FSTAT_CT_MASK) >> FSTAT_CT_SHIFT;
@@ -306,8 +302,8 @@ static inline int bcmxapi_xmit_packet(pNBuff_t *ppNBuf, UINT8 **ppData, UINT32 *
    extra_info.so_mark = *(uint32_t *)pTcpSpdTstInfo;
 
    BCM_XTM_TX_DEBUG("ctType:%04x wanFlow:%04x",ctType,wanFlow);
-   
-   rc = rdpa_cpu_tx_port_enet_or_dsl_wan(pDataBuf, txdmaIdx, (rdpa_flow) wanFlow, wan_port_obj, extra_info);
+
+   rc = rdpa_cpu_tx_port_enet_or_dsl_wan(pDataBuf, txdmaIdx, (rdpa_flow) wanFlow, rdpa_wan_type_to_if (rdpa_wan_dsl), extra_info);
    if (rc != 0)
    {
       BCM_XTM_ERROR("rdpa_cpu_tx_port_enet_or_dsl_wan() for XTM port "
@@ -334,9 +330,6 @@ static inline void bcmxapi_clear_xtmrxint(UINT32 mask)
    /* Clear interrupts on HI & LO queues */
    rdpa_cpu_int_enable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HI_RX_QUEUE_ID);
    rdpa_cpu_int_enable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_LO_RX_QUEUE_ID);
-#if IS_ENABLED(CONFIG_BCM_HW_FIREWALL)
-   rdpa_cpu_int_enable(XTM_RDPA_CPU_PORT, RDPA_XTM_CPU_HW_FIREWALL_RX_QUEUE_ID);
-#endif
 }  /* bcmxapi_clear_xtmrxint() */
 
 

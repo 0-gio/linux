@@ -46,7 +46,7 @@ written consent.
 #include <linux/ipv6.h>
 #include <linux/blog.h>
 #include <net/ip6_checksum.h>
-#include <linux/bcm_skb_defines.h>
+#include <skb_defines.h>
 
 #include "bcm_mcast_priv.h"
 
@@ -186,11 +186,8 @@ EXPORT_SYMBOL(bcm_mcast_control_filter);
 #if defined(CONFIG_BLOG) && (defined(CONFIG_BCM_WLAN) || defined(CONFIG_BCM_WLAN_MODULE))
 int bcm_mcast_wlan_client_disconnect_notifier(struct net_device *dev, char *mac)
 {
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
-   return bcm_mcast_if_wlan_client_disconnect(dev, mac);
-#else
-   return 0;
-#endif
+   return bcm_mcast_if_wlan_client_disconnect(dev, mac
+);
 }
 EXPORT_SYMBOL(bcm_mcast_wlan_client_disconnect_notifier);
 #endif
@@ -212,11 +209,13 @@ static int bcm_mcast_fill_pkt_info(bcm_mcast_ifdata *pif,
    pinfo->data_len = len;
    pinfo->lanppp = flags & BCM_MCAST_FLAG_PPP ? 1 : 0;
 
+#if defined(CONFIG_BCM_VLAN) || defined(CONFIG_BCM_VLAN_MODULE)
    if (skbuff_bcm_ext_vlan_get(skb, vlan_count))
    {
       pinfo->tci = skbuff_bcm_ext_vlan_get(skb, vlan_header)[0] >> 16;
    }
    else
+#endif /* CONFIG_BCM_VLAN */
    {
       pinfo->tci = 0;
    }
@@ -745,44 +744,6 @@ static int bcm_mcast_receive_icmp(bcm_mcast_ifdata *pif,
 }
 #endif  /*CONFIG_BR_MLD_SNOOP*/
 
-static inline struct iphdr *bcm_mcast_ip_hdr(const struct sk_buff *skb, int iph_offset)
-{
-    struct iphdr *pip; 
-    int len;
-
-    pip = (struct iphdr *)(skb_network_header(skb) + iph_offset);
-
-    /* verify we can read the entire IPv4 header from linear data */
-    len = skb_network_offset(skb) + iph_offset + (pip->ihl * 4);
-    if ( len > skb_headlen(skb) )
-    {
-        /* non-linear skb - stop processing */
-        return NULL;
-    }
-    return pip;
-}
-
-static inline struct ipv6hdr *bcm_mcast_ipv6_hdr(const struct sk_buff *skb, int iph_offset, int *len_p)
-{
-    struct ipv6hdr *pipv6;
-
-    if (!skb || !len_p)
-    {
-        return NULL;
-    }
-
-    pipv6 = (struct ipv6hdr *)(skb_network_header(skb) + iph_offset);
-
-    /* make sure we can read the ipv6 header */
-    *len_p = skb_network_offset(skb) + iph_offset + sizeof(*pipv6);
-    if ( *len_p > skb_headlen(skb) )
-    {
-        /* non-linear skb - stop processing */
-        return NULL;
-    }
-    return pipv6;
-}
-
 static int bcm_mcast_receive(int ifindex, struct sk_buff *skb, int is_routed)
 {
    unsigned int      is_multicast;
@@ -815,7 +776,6 @@ static int bcm_mcast_receive(int ifindex, struct sk_buff *skb, int is_routed)
 
       if ( !skbuff_bcm_ext_indev_get(skb) ) 
       {
-          rcu_read_unlock();
           __logError("skb->in_dev NULL quit processing, skb->dev %s", skb->dev->name);
           return rv;
       }
@@ -830,9 +790,14 @@ static int bcm_mcast_receive(int ifindex, struct sk_buff *skb, int is_routed)
          {
             const struct iphdr *pip;
 
-            if ((pip = bcm_mcast_ip_hdr(skb, iph_offset)) == NULL)
+            pip = (struct iphdr *)(skb_network_header(skb) + iph_offset);
+
+            /* verify we can read the entire IPv4 header from linear data */
+            len = skb_network_offset(skb) + iph_offset + (pip->ihl * 4);
+            if ( len > skb_headlen(skb) )
             {
-                break;
+               /* non-linear skb - stop processing */
+               break;
             }
 
 #if defined(BCM_MCAST_VALIDATE_PACKET)
@@ -880,10 +845,14 @@ static int bcm_mcast_receive(int ifindex, struct sk_buff *skb, int is_routed)
          {
             const struct ipv6hdr *pipv6;
             struct ipv6_opt_hdr  *opt_hdr;
-            int len;
 
-            if ((pipv6 = bcm_mcast_ipv6_hdr(skb, iph_offset, &len)) == NULL)
+            pipv6 = (struct ipv6hdr *)(skb_network_header(skb) + iph_offset);
+
+            /* make sure we can read the ipv6 header */
+            len = skb_network_offset(skb) + iph_offset + sizeof(*pipv6);
+            if ( len > skb_headlen(skb) )
             {
+               /* non-linear skb - stop processing */
                break;
             }
 
@@ -947,8 +916,10 @@ static int bcm_mcast_receive(int ifindex, struct sk_buff *skb, int is_routed)
    return rv;
 }
 
+
+
 /* must be called with rcu lock */
-int bcm_mcast_should_deliver(int ifindex, const struct sk_buff *skb, struct net_device *dst_dev, bool dst_mrouter)
+int bcm_mcast_should_deliver(int ifindex, struct sk_buff *skb, struct net_device *src_dev, bool dst_mrouter)
 {
    unsigned int      is_multicast;
    unsigned int      iph_offset = 0;
@@ -956,7 +927,7 @@ int bcm_mcast_should_deliver(int ifindex, const struct sk_buff *skb, struct net_
    bcm_mcast_ifdata *pif;
    int               flags = 0;
    int               rv = 1;
-   struct net_device *src_dev = skb->dev;
+   struct net_device *dst_dev = skb->dev;
 
    /* MSH/AVM: always deliver in fullbridge mode (JZ-55171) */
    if ( fullbridge ) {
@@ -983,19 +954,30 @@ int bcm_mcast_should_deliver(int ifindex, const struct sk_buff *skb, struct net_
          return rv;
       }
 
+      /* Set Priority Q based on multicast precedence configuration */
+      if (mcast_ctrl->mcastPriQueue != -1)
+      {
+         skb->mark = SKBMARK_SET_Q(skb->mark, mcast_ctrl->mcastPriQueue);
+      }
+
       do
       {
 #if defined(CONFIG_BR_IGMP_SNOOP)
          if (proto == htons(ETH_P_IP) )
          {
             const struct iphdr *pip;
+            int                 len;
+            pip = (struct iphdr *)(skb_network_header(skb) + iph_offset);
 
-            if ((pip = bcm_mcast_ip_hdr(skb, iph_offset)) == NULL)
+            /* verify we can read the entire IPv4 header from linear data */
+            len = skb_network_offset(skb) + iph_offset + (pip->ihl * 4);
+            if ( len > skb_headlen(skb) )
             {
-                break;
+               /* non-linear skb - stop processing */
+               break;
             }
 
-            /* no need to error check ip header in should deliver */
+            /* no need to error check in should deliver */
 
             if (pip->protocol == IPPROTO_IGMP)
             {
@@ -1042,8 +1024,13 @@ int bcm_mcast_should_deliver(int ifindex, const struct sk_buff *skb, struct net_
             struct ipv6_opt_hdr  *opt_hdr;
             int                   len;
 
-            if ((pipv6 = bcm_mcast_ipv6_hdr(skb, iph_offset, &len)) == NULL)
+            pipv6 = (struct ipv6hdr *)(skb_network_header(skb) + iph_offset);
+
+            /* make sure we can read the ipv6 header */
+            len = skb_network_offset(skb) + iph_offset + sizeof(*pipv6);
+            if ( len > skb_headlen(skb) )
             {
+               /* non-linear skb - stop processing */
                break;
             }
             
@@ -1114,25 +1101,10 @@ int bcm_mcast_should_deliver(int ifindex, const struct sk_buff *skb, struct net_
          }
 #endif
       } while (0 );
-
-#if defined(CONFIG_BLOG)
-      if (rv && skb->blog_p && BLOG_RX_MCAST(skb->blog_p))
-      {
-          /* The bridge calls should_deliver() prior to cloning the skb/blog. So shared_info will
-             be null when should_deliver is called for the first 2 ports. Check br_flood() logic
-            for reference */
-          blog_alloc_shared_info_if_null(skb);
-          blog_inc_client_count(skb);
-      }
-#endif
    }
-
    rcu_read_unlock();
-#if defined(CONFIG_BLOG)
-   __logDebug("source device %s, dst device %s should_deliver %d client_cnt %d", 
-              src_dev->name, dst_dev->name, rv, 
-              (skb->blog_p && skb->blog_p->shared_info_p)?atomic_read(&skb->blog_p->shared_info_p->client_count):-1);
-#endif
+   __logDebug("source device %s, dst device %s should_deliver %d", 
+              src_dev->name, dst_dev->name, rv);
    return rv;
 }
 
@@ -1171,7 +1143,7 @@ void bcm_mcast_set_admission(int proto, int enable)
 #endif
 }
 
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
 void bcm_mcast_process_blog_enable(int enable)
 {
    if ( mcast_ctrl->blog_enable != enable )
@@ -1215,9 +1187,7 @@ void bcm_mcast_exit(void)
       kmem_cache_destroy(mcast_ctrl->ipv6_rep_cache);
    }
 #endif
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
    bcm_mcast_fc_exit();
-#endif
    kfree(mcast_ctrl);
 
    return;
@@ -1238,9 +1208,7 @@ __init int bcm_mcast_init (void)
    INIT_HLIST_HEAD(&mcast_ctrl->if_hlist);
    RAW_INIT_NOTIFIER_HEAD(&mcast_ctrl->mcast_snooping_chain);
    mcast_ctrl->mcastPriQueue = -1;
-   get_random_bytes(&mcast_ctrl->ipv6_hash_salt, sizeof(mcast_ctrl->ipv6_hash_salt));
-   get_random_bytes(&mcast_ctrl->ipv4_hash_salt, sizeof(mcast_ctrl->ipv4_hash_salt));
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
+#if defined(CONFIG_BLOG)
    mcast_ctrl->blog_enable = 1;
 #endif
    
@@ -1249,6 +1217,7 @@ __init int bcm_mcast_init (void)
 #endif
 
 #if defined(CONFIG_BR_IGMP_SNOOP)
+   get_random_bytes(&mcast_ctrl->ipv4_hash_salt, sizeof(mcast_ctrl->ipv4_hash_salt));
    mcast_ctrl->ipv4_grp_cache = kmem_cache_create("bcm_mcast_igmp_grp_cache",
                                                   sizeof(t_igmp_grp_entry),
                                                   0,
@@ -1287,6 +1256,7 @@ __init int bcm_mcast_init (void)
 #endif   
 
 #if defined(CONFIG_BR_MLD_SNOOP)
+   get_random_bytes(&mcast_ctrl->ipv6_hash_salt, sizeof(mcast_ctrl->ipv6_hash_salt));
    mcast_ctrl->ipv6_grp_cache = kmem_cache_create("bcm_mcast_mld_grp_cache",
                                                   sizeof(t_mld_grp_entry),
                                                   0,
@@ -1322,8 +1292,16 @@ __init int bcm_mcast_init (void)
 
 #endif
    /* PRV init must be done first to set the correct operation mode PRV/FlowCache */
+#if defined(CONFIG_BCM_PLATFORM_RDP_PRV) && !defined(CONFIG_BCM_55153_DPU)
+   err = bcm_mcast_prv_init();
+   if ( err )
+   {
+      printk("bcm_mcast_init: bcm_mcast_prv_init error\n");
+      bcm_mcast_exit();
+      return err;
+   }   
+#endif
 
-#if IS_ENABLED(CONFIG_BCM_PKTFLOW)
    err = bcm_mcast_fc_init();
    if ( err )
    {
@@ -1331,21 +1309,6 @@ __init int bcm_mcast_init (void)
       bcm_mcast_exit();
       return err;
    }   
-#endif
-
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-   /* No Whitelist needed for prv mode */
-   if ( !bcm_mcast_mode_prv )
-   {
-       err = bcm_mcast_whitelist_init();
-       if ( err )
-       {
-          printk("bcm_mcast_init: bcm_mcast_whitelist_init error\n");
-          bcm_mcast_exit();
-          return err;
-       }  
-   }
-#endif
 
    err = bcm_mcast_netlink_init();
    if ( err )
@@ -1372,14 +1335,6 @@ __init int bcm_mcast_init (void)
       return err;
    }   
 #endif
-
-   err = bcm_mcast_hostclient_init();
-   if ( err )
-   {
-      printk("bcm_mcast_init: bcm_mcast_hostclient_init error\n");
-      bcm_mcast_exit();
-      return err;
-   }   
 
    br_bcm_mcast_bind(bcm_mcast_receive, bcm_mcast_should_deliver);
 

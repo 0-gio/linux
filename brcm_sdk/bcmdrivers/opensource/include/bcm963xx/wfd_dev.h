@@ -47,8 +47,7 @@ written consent.
 typedef enum {
     WFD_WL_FWD_HOOKTYPE_INVALID,
     WFD_WL_FWD_HOOKTYPE_SKB,
-    WFD_WL_FWD_HOOKTYPE_FKB,
-    WFD_WL_FWD_HOOKTYPE_WKB
+    WFD_WL_FWD_HOOKTYPE_FKB
 } enumWFD_WlFwdHookType;
 
 struct pktlist_context; /* fwd declaration for BCM_PKTFWD library */
@@ -59,31 +58,11 @@ extern int wfd_bind(struct net_device *wl_dev_p,
                     HOOK4PARM wfd_fwdHook,
                     HOOK32 wfd_completeHook,
                     HOOK3PARM wfd_mcastHook,
-                    HOOK3PARM wfd_mcastHook_rx,
                     int wl_radio_idx);
 
 extern void wfd_unbind(int wfd_idx, enumWFD_WlFwdHookType hook_type);
 extern int wfd_registerdevice(uint32_t wfd_idx, int ifidx, struct net_device *dev);
 extern int wfd_unregisterdevice(uint32_t wfd_idx, int ifidx);
 extern struct net_device *wfd_dev_by_id_get(uint32_t radio_id, uint32_t if_id);
-
-#ifdef CONFIG_BCM_WFD_WL_UNION
-extern bool wfd_has_rx_work(int wfd_idx);
-extern void wfd_do_rx_work(int wfd_idx);
-extern void wfd_set_rx_wait_queue(int wfd_idx, wait_queue_head_t *wqh);
-#else
-static inline bool wfd_has_rx_work(int wfd_idx) {
-    return false;
-}
-
-static inline void wfd_do_rx_work(int wfd_idx) {
-}
-
-static inline void wfd_set_rx_wait_queue(int wfd_idx, wait_queue_head_t *wqh) {
-}
-#endif /* CONFIG_BCM_WFD_WL_UNION */
-
-extern int wfd_priv_info_get(struct net_device *dev, bcm_netdev_priv_info_type_t info_type,
-    bcm_netdev_priv_info_out_t *info_out);
 
 #endif /* __WFD_DEV_H_INCLUDED__ */

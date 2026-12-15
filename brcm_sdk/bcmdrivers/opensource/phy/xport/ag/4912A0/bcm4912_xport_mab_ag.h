@@ -30,6 +30,8 @@
 #ifndef _BCM4912_XPORT_MAB_AG_H_
 #define _BCM4912_XPORT_MAB_AG_H_
 
+#include "access_macros.h"
+#include "bcmtypes.h"
 
 /**************************************************************************************************/
 /* arb_mode:  - TDM Arbiter/Scheduler Mode.

@@ -31,6 +31,7 @@
 #define _BCM6858_LPORT_COMMON_AG_H_
 
 #include "lport_print.h"
+#include "bcmtypes.h"
 #include "ru.h"
 #include "BCM6858_A0_LPORT_AG.h"
 

@@ -39,11 +39,8 @@ written consent.
 #include <bcmtypes.h>
 #include "bcmnet.h"
 #include "bcmxtmrt.h"
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
 #include <rdpa_api.h>
-#endif
-#if defined(CONFIG_BCM963178)
-#include <bcm_iudma.h>
 #endif
 #include <linux/bcm_log.h>
 
@@ -53,7 +50,7 @@ written consent.
 #ifndef CARDNAME
 #define CARDNAME        "bcmxtmrt"
 #endif
-#define XTMRT_VERSION   "2.1"
+#define XTMRT_VERSION   "2.0"
 
 #define XTM_CACHE_SMARTFLUSH
 
@@ -97,6 +94,8 @@ written consent.
 #define MAX_BUFMEM_BLOCKS           64
 #define RFC1626_MTU                 9180
 
+#define SAR_RX_INT_ID_BASE          INTERRUPT_ID_ATM_DMA_0
+#define SAR_TX_INT_ID_BASE          INTERRUPT_ID_ATM_DMA_4
 #define SAR_RX_DMA_BASE_CHAN        0
 #define NR_SAR_RX_DMA_CHANS         2
 #define SAR_TX_DMA_BASE_CHAN        4
@@ -257,7 +256,7 @@ typedef struct BcmPktDma_LocalXtmTxDma
 #define BcmPktDma_XtmTxDma BcmPktDma_LocalXtmTxDma
 #endif
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
 
 typedef struct BcmXtm_TxQueue
 {
@@ -281,7 +280,6 @@ typedef struct BcmXtm_TxBdmfObj {
    bdmf_object_handle   xtmchannel; //tcont;
    bdmf_object_handle   egress_tm;
    bdmf_object_handle   xtmflow[MAX_CIRCUIT_TYPES];  //gem[MAX_CIRCUIT_TYPES];
-   rdpa_tm_queue_cfg_t  queue_cfg;
 } BcmXtm_TxBdmfObj;
 
 #endif
@@ -361,21 +359,6 @@ typedef struct bcmxtmrt_dev_context
 #define ATM_BONDED_CELL_HDR_VCI_MASK           0x00000FF0
 #define ATM_CELL_HDR_VCI_SHIFT                 4
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
-
-#define MAX_Q_LOGS              100
-#define Q_SETUP                   0
-#define Q_SHUTDOWN                1
-
-typedef struct  _qDbgStatus {
-   UINT32    qId ;
-   int       status ;
-   UINT32    occupancy ;
-   UINT32    jiffies ;
-   UINT32    operation ; /* setup/shutdown */
-} BcmXtmQDbgStatus ;
-#endif
-
 typedef struct bcmxtmrt_global_info
 {
     /* Linux structures. */
@@ -443,13 +426,11 @@ typedef struct bcmxtmrt_global_info
     struct kmem_cache *xtmSkbCache;
 #endif
 
-#if defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
+#if defined(CONFIG_BCM963138) || defined(CONFIG_BCM963148) || defined(CONFIG_BCM963158) || defined(CONFIG_BCM963146)
     bdmf_object_handle  bdmfXtm;
     bdmf_object_handle  bdmfWan;
+    bdmf_object_handle  bdmfXtm_Orl_Tm;
     BcmXtm_TxBdmfObj    txBdmfObjs[MAX_TRANSMIT_QUEUES];
-
-    BcmXtmQDbgStatus      qDbgStatus [MAX_Q_LOGS] ;
-    UINT32                qLogCurrIndex ;
 #endif
     
 } BCMXTMRT_GLOBAL_INFO, *PBCMXTMRT_GLOBAL_INFO;
@@ -460,7 +441,7 @@ extern BCMXTMRT_GLOBAL_INFO g_GlobalInfo;
 int bcmxtmrt_xmit(pNBuff_t pNBuf, struct net_device *dev);
 UINT32 bcmxtmrt_processRxPkt(PBCMXTMRT_DEV_CONTEXT pDevCtx, void *rxdma,
                              UINT8  *pData, UINT16 bufStatus, UINT32 len, UINT32 flow_key,
-                             UINT8 is_group_fwd_exp, INT iq_prio);
+                             UINT8 is_mcast_fwd_exp);
 void bcmxtmrt_processRxCell(UINT8 *pData);
                              
                              
@@ -492,7 +473,7 @@ int ProcTxBondInfo(struct file *file, char __user *buf,
  *
  * Description:
  *    Calculates the overhead for ATM and PTM single/bonded modes based on link
- *    type ( adsl, vdsl, gfast, mgfast)
+ *    type ( adsl, vdsl, gfast)
  * Returns:
  *    The overhead length
  *---------------------------------------------------------------------------

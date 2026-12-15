@@ -6,18 +6,3 @@
 	#define PMU_CORE1_SPI	8
 	#include "../../ip/bcm_cortexA7_dual.dtsi"
 };
-
-
-&CA7_0 {
-	cpu-release-addr = <0xFF800568>;
-};
-
-&CA7_1 {
-	cpu-release-addr = <0xFF800568>;
-};
-
-&rgmii {
-        rgmii-disabled;
-        rgmii-1p8v;
-        status = "okay";
-};

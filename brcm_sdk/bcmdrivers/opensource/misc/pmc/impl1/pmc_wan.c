@@ -37,46 +37,12 @@ written consent.
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/delay.h>
-#include <linux/of.h>
 #include "pmc_drv.h"
 #include "BPCM.h"
 #include "pmc_wan.h"
 #include "bcm_ubus4.h"
+#include "boardparms.h"
 
-#ifdef CONFIG_BCM_PON
-int pmc_wan_interface_power_control(WAN_INTF interface, int ctrl)
-{
-   int status = 0;
-
-#if defined(CONFIG_BCM96846) || defined(_BCM96846_) || defined(CONFIG_BCM96856) || defined(_BCM96856_)
-   switch (interface) {
-   case WAN_INTF_MAIN:
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 0) : PowerOffZone(PMB_ADDR_WAN, 0);
-       break;
-   case WAN_INTF_GPON:
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 1) : PowerOffZone(PMB_ADDR_WAN, 1);
-       break;
-   case WAN_INTF_EPON:
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 2) : PowerOffZone(PMB_ADDR_WAN, 2);
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 4) : PowerOffZone(PMB_ADDR_WAN, 4);
-       break;
-   case WAN_INTF_XGPON:
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 3) : PowerOffZone(PMB_ADDR_WAN, 3);
-       break;
-   case WAN_INTF_10GEPON:
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 2) : PowerOffZone(PMB_ADDR_WAN, 2);
-       status += ctrl ? PowerOnZone(PMB_ADDR_WAN, 5) : PowerOffZone(PMB_ADDR_WAN, 5);
-       break;
-   case WAN_INTF_AE:
-       break;
-   default:
-       break;
-   }
-#endif
-
-   return status;
-}
-#else
 static int wan_xpon_zones[] = XPON_POWER_ZONES;
 static int wan_xdsl_zones[] = XDSL_POWER_ZONES;
 static int wan_aeth_zones[] = AETH_POWER_ZONES;
@@ -88,39 +54,36 @@ static int wan_eth_zones[]  = EWAN_POWER_ZONES;
    zone    : zone number
    on      : 1 = Power ON. 0 = Power OFF
 */
-int manual_zone_power_control(int devAddr, int zone, int on);
 int manual_zone_power_control(int devAddr, int zone, int on)
 {
-    BPCM_PWR_ZONE_N_CONTROL ctrl;
-    BPCM_PWR_ZONE_N_STATUS sts;
+    BPCM_PWR_ZONE_N_CONTROL reg;
     int status = 0;
 
-    status = ReadBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), &ctrl.Reg32);
-    status += ReadBPCMRegister(devAddr, BPCMZoneStsRegOffset(zone), &sts.Reg32);
+    status = ReadBPCMRegister(devAddr, BPCMRegOffset(zones[zone].control), &reg.Reg32);
     if (status == kPMC_NO_ERROR) {
-       if (on && sts.Bits.pwr_on_state == 0) {
+       if (on && reg.Bits.pwr_on_state == 0) {
           /* Requesting to power ON */
-          ctrl.Bits.pwr_dn_req = 0;
-          ctrl.Bits.pwr_up_req = 1;
-          ctrl.Bits.dpg_ctl_en = 1;
-          ctrl.Bits.mem_pwr_ctl_en = 1;
-          ctrl.Bits.manual_ctl = 0;
-          ctrl.Bits.manual_clk_en = 0;
-          ctrl.Bits.manual_reset_ctl = 0;
-          ctrl.Bits.manual_mem_pwr = 0;
-          ctrl.Bits.manual_iso_ctl = 0;
-          status = WriteBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), ctrl.Reg32);
+          reg.Bits.pwr_dn_req = 0;
+          reg.Bits.pwr_up_req = 1;
+          reg.Bits.dpg_ctl_en = 1;
+          reg.Bits.mem_pwr_ctl_en = 1;
+          reg.Bits.manual_ctl = 0;
+          reg.Bits.manual_clk_en = 0;
+          reg.Bits.manual_reset_ctl = 0;
+          reg.Bits.manual_mem_pwr = 0;
+          reg.Bits.manual_iso_ctl = 0;
+          status = WriteBPCMRegister(devAddr, BPCMRegOffset(zones[zone].control), reg.Reg32);
        }
-       else if(!on && sts.Bits.pwr_off_state == 0) {
+       else if(!on && reg.Bits.pwr_off_state == 0) {
           /* Requesting to power OFF */
-          ctrl.Bits.pwr_dn_req = 1;
-          ctrl.Bits.pwr_up_req = 0;
-          ctrl.Bits.manual_ctl = 1;
-          ctrl.Bits.manual_clk_en = 0;
-          ctrl.Bits.manual_reset_ctl = 1;
-          ctrl.Bits.manual_mem_pwr = 0;
-          ctrl.Bits.manual_iso_ctl = 1;
-          status = WriteBPCMRegister(devAddr, BPCMZoneCtrlRegOffset(zone), ctrl.Reg32);
+          reg.Bits.pwr_dn_req = 1;
+          reg.Bits.pwr_up_req = 0;
+          reg.Bits.manual_ctl = 1;
+          reg.Bits.manual_clk_en = 0;
+          reg.Bits.manual_reset_ctl = 1;
+          reg.Bits.manual_mem_pwr = 0;
+          reg.Bits.manual_iso_ctl = 1;
+          status = WriteBPCMRegister(devAddr, BPCMRegOffset(zones[zone].control), reg.Reg32);
        }
     }
 
@@ -153,7 +116,7 @@ int pmc_wan_interface_power_control(WAN_INTF interface, int ctrl)
       zones = wan_eth_zones;
       break;
    default:
-      break;
+      status = -1;
    }
 
    for (i = 0; zones && zones[i] != -1; i++){
@@ -162,131 +125,23 @@ int pmc_wan_interface_power_control(WAN_INTF interface, int ctrl)
 
    return status;
 }
-#endif
-EXPORT_SYMBOL(pmc_wan_interface_power_control);
-
-#if defined(CONFIG_BCM963158)
-static int is_xpon_intf_exist(void)
-{
-    int ret = 0;
-    struct device_node *np = of_find_compatible_node(NULL, NULL, "brcm,pon-drv");
-
-    if (np && of_device_is_available(np)) {
-        of_node_put(np);
-        ret = 1;
-    }
-
-    return ret;
-}
-
-static int is_ae_intf_exist(void)
-{
-    int ret = 0;
-    struct device_node *np = of_find_compatible_node(NULL, NULL, "brcm,enet");
-    struct device_node *child, *port;
-
-    if (!np) return ret;
-
-    for_each_available_child_of_node(np, child)
-    {
-        for_each_available_child_of_node(child, port)
-        {
-            const unsigned int *port_reg;
-            unsigned int port_index = -1;
-            port_reg = of_get_property(port, "reg", NULL);
-            
-            if (port_reg)
-            {
-                port_index = be32_to_cpup(port_reg);
-                if (port_index == 4)
-                    ret=1;
-            }
-            
-        };
-    };
-    of_node_put(np);
-
-    return ret;
-}
-
-static int is_dsl_intf_exist(void)
-{
-    int ret = 0;
-    struct device_node *np = of_find_compatible_node(NULL, NULL, "brcm,dsl");
-
-    if (np) {
-        if (of_device_is_available(np)) {
-            ret = 1;
-        } else {  //check for the next dsl line
-            np = of_find_compatible_node(np, NULL, "brcm,dsl");
-            if(np && of_device_is_available(np)) {
-                ret =1;
-            }
-        }
-    }
-
-    if (np)
-        of_node_put(np);
-
-    return ret;
-}
-
-static int is_xport_intf_exist(void)
-{
-    int ret = 0;
-    struct device_node *np = of_find_compatible_node(NULL, NULL, "brcm,enet");
-    struct device_node *child, *port;
-
-    if (!np) return ret;
-
-    for_each_available_child_of_node(np, child)
-    {
-        for_each_available_child_of_node(child, port)
-        {
-            const unsigned int *port_reg;
-            unsigned int port_index = -1;
-            port_reg = of_get_property(port, "reg", NULL);
-            
-            if (port_reg)
-            {
-                port_index = be32_to_cpup(port_reg);
-                if ((port_index == 4) || (port_index == 5))
-                    ret=1;
-            }
-            
-        };
-    };
-    of_node_put(np);
-
-    return ret;
-}
-
-#endif
-
-static int pmc_wan_initialized = 0;
 
 int pmc_wan_init(void)
 {
     int status = 0;
-
-#if defined(CONFIG_BCM96858) || defined(_BCM96858_)
+#if defined (CONFIG_BCM96858) || defined(_BCM96858_)
     BPCM_SR_CONTROL sreset;
 #endif
-
-    if (pmc_wan_initialized)
-        return 0;
 
     // In 63158, WAN block is alreday powered ON in CFE to configure
     // VREG. Powering it again would reset the VREG settings.
 #if !(defined(CONFIG_BCM963158) || defined(_BCM963158_))
     // To avoid glitch due to warm reboot, powerdown the block first.
     status  = PowerOffDevice(PMB_ADDR_WAN, 0);
-#if !defined(CONFIG_BCM96846) && !defined(_BCM96846_) && !defined(CONFIG_BCM96856) && !defined(_BCM96856_)
     status += PowerOnDevice(PMB_ADDR_WAN);
 #endif
-#endif
 
-#if defined(CONFIG_BCM96858) || defined(_BCM96858_)
+#if defined (CONFIG_BCM96858) || defined(_BCM96858_)
     ubus_register_port(UCB_NODE_ID_SLV_WAN);
 
     // take pins out of reset
@@ -312,54 +167,33 @@ int pmc_wan_init(void)
     status += WriteBPCMRegister(PMB_ADDR_WAN, BPCMRegOffset(sr_control), sreset.Reg32);
 #endif
 
-#if defined(CONFIG_BCM963158)
+#ifdef CONFIG_BP_PHYS_INTF
     /* Power ON interfaces that this platform is configured with.
        Otherwise turn OFF the interfaces to save power */
-    if (is_xpon_intf_exist())
+    if (BpGetPhyIntfNumByType(BP_INTF_TYPE_xPON)) {
         status += pmc_wan_interface_power_control(WAN_INTF_XPON, 1);
-    else
-        status += pmc_wan_interface_power_control(WAN_INTF_XPON, 0);
-
-    if (is_ae_intf_exist())
         status += pmc_wan_interface_power_control(WAN_INTF_AETH, 1);
-    else
+    } else {
+        status += pmc_wan_interface_power_control(WAN_INTF_XPON, 0);
         status += pmc_wan_interface_power_control(WAN_INTF_AETH, 0);
+    }
 
-    if (is_dsl_intf_exist())
+    if (BpGetPhyIntfNumByType(BP_INTF_TYPE_xDSL)) {
         status += pmc_wan_interface_power_control(WAN_INTF_XDSL, 1);
-    else
+    } else {
         status += pmc_wan_interface_power_control(WAN_INTF_XDSL, 0);
+    }
 
-    if (is_xport_intf_exist())
+    if (BpHasEthWanIntf()){
         status += pmc_wan_interface_power_control(WAN_INTF_ETH, 1);
-    else
+    } else {
         status += pmc_wan_interface_power_control(WAN_INTF_ETH, 0);
+    }
 #endif
-
-    pmc_wan_initialized = 1;
-
     return status;
 }
-EXPORT_SYMBOL(pmc_wan_init);
 
-int pmc_wan_uninit(void)
-{
-    pmc_wan_initialized = 0;
-
-    return PowerOffDevice(PMB_ADDR_WAN, 0);
-}
-EXPORT_SYMBOL(pmc_wan_uninit);
-
-static int pmc_wan_initcall(void)
-{
-#if defined(CONFIG_BCM96888) || defined(CONFIG_BCM968880) || defined(CONFIG_BCM96837)
-    return 0;
-#else
-    return pmc_wan_init();
-#endif
-}
-
-#if defined(CONFIG_BCM963158)
+#if defined (CONFIG_BCM963158)
 int pmc_wan_ae_reset(void)
 {
     BPCM_SR_CONTROL sreset;
@@ -389,7 +223,27 @@ int pmc_wan_ae_reset(void)
 
     return status;
 }
-EXPORT_SYMBOL(pmc_wan_ae_reset);
+
+int pmc_wan_power_up(void)
+{
+    return  PowerOnDevice(PMB_ADDR_WAN);
+}
 #endif
 
-arch_initcall(pmc_wan_initcall);
+int pmc_wan_power_down(void)
+{
+#if defined (CONFIG_BCM96858) || defined(_BCM96858_)
+    ubus_deregister_port(UCB_NODE_ID_SLV_WAN);
+#endif
+
+    return  PowerOffDevice(PMB_ADDR_WAN, 0);
+}
+EXPORT_SYMBOL(pmc_wan_init);
+EXPORT_SYMBOL(pmc_wan_power_down);
+EXPORT_SYMBOL(pmc_wan_interface_power_control);
+#if defined (CONFIG_BCM963158)
+EXPORT_SYMBOL(pmc_wan_ae_reset);
+EXPORT_SYMBOL(pmc_wan_power_up);
+#endif
+arch_initcall(pmc_wan_init);
+

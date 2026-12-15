@@ -37,10 +37,7 @@
  */
 #include "phy_drv_dsl_serdes.h"
 #include "phy_drv_merlin28.h"
-#include "serdes_access.h"
-#include "bcm_otp.h"
-#include "pmc/pmc_core_api.h"
-#include "memory_access.h"
+#include "bcm_chip_arch.h"
 
 static void dsl_merlin28_serdes_link_stats(phy_dev_t *phy_dev);
 static int dsl_merlin28_speed_set(phy_dev_t *phy_dev, phy_speed_t speed, phy_duplex_t duplex);
@@ -56,6 +53,21 @@ static int dsl_merlin28_light_detected(phy_dev_t *phy_dev)
     return 1;
 }
 
+static phy_serdes_t serdes_6756class_extsw =
+{
+    .phy_type = PHY_TYPE_6756CLASS_SERDES,
+    .bp_intf_type = BP_INTF_TYPE_SGMII,
+    .speed_caps = PHY_CAP_2500,
+    .inter_phy_types = INTER_PHY_TYPES_S1K2KR5R_M,
+    .link_stats = dsl_merlin28_serdes_link_stats,
+    .config_speed = PHY_SPEED_2500, /* If speed is not defined in DT, the speed here will be used */
+    .power_mode = SERDES_NO_POWER_SAVING,
+    .power_admin_on = 1,
+    .speed_set = dsl_merlin28_speed_set,
+    .power_set = merlin28_lane_power_op,
+    .cur_power_level = -1,
+};
+
 static phy_serdes_t serdes_6756class_core[] =
 {
     {
@@ -63,30 +75,30 @@ static phy_serdes_t serdes_6756class_core[] =
     }
 };
 
-static int merlin_core_power_op(phy_dev_t *phy_dev, int power_level);
-static phy_serdes_t serdes_6756class[1][2] =
+static phy_serdes_t serdes_6756class[2][2] =
 {
     {
         {
             .phy_type = PHY_TYPE_6756CLASS_SERDES,
-            .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_5000|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL|PHY_CAP_10_FULL,
-            .inter_phy_types = INTER_PHY_TYPES_S1K2KR5R_M|INTER_PHY_TYPE_2P5GBASE_X_M,
+            .bp_intf_type = BP_INTF_TYPE_SGMII,
+            .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_5000|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL,
+            .inter_phy_types = INTER_PHY_TYPES_S1K2KR5R_M,
             .link_stats = dsl_merlin28_serdes_link_stats,
             .config_speed = PHY_SPEED_AUTO,
             .power_mode = SERDES_BASIC_POWER_SAVING,
             .power_admin_on = 1,
             .speed_set = dsl_merlin28_speed_set,
-            .power_set = merlin_core_power_op,
+            .power_set = merlin28_lane_power_op,
             .cur_power_level = -1,
             .light_detected = dsl_merlin28_light_detected,
             .flag = LANE_STRUCTURE,
-            .silent_start_light_detected = dsl_serdes_sfp_silent_start_light_detected,
-            .laser_op = serdes_access_lane_enable,
+            //.lbe_op = dsl_merlin28_lbe_op,
         },
         {
             .phy_type = PHY_TYPE_6756CLASS_SERDES,
-            .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL|PHY_CAP_10_FULL,
-            .inter_phy_types = INTER_PHY_TYPES_S1K2K_M|INTER_PHY_TYPE_2P5GBASE_X_M,
+            .bp_intf_type = BP_INTF_TYPE_SGMII,
+            .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_2500|PHY_CAP_1000_FULL|PHY_CAP_100_FULL,
+            .inter_phy_types = INTER_PHY_TYPES_S1K2K_M,
             .link_stats = dsl_merlin28_serdes_link_stats,
             .config_speed = PHY_SPEED_AUTO,
             .power_mode = SERDES_BASIC_POWER_SAVING,
@@ -96,101 +108,49 @@ static phy_serdes_t serdes_6756class[1][2] =
             .light_detected = dsl_merlin28_light_detected,
             .cur_power_level = -1,
             .flag = LANE_STRUCTURE,
-            .silent_start_light_detected = dsl_serdes_sfp_silent_start_light_detected,
-            .laser_op = serdes_access_lane_enable,
+            //.lbe_op = dsl_merlin28_lbe_op,
         },
     },
+    #if 0
+    {
+        {
+            .phy_type = PHY_TYPE_6756CLASS_SERDES,
+            .bp_intf_type = BP_INTF_TYPE_SGMII,
+            .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_2500,
+            .inter_phy_types = INTER_PHY_TYPES_U2K_M,
+            .link_stats = dsl_merlin28_serdes_link_stats,
+            .config_speed = PHY_SPEED_AUTO,
+            .power_mode = SERDES_NO_POWER_SAVING,
+            .power_admin_on = 1,
+            .speed_set = dsl_merlin28_speed_set,
+            .power_set = merlin28_lane_power_op,
+            .cur_power_level = -1,
+            .light_detected = dsl_merlin28_light_detected,
+            //.lbe_op = dsl_merlin28_lbe_op,
+        },
+        {
+            .phy_type = PHY_TYPE_6756CLASS_SERDES,
+            .bp_intf_type = BP_INTF_TYPE_SGMII,
+            .speed_caps = PHY_CAP_AUTONEG|PHY_CAP_2500,
+            .inter_phy_types = INTER_PHY_TYPES_U2K_M,
+            .link_stats = dsl_merlin28_serdes_link_stats,
+            .config_speed = PHY_SPEED_AUTO,
+            .power_mode = SERDES_NO_POWER_SAVING,
+            .power_admin_on = 1,
+            .speed_set = dsl_merlin28_speed_set,
+            .power_set = merlin28_lane_power_op,
+            .cur_power_level = -1,
+            .light_detected = dsl_merlin28_light_detected,
+            //.lbe_op = dsl_merlin28_lbe_op,
+        },
+    }
+    #endif
 };
-
-static int merlin_core_power_op(phy_dev_t *phy_dev, int power_level)
-{
-    int ret;
-
-    ret = merlin28_lane_power_op(phy_dev, power_level);
-    if (power_level == SERDES_POWER_UP)
-        phy_serdes_polarity_config(phy_dev);
-
-    return ret;
-}
 
 static int total_lanes;
 int phy_drv_serdes6756_get_total_lanes(void)
 {
     return total_lanes;
-}
-
-static void __iomem *serdes_rescal;
-static void __iomem *serdes_base;
-
-#define RESCAL_RESISTOR_VALUE_S     (2)
-#define RESCAL_RESISTOR_VALUE_M     (0xf<<2)
-#define RESCAL_OVERRIDE             (3<<0)
-static int serdes_rescal_probe(dt_device_t *pdev)
-{
-    int ret;
-
-    serdes_rescal = dt_dev_remap(pdev, 0);
-    if (IS_ERR_OR_NULL(serdes_rescal))
-    {
-        ret = PTR_ERR(serdes_rescal);
-        serdes_rescal = NULL;
-        dev_err(&pdev->dev, "Missing eserdes_rescal entry\n");
-        goto Exit;
-    }
-
-    serdes_base = dt_dev_remap(pdev, 1);
-    if (IS_ERR_OR_NULL(serdes_base))
-    {
-        ret = PTR_ERR(serdes_base);
-        serdes_base = NULL;
-        dev_err(&pdev->dev, "Missing serdes_base  entry\n");
-        goto Exit;
-    }
-
-    dev_dbg(&pdev->dev, "serdes_rescal =0x%p\n", serdes_rescal);
-    dev_dbg(&pdev->dev, "serdes_base =0x%p\n", serdes_base);
-    dev_info(&pdev->dev, "registered\n");
-
-    return 0;
-
-Exit:
-    return ret;
-}
-
-static const struct of_device_id of_platform_table[] = {
-    { .compatible = "brcm,serdes-rescal" },
-    { /* end of list */ },
-};
-
-static struct platform_driver of_platform_driver = {
-    .driver = {
-        .name = "brcm-serdes-rescal",
-        .of_match_table = of_platform_table,
-    },
-    .probe = serdes_rescal_probe,
-};
-module_platform_driver(of_platform_driver);
-
-static void sgmiiResCal(phy_dev_t *phy_dev)
-{
-    static int init = 0;
-    volatile uint32_t *reg = (volatile uint32_t *)serdes_rescal;
-    uint32_t val, reg_val;
-
-    bcm_otp_is_rescal_enabled(&val);
-    if (val || init || !serdes_rescal)
-        return;
-    init = 1;
-
-    GetRCalSetting_1UM_VERT(&val);
-    val &= 0xf;
-    printk("Setting SGMII Calibration value to 0x%x\n", val);
-
-    reg_val = *reg;
-    reg_val &= ~RESCAL_RESISTOR_VALUE_M;
-    reg_val |= (val << RESCAL_RESISTOR_VALUE_S)|RESCAL_OVERRIDE;
-
-    *reg = reg_val;
 }
 
 phy_dev_t *phy_drv_serdes6756_get_phy_dev(int core_num, int lane_num)
@@ -200,24 +160,36 @@ phy_dev_t *phy_drv_serdes6756_get_phy_dev(int core_num, int lane_num)
     return phy_dev;
 }
 
-#define XIB_CONTROL         0x200
-#define XIB_CONTROL_RX_EN               (1<< 0)
-#define XIB_CONTROL_TX_EN               (1<< 1)
-#define XIB_CONTROL_LINK_DN_RST_EN      (1<< 4)
-
-void serdes_access_read_raw(uint32_t reg, uint32_t *val)
+static phy_drv_t phy_6756class_serdes_extsw;
+static void get_dt_config_speed(phy_dev_t *phy_dev)
 {
-    READ_32(serdes_base + reg, *val);
-}
+    uint32_t speed;
+    phy_serdes_t *phy_serdes = phy_dev->priv;
+    dt_handle_t handle = phy_serdes->handle;  // from dt_priv
 
-void serdes_access_write_raw(uint32_t reg, uint32_t val)
-{
-    WRITE_32(serdes_base + reg, val);
+    speed = dt_property_read_u32(handle, "config_speed");
+    if (speed == -1)
+        return;
+
+    switch(speed)
+    {
+        case 2500:
+            phy_serdes->config_speed = PHY_SPEED_2500;
+            break;
+        case 5000:
+            phy_serdes->config_speed = PHY_SPEED_5000;
+            break;
+        case 10000:
+            phy_serdes->config_speed = PHY_SPEED_5000;
+            break;
+    }
+    return;
 }
 
 static int phy_drv_serdes_6756class_init_lock(phy_dev_t *phy_dev)
 {
     phy_serdes_t *phy_serdes, *_phy_serdes;
+    volatile uint32_t *xib_control = (void *) (XIB_CONTROL);
     static int xib_inited = 0;
 
     mutex_lock(&serdes_mutex);
@@ -228,16 +200,28 @@ static int phy_drv_serdes_6756class_init_lock(phy_dev_t *phy_dev)
 
     if (xib_inited == 0)
     {
-        uint32_t val;
-        serdes_access_read_raw(XIB_CONTROL, &val);
-        val |= XIB_CONTROL_RX_EN | XIB_CONTROL_TX_EN | XIB_CONTROL_LINK_DN_RST_EN;
-        serdes_access_write_raw(XIB_CONTROL, val);
-        sgmiiResCal(phy_dev);
+        *xib_control |= XIB_CONTROL_RX_EN | XIB_CONTROL_TX_EN | XIB_CONTROL_LINK_DN_RST_EN;
         xib_inited = 1;
+    }
+
+    if (PhyIsPortConnectedToExternalSwitch(phy_dev))
+    {
+        phy_dev->phy_drv = &phy_6756class_serdes_extsw;
+        phy_serdes = phy_dev->priv = &serdes_6756class_extsw;
+        phy_serdes->priv = _phy_serdes->priv; /* copy core serdes structure pointer over */
+        phy_serdes->handle = _phy_serdes->handle;
+        /* Inter switch speed will use definition in the following priority
+            1. DT, 2. Init value in serdes_6756class_extsw  3. highest speed */
+        get_dt_config_speed(phy_dev);
+        if (phy_serdes->config_speed == PHY_SPEED_UNKNOWN)   
+            phy_serdes->config_speed = phy_serdes->highest_speed = 
+                phy_caps_to_max_speed(phy_serdes->speed_caps & (~PHY_CAP_AUTONEG));
+        phy_serdes->current_speed = phy_serdes->config_speed;
     }
 
     phy_dsl_serdes_init(phy_dev);
     merlin28_serdes_init(phy_dev);
+    phy_serdes->inited = 2;
     phy_dsl_serdes_post_init(phy_dev);
     phy_serdes->inited = 3;
 
@@ -249,41 +233,12 @@ static int phy_drv_serdes_6756class_init_lock(phy_dev_t *phy_dev)
     return 0;
 }
 
-static int dsl_merlin28_xfi_polarity_set(phy_dev_t *phy_dev, int inverse, int tx_dir)
-{
-    int ret;
-    uint16_t val;
-    int reg;
-
-    val = merlin28_pmi_read16(phy_dev->core_index, phy_dev->lane_index, 1, 0xd0e3);
-    val &= ~1;
-    val |= inverse? 1:0;
-    reg = tx_dir? 0xd0e3: 0xd0d3;
-    ret = merlin28_pmi_write16(phy_dev->core_index, phy_dev->lane_index, 1, reg, val, 0);
-    return ret;
-}
-
-static int dsl_merlin28_xfi_tx_polarity_set(phy_dev_t *phy_dev, int inverse)
-{
-    return dsl_merlin28_xfi_polarity_set(phy_dev, inverse, 1);
-}
-
-static int dsl_merlin28_xfi_rx_polarity_set(phy_dev_t *phy_dev, int inverse)
-{
-    return dsl_merlin28_xfi_polarity_set(phy_dev, inverse, 0);
-}
-
 static int dsl_merlin28_priv_fun(phy_dev_t *phy_dev, int op_code, va_list ap)
 {
     int reg;
     int val;
     uint32_t *valp;
     int ret = 0;
-
-    if ((op_code == PHY_OP_RD_MDIO ||
-            op_code == PHY_OP_WR_MDIO) && 
-            (ret = dsl_serdes_check_power(phy_dev)))
-        goto end;
 
     switch(op_code)
     {
@@ -297,13 +252,21 @@ static int dsl_merlin28_priv_fun(phy_dev_t *phy_dev, int op_code, va_list ap)
             val = va_arg(ap, int);
             ret = merlin28_pmi_write16(phy_dev->core_index, phy_dev->lane_index, reg >> 16, reg & 0xffff, (uint16_t)val, 0);
             break;
-        default:
-            ret = dsl_serdes_priv_fun(phy_dev, op_code, ap);
     }
-
-end:
     return ret;
 }
+
+static phy_drv_t phy_6756class_serdes_extsw =
+{
+    .phy_type = PHY_TYPE_6756CLASS_SERDES,
+    .read_status = phy_dsl_serdes_read_status_lock,
+    .power_get = phy_dsl_serdes_power_get,
+    .caps_get = dsl_serdes_caps_get,
+    .config_speed_get = dsl_serdes_speed_get_lock,
+    .priv_fun = dsl_merlin28_priv_fun,
+
+    .name = "5GToEXTSW",
+};
 
 static int _phy_dsl_serdes_dev_add_lock(phy_dev_t *phy_dev)
 {
@@ -333,17 +296,7 @@ static int _phy_dsl_serdes_dev_add_lock(phy_dev_t *phy_dev)
     phy_serdes->inited = 1;
 
     mutex_unlock(&serdes_mutex);
-    return rc;
-}
-
-int merlin_mptwo_wrapper_display_diag_data(phy_dev_t *phy_dev, uint32_t level);
-static int _phy_diag_lock(phy_dev_t *phy_dev, int level)
-{
-    int ret;
-    mutex_lock(&serdes_mutex);
-    ret = merlin_mptwo_wrapper_display_diag_data(phy_dev, level);
-    mutex_unlock(&serdes_mutex);
-    return ret;
+    return 0;
 }
 
 phy_drv_t phy_drv_serdes_6756class =
@@ -355,8 +308,7 @@ phy_drv_t phy_drv_serdes_6756class =
     .apd_set = dsl_serdes_apd_set_lock,
     .speed_set = dsl_serdes_cfg_speed_set_lock,
     .caps_get = dsl_serdes_caps_get,
-    .caps_set = dsl_serdes_caps_set_lock,
-    .config_speed_get = dsl_serdes_speed_get,
+    .config_speed_get = dsl_serdes_speed_get_lock,
     .priv_fun = dsl_merlin28_priv_fun,
     .power_set = phy_dsl_serdes_power_set_lock,
     .power_get = phy_dsl_serdes_power_get,
@@ -364,17 +316,6 @@ phy_drv_t phy_drv_serdes_6756class =
     .get_phy_name = dsl_serdes_get_phy_name,
     .dev_add = _phy_dsl_serdes_dev_add_lock,
     .dt_priv = phy_dsl_serdes_dt_priv,
-    .leds_init = dsl_phy_leds_init,	
-    .diag = _phy_diag_lock,
-    .c45_read = serdes_access_read,
-    .c45_write = serdes_access_write,
-    .c45_read_mask = serdes_access_read_mask,
-    .c45_write_mask = serdes_access_write_mask,
-    .configured_inter_phy_speed_type_set = dsl_serdes_cfg_speed_mode_set_lock,
-    .xfi_tx_polarity_inverse_set = dsl_merlin28_xfi_tx_polarity_set,
-    .xfi_rx_polarity_inverse_set = dsl_merlin28_xfi_rx_polarity_set,
-    .silent_start_get = phy_dev_sltstt_get,
-    .silent_start_set = phy_dev_sltstt_set_lock,
     .name = "5GAE",
 };
 

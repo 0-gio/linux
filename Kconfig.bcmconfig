@@ -1,7 +1,0 @@
-#IGNORE_BCM_KF_EXCEPTION
-menu "Broadcom Specific Configurations"
-if "$(BCM_KF)" = "y"
-source "bcmkernel/Kconfig.bcm_kf"
-source "bcmkernel/Kconfig.bcm"
-endif
-endmenu

@@ -33,13 +33,9 @@ written consent.
 #include <linux/netdevice.h>
 #include "br_private.h"
 typedef unsigned int (* mac_limit_rcv_hook_t)(struct net_device *dev);
-typedef unsigned int (* mac_limit_rcv_check_hook_t)(struct net_device *dev);
 typedef void (* mac_learning_notify_hook_t)(struct net_device *dev, int type);
 typedef void (* mac_learning_update_hook_t)(struct net_device *dev, int add);
 
-extern void bcm_mac_limit_enable(uint32_t enable);
-
 extern void bcm_mac_limit_learning_notify(struct net_bridge *br, const struct net_bridge_fdb_entry *fdb, int type);
 extern void bcm_mac_limit_learning_update(struct net_bridge_fdb_entry *fdb,struct net_bridge_port *source);
-
 #endif /* _BR_BCM_MAC_LIMIT_H */

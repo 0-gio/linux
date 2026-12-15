@@ -73,7 +73,7 @@ static void setup_ipi(void *ctx)
 	struct ipi_desc *desc = ctx;
 	bool is_secure = desc->flags & AVM_RTE_IPI_SECURE;
 
-	avm_gic_fiq_configure(desc->nr, cpu_possible_mask,
+	(void) avm_gic_fiq_configure(desc->nr, cpu_possible_mask,
 			  desc->prio, 1 /* EDGE rising */, !is_secure);
 }
 

@@ -1,23 +1,10 @@
 compatible = "brcm,bcm963xx-pcie";
 device_type = "pci";
-#if defined(PCIE_ECAM_ADDR)
-reg-names = "core-base", "ecam-base";
-reg = <PCIE_ADDR PCIE_SIZE>,
-      <PCIE_ECAM_ADDR PCIE_ECAM_SIZE>;
-#else
-reg-names = "core-base";
 reg = <PCIE_ADDR PCIE_SIZE>;
-#endif
 
 #address-cells = <3>;
 #size-cells = <2>;
-
-#if defined(PCIE_RANGE)
 ranges = <PCIE_RANGE>;
-#else
-/*       <flags(32b)> <pci_addr(64b)>   <cpu_addr> <size(64)>      */
-ranges = <0x02000000  0 PCIE_RANGE_ADDR CPU_RANGE_ADDR 0 PCIE_RANGE_SIZE>;
-#endif
 
 /* core error log interrupts */
 interrupt-names = "intr";
@@ -28,26 +15,13 @@ interrupt-map-mask = <0 0 0 0>;
 interrupt-map = <0 0 0 0 &gic GIC_SPI PCIE_SPI IRQ_TYPE_LEVEL_HIGH>;
 
 brcm,coreid = <PCIE_ID>;
-#if defined(PCIE_DOMAIN_ID)
-linux,pci-domain = <PCIE_DOMAIN_ID>;
-#else
-linux,pci-domain = <PCIE_ID>;
-#endif
-bus-range = <0 1>;
 
 status = "disabled";
 
 /* to let add multiple pcie without errors undefine pcie definitions */
 #undef PCIE_ID
-#undef PCIE_DOMAIN_ID
 #undef PCIE_SPI
 #undef PCIE_ADDR
 #undef PCIE_SIZE
-#undef PCIE_ECAM_ADDR
-#undef PCIE_ECAM_SIZE
 #undef PCIE_RANGE
-#undef PCIE_RANGE_ADDR
-#undef PCIE_RANGE_SIZE
-#undef CPU_RANGE_ADDR
-
 

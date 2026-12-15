@@ -217,13 +217,13 @@ typedef struct
     uint64_t    RXPFCP7     /*< Receive PFC Frame Priority 7*/
 #endif
     uint64_t    GRXSCHCRC;    /*< Receive SCH CRC Error*/
-    uint64_t    GRXBYT;   /*< Receive Byte Counter (48bit hw) */
+    uint64_t    GRXBYT;   /*< Receive Byte Counter*/
     uint64_t    GRXRPKT;  /*< Receive RUNT Frame Counter*/
     uint64_t    GRXUND;   /*< Receive Undersize Frame Counter*/
     uint64_t    GRXFRG;   /*< Receive Fragment Counter*/
-    uint64_t    GRXRBYT;  /*< Receive Runt Byte Counter (48bit hw) */
-    uint64_t    GRXLPI;   /*< RX EEE LPI Event Counter (32bit hw) */
-    uint64_t    GRXDLPI;  /*< RX EEE LPI Duration Counte (32bit hw) */
+    uint64_t    GRXRBYT;  /*< Receive Runt Byte Counter*/
+    uint32_t    GRXLPI;   /*< RX EEE LPI Event Counter*/
+    uint32_t    GRXDLPI;  /*< RX EEE LPI Duration Counte*/
     uint64_t    GRXPTLLFC;    /*< Receive Physical Type LLFC message counter*/
     uint64_t    GRXLTLLFC;   /*< Receive Logical Type LLFC message Counter*/
     uint64_t    GRXLLFCFCS;   /*< Receive Type LLFC message with CRC error Counter*/
@@ -276,9 +276,9 @@ typedef struct
     uint64_t    GTXPFCP7; /*< Transmit PFC Frame Priority 7*/
 #endif
     uint64_t    GTXNCL;   /*< Transmit Total Collision Counter*/
-    uint64_t    GTXBYT;   /*< Transmit Byte Counter (48bit hw)*/
-    uint64_t    GTXLPI;   /*< TX EEE LPI Event Counter (32bit hw) */
-    uint64_t    GTXDLPI;  /*< TX EEE LPI Duration Counter (32bit hw)*/
+    uint64_t    GTXBYT;   /*< Transmit Byte Counter*/
+    uint32_t    GTXLPI;   /*< TX EEE LPI Event Counter*/
+    uint32_t    GTXDLPI;  /*< TX EEE LPI Duration Counter*/
     uint64_t    GTXLTLLFC;    /*< Transmit Logical Type LLFC message counter*/
 }lport_tx_stats_s;
 

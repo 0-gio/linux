@@ -48,5 +48,7 @@ int mux_get_rx_index(enetx_port_t *sw, enetx_rx_info_t *rx_info, FkBuff_t *fkb, 
 /* mux callback which maps to tx_port->parent_sw->parent_port */
 int mux_get_tx_index(enetx_port_t *tx_port, pNBuff_t pNBuff, enetx_port_t **out_port);
 
+void mux_index_sw_free(enetx_port_t *sw);
+
 #endif
 

@@ -14,6 +14,11 @@ pincontroller-functions {
             function = <0>;
         };
 
+        rgmii_pins: rgmii_pinmux {
+            pins = <42 43 44 45 46 47 48 49 50 51 52 53>;
+            function = <1>;
+        };
+
         nand_data_pins: nand_data_pinmux {
             pins = <29 30 31 32 33 34 35 36>;
             function = <1>;
@@ -27,11 +32,6 @@ pincontroller-functions {
         emmc_ctrl_pins: emmc_ctrl_pinmux {
             pins = <40 41>;
             function = <1>;
-        };
-
-        a_hs_spim_ss_4_b_pin_54: a_hs_spim_ss_4_b_pinmux {
-            pins = <54>;
-            function = <0>;
         };
 
         a_hs_uart_cts_n_pin_44: a_hs_uart_cts_n_pinmux {
@@ -94,16 +94,6 @@ pincontroller-functions {
             function = <0>;
         };
 
-        a_mdc_pin_54: a_mdc_pinmux {
-            pins = <54>;
-            function = <1>;
-        };
-
-        a_mdio_pin_55: a_mdio_pinmux {
-            pins = <55>;
-            function = <1>;
-        };
-
         a_ntr_in_pin_14: a_ntr_in_pinmux {
             pins = <14>;
             function = <1>;
@@ -112,11 +102,6 @@ pincontroller-functions {
         a_ntr_out_pin_15: a_ntr_out_pinmux {
             pins = <15>;
             function = <1>;
-        };
-
-        a_one_sec_pls_pin_72: a_one_sec_pls_pinmux {
-            pins = <72>;
-            function = <2>;
         };
 
         a_per_led_00_pin_0: a_per_led_00_pinmux {
@@ -311,6 +296,16 @@ pincontroller-functions {
             crossbar-output = <31>;
         };
 
+        a_rgmii_mdc_pin_54: a_rgmii_mdc_pinmux {
+            pins = <54>;
+            function = <1>;
+        };
+
+        a_rgmii_mdio_pin_55: a_rgmii_mdio_pinmux {
+            pins = <55>;
+            function = <1>;
+        };
+
         a_uart3_sdin_pin_20: a_uart3_sdin_pinmux {
             pins = <20>;
             function = <5>;
@@ -324,31 +319,6 @@ pincontroller-functions {
         a_vreg_sync_pin_19: a_vreg_sync_pinmux {
             pins = <19>;
             function = <1>;
-        };
-
-        a_wan_nco_10m_clk_pin_71: a_wan_nco_10m_clk_pinmux {
-            pins = <71>;
-            function = <0>;
-        };
-
-        a_wan_nco_1pps_sig_pin_72: a_wan_nco_1pps_sig_pinmux {
-            pins = <72>;
-            function = <1>;
-        };
-
-        a_wan_nco_8k_clk_pin_71: a_wan_nco_8k_clk_pinmux {
-            pins = <71>;
-            function = <2>;
-        };
-
-        a_wan_nco_prog_clk_pin_71: a_wan_nco_prog_clk_pinmux {
-            pins = <71>;
-            function = <1>;
-        };
-
-        b_hs_spim_ss_4_b_pin_0: b_hs_spim_ss_4_b_pinmux {
-            pins = <0>;
-            function = <3>;
         };
 
         b_hs_uart_cts_n_pin_10: b_hs_uart_cts_n_pinmux {
@@ -411,16 +381,6 @@ pincontroller-functions {
             function = <3>;
         };
 
-        b_mdc_pin_0: b_mdc_pinmux {
-            pins = <0>;
-            function = <1>;
-        };
-
-        b_mdio_pin_3: b_mdio_pinmux {
-            pins = <3>;
-            function = <1>;
-        };
-
         b_ntr_in_pin_7: b_ntr_in_pinmux {
             pins = <7>;
             function = <3>;
@@ -429,11 +389,6 @@ pincontroller-functions {
         b_ntr_out_pin_6: b_ntr_out_pinmux {
             pins = <6>;
             function = <3>;
-        };
-
-        b_one_sec_pls_pin_76: b_one_sec_pls_pinmux {
-            pins = <76>;
-            function = <0>;
         };
 
         b_per_led_00_pin_26: b_per_led_00_pinmux {
@@ -628,6 +583,16 @@ pincontroller-functions {
             crossbar-output = <31>;
         };
 
+        b_rgmii_mdc_pin_0: b_rgmii_mdc_pinmux {
+            pins = <0>;
+            function = <1>;
+        };
+
+        b_rgmii_mdio_pin_3: b_rgmii_mdio_pinmux {
+            pins = <3>;
+            function = <1>;
+        };
+
         b_uart3_sdin_pin_19: b_uart3_sdin_pinmux {
             pins = <19>;
             function = <3>;
@@ -643,43 +608,6 @@ pincontroller-functions {
             function = <0>;
         };
 
-        b_wan_nco_10m_clk_pin_73: b_wan_nco_10m_clk_pinmux {
-            pins = <73>;
-            function = <0>;
-        };
-
-        b_wan_nco_1pps_sig_pin_76: b_wan_nco_1pps_sig_pinmux {
-            pins = <76>;
-            function = <2>;
-        };
-
-        b_wan_nco_8k_clk_pin_73: b_wan_nco_8k_clk_pinmux {
-            pins = <73>;
-            function = <1>;
-        };
-
-        b_wan_nco_prog_clk_pin_73: b_wan_nco_prog_clk_pinmux {
-            pins = <73>;
-            function = <2>;
-        };
-
-        c_ntr_in_pin_71: c_ntr_in_pinmux {
-            pins = <71>;
-            function = <3>;
-        };
-
-        c_per_led_00_pin_40: c_per_led_00_pinmux {
-            pins = <40>;
-            function = <3>;
-            crossbar-output = <0>;
-        };
-
-        c_per_led_01_pin_41: c_per_led_01_pinmux {
-            pins = <41>;
-            function = <3>;
-            crossbar-output = <1>;
-        };
-
         c_per_led_28_pin_46: c_per_led_28_pinmux {
             pins = <46>;
             function = <3>;
@@ -692,21 +620,6 @@ pincontroller-functions {
             crossbar-output = <29>;
         };
 
-        c_wan_nco_10m_clk_pin_76: c_wan_nco_10m_clk_pinmux {
-            pins = <76>;
-            function = <3>;
-        };
-
-        c_wan_nco_8k_clk_pin_76: c_wan_nco_8k_clk_pinmux {
-            pins = <76>;
-            function = <6>;
-        };
-
-        c_wan_nco_prog_clk_pin_76: c_wan_nco_prog_clk_pinmux {
-            pins = <76>;
-            function = <5>;
-        };
-
         ddr_uart_rx_pin_22: ddr_uart_rx_pinmux {
             pins = <22>;
             function = <1>;
@@ -715,21 +628,6 @@ pincontroller-functions {
         ddr_uart_tx_pin_21: ddr_uart_tx_pinmux {
             pins = <21>;
             function = <1>;
-        };
-
-        d_ntr_in_pin_72: d_ntr_in_pinmux {
-            pins = <72>;
-            function = <3>;
-        };
-
-        early_txen_pin_76: early_txen_pinmux {
-            pins = <76>;
-            function = <1>;
-        };
-
-        e_ntr_in_pin_73: e_ntr_in_pinmux {
-            pins = <73>;
-            function = <3>;
         };
 
         hs_spim_ss_0_b_pin_24: hs_spim_ss_0_b_pinmux {
@@ -749,6 +647,11 @@ pincontroller-functions {
 
         hs_spim_ss_3_b_pin_53: hs_spim_ss_3_b_pinmux {
             pins = <53>;
+            function = <0>;
+        };
+
+        hs_spim_ss_4_b_pin_54: hs_spim_ss_4_b_pinmux {
+            pins = <54>;
             function = <0>;
         };
 
@@ -775,16 +678,6 @@ pincontroller-functions {
         i2c1_sdata_pin_15: i2c1_sdata_pinmux {
             pins = <15>;
             function = <0>;
-        };
-
-        i2c2_sclk_pin_78: i2c2_sclk_pinmux {
-            pins = <78>;
-            function = <1>;
-        };
-
-        i2c2_sdata_pin_79: i2c2_sdata_pinmux {
-            pins = <79>;
-            function = <1>;
         };
 
         nand_wp_b_pin_25: nand_wp_b_pinmux {
@@ -852,48 +745,38 @@ pincontroller-functions {
             function = <0>;
         };
 
-        pon_lbe_n_pin_74: pon_lbe_n_pinmux {
-            pins = <74>;
-            function = <1>;
-        };
-
-        pon_lbe_p_pin_77: pon_lbe_p_pinmux {
-            pins = <77>;
-            function = <1>;
-        };
-
-        pon_mod_abs_pin_72: pon_mod_abs_pinmux {
-            pins = <72>;
-            function = <0>;
-        };
-
         reset_out_b_pin_62: reset_out_b_pinmux {
             pins = <62>;
             function = <0>;
         };
 
-        rogue_onu_in_pin_75: rogue_onu_in_pinmux {
-            pins = <75>;
-            function = <1>;
-        };
-
-        serdes_m_mod_abs_pin_5: serdes_m_mod_abs_pinmux {
-            pins = <5>;
+        serdes0_mod_abs_pin_3: serdes0_mod_abs_pinmux {
+            pins = <3>;
             function = <0>;
         };
 
-        serdes_m_rx_los_pin_2: serdes_m_rx_los_pinmux {
-            pins = <2>;
+        serdes0_rx_los_pin_0: serdes0_rx_los_pinmux {
+            pins = <0>;
             function = <0>;
         };
 
-        serdes_s_mod_abs_pin_4: serdes_s_mod_abs_pinmux {
+        serdes1_mod_abs_pin_4: serdes1_mod_abs_pinmux {
             pins = <4>;
             function = <0>;
         };
 
-        serdes_s_rx_los_pin_1: serdes_s_rx_los_pinmux {
+        serdes1_rx_los_pin_1: serdes1_rx_los_pinmux {
             pins = <1>;
+            function = <0>;
+        };
+
+        serdes2_mod_abs_pin_5: serdes2_mod_abs_pinmux {
+            pins = <5>;
+            function = <0>;
+        };
+
+        serdes2_rx_los_pin_2: serdes2_rx_los_pinmux {
+            pins = <2>;
             function = <0>;
         };
 
@@ -909,11 +792,6 @@ pincontroller-functions {
 
         ser_led_mask_pin_18: ser_led_mask_pinmux {
             pins = <18>;
-            function = <0>;
-        };
-
-        signal_detect_pin_74: signal_detect_pinmux {
-            pins = <74>;
             function = <0>;
         };
 
@@ -942,34 +820,34 @@ pincontroller-functions {
             function = <3>;
         };
 
-        tbus_clk_pin_45: tbus_clk_pinmux {
-            pins = <45>;
-            function = <9>;
+        tbus_clk_pin_58: tbus_clk_pinmux {
+            pins = <58>;
+            function = <3>;
         };
 
-        tbus_data_0_pin_9: tbus_data_0_pinmux {
-            pins = <9>;
-            function = <9>;
+        tbus_data_0_pin_61: tbus_data_0_pinmux {
+            pins = <61>;
+            function = <3>;
         };
 
-        tbus_data_1_pin_20: tbus_data_1_pinmux {
-            pins = <20>;
-            function = <9>;
+        tbus_data_1_pin_62: tbus_data_1_pinmux {
+            pins = <62>;
+            function = <3>;
         };
 
-        tbus_data_2_pin_0: tbus_data_2_pinmux {
-            pins = <0>;
-            function = <9>;
+        tbus_data_2_pin_63: tbus_data_2_pinmux {
+            pins = <63>;
+            function = <3>;
         };
 
-        tbus_data_3_pin_59: tbus_data_3_pinmux {
-            pins = <59>;
-            function = <9>;
+        tbus_data_3_pin_64: tbus_data_3_pinmux {
+            pins = <64>;
+            function = <3>;
         };
 
-        tbus_req_pin_52: tbus_req_pinmux {
-            pins = <52>;
-            function = <9>;
+        tbus_req_pin_60: tbus_req_pinmux {
+            pins = <60>;
+            function = <3>;
         };
 
         trng_char_clk_pin_40: trng_char_clk_pinmux {

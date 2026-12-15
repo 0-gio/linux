@@ -77,6 +77,4 @@ void bcm_timer_delete(bcm_timer_user_t *user_p);
 
 uint32_t bcm_timer_jiffies(void);
 
-int bcm_timer_hw_bind(void *hooks_p);
-
 #endif /* __BCM_TIMER_H_INCLUDED__ */

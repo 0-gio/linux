@@ -39,14 +39,9 @@ written consent.
  * or address.
  *
  */
-#include "bcm_rdp_arch.h"
-
-#if defined(RDP_ARCH_SIM)
-#elif defined(RDP_ARCH_BOARD)
+#ifndef RDP_SIM
 #include <linux/types.h>
-#else /* no RDP arch */
-#error "no arch defined"
-#endif /* RDP_ARCH_SIM */
+#endif
 
 #include "ru_config.h"
 

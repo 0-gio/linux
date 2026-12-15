@@ -34,6 +34,22 @@ written consent.
 
 #include <rdpa_api.h>
 
+#ifdef CONFIG_NET_SWITCHDEV
+
+inline int enetxapi_offload_should_mark(struct net_device *dev, FkBuff_t *fkb, uint32_t reason)
+{
+#if defined(CONFIG_ONU_TYPE_SFU) && defined(CONFIG_BCM_RUNNER_FLOODING)
+    /* The RUNNER firmware in PRV mode sends one copy of a flooded packet to the CPU with special reason
+     * unknown_da_flood. Packets with this reason should  be marked as offloaded t oLinux in order to avoid double
+     * flooding
+     */
+    return reason == rdpa_cpu_rx_reason_unknown_da_flood;
+#endif
+    return 0;
+}
+
+#endif /* CONFIG_NET_SWITCHDEV */
+
 #endif /* RUNNER */
 
 #endif /* _ENET_INLINE_RUNNER_H_ */

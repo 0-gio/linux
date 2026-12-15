@@ -334,8 +334,10 @@ static int cfp_alloc_udf(udfCtl_t *udfPatLst[], udfCtl_t *curUdfCtl)
                 curUdfDsc->udf.udf = udfPatDsc->udf.udf;
                 curUdfDsc->refCnt++;
             }
-            else if ((k = cfp_find_empty_udf(curUdfCtl)) >= 0)
-            {   /* Need to add a new UDF */
+            else
+            {
+                /* Need to add a new UDF */
+                k = cfp_find_empty_udf(curUdfCtl);
                 curUdfDsc = &curUdfCtl->udfDsc[k];
                 curUdfDsc->udf.udf = udfPatDsc->udf.udf;
                 curUdfDsc->refCnt = 1;
@@ -859,11 +861,6 @@ static int cfp_addition(cfpParm_t *cfpParm)
             tcIdx = cfp_index_op(0, cfpArg->priority, 0, CFP_IDX_OP_FIND_FIRST);
             if (tcIdx == -1) tcIdx = cfp_find_empty_tcam();
             tcIdx = cfp_index_op(tcIdx, cfpArg->priority, 0, CFP_IDX_OP_MOVE_DOWN);
-            if (tcIdx == -1)
-            {
-                cfpArg->rc = CFP_RC_NON_EXISTING_INDEX;
-                goto end;
-            }
             tcamCtl = &tcamCtls[tcIdx];
             cfpArg->index = tcamCtl->vidx;
             tcIdx = cfp_index_op(tcIdx, cfpArg->priority, 0, CFP_IDX_OP_MOVE_DOWN);
@@ -876,11 +873,6 @@ static int cfp_addition(cfpParm_t *cfpParm)
                 goto end;
             }
             tcIdx = cfp_index_op(tcIdx, cfpArg->priority, 0, CFP_IDX_OP_MOVE_DOWN);
-            if (tcIdx == -1)
-            {
-                cfpArg->rc = CFP_RC_NON_EXISTING_INDEX;
-                goto end;
-            }
             tcamCtl = &tcamCtls[tcIdx];
             break;
         default:

@@ -29,10 +29,11 @@ written consent.
 #ifndef _WFD_DEV_PRIV__H_
 #define _WFD_DEV_PRIV__H_
 
-#if !defined(XRDP_RGEN6) || defined(CONFIG_BCM96855) || defined(CONFIG_BCM963146)
-#define WFD_MAX_OBJECTS   3
+#if defined(CONFIG_BCM96846) || defined(CONFIG_BCM96878)
+#define WFD_MAX_OBJECTS   2
 #else
-#define WFD_MAX_OBJECTS 4
+/* Default supports 3 radios */
+#define WFD_MAX_OBJECTS   3
 #endif
 
 #define WIFI_MW_MAX_NUM_IF 16

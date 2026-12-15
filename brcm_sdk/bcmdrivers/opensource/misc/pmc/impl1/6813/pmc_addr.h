@@ -45,7 +45,7 @@ written consent.
 #define PMB_ADDR_CHIP_CLKRST	(1 | PMB_BUS_CHIP_CLKRST << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_CHIP_CLKRST	0
 
-#define PMB_BUS_PVTMON		0
+#define PMB_BUS_PVTMON		1
 #define PMB_ADDR_PVTMON		(3 | PMB_BUS_PVTMON << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_PVTMON	0
 
@@ -59,7 +59,7 @@ written consent.
 
 #define PMB_BUS_PCIE1		1
 #define PMB_ADDR_PCIE1		(6 | PMB_BUS_PCIE1 << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_PCIE1		1
+#define PMB_ZONES_PCIE1		4
 
 // referring to PCIEG3
 #define PMB_BUS_PCIE3		1
@@ -72,11 +72,7 @@ written consent.
 
 #define PMB_BUS_XRDP		1
 #define PMB_ADDR_XRDP		(9 | PMB_BUS_XRDP << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_XRDP		3
-
-#define PMB_BUS_WAN			1
-#define PMB_ADDR_WAN		(10 | PMB_BUS_WAN << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_WAN		7
+#define PMB_ZONES_XRDP		1
 
 #define PMB_BUS_PCIE2		1
 #define PMB_ADDR_PCIE2		(11 | PMB_BUS_PCIE2 << PMB_BUS_ID_SHIFT)
@@ -88,71 +84,71 @@ written consent.
 
 #define PMB_BUS_ETH		1
 #define PMB_ADDR_ETH		(13 | PMB_BUS_ETH << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_ETH		4
+#define PMB_ZONES_ETH		1
 
 #define PMB_BUS_MPM		1
 #define PMB_ADDR_MPM		(14 | PMB_BUS_MPM << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MPM		1
 
-#define PMB_BUS_RDPPLL		0
-#define PMB_ADDR_RDPPLL		(15 | PMB_BUS_RDPPLL << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_RDPPLL	0
-
-#define PMB_BUS_XPHYPLL		0
-#define PMB_ADDR_XPHYPLL	(16 | PMB_BUS_XPHYPLL << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_XPHYPLL	0
+#define PMB_BUS_XRDPPLL		0
+#define PMB_ADDR_XRDPPLL	(15 | PMB_BUS_XRDPPLL << PMB_BUS_ID_SHIFT)
+#define PMB_ZONES_XRDPPLL	0
 
 #define PMB_BUS_PERIPH_ARS	0
-#define PMB_ADDR_PERIPH_ARS	(17 | PMB_BUS_PERIPH_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_PERIPH_ARS	(16 | PMB_BUS_PERIPH_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_PERIPH_ARS	0
 
 #define PMB_BUS_PCIE0_UBUS_ARS	0
-#define PMB_ADDR_PCIE0_UBUS_ARS	(18 | PMB_BUS_PCIE0_UBUS_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_PCIE0_UBUS_ARS	(17 | PMB_BUS_PCIE0_UBUS_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_PCIE0_UBUS_ARS 0
 
 #define PMB_BUS_USB30_2X_ARS	0
-#define PMB_ADDR_USB30_2X_ARS	(19 | PMB_BUS_USB30_2X_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_USB30_2X_ARS	(18 | PMB_BUS_USB30_2X_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_USB30_2X_ARS	0
 
 #define PMB_BUS_SYS_ARS		0
-#define PMB_ADDR_SYS_ARS	(20 | PMB_BUS_SYS_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_SYS_ARS	(19 | PMB_BUS_SYS_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_SYS_ARS	0
 
 #define PMB_BUS_CRYPTO2_ARS	1
-#define PMB_ADDR_CRYPTO2_ARS	(21 | PMB_BUS_CRYPTO2_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_CRYPTO2_ARS	(20 | PMB_BUS_CRYPTO2_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_CRYPTO2_ARS	0
 
 #define PMB_BUS_XRDP_ARS	1
-#define PMB_ADDR_XRDP_ARS	(22 | PMB_BUS_XRDP_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_XRDP_ARS	(21 | PMB_BUS_XRDP_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_XRDP_ARS	0
 
 #define PMB_BUS_MPM_ARS		1
-#define PMB_ADDR_MPM_ARS	(23 | PMB_BUS_MPM_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_MPM_ARS	(22 | PMB_BUS_MPM_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MPM_ARS	0
 
 #define PMB_BUS_MEMC_ARS	1
-#define PMB_ADDR_MEMC_ARS	(24 | PMB_BUS_MEMC_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_MEMC_ARS	(23 | PMB_BUS_MEMC_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MEMC_ARS	0
 
 #define PMB_BUS_ETH_ARS		1
-#define PMB_ADDR_ETH_ARS	(25 | PMB_BUS_ETH_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_ETH_ARS	(24 | PMB_BUS_ETH_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_ETH_ARS	0
 
 #define PMB_BUS_PCIE1_UBUS_ARS	1
-#define PMB_ADDR_PCIE1_UBUS_ARS	(26 | PMB_BUS_PCIE1_UBUS_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_PCIE1_UBUS_ARS	(25 | PMB_BUS_PCIE1_UBUS_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_PCIE1_UBUS_ARS	0
 
-#define PMB_BUS_WAN_ARS	1
-#define PMB_ADDR_WAN_ARS	(27 | PMB_BUS_PCIE3_ARS << PMB_BUS_ID_SHIFT)
-#define PMB_ZONES_WAN_ARS	0
+#define PMB_BUS_PCIE3_ARS	1
+#define PMB_ADDR_PCIE3_ARS	(26 | PMB_BUS_PCIE3_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ZONES_PCIE3_ARS	0
 
 #define PMB_BUS_MERLIN0_UBUS_ARS	1
-#define PMB_ADDR_MERLIN0_UBUS_ARS	(28 | PMB_BUS_MERLIN0_UBUS_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_MERLIN0_UBUS_ARS	(27 | PMB_BUS_MERLIN0_UBUS_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MERLIN0_UBUS_ARS	0
 
 #define PMB_BUS_MERLIN1_UBUS_ARS	1
-#define PMB_ADDR_MERLIN1_UBUS_ARS	(29 | PMB_BUS_MERLIN1_UBUS_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ADDR_MERLIN1_UBUS_ARS	(28 | PMB_BUS_MERLIN1_UBUS_ARS << PMB_BUS_ID_SHIFT)
 #define PMB_ZONES_MERLIN1_UBUS_ARS	0
+
+#define PMB_BUS_MERLIN2_UBUS_ARS	1
+#define PMB_ADDR_MERLIN2_UBUS_ARS	(29 | PMB_BUS_MERLIN2_UBUS_ARS << PMB_BUS_ID_SHIFT)
+#define PMB_ZONES_MERLIN2_UBUS_ARS	0
 
 #define PMB_BUS_ORION_PLL	1
 #define PMB_ADDR_ORION_PLL	(32 | PMB_BUS_ORION_PLL << PMB_BUS_ID_SHIFT)
@@ -208,13 +204,11 @@ static const struct bpcm_device bpcm_devs[] = {
         { "pcie3",             PMB_ADDR_PCIE3,             PMB_ZONES_PCIE3             },
         { "memc",              PMB_ADDR_MEMC,              PMB_ZONES_MEMC              },
         { "xrdp",              PMB_ADDR_XRDP,              PMB_ZONES_XRDP,             },
-        { "wan",               PMB_ADDR_WAN,               PMB_ZONES_WAN,              },
         { "pcie2",             PMB_ADDR_PCIE2,             PMB_ZONES_PCIE2             },
         { "pcie0",             PMB_ADDR_PCIE0,             PMB_ZONES_PCIE0             },
         { "eth",               PMB_ADDR_ETH,               PMB_ZONES_ETH               },
         { "mpm",               PMB_ADDR_MPM,               PMB_ZONES_MPM               },
-        { "xrdp_pll",          PMB_ADDR_RDPPLL,            PMB_ZONES_RDPPLL            },
-        { "xphy_pll",          PMB_ADDR_XPHYPLL,           PMB_ZONES_XPHYPLL           },		
+        { "xrdp_pll",          PMB_ADDR_XRDPPLL,           PMB_ZONES_XRDPPLL           },
         { "biu_pll",           PMB_ADDR_BIU_PLL,           PMB_ZONES_BIU_PLL           },
         { "biu",               PMB_ADDR_BIU_BPCM,          PMB_ZONES_BIU_BPCM          },
         { "orion_cpu0",        PMB_ADDR_ORION_CPU0,        PMB_ZONES_ORION_CPU0        },

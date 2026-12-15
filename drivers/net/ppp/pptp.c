@@ -1,8 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *  Point-to-Point Tunneling Protocol for Linux
  *
  *	Authors: Dmitry Kozlov <xeb@mail.ru>
+ *
+ *	This program is free software; you can redistribute it and/or
+ *	modify it under the terms of the GNU General Public License
+ *	as published by the Free Software Foundation; either version
+ *	2 of the License, or (at your option) any later version.
+ *
  */
 
 #include <linux/string.h>
@@ -24,7 +29,6 @@
 #include <linux/in.h>
 #include <linux/ip.h>
 #include <linux/rcupdate.h>
-#include <linux/security.h>
 #include <linux/spinlock.h>
 
 #include <net/sock.h>
@@ -138,23 +142,6 @@ static void del_chan(struct pppox_sock *sock)
 	spin_unlock(&chan_lock);
 }
 
-static struct rtable *pptp_route_output(struct pppox_sock *po,
-					struct flowi4 *fl4)
-{
-	struct sock *sk = &po->sk;
-	struct net *net;
-
-	net = sock_net(sk);
-	flowi4_init_output(fl4, sk->sk_bound_dev_if, sk->sk_mark, 0,
-			   RT_SCOPE_UNIVERSE, IPPROTO_GRE, 0,
-			   po->proto.pptp.dst_addr.sin_addr.s_addr,
-			   po->proto.pptp.src_addr.sin_addr.s_addr,
-			   0, 0, sock_net_uid(net, sk));
-	security_sk_classify_flow(sk, flowi4_to_flowi_common(fl4));
-
-	return ip_route_output_flow(net, fl4, sk);
-}
-
 static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 {
 	struct sock *sk = (struct sock *) chan->private;
@@ -178,7 +165,11 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	if (sk_pppox(po)->sk_state & PPPOX_DEAD)
 		goto tx_error;
 
-	rt = pptp_route_output(po, &fl4);
+	rt = ip_route_output_ports(net, &fl4, NULL,
+				   opt->dst_addr.sin_addr.s_addr,
+				   opt->src_addr.sin_addr.s_addr,
+				   0, 0, IPPROTO_GRE,
+				   RT_TOS(0), 0);
 	if (IS_ERR(rt))
 		goto tx_error;
 
@@ -218,7 +209,7 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 
 #if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
 	/*always add ack, makes it simple to adjust ack in blog_emit */
-	if (opt->ack_sent == seq_recv && !blog_gre_tunnel_accelerated())
+	if ((opt->ack_sent == seq_recv) && !blog_gre_tunnel_accelerated())
 		header_len -= sizeof(hdr->ack);
 #else
 	if (opt->ack_sent == seq_recv)
@@ -235,26 +226,24 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 
 #if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
 	/* for accelerated case update the sequencenumber later */
-	if (blog_gre_tunnel_accelerated()) {
-		hdr->seq         = 0;
-		hdr->gre_hd.flags |= GRE_ACK;
-		hdr->ack = 0;
-	} else {
-		hdr->seq = htonl(++opt->seq_sent);
-		if (opt->ack_sent != seq_recv)	{
-			/* send ack with this message */
+        if (blog_gre_tunnel_accelerated())
+		{
+			hdr->seq         = 0;
 			hdr->gre_hd.flags |= GRE_ACK;
-			hdr->ack  = htonl(seq_recv);
-			opt->ack_sent = seq_recv;
+			hdr->ack = 0;
 		}
-	}
-#else
+		else{
+#endif
+
+
 	hdr->seq = htonl(++opt->seq_sent);
 	if (opt->ack_sent != seq_recv)	{
 		/* send ack with this message */
 		hdr->gre_hd.flags |= GRE_ACK;
 		hdr->ack  = htonl(seq_recv);
 		opt->ack_sent = seq_recv;
+	}
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
 	}
 #endif
 
@@ -285,7 +274,7 @@ static int pptp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	skb_dst_drop(skb);
 	skb_dst_set(skb, &rt->dst);
 
-	nf_reset_ct(skb);
+	nf_reset(skb);
 
 	skb->ip_summed = CHECKSUM_NONE;
 	ip_select_ident(net, skb, NULL);
@@ -325,8 +314,10 @@ static int pptp_rcv_core(struct sock *sk, struct sk_buff *skb)
 		header = (struct pptp_gre_header *)(skb->data);
 
 		/* ack in different place if S = 0 */
-		ack = GRE_IS_SEQ(header->gre_hd.flags) ? ntohl(header->ack) :
-							 ntohl(header->seq);
+		ack = GRE_IS_SEQ(header->gre_hd.flags) ? header->ack : header->seq;
+
+		ack = ntohl(ack);
+
 		if (ack > opt->ack_recv)
 			opt->ack_recv = ack;
 		/* also handle sequence number wrap-around  */
@@ -347,35 +338,30 @@ static int pptp_rcv_core(struct sock *sk, struct sk_buff *skb)
 		goto drop;
 
 	payload = skb->data + headersize;
-#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG)
+#if defined(CONFIG_BCM_KF_BLOG) && defined(CONFIG_BLOG) 
+#define	PPTP_RCV_SEQ_CHECK(seq_rx, label1, label2, label3) \
+	{ \
+		if (seq < (seq_rx) || WRAPPED(opt->seq_recv, seq)) { \
+			if ((payload[0] == PPP_ALLSTATIONS) && (payload[1] == PPP_UI) && \
+					(PPP_PROTOCOL(payload) == PPP_LCP) && \
+					((payload[4] == PPP_LCP_ECHOREQ) || (payload[4] == PPP_LCP_ECHOREP))) \
+				goto label1; \
+			else \
+				goto label2; \
+		} else { \
+			goto label3; \
+		} \
+	}
 
-	if (!blog_gre_tunnel_accelerated() || bcm_ppp_rcv_decomp_run(&po->chan)) {
+    if (!blog_gre_tunnel_accelerated() || bcm_ppp_rcv_decomp_run(&po->chan))
+    {   
 		/* check for expected sequence number */
-		if (seq < (opt->seq_recv + 1) || WRAPPED(opt->seq_recv, seq)) {
-			if (payload[0] == PPP_ALLSTATIONS && payload[1] == PPP_UI &&
-			    PPP_PROTOCOL(payload) == PPP_LCP &&
-			    (payload[4] == PPP_LCP_ECHOREQ || payload[4] == PPP_LCP_ECHOREP))
-				goto allow_packet;
-			else
-				goto drop;
-		} else {
-			goto allow_packet2;
-		}
-	} else {
-		/* blog_gre_tunnel_accelerated is true, so opt->seq_recv
-		 * and opt->ack_recv have been ++ by  pptp_rcv_check()
-		 */
-		/* check for expected sequence number */
-		if (seq < opt->seq_recv || WRAPPED(opt->seq_recv, seq)) {
-			if (payload[0] == PPP_ALLSTATIONS && payload[1] == PPP_UI &&
-			    PPP_PROTOCOL(payload) == PPP_LCP &&
-			    (payload[4] == PPP_LCP_ECHOREQ || payload[4] == PPP_LCP_ECHOREP))
-				goto allow_packet;
-			else
-				goto drop;
-		} else {
-			goto allow_packet;
-		}
+		PPTP_RCV_SEQ_CHECK(opt->seq_recv + 1, allow_packet, drop, allow_packet2);
+    }
+    else /* blog_gre_tunnel_accelerated is true, so opt->seq_recv and opt->ack_recv have been ++ by  pptp_rcv_check() */
+    {
+        /* check for expected sequence number */
+		PPTP_RCV_SEQ_CHECK(opt->seq_recv, allow_packet, drop, allow_packet);
 allow_packet2:
 #else
 	/* check for expected sequence number */
@@ -395,6 +381,11 @@ allow_packet:
 			if (skb->len < 3)
 				goto drop;
 			skb_pull(skb, 2);
+		}
+
+		if ((*skb->data) & 1) {
+			/* protocol is compressed */
+			*(u8 *)skb_push(skb, 1) = 0;
 		}
 
 		skb->ip_summed = CHECKSUM_NONE;
@@ -432,10 +423,10 @@ static int pptp_rcv(struct sk_buff *skb)
 		/* if invalid, discard this packet */
 		goto drop;
 
-	po = lookup_chan(ntohs(header->call_id), iph->saddr);
+	po = lookup_chan(htons(header->call_id), iph->saddr);
 	if (po) {
 		skb_dst_drop(skb);
-		nf_reset_ct(skb);
+		nf_reset(skb);
 		return sk_receive_skb(sk_pppox(po), skb, 0);
 	}
 drop:
@@ -517,7 +508,11 @@ static int pptp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	po->chan.private = sk;
 	po->chan.ops = &pptp_chan_ops;
 
-	rt = pptp_route_output(po, &fl4);
+	rt = ip_route_output_ports(sock_net(sk), &fl4, sk,
+				   opt->dst_addr.sin_addr.s_addr,
+				   opt->src_addr.sin_addr.s_addr,
+				   0, 0,
+				   IPPROTO_GRE, RT_CONN_FLAGS(sk), 0);
 	if (IS_ERR(rt)) {
 		error = -EHOSTUNREACH;
 		goto end;
@@ -690,6 +685,8 @@ static const struct proto_ops pptp_ops = {
 	.getname    = pptp_getname,
 	.listen     = sock_no_listen,
 	.shutdown   = sock_no_shutdown,
+	.setsockopt = sock_no_setsockopt,
+	.getsockopt = sock_no_getsockopt,
 	.sendmsg    = sock_no_sendmsg,
 	.recvmsg    = sock_no_recvmsg,
 	.mmap       = sock_no_mmap,

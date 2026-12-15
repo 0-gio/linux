@@ -46,8 +46,6 @@ typedef enum
     kLedGpon,
     kLedOpticalLink,
     kLedUSB,
-    kLedUSB1,
-    kLedUSB2,
     kLedSim,
     kLedSimITMS,
     kLedEpon,

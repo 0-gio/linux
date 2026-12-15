@@ -3,13 +3,6 @@
 
 #include <linux/version.h>
 
-struct cryptodev_result {
-	struct completion completion;
-	int err;
-};
-
-#include "cipherapi.h"
-
 struct cipher_data {
 	int init; /* 0 uninitialized */
 	int blocksize;
@@ -19,14 +12,19 @@ struct cipher_data {
 	int alignmask;
 	struct {
 		/* block ciphers */
-		cryptodev_crypto_blkcipher_t *s;
-		cryptodev_blkcipher_request_t *request;
+#if (LINUX_VERSION_CODE < KERNEL_VERSION(4,19,0))
+		struct crypto_ablkcipher *s;
+		struct ablkcipher_request *request;
+#else
+		struct crypto_skcipher *s;
+		struct skcipher_request *request;
+#endif
 
 		/* AEAD ciphers */
 		struct crypto_aead *as;
 		struct aead_request *arequest;
 
-		struct cryptodev_result result;
+		struct cryptodev_result *result;
 		uint8_t iv[EALG_MAX_BLOCK_LEN];
 	} async;
 };
@@ -89,7 +87,7 @@ struct hash_data {
 	int alignmask;
 	struct {
 		struct crypto_ahash *s;
-		struct cryptodev_result result;
+		struct cryptodev_result *result;
 		struct ahash_request *request;
 	} async;
 };
@@ -101,9 +99,6 @@ int cryptodev_hash_reset(struct hash_data *hdata);
 void cryptodev_hash_deinit(struct hash_data *hdata);
 int cryptodev_hash_init(struct hash_data *hdata, const char *alg_name,
 			int hmac_mode, void *mackey, size_t mackeylen);
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 29))
-int cryptodev_hash_copy(struct hash_data *dst, struct hash_data *src);
-#endif
 
 
 #endif

@@ -30,7 +30,6 @@
 #include <linux/io.h>
 #include <linux/leds.h>
 #include <linux/of_device.h>
-#include <linux/platform_device.h>
 #include <linux/of_gpio.h>
 #include <linux/of_address.h>
 #include <linux/module.h>
@@ -100,13 +99,8 @@ static struct platform_driver bcm_bca_vreg_sync_driver = {
 extern void bcm_set_vreg_sync(void);
 static int __init bcmbca_vreg_sync_drv_reg(void)
 {
-#if defined(CONFIG_BCM_PMC)
 	bcm_set_vreg_sync();
-#else
-	return 0;
-#endif
 	return platform_driver_register(&bcm_bca_vreg_sync_driver);
-	return 0;
 }
 
 subsys_initcall_sync(bcmbca_vreg_sync_drv_reg);

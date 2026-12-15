@@ -18,9 +18,7 @@ Optional properties:
                     will become the netdev name.
 
 - unit:             Used for ethswctl compatibility, default is 0 if not set (to be depricated).
-- switch-reset-gpio: if set, used to take switch out of reset before switch initialization
-- extswtag-use-pvid indicate external switch uses vlan tag to identify ports on external switch.
-- wan-use-8txq      For Archer based device, specify port will use 8 TxQs when configured as WAN (only one port is allowed).
+- switch-reset:     gpio, if set, used to take switch out of reset before switch initialization
 
 
 The ports container has the following properties
@@ -62,8 +60,8 @@ A user port has the following optional property:
 
 - error-sample: Create G999.1 error-sample netdev.
 
-- macsec-handle: phandle, specifies a reference to a node representing a 
-                 MACSEC firelight device connected to the port. 
+- oam-idx: Used for ethswctl compatibility (to be depricated).
+
 
 Port child nodes may also contain the following optional NON-standardised
 properties, described below:
@@ -73,7 +71,7 @@ properties, described below:
 
 - phy-mode:   string, operation mode of the PHY interface from phy_mii_type_t.
 
-- xport-index: index, for port with "XPORT" mac-type, identify which instance. 
+- xport-intf: index, for port with "XPORT" mac-type, identify which instance. 
 
 - shrink-ipg: string, indicates shrinking 4 byte IPG to accomodate Broadcom Tag.
 

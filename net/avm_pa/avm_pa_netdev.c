@@ -166,6 +166,7 @@ static int pa_notifier_event(struct notifier_block *notifier,
 	case NETDEV_UNREGISTER:
 		if (netif_is_bridge_master(dev))
 			avm_pa_dev_node_unregister(AVM_PA_DEVINFO(dev));
+		avm_pa_flush_sessions_for_egress_netdev(dev);
 		break;
 	}
 

@@ -24,10 +24,7 @@
 
 
 &mdio_sf2 {
-   /* Port PHY mapping:
-        port_imp -8#0- port_gphy <---> phy_gphy
-     */
-	phy_gphy {
+	phy_ge:8 {
 		status = "okay";
 	};
 };
@@ -37,29 +34,13 @@
 	pinctrl-0 = <&a_rgmii_mdc_pin_68 &a_rgmii_mdio_pin_69>; 
 
 	ports {
-		port_gphy {
-			phy-handle = <&phy_gphy>;
+		port0@0 {
+			phy-handle = <&phy_ge>;
 			status = "okay";
 		};
 	};
 };
 
-#if defined(CONFIG_BCM_PCIE_HCD) || defined (CONFIG_BCM_PCIE_HCD_MODULE)
 &pcie0 {
 	status = "disabled";
-};
-#endif
-
-&sdhci {
-	pinctrl-names="default";
-	pinctrl-0 = <&emmc_ctrl_pins>;
-	status = "okay";
-};
-
-&spinand {
-	status = "disabled";
-};
-
-&spinor {
-	status = "okay";
 };

@@ -61,9 +61,7 @@ typedef struct igmp_grp_entry
    int                num_tags;
    char               type;
    uintptr_t          flowhdl;
-#if defined(CC_MCAST_WHITELIST_SUPPORT)
-   bcm_mcast_whitelist_info_t whitelist_info;
-#endif
+   uintptr_t          whitelisthdl;
    uint32_t           info;
    int                lanppp;
    int                excludePort;

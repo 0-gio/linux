@@ -132,9 +132,6 @@ static int sotp_ioctl(struct inode *inode, struct file *flip, unsigned int comma
     switch (command) {
     case SOTP_IOCTL_GET:
         switch (ctrlParms.element) {
-        case SOTP_INFO:
-            ret = sotp_get_info( (SOTP_INFO_BLK*)bufp, ctrlParms.data_len, &ctrlParms.result );
-            break;
         case SOTP_MAP:
             ret = sotp_dump_map( &ctrlParms.result );
             break;
@@ -152,7 +149,6 @@ static int sotp_ioctl(struct inode *inode, struct file *flip, unsigned int comma
             break;
         case SOTP_KEYSLOT_READLOCK:
             ret = sotp_get_keyslot_readlock_status( ctrlParms.keyslot_section_num, &ctrlParms.result );
-            break;
 	case SOTP_ROLLBACK_LVL:
 	    ret = sotp_get_rollback_lvl( bufp, &ctrlParms.result );
             break;
@@ -161,7 +157,7 @@ static int sotp_ioctl(struct inode *inode, struct file *flip, unsigned int comma
         }
 
         /* Copy SOTP data */
-        ret = copy_to_user(ctrlParms.inout_data, bufp, ctrlParms.data_len);
+        copy_to_user(ctrlParms.inout_data, bufp, ctrlParms.data_len);
 
         break;
 
@@ -204,7 +200,7 @@ static int sotp_ioctl(struct inode *inode, struct file *flip, unsigned int comma
         break;
     }
 
-    ret = copy_to_user((void *)arg, (void *) &ctrlParms, sizeof(ctrlParms));
+    copy_to_user((void *)arg, (void *) &ctrlParms, sizeof(ctrlParms));
 
     return (ret);
 } 
@@ -266,6 +262,12 @@ static int bcmbca_sotp_probe(struct platform_device *pdev)
         dev_err(dev, "SOTP dev initialization failed. Not loading driver.\n");
         return ret;
      }
+
+    if(sotp->sotp_otp_prog_ctrl == 0xDEADBEEF && sotp->sotp_otp_ctrl_0 == 0xDEADBEEF)
+    {
+        dev_err(dev, "SOTP dev access not permitted. Not loading driver.\n");
+        return -EPERM;
+    }
 
     mdev = devm_kzalloc(dev, sizeof(*mdev), GFP_KERNEL);
     if (!mdev)

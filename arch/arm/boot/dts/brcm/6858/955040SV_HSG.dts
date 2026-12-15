@@ -10,7 +10,7 @@
     };
 
     wan_serdes {
-            status = "okay";
+            compatible = "brcm,pon-drv";
             trx = <&xfp_sfp>;
             pon-led = <&led8>;
             alarm-led = <&led5>;
@@ -59,62 +59,52 @@
                 status = "okay";
         };
 };
-    
-&serdes_lport {
-        lportsrds4:4 {
-                status = "okay";
-                phy-handle = <&lportphy1e>;
-        };
-
-        lportsrds5:5 {
-                status = "okay";
-                phy-handle = <&lportphy1c>;
-        };
-
-        lportsrds6:6 {
-                status = "okay";
-                phy-handle = <&lportphy1a>;
-        };
-
-        lportsrds7:7 {
-                status = "okay";
-                phy-handle = <&lportphy16>;
-        };
-};
 
 &switch0 {
         pinctrl-names = "default", "rgmii3";
         pinctrl-0 = <&lport_m_mdc_pin_98 &lport_m_mdio_pin_99 &rgmii3_pins>;
         pinctrl-1 = <&rgmii3_pins>;
 
+        /delete-node/ ports;
         ports {
-                port_hsgmii0 {
-                        status = "okay";
-                        phy-handle = <&lportsrds4>;
+                #address-cells = <1>;
+                #size-cells = <0>;
+
+                port0@0 {
+                        reg = <0>;
+                        mac-type = "LPORT";
+                        phy-handle = <&lportphy1e>;
+                        phy-mode = "hsgmii";
                 };
 
-                port_xfi_hsgmii1@hsgmii1 {
-                        status = "okay";
-                        phy-handle = <&lportsrds5>;
+                port1@1 {
+                        reg = <1>;
+                        mac-type = "LPORT";
+                        phy-handle = <&lportphy1c>;
+                        phy-mode = "hsgmii";
                 };
 
-                port_hsgmii2 {
-                        status = "okay";
-                        phy-handle = <&lportsrds6>;
+                port2@2 {
+                        reg = <2>;
+                        mac-type = "LPORT";
+                        phy-handle = <&lportphy1a>;
+                        phy-mode = "hsgmii";
                 };
 
-                port_hsgmii3 {
-                        status = "okay";
-                        phy-handle = <&lportsrds7>;
+                port3@3 {
+                        reg = <3>;
+                        mac-type = "LPORT";
+                        phy-handle = <&lportphy16>;
+                        phy-mode = "hsgmii";
                 };
 
-                port_rgmii1 {
-                        status = "okay";
+                port4@4 {
+                        reg = <4>;
+                        mac-type = "LPORT";
                         phy-handle = <&lportphy5>;
-                };
-
-                port_wan {
-                        status = "okay";
+                        phy-mode = "rgmii";
+                        mii-pinctrl-state = "rgmii3";
+                        tx-delay;
                 };
         };
 };
@@ -209,7 +199,7 @@
 &hsspi {
 	status = "okay";
 
-    voice@3 {
+    voice1 {
         pinctrl-0 = <&a_spim_ss3_b_pin_13>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -218,7 +208,7 @@
         reset-gpio = <&gpioc 21 GPIO_ACTIVE_LOW>;
     };
 
-    voice@4 {
+    voice2 {
         pinctrl-0 = <&a_spim_ss4_b_pin_12>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -227,7 +217,7 @@
         reset-gpio = <&gpioc 22 GPIO_ACTIVE_LOW>;
     };
 
-    voice@5 {
+    voice3 {
         pinctrl-0 = <&a_spim_ss5_b_pin_11>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -236,7 +226,7 @@
         reset-gpio = <&gpioc 20 GPIO_ACTIVE_LOW>;
     };
 
-    voice@1 {
+    voice4 {
         pinctrl-0 = <&spim_ss1_b_pin_106>;
         pinctrl-names = "default";
         compatible = "bcm-spi-voice";
@@ -245,7 +235,7 @@
         reset-gpio = <&gpioc 4 GPIO_ACTIVE_LOW>;
     };
 
-    voice@7 {
+    voice7 {
         pinctrl-0 = <&a_pcm_sdin_pin_0 &a_pcm_sdout_pin_1 &a_pcm_clk_pin_2 &a_pcm_fs_pin_3>;
         pinctrl-names = "default";
     };
@@ -253,8 +243,4 @@
 
 &pcie0 {
 	status = "okay";
-};
-
-&phy_wan_serdes {
-    status = "okay";
 };

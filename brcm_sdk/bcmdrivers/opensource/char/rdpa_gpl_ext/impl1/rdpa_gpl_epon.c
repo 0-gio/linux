@@ -33,9 +33,6 @@ bdmf_type_handle (*f_rdpa_epon_drv)(void);
 
 EXPORT_SYMBOL(f_rdpa_epon_drv);
 
-bdmf_type_handle rdpa_epon_drv(void);
-int rdpa_epon_get(bdmf_object_handle *epon_obj);
-
 /** Get epon type handle.
  *
  * This handle should be passed to bdmf_new_and_set() function in

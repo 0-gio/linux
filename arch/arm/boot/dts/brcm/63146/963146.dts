@@ -1,28 +1,28 @@
 #include "63146.dtsi"
 &switch0 {
 	ports {
-		port_gphy0 {
+		port0@0 {
 			status = "okay";
 		};
 
-		port_gphy1 {
+		port1@1 {
 			status = "okay";
 		};
 
-		port_gphy2 {
+		port2@2 {
 			status = "okay";
 		};
 
-		port_gphy3 {
+		port3@3 {
 			status = "okay";
 		};
 
-		port_gphy4 {
+		port4@4 {
 			status = "okay";
 		};
 
 /* FIXME
-		port_rgmii {
+		port5@5 {
 			status = "okay";
 		};
 */

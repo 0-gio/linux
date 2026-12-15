@@ -31,7 +31,7 @@ written consent.
 #define NETLINK_WLCT            24
 #define NETLINK_BRCM_MONITOR	25 /*send events to userspace monitor task(broadcom specific)*/
 #define NETLINK_BRCM_EPON       26
-#define NETLINK_NDI		27	/* network identifier driver */
+#define NETLINK_DPI		27	/* dpicore driver */
 #define NETLINK_DPI_QOS		28	/* DPI QoS */
 #define NETLINK_IGSC		29	/* for WIFI multicast igs sdb listing */
 #define NETLINK_BCM_MCAST	30	/* for multicast */

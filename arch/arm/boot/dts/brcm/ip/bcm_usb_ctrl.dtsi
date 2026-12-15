@@ -8,5 +8,3 @@ status = "disabled";
 /* xhci-enable; */ /* For boards with USB3 support */
 /* pwron-bias-pull-up; */ /* For boards with polarity high of pwrON */
 /* pwrflt-bias-pull-up; */ /* For boards with polarity high of pwrFLT */
-/* usbpwrctl-gpio = <gpio-controller gpio_num polarity>; *//* For boards with provided GPIO to turn off the
-                                                              USB power supply*/
