@@ -7,7 +7,7 @@
 #include <asm/page.h>
 #include <asm/system.h>
 #include <asm/cache.h>
-#include <asm-generic/uaccess-unaligned.h>
+#include <asm-generic/uaccess.h>
 
 #define VERIFY_READ 0
 #define VERIFY_WRITE 1
@@ -240,8 +240,5 @@ unsigned long copy_in_user(void __user *dst, const void __user *src, unsigned lo
 #define __copy_in_user copy_in_user
 #define __copy_to_user_inatomic __copy_to_user
 #define __copy_from_user_inatomic __copy_from_user
-
-struct pt_regs;
-int fixup_exception(struct pt_regs *regs);
 
 #endif /* __PARISC_UACCESS_H */

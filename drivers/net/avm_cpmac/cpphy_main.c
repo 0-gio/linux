@@ -64,7 +64,7 @@
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 static struct notifier_block reboot_notifier_block = {NULL, NULL, 0};
 
 #if defined(CONFIG_MIPS_UR8)
@@ -515,5 +515,5 @@ cpmac_err_t cpphy_main_register(cpphy_global_t *cpphy_global) {
 }
 EXPORT_SYMBOL(cpphy_main_register);
 
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 

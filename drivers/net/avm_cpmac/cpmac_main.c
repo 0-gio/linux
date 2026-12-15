@@ -66,7 +66,7 @@ dev_desc_t g_dev_array[AVM_CPMAC_MAX_PHYS];
 MODULE_AUTHOR("Maintainer: AVM GmbH");
 MODULE_DESCRIPTION("Ethernet driver for FRITZ!Box");
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -352,10 +352,10 @@ static int cpmac_main_dev_send(struct sk_buff *skb, struct net_device *p_dev) {
     if(ret == CPMAC_ERR_NO_BUFFER) {
         DEB_TRC("[%s] CPMAC_ERR_NO_BUFFER\n", __FUNCTION__);
         netif_stop_queue(p_dev);
-        drop = 1; /* Changed to fix TL6440 */
+        return NETDEV_TX_BUSY;
     }
     if(drop || (ret != CPMAC_ERR_NOERR)) {
-        DEB_INFO("[%s] drop, %u, %u\n", __FUNCTION__, drop, ret);
+        DEB_WARN("[%s] drop, %u, %u\n", __FUNCTION__, drop, ret);
         cpphy_if_tx_complete(cpmac_priv->cppi, skb, CPMAC_ERR_DROPPED);
     }
     return NETDEV_TX_OK;
@@ -558,7 +558,7 @@ void cpmac_main_dev_init(struct net_device *p_dev) {
     p_dev->flags |= cpmac_main_setup_configuration(&cpmac_priv->capabilities);
     netif_carrier_off(p_dev);
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -772,11 +772,11 @@ void cpmac_main_probe(void) {
     if(!cpmac_event_handle) {
         DEB_ERR("[%s] Could not register avm_event_source!\n", __FUNCTION__);
     }
-#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD) && !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185))
+#   if defined(CONFIG_IP_MULTICAST_FASTFORWARD) && !(defined(CONFIG_FUSIV_VX180))
     if(cpmac_mcfw_init() != 0) {
         DEB_ERR("[%s] cpmac_mcfw_init: failed!\n", __FUNCTION__);
     }
-#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) && !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185))---*/
+#   endif /*--- #if defined(CONFIG_IP_MULTICAST_FASTFORWARD) && !(defined(CONFIG_FUSIV_VX180))---*/
 }
 
 

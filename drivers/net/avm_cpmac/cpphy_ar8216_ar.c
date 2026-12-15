@@ -274,11 +274,11 @@ static void macport_del(struct macportmap *p) {
         macport_hash_del(p);
     macport_lru_del(p);
     ar8216_unlock(flags);
-    DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs)\n",
+    DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs)\n",
             __FUNCTION__, 
             p->mac[0], p->mac[1], p->mac[2],
             p->mac[3], p->mac[4], p->mac[5], 
-            p->port, skb_queue_len(&p->list));
+            (int) p->port, skb_queue_len(&p->list));
     while((skb = skb_dequeue(&p->list)) != 0) {
         arglob.skb_dropped++;
         atomic_dec(&arglob.nskbs);
@@ -384,7 +384,7 @@ unsigned char ar8216_get_phy_port(cpphy_mdio_t *mdio, struct sk_buff *skb) {
     return 100; /* not resolved */
 }
 
-#if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#if defined(CONFIG_FUSIV_VX180)
 #define macport_rx(mdio, skb) cpmac_fusiv_if_rx(skb)
 #define MDIO_UNUSED    __attribute__ ((unused))
 #elif defined(CONFIG_ARCH_PUMA5)
@@ -410,15 +410,6 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
             p->last_access = jiffies;
         macport_lru_del(p);
         macport_lru_add(p);
-#       if CPMAC_USE_DEBUG_LEVEL_TRACE
-        if(p->is_resolved && (p->port != port)) {
-            DEB_TRC("[%s] updating %02x:%02x:%02x:%02x:%02x:%02x port %u->%u (%d skbs)\n",
-                     __FUNCTION__,
-                     p->mac[0], p->mac[1], p->mac[2],
-                     p->mac[3], p->mac[4], p->mac[5], 
-                     p->port, port, skb_queue_len(&p->list));
-        }
-#       endif /*--- #if CPMAC_USE_DEBUG_LEVEL_TRACE ---*/
         p->port = port;
         p->isinmactable = 1;
         if(p->is_resolved) {
@@ -427,11 +418,11 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
         }
         p->is_resolved = 1;
         ar8216_unlock(flags);
-        DEB_TRC("[%s] new %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs)\n",
+        DEB_TRC("[%s] new %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs)\n",
                  __FUNCTION__,
                  p->mac[0], p->mac[1], p->mac[2],
                  p->mac[3], p->mac[4], p->mac[5], 
-                 p->port, skb_queue_len(&p->list));
+                 (int)p->port, skb_queue_len(&p->list));
         while((skb = skb_dequeue(&p->list)) != 0) {
             atomic_dec(&arglob.nskbs);
             skb->uniq_id &= ~(0xFF << 24);
@@ -456,11 +447,11 @@ static int macport_set_port(cpphy_mdio_t *mdio MDIO_UNUSED,
     p->last_access = jiffies;
     macport_lru_add(p);
     ar8216_unlock(flags);
-    DEB_TRC("[%s] got %02x:%02x:%02x:%02x:%02x:%02x port %u\n", 
+    DEB_TRC("[%s] got %02x:%02x:%02x:%02x:%02x:%02x port %d\n", 
              __FUNCTION__,
              p->mac[0], p->mac[1], p->mac[2],
              p->mac[3], p->mac[4], p->mac[5], 
-             p->port);
+             (int)p->port);
     return 0;
 }
 
@@ -475,10 +466,10 @@ static void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
                  atomic_read(&arglob.nskbs),
                  jiffies);
     for(p = arglob.lru_tail; p; p = p->lru_prev) {
-        DEB_SUPPORT("    %02x:%02x:%02x:%02x:%02x:%02x port %u (%d skbs) last %lu\n",
+        DEB_SUPPORT("    %02x:%02x:%02x:%02x:%02x:%02x port %d (%d skbs) last %lu\n",
                     p->mac[0], p->mac[1], p->mac[2],
                     p->mac[3], p->mac[4], p->mac[5], 
-                    p->port, skb_queue_len(&p->list), p->last_access);
+                    (int) p->port, skb_queue_len(&p->list), p->last_access);
     }
 #   endif /*--- #if CPMAC_DEBUG_LEVEL & CPMAC_DEBUG_LEVEL_SUPPORT ---*/
 }
@@ -489,38 +480,6 @@ static void ar8216_print_table(cpphy_mdio_t *mdio __attribute__ ((unused))) {
 void ar8316_print_table(cpphy_mdio_t *mdio) {
    ar8216_print_table(mdio);
 }
-
-
-/*------------------------------------------------------------------------------------------*\
- * Remove MAC entries for the given port from switch MAC table and our MAC list
-\*------------------------------------------------------------------------------------------*/
-void ar8216_ar_del_port(cpphy_mdio_t *mdio, unsigned char port) {
-    struct macportmap *p, *next;
-    unsigned long flags;
-
-    ar8216_mdio_write16(mdio, 
-                        AR8216_GLOBAL_AR_1,
-                        0
-                        | AR_1_AT_BUSY 
-                        | AR_1_AT_FUNC_VALUE(AR_1_AT_FUNC_VALUE_FLUSH_PORT)
-                        | AR_1_AT_PORT_NUM_VALUE(port)
-                       );
-
-    flags = ar8216_lock();
-    for(p = arglob.lru_head; p; p = next) {
-        next = p->lru_next;
-        if(p->port == port) {
-            DEB_TRC("[%s] remove %02x:%02x:%02x:%02x:%02x:%02x port %u\n", 
-                     __FUNCTION__,
-                     p->mac[0], p->mac[1], p->mac[2],
-                     p->mac[3], p->mac[4], p->mac[5], 
-                     p->port);
-            macport_del(p);
-        }
-    }
-    ar8216_unlock(flags);
-}
-
 
 /*---------------------------------------------------------------------------*\
 \*---------------------------------------------------------------------------*/
@@ -551,7 +510,7 @@ unsigned long ar8216_ar_work_item(cpphy_mdio_t *mdio) {
 
         ar8216_mdio_write16(mdio, AR8216_GLOBAL_AR_1, 0
             | AR_1_AT_BUSY 
-            | AR_1_AT_FUNC_VALUE(AR_1_AT_FUNC_VALUE_NEXT)
+            | AR_1_AT_FUNC_VALUE(6)
             | AR_1_AT_PORT_NUM_VALUE(0)
             );
 

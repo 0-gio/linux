@@ -77,26 +77,23 @@ IFX_return_t IFX_PSB6970_RAL_Register_MDIORead(IFX_void_t *pDevCtx , IFX_int32_t
     IFX_uint32_t MDIO_CTL_Register;
     IFX_uint32_t regAddr;
     IFX_uint32_t regValue;
-	unsigned long __ilockflags;
+
     MDIO_CTL_Register = (0x01<<IFX_PSB6970_MDIO_MBUSY_SHIFT) + (IFX_PSB6970_MDIO_READ_OPERATION << IFX_PSB6970_MDIO_OP_SHIFT) + (RegAddr);
     MDIO_CTL_Register = (0x0000FFFF & MDIO_CTL_Register);
-    local_irq_save(__ilockflags);
+
     do {
         regValue = REG32_ACCESS(pDev->nBaseAddress);
     } while ( regValue & 0x00008000);
     //while((REG32_ACCESS(pDev->nBaseAddress) & 0x8000));
-   
     REG32_ACCESS(pDev->nBaseAddress) = MDIO_CTL_Register;
-/*    IFXOS_USecSleep(50); */
-//    IFXOS_USecSleep(10);
+    IFXOS_USecSleep(500);
     do {
-		IFXOS_USecSleep(10);
         regValue = REG32_ACCESS(pDev->nBaseAddress);
     } while ( regValue & 0x00008000);
     //while((REG32_ACCESS(pDev->nBaseAddress) & 0x8000));
     regAddr = pDev->nBaseAddress + 4;
     *value = REG32_ACCESS((regAddr));
-    local_irq_restore( __ilockflags);
+    
 #ifdef DEBUG_RAL
     IFXOS_PRINT_INT_RAW("\nT3GRead: offset=0x%x, read-vlaue=0x%x ", RegAddr, *value);
     IFXOS_PRINT_INT_RAW("Addr=0x%x, MDIO_CTL_Register=0x%x\n", pDev->nBaseAddress, MDIO_CTL_Register);
@@ -120,27 +117,25 @@ IFX_return_t IFX_PSB6970_RAL_Register_MDIOWrite(IFX_void_t *pDevCtx , IFX_int32_
     IFX_PSB6970_RAL_Dev_t *pDev = pDevCtx;
     IFX_uint32_t MDIO_CTL_Register;
     IFX_uint32_t regValue;
-	unsigned long __ilockflags;
+
     MDIO_CTL_Register = (value << IFX_PSB6970_MDIO_WD_SHIFT) + (0x01<<IFX_PSB6970_MDIO_MBUSY_SHIFT) + (IFX_PSB6970_MDIO_WRITE_OPERATION << IFX_PSB6970_MDIO_OP_SHIFT) + (RegAddr);
-	
+
 #ifdef DEBUG_RAL
     IFXOS_PRINT_INT_RAW("\nT3GWrite: offset=0x%x, ", RegAddr);
     IFXOS_PRINT_INT_RAW("Addr=0x%x, value=0x%x\n", pDev->nBaseAddress, value);
 #endif
-    local_irq_save(__ilockflags);
+
     //while((REG32_ACCESS(pDev->nBaseAddress) & 0x8000));
     do {
         regValue = REG32_ACCESS(pDev->nBaseAddress);
     } while ( regValue & 0x00008000);
-
     REG32_ACCESS(pDev->nBaseAddress) = MDIO_CTL_Register;
-
+    IFXOS_USecSleep(500);
     do {
-    	 IFXOS_USecSleep(10);
         regValue = REG32_ACCESS(pDev->nBaseAddress);
     } while ( regValue & 0x00008000);
     //while((REG32_ACCESS(pDev->nBaseAddress) & 0x8000));
-	local_irq_restore( __ilockflags);
+
     return IFX_SUCCESS;
 }
 

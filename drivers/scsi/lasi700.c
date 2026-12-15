@@ -103,12 +103,13 @@ lasi700_probe(struct parisc_device *dev)
 
 	hostdata = kzalloc(sizeof(*hostdata), GFP_KERNEL);
 	if (!hostdata) {
-		dev_printk(KERN_ERR, &dev->dev, "Failed to allocate host data\n");
+		printk(KERN_ERR "%s: Failed to allocate host data\n",
+		       dev->dev.bus_id);
 		return -ENOMEM;
 	}
 
 	hostdata->dev = &dev->dev;
-	dma_set_mask(&dev->dev, DMA_BIT_MASK(32));
+	dma_set_mask(&dev->dev, DMA_32BIT_MASK);
 	hostdata->base = ioremap_nocache(base, 0x100);
 	hostdata->differential = 0;
 

@@ -57,7 +57,7 @@
 /* swap mac addr with [5 - ()] */
 #define DA(a, bit) ((unsigned int)(((a)[5-((bit)>>3)] >> ((bit) & 7)) & 1))
 
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 /*------------------------------------------------------------------------------------------*\
  * according to cpmac manual
 \*------------------------------------------------------------------------------------------*/
@@ -89,7 +89,7 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
         cppi->hash2 |= HashBit;
     }
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -97,7 +97,7 @@ static void cpphy_cppi_add_hash(cpphy_cppi_t *cppi, unsigned char *MacAddress) {
 void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused)),
                                      unsigned int  multi __attribute__ ((unused)),
                                      unsigned int  promiscous __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, the FUSIV driver does this */
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, the FUSIV driver does this */
     struct net_device *p_dev = cppi->cpmac_priv->owner;
 
     if(cppi->hw_state != CPPHY_HW_ST_OPENED) {
@@ -159,7 +159,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
 #       warning  "Multicast and promiscous mode needed for this architecture"
 #       endif /*--- #else ---*/ /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 }
 
 
@@ -168,7 +168,7 @@ void cpphy_cppi_set_multi_promiscous(cpphy_cppi_t *cppi __attribute__ ((unused))
 \*----------------------------------------------------------------------------------*/
 void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
                                  struct net_device_stats *stats __attribute__ ((unused))) {
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, this is done in the FUSIV driver */
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed, this is done in the FUSIV driver */
     unsigned int rx_crc_errors, rx_frame_errors, rx_length_errors, rx_over_errors,
                  rx_fifo_errors, rx_missed_errors, tx_carrier_errors, tx_fifo_errors,
                  collisions;
@@ -267,7 +267,7 @@ void cpphy_cppi_update_hw_status(cpphy_cppi_t *cppi __attribute__ ((unused)),
 
     stats->collisions += collisions;
     stats->tx_errors += tx_carrier_errors + tx_fifo_errors + collisions;
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 }
 
 
@@ -644,7 +644,7 @@ int cpphy_cppi_tx_int(cpphy_cppi_t *cppi) {
 /*----------------------------------------------------------------------------------*\
   Transmit buffer descriptor allocation
 \*----------------------------------------------------------------------------------*/
-#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
 static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
     unsigned int i;
@@ -725,7 +725,7 @@ static cpmac_err_t cpphy_cppi_init_tcb(cpphy_cppi_t *cppi) {
     cppi->support.tcbs_freed = 0;
     return ret;
 }
-#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -807,7 +807,7 @@ static cpmac_err_t cpphy_cppi_init_rcb(cpphy_cppi_t *cppi, int Num, int Size) {
 \*----------------------------------------------------------------------------------*/
 cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
     cpmac_err_t ret = CPMAC_ERR_NOERR;
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /* Not needed for this architecture */
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /* Not needed for this architecture */
 #   if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO)
     struct net_device *p_dev = (struct net_device *) cppi->cpmac_priv->owner;
 #   endif /*--- #if defined(CONFIG_MIPS_AR7) || defined(CONFIG_MIPS_OHIO) ---*/
@@ -862,7 +862,7 @@ cpmac_err_t cpphy_cppi_start_dma(cpphy_cppi_t *cppi __attribute__ ((unused))) {
             }
         }
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/ /* Not needed for this architecture */
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/ /* Not needed for this architecture */
     return ret;
 }
 

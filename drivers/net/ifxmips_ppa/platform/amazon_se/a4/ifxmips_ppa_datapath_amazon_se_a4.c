@@ -83,14 +83,14 @@
 /*
  *  Chip Specific Head File
  */
-#include <ifx_types.h>
-#include <ifx_regs.h>
-#include <common_routines.h>
-#include <ifx_pmu.h>
-#include <ifx_rcu.h>
-#include <ifx_gpio.h>
-#include <ifx_dma_core.h>
-#include <ifx_led.h>
+#include <asm/ifx/ifx_types.h>
+#include <asm/ifx/ifx_regs.h>
+#include <asm/ifx/common_routines.h>
+#include <asm/ifx/ifx_pmu.h>
+#include <asm/ifx/ifx_rcu.h>
+#include <asm/ifx/ifx_gpio.h>
+#include <asm/ifx/ifx_dma_core.h>
+#include <asm/ifx/ifx_led.h>
 #include <net/ifx_ppa_stack_al.h>
 #include <net/ifx_ppa_api_directpath.h>
 #include "../../ifx_ppa_datapath.h"
@@ -1597,10 +1597,6 @@ struct eth_priv_data {
 
     u32                             mii_mode;
     u32                             mdio_phy_addr;
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-    unsigned char                   dev_addr[MAX_ADDR_LEN];
-#endif
 };
 
 struct atm_port {
@@ -1682,7 +1678,7 @@ static void mpoa_setup(struct atm_vcc *, int, int);
 /*
  *  Network Operations
  */
-static void eth_init(struct net_device *);
+static int eth_init(struct net_device *);
 static struct net_device_stats *eth_get_stats(struct net_device *);
 static int eth_open(struct net_device *);
 static int eth_stop(struct net_device *);
@@ -2023,7 +2019,7 @@ static struct sk_buff *g_wan_rx1_desc_skb[WAN_RX_DESC_NUM(1)] = {0};
 
 static u32 g_mailbox_signal_mask = WAN_RX_SIG(1);
 
-static volatile int             g_f_dma_opened = 0;
+static int                      g_f_dma_opened = 0;
 static struct dma_device_info  *g_dma_device = NULL;
 
 static struct atm_priv_data g_atm_priv_data;
@@ -2058,21 +2054,14 @@ static struct timer_list g_dsl_led_polling_timer;
   static unsigned int g_tx_queued[ATM_QUEUE_NUMBER] = {0};
 #endif
 
-//static struct eth_priv_data g_eth_priv_data[1];
+static struct eth_priv_data g_eth_priv_data[1];
 
-static struct net_device *g_eth_net_dev[1] = {0};
-
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
-static struct net_device_ops eth_netdev_ops = {
-    .ndo_open            = eth_open,
-    .ndo_get_stats       = eth_get_stats,
-    .ndo_stop            = eth_stop,
-    .ndo_start_xmit      = eth0_hard_start_xmit,
-    .ndo_set_mac_address = eth_set_mac_address,
-    .ndo_do_ioctl        = eth_ioctl,
-    .ndo_tx_timeout      = eth0_tx_timeout,
+static struct net_device g_eth_net_dev[1] = {
+    {
+        name:   "eth0",
+        init:   eth_init,
+    }
 };
-#endif
 
 static int g_eth_prio_queue_map[1][8];
 
@@ -2529,7 +2518,7 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
 {
     int ret;
     int conn;
-    unsigned long sys_flag;
+    u32 sys_flag;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
@@ -2602,7 +2591,7 @@ static int ppe_send(struct atm_vcc *vcc, struct sk_buff *skb)
         }
         dump_skb(skb, DUMP_SKB_LEN, "DSL Loopback", 0, 0);
 
-        g_atm_priv_data.connection[conn].access_time = current_kernel_time();
+        g_atm_priv_data.connection[conn].access_time = xtime;
 
         adsl_led_flash();
 
@@ -2856,7 +2845,7 @@ static int ppe_send_oam(struct atm_vcc *vcc, void *cell, int flags)
     int conn;
     struct uni_cell_header *uni_cell_header = (struct uni_cell_header *)cell;
     struct sk_buff *skb;
-    unsigned long sys_flag;
+    u32 sys_flag;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
@@ -2986,18 +2975,16 @@ static void mpoa_setup(struct atm_vcc *vcc, int mpoa_type, int f_llc)
 #endif
 }
 
-static void eth_init(struct net_device *dev)
+static int eth_init(struct net_device *dev)
 {
     u8 *ethaddr;
     u32 val;
     int i;
-    struct eth_priv_data *priv = netdev_priv(dev);
 
     ethaddr = MY_ETH0_ADDR;
 
     ether_setup(dev);   /*  assign some members */
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,32)
     /*  hook network operations */
     dev->get_stats       = eth_get_stats;
     dev->open            = eth_open;
@@ -3008,13 +2995,9 @@ static void eth_init(struct net_device *dev)
 //    dev->change_mtu      = eth_change_mtu;
     dev->tx_timeout      = eth0_tx_timeout;
     dev->watchdog_timeo  = ETH_WATCHDOG_TIMEOUT;
+    dev->priv            = g_eth_priv_data;
 
     SET_MODULE_OWNER(dev);
-#else
-    dev->watchdog_timeo  = ETH_WATCHDOG_TIMEOUT;
-    dev->dev_addr        = priv->dev_addr;
-    dev->netdev_ops      = &eth_netdev_ops;
-#endif
 
     /*  read MAC address from the MAC table and put them into device    */
     val = 0;
@@ -3036,47 +3019,15 @@ static void eth_init(struct net_device *dev)
             dev->dev_addr[i] = ethaddr[i];
     }
 
-    return;   //  Qi Ming set 1 here in Switch driver
+    return 0;   //  Qi Ming set 1 here in Switch driver
 }
 
 static struct net_device_stats *eth_get_stats(struct net_device *dev)
 {
     int port;
-    struct eth_priv_data *priv = netdev_priv(dev);
 
     port = get_eth_port(dev);
 
-    priv->enets_igerr  += *ENETS_IGERR(port);
-    priv->enets_igdrop += *ENETS_IGDROP(port);
-    priv->enetf_egcol  += *ENETF_EGCOL(port);
-    priv->enetf_egdrop += *ENETF_EGDROP(port);
-
-    if ( port == 0 )
-    {
-        priv->stats.rx_packets = priv->rx_packets
-                              + ITF_MIB_TBL(0)->ig_fast_rt_uni_udp_pkts
-                              + ITF_MIB_TBL(0)->ig_fast_rt_uni_tcp_pkts
-                              + ITF_MIB_TBL(0)->ig_fast_rt_mul_pkts
-                              + ITF_MIB_TBL(0)->ig_fast_brg_uni_pkts
-                              + ITF_MIB_TBL(0)->ig_fast_brg_mul_pkts;
-        priv->stats.rx_bytes   = priv->rx_bytes
-                              + ITF_MIB_TBL(0)->ig_fast_brg_bytes
-                              + ITF_MIB_TBL(0)->ig_fast_rt_bytes;
-        priv->stats.rx_errors  = priv->rx_errors
-                              + priv->enets_igerr
-                              + ITF_MIB_TBL(0)->ig_drop_pkts;
-        priv->stats.rx_dropped = priv->rx_dropped
-                              + priv->enets_igdrop
-                              + ITF_MIB_TBL(0)->ig_drop_pkts;
-
-        priv->stats.tx_packets = priv->tx_packets + ITF_MIB_TBL(0)->eg_fast_pkts;
-        priv->stats.tx_bytes   = priv->tx_bytes + ITF_MIB_TBL(0)->eg_fast_bytes;
-        priv->stats.tx_errors  = priv->tx_errors  + priv->enetf_egcol;
-        priv->stats.tx_dropped = priv->tx_dropped + priv->enetf_egdrop;
-    }
-
-    return &priv->stats;
-#if 0
     g_eth_priv_data[port].enets_igerr  += *ENETS_IGERR(port);
     g_eth_priv_data[port].enets_igdrop += *ENETS_IGDROP(port);
     g_eth_priv_data[port].enetf_egcol  += *ENETF_EGCOL(port);
@@ -3107,7 +3058,6 @@ static struct net_device_stats *eth_get_stats(struct net_device *dev)
     }
 
     return &g_eth_priv_data[port].stats;
-#endif
 }
 
 static int eth_open(struct net_device *dev)
@@ -3287,11 +3237,10 @@ static int eth_ioctl(struct net_device *dev, struct ifreq *ifr, int cmd)
 static void eth0_tx_timeout(struct net_device *dev)
 {
     int i;
-    struct eth_priv_data *priv = netdev_priv(dev);
 
     //TODO:must restart the TX channels
 
-    priv->tx_errors++;
+    g_eth_priv_data[0].tx_errors++;
 
     for ( i = 0; i < g_dma_device->max_tx_chan_num; i++ )
     {
@@ -3314,7 +3263,6 @@ static INLINE int get_eth_port(struct net_device *dev)
 static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
 {
     int len;
-    struct eth_priv_data *priv;
 
     len = skb->len <= ETH_MIN_TX_PACKET_LENGTH ? ETH_MIN_TX_PACKET_LENGTH : skb->len;
 
@@ -3327,12 +3275,10 @@ static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
 //        *(struct sk_buff **)(((u32)skb->data & 0x0F) - sizeof(struct sk_buff *)) = skb;
 //#endif
 
-    g_eth_net_dev[0]->trans_start = jiffies;
+    g_eth_net_dev[0].trans_start = jiffies;
 
-    priv = netdev_priv(g_eth_net_dev[0]);
-
-    priv->tx_packets++;
-    priv->tx_bytes += len;
+    g_eth_priv_data[0].tx_packets++;
+    g_eth_priv_data[0].tx_bytes += len;
 
     if ( dma_device_write(g_dma_device,
                           skb->data,
@@ -3341,8 +3287,8 @@ static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
          != len )
     {
         dev_kfree_skb_any(skb);
-        priv->tx_errors++;
-        priv->tx_dropped++;
+        g_eth_priv_data[0].tx_errors++;
+        g_eth_priv_data[0].tx_dropped++;
     }
 
     return 0;
@@ -3351,10 +3297,9 @@ static INLINE int eth0_xmit(struct sk_buff *skb, int ch)
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
 static void eth_xon(struct net_device *dev)
 {
-    unsigned long sys_flag;
-    struct eth_priv_data *priv = netdev_priv(dev);
+    u32 sys_flag;
 
-    clear_bit(priv->fc_bit, &netdev_fc_xoff);
+    clear_bit(g_eth_priv_data[get_eth_port(dev)].fc_bit, &netdev_fc_xoff);
     //  enable ENET0 store
     local_irq_save(sys_flag);
     *ETOP_CFG |= 1 << 6;
@@ -3422,7 +3367,6 @@ static INLINE int ethtool_ioctl(struct net_device *dev, struct ifreq *ifr)
     int port;
     struct ethtool_cmd cmd;
     u32 data;
-    struct eth_priv_data *priv = netdev_priv(dev);
 
     if ( copy_from_user(&cmd, ifr->ifr_data, sizeof(cmd)) )
         return -EFAULT;
@@ -3439,7 +3383,7 @@ static INLINE int ethtool_ioctl(struct net_device *dev, struct ifreq *ifr)
                               SUPPORTED_10baseT_Half | SUPPORTED_10baseT_Full |
                               SUPPORTED_100baseT_Half | SUPPORTED_100baseT_Full;
             cmd.port        = PORT_MII;
-            if ( priv->mii_mode == EPHY_MODE )
+            if ( g_eth_priv_data[port].mii_mode == EPHY_MODE )
             {
                 cmd.transceiver = XCVR_INTERNAL;
                 cmd.phy_address = EPHY_ADDRESS;
@@ -3473,7 +3417,7 @@ static INLINE int ethtool_ioctl(struct net_device *dev, struct ifreq *ifr)
             else
             {
                 cmd.transceiver = XCVR_EXTERNAL;
-                cmd.phy_address = priv->mdio_phy_addr;
+                cmd.phy_address = g_eth_priv_data[port].mdio_phy_addr;
 
                 cmd.speed       = ENET_MAC_CFG_SPEED(port) ? SPEED_100 : SPEED_10;
                 cmd.duplex      = ENET_MAC_CFG_DUPLEX(port) ? DUPLEX_FULL : DUPLEX_HALF;
@@ -3523,9 +3467,9 @@ static INLINE int ethtool_ioctl(struct net_device *dev, struct ifreq *ifr)
         }
         break;
     case ETHTOOL_NWAY_RST:  /*  restart auto negotiation        */
-        if ( priv->mii_mode == REV_MII_MODE )
+        if ( g_eth_priv_data[port].mii_mode == REV_MII_MODE )
             *ETOP_MDIO_CFG |= ETOP_MDIO_CFG_SMRST(port) | ETOP_MDIO_CFG_UMM(port, 1);
-        else if ( priv->mii_mode == EPHY_MODE )
+        else if ( g_eth_priv_data[port].mii_mode == EPHY_MODE )
         {
             *ETOP_MDIO_ACC = EPHY_RA_MASK | EPHY_WRITE_MASK | (EPHY_ADDRESS << EPHY_ADDRESS_SHIFT) | (EPHY_MDIO_BASE_CONTROL_REG << EPHY_REG_ADDRESS_SHIFT) | EPHY_RESET;   //0x83e08000;
             __ephy_auto_negotiate(EPHY_ADDRESS);    //0x08
@@ -3608,7 +3552,6 @@ static INLINE int __ephy_auto_negotiate(int phy_addr)
 static INLINE int set_mac(struct net_device *dev, u32 speed, u32 duplex, u32 autoneg)
 {
     int port;
-    struct eth_priv_data *priv = netdev_priv(dev);
 
     port = get_eth_port(dev);
 
@@ -3623,7 +3566,7 @@ static INLINE int set_mac(struct net_device *dev, u32 speed, u32 duplex, u32 aut
     else    /*autoneg==AUTONEG_DISABLE or -1 */
     {
         /*set property without autonegotiation */
-        if ( priv->mii_mode == EPHY_MODE )
+        if ( g_eth_priv_data[port].mii_mode == EPHY_MODE )
         {
             u32 data = 0;
             *ETOP_MDIO_ACC = EPHY_RA_MASK | EPHY_WRITE_MASK | (EPHY_ADDRESS << EPHY_ADDRESS_SHIFT) | (EPHY_MDIO_BASE_CONTROL_REG << EPHY_REG_ADDRESS_SHIFT | EPHY_RESET);
@@ -4543,7 +4486,7 @@ static irqreturn_t mailbox_irq_handler(int irq, void *dev_id)
 
                 if ( conn >= 0 && (vcc = g_atm_priv_data.connection[conn].vcc) != NULL )
                 {
-                    g_atm_priv_data.connection[conn].access_time = current_kernel_time();
+                    g_atm_priv_data.connection[conn].access_time = xtime;
 
                     if ( vcc->push_oam != NULL )
                         vcc->push_oam(vcc, skb->data);
@@ -4702,47 +4645,41 @@ SOFTQ_SEND_NO_FREE_DESC:
 
 static INLINE void turn_on_dma_rx(int mask)
 {
-    unsigned long sys_flag;
     int i;
 
-    local_irq_save(sys_flag);
-    ASSERT((u32)g_dma_device >= 0x80000000, "g_dma_device = 0x%08X", (u32)g_dma_device);
-    for ( i = 0; i < g_dma_device->max_rx_chan_num; i++ )
+    if ( !g_f_dma_opened )
     {
-        ASSERT((u32)g_dma_device->rx_chan[i] >= 0x80000000, "g_dma_device->rx_chan[%d] = 0x%08X", i, (u32)g_dma_device->rx_chan[i]);
-        ASSERT(g_dma_device->rx_chan[i]->control == IFX_DMA_CH_ON, "g_dma_device->rx_chan[%d]->control = %d", i, g_dma_device->rx_chan[i]->control);
+        ASSERT((u32)g_dma_device >= 0x80000000, "g_dma_device = 0x%08X", (u32)g_dma_device);
 
-        if ( g_dma_device->rx_chan[i]->control == IFX_DMA_CH_ON )
+        for ( i = 0; i < g_dma_device->max_rx_chan_num; i++ )
         {
-            ASSERT((u32)g_dma_device->rx_chan[i]->open >= 0x80000000, "g_dma_device->rx_chan[%d]->open = 0x%08X", i, (u32)g_dma_device->rx_chan[i]->open);
+            ASSERT((u32)g_dma_device->rx_chan[i] >= 0x80000000, "g_dma_device->rx_chan[%d] = 0x%08X", i, (u32)g_dma_device->rx_chan[i]);
+            ASSERT(g_dma_device->rx_chan[i]->control == IFX_DMA_CH_ON, "g_dma_device->rx_chan[i]->control = %d", g_dma_device->rx_chan[i]->control);
 
-            //  channel 1, 2 is for fast path
-            if ( i == 1 || i == 2 )
-                g_dma_device->rx_chan[i]->dir = 1;
-            g_dma_device->rx_chan[i]->open(g_dma_device->rx_chan[i]);
-            if ( i == 1 || i == 2 )
-                g_dma_device->rx_chan[i]->dir = -1;
+            if ( g_dma_device->rx_chan[i]->control == IFX_DMA_CH_ON )
+            {
+                ASSERT((u32)g_dma_device->rx_chan[i]->open >= 0x80000000, "g_dma_device->rx_chan[%d]->open = 0x%08X", i, (u32)g_dma_device->rx_chan[i]->open);
+
+                //  channel 1, 2 is for fast path
+                if ( i == 1 || i == 2 )
+                    g_dma_device->rx_chan[i]->dir = 1;
+                g_dma_device->rx_chan[i]->open(g_dma_device->rx_chan[i]);
+                if ( i == 1 || i == 2 )
+                    g_dma_device->rx_chan[i]->dir = -1;
+            }
         }
     }
     g_f_dma_opened |= 1 << mask;
-    __sync();
-    local_irq_restore(sys_flag);
 }
 
 static INLINE void turn_off_dma_rx(int mask)
 {
-    unsigned long sys_flag;
     int i;
 
-    local_irq_save(sys_flag);
     g_f_dma_opened &= ~(1 << mask);
-    __sync();
     if ( !g_f_dma_opened )
-    {
         for ( i = 0; i < g_dma_device->max_rx_chan_num; i++ )
             g_dma_device->rx_chan[i]->close(g_dma_device->rx_chan[i]);
-    }
-    local_irq_restore(sys_flag);
 }
 
 static u8 *dma_buffer_alloc(int len, int *byte_offset, void **opt)
@@ -4789,7 +4726,7 @@ static int dma_int_handler(struct dma_device_info *dma_dev, int status)
         break;
     case TX_BUF_FULL_INT:
         dbg("eth0 TX buffer full!");
-        netif_stop_queue(g_eth_net_dev[0]);
+        netif_stop_queue(&g_eth_net_dev[0]);
         for( i = 0; i < g_dma_device->max_tx_chan_num; i++ )
         {
             if ( i >= 1 )
@@ -4808,7 +4745,7 @@ static int dma_int_handler(struct dma_device_info *dma_dev, int status)
 
             g_dma_device->tx_chan[i]->disable_irq(g_dma_device->tx_chan[i]);
         }
-        netif_wake_queue(g_eth_net_dev[0]);
+        netif_wake_queue(&g_eth_net_dev[0]);
         break;
     default:
         err("unkown DMA interrupt event - %d", status);
@@ -4827,7 +4764,6 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     u32 off;
     int conn;
     struct atm_vcc *vcc;
-    struct eth_priv_data *priv = NULL;
 
     len = dma_device_read(dma_dev, &buf, (void **)&skb);
     if ( !skb )
@@ -4866,8 +4802,8 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
             int if_id = 0;
 
             //  fill MAC info into skb, in case the driver hooked to direct path need such info
-            skb->dev = g_eth_net_dev[0];
-            skb->protocol = eth_type_trans(skb, g_eth_net_dev[0]);
+            skb->dev = &g_eth_net_dev[0];
+            skb->protocol = eth_type_trans(skb, &g_eth_net_dev[0]);
             skb_push(skb, ETH_HLEN);
 
             if ( (g_ppe_directpath_data[if_id].flags & PPE_DIRECTPATH_DATA_RX_ENABLE) )
@@ -4893,7 +4829,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
         }
         else if ( (header_val & (1 << 25)) )    //  1 - DSL
         {
-            unsigned long sys_flag;
+            u32 sys_flag;
             volatile struct tx_descriptor *desc;
             struct tx_descriptor reg_desc;
             struct sk_buff *skb_to_free;
@@ -4959,8 +4895,8 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
         else
         {
             //  fill MAC info into skb, in case the driver hooked to direct path need such info
-            skb->dev = g_eth_net_dev[0];
-            skb->protocol = eth_type_trans(skb, g_eth_net_dev[0]);
+            skb->dev = &g_eth_net_dev[0];
+            skb->protocol = eth_type_trans(skb, &g_eth_net_dev[0]);
             skb_push(skb, ETH_HLEN);
 
             for ( off = 28; off < 32; off++ )
@@ -4990,37 +4926,36 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
     switch ( off )
     {
     case 0: //  MII0
-        priv = netdev_priv(g_eth_net_dev[0]);
-        if ( netif_running(g_eth_net_dev[0]) )
+        if ( netif_running(&g_eth_net_dev[0]) )
         {
             //  remove CRC
             skb->tail -= ETH_CRC_LENGTH;
             skb->len  -= ETH_CRC_LENGTH;
 
             {
-                skb->dev = g_eth_net_dev[0];
-                skb->protocol = eth_type_trans(skb, g_eth_net_dev[0]);
+                skb->dev = &g_eth_net_dev[0];
+                skb->protocol = eth_type_trans(skb, &g_eth_net_dev[0]);
             }
 
             if ( netif_rx(skb) == NET_RX_DROP )
             {
 #if defined(ENABLE_HW_FLOWCONTROL) && ENABLE_HW_FLOWCONTROL
-                if ( priv->fc_bit && !test_and_set_bit(priv->fc_bit, &netdev_fc_xoff) )
+                if ( g_eth_priv_data[0].fc_bit && !test_and_set_bit(g_eth_priv_data[0].fc_bit, &netdev_fc_xoff) )
                     //  disable ENET0 store
                     *ETOP_CFG &= ~(1 << 6);
 #endif
-                priv->rx_dropped++;
+                g_eth_priv_data[0].rx_dropped++;
             }
             else
             {
-                priv->rx_packets++;
-                priv->rx_bytes += skb->len;
+                g_eth_priv_data[0].rx_packets++;
+                g_eth_priv_data[0].rx_bytes += skb->len;
             }
 
             return 0;
         }
         else
-            priv->rx_dropped++;
+            g_eth_priv_data[0].rx_dropped++;
         break;
     case 1: //  ATM
         conn = (header_val >> 16) & 0x07;
@@ -5126,7 +5061,7 @@ static INLINE int dma_rx_int_handler(struct dma_device_info *dma_dev)
                     dump_skb(skb, DUMP_SKB_LEN, "dma_rx_int_handler AAL5 encapsulated", dma_dev->current_rx_chan, 0);
                 }
 
-                g_atm_priv_data.connection[conn].access_time = current_kernel_time();
+                g_atm_priv_data.connection[conn].access_time = xtime;
 
                 adsl_led_flash();
 
@@ -5657,7 +5592,7 @@ static INLINE int init_local_variables(void)
     g_atm_priv_data.max_connections = ATM_QUEUE_NUMBER;
     g_atm_priv_data.max_sw_tx_queues = ATM_SW_TX_QUEUE_NUMBER;
 
-//    memset(g_eth_priv_data, 0, sizeof(g_eth_priv_data));
+    memset(g_eth_priv_data, 0, sizeof(g_eth_priv_data));
 
     for ( i = 0; i < 1; i++ )
     {
@@ -5770,8 +5705,8 @@ static INLINE void init_communication_data_structures(int fwcode)
     wrx_queue_config.oversize   = DMA_PACKET_SIZE;
     wrx_queue_config.undersize  = 0;
     wrx_queue_config.mfs        = DMA_PACKET_SIZE;
-    wrx_queue_config.uumask     = 0xFF;
-    wrx_queue_config.cpimask    = 0xFF;
+    wrx_queue_config.uumask     = 0;
+    wrx_queue_config.cpimask    = 0;
     wrx_queue_config.uuexp      = 0;
     wrx_queue_config.cpiexp     = 0;
     for ( i = 0; i < 8; i++ )
@@ -6564,19 +6499,16 @@ static int proc_read_ver(char *page, char **start, off_t off, int count, int *eo
 static int proc_read_mib(char *page, char **start, off_t off, int count, int *eof, void *data)
 {
     int len = 0;
-    struct eth_priv_data *priv;
 
     MOD_INC_USE_COUNT;
 
-    eth_get_stats(g_eth_net_dev[0]);
-    priv = netdev_priv(g_eth_net_dev[0]);
-
+    eth_get_stats(&g_eth_net_dev[0]);
     len += sprintf(page + off + len,         "Port 0 (eth0)\n");
     len += sprintf(page + off + len,         "  Hardware\n");
-    len += sprintf(page + off + len,         "    enets_igerr:  %u\n", priv->enets_igerr);
-    len += sprintf(page + off + len,         "    enets_igdrop: %u\n", priv->enets_igdrop);
-    len += sprintf(page + off + len,         "    enetf_egcol:  %u\n", priv->enetf_egcol);
-    len += sprintf(page + off + len,         "    enetf_egdrop: %u\n", priv->enetf_egdrop);
+    len += sprintf(page + off + len,         "    enets_igerr:  %u\n", g_eth_priv_data[0].enets_igerr);
+    len += sprintf(page + off + len,         "    enets_igdrop: %u\n", g_eth_priv_data[0].enets_igdrop);
+    len += sprintf(page + off + len,         "    enetf_egcol:  %u\n", g_eth_priv_data[0].enetf_egcol);
+    len += sprintf(page + off + len,         "    enetf_egdrop: %u\n", g_eth_priv_data[0].enetf_egdrop);
     len += sprintf(page + off + len,         "  Firmware\n");
     len += sprintf(page + off + len,         "    ig_fast_brg_uni_pkts:    %u\n", ITF_MIB_TBL(0)->ig_fast_brg_uni_pkts);
     len += sprintf(page + off + len,         "    ig_fast_brg_mul_pkts:    %u\n", ITF_MIB_TBL(0)->ig_fast_brg_mul_pkts);
@@ -6593,15 +6525,15 @@ static int proc_read_mib(char *page, char **start, off_t off, int count, int *eo
     len += sprintf(page + off + len,         "    eg_fast_pkts:            %u\n", ITF_MIB_TBL(0)->eg_fast_pkts);
     len += sprintf(page + off + len,         "    eg_fast_bytes:           %u\n", ITF_MIB_TBL(0)->eg_fast_bytes);
     len += sprintf(page + off + len,         "  Driver\n");
-    len += sprintf(page + off + len,         "    rx_packets: %u\n", priv->rx_packets);
-    len += sprintf(page + off + len,         "    rx_bytes:   %u\n", priv->rx_bytes);
-    len += sprintf(page + off + len,         "    rx_errors:  %u\n", priv->rx_errors);
-    len += sprintf(page + off + len,         "    rx_dropped: %u\n", priv->rx_dropped);
-    len += sprintf(page + off + len,         "    tx_packets: %u\n", priv->tx_packets);
-    len += sprintf(page + off + len,         "    tx_bytes:   %u\n", priv->tx_bytes);
-    len += sprintf(page + off + len,         "    tx_errors:  %u\n", priv->tx_errors);
-    len += sprintf(page + off + len,         "    tx_dropped: %u\n", priv->tx_dropped);
-    eth_get_stats(g_eth_net_dev[0]);
+    len += sprintf(page + off + len,         "    rx_packets: %u\n", g_eth_priv_data[0].rx_packets);
+    len += sprintf(page + off + len,         "    rx_bytes:   %u\n", g_eth_priv_data[0].rx_bytes);
+    len += sprintf(page + off + len,         "    rx_errors:  %u\n", g_eth_priv_data[0].rx_errors);
+    len += sprintf(page + off + len,         "    rx_dropped: %u\n", g_eth_priv_data[0].rx_dropped);
+    len += sprintf(page + off + len,         "    tx_packets: %u\n", g_eth_priv_data[0].tx_packets);
+    len += sprintf(page + off + len,         "    tx_bytes:   %u\n", g_eth_priv_data[0].tx_bytes);
+    len += sprintf(page + off + len,         "    tx_errors:  %u\n", g_eth_priv_data[0].tx_errors);
+    len += sprintf(page + off + len,         "    tx_dropped: %u\n", g_eth_priv_data[0].tx_dropped);
+    eth_get_stats(&g_eth_net_dev[0]);
     len += sprintf(page + off + len,         "Port 1 (ATM)\n");
     len += sprintf(page + off + len,         "  Firmware\n");
     len += sprintf(page + off + len,         "    ig_fast_brg_uni_pkts:    %u\n", ITF_MIB_TBL(1)->ig_fast_brg_uni_pkts);
@@ -6658,8 +6590,6 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
     int len, rlen;
     u32 eth_clear;
     int i;
-    struct eth_priv_data *priv = NULL;
-    volatile struct dsl_wan_vc_mib_table *pdsl_mib;
 
     MOD_INC_USE_COUNT;
 
@@ -6693,9 +6623,8 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
 
     if ( (eth_clear & 1) )
     {
-        eth_get_stats(g_eth_net_dev[0]);
-        priv = netdev_priv(g_eth_net_dev[0]);
-        memset(priv, 0, (u32)&(priv->tx_dropped) - (u32)priv + sizeof(u32));
+        eth_get_stats(&g_eth_net_dev[0]);
+        memset(&g_eth_priv_data[0], 0, (u32)&g_eth_priv_data[0].tx_dropped - (u32)&g_eth_priv_data[0] + sizeof(u32));
         memset((void *)ITF_MIB_TBL(0), 0, sizeof(struct itf_mib));
     }
     if ( (eth_clear & 2) )
@@ -6705,10 +6634,8 @@ static int proc_write_mib(struct file *file, const char *buf, unsigned long coun
             memset(&g_atm_priv_data.connection[i].rx_packets, 0, (u32)&g_atm_priv_data.connection[i].port - (u32)&g_atm_priv_data.connection[i].rx_packets);
         memset((void *)ITF_MIB_TBL(1), 0, sizeof(struct itf_mib));
         memset((void *)DSL_WAN_MIB_TABLE, 0, sizeof(struct dsl_wan_mib_table));
-        for ( i = 0; i < 8; i++ ){
-            pdsl_mib = DSL_WAN_VC_MIB_TABLE(i);
-            memset((void *)pdsl_mib, 0, sizeof(struct dsl_wan_vc_mib_table));
-        }
+        for ( i = 0; i < 8; i++ )
+            memset((void *)DSL_WAN_VC_MIB_TABLE(i), 0, sizeof(struct dsl_wan_vc_mib_table));
     }
 #if defined(ENABLE_USB_WLAN_SUPPORT) && ENABLE_USB_WLAN_SUPPORT
     if ( (eth_clear & 4) )
@@ -7657,7 +7584,7 @@ static int proc_read_genconf(char *page, char **start, off_t off, int count, int
     int llen = 0;
     int i;
     unsigned long bit;
-    char *ppst[3] = {0};
+    char *ppst[3];
 
     MOD_INC_USE_COUNT;
 
@@ -8871,20 +8798,6 @@ static int proc_write_dbg(struct file *file, const char *buf, unsigned long coun
 #endif
 
 #if defined(DEBUG_MEM_PROC) && DEBUG_MEM_PROC
-
-#define PP32_REG_ADDR_BEGIN     0x0
-#define PP32_REG_ADDR_END       0x0FFF
-#define PP32_SB_ADDR_BEGIN      0x2200
-#define PP32_SB_ADDR_END        0x35FF
-
-static inline unsigned long sb_addr_to_fpi_addr_convert(unsigned long sb_addr)
-{
-    if ( sb_addr <= PP32_SB_ADDR_END )
-        sb_addr = (unsigned long)SB_BUFFER(sb_addr);
-
-    return sb_addr;
-}
-
 static int proc_write_mem(struct file *file, const char *buf, unsigned long count, void *data)
 {
     char *p1, *p2;
@@ -8902,7 +8815,7 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
 
     p1 = local_buf;
     colon = 1;
-    while ( get_token(&p1, &p2, &len, &colon) )
+   while ( get_token(&p1, &p2, &len, &colon) )
     {
         if ( stricmp(p1, "w") == 0 || stricmp(p1, "write") == 0 || stricmp(p1, "r") == 0 || stricmp(p1, "read") == 0 )
             break;
@@ -8915,7 +8828,6 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     {
         ignore_space(&p2, &len);
         p = (unsigned long *)get_number(&p2, &len, 1);
-        p = (unsigned long *)sb_addr_to_fpi_addr_convert((unsigned long)p);
         if ( (u32)p >= KSEG0 )
             while ( 1 )
             {
@@ -8930,7 +8842,6 @@ static int proc_write_mem(struct file *file, const char *buf, unsigned long coun
     {
         ignore_space(&p2, &len);
         p = (unsigned long *)get_number(&p2, &len, 1);
-        p = (unsigned long *)sb_addr_to_fpi_addr_convert((unsigned long)p);
         if ( (u32)p >= KSEG0 )
         {
             ignore_space(&p2, &len);
@@ -9085,7 +8996,7 @@ static int proc_read_burstlen(char *page, char **start, off_t off, int count, in
     int len = 0;
     u32 dma_ps;
     u32 dma_pctrl;
-    unsigned long sys_flag;
+    u32 sys_flag;
 
     MOD_INC_USE_COUNT;
 
@@ -9114,7 +9025,7 @@ static int proc_write_burstlen(struct file *file, const char *buf, unsigned long
 
     int burstlen;
     u32 dma_ps;
-    unsigned long sys_flag;
+    u32 sys_flag;
 
     MOD_INC_USE_COUNT;
 
@@ -9325,7 +9236,7 @@ static int proc_write_fw(struct file *file, const char *buf, unsigned long count
 static int ppe_send_cell(int conn, void *cell)
 {
     struct sk_buff *skb;
-    unsigned long sys_flag;
+    u32 sys_flag;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
@@ -10346,7 +10257,7 @@ static INLINE void dump_init(void)
 #if defined(ENABLE_DIRECTPATH_TX_QUEUE) && ENABLE_DIRECTPATH_TX_QUEUE
 static int send_directpath_tx_queue(void)
 {
-    unsigned long sys_flag;
+    uint32_t sys_flag;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
@@ -10513,7 +10424,7 @@ int ppe_directpath_send(uint32_t if_id, struct sk_buff *skb, int32_t len, uint32
 {
     //  Careful, no any safety check here.
     //  Parameters must be correct.
-    unsigned long sys_flag;
+    u32 sys_flag;
     volatile struct tx_descriptor *desc;
     struct tx_descriptor reg_desc;
     struct sk_buff *skb_to_free;
@@ -10750,17 +10661,9 @@ static int __init amazon_se_eth_init(void)
         }
     }
 
-    g_eth_net_dev[0] = alloc_netdev(sizeof(struct eth_priv_data), "eth%d", eth_init);
-    if(!g_eth_net_dev[0]){
+    ret = register_netdev(&g_eth_net_dev[0]);
+    if ( ret )
         goto REGISTER_NETDEV_FAIL;
-    }
-
-    ret = register_netdev(g_eth_net_dev[0]);
-    if ( ret ){
-        free_netdev(g_eth_net_dev[0]);
-        g_eth_net_dev[0] = NULL;
-        goto REGISTER_NETDEV_FAIL;
-    }
 
     ret = request_irq(PPE_MAILBOX_IGU1_INT, mailbox_irq_handler, IRQF_DISABLED, "a4_mailbox_isr", NULL);
     if ( ret )
@@ -10811,9 +10714,7 @@ static int __init amazon_se_eth_init(void)
 PP32_START_FAIL:
     free_irq(PPE_MAILBOX_IGU1_INT, NULL);
 REQUEST_IRQ_FAIL:
-    unregister_netdev(g_eth_net_dev[0]);
-    free_netdev(g_eth_net_dev[0]);
-    g_eth_net_dev[0] = NULL;
+    unregister_netdev(&g_eth_net_dev[0]);
 REGISTER_NETDEV_FAIL:
     while ( i-- )
         atm_dev_deregister(g_atm_priv_data.port[i].dev);
@@ -10825,8 +10726,7 @@ ALLOC_DMA_FAIL:
 
 static void __exit amazon_se_eth_exit(void)
 {
-    int i;
-    unsigned long flags;
+    int i, flags;
 
     ifx_mei_atm_showtime_enter = NULL;
     ifx_mei_atm_showtime_exit  = NULL;
@@ -10846,9 +10746,7 @@ static void __exit amazon_se_eth_exit(void)
 
     free_irq(PPE_MAILBOX_IGU1_INT, NULL);
 
-    unregister_netdev(g_eth_net_dev[0]);
-    free_netdev(g_eth_net_dev[0]);
-    g_eth_net_dev[0] = NULL;
+    unregister_netdev(&g_eth_net_dev[0]);
 
     for ( i = 0; i < ATM_PORT_NUMBER; i++ )
         atm_dev_deregister(g_atm_priv_data.port[i].dev);

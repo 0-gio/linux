@@ -11,6 +11,7 @@
 #ifndef _IFX_ETHSW_KERNEL_API_H_
 #define _IFX_ETHSW_KERNEL_API_H_
 
+
 /* Group definitions for Doxygen */
 /** \defgroup ETHSW_KERNELAPI Ethernet Switch Linux Kernel Interface
     This chapter describes the entire interface to access and

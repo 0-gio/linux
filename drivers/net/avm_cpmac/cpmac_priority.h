@@ -72,7 +72,7 @@ typedef struct {
     volatile unsigned int   pData;
     volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     /* Nothing needed yet */
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   error "No rcb definition available!"
@@ -95,7 +95,7 @@ typedef struct {
     volatile unsigned int   pData;
 	volatile BUFFER         Buffer;
     volatile void          *NextDescr;
-#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
+#   elif (defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
     /* Nothing needed yet */
 #   else /*--- #elif defined(CONFIG_MIPS_UR8) ---*/
 #   error "No tcb definition available!"

@@ -25,6 +25,9 @@
    \ingroup LQ_PMCU
 */
 /* @{ */
+
+
+
 /*=============================================================================*/
 /* PMCU IOCTL DEFINES                                                          */
 /*=============================================================================*/
@@ -84,6 +87,7 @@
    \endcode
 */
 #define IFX_PMCU_LOG_LEVEL  2
+
 
 
 /** Control the acceptance of the powerstate request for the
@@ -307,6 +311,8 @@ typedef struct
 
    
 } IFX_PMCU_REGISTER_t;
+
+
 /* @} */ /* LQ_PMCU */
 
 /**

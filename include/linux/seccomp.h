@@ -21,13 +21,11 @@ extern long prctl_set_seccomp(unsigned long);
 
 #else /* CONFIG_SECCOMP */
 
-#include <linux/errno.h>
-
 typedef struct { } seccomp_t;
 
 #define secure_computing(x) do { } while (0)
 
-static inline long prctl_get_seccomp(void __attribute__ ((unused)))
+static inline long prctl_get_seccomp(void)
 {
 	return -EINVAL;
 }

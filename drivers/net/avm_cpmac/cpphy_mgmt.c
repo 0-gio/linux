@@ -166,9 +166,9 @@ static void cpphy_mgmt_set_led_state(cpphy_mdio_t *mdio, unsigned char port, uns
 \*------------------------------------------------------------------------------------------*/
 void cpphy_mgmt_device_power_up(unsigned int reset_bit, unsigned char power_on) {
     if(reset_bit != 0xffff) {
-#       if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185)
+#       if defined(CONFIG_FUSIV_VX180)
         ikan_gpio_out_bit(reset_bit, power_on ? 1 : 0);
-#       elif defined(CONFIG_ARCH_PUMA5) /*--- #if defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) ---*/
+#       elif defined(CONFIG_ARCH_PUMA5) /*--- #if defined(CONFIG_FUSIV_VX180) ---*/
         avm_gpio_ctrl(reset_bit, GPIO_PIN, GPIO_OUTPUT_PIN);
         avm_gpio_out_bit(reset_bit, power_on ? 1 : 0);
 #       else /*--- #elif defined(CONFIG_ARCH_PUMA5) ---*/
@@ -816,7 +816,6 @@ int adm_power_config(int state) {
         return -1;
     }
     cpmac_global.power.setup.mode[pstate.Bits.port] = pstate.Bits.status;
-#   if defined(POWERMANAGEMENT_THROTTLE_ETH)
     cpmac_global.power.port_throttle_req[pstate.Bits.port] = pstate.Bits.throttle_eth ? 1 : 0;
     DEB_TRC("[%s] sets port %u to mode %s %s\n", 
             __FUNCTION__,
@@ -825,14 +824,6 @@ int adm_power_config(int state) {
             (pstate.Bits.status == ADM_PHY_POWER_SAVE) ? "ADM_PHY_POWER_SAVE" :
             (pstate.Bits.status == ADM_PHY_POWER_ON)   ? "ADM_PHY_POWER_ON" : "unknown",
             pstate.Bits.throttle_eth ? "throttled" : "");
-#   else /*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
-    DEB_TRC("[%s] sets port %u to mode %s\n", 
-            __FUNCTION__,
-            pstate.Bits.port, 
-            (pstate.Bits.status == ADM_PHY_POWER_OFF)  ? "ADM_PHY_POWER_OFF" :
-            (pstate.Bits.status == ADM_PHY_POWER_SAVE) ? "ADM_PHY_POWER_SAVE" :
-            (pstate.Bits.status == ADM_PHY_POWER_ON)   ? "ADM_PHY_POWER_ON" : "unknown");
-#   endif /*--- #else ---*/ /*--- #if defined(POWERMANAGEMENT_THROTTLE_ETH) ---*/
 
     cpphy_mgmt_check_powersave_settings();
     return 0;

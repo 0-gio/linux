@@ -219,7 +219,7 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
     struct cpmac_devinfo *devinfo = netdev_priv(dev);
     struct net_device_stats *stats = &devinfo->stats;
 
-#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5))
+#   if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5))
     if(dev->tx_queue_len) {
         cpmac_priv_t *cpmac_priv = (cpmac_priv_t *) netdev_priv(devinfo->real_dev);
         if(atomic_read(&cpmac_priv->cppi->TxPrioQueues.q[0].Free) == 0) {
@@ -230,7 +230,7 @@ static int cpmaceth_hard_start_xmit(struct sk_buff *skb, struct net_device *dev)
             return NETDEV_TX_BUSY;
         }
     }
-#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_FUSIV_VX185) || defined(CONFIG_ARCH_PUMA5)) ---*/
+#   endif /*--- #if !(defined(CONFIG_FUSIV_VX180) || defined(CONFIG_ARCH_PUMA5)) ---*/
 
     /* use queue 0 */
     skb->uniq_id &= 0xffffff;

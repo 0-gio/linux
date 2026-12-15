@@ -29,7 +29,6 @@ void cpmac_puma_init(struct net_device *dev, void *phy_dev);
 void cpmac_puma_set_dev(struct net_device *dev);
 struct net_device *cpmac_puma_get_dev(void);
 void cpmac_puma_open(void);
-void cpmac_puma_close(void);
 void cpmac_puma_if_rx(struct sk_buff *skb);
 void cpmac_puma_rx_final(struct sk_buff *skb);
 void cpmac_puma_transfer_startstop(unsigned int start);

@@ -22,7 +22,7 @@
 #include "br_private.h"
 
 #define to_dev(obj)	container_of(obj, struct device, kobj)
-#define to_bridge(cd)	((struct net_bridge *)netdev_priv(to_net_dev(cd)))
+#define to_bridge(cd)	((struct net_bridge *)(to_net_dev(cd)->priv))
 
 /*
  * Common code for storing bridge parameters.
@@ -172,8 +172,7 @@ static ssize_t store_stp_state(struct device *d,
 	if (endp == buf)
 		return -EINVAL;
 
-	if (!rtnl_trylock())
-		return restart_syscall();
+	rtnl_lock();
 	br_stp_set_enabled(br, val);
 	rtnl_unlock();
 

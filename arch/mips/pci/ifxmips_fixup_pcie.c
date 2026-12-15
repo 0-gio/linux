@@ -55,7 +55,6 @@ ifx_pcie_fixup_resource(struct pci_dev *dev)
     IFX_PCIE_PRINT(PCIE_MSG_FIXUP, "%s dev %s: exit\n", __func__, pci_name(dev));
 }
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INFINEON, PCI_DEVICE_ID_INFINEON_PCIE, ifx_pcie_fixup_resource);
-DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_LANTIQ, PCI_VENDOR_ID_LANTIQ, ifx_pcie_fixup_resource);
 
 static void __devinit
 ifx_pcie_rc_class_early_fixup(struct pci_dev *dev)
@@ -75,5 +74,3 @@ ifx_pcie_rc_class_early_fixup(struct pci_dev *dev)
 DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_INFINEON, PCI_DEVICE_ID_INFINEON_PCIE,
      ifx_pcie_rc_class_early_fixup);
 
-DECLARE_PCI_FIXUP_EARLY(PCI_VENDOR_ID_LANTIQ, PCI_DEVICE_ID_LANTIQ_PCIE,
-     ifx_pcie_rc_class_early_fixup);

@@ -35,7 +35,7 @@
 #ifdef __KERNEL__
   #include <linux/version.h>
   #include <linux/if_pppox.h>
- #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
+ #ifdef CONFIG_NF_CONNTRACK_SUPPORT
   #include <net/netfilter/nf_conntrack.h>    /* protocol independent conntrack */
  #else
   #include <linux/netfilter_ipv4/ip_conntrack.h>
@@ -44,8 +44,8 @@
 
 #if defined(CONFIG_IFX_PMCU) || defined(CONFIG_IFX_PMCU_MODULE)
   //PMCU specific Head File
-  #include <ifx_types.h>
-  #include <ifx_pmcu.h>
+  #include <asm/ifx/ifx_types.h>
+  #include <asm/ifx/ifx_pmcu.h>
 #endif  //end of CONFIG_IFX_PMCU
 
 /*
@@ -104,22 +104,7 @@
   #define IFNAMSIZ                              16
 #endif
 
-#define NIPQUAD(addr) \
-    ((unsigned char *)&addr)[0], \
-    ((unsigned char *)&addr)[1], \
-    ((unsigned char *)&addr)[2], \
-    ((unsigned char *)&addr)[3]
 
-#undef NIP6
-#define NIP6(addr) \
-         ntohs(((unsigned short *)addr)[0]), \
-         ntohs(((unsigned short *)addr)[1]), \
-         ntohs(((unsigned short *)addr)[2]), \
-         ntohs(((unsigned short *)addr)[3]), \
-         ntohs(((unsigned short *)addr)[4]), \
-         ntohs(((unsigned short *)addr)[5]), \
-         ntohs(((unsigned short *)addr)[6]), \
-         ntohs(((unsigned short *)addr)[7])
 
 /*
  * ####################################
@@ -146,11 +131,6 @@
 */
   typedef unsigned char         uint8_t;
 
-/*! 
-    \brief This is the unsigned char 64-bit data type.
-*/
-  typedef unsigned long long        uint64_t;
-
 #endif
 
 /*
@@ -172,9 +152,7 @@ typedef uint32_t                IPADDR;
  */
   typedef union {
 	uint32_t ip;        /*!< the storage buffer for ipv4 */
-#ifdef CONFIG_IFX_PPA_IPv6_ENABLE    
 	uint32_t ip6[4];    /*!< the storage buffer for ipv6 */
-#endif
   }PPA_IPADDR;
 
 #ifdef __KERNEL__
@@ -189,7 +167,7 @@ typedef uint32_t                IPADDR;
             A packet is classified to such a session by SPI/NAT infrastructure.
             In Linux, this is defined to the Linux ip_conntrack/nf_conntrack structure.
 */
- #if defined(CONFIG_NF_CONNTRACK_SUPPORT) || defined(CONFIG_NF_CONNTRACK)
+ #ifdef CONFIG_NF_CONNTRACK_SUPPORT
   typedef struct nf_conn        PPA_SESSION;
  #else
   typedef struct ip_conntrack   PPA_SESSION;
@@ -328,7 +306,7 @@ typedef uint32_t                IPADDR;
    \return point to the transport protocol header.
    \note Provide anything required to put in remark section.
 */
-//  uint8_t *skb_transport_header(const PPA_BUF *ppa_buf);
+  uint8_t *skb_transport_header(const PPA_BUF *ppa_buf);
 
 
 /*! \brief   Get the PPA buffer MAC header.            
@@ -1469,7 +1447,7 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
     \return 
     \note
 */
-  void ppa_unregister_chrdev(int32_t  major, const uint8_t *name);
+  int32_t ppa_unregister_chrdev(int32_t  major, const uint8_t *name);
 
 /*! \brief  format a string to buffer, in linux, it is snprintf
     \return 
@@ -1550,7 +1528,6 @@ int32_t ppa_buf_cloned(PPA_BUF *ppa_buf);
     \note
 */
   uint16_t ppa_vlan_dev_get_egress_qos_mask(PPA_NETIF *dev, PPA_BUF *buf);
-
 #endif  //  __KERNEL__
 /* @} */
 

@@ -13,8 +13,8 @@ BINDIR= /usr/local/bin
 
 include Makefile.inc
 
-INSTALL_ROOT = ${DEPTH}/rootfs-${BOARD_TYPE}${BUILD_CONFIG}.optbuild/
-INSTALL_ROOT2 = ${DEPTH}/rootfs-${BOARD_TYPE}${BUILD_CONFIG}.build/
+INSTALL_ROOT = ${DEPTH}/rootfs-${BOARD_TYPE}.optbuild/
+INSTALL_ROOT2 = ${DEPTH}/rootfs-${BOARD_TYPE}.build/
 INCS+=  -I${HAL} -I${HAL}/${OS} -I${ATH_HAL} -I${obj}/${DEPTH} -I${COMMON} -I${ATH_RATE} -I${ATH} -I${WLAN}
 CFLAGS= ${INCS} -g -O2 -Wall
 
@@ -36,8 +36,6 @@ strip_all:
 	${STRIP} ethreg	
 
 install: all strip_all
-	mkdir -p $(INSTALL_ROOT)/usr/bin
-	mkdir -p $(INSTALL_ROOT2)/usr/bin
 	for i in ${ALL}; do \
 		rm -f $(INSTALL_ROOT)/usr/bin/$$i; \
 		rm -f $(INSTALL_ROOT2)/usr/bin/$$i; \

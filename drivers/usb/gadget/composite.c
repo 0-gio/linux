@@ -149,17 +149,16 @@ done:
 int usb_function_deactivate(struct usb_function *function)
 {
 	struct usb_composite_dev	*cdev = function->config->cdev;
-	unsigned long			flags;
 	int				status = 0;
 
-	spin_lock_irqsave(&cdev->lock, flags);
+	spin_lock(&cdev->lock);
 
 	if (cdev->deactivations == 0)
 		status = usb_gadget_disconnect(cdev->gadget);
 	if (status == 0)
 		cdev->deactivations++;
 
-	spin_unlock_irqrestore(&cdev->lock, flags);
+	spin_unlock(&cdev->lock);
 	return status;
 }
 
@@ -602,7 +601,7 @@ static int get_string(struct usb_composite_dev *cdev,
 			}
 		}
 
-		for (len = 0; len <= 126 && s->wData[len]; len++)
+		for (len = 0; s->wData[len] && len <= 126; len++)
 			continue;
 		if (!len)
 			return -EINVAL;
@@ -683,17 +682,9 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 	struct usb_composite_dev	*cdev = get_gadget_data(gadget);
 	struct usb_request		*req = cdev->req;
 	int				value = -EOPNOTSUPP;
-	#if defined(__IFX_USB_GADGET__) && defined(__NOSWAPINCTRL__)
-		u16				w_index  = (ctrl->wIndex);
-		u8				intf     = w_index & 0xFF;
-		u16				w_value  = (ctrl->wValue);
-		u16				w_length = (ctrl->wLength);
-	#else
-		u16				w_index  = le16_to_cpu(ctrl->wIndex);
-		u8				intf     = w_index & 0xFF;
-		u16				w_value  = le16_to_cpu(ctrl->wValue);
-		u16				w_length = le16_to_cpu(ctrl->wLength);
-	#endif
+	u16				w_index = le16_to_cpu(ctrl->wIndex);
+	u16				w_value = le16_to_cpu(ctrl->wValue);
+	u16				w_length = le16_to_cpu(ctrl->wLength);
 	struct usb_function		*f = NULL;
 
 	/* partial re-init of the response message; the function or the
@@ -778,10 +769,10 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 			goto unknown;
 		if (!cdev->config || w_index >= MAX_CONFIG_INTERFACES)
 			break;
-		f = cdev->config->interface[intf];
+		f = cdev->config->interface[w_index];
 		if (!f)
 			break;
-		if (w_value && !f->set_alt)
+		if (w_value && !f->get_alt)
 			break;
 		value = f->set_alt(f, w_index, w_value);
 		break;
@@ -790,7 +781,7 @@ composite_setup(struct usb_gadget *gadget, const struct usb_ctrlrequest *ctrl)
 			goto unknown;
 		if (!cdev->config || w_index >= MAX_CONFIG_INTERFACES)
 			break;
-		f = cdev->config->interface[intf];
+		f = cdev->config->interface[w_index];
 		if (!f)
 			break;
 		/* lots of interfaces only need altsetting zero... */
@@ -817,7 +808,7 @@ unknown:
 		 */
 		if ((ctrl->bRequestType & USB_RECIP_MASK)
 				== USB_RECIP_INTERFACE) {
-			f = cdev->config->interface[intf];
+			f = cdev->config->interface[w_index];
 			if (f && f->setup)
 				value = f->setup(f, ctrl);
 			else
@@ -908,11 +899,7 @@ composite_unbind(struct usb_gadget *gadget)
 		composite->unbind(cdev);
 
 	if (cdev->req) {
-		#if defined(__IFX_USB_GADGET__)
-			gadget_free_buffer(cdev->req->buf);
-		#else
-			kfree(cdev->req->buf);
-		#endif
+		kfree(cdev->req->buf);
 		usb_ep_free_request(gadget->ep0, cdev->req);
 	}
 	kfree(cdev);
@@ -960,11 +947,7 @@ static int __init composite_bind(struct usb_gadget *gadget)
 	cdev->req = usb_ep_alloc_request(gadget->ep0, GFP_KERNEL);
 	if (!cdev->req)
 		goto fail;
-	#if defined(__IFX_USB_GADGET__)
-		cdev->req->buf = gadget_alloc_buffer(USB_BUFSIZ);
-	#else
-		cdev->req->buf = kmalloc(USB_BUFSIZ, GFP_KERNEL);
-	#endif
+	cdev->req->buf = kmalloc(USB_BUFSIZ, GFP_KERNEL);
 	if (!cdev->req->buf)
 		goto fail;
 	cdev->req->complete = composite_setup_complete;
@@ -1029,7 +1012,7 @@ composite_suspend(struct usb_gadget *gadget)
 	struct usb_composite_dev	*cdev = get_gadget_data(gadget);
 	struct usb_function		*f;
 
-	/* REVISIT:  should we have config level
+	/* REVISIT:  should we have config and device level
 	 * suspend/resume callbacks?
 	 */
 	DBG(cdev, "suspend\n");
@@ -1039,8 +1022,6 @@ composite_suspend(struct usb_gadget *gadget)
 				f->suspend(f);
 		}
 	}
-	if (composite->suspend)
-		composite->suspend(cdev);
 }
 
 static void
@@ -1049,12 +1030,10 @@ composite_resume(struct usb_gadget *gadget)
 	struct usb_composite_dev	*cdev = get_gadget_data(gadget);
 	struct usb_function		*f;
 
-	/* REVISIT:  should we have config level
+	/* REVISIT:  should we have config and device level
 	 * suspend/resume callbacks?
 	 */
 	DBG(cdev, "resume\n");
-	if (composite->resume)
-		composite->resume(cdev);
 	if (cdev->config) {
 		list_for_each_entry(f, &cdev->config->functions, list) {
 			if (f->resume)

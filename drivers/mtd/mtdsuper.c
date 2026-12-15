@@ -74,22 +74,20 @@ static int get_sb_mtd_aux(struct file_system_type *fs_type, int flags,
 
 	ret = fill_super(sb, data, flags & MS_SILENT ? 1 : 0);
 	if (ret < 0) {
-		deactivate_locked_super(sb);
+		up_write(&sb->s_umount);
+		deactivate_super(sb);
 		return ret;
 	}
 
 	/* go */
 	sb->s_flags |= MS_ACTIVE;
-	simple_set_mnt(mnt, sb);
-
-	return 0;
+	return simple_set_mnt(mnt, sb);
 
 	/* new mountpoint for an already mounted superblock */
 already_mounted:
 	DEBUG(1, "MTDSB: Device %d (\"%s\") is already mounted\n",
 	      mtd->index, mtd->name);
-	simple_set_mnt(mnt, sb);
-	ret = 0;
+	ret = simple_set_mnt(mnt, sb);
 	goto out_put;
 
 out_error:

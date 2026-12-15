@@ -1,0 +1,1 @@
+cmd_net/bridge/netfilter/ebt_vlan.ko := /home/jpluschke/FBox/test/GPL_test/GU_SELL11_GPL_7390/archiv/tmp-Fritz_Box_7390-gcc_x86_64/usr/bin/mips-linux-ld -r  -m elf32btsmip  --build-id -o net/bridge/netfilter/ebt_vlan.ko net/bridge/netfilter/ebt_vlan.o net/bridge/netfilter/ebt_vlan.mod.o

@@ -63,7 +63,7 @@
 extern int ifx_danube_pre_1_4;
 #elif defined(CONFIG_AR9)
 #include "ifxmips_deu_ar9.h"
-#elif defined(CONFIG_VR9) || defined(CONFIG_AR10)
+#elif defined(CONFIG_VR9)
 #include "ifxmips_deu_vr9.h"
 #else
 #error "Unkown platform"
@@ -72,11 +72,14 @@ extern int ifx_danube_pre_1_4;
 /* DMA specific header and variables */
 #ifdef CONFIG_CRYPTO_DEV_DMA
 #include "ifxmips_deu_dma.h"
-#include <asm/ifx/irq.h>
-#include <asm/ifx/ifx_dma_core.h>
+#include <irq.h>
+#include <ifx_dma_core.h>
 extern _ifx_deu_device ifx_deu[1];
 extern u32 *des_buff_in;
 extern u32 *des_buff_out;
+#ifndef CONFIG_CRYPTO_DEV_POLL_DMA
+#define CONFIG_CRYPTO_DEV_POLL_DMA
+#endif  /* CONFIG_CRYPTO_DEV_POLL_DMA */
 #endif  /* CONFIG_CRYPTO_DEV_DMA */
 
 #if 0
@@ -165,7 +168,7 @@ int des_setkey(struct crypto_tfm *tfm, const u8 *key,
 {
         struct des_ctx *dctx = crypto_tfm_ctx(tfm);
 
-        //printk("setkey in %s\n", __FILE__);
+        printk("setkey in %s\n", __FILE__);
 
         dctx->controlr_M = 0;   // des
         dctx->key_length = keylen;
@@ -211,7 +214,7 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         volatile struct des_t *des = (struct des_t *) DES_3DES_START;
         struct des_ctx *dctx = ctx_arg;
         u32 *key = dctx->expkey;
-        unsigned long flag;
+        u32 flag;
 
 #ifndef CONFIG_CRYPTO_DEV_DMA
         int i = 0;
@@ -299,6 +302,10 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
 
 #else /* dma mode */
 
+    /* Prepare Rx buf length used in dma psuedo interrupt */
+    //deu_priv->deu_rx_buf = out_arg;
+    //deu_priv->deu_rx_len = nbytes;
+
     /* memory alignment issue */
     dword_mem_aligned_in = (u32 *) DEU_DWORD_REORDERING(in_arg, des_buff_in, BUFFER_IN, nbytes);
 
@@ -320,9 +327,10 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
     }
 
     WAIT_DES_DMA_READY();
-    outcopy = (u32 *) DEU_DWORD_REORDERING(out_arg, des_buff_out, BUFFER_OUT, nbytes);
 
 #ifdef CONFIG_CRYPTO_DEV_POLL_DMA
+
+    outcopy = (u32 *) DEU_DWORD_REORDERING(out_arg, des_buff_out, BUFFER_OUT, nbytes);
 
     // polling DMA rx channel
     while ((dma_device_read (dma_device, (u8 **) &out_dma, NULL)) == 0) {
@@ -336,16 +344,14 @@ void ifx_deu_des_core (void *ctx_arg, u8 *out_arg, const u8 *in_arg,
         }
     }
 
-    WAIT_DES_DMA_READY();    
+    WAIT_DES_DMA_READY();
+    
     DES_MEMORY_COPY(outcopy, out_dma, out_arg, nbytes); 
    
 
 #else
 
     CRTCL_SECT_END;    /* Sleep and wait for Rx finished */
-    /* Prepare Rx buf length used in dma psuedo interrupt */
-    deu_priv->deu_rx_buf = out_arg;
-    deu_priv->deu_rx_len = nbytes;
     DEU_WAIT_EVENT(deu_priv->deu_thread_wait, DEU_EVENT, deu_priv->deu_event_flags);
     CRTCL_SECT_START;
 
@@ -553,7 +559,7 @@ int des3_ede_setkey(struct crypto_tfm *tfm, const u8 *key,
 {
         struct des_ctx *dctx = crypto_tfm_ctx(tfm);
 
-        //printk("setkey in %s\n", __FILE__);
+        printk("setkey in %s\n", __FILE__);
 
         dctx->controlr_M = keylen / 8 + 1;      // 3DES EDE1 / EDE2 / EDE3 Mode
         dctx->key_length = keylen;
@@ -749,6 +755,7 @@ int cbc_des_encrypt(struct blkcipher_desc *desc,
 
         while ((nbytes = walk.nbytes)) {
                 u8 *iv = walk.iv;
+                //printk("iv = %08x\n", *(u32 *)iv);
                 nbytes -= (nbytes % DES_BLOCK_SIZE); 
                 ifx_deu_des_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                                iv, nbytes, CRYPTO_DIR_ENCRYPT, 0);      
@@ -788,6 +795,7 @@ int cbc_des_decrypt(struct blkcipher_desc *desc,
 
         while ((nbytes = walk.nbytes)) {
                 u8 *iv = walk.iv;
+                //printk("iv = %08x\n", *(u32 *)iv);            
                 nbytes -= (nbytes % DES_BLOCK_SIZE); 
                 ifx_deu_des_cbc(ctx, walk.dst.virt.addr, walk.src.virt.addr, 
                                iv, nbytes, CRYPTO_DIR_DECRYPT, 0);
@@ -858,7 +866,7 @@ int __init ifxdeu_init_des (void)
     int ret = -ENOSYS;
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE 
-#define IFX_DEU_DRV_VERSION  "2.0.0"
+#define IFX_DEU_DRV_VERSION  "1.0.1"
     printk(KERN_INFO "Lantiq Technologies DEU Driver version %s\n", IFX_DEU_DRV_VERSION);
 
 #if 0
@@ -963,9 +971,9 @@ void __exit ifxdeu_fini_des (void)
 
 #ifdef CONFIG_CRYPTO_DEV_PWR_SAVE_MODE
 #ifdef CONFIG_CRYPTO_DEV_DMA
+    ifxdeu_fini_dma();
     FREE_MEMORY(des_buff_in);
     FREE_MEMORY(des_buff_out);
 #endif /* CONFIG_CRYPTO_DEV_DMA_DANUBE */
 #endif /* CONFIG_CRYPTO_DEV_PWR_SAVE_MODE */
 }
-
