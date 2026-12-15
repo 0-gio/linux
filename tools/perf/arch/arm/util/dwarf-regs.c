@@ -8,7 +8,7 @@
  * published by the Free Software Foundation.
  */
 
-#include <stddef.h>
+#include <libio.h>
 #include <dwarf-regs.h>
 
 struct pt_regs_dwarfnum {

@@ -46,8 +46,6 @@ struct debug_obj {
  *			fails
  * @fixup_free:		fixup function, which is called when the free check
  *			fails
- * @fixup_assert_init:  fixup function, which is called when the assert_init
- *			check fails
  */
 struct debug_obj_descr {
 	const char		*name;
@@ -56,19 +54,16 @@ struct debug_obj_descr {
 	int (*fixup_activate)	(void *addr, enum debug_obj_state state);
 	int (*fixup_destroy)	(void *addr, enum debug_obj_state state);
 	int (*fixup_free)	(void *addr, enum debug_obj_state state);
-	int (*fixup_assert_init)(void *addr, enum debug_obj_state state);
 };
 
 #ifdef CONFIG_DEBUG_OBJECTS
 extern void debug_object_init      (void *addr, struct debug_obj_descr *descr);
 extern void
 debug_object_init_on_stack(void *addr, struct debug_obj_descr *descr);
-extern int debug_object_activate  (void *addr, struct debug_obj_descr *descr);
-extern int debug_object_get_state(void *addr);
+extern void debug_object_activate  (void *addr, struct debug_obj_descr *descr);
 extern void debug_object_deactivate(void *addr, struct debug_obj_descr *descr);
 extern void debug_object_destroy   (void *addr, struct debug_obj_descr *descr);
 extern void debug_object_free      (void *addr, struct debug_obj_descr *descr);
-extern void debug_object_assert_init(void *addr, struct debug_obj_descr *descr);
 
 /*
  * Active state:
@@ -82,51 +77,28 @@ debug_object_active_state(void *addr, struct debug_obj_descr *descr,
 extern void debug_objects_early_init(void);
 extern void debug_objects_mem_init(void);
 #else
-static inline int debug_object_get_state(void *addr) { return 0; }
 static inline void
-debug_object_init      (void *addr, struct debug_obj_descr *descr) { }
+debug_object_init      (void *addr __attribute__((unused)), struct debug_obj_descr *descr __attribute__((unused))) { }
 static inline void
-debug_object_init_on_stack(void *addr, struct debug_obj_descr *descr) { }
-static inline int
-debug_object_activate  (void *addr, struct debug_obj_descr *descr) { return 0; }
+debug_object_init_on_stack(void *addr __attribute__((unused)), struct debug_obj_descr *descr __attribute__((unused))) { }
 static inline void
-debug_object_deactivate(void *addr, struct debug_obj_descr *descr) { }
+debug_object_activate  (void *addr __attribute__((unused)), struct debug_obj_descr *descr __attribute__((unused))) { }
 static inline void
-debug_object_destroy   (void *addr, struct debug_obj_descr *descr) { }
+debug_object_deactivate(void *addr __attribute__((unused)), struct debug_obj_descr *descr __attribute__((unused))) { }
 static inline void
-debug_object_free      (void *addr, struct debug_obj_descr *descr) { }
+debug_object_destroy   (void *addr __attribute__((unused)), struct debug_obj_descr *descr __attribute__((unused))) { }
 static inline void
-debug_object_assert_init(void *addr, struct debug_obj_descr *descr) { }
+debug_object_free      (void *addr __attribute__((unused)), struct debug_obj_descr *descr __attribute__((unused))) { }
 
 static inline void debug_objects_early_init(void) { }
 static inline void debug_objects_mem_init(void) { }
-
-#endif
-
-#ifdef CONFIG_DEBUG_MEM_USAGE
-
-struct debug_obj_trace {
-	struct hlist_node	node;
-	void			*addr;
-	void			*stack[9];
-	int			size;
-};
-
-extern void debug_object_trace_init(void *addr, void **stack, size_t size);
-extern void debug_object_trace_free(void *addr);
-
-extern void debug_mem_usage_init(void);
-
-#else
-static inline void debug_mem_usage_init(void) { }
-
 #endif
 
 #ifdef CONFIG_DEBUG_OBJECTS_FREE
 extern void debug_check_no_obj_freed(const void *address, unsigned long size);
 #else
 static inline void
-debug_check_no_obj_freed(const void *address, unsigned long size) { }
+debug_check_no_obj_freed(const void *address __attribute__((unused)), unsigned long size __attribute__((unused))) { }
 #endif
 
 #endif

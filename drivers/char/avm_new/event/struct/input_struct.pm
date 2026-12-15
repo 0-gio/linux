@@ -1113,8 +1113,6 @@ $struct{wlan_event_data_client_connect_info} = {
         { "type" => "uint8_t", "name" => "reason" },
         { "type" => "uint32_t", "name" => "max_node_count" },
         { "type" => "uint16_t", "name" => "ieee80211_code" },
-        { "type" => "uint8_t", "name" => "is_mlo" },
-        { "type" => "uint8_t", "anzahl" => "6", "name" => "mld_mac" },
     ]
 };
 
@@ -1161,7 +1159,6 @@ $struct{wlan_event_data_channel} = {
     "struct" => [
         { "type" => "uint32_t", "name" => "primary_freq_kHz" },
         { "type" => "enum wlan_event_chanwidth", "name" => "chanwidth" },
-        { "type" => "uint16_t", "name" => "puncture_map" },
     ]
 };
 
@@ -1197,20 +1194,6 @@ $struct{wlan_event_data_radar_block_end} = {
         { "type" => "char", "anzahl" => "IFNAMSIZ + 1", "name" => "iface"       },
         { "type" => "unsigned int",                     "name" => "center_freq" },
         { "type" => "unsigned int",                     "name" => "width"       },
-    ]
-};
-
-$struct{wlan_event_data_airtime_push} = {
-    "priority" => 10000,
-    "name" => "wlan_event_data_airtime_push",
-    "struct" => [
-        { "type" => "uint8_t",                          "name" => "interface_id" },
-        { "type" => "uint64_t",                         "name" => "timestamp"    },
-        { "type" => "uint8_t",                          "name" => "rxc_pct"      },
-        { "type" => "uint8_t",                          "name" => "rxf_pct"      },
-        { "type" => "uint8_t",                          "name" => "txf_pct"      },
-        { "type" => "int8_t",                           "name" => "nf"           },
-        { "type" => "struct wlan_event_data_channel",   "name" => "chan"         },
     ]
 };
 
@@ -1259,7 +1242,7 @@ $struct{_avm_event_fax_file} = {
 	"struct" => [
         { "type" => "struct _avm_event_header", "name" => "header" },
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__kernel_old_time_t", "name" => "date" }
+        { "type" => "time_t", "name" => "date" }
     ]
 };
 
@@ -1268,7 +1251,7 @@ $struct{avm_event_fax_file} = {
     "name" => "avm_event_fax_file",
 	"struct" => [
         { "type" => "enum fax_file_event_type", "name" => "action" },
-        { "type" => "__kernel_old_time_t", "name" => "date" }
+        { "type" => "time_t", "name" => "date" }
     ]
 };
 

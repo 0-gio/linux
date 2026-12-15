@@ -206,6 +206,11 @@ struct avm_pa_pid {
    u32                        tx_pkts;
 };
 
+struct avm_pa_vpid {
+   struct avm_pa_vpid_cfg           cfg;
+   avm_vpid_handle                  vpid_handle;
+};
+
 /**
  * Internal interfaces provided by the avm_pa core.
  **/
@@ -232,6 +237,29 @@ struct avm_pa_pid *avm_pa_pid_get_pid(avm_pid_handle pid_handle);
  * @return 1 if the pid_handle was removed, otherwise 0. @see kref_put()
  */
 int avm_pa_pid_put(avm_pid_handle pid_handle);
+
+/**
+ * @internal
+ * Given a vpid_handle, return the corresponnding @c avm_pa_vpid.
+ *
+ * If the vpid is not registered, NULL is returned. @c avm_pa_vpid is not actually
+ * reference counted yet, but use this is provided as an interface similar to pids.
+ *
+ * @param vpid_handle Handle to the wanted @c avm_pa_vpid.
+ * @return The @c avm_pa_vpid, should be released after use with @ref avm_pa_vpid_put.
+ */
+struct avm_pa_vpid *avm_pa_vpid_get_vpid(avm_vpid_handle vpid_handle);
+
+/**
+ * @internal
+ * Release one reference to a avm_pa_vpid.
+ *
+ * @c avm_pa_vpid is not actually reference counted yet, so this doesn't do anything.
+ * But use this to be future proof.
+ *
+ * @return 1 if the vpid_handle was removed, otherwise 0. @see kref_put()
+ */
+int avm_pa_vpid_put(avm_vpid_handle vpid_handle);
 
 /**
  * @internal
@@ -263,15 +291,14 @@ void avm_pa_selector_clear_for_pid(struct list_head *selector_list, avm_pid_hand
 
 /**
  * @internal
- * Clear selectors for a given node.
+ * Clear selectors for a given vpid.
  *
- * If a node is removed, the corresponding selectors must be removed as well.
+ * If a vpid is removed, the corresponding selectors must be removed as well.
  *
  * @param selector_list The list containing applicable selectors
- * @param handle handle of the node being removed
+ * @param vpid handle of the vpid being removed
  */
-void avm_pa_selector_clear_for_node(struct list_head *selector_list, avm_pa_node_handle handle);
-
+void avm_pa_selector_clear_for_vpid(struct list_head *selector_list, avm_vpid_handle vpid);
 /**
  * @internal
  * Dump selector list into buffer, in humand-readable and machine-parsable format.
@@ -341,163 +368,6 @@ struct avm_pa_data {
 };
 
 extern struct avm_pa_data pa_data;
-
-/* ----- avm_pa_node - previously known as vpids -------------------------- */
-struct avm_pa_node {
-   struct hlist_node      list;
-   avm_pa_node_handle     handle;
-   char                   name[IFNAMSIZ];
-   struct avm_pa_node_cfg cfg;
-};
-
-/** @internal
- *
- * Register a node (internal).
- *
- * This is the internal node allocation function.
- * For what a node is about, @see avm_pa_dev_node_register().
- *
- * If the node was previously registered (matching the name),
- * then the same handle will be returned.
- *
- * @param name The name for this node
- * @param cfg Additional configuration
- *
- * @return The node handle, or <0 on error.
- *
- */
-int avm_pa_node_register(const char *name, struct avm_pa_node_cfg *cfg, gfp_t gfp_mask);
-
-/** @internal
- *
- * Unegister a node (internal).
- *
- * This is the internal node de-allocation function. The node is moved
- * to a free list where it can be restored from. It is not truly freed.
- * This implements the promise to return the same handle on
- * re-registration.
- *
- * For what a node is about, @see avm_pa_dev_node_register().
- *
- * @param name The name for this node
- * @param cfg Additional configuration
- *
- * @return The node handle, or <0 on error.
- *
- */
-void avm_pa_node_unregister(avm_pa_node_handle handle);
-
-/** @internal
- *
- * Lookup a node by name
- *
- * @param name The name to look for
- *
- * @return Pointer to the node, or @c NULL if no node could be found.
- *
- */
-struct avm_pa_node *avm_pa_node_lookup(const char *name);
-
-/** @internal
- *
- * Lookup a node by handle
- *
- * @param handle The handle to look for
- *
- * @return  Pointer to the node, or @c NULL if no node could be found.
- */
-struct avm_pa_node *avm_pa_node_lookup_handle(avm_pa_node_handle handle);
-
-
-/** @internal
- *
- * Get the handle of the most-recently recorded node. May use that
- * to check for duplicates before adding a new node to the path.
- *
- * @note If the path is empty the handle will be 0 which is not a valid
- * node handle.
- *
- * @param info The packet info
- * @return The handle of the most recently added node.
- */
-avm_pa_node_handle avm_pa_path_get_last_node(struct avm_pa_pkt_info *info);
-
-/** @internal
- *
- * Remember the node, identified by its handle, in the packet info.
- *
- * The series of nodes as travelled by the packet in the describes its "slow path".
- * Thus, an array of nodes forms a path.
- *
- * They are stored in an array (info->nodes) that can be copied out
- * later using avm_pa_path_copy()
- *
- *
- * @param info The packet info
- * @param handle The node handle to remember
- *
- * @return The count of total nodes in the packet info, including this one.
- */
-int avm_pa_path_add_node(struct avm_pa_pkt_info *info, avm_pa_node_handle handle);
-
-/** @internal
- *
- * Copy out the nodes that have been marked by avm_pa_node_mark().
- *
- * The @p handles buffer must be sufficiently large to possibly hold the
- * maximum number of nodes in the packet info.
- *
- * @param info The packet info
- * @param[out] path The path buffer
- * @param num_handles The size of the path buffer
- *
- * @return The count of total nodes in the packet info.
- */
-int avm_pa_path_copy(struct avm_pa_pkt_info *info, avm_pa_node_handle *path, size_t num_handles);
-
-/** @internal
- *
- * Calculate the effective MTU by the given path stored in the packet info.
- *
- * Not all nodes should be included in the calculation, if they are known to be
- * ingress nodes. Therefore nodes can be exempted from the calculation by the
- * @p mask parameter.
- *
- * @param path The buffer containng the path
- * @param The number of handles on the path buffer.
- * @param ipversion Whether to calculate IPv4 or IPv6 MTU
- * @param mask
- * @param[out] MTU is stored here.
- *
- * @retval 0 Success.
- */
-int avm_pa_path_calc_min_mtu(avm_pa_node_handle *path, size_t num_handles, int ipversion, u32 mask, u16 *mtu);
-
-/** @internal
- *
- * Format the path suitable for printk and similar.
- *
- * @param path The buffer containng the path
- * @param The number of handles on the path buffer.
- * @param[out] buf Pointer to the destination string
- * @param bufsize Size of the destination buffer
- *
- * @retval 0 Success
- */
-int avm_pa_path_format(avm_pa_node_handle *path, size_t num_handles, char *buf, size_t bufsize);
-
-/** @internal
- *
- * Initialize the path module.
- *
- * @retval 0 Success
- */
-int avm_pa_path_init(void);
-
-#ifdef CONFIG_PROC_FS
-void avm_pa_path_proc_init(struct proc_dir_entry *dir_entry);
-void avm_pa_path_proc_exit(struct proc_dir_entry *dir_entry);
-#endif
 
 /**
  * Validate a session.
@@ -772,13 +642,6 @@ struct proc_ops {
 #define proc_create(name, mode, proc_dir, proc_ops) \
 	proc_create(name, mode, proc_dir, &(proc_ops)->_fops)
 
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
-/* See mainline commit:
- * commit bfc18e389c7a atomics/treewide: Rename __atomic_add_unless() => atomic_fetch_add_unless()
- */
-#define atomic_fetch_add_unless(a,b,c) __atomic_add_unless(a,b,c)
 #endif
 
 #endif /* _LINUX_AVM_PA_INTERN */

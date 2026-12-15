@@ -15,7 +15,7 @@ kernel, exactly, please go ahead this way:
  * Run 'make olddefconfig' to let kconfig regenerate the original .config file;
    remember to add 'O=../path/to/build/dir' to all make calls, if you want to
    build out-of-source.  Official FRITZ!OS kernel builds do 'olddefconfig', too,
-   and we always build out-of-source.
+   and with the exception of puma6 based boards, we always build out-of-source.
 
 Now you can build the kernel almost as ususal ('make reproducibility=1 all
 install modules_install headers_install dtbs_install ...').

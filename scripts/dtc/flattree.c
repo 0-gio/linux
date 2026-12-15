@@ -261,10 +261,7 @@ static void flatten_tree(struct node *tree, struct emitter *emit,
 {
 	struct property *prop;
 	struct node *child;
-	bool seen_name_prop = false;
-
-	if (tree->deleted)
-		return;
+	int seen_name_prop = 0;
 
 	emit->beginnode(etarget, tree->labels);
 
@@ -279,7 +276,7 @@ static void flatten_tree(struct node *tree, struct emitter *emit,
 		int nameoff;
 
 		if (streq(prop->name, "name"))
-			seen_name_prop = true;
+			seen_name_prop = 1;
 
 		nameoff = stringtable_insert(strbuf, prop->name);
 

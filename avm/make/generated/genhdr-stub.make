@@ -58,7 +58,6 @@ install-headers: $(__avm_uapi_install_targets)
 # A present Kbuild file will not be overridden and allows the user to override
 # the behaviour.
 #
-$(__avm_uapi_install_targets): override srctree := $(abspath $(srctree))
 $(__avm_uapi_install_targets): __uapi_install/%/: % %/Kbuild FORCE
 	$(Q)$(MAKE) $(hdr-inst)=$(<:$(srctree)/%=%) \
 		dst=$(subst include/uapi/,include/,$(<:$(srctree)/$(src)/%=%)) \

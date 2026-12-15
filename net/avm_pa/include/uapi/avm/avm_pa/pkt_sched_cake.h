@@ -1,11 +1,6 @@
 #ifndef __LINUX_PKT_SCHED_CAKE_H
 #define __LINUX_PKT_SCHED_CAKE_H
 
-#include <linux/pkt_sched.h>
-
-/* Guard against newer kernels that have this stuff in pkt_sched.h. */
-#ifndef TCA_CAKE_MAX
-
 #include <linux/types.h>
 
 /* CAKE */
@@ -27,7 +22,6 @@ enum {
 	TCA_CAKE_MPU,
 	TCA_CAKE_INGRESS,
 	TCA_CAKE_ACK_FILTER,
-	TCA_CAKE_ACK_CLFY_PARAMS,
 	TCA_CAKE_SPLIT_GSO,
 	TCA_CAKE_FWMARK,
 	__TCA_CAKE_MAX
@@ -123,12 +117,4 @@ enum {
 	CAKE_ATM_MAX
 };
 
-struct tc_cake_qopt {
-	int ack_clfy;
-	unsigned int ack_thresh;
-	unsigned int ack_clfy_pkts;
-	__u8 priomap[3];
-};
-
-#endif /* TCA_CAKE_MAX */
-#endif /* __LINUX_PKT_SCHED_CAKE_H */
+#endif
