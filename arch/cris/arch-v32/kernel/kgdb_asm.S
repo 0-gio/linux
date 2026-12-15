@@ -5,8 +5,7 @@
  * port exceptions for kernel debugging purposes.
  */
 
-#include <linux/config.h>
-#include <asm/arch/hwregs/intr_vect.h>
+#include <arch/hwregs/intr_vect.h>
 
 	;; Exported functions.
 	.globl kgdb_handle_exception
