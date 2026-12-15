@@ -248,7 +248,7 @@ static int iscsi_check_tmf_restrictions(struct iscsi_task *task, int opcode)
 		hdr_lun = scsilun_to_int(&tmf->lun);
 		if (hdr_lun != task->sc->device->lun)
 			return 0;
-		fallthrough;
+		/* fall through */
 	case ISCSI_TM_FUNC_TARGET_WARM_RESET:
 		/*
 		 * Fail all SCSI cmd PDUs
@@ -1367,32 +1367,23 @@ void iscsi_session_failure(struct iscsi_session *session,
 }
 EXPORT_SYMBOL_GPL(iscsi_session_failure);
 
-static bool iscsi_set_conn_failed(struct iscsi_conn *conn)
-{
-	struct iscsi_session *session = conn->session;
-
-	if (session->state == ISCSI_STATE_FAILED)
-		return false;
-
-	if (conn->stop_stage == 0)
-		session->state = ISCSI_STATE_FAILED;
-
-	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx);
-	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_rx);
-	return true;
-}
-
 void iscsi_conn_failure(struct iscsi_conn *conn, enum iscsi_err err)
 {
 	struct iscsi_session *session = conn->session;
-	bool needs_evt;
 
 	spin_lock_bh(&session->frwd_lock);
-	needs_evt = iscsi_set_conn_failed(conn);
+	if (session->state == ISCSI_STATE_FAILED) {
+		spin_unlock_bh(&session->frwd_lock);
+		return;
+	}
+
+	if (conn->stop_stage == 0)
+		session->state = ISCSI_STATE_FAILED;
 	spin_unlock_bh(&session->frwd_lock);
 
-	if (needs_evt)
-		iscsi_conn_error_event(conn->cls_conn, err);
+	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_tx);
+	set_bit(ISCSI_SUSPEND_BIT, &conn->suspend_rx);
+	iscsi_conn_error_event(conn->cls_conn, err);
 }
 EXPORT_SYMBOL_GPL(iscsi_conn_failure);
 
@@ -1678,7 +1669,7 @@ int iscsi_queuecommand(struct Scsi_Host *host, struct scsi_cmnd *sc)
 				sc->result = DID_NO_CONNECT << 16;
 				break;
 			}
-			fallthrough;
+			/* fall through */
 		case ISCSI_STATE_IN_RECOVERY:
 			reason = FAILURE_SESSION_IN_RECOVERY;
 			sc->result = DID_IMM_RETRY << 16;
@@ -2126,51 +2117,6 @@ done:
 	spin_unlock(&session->frwd_lock);
 }
 
-/**
- * iscsi_conn_unbind - prevent queueing to conn.
- * @cls_conn: iscsi conn ep is bound to.
- * @is_active: is the conn in use for boot or is this for EH/termination
- *
- * This must be called by drivers implementing the ep_disconnect callout.
- * It disables queueing to the connection from libiscsi in preparation for
- * an ep_disconnect call.
- */
-void iscsi_conn_unbind(struct iscsi_cls_conn *cls_conn, bool is_active)
-{
-	struct iscsi_session *session;
-	struct iscsi_conn *conn;
-
-	if (!cls_conn)
-		return;
-
-	conn = cls_conn->dd_data;
-	session = conn->session;
-	/*
-	 * Wait for iscsi_eh calls to exit. We don't wait for the tmf to
-	 * complete or timeout. The caller just wants to know what's running
-	 * is everything that needs to be cleaned up, and no cmds will be
-	 * queued.
-	 */
-	mutex_lock(&session->eh_mutex);
-
-	iscsi_suspend_queue(conn);
-	iscsi_suspend_tx(conn);
-
-	spin_lock_bh(&session->frwd_lock);
-	if (!is_active) {
-		/*
-		 * if logout timed out before userspace could even send a PDU
-		 * the state might still be in ISCSI_STATE_LOGGED_IN and
-		 * allowing new cmds and TMFs.
-		 */
-		if (session->state == ISCSI_STATE_LOGGED_IN)
-			iscsi_set_conn_failed(conn);
-	}
-	spin_unlock_bh(&session->frwd_lock);
-	mutex_unlock(&session->eh_mutex);
-}
-EXPORT_SYMBOL_GPL(iscsi_conn_unbind);
-
 static void iscsi_prep_abort_task_pdu(struct iscsi_task *task,
 				      struct iscsi_tm *hdr)
 {
@@ -2287,7 +2233,7 @@ int iscsi_eh_abort(struct scsi_cmnd *sc)
 					      "progress\n");
 			goto success;
 		}
-		fallthrough;
+		/* fall through */
 	default:
 		session->tmf_state = TMF_INITIAL;
 		goto failed;
@@ -2674,9 +2620,7 @@ struct Scsi_Host *iscsi_host_alloc(struct scsi_host_template *sht,
 	if (xmit_can_sleep) {
 		snprintf(ihost->workq_name, sizeof(ihost->workq_name),
 			"iscsi_q_%d", shost->host_no);
-		ihost->workq = alloc_workqueue("%s",
-			WQ_SYSFS | __WQ_LEGACY | WQ_MEM_RECLAIM | WQ_UNBOUND,
-			1, ihost->workq_name);
+		ihost->workq = create_singlethread_workqueue(ihost->workq_name);
 		if (!ihost->workq)
 			goto free_host;
 	}
@@ -2820,7 +2764,7 @@ iscsi_session_setup(struct iscsi_transport *iscsit, struct Scsi_Host *shost,
 		       "must be a power of 2.\n", total_cmds);
 		total_cmds = rounddown_pow_of_two(total_cmds);
 		if (total_cmds < ISCSI_TOTAL_CMDS_MIN)
-			goto dec_session_count;
+			return NULL;
 		printk(KERN_INFO "iscsi: Rounding can_queue to %d.\n",
 		       total_cmds);
 	}
@@ -2892,34 +2836,20 @@ dec_session_count:
 }
 EXPORT_SYMBOL_GPL(iscsi_session_setup);
 
-/*
- * issi_session_remove - Remove session from iSCSI class.
- */
-void iscsi_session_remove(struct iscsi_cls_session *cls_session)
-{
-	struct iscsi_session *session = cls_session->dd_data;
-	struct Scsi_Host *shost = session->host;
-
-	iscsi_remove_session(cls_session);
-	/*
-	 * host removal only has to wait for its children to be removed from
-	 * sysfs, and iscsi_tcp needs to do iscsi_host_remove before freeing
-	 * the session, so drop the session count here.
-	 */
-	iscsi_host_dec_session_cnt(shost);
-}
-EXPORT_SYMBOL_GPL(iscsi_session_remove);
-
 /**
- * iscsi_session_free - Free iscsi session and it's resources
+ * iscsi_session_teardown - destroy session, host, and cls_session
  * @cls_session: iscsi session
  */
-void iscsi_session_free(struct iscsi_cls_session *cls_session)
+void iscsi_session_teardown(struct iscsi_cls_session *cls_session)
 {
 	struct iscsi_session *session = cls_session->dd_data;
 	struct module *owner = cls_session->transport->owner;
+	struct Scsi_Host *shost = session->host;
 
 	iscsi_pool_free(&session->cmdpool);
+
+	iscsi_remove_session(cls_session);
+
 	kfree(session->password);
 	kfree(session->password_in);
 	kfree(session->username);
@@ -2935,18 +2865,9 @@ void iscsi_session_free(struct iscsi_cls_session *cls_session)
 	kfree(session->discovery_parent_type);
 
 	iscsi_free_session(cls_session);
-	module_put(owner);
-}
-EXPORT_SYMBOL_GPL(iscsi_session_free);
 
-/**
- * iscsi_session_teardown - destroy session and cls_session
- * @cls_session: iscsi session
- */
-void iscsi_session_teardown(struct iscsi_cls_session *cls_session)
-{
-	iscsi_session_remove(cls_session);
-	iscsi_session_free(cls_session);
+	iscsi_host_dec_session_cnt(shost);
+	module_put(owner);
 }
 EXPORT_SYMBOL_GPL(iscsi_session_teardown);
 
@@ -2972,8 +2893,7 @@ iscsi_conn_setup(struct iscsi_cls_session *cls_session, int dd_size,
 	conn = cls_conn->dd_data;
 	memset(conn, 0, sizeof(*conn) + dd_size);
 
-	if (dd_size)
-		conn->dd_data = cls_conn->dd_data + sizeof(*conn);
+	conn->dd_data = cls_conn->dd_data + sizeof(*conn);
 	conn->session = session;
 	conn->cls_conn = cls_conn;
 	conn->c_stage = ISCSI_CONN_INITIAL_STAGE;
@@ -3161,10 +3081,9 @@ fail_mgmt_tasks(struct iscsi_session *session, struct iscsi_conn *conn)
 	}
 }
 
-void iscsi_conn_stop(struct iscsi_cls_conn *cls_conn, int flag)
+static void iscsi_start_session_recovery(struct iscsi_session *session,
+					 struct iscsi_conn *conn, int flag)
 {
-	struct iscsi_conn *conn = cls_conn->dd_data;
-	struct iscsi_session *session = conn->session;
 	int old_stop_stage;
 
 	mutex_lock(&session->eh_mutex);
@@ -3221,6 +3140,22 @@ void iscsi_conn_stop(struct iscsi_cls_conn *cls_conn, int flag)
 	memset(&session->tmhdr, 0, sizeof(session->tmhdr));
 	spin_unlock_bh(&session->frwd_lock);
 	mutex_unlock(&session->eh_mutex);
+}
+
+void iscsi_conn_stop(struct iscsi_cls_conn *cls_conn, int flag)
+{
+	struct iscsi_conn *conn = cls_conn->dd_data;
+	struct iscsi_session *session = conn->session;
+
+	switch (flag) {
+	case STOP_CONN_RECOVER:
+	case STOP_CONN_TERM:
+		iscsi_start_session_recovery(session, conn, flag);
+		break;
+	default:
+		iscsi_conn_printk(KERN_ERR, conn,
+				  "invalid stop flag %d\n", flag);
+	}
 }
 EXPORT_SYMBOL_GPL(iscsi_conn_stop);
 

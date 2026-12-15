@@ -101,16 +101,16 @@ void omap2_clkops_disable_clkdm(struct clk_hw *hw)
  *
  * Convert a clockdomain name stored in a struct clk 'clk' into a
  * clockdomain pointer, and save it into the struct clk.  Intended to be
- * called during clk_register(). Returns 0 on success, -EERROR otherwise.
+ * called during clk_register().  No return value.
  */
-int omap2_init_clk_clkdm(struct clk_hw *hw)
+void omap2_init_clk_clkdm(struct clk_hw *hw)
 {
 	struct clk_hw_omap *clk = to_clk_hw_omap(hw);
 	struct clockdomain *clkdm;
 	const char *clk_name;
 
 	if (!clk->clkdm_name)
-		return 0;
+		return;
 
 	clk_name = __clk_get_name(hw->clk);
 
@@ -123,15 +123,13 @@ int omap2_init_clk_clkdm(struct clk_hw *hw)
 		pr_debug("clock: could not associate clk %s to clkdm %s\n",
 			 clk_name, clk->clkdm_name);
 	}
-
-	return 0;
 }
 
 static void __init of_ti_clockdomain_setup(struct device_node *node)
 {
 	struct clk *clk;
 	struct clk_hw *clk_hw;
-	const char *clkdm_name = ti_dt_clk_name(node);
+	const char *clkdm_name = node->name;
 	int i;
 	unsigned int num_clks;
 

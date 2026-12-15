@@ -58,7 +58,6 @@
 
 #define AVM_PA_AVOID_UNALIGNED    1
 #if AVM_PA_AVOID_UNALIGNED
-#define PA_IPVERSION(iph)       (((((u8 *)iph)[0])&0xf0)>>4)
 #define PA_IPHLEN(iph)          (((((u8 *)iph)[0])&0xf)<<2)
 #define PA_IPTOTLEN(iph)        (((u16 *)iph)[1])
 #define PA_TCP_FIN(tcph)        (((u8 *)tcph)[13]&0x01)
@@ -66,9 +65,9 @@
 #define PA_TCP_RST(tcph)        (((u8 *)tcph)[13]&0x04)
 #define PA_TCP_ACK(tcph)        (((u8 *)tcph)[13]&0x10)
 #define PA_TCP_FIN_OR_RST(tcph) (((u8 *)tcph)[13]&0x05)
+#define PA_TCP_DOFF(tcph)       (((((u8 *)tcph)[12]&0xf0)>>4)*4)
 #define PA_IP6_PAYLOADLEN(ip6h) (((u16 *)ip6h)[2])
 #else
-#define PA_IPVERSION(iph)       ((iph)->version)
 #define PA_IPHLEN(iph)          ((iph)->ihl<<2)
 #define PA_IPTOTLEN(iph)        ((iph)->tot_len)
 #define PA_TCP_FIN(tcph)        ((tcph)->fin)
@@ -76,6 +75,7 @@
 #define PA_TCP_RST(tcph)        ((tcph)->rst)
 #define PA_TCP_ACK(tcph)        ((tcph)->ack)
 #define PA_TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
+#define PA_TCP_DOFF(tcph)       (((((tcph)->doff)&0xf000)>>12)*4)
 #define PA_IP6_PAYLOADLEN(ip6h) ((ip6h)->payload_len)
 #endif
 
@@ -520,14 +520,6 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
 
    return (which != AVM_PA_LIST_FREE && which < AVM_PA_LIST_MAX) && session->session_handle != 0;
 }
-
-/**
- * @internal
- * Flush sessions that hold a device reference in the ergress.
- *
- * For use in NETDEV_UNREGISTER handlers.
- */
-void avm_pa_flush_sessions_for_egress_netdev(struct net_device *dev);
 
 enum avm_pa_session_flags {
    PA_S_CREATING,     /* To serialize creation in face of multiple egress */

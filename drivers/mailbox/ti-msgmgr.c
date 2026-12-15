@@ -2,7 +2,7 @@
 /*
  * Texas Instruments' Message Manager Driver
  *
- * Copyright (C) 2015-2017 Texas Instruments Incorporated - https://www.ti.com/
+ * Copyright (C) 2015-2017 Texas Instruments Incorporated - http://www.ti.com/
  *	Nishanth Menon
  */
 
@@ -385,20 +385,14 @@ static int ti_msgmgr_send_data(struct mbox_chan *chan, void *data)
 		/* Ensure all unused data is 0 */
 		data_trail &= 0xFFFFFFFF >> (8 * (sizeof(u32) - trail_bytes));
 		writel(data_trail, data_reg);
-		data_reg += sizeof(u32);
+		data_reg++;
 	}
-
 	/*
 	 * 'data_reg' indicates next register to write. If we did not already
 	 * write on tx complete reg(last reg), we must do so for transmit
-	 * In addition, we also need to make sure all intermediate data
-	 * registers(if any required), are reset to 0 for TISCI backward
-	 * compatibility to be maintained.
 	 */
-	while (data_reg <= qinst->queue_buff_end) {
-		writel(0, data_reg);
-		data_reg += sizeof(u32);
-	}
+	if (data_reg <= qinst->queue_buff_end)
+		writel(0, qinst->queue_buff_end);
 
 	return 0;
 }

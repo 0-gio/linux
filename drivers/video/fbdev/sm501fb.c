@@ -95,7 +95,6 @@ struct sm501fb_info {
 	void __iomem		*fbmem;		/* remapped framebuffer */
 	size_t			 fbmem_len;	/* length of remapped region */
 	u8 *edid_data;
-	char *fb_mode;
 };
 
 /* per-framebuffer private data */
@@ -325,13 +324,6 @@ static int sm501fb_check_var(struct fb_var_screeninfo *var,
 	/* check the virtual size */
 
 	if (var->xres_virtual > 4096 || var->yres_virtual > 2048)
-		return -EINVAL;
-
-	/* geometry sanity checks */
-	if (var->xres + var->xoffset > var->xres_virtual)
-		return -EINVAL;
-
-	if (var->yres + var->yoffset > var->yres_virtual)
 		return -EINVAL;
 
 	/* can cope with 8,16 or 32bpp */
@@ -1013,7 +1005,7 @@ static int sm501fb_blank_crt(int blank_mode, struct fb_info *info)
 	case FB_BLANK_POWERDOWN:
 		ctrl &= ~SM501_DC_CRT_CONTROL_ENABLE;
 		sm501_misc_control(fbi->dev->parent, SM501_MISC_DAC_POWER, 0);
-		fallthrough;
+		/* fall through */
 
 	case FB_BLANK_NORMAL:
 		ctrl |= SM501_DC_CRT_CONTROL_BLANK;
@@ -1789,11 +1781,12 @@ static int sm501fb_init_fb(struct fb_info *fb, enum sm501_controller head,
 			fb->var.yres_virtual = fb->var.yres;
 		} else {
 			if (info->edid_data) {
-				ret = fb_find_mode(&fb->var, fb,
-					info->fb_mode ?: fb_mode,
+				ret = fb_find_mode(&fb->var, fb, fb_mode,
 					fb->monspecs.modedb,
 					fb->monspecs.modedb_len,
 					&sm501_default_mode, default_bpp);
+				/* edid_data is no longer needed, free it */
+				kfree(info->edid_data);
 			} else {
 				ret = fb_find_mode(&fb->var, fb,
 					   NULL, NULL, 0, NULL, 8);
@@ -1969,7 +1962,7 @@ static int sm501fb_probe(struct platform_device *pdev)
 			/* Get EDID */
 			cp = of_get_property(np, "mode", &len);
 			if (cp)
-				info->fb_mode = kstrdup(cp, GFP_KERNEL);
+				strcpy(fb_mode, cp);
 			prop = of_get_property(np, "edid", &len);
 			if (prop && len == EDID_LENGTH) {
 				info->edid_data = kmemdup(prop, EDID_LENGTH,
@@ -2026,12 +2019,6 @@ static int sm501fb_probe(struct platform_device *pdev)
 		goto err_started_crt;
 	}
 
-	/* These aren't needed any more */
-	kfree(info->edid_data);
-	kfree(info->fb_mode);
-	info->edid_data = NULL;
-	info->fb_mode = NULL;
-
 	/* we registered, return ok */
 	return 0;
 
@@ -2049,8 +2036,6 @@ err_probed_crt:
 	framebuffer_release(info->fb[HEAD_CRT]);
 
 err_alloc:
-	kfree(info->edid_data);
-	kfree(info->fb_mode);
 	kfree(info);
 
 	return ret;

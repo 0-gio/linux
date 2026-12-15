@@ -10,22 +10,12 @@
 #include <asm/siginfo.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
-#include <avm/sammel/helpers.h>
 
 /*
  * Sorted by developer interest: items for newer kernels/interfaces first,
  * since are likely to be used the most.  Fixes to old interfaces are less
  * relevant, so are put last.
  */
-
-#if !(LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0) \
-		|| LINUX_STABLE_VERSION_HAS_SUBLEVEL(5, 10, 258) \
-		|| LINUX_STABLE_VERSION_HAS_SUBLEVEL(5, 15, 209))
-static inline bool mem_is_zero(const void *s, size_t n)
-{
-	return !memchr_inv(s, 0, n);
-}
-#endif
 
 /*
  * of_overlay_fdt_apply() got a fourth argument in Linux v6.6.
@@ -114,11 +104,6 @@ static inline struct task_struct *thread_task(struct thread_info* ti)
 	return ti->task;
 #endif
 }
-#endif
-
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 8, 0)
-#define copy_from_kernel_nofault probe_kernel_read
-#define get_kernel_nofault(retval, addr) probe_kernel_address(addr, retval)
 #endif
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 0, 0)

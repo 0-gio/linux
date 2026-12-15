@@ -312,10 +312,6 @@ static int vfio_virt_config_read(struct vfio_pci_device *vdev, int pos,
 	return count;
 }
 
-static struct perm_bits direct_ro_perms = {
-	.readfn = vfio_direct_config_read,
-};
-
 /* Default capability regions to read-only, no-virtualization */
 static struct perm_bits cap_perms[PCI_CAP_ID_MAX + 1] = {
 	[0 ... PCI_CAP_ID_MAX] = { .readfn = vfio_direct_config_read }
@@ -468,35 +464,30 @@ static void vfio_bar_fixup(struct vfio_pci_device *vdev)
 {
 	struct pci_dev *pdev = vdev->pdev;
 	int i;
-	__le32 *vbar;
+	__le32 *bar;
 	u64 mask;
 
-	if (!vdev->bardirty)
-		return;
+	bar = (__le32 *)&vdev->vconfig[PCI_BASE_ADDRESS_0];
 
-	vbar = (__le32 *)&vdev->vconfig[PCI_BASE_ADDRESS_0];
-
-	for (i = 0; i < PCI_STD_NUM_BARS; i++, vbar++) {
-		int bar = i + PCI_STD_RESOURCES;
-
-		if (!pci_resource_start(pdev, bar)) {
-			*vbar = 0; /* Unmapped by host = unimplemented to user */
+	for (i = PCI_STD_RESOURCES; i <= PCI_STD_RESOURCE_END; i++, bar++) {
+		if (!pci_resource_start(pdev, i)) {
+			*bar = 0; /* Unmapped by host = unimplemented to user */
 			continue;
 		}
 
-		mask = ~(pci_resource_len(pdev, bar) - 1);
+		mask = ~(pci_resource_len(pdev, i) - 1);
 
-		*vbar &= cpu_to_le32((u32)mask);
-		*vbar |= vfio_generate_bar_flags(pdev, bar);
+		*bar &= cpu_to_le32((u32)mask);
+		*bar |= vfio_generate_bar_flags(pdev, i);
 
-		if (*vbar & cpu_to_le32(PCI_BASE_ADDRESS_MEM_TYPE_64)) {
-			vbar++;
-			*vbar &= cpu_to_le32((u32)(mask >> 32));
+		if (*bar & cpu_to_le32(PCI_BASE_ADDRESS_MEM_TYPE_64)) {
+			bar++;
+			*bar &= cpu_to_le32((u32)(mask >> 32));
 			i++;
 		}
 	}
 
-	vbar = (__le32 *)&vdev->vconfig[PCI_ROM_ADDRESS];
+	bar = (__le32 *)&vdev->vconfig[PCI_ROM_ADDRESS];
 
 	/*
 	 * NB. REGION_INFO will have reported zero size if we weren't able
@@ -506,14 +497,14 @@ static void vfio_bar_fixup(struct vfio_pci_device *vdev)
 	if (pci_resource_start(pdev, PCI_ROM_RESOURCE)) {
 		mask = ~(pci_resource_len(pdev, PCI_ROM_RESOURCE) - 1);
 		mask |= PCI_ROM_ADDRESS_ENABLE;
-		*vbar &= cpu_to_le32((u32)mask);
+		*bar &= cpu_to_le32((u32)mask);
 	} else if (pdev->resource[PCI_ROM_RESOURCE].flags &
 					IORESOURCE_ROM_SHADOW) {
 		mask = ~(0x20000 - 1);
 		mask |= PCI_ROM_ADDRESS_ENABLE;
-		*vbar &= cpu_to_le32((u32)mask);
+		*bar &= cpu_to_le32((u32)mask);
 	} else
-		*vbar = 0;
+		*bar = 0;
 
 	vdev->bardirty = false;
 }
@@ -1844,17 +1835,9 @@ static ssize_t vfio_config_do_rw(struct vfio_pci_device *vdev, char __user *buf,
 		cap_start = *ppos;
 	} else {
 		if (*ppos >= PCI_CFG_SPACE_SIZE) {
-			/*
-			 * We can get a cap_id that exceeds PCI_EXT_CAP_ID_MAX
-			 * if we're hiding an unknown capability at the start
-			 * of the extended capability list.  Use default, ro
-			 * access, which will virtualize the id and next values.
-			 */
-			if (cap_id > PCI_EXT_CAP_ID_MAX)
-				perm = &direct_ro_perms;
-			else
-				perm = &ecap_perms[cap_id];
+			WARN_ON(cap_id > PCI_EXT_CAP_ID_MAX);
 
+			perm = &ecap_perms[cap_id];
 			cap_start = vfio_find_cap_start(vdev, *ppos);
 		} else {
 			WARN_ON(cap_id > PCI_CAP_ID_MAX);

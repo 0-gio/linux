@@ -473,8 +473,6 @@ MODULE_DEVICE_TABLE (pci, ali15x3_ids);
 
 static int ali15x3_probe(struct pci_dev *dev, const struct pci_device_id *id)
 {
-	int ret;
-
 	if (ali15x3_setup(dev)) {
 		dev_err(&dev->dev,
 			"ALI15X3 not detected, module not inserted.\n");
@@ -486,15 +484,7 @@ static int ali15x3_probe(struct pci_dev *dev, const struct pci_device_id *id)
 
 	snprintf(ali15x3_adapter.name, sizeof(ali15x3_adapter.name),
 		"SMBus ALI15X3 adapter at %04x", ali15x3_smba);
-	ret = i2c_add_adapter(&ali15x3_adapter);
-	if (ret)
-		goto release_region;
-
-	return 0;
-
-release_region:
-	release_region(ali15x3_smba, ALI15X3_SMB_IOSIZE);
-	return ret;
+	return i2c_add_adapter(&ali15x3_adapter);
 }
 
 static void ali15x3_remove(struct pci_dev *dev)
@@ -512,8 +502,8 @@ static struct pci_driver ali15x3_driver = {
 
 module_pci_driver(ali15x3_driver);
 
-MODULE_AUTHOR("Frodo Looijaard <frodol@dds.nl>");
-MODULE_AUTHOR("Philip Edelbrock <phil@netroedge.com>");
-MODULE_AUTHOR("Mark D. Studebaker <mdsxyz123@yahoo.com>");
+MODULE_AUTHOR ("Frodo Looijaard <frodol@dds.nl>, "
+		"Philip Edelbrock <phil@netroedge.com>, "
+		"and Mark D. Studebaker <mdsxyz123@yahoo.com>");
 MODULE_DESCRIPTION("ALI15X3 SMBus driver");
 MODULE_LICENSE("GPL");

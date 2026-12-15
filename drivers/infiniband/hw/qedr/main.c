@@ -110,6 +110,7 @@ static int qedr_iw_port_immutable(struct ib_device *ibdev, u8 port_num,
 	if (err)
 		return err;
 
+	immutable->pkey_tbl_len = 1;
 	immutable->gid_tbl_len = 1;
 	immutable->core_cap_flags = RDMA_CORE_PORT_IWARP;
 	immutable->max_mad_size = 0;
@@ -177,10 +178,7 @@ static int qedr_iw_register_device(struct qedr_dev *dev)
 }
 
 static const struct ib_device_ops qedr_roce_dev_ops = {
-	.alloc_xrcd = qedr_alloc_xrcd,
-	.dealloc_xrcd = qedr_dealloc_xrcd,
 	.get_port_immutable = qedr_roce_port_immutable,
-	.query_pkey = qedr_query_pkey,
 };
 
 static void qedr_roce_register_device(struct qedr_dev *dev)
@@ -188,10 +186,6 @@ static void qedr_roce_register_device(struct qedr_dev *dev)
 	dev->ibdev.node_type = RDMA_NODE_IB_CA;
 
 	ib_set_device_ops(&dev->ibdev, &qedr_roce_dev_ops);
-
-	dev->ibdev.uverbs_cmd_mask |= QEDR_UVERBS(OPEN_XRCD) |
-		QEDR_UVERBS(CLOSE_XRCD) |
-		QEDR_UVERBS(CREATE_XSRQ);
 }
 
 static const struct ib_device_ops qedr_dev_ops = {
@@ -218,7 +212,7 @@ static const struct ib_device_ops qedr_dev_ops = {
 	.get_link_layer = qedr_link_layer,
 	.map_mr_sg = qedr_map_mr_sg,
 	.mmap = qedr_mmap,
-	.mmap_free = qedr_mmap_free,
+	.modify_port = qedr_modify_port,
 	.modify_qp = qedr_modify_qp,
 	.modify_srq = qedr_modify_srq,
 	.poll_cq = qedr_poll_cq,
@@ -227,6 +221,7 @@ static const struct ib_device_ops qedr_dev_ops = {
 	.post_srq_recv = qedr_post_srq_recv,
 	.process_mad = qedr_process_mad,
 	.query_device = qedr_query_device,
+	.query_pkey = qedr_query_pkey,
 	.query_port = qedr_query_port,
 	.query_qp = qedr_query_qp,
 	.query_srq = qedr_query_srq,
@@ -238,7 +233,6 @@ static const struct ib_device_ops qedr_dev_ops = {
 	INIT_RDMA_OBJ_SIZE(ib_cq, qedr_cq, ibcq),
 	INIT_RDMA_OBJ_SIZE(ib_pd, qedr_pd, ibpd),
 	INIT_RDMA_OBJ_SIZE(ib_srq, qedr_srq, ibsrq),
-	INIT_RDMA_OBJ_SIZE(ib_xrcd, qedr_xrcd, ibxrcd),
 	INIT_RDMA_OBJ_SIZE(ib_ucontext, qedr_ucontext, ibucontext),
 };
 
@@ -293,8 +287,7 @@ static int qedr_register_device(struct qedr_dev *dev)
 	if (rc)
 		return rc;
 
-	dma_set_max_seg_size(&dev->pdev->dev, UINT_MAX);
-	return ib_register_device(&dev->ibdev, "qedr%d", &dev->pdev->dev);
+	return ib_register_device(&dev->ibdev, "qedr%d");
 }
 
 /* This function allocates fast-path status block memory */
@@ -353,14 +346,9 @@ static void qedr_free_resources(struct qedr_dev *dev)
 
 static int qedr_alloc_resources(struct qedr_dev *dev)
 {
-	struct qed_chain_init_params params = {
-		.mode		= QED_CHAIN_MODE_PBL,
-		.intended_use	= QED_CHAIN_USE_TO_CONSUME,
-		.cnt_type	= QED_CHAIN_CNT_TYPE_U16,
-		.elem_size	= sizeof(struct regpair *),
-	};
 	struct qedr_cnq *cnq;
 	__le16 *cons_pi;
+	u16 n_entries;
 	int i, rc;
 
 	dev->sgid_tbl = kcalloc(QEDR_MAX_SGID, sizeof(union ib_gid),
@@ -374,10 +362,6 @@ static int qedr_alloc_resources(struct qedr_dev *dev)
 	if (IS_IWARP(dev)) {
 		xa_init(&dev->qps);
 		dev->iwarp_wq = create_singlethread_workqueue("qedr_iwarpq");
-		if (!dev->iwarp_wq) {
-			rc = -ENOMEM;
-			goto err1;
-		}
 	}
 
 	/* Allocate Status blocks for CNQ */
@@ -385,7 +369,7 @@ static int qedr_alloc_resources(struct qedr_dev *dev)
 				GFP_KERNEL);
 	if (!dev->sb_array) {
 		rc = -ENOMEM;
-		goto err_destroy_wq;
+		goto err1;
 	}
 
 	dev->cnq_array = kcalloc(dev->num_cnq,
@@ -398,9 +382,7 @@ static int qedr_alloc_resources(struct qedr_dev *dev)
 	dev->sb_start = dev->ops->rdma_get_start_sb(dev->cdev);
 
 	/* Allocate CNQ PBLs */
-	params.num_elems = min_t(u32, QED_RDMA_MAX_CNQ_SIZE,
-				 QEDR_ROCE_MAX_CNQ_SIZE);
-
+	n_entries = min_t(u32, QED_RDMA_MAX_CNQ_SIZE, QEDR_ROCE_MAX_CNQ_SIZE);
 	for (i = 0; i < dev->num_cnq; i++) {
 		cnq = &dev->cnq_array[i];
 
@@ -409,8 +391,13 @@ static int qedr_alloc_resources(struct qedr_dev *dev)
 		if (rc)
 			goto err3;
 
-		rc = dev->ops->common->chain_alloc(dev->cdev, &cnq->pbl,
-						   &params);
+		rc = dev->ops->common->chain_alloc(dev->cdev,
+						   QED_CHAIN_USE_TO_CONSUME,
+						   QED_CHAIN_MODE_PBL,
+						   QED_CHAIN_CNT_TYPE_U16,
+						   n_entries,
+						   sizeof(struct regpair *),
+						   &cnq->pbl, NULL);
 		if (rc)
 			goto err4;
 
@@ -436,9 +423,6 @@ err3:
 	kfree(dev->cnq_array);
 err2:
 	kfree(dev->sb_array);
-err_destroy_wq:
-	if (IS_IWARP(dev))
-		destroy_workqueue(dev->iwarp_wq);
 err1:
 	kfree(dev->sgid_tbl);
 	return rc;
@@ -648,6 +632,7 @@ static int qedr_set_device_attr(struct qedr_dev *dev)
 	attr->max_mr_size = qed_attr->max_mr_size;
 	attr->max_cqe = min_t(u64, qed_attr->max_cqe, QEDR_MAX_CQES);
 	attr->max_mw = qed_attr->max_mw;
+	attr->max_fmr = qed_attr->max_fmr;
 	attr->max_mr_mw_fmr_pbl = qed_attr->max_mr_mw_fmr_pbl;
 	attr->max_mr_mw_fmr_size = qed_attr->max_mr_mw_fmr_size;
 	attr->max_pd = qed_attr->max_pd;
@@ -719,18 +704,6 @@ static void qedr_affiliated_event(void *context, u8 e_code, void *fw_handle)
 		case ROCE_ASYNC_EVENT_SRQ_EMPTY:
 			event.event = IB_EVENT_SRQ_ERR;
 			event_type = EVENT_TYPE_SRQ;
-			break;
-		case ROCE_ASYNC_EVENT_XRC_DOMAIN_ERR:
-			event.event = IB_EVENT_QP_ACCESS_ERR;
-			event_type = EVENT_TYPE_QP;
-			break;
-		case ROCE_ASYNC_EVENT_INVALID_XRCETH_ERR:
-			event.event = IB_EVENT_QP_ACCESS_ERR;
-			event_type = EVENT_TYPE_QP;
-			break;
-		case ROCE_ASYNC_EVENT_XRC_SRQ_CATASTROPHIC_ERR:
-			event.event = IB_EVENT_CQ_ERR;
-			event_type = EVENT_TYPE_CQ;
 			break;
 		default:
 			DP_ERR(dev, "unsupported event %d on handle=%llx\n",
@@ -1052,13 +1025,6 @@ static void qedr_notify(struct qedr_dev *dev, enum qede_rdma_event event)
 		break;
 	case QEDE_CHANGE_ADDR:
 		qedr_mac_address_change(dev);
-		break;
-	case QEDE_CHANGE_MTU:
-		if (rdma_protocol_iwarp(&dev->ibdev, 1))
-			if (dev->ndev->mtu != dev->iwarp_max_mtu)
-				DP_NOTICE(dev,
-					  "Mtu was changed from %d to %d. This will not take affect for iWARP until qedr is reloaded\n",
-					  dev->iwarp_max_mtu, dev->ndev->mtu);
 		break;
 	default:
 		pr_err("Event not supported\n");

@@ -40,6 +40,15 @@
 #define COMPR_CODEC_CAPS_OVERFLOW
 #endif
 
+/* TODO:
+ * - add substream support for multiple devices in case of
+ *	SND_DYNAMIC_MINORS is not used
+ * - Multiple node representation
+ *	driver should be able to register multiple nodes
+ */
+
+static DEFINE_MUTEX(device_mutex);
+
 struct snd_compr_file {
 	unsigned long caps;
 	struct snd_compr_stream stream;
@@ -478,49 +487,6 @@ out:
 	return retval;
 }
 #endif /* !COMPR_CODEC_CAPS_OVERFLOW */
-
-int snd_compr_malloc_pages(struct snd_compr_stream *stream, size_t size)
-{
-	struct snd_dma_buffer *dmab;
-	int ret;
-
-	if (snd_BUG_ON(!(stream) || !(stream)->runtime))
-		return -EINVAL;
-	dmab = kzalloc(sizeof(*dmab), GFP_KERNEL);
-	if (!dmab)
-		return -ENOMEM;
-	dmab->dev = stream->dma_buffer.dev;
-	ret = snd_dma_alloc_pages(dmab->dev.type, dmab->dev.dev, size, dmab);
-	if (ret < 0) {
-		kfree(dmab);
-		return ret;
-	}
-
-	snd_compr_set_runtime_buffer(stream, dmab);
-	stream->runtime->dma_bytes = size;
-	return 1;
-}
-EXPORT_SYMBOL(snd_compr_malloc_pages);
-
-int snd_compr_free_pages(struct snd_compr_stream *stream)
-{
-	struct snd_compr_runtime *runtime;
-
-	if (snd_BUG_ON(!(stream) || !(stream)->runtime))
-		return -EINVAL;
-	runtime = stream->runtime;
-	if (runtime->dma_area == NULL)
-		return 0;
-	if (runtime->dma_buffer_p != &stream->dma_buffer) {
-		/* It's a newly allocated buffer. Release it now. */
-		snd_dma_free_pages(runtime->dma_buffer_p);
-		kfree(runtime->dma_buffer_p);
-	}
-
-	snd_compr_set_runtime_buffer(stream, NULL);
-	return 0;
-}
-EXPORT_SYMBOL(snd_compr_free_pages);
 
 /* revisit this with snd_pcm_preallocate_xxx */
 static int snd_compr_allocate_buffer(struct snd_compr_stream *stream,
@@ -1023,7 +989,7 @@ static const struct file_operations snd_compr_file_ops = {
 
 static int snd_compress_dev_register(struct snd_device *device)
 {
-	int ret;
+	int ret = -EINVAL;
 	struct snd_compr *compr;
 
 	if (snd_BUG_ON(!device || !device->device_data))
@@ -1137,7 +1103,7 @@ static int snd_compress_dev_free(struct snd_device *device)
 int snd_compress_new(struct snd_card *card, int device,
 			int dirn, const char *id, struct snd_compr *compr)
 {
-	static const struct snd_device_ops ops = {
+	static struct snd_device_ops ops = {
 		.dev_free = snd_compress_dev_free,
 		.dev_register = snd_compress_dev_register,
 		.dev_disconnect = snd_compress_dev_disconnect,
@@ -1160,6 +1126,72 @@ int snd_compress_new(struct snd_card *card, int device,
 	return ret;
 }
 EXPORT_SYMBOL_GPL(snd_compress_new);
+
+static int snd_compress_add_device(struct snd_compr *device)
+{
+	int ret;
+
+	if (!device->card)
+		return -EINVAL;
+
+	/* register the card */
+	ret = snd_card_register(device->card);
+	if (ret)
+		goto out;
+	return 0;
+
+out:
+	pr_err("failed with %d\n", ret);
+	return ret;
+
+}
+
+static int snd_compress_remove_device(struct snd_compr *device)
+{
+	return snd_card_free(device->card);
+}
+
+/**
+ * snd_compress_register - register compressed device
+ *
+ * @device: compressed device to register
+ */
+int snd_compress_register(struct snd_compr *device)
+{
+	int retval;
+
+	if (device->name == NULL || device->ops == NULL)
+		return -EINVAL;
+
+	pr_debug("Registering compressed device %s\n", device->name);
+	if (snd_BUG_ON(!device->ops->open))
+		return -EINVAL;
+	if (snd_BUG_ON(!device->ops->free))
+		return -EINVAL;
+	if (snd_BUG_ON(!device->ops->set_params))
+		return -EINVAL;
+	if (snd_BUG_ON(!device->ops->trigger))
+		return -EINVAL;
+
+	mutex_init(&device->lock);
+
+	/* register a compressed card */
+	mutex_lock(&device_mutex);
+	retval = snd_compress_add_device(device);
+	mutex_unlock(&device_mutex);
+	return retval;
+}
+EXPORT_SYMBOL_GPL(snd_compress_register);
+
+int snd_compress_deregister(struct snd_compr *device)
+{
+	pr_debug("Removing compressed device %s\n", device->name);
+	mutex_lock(&device_mutex);
+	snd_compress_remove_device(device);
+	mutex_unlock(&device_mutex);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(snd_compress_deregister);
 
 MODULE_DESCRIPTION("ALSA Compressed offload framework");
 MODULE_AUTHOR("Vinod Koul <vinod.koul@linux.intel.com>");

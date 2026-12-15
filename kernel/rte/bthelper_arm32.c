@@ -1083,7 +1083,7 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 	unsigned long caller, size, offset __maybe_unused, start, flags, vmflags;
 	int freed, type;
 	const char *name;
-	struct page *page;
+	static struct page *page;
 	struct zone *zone;
 
 	if (include_addr_prefix) {

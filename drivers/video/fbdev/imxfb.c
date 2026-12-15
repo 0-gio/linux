@@ -172,7 +172,6 @@ struct imxfb_info {
 	int			num_modes;
 
 	struct regulator	*lcd_pwr;
-	int			lcd_pwr_enabled;
 };
 
 static const struct platform_device_id imxfb_devtype[] = {
@@ -567,7 +566,7 @@ static int imxfb_blank(int blank, struct fb_info *info)
 	return 0;
 }
 
-static const struct fb_ops imxfb_ops = {
+static struct fb_ops imxfb_ops = {
 	.owner		= THIS_MODULE,
 	.fb_check_var	= imxfb_check_var,
 	.fb_set_par	= imxfb_set_par,
@@ -602,10 +601,10 @@ static int imxfb_activate_var(struct fb_var_screeninfo *var, struct fb_info *inf
 	if (var->hsync_len < 1    || var->hsync_len > 64)
 		printk(KERN_ERR "%s: invalid hsync_len %d\n",
 			info->fix.id, var->hsync_len);
-	if (var->left_margin < 3  || var->left_margin > 255)
+	if (var->left_margin > 255)
 		printk(KERN_ERR "%s: invalid left_margin %d\n",
 			info->fix.id, var->left_margin);
-	if (var->right_margin < 1 || var->right_margin > 255)
+	if (var->right_margin > 255)
 		printk(KERN_ERR "%s: invalid right_margin %d\n",
 			info->fix.id, var->right_margin);
 	if (var->yres < 1 || var->yres > ymax_mask)
@@ -802,30 +801,16 @@ static int imxfb_lcd_get_power(struct lcd_device *lcddev)
 	return FB_BLANK_UNBLANK;
 }
 
-static int imxfb_regulator_set(struct imxfb_info *fbi, int enable)
-{
-	int ret;
-
-	if (enable == fbi->lcd_pwr_enabled)
-		return 0;
-
-	if (enable)
-		ret = regulator_enable(fbi->lcd_pwr);
-	else
-		ret = regulator_disable(fbi->lcd_pwr);
-
-	if (ret == 0)
-		fbi->lcd_pwr_enabled = enable;
-
-	return ret;
-}
-
 static int imxfb_lcd_set_power(struct lcd_device *lcddev, int power)
 {
 	struct imxfb_info *fbi = dev_get_drvdata(&lcddev->dev);
 
-	if (!IS_ERR(fbi->lcd_pwr))
-		return imxfb_regulator_set(fbi, power == FB_BLANK_UNBLANK);
+	if (!IS_ERR(fbi->lcd_pwr)) {
+		if (power == FB_BLANK_UNBLANK)
+			return regulator_enable(fbi->lcd_pwr);
+		else
+			return regulator_disable(fbi->lcd_pwr);
+	}
 
 	return 0;
 }
@@ -1007,13 +992,8 @@ static int imxfb_probe(struct platform_device *pdev)
 
 
 	INIT_LIST_HEAD(&info->modelist);
-	for (i = 0; i < fbi->num_modes; i++) {
-		ret = fb_add_videomode(&fbi->mode[i].mode, &info->modelist);
-		if (ret) {
-			dev_err(&pdev->dev, "Failed to add videomode\n");
-			goto failed_cmap;
-		}
-	}
+	for (i = 0; i < fbi->num_modes; i++)
+		fb_add_videomode(&fbi->mode[i].mode, &info->modelist);
 
 	/*
 	 * This makes sure that our colour bitfield
@@ -1037,7 +1017,7 @@ static int imxfb_probe(struct platform_device *pdev)
 	}
 
 	fbi->lcd_pwr = devm_regulator_get(&pdev->dev, "lcd");
-	if (PTR_ERR(fbi->lcd_pwr) == -EPROBE_DEFER) {
+	if (IS_ERR(fbi->lcd_pwr) && (PTR_ERR(fbi->lcd_pwr) == -EPROBE_DEFER)) {
 		ret = -EPROBE_DEFER;
 		goto failed_lcd;
 	}

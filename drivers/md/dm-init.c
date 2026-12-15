@@ -36,8 +36,11 @@ struct dm_device {
 	struct list_head list;
 };
 
-static const char * const dm_allowed_targets[] __initconst = {
+const char * const dm_allowed_targets[] __initconst = {
+	"req-crypt",
+	"inline-crypt",
 	"crypt",
+	"inline-crypt",
 	"delay",
 	"linear",
 	"snapshot-origin",
@@ -207,10 +210,8 @@ static char __init *dm_parse_device_entry(struct dm_device *dev, char *str)
 	strscpy(dev->dmi.uuid, field[1], sizeof(dev->dmi.uuid));
 	/* minor */
 	if (strlen(field[2])) {
-		if (kstrtoull(field[2], 0, &dev->dmi.dev) ||
-		    dev->dmi.dev >= (1 << MINORBITS))
+		if (kstrtoull(field[2], 0, &dev->dmi.dev))
 			return ERR_PTR(-EINVAL);
-		dev->dmi.dev = huge_encode_dev((dev_t)dev->dmi.dev);
 		dev->dmi.flags |= DM_PERSISTENT_DEV_FLAG;
 	}
 	/* flags */

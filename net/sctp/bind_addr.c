@@ -73,12 +73,6 @@ int sctp_bind_addr_copy(struct net *net, struct sctp_bind_addr *dest,
 		}
 	}
 
-	/* If somehow no addresses were found that can be used with this
-	 * scope, it's an error.
-	 */
-	if (list_empty(&dest->address_list))
-		error = -ENETUNREACH;
-
 out:
 	if (error)
 		sctp_bind_addr_clean(dest);
@@ -514,7 +508,7 @@ int sctp_in_scope(struct net *net, const union sctp_addr *addr,
 		return 0;
 	/*
 	 * For INIT and INIT-ACK address list, let L be the level of
-	 * requested destination address, sender and receiver
+	 * of requested destination address, sender and receiver
 	 * SHOULD include all of its addresses with level greater
 	 * than or equal to L.
 	 *

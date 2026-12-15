@@ -346,9 +346,9 @@ static bool malidp_check_pages_threshold(struct malidp_plane_state *ms,
 		if (cma_obj->sgt)
 			sgt = cma_obj->sgt;
 		else
-			sgt = obj->funcs->get_sg_table(obj);
+			sgt = obj->dev->driver->gem_prime_get_sg_table(obj);
 
-		if (IS_ERR(sgt))
+		if (!sgt)
 			return false;
 
 		sgl = sgt->sgl;
@@ -512,7 +512,7 @@ static int malidp_de_plane_check(struct drm_plane *plane,
 	int i, ret;
 	unsigned int block_w, block_h;
 
-	if (!state->crtc || WARN_ON(!state->fb))
+	if (!state->crtc || !state->fb)
 		return 0;
 
 	fb = state->fb;

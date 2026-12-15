@@ -68,7 +68,7 @@
  * Lacking toolchain and or architecture support, static keys fall back to a
  * simple conditional branch.
  *
- * Additional babbling in: Documentation/staging/static-keys.rst
+ * Additional babbling in: Documentation/static-keys.txt
  */
 
 #ifndef __ASSEMBLY__
@@ -249,9 +249,9 @@ extern void static_key_disable_cpuslocked(struct static_key *key);
 #include <linux/atomic.h>
 #include <linux/bug.h>
 
-static __always_inline int static_key_count(struct static_key *key)
+static inline int static_key_count(struct static_key *key)
 {
-	return arch_atomic_read(&key->enabled);
+	return atomic_read(&key->enabled);
 }
 
 static __always_inline void jump_label_init(void)

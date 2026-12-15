@@ -115,9 +115,11 @@ void cx231xx_init_extension(struct cx231xx *dev)
 	struct cx231xx_ops *ops = NULL;
 
 	mutex_lock(&cx231xx_devlist_mutex);
-	list_for_each_entry(ops, &cx231xx_extension_devlist, next) {
-		if (ops->init)
-			ops->init(dev);
+	if (!list_empty(&cx231xx_extension_devlist)) {
+		list_for_each_entry(ops, &cx231xx_extension_devlist, next) {
+			if (ops->init)
+				ops->init(dev);
+		}
 	}
 	mutex_unlock(&cx231xx_devlist_mutex);
 }
@@ -127,9 +129,11 @@ void cx231xx_close_extension(struct cx231xx *dev)
 	struct cx231xx_ops *ops = NULL;
 
 	mutex_lock(&cx231xx_devlist_mutex);
-	list_for_each_entry(ops, &cx231xx_extension_devlist, next) {
-		if (ops->fini)
-			ops->fini(dev);
+	if (!list_empty(&cx231xx_extension_devlist)) {
+		list_for_each_entry(ops, &cx231xx_extension_devlist, next) {
+			if (ops->fini)
+				ops->fini(dev);
+		}
 	}
 	mutex_unlock(&cx231xx_devlist_mutex);
 }
@@ -1024,7 +1028,6 @@ int cx231xx_init_isoc(struct cx231xx *dev, int max_packets,
 	if (!dev->video_mode.isoc_ctl.urb) {
 		dev_err(dev->dev,
 			"cannot alloc memory for usb buffers\n");
-		kfree(dma_q->p_left_data);
 		return -ENOMEM;
 	}
 
@@ -1034,7 +1037,6 @@ int cx231xx_init_isoc(struct cx231xx *dev, int max_packets,
 		dev_err(dev->dev,
 			"cannot allocate memory for usbtransfer\n");
 		kfree(dev->video_mode.isoc_ctl.urb);
-		kfree(dma_q->p_left_data);
 		return -ENOMEM;
 	}
 

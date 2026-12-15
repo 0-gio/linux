@@ -52,12 +52,6 @@ static int hfsplus_system_read_inode(struct inode *inode)
 		return -EIO;
 	}
 
-	/*
-	 * Assign a dummy file type, for may_open() requires that
-	 * an inode has a valid file type.
-	 */
-	inode->i_mode = S_IFREG;
-
 	return 0;
 }
 
@@ -73,26 +67,13 @@ struct inode *hfsplus_iget(struct super_block *sb, unsigned long ino)
 	if (!(inode->i_state & I_NEW))
 		return inode;
 
-	atomic_set(&HFSPLUS_I(inode)->opencnt, 0);
-	HFSPLUS_I(inode)->first_blocks = 0;
-	HFSPLUS_I(inode)->clump_blocks = 0;
-	HFSPLUS_I(inode)->alloc_blocks = 0;
-	HFSPLUS_I(inode)->cached_start = U32_MAX;
-	HFSPLUS_I(inode)->cached_blocks = 0;
-	memset(HFSPLUS_I(inode)->first_extents, 0, sizeof(hfsplus_extent_rec));
-	memset(HFSPLUS_I(inode)->cached_extents, 0, sizeof(hfsplus_extent_rec));
-	HFSPLUS_I(inode)->extent_state = 0;
-	mutex_init(&HFSPLUS_I(inode)->extents_lock);
-	HFSPLUS_I(inode)->rsrc_inode = NULL;
-	HFSPLUS_I(inode)->create_date = 0;
-	HFSPLUS_I(inode)->linkid = 0;
-	HFSPLUS_I(inode)->flags = 0;
-	HFSPLUS_I(inode)->fs_blocks = 0;
-	HFSPLUS_I(inode)->userflags = 0;
-	HFSPLUS_I(inode)->subfolders = 0;
 	INIT_LIST_HEAD(&HFSPLUS_I(inode)->open_dir_list);
 	spin_lock_init(&HFSPLUS_I(inode)->open_dir_lock);
-	HFSPLUS_I(inode)->phys_size = 0;
+	mutex_init(&HFSPLUS_I(inode)->extents_lock);
+	HFSPLUS_I(inode)->flags = 0;
+	HFSPLUS_I(inode)->extent_state = 0;
+	HFSPLUS_I(inode)->rsrc_inode = NULL;
+	atomic_set(&HFSPLUS_I(inode)->opencnt, 0);
 
 	if (inode->i_ino >= HFSPLUS_FIRSTUSER_CNID ||
 	    inode->i_ino == HFSPLUS_ROOT_CNID) {
@@ -258,7 +239,7 @@ out:
 	mutex_unlock(&sbi->vh_mutex);
 
 	if (!test_bit(HFSPLUS_SB_NOBARRIER, &sbi->flags))
-		blkdev_issue_flush(sb->s_bdev, GFP_KERNEL);
+		blkdev_issue_flush(sb->s_bdev, GFP_KERNEL, NULL);
 
 	return error;
 }
@@ -314,11 +295,11 @@ static void hfsplus_put_super(struct super_block *sb)
 		hfsplus_sync_fs(sb, 1);
 	}
 
-	iput(sbi->alloc_file);
-	iput(sbi->hidden_dir);
 	hfs_btree_close(sbi->attr_tree);
 	hfs_btree_close(sbi->cat_tree);
 	hfs_btree_close(sbi->ext_tree);
+	iput(sbi->alloc_file);
+	iput(sbi->hidden_dir);
 	kfree(sbi->s_vhdr_buf);
 	kfree(sbi->s_backup_vhdr_buf);
 	unload_nls(sbi->nls);
@@ -339,7 +320,8 @@ static int hfsplus_statfs(struct dentry *dentry, struct kstatfs *buf)
 	buf->f_bavail = buf->f_bfree;
 	buf->f_files = 0xFFFFFFFF;
 	buf->f_ffree = 0xFFFFFFFF - sbi->next_cnid;
-	buf->f_fsid = u64_to_fsid(id);
+	buf->f_fsid.val[0] = (u32)id;
+	buf->f_fsid.val[1] = (u32)(id >> 32);
 	buf->f_namelen = HFSPLUS_MAX_STRLEN;
 
 	return 0;
@@ -539,14 +521,12 @@ static int hfsplus_fill_super(struct super_block *sb, void *data, int silent)
 	if (err)
 		goto out_put_root;
 	err = hfsplus_cat_build_key(sb, fd.search_key, HFSPLUS_ROOT_CNID, &str);
-	if (unlikely(err < 0)) {
-		hfs_find_exit(&fd);
+	if (unlikely(err < 0))
 		goto out_put_root;
-	}
-	if (!hfsplus_brec_read_cat(&fd, &entry)) {
+	if (!hfs_brec_read(&fd, &entry, sizeof(entry))) {
 		hfs_find_exit(&fd);
 		if (entry.type != cpu_to_be16(HFSPLUS_FOLDER)) {
-			err = -EIO;
+			err = -EINVAL;
 			goto out_put_root;
 		}
 		inode = hfsplus_iget(sb, be32_to_cpu(entry.folder.id));

@@ -237,7 +237,7 @@
 #define H_CREATE_RPT            0x1A4
 #define H_REMOVE_RPT            0x1A8
 #define H_REGISTER_RPAGES       0x1AC
-#define H_DISABLE_AND_GET       0x1B0
+#define H_DISABLE_AND_GETC      0x1B0
 #define H_ERROR_DATA            0x1B4
 #define H_GET_HCA_INFO          0x1B8
 #define H_GET_PERF_COUNT        0x1BC
@@ -305,8 +305,7 @@
 #define H_SCM_UNBIND_ALL        0x3FC
 #define H_SCM_HEALTH            0x400
 #define H_SCM_PERFORMANCE_STATS 0x418
-#define H_RPT_INVALIDATE	0x448
-#define MAX_HCALL_OPCODE	H_RPT_INVALIDATE
+#define MAX_HCALL_OPCODE	H_SCM_PERFORMANCE_STATS
 
 /* Scope args for H_SCM_UNBIND_ALL */
 #define H_UNBIND_SCOPE_ALL (0x1)
@@ -343,22 +342,11 @@
 #define H_TLB_INVALIDATE	0xF808
 #define H_COPY_TOFROM_GUEST	0xF80C
 
-/* Flags for H_SVM_PAGE_IN */
-#define H_PAGE_IN_SHARED        0x1
-
-/* Platform-specific hcalls used by the Ultravisor */
-#define H_SVM_PAGE_IN		0xEF00
-#define H_SVM_PAGE_OUT		0xEF04
-#define H_SVM_INIT_START	0xEF08
-#define H_SVM_INIT_DONE		0xEF0C
-#define H_SVM_INIT_ABORT	0xEF14
-
 /* Values for 2nd argument to H_SET_MODE */
 #define H_SET_MODE_RESOURCE_SET_CIABR		1
-#define H_SET_MODE_RESOURCE_SET_DAWR0		2
+#define H_SET_MODE_RESOURCE_SET_DAWR		2
 #define H_SET_MODE_RESOURCE_ADDR_TRANS_MODE	3
 #define H_SET_MODE_RESOURCE_LE			4
-#define H_SET_MODE_RESOURCE_SET_DAWR1		5
 
 /* Values for argument to H_SIGNAL_SYS_RESET */
 #define H_SIGNAL_SYS_RESET_ALL			-1
@@ -375,15 +363,11 @@
 #define H_CPU_CHAR_THREAD_RECONFIG_CTRL	(1ull << 57) // IBM bit 6
 #define H_CPU_CHAR_COUNT_CACHE_DISABLED	(1ull << 56) // IBM bit 7
 #define H_CPU_CHAR_BCCTR_FLUSH_ASSIST	(1ull << 54) // IBM bit 9
-#define H_CPU_CHAR_BCCTR_LINK_FLUSH_ASSIST (1ull << 52) // IBM bit 11
 
 #define H_CPU_BEHAV_FAVOUR_SECURITY	(1ull << 63) // IBM bit 0
 #define H_CPU_BEHAV_L1D_FLUSH_PR	(1ull << 62) // IBM bit 1
 #define H_CPU_BEHAV_BNDS_CHK_SPEC_BAR	(1ull << 61) // IBM bit 2
 #define H_CPU_BEHAV_FLUSH_COUNT_CACHE	(1ull << 58) // IBM bit 5
-#define H_CPU_BEHAV_FLUSH_LINK_STACK	(1ull << 57) // IBM bit 6
-#define H_CPU_BEHAV_NO_L1D_FLUSH_ENTRY	(1ull << 56) // IBM bit 7
-#define H_CPU_BEHAV_NO_L1D_FLUSH_UACCESS (1ull << 55) // IBM bit 8
 
 /* Flag values used in H_REGISTER_PROC_TBL hcall */
 #define PROC_TABLE_OP_MASK	0x18
@@ -394,37 +378,6 @@
 #define PROC_TABLE_HPT_PT	0x02
 #define PROC_TABLE_RADIX	0x04
 #define PROC_TABLE_GTSE		0x01
-
-/*
- * Defines for
- * H_RPT_INVALIDATE - Invalidate RPT translation lookaside information.
- */
-
-/* Type of translation to invalidate (type) */
-#define H_RPTI_TYPE_NESTED	0x0001	/* Invalidate nested guest partition-scope */
-#define H_RPTI_TYPE_TLB		0x0002	/* Invalidate TLB */
-#define H_RPTI_TYPE_PWC		0x0004	/* Invalidate Page Walk Cache */
-/* Invalidate Process Table Entries if H_RPTI_TYPE_NESTED is clear */
-#define H_RPTI_TYPE_PRT		0x0008
-/* Invalidate Partition Table Entries if H_RPTI_TYPE_NESTED is set */
-#define H_RPTI_TYPE_PAT		0x0008
-#define H_RPTI_TYPE_ALL		(H_RPTI_TYPE_TLB | H_RPTI_TYPE_PWC | \
-				 H_RPTI_TYPE_PRT)
-#define H_RPTI_TYPE_NESTED_ALL	(H_RPTI_TYPE_TLB | H_RPTI_TYPE_PWC | \
-				 H_RPTI_TYPE_PAT)
-
-/* Invalidation targets (target) */
-#define H_RPTI_TARGET_CMMU		0x01 /* All virtual processors in the partition */
-#define H_RPTI_TARGET_CMMU_LOCAL	0x02 /* Current virtual processor */
-/* All nest/accelerator agents in use by the partition */
-#define H_RPTI_TARGET_NMMU		0x04
-
-/* Page size mask (page sizes) */
-#define H_RPTI_PAGE_4K	0x01
-#define H_RPTI_PAGE_64K	0x02
-#define H_RPTI_PAGE_2M	0x04
-#define H_RPTI_PAGE_1G	0x08
-#define H_RPTI_PAGE_ALL (-1UL)
 
 #ifndef __ASSEMBLY__
 #include <linux/types.h>
@@ -439,9 +392,6 @@
  */
 long plpar_hcall_norets(unsigned long opcode, ...);
 
-/* Variant which does not do hcall tracing */
-long plpar_hcall_norets_notrace(unsigned long opcode, ...);
-
 /**
  * plpar_hcall: - Make a pseries hypervisor call
  * @opcode: The hypervisor call to make.
@@ -453,7 +403,7 @@ long plpar_hcall_norets_notrace(unsigned long opcode, ...);
  * Used for all but the craziest of phyp interfaces (see plpar_hcall9)
  */
 #define PLPAR_HCALL_BUFSIZE 4
-long plpar_hcall(unsigned long opcode, unsigned long retbuf[static PLPAR_HCALL_BUFSIZE], ...);
+long plpar_hcall(unsigned long opcode, unsigned long *retbuf, ...);
 
 /**
  * plpar_hcall_raw: - Make a hypervisor call without calculating hcall stats
@@ -467,7 +417,7 @@ long plpar_hcall(unsigned long opcode, unsigned long retbuf[static PLPAR_HCALL_B
  * plpar_hcall, but plpar_hcall_raw works in real mode and does not
  * calculate hypervisor call statistics.
  */
-long plpar_hcall_raw(unsigned long opcode, unsigned long retbuf[static PLPAR_HCALL_BUFSIZE], ...);
+long plpar_hcall_raw(unsigned long opcode, unsigned long *retbuf, ...);
 
 /**
  * plpar_hcall9: - Make a pseries hypervisor call with up to 9 return arguments
@@ -478,8 +428,8 @@ long plpar_hcall_raw(unsigned long opcode, unsigned long retbuf[static PLPAR_HCA
  * PLPAR_HCALL9_BUFSIZE to size the return argument buffer.
  */
 #define PLPAR_HCALL9_BUFSIZE 9
-long plpar_hcall9(unsigned long opcode, unsigned long retbuf[static PLPAR_HCALL9_BUFSIZE], ...);
-long plpar_hcall9_raw(unsigned long opcode, unsigned long retbuf[static PLPAR_HCALL9_BUFSIZE], ...);
+long plpar_hcall9(unsigned long opcode, unsigned long *retbuf, ...);
+long plpar_hcall9_raw(unsigned long opcode, unsigned long *retbuf, ...);
 
 struct hvcall_mpp_data {
 	unsigned long entitled_mem;
@@ -494,7 +444,7 @@ struct hvcall_mpp_data {
 	unsigned long backing_mem;
 };
 
-long h_get_mpp(struct hvcall_mpp_data *mpp_data);
+int h_get_mpp(struct hvcall_mpp_data *);
 
 struct hvcall_mpp_x_data {
 	unsigned long coalesced_bytes;
@@ -566,42 +516,6 @@ struct hv_guest_state {
 
 /* Latest version of hv_guest_state structure */
 #define HV_GUEST_STATE_VERSION	1
-
-/*
- * From the document "H_GetPerformanceCounterInfo Interface" v1.07
- *
- * H_GET_PERF_COUNTER_INFO argument
- */
-struct hv_get_perf_counter_info_params {
-	__be32 counter_request; /* I */
-	__be32 starting_index;  /* IO */
-	__be16 secondary_index; /* IO */
-	__be16 returned_values; /* O */
-	__be32 detail_rc; /* O, only needed when called via *_norets() */
-
-	/*
-	 * O, size each of counter_value element in bytes, only set for version
-	 * >= 0x3
-	 */
-	__be16 cv_element_size;
-
-	/* I, 0 (zero) for versions < 0x3 */
-	__u8 counter_info_version_in;
-
-	/* O, 0 (zero) if version < 0x3. Must be set to 0 when making hcall */
-	__u8 counter_info_version_out;
-	__u8 reserved[0xC];
-	__u8 counter_value[];
-} __packed;
-
-#define HGPCI_REQ_BUFFER_SIZE	4096
-#define HGPCI_MAX_DATA_BYTES \
-	(HGPCI_REQ_BUFFER_SIZE - sizeof(struct hv_get_perf_counter_info_params))
-
-struct hv_gpci_request_buffer {
-	struct hv_get_perf_counter_info_params params;
-	uint8_t bytes[HGPCI_MAX_DATA_BYTES];
-} __packed;
 
 #endif /* __ASSEMBLY__ */
 #endif /* __KERNEL__ */

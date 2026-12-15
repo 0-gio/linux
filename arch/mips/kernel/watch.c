@@ -6,10 +6,6 @@
  * Copyright (C) 2008 David Daney
  */
 
-#ifdef CONFIG_HARDWARE_WATCHPOINTS
-#ifdef CONFIG_CPU_RLX
-#include "taroko-watch.c"
-#else
 #include <linux/sched.h>
 
 #include <asm/processor.h>
@@ -31,15 +27,15 @@ void mips_install_watch_registers(struct task_struct *t)
 	case 4:
 		write_c0_watchlo3(watches->watchlo[3]);
 		write_c0_watchhi3(watchhi | watches->watchhi[3]);
-		fallthrough;
+		/* fall through */
 	case 3:
 		write_c0_watchlo2(watches->watchlo[2]);
 		write_c0_watchhi2(watchhi | watches->watchhi[2]);
-		fallthrough;
+		/* fall through */
 	case 2:
 		write_c0_watchlo1(watches->watchlo[1]);
 		write_c0_watchhi1(watchhi | watches->watchhi[1]);
-		fallthrough;
+		/* fall through */
 	case 1:
 		write_c0_watchlo0(watches->watchlo[0]);
 		write_c0_watchhi0(watchhi | watches->watchhi[0]);
@@ -62,13 +58,13 @@ void mips_read_watch_registers(void)
 		BUG();
 	case 4:
 		watches->watchhi[3] = (read_c0_watchhi3() & watchhi_mask);
-		fallthrough;
+		/* fall through */
 	case 3:
 		watches->watchhi[2] = (read_c0_watchhi2() & watchhi_mask);
-		fallthrough;
+		/* fall through */
 	case 2:
 		watches->watchhi[1] = (read_c0_watchhi1() & watchhi_mask);
-		fallthrough;
+		/* fall through */
 	case 1:
 		watches->watchhi[0] = (read_c0_watchhi0() & watchhi_mask);
 	}
@@ -95,25 +91,25 @@ void mips_clear_watch_registers(void)
 		BUG();
 	case 8:
 		write_c0_watchlo7(0);
-		fallthrough;
+		/* fall through */
 	case 7:
 		write_c0_watchlo6(0);
-		fallthrough;
+		/* fall through */
 	case 6:
 		write_c0_watchlo5(0);
-		fallthrough;
+		/* fall through */
 	case 5:
 		write_c0_watchlo4(0);
-		fallthrough;
+		/* fall through */
 	case 4:
 		write_c0_watchlo3(0);
-		fallthrough;
+		/* fall through */
 	case 3:
 		write_c0_watchlo2(0);
-		fallthrough;
+		/* fall through */
 	case 2:
 		write_c0_watchlo1(0);
-		fallthrough;
+		/* fall through */
 	case 1:
 		write_c0_watchlo0(0);
 	}
@@ -213,5 +209,3 @@ void mips_probe_watch_registers(struct cpuinfo_mips *c)
 
 	c->watch_reg_count = 8;
 }
-#endif
-#endif

@@ -18,12 +18,10 @@
 #include "cgx.h"
 #include "rvu.h"
 #include "rvu_reg.h"
-#include "ptp.h"
-
-#include "rvu_trace.h"
 
 #define DRV_NAME	"octeontx2-af"
 #define DRV_STRING      "Marvell OcteonTX2 RVU Admin Function Driver"
+#define DRV_VERSION	"1.0"
 
 static int rvu_get_hwvf(struct rvu *rvu, int pcifunc);
 
@@ -48,66 +46,34 @@ static const struct pci_device_id rvu_id_table[] = {
 	{ 0, }  /* end of table */
 };
 
-MODULE_AUTHOR("Sunil Goutham <sgoutham@marvell.com>");
+MODULE_AUTHOR("Marvell International Ltd.");
 MODULE_DESCRIPTION(DRV_STRING);
 MODULE_LICENSE("GPL v2");
+MODULE_VERSION(DRV_VERSION);
 MODULE_DEVICE_TABLE(pci, rvu_id_table);
 
 static char *mkex_profile; /* MKEX profile name */
 module_param(mkex_profile, charp, 0000);
 MODULE_PARM_DESC(mkex_profile, "MKEX profile name string");
 
-static void rvu_setup_hw_capabilities(struct rvu *rvu)
-{
-	struct rvu_hwinfo *hw = rvu->hw;
-
-	hw->cap.nix_tx_aggr_lvl = NIX_TXSCH_LVL_TL1;
-	hw->cap.nix_fixed_txschq_mapping = false;
-	hw->cap.nix_shaping = true;
-	hw->cap.nix_tx_link_bp = true;
-	hw->cap.nix_rx_multicast = true;
-
-	if (is_rvu_96xx_B0(rvu)) {
-		hw->cap.nix_fixed_txschq_mapping = true;
-		hw->cap.nix_txsch_per_cgx_lmac = 4;
-		hw->cap.nix_txsch_per_lbk_lmac = 132;
-		hw->cap.nix_txsch_per_sdp_lmac = 76;
-		hw->cap.nix_shaping = false;
-		hw->cap.nix_tx_link_bp = false;
-		if (is_rvu_96xx_A0(rvu))
-			hw->cap.nix_rx_multicast = false;
-	}
-}
-
 /* Poll a RVU block's register 'offset', for a 'zero'
  * or 'nonzero' at bits specified by 'mask'
  */
 int rvu_poll_reg(struct rvu *rvu, u64 block, u64 offset, u64 mask, bool zero)
 {
-	unsigned long timeout = jiffies + usecs_to_jiffies(20000);
-	bool twice = false;
+	unsigned long timeout = jiffies + usecs_to_jiffies(100);
 	void __iomem *reg;
 	u64 reg_val;
 
 	reg = rvu->afreg_base + ((block << 28) | offset);
-again:
-	reg_val = readq(reg);
-	if (zero && !(reg_val & mask))
-		return 0;
-	if (!zero && (reg_val & mask))
-		return 0;
-	if (time_before(jiffies, timeout)) {
+	while (time_before(jiffies, timeout)) {
+		reg_val = readq(reg);
+		if (zero && !(reg_val & mask))
+			return 0;
+		if (!zero && (reg_val & mask))
+			return 0;
 		usleep_range(1, 5);
-		goto again;
-	}
-	/* In scenarios where CPU is scheduled out before checking
-	 * 'time_before' (above) and gets scheduled in such that
-	 * jiffies are beyond timeout value, then check again if HW is
-	 * done with the operation in the meantime.
-	 */
-	if (!twice) {
-		twice = true;
-		goto again;
+		timeout--;
 	}
 	return -EBUSY;
 }
@@ -316,35 +282,30 @@ static void rvu_update_rsrc_map(struct rvu *rvu, struct rvu_pfvf *pfvf,
 
 	block->fn_map[lf] = attach ? pcifunc : 0;
 
-	switch (block->addr) {
-	case BLKADDR_NPA:
+	switch (block->type) {
+	case BLKTYPE_NPA:
 		pfvf->npalf = attach ? true : false;
 		num_lfs = pfvf->npalf;
 		break;
-	case BLKADDR_NIX0:
-	case BLKADDR_NIX1:
+	case BLKTYPE_NIX:
 		pfvf->nixlf = attach ? true : false;
 		num_lfs = pfvf->nixlf;
 		break;
-	case BLKADDR_SSO:
+	case BLKTYPE_SSO:
 		attach ? pfvf->sso++ : pfvf->sso--;
 		num_lfs = pfvf->sso;
 		break;
-	case BLKADDR_SSOW:
+	case BLKTYPE_SSOW:
 		attach ? pfvf->ssow++ : pfvf->ssow--;
 		num_lfs = pfvf->ssow;
 		break;
-	case BLKADDR_TIM:
+	case BLKTYPE_TIM:
 		attach ? pfvf->timlfs++ : pfvf->timlfs--;
 		num_lfs = pfvf->timlfs;
 		break;
-	case BLKADDR_CPT0:
+	case BLKTYPE_CPT:
 		attach ? pfvf->cptlfs++ : pfvf->cptlfs--;
 		num_lfs = pfvf->cptlfs;
-		break;
-	case BLKADDR_CPT1:
-		attach ? pfvf->cpt1_lfs++ : pfvf->cpt1_lfs--;
-		num_lfs = pfvf->cpt1_lfs;
 		break;
 	}
 
@@ -439,19 +400,6 @@ static void rvu_check_block_implemented(struct rvu *rvu)
 	}
 }
 
-static void rvu_setup_rvum_blk_revid(struct rvu *rvu)
-{
-	rvu_write64(rvu, BLKADDR_RVUM,
-		    RVU_PRIV_BLOCK_TYPEX_REV(BLKTYPE_RVUM),
-		    RVU_BLK_RVUM_REVID);
-}
-
-static void rvu_clear_rvum_blk_revid(struct rvu *rvu)
-{
-	rvu_write64(rvu, BLKADDR_RVUM,
-		    RVU_PRIV_BLOCK_TYPEX_REV(BLKTYPE_RVUM), 0x00);
-}
-
 int rvu_lf_reset(struct rvu *rvu, struct rvu_block *block, int lf)
 {
 	int err;
@@ -485,9 +433,9 @@ static void rvu_reset_all_blocks(struct rvu *rvu)
 	rvu_block_reset(rvu, BLKADDR_SSO, SSO_AF_BLK_RST);
 	rvu_block_reset(rvu, BLKADDR_TIM, TIM_AF_BLK_RST);
 	rvu_block_reset(rvu, BLKADDR_CPT0, CPT_AF_BLK_RST);
-	rvu_block_reset(rvu, BLKADDR_NDC_NIX0_RX, NDC_AF_BLK_RST);
-	rvu_block_reset(rvu, BLKADDR_NDC_NIX0_TX, NDC_AF_BLK_RST);
-	rvu_block_reset(rvu, BLKADDR_NDC_NPA0, NDC_AF_BLK_RST);
+	rvu_block_reset(rvu, BLKADDR_NDC0, NDC_AF_BLK_RST);
+	rvu_block_reset(rvu, BLKADDR_NDC1, NDC_AF_BLK_RST);
+	rvu_block_reset(rvu, BLKADDR_NDC2, NDC_AF_BLK_RST);
 }
 
 static void rvu_scan_block(struct rvu *rvu, struct rvu_block *block)
@@ -634,11 +582,7 @@ setup_vfmsix:
 	 */
 	cfg = rvu_read64(rvu, BLKADDR_RVUM, RVU_PRIV_CONST);
 	max_msix = cfg & 0xFFFFF;
-	if (rvu->fwdata && rvu->fwdata->msixtr_base)
-		phy_addr = rvu->fwdata->msixtr_base;
-	else
-		phy_addr = rvu_read64(rvu, BLKADDR_RVUM, RVU_AF_MSIXTR_BASE);
-
+	phy_addr = rvu_read64(rvu, BLKADDR_RVUM, RVU_AF_MSIXTR_BASE);
 	iova = dma_map_resource(rvu->dev, phy_addr,
 				max_msix * PCI_MSIX_ENTRY_SIZE,
 				DMA_BIDIRECTIONAL, 0);
@@ -648,16 +592,8 @@ setup_vfmsix:
 
 	rvu_write64(rvu, BLKADDR_RVUM, RVU_AF_MSIXTR_BASE, (u64)iova);
 	rvu->msix_base_iova = iova;
-	rvu->msixtr_base_phy = phy_addr;
 
 	return 0;
-}
-
-static void rvu_reset_msix(struct rvu *rvu)
-{
-	/* Restore msixtr base register */
-	rvu_write64(rvu, BLKADDR_RVUM, RVU_AF_MSIXTR_BASE,
-		    rvu->msixtr_base_phy);
 }
 
 static void rvu_free_hw_resources(struct rvu *rvu)
@@ -698,78 +634,7 @@ static void rvu_free_hw_resources(struct rvu *rvu)
 			   max_msix * PCI_MSIX_ENTRY_SIZE,
 			   DMA_BIDIRECTIONAL, 0);
 
-	rvu_reset_msix(rvu);
 	mutex_destroy(&rvu->rsrc_lock);
-}
-
-static void rvu_setup_pfvf_macaddress(struct rvu *rvu)
-{
-	struct rvu_hwinfo *hw = rvu->hw;
-	int pf, vf, numvfs, hwvf;
-	struct rvu_pfvf *pfvf;
-	u64 *mac;
-
-	for (pf = 0; pf < hw->total_pfs; pf++) {
-		if (!is_pf_cgxmapped(rvu, pf))
-			continue;
-		/* Assign MAC address to PF */
-		pfvf = &rvu->pf[pf];
-		if (rvu->fwdata && pf < PF_MACNUM_MAX) {
-			mac = &rvu->fwdata->pf_macs[pf];
-			if (*mac)
-				u64_to_ether_addr(*mac, pfvf->mac_addr);
-			else
-				eth_random_addr(pfvf->mac_addr);
-		} else {
-			eth_random_addr(pfvf->mac_addr);
-		}
-
-		/* Assign MAC address to VFs */
-		rvu_get_pf_numvfs(rvu, pf, &numvfs, &hwvf);
-		for (vf = 0; vf < numvfs; vf++, hwvf++) {
-			pfvf = &rvu->hwvf[hwvf];
-			if (rvu->fwdata && hwvf < VF_MACNUM_MAX) {
-				mac = &rvu->fwdata->vf_macs[hwvf];
-				if (*mac)
-					u64_to_ether_addr(*mac, pfvf->mac_addr);
-				else
-					eth_random_addr(pfvf->mac_addr);
-			} else {
-				eth_random_addr(pfvf->mac_addr);
-			}
-		}
-	}
-}
-
-static int rvu_fwdata_init(struct rvu *rvu)
-{
-	u64 fwdbase;
-	int err;
-
-	/* Get firmware data base address */
-	err = cgx_get_fwdata_base(&fwdbase);
-	if (err)
-		goto fail;
-	rvu->fwdata = ioremap_wc(fwdbase, sizeof(struct rvu_fwdata));
-	if (!rvu->fwdata)
-		goto fail;
-	if (!is_rvu_fwdata_valid(rvu)) {
-		dev_err(rvu->dev,
-			"Mismatch in 'fwdata' struct btw kernel and firmware\n");
-		iounmap(rvu->fwdata);
-		rvu->fwdata = NULL;
-		return -EINVAL;
-	}
-	return 0;
-fail:
-	dev_info(rvu->dev, "Unable to fetch 'fwdata' from firmware\n");
-	return -EIO;
-}
-
-static void rvu_fwdata_exit(struct rvu *rvu)
-{
-	if (rvu->fwdata)
-		iounmap(rvu->fwdata);
 }
 
 static int rvu_setup_hw_resources(struct rvu *rvu)
@@ -927,8 +792,6 @@ init:
 
 	mutex_init(&rvu->rsrc_lock);
 
-	rvu_fwdata_init(rvu);
-
 	err = rvu_setup_msix_resources(rvu);
 	if (err)
 		return err;
@@ -941,10 +804,8 @@ init:
 		/* Allocate memory for block LF/slot to pcifunc mapping info */
 		block->fn_map = devm_kcalloc(rvu->dev, block->lf.max,
 					     sizeof(u16), GFP_KERNEL);
-		if (!block->fn_map) {
-			err = -ENOMEM;
-			goto msix_err;
-		}
+		if (!block->fn_map)
+			return -ENOMEM;
 
 		/* Scan all blocks to check if low level firmware has
 		 * already provisioned any of the resources to a PF/VF.
@@ -954,36 +815,25 @@ init:
 
 	err = rvu_npc_init(rvu);
 	if (err)
-		goto npc_err;
+		goto exit;
 
 	err = rvu_cgx_init(rvu);
 	if (err)
-		goto cgx_err;
-
-	/* Assign MACs for CGX mapped functions */
-	rvu_setup_pfvf_macaddress(rvu);
+		goto exit;
 
 	err = rvu_npa_init(rvu);
 	if (err)
-		goto npa_err;
+		goto cgx_err;
 
 	err = rvu_nix_init(rvu);
 	if (err)
-		goto nix_err;
+		goto cgx_err;
 
 	return 0;
 
-nix_err:
-	rvu_nix_freemem(rvu);
-npa_err:
-	rvu_npa_freemem(rvu);
 cgx_err:
 	rvu_cgx_exit(rvu);
-npc_err:
-	rvu_npc_freemem(rvu);
-	rvu_fwdata_exit(rvu);
-msix_err:
-	rvu_reset_msix(rvu);
+exit:
 	return err;
 }
 
@@ -1027,43 +877,16 @@ int rvu_aq_alloc(struct rvu *rvu, struct admin_queue **ad_queue,
 	return 0;
 }
 
-int rvu_mbox_handler_ready(struct rvu *rvu, struct msg_req *req,
-			   struct ready_msg_rsp *rsp)
+static int rvu_mbox_handler_ready(struct rvu *rvu, struct msg_req *req,
+				  struct ready_msg_rsp *rsp)
 {
-	if (rvu->fwdata) {
-		rsp->rclk_freq = rvu->fwdata->rclk;
-		rsp->sclk_freq = rvu->fwdata->sclk;
-	}
 	return 0;
 }
 
 /* Get current count of a RVU block's LF/slots
  * provisioned to a given RVU func.
  */
-u16 rvu_get_rsrc_mapcount(struct rvu_pfvf *pfvf, int blkaddr)
-{
-	switch (blkaddr) {
-	case BLKADDR_NPA:
-		return pfvf->npalf ? 1 : 0;
-	case BLKADDR_NIX0:
-	case BLKADDR_NIX1:
-		return pfvf->nixlf ? 1 : 0;
-	case BLKADDR_SSO:
-		return pfvf->sso;
-	case BLKADDR_SSOW:
-		return pfvf->ssow;
-	case BLKADDR_TIM:
-		return pfvf->timlfs;
-	case BLKADDR_CPT0:
-		return pfvf->cptlfs;
-	case BLKADDR_CPT1:
-		return pfvf->cpt1_lfs;
-	}
-	return 0;
-}
-
-/* Return true if LFs of block type are attached to pcifunc */
-static bool is_blktype_attached(struct rvu_pfvf *pfvf, int blktype)
+static u16 rvu_get_rsrc_mapcount(struct rvu_pfvf *pfvf, int blktype)
 {
 	switch (blktype) {
 	case BLKTYPE_NPA:
@@ -1071,16 +894,15 @@ static bool is_blktype_attached(struct rvu_pfvf *pfvf, int blktype)
 	case BLKTYPE_NIX:
 		return pfvf->nixlf ? 1 : 0;
 	case BLKTYPE_SSO:
-		return !!pfvf->sso;
+		return pfvf->sso;
 	case BLKTYPE_SSOW:
-		return !!pfvf->ssow;
+		return pfvf->ssow;
 	case BLKTYPE_TIM:
-		return !!pfvf->timlfs;
+		return pfvf->timlfs;
 	case BLKTYPE_CPT:
-		return pfvf->cptlfs || pfvf->cpt1_lfs;
+		return pfvf->cptlfs;
 	}
-
-	return false;
+	return 0;
 }
 
 bool is_pffunc_map_valid(struct rvu *rvu, u16 pcifunc, int blktype)
@@ -1093,7 +915,7 @@ bool is_pffunc_map_valid(struct rvu *rvu, u16 pcifunc, int blktype)
 	pfvf = rvu_get_pfvf(rvu, pcifunc);
 
 	/* Check if this PFFUNC has a LF of type blktype attached */
-	if (!is_blktype_attached(pfvf, blktype))
+	if (!rvu_get_rsrc_mapcount(pfvf, blktype))
 		return false;
 
 	return true;
@@ -1134,7 +956,7 @@ static void rvu_detach_block(struct rvu *rvu, int pcifunc, int blktype)
 
 	block = &hw->block[blkaddr];
 
-	num_lfs = rvu_get_rsrc_mapcount(pfvf, block->addr);
+	num_lfs = rvu_get_rsrc_mapcount(pfvf, block->type);
 	if (!num_lfs)
 		return;
 
@@ -1185,8 +1007,6 @@ static int rvu_detach_rsrcs(struct rvu *rvu, struct rsrc_detach *detach,
 				continue;
 			else if ((blkid == BLKADDR_NIX0) && !detach->nixlf)
 				continue;
-			else if ((blkid == BLKADDR_NIX1) && !detach->nixlf)
-				continue;
 			else if ((blkid == BLKADDR_SSO) && !detach->sso)
 				continue;
 			else if ((blkid == BLKADDR_SSOW) && !detach->ssow)
@@ -1194,8 +1014,6 @@ static int rvu_detach_rsrcs(struct rvu *rvu, struct rsrc_detach *detach,
 			else if ((blkid == BLKADDR_TIM) && !detach->timlfs)
 				continue;
 			else if ((blkid == BLKADDR_CPT0) && !detach->cptlfs)
-				continue;
-			else if ((blkid == BLKADDR_CPT1) && !detach->cptlfs)
 				continue;
 		}
 		rvu_detach_block(rvu, pcifunc, block->type);
@@ -1205,76 +1023,15 @@ static int rvu_detach_rsrcs(struct rvu *rvu, struct rsrc_detach *detach,
 	return 0;
 }
 
-int rvu_mbox_handler_detach_resources(struct rvu *rvu,
-				      struct rsrc_detach *detach,
-				      struct msg_rsp *rsp)
+static int rvu_mbox_handler_detach_resources(struct rvu *rvu,
+					     struct rsrc_detach *detach,
+					     struct msg_rsp *rsp)
 {
 	return rvu_detach_rsrcs(rvu, detach, detach->hdr.pcifunc);
 }
 
-static int rvu_get_nix_blkaddr(struct rvu *rvu, u16 pcifunc)
-{
-	struct rvu_pfvf *pfvf = rvu_get_pfvf(rvu, pcifunc);
-	int blkaddr = BLKADDR_NIX0, vf;
-	struct rvu_pfvf *pf;
-
-	/* All CGX mapped PFs are set with assigned NIX block during init */
-	if (is_pf_cgxmapped(rvu, rvu_get_pf(pcifunc))) {
-		pf = rvu_get_pfvf(rvu, pcifunc & ~RVU_PFVF_FUNC_MASK);
-		blkaddr = pf->nix_blkaddr;
-	} else if (is_afvf(pcifunc)) {
-		vf = pcifunc - 1;
-		/* Assign NIX based on VF number. All even numbered VFs get
-		 * NIX0 and odd numbered gets NIX1
-		 */
-		blkaddr = (vf & 1) ? BLKADDR_NIX1 : BLKADDR_NIX0;
-		/* NIX1 is not present on all silicons */
-		if (!is_block_implemented(rvu->hw, BLKADDR_NIX1))
-			blkaddr = BLKADDR_NIX0;
-	}
-
-	switch (blkaddr) {
-	case BLKADDR_NIX1:
-		pfvf->nix_blkaddr = BLKADDR_NIX1;
-		break;
-	case BLKADDR_NIX0:
-	default:
-		pfvf->nix_blkaddr = BLKADDR_NIX0;
-		break;
-	}
-
-	return pfvf->nix_blkaddr;
-}
-
-static int rvu_get_attach_blkaddr(struct rvu *rvu, int blktype,
-				  u16 pcifunc, struct rsrc_attach *attach)
-{
-	int blkaddr;
-
-	switch (blktype) {
-	case BLKTYPE_NIX:
-		blkaddr = rvu_get_nix_blkaddr(rvu, pcifunc);
-		break;
-	case BLKTYPE_CPT:
-		if (attach->hdr.ver < RVU_MULTI_BLK_VER)
-			return rvu_get_blkaddr(rvu, blktype, 0);
-		blkaddr = attach->cpt_blkaddr ? attach->cpt_blkaddr :
-			  BLKADDR_CPT0;
-		if (blkaddr != BLKADDR_CPT0 && blkaddr != BLKADDR_CPT1)
-			return -ENODEV;
-		break;
-	default:
-		return rvu_get_blkaddr(rvu, blktype, 0);
-	};
-
-	if (is_block_implemented(rvu->hw, blkaddr))
-		return blkaddr;
-
-	return -ENODEV;
-}
-
-static int rvu_attach_block(struct rvu *rvu, int pcifunc, int blktype,
-			    int num_lfs, struct rsrc_attach *attach)
+static void rvu_attach_block(struct rvu *rvu, int pcifunc,
+			     int blktype, int num_lfs)
 {
 	struct rvu_pfvf *pfvf = rvu_get_pfvf(rvu, pcifunc);
 	struct rvu_hwinfo *hw = rvu->hw;
@@ -1284,21 +1041,21 @@ static int rvu_attach_block(struct rvu *rvu, int pcifunc, int blktype,
 	u64 cfg;
 
 	if (!num_lfs)
-		return -EINVAL;
+		return;
 
-	blkaddr = rvu_get_attach_blkaddr(rvu, blktype, pcifunc, attach);
+	blkaddr = rvu_get_blkaddr(rvu, blktype, 0);
 	if (blkaddr < 0)
-		return -EFAULT;
+		return;
 
 	block = &hw->block[blkaddr];
 	if (!block->lf.bmap)
-		return -ESRCH;
+		return;
 
 	for (slot = 0; slot < num_lfs; slot++) {
 		/* Allocate the resource */
 		lf = rvu_alloc_rsrc(&block->lf);
 		if (lf < 0)
-			return -EFAULT;
+			return;
 
 		cfg = (1ULL << 63) | (pcifunc << 8) | slot;
 		rvu_write64(rvu, blkaddr, block->lfcfg_reg |
@@ -1309,20 +1066,18 @@ static int rvu_attach_block(struct rvu *rvu, int pcifunc, int blktype,
 		/* Set start MSIX vector for this LF within this PF/VF */
 		rvu_set_msix_offset(rvu, pfvf, block, lf);
 	}
-
-	return 0;
 }
 
 static int rvu_check_rsrc_availability(struct rvu *rvu,
 				       struct rsrc_attach *req, u16 pcifunc)
 {
 	struct rvu_pfvf *pfvf = rvu_get_pfvf(rvu, pcifunc);
-	int free_lfs, mappedlfs, blkaddr;
 	struct rvu_hwinfo *hw = rvu->hw;
 	struct rvu_block *block;
+	int free_lfs, mappedlfs;
 
 	/* Only one NPA LF can be attached */
-	if (req->npalf && !is_blktype_attached(pfvf, BLKTYPE_NPA)) {
+	if (req->npalf && !rvu_get_rsrc_mapcount(pfvf, BLKTYPE_NPA)) {
 		block = &hw->block[BLKADDR_NPA];
 		free_lfs = rvu_rsrc_free_count(&block->lf);
 		if (!free_lfs)
@@ -1335,12 +1090,8 @@ static int rvu_check_rsrc_availability(struct rvu *rvu,
 	}
 
 	/* Only one NIX LF can be attached */
-	if (req->nixlf && !is_blktype_attached(pfvf, BLKTYPE_NIX)) {
-		blkaddr = rvu_get_attach_blkaddr(rvu, BLKTYPE_NIX,
-						 pcifunc, req);
-		if (blkaddr < 0)
-			return blkaddr;
-		block = &hw->block[blkaddr];
+	if (req->nixlf && !rvu_get_rsrc_mapcount(pfvf, BLKTYPE_NIX)) {
+		block = &hw->block[BLKADDR_NIX0];
 		free_lfs = rvu_rsrc_free_count(&block->lf);
 		if (!free_lfs)
 			goto fail;
@@ -1360,7 +1111,7 @@ static int rvu_check_rsrc_availability(struct rvu *rvu,
 				 pcifunc, req->sso, block->lf.max);
 			return -EINVAL;
 		}
-		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->addr);
+		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->type);
 		free_lfs = rvu_rsrc_free_count(&block->lf);
 		/* Check if additional resources are available */
 		if (req->sso > mappedlfs &&
@@ -1373,10 +1124,10 @@ static int rvu_check_rsrc_availability(struct rvu *rvu,
 		if (req->ssow > block->lf.max) {
 			dev_err(&rvu->pdev->dev,
 				"Func 0x%x: Invalid SSOW req, %d > max %d\n",
-				 pcifunc, req->ssow, block->lf.max);
+				 pcifunc, req->sso, block->lf.max);
 			return -EINVAL;
 		}
-		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->addr);
+		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->type);
 		free_lfs = rvu_rsrc_free_count(&block->lf);
 		if (req->ssow > mappedlfs &&
 		    ((req->ssow - mappedlfs) > free_lfs))
@@ -1391,7 +1142,7 @@ static int rvu_check_rsrc_availability(struct rvu *rvu,
 				 pcifunc, req->timlfs, block->lf.max);
 			return -EINVAL;
 		}
-		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->addr);
+		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->type);
 		free_lfs = rvu_rsrc_free_count(&block->lf);
 		if (req->timlfs > mappedlfs &&
 		    ((req->timlfs - mappedlfs) > free_lfs))
@@ -1399,18 +1150,14 @@ static int rvu_check_rsrc_availability(struct rvu *rvu,
 	}
 
 	if (req->cptlfs) {
-		blkaddr = rvu_get_attach_blkaddr(rvu, BLKTYPE_CPT,
-						 pcifunc, req);
-		if (blkaddr < 0)
-			return blkaddr;
-		block = &hw->block[blkaddr];
+		block = &hw->block[BLKADDR_CPT0];
 		if (req->cptlfs > block->lf.max) {
 			dev_err(&rvu->pdev->dev,
 				"Func 0x%x: Invalid CPTLF req, %d > max %d\n",
 				 pcifunc, req->cptlfs, block->lf.max);
 			return -EINVAL;
 		}
-		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->addr);
+		mappedlfs = rvu_get_rsrc_mapcount(pfvf, block->type);
 		free_lfs = rvu_rsrc_free_count(&block->lf);
 		if (req->cptlfs > mappedlfs &&
 		    ((req->cptlfs - mappedlfs) > free_lfs))
@@ -1424,55 +1171,30 @@ fail:
 	return -ENOSPC;
 }
 
-static bool rvu_attach_from_same_block(struct rvu *rvu, int blktype,
-				       struct rsrc_attach *attach)
-{
-	int blkaddr, num_lfs;
-
-	blkaddr = rvu_get_attach_blkaddr(rvu, blktype,
-					 attach->hdr.pcifunc, attach);
-	if (blkaddr < 0)
-		return false;
-
-	num_lfs = rvu_get_rsrc_mapcount(rvu_get_pfvf(rvu, attach->hdr.pcifunc),
-					blkaddr);
-	/* Requester already has LFs from given block ? */
-	return !!num_lfs;
-}
-
-int rvu_mbox_handler_attach_resources(struct rvu *rvu,
-				      struct rsrc_attach *attach,
-				      struct msg_rsp *rsp)
+static int rvu_mbox_handler_attach_resources(struct rvu *rvu,
+					     struct rsrc_attach *attach,
+					     struct msg_rsp *rsp)
 {
 	u16 pcifunc = attach->hdr.pcifunc;
 	int err;
 
 	/* If first request, detach all existing attached resources */
-	if (!attach->modify) {
-		err = rvu_detach_rsrcs(rvu, NULL, pcifunc);
-		if (err)
-			return err;
-	}
+	if (!attach->modify)
+		rvu_detach_rsrcs(rvu, NULL, pcifunc);
 
 	mutex_lock(&rvu->rsrc_lock);
 
 	/* Check if the request can be accommodated */
 	err = rvu_check_rsrc_availability(rvu, attach, pcifunc);
 	if (err)
-		goto fail1;
+		goto exit;
 
 	/* Now attach the requested resources */
-	if (attach->npalf) {
-		err = rvu_attach_block(rvu, pcifunc, BLKTYPE_NPA, 1, attach);
-		if (err)
-			goto fail1;
-	}
+	if (attach->npalf)
+		rvu_attach_block(rvu, pcifunc, BLKTYPE_NPA, 1);
 
-	if (attach->nixlf) {
-		err = rvu_attach_block(rvu, pcifunc, BLKTYPE_NIX, 1, attach);
-		if (err)
-			goto fail2;
-	}
+	if (attach->nixlf)
+		rvu_attach_block(rvu, pcifunc, BLKTYPE_NIX, 1);
 
 	if (attach->sso) {
 		/* RVU func doesn't know which exact LF or slot is attached
@@ -1482,64 +1204,28 @@ int rvu_mbox_handler_attach_resources(struct rvu *rvu,
 		 */
 		if (attach->modify)
 			rvu_detach_block(rvu, pcifunc, BLKTYPE_SSO);
-		err = rvu_attach_block(rvu, pcifunc, BLKTYPE_SSO,
-				       attach->sso, attach);
-		if (err)
-			goto fail3;
+		rvu_attach_block(rvu, pcifunc, BLKTYPE_SSO, attach->sso);
 	}
 
 	if (attach->ssow) {
 		if (attach->modify)
 			rvu_detach_block(rvu, pcifunc, BLKTYPE_SSOW);
-		err = rvu_attach_block(rvu, pcifunc, BLKTYPE_SSOW,
-				       attach->ssow, attach);
-		if (err)
-			goto fail4;
+		rvu_attach_block(rvu, pcifunc, BLKTYPE_SSOW, attach->ssow);
 	}
 
 	if (attach->timlfs) {
 		if (attach->modify)
 			rvu_detach_block(rvu, pcifunc, BLKTYPE_TIM);
-		err = rvu_attach_block(rvu, pcifunc, BLKTYPE_TIM,
-				       attach->timlfs, attach);
-		if (err)
-			goto fail5;
+		rvu_attach_block(rvu, pcifunc, BLKTYPE_TIM, attach->timlfs);
 	}
 
 	if (attach->cptlfs) {
-		if (attach->modify &&
-		    rvu_attach_from_same_block(rvu, BLKTYPE_CPT, attach))
+		if (attach->modify)
 			rvu_detach_block(rvu, pcifunc, BLKTYPE_CPT);
-		err = rvu_attach_block(rvu, pcifunc, BLKTYPE_CPT,
-				       attach->cptlfs, attach);
-		if (err)
-			goto fail6;
+		rvu_attach_block(rvu, pcifunc, BLKTYPE_CPT, attach->cptlfs);
 	}
 
-	mutex_unlock(&rvu->rsrc_lock);
-	return 0;
-
-fail6:
-	if (attach->timlfs)
-		rvu_detach_block(rvu, pcifunc, BLKTYPE_TIM);
-
-fail5:
-	if (attach->ssow)
-		rvu_detach_block(rvu, pcifunc, BLKTYPE_SSOW);
-
-fail4:
-	if (attach->sso)
-		rvu_detach_block(rvu, pcifunc, BLKTYPE_SSO);
-
-fail3:
-	if (attach->nixlf)
-		rvu_detach_block(rvu, pcifunc, BLKTYPE_NIX);
-
-fail2:
-	if (attach->npalf)
-		rvu_detach_block(rvu, pcifunc, BLKTYPE_NPA);
-
-fail1:
+exit:
 	mutex_unlock(&rvu->rsrc_lock);
 	return err;
 }
@@ -1608,13 +1294,13 @@ static void rvu_clear_msix_offset(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	rvu_free_rsrc_contig(&pfvf->msix, nvecs, offset);
 }
 
-int rvu_mbox_handler_msix_offset(struct rvu *rvu, struct msg_req *req,
-				 struct msix_offset_rsp *rsp)
+static int rvu_mbox_handler_msix_offset(struct rvu *rvu, struct msg_req *req,
+					struct msix_offset_rsp *rsp)
 {
 	struct rvu_hwinfo *hw = rvu->hw;
 	u16 pcifunc = req->hdr.pcifunc;
 	struct rvu_pfvf *pfvf;
-	int lf, slot, blkaddr;
+	int lf, slot;
 
 	pfvf = rvu_get_pfvf(rvu, pcifunc);
 	if (!pfvf->msix.bmap)
@@ -1624,14 +1310,8 @@ int rvu_mbox_handler_msix_offset(struct rvu *rvu, struct msg_req *req,
 	lf = rvu_get_lf(rvu, &hw->block[BLKADDR_NPA], pcifunc, 0);
 	rsp->npa_msixoff = rvu_get_msix_offset(rvu, pfvf, BLKADDR_NPA, lf);
 
-	/* Get BLKADDR from which LFs are attached to pcifunc */
-	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NIX, pcifunc);
-	if (blkaddr < 0) {
-		rsp->nix_msixoff = MSIX_VECTOR_INVALID;
-	} else {
-		lf = rvu_get_lf(rvu, &hw->block[blkaddr], pcifunc, 0);
-		rsp->nix_msixoff = rvu_get_msix_offset(rvu, pfvf, blkaddr, lf);
-	}
+	lf = rvu_get_lf(rvu, &hw->block[BLKADDR_NIX0], pcifunc, 0);
+	rsp->nix_msixoff = rvu_get_msix_offset(rvu, pfvf, BLKADDR_NIX0, lf);
 
 	rsp->sso = pfvf->sso;
 	for (slot = 0; slot < rsp->sso; slot++) {
@@ -1660,19 +1340,11 @@ int rvu_mbox_handler_msix_offset(struct rvu *rvu, struct msg_req *req,
 		rsp->cptlf_msixoff[slot] =
 			rvu_get_msix_offset(rvu, pfvf, BLKADDR_CPT0, lf);
 	}
-
-	rsp->cpt1_lfs = pfvf->cpt1_lfs;
-	for (slot = 0; slot < rsp->cpt1_lfs; slot++) {
-		lf = rvu_get_lf(rvu, &hw->block[BLKADDR_CPT1], pcifunc, slot);
-		rsp->cpt1_lf_msixoff[slot] =
-			rvu_get_msix_offset(rvu, pfvf, BLKADDR_CPT1, lf);
-	}
-
 	return 0;
 }
 
-int rvu_mbox_handler_vf_flr(struct rvu *rvu, struct msg_req *req,
-			    struct msg_rsp *rsp)
+static int rvu_mbox_handler_vf_flr(struct rvu *rvu, struct msg_req *req,
+				   struct msg_rsp *rsp)
 {
 	u16 pcifunc = req->hdr.pcifunc;
 	u16 vf, numvfs;
@@ -1687,17 +1359,6 @@ int rvu_mbox_handler_vf_flr(struct rvu *rvu, struct msg_req *req,
 		__rvu_flr_handler(rvu, pcifunc);
 	else
 		return RVU_INVALID_VF_ID;
-
-	return 0;
-}
-
-int rvu_mbox_handler_get_hw_cap(struct rvu *rvu, struct msg_req *req,
-				struct get_hw_cap_rsp *rsp)
-{
-	struct rvu_hwinfo *hw = rvu->hw;
-
-	rsp->nix_fixed_txschq_mapping = hw->cap.nix_fixed_txschq_mapping;
-	rsp->nix_shaping = hw->cap.nix_shaping;
 
 	return 0;
 }
@@ -1740,7 +1401,6 @@ static int rvu_process_mbox_msg(struct otx2_mbox *mbox, int devid,
 		if (rsp && err)						\
 			rsp->hdr.rc = err;				\
 									\
-		trace_otx2_msg_process(mbox->pdev, _id, err);		\
 		return rsp ? err : -ENOMEM;				\
 	}
 MBOX_MESSAGES
@@ -1780,12 +1440,12 @@ static void __rvu_mbox_handler(struct rvu_work *mwork, int type)
 
 	/* Process received mbox messages */
 	req_hdr = mdev->mbase + mbox->rx_start;
-	if (mw->mbox_wrk[devid].num_msgs == 0)
+	if (req_hdr->num_msgs == 0)
 		return;
 
 	offset = mbox->rx_start + ALIGN(sizeof(*req_hdr), MBOX_MSG_ALIGN);
 
-	for (id = 0; id < mw->mbox_wrk[devid].num_msgs; id++) {
+	for (id = 0; id < req_hdr->num_msgs; id++) {
 		msg = mdev->mbase + offset;
 
 		/* Set which PF/VF sent this message based on mbox IRQ */
@@ -1811,14 +1471,13 @@ static void __rvu_mbox_handler(struct rvu_work *mwork, int type)
 		if (msg->pcifunc & RVU_PFVF_FUNC_MASK)
 			dev_warn(rvu->dev, "Error %d when processing message %s (0x%x) from PF%d:VF%d\n",
 				 err, otx2_mbox_id2name(msg->id),
-				 msg->id, rvu_get_pf(msg->pcifunc),
+				 msg->id, devid,
 				 (msg->pcifunc & RVU_PFVF_FUNC_MASK) - 1);
 		else
 			dev_warn(rvu->dev, "Error %d when processing message %s (0x%x) from PF%d\n",
 				 err, otx2_mbox_id2name(msg->id),
 				 msg->id, devid);
 	}
-	mw->mbox_wrk[devid].num_msgs = 0;
 
 	/* Send mbox responses to VF/PF */
 	otx2_mbox_msg_send(mbox, devid);
@@ -1864,14 +1523,14 @@ static void __rvu_mbox_up_handler(struct rvu_work *mwork, int type)
 	mdev = &mbox->dev[devid];
 
 	rsp_hdr = mdev->mbase + mbox->rx_start;
-	if (mw->mbox_wrk_up[devid].up_num_msgs == 0) {
+	if (rsp_hdr->num_msgs == 0) {
 		dev_warn(rvu->dev, "mbox up handler: num_msgs = 0\n");
 		return;
 	}
 
 	offset = mbox->rx_start + ALIGN(sizeof(*rsp_hdr), MBOX_MSG_ALIGN);
 
-	for (id = 0; id < mw->mbox_wrk_up[devid].up_num_msgs; id++) {
+	for (id = 0; id < rsp_hdr->num_msgs; id++) {
 		msg = mdev->mbase + offset;
 
 		if (msg->id >= MBOX_MSG_MAX) {
@@ -1901,7 +1560,6 @@ end:
 		offset = mbox->rx_start + msg->next_msgoff;
 		mdev->msgs_acked++;
 	}
-	mw->mbox_wrk_up[devid].up_num_msgs = 0;
 
 	otx2_mbox_reset(mbox, devid);
 }
@@ -2039,48 +1697,15 @@ static void rvu_queue_work(struct mbox_wq_info *mw, int first,
 		mbox = &mw->mbox;
 		mdev = &mbox->dev[i];
 		hdr = mdev->mbase + mbox->rx_start;
-
-		/*The hdr->num_msgs is set to zero immediately in the interrupt
-		 * handler to  ensure that it holds a correct value next time
-		 * when the interrupt handler is called.
-		 * pf->mbox.num_msgs holds the data for use in pfaf_mbox_handler
-		 * pf>mbox.up_num_msgs holds the data for use in
-		 * pfaf_mbox_up_handler.
-		 */
-
-		if (hdr->num_msgs) {
-			mw->mbox_wrk[i].num_msgs = hdr->num_msgs;
-			hdr->num_msgs = 0;
+		if (hdr->num_msgs)
 			queue_work(mw->mbox_wq, &mw->mbox_wrk[i].work);
-		}
+
 		mbox = &mw->mbox_up;
 		mdev = &mbox->dev[i];
 		hdr = mdev->mbase + mbox->rx_start;
-		if (hdr->num_msgs) {
-			mw->mbox_wrk_up[i].up_num_msgs = hdr->num_msgs;
-			hdr->num_msgs = 0;
+		if (hdr->num_msgs)
 			queue_work(mw->mbox_wq, &mw->mbox_wrk_up[i].work);
-		}
 	}
-}
-
-static irqreturn_t rvu_mbox_pf_intr_handler(int irq, void *rvu_irq)
-{
-	struct rvu *rvu = (struct rvu *)rvu_irq;
-	u64 intr;
-
-	intr = rvu_read64(rvu, BLKADDR_RVUM, RVU_AF_PFAF_MBOX_INT);
-	/* Clear interrupts */
-	rvu_write64(rvu, BLKADDR_RVUM, RVU_AF_PFAF_MBOX_INT, intr);
-	if (intr)
-		trace_otx2_msg_interrupt(rvu->pdev, "PF(s) to AF", intr);
-
-	/* Sync with mbox memory region */
-	rmb();
-
-	rvu_queue_work(&rvu->afpf_wq_info, 0, rvu->hw->total_pfs, intr);
-
-	return IRQ_HANDLED;
 }
 
 static irqreturn_t rvu_mbox_intr_handler(int irq, void *rvu_irq)
@@ -2089,8 +1714,14 @@ static irqreturn_t rvu_mbox_intr_handler(int irq, void *rvu_irq)
 	int vfs = rvu->vfs;
 	u64 intr;
 
+	intr = rvu_read64(rvu, BLKADDR_RVUM, RVU_AF_PFAF_MBOX_INT);
+	/* Clear interrupts */
+	rvu_write64(rvu, BLKADDR_RVUM, RVU_AF_PFAF_MBOX_INT, intr);
+
 	/* Sync with mbox memory region */
 	rmb();
+
+	rvu_queue_work(&rvu->afpf_wq_info, 0, rvu->hw->total_pfs, intr);
 
 	/* Handle VF interrupts */
 	if (vfs > 64) {
@@ -2098,13 +1729,11 @@ static irqreturn_t rvu_mbox_intr_handler(int irq, void *rvu_irq)
 		rvupf_write64(rvu, RVU_PF_VFPF_MBOX_INTX(1), intr);
 
 		rvu_queue_work(&rvu->afvf_wq_info, 64, vfs, intr);
-		vfs = 64;
+		vfs -= 64;
 	}
 
 	intr = rvupf_read64(rvu, RVU_PF_VFPF_MBOX_INTX(0));
 	rvupf_write64(rvu, RVU_PF_VFPF_MBOX_INTX(0), intr);
-	if (intr)
-		trace_otx2_msg_interrupt(rvu->pdev, "VF(s) to AF", intr);
 
 	rvu_queue_work(&rvu->afvf_wq_info, 0, vfs, intr);
 
@@ -2132,7 +1761,7 @@ static void rvu_blklf_teardown(struct rvu *rvu, u16 pcifunc, u8 blkaddr)
 
 	block = &rvu->hw->block[blkaddr];
 	num_lfs = rvu_get_rsrc_mapcount(rvu_get_pfvf(rvu, pcifunc),
-					block->addr);
+					block->type);
 	if (!num_lfs)
 		return;
 	for (slot = 0; slot < num_lfs; slot++) {
@@ -2406,7 +2035,7 @@ static int rvu_register_interrupts(struct rvu *rvu)
 	/* Register mailbox interrupt handler */
 	sprintf(&rvu->irq_name[RVU_AF_INT_VEC_MBOX * NAME_SIZE], "RVUAF Mbox");
 	ret = request_irq(pci_irq_vector(rvu->pdev, RVU_AF_INT_VEC_MBOX),
-			  rvu_mbox_pf_intr_handler, 0,
+			  rvu_mbox_intr_handler, 0,
 			  &rvu->irq_name[RVU_AF_INT_VEC_MBOX * NAME_SIZE], rvu);
 	if (ret) {
 		dev_err(rvu->dev,
@@ -2453,9 +2082,6 @@ static int rvu_register_interrupts(struct rvu *rvu)
 	}
 	rvu->irq_allocated[RVU_AF_INT_VEC_PFME] = true;
 
-	/* Clear TRPEND bit for all PF */
-	rvu_write64(rvu, BLKADDR_RVUM,
-		    RVU_AF_PFTRPEND, INTR_MASK(rvu->hw->total_pfs));
 	/* Enable ME interrupt for all PFs*/
 	rvu_write64(rvu, BLKADDR_RVUM,
 		    RVU_AF_PFME_INT, INTR_MASK(rvu->hw->total_pfs));
@@ -2692,6 +2318,18 @@ static int rvu_enable_sriov(struct rvu *rvu)
 	if (vfs > chans)
 		vfs = chans;
 
+	/* AF's VFs work in pairs and talk over consecutive loopback channels.
+	 * Thus we want to enable maximum even number of VFs. In case
+	 * odd number of VFs are available then the last VF on the list
+	 * remains disabled.
+	 */
+	if (vfs & 0x1) {
+		dev_warn(&pdev->dev,
+			 "Number of VFs should be even. Enabling %d out of %d.\n",
+			 vfs - 1, vfs);
+		vfs--;
+	}
+
 	if (!vfs)
 		return 0;
 
@@ -2767,20 +2405,16 @@ static int rvu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto err_disable_device;
 	}
 
-	err = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(48));
+	err = pci_set_dma_mask(pdev, DMA_BIT_MASK(48));
 	if (err) {
-		dev_err(dev, "DMA mask config failed, abort\n");
+		dev_err(dev, "Unable to set DMA mask\n");
 		goto err_release_regions;
 	}
 
-	pci_set_master(pdev);
-
-	rvu->ptp = ptp_get();
-	if (IS_ERR(rvu->ptp)) {
-		err = PTR_ERR(rvu->ptp);
-		if (err == -EPROBE_DEFER)
-			goto err_release_regions;
-		rvu->ptp = NULL;
+	err = pci_set_consistent_dma_mask(pdev, DMA_BIT_MASK(48));
+	if (err) {
+		dev_err(dev, "Unable to set consistent DMA mask\n");
+		goto err_release_regions;
 	}
 
 	/* Map Admin function CSRs */
@@ -2789,7 +2423,7 @@ static int rvu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (!rvu->afreg_base || !rvu->pfreg_base) {
 		dev_err(dev, "Unable to map admin function CSRs, aborting\n");
 		err = -ENOMEM;
-		goto err_put_ptp;
+		goto err_release_regions;
 	}
 
 	/* Store module params in rvu structure */
@@ -2800,11 +2434,9 @@ static int rvu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 	rvu_reset_all_blocks(rvu);
 
-	rvu_setup_hw_capabilities(rvu);
-
 	err = rvu_setup_hw_resources(rvu);
 	if (err)
-		goto err_put_ptp;
+		goto err_release_regions;
 
 	/* Init mailbox btw AF and PFs */
 	err = rvu_mbox_init(rvu, &rvu->afpf_wq_info, TYPE_AFPF,
@@ -2821,15 +2453,10 @@ static int rvu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	if (err)
 		goto err_flr;
 
-	rvu_setup_rvum_blk_revid(rvu);
-
 	/* Enable AF's VFs (if any) */
 	err = rvu_enable_sriov(rvu);
 	if (err)
 		goto err_irq;
-
-	/* Initialize debugfs */
-	rvu_dbg_init(rvu);
 
 	return 0;
 err_irq:
@@ -2840,12 +2467,8 @@ err_mbox:
 	rvu_mbox_destroy(&rvu->afpf_wq_info);
 err_hwsetup:
 	rvu_cgx_exit(rvu);
-	rvu_fwdata_exit(rvu);
 	rvu_reset_all_blocks(rvu);
 	rvu_free_hw_resources(rvu);
-	rvu_clear_rvum_blk_revid(rvu);
-err_put_ptp:
-	ptp_put(rvu->ptp);
 err_release_regions:
 	pci_release_regions(pdev);
 err_disable_device:
@@ -2861,17 +2484,14 @@ static void rvu_remove(struct pci_dev *pdev)
 {
 	struct rvu *rvu = pci_get_drvdata(pdev);
 
-	rvu_dbg_exit(rvu);
 	rvu_unregister_interrupts(rvu);
 	rvu_flr_wq_destroy(rvu);
 	rvu_cgx_exit(rvu);
-	rvu_fwdata_exit(rvu);
 	rvu_mbox_destroy(&rvu->afpf_wq_info);
 	rvu_disable_sriov(rvu);
 	rvu_reset_all_blocks(rvu);
 	rvu_free_hw_resources(rvu);
-	rvu_clear_rvum_blk_revid(rvu);
-	ptp_put(rvu->ptp);
+
 	pci_release_regions(pdev);
 	pci_disable_device(pdev);
 	pci_set_drvdata(pdev, NULL);
@@ -2880,22 +2500,11 @@ static void rvu_remove(struct pci_dev *pdev)
 	devm_kfree(&pdev->dev, rvu);
 }
 
-static void rvu_shutdown(struct pci_dev *pdev)
-{
-	struct rvu *rvu = pci_get_drvdata(pdev);
-
-	if (!rvu)
-		return;
-
-	rvu_clear_rvum_blk_revid(rvu);
-}
-
 static struct pci_driver rvu_driver = {
 	.name = DRV_NAME,
 	.id_table = rvu_id_table,
 	.probe = rvu_probe,
 	.remove = rvu_remove,
-	.shutdown = rvu_shutdown,
 };
 
 static int __init rvu_init_module(void)
@@ -2908,19 +2517,9 @@ static int __init rvu_init_module(void)
 	if (err < 0)
 		return err;
 
-	err = pci_register_driver(&ptp_driver);
-	if (err < 0)
-		goto ptp_err;
-
 	err =  pci_register_driver(&rvu_driver);
 	if (err < 0)
-		goto rvu_err;
-
-	return 0;
-rvu_err:
-	pci_unregister_driver(&ptp_driver);
-ptp_err:
-	pci_unregister_driver(&cgx_driver);
+		pci_unregister_driver(&cgx_driver);
 
 	return err;
 }
@@ -2928,7 +2527,6 @@ ptp_err:
 static void __exit rvu_cleanup_module(void)
 {
 	pci_unregister_driver(&rvu_driver);
-	pci_unregister_driver(&ptp_driver);
 	pci_unregister_driver(&cgx_driver);
 }
 

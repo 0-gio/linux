@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0
-/*
+/**
  * udc.c - Core UDC Framework
  *
  * Copyright (C) 2010 Texas Instruments
@@ -23,11 +23,11 @@
 
 /**
  * struct usb_udc - describes one usb device controller
- * @driver: the gadget driver pointer. For use by the class code
- * @dev: the child device to the actual controller
- * @gadget: the gadget. For use by the class code
- * @list: for use by the udc class driver
- * @vbus: for udcs who care about vbus status, this value is real vbus status;
+ * @driver - the gadget driver pointer. For use by the class code
+ * @dev - the child device to the actual controller
+ * @gadget - the gadget. For use by the class code
+ * @list - for use by the udc class driver
+ * @vbus - for udcs who care about vbus status, this value is real vbus status;
  * for udcs who do not care about vbus status, this value is always true
  *
  * This represents the internal data structure which is used by the UDC-class
@@ -85,7 +85,7 @@ EXPORT_SYMBOL_GPL(usb_ep_set_maxpacket_limit);
  * for interrupt transfers as well as bulk, but it likely couldn't be used
  * for iso transfers or for endpoint 14.  some endpoints are fully
  * configurable, with more generic names like "ep-a".  (remember that for
- * USB, "in" means "towards the USB host".)
+ * USB, "in" means "towards the USB master".)
  *
  * This routine must be called in process context.
  *
@@ -99,10 +99,12 @@ int usb_ep_enable(struct usb_ep *ep)
 		goto out;
 
 	/* UDC drivers can't handle endpoints with maxpacket size 0 */
-	if (!ep->desc || usb_endpoint_maxp(ep->desc) == 0) {
-		WARN_ONCE(1, "%s: ep%d (%s) has %s\n", __func__, ep->address, ep->name,
-			  (!ep->desc) ? "NULL descriptor" : "maxpacket 0");
-
+	if (usb_endpoint_maxp(ep->desc) == 0) {
+		/*
+		 * We should log an error message here, but we can't call
+		 * dev_err() because there's no way to find the gadget
+		 * given only ep.
+		 */
 		ret = -EINVAL;
 		goto out;
 	}
@@ -271,9 +273,7 @@ int usb_ep_queue(struct usb_ep *ep,
 {
 	int ret = 0;
 
-	if (!ep->enabled && ep->address) {
-		pr_debug("USB gadget: queue request to disabled ep 0x%x (%s)\n",
-				 ep->address, ep->name);
+	if (WARN_ON_ONCE(!ep->enabled && ep->address)) {
 		ret = -ESHUTDOWN;
 		goto out;
 	}
@@ -715,9 +715,6 @@ int usb_gadget_disconnect(struct usb_gadget *gadget)
 		goto out;
 	}
 
-	if (!gadget->connected)
-		goto out;
-
 	if (gadget->deactivated) {
 		/*
 		 * If gadget is deactivated we only save new state.
@@ -894,9 +891,6 @@ EXPORT_SYMBOL_GPL(usb_gadget_unmap_request);
 
 /**
  * usb_gadget_giveback_request - give the request back to the gadget layer
- * @ep: the endpoint to be used with with the request
- * @req: the request being given back
- *
  * Context: in_interrupt()
  *
  * This is called by device controller drivers in order to return the
@@ -1004,25 +998,6 @@ int usb_gadget_ep_match_desc(struct usb_gadget *gadget,
 }
 EXPORT_SYMBOL_GPL(usb_gadget_ep_match_desc);
 
-/**
- * usb_gadget_check_config - checks if the UDC can support the binded
- *	configuration
- * @gadget: controller to check the USB configuration
- *
- * Ensure that a UDC is able to support the requested resources by a
- * configuration, and that there are no resource limitations, such as
- * internal memory allocated to all requested endpoints.
- *
- * Returns zero on success, else a negative errno.
- */
-int usb_gadget_check_config(struct usb_gadget *gadget)
-{
-	if (gadget->ops->check_config)
-		return gadget->ops->check_config(gadget);
-	return 0;
-}
-EXPORT_SYMBOL_GPL(usb_gadget_check_config);
-
 /* ------------------------------------------------------------------------- */
 
 static void usb_gadget_state_work(struct work_struct *work)
@@ -1037,13 +1012,8 @@ static void usb_gadget_state_work(struct work_struct *work)
 void usb_gadget_set_state(struct usb_gadget *gadget,
 		enum usb_device_state state)
 {
-	unsigned long flags;
-
-	spin_lock_irqsave(&gadget->state_lock, flags);
 	gadget->state = state;
-	if (!gadget->teardown)
-		schedule_work(&gadget->work);
-	spin_unlock_irqrestore(&gadget->state_lock, flags);
+	schedule_work(&gadget->work);
 }
 EXPORT_SYMBOL_GPL(usb_gadget_set_state);
 
@@ -1114,7 +1084,8 @@ static inline int usb_gadget_udc_start(struct usb_udc *udc)
 
 /**
  * usb_gadget_udc_stop - tells usb device controller we don't need it anymore
- * @udc: The UDC to be stopped
+ * @gadget: The device we want to stop activity
+ * @driver: The driver to unbind from @gadget
  *
  * This call is issued by the UDC Class driver after calling
  * gadget driver's unbind() method.
@@ -1191,21 +1162,22 @@ static int check_pending_gadget_drivers(struct usb_udc *udc)
 }
 
 /**
- * usb_initialize_gadget - initialize a gadget and its embedded struct device
+ * usb_add_gadget_udc_release - adds a new gadget to the udc class driver list
  * @parent: the parent device to this udc. Usually the controller driver's
  * device.
- * @gadget: the gadget to be initialized.
+ * @gadget: the gadget to be added to the list.
  * @release: a gadget release function.
  *
  * Returns zero on success, negative errno otherwise.
  * Calls the gadget release function in the latter case.
  */
-void usb_initialize_gadget(struct device *parent, struct usb_gadget *gadget,
+int usb_add_gadget_udc_release(struct device *parent, struct usb_gadget *gadget,
 		void (*release)(struct device *dev))
 {
+	struct usb_udc		*udc;
+	int			ret = -ENOMEM;
+
 	dev_set_name(&gadget->dev, "gadget");
-	spin_lock_init(&gadget->state_lock);
-	gadget->teardown = false;
 	INIT_WORK(&gadget->work, usb_gadget_state_work);
 	gadget->dev.parent = parent;
 
@@ -1215,32 +1187,17 @@ void usb_initialize_gadget(struct device *parent, struct usb_gadget *gadget,
 		gadget->dev.release = usb_udc_nop_release;
 
 	device_initialize(&gadget->dev);
-}
-EXPORT_SYMBOL_GPL(usb_initialize_gadget);
-
-/**
- * usb_add_gadget - adds a new gadget to the udc class driver list
- * @gadget: the gadget to be added to the list.
- *
- * Returns zero on success, negative errno otherwise.
- * Does not do a final usb_put_gadget() if an error occurs.
- */
-int usb_add_gadget(struct usb_gadget *gadget)
-{
-	struct usb_udc		*udc;
-	int			ret = -ENOMEM;
 
 	udc = kzalloc(sizeof(*udc), GFP_KERNEL);
 	if (!udc)
-		goto error;
+		goto err_put_gadget;
 
 	device_initialize(&udc->dev);
 	udc->dev.release = usb_udc_release;
 	udc->dev.class = udc_class;
 	udc->dev.groups = usb_udc_attr_groups;
-	udc->dev.parent = gadget->dev.parent;
-	ret = dev_set_name(&udc->dev, "%s",
-			kobject_name(&gadget->dev.parent->kobj));
+	udc->dev.parent = parent;
+	ret = dev_set_name(&udc->dev, "%s", kobject_name(&parent->kobj));
 	if (ret)
 		goto err_put_udc;
 
@@ -1271,7 +1228,6 @@ int usb_add_gadget(struct usb_gadget *gadget)
 	return 0;
 
  err_del_udc:
-	flush_work(&gadget->work);
 	device_del(&udc->dev);
 
  err_unlist_udc:
@@ -1283,30 +1239,8 @@ int usb_add_gadget(struct usb_gadget *gadget)
  err_put_udc:
 	put_device(&udc->dev);
 
- error:
-	return ret;
-}
-EXPORT_SYMBOL_GPL(usb_add_gadget);
-
-/**
- * usb_add_gadget_udc_release - adds a new gadget to the udc class driver list
- * @parent: the parent device to this udc. Usually the controller driver's
- * device.
- * @gadget: the gadget to be added to the list.
- * @release: a gadget release function.
- *
- * Returns zero on success, negative errno otherwise.
- * Calls the gadget release function in the latter case.
- */
-int usb_add_gadget_udc_release(struct device *parent, struct usb_gadget *gadget,
-		void (*release)(struct device *dev))
-{
-	int	ret;
-
-	usb_initialize_gadget(parent, gadget, release);
-	ret = usb_add_gadget(gadget);
-	if (ret)
-		usb_put_gadget(gadget);
+ err_put_gadget:
+	put_device(&gadget->dev);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(usb_add_gadget_udc_release);
@@ -1360,6 +1294,8 @@ static void usb_gadget_remove_driver(struct usb_udc *udc)
 	dev_dbg(&udc->dev, "unregistering UDC driver [%s]\n",
 			udc->driver->function);
 
+	kobject_uevent(&udc->dev.kobj, KOBJ_CHANGE);
+
 	usb_gadget_disconnect(udc->gadget);
 	if (udc->gadget->irq)
 		synchronize_irq(udc->gadget->irq);
@@ -1368,22 +1304,18 @@ static void usb_gadget_remove_driver(struct usb_udc *udc)
 
 	udc->driver = NULL;
 	udc->gadget->dev.driver = NULL;
-
-	kobject_uevent(&udc->dev.kobj, KOBJ_CHANGE);
 }
 
 /**
- * usb_del_gadget - deletes @udc from udc_list
+ * usb_del_gadget_udc - deletes @udc from udc_list
  * @gadget: the gadget to be removed.
  *
- * This will call usb_gadget_unregister_driver() if
+ * This, will call usb_gadget_unregister_driver() if
  * the @udc is still busy.
- * It will not do a final usb_put_gadget().
  */
-void usb_del_gadget(struct usb_gadget *gadget)
+void usb_del_gadget_udc(struct usb_gadget *gadget)
 {
 	struct usb_udc *udc = gadget->udc;
-	unsigned long flags;
 
 	if (!udc)
 		return;
@@ -1402,29 +1334,10 @@ void usb_del_gadget(struct usb_gadget *gadget)
 	mutex_unlock(&udc_lock);
 
 	kobject_uevent(&udc->dev.kobj, KOBJ_REMOVE);
-	/*
-	 * Set the teardown flag before flushing the work to prevent new work
-	 * from being scheduled while we are cleaning up.
-	 */
-	spin_lock_irqsave(&gadget->state_lock, flags);
-	gadget->teardown = true;
-	spin_unlock_irqrestore(&gadget->state_lock, flags);
 	flush_work(&gadget->work);
 	device_unregister(&udc->dev);
-	device_del(&gadget->dev);
-}
-EXPORT_SYMBOL_GPL(usb_del_gadget);
-
-/**
- * usb_del_gadget_udc - deletes @udc from udc_list
- * @gadget: the gadget to be removed.
- *
- * Calls usb_del_gadget() and does a final usb_put_gadget().
- */
-void usb_del_gadget_udc(struct usb_gadget *gadget)
-{
-	usb_del_gadget(gadget);
-	usb_put_gadget(gadget);
+	device_unregister(&gadget->dev);
+	memset(&gadget->dev, 0x00, sizeof(gadget->dev));
 }
 EXPORT_SYMBOL_GPL(usb_del_gadget_udc);
 
@@ -1500,8 +1413,6 @@ int usb_gadget_probe_driver(struct usb_gadget_driver *driver)
 	}
 
 	mutex_unlock(&udc_lock);
-	if (ret)
-		pr_warn("udc-core: couldn't find an available UDC or it's busy\n");
 	return ret;
 found:
 	ret = udc_bind_to_driver(udc, driver);

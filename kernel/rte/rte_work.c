@@ -292,14 +292,13 @@ static int rte_enqueue(struct _rte_to_linux_ipi_queue *pq, struct _rte_to_linux_
 static int rte_dequeue(struct _rte_to_linux_ipi_queue *pq, struct _rte_to_linux_ipi *param)
 {
 	register unsigned int write_idx, read_idx;
-	unsigned long flags;
 
-	rte_spin_lock_irqsave(&pq->qlock, flags);
+	spin_lock(&pq->qlock);
 	rmb();
 	write_idx = atomic_read(&pq->write_idx);
 	read_idx  = atomic_read(&pq->read_idx);
 	if (write_idx == read_idx) {
-		rte_spin_unlock_irqrestore(&pq->qlock, flags);
+		spin_unlock(&pq->qlock);
 		return 0;
 	}
 	memcpy(param, &pq->entry[read_idx], sizeof(struct _rte_to_linux_ipi));
@@ -308,7 +307,7 @@ static int rte_dequeue(struct _rte_to_linux_ipi_queue *pq, struct _rte_to_linux_
 	pq->stat_count[param->ipi_func_type][1] = param->ret_ip;
 #endif/*--- #if defined(DEBUG_EXTENDED_IPI) ---*/
 	atomic_set(&pq->read_idx, rte_queue_inc_idx(read_idx));
-	rte_spin_unlock_irqrestore(&pq->qlock, flags);
+	spin_unlock(&pq->qlock);
 	return 1;
 }
 

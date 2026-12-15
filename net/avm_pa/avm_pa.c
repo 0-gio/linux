@@ -845,31 +845,6 @@ static void pa_session_put(avm_session_handle session_handle)
 /* -------- parsing of packets -------------------------------------------- */
 /* ------------------------------------------------------------------------ */
 
-static int pa_validate_iph(struct iphdr *iph)
-{
-   if (PA_IPVERSION(iph) != 4)
-      return AVM_PA_RX_ERROR_IPVERSION;
-
-   /* totlen should at least fit some L4 ports */
-   if (  PA_IPHLEN(iph) < sizeof(struct iphdr)
-      || ntohs(PA_IPTOTLEN(iph)) < (sizeof(struct iphdr) + 4))
-      return AVM_PA_RX_ERROR_LEN;
-
-   return AVM_PA_RX_OK;
-}
-
-static int pa_validate_ipv6h(struct ipv6hdr *ipv6h)
-{
-   if (PA_IPVERSION(ipv6h) != 6)
-      return AVM_PA_RX_ERROR_IPVERSION;
-
-   /* payloadlen should at least fit some L4 ports */
-   if (ntohs(PA_IP6_PAYLOADLEN(ipv6h)) < 4)
-      return AVM_PA_RX_ERROR_LEN;
-
-   return AVM_PA_RX_OK;
-}
-
 static inline void pa_reset_match(struct avm_pa_pkt_match *info)
 {
    info->hash = 0;
@@ -1077,10 +1052,10 @@ inner_ipv6:
    }
 handle_ipv6:
    hdr = (hdrunion_t *) p;
-   rc = pa_validate_ipv6h(&hdr->ipv6h);
-   if (rc != AVM_PA_RX_OK)
+   if (hdr->ipv6h.version != 6) {
+      rc = AVM_PA_RX_ERROR_IPVERSION;
       goto err;
-
+   }
    if (pa_add_match(info, p - data, AVM_PA_IPV6) < 0)
       goto err_match;
    if (hdr->ipv6h.daddr.s6_addr[0] == 0xff)
@@ -1182,10 +1157,10 @@ inner_ipv4:
    }
 handle_ipv4:
    hdr = (hdrunion_t *) p;
-   rc = pa_validate_iph(&hdr->iph);
-   if (rc != AVM_PA_RX_OK)
+   if (hdr->iph.version != 4) {
+      rc = AVM_PA_RX_ERROR_IPVERSION;
       goto err;
-
+   }
    if (pa_add_match(info, p - data, AVM_PA_IPV4) < 0)
       goto err_match;
    if (hdr->iph.frag_off & constant_htons(IP_OFFSET)) {
@@ -3079,26 +3054,11 @@ static int pa_egress_size_check(struct avm_pa_session *session, struct sk_buff *
     * we force the packet to the slow path for segmentation or generating ICMP
     * errors.
     */
-   if (AVM_PA_PKTTYPE_IP_VERSION(info->pkttype) == 4) {
+   if (AVM_PA_PKTTYPE_IP_VERSION(info->pkttype) == 4
+       && (session->mod.modflags & AVM_PA_MOD_XLAT_4TO6) == 0) {
       struct iphdr *iph = (struct iphdr *) (skb->data - hdr_off + info->ip_offset);
-      if ((session->mod.modflags & AVM_PA_MOD_XLAT_4TO6) == 0) {
-         if ((iph->frag_off & constant_htons(IP_DF)) == 0)
-            return 0;
-      } else {
-         if (iph->protocol == IPPROTO_UDP) {
-            struct udphdr *udph = (struct udphdr *) (skb->data - hdr_off + info->l4_offset);
-            size_t l4len = PKT_LEN(skb) + hdr_off - info->l4_offset;
-            /* For 4to6 and zero checksum, we must compute the checksum on egress,
-             * because UDP checksum is mandatory for IPv6. Ensure packet is complete.
-             * See pa_do_v6_mod_rec().
-             *
-             * Keep the check restricted to zero-checksum to permit GSO when we
-             * do not actually read packet data.
-             */
-            if (udph->check == 0 && ntohs(udph->len) > l4len)
-               return -1;
-         }
-      }
+      if ((iph->frag_off & constant_htons(IP_DF)) == 0)
+         return 0;
    }
 
    /* Must consider size of the resulting packet, incl. tunnel headers. It may be
@@ -4501,10 +4461,10 @@ static void pa_session_delete_rcu(struct rcu_head *head)
             }
             break;
          case avm_pa_egresstype_local:
-            if (egress->local.dst)
+            if (egress->local.dst) {
                dst_release(egress->local.dst);
-            if (egress->local.dev)
-               dev_put(egress->local.dev);
+               egress->local.dst = 0;
+            }
             break;
          case avm_pa_egresstype_rtp:
             if (egress->rtp.sk) {
@@ -5442,14 +5402,11 @@ bridged:
  * or AVM_PA_RX_OK if the check here is prohibitively expensive (route the packet to
  * avm_pa_pid_receive()).
  *
- * Also does a basic validation of the IP headers. In case of failure,
- * AVM_PA_RX_ERROR_IPVERSION or AVM_PA_RX_ERROR_LEN might be returned.
- *
  * See avm_pa_dev_pid_receive() for how the return codes are interpreted.
  */
 static int pa_check_frag_fast(struct avm_pa_session *session, struct sk_buff *skb)
 {
-   int hdroff, version, rc;
+   int hdroff, version;
    u32 encap;
 
    /* no reassembly or modification required, just forward as-is, for bridging sessions */
@@ -5468,22 +5425,15 @@ static int pa_check_frag_fast(struct avm_pa_session *session, struct sk_buff *sk
    if (version == 4) {
       struct iphdr *iph = (struct iphdr *) (skb->data + hdroff);
 
-      rc = pa_validate_iph(iph);
-      if (rc != AVM_PA_RX_OK)
-         return rc;
-
       if (unlikely(iph->frag_off & constant_htons(IP_MF|IP_OFFSET)))
          return AVM_PA_RX_FRAGMENT;
    } else {
-      struct ipv6hdr *ipv6h = (struct ipv6hdr *) (skb->data + hdroff);
+      struct ipv6hdr *ip6h = (struct ipv6hdr *) (skb->data + hdroff);
+      int nexthdr = ip6h->nexthdr;
 
-      rc = pa_validate_ipv6h(ipv6h);
-      if (rc != AVM_PA_RX_OK)
-         return rc;
-
-      if (unlikely(ipv6h->nexthdr == NEXTHDR_FRAGMENT))
+      if (unlikely(nexthdr == NEXTHDR_FRAGMENT))
          return AVM_PA_RX_FRAGMENT;
-      if (ipv6_ext_hdr(ipv6h->nexthdr)) /* regular inspection by set_pkt_match */
+      if (ipv6_ext_hdr(nexthdr)) /* regular inspection by set_pkt_match */
          return AVM_PA_RX_OK;
    }
 
@@ -6116,26 +6066,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
          goto tx_bypass;
       }
    }
-
-   /* JZ-165447: do not allow local sessions with IP options */
-   if (etype == avm_pa_egresstype_local) {
-      struct iphdr *iph = epid->egress_framing == avm_pa_framing_ipdev ?
-                             ip_hdr(pkt) : (struct iphdr *) pkt->data;
-      if ((AVM_PA_PKTTYPE_IP_MASK & match.pkttype) == AVM_PA_PKTTYPE_IPV4) {
-         if (PA_IPHLEN(iph) != sizeof(struct iphdr)) {
-            ctx->stats.tx_bypass++;
-            if (ctx->dbgnosession) {
-               pa_printk(KERN_DEBUG, "Bypass         : ip opt (local)\n");
-               data2hex(PKT_DATA(pkt), PKT_LEN(pkt), buf, sizeof(buf));
-               pa_printk(KERN_DEBUG, "Data           : %s\n", buf);
-               pa_printk(KERN_DEBUG, "<- pkt_info  ->\n");
-               pa_show_pkt_info(info, pa_printk, KERN_DEBUG);
-               pa_printk(KERN_DEBUG, "---------------\n");
-            }
-            goto tx_bypass;
-         }
-      }
-   }
    
    vlan_id = pa_get_vlan_match(&match) & VLAN_VID_MASK;
    ingress_vlan_id = pa_get_vlan_match(&info->match) & VLAN_VID_MASK;
@@ -6194,8 +6124,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       switch (etype) {
          case avm_pa_egresstype_local:
             egress->local.dev = pkt->dev;
-            if (egress->local.dev)
-                  dev_hold(egress->local.dev);
             egress->local.dst = dst_clone(skb_dst(pkt));
             egress->local.skb_iif = pkt->skb_iif;
             rps_ok = false;
@@ -6584,8 +6512,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
       avm_pa_path_copy(info, egress->slow_path, ARRAY_SIZE(egress->slow_path));
       if (etype == avm_pa_egresstype_local) {
          egress->local.dev = pkt->dev;
-         if (egress->local.dev)
-               dev_hold(egress->local.dev);
          egress->local.dst = dst_clone(skb_dst(pkt));
          egress->local.skb_iif = pkt->skb_iif;
       } else if (etype == avm_pa_egresstype_output) {
@@ -6828,13 +6754,6 @@ void avm_pa_add_rtp_session(PKT *pkt,
       goto out;
    }
    set_bit(PA_S_REALTIME, &session->flags);
-   /* We're transforming to an RTP session.
-    * Do the necessary cleanup for local sessions now.
-    */
-   if (egress->local.dst)
-      dst_release(egress->local.dst);
-   if (egress->local.dev)
-      dev_put(egress->local.dev);
    egress->type = avm_pa_egresstype_rtp;
    egress->rtp.skb_iif = pkt->skb_iif;
    sock_hold(sk);
@@ -7254,14 +7173,6 @@ int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
       }
       pr_crit("last tick     : %ld\n", (long)(jiffies - last_tick));
       pr_crit("next tick     : %ld\n", (long)(pa_glob.tick_timer.expires - jiffies));
-      if (pa_hw_pa_get()) {
-         if (ctx->hardware_pa.debug) {
-            pr_crit(">>> hardware_pa debug_unregister\n");
-            ctx->hardware_pa.debug(DEBUG_LOC_PID_UNREGISTER);
-            pr_crit("<<< hardware_pa debug_unregister\n");
-         }
-         pa_hw_pa_put();
-      }
       BUG();
    } else if (ret < 0) {
       /* Apparently we can get here during reboot. We continue without completing.
@@ -8158,30 +8069,6 @@ void avm_pa_flush_sessions_for_mac(const unsigned char mac[ETH_ALEN])
 }
 EXPORT_SYMBOL(avm_pa_flush_sessions_for_mac);
 
-static bool pa_match_netdev(struct avm_pa_session *session, va_list args)
-{
-   struct net_device *dev = va_arg(args, struct net_device *);
-   struct avm_pa_egress  *egress;
-
-   avm_pa_for_each_egress(egress, session) {
-      if (egress->type == avm_pa_egresstype_local) {
-         if (egress->local.dev == dev)
-            return true;
-      }
-      if (egress->type == avm_pa_egresstype_xfrm) {
-         if (egress->xfrm.dev == dev)
-            return true;
-      }
-   }
-
-   return false;
-}
-
-/* Not exported, see avm_pa_netdev.c */
-void avm_pa_flush_sessions_for_egress_netdev(struct net_device *dev)
-{
-   pa_flush_sessions_selective(pa_match_netdev, "netdev unreg", dev);
-}
 
 void avm_pa_telefon_state(int state)
 {

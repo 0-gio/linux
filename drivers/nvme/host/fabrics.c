@@ -105,14 +105,14 @@ int nvmf_get_address(struct nvme_ctrl *ctrl, char *buf, int size)
 	int len = 0;
 
 	if (ctrl->opts->mask & NVMF_OPT_TRADDR)
-		len += scnprintf(buf, size, "traddr=%s", ctrl->opts->traddr);
+		len += snprintf(buf, size, "traddr=%s", ctrl->opts->traddr);
 	if (ctrl->opts->mask & NVMF_OPT_TRSVCID)
-		len += scnprintf(buf + len, size - len, "%strsvcid=%s",
+		len += snprintf(buf + len, size - len, "%strsvcid=%s",
 				(len) ? "," : "", ctrl->opts->trsvcid);
 	if (ctrl->opts->mask & NVMF_OPT_HOST_TRADDR)
-		len += scnprintf(buf + len, size - len, "%shost_traddr=%s",
+		len += snprintf(buf + len, size - len, "%shost_traddr=%s",
 				(len) ? "," : "", ctrl->opts->host_traddr);
-	len += scnprintf(buf + len, size - len, "\n");
+	len += snprintf(buf + len, size - len, "\n");
 
 	return len;
 }
@@ -252,21 +252,6 @@ int nvmf_reg_write32(struct nvme_ctrl *ctrl, u32 off, u32 val)
 	return ret;
 }
 EXPORT_SYMBOL_GPL(nvmf_reg_write32);
-
-int nvmf_subsystem_reset(struct nvme_ctrl *ctrl)
-{
-	int ret;
-
-	if (!nvme_wait_reset(ctrl))
-		return -EBUSY;
-
-	ret = ctrl->ops->reg_write32(ctrl, NVME_REG_NSSR, NVME_SUBSYS_RESET);
-	if (ret)
-		return ret;
-
-	return nvme_try_sched_reset(ctrl);
-}
-EXPORT_SYMBOL_GPL(nvmf_subsystem_reset);
 
 /**
  * nvmf_log_connect_error() - Error-parsing-diagnostic print
@@ -567,7 +552,7 @@ static struct nvmf_transport_ops *nvmf_lookup_transport(
 blk_status_t nvmf_fail_nonready_command(struct nvme_ctrl *ctrl,
 		struct request *rq)
 {
-	if (ctrl->state != NVME_CTRL_DELETING_NOIO &&
+	if (ctrl->state != NVME_CTRL_DELETING &&
 	    ctrl->state != NVME_CTRL_DEAD &&
 	    !blk_noretry_request(rq) && !(rq->cmd_flags & REQ_NVME_MPATH))
 		return BLK_STS_RESOURCE;

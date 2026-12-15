@@ -22,8 +22,9 @@
  */
 
 #include <linux/math64.h>
-#include <linux/pci.h>
 #include <linux/seq_file.h>
+
+#include <drm/drm_pci.h>
 
 #include "atom.h"
 #include "ni_dpm.h"
@@ -2240,12 +2241,8 @@ static int ni_populate_mclk_value(struct radeon_device *rdev,
 						     ASIC_INTERNAL_MEMORY_SS, vco_freq)) {
 			u32 reference_clock = rdev->clock.mpll.reference_freq;
 			u32 decoded_ref = rv740_get_decoded_reference_divider(dividers.ref_div);
-			u32 clk_s, clk_v;
-
-			if (!decoded_ref)
-				return -EINVAL;
-			clk_s = reference_clock * 5 / (decoded_ref * ss.rate);
-			clk_v = ss.percentage *
+			u32 clk_s = reference_clock * 5 / (decoded_ref * ss.rate);
+			u32 clk_v = ss.percentage *
 				(0x4000 * dividers.whole_fb_div + 0x800 * dividers.frac_fb_div) / (clk_s * 625);
 
 			mpll_ss1 &= ~CLKV_MASK;
@@ -2689,12 +2686,11 @@ static int ni_upload_sw_state(struct radeon_device *rdev,
 	struct rv7xx_power_info *pi = rv770_get_pi(rdev);
 	u16 address = pi->state_table_start +
 		offsetof(NISLANDS_SMC_STATETABLE, driverState);
-	NISLANDS_SMC_SWSTATE *smc_state;
-	size_t state_size = struct_size(smc_state, levels,
-			NISLANDS_MAX_SMC_PERFORMANCE_LEVELS_PER_SWSTATE);
+	u16 state_size = sizeof(NISLANDS_SMC_SWSTATE) +
+		((NISLANDS_MAX_SMC_PERFORMANCE_LEVELS_PER_SWSTATE - 1) * sizeof(NISLANDS_SMC_HW_PERFORMANCE_LEVEL));
 	int ret;
+	NISLANDS_SMC_SWSTATE *smc_state = kzalloc(state_size, GFP_KERNEL);
 
-	smc_state = kzalloc(state_size, GFP_KERNEL);
 	if (smc_state == NULL)
 		return -ENOMEM;
 

@@ -133,28 +133,17 @@ static int fail_iommu_bus_notify(struct notifier_block *nb,
 	return 0;
 }
 
-/*
- * PCI and VIO buses need separate notifier_block structs, since they're linked
- * list nodes.  Sharing a notifier_block would mean that any notifiers later
- * registered for PCI buses would also get called by VIO buses and vice versa.
- */
-static struct notifier_block fail_iommu_pci_bus_notifier = {
+static struct notifier_block fail_iommu_bus_notifier = {
 	.notifier_call = fail_iommu_bus_notify
 };
-
-#ifdef CONFIG_IBMVIO
-static struct notifier_block fail_iommu_vio_bus_notifier = {
-	.notifier_call = fail_iommu_bus_notify
-};
-#endif
 
 static int __init fail_iommu_setup(void)
 {
 #ifdef CONFIG_PCI
-	bus_register_notifier(&pci_bus_type, &fail_iommu_pci_bus_notifier);
+	bus_register_notifier(&pci_bus_type, &fail_iommu_bus_notifier);
 #endif
 #ifdef CONFIG_IBMVIO
-	bus_register_notifier(&vio_bus_type, &fail_iommu_vio_bus_notifier);
+	bus_register_notifier(&vio_bus_type, &fail_iommu_bus_notifier);
 #endif
 
 	return 0;
@@ -183,6 +172,7 @@ static unsigned long iommu_range_alloc(struct device *dev,
 	int largealloc = npages > 15;
 	int pass = 0;
 	unsigned long align_mask;
+	unsigned long boundary_size;
 	unsigned long flags;
 	unsigned int pool_nr;
 	struct iommu_pool *pool;
@@ -246,9 +236,15 @@ again:
 		}
 	}
 
+	if (dev)
+		boundary_size = ALIGN(dma_get_seg_boundary(dev) + 1,
+				      1 << tbl->it_page_shift);
+	else
+		boundary_size = ALIGN(1UL << 32, 1 << tbl->it_page_shift);
+	/* 4GB boundary for iseries_hv_alloc and iseries_hv_map */
+
 	n = iommu_area_alloc(tbl->it_map, limit, start, npages, tbl->it_offset,
-			dma_get_seg_boundary_nr_pages(dev, tbl->it_page_shift),
-			align_mask);
+			     boundary_size >> tbl->it_page_shift, align_mask);
 	if (n == -1) {
 		if (likely(pass == 0)) {
 			/* First try the pool from the start */

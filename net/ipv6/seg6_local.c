@@ -87,7 +87,7 @@ static struct ipv6_sr_hdr *get_srh(struct sk_buff *skb)
 	 */
 	srh = (struct ipv6_sr_hdr *)(skb->data + srhoff);
 
-	if (!seg6_validate_srh(srh, len, true))
+	if (!seg6_validate_srh(srh, len))
 		return NULL;
 
 	return srh;
@@ -151,9 +151,8 @@ static void advance_nextseg(struct ipv6_sr_hdr *srh, struct in6_addr *daddr)
 	*daddr = *addr;
 }
 
-static int
-seg6_lookup_any_nexthop(struct sk_buff *skb, struct in6_addr *nhaddr,
-			u32 tbl_id, bool local_delivery)
+int seg6_lookup_nexthop(struct sk_buff *skb, struct in6_addr *nhaddr,
+			u32 tbl_id)
 {
 	struct net *net = dev_net(skb->dev);
 	struct ipv6hdr *hdr = ipv6_hdr(skb);
@@ -161,9 +160,7 @@ seg6_lookup_any_nexthop(struct sk_buff *skb, struct in6_addr *nhaddr,
 	struct dst_entry *dst = NULL;
 	struct rt6_info *rt;
 	struct flowi6 fl6;
-	int dev_flags = 0;
 
-	memset(&fl6, 0, sizeof(fl6));
 	fl6.flowi6_iif = skb->dev->ifindex;
 	fl6.daddr = nhaddr ? *nhaddr : hdr->daddr;
 	fl6.saddr = hdr->saddr;
@@ -187,13 +184,7 @@ seg6_lookup_any_nexthop(struct sk_buff *skb, struct in6_addr *nhaddr,
 		dst = &rt->dst;
 	}
 
-	/* we want to discard traffic destined for local packet processing,
-	 * if @local_delivery is set to false.
-	 */
-	if (!local_delivery)
-		dev_flags |= IFF_LOOPBACK;
-
-	if (dst && (dst->dev->flags & dev_flags) && !dst->error) {
+	if (dst && dst->dev->flags & IFF_LOOPBACK && !dst->error) {
 		dst_release(dst);
 		dst = NULL;
 	}
@@ -208,12 +199,6 @@ out:
 	skb_dst_drop(skb);
 	skb_dst_set(skb, dst);
 	return dst->error;
-}
-
-int seg6_lookup_nexthop(struct sk_buff *skb,
-			struct in6_addr *nhaddr, u32 tbl_id)
-{
-	return seg6_lookup_any_nexthop(skb, nhaddr, tbl_id, false);
 }
 
 /* regular endpoint function */
@@ -283,7 +268,7 @@ static int input_action_end_dx2(struct sk_buff *skb,
 	struct net_device *odev;
 	struct ethhdr *eth;
 
-	if (!decap_and_validate(skb, IPPROTO_ETHERNET))
+	if (!decap_and_validate(skb, NEXTHDR_NONE))
 		goto drop;
 
 	if (!pskb_may_pull(skb, ETH_HLEN))
@@ -413,7 +398,7 @@ static int input_action_end_dt6(struct sk_buff *skb,
 
 	skb_set_transport_header(skb, sizeof(struct ipv6hdr));
 
-	seg6_lookup_any_nexthop(skb, NULL, slwt->table, true);
+	seg6_lookup_nexthop(skb, NULL, slwt->table);
 
 	return dst_input(skb);
 
@@ -494,7 +479,7 @@ bool seg6_bpf_has_valid_srh(struct sk_buff *skb)
 			return false;
 
 		srh->hdrlen = (u8)(srh_state->hdrlen >> 3);
-		if (!seg6_validate_srh(srh, (srh->hdrlen + 1) << 3, true))
+		if (!seg6_validate_srh(srh, (srh->hdrlen + 1) << 3))
 			return false;
 
 		srh_state->valid = true;
@@ -669,7 +654,7 @@ static int parse_nla_srh(struct nlattr **attrs, struct seg6_local_lwt *slwt)
 	if (len < sizeof(*srh) + sizeof(struct in6_addr))
 		return -EINVAL;
 
-	if (!seg6_validate_srh(srh, len, false))
+	if (!seg6_validate_srh(srh, len))
 		return -EINVAL;
 
 	slwt->srh = kmemdup(srh, len, GFP_KERNEL);
@@ -969,9 +954,8 @@ static int parse_nla_action(struct nlattr **attrs, struct seg6_local_lwt *slwt)
 	return 0;
 }
 
-static int seg6_local_build_state(struct net *net, struct nlattr *nla,
-				  unsigned int family, const void *cfg,
-				  struct lwtunnel_state **ts,
+static int seg6_local_build_state(struct nlattr *nla, unsigned int family,
+				  const void *cfg, struct lwtunnel_state **ts,
 				  struct netlink_ext_ack *extack)
 {
 	struct nlattr *tb[SEG6_LOCAL_MAX + 1];

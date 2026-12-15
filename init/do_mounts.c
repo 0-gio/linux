@@ -23,10 +23,11 @@
 #include <linux/nfs_fs.h>
 #include <linux/nfs_fs_sb.h>
 #include <linux/nfs_mount.h>
-#include <linux/raid/detect.h>
 #include <uapi/linux/mount.h>
 
 #include "do_mounts.h"
+
+int __initdata rd_doload;	/* 1 = load RAM disk, 0 = don't load */
 
 int root_mountflags = MS_RDONLY | MS_SILENT;
 static char * __initdata root_device_name;
@@ -37,7 +38,7 @@ dev_t ROOT_DEV;
 
 static int __init load_ramdisk(char *str)
 {
-	pr_warn("ignoring the deprecated load_ramdisk= option\n");
+	rd_doload = simple_strtol(str,NULL,0) & 3;
 	return 1;
 }
 __setup("load_ramdisk=", load_ramdisk);
@@ -211,7 +212,6 @@ static int match_dev_by_label(struct device *dev, const void *data)
  *	   a colon.
  *	9) PARTLABEL=<name> with name being the GPT partition label.
  *	   MSDOS partitions do not support labels!
- *	10) /dev/cifs represents Root_CIFS (0xfe)
  *
  *	If name doesn't have fall into the categories above, we return (0,0).
  *	block_class is used to check if something is a disk name. If the disk
@@ -268,9 +268,6 @@ dev_t name_to_dev_t(const char *name)
 	res = Root_NFS;
 	if (strcmp(name, "nfs") == 0)
 		goto done;
-	res = Root_CIFS;
-	if (strcmp(name, "cifs") == 0)
-		goto done;
 	res = Root_RAM0;
 	if (strcmp(name, "ram") == 0)
 		goto done;
@@ -316,7 +313,9 @@ done:
 }
 EXPORT_SYMBOL_GPL(name_to_dev_t);
 
-static int __init root_dev_setup(char *line)
+/* this isn't static anymore, as we need to have this function available for
+ * mtdram1= param parsing in our mtd code -PHU*/
+int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
 	return 1;
@@ -386,29 +385,14 @@ static void __init get_fs_names(char *page)
 	*s = '\0';
 }
 
-static int __init do_mount_root(const char *name, const char *fs,
-				 const int flags, const void *data)
+static int __init do_mount_root(char *name, char *fs, int flags, void *data)
 {
 	struct super_block *s;
-	struct page *p = NULL;
-	char *data_page = NULL;
-	int ret;
+	int err = ksys_mount(name, "/root", fs, flags, data);
+	if (err)
+		return err;
 
-	if (data) {
-		/* init_mount() requires a full page as fifth argument */
-		p = alloc_page(GFP_KERNEL);
-		if (!p)
-			return -ENOMEM;
-		data_page = page_address(p);
-		/* zero-pad. init_mount() will make sure it's terminated */
-		strncpy(data_page, data, PAGE_SIZE);
-	}
-
-	ret = init_mount(name, "/root", fs, flags, data_page);
-	if (ret)
-		goto out;
-
-	init_chdir("/root");
+	ksys_chdir("/root");
 	s = current->fs->pwd.dentry->d_sb;
 	ROOT_DEV = s->s_dev;
 	printk(KERN_INFO
@@ -416,11 +400,7 @@ static int __init do_mount_root(const char *name, const char *fs,
 	       s->s_type->name,
 	       sb_rdonly(s) ? " readonly" : "",
 	       MAJOR(ROOT_DEV), MINOR(ROOT_DEV));
-
-out:
-	if (p)
-		put_page(p);
-	return ret;
+	return 0;
 }
 
 void __init mount_block_root(char *name, int flags)
@@ -428,10 +408,12 @@ void __init mount_block_root(char *name, int flags)
 	struct page *page = alloc_page(GFP_KERNEL);
 	char *fs_names = page_address(page);
 	char *p;
+#ifdef CONFIG_BLOCK
 	char b[BDEVNAME_SIZE];
+#else
+	const char *b = name;
+#endif
 
-	scnprintf(b, BDEVNAME_SIZE, "unknown-block(%u,%u)",
-		  MAJOR(ROOT_DEV), MINOR(ROOT_DEV));
 	get_fs_names(fs_names);
 retry:
 	for (p = fs_names; *p; p += strlen(p)+1) {
@@ -448,6 +430,9 @@ retry:
 		 * and bad superblock on root device.
 		 * and give them a list of the available devices
 		 */
+#ifdef CONFIG_BLOCK
+		__bdevname(ROOT_DEV, b);
+#endif
 		printk("VFS: Cannot open root device \"%s\" or %s: error %d\n",
 				root_device_name, b, err);
 		printk("Please append a correct \"root=\" boot option; here are the available partitions:\n");
@@ -470,11 +455,37 @@ retry:
 	for (p = fs_names; *p; p += strlen(p)+1)
 		printk(" %s", p);
 	printk("\n");
+#ifdef CONFIG_BLOCK
+	__bdevname(ROOT_DEV, b);
+#endif
 	panic("VFS: Unable to mount root fs on %s", b);
 out:
 	put_page(page);
 }
- 
+
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+static int __init mount_ubi_rootfs(void)
+{
+	int flags = MS_SILENT;
+	int err, tried = 0;
+
+	while (tried < 2) {
+		err = do_mount_root("ubi0:rootfs", "ubifs", flags, \
+					root_mount_data);
+		switch (err) {
+			case -EACCES:
+				flags |= MS_RDONLY;
+				tried++;
+				break;
+			default:
+				return err;
+		}
+	}
+
+	return -EINVAL;
+}
+#endif
+
 #ifdef CONFIG_ROOT_NFS
 
 #define NFSROOT_TIMEOUT_MIN	5
@@ -515,39 +526,33 @@ static int __init mount_nfs_root(void)
 }
 #endif
 
-#ifdef CONFIG_CIFS_ROOT
-
-extern int cifs_root_data(char **dev, char **opts);
-
-#define CIFSROOT_TIMEOUT_MIN	5
-#define CIFSROOT_TIMEOUT_MAX	30
-#define CIFSROOT_RETRY_MAX	5
-
-static int __init mount_cifs_root(void)
+#if defined(CONFIG_BLK_DEV_RAM) || defined(CONFIG_BLK_DEV_FD)
+void __init change_floppy(char *fmt, ...)
 {
-	char *root_dev, *root_data;
-	unsigned int timeout;
-	int try, err;
-
-	err = cifs_root_data(&root_dev, &root_data);
-	if (err != 0)
-		return 0;
-
-	timeout = CIFSROOT_TIMEOUT_MIN;
-	for (try = 1; ; try++) {
-		err = do_mount_root(root_dev, "cifs", root_mountflags,
-				    root_data);
-		if (err == 0)
-			return 1;
-		if (try > CIFSROOT_RETRY_MAX)
-			break;
-
-		ssleep(timeout);
-		timeout <<= 1;
-		if (timeout > CIFSROOT_TIMEOUT_MAX)
-			timeout = CIFSROOT_TIMEOUT_MAX;
+	struct termios termios;
+	char buf[80];
+	char c;
+	int fd;
+	va_list args;
+	va_start(args, fmt);
+	vsprintf(buf, fmt, args);
+	va_end(args);
+	fd = ksys_open("/dev/root", O_RDWR | O_NDELAY, 0);
+	if (fd >= 0) {
+		ksys_ioctl(fd, FDEJECT, 0);
+		ksys_close(fd);
 	}
-	return 0;
+	printk(KERN_NOTICE "VFS: Insert %s and press ENTER\n", buf);
+	fd = ksys_open("/dev/console", O_RDWR, 0);
+	if (fd >= 0) {
+		ksys_ioctl(fd, TCGETS, (long)&termios);
+		termios.c_lflag &= ~ICANON;
+		ksys_ioctl(fd, TCSETSF, (long)&termios);
+		ksys_read(fd, &c, 1);
+		termios.c_lflag |= ICANON;
+		ksys_ioctl(fd, TCSETSF, (long)&termios);
+		ksys_close(fd);
+	}
 }
 #endif
 
@@ -555,17 +560,28 @@ void __init mount_root(void)
 {
 #ifdef CONFIG_ROOT_NFS
 	if (ROOT_DEV == Root_NFS) {
-		if (!mount_nfs_root())
-			printk(KERN_ERR "VFS: Unable to mount root fs via NFS.\n");
-		return;
+		if (mount_nfs_root())
+			return;
+
+		printk(KERN_ERR "VFS: Unable to mount root fs via NFS, trying floppy.\n");
+		ROOT_DEV = Root_FD0;
 	}
 #endif
-#ifdef CONFIG_CIFS_ROOT
-	if (ROOT_DEV == Root_CIFS) {
-		if (!mount_cifs_root())
-			printk(KERN_ERR "VFS: Unable to mount root fs via SMB.\n");
-		return;
+#ifdef CONFIG_BLK_DEV_FD
+	if (MAJOR(ROOT_DEV) == FLOPPY_MAJOR) {
+		/* rd_doload is 2 for a dual initrd/ramload setup */
+		if (rd_doload==2) {
+			if (rd_load_disk(1)) {
+				ROOT_DEV = Root_RAM1;
+				root_device_name = NULL;
+			}
+		} else
+			change_floppy("root floppy");
 	}
+#endif
+#ifdef CONFIG_MTD_ROOTFS_ROOT_DEV
+	if (!mount_ubi_rootfs())
+		return;
 #endif
 #ifdef CONFIG_BLOCK
 	{
@@ -583,6 +599,8 @@ void __init mount_root(void)
  */
 void __init prepare_namespace(void)
 {
+	int is_floppy;
+
 	if (root_delay) {
 		printk(KERN_INFO "Waiting %d sec before mounting root device...\n",
 		       root_delay);
@@ -616,20 +634,44 @@ void __init prepare_namespace(void)
 		goto out;
 
 	/* wait for any asynchronous scanning to complete */
-	if ((ROOT_DEV == 0) && root_wait) {
+	if ((ROOT_DEV == 0) && root_wait && saved_root_name[0]) {
 		printk(KERN_INFO "Waiting for root device %s...\n",
 			saved_root_name);
 		while (driver_probe_done() != 0 ||
 			(ROOT_DEV = name_to_dev_t(saved_root_name)) == 0)
 			msleep(5);
+
+		async_synchronize_full();
+	} else if (IS_ENABLED(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
+			(ROOT_DEV == 0) && root_wait) {
+		pr_info(KERN_INFO "Waiting for root device ...\n");
+		/*
+		 * Though MMC devices get detected before kernel
+		 * reaches here, GPT partition table parsing happens
+		 * later. Since we assume the GPT partition "rootfs",
+		 * as the device to mount the Root FS from, the
+		 * "root=xxx" command line option might not be
+		 * present resulting in 'saved_root_name' being NULL.
+		 * Hence, don't try to do 'name_to_dev_t' on it.
+		 * Eventually, ROOT_DEV will get updated by the GPT
+		 * parsing code and we will break out of this loop.
+		 */
+		while (driver_probe_done() != 0 || ROOT_DEV == 0)
+			msleep(100);
+
 		async_synchronize_full();
 	}
 
+	is_floppy = MAJOR(ROOT_DEV) == FLOPPY_MAJOR;
+
+	if (is_floppy && rd_doload && rd_load_disk(0))
+		ROOT_DEV = Root_RAM0;
+
 	mount_root();
 out:
-	devtmpfs_mount();
-	init_mount(".", "/", NULL, MS_MOVE, NULL);
-	init_chroot(".");
+	devtmpfs_mount("dev");
+	ksys_mount(".", "/", NULL, MS_MOVE, NULL);
+	ksys_chroot(".");
 }
 
 static bool is_tmpfs;
@@ -649,10 +691,7 @@ struct file_system_type rootfs_fs_type = {
 
 void __init init_rootfs(void)
 {
-	if (IS_ENABLED(CONFIG_TMPFS)) {
-		if (!saved_root_name[0] && !root_fs_names)
-			is_tmpfs = true;
-		else if (root_fs_names && !!strstr(root_fs_names, "tmpfs"))
-			is_tmpfs = true;
-	}
+	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
+		(!root_fs_names || strstr(root_fs_names, "tmpfs")))
+		is_tmpfs = true;
 }

@@ -347,12 +347,6 @@ struct avm_hardware_pa {
     */
 #define AVM_HW_CHK_FLUSH  1
 #define AVM_HW_CHK_ERR   -1
-   /** Called in situation that require debug informations in the kernel log.
-    *
-    * Use KERN_CRIT to ensure synchronous, unbuffered output, preceding any panic(),
-    */
-   void (*debug)(int loc);
-#define DEBUG_LOC_PID_UNREGISTER 1 /**< BUG() in avm_pa_dev_unregister_sync() */
 };
 
 #ifdef CONFIG_AVM_PA

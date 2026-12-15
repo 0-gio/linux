@@ -19,9 +19,6 @@
 #include <linux/bvec.h>
 #include <trace/events/sunrpc.h>
 
-static void _copy_to_pages(struct page **, size_t, const char *, size_t);
-
-
 /*
  * XDR functions for basic NFS types
  */
@@ -205,88 +202,6 @@ EXPORT_SYMBOL_GPL(xdr_inline_pages);
  */
 
 /**
- * _shift_data_left_pages
- * @pages: vector of pages containing both the source and dest memory area.
- * @pgto_base: page vector address of destination
- * @pgfrom_base: page vector address of source
- * @len: number of bytes to copy
- *
- * Note: the addresses pgto_base and pgfrom_base are both calculated in
- *       the same way:
- *            if a memory area starts at byte 'base' in page 'pages[i]',
- *            then its address is given as (i << PAGE_CACHE_SHIFT) + base
- * Alse note: pgto_base must be < pgfrom_base, but the memory areas
- * 	they point to may overlap.
- */
-static void
-_shift_data_left_pages(struct page **pages, size_t pgto_base,
-			size_t pgfrom_base, size_t len)
-{
-	struct page **pgfrom, **pgto;
-	char *vfrom, *vto;
-	size_t copy;
-
-	BUG_ON(pgfrom_base <= pgto_base);
-
-	pgto = pages + (pgto_base >> PAGE_SHIFT);
-	pgfrom = pages + (pgfrom_base >> PAGE_SHIFT);
-
-	pgto_base &= ~PAGE_MASK;
-	pgfrom_base &= ~PAGE_MASK;
-
-	do {
-		if (pgto_base >= PAGE_SIZE) {
-			pgto_base = 0;
-			pgto++;
-		}
-		if (pgfrom_base >= PAGE_SIZE){
-			pgfrom_base = 0;
-			pgfrom++;
-		}
-
-		copy = len;
-		if (copy > (PAGE_SIZE - pgto_base))
-			copy = PAGE_SIZE - pgto_base;
-		if (copy > (PAGE_SIZE - pgfrom_base))
-			copy = PAGE_SIZE - pgfrom_base;
-
-		vto = kmap_atomic(*pgto);
-		if (*pgto != *pgfrom) {
-			vfrom = kmap_atomic(*pgfrom);
-			memcpy(vto + pgto_base, vfrom + pgfrom_base, copy);
-			kunmap_atomic(vfrom);
-		} else
-			memmove(vto + pgto_base, vto + pgfrom_base, copy);
-		flush_dcache_page(*pgto);
-		kunmap_atomic(vto);
-
-		pgto_base += copy;
-		pgfrom_base += copy;
-
-	} while ((len -= copy) != 0);
-}
-
-static void
-_shift_data_left_tail(struct xdr_buf *buf, unsigned int pgto, size_t len)
-{
-	struct kvec *tail = buf->tail;
-
-	if (len > tail->iov_len)
-		len = tail->iov_len;
-
-	_copy_to_pages(buf->pages,
-		       buf->page_base + pgto,
-		       (char *)tail->iov_base,
-		       len);
-	tail->iov_len -= len;
-
-	if (tail->iov_len > 0)
-		memmove((char *)tail->iov_base,
-				tail->iov_base + len,
-				tail->iov_len);
-}
-
-/**
  * _shift_data_right_pages
  * @pages: vector of pages containing both the source and dest memory area.
  * @pgto_base: page vector address of destination
@@ -349,46 +264,6 @@ _shift_data_right_pages(struct page **pages, size_t pgto_base,
 		kunmap_atomic(vto);
 
 	} while ((len -= copy) != 0);
-}
-
-static unsigned int
-_shift_data_right_tail(struct xdr_buf *buf, unsigned int pgfrom, size_t len)
-{
-	struct kvec *tail = buf->tail;
-	unsigned int tailbuf_len;
-	unsigned int result = 0;
-	size_t copy;
-
-	tailbuf_len = buf->buflen - buf->head->iov_len - buf->page_len;
-
-	/* Shift the tail first */
-	if (tailbuf_len != 0) {
-		unsigned int free_space = tailbuf_len - tail->iov_len;
-
-		if (len < free_space)
-			free_space = len;
-		if (len > free_space)
-			len = free_space;
-
-		tail->iov_len += free_space;
-		copy = len;
-
-		if (tail->iov_len > len) {
-			char *p = (char *)tail->iov_base + len;
-			memmove(p, tail->iov_base, tail->iov_len - free_space);
-			result += tail->iov_len - free_space;
-		} else
-			copy = tail->iov_len;
-
-		/* Copy from the inlined pages into the tail */
-		_copy_from_pages((char *)tail->iov_base,
-					 buf->pages,
-					 buf->page_base + pgfrom,
-					 copy);
-		result += copy;
-	}
-
-	return result;
 }
 
 /**
@@ -474,38 +349,6 @@ _copy_from_pages(char *p, struct page **pages, size_t pgbase, size_t len)
 	} while ((len -= copy) != 0);
 }
 EXPORT_SYMBOL_GPL(_copy_from_pages);
-
-/**
- * _zero_pages
- * @pages: array of pages
- * @pgbase: beginning page vector address
- * @len: length
- */
-static void
-_zero_pages(struct page **pages, size_t pgbase, size_t len)
-{
-	struct page **page;
-	char *vpage;
-	size_t zero;
-
-	page = pages + (pgbase >> PAGE_SHIFT);
-	pgbase &= ~PAGE_MASK;
-
-	do {
-		zero = PAGE_SIZE - pgbase;
-		if (zero > len)
-			zero = len;
-
-		vpage = kmap_atomic(*page);
-		memset(vpage + pgbase, 0, zero);
-		kunmap_atomic(vpage);
-
-		flush_dcache_page(*page);
-		pgbase = 0;
-		page++;
-
-	} while ((len -= zero) != 0);
-}
 
 /**
  * xdr_shrink_bufhead
@@ -603,13 +446,39 @@ xdr_shrink_bufhead(struct xdr_buf *buf, size_t len)
 static unsigned int
 xdr_shrink_pagelen(struct xdr_buf *buf, size_t len)
 {
+	struct kvec *tail;
+	size_t copy;
 	unsigned int pglen = buf->page_len;
+	unsigned int tailbuf_len;
 	unsigned int result;
 
+	result = 0;
+	tail = buf->tail;
 	if (len > buf->page_len)
 		len = buf-> page_len;
+	tailbuf_len = buf->buflen - buf->head->iov_len - buf->page_len;
 
-	result = _shift_data_right_tail(buf, pglen - len, len);
+	/* Shift the tail first */
+	if (tailbuf_len != 0) {
+		unsigned int free_space = tailbuf_len - tail->iov_len;
+
+		if (len < free_space)
+			free_space = len;
+		tail->iov_len += free_space;
+
+		copy = len;
+		if (tail->iov_len > len) {
+			char *p = (char *)tail->iov_base + len;
+			memmove(p, tail->iov_base, tail->iov_len - len);
+			result += tail->iov_len - len;
+		} else
+			copy = tail->iov_len;
+		/* Copy from the inlined pages into the tail */
+		_copy_from_pages((char *)tail->iov_base,
+				buf->pages, buf->page_base + pglen - len,
+				copy);
+		result += copy;
+	}
 	buf->page_len -= len;
 	buf->buflen -= len;
 	/* Have we truncated the message? */
@@ -637,19 +506,6 @@ unsigned int xdr_stream_pos(const struct xdr_stream *xdr)
 EXPORT_SYMBOL_GPL(xdr_stream_pos);
 
 /**
- * xdr_page_pos - Return the current offset from the start of the xdr pages
- * @xdr: pointer to struct xdr_stream
- */
-unsigned int xdr_page_pos(const struct xdr_stream *xdr)
-{
-	unsigned int pos = xdr_stream_pos(xdr);
-
-	WARN_ON(pos < xdr->buf->head[0].iov_len);
-	return pos - xdr->buf->head[0].iov_len;
-}
-EXPORT_SYMBOL_GPL(xdr_page_pos);
-
-/**
  * xdr_init_encode - Initialize a struct xdr_stream for sending data.
  * @xdr: pointer to xdr_stream struct
  * @buf: pointer to XDR buffer in which to encode data
@@ -669,7 +525,7 @@ void xdr_init_encode(struct xdr_stream *xdr, struct xdr_buf *buf, __be32 *p,
 	struct kvec *iov = buf->head;
 	int scratch_len = buf->buflen - buf->page_len - buf->tail[0].iov_len;
 
-	xdr_reset_scratch_buffer(xdr);
+	xdr_set_scratch_buffer(xdr, NULL, 0);
 	BUG_ON(scratch_len < 0);
 	xdr->buf = buf;
 	xdr->iov = iov;
@@ -691,29 +547,7 @@ void xdr_init_encode(struct xdr_stream *xdr, struct xdr_buf *buf, __be32 *p,
 EXPORT_SYMBOL_GPL(xdr_init_encode);
 
 /**
- * xdr_init_encode_pages - Initialize an xdr_stream for encoding into pages
- * @xdr: pointer to xdr_stream struct
- * @buf: pointer to XDR buffer into which to encode data
- * @pages: list of pages to decode into
- * @rqst: pointer to controlling rpc_rqst, for debugging
- *
- */
-void xdr_init_encode_pages(struct xdr_stream *xdr, struct xdr_buf *buf,
-			   struct page **pages, struct rpc_rqst *rqst)
-{
-	xdr_reset_scratch_buffer(xdr);
-
-	xdr->buf = buf;
-	xdr->page_ptr = pages;
-	xdr->iov = NULL;
-	xdr->p = page_address(*pages);
-	xdr->end = (void *)xdr->p + min_t(u32, buf->buflen, PAGE_SIZE);
-	xdr->rqst = rqst;
-}
-EXPORT_SYMBOL_GPL(xdr_init_encode_pages);
-
-/**
- * __xdr_commit_encode - Ensure all data is written to buffer
+ * xdr_commit_encode - Ensure all data is written to buffer
  * @xdr: pointer to xdr_stream
  *
  * We handle encoding across page boundaries by giving the caller a
@@ -725,25 +559,22 @@ EXPORT_SYMBOL_GPL(xdr_init_encode_pages);
  * required at the end of encoding, or any other time when the xdr_buf
  * data might be read.
  */
-void __xdr_commit_encode(struct xdr_stream *xdr)
+inline void xdr_commit_encode(struct xdr_stream *xdr)
 {
 	int shift = xdr->scratch.iov_len;
 	void *page;
 
+	if (shift == 0)
+		return;
 	page = page_address(*xdr->page_ptr);
 	memcpy(xdr->scratch.iov_base, page, shift);
 	memmove(page, page + shift, (void *)xdr->p - page);
-	xdr_reset_scratch_buffer(xdr);
+	xdr->scratch.iov_len = 0;
 }
-EXPORT_SYMBOL_GPL(__xdr_commit_encode);
+EXPORT_SYMBOL_GPL(xdr_commit_encode);
 
-/*
- * The buffer space to be reserved crosses the boundary between
- * xdr->buf->head and xdr->buf->pages, or between two pages
- * in xdr->buf->pages.
- */
-static noinline __be32 *xdr_get_next_encode_buffer(struct xdr_stream *xdr,
-						   size_t nbytes)
+static __be32 *xdr_get_next_encode_buffer(struct xdr_stream *xdr,
+		size_t nbytes)
 {
 	__be32 *p;
 	int space_left;
@@ -768,7 +599,8 @@ static noinline __be32 *xdr_get_next_encode_buffer(struct xdr_stream *xdr,
 	 * the "scratch" iov to track any temporarily unused fragment of
 	 * space at the end of the previous buffer:
 	 */
-	xdr_set_scratch_buffer(xdr, xdr->p, frag1bytes);
+	xdr->scratch.iov_base = xdr->p;
+	xdr->scratch.iov_len = frag1bytes;
 	p = page_address(*xdr->page_ptr);
 	/*
 	 * Note this is where the next encode will start after we've
@@ -820,51 +652,6 @@ __be32 * xdr_reserve_space(struct xdr_stream *xdr, size_t nbytes)
 }
 EXPORT_SYMBOL_GPL(xdr_reserve_space);
 
-
-/**
- * xdr_reserve_space_vec - Reserves a large amount of buffer space for sending
- * @xdr: pointer to xdr_stream
- * @vec: pointer to a kvec array
- * @nbytes: number of bytes to reserve
- *
- * Reserves enough buffer space to encode 'nbytes' of data and stores the
- * pointers in 'vec'. The size argument passed to xdr_reserve_space() is
- * determined based on the number of bytes remaining in the current page to
- * avoid invalidating iov_base pointers when xdr_commit_encode() is called.
- */
-int xdr_reserve_space_vec(struct xdr_stream *xdr, struct kvec *vec, size_t nbytes)
-{
-	int thislen;
-	int v = 0;
-	__be32 *p;
-
-	/*
-	 * svcrdma requires every READ payload to start somewhere
-	 * in xdr->pages.
-	 */
-	if (xdr->iov == xdr->buf->head) {
-		xdr->iov = NULL;
-		xdr->end = xdr->p;
-	}
-
-	while (nbytes) {
-		thislen = xdr->buf->page_len % PAGE_SIZE;
-		thislen = min_t(size_t, nbytes, PAGE_SIZE - thislen);
-
-		p = xdr_reserve_space(xdr, thislen);
-		if (!p)
-			return -EIO;
-
-		vec[v].iov_base = p;
-		vec[v].iov_len = thislen;
-		v++;
-		nbytes -= thislen;
-	}
-
-	return v;
-}
-EXPORT_SYMBOL_GPL(xdr_reserve_space_vec);
-
 /**
  * xdr_truncate_encode - truncate an encode buffer
  * @xdr: pointer to xdr_stream
@@ -875,7 +662,7 @@ EXPORT_SYMBOL_GPL(xdr_reserve_space_vec);
  * head, tail, and page lengths are adjusted to correspond.
  *
  * If this means moving xdr->p to a different buffer, we assume that
- * the end pointer should be set to the end of the current page,
+ * that the end pointer should be set to the end of the current page,
  * except in the case of the head buffer when we assume the head
  * buffer's current length represents the end of the available buffer.
  *
@@ -1042,13 +829,6 @@ static int xdr_set_page_base(struct xdr_stream *xdr,
 	return 0;
 }
 
-static void xdr_set_page(struct xdr_stream *xdr, unsigned int base,
-			 unsigned int len)
-{
-	if (xdr_set_page_base(xdr, base, len) < 0)
-		xdr_set_iov(xdr, xdr->buf->tail, xdr->nwords << 2);
-}
-
 static void xdr_set_next_page(struct xdr_stream *xdr)
 {
 	unsigned int newbase;
@@ -1056,7 +836,8 @@ static void xdr_set_next_page(struct xdr_stream *xdr)
 	newbase = (1 + xdr->page_ptr - xdr->buf->pages) << PAGE_SHIFT;
 	newbase -= xdr->buf->page_base;
 
-	xdr_set_page(xdr, newbase, PAGE_SIZE);
+	if (xdr_set_page_base(xdr, newbase, PAGE_SIZE) < 0)
+		xdr_set_iov(xdr, xdr->buf->tail, xdr->nwords << 2);
 }
 
 static bool xdr_set_next_buffer(struct xdr_stream *xdr)
@@ -1064,7 +845,8 @@ static bool xdr_set_next_buffer(struct xdr_stream *xdr)
 	if (xdr->page_ptr != NULL)
 		xdr_set_next_page(xdr);
 	else if (xdr->iov == xdr->buf->head) {
-		xdr_set_page(xdr, 0, PAGE_SIZE);
+		if (xdr_set_page_base(xdr, 0, PAGE_SIZE) < 0)
+			xdr_set_iov(xdr, xdr->buf->tail, xdr->nwords << 2);
 	}
 	return xdr->p != xdr->end;
 }
@@ -1080,7 +862,8 @@ void xdr_init_decode(struct xdr_stream *xdr, struct xdr_buf *buf, __be32 *p,
 		     struct rpc_rqst *rqst)
 {
 	xdr->buf = buf;
-	xdr_reset_scratch_buffer(xdr);
+	xdr->scratch.iov_base = NULL;
+	xdr->scratch.iov_len = 0;
 	xdr->nwords = XDR_QUADLEN(buf->len);
 	if (buf->head[0].iov_len != 0)
 		xdr_set_iov(xdr, buf->head, buf->len);
@@ -1127,6 +910,24 @@ static __be32 * __xdr_inline_decode(struct xdr_stream *xdr, size_t nbytes)
 	xdr->nwords -= nwords;
 	return p;
 }
+
+/**
+ * xdr_set_scratch_buffer - Attach a scratch buffer for decoding data.
+ * @xdr: pointer to xdr_stream struct
+ * @buf: pointer to an empty buffer
+ * @buflen: size of 'buf'
+ *
+ * The scratch buffer is used when decoding from an array of pages.
+ * If an xdr_inline_decode() call spans across page boundaries, then
+ * we copy the data into the scratch buffer in order to allow linear
+ * access.
+ */
+void xdr_set_scratch_buffer(struct xdr_stream *xdr, void *buf, size_t buflen)
+{
+	xdr->scratch.iov_base = buf;
+	xdr->scratch.iov_len = buflen;
+}
+EXPORT_SYMBOL_GPL(xdr_set_scratch_buffer);
 
 static __be32 *xdr_copy_to_scratch(struct xdr_stream *xdr, size_t nbytes)
 {
@@ -1182,25 +983,10 @@ out_overflow:
 }
 EXPORT_SYMBOL_GPL(xdr_inline_decode);
 
-static void xdr_realign_pages(struct xdr_stream *xdr)
-{
-	struct xdr_buf *buf = xdr->buf;
-	struct kvec *iov = buf->head;
-	unsigned int cur = xdr_stream_pos(xdr);
-	unsigned int copied, offset;
-
-	/* Realign pages to current pointer position */
-	if (iov->iov_len > cur) {
-		offset = iov->iov_len - cur;
-		copied = xdr_shrink_bufhead(buf, offset);
-		trace_rpc_xdr_alignment(xdr, offset, copied);
-		xdr->nwords = XDR_QUADLEN(buf->len - cur);
-	}
-}
-
 static unsigned int xdr_align_pages(struct xdr_stream *xdr, unsigned int len)
 {
 	struct xdr_buf *buf = xdr->buf;
+	struct kvec *iov;
 	unsigned int nwords = XDR_QUADLEN(len);
 	unsigned int cur = xdr_stream_pos(xdr);
 	unsigned int copied, offset;
@@ -1208,7 +994,15 @@ static unsigned int xdr_align_pages(struct xdr_stream *xdr, unsigned int len)
 	if (xdr->nwords == 0)
 		return 0;
 
-	xdr_realign_pages(xdr);
+	/* Realign pages to current pointer position */
+	iov = buf->head;
+	if (iov->iov_len > cur) {
+		offset = iov->iov_len - cur;
+		copied = xdr_shrink_bufhead(buf, offset);
+		trace_rpc_xdr_alignment(xdr, offset, copied);
+		xdr->nwords = XDR_QUADLEN(buf->len - cur);
+	}
+
 	if (nwords > xdr->nwords) {
 		nwords = xdr->nwords;
 		len = nwords << 2;
@@ -1267,79 +1061,6 @@ unsigned int xdr_read_pages(struct xdr_stream *xdr, unsigned int len)
 }
 EXPORT_SYMBOL_GPL(xdr_read_pages);
 
-uint64_t xdr_align_data(struct xdr_stream *xdr, uint64_t offset, uint32_t length)
-{
-	struct xdr_buf *buf = xdr->buf;
-	unsigned int from, bytes;
-	unsigned int shift = 0;
-
-	if ((offset + length) < offset ||
-	    (offset + length) > buf->page_len)
-		length = buf->page_len - offset;
-
-	xdr_realign_pages(xdr);
-	from = xdr_page_pos(xdr);
-	bytes = xdr->nwords << 2;
-	if (length < bytes)
-		bytes = length;
-
-	/* Move page data to the left */
-	if (from > offset) {
-		shift = min_t(unsigned int, bytes, buf->page_len - from);
-		_shift_data_left_pages(buf->pages,
-				       buf->page_base + offset,
-				       buf->page_base + from,
-				       shift);
-		bytes -= shift;
-
-		/* Move tail data into the pages, if necessary */
-		if (bytes > 0)
-			_shift_data_left_tail(buf, offset + shift, bytes);
-	}
-
-	xdr->nwords -= XDR_QUADLEN(length);
-	xdr_set_page(xdr, from + length, PAGE_SIZE);
-	return length;
-}
-EXPORT_SYMBOL_GPL(xdr_align_data);
-
-uint64_t xdr_expand_hole(struct xdr_stream *xdr, uint64_t offset, uint64_t length)
-{
-	struct xdr_buf *buf = xdr->buf;
-	unsigned int bytes;
-	unsigned int from;
-	unsigned int truncated = 0;
-
-	if ((offset + length) < offset ||
-	    (offset + length) > buf->page_len)
-		length = buf->page_len - offset;
-
-	xdr_realign_pages(xdr);
-	from = xdr_page_pos(xdr);
-	bytes = xdr->nwords << 2;
-
-	if (offset + length + bytes > buf->page_len) {
-		unsigned int shift = (offset + length + bytes) - buf->page_len;
-		unsigned int res = _shift_data_right_tail(buf, from + bytes - shift, shift);
-		truncated = shift - res;
-		xdr->nwords -= XDR_QUADLEN(truncated);
-		bytes -= shift;
-	}
-
-	/* Now move the page data over and zero pages */
-	if (bytes > 0)
-		_shift_data_right_pages(buf->pages,
-					buf->page_base + offset + length,
-					buf->page_base + from,
-					bytes);
-	_zero_pages(buf->pages, buf->page_base + offset, length);
-
-	buf->len += length - (from - offset) - truncated;
-	xdr_set_page(xdr, offset + length, PAGE_SIZE);
-	return length;
-}
-EXPORT_SYMBOL_GPL(xdr_expand_hole);
-
 /**
  * xdr_enter_page - decode data from the XDR page
  * @xdr: pointer to xdr_stream struct
@@ -1362,7 +1083,7 @@ void xdr_enter_page(struct xdr_stream *xdr, unsigned int len)
 }
 EXPORT_SYMBOL_GPL(xdr_enter_page);
 
-static const struct kvec empty_iov = {.iov_base = NULL, .iov_len = 0};
+static struct kvec empty_iov = {.iov_base = NULL, .iov_len = 0};
 
 void
 xdr_buf_from_iov(struct kvec *iov, struct xdr_buf *buf)
@@ -1436,51 +1157,6 @@ xdr_buf_subsegment(struct xdr_buf *buf, struct xdr_buf *subbuf,
 	return 0;
 }
 EXPORT_SYMBOL_GPL(xdr_buf_subsegment);
-
-/**
- * xdr_stream_subsegment - set @subbuf to a portion of @xdr
- * @xdr: an xdr_stream set up for decoding
- * @subbuf: the result buffer
- * @nbytes: length of @xdr to extract, in bytes
- *
- * Sets up @subbuf to represent a portion of @xdr. The portion
- * starts at the current offset in @xdr, and extends for a length
- * of @nbytes. If this is successful, @xdr is advanced to the next
- * position following that portion.
- *
- * Return values:
- *   %true: @subbuf has been initialized, and @xdr has been advanced.
- *   %false: a bounds error has occurred
- */
-bool xdr_stream_subsegment(struct xdr_stream *xdr, struct xdr_buf *subbuf,
-			   unsigned int nbytes)
-{
-	unsigned int remaining, offset, len;
-
-	if (xdr_buf_subsegment(xdr->buf, subbuf, xdr_stream_pos(xdr), nbytes))
-		return false;
-
-	if (subbuf->head[0].iov_len)
-		if (!__xdr_inline_decode(xdr, subbuf->head[0].iov_len))
-			return false;
-
-	remaining = subbuf->page_len;
-	offset = subbuf->page_base;
-	while (remaining) {
-		len = min_t(unsigned int, remaining, PAGE_SIZE) - offset;
-
-		if (xdr->p == xdr->end && !xdr_set_next_buffer(xdr))
-			return false;
-		if (!__xdr_inline_decode(xdr, len))
-			return false;
-
-		remaining -= len;
-		offset = 0;
-	}
-
-	return true;
-}
-EXPORT_SYMBOL_GPL(xdr_stream_subsegment);
 
 /**
  * xdr_buf_trim - lop at most "len" bytes off the end of "buf"
@@ -1607,6 +1283,61 @@ xdr_encode_word(struct xdr_buf *buf, unsigned int base, u32 obj)
 	return write_bytes_to_xdr_buf(buf, base, &raw, sizeof(obj));
 }
 EXPORT_SYMBOL_GPL(xdr_encode_word);
+
+/**
+ * xdr_buf_read_mic() - obtain the address of the GSS mic from xdr buf
+ * @buf: pointer to buffer containing a mic
+ * @mic: on success, returns the address of the mic
+ * @offset: the offset in buf where mic may be found
+ *
+ * This function may modify the xdr buf if the mic is found to be straddling
+ * a boundary between head, pages, and tail.  On success the mic can be read
+ * from the address returned.  There is no need to free the mic.
+ *
+ * Return: Success returns 0, otherwise an integer error.
+ */
+int xdr_buf_read_mic(struct xdr_buf *buf, struct xdr_netobj *mic, unsigned int offset)
+{
+	struct xdr_buf subbuf;
+	unsigned int boundary;
+
+	if (xdr_decode_word(buf, offset, &mic->len))
+		return -EFAULT;
+	offset += 4;
+
+	/* Is the mic partially in the head? */
+	boundary = buf->head[0].iov_len;
+	if (offset < boundary && (offset + mic->len) > boundary)
+		xdr_shift_buf(buf, boundary - offset);
+
+	/* Is the mic partially in the pages? */
+	boundary += buf->page_len;
+	if (offset < boundary && (offset + mic->len) > boundary)
+		xdr_shrink_pagelen(buf, boundary - offset);
+
+	if (xdr_buf_subsegment(buf, &subbuf, offset, mic->len))
+		return -EFAULT;
+
+	/* Is the mic contained entirely in the head? */
+	mic->data = subbuf.head[0].iov_base;
+	if (subbuf.head[0].iov_len == mic->len)
+		return 0;
+	/* ..or is the mic contained entirely in the tail? */
+	mic->data = subbuf.tail[0].iov_base;
+	if (subbuf.tail[0].iov_len == mic->len)
+		return 0;
+
+	/* Find a contiguous area in @buf to hold all of @mic */
+	if (mic->len > buf->buflen - buf->len)
+		return -ENOMEM;
+	if (buf->tail[0].iov_len != 0)
+		mic->data = buf->tail[0].iov_base + buf->tail[0].iov_len;
+	else
+		mic->data = buf->head[0].iov_base + buf->head[0].iov_len;
+	__read_bytes_from_xdr_buf(&subbuf, mic->data, mic->len);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(xdr_buf_read_mic);
 
 /* Returns 0 on success, or else a negative error code. */
 static int

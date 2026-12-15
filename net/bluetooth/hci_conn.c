@@ -122,24 +122,16 @@ static void hci_conn_cleanup(struct hci_conn *conn)
 
 	hci_conn_hash_del(hdev, conn);
 
-	if (conn->type == SCO_LINK || conn->type == ESCO_LINK) {
-		switch (conn->setting & SCO_AIRMODE_MASK) {
-		case SCO_AIRMODE_CVSD:
-		case SCO_AIRMODE_TRANSP:
-			if (hdev->notify)
-				hdev->notify(hdev, HCI_NOTIFY_DISABLE_SCO);
-			break;
-		}
-	} else {
-		if (hdev->notify)
-			hdev->notify(hdev, HCI_NOTIFY_CONN_DEL);
-	}
-
-	debugfs_remove_recursive(conn->debugfs);
+	if (hdev->notify)
+		hdev->notify(hdev, HCI_NOTIFY_CONN_DEL);
 
 	hci_conn_del_sysfs(conn);
 
+	debugfs_remove_recursive(conn->debugfs);
+
 	hci_dev_put(hdev);
+
+	hci_conn_put(conn);
 }
 
 static void le_scan_cleanup(struct work_struct *work)
@@ -223,6 +215,8 @@ static void hci_acl_create_connection(struct hci_conn *conn)
 		}
 
 		memcpy(conn->dev_class, ie->data.dev_class, 3);
+		if (ie->data.ssp_mode > 0)
+			set_bit(HCI_CONN_SSP_ENABLED, &conn->flags);
 	}
 
 	cp.pkt_type = cpu_to_le16(conn->pkt_type);
@@ -238,7 +232,7 @@ int hci_disconnect(struct hci_conn *conn, __u8 reason)
 {
 	BT_DBG("hcon %p", conn);
 
-	/* When we are central of an established connection and it enters
+	/* When we are master of an established connection and it enters
 	 * the disconnect timeout, then go ahead and try to read the
 	 * current clock offset.  Processing of the result is done
 	 * within the event handling and hci_clock_offset_evt function.
@@ -473,23 +467,6 @@ static void hci_conn_auto_accept(struct work_struct *work)
 		     &conn->dst);
 }
 
-static void le_disable_advertising(struct hci_dev *hdev)
-{
-	if (ext_adv_capable(hdev)) {
-		struct hci_cp_le_set_ext_adv_enable cp;
-
-		cp.enable = 0x00;
-		cp.num_of_sets = 0x00;
-
-		hci_send_cmd(hdev, HCI_OP_LE_SET_EXT_ADV_ENABLE, sizeof(cp),
-			     &cp);
-	} else {
-		u8 enable = 0x00;
-		hci_send_cmd(hdev, HCI_OP_LE_SET_ADV_ENABLE, sizeof(enable),
-			     &enable);
-	}
-}
-
 static void le_conn_timeout(struct work_struct *work)
 {
 	struct hci_conn *conn = container_of(work, struct hci_conn,
@@ -504,11 +481,10 @@ static void le_conn_timeout(struct work_struct *work)
 	 * (which doesn't have a timeout of its own).
 	 */
 	if (conn->role == HCI_ROLE_SLAVE) {
-		/* Disable LE Advertising */
-		le_disable_advertising(hdev);
-		hci_dev_lock(hdev);
+		u8 enable = 0x00;
+		hci_send_cmd(hdev, HCI_OP_LE_SET_ADV_ENABLE, sizeof(enable),
+			     &enable);
 		hci_le_conn_failed(conn, HCI_ERROR_ADVERTISING_TIMEOUT);
-		hci_dev_unlock(hdev);
 		return;
 	}
 
@@ -585,15 +561,8 @@ struct hci_conn *hci_conn_add(struct hci_dev *hdev, int type, bdaddr_t *dst,
 	hci_dev_hold(hdev);
 
 	hci_conn_hash_add(hdev, conn);
-
-	/* The SCO and eSCO connections will only be notified when their
-	 * setup has been completed. This is different to ACL links which
-	 * can be notified right away.
-	 */
-	if (conn->type != SCO_LINK && conn->type != ESCO_LINK) {
-		if (hdev->notify)
-			hdev->notify(hdev, HCI_NOTIFY_CONN_ADD);
-	}
+	if (hdev->notify)
+		hdev->notify(hdev, HCI_NOTIFY_CONN_ADD);
 
 	hci_conn_init_sysfs(conn);
 
@@ -789,8 +758,11 @@ static void set_ext_conn_params(struct hci_conn *conn,
 
 	memset(p, 0, sizeof(*p));
 
-	p->scan_interval = cpu_to_le16(hdev->le_scan_int_connect);
-	p->scan_window = cpu_to_le16(hdev->le_scan_window_connect);
+	/* Set window to be the same value as the interval to
+	 * enable continuous scanning.
+	 */
+	p->scan_interval = cpu_to_le16(hdev->le_scan_interval);
+	p->scan_window = p->scan_interval;
 	p->conn_interval_min = cpu_to_le16(conn->le_conn_min_interval);
 	p->conn_interval_max = cpu_to_le16(conn->le_conn_max_interval);
 	p->conn_latency = cpu_to_le16(conn->le_conn_latency);
@@ -872,8 +844,11 @@ static void hci_req_add_le_create_conn(struct hci_request *req,
 
 		memset(&cp, 0, sizeof(cp));
 
-		cp.scan_interval = cpu_to_le16(hdev->le_scan_int_connect);
-		cp.scan_window = cpu_to_le16(hdev->le_scan_window_connect);
+		/* Set window to be the same value as the interval to enable
+		 * continuous scanning.
+		 */
+		cp.scan_interval = cpu_to_le16(hdev->le_scan_interval);
+		cp.scan_window = cp.scan_interval;
 
 		bacpy(&cp.peer_addr, &conn->dst);
 		cp.peer_addr_type = conn->dst_type;
@@ -922,16 +897,6 @@ static void hci_req_directed_advertising(struct hci_request *req,
 		cp.own_addr_type = own_addr_type;
 		cp.peer_addr_type = conn->dst_type;
 		bacpy(&cp.peer_addr, &conn->dst);
-
-		/* As per Core Spec 5.2 Vol 2, PART E, Sec 7.8.53, for
-		 * advertising_event_property LE_LEGACY_ADV_DIRECT_IND
-		 * does not supports advertising data when the advertising set already
-		 * contains some, the controller shall return erroc code 'Invalid
-		 * HCI Command Parameters(0x12).
-		 * So it is required to remove adv set for handle 0x00. since we use
-		 * instance 0 for directed adv.
-		 */
-		__hci_req_remove_ext_adv_instance(req, cp.handle);
 
 		hci_req_add(req, HCI_OP_LE_SET_EXT_ADV_PARAMS, sizeof(cp), &cp);
 
@@ -1003,11 +968,6 @@ struct hci_conn *hci_connect_le(struct hci_dev *hdev, bdaddr_t *dst,
 	struct hci_request req;
 	int err;
 
-	/* This ensures that during disable le_scan address resolution
-	 * will not be disabled if it is followed by le_create_conn
-	 */
-	bool rpa_le_conn = true;
-
 	/* Let's make sure that le is enabled.*/
 	if (!hci_dev_test_flag(hdev, HCI_LE_ENABLED)) {
 		if (lmp_le_capable(hdev))
@@ -1063,16 +1023,19 @@ struct hci_conn *hci_connect_le(struct hci_dev *hdev, bdaddr_t *dst,
 
 	hci_req_init(&req, hdev);
 
-	/* Disable advertising if we're active. For central role
+	/* Disable advertising if we're active. For master role
 	 * connections most controllers will refuse to connect if
-	 * advertising is enabled, and for peripheral role connections we
+	 * advertising is enabled, and for slave role connections we
 	 * anyway have to disable it in order to start directed
 	 * advertising.
 	 */
-	if (hci_dev_test_flag(hdev, HCI_LE_ADV))
-		 __hci_req_disable_advertising(&req);
+	if (hci_dev_test_flag(hdev, HCI_LE_ADV)) {
+		u8 enable = 0x00;
+		hci_req_add(&req, HCI_OP_LE_SET_ADV_ENABLE, sizeof(enable),
+			    &enable);
+	}
 
-	/* If requested to connect as peripheral use directed advertising */
+	/* If requested to connect as slave use directed advertising */
 	if (conn->role == HCI_ROLE_SLAVE) {
 		/* If we're active scanning most controllers are unable
 		 * to initiate advertising. Simply reject the attempt.
@@ -1108,7 +1071,7 @@ struct hci_conn *hci_connect_le(struct hci_dev *hdev, bdaddr_t *dst,
 	 * state.
 	 */
 	if (hci_dev_test_flag(hdev, HCI_LE_SCAN)) {
-		hci_req_add_le_scan_disable(&req, rpa_le_conn);
+		hci_req_add_le_scan_disable(&req);
 		hci_dev_set_flag(hdev, HCI_LE_SCAN_INTERRUPTED);
 	}
 
@@ -1179,8 +1142,7 @@ static int hci_explicit_conn_params_set(struct hci_dev *hdev,
 /* This function requires the caller holds hdev->lock */
 struct hci_conn *hci_connect_le_scan(struct hci_dev *hdev, bdaddr_t *dst,
 				     u8 dst_type, u8 sec_level,
-				     u16 conn_timeout,
-				     enum conn_reasons conn_reason)
+				     u16 conn_timeout)
 {
 	struct hci_conn *conn;
 
@@ -1225,7 +1187,6 @@ struct hci_conn *hci_connect_le_scan(struct hci_dev *hdev, bdaddr_t *dst,
 	conn->sec_level = BT_SECURITY_LOW;
 	conn->pending_sec_level = sec_level;
 	conn->conn_timeout = conn_timeout;
-	conn->conn_reason = conn_reason;
 
 	hci_update_background_scan(hdev);
 
@@ -1235,8 +1196,7 @@ done:
 }
 
 struct hci_conn *hci_connect_acl(struct hci_dev *hdev, bdaddr_t *dst,
-				 u8 sec_level, u8 auth_type,
-				 enum conn_reasons conn_reason)
+				 u8 sec_level, u8 auth_type)
 {
 	struct hci_conn *acl;
 
@@ -1245,15 +1205,6 @@ struct hci_conn *hci_connect_acl(struct hci_dev *hdev, bdaddr_t *dst,
 			return ERR_PTR(-ECONNREFUSED);
 
 		return ERR_PTR(-EOPNOTSUPP);
-	}
-
-	/* Reject outgoing connection to device with same BD ADDR against
-	 * CVE-2020-26555
-	 */
-	if (!bacmp(&hdev->bdaddr, dst)) {
-		bt_dev_dbg(hdev, "Reject connection with same BD_ADDR %pMR\n",
-			   dst);
-		return ERR_PTR(-ECONNREFUSED);
 	}
 
 	acl = hci_conn_hash_lookup_ba(hdev, ACL_LINK, dst);
@@ -1265,7 +1216,6 @@ struct hci_conn *hci_connect_acl(struct hci_dev *hdev, bdaddr_t *dst,
 
 	hci_conn_hold(acl);
 
-	acl->conn_reason = conn_reason;
 	if (acl->state == BT_OPEN || acl->state == BT_CLOSED) {
 		acl->sec_level = BT_SECURITY_LOW;
 		acl->pending_sec_level = sec_level;
@@ -1282,8 +1232,7 @@ struct hci_conn *hci_connect_sco(struct hci_dev *hdev, int type, bdaddr_t *dst,
 	struct hci_conn *acl;
 	struct hci_conn *sco;
 
-	acl = hci_connect_acl(hdev, dst, BT_SECURITY_LOW, HCI_AT_NO_BONDING,
-			      CONN_REASON_SCO_CONNECT);
+	acl = hci_connect_acl(hdev, dst, BT_SECURITY_LOW, HCI_AT_NO_BONDING);
 	if (IS_ERR(acl))
 		return acl;
 
@@ -1385,17 +1334,19 @@ static int hci_conn_auth(struct hci_conn *conn, __u8 sec_level, __u8 auth_type)
 		hci_send_cmd(conn->hdev, HCI_OP_AUTH_REQUESTED,
 			     sizeof(cp), &cp);
 
-		/* Set the ENCRYPT_PEND to trigger encryption after
-		 * authentication.
+		/* If we're already encrypted set the REAUTH_PEND flag,
+		 * otherwise set the ENCRYPT_PEND.
 		 */
-		if (!test_bit(HCI_CONN_ENCRYPT, &conn->flags))
+		if (test_bit(HCI_CONN_ENCRYPT, &conn->flags))
+			set_bit(HCI_CONN_REAUTH_PEND, &conn->flags);
+		else
 			set_bit(HCI_CONN_ENCRYPT_PEND, &conn->flags);
 	}
 
 	return 0;
 }
 
-/* Encrypt the link */
+/* Encrypt the the link */
 static void hci_conn_encrypt(struct hci_conn *conn)
 {
 	BT_DBG("hcon %p", conn);
@@ -1431,41 +1382,34 @@ int hci_conn_security(struct hci_conn *conn, __u8 sec_level, __u8 auth_type,
 	if (!test_bit(HCI_CONN_AUTH, &conn->flags))
 		goto auth;
 
-	switch (conn->key_type) {
-	case HCI_LK_AUTH_COMBINATION_P256:
-		/* An authenticated FIPS approved combination key has
-		 * sufficient security for security level 4 or lower.
-		 */
-		if (sec_level <= BT_SECURITY_FIPS)
-			goto encrypt;
-		break;
-	case HCI_LK_AUTH_COMBINATION_P192:
-		/* An authenticated combination key has sufficient security for
-		 * security level 3 or lower.
-		 */
-		if (sec_level <= BT_SECURITY_HIGH)
-			goto encrypt;
-		break;
-	case HCI_LK_UNAUTH_COMBINATION_P192:
-	case HCI_LK_UNAUTH_COMBINATION_P256:
-		/* An unauthenticated combination key has sufficient security
-		 * for security level 2 or lower.
-		 */
-		if (sec_level <= BT_SECURITY_MEDIUM)
-			goto encrypt;
-		break;
-	case HCI_LK_COMBINATION:
-		/* A combination key has always sufficient security for the
-		 * security levels 2 or lower. High security level requires the
-		 * combination key is generated using maximum PIN code length
-		 * (16). For pre 2.1 units.
-		 */
-		if (sec_level <= BT_SECURITY_MEDIUM || conn->pin_length == 16)
-			goto encrypt;
-		break;
-	default:
-		break;
-	}
+	/* An authenticated FIPS approved combination key has sufficient
+	 * security for security level 4. */
+	if (conn->key_type == HCI_LK_AUTH_COMBINATION_P256 &&
+	    sec_level == BT_SECURITY_FIPS)
+		goto encrypt;
+
+	/* An authenticated combination key has sufficient security for
+	   security level 3. */
+	if ((conn->key_type == HCI_LK_AUTH_COMBINATION_P192 ||
+	     conn->key_type == HCI_LK_AUTH_COMBINATION_P256) &&
+	    sec_level == BT_SECURITY_HIGH)
+		goto encrypt;
+
+	/* An unauthenticated combination key has sufficient security for
+	   security level 1 and 2. */
+	if ((conn->key_type == HCI_LK_UNAUTH_COMBINATION_P192 ||
+	     conn->key_type == HCI_LK_UNAUTH_COMBINATION_P256) &&
+	    (sec_level == BT_SECURITY_MEDIUM || sec_level == BT_SECURITY_LOW))
+		goto encrypt;
+
+	/* A combination key has always sufficient security for the security
+	   levels 1 or 2. High security level requires the combination key
+	   is generated using maximum PIN code length (16).
+	   For pre 2.1 units. */
+	if (conn->key_type == HCI_LK_COMBINATION &&
+	    (sec_level == BT_SECURITY_MEDIUM || sec_level == BT_SECURITY_LOW ||
+	     conn->pin_length == 16))
+		goto encrypt;
 
 auth:
 	if (test_bit(HCI_CONN_ENCRYPT_PEND, &conn->flags))
@@ -1553,8 +1497,8 @@ void hci_conn_enter_active_mode(struct hci_conn *conn, __u8 force_active)
 
 timer:
 	if (hdev->idle_timeout > 0)
-		mod_delayed_work(hdev->workqueue, &conn->idle_work,
-				 msecs_to_jiffies(hdev->idle_timeout));
+		queue_delayed_work(hdev->workqueue, &conn->idle_work,
+				   msecs_to_jiffies(hdev->idle_timeout));
 }
 
 /* Drop all connection on the device */
@@ -1797,107 +1741,4 @@ struct hci_chan *hci_chan_lookup_handle(struct hci_dev *hdev, __u16 handle)
 	rcu_read_unlock();
 
 	return hchan;
-}
-
-u32 hci_conn_get_phy(struct hci_conn *conn)
-{
-	u32 phys = 0;
-
-	/* BLUETOOTH CORE SPECIFICATION Version 5.2 | Vol 2, Part B page 471:
-	 * Table 6.2: Packets defined for synchronous, asynchronous, and
-	 * CSB logical transport types.
-	 */
-	switch (conn->type) {
-	case SCO_LINK:
-		/* SCO logical transport (1 Mb/s):
-		 * HV1, HV2, HV3 and DV.
-		 */
-		phys |= BT_PHY_BR_1M_1SLOT;
-
-		break;
-
-	case ACL_LINK:
-		/* ACL logical transport (1 Mb/s) ptt=0:
-		 * DH1, DM3, DH3, DM5 and DH5.
-		 */
-		phys |= BT_PHY_BR_1M_1SLOT;
-
-		if (conn->pkt_type & (HCI_DM3 | HCI_DH3))
-			phys |= BT_PHY_BR_1M_3SLOT;
-
-		if (conn->pkt_type & (HCI_DM5 | HCI_DH5))
-			phys |= BT_PHY_BR_1M_5SLOT;
-
-		/* ACL logical transport (2 Mb/s) ptt=1:
-		 * 2-DH1, 2-DH3 and 2-DH5.
-		 */
-		if (!(conn->pkt_type & HCI_2DH1))
-			phys |= BT_PHY_EDR_2M_1SLOT;
-
-		if (!(conn->pkt_type & HCI_2DH3))
-			phys |= BT_PHY_EDR_2M_3SLOT;
-
-		if (!(conn->pkt_type & HCI_2DH5))
-			phys |= BT_PHY_EDR_2M_5SLOT;
-
-		/* ACL logical transport (3 Mb/s) ptt=1:
-		 * 3-DH1, 3-DH3 and 3-DH5.
-		 */
-		if (!(conn->pkt_type & HCI_3DH1))
-			phys |= BT_PHY_EDR_3M_1SLOT;
-
-		if (!(conn->pkt_type & HCI_3DH3))
-			phys |= BT_PHY_EDR_3M_3SLOT;
-
-		if (!(conn->pkt_type & HCI_3DH5))
-			phys |= BT_PHY_EDR_3M_5SLOT;
-
-		break;
-
-	case ESCO_LINK:
-		/* eSCO logical transport (1 Mb/s): EV3, EV4 and EV5 */
-		phys |= BT_PHY_BR_1M_1SLOT;
-
-		if (!(conn->pkt_type & (ESCO_EV4 | ESCO_EV5)))
-			phys |= BT_PHY_BR_1M_3SLOT;
-
-		/* eSCO logical transport (2 Mb/s): 2-EV3, 2-EV5 */
-		if (!(conn->pkt_type & ESCO_2EV3))
-			phys |= BT_PHY_EDR_2M_1SLOT;
-
-		if (!(conn->pkt_type & ESCO_2EV5))
-			phys |= BT_PHY_EDR_2M_3SLOT;
-
-		/* eSCO logical transport (3 Mb/s): 3-EV3, 3-EV5 */
-		if (!(conn->pkt_type & ESCO_3EV3))
-			phys |= BT_PHY_EDR_3M_1SLOT;
-
-		if (!(conn->pkt_type & ESCO_3EV5))
-			phys |= BT_PHY_EDR_3M_3SLOT;
-
-		break;
-
-	case LE_LINK:
-		if (conn->le_tx_phy & HCI_LE_SET_PHY_1M)
-			phys |= BT_PHY_LE_1M_TX;
-
-		if (conn->le_rx_phy & HCI_LE_SET_PHY_1M)
-			phys |= BT_PHY_LE_1M_RX;
-
-		if (conn->le_tx_phy & HCI_LE_SET_PHY_2M)
-			phys |= BT_PHY_LE_2M_TX;
-
-		if (conn->le_rx_phy & HCI_LE_SET_PHY_2M)
-			phys |= BT_PHY_LE_2M_RX;
-
-		if (conn->le_tx_phy & HCI_LE_SET_PHY_CODED)
-			phys |= BT_PHY_LE_CODED_TX;
-
-		if (conn->le_rx_phy & HCI_LE_SET_PHY_CODED)
-			phys |= BT_PHY_LE_CODED_RX;
-
-		break;
-	}
-
-	return phys;
 }

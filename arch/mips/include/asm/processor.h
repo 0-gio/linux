@@ -22,14 +22,12 @@
 #include <asm/dsemul.h>
 #include <asm/mipsregs.h>
 #include <asm/prefetch.h>
-#include <asm/vdso/processor.h>
 
 /*
  * System setup and hardware flags..
  */
 
 extern unsigned int vced_count, vcei_count;
-extern int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src);
 
 #ifdef CONFIG_32BIT
 #ifdef CONFIG_KVM_GUEST
@@ -144,14 +142,6 @@ struct mips_dsp_state {
 	{0,} \
 }
 
-#define NUM_RADIAX_REGS    26
-
-typedef __u32 radiaxreg_t;
-
-struct mips_radiax_struct {
-	radiaxreg_t radiaxr[NUM_RADIAX_REGS];
-};
-
 struct mips3264_watch_reg_state {
 	/* The width of watchlo is 32 in a 32 bit kernel and 64 in a
 	   64 bit kernel.  We use unsigned long as it has the same
@@ -159,10 +149,6 @@ struct mips3264_watch_reg_state {
 	unsigned long watchlo[NUM_WATCH_REGS];
 	/* Only the mask and IRW bits from watchhi. */
 	u16 watchhi[NUM_WATCH_REGS];
-#if defined(CONFIG_CPU_RLX)
-	unsigned long wmpxmask[NUM_WATCH_REGS];
-	unsigned long wmpvaddr;
-#endif
 };
 
 union mips_watch_reg_state {
@@ -287,9 +273,6 @@ struct thread_struct {
 	/* Saved watch register state, if available. */
 	union mips_watch_reg_state watch;
 
-	/* Saved radiax register state, if available. */
-	struct mips_radiax_struct radiax;
-
 	/* Other stuff associated with the thread. */
 	unsigned long cp0_badvaddr;	/* Last user fault */
 	unsigned long cp0_baduaddr;	/* Last kernel fault accessing USEG */
@@ -326,12 +309,6 @@ struct thread_struct {
 	.bd_emu_cont_pc = 0,
 #else
 # define FPU_INIT
-#endif
-
-#ifdef CONFIG_CPU_HAS_RADIAX
-#define RADIAX_INIT	.radiax = {{0,},},
-#else
-#define RADIAX_INIT
 #endif
 
 #define INIT_THREAD  {						\
@@ -372,7 +349,6 @@ struct thread_struct {
 	 * saved watch register stuff				\
 	 */							\
 	.watch = {{{0,},},},					\
-	RADIAX_INIT						\
 	/*							\
 	 * Other stuff associated with the process		\
 	 */							\
@@ -408,6 +384,21 @@ unsigned long get_wchan(struct task_struct *p);
 #define KSTK_EIP(tsk) (task_pt_regs(tsk)->cp0_epc)
 #define KSTK_ESP(tsk) (task_pt_regs(tsk)->regs[29])
 #define KSTK_STATUS(tsk) (task_pt_regs(tsk)->cp0_status)
+
+#ifdef CONFIG_CPU_LOONGSON3
+/*
+ * Loongson-3's SFB (Store-Fill-Buffer) may buffer writes indefinitely when a
+ * tight read loop is executed, because reads take priority over writes & the
+ * hardware (incorrectly) doesn't ensure that writes will eventually occur.
+ *
+ * Since spin loops of any kind should have a cpu_relax() in them, force an SFB
+ * flush from cpu_relax() such that any pending writes will become visible as
+ * expected.
+ */
+#define cpu_relax()	smp_mb()
+#else
+#define cpu_relax()	barrier()
+#endif
 
 /*
  * Return_address is a replacement for __builtin_return_address(count)

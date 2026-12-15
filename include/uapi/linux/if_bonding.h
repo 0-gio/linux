@@ -71,6 +71,7 @@
 #define BOND_MODE_8023AD        4
 #define BOND_MODE_TLB           5
 #define BOND_MODE_ALB		6 /* TLB + RLB (receive load balancing) */
+#define BOND_MODE_MLO		7 /* MLO (Multi link) mode for Wi-Fi 7 AP links */
 
 /* each slave's link has 4 states */
 #define BOND_LINK_UP    0           /* link is up and running */
@@ -94,16 +95,6 @@
 #define BOND_XMIT_POLICY_LAYER23	2 /* layer 2+3 (IP ^ MAC) */
 #define BOND_XMIT_POLICY_ENCAP23	3 /* encapsulated layer 2+3 */
 #define BOND_XMIT_POLICY_ENCAP34	4 /* encapsulated layer 3+4 */
-
-/* 802.3ad port state definitions (43.4.2.2 in the 802.3ad standard) */
-#define LACP_STATE_LACP_ACTIVITY   0x1
-#define LACP_STATE_LACP_TIMEOUT    0x2
-#define LACP_STATE_AGGREGATION     0x4
-#define LACP_STATE_SYNCHRONIZATION 0x8
-#define LACP_STATE_COLLECTING      0x10
-#define LACP_STATE_DISTRIBUTING    0x20
-#define LACP_STATE_DEFAULTED       0x40
-#define LACP_STATE_EXPIRED         0x80
 
 typedef struct ifbond {
 	__s32 bond_mode;
@@ -162,4 +153,3 @@ enum {
  *  tab-width: 8
  * End:
  */
-

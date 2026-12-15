@@ -11,7 +11,7 @@
 #include <linux/tracepoint.h>
 
 struct trace_array;
-struct array_buffer;
+struct trace_buffer;
 struct tracer;
 struct dentry;
 struct bpf_prog;
@@ -45,18 +45,11 @@ const char *trace_print_array_seq(struct trace_seq *p,
 				   const void *buf, int count,
 				   size_t el_size);
 
-const char *
-trace_print_hex_dump_seq(struct trace_seq *p, const char *prefix_str,
-			 int prefix_type, int rowsize, int groupsize,
-			 const void *buf, size_t len, bool ascii);
-
 struct trace_iterator;
 struct trace_event;
 
 int trace_raw_output_prep(struct trace_iterator *iter,
 			  struct trace_event *event);
-extern __printf(2, 3)
-void trace_event_printf(struct trace_iterator *iter, const char *fmt, ...);
 
 /*
  * The trace entry - the most basic unit of tracing. This is what
@@ -81,16 +74,12 @@ struct trace_entry {
 struct trace_iterator {
 	struct trace_array	*tr;
 	struct tracer		*trace;
-	struct array_buffer	*array_buffer;
+	struct trace_buffer	*trace_buffer;
 	void			*private;
 	int			cpu_file;
 	struct mutex		mutex;
 	struct ring_buffer_iter	**buffer_iter;
 	unsigned long		iter_flags;
-	void			*temp;	/* temp holder */
-	unsigned int		temp_size;
-	char			*fmt;	/* modified format holder */
-	unsigned int		fmt_size;
 
 	/* trace_seq for __print_flags() and __print_symbolic() etc. */
 	struct trace_seq	tmp_seq;
@@ -159,7 +148,7 @@ void tracing_generic_entry_update(struct trace_entry *entry,
 struct trace_event_file;
 
 struct ring_buffer_event *
-trace_event_buffer_lock_reserve(struct trace_buffer **current_buffer,
+trace_event_buffer_lock_reserve(struct ring_buffer **current_buffer,
 				struct trace_event_file *trace_file,
 				int type, unsigned long len,
 				unsigned long flags, int pc);
@@ -198,22 +187,6 @@ enum trace_reg {
 
 struct trace_event_call;
 
-#define TRACE_FUNCTION_TYPE ((const char *)~0UL)
-
-struct trace_event_fields {
-	const char *type;
-	union {
-		struct {
-			const char *name;
-			const int  size;
-			const int  align;
-			const int  is_signed;
-			const int  filter_type;
-		};
-		int (*define_fields)(struct trace_event_call *);
-	};
-};
-
 struct trace_event_class {
 	const char		*system;
 	void			*probe;
@@ -222,7 +195,7 @@ struct trace_event_class {
 #endif
 	int			(*reg)(struct trace_event_call *event,
 				       enum trace_reg type, void *data);
-	struct trace_event_fields *fields_array;
+	int			(*define_fields)(struct trace_event_call *);
 	struct list_head	*(*get_fields)(struct trace_event_call *);
 	struct list_head	fields;
 	int			(*raw_init)(struct trace_event_call *);
@@ -232,13 +205,12 @@ extern int trace_event_reg(struct trace_event_call *event,
 			    enum trace_reg type, void *data);
 
 struct trace_event_buffer {
-	struct trace_buffer		*buffer;
+	struct ring_buffer		*buffer;
 	struct ring_buffer_event	*event;
 	struct trace_event_file		*trace_file;
 	void				*entry;
 	unsigned long			flags;
 	int				pc;
-	struct pt_regs			*regs;
 };
 
 void *trace_event_buffer_reserve(struct trace_event_buffer *fbuffer,
@@ -283,7 +255,7 @@ struct trace_event_call {
 	struct list_head	list;
 	struct trace_event_class *class;
 	union {
-		const char		*name;
+		char			*name;
 		/* Set TRACE_EVENT_FL_TRACEPOINT flag when using "tp" */
 		struct tracepoint	*tp;
 	};
@@ -369,130 +341,7 @@ enum {
 	EVENT_FILE_FL_TRIGGER_COND_BIT,
 	EVENT_FILE_FL_PID_FILTER_BIT,
 	EVENT_FILE_FL_WAS_ENABLED_BIT,
-	EVENT_FILE_FL_FREED_BIT,
 };
-
-extern struct trace_event_file *trace_get_event_file(const char *instance,
-						     const char *system,
-						     const char *event);
-extern void trace_put_event_file(struct trace_event_file *file);
-
-#define MAX_DYNEVENT_CMD_LEN	(2048)
-
-enum dynevent_type {
-	DYNEVENT_TYPE_SYNTH = 1,
-	DYNEVENT_TYPE_KPROBE,
-	DYNEVENT_TYPE_NONE,
-};
-
-struct dynevent_cmd;
-
-typedef int (*dynevent_create_fn_t)(struct dynevent_cmd *cmd);
-
-struct dynevent_cmd {
-	struct seq_buf		seq;
-	const char		*event_name;
-	unsigned int		n_fields;
-	enum dynevent_type	type;
-	dynevent_create_fn_t	run_command;
-	void			*private_data;
-};
-
-extern int dynevent_create(struct dynevent_cmd *cmd);
-
-extern int synth_event_delete(const char *name);
-
-extern void synth_event_cmd_init(struct dynevent_cmd *cmd,
-				 char *buf, int maxlen);
-
-extern int __synth_event_gen_cmd_start(struct dynevent_cmd *cmd,
-				       const char *name,
-				       struct module *mod, ...);
-
-#define synth_event_gen_cmd_start(cmd, name, mod, ...)	\
-	__synth_event_gen_cmd_start(cmd, name, mod, ## __VA_ARGS__, NULL)
-
-struct synth_field_desc {
-	const char *type;
-	const char *name;
-};
-
-extern int synth_event_gen_cmd_array_start(struct dynevent_cmd *cmd,
-					   const char *name,
-					   struct module *mod,
-					   struct synth_field_desc *fields,
-					   unsigned int n_fields);
-extern int synth_event_create(const char *name,
-			      struct synth_field_desc *fields,
-			      unsigned int n_fields, struct module *mod);
-
-extern int synth_event_add_field(struct dynevent_cmd *cmd,
-				 const char *type,
-				 const char *name);
-extern int synth_event_add_field_str(struct dynevent_cmd *cmd,
-				     const char *type_name);
-extern int synth_event_add_fields(struct dynevent_cmd *cmd,
-				  struct synth_field_desc *fields,
-				  unsigned int n_fields);
-
-#define synth_event_gen_cmd_end(cmd)	\
-	dynevent_create(cmd)
-
-struct synth_event;
-
-struct synth_event_trace_state {
-	struct trace_event_buffer fbuffer;
-	struct synth_trace_event *entry;
-	struct trace_buffer *buffer;
-	struct synth_event *event;
-	unsigned int cur_field;
-	unsigned int n_u64;
-	bool disabled;
-	bool add_next;
-	bool add_name;
-};
-
-extern int synth_event_trace(struct trace_event_file *file,
-			     unsigned int n_vals, ...);
-extern int synth_event_trace_array(struct trace_event_file *file, u64 *vals,
-				   unsigned int n_vals);
-extern int synth_event_trace_start(struct trace_event_file *file,
-				   struct synth_event_trace_state *trace_state);
-extern int synth_event_add_next_val(u64 val,
-				    struct synth_event_trace_state *trace_state);
-extern int synth_event_add_val(const char *field_name, u64 val,
-			       struct synth_event_trace_state *trace_state);
-extern int synth_event_trace_end(struct synth_event_trace_state *trace_state);
-
-extern int kprobe_event_delete(const char *name);
-
-extern void kprobe_event_cmd_init(struct dynevent_cmd *cmd,
-				  char *buf, int maxlen);
-
-#define kprobe_event_gen_cmd_start(cmd, name, loc, ...)			\
-	__kprobe_event_gen_cmd_start(cmd, false, name, loc, ## __VA_ARGS__, NULL)
-
-#define kretprobe_event_gen_cmd_start(cmd, name, loc, ...)		\
-	__kprobe_event_gen_cmd_start(cmd, true, name, loc, ## __VA_ARGS__, NULL)
-
-extern int __kprobe_event_gen_cmd_start(struct dynevent_cmd *cmd,
-					bool kretprobe,
-					const char *name,
-					const char *loc, ...);
-
-#define kprobe_event_add_fields(cmd, ...)	\
-	__kprobe_event_add_fields(cmd, ## __VA_ARGS__, NULL)
-
-#define kprobe_event_add_field(cmd, field)	\
-	__kprobe_event_add_fields(cmd, field, NULL)
-
-extern int __kprobe_event_add_fields(struct dynevent_cmd *cmd, ...);
-
-#define kprobe_event_gen_cmd_end(cmd)		\
-	dynevent_create(cmd)
-
-#define kretprobe_event_gen_cmd_end(cmd)	\
-	dynevent_create(cmd)
 
 /*
  * Event file flags:
@@ -508,7 +357,6 @@ extern int __kprobe_event_add_fields(struct dynevent_cmd *cmd, ...);
  *  TRIGGER_COND  - When set, one or more triggers has an associated filter
  *  PID_FILTER    - When set, the event is filtered based on pid
  *  WAS_ENABLED   - Set when enabled to know to clear trace on module removal
- *  FREED         - File descriptor is freed, all fields should be considered invalid
  */
 enum {
 	EVENT_FILE_FL_ENABLED		= (1 << EVENT_FILE_FL_ENABLED_BIT),
@@ -522,7 +370,6 @@ enum {
 	EVENT_FILE_FL_TRIGGER_COND	= (1 << EVENT_FILE_FL_TRIGGER_COND_BIT),
 	EVENT_FILE_FL_PID_FILTER	= (1 << EVENT_FILE_FL_PID_FILTER_BIT),
 	EVENT_FILE_FL_WAS_ENABLED	= (1 << EVENT_FILE_FL_WAS_ENABLED_BIT),
-	EVENT_FILE_FL_FREED		= (1 << EVENT_FILE_FL_FREED_BIT),
 };
 
 struct trace_event_file {
@@ -551,7 +398,6 @@ struct trace_event_file {
 	 * caching and such. Which is mostly OK ;-)
 	 */
 	unsigned long		flags;
-	atomic_t		ref;	/* ref count for opened files */
 	atomic_t		sm_ref;	/* soft-mode reference counter */
 	atomic_t		tm_ref;	/* trigger-mode reference counter */
 };
@@ -577,9 +423,9 @@ struct trace_event_file {
 	}								\
 	early_initcall(trace_init_perf_perm_##name);
 
-#define PERF_MAX_TRACE_SIZE	8192
+#define PERF_MAX_TRACE_SIZE	2048
 
-#define MAX_FILTER_STR_VAL	256U	/* Should handle KSYM_SYMBOL_LEN */
+#define MAX_FILTER_STR_VAL	256	/* Should handle KSYM_SYMBOL_LEN */
 
 enum event_trigger_type {
 	ETT_NONE		= (0),
@@ -700,10 +546,11 @@ extern int trace_add_event_call(struct trace_event_call *call);
 extern int trace_remove_event_call(struct trace_event_call *call);
 extern int trace_event_get_offsets(struct trace_event_call *call);
 
+#define is_signed_type(type)	(((type)(-1)) < (type)1)
+
 int ftrace_set_clr_event(struct trace_array *tr, char *buf, int set);
 int trace_set_clr_event(const char *system, const char *event, int set);
-int trace_array_set_clr_event(struct trace_array *tr, const char *system,
-		const char *event, bool enable);
+
 /*
  * The double __builtin_constant_p is because gcc will give us an error
  * if we try to allocate the static variable to fmt if it is not a
@@ -715,7 +562,7 @@ do {									\
 	tracing_record_cmdline(current);				\
 	if (__builtin_constant_p(fmt)) {				\
 		static const char *trace_printk_fmt			\
-		  __section("__trace_printk_fmt") =			\
+		  __attribute__((section("__trace_printk_fmt"))) =	\
 			__builtin_constant_p(fmt) ? fmt : NULL;		\
 									\
 		__trace_bprintk(ip, trace_printk_fmt, ##args);		\
@@ -727,6 +574,7 @@ do {									\
 struct perf_event;
 
 DECLARE_PER_CPU(struct pt_regs, perf_trace_regs);
+DECLARE_PER_CPU(int, bpf_kprobe_override);
 
 extern int  perf_trace_init(struct perf_event *event);
 extern void perf_trace_destroy(struct perf_event *event);
@@ -746,8 +594,7 @@ extern int  perf_uprobe_init(struct perf_event *event,
 extern void perf_uprobe_destroy(struct perf_event *event);
 extern int bpf_get_uprobe_info(const struct perf_event *event,
 			       u32 *fd_type, const char **filename,
-			       u64 *probe_offset, u64 *probe_addr,
-			       bool perf_type_tracepoint);
+			       u64 *probe_offset, bool perf_type_tracepoint);
 #endif
 extern int  ftrace_profile_set_filter(struct perf_event *event, int event_id,
 				     char *filter_str);

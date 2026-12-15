@@ -54,8 +54,6 @@
 #define PLL_INDEX	2
 #define PLL_DATA	3
 
-#define ATOM_CMD_TIMEOUT_SEC	20
-
 typedef struct {
 	struct atom_context *ctx;
 	uint32_t *ps, *ws;
@@ -310,7 +308,7 @@ static uint32_t atom_get_src_int(atom_exec_context *ctx, uint8_t attr,
 				DEBUG("IMM 0x%02X\n", val);
 			return val;
 		}
-		break;
+		return 0;
 	case ATOM_ARG_PLL:
 		idx = U8(*ptr);
 		(*ptr)++;
@@ -746,9 +744,8 @@ static void atom_op_jump(atom_exec_context *ctx, int *ptr, int arg)
 			cjiffies = jiffies;
 			if (time_after(cjiffies, ctx->last_jump_jiffies)) {
 				cjiffies -= ctx->last_jump_jiffies;
-				if ((jiffies_to_msecs(cjiffies) > ATOM_CMD_TIMEOUT_SEC*1000)) {
-					DRM_ERROR("atombios stuck in loop for more than %dsecs aborting\n",
-						  ATOM_CMD_TIMEOUT_SEC);
+				if ((jiffies_to_msecs(cjiffies) > 10000)) {
+					DRM_ERROR("atombios stuck in loop for more than 10secs aborting\n");
 					ctx->abort = true;
 				}
 			} else {

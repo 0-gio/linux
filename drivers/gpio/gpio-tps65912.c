@@ -32,9 +32,9 @@ static int tps65912_gpio_get_direction(struct gpio_chip *gc,
 		return ret;
 
 	if (val & GPIO_CFG_MASK)
-		return GPIO_LINE_DIRECTION_OUT;
+		return 0;
 	else
-		return GPIO_LINE_DIRECTION_IN;
+		return 1;
 }
 
 static int tps65912_gpio_direction_input(struct gpio_chip *gc, unsigned offset)
@@ -49,13 +49,10 @@ static int tps65912_gpio_direction_output(struct gpio_chip *gc,
 					  unsigned offset, int value)
 {
 	struct tps65912_gpio *gpio = gpiochip_get_data(gc);
-	int ret;
 
 	/* Set the initial value */
-	ret = regmap_update_bits(gpio->tps->regmap, TPS65912_GPIO1 + offset,
-				 GPIO_SET_MASK, value ? GPIO_SET_MASK : 0);
-	if (ret)
-		return ret;
+	regmap_update_bits(gpio->tps->regmap, TPS65912_GPIO1 + offset,
+			   GPIO_SET_MASK, value ? GPIO_SET_MASK : 0);
 
 	return regmap_update_bits(gpio->tps->regmap, TPS65912_GPIO1 + offset,
 				  GPIO_CFG_MASK, GPIO_CFG_MASK);

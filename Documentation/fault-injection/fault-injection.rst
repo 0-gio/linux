@@ -16,10 +16,6 @@ Available fault injection capabilities
 
   injects page allocation failures. (alloc_pages(), get_free_pages(), ...)
 
-- fail_usercopy
-
-  injects failures in user memory access functions. (copy_from_user(), get_user(), ...)
-
 - fail_futex
 
   injects futex deadlock and uaddr fault errors.
@@ -28,7 +24,7 @@ Available fault injection capabilities
 
   injects disk IO errors on devices permitted by setting
   /sys/block/<device>/make-it-fail or
-  /sys/block/<device>/<partition>/make-it-fail. (submit_bio_noacct())
+  /sys/block/<device>/<partition>/make-it-fail. (generic_make_request())
 
 - fail_mmc_request
 
@@ -78,8 +74,8 @@ configuration of fault-injection capabilities.
 
 - /sys/kernel/debug/fail*/times:
 
-	specifies how many times failures may happen at most. A value of -1
-	means "no limit".
+	specifies how many times failures may happen at most.
+	A value of -1 means "no limit".
 
 - /sys/kernel/debug/fail*/space:
 
@@ -167,13 +163,11 @@ configuration of fault-injection capabilities.
 	- ERRNO: retval must be -1 to -MAX_ERRNO (-4096).
 	- ERR_NULL: retval must be 0 or -1 to -MAX_ERRNO (-4096).
 
-- /sys/kernel/debug/fail_function/<function-name>/retval:
+- /sys/kernel/debug/fail_function/<functiuon-name>/retval:
 
-	specifies the "error" return value to inject to the given function.
-	This will be created when the user specifies a new injection entry.
-	Note that this file only accepts unsigned values. So, if you want to
-	use a negative errno, you better use 'printf' instead of 'echo', e.g.:
-	$ printf %#x -12 > retval
+	specifies the "error" return value to inject to the given
+	function for given function. This will be created when
+	user specifies new injection entry.
 
 Boot option
 ^^^^^^^^^^^
@@ -183,7 +177,6 @@ use the boot option::
 
 	failslab=
 	fail_page_alloc=
-	fail_usercopy=
 	fail_make_request=
 	fail_futex=
 	mmc_core.fail_request=<interval>,<probability>,<space>,<times>
@@ -229,7 +222,7 @@ How to add new fault injection capability
 
 - debugfs entries
 
-  failslab, fail_page_alloc, fail_usercopy, and fail_make_request use this way.
+  failslab, fail_page_alloc, and fail_make_request use this way.
   Helper functions:
 
 	fault_create_debugfs_attr(name, parent, attr);
@@ -338,7 +331,7 @@ Application Examples
     FAILTYPE=fail_function
     FAILFUNC=open_ctree
     echo $FAILFUNC > /sys/kernel/debug/$FAILTYPE/inject
-    printf %#x -12 > /sys/kernel/debug/$FAILTYPE/$FAILFUNC/retval
+    echo -12 > /sys/kernel/debug/$FAILTYPE/$FAILFUNC/retval
     echo N > /sys/kernel/debug/$FAILTYPE/task-filter
     echo 100 > /sys/kernel/debug/$FAILTYPE/probability
     echo 0 > /sys/kernel/debug/$FAILTYPE/interval

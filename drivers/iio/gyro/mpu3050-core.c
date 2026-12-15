@@ -320,9 +320,7 @@ static int mpu3050_read_raw(struct iio_dev *indio_dev,
 		}
 	case IIO_CHAN_INFO_RAW:
 		/* Resume device */
-		ret = pm_runtime_resume_and_get(mpu3050->dev);
-		if (ret)
-			return ret;
+		pm_runtime_get_sync(mpu3050->dev);
 		mutex_lock(&mpu3050->lock);
 
 		ret = mpu3050_set_8khz_samplerate(mpu3050);
@@ -554,7 +552,7 @@ static irqreturn_t mpu3050_trigger_handler(int irq, void *p)
 				toread = bytes_per_datum;
 				offset = 1;
 				/* Put in some dummy value */
-				fifo_values[0] = cpu_to_be16(0xAAAA);
+				fifo_values[0] = 0xAAAA;
 			}
 
 			ret = regmap_bulk_read(mpu3050->map,
@@ -653,20 +651,14 @@ out_trigger_unlock:
 static int mpu3050_buffer_preenable(struct iio_dev *indio_dev)
 {
 	struct mpu3050 *mpu3050 = iio_priv(indio_dev);
-	int ret;
 
-	ret = pm_runtime_resume_and_get(mpu3050->dev);
-	if (ret)
-		return ret;
+	pm_runtime_get_sync(mpu3050->dev);
 
 	/* Unless we have OUR trigger active, run at full speed */
-	if (!mpu3050->hw_irq_trigger) {
-		ret = mpu3050_set_8khz_samplerate(mpu3050);
-		if (ret)
-			pm_runtime_put_autosuspend(mpu3050->dev);
-	}
+	if (!mpu3050->hw_irq_trigger)
+		return mpu3050_set_8khz_samplerate(mpu3050);
 
-	return ret;
+	return 0;
 }
 
 static int mpu3050_buffer_postdisable(struct iio_dev *indio_dev)
@@ -681,6 +673,8 @@ static int mpu3050_buffer_postdisable(struct iio_dev *indio_dev)
 
 static const struct iio_buffer_setup_ops mpu3050_buffer_setup_ops = {
 	.preenable = mpu3050_buffer_preenable,
+	.postenable = iio_triggered_buffer_postenable,
+	.predisable = iio_triggered_buffer_predisable,
 	.postdisable = mpu3050_buffer_postdisable,
 };
 
@@ -1137,16 +1131,11 @@ static int mpu3050_trigger_probe(struct iio_dev *indio_dev, int irq)
 
 	ret = iio_trigger_register(mpu3050->trig);
 	if (ret)
-		goto err_iio_trigger;
+		return ret;
 
 	indio_dev->trig = iio_trigger_get(mpu3050->trig);
 
 	return 0;
-
-err_iio_trigger:
-	free_irq(mpu3050->irq, mpu3050->trig);
-
-	return ret;
 }
 
 int mpu3050_common_probe(struct device *dev,
@@ -1183,8 +1172,10 @@ int mpu3050_common_probe(struct device *dev,
 	mpu3050->regs[1].supply = mpu3050_reg_vlogic;
 	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(mpu3050->regs),
 				      mpu3050->regs);
-	if (ret)
-		return dev_err_probe(dev, ret, "Cannot get regulators\n");
+	if (ret) {
+		dev_err(dev, "Cannot get regulators\n");
+		return ret;
+	}
 
 	ret = mpu3050_power_up(mpu3050);
 	if (ret)
@@ -1219,6 +1210,7 @@ int mpu3050_common_probe(struct device *dev,
 	if (ret)
 		goto err_power_down;
 
+	indio_dev->dev.parent = dev;
 	indio_dev->channels = mpu3050_channels;
 	indio_dev->num_channels = ARRAY_SIZE(mpu3050_channels);
 	indio_dev->info = &mpu3050_info;
@@ -1232,6 +1224,12 @@ int mpu3050_common_probe(struct device *dev,
 	if (ret) {
 		dev_err(dev, "triggered buffer setup failed\n");
 		goto err_power_down;
+	}
+
+	ret = iio_device_register(indio_dev);
+	if (ret) {
+		dev_err(dev, "device register failed\n");
+		goto err_cleanup_buffer;
 	}
 
 	dev_set_drvdata(dev, indio_dev);
@@ -1256,20 +1254,9 @@ int mpu3050_common_probe(struct device *dev,
 	pm_runtime_use_autosuspend(dev);
 	pm_runtime_put(dev);
 
-	ret = iio_device_register(indio_dev);
-	if (ret) {
-		dev_err(dev, "device register failed\n");
-		goto err_iio_device_register;
-	}
-
 	return 0;
 
-err_iio_device_register:
-	pm_runtime_get_sync(dev);
-	pm_runtime_put_noidle(dev);
-	pm_runtime_disable(dev);
-	if (irq)
-		free_irq(mpu3050->irq, mpu3050->trig);
+err_cleanup_buffer:
 	iio_triggered_buffer_cleanup(indio_dev);
 err_power_down:
 	mpu3050_power_down(mpu3050);
@@ -1283,13 +1270,13 @@ int mpu3050_common_remove(struct device *dev)
 	struct iio_dev *indio_dev = dev_get_drvdata(dev);
 	struct mpu3050 *mpu3050 = iio_priv(indio_dev);
 
-	iio_device_unregister(indio_dev);
 	pm_runtime_get_sync(dev);
 	pm_runtime_put_noidle(dev);
 	pm_runtime_disable(dev);
-	if (mpu3050->irq)
-		free_irq(mpu3050->irq, mpu3050->trig);
 	iio_triggered_buffer_cleanup(indio_dev);
+	if (mpu3050->irq)
+		free_irq(mpu3050->irq, mpu3050);
+	iio_device_unregister(indio_dev);
 	mpu3050_power_down(mpu3050);
 
 	return 0;

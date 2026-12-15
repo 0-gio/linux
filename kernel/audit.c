@@ -59,9 +59,6 @@
 #include <linux/freezer.h>
 #include <linux/pid_namespace.h>
 #include <net/netns/generic.h>
-#include <net/ip.h>
-#include <net/ipv6.h>
-#include <linux/overflow.h>
 
 #include "audit.h"
 
@@ -105,13 +102,12 @@ struct audit_net {
  * This struct is RCU protected; you must either hold the RCU lock for reading
  * or the associated spinlock for writing.
  */
-struct auditd_connection {
+static struct auditd_connection {
 	struct pid *pid;
 	u32 portid;
 	struct net *net;
 	struct rcu_head rcu;
-};
-static struct auditd_connection __rcu *auditd_conn;
+} *auditd_conn = NULL;
 static DEFINE_SPINLOCK(auditd_conn_lock);
 
 /* If audit_rate_limit is non-zero, limit the rate of sending audit records
@@ -126,9 +122,9 @@ static u32	audit_backlog_limit = 64;
 static u32	audit_backlog_wait_time = AUDIT_BACKLOG_WAIT_TIME;
 
 /* The identity of the user shutting down the audit system. */
-static kuid_t		audit_sig_uid = INVALID_UID;
-static pid_t		audit_sig_pid = -1;
-static u32		audit_sig_sid;
+kuid_t		audit_sig_uid = INVALID_UID;
+pid_t		audit_sig_pid = -1;
+u32		audit_sig_sid = 0;
 
 /* Records can be lost in several ways:
    0) [suppressed in audit_alloc]
@@ -138,11 +134,6 @@ static u32		audit_sig_sid;
    4) suppressed due to audit_backlog_limit
 */
 static atomic_t	audit_lost = ATOMIC_INIT(0);
-
-/* Monotonically increasing sum of time the kernel has spent
- * waiting while the backlog limit is exceeded.
- */
-static atomic_t audit_backlog_wait_time_actual = ATOMIC_INIT(0);
 
 /* Hash for inode-based rules */
 struct list_head audit_inode_hash[AUDIT_INODE_BUCKETS];
@@ -493,19 +484,15 @@ static void auditd_conn_free(struct rcu_head *rcu)
  * @pid: auditd PID
  * @portid: auditd netlink portid
  * @net: auditd network namespace pointer
- * @skb: the netlink command from the audit daemon
- * @ack: netlink ack flag, cleared if ack'd here
  *
  * Description:
  * This function will obtain and drop network namespace references as
  * necessary.  Returns zero on success, negative values on failure.
  */
-static int auditd_set(struct pid *pid, u32 portid, struct net *net,
-		      struct sk_buff *skb, bool *ack)
+static int auditd_set(struct pid *pid, u32 portid, struct net *net)
 {
 	unsigned long flags;
 	struct auditd_connection *ac_old, *ac_new;
-	struct nlmsghdr *nlh;
 
 	if (!pid || !net)
 		return -EINVAL;
@@ -516,13 +503,6 @@ static int auditd_set(struct pid *pid, u32 portid, struct net *net,
 	ac_new->pid = get_pid(pid);
 	ac_new->portid = portid;
 	ac_new->net = get_net(net);
-
-	/* send the ack now to avoid a race with the queue backlog */
-	if (*ack) {
-		nlh = nlmsg_hdr(skb);
-		netlink_ack(skb, nlh, 0, NULL);
-		*ack = false;
-	}
 
 	spin_lock_irqsave(&auditd_conn_lock, flags);
 	ac_old = rcu_dereference_protected(auditd_conn,
@@ -872,7 +852,7 @@ static int kauditd_thread(void *dummy)
 		rc = kauditd_send_queue(sk, portid,
 					&audit_hold_queue, UNICAST_RETRIES,
 					NULL, kauditd_rehold_skb);
-		if (rc < 0) {
+		if (ac && rc < 0) {
 			sk = NULL;
 			auditd_reset(ac);
 			goto main_queue;
@@ -882,7 +862,7 @@ static int kauditd_thread(void *dummy)
 		rc = kauditd_send_queue(sk, portid,
 					&audit_retry_queue, UNICAST_RETRIES,
 					NULL, kauditd_hold_skb);
-		if (rc < 0) {
+		if (ac && rc < 0) {
 			sk = NULL;
 			auditd_reset(ac);
 			goto main_queue;
@@ -915,7 +895,7 @@ main_queue:
 		 *       do the multicast send and rotate records from the
 		 *       main queue to the retry/hold queues */
 		wait_event_freezable(kauditd_wait,
-				(skb_queue_len_lockless(&audit_queue) ? 1 : 0));
+				     (skb_queue_len(&audit_queue) ? 1 : 0));
 	}
 
 	return 0;
@@ -970,7 +950,8 @@ static void audit_free_reply(struct audit_reply *reply)
 	if (!reply)
 		return;
 
-	kfree_skb(reply->skb);
+	if (reply->skb)
+		kfree_skb(reply->skb);
 	if (reply->net)
 		put_net(reply->net);
 	kfree(reply);
@@ -1217,8 +1198,7 @@ static int audit_replace(struct pid *pid)
 	return auditd_send_unicast_skb(skb);
 }
 
-static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
-			     bool *ack)
+static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh)
 {
 	u32			seq;
 	void			*data;
@@ -1242,18 +1222,17 @@ static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
 	case AUDIT_GET: {
 		struct audit_status	s;
 		memset(&s, 0, sizeof(s));
-		s.enabled		   = audit_enabled;
-		s.failure		   = audit_failure;
+		s.enabled		= audit_enabled;
+		s.failure		= audit_failure;
 		/* NOTE: use pid_vnr() so the PID is relative to the current
 		 *       namespace */
-		s.pid			   = auditd_pid_vnr();
-		s.rate_limit		   = audit_rate_limit;
-		s.backlog_limit		   = audit_backlog_limit;
-		s.lost			   = atomic_read(&audit_lost);
-		s.backlog		   = skb_queue_len_lockless(&audit_queue);
-		s.feature_bitmap	   = AUDIT_FEATURE_BITMAP_ALL;
-		s.backlog_wait_time	   = audit_backlog_wait_time;
-		s.backlog_wait_time_actual = atomic_read(&audit_backlog_wait_time_actual);
+		s.pid			= auditd_pid_vnr();
+		s.rate_limit		= audit_rate_limit;
+		s.backlog_limit		= audit_backlog_limit;
+		s.lost			= atomic_read(&audit_lost);
+		s.backlog		= skb_queue_len(&audit_queue);
+		s.feature_bitmap	= AUDIT_FEATURE_BITMAP_ALL;
+		s.backlog_wait_time	= audit_backlog_wait_time;
 		audit_send_reply(skb, seq, AUDIT_GET, 0, 0, &s, sizeof(s));
 		break;
 	}
@@ -1311,8 +1290,7 @@ static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
 				/* register a new auditd connection */
 				err = auditd_set(req_pid,
 						 NETLINK_CB(skb).portid,
-						 sock_net(NETLINK_CB(skb).sk),
-						 skb, ack);
+						 sock_net(NETLINK_CB(skb).sk));
 				if (audit_enabled != AUDIT_OFF)
 					audit_log_config_change("audit_pid",
 								new_pid,
@@ -1357,12 +1335,6 @@ static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
 
 			audit_log_config_change("lost", 0, lost, 1);
 			return lost;
-		}
-		if (s.mask == AUDIT_STATUS_BACKLOG_WAIT_TIME_ACTUAL) {
-			u32 actual = atomic_xchg(&audit_backlog_wait_time_actual, 0);
-
-			audit_log_config_change("backlog_wait_time_actual", 0, actual, 1);
-			return actual;
 		}
 		break;
 	}
@@ -1433,8 +1405,6 @@ static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
 		err = audit_list_rules_send(skb, seq);
 		break;
 	case AUDIT_TRIM:
-		if (audit_enabled == AUDIT_LOCKED)
-			return -EPERM;
 		audit_trim_trees();
 		audit_log_common_recv_msg(audit_context(), &ab,
 					  AUDIT_CONFIG_CHANGE);
@@ -1447,8 +1417,6 @@ static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
 		size_t msglen = data_len;
 		char *old, *new;
 
-		if (audit_enabled == AUDIT_LOCKED)
-			return -EPERM;
 		err = -EINVAL;
 		if (msglen < 2 * sizeof(u32))
 			break;
@@ -1561,10 +1529,9 @@ static int audit_receive_msg(struct sk_buff *skb, struct nlmsghdr *nlh,
  * Parse the provided skb and deal with any messages that may be present,
  * malformed skbs are discarded.
  */
-static void audit_receive(struct sk_buff *skb)
+static void audit_receive(struct sk_buff  *skb)
 {
 	struct nlmsghdr *nlh;
-	bool ack;
 	/*
 	 * len MUST be signed for nlmsg_next to be able to dec it below 0
 	 * if the nlmsg_len was not aligned
@@ -1577,12 +1544,9 @@ static void audit_receive(struct sk_buff *skb)
 
 	audit_ctl_lock();
 	while (nlmsg_ok(nlh, len)) {
-		ack = nlh->nlmsg_flags & NLM_F_ACK;
-		err = audit_receive_msg(skb, nlh, &ack);
-
-		/* send an ack if the user asked for one and audit_receive_msg
-		 * didn't already do it, or if there was an error. */
-		if (ack || err)
+		err = audit_receive_msg(skb, nlh);
+		/* if err or if this message says it wants a response */
+		if (err || (nlh->nlmsg_flags & NLM_F_ACK))
 			netlink_ack(skb, nlh, err, NULL);
 
 		nlh = nlmsg_next(nlh, &len);
@@ -1591,7 +1555,7 @@ static void audit_receive(struct sk_buff *skb)
 
 	/* can't block with the ctrl lock, so penalize the sender now */
 	if (audit_backlog_limit &&
-	    (skb_queue_len_lockless(&audit_queue) > audit_backlog_limit)) {
+	    (skb_queue_len(&audit_queue) > audit_backlog_limit)) {
 		DECLARE_WAITQUEUE(wait, current);
 
 		/* wake kauditd to try and flush the queue */
@@ -1604,60 +1568,20 @@ static void audit_receive(struct sk_buff *skb)
 	}
 }
 
-/* Log information about who is connecting to the audit multicast socket */
-static void audit_log_multicast(int group, const char *op, int err)
-{
-	const struct cred *cred;
-	struct tty_struct *tty;
-	char comm[sizeof(current->comm)];
-	struct audit_buffer *ab;
-
-	if (!audit_enabled)
-		return;
-
-	ab = audit_log_start(audit_context(), GFP_KERNEL, AUDIT_EVENT_LISTENER);
-	if (!ab)
-		return;
-
-	cred = current_cred();
-	tty = audit_get_tty();
-	audit_log_format(ab, "pid=%u uid=%u auid=%u tty=%s ses=%u",
-			 task_pid_nr(current),
-			 from_kuid(&init_user_ns, cred->uid),
-			 from_kuid(&init_user_ns, audit_get_loginuid(current)),
-			 tty ? tty_name(tty) : "(none)",
-			 audit_get_sessionid(current));
-	audit_put_tty(tty);
-	audit_log_task_context(ab); /* subj= */
-	audit_log_format(ab, " comm=");
-	audit_log_untrustedstring(ab, get_task_comm(comm, current));
-	audit_log_d_path_exe(ab, current->mm); /* exe= */
-	audit_log_format(ab, " nl-mcgrp=%d op=%s res=%d", group, op, !err);
-	audit_log_end(ab);
-}
-
 /* Run custom bind function on netlink socket group connect or bind requests. */
-static int audit_multicast_bind(struct net *net, int group)
+static int audit_bind(struct net *net, int group)
 {
-	int err = 0;
-
 	if (!capable(CAP_AUDIT_READ))
-		err = -EPERM;
-	audit_log_multicast(group, "connect", err);
-	return err;
-}
+		return -EPERM;
 
-static void audit_multicast_unbind(struct net *net, int group)
-{
-	audit_log_multicast(group, "disconnect", 0);
+	return 0;
 }
 
 static int __net_init audit_net_init(struct net *net)
 {
 	struct netlink_kernel_cfg cfg = {
 		.input	= audit_receive,
-		.bind	= audit_multicast_bind,
-		.unbind	= audit_multicast_unbind,
+		.bind	= audit_bind,
 		.flags	= NL_CFG_F_NONROOT_RECV,
 		.groups	= AUDIT_NLGRP_MAX,
 	};
@@ -1872,7 +1796,7 @@ struct audit_buffer *audit_log_start(struct audit_context *ctx, gfp_t gfp_mask,
 {
 	struct audit_buffer *ab;
 	struct timespec64 t;
-	unsigned int serial;
+	unsigned int uninitialized_var(serial);
 
 	if (audit_initialized != AUDIT_INITIALIZED)
 		return NULL;
@@ -1893,27 +1817,24 @@ struct audit_buffer *audit_log_start(struct audit_context *ctx, gfp_t gfp_mask,
 		long stime = audit_backlog_wait_time;
 
 		while (audit_backlog_limit &&
-			(skb_queue_len_lockless(&audit_queue) > audit_backlog_limit)) {
+		       (skb_queue_len(&audit_queue) > audit_backlog_limit)) {
 			/* wake kauditd to try and flush the queue */
 			wake_up_interruptible(&kauditd_wait);
 
 			/* sleep if we are allowed and we haven't exhausted our
 			 * backlog wait limit */
 			if (gfpflags_allow_blocking(gfp_mask) && (stime > 0)) {
-				long rtime = stime;
-
 				DECLARE_WAITQUEUE(wait, current);
 
 				add_wait_queue_exclusive(&audit_backlog_wait,
 							 &wait);
 				set_current_state(TASK_UNINTERRUPTIBLE);
-				stime = schedule_timeout(rtime);
-				atomic_add(rtime - stime, &audit_backlog_wait_time_actual);
+				stime = schedule_timeout(stime);
 				remove_wait_queue(&audit_backlog_wait, &wait);
 			} else {
 				if (audit_rate_check() && printk_ratelimit())
 					pr_warn("audit_backlog=%d > audit_backlog_limit=%d\n",
-						skb_queue_len_lockless(&audit_queue),
+						skb_queue_len(&audit_queue),
 						audit_backlog_limit);
 				audit_log_lost("backlog limit exceeded");
 				return NULL;
@@ -2035,8 +1956,7 @@ void audit_log_format(struct audit_buffer *ab, const char *fmt, ...)
 void audit_log_n_hex(struct audit_buffer *ab, const unsigned char *buf,
 		size_t len)
 {
-	int avail;
-	size_t i, new_len;
+	int i, avail, new_len;
 	unsigned char *ptr;
 	struct sk_buff *skb;
 
@@ -2046,12 +1966,7 @@ void audit_log_n_hex(struct audit_buffer *ab, const unsigned char *buf,
 	BUG_ON(!ab->skb);
 	skb = ab->skb;
 	avail = skb_tailroom(skb);
-
-	if (check_shl_overflow(len, 1, &new_len)) {
-		audit_log_format(ab, "?");
-		return;
-	}
-
+	new_len = len<<1;
 	if (new_len >= avail) {
 		/* Round the buffer request up to the next multiple */
 		new_len = AUDIT_BUFSIZ*(((new_len-avail)/AUDIT_BUFSIZ) + 1);
@@ -2162,13 +2077,13 @@ void audit_log_d_path(struct audit_buffer *ab, const char *prefix,
 	/* We will allow 11 spaces for ' (deleted)' to be appended */
 	pathname = kmalloc(PATH_MAX+11, ab->gfp_mask);
 	if (!pathname) {
-		audit_log_format(ab, "\"<no_memory>\"");
+		audit_log_string(ab, "<no_memory>");
 		return;
 	}
 	p = d_path(path, pathname, PATH_MAX+11);
 	if (IS_ERR(p)) { /* Should never happen since we send PATH_MAX */
 		/* FIXME: can we save some information here? */
-		audit_log_format(ab, "\"<too_long>\"");
+		audit_log_string(ab, "<too_long>");
 	} else
 		audit_log_untrustedstring(ab, p);
 	kfree(pathname);
@@ -2292,19 +2207,18 @@ void audit_log_task_info(struct audit_buffer *ab)
 EXPORT_SYMBOL(audit_log_task_info);
 
 /**
- * audit_log_path_denied - report a path restriction denial
- * @type: audit message type (AUDIT_ANOM_LINK, AUDIT_ANOM_CREAT, etc)
- * @operation: specific operation name
+ * audit_log_link_denied - report a link restriction denial
+ * @operation: specific link operation
  */
-void audit_log_path_denied(int type, const char *operation)
+void audit_log_link_denied(const char *operation)
 {
 	struct audit_buffer *ab;
 
 	if (!audit_enabled || audit_dummy_context())
 		return;
 
-	/* Generate log with subject, operation, outcome. */
-	ab = audit_log_start(audit_context(), GFP_KERNEL, type);
+	/* Generate AUDIT_ANOM_LINK with subject, operation, outcome. */
+	ab = audit_log_start(audit_context(), GFP_KERNEL, AUDIT_ANOM_LINK);
 	if (!ab)
 		return;
 	audit_log_format(ab, "op=%s", operation);
@@ -2312,68 +2226,6 @@ void audit_log_path_denied(int type, const char *operation)
 	audit_log_format(ab, " res=0");
 	audit_log_end(ab);
 }
-
-int audit_log_nf_skb(struct audit_buffer *ab,
-		     const struct sk_buff *skb, u8 nfproto)
-{
-	/* find the IP protocol in the case of NFPROTO_BRIDGE */
-	if (nfproto == NFPROTO_BRIDGE) {
-		switch (eth_hdr(skb)->h_proto) {
-		case htons(ETH_P_IP):
-			nfproto = NFPROTO_IPV4;
-			break;
-		case htons(ETH_P_IPV6):
-			nfproto = NFPROTO_IPV6;
-			break;
-		default:
-			goto unknown_proto;
-		}
-	}
-
-	switch (nfproto) {
-	case NFPROTO_IPV4: {
-		struct iphdr iph;
-		const struct iphdr *ih;
-
-		ih = skb_header_pointer(skb, skb_network_offset(skb),
-					sizeof(iph), &iph);
-		if (!ih)
-			return -ENOMEM;
-
-		audit_log_format(ab, " saddr=%pI4 daddr=%pI4 proto=%hhu",
-				 &ih->saddr, &ih->daddr, ih->protocol);
-		break;
-	}
-	case NFPROTO_IPV6: {
-		struct ipv6hdr iph;
-		const struct ipv6hdr *ih;
-		u8 nexthdr;
-		__be16 frag_off;
-
-		ih = skb_header_pointer(skb, skb_network_offset(skb),
-					sizeof(iph), &iph);
-		if (!ih)
-			return -ENOMEM;
-
-		nexthdr = ih->nexthdr;
-		ipv6_skip_exthdr(skb, skb_network_offset(skb) + sizeof(iph),
-				 &nexthdr, &frag_off);
-
-		audit_log_format(ab, " saddr=%pI6c daddr=%pI6c proto=%hhu",
-				 &ih->saddr, &ih->daddr, nexthdr);
-		break;
-	}
-	default:
-		goto unknown_proto;
-	}
-
-	return 0;
-
-unknown_proto:
-	audit_log_format(ab, " saddr=? daddr=? proto=?");
-	return -EPFNOSUPPORT;
-}
-EXPORT_SYMBOL(audit_log_nf_skb);
 
 /* global counter which is incremented every time something logs in */
 static atomic_t session_id = ATOMIC_INIT(0);

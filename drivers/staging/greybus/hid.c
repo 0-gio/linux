@@ -201,7 +201,7 @@ static void gb_hid_init_report(struct gb_hid *ghid, struct hid_report *report)
 	 * we just need to setup the input fields, so using
 	 * hid_report_raw_event is safe.
 	 */
-	hid_report_raw_event(ghid->hid, report->type, ghid->inbuf, ghid->bufsize, size, 1);
+	hid_report_raw_event(ghid->hid, report->type, ghid->inbuf, size, 1);
 }
 
 static void gb_hid_init_reports(struct gb_hid *ghid)
@@ -290,8 +290,9 @@ static int gb_hid_parse(struct hid_device *hid)
 	}
 
 	rdesc = kzalloc(rsize, GFP_KERNEL);
-	if (!rdesc)
+	if (!rdesc) {
 		return -ENOMEM;
+	}
 
 	ret = gb_hid_get_report_desc(ghid, rdesc);
 	if (ret) {

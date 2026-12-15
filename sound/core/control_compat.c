@@ -22,22 +22,24 @@ struct snd_ctl_elem_list32 {
 static int snd_ctl_elem_list_compat(struct snd_card *card,
 				    struct snd_ctl_elem_list32 __user *data32)
 {
-	struct snd_ctl_elem_list data = {};
+	struct snd_ctl_elem_list __user *data;
 	compat_caddr_t ptr;
 	int err;
 
+	data = compat_alloc_user_space(sizeof(*data));
+
 	/* offset, space, used, count */
-	if (copy_from_user(&data, data32, 4 * sizeof(u32)))
+	if (copy_in_user(data, data32, 4 * sizeof(u32)))
 		return -EFAULT;
 	/* pids */
-	if (get_user(ptr, &data32->pids))
+	if (get_user(ptr, &data32->pids) ||
+	    put_user(compat_ptr(ptr), &data->pids))
 		return -EFAULT;
-	data.pids = compat_ptr(ptr);
-	err = snd_ctl_elem_list(card, &data);
+	err = snd_ctl_elem_list(card, data);
 	if (err < 0)
 		return err;
 	/* copy the result */
-	if (copy_to_user(data32, &data, 4 * sizeof(u32)))
+	if (copy_in_user(data32, data, 4 * sizeof(u32)))
 		return -EFAULT;
 	return 0;
 }
@@ -221,7 +223,7 @@ static int copy_ctl_value_from_user(struct snd_card *card,
 {
 	struct snd_ctl_elem_value32 __user *data32 = userdata;
 	int i, type, size;
-	int count;
+	int uninitialized_var(count);
 	unsigned int indirect;
 
 	if (copy_from_user(&data->id, &data32->id, sizeof(data->id)))
@@ -304,9 +306,7 @@ static int ctl_elem_read_user(struct snd_card *card,
 	err = snd_power_wait(card, SNDRV_CTL_POWER_D0);
 	if (err < 0)
 		goto error;
-	down_read(&card->controls_rwsem);
 	err = snd_ctl_elem_read(card, data);
-	up_read(&card->controls_rwsem);
 	if (err < 0)
 		goto error;
 	err = copy_ctl_value_to_user(userdata, valuep, data, type, count);
@@ -334,9 +334,7 @@ static int ctl_elem_write_user(struct snd_ctl_file *file,
 	err = snd_power_wait(card, SNDRV_CTL_POWER_D0);
 	if (err < 0)
 		goto error;
-	down_write(&card->controls_rwsem);
 	err = snd_ctl_elem_write(card, file, data);
-	up_write(&card->controls_rwsem);
 	if (err < 0)
 		goto error;
 	err = copy_ctl_value_to_user(userdata, valuep, data, type, count);

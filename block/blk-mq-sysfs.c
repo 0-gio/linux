@@ -72,8 +72,10 @@ static ssize_t blk_mq_sysfs_show(struct kobject *kobj, struct attribute *attr,
 	if (!entry->show)
 		return -EIO;
 
+	res = -ENOENT;
 	mutex_lock(&q->sysfs_lock);
-	res = entry->show(ctx, page);
+	if (!blk_queue_dying(q))
+		res = entry->show(ctx, page);
 	mutex_unlock(&q->sysfs_lock);
 	return res;
 }
@@ -93,8 +95,10 @@ static ssize_t blk_mq_sysfs_store(struct kobject *kobj, struct attribute *attr,
 	if (!entry->store)
 		return -EIO;
 
+	res = -ENOENT;
 	mutex_lock(&q->sysfs_lock);
-	res = entry->store(ctx, page, length);
+	if (!blk_queue_dying(q))
+		res = entry->store(ctx, page, length);
 	mutex_unlock(&q->sysfs_lock);
 	return res;
 }
@@ -114,8 +118,10 @@ static ssize_t blk_mq_hw_sysfs_show(struct kobject *kobj,
 	if (!entry->show)
 		return -EIO;
 
+	res = -ENOENT;
 	mutex_lock(&q->sysfs_lock);
-	res = entry->show(hctx, page);
+	if (!blk_queue_dying(q))
+		res = entry->show(hctx, page);
 	mutex_unlock(&q->sysfs_lock);
 	return res;
 }
@@ -136,8 +142,10 @@ static ssize_t blk_mq_hw_sysfs_store(struct kobject *kobj,
 	if (!entry->store)
 		return -EIO;
 
+	res = -ENOENT;
 	mutex_lock(&q->sysfs_lock);
-	res = entry->store(hctx, page, length);
+	if (!blk_queue_dying(q))
+		res = entry->store(hctx, page, length);
 	mutex_unlock(&q->sysfs_lock);
 	return res;
 }
@@ -233,18 +241,16 @@ static void blk_mq_unregister_hctx(struct blk_mq_hw_ctx *hctx)
 		return;
 
 	hctx_for_each_ctx(hctx, ctx, i)
-		if (ctx->kobj.state_in_sysfs)
-			kobject_del(&ctx->kobj);
+		kobject_del(&ctx->kobj);
 
-	if (hctx->kobj.state_in_sysfs)
-		kobject_del(&hctx->kobj);
+	kobject_del(&hctx->kobj);
 }
 
 static int blk_mq_register_hctx(struct blk_mq_hw_ctx *hctx)
 {
 	struct request_queue *q = hctx->queue;
 	struct blk_mq_ctx *ctx;
-	int i, j, ret;
+	int i, ret;
 
 	if (!hctx->nr_ctx)
 		return 0;
@@ -256,16 +262,9 @@ static int blk_mq_register_hctx(struct blk_mq_hw_ctx *hctx)
 	hctx_for_each_ctx(hctx, ctx, i) {
 		ret = kobject_add(&ctx->kobj, &hctx->kobj, "cpu%u", ctx->cpu);
 		if (ret)
-			goto out;
+			break;
 	}
 
-	return 0;
-out:
-	hctx_for_each_ctx(hctx, ctx, j) {
-		if (j < i)
-			kobject_del(&ctx->kobj);
-	}
-	kobject_del(&hctx->kobj);
 	return ret;
 }
 

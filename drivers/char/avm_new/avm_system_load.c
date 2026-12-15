@@ -142,7 +142,7 @@ static unsigned int max_softirq(struct system_load_info_cpu *cpu_prev,
 		sum += count;
 	}
 
-	*percent = div_u64(100 * max_count, sum ?: 1);
+	*percent = div_u64(100 * max_count, sum);
 	return max;
 }
 

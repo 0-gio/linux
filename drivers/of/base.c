@@ -86,45 +86,33 @@ static bool __of_node_is_type(const struct device_node *np, const char *type)
 	return np && match && type && !strcmp(match, type);
 }
 
-int of_bus_n_addr_cells(struct device_node *np)
+int of_n_addr_cells(struct device_node *np)
 {
 	u32 cells;
 
-	for (; np; np = np->parent)
+	do {
+		if (np->parent)
+			np = np->parent;
 		if (!of_property_read_u32(np, "#address-cells", &cells))
 			return cells;
-
+	} while (np->parent);
 	/* No #address-cells property for the root node */
 	return OF_ROOT_NODE_ADDR_CELLS_DEFAULT;
 }
-
-int of_n_addr_cells(struct device_node *np)
-{
-	if (np->parent)
-		np = np->parent;
-
-	return of_bus_n_addr_cells(np);
-}
 EXPORT_SYMBOL(of_n_addr_cells);
-
-int of_bus_n_size_cells(struct device_node *np)
-{
-	u32 cells;
-
-	for (; np; np = np->parent)
-		if (!of_property_read_u32(np, "#size-cells", &cells))
-			return cells;
-
-	/* No #size-cells property for the root node */
-	return OF_ROOT_NODE_SIZE_CELLS_DEFAULT;
-}
 
 int of_n_size_cells(struct device_node *np)
 {
-	if (np->parent)
-		np = np->parent;
+	u32 cells;
 
-	return of_bus_n_size_cells(np);
+	do {
+		if (np->parent)
+			np = np->parent;
+		if (!of_property_read_u32(np, "#size-cells", &cells))
+			return cells;
+	} while (np->parent);
+	/* No #size-cells property for the root node */
+	return OF_ROOT_NODE_SIZE_CELLS_DEFAULT;
 }
 EXPORT_SYMBOL(of_n_size_cells);
 
@@ -135,38 +123,115 @@ int __weak of_node_to_nid(struct device_node *np)
 }
 #endif
 
-#define OF_PHANDLE_CACHE_BITS	7
-#define OF_PHANDLE_CACHE_SZ	BIT(OF_PHANDLE_CACHE_BITS)
+/*
+ * Assumptions behind phandle_cache implementation:
+ *   - phandle property values are in a contiguous range of 1..n
+ *
+ * If the assumptions do not hold, then
+ *   - the phandle lookup overhead reduction provided by the cache
+ *     will likely be less
+ */
 
-static struct device_node *phandle_cache[OF_PHANDLE_CACHE_SZ];
-
-static u32 of_phandle_cache_hash(phandle handle)
-{
-	return hash_32(handle, OF_PHANDLE_CACHE_BITS);
-}
+static struct device_node **phandle_cache;
+static u32 phandle_cache_mask;
 
 /*
  * Caller must hold devtree_lock.
  */
-void __of_phandle_cache_inv_entry(phandle handle)
+static void __of_free_phandle_cache(void)
 {
-	u32 handle_hash;
+	u32 cache_entries = phandle_cache_mask + 1;
+	u32 k;
+
+	if (!phandle_cache)
+		return;
+
+	for (k = 0; k < cache_entries; k++)
+		of_node_put(phandle_cache[k]);
+
+	kfree(phandle_cache);
+	phandle_cache = NULL;
+}
+
+int of_free_phandle_cache(void)
+{
+	unsigned long flags;
+
+	raw_spin_lock_irqsave(&devtree_lock, flags);
+
+	__of_free_phandle_cache();
+
+	raw_spin_unlock_irqrestore(&devtree_lock, flags);
+
+	return 0;
+}
+#if !defined(CONFIG_MODULES)
+late_initcall_sync(of_free_phandle_cache);
+#endif
+
+/*
+ * Caller must hold devtree_lock.
+ */
+void __of_free_phandle_cache_entry(phandle handle)
+{
+	phandle masked_handle;
 	struct device_node *np;
 
 	if (!handle)
 		return;
 
-	handle_hash = of_phandle_cache_hash(handle);
+	masked_handle = handle & phandle_cache_mask;
 
-	np = phandle_cache[handle_hash];
-	if (np && handle == np->phandle)
-		phandle_cache[handle_hash] = NULL;
+	if (phandle_cache) {
+		np = phandle_cache[masked_handle];
+		if (np && handle == np->phandle) {
+			of_node_put(np);
+			phandle_cache[masked_handle] = NULL;
+		}
+	}
+}
+
+void of_populate_phandle_cache(void)
+{
+	unsigned long flags;
+	u32 cache_entries;
+	struct device_node *np;
+	u32 phandles = 0;
+
+	raw_spin_lock_irqsave(&devtree_lock, flags);
+
+	__of_free_phandle_cache();
+
+	for_each_of_allnodes(np)
+		if (np->phandle && np->phandle != OF_PHANDLE_ILLEGAL)
+			phandles++;
+
+	if (!phandles)
+		goto out;
+
+	cache_entries = roundup_pow_of_two(phandles);
+	phandle_cache_mask = cache_entries - 1;
+
+	phandle_cache = kcalloc(cache_entries, sizeof(*phandle_cache),
+				GFP_ATOMIC);
+	if (!phandle_cache)
+		goto out;
+
+	for_each_of_allnodes(np)
+		if (np->phandle && np->phandle != OF_PHANDLE_ILLEGAL) {
+			of_node_get(np);
+			phandle_cache[np->phandle & phandle_cache_mask] = np;
+		}
+
+out:
+	raw_spin_unlock_irqrestore(&devtree_lock, flags);
 }
 
 void __init of_core_init(void)
 {
 	struct device_node *np;
 
+	of_populate_phandle_cache();
 
 	/* Create the kset, and register existing nodes */
 	mutex_lock(&of_mutex);
@@ -176,11 +241,8 @@ void __init of_core_init(void)
 		pr_err("failed to register existing nodes\n");
 		return;
 	}
-	for_each_of_allnodes(np) {
+	for_each_of_allnodes(np)
 		__of_attach_node_sysfs(np);
-		if (np->phandle && !phandle_cache[of_phandle_cache_hash(np->phandle)])
-			phandle_cache[of_phandle_cache_hash(np->phandle)] = np;
-	}
 	mutex_unlock(&of_mutex);
 
 	/* Symlink in /proc as required by userspace ABI */
@@ -244,7 +306,7 @@ struct device_node *__of_find_all_nodes(struct device_node *prev)
  * @prev:	Previous node or NULL to start iteration
  *		of_node_put() will be called on it
  *
- * Return: A node pointer with refcount incremented, use
+ * Returns a node pointer with refcount incremented, use
  * of_node_put() on it when done.
  */
 struct device_node *of_find_all_nodes(struct device_node *prev)
@@ -305,7 +367,7 @@ bool __weak arch_match_cpu_phys_id(int cpu, u64 phys_id)
 	return (u32)phys_id == cpu;
 }
 
-/*
+/**
  * Checks if the given "prop_name" property holds the physical id of the
  * core/thread corresponding to the logical cpu 'cpu'. If 'thread' is not
  * NULL, local thread number within the core is returned in it.
@@ -374,7 +436,7 @@ bool __weak arch_find_n_match_cpu_physical_id(struct device_node *cpun,
  * before booting secondary cores. This function uses arch_match_cpu_phys_id
  * which can be overridden by architecture specific implementation.
  *
- * Return: A node pointer for the logical cpu with refcount incremented, use
+ * Returns a node pointer for the logical cpu with refcount incremented, use
  * of_node_put() on it when done. Returns NULL if not found.
  */
 struct device_node *of_get_cpu_node(int cpu, unsigned int *thread)
@@ -394,8 +456,8 @@ EXPORT_SYMBOL(of_get_cpu_node);
  *
  * @cpu_node: Pointer to the device_node for CPU.
  *
- * Return: The logical CPU number of the given CPU device_node or -ENODEV if the
- * CPU is not found.
+ * Returns the logical CPU number of the given CPU device_node.
+ * Returns -ENODEV if the CPU is not found.
  */
 int of_cpu_node_to_id(struct device_node *cpu_node)
 {
@@ -414,42 +476,6 @@ int of_cpu_node_to_id(struct device_node *cpu_node)
 	return -ENODEV;
 }
 EXPORT_SYMBOL(of_cpu_node_to_id);
-
-/**
- * of_get_cpu_state_node - Get CPU's idle state node at the given index
- *
- * @cpu_node: The device node for the CPU
- * @index: The index in the list of the idle states
- *
- * Two generic methods can be used to describe a CPU's idle states, either via
- * a flattened description through the "cpu-idle-states" binding or via the
- * hierarchical layout, using the "power-domains" and the "domain-idle-states"
- * bindings. This function check for both and returns the idle state node for
- * the requested index.
- *
- * Return: An idle state node if found at @index. The refcount is incremented
- * for it, so call of_node_put() on it when done. Returns NULL if not found.
- */
-struct device_node *of_get_cpu_state_node(struct device_node *cpu_node,
-					  int index)
-{
-	struct of_phandle_args args;
-	int err;
-
-	err = of_parse_phandle_with_args(cpu_node, "power-domains",
-					"#power-domain-cells", 0, &args);
-	if (!err) {
-		struct device_node *state_node =
-			of_parse_phandle(args.np, "domain-idle-states", index);
-
-		of_node_put(args.np);
-		if (state_node)
-			return state_node;
-	}
-
-	return of_parse_phandle(cpu_node, "cpu-idle-states", index);
-}
-EXPORT_SYMBOL(of_get_cpu_state_node);
 
 /**
  * __of_device_is_compatible() - Check if the node matches given constraints
@@ -561,7 +587,7 @@ int of_device_compatible_match(struct device_node *device,
  * of_machine_is_compatible - Test root of device tree for a given compatible value
  * @compat: compatible string to look for in root node's compatible property.
  *
- * Return: A positive integer if the root node has the given value in its
+ * Returns a positive integer if the root node has the given value in its
  * compatible property.
  */
 int of_machine_is_compatible(const char *compat)
@@ -583,7 +609,7 @@ EXPORT_SYMBOL(of_machine_is_compatible);
  *
  *  @device: Node to check for availability, with locks already held
  *
- *  Return: True if the status property is absent or set to "okay" or "ok",
+ *  Returns true if the status property is absent or set to "okay" or "ok",
  *  false otherwise
  */
 static bool __of_device_is_available(const struct device_node *device)
@@ -611,7 +637,7 @@ static bool __of_device_is_available(const struct device_node *device)
  *
  *  @device: Node to check for availability
  *
- *  Return: True if the status property is absent or set to "okay" or "ok",
+ *  Returns true if the status property is absent or set to "okay" or "ok",
  *  false otherwise
  */
 bool of_device_is_available(const struct device_node *device)
@@ -632,7 +658,7 @@ EXPORT_SYMBOL(of_device_is_available);
  *
  *  @device: Node to check for endianness
  *
- *  Return: True if the device has a "big-endian" property, or if the kernel
+ *  Returns true if the device has a "big-endian" property, or if the kernel
  *  was compiled for BE *and* the device has a "native-endian" property.
  *  Returns false otherwise.
  *
@@ -651,11 +677,11 @@ bool of_device_is_big_endian(const struct device_node *device)
 EXPORT_SYMBOL(of_device_is_big_endian);
 
 /**
- * of_get_parent - Get a node's parent if any
- * @node:	Node to get parent
+ *	of_get_parent - Get a node's parent if any
+ *	@node:	Node to get parent
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_get_parent(const struct device_node *node)
 {
@@ -673,15 +699,15 @@ struct device_node *of_get_parent(const struct device_node *node)
 EXPORT_SYMBOL(of_get_parent);
 
 /**
- * of_get_next_parent - Iterate to a node's parent
- * @node:	Node to get parent of
+ *	of_get_next_parent - Iterate to a node's parent
+ *	@node:	Node to get parent of
  *
- * This is like of_get_parent() except that it drops the
- * refcount on the passed node, making it suitable for iterating
- * through a node's parents.
+ *	This is like of_get_parent() except that it drops the
+ *	refcount on the passed node, making it suitable for iterating
+ *	through a node's parents.
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_get_next_parent(struct device_node *node)
 {
@@ -719,13 +745,13 @@ static struct device_node *__of_get_next_child(const struct device_node *node,
 	     child = __of_get_next_child(parent, child))
 
 /**
- * of_get_next_child - Iterate a node childs
- * @node:	parent node
- * @prev:	previous child of the parent node, or NULL to get first
+ *	of_get_next_child - Iterate a node childs
+ *	@node:	parent node
+ *	@prev:	previous child of the parent node, or NULL to get first
  *
- * Return: A node pointer with refcount incremented, use of_node_put() on
- * it when done. Returns NULL when prev is the last child. Decrements the
- * refcount of prev.
+ *	Returns a node pointer with refcount incremented, use of_node_put() on
+ *	it when done. Returns NULL when prev is the last child. Decrements the
+ *	refcount of prev.
  */
 struct device_node *of_get_next_child(const struct device_node *node,
 	struct device_node *prev)
@@ -741,12 +767,12 @@ struct device_node *of_get_next_child(const struct device_node *node,
 EXPORT_SYMBOL(of_get_next_child);
 
 /**
- * of_get_next_available_child - Find the next available child node
- * @node:	parent node
- * @prev:	previous child of the parent node, or NULL to get first
+ *	of_get_next_available_child - Find the next available child node
+ *	@node:	parent node
+ *	@prev:	previous child of the parent node, or NULL to get first
  *
- * This function is like of_get_next_child(), except that it
- * automatically skips any disabled nodes (i.e. status = "disabled").
+ *      This function is like of_get_next_child(), except that it
+ *      automatically skips any disabled nodes (i.e. status = "disabled").
  */
 struct device_node *of_get_next_available_child(const struct device_node *node,
 	struct device_node *prev)
@@ -772,12 +798,12 @@ struct device_node *of_get_next_available_child(const struct device_node *node,
 EXPORT_SYMBOL(of_get_next_available_child);
 
 /**
- * of_get_next_cpu_node - Iterate on cpu nodes
- * @prev:	previous child of the /cpus node, or NULL to get first
+ *	of_get_next_cpu_node - Iterate on cpu nodes
+ *	@prev:	previous child of the /cpus node, or NULL to get first
  *
- * Return: A cpu node pointer with refcount incremented, use of_node_put()
- * on it when done. Returns NULL when prev is the last child. Decrements
- * the refcount of prev.
+ *	Returns a cpu node pointer with refcount incremented, use of_node_put()
+ *	on it when done. Returns NULL when prev is the last child. Decrements
+ *	the refcount of prev.
  */
 struct device_node *of_get_next_cpu_node(struct device_node *prev)
 {
@@ -816,7 +842,7 @@ EXPORT_SYMBOL(of_get_next_cpu_node);
  * Lookup child node whose compatible property contains the given compatible
  * string.
  *
- * Return: a node pointer with refcount incremented, use of_node_put() on it
+ * Returns a node pointer with refcount incremented, use of_node_put() on it
  * when done; or NULL if not found.
  */
 struct device_node *of_get_compatible_child(const struct device_node *parent,
@@ -834,15 +860,15 @@ struct device_node *of_get_compatible_child(const struct device_node *parent,
 EXPORT_SYMBOL(of_get_compatible_child);
 
 /**
- * of_get_child_by_name - Find the child node by name for a given parent
- * @node:	parent node
- * @name:	child name to look for.
+ *	of_get_child_by_name - Find the child node by name for a given parent
+ *	@node:	parent node
+ *	@name:	child name to look for.
  *
- * This function looks for child node for given matching name
+ *      This function looks for child node for given matching name
  *
- * Return: A node pointer if found, with refcount incremented, use
- * of_node_put() on it when done.
- * Returns NULL if node is not found.
+ *	Returns a node pointer if found, with refcount incremented, use
+ *	of_node_put() on it when done.
+ *	Returns NULL if node is not found.
  */
 struct device_node *of_get_child_by_name(const struct device_node *node,
 				const char *name)
@@ -893,22 +919,22 @@ struct device_node *__of_find_node_by_full_path(struct device_node *node,
 }
 
 /**
- * of_find_node_opts_by_path - Find a node matching a full OF path
- * @path: Either the full path to match, or if the path does not
- *       start with '/', the name of a property of the /aliases
- *       node (an alias).  In the case of an alias, the node
- *       matching the alias' value will be returned.
- * @opts: Address of a pointer into which to store the start of
- *       an options string appended to the end of the path with
- *       a ':' separator.
+ *	of_find_node_opts_by_path - Find a node matching a full OF path
+ *	@path: Either the full path to match, or if the path does not
+ *	       start with '/', the name of a property of the /aliases
+ *	       node (an alias).  In the case of an alias, the node
+ *	       matching the alias' value will be returned.
+ *	@opts: Address of a pointer into which to store the start of
+ *	       an options string appended to the end of the path with
+ *	       a ':' separator.
  *
- * Valid paths:
- *  * /foo/bar	Full path
- *  * foo	Valid alias
- *  * foo/bar	Valid alias + relative path
+ *	Valid paths:
+ *		/foo/bar	Full path
+ *		foo		Valid alias
+ *		foo/bar		Valid alias + relative path
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_find_node_opts_by_path(const char *path, const char **opts)
 {
@@ -926,10 +952,10 @@ struct device_node *of_find_node_opts_by_path(const char *path, const char **opt
 	/* The path could begin with an alias */
 	if (*path != '/') {
 		int len;
-		const char *p = strchrnul(path, '/');
+		const char *p = separator;
 
-		if (separator && separator < p)
-			p = separator;
+		if (!p)
+			p = strchrnul(path, '/');
 		len = p - path;
 
 		/* of_aliases must not be NULL */
@@ -958,15 +984,15 @@ struct device_node *of_find_node_opts_by_path(const char *path, const char **opt
 EXPORT_SYMBOL(of_find_node_opts_by_path);
 
 /**
- * of_find_node_by_name - Find a node by its "name" property
- * @from:	The node to start searching from or NULL; the node
+ *	of_find_node_by_name - Find a node by its "name" property
+ *	@from:	The node to start searching from or NULL; the node
  *		you pass will not be searched, only the next one
  *		will. Typically, you pass what the previous call
  *		returned. of_node_put() will be called on @from.
- * @name:	The name string to match against
+ *	@name:	The name string to match against
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_find_node_by_name(struct device_node *from,
 	const char *name)
@@ -985,16 +1011,16 @@ struct device_node *of_find_node_by_name(struct device_node *from,
 EXPORT_SYMBOL(of_find_node_by_name);
 
 /**
- * of_find_node_by_type - Find a node by its "device_type" property
- * @from:	The node to start searching from, or NULL to start searching
+ *	of_find_node_by_type - Find a node by its "device_type" property
+ *	@from:	The node to start searching from, or NULL to start searching
  *		the entire device tree. The node you pass will not be
  *		searched, only the next one will; typically, you pass
  *		what the previous call returned. of_node_put() will be
  *		called on from for you.
- * @type:	The type string to match against
+ *	@type:	The type string to match against
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_find_node_by_type(struct device_node *from,
 	const char *type)
@@ -1013,18 +1039,18 @@ struct device_node *of_find_node_by_type(struct device_node *from,
 EXPORT_SYMBOL(of_find_node_by_type);
 
 /**
- * of_find_compatible_node - Find a node based on type and one of the
+ *	of_find_compatible_node - Find a node based on type and one of the
  *                                tokens in its "compatible" property
- * @from:	The node to start searching from or NULL, the node
- *		you pass will not be searched, only the next one
- *		will; typically, you pass what the previous call
- *		returned. of_node_put() will be called on it
- * @type:	The type string to match "device_type" or NULL to ignore
- * @compatible:	The string to match to one of the tokens in the device
- *		"compatible" list.
+ *	@from:		The node to start searching from or NULL, the node
+ *			you pass will not be searched, only the next one
+ *			will; typically, you pass what the previous call
+ *			returned. of_node_put() will be called on it
+ *	@type:		The type string to match "device_type" or NULL to ignore
+ *	@compatible:	The string to match to one of the tokens in the device
+ *			"compatible" list.
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_find_compatible_node(struct device_node *from,
 	const char *type, const char *compatible)
@@ -1044,16 +1070,16 @@ struct device_node *of_find_compatible_node(struct device_node *from,
 EXPORT_SYMBOL(of_find_compatible_node);
 
 /**
- * of_find_node_with_property - Find a node which has a property with
- *                              the given name.
- * @from:	The node to start searching from or NULL, the node
- *		you pass will not be searched, only the next one
- *		will; typically, you pass what the previous call
- *		returned. of_node_put() will be called on it
- * @prop_name:	The name of the property to look for.
+ *	of_find_node_with_property - Find a node which has a property with
+ *                                   the given name.
+ *	@from:		The node to start searching from or NULL, the node
+ *			you pass will not be searched, only the next one
+ *			will; typically, you pass what the previous call
+ *			returned. of_node_put() will be called on it
+ *	@prop_name:	The name of the property to look for.
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_find_node_with_property(struct device_node *from,
 	const char *prop_name)
@@ -1102,10 +1128,10 @@ const struct of_device_id *__of_match_node(const struct of_device_id *matches,
 
 /**
  * of_match_node - Tell if a device_node has a matching of_match structure
- * @matches:	array of of device match structures to search in
- * @node:	the of device structure to match against
+ *	@matches:	array of of device match structures to search in
+ *	@node:		the of device structure to match against
  *
- * Low level utility function used by device matching.
+ *	Low level utility function used by device matching.
  */
 const struct of_device_id *of_match_node(const struct of_device_id *matches,
 					 const struct device_node *node)
@@ -1121,17 +1147,17 @@ const struct of_device_id *of_match_node(const struct of_device_id *matches,
 EXPORT_SYMBOL(of_match_node);
 
 /**
- * of_find_matching_node_and_match - Find a node based on an of_device_id
- *				     match table.
- * @from:	The node to start searching from or NULL, the node
- *		you pass will not be searched, only the next one
- *		will; typically, you pass what the previous call
- *		returned. of_node_put() will be called on it
- * @matches:	array of of device match structures to search in
- * @match:	Updated to point at the matches entry which matched
+ *	of_find_matching_node_and_match - Find a node based on an of_device_id
+ *					  match table.
+ *	@from:		The node to start searching from or NULL, the node
+ *			you pass will not be searched, only the next one
+ *			will; typically, you pass what the previous call
+ *			returned. of_node_put() will be called on it
+ *	@matches:	array of of device match structures to search in
+ *	@match		Updated to point at the matches entry which matched
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.
  */
 struct device_node *of_find_matching_node_and_match(struct device_node *from,
 					const struct of_device_id *matches,
@@ -1170,7 +1196,7 @@ EXPORT_SYMBOL(of_find_matching_node_and_match);
  * It does this by stripping the manufacturer prefix (as delimited by a ',')
  * from the first entry in the compatible list property.
  *
- * Return: This routine returns 0 on success, <0 on failure.
+ * This routine returns 0 on success, <0 on failure.
  */
 int of_modalias_node(struct device_node *node, char *modalias, int len)
 {
@@ -1190,31 +1216,43 @@ EXPORT_SYMBOL_GPL(of_modalias_node);
  * of_find_node_by_phandle - Find a node given a phandle
  * @handle:	phandle of the node to find
  *
- * Return: A node pointer with refcount incremented, use
+ * Returns a node pointer with refcount incremented, use
  * of_node_put() on it when done.
  */
 struct device_node *of_find_node_by_phandle(phandle handle)
 {
 	struct device_node *np = NULL;
 	unsigned long flags;
-	u32 handle_hash;
+	phandle masked_handle;
 
 	if (!handle)
 		return NULL;
 
-	handle_hash = of_phandle_cache_hash(handle);
-
 	raw_spin_lock_irqsave(&devtree_lock, flags);
 
-	if (phandle_cache[handle_hash] &&
-	    handle == phandle_cache[handle_hash]->phandle)
-		np = phandle_cache[handle_hash];
+	masked_handle = handle & phandle_cache_mask;
+
+	if (phandle_cache) {
+		if (phandle_cache[masked_handle] &&
+		    handle == phandle_cache[masked_handle]->phandle)
+			np = phandle_cache[masked_handle];
+		if (np && of_node_check_flag(np, OF_DETACHED)) {
+			WARN_ON(1); /* did not uncache np on node removal */
+			of_node_put(np);
+			phandle_cache[masked_handle] = NULL;
+			np = NULL;
+		}
+	}
 
 	if (!np) {
 		for_each_of_allnodes(np)
 			if (np->phandle == handle &&
 			    !of_node_check_flag(np, OF_DETACHED)) {
-				phandle_cache[handle_hash] = np;
+				if (phandle_cache) {
+					/* will put when removed from cache */
+					of_node_get(np);
+					phandle_cache[masked_handle] = np;
+				}
 				break;
 			}
 	}
@@ -1431,7 +1469,7 @@ static int __of_parse_phandle_with_args(const struct device_node *np,
  * @index: For properties holding a table of phandles, this is the index into
  *         the table
  *
- * Return: The device_node pointer with refcount incremented.  Use
+ * Returns the device_node pointer with refcount incremented.  Use
  * of_node_put() on it when done.
  */
 struct device_node *of_parse_phandle(const struct device_node *np,
@@ -1465,21 +1503,21 @@ EXPORT_SYMBOL(of_parse_phandle);
  * Caller is responsible to call of_node_put() on the returned out_args->np
  * pointer.
  *
- * Example::
+ * Example:
  *
- *  phandle1: node1 {
+ * phandle1: node1 {
  *	#list-cells = <2>;
- *  };
+ * }
  *
- *  phandle2: node2 {
+ * phandle2: node2 {
  *	#list-cells = <1>;
- *  };
+ * }
  *
- *  node3 {
+ * node3 {
  *	list = <&phandle1 1 2 &phandle2 3>;
- *  };
+ * }
  *
- * To get a device_node of the ``node2`` node you may call this:
+ * To get a device_node of the `node2' node you may call this:
  * of_parse_phandle_with_args(node3, "list", "#list-cells", 1, &args);
  */
 int of_parse_phandle_with_args(const struct device_node *np, const char *list_name,
@@ -1517,29 +1555,29 @@ EXPORT_SYMBOL(of_parse_phandle_with_args);
  * Caller is responsible to call of_node_put() on the returned out_args->np
  * pointer.
  *
- * Example::
+ * Example:
  *
- *  phandle1: node1 {
- *  	#list-cells = <2>;
- *  };
+ * phandle1: node1 {
+ *	#list-cells = <2>;
+ * }
  *
- *  phandle2: node2 {
- *  	#list-cells = <1>;
- *  };
+ * phandle2: node2 {
+ *	#list-cells = <1>;
+ * }
  *
- *  phandle3: node3 {
- *  	#list-cells = <1>;
- *  	list-map = <0 &phandle2 3>,
- *  		   <1 &phandle2 2>,
- *  		   <2 &phandle1 5 1>;
- *  	list-map-mask = <0x3>;
- *  };
+ * phandle3: node3 {
+ * 	#list-cells = <1>;
+ * 	list-map = <0 &phandle2 3>,
+ * 		   <1 &phandle2 2>,
+ * 		   <2 &phandle1 5 1>;
+ *	list-map-mask = <0x3>;
+ * };
  *
- *  node4 {
- *  	list = <&phandle1 1 2 &phandle3 0>;
- *  };
+ * node4 {
+ *	list = <&phandle1 1 2 &phandle3 0>;
+ * }
  *
- * To get a device_node of the ``node2`` node you may call this:
+ * To get a device_node of the `node2' node you may call this:
  * of_parse_phandle_with_args(node4, "list", "list", 1, &args);
  */
 int of_parse_phandle_with_args_map(const struct device_node *np,
@@ -1621,10 +1659,8 @@ int of_parse_phandle_with_args_map(const struct device_node *np,
 			map_len--;
 
 			/* Check if not found */
-			if (!new) {
-				ret = -EINVAL;
+			if (!new)
 				goto put;
-			}
 
 			if (!of_device_is_available(new))
 				match = 0;
@@ -1634,20 +1670,17 @@ int of_parse_phandle_with_args_map(const struct device_node *np,
 				goto put;
 
 			/* Check for malformed properties */
-			if (WARN_ON(new_size > MAX_PHANDLE_ARGS) ||
-			    map_len < new_size) {
-				ret = -EINVAL;
+			if (WARN_ON(new_size > MAX_PHANDLE_ARGS))
 				goto put;
-			}
+			if (map_len < new_size)
+				goto put;
 
 			/* Move forward by new node's #<list>-cells amount */
 			map += new_size;
 			map_len -= new_size;
 		}
-		if (!match) {
-			ret = -ENOENT;
+		if (!match)
 			goto put;
-		}
 
 		/* Get the <list>-map-pass-thru property (optional) */
 		pass = of_get_property(cur, pass_name, NULL);
@@ -1659,6 +1692,7 @@ int of_parse_phandle_with_args_map(const struct device_node *np,
 		 * specifier into the out_args structure, keeping the
 		 * bits specified in <list>-map-pass-thru.
 		 */
+		match_array = map - new_size;
 		for (i = 0; i < new_size; i++) {
 			__be32 val = *(map - new_size + i);
 
@@ -1667,7 +1701,6 @@ int of_parse_phandle_with_args_map(const struct device_node *np,
 				val |= cpu_to_be32(out_args->args[i]) & pass[i];
 			}
 
-			initial_match_array[i] = val;
 			out_args->args[i] = be32_to_cpu(val);
 		}
 		out_args->args_count = list_size = new_size;
@@ -1675,7 +1708,6 @@ int of_parse_phandle_with_args_map(const struct device_node *np,
 		out_args->np = new;
 		of_node_put(cur);
 		cur = new;
-		new = NULL;
 	}
 put:
 	of_node_put(cur);
@@ -1705,19 +1737,19 @@ EXPORT_SYMBOL(of_parse_phandle_with_args_map);
  * Caller is responsible to call of_node_put() on the returned out_args->np
  * pointer.
  *
- * Example::
+ * Example:
  *
- *  phandle1: node1 {
- *  };
+ * phandle1: node1 {
+ * }
  *
- *  phandle2: node2 {
- *  };
+ * phandle2: node2 {
+ * }
  *
- *  node3 {
- *  	list = <&phandle1 0 2 &phandle2 2 3>;
- *  };
+ * node3 {
+ *	list = <&phandle1 0 2 &phandle2 2 3>;
+ * }
  *
- * To get a device_node of the ``node2`` node you may call this:
+ * To get a device_node of the `node2' node you may call this:
  * of_parse_phandle_with_fixed_args(node3, "list", 2, 1, &args);
  */
 int of_parse_phandle_with_fixed_args(const struct device_node *np,
@@ -1737,7 +1769,7 @@ EXPORT_SYMBOL(of_parse_phandle_with_fixed_args);
  * @list_name:	property name that contains a list
  * @cells_name:	property name that specifies phandles' arguments count
  *
- * Return: The number of phandle + argument tuples within a property. It
+ * Returns the number of phandle + argument tuples within a property. It
  * is a typical pattern to encode a list of phandle and variable
  * arguments into a single property. The number of arguments is encoded
  * by a property in the phandle-target node. For example, a gpios
@@ -1785,8 +1817,6 @@ EXPORT_SYMBOL(of_count_phandle_with_args);
 
 /**
  * __of_add_property - Add a property to a node without lock operations
- * @np:		Caller's Device Node
- * @prob:	Property to add
  */
 int __of_add_property(struct device_node *np, struct property *prop)
 {
@@ -1808,8 +1838,6 @@ int __of_add_property(struct device_node *np, struct property *prop)
 
 /**
  * of_add_property - Add a property to a node
- * @np:		Caller's Device Node
- * @prob:	Property to add
  */
 int of_add_property(struct device_node *np, struct property *prop)
 {
@@ -1854,8 +1882,6 @@ int __of_remove_property(struct device_node *np, struct property *prop)
 
 /**
  * of_remove_property - Remove a property from a node.
- * @np:		Caller's Device Node
- * @prob:	Property to remove
  *
  * Note that we don't actually remove it, since we have given out
  * who-knows-how-many pointers to the data using get-property.
@@ -1886,7 +1912,6 @@ int of_remove_property(struct device_node *np, struct property *prop)
 
 	return rc;
 }
-EXPORT_SYMBOL_GPL(of_remove_property);
 
 int __of_update_property(struct device_node *np, struct property *newprop,
 		struct property **oldpropp)
@@ -1963,12 +1988,13 @@ static void of_alias_add(struct alias_prop *ap, struct device_node *np,
 
 /**
  * of_alias_scan - Scan all properties of the 'aliases' node
- * @dt_alloc:	An allocator that provides a virtual address to memory
- *		for storing the resulting tree
  *
  * The function scans all the properties of the 'aliases' node and populates
  * the global lookup table with the properties.  It returns the
  * number of alias properties found, or an error code in case of failure.
+ *
+ * @dt_alloc:	An allocator that provides a virtual address to memory
+ *		for storing the resulting tree
  */
 void of_alias_scan(void * (*dt_alloc)(u64 size, u64 align))
 {
@@ -2018,17 +2044,13 @@ void of_alias_scan(void * (*dt_alloc)(u64 size, u64 align))
 			end--;
 		len = end - start;
 
-		if (kstrtoint(end, 10, &id) < 0) {
-			of_node_put(np);
+		if (kstrtoint(end, 10, &id) < 0)
 			continue;
-		}
 
 		/* Allocate an alias_prop with enough space for the stem */
 		ap = dt_alloc(sizeof(*ap) + len + 1, __alignof__(*ap));
-		if (!ap) {
-			of_node_put(np);
+		if (!ap)
 			continue;
-		}
 		memset(ap, 0, sizeof(*ap) + len + 1);
 		ap->alias = start;
 		of_alias_add(ap, np, id, start, len);
@@ -2041,9 +2063,7 @@ void of_alias_scan(void * (*dt_alloc)(u64 size, u64 align))
  * @stem:	Alias stem of the given device_node
  *
  * The function travels the lookup table to get the alias id for the given
- * device_node and alias stem.
- *
- * Return: The alias id if found.
+ * device_node and alias stem.  It returns the alias id if found.
  */
 int of_alias_get_id(struct device_node *np, const char *stem)
 {
@@ -2147,14 +2167,13 @@ EXPORT_SYMBOL_GPL(of_alias_get_highest_id);
 
 /**
  * of_console_check() - Test and setup console for DT setup
- * @dn: Pointer to device node
- * @name: Name to use for preferred console without index. ex. "ttyS"
- * @index: Index to use for preferred console.
+ * @dn - Pointer to device node
+ * @name - Name to use for preferred console without index. ex. "ttyS"
+ * @index - Index to use for preferred console.
  *
  * Check if the given device node matches the stdout-path property in the
- * /chosen node. If it does then register it as the preferred console.
- *
- * Return: TRUE if console successfully setup. Otherwise return FALSE.
+ * /chosen node. If it does then register it as the preferred console and return
+ * TRUE. Otherwise return FALSE.
  */
 bool of_console_check(struct device_node *dn, char *name, int index)
 {
@@ -2170,12 +2189,12 @@ bool of_console_check(struct device_node *dn, char *name, int index)
 EXPORT_SYMBOL_GPL(of_console_check);
 
 /**
- * of_find_next_cache_node - Find a node's subsidiary cache
- * @np:	node of type "cpu" or "cache"
+ *	of_find_next_cache_node - Find a node's subsidiary cache
+ *	@np:	node of type "cpu" or "cache"
  *
- * Return: A node pointer with refcount incremented, use
- * of_node_put() on it when done.  Caller should hold a reference
- * to np.
+ *	Returns a node pointer with refcount incremented, use
+ *	of_node_put() on it when done.  Caller should hold a reference
+ *	to np.
  */
 struct device_node *of_find_next_cache_node(const struct device_node *np)
 {
@@ -2205,7 +2224,7 @@ struct device_node *of_find_next_cache_node(const struct device_node *np)
  *
  * @cpu: cpu number(logical index) for which the last cache level is needed
  *
- * Return: The the level at which the last cache is present. It is exactly
+ * Returns the the level at which the last cache is present. It is exactly
  * same as  the total number of cache levels for the given logical cpu.
  */
 int of_find_last_cache_level(unsigned int cpu)
@@ -2225,15 +2244,15 @@ int of_find_last_cache_level(unsigned int cpu)
 }
 
 /**
- * of_map_id - Translate an ID through a downstream mapping.
+ * of_map_rid - Translate a requester ID through a downstream mapping.
  * @np: root complex device node.
- * @id: device ID to map.
+ * @rid: device requester ID to map.
  * @map_name: property name of the map to use.
  * @map_mask_name: optional property name of the mask to use.
  * @target: optional pointer to a target device node.
  * @id_out: optional pointer to receive the translated ID.
  *
- * Given a device ID, look up the appropriate implementation-defined
+ * Given a device requester ID, look up the appropriate implementation-defined
  * platform ID and/or the target device which receives transactions on that
  * ID, as per the "iommu-map" and "msi-map" bindings. Either of @target or
  * @id_out may be NULL if only the other is required. If @target points to
@@ -2243,11 +2262,11 @@ int of_find_last_cache_level(unsigned int cpu)
  *
  * Return: 0 on success or a standard error code on failure.
  */
-int of_map_id(struct device_node *np, u32 id,
+int of_map_rid(struct device_node *np, u32 rid,
 	       const char *map_name, const char *map_mask_name,
 	       struct device_node **target, u32 *id_out)
 {
-	u32 map_mask, masked_id;
+	u32 map_mask, masked_rid;
 	int map_len;
 	const __be32 *map = NULL;
 
@@ -2259,7 +2278,7 @@ int of_map_id(struct device_node *np, u32 id,
 		if (target)
 			return -ENODEV;
 		/* Otherwise, no map implies no translation */
-		*id_out = id;
+		*id_out = rid;
 		return 0;
 	}
 
@@ -2279,22 +2298,22 @@ int of_map_id(struct device_node *np, u32 id,
 	if (map_mask_name)
 		of_property_read_u32(np, map_mask_name, &map_mask);
 
-	masked_id = map_mask & id;
+	masked_rid = map_mask & rid;
 	for ( ; map_len > 0; map_len -= 4 * sizeof(*map), map += 4) {
 		struct device_node *phandle_node;
-		u32 id_base = be32_to_cpup(map + 0);
+		u32 rid_base = be32_to_cpup(map + 0);
 		u32 phandle = be32_to_cpup(map + 1);
 		u32 out_base = be32_to_cpup(map + 2);
-		u32 id_len = be32_to_cpup(map + 3);
+		u32 rid_len = be32_to_cpup(map + 3);
 
-		if (id_base & ~map_mask) {
-			pr_err("%pOF: Invalid %s translation - %s-mask (0x%x) ignores id-base (0x%x)\n",
+		if (rid_base & ~map_mask) {
+			pr_err("%pOF: Invalid %s translation - %s-mask (0x%x) ignores rid-base (0x%x)\n",
 				np, map_name, map_name,
-				map_mask, id_base);
+				map_mask, rid_base);
 			return -EFAULT;
 		}
 
-		if (masked_id < id_base || masked_id >= id_base + id_len)
+		if (masked_rid < rid_base || masked_rid >= rid_base + rid_len)
 			continue;
 
 		phandle_node = of_find_node_by_phandle(phandle);
@@ -2312,20 +2331,20 @@ int of_map_id(struct device_node *np, u32 id,
 		}
 
 		if (id_out)
-			*id_out = masked_id - id_base + out_base;
+			*id_out = masked_rid - rid_base + out_base;
 
-		pr_debug("%pOF: %s, using mask %08x, id-base: %08x, out-base: %08x, length: %08x, id: %08x -> %08x\n",
-			np, map_name, map_mask, id_base, out_base,
-			id_len, id, masked_id - id_base + out_base);
+		pr_debug("%pOF: %s, using mask %08x, rid-base: %08x, out-base: %08x, length: %08x, rid: %08x -> %08x\n",
+			np, map_name, map_mask, rid_base, out_base,
+			rid_len, rid, masked_rid - rid_base + out_base);
 		return 0;
 	}
 
-	pr_info("%pOF: no %s translation for id 0x%x on %pOF\n", np, map_name,
-		id, target && *target ? *target : NULL);
+	pr_info("%pOF: no %s translation for rid 0x%x on %pOF\n", np, map_name,
+		rid, target && *target ? *target : NULL);
 
 	/* Bypasses translation */
 	if (id_out)
-		*id_out = id;
+		*id_out = rid;
 	return 0;
 }
-EXPORT_SYMBOL_GPL(of_map_id);
+EXPORT_SYMBOL_GPL(of_map_rid);

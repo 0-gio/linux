@@ -46,16 +46,10 @@ static int ice40_fpga_ops_write_init(struct fpga_manager *mgr,
 	struct spi_message message;
 	struct spi_transfer assert_cs_then_reset_delay = {
 		.cs_change   = 1,
-		.delay = {
-			.value = ICE40_SPI_RESET_DELAY,
-			.unit = SPI_DELAY_UNIT_USECS
-		}
+		.delay_usecs = ICE40_SPI_RESET_DELAY
 	};
 	struct spi_transfer housekeeping_delay_then_release_cs = {
-		.delay = {
-			.value = ICE40_SPI_HOUSEKEEPING_DELAY,
-			.unit = SPI_DELAY_UNIT_USECS
-		}
+		.delay_usecs = ICE40_SPI_HOUSEKEEPING_DELAY
 	};
 	int ret;
 

@@ -170,7 +170,6 @@
 };
 
 &ir {
-	linux,rc-map-name = "rc-hisi-poplar";
 	status = "okay";
 };
 
@@ -179,7 +178,7 @@
 };
 
 &pcie {
-	reset-gpios = <&gpio4 4 GPIO_ACTIVE_LOW>;
+	reset-gpios = <&gpio4 4 GPIO_ACTIVE_HIGH>;
 	vpcie-supply = <&reg_pcie>;
 	status = "okay";
 };

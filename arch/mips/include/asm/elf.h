@@ -410,7 +410,6 @@ do {									\
 	clear_thread_flag(TIF_32BIT_FPREGS);				\
 	clear_thread_flag(TIF_HYBRID_FPREGS);				\
 	clear_thread_flag(TIF_32BIT_ADDR);				\
-	current->personality &= ~READ_IMPLIES_EXEC;			\
 									\
 	if ((ex).e_ident[EI_CLASS] == ELFCLASS32)			\
 		__SET_PERSONALITY32(ex, state);				\
@@ -445,9 +444,6 @@ extern unsigned int elf_hwcap;
 
 #define ELF_PLATFORM  __elf_platform
 extern const char *__elf_platform;
-
-#define ELF_BASE_PLATFORM  __elf_base_platform
-extern const char *__elf_base_platform;
 
 /*
  * See comments in asm-alpha/elf.h, this is the same thing
@@ -496,20 +492,12 @@ struct arch_elf_state {
 
 #define MIPS_ABI_FP_UNKNOWN	(-1)	/* Unknown FP ABI (kernel internal) */
 
-#if defined(CONFIG_CPU_RLX)
-#define INIT_ARCH_ELF_STATE {			\
-	.fp_abi = MIPS_ABI_FP_64,		\
-	.interp_fp_abi = MIPS_ABI_FP_UNKNOWN,	\
-	.overall_fp_mode = -1,			\
-}
-#else
 #define INIT_ARCH_ELF_STATE {			\
 	.nan_2008 = -1,				\
 	.fp_abi = MIPS_ABI_FP_UNKNOWN,		\
 	.interp_fp_abi = MIPS_ABI_FP_UNKNOWN,	\
 	.overall_fp_mode = -1,			\
 }
-#endif
 
 extern int arch_elf_pt_proc(void *ehdr, void *phdr, struct file *elf,
 			    bool is_interp, struct arch_elf_state *state);

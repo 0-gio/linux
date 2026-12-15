@@ -97,19 +97,18 @@ static void dump_instr(struct pt_regs *regs)
 }
 
 #define LOOP_TIMES (100)
-static void __dump(struct task_struct *tsk, unsigned long *base_reg,
-		   const char *loglvl)
+static void __dump(struct task_struct *tsk, unsigned long *base_reg)
 {
 	unsigned long ret_addr;
 	int cnt = LOOP_TIMES, graph = 0;
-	printk("%sCall Trace:\n", loglvl);
+	pr_emerg("Call Trace:\n");
 	if (!IS_ENABLED(CONFIG_FRAME_POINTER)) {
 		while (!kstack_end(base_reg)) {
 			ret_addr = *base_reg++;
 			if (__kernel_text_address(ret_addr)) {
 				ret_addr = ftrace_graph_ret_addr(
 						tsk, &graph, ret_addr, NULL);
-				print_ip_sym(loglvl, ret_addr);
+				print_ip_sym(ret_addr);
 			}
 			if (--cnt < 0)
 				break;
@@ -125,17 +124,17 @@ static void __dump(struct task_struct *tsk, unsigned long *base_reg,
 
 				ret_addr = ftrace_graph_ret_addr(
 						tsk, &graph, ret_addr, NULL);
-				print_ip_sym(loglvl, ret_addr);
+				print_ip_sym(ret_addr);
 			}
 			if (--cnt < 0)
 				break;
 			base_reg = (unsigned long *)next_fp;
 		}
 	}
-	printk("%s\n", loglvl);
+	pr_emerg("\n");
 }
 
-void show_stack(struct task_struct *tsk, unsigned long *sp, const char *loglvl)
+void show_stack(struct task_struct *tsk, unsigned long *sp)
 {
 	unsigned long *base_reg;
 
@@ -152,7 +151,7 @@ void show_stack(struct task_struct *tsk, unsigned long *sp, const char *loglvl)
 		else
 			__asm__ __volatile__("\tori\t%0, $fp, #0\n":"=r"(base_reg));
 	}
-	__dump(tsk, base_reg, loglvl);
+	__dump(tsk, base_reg);
 	barrier();
 }
 
@@ -185,7 +184,7 @@ void die(const char *str, struct pt_regs *regs, int err)
 
 	bust_spinlocks(0);
 	spin_unlock_irq(&die_lock);
-	make_task_dead(SIGSEGV);
+	do_exit(SIGSEGV);
 }
 
 EXPORT_SYMBOL(die);
@@ -289,7 +288,7 @@ void unhandled_interruption(struct pt_regs *regs)
 	pr_emerg("unhandled_interruption\n");
 	show_regs(regs);
 	if (!user_mode(regs))
-		make_task_dead(SIGKILL);
+		do_exit(SIGKILL);
 	force_sig(SIGKILL);
 }
 
@@ -300,7 +299,7 @@ void unhandled_exceptions(unsigned long entry, unsigned long addr,
 		 addr, type);
 	show_regs(regs);
 	if (!user_mode(regs))
-		make_task_dead(SIGKILL);
+		do_exit(SIGKILL);
 	force_sig(SIGKILL);
 }
 
@@ -327,7 +326,7 @@ void do_revinsn(struct pt_regs *regs)
 	pr_emerg("Reserved Instruction\n");
 	show_regs(regs);
 	if (!user_mode(regs))
-		make_task_dead(SIGILL);
+		do_exit(SIGILL);
 	force_sig(SIGILL);
 }
 

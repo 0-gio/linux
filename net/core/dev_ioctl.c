@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 #include <linux/kmod.h>
 #include <linux/netdevice.h>
-#include <linux/inetdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/rtnetlink.h>
 #include <linux/net_tstamp.h>
 #include <linux/wireless.h>
-#include <net/dsa.h>
 #include <net/wext.h>
 
 /*
@@ -26,6 +24,26 @@ static int dev_ifname(struct net *net, struct ifreq *ifr)
 	return netdev_get_name(net, ifr->ifr_name, ifr->ifr_ifindex);
 }
 
+static gifconf_func_t *gifconf_list[NPROTO];
+
+/**
+ *	register_gifconf	-	register a SIOCGIF handler
+ *	@family: Address family
+ *	@gifconf: Function handler
+ *
+ *	Register protocol dependent address dumping routines. The handler
+ *	that is passed must not be freed or reused until it has been replaced
+ *	by another handler.
+ */
+int register_gifconf(unsigned int family, gifconf_func_t *gifconf)
+{
+	if (family >= NPROTO)
+		return -EINVAL;
+	gifconf_list[family] = gifconf;
+	return 0;
+}
+EXPORT_SYMBOL(register_gifconf);
+
 /*
  *	Perform a SIOCGIFCONF call. This structure will change
  *	size eventually, and there is nothing I can do about it.
@@ -38,6 +56,7 @@ int dev_ifconf(struct net *net, struct ifconf *ifc, int size)
 	char __user *pos;
 	int len;
 	int total;
+	int i;
 
 	/*
 	 *	Fetch the caller's info block.
@@ -52,15 +71,19 @@ int dev_ifconf(struct net *net, struct ifconf *ifc, int size)
 
 	total = 0;
 	for_each_netdev(net, dev) {
-		int done;
-		if (!pos)
-			done = inet_gifconf(dev, NULL, 0, size);
-		else
-			done = inet_gifconf(dev, pos + total,
-					    len - total, size);
-		if (done < 0)
-			return -EFAULT;
-		total += done;
+		for (i = 0; i < NPROTO; i++) {
+			if (gifconf_list[i]) {
+				int done;
+				if (!pos)
+					done = gifconf_list[i](dev, NULL, 0, size);
+				else
+					done = gifconf_list[i](dev, pos + total,
+							       len - total, size);
+				if (done < 0)
+					return -EFAULT;
+				total += done;
+			}
+		}
 	}
 
 	/*
@@ -153,11 +176,7 @@ static int net_hwtstamp_validate(struct ifreq *ifr)
 	case HWTSTAMP_TX_OFF:
 	case HWTSTAMP_TX_ON:
 	case HWTSTAMP_TX_ONESTEP_SYNC:
-	case HWTSTAMP_TX_ONESTEP_P2P:
 		tx_type_valid = 1;
-		break;
-	case __HWTSTAMP_TX_CNT:
-		/* not a real value */
 		break;
 	}
 
@@ -180,35 +199,12 @@ static int net_hwtstamp_validate(struct ifreq *ifr)
 	case HWTSTAMP_FILTER_NTP_ALL:
 		rx_filter_valid = 1;
 		break;
-	case __HWTSTAMP_FILTER_CNT:
-		/* not a real value */
-		break;
 	}
 
 	if (!tx_type_valid || !rx_filter_valid)
 		return -ERANGE;
 
 	return 0;
-}
-
-static int dev_do_ioctl(struct net_device *dev,
-			struct ifreq *ifr, unsigned int cmd)
-{
-	const struct net_device_ops *ops = dev->netdev_ops;
-	int err = -EOPNOTSUPP;
-
-	err = dsa_ndo_do_ioctl(dev, ifr, cmd);
-	if (err == 0 || err != -EOPNOTSUPP)
-		return err;
-
-	if (ops->ndo_do_ioctl) {
-		if (netif_device_present(dev))
-			err = ops->ndo_do_ioctl(dev, ifr, cmd);
-		else
-			err = -ENODEV;
-	}
-
-	return err;
 }
 
 /*
@@ -245,7 +241,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		if (ifr->ifr_hwaddr.sa_family != dev->type)
 			return -EINVAL;
 		memcpy(dev->broadcast, ifr->ifr_hwaddr.sa_data,
-		       min(sizeof(ifr->ifr_hwaddr.sa_data_min),
+		       min(sizeof(ifr->ifr_hwaddr.sa_data),
 			   (size_t)dev->addr_len));
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
 		return 0;
@@ -287,7 +283,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		err = net_hwtstamp_validate(ifr);
 		if (err)
 			return err;
-		fallthrough;
+		/* fall through */
 
 	/*
 	 *	Unknown or private ioctl
@@ -308,14 +304,14 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCBRDELIF ||
 		    cmd == SIOCSHWTSTAMP ||
 		    cmd == SIOCGHWTSTAMP ||
-		/* Realtek start*/
-                    cmd == SIOCETHTEST  ||
-#ifdef CONFIG_RTK_HOST_SPEEDUP
-		    cmd == SIOCSPEEDTEST ||
-#endif
-		/* Realtek end*/
 		    cmd == SIOCWANDEV) {
-			err = dev_do_ioctl(dev, ifr, cmd);
+			err = -EOPNOTSUPP;
+			if (ops->ndo_do_ioctl) {
+				if (netif_device_present(dev))
+					err = ops->ndo_do_ioctl(dev, ifr, cmd);
+				else
+					err = -ENODEV;
+			}
 		} else
 			err = -EINVAL;
 
@@ -454,7 +450,7 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr, bool *need_c
 	case SIOCSIFTXQLEN:
 		if (!capable(CAP_NET_ADMIN))
 			return -EPERM;
-		fallthrough;
+		/* fall through */
 	/*
 	 *	These ioctl calls:
 	 *	- require local superuser power.
@@ -477,15 +473,9 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr, bool *need_c
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 	case SIOCSHWTSTAMP:
-/*Realtek start*/
-        case SIOCETHTEST:
-#ifdef CONFIG_RTK_HOST_SPEEDUP
-        case SIOCSPEEDTEST:
-#endif
-/*Realtek end*/
 		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
 			return -EPERM;
-		fallthrough;
+		/* fall through */
 	case SIOCBONDSLAVEINFOQUERY:
 	case SIOCBONDINFOQUERY:
 		dev_load(net, ifr->ifr_name);
@@ -494,12 +484,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, struct ifreq *ifr, bool *need_c
 		rtnl_unlock();
 		if (need_copyout)
 			*need_copyout = false;
-#if 0//def CONFIG_RTK_HOST_SPEEDUP
-                if (!ret && (cmd == SIOCSPEEDTEST)) {
-                        if (copy_to_user(arg, &ifr, sizeof(struct ifreq)))
-                                ret = -EFAULT;
-                }
-#endif
 		return ret;
 
 	case SIOCGIFMEM:

@@ -3,7 +3,7 @@
  *
  * Module Name: dsmethod - Parser/Interpreter interface - control method parsing
  *
- * Copyright (C) 2000 - 2020, Intel Corp.
+ * Copyright (C) 2000 - 2019, Intel Corp.
  *
  *****************************************************************************/
 
@@ -462,6 +462,7 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
 	struct acpi_walk_state *next_walk_state = NULL;
 	union acpi_operand_object *obj_desc;
 	struct acpi_evaluate_info *info;
+	u32 i;
 
 	ACPI_FUNCTION_TRACE_PTR(ds_call_control_method, this_walk_state);
 
@@ -480,13 +481,6 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
 	obj_desc = acpi_ns_get_attached_object(method_node);
 	if (!obj_desc) {
 		return_ACPI_STATUS(AE_NULL_OBJECT);
-	}
-
-	if (this_walk_state->num_operands < obj_desc->method.param_count) {
-		ACPI_ERROR((AE_INFO, "Missing argument for method [%4.4s]",
-			    acpi_ut_get_node_name(method_node)));
-
-		return_ACPI_STATUS(AE_AML_UNINITIALIZED_ARG);
 	}
 
 	/* Init for new method, possibly wait on method mutex */
@@ -523,7 +517,7 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
 	info = ACPI_ALLOCATE_ZEROED(sizeof(struct acpi_evaluate_info));
 	if (!info) {
 		status = AE_NO_MEMORY;
-		goto pop_walk_state;
+		goto cleanup;
 	}
 
 	info->parameters = &this_walk_state->operands[0];
@@ -535,7 +529,7 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
 
 	ACPI_FREE(info);
 	if (ACPI_FAILURE(status)) {
-		goto pop_walk_state;
+		goto cleanup;
 	}
 
 	next_walk_state->method_nesting_depth =
@@ -545,7 +539,14 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
 	 * Delete the operands on the previous walkstate operand stack
 	 * (they were copied to new objects)
 	 */
-	acpi_ds_clear_operands(this_walk_state);
+	for (i = 0; i < obj_desc->method.param_count; i++) {
+		acpi_ut_remove_reference(this_walk_state->operands[i]);
+		this_walk_state->operands[i] = NULL;
+	}
+
+	/* Clear the operand stack */
+
+	this_walk_state->num_operands = 0;
 
 	ACPI_DEBUG_PRINT((ACPI_DB_DISPATCH,
 			  "**** Begin nested execution of [%4.4s] **** WalkState=%p\n",
@@ -573,12 +574,6 @@ acpi_ds_call_control_method(struct acpi_thread_state *thread,
 	}
 
 	return_ACPI_STATUS(status);
-
-pop_walk_state:
-
-	/* On error, pop the walk state to be deleted from thread */
-
-	acpi_ds_pop_walk_state(thread);
 
 cleanup:
 

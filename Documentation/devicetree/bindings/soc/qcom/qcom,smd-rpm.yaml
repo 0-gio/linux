@@ -4,11 +4,11 @@
 $id: "http://devicetree.org/schemas/soc/qcom/qcom,smd-rpm.yaml#"
 $schema: "http://devicetree.org/meta-schemas/core.yaml#"
 
-title: Qualcomm Resource Power Manager (RPM) over SMD
+title: Resource Power Manager (RPM) over SMD
 
 description: |
   This driver is used to interface with the Resource Power Manager (RPM) found
-  in various Qualcomm platforms. The RPM allows each component in the system
+  in various platforms. The RPM allows each component in the system
   to vote for state of the system resources, such as clocks, regulators and bus
   frequencies.
 
@@ -20,7 +20,7 @@ description: |
   present and this subnode may contain children that designate regulator
   resources.
 
-  Refer to Documentation/devicetree/bindings/regulator/qcom,smd-rpm-regulator.yaml
+  Refer to Documentation/devicetree/bindings/regulator/qcom,smd-rpm-regulator.txt
   for information on the regulator subnodes that can exist under the
   rpm_requests.
 

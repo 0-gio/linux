@@ -96,11 +96,9 @@ int ceph_monmap_contains(struct ceph_monmap *m, struct ceph_entity_addr *addr)
 {
 	int i;
 
-	for (i = 0; i < m->num_mon; i++) {
-		if (ceph_addr_equal_no_type(addr, &m->mon_inst[i].addr))
+	for (i = 0; i < m->num_mon; i++)
+		if (memcmp(addr, &m->mon_inst[i].addr, sizeof(*addr)) == 0)
 			return 1;
-	}
-
 	return 0;
 }
 
@@ -469,7 +467,7 @@ static void ceph_monc_handle_map(struct ceph_mon_client *monc,
 				 struct ceph_msg *msg)
 {
 	struct ceph_client *client = monc->client;
-	struct ceph_monmap *monmap;
+	struct ceph_monmap *monmap = NULL, *old = monc->monmap;
 	void *p, *end;
 
 	mutex_lock(&monc->mutex);
@@ -486,13 +484,13 @@ static void ceph_monc_handle_map(struct ceph_mon_client *monc,
 		goto out;
 	}
 
-	if (ceph_check_fsid(client, &monmap->fsid) < 0) {
+	if (ceph_check_fsid(monc->client, &monmap->fsid) < 0) {
 		kfree(monmap);
 		goto out;
 	}
 
-	kfree(monc->monmap);
-	monc->monmap = monmap;
+	client->monc.monmap = monmap;
+	kfree(old);
 
 	__ceph_monc_got_map(monc, CEPH_SUB_MONMAP, monc->monmap->epoch);
 	client->have_fsid = true;
@@ -898,9 +896,8 @@ bad:
 	ceph_msg_dump(msg);
 }
 
-static __printf(2, 0)
-int do_mon_command_vargs(struct ceph_mon_client *monc, const char *fmt,
-			 va_list ap)
+int ceph_monc_blacklist_add(struct ceph_mon_client *monc,
+			    struct ceph_entity_addr *client_addr)
 {
 	struct ceph_mon_generic_request *req;
 	struct ceph_mon_command *h;
@@ -928,65 +925,29 @@ int do_mon_command_vargs(struct ceph_mon_client *monc, const char *fmt,
 	h->monhdr.session_mon_tid = 0;
 	h->fsid = monc->monmap->fsid;
 	h->num_strs = cpu_to_le32(1);
-	len = vsprintf(h->str, fmt, ap);
+	len = sprintf(h->str, "{ \"prefix\": \"osd blacklist\", \
+		                 \"blacklistop\": \"add\", \
+				 \"addr\": \"%pISpc/%u\" }",
+		      &client_addr->in_addr, le32_to_cpu(client_addr->nonce));
 	h->str_len = cpu_to_le32(len);
 	send_generic_request(monc, req);
 	mutex_unlock(&monc->mutex);
 
 	ret = wait_generic_request(req);
+	if (!ret)
+		/*
+		 * Make sure we have the osdmap that includes the blacklist
+		 * entry.  This is needed to ensure that the OSDs pick up the
+		 * new blacklist before processing any future requests from
+		 * this client.
+		 */
+		ret = ceph_wait_for_latest_osdmap(monc->client, 0);
+
 out:
 	put_generic_request(req);
 	return ret;
 }
-
-static __printf(2, 3)
-int do_mon_command(struct ceph_mon_client *monc, const char *fmt, ...)
-{
-	va_list ap;
-	int ret;
-
-	va_start(ap, fmt);
-	ret = do_mon_command_vargs(monc, fmt, ap);
-	va_end(ap);
-	return ret;
-}
-
-int ceph_monc_blocklist_add(struct ceph_mon_client *monc,
-			    struct ceph_entity_addr *client_addr)
-{
-	int ret;
-
-	ret = do_mon_command(monc,
-			     "{ \"prefix\": \"osd blocklist\", \
-				\"blocklistop\": \"add\", \
-				\"addr\": \"%pISpc/%u\" }",
-			     &client_addr->in_addr,
-			     le32_to_cpu(client_addr->nonce));
-	if (ret == -EINVAL) {
-		/*
-		 * The monitor returns EINVAL on an unrecognized command.
-		 * Try the legacy command -- it is exactly the same except
-		 * for the name.
-		 */
-		ret = do_mon_command(monc,
-				     "{ \"prefix\": \"osd blacklist\", \
-					\"blacklistop\": \"add\", \
-					\"addr\": \"%pISpc/%u\" }",
-				     &client_addr->in_addr,
-				     le32_to_cpu(client_addr->nonce));
-	}
-	if (ret)
-		return ret;
-
-	/*
-	 * Make sure we have the osdmap that includes the blocklist
-	 * entry.  This is needed to ensure that the OSDs pick up the
-	 * new blocklist before processing any future requests from
-	 * this client.
-	 */
-	return ceph_wait_for_latest_osdmap(monc->client, 0);
-}
-EXPORT_SYMBOL(ceph_monc_blocklist_add);
+EXPORT_SYMBOL(ceph_monc_blacklist_add);
 
 /*
  * Resend pending generic requests.
@@ -1014,19 +975,13 @@ static void delayed_work(struct work_struct *work)
 	struct ceph_mon_client *monc =
 		container_of(work, struct ceph_mon_client, delayed_work.work);
 
+	dout("monc delayed_work\n");
 	mutex_lock(&monc->mutex);
-	dout("%s mon%d\n", __func__, monc->cur_mon);
-	if (monc->cur_mon < 0) {
-		goto out;
-	}
-
 	if (monc->hunting) {
 		dout("%s continuing hunt\n", __func__);
 		reopen_session(monc);
 	} else {
 		int is_auth = ceph_auth_is_authenticated(monc->auth);
-
-		dout("%s is_authed %d\n", __func__, is_auth);
 		if (ceph_con_keepalive_expired(&monc->con,
 					       CEPH_MONC_PING_TIMEOUT)) {
 			dout("monc keepalive timeout\n");
@@ -1051,8 +1006,6 @@ static void delayed_work(struct work_struct *work)
 		}
 	}
 	__schedule_delayed(monc);
-
-out:
 	mutex_unlock(&monc->mutex);
 }
 
@@ -1165,14 +1118,12 @@ EXPORT_SYMBOL(ceph_monc_init);
 void ceph_monc_stop(struct ceph_mon_client *monc)
 {
 	dout("stop\n");
+	cancel_delayed_work_sync(&monc->delayed_work);
 
 	mutex_lock(&monc->mutex);
 	__close_session(monc);
-	monc->hunting = false;
 	monc->cur_mon = -1;
 	mutex_unlock(&monc->mutex);
-
-	cancel_delayed_work_sync(&monc->delayed_work);
 
 	/*
 	 * flush msgr queue before we destroy ourselves to ensure that:
@@ -1282,6 +1233,9 @@ static void dispatch(struct ceph_connection *con, struct ceph_msg *msg)
 	struct ceph_mon_client *monc = con->private;
 	int type = le16_to_cpu(msg->hdr.type);
 
+	if (!monc)
+		return;
+
 	switch (type) {
 	case CEPH_MSG_AUTH_REPLY:
 		handle_auth_reply(monc, msg);
@@ -1356,7 +1310,7 @@ static struct ceph_msg *mon_alloc_msg(struct ceph_connection *con,
 		 * request had a non-zero tid.  Work around this weirdness
 		 * by allocating a new message.
 		 */
-		fallthrough;
+		/* fall through */
 	case CEPH_MSG_MON_MAP:
 	case CEPH_MSG_MDS_MAP:
 	case CEPH_MSG_OSD_MAP:
