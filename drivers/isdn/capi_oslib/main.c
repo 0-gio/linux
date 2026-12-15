@@ -196,7 +196,6 @@ static long int lavm_stack_attach_oncpu(lib_callback_t *stack_library){
     if(capi_oslib_init_params && capi_oslib_init_params->irq_num)
 	    enable_irq (capi_oslib_init_params->irq_num);
 
-    os_enable_scheduler();
     os_trigger_scheduler();
 
     DEB_INFO("%s: cpu%d done\n", __func__, smp_processor_id());

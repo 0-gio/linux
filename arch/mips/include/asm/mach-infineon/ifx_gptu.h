@@ -258,6 +258,8 @@ extern u32 ifx_gptu_divider_cal(unsigned long);
 extern int ifx_gptu_timer_set(unsigned int, unsigned int, int, int, unsigned int, unsigned long, unsigned long);
 extern int ifx_gptu_counter_set(unsigned int timer, unsigned int flag,
 	u32 reload, unsigned long arg1, unsigned long arg2);
+
 extern unsigned int ifx_gptu_timer_yield_ack( unsigned int timer, unsigned int reload_random_percent);
+extern void ifx_gptu_timer_yield_set_reload(unsigned int timer, unsigned int reload_val, unsigned int restart_timer);
 
 #endif /* IFX_GPTU_H */

@@ -82,6 +82,8 @@ extern asmlinkage void handle_reserved(void);
 
 extern int fpu_emulator_cop1Handler(struct pt_regs *xcp,
 	struct mips_fpu_struct *ctx, int has_fpu);
+extern int print_mem_config(struct mm_struct *mmm, unsigned long addr);
+extern int print_code_range(const char *prefix, unsigned int __user *pc, unsigned int mips16, unsigned int usermode, int left_offset, int right_offset, unsigned long *badaddr);
 
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
 extern asmlinkage void octeon_cop2_restore(struct octeon_cop2_state *task);
@@ -777,17 +779,31 @@ static int simulate_sync(struct pt_regs *regs, unsigned int opcode)
 	return -1;			/* Must be something else ... */
 }
 
-asmlinkage void do_ov(struct pt_regs *regs)
-{
-	siginfo_t info;
+/*------------------------------------------------------------------------------------------*\
+\*------------------------------------------------------------------------------------------*/
+asmlinkage void do_ov(struct pt_regs *regs) {
+    siginfo_t info;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
 
-	die_if_kernel("Integer overflow", regs);
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-integer-overflow] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-integer-overflow", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
-	info.si_code = FPE_INTOVF;
-	info.si_signo = SIGFPE;
-	info.si_errno = 0;
-	info.si_addr = (void __user *) regs->cp0_epc;
-	force_sig_info(SIGFPE, &info, current);
+    die_if_kernel("Integer overflow", regs);
+
+    info.si_code = FPE_INTOVF;
+    info.si_signo = SIGFPE;
+    info.si_errno = 0;
+    info.si_addr = (void __user *) regs->cp0_epc;
+    force_sig_info(SIGFPE, &info, current);
 }
 
 /*
@@ -796,6 +812,19 @@ asmlinkage void do_ov(struct pt_regs *regs)
 asmlinkage void do_fpe(struct pt_regs *regs, unsigned long fcr31)
 {
 	siginfo_t info;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
+
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-floatingpoint-exception] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-floatingpoint-exception", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
 	if (notify_die(DIE_FP, "FP exception", regs, SIGFPE, 0, 0)
 	    == NOTIFY_STOP)
@@ -924,6 +953,19 @@ static void do_trap_or_bp(struct pt_regs *regs, unsigned int code,
 asmlinkage void do_bp(struct pt_regs *regs)
 {
 	unsigned int opcode, bcode;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
+
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-breakpoint] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-breakpoint", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
 	if (__get_user(opcode, (unsigned int __user *) exception_epc(regs)))
 		goto out_sigsegv;
@@ -948,6 +990,19 @@ out_sigsegv:
 asmlinkage void do_tr(struct pt_regs *regs)
 {
 	unsigned int opcode, tcode = 0;
+	unsigned int __user *pc;
+    unsigned long addr = 0UL;
+
+	pc = (unsigned int __user *) exception_epc(regs);
+    printk(KERN_ERR "[kernel-trap] pc=0x%p(%pF) addr=0x%08lx task=%s pid=%d ra=0x%08lx(%pF)\n", 
+            pc, pc, regs->cp0_badvaddr, current->comm, current->pid,
+            regs->regs[31], (void *)regs->regs[31]
+          );
+    print_code_range("kernel-trap", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
+	if (user_mode(regs)) {
+        if(print_mem_config(current->active_mm, (unsigned long)pc))
+            print_mem_config(current->mm, (unsigned long)pc);
+    }
 
 	if (__get_user(opcode, (unsigned int __user *) exception_epc(regs)))
 		goto out_sigsegv;

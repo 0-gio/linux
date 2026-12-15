@@ -214,20 +214,37 @@ EXPORT_SYMBOL(avm_hardware_config_hw201);
 \*------------------------------------------------------------------------------------------*/
 struct _avm_hw_config avm_hardware_config_hw205[] = {
     { .name = "gpio_avm_button_wlan",    .value = 4, .param = avm_hw_param_gpio_in_active_low },
-    { .name = "gpio_avm_led_lan",        .value = 200 },
-    { .name = "gpio_avm_led_wlan",       .value = 201 },
+    { .name = "gpio_avm_shift_clk",      .value = 14, .param = avm_hw_param_gpio_out_active_low },
+    { .name = "gpio_avm_shift_din",      .value = 15, .param = avm_hw_param_gpio_in_active_low  },
+
+    { .name = "gpio_avm_led_fsi0",       .value = 100 },
+    { .name = "gpio_avm_led_fsi4",       .value = 101 },
+    { .name = "gpio_avm_led_fsi3",       .value = 102 },
+    { .name = "gpio_avm_led_fsi2",       .value = 103 },
+    { .name = "gpio_avm_led_fsi1",       .value = 104 },
+    { .name = "gpio_avm_led_tv",         .value = 105 },
+    /*--- { .name = "gpio_avm_led_wlan24",     .value = 105 }, ---*/
+    { .name = "gpio_avm_led_power",      .value = 106 },
+    /*--- { .name = "gpio_avm_led_wlan5",      .value = 106 }, ---*/
+    { .name = "gpio_avm_led_wlan",       .value = 107 },
+    /*--- { .name = "gpio_avm_led_status",     .value = 107 }, ---*/
+    { .name = "gpio_avm_em28174_reset",  .value = 108 },
+    /*--- { .name = "gpio_avm_wlan_reset",     .value = 108 }, ---*/
+    { .name = "gpio_avm_peregrine_reset", .value = 109 },
+    { .name = "gpio_avm_pcie_reset",      .value =  110 },
 
     { .name = "gpio_avm_uart_rx",        .value = 9  },
     { .name = "gpio_avm_uart_tx",        .value = 10 },
     { .name = "gpio_avm_extphy1_reset",  .value = 11, .param = avm_hw_param_gpio_out_active_low},
     { .name = "gpio_avm_mdio_clk",       .value = 12 },
-    { .name = "gpio_avm_led_fsi0",       .value = 13, .param = avm_hw_param_gpio_out_active_low},
-    { .name = "gpio_avm_led_power",      .value = 14, .param = avm_hw_param_gpio_out_active_low},
-    { .name = "gpio_avm_led_fsi1",       .value = 15, .param = avm_hw_param_gpio_out_active_low},
-    { .name = "gpio_avm_i2c_clk",        .value = 16 },
-    { .name = "gpio_avm_i2c_data",       .value = 17 },
-    { .name = "gpio_avm_led_fsi4",       .value = 18, .param = avm_hw_param_gpio_out_active_low},
+    { .name = "gpio_avm_spi_clk",        .value = 14 },
+    { .name = "gpio_avm_spi_data",       .value = 15 },
+    { .name = "gpio_avm_mdio_irq",       .value = 16 },
+    { .name = "gpio_avm_i2c_clk",        .value = 17 },
+    { .name = "gpio_avm_i2c_data",       .value = 18 },
     { .name = "gpio_avm_mdio_data",      .value = 19 },
+
+    { .name = "shift_register_size",     .value = 16 },
     { .name = "usb_hub_available",       .value = 1  },
 
     { .name = NULL }
@@ -246,10 +263,10 @@ struct _avm_hw_config avm_hardware_config_hw206[] = {
     { .name = "gpio_avm_led_fsi2",              .value = 102 },
     { .name = "gpio_avm_led_fsi3",              .value = 103 },
     { .name = "gpio_avm_led_fsi4",              .value = 104 },
-    { .name = "gpio_avm_led_lan",               .value = 105 },
-    { .name = "gpio_avm_led_wlan",              .value = 106 },
+    { .name = "gpio_avm_led_wlan",              .value = 105 },
+    { .name = "gpio_avm_led_power",             .value = 106 },
     { .name = "shift_register_size",            .value = 8 },
-    { .name = "gpio_avm_led_power",             .value = 13  },
+    { .name = "gpio_avm_led_lan",               .value = 13  },
     { .name = "gpio_avm_button_wlan",           .value = 4   },
 
     { .name = "gpio_avm_uart_rx",               .value = 9   },
@@ -265,6 +282,32 @@ struct _avm_hw_config avm_hardware_config_hw206[] = {
     { .name = NULL }
 };
 EXPORT_SYMBOL(avm_hardware_config_hw206);
+
+/*------------------------------------------------------------------------------------------*\
+ * 6820 LTE
+\*------------------------------------------------------------------------------------------*/
+struct _avm_hw_config avm_hardware_config_hw214[] = {
+    { .name = "gpio_avm_led_fsi0",              .value = 4 },
+    { .name = "gpio_avm_led_fsi1",              .value = 11 },
+    { .name = "gpio_avm_led_fsi2",              .value = 21 },
+    { .name = "gpio_avm_led_fsi3",              .value = 22 },
+    { .name = "gpio_avm_led_fsi4",              .value = 23 },
+
+    { .name = "gpio_avm_uart_rx",               .value = 9  },
+    { .name = "gpio_avm_uart_tx",               .value = 10 },
+
+    { .name = "gpio_avm_button_wps",            .value = 19 },
+    { .name = "gpio_avm_button_lan",            .value = 20 },
+
+    { .name = "gpio_avm_lte_power",             .value = 12 },
+    { .name = "gpio_avm_lte_wakeup",            .value = 13 },
+    { .name = "gpio_avm_lte_disable",           .value = 16 },
+    { .name = "gpio_avm_extphy1_reset",         .value = 17 },
+    { .name = "gpio_avm_pcie_reset",            .value = 18 },
+
+    { .name = NULL }
+};
+EXPORT_SYMBOL(avm_hardware_config_hw214);
 
 
 /*------------------------------------------------------------------------------------------*\
@@ -284,6 +327,7 @@ struct _avm_hw_config_table avm_hw_config_tables[] = {
     { .hwrev = 205,                .table = avm_hardware_config_hw205 },          /*--- FRITZ!Repeater DVBC ---*/
     { .hwrev = 206,                .table = avm_hardware_config_hw206 },          /*--- FRITZ!Repeater 11ac ---*/
     { .hwrev = 207,                .table = avm_hardware_config_hw195 },          /*--- FRITZ!Box AVM 6842 LTE ---*/
+    { .hwrev = 214,                .table = avm_hardware_config_hw214 },          /*--- FRITZ!Box AVM 6820 LTE ---*/
 };
 EXPORT_SYMBOL(avm_hw_config_tables);
 

@@ -264,7 +264,7 @@ static int proc_read_domain(char *page, char **start, off_t off, int count, int 
 
     pstr = *start = page;
 
-    for ( i = 0; i < NUM_ENTITY(g_rcu_domains); i++ ) {
+    for ( i = 0; i < NUM_ENTITY(g_rcu_domains) - 1; i++ ) {
         llen = print_reset_domain(proc_read_str, i);
         if ( len <= off && len + llen > off )
         {
@@ -448,6 +448,52 @@ unsigned int ifx_rcu_rst_stat_read(void)
     return ret;
 }
 EXPORT_SYMBOL(ifx_rcu_rst_stat_read);
+#if defined(CONFIG_VR9)
+/*!
+  \fn       unsigned int ifx_rcu_slic_usb_rst_req_read(void)
+  \brief    Read register "IFX_RCU_SLIC_USB_RST_REQ" to get reset status.
+
+            This function provide direct access to register "IFX_RCU_SLIC_USB_RST_REQ" for
+            status query. Protection for multiple access is provided in this function.
+
+  \return   unsigned int - value of register "IFX_RCU_SLIC_USB_RST_REQ"
+  \ingroup  IFX_RCU_API
+ */
+unsigned int ifx_rcu_slic_usb_rst_req_read(void)
+{
+    unsigned long sys_flags;
+    unsigned int ret;
+
+    spin_lock_irqsave(&g_rcu_register_lock, sys_flags);
+    ret = IFX_REG_R32(IFX_RCU_SLIC_USB_RST_REQ);
+    spin_unlock_irqrestore(&g_rcu_register_lock, sys_flags);
+
+    return ret;
+}
+EXPORT_SYMBOL(ifx_rcu_slic_usb_rst_req_read);
+
+/*!
+  \fn       void ifx_rcu_slic_usb_rst_req_write(unsigned int value, unsigned int mask)
+  \brief    Write register "IFX_RCU_SLIC_USB_RST_REQ" to reset individual hardware module.
+
+            This function provide direct access to register "IFX_RCU_SLIC_USB_RST_REQ" for
+            reseting individual hardware module. Protection for multiple access
+            is provided in this function.
+
+  \param    value - unsigned int, each bit stands for one hardware module
+  \param    mask  - usnigned int, value AND mask before writing to register
+  \ingroup  IFX_RCU_API
+ */
+void ifx_rcu_slic_usb_rst_req_write(unsigned int value, unsigned int mask)
+{
+    unsigned long sys_flags;
+
+    spin_lock_irqsave(&g_rcu_register_lock, sys_flags);
+    IFX_REG_W32_MASK(mask, value & mask, IFX_RCU_SLIC_USB_RST_REQ);
+    spin_unlock_irqrestore(&g_rcu_register_lock, sys_flags);
+}
+EXPORT_SYMBOL(ifx_rcu_slic_usb_rst_req_write);
+#endif/*--- #if defined(CONFIG_VR9) ---*/
 
 /*!
   \fn       int ifx_rcu_request(unsigned int reset_domain_id, unsigned int module_id, ifx_rcu_callbackfn callbackfn, unsigned long arg)

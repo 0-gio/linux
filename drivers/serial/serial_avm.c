@@ -287,6 +287,7 @@ static struct uart_ops uart_avm_ops = {
 	.verify_port	= uart_avm_verify_port,
 
 #ifdef CONFIG_CONSOLE_POLL
+#WARNING Vorsicht hier muss noch einmal ueber das Locking nachgedacht werden
 	.poll_get_char = uart_avm_get_poll_char,
 	.poll_put_char = uart_avm_console_putchar,
 #endif /*--- CONFIG_CONSOLE_POLL ---*/
@@ -331,6 +332,7 @@ static void uart_avm_start_tx(struct uart_port *port) {
     unsigned long flags;
     struct avm_serial_priv *port_priv_data = port->private_data;
     spin_lock_irqsave(&avm_serial_lock, flags);
+
     if ( !port_priv_data->tx_enabled ) {
         UART_ASSERT(port_priv_data);
         UART_ASSERT(port_priv_data->uart_avm_enable_tx_irq);
@@ -340,7 +342,17 @@ static void uart_avm_start_tx(struct uart_port *port) {
         if(!uart_reboot_in_progress) {
             port_priv_data->uart_avm_enable_tx_irq(port_priv_data);
         }
-        port_priv_data->tx_enabled = 1;
+        port_priv_data->tx_enabled = jiffies;
+
+    } else if ( (jiffies - port_priv_data->tx_enabled) > HZ ) {
+        port_priv_data->tx_irq_timeout ++;
+#if defined(DEBUG_UART_AVM)
+        port_priv_data->start_tx_cnt ++;
+#endif
+        if(!uart_reboot_in_progress) {
+            port_priv_data->uart_avm_enable_tx_irq(port_priv_data);
+        }
+        port_priv_data->tx_enabled = jiffies;
     }
     spin_unlock_irqrestore(&avm_serial_lock, flags);
 }
@@ -459,7 +471,8 @@ static void uart_avm_shutdown(struct uart_port *port) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_set_termios(struct uart_port *port, struct ktermios *termios, struct ktermios *old) {
-    unsigned long flags;
+    unsigned long port_lock_flags;
+    unsigned long serial_lock_flags;
     unsigned int f_size_chg = 1;
     unsigned int f_baudrate_chg = 1;
     unsigned int cflag = termios->c_cflag;
@@ -467,6 +480,7 @@ static void uart_avm_set_termios(struct uart_port *port, struct ktermios *termio
     unsigned int wordsize = 0;
     unsigned int baudrate = 0;
 
+	spin_lock_irqsave(&port->lock, port_lock_flags);
     UART_ASSERT(port_priv_data);
 
 	/*
@@ -505,7 +519,6 @@ static void uart_avm_set_termios(struct uart_port *port, struct ktermios *termio
 			}
         }
 
-		spin_lock_irqsave(&avm_serial_lock, flags);
 
 		/*
 		 * Update the per-port timeout.
@@ -515,16 +528,20 @@ static void uart_avm_set_termios(struct uart_port *port, struct ktermios *termio
         if(f_size_chg) {
             UART_ASSERT(port_priv_data->uart_avm_set_wordsize);
             UART_PRINTK(KERN_INFO"[%s] wordsize=%d\n", __func__, wordsize);
+            spin_lock_irqsave(&avm_serial_lock, serial_lock_flags);
             port_priv_data->uart_avm_set_wordsize(port, wordsize);
+            spin_unlock_irqrestore(&avm_serial_lock, serial_lock_flags);
         }
         if ( f_baudrate_chg ) {
             port_priv_data->baudval = baudrate;
             UART_PRINTK(KERN_INFO"[%s] baudrate=%d\n", __func__, baudrate);
             UART_ASSERT(port_priv_data->uart_avm_set_baudrate);
+            spin_lock_irqsave(&avm_serial_lock, serial_lock_flags);
             port_priv_data->uart_avm_set_baudrate(port);
+            spin_unlock_irqrestore(&avm_serial_lock, serial_lock_flags);
         }
-		spin_unlock_irqrestore(&avm_serial_lock, flags);
     }
+	spin_unlock_irqrestore(&port->lock, port_lock_flags);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -727,10 +744,29 @@ static void __exit uart_avm_exit(void) {
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 static void uart_avm_console_write(struct console *co, const char *s, unsigned int count) {
+    unsigned long flags;
 	struct uart_port *port = &uart_avm_port[avm_console_uart];
-    struct avm_serial_priv *port_priv_data = port->private_data;
+	struct avm_serial_priv *port_priv_data = port->private_data;
+    int locked = 1;
 
-	uart_console_write(port, s, count, port_priv_data->uart_avm_console_putchar); 
+    local_irq_save(flags);
+    // dieser Lock dient dem Wechselseitigen ausschluss zwischen uart_avm_asc_console_putchar
+    // und dem zugriff auf die HardwareFifo in uart_avm_asc_tx_chars
+    if (port->sysrq) {
+        // ist schon im irq-handler gelockt
+        locked = 0;
+    } else if (oops_in_progress) {
+        locked = spin_trylock(&port->lock);
+    } else {
+        spin_lock(&port->lock);
+    }
+
+    uart_console_write(port, s, count, port_priv_data->uart_avm_console_putchar);
+
+    if(locked){
+        spin_unlock(&port->lock);
+    }
+    local_irq_restore(flags);
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/

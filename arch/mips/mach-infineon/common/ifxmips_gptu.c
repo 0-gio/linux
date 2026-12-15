@@ -606,6 +606,21 @@ unsigned int ifx_gptu_timer_yield_ack( unsigned int timer, unsigned int reload_r
 }
 EXPORT_SYMBOL(ifx_gptu_timer_yield_ack);
 
+void ifx_gptu_timer_yield_set_reload(unsigned int timer, unsigned int reload_val, unsigned int restart_timer) {
+	if (timer < FIRST_TIMER || timer >= FIRST_TIMER + timer_dev.number_of_timers)
+		return;
+
+	if (reload_val){
+		if (restart_timer) {
+			*IFXMIPS_GPTU_RUN((timer >> 1), (timer & 0x1)) = GPTU_RUN_CEN_SET(1);
+			*IFXMIPS_GPTU_RELOAD((timer >> 1), (timer & 0x1)) = reload_val;
+			*IFXMIPS_GPTU_RUN((timer >> 1), (timer & 0x1)) = GPTU_RUN_RL_SET(1) | GPTU_RUN_SEN_SET(1);
+		} else {
+			*IFXMIPS_GPTU_RELOAD((timer >> 1), (timer & 0x1)) = reload_val;
+		}
+	}
+}
+EXPORT_SYMBOL(ifx_gptu_timer_yield_set_reload);
 
 /*!
   \fn		int ifx_gptu_timer_stop(unsigned int timer)

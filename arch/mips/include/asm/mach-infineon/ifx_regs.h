@@ -112,6 +112,8 @@ typedef struct {
 #define IFX_FAMILY_xRX200               IFX_FAMILY_VR9
 #define IFX_FAMILY_AR10                 5
 #define IFX_FAMILY_xRX300               IFX_FAMILY_AR10
+#define IFX_FAMILY_GRX390               6
+#define IFX_FAMILY_xRX390               IFX_FAMILY_GRX390
     unsigned int        family_id;
 #define IFX_FAMILY_DANUBE_A1x           1
 #define IFX_FAMILY_TWINPASS_A1x         IFX_FAMILY_DANUBE_A1x
@@ -125,6 +127,8 @@ typedef struct {
 #define IFX_FAMILY_xRX200_A2x           IFX_FAMILY_VR9_A2x
 #define IFX_FAMILY_AR10_A1x             1
 #define IFX_FAMILY_xRX300_A1x           IFX_FAMILY_AR10_A1x
+#define IFX_FAMILY_GRX390_A1x           1
+#define IFX_FAMILY_xRX390_A1x           IFX_FAMILY_GRX390_A1x
     unsigned int        family_ver;
 #define IFX_PARTNUM_DANUBE              0x00EB
 #define IFX_PARTNUM_DANUBE_S            0x00ED
@@ -155,6 +159,10 @@ typedef struct {
 #define IFX_PARTNUM_GRX388              0x0009  //  3x3 Ethernet Router/Gateway
 #define IFX_PARTNUM_ARX368              0x000A  //  3x3 High-end Router
 #define IFX_PARTNUM_ARX388              0x000B  //  3x3 High-end Gateway
+#define IFX_PARTNUM_GRX383              0x0010 /* 2x2 router */
+#define IFX_PARTNUM_GRX369              0x0011 /* 2x2 high end router*/
+#define IFX_PARTNUM_GRX387              0x000F /* 2x2 high end router with 3GPHY */
+#define IFX_PARTNUM_GRX389              0x0012 /* 2x2 high end router with 4GPHY */
     unsigned int        part_number;
     unsigned int        chip_version;
     unsigned int        manufacturer_id;
@@ -223,6 +231,13 @@ static inline unsigned int ifx_get_chipid(ifx_chipid_t *p_chipid)
             p_chipid->family_id  = IFX_FAMILY_xRX300;
             p_chipid->family_ver = IFX_FAMILY_xRX300_A1x;
             break;
+        case IFX_PARTNUM_GRX383:
+        case IFX_PARTNUM_GRX369:
+        case IFX_PARTNUM_GRX387:
+        case IFX_PARTNUM_GRX389:
+            p_chipid->family_id  = IFX_FAMILY_xRX390;
+            p_chipid->family_ver = IFX_FAMILY_xRX390_A1x;
+            break;
         default:
             p_chipid->family_id = IFX_FAMILY_UNKNOWN;
     }
@@ -256,8 +271,11 @@ static inline unsigned int ifx_get_chipid(ifx_chipid_t *p_chipid)
 #define CLOCK_333M                          333333333
 #define CLOCK_393M                          393215332
 #define CLOCK_400M                          400000000
+#define CLOCK_432M                          433333333
 #define CLOCK_500M                          500000000
 #define CLOCK_600M                          600000000
+#define CLOCK_666M			    			666666666
+#define CLOCK_720M			    			720000000
 #define CLOCK_1000M                        1000000000
 
 #endif  /* IFX_CHIP_REGS_H */

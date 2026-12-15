@@ -129,7 +129,7 @@ ifx_pmu_clk_idx_to_module(u32 module_idx, u32 *real_module)
  * \return  0             Successfully get power state
  * \ingroup IFX_PMU_INTERNAL 
  */
-static int
+int
 ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
 {
     u32 reg;
@@ -149,6 +149,7 @@ ifx_pmu_clk_get_state(u32 module_idx, u32 *state)
     *state = (reg & regbit) > 0 ? 1: 0;
     return 0;
 }
+EXPORT_SYMBOL(ifx_pmu_clk_get_state);
 
 #ifdef CONFIG_AR10
 static inline int

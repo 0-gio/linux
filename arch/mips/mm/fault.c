@@ -28,15 +28,14 @@
 #if defined(CONFIG_NMI_ARBITER_WORKAROUND)
 #include <atheros.h>
 #endif/*--- #if defined(CONFIG_NMI_ARBITER_WORKAROUND) ---*/
+#if defined(CONFIG_AVM_POWER)
+#include <linux/avm_power.h>
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
 #include <linux/avm_profile.h>
 #endif /*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING) ---*/ 
 
-static atomic_t page_faultlink[NR_CPUS];
-unsigned int page_faultlink_max[NR_CPUS];
-unsigned int page_faultlink_sum[NR_CPUS];
-unsigned int page_faultlink_cnt[NR_CPUS];
 /*
  * This routine handles page faults.  It determines the address,
  * and the problem, and then passes it off to one of the appropriate
@@ -50,8 +49,11 @@ asmlinkage void do_page_fault(struct pt_regs *regs, unsigned long write,
 	struct mm_struct *mm = tsk->mm;
 	const int field = sizeof(unsigned long) * 2;
 	siginfo_t info;
-	int fault, max, cpu;
+	int fault;
 
+#if defined(CONFIG_AVM_SIMPLE_PROFILING) 
+    avm_simple_profiling_enter_irqcontext((unsigned int)regs->cp0_epc);
+#endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 #if 0
 	printk("Cpu%d[%s:%d:%0*lx:%ld:%0*lx]\n", raw_smp_processor_id(),
 	       current->comm, current->pid, field, address, write,
@@ -121,15 +123,18 @@ good_area:
 	 * make sure we exit gracefully rather than endlessly redo
 	 * the fault.
 	 */
-    cpu =  smp_processor_id();
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned int)regs->cp0_epc, AVM_PROFILE_PAGE_FAULT_ID);
 #endif/*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
-    max = atomic_inc_return(&page_faultlink[cpu]);
+#if defined(CONFIG_AVM_POWER)
+    avm_page_statistic_fault_get();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 	fault = handle_mm_fault(mm, vma, address, write ? FAULT_FLAG_WRITE : 0);
-    atomic_dec(&page_faultlink[cpu]);
+#if defined(CONFIG_AVM_POWER)
+    avm_page_statistic_fault_put();
+#endif/*--- #if defined(CONFIG_AVM_POWER) ---*/
 #if defined(CONFIG_AVM_SIMPLE_PROFILING) 
-    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, 0x1001);
+    avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, regs->cp0_epc, AVM_PROFILE_PAGE_FAULT_ID);
 #endif/*--- #endif ---*//*--- #if defined(CONFIG_AVM_SIMPLE_PROFILING)  ---*/
 
 	if (unlikely(fault & VM_FAULT_ERROR)) {
@@ -144,11 +149,6 @@ good_area:
 	else
 		tsk->min_flt++;
 
-    if(unlikely(max > page_faultlink_max[cpu])) {
-        page_faultlink_max[cpu] = max;
-    }
-    page_faultlink_sum[cpu] += max;
-    page_faultlink_cnt[cpu]++;
 	up_read(&mm->mmap_sem);
 	return;
 

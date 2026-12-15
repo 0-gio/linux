@@ -436,7 +436,7 @@ int display_dectsync(int loadcontrol){
     if(gdectsync.state < calibrate_timerirq) {
         return 1;
     }
-    printk(KERN_ERR"[%lu]idle(%d MHz) loadcntrl=%d: %d %%(%d %%) lost %ld wp=%d %% good=%lu.%02lu %% - v/l/t=%lu/%lu/%lu low=%lu us drift=%ld ns\n",
+    printk(KERN_ERR"[%lu]idle(%d MHz) loadcntrl=0x%x: %d %%(%d %%) lost %ld wp=%d %% good=%lu.%02lu %% - v/l/t=%lu/%lu/%lu low=%lu us drift=%ld ns\n",
        jiffies,
        gdectsync.clk * 2,
        loadcontrol,

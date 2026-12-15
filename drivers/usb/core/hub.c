@@ -2277,6 +2277,8 @@ static int hub_port_wait_reset(struct usb_hub *hub, int port1,
 		    (portstatus & USB_PORT_STAT_ENABLE)) {
 			if (hub_is_wusb(hub))
 				udev->speed = USB_SPEED_VARIABLE;
+			else if (hub_is_superspeed(hub->hdev) && ((hub->hdev->parent != NULL) || (portstatus & (1 << USB_PORT_FEAT_SUPERSPEED)) ) )
+				udev->speed = USB_SPEED_SUPER;
 			else if (portstatus & USB_PORT_STAT_HIGH_SPEED) {
 				udev->speed = USB_SPEED_HIGH;
 #ifdef CONFIG_MACH_AR934x
@@ -2978,9 +2980,9 @@ hub_port_init (struct usb_hub *hub, struct usb_device *udev, int port1,
 				"not supported yet.\n");
 		retval = -EINVAL;
 		goto fail;
-	} else if (!udev->config && oldspeed == USB_SPEED_SUPER) {
-		/* Don't reset USB 3.0 devices during an initial setup */
-		usb_set_device_state(udev, USB_STATE_DEFAULT);
+//	} else if (!udev->config && oldspeed == USB_SPEED_SUPER) {
+//		/* Don't reset USB 3.0 devices during an initial setup */
+//		usb_set_device_state(udev, USB_STATE_DEFAULT);
 	} else {
 		/* Reset the device; full speed may morph to high speed */
 		/* FIXME a USB 2.0 device may morph into SuperSpeed on reset. */

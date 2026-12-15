@@ -87,6 +87,15 @@ void rtnl_offload_write_unlock(void)
 }
 EXPORT_SYMBOL(rtnl_offload_write_unlock);
 
+void (*wait_for_link_to_offload_cpu_hook)(void) = NULL;
+EXPORT_SYMBOL(wait_for_link_to_offload_cpu_hook);
+
+void wait_for_link_to_offload_cpu(void){
+	if(wait_for_link_to_offload_cpu_hook != NULL)
+		wait_for_link_to_offload_cpu_hook();
+}
+
+
 // ---------------------------------
 //
 /*--- #define DEBUG_RTNL_LOCK ---*/

@@ -35,7 +35,7 @@
 /*
  *  Array Help Macro
  */
-#define NUM_ENTITY(x)                           (sizeof(x) / sizeof(*(x)))
+#define NUM_ENTITY(x) ARRAY_SIZE(x)
 
 /* Always report fatal error */
 #define IFX_KASSERT(exp, msg) do {    \
@@ -195,7 +195,7 @@ struct {                                                               \
 static inline int
 ifx_drv_ver(char *buf, char *module, int major, int mid, int minor)
 {
-    return sprintf(buf, "Lantiq %s driver, version %d.%d.%d, (c) 2001-2011 Lantiq Deutschland GmbH\n",
+    return sprintf(buf, "Lantiq %s driver, version %d.%d.%d, (c) 2001-2013 Lantiq Deutschland GmbH\n",
         module, major, mid, minor);
 }
 

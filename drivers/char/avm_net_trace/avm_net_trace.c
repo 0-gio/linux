@@ -14,6 +14,7 @@
 #include <asm/mach_avm.h>
 
 struct avm_net_trace avm_net_trace[MAX_AVM_NET_TRACE_DEVICES];
+DEFINE_SPINLOCK(avm_net_trace_lock);
 
 int __avm_net_trace_func (
 		struct avm_net_trace *ant, struct sk_buff *skb, 
@@ -95,7 +96,6 @@ static struct pcap_hdr_mgc pcap_hdr = {
 static long avm_net_device_ioctl(struct file *file,
                                            unsigned int cmd, unsigned long arg)
 {
-	DEFINE_SPINLOCK(lock);
 	unsigned long flags;
 	int ret = -EINVAL;
 
@@ -118,11 +118,11 @@ static long avm_net_device_ioctl(struct file *file,
 					len     = liste.buf_len; /* buffer length */
 					pos     = liste.u_buf;   /* pointer to buffer */
 
-					spin_lock_irqsave (&lock, flags);
+					spin_lock_irqsave (&avm_net_trace_lock, flags);
 					for (i = MAX_AVM_NET_TRACE_DEVICES - 1; i >= 0; i--) {
 
 						if (len - entry_siz < 0) {
-							spin_unlock_irqrestore (&lock, flags);
+							spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 							return -ENOMEM;
 						}
 
@@ -138,7 +138,7 @@ static long avm_net_device_ioctl(struct file *file,
 
 							/* copy in userspace */
 							if (copy_to_user(pos, &dev, entry_siz)) {
-								spin_unlock_irqrestore (&lock, flags);
+								spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 								return -EFAULT;
 							} else {
 								len -= entry_siz;/* reduce len */
@@ -148,7 +148,7 @@ static long avm_net_device_ioctl(struct file *file,
 						}
 					}
 					liste.buf_len = total_siz;
-					spin_unlock_irqrestore (&lock, flags);
+					spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 					if (copy_to_user((void *)arg, &liste, sizeof(liste))) {
 						return -EFAULT;
@@ -266,7 +266,6 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 
 	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = NULL;
-	DEFINE_SPINLOCK(lock);
 	unsigned long flags;
 
 	if (minor == 0)
@@ -278,12 +277,12 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 	if (minor >= MAX_AVM_NET_TRACE_DEVICES)
 		return -ENXIO;
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	ant = avm_net_trace + minor;
 
 	if (ant->ntd == NULL) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return -ENXIO;
 	}
 
@@ -296,7 +295,7 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 
 	printk (KERN_DEBUG "Starting new trace on device '%s'.\n", ant->ntd->name);
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 	if (ant->ant_state_change != NULL) {
 		ant->ant_state_change(ant->ntd, AVM_NET_TRACE_STATE_CHG_OPEN);
@@ -309,7 +308,6 @@ static int avm_net_device_release(struct inode *inode, struct file *file) {
 
 	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = (struct avm_net_trace *) file->private_data;
-	DEFINE_SPINLOCK(lock);
 	unsigned long flags;
 
 	if (minor == 0)
@@ -319,7 +317,7 @@ static int avm_net_device_release(struct inode *inode, struct file *file) {
 		ant->ant_state_change(ant->ntd, AVM_NET_TRACE_STATE_CHG_RELEASE);
 	}
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	file->private_data = NULL;
 	ant->is_open = 0;
@@ -330,7 +328,7 @@ static int avm_net_device_release(struct inode *inode, struct file *file) {
 	printk (KERN_DEBUG "avm_net_trace: Stopping trace on device '%s' (%lu pakets dropped).\n", 
 			ant->ntd->name, ant->dropped);
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 	return 0;
 }
@@ -366,7 +364,6 @@ EXPORT_SYMBOL(register_avm_net_trace_device);
 int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, int rbuf_size) {
 
 	int i;
-	DEFINE_SPINLOCK(lock);
 	unsigned long flags;
 	struct avm_net_trace *ant = NULL;
 
@@ -374,17 +371,17 @@ int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, i
 	if (ntd->minor == 0)
 		return -1;
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	for (i = 1; i < MAX_AVM_NET_TRACE_DEVICES; i++) {
 		if (ntd == avm_net_trace[i].ntd) {
-			spin_unlock_irqrestore (&lock, flags);
+			spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 			return -EEXIST;
 		}
 	}
 	
 	if ((ntd->minor != AVM_NET_TRACE_DYNAMIC_MINOR) && (avm_net_trace[ntd->minor].ntd)) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return -EEXIST;
 	}
 
@@ -403,7 +400,7 @@ int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, i
 	}
 
 	if (ant == NULL) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return -ENFILE;
 	}
 
@@ -420,7 +417,7 @@ int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, i
 	printk (KERN_INFO "avm_net_trace: New net trace device '%s' registered with minor %d.\n",
 			ntd->name, ant->minor);
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 	return 0;
 }
@@ -428,18 +425,17 @@ EXPORT_SYMBOL(register_avm_net_trace_device_permanent);
 
 void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 
-	DEFINE_SPINLOCK(lock);
 	unsigned long flags;
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	if (ntd->minor < 1 || ntd->minor >= MAX_AVM_NET_TRACE_DEVICES) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return;
 	}
 
 	if (avm_net_trace[ntd->minor].ntd != ntd) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return;
 	}
 
@@ -450,28 +446,27 @@ void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 	avm_net_trace[ntd->minor].ntd = NULL;
 	ntd->ant = NULL;
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 }
 EXPORT_SYMBOL(deregister_avm_net_trace_device);
 
 int register_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd, void (*cb)(struct avm_net_trace_device *, int)) {
 
-	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 	struct avm_net_trace *ant;
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	ant = ntd->ant;
 
 	if (ant == NULL) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return -EINVAL;
 	}
 
 	ntd->ant->ant_state_change = cb;
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 	return 0;
 }
@@ -479,22 +474,21 @@ EXPORT_SYMBOL(register_avm_net_device_state_change_cb);
 
 int deregister_avm_net_device_state_change_cb (struct avm_net_trace_device *ntd) {
 
-	spinlock_t lock = SPIN_LOCK_UNLOCKED;
 	unsigned long flags;
 	struct avm_net_trace *ant;
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	ant = ntd->ant;
 
 	if (ant == NULL) {
-		spin_unlock_irqrestore (&lock, flags);
+		spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 		return -EINVAL;
 	}
 
 	ntd->ant->ant_state_change = NULL;
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 	return 0;
 }
@@ -519,10 +513,9 @@ static int __init avm_net_trace_init (void) {
 static void __exit avm_net_trace_exit (void) {
 
 	int i;
-	DEFINE_SPINLOCK(lock);
 	unsigned long flags;
 
-	spin_lock_irqsave (&lock, flags);
+	spin_lock_irqsave (&avm_net_trace_lock, flags);
 
 	for (i = 0; i< MAX_AVM_NET_TRACE_DEVICES; i++) {
 		struct avm_net_trace *ant = avm_net_trace + i;
@@ -531,7 +524,7 @@ static void __exit avm_net_trace_exit (void) {
 		ant->ntd = NULL;
 	}
 
-	spin_unlock_irqrestore (&lock, flags);
+	spin_unlock_irqrestore (&avm_net_trace_lock, flags);
 
 	unregister_chrdev(AVM_NET_TRACE_MAJOR, "avm_net_device");
 }

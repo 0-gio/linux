@@ -997,6 +997,7 @@ rollback:
  */
 int dev_set_alias(struct net_device *dev, const char *alias, size_t len)
 {
+    char *new_ifalias;
 	ASSERT_RTNL();
 
 	if (len >= IFALIASZ)
@@ -1010,9 +1011,10 @@ int dev_set_alias(struct net_device *dev, const char *alias, size_t len)
 		return 0;
 	}
 
-	dev->ifalias = krealloc(dev->ifalias, len + 1, GFP_KERNEL);
-	if (!dev->ifalias)
+	new_ifalias= krealloc(dev->ifalias, len + 1, GFP_KERNEL);
+	if (!new_ifalias)
 		return -ENOMEM;
+    dev->ifalias = new_ifalias;
 
 	strlcpy(dev->ifalias, alias, len+1);
 	return len;
@@ -2937,7 +2939,7 @@ static void net_rx_action(struct softirq_action *h)
 		 * Allow this to run for 2 jiffies since which will allow
 		 * an average latency of 1.5/HZ.
 		 */
-		if (unlikely(budget <= 0 || time_after(jiffies, time_limit)))
+		if (unlikely(budget <= 0 || time_after_eq(jiffies, time_limit)))
 			goto softnet_break;
 
 		local_irq_enable();
@@ -4561,8 +4563,17 @@ static int acquire_offload_lock(struct net *net, const char *name){
     need_lock = ( dev && (dev->priv_flags & IFF_AVM_WLAN_OFFLOAD_DEVICE));
     read_unlock(&dev_base_lock);
 
-    if (need_lock)
+    if (need_lock){
         rtnl_offload_read_lock();
+        /*
+         * now we have to wait for for wasp device to become completely functional
+         * queue_state:
+         * - dev->flags: IFF_MULTICAST, IFF_BROADCAST, IFF_UP
+         * - dev->state: __LINK_STATE_START, __LINK_STATE_PRESENT
+         */
+        wait_for_link_to_offload_cpu();
+    }
+
     return need_lock;
 }
 

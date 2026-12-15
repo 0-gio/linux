@@ -9,8 +9,7 @@
 struct _ApplData *ApplData = NULL;
 unsigned int MaxApplData   = 0;             /* Array, große bei Treiber Init gesetzt   */
 unsigned int Karte;                         /* CAPI_INDEX                              */
-struct semaphore Register_Release_Sema;     /* Semaphore für Register/Release Operation*/
-struct semaphore ApplData_Sema;     /* Semaphore für Register/Release Operation*/
+static DEFINE_SPINLOCK(ApplData_Sema);
 /*--- NU_SEMAPHORE S_ToLink; ---*/                      /* Semaphore zum Senden auf Linkinterface  */
 
 void (*Stack_Register)(void *adata, unsigned int Mapper); /*  Callback Register im Stack       */
@@ -22,16 +21,16 @@ void (*Stack_Shutdown)(void);               /* Callback in Stack (E1_Exit)      
 unsigned int Appl_Find_ApplId(enum _capi_source CapiSource, unsigned int ApplId) {
     unsigned int Count;
     struct _ApplData *A;
-    down(&ApplData_Sema);
+    spin_lock_bh(&ApplData_Sema);
     A = &ApplData[0];
     for(Count = 0 ; Count < MaxApplData ; Count++) {
         if(A->InUse == _entry_in_use_ && A->ApplId == ApplId && A->CapiSource == CapiSource) {
-            up(&ApplData_Sema);
+            spin_unlock_bh(&ApplData_Sema);
             return Count + 1;
         }
         A++;
     }
-    up(&ApplData_Sema);
+    spin_unlock_bh(&ApplData_Sema);
     return 0;
 }
 
@@ -39,15 +38,15 @@ unsigned int Appl_Find_ApplId(enum _capi_source CapiSource, unsigned int ApplId)
 \*-------------------------------------------------------------------------------------*/
 unsigned int Appl_Find_EmptyApplId(void) {
     unsigned int Count;
-    down(&ApplData_Sema);
+    spin_lock_bh(&ApplData_Sema);
     for(Count = 0 ; Count < MaxApplData ; Count++) {
         if(ApplData[Count].InUse == _entry_not_used_) {
             ApplData[Count].InUse = _entry_register_pending;
-            up(&ApplData_Sema);
+            spin_unlock_bh(&ApplData_Sema);
             return Count + 1;
         }
     }
-    up(&ApplData_Sema);
+    spin_unlock_bh(&ApplData_Sema);
     return 0;
 }
 
@@ -75,20 +74,30 @@ char *Appl_PrintOneAppl(struct _ApplData *A) {
     struct _NCCIData *N;
     unsigned int Count;
     static char Buffer[256];
+	int len;
+	unsigned int maxlen = sizeof(Buffer);
+	char *p = Buffer;
 
-    sprintf(Buffer, "MapperId %u (Host %u", A->Nr + 1, A->ApplId);
-
-    sprintf(Buffer + strlen(Buffer), ") NCCIs %u B3BlockSize %u WindowSize %u", A->NCCIs, A->B3BlockSize, A->WindowSize);
-
+    len = snprintf(p, maxlen, "MapperId %u (Host %u", A->Nr + 1, A->ApplId);
+	if(len > 0) {
+		p += len, maxlen -= len;
+	}
+    len = snprintf(p, maxlen, ") NCCIs %u B3BlockSize %u WindowSize %u", A->NCCIs, A->B3BlockSize, A->WindowSize);
+	if(len > 0) {
+		p += len, maxlen -= len;
+	}
     N = A->NCCIData;
-    if(N == NULL)
+    if(N == NULL) {
         return Buffer;
-
+	}
     for(Count = 0 ; Count < A->NCCIs ; Count++, A++) {
         if(N->InUse == _entry_not_used_)
             continue;
-        sprintf(Buffer + strlen(Buffer), "\nNCCI 0x%8x WindowSize %u/%u ", N->NCCI, N->RxWindowSize, N->TxWindowSize);
-        sprintf(Buffer + strlen(Buffer), "Rx[%c%c%c%c%c%c%c%c] ",
+        len = snprintf(p, maxlen, "\nNCCI 0x%8x WindowSize %u/%u ", N->NCCI, N->RxWindowSize, N->TxWindowSize);
+		if(len > 0) {
+			p += len, maxlen -= len;
+		}
+        len = snprintf(p, maxlen, "Rx[%c%c%c%c%c%c%c%c] ",
             (N->RxWindowSize > 0) ? (N->RxBuffer[0].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
             (N->RxWindowSize > 1) ? (N->RxBuffer[1].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
             (N->RxWindowSize > 2) ? (N->RxBuffer[2].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
@@ -98,7 +107,10 @@ char *Appl_PrintOneAppl(struct _ApplData *A) {
             (N->RxWindowSize > 6) ? (N->RxBuffer[6].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
             (N->RxWindowSize > 7) ? (N->RxBuffer[7].InUse == _entry_in_use_ ? 'A' : 'F') : '.'
         );
-        sprintf(Buffer + strlen(Buffer), "Tx[%c%c%c%c%c%c%c%c]\n",
+		if(len > 0) {
+			p += len, maxlen -= len;
+		}
+        len = snprintf(p, maxlen, "Tx[%c%c%c%c%c%c%c%c]\n",
             (N->TxWindowSize > 0) ? (N->TxBuffer[0].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
             (N->TxWindowSize > 1) ? (N->TxBuffer[1].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
             (N->TxWindowSize > 2) ? (N->TxBuffer[2].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
@@ -108,6 +120,9 @@ char *Appl_PrintOneAppl(struct _ApplData *A) {
             (N->TxWindowSize > 6) ? (N->TxBuffer[6].InUse == _entry_in_use_ ? 'A' : 'F') : '.',
             (N->TxWindowSize > 7) ? (N->TxBuffer[7].InUse == _entry_in_use_ ? 'A' : 'F') : '.'
         );
+		if(len > 0) {
+			p += len, maxlen -= len;
+		}
     }
     return Buffer;
 }

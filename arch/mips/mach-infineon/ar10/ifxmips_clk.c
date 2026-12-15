@@ -115,6 +115,7 @@
 /*
  *  CGU Clock Sys Mux Register
  */
+#define CGU_SYS_CPU_FS			GET_BITS(*IFX_CGU_SYS, 10, 9)
 #define CGU_SYS_CPU			GET_BITS(*IFX_CGU_SYS, 7, 4)
 #define CGU_SYS_OCP			GET_BITS(*IFX_CGU_SYS, 2, 0)
 
@@ -210,6 +211,7 @@ static inline u32 dsm(int, u32 M, u32, u32, u32, u32, u32);
 static inline u32 cgu_get_pll0_fosc(void);
 static inline u32 cgu_get_pll1_fosc(void);
 static inline u32 cgu_get_pll2_fosc(void);
+inline u32 ifx_get_ddr_hz(void);
 
 /*
  * MPS SRAM backup mem pointer
@@ -564,6 +566,7 @@ u32 cgu_get_pp32_clock(void)
 {
     switch (CGU_CLKFSR_PPE){
     case 4: return CLOCK_400M;
+    case 2: return CLOCK_432M;
     case 1:
     default: return CLOCK_250M;
     }
@@ -1329,6 +1332,17 @@ static void __exit cgu_exit(void)
  */
 unsigned int ifx_get_cpu_hz(void)
 {
+#ifdef CONFIG_USE_EMULATOR
+    return EMULATOR_CPU_SPEED;
+#elif defined ( CONFIG_AR10_GRX390 )
+    switch (CGU_SYS_CPU_FS)
+    {
+        case (0): return CLOCK_600M;
+        case (1): return CLOCK_666M;
+        case (2): return CLOCK_720M;
+        default:  return CLOCK_600M;
+    }
+#else
     unsigned int sys_clk;
 
     switch ( *IFX_CGU_SYS & (0x01 << 8) )
@@ -1338,9 +1352,6 @@ unsigned int ifx_get_cpu_hz(void)
         default:       sys_clk = CLOCK_500M; break;
     }
 
-#ifdef CONFIG_USE_EMULATOR
-    return EMULATOR_CPU_SPEED;
-#else
     switch ( *IFX_CGU_SYS & (0x07 << 4) )
     {
         case (0 << 4): return sys_clk;
@@ -1362,6 +1373,14 @@ unsigned int ifx_get_fpi_hz(void)
 {
 #ifdef CONFIG_USE_EMULATOR
     return EMULATOR_CPU_SPEED >> 1;
+#elif defined ( CONFIG_AR10_GRX390 )
+    switch (CGU_SYS_CPU_FS)
+    {
+	case (0): return CLOCK_600M >> 1;
+	case (1): return CLOCK_666M >> 1;
+	case (2): return CLOCK_720M >> 1;
+	default:  return CLOCK_600M >> 1;
+    } 
 #else
     switch (CGU_IF_CLK_FPI_CLK)
     {
