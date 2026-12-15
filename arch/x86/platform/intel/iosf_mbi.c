@@ -25,7 +25,6 @@
 #define PCI_DEVICE_ID_INTEL_BRASWELL		0x2280
 #define PCI_DEVICE_ID_INTEL_QUARK_X1000		0x0958
 #define PCI_DEVICE_ID_INTEL_TANGIER		0x1170
-#define PCI_DEVICE_ID_INTEL_PUMA7	0x2B80
 
 static struct pci_dev *mbi_pdev;
 static DEFINE_SPINLOCK(iosf_mbi_lock);
@@ -534,7 +533,6 @@ static const struct pci_device_id iosf_mbi_pci_ids[] = {
 	{ PCI_DEVICE_DATA(INTEL, BRASWELL, PUNIT_SEMAPHORE_CHT) },
 	{ PCI_DEVICE_DATA(INTEL, QUARK_X1000, 0) },
 	{ PCI_DEVICE_DATA(INTEL, TANGIER, 0) },
-	{ PCI_DEVICE_DATA(INTEL, PUMA7, 0) },
 	{ 0, },
 };
 MODULE_DEVICE_TABLE(pci, iosf_mbi_pci_ids);

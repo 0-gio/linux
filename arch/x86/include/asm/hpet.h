@@ -100,11 +100,4 @@ static inline int is_hpet_enabled(void) { return 0; }
 #define default_setup_hpet_msi	NULL
 
 #endif
-
-#if IS_ENABLED(CONFIG_HPET_NMI_TIMER)
-extern int avm_nmi_timer_start(unsigned int cpu, int seconds);
-extern void avm_nmi_timer_stop(void);
-extern void avm_nmi_timer_update(void);
-extern bool avm_nmi_timer_expired(void);
-#endif /* CONFIG_HPET_NMI_TIMER */
 #endif /* _ASM_X86_HPET_H */

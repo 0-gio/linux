@@ -41,14 +41,9 @@ static int i2c_dw_init_slave(struct dw_i2c_dev *dev)
 {
 	int ret;
 
-	/* if the host is shared between other units on the SoC */
-	if (dev->shared_host && dev->acquire_ownership) {
-		ret = dev->acquire_ownership();
-		if (ret < 0) {
-			dev_WARN(dev->dev, "couldnt acquire ownership\n");
-			return ret;
-		}
-	}
+	ret = i2c_dw_acquire_lock(dev);
+	if (ret)
+		return ret;
 
 	/* Disable the adapter. */
 	__i2c_dw_disable(dev);

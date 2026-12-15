@@ -33,8 +33,6 @@
 #include <asm/trace/irq_vectors.h>
 #include <asm/kexec.h>
 #include <asm/reboot.h>
-#include <avm/power/power.h>
-#include <avm/profile/profile.h>
 
 /*
  *	Some notes on x86 processor bugs affecting SMP operation:
@@ -229,9 +227,7 @@ DEFINE_IDTENTRY_SYSVEC_SIMPLE(sysvec_reschedule_ipi)
 	ack_APIC_irq();
 	trace_reschedule_entry(RESCHEDULE_VECTOR);
 	inc_irq_stat(irq_resched_count);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_reschedule_ipi, 0x101);
 	scheduler_ipi();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_reschedule_ipi, 0x101);
 	trace_reschedule_exit(RESCHEDULE_VECTOR);
 }
 
@@ -240,9 +236,7 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_call_function)
 	ack_APIC_irq();
 	trace_call_function_entry(CALL_FUNCTION_VECTOR);
 	inc_irq_stat(irq_call_count);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_call_function, 0x102);
 	generic_smp_call_function_interrupt();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_call_function, 0x102);
 	trace_call_function_exit(CALL_FUNCTION_VECTOR);
 }
 
@@ -251,9 +245,7 @@ DEFINE_IDTENTRY_SYSVEC(sysvec_call_function_single)
 	ack_APIC_irq();
 	trace_call_function_single_entry(CALL_FUNCTION_SINGLE_VECTOR);
 	inc_irq_stat(irq_call_count);
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin, (unsigned long)sysvec_call_function_single, 0x103);
 	generic_smp_call_function_single_interrupt();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end, (unsigned long)sysvec_call_function_single, 0x103);
 	trace_call_function_single_exit(CALL_FUNCTION_SINGLE_VECTOR);
 }
 

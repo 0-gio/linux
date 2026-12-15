@@ -34,13 +34,8 @@
 #include <asm/vdso.h>			/* fixup_vdso_exception()	*/
 #include <asm/irq_stack.h>
 
-#include <asm/stacktrace.h>
-
 #define CREATE_TRACE_POINTS
 #include <asm/trace/exceptions.h>
-
-#include <avm/profile/profile.h>
-#include <avm/power/power.h>
 
 /*
  * Returns 0 if mmiotrace is disabled, or if the fault is not
@@ -1390,18 +1385,7 @@ good_area:
 	 * userland). The return to userland is identified whenever
 	 * FAULT_FLAG_USER|FAULT_FLAG_KILLABLE are both set in flags.
 	 */
-
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_begin,
-				instruction_pointer(regs),
-				AVM_PROFILE_PAGE_FAULT_ID);
-	avm_page_statistic_fault_get();
-
 	fault = handle_mm_fault(vma, address, flags, regs);
-
-	avm_page_statistic_fault_put();
-	avm_simple_profiling_log(avm_profile_data_type_hw_irq_end,
-				instruction_pointer(regs),
-				AVM_PROFILE_PAGE_FAULT_ID);
 
 	if (fault_signal_pending(fault, regs)) {
 		/*

@@ -6,10 +6,6 @@
  * Copyright (C) 2006 James Painter <jamie.painter@iname.com>
  * Copyright (c) 2002-2003 TiVo Inc.
  */
-/*
- * Includes Intel Corporation's changes/modifications dated: 2018.
- * Changed/modified portions - Copyright (c) 2018 , Intel Corporation.
- */
 
 #include "asix.h"
 
@@ -612,7 +608,6 @@ static void ax88772_suspend(struct usbnet *dev)
 		   asix_read_medium_status(dev, 1));
 }
 
-#if 0 /* was replaced for usbnet_suspend */
 static int asix_suspend(struct usb_interface *intf, pm_message_t message)
 {
 	struct usbnet *dev = usb_get_intfdata(intf);
@@ -623,7 +618,6 @@ static int asix_suspend(struct usb_interface *intf, pm_message_t message)
 
 	return usbnet_suspend(intf, message);
 }
-#endif
 
 static void ax88772_resume(struct usbnet *dev)
 {
@@ -652,7 +646,6 @@ static void ax88772a_resume(struct usbnet *dev)
 		phy_start(priv->phydev);
 }
 
-#if 0 /* was replaced for usbnet_resume */
 static int asix_resume(struct usb_interface *intf)
 {
 	struct usbnet *dev = usb_get_intfdata(intf);
@@ -663,7 +656,6 @@ static int asix_resume(struct usb_interface *intf)
 
 	return usbnet_resume(intf);
 }
-#endif
 
 static int ax88772_init_mdio(struct usbnet *dev)
 {
@@ -1439,14 +1431,9 @@ static struct usb_driver asix_driver = {
 	.name =		DRIVER_NAME,
 	.id_table =	products,
 	.probe =	usbnet_probe,
-	/*
-	 * Changing .suspend, .resume and .reset_resume
-	 * from asix implementation to standard usbnet implementation
-	 * for compability 3.12 and 4.9 kernel versions.
-	 */
-	.suspend =	usbnet_suspend,
-	.resume =	usbnet_resume,
-	.reset_resume =	usbnet_resume,
+	.suspend =	asix_suspend,
+	.resume =	asix_resume,
+	.reset_resume =	asix_resume,
 	.disconnect =	usbnet_disconnect,
 	.supports_autosuspend = 1,
 	.disable_hub_initiated_lpm = 1,
