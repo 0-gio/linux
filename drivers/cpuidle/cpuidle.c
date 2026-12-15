@@ -17,7 +17,6 @@
 #include <linux/cpuidle.h>
 #include <linux/ktime.h>
 #include <linux/hrtimer.h>
-#include <trace/events/power.h>
 
 #include "cpuidle.h"
 
@@ -76,11 +75,8 @@ static void cpuidle_idle_call(void)
 #endif
 	/* ask the governor for the next state */
 	next_state = cpuidle_curr_governor->select(dev);
-	if (need_resched()) {
-		local_irq_enable();
+	if (need_resched())
 		return;
-	}
-
 	target_state = &dev->states[next_state];
 
 	/* enter the state and update stats */
@@ -95,7 +91,6 @@ static void cpuidle_idle_call(void)
 	/* give the governor an opportunity to reflect on the outcome */
 	if (cpuidle_curr_governor->reflect)
 		cpuidle_curr_governor->reflect(dev);
-	trace_power_end(0);
 }
 
 /**

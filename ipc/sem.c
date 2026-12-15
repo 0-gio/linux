@@ -129,7 +129,6 @@ void sem_init_ns(struct ipc_namespace *ns)
 void sem_exit_ns(struct ipc_namespace *ns)
 {
 	free_ipcs(ns, &sem_ids(ns), freeary);
-	idr_destroy(&ns->ids[IPC_SEM_IDS].ipcs_idr);
 }
 #endif
 
@@ -314,7 +313,6 @@ SYSCALL_DEFINE3(semget, key_t, key, int, nsems, int, semflg)
 	struct ipc_namespace *ns;
 	struct ipc_ops sem_ops;
 	struct ipc_params sem_params;
-	int id;
 
 	ns = current->nsproxy->ipc_ns;
 
@@ -329,16 +327,7 @@ SYSCALL_DEFINE3(semget, key_t, key, int, nsems, int, semflg)
 	sem_params.flg = semflg;
 	sem_params.u.nsems = nsems;
 
-	id = ipcget(ns, &sem_ids(ns), &sem_ops, &sem_params);
-
-#if 0
-	if (id >= 0)
-	   printk(KERN_NOTICE "%s(%d): semget(0x%lx,%d,0%o)=%d\n",
-						  current->comm, current->pid,
-						  key, nsems, semflg, id);
-#endif
-
-	return id;
+	return ipcget(ns, &sem_ids(ns), &sem_ops, &sem_params);
 }
 
 /*
@@ -569,8 +558,6 @@ static unsigned long copy_semid_to_user(void __user *buf, struct semid64_ds *in,
 	case IPC_OLD:
 	    {
 		struct semid_ds out;
-
-		memset(&out, 0, sizeof(out));
 
 		ipc64_perm_to_ipc_perm(&in->sem_perm, &out.sem_perm);
 
@@ -909,7 +896,6 @@ SYSCALL_DEFINE(semctl)(int semid, int semnum, int cmd, union semun arg)
 	if (semid < 0)
 		return -EINVAL;
 
-
 	version = ipc_parse_version(&cmd);
 	ns = current->nsproxy->ipc_ns;
 
@@ -927,9 +913,6 @@ SYSCALL_DEFINE(semctl)(int semid, int semnum, int cmd, union semun arg)
 	case GETZCNT:
 	case SETVAL:
 	case SETALL:
-	   if (semid == 0)
-		  printk(KERN_ERR "semctl(: %s(%d): using uninitialized semid (0).\n",
-						  current->comm, current->pid);
 		err = semctl_main(ns,semid,semnum,cmd,version,arg);
 		return err;
 	case IPC_RMID:
@@ -1084,10 +1067,6 @@ SYSCALL_DEFINE4(semtimedop, int, semid, struct sembuf __user *, tsops,
 	struct sem_queue queue;
 	unsigned long jiffies_left = 0;
 	struct ipc_namespace *ns;
-
-	if (semid == 0)
-	   printk(KERN_ERR "sem(timed)op: %s(%d): using uninitialized semid (0).\n",
-					   current->comm, current->pid);
 
 	ns = current->nsproxy->ipc_ns;
 
@@ -1311,8 +1290,8 @@ void exit_sem(struct task_struct *tsk)
 		int i;
 
 		rcu_read_lock();
-		un = list_entry_rcu(ulp->list_proc.next,
-				    struct sem_undo, list_proc);
+		un = list_entry(rcu_dereference(ulp->list_proc.next),
+					struct sem_undo, list_proc);
 		if (&un->list_proc == &ulp->list_proc)
 			semid = -1;
 		 else
@@ -1350,10 +1329,6 @@ void exit_sem(struct task_struct *tsk)
 			struct sem * semaphore = &sma->sem_base[i];
 			if (un->semadj[i]) {
 				semaphore->semval += un->semadj[i];
-				printk(KERN_NOTICE "%s(%d): sem-undo(%d) += %d (semval %d) \n",
-					               tsk->comm, tsk->pid,
-					               semid,
-								   un->semadj[i], semaphore->semval);
 				/*
 				 * Range checks of the new semaphore value,
 				 * not defined by sus:
