@@ -10,8 +10,6 @@
 #include <linux/clockchips.h>
 #include <linux/interrupt.h>
 #include <linux/percpu.h>
-#include <linux/smp.h>
-#include <linux/irq.h>
 
 #include <asm/smtc_ipi.h>
 #include <asm/time.h>
@@ -44,12 +42,12 @@
  * is always going to be overkill, but always going to be enough.
  */
 
-static unsigned long smtc_nexttime[NR_CPUS][NR_CPUS];
+unsigned long smtc_nexttime[NR_CPUS][NR_CPUS];
 static int smtc_nextinvpe[NR_CPUS];
 
 /*
  * Timestamps stored are absolute values to be programmed
- * into Count register.	 Valid timestamps will never be zero.
+ * into Count register.  Valid timestamps will never be zero.
  * If a Zero Count value is actually calculated, it is converted
  * to be a 1, which will introduce 1 or two CPU cycles of error
  * roughly once every four billion events, which at 1000 HZ means
@@ -174,12 +172,11 @@ void smtc_distribute_timer(int vpe)
 	unsigned int mtflags;
 	int cpu;
 	struct clock_event_device *cd;
-	unsigned long nextstamp;
+	unsigned long nextstamp = 0L;
 	unsigned long reference;
 
 
 repeat:
-	nextstamp = 0L;
 	for_each_online_cpu(cpu) {
 	    /*
 	     * Find virtual CPUs within the current VPE who have

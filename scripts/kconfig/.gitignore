@@ -2,21 +2,18 @@
 # Generated files
 #
 config*
-*.lex.c
+lex.*.c
 *.tab.c
 *.tab.h
 zconf.hash.c
 *.moc
-gconf.glade.h
-*.pot
-*.mo
+lkc_defs.h
 
 #
 # configuration programs
 #
 conf
 mconf
-nconf
 qconf
 gconf
 kxgettext

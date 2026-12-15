@@ -16,8 +16,6 @@
 #include <linux/parser.h>
 #include <linux/magic.h>
 #include <linux/sched.h>
-#include <linux/slab.h>
-#include <linux/writeback.h>
 #include "affs.h"
 
 extern struct timezone sys_tz;
@@ -26,73 +24,47 @@ static int affs_statfs(struct dentry *dentry, struct kstatfs *buf);
 static int affs_remount (struct super_block *sb, int *flags, char *data);
 
 static void
-affs_commit_super(struct super_block *sb, int wait)
-{
-	struct affs_sb_info *sbi = AFFS_SB(sb);
-	struct buffer_head *bh = sbi->s_root_bh;
-	struct affs_root_tail *tail = AFFS_ROOT_TAIL(sb, bh);
-
-	lock_buffer(bh);
-	secs_to_datestamp(get_seconds(), &tail->disk_change);
-	affs_fix_checksum(sb, bh);
-	unlock_buffer(bh);
-
-	mark_buffer_dirty(bh);
-	if (wait)
-		sync_dirty_buffer(bh);
-}
-
-static void
 affs_put_super(struct super_block *sb)
 {
 	struct affs_sb_info *sbi = AFFS_SB(sb);
 	pr_debug("AFFS: put_super()\n");
 
-	cancel_delayed_work_sync(&sbi->sb_work);
+	if (!(sb->s_flags & MS_RDONLY)) {
+		AFFS_ROOT_TAIL(sb, sbi->s_root_bh)->bm_flag = cpu_to_be32(1);
+		secs_to_datestamp(get_seconds(),
+				  &AFFS_ROOT_TAIL(sb, sbi->s_root_bh)->disk_change);
+		affs_fix_checksum(sb, sbi->s_root_bh);
+		mark_buffer_dirty(sbi->s_root_bh);
+	}
+
 	kfree(sbi->s_prefix);
 	affs_free_bitmap(sb);
 	affs_brelse(sbi->s_root_bh);
 	kfree(sbi);
 	sb->s_fs_info = NULL;
+	return;
 }
 
-static int
-affs_sync_fs(struct super_block *sb, int wait)
+static void
+affs_write_super(struct super_block *sb)
 {
-	affs_commit_super(sb, wait);
-	return 0;
-}
-
-static void flush_superblock(struct work_struct *work)
-{
-	struct affs_sb_info *sbi;
-	struct super_block *sb;
-
-	sbi = container_of(work, struct affs_sb_info, sb_work.work);
-	sb = sbi->sb;
-
-	spin_lock(&sbi->work_lock);
-	sbi->work_queued = 0;
-	spin_unlock(&sbi->work_lock);
-
-	affs_commit_super(sb, 1);
-}
-
-void affs_mark_sb_dirty(struct super_block *sb)
-{
+	int clean = 2;
 	struct affs_sb_info *sbi = AFFS_SB(sb);
-	unsigned long delay;
 
-	if (sb->s_flags & MS_RDONLY)
-	       return;
+	if (!(sb->s_flags & MS_RDONLY)) {
+		//	if (sbi->s_bitmap[i].bm_bh) {
+		//		if (buffer_dirty(sbi->s_bitmap[i].bm_bh)) {
+		//			clean = 0;
+		AFFS_ROOT_TAIL(sb, sbi->s_root_bh)->bm_flag = cpu_to_be32(clean);
+		secs_to_datestamp(get_seconds(),
+				  &AFFS_ROOT_TAIL(sb, sbi->s_root_bh)->disk_change);
+		affs_fix_checksum(sb, sbi->s_root_bh);
+		mark_buffer_dirty(sbi->s_root_bh);
+		sb->s_dirt = !clean;	/* redo until bitmap synced */
+	} else
+		sb->s_dirt = 0;
 
-	spin_lock(&sbi->work_lock);
-	if (!sbi->work_queued) {
-	       delay = msecs_to_jiffies(dirty_writeback_interval * 10);
-	       queue_delayed_work(system_long_wq, &sbi->sb_work, delay);
-	       sbi->work_queued = 1;
-	}
-	spin_unlock(&sbi->work_lock);
+	pr_debug("AFFS: write_super() at %lu, clean=%d\n", get_seconds(), clean);
 }
 
 static struct kmem_cache * affs_inode_cachep;
@@ -113,23 +85,17 @@ static struct inode *affs_alloc_inode(struct super_block *sb)
 	return &i->vfs_inode;
 }
 
-static void affs_i_callback(struct rcu_head *head)
-{
-	struct inode *inode = container_of(head, struct inode, i_rcu);
-	kmem_cache_free(affs_inode_cachep, AFFS_I(inode));
-}
-
 static void affs_destroy_inode(struct inode *inode)
 {
-	call_rcu(&inode->i_rcu, affs_i_callback);
+	kmem_cache_free(affs_inode_cachep, AFFS_I(inode));
 }
 
 static void init_once(void *foo)
 {
 	struct affs_inode_info *ei = (struct affs_inode_info *) foo;
 
-	sema_init(&ei->i_link_lock, 1);
-	sema_init(&ei->i_ext_lock, 1);
+	init_MUTEX(&ei->i_link_lock);
+	init_MUTEX(&ei->i_ext_lock);
 	inode_init_once(&ei->vfs_inode);
 }
 
@@ -147,11 +113,6 @@ static int init_inodecache(void)
 
 static void destroy_inodecache(void)
 {
-	/*
-	 * Make sure all delayed rcu free inodes are flushed before we
-	 * destroy cache.
-	 */
-	rcu_barrier();
 	kmem_cache_destroy(affs_inode_cachep);
 }
 
@@ -159,9 +120,10 @@ static const struct super_operations affs_sops = {
 	.alloc_inode	= affs_alloc_inode,
 	.destroy_inode	= affs_destroy_inode,
 	.write_inode	= affs_write_inode,
-	.evict_inode	= affs_evict_inode,
+	.delete_inode	= affs_delete_inode,
+	.clear_inode	= affs_clear_inode,
 	.put_super	= affs_put_super,
-	.sync_fs	= affs_sync_fs,
+	.write_super	= affs_write_super,
 	.statfs		= affs_statfs,
 	.remount_fs	= affs_remount,
 	.show_options	= generic_show_options,
@@ -193,7 +155,7 @@ static const match_table_t tokens = {
 };
 
 static int
-parse_options(char *options, kuid_t *uid, kgid_t *gid, int *mode, int *reserved, s32 *root,
+parse_options(char *options, uid_t *uid, gid_t *gid, int *mode, int *reserved, s32 *root,
 		int *blocksize, char **prefix, char *volume, unsigned long *mount_opts)
 {
 	char *p;
@@ -221,7 +183,7 @@ parse_options(char *options, kuid_t *uid, kgid_t *gid, int *mode, int *reserved,
 		switch (token) {
 		case Opt_bs:
 			if (match_int(&args[0], &n))
-				return 0;
+				return -EINVAL;
 			if (n != 512 && n != 1024 && n != 2048
 			    && n != 4096) {
 				printk ("AFFS: Invalid blocksize (512, 1024, 2048, 4096 allowed)\n");
@@ -231,7 +193,7 @@ parse_options(char *options, kuid_t *uid, kgid_t *gid, int *mode, int *reserved,
 			break;
 		case Opt_mode:
 			if (match_octal(&args[0], &option))
-				return 0;
+				return 1;
 			*mode = option & 0777;
 			*mount_opts |= SF_SETMODE;
 			break;
@@ -239,6 +201,8 @@ parse_options(char *options, kuid_t *uid, kgid_t *gid, int *mode, int *reserved,
 			*mount_opts |= SF_MUFS;
 			break;
 		case Opt_prefix:
+			/* Free any previous prefix */
+			kfree(*prefix);
 			*prefix = match_strdup(&args[0]);
 			if (!*prefix)
 				return 0;
@@ -249,26 +213,22 @@ parse_options(char *options, kuid_t *uid, kgid_t *gid, int *mode, int *reserved,
 			break;
 		case Opt_reserved:
 			if (match_int(&args[0], reserved))
-				return 0;
+				return 1;
 			break;
 		case Opt_root:
 			if (match_int(&args[0], root))
-				return 0;
+				return 1;
 			break;
 		case Opt_setgid:
 			if (match_int(&args[0], &option))
-				return 0;
-			*gid = make_kgid(current_user_ns(), option);
-			if (!gid_valid(*gid))
-				return 0;
+				return 1;
+			*gid = option;
 			*mount_opts |= SF_SETGID;
 			break;
 		case Opt_setuid:
 			if (match_int(&args[0], &option))
-				return 0;
-			*uid = make_kuid(current_user_ns(), option);
-			if (!uid_valid(*uid))
-				return 0;
+				return -EINVAL;
+			*uid = option;
 			*mount_opts |= SF_SETUID;
 			break;
 		case Opt_verbose:
@@ -310,8 +270,8 @@ static int affs_fill_super(struct super_block *sb, void *data, int silent)
 	int			 num_bm;
 	int			 i, j;
 	s32			 key;
-	kuid_t			 uid;
-	kgid_t			 gid;
+	uid_t			 uid;
+	gid_t			 gid;
 	int			 reserved;
 	unsigned long		 mount_flags;
 	int			 tmp_flags;	/* fix remount prototype... */
@@ -329,20 +289,13 @@ static int affs_fill_super(struct super_block *sb, void *data, int silent)
 	sbi = kzalloc(sizeof(struct affs_sb_info), GFP_KERNEL);
 	if (!sbi)
 		return -ENOMEM;
-
 	sb->s_fs_info = sbi;
-	sbi->sb = sb;
 	mutex_init(&sbi->s_bmlock);
-	spin_lock_init(&sbi->symlink_lock);
-	spin_lock_init(&sbi->work_lock);
-	INIT_DELAYED_WORK(&sbi->sb_work, flush_superblock);
 
 	if (!parse_options(data,&uid,&gid,&i,&reserved,&root_block,
 				&blocksize,&sbi->s_prefix,
 				sbi->s_volume, &mount_flags)) {
 		printk(KERN_ERR "AFFS: Error parsing options\n");
-		kfree(sbi->s_prefix);
-		kfree(sbi);
 		return -EINVAL;
 	}
 	/* N.B. after this point s_prefix must be released */
@@ -502,19 +455,15 @@ got_root:
 	root_inode = affs_iget(sb, root_block);
 	if (IS_ERR(root_inode)) {
 		ret = PTR_ERR(root_inode);
-		goto out_error;
+		goto out_error_noinode;
 	}
 
-	if (AFFS_SB(sb)->s_flags & SF_INTL)
-		sb->s_d_op = &affs_intl_dentry_operations;
-	else
-		sb->s_d_op = &affs_dentry_operations;
-
-	sb->s_root = d_make_root(root_inode);
+	sb->s_root = d_alloc_root(root_inode);
 	if (!sb->s_root) {
 		printk(KERN_ERR "AFFS: Get root inode failed\n");
 		goto out_error;
 	}
+	sb->s_root->d_op = &affs_dentry_operations;
 
 	pr_debug("AFFS: s_flags=%lX\n",sb->s_flags);
 	return 0;
@@ -523,6 +472,9 @@ got_root:
 	 * Begin the cascaded cleanup ...
 	 */
 out_error:
+	if (root_inode)
+		iput(root_inode);
+out_error_noinode:
 	kfree(sbi->s_bitmap);
 	affs_brelse(root_bh);
 	kfree(sbi->s_prefix);
@@ -536,52 +488,40 @@ affs_remount(struct super_block *sb, int *flags, char *data)
 {
 	struct affs_sb_info	*sbi = AFFS_SB(sb);
 	int			 blocksize;
-	kuid_t			 uid;
-	kgid_t			 gid;
+	uid_t			 uid;
+	gid_t			 gid;
 	int			 mode;
 	int			 reserved;
 	int			 root_block;
 	unsigned long		 mount_flags;
 	int			 res = 0;
 	char			*new_opts = kstrdup(data, GFP_KERNEL);
-	char			 volume[32];
-	char			*prefix = NULL;
 
 	pr_debug("AFFS: remount(flags=0x%x,opts=\"%s\")\n",*flags,data);
 
 	*flags |= MS_NODIRATIME;
 
-	memcpy(volume, sbi->s_volume, 32);
 	if (!parse_options(data, &uid, &gid, &mode, &reserved, &root_block,
-			   &blocksize, &prefix, volume,
+			   &blocksize, &sbi->s_prefix, sbi->s_volume,
 			   &mount_flags)) {
-		kfree(prefix);
 		kfree(new_opts);
 		return -EINVAL;
 	}
-
-	flush_delayed_work(&sbi->sb_work);
 	replace_mount_options(sb, new_opts);
 
 	sbi->s_flags = mount_flags;
 	sbi->s_mode  = mode;
 	sbi->s_uid   = uid;
 	sbi->s_gid   = gid;
-	/* protect against readers */
-	spin_lock(&sbi->symlink_lock);
-	if (prefix) {
-		kfree(sbi->s_prefix);
-		sbi->s_prefix = prefix;
-	}
-	memcpy(sbi->s_volume, volume, 32);
-	spin_unlock(&sbi->symlink_lock);
 
 	if ((*flags & MS_RDONLY) == (sb->s_flags & MS_RDONLY))
 		return 0;
-
-	if (*flags & MS_RDONLY)
+	if (*flags & MS_RDONLY) {
+		sb->s_dirt = 1;
+		while (sb->s_dirt)
+			affs_write_super(sb);
 		affs_free_bitmap(sb);
-	else
+	} else
 		res = affs_init_bitmap(sb, flags);
 
 	return res;
@@ -609,20 +549,20 @@ affs_statfs(struct dentry *dentry, struct kstatfs *buf)
 	return 0;
 }
 
-static struct dentry *affs_mount(struct file_system_type *fs_type,
-	int flags, const char *dev_name, void *data)
+static int affs_get_sb(struct file_system_type *fs_type,
+	int flags, const char *dev_name, void *data, struct vfsmount *mnt)
 {
-	return mount_bdev(fs_type, flags, dev_name, data, affs_fill_super);
+	return get_sb_bdev(fs_type, flags, dev_name, data, affs_fill_super,
+			   mnt);
 }
 
 static struct file_system_type affs_fs_type = {
 	.owner		= THIS_MODULE,
 	.name		= "affs",
-	.mount		= affs_mount,
+	.get_sb		= affs_get_sb,
 	.kill_sb	= kill_block_super,
 	.fs_flags	= FS_REQUIRES_DEV,
 };
-MODULE_ALIAS_FS("affs");
 
 static int __init init_affs_fs(void)
 {

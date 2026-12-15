@@ -15,7 +15,6 @@
  *  GNU General Public License for more details.
  */
 #include <linux/kernel.h>
-#include <linux/export.h>
 #include <linux/init.h>
 #include <linux/ctype.h>
 #include <linux/string.h>
@@ -111,6 +110,7 @@ static struct korina_device korina_dev0_data = {
 static struct platform_device korina_dev0 = {
 	.id = -1,
 	.name = "korina",
+	.dev.driver_data = &korina_dev0_data,
 	.resource = korina_dev0_res,
 	.num_resources = ARRAY_SIZE(korina_dev0_res),
 };
@@ -215,9 +215,9 @@ static struct resource rb532_wdt_res[] = {
 };
 
 static struct platform_device rb532_wdt = {
-	.name		= "rc32434_wdt",
-	.id		= -1,
-	.resource	= rb532_wdt_res,
+	.name 		= "rc32434_wdt",
+	.id 		= -1,
+	.resource 	= rb532_wdt_res,
 	.num_resources	= ARRAY_SIZE(rb532_wdt_res),
 };
 
@@ -235,8 +235,8 @@ static struct plat_serial8250_port rb532_uart_res[] = {
 };
 
 static struct platform_device rb532_uart = {
-	.name		   = "serial8250",
-	.id		   = PLAT8250_DEV_PLATFORM,
+	.name              = "serial8250",
+	.id                = PLAT8250_DEV_PLATFORM,
 	.dev.platform_data = &rb532_uart_res,
 };
 
@@ -252,28 +252,34 @@ static struct platform_device *rb532_devs[] = {
 
 static void __init parse_mac_addr(char *macstr)
 {
-	int i, h, l;
+	int i, j;
+	unsigned char result, value;
 
 	for (i = 0; i < 6; i++) {
+		result = 0;
+
 		if (i != 5 && *(macstr + 2) != ':')
 			return;
 
-		h = hex_to_bin(*macstr++);
-		if (h == -1)
-			return;
-
-		l = hex_to_bin(*macstr++);
-		if (l == -1)
-			return;
+		for (j = 0; j < 2; j++) {
+			if (isxdigit(*macstr)
+			    && (value =
+				isdigit(*macstr) ? *macstr -
+				'0' : toupper(*macstr) - 'A' + 10) < 16) {
+				result = result * 16 + value;
+				macstr++;
+			} else
+				return;
+		}
 
 		macstr++;
-		korina_dev0_data.mac[i] = (h << 4) + l;
+		korina_dev0_data.mac[i] = result;
 	}
 }
 
 
 /* NAND definitions */
-#define NAND_CHIP_DELAY 25
+#define NAND_CHIP_DELAY	25
 
 static void __init rb532_nand_setup(void)
 {
@@ -293,6 +299,7 @@ static void __init rb532_nand_setup(void)
 	rb532_nand_data.chip.nr_partitions = ARRAY_SIZE(rb532_partition_info);
 	rb532_nand_data.chip.partitions = rb532_partition_info;
 	rb532_nand_data.chip.chip_delay = NAND_CHIP_DELAY;
+	rb532_nand_data.chip.options = NAND_NO_AUTOINCR;
 }
 
 
@@ -324,8 +331,6 @@ static int __init plat_setup_devices(void)
 
 	/* set the uart clock to the current cpu frequency */
 	rb532_uart_res[0].uartclk = idt_cpu_freq;
-
-	dev_set_drvdata(&korina_dev0.dev, &korina_dev0_data);
 
 	return platform_add_devices(rb532_devs, ARRAY_SIZE(rb532_devs));
 }

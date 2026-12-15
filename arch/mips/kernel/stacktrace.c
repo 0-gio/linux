@@ -1,11 +1,13 @@
 /*
+ * arch/mips/kernel/stacktrace.c
+ *
  * Stack trace management functions
  *
  *  Copyright (C) 2006 Atsushi Nemoto <anemo@mba.ocn.ne.jp>
  */
 #include <linux/sched.h>
 #include <linux/stacktrace.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <asm/stacktrace.h>
 
 /*

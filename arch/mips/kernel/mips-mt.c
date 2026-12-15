@@ -6,13 +6,14 @@
 #include <linux/device.h>
 #include <linux/kernel.h>
 #include <linux/sched.h>
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/security.h>
 
 #include <asm/cpu.h>
 #include <asm/processor.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
+#include <asm/system.h>
 #include <asm/hardirq.h>
 #include <asm/mmu_context.h>
 #include <asm/mipsmtregs.h>
@@ -30,11 +31,7 @@ static int __init maxvpes(char *str)
 
 __setup("maxvpes=", maxvpes);
 
-#ifdef CONFIG_MIPS_MT_TC_LIMIT
-int tclimit = CONFIG_MIPS_MT_TC_LIMIT;
-#else
 int tclimit;
-#endif
 
 static int __init maxtcs(char *str)
 {
@@ -67,78 +64,71 @@ void mips_mt_regdump(unsigned long mvpctl)
 
 	local_irq_save(flags);
 	vpflags = dvpe();
-	printk(KERN_EMERG"=== MIPS MT State Dump ===\n");
-	printk(KERN_EMERG"-- Global State --\n");
-	printk(KERN_EMERG"   MVPControl Passed: %08lx\n", mvpctl);
-	printk(KERN_EMERG"   MVPControl Read: %08lx\n", vpflags);
-	printk(KERN_EMERG"   MVPConf0 : %08lx\n", (mvpconf0 = read_c0_mvpconf0()));
+	printk("=== MIPS MT State Dump ===\n");
+	printk("-- Global State --\n");
+	printk("   MVPControl Passed: %08lx\n", mvpctl);
+	printk("   MVPControl Read: %08lx\n", vpflags);
+	printk("   MVPConf0 : %08lx\n", (mvpconf0 = read_c0_mvpconf0()));
 	nvpe = ((mvpconf0 & MVPCONF0_PVPE) >> MVPCONF0_PVPE_SHIFT) + 1;
 	ntc = ((mvpconf0 & MVPCONF0_PTC) >> MVPCONF0_PTC_SHIFT) + 1;
-	printk(KERN_EMERG"-- per-VPE State --\n");
+	printk("-- per-VPE State --\n");
 	for (i = 0; i < nvpe; i++) {
 		for (tc = 0; tc < ntc; tc++) {
 			settc(tc);
 			if ((read_tc_c0_tcbind() & TCBIND_CURVPE) == i) {
-				printk(KERN_EMERG"  VPE %d\n", i);
-				printk(KERN_EMERG"   VPEControl : %08lx\n",
+				printk("  VPE %d\n", i);
+				printk("   VPEControl : %08lx\n",
 				       read_vpe_c0_vpecontrol());
-				printk(KERN_EMERG"   VPEConf0 : %08lx\n",
+				printk("   VPEConf0 : %08lx\n",
 				       read_vpe_c0_vpeconf0());
-				printk(KERN_EMERG"   VPE%d.Status : %08lx\n",
+				printk("   VPE%d.Status : %08lx\n",
 				       i, read_vpe_c0_status());
-				printk(KERN_EMERG"   VPE%d.EPC : %08lx %pS\n",
+				printk("   VPE%d.EPC : %08lx %pS\n",
 				       i, read_vpe_c0_epc(),
 				       (void *) read_vpe_c0_epc());
-				printk(KERN_EMERG"   VPE%d.Cause : %08lx\n",
+				printk("   VPE%d.Cause : %08lx\n",
 				       i, read_vpe_c0_cause());
-				printk(KERN_EMERG"   VPE%d.Config7 : %08lx\n",
+				printk("   VPE%d.Config7 : %08lx\n",
 				       i, read_vpe_c0_config7());
 				break; /* Next VPE */
 			}
 		}
 	}
-	printk(KERN_EMERG"-- per-TC State --\n");
+	printk("-- per-TC State --\n");
 	for (tc = 0; tc < ntc; tc++) {
 		settc(tc);
 		if (read_tc_c0_tcbind() == read_c0_tcbind()) {
 			/* Are we dumping ourself?  */
 			haltval = 0; /* Then we're not halted, and mustn't be */
 			tcstatval = flags; /* And pre-dump TCStatus is flags */
-			printk(KERN_EMERG"  TC %d (current TC with VPE EPC above)\n", tc);
+			printk("  TC %d (current TC with VPE EPC above)\n", tc);
 		} else {
 			haltval = read_tc_c0_tchalt();
 			write_tc_c0_tchalt(1);
 			tcstatval = read_tc_c0_tcstatus();
-			printk(KERN_EMERG"  TC %d\n", tc);
+			printk("  TC %d\n", tc);
 		}
-		printk(KERN_EMERG"   TCStatus : %08lx\n", tcstatval);
-		printk(KERN_EMERG"   TCBind : %08lx\n", read_tc_c0_tcbind());
-		printk(KERN_EMERG"   TCRestart : %08lx %pS\n",
+		printk("   TCStatus : %08lx\n", tcstatval);
+		printk("   TCBind : %08lx\n", read_tc_c0_tcbind());
+		printk("   TCRestart : %08lx %pS\n",
 		       read_tc_c0_tcrestart(), (void *) read_tc_c0_tcrestart());
-		printk(KERN_EMERG"   TCHalt : %08lx\n", haltval);
-		printk(KERN_EMERG"   TCContext : %08lx\n", read_tc_c0_tccontext());
-#if defined(CONFIG_AVM_ENHANCED)
-        if(!haltval) {
-            printk(KERN_EMERG"   SP:        %08lx\n", read_tc_gpr_sp());
-            printk(KERN_EMERG"   GP:        %08lx\n", read_tc_gpr_gp());
-            printk(KERN_EMERG"   RA:        %08lx %pS\n", read_tc_gpr_ra(), (void *)read_tc_gpr_ra());
-        }
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+		printk("   TCHalt : %08lx\n", haltval);
+		printk("   TCContext : %08lx\n", read_tc_c0_tccontext());
 		if (!haltval)
 			write_tc_c0_tchalt(0);
 	}
 #ifdef CONFIG_MIPS_MT_SMTC
-/*--- 	smtc_soft_dump(); ---*/
+	smtc_soft_dump();
 #endif /* CONFIG_MIPT_MT_SMTC */
-	printk(KERN_EMERG"===========================\n");
+	printk("===========================\n");
 	evpe(vpflags);
 	local_irq_restore(flags);
 }
 
-static int mt_opt_norps;
+static int mt_opt_norps = 0;
 static int mt_opt_rpsctl = -1;
 static int mt_opt_nblsu = -1;
-static int mt_opt_forceconfig7;
+static int mt_opt_forceconfig7 = 0;
 static int mt_opt_config7 = -1;
 
 static int __init rps_disable(char *s)
@@ -171,8 +161,8 @@ static int __init config7_set(char *str)
 __setup("config7=", config7_set);
 
 /* Experimental cache flush control parameters that should go away some day */
-int mt_protiflush;
-int mt_protdflush;
+int mt_protiflush = 0;
+int mt_protdflush = 0;
 int mt_n_iflushes = 1;
 int mt_n_dflushes = 1;
 
@@ -204,7 +194,7 @@ static int __init ndflush(char *s)
 }
 __setup("ndflush=", ndflush);
 
-static unsigned int itc_base;
+static unsigned int itc_base = 0;
 
 static int __init set_itc_base(char *str)
 {
@@ -220,7 +210,7 @@ void mips_mt_set_cpuoptions(void)
 	unsigned int nconfig7 = oconfig7;
 
 	if (mt_opt_norps) {
-		printk("\"norps\" option deprecated: use \"rpsctl=\"\n");
+		printk("\"norps\" option deprectated: use \"rpsctl=\"\n");
 	}
 	if (mt_opt_rpsctl >= 0) {
 		printk("34K return prediction stack override set to %d.\n",

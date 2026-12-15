@@ -45,8 +45,8 @@ int cfe_iocb_dispatch(struct cfe_xiocb *xiocb);
  * passed in two registers each, and CFE expects one.
  */
 
-static int (*cfe_dispfunc) (intptr_t handle, intptr_t xiocb);
-static u64 cfe_handle;
+static int (*cfe_dispfunc) (intptr_t handle, intptr_t xiocb) = 0;
+static u64 cfe_handle = 0;
 
 int cfe_init(u64 handle, u64 ept)
 {
@@ -406,12 +406,12 @@ int cfe_setenv(char *name, char *val)
 	return xiocb.xiocb_status;
 }
 
-int cfe_write(int handle, const char *buffer, int length)
+int cfe_write(int handle, unsigned char *buffer, int length)
 {
 	return cfe_writeblk(handle, 0, buffer, length);
 }
 
-int cfe_writeblk(int handle, s64 offset, const char *buffer, int length)
+int cfe_writeblk(int handle, s64 offset, unsigned char *buffer, int length)
 {
 	struct cfe_xiocb xiocb;
 
