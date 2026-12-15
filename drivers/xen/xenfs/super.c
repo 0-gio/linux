@@ -13,8 +13,6 @@
 #include <linux/fs.h>
 #include <linux/magic.h>
 
-#include <xen/xen.h>
-
 #include "xenfs.h"
 
 #include <asm/xen/hypervisor.h>
@@ -65,7 +63,7 @@ static struct file_system_type xenfs_type = {
 
 static int __init xenfs_init(void)
 {
-	if (xen_domain())
+	if (xen_pv_domain())
 		return register_filesystem(&xenfs_type);
 
 	printk(KERN_INFO "XENFS: not registering filesystem on non-xen platform\n");
@@ -74,7 +72,7 @@ static int __init xenfs_init(void)
 
 static void __exit xenfs_exit(void)
 {
-	if (xen_domain())
+	if (xen_pv_domain())
 		unregister_filesystem(&xenfs_type);
 }
 

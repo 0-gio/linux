@@ -25,8 +25,6 @@
 #include <linux/interrupt.h>
 #include <linux/kernel_stat.h>
 #include <linux/module.h>
-#include <linux/ftrace.h>
-#include <linux/slab.h>
 
 #include <asm/cpu.h>
 #include <asm/processor.h>
@@ -102,7 +100,11 @@ unsigned int smtc_status;
 
 static int vpe0limit;
 static int ipibuffers;
+#ifdef CONFIG_IFX_VPE_EXT
+int nostlb = 0;
+#else
 static int nostlb;
+#endif
 static int asidmask;
 unsigned long smtc_asid_mask = 0xff;
 
@@ -182,7 +184,7 @@ static int vpemask[2][8] = {
 	{0, 0, 0, 0, 0, 0, 0, 1}
 };
 int tcnoprog[NR_CPUS];
-static atomic_t idle_hook_initialized = ATOMIC_INIT(0);
+static atomic_t idle_hook_initialized = {0};
 static int clock_hang_reported[NR_CPUS];
 
 #endif /* CONFIG_SMTC_IDLE_HOOK_DEBUG */
@@ -501,10 +503,17 @@ void smtc_prepare_cpus(int cpus)
 			 * Clear ERL/EXL of VPEs other than 0
 			 * and set restricted interrupt enable/mask.
 			 */
+
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)  // Enable IE and IM bits for all the intr lines.
+                        write_vpe_c0_status((read_vpe_c0_status()
+                                & ~(ST0_BEV | ST0_ERL | ST0_EXL))
+                                | (ST0_IM | ST0_IE));
+#else
 			write_vpe_c0_status((read_vpe_c0_status()
 				& ~(ST0_BEV | ST0_ERL | ST0_EXL | ST0_IM))
 				| (STATUSF_IP0 | STATUSF_IP1 | STATUSF_IP7
 				| ST0_IE));
+#endif
 			/*
 			 * set config to be the same as vpe0,
 			 *  particularly kseg0 coherency alg
@@ -941,29 +950,23 @@ static void ipi_call_interrupt(void)
 
 DECLARE_PER_CPU(struct clock_event_device, mips_clockevent_device);
 
-static void __irq_entry smtc_clock_tick_interrupt(void)
+void ipi_decode(struct smtc_ipi *pipi)
 {
 	unsigned int cpu = smp_processor_id();
 	struct clock_event_device *cd;
-	int irq = MIPS_CPU_IRQ_BASE + 1;
-
-	irq_enter();
-	kstat_incr_irqs_this_cpu(irq, irq_to_desc(irq));
-	cd = &per_cpu(mips_clockevent_device, cpu);
-	cd->event_handler(cd);
-	irq_exit();
-}
-
-void ipi_decode(struct smtc_ipi *pipi)
-{
 	void *arg_copy = pipi->arg;
 	int type_copy = pipi->type;
+	int irq = MIPS_CPU_IRQ_BASE + 1;
 
 	smtc_ipi_nq(&freeIPIq, pipi);
 
 	switch (type_copy) {
 	case SMTC_CLOCK_TICK:
-		smtc_clock_tick_interrupt();
+		irq_enter();
+		kstat_incr_irqs_this_cpu(irq, irq_to_desc(irq));
+		cd = &per_cpu(mips_clockevent_device, cpu);
+		cd->event_handler(cd);
+		irq_exit();
 		break;
 
 	case LINUX_SMP_IPI:
@@ -975,7 +978,8 @@ void ipi_decode(struct smtc_ipi *pipi)
 			ipi_call_interrupt();
 			break;
 		default:
-			printk("Impossible SMTC IPI Argument %p\n", arg_copy);
+			printk("Impossible SMTC IPI Argument 0x%x\n",
+				(int)arg_copy);
 			break;
 		}
 		break;
@@ -1335,10 +1339,17 @@ void smtc_get_new_mmu_context(struct mm_struct *mm, unsigned long cpu)
 	asid = asid_cache(cpu);
 
 	do {
+#ifdef CONFIG_IFX_VPE_EXT
+	/* If TLB is shared between AP and RP (AP is running SMTC),
+	leave out max ASID i.e., ASID_MASK for RP
+	*/
+	if (!nostlb && ((asid & ASID_MASK) == (ASID_MASK - 1)))
+		asid++;
+#endif
 		if (!((asid += ASID_INC) & ASID_MASK) ) {
 			if (cpu_has_vtag_icache)
 				flush_icache_all();
-			/* Traverse all online CPUs (hack requires contiguous range) */
+			/* Traverse all online CPUs (hack requires contigous range) */
 			for_each_online_cpu(i) {
 				/*
 				 * We don't need to worry about our own CPU, nor those of

@@ -14,8 +14,6 @@
 #include <linux/module.h>
 #include <linux/syscalls.h>
 #include <linux/freezer.h>
-#include <linux/delay.h>
-#include <linux/workqueue.h>
 
 /* 
  * Timeout for stopping processes
@@ -36,7 +34,6 @@ static int try_to_freeze_tasks(bool sig_only)
 	struct task_struct *g, *p;
 	unsigned long end_time;
 	unsigned int todo;
-	bool wq_busy = false;
 	struct timeval start, end;
 	u64 elapsed_csecs64;
 	unsigned int elapsed_csecs;
@@ -44,11 +41,7 @@ static int try_to_freeze_tasks(bool sig_only)
 	do_gettimeofday(&start);
 
 	end_time = jiffies + TIMEOUT;
-
-	if (!sig_only)
-		freeze_workqueues_begin();
-
-	while (true) {
+	do {
 		todo = 0;
 		read_lock(&tasklist_lock);
 		do_each_thread(g, p) {
@@ -69,21 +62,10 @@ static int try_to_freeze_tasks(bool sig_only)
 				todo++;
 		} while_each_thread(g, p);
 		read_unlock(&tasklist_lock);
-
-		if (!sig_only) {
-			wq_busy = freeze_workqueues_busy();
-			todo += wq_busy;
-		}
-
-		if (!todo || time_after(jiffies, end_time))
+		yield();			/* Yield is okay here */
+		if (time_after(jiffies, end_time))
 			break;
-
-		/*
-		 * We need to retry, but first give the freezing tasks some
-		 * time to enter the regrigerator.
-		 */
-		msleep(10);
-	}
+	} while (todo);
 
 	do_gettimeofday(&end);
 	elapsed_csecs64 = timeval_to_ns(&end) - timeval_to_ns(&start);
@@ -98,17 +80,14 @@ static int try_to_freeze_tasks(bool sig_only)
 		 */
 		printk("\n");
 		printk(KERN_ERR "Freezing of tasks failed after %d.%02d seconds "
-		       "(%d tasks refusing to freeze, wq_busy=%d):\n",
-		       elapsed_csecs / 100, elapsed_csecs % 100,
-		       todo - wq_busy, wq_busy);
-
-		thaw_workqueues();
-
+				"(%d tasks refusing to freeze):\n",
+				elapsed_csecs / 100, elapsed_csecs % 100, todo);
+		show_state();
 		read_lock(&tasklist_lock);
 		do_each_thread(g, p) {
 			task_lock(p);
 			if (freezing(p) && !freezer_should_skip(p))
-				sched_show_task(p);
+				printk(KERN_ERR " %s\n", p->comm);
 			cancel_freezing(p);
 			task_unlock(p);
 		} while_each_thread(g, p);
@@ -173,7 +152,6 @@ void thaw_processes(void)
 	oom_killer_enable();
 
 	printk("Restarting tasks ... ");
-	thaw_workqueues();
 	thaw_tasks(true);
 	thaw_tasks(false);
 	schedule();

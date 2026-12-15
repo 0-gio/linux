@@ -357,9 +357,9 @@ static const struct pnp_device_id pnp_dev_table[] = {
 	{	"LTS0001",		0       },
 	/* Rockwell's (PORALiNK) 33600 INT PNP */
 	{	"WCI0003",		0	},
-	/* Unknown PnP modems */
+	/* Unkown PnP modems */
 	{	"PNPCXXX",		UNKNOWN_DEV	},
-	/* More unknown PnP modems */
+	/* More unkown PnP modems */
 	{	"PNPDXXX",		UNKNOWN_DEV	},
 	{	"",			0	}
 };

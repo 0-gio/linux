@@ -10,6 +10,7 @@
 #include <linux/pci.h>
 #include <linux/spinlock.h>
 #include <linux/slab.h>
+#include <linux/gfp.h>
 #include <linux/htirq.h>
 
 /* Global ht irq lock.

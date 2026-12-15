@@ -6,9 +6,17 @@
 #include <linux/log2.h>
 #include <linux/usb.h>
 #include <linux/wait.h>
-#include <linux/usb/hcd.h>
+#include "hcd.h"
 
 #define to_urb(d) container_of(d, struct urb, kref)
+
+/* Patch for USB Led, yuanshang, 2011-11-30
+ * For Lantiq by yangxv, 2012.4
+ */
+extern USB_LED_HANDLE g_usbLedTbl[TL_MAX_USB_NUM];
+extern unsigned int g_usbLedNum;
+extern unsigned int g_hubAddr[TL_MAX_USB_NUM];
+/* end added */
 
 
 static void urb_destroy(struct kref *kref)
@@ -315,14 +323,78 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	 * will be required to set urb->ep directly and we will eliminate
 	 * urb->pipe.
 	 */
-	ep = usb_pipe_endpoint(dev, urb->pipe);
+	ep = (usb_pipein(urb->pipe) ? dev->ep_in : dev->ep_out)
+			[usb_pipeendpoint(urb->pipe)];
 	if (!ep)
 		return -ENOENT;
 
 	urb->ep = ep;
 	urb->status = -EINPROGRESS;
 	urb->actual_length = 0;
+#if 1
+	/* Patch for USB Led, yuanshang, 2011-11-30 
+	 * For Lantiq by yangxv, 2012.4
+	 */
+	{
+		//int idx = 0;
+		struct usb_device *parent = dev;
+		struct usb_device *child = NULL;
+		do
+		{
+			if ((0 == parent->level) || (NULL == parent->parent))
+			{
+				/* parent is root */
+				break;
+			}
+			/* go ahead to find root */
+			child = parent;
+			parent = child->parent;
+		}while(1);
+		
+		if (NULL != child)
+		{
+			/*printk("bus is %d, %s\n", parent->bus->busnum, parent->bus->bus_name);*/
+			if (1== parent->bus->busnum)
+			{
+				g_usbLedTbl[0].fpLetBlink(g_usbLedTbl[0].arg);
+			}
+			else if (2 == parent->bus->busnum)
+			{
+				g_usbLedTbl[1].fpLetBlink(g_usbLedTbl[1].arg);
+			}	
 
+#if 0
+			if (parent == g_hubAddr[0])
+			{
+				g_usbLedTbl[1].fpLetBlink(g_usbLedTbl[1].arg);
+			}
+			else if (parent == g_hubAddr[1])
+			{
+				g_usbLedTbl[0].fpLetBlink(g_usbLedTbl[0].arg);
+			}
+#endif
+#if 0
+			for (idx = 0; (idx < g_usbLedNum) && (idx < USB_MAXCHILDREN); idx++)
+			{
+				printk("%s(): parent 0x%08x, child[%d] 0x%08x\n", 
+						__FUNCTION__, parent, idx, parent->children[idx]);
+				if (child == parent->children[idx])
+				{
+					printk("here idx is %d\n", idx);
+					/* get the port */
+					if (g_usbLedTbl[idx].fpLetBlink)
+						g_usbLedTbl[idx].fpLetBlink(g_usbLedTbl[idx].arg);
+					break;
+				}
+			}
+#endif
+		}
+	}
+
+	/*printk("%s(): usb_device 0x%08x, descriptor %d, level %d, parent 0x%08x\n", 
+		__FUNCTION__, dev, dev->descriptor.bDeviceClass, dev->level, dev->parent);*/
+	/* end added */ 
+#endif
 	/* Lots of sanity checks, so HCDs can rely on clean data
 	 * and don't need to duplicate tests
 	 */
@@ -339,12 +411,9 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 		is_out = usb_endpoint_dir_out(&ep->desc);
 	}
 
-	/* Clear the internal flags and cache the direction for later use */
-	urb->transfer_flags &= ~(URB_DIR_MASK | URB_DMA_MAP_SINGLE |
-			URB_DMA_MAP_PAGE | URB_DMA_MAP_SG | URB_MAP_LOCAL |
-			URB_SETUP_MAP_SINGLE | URB_SETUP_MAP_LOCAL |
-			URB_DMA_SG_COMBINED);
-	urb->transfer_flags |= (is_out ? URB_DIR_OUT : URB_DIR_IN);
+	/* Cache the direction for later use */
+	urb->transfer_flags = (urb->transfer_flags & ~URB_DIR_MASK) |
+			(is_out ? URB_DIR_OUT : URB_DIR_IN);
 
 	if (xfertype != USB_ENDPOINT_XFER_CONTROL &&
 			dev->state < USB_STATE_CONFIGURED)
@@ -396,17 +465,10 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	{
 	unsigned int	orig_flags = urb->transfer_flags;
 	unsigned int	allowed;
-	static int pipetypes[4] = {
-		PIPE_CONTROL, PIPE_ISOCHRONOUS, PIPE_BULK, PIPE_INTERRUPT
-	};
-
-	/* Check that the pipe's type matches the endpoint's type */
-	if (usb_pipetype(urb->pipe) != pipetypes[xfertype])
-		return -EPIPE;		/* The most suitable error code :-) */
 
 	/* enforce simple/standard policy */
-	allowed = (URB_NO_TRANSFER_DMA_MAP | URB_NO_INTERRUPT | URB_DIR_MASK |
-			URB_FREE_BUFFER);
+	allowed = (URB_NO_TRANSFER_DMA_MAP | URB_NO_SETUP_DMA_MAP |
+			URB_NO_INTERRUPT | URB_DIR_MASK | URB_FREE_BUFFER);
 	switch (xfertype) {
 	case USB_ENDPOINT_XFER_BULK:
 		if (is_out)
@@ -445,16 +507,8 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 	case USB_ENDPOINT_XFER_ISOC:
 	case USB_ENDPOINT_XFER_INT:
 		/* too small? */
-		switch (dev->speed) {
-		case USB_SPEED_WIRELESS:
-			if (urb->interval < 6)
-				return -EINVAL;
-			break;
-		default:
-			if (urb->interval <= 0)
-				return -EINVAL;
-			break;
-		}
+		if (urb->interval <= 0)
+			return -EINVAL;
 		/* too big? */
 		switch (dev->speed) {
 		case USB_SPEED_SUPER:	/* units are 125us */
@@ -462,11 +516,6 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 			if (urb->interval > (1 << 15))
 				return -EINVAL;
 			max = 1 << 15;
-			break;
-		case USB_SPEED_WIRELESS:
-			if (urb->interval > 16)
-				return -EINVAL;
-			break;
 		case USB_SPEED_HIGH:	/* units are microframes */
 			/* NOTE usb handles 2^15 */
 			if (urb->interval > (1024 * 8))
@@ -490,10 +539,8 @@ int usb_submit_urb(struct urb *urb, gfp_t mem_flags)
 		default:
 			return -EINVAL;
 		}
-		if (dev->speed != USB_SPEED_WIRELESS) {
-			/* Round down to a power of 2, no more than max */
-			urb->interval = min(max, 1 << ilog2(urb->interval));
-		}
+		/* Round down to a power of 2, no more than max */
+		urb->interval = min(max, 1 << ilog2(urb->interval));
 	}
 
 	return usb_hcd_submit_urb(urb, mem_flags);

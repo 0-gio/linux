@@ -11,16 +11,13 @@
  *
 */
 
-		.macro	addruart, rx, tmp
+		.macro	addruart,rx
 		mov	\rx, #0xe0000000
 		orr	\rx, \rx, #0x000003f8
 		.endm
 
 		.macro	senduart,rd,rx
 		strb	\rd, [\rx]
-		.endm
-
-		.macro waituart,rd,rx
 		.endm
 
 		.macro	busyuart,rd,rx

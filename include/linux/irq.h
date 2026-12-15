@@ -90,7 +90,7 @@ struct msi_desc;
  * @startup:		start up the interrupt (defaults to ->enable if NULL)
  * @shutdown:		shut down the interrupt (defaults to ->disable if NULL)
  * @enable:		enable the interrupt (defaults to chip->unmask if NULL)
- * @disable:		disable the interrupt
+ * @disable:		disable the interrupt (defaults to chip->mask if NULL)
  * @ack:		start of a new interrupt
  * @mask:		mask an interrupt source
  * @mask_ack:		ack and mask an interrupt source
@@ -192,10 +192,9 @@ struct irq_desc {
 	unsigned int		irq_count;	/* For detecting broken IRQs */
 	unsigned long		last_unhandled;	/* Aging timer for unhandled count */
 	unsigned int		irqs_unhandled;
-	raw_spinlock_t		lock;
+	spinlock_t		lock;
 #ifdef CONFIG_SMP
 	cpumask_var_t		affinity;
-	const struct cpumask	*affinity_hint;
 	unsigned int		node;
 #ifdef CONFIG_GENERIC_PENDING_IRQ
 	cpumask_var_t		pending_mask;
@@ -283,7 +282,7 @@ extern irqreturn_t handle_IRQ_event(unsigned int irq, struct irqaction *action);
 
 /*
  * Built-in IRQ handlers for various IRQ types,
- * callable via desc->handle_irq()
+ * callable via desc->chip->handle_irq()
  */
 extern void handle_level_irq(unsigned int irq, struct irq_desc *desc);
 extern void handle_fasteoi_irq(unsigned int irq, struct irq_desc *desc);
@@ -297,7 +296,11 @@ extern void handle_nested_irq(unsigned int irq);
  * Monolithic do_IRQ implementation.
  */
 #ifndef CONFIG_GENERIC_HARDIRQS_NO__DO_IRQ
-extern unsigned int __do_IRQ(unsigned int irq);
+#ifdef CONFIG_LTQ_SYS_OPT
+	extern unsigned int __system __do_IRQ(unsigned int irq);
+#else
+	extern unsigned int __do_IRQ(unsigned int irq);
+#endif
 #endif
 
 /*
@@ -306,7 +309,12 @@ extern unsigned int __do_IRQ(unsigned int irq);
  * irqchip-style controller then we call the ->handle_irq() handler,
  * and it calls __do_IRQ() if it's attached to an irqtype-style controller.
  */
+
+#ifdef CONFIG_LTQ_SYS_OPT
+static inline void __system generic_handle_irq_desc(unsigned int irq, struct irq_desc *desc)
+#else
 static inline void generic_handle_irq_desc(unsigned int irq, struct irq_desc *desc)
+#endif
 {
 #ifdef CONFIG_GENERIC_HARDIRQS_NO__DO_IRQ
 	desc->handle_irq(irq, desc);
@@ -318,7 +326,11 @@ static inline void generic_handle_irq_desc(unsigned int irq, struct irq_desc *de
 #endif
 }
 
+#ifdef CONFIG_LTQ_SYS_OPT
+static inline void __system generic_handle_irq(unsigned int irq)
+#else
 static inline void generic_handle_irq(unsigned int irq)
+#endif
 {
 	generic_handle_irq_desc(irq, irq_to_desc(irq));
 }

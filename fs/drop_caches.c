@@ -12,13 +12,13 @@
 /* A global variable is a bit ugly, but it keeps the code simple */
 int sysctl_drop_caches;
 
-static void drop_pagecache_sb(struct super_block *sb, void *unused)
+static void drop_pagecache_sb(struct super_block *sb)
 {
 	struct inode *inode, *toput_inode = NULL;
 
 	spin_lock(&inode_lock);
 	list_for_each_entry(inode, &sb->s_inodes, i_sb_list) {
-		if (inode->i_state & (I_FREEING|I_WILL_FREE|I_NEW))
+		if (inode->i_state & (I_FREEING|I_CLEAR|I_WILL_FREE|I_NEW))
 			continue;
 		if (inode->i_mapping->nrpages == 0)
 			continue;
@@ -33,7 +33,27 @@ static void drop_pagecache_sb(struct super_block *sb, void *unused)
 	iput(toput_inode);
 }
 
-static void drop_slab(void)
+static void drop_pagecache(void)
+{
+	struct super_block *sb;
+
+	spin_lock(&sb_lock);
+restart:
+	list_for_each_entry(sb, &super_blocks, s_list) {
+		sb->s_count++;
+		spin_unlock(&sb_lock);
+		down_read(&sb->s_umount);
+		if (sb->s_root)
+			drop_pagecache_sb(sb);
+		up_read(&sb->s_umount);
+		spin_lock(&sb_lock);
+		if (__put_super_and_need_restart(sb))
+			goto restart;
+	}
+	spin_unlock(&sb_lock);
+}
+
+void drop_slab(void)
 {
 	int nr_objects;
 
@@ -48,9 +68,67 @@ int drop_caches_sysctl_handler(ctl_table *table, int write,
 	proc_dointvec_minmax(table, write, buffer, length, ppos);
 	if (write) {
 		if (sysctl_drop_caches & 1)
-			iterate_supers(drop_pagecache_sb, NULL);
+			drop_pagecache();
 		if (sysctl_drop_caches & 2)
 			drop_slab();
 	}
 	return 0;
 }
+
+#include <linux/kthread.h>
+#include <linux/syscalls.h>
+
+/*
+ * display in kilobytes.
+ */
+#define KB(x) ((x) << (PAGE_SHIFT - 10))
+
+#define MEM_THRESHOLD		20
+
+static int drop_cache_run(void *data)
+{
+	unsigned long threshold_mem = 0;
+	unsigned long freeram = 0;
+	
+	set_current_state(TASK_UNINTERRUPTIBLE);
+	schedule_timeout(HZ * 60);
+
+	threshold_mem = (KB(totalram_pages) * MEM_THRESHOLD) >> 7;
+	
+	while (!kthread_should_stop()) 
+	{
+		freeram = global_page_state(NR_FREE_PAGES);
+
+		if (KB(freeram) < threshold_mem)
+		{
+			sys_sync();
+			drop_pagecache();
+#if 0 /* Wu Zhiqin, 2012-10-31 */
+			drop_slab();
+#endif
+		}
+		
+		set_current_state(TASK_UNINTERRUPTIBLE);
+		schedule_timeout(HZ * 2);
+	}
+	return 0;
+}
+
+
+static int __init drop_cache_init(void)
+{
+	struct task_struct *p;
+	int error = 0;
+
+	p = kthread_run(drop_cache_run, NULL, "dropcache");
+	if (IS_ERR(p))
+	{
+		error = PTR_ERR(p);
+	}
+
+	return error;
+}
+
+module_init(drop_cache_init)
+
+

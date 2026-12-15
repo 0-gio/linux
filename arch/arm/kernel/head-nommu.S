@@ -32,7 +32,7 @@
  * numbers for r1.
  *
  */
-	__HEAD
+	.section ".text.head", "ax"
 ENTRY(stext)
 	setmode	PSR_F_BIT | PSR_I_BIT | SVC_MODE, r9 @ ensure svc mode
 						@ and irqs disabled

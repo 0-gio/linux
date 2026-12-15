@@ -34,7 +34,6 @@
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/vmalloc.h>
-#include <linux/slab.h>
 
 #include <linux/proc_fs.h>
 #include <linux/i2c.h>

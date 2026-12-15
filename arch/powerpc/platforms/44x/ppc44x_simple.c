@@ -61,8 +61,7 @@ static char *board[] __initdata = {
 	"amcc,redwood",
 	"amcc,sequoia",
 	"amcc,taishan",
-	"amcc,yosemite",
-	"mosaixtech,icon"
+	"amcc,yosemite"
 };
 
 static int __init ppc44x_probe(void)

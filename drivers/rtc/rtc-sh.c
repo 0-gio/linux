@@ -26,7 +26,6 @@
 #include <linux/io.h>
 #include <linux/log2.h>
 #include <linux/clk.h>
-#include <linux/slab.h>
 #include <asm/rtc.h>
 
 #define DRV_NAME	"sh-rtc"
@@ -827,7 +826,7 @@ static int sh_rtc_resume(struct device *dev)
 	return 0;
 }
 
-static const struct dev_pm_ops sh_rtc_dev_pm_ops = {
+static struct dev_pm_ops sh_rtc_dev_pm_ops = {
 	.suspend = sh_rtc_suspend,
 	.resume = sh_rtc_resume,
 };

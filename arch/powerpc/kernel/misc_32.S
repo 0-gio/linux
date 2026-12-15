@@ -33,6 +33,7 @@
 
 	.text
 
+#ifdef CONFIG_IRQSTACKS
 _GLOBAL(call_do_softirq)
 	mflr	r0
 	stw	r0,4(r1)
@@ -55,6 +56,7 @@ _GLOBAL(call_handle_irq)
 	lwz	r0,4(r1)
 	mtlr	r0
 	blr
+#endif /* CONFIG_IRQSTACKS */
 
 /*
  * This returns the high 64 bits of the product of two 64-bit numbers.
@@ -439,7 +441,7 @@ END_FTR_SECTION_IFSET(CPU_FTR_COHERENT_ICACHE)
 	addi	r3,r3,L1_CACHE_BYTES
 	bdnz	0b
 	sync
-#ifdef CONFIG_44x
+#ifndef CONFIG_44x
 	/* We don't flush the icache on 44x. Those have a virtual icache
 	 * and we don't have access to the virtual address here (it's
 	 * not the page vaddr but where it's mapped in user space). The
@@ -447,19 +449,15 @@ END_FTR_SECTION_IFSET(CPU_FTR_COHERENT_ICACHE)
 	 * a change in the address space occurs, before returning to
 	 * user space
 	 */
-BEGIN_MMU_FTR_SECTION
-	blr
-END_MMU_FTR_SECTION_IFSET(MMU_FTR_TYPE_44x)
-#endif /* CONFIG_44x */
 	mtctr	r4
 1:	icbi	0,r6
 	addi	r6,r6,L1_CACHE_BYTES
 	bdnz	1b
 	sync
 	isync
+#endif /* CONFIG_44x */
 	blr
 
-#ifndef CONFIG_BOOKE
 /*
  * Flush a particular page from the data cache to RAM, identified
  * by its physical address.  We turn off the MMU so we can just use
@@ -492,7 +490,6 @@ END_FTR_SECTION_IFSET(CPU_FTR_COHERENT_ICACHE)
 	mtmsr	r10				/* restore DR */
 	isync
 	blr
-#endif /* CONFIG_BOOKE */
 
 /*
  * Clear pages using the dcbz instruction, which doesn't cause any
@@ -505,7 +502,15 @@ _GLOBAL(clear_pages)
 	li	r0,PAGE_SIZE/L1_CACHE_BYTES
 	slw	r0,r0,r4
 	mtctr	r0
+#ifdef CONFIG_8xx
+	li	r4, 0
+1:	stw	r4, 0(r3)
+	stw	r4, 4(r3)
+	stw	r4, 8(r3)
+	stw	r4, 12(r3)
+#else
 1:	dcbz	0,r3
+#endif
 	addi	r3,r3,L1_CACHE_BYTES
 	bdnz	1b
 	blr
@@ -530,6 +535,15 @@ _GLOBAL(copy_page)
 	addi	r3,r3,-4
 	addi	r4,r4,-4
 
+#ifdef CONFIG_8xx
+	/* don't use prefetch on 8xx */
+    	li	r0,4096/L1_CACHE_BYTES
+	mtctr	r0
+1:	COPY_16_BYTES
+	bdnz	1b
+	blr
+
+#else	/* not 8xx, we can prefetch */
 	li	r5,4
 
 #if MAX_COPY_PREFETCH > 1
@@ -570,6 +584,7 @@ _GLOBAL(copy_page)
 	li	r0,MAX_COPY_PREFETCH
 	li	r11,4
 	b	2b
+#endif	/* CONFIG_8xx */
 
 /*
  * void atomic_clear_mask(atomic_t mask, atomic_t *addr)
@@ -709,22 +724,6 @@ relocate_new_kernel:
 	/* r4 = reboot_code_buffer */
 	/* r5 = start_address      */
 
-#ifdef CONFIG_FSL_BOOKE
-
-	mr	r29, r3
-	mr	r30, r4
-	mr	r31, r5
-
-#define ENTRY_MAPPING_KEXEC_SETUP
-#include "fsl_booke_entry_mapping.S"
-#undef ENTRY_MAPPING_KEXEC_SETUP
-
-	mr      r3, r29
-	mr      r4, r30
-	mr      r5, r31
-
-	li	r0, 0
-#else
 	li	r0, 0
 
 	/*
@@ -741,7 +740,6 @@ relocate_new_kernel:
 	rfi
 
 1:
-#endif
 	/* from this point address translation is turned off */
 	/* and interrupts are disabled */
 
@@ -810,9 +808,6 @@ relocate_new_kernel:
 	isync
 	sync
 
-	mfspr	r3, SPRN_PIR /* current core we are running on */
-	mr	r4, r5 /* load physical address of chunk called */
-
 	/* jump to the entry point, usually the setup routine */
 	mtlr	r5
 	blrl
@@ -824,4 +819,81 @@ relocate_new_kernel_end:
 	.globl relocate_new_kernel_size
 relocate_new_kernel_size:
 	.long relocate_new_kernel_end - relocate_new_kernel
+#endif
+
+#if defined(CONFIG_PPC32) && defined(CONFIG_CC_OPTIMIZE_FOR_SIZE)
+/* Routines for saving integer registers, called by the compiler.  */
+/* Called with r11 pointing to the stack header word of the caller of the */
+/* function, just beyond the end of the integer save area.  */
+
+_GLOBAL(_savegpr_14)   stw     14,-72(11)      /* save gp registers */
+_GLOBAL(_savegpr_15)   stw     15,-68(11)
+_GLOBAL(_savegpr_16)   stw     16,-64(11)
+_GLOBAL(_savegpr_17)   stw     17,-60(11)
+_GLOBAL(_savegpr_18)   stw     18,-56(11)
+_GLOBAL(_savegpr_19)   stw     19,-52(11)
+_GLOBAL(_savegpr_20)   stw     20,-48(11)
+_GLOBAL(_savegpr_21)   stw     21,-44(11)
+_GLOBAL(_savegpr_22)   stw     22,-40(11)
+_GLOBAL(_savegpr_23)   stw     23,-36(11)
+_GLOBAL(_savegpr_24)   stw     24,-32(11)
+_GLOBAL(_savegpr_25)   stw     25,-28(11)
+_GLOBAL(_savegpr_26)   stw     26,-24(11)
+_GLOBAL(_savegpr_27)   stw     27,-20(11)
+_GLOBAL(_savegpr_28)   stw     28,-16(11)
+_GLOBAL(_savegpr_29)   stw     29,-12(11)
+_GLOBAL(_savegpr_30)   stw     30,-8(11)
+_GLOBAL(_savegpr_31)   stw     31,-4(11)
+                       blr
+
+/* Routines for restoring integer registers, called by the compiler.  */
+/* Called with r11 pointing to the stack header word of the caller of the */
+/* function, just beyond the end of the integer restore area.  */
+
+_GLOBAL(_restgpr_14)   lwz     14,-72(11)      /* restore gp registers */
+_GLOBAL(_restgpr_15)   lwz     15,-68(11)
+_GLOBAL(_restgpr_16)   lwz     16,-64(11)
+_GLOBAL(_restgpr_17)   lwz     17,-60(11)
+_GLOBAL(_restgpr_18)   lwz     18,-56(11)
+_GLOBAL(_restgpr_19)   lwz     19,-52(11)
+_GLOBAL(_restgpr_20)   lwz     20,-48(11)
+_GLOBAL(_restgpr_21)   lwz     21,-44(11)
+_GLOBAL(_restgpr_22)   lwz     22,-40(11)
+_GLOBAL(_restgpr_23)   lwz     23,-36(11)
+_GLOBAL(_restgpr_24)   lwz     24,-32(11)
+_GLOBAL(_restgpr_25)   lwz     25,-28(11)
+_GLOBAL(_restgpr_26)   lwz     26,-24(11)
+_GLOBAL(_restgpr_27)   lwz     27,-20(11)
+_GLOBAL(_restgpr_28)   lwz     28,-16(11)
+_GLOBAL(_restgpr_29)   lwz     29,-12(11)
+_GLOBAL(_restgpr_30)   lwz     30,-8(11)
+_GLOBAL(_restgpr_31)   lwz     31,-4(11)
+                       blr
+
+/* Routines for restoring integer registers, called by the compiler.  */
+/* Called with r11 pointing to the stack header word of the caller of the */
+/* function, just beyond the end of the integer restore area.  */
+
+_GLOBAL(_restgpr_14_x) lwz     14,-72(11)      /* restore gp registers */
+_GLOBAL(_restgpr_15_x) lwz     15,-68(11)
+_GLOBAL(_restgpr_16_x) lwz     16,-64(11)
+_GLOBAL(_restgpr_17_x) lwz     17,-60(11)
+_GLOBAL(_restgpr_18_x) lwz     18,-56(11)
+_GLOBAL(_restgpr_19_x) lwz     19,-52(11)
+_GLOBAL(_restgpr_20_x) lwz     20,-48(11)
+_GLOBAL(_restgpr_21_x) lwz     21,-44(11)
+_GLOBAL(_restgpr_22_x) lwz     22,-40(11)
+_GLOBAL(_restgpr_23_x) lwz     23,-36(11)
+_GLOBAL(_restgpr_24_x) lwz     24,-32(11)
+_GLOBAL(_restgpr_25_x) lwz     25,-28(11)
+_GLOBAL(_restgpr_26_x) lwz     26,-24(11)
+_GLOBAL(_restgpr_27_x) lwz     27,-20(11)
+_GLOBAL(_restgpr_28_x) lwz     28,-16(11)
+_GLOBAL(_restgpr_29_x) lwz     29,-12(11)
+_GLOBAL(_restgpr_30_x) lwz     30,-8(11)
+_GLOBAL(_restgpr_31_x) lwz     0,4(11)
+                       lwz     31,-4(11)
+                       mtlr    0
+                       mr      1,11
+                       blr
 #endif

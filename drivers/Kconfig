@@ -1,3 +1,5 @@
+# drivers/Kconfig
+
 menu "Device Drivers"
 
 source "drivers/base/Kconfig"
@@ -28,7 +30,7 @@ source "drivers/md/Kconfig"
 
 source "drivers/message/fusion/Kconfig"
 
-source "drivers/firewire/Kconfig"
+source "drivers/ieee1394/Kconfig"
 
 source "drivers/message/i2o/Kconfig"
 
@@ -91,6 +93,8 @@ source "drivers/leds/Kconfig"
 source "drivers/accessibility/Kconfig"
 
 source "drivers/infiniband/Kconfig"
+
+source "drivers/Kconfig.ifx"
 
 source "drivers/edac/Kconfig"
 

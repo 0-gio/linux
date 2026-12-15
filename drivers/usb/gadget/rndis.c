@@ -28,7 +28,6 @@
 #include <linux/init.h>
 #include <linux/list.h>
 #include <linux/proc_fs.h>
-#include <linux/slab.h>
 #include <linux/seq_file.h>
 #include <linux/netdevice.h>
 
@@ -171,8 +170,7 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
 	int			i, count;
 	rndis_query_cmplt_type	*resp;
 	struct net_device	*net;
-	struct rtnl_link_stats64 temp;
-	const struct rtnl_link_stats64 *stats;
+	const struct net_device_stats	*stats;
 
 	if (!r) return -ENOMEM;
 	resp = (rndis_query_cmplt_type *) r->buf;
@@ -195,7 +193,7 @@ gen_ndis_query_resp (int configNr, u32 OID, u8 *buf, unsigned buf_len,
 	resp->InformationBufferOffset = cpu_to_le32 (16);
 
 	net = rndis_per_dev_params[configNr].dev;
-	stats = dev_get_stats(net, &temp);
+	stats = dev_get_stats(net);
 
 	switch (OID) {
 
@@ -985,7 +983,10 @@ void rndis_free_response (int configNr, u8 *buf)
 		r = list_entry (act, rndis_resp_t, list);
 		if (r && r->buf == buf) {
 			list_del (&r->list);
-			kfree (r);
+			#if defined(__IFX_USB_GADGET__)
+				gadget_free_buffer(r->buf);
+			#endif
+			kfree(r);
 		}
 	}
 }
@@ -1016,10 +1017,20 @@ static rndis_resp_t *rndis_add_response (int configNr, u32 length)
 	rndis_resp_t	*r;
 
 	/* NOTE:  this gets copied into ether.c USB_BUFSIZ bytes ... */
-	r = kmalloc (sizeof (rndis_resp_t) + length, GFP_ATOMIC);
-	if (!r) return NULL;
-
-	r->buf = (u8 *) (r + 1);
+	#ifdef __IFX_USB_GADGET__
+		r = kmalloc (sizeof (rndis_resp_t), GFP_ATOMIC);
+		if (!r) return NULL;
+		r->buf = (u8 *) gadget_alloc_buffer(length);
+		if (!r->buf) 
+		{
+			kfree(r);
+			return NULL;
+		}
+	#else
+		r = kmalloc (sizeof (rndis_resp_t) + length, GFP_ATOMIC);
+		if (!r) return NULL;
+		r->buf = (u8 *) (r + 1);
+	#endif
 	r->length = length;
 	r->send = 0;
 
@@ -1152,7 +1163,7 @@ static struct proc_dir_entry *rndis_connect_state [RNDIS_MAX_CONFIGS];
 #endif	/* CONFIG_USB_GADGET_DEBUG_FILES */
 
 
-int rndis_init(void)
+int __init rndis_init (void)
 {
 	u8 i;
 

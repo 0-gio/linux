@@ -50,7 +50,6 @@
 #include <linux/netdevice.h>
 #include <linux/inet.h>
 #include <linux/route.h>
-#include <linux/slab.h>
 #include <net/sock.h>
 #include <asm/system.h>
 #include <linux/fcntl.h>

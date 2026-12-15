@@ -53,6 +53,16 @@ config MTD_PARTITIONS
 	  devices. Partitioning on NFTL 'devices' is a different - that's the
 	  'normal' form of partitioning used on a block device.
 
+config MTD_ROOTFS_ROOT_DEV
+	bool "Automatically set 'rootfs' partition to be root filesystem"
+	depends on MTD_PARTITIONS
+	default y
+
+config MTD_ROOTFS_SPLIT
+	bool "Automatically split 'rootfs' partition for squashfs"
+	depends on MTD_PARTITIONS
+	default y
+
 config MTD_REDBOOT_PARTS
 	tristate "RedBoot partition table parsing"
 	depends on MTD_PARTITIONS
@@ -170,6 +180,22 @@ config MTD_AR7_PARTS
 	depends on MTD_PARTITIONS
 	---help---
 	  TI AR7 partitioning support
+
+config MTD_MYLOADER_PARTS
+	tristate "MyLoader partition parsing"
+	depends on MTD_PARTITIONS && (ADM5120 || ATHEROS_AR231X || ATHEROS_AR71XX)
+	---help---
+	  MyLoader is a bootloader which allows the user to define partitions
+	  in flash devices, by putting a table in the second erase block
+	  on the device, similar to a partition table. This table gives the 
+	  offsets and lengths of the user defined partitions.
+
+	  If you need code which can detect and parse these tables, and
+	  register MTD 'partitions' corresponding to each image detected,
+	  enable this option.
+
+	  You will still need the parsing functions to be called by the driver
+	  for your particular device. It won't happen automatically.
 
 comment "User Modules And Translation Layers"
 
@@ -304,24 +330,9 @@ config SSFDC
 	  This enables read only access to SmartMedia formatted NAND
 	  flash. You can mount it with FAT file system.
 
-
-config SM_FTL
-	tristate "SmartMedia/xD new translation layer"
-	depends on EXPERIMENTAL && BLOCK
-	select MTD_BLKDEVS
-	select MTD_NAND_ECC
-	help
-	  This enables EXPERIMENTAL R/W support for SmartMedia/xD
-	  FTL (Flash translation layer).
-	  Write support is only lightly tested, therefore this driver
-	  isn't recommended to use with valuable data (anyway if you have
-	  valuable data, do backups regardless of software/hardware you
-	  use, because you never know what will eat your data...)
-	  If you only need R/O access, you can use older R/O driver
-	  (CONFIG_SSFDC)
-
 config MTD_OOPS
 	tristate "Log panic/oops to an MTD buffer"
+	depends on MTD
 	help
 	  This enables panic and oops messages to be logged to a circular
 	  buffer in a flash partition where it can be read back at some
@@ -343,5 +354,7 @@ source "drivers/mtd/onenand/Kconfig"
 source "drivers/mtd/lpddr/Kconfig"
 
 source "drivers/mtd/ubi/Kconfig"
+
+source "drivers/mtd/Kconfig.ifx"
 
 endif # MTD

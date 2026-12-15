@@ -2,7 +2,6 @@
 #define _LINUX_NFS_XDR_H
 
 #include <linux/nfsacl.h>
-#include <linux/nfs3.h>
 
 /*
  * To change the maximum rsize and wsize supported by the NFS client, adjust
@@ -171,9 +170,8 @@ struct nfs4_sequence_args {
 struct nfs4_sequence_res {
 	struct nfs4_session	*sr_session;
 	u8			sr_slotid;	/* slot used to send request */
-	int			sr_status;	/* sequence operation status */
 	unsigned long		sr_renewal_time;
-	u32			sr_status_flags;
+	int			sr_status;	/* sequence operation status */
 };
 
 struct nfs4_get_lease_time_args {
@@ -196,10 +194,8 @@ struct nfs_openargs {
 	__u64                   clientid;
 	__u64                   id;
 	union {
-		struct {
-			struct iattr *  attrs;    /* UNCHECKED, GUARDED */
-			nfs4_verifier   verifier; /* EXCLUSIVE */
-		};
+		struct iattr *  attrs;    /* UNCHECKED, GUARDED */
+		nfs4_verifier   verifier; /* EXCLUSIVE */
 		nfs4_stateid	delegation;		/* CLAIM_DELEGATE_CUR */
 		fmode_t		delegation_type;	/* CLAIM_PREVIOUS */
 	} u;
@@ -315,10 +311,6 @@ struct nfs_lockt_res {
 	struct nfs4_sequence_res	seq_res;
 };
 
-struct nfs_release_lockowner_args {
-	struct nfs_lowner	lock_owner;
-};
-
 struct nfs4_delegreturnargs {
 	const struct nfs_fh *fhandle;
 	const nfs4_stateid *stateid;
@@ -338,7 +330,6 @@ struct nfs4_delegreturnres {
 struct nfs_readargs {
 	struct nfs_fh *		fh;
 	struct nfs_open_context *context;
-	struct nfs_lock_context *lock_context;
 	__u64			offset;
 	__u32			count;
 	unsigned int		pgbase;
@@ -359,7 +350,6 @@ struct nfs_readres {
 struct nfs_writeargs {
 	struct nfs_fh *		fh;
 	struct nfs_open_context *context;
-	struct nfs_lock_context *lock_context;
 	__u64			offset;
 	__u32			count;
 	enum nfs3_stable_how	stable;
@@ -394,8 +384,8 @@ struct nfs_removeargs {
 
 struct nfs_removeres {
 	const struct nfs_server *server;
-	struct nfs_fattr	*dir_attr;
 	struct nfs4_change_info	cinfo;
+	struct nfs_fattr	dir_attr;
 	struct nfs4_sequence_res 	seq_res;
 };
 
@@ -832,11 +822,6 @@ struct nfs4_setclientid {
 	u32				sc_cb_ident;
 };
 
-struct nfs4_setclientid_res {
-	u64				clientid;
-	nfs4_verifier			confirm;
-};
-
 struct nfs4_statfs_arg {
 	const struct nfs_fh *		fh;
 	const u32 *			bitmask;
@@ -952,16 +937,6 @@ struct nfs41_create_session_args {
 
 struct nfs41_create_session_res {
 	struct nfs_client	       *client;
-};
-
-struct nfs41_reclaim_complete_args {
-	/* In the future extend to include curr_fh for use with migration */
-	unsigned char			one_fs:1;
-	struct nfs4_sequence_args	seq_args;
-};
-
-struct nfs41_reclaim_complete_res {
-	struct nfs4_sequence_res	seq_res;
 };
 #endif /* CONFIG_NFS_V4_1 */
 

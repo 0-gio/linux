@@ -121,7 +121,7 @@ static int m41t80_get_datetime(struct i2c_client *client,
 
 	/* assume 20YY not 19YY, and ignore the Century Bit */
 	tm->tm_year = bcd2bin(buf[M41T80_REG_YEAR]) + 100;
-	return rtc_valid_tm(tm);
+	return 0;
 }
 
 /* Sets the given date and time to the real time clock. */
@@ -595,6 +595,10 @@ static void wdt_disable(void)
 static ssize_t wdt_write(struct file *file, const char __user *buf,
 			 size_t count, loff_t *ppos)
 {
+	/*  Can't seek (pwrite) on this device
+	if (ppos != &file->f_pos)
+	return -ESPIPE;
+	*/
 	if (count) {
 		wdt_ping();
 		return 1;
@@ -619,7 +623,7 @@ static ssize_t wdt_read(struct file *file, char __user *buf,
  *	according to their available features. We only actually usefully support
  *	querying capabilities and current status.
  */
-static int wdt_ioctl(struct file *file, unsigned int cmd,
+static int wdt_ioctl(struct inode *inode, struct file *file, unsigned int cmd,
 		     unsigned long arg)
 {
 	int new_margin, rv;
@@ -672,18 +676,6 @@ static int wdt_ioctl(struct file *file, unsigned int cmd,
 	return -ENOTTY;
 }
 
-static long wdt_unlocked_ioctl(struct file *file, unsigned int cmd,
-			       unsigned long arg)
-{
-	int ret;
-
-	lock_kernel();
-	ret = wdt_ioctl(file, cmd, arg);
-	unlock_kernel();
-
-	return ret;
-}
-
 /**
  *	wdt_open:
  *	@inode: inode of device
@@ -703,7 +695,7 @@ static int wdt_open(struct inode *inode, struct file *file)
 		 */
 		wdt_is_open = 1;
 		unlock_kernel();
-		return nonseekable_open(inode, file);
+		return 0;
 	}
 	return -ENODEV;
 }
@@ -744,7 +736,7 @@ static int wdt_notify_sys(struct notifier_block *this, unsigned long code,
 static const struct file_operations wdt_fops = {
 	.owner	= THIS_MODULE,
 	.read	= wdt_read,
-	.unlocked_ioctl = wdt_unlocked_ioctl,
+	.ioctl	= wdt_ioctl,
 	.write	= wdt_write,
 	.open	= wdt_open,
 	.release = wdt_release,

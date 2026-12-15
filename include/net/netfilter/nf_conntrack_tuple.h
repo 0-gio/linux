@@ -26,7 +26,8 @@
 
 /* The protocol-specific manipulable parts of the tuple: always in
    network order! */
-union nf_conntrack_man_proto {
+union nf_conntrack_man_proto
+{
 	/* Add other protocols here. */
 	__be16 all;
 
@@ -48,10 +49,17 @@ union nf_conntrack_man_proto {
 	struct {
 		__be16 key;	/* GRE key is 32bit, PPtP only uses 16bit */
 	} gre;
+
+	struct {
+		__be16 spi;
+	} esp;
+
+
 };
 
 /* The manipulable part of the tuple. */
-struct nf_conntrack_man {
+struct nf_conntrack_man
+{
 	union nf_inet_addr u3;
 	union nf_conntrack_man_proto u;
 	/* Layer 3 protocol */
@@ -59,7 +67,8 @@ struct nf_conntrack_man {
 };
 
 /* This contains the information to distinguish a connection. */
-struct nf_conntrack_tuple {
+struct nf_conntrack_tuple
+{
 	struct nf_conntrack_man src;
 
 	/* These are the parts of the tuple which are fixed. */
@@ -87,6 +96,12 @@ struct nf_conntrack_tuple {
 			struct {
 				__be16 key;
 			} gre;
+		
+			struct {
+				__be16 spi;
+			} esp;
+
+
 		} u;
 
 		/* The protocol. */
@@ -97,7 +112,8 @@ struct nf_conntrack_tuple {
 	} dst;
 };
 
-struct nf_conntrack_tuple_mask {
+struct nf_conntrack_tuple_mask
+{
 	struct {
 		union nf_inet_addr u3;
 		union nf_conntrack_man_proto u;

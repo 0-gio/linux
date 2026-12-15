@@ -6,33 +6,9 @@
  * Resolves DNS hostnames into valid ip addresses
  */
 
-#ifdef CONFIG_NFS_USE_KERNEL_DNS
-
-#include <linux/sunrpc/clnt.h>
-#include <linux/dns_resolver.h>
-
-ssize_t nfs_dns_resolve_name(char *name, size_t namelen,
-		struct sockaddr *sa, size_t salen)
-{
-	ssize_t ret;
-	char *ip_addr = NULL;
-	int ip_len;
-
-	ip_len = dns_query(NULL, name, namelen, NULL, &ip_addr, NULL);
-	if (ip_len > 0)
-		ret = rpc_pton(ip_addr, ip_len, sa, salen);
-	else
-		ret = -ESRCH;
-	kfree(ip_addr);
-	return ret;
-}
-
-#else
-
 #include <linux/hash.h>
 #include <linux/string.h>
 #include <linux/kmod.h>
-#include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/socket.h>
 #include <linux/seq_file.h>
@@ -182,7 +158,7 @@ static int nfs_dns_show(struct seq_file *m, struct cache_detail *cd,
 	return 0;
 }
 
-static struct nfs_dns_ent *nfs_dns_lookup(struct cache_detail *cd,
+struct nfs_dns_ent *nfs_dns_lookup(struct cache_detail *cd,
 		struct nfs_dns_ent *key)
 {
 	struct cache_head *ch;
@@ -195,7 +171,7 @@ static struct nfs_dns_ent *nfs_dns_lookup(struct cache_detail *cd,
 	return container_of(ch, struct nfs_dns_ent, h);
 }
 
-static struct nfs_dns_ent *nfs_dns_update(struct cache_detail *cd,
+struct nfs_dns_ent *nfs_dns_update(struct cache_detail *cd,
 		struct nfs_dns_ent *new,
 		struct nfs_dns_ent *key)
 {
@@ -369,4 +345,3 @@ void nfs_dns_resolver_destroy(void)
 	nfs_cache_unregister(&nfs_dns_resolve);
 }
 
-#endif

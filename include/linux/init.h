@@ -40,6 +40,15 @@
 
 /* These are for everybody (although not all archs will actually
    discard it in modules) */
+
+#ifdef CONFIG_LTQ_BR_OPT
+#define __bridge	__section(bridge)
+#endif
+
+#ifdef CONFIG_LTQ_SYS_OPT
+#define __system       __section(system)
+#endif
+
 #define __init		__section(.init.text) __cold notrace
 #define __initdata	__section(.init.data)
 #define __initconst	__section(.init.rodata)
@@ -148,8 +157,6 @@ void setup_arch(char **);
 void prepare_namespace(void);
 
 extern void (*late_time_init)(void);
-
-extern int initcall_debug;
 
 #endif
   
@@ -301,7 +308,7 @@ void __init parse_early_options(char *cmdline);
 #endif
 
 /* Data marked not to be saved by software suspend */
-#define __nosavedata __section(.data..nosave)
+#define __nosavedata __section(.data.nosave)
 
 /* This means "can be init if no module support, otherwise module load
    may call it." */

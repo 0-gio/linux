@@ -852,7 +852,7 @@ static void cpm_uart_init_smc(struct uart_cpm_port *pinfo)
 	 */
 	cpm_set_smc_fcr(up);
 
-	/* Using idle character time requires some additional tuning.  */
+	/* Using idle charater time requires some additional tuning.  */
 	out_be16(&up->smc_mrblr, pinfo->rx_fifosize);
 	out_be16(&up->smc_maxidl, pinfo->rx_fifosize);
 	out_be16(&up->smc_brklen, 0);
@@ -1340,7 +1340,7 @@ static struct uart_driver cpm_reg = {
 
 static int probe_index;
 
-static int __devinit cpm_uart_probe(struct platform_device *ofdev,
+static int __devinit cpm_uart_probe(struct of_device *ofdev,
                                     const struct of_device_id *match)
 {
 	int index = probe_index++;
@@ -1357,14 +1357,14 @@ static int __devinit cpm_uart_probe(struct platform_device *ofdev,
 	/* initialize the device pointer for the port */
 	pinfo->port.dev = &ofdev->dev;
 
-	ret = cpm_uart_init_port(ofdev->dev.of_node, pinfo);
+	ret = cpm_uart_init_port(ofdev->node, pinfo);
 	if (ret)
 		return ret;
 
 	return uart_add_one_port(&cpm_reg, &pinfo->port);
 }
 
-static int __devexit cpm_uart_remove(struct platform_device *ofdev)
+static int __devexit cpm_uart_remove(struct of_device *ofdev)
 {
 	struct uart_cpm_port *pinfo = dev_get_drvdata(&ofdev->dev);
 	return uart_remove_one_port(&cpm_reg, &pinfo->port);
@@ -1387,11 +1387,8 @@ static struct of_device_id cpm_uart_match[] = {
 };
 
 static struct of_platform_driver cpm_uart_driver = {
-	.driver = {
-		.name = "cpm_uart",
-		.owner = THIS_MODULE,
-		.of_match_table = cpm_uart_match,
-	},
+	.name = "cpm_uart",
+	.match_table = cpm_uart_match,
 	.probe = cpm_uart_probe,
 	.remove = cpm_uart_remove,
  };
