@@ -93,7 +93,7 @@ void *squashfs_decompressor_init(struct super_block *sb, unsigned short flags)
 	 * Read decompressor specific options from file system if present
 	 */
 	if (SQUASHFS_COMP_OPTS(flags)) {
-		buffer = kmalloc(PAGE_CACHE_SIZE, GFP_KERNEL);
+		buffer = kmalloc(PAGE_CACHE_SIZE, GFP_KERNEL | __GFP_NOFAIL);
 		if (buffer == NULL)
 			return ERR_PTR(-ENOMEM);
 
