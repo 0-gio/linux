@@ -1,5 +1,0 @@
-config FAN_GPIO
-	bool "FAN Support"
-	help
-	  This option provides support X80 fan GPIO.
-	  

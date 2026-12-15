@@ -1,5 +1,0 @@
-config MODEM_GPIO
-	bool "Modem Gpio Support"
-	help
-	  This option provides support modem GPIO.
-	  

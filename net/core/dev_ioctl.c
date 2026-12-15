@@ -115,44 +115,6 @@ static int dev_ifconf(struct net *net, char __user *arg)
 	return copy_to_user(arg, &ifc, sizeof(struct ifconf)) ? -EFAULT : 0;
 }
 
-/* add by wanghao for WAN detection, interfaces to make priv_flags visible for userspace  */
-#define SIOCSIFPRIVFLAGS    SIOCDEVPRIVATE + 0xa  /* set device priv_flags */
-#define SIOCGIFPRIVFLAGS    SIOCDEVPRIVATE + 0xb  /* get device priv_flags */
-
-
-#define ifr_iflags ifr_ifru.ifru_ivalue
-
-unsigned int dev_get_privflags(const struct net_device *dev)
-{
-	return dev->priv_flags_sec;
-}
-
-int dev_change_privflags(struct net_device *dev, unsigned int flags)
-{
-	int old_flags = dev->priv_flags_sec;
-	
-	if ((old_flags ^ flags) & IFF_WANV6_DEV) {
-	    if (old_flags & IFF_WANV6_DEV){
-	        dev->priv_flags_sec &= ~IFF_WANV6_DEV;
-	    }
-	    else {
-	        dev->priv_flags_sec |= IFF_WANV6_DEV;
-	    }
-	}
-
-	if ((old_flags ^ flags) & IFF_WAN_DEV) {
-	    if (old_flags & IFF_WAN_DEV){
-	        dev->priv_flags_sec &= ~IFF_WAN_DEV;
-	    }
-	    else {
-	        dev->priv_flags_sec |= IFF_WAN_DEV;
-	    }
-	}
-
-	return 0;
-}
-/* add end  */
-
 /*
  *	Perform the SIOCxIFxxx calls, inside rcu_read_lock()
  */
@@ -165,12 +127,6 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 		return -ENODEV;
 
 	switch (cmd) {
-	/* add by wanghao for WAN detection  */
-	case SIOCGIFPRIVFLAGS:
-        	ifr->ifr_iflags = dev_get_privflags(dev);
-        	return 0;
-		/* add end  */
-
 	case SIOCGIFFLAGS:	/* Get interface flags */
 		ifr->ifr_flags = (short) dev_get_flags(dev);
 		return 0;
@@ -186,12 +142,10 @@ static int dev_ifsioc_locked(struct net *net, struct ifreq *ifr, unsigned int cm
 
 	case SIOCGIFHWADDR:
 		if (!dev->addr_len)
-			memset(ifr->ifr_hwaddr.sa_data, 0,
-			       sizeof(ifr->ifr_hwaddr.sa_data));
+			memset(ifr->ifr_hwaddr.sa_data, 0, sizeof ifr->ifr_hwaddr.sa_data);
 		else
 			memcpy(ifr->ifr_hwaddr.sa_data, dev->dev_addr,
-			       min(sizeof(ifr->ifr_hwaddr.sa_data),
-				   (size_t)dev->addr_len));
+			       min(sizeof ifr->ifr_hwaddr.sa_data, (size_t) dev->addr_len));
 		ifr->ifr_hwaddr.sa_family = dev->type;
 		return 0;
 
@@ -294,11 +248,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 	ops = dev->netdev_ops;
 
 	switch (cmd) {
-	/* add by wanghao for WAN detection  */
-	case SIOCSIFPRIVFLAGS:
-		return dev_change_privflags(dev, ifr->ifr_iflags);
-	/* add end  */
-
 	case SIOCSIFFLAGS:	/* Set interface flags */
 		return dev_change_flags(dev, ifr->ifr_flags);
 
@@ -316,8 +265,7 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		if (ifr->ifr_hwaddr.sa_family != dev->type)
 			return -EINVAL;
 		memcpy(dev->broadcast, ifr->ifr_hwaddr.sa_data,
-		       min(sizeof(ifr->ifr_hwaddr.sa_data),
-			   (size_t)dev->addr_len));
+		       min(sizeof ifr->ifr_hwaddr.sa_data, (size_t) dev->addr_len));
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, dev);
 		return 0;
 
@@ -379,7 +327,6 @@ static int dev_ifsioc(struct net *net, struct ifreq *ifr, unsigned int cmd)
 		    cmd == SIOCBRADDIF ||
 		    cmd == SIOCBRDELIF ||
 		    cmd == SIOCSHWTSTAMP ||
-		    cmd == SIOCGHWTSTAMP ||
 		    cmd == SIOCWANDEV) {
 			err = -EOPNOTSUPP;
 			if (ops->ndo_do_ioctl) {
@@ -417,8 +364,11 @@ void dev_load(struct net *net, const char *name)
 	no_module = !dev;
 	if (no_module && capable(CAP_NET_ADMIN))
 		no_module = request_module("netdev-%s", name);
-	if (no_module && capable(CAP_SYS_MODULE))
-		request_module("%s", name);
+	if (no_module && capable(CAP_SYS_MODULE)) {
+		if (!request_module("%s", name))
+			pr_warn("Loading kernel module for a network device with CAP_SYS_MODULE (deprecated).  Use CAP_NET_ADMIN and alias netdev-%s instead.\n",
+				name);
+	}
 }
 EXPORT_SYMBOL(dev_load);
 
@@ -479,9 +429,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 *	- atomic and do not require locking.
 	 *	- return a value
 	 */
-	/* add by wanghao for WAN detection  */
-	case SIOCGIFPRIVFLAGS:
-	/* add end  */
 	case SIOCGIFFLAGS:
 	case SIOCGIFMETRIC:
 	case SIOCGIFMTU:
@@ -523,9 +470,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 *	- require strict serialization.
 	 *	- return a value
 	 */
-	/* add by wanghao for WAN detection  */
-	case SIOCSIFPRIVFLAGS:
-	/* add end  */
 	case SIOCGMIIPHY:
 	case SIOCGMIIREG:
 	case SIOCSIFNAME:
@@ -602,7 +546,6 @@ int dev_ioctl(struct net *net, unsigned int cmd, void __user *arg)
 	 */
 	default:
 		if (cmd == SIOCWANDEV ||
-		    cmd == SIOCGHWTSTAMP ||
 		    (cmd >= SIOCDEVPRIVATE &&
 		     cmd <= SIOCDEVPRIVATE + 15)) {
 			dev_load(net, ifr.ifr_name);

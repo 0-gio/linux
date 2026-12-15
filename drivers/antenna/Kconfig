@@ -1,5 +1,0 @@
-config ANTENNA_GPIO
-	bool "ANTENNA Support"
-	help
-	  This option provides support X80 antenna GPIO.
-	  

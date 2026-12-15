@@ -21,19 +21,18 @@
 #include <asm/uaccess.h>
 #include "br_private.h"
 
+/* called with RTNL */
 static int get_bridge_ifindices(struct net *net, int *indices, int num)
 {
 	struct net_device *dev;
 	int i = 0;
 
-	rcu_read_lock();
-	for_each_netdev_rcu(net, dev) {
+	for_each_netdev(net, dev) {
 		if (i >= num)
 			break;
 		if (dev->priv_flags & IFF_EBRIDGE)
 			indices[i++] = dev->ifindex;
 	}
-	rcu_read_unlock();
 
 	return i;
 }
@@ -119,200 +118,178 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 		return -EFAULT;
 
 	switch (args[0]) {
-		case BRCTL_ADD_IF:
-		case BRCTL_DEL_IF:
-			return add_del_if(br, args[1], args[0] == BRCTL_ADD_IF);
+	case BRCTL_ADD_IF:
+	case BRCTL_DEL_IF:
+		return add_del_if(br, args[1], args[0] == BRCTL_ADD_IF);
 
-		case BRCTL_GET_BRIDGE_INFO:
-		{
-			struct __bridge_info b;
+	case BRCTL_GET_BRIDGE_INFO:
+	{
+		struct __bridge_info b;
 
-			memset(&b, 0, sizeof(struct __bridge_info));
-			rcu_read_lock();
-			memcpy(&b.designated_root, &br->designated_root, 8);
-			memcpy(&b.bridge_id, &br->bridge_id, 8);
-			b.root_path_cost = br->root_path_cost;
-			b.max_age = jiffies_to_clock_t(br->max_age);
-			b.hello_time = jiffies_to_clock_t(br->hello_time);
-			b.forward_delay = br->forward_delay;
-			b.bridge_max_age = br->bridge_max_age;
-			b.bridge_hello_time = br->bridge_hello_time;
-			b.bridge_forward_delay = jiffies_to_clock_t(br->bridge_forward_delay);
-			b.topology_change = br->topology_change;
-			b.topology_change_detected = br->topology_change_detected;
-			b.root_port = br->root_port;
+		memset(&b, 0, sizeof(struct __bridge_info));
+		rcu_read_lock();
+		memcpy(&b.designated_root, &br->designated_root, 8);
+		memcpy(&b.bridge_id, &br->bridge_id, 8);
+		b.root_path_cost = br->root_path_cost;
+		b.max_age = jiffies_to_clock_t(br->max_age);
+		b.hello_time = jiffies_to_clock_t(br->hello_time);
+		b.forward_delay = br->forward_delay;
+		b.bridge_max_age = br->bridge_max_age;
+		b.bridge_hello_time = br->bridge_hello_time;
+		b.bridge_forward_delay = jiffies_to_clock_t(br->bridge_forward_delay);
+		b.topology_change = br->topology_change;
+		b.topology_change_detected = br->topology_change_detected;
+		b.root_port = br->root_port;
 
-			b.stp_enabled = (br->stp_enabled != BR_NO_STP);
-			b.ageing_time = jiffies_to_clock_t(br->ageing_time);
-			b.hello_timer_value = br_timer_value(&br->hello_timer);
-			b.tcn_timer_value = br_timer_value(&br->tcn_timer);
-			b.topology_change_timer_value = br_timer_value(&br->topology_change_timer);
-			b.gc_timer_value = br_timer_value(&br->gc_timer);
+		b.stp_enabled = (br->stp_enabled != BR_NO_STP);
+		b.ageing_time = jiffies_to_clock_t(br->ageing_time);
+		b.hello_timer_value = br_timer_value(&br->hello_timer);
+		b.tcn_timer_value = br_timer_value(&br->tcn_timer);
+		b.topology_change_timer_value = br_timer_value(&br->topology_change_timer);
+		b.gc_timer_value = br_timer_value(&br->gc_timer);
+		rcu_read_unlock();
+
+		if (copy_to_user((void __user *)args[1], &b, sizeof(b)))
+			return -EFAULT;
+
+		return 0;
+	}
+
+	case BRCTL_GET_PORT_LIST:
+	{
+		int num, *indices;
+
+		num = args[2];
+		if (num < 0)
+			return -EINVAL;
+		if (num == 0)
+			num = 256;
+		if (num > BR_MAX_PORTS)
+			num = BR_MAX_PORTS;
+
+		indices = kcalloc(num, sizeof(int), GFP_KERNEL);
+		if (indices == NULL)
+			return -ENOMEM;
+
+		get_port_ifindices(br, indices, num);
+		if (copy_to_user((void __user *)args[1], indices, num*sizeof(int)))
+			num =  -EFAULT;
+		kfree(indices);
+		return num;
+	}
+
+	case BRCTL_SET_BRIDGE_FORWARD_DELAY:
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
+
+		return br_set_forward_delay(br, args[1]);
+
+	case BRCTL_SET_BRIDGE_HELLO_TIME:
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
+
+		return br_set_hello_time(br, args[1]);
+
+	case BRCTL_SET_BRIDGE_MAX_AGE:
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
+
+		return br_set_max_age(br, args[1]);
+
+	case BRCTL_SET_AGEING_TIME:
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
+
+		br->ageing_time = clock_t_to_jiffies(args[1]);
+		return 0;
+
+	case BRCTL_GET_PORT_INFO:
+	{
+		struct __port_info p;
+		struct net_bridge_port *pt;
+
+		rcu_read_lock();
+		if ((pt = br_get_port(br, args[2])) == NULL) {
 			rcu_read_unlock();
-
-			if (copy_to_user((void __user *)args[1], &b, sizeof(b)))
-				return -EFAULT;
-
-			return 0;
+			return -EINVAL;
 		}
 
-		case BRCTL_GET_PORT_LIST:
-		{
-			int num, *indices;
+		memset(&p, 0, sizeof(struct __port_info));
+		memcpy(&p.designated_root, &pt->designated_root, 8);
+		memcpy(&p.designated_bridge, &pt->designated_bridge, 8);
+		p.port_id = pt->port_id;
+		p.designated_port = pt->designated_port;
+		p.path_cost = pt->path_cost;
+		p.designated_cost = pt->designated_cost;
+		p.state = pt->state;
+		p.top_change_ack = pt->topology_change_ack;
+		p.config_pending = pt->config_pending;
+		p.message_age_timer_value = br_timer_value(&pt->message_age_timer);
+		p.forward_delay_timer_value = br_timer_value(&pt->forward_delay_timer);
+		p.hold_timer_value = br_timer_value(&pt->hold_timer);
 
-			num = args[2];
-			if (num < 0)
-				return -EINVAL;
-			if (num == 0)
-				num = 256;
-			if (num > BR_MAX_PORTS)
-				num = BR_MAX_PORTS;
+		rcu_read_unlock();
 
-			indices = kcalloc(num, sizeof(int), GFP_KERNEL);
-			if (indices == NULL)
-				return -ENOMEM;
+		if (copy_to_user((void __user *)args[1], &p, sizeof(p)))
+			return -EFAULT;
 
-			get_port_ifindices(br, indices, num);
-			if (copy_to_user((void __user *)args[1], indices, num*sizeof(int)))
-				num =  -EFAULT;
-			kfree(indices);
-			return num;
-		}
+		return 0;
+	}
 
-		case BRCTL_SET_BRIDGE_FORWARD_DELAY:
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
+	case BRCTL_SET_BRIDGE_STP_STATE:
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
 
-			return br_set_forward_delay(br, args[1]);
+		br_stp_set_enabled(br, args[1]);
+		return 0;
 
-		case BRCTL_SET_BRIDGE_HELLO_TIME:
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
+	case BRCTL_SET_BRIDGE_PRIORITY:
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
 
-			return br_set_hello_time(br, args[1]);
+		spin_lock_bh(&br->lock);
+		br_stp_set_bridge_priority(br, args[1]);
+		spin_unlock_bh(&br->lock);
+		return 0;
 
-		case BRCTL_SET_BRIDGE_MAX_AGE:
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
+	case BRCTL_SET_PORT_PRIORITY:
+	{
+		struct net_bridge_port *p;
+		int ret;
 
-			return br_set_max_age(br, args[1]);
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
 
-		case BRCTL_SET_AGEING_TIME:
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
+		spin_lock_bh(&br->lock);
+		if ((p = br_get_port(br, args[1])) == NULL)
+			ret = -EINVAL;
+		else
+			ret = br_stp_set_port_priority(p, args[2]);
+		spin_unlock_bh(&br->lock);
+		return ret;
+	}
 
-			return br_set_ageing_time(br, args[1]);
+	case BRCTL_SET_PATH_COST:
+	{
+		struct net_bridge_port *p;
+		int ret;
 
-		case BRCTL_GET_PORT_INFO:
-		{
-			struct __port_info p;
-			struct net_bridge_port *pt;
+		if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
 
-			rcu_read_lock();
-			if ((pt = br_get_port(br, args[2])) == NULL) {
-				rcu_read_unlock();
-				return -EINVAL;
-			}
+		spin_lock_bh(&br->lock);
+		if ((p = br_get_port(br, args[1])) == NULL)
+			ret = -EINVAL;
+		else
+			ret = br_stp_set_path_cost(p, args[2]);
+		spin_unlock_bh(&br->lock);
 
-			memset(&p, 0, sizeof(struct __port_info));
-			memcpy(&p.designated_root, &pt->designated_root, 8);
-			memcpy(&p.designated_bridge, &pt->designated_bridge, 8);
-			p.port_id = pt->port_id;
-			p.designated_port = pt->designated_port;
-			p.path_cost = pt->path_cost;
-			p.designated_cost = pt->designated_cost;
-			p.state = pt->state;
-			p.top_change_ack = pt->topology_change_ack;
-			p.config_pending = pt->config_pending;
-			p.message_age_timer_value = br_timer_value(&pt->message_age_timer);
-			p.forward_delay_timer_value = br_timer_value(&pt->forward_delay_timer);
-			p.hold_timer_value = br_timer_value(&pt->hold_timer);
+		return ret;
+	}
 
-			rcu_read_unlock();
-
-			if (copy_to_user((void __user *)args[1], &p, sizeof(p)))
-				return -EFAULT;
-
-			return 0;
-		}
-
-		case BRCTL_SET_BRIDGE_STP_STATE:
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
-
-			br_stp_set_enabled(br, args[1]);
-			return 0;
-
-		case BRCTL_SET_BRIDGE_PRIORITY:
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
-
-			br_stp_set_bridge_priority(br, args[1]);
-			return 0;
-
-		case BRCTL_SET_PORT_PRIORITY:
-		{
-			struct net_bridge_port *p;
-			int ret;
-
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
-
-			spin_lock_bh(&br->lock);
-			if ((p = br_get_port(br, args[1])) == NULL)
-				ret = -EINVAL;
-			else
-				ret = br_stp_set_port_priority(p, args[2]);
-			spin_unlock_bh(&br->lock);
-			return ret;
-		}
-
-		case BRCTL_SET_PATH_COST:
-		{
-			struct net_bridge_port *p;
-			int ret;
-
-			if (!ns_capable(dev_net(dev)->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
-
-			spin_lock_bh(&br->lock);
-			if ((p = br_get_port(br, args[1])) == NULL)
-				ret = -EINVAL;
-			else
-				ret = br_stp_set_path_cost(p, args[2]);
-			spin_unlock_bh(&br->lock);
-
-			return ret;
-		}
-
-		case BRCTL_GET_FDB_ENTRIES:
-			return get_fdb_entries(br, (void __user *)args[1],
-						   args[2], args[3]);
-
-		case BRCTL_GET_FDB_DST:
-		{
-			struct net_bridge_fdb_entry *fdb;
-			char ifname[IFNAMSIZ];
-			char macaddr[ETH_ALEN];
-			int ret;
-
-			if (copy_from_user(macaddr, (void __user *)args[1], ETH_ALEN))
-				return -EFAULT;
-
-			rcu_read_lock();
-			fdb = __br_fdb_get(br, macaddr, 0);
-			if (fdb && fdb->dst && fdb->dst->dev)
-				strncpy(ifname, fdb->dst->dev->name, IFNAMSIZ);
-			else
-			{
-				rcu_read_unlock();
-				return -EINVAL;
-			}
-
-			rcu_read_unlock();
-			ret = copy_to_user(args[2], ifname, sizeof(ifname)) ? -EFAULT : 0;
-			return ret;
-		}
+	case BRCTL_GET_FDB_ENTRIES:
+		return get_fdb_entries(br, (void __user *)args[1],
+				       args[2], args[3]);
 	}
 
 	return -EOPNOTSUPP;
@@ -321,51 +298,52 @@ static int old_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 static int old_deviceless(struct net *net, void __user *uarg)
 {
 	unsigned long args[3];
-	int *indices;
-	int ret = 0;
 
 	if (copy_from_user(args, uarg, sizeof(args)))
 		return -EFAULT;
 
 	switch (args[0]) {
-		case BRCTL_GET_VERSION:
-			return BRCTL_VERSION;
+	case BRCTL_GET_VERSION:
+		return BRCTL_VERSION;
 
-		case BRCTL_GET_BRIDGES:
-		{
-			if (args[2] >= 2048)
-				return -ENOMEM;
-			indices = kcalloc(args[2], sizeof(int), GFP_KERNEL);
-			if (indices == NULL)
-				return -ENOMEM;
+	case BRCTL_GET_BRIDGES:
+	{
+		int *indices;
+		int ret = 0;
 
-			args[2] = get_bridge_ifindices(net, indices, args[2]);
+		if (args[2] >= 2048)
+			return -ENOMEM;
+		indices = kcalloc(args[2], sizeof(int), GFP_KERNEL);
+		if (indices == NULL)
+			return -ENOMEM;
 
-			ret = copy_to_user((void __user *)args[1], indices, args[2]*sizeof(int))
-				? -EFAULT : args[2];
+		args[2] = get_bridge_ifindices(net, indices, args[2]);
 
-			kfree(indices);
-			return ret;
-		}
+		ret = copy_to_user((void __user *)args[1], indices, args[2]*sizeof(int))
+			? -EFAULT : args[2];
 
-		case BRCTL_ADD_BRIDGE:
-		case BRCTL_DEL_BRIDGE:
-		{
-			char buf[IFNAMSIZ];
+		kfree(indices);
+		return ret;
+	}
 
-			if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
-				return -EPERM;
+	case BRCTL_ADD_BRIDGE:
+	case BRCTL_DEL_BRIDGE:
+	{
+		char buf[IFNAMSIZ];
 
-			if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
-				return -EFAULT;
+		if (!ns_capable(net->user_ns, CAP_NET_ADMIN))
+			return -EPERM;
 
-			buf[IFNAMSIZ-1] = 0;
+		if (copy_from_user(buf, (void __user *)args[1], IFNAMSIZ))
+			return -EFAULT;
 
-			if (args[0] == BRCTL_ADD_BRIDGE)
-				return br_add_bridge(net, buf);
+		buf[IFNAMSIZ-1] = 0;
 
-			return br_del_bridge(net, buf);
-		}
+		if (args[0] == BRCTL_ADD_BRIDGE)
+			return br_add_bridge(net, buf);
+
+		return br_del_bridge(net, buf);
+	}
 	}
 
 	return -EOPNOTSUPP;
@@ -403,13 +381,14 @@ int br_dev_ioctl(struct net_device *dev, struct ifreq *rq, int cmd)
 {
 	struct net_bridge *br = netdev_priv(dev);
 
-	switch (cmd) {
+	switch(cmd) {
 	case SIOCDEVPRIVATE:
 		return old_dev_ioctl(dev, rq, cmd);
 
 	case SIOCBRADDIF:
 	case SIOCBRDELIF:
 		return add_del_if(br, rq->ifr_ifindex, cmd == SIOCBRADDIF);
+
 	}
 
 	br_debug(br, "Bridge does not support ioctl 0x%x\n", cmd);

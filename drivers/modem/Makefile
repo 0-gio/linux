@@ -1,1 +1,0 @@
-obj-$(CONFIG_MODEM_GPIO)			+= modem-gpio.o

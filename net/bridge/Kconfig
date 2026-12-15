@@ -60,17 +60,3 @@ config BRIDGE_VLAN_FILTERING
 	  Say N to exclude this support and reduce the binary size.
 
 	  If unsure, say Y.
-
-config TP_AVIRA_PATCH
-	bool "support avira"
-	depends on BRIDGE
-	default n
-	---help---
-	  If you say Y here, then the avira is on
-
-config TP_IMAGE
-	bool "support avira"
-	depends on BRIDGE
-	default n
-	---help---
-	  If you say Y here, then the avira is on
