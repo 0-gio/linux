@@ -5,8 +5,6 @@
  *
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/module.h>
 #include <linux/init.h>
 #include <linux/device.h>
@@ -15,17 +13,11 @@
 #include <linux/ctype.h>
 #include <linux/err.h>
 #include <linux/fb.h>
-#include <linux/pm_dark_resume.h>
 #include <linux/slab.h>
 
 #ifdef CONFIG_PMAC_BACKLIGHT
 #include <asm/backlight.h>
 #endif
-#include <soc/tegra/sysedp.h>
-
-static struct list_head backlight_dev_list;
-static struct mutex backlight_dev_list_mutex;
-static struct blocking_notifier_head backlight_notifier;
 
 static const char *const backlight_types[] = {
 	[BACKLIGHT_RAW] = "raw",
@@ -37,15 +29,13 @@ static const char *const backlight_types[] = {
 			   defined(CONFIG_BACKLIGHT_CLASS_DEVICE_MODULE))
 /* This callback gets called when something important happens inside a
  * framebuffer driver. We're looking if that important event is blanking,
- * and if it is and necessary, we're switching backlight power as well ...
+ * and if it is, we're switching backlight power as well ...
  */
 static int fb_notifier_callback(struct notifier_block *self,
 				unsigned long event, void *data)
 {
 	struct backlight_device *bd;
 	struct fb_event *evdata = data;
-	int node = evdata->info->node;
-	int fb_blank = 0;
 
 	/* If we aren't interested in this event, skip it immediately ... */
 	if (event != FB_EVENT_BLANK && event != FB_EVENT_CONBLANK)
@@ -56,24 +46,12 @@ static int fb_notifier_callback(struct notifier_block *self,
 	if (bd->ops)
 		if (!bd->ops->check_fb ||
 		    bd->ops->check_fb(bd, evdata->info)) {
-			fb_blank = *(int *)evdata->data;
-			if (fb_blank == FB_BLANK_UNBLANK &&
-			    !bd->fb_bl_on[node]) {
-				bd->fb_bl_on[node] = true;
-				if (!bd->use_count++) {
-					bd->props.state &= ~BL_CORE_FBBLANK;
-					bd->props.fb_blank = FB_BLANK_UNBLANK;
-					backlight_update_status(bd);
-				}
-			} else if (fb_blank != FB_BLANK_UNBLANK &&
-				   bd->fb_bl_on[node]) {
-				bd->fb_bl_on[node] = false;
-				if (!(--bd->use_count)) {
-					bd->props.state |= BL_CORE_FBBLANK;
-					bd->props.fb_blank = fb_blank;
-					backlight_update_status(bd);
-				}
-			}
+			bd->props.fb_blank = *(int *)evdata->data;
+			if (bd->props.fb_blank == FB_BLANK_UNBLANK)
+				bd->props.state &= ~BL_CORE_FBBLANK;
+			else
+				bd->props.state |= BL_CORE_FBBLANK;
+			backlight_update_status(bd);
 		}
 	mutex_unlock(&bd->ops_lock);
 	return 0;
@@ -102,55 +80,6 @@ static inline void backlight_unregister_fb(struct backlight_device *bd)
 }
 #endif /* CONFIG_FB */
 
-#ifdef CONFIG_TEGRA_SYS_EDP
-/*
- * Map the brightness to sysedp consumer states, and use the next state for it
- * Return value 0..10 : 0=zero brightness, 10=max brightness
- */
-static unsigned int backlight_calc_sysedp_state(struct backlight_device *bd)
-{
-	unsigned long br, max_br;
-	unsigned int state, num_states;
-
-	br = bd->props.brightness;
-	max_br = bd->props.max_brightness;
-	num_states = bd->sysedpc->num_states - 1;
-	/*
-	 * map the brightness to sysedp consumer states
-	 * and use the next state for it
-	 */
-	state = 1 + br * num_states / max_br;
-	state = clamp_t(unsigned int, state, 0, num_states);
-	if (bd->props.state & BL_CORE_FBBLANK)
-		state = 0;
-	return br ? state : 0;
-}
-
-void backlight_up_sysedp_state(struct backlight_device *bd)
-{
-	unsigned int new_state, prev_state;
-
-	if (bd->sysedpc) {
-		new_state = backlight_calc_sysedp_state(bd);
-		prev_state = bd->sysedpc->state;
-		if (new_state > prev_state)
-			sysedp_set_state(bd->sysedpc, new_state);
-	}
-}
-
-void backlight_down_sysedp_state(struct backlight_device *bd)
-{
-	unsigned int new_state, prev_state;
-
-	if (bd->sysedpc) {
-		new_state = backlight_calc_sysedp_state(bd);
-		prev_state = bd->sysedpc->state;
-		if (new_state < prev_state)
-			sysedp_set_state(bd->sysedpc, new_state);
-	}
-}
-#endif
-
 static void backlight_generate_event(struct backlight_device *bd,
 				     enum backlight_update_reason reason)
 {
@@ -172,16 +101,16 @@ static void backlight_generate_event(struct backlight_device *bd,
 	sysfs_notify(&bd->dev.kobj, NULL, "actual_brightness");
 }
 
-static ssize_t bl_power_show(struct device *dev, struct device_attribute *attr,
-		char *buf)
+static ssize_t backlight_show_power(struct device *dev,
+		struct device_attribute *attr, char *buf)
 {
 	struct backlight_device *bd = to_backlight_device(dev);
 
 	return sprintf(buf, "%d\n", bd->props.power);
 }
 
-static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
-		const char *buf, size_t count)
+static ssize_t backlight_store_power(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
 {
 	int rc;
 	struct backlight_device *bd = to_backlight_device(dev);
@@ -194,7 +123,7 @@ static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
 	rc = -ENXIO;
 	mutex_lock(&bd->ops_lock);
 	if (bd->ops) {
-		pr_debug("set power to %lu\n", power);
+		pr_debug("backlight: set power to %lu\n", power);
 		if (bd->props.power != power) {
 			bd->props.power = power;
 			backlight_update_status(bd);
@@ -205,9 +134,8 @@ static ssize_t bl_power_store(struct device *dev, struct device_attribute *attr,
 
 	return rc;
 }
-static DEVICE_ATTR_RW(bl_power);
 
-static ssize_t brightness_show(struct device *dev,
+static ssize_t backlight_show_brightness(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct backlight_device *bd = to_backlight_device(dev);
@@ -215,7 +143,7 @@ static ssize_t brightness_show(struct device *dev,
 	return sprintf(buf, "%d\n", bd->props.brightness);
 }
 
-static ssize_t brightness_store(struct device *dev,
+static ssize_t backlight_store_brightness(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count)
 {
 	int rc;
@@ -233,7 +161,8 @@ static ssize_t brightness_store(struct device *dev,
 		if (brightness > bd->props.max_brightness)
 			rc = -EINVAL;
 		else {
-			pr_debug("set brightness to %lu\n", brightness);
+			pr_debug("backlight: set brightness to %lu\n",
+				 brightness);
 			bd->props.brightness = brightness;
 			backlight_update_status(bd);
 			rc = count;
@@ -245,65 +174,24 @@ static ssize_t brightness_store(struct device *dev,
 
 	return rc;
 }
-static DEVICE_ATTR_RW(brightness);
 
-static ssize_t resume_brightness_show(struct device *dev,
+static ssize_t backlight_show_type(struct device *dev,
 		struct device_attribute *attr, char *buf)
-{
-	struct backlight_device *bd = to_backlight_device(dev);
-
-	return sprintf(buf, "%d\n", bd->props.resume_brightness);
-}
-
-static ssize_t resume_brightness_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t count)
-{
-	int rc;
-	struct backlight_device *bd = to_backlight_device(dev);
-	long resume_brightness;
-
-	rc = kstrtol(buf, 0, &resume_brightness);
-	if (rc)
-		return rc;
-
-	rc = -ENXIO;
-
-	mutex_lock(&bd->ops_lock);
-	if (bd->ops) {
-		if (resume_brightness > bd->props.max_brightness)
-			rc = -EINVAL;
-		else {
-			pr_debug("backlight: set resume_brightness to %ld\n",
-				 resume_brightness);
-			bd->props.resume_brightness = resume_brightness;
-			rc = count;
-		}
-	}
-	mutex_unlock(&bd->ops_lock);
-
-	return rc;
-}
-static DEVICE_ATTR_RW(resume_brightness);
-
-static ssize_t type_show(struct device *dev, struct device_attribute *attr,
-		char *buf)
 {
 	struct backlight_device *bd = to_backlight_device(dev);
 
 	return sprintf(buf, "%s\n", backlight_types[bd->props.type]);
 }
-static DEVICE_ATTR_RO(type);
 
-static ssize_t max_brightness_show(struct device *dev,
+static ssize_t backlight_show_max_brightness(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	struct backlight_device *bd = to_backlight_device(dev);
 
 	return sprintf(buf, "%d\n", bd->props.max_brightness);
 }
-static DEVICE_ATTR_RO(max_brightness);
 
-static ssize_t actual_brightness_show(struct device *dev,
+static ssize_t backlight_show_actual_brightness(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
 	int rc = -ENXIO;
@@ -312,18 +200,14 @@ static ssize_t actual_brightness_show(struct device *dev,
 	mutex_lock(&bd->ops_lock);
 	if (bd->ops && bd->ops->get_brightness)
 		rc = sprintf(buf, "%d\n", bd->ops->get_brightness(bd));
-	else
-		rc = sprintf(buf, "%d\n", bd->props.brightness);
 	mutex_unlock(&bd->ops_lock);
 
 	return rc;
 }
-static DEVICE_ATTR_RO(actual_brightness);
 
 static struct class *backlight_class;
 
-#ifdef CONFIG_PM_SLEEP
-static int backlight_suspend(struct device *dev)
+static int backlight_suspend(struct device *dev, pm_message_t state)
 {
 	struct backlight_device *bd = to_backlight_device(dev);
 
@@ -332,8 +216,6 @@ static int backlight_suspend(struct device *dev)
 		bd->props.state |= BL_CORE_SUSPENDED;
 		backlight_update_status(bd);
 	}
-	if (bd->sysedpc)
-		sysedp_set_state(bd->sysedpc, 0);
 	mutex_unlock(&bd->ops_lock);
 
 	return 0;
@@ -344,24 +226,14 @@ static int backlight_resume(struct device *dev)
 	struct backlight_device *bd = to_backlight_device(dev);
 
 	mutex_lock(&bd->ops_lock);
-	if ((bd->ops && bd->ops->options & BL_CORE_SUSPENDRESUME) ||
-		bd->props.resume_brightness != -1) {
+	if (bd->ops && bd->ops->options & BL_CORE_SUSPENDRESUME) {
 		bd->props.state &= ~BL_CORE_SUSPENDED;
-		if (dev_dark_resume_active(dev)) {
-			dev_info(dev, "disabled for dark resume\n");
-			bd->props.brightness = 0;
-		} else if (bd->props.resume_brightness != -1)
-			bd->props.brightness = bd->props.resume_brightness;
 		backlight_update_status(bd);
 	}
 	mutex_unlock(&bd->ops_lock);
 
 	return 0;
 }
-#endif
-
-static SIMPLE_DEV_PM_OPS(backlight_class_dev_pm_ops, backlight_suspend,
-			 backlight_resume);
 
 static void bl_device_release(struct device *dev)
 {
@@ -369,16 +241,16 @@ static void bl_device_release(struct device *dev)
 	kfree(bd);
 }
 
-static struct attribute *bl_device_attrs[] = {
-	&dev_attr_bl_power.attr,
-	&dev_attr_brightness.attr,
-	&dev_attr_resume_brightness.attr,
-	&dev_attr_actual_brightness.attr,
-	&dev_attr_max_brightness.attr,
-	&dev_attr_type.attr,
-	NULL,
+static struct device_attribute bl_device_attributes[] = {
+	__ATTR(bl_power, 0644, backlight_show_power, backlight_store_power),
+	__ATTR(brightness, 0644, backlight_show_brightness,
+		     backlight_store_brightness),
+	__ATTR(actual_brightness, 0444, backlight_show_actual_brightness,
+		     NULL),
+	__ATTR(max_brightness, 0444, backlight_show_max_brightness, NULL),
+	__ATTR(type, 0444, backlight_show_type, NULL),
+	__ATTR_NULL,
 };
-ATTRIBUTE_GROUPS(bl_device);
 
 /**
  * backlight_force_update - tell the backlight subsystem that hardware state
@@ -431,7 +303,7 @@ struct backlight_device *backlight_device_register(const char *name,
 	new_bd->dev.class = backlight_class;
 	new_bd->dev.parent = parent;
 	new_bd->dev.release = bl_device_release;
-	dev_set_name(&new_bd->dev, "%s", name);
+	dev_set_name(&new_bd->dev, name);
 	dev_set_drvdata(&new_bd->dev, devdata);
 
 	/* Set default properties */
@@ -445,11 +317,10 @@ struct backlight_device *backlight_device_register(const char *name,
 	} else {
 		new_bd->props.type = BACKLIGHT_RAW;
 	}
-	new_bd->props.resume_brightness = -1;
 
 	rc = device_register(&new_bd->dev);
 	if (rc) {
-		put_device(&new_bd->dev);
+		kfree(new_bd);
 		return ERR_PTR(rc);
 	}
 
@@ -459,7 +330,6 @@ struct backlight_device *backlight_device_register(const char *name,
 		return ERR_PTR(rc);
 	}
 
-	dev_dark_resume_add_consumer(&new_bd->dev);
 	new_bd->ops = ops;
 
 #ifdef CONFIG_PMAC_BACKLIGHT
@@ -469,36 +339,9 @@ struct backlight_device *backlight_device_register(const char *name,
 	mutex_unlock(&pmac_backlight_mutex);
 #endif
 
-	mutex_lock(&backlight_dev_list_mutex);
-	list_add(&new_bd->entry, &backlight_dev_list);
-	mutex_unlock(&backlight_dev_list_mutex);
-
-	blocking_notifier_call_chain(&backlight_notifier,
-				     BACKLIGHT_REGISTERED, new_bd);
-
-	new_bd->sysedpc = sysedp_create_consumer(parent->of_node, name);
-
 	return new_bd;
 }
 EXPORT_SYMBOL(backlight_device_register);
-
-bool backlight_device_registered(enum backlight_type type)
-{
-	bool found = false;
-	struct backlight_device *bd;
-
-	mutex_lock(&backlight_dev_list_mutex);
-	list_for_each_entry(bd, &backlight_dev_list, entry) {
-		if (bd->props.type == type) {
-			found = true;
-			break;
-		}
-	}
-	mutex_unlock(&backlight_dev_list_mutex);
-
-	return found;
-}
-EXPORT_SYMBOL(backlight_device_registered);
 
 /**
  * backlight_device_unregister - unregisters a backlight device object.
@@ -511,165 +354,20 @@ void backlight_device_unregister(struct backlight_device *bd)
 	if (!bd)
 		return;
 
-	mutex_lock(&backlight_dev_list_mutex);
-	list_del(&bd->entry);
-	mutex_unlock(&backlight_dev_list_mutex);
-
 #ifdef CONFIG_PMAC_BACKLIGHT
 	mutex_lock(&pmac_backlight_mutex);
 	if (pmac_backlight == bd)
 		pmac_backlight = NULL;
 	mutex_unlock(&pmac_backlight_mutex);
 #endif
-
-	blocking_notifier_call_chain(&backlight_notifier,
-				     BACKLIGHT_UNREGISTERED, bd);
-
 	mutex_lock(&bd->ops_lock);
 	bd->ops = NULL;
 	mutex_unlock(&bd->ops_lock);
 
 	backlight_unregister_fb(bd);
-	sysedp_free_consumer(bd->sysedpc);
-	bd->sysedpc = NULL;
-	dev_dark_resume_remove_consumer(&bd->dev);
 	device_unregister(&bd->dev);
 }
 EXPORT_SYMBOL(backlight_device_unregister);
-
-static void devm_backlight_device_release(struct device *dev, void *res)
-{
-	struct backlight_device *backlight = *(struct backlight_device **)res;
-
-	backlight_device_unregister(backlight);
-}
-
-static int devm_backlight_device_match(struct device *dev, void *res,
-					void *data)
-{
-	struct backlight_device **r = res;
-
-	return *r == data;
-}
-
-/**
- * backlight_register_notifier - get notified of backlight (un)registration
- * @nb: notifier block with the notifier to call on backlight (un)registration
- *
- * @return 0 on success, otherwise a negative error code
- *
- * Register a notifier to get notified when backlight devices get registered
- * or unregistered.
- */
-int backlight_register_notifier(struct notifier_block *nb)
-{
-	return blocking_notifier_chain_register(&backlight_notifier, nb);
-}
-EXPORT_SYMBOL(backlight_register_notifier);
-
-/**
- * backlight_unregister_notifier - unregister a backlight notifier
- * @nb: notifier block to unregister
- *
- * @return 0 on success, otherwise a negative error code
- *
- * Register a notifier to get notified when backlight devices get registered
- * or unregistered.
- */
-int backlight_unregister_notifier(struct notifier_block *nb)
-{
-	return blocking_notifier_chain_unregister(&backlight_notifier, nb);
-}
-EXPORT_SYMBOL(backlight_unregister_notifier);
-
-/**
- * devm_backlight_device_register - resource managed backlight_device_register()
- * @dev: the device to register
- * @name: the name of the device
- * @parent: a pointer to the parent device
- * @devdata: an optional pointer to be stored for private driver use
- * @ops: the backlight operations structure
- * @props: the backlight properties
- *
- * @return a struct backlight on success, or an ERR_PTR on error
- *
- * Managed backlight_device_register(). The backlight_device returned
- * from this function are automatically freed on driver detach.
- * See backlight_device_register() for more information.
- */
-struct backlight_device *devm_backlight_device_register(struct device *dev,
-	const char *name, struct device *parent, void *devdata,
-	const struct backlight_ops *ops,
-	const struct backlight_properties *props)
-{
-	struct backlight_device **ptr, *backlight;
-
-	ptr = devres_alloc(devm_backlight_device_release, sizeof(*ptr),
-			GFP_KERNEL);
-	if (!ptr)
-		return ERR_PTR(-ENOMEM);
-
-	backlight = backlight_device_register(name, parent, devdata, ops,
-						props);
-	if (!IS_ERR(backlight)) {
-		*ptr = backlight;
-		devres_add(dev, ptr);
-	} else {
-		devres_free(ptr);
-	}
-
-	return backlight;
-}
-EXPORT_SYMBOL(devm_backlight_device_register);
-
-/**
- * devm_backlight_device_unregister - resource managed backlight_device_unregister()
- * @dev: the device to unregister
- * @bd: the backlight device to unregister
- *
- * Deallocated a backlight allocated with devm_backlight_device_register().
- * Normally this function will not need to be called and the resource management
- * code will ensure that the resource is freed.
- */
-void devm_backlight_device_unregister(struct device *dev,
-				struct backlight_device *bd)
-{
-	int rc;
-
-	rc = devres_release(dev, devm_backlight_device_release,
-				devm_backlight_device_match, bd);
-	WARN_ON(rc);
-}
-EXPORT_SYMBOL(devm_backlight_device_unregister);
-
-#ifdef CONFIG_OF
-static int of_parent_match(struct device *dev, const void *data)
-{
-	return dev->parent && dev->parent->of_node == data;
-}
-
-/**
- * of_find_backlight_by_node() - find backlight device by device-tree node
- * @node: device-tree node of the backlight device
- *
- * Returns a pointer to the backlight device corresponding to the given DT
- * node or NULL if no such backlight device exists or if the device hasn't
- * been probed yet.
- *
- * This function obtains a reference on the backlight device and it is the
- * caller's responsibility to drop the reference by calling put_device() on
- * the backlight device's .dev field.
- */
-struct backlight_device *of_find_backlight_by_node(struct device_node *node)
-{
-	struct device *dev;
-
-	dev = class_find_device(backlight_class, NULL, node, of_parent_match);
-
-	return dev ? to_backlight_device(dev) : NULL;
-}
-EXPORT_SYMBOL(of_find_backlight_by_node);
-#endif
 
 static void __exit backlight_class_exit(void)
 {
@@ -680,17 +378,14 @@ static int __init backlight_class_init(void)
 {
 	backlight_class = class_create(THIS_MODULE, "backlight");
 	if (IS_ERR(backlight_class)) {
-		pr_warn("Unable to create backlight class; errno = %ld\n",
-			PTR_ERR(backlight_class));
+		printk(KERN_WARNING "Unable to create backlight class; errno = %ld\n",
+				PTR_ERR(backlight_class));
 		return PTR_ERR(backlight_class);
 	}
 
-	backlight_class->dev_groups = bl_device_groups;
-	backlight_class->pm = &backlight_class_dev_pm_ops;
-	INIT_LIST_HEAD(&backlight_dev_list);
-	mutex_init(&backlight_dev_list_mutex);
-	BLOCKING_INIT_NOTIFIER_HEAD(&backlight_notifier);
-
+	backlight_class->dev_attrs = bl_device_attributes;
+	backlight_class->suspend = backlight_suspend;
+	backlight_class->resume = backlight_resume;
 	return 0;
 }
 

@@ -15,9 +15,6 @@
 #include <linux/workqueue.h>
 #include <linux/debugfs.h>
 #include <linux/seq_file.h>
-#include <linux/pm.h>
-#include <linux/pm_dark_resume.h>
-#include <linux/pm_wakeup.h>
 
 #include "power.h"
 
@@ -62,7 +59,7 @@ static ssize_t pm_async_store(struct kobject *kobj, struct kobj_attribute *attr,
 {
 	unsigned long val;
 
-	if (kstrtoul(buf, 10, &val))
+	if (strict_strtoul(buf, 10, &val))
 		return -EINVAL;
 
 	if (val > 1)
@@ -135,44 +132,6 @@ static ssize_t pm_test_store(struct kobject *kobj, struct kobj_attribute *attr,
 }
 
 power_attr(pm_test);
-
-int pm_test_delay = DEFAULT_PM_TEST_DELAY;
-
-static ssize_t pm_test_delay_show(struct kobject *kobj,
-				struct kobj_attribute *attr, char *buf)
-{
-	char *s = buf;
-
-	s += sprintf(s, "Min delay: %d ms\n", MIN_PM_TEST_DELAY);
-	s += sprintf(s, "Max delay: %d ms\n", MAX_PM_TEST_DELAY);
-	s += sprintf(s, "Current delay: %d ms\n", pm_test_delay);
-
-	return s - buf;
-}
-
-static ssize_t pm_test_delay_store(struct kobject *kobj,
-				struct kobj_attribute *attr, const char *buf,
-				size_t n)
-{
-	int val;
-	int count;
-	int err = -EINVAL;
-
-	lock_system_sleep();
-
-	count = sscanf(buf, "%d", &val);
-	if (count == 1 && MIN_PM_TEST_DELAY < val &&
-		val < MAX_PM_TEST_DELAY) {
-		pm_test_delay = val;
-		err = 0;
-	}
-
-	unlock_system_sleep();
-
-	return err ? err : n;
-}
-
-power_attr(pm_test_delay);
 #endif /* CONFIG_PM_DEBUG */
 
 #ifdef CONFIG_DEBUG_FS
@@ -276,131 +235,70 @@ late_initcall(pm_debugfs_init);
 
 #endif /* CONFIG_PM_SLEEP */
 
-#ifdef CONFIG_PM_SLEEP_DEBUG
-/*
- * pm_print_times: print time taken by devices to suspend and resume.
- *
- * show() returns whether printing of suspend and resume times is enabled.
- * store() accepts 0 or 1.  0 disables printing and 1 enables it.
- */
-bool pm_print_times_enabled;
-
-static ssize_t pm_print_times_show(struct kobject *kobj,
-				   struct kobj_attribute *attr, char *buf)
-{
-	return sprintf(buf, "%d\n", pm_print_times_enabled);
-}
-
-static ssize_t pm_print_times_store(struct kobject *kobj,
-				    struct kobj_attribute *attr,
-				    const char *buf, size_t n)
-{
-	unsigned long val;
-
-	if (kstrtoul(buf, 10, &val))
-		return -EINVAL;
-
-	if (val > 1)
-		return -EINVAL;
-
-	pm_print_times_enabled = !!val;
-	return n;
-}
-
-power_attr(pm_print_times);
-
-static inline void pm_print_times_init(void)
-{
-	pm_print_times_enabled = !!initcall_debug;
-}
-#else /* !CONFIG_PP_SLEEP_DEBUG */
-static inline void pm_print_times_init(void) {}
-#endif /* CONFIG_PM_SLEEP_DEBUG */
-
 struct kobject *power_kobj;
 
 /**
- * state - control system sleep states.
+ *	state - control system power state.
  *
- * show() returns available sleep state labels, which may be "mem", "standby",
- * "freeze" and "disk" (hibernation).  See Documentation/power/states.txt for a
- * description of what they mean.
+ *	show() returns what states are supported, which is hard-coded to
+ *	'standby' (Power-On Suspend), 'mem' (Suspend-to-RAM), and
+ *	'disk' (Suspend-to-Disk).
  *
- * store() accepts one of those strings, translates it into the proper
- * enumerated value, and initiates a suspend transition.
+ *	store() accepts one of those strings, translates it into the
+ *	proper enumerated value, and initiates a suspend transition.
  */
 static ssize_t state_show(struct kobject *kobj, struct kobj_attribute *attr,
 			  char *buf)
 {
 	char *s = buf;
 #ifdef CONFIG_SUSPEND
-	suspend_state_t i;
+	int i;
 
-	for (i = PM_SUSPEND_MIN; i < PM_SUSPEND_MAX; i++)
-		if (pm_states[i])
+	for (i = 0; i < PM_SUSPEND_MAX; i++) {
+		if (pm_states[i] && valid_state(i))
 			s += sprintf(s,"%s ", pm_states[i]);
-
+	}
 #endif
-	if (hibernation_available())
-		s += sprintf(s, "disk ");
+#ifdef CONFIG_HIBERNATION
+	s += sprintf(s, "%s\n", "disk");
+#else
 	if (s != buf)
 		/* convert the last space to a newline */
 		*(s-1) = '\n';
+#endif
 	return (s - buf);
-}
-
-static suspend_state_t decode_state(const char *buf, size_t n)
-{
-#ifdef CONFIG_SUSPEND
-	suspend_state_t state;
-#endif
-	char *p;
-	int len;
-
-	p = memchr(buf, '\n', n);
-	len = p ? p - buf : n;
-
-	/* Check hibernation first. */
-	if (len == 4 && !strncmp(buf, "disk", len))
-		return PM_SUSPEND_MAX;
-
-#ifdef CONFIG_SUSPEND
-	for (state = PM_SUSPEND_MIN; state < PM_SUSPEND_MAX; state++) {
-		const char *label = pm_states[state];
-
-		if (label && len == strlen(label) && !strncmp(buf, label, len))
-			return state;
-	}
-#endif
-
-	return PM_SUSPEND_ON;
 }
 
 static ssize_t state_store(struct kobject *kobj, struct kobj_attribute *attr,
 			   const char *buf, size_t n)
 {
-	suspend_state_t state;
-	int error;
+#ifdef CONFIG_SUSPEND
+	suspend_state_t state = PM_SUSPEND_STANDBY;
+	const char * const *s;
+#endif
+	char *p;
+	int len;
+	int error = -EINVAL;
 
-	error = pm_autosleep_lock();
-	if (error)
-		return error;
+	p = memchr(buf, '\n', n);
+	len = p ? p - buf : n;
 
-	if (pm_autosleep_state() > PM_SUSPEND_ON) {
-		error = -EBUSY;
-		goto out;
+	/* First, check if we are requested to hibernate */
+	if (len == 4 && !strncmp(buf, "disk", len)) {
+		error = hibernate();
+		goto Exit;
 	}
 
-	state = decode_state(buf, n);
-	if (state < PM_SUSPEND_MAX)
-		error = pm_suspend(state);
-	else if (state == PM_SUSPEND_MAX)
-		error = hibernate();
-	else
-		error = -EINVAL;
+#ifdef CONFIG_SUSPEND
+	for (s = &pm_states[state]; state < PM_SUSPEND_MAX; s++, state++) {
+		if (*s && len == strlen(*s) && !strncmp(buf, *s, len)) {
+			error = pm_suspend(state);
+			break;
+		}
+	}
+#endif
 
- out:
-	pm_autosleep_unlock();
+ Exit:
 	return error ? error : n;
 }
 
@@ -441,8 +339,7 @@ static ssize_t wakeup_count_show(struct kobject *kobj,
 {
 	unsigned int val;
 
-	return pm_get_wakeup_count(&val, true) ?
-		sprintf(buf, "%u\n", val) : -EINTR;
+	return pm_get_wakeup_count(&val) ? sprintf(buf, "%u\n", val) : -EINTR;
 }
 
 static ssize_t wakeup_count_store(struct kobject *kobj,
@@ -450,183 +347,15 @@ static ssize_t wakeup_count_store(struct kobject *kobj,
 				const char *buf, size_t n)
 {
 	unsigned int val;
-	int error;
 
-	error = pm_autosleep_lock();
-	if (error)
-		return error;
-
-	if (pm_autosleep_state() > PM_SUSPEND_ON) {
-		error = -EBUSY;
-		goto out;
-	}
-
-	error = -EINVAL;
 	if (sscanf(buf, "%u", &val) == 1) {
 		if (pm_save_wakeup_count(val))
-			error = n;
-		else
-			pm_print_active_wakeup_sources();
+			return n;
 	}
-
- out:
-	pm_autosleep_unlock();
-	return error;
+	return -EINVAL;
 }
 
 power_attr(wakeup_count);
-
-static const char * const unknown = "unknown";
-static const char * const automatic = "automatic";
-static const char * const user = "user";
-static const char * const invalid = "invalid";
-
-static ssize_t wakeup_type_show(struct kobject *kobj,
-				struct kobj_attribute *attr,
-				char *buf)
-{
-	enum pm_wakeup_type type = pm_get_wakeup_source_type();
-
-	/*
-	 * Hack to support dark_resume_always with wakeup_type until we can get
-	 * rid of dark_resume_always.
-	 */
-	if (pm_dark_resume_active())
-		return sprintf(buf, "%s\n", automatic);
-
-	switch (type) {
-	case WAKEUP_UNKNOWN:
-		return sprintf(buf, "%s\n", unknown);
-	case WAKEUP_AUTOMATIC:
-		return sprintf(buf, "%s\n", automatic);
-	case WAKEUP_USER:
-		return sprintf(buf, "%s\n", user);
-	default:
-		return sprintf(buf, "%s\n", invalid);
-	}
-}
-
-static ssize_t wakeup_type_store(struct kobject *kobj,
-				struct kobj_attribute *attr,
-				const char *buf, size_t n)
-{
-	/*
-	 * Just the funcionality to set wakeup_type to "unknown" from userspace
-	 * is supported and is all that's needed.
-	 */
-	if (sysfs_streq(unknown, buf)) {
-		pm_set_wakeup_type(WAKEUP_UNKNOWN);
-		return n;
-	}
-
-	return -EINVAL;
-}
-
-power_attr(wakeup_type);
-
-#ifdef CONFIG_PM_AUTOSLEEP
-static ssize_t autosleep_show(struct kobject *kobj,
-			      struct kobj_attribute *attr,
-			      char *buf)
-{
-	suspend_state_t state = pm_autosleep_state();
-
-	if (state == PM_SUSPEND_ON)
-		return sprintf(buf, "off\n");
-
-#ifdef CONFIG_SUSPEND
-	if (state < PM_SUSPEND_MAX)
-		return sprintf(buf, "%s\n", pm_states[state] ?
-					pm_states[state] : "error");
-#endif
-#ifdef CONFIG_HIBERNATION
-	return sprintf(buf, "disk\n");
-#else
-	return sprintf(buf, "error");
-#endif
-}
-
-static ssize_t autosleep_store(struct kobject *kobj,
-			       struct kobj_attribute *attr,
-			       const char *buf, size_t n)
-{
-	suspend_state_t state = decode_state(buf, n);
-	int error;
-
-	if (state == PM_SUSPEND_ON
-	    && strcmp(buf, "off") && strcmp(buf, "off\n"))
-		return -EINVAL;
-
-	error = pm_autosleep_set_state(state);
-	return error ? error : n;
-}
-
-power_attr(autosleep);
-#endif /* CONFIG_PM_AUTOSLEEP */
-
-#ifdef CONFIG_PM_WAKELOCKS
-static ssize_t wake_lock_show(struct kobject *kobj,
-			      struct kobj_attribute *attr,
-			      char *buf)
-{
-	return pm_show_wakelocks(buf, true);
-}
-
-static ssize_t wake_lock_store(struct kobject *kobj,
-			       struct kobj_attribute *attr,
-			       const char *buf, size_t n)
-{
-	int error = pm_wake_lock(buf);
-	return error ? error : n;
-}
-
-power_attr(wake_lock);
-
-static ssize_t wake_unlock_show(struct kobject *kobj,
-				struct kobj_attribute *attr,
-				char *buf)
-{
-	return pm_show_wakelocks(buf, false);
-}
-
-static ssize_t wake_unlock_store(struct kobject *kobj,
-				 struct kobj_attribute *attr,
-				 const char *buf, size_t n)
-{
-	int error = pm_wake_unlock(buf);
-	return error ? error : n;
-}
-
-power_attr(wake_unlock);
-
-#endif /* CONFIG_PM_WAKELOCKS */
-
-/*
- * Debug configuration for always waking up in dark resume.
- */
-static ssize_t dark_resume_always_show(struct kobject *kobj,
-				struct kobj_attribute *attr,
-				char *buf)
-{
-	return sprintf(buf, "%u\n", pm_dark_resume_always() ? 1 : 0);
-}
-
-static ssize_t dark_resume_always_store(struct kobject *kobj,
-				struct kobj_attribute *attr,
-				const char *buf, size_t n)
-{
-	unsigned int val;
-
-	if (sscanf(buf, "%u", &val) == 1) {
-		if (val == 0 || val == 1) {
-			pm_dark_resume_set_always(val ? true : false);
-			return n;
-		}
-	}
-	return -EINVAL;
-}
-
-power_attr(dark_resume_always);
 #endif /* CONFIG_PM_SLEEP */
 
 #ifdef CONFIG_PM_TRACE
@@ -646,10 +375,6 @@ pm_trace_store(struct kobject *kobj, struct kobj_attribute *attr,
 
 	if (sscanf(buf, "%d", &val) == 1) {
 		pm_trace_enabled = !!val;
-		if (pm_trace_enabled) {
-			pr_warn("PM: Enabling pm_trace changes system date and time during resume.\n"
-				"PM: Correct system time has to be restored manually after resume.\n");
-		}
 		return n;
 	}
 	return -EINVAL;
@@ -675,29 +400,10 @@ power_attr(pm_trace_dev_match);
 
 #endif /* CONFIG_PM_TRACE */
 
-#ifdef CONFIG_FREEZER
-static ssize_t pm_freeze_timeout_show(struct kobject *kobj,
-				      struct kobj_attribute *attr, char *buf)
-{
-	return sprintf(buf, "%u\n", freeze_timeout_msecs);
-}
-
-static ssize_t pm_freeze_timeout_store(struct kobject *kobj,
-				       struct kobj_attribute *attr,
-				       const char *buf, size_t n)
-{
-	unsigned long val;
-
-	if (kstrtoul(buf, 10, &val))
-		return -EINVAL;
-
-	freeze_timeout_msecs = val;
-	return n;
-}
-
-power_attr(pm_freeze_timeout);
-
-#endif	/* CONFIG_FREEZER*/
+#ifdef CONFIG_USER_WAKELOCK
+power_attr(wake_lock);
+power_attr(wake_unlock);
+#endif
 
 static struct attribute * g[] = {
 	&state_attr.attr,
@@ -708,25 +414,13 @@ static struct attribute * g[] = {
 #ifdef CONFIG_PM_SLEEP
 	&pm_async_attr.attr,
 	&wakeup_count_attr.attr,
-	&wakeup_type_attr.attr,
-#ifdef CONFIG_PM_AUTOSLEEP
-	&autosleep_attr.attr,
+#ifdef CONFIG_PM_DEBUG
+	&pm_test_attr.attr,
 #endif
-#ifdef CONFIG_PM_WAKELOCKS
+#ifdef CONFIG_USER_WAKELOCK
 	&wake_lock_attr.attr,
 	&wake_unlock_attr.attr,
 #endif
-	&dark_resume_always_attr.attr,
-#ifdef CONFIG_PM_DEBUG
-	&pm_test_attr.attr,
-	&pm_test_delay_attr.attr,
-#endif
-#ifdef CONFIG_PM_SLEEP_DEBUG
-	&pm_print_times_attr.attr,
-#endif
-#endif
-#ifdef CONFIG_FREEZER
-	&pm_freeze_timeout_attr.attr,
 #endif
 	NULL,
 };
@@ -735,6 +429,7 @@ static struct attribute_group attr_group = {
 	.attrs = g,
 };
 
+#ifdef CONFIG_PM_RUNTIME
 struct workqueue_struct *pm_wq;
 EXPORT_SYMBOL_GPL(pm_wq);
 
@@ -744,6 +439,9 @@ static int __init pm_start_workqueue(void)
 
 	return pm_wq ? 0 : -ENOMEM;
 }
+#else
+static inline int pm_start_workqueue(void) { return 0; }
+#endif
 
 static int __init pm_init(void)
 {
@@ -755,11 +453,7 @@ static int __init pm_init(void)
 	power_kobj = kobject_create_and_add("power", NULL);
 	if (!power_kobj)
 		return -ENOMEM;
-	error = sysfs_create_group(power_kobj, &attr_group);
-	if (error)
-		return error;
-	pm_print_times_init();
-	return pm_autosleep_init();
+	return sysfs_create_group(power_kobj, &attr_group);
 }
 
 core_initcall(pm_init);

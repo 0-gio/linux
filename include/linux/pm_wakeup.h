@@ -33,18 +33,14 @@
  *
  * @total_time: Total time this wakeup source has been active.
  * @max_time: Maximum time this wakeup source has been continuously active.
- * @last_time: Monotonic clock when the wakeup source's was touched last time.
- * @prevent_sleep_time: Total time this source has been preventing autosleep.
+ * @last_time: Monotonic clock when the wakeup source's was activated last time.
  * @event_count: Number of signaled wakeup events.
- * @active_count: Number of times the wakeup source was activated.
- * @relax_count: Number of times the wakeup source was deactivated.
- * @expire_count: Number of times the wakeup source's timeout has expired.
- * @wakeup_count: Number of times the wakeup source might abort suspend.
+ * @active_count: Number of times the wakeup sorce was activated.
+ * @relax_count: Number of times the wakeup sorce was deactivated.
+ * @hit_count: Number of times the wakeup sorce might abort system suspend.
  * @active: Status of the wakeup source.
- * @has_timeout: The wakeup source has been activated with a timeout.
  */
 struct wakeup_source {
-	struct device		*dev;
 	const char 		*name;
 	struct list_head	entry;
 	spinlock_t		lock;
@@ -53,21 +49,11 @@ struct wakeup_source {
 	ktime_t total_time;
 	ktime_t max_time;
 	ktime_t last_time;
-	ktime_t start_prevent_time;
-	ktime_t prevent_sleep_time;
 	unsigned long		event_count;
 	unsigned long		active_count;
 	unsigned long		relax_count;
-	unsigned long		expire_count;
-	unsigned long		wakeup_count;
-	bool			active:1;
-	bool			autosleep_enabled:1;
-};
-
-struct platform_wakeup_source_ops {
-	void *(*get)(void);
-	void (*put)(void *data);
-	bool (*match)(void *device_data, void *platform_data);
+	unsigned long		hit_count;
+	unsigned int		active:1;
 };
 
 #ifdef CONFIG_PM_SLEEP
@@ -97,19 +83,15 @@ extern struct wakeup_source *wakeup_source_register(const char *name);
 extern void wakeup_source_unregister(struct wakeup_source *ws);
 extern int device_wakeup_enable(struct device *dev);
 extern int device_wakeup_disable(struct device *dev);
-extern int device_set_wakeup_type(struct device *dev, enum pm_wakeup_type type);
 extern void device_set_wakeup_capable(struct device *dev, bool capable);
 extern int device_init_wakeup(struct device *dev, bool val);
 extern int device_set_wakeup_enable(struct device *dev, bool enable);
-extern int device_set_wakeup_data(struct device *dev, void *data);
 extern void __pm_stay_awake(struct wakeup_source *ws);
 extern void pm_stay_awake(struct device *dev);
 extern void __pm_relax(struct wakeup_source *ws);
 extern void pm_relax(struct device *dev);
 extern void __pm_wakeup_event(struct wakeup_source *ws, unsigned int msec);
 extern void pm_wakeup_event(struct device *dev, unsigned int msec);
-extern enum pm_wakeup_type pm_get_wakeup_source_type(void);
-extern int wakeup_register_platform_ops(struct platform_wakeup_source_ops *ops);
 
 #else /* !CONFIG_PM_SLEEP */
 
@@ -164,11 +146,6 @@ static inline int device_set_wakeup_enable(struct device *dev, bool enable)
 	return 0;
 }
 
-static inline int device_set_wakeup_data(struct device *dev, void *data)
-{
-	return 0;
-}
-
 static inline int device_init_wakeup(struct device *dev, bool val)
 {
 	device_set_wakeup_capable(dev, val);
@@ -192,17 +169,6 @@ static inline void pm_relax(struct device *dev) {}
 static inline void __pm_wakeup_event(struct wakeup_source *ws, unsigned int msec) {}
 
 static inline void pm_wakeup_event(struct device *dev, unsigned int msec) {}
-
-static inline enum pm_wakeup_type pm_get_wakeup_source_type(void)
-{
-	return WAKEUP_INVALID;
-}
-
-static inline int wakeup_register_platform_ops(
-		struct platform_wakeup_source_ops *ops)
-{
-	return 0;
-}
 
 #endif /* !CONFIG_PM_SLEEP */
 

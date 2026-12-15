@@ -14,7 +14,6 @@
 #include <asm/page.h> /* I/O is all done through memory accesses */
 #include <asm/cpu-regs.h>
 #include <asm/cacheflush.h>
-#include <asm-generic/pci_iomap.h>
 
 #define mmiowb() do {} while (0)
 
@@ -259,7 +258,7 @@ static inline void __iomem *__ioremap(unsigned long offset, unsigned long size,
 
 static inline void __iomem *ioremap(unsigned long offset, unsigned long size)
 {
-	return (void __iomem *)(offset & ~0x20000000);
+	return (void __iomem *) offset;
 }
 
 /*
@@ -273,7 +272,6 @@ static inline void __iomem *ioremap_nocache(unsigned long offset, unsigned long 
 }
 
 #define ioremap_wc ioremap_nocache
-#define ioremap_wt ioremap_nocache
 
 static inline void iounmap(void __iomem *addr)
 {

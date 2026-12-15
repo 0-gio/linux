@@ -1,111 +1,90 @@
 /*
- * Delay loops based on the OpenRISC implementation.
+ *  Originally from linux/arch/arm/lib/delay.S
  *
- * Copyright (C) 2012 ARM Limited
+ *  Copyright (C) 1995, 1996 Russell King
+ *  Copyright (c) 2010, The Linux Foundation. All rights reserved.
+ *  Copyright (C) 1993 Linus Torvalds
+ *  Copyright (C) 1997 Martin Mares <mj@atrey.karlin.mff.cuni.cz>
+ *  Copyright (C) 2005-2006 Atmel Corporation
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA
- *
- * Author: Will Deacon <will.deacon@arm.com>
  */
-
-#include <linux/clocksource.h>
-#include <linux/delay.h>
-#include <linux/init.h>
-#include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/delay.h>
 #include <linux/timex.h>
 
 /*
- * Default to the loop-based delay implementation.
+ * Oh, if only we had a cycle counter...
  */
-struct arm_delay_ops arm_delay_ops = {
-	.delay		= __loop_delay,
-	.const_udelay	= __loop_const_udelay,
-	.udelay		= __loop_udelay,
-};
-
-static const struct delay_timer *delay_timer;
-static bool delay_calibrated;
-static u64 delay_res;
-
-int read_current_timer(unsigned long *timer_val)
+void delay_loop(unsigned long loops)
 {
-	if (!delay_timer)
-		return -ENXIO;
-
-	*timer_val = delay_timer->read_current_timer();
-	return 0;
-}
-EXPORT_SYMBOL_GPL(read_current_timer);
-
-static inline u64 cyc_to_ns(u64 cyc, u32 mult, u32 shift)
-{
-	return (cyc * mult) >> shift;
+	asm volatile(
+	"1:	subs %0, %0, #1 \n"
+	"	bhi 1b		\n"
+	: /* No output */
+	: "r" (loops)
+	);
 }
 
-static void __timer_delay(unsigned long cycles)
+#ifdef ARCH_HAS_READ_CURRENT_TIMER
+/*
+ * Assuming read_current_timer() is monotonically increasing
+ * across calls.
+ */
+void read_current_timer_delay_loop(unsigned long loops)
 {
-	cycles_t start = get_cycles();
+	unsigned long bclock, now;
 
-	while ((get_cycles() - start) < cycles)
-		cpu_relax();
+	read_current_timer(&bclock);
+	do {
+		read_current_timer(&now);
+	} while ((now - bclock) < loops);
+}
+#endif
+
+static void (*delay_fn)(unsigned long) = delay_loop;
+
+void set_delay_fn(void (*fn)(unsigned long))
+{
+	delay_fn = fn;
 }
 
-static void __timer_const_udelay(unsigned long xloops)
+/*
+ * loops = usecs * HZ * loops_per_jiffy / 1000000
+ */
+void __delay(unsigned long loops)
 {
-	unsigned long long loops = xloops;
-	loops *= arm_delay_ops.ticks_per_jiffy;
-	__timer_delay(loops >> UDELAY_SHIFT);
+	delay_fn(loops);
 }
+EXPORT_SYMBOL(__delay);
 
-static void __timer_udelay(unsigned long usecs)
+/*
+ * 0 <= xloops <= 0x7fffff06
+ * loops_per_jiffy <= 0x01ffffff (max. 3355 bogomips)
+ */
+void __const_udelay(unsigned long xloops)
 {
-	__timer_const_udelay(usecs * UDELAY_MULT);
-}
+	unsigned long lpj;
+	unsigned long loops;
 
-void __init register_current_timer_delay(const struct delay_timer *timer)
+	xloops >>= 14;			/* max = 0x01ffffff */
+	lpj = loops_per_jiffy >> 10;	/* max = 0x0001ffff */
+	loops = lpj * xloops;		/* max = 0x00007fff */
+	loops >>= 6;			/* max = 2^32-1 */
+
+	if (loops)
+		__delay(loops);
+}
+EXPORT_SYMBOL(__const_udelay);
+
+/*
+ * usecs  <= 2000
+ * HZ  <= 1000
+ */
+void __udelay(unsigned long usecs)
 {
-	u32 new_mult, new_shift;
-	u64 res;
-
-	clocks_calc_mult_shift(&new_mult, &new_shift, timer->freq,
-			       NSEC_PER_SEC, 3600);
-	res = cyc_to_ns(1ULL, new_mult, new_shift);
-
-	if (!delay_calibrated && (!delay_res || (res < delay_res))) {
-		pr_info("Switching to timer-based delay loop, resolution %lluns\n", res);
-		delay_timer			= timer;
-		lpj_fine			= timer->freq / HZ;
-		delay_res			= res;
-
-		/* cpufreq may scale loops_per_jiffy, so keep a private copy */
-		arm_delay_ops.ticks_per_jiffy	= lpj_fine;
-		arm_delay_ops.delay		= __timer_delay;
-		arm_delay_ops.const_udelay	= __timer_const_udelay;
-		arm_delay_ops.udelay		= __timer_udelay;
-	} else {
-		pr_info("Ignoring duplicate/late registration of read_current_timer delay\n");
-	}
+	__const_udelay(usecs * ((2199023UL*HZ)>>11));
 }
-
-unsigned long calibrate_delay_is_known(void)
-{
-	delay_calibrated = true;
-	return lpj_fine;
-}
-
-void calibration_delay_done(void)
-{
-	delay_calibrated = true;
-}
+EXPORT_SYMBOL(__udelay);

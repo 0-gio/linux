@@ -30,20 +30,6 @@ struct aead_givcrypt_request {
 	struct aead_request areq;
 };
 
-/**
- * aead_request_set_ad - set associated data information
- * @req: request handle
- * @assoclen: number of bytes in associated data
- *
- * Setting the AD information.  This function sets the length of
- * the associated data.
- */
-static inline void aead_request_set_ad(struct aead_request *req,
-					unsigned int assoclen)
-{
-	req->assoclen = assoclen;
-}
-
 static inline struct crypto_aead *aead_givcrypt_reqtfm(
 	struct aead_givcrypt_request *req)
 {
@@ -89,9 +75,9 @@ static inline void aead_givcrypt_free(struct aead_givcrypt_request *req)
 
 static inline void aead_givcrypt_set_callback(
 	struct aead_givcrypt_request *req, u32 flags,
-	crypto_completion_t compl, void *data)
+	crypto_completion_t complete, void *data)
 {
-	aead_request_set_callback(&req->areq, flags, compl, data);
+	aead_request_set_callback(&req->areq, flags, complete, data);
 }
 
 static inline void aead_givcrypt_set_crypt(struct aead_givcrypt_request *req,

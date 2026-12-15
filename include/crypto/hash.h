@@ -14,7 +14,6 @@
 #define _CRYPTO_HASH_H
 
 #include <linux/crypto.h>
-#include <linux/string.h>
 
 struct crypto_ahash;
 
@@ -58,11 +57,6 @@ struct shash_desc {
 
 	void *__ctx[] CRYPTO_MINALIGN_ATTR;
 };
-
-#define SHASH_DESC_ON_STACK(shash, ctx)				  \
-	char __##shash##_desc[sizeof(struct shash_desc) +	  \
-		crypto_shash_descsize(ctx)] CRYPTO_MINALIGN_ATTR; \
-	struct shash_desc *shash = (struct shash_desc *)__##shash##_desc
 
 struct shash_alg {
 	int (*init)(struct shash_desc *desc);
@@ -236,12 +230,6 @@ static inline void ahash_request_free(struct ahash_request *req)
 	kzfree(req);
 }
 
-static inline void ahash_request_zero(struct ahash_request *req)
-{
-	memzero_explicit(req, sizeof(*req) +
-			      crypto_ahash_reqsize(crypto_ahash_reqtfm(req)));
-}
-
 static inline struct ahash_request *ahash_request_cast(
 	struct crypto_async_request *req)
 {
@@ -250,10 +238,10 @@ static inline struct ahash_request *ahash_request_cast(
 
 static inline void ahash_request_set_callback(struct ahash_request *req,
 					      u32 flags,
-					      crypto_completion_t compl,
+					      crypto_completion_t complete,
 					      void *data)
 {
-	req->base.complete = compl;
+	req->base.complete = complete;
 	req->base.data = data;
 	req->base.flags = flags;
 }
@@ -361,11 +349,5 @@ int crypto_shash_update(struct shash_desc *desc, const u8 *data,
 int crypto_shash_final(struct shash_desc *desc, u8 *out);
 int crypto_shash_finup(struct shash_desc *desc, const u8 *data,
 		       unsigned int len, u8 *out);
-
-static inline void shash_desc_zero(struct shash_desc *desc)
-{
-	memzero_explicit(desc,
-			 sizeof(*desc) + crypto_shash_descsize(desc->tfm));
-}
 
 #endif	/* _CRYPTO_HASH_H */

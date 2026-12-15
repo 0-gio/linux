@@ -148,6 +148,37 @@ config NET_SCH_SFQ
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_sfq.
 
+config NET_SCH_ESFQ
+	tristate "Enhanced Stochastic Fairness Queueing (ESFQ)"
+	---help---
+	  Say Y here if you want to use the Enhanced Stochastic Fairness
+	  Queueing (ESFQ) packet scheduling algorithm for some of your network
+	  devices or as a leaf discipline for a classful qdisc such as HTB or
+	  CBQ (see the top of <file:net/sched/sch_esfq.c> for details and
+	  references to the SFQ algorithm).
+
+	  This is an enchanced SFQ version which allows you to control some
+	  hardcoded values in the SFQ scheduler.
+
+	  ESFQ also adds control of the hash function used to identify packet
+	  flows. The original SFQ discipline hashes by connection; ESFQ add
+	  several other hashing methods, such as by src IP or by dst IP, which
+	  can be more fair to users in some networking situations.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called sch_esfq.
+
+config NET_SCH_ESFQ_NFCT
+	bool "Connection Tracking Hash Types"
+	depends on NET_SCH_ESFQ && NF_CONNTRACK
+	---help---
+	  Say Y here to enable support for hashing based on netfilter connection
+	  tracking information. This is useful for a router that is also using
+	  NAT to connect privately-addressed hosts to the Internet. If you want
+	  to provide fair distribution of upstream bandwidth, ESFQ must use
+	  connection tracking information, since all outgoing packets will share
+	  the same source address.
+
 config NET_SCH_TEQL
 	tristate "True Link Equalizer (TEQL)"
 	---help---
@@ -272,42 +303,6 @@ config NET_SCH_FQ_CODEL
 
 	  If unsure, say N.
 
-config NET_SCH_FQ
-	tristate "Fair Queue"
-	help
-	  Say Y here if you want to use the FQ packet scheduling algorithm.
-
-	  FQ does flow separation, and is able to respect pacing requirements
-	  set by TCP stack into sk->sk_pacing_rate (for localy generated
-	  traffic)
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_fq.
-
-	  If unsure, say N.
-
-config NET_SCH_HHF
-	tristate "Heavy-Hitter Filter (HHF)"
-	help
-	  Say Y here if you want to use the Heavy-Hitter Filter (HHF)
-	  packet scheduling algorithm.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_hhf.
-
-config NET_SCH_PIE
-	tristate "Proportional Integral controller Enhanced (PIE) scheduler"
-	help
-	  Say Y here if you want to use the Proportional Integral controller
-	  Enhanced scheduler packet scheduling algorithm.
-	  For more information, please see
-	  http://tools.ietf.org/html/draft-pan-tsvwg-pie-00
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_pie.
-
-	  If unsure, say N.
-
 config NET_SCH_INGRESS
 	tristate "Ingress Qdisc"
 	depends on NET_CLS_ACT
@@ -343,17 +338,6 @@ config NET_SCH_PLUG
 
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_plug.
-
-config NET_SCH_ARL
-	tristate "Adaptive Rate Limiting (ARL) scheduler"
-	help
-	  Say Y here if you want to use the Adaptive Rate Limiting scheduler
-	  packet scheduling algorithm.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_arl.
-
-	  If unsure, say N.
 
 comment "Classification"
 
@@ -468,7 +452,6 @@ config NET_CLS_FLOW
 config NET_CLS_CGROUP
 	tristate "Control Group Classifier"
 	select NET_CLS
-	select CGROUP_NET_CLASSID
 	depends on CGROUPS
 	---help---
 	  Say Y here if you want to classify packets based on the control
@@ -476,16 +459,6 @@ config NET_CLS_CGROUP
 
 	  To compile this code as a module, choose M here: the
 	  module will be called cls_cgroup.
-
-config NET_CLS_BPF
-	tristate "BPF-based classifier"
-	select NET_CLS
-	---help---
-	  If you say Y here, you will be able to classify packets based on
-	  programmable BPF (JIT'ed) filters as an alternative to ematches.
-
-	  To compile this code as a module, choose M here: the module will
-	  be called cls_bpf.
 
 config NET_EMATCH
 	bool "Extended Matches"
@@ -564,26 +537,6 @@ config NET_EMATCH_TEXT
 
 	  To compile this code as a module, choose M here: the
 	  module will be called em_text.
-
-config NET_EMATCH_CANID
-	tristate "CAN Identifier"
-	depends on NET_EMATCH && (CAN=y || CAN=m)
-	---help---
-	  Say Y here if you want to be able to classify CAN frames based
-	  on CAN Identifier.
-
-	  To compile this code as a module, choose M here: the
-	  module will be called em_canid.
-
-config NET_EMATCH_IPSET
-	tristate "IPset"
-	depends on NET_EMATCH && IP_SET
-	---help---
-	  Say Y here if you want to be able to classify packets based on
-	  ipset membership.
-
-	  To compile this code as a module, choose M here: the
-	  module will be called em_ipset.
 
 config NET_CLS_ACT
 	bool "Actions"
@@ -696,6 +649,19 @@ config NET_ACT_CSUM
 
 	  To compile this code as a module, choose M here: the
 	  module will be called act_csum.
+
+config NET_ACT_CONNMARK
+        tristate "Connection Tracking Marking"
+        depends on NET_CLS_ACT
+        depends on NF_CONNTRACK
+	 depends on NF_CONNTRACK_MARK
+        ---help---
+	  Say Y here to restore the connmark from a scheduler action
+
+	  If unsure, say N.
+
+	  To compile this code as a module, choose M here: the
+	  module will be called act_connmark.
 
 config NET_CLS_IND
 	bool "Incoming device classification"

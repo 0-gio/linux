@@ -19,13 +19,6 @@
 #include <asm/unified.h>
 #include <asm/compiler.h>
 
-#ifndef CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS
-#include <asm-generic/uaccess-unaligned.h>
-#else
-#define __get_user_unaligned __get_user
-#define __put_user_unaligned __put_user
-#endif
-
 #define VERIFY_READ 0
 #define VERIFY_WRITE 1
 
@@ -48,21 +41,6 @@ struct exception_table_entry
 };
 
 extern int fixup_exception(struct pt_regs *regs);
-
-/*
- * These two functions allow hooking accesses to userspace to increase
- * system integrity by ensuring that the kernel can not inadvertantly
- * perform such accesses (eg, via list poison values) which could then
- * be exploited for priviledge escalation.
- */
-static inline unsigned int uaccess_save_and_enable(void)
-{
-	return 0;
-}
-
-static inline void uaccess_restore(unsigned int flags)
-{
-}
 
 /*
  * These two are intentionally not defined anywhere - if the kernel
@@ -122,11 +100,6 @@ static inline void set_fs(mm_segment_t fs)
 extern int __get_user_1(void *);
 extern int __get_user_2(void *);
 extern int __get_user_4(void *);
-extern int __get_user_32t_8(void *);
-extern int __get_user_8(void *);
-extern int __get_user_64t_1(void *);
-extern int __get_user_64t_2(void *);
-extern int __get_user_64t_4(void *);
 
 #define __GUP_CLOBBER_1	"lr", "cc"
 #ifdef CONFIG_CPU_USE_DOMAINS
@@ -135,8 +108,6 @@ extern int __get_user_64t_4(void *);
 #define __GUP_CLOBBER_2 "lr", "cc"
 #endif
 #define __GUP_CLOBBER_4	"lr", "cc"
-#define __GUP_CLOBBER_32t_8 "lr", "cc"
-#define __GUP_CLOBBER_8	"lr", "cc"
 
 #define __get_user_x(__r2,__p,__e,__l,__s)				\
 	   __asm__ __volatile__ (					\
@@ -147,77 +118,28 @@ extern int __get_user_64t_4(void *);
 		: "0" (__p), "r" (__l)					\
 		: __GUP_CLOBBER_##__s)
 
-/* narrowing a double-word get into a single 32bit word register: */
-#ifdef __ARMEB__
-#define __get_user_x_32t(__r2, __p, __e, __l, __s)				\
-	__get_user_x(__r2, __p, __e, __l, 32t_8)
-#else
-#define __get_user_x_32t __get_user_x
-#endif
-
-/*
- * storing result into proper least significant word of 64bit target var,
- * different only for big endian case where 64 bit __r2 lsw is r3:
- */
-#ifdef __ARMEB__
-#define __get_user_x_64t(__r2, __p, __e, __l, __s)		        \
-	   __asm__ __volatile__ (					\
-		__asmeq("%0", "r0") __asmeq("%1", "r2")			\
-		__asmeq("%3", "r1")					\
-		"bl	__get_user_64t_" #__s				\
-		: "=&r" (__e), "=r" (__r2)				\
-		: "0" (__p), "r" (__l)					\
-		: __GUP_CLOBBER_##__s)
-#else
-#define __get_user_x_64t __get_user_x
-#endif
-
-
-#define __get_user_check(x,p)							\
+#define get_user(x,p)							\
 	({								\
 		unsigned long __limit = current_thread_info()->addr_limit - 1; \
 		register const typeof(*(p)) __user *__p asm("r0") = (p);\
-		register typeof(x) __r2 asm("r2");			\
+		register unsigned long __r2 asm("r2");			\
 		register unsigned long __l asm("r1") = __limit;		\
 		register int __e asm("r0");				\
-		unsigned int __ua_flags = uaccess_save_and_enable();	\
 		switch (sizeof(*(__p))) {				\
 		case 1:							\
-			if (sizeof((x)) >= 8)				\
-				__get_user_x_64t(__r2, __p, __e, __l, 1); \
-			else						\
-				__get_user_x(__r2, __p, __e, __l, 1);	\
+			__get_user_x(__r2, __p, __e, __l, 1);		\
 			break;						\
 		case 2:							\
-			if (sizeof((x)) >= 8)				\
-				__get_user_x_64t(__r2, __p, __e, __l, 2); \
-			else						\
-				__get_user_x(__r2, __p, __e, __l, 2);	\
+			__get_user_x(__r2, __p, __e, __l, 2);		\
 			break;						\
 		case 4:							\
-			if (sizeof((x)) >= 8)				\
-				__get_user_x_64t(__r2, __p, __e, __l, 4); \
-			else						\
-				__get_user_x(__r2, __p, __e, __l, 4);	\
-			break;						\
-		case 8:							\
-			if (sizeof((x)) < 8)				\
-				__get_user_x_32t(__r2, __p, __e, __l, 4); \
-			else						\
-				__get_user_x(__r2, __p, __e, __l, 8);	\
+			__get_user_x(__r2, __p, __e, __l, 4);		\
 			break;						\
 		default: __e = __get_user_bad(); break;			\
 		}							\
-		uaccess_restore(__ua_flags);				\
 		x = (typeof(*(p))) __r2;				\
 		__e;							\
 	})
-
-#define get_user(x,p)							\
-	({								\
-		might_fault();						\
-		__get_user_check(x,p);					\
-	 })
 
 extern int __put_user_1(void *, unsigned int);
 extern int __put_user_2(void *, unsigned int);
@@ -233,15 +155,13 @@ extern int __put_user_8(void *, unsigned long long);
 		: "0" (__p), "r" (__r2), "r" (__l)			\
 		: "ip", "lr", "cc")
 
-#define __put_user_check(x,p)							\
+#define put_user(x,p)							\
 	({								\
 		unsigned long __limit = current_thread_info()->addr_limit - 1; \
-		const typeof(*(p)) __user *__tmp_p = (p);		\
 		register const typeof(*(p)) __r2 asm("r2") = (x);	\
-		register const typeof(*(p)) __user *__p asm("r0") = __tmp_p; \
+		register const typeof(*(p)) __user *__p asm("r0") = (p);\
 		register unsigned long __l asm("r1") = __limit;		\
 		register int __e asm("r0");				\
-		unsigned int __ua_flags = uaccess_save_and_enable();	\
 		switch (sizeof(*(__p))) {				\
 		case 1:							\
 			__put_user_x(__r2, __p, __e, __l, 1);		\
@@ -257,15 +177,8 @@ extern int __put_user_8(void *, unsigned long long);
 			break;						\
 		default: __e = __put_user_bad(); break;			\
 		}							\
-		uaccess_restore(__ua_flags);				\
 		__e;							\
 	})
-
-#define put_user(x,p)							\
-	({								\
-		might_fault();						\
-		__put_user_check(x,p);					\
-	 })
 
 #else /* CONFIG_MMU */
 
@@ -275,8 +188,8 @@ extern int __put_user_8(void *, unsigned long long);
 #define USER_DS			KERNEL_DS
 
 #define segment_eq(a,b)		(1)
-#define __addr_ok(addr)		((void)(addr),1)
-#define __range_ok(addr,size)	((void)(addr),0)
+#define __addr_ok(addr)		(1)
+#define __range_ok(addr,size)	(0)
 #define get_fs()		(KERNEL_DS)
 
 static inline void set_fs(mm_segment_t fs)
@@ -289,9 +202,6 @@ static inline void set_fs(mm_segment_t fs)
 #endif /* CONFIG_MMU */
 
 #define access_ok(type,addr,size)	(__range_ok(addr,size) == 0)
-
-#define user_addr_max() \
-	(segment_eq(get_fs(), KERNEL_DS) ? ~0UL : get_fs())
 
 /*
  * The "__xxx" versions of the user access functions do not verify the
@@ -319,17 +229,13 @@ static inline void set_fs(mm_segment_t fs)
 do {									\
 	unsigned long __gu_addr = (unsigned long)(ptr);			\
 	unsigned long __gu_val;						\
-	unsigned int __ua_flags;					\
 	__chk_user_ptr(ptr);						\
-	might_fault();							\
-	__ua_flags = uaccess_save_and_enable();				\
 	switch (sizeof(*(ptr))) {					\
 	case 1:	__get_user_asm_byte(__gu_val,__gu_addr,err);	break;	\
 	case 2:	__get_user_asm_half(__gu_val,__gu_addr,err);	break;	\
 	case 4:	__get_user_asm_word(__gu_val,__gu_addr,err);	break;	\
 	default: (__gu_val) = __get_user_bad();				\
 	}								\
-	uaccess_restore(__ua_flags);					\
 	(x) = (__typeof__(*(ptr)))__gu_val;				\
 } while (0)
 
@@ -403,11 +309,8 @@ do {									\
 #define __put_user_err(x,ptr,err)					\
 do {									\
 	unsigned long __pu_addr = (unsigned long)(ptr);			\
-	unsigned int __ua_flags;					\
 	__typeof__(*(ptr)) __pu_val = (x);				\
 	__chk_user_ptr(ptr);						\
-	might_fault();							\
-	__ua_flags = uaccess_save_and_enable();				\
 	switch (sizeof(*(ptr))) {					\
 	case 1: __put_user_asm_byte(__pu_val,__pu_addr,err);	break;	\
 	case 2: __put_user_asm_half(__pu_val,__pu_addr,err);	break;	\
@@ -415,7 +318,6 @@ do {									\
 	case 8:	__put_user_asm_dword(__pu_val,__pu_addr,err);	break;	\
 	default: __put_user_bad();					\
 	}								\
-	uaccess_restore(__ua_flags);					\
 } while (0)
 
 #define __put_user_asm_byte(x,__pu_addr,err)			\
@@ -499,62 +401,19 @@ do {									\
 
 
 #ifdef CONFIG_MMU
-extern unsigned long __must_check
-arm_copy_from_user(void *to, const void __user *from, unsigned long n);
-
-static inline unsigned long __must_check
-__copy_from_user(void *to, const void __user *from, unsigned long n)
-{
-	unsigned int __ua_flags;
-
-	check_object_size(to, n, false);
-	__ua_flags = uaccess_save_and_enable();
-	n = arm_copy_from_user(to, from, n);
-	uaccess_restore(__ua_flags);
-	return n;
-}
-
-extern unsigned long __must_check
-arm_copy_to_user(void __user *to, const void *from, unsigned long n);
-extern unsigned long __must_check
-__copy_to_user_std(void __user *to, const void *from, unsigned long n);
-
-static inline unsigned long __must_check
-__copy_to_user(void __user *to, const void *from, unsigned long n)
-{
-#ifndef CONFIG_UACCESS_WITH_MEMCPY
-	unsigned int __ua_flags;
-
-	check_object_size(from, n, true);
-	__ua_flags = uaccess_save_and_enable();
-	n = arm_copy_to_user(to, from, n);
-	uaccess_restore(__ua_flags);
-	return n;
-#else
-	check_object_size(from, n, true);
-	return arm_copy_to_user(to, from, n);
-#endif
-}
-
-extern unsigned long __must_check
-arm_clear_user(void __user *addr, unsigned long n);
-extern unsigned long __must_check
-__clear_user_std(void __user *addr, unsigned long n);
-
-static inline unsigned long __must_check
-__clear_user(void __user *addr, unsigned long n)
-{
-	unsigned int __ua_flags = uaccess_save_and_enable();
-	n = arm_clear_user(addr, n);
-	uaccess_restore(__ua_flags);
-	return n;
-}
-
+extern unsigned long __must_check __copy_from_user(void *to, const void __user *from, unsigned long n);
+extern unsigned long __must_check __copy_to_user(void __user *to, const void *from, unsigned long n);
+extern unsigned long __must_check __copy_to_user_std(void __user *to, const void *from, unsigned long n);
+extern unsigned long __must_check __clear_user(void __user *addr, unsigned long n);
+extern unsigned long __must_check __clear_user_std(void __user *addr, unsigned long n);
 #else
 #define __copy_from_user(to,from,n)	(memcpy(to, (void __force *)from, n), 0)
 #define __copy_to_user(to,from,n)	(memcpy((void __force *)to, from, n), 0)
 #define __clear_user(addr,n)		(memset((void __force *)addr, 0, n), 0)
 #endif
+
+extern unsigned long __must_check __strncpy_from_user(char *to, const char __user *from, unsigned long count);
+extern unsigned long __must_check __strnlen_user(const char __user *s, long n);
 
 static inline unsigned long __must_check copy_from_user(void *to, const void __user *from, unsigned long n)
 {
@@ -582,10 +441,24 @@ static inline unsigned long __must_check clear_user(void __user *to, unsigned lo
 	return n;
 }
 
-/* These are from lib/ code, and use __get_user() and friends */
-extern long strncpy_from_user(char *dest, const char __user *src, long count);
+static inline long __must_check strncpy_from_user(char *dst, const char __user *src, long count)
+{
+	long res = -EFAULT;
+	if (access_ok(VERIFY_READ, src, 1))
+		res = __strncpy_from_user(dst, src, count);
+	return res;
+}
 
-extern __must_check long strlen_user(const char __user *str);
-extern __must_check long strnlen_user(const char __user *str, long n);
+#define strlen_user(s)	strnlen_user(s, ~0UL >> 1)
+
+static inline long __must_check strnlen_user(const char __user *s, long n)
+{
+	unsigned long res = 0;
+
+	if (__addr_ok(s))
+		res = __strnlen_user(s, n);
+
+	return res;
+}
 
 #endif /* _ASMARM_UACCESS_H */

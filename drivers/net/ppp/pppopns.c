@@ -75,10 +75,6 @@ static int pppopns_recv_core(struct sock *sk_raw, struct sk_buff *skb)
 	__u32 now = jiffies;
 	struct header *hdr;
 
-	/* Fix up paged skbs. */
-	if (skb_linearize(skb) < 0)
-		goto drop;
-
 	/* Skip transport header */
 	skb_pull(skb, skb_transport_header(skb) - skb->data);
 
@@ -173,7 +169,7 @@ drop:
 	return NET_RX_DROP;
 }
 
-static void pppopns_recv(struct sock *sk_raw)
+static void pppopns_recv(struct sock *sk_raw, int length)
 {
 	struct sk_buff *skb;
 	while ((skb = skb_dequeue(&sk_raw->sk_receive_queue))) {

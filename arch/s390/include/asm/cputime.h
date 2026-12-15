@@ -1,5 +1,7 @@
 /*
- *  Copyright IBM Corp. 2004
+ *  include/asm-s390/cputime.h
+ *
+ *  (C) Copyright IBM Corp. 2004
  *
  *  Author: Martin Schwidefsky <schwidefsky@de.ibm.com>
  */
@@ -8,27 +10,26 @@
 #define _S390_CPUTIME_H
 
 #include <linux/types.h>
+#include <linux/percpu.h>
+#include <linux/spinlock.h>
 #include <asm/div64.h>
-
 
 /* We want to use full resolution of the CPU timer: 2**-12 micro-seconds. */
 
 typedef unsigned long long __nocast cputime_t;
 typedef unsigned long long __nocast cputime64_t;
 
-#define cmpxchg_cputime(ptr, old, new) cmpxchg64(ptr, old, new)
-
 static inline unsigned long __div(unsigned long long n, unsigned long base)
 {
-#ifndef CONFIG_64BIT
+#ifndef __s390x__
 	register_pair rp;
 
 	rp.pair = n >> 1;
 	asm ("dr %0,%1" : "+d" (rp) : "d" (base >> 1));
 	return rp.subreg.odd;
-#else /* CONFIG_64BIT */
+#else /* __s390x__ */
 	return n / base;
-#endif /* CONFIG_64BIT */
+#endif /* __s390x__ */
 }
 
 #define cputime_one_jiffy		jiffies_to_cputime(1)
@@ -99,7 +100,7 @@ static inline void cputime_to_timespec(const cputime_t cputime,
 				       struct timespec *value)
 {
 	unsigned long long __cputime = (__force unsigned long long) cputime;
-#ifndef CONFIG_64BIT
+#ifndef __s390x__
 	register_pair rp;
 
 	rp.pair = __cputime >> 1;
@@ -127,7 +128,7 @@ static inline void cputime_to_timeval(const cputime_t cputime,
 				      struct timeval *value)
 {
 	unsigned long long __cputime = (__force unsigned long long) cputime;
-#ifndef CONFIG_64BIT
+#ifndef __s390x__
 	register_pair rp;
 
 	rp.pair = __cputime >> 1;
@@ -165,8 +166,26 @@ static inline clock_t cputime64_to_clock_t(cputime64_t cputime)
 	return clock;
 }
 
-cputime64_t arch_cpu_idle_time(int cpu);
+struct s390_idle_data {
+	unsigned int sequence;
+	unsigned long long idle_count;
+	unsigned long long idle_enter;
+	unsigned long long idle_exit;
+	unsigned long long idle_time;
+	int nohz_delay;
+};
 
-#define arch_idle_time(cpu) arch_cpu_idle_time(cpu)
+DECLARE_PER_CPU(struct s390_idle_data, s390_idle);
+
+cputime64_t s390_get_idle_time(int cpu);
+
+#define arch_idle_time(cpu) s390_get_idle_time(cpu)
+
+static inline int s390_nohz_delay(int cpu)
+{
+	return __get_cpu_var(s390_idle).nohz_delay != 0;
+}
+
+#define arch_needs_cpu(cpu) s390_nohz_delay(cpu)
 
 #endif /* _S390_CPUTIME_H */

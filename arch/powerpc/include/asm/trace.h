@@ -8,7 +8,7 @@
 
 struct pt_regs;
 
-DECLARE_EVENT_CLASS(ppc64_interrupt_class,
+TRACE_EVENT(irq_entry,
 
 	TP_PROTO(struct pt_regs *regs),
 
@@ -25,32 +25,55 @@ DECLARE_EVENT_CLASS(ppc64_interrupt_class,
 	TP_printk("pt_regs=%p", __entry->regs)
 );
 
-DEFINE_EVENT(ppc64_interrupt_class, irq_entry,
+TRACE_EVENT(irq_exit,
 
 	TP_PROTO(struct pt_regs *regs),
 
-	TP_ARGS(regs)
+	TP_ARGS(regs),
+
+	TP_STRUCT__entry(
+		__field(struct pt_regs *, regs)
+	),
+
+	TP_fast_assign(
+		__entry->regs = regs;
+	),
+
+	TP_printk("pt_regs=%p", __entry->regs)
 );
 
-DEFINE_EVENT(ppc64_interrupt_class, irq_exit,
+TRACE_EVENT(timer_interrupt_entry,
 
 	TP_PROTO(struct pt_regs *regs),
 
-	TP_ARGS(regs)
+	TP_ARGS(regs),
+
+	TP_STRUCT__entry(
+		__field(struct pt_regs *, regs)
+	),
+
+	TP_fast_assign(
+		__entry->regs = regs;
+	),
+
+	TP_printk("pt_regs=%p", __entry->regs)
 );
 
-DEFINE_EVENT(ppc64_interrupt_class, timer_interrupt_entry,
+TRACE_EVENT(timer_interrupt_exit,
 
 	TP_PROTO(struct pt_regs *regs),
 
-	TP_ARGS(regs)
-);
+	TP_ARGS(regs),
 
-DEFINE_EVENT(ppc64_interrupt_class, timer_interrupt_exit,
+	TP_STRUCT__entry(
+		__field(struct pt_regs *, regs)
+	),
 
-	TP_PROTO(struct pt_regs *regs),
+	TP_fast_assign(
+		__entry->regs = regs;
+	),
 
-	TP_ARGS(regs)
+	TP_printk("pt_regs=%p", __entry->regs)
 );
 
 #ifdef CONFIG_PPC_PSERIES
@@ -96,51 +119,6 @@ TRACE_EVENT_FN(hcall_exit,
 	TP_printk("opcode=%lu retval=%lu", __entry->opcode, __entry->retval),
 
 	hcall_tracepoint_regfunc, hcall_tracepoint_unregfunc
-);
-#endif
-
-#ifdef CONFIG_PPC_POWERNV
-extern void opal_tracepoint_regfunc(void);
-extern void opal_tracepoint_unregfunc(void);
-
-TRACE_EVENT_FN(opal_entry,
-
-	TP_PROTO(unsigned long opcode, unsigned long *args),
-
-	TP_ARGS(opcode, args),
-
-	TP_STRUCT__entry(
-		__field(unsigned long, opcode)
-	),
-
-	TP_fast_assign(
-		__entry->opcode = opcode;
-	),
-
-	TP_printk("opcode=%lu", __entry->opcode),
-
-	opal_tracepoint_regfunc, opal_tracepoint_unregfunc
-);
-
-TRACE_EVENT_FN(opal_exit,
-
-	TP_PROTO(unsigned long opcode, unsigned long retval),
-
-	TP_ARGS(opcode, retval),
-
-	TP_STRUCT__entry(
-		__field(unsigned long, opcode)
-		__field(unsigned long, retval)
-	),
-
-	TP_fast_assign(
-		__entry->opcode = opcode;
-		__entry->retval = retval;
-	),
-
-	TP_printk("opcode=%lu retval=%lu", __entry->opcode, __entry->retval),
-
-	opal_tracepoint_regfunc, opal_tracepoint_unregfunc
 );
 #endif
 

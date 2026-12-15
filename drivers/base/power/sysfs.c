@@ -5,7 +5,6 @@
 #include <linux/device.h>
 #include <linux/string.h>
 #include <linux/export.h>
-#include <linux/pm_dark_resume.h>
 #include <linux/pm_qos.h>
 #include <linux/pm_runtime.h>
 #include <linux/atomic.h>
@@ -92,6 +91,9 @@
  *
  *	wakeup_count - Report the number of wakeup events related to the device
  */
+
+static const char enabled[] = "enabled";
+static const char disabled[] = "disabled";
 
 const char power_group_name[] = "power";
 EXPORT_SYMBOL_GPL(power_group_name);
@@ -204,7 +206,7 @@ static ssize_t autosuspend_delay_ms_store(struct device *dev,
 	if (!dev->power.use_autosuspend)
 		return -EIO;
 
-	if (kstrtol(buf, 10, &delay) != 0 || delay != (int) delay)
+	if (strict_strtol(buf, 10, &delay) != 0 || delay != (int) delay)
 		return -EINVAL;
 
 	device_lock(dev);
@@ -216,16 +218,15 @@ static ssize_t autosuspend_delay_ms_store(struct device *dev,
 static DEVICE_ATTR(autosuspend_delay_ms, 0644, autosuspend_delay_ms_show,
 		autosuspend_delay_ms_store);
 
-static ssize_t pm_qos_resume_latency_show(struct device *dev,
-					  struct device_attribute *attr,
-					  char *buf)
+static ssize_t pm_qos_latency_show(struct device *dev,
+				   struct device_attribute *attr, char *buf)
 {
-	return sprintf(buf, "%d\n", dev_pm_qos_requested_resume_latency(dev));
+	return sprintf(buf, "%d\n", dev->power.pq_req->node.prio);
 }
 
-static ssize_t pm_qos_resume_latency_store(struct device *dev,
-					   struct device_attribute *attr,
-					   const char *buf, size_t n)
+static ssize_t pm_qos_latency_store(struct device *dev,
+				    struct device_attribute *attr,
+				    const char *buf, size_t n)
 {
 	s32 value;
 	int ret;
@@ -236,117 +237,20 @@ static ssize_t pm_qos_resume_latency_store(struct device *dev,
 	if (value < 0)
 		return -EINVAL;
 
-	ret = dev_pm_qos_update_request(dev->power.qos->resume_latency_req,
-					value);
+	ret = dev_pm_qos_update_request(dev->power.pq_req, value);
 	return ret < 0 ? ret : n;
 }
 
 static DEVICE_ATTR(pm_qos_resume_latency_us, 0644,
-		   pm_qos_resume_latency_show, pm_qos_resume_latency_store);
-
-static ssize_t pm_qos_latency_tolerance_show(struct device *dev,
-					     struct device_attribute *attr,
-					     char *buf)
-{
-	s32 value = dev_pm_qos_get_user_latency_tolerance(dev);
-
-	if (value < 0)
-		return sprintf(buf, "auto\n");
-	else if (value == PM_QOS_LATENCY_ANY)
-		return sprintf(buf, "any\n");
-
-	return sprintf(buf, "%d\n", value);
-}
-
-static ssize_t pm_qos_latency_tolerance_store(struct device *dev,
-					      struct device_attribute *attr,
-					      const char *buf, size_t n)
-{
-	s32 value;
-	int ret;
-
-	if (kstrtos32(buf, 0, &value)) {
-		if (!strcmp(buf, "auto") || !strcmp(buf, "auto\n"))
-			value = PM_QOS_LATENCY_TOLERANCE_NO_CONSTRAINT;
-		else if (!strcmp(buf, "any") || !strcmp(buf, "any\n"))
-			value = PM_QOS_LATENCY_ANY;
-	}
-	ret = dev_pm_qos_update_user_latency_tolerance(dev, value);
-	return ret < 0 ? ret : n;
-}
-
-static DEVICE_ATTR(pm_qos_latency_tolerance_us, 0644,
-		   pm_qos_latency_tolerance_show, pm_qos_latency_tolerance_store);
-
-static ssize_t pm_qos_no_power_off_show(struct device *dev,
-					struct device_attribute *attr,
-					char *buf)
-{
-	return sprintf(buf, "%d\n", !!(dev_pm_qos_requested_flags(dev)
-					& PM_QOS_FLAG_NO_POWER_OFF));
-}
-
-static ssize_t pm_qos_no_power_off_store(struct device *dev,
-					 struct device_attribute *attr,
-					 const char *buf, size_t n)
-{
-	int ret;
-
-	if (kstrtoint(buf, 0, &ret))
-		return -EINVAL;
-
-	if (ret != 0 && ret != 1)
-		return -EINVAL;
-
-	ret = dev_pm_qos_update_flags(dev, PM_QOS_FLAG_NO_POWER_OFF, ret);
-	return ret < 0 ? ret : n;
-}
-
-static DEVICE_ATTR(pm_qos_no_power_off, 0644,
-		   pm_qos_no_power_off_show, pm_qos_no_power_off_store);
-
-static ssize_t pm_qos_remote_wakeup_show(struct device *dev,
-					 struct device_attribute *attr,
-					 char *buf)
-{
-	return sprintf(buf, "%d\n", !!(dev_pm_qos_requested_flags(dev)
-					& PM_QOS_FLAG_REMOTE_WAKEUP));
-}
-
-static ssize_t pm_qos_remote_wakeup_store(struct device *dev,
-					  struct device_attribute *attr,
-					  const char *buf, size_t n)
-{
-	int ret;
-
-	if (kstrtoint(buf, 0, &ret))
-		return -EINVAL;
-
-	if (ret != 0 && ret != 1)
-		return -EINVAL;
-
-	ret = dev_pm_qos_update_flags(dev, PM_QOS_FLAG_REMOTE_WAKEUP, ret);
-	return ret < 0 ? ret : n;
-}
-
-static DEVICE_ATTR(pm_qos_remote_wakeup, 0644,
-		   pm_qos_remote_wakeup_show, pm_qos_remote_wakeup_store);
+		   pm_qos_latency_show, pm_qos_latency_store);
 #endif /* CONFIG_PM_RUNTIME */
 
 #ifdef CONFIG_PM_SLEEP
-static const char _enabled[] = "enabled";
-static const char _disabled[] = "disabled";
-
-static const char unknown[] = "unknown";
-static const char invalid[] = "invalid";
-static const char automatic[] = "automatic";
-static const char user[] = "user";
-
 static ssize_t
 wake_show(struct device * dev, struct device_attribute *attr, char * buf)
 {
 	return sprintf(buf, "%s\n", device_can_wakeup(dev)
-		? (device_may_wakeup(dev) ? _enabled : _disabled)
+		? (device_may_wakeup(dev) ? enabled : disabled)
 		: "");
 }
 
@@ -363,11 +267,11 @@ wake_store(struct device * dev, struct device_attribute *attr,
 	cp = memchr(buf, '\n', n);
 	if (cp)
 		len = cp - buf;
-	if (len == sizeof _enabled - 1
-			&& strncmp(buf, _enabled, sizeof _enabled - 1) == 0)
+	if (len == sizeof enabled - 1
+			&& strncmp(buf, enabled, sizeof enabled - 1) == 0)
 		device_set_wakeup_enable(dev, 1);
-	else if (len == sizeof _disabled - 1
-			&& strncmp(buf, _disabled, sizeof _disabled - 1) == 0)
+	else if (len == sizeof disabled - 1
+			&& strncmp(buf, disabled, sizeof disabled - 1) == 0)
 		device_set_wakeup_enable(dev, 0);
 	else
 		return -EINVAL;
@@ -410,41 +314,22 @@ static ssize_t wakeup_active_count_show(struct device *dev,
 
 static DEVICE_ATTR(wakeup_active_count, 0444, wakeup_active_count_show, NULL);
 
-static ssize_t wakeup_abort_count_show(struct device *dev,
-					struct device_attribute *attr,
-					char *buf)
+static ssize_t wakeup_hit_count_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
 {
 	unsigned long count = 0;
 	bool enabled = false;
 
 	spin_lock_irq(&dev->power.lock);
 	if (dev->power.wakeup) {
-		count = dev->power.wakeup->wakeup_count;
+		count = dev->power.wakeup->hit_count;
 		enabled = true;
 	}
 	spin_unlock_irq(&dev->power.lock);
 	return enabled ? sprintf(buf, "%lu\n", count) : sprintf(buf, "\n");
 }
 
-static DEVICE_ATTR(wakeup_abort_count, 0444, wakeup_abort_count_show, NULL);
-
-static ssize_t wakeup_expire_count_show(struct device *dev,
-					struct device_attribute *attr,
-					char *buf)
-{
-	unsigned long count = 0;
-	bool enabled = false;
-
-	spin_lock_irq(&dev->power.lock);
-	if (dev->power.wakeup) {
-		count = dev->power.wakeup->expire_count;
-		enabled = true;
-	}
-	spin_unlock_irq(&dev->power.lock);
-	return enabled ? sprintf(buf, "%lu\n", count) : sprintf(buf, "\n");
-}
-
-static DEVICE_ATTR(wakeup_expire_count, 0444, wakeup_expire_count_show, NULL);
+static DEVICE_ATTR(wakeup_hit_count, 0444, wakeup_hit_count_show, NULL);
 
 static ssize_t wakeup_active_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
@@ -513,92 +398,6 @@ static ssize_t wakeup_last_time_show(struct device *dev,
 }
 
 static DEVICE_ATTR(wakeup_last_time_ms, 0444, wakeup_last_time_show, NULL);
-
-#ifdef CONFIG_PM_RUNTIME
-static ssize_t wakeup_type_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	switch (dev->power.wakeup_source_type) {
-	case WAKEUP_UNKNOWN:
-		return sprintf(buf, "%s\n", unknown);
-	case WAKEUP_AUTOMATIC:
-		return sprintf(buf, "%s\n", automatic);
-	case WAKEUP_USER:
-		return sprintf(buf, "%s\n", user);
-	default:
-		return sprintf(buf, "%s\n", invalid);
-	}
-}
-
-static ssize_t wakeup_type_store(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf, size_t n)
-{
-	enum pm_wakeup_type type;
-
-	if (sysfs_streq(unknown, buf))
-		type = WAKEUP_UNKNOWN;
-	else if (sysfs_streq(automatic, buf))
-		type = WAKEUP_AUTOMATIC;
-	else if (sysfs_streq(user, buf))
-		type = WAKEUP_USER;
-	else
-		return -EINVAL;
-
-	if (device_set_wakeup_type(dev, type))
-		return -EINVAL;
-
-	return n;
-}
-
-static DEVICE_ATTR(wakeup_type, 0644, wakeup_type_show,
-		   wakeup_type_store);
-#endif /* CONFIG_PM_RUNTIME */
-
-#ifdef CONFIG_PM_AUTOSLEEP
-static ssize_t wakeup_prevent_sleep_time_show(struct device *dev,
-					      struct device_attribute *attr,
-					      char *buf)
-{
-	s64 msec = 0;
-	bool enabled = false;
-
-	spin_lock_irq(&dev->power.lock);
-	if (dev->power.wakeup) {
-		msec = ktime_to_ms(dev->power.wakeup->prevent_sleep_time);
-		enabled = true;
-	}
-	spin_unlock_irq(&dev->power.lock);
-	return enabled ? sprintf(buf, "%lld\n", msec) : sprintf(buf, "\n");
-}
-
-static DEVICE_ATTR(wakeup_prevent_sleep_time_ms, 0444,
-		   wakeup_prevent_sleep_time_show, NULL);
-#endif /* CONFIG_PM_AUTOSLEEP */
-
-static ssize_t dark_resume_active_show(struct device *dev,
-				struct device_attribute *attr, char *buf)
-{
-	return dev->power.use_dark_resume ? sprintf(buf, "%s\n", _enabled) :
-			sprintf(buf, "%s\n", _disabled);
-}
-
-static ssize_t dark_resume_active_store(struct device *dev,
-				struct device_attribute *attr,
-				const char *buf, size_t n)
-{
-	if (sysfs_streq(_enabled, buf))
-		dev_dark_resume_set_active(dev, true);
-	else if (sysfs_streq(_disabled, buf))
-		dev_dark_resume_set_active(dev, false);
-	else
-		return -EINVAL;
-	return n;
-}
-
-static DEVICE_ATTR(dark_resume_active, 0644,
-		   dark_resume_active_show, dark_resume_active_store);
-
 #endif /* CONFIG_PM_SLEEP */
 
 #ifdef CONFIG_PM_ADVANCED_DEBUG
@@ -635,14 +434,11 @@ static DEVICE_ATTR(runtime_enabled, 0444, rtpm_enabled_show, NULL);
 
 #endif
 
-#ifdef CONFIG_PM_SLEEP
-
 static ssize_t async_show(struct device *dev, struct device_attribute *attr,
 			  char *buf)
 {
 	return sprintf(buf, "%s\n",
-			device_async_suspend_enabled(dev) ?
-				_enabled : _disabled);
+			device_async_suspend_enabled(dev) ? enabled : disabled);
 }
 
 static ssize_t async_store(struct device *dev, struct device_attribute *attr,
@@ -654,10 +450,9 @@ static ssize_t async_store(struct device *dev, struct device_attribute *attr,
 	cp = memchr(buf, '\n', n);
 	if (cp)
 		len = cp - buf;
-	if (len == sizeof _enabled - 1 && strncmp(buf, _enabled, len) == 0)
+	if (len == sizeof enabled - 1 && strncmp(buf, enabled, len) == 0)
 		device_enable_async_suspend(dev);
-	else if (len == sizeof _disabled - 1 &&
-		 strncmp(buf, _disabled, len) == 0)
+	else if (len == sizeof disabled - 1 && strncmp(buf, disabled, len) == 0)
 		device_disable_async_suspend(dev);
 	else
 		return -EINVAL;
@@ -665,8 +460,6 @@ static ssize_t async_store(struct device *dev, struct device_attribute *attr,
 }
 
 static DEVICE_ATTR(async, 0644, async_show, async_store);
-
-#endif
 #endif /* CONFIG_PM_ADVANCED_DEBUG */
 
 static struct attribute *power_attrs[] = {
@@ -693,35 +486,17 @@ static struct attribute *wakeup_attrs[] = {
 	&dev_attr_wakeup.attr,
 	&dev_attr_wakeup_count.attr,
 	&dev_attr_wakeup_active_count.attr,
-	&dev_attr_wakeup_abort_count.attr,
-	&dev_attr_wakeup_expire_count.attr,
+	&dev_attr_wakeup_hit_count.attr,
 	&dev_attr_wakeup_active.attr,
 	&dev_attr_wakeup_total_time_ms.attr,
 	&dev_attr_wakeup_max_time_ms.attr,
 	&dev_attr_wakeup_last_time_ms.attr,
-#ifdef CONFIG_PM_RUNTIME
-	&dev_attr_wakeup_type.attr,
-#endif /* CONFIG_PM_RUNTIME */
-#ifdef CONFIG_PM_AUTOSLEEP
-	&dev_attr_wakeup_prevent_sleep_time_ms.attr,
 #endif
-#endif /* CONFIG_PM_SLEEP */
 	NULL,
 };
 static struct attribute_group pm_wakeup_attr_group = {
 	.name	= power_group_name,
 	.attrs	= wakeup_attrs,
-};
-
-static struct attribute *dark_resume_consumer_attrs[] = {
-#ifdef CONFIG_PM_SLEEP
-	&dev_attr_dark_resume_active.attr,
-#endif
-	NULL,
-};
-static struct attribute_group pm_dark_resume_consumer_attr_group = {
-	.name	= power_group_name,
-	.attrs	= dark_resume_consumer_attrs,
 };
 
 static struct attribute *runtime_attrs[] = {
@@ -741,38 +516,15 @@ static struct attribute_group pm_runtime_attr_group = {
 	.attrs	= runtime_attrs,
 };
 
-static struct attribute *pm_qos_resume_latency_attrs[] = {
+static struct attribute *pm_qos_attrs[] = {
 #ifdef CONFIG_PM_RUNTIME
 	&dev_attr_pm_qos_resume_latency_us.attr,
 #endif /* CONFIG_PM_RUNTIME */
 	NULL,
 };
-static struct attribute_group pm_qos_resume_latency_attr_group = {
+static struct attribute_group pm_qos_attr_group = {
 	.name	= power_group_name,
-	.attrs	= pm_qos_resume_latency_attrs,
-};
-
-static struct attribute *pm_qos_latency_tolerance_attrs[] = {
-#ifdef CONFIG_PM_RUNTIME
-	&dev_attr_pm_qos_latency_tolerance_us.attr,
-#endif /* CONFIG_PM_RUNTIME */
-	NULL,
-};
-static struct attribute_group pm_qos_latency_tolerance_attr_group = {
-	.name	= power_group_name,
-	.attrs	= pm_qos_latency_tolerance_attrs,
-};
-
-static struct attribute *pm_qos_flags_attrs[] = {
-#ifdef CONFIG_PM_RUNTIME
-	&dev_attr_pm_qos_no_power_off.attr,
-	&dev_attr_pm_qos_remote_wakeup.attr,
-#endif /* CONFIG_PM_RUNTIME */
-	NULL,
-};
-static struct attribute_group pm_qos_flags_attr_group = {
-	.name	= power_group_name,
-	.attrs	= pm_qos_flags_attrs,
+	.attrs	= pm_qos_attrs,
 };
 
 int dpm_sysfs_add(struct device *dev)
@@ -788,23 +540,18 @@ int dpm_sysfs_add(struct device *dev)
 		if (rc)
 			goto err_out;
 	}
+
 	if (device_can_wakeup(dev)) {
 		rc = sysfs_merge_group(&dev->kobj, &pm_wakeup_attr_group);
-		if (rc)
-			goto err_runtime;
-	}
-	if (dev->power.set_latency_tolerance) {
-		rc = sysfs_merge_group(&dev->kobj,
-				       &pm_qos_latency_tolerance_attr_group);
-		if (rc)
-			goto err_wakeup;
+		if (rc) {
+			if (pm_runtime_callbacks_present(dev))
+				sysfs_unmerge_group(&dev->kobj,
+						    &pm_runtime_attr_group);
+			goto err_out;
+		}
 	}
 	return 0;
 
- err_wakeup:
-	sysfs_unmerge_group(&dev->kobj, &pm_wakeup_attr_group);
- err_runtime:
-	sysfs_unmerge_group(&dev->kobj, &pm_runtime_attr_group);
  err_out:
 	sysfs_remove_group(&dev->kobj, &pm_attr_group);
 	return rc;
@@ -820,35 +567,14 @@ void wakeup_sysfs_remove(struct device *dev)
 	sysfs_unmerge_group(&dev->kobj, &pm_wakeup_attr_group);
 }
 
-int pm_qos_sysfs_add_resume_latency(struct device *dev)
+int pm_qos_sysfs_add(struct device *dev)
 {
-	return sysfs_merge_group(&dev->kobj, &pm_qos_resume_latency_attr_group);
+	return sysfs_merge_group(&dev->kobj, &pm_qos_attr_group);
 }
 
-void pm_qos_sysfs_remove_resume_latency(struct device *dev)
+void pm_qos_sysfs_remove(struct device *dev)
 {
-	sysfs_unmerge_group(&dev->kobj, &pm_qos_resume_latency_attr_group);
-}
-
-int pm_qos_sysfs_add_flags(struct device *dev)
-{
-	return sysfs_merge_group(&dev->kobj, &pm_qos_flags_attr_group);
-}
-
-void pm_qos_sysfs_remove_flags(struct device *dev)
-{
-	sysfs_unmerge_group(&dev->kobj, &pm_qos_flags_attr_group);
-}
-
-int pm_qos_sysfs_add_latency_tolerance(struct device *dev)
-{
-	return sysfs_merge_group(&dev->kobj,
-				 &pm_qos_latency_tolerance_attr_group);
-}
-
-void pm_qos_sysfs_remove_latency_tolerance(struct device *dev)
-{
-	sysfs_unmerge_group(&dev->kobj, &pm_qos_latency_tolerance_attr_group);
+	sysfs_unmerge_group(&dev->kobj, &pm_qos_attr_group);
 }
 
 void rpm_sysfs_remove(struct device *dev)
@@ -858,19 +584,7 @@ void rpm_sysfs_remove(struct device *dev)
 
 void dpm_sysfs_remove(struct device *dev)
 {
-	sysfs_unmerge_group(&dev->kobj, &pm_qos_latency_tolerance_attr_group);
-	dev_pm_qos_constraints_destroy(dev);
 	rpm_sysfs_remove(dev);
 	sysfs_unmerge_group(&dev->kobj, &pm_wakeup_attr_group);
 	sysfs_remove_group(&dev->kobj, &pm_attr_group);
-}
-
-void dark_resume_consumer_sysfs_add(struct device *dev)
-{
-	sysfs_merge_group(&dev->kobj, &pm_dark_resume_consumer_attr_group);
-}
-
-void dark_resume_consumer_sysfs_remove(struct device *dev)
-{
-	sysfs_unmerge_group(&dev->kobj, &pm_dark_resume_consumer_attr_group);
 }

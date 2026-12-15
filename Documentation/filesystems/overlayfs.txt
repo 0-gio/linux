@@ -45,7 +45,8 @@ The lower filesystem can be any filesystem supported by Linux and does
 not need to be writable.  The lower filesystem can even be another
 overlayfs.  The upper filesystem will normally be writable and if it
 is it must support the creation of trusted.* extended attributes, and
-must provide valid d_type in readdir responses, so NFS is not suitable.
+must provide valid d_type in readdir responses, at least for symbolic
+links - so NFS is not suitable.
 
 A read-only overlay of two read-only filesystems may use any
 filesystem type.
@@ -53,7 +54,7 @@ filesystem type.
 Directories
 -----------
 
-Overlaying mainly involves directories.  If a given name appears in both
+Overlaying mainly involved directories.  If a given name appears in both
 upper and lower filesystems and refers to a non-directory in either,
 then the lower object is hidden - the name refers only to the upper
 object.
@@ -61,14 +62,10 @@ object.
 Where both upper and lower objects are directories, a merged directory
 is formed.
 
-At mount time, the two directories given as mount options "lowerdir" and
-"upperdir" are combined into a merged directory:
+At mount time, the two directories given as mount options are combined
+into a merged directory:
 
-  mount -t overlay overlay -olowerdir=/lower,upperdir=/upper,\
-workdir=/work /merged
-
-The "workdir" needs to be an empty directory on the same filesystem
-as upperdir.
+  mount -t overlayfs overlayfs -olowerdir=/lower,upperdir=/upper /overlay
 
 Then whenever a lookup is requested in such a merged directory, the
 lookup is performed in each actual directory and the combined result
@@ -89,7 +86,11 @@ filesystem, an overlay filesystem needs to record in the upper filesystem
 that files have been removed.  This is done using whiteouts and opaque
 directories (non-directories are always opaque).
 
-A whiteout is created as a character device with 0/0 device number.
+The overlay filesystem uses extended attributes with a
+"trusted.overlay."  prefix to record these details.
+
+A whiteout is created as a symbolic link with target
+"(overlay-whiteout)" and with xattr "trusted.overlay.whiteout" set to "y".
 When a whiteout is found in the upper level of a merged directory, any
 matching name in the lower level is ignored, and the whiteout itself
 is also hidden.
@@ -170,20 +171,20 @@ Any open files referring to this inode will access the old data and
 metadata.  Similarly any file locks obtained before copy_up will not
 apply to the copied up file.
 
-On a file opened with O_RDONLY fchmod(2), fchown(2), futimesat(2) and
-fsetxattr(2) will fail with EROFS.
+On a file is opened with O_RDONLY fchmod(2), fchown(2), futimesat(2)
+and fsetxattr(2) will fail with EROFS.
 
 If a file with multiple hard links is copied up, then this will
 "break" the link.  Changes will not be propagated to other names
 referring to the same inode.
 
 Symlinks in /proc/PID/ and /proc/PID/fd which point to a non-directory
-object in overlayfs will not contain valid absolute paths, only
+object in overlayfs will not contain vaid absolute paths, only
 relative paths leading up to the filesystem's root.  This will be
 fixed in the future.
 
 Some operations are not atomic, for example a crash during copy_up or
-rename will leave the filesystem in an inconsistent state.  This will
+rename will leave the filesystem in an inconsitent state.  This will
 be addressed in the future.
 
 Changes to underlying filesystems

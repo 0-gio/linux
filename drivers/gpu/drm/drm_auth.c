@@ -33,14 +33,7 @@
  * OTHER DEALINGS IN THE SOFTWARE.
  */
 
-#include <drm/drmP.h>
-#include "drm_internal.h"
-
-struct drm_magic_entry {
-	struct list_head head;
-	struct drm_hash_item hash_item;
-	struct drm_file *priv;
-};
+#include "drmP.h"
 
 /**
  * Find the file with the given magic number.

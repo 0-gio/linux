@@ -17,12 +17,12 @@
 #define _LINUX_ANDROID_AID_H
 
 /* AIDs that the kernel treats differently */
-#define AID_OBSOLETE_000 (3001)  /* was NET_BT_ADMIN */
-#define AID_OBSOLETE_001 (3002)  /* was NET_BT */
-#define AID_INET         (3003)
-#define AID_NET_RAW      (3004)
-#define AID_NET_ADMIN    (3005)
-#define AID_NET_BW_STATS (3006)  /* read bandwidth statistics */
-#define AID_NET_BW_ACCT  (3007)  /* change bandwidth statistics accounting */
+#define AID_NET_BT_ADMIN 3001
+#define AID_NET_BT       3002
+#define AID_INET         3003
+#define AID_NET_RAW      3004
+#define AID_NET_ADMIN    3005
+#define AID_NET_BW_STATS 3006  /* read bandwidth statistics */
+#define AID_NET_BW_ACCT  3007  /* change bandwidth statistics accounting */
 
 #endif

@@ -1,7 +1,7 @@
 /*
  * wm9713.c  --  ALSA Soc WM9713 codec support
  *
- * Copyright 2006-10 Wolfson Microelectronics PLC.
+ * Copyright 2006 Wolfson Microelectronics PLC.
  * Author: Liam Girdwood <lrg@slimlogic.co.uk>
  *
  *  This program is free software; you can redistribute  it and/or modify it
@@ -30,7 +30,6 @@
 #include "wm9713.h"
 
 struct wm9713_priv {
-	struct snd_ac97 *ac97;
 	u32 pll_in; /* PLL input frequency */
 };
 
@@ -75,7 +74,8 @@ static const char *wm9713_rec_src[] =
 	"Mono Out", "Zh"};
 static const char *wm9713_rec_gain[] = {"+1.5dB Steps", "+0.75dB Steps"};
 static const char *wm9713_alc_select[] = {"None", "Left", "Right", "Stereo"};
-static const char *wm9713_mono_pga[] = {"Vmid", "Zh", "Mono", "Inv"};
+static const char *wm9713_mono_pga[] = {"Vmid", "Zh", "Mono", "Inv",
+	"Mono Vmid", "Inv Vmid"};
 static const char *wm9713_spk_pga[] =
 	{"Vmid", "Zh", "Headphone", "Speaker", "Inv", "Headphone Vmid",
 	"Speaker Vmid", "Inv Vmid"};
@@ -218,11 +218,10 @@ SOC_SINGLE("3D Depth", AC97_REC_GAIN_MIC, 0, 15, 1),
 static int wm9713_voice_shutdown(struct snd_soc_dapm_widget *w,
 				 struct snd_kcontrol *kcontrol, int event)
 {
-	struct snd_soc_codec *codec = snd_soc_dapm_to_codec(w->dapm);
+	struct snd_soc_codec *codec = w->codec;
 	u16 status, rate;
 
-	if (WARN_ON(event != SND_SOC_DAPM_PRE_PMD))
-		return -EINVAL;
+	BUG_ON(event != SND_SOC_DAPM_PRE_PMD);
 
 	/* Gracefully shut down the voice interface. */
 	status = ac97_read(codec, AC97_EXTENDED_MID) | 0x1000;
@@ -245,49 +244,48 @@ static int wm9713_voice_shutdown(struct snd_soc_dapm_widget *w,
 static int mixer_event(struct snd_soc_dapm_widget *w,
 	struct snd_kcontrol *kcontrol, int event)
 {
-	struct snd_soc_codec *codec = snd_soc_dapm_to_codec(w->dapm);
 	u16 l, r, beep, tone, phone, rec, pcm, aux;
 
-	l = ac97_read(codec, HPL_MIXER);
-	r = ac97_read(codec, HPR_MIXER);
-	beep = ac97_read(codec, AC97_PC_BEEP);
-	tone = ac97_read(codec, AC97_MASTER_TONE);
-	phone = ac97_read(codec, AC97_PHONE);
-	rec = ac97_read(codec, AC97_REC_SEL);
-	pcm = ac97_read(codec, AC97_PCM);
-	aux = ac97_read(codec, AC97_AUX);
+	l = ac97_read(w->codec, HPL_MIXER);
+	r = ac97_read(w->codec, HPR_MIXER);
+	beep = ac97_read(w->codec, AC97_PC_BEEP);
+	tone = ac97_read(w->codec, AC97_MASTER_TONE);
+	phone = ac97_read(w->codec, AC97_PHONE);
+	rec = ac97_read(w->codec, AC97_REC_SEL);
+	pcm = ac97_read(w->codec, AC97_PCM);
+	aux = ac97_read(w->codec, AC97_AUX);
 
 	if (event & SND_SOC_DAPM_PRE_REG)
 		return 0;
 	if ((l & 0x1) || (r & 0x1))
-		ac97_write(codec, AC97_PC_BEEP, beep & 0x7fff);
+		ac97_write(w->codec, AC97_PC_BEEP, beep & 0x7fff);
 	else
-		ac97_write(codec, AC97_PC_BEEP, beep | 0x8000);
+		ac97_write(w->codec, AC97_PC_BEEP, beep | 0x8000);
 
 	if ((l & 0x2) || (r & 0x2))
-		ac97_write(codec, AC97_MASTER_TONE, tone & 0x7fff);
+		ac97_write(w->codec, AC97_MASTER_TONE, tone & 0x7fff);
 	else
-		ac97_write(codec, AC97_MASTER_TONE, tone | 0x8000);
+		ac97_write(w->codec, AC97_MASTER_TONE, tone | 0x8000);
 
 	if ((l & 0x4) || (r & 0x4))
-		ac97_write(codec, AC97_PHONE, phone & 0x7fff);
+		ac97_write(w->codec, AC97_PHONE, phone & 0x7fff);
 	else
-		ac97_write(codec, AC97_PHONE, phone | 0x8000);
+		ac97_write(w->codec, AC97_PHONE, phone | 0x8000);
 
 	if ((l & 0x8) || (r & 0x8))
-		ac97_write(codec, AC97_REC_SEL, rec & 0x7fff);
+		ac97_write(w->codec, AC97_REC_SEL, rec & 0x7fff);
 	else
-		ac97_write(codec, AC97_REC_SEL, rec | 0x8000);
+		ac97_write(w->codec, AC97_REC_SEL, rec | 0x8000);
 
 	if ((l & 0x10) || (r & 0x10))
-		ac97_write(codec, AC97_PCM, pcm & 0x7fff);
+		ac97_write(w->codec, AC97_PCM, pcm & 0x7fff);
 	else
-		ac97_write(codec, AC97_PCM, pcm | 0x8000);
+		ac97_write(w->codec, AC97_PCM, pcm | 0x8000);
 
 	if ((l & 0x20) || (r & 0x20))
-		ac97_write(codec, AC97_AUX, aux & 0x7fff);
+		ac97_write(w->codec, AC97_AUX, aux & 0x7fff);
 	else
-		ac97_write(codec, AC97_AUX, aux | 0x8000);
+		ac97_write(w->codec, AC97_AUX, aux | 0x8000);
 
 	return 0;
 }
@@ -649,13 +647,12 @@ static const struct snd_soc_dapm_route wm9713_audio_map[] = {
 static unsigned int ac97_read(struct snd_soc_codec *codec,
 	unsigned int reg)
 {
-	struct wm9713_priv *wm9713 = snd_soc_codec_get_drvdata(codec);
 	u16 *cache = codec->reg_cache;
 
 	if (reg == AC97_RESET || reg == AC97_GPIO_STATUS ||
 		reg == AC97_VENDOR_ID1 || reg == AC97_VENDOR_ID2 ||
 		reg == AC97_CD)
-		return soc_ac97_ops->read(wm9713->ac97, reg);
+		return soc_ac97_ops.read(codec->ac97, reg);
 	else {
 		reg = reg >> 1;
 
@@ -669,10 +666,9 @@ static unsigned int ac97_read(struct snd_soc_codec *codec,
 static int ac97_write(struct snd_soc_codec *codec, unsigned int reg,
 	unsigned int val)
 {
-	struct wm9713_priv *wm9713 = snd_soc_codec_get_drvdata(codec);
-
 	u16 *cache = codec->reg_cache;
-	soc_ac97_ops->write(wm9713->ac97, reg, val);
+	if (reg < 0x7c)
+		soc_ac97_ops.write(codec->ac97, reg, val);
 	reg = reg >> 1;
 	if (reg < (ARRAY_SIZE(wm9713_reg)))
 		cache[reg] = val;
@@ -957,16 +953,16 @@ static int wm9713_pcm_hw_params(struct snd_pcm_substream *substream,
 	struct snd_soc_codec *codec = dai->codec;
 	u16 reg = ac97_read(codec, AC97_CENTER_LFE_MASTER) & 0xfff3;
 
-	switch (params_width(params)) {
-	case 16:
+	switch (params_format(params)) {
+	case SNDRV_PCM_FORMAT_S16_LE:
 		break;
-	case 20:
+	case SNDRV_PCM_FORMAT_S20_3LE:
 		reg |= 0x0004;
 		break;
-	case 24:
+	case SNDRV_PCM_FORMAT_S24_LE:
 		reg |= 0x0008;
 		break;
-	case 32:
+	case SNDRV_PCM_FORMAT_S32_LE:
 		reg |= 0x000c;
 		break;
 	}
@@ -1053,6 +1049,7 @@ static const struct snd_soc_dai_ops wm9713_dai_ops_voice = {
 static struct snd_soc_dai_driver wm9713_dai[] = {
 {
 	.name = "wm9713-hifi",
+	.ac97_control = 1,
 	.playback = {
 		.stream_name = "HiFi Playback",
 		.channels_min = 1,
@@ -1098,21 +1095,17 @@ static struct snd_soc_dai_driver wm9713_dai[] = {
 
 int wm9713_reset(struct snd_soc_codec *codec, int try_warm)
 {
-	struct wm9713_priv *wm9713 = snd_soc_codec_get_drvdata(codec);
-
-	if (try_warm && soc_ac97_ops->warm_reset) {
-		soc_ac97_ops->warm_reset(wm9713->ac97);
+	if (try_warm && soc_ac97_ops.warm_reset) {
+		soc_ac97_ops.warm_reset(codec->ac97);
 		if (ac97_read(codec, 0) == wm9713_reg[0])
 			return 1;
 	}
 
-	soc_ac97_ops->reset(wm9713->ac97);
-	if (soc_ac97_ops->warm_reset)
-		soc_ac97_ops->warm_reset(wm9713->ac97);
-	if (ac97_read(codec, 0) != wm9713_reg[0]) {
-		dev_err(codec->dev, "Failed to reset: AC97 link error\n");
+	soc_ac97_ops.reset(codec->ac97);
+	if (soc_ac97_ops.warm_reset)
+		soc_ac97_ops.warm_reset(codec->ac97);
+	if (ac97_read(codec, 0) != wm9713_reg[0])
 		return -EIO;
-	}
 	return 0;
 }
 EXPORT_SYMBOL_GPL(wm9713_reset);
@@ -1143,6 +1136,7 @@ static int wm9713_set_bias_level(struct snd_soc_codec *codec,
 		ac97_write(codec, AC97_POWERDOWN, 0xffff);
 		break;
 	}
+	codec->dapm.bias_level = level;
 	return 0;
 }
 
@@ -1174,7 +1168,7 @@ static int wm9713_soc_resume(struct snd_soc_codec *codec)
 		return ret;
 	}
 
-	snd_soc_codec_force_bias_level(codec, SND_SOC_BIAS_STANDBY);
+	wm9713_set_bias_level(codec, SND_SOC_BIAS_STANDBY);
 
 	/* do we need to re-start the PLL ? */
 	if (wm9713->pll_in)
@@ -1186,7 +1180,7 @@ static int wm9713_soc_resume(struct snd_soc_codec *codec)
 			if (i == AC97_POWERDOWN || i == AC97_EXTENDED_MID ||
 				i == AC97_EXTENDED_MSTATUS || i > 0x66)
 				continue;
-			soc_ac97_ops->write(wm9713->ac97, i, cache[i>>1]);
+			soc_ac97_ops.write(codec->ac97, i, cache[i>>1]);
 		}
 	}
 
@@ -1195,12 +1189,17 @@ static int wm9713_soc_resume(struct snd_soc_codec *codec)
 
 static int wm9713_soc_probe(struct snd_soc_codec *codec)
 {
-	struct wm9713_priv *wm9713 = snd_soc_codec_get_drvdata(codec);
+	struct wm9713_priv *wm9713;
 	int ret = 0, reg;
 
-	wm9713->ac97 = snd_soc_new_ac97_codec(codec);
-	if (IS_ERR(wm9713->ac97))
-		return PTR_ERR(wm9713->ac97);
+	wm9713 = kzalloc(sizeof(struct wm9713_priv), GFP_KERNEL);
+	if (wm9713 == NULL)
+		return -ENOMEM;
+	snd_soc_codec_set_drvdata(codec, wm9713);
+
+	ret = snd_soc_new_ac97_codec(codec, &soc_ac97_ops, 0);
+	if (ret < 0)
+		goto codec_err;
 
 	/* do a cold reset for the controller and then try
 	 * a warm reset followed by an optional cold reset for codec */
@@ -1210,6 +1209,8 @@ static int wm9713_soc_probe(struct snd_soc_codec *codec)
 		printk(KERN_ERR "Failed to reset WM9713: AC97 link error\n");
 		goto reset_err;
 	}
+
+	wm9713_set_bias_level(codec, SND_SOC_BIAS_STANDBY);
 
 	/* unmute the adc - move to kcontrol */
 	reg = ac97_read(codec, AC97_CD) & 0x7fff;
@@ -1221,15 +1222,17 @@ static int wm9713_soc_probe(struct snd_soc_codec *codec)
 	return 0;
 
 reset_err:
-	snd_soc_free_ac97_codec(wm9713->ac97);
+	snd_soc_free_ac97_codec(codec);
+codec_err:
+	kfree(wm9713);
 	return ret;
 }
 
 static int wm9713_soc_remove(struct snd_soc_codec *codec)
 {
 	struct wm9713_priv *wm9713 = snd_soc_codec_get_drvdata(codec);
-
-	snd_soc_free_ac97_codec(wm9713->ac97);
+	snd_soc_free_ac97_codec(codec);
+	kfree(wm9713);
 	return 0;
 }
 
@@ -1251,13 +1254,13 @@ static struct snd_soc_codec_driver soc_codec_dev_wm9713 = {
 	.num_dapm_routes = ARRAY_SIZE(wm9713_audio_map),
 };
 
-static int wm9713_probe(struct platform_device *pdev)
+static __devinit int wm9713_probe(struct platform_device *pdev)
 {
 	return snd_soc_register_codec(&pdev->dev,
 			&soc_codec_dev_wm9713, wm9713_dai, ARRAY_SIZE(wm9713_dai));
 }
 
-static int wm9713_remove(struct platform_device *pdev)
+static int __devexit wm9713_remove(struct platform_device *pdev)
 {
 	snd_soc_unregister_codec(&pdev->dev);
 	return 0;
@@ -1270,7 +1273,7 @@ static struct platform_driver wm9713_codec_driver = {
 	},
 
 	.probe = wm9713_probe,
-	.remove = wm9713_remove,
+	.remove = __devexit_p(wm9713_remove),
 };
 
 module_platform_driver(wm9713_codec_driver);

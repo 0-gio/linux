@@ -16,6 +16,7 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,
  * 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
  */
+#include <linux/init.h>
 #include <linux/signal.h>
 #include <linux/slab.h>
 #include <linux/module.h>
@@ -244,6 +245,7 @@ struct ems_tx_urb_context {
 
 struct ems_usb {
 	struct can_priv can; /* must be the first member */
+	int open_time;
 
 	struct sk_buff *echo_skb[MAX_TX_URBS];
 
@@ -434,9 +436,10 @@ static void ems_usb_read_bulk_callback(struct urb *urb)
 	if (urb->actual_length > CPC_HEADER_SIZE) {
 		struct ems_cpc_msg *msg;
 		u8 *ibuf = urb->transfer_buffer;
-		u8 msg_count, start;
+		u8 msg_count, again, start;
 
 		msg_count = ibuf[0] & ~0x80;
+		again = ibuf[0] & 0x80;
 
 		start = CPC_HEADER_SIZE;
 
@@ -623,7 +626,6 @@ static int ems_usb_start(struct ems_usb *dev)
 			usb_unanchor_urb(urb);
 			usb_free_coherent(dev->udev, RX_BUFFER_SIZE, buf,
 					  urb->transfer_dma);
-			usb_free_urb(urb);
 			break;
 		}
 
@@ -726,6 +728,7 @@ static int ems_usb_open(struct net_device *netdev)
 		return err;
 	}
 
+	dev->open_time = jiffies;
 
 	netif_start_queue(netdev);
 
@@ -797,8 +800,8 @@ static netdev_tx_t ems_usb_start_xmit(struct sk_buff *skb, struct net_device *ne
 	 * allowed (MAX_TX_URBS).
 	 */
 	if (!context) {
+		usb_unanchor_urb(urb);
 		usb_free_coherent(dev->udev, size, buf, urb->transfer_dma);
-		usb_free_urb(urb);
 
 		netdev_warn(netdev, "couldn't find free context\n");
 
@@ -875,6 +878,8 @@ static int ems_usb_close(struct net_device *netdev)
 
 	close_candev(netdev);
 
+	dev->open_time = 0;
+
 	return 0;
 }
 
@@ -882,10 +887,9 @@ static const struct net_device_ops ems_usb_netdev_ops = {
 	.ndo_open = ems_usb_open,
 	.ndo_stop = ems_usb_close,
 	.ndo_start_xmit = ems_usb_start_xmit,
-	.ndo_change_mtu = can_change_mtu,
 };
 
-static const struct can_bittiming_const ems_usb_bittiming_const = {
+static struct can_bittiming_const ems_usb_bittiming_const = {
 	.name = "ems_usb",
 	.tseg1_min = 1,
 	.tseg1_max = 16,
@@ -900,6 +904,9 @@ static const struct can_bittiming_const ems_usb_bittiming_const = {
 static int ems_usb_set_mode(struct net_device *netdev, enum can_mode mode)
 {
 	struct ems_usb *dev = netdev_priv(netdev);
+
+	if (!dev->open_time)
+		return -EINVAL;
 
 	switch (mode) {
 	case CAN_MODE_START:
@@ -1014,13 +1021,17 @@ static int ems_usb_probe(struct usb_interface *intf,
 	}
 
 	dev->intr_in_buffer = kzalloc(INTR_IN_BUFFER_SIZE, GFP_KERNEL);
-	if (!dev->intr_in_buffer)
+	if (!dev->intr_in_buffer) {
+		dev_err(&intf->dev, "Couldn't alloc Intr buffer\n");
 		goto cleanup_intr_urb;
+	}
 
 	dev->tx_msg_buffer = kzalloc(CPC_HEADER_SIZE +
 				     sizeof(struct ems_cpc_msg), GFP_KERNEL);
-	if (!dev->tx_msg_buffer)
+	if (!dev->tx_msg_buffer) {
+		dev_err(&intf->dev, "Couldn't alloc Tx buffer\n");
 		goto cleanup_intr_in_buffer;
+	}
 
 	usb_set_intfdata(intf, dev);
 

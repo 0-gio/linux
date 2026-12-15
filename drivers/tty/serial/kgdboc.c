@@ -43,19 +43,9 @@ static int kgdboc_reset_connect(struct input_handler *handler,
 				struct input_dev *dev,
 				const struct input_device_id *id)
 {
-	/*
-	 * Pretend that SysRq key was never pressed (in case we got here
-	 * via SysRq), otherwise as we release all they keys we'll
-	 * end up sending release events for Alt and SysRq, potentially
-	 * triggering print screen function.
-	 */
-	spin_lock_irq(&dev->event_lock);
-	clear_bit(KEY_SYSRQ, dev->key);
-	spin_unlock_irq(&dev->event_lock);
-
 	input_reset_device(dev);
 
-	/* Return an error - we do not want to bind, just to reset */
+	/* Retrun an error - we do not want to bind, just to reset */
 	return -ENODEV;
 }
 
@@ -107,8 +97,7 @@ static void kgdboc_restore_input(void)
 
 static int kgdboc_register_kbd(char **cptr)
 {
-	if (strncmp(*cptr, "kbd", 3) == 0 ||
-		strncmp(*cptr, "kdb", 3) == 0) {
+	if (strncmp(*cptr, "kbd", 3) == 0) {
 		if (kdb_poll_idx < KDB_POLL_FUNC_MAX) {
 			kdb_poll_funcs[kdb_poll_idx] = kdb_get_kbd_char;
 			kdb_poll_idx++;
@@ -133,7 +122,7 @@ static void kgdboc_unregister_kbd(void)
 			i--;
 		}
 	}
-	flush_work(&kgdboc_restore_input_work);
+	flush_work_sync(&kgdboc_restore_input_work);
 }
 #else /* ! CONFIG_KDB_KEYBOARD */
 #define kgdboc_register_kbd(x) 0
@@ -156,8 +145,6 @@ __setup("kgdboc=", kgdboc_option_setup);
 
 static void cleanup_kgdboc(void)
 {
-	if (kgdb_unregister_nmi_console())
-		return;
 	kgdboc_unregister_kbd();
 	if (configured == 1)
 		kgdb_unregister_io_module(&kgdboc_io_ops);
@@ -211,18 +198,11 @@ do_register:
 	if (err)
 		goto noconfig;
 
-	err = kgdb_register_nmi_console();
-	if (err)
-		goto nmi_con_failed;
-
 	configured = 1;
 
 	return 0;
 
-nmi_con_failed:
-	kgdb_unregister_io_module(&kgdboc_io_ops);
 noconfig:
-	kgdboc_unregister_kbd();
 	config[0] = 0;
 	configured = 0;
 	cleanup_kgdboc();

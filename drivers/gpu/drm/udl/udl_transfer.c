@@ -15,9 +15,8 @@
 #include <linux/fb.h>
 #include <linux/prefetch.h>
 
-#include <drm/drmP.h>
+#include "drmP.h"
 #include "udl_drv.h"
-#include "udl_cursor.h"
 
 #define MAX_CMD_PIXELS		255
 
@@ -76,34 +75,15 @@ static int udl_trim_hline(const u8 *bback, const u8 **bfront, int *width_bytes)
 }
 #endif
 
-static inline u16 pixel32_to_be16(const uint32_t pixel)
+static inline u16 pixel32_to_be16p(const uint8_t *pixel)
 {
-	return (((pixel >> 3) & 0x001f) |
-		((pixel >> 5) & 0x07e0) |
-		((pixel >> 8) & 0xf800));
-}
+	uint32_t pix = *(uint32_t *)pixel;
+	u16 retval;
 
-static inline u16 get_pixel_val16(const uint8_t *pixel, int bpp)
-{
-	u16 pixel_val16 = 0;
-	if (bpp == 2)
-		pixel_val16 = *(const uint16_t *)pixel;
-	else if (bpp == 4)
-		pixel_val16 = pixel32_to_be16(*(const uint32_t *)pixel);
-	return pixel_val16;
-}
-
-static inline u16 blend_alpha(const uint16_t pixel_val16, uint32_t blend_val32)
-{
-	uint32_t alpha = (blend_val32 >> 16);
-	uint32_t alpha_inv = 64 - alpha;
-
-	return (((pixel_val16 & 0x1f) * alpha_inv +
-		(blend_val32 & 0x1f) * alpha) >> 6) |
-		((((pixel_val16 & 0x7e0) * alpha_inv +
-		(blend_val32 & 0x7e0) * alpha) >> 6) & 0x7e0) |
-		((((pixel_val16 & 0xf800) * alpha_inv +
-		(blend_val32 & 0xf800) * alpha) >> 6) & 0xf800);
+	retval =  (((pix >> 3) & 0x001f) |
+		   ((pix >> 5) & 0x07e0) |
+		   ((pix >> 8) & 0xf800));
+	return retval;
 }
 
 /*
@@ -137,24 +117,19 @@ static void udl_compress_hline16(
 	const u8 **pixel_start_ptr,
 	const u8 *const pixel_end,
 	uint32_t *device_address_ptr,
-	struct udl_cursor_hline *cursor_hline,
 	uint8_t **command_buffer_ptr,
 	const uint8_t *const cmd_buffer_end, int bpp)
 {
 	const u8 *pixel = *pixel_start_ptr;
 	uint32_t dev_addr  = *device_address_ptr;
 	uint8_t *cmd = *command_buffer_ptr;
-	const uint32_t *cursor_buf = cursor_hline ? cursor_hline->buffer : NULL;
-	int cursor_pos = cursor_buf ? cursor_hline->offset : 0;
-	int cursor_width = cursor_buf ? cursor_hline->width : 0;
 
 	while ((pixel_end > pixel) &&
 	       (cmd_buffer_end - MIN_RLX_CMD_BYTES > cmd)) {
-		uint8_t *raw_pixels_count_byte = NULL;
-		uint8_t *cmd_pixels_count_byte = NULL;
-		const u8 *raw_pixel_start = NULL;
-		const u8 *cmd_pixel_start, *cmd_pixel_end = NULL;
-		uint16_t pixel_val16;
+		uint8_t *raw_pixels_count_byte = 0;
+		uint8_t *cmd_pixels_count_byte = 0;
+		const u8 *raw_pixel_start = 0;
+		const u8 *cmd_pixel_start, *cmd_pixel_end = 0;
 
 		prefetchw((void *) cmd); /* pull in one cache line at least */
 
@@ -175,43 +150,31 @@ static void udl_compress_hline16(
 			    (int)(cmd_buffer_end - cmd) / 2))) * bpp;
 
 		prefetch_range((void *) pixel, (cmd_pixel_end - pixel) * bpp);
-		pixel_val16 = get_pixel_val16(pixel, bpp);
-		if (cursor_buf && cursor_pos >= 0 &&
-			cursor_pos < cursor_width) {
-			pixel_val16 = blend_alpha(pixel_val16,
-				cursor_buf[cursor_pos]);
-		}
 
 		while (pixel < cmd_pixel_end) {
-			const u8 *const start = pixel;
-			const uint16_t repeating_pixel_val16 = pixel_val16;
+			const u8 * const repeating_pixel = pixel;
 
-			*(uint16_t *)cmd = cpu_to_be16(pixel_val16);
+			if (bpp == 2)
+				*(uint16_t *)cmd = cpu_to_be16p((uint16_t *)pixel);
+			else if (bpp == 4)
+				*(uint16_t *)cmd = cpu_to_be16(pixel32_to_be16p(pixel));
 
 			cmd += 2;
 			pixel += bpp;
-			cursor_pos++;
 
-			while (pixel < cmd_pixel_end) {
-				pixel_val16 = get_pixel_val16(pixel, bpp);
-				if (cursor_buf && cursor_pos >= 0 &&
-					cursor_pos < cursor_width) {
-					pixel_val16 = blend_alpha(pixel_val16,
-						cursor_buf[cursor_pos]);
-				}
-				if (pixel_val16 != repeating_pixel_val16)
-					break;
-				pixel += bpp;
-				cursor_pos++;
-			}
-
-			if (unlikely(pixel > start + bpp)) {
+			if (unlikely((pixel < cmd_pixel_end) &&
+				     (!memcmp(pixel, repeating_pixel, bpp)))) {
 				/* go back and fill in raw pixel count */
-				*raw_pixels_count_byte = (((start -
+				*raw_pixels_count_byte = (((repeating_pixel -
 						raw_pixel_start) / bpp) + 1) & 0xFF;
 
+				while ((pixel < cmd_pixel_end)
+				       && (!memcmp(pixel, repeating_pixel, bpp))) {
+					pixel += bpp;
+				}
+
 				/* immediately after raw data is repeat byte */
-				*cmd++ = (((pixel - start) / bpp) - 1) & 0xFF;
+				*cmd++ = (((pixel - repeating_pixel) / bpp) - 1) & 0xFF;
 
 				/* Then start another raw pixel span */
 				raw_pixel_start = pixel;
@@ -238,8 +201,6 @@ static void udl_compress_hline16(
 	*command_buffer_ptr = cmd;
 	*pixel_start_ptr = pixel;
 	*device_address_ptr = dev_addr;
-	if (cursor_buf)
-		cursor_hline->offset = cursor_pos;
 
 	return;
 }
@@ -252,17 +213,14 @@ static void udl_compress_hline16(
  */
 int udl_render_hline(struct drm_device *dev, int bpp, struct urb **urb_ptr,
 		     const char *front, char **urb_buf_ptr,
-		     u32 byte_offset, u32 device_byte_offset,
-		     u32 byte_width, struct udl_cursor_hline *cursor_hline,
+		     u32 byte_offset, u32 byte_width,
 		     int *ident_ptr, int *sent_ptr)
 {
 	const u8 *line_start, *line_end, *next_pixel;
-	u32 base16 = 0 + (device_byte_offset / bpp) * 2;
+	u32 base16 = 0 + (byte_offset / bpp) * 2;
 	struct urb *urb = *urb_ptr;
 	u8 *cmd = *urb_buf_ptr;
 	u8 *cmd_end = (u8 *) urb->transfer_buffer + urb->transfer_buffer_length;
-
-	BUG_ON(!(bpp == 2 || bpp == 4));
 
 	line_start = (u8 *) (front + byte_offset);
 	next_pixel = line_start;
@@ -271,7 +229,7 @@ int udl_render_hline(struct drm_device *dev, int bpp, struct urb **urb_ptr,
 	while (next_pixel < line_end) {
 
 		udl_compress_hline16(&next_pixel,
-			     line_end, &base16, cursor_hline,
+			     line_end, &base16,
 			     (u8 **) &cmd, (u8 *) cmd_end, bpp);
 
 		if (cmd >= cmd_end) {

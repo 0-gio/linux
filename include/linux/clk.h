@@ -12,7 +12,6 @@
 #ifndef __LINUX_CLK_H
 #define __LINUX_CLK_H
 
-#include <linux/err.h>
 #include <linux/kernel.h>
 #include <linux/notifier.h>
 
@@ -28,16 +27,16 @@ struct clk;
  * PRE_RATE_CHANGE - called immediately before the clk rate is changed,
  *     to indicate that the rate change will proceed.  Drivers must
  *     immediately terminate any operations that will be affected by the
- *     rate change.  Callbacks may either return NOTIFY_DONE, NOTIFY_OK,
- *     NOTIFY_STOP or NOTIFY_BAD.
+ *     rate change.  Callbacks may either return NOTIFY_DONE or
+ *     NOTIFY_STOP.
  *
  * ABORT_RATE_CHANGE: called if the rate change failed for some reason
  *     after PRE_RATE_CHANGE.  In this case, all registered notifiers on
  *     the clk will be called with ABORT_RATE_CHANGE. Callbacks must
- *     always return NOTIFY_DONE or NOTIFY_OK.
+ *     always return NOTIFY_DONE.
  *
  * POST_RATE_CHANGE - called after the clk rate change has successfully
- *     completed.  Callbacks must always return NOTIFY_DONE or NOTIFY_OK.
+ *     completed.  Callbacks must always return NOTIFY_DONE.
  *
  */
 #define PRE_RATE_CHANGE			BIT(0)
@@ -78,71 +77,38 @@ struct clk_notifier_data {
 	unsigned long		new_rate;
 };
 
-/**
- * clk_notifier_register: register a clock rate-change notifier callback
- * @clk: clock whose rate we are interested in
- * @nb: notifier block with callback function pointer
- *
- * ProTip: debugging across notifier chains can be frustrating. Make sure that
- * your notifier callback function prints a nice big warning in case of
- * failure.
- */
 int clk_notifier_register(struct clk *clk, struct notifier_block *nb);
 
-/**
- * clk_notifier_unregister: unregister a clock rate-change notifier callback
- * @clk: clock whose rate we are no longer interested in
- * @nb: notifier block which will be unregistered
- */
 int clk_notifier_unregister(struct clk *clk, struct notifier_block *nb);
 
-/**
- * clk_get_accuracy - obtain the clock accuracy in ppb (parts per billion)
- *		      for a clock source.
- * @clk: clock source
- *
- * This gets the clock source accuracy expressed in ppb.
- * A perfect clock returns 0.
- */
-long clk_get_accuracy(struct clk *clk);
+#endif /* !CONFIG_COMMON_CLK */
 
 /**
- * clk_set_phase - adjust the phase shift of a clock signal
- * @clk: clock signal source
- * @degrees: number of degrees the signal is shifted
+ * clk_get - lookup and obtain a reference to a clock producer.
+ * @dev: device for clock "consumer"
+ * @id: clock comsumer ID
  *
- * Shifts the phase of a clock signal by the specified degrees. Returns 0 on
- * success, -EERROR otherwise.
+ * Returns a struct clk corresponding to the clock producer, or
+ * valid IS_ERR() condition containing errno.  The implementation
+ * uses @dev and @id to determine the clock consumer, and thereby
+ * the clock producer.  (IOW, @id may be identical strings, but
+ * clk_get may return different clock producers depending on @dev.)
+ *
+ * Drivers must assume that the clock source is not enabled.
+ *
+ * clk_get should not be called from within interrupt context.
  */
-int clk_set_phase(struct clk *clk, int degrees);
+struct clk *clk_get(struct device *dev, const char *id);
 
 /**
- * clk_get_phase - return the phase shift of a clock signal
- * @clk: clock signal source
+ * devm_clk_get - Resource managed clk_get()
+ * @dev: device for clk "consumer"
+ * @id: clk ID.
  *
- * Returns the phase shift of a clock node in degrees, otherwise returns
- * -EERROR.
+ * Managed clk_get(). Clocks returned from this function are
+ * automatically clk_put() on driver detach.
  */
-int clk_get_phase(struct clk *clk);
-
-#else
-
-static inline long clk_get_accuracy(struct clk *clk)
-{
-	return -ENOTSUPP;
-}
-
-static inline long clk_set_phase(struct clk *clk, int phase)
-{
-	return -ENOTSUPP;
-}
-
-static inline long clk_get_phase(struct clk *clk)
-{
-	return -ENOTSUPP;
-}
-
-#endif
+struct clk *devm_clk_get(struct device *dev, const char *id);
 
 /**
  * clk_prepare - prepare a clock source
@@ -161,62 +127,6 @@ static inline int clk_prepare(struct clk *clk)
 	return 0;
 }
 #endif
-
-/**
- * clk_unprepare - undo preparation of a clock source
- * @clk: clock source
- *
- * This undoes a previously prepared clock.  The caller must balance
- * the number of prepare and unprepare calls.
- *
- * Must not be called from within atomic context.
- */
-#ifdef CONFIG_HAVE_CLK_PREPARE
-void clk_unprepare(struct clk *clk);
-#else
-static inline void clk_unprepare(struct clk *clk)
-{
-	might_sleep();
-}
-#endif
-
-#ifdef CONFIG_HAVE_CLK
-/**
- * clk_get - lookup and obtain a reference to a clock producer.
- * @dev: device for clock "consumer"
- * @id: clock consumer ID
- *
- * Returns a struct clk corresponding to the clock producer, or
- * valid IS_ERR() condition containing errno.  The implementation
- * uses @dev and @id to determine the clock consumer, and thereby
- * the clock producer.  (IOW, @id may be identical strings, but
- * clk_get may return different clock producers depending on @dev.)
- *
- * Drivers must assume that the clock source is not enabled.
- *
- * clk_get should not be called from within interrupt context.
- */
-struct clk *clk_get(struct device *dev, const char *id);
-
-/**
- * devm_clk_get - lookup and obtain a managed reference to a clock producer.
- * @dev: device for clock "consumer"
- * @id: clock consumer ID
- *
- * Returns a struct clk corresponding to the clock producer, or
- * valid IS_ERR() condition containing errno.  The implementation
- * uses @dev and @id to determine the clock consumer, and thereby
- * the clock producer.  (IOW, @id may be identical strings, but
- * clk_get may return different clock producers depending on @dev.)
- *
- * Drivers must assume that the clock source is not enabled.
- *
- * devm_clk_get should not be called from within interrupt context.
- *
- * The clock will automatically be freed when the device is unbound
- * from the bus.
- */
-struct clk *devm_clk_get(struct device *dev, const char *id);
 
 /**
  * clk_enable - inform the system when the clock source should be running.
@@ -246,6 +156,47 @@ int clk_enable(struct clk *clk);
  */
 void clk_disable(struct clk *clk);
 
+
+/**
+ * clk_unprepare - undo preparation of a clock source
+ * @clk: clock source
+ *
+ * This undoes a previously prepared clock.  The caller must balance
+ * the number of prepare and unprepare calls.
+ *
+ * Must not be called from within atomic context.
+ */
+#ifdef CONFIG_HAVE_CLK_PREPARE
+void clk_unprepare(struct clk *clk);
+#else
+static inline void clk_unprepare(struct clk *clk)
+{
+	might_sleep();
+}
+#endif
+
+/* clk_prepare_enable helps cases using clk_enable in non-atomic context. */
+static inline int clk_prepare_enable(struct clk *clk)
+{
+	int ret;
+
+	ret = clk_prepare(clk);
+	if (ret)
+		return ret;
+	ret = clk_enable(clk);
+	if (ret)
+		clk_unprepare(clk);
+
+	return ret;
+}
+
+/* clk_disable_unprepare helps cases using clk_disable in non-atomic context. */
+static inline void clk_disable_unprepare(struct clk *clk)
+{
+	clk_disable(clk);
+	clk_unprepare(clk);
+}
+
 /**
  * clk_get_rate - obtain the current clock rate (in Hz) for a clock source.
  *		  This is only valid once the clock source has been enabled.
@@ -265,18 +216,6 @@ unsigned long clk_get_rate(struct clk *clk);
  */
 void clk_put(struct clk *clk);
 
-/**
- * devm_clk_put	- "free" a managed clock source
- * @dev: device used to acquire the clock
- * @clk: clock source acquired with devm_clk_get()
- *
- * Note: drivers must ensure that all clk_enable calls made on this
- * clock source are balanced by clk_disable calls prior to calling
- * this function.
- *
- * clk_put should not be called from within interrupt context.
- */
-void devm_clk_put(struct device *dev, struct clk *clk);
 
 /*
  * The remaining APIs are optional for machine class support.
@@ -291,7 +230,7 @@ void devm_clk_put(struct device *dev, struct clk *clk);
  * Returns rounded clock rate in Hz, or negative errno.
  */
 long clk_round_rate(struct clk *clk, unsigned long rate);
-
+ 
 /**
  * clk_set_rate - set the clock rate for a clock source
  * @clk: clock source
@@ -300,19 +239,7 @@ long clk_round_rate(struct clk *clk, unsigned long rate);
  * Returns success (0) or negative errno.
  */
 int clk_set_rate(struct clk *clk, unsigned long rate);
-
-/**
- * clk_has_parent - check if a clock is a possible parent for another
- * @clk: clock source
- * @parent: parent clock source
- *
- * This function can be used in drivers that need to check that a clock can be
- * the parent of another without actually changing the parent.
- *
- * Returns true if @parent is a possible parent for @clk, false otherwise.
- */
-bool clk_has_parent(struct clk *clk, struct clk *parent);
-
+ 
 /**
  * clk_set_parent - set the parent clock source for this clock
  * @clk: clock source
@@ -348,83 +275,6 @@ struct clk *clk_get_parent(struct clk *clk);
  */
 struct clk *clk_get_sys(const char *dev_id, const char *con_id);
 
-#else /* !CONFIG_HAVE_CLK */
-
-static inline struct clk *clk_get(struct device *dev, const char *id)
-{
-	return NULL;
-}
-
-static inline struct clk *devm_clk_get(struct device *dev, const char *id)
-{
-	return NULL;
-}
-
-static inline void clk_put(struct clk *clk) {}
-
-static inline void devm_clk_put(struct device *dev, struct clk *clk) {}
-
-static inline int clk_enable(struct clk *clk)
-{
-	return 0;
-}
-
-static inline void clk_disable(struct clk *clk) {}
-
-static inline unsigned long clk_get_rate(struct clk *clk)
-{
-	return 0;
-}
-
-static inline int clk_set_rate(struct clk *clk, unsigned long rate)
-{
-	return 0;
-}
-
-static inline long clk_round_rate(struct clk *clk, unsigned long rate)
-{
-	return 0;
-}
-
-static inline bool clk_has_parent(struct clk *clk, struct clk *parent)
-{
-	return true;
-}
-
-static inline int clk_set_parent(struct clk *clk, struct clk *parent)
-{
-	return 0;
-}
-
-static inline struct clk *clk_get_parent(struct clk *clk)
-{
-	return NULL;
-}
-
-#endif
-
-/* clk_prepare_enable helps cases using clk_enable in non-atomic context. */
-static inline int clk_prepare_enable(struct clk *clk)
-{
-	int ret;
-
-	ret = clk_prepare(clk);
-	if (ret)
-		return ret;
-	ret = clk_enable(clk);
-	if (ret)
-		clk_unprepare(clk);
-
-	return ret;
-}
-
-/* clk_disable_unprepare helps cases using clk_disable in non-atomic context. */
-static inline void clk_disable_unprepare(struct clk *clk)
-{
-	clk_disable(clk);
-	clk_unprepare(clk);
-}
-
 /**
  * clk_add_alias - add a new clock alias
  * @alias: name for clock alias
@@ -437,24 +287,5 @@ static inline void clk_disable_unprepare(struct clk *clk)
  */
 int clk_add_alias(const char *alias, const char *alias_dev_name, char *id,
 			struct device *dev);
-
-struct device_node;
-struct of_phandle_args;
-
-#if defined(CONFIG_OF) && defined(CONFIG_COMMON_CLK)
-struct clk *of_clk_get(struct device_node *np, int index);
-struct clk *of_clk_get_by_name(struct device_node *np, const char *name);
-struct clk *of_clk_get_from_provider(struct of_phandle_args *clkspec);
-#else
-static inline struct clk *of_clk_get(struct device_node *np, int index)
-{
-	return ERR_PTR(-ENOENT);
-}
-static inline struct clk *of_clk_get_by_name(struct device_node *np,
-					     const char *name)
-{
-	return ERR_PTR(-ENOENT);
-}
-#endif
 
 #endif

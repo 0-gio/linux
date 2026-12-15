@@ -1,7 +1,7 @@
 /*
  * Marvell Wireless LAN device driver: station event handling
  *
- * Copyright (C) 2011-2014, Marvell International Ltd.
+ * Copyright (C) 2011, Marvell International Ltd.
  *
  * This software file (the "File") is distributed by Marvell International
  * Ltd. under the terms of the GNU General Public License Version 2, June 1991
@@ -40,24 +40,19 @@
  *      - Erases current SSID and BSSID information
  *      - Sends a disconnect event to upper layers/applications.
  */
-void mwifiex_reset_connect_state(struct mwifiex_private *priv, u16 reason_code,
-				 bool from_ap)
+void
+mwifiex_reset_connect_state(struct mwifiex_private *priv)
 {
 	struct mwifiex_adapter *adapter = priv->adapter;
 
 	if (!priv->media_connected)
 		return;
 
-	mwifiex_dbg(adapter, INFO,
-		    "info: handles disconnect event\n");
+	dev_dbg(adapter->dev, "info: handles disconnect event\n");
 
 	priv->media_connected = false;
 
 	priv->scan_block = false;
-
-	if ((GET_BSS_ROLE(priv) == MWIFIEX_BSS_ROLE_STA) &&
-	    ISSUPP_TDLS_ENABLED(priv->adapter->fw_cap_info))
-		mwifiex_disable_all_tdls_links(priv);
 
 	/* Free Tx and Rx packets, report disconnect to upper layer */
 	mwifiex_clean_txrx(priv);
@@ -97,14 +92,12 @@ void mwifiex_reset_connect_state(struct mwifiex_private *priv, u16 reason_code,
 	 * it could be used for re-assoc
 	 */
 
-	mwifiex_dbg(adapter, INFO,
-		    "info: previous SSID=%s, SSID len=%u\n",
-		    priv->prev_ssid.ssid, priv->prev_ssid.ssid_len);
+	dev_dbg(adapter->dev, "info: previous SSID=%s, SSID len=%u\n",
+		priv->prev_ssid.ssid, priv->prev_ssid.ssid_len);
 
-	mwifiex_dbg(adapter, INFO,
-		    "info: current SSID=%s, SSID len=%u\n",
-		    priv->curr_bss_params.bss_descriptor.ssid.ssid,
-		    priv->curr_bss_params.bss_descriptor.ssid.ssid_len);
+	dev_dbg(adapter->dev, "info: current SSID=%s, SSID len=%u\n",
+		priv->curr_bss_params.bss_descriptor.ssid.ssid,
+		priv->curr_bss_params.bss_descriptor.ssid.ssid_len);
 
 	memcpy(&priv->prev_ssid,
 	       &priv->curr_bss_params.bss_descriptor.ssid,
@@ -119,63 +112,25 @@ void mwifiex_reset_connect_state(struct mwifiex_private *priv, u16 reason_code,
 	adapter->tx_lock_flag = false;
 	adapter->pps_uapsd_mode = false;
 
-	if (adapter->is_cmd_timedout && adapter->curr_cmd)
+	if (adapter->num_cmd_timeout && adapter->curr_cmd)
 		return;
 	priv->media_connected = false;
-	mwifiex_dbg(adapter, MSG,
-		    "info: successfully disconnected from %pM:\t"
-		    "reason code %d\n", priv->cfg_bssid, reason_code);
-	if (priv->bss_mode == NL80211_IFTYPE_STATION ||
-	    priv->bss_mode == NL80211_IFTYPE_P2P_CLIENT) {
-		cfg80211_disconnected(priv->netdev, reason_code, NULL, 0,
-				      !from_ap, GFP_KERNEL);
+	dev_dbg(adapter->dev,
+		"info: successfully disconnected from %pM: reason code %d\n",
+		priv->cfg_bssid, WLAN_REASON_DEAUTH_LEAVING);
+	if (priv->bss_mode == NL80211_IFTYPE_STATION) {
+		cfg80211_disconnected(priv->netdev, WLAN_REASON_DEAUTH_LEAVING,
+				      NULL, 0, GFP_KERNEL);
 	}
 	memset(priv->cfg_bssid, 0, ETH_ALEN);
 
-	mwifiex_stop_net_dev_queue(priv->netdev, adapter);
+	if (!netif_queue_stopped(priv->netdev))
+		mwifiex_stop_net_dev_queue(priv->netdev, adapter);
 	if (netif_carrier_ok(priv->netdev))
 		netif_carrier_off(priv->netdev);
-}
-
-static int mwifiex_parse_tdls_event(struct mwifiex_private *priv,
-				    struct sk_buff *event_skb)
-{
-	int ret = 0;
-	struct mwifiex_adapter *adapter = priv->adapter;
-	struct mwifiex_sta_node *sta_ptr;
-	struct mwifiex_tdls_generic_event *tdls_evt =
-			(void *)event_skb->data + sizeof(adapter->event_cause);
-
-	/* reserved 2 bytes are not mandatory in tdls event */
-	if (event_skb->len < (sizeof(struct mwifiex_tdls_generic_event) -
-			      sizeof(u16) - sizeof(adapter->event_cause))) {
-		mwifiex_dbg(adapter, ERROR,
-			    "Invalid event length!\n");
-		return -1;
-	}
-
-	sta_ptr = mwifiex_get_sta_entry(priv, tdls_evt->peer_mac);
-	if (!sta_ptr) {
-		dev_err(adapter->dev, "cannot get sta entry!\n");
-		return -1;
-	}
-
-	switch (le16_to_cpu(tdls_evt->type)) {
-	case TDLS_EVENT_LINK_TEAR_DOWN:
-		cfg80211_tdls_oper_request(priv->netdev,
-					   tdls_evt->peer_mac,
-					   NL80211_TDLS_TEARDOWN,
-					   le16_to_cpu(tdls_evt->u.reason_code),
-					   GFP_KERNEL);
-		ret = mwifiex_tdls_oper(priv, tdls_evt->peer_mac,
-					MWIFIEX_TDLS_DISABLE_LINK);
-		queue_work(adapter->workqueue, &adapter->main_work);
-		break;
-	default:
-		break;
-	}
-
-	return ret;
+	/* Reset wireless stats signal info */
+	priv->qual_level = 0;
+	priv->qual_noise = 0;
 }
 
 /*
@@ -234,63 +189,43 @@ int mwifiex_process_sta_event(struct mwifiex_private *priv)
 	struct mwifiex_adapter *adapter = priv->adapter;
 	int ret = 0;
 	u32 eventcause = adapter->event_cause;
-	u16 ctrl, reason_code;
 
 	switch (eventcause) {
 	case EVENT_DUMMY_HOST_WAKEUP_SIGNAL:
-		mwifiex_dbg(adapter, ERROR,
-			    "invalid EVENT: DUMMY_HOST_WAKEUP_SIGNAL,\t"
-			    "ignore it\n");
+		dev_err(adapter->dev,
+			"invalid EVENT: DUMMY_HOST_WAKEUP_SIGNAL, ignore it\n");
 		break;
 	case EVENT_LINK_SENSED:
-		mwifiex_dbg(adapter, EVENT, "event: LINK_SENSED\n");
+		dev_dbg(adapter->dev, "event: LINK_SENSED\n");
 		if (!netif_carrier_ok(priv->netdev))
 			netif_carrier_on(priv->netdev);
-		mwifiex_wake_up_net_dev_queue(priv->netdev, adapter);
+		if (netif_queue_stopped(priv->netdev))
+			mwifiex_wake_up_net_dev_queue(priv->netdev, adapter);
 		break;
 
 	case EVENT_DEAUTHENTICATED:
-		mwifiex_dbg(adapter, EVENT, "event: Deauthenticated\n");
-		if (priv->wps.session_enable) {
-			dev_dbg(adapter->dev,
-				"info: receive deauth event in wps session\n");
-			break;
-		}
+		dev_dbg(adapter->dev, "event: Deauthenticated\n");
 		adapter->dbg.num_event_deauth++;
-		if (priv->media_connected) {
-			reason_code =
-				le16_to_cpu(*(__le16 *)adapter->event_body);
-			mwifiex_reset_connect_state(priv, reason_code, true);
-		}
+		if (priv->media_connected)
+			mwifiex_reset_connect_state(priv);
 		break;
 
 	case EVENT_DISASSOCIATED:
-		mwifiex_dbg(adapter, EVENT, "event: Disassociated\n");
-		if (priv->wps.session_enable) {
-			dev_dbg(adapter->dev,
-				"info: receive disassoc event in wps session\n");
-			break;
-		}
+		dev_dbg(adapter->dev, "event: Disassociated\n");
 		adapter->dbg.num_event_disassoc++;
-		if (priv->media_connected) {
-			reason_code =
-				le16_to_cpu(*(__le16 *)adapter->event_body);
-			mwifiex_reset_connect_state(priv, reason_code, true);
-		}
+		if (priv->media_connected)
+			mwifiex_reset_connect_state(priv);
 		break;
 
 	case EVENT_LINK_LOST:
-		mwifiex_dbg(adapter, EVENT, "event: Link lost\n");
+		dev_dbg(adapter->dev, "event: Link lost\n");
 		adapter->dbg.num_event_link_lost++;
-		if (priv->media_connected) {
-			reason_code =
-				le16_to_cpu(*(__le16 *)adapter->event_body);
-			mwifiex_reset_connect_state(priv, reason_code, true);
-		}
+		if (priv->media_connected)
+			mwifiex_reset_connect_state(priv);
 		break;
 
 	case EVENT_PS_SLEEP:
-		mwifiex_dbg(adapter, EVENT, "info: EVENT: SLEEP\n");
+		dev_dbg(adapter->dev, "info: EVENT: SLEEP\n");
 
 		adapter->ps_state = PS_STATE_PRE_SLEEP;
 
@@ -298,15 +233,12 @@ int mwifiex_process_sta_event(struct mwifiex_private *priv)
 		break;
 
 	case EVENT_PS_AWAKE:
-		mwifiex_dbg(adapter, EVENT, "info: EVENT: AWAKE\n");
-		if (adapter->iface_type == MWIFIEX_PCIE &&
-		    adapter->if_ops.enable_int)
-			adapter->if_ops.enable_int(adapter);
+		dev_dbg(adapter->dev, "info: EVENT: AWAKE\n");
 		if (!adapter->pps_uapsd_mode &&
 		    priv->media_connected && adapter->sleep_period.period) {
 				adapter->pps_uapsd_mode = true;
-				mwifiex_dbg(adapter, EVENT,
-					    "event: PPS/UAPSD mode activated\n");
+				dev_dbg(adapter->dev,
+					"event: PPS/UAPSD mode activated\n");
 		}
 		adapter->tx_lock_flag = false;
 		if (adapter->pps_uapsd_mode && adapter->gen_null_pkt) {
@@ -315,7 +247,6 @@ int mwifiex_process_sta_event(struct mwifiex_private *priv)
 					adapter->ps_state = PS_STATE_AWAKE;
 					adapter->pm_wakeup_card_req = false;
 					adapter->pm_wakeup_fw_try = false;
-					del_timer(&adapter->wakeup_timer);
 					break;
 				}
 				if (!mwifiex_send_null_packet
@@ -330,207 +261,141 @@ int mwifiex_process_sta_event(struct mwifiex_private *priv)
 		adapter->ps_state = PS_STATE_AWAKE;
 		adapter->pm_wakeup_card_req = false;
 		adapter->pm_wakeup_fw_try = false;
-		del_timer(&adapter->wakeup_timer);
 
 		break;
 
 	case EVENT_DEEP_SLEEP_AWAKE:
 		adapter->if_ops.wakeup_complete(adapter);
-		mwifiex_dbg(adapter, EVENT, "event: DS_AWAKE\n");
+		dev_dbg(adapter->dev, "event: DS_AWAKE\n");
 		if (adapter->is_deep_sleep)
 			adapter->is_deep_sleep = false;
 		break;
 
 	case EVENT_HS_ACT_REQ:
-		mwifiex_dbg(adapter, EVENT, "event: HS_ACT_REQ\n");
-		ret = mwifiex_send_cmd(priv, HostCmd_CMD_802_11_HS_CFG_ENH,
-				       0, 0, NULL, false);
+		dev_dbg(adapter->dev, "event: HS_ACT_REQ\n");
+		ret = mwifiex_send_cmd_async(priv,
+					     HostCmd_CMD_802_11_HS_CFG_ENH,
+					     0, 0, NULL);
 		break;
 
 	case EVENT_MIC_ERR_UNICAST:
-		mwifiex_dbg(adapter, EVENT, "event: UNICAST MIC ERROR\n");
-		cfg80211_michael_mic_failure(priv->netdev, priv->cfg_bssid,
-					     NL80211_KEYTYPE_PAIRWISE,
-					     -1, NULL, GFP_KERNEL);
+		dev_dbg(adapter->dev, "event: UNICAST MIC ERROR\n");
 		break;
 
 	case EVENT_MIC_ERR_MULTICAST:
-		mwifiex_dbg(adapter, EVENT, "event: MULTICAST MIC ERROR\n");
-		cfg80211_michael_mic_failure(priv->netdev, priv->cfg_bssid,
-					     NL80211_KEYTYPE_GROUP,
-					     -1, NULL, GFP_KERNEL);
+		dev_dbg(adapter->dev, "event: MULTICAST MIC ERROR\n");
 		break;
 	case EVENT_MIB_CHANGED:
 	case EVENT_INIT_DONE:
 		break;
 
 	case EVENT_ADHOC_BCN_LOST:
-		mwifiex_dbg(adapter, EVENT, "event: ADHOC_BCN_LOST\n");
+		dev_dbg(adapter->dev, "event: ADHOC_BCN_LOST\n");
 		priv->adhoc_is_link_sensed = false;
 		mwifiex_clean_txrx(priv);
-		mwifiex_stop_net_dev_queue(priv->netdev, adapter);
+		if (!netif_queue_stopped(priv->netdev))
+			mwifiex_stop_net_dev_queue(priv->netdev, adapter);
 		if (netif_carrier_ok(priv->netdev))
 			netif_carrier_off(priv->netdev);
 		break;
 
 	case EVENT_BG_SCAN_REPORT:
-		mwifiex_dbg(adapter, EVENT, "event: BGS_REPORT\n");
-		ret = mwifiex_send_cmd(priv, HostCmd_CMD_802_11_BG_SCAN_QUERY,
-				       HostCmd_ACT_GEN_GET, 0, NULL, false);
-		break;
-
-	case EVENT_BG_SCAN_STOPPED:
-		dev_dbg(adapter->dev, "event: BGS_STOPPED\n");
-		cfg80211_sched_scan_stopped(priv->wdev.wiphy);
-		if (priv->sched_scanning)
-			priv->sched_scanning = false;
+		dev_dbg(adapter->dev, "event: BGS_REPORT\n");
+		ret = mwifiex_send_cmd_async(priv,
+					     HostCmd_CMD_802_11_BG_SCAN_QUERY,
+					     HostCmd_ACT_GEN_GET, 0, NULL);
 		break;
 
 	case EVENT_PORT_RELEASE:
-		mwifiex_dbg(adapter, EVENT, "event: PORT RELEASE\n");
-		break;
-
-	case EVENT_EXT_SCAN_REPORT:
-		mwifiex_dbg(adapter, EVENT, "event: EXT_SCAN Report\n");
-		/* We intend to skip this event during suspend, but handle
-		 * it in interface disabled case
-		 */
-		if (adapter->ext_scan && (!priv->scan_aborting ||
-					  !netif_running(priv->netdev)))
-			ret = mwifiex_handle_event_ext_scan_report(priv,
-						adapter->event_skb->data);
-
+		dev_dbg(adapter->dev, "event: PORT RELEASE\n");
 		break;
 
 	case EVENT_WMM_STATUS_CHANGE:
-		mwifiex_dbg(adapter, EVENT, "event: WMM status changed\n");
-		ret = mwifiex_send_cmd(priv, HostCmd_CMD_WMM_GET_STATUS,
-				       0, 0, NULL, false);
+		dev_dbg(adapter->dev, "event: WMM status changed\n");
+		ret = mwifiex_send_cmd_async(priv, HostCmd_CMD_WMM_GET_STATUS,
+					     0, 0, NULL);
 		break;
 
 	case EVENT_RSSI_LOW:
-		cfg80211_cqm_rssi_notify(priv->netdev,
-					 NL80211_CQM_RSSI_THRESHOLD_EVENT_LOW,
-					 GFP_KERNEL);
-		mwifiex_send_cmd(priv, HostCmd_CMD_RSSI_INFO,
-				 HostCmd_ACT_GEN_GET, 0, NULL, false);
-		priv->subsc_evt_rssi_state = RSSI_LOW_RECVD;
-		mwifiex_dbg(adapter, EVENT, "event: Beacon RSSI_LOW\n");
+		dev_dbg(adapter->dev, "event: Beacon RSSI_LOW\n");
 		break;
 	case EVENT_SNR_LOW:
-		mwifiex_dbg(adapter, EVENT, "event: Beacon SNR_LOW\n");
+		dev_dbg(adapter->dev, "event: Beacon SNR_LOW\n");
 		break;
 	case EVENT_MAX_FAIL:
-		mwifiex_dbg(adapter, EVENT, "event: MAX_FAIL\n");
+		dev_dbg(adapter->dev, "event: MAX_FAIL\n");
 		break;
 	case EVENT_RSSI_HIGH:
-		cfg80211_cqm_rssi_notify(priv->netdev,
-					 NL80211_CQM_RSSI_THRESHOLD_EVENT_HIGH,
-					 GFP_KERNEL);
-		mwifiex_send_cmd(priv, HostCmd_CMD_RSSI_INFO,
-				 HostCmd_ACT_GEN_GET, 0, NULL, false);
-		priv->subsc_evt_rssi_state = RSSI_HIGH_RECVD;
-		mwifiex_dbg(adapter, EVENT, "event: Beacon RSSI_HIGH\n");
+		dev_dbg(adapter->dev, "event: Beacon RSSI_HIGH\n");
 		break;
 	case EVENT_SNR_HIGH:
-		mwifiex_dbg(adapter, EVENT, "event: Beacon SNR_HIGH\n");
+		dev_dbg(adapter->dev, "event: Beacon SNR_HIGH\n");
 		break;
 	case EVENT_DATA_RSSI_LOW:
-		mwifiex_dbg(adapter, EVENT, "event: Data RSSI_LOW\n");
+		dev_dbg(adapter->dev, "event: Data RSSI_LOW\n");
 		break;
 	case EVENT_DATA_SNR_LOW:
-		mwifiex_dbg(adapter, EVENT, "event: Data SNR_LOW\n");
+		dev_dbg(adapter->dev, "event: Data SNR_LOW\n");
 		break;
 	case EVENT_DATA_RSSI_HIGH:
-		mwifiex_dbg(adapter, EVENT, "event: Data RSSI_HIGH\n");
+		dev_dbg(adapter->dev, "event: Data RSSI_HIGH\n");
 		break;
 	case EVENT_DATA_SNR_HIGH:
-		mwifiex_dbg(adapter, EVENT, "event: Data SNR_HIGH\n");
+		dev_dbg(adapter->dev, "event: Data SNR_HIGH\n");
 		break;
 	case EVENT_LINK_QUALITY:
-		mwifiex_dbg(adapter, EVENT, "event: Link Quality\n");
+		dev_dbg(adapter->dev, "event: Link Quality\n");
 		break;
 	case EVENT_PRE_BEACON_LOST:
-		mwifiex_dbg(adapter, EVENT, "event: Pre-Beacon Lost\n");
+		dev_dbg(adapter->dev, "event: Pre-Beacon Lost\n");
 		break;
 	case EVENT_IBSS_COALESCED:
-		mwifiex_dbg(adapter, EVENT, "event: IBSS_COALESCED\n");
-		ret = mwifiex_send_cmd(priv,
+		dev_dbg(adapter->dev, "event: IBSS_COALESCED\n");
+		ret = mwifiex_send_cmd_async(priv,
 				HostCmd_CMD_802_11_IBSS_COALESCING_STATUS,
-				HostCmd_ACT_GEN_GET, 0, NULL, false);
+				HostCmd_ACT_GEN_GET, 0, NULL);
 		break;
 	case EVENT_ADDBA:
-		mwifiex_dbg(adapter, EVENT, "event: ADDBA Request\n");
-		mwifiex_send_cmd(priv, HostCmd_CMD_11N_ADDBA_RSP,
-				 HostCmd_ACT_GEN_SET, 0,
-				 adapter->event_body, false);
+		dev_dbg(adapter->dev, "event: ADDBA Request\n");
+		mwifiex_send_cmd_async(priv, HostCmd_CMD_11N_ADDBA_RSP,
+				       HostCmd_ACT_GEN_SET, 0,
+				       adapter->event_body);
 		break;
 	case EVENT_DELBA:
-		mwifiex_dbg(adapter, EVENT, "event: DELBA Request\n");
+		dev_dbg(adapter->dev, "event: DELBA Request\n");
 		mwifiex_11n_delete_ba_stream(priv, adapter->event_body);
 		break;
 	case EVENT_BA_STREAM_TIEMOUT:
-		mwifiex_dbg(adapter, EVENT, "event:  BA Stream timeout\n");
+		dev_dbg(adapter->dev, "event:  BA Stream timeout\n");
 		mwifiex_11n_ba_stream_timeout(priv,
 					      (struct host_cmd_ds_11n_batimeout
 					       *)
 					      adapter->event_body);
 		break;
 	case EVENT_AMSDU_AGGR_CTRL:
-		ctrl = le16_to_cpu(*(__le16 *)adapter->event_body);
-		mwifiex_dbg(adapter, EVENT,
-			    "event: AMSDU_AGGR_CTRL %d\n", ctrl);
-
+		dev_dbg(adapter->dev, "event:  AMSDU_AGGR_CTRL %d\n",
+			*(u16 *) adapter->event_body);
 		adapter->tx_buf_size =
-				min_t(u16, adapter->curr_tx_buf_size, ctrl);
-		mwifiex_dbg(adapter, EVENT,
-			    "event: tx_buf_size %d\n",
-			    adapter->tx_buf_size);
+			min(adapter->curr_tx_buf_size,
+			    le16_to_cpu(*(__le16 *) adapter->event_body));
+		dev_dbg(adapter->dev, "event: tx_buf_size %d\n",
+			adapter->tx_buf_size);
 		break;
 
 	case EVENT_WEP_ICV_ERR:
-		mwifiex_dbg(adapter, EVENT, "event: WEP ICV error\n");
+		dev_dbg(adapter->dev, "event: WEP ICV error\n");
 		break;
 
 	case EVENT_BW_CHANGE:
-		mwifiex_dbg(adapter, EVENT, "event: BW Change\n");
+		dev_dbg(adapter->dev, "event: BW Change\n");
 		break;
 
 	case EVENT_HOSTWAKE_STAIE:
-		mwifiex_dbg(adapter, EVENT,
-			    "event: HOSTWAKE_STAIE %d\n", eventcause);
+		dev_dbg(adapter->dev, "event: HOSTWAKE_STAIE %d\n", eventcause);
 		break;
-
-	case EVENT_REMAIN_ON_CHAN_EXPIRED:
-		mwifiex_dbg(adapter, EVENT,
-			    "event: Remain on channel expired\n");
-		cfg80211_remain_on_channel_expired(&priv->wdev,
-						   priv->roc_cfg.cookie,
-						   &priv->roc_cfg.chan,
-						   GFP_ATOMIC);
-
-		memset(&priv->roc_cfg, 0x00, sizeof(struct mwifiex_roc_cfg));
-
-		break;
-
-	case EVENT_CHANNEL_SWITCH_ANN:
-		mwifiex_dbg(adapter, EVENT, "event: Channel Switch Announcement\n");
-		priv->csa_expire_time =
-				jiffies + msecs_to_jiffies(DFS_CHAN_MOVE_TIME);
-		priv->csa_chan = priv->curr_bss_params.bss_descriptor.channel;
-		ret = mwifiex_send_cmd(priv, HostCmd_CMD_802_11_DEAUTHENTICATE,
-			HostCmd_ACT_GEN_SET, 0,
-			priv->curr_bss_params.bss_descriptor.mac_address,
-			false);
-		break;
-
-	case EVENT_TDLS_GENERIC_EVENT:
-		ret = mwifiex_parse_tdls_event(priv, adapter->event_skb);
-		break;
-
 	default:
-		mwifiex_dbg(adapter, ERROR, "event: unknown event id: %#x\n",
-			    eventcause);
+		dev_dbg(adapter->dev, "event: unknown event id: %#x\n",
+			eventcause);
 		break;
 	}
 

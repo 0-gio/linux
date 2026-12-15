@@ -10,10 +10,8 @@
  * License v2. See the file COPYING in the main directory of this archive for
  * more details.
  */
-#include <drm/drmP.h>
-#include <drm/drm_crtc_helper.h>
+#include "drmP.h"
 #include "udl_drv.h"
-#include "udl_cursor.h"
 
 /* -BULK_SIZE as per usb-skeleton. Can we get full page and avoid overhead? */
 #define BULK_SIZE 512
@@ -43,8 +41,11 @@ static int udl_parse_vendor_descriptor(struct drm_device *dev,
 	total_len = usb_get_descriptor(usbdev, 0x5f, /* vendor specific */
 				    0, desc, MAX_VENDOR_DESCRIPTOR_SIZE);
 	if (total_len > 5) {
-		DRM_INFO("vendor descriptor length:%x data:%11ph\n",
-			total_len, desc);
+		DRM_INFO("vendor descriptor length:%x data:%02x %02x %02x %02x" \
+			"%02x %02x %02x %02x %02x %02x %02x\n",
+			total_len, desc[0],
+			desc[1], desc[2], desc[3], desc[4], desc[5], desc[6],
+			desc[7], desc[8], desc[9], desc[10]);
 
 		if ((desc[0] != total_len) || /* descriptor length */
 		    (desc[1] != 0x5f) ||   /* vendor descriptor type */
@@ -60,7 +61,7 @@ static int udl_parse_vendor_descriptor(struct drm_device *dev,
 			u8 length;
 			u16 key;
 
-			key = le16_to_cpu(*((u16 *) desc));
+			key = *((u16 *) desc);
 			desc += sizeof(u16);
 			length = *desc;
 			desc++;
@@ -204,7 +205,7 @@ static int udl_alloc_urb_list(struct drm_device *dev, int count, size_t size)
 		}
 		unode->urb = urb;
 
-		buf = usb_alloc_coherent(udl->udev, MAX_TRANSFER, GFP_KERNEL,
+		buf = usb_alloc_coherent(udl->ddev->usbdev, MAX_TRANSFER, GFP_KERNEL,
 					 &urb->transfer_dma);
 		if (!buf) {
 			kfree(unode);
@@ -213,7 +214,7 @@ static int udl_alloc_urb_list(struct drm_device *dev, int count, size_t size)
 		}
 
 		/* urb->transfer_buffer_length set to actual before submit */
-		usb_fill_bulk_urb(urb, udl->udev, usb_sndbulkpipe(udl->udev, 1),
+		usb_fill_bulk_urb(urb, udl->ddev->usbdev, usb_sndbulkpipe(udl->ddev->usbdev, 1),
 			buf, size, udl_urb_completion, unode);
 		urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
 
@@ -284,59 +285,34 @@ int udl_submit_urb(struct drm_device *dev, struct urb *urb, size_t len)
 
 int udl_driver_load(struct drm_device *dev, unsigned long flags)
 {
-	struct usb_device *udev = (void*)flags;
 	struct udl_device *udl;
-	int ret = -ENOMEM;
+	int ret;
 
 	DRM_DEBUG("\n");
 	udl = kzalloc(sizeof(struct udl_device), GFP_KERNEL);
 	if (!udl)
 		return -ENOMEM;
 
-	mutex_init(&udl->transfer_lock);
-
-	udl->udev = udev;
 	udl->ddev = dev;
 	dev->dev_private = udl;
 
-	if (!udl_parse_vendor_descriptor(dev, udl->udev)) {
-		ret = -ENODEV;
+	if (!udl_parse_vendor_descriptor(dev, dev->usbdev)) {
 		DRM_ERROR("firmware not recognized. Assume incompatible device\n");
 		goto err;
 	}
 
 	if (!udl_alloc_urb_list(dev, WRITES_IN_FLIGHT, MAX_TRANSFER)) {
+		ret = -ENOMEM;
 		DRM_ERROR("udl_alloc_urb_list failed\n");
 		goto err;
 	}
 
 	DRM_DEBUG("\n");
-	ret = udl_cursor_alloc(&udl->cursor);
-	if (ret)
-		goto err;
-
 	ret = udl_modeset_init(dev);
-	if (ret)
-		goto err;
 
 	ret = udl_fbdev_init(dev);
-	if (ret)
-		goto err;
-
-	ret = drm_vblank_init(dev, 1);
-	if (ret)
-		goto err_fb;
-
-	drm_kms_helper_poll_init(dev);
-
 	return 0;
-err_fb:
-	udl_fbdev_cleanup(dev);
 err:
-	if (udl->urbs.count)
-		udl_free_urb_list(dev);
-	if (udl->cursor)
-		udl_cursor_free(udl->cursor);
 	kfree(udl);
 	DRM_ERROR("%d\n", ret);
 	return ret;
@@ -352,18 +328,11 @@ int udl_driver_unload(struct drm_device *dev)
 {
 	struct udl_device *udl = dev->dev_private;
 
-	drm_kms_helper_poll_fini(dev);
-	drm_vblank_cleanup(dev);
-
 	if (udl->urbs.count)
 		udl_free_urb_list(dev);
 
-	if (udl->cursor)
-		udl_cursor_free(udl->cursor);
-
 	udl_fbdev_cleanup(dev);
 	udl_modeset_cleanup(dev);
-	mutex_destroy(&udl->transfer_lock);
 	kfree(udl);
 	return 0;
 }

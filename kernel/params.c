@@ -19,32 +19,13 @@
 #include <linux/string.h>
 #include <linux/errno.h>
 #include <linux/module.h>
-#include <linux/moduleparam.h>
 #include <linux/device.h>
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/ctype.h>
 
-#ifdef CONFIG_SYSFS
-/* Protects all built-in parameters, modules use their own param_lock */
+/* Protects all parameters, and incidentally kmalloced_param list. */
 static DEFINE_MUTEX(param_lock);
-
-/* Use the module's mutex, or if built-in use the built-in mutex */
-#ifdef CONFIG_MODULES
-#define KPARAM_MUTEX(mod)	((mod) ? &(mod)->param_lock : &param_lock)
-#else
-#define KPARAM_MUTEX(mod)	(&param_lock)
-#endif
-
-static inline void check_kparam_locked(struct module *mod)
-{
-	BUG_ON(!mutex_is_locked(KPARAM_MUTEX(mod)));
-}
-#else
-static inline void check_kparam_locked(struct module *mod)
-{
-}
-#endif /* !CONFIG_SYSFS */
 
 /* This just allows us to keep track of which parameters are kmalloced. */
 struct kmalloced_param {
@@ -52,7 +33,6 @@ struct kmalloced_param {
 	char val[];
 };
 static LIST_HEAD(kmalloced_params);
-static DEFINE_SPINLOCK(kmalloced_params_lock);
 
 static void *kmalloc_parameter(unsigned int size)
 {
@@ -62,10 +42,7 @@ static void *kmalloc_parameter(unsigned int size)
 	if (!p)
 		return NULL;
 
-	spin_lock(&kmalloced_params_lock);
 	list_add(&p->list, &kmalloced_params);
-	spin_unlock(&kmalloced_params_lock);
-
 	return p->val;
 }
 
@@ -74,7 +51,6 @@ static void maybe_kfree_parameter(void *param)
 {
 	struct kmalloced_param *p;
 
-	spin_lock(&kmalloced_params_lock);
 	list_for_each_entry(p, &kmalloced_params, list) {
 		if (p->val == param) {
 			list_del(&p->list);
@@ -82,7 +58,6 @@ static void maybe_kfree_parameter(void *param)
 			break;
 		}
 	}
-	spin_unlock(&kmalloced_params_lock);
 }
 
 static char dash2underscore(char c)
@@ -108,24 +83,13 @@ bool parameq(const char *a, const char *b)
 	return parameqn(a, b, strlen(a)+1);
 }
 
-static void param_check_unsafe(const struct kernel_param *kp)
-{
-	if (kp->flags & KERNEL_PARAM_FL_UNSAFE) {
-		pr_warn("Setting dangerous option %s - tainting kernel\n",
-			kp->name);
-		add_taint(TAINT_USER, LOCKDEP_STILL_OK);
-	}
-}
-
 static int parse_one(char *param,
 		     char *val,
-		     const char *doing,
 		     const struct kernel_param *params,
 		     unsigned num_params,
 		     s16 min_level,
 		     s16 max_level,
-		     int (*handle_unknown)(char *param, char *val,
-				     const char *doing))
+		     int (*handle_unknown)(char *param, char *val))
 {
 	unsigned int i;
 	int err;
@@ -137,25 +101,24 @@ static int parse_one(char *param,
 			    || params[i].level > max_level)
 				return 0;
 			/* No one handled NULL, so do it here. */
-			if (!val &&
-			    !(params[i].ops->flags & KERNEL_PARAM_OPS_FL_NOARG))
+			if (!val && params[i].ops->set != param_set_bool
+			    && params[i].ops->set != param_set_bint)
 				return -EINVAL;
-			pr_debug("handling %s with %p\n", param,
-				params[i].ops->set);
-			kernel_param_lock(params[i].mod);
-			param_check_unsafe(&params[i]);
+			pr_debug("They are equal!  Calling %p\n",
+			       params[i].ops->set);
+			mutex_lock(&param_lock);
 			err = params[i].ops->set(val, &params[i]);
-			kernel_param_unlock(params[i].mod);
+			mutex_unlock(&param_lock);
 			return err;
 		}
 	}
 
 	if (handle_unknown) {
-		pr_debug("doing %s: %s='%s'\n", doing, param, val);
-		return handle_unknown(param, val, doing);
+		pr_debug("Unknown argument: calling %p\n", handle_unknown);
+		return handle_unknown(param, val);
 	}
 
-	pr_debug("Unknown argument '%s'\n", param);
+	pr_debug("Unknown argument `%s'\n", param);
 	return -ENOENT;
 }
 
@@ -212,68 +175,73 @@ static char *next_arg(char *args, char **param, char **val)
 }
 
 /* Args looks like "foo=bar,bar2 baz=fuz wiz". */
-char *parse_args(const char *doing,
-		 char *args,
-		 const struct kernel_param *params,
-		 unsigned num,
-		 s16 min_level,
-		 s16 max_level,
-		 int (*unknown)(char *param, char *val, const char *doing))
+int parse_args(const char *name,
+	       char *args,
+	       const struct kernel_param *params,
+	       unsigned num,
+	       s16 min_level,
+	       s16 max_level,
+	       int (*unknown)(char *param, char *val))
 {
 	char *param, *val;
 
+	pr_debug("Parsing ARGS: %s\n", args);
+
 	/* Chew leading spaces */
 	args = skip_spaces(args);
-
-	if (*args)
-		pr_debug("doing %s, parsing ARGS: '%s'\n", doing, args);
 
 	while (*args) {
 		int ret;
 		int irq_was_disabled;
 
 		args = next_arg(args, &param, &val);
-		/* Stop at -- */
-		if (!val && strcmp(param, "--") == 0)
-			return args;
 		irq_was_disabled = irqs_disabled();
-		ret = parse_one(param, val, doing, params, num,
+		ret = parse_one(param, val, params, num,
 				min_level, max_level, unknown);
-		if (irq_was_disabled && !irqs_disabled())
-			pr_warn("%s: option '%s' enabled irq's!\n",
-				doing, param);
-
+		if (irq_was_disabled && !irqs_disabled()) {
+			printk(KERN_WARNING "parse_args(): option '%s' enabled "
+					"irq's!\n", param);
+		}
 		switch (ret) {
 		case -ENOENT:
-			pr_err("%s: Unknown parameter `%s'\n", doing, param);
-			return ERR_PTR(ret);
+			printk(KERN_ERR "%s: Unknown parameter `%s'\n",
+			       name, param);
+			return ret;
 		case -ENOSPC:
-			pr_err("%s: `%s' too large for parameter `%s'\n",
-			       doing, val ?: "", param);
-			return ERR_PTR(ret);
+			printk(KERN_ERR
+			       "%s: `%s' too large for parameter `%s'\n",
+			       name, val ?: "", param);
+			return ret;
 		case 0:
 			break;
 		default:
-			pr_err("%s: `%s' invalid for parameter `%s'\n",
-			       doing, val ?: "", param);
-			return ERR_PTR(ret);
+			printk(KERN_ERR
+			       "%s: `%s' invalid for parameter `%s'\n",
+			       name, val ?: "", param);
+			return ret;
 		}
 	}
 
 	/* All parsed OK. */
-	return NULL;
+	return 0;
 }
 
 /* Lazy bastard, eh? */
-#define STANDARD_PARAM_DEF(name, type, format, strtolfn)      		\
+#define STANDARD_PARAM_DEF(name, type, format, tmptype, strtolfn)      	\
 	int param_set_##name(const char *val, const struct kernel_param *kp) \
 	{								\
-		return strtolfn(val, 0, (type *)kp->arg);		\
+		tmptype l;						\
+		int ret;						\
+									\
+		ret = strtolfn(val, 0, &l);				\
+		if (ret < 0 || ((type)l != l))				\
+			return ret < 0 ? ret : -EINVAL;			\
+		*((type *)kp->arg) = l;					\
+		return 0;						\
 	}								\
 	int param_get_##name(char *buffer, const struct kernel_param *kp) \
 	{								\
-		return scnprintf(buffer, PAGE_SIZE, format,		\
-				*((type *)kp->arg));			\
+		return sprintf(buffer, format, *((type *)kp->arg));	\
 	}								\
 	struct kernel_param_ops param_ops_##name = {			\
 		.set = param_set_##name,				\
@@ -284,19 +252,19 @@ char *parse_args(const char *doing,
 	EXPORT_SYMBOL(param_ops_##name)
 
 
-STANDARD_PARAM_DEF(byte, unsigned char, "%hhu", kstrtou8);
-STANDARD_PARAM_DEF(short, short, "%hi", kstrtos16);
-STANDARD_PARAM_DEF(ushort, unsigned short, "%hu", kstrtou16);
-STANDARD_PARAM_DEF(int, int, "%i", kstrtoint);
-STANDARD_PARAM_DEF(uint, unsigned int, "%u", kstrtouint);
-STANDARD_PARAM_DEF(long, long, "%li", kstrtol);
-STANDARD_PARAM_DEF(ulong, unsigned long, "%lu", kstrtoul);
-STANDARD_PARAM_DEF(ullong, unsigned long long, "%llu", kstrtoull);
+STANDARD_PARAM_DEF(byte, unsigned char, "%c", unsigned long, strict_strtoul);
+STANDARD_PARAM_DEF(short, short, "%hi", long, strict_strtol);
+STANDARD_PARAM_DEF(ushort, unsigned short, "%hu", unsigned long, strict_strtoul);
+STANDARD_PARAM_DEF(int, int, "%i", long, strict_strtol);
+STANDARD_PARAM_DEF(uint, unsigned int, "%u", unsigned long, strict_strtoul);
+STANDARD_PARAM_DEF(long, long, "%li", long, strict_strtol);
+STANDARD_PARAM_DEF(ulong, unsigned long, "%lu", unsigned long, strict_strtoul);
 
 int param_set_charp(const char *val, const struct kernel_param *kp)
 {
 	if (strlen(val) > 1024) {
-		pr_err("%s: string parameter too long\n", kp->name);
+		printk(KERN_ERR "%s: string parameter too long\n",
+		       kp->name);
 		return -ENOSPC;
 	}
 
@@ -318,7 +286,7 @@ EXPORT_SYMBOL(param_set_charp);
 
 int param_get_charp(char *buffer, const struct kernel_param *kp)
 {
-	return scnprintf(buffer, PAGE_SIZE, "%s", *((char **)kp->arg));
+	return sprintf(buffer, "%s", *((char **)kp->arg));
 }
 EXPORT_SYMBOL(param_get_charp);
 
@@ -353,7 +321,6 @@ int param_get_bool(char *buffer, const struct kernel_param *kp)
 EXPORT_SYMBOL(param_get_bool);
 
 struct kernel_param_ops param_ops_bool = {
-	.flags = KERNEL_PARAM_OPS_FL_NOARG,
 	.set = param_set_bool,
 	.get = param_get_bool,
 };
@@ -404,15 +371,13 @@ int param_set_bint(const char *val, const struct kernel_param *kp)
 EXPORT_SYMBOL(param_set_bint);
 
 struct kernel_param_ops param_ops_bint = {
-	.flags = KERNEL_PARAM_OPS_FL_NOARG,
 	.set = param_set_bint,
 	.get = param_get_int,
 };
 EXPORT_SYMBOL(param_ops_bint);
 
 /* We break the rule and mangle the string. */
-static int param_array(struct module *mod,
-		       const char *name,
+static int param_array(const char *name,
 		       const char *val,
 		       unsigned int min, unsigned int max,
 		       void *elem, int elemsize,
@@ -435,7 +400,8 @@ static int param_array(struct module *mod,
 		int len;
 
 		if (*num == max) {
-			pr_err("%s: can only take %i arguments\n", name, max);
+			printk(KERN_ERR "%s: can only take %i arguments\n",
+			       name, max);
 			return -EINVAL;
 		}
 		len = strcspn(val, ",");
@@ -443,7 +409,7 @@ static int param_array(struct module *mod,
 		/* nul-terminate and parse */
 		save = val[len];
 		((char *)val)[len] = '\0';
-		check_kparam_locked(mod);
+		BUG_ON(!mutex_is_locked(&param_lock));
 		ret = set(val, &kp);
 
 		if (ret != 0)
@@ -454,7 +420,8 @@ static int param_array(struct module *mod,
 	} while (save == ',');
 
 	if (*num < min) {
-		pr_err("%s: needs at least %i arguments\n", name, min);
+		printk(KERN_ERR "%s: needs at least %i arguments\n",
+		       name, min);
 		return -EINVAL;
 	}
 	return 0;
@@ -465,7 +432,7 @@ static int param_array_set(const char *val, const struct kernel_param *kp)
 	const struct kparam_array *arr = kp->arr;
 	unsigned int temp_num;
 
-	return param_array(kp->mod, kp->name, val, 1, arr->max, arr->elem,
+	return param_array(kp->name, val, 1, arr->max, arr->elem,
 			   arr->elemsize, arr->ops->set, kp->level,
 			   arr->num ?: &temp_num);
 }
@@ -481,7 +448,7 @@ static int param_array_get(char *buffer, const struct kernel_param *kp)
 		if (i)
 			buffer[off++] = ',';
 		p.arg = arr->elem + arr->elemsize * i;
-		check_kparam_locked(p.mod);
+		BUG_ON(!mutex_is_locked(&param_lock));
 		ret = arr->ops->get(buffer + off, &p);
 		if (ret < 0)
 			return ret;
@@ -513,7 +480,7 @@ int param_set_copystring(const char *val, const struct kernel_param *kp)
 	const struct kparam_string *kps = kp->str;
 
 	if (strlen(val)+1 > kps->maxlen) {
-		pr_err("%s: string doesn't fit in %u chars.\n",
+		printk(KERN_ERR "%s: string doesn't fit in %u chars.\n",
 		       kp->name, kps->maxlen-1);
 		return -ENOSPC;
 	}
@@ -538,6 +505,8 @@ EXPORT_SYMBOL(param_ops_string);
 /* sysfs output in /sys/modules/XYZ/parameters/ */
 #define to_module_attr(n) container_of(n, struct module_attribute, attr)
 #define to_module_kobject(n) container_of(n, struct module_kobject, kobj)
+
+extern struct kernel_param __start___param[], __stop___param[];
 
 struct param_attribute
 {
@@ -564,9 +533,9 @@ static ssize_t param_attr_show(struct module_attribute *mattr,
 	if (!attribute->param->ops->get)
 		return -EPERM;
 
-	kernel_param_lock(mk->mod);
+	mutex_lock(&param_lock);
 	count = attribute->param->ops->get(buf, attribute->param);
-	kernel_param_unlock(mk->mod);
+	mutex_unlock(&param_lock);
 	if (count > 0) {
 		strcat(buf, "\n");
 		++count;
@@ -576,7 +545,7 @@ static ssize_t param_attr_show(struct module_attribute *mattr,
 
 /* sysfs always hands a nul-terminated string in buf.  We rely on that. */
 static ssize_t param_attr_store(struct module_attribute *mattr,
-				struct module_kobject *mk,
+				struct module_kobject *km,
 				const char *buf, size_t len)
 {
  	int err;
@@ -585,10 +554,9 @@ static ssize_t param_attr_store(struct module_attribute *mattr,
 	if (!attribute->param->ops->set)
 		return -EPERM;
 
-	kernel_param_lock(mk->mod);
-	param_check_unsafe(attribute->param);
+	mutex_lock(&param_lock);
 	err = attribute->param->ops->set(buf, attribute->param);
-	kernel_param_unlock(mk->mod);
+	mutex_unlock(&param_lock);
 	if (!err)
 		return len;
 	return err;
@@ -602,18 +570,17 @@ static ssize_t param_attr_store(struct module_attribute *mattr,
 #endif
 
 #ifdef CONFIG_SYSFS
-void kernel_param_lock(struct module *mod)
+void __kernel_param_lock(void)
 {
-	mutex_lock(KPARAM_MUTEX(mod));
+	mutex_lock(&param_lock);
 }
+EXPORT_SYMBOL(__kernel_param_lock);
 
-void kernel_param_unlock(struct module *mod)
+void __kernel_param_unlock(void)
 {
-	mutex_unlock(KPARAM_MUTEX(mod));
+	mutex_unlock(&param_lock);
 }
-
-EXPORT_SYMBOL(kernel_param_lock);
-EXPORT_SYMBOL(kernel_param_unlock);
+EXPORT_SYMBOL(__kernel_param_unlock);
 
 /*
  * add_sysfs_param - add a parameter to sysfs
@@ -649,13 +616,10 @@ static __modinit int add_sysfs_param(struct module_kobject *mk,
 		       sizeof(*mk->mp) + sizeof(mk->mp->attrs[0]) * (num+1),
 		       GFP_KERNEL);
 	if (!new) {
-		kfree(attrs);
+		kfree(mk->mp);
 		err = -ENOMEM;
 		goto fail;
 	}
-	/* Despite looking like the typical realloc() bug, this is safe.
-	 * We *want* the old 'attrs' to be freed either way, and we'll store
-	 * the new one in the success case. */
 	attrs = krealloc(attrs, sizeof(new->grp.attrs[0])*(num+2), GFP_KERNEL);
 	if (!attrs) {
 		err = -ENOMEM;
@@ -786,8 +750,11 @@ static struct module_kobject * __init locate_module_kobject(const char *name)
 #endif
 		if (err) {
 			kobject_put(&mk->kobj);
-			pr_crit("Adding module '%s' to sysfs failed (%d), the system may be unstable.\n",
+			printk(KERN_ERR
+				"Module '%s' failed add to sysfs, error number %d\n",
 				name, err);
+			printk(KERN_ERR
+				"The system will be unstable now.\n");
 			return NULL;
 		}
 
@@ -799,7 +766,7 @@ static struct module_kobject * __init locate_module_kobject(const char *name)
 }
 
 static void __init kernel_add_sysfs_param(const char *name,
-					  const struct kernel_param *kparam,
+					  struct kernel_param *kparam,
 					  unsigned int name_skip)
 {
 	struct module_kobject *mk;
@@ -823,7 +790,7 @@ static void __init kernel_add_sysfs_param(const char *name,
 }
 
 /*
- * param_sysfs_builtin - add sysfs parameters for built-in modules
+ * param_sysfs_builtin - add contents in /sys/parameters for built-in modules
  *
  * Add module_parameters to sysfs for "modules" built into the kernel.
  *
@@ -834,7 +801,7 @@ static void __init kernel_add_sysfs_param(const char *name,
  */
 static void __init param_sysfs_builtin(void)
 {
-	const struct kernel_param *kp;
+	struct kernel_param *kp;
 	unsigned int name_len;
 	char modname[MODULE_NAME_LEN];
 
@@ -863,7 +830,7 @@ ssize_t __modver_version_show(struct module_attribute *mattr,
 	struct module_version_attribute *vattr =
 		container_of(mattr, struct module_version_attribute, mattr);
 
-	return scnprintf(buf, PAGE_SIZE, "%s\n", vattr->version);
+	return sprintf(buf, "%s\n", vattr->version);
 }
 
 extern const struct module_version_attribute *__start___modver[];
@@ -948,14 +915,7 @@ static const struct kset_uevent_ops module_uevent_ops = {
 struct kset *module_kset;
 int module_sysfs_initialized;
 
-static void module_kobj_release(struct kobject *kobj)
-{
-	struct module_kobject *mk = to_module_kobject(kobj);
-	complete(mk->kobj_completion);
-}
-
 struct kobj_type module_ktype = {
-	.release   =	module_kobj_release,
 	.sysfs_ops =	&module_sysfs_ops,
 };
 

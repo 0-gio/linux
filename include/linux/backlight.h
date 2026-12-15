@@ -9,11 +9,8 @@
 #define _LINUX_BACKLIGHT_H
 
 #include <linux/device.h>
-#include <linux/fb.h>
 #include <linux/mutex.h>
 #include <linux/notifier.h>
-
-#include <soc/tegra/sysedp.h>
 
 /* Notes on locking:
  *
@@ -42,11 +39,6 @@ enum backlight_type {
 	BACKLIGHT_TYPE_MAX,
 };
 
-enum backlight_notification {
-	BACKLIGHT_REGISTERED,
-	BACKLIGHT_UNREGISTERED,
-};
-
 struct backlight_device;
 struct fb_info;
 
@@ -69,8 +61,6 @@ struct backlight_ops {
 struct backlight_properties {
 	/* Current User requested brightness (0 - max_brightness) */
 	int brightness;
-	/* The brightness at resume (0 - max_brightness, -1 to disable) */
-	int resume_brightness;
 	/* Maximal value for brightness (read-only) */
 	int max_brightness;
 	/* Current FB Power mode (0: full on, 1..3: power saving
@@ -110,53 +100,23 @@ struct backlight_device {
 	/* The framebuffer notifier block */
 	struct notifier_block fb_notif;
 
-	/* list entry of all registered backlight devices */
-	struct list_head entry;
-
 	struct device dev;
-
-	/* Multiple framebuffers may share one backlight device */
-	bool fb_bl_on[FB_MAX];
-
-	int use_count;
-
-	struct sysedp_consumer *sysedpc;
 };
-
-#ifdef CONFIG_TEGRA_SYS_EDP
-void backlight_up_sysedp_state(struct backlight_device *bd);
-void backlight_down_sysedp_state(struct backlight_device *bd);
-#else
-static inline void backlight_up_sysedp_state(struct backlight_device *bd) {}
-static inline void backlight_down_sysedp_state(struct backlight_device *bd) {}
-#endif
 
 static inline void backlight_update_status(struct backlight_device *bd)
 {
 	mutex_lock(&bd->update_lock);
-	if (bd->ops && bd->ops->update_status) {
-		backlight_up_sysedp_state(bd);
+	if (bd->ops && bd->ops->update_status)
 		bd->ops->update_status(bd);
-		backlight_down_sysedp_state(bd);
-	}
 	mutex_unlock(&bd->update_lock);
 }
 
 extern struct backlight_device *backlight_device_register(const char *name,
 	struct device *dev, void *devdata, const struct backlight_ops *ops,
 	const struct backlight_properties *props);
-extern struct backlight_device *devm_backlight_device_register(
-	struct device *dev, const char *name, struct device *parent,
-	void *devdata, const struct backlight_ops *ops,
-	const struct backlight_properties *props);
 extern void backlight_device_unregister(struct backlight_device *bd);
-extern void devm_backlight_device_unregister(struct device *dev,
-					struct backlight_device *bd);
 extern void backlight_force_update(struct backlight_device *bd,
 				   enum backlight_update_reason reason);
-extern bool backlight_device_registered(enum backlight_type type);
-extern int backlight_register_notifier(struct notifier_block *nb);
-extern int backlight_unregister_notifier(struct notifier_block *nb);
 
 #define to_backlight_device(obj) container_of(obj, struct backlight_device, dev)
 
@@ -173,15 +133,5 @@ struct generic_bl_info {
 	void (*set_bl_intensity)(int intensity);
 	void (*kick_battery)(void);
 };
-
-#ifdef CONFIG_OF
-struct backlight_device *of_find_backlight_by_node(struct device_node *node);
-#else
-static inline struct backlight_device *
-of_find_backlight_by_node(struct device_node *node)
-{
-	return NULL;
-}
-#endif
 
 #endif

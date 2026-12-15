@@ -16,19 +16,12 @@
 
 #include <linux/file.h>
 #include <linux/inetdevice.h>
-#include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/netfilter/x_tables.h>
 #include <linux/netfilter/xt_qtaguid.h>
-#include <linux/notifier.h>
-#include <linux/ratelimit.h>
-#include <linux/seq_file.h>
 #include <linux/skbuff.h>
 #include <linux/workqueue.h>
 #include <net/addrconf.h>
-#include <net/inet_common.h>
-#include <net/net_namespace.h>
-#include <net/netns/generic.h>
 #include <net/sock.h>
 #include <net/tcp.h>
 #include <net/udp.h>
@@ -40,7 +33,6 @@
 #include <linux/netfilter/xt_socket.h>
 #include "xt_qtaguid_internal.h"
 #include "xt_qtaguid_print.h"
-#include "../../fs/proc/internal.h"
 
 /*
  * We only use the xt_socket funcs within a similar context to avoid unexpected
@@ -50,27 +42,36 @@
 	((1 << NF_INET_PRE_ROUTING) | (1 << NF_INET_LOCAL_IN))
 
 
+static const char *module_procdirname = "xt_qtaguid";
+static struct proc_dir_entry *xt_qtaguid_procdir;
+
 static unsigned int proc_iface_perms = S_IRUGO;
 module_param_named(iface_perms, proc_iface_perms, uint, S_IRUGO | S_IWUSR);
 
+static struct proc_dir_entry *xt_qtaguid_stats_file;
 static unsigned int proc_stats_perms = S_IRUGO;
 module_param_named(stats_perms, proc_stats_perms, uint, S_IRUGO | S_IWUSR);
 
-/* Everybody can write. But proc_ctrl_write_limited is true by default which
- * limits what can be controlled. See the can_*() functions.
- */
+static struct proc_dir_entry *xt_qtaguid_ctrl_file;
+#ifdef CONFIG_ANDROID_PARANOID_NETWORK
 static unsigned int proc_ctrl_perms = S_IRUGO | S_IWUGO;
+#else
+static unsigned int proc_ctrl_perms = S_IRUGO | S_IWUSR;
+#endif
 module_param_named(ctrl_perms, proc_ctrl_perms, uint, S_IRUGO | S_IWUSR);
 
-/* Limited by default, so the gid of the ctrl and stats proc entries
- * will limit what can be done. See the can_*() functions.
- */
-static bool proc_stats_readall_limited = true;
-static bool proc_ctrl_write_limited = true;
-
-module_param_named(stats_readall_limited, proc_stats_readall_limited, bool,
+#ifdef CONFIG_ANDROID_PARANOID_NETWORK
+#include <linux/android_aid.h>
+static gid_t proc_stats_readall_gid = AID_NET_BW_STATS;
+static gid_t proc_ctrl_write_gid = AID_NET_BW_ACCT;
+#else
+/* 0 means, don't limit anybody */
+static gid_t proc_stats_readall_gid;
+static gid_t proc_ctrl_write_gid;
+#endif
+module_param_named(stats_readall_gid, proc_stats_readall_gid, uint,
 		   S_IRUGO | S_IWUSR);
-module_param_named(ctrl_write_limited, proc_ctrl_write_limited, bool,
+module_param_named(ctrl_write_gid, proc_ctrl_write_gid, uint,
 		   S_IRUGO | S_IWUSR);
 
 /*
@@ -107,77 +108,155 @@ module_param_named(tag_tracking_passive, qtu_proc_handling_passive, bool,
 
 #define QTU_DEV_NAME "xt_qtaguid"
 
-struct qtaguid_net {
-	struct proc_dir_entry *procdir;
-	struct proc_dir_entry *ctrl_file;
-	struct proc_dir_entry *stats_file;
-	struct proc_dir_entry *iface_stat_procdir;
-
-	/* iface_stat_all will go away once userspace gets use to the new
-	 * fields that have a format line.
-	 */
-	struct proc_dir_entry *iface_stat_all_procfile;
-	struct proc_dir_entry *iface_stat_fmt_procfile;
-
-	struct list_head iface_stat_list;
-	spinlock_t iface_stat_list_lock;
-
-	struct rb_root sock_tag_tree;
-	spinlock_t sock_tag_list_lock;
-
-	struct rb_root tag_counter_set_tree;
-	spinlock_t tag_counter_set_list_lock;
-
-	struct rb_root uid_tag_data_tree;
-	spinlock_t uid_tag_data_tree_lock;
-
-	struct rb_root proc_qtu_data_tree;
-	/* No proc_qtu_data_tree_lock; use uid_tag_data_tree_lock */
-
-	struct qtaguid_event_counts qtu_events;
-};
-
-static int qtaguid_net_id;
-static inline struct qtaguid_net *qtaguid_pernet(const struct net *net)
-{
-	return net_generic(net, qtaguid_net_id);
-}
-
-static int qtaguid_untag(struct net *net, struct qtaguid_net *qtaguid_net,
-			 struct socket *sock, bool kernel);
-
 uint qtaguid_debug_mask = DEFAULT_DEBUG_MASK;
 module_param_named(debug_mask, qtaguid_debug_mask, uint, S_IRUGO | S_IWUSR);
 
+/*---------------------------------------------------------------------------*/
+static const char *iface_stat_procdirname = "iface_stat";
+static struct proc_dir_entry *iface_stat_procdir;
+/*
+ * The iface_stat_all* will go away once userspace gets use to the new fields
+ * that have a format line.
+ */
+static const char *iface_stat_all_procfilename = "iface_stat_all";
+static struct proc_dir_entry *iface_stat_all_procfile;
+static const char *iface_stat_fmt_procfilename = "iface_stat_fmt";
+static struct proc_dir_entry *iface_stat_fmt_procfile;
+
+
+/*
+ * Ordering of locks:
+ *  outer locks:
+ *    iface_stat_list_lock
+ *    sock_tag_list_lock
+ *  inner locks:
+ *    uid_tag_data_tree_lock
+ *    tag_counter_set_list_lock
+ * Notice how sock_tag_list_lock is held sometimes when uid_tag_data_tree_lock
+ * is acquired.
+ *
+ * Call tree with all lock holders as of 2012-04-27:
+ *
+ * iface_stat_fmt_proc_read()
+ *   iface_stat_list_lock
+ *     (struct iface_stat)
+ *
+ * qtaguid_ctrl_proc_read()
+ *   sock_tag_list_lock
+ *     (sock_tag_tree)
+ *     (struct proc_qtu_data->sock_tag_list)
+ *   prdebug_full_state()
+ *     sock_tag_list_lock
+ *       (sock_tag_tree)
+ *     uid_tag_data_tree_lock
+ *       (uid_tag_data_tree)
+ *       (proc_qtu_data_tree)
+ *     iface_stat_list_lock
+ *
+ * qtaguid_stats_proc_read()
+ *   iface_stat_list_lock
+ *     struct iface_stat->tag_stat_list_lock
+ *
+ * qtudev_open()
+ *   uid_tag_data_tree_lock
+ *
+ * qtudev_release()
+ *   sock_tag_data_list_lock
+ *     uid_tag_data_tree_lock
+ *   prdebug_full_state()
+ *     sock_tag_list_lock
+ *     uid_tag_data_tree_lock
+ *     iface_stat_list_lock
+ *
+ * iface_netdev_event_handler()
+ *   iface_stat_create()
+ *     iface_stat_list_lock
+ *   iface_stat_update()
+ *     iface_stat_list_lock
+ *
+ * iface_inetaddr_event_handler()
+ *   iface_stat_create()
+ *     iface_stat_list_lock
+ *   iface_stat_update()
+ *     iface_stat_list_lock
+ *
+ * iface_inet6addr_event_handler()
+ *   iface_stat_create_ipv6()
+ *     iface_stat_list_lock
+ *   iface_stat_update()
+ *     iface_stat_list_lock
+ *
+ * qtaguid_mt()
+ *   account_for_uid()
+ *     if_tag_stat_update()
+ *       get_sock_stat()
+ *         sock_tag_list_lock
+ *       struct iface_stat->tag_stat_list_lock
+ *         tag_stat_update()
+ *           get_active_counter_set()
+ *             tag_counter_set_list_lock
+ *         tag_stat_update()
+ *           get_active_counter_set()
+ *             tag_counter_set_list_lock
+ *
+ *
+ * qtaguid_ctrl_parse()
+ *   ctrl_cmd_delete()
+ *     sock_tag_list_lock
+ *     tag_counter_set_list_lock
+ *     iface_stat_list_lock
+ *       struct iface_stat->tag_stat_list_lock
+ *     uid_tag_data_tree_lock
+ *   ctrl_cmd_counter_set()
+ *     tag_counter_set_list_lock
+ *   ctrl_cmd_tag()
+ *     sock_tag_list_lock
+ *       (sock_tag_tree)
+ *       get_tag_ref()
+ *         uid_tag_data_tree_lock
+ *           (uid_tag_data_tree)
+ *       uid_tag_data_tree_lock
+ *         (proc_qtu_data_tree)
+ *   ctrl_cmd_untag()
+ *     sock_tag_list_lock
+ *     uid_tag_data_tree_lock
+ *
+ */
+static LIST_HEAD(iface_stat_list);
+static DEFINE_SPINLOCK(iface_stat_list_lock);
+
+static struct rb_root sock_tag_tree = RB_ROOT;
+static DEFINE_SPINLOCK(sock_tag_list_lock);
+
+static struct rb_root tag_counter_set_tree = RB_ROOT;
+static DEFINE_SPINLOCK(tag_counter_set_list_lock);
+
+static struct rb_root uid_tag_data_tree = RB_ROOT;
+static DEFINE_SPINLOCK(uid_tag_data_tree_lock);
+
+static struct rb_root proc_qtu_data_tree = RB_ROOT;
+/* No proc_qtu_data_tree_lock; use uid_tag_data_tree_lock */
+
+static struct qtaguid_event_counts qtu_events;
 /*----------------------------------------------*/
-
-static bool can_manipulate_uids(const struct net *net)
+static bool can_manipulate_uids(void)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-
 	/* root pwnd */
-	return in_egroup_p(qtaguid_net->ctrl_file->gid) ||
-	       unlikely(!from_kuid(net->user_ns, current_fsuid())) ||
-	       unlikely(!proc_ctrl_write_limited) ||
-	       unlikely(uid_eq(current_fsuid(), qtaguid_net->ctrl_file->uid));
+	return unlikely(!current_fsuid()) || unlikely(!proc_ctrl_write_gid)
+		|| in_egroup_p(proc_ctrl_write_gid);
 }
 
-static bool can_impersonate_uid(const struct net *net, kuid_t uid)
+static bool can_impersonate_uid(uid_t uid)
 {
-	return uid_eq(uid, current_fsuid()) || can_manipulate_uids(net);
+	return uid == current_fsuid() || can_manipulate_uids();
 }
 
-static bool can_read_other_uid_stats(const struct net *net, kuid_t uid)
+static bool can_read_other_uid_stats(uid_t uid)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-
 	/* root pwnd */
-	return in_egroup_p(qtaguid_net->stats_file->gid) ||
-	       unlikely(!from_kuid(net->user_ns, current_fsuid())) ||
-	       uid_eq(uid, current_fsuid()) ||
-	       unlikely(!proc_stats_readall_limited) ||
-	       unlikely(uid_eq(current_fsuid(),
-			       qtaguid_net->ctrl_file->uid));
+	return unlikely(!current_fsuid()) || uid == current_fsuid()
+		|| unlikely(!proc_stats_readall_gid)
+		|| in_egroup_p(proc_stats_readall_gid);
 }
 
 static inline void dc_add_byte_packets(struct data_counters *counters, int set,
@@ -188,6 +267,24 @@ static inline void dc_add_byte_packets(struct data_counters *counters, int set,
 {
 	counters->bpc[set][direction][ifs_proto].bytes += bytes;
 	counters->bpc[set][direction][ifs_proto].packets += packets;
+}
+
+static inline uint64_t dc_sum_bytes(struct data_counters *counters,
+				    int set,
+				    enum ifs_tx_rx direction)
+{
+	return counters->bpc[set][direction][IFS_TCP].bytes
+		+ counters->bpc[set][direction][IFS_UDP].bytes
+		+ counters->bpc[set][direction][IFS_PROTO_OTHER].bytes;
+}
+
+static inline uint64_t dc_sum_packets(struct data_counters *counters,
+				      int set,
+				      enum ifs_tx_rx direction)
+{
+	return counters->bpc[set][direction][IFS_TCP].packets
+		+ counters->bpc[set][direction][IFS_UDP].packets
+		+ counters->bpc[set][direction][IFS_PROTO_OTHER].packets;
 }
 
 static struct tag_node *tag_node_tree_search(struct rb_root *root, tag_t tag)
@@ -253,19 +350,6 @@ static struct tag_stat *tag_stat_tree_search(struct rb_root *root, tag_t tag)
 	return rb_entry(&node->node, struct tag_stat, tn.node);
 }
 
-static void tag_stat_tree_erase(struct rb_root *root)
-{
-	struct rb_node *node;
-
-	for (node = rb_first(root); node; ) {
-		struct tag_stat *entry =
-			rb_entry(node, struct tag_stat, tn.node);
-		node = rb_next(node);
-		rb_erase(&entry->tn.node, root);
-		kfree(entry);
-	}
-}
-
 static void tag_counter_set_tree_insert(struct tag_counter_set *data,
 					struct rb_root *root)
 {
@@ -282,19 +366,6 @@ static struct tag_counter_set *tag_counter_set_tree_search(struct rb_root *root,
 
 }
 
-static void tag_counter_set_tree_erase(struct rb_root *root)
-{
-	struct rb_node *node;
-
-	for (node = rb_first(root); node; ) {
-		struct tag_counter_set *entry =
-			rb_entry(node, struct tag_counter_set, tn.node);
-		node = rb_next(node);
-		rb_erase(&entry->tn.node, root);
-		kfree(entry);
-	}
-}
-
 static void tag_ref_tree_insert(struct tag_ref *data, struct rb_root *root)
 {
 	tag_node_tree_insert(&data->tn, root);
@@ -306,19 +377,6 @@ static struct tag_ref *tag_ref_tree_search(struct rb_root *root, tag_t tag)
 	if (!node)
 		return NULL;
 	return rb_entry(&node->node, struct tag_ref, tn.node);
-}
-
-static void tag_ref_set_tree_erase(struct rb_root *root)
-{
-	struct rb_node *node;
-
-	for (node = rb_first(root); node; ) {
-		struct tag_ref *entry =
-			rb_entry(node, struct tag_ref, tn.node);
-		node = rb_next(node);
-		rb_erase(&entry->tn.node, root);
-		kfree(entry);
-	}
 }
 
 static struct sock_tag *sock_tag_tree_search(struct rb_root *root,
@@ -376,7 +434,7 @@ static void sock_tag_tree_erase(struct rb_root *st_to_free_tree)
 			 st_entry->tag,
 			 get_uid_from_tag(st_entry->tag));
 		rb_erase(&st_entry->sock_node, st_to_free_tree);
-		sock_put(st_entry->sk);
+		sockfd_put(st_entry->socket);
 		kfree(st_entry);
 	}
 }
@@ -467,20 +525,6 @@ static struct uid_tag_data *uid_tag_data_tree_search(struct rb_root *root,
 	return NULL;
 }
 
-static void uid_tag_data_tree_erase(struct rb_root *root)
-{
-	struct rb_node *node;
-
-	for (node = rb_first(root); node; ) {
-		struct uid_tag_data *entry =
-			rb_entry(node, struct uid_tag_data, node);
-		node = rb_next(node);
-		tag_ref_set_tree_erase(&entry->tag_ref_tree);
-		rb_erase(&entry->node, root);
-		kfree(entry);
-	}
-}
-
 /*
  * Allocates a new uid_tag_data struct if needed.
  * Returns a pointer to the found or allocated uid_tag_data.
@@ -489,14 +533,12 @@ static void uid_tag_data_tree_erase(struct rb_root *root)
  *   sets *found to true if not allocated.
  *   sets *found to false if allocated.
  */
-static struct uid_tag_data *get_uid_data(struct qtaguid_net *qtaguid_net,
-					 uid_t uid, bool *found_res)
+struct uid_tag_data *get_uid_data(uid_t uid, bool *found_res)
 {
 	struct uid_tag_data *utd_entry;
 
 	/* Look for top level uid_tag_data for the UID */
-	utd_entry = uid_tag_data_tree_search(&qtaguid_net->uid_tag_data_tree,
-					     uid);
+	utd_entry = uid_tag_data_tree_search(&uid_tag_data_tree, uid);
 	DR_DEBUG("qtaguid: get_uid_data(%u) utd=%p\n", uid, utd_entry);
 
 	if (found_res)
@@ -513,7 +555,7 @@ static struct uid_tag_data *get_uid_data(struct qtaguid_net *qtaguid_net,
 
 	utd_entry->uid = uid;
 	utd_entry->tag_ref_tree = RB_ROOT;
-	uid_tag_data_tree_insert(utd_entry, &qtaguid_net->uid_tag_data_tree);
+	uid_tag_data_tree_insert(utd_entry, &uid_tag_data_tree);
 	DR_DEBUG("qtaguid: get_uid_data(%u) new utd=%p\n", uid, utd_entry);
 	return utd_entry;
 }
@@ -555,8 +597,7 @@ err_res:
 	return ERR_PTR(res);
 }
 
-static struct tag_ref *lookup_tag_ref(struct qtaguid_net *qtaguid_net,
-				      tag_t full_tag,
+static struct tag_ref *lookup_tag_ref(tag_t full_tag,
 				      struct uid_tag_data **utd_res)
 {
 	struct uid_tag_data *utd_entry;
@@ -567,7 +608,7 @@ static struct tag_ref *lookup_tag_ref(struct qtaguid_net *qtaguid_net,
 	DR_DEBUG("qtaguid: lookup_tag_ref(tag=0x%llx (uid=%u))\n",
 		 full_tag, uid);
 
-	utd_entry = get_uid_data(qtaguid_net, uid, &found_utd);
+	utd_entry = get_uid_data(uid, &found_utd);
 	if (IS_ERR_OR_NULL(utd_entry)) {
 		if (utd_res)
 			*utd_res = utd_entry;
@@ -583,8 +624,7 @@ static struct tag_ref *lookup_tag_ref(struct qtaguid_net *qtaguid_net,
 }
 
 /* Never returns NULL. Either PTR_ERR or a valid ptr. */
-static struct tag_ref *get_tag_ref(struct qtaguid_net *qtaguid_net,
-				   tag_t full_tag,
+static struct tag_ref *get_tag_ref(tag_t full_tag,
 				   struct uid_tag_data **utd_res)
 {
 	struct uid_tag_data *utd_entry;
@@ -592,11 +632,13 @@ static struct tag_ref *get_tag_ref(struct qtaguid_net *qtaguid_net,
 
 	DR_DEBUG("qtaguid: get_tag_ref(0x%llx)\n",
 		 full_tag);
-	tr_entry = lookup_tag_ref(qtaguid_net, full_tag, &utd_entry);
+	spin_lock_bh(&uid_tag_data_tree_lock);
+	tr_entry = lookup_tag_ref(full_tag, &utd_entry);
 	BUG_ON(IS_ERR_OR_NULL(utd_entry));
 	if (!tr_entry)
 		tr_entry = new_tag_ref(full_tag, utd_entry);
 
+	spin_unlock_bh(&uid_tag_data_tree_lock);
 	if (utd_res)
 		*utd_res = utd_entry;
 	DR_DEBUG("qtaguid: get_tag_ref(0x%llx) utd=%p tr=%p\n",
@@ -605,11 +647,8 @@ static struct tag_ref *get_tag_ref(struct qtaguid_net *qtaguid_net,
 }
 
 /* Checks and maybe frees the UID Tag Data entry */
-static void put_utd_entry(const struct net *net,
-			  struct uid_tag_data *utd_entry)
+static void put_utd_entry(struct uid_tag_data *utd_entry)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-
 	/* Are we done with the UID tag data entry? */
 	if (RB_EMPTY_ROOT(&utd_entry->tag_ref_tree) &&
 		!utd_entry->num_pqd) {
@@ -617,10 +656,9 @@ static void put_utd_entry(const struct net *net,
 			 "erase utd_entry=%p uid=%u "
 			 "by pid=%u tgid=%u uid=%u\n", __func__,
 			 utd_entry, utd_entry->uid,
-			 current->pid, current->tgid,
-			 from_kuid(net->user_ns, current_fsuid()));
+			 current->pid, current->tgid, current_fsuid());
 		BUG_ON(utd_entry->num_active_tags);
-		rb_erase(&utd_entry->node, &qtaguid_net->uid_tag_data_tree);
+		rb_erase(&utd_entry->node, &uid_tag_data_tree);
 		kfree(utd_entry);
 	} else {
 		DR_DEBUG("qtaguid: %s(): "
@@ -670,29 +708,45 @@ static void put_tag_ref_tree(tag_t full_tag, struct uid_tag_data *utd_entry)
 	}
 }
 
-static ssize_t read_proc_u64(struct file *file, char __user *buf,
-			 size_t size, loff_t *ppos)
+static int read_proc_u64(char *page, char **start, off_t off,
+			int count, int *eof, void *data)
 {
-	uint64_t *valuep = PDE_DATA(file_inode(file));
-	char tmp[24];
-	size_t tmp_size;
+	int len;
+	uint64_t value;
+	char *p = page;
+	uint64_t *iface_entry = data;
 
-	tmp_size = scnprintf(tmp, sizeof(tmp), "%llu\n", *valuep);
-	return simple_read_from_buffer(buf, size, ppos, tmp, tmp_size);
+	if (!data)
+		return 0;
+
+	value = *iface_entry;
+	p += sprintf(p, "%llu\n", value);
+	len = (p - page) - off;
+	*eof = (len <= count) ? 1 : 0;
+	*start = page + off;
+	return len;
 }
 
-static ssize_t read_proc_bool(struct file *file, char __user *buf,
-			  size_t size, loff_t *ppos)
+static int read_proc_bool(char *page, char **start, off_t off,
+			int count, int *eof, void *data)
 {
-	bool *valuep = PDE_DATA(file_inode(file));
-	char tmp[24];
-	size_t tmp_size;
+	int len;
+	bool value;
+	char *p = page;
+	bool *bool_entry = data;
 
-	tmp_size = scnprintf(tmp, sizeof(tmp), "%u\n", *valuep);
-	return simple_read_from_buffer(buf, size, ppos, tmp, tmp_size);
+	if (!data)
+		return 0;
+
+	value = *bool_entry;
+	p += sprintf(p, "%u\n", value);
+	len = (p - page) - off;
+	*eof = (len <= count) ? 1 : 0;
+	*start = page + off;
+	return len;
 }
 
-static int get_active_counter_set(struct qtaguid_net *qtaguid_net, tag_t tag)
+static int get_active_counter_set(tag_t tag)
 {
 	int active_set = 0;
 	struct tag_counter_set *tcs;
@@ -702,12 +756,11 @@ static int get_active_counter_set(struct qtaguid_net *qtaguid_net, tag_t tag)
 		 tag, get_uid_from_tag(tag));
 	/* For now we only handle UID tags for active sets */
 	tag = get_utag_from_tag(tag);
-	spin_lock_bh(&qtaguid_net->tag_counter_set_list_lock);
-	tcs = tag_counter_set_tree_search(&qtaguid_net->tag_counter_set_tree,
-					  tag);
+	spin_lock_bh(&tag_counter_set_list_lock);
+	tcs = tag_counter_set_tree_search(&tag_counter_set_tree, tag);
 	if (tcs)
 		active_set = tcs->active_set;
-	spin_unlock_bh(&qtaguid_net->tag_counter_set_list_lock);
+	spin_unlock_bh(&tag_counter_set_list_lock);
 	return active_set;
 }
 
@@ -715,8 +768,7 @@ static int get_active_counter_set(struct qtaguid_net *qtaguid_net, tag_t tag)
  * Find the entry for tracking the specified interface.
  * Caller must hold iface_stat_list_lock
  */
-static struct iface_stat *get_iface_entry(struct qtaguid_net *qtaguid_net,
-					  const char *ifname)
+static struct iface_stat *get_iface_entry(const char *ifname)
 {
 	struct iface_stat *iface_entry;
 
@@ -727,7 +779,7 @@ static struct iface_stat *get_iface_entry(struct qtaguid_net *qtaguid_net,
 	}
 
 	/* Iterate over interfaces */
-	list_for_each_entry(iface_entry, &qtaguid_net->iface_stat_list, list) {
+	list_for_each_entry(iface_entry, &iface_stat_list, list) {
 		if (!strcmp(ifname, iface_entry->ifname))
 			goto done;
 	}
@@ -736,141 +788,109 @@ done:
 	return iface_entry;
 }
 
-/* This is for fmt2 only */
-static void pp_iface_stat_header(struct seq_file *m)
+static int iface_stat_fmt_proc_read(char *page, char **num_items_returned,
+				    off_t items_to_skip, int char_count,
+				    int *eof, void *data)
 {
-	seq_puts(m,
-		 "ifname "
-		 "total_skb_rx_bytes total_skb_rx_packets "
-		 "total_skb_tx_bytes total_skb_tx_packets "
-		 "rx_tcp_bytes rx_tcp_packets "
-		 "rx_udp_bytes rx_udp_packets "
-		 "rx_other_bytes rx_other_packets "
-		 "tx_tcp_bytes tx_tcp_packets "
-		 "tx_udp_bytes tx_udp_packets "
-		 "tx_other_bytes tx_other_packets\n"
-	);
-}
+	char *outp = page;
+	int item_index = 0;
+	int len;
+	int fmt = (int)data; /* The data is just 1 (old) or 2 (uses fmt) */
+	struct iface_stat *iface_entry;
+	struct rtnl_link_stats64 dev_stats, *stats;
+	struct rtnl_link_stats64 no_dev_stats = {0};
 
-static void pp_iface_stat_line(struct seq_file *m,
-			       struct iface_stat *iface_entry)
-{
-	struct data_counters *cnts;
-	int cnt_set = 0;   /* We only use one set for the device */
-	cnts = &iface_entry->totals_via_skb;
-	seq_printf(m, "%s %llu %llu %llu %llu %llu %llu %llu %llu "
-		   "%llu %llu %llu %llu %llu %llu %llu %llu\n",
-		   iface_entry->ifname,
-		   dc_sum_bytes(cnts, cnt_set, IFS_RX),
-		   dc_sum_packets(cnts, cnt_set, IFS_RX),
-		   dc_sum_bytes(cnts, cnt_set, IFS_TX),
-		   dc_sum_packets(cnts, cnt_set, IFS_TX),
-		   cnts->bpc[cnt_set][IFS_RX][IFS_TCP].bytes,
-		   cnts->bpc[cnt_set][IFS_RX][IFS_TCP].packets,
-		   cnts->bpc[cnt_set][IFS_RX][IFS_UDP].bytes,
-		   cnts->bpc[cnt_set][IFS_RX][IFS_UDP].packets,
-		   cnts->bpc[cnt_set][IFS_RX][IFS_PROTO_OTHER].bytes,
-		   cnts->bpc[cnt_set][IFS_RX][IFS_PROTO_OTHER].packets,
-		   cnts->bpc[cnt_set][IFS_TX][IFS_TCP].bytes,
-		   cnts->bpc[cnt_set][IFS_TX][IFS_TCP].packets,
-		   cnts->bpc[cnt_set][IFS_TX][IFS_UDP].bytes,
-		   cnts->bpc[cnt_set][IFS_TX][IFS_UDP].packets,
-		   cnts->bpc[cnt_set][IFS_TX][IFS_PROTO_OTHER].bytes,
-		   cnts->bpc[cnt_set][IFS_TX][IFS_PROTO_OTHER].packets);
-}
+	if (unlikely(module_passive)) {
+		*eof = 1;
+		return 0;
+	}
 
-struct proc_iface_stat_fmt_info {
-	struct net *net;
-	int fmt;
-};
+	CT_DEBUG("qtaguid:proc iface_stat_fmt "
+		 "pid=%u tgid=%u uid=%u "
+		 "page=%p *num_items_returned=%p off=%ld "
+		 "char_count=%d *eof=%d\n",
+		 current->pid, current->tgid, current_fsuid(),
+		 page, *num_items_returned,
+		 items_to_skip, char_count, *eof);
 
-static void *iface_stat_fmt_proc_start(struct seq_file *m, loff_t *pos)
-{
-	struct proc_iface_stat_fmt_info *p = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(p->net);
-	loff_t n = *pos;
+	if (*eof)
+		return 0;
+
+	if (fmt == 2 && item_index++ >= items_to_skip) {
+		len = snprintf(outp, char_count,
+			       "ifname "
+			       "total_skb_rx_bytes total_skb_rx_packets "
+			       "total_skb_tx_bytes total_skb_tx_packets\n"
+			);
+		if (len >= char_count) {
+			*outp = '\0';
+			return outp - page;
+		}
+		outp += len;
+		char_count -= len;
+		(*num_items_returned)++;
+	}
 
 	/*
 	 * This lock will prevent iface_stat_update() from changing active,
 	 * and in turn prevent an interface from unregistering itself.
 	 */
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
+	spin_lock_bh(&iface_stat_list_lock);
+	list_for_each_entry(iface_entry, &iface_stat_list, list) {
+		if (item_index++ < items_to_skip)
+			continue;
 
-	if (unlikely(module_passive))
-		return NULL;
-
-	if (!n && p->fmt == 2)
-		pp_iface_stat_header(m);
-
-	return seq_list_start(&qtaguid_net->iface_stat_list, n);
-}
-
-static void *iface_stat_fmt_proc_next(struct seq_file *m, void *p, loff_t *pos)
-{
-	struct proc_iface_stat_fmt_info *fmt_info = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(fmt_info->net);
-
-	return seq_list_next(p, &qtaguid_net->iface_stat_list, pos);
-}
-
-static void iface_stat_fmt_proc_stop(struct seq_file *m, void *p)
-{
-	struct proc_iface_stat_fmt_info *fmt_info = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(fmt_info->net);
-
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
-}
-
-static int iface_stat_fmt_proc_show(struct seq_file *m, void *v)
-{
-	struct proc_iface_stat_fmt_info *p = m->private;
-	struct iface_stat *iface_entry;
-	struct rtnl_link_stats64 dev_stats, *stats;
-	struct rtnl_link_stats64 no_dev_stats = {0};
-
-
-	CT_DEBUG("qtaguid:proc iface_stat_fmt pid=%u tgid=%u uid=%u\n",
-		 current->pid, current->tgid,
-		 from_kuid(p->net->user_ns, current_fsuid()));
-
-	iface_entry = list_entry(v, struct iface_stat, list);
-
-	if (iface_entry->active) {
-		stats = dev_get_stats(iface_entry->net_dev,
-				      &dev_stats);
-	} else {
-		stats = &no_dev_stats;
+		if (iface_entry->active) {
+			stats = dev_get_stats(iface_entry->net_dev,
+					      &dev_stats);
+		} else {
+			stats = &no_dev_stats;
+		}
+		/*
+		 * If the meaning of the data changes, then update the fmtX
+		 * string.
+		 */
+		if (fmt == 1) {
+			len = snprintf(
+				outp, char_count,
+				"%s %d "
+				"%llu %llu %llu %llu "
+				"%llu %llu %llu %llu\n",
+				iface_entry->ifname,
+				iface_entry->active,
+				iface_entry->totals_via_dev[IFS_RX].bytes,
+				iface_entry->totals_via_dev[IFS_RX].packets,
+				iface_entry->totals_via_dev[IFS_TX].bytes,
+				iface_entry->totals_via_dev[IFS_TX].packets,
+				stats->rx_bytes, stats->rx_packets,
+				stats->tx_bytes, stats->tx_packets
+				);
+		} else {
+			len = snprintf(
+				outp, char_count,
+				"%s "
+				"%llu %llu %llu %llu\n",
+				iface_entry->ifname,
+				iface_entry->totals_via_skb[IFS_RX].bytes,
+				iface_entry->totals_via_skb[IFS_RX].packets,
+				iface_entry->totals_via_skb[IFS_TX].bytes,
+				iface_entry->totals_via_skb[IFS_TX].packets
+				);
+		}
+		if (len >= char_count) {
+			spin_unlock_bh(&iface_stat_list_lock);
+			*outp = '\0';
+			return outp - page;
+		}
+		outp += len;
+		char_count -= len;
+		(*num_items_returned)++;
 	}
-	/*
-	 * If the meaning of the data changes, then update the fmtX
-	 * string.
-	 */
-	if (p->fmt == 1) {
-		seq_printf(m, "%s %d %llu %llu %llu %llu %llu %llu %llu %llu\n",
-			   iface_entry->ifname,
-			   iface_entry->active,
-			   iface_entry->totals_via_dev[IFS_RX].bytes,
-			   iface_entry->totals_via_dev[IFS_RX].packets,
-			   iface_entry->totals_via_dev[IFS_TX].bytes,
-			   iface_entry->totals_via_dev[IFS_TX].packets,
-			   stats->rx_bytes, stats->rx_packets,
-			   stats->tx_bytes, stats->tx_packets
-			   );
-	} else {
-		pp_iface_stat_line(m, iface_entry);
-	}
-	return 0;
+	spin_unlock_bh(&iface_stat_list_lock);
+
+	*eof = 1;
+	return outp - page;
 }
-
-static const struct file_operations read_u64_fops = {
-	.read		= read_proc_u64,
-	.llseek		= default_llseek,
-};
-
-static const struct file_operations read_bool_fops = {
-	.read		= read_proc_bool,
-	.llseek		= default_llseek,
-};
 
 static void iface_create_proc_worker(struct work_struct *work)
 {
@@ -878,11 +898,9 @@ static void iface_create_proc_worker(struct work_struct *work)
 	struct iface_stat_work *isw = container_of(work, struct iface_stat_work,
 						   iface_work);
 	struct iface_stat *new_iface  = isw->iface_entry;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(isw->net);
 
 	/* iface_entries are not deleted, so safe to manipulate. */
-	proc_entry = proc_mkdir(new_iface->ifname,
-				qtaguid_net->iface_stat_procdir);
+	proc_entry = proc_mkdir(new_iface->ifname, iface_stat_procdir);
 	if (IS_ERR_OR_NULL(proc_entry)) {
 		pr_err("qtaguid: iface_stat: create_proc(): alloc failed.\n");
 		kfree(isw);
@@ -891,41 +909,24 @@ static void iface_create_proc_worker(struct work_struct *work)
 
 	new_iface->proc_ptr = proc_entry;
 
-	proc_create_data("tx_bytes", proc_iface_perms, proc_entry,
-			 &read_u64_fops,
-			 &new_iface->totals_via_dev[IFS_TX].bytes);
-	proc_create_data("rx_bytes", proc_iface_perms, proc_entry,
-			 &read_u64_fops,
-			 &new_iface->totals_via_dev[IFS_RX].bytes);
-	proc_create_data("tx_packets", proc_iface_perms, proc_entry,
-			 &read_u64_fops,
-			 &new_iface->totals_via_dev[IFS_TX].packets);
-	proc_create_data("rx_packets", proc_iface_perms, proc_entry,
-			 &read_u64_fops,
-			 &new_iface->totals_via_dev[IFS_RX].packets);
-	proc_create_data("active", proc_iface_perms, proc_entry,
-			 &read_bool_fops, &new_iface->active);
+	create_proc_read_entry("tx_bytes", proc_iface_perms, proc_entry,
+			       read_proc_u64,
+			       &new_iface->totals_via_dev[IFS_TX].bytes);
+	create_proc_read_entry("rx_bytes", proc_iface_perms, proc_entry,
+			       read_proc_u64,
+			       &new_iface->totals_via_dev[IFS_RX].bytes);
+	create_proc_read_entry("tx_packets", proc_iface_perms, proc_entry,
+			       read_proc_u64,
+			       &new_iface->totals_via_dev[IFS_TX].packets);
+	create_proc_read_entry("rx_packets", proc_iface_perms, proc_entry,
+			       read_proc_u64,
+			       &new_iface->totals_via_dev[IFS_RX].packets);
+	create_proc_read_entry("active", proc_iface_perms, proc_entry,
+			read_proc_bool, &new_iface->active);
 
 	IF_DEBUG("qtaguid: iface_stat: create_proc(): done "
 		 "entry=%p dev=%s\n", new_iface, new_iface->ifname);
-	put_net(isw->net);
 	kfree(isw);
-}
-
-static void iface_delete_proc(struct qtaguid_net *qtaguid_net,
-			      struct iface_stat *iface_entry)
-{
-	struct proc_dir_entry *proc_entry = iface_entry->proc_ptr;
-
-	if (!proc_entry)
-		return;
-
-	remove_proc_entry("active", proc_entry);
-	remove_proc_entry("rx_packets", proc_entry);
-	remove_proc_entry("tx_packets", proc_entry);
-	remove_proc_entry("rx_bytes", proc_entry);
-	remove_proc_entry("tx_bytes", proc_entry);
-	remove_proc_entry(iface_entry->ifname, qtaguid_net->iface_stat_procdir);
 }
 
 /*
@@ -942,14 +943,14 @@ static void _iface_stat_set_active(struct iface_stat *entry,
 		IF_DEBUG("qtaguid: %s(%s): "
 			 "enable tracking. rfcnt=%d\n", __func__,
 			 entry->ifname,
-			 __this_cpu_read(*net_dev->pcpu_refcnt));
+			 percpu_read(*net_dev->pcpu_refcnt));
 	} else {
 		entry->active = false;
 		entry->net_dev = NULL;
 		IF_DEBUG("qtaguid: %s(%s): "
 			 "disable tracking. rfcnt=%d\n", __func__,
 			 entry->ifname,
-			 __this_cpu_read(*net_dev->pcpu_refcnt));
+			 percpu_read(*net_dev->pcpu_refcnt));
 
 	}
 }
@@ -957,7 +958,6 @@ static void _iface_stat_set_active(struct iface_stat *entry,
 /* Caller must hold iface_stat_list_lock */
 static struct iface_stat *iface_alloc(struct net_device *net_dev)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(dev_net(net_dev));
 	struct iface_stat *new_iface;
 	struct iface_stat_work *isw;
 
@@ -992,10 +992,9 @@ static struct iface_stat *iface_alloc(struct net_device *net_dev)
 		return NULL;
 	}
 	isw->iface_entry = new_iface;
-	isw->net = get_net(dev_net(net_dev));
 	INIT_WORK(&isw->iface_work, iface_create_proc_worker);
 	schedule_work(&isw->iface_work);
-	list_add(&new_iface->list, &qtaguid_net->iface_stat_list);
+	list_add(&new_iface->list, &iface_stat_list);
 	return new_iface;
 }
 
@@ -1049,7 +1048,6 @@ static void iface_check_stats_reset_and_adjust(struct net_device *net_dev,
 static void iface_stat_create(struct net_device *net_dev,
 			      struct in_ifaddr *ifa)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(dev_net(net_dev));
 	struct in_device *in_dev = NULL;
 	const char *ifname;
 	struct iface_stat *entry;
@@ -1078,8 +1076,8 @@ static void iface_stat_create(struct net_device *net_dev,
 			IF_DEBUG("qtaguid: iface_stat: create(%s): "
 				 "ifa=%p ifa_label=%s\n",
 				 ifname, ifa,
-				 ifa->ifa_label);
-			if (!strcmp(ifname, ifa->ifa_label))
+				 ifa->ifa_label ? ifa->ifa_label : "(null)");
+			if (ifa->ifa_label && !strcmp(ifname, ifa->ifa_label))
 				break;
 		}
 	}
@@ -1091,16 +1089,21 @@ static void iface_stat_create(struct net_device *net_dev,
 	}
 	ipaddr = ifa->ifa_local;
 
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-	entry = get_iface_entry(qtaguid_net, ifname);
+	spin_lock_bh(&iface_stat_list_lock);
+	entry = get_iface_entry(ifname);
 	if (entry != NULL) {
+		bool activate = !ipv4_is_loopback(ipaddr);
 		IF_DEBUG("qtaguid: iface_stat: create(%s): entry=%p\n",
 			 ifname, entry);
 		iface_check_stats_reset_and_adjust(net_dev, entry);
-		_iface_stat_set_active(entry, net_dev, true);
+		_iface_stat_set_active(entry, net_dev, activate);
 		IF_DEBUG("qtaguid: %s(%s): "
 			 "tracking now %d on ip=%pI4\n", __func__,
-			 entry->ifname, true, &ipaddr);
+			 entry->ifname, activate, &ipaddr);
+		goto done_unlock_put;
+	} else if (ipv4_is_loopback(ipaddr)) {
+		IF_DEBUG("qtaguid: iface_stat: create(%s): "
+			 "ignore loopback dev. ip=%pI4\n", ifname, &ipaddr);
 		goto done_unlock_put;
 	}
 
@@ -1108,7 +1111,7 @@ static void iface_stat_create(struct net_device *net_dev,
 	IF_DEBUG("qtaguid: iface_stat: create(%s): done "
 		 "entry=%p ip=%pI4\n", ifname, new_iface, &ipaddr);
 done_unlock_put:
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+	spin_unlock_bh(&iface_stat_list_lock);
 done_put:
 	if (in_dev)
 		in_dev_put(in_dev);
@@ -1117,8 +1120,6 @@ done_put:
 static void iface_stat_create_ipv6(struct net_device *net_dev,
 				   struct inet6_ifaddr *ifa)
 {
-	struct qtaguid_net *qtaguid_net =
-		qtaguid_pernet(dev_net(net_dev));
 	struct in_device *in_dev;
 	const char *ifname;
 	struct iface_stat *entry;
@@ -1150,16 +1151,22 @@ static void iface_stat_create_ipv6(struct net_device *net_dev,
 	}
 	addr_type = ipv6_addr_type(&ifa->addr);
 
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-	entry = get_iface_entry(qtaguid_net, ifname);
+	spin_lock_bh(&iface_stat_list_lock);
+	entry = get_iface_entry(ifname);
 	if (entry != NULL) {
+		bool activate = !(addr_type & IPV6_ADDR_LOOPBACK);
 		IF_DEBUG("qtaguid: %s(%s): entry=%p\n", __func__,
 			 ifname, entry);
 		iface_check_stats_reset_and_adjust(net_dev, entry);
-		_iface_stat_set_active(entry, net_dev, true);
+		_iface_stat_set_active(entry, net_dev, activate);
 		IF_DEBUG("qtaguid: %s(%s): "
 			 "tracking now %d on ip=%pI6c\n", __func__,
-			 entry->ifname, true, &ifa->addr);
+			 entry->ifname, activate, &ifa->addr);
+		goto done_unlock_put;
+	} else if (addr_type & IPV6_ADDR_LOOPBACK) {
+		IF_DEBUG("qtaguid: %s(%s): "
+			 "ignore loopback dev. ip=%pI6c\n", __func__,
+			 ifname, &ifa->addr);
 		goto done_unlock_put;
 	}
 
@@ -1168,39 +1175,37 @@ static void iface_stat_create_ipv6(struct net_device *net_dev,
 		 "entry=%p ip=%pI6c\n", ifname, new_iface, &ifa->addr);
 
 done_unlock_put:
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+	spin_unlock_bh(&iface_stat_list_lock);
 done_put:
 	in_dev_put(in_dev);
 }
 
-static struct sock_tag *get_sock_stat_nl(struct qtaguid_net *qtaguid_net,
-					 const struct sock *sk)
+static struct sock_tag *get_sock_stat_nl(const struct sock *sk)
 {
 	MT_DEBUG("qtaguid: get_sock_stat_nl(sk=%p)\n", sk);
-	return sock_tag_tree_search(&qtaguid_net->sock_tag_tree, sk);
+	return sock_tag_tree_search(&sock_tag_tree, sk);
 }
 
-static struct sock_tag *get_sock_stat(struct qtaguid_net *qtaguid_net,
-				      const struct sock *sk)
+static struct sock_tag *get_sock_stat(const struct sock *sk)
 {
 	struct sock_tag *sock_tag_entry;
 	MT_DEBUG("qtaguid: get_sock_stat(sk=%p)\n", sk);
 	if (!sk)
 		return NULL;
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	sock_tag_entry = get_sock_stat_nl(qtaguid_net, sk);
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+	spin_lock_bh(&sock_tag_list_lock);
+	sock_tag_entry = get_sock_stat_nl(sk);
+	spin_unlock_bh(&sock_tag_list_lock);
 	return sock_tag_entry;
 }
 
 static int ipx_proto(const struct sk_buff *skb,
 		     struct xt_action_param *par)
 {
-	int thoff = 0, tproto;
+	int thoff, tproto;
 
 	switch (par->family) {
 	case NFPROTO_IPV6:
-		tproto = ipv6_find_hdr(skb, &thoff, -1, NULL, NULL);
+		tproto = ipv6_find_hdr(skb, &thoff, -1, NULL);
 		if (tproto < 0)
 			MT_DEBUG("%s(): transport header not found in ipv6"
 				 " skb=%p\n", __func__, skb);
@@ -1240,18 +1245,16 @@ data_counters_update(struct data_counters *dc, int set,
  */
 static void iface_stat_update(struct net_device *net_dev, bool stash_only)
 {
-	struct qtaguid_net *qtaguid_net =
-		qtaguid_pernet(dev_net(net_dev));
 	struct rtnl_link_stats64 dev_stats, *stats;
 	struct iface_stat *entry;
 
 	stats = dev_get_stats(net_dev, &dev_stats);
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-	entry = get_iface_entry(qtaguid_net, net_dev->name);
+	spin_lock_bh(&iface_stat_list_lock);
+	entry = get_iface_entry(net_dev->name);
 	if (entry == NULL) {
 		IF_DEBUG("qtaguid: iface_stat: update(%s): not tracked\n",
 			 net_dev->name);
-		spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+		spin_unlock_bh(&iface_stat_list_lock);
 		return;
 	}
 
@@ -1260,7 +1263,7 @@ static void iface_stat_update(struct net_device *net_dev, bool stash_only)
 	if (!entry->active) {
 		IF_DEBUG("qtaguid: %s(%s): already disabled\n", __func__,
 			 net_dev->name);
-		spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+		spin_unlock_bh(&iface_stat_list_lock);
 		return;
 	}
 
@@ -1273,7 +1276,7 @@ static void iface_stat_update(struct net_device *net_dev, bool stash_only)
 		IF_DEBUG("qtaguid: %s(%s): "
 			 "dev stats stashed rx/tx=%llu/%llu\n", __func__,
 			 net_dev->name, stats->rx_bytes, stats->tx_bytes);
-		spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+		spin_unlock_bh(&iface_stat_list_lock);
 		return;
 	}
 	entry->totals_via_dev[IFS_TX].bytes += stats->tx_bytes;
@@ -1286,7 +1289,7 @@ static void iface_stat_update(struct net_device *net_dev, bool stash_only)
 	IF_DEBUG("qtaguid: %s(%s): "
 		 "disable tracking. rx/tx=%llu/%llu\n", __func__,
 		 net_dev->name, stats->rx_bytes, stats->tx_bytes);
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+	spin_unlock_bh(&iface_stat_list_lock);
 }
 
 /*
@@ -1295,16 +1298,13 @@ static void iface_stat_update(struct net_device *net_dev, bool stash_only)
  * does not exist (when a device was never configured with an IP address).
  * Called on each sk.
  */
-static void iface_stat_update_from_skb(const struct net *net,
-				       const struct sk_buff *skb,
+static void iface_stat_update_from_skb(const struct sk_buff *skb,
 				       struct xt_action_param *par)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	struct iface_stat *entry;
 	const struct net_device *el_dev;
 	enum ifs_tx_rx direction = par->in ? IFS_RX : IFS_TX;
 	int bytes = skb->len;
-	int proto;
 
 	if (!skb->dev) {
 		MT_DEBUG("qtaguid[%d]: no skb->dev\n", par->hooknum);
@@ -1322,39 +1322,42 @@ static void iface_stat_update_from_skb(const struct net *net,
 	}
 
 	if (unlikely(!el_dev)) {
-		pr_err_ratelimited("qtaguid[%d]: %s(): no par->in/out?!!\n",
-				   par->hooknum, __func__);
+		pr_err("qtaguid[%d]: %s(): no par->in/out?!!\n",
+		       par->hooknum, __func__);
+		BUG();
+	} else if (unlikely(!el_dev->name)) {
+		pr_err("qtaguid[%d]: %s(): no dev->name?!!\n",
+		       par->hooknum, __func__);
 		BUG();
 	} else {
-		proto = ipx_proto(skb, par);
+		int proto = ipx_proto(skb, par);
 		MT_DEBUG("qtaguid[%d]: dev name=%s type=%d fam=%d proto=%d\n",
 			 par->hooknum, el_dev->name, el_dev->type,
 			 par->family, proto);
 	}
 
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-	entry = get_iface_entry(qtaguid_net, el_dev->name);
+	spin_lock_bh(&iface_stat_list_lock);
+	entry = get_iface_entry(el_dev->name);
 	if (entry == NULL) {
 		IF_DEBUG("qtaguid: iface_stat: %s(%s): not tracked\n",
 			 __func__, el_dev->name);
-		spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+		spin_unlock_bh(&iface_stat_list_lock);
 		return;
 	}
 
 	IF_DEBUG("qtaguid: %s(%s): entry=%p\n", __func__,
 		 el_dev->name, entry);
 
-	data_counters_update(&entry->totals_via_skb, 0, direction, proto,
-			     bytes);
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+	entry->totals_via_skb[direction].bytes += bytes;
+	entry->totals_via_skb[direction].packets++;
+	spin_unlock_bh(&iface_stat_list_lock);
 }
 
-static void tag_stat_update(struct qtaguid_net *qtaguid_net,
-			    struct tag_stat *tag_entry,
-			    enum ifs_tx_rx direction, int proto, int bytes)
+static void tag_stat_update(struct tag_stat *tag_entry,
+			enum ifs_tx_rx direction, int proto, int bytes)
 {
 	int active_set;
-	active_set = get_active_counter_set(qtaguid_net, tag_entry->tn.tag);
+	active_set = get_active_counter_set(tag_entry->tn.tag);
 	MT_DEBUG("qtaguid: tag_stat_update(tag=0x%llx (uid=%u) set=%d "
 		 "dir=%d proto=%d bytes=%d)\n",
 		 tag_entry->tn.tag, get_uid_from_tag(tag_entry->tn.tag),
@@ -1389,11 +1392,10 @@ done:
 	return new_tag_stat_entry;
 }
 
-static void if_tag_stat_update(const struct net_device *net_dev, uid_t uid,
+static void if_tag_stat_update(const char *ifname, uid_t uid,
 			       const struct sock *sk, enum ifs_tx_rx direction,
 			       int proto, int bytes)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(dev_net(net_dev));
 	struct tag_stat *tag_stat_entry;
 	tag_t tag, acct_tag;
 	tag_t uid_tag;
@@ -1403,25 +1405,25 @@ static void if_tag_stat_update(const struct net_device *net_dev, uid_t uid,
 	struct tag_stat *new_tag_stat = NULL;
 	MT_DEBUG("qtaguid: if_tag_stat_update(ifname=%s "
 		"uid=%u sk=%p dir=%d proto=%d bytes=%d)\n",
-		 net_dev->name, uid, sk, direction, proto, bytes);
+		 ifname, uid, sk, direction, proto, bytes);
 
 
-	iface_entry = get_iface_entry(qtaguid_net, net_dev->name);
+	iface_entry = get_iface_entry(ifname);
 	if (!iface_entry) {
-		pr_err_ratelimited("qtaguid: iface_stat: stat_update() %s not found\n",
-				   net_dev->name);
+		pr_err("qtaguid: iface_stat: stat_update() %s not found\n",
+		       ifname);
 		return;
 	}
 	/* It is ok to process data when an iface_entry is inactive */
 
 	MT_DEBUG("qtaguid: iface_stat: stat_update() dev=%s entry=%p\n",
-		 net_dev->name, iface_entry);
+		 ifname, iface_entry);
 
 	/*
 	 * Look for a tagged sock.
 	 * It will have an acct_uid.
 	 */
-	sock_tag_entry = get_sock_stat(qtaguid_net, sk);
+	sock_tag_entry = get_sock_stat(sk);
 	if (sock_tag_entry) {
 		tag = sock_tag_entry->tag;
 		acct_tag = get_atag_from_tag(tag);
@@ -1444,8 +1446,7 @@ static void if_tag_stat_update(const struct net_device *net_dev, uid_t uid,
 		 * Updating the {acct_tag, uid_tag} entry handles both stats:
 		 * {0, uid_tag} will also get updated.
 		 */
-		tag_stat_update(qtaguid_net, tag_stat_entry, direction, proto,
-				bytes);
+		tag_stat_update(tag_stat_entry, direction, proto, bytes);
 		spin_unlock_bh(&iface_entry->tag_stat_list_lock);
 		return;
 	}
@@ -1460,8 +1461,6 @@ static void if_tag_stat_update(const struct net_device *net_dev, uid_t uid,
 		 *  - No {0, uid_tag} stats and no {acc_tag, uid_tag} stats.
 		 */
 		new_tag_stat = create_if_tag_stat(iface_entry, uid_tag);
-		if (!new_tag_stat)
-			goto unlock;
 		uid_tag_counters = &new_tag_stat->counters;
 	} else {
 		uid_tag_counters = &tag_stat_entry->counters;
@@ -1470,8 +1469,6 @@ static void if_tag_stat_update(const struct net_device *net_dev, uid_t uid,
 	if (acct_tag) {
 		/* Create the child {acct_tag, uid_tag} and hook up parent. */
 		new_tag_stat = create_if_tag_stat(iface_entry, tag);
-		if (!new_tag_stat)
-			goto unlock;
 		new_tag_stat->parent_counters = uid_tag_counters;
 	} else {
 		/*
@@ -1484,15 +1481,13 @@ static void if_tag_stat_update(const struct net_device *net_dev, uid_t uid,
 		 */
 		BUG_ON(!new_tag_stat);
 	}
-	tag_stat_update(qtaguid_net, new_tag_stat, direction, proto, bytes);
-unlock:
+	tag_stat_update(new_tag_stat, direction, proto, bytes);
 	spin_unlock_bh(&iface_entry->tag_stat_list_lock);
 }
 
 static int iface_netdev_event_handler(struct notifier_block *nb,
 				      unsigned long event, void *ptr) {
-	struct net_device *dev = netdev_notifier_info_to_dev(ptr);
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(dev_net(dev));
+	struct net_device *dev = ptr;
 
 	if (unlikely(module_passive))
 		return NOTIFY_DONE;
@@ -1504,12 +1499,12 @@ static int iface_netdev_event_handler(struct notifier_block *nb,
 	switch (event) {
 	case NETDEV_UP:
 		iface_stat_create(dev, NULL);
-		atomic64_inc(&qtaguid_net->qtu_events.iface_events);
+		atomic64_inc(&qtu_events.iface_events);
 		break;
 	case NETDEV_DOWN:
 	case NETDEV_UNREGISTER:
 		iface_stat_update(dev, event == NETDEV_DOWN);
-		atomic64_inc(&qtaguid_net->qtu_events.iface_events);
+		atomic64_inc(&qtu_events.iface_events);
 		break;
 	}
 	return NOTIFY_DONE;
@@ -1520,7 +1515,6 @@ static int iface_inet6addr_event_handler(struct notifier_block *nb,
 {
 	struct inet6_ifaddr *ifa = ptr;
 	struct net_device *dev;
-	struct qtaguid_net *qtaguid_net;
 
 	if (unlikely(module_passive))
 		return NOTIFY_DONE;
@@ -1534,16 +1528,14 @@ static int iface_inet6addr_event_handler(struct notifier_block *nb,
 		BUG_ON(!ifa || !ifa->idev);
 		dev = (struct net_device *)ifa->idev->dev;
 		iface_stat_create_ipv6(dev, ifa);
-		qtaguid_net = qtaguid_pernet(dev_net(dev));
-		atomic64_inc(&qtaguid_net->qtu_events.iface_events);
+		atomic64_inc(&qtu_events.iface_events);
 		break;
 	case NETDEV_DOWN:
 	case NETDEV_UNREGISTER:
 		BUG_ON(!ifa || !ifa->idev);
 		dev = (struct net_device *)ifa->idev->dev;
 		iface_stat_update(dev, event == NETDEV_DOWN);
-		qtaguid_net = qtaguid_pernet(dev_net(dev));
-		atomic64_inc(&qtaguid_net->qtu_events.iface_events);
+		atomic64_inc(&qtu_events.iface_events);
 		break;
 	}
 	return NOTIFY_DONE;
@@ -1554,7 +1546,6 @@ static int iface_inetaddr_event_handler(struct notifier_block *nb,
 {
 	struct in_ifaddr *ifa = ptr;
 	struct net_device *dev;
-	struct qtaguid_net *qtaguid_net;
 
 	if (unlikely(module_passive))
 		return NOTIFY_DONE;
@@ -1568,16 +1559,14 @@ static int iface_inetaddr_event_handler(struct notifier_block *nb,
 		BUG_ON(!ifa || !ifa->ifa_dev);
 		dev = ifa->ifa_dev->dev;
 		iface_stat_create(dev, ifa);
-		qtaguid_net = qtaguid_pernet(dev_net(dev));
-		atomic64_inc(&qtaguid_net->qtu_events.iface_events);
+		atomic64_inc(&qtu_events.iface_events);
 		break;
 	case NETDEV_DOWN:
 	case NETDEV_UNREGISTER:
 		BUG_ON(!ifa || !ifa->ifa_dev);
 		dev = ifa->ifa_dev->dev;
 		iface_stat_update(dev, event == NETDEV_DOWN);
-		qtaguid_net = qtaguid_pernet(dev_net(dev));
-		atomic64_inc(&qtaguid_net->qtu_events.iface_events);
+		atomic64_inc(&qtu_events.iface_events);
 		break;
 	}
 	return NOTIFY_DONE;
@@ -1595,52 +1584,76 @@ static struct notifier_block iface_inet6addr_notifier_blk = {
 	.notifier_call = iface_inet6addr_event_handler,
 };
 
-static const struct seq_operations iface_stat_fmt_proc_seq_ops = {
-	.start	= iface_stat_fmt_proc_start,
-	.next	= iface_stat_fmt_proc_next,
-	.stop	= iface_stat_fmt_proc_stop,
-	.show	= iface_stat_fmt_proc_show,
-};
-
-static int proc_iface_stat_all_open(struct inode *inode, struct file *file)
+static int __init iface_stat_init(struct proc_dir_entry *parent_procdir)
 {
-	struct proc_iface_stat_fmt_info *s;
+	int err;
 
-	s = __seq_open_private(file, &iface_stat_fmt_proc_seq_ops, sizeof(*s));
-	if (!s)
-		return -ENOMEM;
+	iface_stat_procdir = proc_mkdir(iface_stat_procdirname, parent_procdir);
+	if (!iface_stat_procdir) {
+		pr_err("qtaguid: iface_stat: init failed to create proc entry\n");
+		err = -1;
+		goto err;
+	}
 
-	s->fmt = 1;
-	s->net = PDE_DATA(inode);
+	iface_stat_all_procfile = create_proc_entry(iface_stat_all_procfilename,
+						    proc_iface_perms,
+						    parent_procdir);
+	if (!iface_stat_all_procfile) {
+		pr_err("qtaguid: iface_stat: init "
+		       " failed to create stat_old proc entry\n");
+		err = -1;
+		goto err_zap_entry;
+	}
+	iface_stat_all_procfile->read_proc = iface_stat_fmt_proc_read;
+	iface_stat_all_procfile->data = (void *)1; /* fmt1 */
+
+	iface_stat_fmt_procfile = create_proc_entry(iface_stat_fmt_procfilename,
+						    proc_iface_perms,
+						    parent_procdir);
+	if (!iface_stat_fmt_procfile) {
+		pr_err("qtaguid: iface_stat: init "
+		       " failed to create stat_all proc entry\n");
+		err = -1;
+		goto err_zap_all_stats_entry;
+	}
+	iface_stat_fmt_procfile->read_proc = iface_stat_fmt_proc_read;
+	iface_stat_fmt_procfile->data = (void *)2; /* fmt2 */
+
+
+	err = register_netdevice_notifier(&iface_netdev_notifier_blk);
+	if (err) {
+		pr_err("qtaguid: iface_stat: init "
+		       "failed to register dev event handler\n");
+		goto err_zap_all_stats_entries;
+	}
+	err = register_inetaddr_notifier(&iface_inetaddr_notifier_blk);
+	if (err) {
+		pr_err("qtaguid: iface_stat: init "
+		       "failed to register ipv4 dev event handler\n");
+		goto err_unreg_nd;
+	}
+
+	err = register_inet6addr_notifier(&iface_inet6addr_notifier_blk);
+	if (err) {
+		pr_err("qtaguid: iface_stat: init "
+		       "failed to register ipv6 dev event handler\n");
+		goto err_unreg_ip4_addr;
+	}
 	return 0;
+
+err_unreg_ip4_addr:
+	unregister_inetaddr_notifier(&iface_inetaddr_notifier_blk);
+err_unreg_nd:
+	unregister_netdevice_notifier(&iface_netdev_notifier_blk);
+err_zap_all_stats_entries:
+	remove_proc_entry(iface_stat_fmt_procfilename, parent_procdir);
+err_zap_all_stats_entry:
+	remove_proc_entry(iface_stat_all_procfilename, parent_procdir);
+err_zap_entry:
+	remove_proc_entry(iface_stat_procdirname, parent_procdir);
+err:
+	return err;
 }
-
-static int proc_iface_stat_fmt_open(struct inode *inode, struct file *file)
-{
-	struct proc_iface_stat_fmt_info *s;
-
-	s = __seq_open_private(file, &iface_stat_fmt_proc_seq_ops, sizeof(*s));
-	if (!s)
-		return -ENOMEM;
-
-	s->fmt = 2;
-	s->net = PDE_DATA(inode);
-	return 0;
-}
-
-static const struct file_operations proc_iface_stat_all_fops = {
-	.open		= proc_iface_stat_all_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= seq_release_private,
-};
-
-static const struct file_operations proc_iface_stat_fmt_fops = {
-	.open		= proc_iface_stat_fmt_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= seq_release_private,
-};
 
 static struct sock *qtaguid_find_sk(const struct sk_buff *skb,
 				    struct xt_action_param *par)
@@ -1669,15 +1682,16 @@ static struct sock *qtaguid_find_sk(const struct sk_buff *skb,
 		return NULL;
 	}
 
+	/*
+	 * Seems to be issues on the file ptr for TCP_TIME_WAIT SKs.
+	 * http://kerneltrap.org/mailarchive/linux-netdev/2010/10/21/6287959
+	 * Not fixed in 3.0-r3 :(
+	 */
 	if (sk) {
 		MT_DEBUG("qtaguid: %p->sk_proto=%u "
 			 "->sk_state=%d\n", sk, sk->sk_protocol, sk->sk_state);
-		/*
-		 * When in TCP_TIME_WAIT the sk is not a "struct sock" but
-		 * "struct inet_timewait_sock" which is missing fields.
-		 */
 		if (sk->sk_state  == TCP_TIME_WAIT) {
-			sock_gen_put(sk);
+			xt_socket_put_sk(sk);
 			sk = NULL;
 		}
 	}
@@ -1707,70 +1721,29 @@ static void account_for_uid(const struct sk_buff *skb,
 
 	if (unlikely(!el_dev)) {
 		pr_info("qtaguid[%d]: no par->in/out?!!\n", par->hooknum);
+	} else if (unlikely(!el_dev->name)) {
+		pr_info("qtaguid[%d]: no dev->name?!!\n", par->hooknum);
 	} else {
 		int proto = ipx_proto(skb, par);
 		MT_DEBUG("qtaguid[%d]: dev name=%s type=%d fam=%d proto=%d\n",
 			 par->hooknum, el_dev->name, el_dev->type,
 			 par->family, proto);
 
-		if_tag_stat_update(el_dev, uid,
-				   skb->sk ? skb->sk : alternate_sk,
-				   par->in ? IFS_RX : IFS_TX,
-				   proto, skb->len);
+		if_tag_stat_update(el_dev->name, uid,
+				skb->sk ? skb->sk : alternate_sk,
+				par->in ? IFS_RX : IFS_TX,
+				proto, skb->len);
 	}
-}
-
-/* This function is based on xt_owner.c:owner_check(). */
-static int qtaguid_check(const struct xt_mtchk_param *par)
-{
-	struct xt_qtaguid_match_info *info = par->matchinfo;
-	struct net *net = par->net;
-
-	/* Only allow the common case where the userns of the writer
-	 * matches the userns of the network namespace.
-	 */
-	if ((info->match & (XT_QTAGUID_UID | XT_QTAGUID_GID)) &&
-	    (current_user_ns() != net->user_ns))
-		return -EINVAL;
-
-	/* Ensure the uids are valid */
-	if (info->match & XT_QTAGUID_UID) {
-		kuid_t uid_min = make_kuid(net->user_ns, info->uid_min);
-		kuid_t uid_max = make_kuid(net->user_ns, info->uid_max);
-
-		if (!uid_valid(uid_min) || !uid_valid(uid_max) ||
-		    (info->uid_max < info->uid_min) ||
-		    uid_lt(uid_max, uid_min)) {
-			return -EINVAL;
-		}
-	}
-
-	/* Ensure the gids are valid */
-	if (info->match & XT_QTAGUID_GID) {
-		kgid_t gid_min = make_kgid(net->user_ns, info->gid_min);
-		kgid_t gid_max = make_kgid(net->user_ns, info->gid_max);
-
-		if (!gid_valid(gid_min) || !gid_valid(gid_max) ||
-		    (info->gid_max < info->gid_min) ||
-		    gid_lt(gid_max, gid_min)) {
-			return -EINVAL;
-		}
-	}
-
-	return 0;
 }
 
 static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 {
 	const struct xt_qtaguid_match_info *info = par->matchinfo;
 	const struct file *filp;
-	const struct net *net = dev_net(par->in ? par->in : par->out);
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	bool got_sock = false;
 	struct sock *sk;
-	kuid_t sock_uid;
+	uid_t sock_uid;
 	bool res;
-	bool set_sk_callback_lock = false;
 
 	if (unlikely(module_passive))
 		return (info->match ^ info->invert) == 0;
@@ -1778,7 +1751,7 @@ static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	MT_DEBUG("qtaguid[%d]: entered skb=%p par->in=%p/out=%p fam=%d\n",
 		 par->hooknum, skb, par->in, par->out, par->family);
 
-	atomic64_inc(&qtaguid_net->qtu_events.match_calls);
+	atomic64_inc(&qtu_events.match_calls);
 	if (skb == NULL) {
 		res = (info->match ^ info->invert) == 0;
 		goto ret_res;
@@ -1787,8 +1760,8 @@ static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	switch (par->hooknum) {
 	case NF_INET_PRE_ROUTING:
 	case NF_INET_POST_ROUTING:
-		atomic64_inc(&qtaguid_net->qtu_events.match_calls_prepost);
-		iface_stat_update_from_skb(net, skb, par);
+		atomic64_inc(&qtu_events.match_calls_prepost);
+		iface_stat_update_from_skb(skb, par);
 		/*
 		 * We are done in pre/post. The skb will get processed
 		 * further alter.
@@ -1800,13 +1773,6 @@ static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	}
 
 	sk = skb->sk;
-	/*
-	 * When in TCP_TIME_WAIT the sk is not a "struct sock" but
-	 * "struct inet_timewait_sock" which is missing fields.
-	 * So we ignore it.
-	 */
-	if (sk && sk->sk_state == TCP_TIME_WAIT)
-		sk = NULL;
 	if (sk == NULL) {
 		/*
 		 * A missing sk->sk_socket happens when packets are in-flight
@@ -1818,20 +1784,25 @@ static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		 * it back, as nf_tproxy_get_sock_v4() got it.
 		 */
 		got_sock = sk;
-		if (sk) {
-			atomic64_inc(&qtaguid_net->
-				qtu_events.match_found_sk_in_ct);
-		} else {
-			atomic64_inc(&qtaguid_net->
-				qtu_events.match_found_no_sk_in_ct);
-		}
+		if (sk)
+			atomic64_inc(&qtu_events.match_found_sk_in_ct);
+		else
+			atomic64_inc(&qtu_events.match_found_no_sk_in_ct);
 	} else {
-		atomic64_inc(&qtaguid_net->qtu_events.match_found_sk);
+		atomic64_inc(&qtu_events.match_found_sk);
 	}
 	MT_DEBUG("qtaguid[%d]: sk=%p got_sock=%d fam=%d proto=%d\n",
 		 par->hooknum, sk, got_sock, par->family, ipx_proto(skb, par));
+	if (sk != NULL) {
+		MT_DEBUG("qtaguid[%d]: sk=%p->sk_socket=%p->file=%p\n",
+			par->hooknum, sk, sk->sk_socket,
+			sk->sk_socket ? sk->sk_socket->file : (void *)-1LL);
+		filp = sk->sk_socket ? sk->sk_socket->file : NULL;
+		MT_DEBUG("qtaguid[%d]: filp...uid=%u\n",
+			par->hooknum, filp ? filp->f_cred->fsuid : -1);
+	}
 
-	if (!sk) {
+	if (sk == NULL || sk->sk_socket == NULL) {
 		/*
 		 * Here, the qtaguid_find_sk() using connection tracking
 		 * couldn't find the owner, so for now we just count them
@@ -1844,23 +1815,32 @@ static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 		 */
 		if (!(info->match & XT_QTAGUID_UID))
 			account_for_uid(skb, sk, 0, par);
-		MT_DEBUG("qtaguid[%d]: leaving (sk=NULL)\n", par->hooknum);
+		MT_DEBUG("qtaguid[%d]: leaving (sk?sk->sk_socket)=%p\n",
+			par->hooknum,
+			sk ? sk->sk_socket : NULL);
 		res = (info->match ^ info->invert) == 0;
-		atomic64_inc(&qtaguid_net->qtu_events.match_no_sk);
+		atomic64_inc(&qtu_events.match_no_sk);
 		goto put_sock_ret_res;
 	} else if (info->match & info->invert & XT_QTAGUID_SOCKET) {
 		res = false;
 		goto put_sock_ret_res;
 	}
+	filp = sk->sk_socket->file;
+	if (filp == NULL) {
+		MT_DEBUG("qtaguid[%d]: leaving filp=NULL\n", par->hooknum);
+		account_for_uid(skb, sk, 0, par);
+		res = ((info->match ^ info->invert) &
+			(XT_QTAGUID_UID | XT_QTAGUID_GID)) == 0;
+		atomic64_inc(&qtu_events.match_no_sk_file);
+		goto put_sock_ret_res;
+	}
+	sock_uid = filp->f_cred->fsuid;
 	/*
 	 * TODO: unhack how to force just accounting.
 	 * For now we only do iface stats when the uid-owner is not requested
 	 */
-	sock_uid = sk->sk_uid;
-	if (!(info->match & XT_QTAGUID_UID)) {
-		account_for_uid(skb, sk,
-				from_kuid(net->user_ns, sock_uid), par);
-	}
+	if (!(info->match & XT_QTAGUID_UID))
+		account_for_uid(skb, sk, sock_uid, par);
 
 	/*
 	 * The following two tests fail the match when:
@@ -1868,54 +1848,31 @@ static bool qtaguid_mt(const struct sk_buff *skb, struct xt_action_param *par)
 	 * or id     in range AND    inverted condition requested
 	 * Thus (!a && b) || (a && !b) == a ^ b
 	 */
-	if (info->match & XT_QTAGUID_UID) {
-		kuid_t uid_min = make_kuid(net->user_ns, info->uid_min);
-		kuid_t uid_max = make_kuid(net->user_ns, info->uid_max);
-
-		if ((uid_gte(sock_uid, uid_min) &&
-		     uid_lte(sock_uid, uid_max)) ^
+	if (info->match & XT_QTAGUID_UID)
+		if ((filp->f_cred->fsuid >= info->uid_min &&
+		     filp->f_cred->fsuid <= info->uid_max) ^
 		    !(info->invert & XT_QTAGUID_UID)) {
 			MT_DEBUG("qtaguid[%d]: leaving uid not matching\n",
 				 par->hooknum);
 			res = false;
 			goto put_sock_ret_res;
 		}
-	}
-	if (info->match & XT_QTAGUID_GID) {
-		kgid_t gid_min = make_kgid(net->user_ns, info->gid_min);
-		kgid_t gid_max = make_kgid(net->user_ns, info->gid_max);
-		set_sk_callback_lock = true;
-		read_lock_bh(&sk->sk_callback_lock);
-		MT_DEBUG("qtaguid[%d]: sk=%p->sk_socket=%p->file=%p\n",
-			 par->hooknum, sk, sk->sk_socket,
-			 sk->sk_socket ? sk->sk_socket->file : (void *)-1LL);
-		filp = sk->sk_socket ? sk->sk_socket->file : NULL;
-		if (!filp) {
-			res = ((info->match ^ info->invert) &
-			       XT_QTAGUID_GID) == 0;
-			atomic64_inc(&qtaguid_net->qtu_events.match_no_sk_gid);
-			goto put_sock_ret_res;
-		}
-		MT_DEBUG("qtaguid[%d]: filp...uid=%u\n",
-			 par->hooknum, filp ?
-			 from_kuid(net->user_ns, filp->f_cred->fsuid) : -1);
-		if ((gid_gte(filp->f_cred->fsgid, gid_min) &&
-				gid_lte(filp->f_cred->fsgid, gid_max)) ^
+	if (info->match & XT_QTAGUID_GID)
+		if ((filp->f_cred->fsgid >= info->gid_min &&
+				filp->f_cred->fsgid <= info->gid_max) ^
 			!(info->invert & XT_QTAGUID_GID)) {
 			MT_DEBUG("qtaguid[%d]: leaving gid not matching\n",
 				par->hooknum);
 			res = false;
 			goto put_sock_ret_res;
 		}
-	}
+
 	MT_DEBUG("qtaguid[%d]: leaving matched\n", par->hooknum);
 	res = true;
 
 put_sock_ret_res:
 	if (got_sock)
-		sock_gen_put(sk);
-	if (set_sk_callback_lock)
-		read_unlock_bh(&sk->sk_callback_lock);
+		xt_socket_put_sk(sk);
 ret_res:
 	MT_DEBUG("qtaguid[%d]: left %d\n", par->hooknum, res);
 	return res;
@@ -1923,8 +1880,7 @@ ret_res:
 
 #ifdef DDEBUG
 /* This function is not in xt_qtaguid_print.c because of locks visibility */
-static void prdebug_full_state(struct qtaguid_net *qtaguid_net,
-			       int indent_level, const char *fmt, ...)
+static void prdebug_full_state(int indent_level, const char *fmt, ...)
 {
 	va_list args;
 	char *fmt_buff;
@@ -1945,118 +1901,64 @@ static void prdebug_full_state(struct qtaguid_net *qtaguid_net,
 	kfree(buff);
 	va_end(args);
 
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	prdebug_sock_tag_tree(indent_level, &qtaguid_net->sock_tag_tree);
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+	spin_lock_bh(&sock_tag_list_lock);
+	prdebug_sock_tag_tree(indent_level, &sock_tag_tree);
+	spin_unlock_bh(&sock_tag_list_lock);
 
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	prdebug_uid_tag_data_tree(indent_level,
-				  &qtaguid_net->uid_tag_data_tree);
-	prdebug_proc_qtu_data_tree(indent_level,
-				   &qtaguid_net->proc_qtu_data_tree);
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+	spin_lock_bh(&sock_tag_list_lock);
+	spin_lock_bh(&uid_tag_data_tree_lock);
+	prdebug_uid_tag_data_tree(indent_level, &uid_tag_data_tree);
+	prdebug_proc_qtu_data_tree(indent_level, &proc_qtu_data_tree);
+	spin_unlock_bh(&uid_tag_data_tree_lock);
+	spin_unlock_bh(&sock_tag_list_lock);
 
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-	prdebug_iface_stat_list(indent_level, &qtaguid_net->iface_stat_list);
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+	spin_lock_bh(&iface_stat_list_lock);
+	prdebug_iface_stat_list(indent_level, &iface_stat_list);
+	spin_unlock_bh(&iface_stat_list_lock);
 
 	pr_debug("qtaguid: %s(): }\n", __func__);
 }
 #else
-static void prdebug_full_state(struct qtaguid_net *qtaguid_net,
-			       int indent_level, const char *fmt, ...) {}
+static void prdebug_full_state(int indent_level, const char *fmt, ...) {}
 #endif
-
-struct proc_ctrl_print_info {
-	struct net *net;
-	struct sock *sk; /* socket found by reading to sk_pos */
-	loff_t sk_pos;
-};
-
-static void *qtaguid_ctrl_proc_next(struct seq_file *m, void *v, loff_t *pos)
-{
-	struct proc_ctrl_print_info *pcpi = m->private;
-	struct sock_tag *sock_tag_entry = v;
-	struct rb_node *node;
-
-	(*pos)++;
-
-	if (!v || v  == SEQ_START_TOKEN)
-		return NULL;
-
-	node = rb_next(&sock_tag_entry->sock_node);
-	if (!node) {
-		pcpi->sk = NULL;
-		sock_tag_entry = SEQ_START_TOKEN;
-	} else {
-		sock_tag_entry = rb_entry(node, struct sock_tag, sock_node);
-		pcpi->sk = sock_tag_entry->sk;
-	}
-	pcpi->sk_pos = *pos;
-	return sock_tag_entry;
-}
-
-static void *qtaguid_ctrl_proc_start(struct seq_file *m, loff_t *pos)
-{
-	struct proc_ctrl_print_info *pcpi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(pcpi->net);
-	struct sock_tag *sock_tag_entry;
-	struct rb_node *node;
-
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-
-	if (unlikely(module_passive))
-		return NULL;
-
-	if (*pos == 0) {
-		pcpi->sk_pos = 0;
-		node = rb_first(&qtaguid_net->sock_tag_tree);
-		if (!node) {
-			pcpi->sk = NULL;
-			return SEQ_START_TOKEN;
-		}
-		sock_tag_entry = rb_entry(node, struct sock_tag, sock_node);
-		pcpi->sk = sock_tag_entry->sk;
-	} else {
-		sock_tag_entry = (pcpi->sk ?
-			get_sock_stat_nl(qtaguid_net, pcpi->sk) :
-			NULL) ?: SEQ_START_TOKEN;
-		if (*pos != pcpi->sk_pos) {
-			/* seq_read skipped a next call */
-			*pos = pcpi->sk_pos;
-			return qtaguid_ctrl_proc_next(m, sock_tag_entry, pos);
-		}
-	}
-	return sock_tag_entry;
-}
-
-static void qtaguid_ctrl_proc_stop(struct seq_file *m, void *v)
-{
-	struct proc_ctrl_print_info *pcpi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(pcpi->net);
-
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
-}
 
 /*
  * Procfs reader to get all active socket tags using style "1)" as described in
  * fs/proc/generic.c
  */
-static int qtaguid_ctrl_proc_show(struct seq_file *m, void *v)
+static int qtaguid_ctrl_proc_read(char *page, char **num_items_returned,
+				  off_t items_to_skip, int char_count, int *eof,
+				  void *data)
 {
-	struct proc_ctrl_print_info *pcpi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(pcpi->net);
-	struct sock_tag *sock_tag_entry = v;
+	char *outp = page;
+	int len;
 	uid_t uid;
+	struct rb_node *node;
+	struct sock_tag *sock_tag_entry;
+	int item_index = 0;
+	int indent_level = 0;
+	long f_count;
 
-	CT_DEBUG("qtaguid: proc ctrl pid=%u tgid=%u uid=%u\n",
-		 current->pid, current->tgid,
-		 from_kuid(pcpi->net->user_ns, current_fsuid()));
+	if (unlikely(module_passive)) {
+		*eof = 1;
+		return 0;
+	}
 
-	if (sock_tag_entry != SEQ_START_TOKEN) {
-		int sk_ref_count;
+	if (*eof)
+		return 0;
+
+	CT_DEBUG("qtaguid: proc ctrl pid=%u tgid=%u uid=%u "
+		 "page=%p off=%ld char_count=%d *eof=%d\n",
+		 current->pid, current->tgid, current_fsuid(),
+		 page, items_to_skip, char_count, *eof);
+
+	spin_lock_bh(&sock_tag_list_lock);
+	for (node = rb_first(&sock_tag_tree);
+	     node;
+	     node = rb_next(node)) {
+		if (item_index++ < items_to_skip)
+			continue;
+		sock_tag_entry = rb_entry(node, struct sock_tag, sock_node);
 		uid = get_uid_from_tag(sock_tag_entry->tag);
 		CT_DEBUG("qtaguid: proc_read(): sk=%p tag=0x%llx (uid=%u) "
 			 "pid=%u\n",
@@ -2065,68 +1967,78 @@ static int qtaguid_ctrl_proc_show(struct seq_file *m, void *v)
 			 uid,
 			 sock_tag_entry->pid
 			);
-		sk_ref_count = atomic_read(
-			&sock_tag_entry->sk->sk_refcnt);
-		seq_printf(m, "sock=%pK tag=0x%llx (uid=%u) pid=%u "
-			   "f_count=%d\n",
-			   sock_tag_entry->sk,
-			   sock_tag_entry->tag, uid,
-			   sock_tag_entry->pid, sk_ref_count);
-	} else {
-		seq_printf(m, "events: sockets_tagged=%llu "
-			   "sockets_untagged=%llu "
-			   "counter_set_changes=%llu "
-			   "delete_cmds=%llu "
-			   "iface_events=%llu "
-			   "match_calls=%llu "
-			   "match_calls_prepost=%llu "
-			   "match_found_sk=%llu "
-			   "match_found_sk_in_ct=%llu "
-			   "match_found_no_sk_in_ct=%llu "
-			   "match_no_sk=%llu "
-			   "match_no_sk_gid=%llu\n",
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.sockets_tagged),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.sockets_untagged),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.counter_set_changes),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.delete_cmds),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.iface_events),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_calls),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_calls_prepost),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_found_sk),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_found_sk_in_ct),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_found_no_sk_in_ct),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_no_sk),
-			   (u64)atomic64_read(&qtaguid_net->
-				qtu_events.match_no_sk_gid));
+		f_count = atomic_long_read(
+			&sock_tag_entry->socket->file->f_count);
+		len = snprintf(outp, char_count,
+			       "sock=%p tag=0x%llx (uid=%u) pid=%u "
+			       "f_count=%lu\n",
+			       sock_tag_entry->sk,
+			       sock_tag_entry->tag, uid,
+			       sock_tag_entry->pid, f_count);
+		if (len >= char_count) {
+			spin_unlock_bh(&sock_tag_list_lock);
+			*outp = '\0';
+			return outp - page;
+		}
+		outp += len;
+		char_count -= len;
+		(*num_items_returned)++;
+	}
+	spin_unlock_bh(&sock_tag_list_lock);
 
-		/* Count the following as part of the last item_index */
-		prdebug_full_state(qtaguid_net, 0, "proc ctrl");
+	if (item_index++ >= items_to_skip) {
+		len = snprintf(outp, char_count,
+			       "events: sockets_tagged=%llu "
+			       "sockets_untagged=%llu "
+			       "counter_set_changes=%llu "
+			       "delete_cmds=%llu "
+			       "iface_events=%llu "
+			       "match_calls=%llu "
+			       "match_calls_prepost=%llu "
+			       "match_found_sk=%llu "
+			       "match_found_sk_in_ct=%llu "
+			       "match_found_no_sk_in_ct=%llu "
+			       "match_no_sk=%llu "
+			       "match_no_sk_file=%llu\n",
+			       atomic64_read(&qtu_events.sockets_tagged),
+			       atomic64_read(&qtu_events.sockets_untagged),
+			       atomic64_read(&qtu_events.counter_set_changes),
+			       atomic64_read(&qtu_events.delete_cmds),
+			       atomic64_read(&qtu_events.iface_events),
+			       atomic64_read(&qtu_events.match_calls),
+			       atomic64_read(&qtu_events.match_calls_prepost),
+			       atomic64_read(&qtu_events.match_found_sk),
+			       atomic64_read(&qtu_events.match_found_sk_in_ct),
+			       atomic64_read(
+				       &qtu_events.match_found_no_sk_in_ct),
+			       atomic64_read(&qtu_events.match_no_sk),
+			       atomic64_read(&qtu_events.match_no_sk_file));
+		if (len >= char_count) {
+			*outp = '\0';
+			return outp - page;
+		}
+		outp += len;
+		char_count -= len;
+		(*num_items_returned)++;
 	}
 
-	return 0;
+	/* Count the following as part of the last item_index */
+	if (item_index > items_to_skip) {
+		prdebug_full_state(indent_level, "proc ctrl");
+	}
+
+	*eof = 1;
+	return outp - page;
 }
 
 /*
  * Delete socket tags, and stat tags associated with a given
  * accouting tag and uid.
  */
-static int ctrl_cmd_delete(struct net *net, const char *input)
+static int ctrl_cmd_delete(const char *input)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	char cmd;
-	int uid_int;
-	kuid_t uid;
+	uid_t uid;
 	uid_t entry_uid;
 	tag_t acct_tag;
 	tag_t tag;
@@ -2140,11 +2052,10 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 	struct tag_ref *tr_entry;
 	struct uid_tag_data *utd_entry;
 
-	argc = sscanf(input, "%c %llu %u", &cmd, &acct_tag, &uid_int);
-	uid = make_kuid(net->user_ns, uid_int);
+	argc = sscanf(input, "%c %llu %u", &cmd, &acct_tag, &uid);
 	CT_DEBUG("qtaguid: ctrl_delete(%s): argc=%d cmd=%c "
 		 "user_tag=0x%llx uid=%u\n", input, argc, cmd,
-		 acct_tag, uid_int);
+		 acct_tag, uid);
 	if (argc < 2) {
 		res = -EINVAL;
 		goto err;
@@ -2156,42 +2067,37 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 	}
 	if (argc < 3) {
 		uid = current_fsuid();
-		uid_int = from_kuid(net->user_ns, uid);
-	} else if (!can_impersonate_uid(net, uid)) {
+	} else if (!can_impersonate_uid(uid)) {
 		pr_info("qtaguid: ctrl_delete(%s): "
 			"insufficient priv from pid=%u tgid=%u uid=%u\n",
-			input, current->pid, current->tgid,
-			from_kuid(net->user_ns, current_fsuid()));
+			input, current->pid, current->tgid, current_fsuid());
 		res = -EPERM;
 		goto err;
 	}
 
-	tag = combine_atag_with_uid(acct_tag, uid_int);
+	tag = combine_atag_with_uid(acct_tag, uid);
 	CT_DEBUG("qtaguid: ctrl_delete(%s): "
 		 "looking for tag=0x%llx (uid=%u)\n",
-		 input, tag, uid_int);
+		 input, tag, uid);
 
 	/* Delete socket tags */
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	node = rb_first(&qtaguid_net->sock_tag_tree);
+	spin_lock_bh(&sock_tag_list_lock);
+	node = rb_first(&sock_tag_tree);
 	while (node) {
 		st_entry = rb_entry(node, struct sock_tag, sock_node);
 		entry_uid = get_uid_from_tag(st_entry->tag);
 		node = rb_next(node);
-		if (entry_uid != uid_int)
+		if (entry_uid != uid)
 			continue;
 
 		CT_DEBUG("qtaguid: ctrl_delete(%s): st tag=0x%llx (uid=%u)\n",
 			 input, st_entry->tag, entry_uid);
 
 		if (!acct_tag || st_entry->tag == tag) {
-			rb_erase(&st_entry->sock_node,
-				 &qtaguid_net->sock_tag_tree);
+			rb_erase(&st_entry->sock_node, &sock_tag_tree);
 			/* Can't sockfd_put() within spinlock, do it later. */
 			sock_tag_tree_insert(st_entry, &st_to_free_tree);
-			tr_entry = lookup_tag_ref(qtaguid_net, st_entry->tag,
-						  NULL);
+			tr_entry = lookup_tag_ref(st_entry->tag, NULL);
 			BUG_ON(tr_entry->num_sock_tags <= 0);
 			tr_entry->num_sock_tags--;
 			/*
@@ -2205,16 +2111,14 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 				list_del(&st_entry->list);
 		}
 	}
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+	spin_unlock_bh(&sock_tag_list_lock);
 
 	sock_tag_tree_erase(&st_to_free_tree);
 
 	/* Delete tag counter-sets */
-	spin_lock_bh(&qtaguid_net->tag_counter_set_list_lock);
+	spin_lock_bh(&tag_counter_set_list_lock);
 	/* Counter sets are only on the uid tag, not full tag */
-	tcs_entry = tag_counter_set_tree_search(
-		&qtaguid_net->tag_counter_set_tree, tag);
+	tcs_entry = tag_counter_set_tree_search(&tag_counter_set_tree, tag);
 	if (tcs_entry) {
 		CT_DEBUG("qtaguid: ctrl_delete(%s): "
 			 "erase tcs: tag=0x%llx (uid=%u) set=%d\n",
@@ -2222,18 +2126,17 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 			 tcs_entry->tn.tag,
 			 get_uid_from_tag(tcs_entry->tn.tag),
 			 tcs_entry->active_set);
-		rb_erase(&tcs_entry->tn.node,
-			 &qtaguid_net->tag_counter_set_tree);
+		rb_erase(&tcs_entry->tn.node, &tag_counter_set_tree);
 		kfree(tcs_entry);
 	}
-	spin_unlock_bh(&qtaguid_net->tag_counter_set_list_lock);
+	spin_unlock_bh(&tag_counter_set_list_lock);
 
 	/*
 	 * If acct_tag is 0, then all entries belonging to uid are
 	 * erased.
 	 */
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-	list_for_each_entry(iface_entry, &qtaguid_net->iface_stat_list, list) {
+	spin_lock_bh(&iface_stat_list_lock);
+	list_for_each_entry(iface_entry, &iface_stat_list, list) {
 		spin_lock_bh(&iface_entry->tag_stat_list_lock);
 		node = rb_first(&iface_entry->tag_stat_tree);
 		while (node) {
@@ -2245,7 +2148,7 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 				 "ts tag=0x%llx (uid=%u)\n",
 				 input, ts_entry->tn.tag, entry_uid);
 
-			if (entry_uid != uid_int)
+			if (entry_uid != uid)
 				continue;
 			if (!acct_tag || ts_entry->tn.tag == tag) {
 				CT_DEBUG("qtaguid: ctrl_delete(%s): "
@@ -2260,11 +2163,11 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 		}
 		spin_unlock_bh(&iface_entry->tag_stat_list_lock);
 	}
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
+	spin_unlock_bh(&iface_stat_list_lock);
 
 	/* Cleanup the uid_tag_data */
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	node = rb_first(&qtaguid_net->uid_tag_data_tree);
+	spin_lock_bh(&uid_tag_data_tree_lock);
+	node = rb_first(&uid_tag_data_tree);
 	while (node) {
 		utd_entry = rb_entry(node, struct uid_tag_data, node);
 		entry_uid = utd_entry->uid;
@@ -2274,27 +2177,26 @@ static int ctrl_cmd_delete(struct net *net, const char *input)
 			 "utd uid=%u\n",
 			 input, entry_uid);
 
-		if (entry_uid != uid_int)
+		if (entry_uid != uid)
 			continue;
 		/*
 		 * Go over the tag_refs, and those that don't have
 		 * sock_tags using them are freed.
 		 */
 		put_tag_ref_tree(tag, utd_entry);
-		put_utd_entry(net, utd_entry);
+		put_utd_entry(utd_entry);
 	}
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
+	spin_unlock_bh(&uid_tag_data_tree_lock);
 
-	atomic64_inc(&qtaguid_net->qtu_events.delete_cmds);
+	atomic64_inc(&qtu_events.delete_cmds);
 	res = 0;
 
 err:
 	return res;
 }
 
-static int ctrl_cmd_counter_set(struct net *net, const char *input)
+static int ctrl_cmd_counter_set(const char *input)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	char cmd;
 	uid_t uid = 0;
 	tag_t tag;
@@ -2316,23 +2218,21 @@ static int ctrl_cmd_counter_set(struct net *net, const char *input)
 		res = -EINVAL;
 		goto err;
 	}
-	if (!can_manipulate_uids(net)) {
+	if (!can_manipulate_uids()) {
 		pr_info("qtaguid: ctrl_counterset(%s): "
 			"insufficient priv from pid=%u tgid=%u uid=%u\n",
-			input, current->pid, current->tgid,
-			from_kuid(net->user_ns, current_fsuid()));
+			input, current->pid, current->tgid, current_fsuid());
 		res = -EPERM;
 		goto err;
 	}
 
 	tag = make_tag_from_uid(uid);
-	spin_lock_bh(&qtaguid_net->tag_counter_set_list_lock);
-	tcs = tag_counter_set_tree_search(&qtaguid_net->tag_counter_set_tree,
-					  tag);
+	spin_lock_bh(&tag_counter_set_list_lock);
+	tcs = tag_counter_set_tree_search(&tag_counter_set_tree, tag);
 	if (!tcs) {
 		tcs = kzalloc(sizeof(*tcs), GFP_ATOMIC);
 		if (!tcs) {
-			spin_unlock_bh(&qtaguid_net->tag_counter_set_list_lock);
+			spin_unlock_bh(&tag_counter_set_list_lock);
 			pr_err("qtaguid: ctrl_counterset(%s): "
 			       "failed to alloc counter set\n",
 			       input);
@@ -2340,28 +2240,25 @@ static int ctrl_cmd_counter_set(struct net *net, const char *input)
 			goto err;
 		}
 		tcs->tn.tag = tag;
-		tag_counter_set_tree_insert(tcs, &qtaguid_net->
-					    tag_counter_set_tree);
+		tag_counter_set_tree_insert(tcs, &tag_counter_set_tree);
 		CT_DEBUG("qtaguid: ctrl_counterset(%s): added tcs tag=0x%llx "
 			 "(uid=%u) set=%d\n",
 			 input, tag, get_uid_from_tag(tag), counter_set);
 	}
 	tcs->active_set = counter_set;
-	spin_unlock_bh(&qtaguid_net->tag_counter_set_list_lock);
-	atomic64_inc(&qtaguid_net->qtu_events.counter_set_changes);
+	spin_unlock_bh(&tag_counter_set_list_lock);
+	atomic64_inc(&qtu_events.counter_set_changes);
 	res = 0;
 
 err:
 	return res;
 }
 
-static int ctrl_cmd_tag(struct net *net, const char *input)
+static int ctrl_cmd_tag(const char *input)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	char cmd;
 	int sock_fd = 0;
-	kuid_t uid;
-	unsigned int uid_int = 0;
+	uid_t uid = 0;
 	tag_t acct_tag = make_atag_from_value(0);
 	tag_t full_tag;
 	struct socket *el_socket;
@@ -2372,11 +2269,10 @@ static int ctrl_cmd_tag(struct net *net, const char *input)
 	struct proc_qtu_data *pqd_entry;
 
 	/* Unassigned args will get defaulted later. */
-	argc = sscanf(input, "%c %d %llu %u", &cmd, &sock_fd, &acct_tag, &uid_int);
-	uid = make_kuid(net->user_ns, uid_int);
+	argc = sscanf(input, "%c %d %llu %u", &cmd, &sock_fd, &acct_tag, &uid);
 	CT_DEBUG("qtaguid: ctrl_tag(%s): argc=%d cmd=%c sock_fd=%d "
 		 "acct_tag=0x%llx uid=%u\n", input, argc, cmd, sock_fd,
-		 acct_tag, uid_int);
+		 acct_tag, uid);
 	if (argc < 2) {
 		res = -EINVAL;
 		goto err;
@@ -2386,11 +2282,11 @@ static int ctrl_cmd_tag(struct net *net, const char *input)
 		pr_info("qtaguid: ctrl_tag(%s): failed to lookup"
 			" sock_fd=%d err=%d pid=%u tgid=%u uid=%u\n",
 			input, sock_fd, res, current->pid, current->tgid,
-			from_kuid(net->user_ns, current_fsuid()));
+			current_fsuid());
 		goto err;
 	}
-	CT_DEBUG("qtaguid: ctrl_tag(%s): socket->...->sk_refcnt=%d ->sk=%p\n",
-		 input, atomic_read(&el_socket->sk->sk_refcnt),
+	CT_DEBUG("qtaguid: ctrl_tag(%s): socket->...->f_count=%ld ->sk=%p\n",
+		 input, atomic_long_read(&el_socket->file->f_count),
 		 el_socket->sk);
 	if (argc < 3) {
 		acct_tag = make_atag_from_value(0);
@@ -2399,34 +2295,30 @@ static int ctrl_cmd_tag(struct net *net, const char *input)
 		res = -EINVAL;
 		goto err_put;
 	}
-	CT_DEBUG("qtaguid: ctrl_tag(%s): pid=%u tgid=%u uid=%u euid=%u fsuid=%u ctrl.gid=%u in_group()=%d in_egroup()=%d\n",
-		 input, current->pid, current->tgid,
-		 from_kuid(net->user_ns, current_uid()),
-		 from_kuid(net->user_ns, current_euid()),
-		 from_kuid(net->user_ns, current_fsuid()),
-		 from_kgid(net->user_ns, qtaguid_net->ctrl_file->gid),
-		 in_group_p(qtaguid_net->ctrl_file->gid),
-		 in_egroup_p(qtaguid_net->ctrl_file->gid));
+	CT_DEBUG("qtaguid: ctrl_tag(%s): "
+		 "pid=%u tgid=%u uid=%u euid=%u fsuid=%u "
+		 "in_group=%d in_egroup=%d\n",
+		 input, current->pid, current->tgid, current_uid(),
+		 current_euid(), current_fsuid(),
+		 in_group_p(proc_ctrl_write_gid),
+		 in_egroup_p(proc_ctrl_write_gid));
 	if (argc < 4) {
 		uid = current_fsuid();
-		uid_int = from_kuid(net->user_ns, uid);
-	} else if (!can_impersonate_uid(net, uid)) {
-		pr_info("qtaguid: ctrl_tag(%s): insufficient priv from pid=%u tgid=%u uid=%u\n",
-			input, current->pid, current->tgid,
-			from_kuid(net->user_ns, current_fsuid()));
+	} else if (!can_impersonate_uid(uid)) {
+		pr_info("qtaguid: ctrl_tag(%s): "
+			"insufficient priv from pid=%u tgid=%u uid=%u\n",
+			input, current->pid, current->tgid, current_fsuid());
 		res = -EPERM;
 		goto err_put;
 	}
-	full_tag = combine_atag_with_uid(acct_tag, uid_int);
+	full_tag = combine_atag_with_uid(acct_tag, uid);
 
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	sock_tag_entry = get_sock_stat_nl(qtaguid_net, el_socket->sk);
-	tag_ref_entry = get_tag_ref(qtaguid_net, full_tag, &uid_tag_data_entry);
+	spin_lock_bh(&sock_tag_list_lock);
+	sock_tag_entry = get_sock_stat_nl(el_socket->sk);
+	tag_ref_entry = get_tag_ref(full_tag, &uid_tag_data_entry);
 	if (IS_ERR(tag_ref_entry)) {
 		res = PTR_ERR(tag_ref_entry);
-		spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-		spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+		spin_unlock_bh(&sock_tag_list_lock);
 		goto err_put;
 	}
 	tag_ref_entry->num_sock_tags++;
@@ -2434,11 +2326,17 @@ static int ctrl_cmd_tag(struct net *net, const char *input)
 		struct tag_ref *prev_tag_ref_entry;
 
 		CT_DEBUG("qtaguid: ctrl_tag(%s): retag for sk=%p "
-			 "st@%p ...->sk_refcnt=%d\n",
+			 "st@%p ...->f_count=%ld\n",
 			 input, el_socket->sk, sock_tag_entry,
-			 atomic_read(&el_socket->sk->sk_refcnt));
-		prev_tag_ref_entry = lookup_tag_ref(qtaguid_net,
-						    sock_tag_entry->tag,
+			 atomic_long_read(&el_socket->file->f_count));
+		/*
+		 * This is a re-tagging, so release the sock_fd that was
+		 * locked at the time of the 1st tagging.
+		 * There is still the ref from this call's sockfd_lookup() so
+		 * it can be done within the spinlock.
+		 */
+		sockfd_put(sock_tag_entry->socket);
+		prev_tag_ref_entry = lookup_tag_ref(sock_tag_entry->tag,
 						    &uid_tag_data_entry);
 		BUG_ON(IS_ERR_OR_NULL(prev_tag_ref_entry));
 		BUG_ON(prev_tag_ref_entry->num_sock_tags <= 0);
@@ -2453,24 +2351,18 @@ static int ctrl_cmd_tag(struct net *net, const char *input)
 			pr_err("qtaguid: ctrl_tag(%s): "
 			       "socket tag alloc failed\n",
 			       input);
-			BUG_ON(tag_ref_entry->num_sock_tags <= 0);
-			tag_ref_entry->num_sock_tags--;
-			free_tag_ref_from_utd_entry(tag_ref_entry,
-						    uid_tag_data_entry);
-			spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-			spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+			spin_unlock_bh(&sock_tag_list_lock);
 			res = -ENOMEM;
-			goto err_put;
+			goto err_tag_unref_put;
 		}
-		/* Hold the sk refcount here to make sure the sk pointer cannot
-		 * be freed and reused
-		 */
-		sock_hold(el_socket->sk);
 		sock_tag_entry->sk = el_socket->sk;
+		sock_tag_entry->socket = el_socket;
 		sock_tag_entry->pid = current->tgid;
-		sock_tag_entry->tag = combine_atag_with_uid(acct_tag, uid_int);
+		sock_tag_entry->tag = combine_atag_with_uid(acct_tag,
+							    uid);
+		spin_lock_bh(&uid_tag_data_tree_lock);
 		pqd_entry = proc_qtu_data_tree_search(
-			&qtaguid_net->proc_qtu_data_tree, current->tgid);
+			&proc_qtu_data_tree, current->tgid);
 		/*
 		 * TODO: remove if, and start failing.
 		 * At first, we want to catch user-space code that is not
@@ -2482,27 +2374,29 @@ static int ctrl_cmd_tag(struct net *net, const char *input)
 				"User space forgot to open /dev/xt_qtaguid? "
 				"pid=%u tgid=%u uid=%u\n", __func__,
 				current->pid, current->tgid,
-				from_kuid(net->user_ns, current_fsuid()));
+				current_fsuid());
 		else
 			list_add(&sock_tag_entry->list,
 				 &pqd_entry->sock_tag_list);
+		spin_unlock_bh(&uid_tag_data_tree_lock);
 
-		sock_tag_tree_insert(sock_tag_entry,
-				     &qtaguid_net->sock_tag_tree);
-		atomic64_inc(&qtaguid_net->qtu_events.sockets_tagged);
+		sock_tag_tree_insert(sock_tag_entry, &sock_tag_tree);
+		atomic64_inc(&qtu_events.sockets_tagged);
 	}
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
-	/* We keep the ref to the sk until it is untagged */
-	CT_DEBUG("qtaguid: ctrl_tag(%s): done st@%p ...->sk_refcnt=%d\n",
+	spin_unlock_bh(&sock_tag_list_lock);
+	/* We keep the ref to the socket (file) until it is untagged */
+	CT_DEBUG("qtaguid: ctrl_tag(%s): done st@%p ...->f_count=%ld\n",
 		 input, sock_tag_entry,
-		 atomic_read(&el_socket->sk->sk_refcnt));
-	sockfd_put(el_socket);
+		 atomic_long_read(&el_socket->file->f_count));
 	return 0;
 
+err_tag_unref_put:
+	BUG_ON(tag_ref_entry->num_sock_tags <= 0);
+	tag_ref_entry->num_sock_tags--;
+	free_tag_ref_from_utd_entry(tag_ref_entry, uid_tag_data_entry);
 err_put:
-	CT_DEBUG("qtaguid: ctrl_tag(%s): done. ...->sk_refcnt=%d\n",
-		 input, atomic_read(&el_socket->sk->sk_refcnt) - 1);
+	CT_DEBUG("qtaguid: ctrl_tag(%s): done. ...->f_count=%ld\n",
+		 input, atomic_long_read(&el_socket->file->f_count) - 1);
 	/* Release the sock_fd that was grabbed by sockfd_lookup(). */
 	sockfd_put(el_socket);
 	return res;
@@ -2512,71 +2406,54 @@ err:
 	return res;
 }
 
-static int ctrl_cmd_untag(struct net *net, const char *input)
+static int ctrl_cmd_untag(const char *input)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	char cmd;
 	int sock_fd = 0;
 	struct socket *el_socket;
 	int res, argc;
+	struct sock_tag *sock_tag_entry;
+	struct tag_ref *tag_ref_entry;
+	struct uid_tag_data *utd_entry;
+	struct proc_qtu_data *pqd_entry;
 
 	argc = sscanf(input, "%c %d", &cmd, &sock_fd);
 	CT_DEBUG("qtaguid: ctrl_untag(%s): argc=%d cmd=%c sock_fd=%d\n",
 		 input, argc, cmd, sock_fd);
 	if (argc < 2) {
 		res = -EINVAL;
-		return res;
+		goto err;
 	}
 	el_socket = sockfd_lookup(sock_fd, &res);  /* This locks the file */
 	if (!el_socket) {
 		pr_info("qtaguid: ctrl_untag(%s): failed to lookup"
 			" sock_fd=%d err=%d pid=%u tgid=%u uid=%u\n",
 			input, sock_fd, res, current->pid, current->tgid,
-			from_kuid(net->user_ns, current_fsuid()));
-		return res;
+			current_fsuid());
+		goto err;
 	}
 	CT_DEBUG("qtaguid: ctrl_untag(%s): socket->...->f_count=%ld ->sk=%p\n",
 		 input, atomic_long_read(&el_socket->file->f_count),
 		 el_socket->sk);
-	res = qtaguid_untag(net, qtaguid_net, el_socket, false);
-	sockfd_put(el_socket);
-	return res;
-}
-
-static int qtaguid_untag(struct net *net, struct qtaguid_net *qtaguid_net,
-			 struct socket *el_socket, bool kernel)
-{
-	int res;
-	pid_t pid;
-	struct sock_tag *sock_tag_entry;
-	struct tag_ref *tag_ref_entry;
-	struct uid_tag_data *utd_entry;
-	struct proc_qtu_data *pqd_entry;
-
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	sock_tag_entry = get_sock_stat_nl(qtaguid_net, el_socket->sk);
+	spin_lock_bh(&sock_tag_list_lock);
+	sock_tag_entry = get_sock_stat_nl(el_socket->sk);
 	if (!sock_tag_entry) {
-		spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+		spin_unlock_bh(&sock_tag_list_lock);
 		res = -EINVAL;
-		return res;
+		goto err_put;
 	}
 	/*
 	 * The socket already belongs to the current process
 	 * so it can do whatever it wants to it.
 	 */
-	rb_erase(&sock_tag_entry->sock_node, &qtaguid_net->sock_tag_tree);
+	rb_erase(&sock_tag_entry->sock_node, &sock_tag_tree);
 
-	tag_ref_entry = lookup_tag_ref(qtaguid_net, sock_tag_entry->tag,
-				       &utd_entry);
+	tag_ref_entry = lookup_tag_ref(sock_tag_entry->tag, &utd_entry);
 	BUG_ON(!tag_ref_entry);
 	BUG_ON(tag_ref_entry->num_sock_tags <= 0);
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	if (kernel)
-		pid = sock_tag_entry->pid;
-	else
-		pid = current->tgid;
+	spin_lock_bh(&uid_tag_data_tree_lock);
 	pqd_entry = proc_qtu_data_tree_search(
-		&qtaguid_net->proc_qtu_data_tree, pid);
+		&proc_qtu_data_tree, current->tgid);
 	/*
 	 * TODO: remove if, and start failing.
 	 * At first, we want to catch user-space code that is not
@@ -2585,89 +2462,69 @@ static int qtaguid_untag(struct net *net, struct qtaguid_net *qtaguid_net,
 	if (IS_ERR_OR_NULL(pqd_entry))
 		pr_warn_once("qtaguid: %s(): "
 			     "User space forgot to open /dev/xt_qtaguid? "
-			     "pid=%u tgid=%u sk_pid=%u, uid=%u\n", __func__,
-			     current->pid, current->tgid, sock_tag_entry->pid,
-			     from_kuid(net->user_ns, current_fsuid()));
-	/*
-	 * This check is needed because tagging from a process that
-	 * didn’t open /dev/xt_qtaguid still adds the sock_tag_entry
-	 * to sock_tag_tree.
-	 */
-	if (sock_tag_entry->list.next)
+			     "pid=%u tgid=%u uid=%u\n", __func__,
+			     current->pid, current->tgid, current_fsuid());
+	else
 		list_del(&sock_tag_entry->list);
-
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
+	spin_unlock_bh(&uid_tag_data_tree_lock);
 	/*
 	 * We don't free tag_ref from the utd_entry here,
 	 * only during a cmd_delete().
 	 */
 	tag_ref_entry->num_sock_tags--;
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+	spin_unlock_bh(&sock_tag_list_lock);
 	/*
-	 * Release the sock_fd that was grabbed at tag time.
+	 * Release the sock_fd that was grabbed at tag time,
+	 * and once more for the sockfd_lookup() here.
 	 */
-	sock_put(sock_tag_entry->sk);
-	CT_DEBUG("qtaguid: done. st@%p ...->sk_refcnt=%d\n",
-		 sock_tag_entry,
-		 atomic_read(&el_socket->sk->sk_refcnt));
+	sockfd_put(sock_tag_entry->socket);
+	CT_DEBUG("qtaguid: ctrl_untag(%s): done. st@%p ...->f_count=%ld\n",
+		 input, sock_tag_entry,
+		 atomic_long_read(&el_socket->file->f_count) - 1);
+	sockfd_put(el_socket);
 
 	kfree(sock_tag_entry);
-	atomic64_inc(&qtaguid_net->qtu_events.sockets_untagged);
+	atomic64_inc(&qtu_events.sockets_untagged);
 
 	return 0;
+
+err_put:
+	CT_DEBUG("qtaguid: ctrl_untag(%s): done. socket->...->f_count=%ld\n",
+		 input, atomic_long_read(&el_socket->file->f_count) - 1);
+	/* Release the sock_fd that was grabbed by sockfd_lookup(). */
+	sockfd_put(el_socket);
+	return res;
+
+err:
+	CT_DEBUG("qtaguid: ctrl_untag(%s): done.\n", input);
+	return res;
 }
 
-static int qtaguid_untag_on_inet_release(struct notifier_block *nb,
-					 unsigned long action, void *data)
-{
-	int res;
-	struct socket *sock = data;
-	struct net *net = sock_net(sock->sk);
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-
-	res = qtaguid_untag(net, qtaguid_net, sock, true /* kernel */);
-	/* EINVAL for a missing tag is not unexpected when untagging sockets
-	 * being released.
-	 */
-	WARN_ON(res && res != -EINVAL);
-
-	return NOTIFY_OK;
-}
-
-static struct notifier_block qtaguid_untag_cb = {
-	.notifier_call = qtaguid_untag_on_inet_release,
-	.next = NULL,
-	.priority = 0,
-};
-
-static ssize_t qtaguid_ctrl_parse(struct net *net,
-				  const char *input,
-				  size_t count)
+static int qtaguid_ctrl_parse(const char *input, int count)
 {
 	char cmd;
-	ssize_t res;
+	int res;
 
 	CT_DEBUG("qtaguid: ctrl(%s): pid=%u tgid=%u uid=%u\n",
-		 input, current->pid, current->tgid,
-		 from_kuid(net->user_ns, current_fsuid()));
+		 input, current->pid, current->tgid, current_fsuid());
 
 	cmd = input[0];
 	/* Collect params for commands */
 	switch (cmd) {
 	case 'd':
-		res = ctrl_cmd_delete(net, input);
+		res = ctrl_cmd_delete(input);
 		break;
 
 	case 's':
-		res = ctrl_cmd_counter_set(net, input);
+		res = ctrl_cmd_counter_set(input);
 		break;
 
 	case 't':
-		res = ctrl_cmd_tag(net, input);
+		res = ctrl_cmd_tag(input);
 		break;
 
 	case 'u':
-		res = ctrl_cmd_untag(net, input);
+		res = ctrl_cmd_untag(input);
 		break;
 
 	default:
@@ -2677,15 +2534,14 @@ static ssize_t qtaguid_ctrl_parse(struct net *net,
 	if (!res)
 		res = count;
 err:
-	CT_DEBUG("qtaguid: ctrl(%s): res=%zd\n", input, res);
+	CT_DEBUG("qtaguid: ctrl(%s): res=%d\n", input, res);
 	return res;
 }
 
 #define MAX_QTAGUID_CTRL_INPUT_LEN 255
-static ssize_t qtaguid_ctrl_proc_write(struct file *file, const char __user *buffer,
-				   size_t count, loff_t *offp)
+static int qtaguid_ctrl_proc_write(struct file *file, const char __user *buffer,
+			unsigned long count, void *data)
 {
-	struct net *net = PDE_DATA(file_inode(file));
 	char input_buf[MAX_QTAGUID_CTRL_INPUT_LEN];
 
 	if (unlikely(module_passive))
@@ -2698,231 +2554,107 @@ static ssize_t qtaguid_ctrl_proc_write(struct file *file, const char __user *buf
 		return -EFAULT;
 
 	input_buf[count] = '\0';
-	return qtaguid_ctrl_parse(net, input_buf, count);
+	return qtaguid_ctrl_parse(input_buf, count);
 }
 
 struct proc_print_info {
-	struct net *net;
+	char *outp;
+	char **num_items_returned;
 	struct iface_stat *iface_entry;
+	struct tag_stat *ts_entry;
 	int item_index;
-	tag_t tag; /* tag found by reading to tag_pos */
-	off_t tag_pos;
-	int tag_item_index;
+	int items_to_skip;
+	int char_count;
 };
 
-static void pp_stats_header(struct seq_file *m)
+static int pp_stats_line(struct proc_print_info *ppi, int cnt_set)
 {
-	seq_puts(m,
-		 "idx iface acct_tag_hex uid_tag_int cnt_set "
-		 "rx_bytes rx_packets "
-		 "tx_bytes tx_packets "
-		 "rx_tcp_bytes rx_tcp_packets "
-		 "rx_udp_bytes rx_udp_packets "
-		 "rx_other_bytes rx_other_packets "
-		 "tx_tcp_bytes tx_tcp_packets "
-		 "tx_udp_bytes tx_udp_packets "
-		 "tx_other_bytes tx_other_packets\n");
-}
-
-static int pp_stats_line(struct seq_file *m, struct tag_stat *ts_entry,
-			 int cnt_set)
-{
-	int ret;
+	int len;
 	struct data_counters *cnts;
-	tag_t tag = ts_entry->tn.tag;
-	uid_t stat_uid = get_uid_from_tag(tag);
-	struct proc_print_info *ppi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(ppi->net);
 
-	/* Detailed tags are not available to everybody */
-	if (!can_read_other_uid_stats(ppi->net,
-				      make_kuid(ppi->net->user_ns,
-						stat_uid))) {
-		CT_DEBUG("qtaguid: stats line: %s 0x%llx %u: insufficient priv from pid=%u tgid=%u uid=%u stats.gid=%u\n",
-			 ppi->iface_entry->ifname,
-			 get_atag_from_tag(tag), stat_uid,
-			 current->pid, current->tgid,
-			 from_kuid(ppi->net->user_ns, current_fsuid()),
-			 from_kgid(ppi->net->user_ns,
-				   qtaguid_net->stats_file->gid));
-		return 0;
+	if (!ppi->item_index) {
+		if (ppi->item_index++ < ppi->items_to_skip)
+			return 0;
+		len = snprintf(ppi->outp, ppi->char_count,
+			       "idx iface acct_tag_hex uid_tag_int cnt_set "
+			       "rx_bytes rx_packets "
+			       "tx_bytes tx_packets "
+			       "rx_tcp_bytes rx_tcp_packets "
+			       "rx_udp_bytes rx_udp_packets "
+			       "rx_other_bytes rx_other_packets "
+			       "tx_tcp_bytes tx_tcp_packets "
+			       "tx_udp_bytes tx_udp_packets "
+			       "tx_other_bytes tx_other_packets\n");
+	} else {
+		tag_t tag = ppi->ts_entry->tn.tag;
+		uid_t stat_uid = get_uid_from_tag(tag);
+
+		if (!can_read_other_uid_stats(stat_uid)) {
+			CT_DEBUG("qtaguid: stats line: "
+				 "%s 0x%llx %u: insufficient priv "
+				 "from pid=%u tgid=%u uid=%u\n",
+				 ppi->iface_entry->ifname,
+				 get_atag_from_tag(tag), stat_uid,
+				 current->pid, current->tgid, current_fsuid());
+			return 0;
+		}
+		if (ppi->item_index++ < ppi->items_to_skip)
+			return 0;
+		cnts = &ppi->ts_entry->counters;
+		len = snprintf(
+			ppi->outp, ppi->char_count,
+			"%d %s 0x%llx %u %u "
+			"%llu %llu "
+			"%llu %llu "
+			"%llu %llu "
+			"%llu %llu "
+			"%llu %llu "
+			"%llu %llu "
+			"%llu %llu "
+			"%llu %llu\n",
+			ppi->item_index,
+			ppi->iface_entry->ifname,
+			get_atag_from_tag(tag),
+			stat_uid,
+			cnt_set,
+			dc_sum_bytes(cnts, cnt_set, IFS_RX),
+			dc_sum_packets(cnts, cnt_set, IFS_RX),
+			dc_sum_bytes(cnts, cnt_set, IFS_TX),
+			dc_sum_packets(cnts, cnt_set, IFS_TX),
+			cnts->bpc[cnt_set][IFS_RX][IFS_TCP].bytes,
+			cnts->bpc[cnt_set][IFS_RX][IFS_TCP].packets,
+			cnts->bpc[cnt_set][IFS_RX][IFS_UDP].bytes,
+			cnts->bpc[cnt_set][IFS_RX][IFS_UDP].packets,
+			cnts->bpc[cnt_set][IFS_RX][IFS_PROTO_OTHER].bytes,
+			cnts->bpc[cnt_set][IFS_RX][IFS_PROTO_OTHER].packets,
+			cnts->bpc[cnt_set][IFS_TX][IFS_TCP].bytes,
+			cnts->bpc[cnt_set][IFS_TX][IFS_TCP].packets,
+			cnts->bpc[cnt_set][IFS_TX][IFS_UDP].bytes,
+			cnts->bpc[cnt_set][IFS_TX][IFS_UDP].packets,
+			cnts->bpc[cnt_set][IFS_TX][IFS_PROTO_OTHER].bytes,
+			cnts->bpc[cnt_set][IFS_TX][IFS_PROTO_OTHER].packets);
 	}
-	ppi->item_index++;
-	cnts = &ts_entry->counters;
-	ret = seq_printf(m, "%d %s 0x%llx %u %u "
-		"%llu %llu "
-		"%llu %llu "
-		"%llu %llu "
-		"%llu %llu "
-		"%llu %llu "
-		"%llu %llu "
-		"%llu %llu "
-		"%llu %llu\n",
-		ppi->item_index,
-		ppi->iface_entry->ifname,
-		get_atag_from_tag(tag),
-		stat_uid,
-		cnt_set,
-		dc_sum_bytes(cnts, cnt_set, IFS_RX),
-		dc_sum_packets(cnts, cnt_set, IFS_RX),
-		dc_sum_bytes(cnts, cnt_set, IFS_TX),
-		dc_sum_packets(cnts, cnt_set, IFS_TX),
-		cnts->bpc[cnt_set][IFS_RX][IFS_TCP].bytes,
-		cnts->bpc[cnt_set][IFS_RX][IFS_TCP].packets,
-		cnts->bpc[cnt_set][IFS_RX][IFS_UDP].bytes,
-		cnts->bpc[cnt_set][IFS_RX][IFS_UDP].packets,
-		cnts->bpc[cnt_set][IFS_RX][IFS_PROTO_OTHER].bytes,
-		cnts->bpc[cnt_set][IFS_RX][IFS_PROTO_OTHER].packets,
-		cnts->bpc[cnt_set][IFS_TX][IFS_TCP].bytes,
-		cnts->bpc[cnt_set][IFS_TX][IFS_TCP].packets,
-		cnts->bpc[cnt_set][IFS_TX][IFS_UDP].bytes,
-		cnts->bpc[cnt_set][IFS_TX][IFS_UDP].packets,
-		cnts->bpc[cnt_set][IFS_TX][IFS_PROTO_OTHER].bytes,
-		cnts->bpc[cnt_set][IFS_TX][IFS_PROTO_OTHER].packets);
-	return ret ?: 1;
+	return len;
 }
 
-static bool pp_sets(struct seq_file *m, struct tag_stat *ts_entry)
+static bool pp_sets(struct proc_print_info *ppi)
 {
-	int ret;
+	int len;
 	int counter_set;
 	for (counter_set = 0; counter_set < IFS_MAX_COUNTER_SETS;
 	     counter_set++) {
-		ret = pp_stats_line(m, ts_entry, counter_set);
-		if (ret < 0)
+		len = pp_stats_line(ppi, counter_set);
+		if (len >= ppi->char_count) {
+			*ppi->outp = '\0';
 			return false;
+		}
+		if (len) {
+			ppi->outp += len;
+			ppi->char_count -= len;
+			(*ppi->num_items_returned)++;
+		}
 	}
 	return true;
-}
-
-static int qtaguid_stats_proc_iface_stat_ptr_valid(
-	struct qtaguid_net *qtaguid_net,
-	struct iface_stat *ptr)
-{
-	struct iface_stat *iface_entry;
-
-	if (!ptr)
-		return false;
-
-	list_for_each_entry(iface_entry, &qtaguid_net->iface_stat_list, list)
-		if (iface_entry == ptr)
-			return true;
-	return false;
-}
-
-static void qtaguid_stats_proc_next_iface_entry(struct qtaguid_net *qtaguid_net,
-						struct proc_print_info *ppi)
-{
-	spin_unlock_bh(&ppi->iface_entry->tag_stat_list_lock);
-	list_for_each_entry_continue(ppi->iface_entry,
-				     &qtaguid_net->iface_stat_list, list) {
-		spin_lock_bh(&ppi->iface_entry->tag_stat_list_lock);
-		return;
-	}
-	ppi->iface_entry = NULL;
-}
-
-static void *qtaguid_stats_proc_next(struct seq_file *m, void *v, loff_t *pos)
-{
-	struct proc_print_info *ppi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(ppi->net);
-	struct tag_stat *ts_entry;
-	struct rb_node *node;
-
-	if (!v) {
-		pr_err("qtaguid: %s(): unexpected v: NULL\n", __func__);
-		return NULL;
-	}
-
-	(*pos)++;
-
-	if (!ppi->iface_entry || unlikely(module_passive))
-		return NULL;
-
-	if (v == SEQ_START_TOKEN)
-		node = rb_first(&ppi->iface_entry->tag_stat_tree);
-	else
-		node = rb_next(&((struct tag_stat *)v)->tn.node);
-
-	while (!node) {
-		qtaguid_stats_proc_next_iface_entry(qtaguid_net, ppi);
-		if (!ppi->iface_entry)
-			return NULL;
-		node = rb_first(&ppi->iface_entry->tag_stat_tree);
-	}
-
-	ts_entry = rb_entry(node, struct tag_stat, tn.node);
-	ppi->tag = ts_entry->tn.tag;
-	ppi->tag_pos = *pos;
-	ppi->tag_item_index = ppi->item_index;
-	return ts_entry;
-}
-
-static void *qtaguid_stats_proc_start(struct seq_file *m, loff_t *pos)
-{
-	struct proc_print_info *ppi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(ppi->net);
-	struct tag_stat *ts_entry = NULL;
-
-	spin_lock_bh(&qtaguid_net->iface_stat_list_lock);
-
-	if (*pos == 0) {
-		ppi->item_index = 1;
-		ppi->tag_pos = 0;
-		if (list_empty(&qtaguid_net->iface_stat_list)) {
-			ppi->iface_entry = NULL;
-		} else {
-			ppi->iface_entry =
-				list_first_entry(&qtaguid_net->iface_stat_list,
-						 struct iface_stat,
-						 list);
-			spin_lock_bh(&ppi->iface_entry->tag_stat_list_lock);
-		}
-		return SEQ_START_TOKEN;
-	}
-	if (!qtaguid_stats_proc_iface_stat_ptr_valid(qtaguid_net,
-						     ppi->iface_entry)) {
-		if (ppi->iface_entry) {
-			pr_err("qtaguid: %s(): iface_entry %p not found\n",
-			       __func__, ppi->iface_entry);
-			ppi->iface_entry = NULL;
-		}
-		return NULL;
-	}
-
-	spin_lock_bh(&ppi->iface_entry->tag_stat_list_lock);
-
-	if (!ppi->tag_pos) {
-		/* seq_read skipped first next call */
-		ts_entry = SEQ_START_TOKEN;
-	} else {
-		ts_entry = tag_stat_tree_search(
-				&ppi->iface_entry->tag_stat_tree, ppi->tag);
-		if (!ts_entry) {
-			pr_info("qtaguid: %s(): tag_stat.tag 0x%llx not found. Abort.\n",
-				__func__, ppi->tag);
-			return NULL;
-		}
-	}
-
-	if (*pos == ppi->tag_pos) { /* normal resume */
-		ppi->item_index = ppi->tag_item_index;
-	} else {
-		/* seq_read skipped a next call */
-		*pos = ppi->tag_pos;
-		ts_entry = qtaguid_stats_proc_next(m, ts_entry, pos);
-	}
-
-	return ts_entry;
-}
-
-static void qtaguid_stats_proc_stop(struct seq_file *m, void *v)
-{
-	struct proc_print_info *ppi = m->private;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(ppi->net);
-	if (ppi->iface_entry)
-		spin_unlock_bh(&ppi->iface_entry->tag_stat_list_lock);
-	spin_unlock_bh(&qtaguid_net->iface_stat_list_lock);
 }
 
 /*
@@ -2930,26 +2662,80 @@ static void qtaguid_stats_proc_stop(struct seq_file *m, void *v)
  * fs/proc/generic.c
  * Groups all protocols tx/rx bytes.
  */
-static int qtaguid_stats_proc_show(struct seq_file *m, void *v)
+static int qtaguid_stats_proc_read(char *page, char **num_items_returned,
+				off_t items_to_skip, int char_count, int *eof,
+				void *data)
 {
-	struct tag_stat *ts_entry = v;
+	struct proc_print_info ppi;
+	int len;
 
-	if (v == SEQ_START_TOKEN)
-		pp_stats_header(m);
-	else
-		pp_sets(m, ts_entry);
+	ppi.outp = page;
+	ppi.item_index = 0;
+	ppi.char_count = char_count;
+	ppi.num_items_returned = num_items_returned;
+	ppi.items_to_skip = items_to_skip;
 
-	return 0;
+	if (unlikely(module_passive)) {
+		len = pp_stats_line(&ppi, 0);
+		/* The header should always be shorter than the buffer. */
+		BUG_ON(len >= ppi.char_count);
+		(*num_items_returned)++;
+		*eof = 1;
+		return len;
+	}
+
+	CT_DEBUG("qtaguid:proc stats pid=%u tgid=%u uid=%u "
+		 "page=%p *num_items_returned=%p off=%ld "
+		 "char_count=%d *eof=%d\n",
+		 current->pid, current->tgid, current_fsuid(),
+		 page, *num_items_returned,
+		 items_to_skip, char_count, *eof);
+
+	if (*eof)
+		return 0;
+
+	/* The idx is there to help debug when things go belly up. */
+	len = pp_stats_line(&ppi, 0);
+	/* Don't advance the outp unless the whole line was printed */
+	if (len >= ppi.char_count) {
+		*ppi.outp = '\0';
+		return ppi.outp - page;
+	}
+	if (len) {
+		ppi.outp += len;
+		ppi.char_count -= len;
+		(*num_items_returned)++;
+	}
+
+	spin_lock_bh(&iface_stat_list_lock);
+	list_for_each_entry(ppi.iface_entry, &iface_stat_list, list) {
+		struct rb_node *node;
+		spin_lock_bh(&ppi.iface_entry->tag_stat_list_lock);
+		for (node = rb_first(&ppi.iface_entry->tag_stat_tree);
+		     node;
+		     node = rb_next(node)) {
+			ppi.ts_entry = rb_entry(node, struct tag_stat, tn.node);
+			if (!pp_sets(&ppi)) {
+				spin_unlock_bh(
+					&ppi.iface_entry->tag_stat_list_lock);
+				spin_unlock_bh(&iface_stat_list_lock);
+				return ppi.outp - page;
+			}
+		}
+		spin_unlock_bh(&ppi.iface_entry->tag_stat_list_lock);
+	}
+	spin_unlock_bh(&iface_stat_list_lock);
+
+	*eof = 1;
+	return ppi.outp - page;
 }
 
 /*------------------------------------------*/
 static int qtudev_open(struct inode *inode, struct file *file)
 {
-	struct net *net = current->nsproxy->net_ns;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
 	struct uid_tag_data *utd_entry;
-	struct proc_qtu_data *pqd_entry;
-	struct proc_qtu_data *new_pqd_entry;
+	struct proc_qtu_data  *pqd_entry;
+	struct proc_qtu_data  *new_pqd_entry;
 	int res;
 	bool utd_entry_found;
 
@@ -2957,28 +2743,24 @@ static int qtudev_open(struct inode *inode, struct file *file)
 		return 0;
 
 	DR_DEBUG("qtaguid: qtudev_open(): pid=%u tgid=%u uid=%u\n",
-		 current->pid, current->tgid,
-		 from_kuid(net->user_ns, current_fsuid()));
+		 current->pid, current->tgid, current_fsuid());
 
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
+	spin_lock_bh(&uid_tag_data_tree_lock);
 
 	/* Look for existing uid data, or alloc one. */
-	utd_entry = get_uid_data(qtaguid_net,
-				 from_kuid(net->user_ns, current_fsuid()),
-				 &utd_entry_found);
+	utd_entry = get_uid_data(current_fsuid(), &utd_entry_found);
 	if (IS_ERR_OR_NULL(utd_entry)) {
 		res = PTR_ERR(utd_entry);
-		goto err_unlock;
+		goto err;
 	}
 
 	/* Look for existing PID based proc_data */
-	pqd_entry = proc_qtu_data_tree_search(&qtaguid_net->proc_qtu_data_tree,
+	pqd_entry = proc_qtu_data_tree_search(&proc_qtu_data_tree,
 					      current->tgid);
 	if (pqd_entry) {
 		pr_err("qtaguid: qtudev_open(): %u/%u %u "
 		       "%s already opened\n",
-		       current->pid, current->tgid,
-		       from_kuid(net->user_ns, current_fsuid()),
+		       current->pid, current->tgid, current_fsuid(),
 		       QTU_DEV_NAME);
 		res = -EBUSY;
 		goto err_unlock_free_utd;
@@ -2988,41 +2770,38 @@ static int qtudev_open(struct inode *inode, struct file *file)
 	if (!new_pqd_entry) {
 		pr_err("qtaguid: qtudev_open(): %u/%u %u: "
 		       "proc data alloc failed\n",
-		       current->pid, current->tgid,
-		       from_kuid(net->user_ns, current_fsuid()));
+		       current->pid, current->tgid, current_fsuid());
 		res = -ENOMEM;
 		goto err_unlock_free_utd;
 	}
 	new_pqd_entry->pid = current->tgid;
-	new_pqd_entry->net = get_net(net);
 	INIT_LIST_HEAD(&new_pqd_entry->sock_tag_list);
 	new_pqd_entry->parent_tag_data = utd_entry;
 	utd_entry->num_pqd++;
 
 	proc_qtu_data_tree_insert(new_pqd_entry,
-				  &qtaguid_net->proc_qtu_data_tree);
+				  &proc_qtu_data_tree);
 
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
+	spin_unlock_bh(&uid_tag_data_tree_lock);
 	DR_DEBUG("qtaguid: tracking data for uid=%u in pqd=%p\n",
-		 from_kuid(net->user_ns, current_fsuid()), new_pqd_entry);
+		 current_fsuid(), new_pqd_entry);
 	file->private_data = new_pqd_entry;
 	return 0;
 
 err_unlock_free_utd:
 	if (!utd_entry_found) {
-		rb_erase(&utd_entry->node, &qtaguid_net->uid_tag_data_tree);
+		rb_erase(&utd_entry->node, &uid_tag_data_tree);
 		kfree(utd_entry);
 	}
-err_unlock:
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
+	spin_unlock_bh(&uid_tag_data_tree_lock);
+err:
 	return res;
 }
 
 static int qtudev_release(struct inode *inode, struct file *file)
 {
-	struct proc_qtu_data *pqd_entry = file->private_data;
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(pqd_entry->net);
-	struct uid_tag_data *utd_entry = pqd_entry->parent_tag_data;
+	struct proc_qtu_data  *pqd_entry = file->private_data;
+	struct uid_tag_data  *utd_entry = pqd_entry->parent_tag_data;
 	struct sock_tag *st_entry;
 	struct rb_root st_to_free_tree = RB_ROOT;
 	struct list_head *entry, *next;
@@ -3042,8 +2821,8 @@ static int qtudev_release(struct inode *inode, struct file *file)
 		 pqd_entry, pqd_entry->pid, utd_entry,
 		 utd_entry->num_active_tags);
 
-	spin_lock_bh(&qtaguid_net->sock_tag_list_lock);
-	spin_lock_bh(&qtaguid_net->uid_tag_data_tree_lock);
+	spin_lock_bh(&sock_tag_list_lock);
+	spin_lock_bh(&uid_tag_data_tree_lock);
 
 	list_for_each_safe(entry, next, &pqd_entry->sock_tag_list) {
 		st_entry = list_entry(entry, struct sock_tag, list);
@@ -3055,7 +2834,7 @@ static int qtudev_release(struct inode *inode, struct file *file)
 			 pqd_entry->parent_tag_data->uid);
 
 		utd_entry = uid_tag_data_tree_search(
-			&qtaguid_net->uid_tag_data_tree,
+			&uid_tag_data_tree,
 			get_uid_from_tag(st_entry->tag));
 		BUG_ON(IS_ERR_OR_NULL(utd_entry));
 		DR_DEBUG("qtaguid: %s(): "
@@ -3068,7 +2847,7 @@ static int qtudev_release(struct inode *inode, struct file *file)
 		tr->num_sock_tags--;
 		free_tag_ref_from_utd_entry(tr, utd_entry);
 
-		rb_erase(&st_entry->sock_node, &qtaguid_net->sock_tag_tree);
+		rb_erase(&st_entry->sock_node, &sock_tag_tree);
 		list_del(&st_entry->list);
 		/* Can't sockfd_put() within spinlock, do it later. */
 		sock_tag_tree_insert(st_entry, &st_to_free_tree);
@@ -3078,23 +2857,23 @@ static int qtudev_release(struct inode *inode, struct file *file)
 		 * using it (num_pqd is 0) and it doesn't have active tags
 		 * (num_active_tags is 0).
 		 */
-		put_utd_entry(pqd_entry->net, utd_entry);
+		put_utd_entry(utd_entry);
 	}
 
-	rb_erase(&pqd_entry->node, &qtaguid_net->proc_qtu_data_tree);
+	rb_erase(&pqd_entry->node, &proc_qtu_data_tree);
 	BUG_ON(pqd_entry->parent_tag_data->num_pqd < 1);
 	pqd_entry->parent_tag_data->num_pqd--;
-	put_utd_entry(pqd_entry->net, pqd_entry->parent_tag_data);
-	put_net(pqd_entry->net);
+	put_utd_entry(pqd_entry->parent_tag_data);
 	kfree(pqd_entry);
 	file->private_data = NULL;
 
-	spin_unlock_bh(&qtaguid_net->uid_tag_data_tree_lock);
-	spin_unlock_bh(&qtaguid_net->sock_tag_list_lock);
+	spin_unlock_bh(&uid_tag_data_tree_lock);
+	spin_unlock_bh(&sock_tag_list_lock);
+
 
 	sock_tag_tree_erase(&st_to_free_tree);
 
-	prdebug_full_state(qtaguid_net, 0, "%s(): pid=%u tgid=%u", __func__,
+	prdebug_full_state(0, "%s(): pid=%u tgid=%u", __func__,
 			   current->pid, current->tgid);
 	return 0;
 }
@@ -3113,167 +2892,49 @@ static struct miscdevice qtu_device = {
 	/* How sad it doesn't allow for defaults: .mode = S_IRUGO | S_IWUSR */
 };
 
-static const struct seq_operations proc_qtaguid_ctrl_seqops = {
-	.start = qtaguid_ctrl_proc_start,
-	.next = qtaguid_ctrl_proc_next,
-	.stop = qtaguid_ctrl_proc_stop,
-	.show = qtaguid_ctrl_proc_show,
-};
-
-static int proc_qtaguid_ctrl_open(struct inode *inode, struct file *file)
-{
-	struct proc_ctrl_print_info *pcpi;
-
-	pcpi = __seq_open_private(file, &proc_qtaguid_ctrl_seqops,
-				  sizeof(*pcpi));
-	if (!pcpi)
-		return -ENOMEM;
-
-	pcpi->net = PDE_DATA(inode);
-	return 0;
-}
-
-static const struct file_operations proc_qtaguid_ctrl_fops = {
-	.open		= proc_qtaguid_ctrl_open,
-	.read		= seq_read,
-	.write		= qtaguid_ctrl_proc_write,
-	.llseek		= seq_lseek,
-	.release	= seq_release_private,
-};
-
-static const struct seq_operations proc_qtaguid_stats_seqops = {
-	.start = qtaguid_stats_proc_start,
-	.next = qtaguid_stats_proc_next,
-	.stop = qtaguid_stats_proc_stop,
-	.show = qtaguid_stats_proc_show,
-};
-
-static int proc_qtaguid_stats_open(struct inode *inode, struct file *file)
-{
-	struct proc_print_info *ppi;
-
-	ppi = __seq_open_private(file, &proc_qtaguid_stats_seqops,
-				 sizeof(*ppi));
-	if (!ppi)
-		return -ENOMEM;
-
-	ppi->net = PDE_DATA(inode);
-	return 0;
-}
-
-static const struct file_operations proc_qtaguid_stats_fops = {
-	.open		= proc_qtaguid_stats_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= seq_release_private,
-};
-
 /*------------------------------------------*/
-static int __net_init qtaguid_proc_register(struct net *net)
+static int __init qtaguid_proc_register(struct proc_dir_entry **res_procdir)
 {
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-
-	qtaguid_net->procdir = proc_mkdir("xt_qtaguid", net->proc_net);
-	if (!qtaguid_net->procdir)
-		goto out1;
-
-	qtaguid_net->ctrl_file =
-		proc_create_data("ctrl", proc_ctrl_perms,
-				 qtaguid_net->procdir,
-				 &proc_qtaguid_ctrl_fops, net);
-	if (!qtaguid_net->ctrl_file)
-		goto out2;
-
-	qtaguid_net->stats_file =
-		proc_create_data("stats", proc_stats_perms,
-				 qtaguid_net->procdir,
-				 &proc_qtaguid_stats_fops, net);
-	if (!qtaguid_net->stats_file)
-		goto out3;
-
-	qtaguid_net->iface_stat_procdir =
-		proc_mkdir("iface_stat", qtaguid_net->procdir);
-	if (!qtaguid_net->iface_stat_procdir)
-		goto out4;
-
-	qtaguid_net->iface_stat_all_procfile =
-		proc_create_data("iface_stat_all", proc_iface_perms,
-				 qtaguid_net->procdir,
-				 &proc_iface_stat_all_fops, net);
-	if (!qtaguid_net->iface_stat_all_procfile)
-		goto out5;
-
-	qtaguid_net->iface_stat_fmt_procfile =
-		proc_create_data("iface_stat_fmt", proc_iface_perms,
-				 qtaguid_net->procdir,
-				 &proc_iface_stat_fmt_fops, net);
-	if (!qtaguid_net->iface_stat_fmt_procfile)
-		goto out6;
-
-	return 0;
-
-out6:
-	remove_proc_entry("iface_stat_all", qtaguid_net->procdir);
-out5:
-	remove_proc_entry("iface_stat", qtaguid_net->procdir);
-out4:
-	remove_proc_entry("stats", qtaguid_net->procdir);
-out3:
-	remove_proc_entry("ctrl", qtaguid_net->procdir);
-out2:
-	remove_proc_entry("xt_qtaguid", net->proc_net);
-out1:
-	return -ENOMEM;
-}
-
-static int __net_init qtaguid_net_init(struct net *net)
-{
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-
-	INIT_LIST_HEAD(&qtaguid_net->iface_stat_list);
-	spin_lock_init(&qtaguid_net->iface_stat_list_lock);
-
-	qtaguid_net->sock_tag_tree = RB_ROOT;
-	spin_lock_init(&qtaguid_net->sock_tag_list_lock);
-
-	qtaguid_net->tag_counter_set_tree = RB_ROOT;
-	spin_lock_init(&qtaguid_net->tag_counter_set_list_lock);
-
-	qtaguid_net->uid_tag_data_tree = RB_ROOT;
-	spin_lock_init(&qtaguid_net->uid_tag_data_tree_lock);
-
-	if (qtaguid_proc_register(net) < 0)
-		return -EACCES;
-
-	return 0;
-}
-
-static void __net_exit qtaguid_net_exit(struct net *net)
-{
-	struct qtaguid_net *qtaguid_net = qtaguid_pernet(net);
-	struct iface_stat *iface_entry, *tmp;
-
-	list_for_each_entry_safe(iface_entry, tmp,
-				 &qtaguid_net->iface_stat_list, list) {
-		iface_delete_proc(qtaguid_net, iface_entry);
-		tag_stat_tree_erase(&iface_entry->tag_stat_tree);
-		kfree(iface_entry);
+	int ret;
+	*res_procdir = proc_mkdir(module_procdirname, init_net.proc_net);
+	if (!*res_procdir) {
+		pr_err("qtaguid: failed to create proc/.../xt_qtaguid\n");
+		ret = -ENOMEM;
+		goto no_dir;
 	}
 
-	remove_proc_entry("iface_stat_fmt", qtaguid_net->procdir);
-	remove_proc_entry("iface_stat_all", qtaguid_net->procdir);
-	remove_proc_entry("iface_stat", qtaguid_net->procdir);
-	remove_proc_entry("stats", qtaguid_net->procdir);
-	remove_proc_entry("ctrl", qtaguid_net->procdir);
-	remove_proc_entry("xt_qtaguid", net->proc_net);
+	xt_qtaguid_ctrl_file = create_proc_entry("ctrl", proc_ctrl_perms,
+						*res_procdir);
+	if (!xt_qtaguid_ctrl_file) {
+		pr_err("qtaguid: failed to create xt_qtaguid/ctrl "
+			" file\n");
+		ret = -ENOMEM;
+		goto no_ctrl_entry;
+	}
+	xt_qtaguid_ctrl_file->read_proc = qtaguid_ctrl_proc_read;
+	xt_qtaguid_ctrl_file->write_proc = qtaguid_ctrl_proc_write;
 
-	sock_tag_tree_erase(&qtaguid_net->sock_tag_tree);
-	tag_counter_set_tree_erase(&qtaguid_net->tag_counter_set_tree);
-	uid_tag_data_tree_erase(&qtaguid_net->uid_tag_data_tree);
-	/* proc_qtu_data_tree should be empty already because the
-	 * netns won't be destroyed until all open file descriptors
-	 * for /dev/xt_qtaguid are closed.
+	xt_qtaguid_stats_file = create_proc_entry("stats", proc_stats_perms,
+						*res_procdir);
+	if (!xt_qtaguid_stats_file) {
+		pr_err("qtaguid: failed to create xt_qtaguid/stats "
+			"file\n");
+		ret = -ENOMEM;
+		goto no_stats_entry;
+	}
+	xt_qtaguid_stats_file->read_proc = qtaguid_stats_proc_read;
+	/*
+	 * TODO: add support counter hacking
+	 * xt_qtaguid_stats_file->write_proc = qtaguid_stats_proc_write;
 	 */
+	return 0;
+
+no_stats_entry:
+	remove_proc_entry("ctrl", *res_procdir);
+no_ctrl_entry:
+	remove_proc_entry("xt_qtaguid", NULL);
+no_dir:
+	return ret;
 }
 
 static struct xt_match qtaguid_mt_reg __read_mostly = {
@@ -3284,75 +2945,19 @@ static struct xt_match qtaguid_mt_reg __read_mostly = {
 	.name       = "owner",
 	.revision   = 1,
 	.family     = NFPROTO_UNSPEC,
-	.checkentry = qtaguid_check,
 	.match      = qtaguid_mt,
 	.matchsize  = sizeof(struct xt_qtaguid_match_info),
 	.me         = THIS_MODULE,
 };
 
-static struct pernet_operations qtaguid_net_ops = {
-	.init   = qtaguid_net_init,
-	.exit   = qtaguid_net_exit,
-	.id     = &qtaguid_net_id,
-	.size   = sizeof(struct qtaguid_net),
-};
-
 static int __init qtaguid_mt_init(void)
 {
-	int ret;
-
-	ret = register_pernet_subsys(&qtaguid_net_ops);
-	if (ret < 0)
-		goto out1;
-
-	ret = xt_register_match(&qtaguid_mt_reg);
-	if (ret < 0)
-		goto out2;
-
-	ret = register_netdevice_notifier(&iface_netdev_notifier_blk);
-	if (ret < 0) {
-		pr_err("qtaguid: iface_stat: init failed to register dev event handler\n");
-		goto out3;
-	}
-
-	ret = register_inetaddr_notifier(&iface_inetaddr_notifier_blk);
-	if (ret < 0) {
-		pr_err("qtaguid: iface_stat: init failed to register ipv4 dev event handler\n");
-		goto out4;
-	}
-
-	ret = register_inet6addr_notifier(&iface_inet6addr_notifier_blk);
-	if (ret < 0) {
-		pr_err("qtaguid: iface_stat: init failed to register ipv6 dev event handler\n");
-		goto out5;
-	}
-
-	ret = inet_release_notifier_register(&qtaguid_untag_cb);
-	if (ret < 0) {
-		pr_err("qtaguid: failed to register blocking_notifier_chain onto inet_release\n");
-		goto out6;
-	}
-
-	ret = misc_register(&qtu_device);
-	if (ret < 0)
-		goto out7;
-
+	if (qtaguid_proc_register(&xt_qtaguid_procdir)
+	    || iface_stat_init(xt_qtaguid_procdir)
+	    || xt_register_match(&qtaguid_mt_reg)
+	    || misc_register(&qtu_device))
+		return -1;
 	return 0;
-
-out7:
-	inet_release_notifier_unregister(&qtaguid_untag_cb);
-out6:
-	unregister_inet6addr_notifier(&iface_inet6addr_notifier_blk);
-out5:
-	unregister_inetaddr_notifier(&iface_inetaddr_notifier_blk);
-out4:
-	unregister_netdevice_notifier(&iface_netdev_notifier_blk);
-out3:
-	xt_unregister_match(&qtaguid_mt_reg);
-out2:
-	unregister_pernet_subsys(&qtaguid_net_ops);
-out1:
-	return ret;
 }
 
 /*

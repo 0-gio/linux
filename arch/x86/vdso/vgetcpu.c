@@ -7,6 +7,7 @@
 
 #include <linux/kernel.h>
 #include <linux/getcpu.h>
+#include <linux/jiffies.h>
 #include <linux/time.h>
 #include <asm/vsyscall.h>
 #include <asm/vgtod.h>
@@ -16,10 +17,15 @@ __vdso_getcpu(unsigned *cpu, unsigned *node, struct getcpu_cache *unused)
 {
 	unsigned int p;
 
-	p = __getcpu();
-
+	if (VVAR(vgetcpu_mode) == VGETCPU_RDTSCP) {
+		/* Load per CPU data from RDTSCP */
+		native_read_tscp(&p);
+	} else {
+		/* Load per CPU data from GDT */
+		asm("lsl %1,%0" : "=r" (p) : "r" (__PER_CPU_SEG));
+	}
 	if (cpu)
-		*cpu = p & VGETCPU_CPU_MASK;
+		*cpu = p & 0xfff;
 	if (node)
 		*node = p >> 12;
 	return 0;

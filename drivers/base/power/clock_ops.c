@@ -6,6 +6,7 @@
  * This file is released under the GPLv2.
  */
 
+#include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/device.h>
 #include <linux/io.h>
@@ -14,8 +15,6 @@
 #include <linux/clk.h>
 #include <linux/slab.h>
 #include <linux/err.h>
-#include <linux/pm_domain.h>
-#include <linux/pm_runtime.h>
 
 #ifdef CONFIG_PM
 
@@ -34,21 +33,6 @@ struct pm_clock_entry {
 };
 
 /**
- * pm_clk_enable - Enable a clock, reporting any errors
- * @dev: The device for the given clock
- * @clk: The clock being enabled.
- */
-static inline int __pm_clk_enable(struct device *dev, struct clk *clk)
-{
-	int ret = clk_enable(clk);
-	if (ret)
-		dev_err(dev, "%s: failed to enable clk %p, error %d\n",
-			__func__, clk, ret);
-
-	return ret;
-}
-
-/**
  * pm_clk_acquire - Acquire a device clock.
  * @dev: Device whose clock is to be acquired.
  * @ce: PM clock entry corresponding to the clock.
@@ -59,7 +43,6 @@ static void pm_clk_acquire(struct device *dev, struct pm_clock_entry *ce)
 	if (IS_ERR(ce->clk)) {
 		ce->status = PCE_STATUS_ERROR;
 	} else {
-		clk_prepare(ce->clk);
 		ce->status = PCE_STATUS_ACQUIRED;
 		dev_dbg(dev, "Clock %s managed by runtime PM.\n", ce->con_id);
 	}
@@ -82,8 +65,10 @@ int pm_clk_add(struct device *dev, const char *con_id)
 		return -EINVAL;
 
 	ce = kzalloc(sizeof(*ce), GFP_KERNEL);
-	if (!ce)
+	if (!ce) {
+		dev_err(dev, "Not enough memory for clock entry.\n");
 		return -ENOMEM;
+	}
 
 	if (con_id) {
 		ce->con_id = kstrdup(con_id, GFP_KERNEL);
@@ -116,10 +101,8 @@ static void __pm_clk_remove(struct pm_clock_entry *ce)
 		if (ce->status == PCE_STATUS_ENABLED)
 			clk_disable(ce->clk);
 
-		if (ce->status >= PCE_STATUS_ACQUIRED) {
-			clk_unprepare(ce->clk);
+		if (ce->status >= PCE_STATUS_ACQUIRED)
 			clk_put(ce->clk);
-		}
 	}
 
 	kfree(ce->con_id);
@@ -186,7 +169,8 @@ void pm_clk_init(struct device *dev)
  */
 int pm_clk_create(struct device *dev)
 {
-	return dev_pm_get_subsys_data(dev);
+	int ret = dev_pm_get_subsys_data(dev);
+	return ret < 0 ? ret : 0;
 }
 
 /**
@@ -266,7 +250,6 @@ int pm_clk_resume(struct device *dev)
 	struct pm_subsys_data *psd = dev_to_psd(dev);
 	struct pm_clock_entry *ce;
 	unsigned long flags;
-	int ret;
 
 	dev_dbg(dev, "%s()\n", __func__);
 
@@ -277,9 +260,8 @@ int pm_clk_resume(struct device *dev)
 
 	list_for_each_entry(ce, &psd->clock_list, node) {
 		if (ce->status < PCE_STATUS_ERROR) {
-			ret = __pm_clk_enable(dev, ce->clk);
-			if (!ret)
-				ce->status = PCE_STATUS_ENABLED;
+			clk_enable(ce->clk);
+			ce->status = PCE_STATUS_ENABLED;
 		}
 	}
 
@@ -325,7 +307,7 @@ static int pm_clk_notify(struct notifier_block *nb,
 		if (error)
 			break;
 
-		dev_pm_domain_set(dev, clknb->pm_domain);
+		dev->pm_domain = clknb->pm_domain;
 		if (clknb->con_ids[0]) {
 			for (con_id = clknb->con_ids; *con_id; con_id++)
 				pm_clk_add(dev, *con_id);
@@ -338,7 +320,7 @@ static int pm_clk_notify(struct notifier_block *nb,
 		if (dev->pm_domain != clknb->pm_domain)
 			break;
 
-		dev_pm_domain_set(dev, NULL);
+		dev->pm_domain = NULL;
 		pm_clk_destroy(dev);
 		break;
 	}
@@ -368,13 +350,8 @@ int pm_clk_suspend(struct device *dev)
 
 	spin_lock_irqsave(&psd->lock, flags);
 
-	list_for_each_entry_reverse(ce, &psd->clock_list, node) {
-		if (ce->status < PCE_STATUS_ERROR) {
-			if (ce->status == PCE_STATUS_ENABLED)
-				clk_disable(ce->clk);
-			ce->status = PCE_STATUS_ACQUIRED;
-		}
-	}
+	list_for_each_entry_reverse(ce, &psd->clock_list, node)
+		clk_disable(ce->clk);
 
 	spin_unlock_irqrestore(&psd->lock, flags);
 
@@ -390,7 +367,6 @@ int pm_clk_resume(struct device *dev)
 	struct pm_subsys_data *psd = dev_to_psd(dev);
 	struct pm_clock_entry *ce;
 	unsigned long flags;
-	int ret;
 
 	dev_dbg(dev, "%s()\n", __func__);
 
@@ -400,13 +376,8 @@ int pm_clk_resume(struct device *dev)
 
 	spin_lock_irqsave(&psd->lock, flags);
 
-	list_for_each_entry(ce, &psd->clock_list, node) {
-		if (ce->status < PCE_STATUS_ERROR) {
-			ret = __pm_clk_enable(dev, ce->clk);
-			if (!ret)
-				ce->status = PCE_STATUS_ENABLED;
-		}
-	}
+	list_for_each_entry(ce, &psd->clock_list, node)
+		clk_enable(ce->clk);
 
 	spin_unlock_irqrestore(&psd->lock, flags);
 
@@ -426,7 +397,7 @@ static void enable_clock(struct device *dev, const char *con_id)
 
 	clk = clk_get(dev, con_id);
 	if (!IS_ERR(clk)) {
-		clk_prepare_enable(clk);
+		clk_enable(clk);
 		clk_put(clk);
 		dev_info(dev, "Runtime PM disabled, clock forced on.\n");
 	}
@@ -443,7 +414,7 @@ static void disable_clock(struct device *dev, const char *con_id)
 
 	clk = clk_get(dev, con_id);
 	if (!IS_ERR(clk)) {
-		clk_disable_unprepare(clk);
+		clk_disable(clk);
 		clk_put(clk);
 		dev_info(dev, "Runtime PM disabled, clock forced off.\n");
 	}

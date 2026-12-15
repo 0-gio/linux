@@ -17,12 +17,8 @@
 #include "dm-bufio.h"
 
 #include <linux/module.h>
-#include <linux/async.h>
-#include <linux/delay.h>
 #include <linux/device-mapper.h>
-#include <linux/mount.h>
 #include <crypto/hash.h>
-#include "dm-verity.h"
 
 #define DM_MSG_PREFIX			"verity"
 
@@ -31,7 +27,6 @@
 #define DM_VERITY_DEFAULT_PREFETCH_SIZE	262144
 
 #define DM_VERITY_MAX_LEVELS		63
-#define DM_VERITY_NUM_POSITIONAL_ARGS	10
 
 static unsigned dm_verity_prefetch_cluster = DM_VERITY_DEFAULT_PREFETCH_SIZE;
 
@@ -59,8 +54,8 @@ struct dm_verity {
 	unsigned digest_size;	/* digest size for the current hash algorithm */
 	unsigned shash_descsize;/* the size of temporary space for crypto */
 	int hash_failed;	/* set to 1 if hash of any block failed */
-	int error_behavior;	/* selects error behavior on io erros */
 
+	mempool_t *io_mempool;	/* mempool of struct dm_verity_io */
 	mempool_t *vec_mempool;	/* mempool of bio vector */
 
 	struct workqueue_struct *verify_wq;
@@ -71,6 +66,7 @@ struct dm_verity {
 
 struct dm_verity_io {
 	struct dm_verity *v;
+	struct bio *bio;
 
 	/* original values of bio->bi_end_io and bio->bi_private */
 	bio_end_io_t *orig_bi_end_io;
@@ -79,9 +75,14 @@ struct dm_verity_io {
 	sector_t block;
 	unsigned n_blocks;
 
-	struct bvec_iter iter;
+	/* saved bio vector */
+	struct bio_vec *io_vec;
+	unsigned io_vec_size;
 
 	struct work_struct work;
+
+	/* A space for short vectors; longer vectors are allocated separately. */
+	struct bio_vec io_vec_inline[DM_VERITY_IO_VEC_INLINE];
 
 	/*
 	 * Three variably-size fields follow this struct:
@@ -93,127 +94,6 @@ struct dm_verity_io {
 	 * To access them use: io_hash_desc(), io_real_digest() and io_want_digest().
 	 */
 };
-
-struct dm_verity_prefetch_work {
-	struct work_struct work;
-	struct dm_verity *v;
-	sector_t block;
-	unsigned n_blocks;
-};
-
-/* Provide a lightweight means of specifying the global default for
- * error behavior: eio, reboot, or none
- * Legacy support for 0 = eio, 1 = reboot/panic, 2 = none, 3 = notify.
- * This is matched to the enum in dm-verity.h.
- */
-static const char *allowed_error_behaviors[] = { "eio", "panic", "none",
-						 "notify", NULL };
-static char *error_behavior = "eio";
-module_param(error_behavior, charp, 0644);
-MODULE_PARM_DESC(error_behavior, "Behavior on error "
-				 "(eio, panic, none, notify)");
-
-/* Controls whether verity_get_device will wait forever for a device. */
-static int dev_wait;
-module_param(dev_wait, int, 0444);
-MODULE_PARM_DESC(dev_wait, "Wait forever for a backing device");
-
-static BLOCKING_NOTIFIER_HEAD(verity_error_notifier);
-
-int dm_verity_register_error_notifier(struct notifier_block *nb)
-{
-	return blocking_notifier_chain_register(&verity_error_notifier, nb);
-}
-EXPORT_SYMBOL_GPL(dm_verity_register_error_notifier);
-
-int dm_verity_unregister_error_notifier(struct notifier_block *nb)
-{
-	return blocking_notifier_chain_unregister(&verity_error_notifier, nb);
-}
-EXPORT_SYMBOL_GPL(dm_verity_unregister_error_notifier);
-
-/* If the request is not successful, this handler takes action.
- * TODO make this call a registered handler.
- */
-static void verity_error(struct dm_verity *v, struct dm_verity_io *io,
-			 int error)
-{
-	const char *message = v->hash_failed ? "integrity" : "block";
-	int error_behavior = DM_VERITY_ERROR_BEHAVIOR_PANIC;
-	dev_t devt = 0;
-	u64 block = ~0;
-	struct dm_verity_error_state error_state;
-	/* If the hash did not fail, then this is likely transient. */
-	int transient = !v->hash_failed;
-
-	devt = v->data_dev->bdev->bd_dev;
-	error_behavior = v->error_behavior;
-	if (io)
-		block = io->block;
-
-	DMERR_LIMIT("verification failure occurred: %s failure%s", message,
-		    transient ? " (transient)" : "");
-
-	if (error_behavior == DM_VERITY_ERROR_BEHAVIOR_NOTIFY) {
-		error_state.code = error;
-		error_state.transient = transient;
-		error_state.block = block;
-		error_state.message = message;
-		error_state.dev_start = v->data_start;
-		error_state.dev_len = v->data_blocks;
-		error_state.dev = v->data_dev->bdev;
-		error_state.hash_dev_start = v->hash_start;
-		error_state.hash_dev_len = v->hash_blocks;
-		error_state.hash_dev = v->hash_dev->bdev;
-
-		/* Set default fallthrough behavior. */
-		error_state.behavior = DM_VERITY_ERROR_BEHAVIOR_PANIC;
-		error_behavior = DM_VERITY_ERROR_BEHAVIOR_PANIC;
-
-		if (!blocking_notifier_call_chain(
-		    &verity_error_notifier, transient, &error_state)) {
-			error_behavior = error_state.behavior;
-		}
-	}
-
-	switch (error_behavior) {
-	case DM_VERITY_ERROR_BEHAVIOR_EIO:
-		break;
-	case DM_VERITY_ERROR_BEHAVIOR_NONE:
-		break;
-	default:
-		goto do_panic;
-	}
-	return;
-
-do_panic:
-	panic("dm-verity failure: "
-	      "device:%u:%u error:%d block:%llu message:%s",
-	      MAJOR(devt), MINOR(devt), error, (u64)block, message);
-}
-
-/**
- * verity_parse_error_behavior - parse a behavior charp to the enum
- * @behavior:	NUL-terminated char array
- *
- * Checks if the behavior is valid either as text or as an index digit
- * and returns the proper enum value or -1 on error.
- */
-static int verity_parse_error_behavior(const char *behavior)
-{
-	const char **allowed = allowed_error_behaviors;
-	char index = '0';
-
-	for (; *allowed; allowed++, index++)
-		if (!strcmp(*allowed, behavior) || behavior[0] == index)
-			break;
-
-	if (!*allowed)
-		return -1;
-
-	/* Convert to the integer index matching the enum. */
-	return allowed - allowed_error_behaviors;
-}
 
 static struct shash_desc *io_hash_desc(struct dm_verity *v, struct dm_verity_io *io)
 {
@@ -399,10 +279,9 @@ release_ret_r:
 static int verity_verify_io(struct dm_verity_io *io)
 {
 	struct dm_verity *v = io->v;
-	struct bio *bio = dm_bio_from_per_bio_data(io,
-						   v->ti->per_bio_data_size);
 	unsigned b;
 	int i;
+	unsigned vector = 0, offset = 0;
 
 	for (b = 0; b < io->n_blocks; b++) {
 		struct shash_desc *desc;
@@ -450,25 +329,31 @@ test_block_hash:
 				return r;
 			}
 		}
+
 		todo = 1 << v->data_dev_block_bits;
 		do {
+			struct bio_vec *bv;
 			u8 *page;
 			unsigned len;
-			struct bio_vec bv = bio_iter_iovec(bio, io->iter);
 
-			page = kmap_atomic(bv.bv_page);
-			len = bv.bv_len;
+			BUG_ON(vector >= io->io_vec_size);
+			bv = &io->io_vec[vector];
+			page = kmap_atomic(bv->bv_page);
+			len = bv->bv_len - offset;
 			if (likely(len >= todo))
 				len = todo;
-			r = crypto_shash_update(desc, page + bv.bv_offset, len);
+			r = crypto_shash_update(desc,
+					page + bv->bv_offset + offset, len);
 			kunmap_atomic(page);
-
 			if (r < 0) {
 				DMERR("crypto_shash_update failed: %d", r);
 				return r;
 			}
-
-			bio_advance_iter(bio, &io->iter, len);
+			offset += len;
+			if (likely(offset == bv->bv_len)) {
+				offset = 0;
+				vector++;
+			}
 			todo -= len;
 		} while (todo);
 
@@ -493,6 +378,8 @@ test_block_hash:
 			return -EIO;
 		}
 	}
+	BUG_ON(vector != io->io_vec_size);
+	BUG_ON(offset);
 
 	return 0;
 }
@@ -502,15 +389,18 @@ test_block_hash:
  */
 static void verity_finish_io(struct dm_verity_io *io, int error)
 {
+	struct bio *bio = io->bio;
 	struct dm_verity *v = io->v;
-	struct bio *bio = dm_bio_from_per_bio_data(io, v->ti->per_bio_data_size);
 
-	if (error)
-		verity_error(v, io, error);
 	bio->bi_end_io = io->orig_bi_end_io;
 	bio->bi_private = io->orig_bi_private;
 
-	bio_endio_nodec(bio, error);
+	if (io->io_vec != io->io_vec_inline)
+		mempool_free(io->io_vec, v->vec_mempool);
+
+	mempool_free(io, v->io_mempool);
+
+	bio_endio(bio, error);
 }
 
 static void verity_work(struct work_struct *w)
@@ -528,6 +418,7 @@ static void verity_end_io(struct bio *bio, int error)
 		verity_finish_io(io, error);
 		return;
 	}
+
 	INIT_WORK(&io->work, verity_work);
 	queue_work(io->v->verify_wq, &io->work);
 }
@@ -537,27 +428,24 @@ static void verity_end_io(struct bio *bio, int error)
  * The root buffer is not prefetched, it is assumed that it will be cached
  * all the time.
  */
-static void verity_prefetch_io(struct work_struct *work)
+static void verity_prefetch_io(struct dm_verity *v, struct dm_verity_io *io)
 {
-	struct dm_verity_prefetch_work *pw =
-		container_of(work, struct dm_verity_prefetch_work, work);
-	struct dm_verity *v = pw->v;
 	int i;
 
 	for (i = v->levels - 2; i >= 0; i--) {
 		sector_t hash_block_start;
 		sector_t hash_block_end;
-		verity_hash_at_level(v, pw->block, i, &hash_block_start, NULL);
-		verity_hash_at_level(v, pw->block + pw->n_blocks - 1, i, &hash_block_end, NULL);
+		verity_hash_at_level(v, io->block, i, &hash_block_start, NULL);
+		verity_hash_at_level(v, io->block + io->n_blocks - 1, i, &hash_block_end, NULL);
 		if (!i) {
-			unsigned cluster = ACCESS_ONCE(dm_verity_prefetch_cluster);
+			unsigned cluster = *(volatile unsigned *)&dm_verity_prefetch_cluster;
 
 			cluster >>= v->data_dev_block_bits;
 			if (unlikely(!cluster))
 				goto no_prefetch_cluster;
 
 			if (unlikely(cluster & (cluster - 1)))
-				cluster = 1 << __fls(cluster);
+				cluster = 1 << (fls(cluster) - 1);
 
 			hash_block_start &= ~(sector_t)(cluster - 1);
 			hash_block_end |= cluster - 1;
@@ -568,67 +456,55 @@ no_prefetch_cluster:
 		dm_bufio_prefetch(v->bufio, hash_block_start,
 				  hash_block_end - hash_block_start + 1);
 	}
-
-	kfree(pw);
-}
-
-static void verity_submit_prefetch(struct dm_verity *v, struct dm_verity_io *io)
-{
-	struct dm_verity_prefetch_work *pw;
-
-	pw = kmalloc(sizeof(struct dm_verity_prefetch_work),
-		GFP_NOIO | __GFP_NORETRY | __GFP_NOMEMALLOC | __GFP_NOWARN);
-
-	if (!pw)
-		return;
-
-	INIT_WORK(&pw->work, verity_prefetch_io);
-	pw->v = v;
-	pw->block = io->block;
-	pw->n_blocks = io->n_blocks;
-	queue_work(v->verify_wq, &pw->work);
 }
 
 /*
  * Bio map function. It allocates dm_verity_io structure and bio vector and
  * fills them. Then it issues prefetches and the I/O.
  */
-static int verity_map(struct dm_target *ti, struct bio *bio)
+static int verity_map(struct dm_target *ti, struct bio *bio,
+		      union map_info *map_context)
 {
 	struct dm_verity *v = ti->private;
 	struct dm_verity_io *io;
 
 	bio->bi_bdev = v->data_dev->bdev;
-	bio->bi_iter.bi_sector = verity_map_sector(v, bio->bi_iter.bi_sector);
+	bio->bi_sector = verity_map_sector(v, bio->bi_sector);
 
-	if (((unsigned)bio->bi_iter.bi_sector | bio_sectors(bio)) &
+	if (((unsigned)bio->bi_sector | bio_sectors(bio)) &
 	    ((1 << (v->data_dev_block_bits - SECTOR_SHIFT)) - 1)) {
 		DMERR_LIMIT("unaligned io");
 		return -EIO;
 	}
 
-	if (bio_end_sector(bio) >>
+	if ((bio->bi_sector + bio_sectors(bio)) >>
 	    (v->data_dev_block_bits - SECTOR_SHIFT) > v->data_blocks) {
 		DMERR_LIMIT("io out of range");
 		return -EIO;
 	}
 
-	if (bio_data_dir(bio) == WRITE) {
+	if (bio_data_dir(bio) == WRITE)
 		return -EIO;
-	}
 
-	io = dm_per_bio_data(bio, ti->per_bio_data_size);
+	io = mempool_alloc(v->io_mempool, GFP_NOIO);
 	io->v = v;
+	io->bio = bio;
 	io->orig_bi_end_io = bio->bi_end_io;
 	io->orig_bi_private = bio->bi_private;
-	io->block = bio->bi_iter.bi_sector >> (v->data_dev_block_bits - SECTOR_SHIFT);
-	io->n_blocks = bio->bi_iter.bi_size >> v->data_dev_block_bits;
+	io->block = bio->bi_sector >> (v->data_dev_block_bits - SECTOR_SHIFT);
+	io->n_blocks = bio->bi_size >> v->data_dev_block_bits;
 
 	bio->bi_end_io = verity_end_io;
 	bio->bi_private = io;
-	io->iter = bio->bi_iter;
+	io->io_vec_size = bio->bi_vcnt - bio->bi_idx;
+	if (io->io_vec_size < DM_VERITY_IO_VEC_INLINE)
+		io->io_vec = io->io_vec_inline;
+	else
+		io->io_vec = mempool_alloc(v->vec_mempool, GFP_NOIO);
+	memcpy(io->io_vec, bio_iovec(bio),
+	       io->io_vec_size * sizeof(struct bio_vec));
 
-	verity_submit_prefetch(v, io);
+	verity_prefetch_io(v, io);
 
 	generic_make_request(bio);
 
@@ -638,8 +514,8 @@ static int verity_map(struct dm_target *ti, struct bio *bio)
 /*
  * Status: V (valid) or C (corruption found)
  */
-static void verity_status(struct dm_target *ti, status_type_t type,
-			  unsigned status_flags, char *result, unsigned maxlen)
+static int verity_status(struct dm_target *ti, status_type_t type,
+			 char *result, unsigned maxlen)
 {
 	struct dm_verity *v = ti->private;
 	unsigned sz = 0;
@@ -670,6 +546,8 @@ static void verity_status(struct dm_target *ti, status_type_t type,
 				DMEMIT("%02x", v->salt[x]);
 		break;
 	}
+
+	return 0;
 }
 
 static int verity_ioctl(struct dm_target *ti, unsigned cmd,
@@ -732,6 +610,9 @@ static void verity_dtr(struct dm_target *ti)
 	if (v->vec_mempool)
 		mempool_destroy(v->vec_mempool);
 
+	if (v->io_mempool)
+		mempool_destroy(v->io_mempool);
+
 	if (v->bufio)
 		dm_bufio_client_destroy(v->bufio);
 
@@ -752,189 +633,6 @@ static void verity_dtr(struct dm_target *ti)
 	kfree(v);
 }
 
-static int verity_get_device(struct dm_target *ti, char *devname,
-			     struct dm_dev **dm_dev)
-{
-	do {
-		/* Try the normal path first since if everything is ready, it
-		 * will be the fastest.
-		 */
-		if (!dm_get_device(ti, devname, /*FMODE_READ*/
-				   dm_table_get_mode(ti->table), dm_dev))
-			return 0;
-
-		if (!dev_wait)
-			break;
-
-		/* No need to be too aggressive since this is a slow path. */
-		msleep(500);
-	} while (driver_probe_done() != 0 || *dm_dev == NULL);
-	return -1;
-}
-
-struct verity_args {
-	int version;
-	char *data_device;
-	char *hash_device;
-	int data_block_size_bits;
-	int hash_block_size_bits;
-	u64 num_data_blocks;
-	u64 hash_start_block;
-	char *algorithm;
-	char *digest;
-	char *salt;
-	char *error_behavior;
-};
-
-static void pr_args(struct verity_args *args)
-{
-	printk(KERN_INFO "VERITY args: version=%d data_device=%s hash_device=%s"
-		" data_block_size_bits=%d hash_block_size_bits=%d"
-		" num_data_blocks=%lld hash_start_block=%lld"
-		" algorithm=%s digest=%s salt=%s error_behavior=%s\n",
-		args->version,
-		args->data_device,
-		args->hash_device,
-		args->data_block_size_bits,
-		args->hash_block_size_bits,
-		args->num_data_blocks,
-		args->hash_start_block,
-		args->algorithm,
-		args->digest,
-		args->salt,
-		args->error_behavior);
-}
-
-/*
- * positional_args - collects the argments using the positional
- * parameters.
- * arg# - parameter
- *    0 - version
- *    1 - data device
- *    2 - hash device - may be same as data device
- *    3 - data block size log2
- *    4 - hash block size log2
- *    5 - number of data blocks
- *    6 - hash start block
- *    7 - algorithm
- *    8 - digest
- *    9 - salt
- */
-static char *positional_args(unsigned argc, char **argv,
-				struct verity_args *args)
-{
-	unsigned num;
-	unsigned long long num_ll;
-	char dummy;
-
-	if (argc != DM_VERITY_NUM_POSITIONAL_ARGS)
-		return "Invalid argument count: exactly 10 arguments required";
-
-	if (sscanf(argv[0], "%d%c", &num, &dummy) != 1 ||
-	    num < 0 || num > 1)
-		return "Invalid version";
-	args->version = num;
-
-	args->data_device = argv[1];
-	args->hash_device = argv[2];
-
-
-	if (sscanf(argv[3], "%u%c", &num, &dummy) != 1 ||
-	    !num || (num & (num - 1)) ||
-	    num > PAGE_SIZE)
-		return "Invalid data device block size";
-	args->data_block_size_bits = ffs(num) - 1;
-
-	if (sscanf(argv[4], "%u%c", &num, &dummy) != 1 ||
-	    !num || (num & (num - 1)) ||
-	    num > INT_MAX)
-		return "Invalid hash device block size";
-	args->hash_block_size_bits = ffs(num) - 1;
-
-	if (sscanf(argv[5], "%llu%c", &num_ll, &dummy) != 1 ||
-	    (sector_t)(num_ll << (args->data_block_size_bits - SECTOR_SHIFT))
-	    >> (args->data_block_size_bits - SECTOR_SHIFT) != num_ll)
-		return "Invalid data blocks";
-	args->num_data_blocks = num_ll;
-
-
-	if (sscanf(argv[6], "%llu%c", &num_ll, &dummy) != 1 ||
-	    (sector_t)(num_ll << (args->hash_block_size_bits - SECTOR_SHIFT))
-	    >> (args->hash_block_size_bits - SECTOR_SHIFT) != num_ll)
-		return "Invalid hash start";
-	args->hash_start_block = num_ll;
-
-
-	args->algorithm = argv[7];
-	args->digest = argv[8];
-	args->salt = argv[9];
-
-	return NULL;
-}
-
-static void splitarg(char *arg, char **key, char **val)
-{
-	*key = strsep(&arg, "=");
-	*val = strsep(&arg, "");
-}
-
-static char *chromeos_args(unsigned argc, char **argv, struct verity_args *args)
-{
-	char *key, *val;
-	unsigned long num;
-	int i;
-
-	args->version = 0;
-	args->data_block_size_bits = 12;
-	args->hash_block_size_bits = 12;
-	for (i = 0; i < argc; ++i) {
-		DMWARN("Argument %d: '%s'", i, argv[i]);
-		splitarg(argv[i], &key, &val);
-		if (!key) {
-			DMWARN("Bad argument %d: missing key?", i);
-			return "Bad argument: missing key";
-		}
-		if (!val) {
-			DMWARN("Bad argument %d='%s': missing value", i, key);
-			return "Bad argument: missing value";
-		}
-		if (!strcmp(key, "alg")) {
-			args->algorithm = val;
-		} else if (!strcmp(key, "payload")) {
-			args->data_device = val;
-		} else if (!strcmp(key, "hashtree")) {
-			args->hash_device = val;
-		} else if (!strcmp(key, "root_hexdigest")) {
-			args->digest = val;
-		} else if (!strcmp(key, "hashstart")) {
-			if (kstrtoul(val, 10, &num))
-				return "Invalid hashstart";
-			args->hash_start_block =
-				num >> (args->hash_block_size_bits - SECTOR_SHIFT);
-			args->num_data_blocks = args->hash_start_block;
-		} else if (!strcmp(key, "error_behavior")) {
-			args->error_behavior = val;
-		} else if (!strcmp(key, "salt")) {
-			args->salt = val;
-		}
-	}
-	if (!args->salt)
-		args->salt = "";
-
-#define NEEDARG(n) \
-	if (!(n)) { \
-		return "Missing argument: " #n; \
-	}
-
-	NEEDARG(args->algorithm);
-	NEEDARG(args->data_device);
-	NEEDARG(args->hash_device);
-	NEEDARG(args->digest);
-
-#undef NEEDARG
-	return NULL;
-}
-
 /*
  * Target parameters:
  *	<version>	The current format is version 1.
@@ -951,22 +649,13 @@ static char *chromeos_args(unsigned argc, char **argv, struct verity_args *args)
  */
 static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 {
-	struct verity_args args = { 0 };
 	struct dm_verity *v;
+	unsigned num;
+	unsigned long long num_ll;
 	int r;
 	int i;
 	sector_t hash_position;
-
-	args.error_behavior = error_behavior;
-	if (argc == DM_VERITY_NUM_POSITIONAL_ARGS)
-		ti->error = positional_args(argc, argv, &args);
-	else
-		ti->error = chromeos_args(argc, argv, &args);
-	if (ti->error)
-		return -EINVAL;
-	if (0)
-		pr_args(&args);
-
+	char dummy;
 
 	v = kzalloc(sizeof(struct dm_verity), GFP_KERNEL);
 	if (!v) {
@@ -976,46 +665,83 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 	ti->private = v;
 	v->ti = ti;
 
-	v->version = args.version;
+	if ((dm_table_get_mode(ti->table) & ~FMODE_READ)) {
+		ti->error = "Device must be readonly";
+		r = -EINVAL;
+		goto bad;
+	}
 
-	r = verity_get_device(ti, args.data_device, &v->data_dev);
+	if (argc != 10) {
+		ti->error = "Invalid argument count: exactly 10 arguments required";
+		r = -EINVAL;
+		goto bad;
+	}
+
+	if (sscanf(argv[0], "%d%c", &num, &dummy) != 1 ||
+	    num < 0 || num > 1) {
+		ti->error = "Invalid version";
+		r = -EINVAL;
+		goto bad;
+	}
+	v->version = num;
+
+	r = dm_get_device(ti, argv[1], FMODE_READ, &v->data_dev);
 	if (r) {
 		ti->error = "Data device lookup failed";
 		goto bad;
 	}
 
-	r = verity_get_device(ti, args.hash_device, &v->hash_dev);
+	r = dm_get_device(ti, argv[2], FMODE_READ, &v->hash_dev);
 	if (r) {
 		ti->error = "Data device lookup failed";
 		goto bad;
 	}
 
-	v->data_dev_block_bits = args.data_block_size_bits;
-	if ((1 << v->data_dev_block_bits) <
-	    bdev_logical_block_size(v->data_dev->bdev)) {
+	if (sscanf(argv[3], "%u%c", &num, &dummy) != 1 ||
+	    !num || (num & (num - 1)) ||
+	    num < bdev_logical_block_size(v->data_dev->bdev) ||
+	    num > PAGE_SIZE) {
 		ti->error = "Invalid data device block size";
 		r = -EINVAL;
 		goto bad;
 	}
+	v->data_dev_block_bits = ffs(num) - 1;
 
-	v->hash_dev_block_bits = args.hash_block_size_bits;
-	if ((1 << v->data_dev_block_bits) <
-	    bdev_logical_block_size(v->hash_dev->bdev)) {
+	if (sscanf(argv[4], "%u%c", &num, &dummy) != 1 ||
+	    !num || (num & (num - 1)) ||
+	    num < bdev_logical_block_size(v->hash_dev->bdev) ||
+	    num > INT_MAX) {
 		ti->error = "Invalid hash device block size";
 		r = -EINVAL;
 		goto bad;
 	}
+	v->hash_dev_block_bits = ffs(num) - 1;
 
-	v->data_blocks = args.num_data_blocks;
+	if (sscanf(argv[5], "%llu%c", &num_ll, &dummy) != 1 ||
+	    num_ll << (v->data_dev_block_bits - SECTOR_SHIFT) !=
+	    (sector_t)num_ll << (v->data_dev_block_bits - SECTOR_SHIFT)) {
+		ti->error = "Invalid data blocks";
+		r = -EINVAL;
+		goto bad;
+	}
+	v->data_blocks = num_ll;
+
 	if (ti->len > (v->data_blocks << (v->data_dev_block_bits - SECTOR_SHIFT))) {
 		ti->error = "Data device is too small";
 		r = -EINVAL;
 		goto bad;
 	}
 
-	v->hash_start = args.hash_start_block;
+	if (sscanf(argv[6], "%llu%c", &num_ll, &dummy) != 1 ||
+	    num_ll << (v->hash_dev_block_bits - SECTOR_SHIFT) !=
+	    (sector_t)num_ll << (v->hash_dev_block_bits - SECTOR_SHIFT)) {
+		ti->error = "Invalid hash start";
+		r = -EINVAL;
+		goto bad;
+	}
+	v->hash_start = num_ll;
 
-	v->alg_name = kstrdup(args.algorithm, GFP_KERNEL);
+	v->alg_name = kstrdup(argv[7], GFP_KERNEL);
 	if (!v->alg_name) {
 		ti->error = "Cannot allocate algorithm name";
 		r = -ENOMEM;
@@ -1044,23 +770,23 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 		r = -ENOMEM;
 		goto bad;
 	}
-	if (strlen(args.digest) != v->digest_size * 2 ||
-	    hex2bin(v->root_digest, args.digest, v->digest_size)) {
+	if (strlen(argv[8]) != v->digest_size * 2 ||
+	    hex2bin(v->root_digest, argv[8], v->digest_size)) {
 		ti->error = "Invalid root digest";
 		r = -EINVAL;
 		goto bad;
 	}
 
-	if (strcmp(args.salt, "-")) {
-		v->salt_size = strlen(args.salt) / 2;
+	if (strcmp(argv[9], "-")) {
+		v->salt_size = strlen(argv[9]) / 2;
 		v->salt = kmalloc(v->salt_size, GFP_KERNEL);
 		if (!v->salt) {
 			ti->error = "Cannot allocate salt";
 			r = -ENOMEM;
 			goto bad;
 		}
-		if (strlen(args.salt) != v->salt_size * 2 ||
-		    hex2bin(v->salt, args.salt, v->salt_size)) {
+		if (strlen(argv[9]) != v->salt_size * 2 ||
+		    hex2bin(v->salt, argv[9], v->salt_size)) {
 			ti->error = "Invalid salt";
 			r = -EINVAL;
 			goto bad;
@@ -1068,7 +794,7 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 	}
 
 	v->hash_per_block_bits =
-		__fls((1 << v->hash_dev_block_bits) / v->digest_size);
+		fls((1 << v->hash_dev_block_bits) / v->digest_size) - 1;
 
 	v->levels = 0;
 	if (v->data_blocks)
@@ -1087,8 +813,9 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 	for (i = v->levels - 1; i >= 0; i--) {
 		sector_t s;
 		v->hash_level_block[i] = hash_position;
-		s = (v->data_blocks + ((sector_t)1 << ((i + 1) * v->hash_per_block_bits)) - 1)
-					>> ((i + 1) * v->hash_per_block_bits);
+		s = verity_position_at_level(v, v->data_blocks, i);
+		s = (s >> v->hash_per_block_bits) +
+		    !!(s & ((1 << v->hash_per_block_bits) - 1));
 		if (hash_position + s < hash_position) {
 			ti->error = "Hash device offset overflow";
 			r = -E2BIG;
@@ -1114,7 +841,13 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 		goto bad;
 	}
 
-	ti->per_bio_data_size = roundup(sizeof(struct dm_verity_io) + v->shash_descsize + v->digest_size * 2, __alignof__(struct dm_verity_io));
+	v->io_mempool = mempool_create_kmalloc_pool(DM_VERITY_MEMPOOL_SIZE,
+	  sizeof(struct dm_verity_io) + v->shash_descsize + v->digest_size * 2);
+	if (!v->io_mempool) {
+		ti->error = "Cannot allocate io mempool";
+		r = -ENOMEM;
+		goto bad;
+	}
 
 	v->vec_mempool = mempool_create_kmalloc_pool(DM_VERITY_MEMPOOL_SIZE,
 					BIO_MAX_PAGES * sizeof(struct bio_vec));
@@ -1132,16 +865,6 @@ static int verity_ctr(struct dm_target *ti, unsigned argc, char **argv)
 		goto bad;
 	}
 
-	/* chromeos allows setting error_behavior from both the module
-	 * parameters and the device args.
-	 */
-	v->error_behavior = verity_parse_error_behavior(args.error_behavior);
-	if (v->error_behavior == -1) {
-		ti->error = "Bad error_behavior supplied";
-		r = -EINVAL;
-		goto bad;
-	}
-
 	return 0;
 
 bad:
@@ -1152,7 +875,7 @@ bad:
 
 static struct target_type verity_target = {
 	.name		= "verity",
-	.version	= {1, 2, 0},
+	.version	= {1, 0, 0},
 	.module		= THIS_MODULE,
 	.ctr		= verity_ctr,
 	.dtr		= verity_dtr,

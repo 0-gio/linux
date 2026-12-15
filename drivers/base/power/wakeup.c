@@ -7,7 +7,6 @@
  */
 
 #include <linux/device.h>
-#include <linux/platform_device.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/capability.h>
@@ -15,20 +14,16 @@
 #include <linux/suspend.h>
 #include <linux/seq_file.h>
 #include <linux/debugfs.h>
-#include <linux/types.h>
-#include <linux/syscore_ops.h>
-#include <trace/events/power.h>
 
 #include "power.h"
+
+#define TIMEOUT		100
 
 /*
  * If set, the suspend/hibernate code will abort transitions to a sleep state
  * if wakeup events are registered during or immediately before the transition.
  */
-bool events_check_enabled __read_mostly;
-
-/* If set and the system is suspending, terminate the suspend. */
-static bool pm_abort_suspend __read_mostly;
+bool events_check_enabled;
 
 /*
  * Combined counters of registered wakeup events and wakeup events in progress.
@@ -56,12 +51,6 @@ static DEFINE_SPINLOCK(events_lock);
 static void pm_wakeup_timer_fn(unsigned long data);
 
 static LIST_HEAD(wakeup_sources);
-
-static DECLARE_WAIT_QUEUE_HEAD(wakeup_count_wait_queue);
-
-static enum pm_wakeup_type wakeup_source_type;
-
-static struct platform_wakeup_source_ops *platform_wakeup_ops;
 
 /**
  * wakeup_source_prepare - Prepare a new wakeup source for initialization.
@@ -137,19 +126,16 @@ EXPORT_SYMBOL_GPL(wakeup_source_destroy);
  */
 void wakeup_source_add(struct wakeup_source *ws)
 {
-	unsigned long flags;
-
 	if (WARN_ON(!ws))
 		return;
 
 	spin_lock_init(&ws->lock);
 	setup_timer(&ws->timer, pm_wakeup_timer_fn, (unsigned long)ws);
 	ws->active = false;
-	ws->last_time = ktime_get();
 
-	spin_lock_irqsave(&events_lock, flags);
+	spin_lock_irq(&events_lock);
 	list_add_rcu(&ws->entry, &wakeup_sources);
-	spin_unlock_irqrestore(&events_lock, flags);
+	spin_unlock_irq(&events_lock);
 }
 EXPORT_SYMBOL_GPL(wakeup_source_add);
 
@@ -159,14 +145,12 @@ EXPORT_SYMBOL_GPL(wakeup_source_add);
  */
 void wakeup_source_remove(struct wakeup_source *ws)
 {
-	unsigned long flags;
-
 	if (WARN_ON(!ws))
 		return;
 
-	spin_lock_irqsave(&events_lock, flags);
+	spin_lock_irq(&events_lock);
 	list_del_rcu(&ws->entry);
-	spin_unlock_irqrestore(&events_lock, flags);
+	spin_unlock_irq(&events_lock);
 	synchronize_rcu();
 }
 EXPORT_SYMBOL_GPL(wakeup_source_remove);
@@ -215,7 +199,6 @@ static int device_wakeup_attach(struct device *dev, struct wakeup_source *ws)
 		return -EEXIST;
 	}
 	dev->power.wakeup = ws;
-	ws->dev = dev;
 	spin_unlock_irq(&dev->power.lock);
 	return 0;
 }
@@ -286,24 +269,6 @@ int device_wakeup_disable(struct device *dev)
 EXPORT_SYMBOL_GPL(device_wakeup_disable);
 
 /**
- * device_set_wakeup_type - Set the wakeup type for a device
- * @dev: Device to handle.
- * @type: device wakeup type.
- *
- * Sets the wakeup type to user, automatic, unknown, or invalid. The default
- * type for a device is unknown. Device must be able to wake the system.
- */
-int device_set_wakeup_type(struct device *dev, enum pm_wakeup_type type)
-{
-	if (!dev->power.can_wakeup)
-		return -EINVAL;
-
-	dev->power.wakeup_source_type = type;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(device_set_wakeup_type);
-
-/**
  * device_set_wakeup_capable - Set/reset device wakeup capability flag.
  * @dev: Device to handle.
  * @capable: Whether or not @dev is capable of waking up the system from sleep.
@@ -347,16 +312,10 @@ int device_init_wakeup(struct device *dev, bool enable)
 {
 	int ret = 0;
 
-	if (!dev)
-		return -EINVAL;
-
 	if (enable) {
 		device_set_wakeup_capable(dev, true);
 		ret = device_wakeup_enable(dev);
 	} else {
-		if (dev->power.can_wakeup)
-			device_wakeup_disable(dev);
-
 		device_set_wakeup_capable(dev, false);
 	}
 
@@ -376,22 +335,6 @@ int device_set_wakeup_enable(struct device *dev, bool enable)
 	return enable ? device_wakeup_enable(dev) : device_wakeup_disable(dev);
 }
 EXPORT_SYMBOL_GPL(device_set_wakeup_enable);
-
-/**
- * device_set_wakeup_data - This is used to store platform specific data used to
- * determine which device woke the system for a system resume.
- * @dev: Device to set data for
- * @data: platform specific data
- */
-int device_set_wakeup_data(struct device *dev, void *data)
-{
-	if (!dev || !dev->power.can_wakeup)
-		return -EINVAL;
-
-	dev->power.wakeup_data = data;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(device_set_wakeup_data);
 
 /*
  * The functions below use the observation that each wakeup event starts a
@@ -431,51 +374,12 @@ EXPORT_SYMBOL_GPL(device_set_wakeup_data);
  */
 static void wakeup_source_activate(struct wakeup_source *ws)
 {
-	unsigned int cec;
-
-	/*
-	 * active wakeup source should bring the system
-	 * out of PM_SUSPEND_FREEZE state
-	 */
-	freeze_wake();
-
-	/*
-	 * only set the wakeup_type if we've suspended yet (wakeup_source_type
-	 * is not WAKEUP_INVALID). Otherwise, we want to report WAKEUP_USER if
-	 * we see any user wakeups, even if the most recent or first wakeup is
-	 * WAKEUP_UNKNOWN or WAKEUP_AUTOMATIC.
-	 */
-	if (wakeup_source_type != WAKEUP_INVALID &&
-	    ws->dev &&
-	    ws->dev->power.wakeup_source_type != WAKEUP_UNKNOWN &&
-	    wakeup_source_type != WAKEUP_USER)
-		wakeup_source_type = ws->dev->power.wakeup_source_type;
-
 	ws->active = true;
 	ws->active_count++;
 	ws->last_time = ktime_get();
-	if (ws->autosleep_enabled)
-		ws->start_prevent_time = ws->last_time;
 
 	/* Increment the counter of events in progress. */
-	cec = atomic_inc_return(&combined_event_count);
-
-	trace_wakeup_source_activate(ws->name, cec);
-}
-
-/**
- * wakeup_source_report_event - Report wakeup event using the given source.
- * @ws: Wakeup source to report the event for.
- */
-static void wakeup_source_report_event(struct wakeup_source *ws)
-{
-	ws->event_count++;
-	/* This is racy, but the counter is approximate anyway. */
-	if (events_check_enabled)
-		ws->wakeup_count++;
-
-	if (!ws->active)
-		wakeup_source_activate(ws);
+	atomic_inc(&combined_event_count);
 }
 
 /**
@@ -493,7 +397,10 @@ void __pm_stay_awake(struct wakeup_source *ws)
 
 	spin_lock_irqsave(&ws->lock, flags);
 
-	wakeup_source_report_event(ws);
+	ws->event_count++;
+	if (!ws->active)
+		wakeup_source_activate(ws);
+
 	del_timer(&ws->timer);
 	ws->timer_expires = 0;
 
@@ -525,17 +432,6 @@ void pm_stay_awake(struct device *dev)
 }
 EXPORT_SYMBOL_GPL(pm_stay_awake);
 
-#ifdef CONFIG_PM_AUTOSLEEP
-static void update_prevent_sleep_time(struct wakeup_source *ws, ktime_t now)
-{
-	ktime_t delta = ktime_sub(now, ws->start_prevent_time);
-	ws->prevent_sleep_time = ktime_add(ws->prevent_sleep_time, delta);
-}
-#else
-static inline void update_prevent_sleep_time(struct wakeup_source *ws,
-					     ktime_t now) {}
-#endif
-
 /**
  * wakup_source_deactivate - Mark given wakeup source as inactive.
  * @ws: Wakeup source to handle.
@@ -546,7 +442,6 @@ static inline void update_prevent_sleep_time(struct wakeup_source *ws,
  */
 static void wakeup_source_deactivate(struct wakeup_source *ws)
 {
-	unsigned int cnt, inpr, cec;
 	ktime_t duration;
 	ktime_t now;
 
@@ -573,23 +468,14 @@ static void wakeup_source_deactivate(struct wakeup_source *ws)
 	if (ktime_to_ns(duration) > ktime_to_ns(ws->max_time))
 		ws->max_time = duration;
 
-	ws->last_time = now;
 	del_timer(&ws->timer);
 	ws->timer_expires = 0;
-
-	if (ws->autosleep_enabled)
-		update_prevent_sleep_time(ws, now);
 
 	/*
 	 * Increment the counter of registered wakeup events and decrement the
 	 * couter of wakeup events in progress simultaneously.
 	 */
-	cec = atomic_add_return(MAX_IN_PROGRESS, &combined_event_count);
-	trace_wakeup_source_deactivate(ws->name, cec);
-
-	split_counters(&cnt, &inpr);
-	if (!inpr && waitqueue_active(&wakeup_count_wait_queue))
-		wake_up(&wakeup_count_wait_queue);
+	atomic_add(MAX_IN_PROGRESS, &combined_event_count);
 }
 
 /**
@@ -650,10 +536,8 @@ static void pm_wakeup_timer_fn(unsigned long data)
 	spin_lock_irqsave(&ws->lock, flags);
 
 	if (ws->active && ws->timer_expires
-	    && time_after_eq(jiffies, ws->timer_expires)) {
+	    && time_after_eq(jiffies, ws->timer_expires))
 		wakeup_source_deactivate(ws);
-		ws->expire_count++;
-	}
 
 	spin_unlock_irqrestore(&ws->lock, flags);
 }
@@ -680,7 +564,9 @@ void __pm_wakeup_event(struct wakeup_source *ws, unsigned int msec)
 
 	spin_lock_irqsave(&ws->lock, flags);
 
-	wakeup_source_report_event(ws);
+	ws->event_count++;
+	if (!ws->active)
+		wakeup_source_activate(ws);
 
 	if (!msec) {
 		wakeup_source_deactivate(ws);
@@ -722,62 +608,23 @@ void pm_wakeup_event(struct device *dev, unsigned int msec)
 }
 EXPORT_SYMBOL_GPL(pm_wakeup_event);
 
-void pm_get_active_wakeup_sources(char *pending_wakeup_source, size_t max)
+/**
+ * pm_wakeup_update_hit_counts - Update hit counts of all active wakeup sources.
+ */
+static void pm_wakeup_update_hit_counts(void)
 {
-	struct wakeup_source *ws, *last_active_ws = NULL;
-	int len = 0;
-	bool active = false;
-
-	rcu_read_lock();
-	list_for_each_entry_rcu(ws, &wakeup_sources, entry) {
-		if (ws->active) {
-			if (!active)
-				len += scnprintf(pending_wakeup_source, max,
-						"Pending Wakeup Sources: ");
-			len += scnprintf(pending_wakeup_source + len, max - len,
-				"%s ", ws->name);
-			active = true;
-		} else if (!active &&
-			   (!last_active_ws ||
-			    ktime_to_ns(ws->last_time) >
-			    ktime_to_ns(last_active_ws->last_time))) {
-			last_active_ws = ws;
-		}
-	}
-	if (!active && last_active_ws) {
-		scnprintf(pending_wakeup_source, max,
-				"Last active Wakeup Source: %s",
-				last_active_ws->name);
-	}
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL_GPL(pm_get_active_wakeup_sources);
-
-void pm_print_active_wakeup_sources(void)
-{
+	unsigned long flags;
 	struct wakeup_source *ws;
-	int active = 0;
-	struct wakeup_source *last_activity_ws = NULL;
 
 	rcu_read_lock();
 	list_for_each_entry_rcu(ws, &wakeup_sources, entry) {
-		if (ws->active) {
-			pr_info("active wakeup source: %s\n", ws->name);
-			active = 1;
-		} else if (!active &&
-			   (!last_activity_ws ||
-			    ktime_to_ns(ws->last_time) >
-			    ktime_to_ns(last_activity_ws->last_time))) {
-			last_activity_ws = ws;
-		}
+		spin_lock_irqsave(&ws->lock, flags);
+		if (ws->active)
+			ws->hit_count++;
+		spin_unlock_irqrestore(&ws->lock, flags);
 	}
-
-	if (!active && last_activity_ws)
-		pr_info("last active wakeup source: %s\n",
-			last_activity_ws->name);
 	rcu_read_unlock();
 }
-EXPORT_SYMBOL_GPL(pm_print_active_wakeup_sources);
 
 /**
  * pm_wakeup_pending - Check if power transition in progress should be aborted.
@@ -801,60 +648,32 @@ bool pm_wakeup_pending(void)
 		events_check_enabled = !ret;
 	}
 	spin_unlock_irqrestore(&events_lock, flags);
-
-	if (ret) {
-		pr_info("PM: Wakeup pending, aborting suspend\n");
-		pm_print_active_wakeup_sources();
-	}
-
-	return ret || pm_abort_suspend;
-}
-
-void pm_system_wakeup(void)
-{
-	pm_abort_suspend = true;
-	freeze_wake();
-}
-
-void pm_wakeup_clear(void)
-{
-	pm_abort_suspend = false;
-}
-
-void pm_set_wakeup_type(enum pm_wakeup_type type)
-{
-	wakeup_source_type = type;
+	if (ret)
+		pm_wakeup_update_hit_counts();
+	return ret;
 }
 
 /**
  * pm_get_wakeup_count - Read the number of registered wakeup events.
  * @count: Address to store the value at.
- * @block: Whether or not to block.
  *
- * Store the number of registered wakeup events at the address in @count.  If
- * @block is set, block until the current number of wakeup events being
- * processed is zero.
+ * Store the number of registered wakeup events at the address in @count.  Block
+ * if the current number of wakeup events being processed is nonzero.
  *
- * Return 'false' if the current number of wakeup events being processed is
- * nonzero.  Otherwise return 'true'.
+ * Return 'false' if the wait for the number of wakeup events being processed to
+ * drop down to zero has been interrupted by a signal (and the current number
+ * of wakeup events being processed is still nonzero).  Otherwise return 'true'.
  */
-bool pm_get_wakeup_count(unsigned int *count, bool block)
+bool pm_get_wakeup_count(unsigned int *count)
 {
 	unsigned int cnt, inpr;
 
-	if (block) {
-		DEFINE_WAIT(wait);
-
-		for (;;) {
-			prepare_to_wait(&wakeup_count_wait_queue, &wait,
-					TASK_INTERRUPTIBLE);
-			split_counters(&cnt, &inpr);
-			if (inpr == 0 || signal_pending(current))
-				break;
-
-			schedule();
-		}
-		finish_wait(&wakeup_count_wait_queue, &wait);
+	for (;;) {
+		split_counters(&cnt, &inpr);
+		if (inpr == 0 || signal_pending(current))
+			break;
+		pm_wakeup_update_hit_counts();
+		schedule_timeout_interruptible(msecs_to_jiffies(TIMEOUT));
 	}
 
 	split_counters(&cnt, &inpr);
@@ -875,46 +694,19 @@ bool pm_get_wakeup_count(unsigned int *count, bool block)
 bool pm_save_wakeup_count(unsigned int count)
 {
 	unsigned int cnt, inpr;
-	unsigned long flags;
 
 	events_check_enabled = false;
-	spin_lock_irqsave(&events_lock, flags);
+	spin_lock_irq(&events_lock);
 	split_counters(&cnt, &inpr);
 	if (cnt == count && inpr == 0) {
 		saved_count = count;
 		events_check_enabled = true;
 	}
-	spin_unlock_irqrestore(&events_lock, flags);
+	spin_unlock_irq(&events_lock);
+	if (!events_check_enabled)
+		pm_wakeup_update_hit_counts();
 	return events_check_enabled;
 }
-
-#ifdef CONFIG_PM_AUTOSLEEP
-/**
- * pm_wakep_autosleep_enabled - Modify autosleep_enabled for all wakeup sources.
- * @enabled: Whether to set or to clear the autosleep_enabled flags.
- */
-void pm_wakep_autosleep_enabled(bool set)
-{
-	struct wakeup_source *ws;
-	ktime_t now = ktime_get();
-
-	rcu_read_lock();
-	list_for_each_entry_rcu(ws, &wakeup_sources, entry) {
-		spin_lock_irq(&ws->lock);
-		if (ws->autosleep_enabled != set) {
-			ws->autosleep_enabled = set;
-			if (ws->active) {
-				if (set)
-					ws->start_prevent_time = now;
-				else
-					update_prevent_sleep_time(ws, now);
-			}
-		}
-		spin_unlock_irq(&ws->lock);
-	}
-	rcu_read_unlock();
-}
-#endif /* CONFIG_PM_AUTOSLEEP */
 
 static struct dentry *wakeup_sources_stats_dentry;
 
@@ -931,37 +723,27 @@ static int print_wakeup_source_stats(struct seq_file *m,
 	ktime_t max_time;
 	unsigned long active_count;
 	ktime_t active_time;
-	ktime_t prevent_sleep_time;
 	int ret;
 
 	spin_lock_irqsave(&ws->lock, flags);
 
 	total_time = ws->total_time;
 	max_time = ws->max_time;
-	prevent_sleep_time = ws->prevent_sleep_time;
 	active_count = ws->active_count;
 	if (ws->active) {
-		ktime_t now = ktime_get();
-
-		active_time = ktime_sub(now, ws->last_time);
+		active_time = ktime_sub(ktime_get(), ws->last_time);
 		total_time = ktime_add(total_time, active_time);
 		if (active_time.tv64 > max_time.tv64)
 			max_time = active_time;
-
-		if (ws->autosleep_enabled)
-			prevent_sleep_time = ktime_add(prevent_sleep_time,
-				ktime_sub(now, ws->start_prevent_time));
 	} else {
 		active_time = ktime_set(0, 0);
 	}
 
-	ret = seq_printf(m, "%-12s\t%lu\t\t%lu\t\t%lu\t\t%lu\t\t"
-			"%lld\t\t%lld\t\t%lld\t\t%lld\t\t%lld\n",
-			ws->name, active_count, ws->event_count,
-			ws->wakeup_count, ws->expire_count,
+	ret = seq_printf(m, "%-12s\t%lu\t\t%lu\t\t%lu\t\t"
+			"%lld\t\t%lld\t\t%lld\t\t%lld\n",
+			ws->name, active_count, ws->event_count, ws->hit_count,
 			ktime_to_ms(active_time), ktime_to_ms(total_time),
-			ktime_to_ms(max_time), ktime_to_ms(ws->last_time),
-			ktime_to_ms(prevent_sleep_time));
+			ktime_to_ms(max_time), ktime_to_ms(ws->last_time));
 
 	spin_unlock_irqrestore(&ws->lock, flags);
 
@@ -976,9 +758,8 @@ static int wakeup_sources_stats_show(struct seq_file *m, void *unused)
 {
 	struct wakeup_source *ws;
 
-	seq_puts(m, "name\t\tactive_count\tevent_count\twakeup_count\t"
-		"expire_count\tactive_since\ttotal_time\tmax_time\t"
-		"last_change\tprevent_suspend_time\n");
+	seq_puts(m, "name\t\tactive_count\tevent_count\thit_count\t"
+		"active_since\ttotal_time\tmax_time\tlast_change\n");
 
 	rcu_read_lock();
 	list_for_each_entry_rcu(ws, &wakeup_sources, entry)
@@ -992,76 +773,6 @@ static int wakeup_sources_stats_open(struct inode *inode, struct file *file)
 {
 	return single_open(file, wakeup_sources_stats_show, NULL);
 }
-
-/**
- * wakeup_find_source - resume function to find what woke the
- * system.
- *
- * This uses the platform wakeup ops to figure out which wakeup source woke the
- * system. The name of the wakeup source is logged and the type of wakeup source
- * is stored.
- */
-static int __maybe_unused wakeup_find_source(struct device *dev)
-{
-	struct wakeup_source *ws;
-	void *plat_data;
-
-	if (!platform_wakeup_ops || !platform_wakeup_ops->get ||
-	    !platform_wakeup_ops->put || !platform_wakeup_ops->match)
-		return 0;
-
-	/* The platform data is defined by the platform/arch. Rather than
-	 * retrieve the data everytime in the match function, just get it once
-	 * here. */
-	plat_data = platform_wakeup_ops->get();
-	if (!plat_data)
-		return 0;
-
-	rcu_read_lock();
-	list_for_each_entry_rcu(ws, &wakeup_sources, entry) {
-		/* Wakeup source must have a device associated with it. */
-		if (!ws->dev)
-			continue;
-		if (platform_wakeup_ops->match(ws->dev->power.wakeup_data,
-					     plat_data)) {
-			wakeup_source_type = ws->dev->power.wakeup_source_type;
-			dev_info(dev, "System wakeup source: %s\n", ws->name);
-			goto out;
-		}
-	}
-	dev_info(dev, "System wakeup source unknown\n");
-out:
-	rcu_read_unlock();
-	platform_wakeup_ops->put(plat_data);
-	return 0;
-}
-
-/**
- * pm_get_wakeup_source_type - return the highest level wakeup type since the
- * system woke up.
- *
- * USER > AUTOMATIC > UNKNOWN
- */
-enum pm_wakeup_type pm_get_wakeup_source_type(void)
-{
-	return wakeup_source_type;
-}
-EXPORT_SYMBOL_GPL(pm_get_wakeup_source_type);
-
-/**
- * wakeup_register_platform_ops - register platform ops for figuring out what
- * woke the system.
- * @ops: Contains the get, put, and match functions for wakeup data
- */
-int wakeup_register_platform_ops(struct platform_wakeup_source_ops *ops)
-{
-	if (!ops)
-		return -EINVAL;
-
-	platform_wakeup_ops = ops;
-	return 0;
-}
-EXPORT_SYMBOL_GPL(wakeup_register_platform_ops);
 
 static const struct file_operations wakeup_sources_stats_fops = {
 	.owner = THIS_MODULE,
@@ -1079,47 +790,3 @@ static int __init wakeup_sources_debugfs_init(void)
 }
 
 postcore_initcall(wakeup_sources_debugfs_init);
-
-static const struct dev_pm_ops wakeup_source_ops = {
-	.resume_early = wakeup_find_source,
-};
-
-static int wakeup_platform_driver_probe(struct platform_device *dev)
-{
-	return 0;
-}
-
-static struct platform_driver wakeup_source_driver = {
-	.driver = {
-		.name = "wakeup_source",
-		.owner = THIS_MODULE,
-		.pm = &wakeup_source_ops,
-	},
-	.probe = wakeup_platform_driver_probe,
-};
-
-static struct platform_device wakeup_source_device = {
-	.name = "wakeup_source",
-};
-
-static int __init wakeup_platform_driver_init(void)
-{
-	int ret;
-	wakeup_source_type = WAKEUP_INVALID;
-
-	ret = platform_driver_register(&wakeup_source_driver);
-	if (unlikely(ret)) {
-		pr_warn("Unable to register wakeup source driver\n");
-		return ret;
-	}
-
-	ret = platform_device_register(&wakeup_source_device);
-	if (unlikely(ret)) {
-		pr_warn("Unable to register wakeup source device\n");
-		return ret;
-	}
-
-	return ret;
-}
-
-late_initcall(wakeup_platform_driver_init);

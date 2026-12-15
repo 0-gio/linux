@@ -79,8 +79,7 @@ enum phy_event {
 	PHYE_OOB_DONE         = 1,
 	PHYE_OOB_ERROR        = 2,
 	PHYE_SPINUP_HOLD      = 3, /* hot plug SATA, no COMWAKE sent */
-	PHYE_RESUME_TIMEOUT   = 4,
-	PHY_NUM_EVENTS        = 5,
+	PHY_NUM_EVENTS        = 4,
 };
 
 enum discover_event {
@@ -88,10 +87,8 @@ enum discover_event {
 	DISCE_REVALIDATE_DOMAIN = 1,
 	DISCE_PORT_GONE         = 2,
 	DISCE_PROBE		= 3,
-	DISCE_SUSPEND		= 4,
-	DISCE_RESUME		= 5,
-	DISCE_DESTRUCT		= 6,
-	DISC_NUM_EVENTS		= 7,
+	DISCE_DESTRUCT		= 4,
+	DISC_NUM_EVENTS		= 5,
 };
 
 /* ---------- Expander Devices ---------- */
@@ -118,7 +115,7 @@ struct ex_phy {
 
 	enum ex_phy_state phy_state;
 
-	enum sas_device_type attached_dev_type;
+	enum sas_dev_type attached_dev_type;
 	enum sas_linkrate linkrate;
 
 	u8   attached_sata_host:1;
@@ -131,7 +128,7 @@ struct ex_phy {
 	u8   attached_sas_addr[SAS_ADDR_SIZE];
 	u8   attached_phy_id;
 
-	int phy_change_count;
+	u8   phy_change_count;
 	enum routing_attribute routing_attr;
 	u8   virtual:1;
 
@@ -144,7 +141,7 @@ struct ex_phy {
 struct expander_device {
 	struct list_head children;
 
-	int    ex_change_count;
+	u16    ex_change_count;
 	u16    max_route_indexes;
 	u8     num_phys;
 
@@ -166,35 +163,25 @@ enum ata_command_set {
         ATAPI_COMMAND_SET = 1,
 };
 
-#define ATA_RESP_FIS_SIZE 24
-
 struct sata_device {
         enum   ata_command_set command_set;
         struct smp_resp        rps_resp; /* report_phy_sata_resp */
         u8     port_no;        /* port number, if this is a PM (Port) */
+        struct list_head children; /* PM Ports if this is a PM */
 
 	struct ata_port *ap;
 	struct ata_host ata_host;
-	u8     fis[ATA_RESP_FIS_SIZE];
-};
-
-struct ssp_device {
-	struct list_head eh_list_node; /* pending a user requested eh action */
-	struct scsi_lun reset_lun;
+	struct ata_taskfile tf;
 };
 
 enum {
 	SAS_DEV_GONE,
-	SAS_DEV_FOUND, /* device notified to lldd */
 	SAS_DEV_DESTROY,
-	SAS_DEV_EH_PENDING,
-	SAS_DEV_LU_RESET,
-	SAS_DEV_RESET,
 };
 
 struct domain_device {
 	spinlock_t done_lock;
-	enum sas_device_type dev_type;
+        enum sas_dev_type dev_type;
 
         enum sas_linkrate linkrate;
         enum sas_linkrate min_linkrate;
@@ -223,7 +210,6 @@ struct domain_device {
         union {
                 struct expander_device ex_dev;
                 struct sata_device     sata_dev; /* STP & directly attached */
-		struct ssp_device      ssp_dev;
         };
 
         void *lldd_dev;
@@ -277,7 +263,6 @@ struct asd_sas_port {
 	enum   sas_linkrate linkrate;
 
 	struct sas_work work;
-	int suspended;
 
 /* public: */
 	int id;
@@ -326,7 +311,6 @@ struct asd_sas_phy {
 	unsigned long phy_events_pending;
 
 	int error;
-	int suspended;
 
 	struct sas_phy *phy;
 
@@ -400,10 +384,7 @@ struct sas_ha_struct {
 	struct list_head  defer_q; /* work queued while draining */
 	struct mutex	  drain_mutex;
 	unsigned long	  state;
-	spinlock_t	  lock;
-	int		  eh_active;
-	wait_queue_head_t eh_wait_q;
-	struct list_head  eh_dev_q;
+	spinlock_t 	  state_lock;
 
 	struct mutex disco_mutex;
 
@@ -556,7 +537,7 @@ enum exec_status {
  */
 struct ata_task_resp {
 	u16  frame_len;
-	u8   ending_fis[ATA_RESP_FIS_SIZE];	  /* dev to host or data-in */
+	u8   ending_fis[24];	  /* dev to host or data-in */
 };
 
 #define SAS_STATUS_BUF_SIZE 96
@@ -607,7 +588,7 @@ struct sas_ssp_task {
 	u8     enable_first_burst:1;
 	enum   task_attribute task_attr;
 	u8     task_prio;
-	struct scsi_cmnd *cmd;
+	u8     cdb[16];
 };
 
 struct sas_task {
@@ -618,6 +599,10 @@ struct sas_task {
 	unsigned     task_state_flags;
 
 	enum   sas_protocol      task_proto;
+
+	/* Used by the discovery code. */
+	struct timer_list     timer;
+	struct completion     completion;
 
 	union {
 		struct sas_ata_task ata_task;
@@ -635,15 +620,8 @@ struct sas_task {
 
 	void   *lldd_task;	  /* for use by LLDDs */
 	void   *uldd_task;
-	struct sas_task_slow *slow_task;
-};
 
-struct sas_task_slow {
-	/* standard/extra infrastructure for slow path commands (SMP and
-	 * internal lldd commands
-	 */
-	struct timer_list     timer;
-	struct completion     completion;
+	struct work_struct abort_work;
 };
 
 #define SAS_TASK_STATE_PENDING      1
@@ -653,7 +631,6 @@ struct sas_task_slow {
 #define SAS_TASK_AT_INITIATOR       16
 
 extern struct sas_task *sas_alloc_task(gfp_t flags);
-extern struct sas_task *sas_alloc_slow_task(gfp_t flags);
 extern void sas_free_task(struct sas_task *task);
 
 struct sas_domain_function_template {
@@ -693,9 +670,6 @@ struct sas_domain_function_template {
 
 extern int sas_register_ha(struct sas_ha_struct *);
 extern int sas_unregister_ha(struct sas_ha_struct *);
-extern void sas_prep_resume_ha(struct sas_ha_struct *sas_ha);
-extern void sas_resume_ha(struct sas_ha_struct *sas_ha);
-extern void sas_suspend_ha(struct sas_ha_struct *sas_ha);
 
 int sas_set_phy_speed(struct sas_phy *phy,
 		      struct sas_phy_linkrates *rates);
@@ -732,7 +706,6 @@ void sas_unregister_dev(struct asd_sas_port *port, struct domain_device *);
 void sas_init_dev(struct domain_device *);
 
 void sas_task_abort(struct sas_task *);
-int sas_eh_abort_handler(struct scsi_cmnd *cmd);
 int sas_eh_device_reset_handler(struct scsi_cmnd *cmd);
 int sas_eh_bus_reset_handler(struct scsi_cmnd *cmd);
 
