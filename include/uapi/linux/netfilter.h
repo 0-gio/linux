@@ -20,6 +20,9 @@
  * number or errno values. Not nice, but better than additional function
  * arguments. */
 #define NF_VERDICT_MASK 0x000000ff
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+#define NF_VERDICT_FLAG_PP_BYPASS		0x00000100
+#endif  /* CONFIG_TI_PACKET_PROCESSOR */
 
 /* extra verdict flags have mask 0x0000ff00 */
 #define NF_VERDICT_FLAG_QUEUE_BYPASS	0x00008000
@@ -45,7 +48,8 @@ enum nf_inet_hooks {
 	NF_INET_FORWARD,
 	NF_INET_LOCAL_OUT,
 	NF_INET_POST_ROUTING,
-	NF_INET_NUMHOOKS
+	NF_INET_NUMHOOKS,
+	NF_INET_INGRESS = NF_INET_NUMHOOKS,
 };
 
 enum nf_dev_hooks {

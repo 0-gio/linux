@@ -21,9 +21,7 @@
 #include <linux/pstore_ram.h>
 #include <linux/of.h>
 #include <linux/of_address.h>
-#if IS_ENABLED(CONFIG_PSTORE_AVM_WAR_COMPRESSION)
-#include <linux/string.h>
-#endif
+#include "internal.h"
 
 #define RAMOOPS_KERNMSG_HDR "===="
 #define MIN_MEM_SIZE 4096UL
@@ -41,8 +39,8 @@ static ulong ramoops_ftrace_size = MIN_MEM_SIZE;
 module_param_named(ftrace_size, ramoops_ftrace_size, ulong, 0400);
 MODULE_PARM_DESC(ftrace_size, "size of ftrace log");
 
-static char *ramoops_pmsg_size_str;
-module_param_named(pmsg_size, ramoops_pmsg_size_str, charp, 0400);
+static ulong ramoops_pmsg_size = MIN_MEM_SIZE;
+module_param_named(pmsg_size, ramoops_pmsg_size, ulong, 0400);
 MODULE_PARM_DESC(pmsg_size, "size of user space message log");
 
 static unsigned long long mem_address;
@@ -56,35 +54,39 @@ MODULE_PARM_DESC(mem_size,
 		"size of reserved RAM used to store oops/panic logs");
 
 static unsigned int mem_type;
-module_param(mem_type, uint, 0600);
+module_param(mem_type, uint, 0400);
 MODULE_PARM_DESC(mem_type,
-		"set to 1 to try to use unbuffered memory (default 0)");
+		"memory type: 0=write-combined (default), 1=unbuffered, 2=cached");
 
-static int dump_oops = 1;
-module_param(dump_oops, int, 0600);
-MODULE_PARM_DESC(dump_oops,
-		"set to 1 to dump oopses, 0 to only dump panics (default 1)");
+static int ramoops_max_reason = -1;
+module_param_named(max_reason, ramoops_max_reason, int, 0400);
+MODULE_PARM_DESC(max_reason,
+		 "maximum reason for kmsg dump (default 2: Oops and Panic) ");
 
 static int ramoops_ecc;
-module_param_named(ecc, ramoops_ecc, int, 0600);
+module_param_named(ecc, ramoops_ecc, int, 0400);
 MODULE_PARM_DESC(ramoops_ecc,
 		"if non-zero, the option enables ECC support and specifies "
 		"ECC buffer size in bytes (1 is a special value, means 16 "
 		"bytes ECC)");
 
+static int ramoops_dump_oops = -1;
+module_param_named(dump_oops, ramoops_dump_oops, int, 0400);
+MODULE_PARM_DESC(dump_oops,
+		 "(deprecated: use max_reason instead) set to 1 to dump oopses & panics, 0 to only dump panics");
+
 struct ramoops_context {
 	struct persistent_ram_zone **dprzs;	/* Oops dump zones */
 	struct persistent_ram_zone *cprz;	/* Console zone */
 	struct persistent_ram_zone **fprzs;	/* Ftrace zones */
-	struct persistent_ram_zone **mprzs; /* PMSG zone */
+	struct persistent_ram_zone *mprz;	/* PMSG zone */
 	phys_addr_t phys_addr;
 	unsigned long size;
 	unsigned int memtype;
 	size_t record_size;
 	size_t console_size;
 	size_t ftrace_size;
-	size_t *pmsg_size;
-	int dump_oops;
+	size_t pmsg_size;
 	u32 flags;
 	struct persistent_ram_ecc_info ecc_info;
 	unsigned int max_dump_cnt;
@@ -144,32 +146,6 @@ static int ramoops_read_kmsg_hdr(char *buffer, struct timespec64 *time,
 	char data_type;
 	int header_length = 0;
 
-#if IS_ENABLED(CONFIG_PSTORE_AVM_WAR_COMPRESSION)
-	char *ptr;
-
-	if (sscanf(buffer, RAMOOPS_KERNMSG_HDR "%lld.%lu-%c\n%n",
-		   (time64_t *)&time->tv_sec, &time->tv_nsec, &data_type,
-		   &header_length) == 3) {
-		time->tv_nsec *= 1000;
-
-#if IS_ENABLED(CONFIG_PSTORE_ZSTD_COMPRESS_DEFAULT)
-		ptr = strchr(buffer, '('); // Compressed data starts with '(' char
-		if (ptr)
-			// Limit header_length to max header length of 36 Bytes
-			header_length = ((ptr - buffer) > 36) ? 36 : (ptr - buffer);
-#endif /*--- #if IS_ENABLED(CONFIG_PSTORE_ZSTD_COMPRESS_DEFAULT) ---*/
-
-		if (data_type == 'C')
-			*compressed = true;
-		else if (data_type == 'D')
-			*compressed = false;
-		else {
-			pr_err("Unexpected compression byte in pstore header! Decompress anyway...");
-			*compressed = true;
-		}
-		pr_debug("Read kmsg header: ====%lld.%lu-%c (%d)", time->tv_sec, time->tv_nsec, data_type,
-			 header_length);
-#else
 	if (sscanf(buffer, RAMOOPS_KERNMSG_HDR "%lld.%lu-%c\n%n",
 		   (time64_t *)&time->tv_sec, &time->tv_nsec, &data_type,
 		   &header_length) == 3) {
@@ -178,7 +154,6 @@ static int ramoops_read_kmsg_hdr(char *buffer, struct timespec64 *time,
 			*compressed = true;
 		else
 			*compressed = false;
-#endif /*--- #if IS_ENABLED(CONFIG_PSTORE_AVM_WAR_COMPRESSION) ---*/
 	} else if (sscanf(buffer, RAMOOPS_KERNMSG_HDR "%lld.%lu\n%n",
 			  (time64_t *)&time->tv_sec, &time->tv_nsec,
 			  &header_length) == 2) {
@@ -192,109 +167,10 @@ static int ramoops_read_kmsg_hdr(char *buffer, struct timespec64 *time,
 	return header_length;
 }
 
-static ssize_t ramoops_pstore_copy(enum pstore_type_id type, u64 id, void **buf,
-				   struct pstore_info *psinfo)
-{
-	struct ramoops_context *cxt = psinfo->data;
-	struct persistent_ram_zone *prz;
-	size_t size;
-
-	switch (type) {
-	case PSTORE_TYPE_DMESG:
-		if (id >= cxt->max_dump_cnt)
-			return -EINVAL;
-		prz = cxt->dprzs[id];
-		break;
-	case PSTORE_TYPE_CONSOLE:
-		prz = cxt->cprz;
-		break;
-	case PSTORE_TYPE_FTRACE:
-		prz = cxt->fprzs[id];
-		break;
-	case PSTORE_TYPE_PMSG:
-		if (id >= cxt->pstore.num_pmsg)
-			return -EINVAL;
-		prz = cxt->mprzs[id];
-		break;
-	default:
-		return -EINVAL;
-	}
-
-	if (!prz)
-		return -ENODEV;
-
-	persistent_ram_save_old(prz);
-
-	size = persistent_ram_old_size(prz);
-
-	if (size == 0) {
-		*buf = NULL;
-		return size;
-	}
-
-	*buf = kmemdup(persistent_ram_old(prz), size, GFP_KERNEL);
-	if (*buf == NULL)
-		return -ENOMEM;
-
-	return size;
-}
-
 static bool prz_ok(struct persistent_ram_zone *prz)
 {
 	return !!prz && !!(persistent_ram_old_size(prz) +
 			   persistent_ram_ecc_string(prz, NULL, 0));
-}
-
-static ssize_t ftrace_log_combine(struct persistent_ram_zone *dest,
-				  struct persistent_ram_zone *src)
-{
-	size_t dest_size, src_size, total, dest_off, src_off;
-	size_t dest_idx = 0, src_idx = 0, merged_idx = 0;
-	void *merged_buf;
-	struct pstore_ftrace_record *drec, *srec, *mrec;
-	size_t record_size = sizeof(struct pstore_ftrace_record);
-
-	dest_off = dest->old_log_size % record_size;
-	dest_size = dest->old_log_size - dest_off;
-
-	src_off = src->old_log_size % record_size;
-	src_size = src->old_log_size - src_off;
-
-	total = dest_size + src_size;
-	merged_buf = kmalloc(total, GFP_KERNEL);
-	if (!merged_buf)
-		return -ENOMEM;
-
-	drec = (struct pstore_ftrace_record *)(dest->old_log + dest_off);
-	srec = (struct pstore_ftrace_record *)(src->old_log + src_off);
-	mrec = (struct pstore_ftrace_record *)(merged_buf);
-
-	while (dest_size > 0 && src_size > 0) {
-		if (pstore_ftrace_read_timestamp(&drec[dest_idx]) <
-		    pstore_ftrace_read_timestamp(&srec[src_idx])) {
-			mrec[merged_idx++] = drec[dest_idx++];
-			dest_size -= record_size;
-		} else {
-			mrec[merged_idx++] = srec[src_idx++];
-			src_size -= record_size;
-		}
-	}
-
-	while (dest_size > 0) {
-		mrec[merged_idx++] = drec[dest_idx++];
-		dest_size -= record_size;
-	}
-
-	while (src_size > 0) {
-		mrec[merged_idx++] = srec[src_idx++];
-		src_size -= record_size;
-	}
-
-	kfree(dest->old_log);
-	dest->old_log = merged_buf;
-	dest->old_log_size = total;
-
-	return 0;
 }
 
 static ssize_t ramoops_pstore_read(struct pstore_record *record)
@@ -334,13 +210,8 @@ static ssize_t ramoops_pstore_read(struct pstore_record *record)
 	if (!prz_ok(prz) && !cxt->console_read_cnt++)
 		prz = ramoops_get_next_prz(&cxt->cprz, 0 /* single */, record);
 
-	/* Find the next valid persistent_ram_zone for PMSG */
-	while (cxt->pmsg_read_cnt < cxt->pstore.num_pmsg && !prz) {
-		prz = ramoops_get_next_prz(cxt->mprzs, cxt->pmsg_read_cnt++,
-					   record);
-		if (!prz_ok(prz))
-			continue;
-	}
+	if (!prz_ok(prz) && !cxt->pmsg_read_cnt++)
+		prz = ramoops_get_next_prz(&cxt->mprz, 0 /* single */, record);
 
 	/* ftrace is last since it may want to dynamically allocate memory. */
 	if (!prz_ok(prz)) {
@@ -373,7 +244,12 @@ static ssize_t ramoops_pstore_read(struct pstore_record *record)
 				tmp_prz->corrected_bytes +=
 						prz_next->corrected_bytes;
 				tmp_prz->bad_blocks += prz_next->bad_blocks;
-				size = ftrace_log_combine(tmp_prz, prz_next);
+
+				size = pstore_ftrace_combine_log(
+						&tmp_prz->old_log,
+						&tmp_prz->old_log_size,
+						prz_next->old_log,
+						prz_next->old_log_size);
 				if (size)
 					goto out;
 			}
@@ -464,16 +340,14 @@ static int notrace ramoops_pstore_write(struct pstore_record *record)
 		return -EINVAL;
 
 	/*
-	 * Out of the various dmesg dump types, ramoops is currently designed
-	 * to only store crash logs, rather than storing general kernel logs.
+	 * We could filter on record->reason here if we wanted to (which
+	 * would duplicate what happened before the "max_reason" setting
+	 * was added), but that would defeat the purpose of a system
+	 * changing printk.always_kmsg_dump, so instead log everything that
+	 * the kmsg dumper sends us, since it should be doing the filtering
+	 * based on the combination of printk.always_kmsg_dump and our
+	 * requested "max_reason".
 	 */
-	if (record->reason != KMSG_DUMP_OOPS &&
-	    record->reason != KMSG_DUMP_PANIC)
-		return -EINVAL;
-
-	/* Skip Oopes when configured to do so. */
-	if (record->reason == KMSG_DUMP_OOPS && !cxt->dump_oops)
-		return -EINVAL;
 
 	/*
 	 * Explicitly only take the first part of any new crash.
@@ -521,10 +395,9 @@ static int notrace ramoops_pstore_write_user(struct pstore_record *record,
 	if (record->type == PSTORE_TYPE_PMSG) {
 		struct ramoops_context *cxt = record->psi->data;
 
-		if (!cxt->mprzs)
+		if (!cxt->mprz)
 			return -ENOMEM;
-		return persistent_ram_write_user(cxt->mprzs[record->part], buf,
-						 record->size);
+		return persistent_ram_write_user(cxt->mprz, buf, record->size);
 	}
 
 	return -EINVAL;
@@ -550,9 +423,7 @@ static int ramoops_pstore_erase(struct pstore_record *record)
 		prz = cxt->fprzs[record->id];
 		break;
 	case PSTORE_TYPE_PMSG:
-		if (record->id >= cxt->pstore.num_pmsg)
-			return -EINVAL;
-		prz = cxt->mprzs[record->id];
+		prz = cxt->mprz;
 		break;
 	default:
 		return -EINVAL;
@@ -572,7 +443,6 @@ static struct ramoops_context oops_cxt = {
 		.read	= ramoops_pstore_read,
 		.write	= ramoops_pstore_write,
 		.write_user	= ramoops_pstore_write_user,
-		.copy   = ramoops_pstore_copy,
 		.erase	= ramoops_pstore_erase,
 	},
 };
@@ -597,49 +467,6 @@ static void ramoops_free_przs(struct ramoops_context *cxt)
 		kfree(cxt->fprzs);
 		cxt->max_ftrace_cnt = 0;
 	}
-
-	/* Free PMSG PRZs */
-	if (cxt->mprzs) {
-		for (i = 0; i < cxt->pstore.num_pmsg; i++)
-			persistent_ram_free(cxt->mprzs[i]);
-		kfree(cxt->mprzs);
-		cxt->pstore.num_pmsg = 0;
-	}
-}
-
-static int __ramoops_init_prz(const char *name, struct device *dev,
-			      struct ramoops_context *cxt,
-			      struct persistent_ram_zone **prz,
-			      phys_addr_t *paddr, size_t sz, u32 sig, u32 flags,
-			      char *label)
-{
-	if (!sz)
-		return 0;
-
-	if (*paddr + sz - cxt->phys_addr > cxt->size) {
-		dev_err(dev,
-			"no room for %s mem region (0x%zx@0x%llx) in (0x%lx@0x%llx)\n",
-			name, sz, (unsigned long long)*paddr, cxt->size,
-			(unsigned long long)cxt->phys_addr);
-		return -ENOMEM;
-	}
-
-	*prz = persistent_ram_new(*paddr, sz, sig, &cxt->ecc_info, cxt->memtype,
-				  flags, label);
-	if (IS_ERR(prz)) {
-		int err = PTR_ERR(prz);
-
-		dev_err(dev,
-			"failed to request %s mem region (0x%zx@0x%llx): %d\n",
-			name, sz, (unsigned long long)*paddr, err);
-
-		return err;
-	}
-
-	*paddr += sz;
-	(*prz)->type = pstore_name_to_type(name);
-
-	return 0;
 }
 
 static int ramoops_init_przs(const char *name,
@@ -672,14 +499,14 @@ static int ramoops_init_przs(const char *name,
 		if (record_size == 0) {
 			dev_err(dev, "%s record size == 0 (%zu / %u)\n",
 				name, mem_sz, *cnt);
-			goto fail_mem;
+			goto fail;
 		}
 	} else {
 		*cnt = mem_sz / record_size;
 		if (*cnt == 0) {
 			dev_err(dev, "%s record count == 0 (%zu / %zu)\n",
 				name, mem_sz, record_size);
-			goto fail_mem;
+			goto fail;
 		}
 	}
 
@@ -688,18 +515,19 @@ static int ramoops_init_przs(const char *name,
 			name,
 			mem_sz, (unsigned long long)*paddr,
 			cxt->size, (unsigned long long)cxt->phys_addr);
-		goto fail_mem;
+		goto fail;
 	}
 
 	zone_sz = mem_sz / *cnt;
+	zone_sz = ALIGN_DOWN(zone_sz, 2);
 	if (!zone_sz) {
 		dev_err(dev, "%s zone size == 0\n", name);
-		goto fail_mem;
+		goto fail;
 	}
 
 	prz_ar = kcalloc(*cnt, sizeof(**przs), GFP_KERNEL);
 	if (!prz_ar)
-		goto fail_mem;
+		goto fail;
 
 	for (i = 0; i < *cnt; i++) {
 		char *label;
@@ -709,65 +537,32 @@ static int ramoops_init_przs(const char *name,
 		else
 			label = kasprintf(GFP_KERNEL, "ramoops:%s(%d/%d)",
 					  name, i, *cnt - 1);
-		err = __ramoops_init_prz(name, dev, cxt, &prz_ar[i], paddr,
-					 zone_sz, sig, flags, label);
+		prz_ar[i] = persistent_ram_new(*paddr, zone_sz, sig,
+					       &cxt->ecc_info,
+					       cxt->memtype, flags, label);
 		kfree(label);
-		if (err) {
+		if (IS_ERR(prz_ar[i])) {
+			err = PTR_ERR(prz_ar[i]);
+			dev_err(dev, "failed to request %s mem region (0x%zx@0x%llx): %d\n",
+				name, record_size,
+				(unsigned long long)*paddr, err);
+
 			while (i > 0) {
 				i--;
 				persistent_ram_free(prz_ar[i]);
 			}
-			goto fail_prz;
+			kfree(prz_ar);
+			goto fail;
 		}
+		*paddr += zone_sz;
+		prz_ar[i]->type = pstore_name_to_type(name);
 	}
 
 	*przs = prz_ar;
 	return 0;
-fail_prz:
-	kfree(prz_ar);
-fail_mem:
+
+fail:
 	*cnt = 0;
-	return err;
-}
-
-static int ramoops_init_mprzs(struct device *dev, struct ramoops_context *cxt,
-			      phys_addr_t *paddr, size_t total)
-{
-	int err = -ENOMEM;
-	int i;
-
-	if (!total)
-		return 0;
-
-	if (*paddr + total - cxt->phys_addr > cxt->size) {
-		dev_err(dev, "no room for pmsg\n");
-		return -ENOMEM;
-	}
-
-	cxt->mprzs =
-		kcalloc(cxt->pstore.num_pmsg, sizeof(*cxt->mprzs), GFP_KERNEL);
-	if (!cxt->mprzs)
-		return -ENOMEM;
-
-	for (i = 0; i < cxt->pstore.num_pmsg; i++) {
-		char *label;
-
-		label = kasprintf(GFP_KERNEL, "ramoops:pmsg(%d/%d)", i,
-				  cxt->pstore.num_pmsg - 1);
-		err = __ramoops_init_prz("pmsg", dev, cxt, &cxt->mprzs[i],
-					 paddr, cxt->pmsg_size[i], 0, 0, label);
-		if (err) {
-			while (i > 0) {
-				i--;
-				persistent_ram_free(cxt->mprzs[i]);
-			}
-			goto fail_mprzs;
-		}
-	}
-
-	return 0;
-fail_mprzs:
-	kfree(cxt->mprzs);
 	return err;
 }
 
@@ -776,29 +571,55 @@ static int ramoops_init_prz(const char *name,
 			    struct persistent_ram_zone **prz,
 			    phys_addr_t *paddr, size_t sz, u32 sig)
 {
-	int err;
 	char *label;
 
+	if (!sz)
+		return 0;
+
+	if (*paddr + sz - cxt->phys_addr > cxt->size) {
+		dev_err(dev, "no room for %s mem region (0x%zx@0x%llx) in (0x%lx@0x%llx)\n",
+			name, sz, (unsigned long long)*paddr,
+			cxt->size, (unsigned long long)cxt->phys_addr);
+		return -ENOMEM;
+	}
+
 	label = kasprintf(GFP_KERNEL, "ramoops:%s", name);
-	err = __ramoops_init_prz(name, dev, cxt, prz, paddr, sz, sig,
-				 PRZ_FLAG_ZAP_OLD, label);
+	*prz = persistent_ram_new(*paddr, sz, sig, &cxt->ecc_info,
+				  cxt->memtype, PRZ_FLAG_ZAP_OLD, label);
 	kfree(label);
-	return err;
+	if (IS_ERR(*prz)) {
+		int err = PTR_ERR(*prz);
+
+		dev_err(dev, "failed to request %s mem region (0x%zx@0x%llx): %d\n",
+			name, sz, (unsigned long long)*paddr, err);
+		return err;
+	}
+
+	*paddr += sz;
+	(*prz)->type = pstore_name_to_type(name);
+
+	return 0;
 }
 
-static int ramoops_parse_dt_size(struct platform_device *pdev,
-				 const char *propname, u32 *value)
+/* Read a u32 from a dt property and make sure it's safe for an int. */
+static int ramoops_parse_dt_u32(struct platform_device *pdev,
+				const char *propname,
+				u32 default_value, u32 *value)
 {
 	u32 val32 = 0;
 	int ret;
 
 	ret = of_property_read_u32(pdev->dev.of_node, propname, &val32);
-	if (ret < 0 && ret != -EINVAL) {
+	if (ret == -EINVAL) {
+		/* field is missing, use default value. */
+		val32 = default_value;
+	} else if (ret < 0) {
 		dev_err(&pdev->dev, "failed to parse property %s: %d\n",
 			propname, ret);
 		return ret;
 	}
 
+	/* Sanity check our results. */
 	if (val32 > INT_MAX) {
 		dev_err(&pdev->dev, "%s %u > INT_MAX\n", propname, val32);
 		return -EOVERFLOW;
@@ -815,8 +636,7 @@ static int ramoops_parse_dt(struct platform_device *pdev,
 	struct device_node *parent_node;
 	struct resource *res;
 	u32 value;
-	int ret, i;
-	unsigned int num_pmsg;
+	int ret;
 
 	dev_dbg(&pdev->dev, "using Device Tree\n");
 
@@ -829,52 +649,38 @@ static int ramoops_parse_dt(struct platform_device *pdev,
 
 	pdata->mem_size = resource_size(res);
 	pdata->mem_address = res->start;
+	/*
+	 * Setting "unbuffered" is deprecated and will be ignored if
+	 * "mem_type" is also specified.
+	 */
 	pdata->mem_type = of_property_read_bool(of_node, "unbuffered");
-	pdata->dump_oops = !of_property_read_bool(of_node, "no-dump-oops");
+	/*
+	 * Setting "no-dump-oops" is deprecated and will be ignored if
+	 * "max_reason" is also specified.
+	 */
+	if (of_property_read_bool(of_node, "no-dump-oops"))
+		pdata->max_reason = KMSG_DUMP_PANIC;
+	else
+		pdata->max_reason = KMSG_DUMP_OOPS;
 
-#define parse_size(name, field) {					\
-		ret = ramoops_parse_dt_size(pdev, name, &value);	\
+#define parse_u32(name, field, default_value) {				\
+		ret = ramoops_parse_dt_u32(pdev, name, default_value,	\
+					    &value);			\
 		if (ret < 0)						\
 			return ret;					\
 		field = value;						\
 	}
 
-	parse_size("record-size", pdata->record_size);
-	parse_size("console-size", pdata->console_size);
-	parse_size("ftrace-size", pdata->ftrace_size);
-	parse_size("ecc-size", pdata->ecc_info.ecc_size);
-	parse_size("flags", pdata->flags);
+	parse_u32("mem-type", pdata->mem_type, pdata->mem_type);
+	parse_u32("record-size", pdata->record_size, 0);
+	parse_u32("console-size", pdata->console_size, 0);
+	parse_u32("ftrace-size", pdata->ftrace_size, 0);
+	parse_u32("pmsg-size", pdata->pmsg_size, 0);
+	parse_u32("ecc-size", pdata->ecc_info.ecc_size, 0);
+	parse_u32("flags", pdata->flags, 0);
+	parse_u32("max-reason", pdata->max_reason, pdata->max_reason);
 
-#undef parse_size
-
-	/* Parse pmesg size */
-	if (!of_find_property(of_node, "pmsg-size", &num_pmsg))
-		return 0; /* no data */
-
-	num_pmsg = num_pmsg / sizeof(u32);
-
-	pdata->pmsg_size = devm_kzalloc(
-		&pdev->dev, sizeof(size_t) * (num_pmsg + 1), GFP_KERNEL);
-	if (!pdata->pmsg_size)
-		return -ENOMEM;
-
-	for (i = 0; i < num_pmsg; i++) {
-		ret = of_property_read_u32_index(of_node, "pmsg-size", i,
-						 &value);
-		if (ret) {
-			dev_warn(&pdev->dev,
-				 "%s: failed to read pmsg-size[%d]: %d\n",
-				 __func__, i, ret);
-			return -EINVAL;
-		}
-
-		/* CHECK INT_MAX */
-		if (value > INT_MAX) {
-			dev_err(&pdev->dev, "value %x > INT_MAX\n", value);
-			return -EOVERFLOW;
-		}
-		pdata->pmsg_size[i] = value;
-	}
+#undef parse_u32
 
 	/*
 	 * Some old Chromebooks relied on the kernel setting the
@@ -892,39 +698,12 @@ static int ramoops_parse_dt(struct platform_device *pdev,
 	    !pdata->console_size && !pdata->ftrace_size &&
 	    !pdata->pmsg_size && !pdata->ecc_info.ecc_size) {
 		pdata->console_size = pdata->record_size;
+		pdata->pmsg_size = pdata->record_size;
 	}
 	of_node_put(parent_node);
 
 	return 0;
 }
-
-#define ADDR_STRING_SIZE 10 /* "0x00000000" */
-static int update_pmsg_size_mod_param(size_t *pmsg_size, int num)
-{
-	int i, len;
-	char str[ADDR_STRING_SIZE + 2];
-
-	/* string size + commas count + NULL-terminated */
-	len = ADDR_STRING_SIZE * num + (num - 1) + 1;
-
-	/* using commandline or already allocation buffer.*/
-	if (ramoops_pmsg_size_str)
-		goto out;
-
-	ramoops_pmsg_size_str = kzalloc(len, GFP_KERNEL);
-	if (!ramoops_pmsg_size_str)
-		return -ENOMEM;
-
-	for (i = 0; i < num; i++) {
-		const char *format = i == (num - 1) ? "0x%x" : "0x%x,";
-
-		snprintf(str, sizeof(str), format, pmsg_size[i]);
-		strcat(ramoops_pmsg_size_str, str);
-	}
-out:
-	return 0;
-}
-#undef ADDR_STRING_SIZE
 
 static int ramoops_probe(struct platform_device *pdev)
 {
@@ -935,8 +714,6 @@ static int ramoops_probe(struct platform_device *pdev)
 	size_t dump_mem_sz;
 	phys_addr_t paddr;
 	int err = -EINVAL;
-	unsigned long pmsg_size_total = 0;
-	unsigned int num_pmsg = 0;
 
 	/*
 	 * Only a single ramoops area allowed at a time, so fail extra
@@ -959,6 +736,7 @@ static int ramoops_probe(struct platform_device *pdev)
 	/* Make sure we didn't get bogus platform data pointer. */
 	if (!pdata) {
 		pr_err("NULL platform data\n");
+		err = -EINVAL;
 		goto fail_out;
 	}
 
@@ -966,6 +744,7 @@ static int ramoops_probe(struct platform_device *pdev)
 			!pdata->ftrace_size && !pdata->pmsg_size)) {
 		pr_err("The memory size and the record/console size must be "
 			"non-zero\n");
+		err = -EINVAL;
 		goto fail_out;
 	}
 
@@ -975,18 +754,8 @@ static int ramoops_probe(struct platform_device *pdev)
 		pdata->console_size = rounddown_pow_of_two(pdata->console_size);
 	if (pdata->ftrace_size && !is_power_of_2(pdata->ftrace_size))
 		pdata->ftrace_size = rounddown_pow_of_two(pdata->ftrace_size);
-
-	if (pdata->pmsg_size) {
-		unsigned long size;
-		for (size = pdata->pmsg_size[num_pmsg]; size != 0;
-		     size = pdata->pmsg_size[++num_pmsg]) {
-			if (!is_power_of_2(size))
-				pdata->pmsg_size[num_pmsg] =
-					rounddown_pow_of_two(size);
-
-			pmsg_size_total += size;
-		}
-	}
+	if (pdata->pmsg_size && !is_power_of_2(pdata->pmsg_size))
+		pdata->pmsg_size = rounddown_pow_of_two(pdata->pmsg_size);
 
 	cxt->size = pdata->mem_size;
 	cxt->phys_addr = pdata->mem_address;
@@ -994,29 +763,19 @@ static int ramoops_probe(struct platform_device *pdev)
 	cxt->record_size = pdata->record_size;
 	cxt->console_size = pdata->console_size;
 	cxt->ftrace_size = pdata->ftrace_size;
-	cxt->dump_oops = pdata->dump_oops;
+	cxt->pmsg_size = pdata->pmsg_size;
 	cxt->flags = pdata->flags;
 	cxt->ecc_info = pdata->ecc_info;
-	cxt->pstore.num_pmsg = num_pmsg;
-
-	if (num_pmsg) {
-		cxt->pmsg_size = kcalloc(num_pmsg, sizeof(size_t), GFP_KERNEL);
-		if (!cxt->pmsg_size) {
-			err = -ENOMEM;
-			goto fail_out;
-		}
-		memcpy(cxt->pmsg_size, pdata->pmsg_size,
-		       sizeof(size_t) * num_pmsg);
-	}
 
 	paddr = cxt->phys_addr;
-	dump_mem_sz = cxt->size - cxt->console_size - cxt->ftrace_size -
-		      pmsg_size_total;
+
+	dump_mem_sz = cxt->size - cxt->console_size - cxt->ftrace_size
+			- cxt->pmsg_size;
 	err = ramoops_init_przs("dmesg", dev, cxt, &cxt->dprzs, &paddr,
 				dump_mem_sz, cxt->record_size,
 				&cxt->max_dump_cnt, 0, 0);
 	if (err)
-		goto fail_init_dprzs;
+		goto fail_out;
 
 	err = ramoops_init_prz("console", dev, cxt, &cxt->cprz, &paddr,
 			       cxt->console_size, 0);
@@ -1034,10 +793,10 @@ static int ramoops_probe(struct platform_device *pdev)
 	if (err)
 		goto fail_init_fprz;
 
-	/* needs its own function because cxt->pmsg_size[] can be different for each slot */
-	err = ramoops_init_mprzs(dev, cxt, &paddr, pmsg_size_total);
+	err = ramoops_init_prz("pmsg", dev, cxt, &cxt->mprz, &paddr,
+				cxt->pmsg_size, 0);
 	if (err)
-		goto fail_init_mprzs;
+		goto fail_init_mprz;
 
 	cxt->pstore.data = cxt;
 	/*
@@ -1047,8 +806,10 @@ static int ramoops_probe(struct platform_device *pdev)
 	 * the single region size is how to check.
 	 */
 	cxt->pstore.flags = 0;
-	if (cxt->max_dump_cnt)
+	if (cxt->max_dump_cnt) {
 		cxt->pstore.flags |= PSTORE_FLAGS_DMESG;
+		cxt->pstore.max_reason = pdata->max_reason;
+	}
 	if (cxt->console_size)
 		cxt->pstore.flags |= PSTORE_FLAGS_CONSOLE;
 	if (cxt->max_ftrace_cnt)
@@ -1084,10 +845,10 @@ static int ramoops_probe(struct platform_device *pdev)
 	mem_size = pdata->mem_size;
 	mem_address = pdata->mem_address;
 	record_size = pdata->record_size;
-	dump_oops = pdata->dump_oops;
+	ramoops_max_reason = pdata->max_reason;
 	ramoops_console_size = pdata->console_size;
+	ramoops_pmsg_size = pdata->pmsg_size;
 	ramoops_ftrace_size = pdata->ftrace_size;
-	update_pmsg_size_mod_param(cxt->pmsg_size, cxt->pstore.num_pmsg);
 
 	pr_info("using 0x%lx@0x%llx, ecc: %d\n",
 		cxt->size, (unsigned long long)cxt->phys_addr,
@@ -1099,13 +860,12 @@ fail_buf:
 	kfree(cxt->pstore.buf);
 fail_clear:
 	cxt->pstore.bufsize = 0;
-fail_init_mprzs:
+	persistent_ram_free(cxt->mprz);
+fail_init_mprz:
 fail_init_fprz:
 	persistent_ram_free(cxt->cprz);
 fail_init_cprz:
 	ramoops_free_przs(cxt);
-fail_init_dprzs:
-	kfree(cxt->pmsg_size);
 fail_out:
 	return err;
 }
@@ -1118,8 +878,8 @@ static int ramoops_remove(struct platform_device *pdev)
 
 	kfree(cxt->pstore.buf);
 	cxt->pstore.bufsize = 0;
-	kfree(cxt->pmsg_size);
 
+	persistent_ram_free(cxt->mprz);
 	persistent_ram_free(cxt->cprz);
 	ramoops_free_przs(cxt);
 
@@ -1142,50 +902,8 @@ static struct platform_driver ramoops_driver = {
 
 static inline void ramoops_unregister_dummy(void)
 {
-	struct ramoops_platform_data *pdata = dummy->dev.platform_data;
-	kfree(pdata->pmsg_size);
 	platform_device_unregister(dummy);
 	dummy = NULL;
-}
-
-static unsigned long *parse_size_str(char *size_str)
-{
-	int i, ret;
-	unsigned long *size_array, count = 1;
-
-	if (size_str) {
-		char *s = size_str;
-
-		/* Necessary array size is the number of commas + 1 */
-		for (; (s = strchr(s, ',')); s++)
-			count++;
-	}
-
-	/* Add NULL-terminated */
-	count++;
-
-	size_array = kcalloc(count, sizeof(unsigned long), GFP_KERNEL);
-	if (!size_array)
-		goto out;
-
-	if (size_str) {
-		for (i = 0; i < count; i++) {
-			int tmp;
-
-			ret = get_option(&size_str, &tmp);
-			size_array[i] = tmp;
-			if (ret == 1)
-				break;
-			else if (ret != 2) {
-				size_array[i] = 0;
-				break;
-			}
-		}
-	} else
-		size_array[0] = MIN_MEM_SIZE;
-
-out:
-	return size_array;
 }
 
 static void __init ramoops_register_dummy(void)
@@ -1209,10 +927,17 @@ static void __init ramoops_register_dummy(void)
 	pdata.record_size = record_size;
 	pdata.console_size = ramoops_console_size;
 	pdata.ftrace_size = ramoops_ftrace_size;
-	pdata.pmsg_size = parse_size_str(ramoops_pmsg_size_str);
-	if (!pdata.pmsg_size)
-		return;
-	pdata.dump_oops = dump_oops;
+	pdata.pmsg_size = ramoops_pmsg_size;
+	/* If "max_reason" is set, its value has priority over "dump_oops". */
+	if (ramoops_max_reason >= 0)
+		pdata.max_reason = ramoops_max_reason;
+	/* Otherwise, if "dump_oops" is set, parse it into "max_reason". */
+	else if (ramoops_dump_oops != -1)
+		pdata.max_reason = ramoops_dump_oops ? KMSG_DUMP_OOPS
+						     : KMSG_DUMP_PANIC;
+	/* And if neither are explicitly set, use the default. */
+	else
+		pdata.max_reason = KMSG_DUMP_OOPS;
 	pdata.flags = RAMOOPS_FLAG_FTRACE_PER_CPU;
 
 	/*
@@ -1226,7 +951,6 @@ static void __init ramoops_register_dummy(void)
 	if (IS_ERR(dummy)) {
 		pr_info("could not create platform device: %ld\n",
 			PTR_ERR(dummy));
-		kfree(pdata.pmsg_size);
 		dummy = NULL;
 	}
 }

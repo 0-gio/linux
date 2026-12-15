@@ -13,10 +13,9 @@ struct soc_device_attribute {
 	const char *family;
 	const char *revision;
 	const char *serial_number;
-	const char *oem_id;
-	const char *prod_id;
 	const char *soc_id;
 	const void *data;
+	const struct attribute_group *custom_attr_group;
 };
 
 /**
