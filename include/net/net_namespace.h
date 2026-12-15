@@ -19,14 +19,12 @@
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 #include <net/netns/conntrack.h>
 #endif
-#include <net/netns/xfrm.h>
 
 struct proc_dir_entry;
 struct net_device;
 struct sock;
 struct ctl_table_header;
 struct net_generic;
-struct sock;
 
 struct net {
 	atomic_t		count;		/* To decided when the network
@@ -58,7 +56,6 @@ struct net {
 	spinlock_t		rules_mod_lock;
 
 	struct sock 		*rtnl;			/* rtnetlink socket */
-	struct sock		*genl_sock;
 
 	struct netns_core	core;
 	struct netns_mib	mib;
@@ -76,12 +73,6 @@ struct net {
 #if defined(CONFIG_NF_CONNTRACK) || defined(CONFIG_NF_CONNTRACK_MODULE)
 	struct netns_ct		ct;
 #endif
-#endif
-#ifdef CONFIG_XFRM
-	struct netns_xfrm	xfrm;
-#endif
-#ifdef CONFIG_WIRELESS_EXT
-	struct sk_buff_head	wext_nlevents;
 #endif
 	struct net_generic	*gen;
 };
@@ -111,10 +102,13 @@ static inline struct net *copy_net_ns(unsigned long flags, struct net *net_ns)
 
 extern struct list_head net_namespace_list;
 
-extern struct net *get_net_ns_by_pid(pid_t pid);
-
 #ifdef CONFIG_NET_NS
 extern void __put_net(struct net *net);
+
+static inline int net_alive(struct net *net)
+{
+	return net && atomic_read(&net->count);
+}
 
 static inline struct net *get_net(struct net *net)
 {
@@ -147,12 +141,17 @@ int net_eq(const struct net *net1, const struct net *net2)
 }
 #else
 
+static inline int net_alive(struct net *net __attribute__ ((unused)))
+{
+	return 1;
+}
+
 static inline struct net *get_net(struct net *net)
 {
 	return net;
 }
 
-static inline void put_net(struct net *net)
+static inline void put_net(struct net *net __attribute__ ((unused)))
 {
 }
 
@@ -162,7 +161,8 @@ static inline struct net *maybe_get_net(struct net *net)
 }
 
 static inline
-int net_eq(const struct net *net1, const struct net *net2)
+int net_eq(const struct net *net1 __attribute__ ((unused)),
+           const struct net *net2 __attribute__ ((unused)))
 {
 	return 1;
 }
@@ -188,35 +188,14 @@ static inline struct net *hold_net(struct net *net)
 	return net;
 }
 
-static inline void release_net(struct net *net)
+static inline void release_net(struct net *net __attribute__ ((unused)))
 {
 }
 #endif
 
-#ifdef CONFIG_NET_NS
-
-static inline void write_pnet(struct net **pnet, struct net *net)
-{
-	*pnet = net;
-}
-
-static inline struct net *read_pnet(struct net * const *pnet)
-{
-	return *pnet;
-}
-
-#else
-
-#define write_pnet(pnet, net)	do { (void)(net);} while (0)
-#define read_pnet(pnet)		(&init_net)
-
-#endif
 
 #define for_each_net(VAR)				\
 	list_for_each_entry(VAR, &net_namespace_list, list)
-
-#define for_each_net_rcu(VAR)				\
-	list_for_each_entry_rcu(VAR, &net_namespace_list, list)
 
 #ifdef CONFIG_NET_NS
 #define __net_init
@@ -234,25 +213,6 @@ struct pernet_operations {
 	void (*exit)(struct net *net);
 };
 
-/*
- * Use these carefully.  If you implement a network device and it
- * needs per network namespace operations use device pernet operations,
- * otherwise use pernet subsys operations.
- *
- * Network interfaces need to be removed from a dying netns _before_
- * subsys notifiers can be called, as most of the network code cleanup
- * (which is done from subsys notifiers) runs with the assumption that
- * dev_remove_pack has been called so no new packets will arrive during
- * and after the cleanup functions have been called.  dev_remove_pack
- * is not per namespace so instead the guarantee of no more packets
- * arriving in a network namespace is provided by ensuring that all
- * network devices and all sockets have left the network namespace
- * before the cleanup methods are called.
- *
- * For the longest time the ipv4 icmp code was registered as a pernet
- * device which caused kernel oops, and panics during network
- * namespace cleanup.   So please don't get this wrong.
- */
 extern int register_pernet_subsys(struct pernet_operations *);
 extern void unregister_pernet_subsys(struct pernet_operations *);
 extern int register_pernet_gen_subsys(int *id, struct pernet_operations *);

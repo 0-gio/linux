@@ -19,13 +19,6 @@
 	} while (0)
 
 /*
- * data for the MMC controller
- */
-struct tmio_mmc_data {
-	const unsigned int		hclk;
-};
-
-/*
  * data for the NAND controller
  */
 struct tmio_nand_data {

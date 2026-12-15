@@ -32,6 +32,10 @@
 #include <asm/smp-ops.h>
 #include <asm/system.h>
 
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+    #include "../mach-infineon/common/ifxmips_core.h"
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
+
 struct cpuinfo_mips cpu_data[NR_CPUS] __read_mostly;
 
 EXPORT_SYMBOL(cpu_data);
@@ -277,8 +281,7 @@ static void __init bootmem_init(void)
 	 * not selected. Once that done we can determine the low bound
 	 * of usable memory.
 	 */
-	reserved_end = max(init_initrd(),
-			   (unsigned long) PFN_UP(__pa_symbol(&_end)));
+	reserved_end = max(init_initrd(), PFN_UP(__pa_symbol(&_end)));
 
 	/*
 	 * max_low_pfn is not a number of pages. The number of pages
@@ -441,7 +444,7 @@ static void __init bootmem_init(void)
  * initialization hook for anything else was introduced.
  */
 
-static int usermem __initdata;
+static int usermem __initdata = 0;
 
 static int __init early_parse_mem(char *p)
 {
@@ -521,13 +524,13 @@ static void __init resource_init(void)
 
 		res = alloc_bootmem(sizeof(struct resource));
 		switch (boot_mem_map.map[i].type) {
-		case BOOT_MEM_RAM:
-		case BOOT_MEM_ROM_DATA:
-			res->name = "System RAM";
-			break;
-		case BOOT_MEM_RESERVED:
-		default:
-			res->name = "reserved";
+            case BOOT_MEM_RAM:
+            case BOOT_MEM_ROM_DATA:
+                res->name = "System RAM";
+                break;
+            case BOOT_MEM_RESERVED:
+            default:
+                res->name = "reserved";
 		}
 
 		res->start = start;
@@ -543,6 +546,24 @@ static void __init resource_init(void)
 		 */
 		request_resource(res, &code_resource);
 		request_resource(res, &data_resource);
+
+#if defined(CONFIG_AR9) || defined(CONFIG_VR9)
+        {
+            extern struct resource *ar9vr9_alloc_c55_code(unsigned long start, unsigned long end);
+            struct resource *pc55req;
+            static char run_once = 0;
+
+            if(!run_once) {
+                pc55req = ar9vr9_alloc_c55_code(res->start, res->end);
+                if(pc55req) {
+                    request_resource(res, pc55req);
+                    /*--- reserved memory for all time: ---*/
+                    reserve_bootmem(pc55req->start, pc55req->end - pc55req->start + 1, BOOTMEM_DEFAULT);
+                    run_once = 1;
+                }
+            }
+        }
+#endif /*--- #if defined(CONFIG_AR9) || defined(CONFIG_VR9) ---*/
 	}
 }
 

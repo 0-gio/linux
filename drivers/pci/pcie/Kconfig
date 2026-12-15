@@ -10,6 +10,9 @@ config PCIEPORTBUS
 	  Power Management Event support and Virtual Channel support to run
 	  on PCI Express Ports (Root or Switch).
 
+if LANTIQ
+source "drivers/pci/pcie/Kconfig.ifx"
+endif
 #
 # Include service Kconfig here
 #

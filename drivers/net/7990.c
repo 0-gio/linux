@@ -336,6 +336,7 @@ static int lance_rx (struct net_device *dev)
                                          len);
                         skb->protocol = eth_type_trans (skb, dev);
 			netif_rx (skb);
+			dev->last_rx = jiffies;
 			dev->stats.rx_packets++;
 			dev->stats.rx_bytes += len;
                 }
@@ -541,7 +542,7 @@ int lance_start_xmit (struct sk_buff *skb, struct net_device *dev)
 	unsigned long flags;
 
         if (!TX_BUFFS_AVAIL)
-                return NETDEV_TX_LOCKED;
+                return -1;
 
 	netif_stop_queue (dev);
 
@@ -585,7 +586,7 @@ int lance_start_xmit (struct sk_buff *skb, struct net_device *dev)
 		lp->tx_full = 1;
 	spin_unlock_irqrestore (&lp->devlock, flags);
 
-        return NETDEV_TX_OK;
+        return 0;
 }
 EXPORT_SYMBOL_GPL(lance_start_xmit);
 

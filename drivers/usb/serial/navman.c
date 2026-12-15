@@ -80,7 +80,8 @@ exit:
 			__func__, result);
 }
 
-static int navman_open(struct tty_struct *tty, struct usb_serial_port *port)
+static int navman_open(struct tty_struct *tty,
+			struct usb_serial_port *port, struct file *filp)
 {
 	int result = 0;
 
@@ -97,7 +98,8 @@ static int navman_open(struct tty_struct *tty, struct usb_serial_port *port)
 	return result;
 }
 
-static void navman_close(struct usb_serial_port *port)
+static void navman_close(struct tty_struct *tty,
+			struct usb_serial_port *port, struct file *filp)
 {
 	dbg("%s - port %d", __func__, port->number);
 
