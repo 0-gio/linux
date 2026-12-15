@@ -39,8 +39,7 @@
 #include <linux/un.h>
 #include <linux/in.h>
 #include <linux/inet.h>
-#include <linux/net.h>
-#include <linux/delay.h>
+#include <net/sock.h>
 #include <linux/kallsyms.h>
 
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)

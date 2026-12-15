@@ -13,36 +13,17 @@
 
 #ifndef __ASSEMBLY__
 
-struct vpe_boot_config {
+struct boot_config {
+	unsigned int core;
+	unsigned int vpe;
 	unsigned long pc;
 	unsigned long sp;
 	unsigned long gp;
 };
 
-struct core_boot_config {
-	atomic_t vpe_mask;
-	struct vpe_boot_config *vpe_config;
-};
-
-extern struct core_boot_config *mips_cps_core_bootcfg;
+extern struct boot_config mips_cps_bootcfg;
 
 extern void mips_cps_core_entry(void);
-extern void mips_cps_core_init(void);
-
-extern struct vpe_boot_config *mips_cps_boot_vpes(void);
-
-extern void mips_cps_pm_save(void);
-extern void mips_cps_pm_restore(void);
-
-#ifdef CONFIG_MIPS_CPS
-
-extern bool mips_cps_smp_in_use(void);
-
-#else /* !CONFIG_MIPS_CPS */
-
-static inline bool mips_cps_smp_in_use(void) { return false; }
-
-#endif /* !CONFIG_MIPS_CPS */
 
 #else /* __ASSEMBLY__ */
 

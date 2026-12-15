@@ -123,7 +123,6 @@ int __init avm_sammel_init(void) {
         printk("[avm]: avm_event_init: failed\n");
         return ret;
     }
-    avm_factory_reset_init();
 #endif /*--- #if (CONFIG_AVM_EVENT == 1) || (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if defined(CONFIG_AVM_DEBUG) || defined(CONFIG_AVM_DEBUG_MODULE)
     ret = avm_debug_init();

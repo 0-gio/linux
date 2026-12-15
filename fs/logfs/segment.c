@@ -57,13 +57,12 @@ static struct page *get_mapping_page(struct super_block *sb, pgoff_t index,
 	filler_t *filler = super->s_devops->readpage;
 	struct page *page;
 
-	BUG_ON(mapping_gfp_constraint(mapping, __GFP_FS));
+	BUG_ON(mapping_gfp_mask(mapping) & __GFP_FS);
 	if (use_filler)
 		page = read_cache_page(mapping, index, filler, sb);
 	else {
 		page = find_or_create_page(mapping, index, GFP_NOFS);
-		if (page)
-			unlock_page(page);
+		unlock_page(page);
 	}
 	return page;
 }
@@ -885,8 +884,7 @@ static struct logfs_area *alloc_area(struct super_block *sb)
 	return area;
 }
 
-static void map_invalidatepage(struct page *page, unsigned int o,
-			       unsigned int l)
+static void map_invalidatepage(struct page *page, unsigned long l)
 {
 	return;
 }
