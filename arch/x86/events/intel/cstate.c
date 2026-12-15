@@ -643,6 +643,7 @@ static const struct x86_cpu_id intel_cstates_match[] __initconst = {
 	X86_MATCH_INTEL_FAM6_MODEL(ATOM_SILVERMONT,	&slm_cstates),
 	X86_MATCH_INTEL_FAM6_MODEL(ATOM_SILVERMONT_D,	&slm_cstates),
 	X86_MATCH_INTEL_FAM6_MODEL(ATOM_AIRMONT,	&slm_cstates),
+	X86_MATCH_INTEL_FAM6_MODEL(ATOM_AIRMONT_PUMA7,	&slm_cstates),
 
 	X86_MATCH_INTEL_FAM6_MODEL(BROADWELL,		&snb_cstates),
 	X86_MATCH_INTEL_FAM6_MODEL(BROADWELL_D,		&snb_cstates),

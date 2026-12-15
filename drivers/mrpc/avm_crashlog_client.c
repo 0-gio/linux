@@ -6,7 +6,7 @@
 #include "avm_crashlog_mrpc.h"
 #include <linux/types.h>
 #include <linux/env.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 #include <asm/byteorder.h>
 #include <avm/tffs/tffs.h>
 

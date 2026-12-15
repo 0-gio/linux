@@ -67,7 +67,7 @@ static struct mrpc_procinfo avm_dtbo_server_procs[] = {
 
 };
 
-static int avm_dtbo_server_init(void)
+static int __init avm_dtbo_server_init(void)
 {
 	mprc_avm_dtbo_fill_array();
 
@@ -82,4 +82,4 @@ static int avm_dtbo_server_init(void)
 
 	return 0;
 }
-static_notifier_module_init(mrpc_ready, avm_dtbo_server_init);
+module_init(avm_dtbo_server_init);

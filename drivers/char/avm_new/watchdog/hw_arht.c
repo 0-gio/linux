@@ -98,13 +98,12 @@ static void arht_wdog_stop(void)
 }
 
 /**
- * arht_wdog_timeout - Called on watchdog timeout either via the watchdog's irq
- * handler or via an SDEI event that is hooked up to the watchog's irq.
- * Note, that the latter case happens in an NMI context.
- * @pregs: register state of the interrupted context
+ * arht_wdog_isr - This method assumes interrupt context. When run, it
+ * issues a backtrace on all other CPUs and takes down the system.
  */
-static void arht_wdog_timeout(struct pt_regs *pregs)
+static void arht_wdog_isr(void)
 {
+	struct pt_regs *pregs;
 	unsigned int cpu = get_cpu();
 
 	/* Make sure the following prints do not get filtered */
@@ -120,6 +119,7 @@ static void arht_wdog_timeout(struct pt_regs *pregs)
 	trigger_allbutcpu_cpu_backtrace(cpu);
 	printk_safe_flush();
 
+	pregs = get_irq_regs();
 	die("Hardware-Watchdog", pregs, 0);
 
 	while (1)
@@ -140,5 +140,5 @@ void ar7wdt_hw_init(void)
 {
 	__raw_rte_spin_lock_init(&wd_lock);
 	arht_wdog_start();
-	ecnt_timer_register_callback(arht_wdog_timeout, NULL);
+	ecnt_timer_register(arht_wdog_isr, NULL);
 }

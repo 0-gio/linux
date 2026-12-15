@@ -56,10 +56,6 @@
  *	- Should use skb_pull() instead of all the manual checking.
  *	  This would also greatly simply some upper layer error handlers. --AK
  */
-/*
-Includes Intel Corporation's changes/modifications dated: 2014.
-Changed/modified portions - Copyright © 2014, Intel Corporation.
-*/
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
@@ -97,6 +93,7 @@ Changed/modified portions - Copyright © 2014, Intel Corporation.
 #include <net/ip_fib.h>
 #include <net/l3mdev.h>
 #include <net/addrconf.h>
+#include <avm/pa/avm_pa.h>
 
 /*
  *	Build xmit assembly blocks
@@ -440,8 +437,7 @@ static void icmp_reply(struct icmp_bxm *icmp_param, struct sk_buff *skb)
 	ipc.sockc.mark = mark;
 	daddr = ipc.addr = ip_hdr(skb)->saddr;
 #ifdef CONFIG_TI_META_DATA
-    /* Initialize the meta-information. */
-    ipc.ti_meta_info = 0;
+	ipc.ti_meta_info = 0;
 #endif
 	saddr = fib_compute_spec_dst(skb);
 
@@ -458,10 +454,12 @@ static void icmp_reply(struct icmp_bxm *icmp_param, struct sk_buff *skb)
 	fl4.flowi4_tos = RT_TOS(ip_hdr(skb)->tos);
 	fl4.flowi4_proto = IPPROTO_ICMP;
 	fl4.flowi4_oif = l3mdev_master_ifindex(skb->dev);
+
 #ifdef CONFIG_INTEL_DOCSIS_ICMP_IIF
 	if(skb->docsis_icmp_iif)
-		fl4.flowi4_oif = skb->docsis_icmp_iif,
+		fl4.flowi4_oif = skb->docsis_icmp_iif;
 #endif /* CONFIG_INTEL_DOCSIS_ICMP_IIF */
+
 	security_skb_classify_flow(skb, flowi4_to_flowi_common(&fl4));
 	rt = ip_route_output_key(net, &fl4);
 	if (IS_ERR(rt))
@@ -753,10 +751,8 @@ void __icmp_send(struct sk_buff *skb_in, int type, int code, __be32 info,
 	ipc.sockc.mark = mark;
 
 #ifdef CONFIG_TI_META_DATA
-    /* Initialize the meta-information. */
-    ipc.ti_meta_info = 0;
+	ipc.ti_meta_info = 0;
 #endif
-
 	rt = icmp_route_lookup(net, &fl4, skb_in, iph, saddr, tos, mark,
 			       type, code, &icmp_param);
 	if (IS_ERR(rt))
@@ -1289,6 +1285,8 @@ int icmp_rcv(struct sk_buff *skb)
 			goto error;
 		}
 	}
+
+	avm_pa_add_local_session(AVM_PA_NET_IP_DEVINFO(dev_net(skb->dev)), skb, NULL);
 
 	success = icmp_pointers[icmph->type].handler(skb);
 success_check:

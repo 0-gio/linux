@@ -4320,7 +4320,7 @@ static void pa_show_session(struct avm_pa_session *session,
          hw = ctx->hardware_pa.session_state(session, buf, sizeof(buf));
 
       if (test_bit(PA_S_HW_BOUND, &session->flags))
-         s = test_bit(PA_S_HW_LOCAL, &session->flags) ? "host" : "yes";
+         s = "yes";
       else if (test_bit(PA_S_HW_UNBOUND, &session->flags))
          s = "unbound";
       else if (test_bit(PA_S_HW_VOID, &session->flags))
@@ -6025,7 +6025,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
    u16 vlan_id, ingress_vlan_id, is_pvid;
    int hw_ok = 0;
    int probe_ok = 0;
-   bool is_local_session = false;
 
 #if AVM_PA_TRACE
    if (ctx->dbgtrace) {
@@ -6395,8 +6394,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
 
       if (probe_ok) {
          ret = ctx->hardware_pa.probe_session(session, pkt);
-         is_local_session = ret == AVM_HW_PROBE_LOCAL;
-
          /* Pre-onditions for offloading:
           * a) probe reports success
           * b) nobody marks no_hw (QoS (CAKE) may do so), except if ...
@@ -6534,9 +6531,6 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
        * that probe_session() succeeded, this should be unusual).
        */
       if (hw_ok) {
-         if (is_local_session)
-            set_bit(PA_S_HW_LOCAL, &session->flags);
-
          /* Set until remove_session completes. PA_S_HW_* indicates the actual hw states. */
          set_bit(PA_S_IN_HW, &session->flags);
          ret = ctx->hardware_pa.bind_session(session, pkt);
@@ -6703,12 +6697,8 @@ static int avm_pa_pid_snoop_transmit(avm_pid_handle pid_handle,
           * more change_session calls after the first failed one. Also note that
           * failed chance_session() implies unbind_session(). This is done internally
           * within hardware_pa and we cannot retry that part.
-          *
-          * In case of PA_S_HW_LOCAL, we do not need to concern hwpa with new egress,
-          * because the traffic is handled in avm_pa fastpath,
-          * including packet duplication for multiple egress.
           */
-         if (!test_bit(PA_S_HW_LOCAL, &session->flags) && test_and_clear_bit(PA_S_HW_BOUND, &session->flags)) {
+         if (test_and_clear_bit(PA_S_HW_BOUND, &session->flags)) {
             if (ctx->hardware_pa.change_session) {
                if (ctx->hardware_pa.change_session(session, pkt) == AVM_HW_CHANGE_OK) {
                   set_bit(PA_S_HW_BOUND, &session->flags);
