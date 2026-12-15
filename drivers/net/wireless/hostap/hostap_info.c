@@ -1,7 +1,6 @@
 /* Host AP driver Info Frame processing (part of hostap.o module) */
 
 #include <linux/if_arp.h>
-#include <linux/sched.h>
 #include "hostap_wlan.h"
 #include "hostap.h"
 #include "hostap_ap.h"
@@ -432,11 +431,6 @@ static void handle_info_queue_linkstatus(local_info_t *local)
 	}
 
 	/* Get BSSID if we have a valid AP address */
-
-	if ( val == HFA384X_LINKSTATUS_CONNECTED ||
-	     val == HFA384X_LINKSTATUS_DISCONNECTED )
-			hostap_restore_power(local->dev);
-
 	if (connected) {
 		netif_carrier_on(local->dev);
 		netif_carrier_on(local->ddev);

@@ -17,26 +17,6 @@ config USB_C67X00_HCD
 	  To compile this driver as a module, choose M here: the
 	  module will be called c67x00.
 
-config USB_XHCI_HCD
-	tristate "xHCI HCD (USB 3.0) support (EXPERIMENTAL)"
-	depends on USB && PCI && EXPERIMENTAL
-	---help---
-	  The eXtensible Host Controller Interface (xHCI) is standard for USB 3.0
-	  "SuperSpeed" host controller hardware.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called xhci-hcd.
-
-config USB_XHCI_HCD_DEBUGGING
-	bool "Debugging for the xHCI host controller"
-	depends on USB_XHCI_HCD
-	---help---
-	  Say 'Y' to turn on debugging for the xHCI host controller driver.
-	  This will spew debugging output, even in interrupt context.
-	  This should only be used for debugging xHCI driver bugs.
-
-	  If unsure, say N.
-
 config USB_EHCI_HCD
 	tristate "EHCI HCD (USB 2.0) support"
 	depends on USB && USB_ARCH_HAS_EHCI
@@ -113,12 +93,6 @@ config USB_EHCI_HCD_PPC_OF
 	  Enables support for the USB controller present on the PowerPC
 	  OpenFirmware platform bus.
 
-config USB_W90X900_EHCI
-	bool "W90X900(W90P910) EHCI support"
-	depends on USB_EHCI_HCD && ARCH_W90X900
-	---help---
-		Enables support for the W90X900 USB controller
-
 config USB_OXU210HP_HCD
 	tristate "OXU210HP HCD support"
 	depends on USB
@@ -159,18 +133,6 @@ config USB_ISP1760_HCD
 	  To compile this driver as a module, choose M here: the
 	  module will be called isp1760.
 
-config USB_ISP1362_HCD
-	tristate "ISP1362 HCD support"
-	depends on USB
-	default N
-	---help---
-	  Supports the Philips ISP1362 chip as a host controller
-
-	  This driver does not support isochronous transfers.
-
-	  To compile this driver as a module, choose M here: the
-	  module will be called isp1362-hcd.
-
 config USB_OHCI_HCD
 	tristate "OHCI HCD support"
 	depends on USB && USB_ARCH_HAS_OHCI
@@ -199,27 +161,26 @@ config USB_OHCI_HCD_PPC_SOC
 	  Enables support for the USB controller on the MPC52xx or
 	  STB03xxx processor chip.  If unsure, say Y.
 
-config USB_OHCI_HCD_PPC_OF_BE
-	bool "OHCI support for OF platform bus (big endian)"
+config USB_OHCI_HCD_PPC_OF
+	bool "OHCI support for PPC USB controller on OF platform bus"
 	depends on USB_OHCI_HCD && PPC_OF
+	default y
+	---help---
+	  Enables support for the USB controller PowerPC present on the
+	  OpenFirmware platform bus.
+
+config USB_OHCI_HCD_PPC_OF_BE
+	bool "Support big endian HC"
+	depends on USB_OHCI_HCD_PPC_OF
+	default y
 	select USB_OHCI_BIG_ENDIAN_DESC
 	select USB_OHCI_BIG_ENDIAN_MMIO
-	---help---
-	  Enables support for big-endian USB controllers present on the
-	  OpenFirmware platform bus.
 
 config USB_OHCI_HCD_PPC_OF_LE
-	bool "OHCI support for OF platform bus (little endian)"
-	depends on USB_OHCI_HCD && PPC_OF
+	bool "Support little endian HC"
+	depends on USB_OHCI_HCD_PPC_OF
+	default n
 	select USB_OHCI_LITTLE_ENDIAN
-	---help---
-	  Enables support for little-endian USB controllers present on the
-	  OpenFirmware platform bus.
-
-config USB_OHCI_HCD_PPC_OF
-	bool
-	depends on USB_OHCI_HCD && PPC_OF
-	default USB_OHCI_HCD_PPC_OF_BE || USB_OHCI_HCD_PPC_OF_LE
 
 config USB_OHCI_HCD_PCI
 	bool "OHCI support for PCI-bus USB controllers"
@@ -354,6 +315,13 @@ config USB_R8A66597_HCD
 	  To compile this driver as a module, choose M here: the
 	  module will be called r8a66597-hcd.
 
+config SUPERH_ON_CHIP_R8A66597
+	boolean "Enable SuperH on-chip R8A66597 USB"
+	depends on USB_R8A66597_HCD && (CPU_SUBTYPE_SH7366 || CPU_SUBTYPE_SH7723)
+	help
+	   This driver enables support for the on-chip R8A66597 in the
+	   SH7366 and SH7723 processors.
+
 config USB_WHCI_HCD
 	tristate "Wireless USB Host Controller Interface (WHCI) driver (EXPERIMENTAL)"
 	depends on EXPERIMENTAL
@@ -366,68 +334,6 @@ config USB_WHCI_HCD
 
 	  To compile this driver a module, choose M here: the module
 	  will be called "whci-hcd".
-
-config USB_OHCI_AR7100
-    bool "USB OHCI support for AR7100"
-    depends on MACH_AR7100 && USB_OHCI_HCD
-    help
-        Support for AR7100 OHCI controller
-
-config USB_OHCI_AR7240
-    bool "USB OHCI support for AR724x / AR934x"
-    depends on (MACH_AR7240 || MACH_AR724x || MACH_AR934x) && USB_OHCI_HCD
-    help
-        Support for AR7240 OHCI controller
-
-config USB_EHCI_AR7100
-    bool "USB EHCI support for AR7100"
-    depends on MACH_AR7100 && USB_EHCI_HCD
-    help
-        Support for AR7100 EHCI controller
-
-config USB_EHCI_AR9130
-    bool "USB EHCI support for AR9130"
-    depends on (MACH_AR7100 || MACH_AR7240 || MACH_AR724x) && USB_EHCI_HCD
-    help
-        Support for AR9130 EHCI controller
-
-config USB_AR9130_OTG
-    bool "USB EHCI-OTG support for AR9130"
-    depends on (MACH_AR7100 || MACH_AR7240 || MACH_AR724x) && USB_EHCI_AR9130 && USB_EHCI_HCD
-    help
-        Support for AR9130 OTG EHCI controller
-
-config USB_OHCI_ATH
-	bool "USB OHCI support for Atheros"
-	depends on (MACH_AR724x || MACH_AR933x || MACH_AR934x) && USB_OHCI_HCD
-	help
-	  Support for Atheros OHCI controller
-
-config USB_EHCI_ATH
-	bool "USB EHCI support for Atheros"
-	depends on (MACH_AR724x || MACH_AR933x || MACH_AR934x) && USB_EHCI_HCD
-	default y if MACH_AR934x
-	select USB_EHCI_ROOT_HUB_TT if MACH_AR934x
-	help
-	  Support for Atheros EHCI controller
-	  
-config USB_EHCI_ATH_HOST1
-	bool "USB EHCI Host1 support for Atheros"
-	depends on MACH_QCA955x && USB_EHCI_HCD
-	help
-	  Support for Atheros host1 EHCI controller
-
-config USB_EHCI_ATH_HOST2
-	bool "USB EHCI Host2 support for Atheros"
-	depends on MACH_QCA955x && USB_EHCI_HCD
-	help
-	  Support for Atheros host2 EHCI controller
-
-config USB_ATH_OTG
-	bool "USB EHCI-OTG support for Atheros"
-	depends on (MACH_AR7100 || MACH_AR7240 || MACH_AR724x) && USB_EHCI_ATH && USB_EHCI_HCD
-	help
-	  Support for Atheros OTG EHCI controller
 
 config USB_HWA_HCD
 	tristate "Host Wire Adapter (HWA) driver (EXPERIMENTAL)"
@@ -443,4 +349,3 @@ config USB_HWA_HCD
 
 	  To compile this driver a module, choose M here: the module
 	  will be called "hwa-hc".
-
