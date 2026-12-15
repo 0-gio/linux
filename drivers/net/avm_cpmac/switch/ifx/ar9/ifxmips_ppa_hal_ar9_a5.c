@@ -2581,65 +2581,73 @@ void del_6rd_tunnel_entry(uint32_t entry)
 
 }
 
-/*
- * avm reworked this interface
+/*!
+  \fn add_dslite_tunnel_entry(struct net_device *dev,
+                                        uint32_t *tunnel_idx)
+  \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
+  \brief add tunnel ID
+  \param dev     tunnel device
+  \param tunnel_idx          a data pointer to get tunnel id
+  \return 0: OK, otherwise: fail
  */
-uint32_t add_dslite_tunnel_entry(uint32_t *tunnel_idx,
-				 struct in6_addr *saddr,
-				 struct in6_addr *daddr)
+
+uint32_t add_dslite_tunnel_entry(struct net_device *dev, uint32_t *tunnel_idx)
 {
-	unsigned long ppe_lock_flags;
-	uint32_t entry;
-	uint32_t empty_entry = MAX_DSLITE_TUNNEL_ENTRIES;
-	volatile struct ipv6hdr *p_ip6hdr;
+    unsigned long ppe_lock_flags;
+    uint32_t entry;
+    uint32_t empty_entry = MAX_DSLITE_TUNNEL_ENTRIES;
+    volatile struct ipv6hdr *p_ip6hdr;
 	struct ipv6hdr ip6_hdr={0};
-	uint32_t ret;
+    uint32_t ret;
+    struct ip6_tnl *t;
 
-	dbg("try to setup dslite tunnel: src=%pI6, dst=%pI6\n", saddr, daddr);
-	ppe_lock_get(&g_dslite_tunnel_lock, ppe_lock_flags);
-
-	for(entry = 0; entry < MAX_DSLITE_TUNNEL_ENTRIES; entry ++){
-		if(!g_dslite_tunnel_counter[entry] && empty_entry >= MAX_DSLITE_TUNNEL_ENTRIES){
-			empty_entry = entry;
-		}else{
-			p_ip6hdr = (struct ipv6hdr *)TUNNEL_DSLITE_TBL(entry);
-			if(ipv6_addr_cmp((struct in6_addr *) &p_ip6hdr->saddr, saddr) == 0
-			   && ipv6_addr_cmp((struct in6_addr *) &p_ip6hdr->daddr, daddr)== 0){
-				goto ADD_TUNNEL_ENTRY_GOON;
-			}
-		}
+    ASSERT(dev->type == ARPHRD_TUNNEL6, "device is not a ip4ip6 device");
+    t = (struct ip6_tnl *)netdev_priv(dev);
+	if(t->parms.proto != IPPROTO_IPIP && t->parms.proto != 0){
+		dbg("ipv6 tunnel, but not dslite");
+		return IFX_FAILURE;
 	}
 
-	entry = empty_entry;
-	if(entry >= MAX_DSLITE_TUNNEL_ENTRIES){
-		ret = IFX_EAGAIN;
-		goto ADD_TUNNEL_ENTRY_FAILURE;
-	}else{
-		ppa_memset((void *)TUNNEL_DSLITE_TBL(entry), 0, sizeof(struct ipv6hdr));
+    ppe_lock_get(&g_dslite_tunnel_lock, ppe_lock_flags);
+
+    for(entry = 0; entry < MAX_DSLITE_TUNNEL_ENTRIES; entry ++){
+        if(!g_dslite_tunnel_counter[entry] && empty_entry >= MAX_DSLITE_TUNNEL_ENTRIES){
+            empty_entry = entry;
+        }else{
+            p_ip6hdr = (struct ipv6hdr *)TUNNEL_DSLITE_TBL(entry);
+            if(ipv6_addr_cmp((struct in6_addr *) &p_ip6hdr->saddr, &t->parms.laddr) == 0 && ipv6_addr_cmp((struct in6_addr *) &p_ip6hdr->daddr, &t->parms.raddr)== 0){
+                goto ADD_TUNNEL_ENTRY_GOON;
+            }
+        }
+    }
+
+    entry = empty_entry;
+    if(entry >= MAX_DSLITE_TUNNEL_ENTRIES){
+        ret = IFX_EAGAIN;
+        goto ADD_TUNNEL_ENTRY_FAILURE;
+    }else{
+        ppa_memset((void *)TUNNEL_DSLITE_TBL(entry), 0, sizeof(struct ipv6hdr));
 		p_ip6hdr = (struct ipv6hdr *)TUNNEL_DSLITE_TBL(entry);
 		ip6_hdr.version = 6;
-		ip6_hdr.hop_limit = 64;
+		ip6_hdr.hop_limit = t->parms.hop_limit;
 		ip6_hdr.nexthdr = IPPROTO_IPIP;
-		ipv6_addr_copy(&ip6_hdr.saddr, saddr);
-		ipv6_addr_copy(&ip6_hdr.daddr, daddr);
+        ipv6_addr_copy(&ip6_hdr.saddr, &t->parms.laddr);
+		ipv6_addr_copy(&ip6_hdr.daddr, &t->parms.raddr);
 		*p_ip6hdr = ip6_hdr;
-	}
+    }
 
 ADD_TUNNEL_ENTRY_GOON:
-	g_dslite_tunnel_counter[entry] ++;
-	ASSERT(tunnel_idx != NULL, "tunnel_idx == NULL");
-	*tunnel_idx = entry;
-	ppe_lock_release(&g_dslite_tunnel_lock, ppe_lock_flags);
+    g_dslite_tunnel_counter[entry] ++;
+    ASSERT(tunnel_idx != NULL, "tunnel_idx == NULL");
+    *tunnel_idx = entry;
+    ppe_lock_release(&g_dslite_tunnel_lock, ppe_lock_flags);
 
-	dbg("success\n");
-	return IFX_SUCCESS;
+    return IFX_SUCCESS;
 
 ADD_TUNNEL_ENTRY_FAILURE:
-	ppe_lock_release(&g_dslite_tunnel_lock, ppe_lock_flags);
-	dbg("failed\n");
-	return ret;
+    ppe_lock_release(&g_dslite_tunnel_lock, ppe_lock_flags);
+    return ret;
 }
-
 /*!
   \fn void del_dslite_tunnel_entry(uint32_t tunnel_type, uint32_t entry)
   \ingroup AMAZON_S_PPA_PPE_D5_HAL_GLOBAL_FUNCTIONS
@@ -4991,9 +4999,7 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
   case PPA_GENERIC_HAL_ADD_6RD_TUNNEL_ENTRY:
         {
             PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
-            return add_6rd_tunnel_entry( &tnnl_info->tunnel_idx,
-					 tnnl_info->src.ip,
-					 tnnl_info->dst.ip);
+            return add_6rd_tunnel_entry( &tnnl_info->tunnel_idx, tnnl_info->saddr, tnnl_info->daddr);
         }
     case PPA_GENERIC_HAL_DEL_6RD_TUNNEL_ENTRY:
         {
@@ -5001,13 +5007,13 @@ static int32_t ppa_hal_generic_hook(PPA_GENERIC_HOOK_CMD cmd, void *buffer, uint
             del_6rd_tunnel_entry(tnnl_info->tunnel_idx);
             return IFX_SUCCESS;
         }
+#if 0
 	case PPA_GENERIC_HAL_ADD_DSLITE_TUNNEL_ENTRY:
         {
             PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;
-            return add_dslite_tunnel_entry(&tnnl_info->tunnel_idx,
-					   (struct in6_addr *)tnnl_info->src.ip6,
-					   (struct in6_addr *)tnnl_info->dst.ip6);
+            return add_dslite_tunnel_entry(tnnl_info->tx_dev,&tnnl_info->tunnel_idx);
         }
+#endif
     case PPA_GENERIC_HAL_DEL_DSLITE_TUNNEL_ENTRY:
         {
             PPE_TUNNEL_INFO *tnnl_info = (PPE_TUNNEL_INFO *)buffer;

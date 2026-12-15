@@ -1,29 +1,29 @@
 /*
- * This program is free software; you can redistribute	it and/or modify it
- * under  the terms of	the GNU General	 Public License as published by the
+ * This program is free software; you can redistribute  it and/or modify it
+ * under  the terms of  the GNU General  Public License as published by the
  * Free Software Foundation;  either version 2 of the  License, or (at your
  * option) any later version.
  *
- * Copyright (C) 2003, 04, 11 Ralf Baechle (ralf@linux-mips.org)
- * Copyright (C) 2011 Wind River Systems,
- *   written by Ralf Baechle (ralf@linux-mips.org)
+ * Copyright (C) 2003, 04 Ralf Baechle (ralf@linux-mips.org)
  */
-#include <linux/bug.h>
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/bootmem.h>
-#include <linux/export.h>
 #include <linux/init.h>
 #include <linux/types.h>
 #include <linux/pci.h>
-#include <linux/of_address.h>
-
-#include <asm/cpu-info.h>
 
 /*
- * If PCI_PROBE_ONLY in pci_flags is set, we don't change any PCI resource
- * assignments.
+ * Indicate whether we respect the PCI setup left by the firmware.
+ *
+ * Make this long-lived  so that we know when shutting down
+ * whether we probed only or not.
  */
+int pci_probe_only;
+
+#define PCI_ASSIGN_ALL_BUSSES	1
+
+unsigned int pci_probe = PCI_ASSIGN_ALL_BUSSES;
 
 /*
  * The PCI controller list.
@@ -49,14 +49,15 @@ static int pci_initialized;
  * but we want to try to avoid allocating at 0x2900-0x2bff
  * which might have be mirrored at 0x0100-0x03ff..
  */
-resource_size_t
-pcibios_align_resource(void *data, const struct resource *res,
-		       resource_size_t size, resource_size_t align)
+void
+pcibios_align_resource(void *data, struct resource *res,
+		               resource_size_t size, resource_size_t align)
 {
 	struct pci_dev *dev = data;
 	struct pci_controller *hose = dev->sysdata;
 	resource_size_t start = res->start;
 
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 	if (res->flags & IORESOURCE_IO) {
 		/* Make sure we start at our min on all hoses */
 		if (start < PCIBIOS_MIN_IO + hose->io_resource->start)
@@ -73,127 +74,52 @@ pcibios_align_resource(void *data, const struct resource *res,
 			start = PCIBIOS_MIN_MEM + hose->mem_resource->start;
 	}
 
-	return start;
+	res->start = start;
 }
 
-static int next_busno;
-
-static void pcibios_scanbus(struct pci_controller *hose)
+static void __devinit pcibios_scanbus(struct pci_controller *hose)
 {
+	static int next_busno;
 	static int need_domain_info;
-	LIST_HEAD(resources);
 	struct pci_bus *bus;
 
 	if (!hose->iommu)
 		PCI_DMA_BUS_IS_PHYS = 1;
 
-	if (hose->get_busno && pci_has_flag(PCI_PROBE_ONLY))
+	if (hose->get_busno && pci_probe_only)
 		next_busno = (*hose->get_busno)();
 
-	pci_add_resource_offset(&resources,
-				hose->mem_resource, hose->mem_offset);
-	pci_add_resource_offset(&resources,
-				hose->io_resource, hose->io_offset);
-	pci_add_resource_offset(&resources,
-				hose->busn_resource, hose->busn_offset);
-	bus = pci_scan_root_bus(NULL, next_busno, hose->pci_ops, hose,
-				&resources);
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+	bus = pci_scan_bus(next_busno, hose->pci_ops, hose);
 	hose->bus = bus;
 
 	need_domain_info = need_domain_info || hose->index;
 	hose->need_domain_info = need_domain_info;
-
-	if (!bus) {
-		pci_free_resource_list(&resources);
-		return;
-	}
-
-	next_busno = bus->busn_res.end + 1;
-	/* Don't allow 8-bit bus number overflow inside the hose -
-	   reserve some space for bridges. */
-	if (next_busno > 224) {
-		next_busno = 0;
-		need_domain_info = 1;
-	}
-
-	if (!pci_has_flag(PCI_PROBE_ONLY)) {
-		pci_bus_size_bridges(bus);
-		pci_bus_assign_resources(bus);
-	}
-
-	pci_fixup_irqs(pci_common_swizzle, pcibios_map_irq);
-
-	pci_bus_add_devices(bus);
-}
-
-void pcibios_reset_busno(void)
-{
-	next_busno = 0;
-}
-
-#ifdef CONFIG_OF
-void pci_load_of_ranges(struct pci_controller *hose, struct device_node *node)
-{
-	struct of_pci_range range;
-	struct of_pci_range_parser parser;
-
-	pr_info("PCI host bridge %s ranges:\n", node->full_name);
-	hose->of_node = node;
-
-	if (of_pci_range_parser_init(&parser, node))
-		return;
-
-	for_each_of_pci_range(&parser, &range) {
-		struct resource *res = NULL;
-
-		switch (range.flags & IORESOURCE_TYPE_BITS) {
-		case IORESOURCE_IO:
-			pr_info("  IO 0x%016llx..0x%016llx\n",
-				range.cpu_addr,
-				range.cpu_addr + range.size - 1);
-			hose->io_map_base =
-				(unsigned long)ioremap(range.cpu_addr,
-						       range.size);
-			res = hose->io_resource;
-			break;
-		case IORESOURCE_MEM:
-			pr_info(" MEM 0x%016llx..0x%016llx\n",
-				range.cpu_addr,
-				range.cpu_addr + range.size - 1);
-			res = hose->mem_resource;
-			break;
+	if (bus) {
+		next_busno = bus->subordinate + 1;
+		/* Don't allow 8-bit bus number overflow inside the hose -
+		   reserve some space for bridges. */
+		if (next_busno > 224) {
+			next_busno = 0;
+			need_domain_info = 1;
 		}
-		if (res != NULL)
-			of_pci_range_to_resource(&range, node, res);
+
+		if (!pci_probe_only) {
+			pci_bus_size_bridges(bus);
+			pci_bus_assign_resources(bus);
+			pci_enable_bridges(bus);
+		}
 	}
 }
-
-struct device_node *pcibios_get_phb_of_node(struct pci_bus *bus)
-{
-	struct pci_controller *hose = bus->sysdata;
-
-	return of_node_get(hose->of_node);
-}
-#endif
 
 static DEFINE_MUTEX(pci_scan_mutex);
 
-void register_pci_controller(struct pci_controller *hose)
+void __devinit register_pci_controller(struct pci_controller *hose)
 {
-	struct resource *parent;
-
-	parent = hose->mem_resource->parent;
-	if (!parent)
-		parent = &iomem_resource;
-
-	if (request_resource(parent, hose->mem_resource) < 0)
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+	if (request_resource(&iomem_resource, hose->mem_resource) < 0)
 		goto out;
-
-	parent = hose->io_resource->parent;
-	if (!parent)
-		parent = &ioport_resource;
-
-	if (request_resource(parent, hose->io_resource) < 0) {
+	if (request_resource(&ioport_resource, hose->io_resource) < 0) {
 		release_resource(hose->mem_resource);
 		goto out;
 	}
@@ -202,11 +128,10 @@ void register_pci_controller(struct pci_controller *hose)
 	hose_tail = &hose->next;
 
 	/*
-	 * Do not panic here but later - this might happen before console init.
+	 * Do not panic here but later - this might hapen before console init.
 	 */
 	if (!hose->io_map_base) {
-		printk(KERN_WARNING
-		       "registering PCI controller with io_map_base unset\n");
+		printk(KERN_WARNING "registering PCI controller with io_map_base unset\n");
 	}
 
 	/*
@@ -219,108 +144,25 @@ void register_pci_controller(struct pci_controller *hose)
 		mutex_unlock(&pci_scan_mutex);
 	}
 
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 	return;
 
 out:
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 	printk(KERN_WARNING
 	       "Skipping PCI bus scan due to resource conflict\n");
-}
-
-void unregister_pci_controller(struct pci_controller *hose)
-{
-	struct pci_controller **head;
-
-	if (hose->bus) {
-		struct pci_dev *d, *tmp;
-
-		list_for_each_entry_safe(d, tmp, &hose->bus->devices, bus_list) {
-			pci_stop_and_remove_bus_device(d);
-		}
-		device_unregister(hose->bus->bridge);
-		/* pci_remove_bus() causes
-		 * 1906-10:42:59 [   34.420278] pci_bus 0000:00: busn_res: [bus 00] is released
-		 * 1906-10:42:59 [   34.420292] ------------[ cut here ]------------
-		 * 1906-10:42:59 [   34.420329] WARNING: CPU: 0 PID: 293 at fs/sysfs/group.c:237 0x80198898 sysfs_remove_group+0x60/0xb0()
-		 * 1906-10:42:59 [   34.420342] sysfs group 80501f30 not found for kobject '0000:00'
-		 * 1906-10:42:59 [   34.420352] Modules linked in: qca_ol qca_da ath_dev(P) ath_rate_atheros(P) ath_hal(P) umac ath_spectral(P) ath_dfs(P) qdf asf(P) mem_manager(P) aae(P)
-		 * 1906-10:42:59 [   34.420407] CPU: 0 PID: 293 Comm: kworker/0:2 Tainted: P                4.4.60 #21
-		 * 1906-10:42:59 [   34.420434] Workqueue: events uga_pci_reset_work_func
-		 * 1906-10:42:59 [   34.420444] Stack : 804f0000 800a065c 00000000 00000000 80596a3a 00000046 00000001 852abc34
-		 * 1906-10:42:59      85d63cc0 8009c7b0 8044ee00 852abc6c 00001c3f 00000000 804a7ca4 804a0000
-		 * 1906-10:42:59      802ca2ac 814f7600 87c0bd80 6576656e 74730000 00000000 00000000 00000000
-		 * 1906-10:42:59      00000000 00000000 00000000 00000000 00000000 00000000 00000000 462af4b2
-		 * 1906-10:42:59      87597144 804edd03 8044ee00 800b4b24 80596a3a 8044ee00 00000000 00000125
-		 * 1906-10:42:59      ...
-		 * 1906-10:42:59 [   34.421376] Call Trace:
-		 * 1906-10:42:59 [   34.421395] 3c08: [<80073834>] 0x80073834 show_stack+0x50/0x84
-		 * 1906-10:42:59 [   34.421417] 3cd8: [<801d6498>] 0x801d6498 dump_stack+0x20/0x2c
-		 * 1906-10:42:59 [   34.421441] 3cf0: [<80086c14>] 0x80086c14 warn_slowpath_common+0xa0/0xd0
-		 * 1906-10:42:59 [   34.421462] 3d20: [<80086c70>] 0x80086c70 warn_slowpath_fmt+0x2c/0x38
-		 * 1906-10:42:59 [   34.421490] 3d48: [<80198898>] 0x80198898 sysfs_remove_group+0x60/0xb0
-		 * 1906-10:42:59 [   34.421518] 3d70: [<802743b0>] 0x802743b0 dpm_sysfs_remove+0x58/0x6c
-		 * 1906-10:42:59 [   34.421539] 3d90: [<80269794>] 0x80269794 device_del+0x54/0x218
-		 * 1906-10:42:59 [   34.421558] 3dd0: [<8026996c>] 0x8026996c device_unregister+0x14/0x28
-		 * 1906-10:42:59 [   34.421588] 3de8: [<80219314>] 0x80219314 pci_remove_bus+0x64/0x78
-		 * 1906-10:42:59 [   34.421611] 3e08: [<802ca170>] 0x802ca170 ath_pci_down+0x128/0x1f0
-		 * 1906-10:42:59 [   34.421631] 3e40: [<802ca2a0>] 0x802ca2a0 ath_pci_reset+0x10/0x1c
-		 * 1906-10:42:59 [   34.421660] 3e58: [<8009a410>] 0x8009a410 process_one_work+0x220/0x370
-		 * 1906-10:42:59 [   34.421682] 3e98: [<8009b464>] 0x8009b464 worker_thread+0x31c/0x498
-		 * 1906-10:42:59 [   34.421706] 3ed8: [<800a0134>] 0x800a0134 kthread+0xdc/0xe8
-		 * 1906-10:42:59 [   34.421726] 3f28: [<800604a8>] 0x800604a8 ret_from_kernel_thread+0x10/0x18
-		 * 1906-10:42:59 [   34.421737]
-		 * 1906-10:42:59 [   34.421747] ---[ end trace e30a0567eb722c84 ]---
-		 */
-		pci_remove_bus(hose->bus);
-	}
-
-
-	/* Remove the controller from the hose */
-	for (head = &hose_head; *head != NULL; head = &(*head)->next) {
-		if (*head == hose) {
-			*head = hose->next;
-
-			// New end of list found, reset head_tail
-			if (*head == NULL)
-				hose_tail = head;
-			break;
-		}
-	}
-
-	release_resource(hose->mem_resource);
-	release_resource(hose->io_resource);
-}
-
-static void __init pcibios_set_cache_line_size(void)
-{
-	struct cpuinfo_mips *c = &current_cpu_data;
-	unsigned int lsize;
-
-	/*
-	 * Set PCI cacheline size to that of the highest level in the
-	 * cache hierarchy.
-	 */
-	lsize = c->dcache.linesz;
-	lsize = c->scache.linesz ? : lsize;
-	lsize = c->tcache.linesz ? : lsize;
-
-	BUG_ON(!lsize);
-
-	pci_dfl_cache_line_size = lsize >> 2;
-
-	pr_debug("PCI: pci_cache_line_size set to %d bytes\n", lsize);
 }
 
 static int __init pcibios_init(void)
 {
 	struct pci_controller *hose;
 
-	pcibios_set_cache_line_size();
-
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 	/* Scan all of the recorded PCI controllers.  */
 	for (hose = hose_head; hose; hose = hose->next)
 		pcibios_scanbus(hose);
 
-	pci_fixup_irqs(pci_common_swizzle, pcibios_map_irq);
+	pci_fixup_irqs(pci_common_swizzle, (int (*)(struct pci_dev*, u8, u8))pcibios_map_irq);
 
 	pci_initialized = 1;
 
@@ -328,6 +170,31 @@ static int __init pcibios_init(void)
 }
 
 subsys_initcall(pcibios_init);
+
+int pcibios_host_nr(void)
+{
+    int count;
+    struct pci_controller *hose;
+    for (count = 0, hose = hose_head; hose; hose = hose->next, count++) {
+        ;
+    }
+    return count;
+}
+EXPORT_SYMBOL(pcibios_host_nr);
+
+int pcibios_1st_host_bus_nr(void)
+{
+    int bus_nr = 0;
+    struct pci_controller *hose = hose_head;
+
+    if (hose != NULL) {
+        if (hose->bus != NULL) {
+            bus_nr = hose->bus->subordinate + 1;
+        }
+    }
+    return bus_nr;
+}
+EXPORT_SYMBOL(pcibios_1st_host_bus_nr);
 
 static int pcibios_enable_resources(struct pci_dev *dev, int mask)
 {
@@ -337,6 +204,7 @@ static int pcibios_enable_resources(struct pci_dev *dev, int mask)
 
 	pci_read_config_word(dev, PCI_COMMAND, &cmd);
 	old_cmd = cmd;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 	for (idx=0; idx < PCI_NUM_RESOURCES; idx++) {
 		/* Only set up the requested stuff */
 		if (!(mask & (1<<idx)))
@@ -361,20 +229,44 @@ static int pcibios_enable_resources(struct pci_dev *dev, int mask)
 	}
 	if (cmd != old_cmd) {
 		printk("PCI: Enabling device %s (%04x -> %04x)\n",
-		       pci_name(dev), old_cmd, cmd);
+				pci_name(dev), old_cmd, cmd);
 		pci_write_config_word(dev, PCI_COMMAND, cmd);
 	}
 	return 0;
 }
 
+/*
+ *  If we set up a device for bus mastering, we need to check the latency
+ *  timer as certain crappy BIOSes forget to set it properly.
+ */
+static unsigned int pcibios_max_latency = 255;
+
+void pcibios_set_master(struct pci_dev *dev)
+{
+	u8 lat;
+	pci_read_config_byte(dev, PCI_LATENCY_TIMER, &lat);
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+	if (lat < 16)
+		lat = (64 <= pcibios_max_latency) ? 64 : pcibios_max_latency;
+	else if (lat > pcibios_max_latency)
+		lat = pcibios_max_latency;
+	else
+		return;
+	printk(KERN_DEBUG "PCI: Setting latency timer of device %s to %d\n",
+			pci_name(dev), lat);
+	pci_write_config_byte(dev, PCI_LATENCY_TIMER, lat);
+}
+
 unsigned int pcibios_assign_all_busses(void)
 {
-	return 1;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+	return (pci_probe & PCI_ASSIGN_ALL_BUSSES) ? 1 : 0;
 }
 
 int pcibios_enable_device(struct pci_dev *dev, int mask)
 {
 	int err;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 
 	if ((err = pcibios_enable_resources(dev, mask)) < 0)
 		return err;
@@ -382,23 +274,107 @@ int pcibios_enable_device(struct pci_dev *dev, int mask)
 	return pcibios_plat_dev_init(dev);
 }
 
-void pcibios_fixup_bus(struct pci_bus *bus)
+static void pcibios_fixup_device_resources(struct pci_dev *dev,
+	struct pci_bus *bus)
 {
-	struct pci_dev *dev = bus->self;
+	/* Update device resources.  */
+	struct pci_controller *hose = (struct pci_controller *)bus->sysdata;
+	unsigned long offset = 0;
+	int i;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 
-	if (pci_has_flag(PCI_PROBE_ONLY) && dev &&
-	    (dev->class >> 8) == PCI_CLASS_BRIDGE_PCI) {
-		pci_read_bridge_bases(bus);
+	for (i = 0; i < PCI_NUM_RESOURCES; i++) {
+		if (!dev->resource[i].start)
+			continue;
+		if (dev->resource[i].flags & IORESOURCE_PCI_FIXED)
+			continue;
+		if (dev->resource[i].flags & IORESOURCE_IO)
+			offset = hose->io_offset;
+		else if (dev->resource[i].flags & IORESOURCE_MEM)
+			offset = hose->mem_offset;
+
+		dev->resource[i].start += offset;
+		dev->resource[i].end += offset;
 	}
 }
 
+void __devinit pcibios_fixup_bus(struct pci_bus *bus)
+{
+	/* Propagate hose info into the subordinate devices.  */
+
+	struct pci_controller *hose = bus->sysdata;
+	struct list_head *ln;
+	struct pci_dev *dev = bus->self;
+
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+	if (!dev) {
+		bus->resource[0] = hose->io_resource;
+		bus->resource[1] = hose->mem_resource;
+	} else if (pci_probe_only &&
+		   (dev->class >> 8) == PCI_CLASS_BRIDGE_PCI) {
+		pci_read_bridge_bases(bus);
+		pcibios_fixup_device_resources(dev, bus);
+	}
+
+	for (ln = bus->devices.next; ln != &bus->devices; ln = ln->next) {
+		dev = pci_dev_b(ln);
+
+		if ((dev->class >> 8) != PCI_CLASS_BRIDGE_PCI)
+			pcibios_fixup_device_resources(dev, bus);
+	}
+}
+
+void __init
+pcibios_update_irq(struct pci_dev *dev, int irq)
+{
+	pci_write_config_byte(dev, PCI_INTERRUPT_LINE, irq);
+}
+
+void pcibios_resource_to_bus(struct pci_dev *dev, struct pci_bus_region *region,
+			 struct resource *res)
+{
+	struct pci_controller *hose = (struct pci_controller *)dev->sysdata;
+	unsigned long offset = 0;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+
+	if (res->flags & IORESOURCE_IO)
+		offset = hose->io_offset;
+	else if (res->flags & IORESOURCE_MEM)
+		offset = hose->mem_offset;
+
+	region->start = res->start - offset;
+	region->end = res->end - offset;
+}
+
+void __devinit
+pcibios_bus_to_resource(struct pci_dev *dev, struct resource *res,
+		struct pci_bus_region *region)
+{
+	struct pci_controller *hose = (struct pci_controller *)dev->sysdata;
+	unsigned long offset = 0;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
+
+	if (res->flags & IORESOURCE_IO)
+		offset = hose->io_offset;
+	else if (res->flags & IORESOURCE_MEM)
+		offset = hose->mem_offset;
+
+	res->start = region->start + offset;
+	res->end = region->end + offset;
+}
+
+#ifdef CONFIG_HOTPLUG
+EXPORT_SYMBOL(pcibios_resource_to_bus);
+EXPORT_SYMBOL(pcibios_bus_to_resource);
 EXPORT_SYMBOL(PCIBIOS_MIN_IO);
 EXPORT_SYMBOL(PCIBIOS_MIN_MEM);
+#endif
 
 int pci_mmap_page_range(struct pci_dev *dev, struct vm_area_struct *vma,
-			enum pci_mmap_state mmap_state, int write_combine)
+		enum pci_mmap_state mmap_state, int write_combine)
 {
 	unsigned long prot;
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 
 	/*
 	 * I/O space can be accessed via normal processor loads and stores on
@@ -419,10 +395,11 @@ int pci_mmap_page_range(struct pci_dev *dev, struct vm_area_struct *vma,
 		vma->vm_end - vma->vm_start, vma->vm_page_prot);
 }
 
-char * (*pcibios_plat_setup)(char *str) __initdata;
+char * (*pcibios_plat_setup)(char *str) __devinitdata;
 
-char *__init pcibios_setup(char *str)
+char *__devinit pcibios_setup(char *str)
 {
+	/*--- printk("[%s] line=%d\n", __FUNCTION__, __LINE__); ---*/
 	if (pcibios_plat_setup)
 		return pcibios_plat_setup(str);
 	return str;

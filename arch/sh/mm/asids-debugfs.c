@@ -63,12 +63,14 @@ static int __init asids_debugfs_init(void)
 {
 	struct dentry *asids_dentry;
 
-	asids_dentry = debugfs_create_file("asids", S_IRUSR, arch_debugfs_dir,
+	asids_dentry = debugfs_create_file("asids", S_IRUSR, sh_debugfs_root,
 					   NULL, &asids_debugfs_fops);
 	if (!asids_dentry)
 		return -ENOMEM;
+	if (IS_ERR(asids_dentry))
+		return PTR_ERR(asids_dentry);
 
-	return PTR_ERR_OR_ZERO(asids_dentry);
+	return 0;
 }
 module_init(asids_debugfs_init);
 

@@ -10,19 +10,19 @@
 #include <asm/addrspace.h>
 #include <asm/byteorder.h>
 #include <linux/sched.h>
-#include <linux/slab.h>
 #include <linux/vmalloc.h>
 #include <asm/cacheflush.h>
 #include <asm/io.h>
+#include <linux/rmap.h>
 #include <asm/tlbflush.h>
 
 static inline void remap_area_pte(pte_t * pte, unsigned long address,
-	phys_addr_t size, phys_addr_t phys_addr, unsigned long flags)
+	phys_t size, phys_t phys_addr, unsigned long flags)
 {
-	phys_addr_t end;
+	phys_t end;
 	unsigned long pfn;
 	pgprot_t pgprot = __pgprot(_PAGE_GLOBAL | _PAGE_PRESENT | __READABLE
-				   | __WRITEABLE | flags);
+	                           | __WRITEABLE | flags);
 
 	address &= ~PMD_MASK;
 	end = address + size;
@@ -41,11 +41,45 @@ static inline void remap_area_pte(pte_t * pte, unsigned long address,
 		pte++;
 	} while (address && (address < end));
 }
+/*--------------------------------------------------------------------------------*\
+ * writep(un)protect virt_addr-area 
+ * ret: 0 ok
+\*--------------------------------------------------------------------------------*/
+int __io_remap_setwriteprotect(unsigned char *virt_addr, unsigned int len, unsigned int wrprotect) {
+    unsigned char *end_virt_addr = virt_addr + len;
+    /*--- printk("%s(%p,%d,%d)\n", __func__, virt_addr, len, wrprotect); ---*/
+    
+	flush_cache_all();
+
+    while(virt_addr < end_virt_addr) {
+        spinlock_t *ptl;
+        pte_t *pte;
+        struct page *_page;
+        _page = vmalloc_to_page(virt_addr);
+
+        pte = page_check_address(_page, &init_mm, (unsigned long)virt_addr, &ptl, 1);
+        if(pte == NULL) {
+            printk(KERN_DEBUG"%s: info: no pte for addr %p\n", __func__, virt_addr);
+            return 1;
+        }
+        if(wrprotect) {
+            ptep_set_wrprotect(&init_mm, (unsigned int)virt_addr, pte);
+        } else {
+            pte_t old_pte = *pte;
+            set_pte_at(&init_mm, virt_addr, pte, pte_mkwrite(old_pte));
+        }
+        pte_unmap_unlock(pte, ptl);
+        virt_addr += PAGE_SIZE;
+    }
+	flush_tlb_all();
+    return 0;
+}
+EXPORT_SYMBOL(__io_remap_setwriteprotect);
 
 static inline int remap_area_pmd(pmd_t * pmd, unsigned long address,
-	phys_addr_t size, phys_addr_t phys_addr, unsigned long flags)
+	phys_t size, phys_t phys_addr, unsigned long flags)
 {
-	phys_addr_t end;
+	phys_t end;
 
 	address &= ~PGDIR_MASK;
 	end = address + size;
@@ -64,8 +98,8 @@ static inline int remap_area_pmd(pmd_t * pmd, unsigned long address,
 	return 0;
 }
 
-static int remap_area_pages(unsigned long address, phys_addr_t phys_addr,
-	phys_addr_t size, unsigned long flags)
+static int remap_area_pages(unsigned long address, phys_t phys_addr,
+	phys_t size, unsigned long flags)
 {
 	int error;
 	pgd_t * dir;
@@ -111,13 +145,13 @@ static int remap_area_pages(unsigned long address, phys_addr_t phys_addr,
  * caller shouldn't need to know that small detail.
  */
 
-#define IS_LOW512(addr) (!((phys_addr_t)(addr) & (phys_addr_t) ~0x1fffffffULL))
+#define IS_LOW512(addr) (!((phys_t)(addr) & (phys_t) ~0x1fffffffULL))
 
-void __iomem * __ioremap(phys_addr_t phys_addr, phys_addr_t size, unsigned long flags)
+void __iomem * __ioremap(phys_t phys_addr, phys_t size, unsigned long flags)
 {
 	struct vm_struct * area;
 	unsigned long offset;
-	phys_addr_t last_addr;
+	phys_t last_addr;
 	void * addr;
 
 	phys_addr = fixup_bigphys_addr(phys_addr, size);
@@ -185,7 +219,7 @@ void __iounmap(const volatile void __iomem *addr)
 	if (!p)
 		printk(KERN_ERR "iounmap: bad address %p\n", addr);
 
-	kfree(p);
+        kfree(p);
 }
 
 EXPORT_SYMBOL(__ioremap);

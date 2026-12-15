@@ -33,7 +33,7 @@ struct avmnet_phy_plc_context
     struct semaphore mutex;
     unsigned int reset;
     unsigned int powerdown;
-#if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
+#if defined(CONFIG_MACH_ATHEROS)
     struct resource gpio;
 #endif // CONFIG_MACH_ATHEROS != n
 };

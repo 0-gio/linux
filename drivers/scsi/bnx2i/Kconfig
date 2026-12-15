@@ -1,13 +1,10 @@
 config SCSI_BNX2_ISCSI
-	tristate "QLogic NetXtreme II iSCSI support"
-	depends on NET
-	depends on PCI
-	depends on (IPV6 || IPV6=n)
+	tristate "Broadcom NetXtreme II iSCSI support"
 	select SCSI_ISCSI_ATTRS
 	select NETDEVICES
-	select ETHERNET
-	select NET_VENDOR_BROADCOM
+	select NETDEV_1000
 	select CNIC
+	depends on PCI
 	---help---
-	This driver supports iSCSI offload for the QLogic NetXtreme II
+	This driver supports iSCSI offload for the Broadcom NetXtreme II
 	devices.

@@ -23,12 +23,8 @@
 #include "br_private.h"
 
 #define COMMON_FEATURES (NETIF_F_SG | NETIF_F_FRAGLIST | NETIF_F_HIGHDMA | \
-			 NETIF_F_GSO_MASK | NETIF_F_HW_CSUM)
+			 NETIF_F_GSO_MASK | NETIF_F_HW_CSUM | NETIF_F_GSO)
 
-const struct nf_br_ops __rcu *nf_br_ops __read_mostly;
-EXPORT_SYMBOL_GPL(nf_br_ops);
-
-static struct lock_class_key bridge_netdev_addr_lock_key;
 
 /* net device transmit always called with BH disabled */
 netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
@@ -37,42 +33,33 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 	const unsigned char *dest = skb->data;
 	struct net_bridge_fdb_entry *dst;
 	struct net_bridge_mdb_entry *mdst;
-	struct pcpu_sw_netstats *brstats = this_cpu_ptr(br->stats);
-	const struct nf_br_ops *nf_ops;
 	u16 vid = 0;
-	struct net_bridge_port *pdst;
-	br_get_dst_hook_t *get_dst_hook;
+
+	BUILD_BUG_ON(sizeof(skb->cb) < sizeof(struct br_input_skb_cb));
 
 	rcu_read_lock();
-	nf_ops = rcu_dereference(nf_br_ops);
-	if (nf_ops && nf_ops->br_dev_xmit_hook(skb)) {
+#ifdef CONFIG_BRIDGE_NETFILTER
+	if (skb->nf_bridge && (skb->nf_bridge->mask & BRNF_BRIDGED_DNAT)) {
+		br_nf_pre_routing_finish_bridge_slow(skb);
 		rcu_read_unlock();
 		return NETDEV_TX_OK;
 	}
+#endif
 
-	u64_stats_update_begin(&brstats->syncp);
-	brstats->tx_packets++;
-	brstats->tx_bytes += skb->len;
-	u64_stats_update_end(&brstats->syncp);
+	dev->stats.tx_packets++;
+	dev->stats.tx_bytes += skb->len;
 
 	BR_INPUT_SKB_CB(skb)->brdev = dev;
 
 	skb_reset_mac_header(skb);
 	skb_pull(skb, ETH_HLEN);
 
-	if (!br_allowed_ingress(br, br_vlan_group_rcu(br), skb, &vid))
+	if (!br_allowed_ingress(br, br_get_vlan_info(br), skb, &vid))
 		goto out;
-
-	get_dst_hook = rcu_dereference(br_get_dst_hook);
 
 	if (is_broadcast_ether_addr(dest))
 		br_flood_deliver(br, skb, false);
 	else if (is_multicast_ether_addr(dest)) {
-		br_multicast_handle_hook_t *multicast_handle_hook =
-			rcu_dereference(br_multicast_handle_hook);
-		if (!__br_get(multicast_handle_hook, true, NULL, skb))
-			goto out;
-
 		if (unlikely(netpoll_tx_running(dev))) {
 			br_flood_deliver(br, skb, false);
 			goto out;
@@ -88,53 +75,26 @@ netdev_tx_t br_dev_xmit(struct sk_buff *skb, struct net_device *dev)
 			br_multicast_deliver(mdst, skb);
 		else
 			br_flood_deliver(br, skb, false);
-	} else {
-		pdst = __br_get(get_dst_hook, NULL, NULL, &skb);
-		if (pdst) {
-			if (!skb)
-				goto out;
-			br_deliver(pdst, skb);
-		} else {
-			dst = __br_fdb_get(br, dest, vid);
-			if (dst)
-				br_deliver(dst->dst, skb);
-			else
-				br_flood_deliver(br, skb, true);
-		}
-	}
+	} else if ((dst = __br_fdb_get(br, dest, vid)) != NULL)
+		br_deliver(dst->dst, skb);
+	else
+		br_flood_deliver(br, skb, true);
 
 out:
 	rcu_read_unlock();
 	return NETDEV_TX_OK;
 }
 
-static void br_set_lockdep_class(struct net_device *dev)
-{
-	lockdep_set_class(&dev->addr_list_lock, &bridge_netdev_addr_lock_key);
-}
-
 static int br_dev_init(struct net_device *dev)
 {
-	struct net_bridge *br = netdev_priv(dev);
-	int err;
-
-	br->stats = netdev_alloc_pcpu_stats(struct pcpu_sw_netstats);
-	if (!br->stats)
-		return -ENOMEM;
-
-	err = br_vlan_init(br);
-	if (err)
-		free_percpu(br->stats);
-	br_set_lockdep_class(dev);
-
-	return err;
+	return 0;
 }
 
 static int br_dev_open(struct net_device *dev)
 {
 	struct net_bridge *br = netdev_priv(dev);
 
-	netdev_update_features(dev);
+	br_features_recompute(br);
 	netif_start_queue(dev);
 	br_stp_enable_bridge(br);
 	br_multicast_open(br);
@@ -144,12 +104,6 @@ static int br_dev_open(struct net_device *dev)
 
 static void br_dev_set_multicast_list(struct net_device *dev)
 {
-}
-
-static void br_dev_change_rx_flags(struct net_device *dev, int change)
-{
-	if (change & IFF_PROMISC)
-		br_manage_promisc(netdev_priv(dev));
 }
 
 static int br_dev_stop(struct net_device *dev)
@@ -164,51 +118,6 @@ static int br_dev_stop(struct net_device *dev)
 	return 0;
 }
 
-static struct rtnl_link_stats64 *br_get_stats64(struct net_device *dev,
-						struct rtnl_link_stats64 *stats)
-{
-	struct net_bridge *br = netdev_priv(dev);
-	struct pcpu_sw_netstats tmp, sum = { 0 };
-	unsigned int cpu;
-
-	for_each_possible_cpu(cpu) {
-		unsigned int start;
-		const struct pcpu_sw_netstats *bstats
-			= per_cpu_ptr(br->stats, cpu);
-		do {
-			start = u64_stats_fetch_begin_irq(&bstats->syncp);
-			memcpy(&tmp, bstats, sizeof(tmp));
-		} while (u64_stats_fetch_retry_irq(&bstats->syncp, start));
-		sum.tx_bytes   += tmp.tx_bytes;
-		sum.tx_packets += tmp.tx_packets;
-		sum.rx_bytes   += tmp.rx_bytes;
-		sum.rx_packets += tmp.rx_packets;
-	}
-
-	stats->tx_bytes   = sum.tx_bytes;
-	stats->tx_packets = sum.tx_packets;
-	stats->rx_bytes   = sum.rx_bytes;
-	stats->rx_packets = sum.rx_packets;
-
-	return stats;
-}
-
-static int br_change_mtu(struct net_device *dev, int new_mtu)
-{
-	struct net_bridge *br = netdev_priv(dev);
-	if (new_mtu < 68 || new_mtu > br_min_mtu(br))
-		return -EINVAL;
-
-	dev->mtu = new_mtu;
-
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
-	/* remember the MTU in the rtable for PMTU */
-	dst_metric_set(&br->fake_rtable.dst, RTAX_MTU, new_mtu);
-#endif
-
-	return 0;
-}
-
 /* Allow setting mac address to any valid ethernet address. */
 static int br_set_mac_address(struct net_device *dev, void *p)
 {
@@ -219,7 +128,7 @@ static int br_set_mac_address(struct net_device *dev, void *p)
 		return -EADDRNOTAVAIL;
 
 	spin_lock_bh(&br->lock);
-	if (!ether_addr_equal(dev->dev_addr, addr->sa_data)) {
+	if (compare_ether_addr(dev->dev_addr, addr->sa_data)) {
 		/* Mac address will be changed in br_stp_change_bridge_id(). */
 		br_stp_change_bridge_id(br, addr->sa_data);
 	}
@@ -234,14 +143,6 @@ static void br_getinfo(struct net_device *dev, struct ethtool_drvinfo *info)
 	strlcpy(info->version, BR_VERSION, sizeof(info->version));
 	strlcpy(info->fw_version, "N/A", sizeof(info->fw_version));
 	strlcpy(info->bus_info, "N/A", sizeof(info->bus_info));
-}
-
-static netdev_features_t br_fix_features(struct net_device *dev,
-	netdev_features_t features)
-{
-	struct net_bridge *br = netdev_priv(dev);
-
-	return br_features_recompute(br, features);
 }
 
 #ifdef CONFIG_NET_POLL_CONTROLLER
@@ -321,6 +222,15 @@ void br_netpoll_disable(struct net_bridge_port *p)
 
 #endif
 
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 *
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
 static int br_add_slave(struct net_device *dev, struct net_device *slave_dev)
 
 {
@@ -335,21 +245,84 @@ static int br_del_slave(struct net_device *dev, struct net_device *slave_dev)
 
 	return br_del_if(br, slave_dev);
 }
+#endif
+
+
+static int br_change_mtu(struct net_device *dev, int new_mtu)
+{
+	struct net_bridge *br = netdev_priv(dev);
+	if (new_mtu < 68 || new_mtu > br_min_mtu(br))
+		return -EINVAL;
+
+	dev->mtu = new_mtu;
+
+#ifdef CONFIG_BRIDGE_NETFILTER
+	/* remember the MTU in the rtable for PMTU */
+	br->fake_rtable.u.dst.metrics[RTAX_MTU - 1] = new_mtu;
+#endif
+
+	return 0;
+}
+
+static int br_set_sg(struct net_device *dev, u32 data)
+{
+	struct net_bridge *br = netdev_priv(dev);
+
+	if (data)
+		br->feature_mask |= NETIF_F_SG;
+	else
+		br->feature_mask &= ~NETIF_F_SG;
+
+	br_features_recompute(br);
+	return 0;
+}
+
+static int br_set_tso(struct net_device *dev, u32 data)
+{
+	struct net_bridge *br = netdev_priv(dev);
+
+	if (data)
+		br->feature_mask |= NETIF_F_TSO;
+	else
+		br->feature_mask &= ~NETIF_F_TSO;
+
+	br_features_recompute(br);
+	return 0;
+}
+
+static int br_set_tx_csum(struct net_device *dev, u32 data)
+{
+	struct net_bridge *br = netdev_priv(dev);
+
+	if (data)
+		br->feature_mask |= NETIF_F_NO_CSUM;
+	else
+		br->feature_mask &= ~NETIF_F_ALL_CSUM;
+
+	br_features_recompute(br);
+	return 0;
+}
 
 static const struct ethtool_ops br_ethtool_ops = {
 	.get_drvinfo    = br_getinfo,
 	.get_link	= ethtool_op_get_link,
+	.get_tx_csum	= ethtool_op_get_tx_csum,
+	.set_tx_csum 	= br_set_tx_csum,
+	.get_sg		= ethtool_op_get_sg,
+	.set_sg		= br_set_sg,
+	.get_tso	= ethtool_op_get_tso,
+	.set_tso	= br_set_tso,
+	.get_ufo	= ethtool_op_get_ufo,
+	.get_flags	= ethtool_op_get_flags,
 };
 
-static const struct net_device_ops br_netdev_ops = {
+static struct net_device_ops br_netdev_ops = {
 	.ndo_open		 = br_dev_open,
 	.ndo_stop		 = br_dev_stop,
 	.ndo_init		 = br_dev_init,
 	.ndo_start_xmit		 = br_dev_xmit,
-	.ndo_get_stats64	 = br_get_stats64,
 	.ndo_set_mac_address	 = br_set_mac_address,
 	.ndo_set_rx_mode	 = br_dev_set_multicast_list,
-	.ndo_change_rx_flags	 = br_dev_change_rx_flags,
 	.ndo_change_mtu		 = br_change_mtu,
 	.ndo_do_ioctl		 = br_dev_ioctl,
 #ifdef CONFIG_NET_POLL_CONTROLLER
@@ -357,23 +330,40 @@ static const struct net_device_ops br_netdev_ops = {
 	.ndo_netpoll_cleanup	 = br_netpoll_cleanup,
 	.ndo_poll_controller	 = br_poll_controller,
 #endif
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 *
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	 **/
 	.ndo_add_slave		 = br_add_slave,
 	.ndo_del_slave		 = br_del_slave,
-	.ndo_fix_features        = br_fix_features,
+#endif
+#if 1
+	/* AVM: not present in 2.6.32; added around 3.4, commits:
+	 *
+	 * 77162022ab26a1f99d3af30c03760a76f86e193d net: add generic PF_BRIDGE:RTM_ FDB hooks
+	 **/
 	.ndo_fdb_add		 = br_fdb_add,
 	.ndo_fdb_del		 = br_fdb_delete,
 	.ndo_fdb_dump		 = br_fdb_dump,
+#endif
+#if 0
+	/* AVM: not present in 2.6.32; added around 3.7, commits:
+	 *
+	 * e5a55a898720096f43bc24938f8875c0a1b34cd7 net: create generic bridge ops
+	 **/
 	.ndo_bridge_getlink	 = br_getlink,
 	.ndo_bridge_setlink	 = br_setlink,
 	.ndo_bridge_dellink	 = br_dellink,
-	.ndo_features_check	 = passthru_features_check,
+#endif
 };
 
 static void br_dev_free(struct net_device *dev)
 {
-	struct net_bridge *br = netdev_priv(dev);
-
-	free_percpu(br->stats);
 	free_netdev(dev);
 }
 
@@ -390,14 +380,26 @@ void br_dev_setup(struct net_device *dev)
 
 	dev->netdev_ops = &br_netdev_ops;
 	dev->destructor = br_dev_free;
-	dev->ethtool_ops = &br_ethtool_ops;
+	SET_ETHTOOL_OPS(dev, &br_ethtool_ops);
 	SET_NETDEV_DEVTYPE(dev, &br_type);
-	dev->priv_flags = IFF_EBRIDGE | IFF_NO_QUEUE;
+	dev->tx_queue_len = 0;
+	dev->priv_flags = IFF_EBRIDGE;
+        /* == AVM/RSP 20100915 ==
+         * Reserve extra space for WLAN header to avoid
+         * skb copy.
+         */
+        dev->hard_header_len = ETH_HLEN + 40;
 
 	dev->features = COMMON_FEATURES | NETIF_F_LLTX | NETIF_F_NETNS_LOCAL |
-			NETIF_F_HW_VLAN_CTAG_TX | NETIF_F_HW_VLAN_STAG_TX;
-	dev->hw_features = COMMON_FEATURES | NETIF_F_HW_VLAN_CTAG_TX |
-			   NETIF_F_HW_VLAN_STAG_TX;
+			NETIF_F_HW_VLAN_CTAG_TX;
+#if 0
+	/* AVM: not present in 2.6.32, added around 2.6.38,
+	 * commit:
+	 * 
+	 * 5455c6998d34dc983a8693500e4dffefc3682dc5 net: Introduce new feature setting ops
+	 */
+	dev->hw_features = COMMON_FEATURES | NETIF_F_HW_VLAN_CTAG_TX;
+#endif
 	dev->vlan_features = COMMON_FEATURES;
 
 	br->dev = dev;
@@ -410,18 +412,17 @@ void br_dev_setup(struct net_device *dev)
 
 	ether_addr_copy(br->group_addr, eth_reserved_addr_base);
 
+	br->feature_mask = dev->features;
 	br->stp_enabled = BR_NO_STP;
 	br->group_fwd_mask = BR_GROUPFWD_DEFAULT;
-	br->group_fwd_mask_required = BR_GROUPFWD_DEFAULT;
 
 	br->designated_root = br->bridge_id;
 	br->bridge_max_age = br->max_age = 20 * HZ;
 	br->bridge_hello_time = br->hello_time = 2 * HZ;
 	br->bridge_forward_delay = br->forward_delay = 15 * HZ;
-	br->ageing_time = BR_DEFAULT_AGEING_TIME;
+	br->ageing_time = 300 * HZ;
 
 	br_netfilter_rtable_init(br);
 	br_stp_timer_init(br);
 	br_multicast_init(br);
-	br_flood_rl_setup(br);
 }

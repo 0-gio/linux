@@ -24,13 +24,11 @@
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/types.h>
-#include <linux/slab.h>
 #include <linux/sched.h>
 #include <linux/errno.h>
 #include <linux/ioport.h>
 #include <linux/interrupt.h>
 #include <linux/phy.h>
-#include <linux/of_address.h>
 #include <linux/of_mdio.h>
 #include <linux/of_platform.h>
 
@@ -217,10 +215,11 @@ static int gpio_mdio_reset(struct mii_bus *bus)
 }
 
 
-static int gpio_mdio_probe(struct platform_device *ofdev)
+static int __devinit gpio_mdio_probe(struct of_device *ofdev,
+				     const struct of_device_id *match)
 {
 	struct device *dev = &ofdev->dev;
-	struct device_node *np = ofdev->dev.of_node;
+	struct device_node *np = ofdev->node;
 	struct mii_bus *new_bus;
 	struct gpio_priv *priv;
 	const unsigned int *prop;
@@ -275,7 +274,7 @@ out:
 }
 
 
-static int gpio_mdio_remove(struct platform_device *dev)
+static int gpio_mdio_remove(struct of_device *dev)
 {
 	struct mii_bus *bus = dev_get_drvdata(&dev->dev);
 
@@ -290,7 +289,7 @@ static int gpio_mdio_remove(struct platform_device *dev)
 	return 0;
 }
 
-static const struct of_device_id gpio_mdio_match[] =
+static struct of_device_id gpio_mdio_match[] =
 {
 	{
 		.compatible      = "gpio-mdio",
@@ -299,13 +298,13 @@ static const struct of_device_id gpio_mdio_match[] =
 };
 MODULE_DEVICE_TABLE(of, gpio_mdio_match);
 
-static struct platform_driver gpio_mdio_driver =
+static struct of_platform_driver gpio_mdio_driver =
 {
+	.match_table	= gpio_mdio_match,
 	.probe		= gpio_mdio_probe,
 	.remove		= gpio_mdio_remove,
-	.driver = {
-		.name = "gpio-mdio-bitbang",
-		.of_match_table = gpio_mdio_match,
+	.driver		= {
+		.name	= "gpio-mdio-bitbang",
 	},
 };
 
@@ -325,13 +324,13 @@ int gpio_mdio_init(void)
 	if (!gpio_regs)
 		return -ENODEV;
 
-	return platform_driver_register(&gpio_mdio_driver);
+	return of_register_platform_driver(&gpio_mdio_driver);
 }
 module_init(gpio_mdio_init);
 
 void gpio_mdio_exit(void)
 {
-	platform_driver_unregister(&gpio_mdio_driver);
+	of_unregister_platform_driver(&gpio_mdio_driver);
 	if (gpio_regs)
 		iounmap(gpio_regs);
 }

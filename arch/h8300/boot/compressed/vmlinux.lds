@@ -4,7 +4,7 @@ SECTIONS
         {
         __stext = . ;
 	__text = .;
-	       *(.text..startup)
+	       *(.text.startup)
 	       *(.text)
         __etext = . ;
         }
@@ -27,6 +27,6 @@ SECTIONS
                 *(.bss*)
         . = ALIGN(0x4) ;
         __ebss = . ;
+        __end = . ;
         }
-        _end = . ;
 }

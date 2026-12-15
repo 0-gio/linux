@@ -7,12 +7,7 @@
 #include "../phy/avmnet_ar803x.h"
 #include "../phy/avmnet_ar8326.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t hw200_gmac0, hw200_module_eth0;
 
@@ -70,8 +65,6 @@ avmnet_module_t hw200_gmac0 ____cacheline_aligned =
     .initdata.mac   = { .flags = AVMNET_CONFIG_FLAG_BASEADDR | 
                                  AVMNET_CONFIG_FLAG_IRQ | 
                                  AVMNET_CONFIG_FLAG_SGMII_ENABLE |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM |
                                  AVMNET_CONFIG_FLAG_BASEADDR_MDIO,
                         .base_addr = ATH_GE0_BASE, 
                         .base_mdio = ATH_GE1_BASE,
@@ -111,9 +104,7 @@ avmnet_module_t hw200_module_eth0 ____cacheline_aligned =
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
                                  | AVMNET_CONFIG_FLAG_IRQ
-                                 | AVMNET_CONFIG_FLAG_MDIOADDR
-                                 | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                 | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX,
+                                 | AVMNET_CONFIG_FLAG_MDIOADDR,
                                  .mdio_addr = 0, 
                                  .irq = ATH_MISC_IRQ_ENET_LINK,
                                  .reset = 11

@@ -19,6 +19,7 @@
 #include <linux/slab.h>
 #include <linux/spinlock.h>
 #include <linux/list.h>
+#include <linux/sysdev.h>
 #include <linux/ctype.h>
 #include <linux/workqueue.h>
 #include <asm/uaccess.h>
@@ -42,13 +43,13 @@ struct edac_pci_ctl_info *edac_pci_alloc_ctl_info(unsigned int sz_pvt,
 						const char *edac_pci_name)
 {
 	struct edac_pci_ctl_info *pci;
-	void *p = NULL, *pvt;
+	void *pvt;
 	unsigned int size;
 
-	edac_dbg(1, "\n");
+	debugf1("%s()\n", __func__);
 
-	pci = edac_align_ptr(&p, sizeof(*pci), 1);
-	pvt = edac_align_ptr(&p, 1, sz_pvt);
+	pci = (struct edac_pci_ctl_info *)0;
+	pvt = edac_align_ptr(&pci[1], sz_pvt);
 	size = ((unsigned long)pvt) + sz_pvt;
 
 	/* Alloc the needed control struct memory */
@@ -80,7 +81,7 @@ EXPORT_SYMBOL_GPL(edac_pci_alloc_ctl_info);
  */
 void edac_pci_free_ctl_info(struct edac_pci_ctl_info *pci)
 {
-	edac_dbg(1, "\n");
+	debugf1("%s()\n", __func__);
 
 	edac_pci_remove_sysfs(pci);
 }
@@ -97,7 +98,7 @@ static struct edac_pci_ctl_info *find_edac_pci_by_dev(struct device *dev)
 	struct edac_pci_ctl_info *pci;
 	struct list_head *item;
 
-	edac_dbg(1, "\n");
+	debugf1("%s()\n", __func__);
 
 	list_for_each(item, &edac_pci_list) {
 		pci = list_entry(item, struct edac_pci_ctl_info, link);
@@ -122,7 +123,7 @@ static int add_edac_pci_to_global_list(struct edac_pci_ctl_info *pci)
 	struct list_head *item, *insert_before;
 	struct edac_pci_ctl_info *rover;
 
-	edac_dbg(1, "\n");
+	debugf1("%s()\n", __func__);
 
 	insert_before = &edac_pci_list;
 
@@ -163,6 +164,19 @@ fail1:
 }
 
 /*
+ * complete_edac_pci_list_del
+ *
+ *	RCU completion callback to indicate item is deleted
+ */
+static void complete_edac_pci_list_del(struct rcu_head *head)
+{
+	struct edac_pci_ctl_info *pci;
+
+	pci = container_of(head, struct edac_pci_ctl_info, rcu);
+	INIT_LIST_HEAD(&pci->link);
+}
+
+/*
  * del_edac_pci_from_global_list
  *
  *	remove the PCI control struct from the global list
@@ -170,12 +184,8 @@ fail1:
 static void del_edac_pci_from_global_list(struct edac_pci_ctl_info *pci)
 {
 	list_del_rcu(&pci->link);
-
-	/* these are for safe removal of devices from global list while
-	 * NMI handlers may be traversing list
-	 */
-	synchronize_rcu();
-	INIT_LIST_HEAD(&pci->link);
+	call_rcu(&pci->rcu, complete_edac_pci_list_del);
+	rcu_barrier();
 }
 
 #if 0
@@ -226,7 +236,7 @@ static void edac_pci_workq_function(struct work_struct *work_req)
 	int msec;
 	unsigned long delay;
 
-	edac_dbg(3, "checking\n");
+	debugf3("%s() checking\n", __func__);
 
 	mutex_lock(&edac_pci_ctls_mutex);
 
@@ -261,7 +271,7 @@ static void edac_pci_workq_function(struct work_struct *work_req)
 static void edac_pci_workq_setup(struct edac_pci_ctl_info *pci,
 				 unsigned int msec)
 {
-	edac_dbg(0, "\n");
+	debugf0("%s()\n", __func__);
 
 	INIT_DELAYED_WORK(&pci->work, edac_pci_workq_function);
 	queue_delayed_work(edac_workqueue, &pci->work,
@@ -274,12 +284,13 @@ static void edac_pci_workq_setup(struct edac_pci_ctl_info *pci,
  */
 static void edac_pci_workq_teardown(struct edac_pci_ctl_info *pci)
 {
-	edac_dbg(0, "\n");
+	int status;
 
-	pci->op_state = OP_OFFLINE;
+	debugf0("%s()\n", __func__);
 
-	cancel_delayed_work_sync(&pci->work);
-	flush_workqueue(edac_workqueue);
+	status = cancel_delayed_work(&pci->work);
+	if (status == 0)
+		flush_workqueue(edac_workqueue);
 }
 
 /*
@@ -292,7 +303,7 @@ static void edac_pci_workq_teardown(struct edac_pci_ctl_info *pci)
 void edac_pci_reset_delay_period(struct edac_pci_ctl_info *pci,
 				 unsigned long value)
 {
-	edac_dbg(0, "\n");
+	debugf0("%s()\n", __func__);
 
 	edac_pci_workq_teardown(pci);
 
@@ -332,7 +343,7 @@ EXPORT_SYMBOL_GPL(edac_pci_alloc_index);
  */
 int edac_pci_add_device(struct edac_pci_ctl_info *pci, int edac_idx)
 {
-	edac_dbg(0, "\n");
+	debugf0("%s()\n", __func__);
 
 	pci->pci_idx = edac_idx;
 	pci->start_time = jiffies;
@@ -357,9 +368,11 @@ int edac_pci_add_device(struct edac_pci_ctl_info *pci, int edac_idx)
 	}
 
 	edac_pci_printk(pci, KERN_INFO,
-		"Giving out device to module %s controller %s: DEV %s (%s)\n",
-		pci->mod_name, pci->ctl_name, pci->dev_name,
-		edac_op_state_to_string(pci->op_state));
+			"Giving out device to module '%s' controller '%s':"
+			" DEV '%s' (%s)\n",
+			pci->mod_name,
+			pci->ctl_name,
+			edac_dev_name(pci), edac_op_state_to_string(pci->op_state));
 
 	mutex_unlock(&edac_pci_ctls_mutex);
 	return 0;
@@ -390,7 +403,7 @@ struct edac_pci_ctl_info *edac_pci_del_device(struct device *dev)
 {
 	struct edac_pci_ctl_info *pci;
 
-	edac_dbg(0, "\n");
+	debugf0("%s()\n", __func__);
 
 	mutex_lock(&edac_pci_ctls_mutex);
 
@@ -427,7 +440,7 @@ EXPORT_SYMBOL_GPL(edac_pci_del_device);
  */
 static void edac_pci_generic_check(struct edac_pci_ctl_info *pci)
 {
-	edac_dbg(4, "\n");
+	debugf4("%s()\n", __func__);
 	edac_pci_do_parity_check();
 }
 
@@ -467,13 +480,12 @@ struct edac_pci_ctl_info *edac_pci_create_generic_ctl(struct device *dev,
 
 	pci->mod_name = mod_name;
 	pci->ctl_name = EDAC_PCI_GENCTL_NAME;
-	if (edac_op_state == EDAC_OPSTATE_POLL)
-		pci->edac_check = edac_pci_generic_check;
+	pci->edac_check = edac_pci_generic_check;
 
 	pdata->edac_idx = edac_pci_idx++;
 
 	if (edac_pci_add_device(pci, pdata->edac_idx) > 0) {
-		edac_dbg(3, "failed edac_pci_add_device()\n");
+		debugf3("%s(): failed edac_pci_add_device()\n", __func__);
 		edac_pci_free_ctl_info(pci);
 		return NULL;
 	}
@@ -489,7 +501,7 @@ EXPORT_SYMBOL_GPL(edac_pci_create_generic_ctl);
  */
 void edac_pci_release_generic_ctl(struct edac_pci_ctl_info *pci)
 {
-	edac_dbg(0, "pci mod=%s\n", pci->mod_name);
+	debugf0("%s() pci mod=%s\n", __func__, pci->mod_name);
 
 	edac_pci_del_device(pci->dev);
 	edac_pci_free_ctl_info(pci);

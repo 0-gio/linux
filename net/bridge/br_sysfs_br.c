@@ -37,7 +37,7 @@ static ssize_t store_bridge_parm(struct device *d,
 	unsigned long val;
 	int err;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -102,15 +102,8 @@ static ssize_t ageing_time_show(struct device *d,
 
 static int set_ageing_time(struct net_bridge *br, unsigned long val)
 {
-	int ret;
-
-	if (!rtnl_trylock())
-		return restart_syscall();
-
-	ret = br_set_ageing_time(br, val);
-	rtnl_unlock();
-
-	return ret;
+	br->ageing_time = clock_t_to_jiffies(val);
+	return 0;
 }
 
 static ssize_t ageing_time_store(struct device *d,
@@ -137,7 +130,7 @@ static ssize_t stp_state_store(struct device *d,
 	char *endp;
 	unsigned long val;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -171,7 +164,7 @@ static ssize_t group_fwd_mask_store(struct device *d,
 	char *endp;
 	unsigned long val;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	val = simple_strtoul(buf, &endp, 0);
@@ -303,7 +296,7 @@ static ssize_t group_addr_store(struct device *d,
 	u8 new_addr[6];
 	int i;
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	if (sscanf(buf, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
@@ -319,19 +312,10 @@ static ssize_t group_addr_store(struct device *d,
 	    new_addr[5] == 3)		/* 802.1X PAE address */
 		return -EINVAL;
 
-	if (!rtnl_trylock())
-		return restart_syscall();
-
 	spin_lock_bh(&br->lock);
 	for (i = 0; i < 6; i++)
 		br->group_addr[i] = new_addr[i];
 	spin_unlock_bh(&br->lock);
-
-	br->group_addr_set = true;
-	br_recalculate_fwd_mask(br);
-
-	rtnl_unlock();
-
 	return len;
 }
 
@@ -343,7 +327,7 @@ static ssize_t flush_store(struct device *d,
 {
 	struct net_bridge *br = to_bridge(d);
 
-	if (!ns_capable(dev_net(br->dev)->user_ns, CAP_NET_ADMIN))
+	if (!capable(CAP_NET_ADMIN))
 		return -EPERM;
 
 	br_fdb_flush(br);
@@ -636,7 +620,7 @@ static ssize_t multicast_startup_query_interval_store(
 }
 static DEVICE_ATTR_RW(multicast_startup_query_interval);
 #endif
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+#ifdef CONFIG_BRIDGE_NETFILTER
 static ssize_t nf_call_iptables_show(
 	struct device *d, struct device_attribute *attr, char *buf)
 {
@@ -716,88 +700,6 @@ static ssize_t vlan_filtering_store(struct device *d,
 	return store_bridge_parm(d, buf, len, br_vlan_filter_toggle);
 }
 static DEVICE_ATTR_RW(vlan_filtering);
-
-static ssize_t vlan_protocol_show(struct device *d,
-				  struct device_attribute *attr,
-				  char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%#06x\n", ntohs(br->vlan_proto));
-}
-
-static ssize_t vlan_protocol_store(struct device *d,
-				   struct device_attribute *attr,
-				   const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, br_vlan_set_proto);
-}
-static DEVICE_ATTR_RW(vlan_protocol);
-
-static ssize_t default_pvid_show(struct device *d,
-				 struct device_attribute *attr,
-				 char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->default_pvid);
-}
-
-static ssize_t default_pvid_store(struct device *d,
-				  struct device_attribute *attr,
-				  const char *buf, size_t len)
-{
-	return store_bridge_parm(d, buf, len, br_vlan_set_default_pvid);
-}
-static DEVICE_ATTR_RW(default_pvid);
-#endif
-
-#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
-
-static ssize_t avm_flood_ratelimit_show(struct device *d,
-				   struct device_attribute *attr,
-				   char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n%d\n", br->avm_flood_credits_max,
-	                                atomic_read(&br->avm_flood_credits));
-}
-
-static ssize_t avm_flood_ratelimit_store(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
-{
-	/* Specify an initial amount of packets that are not rate limited */
-	return store_bridge_parm(d, buf, len, br_flood_rl_set_credits);
-}
-
-static DEVICE_ATTR_RW(avm_flood_ratelimit);
-
-static ssize_t avm_flood_ratelimit_recover_rate_show(struct device *d,
-						     struct device_attribute *attr,
-						     char *buf)
-{
-	struct net_bridge *br = to_bridge(d);
-	return sprintf(buf, "%d\n", br->avm_flood_credits_recov_rate);
-}
-
-
-static ssize_t set_rate(struct net_bridge *br, unsigned long v)
-{
-	if (v > INT_MAX)
-		return -EINVAL;
-
-	br->avm_flood_credits_recov_rate = v;
-	return 0;
-}
-
-static ssize_t avm_flood_ratelimit_recover_rate_store(struct device *d,
-				    struct device_attribute *attr,
-				    const char *buf, size_t len)
-{
-	/* Specify packets per seconds */
-	return store_bridge_parm(d, buf, len, set_rate);
-}
-
-static DEVICE_ATTR_RW(avm_flood_ratelimit_recover_rate);
 #endif
 
 static struct attribute *bridge_attrs[] = {
@@ -836,19 +738,13 @@ static struct attribute *bridge_attrs[] = {
 	&dev_attr_multicast_query_response_interval.attr,
 	&dev_attr_multicast_startup_query_interval.attr,
 #endif
-#if IS_ENABLED(CONFIG_BRIDGE_NETFILTER)
+#ifdef CONFIG_BRIDGE_NETFILTER
 	&dev_attr_nf_call_iptables.attr,
 	&dev_attr_nf_call_ip6tables.attr,
 	&dev_attr_nf_call_arptables.attr,
 #endif
 #ifdef CONFIG_BRIDGE_VLAN_FILTERING
 	&dev_attr_vlan_filtering.attr,
-	&dev_attr_vlan_protocol.attr,
-	&dev_attr_default_pvid.attr,
-#endif
-#ifdef CONFIG_AVM_BRIDGE_FLOOD_RATELIMITER
-	&dev_attr_avm_flood_ratelimit.attr,
-	&dev_attr_avm_flood_ratelimit_recover_rate.attr,
 #endif
 	NULL
 };
@@ -864,9 +760,19 @@ static struct attribute_group bridge_group = {
  *
  * Returns the number of bytes read.
  */
+#if 0
 static ssize_t brforward_read(struct file *filp, struct kobject *kobj,
 			      struct bin_attribute *bin_attr,
 			      char *buf, loff_t off, size_t count)
+#else
+/* AVM: file * not present in 2.6.32, added around 2.6.34
+ * commit:
+ * 2c3c8bea608866d8bd9dcf92657d57fdcac011c5 sysfs: add struct file* to bin_attr callbacks
+ */
+static ssize_t brforward_read(struct kobject *kobj,
+			      struct bin_attribute *bin_attr,
+			      char *buf, loff_t off, size_t count)
+#endif
 {
 	struct device *dev = to_dev(kobj);
 	struct net_bridge *br = to_bridge(dev);

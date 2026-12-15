@@ -1,12 +1,9 @@
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
-#include <stdlib.h>
 #include <unistd.h>
 
 #include "notify_avmnet.h"
@@ -19,11 +16,9 @@
 #define ERROR             -1
 #define MODULE_BUFFER_SIZE 1024
 #define DEVNAME_MAX_LEN    64
-#define PARAM_STR_LEN 128
-#define MAX_MOD_PARAMS 32
-char *ethwan_default = "ethwan=2";
+#define DATAPATH_PARAM_SIZE 128
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 
 enum reboot_request {
 	DONT_REBOOT_IF_MODULE_PRESENT = 0,
@@ -31,7 +26,7 @@ enum reboot_request {
 };
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 
 enum system_state {
 	NO_REBOOT = 0,
@@ -39,7 +34,7 @@ enum system_state {
 };
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 
 enum module_state {
 	MODULE_NOT_PRESENT  = 0,
@@ -48,7 +43,7 @@ enum module_state {
 };
 
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 static void dbg_to_logfile(const char *logfile, const char *t,...){
 	FILE *log_fp;
 	log_fp = fopen(logfile, "a");
@@ -61,7 +56,7 @@ static void dbg_to_logfile(const char *logfile, const char *t,...){
 	}
 }
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 
 #define CONSOLE_PRINT(format, arg...) dbg_to_logfile( CONSOLE, format, ##arg );
 
@@ -75,7 +70,7 @@ static void dbg_to_logfile(const char *logfile, const char *t,...){
 #define DBG_PRINT(format, arg...)
 #endif //#if defined(DEBUG)
 /*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
+  \*------------------------------------------------------------------------------------------*/
 
 static char module_buffer[MODULE_BUFFER_SIZE];
 
@@ -98,7 +93,7 @@ static char module_buffer[MODULE_BUFFER_SIZE];
 #error CPU has to be AR9, AR10 or VR9
 #endif
 
-static char *all_modules_list[] = {
+static const char *all_modules_list[] = {
 	"ifx_ppa_mini_qos",
 	"ifx_ppa_mini_sessions",
 	"ifxmips_ppa_hal_" CPU "_e5",
@@ -116,6 +111,8 @@ static enum module_state check_module_present( const char *module_name ){
 	if (fd < 0)
 		return MODULE_CHECK_FAILED;
 
+	// DBG_PRINT( "called module_name=%s", module_name );
+
 	while ( read_len = read(fd, module_buffer, MODULE_BUFFER_SIZE - 1) ) {
 		if (read_len < 0 )
 			break;
@@ -129,68 +126,21 @@ static enum module_state check_module_present( const char *module_name ){
 	close(fd);
 	return MODULE_NOT_PRESENT;
 }
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-
-static void exec_subproc_block(const char *path, char *const argv[]){
-	pid_t pid;
-	int status;
-	pid_t ret;
-	int i = 0;
-
-	DBG_PRINT("run cmd '%s' ", path );
-	while(argv[i]){
-		DBG_PRINT("  argv[%d]='%s'",i, argv[i]);
-		i++;
-	}
-
-	pid = fork();
-	if (pid == -1) {
-		DBG_PRINT("cannot fork: %d", errno);
-		return;
-	} else if (pid != 0) {
-		while ((ret = waitpid(pid, &status, 0)) == -1) {
-			if (errno != EINTR) {
-				DBG_PRINT("waitpid error: %d", errno);
-				break;
-			}
-		}
-	} else {
-		if (execve(path, argv, NULL) == -1) {
-			DBG_PRINT("execve error: %d", errno);
-			return;
-		}
-	}
-
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static void modprobe_once( char *module_name, size_t paramc, char **paramv ){
-
+static void modprobe_once( const char *module_name, const char *args ){
 	if ( check_module_present( module_name ) == MODULE_NOT_PRESENT ){
+		if (args)
+			snprintf( module_buffer, MODULE_BUFFER_SIZE - 1, "modprobe %s %s", module_name, args );
+		else
+			snprintf( module_buffer, MODULE_BUFFER_SIZE - 1, "modprobe %s", module_name );
 
-		if (paramc == 0) {
-			char *modprobe_argv[] = {"modprobe", module_name, NULL};
-			exec_subproc_block("/sbin/modprobe", modprobe_argv);
-		}
-		else if (paramc<MAX_MOD_PARAMS) {
-			size_t i;
-			char *modprobe_argv[MAX_MOD_PARAMS+3] = {"modprobe", module_name, NULL};
-			for (i=0; i<paramc; i++){
-				modprobe_argv[i+2] = paramv[i];
-				modprobe_argv[i+3] = NULL;
-			}
-			exec_subproc_block("/sbin/modprobe", modprobe_argv);
-		}
-		else {
-			DBG_PRINT("too many params for modprobe_once %d/%d\n", paramc, MAX_MOD_PARAMS);
-		}
+		DBG_PRINT("run cmd '%s' ", module_buffer );
+		system( module_buffer );
 	}
 }
-
-
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -211,10 +161,9 @@ static enum system_state unload_all_ppa_modules( enum reboot_request reboot_if_m
 				return REBOOT;
 			}
 			else {
-
-				char *const rmmod_argv[] = {"rmmod", all_modules_list[i], NULL};
-				exec_subproc_block("/sbin/rmmod", rmmod_argv );
-
+				snprintf( module_buffer, MODULE_BUFFER_SIZE - 1, "rmmod %s", all_modules_list[i] );
+				DBG_PRINT("run cmd '%s' ", module_buffer );
+				system ( module_buffer );
 				if ( check_module_present( all_modules_list[i] ) == MODULE_PRESENT ) {
 					DBG_PRINT("ERROR: unload '%s' did not work", all_modules_list[i] );
 					CONSOLE_PRINT("ERROR: unload '%s' did not work", all_modules_list[i] );
@@ -297,19 +246,18 @@ static int kernel_read_current_wan_mode() {
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
-static void notify_avmnet_hw_start_selected_tm_generic( uint32_t new_transfer_mode, uint32_t broadband_type, uint32_t no_dsl_init )
-{
-	char no_dsl_init_str[PARAM_STR_LEN];
+static void notify_avmnet_hw_start_selected_tm_generic( uint32_t new_transfer_mode, uint32_t broadband_type, uint32_t no_dsl_init ){
+
 	int current_transfer_mode;
-	char *paramv[MAX_MOD_PARAMS];
-	size_t paramc = 0;
+	const char *datapath_param = NULL;
+	char buffer[DATAPATH_PARAM_SIZE];
 
 	DBG_PRINT("called, avm_dsl_no_init=%lu",(unsigned long)no_dsl_init );
 
 	if ( no_dsl_init ) {
 #if(CONFIG_VR9)
-		snprintf( no_dsl_init_str, PARAM_STR_LEN - 1, "avm_dsl_no_init=%lu", (unsigned long)no_dsl_init );
-		paramv[paramc++] = no_dsl_init_str;
+		snprintf( buffer, DATAPATH_PARAM_SIZE - 1, "avm_dsl_no_init=%lu", (unsigned long)no_dsl_init );
+		datapath_param = buffer;
 #else
 		DBG_PRINT("avm_dsl_no_init not supported on this platform!" );
 #endif
@@ -334,7 +282,7 @@ static void notify_avmnet_hw_start_selected_tm_generic( uint32_t new_transfer_mo
 		if ( unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP ) == REBOOT)
 			return;
 
-		modprobe_once("ifxmips_ppa_datapath_" CPU "_a5", paramc, paramv);
+		modprobe_once("ifxmips_ppa_datapath_" CPU "_a5", datapath_param );
 
 	} else if( new_transfer_mode == TRANSFER_MODE_PTM ) {
 
@@ -342,7 +290,7 @@ static void notify_avmnet_hw_start_selected_tm_generic( uint32_t new_transfer_mo
 		if ( unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP ) == REBOOT)
 			return;
 
-		modprobe_once("ifxmips_ppa_datapath_" CPU "_e5", paramc, paramv);
+		modprobe_once("ifxmips_ppa_datapath_" CPU "_e5", datapath_param );
 
 	}
 }
@@ -374,31 +322,28 @@ void notify_avmnet_hw_link_established( uint32_t transfer_mode, uint32_t broadba
 	if ( transfer_mode == TRANSFER_MODE_ATM ){
 
 		DBG_PRINT("Showtime ATM");
-		modprobe_once("ifxmips_ppa_hal_" CPU "_a5", 0, NULL);
+		modprobe_once("ifxmips_ppa_hal_" CPU "_a5", NULL);
 
 	} else if( transfer_mode == TRANSFER_MODE_PTM ) {
 
 		DBG_PRINT("Showtime PTM");
-		modprobe_once("ifxmips_ppa_hal_" CPU "_e5", 0, NULL);
+		modprobe_once("ifxmips_ppa_hal_" CPU "_e5", NULL);
 
 	}
 
 	if (( transfer_mode == TRANSFER_MODE_ATM ) || ( transfer_mode == TRANSFER_MODE_PTM ) ){
-		modprobe_once("ifx_ppa_mini_sessions", 0, NULL);
-		modprobe_once("ifx_ppa_mini_qos", 0, NULL);
+		modprobe_once("ifx_ppa_mini_sessions", NULL);
+		modprobe_once("ifx_ppa_mini_qos", NULL);
 	}
 }
 
 /*------------------------------------------------------------------------------------------*\
  * depricated, is replaced by notify_avmnet_hw_setup_ata_dev
 \*------------------------------------------------------------------------------------------*/
-void notify_avmnet_hw_disable_phy( uint32_t broadband_type )
-{
+void notify_avmnet_hw_disable_phy( uint32_t broadband_type ) { 
 
 #if defined(USE_HW_DISABLE_PHY) && USE_HW_DISABLE_PHY
 	int current_transfer_mode;
-	char *paramv[MAX_MOD_PARAMS];
-	size_t paramc = 0;
 
 	if (broadband_type != BROADBAND_TYPE_DSL){
 		DBG_PRINT("ignoring unknown broadband type: %d", broadband_type);
@@ -414,18 +359,17 @@ void notify_avmnet_hw_disable_phy( uint32_t broadband_type )
 	if ( unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP ) == REBOOT)
 		return;
 
-	paramv[paramc++] = ethwan_default;
 #if defined(CONFIG_VR9)
 	//ethwan=2 --> EthernetWan
-	modprobe_once("ifxmips_ppa_datapath_" CPU "_e5", paramc, paramv );
-	modprobe_once("ifxmips_ppa_hal_" CPU "_e5", 0, NULL);
+	modprobe_once("ifxmips_ppa_datapath_" CPU "_e5" ,"ethwan=2" );
+	modprobe_once("ifxmips_ppa_hal_" CPU "_e5", NULL);
 #else
 	//ethwan=2 --> EthernetWan
-	modprobe_once("ifxmips_ppa_datapath_" CPU "_a5", paramc, paramv );
-	modprobe_once("ifxmips_ppa_hal_" CPU "_a5",0 , NULL);
+	modprobe_once("ifxmips_ppa_datapath_" CPU "_a5" ,"ethwan=2" );
+	modprobe_once("ifxmips_ppa_hal_" CPU "_a5", NULL);
 #endif
-	modprobe_once("ifx_ppa_mini_sessions", 0, NULL);
-	modprobe_once("ifx_ppa_mini_qos", 0, NULL);
+	modprobe_once("ifx_ppa_mini_sessions", NULL);
+	modprobe_once("ifx_ppa_mini_qos", NULL);
 #else //#if defined(USE_HW_DISABLE_PHY) && USE_HW_DISABLE_PHY
 
 	DBG_PRINT("called, but obsolete - use notify_avmnet_hw_setup_wan_dev instead");
@@ -443,13 +387,10 @@ void notify_avmnet_hw_setup_ata_kdev( char *wan_dev_name ){
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void notify_avmnet_hw_setup_ata_eth_dev( char *wan_dev_name )
-{
-	char ata_param_str[PARAM_STR_LEN];
-	int current_transfer_mode;
-	char *paramv[MAX_MOD_PARAMS];
-	size_t paramc = 0;
+void notify_avmnet_hw_setup_ata_eth_dev( char *wan_dev_name ){
 
+	int current_transfer_mode;
+	char datapath_param[DATAPATH_PARAM_SIZE];
 
 	DBG_PRINT("called, wan_dev=%s", wan_dev_name?wan_dev_name:"NO_WAN_DEV");
 
@@ -477,25 +418,25 @@ void notify_avmnet_hw_setup_ata_eth_dev( char *wan_dev_name )
 	if ( unload_all_ppa_modules( HW_NEEDS_REBOOT_IF_MP ) == REBOOT )
 		return;
 
-	paramv[paramc++]=ethwan_default;
 	if ( wan_dev_name ){
-		snprintf( ata_param_str, PARAM_STR_LEN - 1, "avm_ata_dev=%s", wan_dev_name );
-		paramv[paramc++]=ata_param_str;
+		snprintf( datapath_param, DATAPATH_PARAM_SIZE - 1, "ethwan=2 avm_ata_dev=%s", wan_dev_name );
+	} else {
+		snprintf( datapath_param, DATAPATH_PARAM_SIZE - 1, "ethwan=2" );
 	}
 
-	DBG_PRINT("starting AVM ATA Mode %s",wan_dev_name?ata_param_str:"");
+	DBG_PRINT("starting AVM ATA Mode: datapath-param:%s", datapath_param);
 
 #if defined(CONFIG_AR9) || defined(CONFIG_AR10)
 	//ethwan=2 --> EthernetWan
-	modprobe_once("ifxmips_ppa_datapath_" CPU "_a5" , paramc, paramv);
-	modprobe_once("ifxmips_ppa_hal_" CPU "_a5", 0, NULL);
+	modprobe_once("ifxmips_ppa_datapath_" CPU "_a5" , datapath_param );
+	modprobe_once("ifxmips_ppa_hal_" CPU "_a5", NULL);
 #else
 	//ethwan=2 --> EthernetWan
-	modprobe_once("ifxmips_ppa_datapath_" CPU "_e5" , paramc, paramv);
-	modprobe_once("ifxmips_ppa_hal_" CPU "_e5", 0, NULL);
+	modprobe_once("ifxmips_ppa_datapath_" CPU "_e5" ,datapath_param );
+	modprobe_once("ifxmips_ppa_hal_" CPU "_e5", NULL);
 #endif
-	modprobe_once("ifx_ppa_mini_sessions", 0, NULL);
-	modprobe_once("ifx_ppa_mini_qos", 0, NULL);
+	modprobe_once("ifx_ppa_mini_sessions", NULL);
+	modprobe_once("ifx_ppa_mini_qos", NULL);
 }
 
 /*------------------------------------------------------------------------------------------*\

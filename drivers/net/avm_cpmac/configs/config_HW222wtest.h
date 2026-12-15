@@ -7,12 +7,7 @@
 #include "../phy/avmnet_ar803x.h"
 #include "../phy/avmnet_ar8326.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t hw222wtest_gmac1, hw222wtest_ath_switch, hw222wtest_module_eth0;
 

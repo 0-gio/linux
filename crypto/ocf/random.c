@@ -5,8 +5,8 @@
  *
  * This should be fast and callable from timers/interrupts
  *
- * Written by David McCullough <david_mccullough@mcafee.com>
- * Copyright (C) 2006-2010 David McCullough
+ * Written by David McCullough <david_mccullough@securecomputing.com>
+ * Copyright (C) 2006-2007 David McCullough
  * Copyright (C) 2004-2005 Intel Corporation.
  *
  * LICENSE TERMS
@@ -35,8 +35,7 @@
  * and/or fitness for purpose.
  */
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,38) && !defined(AUTOCONF_INCLUDED)
+#ifndef AUTOCONF_INCLUDED
 #include <linux/config.h>
 #endif
 #include <linux/module.h>
@@ -46,6 +45,7 @@
 #include <linux/wait.h>
 #include <linux/sched.h>
 #include <linux/spinlock.h>
+#include <linux/version.h>
 #include <linux/unistd.h>
 #include <linux/poll.h>
 #include <linux/random.h>
@@ -80,9 +80,9 @@ struct random_op {
 	void *arg;
 };
 
-static struct task_struct *random_thread;
 static int random_proc(void *arg);
 
+static struct task_struct *random_task;
 static spinlock_t	random_lock;
 
 /*
@@ -142,11 +142,18 @@ crypto_rregister(
 	spin_lock_irqsave(&random_lock, flags);
 	list_add_tail(&rops->random_list, &random_ops);
 	if (!started) {
-		random_thread = kthread_run(random_proc, NULL, "ocf-random");
-		if (IS_ERR(random_thread))
-			ret = PTR_ERR(random_thread);
-		else
+		struct task_struct *t;
+
+		t = kthread_create(random_proc, NULL, "ocf-random");
+		if (IS_ERR(t)) {
+			ret = PTR_ERR(t);
+			printk("crypto: crypto_rregister cannot start random thread; "
+					"error %d", ret);
+		} else {
+			random_task = t;
+			wake_up_process(t);
 			started = 1;
+		}
 	}
 	spin_unlock_irqrestore(&random_lock, flags);
 
@@ -171,7 +178,7 @@ crypto_runregister_all(u_int32_t driverid)
 
 	spin_lock_irqsave(&random_lock, flags);
 	if (list_empty(&random_ops) && started)
-		kthread_stop(random_thread);
+		send_sig(SIGKILL, random_task, 1);
 	spin_unlock_irqrestore(&random_lock, flags);
 	return(0);
 }
@@ -196,12 +203,10 @@ random_proc(void *arg)
 	sigemptyset(&current->blocked);
 	recalc_sigpending(current);
 	spin_unlock_irq(&current->sigmask_lock);
-	scnprintf(current->comm, sizeof(current->comm), "ocf-random");
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3,8,0)
-	recalc_sigpending();
-	scnprintf(current->comm, sizeof(current->comm), "ocf-random");
+	sprintf(current->comm, "ocf-random");
 #else
 	daemonize("ocf-random");
+	allow_signal(SIGKILL);
 #endif
 
 	(void) get_fs();
@@ -304,11 +309,12 @@ random_proc(void *arg)
 #endif
 		}
 	}
-
+	
 	kfree(buf);
 
 bad_alloc:
 	spin_lock_irq(&random_lock);
+	random_task = NULL;
 	started = 0;
 	spin_unlock_irq(&random_lock);
 

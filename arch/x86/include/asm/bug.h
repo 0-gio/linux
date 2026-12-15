@@ -1,6 +1,7 @@
 #ifndef _ASM_X86_BUG_H
 #define _ASM_X86_BUG_H
 
+#ifdef CONFIG_BUG
 #define HAVE_ARCH_BUG
 
 #ifdef CONFIG_DEBUG_BUGVERBOSE
@@ -21,17 +22,18 @@ do {								\
 		     ".popsection"				\
 		     : : "i" (__FILE__), "i" (__LINE__),	\
 		     "i" (sizeof(struct bug_entry)));		\
-	unreachable();						\
+	for (;;) ;						\
 } while (0)
 
 #else
 #define BUG()							\
 do {								\
 	asm volatile("ud2");					\
-	unreachable();						\
+	for (;;) ;						\
 } while (0)
 #endif
 
-#include <asm-generic/bug.h>
+#endif /* !CONFIG_BUG */
 
+#include <asm-generic/bug.h>
 #endif /* _ASM_X86_BUG_H */

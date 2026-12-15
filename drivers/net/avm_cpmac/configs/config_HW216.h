@@ -7,12 +7,7 @@
 #include "../phy/avmnet_ar803x.h"
 #include "../phy/avmnet_ar8326.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t hw216_gmac1, hw216_ath_switch, hw216_module_eth0;
 
@@ -34,11 +29,6 @@ avmnet_device_t avmnet_hw216_avm_device_0 ____cacheline_aligned =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_ar8326_rmon_cnt,
-                        },
 };
 
 avmnet_device_t *avmnet_hw216_avm_devices[] = {

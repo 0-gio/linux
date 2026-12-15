@@ -1,8 +1,9 @@
 /*
+ *  arch/s390/kernel/debug.c
  *   S/390 debug facility
  *
- *    Copyright IBM Corp. 1999, 2012
- *
+ *    Copyright (C) 1999, 2000 IBM Deutschland Entwicklung GmbH,
+ *                             IBM Corporation
  *    Author(s): Michael Holzheu (holzheu@de.ibm.com),
  *               Holger Smolinski (Holger.Smolinski@de.ibm.com)
  *
@@ -17,7 +18,6 @@
 #include <linux/errno.h>
 #include <linux/slab.h>
 #include <linux/ctype.h>
-#include <linux/string.h>
 #include <linux/sysctl.h>
 #include <asm/uaccess.h>
 #include <linux/module.h>
@@ -73,7 +73,7 @@ static ssize_t debug_input(struct file *file, const char __user *user_buf,
 static int debug_open(struct inode *inode, struct file *file);
 static int debug_close(struct inode *inode, struct file *file);
 static debug_info_t *debug_info_create(const char *name, int pages_per_area,
-			int nr_areas, int buf_size, umode_t mode);
+			int nr_areas, int buf_size, mode_t mode);
 static void debug_info_get(debug_info_t *);
 static void debug_info_put(debug_info_t *);
 static int debug_prolog_level_fn(debug_info_t * id,
@@ -110,7 +110,6 @@ struct debug_view debug_raw_view = {
 	NULL,
 	NULL
 };
-EXPORT_SYMBOL(debug_raw_view);
 
 struct debug_view debug_hex_ascii_view = {
 	"hex_ascii",
@@ -120,7 +119,6 @@ struct debug_view debug_hex_ascii_view = {
 	NULL,
 	NULL
 };
-EXPORT_SYMBOL(debug_hex_ascii_view);
 
 static struct debug_view debug_level_view = {
 	"level",
@@ -157,7 +155,6 @@ struct debug_view debug_sprintf_view = {
 	NULL,
 	NULL
 };
-EXPORT_SYMBOL(debug_sprintf_view);
 
 /* used by dump analysis tools to determine version of debug feature */
 static unsigned int __used debug_feature_version = __DEBUG_FEATURE_VERSION;
@@ -169,7 +166,6 @@ static debug_info_t *debug_area_last = NULL;
 static DEFINE_MUTEX(debug_mutex);
 
 static int initialized;
-static int debug_critical;
 
 static const struct file_operations debug_file_ops = {
 	.owner   = THIS_MODULE,
@@ -177,7 +173,6 @@ static const struct file_operations debug_file_ops = {
 	.write   = debug_input,
 	.open    = debug_open,
 	.release = debug_close,
-	.llseek  = no_llseek,
 };
 
 static struct dentry *debug_debugfs_root_entry;
@@ -333,7 +328,7 @@ debug_info_free(debug_info_t* db_info){
 
 static debug_info_t*
 debug_info_create(const char *name, int pages_per_area, int nr_areas,
-		  int buf_size, umode_t mode)
+		  int buf_size, mode_t mode)
 {
 	debug_info_t* rc;
 
@@ -611,7 +606,7 @@ debug_open(struct inode *inode, struct file *file)
 	debug_info_t *debug_info, *debug_info_snapshot;
 
 	mutex_lock(&debug_mutex);
-	debug_info = file_inode(file)->i_private;
+	debug_info = file->f_path.dentry->d_inode->i_private;
 	/* find debug view */
 	for (i = 0; i < DEBUG_MAX_VIEWS; i++) {
 		if (!debug_info->views[i])
@@ -659,7 +654,6 @@ found:
 	p_info->act_entry_offset = 0;
 	file->private_data = p_info;
 	debug_info_get(debug_info);
-	nonseekable_open(inode, file);
 out:
 	mutex_unlock(&debug_mutex);
 	return rc;
@@ -691,7 +685,7 @@ debug_close(struct inode *inode, struct file *file)
  */
 
 debug_info_t *debug_register_mode(const char *name, int pages_per_area,
-				  int nr_areas, int buf_size, umode_t mode,
+				  int nr_areas, int buf_size, mode_t mode,
 				  uid_t uid, gid_t gid)
 {
 	debug_info_t *rc = NULL;
@@ -733,7 +727,6 @@ debug_info_t *debug_register(const char *name, int pages_per_area,
 	return debug_register_mode(name, pages_per_area, nr_areas, buf_size,
 				   S_IRUSR | S_IWUSR, 0, 0);
 }
-EXPORT_SYMBOL(debug_register);
 
 /*
  * debug_unregister:
@@ -752,7 +745,6 @@ debug_unregister(debug_info_t * id)
 out:
 	return;
 }
-EXPORT_SYMBOL(debug_unregister);
 
 /*
  * debug_set_size:
@@ -815,7 +807,7 @@ debug_set_level(debug_info_t* id, int new_level)
         }
 	spin_unlock_irqrestore(&id->lock,flags);
 }
-EXPORT_SYMBOL(debug_set_level);
+
 
 /*
  * proceed_active_entry:
@@ -867,7 +859,7 @@ static inline void
 debug_finish_entry(debug_info_t * id, debug_entry_t* active, int level,
 			int exception)
 {
-	active->id.stck = get_tod_clock_fast();
+	active->id.stck = get_clock();
 	active->id.fields.cpuid = smp_processor_id();
 	active->caller = __builtin_return_address(0);
 	active->id.fields.exception = exception;
@@ -889,7 +881,7 @@ static int debug_active=1;
  * if debug_active is already off
  */
 static int
-s390dbf_procactive(struct ctl_table *table, int write,
+s390dbf_procactive(ctl_table *table, int write,
                      void __user *buffer, size_t *lenp, loff_t *ppos)
 {
 	if (!write || debug_stoppable || !debug_active)
@@ -901,30 +893,35 @@ s390dbf_procactive(struct ctl_table *table, int write,
 
 static struct ctl_table s390dbf_table[] = {
 	{
+		.ctl_name       = CTL_S390DBF_STOPPABLE,
 		.procname       = "debug_stoppable",
 		.data		= &debug_stoppable,
 		.maxlen		= sizeof(int),
 		.mode           = S_IRUGO | S_IWUSR,
-		.proc_handler   = proc_dointvec,
+		.proc_handler   = &proc_dointvec,
+		.strategy	= &sysctl_intvec,
 	},
 	 {
+		.ctl_name       = CTL_S390DBF_ACTIVE,
 		.procname       = "debug_active",
 		.data		= &debug_active,
 		.maxlen		= sizeof(int),
 		.mode           = S_IRUGO | S_IWUSR,
-		.proc_handler   = s390dbf_procactive,
+		.proc_handler   = &s390dbf_procactive,
+		.strategy	= &sysctl_intvec,
 	},
-	{ }
+	{ .ctl_name = 0 }
 };
 
 static struct ctl_table s390dbf_dir_table[] = {
 	{
+		.ctl_name       = CTL_S390DBF,
 		.procname       = "s390dbf",
 		.maxlen         = 0,
 		.mode           = S_IRUGO | S_IXUGO,
 		.child          = s390dbf_table,
 	},
-	{ }
+	{ .ctl_name = 0 }
 };
 
 static struct ctl_table_header *s390dbf_sysctl_header;
@@ -935,12 +932,7 @@ debug_stop_all(void)
 	if (debug_stoppable)
 		debug_active = 0;
 }
-EXPORT_SYMBOL(debug_stop_all);
 
-void debug_set_critical(void)
-{
-	debug_critical = 1;
-}
 
 /*
  * debug_event_common:
@@ -955,11 +947,7 @@ debug_event_common(debug_info_t * id, int level, const void *buf, int len)
 
 	if (!debug_active || !id->areas)
 		return NULL;
-	if (debug_critical) {
-		if (!spin_trylock_irqsave(&id->lock, flags))
-			return NULL;
-	} else
-		spin_lock_irqsave(&id->lock, flags);
+	spin_lock_irqsave(&id->lock, flags);
 	active = get_active_entry(id);
 	memset(DEBUG_DATA(active), 0, id->buf_size);
 	memcpy(DEBUG_DATA(active), buf, min(len, id->buf_size));
@@ -968,7 +956,6 @@ debug_event_common(debug_info_t * id, int level, const void *buf, int len)
 
 	return active;
 }
-EXPORT_SYMBOL(debug_event_common);
 
 /*
  * debug_exception_common:
@@ -983,11 +970,7 @@ debug_entry_t
 
 	if (!debug_active || !id->areas)
 		return NULL;
-	if (debug_critical) {
-		if (!spin_trylock_irqsave(&id->lock, flags))
-			return NULL;
-	} else
-		spin_lock_irqsave(&id->lock, flags);
+	spin_lock_irqsave(&id->lock, flags);
 	active = get_active_entry(id);
 	memset(DEBUG_DATA(active), 0, id->buf_size);
 	memcpy(DEBUG_DATA(active), buf, min(len, id->buf_size));
@@ -996,7 +979,6 @@ debug_entry_t
 
 	return active;
 }
-EXPORT_SYMBOL(debug_exception_common);
 
 /*
  * counts arguments in format string for sprintf view
@@ -1019,7 +1001,7 @@ debug_count_numargs(char *string)
  */
 
 debug_entry_t*
-__debug_sprintf_event(debug_info_t *id, int level, char *string, ...)
+debug_sprintf_event(debug_info_t* id, int level,char *string,...)
 {
 	va_list   ap;
 	int numargs,idx;
@@ -1027,15 +1009,13 @@ __debug_sprintf_event(debug_info_t *id, int level, char *string, ...)
 	debug_sprintf_entry_t *curr_event;
 	debug_entry_t *active;
 
+	if((!id) || (level > id->level))
+		return NULL;
 	if (!debug_active || !id->areas)
 		return NULL;
 	numargs=debug_count_numargs(string);
 
-	if (debug_critical) {
-		if (!spin_trylock_irqsave(&id->lock, flags))
-			return NULL;
-	} else
-		spin_lock_irqsave(&id->lock, flags);
+	spin_lock_irqsave(&id->lock, flags);
 	active = get_active_entry(id);
 	curr_event=(debug_sprintf_entry_t *) DEBUG_DATA(active);
 	va_start(ap,string);
@@ -1048,14 +1028,13 @@ __debug_sprintf_event(debug_info_t *id, int level, char *string, ...)
 
 	return active;
 }
-EXPORT_SYMBOL(__debug_sprintf_event);
 
 /*
  * debug_sprintf_exception:
  */
 
 debug_entry_t*
-__debug_sprintf_exception(debug_info_t *id, int level, char *string, ...)
+debug_sprintf_exception(debug_info_t* id, int level,char *string,...)
 {
 	va_list   ap;
 	int numargs,idx;
@@ -1063,16 +1042,14 @@ __debug_sprintf_exception(debug_info_t *id, int level, char *string, ...)
 	debug_sprintf_entry_t *curr_event;
 	debug_entry_t *active;
 
+	if((!id) || (level > id->level))
+		return NULL;
 	if (!debug_active || !id->areas)
 		return NULL;
 
 	numargs=debug_count_numargs(string);
 
-	if (debug_critical) {
-		if (!spin_trylock_irqsave(&id->lock, flags))
-			return NULL;
-	} else
-		spin_lock_irqsave(&id->lock, flags);
+	spin_lock_irqsave(&id->lock, flags);
 	active = get_active_entry(id);
 	curr_event=(debug_sprintf_entry_t *)DEBUG_DATA(active);
 	va_start(ap,string);
@@ -1085,7 +1062,25 @@ __debug_sprintf_exception(debug_info_t *id, int level, char *string, ...)
 
 	return active;
 }
-EXPORT_SYMBOL(__debug_sprintf_exception);
+
+/*
+ * debug_init:
+ * - is called exactly once to initialize the debug feature
+ */
+
+static int
+__init debug_init(void)
+{
+	int rc = 0;
+
+	s390dbf_sysctl_header = register_sysctl_table(s390dbf_dir_table);
+	mutex_lock(&debug_mutex);
+	debug_debugfs_root_entry = debugfs_create_dir(DEBUG_DIR_ROOT,NULL);
+	initialized = 1;
+	mutex_unlock(&debug_mutex);
+
+	return rc;
+}
 
 /*
  * debug_register_view:
@@ -1097,7 +1092,7 @@ debug_register_view(debug_info_t * id, struct debug_view *view)
 	int rc = 0;
 	int i;
 	unsigned long flags;
-	umode_t mode;
+	mode_t mode;
 	struct dentry *pde;
 
 	if (!id)
@@ -1123,18 +1118,16 @@ debug_register_view(debug_info_t * id, struct debug_view *view)
 	if (i == DEBUG_MAX_VIEWS) {
 		pr_err("Registering view %s/%s would exceed the maximum "
 		       "number of views %i\n", id->name, view->name, i);
+		debugfs_remove(pde);
 		rc = -1;
 	} else {
 		id->views[i] = view;
 		id->debugfs_entries[i] = pde;
 	}
 	spin_unlock_irqrestore(&id->lock, flags);
-	if (rc)
-		debugfs_remove(pde);
 out:
 	return rc;
 }
-EXPORT_SYMBOL(debug_register_view);
 
 /*
  * debug_unregister_view:
@@ -1143,9 +1136,9 @@ EXPORT_SYMBOL(debug_register_view);
 int
 debug_unregister_view(debug_info_t * id, struct debug_view *view)
 {
-	struct dentry *dentry = NULL;
+	int rc = 0;
+	int i;
 	unsigned long flags;
-	int i, rc = 0;
 
 	if (!id)
 		goto out;
@@ -1157,16 +1150,13 @@ debug_unregister_view(debug_info_t * id, struct debug_view *view)
 	if (i == DEBUG_MAX_VIEWS)
 		rc = -1;
 	else {
-		dentry = id->debugfs_entries[i];
+		debugfs_remove(id->debugfs_entries[i]);
 		id->views[i] = NULL;
-		id->debugfs_entries[i] = NULL;
 	}
 	spin_unlock_irqrestore(&id->lock, flags);
-	debugfs_remove(dentry);
 out:
 	return rc;
 }
-EXPORT_SYMBOL(debug_unregister_view);
 
 static inline char *
 debug_get_user_string(const char __user *user_buf, size_t user_len)
@@ -1193,7 +1183,7 @@ debug_get_uint(char *buf)
 {
 	int rc;
 
-	buf = skip_spaces(buf);
+	for(; isspace(*buf); buf++);
 	rc = simple_strtoul(buf, &buf, 10);
 	if(*buf){
 		rc = -EINVAL;
@@ -1440,10 +1430,10 @@ debug_hex_ascii_format_fn(debug_info_t * id, struct debug_view *view,
 	rc += sprintf(out_buf + rc, "| ");
 	for (i = 0; i < id->buf_size; i++) {
 		unsigned char c = in_buf[i];
-		if (isascii(c) && isprint(c))
-			rc += sprintf(out_buf + rc, "%c", c);
-		else
+		if (!isprint(c))
 			rc += sprintf(out_buf + rc, ".");
+		else
+			rc += sprintf(out_buf + rc, "%c", c);
 	}
 	rc += sprintf(out_buf + rc, "\n");
 	return rc;
@@ -1457,27 +1447,25 @@ int
 debug_dflt_header_fn(debug_info_t * id, struct debug_view *view,
 			 int area, debug_entry_t * entry, char *out_buf)
 {
-	struct timespec64 time_spec;
+	struct timespec time_spec;
 	char *except_str;
 	unsigned long caller;
 	int rc = 0;
 	unsigned int level;
 
 	level = entry->id.fields.level;
-	stck_to_timespec64(entry->id.stck, &time_spec);
+	stck_to_timespec(entry->id.stck, &time_spec);
 
 	if (entry->id.fields.exception)
 		except_str = "*";
 	else
 		except_str = "-";
 	caller = ((unsigned long) entry->caller) & PSW_ADDR_INSN;
-	rc += sprintf(out_buf, "%02i %011lld:%06lu %1u %1s %02i %p  ",
-		      area, (long long)time_spec.tv_sec,
-		      time_spec.tv_nsec / 1000, level, except_str,
-		      entry->id.fields.cpuid, (void *)caller);
+	rc += sprintf(out_buf, "%02i %011lu:%06lu %1u %1s %02i %p  ",
+		      area, time_spec.tv_sec, time_spec.tv_nsec / 1000, level,
+		      except_str, entry->id.fields.cpuid, (void *) caller);
 	return rc;
 }
-EXPORT_SYMBOL(debug_dflt_header_fn);
 
 /*
  * prints debug data sprintf-formated:
@@ -1526,16 +1514,33 @@ out:
 }
 
 /*
- * debug_init:
- * - is called exactly once to initialize the debug feature
+ * clean up module
  */
-static int __init debug_init(void)
+static void __exit debug_exit(void)
 {
-	s390dbf_sysctl_header = register_sysctl_table(s390dbf_dir_table);
-	mutex_lock(&debug_mutex);
-	debug_debugfs_root_entry = debugfs_create_dir(DEBUG_DIR_ROOT, NULL);
-	initialized = 1;
-	mutex_unlock(&debug_mutex);
-	return 0;
+	debugfs_remove(debug_debugfs_root_entry);
+	unregister_sysctl_table(s390dbf_sysctl_header);
+	return;
 }
+
+/*
+ * module definitions
+ */
 postcore_initcall(debug_init);
+module_exit(debug_exit);
+MODULE_LICENSE("GPL");
+
+EXPORT_SYMBOL(debug_register);
+EXPORT_SYMBOL(debug_unregister); 
+EXPORT_SYMBOL(debug_set_level);
+EXPORT_SYMBOL(debug_stop_all);
+EXPORT_SYMBOL(debug_register_view);
+EXPORT_SYMBOL(debug_unregister_view);
+EXPORT_SYMBOL(debug_event_common);
+EXPORT_SYMBOL(debug_exception_common);
+EXPORT_SYMBOL(debug_hex_ascii_view);
+EXPORT_SYMBOL(debug_raw_view);
+EXPORT_SYMBOL(debug_dflt_header_fn);
+EXPORT_SYMBOL(debug_sprintf_view);
+EXPORT_SYMBOL(debug_sprintf_exception);
+EXPORT_SYMBOL(debug_sprintf_event);

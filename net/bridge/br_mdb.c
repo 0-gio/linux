@@ -5,9 +5,10 @@
 #include <linux/rculist.h>
 #include <linux/skbuff.h>
 #include <linux/if_ether.h>
+#include <linux/if_vlan.h>
 #include <net/ip.h>
 #include <net/netlink.h>
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 #include <net/ipv6.h>
 #include <net/addrconf.h>
 #endif
@@ -28,7 +29,7 @@ static int br_rports_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 	if (nest == NULL)
 		return -EMSGSIZE;
 
-	hlist_for_each_entry_rcu(p, &br->router_list, rlist) {
+	hlist_for_each_entry_rcu_v3_15(p, &br->router_list, rlist) {
 		if (p && nla_put_u32(skb, MDBA_ROUTER_PORT, p->dev->ifindex))
 			goto fail;
 	}
@@ -66,7 +67,7 @@ static int br_mdb_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 		struct net_bridge_port_group __rcu **pp;
 		struct net_bridge_port *port;
 
-		hlist_for_each_entry_rcu(mp, &mdb->mhash[i], hlist[mdb->ver]) {
+		hlist_for_each_entry_rcu_v3_15(mp, &mdb->mhash[i], hlist[mdb->ver]) {
 			if (idx < s_idx)
 				goto skip;
 
@@ -85,10 +86,9 @@ static int br_mdb_fill_info(struct sk_buff *skb, struct netlink_callback *cb,
 					memset(&e, 0, sizeof(e));
 					e.ifindex = port->dev->ifindex;
 					e.state = p->state;
-					e.vid = p->addr.vid;
 					if (p->addr.proto == htons(ETH_P_IP))
 						e.addr.u.ip4 = p->addr.u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 					if (p->addr.proto == htons(ETH_P_IPV6))
 						e.addr.u.ip6 = p->addr.u.ip6;
 #endif
@@ -123,8 +123,10 @@ static int br_mdb_dump(struct sk_buff *skb, struct netlink_callback *cb)
 
 	rcu_read_lock();
 
+#if 0
 	/* In theory this could be wrapped to 0... */
 	cb->seq = net->dev_base_seq + br_mdb_rehash_seq;
+#endif
 
 	for_each_netdev_rcu(net, dev) {
 		if (dev->priv_flags & IFF_EBRIDGE) {
@@ -133,7 +135,16 @@ static int br_mdb_dump(struct sk_buff *skb, struct netlink_callback *cb)
 			if (idx < s_idx)
 				goto skip;
 
+#if 0
+/*
+ * AVM: pid was renamed to port id, around v3.6
+ *
+ * commit: 15e473046cb6e5d18a4d0057e61d76315230382b
+ */
 			nlh = nlmsg_put(skb, NETLINK_CB(cb->skb).portid,
+#else
+			nlh = nlmsg_put(skb, NETLINK_CB(cb->skb).pid,
+#endif
 					cb->nlh->nlmsg_seq, RTM_GETMDB,
 					sizeof(*bpm), NLM_F_MULTI);
 			if (nlh == NULL)
@@ -171,7 +182,7 @@ static int nlmsg_populate_mdb_fill(struct sk_buff *skb,
 	struct br_port_msg *bpm;
 	struct nlattr *nest, *nest2;
 
-	nlh = nlmsg_put(skb, pid, seq, type, sizeof(*bpm), 0);
+	nlh = nlmsg_put(skb, pid, seq, type, sizeof(*bpm), NLM_F_MULTI);
 	if (!nlh)
 		return -EMSGSIZE;
 
@@ -191,8 +202,7 @@ static int nlmsg_populate_mdb_fill(struct sk_buff *skb,
 
 	nla_nest_end(skb, nest2);
 	nla_nest_end(skb, nest);
-	nlmsg_end(skb, nlh);
-	return 0;
+	return nlmsg_end(skb, nlh);
 
 end:
 	nla_nest_end(skb, nest);
@@ -218,7 +228,16 @@ static void __br_mdb_notify(struct net_device *dev, struct br_mdb_entry *entry,
 	if (!skb)
 		goto errout;
 
+#if 0
+	/* AVM: NTF_SELF does not exist, but is not used by nlmsg_populate_mdb_fill() anyway
+	 *
+	 * NTF_SELF is introduced by 77162022ab26a1f99d3af30c03760a76f86e193d which is not
+	 * backported
+	 * */
 	err = nlmsg_populate_mdb_fill(skb, dev, entry, 0, 0, type, NTF_SELF);
+#else
+	err = nlmsg_populate_mdb_fill(skb, dev, entry, 0, 0, type, 0);
+#endif
 	if (err < 0) {
 		kfree_skb(skb);
 		goto errout;
@@ -231,7 +250,7 @@ errout:
 }
 
 void br_mdb_notify(struct net_device *dev, struct net_bridge_port *port,
-		   struct br_ip *group, int type, u8 state)
+		   struct br_ip *group, int type)
 {
 	struct br_mdb_entry entry;
 
@@ -239,79 +258,10 @@ void br_mdb_notify(struct net_device *dev, struct net_bridge_port *port,
 	entry.ifindex = port->dev->ifindex;
 	entry.addr.proto = group->proto;
 	entry.addr.u.ip4 = group->u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	entry.addr.u.ip6 = group->u.ip6;
 #endif
-	entry.state = state;
-	entry.vid = group->vid;
 	__br_mdb_notify(dev, &entry, type);
-}
-
-static int nlmsg_populate_rtr_fill(struct sk_buff *skb,
-				   struct net_device *dev,
-				   int ifindex, u32 pid,
-				   u32 seq, int type, unsigned int flags)
-{
-	struct br_port_msg *bpm;
-	struct nlmsghdr *nlh;
-	struct nlattr *nest;
-
-	nlh = nlmsg_put(skb, pid, seq, type, sizeof(*bpm), NLM_F_MULTI);
-	if (!nlh)
-		return -EMSGSIZE;
-
-	bpm = nlmsg_data(nlh);
-	memset(bpm, 0, sizeof(*bpm));
-	bpm->family = AF_BRIDGE;
-	bpm->ifindex = dev->ifindex;
-	nest = nla_nest_start(skb, MDBA_ROUTER);
-	if (!nest)
-		goto cancel;
-
-	if (nla_put_u32(skb, MDBA_ROUTER_PORT, ifindex))
-		goto end;
-
-	nla_nest_end(skb, nest);
-	nlmsg_end(skb, nlh);
-	return 0;
-
-end:
-	nla_nest_end(skb, nest);
-cancel:
-	nlmsg_cancel(skb, nlh);
-	return -EMSGSIZE;
-}
-
-static inline size_t rtnl_rtr_nlmsg_size(void)
-{
-	return NLMSG_ALIGN(sizeof(struct br_port_msg))
-		+ nla_total_size(sizeof(__u32));
-}
-
-void br_rtr_notify(struct net_device *dev, struct net_bridge_port *port,
-		   int type)
-{
-	struct net *net = dev_net(dev);
-	struct sk_buff *skb;
-	int err = -ENOBUFS;
-	int ifindex;
-
-	ifindex = port ? port->dev->ifindex : 0;
-	skb = nlmsg_new(rtnl_rtr_nlmsg_size(), GFP_ATOMIC);
-	if (!skb)
-		goto errout;
-
-	err = nlmsg_populate_rtr_fill(skb, dev, ifindex, 0, 0, type, NTF_SELF);
-	if (err < 0) {
-		kfree_skb(skb);
-		goto errout;
-	}
-
-	rtnl_notify(skb, net, 0, RTNLGRP_MDB, NULL, GFP_ATOMIC);
-	return;
-
-errout:
-	rtnl_set_sk_err(net, RTNLGRP_MDB, err);
 }
 
 static bool is_valid_mdb_entry(struct br_mdb_entry *entry)
@@ -324,7 +274,7 @@ static bool is_valid_mdb_entry(struct br_mdb_entry *entry)
 			return false;
 		if (ipv4_is_local_multicast(entry->addr.u.ip4))
 			return false;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	} else if (entry->addr.proto == htons(ETH_P_IPV6)) {
 		if (ipv6_addr_is_ll_all_nodes(&entry->addr.u.ip6))
 			return false;
@@ -332,8 +282,6 @@ static bool is_valid_mdb_entry(struct br_mdb_entry *entry)
 	} else
 		return false;
 	if (entry->state != MDB_PERMANENT && entry->state != MDB_TEMPORARY)
-		return false;
-	if (entry->vid >= VLAN_VID_MASK)
 		return false;
 
 	return true;
@@ -349,7 +297,7 @@ static int br_mdb_parse(struct sk_buff *skb, struct nlmsghdr *nlh,
 	struct net_device *dev;
 	int err;
 
-	err = nlmsg_parse(nlh, sizeof(*bpm), tb, MDBA_SET_ENTRY_MAX, NULL);
+	err = nlmsg_parse(nlh, sizeof(*bpm), tb, MDBA_SET_ENTRY, NULL);
 	if (err < 0)
 		return err;
 
@@ -395,7 +343,6 @@ static int br_mdb_add_group(struct net_bridge *br, struct net_bridge_port *port,
 	struct net_bridge_port_group *p;
 	struct net_bridge_port_group __rcu **pp;
 	struct net_bridge_mdb_htable *mdb;
-	unsigned long now = jiffies;
 	int err;
 
 	mdb = mlock_dereference(br->mdb, br);
@@ -420,9 +367,8 @@ static int br_mdb_add_group(struct net_bridge *br, struct net_bridge_port *port,
 	if (unlikely(!p))
 		return -ENOMEM;
 	rcu_assign_pointer(*pp, p);
-	if (state == MDB_TEMPORARY)
-		mod_timer(&p->timer, now + br->multicast_membership_interval);
 
+	br_mdb_notify(br->dev, port, group, RTM_NEWMDB);
 	return 0;
 }
 
@@ -445,15 +391,17 @@ static int __br_mdb_add(struct net *net, struct net_bridge *br,
 	if (!p || p->br != br || p->state == BR_STATE_DISABLED)
 		return -EINVAL;
 
-	memset(&ip, 0, sizeof(ip));
-	ip.vid = entry->vid;
 	ip.proto = entry->addr.proto;
 	if (ip.proto == htons(ETH_P_IP))
 		ip.u.ip4 = entry->addr.u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
 	else
 		ip.u.ip6 = entry->addr.u.ip6;
 #endif
+	if (is_vlan_dev(dev))
+		ip.vid = vlan_dev_vlan_id(dev);
+	else
+		ip.vid = 0;
 
 	spin_lock_bh(&br->multicast_lock);
 	ret = br_mdb_add_group(br, p, &ip, entry->state);
@@ -461,14 +409,11 @@ static int __br_mdb_add(struct net *net, struct net_bridge *br,
 	return ret;
 }
 
-static int br_mdb_add(struct sk_buff *skb, struct nlmsghdr *nlh)
+static int br_mdb_add(struct sk_buff *skb, struct nlmsghdr *nlh, void *arg)
 {
 	struct net *net = sock_net(skb->sk);
-	struct net_bridge_vlan_group *vg;
-	struct net_device *dev, *pdev;
 	struct br_mdb_entry *entry;
-	struct net_bridge_port *p;
-	struct net_bridge_vlan *v;
+	struct net_device *dev;
 	struct net_bridge *br;
 	int err;
 
@@ -478,56 +423,47 @@ static int br_mdb_add(struct sk_buff *skb, struct nlmsghdr *nlh)
 
 	br = netdev_priv(dev);
 
-	/* If vlan filtering is enabled and VLAN is not specified
-	 * install mdb entry on all vlans configured on the port.
-	 */
-	pdev = __dev_get_by_index(net, entry->ifindex);
-	if (!pdev)
-		return -ENODEV;
-
-	p = br_port_get_rtnl(pdev);
-	if (!p || p->br != br || p->state == BR_STATE_DISABLED)
-		return -EINVAL;
-
-	vg = nbp_vlan_group(p);
-	if (br_vlan_enabled(br) && vg && entry->vid == 0) {
-		list_for_each_entry(v, &vg->vlan_list, vlist) {
-			entry->vid = v->vid;
-			err = __br_mdb_add(net, br, entry);
-			if (err)
-				break;
-			__br_mdb_notify(dev, entry, RTM_NEWMDB);
-		}
-	} else {
-		err = __br_mdb_add(net, br, entry);
-		if (!err)
-			__br_mdb_notify(dev, entry, RTM_NEWMDB);
-	}
-
+	err = __br_mdb_add(net, br, entry);
+	if (!err)
+		__br_mdb_notify(dev, entry, RTM_NEWMDB);
 	return err;
 }
 
-static int __br_mdb_del(struct net_bridge *br, struct br_mdb_entry *entry)
+static int __br_mdb_del(struct net *net, struct net_bridge *br, struct br_mdb_entry *entry)
 {
 	struct net_bridge_mdb_htable *mdb;
 	struct net_bridge_mdb_entry *mp;
 	struct net_bridge_port_group *p;
 	struct net_bridge_port_group __rcu **pp;
+	struct net_device *dev;
 	struct br_ip ip;
 	int err = -EINVAL;
 
 	if (!netif_running(br->dev) || br->multicast_disabled)
 		return -EINVAL;
 
-	memset(&ip, 0, sizeof(ip));
-	ip.vid = entry->vid;
+	dev = __dev_get_by_index(net, entry->ifindex);
+	if (!dev)
+		return -ENODEV;
+
 	ip.proto = entry->addr.proto;
-	if (ip.proto == htons(ETH_P_IP))
+	if (ip.proto == htons(ETH_P_IP)) {
+		if (timer_pending(&br->ip4_querier.timer))
+			return -EBUSY;
+
 		ip.u.ip4 = entry->addr.u.ip4;
-#if IS_ENABLED(CONFIG_IPV6)
-	else
+#if defined(CONFIG_IPV6) || defined(CONFIG_IPV6_MODULE)
+	} else {
+		if (timer_pending(&br->ip6_querier.timer))
+			return -EBUSY;
+
 		ip.u.ip6 = entry->addr.u.ip6;
 #endif
+	}
+	if (is_vlan_dev(dev))
+		ip.vid = vlan_dev_vlan_id(dev);
+	else
+		ip.vid = 0;
 
 	spin_lock_bh(&br->multicast_lock);
 	mdb = mlock_dereference(br->mdb, br);
@@ -545,7 +481,6 @@ static int __br_mdb_del(struct net_bridge *br, struct br_mdb_entry *entry)
 		if (p->port->state == BR_STATE_DISABLED)
 			goto unlock;
 
-		entry->state = p->state;
 		rcu_assign_pointer(*pp, p->next);
 		br_multicast_delete_pg(p);
 		err = 0;
@@ -561,14 +496,11 @@ unlock:
 	return err;
 }
 
-static int br_mdb_del(struct sk_buff *skb, struct nlmsghdr *nlh)
+static int br_mdb_del(struct sk_buff *skb, struct nlmsghdr *nlh, void *arg)
 {
 	struct net *net = sock_net(skb->sk);
-	struct net_bridge_vlan_group *vg;
-	struct net_device *dev, *pdev;
+	struct net_device *dev;
 	struct br_mdb_entry *entry;
-	struct net_bridge_port *p;
-	struct net_bridge_vlan *v;
 	struct net_bridge *br;
 	int err;
 
@@ -578,39 +510,27 @@ static int br_mdb_del(struct sk_buff *skb, struct nlmsghdr *nlh)
 
 	br = netdev_priv(dev);
 
-	/* If vlan filtering is enabled and VLAN is not specified
-	 * delete mdb entry on all vlans configured on the port.
-	 */
-	pdev = __dev_get_by_index(net, entry->ifindex);
-	if (!pdev)
-		return -ENODEV;
-
-	p = br_port_get_rtnl(pdev);
-	if (!p || p->br != br || p->state == BR_STATE_DISABLED)
-		return -EINVAL;
-
-	vg = nbp_vlan_group(p);
-	if (br_vlan_enabled(br) && vg && entry->vid == 0) {
-		list_for_each_entry(v, &vg->vlan_list, vlist) {
-			entry->vid = v->vid;
-			err = __br_mdb_del(br, entry);
-			if (!err)
-				__br_mdb_notify(dev, entry, RTM_DELMDB);
-		}
-	} else {
-		err = __br_mdb_del(br, entry);
-		if (!err)
-			__br_mdb_notify(dev, entry, RTM_DELMDB);
-	}
-
+	err = __br_mdb_del(net, br, entry);
+	if (!err)
+		__br_mdb_notify(dev, entry, RTM_DELMDB);
 	return err;
 }
 
 void br_mdb_init(void)
 {
+#if 0
+	/* AVM rtnl_calcit_func parameter not present in2 2.6.32, not used anyway
+	 *
+	 * Introduced by c7ac8679bec9397afe8918f788cbcef88c38da54, around v3.0
+	 */
 	rtnl_register(PF_BRIDGE, RTM_GETMDB, NULL, br_mdb_dump, NULL);
 	rtnl_register(PF_BRIDGE, RTM_NEWMDB, br_mdb_add, NULL, NULL);
 	rtnl_register(PF_BRIDGE, RTM_DELMDB, br_mdb_del, NULL, NULL);
+#else
+	rtnl_register(PF_BRIDGE, RTM_GETMDB, NULL, br_mdb_dump);
+	rtnl_register(PF_BRIDGE, RTM_NEWMDB, br_mdb_add, NULL);
+	rtnl_register(PF_BRIDGE, RTM_DELMDB, br_mdb_del, NULL);
+#endif
 }
 
 void br_mdb_uninit(void)
@@ -619,3 +539,4 @@ void br_mdb_uninit(void)
 	rtnl_unregister(PF_BRIDGE, RTM_NEWMDB);
 	rtnl_unregister(PF_BRIDGE, RTM_DELMDB);
 }
+

@@ -12,12 +12,11 @@
 
 #include <linux/linkage.h>
 #include <asm/assembler.h>
-#include <asm/unwind.h>
 
 /*
  * Prototype:
  *
- *	size_t arm_copy_to_user(void *to, const void *from, size_t n)
+ *	size_t __copy_to_user(void *to, const void *from, size_t n)
  *
  * Purpose:
  *
@@ -81,10 +80,6 @@
 	stmdb	sp!, {r0, r2, r3, \reg1, \reg2}
 	.endm
 
-	.macro usave reg1 reg2
-	UNWIND(	.save {r0, r2, r3, \reg1, \reg2}	)
-	.endm
-
 	.macro exit reg1 reg2
 	add	sp, sp, #8
 	ldmfd	sp!, {r0, \reg1, \reg2}
@@ -93,19 +88,18 @@
 	.text
 
 ENTRY(__copy_to_user_std)
-WEAK(arm_copy_to_user)
+WEAK(__copy_to_user)
 
 #include "copy_template.S"
 
-ENDPROC(arm_copy_to_user)
-ENDPROC(__copy_to_user_std)
+ENDPROC(__copy_to_user)
 
-	.pushsection .text.fixup,"ax"
+	.section .fixup,"ax"
 	.align 0
 	copy_abort_preamble
 	ldmfd	sp!, {r1, r2, r3}
 	sub	r0, r0, r1
 	rsb	r0, r0, r2
 	copy_abort_end
-	.popsection
+	.previous
 

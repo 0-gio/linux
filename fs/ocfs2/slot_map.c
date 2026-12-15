@@ -27,6 +27,7 @@
 #include <linux/slab.h>
 #include <linux/highmem.h>
 
+#define MLOG_MASK_PREFIX ML_SUPER
 #include <cluster/masklog.h>
 
 #include "ocfs2.h"
@@ -38,7 +39,6 @@
 #include "slot_map.h"
 #include "super.h"
 #include "sysfile.h"
-#include "ocfs2_trace.h"
 
 #include "buffer_head_io.h"
 
@@ -142,7 +142,8 @@ int ocfs2_refresh_slot_info(struct ocfs2_super *osb)
 	BUG_ON(si->si_blocks == 0);
 	BUG_ON(si->si_bh == NULL);
 
-	trace_ocfs2_refresh_slot_info(si->si_blocks);
+	mlog(0, "Refreshing slot map, reading %u block(s)\n",
+	     si->si_blocks);
 
 	/*
 	 * We pass -1 as blocknr because we expect all of si->si_bh to
@@ -306,7 +307,7 @@ int ocfs2_slot_to_node_num_locked(struct ocfs2_super *osb, int slot_num,
 	assert_spin_locked(&osb->osb_lock);
 
 	BUG_ON(slot_num < 0);
-	BUG_ON(slot_num >= osb->max_slots);
+	BUG_ON(slot_num > osb->max_slots);
 
 	if (!si->si_slots[slot_num].sl_valid)
 		return -ENOENT;
@@ -356,7 +357,7 @@ static int ocfs2_map_slot_buffers(struct ocfs2_super *osb,
 {
 	int status = 0;
 	u64 blkno;
-	unsigned long long blocks, bytes = 0;
+	unsigned long long blocks, bytes;
 	unsigned int i;
 	struct buffer_head *bh;
 
@@ -380,9 +381,10 @@ static int ocfs2_map_slot_buffers(struct ocfs2_super *osb,
 	/* The size checks above should ensure this */
 	BUG_ON((osb->max_slots / si->si_slots_per_block) > blocks);
 
-	trace_ocfs2_map_slot_buffers(bytes, si->si_blocks);
+	mlog(0, "Slot map needs %u buffers for %llu bytes\n",
+	     si->si_blocks, bytes);
 
-	si->si_bh = kcalloc(si->si_blocks, sizeof(struct buffer_head *),
+	si->si_bh = kzalloc(sizeof(struct buffer_head *) * si->si_blocks,
 			    GFP_KERNEL);
 	if (!si->si_bh) {
 		status = -ENOMEM;
@@ -398,7 +400,8 @@ static int ocfs2_map_slot_buffers(struct ocfs2_super *osb,
 			goto bail;
 		}
 
-		trace_ocfs2_map_slot_buffers_block((unsigned long long)blkno, i);
+		mlog(0, "Reading slot map block %u at %llu\n", i,
+		     (unsigned long long)blkno);
 
 		bh = NULL;  /* Acquire a fresh bh */
 		status = ocfs2_read_blocks(INODE_CACHE(si->si_inode), blkno,
@@ -427,7 +430,7 @@ int ocfs2_init_slot_info(struct ocfs2_super *osb)
 	if (!si) {
 		status = -ENOMEM;
 		mlog_errno(status);
-		return status;
+		goto bail;
 	}
 
 	si->si_extended = ocfs2_uses_extended_slot_map(osb);
@@ -452,7 +455,7 @@ int ocfs2_init_slot_info(struct ocfs2_super *osb)
 
 	osb->slot_info = (struct ocfs2_slot_info *)si;
 bail:
-	if (status < 0)
+	if (status < 0 && si)
 		__ocfs2_free_slot_info(si);
 
 	return status;
@@ -471,6 +474,8 @@ int ocfs2_find_slot(struct ocfs2_super *osb)
 	int status;
 	int slot;
 	struct ocfs2_slot_info *si;
+
+	mlog_entry_void();
 
 	si = osb->slot_info;
 
@@ -493,20 +498,21 @@ int ocfs2_find_slot(struct ocfs2_super *osb)
 			goto bail;
 		}
 	} else
-		printk(KERN_INFO "ocfs2: Slot %d on device (%s) was already "
-		       "allocated to this node!\n", slot, osb->dev_str);
+		mlog(ML_NOTICE, "slot %d is already allocated to this node!\n",
+		     slot);
 
 	ocfs2_set_slot(si, slot, osb->node_num);
 	osb->slot_num = slot;
 	spin_unlock(&osb->osb_lock);
 
-	trace_ocfs2_find_slot(osb->slot_num);
+	mlog(0, "taking node slot %d\n", osb->slot_num);
 
 	status = ocfs2_update_disk_slot(osb, si, osb->slot_num);
 	if (status < 0)
 		mlog_errno(status);
 
 bail:
+	mlog_exit(status);
 	return status;
 }
 

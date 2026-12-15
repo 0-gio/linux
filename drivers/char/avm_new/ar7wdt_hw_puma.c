@@ -28,14 +28,8 @@
 #include <asm/uaccess.h>
 #include <linux/timer.h>
 #include <linux/ar7wdt.h>
-
-
-#if defined(CONFIG_MACH_PUMA7) //PUMA7_ARM
-#include <asm-arm/arch-avalanche/generic/pal.h>
-#else
 #include <mach/hw_timer.h>
 #include <arch-avalanche/generic/pal.h>
-#endif
 #include "avm_sammel.h"
 
 /*-----------------------------------------------------------------------------------------------*\
@@ -47,7 +41,6 @@
 #define DBG(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 
@@ -55,18 +48,15 @@
 \*-----------------------------------------------------------------------------------------------*/
 int ar7wdt_hw_is_wdt_running(void)
 {
-    volatile PAL_SYS_WDTIMER_STRUCT_T *p_wdtimer = (volatile PAL_SYS_WDTIMER_STRUCT_T *)AVALANCHE_WATCHDOG_TIMER_BASE;
+    volatile PAL_SYS_WDTIMER_STRUCT_T *p_wdtimer = AVALANCHE_WATCHDOG_TIMER_BASE;
 
     return p_wdtimer->disable != 0;
 }
-/**--------------------------------------------------------------------------------**\
- * dummy
-\**--------------------------------------------------------------------------------**/
-void ar7wdt_hw_secure_wdt_disable(void) {
-}
+
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void ar7wdt_hw_init(void) {
+void ar7wdt_hw_init(void)
+{
     int result;
 
     // get the watchdog module out of reset and initialize watchdog timer
@@ -124,7 +114,6 @@ void ar7wdt_hw_reboot(void)
 {
     DBG("ar7wdt_hw_reboot!!\n");
     panic("ar7wdt_hw_reboot: watchdog expired\n");
-	
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -132,9 +121,7 @@ void ar7wdt_hw_reboot(void)
 void ar7wdt_hw_trigger(void)
 {
     int result;
-    if(!ar7wdt_hw_is_wdt_running()) {
-        return;
-    }
+
     DBG("ar7wdt_hw_trigger !!\n");
 
     result = PAL_sysWdtimerKick();
@@ -142,5 +129,4 @@ void ar7wdt_hw_trigger(void)
         printk(KERN_ERR "[%s] Kicking the watchdog failed!\n", __func__);
     }
 }
-EXPORT_SYMBOL(ar7wdt_hw_trigger);
 

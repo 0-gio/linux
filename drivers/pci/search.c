@@ -1,5 +1,5 @@
 /*
- *	PCI searching functions.
+ * 	PCI searching functions.
  *
  *	Copyright (C) 1993 -- 1997 Drew Eckhardt, Frederic Potter,
  *					David Mosberger-Tang
@@ -7,113 +7,84 @@
  *	Copyright (C) 2003 -- 2004 Greg Kroah-Hartman <greg@kroah.com>
  */
 
+#include <linux/init.h>
 #include <linux/pci.h>
-#include <linux/slab.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
 #include "pci.h"
 
 DECLARE_RWSEM(pci_bus_sem);
-EXPORT_SYMBOL_GPL(pci_bus_sem);
 
-/*
- * pci_for_each_dma_alias - Iterate over DMA aliases for a device
- * @pdev: starting downstream device
- * @fn: function to call for each alias
- * @data: opaque data to pass to @fn
- *
- * Starting @pdev, walk up the bus calling @fn for each possible alias
- * of @pdev at the root bus.
- */
-int pci_for_each_dma_alias(struct pci_dev *pdev,
-			   int (*fn)(struct pci_dev *pdev,
-				     u16 alias, void *data), void *data)
+#if defined(CONFIG_IFX_PCIE) && defined (CONFIG_PCIEAER)
+static DEFINE_SPINLOCK(pci_bus_spinlock);
+static unsigned long pci_bus_lock_flags;
+#endif /* CONFIG_IFX_PCIE */
+
+static void pci_bus_lock(void)
 {
-	struct pci_bus *bus;
-	int ret;
+#if defined(CONFIG_IFX_PCIE) && defined (CONFIG_PCIEAER)
+	spin_lock_irqsave(&pci_bus_spinlock, pci_bus_lock_flags);
+#else
+	WARN_ON(in_interrupt());
+	down_read(&pci_bus_sem);
+#endif
+}
 
-	ret = fn(pdev, PCI_DEVID(pdev->bus->number, pdev->devfn), data);
-	if (ret)
-		return ret;
+static void pci_bus_unlock(void)
+{
+#if defined(CONFIG_IFX_PCIE) && defined (CONFIG_PCIEAER)
+	spin_unlock_irqrestore(&pci_bus_spinlock, pci_bus_lock_flags);
+#else
+	WARN_ON(in_interrupt());
+	up_read(&pci_bus_sem);
+#endif
+}
+/*
+ * find the upstream PCIE-to-PCI bridge of a PCI device
+ * if the device is PCIE, return NULL
+ * if the device isn't connected to a PCIE bridge (that is its parent is a
+ * legacy PCI bridge and the bridge is directly connected to bus 0), return its
+ * parent
+ */
+struct pci_dev *
+pci_find_upstream_pcie_bridge(struct pci_dev *pdev)
+{
+	struct pci_dev *tmp = NULL;
 
-	/*
-	 * If the device is broken and uses an alias requester ID for
-	 * DMA, iterate over that too.
-	 */
-	if (unlikely(pdev->dev_flags & PCI_DEV_FLAGS_DMA_ALIAS_DEVFN)) {
-		ret = fn(pdev, PCI_DEVID(pdev->bus->number,
-					 pdev->dma_alias_devfn), data);
-		if (ret)
-			return ret;
-	}
-
-	for (bus = pdev->bus; !pci_is_root_bus(bus); bus = bus->parent) {
-		struct pci_dev *tmp;
-
-		/* Skip virtual buses */
-		if (!bus->self)
+	if (pdev->is_pcie)
+		return NULL;
+	while (1) {
+		if (pci_is_root_bus(pdev->bus))
+			break;
+		pdev = pdev->bus->self;
+		/* a p2p bridge */
+		if (!pdev->is_pcie) {
+			tmp = pdev;
 			continue;
-
-		tmp = bus->self;
-
-		/*
-		 * PCIe-to-PCI/X bridges alias transactions from downstream
-		 * devices using the subordinate bus number (PCI Express to
-		 * PCI/PCI-X Bridge Spec, rev 1.0, sec 2.3).  For all cases
-		 * where the upstream bus is PCI/X we alias to the bridge
-		 * (there are various conditions in the previous reference
-		 * where the bridge may take ownership of transactions, even
-		 * when the secondary interface is PCI-X).
-		 */
-		if (pci_is_pcie(tmp)) {
-			switch (pci_pcie_type(tmp)) {
-			case PCI_EXP_TYPE_ROOT_PORT:
-			case PCI_EXP_TYPE_UPSTREAM:
-			case PCI_EXP_TYPE_DOWNSTREAM:
-				continue;
-			case PCI_EXP_TYPE_PCI_BRIDGE:
-				ret = fn(tmp,
-					 PCI_DEVID(tmp->subordinate->number,
-						   PCI_DEVFN(0, 0)), data);
-				if (ret)
-					return ret;
-				continue;
-			case PCI_EXP_TYPE_PCIE_BRIDGE:
-				ret = fn(tmp,
-					 PCI_DEVID(tmp->bus->number,
-						   tmp->devfn), data);
-				if (ret)
-					return ret;
-				continue;
-			}
-		} else {
-			if (tmp->dev_flags & PCI_DEV_FLAG_PCIE_BRIDGE_ALIAS)
-				ret = fn(tmp,
-					 PCI_DEVID(tmp->subordinate->number,
-						   PCI_DEVFN(0, 0)), data);
-			else
-				ret = fn(tmp,
-					 PCI_DEVID(tmp->bus->number,
-						   tmp->devfn), data);
-			if (ret)
-				return ret;
 		}
+		/* PCI device should connect to a PCIE bridge */
+		if (pdev->pcie_type != PCI_EXP_TYPE_PCI_BRIDGE) {
+			/* Busted hardware? */
+			WARN_ON_ONCE(1);
+			return NULL;
+		}
+		return pdev;
 	}
 
-	return ret;
+	return tmp;
 }
 
 static struct pci_bus *pci_do_find_bus(struct pci_bus *bus, unsigned char busnr)
 {
-	struct pci_bus *child;
-	struct pci_bus *tmp;
+	struct pci_bus* child;
+	struct list_head *tmp;
 
-	if (bus->number == busnr)
+	if(bus->number == busnr)
 		return bus;
 
-	list_for_each_entry(tmp, &bus->children, node) {
-		child = pci_do_find_bus(tmp, busnr);
-		if (child)
+	list_for_each(tmp, &bus->children) {
+		child = pci_do_find_bus(pci_bus_b(tmp), busnr);
+		if(child)
 			return child;
 	}
 	return NULL;
@@ -128,7 +99,7 @@ static struct pci_bus *pci_do_find_bus(struct pci_bus *bus, unsigned char busnr)
  * in the global list of PCI buses.  If the bus is found, a pointer to its
  * data structure is returned.  If no bus is found, %NULL is returned.
  */
-struct pci_bus *pci_find_bus(int domain, int busnr)
+struct pci_bus * pci_find_bus(int domain, int busnr)
 {
 	struct pci_bus *bus = NULL;
 	struct pci_bus *tmp_bus;
@@ -142,18 +113,18 @@ struct pci_bus *pci_find_bus(int domain, int busnr)
 	}
 	return NULL;
 }
-EXPORT_SYMBOL(pci_find_bus);
 
 /**
  * pci_find_next_bus - begin or continue searching for a PCI bus
  * @from: Previous PCI bus found, or %NULL for new search.
  *
- * Iterates through the list of known PCI buses.  A new search is
+ * Iterates through the list of known PCI busses.  A new search is
  * initiated by passing %NULL as the @from argument.  Otherwise if
  * @from is not %NULL, searches continue from next device on the
  * global list.
  */
-struct pci_bus *pci_find_next_bus(const struct pci_bus *from)
+struct pci_bus * 
+pci_find_next_bus(const struct pci_bus *from)
 {
 	struct list_head *n;
 	struct pci_bus *b = NULL;
@@ -162,34 +133,58 @@ struct pci_bus *pci_find_next_bus(const struct pci_bus *from)
 	down_read(&pci_bus_sem);
 	n = from ? from->node.next : pci_root_buses.next;
 	if (n != &pci_root_buses)
-		b = list_entry(n, struct pci_bus, node);
+		b = pci_bus_b(n);
 	up_read(&pci_bus_sem);
 	return b;
 }
-EXPORT_SYMBOL(pci_find_next_bus);
+
+/**
+ * pci_find_preexist_bus_nr - find the maximum bus number before the current bus
+ * @from: the current bus number.
+ *
+ * Iterates through the list of known PCI busses and return the maximum bus number
+ * in front of the current bus.
+ */
+int 
+pci_find_preexist_bus_nr(const struct pci_bus *from)
+{
+	struct pci_bus *bus = NULL;
+	int max = 0; /* If only one host controller existed */
+
+	pci_bus_lock();
+	list_for_each_entry(bus, &pci_root_buses, node) {
+		if (bus->sysdata == from->sysdata) { /* Hit the same host controller,skip */
+        	break;
+		}
+		max = pci_bus_max_busnr(bus) + 1;
+	}
+	pci_bus_unlock();
+	return max;
+}
+EXPORT_SYMBOL(pci_find_preexist_bus_nr);
 
 /**
  * pci_get_slot - locate PCI device for a given PCI slot
  * @bus: PCI bus on which desired PCI device resides
- * @devfn: encodes number of PCI slot in which the desired PCI
- * device resides and the logical device number within that slot
+ * @devfn: encodes number of PCI slot in which the desired PCI 
+ * device resides and the logical device number within that slot 
  * in case of multi-function devices.
  *
- * Given a PCI bus and slot/function number, the desired PCI device
+ * Given a PCI bus and slot/function number, the desired PCI device 
  * is located in the list of PCI devices.
  * If the device is found, its reference count is increased and this
  * function returns a pointer to its data structure.  The caller must
  * decrement the reference count by calling pci_dev_put().
  * If no device is found, %NULL is returned.
  */
-struct pci_dev *pci_get_slot(struct pci_bus *bus, unsigned int devfn)
+struct pci_dev * pci_get_slot(struct pci_bus *bus, unsigned int devfn)
 {
+	struct list_head *tmp;
 	struct pci_dev *dev;
 
-	WARN_ON(in_interrupt());
-	down_read(&pci_bus_sem);
-
-	list_for_each_entry(dev, &bus->devices, bus_list) {
+	pci_bus_lock();
+	list_for_each(tmp, &bus->devices) {
+		dev = pci_dev_b(tmp);
 		if (dev->devfn == devfn)
 			goto out;
 	}
@@ -197,39 +192,37 @@ struct pci_dev *pci_get_slot(struct pci_bus *bus, unsigned int devfn)
 	dev = NULL;
  out:
 	pci_dev_get(dev);
-	up_read(&pci_bus_sem);
+	pci_bus_unlock();
 	return dev;
 }
-EXPORT_SYMBOL(pci_get_slot);
 
 /**
- * pci_get_domain_bus_and_slot - locate PCI device for a given PCI domain (segment), bus, and slot
- * @domain: PCI domain/segment on which the PCI device resides.
- * @bus: PCI bus on which desired PCI device resides
- * @devfn: encodes number of PCI slot in which the desired PCI device
- * resides and the logical device number within that slot in case of
- * multi-function devices.
+ * pci_get_bus_and_slot - locate PCI device from a given PCI bus & slot
+ * @bus: number of PCI bus on which desired PCI device resides
+ * @devfn: encodes number of PCI slot in which the desired PCI
+ * device resides and the logical device number within that slot
+ * in case of multi-function devices.
  *
- * Given a PCI domain, bus, and slot/function number, the desired PCI
- * device is located in the list of PCI devices. If the device is
- * found, its reference count is increased and this function returns a
- * pointer to its data structure.  The caller must decrement the
- * reference count by calling pci_dev_put().  If no device is found,
- * %NULL is returned.
+ * Note: the bus/slot search is limited to PCI domain (segment) 0.
+ *
+ * Given a PCI bus and slot/function number, the desired PCI device
+ * is located in system global list of PCI devices.  If the device
+ * is found, a pointer to its data structure is returned.  If no
+ * device is found, %NULL is returned. The returned device has its
+ * reference count bumped by one.
  */
-struct pci_dev *pci_get_domain_bus_and_slot(int domain, unsigned int bus,
-					    unsigned int devfn)
+
+struct pci_dev * pci_get_bus_and_slot(unsigned int bus, unsigned int devfn)
 {
 	struct pci_dev *dev = NULL;
 
-	for_each_pci_dev(dev) {
-		if (pci_domain_nr(dev->bus) == domain &&
-		    (dev->bus->number == bus && dev->devfn == devfn))
+	while ((dev = pci_get_device(PCI_ANY_ID, PCI_ANY_ID, dev)) != NULL) {
+		if (pci_domain_nr(dev->bus) == 0 &&
+		   (dev->bus->number == bus && dev->devfn == devfn))
 			return dev;
 	}
 	return NULL;
 }
-EXPORT_SYMBOL(pci_get_domain_bus_and_slot);
 
 static int match_pci_dev_by_id(struct device *dev, void *data)
 {
@@ -271,7 +264,8 @@ static struct pci_dev *pci_get_dev_by_id(const struct pci_device_id *id,
 			      match_pci_dev_by_id);
 	if (dev)
 		pdev = to_pci_dev(dev);
-	pci_dev_put(from);
+	if (from)
+		pci_dev_put(from);
 	return pdev;
 }
 
@@ -295,16 +289,31 @@ struct pci_dev *pci_get_subsys(unsigned int vendor, unsigned int device,
 			       unsigned int ss_vendor, unsigned int ss_device,
 			       struct pci_dev *from)
 {
-	struct pci_device_id id = {
-		.vendor = vendor,
-		.device = device,
-		.subvendor = ss_vendor,
-		.subdevice = ss_device,
-	};
+	struct pci_dev *pdev;
+	struct pci_device_id *id;
 
-	return pci_get_dev_by_id(&id, from);
+	/*
+	 * pci_find_subsys() can be called on the ide_setup() path,
+	 * super-early in boot.  But the down_read() will enable local
+	 * interrupts, which can cause some machines to crash.  So here we
+	 * detect and flag that situation and bail out early.
+	 */
+	if (unlikely(no_pci_devices()))
+		return NULL;
+
+	id = kzalloc(sizeof(*id), GFP_KERNEL);
+	if (!id)
+		return NULL;
+	id->vendor = vendor;
+	id->device = device;
+	id->subvendor = ss_vendor;
+	id->subdevice = ss_device;
+
+	pdev = pci_get_dev_by_id(id, from);
+	kfree(id);
+
+	return pdev;
 }
-EXPORT_SYMBOL(pci_get_subsys);
 
 /**
  * pci_get_device - begin or continue searching for a PCI device by vendor/device id
@@ -320,12 +329,11 @@ EXPORT_SYMBOL(pci_get_subsys);
  * from next device on the global list.  The reference count for @from is
  * always decremented if it is not %NULL.
  */
-struct pci_dev *pci_get_device(unsigned int vendor, unsigned int device,
-			       struct pci_dev *from)
+struct pci_dev *
+pci_get_device(unsigned int vendor, unsigned int device, struct pci_dev *from)
 {
 	return pci_get_subsys(vendor, device, PCI_ANY_ID, PCI_ANY_ID, from);
 }
-EXPORT_SYMBOL(pci_get_device);
 
 /**
  * pci_get_class - begin or continue searching for a PCI device by class
@@ -343,18 +351,20 @@ EXPORT_SYMBOL(pci_get_device);
  */
 struct pci_dev *pci_get_class(unsigned int class, struct pci_dev *from)
 {
-	struct pci_device_id id = {
-		.vendor = PCI_ANY_ID,
-		.device = PCI_ANY_ID,
-		.subvendor = PCI_ANY_ID,
-		.subdevice = PCI_ANY_ID,
-		.class_mask = PCI_ANY_ID,
-		.class = class,
-	};
+	struct pci_dev *dev;
+	struct pci_device_id *id;
 
-	return pci_get_dev_by_id(&id, from);
+	id = kzalloc(sizeof(*id), GFP_KERNEL);
+	if (!id)
+		return NULL;
+	id->vendor = id->device = id->subvendor = id->subdevice = PCI_ANY_ID;
+	id->class_mask = PCI_ANY_ID;
+	id->class = class;
+
+	dev = pci_get_dev_by_id(id, from);
+	kfree(id);
+	return dev;
 }
-EXPORT_SYMBOL(pci_get_class);
 
 /**
  * pci_dev_present - Returns 1 if device matching the device list is present, 0 if not.
@@ -374,13 +384,23 @@ int pci_dev_present(const struct pci_device_id *ids)
 	WARN_ON(in_interrupt());
 	while (ids->vendor || ids->subvendor || ids->class_mask) {
 		found = pci_get_dev_by_id(ids, NULL);
-		if (found) {
-			pci_dev_put(found);
-			return 1;
-		}
+		if (found)
+			goto exit;
 		ids++;
 	}
-
+exit:
+	if (found)
+		return 1;
 	return 0;
 }
 EXPORT_SYMBOL(pci_dev_present);
+
+/* For boot time work */
+EXPORT_SYMBOL(pci_find_bus);
+EXPORT_SYMBOL(pci_find_next_bus);
+/* For everyone */
+EXPORT_SYMBOL(pci_get_device);
+EXPORT_SYMBOL(pci_get_subsys);
+EXPORT_SYMBOL(pci_get_slot);
+EXPORT_SYMBOL(pci_get_bus_and_slot);
+EXPORT_SYMBOL(pci_get_class);

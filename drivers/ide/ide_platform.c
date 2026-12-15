@@ -19,12 +19,13 @@
 #include <linux/module.h>
 #include <linux/ata_platform.h>
 #include <linux/platform_device.h>
-#include <linux/interrupt.h>
 #include <linux/io.h>
 
-static void plat_ide_setup_ports(struct ide_hw *hw, void __iomem *base,
-				 void __iomem *ctrl,
-				 struct pata_platform_info *pdata, int irq)
+static void __devinit plat_ide_setup_ports(struct ide_hw *hw,
+					   void __iomem *base,
+					   void __iomem *ctrl,
+					   struct pata_platform_info *pdata,
+					   int irq)
 {
 	unsigned long port = (unsigned long)base;
 	int i;
@@ -46,7 +47,7 @@ static const struct ide_port_info platform_ide_port_info = {
 	.chipset		= ide_generic,
 };
 
-static int plat_ide_probe(struct platform_device *pdev)
+static int __devinit plat_ide_probe(struct platform_device *pdev)
 {
 	struct resource *res_base, *res_alt, *res_irq;
 	void __iomem *base, *alt_base;
@@ -56,7 +57,7 @@ static int plat_ide_probe(struct platform_device *pdev)
 	struct ide_hw hw, *hws[] = { &hw };
 	struct ide_port_info d = platform_ide_port_info;
 
-	pdata = dev_get_platdata(&pdev->dev);
+	pdata = pdev->dev.platform_data;
 
 	/* get a pointer to the register memory */
 	res_base = platform_get_resource(pdev, IORESOURCE_IO, 0);
@@ -80,23 +81,19 @@ static int plat_ide_probe(struct platform_device *pdev)
 
 	if (mmio) {
 		base = devm_ioremap(&pdev->dev,
-			res_base->start, resource_size(res_base));
+			res_base->start, res_base->end - res_base->start + 1);
 		alt_base = devm_ioremap(&pdev->dev,
-			res_alt->start, resource_size(res_alt));
+			res_alt->start, res_alt->end - res_alt->start + 1);
 	} else {
 		base = devm_ioport_map(&pdev->dev,
-			res_base->start, resource_size(res_base));
+			res_base->start, res_base->end - res_base->start + 1);
 		alt_base = devm_ioport_map(&pdev->dev,
-			res_alt->start, resource_size(res_alt));
+			res_alt->start, res_alt->end - res_alt->start + 1);
 	}
 
 	memset(&hw, 0, sizeof(hw));
 	plat_ide_setup_ports(&hw, base, alt_base, pdata, res_irq->start);
 	hw.dev = &pdev->dev;
-
-	d.irq_flags = res_irq->flags & IRQF_TRIGGER_MASK;
-	if (res_irq->flags & IORESOURCE_IRQ_SHAREABLE)
-		d.irq_flags |= IRQF_SHARED;
 
 	if (mmio)
 		d.host_flags |= IDE_HFLAG_MMIO;
@@ -113,7 +110,7 @@ out:
 	return ret;
 }
 
-static int plat_ide_remove(struct platform_device *pdev)
+static int __devexit plat_ide_remove(struct platform_device *pdev)
 {
 	struct ide_host *host = dev_get_drvdata(&pdev->dev);
 
@@ -125,13 +122,25 @@ static int plat_ide_remove(struct platform_device *pdev)
 static struct platform_driver platform_ide_driver = {
 	.driver = {
 		.name = "pata_platform",
+		.owner = THIS_MODULE,
 	},
 	.probe = plat_ide_probe,
-	.remove = plat_ide_remove,
+	.remove = __devexit_p(plat_ide_remove),
 };
 
-module_platform_driver(platform_ide_driver);
+static int __init platform_ide_init(void)
+{
+	return platform_driver_register(&platform_ide_driver);
+}
+
+static void __exit platform_ide_exit(void)
+{
+	platform_driver_unregister(&platform_ide_driver);
+}
 
 MODULE_DESCRIPTION("Platform IDE driver");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:pata_platform");
+
+module_init(platform_ide_init);
+module_exit(platform_ide_exit);

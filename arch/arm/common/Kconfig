@@ -1,4 +1,21 @@
-config ICST
+config ARM_GIC
+	bool
+
+config ARM_VIC
+	bool
+
+config ARM_VIC_NR
+	int
+	default 2
+	depends on ARM_VIC
+	help
+	  The maximum number of VICs available in the system, for
+	  power management.
+
+config ICST525
+	bool
+
+config ICST307
 	bool
 
 config SA1111
@@ -9,7 +26,7 @@ config DMABOUNCE
 	bool
 	select ZONE_DMA
 
-config KRAIT_L2_ACCESSORS
+config TIMER_ACORN
 	bool
 
 config SHARP_LOCOMO
@@ -19,4 +36,7 @@ config SHARP_PARAM
 	bool
 
 config SHARP_SCOOP
+	bool
+
+config COMMON_CLKDEV
 	bool

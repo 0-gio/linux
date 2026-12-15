@@ -44,41 +44,65 @@
 /*
  * Valid machtype for group PMC-MSP
  */
-#define MACH_MSP4200_EVAL	0	/* PMC-Sierra MSP4200 Evaluation */
-#define MACH_MSP4200_GW		1	/* PMC-Sierra MSP4200 Gateway demo */
-#define MACH_MSP4200_FPGA	2	/* PMC-Sierra MSP4200 Emulation */
-#define MACH_MSP7120_EVAL	3	/* PMC-Sierra MSP7120 Evaluation */
-#define MACH_MSP7120_GW		4	/* PMC-Sierra MSP7120 Residential GW */
-#define MACH_MSP7120_FPGA	5	/* PMC-Sierra MSP7120 Emulation */
-#define MACH_MSP_OTHER	      255	/* PMC-Sierra unknown board type */
+#define MACH_MSP4200_EVAL       0	/* PMC-Sierra MSP4200 Evaluation */
+#define MACH_MSP4200_GW         1	/* PMC-Sierra MSP4200 Gateway demo */
+#define MACH_MSP4200_FPGA       2	/* PMC-Sierra MSP4200 Emulation */
+#define MACH_MSP7120_EVAL       3	/* PMC-Sierra MSP7120 Evaluation */
+#define MACH_MSP7120_GW         4	/* PMC-Sierra MSP7120 Residential GW */
+#define MACH_MSP7120_FPGA       5	/* PMC-Sierra MSP7120 Emulation */
+#define MACH_MSP_OTHER        255	/* PMC-Sierra unknown board type */
 
 /*
  * Valid machtype for group Mikrotik
  */
-#define MACH_MIKROTIK_RB532	0	/* Mikrotik RouterBoard 532	*/
-#define MACH_MIKROTIK_RB532A	1	/* Mikrotik RouterBoard 532A	*/
+#define	MACH_MIKROTIK_RB532	0	/* Mikrotik RouterBoard 532 	*/
+#define MACH_MIKROTIK_RB532A	1	/* Mikrotik RouterBoard 532A 	*/
 
 /*
  * Valid machtype for Loongson family
  */
-enum loongson_machine_type {
-	MACH_LOONGSON_UNKNOWN,
-	MACH_LEMOTE_FL2E,
-	MACH_LEMOTE_FL2F,
-	MACH_LEMOTE_ML2F7,
-	MACH_LEMOTE_YL2F89,
-	MACH_DEXXON_GDIUM2F10,
-	MACH_LEMOTE_NAS,
-	MACH_LEMOTE_LL2F,
-	MACH_LOONGSON_GENERIC,
-	MACH_LOONGSON_END
-};
+#define MACH_LOONGSON_UNKNOWN  0
+#define MACH_LEMOTE_FL2E       1
+#define MACH_LEMOTE_FL2F       2
+#define MACH_LEMOTE_ML2F7      3
+#define MACH_LEMOTE_YL2F89     4
+#define MACH_DEXXON_GDIUM2F10  5
+#define MACH_LOONGSON_END      6
 
 /*
- * Valid machtype for group INGENIC
+ * Atheros ar7240
  */
-#define  MACH_INGENIC_JZ4730	0	/* JZ4730 SOC		*/
-#define  MACH_INGENIC_JZ4740	1	/* JZ4740 SOC		*/
+#define MACH_GROUP_AR7240       24
+#define MACH_ATHEROS_AR7240     1
+
+#define MACH_GROUP_ATHEROS	24
+#define MACH_ATHEROS_AR724x	1
+#define MACH_ATHEROS_AR933x	2
+#define MACH_ATHEROS_AR934x	3
+
+/*
+ * Atheros ar7100 ( hydra )
+ */
+#define MACH_GROUP_AR7100       23
+#define MACH_ATHEROS_AR7100     1
+
+/*
+ * Valid machtype for Lantiq chip family
+ */
+#define MACH_DANUBE		0
+#define MACH_AMAZON_SE	1
+#define MACH_AR9		2
+#define MACH_VR9		3
+#define MACH_AR10		4
+#define MACH_HN1		5
+
+#define MACH_GROUP_DANUBE      26      /* Infineon DANUBE */
+#define MACH_GROUP_AMAZON_SE   27      /* Infineon Amazon_SE  */
+#define MACH_GROUP_AMAZON_S    28      /* Infineon Amazon_S    */
+#define MACH_GROUP_AR9         29      /* Infineon AR9    */
+#define MACH_GROUP_VR9         30      /* Infineon VDSL CPE VR9 */
+
+#define CL_SIZE			COMMAND_LINE_SIZE
 
 extern char *system_type;
 const char *get_system_type(void);
@@ -89,8 +113,7 @@ extern unsigned long mips_machtype;
 #define BOOT_MEM_RAM		1
 #define BOOT_MEM_ROM_DATA	2
 #define BOOT_MEM_RESERVED	3
-#define BOOT_MEM_INIT_RAM	4
-#define BOOT_MEM_BOOTLOADER	5
+#define BOOT_MEM_BOOTLOADER	4
 
 /*
  * A memory map that's built upon what was determined
@@ -99,16 +122,15 @@ extern unsigned long mips_machtype;
 struct boot_mem_map {
 	int nr_map;
 	struct boot_mem_map_entry {
-		phys_addr_t addr;	/* start of memory segment */
-		phys_addr_t size;	/* size of memory segment */
+		phys_t addr;	/* start of memory segment */
+		phys_t size;	/* size of memory segment */
 		long type;		/* type of memory segment */
 	} map[BOOT_MEM_MAP_MAX];
 };
 
 extern struct boot_mem_map boot_mem_map;
 
-extern void add_memory_region(phys_addr_t start, phys_addr_t size, long type);
-extern void detect_memory_region(phys_addr_t start, phys_addr_t sz_min,  phys_addr_t sz_max);
+extern void add_memory_region(phys_t start, phys_t size, long type);
 
 extern void prom_init(void);
 extern void prom_free_prom_memory(void);
@@ -116,12 +138,10 @@ extern void prom_free_prom_memory(void);
 extern void free_init_pages(const char *what,
 			    unsigned long begin, unsigned long end);
 
-extern void (*free_init_pages_eva)(void *begin, void *end);
-
 /*
  * Initial kernel command line, usually setup by prom_init()
  */
-extern char arcs_cmdline[COMMAND_LINE_SIZE];
+extern char arcs_cmdline[CL_SIZE];
 
 /*
  * Registers a0, a1, a3 and a4 as passed to the kernel entry by firmware
@@ -132,17 +152,5 @@ extern unsigned long fw_arg0, fw_arg1, fw_arg2, fw_arg3;
  * Platform memory detection hook called by setup_arch
  */
 extern void plat_mem_setup(void);
-
-#ifdef CONFIG_SWIOTLB
-/*
- * Optional platform hook to call swiotlb_setup().
- */
-extern void plat_swiotlb_setup(void);
-
-#else
-
-static inline void plat_swiotlb_setup(void) {}
-
-#endif /* CONFIG_SWIOTLB */
 
 #endif /* _ASM_BOOTINFO_H */

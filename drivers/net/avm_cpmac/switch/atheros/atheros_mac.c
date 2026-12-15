@@ -44,11 +44,7 @@
 #include "avmnet_common.h"
 #include "../management/avmnet_links.h"
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 #include "ag934x.h"
 #include "atheros_mac.h"
 
@@ -168,7 +164,7 @@ void athrs_sgmii_res_cal(void) {
 }
 #endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) ---*/
 
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
 void athrs_sgmii_res_cal(void) {
 
 	unsigned int v;
@@ -294,8 +290,7 @@ int athmac_setup(avmnet_module_t *this) {
 
     /*--- reset Hardware ---*/
 #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || \
-    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || \
-    defined(CONFIG_SOC_QCN550X)
+    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
     ath_reg_rmw_set(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
 #else /*--- #if defined(CONFIG_MACH_QCA955x) ---*/
     ath_reg_rmw_set(ATH_RST_RESET, ATH_RESET_GE0_PHY | ATH_RESET_GE1_PHY);
@@ -316,8 +311,7 @@ int athmac_setup(avmnet_module_t *this) {
             ATH_RESET_GE1_MDIO);
 
 #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || \
-    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || \
-    defined(CONFIG_SOC_QCN550X)
+    defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
     ath_reg_wr ( ATH_PLL_ETH_SGMII_SERDES, 
             ATH_PLL_ETH_SGMII_SERDES_PLL_REFCLK_SEL_SET(1) | 
             ATH_PLL_ETH_SGMII_SERDES_EN_LOCK_DETECT_SET(1) );
@@ -341,7 +335,7 @@ int athmac_setup(avmnet_module_t *this) {
         ath_reg_wr (ATH_PLL_SWITCH_CLOCK_CONTROL, switch_source);
     }
     athrs_sgmii_res_cal();
-#endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_QCN550X) ---*/
+#endif /*--- #if defined(CONFIG_MACH_QCA955x) || defined(CONFIG_SOC_QCA955X) || defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA955X) ---*/
 
     for(i = 0; i < this->num_children; ++i){
         result = this->children[i]->setup(this->children[i]);
@@ -357,7 +351,7 @@ int athmac_setup(avmnet_module_t *this) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X) || defined(CONFIG_SOC_QCN550X)
+#if defined(CONFIG_MACH_QCA956x) || defined(CONFIG_SOC_QCA956X)
 int athmac_setup_hw219(avmnet_module_t *this) {
 
     int i, result;
@@ -378,13 +372,12 @@ int athmac_setup_hw219(avmnet_module_t *this) {
     {
         unsigned int v, usb_clock;
 
-        v = ath_reg_rd (ATH_PLL_SWITCH_CLOCK_CONTROL);
-
-        usb_clock =  v & ATH_PLL_SWITCH_CLOCK_CONTROL_USB_REFCLK_FREQ_SEL_MASK;
+        usb_clock = v = ath_reg_rd (ATH_PLL_SWITCH_CLOCK_CONTROL) & 
+                                    ATH_PLL_SWITCH_CLOCK_CONTROL_USB_REFCLK_FREQ_SEL_MASK;
 
         v |= ATH_PLL_SWITCH_CLOCK_CONTROL_OEN_CLK125M_SEL_SET (1) |
-            ATH_PLL_SWITCH_CLOCK_CONTROL_EN_PLL_TOP_SET       (1) |
-            ATH_PLL_SWITCH_CLOCK_CONTROL_MDIO_CLK_SEL1_1_SET  (1);
+             ATH_PLL_SWITCH_CLOCK_CONTROL_EN_PLL_TOP_SET      (1) |
+             ATH_PLL_SWITCH_CLOCK_CONTROL_MDIO_CLK_SEL1_1_SET (1);
 
         if (0x200 == usb_clock) {
             v |= ATH_PLL_SWITCH_CLOCK_CONTROL_SWITCHCLK_SEL_SET (1);
@@ -399,8 +392,8 @@ int athmac_setup_hw219(avmnet_module_t *this) {
                        ATH_RESET_GE0_MDIO | 
                        ATH_RESET_GE1_MAC  | 
                        ATH_RESET_GE0_MAC  | 
-                       ATH_RESET_GE0_PHY  |    
-                       ATH_RESET_GE1_PHY  |    
+                       ATH_RESET_GE0_PHY  |    /*--- SGMII-Reset ---*/ 
+                       ATH_RESET_GE1_PHY  |    /*--- SGMII-Analog-Reset ---*/
                        ATH_RESET_ETH_SWITCH_RESET );
     mdelay (10);
     ath_reg_rmw_clear( ATH_RST_RESET, ATH_RESET_ETH_SWITCH_ANALOG_RESET );

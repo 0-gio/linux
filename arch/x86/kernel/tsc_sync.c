@@ -16,6 +16,7 @@
  */
 #include <linux/spinlock.h>
 #include <linux/kernel.h>
+#include <linux/init.h>
 #include <linux/smp.h>
 #include <linux/nmi.h>
 #include <asm/tsc.h>
@@ -24,34 +25,35 @@
  * Entry/exit counters that make sure that both CPUs
  * run the measurement code at once:
  */
-static atomic_t start_count;
-static atomic_t stop_count;
+static __cpuinitdata atomic_t start_count;
+static __cpuinitdata atomic_t stop_count;
 
 /*
  * We use a raw spinlock in this exceptional case, because
  * we want to have the fastest, inlined, non-debug version
  * of a critical section, to be able to prove TSC time-warps:
  */
-static arch_spinlock_t sync_lock = __ARCH_SPIN_LOCK_UNLOCKED;
+static __cpuinitdata raw_spinlock_t sync_lock = __RAW_SPIN_LOCK_UNLOCKED;
 
-static cycles_t last_tsc;
-static cycles_t max_warp;
-static int nr_warps;
+static __cpuinitdata cycles_t last_tsc;
+static __cpuinitdata cycles_t max_warp;
+static __cpuinitdata int nr_warps;
 
 /*
- * TSC-warp measurement loop running on both CPUs.  This is not called
- * if there is no TSC.
+ * TSC-warp measurement loop running on both CPUs:
  */
-static void check_tsc_warp(unsigned int timeout)
+static __cpuinit void check_tsc_warp(void)
 {
 	cycles_t start, now, prev, end;
 	int i;
 
-	start = rdtsc_ordered();
+	rdtsc_barrier();
+	start = get_cycles();
+	rdtsc_barrier();
 	/*
-	 * The measurement runs for 'timeout' msecs:
+	 * The measurement runs for 20 msecs:
 	 */
-	end = start + (cycles_t) tsc_khz * timeout;
+	end = start + tsc_khz * 20ULL;
 	now = start;
 
 	for (i = 0; ; i++) {
@@ -60,11 +62,13 @@ static void check_tsc_warp(unsigned int timeout)
 		 * previous TSC that was measured (possibly on
 		 * another CPU) and update the previous TSC timestamp.
 		 */
-		arch_spin_lock(&sync_lock);
+		__raw_spin_lock(&sync_lock);
 		prev = last_tsc;
-		now = rdtsc_ordered();
+		rdtsc_barrier();
+		now = get_cycles();
+		rdtsc_barrier();
 		last_tsc = now;
-		arch_spin_unlock(&sync_lock);
+		__raw_spin_unlock(&sync_lock);
 
 		/*
 		 * Be nice every now and then (and also check whether
@@ -83,10 +87,10 @@ static void check_tsc_warp(unsigned int timeout)
 		 * we saw a time-warp of the TSC going backwards:
 		 */
 		if (unlikely(prev > now)) {
-			arch_spin_lock(&sync_lock);
+			__raw_spin_lock(&sync_lock);
 			max_warp = max(max_warp, prev - now);
 			nr_warps++;
-			arch_spin_unlock(&sync_lock);
+			__raw_spin_unlock(&sync_lock);
 		}
 	}
 	WARN(!(now-start),
@@ -95,45 +99,27 @@ static void check_tsc_warp(unsigned int timeout)
 }
 
 /*
- * If the target CPU coming online doesn't have any of its core-siblings
- * online, a timeout of 20msec will be used for the TSC-warp measurement
- * loop. Otherwise a smaller timeout of 2msec will be used, as we have some
- * information about this socket already (and this information grows as we
- * have more and more logical-siblings in that socket).
- *
- * Ideally we should be able to skip the TSC sync check on the other
- * core-siblings, if the first logical CPU in a socket passed the sync test.
- * But as the TSC is per-logical CPU and can potentially be modified wrongly
- * by the bios, TSC sync test for smaller duration should be able
- * to catch such errors. Also this will catch the condition where all the
- * cores in the socket doesn't get reset at the same time.
- */
-static inline unsigned int loop_timeout(int cpu)
-{
-	return (cpumask_weight(topology_core_cpumask(cpu)) > 1) ? 2 : 20;
-}
-
-/*
  * Source CPU calls into this - it waits for the freshly booted
  * target CPU to arrive and then starts the measurement:
  */
-void check_tsc_sync_source(int cpu)
+void __cpuinit check_tsc_sync_source(int cpu)
 {
 	int cpus = 2;
 
 	/*
 	 * No need to check if we already know that the TSC is not
-	 * synchronized or if we have no TSC.
+	 * synchronized:
 	 */
 	if (unsynchronized_tsc())
 		return;
 
-	if (tsc_clocksource_reliable) {
-		if (cpu == (nr_cpu_ids-1) || system_state != SYSTEM_BOOTING)
-			pr_info(
-			"Skipped synchronization checks as TSC is reliable.\n");
+	if (boot_cpu_has(X86_FEATURE_TSC_RELIABLE)) {
+		printk_once(KERN_INFO "Skipping synchronization checks as TSC is reliable.\n");
 		return;
 	}
+
+	pr_info("checking TSC synchronization [CPU#%d -> CPU#%d]:",
+		smp_processor_id(), cpu);
 
 	/*
 	 * Reset it - in case this is a second bootup:
@@ -150,20 +136,18 @@ void check_tsc_sync_source(int cpu)
 	 */
 	atomic_inc(&start_count);
 
-	check_tsc_warp(loop_timeout(cpu));
+	check_tsc_warp();
 
 	while (atomic_read(&stop_count) != cpus-1)
 		cpu_relax();
 
 	if (nr_warps) {
-		pr_warning("TSC synchronization [CPU#%d -> CPU#%d]:\n",
-			smp_processor_id(), cpu);
+		printk("\n");
 		pr_warning("Measured %Ld cycles TSC warp between CPUs, "
 			   "turning off TSC clock.\n", max_warp);
 		mark_tsc_unstable("check_tsc_sync_source failed");
 	} else {
-		pr_debug("TSC synchronization [CPU#%d -> CPU#%d]: passed\n",
-			smp_processor_id(), cpu);
+		printk(" passed.\n");
 	}
 
 	/*
@@ -183,12 +167,11 @@ void check_tsc_sync_source(int cpu)
 /*
  * Freshly booted CPUs call into this:
  */
-void check_tsc_sync_target(void)
+void __cpuinit check_tsc_sync_target(void)
 {
 	int cpus = 2;
 
-	/* Also aborts if there is no TSC. */
-	if (unsynchronized_tsc() || tsc_clocksource_reliable)
+	if (unsynchronized_tsc() || boot_cpu_has(X86_FEATURE_TSC_RELIABLE))
 		return;
 
 	/*
@@ -199,7 +182,7 @@ void check_tsc_sync_target(void)
 	while (atomic_read(&start_count) != cpus)
 		cpu_relax();
 
-	check_tsc_warp(loop_timeout(smp_processor_id()));
+	check_tsc_warp();
 
 	/*
 	 * Ok, we are done:

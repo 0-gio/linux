@@ -7,12 +7,7 @@
 #include "../phy/avmnet_ar803x.h"
 #include "../phy/avmnet_ar8326.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t hw205_gmac0, hw205_module_eth0;
 
@@ -34,11 +29,6 @@ avmnet_device_t avmnet_hw205_avm_device_0 ____cacheline_aligned =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_athr_rmon_cnt,
-                        },
 };
 
 avmnet_device_t *avmnet_hw205_avm_devices[] = {
@@ -114,7 +104,6 @@ avmnet_module_t hw205_module_eth0 ____cacheline_aligned =
     .type           = avmnet_modtype_phy,
     .priv           = NULL,
     .initdata.phy   = { .flags =   AVMNET_CONFIG_FLAG_RESET 
-                                 | AVMNET_CONFIG_FLAG_RST_ON_LINKFAIL
                                  | AVMNET_CONFIG_FLAG_PHY_GBIT
                                  | AVMNET_CONFIG_FLAG_IRQ
                                  | AVMNET_CONFIG_FLAG_MDIOADDR

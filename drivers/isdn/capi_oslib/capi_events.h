@@ -2,12 +2,12 @@
 #define _capi_events_h_
 
 struct capi_events {
-	char *Name;
-	unsigned int with_lock;
-	struct semaphore Lock;
-	unsigned int EventMask;
-	unsigned int AndMask;
-	unsigned int OrMask;
+    char *Name;
+    unsigned int with_lock;
+    struct semaphore Lock;
+    unsigned int EventMask;
+    unsigned int AndMask;
+    unsigned int OrMask;
 };
 
 #define CAPI_EVENT_OR       0

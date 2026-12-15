@@ -16,10 +16,10 @@
 #define _ASM_X86_VIRTEX_H
 
 #include <asm/processor.h>
+#include <asm/system.h>
 
 #include <asm/vmx.h>
 #include <asm/svm.h>
-#include <asm/tlbflush.h>
 
 /*
  * VMX functions:
@@ -41,12 +41,12 @@ static inline int cpu_has_vmx(void)
 static inline void cpu_vmxoff(void)
 {
 	asm volatile (ASM_VMX_VMXOFF : : : "cc");
-	cr4_clear_bits(X86_CR4_VMXE);
+	write_cr4(read_cr4() & ~X86_CR4_VMXE);
 }
 
 static inline int cpu_vmx_enabled(void)
 {
-	return __read_cr4() & X86_CR4_VMXE;
+	return read_cr4() & X86_CR4_VMXE;
 }
 
 /** Disable VMX if it is enabled on the current CPU

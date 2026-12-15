@@ -8,7 +8,6 @@
  * Licensed under the GNU/GPL. See COPYING for details.
  */
 
-#include <linux/module.h>
 #include <linux/mmc/gpiommc.h>
 #include <linux/platform_device.h>
 #include <linux/list.h>
@@ -362,7 +361,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 	mutex_lock(&dev->mutex);
 
 	if (attr == &gpiommc_attr_register) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -383,7 +382,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 	}
 
 	if (attr == &gpiommc_attr_DI) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -394,7 +393,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_DO) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -405,7 +404,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_CLK) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -416,7 +415,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_CS) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -427,7 +426,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_CS_activelow) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -438,7 +437,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_spimode) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -462,7 +461,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_spidelay) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;
@@ -473,7 +472,7 @@ static ssize_t gpiommc_config_attr_store(struct config_item *item,
 		goto out;
 	}
 	if (attr == &gpiommc_attr_max_bus_speed) {
-		err = kstrtoul(page, 10, &data);
+		err = strict_strtoul(page, 10, &data);
 		if (err)
 			goto out;
 		err = -EINVAL;

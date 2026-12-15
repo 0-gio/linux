@@ -1,11 +1,9 @@
-obj-$(CONFIG_IEEE802154) += ieee802154.o
-obj-$(CONFIG_IEEE802154_SOCKET) += ieee802154_socket.o
-obj-y += 6lowpan/
+obj-$(CONFIG_IEEE802154) +=	nl802154.o af_802154.o wpan-class.o
+nl802154-y		:= netlink.o nl_policy.o
+af_802154-y		:= af_ieee802154.o raw.o dgram.o
 
-ieee802154-y := netlink.o nl-mac.o nl-phy.o nl_policy.o core.o \
-                header_ops.o sysfs.o nl802154.o trace.o
-ieee802154_socket-y := socket.o
+ccflags-y += -Wall -DDEBUG
 
-CFLAGS_trace.o := -I$(src)
-
-ccflags-y += -D__CHECK_ENDIAN__
+ifeq ($(CONFIG_LANTIQ),y)
+-include $(srctree)/net/ieee802154/Makefile.ifx
+endif #ifeq ($(CONFIG_LANTIQ),y)

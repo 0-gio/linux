@@ -147,6 +147,19 @@ int __init avm_power_file_init(void) {
 }
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
+#ifdef CONFIG_AVM_POWER_MODULE
+void avm_power_file_exit(void) {
+    DEB_INFO("[%s]: unregister_chrdev(%u)\n", MODULE_NAME, MAJOR(avm_power.device));
+#if defined(AVM_POWER_UDEV)
+    device_destroy(avm_power.osclass, 1);
+    class_destroy(avm_power.osclass);
+#endif/*--- #if defined(AVM_POWER_UDEV) ---*/
+    cdev_del(avm_power.cdev); /* Delete char device */
+    unregister_chrdev_region(avm_power.device, 1);
+}
+#endif /*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
 static int avm_power_open(struct inode *inode __attribute__((unused)), struct file *filp) {
     struct _avm_power_open_data *open_data;
 
@@ -379,33 +392,34 @@ static ssize_t avm_power_write(struct file *filp, const char *write_buffer, size
     return write_length;
 }
 /*--------------------------------------------------------------------------------*\
- * aktuell max. 4 CPU's
 \*--------------------------------------------------------------------------------*/
-char *display_per_cpurate(char *txt, int txt_len, unsigned int cpuspowerrate) {
-    unsigned int cpu, len, run;
-    char idle_txt[64], *pidle_txt = idle_txt;
-    char run_txt[64], *prun_txt   = run_txt;
-    unsigned int idle_txt_len = sizeof(idle_txt);
-    unsigned int run_txt_len  = sizeof(run_txt);
+unsigned int avm_power_read_from_file(char *filename, char *str, int maxlen) {
+    struct file *fp;
+    mm_segment_t oldfs;
+    int bytesRead;
 
-    idle_txt[0] = 0;
-    run_txt[0]  = 0;
-    for(cpu = 0; cpu < NR_CPUS; cpu++) {
-        if(cpu_online(cpu)) {
-            run = cpuspowerrate & 0xFF;
-            if(idle_txt_len) {
-                len = snprintf(pidle_txt, idle_txt_len, "%s%u", idle_txt[0] ? "/" : "", 100 - run);
-                len = min(idle_txt_len, len);
-                idle_txt_len -= len, pidle_txt += len;
-            }
-            if(run_txt_len) {
-                len = snprintf(prun_txt, run_txt_len, "%s%u", run_txt[0] ? "/" : "", run);
-                len = min(run_txt_len, len);
-                run_txt_len -= len, prun_txt += len;
-            }
-        }
-        cpuspowerrate >>= 8;
+    fp = filp_open(filename, O_RDONLY, 00);
+    if(IS_ERR(fp) || (fp->f_op == 0)) {
+        str[0] = 0;
+        /*--- printk(KERN_ERR " failed: open: %s\n", filename); ---*/
+        return 0;
     }
-    snprintf(txt, txt_len, "idle: %s %% (%s %%)", idle_txt, run_txt);
-    return txt;
+    /* Lesezugriff auf File(system) erlaubt? */
+    if (fp->f_op->read == NULL) {
+        str[0] = 0;
+        /*--- printk(KERN_ERR "[avm_power]failed: read %s\n", filename); ---*/
+        filp_close(fp, NULL);
+        return 0;
+    }
+    oldfs = get_fs();
+    set_fs(KERNEL_DS);
+    fp->f_pos = 0; /* Von Anfang an lesen */
+    bytesRead = fp->f_op->read(fp, str, maxlen, &fp->f_pos);
+    if(bytesRead < 0) {
+        bytesRead = 0;
+    }
+    str[bytesRead] = 0;
+    set_fs(oldfs);
+    filp_close(fp, NULL); /* Close the file */
+    return bytesRead;
 }

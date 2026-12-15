@@ -12,13 +12,13 @@
 
 #include <linux/cpu.h>
 #include <linux/cpumask.h>
+#include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/kobject.h>
 #include <linux/list.h>
 #include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/percpu.h>
-#include <linux/slab.h>
 #include <asm/prom.h>
 
 #include "cacheinfo.h"
@@ -61,21 +61,11 @@ struct cache_type_info {
 };
 
 /* These are used to index the cache_type_info array. */
-#define CACHE_TYPE_UNIFIED     0 /* cache-size, cache-block-size, etc. */
-#define CACHE_TYPE_UNIFIED_D   1 /* d-cache-size, d-cache-block-size, etc */
-#define CACHE_TYPE_INSTRUCTION 2
-#define CACHE_TYPE_DATA        3
+#define CACHE_TYPE_UNIFIED     0
+#define CACHE_TYPE_INSTRUCTION 1
+#define CACHE_TYPE_DATA        2
 
 static const struct cache_type_info cache_type_info[] = {
-	{
-		/* Embedded systems that use cache-size, cache-block-size,
-		 * etc. for the Unified (typically L2) cache. */
-		.name            = "Unified",
-		.size_prop       = "cache-size",
-		.line_size_props = { "cache-line-size",
-				     "cache-block-size", },
-		.nr_sets_prop    = "cache-sets",
-	},
 	{
 		/* PowerPC Processor binding says the [di]-cache-*
 		 * must be equal on unified caches, so just use
@@ -140,8 +130,7 @@ static const char *cache_type_string(const struct cache *cache)
 	return cache_type_info[cache->type].name;
 }
 
-static void cache_init(struct cache *cache, int type, int level,
-		       struct device_node *ofnode)
+static void __cpuinit cache_init(struct cache *cache, int type, int level, struct device_node *ofnode)
 {
 	cache->type = type;
 	cache->level = level;
@@ -150,7 +139,7 @@ static void cache_init(struct cache *cache, int type, int level,
 	list_add(&cache->list, &cache_list);
 }
 
-static struct cache *new_cache(int type, int level, struct device_node *ofnode)
+static struct cache *__cpuinit new_cache(int type, int level, struct device_node *ofnode)
 {
 	struct cache *cache;
 
@@ -205,7 +194,7 @@ static void cache_cpu_set(struct cache *cache, int cpu)
 static int cache_size(const struct cache *cache, unsigned int *ret)
 {
 	const char *propname;
-	const __be32 *cache_size;
+	const u32 *cache_size;
 
 	propname = cache_type_info[cache->type].size_prop;
 
@@ -213,7 +202,7 @@ static int cache_size(const struct cache *cache, unsigned int *ret)
 	if (!cache_size)
 		return -ENODEV;
 
-	*ret = of_read_number(cache_size, 1);
+	*ret = *cache_size;
 	return 0;
 }
 
@@ -231,7 +220,7 @@ static int cache_size_kb(const struct cache *cache, unsigned int *ret)
 /* not cache_line_size() because that's a macro in include/linux/cache.h */
 static int cache_get_line_size(const struct cache *cache, unsigned int *ret)
 {
-	const __be32 *line_size;
+	const u32 *line_size;
 	int i, lim;
 
 	lim = ARRAY_SIZE(cache_type_info[cache->type].line_size_props);
@@ -248,14 +237,14 @@ static int cache_get_line_size(const struct cache *cache, unsigned int *ret)
 	if (!line_size)
 		return -ENODEV;
 
-	*ret = of_read_number(line_size, 1);
+	*ret = *line_size;
 	return 0;
 }
 
 static int cache_nr_sets(const struct cache *cache, unsigned int *ret)
 {
 	const char *propname;
-	const __be32 *nr_sets;
+	const u32 *nr_sets;
 
 	propname = cache_type_info[cache->type].nr_sets_prop;
 
@@ -263,7 +252,7 @@ static int cache_nr_sets(const struct cache *cache, unsigned int *ret)
 	if (!nr_sets)
 		return -ENODEV;
 
-	*ret = of_read_number(nr_sets, 1);
+	*ret = *nr_sets;
 	return 0;
 }
 
@@ -303,8 +292,7 @@ static struct cache *cache_find_first_sibling(struct cache *cache)
 {
 	struct cache *iter;
 
-	if (cache->type == CACHE_TYPE_UNIFIED ||
-	    cache->type == CACHE_TYPE_UNIFIED_D)
+	if (cache->type == CACHE_TYPE_UNIFIED)
 		return cache;
 
 	list_for_each_entry(iter, &cache_list, list)
@@ -335,33 +323,18 @@ static bool cache_node_is_unified(const struct device_node *np)
 	return of_get_property(np, "cache-unified", NULL);
 }
 
-/*
- * Unified caches can have two different sets of tags.  Most embedded
- * use cache-size, etc. for the unified cache size, but open firmware systems
- * use d-cache-size, etc.   Check on initialization for which type we have, and
- * return the appropriate structure type.  Assume it's embedded if it isn't
- * open firmware.  If it's yet a 3rd type, then there will be missing entries
- * in /sys/devices/system/cpu/cpu0/cache/index2/, and this code will need
- * to be extended further.
- */
-static int cache_is_unified_d(const struct device_node *np)
+static struct cache *__cpuinit cache_do_one_devnode_unified(struct device_node *node, int level)
 {
-	return of_get_property(np,
-		cache_type_info[CACHE_TYPE_UNIFIED_D].size_prop, NULL) ?
-		CACHE_TYPE_UNIFIED_D : CACHE_TYPE_UNIFIED;
-}
+	struct cache *cache;
 
-/*
- */
-static struct cache *cache_do_one_devnode_unified(struct device_node *node, int level)
-{
 	pr_debug("creating L%d ucache for %s\n", level, node->full_name);
 
-	return new_cache(cache_is_unified_d(node), level, node);
+	cache = new_cache(CACHE_TYPE_UNIFIED, level, node);
+
+	return cache;
 }
 
-static struct cache *cache_do_one_devnode_split(struct device_node *node,
-						int level)
+static struct cache *__cpuinit cache_do_one_devnode_split(struct device_node *node, int level)
 {
 	struct cache *dcache, *icache;
 
@@ -383,7 +356,7 @@ err:
 	return NULL;
 }
 
-static struct cache *cache_do_one_devnode(struct device_node *node, int level)
+static struct cache *__cpuinit cache_do_one_devnode(struct device_node *node, int level)
 {
 	struct cache *cache;
 
@@ -395,8 +368,7 @@ static struct cache *cache_do_one_devnode(struct device_node *node, int level)
 	return cache;
 }
 
-static struct cache *cache_lookup_or_instantiate(struct device_node *node,
-						 int level)
+static struct cache *__cpuinit cache_lookup_or_instantiate(struct device_node *node, int level)
 {
 	struct cache *cache;
 
@@ -412,7 +384,7 @@ static struct cache *cache_lookup_or_instantiate(struct device_node *node,
 	return cache;
 }
 
-static void link_cache_lists(struct cache *smaller, struct cache *bigger)
+static void __cpuinit link_cache_lists(struct cache *smaller, struct cache *bigger)
 {
 	while (smaller->next_local) {
 		if (smaller->next_local == bigger)
@@ -423,13 +395,13 @@ static void link_cache_lists(struct cache *smaller, struct cache *bigger)
 	smaller->next_local = bigger;
 }
 
-static void do_subsidiary_caches_debugcheck(struct cache *cache)
+static void __cpuinit do_subsidiary_caches_debugcheck(struct cache *cache)
 {
 	WARN_ON_ONCE(cache->level != 1);
 	WARN_ON_ONCE(strcmp(cache->ofnode->type, "cpu"));
 }
 
-static void do_subsidiary_caches(struct cache *cache)
+static void __cpuinit do_subsidiary_caches(struct cache *cache)
 {
 	struct device_node *subcache_node;
 	int level = cache->level;
@@ -450,7 +422,7 @@ static void do_subsidiary_caches(struct cache *cache)
 	}
 }
 
-static struct cache *cache_chain_instantiate(unsigned int cpu_id)
+static struct cache *__cpuinit cache_chain_instantiate(unsigned int cpu_id)
 {
 	struct device_node *cpu_node;
 	struct cache *cpu_cache = NULL;
@@ -475,18 +447,18 @@ out:
 	return cpu_cache;
 }
 
-static struct cache_dir *cacheinfo_create_cache_dir(unsigned int cpu_id)
+static struct cache_dir *__cpuinit cacheinfo_create_cache_dir(unsigned int cpu_id)
 {
 	struct cache_dir *cache_dir;
-	struct device *dev;
+	struct sys_device *sysdev;
 	struct kobject *kobj = NULL;
 
-	dev = get_cpu_device(cpu_id);
-	WARN_ONCE(!dev, "no dev for CPU %i\n", cpu_id);
-	if (!dev)
+	sysdev = get_cpu_sysdev(cpu_id);
+	WARN_ONCE(!sysdev, "no sysdev for CPU %i\n", cpu_id);
+	if (!sysdev)
 		goto err;
 
-	kobj = kobject_create_and_add("cache", &dev->kobj);
+	kobj = kobject_create_and_add("cache", &sysdev->kobj);
 	if (!kobj)
 		goto err;
 
@@ -631,16 +603,19 @@ static ssize_t shared_cpu_map_show(struct kobject *k, struct kobj_attribute *att
 {
 	struct cache_index_dir *index;
 	struct cache *cache;
-	int ret;
+	int len;
+	int n = 0;
 
 	index = kobj_to_cache_index_dir(k);
 	cache = index->cache;
+	len = PAGE_SIZE - 2;
 
-	ret = scnprintf(buf, PAGE_SIZE - 1, "%*pb\n",
-			cpumask_pr_args(&cache->shared_cpu_map));
-	buf[ret++] = '\n';
-	buf[ret] = '\0';
-	return ret;
+	if (len > 1) {
+		n = cpumask_scnprintf(buf, len, &cache->shared_cpu_map);
+		buf[n++] = '\n';
+		buf[n] = '\0';
+	}
+	return n;
 }
 
 static struct kobj_attribute cache_shared_cpu_map_attr =
@@ -667,7 +642,7 @@ static struct kobj_attribute *cache_index_opt_attrs[] = {
 	&cache_assoc_attr,
 };
 
-static const struct sysfs_ops cache_index_ops = {
+static struct sysfs_ops cache_index_ops = {
 	.show = cache_index_show,
 };
 
@@ -677,7 +652,7 @@ static struct kobj_type cache_index_type = {
 	.default_attrs = cache_index_default_attrs,
 };
 
-static void cacheinfo_create_index_opt_attrs(struct cache_index_dir *dir)
+static void __cpuinit cacheinfo_create_index_opt_attrs(struct cache_index_dir *dir)
 {
 	const char *cache_name;
 	const char *cache_type;
@@ -720,8 +695,7 @@ static void cacheinfo_create_index_opt_attrs(struct cache_index_dir *dir)
 	kfree(buf);
 }
 
-static void cacheinfo_create_index_dir(struct cache *cache, int index,
-				       struct cache_dir *cache_dir)
+static void __cpuinit cacheinfo_create_index_dir(struct cache *cache, int index, struct cache_dir *cache_dir)
 {
 	struct cache_index_dir *index_dir;
 	int rc;
@@ -747,8 +721,7 @@ err:
 	kfree(index_dir);
 }
 
-static void cacheinfo_sysfs_populate(unsigned int cpu_id,
-				     struct cache *cache_list)
+static void __cpuinit cacheinfo_sysfs_populate(unsigned int cpu_id, struct cache *cache_list)
 {
 	struct cache_dir *cache_dir;
 	struct cache *cache;
@@ -766,7 +739,7 @@ static void cacheinfo_sysfs_populate(unsigned int cpu_id,
 	}
 }
 
-void cacheinfo_cpu_online(unsigned int cpu_id)
+void __cpuinit cacheinfo_cpu_online(unsigned int cpu_id)
 {
 	struct cache *cache;
 
@@ -777,10 +750,7 @@ void cacheinfo_cpu_online(unsigned int cpu_id)
 	cacheinfo_sysfs_populate(cpu_id, cache);
 }
 
-/* functions needed to remove cache entry for cpu offline or suspend/resume */
-
-#if (defined(CONFIG_PPC_PSERIES) && defined(CONFIG_SUSPEND)) || \
-    defined(CONFIG_HOTPLUG_CPU)
+#ifdef CONFIG_HOTPLUG_CPU /* functions needed for cpu offline */
 
 static struct cache *cache_lookup_by_cpu(unsigned int cpu_id)
 {
@@ -816,9 +786,6 @@ static void remove_index_dirs(struct cache_dir *cache_dir)
 static void remove_cache_dir(struct cache_dir *cache_dir)
 {
 	remove_index_dirs(cache_dir);
-
-	/* Remove cache dir from sysfs */
-	kobject_del(cache_dir->kobj);
 
 	kobject_put(cache_dir->kobj);
 
@@ -867,4 +834,4 @@ void cacheinfo_cpu_offline(unsigned int cpu_id)
 	if (cache)
 		cache_cpu_clear(cache, cpu_id);
 }
-#endif /* (CONFIG_PPC_PSERIES && CONFIG_SUSPEND) || CONFIG_HOTPLUG_CPU */
+#endif /* CONFIG_HOTPLUG_CPU */

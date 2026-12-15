@@ -8,12 +8,7 @@
 #include "../phy/avmnet_ar8326.h"
 #include "../phy/phy_plc.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t HW190_gmac1;
 extern avmnet_module_t HW190_ath_switch, HW190_module_plc, HW190_module_plc_phy;
@@ -37,11 +32,6 @@ avmnet_device_t avmnet_hw190_avm_device_0 ____cacheline_aligned =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_ar8326_rmon_cnt,
-                        },
 };
 
 avmnet_device_t avmnet_hw190_avm_device_1 ____cacheline_aligned =
@@ -62,11 +52,6 @@ avmnet_device_t avmnet_hw190_avm_device_1 ____cacheline_aligned =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_ar8326_rmon_cnt,
-                        },
 };
 
 avmnet_device_t avmnet_hw190_avm_device_2 ____cacheline_aligned =
@@ -87,11 +72,6 @@ avmnet_device_t avmnet_hw190_avm_device_2 ____cacheline_aligned =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_ar8326_rmon_cnt,
-                        },
 };
 
 avmnet_device_t *avmnet_hw190_avm_devices[] = {
@@ -161,12 +141,7 @@ avmnet_module_t HW190_ath_switch ____cacheline_aligned =
     .name           = "ar8326",
     .type           = avmnet_modtype_switch,
     .priv           = NULL,
-    .initdata.swi   = { 
-                            .flags = AVMNET_CONFIG_FLAG_IRQ |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM |
-                                     AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM,
-                            .irq = ATH_MISC_IRQ_ENET_LINK 
-                      },
+    .initdata       = { .swi = { .flags = AVMNET_CONFIG_FLAG_IRQ, .irq = ATH_MISC_IRQ_ENET_LINK }},
 
     .init           = avmnet_ar8326_init,
     .setup          = avmnet_ar8326_setup,
@@ -198,8 +173,6 @@ avmnet_module_t HW190_module_plc_phy ____cacheline_aligned =
                                     | AVMNET_CONFIG_FLAG_INTERNAL
                                     | AVMNET_CONFIG_FLAG_LINKFAIL_TIME
                                     | AVMNET_CONFIG_FLAG_PHY_MODE_CONF
-                                    | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                    | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX
                                     ),
                           .mode_conf = ( ADVERTISED_100baseT_Half
                                        | ADVERTISED_100baseT_Full
@@ -262,8 +235,6 @@ avmnet_module_t HW190_module_eth1 ____cacheline_aligned =
                            .flags = ( AVMNET_CONFIG_FLAG_MDIOADDR
                                     | AVMNET_CONFIG_FLAG_INTERNAL
                                     | AVMNET_CONFIG_FLAG_LINKFAIL_TIME
-                                    | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                    | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX
                                     ),
                           .lnkf_time = 1 * HZ,
                           .mdio_addr = 1
@@ -288,8 +259,6 @@ avmnet_module_t HW190_module_eth2 ____cacheline_aligned =
                            .flags = ( AVMNET_CONFIG_FLAG_MDIOADDR
                                     | AVMNET_CONFIG_FLAG_INTERNAL
                                     | AVMNET_CONFIG_FLAG_LINKFAIL_TIME
-                                    | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_RX
-                                    | AVMNET_CONFIG_FLAG_DEFAULT_EN_FC_TX
                                     ),
                           .lnkf_time = 1 * HZ,
                           .mdio_addr = 2

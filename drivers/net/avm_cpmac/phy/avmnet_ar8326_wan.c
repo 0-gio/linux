@@ -24,13 +24,8 @@
 #include <linux/string.h>
 #include <linux/sched.h>
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
 #include <atheros_gpio.h>
-#else
-#include <avm_atheros.h>
-#include <avm_atheros_gpio.h>
-#endif
 #include <irq.h>
 
 #include "avmnet_debug.h"

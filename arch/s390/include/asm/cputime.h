@@ -1,5 +1,7 @@
 /*
- *  Copyright IBM Corp. 2004
+ *  include/asm-s390/cputime.h
+ *
+ *  (C) Copyright IBM Corp. 2004
  *
  *  Author: Martin Schwidefsky <schwidefsky@de.ibm.com>
  */
@@ -8,93 +10,121 @@
 #define _S390_CPUTIME_H
 
 #include <linux/types.h>
+#include <linux/percpu.h>
+#include <linux/spinlock.h>
 #include <asm/div64.h>
-
-#define CPUTIME_PER_USEC 4096ULL
-#define CPUTIME_PER_SEC (CPUTIME_PER_USEC * USEC_PER_SEC)
 
 /* We want to use full resolution of the CPU timer: 2**-12 micro-seconds. */
 
-typedef unsigned long long __nocast cputime_t;
-typedef unsigned long long __nocast cputime64_t;
+typedef unsigned long long cputime_t;
+typedef unsigned long long cputime64_t;
 
-#define cmpxchg_cputime(ptr, old, new) cmpxchg64(ptr, old, new)
+#ifndef __s390x__
 
-static inline unsigned long __div(unsigned long long n, unsigned long base)
+static inline unsigned int
+__div(unsigned long long n, unsigned int base)
+{
+	register_pair rp;
+
+	rp.pair = n >> 1;
+	asm ("dr %0,%1" : "+d" (rp) : "d" (base >> 1));
+	return rp.subreg.odd;
+}
+
+#else /* __s390x__ */
+
+static inline unsigned int
+__div(unsigned long long n, unsigned int base)
 {
 	return n / base;
 }
 
+#endif /* __s390x__ */
+
+#define cputime_zero			(0ULL)
 #define cputime_one_jiffy		jiffies_to_cputime(1)
+#define cputime_max			((~0UL >> 1) - 1)
+#define cputime_add(__a, __b)		((__a) +  (__b))
+#define cputime_sub(__a, __b)		((__a) -  (__b))
+#define cputime_div(__a, __n) ({		\
+	unsigned long long __div = (__a);	\
+	do_div(__div,__n);			\
+	__div;					\
+})
+#define cputime_halve(__a)		((__a) >> 1)
+#define cputime_eq(__a, __b)		((__a) == (__b))
+#define cputime_gt(__a, __b)		((__a) >  (__b))
+#define cputime_ge(__a, __b)		((__a) >= (__b))
+#define cputime_lt(__a, __b)		((__a) <  (__b))
+#define cputime_le(__a, __b)		((__a) <= (__b))
+#define cputime_to_jiffies(__ct)	(__div((__ct), 4096000000ULL / HZ))
+#define cputime_to_scaled(__ct)		(__ct)
+#define jiffies_to_cputime(__hz)	((cputime_t)(__hz) * (4096000000ULL / HZ))
 
-/*
- * Convert cputime to jiffies and back.
- */
-static inline unsigned long cputime_to_jiffies(const cputime_t cputime)
+#define cputime64_zero			(0ULL)
+#define cputime64_add(__a, __b)		((__a) + (__b))
+#define cputime_to_cputime64(__ct)	(__ct)
+
+static inline u64
+cputime64_to_jiffies64(cputime64_t cputime)
 {
-	return __div((__force unsigned long long) cputime, CPUTIME_PER_SEC / HZ);
+	do_div(cputime, 4096000000ULL / HZ);
+	return cputime;
 }
-
-static inline cputime_t jiffies_to_cputime(const unsigned int jif)
-{
-	return (__force cputime_t)(jif * (CPUTIME_PER_SEC / HZ));
-}
-
-static inline u64 cputime64_to_jiffies64(cputime64_t cputime)
-{
-	unsigned long long jif = (__force unsigned long long) cputime;
-	do_div(jif, CPUTIME_PER_SEC / HZ);
-	return jif;
-}
-
-static inline cputime64_t jiffies64_to_cputime64(const u64 jif)
-{
-	return (__force cputime64_t)(jif * (CPUTIME_PER_SEC / HZ));
-}
-
-/*
- * Convert cputime to microseconds and back.
- */
-static inline unsigned int cputime_to_usecs(const cputime_t cputime)
-{
-	return (__force unsigned long long) cputime >> 12;
-}
-
-static inline cputime_t usecs_to_cputime(const unsigned int m)
-{
-	return (__force cputime_t)(m * CPUTIME_PER_USEC);
-}
-
-#define usecs_to_cputime64(m)		usecs_to_cputime(m)
 
 /*
  * Convert cputime to milliseconds and back.
  */
-static inline unsigned int cputime_to_secs(const cputime_t cputime)
+static inline unsigned int
+cputime_to_msecs(const cputime_t cputime)
 {
-	return __div((__force unsigned long long) cputime, CPUTIME_PER_SEC / 2) >> 1;
+	return cputime_div(cputime, 4096000);
 }
 
-static inline cputime_t secs_to_cputime(const unsigned int s)
+static inline cputime_t
+msecs_to_cputime(const unsigned int m)
 {
-	return (__force cputime_t)(s * CPUTIME_PER_SEC);
+	return (cputime_t) m * 4096000;
+}
+
+/*
+ * Convert cputime to milliseconds and back.
+ */
+static inline unsigned int
+cputime_to_secs(const cputime_t cputime)
+{
+	return __div(cputime, 2048000000) >> 1;
+}
+
+static inline cputime_t
+secs_to_cputime(const unsigned int s)
+{
+	return (cputime_t) s * 4096000000ULL;
 }
 
 /*
  * Convert cputime to timespec and back.
  */
-static inline cputime_t timespec_to_cputime(const struct timespec *value)
+static inline cputime_t
+timespec_to_cputime(const struct timespec *value)
 {
-	unsigned long long ret = value->tv_sec * CPUTIME_PER_SEC;
-	return (__force cputime_t)(ret + __div(value->tv_nsec * CPUTIME_PER_USEC, NSEC_PER_USEC));
+	return value->tv_nsec * 4096 / 1000 + (u64) value->tv_sec * 4096000000ULL;
 }
 
-static inline void cputime_to_timespec(const cputime_t cputime,
-				       struct timespec *value)
+static inline void
+cputime_to_timespec(const cputime_t cputime, struct timespec *value)
 {
-	unsigned long long __cputime = (__force unsigned long long) cputime;
-	value->tv_nsec = (__cputime % CPUTIME_PER_SEC) * NSEC_PER_USEC / CPUTIME_PER_USEC;
-	value->tv_sec = __cputime / CPUTIME_PER_SEC;
+#ifndef __s390x__
+	register_pair rp;
+
+	rp.pair = cputime >> 1;
+	asm ("dr %0,%1" : "+d" (rp) : "d" (2048000000UL));
+	value->tv_nsec = rp.subreg.even * 1000 / 4096;
+	value->tv_sec = rp.subreg.odd;
+#else
+	value->tv_nsec = (cputime % 4096000000ULL) * 1000 / 4096;
+	value->tv_sec = cputime / 4096000000ULL;
+#endif
 }
 
 /*
@@ -102,47 +132,78 @@ static inline void cputime_to_timespec(const cputime_t cputime,
  * Since cputime and timeval have the same resolution (microseconds)
  * this is easy.
  */
-static inline cputime_t timeval_to_cputime(const struct timeval *value)
+static inline cputime_t
+timeval_to_cputime(const struct timeval *value)
 {
-	unsigned long long ret = value->tv_sec * CPUTIME_PER_SEC;
-	return (__force cputime_t)(ret + value->tv_usec * CPUTIME_PER_USEC);
+	return value->tv_usec * 4096 + (u64) value->tv_sec * 4096000000ULL;
 }
 
-static inline void cputime_to_timeval(const cputime_t cputime,
-				      struct timeval *value)
+static inline void
+cputime_to_timeval(const cputime_t cputime, struct timeval *value)
 {
-	unsigned long long __cputime = (__force unsigned long long) cputime;
-	value->tv_usec = (__cputime % CPUTIME_PER_SEC) / CPUTIME_PER_USEC;
-	value->tv_sec = __cputime / CPUTIME_PER_SEC;
+#ifndef __s390x__
+	register_pair rp;
+
+	rp.pair = cputime >> 1;
+	asm ("dr %0,%1" : "+d" (rp) : "d" (2048000000UL));
+	value->tv_usec = rp.subreg.even / 4096;
+	value->tv_sec = rp.subreg.odd;
+#else
+	value->tv_usec = (cputime % 4096000000ULL) / 4096;
+	value->tv_sec = cputime / 4096000000ULL;
+#endif
 }
 
 /*
  * Convert cputime to clock and back.
  */
-static inline clock_t cputime_to_clock_t(cputime_t cputime)
+static inline clock_t
+cputime_to_clock_t(cputime_t cputime)
 {
-	unsigned long long clock = (__force unsigned long long) cputime;
-	do_div(clock, CPUTIME_PER_SEC / USER_HZ);
-	return clock;
+	return cputime_div(cputime, 4096000000ULL / USER_HZ);
 }
 
-static inline cputime_t clock_t_to_cputime(unsigned long x)
+static inline cputime_t
+clock_t_to_cputime(unsigned long x)
 {
-	return (__force cputime_t)(x * (CPUTIME_PER_SEC / USER_HZ));
+	return (cputime_t) x * (4096000000ULL / USER_HZ);
 }
 
 /*
  * Convert cputime64 to clock.
  */
-static inline clock_t cputime64_to_clock_t(cputime64_t cputime)
+static inline clock_t
+cputime64_to_clock_t(cputime64_t cputime)
 {
-	unsigned long long clock = (__force unsigned long long) cputime;
-	do_div(clock, CPUTIME_PER_SEC / USER_HZ);
-	return clock;
+       return cputime_div(cputime, 4096000000ULL / USER_HZ);
 }
 
-cputime64_t arch_cpu_idle_time(int cpu);
+struct s390_idle_data {
+	unsigned int sequence;
+	unsigned long long idle_count;
+	unsigned long long idle_enter;
+	unsigned long long idle_time;
+	int nohz_delay;
+};
 
-#define arch_idle_time(cpu) arch_cpu_idle_time(cpu)
+DECLARE_PER_CPU(struct s390_idle_data, s390_idle);
+
+void vtime_start_cpu(void);
+cputime64_t s390_get_idle_time(int cpu);
+
+#define arch_idle_time(cpu) s390_get_idle_time(cpu)
+
+static inline void s390_idle_check(void)
+{
+	if ((&__get_cpu_var(s390_idle))->idle_enter != 0ULL)
+		vtime_start_cpu();
+}
+
+static inline int s390_nohz_delay(int cpu)
+{
+	return per_cpu(s390_idle, cpu).nohz_delay != 0;
+}
+
+#define arch_needs_cpu(cpu) s390_nohz_delay(cpu)
 
 #endif /* _S390_CPUTIME_H */

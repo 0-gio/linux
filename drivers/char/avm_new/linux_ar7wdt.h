@@ -33,11 +33,9 @@
 #define MAX_WDT_NAME_LEN        64
 #define MAX_WDT_APPLS           31   /*--- Position 31 ist fuer init-ueberwachung reserviert ---*/
 
-#if defined(CONFIG_GRX5) 
-#define WDT_DEFAULT_TIME  2
-#elif defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79) || defined(CONFIG_ARCH_IPQ40XX)
+#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_LANTIQ) || defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 #define WDT_DEFAULT_TIME  5
-#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6) || defined(CONFIG_X86) || defined(CONFIG_MACH_BCM963138) || defined(CONFIG_ARCH_AVALANCHE)
+#elif defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_MACH_PUMA6)
 #define WDT_DEFAULT_TIME  10
 #else /*--- #if defined(CONFIG_ARCH_PUMA5) ---*/
 #define WDT_DEFAULT_TIME  20
@@ -55,7 +53,6 @@ struct _ar7wdt_appl_data {
     unsigned int *pf_owner;
     struct fasync_struct *fasync;
 	wait_queue_head_t wait_queue;
-	unsigned int  wait_condition;
     unsigned long req_jiffies;
     unsigned long avg_trigger;
     unsigned long pagefaults;
@@ -96,7 +93,6 @@ extern void AVM_WATCHDOG_deinit(void);
 extern void AVM_WATCHDOG_OOM_init(void);
 extern struct fasync_struct **AVM_WATCHDOG_get_fasync_ptr(int handle);
 extern wait_queue_head_t *AVM_WATCHDOG_get_wait_queue(int handle);
-extern int AVM_WATCHDOG_wait_event_interruptible(int handle);
 extern int ar7wdt_no_reboot;
 
 
@@ -108,16 +104,6 @@ void ar7wdt_hw_reboot(void);
 void ar7wdt_hw_deinit(void);
 void ar7wdt_hw_init(void);
 int ar7wdt_hw_is_wdt_running(void);
-void ar7wdt_hw_secure_wdt_disable(void);
-
-#if defined(CONFIG_AVM_FASTIRQ)
-/**--------------------------------------------------------------------------------**\
- * der (pseudo-)nmi-handler ueber fastirq
-\**--------------------------------------------------------------------------------**/
-int register_nmi_notifier(struct notifier_block *nb);
-#endif /*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-
-
 
 
 #endif /*--- #ifndef _linux_ar7wdt_h_ ---*/

@@ -6187,8 +6187,7 @@ static inline int dma_rx_int_handler(struct dma_device_info* dma_dev, int dma_ch
     len = dma_device_read(dma_dev, &buf, (void**)&skb, dma_chan_no);
 
     if(unlikely(skb == NULL)){
-        if (net_ratelimit())
-            err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
+        err( "%s[%d]: Can't restore the Packet !!!\n", __func__,__LINE__);
         return 0;
     }
 

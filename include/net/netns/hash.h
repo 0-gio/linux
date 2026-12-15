@@ -5,7 +5,11 @@
 
 struct net;
 
-static inline u32 net_hash_mix(const struct net *net)
+static inline unsigned net_hash_mix(struct net *net
+#ifndef CONFIG_NET_NS
+    __attribute__((unused))
+#endif/*--- #ifndef CONFIG_NET_NS ---*/
+        )
 {
 #ifdef CONFIG_NET_NS
 	/*
@@ -13,7 +17,7 @@ static inline u32 net_hash_mix(const struct net *net)
 	 * always zeroed
 	 */
 
-	return (u32)(((unsigned long)net) >> L1_CACHE_SHIFT);
+	return (unsigned)(((unsigned long)net) >> L1_CACHE_SHIFT);
 #else
 	return 0;
 #endif

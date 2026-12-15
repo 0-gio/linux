@@ -12,7 +12,8 @@
  *  GNU General Public License for more details.
  *
  *  You should have received a copy of the GNU General Public License
- *  along with this program; if not, see <http://www.gnu.org/licenses/>.
+ *  along with this program; if not, write to the Free Software
+ *  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
  */
 
@@ -21,7 +22,6 @@
 
 #include <linux/wireless.h>
 #include <linux/skbuff.h>
-#include <linux/slab.h>
 
 /*
  *  Function definitions
@@ -100,7 +100,7 @@ typedef struct {
 	u8 device_id;
 	u8 flags;
 	u32 length;
-} __packed
+} __attribute__ ((packed))
 pimfor_header_t;
 
 /* A received and interrupt-processed management frame, either for

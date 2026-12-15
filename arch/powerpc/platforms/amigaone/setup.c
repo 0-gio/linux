@@ -13,18 +13,16 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/of.h>
-#include <linux/of_address.h>
 #include <linux/seq_file.h>
-#include <generated/utsrelease.h>
+#include <linux/utsrelease.h>
 
 #include <asm/machdep.h>
 #include <asm/cputable.h>
+#include <asm/prom.h>
 #include <asm/pci-bridge.h>
 #include <asm/i8259.h>
 #include <asm/time.h>
 #include <asm/udbg.h>
-#include <asm/dma.h>
 
 extern void __flush_disable_L1(void);
 

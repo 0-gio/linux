@@ -22,10 +22,16 @@
 #include <linux/list.h>
 #include <linux/spinlock.h>
 #include <linux/device.h>
+#include <linux/sysdev.h>
 #include <linux/netdevice.h>
 #include <linux/timer.h>
 #include <linux/ctype.h>
 #include <linux/leds.h>
+#include <linux/version.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
+#include <net/net_namespace.h>
+#endif
 
 #include "leds.h"
 
@@ -68,7 +74,7 @@
 #define MODE_RX   4
 
 struct led_netdev_data {
-	spinlock_t lock;
+	rwlock_t lock;
 
 	struct timer_list timer;
 	struct notifier_block notifier;
@@ -92,23 +98,29 @@ static void set_baseline_state(struct led_netdev_data *trigger_data)
 
 	if ((trigger_data->mode & (MODE_TX | MODE_RX)) != 0 && trigger_data->link_up)
 		mod_timer(&trigger_data->timer, jiffies + trigger_data->interval);
+	else
+		del_timer(&trigger_data->timer);
 }
 
 static ssize_t led_device_name_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+				    struct device_attribute *attr, char *buf)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct led_netdev_data *trigger_data = led_cdev->trigger_data;
 
-	spin_lock_bh(&trigger_data->lock);
+	read_lock(&trigger_data->lock);
 	sprintf(buf, "%s\n", trigger_data->device_name);
-	spin_unlock_bh(&trigger_data->lock);
+	read_unlock(&trigger_data->lock);
 
 	return strlen(buf) + 1;
 }
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,21)
+extern struct net init_net;
+#endif
+
 static ssize_t led_device_name_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t size)
+				     struct device_attribute *attr, const char *buf, size_t size)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct led_netdev_data *trigger_data = led_cdev->trigger_data;
@@ -116,37 +128,37 @@ static ssize_t led_device_name_store(struct device *dev,
 	if (size < 0 || size >= IFNAMSIZ)
 		return -EINVAL;
 
-	spin_lock_bh(&trigger_data->lock);
-	del_timer_sync(&trigger_data->timer);
+	write_lock(&trigger_data->lock);
 
 	strcpy(trigger_data->device_name, buf);
 	if (size > 0 && trigger_data->device_name[size-1] == '\n')
 		trigger_data->device_name[size-1] = 0;
-	trigger_data->link_up = 0;
-	trigger_data->last_activity = 0;
 
 	if (trigger_data->device_name[0] != 0) {
 		/* check for existing device to update from */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 		trigger_data->net_dev = dev_get_by_name(&init_net, trigger_data->device_name);
+#else
+		trigger_data->net_dev = dev_get_by_name(trigger_data->device_name);
+#endif
 		if (trigger_data->net_dev != NULL)
 			trigger_data->link_up = (dev_get_flags(trigger_data->net_dev) & IFF_LOWER_UP) != 0;
+		set_baseline_state(trigger_data); /* updates LEDs, may start timers */
 	}
 
-	set_baseline_state(trigger_data);
-	spin_unlock_bh(&trigger_data->lock);
-
+	write_unlock(&trigger_data->lock);
 	return size;
 }
 
 static DEVICE_ATTR(device_name, 0644, led_device_name_show, led_device_name_store);
 
 static ssize_t led_mode_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+			     struct device_attribute *attr, char *buf)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct led_netdev_data *trigger_data = led_cdev->trigger_data;
 
-	spin_lock_bh(&trigger_data->lock);
+	read_lock(&trigger_data->lock);
 
 	if (trigger_data->mode == 0) {
 		strcpy(buf, "none\n");
@@ -160,23 +172,23 @@ static ssize_t led_mode_show(struct device *dev,
 		strcat(buf, "\n");
 	}
 
-	spin_unlock_bh(&trigger_data->lock);
+	read_unlock(&trigger_data->lock);
 
 	return strlen(buf)+1;
 }
 
 static ssize_t led_mode_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t size)
+			      struct device_attribute *attr, const char *buf, size_t size)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct led_netdev_data *trigger_data = led_cdev->trigger_data;
-	char copybuf[128];
+	char copybuf[1024];
 	int new_mode = -1;
 	char *p, *token;
 
 	/* take a copy since we don't want to trash the inbound buffer when using strsep */
 	strncpy(copybuf, buf, sizeof(copybuf));
-	copybuf[sizeof(copybuf) - 1] = 0;
+	copybuf[1023] = 0;
 	p = copybuf;
 
 	while ((token = strsep(&p, " \t\n")) != NULL) {
@@ -201,13 +213,10 @@ static ssize_t led_mode_store(struct device *dev,
 	if (new_mode == -1)
 		return -EINVAL;
 
-	spin_lock_bh(&trigger_data->lock);
-	del_timer_sync(&trigger_data->timer);
-
+	write_lock(&trigger_data->lock);
 	trigger_data->mode = new_mode;
-
 	set_baseline_state(trigger_data);
-	spin_unlock_bh(&trigger_data->lock);
+	write_unlock(&trigger_data->lock);
 
 	return size;
 }
@@ -215,20 +224,20 @@ static ssize_t led_mode_store(struct device *dev,
 static DEVICE_ATTR(mode, 0644, led_mode_show, led_mode_store);
 
 static ssize_t led_interval_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+				 struct device_attribute *attr, char *buf)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct led_netdev_data *trigger_data = led_cdev->trigger_data;
 
-	spin_lock_bh(&trigger_data->lock);
+	read_lock(&trigger_data->lock);
 	sprintf(buf, "%u\n", jiffies_to_msecs(trigger_data->interval));
-	spin_unlock_bh(&trigger_data->lock);
+	read_unlock(&trigger_data->lock);
 
 	return strlen(buf) + 1;
 }
 
 static ssize_t led_interval_store(struct device *dev,
-		struct device_attribute *attr, const char *buf, size_t size)
+				  struct device_attribute *attr, const char *buf, size_t size)
 {
 	struct led_classdev *led_cdev = dev_get_drvdata(dev);
 	struct led_netdev_data *trigger_data = led_cdev->trigger_data;
@@ -237,19 +246,15 @@ static ssize_t led_interval_store(struct device *dev,
 	unsigned long value = simple_strtoul(buf, &after, 10);
 	size_t count = after - buf;
 
-	if (isspace(*after))
+	if (*after && isspace(*after))
 		count++;
 
 	/* impose some basic bounds on the timer interval */
 	if (count == size && value >= 5 && value <= 10000) {
-		spin_lock_bh(&trigger_data->lock);
-		del_timer_sync(&trigger_data->timer);
-
+		write_lock(&trigger_data->lock);
 		trigger_data->interval = msecs_to_jiffies(value);
-
-		set_baseline_state(trigger_data); /* resets timer */
-		spin_unlock_bh(&trigger_data->lock);
-
+		set_baseline_state(trigger_data); // resets timer
+		write_unlock(&trigger_data->lock);
 		ret = count;
 	}
 
@@ -262,23 +267,20 @@ static int netdev_trig_notify(struct notifier_block *nb,
 			      unsigned long evt,
 			      void *dv)
 {
-	struct net_device *dev = netdev_notifier_info_to_dev((struct netdev_notifier_info *) dv);
+	struct net_device *dev = dv;
 	struct led_netdev_data *trigger_data = container_of(nb, struct led_netdev_data, notifier);
 
-	if (evt != NETDEV_UP && evt != NETDEV_DOWN && evt != NETDEV_CHANGE && evt != NETDEV_REGISTER && evt != NETDEV_UNREGISTER && evt != NETDEV_CHANGENAME)
+	if (evt != NETDEV_UP && evt != NETDEV_DOWN && evt != NETDEV_CHANGE && evt != NETDEV_REGISTER && evt != NETDEV_UNREGISTER)
 		return NOTIFY_DONE;
 
-	spin_lock_bh(&trigger_data->lock);
+	write_lock(&trigger_data->lock);
 
 	if (strcmp(dev->name, trigger_data->device_name))
 		goto done;
 
-	del_timer_sync(&trigger_data->timer);
-
-	if (evt == NETDEV_REGISTER || evt == NETDEV_CHANGENAME) {
+	if (evt == NETDEV_REGISTER) {
 		if (trigger_data->net_dev != NULL)
 			dev_put(trigger_data->net_dev);
-
 		dev_hold(dev);
 		trigger_data->net_dev = dev;
 		trigger_data->link_up = 0;
@@ -297,7 +299,7 @@ static int netdev_trig_notify(struct notifier_block *nb,
 	set_baseline_state(trigger_data);
 
 done:
-	spin_unlock_bh(&trigger_data->lock);
+	write_unlock(&trigger_data->lock);
 	return NOTIFY_DONE;
 }
 
@@ -305,17 +307,18 @@ done:
 static void netdev_trig_timer(unsigned long arg)
 {
 	struct led_netdev_data *trigger_data = (struct led_netdev_data *)arg;
-	struct rtnl_link_stats64 *dev_stats;
+	const struct net_device_stats *dev_stats;
 	unsigned new_activity;
-	struct rtnl_link_stats64 temp;
+
+	write_lock(&trigger_data->lock);
 
 	if (!trigger_data->link_up || !trigger_data->net_dev || (trigger_data->mode & (MODE_TX | MODE_RX)) == 0) {
 		/* we don't need to do timer work, just reflect link state. */
 		led_set_brightness(trigger_data->led_cdev, ((trigger_data->mode & MODE_LINK) != 0 && trigger_data->link_up) ? LED_FULL : LED_OFF);
-		return;
+		goto no_restart;
 	}
 
-	dev_stats = dev_get_stats(trigger_data->net_dev, &temp);
+	dev_stats = dev_get_stats(trigger_data->net_dev);
 	new_activity =
 		((trigger_data->mode & MODE_TX) ? dev_stats->tx_packets : 0) +
 		((trigger_data->mode & MODE_RX) ? dev_stats->rx_packets : 0);
@@ -344,6 +347,9 @@ static void netdev_trig_timer(unsigned long arg)
 
 	trigger_data->last_activity = new_activity;
 	mod_timer(&trigger_data->timer, jiffies + trigger_data->interval);
+
+no_restart:
+	write_unlock(&trigger_data->lock);
 }
 
 static void netdev_trig_activate(struct led_classdev *led_cdev)
@@ -355,7 +361,7 @@ static void netdev_trig_activate(struct led_classdev *led_cdev)
 	if (!trigger_data)
 		return;
 
-	spin_lock_init(&trigger_data->lock);
+	rwlock_init(&trigger_data->lock);
 
 	trigger_data->notifier.notifier_call = netdev_trig_notify;
 	trigger_data->notifier.priority = 10;
@@ -406,15 +412,16 @@ static void netdev_trig_deactivate(struct led_classdev *led_cdev)
 		device_remove_file(led_cdev->dev, &dev_attr_mode);
 		device_remove_file(led_cdev->dev, &dev_attr_interval);
 
-		spin_lock_bh(&trigger_data->lock);
-		del_timer_sync(&trigger_data->timer);
+		write_lock(&trigger_data->lock);
 
 		if (trigger_data->net_dev) {
 			dev_put(trigger_data->net_dev);
 			trigger_data->net_dev = NULL;
 		}
 
-		spin_unlock_bh(&trigger_data->lock);
+		write_unlock(&trigger_data->lock);
+
+		del_timer_sync(&trigger_data->timer);
 
 		kfree(trigger_data);
 	}

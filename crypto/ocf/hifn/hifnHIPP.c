@@ -32,8 +32,7 @@
 /*
  * Driver for various Hifn encryption processors.
  */
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,38) && !defined(AUTOCONF_INCLUDED)
+#ifndef AUTOCONF_INCLUDED
 #include <linux/config.h>
 #endif
 #include <linux/module.h>
@@ -47,6 +46,7 @@
 #include <linux/interrupt.h>
 #include <linux/spinlock.h>
 #include <linux/random.h>
+#include <linux/version.h>
 #include <linux/skbuff.h>
 #include <linux/uio.h>
 #include <linux/sysfs.h>
@@ -383,7 +383,6 @@ static struct pci_device_id hipp_pci_tbl[] = {
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, },
 	{ PCI_VENDOR_HIFN, PCI_PRODUCT_HIFN_8155,
 	  PCI_ANY_ID, PCI_ANY_ID, 0, 0, },
-	{ 0 }, /* terminating entry */
 };
 MODULE_DEVICE_TABLE(pci, hipp_pci_tbl);
 
@@ -416,6 +415,6 @@ static void __exit hipp_exit (void)
 module_init(hipp_init);
 module_exit(hipp_exit);
 
-MODULE_LICENSE("Dual BSD/GPL");
+MODULE_LICENSE("BSD");
 MODULE_AUTHOR("Michael Richardson <mcr@xelerance.com>");
 MODULE_DESCRIPTION("OCF driver for hifn HIPP-I/II PCI crypto devices");

@@ -20,7 +20,7 @@
  */
 
 
-#include <linux/io.h>
+#include <asm/io.h>
 #include <linux/delay.h>
 #include <linux/pm.h>
 #include <linux/init.h>
@@ -32,7 +32,7 @@
 #include <sound/control.h>
 #include <sound/info.h>
 #include <sound/asoundef.h>
-#include "cs46xx.h"
+#include <sound/cs46xx.h>
 
 #include "cs46xx_lib.h"
 #include "dsp_spos.h"
@@ -85,15 +85,12 @@ static int shadow_and_reallocate_code (struct snd_cs46xx * chip, u32 * data, u32
 						address  = (hival & 0x00FFF) << 5;
 						address |=  loval >> 15;
             
-						dev_dbg(chip->card->dev,
-							"handle_wideop[1]: %05x:%05x addr %04x\n",
-							hival, loval, address);
+						snd_printdd("handle_wideop[1]: %05x:%05x addr %04x\n",hival,loval,address);
             
 						if ( !(address & 0x8000) ) {
 							address += (ins->code.offset / 2) - overlay_begin_address;
 						} else {
-							dev_dbg(chip->card->dev,
-								"handle_wideop[1]: ROM symbol not reallocated\n");
+							snd_printdd("handle_wideop[1]: ROM symbol not reallocated\n");
 						}
             
 						hival &= 0xFF000;
@@ -105,9 +102,8 @@ static int shadow_and_reallocate_code (struct snd_cs46xx * chip, u32 * data, u32
 						address  = (hival & 0x00FFF) << 5;
 						address |=  loval >> 15;
             
-						dev_dbg(chip->card->dev,
-							"handle_wideop:[2] %05x:%05x addr %04x\n",
-							hival, loval, address);						nreallocated++;
+						snd_printdd("handle_wideop:[2] %05x:%05x addr %04x\n",hival,loval,address);            
+						nreallocated ++;
 					} /* wide_opcodes[j] == wide_op */
 				} /* for */
 			} /* mod_type == 0 ... */
@@ -117,8 +113,7 @@ static int shadow_and_reallocate_code (struct snd_cs46xx * chip, u32 * data, u32
 		ins->code.data[ins->code.size++] = hival;
 	}
 
-	dev_dbg(chip->card->dev,
-		"dsp_spos: %d instructions reallocated\n", nreallocated);
+	snd_printdd("dsp_spos: %d instructions reallocated\n",nreallocated);
 	return nreallocated;
 }
 
@@ -162,8 +157,7 @@ static int add_symbols (struct snd_cs46xx * chip, struct dsp_module_desc * modul
 
 	for (i = 0;i < module->symbol_table.nsymbols; ++i) {
 		if (ins->symbol_table.nsymbols == (DSP_MAX_SYMBOLS - 1)) {
-			dev_err(chip->card->dev,
-				"dsp_spos: symbol table is full\n");
+			snd_printk(KERN_ERR "dsp_spos: symbol table is full\n");
 			return -ENOMEM;
 		}
 
@@ -182,11 +176,8 @@ static int add_symbols (struct snd_cs46xx * chip, struct dsp_module_desc * modul
 
 			ins->symbol_table.nsymbols++;
 		} else {
-#if 0
-			dev_dbg(chip->card->dev,
-				"dsp_spos: symbol <%s> duplicated, probably nothing wrong with that (Cirrus?)\n",
-				module->symbol_table.symbols[i].symbol_name); */
-#endif
+          /* if (0) printk ("dsp_spos: symbol <%s> duplicated, probably nothing wrong with that (Cirrus?)\n",
+                             module->symbol_table.symbols[i].symbol_name); */
 		}
 	}
 
@@ -201,15 +192,14 @@ add_symbol (struct snd_cs46xx * chip, char * symbol_name, u32 address, int type)
 	int index;
 
 	if (ins->symbol_table.nsymbols == (DSP_MAX_SYMBOLS - 1)) {
-		dev_err(chip->card->dev, "dsp_spos: symbol table is full\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol table is full\n");
 		return NULL;
 	}
   
 	if (cs46xx_dsp_lookup_symbol(chip,
 				     symbol_name,
 				     type) != NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol <%s> duplicated\n", symbol_name);
+		snd_printk(KERN_ERR "dsp_spos: symbol <%s> duplicated\n", symbol_name);
 		return NULL;
 	}
 
@@ -235,25 +225,39 @@ struct dsp_spos_instance *cs46xx_dsp_spos_create (struct snd_cs46xx * chip)
 {
 	struct dsp_spos_instance * ins = kzalloc(sizeof(struct dsp_spos_instance), GFP_KERNEL);
 
-	if (ins == NULL)
+	if (ins == NULL) 
 		return NULL;
 
 	/* better to use vmalloc for this big table */
+	ins->symbol_table.nsymbols = 0;
 	ins->symbol_table.symbols = vmalloc(sizeof(struct dsp_symbol_entry) *
 					    DSP_MAX_SYMBOLS);
-	ins->code.data = kmalloc(DSP_CODE_BYTE_SIZE, GFP_KERNEL);
-	ins->modules = kmalloc(sizeof(struct dsp_module_desc) * DSP_MAX_MODULES, GFP_KERNEL);
-	if (!ins->symbol_table.symbols || !ins->code.data || !ins->modules) {
+	ins->symbol_table.highest_frag_index = 0;
+
+	if (ins->symbol_table.symbols == NULL) {
 		cs46xx_dsp_spos_destroy(chip);
 		goto error;
 	}
-	ins->symbol_table.nsymbols = 0;
-	ins->symbol_table.highest_frag_index = 0;
+
 	ins->code.offset = 0;
 	ins->code.size = 0;
+	ins->code.data = kmalloc(DSP_CODE_BYTE_SIZE, GFP_KERNEL);
+
+	if (ins->code.data == NULL) {
+		cs46xx_dsp_spos_destroy(chip);
+		goto error;
+	}
+
 	ins->nscb = 0;
 	ins->ntask = 0;
+
 	ins->nmodules = 0;
+	ins->modules = kmalloc(sizeof(struct dsp_module_desc) * DSP_MAX_MODULES, GFP_KERNEL);
+
+	if (ins->modules == NULL) {
+		cs46xx_dsp_spos_destroy(chip);
+		goto error;
+	}
 
 	/* default SPDIF input sample rate
 	   to 48000 khz */
@@ -267,8 +271,8 @@ struct dsp_spos_instance *cs46xx_dsp_spos_create (struct snd_cs46xx * chip)
 
 	/* set left and right validity bits and
 	   default channel status */
-	ins->spdif_csuv_default =
-		ins->spdif_csuv_stream =
+	ins->spdif_csuv_default = 
+		ins->spdif_csuv_stream =  
 	 /* byte 0 */  ((unsigned int)_wrap_all_bits(  (SNDRV_PCM_DEFAULT_CON_SPDIF        & 0xff)) << 24) |
 	 /* byte 1 */  ((unsigned int)_wrap_all_bits( ((SNDRV_PCM_DEFAULT_CON_SPDIF >> 8) & 0xff)) << 16) |
 	 /* byte 3 */   (unsigned int)_wrap_all_bits(  (SNDRV_PCM_DEFAULT_CON_SPDIF >> 24) & 0xff) |
@@ -277,9 +281,6 @@ struct dsp_spos_instance *cs46xx_dsp_spos_create (struct snd_cs46xx * chip)
 	return ins;
 
 error:
-	kfree(ins->modules);
-	kfree(ins->code.data);
-	vfree(ins->symbol_table.symbols);
 	kfree(ins);
 	return NULL;
 }
@@ -297,9 +298,6 @@ void  cs46xx_dsp_spos_destroy (struct snd_cs46xx * chip)
 		if (ins->scbs[i].deleted) continue;
 
 		cs46xx_dsp_proc_free_scb_desc ( (ins->scbs + i) );
-#ifdef CONFIG_PM_SLEEP
-		kfree(ins->scbs[i].data);
-#endif
 	}
 
 	kfree(ins->code.data);
@@ -315,20 +313,19 @@ static int dsp_load_parameter(struct snd_cs46xx *chip,
 	u32 doffset, dsize;
 
 	if (!parameter) {
-		dev_dbg(chip->card->dev,
-			"dsp_spos: module got no parameter segment\n");
+		snd_printdd("dsp_spos: module got no parameter segment\n");
 		return 0;
 	}
 
 	doffset = (parameter->offset * 4 + DSP_PARAMETER_BYTE_OFFSET);
 	dsize   = parameter->size * 4;
 
-	dev_dbg(chip->card->dev,
-		"dsp_spos: downloading parameter data to chip (%08x-%08x)\n",
+	snd_printdd("dsp_spos: "
+		    "downloading parameter data to chip (%08x-%08x)\n",
 		    doffset,doffset + dsize);
 	if (snd_cs46xx_download (chip, parameter->data, doffset, dsize)) {
-		dev_err(chip->card->dev,
-			"dsp_spos: failed to download parameter data to DSP\n");
+		snd_printk(KERN_ERR "dsp_spos: "
+			   "failed to download parameter data to DSP\n");
 		return -EINVAL;
 	}
 	return 0;
@@ -340,21 +337,18 @@ static int dsp_load_sample(struct snd_cs46xx *chip,
 	u32 doffset, dsize;
 
 	if (!sample) {
-		dev_dbg(chip->card->dev,
-			"dsp_spos: module got no sample segment\n");
+		snd_printdd("dsp_spos: module got no sample segment\n");
 		return 0;
 	}
 
 	doffset = (sample->offset * 4  + DSP_SAMPLE_BYTE_OFFSET);
 	dsize   =  sample->size * 4;
 
-	dev_dbg(chip->card->dev,
-		"dsp_spos: downloading sample data to chip (%08x-%08x)\n",
+	snd_printdd("dsp_spos: downloading sample data to chip (%08x-%08x)\n",
 		    doffset,doffset + dsize);
 
 	if (snd_cs46xx_download (chip,sample->data,doffset,dsize)) {
-		dev_err(chip->card->dev,
-			"dsp_spos: failed to sample data to DSP\n");
+		snd_printk(KERN_ERR "dsp_spos: failed to sample data to DSP\n");
 		return -EINVAL;
 	}
 	return 0;
@@ -368,16 +362,14 @@ int cs46xx_dsp_load_module (struct snd_cs46xx * chip, struct dsp_module_desc * m
 	int err;
 
 	if (ins->nmodules == DSP_MAX_MODULES - 1) {
-		dev_err(chip->card->dev,
-			"dsp_spos: to many modules loaded into DSP\n");
+		snd_printk(KERN_ERR "dsp_spos: to many modules loaded into DSP\n");
 		return -ENOMEM;
 	}
 
-	dev_dbg(chip->card->dev,
-		"dsp_spos: loading module %s into DSP\n", module->module_name);
+	snd_printdd("dsp_spos: loading module %s into DSP\n", module->module_name);
   
 	if (ins->nmodules == 0) {
-		dev_dbg(chip->card->dev, "dsp_spos: clearing parameter area\n");
+		snd_printdd("dsp_spos: clearing parameter area\n");
 		snd_cs46xx_clear_BA1(chip, DSP_PARAMETER_BYTE_OFFSET, DSP_PARAMETER_BYTE_SIZE);
 	}
   
@@ -387,7 +379,7 @@ int cs46xx_dsp_load_module (struct snd_cs46xx * chip, struct dsp_module_desc * m
 		return err;
 
 	if (ins->nmodules == 0) {
-		dev_dbg(chip->card->dev, "dsp_spos: clearing sample area\n");
+		snd_printdd("dsp_spos: clearing sample area\n");
 		snd_cs46xx_clear_BA1(chip, DSP_SAMPLE_BYTE_OFFSET, DSP_SAMPLE_BYTE_SIZE);
 	}
 
@@ -397,17 +389,15 @@ int cs46xx_dsp_load_module (struct snd_cs46xx * chip, struct dsp_module_desc * m
 		return err;
 
 	if (ins->nmodules == 0) {
-		dev_dbg(chip->card->dev, "dsp_spos: clearing code area\n");
+		snd_printdd("dsp_spos: clearing code area\n");
 		snd_cs46xx_clear_BA1(chip, DSP_CODE_BYTE_OFFSET, DSP_CODE_BYTE_SIZE);
 	}
 
 	if (code == NULL) {
-		dev_dbg(chip->card->dev,
-			"dsp_spos: module got no code segment\n");
+		snd_printdd("dsp_spos: module got no code segment\n");
 	} else {
 		if (ins->code.offset + code->size > DSP_CODE_BYTE_SIZE) {
-			dev_err(chip->card->dev,
-				"dsp_spos: no space available in DSP\n");
+			snd_printk(KERN_ERR "dsp_spos: no space available in DSP\n");
 			return -ENOMEM;
 		}
 
@@ -419,22 +409,19 @@ int cs46xx_dsp_load_module (struct snd_cs46xx * chip, struct dsp_module_desc * m
 		if (snd_BUG_ON(!module->symbol_table.symbols))
 			return -ENOMEM;
 		if (add_symbols(chip,module)) {
-			dev_err(chip->card->dev,
-				"dsp_spos: failed to load symbol table\n");
+			snd_printk(KERN_ERR "dsp_spos: failed to load symbol table\n");
 			return -ENOMEM;
 		}
     
 		doffset = (code->offset * 4 + ins->code.offset * 4 + DSP_CODE_BYTE_OFFSET);
 		dsize   = code->size * 4;
-		dev_dbg(chip->card->dev,
-			"dsp_spos: downloading code to chip (%08x-%08x)\n",
+		snd_printdd("dsp_spos: downloading code to chip (%08x-%08x)\n",
 			    doffset,doffset + dsize);   
 
 		module->nfixups = shadow_and_reallocate_code(chip,code->data,code->size,module->overlay_begin_address);
 
 		if (snd_cs46xx_download (chip,(ins->code.data + ins->code.offset),doffset,dsize)) {
-			dev_err(chip->card->dev,
-				"dsp_spos: failed to download code to DSP\n");
+			snd_printk(KERN_ERR "dsp_spos: failed to download code to DSP\n");
 			return -EINVAL;
 		}
 
@@ -468,7 +455,7 @@ cs46xx_dsp_lookup_symbol (struct snd_cs46xx * chip, char * symbol_name, int symb
 	}
 
 #if 0
-	dev_err(chip->card->dev, "dsp_spos: symbol <%s> type %02x not found\n",
+	printk ("dsp_spos: symbol <%s> type %02x not found\n",
 		symbol_name,symbol_type);
 #endif
 
@@ -476,7 +463,7 @@ cs46xx_dsp_lookup_symbol (struct snd_cs46xx * chip, char * symbol_name, int symb
 }
 
 
-#ifdef CONFIG_SND_PROC_FS
+#ifdef CONFIG_PROC_FS
 static struct dsp_symbol_entry *
 cs46xx_dsp_lookup_symbol_addr (struct snd_cs46xx * chip, u32 address, int symbol_type)
 {
@@ -929,8 +916,9 @@ int cs46xx_dsp_proc_done (struct snd_cs46xx *chip)
 
 	return 0;
 }
-#endif /* CONFIG_SND_PROC_FS */
+#endif /* CONFIG_PROC_FS */
 
+static int debug_tree;
 static void _dsp_create_task_tree (struct snd_cs46xx *chip, u32 * task_data,
 				   u32  dest, int size)
 {
@@ -939,13 +927,13 @@ static void _dsp_create_task_tree (struct snd_cs46xx *chip, u32 * task_data,
 	int i;
 
 	for (i = 0; i < size; ++i) {
-		dev_dbg(chip->card->dev, "addr %p, val %08x\n",
-			spdst, task_data[i]);
+		if (debug_tree) printk ("addr %p, val %08x\n",spdst,task_data[i]);
 		writel(task_data[i],spdst);
 		spdst += sizeof(u32);
 	}
 }
 
+static int debug_scb;
 static void _dsp_create_scb (struct snd_cs46xx *chip, u32 * scb_data, u32 dest)
 {
 	void __iomem *spdst = chip->region.idx[1].remap_addr + 
@@ -953,8 +941,7 @@ static void _dsp_create_scb (struct snd_cs46xx *chip, u32 * scb_data, u32 dest)
 	int i;
 
 	for (i = 0; i < 0x10; ++i) {
-		dev_dbg(chip->card->dev, "addr %p, val %08x\n",
-			spdst, scb_data[i]);
+		if (debug_scb) printk ("addr %p, val %08x\n",spdst,scb_data[i]);
 		writel(scb_data[i],spdst);
 		spdst += sizeof(u32);
 	}
@@ -981,18 +968,19 @@ static struct dsp_scb_descriptor * _map_scb (struct snd_cs46xx *chip, char * nam
 	int index;
 
 	if (ins->nscb == DSP_MAX_SCB_DESC - 1) {
-		dev_err(chip->card->dev,
-			"dsp_spos: got no place for other SCB\n");
+		snd_printk(KERN_ERR "dsp_spos: got no place for other SCB\n");
 		return NULL;
 	}
 
 	index = find_free_scb_index (ins);
 
-	memset(&ins->scbs[index], 0, sizeof(ins->scbs[index]));
 	strcpy(ins->scbs[index].scb_name, name);
 	ins->scbs[index].address = dest;
 	ins->scbs[index].index = index;
+	ins->scbs[index].proc_info = NULL;
 	ins->scbs[index].ref_count = 1;
+	ins->scbs[index].deleted = 0;
+	spin_lock_init(&ins->scbs[index].lock);
 
 	desc = (ins->scbs + index);
 	ins->scbs[index].scb_symbol = add_symbol (chip, name, dest, SYMBOL_PARAMETER);
@@ -1013,8 +1001,7 @@ _map_task_tree (struct snd_cs46xx *chip, char * name, u32 dest, u32 size)
 	struct dsp_task_descriptor * desc = NULL;
 
 	if (ins->ntask == DSP_MAX_TASK_DESC - 1) {
-		dev_err(chip->card->dev,
-			"dsp_spos: got no place for other TASK\n");
+		snd_printk(KERN_ERR "dsp_spos: got no place for other TASK\n");
 		return NULL;
 	}
 
@@ -1035,29 +1022,17 @@ _map_task_tree (struct snd_cs46xx *chip, char * name, u32 dest, u32 size)
 	return desc;
 }
 
-#define SCB_BYTES	(0x10 * 4)
-
 struct dsp_scb_descriptor *
 cs46xx_dsp_create_scb (struct snd_cs46xx *chip, char * name, u32 * scb_data, u32 dest)
 {
 	struct dsp_scb_descriptor * desc;
-
-#ifdef CONFIG_PM_SLEEP
-	/* copy the data for resume */
-	scb_data = kmemdup(scb_data, SCB_BYTES, GFP_KERNEL);
-	if (!scb_data)
-		return NULL;
-#endif
 
 	desc = _map_scb (chip,name,dest);
 	if (desc) {
 		desc->data = scb_data;
 		_dsp_create_scb(chip,scb_data,dest);
 	} else {
-		dev_err(chip->card->dev, "dsp_spos: failed to map SCB\n");
-#ifdef CONFIG_PM_SLEEP
-		kfree(scb_data);
-#endif
+		snd_printk(KERN_ERR "dsp_spos: failed to map SCB\n");
 	}
 
 	return desc;
@@ -1075,7 +1050,7 @@ cs46xx_dsp_create_task_tree (struct snd_cs46xx *chip, char * name, u32 * task_da
 		desc->data = task_data;
 		_dsp_create_task_tree(chip,task_data,dest,size);
 	} else {
-		dev_err(chip->card->dev, "dsp_spos: failed to map TASK\n");
+		snd_printk(KERN_ERR "dsp_spos: failed to map TASK\n");
 	}
 
 	return desc;
@@ -1128,36 +1103,31 @@ int cs46xx_dsp_scb_and_task_init (struct snd_cs46xx *chip)
 
 	null_algorithm  = cs46xx_dsp_lookup_symbol(chip, "NULLALGORITHM", SYMBOL_CODE);
 	if (null_algorithm == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol NULLALGORITHM not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol NULLALGORITHM not found\n");
 		return -EIO;
 	}
 
 	fg_task_tree_header_code = cs46xx_dsp_lookup_symbol(chip, "FGTASKTREEHEADERCODE", SYMBOL_CODE);  
 	if (fg_task_tree_header_code == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol FGTASKTREEHEADERCODE not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol FGTASKTREEHEADERCODE not found\n");
 		return -EIO;
 	}
 
 	task_tree_header_code = cs46xx_dsp_lookup_symbol(chip, "TASKTREEHEADERCODE", SYMBOL_CODE);  
 	if (task_tree_header_code == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol TASKTREEHEADERCODE not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol TASKTREEHEADERCODE not found\n");
 		return -EIO;
 	}
   
 	task_tree_thread = cs46xx_dsp_lookup_symbol(chip, "TASKTREETHREAD", SYMBOL_CODE);
 	if (task_tree_thread == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol TASKTREETHREAD not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol TASKTREETHREAD not found\n");
 		return -EIO;
 	}
 
 	magic_snoop_task = cs46xx_dsp_lookup_symbol(chip, "MAGICSNOOPTASK", SYMBOL_CODE);
 	if (magic_snoop_task == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol MAGICSNOOPTASK not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol MAGICSNOOPTASK not found\n");
 		return -EIO;
 	}
   
@@ -1504,7 +1474,7 @@ int cs46xx_dsp_scb_and_task_init (struct snd_cs46xx *chip)
 	return 0;
 
  _fail_end:
-	dev_err(chip->card->dev, "dsp_spos: failed to setup SCB's in DSP\n");
+	snd_printk(KERN_ERR "dsp_spos: failed to setup SCB's in DSP\n");
 	return -EINVAL;
 }
 
@@ -1519,21 +1489,18 @@ static int cs46xx_dsp_async_init (struct snd_cs46xx *chip,
 
 	s16_async_codec_input_task = cs46xx_dsp_lookup_symbol(chip, "S16_ASYNCCODECINPUTTASK", SYMBOL_CODE);
 	if (s16_async_codec_input_task == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol S16_ASYNCCODECINPUTTASK not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol S16_ASYNCCODECINPUTTASK not found\n");
 		return -EIO;
 	}
 	spdifo_task = cs46xx_dsp_lookup_symbol(chip, "SPDIFOTASK", SYMBOL_CODE);
 	if (spdifo_task == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol SPDIFOTASK not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol SPDIFOTASK not found\n");
 		return -EIO;
 	}
 
 	spdifi_task = cs46xx_dsp_lookup_symbol(chip, "SPDIFITASK", SYMBOL_CODE);
 	if (spdifi_task == NULL) {
-		dev_err(chip->card->dev,
-			"dsp_spos: symbol SPDIFITASK not found\n");
+		snd_printk(KERN_ERR "dsp_spos: symbol SPDIFITASK not found\n");
 		return -EIO;
 	}
 
@@ -1914,8 +1881,7 @@ int cs46xx_poke_via_dsp (struct snd_cs46xx *chip, u32 address, u32 data)
 	}
 
 	if (i == 25) {
-		dev_err(chip->card->dev,
-			"dsp_spos: SPIOWriteTask not responding\n");
+		snd_printk(KERN_ERR "dsp_spos: SPIOWriteTask not responding\n");
 		return -EBUSY;
 	}
 
@@ -1969,7 +1935,7 @@ int cs46xx_dsp_set_iec958_volume (struct snd_cs46xx * chip, u16 left, u16 right)
 	return 0;
 }
 
-#ifdef CONFIG_PM_SLEEP
+#ifdef CONFIG_PM
 int cs46xx_dsp_resume(struct snd_cs46xx * chip)
 {
 	struct dsp_spos_instance * ins = chip->dsp_spos_instance;
@@ -2022,28 +1988,7 @@ int cs46xx_dsp_resume(struct snd_cs46xx * chip)
 			continue;
 		_dsp_create_scb(chip, s->data, s->address);
 	}
-	for (i = 0; i < ins->nscb; i++) {
-		struct dsp_scb_descriptor *s = &ins->scbs[i];
-		if (s->deleted)
-			continue;
-		if (s->updated)
-			cs46xx_dsp_spos_update_scb(chip, s);
-		if (s->volume_set)
-			cs46xx_dsp_scb_set_volume(chip, s,
-						  s->volume[0], s->volume[1]);
-	}
-	if (ins->spdif_status_out & DSP_SPDIF_STATUS_HW_ENABLED) {
-		cs46xx_dsp_enable_spdif_hw(chip);
-		snd_cs46xx_poke(chip, (ins->ref_snoop_scb->address + 2) << 2,
-				(OUTPUT_SNOOP_BUFFER + 0x10) << 0x10);
-		if (ins->spdif_status_out & DSP_SPDIF_STATUS_PLAYBACK_OPEN)
-			cs46xx_poke_via_dsp(chip, SP_SPDOUT_CSUV,
-					    ins->spdif_csuv_stream);
-	}
-	if (chip->dsp_spos_instance->spdif_status_in) {
-		cs46xx_poke_via_dsp(chip, SP_ASER_COUNTDOWN, 0x80000005);
-		cs46xx_poke_via_dsp(chip, SP_SPDIN_CONTROL, 0x800003ff);
-	}
+
 	return 0;
 }
 #endif

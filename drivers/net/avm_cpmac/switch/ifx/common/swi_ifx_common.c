@@ -33,6 +33,7 @@
 #ifdef CONFIG_AVM_PA
 #include <linux/avm_pa.h>
 #include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_intern.h>
 #include <linux/avm_pa_ifx_multiplexer.h>
 #endif
 
@@ -503,7 +504,7 @@ int ifx_ppa_try_to_accelerate( avm_pid_handle pid_handle, struct sk_buff *skb ){
         virtdev = hwinfo->virt_rx_dev;
 
     if ( !virtdev
-        || ( virtdev->hw_dev_id > MAX_PPA_PUSHTHROUGH_DEVICES - 1)
+        || ( virtdev->hw_dev_id > MAX_PPA_PUSHTHROUGH_DEVICES)
         || ( virtdev != ppa_virt_rx_devs[ virtdev->hw_dev_id ] )){
 
             dbg( "hw_dev_id is not registerd for avm_pid_handle=%d", pid_handle );
@@ -619,7 +620,7 @@ int ifx_ppa_alloc_virtual_tx_device(avm_pid_handle pid_handle){
         if ( (ppa_virt_tx_devs[i] == NULL) && (ppa_virt_rx_devs[i] != NULL) ){
             /*--- we only allow a tx-channel if a rx-channel exists ---*/
             if (ppa_virt_rx_devs[i]->pid_handle != pid_handle) {
-                goto failed;
+                i = MAX_PPA_PUSHTHROUGH_DEVICES;
             }
 
             ppa_virt_tx_devs[i] = virtdev;
@@ -645,7 +646,6 @@ int ifx_ppa_alloc_virtual_tx_device(avm_pid_handle pid_handle){
         }
     }
 
-failed:
     err("alloc virtual tx for pid %d FAILED ", pid_handle);
     if (virtdev)
         kfree(virtdev);

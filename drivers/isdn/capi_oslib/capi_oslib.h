@@ -10,55 +10,55 @@
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _adr_map {
-	unsigned int size;  /* 4K Blocks */
-	unsigned int len;   /* bytes of memory area */
-	void *user;         /* user space base adr */
-	struct _adr_map_pages {
-		enum _entry_use InUse;
-		struct page *P;
-		void *user;
-		void *kernel;
-		unsigned len;
-	} pages[1];
+    unsigned int size;  /* 4K Blocks */
+    unsigned int len;   /* bytes of memory area */
+    void *user;         /* user space base adr */
+    struct _adr_map_pages {
+        enum _entry_use InUse;
+        struct page *P;
+        void *user;
+        void *kernel;
+        unsigned len;
+    } pages[1];
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _capi_oslib_open_data {
-	struct _capi_oslib_open_data *next;
-	struct _capi_oslib_open_data *prev;
-	wait_queue_head_t wait_queue;
-	struct fown_struct *pf_owner;
-	struct fasync_struct *fasync;
+    struct _capi_oslib_open_data *next;
+    struct _capi_oslib_open_data *prev;
+    wait_queue_head_t wait_queue;
+    struct fown_struct *pf_owner;
+    struct fasync_struct *fasync;
 #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS)
-	unsigned char put_message_buffer[MAX_CAPI_MESSAGE_SIZE];
-	unsigned char get_message_buffer[MAX_CAPI_MESSAGE_SIZE + (sizeof(struct __attribute__ ((packed)) _capi_message)) + 8];
+    unsigned char put_message_buffer[MAX_CAPI_MESSAGE_SIZE];
+    unsigned char get_message_buffer[MAX_CAPI_MESSAGE_SIZE + (sizeof(struct __attribute__ ((packed)) _capi_message)) + 8];
 #endif /*--- #if defined(CAPI_OSLIB_USE_LOCAL_BUFFERS) ---*/
-	struct _adr_map *data_buffer;
-	struct _adr_b3_ind_data *b3_data; /* max window size * max nccis */
+    struct _adr_map *data_buffer;
+    struct _adr_b3_ind_data *b3_data; /* max window size * max nccis */
 
-	unsigned int ApplId;
-	unsigned int last_error;
-	struct capi_pipe *read_pipe;
-	enum _capi_source mode;
-	/*--------------------------------------------------------------------------------------*\
-	\*--------------------------------------------------------------------------------------*/
-	unsigned int B3BlockSize;
-	unsigned int AllocB3BlockSize;
-	unsigned int B3WindowSize;
-	unsigned int MaxNCCIs;
-	unsigned int MessageBufferSize;
+    unsigned int ApplId;
+    unsigned int last_error;
+    struct capi_pipe *read_pipe;
+    enum _capi_source mode;
+    /*--------------------------------------------------------------------------------------*\
+    \*--------------------------------------------------------------------------------------*/
+    unsigned int B3BlockSize;
+    unsigned int AllocB3BlockSize;
+    unsigned int B3WindowSize;
+    unsigned int MaxNCCIs;
+    unsigned int MessageBufferSize;
 };
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 struct _capi_oslib {
-	dev_t         device;
-	struct cdev  *cdev;
+    dev_t         device;
+    struct cdev  *cdev;
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19)
-	struct class *osclass;
+    struct class *osclass;
 #endif/*--- #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 19) ---*/
-	unsigned int  activated;
+    unsigned int  activated;
 };
 
 /*------------------------------------------------------------------------------------------*\

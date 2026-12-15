@@ -6,12 +6,7 @@
 #include "../switch/atheros/atheros_mac.h"
 #include "../phy/phy_11G.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t hw173_gmac1, hw173_ath_switch, hw173_module_eth0;
 

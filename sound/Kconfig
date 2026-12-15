@@ -1,3 +1,6 @@
+# sound/Config.in
+#
+
 menuconfig SOUND
 	tristate "Sound card support"
 	depends on HAS_IOMEM
@@ -52,11 +55,14 @@ config SOUND_OSS_CORE_PRECLAIM
 
 	  Disabling this allows alternative OSS implementations.
 
-	  If unsure, say Y.
+	  Please read Documentation/feature-removal-schedule.txt for
+	  details.
+
+	  If unusre, say Y.
 
 source "sound/oss/dmasound/Kconfig"
 
-if !M68K && !UML
+if !M68K
 
 menuconfig SND
 	tristate "Advanced Linux Sound Architecture"
@@ -76,8 +82,6 @@ source "sound/isa/Kconfig"
 
 source "sound/pci/Kconfig"
 
-source "sound/hda/Kconfig"
-
 source "sound/ppc/Kconfig"
 
 source "sound/aoa/Kconfig"
@@ -95,8 +99,6 @@ source "sound/sh/Kconfig"
 # the following will depend on the order of config.
 # here assuming USB is defined before ALSA
 source "sound/usb/Kconfig"
-
-source "sound/firewire/Kconfig"
 
 # the following will depend on the order of config.
 # here assuming PCMCIA is defined before ALSA
@@ -134,3 +136,4 @@ config AC97_BUS
 	  sound subsystem and other function drivers completely unrelated to
 	  sound although they're sharing the AC97 bus. Concerned drivers
 	  should "select" this.
+

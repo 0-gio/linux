@@ -295,8 +295,7 @@ static int mei_dsm_cb_func(unsigned int *p_error_vector)
 #endif /*--- defined(CONFIG_IFX_VECTOR_TIMER_CHECK) && CONFIG_IFX_VECTOR_TIMER_CHECK ---*/
 
         skb->dev = g_ptm_net_dev;
-        /* highest globally known priority as defined by dsld.c */
-        skb->priority = TC_H_MAKE(10,1);
+        skb->priority = TC_H_MAKE(10,0);
         dump_skb(skb, ~0, "vectoring TX", 0, 0, 1, 0);
         skb_queue_tail(&vector_irq_queue, skb);
         tasklet_schedule(&vector_irq_tasklet);

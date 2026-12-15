@@ -20,8 +20,8 @@ avmnet_device_t hw220x_avmnet_avm_device_0 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ether_setup,
    .device_setup_priv = NULL,
-   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN
-                        | AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN,
+   /*--- .mac_module        = &hw220x_avmnet_mac_7port_1, ---*/
    .vlanID            = 1,
    .vlanCFG           = S17_VTU_FUNC0_VALID | S17_VTU_FUNC0_IVL_EN |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT0(VLANMODE_TAGGED) |
@@ -31,11 +31,6 @@ avmnet_device_t hw220x_avmnet_avm_device_0 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw220x_avmnet_avm_device_1 =
@@ -51,8 +46,8 @@ avmnet_device_t hw220x_avmnet_avm_device_1 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ether_setup,
    .device_setup_priv = NULL,
-   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN
-                        | AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN,
+   /*--- .mac_module        = &hw220x_avmnet_mac_7port_1, ---*/
    .vlanID            = 2,
    .vlanCFG           = S17_VTU_FUNC0_VALID | S17_VTU_FUNC0_IVL_EN |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT0(VLANMODE_TAGGED) |
@@ -62,48 +57,12 @@ avmnet_device_t hw220x_avmnet_avm_device_1 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t hw220x_avmnet_avm_device_2 =
 {
    .device            = NULL,
    .device_name       = "eth3",
-   .external_port_no  = 3,
-#if defined(CONFIG_AVM_SCATTER_GATHER)
-   .net_dev_features  =  NETIF_F_SG | NETIF_F_IP_CSUM,
-#endif
-   .device_ops        = {
-                        },
-   .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
-   .device_setup      = ether_setup,
-   .device_setup_priv = NULL,
-   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN
-                        | AVMNET_DEVICE_IFXPPA_ETH_LAN,
-   .vlanID            = 3,
-   .vlanCFG           = S17_VTU_FUNC0_VALID | S17_VTU_FUNC0_IVL_EN |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT0(VLANMODE_TAGGED) |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT1(VLANMODE_NOMEMBER) |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT2(VLANMODE_NOMEMBER) |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT3(VLANMODE_UNTAGGED) |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
-                        S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
-};
-
-avmnet_device_t hw220x_avmnet_avm_device_3 =
-{
-   .device            = NULL,
-   .device_name       = "eth2",
    .external_port_no  = 2,
 #if defined(CONFIG_AVM_SCATTER_GATHER)
    .net_dev_features  =  NETIF_F_SG | NETIF_F_IP_CSUM,
@@ -113,8 +72,34 @@ avmnet_device_t hw220x_avmnet_avm_device_3 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ether_setup,
    .device_setup_priv = NULL,
-   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN
-                        | AVMNET_DEVICE_IFXPPA_ETH_LAN,
+   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN,
+   /*--- .mac_module        = &hw220x_avmnet_mac_7port_1, ---*/
+   .vlanID            = 3,
+   .vlanCFG           = S17_VTU_FUNC0_VALID | S17_VTU_FUNC0_IVL_EN |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT0(VLANMODE_TAGGED) |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT1(VLANMODE_NOMEMBER) |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT2(VLANMODE_NOMEMBER) |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT3(VLANMODE_UNTAGGED) |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_NOMEMBER) |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
+                        S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
+};
+
+avmnet_device_t hw220x_avmnet_avm_device_3 =
+{
+   .device            = NULL,
+   .device_name       = "eth2",
+   .external_port_no  = 3,
+#if defined(CONFIG_AVM_SCATTER_GATHER)
+   .net_dev_features  =  NETIF_F_SG | NETIF_F_IP_CSUM,
+#endif
+   .device_ops        = {
+                        },
+   .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
+   .device_setup      = ether_setup,
+   .device_setup_priv = NULL,
+   .flags             = AVMNET_CONFIG_FLAG_USE_VLAN,
+   /*--- .mac_module        = &hw220x_avmnet_mac_7port_1, ---*/
    .vlanID            = 4,
    .vlanCFG           = S17_VTU_FUNC0_VALID | S17_VTU_FUNC0_IVL_EN |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT0(VLANMODE_TAGGED) |
@@ -124,11 +109,6 @@ avmnet_device_t hw220x_avmnet_avm_device_3 =
                         S17_VTU_FUNC0_EG_VLANMODE_PORT4(VLANMODE_UNTAGGED) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT5(VLANMODE_NOMEMBER) |
                         S17_VTU_FUNC0_EG_VLANMODE_PORT6(VLANMODE_NOMEMBER),
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS_64,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t *hw220x_avmnet_avm_devices[] = {
@@ -179,6 +159,7 @@ avmnet_module_t hw220x_avmnet =
 avmnet_module_t hw220x_ath_switch  =
 {
     .name           = "ar8327",
+//    .device_id      = &hw220x_avmnet_avm_device_6,   /*--- das Interface zum hw220x_avmnet_mac_7port_1 wird hier initialisiert ---*/
     .type           = avmnet_modtype_switch,
     .priv           = NULL,
     .initdata.swi   = {

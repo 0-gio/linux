@@ -46,9 +46,9 @@
 #define MMU_VPN_MASK	0xfffff000
 
 #if defined(CONFIG_SUPERH32)
-#include <asm/mmu_context_32.h>
+#include "mmu_context_32.h"
 #else
-#include <asm/mmu_context_64.h>
+#include "mmu_context_64.h"
 #endif
 
 /*
@@ -81,7 +81,7 @@ static inline void get_mmu_context(struct mm_struct *mm, unsigned int cpu)
 
 		/*
 		 * Fix version; Note that we avoid version #0
-		 * to distinguish NO_CONTEXT.
+		 * to distingush NO_CONTEXT.
 		 */
 		if (!asid)
 			asid = MMU_CONTEXT_FIRST_VERSION;
@@ -99,7 +99,7 @@ static inline int init_new_context(struct task_struct *tsk,
 {
 	int i;
 
-	for_each_online_cpu(i)
+	for (i = 0; i < num_online_cpus(); i++)
 		cpu_context(i, mm) = NO_CONTEXT;
 
 	return 0;
@@ -158,7 +158,7 @@ static inline void enable_mmu(void)
 	unsigned int cpu = smp_processor_id();
 
 	/* Enable MMU */
-	__raw_writel(MMU_CONTROL_INIT, MMUCR);
+	ctrl_outl(MMU_CONTROL_INIT, MMUCR);
 	ctrl_barrier();
 
 	if (asid_cache(cpu) == NO_CONTEXT)
@@ -171,9 +171,9 @@ static inline void disable_mmu(void)
 {
 	unsigned long cr;
 
-	cr = __raw_readl(MMUCR);
+	cr = ctrl_inl(MMUCR);
 	cr &= ~MMU_CONTROL_INIT;
-	__raw_writel(cr, MMUCR);
+	ctrl_outl(cr, MMUCR);
 
 	ctrl_barrier();
 }

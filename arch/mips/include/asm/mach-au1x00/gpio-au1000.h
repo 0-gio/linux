@@ -12,35 +12,18 @@
 #include <asm/mach-au1x00/au1000.h>
 
 /* The default GPIO numberspace as documented in the Alchemy manuals.
- * GPIO0-31 from GPIO1 block,	GPIO200-215 from GPIO2 block.
+ * GPIO0-31 from GPIO1 block,   GPIO200-215 from GPIO2 block.
  */
 #define ALCHEMY_GPIO1_BASE	0
 #define ALCHEMY_GPIO2_BASE	200
 
 #define ALCHEMY_GPIO1_NUM	32
 #define ALCHEMY_GPIO2_NUM	16
-#define ALCHEMY_GPIO1_MAX	(ALCHEMY_GPIO1_BASE + ALCHEMY_GPIO1_NUM - 1)
+#define ALCHEMY_GPIO1_MAX 	(ALCHEMY_GPIO1_BASE + ALCHEMY_GPIO1_NUM - 1)
 #define ALCHEMY_GPIO2_MAX	(ALCHEMY_GPIO2_BASE + ALCHEMY_GPIO2_NUM - 1)
 
 #define MAKE_IRQ(intc, off)	(AU1000_INTC##intc##_INT_BASE + (off))
 
-/* GPIO1 registers within SYS_ area */
-#define AU1000_SYS_TRIOUTRD	0x100
-#define AU1000_SYS_TRIOUTCLR	0x100
-#define AU1000_SYS_OUTPUTRD	0x108
-#define AU1000_SYS_OUTPUTSET	0x108
-#define AU1000_SYS_OUTPUTCLR	0x10C
-#define AU1000_SYS_PINSTATERD	0x110
-#define AU1000_SYS_PININPUTEN	0x110
-
-/* register offsets within GPIO2 block */
-#define AU1000_GPIO2_DIR	0x00
-#define AU1000_GPIO2_OUTPUT	0x08
-#define AU1000_GPIO2_PINSTATE	0x0C
-#define AU1000_GPIO2_INTENABLE	0x10
-#define AU1000_GPIO2_ENABLE	0x14
-
-struct gpio;
 
 static inline int au1000_gpio1_to_irq(int gpio)
 {
@@ -52,13 +35,15 @@ static inline int au1000_gpio2_to_irq(int gpio)
 	return -ENXIO;
 }
 
+#ifdef CONFIG_SOC_AU1000
 static inline int au1000_irq_to_gpio(int irq)
 {
-	if ((irq >= AU1000_GPIO0_INT) && (irq <= AU1000_GPIO31_INT))
-		return ALCHEMY_GPIO1_BASE + (irq - AU1000_GPIO0_INT) + 0;
+	if ((irq >= AU1000_GPIO_0) && (irq <= AU1000_GPIO_31))
+		return ALCHEMY_GPIO1_BASE + (irq - AU1000_GPIO_0) + 0;
 
 	return -ENXIO;
 }
+#endif
 
 static inline int au1500_gpio1_to_irq(int gpio)
 {
@@ -67,7 +52,7 @@ static inline int au1500_gpio1_to_irq(int gpio)
 	switch (gpio) {
 	case 0 ... 15:
 	case 20:
-	case 23 ... 28: return MAKE_IRQ(1, gpio);
+	case 23 ... 28:	return MAKE_IRQ(1, gpio);
 	}
 
 	return -ENXIO;
@@ -86,25 +71,27 @@ static inline int au1500_gpio2_to_irq(int gpio)
 	return -ENXIO;
 }
 
+#ifdef CONFIG_SOC_AU1500
 static inline int au1500_irq_to_gpio(int irq)
 {
 	switch (irq) {
-	case AU1500_GPIO0_INT ... AU1500_GPIO15_INT:
-	case AU1500_GPIO20_INT:
-	case AU1500_GPIO23_INT ... AU1500_GPIO28_INT:
-		return ALCHEMY_GPIO1_BASE + (irq - AU1500_GPIO0_INT) + 0;
-	case AU1500_GPIO200_INT ... AU1500_GPIO203_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO200_INT) + 0;
-	case AU1500_GPIO204_INT ... AU1500_GPIO205_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO204_INT) + 4;
-	case AU1500_GPIO206_INT ... AU1500_GPIO207_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO206_INT) + 6;
-	case AU1500_GPIO208_215_INT:
+	case AU1000_GPIO_0 ... AU1000_GPIO_15:
+	case AU1500_GPIO_20:
+	case AU1500_GPIO_23 ... AU1500_GPIO_28:
+		return ALCHEMY_GPIO1_BASE + (irq - AU1000_GPIO_0) + 0;
+	case AU1500_GPIO_200 ... AU1500_GPIO_203:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO_200) + 0;
+	case AU1500_GPIO_204 ... AU1500_GPIO_205:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO_204) + 4;
+	case AU1500_GPIO_206 ... AU1500_GPIO_207:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO_206) + 6;
+	case AU1500_GPIO_208_215:
 		return ALCHEMY_GPIO2_BASE + 8;
 	}
 
 	return -ENXIO;
 }
+#endif
 
 static inline int au1100_gpio1_to_irq(int gpio)
 {
@@ -121,17 +108,19 @@ static inline int au1100_gpio2_to_irq(int gpio)
 	return -ENXIO;
 }
 
+#ifdef CONFIG_SOC_AU1100
 static inline int au1100_irq_to_gpio(int irq)
 {
 	switch (irq) {
-	case AU1100_GPIO0_INT ... AU1100_GPIO31_INT:
-		return ALCHEMY_GPIO1_BASE + (irq - AU1100_GPIO0_INT) + 0;
-	case AU1100_GPIO208_215_INT:
+	case AU1000_GPIO_0 ... AU1000_GPIO_31:
+		return ALCHEMY_GPIO1_BASE + (irq - AU1000_GPIO_0) + 0;
+	case AU1100_GPIO_208_215:
 		return ALCHEMY_GPIO2_BASE + 8;
 	}
 
 	return -ENXIO;
 }
+#endif
 
 static inline int au1550_gpio1_to_irq(int gpio)
 {
@@ -139,8 +128,8 @@ static inline int au1550_gpio1_to_irq(int gpio)
 
 	switch (gpio) {
 	case 0 ... 15:
-	case 20 ... 28: return MAKE_IRQ(1, gpio);
-	case 16 ... 17: return MAKE_IRQ(1, 18 + gpio - 16);
+	case 20 ... 28:	return MAKE_IRQ(1, gpio);
+	case 16 ... 17:	return MAKE_IRQ(1, 18 + gpio - 16);
 	}
 
 	return -ENXIO;
@@ -152,30 +141,32 @@ static inline int au1550_gpio2_to_irq(int gpio)
 
 	switch (gpio) {
 	case 0:		return MAKE_IRQ(1, 16);
-	case 1 ... 5:	return MAKE_IRQ(1, 17); /* shared GPIO201_205 */
+	case 1 ... 5:	return MAKE_IRQ(1, 17);	/* shared GPIO201_205 */
 	case 6 ... 7:	return MAKE_IRQ(1, 29 + gpio - 6);
-	case 8 ... 15:	return MAKE_IRQ(1, 31); /* shared GPIO208_215 */
+	case 8 ... 15:	return MAKE_IRQ(1, 31);	/* shared GPIO208_215 */
 	}
 
 	return -ENXIO;
 }
 
+#ifdef CONFIG_SOC_AU1550
 static inline int au1550_irq_to_gpio(int irq)
 {
 	switch (irq) {
-	case AU1550_GPIO0_INT ... AU1550_GPIO15_INT:
-		return ALCHEMY_GPIO1_BASE + (irq - AU1550_GPIO0_INT) + 0;
-	case AU1550_GPIO200_INT:
-	case AU1550_GPIO201_205_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1550_GPIO200_INT) + 0;
-	case AU1550_GPIO16_INT ... AU1550_GPIO28_INT:
-		return ALCHEMY_GPIO1_BASE + (irq - AU1550_GPIO16_INT) + 16;
-	case AU1550_GPIO206_INT ... AU1550_GPIO208_215_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1550_GPIO206_INT) + 6;
+	case AU1000_GPIO_0 ... AU1000_GPIO_15:
+		return ALCHEMY_GPIO1_BASE + (irq - AU1000_GPIO_0) + 0;
+	case AU1550_GPIO_200:
+	case AU1500_GPIO_201_205:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1550_GPIO_200) + 0;
+	case AU1500_GPIO_16 ... AU1500_GPIO_28:
+		return ALCHEMY_GPIO1_BASE + (irq - AU1500_GPIO_16) + 16;
+	case AU1500_GPIO_206 ... AU1500_GPIO_208_218:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1500_GPIO_206) + 6;
 	}
 
 	return -ENXIO;
 }
+#endif
 
 static inline int au1200_gpio1_to_irq(int gpio)
 {
@@ -190,27 +181,29 @@ static inline int au1200_gpio2_to_irq(int gpio)
 	case 0 ... 2:	return MAKE_IRQ(0, 5 + gpio - 0);
 	case 3:		return MAKE_IRQ(0, 22);
 	case 4 ... 7:	return MAKE_IRQ(0, 24 + gpio - 4);
-	case 8 ... 15:	return MAKE_IRQ(0, 28); /* shared GPIO208_215 */
+	case 8 ... 15:	return MAKE_IRQ(0, 28);	/* shared GPIO208_215 */
 	}
 
 	return -ENXIO;
 }
 
+#ifdef CONFIG_SOC_AU1200
 static inline int au1200_irq_to_gpio(int irq)
 {
 	switch (irq) {
-	case AU1200_GPIO0_INT ... AU1200_GPIO31_INT:
-		return ALCHEMY_GPIO1_BASE + (irq - AU1200_GPIO0_INT) + 0;
-	case AU1200_GPIO200_INT ... AU1200_GPIO202_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1200_GPIO200_INT) + 0;
-	case AU1200_GPIO203_INT:
+	case AU1000_GPIO_0 ... AU1000_GPIO_31:
+		return ALCHEMY_GPIO1_BASE + (irq - AU1000_GPIO_0) + 0;
+	case AU1200_GPIO_200 ... AU1200_GPIO_202:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1200_GPIO_200) + 0;
+	case AU1200_GPIO_203:
 		return ALCHEMY_GPIO2_BASE + 3;
-	case AU1200_GPIO204_INT ... AU1200_GPIO208_215_INT:
-		return ALCHEMY_GPIO2_BASE + (irq - AU1200_GPIO204_INT) + 4;
+	case AU1200_GPIO_204 ... AU1200_GPIO_208_215:
+		return ALCHEMY_GPIO2_BASE + (irq - AU1200_GPIO_204) + 4;
 	}
 
 	return -ENXIO;
 }
+#endif
 
 /*
  * GPIO1 block macros for common linux gpio functions.
@@ -218,20 +211,22 @@ static inline int au1200_irq_to_gpio(int irq)
 static inline void alchemy_gpio1_set_value(int gpio, int v)
 {
 	unsigned long mask = 1 << (gpio - ALCHEMY_GPIO1_BASE);
-	unsigned long r = v ? AU1000_SYS_OUTPUTSET : AU1000_SYS_OUTPUTCLR;
-	alchemy_wrsys(mask, r);
+	unsigned long r = v ? SYS_OUTPUTSET : SYS_OUTPUTCLR;
+	au_writel(mask, r);
+	au_sync();
 }
 
 static inline int alchemy_gpio1_get_value(int gpio)
 {
 	unsigned long mask = 1 << (gpio - ALCHEMY_GPIO1_BASE);
-	return alchemy_rdsys(AU1000_SYS_PINSTATERD) & mask;
+	return au_readl(SYS_PINSTATERD) & mask;
 }
 
 static inline int alchemy_gpio1_direction_input(int gpio)
 {
 	unsigned long mask = 1 << (gpio - ALCHEMY_GPIO1_BASE);
-	alchemy_wrsys(mask, AU1000_SYS_TRIOUTCLR);
+	au_writel(mask, SYS_TRIOUTCLR);
+	au_sync();
 	return 0;
 }
 
@@ -251,30 +246,19 @@ static inline int alchemy_gpio1_is_valid(int gpio)
 
 static inline int alchemy_gpio1_to_irq(int gpio)
 {
-	switch (alchemy_get_cputype()) {
-	case ALCHEMY_CPU_AU1000:
-		return au1000_gpio1_to_irq(gpio);
-	case ALCHEMY_CPU_AU1100:
-		return au1100_gpio1_to_irq(gpio);
-	case ALCHEMY_CPU_AU1500:
-		return au1500_gpio1_to_irq(gpio);
-	case ALCHEMY_CPU_AU1550:
-		return au1550_gpio1_to_irq(gpio);
-	case ALCHEMY_CPU_AU1200:
-		return au1200_gpio1_to_irq(gpio);
-	}
+#if defined(CONFIG_SOC_AU1000)
+	return au1000_gpio1_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1100)
+	return au1100_gpio1_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1500)
+	return au1500_gpio1_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1550)
+	return au1550_gpio1_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1200)
+	return au1200_gpio1_to_irq(gpio);
+#else
 	return -ENXIO;
-}
-
-/* On Au1000, Au1500 and Au1100 GPIOs won't work as inputs before
- * SYS_PININPUTEN is written to at least once.  On Au1550/Au1200/Au1300 this
- * register enables use of GPIOs as wake source.
- */
-static inline void alchemy_gpio1_input_enable(void)
-{
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1000_SYS_PHYS_ADDR);
-	__raw_writel(0, base + 0x110);		/* the write op is key */
-	wmb();
+#endif
 }
 
 /*
@@ -283,32 +267,27 @@ static inline void alchemy_gpio1_input_enable(void)
  */
 static inline void __alchemy_gpio2_mod_dir(int gpio, int to_out)
 {
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1500_GPIO2_PHYS_ADDR);
 	unsigned long mask = 1 << (gpio - ALCHEMY_GPIO2_BASE);
-	unsigned long d = __raw_readl(base + AU1000_GPIO2_DIR);
-
+	unsigned long d = au_readl(GPIO2_DIR);
 	if (to_out)
 		d |= mask;
 	else
 		d &= ~mask;
-	__raw_writel(d, base + AU1000_GPIO2_DIR);
-	wmb();
+	au_writel(d, GPIO2_DIR);
+	au_sync();
 }
 
 static inline void alchemy_gpio2_set_value(int gpio, int v)
 {
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1500_GPIO2_PHYS_ADDR);
 	unsigned long mask;
 	mask = ((v) ? 0x00010001 : 0x00010000) << (gpio - ALCHEMY_GPIO2_BASE);
-	__raw_writel(mask, base + AU1000_GPIO2_OUTPUT);
-	wmb();
+	au_writel(mask, GPIO2_OUTPUT);
+	au_sync();
 }
 
 static inline int alchemy_gpio2_get_value(int gpio)
 {
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1500_GPIO2_PHYS_ADDR);
-	return __raw_readl(base + AU1000_GPIO2_PINSTATE) &
-				(1 << (gpio - ALCHEMY_GPIO2_BASE));
+	return au_readl(GPIO2_PINSTATE) & (1 << (gpio - ALCHEMY_GPIO2_BASE));
 }
 
 static inline int alchemy_gpio2_direction_input(int gpio)
@@ -337,35 +316,44 @@ static inline int alchemy_gpio2_is_valid(int gpio)
 
 static inline int alchemy_gpio2_to_irq(int gpio)
 {
-	switch (alchemy_get_cputype()) {
-	case ALCHEMY_CPU_AU1000:
-		return au1000_gpio2_to_irq(gpio);
-	case ALCHEMY_CPU_AU1100:
-		return au1100_gpio2_to_irq(gpio);
-	case ALCHEMY_CPU_AU1500:
-		return au1500_gpio2_to_irq(gpio);
-	case ALCHEMY_CPU_AU1550:
-		return au1550_gpio2_to_irq(gpio);
-	case ALCHEMY_CPU_AU1200:
-		return au1200_gpio2_to_irq(gpio);
-	}
+#if defined(CONFIG_SOC_AU1000)
+	return au1000_gpio2_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1100)
+	return au1100_gpio2_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1500)
+	return au1500_gpio2_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1550)
+	return au1550_gpio2_to_irq(gpio);
+#elif defined(CONFIG_SOC_AU1200)
+	return au1200_gpio2_to_irq(gpio);
+#else
 	return -ENXIO;
+#endif
 }
 
 /**********************************************************************/
+
+/* On Au1000, Au1500 and Au1100 GPIOs won't work as inputs before
+ * SYS_PININPUTEN is written to at least once.  On Au1550/Au1200 this
+ * register enables use of GPIOs as wake source.
+ */
+static inline void alchemy_gpio1_input_enable(void)
+{
+	au_writel(0, SYS_PININPUTEN);	/* the write op is key */
+	au_sync();
+}
 
 /* GPIO2 shared interrupts and control */
 
 static inline void __alchemy_gpio2_mod_int(int gpio2, int en)
 {
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1500_GPIO2_PHYS_ADDR);
-	unsigned long r = __raw_readl(base + AU1000_GPIO2_INTENABLE);
+	unsigned long r = au_readl(GPIO2_INTENABLE);
 	if (en)
 		r |= 1 << gpio2;
 	else
 		r &= ~(1 << gpio2);
-	__raw_writel(r, base + AU1000_GPIO2_INTENABLE);
-	wmb();
+	au_writel(r, GPIO2_INTENABLE);
+	au_sync();
 }
 
 /**
@@ -396,13 +384,10 @@ static inline void alchemy_gpio2_enable_int(int gpio2)
 
 	gpio2 -= ALCHEMY_GPIO2_BASE;
 
+#if defined(CONFIG_SOC_AU1100) || defined(CONFIG_SOC_AU1500)
 	/* Au1100/Au1500 have GPIO208-215 enable bits at 0..7 */
-	switch (alchemy_get_cputype()) {
-	case ALCHEMY_CPU_AU1100:
-	case ALCHEMY_CPU_AU1500:
-		gpio2 -= 8;
-	}
-
+	gpio2 -= 8;
+#endif
 	local_irq_save(flags);
 	__alchemy_gpio2_mod_int(gpio2, 1);
 	local_irq_restore(flags);
@@ -420,13 +405,10 @@ static inline void alchemy_gpio2_disable_int(int gpio2)
 
 	gpio2 -= ALCHEMY_GPIO2_BASE;
 
+#if defined(CONFIG_SOC_AU1100) || defined(CONFIG_SOC_AU1500)
 	/* Au1100/Au1500 have GPIO208-215 enable bits at 0..7 */
-	switch (alchemy_get_cputype()) {
-	case ALCHEMY_CPU_AU1100:
-	case ALCHEMY_CPU_AU1500:
-		gpio2 -= 8;
-	}
-
+	gpio2 -= 8;
+#endif
 	local_irq_save(flags);
 	__alchemy_gpio2_mod_int(gpio2, 0);
 	local_irq_restore(flags);
@@ -435,16 +417,15 @@ static inline void alchemy_gpio2_disable_int(int gpio2)
 /**
  * alchemy_gpio2_enable -  Activate GPIO2 block.
  *
- * The GPIO2 block must be enabled excplicitly to work.	 On systems
+ * The GPIO2 block must be enabled excplicitly to work.  On systems
  * where this isn't done by the bootloader, this macro can be used.
  */
 static inline void alchemy_gpio2_enable(void)
 {
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1500_GPIO2_PHYS_ADDR);
-	__raw_writel(3, base + AU1000_GPIO2_ENABLE);	/* reset, clock enabled */
-	wmb();
-	__raw_writel(1, base + AU1000_GPIO2_ENABLE);	/* clock enabled */
-	wmb();
+	au_writel(3, GPIO2_ENABLE);	/* reset, clock enabled */
+	au_sync();
+	au_writel(1, GPIO2_ENABLE);	/* clock enabled */
+	au_sync();
 }
 
 /**
@@ -454,9 +435,8 @@ static inline void alchemy_gpio2_enable(void)
  */
 static inline void alchemy_gpio2_disable(void)
 {
-	void __iomem *base = (void __iomem *)KSEG1ADDR(AU1500_GPIO2_PHYS_ADDR);
-	__raw_writel(2, base + AU1000_GPIO2_ENABLE);	/* reset, clock disabled */
-	wmb();
+	au_writel(2, GPIO2_ENABLE);	/* reset, clock disabled */
+	au_sync();
 }
 
 /**********************************************************************/
@@ -514,19 +494,122 @@ static inline int alchemy_gpio_to_irq(int gpio)
 
 static inline int alchemy_irq_to_gpio(int irq)
 {
-	switch (alchemy_get_cputype()) {
-	case ALCHEMY_CPU_AU1000:
-		return au1000_irq_to_gpio(irq);
-	case ALCHEMY_CPU_AU1100:
-		return au1100_irq_to_gpio(irq);
-	case ALCHEMY_CPU_AU1500:
-		return au1500_irq_to_gpio(irq);
-	case ALCHEMY_CPU_AU1550:
-		return au1550_irq_to_gpio(irq);
-	case ALCHEMY_CPU_AU1200:
-		return au1200_irq_to_gpio(irq);
-	}
+#if defined(CONFIG_SOC_AU1000)
+	return au1000_irq_to_gpio(irq);
+#elif defined(CONFIG_SOC_AU1100)
+	return au1100_irq_to_gpio(irq);
+#elif defined(CONFIG_SOC_AU1500)
+	return au1500_irq_to_gpio(irq);
+#elif defined(CONFIG_SOC_AU1550)
+	return au1550_irq_to_gpio(irq);
+#elif defined(CONFIG_SOC_AU1200)
+	return au1200_irq_to_gpio(irq);
+#else
 	return -ENXIO;
+#endif
 }
+
+/**********************************************************************/
+
+/* Linux gpio framework integration.
+ *
+ * 4 use cases of Au1000-Au1200 GPIOS:
+ *(1) GPIOLIB=y, ALCHEMY_GPIO_INDIRECT=y:
+ *	Board must register gpiochips.
+ *(2) GPIOLIB=y, ALCHEMY_GPIO_INDIRECT=n:
+ *	2 (1 for Au1000) gpio_chips are registered.
+ *
+ *(3) GPIOLIB=n, ALCHEMY_GPIO_INDIRECT=y:
+ *	the boards' gpio.h must provide	the linux gpio wrapper functions,
+ *
+ *(4) GPIOLIB=n, ALCHEMY_GPIO_INDIRECT=n:
+ *	inlinable gpio functions are provided which enable access to the
+ *	Au1000 gpios only by using the numbers straight out of the data-
+ *	sheets.
+
+ * Cases 1 and 3 are intended for boards which want to provide their own
+ * GPIO namespace and -operations (i.e. for example you have 8 GPIOs
+ * which are in part provided by spare Au1000 GPIO pins and in part by
+ * an external FPGA but you still want them to be accssible in linux
+ * as gpio0-7. The board can of course use the alchemy_gpioX_* functions
+ * as required).
+ */
+
+#ifndef CONFIG_GPIOLIB
+
+
+#ifndef CONFIG_ALCHEMY_GPIO_INDIRECT	/* case (4) */
+
+static inline int gpio_direction_input(int gpio)
+{
+	return alchemy_gpio_direction_input(gpio);
+}
+
+static inline int gpio_direction_output(int gpio, int v)
+{
+	return alchemy_gpio_direction_output(gpio, v);
+}
+
+static inline int gpio_get_value(int gpio)
+{
+	return alchemy_gpio_get_value(gpio);
+}
+
+static inline void gpio_set_value(int gpio, int v)
+{
+	alchemy_gpio_set_value(gpio, v);
+}
+
+static inline int gpio_is_valid(int gpio)
+{
+	return alchemy_gpio_is_valid(gpio);
+}
+
+static inline int gpio_cansleep(int gpio)
+{
+	return alchemy_gpio_cansleep(gpio);
+}
+
+static inline int gpio_to_irq(int gpio)
+{
+	return alchemy_gpio_to_irq(gpio);
+}
+
+static inline int irq_to_gpio(int irq)
+{
+	return alchemy_irq_to_gpio(irq);
+}
+
+static inline int gpio_request(unsigned gpio, const char *label)
+{
+	return 0;
+}
+
+static inline void gpio_free(unsigned gpio)
+{
+}
+
+#endif	/* !CONFIG_ALCHEMY_GPIO_INDIRECT */
+
+
+#else	/* CONFIG GPIOLIB */
+
+
+ /* using gpiolib to provide up to 2 gpio_chips for on-chip gpios */
+#ifndef CONFIG_ALCHEMY_GPIO_INDIRECT	/* case (2) */
+
+/* get everything through gpiolib */
+#define gpio_to_irq	__gpio_to_irq
+#define gpio_get_value	__gpio_get_value
+#define gpio_set_value	__gpio_set_value
+#define gpio_cansleep	__gpio_cansleep
+#define irq_to_gpio	alchemy_irq_to_gpio
+
+#include <asm-generic/gpio.h>
+
+#endif	/* !CONFIG_ALCHEMY_GPIO_INDIRECT */
+
+
+#endif	/* !CONFIG_GPIOLIB */
 
 #endif /* _ALCHEMY_GPIO_AU1000_H_ */

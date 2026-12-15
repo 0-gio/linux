@@ -17,12 +17,10 @@
 #include <linux/kernel.h>
 #include <linux/mm.h>
 #include <linux/node.h>
-#include <linux/slab.h>
 #include <linux/init.h>
 #include <linux/bootmem.h>
 #include <linux/nodemask.h>
 #include <linux/notifier.h>
-#include <linux/export.h>
 #include <asm/mmzone.h>
 #include <asm/numa.h>
 #include <asm/cpu.h>
@@ -44,7 +42,7 @@ int __ref arch_register_cpu(int num)
 {
 #ifdef CONFIG_ACPI
 	/*
-	 * If CPEI can be re-targeted or if this is not
+	 * If CPEI can be re-targetted or if this is not
 	 * CPEI target, then it is hotpluggable
 	 */
 	if (can_cpei_retarget() || !is_cpu_cpei_target(num))
@@ -135,11 +133,11 @@ struct cpu_cache_info {
 	struct kobject kobj;
 };
 
-static struct cpu_cache_info	all_cpu_cache_info[NR_CPUS];
+static struct cpu_cache_info	all_cpu_cache_info[NR_CPUS] __cpuinitdata;
 #define LEAF_KOBJECT_PTR(x,y)    (&all_cpu_cache_info[x].cache_leaves[y])
 
 #ifdef CONFIG_SMP
-static void cache_shared_cpu_map_setup(unsigned int cpu,
+static void __cpuinit cache_shared_cpu_map_setup( unsigned int cpu,
 		struct cache_info * this_leaf)
 {
 	pal_cache_shared_info_t	csi;
@@ -148,7 +146,7 @@ static void cache_shared_cpu_map_setup(unsigned int cpu,
 
 	if (cpu_data(cpu)->threads_per_core <= 1 &&
 		cpu_data(cpu)->cores_per_socket <= 1) {
-		cpumask_set_cpu(cpu, &this_leaf->shared_cpu_map);
+		cpu_set(cpu, this_leaf->shared_cpu_map);
 		return;
 	}
 
@@ -164,7 +162,7 @@ static void cache_shared_cpu_map_setup(unsigned int cpu,
 			if (cpu_data(cpu)->socket_id == cpu_data(j)->socket_id
 				&& cpu_data(j)->core_id == csi.log1_cid
 				&& cpu_data(j)->thread_id == csi.log1_tid)
-				cpumask_set_cpu(j, &this_leaf->shared_cpu_map);
+				cpu_set(j, this_leaf->shared_cpu_map);
 
 		i++;
 	} while (i < num_shared &&
@@ -174,10 +172,10 @@ static void cache_shared_cpu_map_setup(unsigned int cpu,
 				&csi) == PAL_STATUS_SUCCESS);
 }
 #else
-static void cache_shared_cpu_map_setup(unsigned int cpu,
+static void __cpuinit cache_shared_cpu_map_setup(unsigned int cpu,
 		struct cache_info * this_leaf)
 {
-	cpumask_set_cpu(cpu, &this_leaf->shared_cpu_map);
+	cpu_set(cpu, this_leaf->shared_cpu_map);
 	return;
 }
 #endif
@@ -217,12 +215,13 @@ static ssize_t show_number_of_sets(struct cache_info *this_leaf, char *buf)
 
 static ssize_t show_shared_cpu_map(struct cache_info *this_leaf, char *buf)
 {
+	ssize_t	len;
 	cpumask_t shared_cpu_map;
 
-	cpumask_and(&shared_cpu_map,
-				&this_leaf->shared_cpu_map, cpu_online_mask);
-	return scnprintf(buf, PAGE_SIZE, "%*pb\n",
-			 cpumask_pr_args(&shared_cpu_map));
+	cpus_and(shared_cpu_map, this_leaf->shared_cpu_map, cpu_online_map);
+	len = cpumask_scnprintf(buf, NR_CPUS+1, &shared_cpu_map);
+	len += sprintf(buf+len, "\n");
+	return len;
 }
 
 static ssize_t show_type(struct cache_info *this_leaf, char *buf)
@@ -273,7 +272,7 @@ static struct attribute * cache_default_attrs[] = {
 #define to_object(k) container_of(k, struct cache_info, kobj)
 #define to_attr(a) container_of(a, struct cache_attr, attr)
 
-static ssize_t ia64_cache_show(struct kobject * kobj, struct attribute * attr, char * buf)
+static ssize_t cache_show(struct kobject * kobj, struct attribute * attr, char * buf)
 {
 	struct cache_attr *fattr = to_attr(attr);
 	struct cache_info *this_leaf = to_object(kobj);
@@ -283,8 +282,8 @@ static ssize_t ia64_cache_show(struct kobject * kobj, struct attribute * attr, c
 	return ret;
 }
 
-static const struct sysfs_ops cache_sysfs_ops = {
-	.show   = ia64_cache_show
+static struct sysfs_ops cache_sysfs_ops = {
+	.show   = cache_show
 };
 
 static struct kobj_type cache_ktype = {
@@ -296,7 +295,7 @@ static struct kobj_type cache_ktype_percpu_entry = {
 	.sysfs_ops	= &cache_sysfs_ops,
 };
 
-static void cpu_cache_sysfs_exit(unsigned int cpu)
+static void __cpuinit cpu_cache_sysfs_exit(unsigned int cpu)
 {
 	kfree(all_cpu_cache_info[cpu].cache_leaves);
 	all_cpu_cache_info[cpu].cache_leaves = NULL;
@@ -305,7 +304,7 @@ static void cpu_cache_sysfs_exit(unsigned int cpu)
 	return;
 }
 
-static int cpu_cache_sysfs_init(unsigned int cpu)
+static int __cpuinit cpu_cache_sysfs_init(unsigned int cpu)
 {
 	unsigned long i, levels, unique_caches;
 	pal_cache_config_info_t cci;
@@ -349,7 +348,7 @@ static int cpu_cache_sysfs_init(unsigned int cpu)
 }
 
 /* Add cache interface for CPU device */
-static int cache_add_dev(struct device *sys_dev)
+static int __cpuinit cache_add_dev(struct sys_device * sys_dev)
 {
 	unsigned int cpu = sys_dev->id;
 	unsigned long i, j;
@@ -361,12 +360,12 @@ static int cache_add_dev(struct device *sys_dev)
 		return 0;
 
 	oldmask = current->cpus_allowed;
-	retval = set_cpus_allowed_ptr(current, cpumask_of(cpu));
+	retval = set_cpus_allowed(current, cpumask_of_cpu(cpu));
 	if (unlikely(retval))
 		return retval;
 
 	retval = cpu_cache_sysfs_init(cpu);
-	set_cpus_allowed_ptr(current, &oldmask);
+	set_cpus_allowed(current, oldmask);
 	if (unlikely(retval < 0))
 		return retval;
 
@@ -399,7 +398,7 @@ static int cache_add_dev(struct device *sys_dev)
 }
 
 /* Remove cache interface for CPU device */
-static int cache_remove_dev(struct device *sys_dev)
+static int __cpuinit cache_remove_dev(struct sys_device * sys_dev)
 {
 	unsigned int cpu = sys_dev->id;
 	unsigned long i;
@@ -423,13 +422,13 @@ static int cache_remove_dev(struct device *sys_dev)
  * When a cpu is hot-plugged, do a check and initiate
  * cache kobject if necessary
  */
-static int cache_cpu_callback(struct notifier_block *nfb,
+static int __cpuinit cache_cpu_callback(struct notifier_block *nfb,
 		unsigned long action, void *hcpu)
 {
 	unsigned int cpu = (unsigned long)hcpu;
-	struct device *sys_dev;
+	struct sys_device *sys_dev;
 
-	sys_dev = get_cpu_device(cpu);
+	sys_dev = get_cpu_sysdev(cpu);
 	switch (action) {
 	case CPU_ONLINE:
 	case CPU_ONLINE_FROZEN:
@@ -443,7 +442,7 @@ static int cache_cpu_callback(struct notifier_block *nfb,
 	return NOTIFY_OK;
 }
 
-static struct notifier_block cache_cpu_notifier =
+static struct notifier_block __cpuinitdata cache_cpu_notifier =
 {
 	.notifier_call = cache_cpu_callback
 };
@@ -452,16 +451,12 @@ static int __init cache_sysfs_init(void)
 {
 	int i;
 
-	cpu_notifier_register_begin();
-
 	for_each_online_cpu(i) {
-		struct device *sys_dev = get_cpu_device((unsigned int)i);
+		struct sys_device *sys_dev = get_cpu_sysdev((unsigned int)i);
 		cache_add_dev(sys_dev);
 	}
 
-	__register_hotcpu_notifier(&cache_cpu_notifier);
-
-	cpu_notifier_register_done();
+	register_hotcpu_notifier(&cache_cpu_notifier);
 
 	return 0;
 }

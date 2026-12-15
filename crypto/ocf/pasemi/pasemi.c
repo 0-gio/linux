@@ -17,8 +17,7 @@
  * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
  */
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,38) && !defined(AUTOCONF_INCLUDED)
+#ifndef AUTOCONF_INCLUDED
 #include <linux/config.h>
 #endif
 #include <linux/module.h>
@@ -38,7 +37,7 @@
 
 #define TIMER_INTERVAL 1000
 
-static void pasemi_dma_remove(struct pci_dev *pdev);
+static void __devexit pasemi_dma_remove(struct pci_dev *pdev);
 static struct pasdma_status volatile * dma_status;
 
 static int debug;
@@ -238,6 +237,11 @@ pasemi_newsession(device_t dev, u_int32_t *sidp, struct cryptoini *cri)
 
 	if (encini) {
 		ses->ccmd = ccmd;
+
+		/* get an IV */
+		/* XXX may read fewer than requested */
+		get_random_bytes(ses->civ, sizeof(ses->civ));
+
 		ses->keysz = (encini->cri_klen - 63) / 64;
 		memcpy(ses->key, encini->cri_key, (ses->keysz + 1) * 8);
 
@@ -444,8 +448,6 @@ pasemi_process(device_t dev, struct cryptop *crp, int hint)
 		if (enccrd->crd_flags & CRD_F_ENCRYPT) {
 			if (enccrd->crd_flags & CRD_F_IV_EXPLICIT)
 				memcpy(ivp, enccrd->crd_iv, ivsize);
-			else
-				read_random(ivp, ivsize);
 			/* If IV is not present in the buffer already, it has to be copied there */
 			if ((enccrd->crd_flags & CRD_F_IV_PRESENT) == 0)
 				crypto_copyback(crp->crp_flags, crp->crp_buf,
@@ -767,7 +769,7 @@ static int pasemi_dma_setup_tx_resources(struct pasemi_softc *sc, int chan)
 
 	ring->irq = irq_create_mapping(NULL, sc->base_irq + chan);
 	ret = request_irq(ring->irq, (irq_handler_t)
-			  pasemi_intr, 0, ring->irq_name, sc);
+			  pasemi_intr, IRQF_DISABLED, ring->irq_name, sc);
 	if (ret) {
 		printk(KERN_ERR DRV_NAME ": failed to hook irq %d ret %d\n",
 		       ring->irq, ret);
@@ -790,7 +792,7 @@ static device_method_t pasemi_methods = {
 /* Set up the crypto device structure, private data,
  * and anything else we need before we start */
 
-static int
+static int __devinit
 pasemi_dma_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 {
 	struct pasemi_softc *sc;
@@ -943,7 +945,7 @@ static void pasemi_free_tx_resources(struct pasemi_softc *sc, int chan)
 	del_timer(&ring->crypto_timer);
 }
 
-static void pasemi_dma_remove(struct pci_dev *pdev)
+static void __devexit pasemi_dma_remove(struct pci_dev *pdev)
 {
 	struct pasemi_softc *sc = pci_get_drvdata(pdev);
 	int i;
@@ -984,7 +986,7 @@ static struct pci_driver pasemi_dma_driver = {
 	.name		= "pasemi_dma",
 	.id_table	= pasemi_dma_pci_tbl,
 	.probe		= pasemi_dma_probe,
-	.remove		= pasemi_dma_remove,
+	.remove		= __devexit_p(pasemi_dma_remove),
 };
 
 static void __exit pasemi_dma_cleanup_module(void)

@@ -1,19 +1,5 @@
 /*
- * Copyright © 1999-2010 David Woodhouse <dwmw2@infradead.org>
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ * Character-device access to raw MTD devices.
  *
  */
 
@@ -26,39 +12,53 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/sched.h>
-#include <linux/mutex.h>
+#include <linux/smp_lock.h>
 #include <linux/backing-dev.h>
 #include <linux/compat.h>
-#include <linux/mount.h>
-#include <linux/blkpg.h>
-#include <linux/magic.h>
-#include <linux/major.h>
+
 #include <linux/mtd/mtd.h>
+#include <linux/mtd/compatmac.h>
 #include <linux/mtd/partitions.h>
-#include <linux/mtd/map.h>
 
 #include <asm/uaccess.h>
 
-#include "mtdcore.h"
-
-static DEFINE_MUTEX(mtd_mutex);
 
 /*
  * Data structure to hold the pointer to the mtd device as well
- * as mode information of various use cases.
+ * as mode information ofr various use cases.
  */
 struct mtd_file_info {
 	struct mtd_info *mtd;
 	enum mtd_file_modes mode;
 };
 
-static loff_t mtdchar_lseek(struct file *file, loff_t offset, int orig)
+static loff_t mtd_lseek (struct file *file, loff_t offset, int orig)
 {
 	struct mtd_file_info *mfi = file->private_data;
-	return fixed_size_llseek(file, offset, orig, mfi->mtd->size);
+	struct mtd_info *mtd = mfi->mtd;
+
+	switch (orig) {
+	case SEEK_SET:
+		break;
+	case SEEK_CUR:
+		offset += file->f_pos;
+		break;
+	case SEEK_END:
+		offset += mtd->size;
+		break;
+	default:
+		return -EINVAL;
+	}
+
+	if (offset >= 0 && offset <= mtd->size)
+		return file->f_pos = offset;
+
+	return -EINVAL;
 }
 
-static int mtdchar_open(struct inode *inode, struct file *file)
+
+
+static int mtd_open(struct inode *inode, struct file *file)
 {
 	int minor = iminor(inode);
 	int devnum = minor >> 1;
@@ -66,13 +66,16 @@ static int mtdchar_open(struct inode *inode, struct file *file)
 	struct mtd_info *mtd;
 	struct mtd_file_info *mfi;
 
-	pr_debug("MTD_open\n");
+	DEBUG(MTD_DEBUG_LEVEL0, "MTD_open\n");
+
+	if (devnum >= MAX_MTD_DEVICES)
+		return -ENODEV;
 
 	/* You can't open the RO devices RW */
 	if ((file->f_mode & FMODE_WRITE) && (minor & 1))
 		return -EACCES;
 
-	mutex_lock(&mtd_mutex);
+	lock_kernel();
 	mtd = get_mtd_device(NULL, devnum);
 
 	if (IS_ERR(mtd)) {
@@ -81,84 +84,71 @@ static int mtdchar_open(struct inode *inode, struct file *file)
 	}
 
 	if (mtd->type == MTD_ABSENT) {
+		put_mtd_device(mtd);
 		ret = -ENODEV;
-		goto out1;
+		goto out;
 	}
+
+	if (mtd->backing_dev_info)
+		file->f_mapping->backing_dev_info = mtd->backing_dev_info;
 
 	/* You can't open it RW if it's not a writeable device */
 	if ((file->f_mode & FMODE_WRITE) && !(mtd->flags & MTD_WRITEABLE)) {
+		put_mtd_device(mtd);
 		ret = -EACCES;
-		goto out1;
+		goto out;
 	}
 
 	mfi = kzalloc(sizeof(*mfi), GFP_KERNEL);
 	if (!mfi) {
+		put_mtd_device(mtd);
 		ret = -ENOMEM;
-		goto out1;
+		goto out;
 	}
 	mfi->mtd = mtd;
 	file->private_data = mfi;
-	mutex_unlock(&mtd_mutex);
-	return 0;
 
-out1:
-	put_mtd_device(mtd);
 out:
-	mutex_unlock(&mtd_mutex);
+	unlock_kernel();
 	return ret;
-} /* mtdchar_open */
+} /* mtd_open */
 
 /*====================================================================*/
 
-static int mtdchar_close(struct inode *inode, struct file *file)
+static int mtd_close(struct inode *inode, struct file *file)
 {
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
 
-	pr_debug("MTD_close\n");
+	DEBUG(MTD_DEBUG_LEVEL0, "MTD_close\n");
 
 	/* Only sync if opened RW */
-	if ((file->f_mode & FMODE_WRITE))
-		mtd_sync(mtd);
+	if ((file->f_mode & FMODE_WRITE) && mtd->sync)
+		mtd->sync(mtd);
 
 	put_mtd_device(mtd);
 	file->private_data = NULL;
 	kfree(mfi);
 
 	return 0;
-} /* mtdchar_close */
+} /* mtd_close */
 
-/* Back in June 2001, dwmw2 wrote:
- *
- *   FIXME: This _really_ needs to die. In 2.5, we should lock the
- *   userspace buffer down and use it directly with readv/writev.
- *
- * The implementation below, using mtd_kmalloc_up_to, mitigates
- * allocation failures when the system is under low-memory situations
- * or if memory is highly fragmented at the cost of reducing the
- * performance of the requested transfer due to a smaller buffer size.
- *
- * A more complex but more memory-efficient implementation based on
- * get_user_pages and iovecs to cover extents of those pages is a
- * longer-term goal, as intimated by dwmw2 above. However, for the
- * write case, this requires yet more complex head and tail transfer
- * handling when those head and tail offsets and sizes are such that
- * alignment requirements are not met in the NAND subdriver.
- */
+/* FIXME: This _really_ needs to die. In 2.5, we should lock the
+   userspace buffer down and use it directly with readv/writev.
+*/
+#define MAX_KMALLOC_SIZE 0x20000
 
-static ssize_t mtdchar_read(struct file *file, char __user *buf, size_t count,
-			loff_t *ppos)
+static ssize_t mtd_read(struct file *file, char __user *buf, size_t count,loff_t *ppos)
 {
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
-	size_t retlen;
+	size_t retlen=0;
 	size_t total_retlen=0;
 	int ret=0;
 	int len;
-	size_t size = count;
 	char *kbuf;
 
-	pr_debug("MTD_read\n");
+	DEBUG(MTD_DEBUG_LEVEL0,"MTD_read\n");
 
 	if (*ppos + count > mtd->size)
 		count = mtd->size - *ppos;
@@ -166,48 +156,57 @@ static ssize_t mtdchar_read(struct file *file, char __user *buf, size_t count,
 	if (!count)
 		return 0;
 
-	kbuf = mtd_kmalloc_up_to(mtd, &size);
+	/* FIXME: Use kiovec in 2.5 to lock down the user's buffers
+	   and pass them directly to the MTD functions */
+
+	if (count > MAX_KMALLOC_SIZE)
+		kbuf=kmalloc(MAX_KMALLOC_SIZE, GFP_KERNEL);
+	else
+		kbuf=kmalloc(count, GFP_KERNEL);
+
 	if (!kbuf)
 		return -ENOMEM;
 
 	while (count) {
-		len = min_t(size_t, count, size);
+
+		if (count > MAX_KMALLOC_SIZE)
+			len = MAX_KMALLOC_SIZE;
+		else
+			len = count;
 
 		switch (mfi->mode) {
-		case MTD_FILE_MODE_OTP_FACTORY:
-			ret = mtd_read_fact_prot_reg(mtd, *ppos, len,
-						     &retlen, kbuf);
+		case MTD_MODE_OTP_FACTORY:
+			ret = mtd->read_fact_prot_reg(mtd, *ppos, len, &retlen, kbuf);
 			break;
-		case MTD_FILE_MODE_OTP_USER:
-			ret = mtd_read_user_prot_reg(mtd, *ppos, len,
-						     &retlen, kbuf);
+		case MTD_MODE_OTP_USER:
+			ret = mtd->read_user_prot_reg(mtd, *ppos, len, &retlen, kbuf);
 			break;
-		case MTD_FILE_MODE_RAW:
+		case MTD_MODE_RAW:
 		{
 			struct mtd_oob_ops ops;
 
-			ops.mode = MTD_OPS_RAW;
+			ops.mode = MTD_OOB_RAW;
 			ops.datbuf = kbuf;
 			ops.oobbuf = NULL;
 			ops.len = len;
 
-			ret = mtd_read_oob(mtd, *ppos, &ops);
+			ret = mtd->read_oob(mtd, *ppos, &ops);
 			retlen = ops.retlen;
 			break;
 		}
 		default:
-			ret = mtd_read(mtd, *ppos, len, &retlen, kbuf);
+			ret = mtd->read(mtd, *ppos, len, &retlen, kbuf);
 		}
-		/* Nand returns -EBADMSG on ECC errors, but it returns
+		/* Nand returns -EBADMSG on ecc errors, but it returns
 		 * the data. For our userspace tools it is important
-		 * to dump areas with ECC errors!
+		 * to dump areas with ecc errors !
 		 * For kernel internal usage it also might return -EUCLEAN
-		 * to signal the caller that a bitflip has occurred and has
+		 * to signal the caller that a bitflip has occured and has
 		 * been corrected by the ECC algorithm.
 		 * Userspace software which accesses NAND this way
 		 * must be aware of the fact that it deals with NAND
 		 */
-		if (!ret || mtd_is_bitflip_or_eccerr(ret)) {
+		if (!ret || (ret == -EUCLEAN) || (ret == -EBADMSG)) {
 			*ppos += retlen;
 			if (copy_to_user(buf, kbuf, retlen)) {
 				kfree(kbuf);
@@ -230,21 +229,19 @@ static ssize_t mtdchar_read(struct file *file, char __user *buf, size_t count,
 
 	kfree(kbuf);
 	return total_retlen;
-} /* mtdchar_read */
+} /* mtd_read */
 
-static ssize_t mtdchar_write(struct file *file, const char __user *buf, size_t count,
-			loff_t *ppos)
+static ssize_t mtd_write(struct file *file, const char __user *buf, size_t count,loff_t *ppos)
 {
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
-	size_t size = count;
 	char *kbuf;
 	size_t retlen;
 	size_t total_retlen=0;
 	int ret=0;
 	int len;
 
-	pr_debug("MTD_write\n");
+	DEBUG(MTD_DEBUG_LEVEL0,"MTD_write\n");
 
 	if (*ppos == mtd->size)
 		return -ENOSPC;
@@ -255,12 +252,20 @@ static ssize_t mtdchar_write(struct file *file, const char __user *buf, size_t c
 	if (!count)
 		return 0;
 
-	kbuf = mtd_kmalloc_up_to(mtd, &size);
+	if (count > MAX_KMALLOC_SIZE)
+		kbuf=kmalloc(MAX_KMALLOC_SIZE, GFP_KERNEL);
+	else
+		kbuf=kmalloc(count, GFP_KERNEL);
+
 	if (!kbuf)
 		return -ENOMEM;
 
 	while (count) {
-		len = min_t(size_t, count, size);
+
+		if (count > MAX_KMALLOC_SIZE)
+			len = MAX_KMALLOC_SIZE;
+		else
+			len = count;
 
 		if (copy_from_user(kbuf, buf, len)) {
 			kfree(kbuf);
@@ -268,41 +273,35 @@ static ssize_t mtdchar_write(struct file *file, const char __user *buf, size_t c
 		}
 
 		switch (mfi->mode) {
-		case MTD_FILE_MODE_OTP_FACTORY:
+		case MTD_MODE_OTP_FACTORY:
 			ret = -EROFS;
 			break;
-		case MTD_FILE_MODE_OTP_USER:
-			ret = mtd_write_user_prot_reg(mtd, *ppos, len,
-						      &retlen, kbuf);
+		case MTD_MODE_OTP_USER:
+			if (!mtd->write_user_prot_reg) {
+				ret = -EOPNOTSUPP;
+				break;
+			}
+			ret = mtd->write_user_prot_reg(mtd, *ppos, len, &retlen, kbuf);
 			break;
 
-		case MTD_FILE_MODE_RAW:
+		case MTD_MODE_RAW:
 		{
 			struct mtd_oob_ops ops;
 
-			ops.mode = MTD_OPS_RAW;
+			ops.mode = MTD_OOB_RAW;
 			ops.datbuf = kbuf;
 			ops.oobbuf = NULL;
 			ops.ooboffs = 0;
 			ops.len = len;
 
-			ret = mtd_write_oob(mtd, *ppos, &ops);
+			ret = mtd->write_oob(mtd, *ppos, &ops);
 			retlen = ops.retlen;
 			break;
 		}
 
 		default:
-			ret = mtd_write(mtd, *ppos, len, &retlen, kbuf);
+			ret = (*(mtd->write))(mtd, *ppos, len, &retlen, kbuf);
 		}
-
-		/*
-		 * Return -ENOSPC only if no data could be written at all.
-		 * Otherwise just return the number of bytes that actually
-		 * have been written.
-		 */
-		if ((ret == -ENOSPC) && (total_retlen))
-			break;
-
 		if (!ret) {
 			*ppos += retlen;
 			total_retlen += retlen;
@@ -317,7 +316,7 @@ static ssize_t mtdchar_write(struct file *file, const char __user *buf, size_t c
 
 	kfree(kbuf);
 	return total_retlen;
-} /* mtdchar_write */
+} /* mtd_write */
 
 /*======================================================================
 
@@ -329,41 +328,40 @@ static void mtdchar_erase_callback (struct erase_info *instr)
 	wake_up((wait_queue_head_t *)instr->priv);
 }
 
+#ifdef CONFIG_HAVE_MTD_OTP
 static int otp_select_filemode(struct mtd_file_info *mfi, int mode)
 {
 	struct mtd_info *mtd = mfi->mtd;
-	size_t retlen;
+	int ret = 0;
 
 	switch (mode) {
 	case MTD_OTP_FACTORY:
-		if (mtd_read_fact_prot_reg(mtd, -1, 0, &retlen, NULL) ==
-				-EOPNOTSUPP)
-			return -EOPNOTSUPP;
-
-		mfi->mode = MTD_FILE_MODE_OTP_FACTORY;
+		if (!mtd->read_fact_prot_reg)
+			ret = -EOPNOTSUPP;
+		else
+			mfi->mode = MTD_MODE_OTP_FACTORY;
 		break;
 	case MTD_OTP_USER:
-		if (mtd_read_user_prot_reg(mtd, -1, 0, &retlen, NULL) ==
-				-EOPNOTSUPP)
-			return -EOPNOTSUPP;
-
-		mfi->mode = MTD_FILE_MODE_OTP_USER;
-		break;
-	case MTD_OTP_OFF:
-		mfi->mode = MTD_FILE_MODE_NORMAL;
+		if (!mtd->read_fact_prot_reg)
+			ret = -EOPNOTSUPP;
+		else
+			mfi->mode = MTD_MODE_OTP_USER;
 		break;
 	default:
-		return -EINVAL;
+		ret = -EINVAL;
+	case MTD_OTP_OFF:
+		break;
 	}
-
-	return 0;
+	return ret;
 }
+#else
+# define otp_select_filemode(f,m)	-EOPNOTSUPP
+#endif
 
-static int mtdchar_writeoob(struct file *file, struct mtd_info *mtd,
+static int mtd_do_writeoob(struct file *file, struct mtd_info *mtd,
 	uint64_t start, uint32_t length, void __user *ptr,
 	uint32_t __user *retp)
 {
-	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_oob_ops ops;
 	uint32_t retlen;
 	int ret = 0;
@@ -374,29 +372,33 @@ static int mtdchar_writeoob(struct file *file, struct mtd_info *mtd,
 	if (length > 4096)
 		return -EINVAL;
 
-	if (!mtd->_write_oob)
+	if (!mtd->write_oob)
 		ret = -EOPNOTSUPP;
 	else
-		ret = access_ok(VERIFY_READ, ptr, length) ? 0 : -EFAULT;
+		ret = access_ok(VERIFY_READ, ptr, length) ? 0 : EFAULT;
 
 	if (ret)
 		return ret;
 
 	ops.ooblen = length;
-	ops.ooboffs = start & (mtd->writesize - 1);
+	ops.ooboffs = start & (mtd->oobsize - 1);
 	ops.datbuf = NULL;
-	ops.mode = (mfi->mode == MTD_FILE_MODE_RAW) ? MTD_OPS_RAW :
-		MTD_OPS_PLACE_OOB;
+	ops.mode = MTD_OOB_PLACE;
 
 	if (ops.ooboffs && ops.ooblen > (mtd->oobsize - ops.ooboffs))
 		return -EINVAL;
 
-	ops.oobbuf = memdup_user(ptr, length);
-	if (IS_ERR(ops.oobbuf))
-		return PTR_ERR(ops.oobbuf);
+	ops.oobbuf = kmalloc(length, GFP_KERNEL);
+	if (!ops.oobbuf)
+		return -ENOMEM;
 
-	start &= ~((uint64_t)mtd->writesize - 1);
-	ret = mtd_write_oob(mtd, start, &ops);
+	if (copy_from_user(ops.oobbuf, ptr, length)) {
+		kfree(ops.oobbuf);
+		return -EFAULT;
+	}
+
+	start &= ~((uint64_t)mtd->oobsize - 1);
+	ret = mtd->write_oob(mtd, start, &ops);
 
 	if (ops.oobretlen > 0xFFFFFFFFU)
 		ret = -EOVERFLOW;
@@ -408,25 +410,27 @@ static int mtdchar_writeoob(struct file *file, struct mtd_info *mtd,
 	return ret;
 }
 
-static int mtdchar_readoob(struct file *file, struct mtd_info *mtd,
-	uint64_t start, uint32_t length, void __user *ptr,
-	uint32_t __user *retp)
+static int mtd_do_readoob(struct mtd_info *mtd, uint64_t start,
+	uint32_t length, void __user *ptr, uint32_t __user *retp)
 {
-	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_oob_ops ops;
 	int ret = 0;
 
 	if (length > 4096)
 		return -EINVAL;
 
-	if (!access_ok(VERIFY_WRITE, ptr, length))
-		return -EFAULT;
+	if (!mtd->read_oob)
+		ret = -EOPNOTSUPP;
+	else
+		ret = access_ok(VERIFY_WRITE, ptr,
+				length) ? 0 : -EFAULT;
+	if (ret)
+		return ret;
 
 	ops.ooblen = length;
-	ops.ooboffs = start & (mtd->writesize - 1);
+	ops.ooboffs = start & (mtd->oobsize - 1);
 	ops.datbuf = NULL;
-	ops.mode = (mfi->mode == MTD_FILE_MODE_RAW) ? MTD_OPS_RAW :
-		MTD_OPS_PLACE_OOB;
+	ops.mode = MTD_OOB_PLACE;
 
 	if (ops.ooboffs && ops.ooblen > (mtd->oobsize - ops.ooboffs))
 		return -EINVAL;
@@ -435,8 +439,8 @@ static int mtdchar_readoob(struct file *file, struct mtd_info *mtd,
 	if (!ops.oobbuf)
 		return -ENOMEM;
 
-	start &= ~((uint64_t)mtd->writesize - 1);
-	ret = mtd_read_oob(mtd, start, &ops);
+	start &= ~((uint64_t)mtd->oobsize - 1);
+	ret = mtd->read_oob(mtd, start, &ops);
 
 	if (put_user(ops.oobretlen, retp))
 		ret = -EFAULT;
@@ -445,145 +449,11 @@ static int mtdchar_readoob(struct file *file, struct mtd_info *mtd,
 		ret = -EFAULT;
 
 	kfree(ops.oobbuf);
-
-	/*
-	 * NAND returns -EBADMSG on ECC errors, but it returns the OOB
-	 * data. For our userspace tools it is important to dump areas
-	 * with ECC errors!
-	 * For kernel internal usage it also might return -EUCLEAN
-	 * to signal the caller that a bitflip has occured and has
-	 * been corrected by the ECC algorithm.
-	 *
-	 * Note: currently the standard NAND function, nand_read_oob_std,
-	 * does not calculate ECC for the OOB area, so do not rely on
-	 * this behavior unless you have replaced it with your own.
-	 */
-	if (mtd_is_bitflip_or_eccerr(ret))
-		return 0;
-
 	return ret;
 }
 
-/*
- * Copies (and truncates, if necessary) data from the larger struct,
- * nand_ecclayout, to the smaller, deprecated layout struct,
- * nand_ecclayout_user. This is necessary only to support the deprecated
- * API ioctl ECCGETLAYOUT while allowing all new functionality to use
- * nand_ecclayout flexibly (i.e. the struct may change size in new
- * releases without requiring major rewrites).
- */
-static int shrink_ecclayout(const struct nand_ecclayout *from,
-		struct nand_ecclayout_user *to)
-{
-	int i;
-
-	if (!from || !to)
-		return -EINVAL;
-
-	memset(to, 0, sizeof(*to));
-
-	to->eccbytes = min((int)from->eccbytes, MTD_MAX_ECCPOS_ENTRIES);
-	for (i = 0; i < to->eccbytes; i++)
-		to->eccpos[i] = from->eccpos[i];
-
-	for (i = 0; i < MTD_MAX_OOBFREE_ENTRIES; i++) {
-		if (from->oobfree[i].length == 0 &&
-				from->oobfree[i].offset == 0)
-			break;
-		to->oobavail += from->oobfree[i].length;
-		to->oobfree[i] = from->oobfree[i];
-	}
-
-	return 0;
-}
-
-static int mtdchar_blkpg_ioctl(struct mtd_info *mtd,
-			       struct blkpg_ioctl_arg *arg)
-{
-	struct blkpg_partition p;
-
-	if (!capable(CAP_SYS_ADMIN))
-		return -EPERM;
-
-	if (copy_from_user(&p, arg->data, sizeof(p)))
-		return -EFAULT;
-
-	switch (arg->op) {
-	case BLKPG_ADD_PARTITION:
-
-		/* Only master mtd device must be used to add partitions */
-		if (mtd_is_partition(mtd))
-			return -EINVAL;
-
-		/* Sanitize user input */
-		p.devname[BLKPG_DEVNAMELTH - 1] = '\0';
-
-		return mtd_add_partition(mtd, p.devname, p.start, p.length);
-
-	case BLKPG_DEL_PARTITION:
-
-		if (p.pno < 0)
-			return -EINVAL;
-
-		return mtd_del_partition(mtd, p.pno);
-
-	default:
-		return -EINVAL;
-	}
-}
-
-static int mtdchar_write_ioctl(struct mtd_info *mtd,
-		struct mtd_write_req __user *argp)
-{
-	struct mtd_write_req req;
-	struct mtd_oob_ops ops;
-	const void __user *usr_data, *usr_oob;
-	int ret;
-
-	if (copy_from_user(&req, argp, sizeof(req)))
-		return -EFAULT;
-
-	usr_data = (const void __user *)(uintptr_t)req.usr_data;
-	usr_oob = (const void __user *)(uintptr_t)req.usr_oob;
-	if (!access_ok(VERIFY_READ, usr_data, req.len) ||
-	    !access_ok(VERIFY_READ, usr_oob, req.ooblen))
-		return -EFAULT;
-
-	if (!mtd->_write_oob)
-		return -EOPNOTSUPP;
-
-	ops.mode = req.mode;
-	ops.len = (size_t)req.len;
-	ops.ooblen = (size_t)req.ooblen;
-	ops.ooboffs = 0;
-
-	if (usr_data) {
-		ops.datbuf = memdup_user(usr_data, ops.len);
-		if (IS_ERR(ops.datbuf))
-			return PTR_ERR(ops.datbuf);
-	} else {
-		ops.datbuf = NULL;
-	}
-
-	if (usr_oob) {
-		ops.oobbuf = memdup_user(usr_oob, ops.ooblen);
-		if (IS_ERR(ops.oobbuf)) {
-			kfree(ops.datbuf);
-			return PTR_ERR(ops.oobbuf);
-		}
-	} else {
-		ops.oobbuf = NULL;
-	}
-
-	ret = mtd_write_oob(mtd, (loff_t)req.start, &ops);
-
-	kfree(ops.datbuf);
-	kfree(ops.oobbuf);
-
-	return ret;
-}
-
-static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
+static int mtd_ioctl(struct inode *inode, struct file *file,
+		     u_int cmd, u_long arg)
 {
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
@@ -592,7 +462,7 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 	u_long size;
 	struct mtd_info_user info;
 
-	pr_debug("MTD_ioctl\n");
+	DEBUG(MTD_DEBUG_LEVEL0, "MTD_ioctl\n");
 
 	size = (cmd & IOCSIZE_MASK) >> IOCSIZE_SHIFT;
 	if (cmd & IOC_IN) {
@@ -614,13 +484,10 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 	{
 		uint32_t ur_idx;
 		struct mtd_erase_region_info *kr;
-		struct region_info_user __user *ur = argp;
+		struct region_info_user *ur = (struct region_info_user *) argp;
 
 		if (get_user(ur_idx, &(ur->regionindex)))
 			return -EFAULT;
-
-		if (ur_idx >= mtd->numeraseregions)
-			return -EINVAL;
 
 		kr = &(mtd->eraseregions[ur_idx]);
 
@@ -633,15 +500,15 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 	}
 
 	case MEMGETINFO:
-		memset(&info, 0, sizeof(info));
 		info.type	= mtd->type;
 		info.flags	= mtd->flags;
 		info.size	= mtd->size;
 		info.erasesize	= mtd->erasesize;
 		info.writesize	= mtd->writesize;
 		info.oobsize	= mtd->oobsize;
-		/* The below field is obsolete */
-		info.padding	= 0;
+		/* The below fields are obsolete */
+		info.ecctype	= -1;
+		info.eccsize	= 0;
 		if (copy_to_user(argp, &info, sizeof(struct mtd_info_user)))
 			return -EFAULT;
 		break;
@@ -697,7 +564,7 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 			  wq_head is no longer there when the
 			  callback routine tries to wake us up.
 			*/
-			ret = mtd_erase(mtd, erase);
+			ret = mtd->erase(mtd, erase);
 			if (!ret) {
 				set_current_state(TASK_UNINTERRUPTIBLE);
 				add_wait_queue(&waitq, &wait);
@@ -723,7 +590,7 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		if (copy_from_user(&buf, argp, sizeof(buf)))
 			ret = -EFAULT;
 		else
-			ret = mtdchar_writeoob(file, mtd, buf.start, buf.length,
+			ret = mtd_do_writeoob(file, mtd, buf.start, buf.length,
 				buf.ptr, &buf_user->length);
 		break;
 	}
@@ -737,7 +604,7 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		if (copy_from_user(&buf, argp, sizeof(buf)))
 			ret = -EFAULT;
 		else
-			ret = mtdchar_readoob(file, mtd, buf.start, buf.length,
+			ret = mtd_do_readoob(mtd, buf.start, buf.length,
 				buf.ptr, &buf_user->start);
 		break;
 	}
@@ -750,7 +617,7 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		if (copy_from_user(&buf, argp, sizeof(buf)))
 			ret = -EFAULT;
 		else
-			ret = mtdchar_writeoob(file, mtd, buf.start, buf.length,
+			ret = mtd_do_writeoob(file, mtd, buf.start, buf.length,
 				(void __user *)(uintptr_t)buf.usr_ptr,
 				&buf_user->length);
 		break;
@@ -764,16 +631,9 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		if (copy_from_user(&buf, argp, sizeof(buf)))
 			ret = -EFAULT;
 		else
-			ret = mtdchar_readoob(file, mtd, buf.start, buf.length,
+			ret = mtd_do_readoob(mtd, buf.start, buf.length,
 				(void __user *)(uintptr_t)buf.usr_ptr,
 				&buf_user->length);
-		break;
-	}
-
-	case MEMWRITE:
-	{
-		ret = mtdchar_write_ioctl(mtd,
-		      (struct mtd_write_req __user *)arg);
 		break;
 	}
 
@@ -784,7 +644,10 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		if (copy_from_user(&einfo, argp, sizeof(einfo)))
 			return -EFAULT;
 
-		ret = mtd_lock(mtd, einfo.start, einfo.length);
+		if (!mtd->lock)
+			ret = -EOPNOTSUPP;
+		else
+			ret = mtd->lock(mtd, einfo.start, einfo.length);
 		break;
 	}
 
@@ -795,18 +658,10 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		if (copy_from_user(&einfo, argp, sizeof(einfo)))
 			return -EFAULT;
 
-		ret = mtd_unlock(mtd, einfo.start, einfo.length);
-		break;
-	}
-
-	case MEMISLOCKED:
-	{
-		struct erase_info_user einfo;
-
-		if (copy_from_user(&einfo, argp, sizeof(einfo)))
-			return -EFAULT;
-
-		ret = mtd_is_locked(mtd, einfo.start, einfo.length);
+		if (!mtd->unlock)
+			ret = -EOPNOTSUPP;
+		else
+			ret = mtd->unlock(mtd, einfo.start, einfo.length);
 		break;
 	}
 
@@ -837,7 +692,10 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 
 		if (copy_from_user(&offs, argp, sizeof(loff_t)))
 			return -EFAULT;
-		return mtd_block_isbad(mtd, offs);
+		if (!mtd->block_isbad)
+			ret = -EOPNOTSUPP;
+		else
+			return mtd->block_isbad(mtd, offs);
 		break;
 	}
 
@@ -847,17 +705,21 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 
 		if (copy_from_user(&offs, argp, sizeof(loff_t)))
 			return -EFAULT;
-		return mtd_block_markbad(mtd, offs);
+		if (!mtd->block_markbad)
+			ret = -EOPNOTSUPP;
+		else
+			return mtd->block_markbad(mtd, offs);
 		break;
 	}
 
+#ifdef CONFIG_HAVE_MTD_OTP
 	case OTPSELECT:
 	{
 		int mode;
 		if (copy_from_user(&mode, argp, sizeof(int)))
 			return -EFAULT;
 
-		mfi->mode = MTD_FILE_MODE_NORMAL;
+		mfi->mode = MTD_MODE_NORMAL;
 
 		ret = otp_select_filemode(mfi, mode);
 
@@ -869,26 +731,27 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 	case OTPGETREGIONINFO:
 	{
 		struct otp_info *buf = kmalloc(4096, GFP_KERNEL);
-		size_t retlen;
 		if (!buf)
 			return -ENOMEM;
+		ret = -EOPNOTSUPP;
 		switch (mfi->mode) {
-		case MTD_FILE_MODE_OTP_FACTORY:
-			ret = mtd_get_fact_prot_info(mtd, 4096, &retlen, buf);
+		case MTD_MODE_OTP_FACTORY:
+			if (mtd->get_fact_prot_info)
+				ret = mtd->get_fact_prot_info(mtd, buf, 4096);
 			break;
-		case MTD_FILE_MODE_OTP_USER:
-			ret = mtd_get_user_prot_info(mtd, 4096, &retlen, buf);
+		case MTD_MODE_OTP_USER:
+			if (mtd->get_user_prot_info)
+				ret = mtd->get_user_prot_info(mtd, buf, 4096);
 			break;
 		default:
-			ret = -EINVAL;
 			break;
 		}
-		if (!ret) {
+		if (ret >= 0) {
 			if (cmd == OTPGETREGIONCOUNT) {
-				int nbr = retlen / sizeof(struct otp_info);
+				int nbr = ret / sizeof(struct otp_info);
 				ret = copy_to_user(argp, &nbr, sizeof(int));
 			} else
-				ret = copy_to_user(argp, buf, retlen);
+				ret = copy_to_user(argp, buf, ret);
 			if (ret)
 				ret = -EFAULT;
 		}
@@ -900,31 +763,25 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 	{
 		struct otp_info oinfo;
 
-		if (mfi->mode != MTD_FILE_MODE_OTP_USER)
+		if (mfi->mode != MTD_MODE_OTP_USER)
 			return -EINVAL;
 		if (copy_from_user(&oinfo, argp, sizeof(oinfo)))
 			return -EFAULT;
-		ret = mtd_lock_user_prot_reg(mtd, oinfo.start, oinfo.length);
+		if (!mtd->lock_user_prot_reg)
+			return -EOPNOTSUPP;
+		ret = mtd->lock_user_prot_reg(mtd, oinfo.start, oinfo.length);
 		break;
 	}
+#endif
 
-	/* This ioctl is being deprecated - it truncates the ECC layout */
 	case ECCGETLAYOUT:
 	{
-		struct nand_ecclayout_user *usrlay;
-
 		if (!mtd->ecclayout)
 			return -EOPNOTSUPP;
 
-		usrlay = kmalloc(sizeof(*usrlay), GFP_KERNEL);
-		if (!usrlay)
-			return -ENOMEM;
-
-		shrink_ecclayout(mtd->ecclayout, usrlay);
-
-		if (copy_to_user(argp, usrlay, sizeof(*usrlay)))
-			ret = -EFAULT;
-		kfree(usrlay);
+		if (copy_to_user(argp, mtd->ecclayout,
+				 sizeof(struct nand_ecclayout)))
+			return -EFAULT;
 		break;
 	}
 
@@ -941,17 +798,17 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		mfi->mode = 0;
 
 		switch(arg) {
-		case MTD_FILE_MODE_OTP_FACTORY:
-		case MTD_FILE_MODE_OTP_USER:
+		case MTD_MODE_OTP_FACTORY:
+		case MTD_MODE_OTP_USER:
 			ret = otp_select_filemode(mfi, arg);
 			break;
 
-		case MTD_FILE_MODE_RAW:
-			if (!mtd_has_oob(mtd))
+		case MTD_MODE_RAW:
+			if (!mtd->read_oob || !mtd->write_oob)
 				return -EOPNOTSUPP;
 			mfi->mode = arg;
 
-		case MTD_FILE_MODE_NORMAL:
+		case MTD_MODE_NORMAL:
 			break;
 		default:
 			ret = -EINVAL;
@@ -959,25 +816,13 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 		file->f_pos = 0;
 		break;
 	}
-
-	case BLKPG:
+#ifdef CONFIG_MTD_PARTITIONS
+	case MTDREFRESH:
 	{
-		struct blkpg_ioctl_arg __user *blk_arg = argp;
-		struct blkpg_ioctl_arg a;
-
-		if (copy_from_user(&a, blk_arg, sizeof(a)))
-			ret = -EFAULT;
-		else
-			ret = mtdchar_blkpg_ioctl(mtd, &a);
+		ret = refresh_mtd_partitions(mtd);
 		break;
 	}
-
-	case BLKRRPART:
-	{
-		/* No reread partition feature. Just return ok */
-		ret = 0;
-		break;
-	}
+#endif
 
 	default:
 		ret = -ENOTTY;
@@ -985,17 +830,6 @@ static int mtdchar_ioctl(struct file *file, u_int cmd, u_long arg)
 
 	return ret;
 } /* memory_ioctl */
-
-static long mtdchar_unlocked_ioctl(struct file *file, u_int cmd, u_long arg)
-{
-	int ret;
-
-	mutex_lock(&mtd_mutex);
-	ret = mtdchar_ioctl(file, cmd, arg);
-	mutex_unlock(&mtd_mutex);
-
-	return ret;
-}
 
 #ifdef CONFIG_COMPAT
 
@@ -1008,15 +842,16 @@ struct mtd_oob_buf32 {
 #define MEMWRITEOOB32		_IOWR('M', 3, struct mtd_oob_buf32)
 #define MEMREADOOB32		_IOWR('M', 4, struct mtd_oob_buf32)
 
-static long mtdchar_compat_ioctl(struct file *file, unsigned int cmd,
+static long mtd_compat_ioctl(struct file *file, unsigned int cmd,
 	unsigned long arg)
 {
+	struct inode *inode = file->f_path.dentry->d_inode;
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
 	void __user *argp = compat_ptr(arg);
 	int ret = 0;
 
-	mutex_lock(&mtd_mutex);
+	lock_kernel();
 
 	switch (cmd) {
 	case MEMWRITEOOB32:
@@ -1027,7 +862,7 @@ static long mtdchar_compat_ioctl(struct file *file, unsigned int cmd,
 		if (copy_from_user(&buf, argp, sizeof(buf)))
 			ret = -EFAULT;
 		else
-			ret = mtdchar_writeoob(file, mtd, buf.start,
+			ret = mtd_do_writeoob(file, mtd, buf.start,
 				buf.length, compat_ptr(buf.ptr),
 				&buf_user->length);
 		break;
@@ -1042,39 +877,16 @@ static long mtdchar_compat_ioctl(struct file *file, unsigned int cmd,
 		if (copy_from_user(&buf, argp, sizeof(buf)))
 			ret = -EFAULT;
 		else
-			ret = mtdchar_readoob(file, mtd, buf.start,
+			ret = mtd_do_readoob(mtd, buf.start,
 				buf.length, compat_ptr(buf.ptr),
 				&buf_user->start);
 		break;
 	}
-
-	case BLKPG:
-	{
-		/* Convert from blkpg_compat_ioctl_arg to blkpg_ioctl_arg */
-		struct blkpg_compat_ioctl_arg __user *uarg = argp;
-		struct blkpg_compat_ioctl_arg compat_arg;
-		struct blkpg_ioctl_arg a;
-
-		if (copy_from_user(&compat_arg, uarg, sizeof(compat_arg))) {
-			ret = -EFAULT;
-			break;
-		}
-
-		memset(&a, 0, sizeof(a));
-		a.op = compat_arg.op;
-		a.flags = compat_arg.flags;
-		a.datalen = compat_arg.datalen;
-		a.data = compat_ptr(compat_arg.data);
-
-		ret = mtdchar_blkpg_ioctl(mtd, &a);
-		break;
-	}
-
 	default:
-		ret = mtdchar_ioctl(file, cmd, (unsigned long)argp);
+		ret = mtd_ioctl(inode, file, cmd, (unsigned long)argp);
 	}
 
-	mutex_unlock(&mtd_mutex);
+	unlock_kernel();
 
 	return ret;
 }
@@ -1087,7 +899,7 @@ static long mtdchar_compat_ioctl(struct file *file, unsigned int cmd,
  *   mappings)
  */
 #ifndef CONFIG_MMU
-static unsigned long mtdchar_get_unmapped_area(struct file *file,
+static unsigned long mtd_get_unmapped_area(struct file *file,
 					   unsigned long addr,
 					   unsigned long len,
 					   unsigned long pgoff,
@@ -1095,94 +907,86 @@ static unsigned long mtdchar_get_unmapped_area(struct file *file,
 {
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
-	unsigned long offset;
-	int ret;
 
-	if (addr != 0)
-		return (unsigned long) -EINVAL;
+	if (mtd->get_unmapped_area) {
+		unsigned long offset;
 
-	if (len > mtd->size || pgoff >= (mtd->size >> PAGE_SHIFT))
-		return (unsigned long) -EINVAL;
+		if (addr != 0)
+			return (unsigned long) -EINVAL;
 
-	offset = pgoff << PAGE_SHIFT;
-	if (offset > mtd->size - len)
-		return (unsigned long) -EINVAL;
+		if (len > mtd->size || pgoff >= (mtd->size >> PAGE_SHIFT))
+			return (unsigned long) -EINVAL;
 
-	ret = mtd_get_unmapped_area(mtd, len, offset, flags);
-	return ret == -EOPNOTSUPP ? -ENODEV : ret;
-}
+		offset = pgoff << PAGE_SHIFT;
+		if (offset > mtd->size - len)
+			return (unsigned long) -EINVAL;
 
-static unsigned mtdchar_mmap_capabilities(struct file *file)
-{
-	struct mtd_file_info *mfi = file->private_data;
+		return mtd->get_unmapped_area(mtd, len, offset, flags);
+	}
 
-	return mtd_mmap_capabilities(mfi->mtd);
+	/* can't map directly */
+	return (unsigned long) -ENOSYS;
 }
 #endif
 
 /*
  * set up a mapping for shared memory segments
  */
-static int mtdchar_mmap(struct file *file, struct vm_area_struct *vma)
+static int mtd_mmap(struct file *file, struct vm_area_struct *vma)
 {
 #ifdef CONFIG_MMU
 	struct mtd_file_info *mfi = file->private_data;
 	struct mtd_info *mtd = mfi->mtd;
-	struct map_info *map = mtd->priv;
 
-        /* This is broken because it assumes the MTD device is map-based
-	   and that mtd->priv is a valid struct map_info.  It should be
-	   replaced with something that uses the mtd_get_unmapped_area()
-	   operation properly. */
-	if (0 /*mtd->type == MTD_RAM || mtd->type == MTD_ROM*/) {
-#ifdef pgprot_noncached
-		if (file->f_flags & O_DSYNC || map->phys >= __pa(high_memory))
-			vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
-#endif
-		return vm_iomap_memory(vma, map->phys, map->size);
-	}
-	return -ENODEV;
+	if (mtd->type == MTD_RAM || mtd->type == MTD_ROM)
+		return 0;
+	return -ENOSYS;
 #else
-	return vma->vm_flags & VM_SHARED ? 0 : -EACCES;
+	return vma->vm_flags & VM_SHARED ? 0 : -ENOSYS;
 #endif
 }
 
 static const struct file_operations mtd_fops = {
 	.owner		= THIS_MODULE,
-	.llseek		= mtdchar_lseek,
-	.read		= mtdchar_read,
-	.write		= mtdchar_write,
-	.unlocked_ioctl	= mtdchar_unlocked_ioctl,
+	.llseek		= mtd_lseek,
+	.read		= mtd_read,
+	.write		= mtd_write,
+	.ioctl		= mtd_ioctl,
 #ifdef CONFIG_COMPAT
-	.compat_ioctl	= mtdchar_compat_ioctl,
+	.compat_ioctl	= mtd_compat_ioctl,
 #endif
-	.open		= mtdchar_open,
-	.release	= mtdchar_close,
-	.mmap		= mtdchar_mmap,
+	.open		= mtd_open,
+	.release	= mtd_close,
+	.mmap		= mtd_mmap,
 #ifndef CONFIG_MMU
-	.get_unmapped_area = mtdchar_get_unmapped_area,
-	.mmap_capabilities = mtdchar_mmap_capabilities,
+	.get_unmapped_area = mtd_get_unmapped_area,
 #endif
 };
 
-int __init init_mtdchar(void)
+static int __init init_mtdchar(void)
 {
-	int ret;
+	int status;
 
-	ret = __register_chrdev(MTD_CHAR_MAJOR, 0, 1 << MINORBITS,
-				   "mtd", &mtd_fops);
-	if (ret < 0) {
-		pr_err("Can't allocate major number %d for MTD\n",
+	status = register_chrdev(MTD_CHAR_MAJOR, "mtd", &mtd_fops);
+	if (status < 0) {
+		printk(KERN_NOTICE "Can't allocate major number %d for Memory Technology Devices.\n",
 		       MTD_CHAR_MAJOR);
-		return ret;
 	}
 
-	return ret;
+	return status;
 }
 
-void __exit cleanup_mtdchar(void)
+static void __exit cleanup_mtdchar(void)
 {
-	__unregister_chrdev(MTD_CHAR_MAJOR, 0, 1 << MINORBITS, "mtd");
+	unregister_chrdev(MTD_CHAR_MAJOR, "mtd");
 }
 
+module_init(init_mtdchar);
+module_exit(cleanup_mtdchar);
+
+MODULE_ALIAS_CHARDEV_MAJOR(MTD_CHAR_MAJOR);
+
+MODULE_LICENSE("GPL");
+MODULE_AUTHOR("David Woodhouse <dwmw2@infradead.org>");
+MODULE_DESCRIPTION("Direct character-device access to MTD devices");
 MODULE_ALIAS_CHARDEV_MAJOR(MTD_CHAR_MAJOR);

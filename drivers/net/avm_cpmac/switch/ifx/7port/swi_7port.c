@@ -32,9 +32,9 @@
 #include <asm/prom.h>
 
 #ifdef CONFIG_AVM_PA
-#include <linux/if_vlan.h>
 #include <linux/avm_pa.h>
 #include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_intern.h>
 #include <linux/avm_pa_ifx_multiplexer.h>
 #include <switch_api/ifx_ethsw_pce.h>
 #endif
@@ -82,11 +82,6 @@ static int proc_mirror_show(struct seq_file *seq, void *data);
 static int proc_mirror_open(struct inode *inode, struct file *file);
 static ssize_t proc_mirror_write(struct file *filp, const char __user *buff, size_t len, loff_t *offset);
 
-static int proc_ssm_open(struct inode *inode, struct file *file);
-static int proc_ssm_show(struct seq_file *seq, void *data);
-
-static void set_pce_set_bc_mc_class(const unsigned char class);
-static void set_pce_critical_mac(const u8 *mac, const u8 port, const u8 class);
 
 static const struct file_operations mac_table_fops =
 {
@@ -120,16 +115,6 @@ static const struct file_operations proc_mirror_fops =
    .read    = seq_read,
    .write   = proc_mirror_write,
    .llseek  = seq_lseek,
-   .release = single_release,
-};
-
-static const struct file_operations proc_ssm_fops =
-{
-#if LINUX_VERSION_CODE < KERNEL_VERSION(2, 6, 32)
-   .owner   = THIS_MODULE,
-#endif
-   .open    = proc_ssm_open,
-   .read    = seq_read,
    .release = single_release,
 };
 
@@ -357,55 +342,6 @@ int fix_phy_clock_config(void){
 }
 #endif
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-#define SSB_WR 1
-#define SSB_RD 2
-#define ETHSW_SSB_MODE  (3)
-#define ETHSW_SSB_ADDR  (4)
-#define ETHSW_SSB_DATA  (5)
-
-#define SSM_MAX_ERROR   (20)
-unsigned int ssm_error[SSM_MAX_ERROR][2];
-int ssm_test(void) {
-
-    unsigned int i, j, Data;
-    unsigned int k = 0;
-    unsigned short pattern, pattern_array[] = { 0xF0F0, 0x0F0F };
-#define MEM_PATTERN_CNT (sizeof(pattern_array) / sizeof(unsigned short))
-
-    for (j = 0; j < MEM_PATTERN_CNT; j++) {
-        pattern = pattern_array[j];
-        /*--------------------------------------------------------------------------------*\
-         * ein Test für den Speicher im Switch 32k
-        \*--------------------------------------------------------------------------------*/
-        for ( i = 0; i < (1<<15); i++) {
-            *VR9_SWIP_MACRO_REG(ETHSW_SSB_ADDR) = i & 0xFFFF;
-            *VR9_SWIP_MACRO_REG(ETHSW_SSB_DATA) = pattern;
-            *VR9_SWIP_MACRO_REG(ETHSW_SSB_MODE) = SSB_WR;
-            while( *VR9_SWIP_MACRO_REG(ETHSW_SSB_MODE) & SSB_WR);
-        }
-
-        for ( i = 0; i < (1<<15); i++) {
-            *VR9_SWIP_MACRO_REG(ETHSW_SSB_ADDR) = i & 0xFFFF;
-            *VR9_SWIP_MACRO_REG(ETHSW_SSB_MODE) = SSB_RD;
-            while( *VR9_SWIP_MACRO_REG(ETHSW_SSB_MODE) & SSB_RD);
-            Data = *VR9_SWIP_MACRO_REG(ETHSW_SSB_DATA);
-            if (Data != pattern) {
-                AVMNET_DEBUG("[ssm] <ERROR> addr 0x%x pattern 0x%x - 0x%x\n", i, pattern, Data);
-                if (k < SSM_MAX_ERROR) {
-                    ssm_error[k][0] = i;
-                    ssm_error[k][1] = Data;
-                    k++;
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-    return 0;
-}
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_swi_7port_init(avmnet_module_t *this)
@@ -415,8 +351,6 @@ int avmnet_swi_7port_init(avmnet_module_t *this)
 
 
     AVMNET_ERR("[%s] Init on module %s called.\n", __func__, this->name);
-
-    ssm_test();
 
     my_ctx = kzalloc(sizeof(struct avmnet_swi_7port_context), GFP_KERNEL);
     if(my_ctx == NULL){
@@ -443,7 +377,6 @@ int avmnet_swi_7port_init(avmnet_module_t *this)
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-
 int avmnet_swi_7port_setup(avmnet_module_t *this)
 {
     int i, result;
@@ -532,8 +465,6 @@ int avmnet_swi_7port_setup(avmnet_module_t *this)
     avmnet_cfg_add_seq_procentry(this, "mac_table", &mac_table_fops);
     avmnet_cfg_add_seq_procentry(this, "mirror_port", &proc_mirror_fops);
 
-    avmnet_cfg_add_seq_procentry(this, "ssm", &proc_ssm_fops);
-
 #if 0
     AVMNET_INFOTRC("[%s] doing initial poll.\n", __func__);
     for(i = 0; i < this->num_children; ++i){
@@ -551,27 +482,6 @@ int avmnet_swi_7port_setup(avmnet_module_t *this)
     setup_pce();
     avm_pa_multiplexer_register_instance( &avmnet_pce_pa );
     avmnet_cfg_add_seq_procentry(this, "pa_pce_sessions", &pa_sessions_fops);
-
-    /* 
-     * class 0 --> DMA-Chan 21 <--- default
-     * class 1 --> DMA-Chan 20 <--- broadcast multicast
-     * class 2 --> DMA-Chan 20 
-     * class 3 --> DMA-Chan  0 <--- wifi offload
-     */
-
-    for(i = 0; i < this->num_children; ++i){
-	avmnet_module_t *mac = this->children[i];
-	if (mac->num_children && mac->children[0] && mac->children[0]->device_id){
-		avmnet_device_t *dev = mac->children[0]->device_id;
-		if (dev->flags & AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK){
-    			set_pce_critical_mac(dev->offload_mac, 
-					     mac->initdata.mac.mac_nr, 3);
-		}
-	}
-    }
-
-    set_pce_set_bc_mc_class(1);
-
 #endif
 
     return 0;
@@ -1389,46 +1299,6 @@ static int get_rmon_data(int port)
     return 0;
 }
 
-static inline u64 con32(u32 high, u32 low){
-	return ((u64)high << 32) | (u64)low;
-}
-
-struct avmnet_hw_rmon_counter *create_7port_rmon_cnt(avmnet_device_t *avm_dev){
-
-    int mac_port;
-    struct avmnet_hw_rmon_counter *res;
-
-    if (!avm_dev || !avm_dev->mac_module)
-        return NULL;
-
-    res = kzalloc(sizeof(struct avmnet_hw_rmon_counter),GFP_KERNEL);
-    if (!res)
-        return NULL;
-
-    mac_port = avm_dev->mac_module->initdata.mac.mac_nr;
-    get_rmon_data(mac_port);
-
-    res->rx_pkts_good = rmon_data[mac_port][31];
-    res->tx_pkts_good = rmon_data[mac_port][12];
-
-    res->rx_bytes_good = con32(rmon_data[mac_port][37], 
-                               rmon_data[mac_port][36]);
-    res->tx_bytes_good = con32(rmon_data[mac_port][15], 
-                               rmon_data[mac_port][14]);
-
-    res->rx_pkts_pause = rmon_data[mac_port][32];
-    res->tx_pkts_pause = rmon_data[mac_port][13];
-
-    res->rx_pkts_dropped = rmon_data[mac_port][24] +
-        rmon_data[mac_port][25];
-    res->tx_pkts_dropped = rmon_data[mac_port][16];
-
-    res->rx_bytes_error = con32(rmon_data[mac_port][39],
-                                rmon_data[mac_port][38]);
-
-    return res;
-}
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int read_rmon_all_show(struct seq_file *seq, void *data __attribute__ ((unused)) )
@@ -1839,173 +1709,15 @@ static int set_pce_rules(struct avmnet_7port_pce_session *session)
     return status;
 }
 
-
-
-/*
- * setup own traffic class (and dma channel) for BC- and MC-packets,
- * as we cannot use storm control 
- *
- * as we cannot afford more PCE rules, we only detect the following MACs
- *
- * x1:xx:xx:xx:xx:xx
- * x3:xx:xx:xx:xx:xx
- * xf:xx:xx:xx:xx:xx
- *
- */
-static void set_pce_set_bc_mc_class(const unsigned char class)
-{
-	unsigned int index;
-	unsigned int i;
-	u8 second_nibble[] = {0x01, 0x03, 0x0f};
-
-	for (i=0; i < ARRAY_SIZE(second_nibble); i++){
-
-		IFX_FLOW_PCE_rule_t d_rule;
-		memset(&d_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
-	
-		d_rule.pattern.bMAC_DstEnable = 1;
-		d_rule.pattern.nMAC_Dst[0] = (second_nibble[i] & 0x0f);
-		d_rule.pattern.nMAC_DstMask = ~(1 <<1);
-
-		d_rule.action.eTrafficClassAction =
-			IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE;
-
-		d_rule.action.nTrafficClassAlternate = class;
-		d_rule.pattern.bEnable = 1;
-		
-		index = 0;
-		while (index < IFX_PCE_TBL_SIZE) {
-			if (pce_table.pce_tbl_used[index] == 0)
-				break;
-			++index;
-		}
-
-		// no free slot found, clean up and abort
-		if (index >= IFX_PCE_TBL_SIZE) {
-			AVMNET_ERR("[%s] No free slot in PCE table found.\n", __func__);
-			return;
-		}
-
-		d_rule.pattern.nIndex = index;
-
-		pr_info("[%s] setting mac_addr (%pM) class %u\n",
-		       __func__, d_rule.pattern.nMAC_Dst, (u32)class);
-
-		if (ifx_pce_rule_write(&pce_table, &d_rule) != 0) {
-			pr_err("[%s] setting mac_addr (%pM) class %u failed\n",
-			       __func__, d_rule.pattern.nMAC_Dst, (u32)class);
-		}
-	}
-
-}
-
-/*
- * setup a critical drop precedence for packets with this
- * (s-mac && s-port) || d-mac
- */
-static void set_pce_critical_mac(const u8 *mac_addr,
-			  const u8 mac_port,
-			  const u8 class)
-{
-	unsigned int index;
-
-	IFX_FLOW_PCE_rule_t s_rule;
-	IFX_FLOW_PCE_rule_t d_rule;
-
-	memset(&s_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
-	memset(&d_rule, 0, sizeof(IFX_FLOW_PCE_rule_t));
-
-	pr_info("[%s] setting critical mac_addr rule for %pM, sw-m-port=%u\n",
-	       __func__, mac_addr, (u32)mac_port);
-
-	s_rule.pattern.bPortIdEnable = 1;
-	s_rule.pattern.nPortId = mac_port;
-
-	s_rule.pattern.bMAC_SrcEnable = 1;
-	memcpy(s_rule.pattern.nMAC_Src, mac_addr, 6);
-	s_rule.pattern.nMAC_SrcMask = (uint16_t)(~GENMASK(ETH_ALEN * 2, 0));
-
-	s_rule.action.eTrafficClassAction =
-	        IFX_FLOW_PCE_ACTION_TRAFFIC_CLASS_ALTERNATIVE;
-
-	s_rule.action.nTrafficClassAlternate = class;
-
-	s_rule.pattern.bEnable = 1;
-
-	d_rule.pattern.bMAC_DstEnable = 1;
-	memcpy(d_rule.pattern.nMAC_Dst, mac_addr, 6);
-	d_rule.pattern.nMAC_DstMask = (uint16_t)(~GENMASK(ETH_ALEN * 2, 0));
-
-	d_rule.pattern.bEnable = 1;
-
-	// find a free slot in the rules table
-	index = 0;
-	while (index < IFX_PCE_TBL_SIZE) {
-		if (pce_table.pce_tbl_used[index] == 0)
-			break;
-
-		++index;
-	}
-
-	// no free slot found, clean up and abort
-	if (index >= IFX_PCE_TBL_SIZE) {
-		AVMNET_ERR("[%s] No free slot in PCE table found.\n", __func__);
-		return;
-	}
-
-	s_rule.pattern.nIndex = index;
-
-#if 0
-	/* 
-	 * AVM/CBU: eCritFrameAction seems to have no effect, probably because
-	 * of DMA-drop.
-	 * We need DMA-drop (otherwise we suffer of HOL blocking in PPE). 
-	 */
-
-	s_rule.action.eCritFrameAction =
-	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
-	d_rule.action.eCritFrameAction =
-	        IFX_FLOW_PCE_ACTION_CRITICAL_FRAME_CRITICAL;
-#endif
-
-	if (ifx_pce_rule_write(&pce_table, &s_rule) != 0) {
-		pr_err("[%s] setting critical mac_addr (%pM) s_rule failed\n",
-		       __func__, mac_addr);
-	}
-
-	// find a free slot in the rules table
-	index = 0;
-	while (index < IFX_PCE_TBL_SIZE) {
-		if (pce_table.pce_tbl_used[index] == 0)
-			break;
-
-		++index;
-	}
-
-	// no free slot found, clean up and abort
-	if (index >= IFX_PCE_TBL_SIZE) {
-		AVMNET_ERR("[%s] No free slot in PCE table found.\n", __func__);
-		return;
-	}
-
-	d_rule.pattern.nIndex = index;
-
-	if (ifx_pce_rule_write(&pce_table, &d_rule) != 0) {
-		pr_err("[%s] setting critical mac_addr (%pM) d_rule failed\n",
-		       __func__, mac_addr);
-	}
-}
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
-    unsigned int negress;
+    unsigned int i, negress;
     int mac_nr;
     int status;
     struct avm_pa_pid_hwinfo *ingress_hw;
     struct avm_pa_pid_hwinfo *egress_hw;
     struct avmnet_7port_pce_session *new_session;
-    struct avm_pa_egress *avm_egress;
 
     status = AVM_PA_TX_ERROR_SESSION;
     new_session = NULL;
@@ -2064,16 +1776,12 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
                  __func__, avm_session->ingress_pid_handle, new_session->ingress.mac_nr);
 
     memcpy(&(new_session->ingress.header),
-#if defined(AVM_PA_BSESSION_STRUCT) && AVM_PA_BSESSION_STRUCT == 2
-           (struct ethhdr *) avm_session->bsession->hdr,
-#else
            &(avm_session->bsession->ethh),
-#endif
            sizeof(struct ethhdr));
 
     negress = 0;
-    avm_pa_for_each_egress(avm_egress, avm_session) {
-        egress_hw = avm_pa_pid_get_hwinfo( avm_egress->pid_handle );
+    for(i = 0; i < avm_session->negress; ++i){
+        egress_hw = avm_pa_pid_get_hwinfo( avm_session->egress[i].pid_handle );
 
         if( egress_hw == NULL ||
             !(egress_hw->flags & ( AVMNET_DEVICE_IFXPPA_VIRT_TX | AVMNET_DEVICE_IFXPPA_ETH_LAN )))
@@ -2120,11 +1828,7 @@ int avmnet_7port_pce_add_session(struct avm_pa_session *avm_session) {
 
         new_session->egress[negress].mac_nr = mac_nr;
         memcpy(&(new_session->egress[negress].header),
-#if defined(AVM_PA_BSESSION_STRUCT) && AVM_PA_BSESSION_STRUCT == 2
-               (struct ethhdr *) avm_session->bsession->hdr,
-#else
                &(avm_session->bsession->ethh),
-#endif
                sizeof(struct ethhdr));
 
         ++negress;
@@ -2391,36 +2095,6 @@ int avmnet_7port_pce_session_stats(struct avm_pa_session *session,
 }
 
 #endif
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
-static int proc_ssm_show(struct seq_file *seq, void *data __attribute__ ((unused)) )
-{
-    unsigned int i;
-
-    if (ssm_error[0][0]) {
-            seq_printf(seq, "PS 0x%x MPS 0x%x FAB 0x%x 0x%x\n", *(volatile u32*)(IFX_MPS + 0x344), 
-                                                                *(volatile u32*)(IFX_MPS + 0x34C), 
-                                                                *(volatile u32*)(IFX_MPS + 0x354), 
-                                                                *(volatile u32*)(IFX_MPS + 0x358));
-    }
-
-    for ( i = 0; i < SSM_MAX_ERROR; i++) {
-        if (ssm_error[i][0]) {
-            seq_printf(seq, "0x%x 0x%x\n", ssm_error[i][0], ssm_error[i][1]);
-        }
-    }
-    return 0;
-}
-
-static int proc_ssm_open(struct inode *inode, struct file *file)
-{
-    avmnet_module_t *this;
-
-    this = (avmnet_module_t *) PDE_DATA(inode);
-
-    return single_open(file, proc_ssm_show, this);
-}
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/

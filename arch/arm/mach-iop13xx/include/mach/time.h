@@ -1,8 +1,5 @@
 #ifndef _IOP13XX_TIME_H_
 #define _IOP13XX_TIME_H_
-
-#include <mach/irqs.h>
-
 #define IRQ_IOP_TIMER0 IRQ_IOP13XX_TIMER0
 
 #define IOP_TMR_EN	    0x02
@@ -23,6 +20,7 @@
 #define IOP13XX_CORE_FREQ_1200		(5 << 16)
 
 void iop_init_time(unsigned long tickrate);
+unsigned long iop_gettimeoffset(void);
 
 static inline unsigned long iop13xx_core_freq(void)
 {
@@ -42,7 +40,7 @@ static inline unsigned long iop13xx_core_freq(void)
 	case IOP13XX_CORE_FREQ_1200:
 		return 1200000000;
 	default:
-		printk("%s: warning unknown frequency, defaulting to 800MHz\n",
+		printk("%s: warning unknown frequency, defaulting to 800Mhz\n",
 			__func__);
 	}
 
@@ -68,13 +66,6 @@ static inline unsigned long iop13xx_xsi_bus_ratio(void)
 	return 2;
 }
 
-static inline u32 read_tmr0(void)
-{
-	u32 val;
-	asm volatile("mrc p6, 0, %0, c0, c9, 0" : "=r" (val));
-	return val;
-}
-
 static inline void write_tmr0(u32 val)
 {
 	asm volatile("mcr p6, 0, %0, c0, c9, 0" : : "r" (val));
@@ -92,21 +83,11 @@ static inline u32 read_tcr0(void)
 	return val;
 }
 
-static inline void write_tcr0(u32 val)
-{
-	asm volatile("mcr p6, 0, %0, c2, c9, 0" : : "r" (val));
-}
-
 static inline u32 read_tcr1(void)
 {
 	u32 val;
 	asm volatile("mrc p6, 0, %0, c3, c9, 0" : "=r" (val));
 	return val;
-}
-
-static inline void write_tcr1(u32 val)
-{
-	asm volatile("mcr p6, 0, %0, c3, c9, 0" : : "r" (val));
 }
 
 static inline void write_trr0(u32 val)

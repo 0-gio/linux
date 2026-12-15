@@ -39,9 +39,6 @@
 #error unknown platform 
 #endif
 #include <linux/ar7wdt.h>
-#include <linux/hardirq.h>
-#include <asm/mach_avm.h>
-#include <asm/traps.h>
 #include "avm_sammel.h"
 #include "ifxmips_wdt.h"
 
@@ -57,14 +54,6 @@
 #define DBG_INFO(...)  
 #endif /*--- #else ---*/ /*--- #if defined(AVM_WATCHDOG_DEBUG) ---*/
 
-static atomic_t nmi_trigger_once;
-static atomic_t wdt_active;
-static int nmi_notify_first(struct notifier_block *self, unsigned long dummy, void *param);
-static int nmi_notify_last(struct notifier_block *self, unsigned long dummy, void *param);
-static struct notifier_block nmi_nb[2] = {
-	{ .notifier_call = nmi_notify_first, .priority     = INT_MAX },
-	{ .notifier_call = nmi_notify_last,  .priority     = 0       },
-};
 
 /*------------------------------------------------------------------------------------------*\
  * Configure the prewarning level for WDT
@@ -181,9 +170,7 @@ static int wdt_enable(unsigned int timeout)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_init(void) {
-	unsigned int i;
     DBG_ERR( "[ifx:watchdog] start ...\n");
-    atomic_set(&nmi_trigger_once, 0);
     /*--- Setting first Password part: ---*/
     DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
     wdt_set_clkdiv(3);       /*--- 750 Hz Watchdog Clock (bei 196MHz Systemclock) ---*/
@@ -195,11 +182,6 @@ void ar7wdt_hw_init(void) {
              /*--- |  IFX_WDT_CR_PWL_SET(value) | IFX_WDT_CR_CLKDIV_SET(value) | IFX_WDT_CR_RELOAD_SET(value); ---*/
     DBG_INFO( "[ifx:watchdog] ctrl: 0x%x ...\n", *IFX_WDT_CR);
     DBG_ERR( "[ifx:watchdog] status: 0x%x ...\n", *IFX_WDT_SR);
-
-	for(i = 0; i < ARRAY_SIZE(nmi_nb); i++) {
-		register_nmi_notifier(&nmi_nb[i]);
-	}
-    atomic_set(&wdt_active, 1);
     return;
 }
 
@@ -213,18 +195,7 @@ void ar7wdt_hw_deinit(void) {
 
     /* Disable the watchdog in second password access (GEN=0) */
     *IFX_WDT_CR = IFX_WDT_CR_PW_SET(IFX_WDT_PW2);
-    atomic_set(&wdt_active, 0);
     return;
-}
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int ar7wdt_hw_is_wdt_running(void) {
-    return atomic_read(&wdt_active);
-}
-/**--------------------------------------------------------------------------------**\
- * dummy
-\**--------------------------------------------------------------------------------**/
-void ar7wdt_hw_secure_wdt_disable(void) {
 }
 
 /*------------------------------------------------------------------------------------------*\
@@ -238,9 +209,6 @@ void ar7wdt_hw_reboot(void) {
 \*------------------------------------------------------------------------------------------*/
 void ar7wdt_hw_trigger(void) {
     unsigned int status;
-    if(!ar7wdt_hw_is_wdt_running()) {
-        return;
-    }
     status = *IFX_WDT_SR;
     DBG_ERR( "[ifx:watchdog] before trigger (status=0x%x) timer 0x%x %s%s%s\n", 
             status,
@@ -260,59 +228,7 @@ void ar7wdt_hw_trigger(void) {
             status & IFX_WDT_SR_EXP   ? "overflow"  : "" );
 
 }
-EXPORT_SYMBOL(ar7wdt_hw_trigger);
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static int nmi_notify_first(struct notifier_block *self __maybe_unused, unsigned long dummy __maybe_unused, 
-							void *param) {
-	struct pt_regs *regs = (struct pt_regs *)param;
-	struct task_struct *curr __attribute__ ((unused));
-	unsigned int status;
 
-	if(regs) regs->cp0_epc = read_c0_errorepc(); /*--- damit backtrace vernuenftig funktioniert ---*/
-	*IFX_NMI_CR = (1<<31);    /*--- clear NMI-IrqStatus ---*/
-	status = read_c0_status();
-	status &= ~(1 << 0);  /* disable all interrupts */
-	status &= ~(1 << 19); /* reset NMI status */
-	status &= ~(1 << 22); /* bootstrap bit BEV zurücksetzen */
-    /*--------------------------------------------------------------------------------*\
-     * mbahr:
-       Doku MIPS32 4KE Processor Cores Software User's Manual:
-        Operation:
-        // If StatusEXL is 1, all exceptions go through the general exception vector !!!
-        // and neither EPC nor CauseBD nor SRSCtl are modified
-            if StatusEXL = 1 then
-                vectorOffset ← 16#180
-            else
-                if InstructionInBranchDelaySlot then
-                EPC ← restartPC // PC of branch/jump
-                CauseBD ← 1
-            else
-                EPC ← restartPC //PC of instruction
-                CauseBD ← 0
-            endif
-            ....
-            -> NMI setzt EXL!!!!!!
-    \*--------------------------------------------------------------------------------*/
-	status &= ~(1 << 1);  /* Superwichtig! EXL ruecksetzen - somit funktionieren nachfolgend auch TLB-Exceptions (Zugriff auf virtuellen Speicher)*/
-	write_c0_status(status);
-	if(atomic_add_return(1, &nmi_trigger_once) > 1) {
-	  	for(;;);
-	}
-	avm_set_reset_status(RS_NMIWATCHDOG);
-	return NOTIFY_OK;
-}
-static int nmi_notify_last(struct notifier_block *self __maybe_unused, unsigned long dummy __maybe_unused, 
-							void *param) {
-	struct pt_regs *regs = (struct pt_regs *)param;
-	char str[100];
-	bust_spinlocks(1);
-	console_verbose();
-	avm_stack_check(NULL);
-
-	printk_avm_console_bend(0); /* force serial-output */
-	snprintf(str, sizeof(str), "CPU%d NMI taken (err)epc=%pF",smp_processor_id(), (void *)read_c0_errorepc());
-	die(str, regs);
-	return NOTIFY_STOP;
-}
 #endif /*--- #if defined(CONFIG_AVM_WATCHDOG) ---*/
+
+

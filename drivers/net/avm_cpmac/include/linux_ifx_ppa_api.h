@@ -1826,8 +1826,8 @@ typedef struct {
 typedef struct {
     uint32_t tunnel_idx;
     uint32_t tunnel_type;
-    IP_ADDR src;
-    IP_ADDR dst;
+    __be32 saddr;
+    __be32 daddr;
 } PPE_TUNNEL_INFO;
 
 typedef struct {

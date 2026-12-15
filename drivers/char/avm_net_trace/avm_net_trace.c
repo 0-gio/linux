@@ -206,11 +206,7 @@ static long avm_net_device_ioctl(
 	unsigned long          flags = 0;
 	int                    ret   = -EINVAL;
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
 	minor = MINOR(file->f_dentry->d_inode->i_rdev);
-#else
-	minor = MINOR(file_inode(file)->i_rdev);
-#endif
 	ant   = (struct avm_net_trace *) file->private_data;
 
 	switch (cmd)
@@ -289,11 +285,7 @@ static long avm_net_device_ioctl(
 static ssize_t avm_net_device_read (
 		struct file *file, char *buf, size_t count, loff_t *ppos) {
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	unsigned int minor = MINOR(file->f_dentry->d_inode->i_rdev);
-#else
-	unsigned int minor = MINOR(file_inode(file)->i_rdev);
-#endif
+	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = (struct avm_net_trace *) file->private_data;
 	struct sk_buff *skb;
 	char *to = buf;
@@ -389,11 +381,7 @@ static ssize_t avm_net_device_read (
 
 static int avm_net_device_open(struct inode *inode, struct file *file) {
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	unsigned int minor = MINOR(file->f_dentry->d_inode->i_rdev);
-#else
-	unsigned int minor = MINOR(file_inode(file)->i_rdev);
-#endif
+	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = NULL;
 	unsigned long flags;
 
@@ -435,11 +423,7 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 
 static int avm_net_device_release(struct inode *inode, struct file *file) {
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
-	unsigned int minor = MINOR(file->f_dentry->d_inode->i_rdev);
-#else
-	unsigned int minor = MINOR(file_inode(file)->i_rdev);
-#endif
+	unsigned int minor = MINOR (file->f_dentry->d_inode->i_rdev);
 	struct avm_net_trace *ant = (struct avm_net_trace *) file->private_data;
 	unsigned long flags;
 

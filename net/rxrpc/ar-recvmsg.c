@@ -11,7 +11,6 @@
 
 #include <linux/net.h>
 #include <linux/skbuff.h>
-#include <linux/export.h>
 #include <net/sock.h>
 #include <net/af_rxrpc.h>
 #include "ar-internal.h"
@@ -43,8 +42,8 @@ void rxrpc_remove_user_ID(struct rxrpc_sock *rx, struct rxrpc_call *call)
  * - we need to be careful about two or more threads calling recvmsg
  *   simultaneously
  */
-int rxrpc_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
-		  int flags)
+int rxrpc_recvmsg(struct kiocb *iocb, struct socket *sock,
+		  struct msghdr *msg, size_t len, int flags)
 {
 	struct rxrpc_skb_priv *sp;
 	struct rxrpc_call *call = NULL, *continue_call = NULL;
@@ -87,12 +86,12 @@ int rxrpc_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 		if (!skb) {
 			/* nothing remains on the queue */
 			if (copied &&
-			    (flags & MSG_PEEK || timeo == 0))
+			    (msg->msg_flags & MSG_PEEK || timeo == 0))
 				goto out;
 
 			/* wait for a message to turn up */
 			release_sock(&rx->sk);
-			prepare_to_wait_exclusive(sk_sleep(&rx->sk), &wait,
+			prepare_to_wait_exclusive(rx->sk.sk_sleep, &wait,
 						  TASK_INTERRUPTIBLE);
 			ret = sock_error(&rx->sk);
 			if (ret)
@@ -103,7 +102,7 @@ int rxrpc_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 					goto wait_interrupted;
 				timeo = schedule_timeout(timeo);
 			}
-			finish_wait(sk_sleep(&rx->sk), &wait);
+			finish_wait(rx->sk.sk_sleep, &wait);
 			lock_sock(&rx->sk);
 			continue;
 		}
@@ -143,13 +142,10 @@ int rxrpc_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 
 		/* copy the peer address and timestamp */
 		if (!continue_call) {
-			if (msg->msg_name) {
-				size_t len =
-					sizeof(call->conn->trans->peer->srx);
+			if (msg->msg_name && msg->msg_namelen > 0)
 				memcpy(msg->msg_name,
-				       &call->conn->trans->peer->srx, len);
-				msg->msg_namelen = len;
-			}
+				       &call->conn->trans->peer->srx,
+				       sizeof(call->conn->trans->peer->srx));
 			sock_recv_timestamp(msg, &rx->sk, skb);
 		}
 
@@ -180,7 +176,15 @@ int rxrpc_recvmsg(struct socket *sock, struct msghdr *msg, size_t len,
 		if (copy > len - copied)
 			copy = len - copied;
 
-		ret = skb_copy_datagram_msg(skb, offset, msg, copy);
+		if (skb->ip_summed == CHECKSUM_UNNECESSARY) {
+			ret = skb_copy_datagram_iovec(skb, offset,
+						      msg->msg_iov, copy);
+		} else {
+			ret = skb_copy_and_csum_datagram_iovec(skb, offset,
+							       msg->msg_iov);
+			if (ret == -EINVAL)
+				goto csum_copy_error;
+		}
 
 		if (ret < 0)
 			goto copy_error;
@@ -339,10 +343,20 @@ copy_error:
 	_leave(" = %d", ret);
 	return ret;
 
+csum_copy_error:
+	_debug("csum error");
+	release_sock(&rx->sk);
+	if (continue_call)
+		rxrpc_put_call(continue_call);
+	rxrpc_kill_skb(skb);
+	skb_kill_datagram(&rx->sk, skb, flags);
+	rxrpc_put_call(call);
+	return -EAGAIN;
+
 wait_interrupted:
 	ret = sock_intr_errno(timeo);
 wait_error:
-	finish_wait(sk_sleep(&rx->sk), &wait);
+	finish_wait(rx->sk.sk_sleep, &wait);
 	if (continue_call)
 		rxrpc_put_call(continue_call);
 	if (copied)

@@ -6,6 +6,7 @@
 #ifdef CONFIG_AVM_PA
 #include <linux/avm_pa.h>
 #include <linux/avm_pa_hw.h>
+#include <linux/avm_pa_intern.h>
 #endif
 
 #include <avmnet_module.h>

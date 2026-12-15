@@ -34,13 +34,8 @@
 #include "mdio_reg.h"
 
 #if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
 #include <atheros_gpio.h>
-#else
-#include <avm_atheros.h>
-#include <avm_atheros_gpio.h>
-#endif
 #endif
 
 #define MODULE_NAME "AVMNET_AR8033"
@@ -279,7 +274,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     avmnet_linkstatus_t status;
-    uint32_t phyStatus, phyHwStatus, phyControl, phyResolve; 
+    uint16_t phyStatus, phyHwStatus, phyControl, phyResolve; 
     uint32_t sgmii_status;
 #if AVMNET_DEBUG_LEVEL & AVMNET_DEBUG_LEVEL_DEBUG
     uint16_t irqStatus;
@@ -712,7 +707,8 @@ static int setup_phy(avmnet_module_t *this)
 
     /*--- select CoperPageRegister, Media Copper, SGMII-Interface ---*/
     avmnet_mdio_write(this, ATHR_PHY_CHIP_CONFIG, PHY_CHIP_CONFIG_BT_BX_REG_SEL | PHY_CHIP_CONFIG_BASET_SGMII);
-    mdelay(10);
+    mdelay(100);
+    avmnet_mdio_write(this, ATHR_PHY_CONTROL, PHY_CTRL_AUTONEGOTIATION_ENABLE | PHY_CTRL_SOFTWARE_RESET);
 
     { 
         unsigned short dummy;
@@ -900,7 +896,7 @@ int avmnet_ar8033_powerup(avmnet_module_t *this)
         return -EINTR;
     }
 
-    avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_RESET | MDIO_CONTROL_AUTONEG_ENABLE | MDIO_CONTROL_ISOLATE);
+    avmnet_mdio_write(this, MDIO_CONTROL, MDIO_CONTROL_RESET | MDIO_CONTROL_AUTONEG_ENABLE);
     msleep(500);
 
     phy->powerdown = 0;

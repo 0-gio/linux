@@ -10,17 +10,13 @@
 #include "../phy/phy_plc.h"
 #include "../phy/avmnet_mdio_bitbang.h"
 
-#include <linux/version.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros.h>
-#else
-#include <avm_atheros.h>
-#endif
 
 extern avmnet_module_t hw222_gmac0, 
                        hw222_ath_switch, 
                        hw222_ath_switch_wan, 
                        hw222_module_eth0, 
+                       hw222_module_eth1, 
                        hw222_module_plc;
 
 avmnet_device_t avmnet_hw222_avm_device_0 ____cacheline_aligned =
@@ -42,11 +38,6 @@ avmnet_device_t avmnet_hw222_avm_device_0 ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 avmnet_device_t avmnet_hw222_avm_device_plc ____cacheline_aligned =
@@ -68,11 +59,6 @@ avmnet_device_t avmnet_hw222_avm_device_plc ____cacheline_aligned =
    .device_setup      = athr_gmac_setup_eth,
    .device_setup_priv = athr_gmac_setup_eth_priv,
    .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN,
-   .etht_stat         = {
-                            DEFAULT_HW_STATS,
-                            DEFAULT_NETDEV_STATS,
-                            .gather_hw_stats = create_ar8337_rmon_cnt,
-                        },
 };
 
 
@@ -179,9 +165,7 @@ avmnet_module_t hw222_ath_switch ____cacheline_aligned =
     .priv           = NULL,
     .initdata.swi   = { .flags = AVMNET_CONFIG_FLAG_TX_DELAY | 
                                  AVMNET_CONFIG_FLAG_RX_DELAY |
-                                 AVMNET_CONFIG_FLAG_RESET |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_SYM |
-                                 AVMNET_CONFIG_FLAG_MAC_SUPPORT_FC_ASYM,
+                                 AVMNET_CONFIG_FLAG_RESET,
                         .reset = 4,
                         .rx_delay = 2, 
                         .tx_delay = 0  },

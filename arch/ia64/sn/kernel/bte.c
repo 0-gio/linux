@@ -19,7 +19,6 @@
 #include <linux/bootmem.h>
 #include <linux/string.h>
 #include <linux/sched.h>
-#include <linux/slab.h>
 
 #include <asm/sn/bte.h>
 
@@ -114,7 +113,7 @@ bte_result_t bte_copy(u64 src, u64 dest, u64 len, u64 mode, void *notification)
 		if (mode & BTE_USE_ANY) {
 			nasid_to_try[1] = my_nasid;
 		} else {
-			nasid_to_try[1] = 0;
+			nasid_to_try[1] = (int)NULL;
 		}
 	} else {
 		/* try local then remote */
@@ -122,7 +121,7 @@ bte_result_t bte_copy(u64 src, u64 dest, u64 len, u64 mode, void *notification)
 		if (mode & BTE_USE_ANY) {
 			nasid_to_try[1] = NASID_GET(dest);
 		} else {
-			nasid_to_try[1] = 0;
+			nasid_to_try[1] = (int)NULL;
 		}
 	}
 

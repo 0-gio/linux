@@ -41,7 +41,9 @@ MODULE_LICENSE("GPL");
 #define MVSWITCH_MAGIC 0x88E6060
 
 struct mvswitch_priv {
-	netdev_features_t orig_features;
+	const struct net_device_ops *ndo_old;
+	struct net_device_ops ndo;
+	struct vlan_group *grp;
 	u8 vlans[16];
 };
 
@@ -60,8 +62,8 @@ w16(struct phy_device *phydev, int addr, int reg, u16 val)
 }
 
 
-static struct sk_buff *
-mvswitch_mangle_tx(struct net_device *dev, struct sk_buff *skb)
+static int
+mvswitch_mangle_tx(struct sk_buff *skb, struct net_device *dev)
 {
 	struct mvswitch_priv *priv;
 	char *buf = NULL;
@@ -131,7 +133,7 @@ mvswitch_mangle_tx(struct net_device *dev, struct sk_buff *skb)
 	));
 #endif
 
-	return skb;
+	return priv->ndo_old->ndo_start_xmit(skb, dev);
 
 error_expand:
 	if (net_ratelimit())
@@ -140,20 +142,28 @@ error_expand:
 error:
 	/* any errors? drop the packet! */
 	dev_kfree_skb_any(skb);
-	return NULL;
+	return 0;
 }
 
-static void
-mvswitch_mangle_rx(struct net_device *dev, struct sk_buff *skb)
+static int
+mvswitch_mangle_rx(struct sk_buff *skb, int napi)
 {
 	struct mvswitch_priv *priv;
-	unsigned char *buf;
+	struct net_device *dev;
 	int vlan = -1;
+	unsigned char *buf;
 	int i;
 
+	dev = skb->dev;
+	if (!dev)
+		goto error;
+
 	priv = dev->phy_ptr;
-	if (WARN_ON_ONCE(!priv))
-		return;
+	if (!priv)
+		goto error;
+
+	if (!priv->grp)
+		goto error;
 
 #ifdef HEADER_MODE
 	buf = skb->data;
@@ -161,7 +171,7 @@ mvswitch_mangle_rx(struct net_device *dev, struct sk_buff *skb)
 #else
 	buf = skb->data + skb->len - MV_TRAILER_SIZE;
 	if (buf[0] != 0x80)
-		return;
+		goto error;
 #endif
 
 	/* look for the vlan matching the incoming port */
@@ -171,9 +181,40 @@ mvswitch_mangle_rx(struct net_device *dev, struct sk_buff *skb)
 	}
 
 	if (vlan == -1)
-		return;
+		goto error;
 
-	__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q), vlan);
+	skb->protocol = eth_type_trans(skb, skb->dev);
+
+	if (napi)
+		return vlan_hwaccel_receive_skb(skb, priv->grp, vlan);
+	else
+		return vlan_hwaccel_rx(skb, priv->grp, vlan);
+
+error:
+	/* no vlan? eat the packet! */
+	dev_kfree_skb_any(skb);
+	return 0;
+}
+
+
+static int
+mvswitch_netif_rx(struct sk_buff *skb)
+{
+	return mvswitch_mangle_rx(skb, 0);
+}
+
+static int
+mvswitch_netif_receive_skb(struct sk_buff *skb)
+{
+	return mvswitch_mangle_rx(skb, 1);
+}
+
+
+static void
+mvswitch_vlan_rx_register(struct net_device *dev, struct vlan_group *grp)
+{
+	struct mvswitch_priv *priv = dev->phy_ptr;
+	priv->grp = grp;
 }
 
 
@@ -206,7 +247,7 @@ mvswitch_config_init(struct phy_device *pdev)
 	pdev->supported = ADVERTISED_100baseT_Full;
 	pdev->advertising = ADVERTISED_100baseT_Full;
 	dev->phy_ptr = priv;
-	pdev->irq = PHY_POLL;
+	dev->irq = PHY_POLL;
 #ifdef HEADER_MODE
 	dev->flags |= IFF_PROMISC;
 #endif
@@ -301,15 +342,20 @@ mvswitch_config_init(struct phy_device *pdev)
 		MV_SWITCHCTL_DROP
 	);
 
-	dev->eth_mangle_rx = mvswitch_mangle_rx;
-	dev->eth_mangle_tx = mvswitch_mangle_tx;
-	priv->orig_features = dev->features;
+	/* hook into the tx function */
+	priv->ndo_old = dev->netdev_ops;
+	memcpy(&priv->ndo, priv->ndo_old, sizeof(struct net_device_ops));
+	priv->ndo.ndo_start_xmit = mvswitch_mangle_tx;
+	priv->ndo.ndo_vlan_rx_register = mvswitch_vlan_rx_register;
+	dev->netdev_ops = &priv->ndo;
 
+	pdev->pkt_align = 2;
+	pdev->netif_receive_skb = mvswitch_netif_receive_skb;
+	pdev->netif_rx = mvswitch_netif_rx;
 #ifdef HEADER_MODE
-	dev->priv_flags |= IFF_NO_IP_ALIGN;
-	dev->features |= NETIF_F_HW_VLAN_CTAG_RX | NETIF_F_HW_VLAN_CTAG_TX;
+	dev->features |= NETIF_F_HW_VLAN_RX | NETIF_F_HW_VLAN_TX;
 #else
-	dev->features |= NETIF_F_HW_VLAN_CTAG_RX;
+	dev->features |= NETIF_F_HW_VLAN_RX;
 #endif
 
 	return 0;
@@ -348,26 +394,16 @@ mvswitch_config_aneg(struct phy_device *phydev)
 }
 
 static void
-mvswitch_detach(struct phy_device *pdev)
+mvswitch_remove(struct phy_device *pdev)
 {
 	struct mvswitch_priv *priv = to_mvsw(pdev);
 	struct net_device *dev = pdev->attached_dev;
 
-	if (!dev)
-		return;
-
+	/* restore old netdev ops */
+	if (priv->ndo_old && dev)
+		dev->netdev_ops = priv->ndo_old;
 	dev->phy_ptr = NULL;
-	dev->eth_mangle_rx = NULL;
-	dev->eth_mangle_tx = NULL;
-	dev->features = priv->orig_features;
-	dev->priv_flags &= ~IFF_NO_IP_ALIGN;
-}
-
-static void
-mvswitch_remove(struct phy_device *pdev)
-{
-	struct mvswitch_priv *priv = to_mvsw(pdev);
-
+	dev->features &= ~NETIF_F_HW_VLAN_RX;
 	kfree(priv);
 }
 
@@ -409,7 +445,6 @@ static struct phy_driver mvswitch_driver = {
 	.features	= PHY_BASIC_FEATURES,
 	.probe		= &mvswitch_probe,
 	.remove		= &mvswitch_remove,
-	.detach		= &mvswitch_detach,
 	.config_init	= &mvswitch_config_init,
 	.config_aneg	= &mvswitch_config_aneg,
 	.read_status	= &mvswitch_read_status,

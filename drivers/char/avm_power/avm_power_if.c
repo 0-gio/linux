@@ -22,7 +22,6 @@
          PowerManagmentRegister
          PowerManagmentRelease
 \*------------------------------------------------------------------------------------------*/
-
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
@@ -30,24 +29,16 @@
 #include <linux/sched.h>
 #include <linux/avm_power.h>
 #include <linux/sched.h>
-#include <linux/simple_proc.h>
-#include <linux/fs.h>
-#include <linux/proc_fs.h>
 #include "avm_power.h"
 
 #if defined(CONFIG_AVM_IPI_YIELD)
 #include "asm/yield_context.h"
 #define __BUILD_AVM_CONTEXT_FUNC(func) yield_##func
 #elif defined(CONFIG_AVM_FASTIRQ)
-#if defined (CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
-#include <asm/avm_enh/avm_fiq_os.h>
-#else
 #include <mach/avm_fiq_os.h>
-#endif
 #define __BUILD_AVM_CONTEXT_FUNC(func) firq_##func
 #else
 #define __BUILD_AVM_CONTEXT_FUNC(func) func
-#define is_linux_context()             1
 #endif
 
 static volatile struct _power_managment_clients *PwClientAnker;
@@ -60,7 +51,6 @@ static volatile struct _power_managment_clients *PwClientAnker;
 #endif/*--- #else ---*//*--- #if defined(DEBUG_TRACE_POWERTAB) ---*/
 
 static DEFINE_SPINLOCK(gpw_client_lock);
-static DEFINE_SPINLOCK(avmpower_lock);
 
 /*-------------------------------------------------------------------------------------*\
  * Liste von registrierten Treibern, die den PowermanagmentCallback-Befehl bekommen
@@ -89,56 +79,22 @@ static struct _power_managment_dest_entry vdslmode_entries[] =  {
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-static struct _power_managment_dest_entry lteonlymode_entries[] =  {
-    { "adsl_event",  AVM_PM_CB_UNINSTALLED_OR_FAILED,  1 },     /*--- DSL komplett aus: erzeuge Event ---*/
-    { "adsl",        AVM_PM_CB_IGNORE,                 1 },     /*--- DSL komplett aus ---*/
-    { NULL, 0, 0 }
-};
-
-/*-------------------------------------------------------------------------------------*\
-\*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry updatemode_entries[] =  {
-    { NULL, 0, 0 }
-};
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static struct _power_managment_dest_entry lock_governor[] =  {
-    { "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x1 },  /*--- pause governor ---*/
-    { NULL, 0, 0 }
-};
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static struct _power_managment_dest_entry unlock_governor[] =  {
-    { "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x2 },                   /*--- restart governor ---*/
-    { NULL, 0, 0 }
-};
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static struct _power_managment_dest_entry increase_min_freq[] =  {
-    { "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x81 },  /*--- JZ-33133 (GRX): 200 MHz sind zu lahm  - minfreq anheben---*/
-    { NULL, 0, 0 }
-};
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static struct _power_managment_dest_entry default_min_freq[] =  {
-    { "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x80 }, /*--- JZ-33133: wieder minimale CPU-Frequenz ---*/
     { NULL, 0, 0 }
 };
 /*-------------------------------------------------------------------------------------*\
  * alles wie gehabt
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry telefon_profile_off[] =  {
-    { "telefon_profile", AVM_PM_CB_FAILED, 0x0 },                     /*--- Eventmanager bekommt telefon-profil aus mit ---*/
-    { "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x2 },      /*--- restart governor ---*/
-    { "pm_qos_latency",  AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x0 },
+    { "telefon_profile", AVM_PM_CB_FAILED, 0x0 },                   /*--- Eventmanager bekommt telefon-profil aus mit ---*/
     { NULL, 0, 0 }
 };
+
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry telefon_profile_on[] =  {
     { "telefon_profile", AVM_PM_CB_FAILED, 0x1 },  /*--- Eventmanager bekommt telefon-profil an mit ---*/
-    { "speedstep",       AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x1 },  /*--- pause governor ---*/
-    { "pm_qos_latency",  AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x1 },
+    { "speedstep",       AVM_PM_CB_IGNORE, 0x1 },  /*--- Kick governor ---*/
     { NULL, 0, 0 }
 };
 /*-------------------------------------------------------------------------------------*\
@@ -189,7 +145,7 @@ static struct _power_managment_dest_entry usbcurrentreq_entries[] =  {
 \*--------------------------------------------------------------------------------*/
 static struct _power_managment_dest_entry pcmlinkbus_stop_entries[] =  {
     { "pcmlink",  AVM_PM_CB_UNINSTALLED_OR_FAILED, 0x0 },        /*---  PCM-Bus deaktivieren ---*/
-    { "speedstep",AVM_PM_CB_IGNORE | AVM_PM_ASYNC, 0x1 },        /*--- Kick governor ---*/
+    { "speedstep",AVM_PM_CB_IGNORE,                0x1 },        /*--- Kick governor ---*/
     { NULL, 0, 0 }
 };
 /*--------------------------------------------------------------------------------*\
@@ -265,7 +221,6 @@ static struct _power_managment_dest_entry teactive_entries[] =  {
 static struct _power_managment power[] = {
     { powermode: "te_active",             dests: teactive_entries,          Access: PM_ACCESS_ALL},
     { powermode: "dsl",                   dests: dslmode_entries,           Access: PM_ACCESS_ALL},
-    { powermode: "LTE",                   dests: lteonlymode_entries,       Access: PM_ACCESS_ALL},
     { powermode: "ata",                   dests: atamode_entries,           Access: PM_ACCESS_ALL},
     { powermode: "vdsl",                  dests: vdslmode_entries,          Access: PM_ACCESS_ALL},   /*--- im VDSL-Mode DSL auf ATA stellen ---*/
     { powermode: "update",                dests: updatemode_entries,        Access: PM_ACCESS_ALL},
@@ -286,10 +241,6 @@ static struct _power_managment power[] = {
     { powermode: "pots_reload",           dests: pots_reload_entries,       Access: PM_ACCESS_ALL},
     { powermode: "tepots_switchauto",     dests: tepots_switchauto_entries, Access: PM_ACCESS_ALL},
     { powermode: "tepots_switchmanu",     dests: tepots_switchmanu_entries, Access: PM_ACCESS_ALL},
-    { powermode: "lock_governor",         dests: lock_governor,             Access: PM_ACCESS_ALL},
-    { powermode: "unlock_governor",       dests: unlock_governor,           Access: PM_ACCESS_ALL},
-    { powermode: "e1_active",             dests: increase_min_freq,         Access: PM_ACCESS_ALL},
-    { powermode: "e1_inactive",           dests: default_min_freq,          Access: PM_ACCESS_ALL},
     { powermode: NULL,                    dests: NULL,                      Access: 0}
 };
 
@@ -318,10 +269,7 @@ static inline int put_pwclient(struct _power_managment_clients *client) {
 	}
 	if (atomic_dec_and_test(&client->link)) {
 		/*--- printk(KERN_INFO"%s free\n", __func__); ---*/
-        if(__BUILD_AVM_CONTEXT_FUNC(is_linux_context())) {
-            /*--- dirty but should not happens - possible memleak in nonlinux-context ---*/
-            kfree(client);
-        }
+		kfree(client);
 		return 0;
 	}
 	return 1;
@@ -332,17 +280,17 @@ struct _power_managment_clients *get_pwclient_by_name(char *client_name) {
     struct _power_managment_clients *client;
 	unsigned long flags;
 
-	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave)(&gpw_client_lock, flags);
+	spin_lock_irqsave(&gpw_client_lock, flags);
     client = (struct _power_managment_clients *)PwClientAnker;
     while(client) {
         if(strcmp(client_name, client->client_name) == 0) {
 			atomic_add(1, &client->link);
-			__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&gpw_client_lock, flags);
+			spin_unlock_irqrestore(&gpw_client_lock, flags);
             return client;
         }
         client = client->next;
     }
-	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&gpw_client_lock, flags);
+	spin_unlock_irqrestore(&gpw_client_lock, flags);
     return NULL; 
 }
 /*-------------------------------------------------------------------------------------*\
@@ -448,11 +396,6 @@ static void async_powermode_action(struct work_struct *work) {
 \*--------------------------------------------------------------------------------*/
 static int powermode_action_async(const struct _power_managment_dest_entry *powermodetab) {
     struct _async_powermodetab *papmt;
-
-    if(!__BUILD_AVM_CONTEXT_FUNC(is_linux_context())) {
-        /*--- not allowed  ---*/
-        return 1;
-    }
 	papmt = kzalloc(sizeof(struct _async_powermodetab), GFP_ATOMIC);
 	if (papmt == NULL) {
         DEB_ERR("[avm_power]%s: no memory\n", __func__);
@@ -463,13 +406,12 @@ static int powermode_action_async(const struct _power_managment_dest_entry *powe
     INIT_DELAYED_WORK(&papmt->delayed_wk, async_powermode_action);
     /*--- DEB_ERR("[avm_power]%s: async mode: %p\n", __func__, papmt); ---*/
     /*--- schedule_work(&papmt->work); ---*/
-    schedule_delayed_work(&papmt->delayed_wk, HZ / 1000);
+    schedule_delayed_work(&papmt->delayed_wk, HZ / 100);
     return 0;
 }
 /*-------------------------------------------------------------------------------------*\
  * hier werden die Tabelleneintraege (struct _power_managment_dest_entry ...[]) 
  * "ausgeführt"
- * non-linux-context fest (yield/firq)
 \*-------------------------------------------------------------------------------------*/
 int powermode_action(const struct _power_managment_dest_entry *powermodetab, unsigned int async_context) {
     struct _power_managment_clients *registered_client;
@@ -494,7 +436,7 @@ int powermode_action(const struct _power_managment_dest_entry *powermodetab, uns
             }
             if((powermodetab[i].mandatory & AVM_PM_LOCK) && (locked == 0)) {
                 locked = 1;
-                __BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave(&avmpower_lock, flags));
+                flags = avm_power_lock();
             }
             if((ret = registered_client->CallBackPowerManagmentControl(powermodetab[i].state))) {
                 if(powermodetab[i].mandatory & (AVM_PM_CB_UNINSTALLED_OR_FAILED | AVM_PM_CB_FAILED)) {
@@ -514,7 +456,7 @@ int powermode_action(const struct _power_managment_dest_entry *powermodetab, uns
         i++;
     }
     if(locked) {
-        __BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore(&avmpower_lock, flags));
+        avm_power_unlock(flags);
     }
     return ret;
 }
@@ -537,7 +479,7 @@ int powermode_action_nolist(char *client_name, int State) {
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void avm_power_writeformaterror(char *text) {
-    char TextBuf[512], *p;
+    char TextBuf[256], *p;
     int writesize = sizeof(TextBuf);
     struct _power_managment *powertab = power;
 
@@ -592,6 +534,8 @@ static void convert_isdnpowerstate(unsigned int *SaveValue, unsigned int Value) 
     }
     /*--- DBG_ERR(("convert_isdnpowerstate: %x\n", *SaveValue)); ---*/
 }
+#define LOAD_INT(x) ((x) >> FSHIFT)
+#define LOAD_FRAC(x) LOAD_INT(((x) & (FIXED_1-1)) * 100)
 /*--------------------------------------------------------------------------------*\
  * aktuell max. 4 CPU's
 \*--------------------------------------------------------------------------------*/
@@ -613,6 +557,37 @@ static inline unsigned int cpusloadrate_to_powerrate(unsigned char cpu_table[], 
         return norm;
     }
     return run / norm;
+}
+/*--------------------------------------------------------------------------------*\
+ * aktuell max. 4 CPU's
+\*--------------------------------------------------------------------------------*/
+static char *display_per_cpurate(char *txt, int txt_len, unsigned int cpuspowerrate) {
+    unsigned int cpu, len, run;
+    char idle_txt[64], *pidle_txt = idle_txt;
+    char run_txt[64], *prun_txt   = run_txt;
+    unsigned int idle_txt_len = sizeof(idle_txt);
+    unsigned int run_txt_len  = sizeof(run_txt);
+
+    idle_txt[0] = 0;
+    run_txt[0]  = 0;
+    for(cpu = 0; cpu < NR_CPUS; cpu++) {
+        if(cpu_online(cpu)) {
+            run = cpuspowerrate & 0xFF;
+            if(idle_txt_len) {
+                len = snprintf(pidle_txt, idle_txt_len, "%s%u", idle_txt[0] ? "/" : "", 100 - run);
+                len = min(idle_txt_len, len);
+                idle_txt_len -= len, pidle_txt += len;
+            }
+            if(run_txt_len) {
+                len = snprintf(prun_txt, run_txt_len, "%s%u", run_txt[0] ? "/" : "", run);
+                len = min(run_txt_len, len);
+                run_txt_len -= len, prun_txt += len;
+            }
+        }
+        cpuspowerrate >>= 8;
+    }
+    snprintf(txt, txt_len, "idle: %s %% (%s %%)", idle_txt, run_txt);
+    return txt;
 }
 /*--------------------------------------------------------------------------------*\
  * Funktion wird von Treibern aufgerufen um Infos ueber den aktuellen Power-Status zu liefern
@@ -657,8 +632,8 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
         }
         changes = (ready && pm_ressourceinfo.NormP) ? 1 : 0;   /*--- nur wenn Thread existiert und script geladen ----*/
         if((avm_power_disp_loadrate & 2) && (device != powerdevice_loadrate)) {
-            printk(KERN_ERR"[avm_power]%s: device: %s value=(0x%x)%d changes=%d\n", __func__,
-                                            pm_name_device(device), power_rate, power_rate, changes);
+            printk(KERN_ERR"[avm_power]PowerManagmentRessourceInfo: device: %s value=(0x%x)%d changes=%d\n", 
+                                            pm_name_device(device), power_rate, power_rate, pm_ressourceinfo.Changes);
         }
     }
     pm_ressourceinfo.Changes += changes;
@@ -668,89 +643,4 @@ int PowerManagmentRessourceInfo(enum _powermanagment_device device, int power_ra
     return 0;
 }
 EXPORT_SYMBOL(PowerManagmentRessourceInfo);
-
-static struct proc_dir_entry *pmri_procdir;
-
-#define PROC_PMRI_DIR   "avm/powermanagmentressourceinfo"
-
-#define DBG_TRC(args...) 
-/*--- #define DBG_TRC(args...) pr_info(args) ---*/
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static struct _pmri_proc_list {
-#define pmri_proc_entry(type, flag, fmt)  { .device = type, .fmode = flag, .format = fmt}
-    enum _powermanagment_device device;
-    fmode_t fmode;        /*--- FMODE_READ / FMODE_WRITE ---*/
-    const char *format;
-} pmri_proc_list [] = {
-    pmri_proc_entry(powerdevice_wlan,        FMODE_READ | FMODE_WRITE, "0x%x " ),
-    pmri_proc_entry(powerdevice_isdnnt,      FMODE_READ,               "0x%x " ),
-    pmri_proc_entry(powerdevice_isdnte,      FMODE_READ,               "0x%x " ),
-    pmri_proc_entry(powerdevice_analog,      FMODE_READ,               "%u %% "),
-    pmri_proc_entry(powerdevice_dect,        FMODE_READ,               "0x%x  "),
-    pmri_proc_entry(powerdevice_ethernet,    FMODE_READ,               "0x%x " ),
-    pmri_proc_entry(powerdevice_dsl,         FMODE_READ | FMODE_WRITE, "%u %% "),
-    pmri_proc_entry(powerdevice_usb_host,    FMODE_READ,               "%u mA "),
-    pmri_proc_entry(powerdevice_usb_host2,   FMODE_READ,               "%u mA "),
-    pmri_proc_entry(powerdevice_usb_host3,   FMODE_READ,               "%u mA "),
-    pmri_proc_entry(powerdevice_loadrate,    FMODE_READ,               "%u %% "),
-    pmri_proc_entry(powerdevice_temperature, FMODE_READ,               "%d °C "),
-    pmri_proc_entry(powerdevice_lte,         FMODE_READ,               "%u mW "),
-    pmri_proc_entry(powerdevice_loadrate2,   FMODE_READ,               "%u %% "),
-    pmri_proc_entry(powerdevice_dvbc,        FMODE_READ,               "%u %% "),
-};
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static void lproc_pmri_read(struct seq_file *seq, void *priv){
-    struct _pmri_proc_list *pproc_entry = (struct _pmri_proc_list *)priv;
-    enum _powermanagment_device device = pproc_entry->device;
-    if(device < powerdevice_maxdevices) {
-        seq_printf(seq, pproc_entry->format, pm_ressourceinfo.deviceinfo[device].power_rate);
-    }
-}
-#define SKIP_SPACES(p) while((p) && *(p) && ((*(p) == ' ') || (*(p) == '\t'))) (p)++;
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static int lproc_pmri_write(char *buf, void *priv){
-    struct _pmri_proc_list *pproc_entry = (struct _pmri_proc_list *)priv;
-    enum _powermanagment_device device = pproc_entry->device;
-    unsigned int power_rate;
-    char *p = buf;
-    SKIP_SPACES(p);
-    if(*p == '0' && *(p+1) == 'x') {
-        sscanf(p, "0x%x", &power_rate);
-    } else {
-        sscanf(p, "%d", (int *)&power_rate);
-    }
-    DBG_TRC("%s: device=%s = 0x%x\n", __func__, pm_name_device(device), power_rate);
-    PowerManagmentRessourceInfo(device, power_rate);
-    return 0;
-}
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int PowerManagmentRessourceInfo_Init(void) {
-    char filebuf[128];
-    unsigned int i;
-
-    for(i = 0; i < ARRAY_SIZE(pmri_proc_list); i++) {
-        struct _pmri_proc_list *pproc_entry = &pmri_proc_list[i];
-        
-         if(pproc_entry->fmode) {
-            if(pmri_procdir == NULL) {
-                pmri_procdir = proc_mkdir(PROC_PMRI_DIR, NULL);
-                if(pmri_procdir == NULL) {
-                    pr_err("%s: can't create %s\n", __func__, PROC_PMRI_DIR);
-                    return -1;
-                }
-            }
-            snprintf(filebuf, sizeof(filebuf), "%s/%s", PROC_PMRI_DIR, pm_name_device(pproc_entry->device));
-            DBG_TRC("%s: %s\n", __func__, filebuf);
-            add_simple_proc_file(filebuf, 
-                                 pproc_entry->fmode & FMODE_WRITE ? lproc_pmri_write: NULL, 
-                                 pproc_entry->fmode & FMODE_READ  ? lproc_pmri_read: NULL, 
-                                 &pmri_proc_list[i]);
-        }
-    }
-    return 0;
-}
 #endif/*--- #ifdef CONFIG_AVM_POWERMETER ---*/

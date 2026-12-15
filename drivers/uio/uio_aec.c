@@ -27,7 +27,6 @@
 #include <linux/io.h>
 #include <linux/uaccess.h>
 #include <linux/uio_driver.h>
-#include <linux/slab.h>
 
 #define PCI_VENDOR_ID_AEC 0xaecb
 #define PCI_DEVICE_ID_AEC_VITCLTC 0x6250
@@ -78,7 +77,7 @@ static void print_board_data(struct pci_dev *pdev, struct uio_info *i)
 		ioread8(i->priv + 0x07));
 }
 
-static int probe(struct pci_dev *pdev, const struct pci_device_id *id)
+static int __devinit probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	struct uio_info *info;
 	int ret;
@@ -147,6 +146,7 @@ static void remove(struct pci_dev *pdev)
 	uio_unregister_device(info);
 	pci_release_regions(pdev);
 	pci_disable_device(pdev);
+	pci_set_drvdata(pdev, NULL);
 	iounmap(info->priv);
 
 	kfree(info);
@@ -159,5 +159,17 @@ static struct pci_driver pci_driver = {
 	.remove = remove,
 };
 
-module_pci_driver(pci_driver);
+static int __init aectc_init(void)
+{
+	return pci_register_driver(&pci_driver);
+}
+
+static void __exit aectc_exit(void)
+{
+	pci_unregister_driver(&pci_driver);
+}
+
 MODULE_LICENSE("GPL");
+
+module_init(aectc_init);
+module_exit(aectc_exit);

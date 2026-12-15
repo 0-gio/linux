@@ -1,10 +1,4 @@
 /*
- **************************************************************************
- * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
- **************************************************************************
- */
-
-/*
  *	Userspace interface
  *	Linux ethernet bridge
  *
@@ -30,13 +24,8 @@
 #include <linux/slab.h>
 #include <net/sock.h>
 #include <linux/if_vlan.h>
-#include <net/switchdev.h>
 
 #include "br_private.h"
-
-/* Hook for external forwarding logic */
-br_port_dev_get_hook_t __rcu *br_port_dev_get_hook __read_mostly;
-EXPORT_SYMBOL_GPL(br_port_dev_get_hook);
 
 /*
  * Determine initial path cost based on speed.
@@ -48,7 +37,7 @@ static int port_cost(struct net_device *dev)
 {
 	struct ethtool_cmd ecmd;
 
-	if (!__ethtool_get_settings(dev, &ecmd)) {
+	if (!dev_ethtool_get_settings(dev, &ecmd)) {
 		switch (ethtool_cmd_speed(&ecmd)) {
 		case SPEED_10000:
 			return 2;
@@ -94,111 +83,6 @@ void br_port_carrier_check(struct net_bridge_port *p)
 			br_stp_disable_port(p);
 	}
 	spin_unlock_bh(&br->lock);
-}
-
-static void br_port_set_promisc(struct net_bridge_port *p)
-{
-	int err = 0;
-
-	if (br_promisc_port(p))
-		return;
-
-	err = dev_set_promiscuity(p->dev, 1);
-	if (err)
-		return;
-
-	br_fdb_unsync_static(p->br, p);
-	p->flags |= BR_PROMISC;
-}
-
-static void br_port_clear_promisc(struct net_bridge_port *p)
-{
-	int err;
-
-	/* Check if the port is already non-promisc or if it doesn't
-	 * support UNICAST filtering.  Without unicast filtering support
-	 * we'll end up re-enabling promisc mode anyway, so just check for
-	 * it here.
-	 */
-	if (!br_promisc_port(p) || !(p->dev->priv_flags & IFF_UNICAST_FLT))
-		return;
-
-	/* Since we'll be clearing the promisc mode, program the port
-	 * first so that we don't have interruption in traffic.
-	 */
-	err = br_fdb_sync_static(p->br, p);
-	if (err)
-		return;
-
-	dev_set_promiscuity(p->dev, -1);
-	p->flags &= ~BR_PROMISC;
-}
-
-/* When a port is added or removed or when certain port flags
- * change, this function is called to automatically manage
- * promiscuity setting of all the bridge ports.  We are always called
- * under RTNL so can skip using rcu primitives.
- */
-void br_manage_promisc(struct net_bridge *br)
-{
-	struct net_bridge_port *p;
-	bool set_all = false;
-
-	/* If vlan filtering is disabled or bridge interface is placed
-	 * into promiscuous mode, place all ports in promiscuous mode.
-	 */
-	if ((br->dev->flags & IFF_PROMISC) || !br_vlan_enabled(br))
-		set_all = true;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		if (set_all) {
-			br_port_set_promisc(p);
-		} else {
-			/* If the number of auto-ports is <= 1, then all other
-			 * ports will have their output configuration
-			 * statically specified through fdbs.  Since ingress
-			 * on the auto-port becomes forwarding/egress to other
-			 * ports and egress configuration is statically known,
-			 * we can say that ingress configuration of the
-			 * auto-port is also statically known.
-			 * This lets us disable promiscuous mode and write
-			 * this config to hw.
-			 */
-			if (br->auto_cnt == 0 ||
-			    (br->auto_cnt == 1 && br_auto_port(p)))
-				br_port_clear_promisc(p);
-			else
-				br_port_set_promisc(p);
-		}
-	}
-}
-
-static void nbp_update_port_count(struct net_bridge *br)
-{
-	struct net_bridge_port *p;
-	u32 cnt = 0;
-
-	list_for_each_entry(p, &br->port_list, list) {
-		if (br_auto_port(p))
-			cnt++;
-	}
-	if (br->auto_cnt != cnt) {
-		br->auto_cnt = cnt;
-		br_manage_promisc(br);
-	}
-}
-
-static void nbp_delete_promisc(struct net_bridge_port *p)
-{
-	/* If port is currently promiscuous, unset promiscuity.
-	 * Otherwise, it is a static port so remove all addresses
-	 * from it.
-	 */
-	dev_set_allmulti(p->dev, -1);
-	if (br_promisc_port(p))
-		dev_set_promiscuity(p->dev, -1);
-	else
-		br_fdb_unsync_static(p->br, p);
 }
 
 static void release_nbp(struct kobject *kobj)
@@ -249,28 +133,34 @@ static void del_nbp(struct net_bridge_port *p)
 
 	sysfs_remove_link(br->ifobj, p->dev->name);
 
-	nbp_delete_promisc(p);
+	dev_set_promiscuity(dev, -1);
 
 	spin_lock_bh(&br->lock);
-	br_isol_remove_port(p);
 	br_stp_disable_port(p);
 	spin_unlock_bh(&br->lock);
 
 	br_ifinfo_notify(RTM_DELLINK, p);
 
-	list_del_rcu(&p->list);
-
 	nbp_vlan_flush(p);
-	br_fdb_delete_by_port(br, p, 0, 1);
-	switchdev_deferred_process();
+	br_fdb_delete_by_port(br, p, 1);
 
-	nbp_update_port_count(br);
-
-	netdev_upper_dev_unlink(dev, br->dev);
+	list_del_rcu(&p->list);
 
 	dev->priv_flags &= ~IFF_BRIDGE_PORT;
 
 	netdev_rx_handler_unregister(dev);
+
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 *
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
+	netdev_upper_dev_unlink(dev, br->dev);
+#endif
 
 	br_multicast_del_port(p);
 
@@ -292,14 +182,13 @@ void br_dev_delete(struct net_device *dev, struct list_head *head)
 		del_nbp(p);
 	}
 
-	br_fdb_delete_by_port(br, NULL, 0, 1);
+	br_fdb_delete_by_port(br, NULL, 1);
 
 	br_vlan_flush(br);
-	br_multicast_dev_del(br);
 	del_timer_sync(&br->gc_timer);
 
 	br_sysfs_delbr(br->dev);
-	unregister_netdevice_queue(br->dev, head);
+	unregister_netdevice(br->dev);
 }
 
 /* find an available port number */
@@ -347,7 +236,7 @@ static struct net_bridge_port *new_nbp(struct net_bridge *br,
 	p->port_no = index;
 	p->flags = BR_LEARNING | BR_FLOOD;
 	br_init_port(p);
-	br_set_state(p, BR_STATE_DISABLED);
+	p->state = BR_STATE_DISABLED;
 	br_stp_port_timer_init(p);
 	br_multicast_add_port(p);
 
@@ -359,14 +248,21 @@ int br_add_bridge(struct net *net, const char *name)
 	struct net_device *dev;
 	int res;
 
-	dev = alloc_netdev(sizeof(struct net_bridge), name, NET_NAME_UNKNOWN,
+	dev = alloc_netdev(sizeof(struct net_bridge), name,
 			   br_dev_setup);
 
 	if (!dev)
 		return -ENOMEM;
 
 	dev_net_set(dev, net);
+#if 0
+	/* AVM: not present in 2.6.32, added around 3.5
+	 *
+	 * commit:
+	 * 149ddd83a92b02c658d6c61f3276eb6500d585e8 bridge: Assign rtnl_link_ops to bridge devices created via ioctl (v2)
+	 */
 	dev->rtnl_link_ops = &br_link_ops;
+#endif
 
 	res = register_netdev(dev);
 	if (res)
@@ -423,25 +319,24 @@ int br_min_mtu(const struct net_bridge *br)
 /*
  * Recomputes features using slave's features
  */
-netdev_features_t br_features_recompute(struct net_bridge *br,
-	netdev_features_t features)
+void br_features_recompute(struct net_bridge *br)
 {
 	struct net_bridge_port *p;
-	netdev_features_t mask;
+	unsigned long features, mask;
 
+	features = mask = br->feature_mask;
 	if (list_empty(&br->port_list))
-		return features;
+		goto done;
 
-	mask = features;
 	features &= ~NETIF_F_ONE_FOR_ALL;
 
 	list_for_each_entry(p, &br->port_list, list) {
 		features = netdev_increment_features(features,
 						     p->dev->features, mask);
 	}
-	features = netdev_add_tso_features(features, mask);
 
-	return features;
+done:
+	br->dev->features = netdev_fix_features(features, NULL);
 }
 
 /* called with RTNL */
@@ -451,16 +346,10 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	int err = 0;
 	bool changed_addr;
 
-	/* Don't allow bridging non-ethernet like devices, or DSA-enabled
-	 * master network devices since the bridge layer rx_handler prevents
-	 * the DSA fake ethertype handler to be invoked, so we do not strip off
-	 * the DSA switch tag protocol header and the bridge layer just return
-	 * RX_HANDLER_CONSUMED, stopping RX processing for these frames.
-	 */
+	/* Don't allow bridging non-ethernet like devices */
 	if ((dev->flags & IFF_LOOPBACK) ||
 	    dev->type != ARPHRD_ETHER || dev->addr_len != ETH_ALEN ||
-	    !is_valid_ether_addr(dev->dev_addr) ||
-	    netdev_uses_dsa(dev))
+	    !is_valid_ether_addr(dev->dev_addr))
 		return -EINVAL;
 
 	/* No bridging of bridges */
@@ -471,17 +360,27 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (br_port_exists(dev))
 		return -EBUSY;
 
+#if 0
+	/* AVM: IFF_DONT_BRIDGE is not present in 2.6.32, added in 2.6.33, commit:
+	 * ad4bb6f8883a13bb0f65b194dae36c62a02ac779 cfg80211: disallow bridging managed/adhoc interfaces*/
 	/* No bridging devices that dislike that (e.g. wireless) */
 	if (dev->priv_flags & IFF_DONT_BRIDGE)
 		return -EOPNOTSUPP;
+#endif
 
 	p = new_nbp(br, dev);
 	if (IS_ERR(p))
 		return PTR_ERR(p);
 
+#if 0
+	/* AVM: NETDEV_JOIN not present in 2.6.32, added around 2.6.39, commits:
+	 * 8d8fc29d02a33e4bd5f4fa47823c1fd386346093 netpoll: disable netpoll when enslave a device
+	 * bb8ed6302b0613339c1a5f0a2cb0b3807c0af611 bridge: call NETDEV_JOIN notifiers when add a slave
+	 */
 	call_netdevice_notifiers(NETDEV_JOIN, dev);
+#endif
 
-	err = dev_set_allmulti(dev, 1);
+	err = dev_set_promiscuity(dev, 1);
 	if (err)
 		goto put_back;
 
@@ -498,32 +397,39 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	if (err)
 		goto err3;
 
-	err = netdev_rx_handler_register(dev, br_handle_frame, p);
-	if (err)
-		goto err4;
-
-	dev->priv_flags |= IFF_BRIDGE_PORT;
-
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 *
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
 	err = netdev_master_upper_dev_link(dev, br->dev);
 	if (err)
+		goto err4;
+#endif
+
+	err = netdev_rx_handler_register(dev, br_handle_frame, p);
+	if (err)
 		goto err5;
+
+	dev->priv_flags |= IFF_BRIDGE_PORT;
 
 	dev_disable_lro(dev);
 
 	list_add_rcu(&p->list, &br->port_list);
 
-	nbp_update_port_count(br);
-
-	netdev_update_features(br->dev);
+	spin_lock_bh(&br->lock);
+	br_features_recompute(br);
+	spin_unlock_bh(&br->lock);
 
 	if (br->dev->needed_headroom < dev->needed_headroom)
 		br->dev->needed_headroom = dev->needed_headroom;
 
 	if (br_fdb_insert(br, p, dev->dev_addr, 0))
 		netdev_err(dev, "failed insert local address bridge forwarding table\n");
-
-	if (nbp_vlan_init(p))
-		netdev_err(dev, "failed to initialize vlan filtering on this port\n");
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);
@@ -541,14 +447,22 @@ int br_add_if(struct net_bridge *br, struct net_device *dev)
 	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	kobject_uevent(&p->kobj, KOBJ_ADD);
-	call_netdevice_notifiers(NETDEV_BR_JOIN, dev);
 
 	return 0;
 
 err5:
-	dev->priv_flags &= ~IFF_BRIDGE_PORT;
-	netdev_rx_handler_unregister(dev);
+#if 0
+	/* AVM: not present in 2.6.32, changed in 3.8, commits:
+	 * 9ff162a8b96c96238773972e26288a366e403b0c net: introduce upper device lists
+	 * 74fdd93fbcc16522406f65c564ea104490ad4908 bridge: remove usage of netdev_set_master()
+	 * 
+	 * commits before:
+	 * fbaec0ea54f7d9131891ff98744e82c073ce03b1 rtnetlink: implement setting of master device
+	 * afc6151a78a43bdca5f64a8bd3e3c13837580c54 bridge: implement [add/del]_slave ops
+	*/
+	netdev_upper_dev_unlink(dev, br->dev);
 err4:
+#endif
 	br_netpoll_disable(p);
 err3:
 	sysfs_remove_link(br->ifobj, p->dev->name);
@@ -556,7 +470,7 @@ err2:
 	kobject_put(&p->kobj);
 	p = NULL; /* kobject_put frees */
 err1:
-	dev_set_allmulti(dev, -1);
+	dev_set_promiscuity(dev, -1);
 put_back:
 	dev_put(dev);
 	kfree(p);
@@ -573,15 +487,11 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	if (!p || p->br != br)
 		return -EINVAL;
 
-	call_netdevice_notifiers(NETDEV_BR_LEAVE, dev);
-
 	/* Since more than one interface can be attached to a bridge,
 	 * there still maybe an alternate path for netconsole to use;
 	 * therefore there is no reason for a NETDEV_RELEASE event.
 	 */
 	del_nbp(p);
-
-	dev_set_mtu(br->dev, br_min_mtu(br));
 
 	spin_lock_bh(&br->lock);
 	changed_addr = br_stp_recalculate_bridge_id(br);
@@ -590,98 +500,9 @@ int br_del_if(struct net_bridge *br, struct net_device *dev)
 	if (changed_addr)
 		call_netdevice_notifiers(NETDEV_CHANGEADDR, br->dev);
 
-	netdev_update_features(br->dev);
+	spin_lock_bh(&br->lock);
+	br_features_recompute(br);
+	spin_unlock_bh(&br->lock);
 
 	return 0;
 }
-
-void br_port_flags_change(struct net_bridge_port *p, unsigned long mask)
-{
-	struct net_bridge *br = p->br;
-
-	if (mask & BR_AUTO_MASK)
-		nbp_update_port_count(br);
-}
-
-/* br_port_dev_get()
- *      If a skb is provided, and the br_port_dev_get_hook_t hook exists,
- *      use that to try and determine the egress port for that skb.
- *      If not, or no egress port could be determined, use the given addr
- *      to identify the port to which it is reachable,
- *	returing a reference to the net device associated with that port.
- *
- * NOTE: Return NULL if given dev is not a bridge or the mac has no
- * associated port.
- */
-struct net_device *br_port_dev_get(struct net_device *dev, unsigned char *addr,
-				   struct sk_buff *skb,
-				   unsigned int cookie)
-{
-	struct net_bridge_fdb_entry *fdbe;
-	struct net_bridge *br;
-	struct net_device *netdev = NULL;
-
-	/* Is this a bridge? */
-	if (!(dev->priv_flags & IFF_EBRIDGE))
-		return NULL;
-
-	rcu_read_lock();
-
-	/* If the hook exists and the skb isn't NULL, try and get the port */
-	if (skb) {
-		br_port_dev_get_hook_t *port_dev_get_hook;
-
-		port_dev_get_hook = rcu_dereference(br_port_dev_get_hook);
-		if (port_dev_get_hook) {
-			struct net_bridge_port *pdst =
-				__br_get(port_dev_get_hook, NULL, dev, skb,
-					 addr, cookie);
-			if (pdst) {
-				dev_hold(pdst->dev);
-				netdev = pdst->dev;
-				goto out;
-			}
-		}
-	}
-
-	/* Either there is no hook, or can't
-	 * determine the port to use - fall back to using FDB
-	 */
-
-	br = netdev_priv(dev);
-
-	/* Lookup the fdb entry and get reference to the port dev */
-	fdbe = __br_fdb_get(br, addr, 0);
-	if (fdbe && fdbe->dst) {
-		netdev = fdbe->dst->dev; /* port device */
-		dev_hold(netdev);
-	}
-out:
-	rcu_read_unlock();
-	return netdev;
-}
-EXPORT_SYMBOL_GPL(br_port_dev_get);
-
-/* Update bridge statistics for bridge packets processed by offload engines */
-void br_dev_update_stats(struct net_device *dev,
-			 struct rtnl_link_stats64 *nlstats)
-{
-	struct net_bridge *br;
-	struct pcpu_sw_netstats *stats;
-
-	/* Is this a bridge? */
-	if (!(dev->priv_flags & IFF_EBRIDGE))
-		return;
-
-	br = netdev_priv(dev);
-	stats = per_cpu_ptr(br->stats, 0);
-
-	u64_stats_update_begin(&stats->syncp);
-	stats->rx_packets += nlstats->rx_packets;
-	stats->rx_bytes += nlstats->rx_bytes;
-	stats->tx_packets += nlstats->tx_packets;
-	stats->tx_bytes += nlstats->tx_bytes;
-	u64_stats_update_end(&stats->syncp);
-}
-EXPORT_SYMBOL_GPL(br_dev_update_stats);
-

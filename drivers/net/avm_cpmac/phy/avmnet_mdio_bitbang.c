@@ -35,11 +35,7 @@
 
 #if defined(CONFIG_MACH_ATHEROS) || defined(CONFIG_ATH79)
 #include <asm/mach_avm.h>
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4,4,46)
 #include <atheros_gpio.h>
-#else
-#include <avm_atheros_gpio.h>
-#endif
 #endif
 
 /*------------------------------------------------------------------------------------------*\
@@ -221,16 +217,7 @@ int avmnet_bb_mdio_write(avmnet_module_t *this, uint32_t phy_addr, uint32_t reg,
 \*------------------------------------------------------------------------------------------*/
 int avmnet_bb_mdio_init(avmnet_module_t *this) {
 
-    struct athphy_context *phy;
-   
-    phy = kzalloc(sizeof(struct athphy_context), GFP_KERNEL);
-    if(phy == NULL){
-        AVMNET_ERR("{%s} init of avmnet-module %s failed.\n", __func__, this->name);
-        return -ENOMEM;
-    }
-
-    this->priv = phy;
-    phy->this_module = this;
+    struct athphy_context *phy = (struct athphy_context *) this->priv;
    
     phy->bb_mdio.delay = 500;
 

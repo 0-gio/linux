@@ -46,10 +46,7 @@ config ATHEROS_HEADER_EN
 config ATHRF2_PHY
 	bool "Atheros F2 Phy"
 
-config AR8033_PHY
-	bool "Atheros AR8033 Phy"
-
-	config ATHRS17_PHY
+config ATHRS17_PHY
 	bool "Atheros S17 external Phy"
 
 config ATHRS27_PHY
@@ -64,10 +61,6 @@ config WLAN_OFFLOAD_PHY
 
 config ATH_PLC_PHY
 	bool "PLC Phy"
-	depends on ATH79
-
-config SCRPN_TARGET_PHY
-	bool "QCA Scorpion Target PHY"
 	depends on ATH79
 
 config DUMMY_PHY

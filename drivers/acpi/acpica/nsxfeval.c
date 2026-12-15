@@ -6,7 +6,7 @@
  ******************************************************************************/
 
 /*
- * Copyright (C) 2000 - 2015, Intel Corp.
+ * Copyright (C) 2000 - 2008, Intel Corp.
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -42,8 +42,6 @@
  * POSSIBILITY OF SUCH DAMAGES.
  */
 
-#define EXPORT_ACPI_INTERFACES
-
 #include <acpi/acpi.h>
 #include "accommon.h"
 #include "acnamesp.h"
@@ -59,19 +57,19 @@ static void acpi_ns_resolve_references(struct acpi_evaluate_info *info);
  *
  * FUNCTION:    acpi_evaluate_object_typed
  *
- * PARAMETERS:  handle              - Object handle (optional)
- *              pathname            - Object pathname (optional)
+ * PARAMETERS:  Handle              - Object handle (optional)
+ *              Pathname            - Object pathname (optional)
  *              external_params     - List of parameters to pass to method,
- *                                    terminated by NULL. May be NULL
+ *                                    terminated by NULL.  May be NULL
  *                                    if no parameters are being passed.
  *              return_buffer       - Where to put method's return value (if
- *                                    any). If NULL, no value is returned.
+ *                                    any).  If NULL, no value is returned.
  *              return_type         - Expected type of return object
  *
  * RETURN:      Status
  *
  * DESCRIPTION: Find and evaluate the given object, passing the given
- *              parameters if necessary. One of "Handle" or "Pathname" must
+ *              parameters if necessary.  One of "Handle" or "Pathname" must
  *              be valid (non-null)
  *
  ******************************************************************************/
@@ -84,7 +82,7 @@ acpi_evaluate_object_typed(acpi_handle handle,
 			   acpi_object_type return_type)
 {
 	acpi_status status;
-	u8 free_buffer_on_error = FALSE;
+	u8 must_free = FALSE;
 
 	ACPI_FUNCTION_TRACE(acpi_evaluate_object_typed);
 
@@ -95,13 +93,14 @@ acpi_evaluate_object_typed(acpi_handle handle,
 	}
 
 	if (return_buffer->length == ACPI_ALLOCATE_BUFFER) {
-		free_buffer_on_error = TRUE;
+		must_free = TRUE;
 	}
 
 	/* Evaluate the object */
 
-	status = acpi_evaluate_object(handle, pathname,
-				      external_params, return_buffer);
+	status =
+	    acpi_evaluate_object(handle, pathname, external_params,
+				 return_buffer);
 	if (ACPI_FAILURE(status)) {
 		return_ACPI_STATUS(status);
 	}
@@ -134,15 +133,11 @@ acpi_evaluate_object_typed(acpi_handle handle,
 					   pointer)->type),
 		    acpi_ut_get_type_name(return_type)));
 
-	if (free_buffer_on_error) {
-		/*
-		 * Free a buffer created via ACPI_ALLOCATE_BUFFER.
-		 * Note: We use acpi_os_free here because acpi_os_allocate was used
-		 * to allocate the buffer. This purposefully bypasses the
-		 * (optionally enabled) allocation tracking mechanism since we
-		 * only want to track internal allocations.
-		 */
-		acpi_os_free(return_buffer->pointer);
+	if (must_free) {
+
+		/* Caller used ACPI_ALLOCATE_BUFFER, free the return buffer */
+
+		ACPI_FREE(return_buffer->pointer);
 		return_buffer->pointer = NULL;
 	}
 
@@ -156,18 +151,18 @@ ACPI_EXPORT_SYMBOL(acpi_evaluate_object_typed)
  *
  * FUNCTION:    acpi_evaluate_object
  *
- * PARAMETERS:  handle              - Object handle (optional)
- *              pathname            - Object pathname (optional)
+ * PARAMETERS:  Handle              - Object handle (optional)
+ *              Pathname            - Object pathname (optional)
  *              external_params     - List of parameters to pass to method,
- *                                    terminated by NULL. May be NULL
+ *                                    terminated by NULL.  May be NULL
  *                                    if no parameters are being passed.
  *              return_buffer       - Where to put method's return value (if
- *                                    any). If NULL, no value is returned.
+ *                                    any).  If NULL, no value is returned.
  *
  * RETURN:      Status
  *
  * DESCRIPTION: Find and evaluate the given object, passing the given
- *              parameters if necessary. One of "Handle" or "Pathname" must
+ *              parameters if necessary.  One of "Handle" or "Pathname" must
  *              be valid (non-null)
  *
  ******************************************************************************/
@@ -191,32 +186,66 @@ acpi_evaluate_object(acpi_handle handle,
 		return_ACPI_STATUS(AE_NO_MEMORY);
 	}
 
+	info->pathname = pathname;
+
 	/* Convert and validate the device handle */
 
-	info->prefix_node = acpi_ns_validate_handle(handle);
+	info->prefix_node = acpi_ns_map_handle_to_node(handle);
 	if (!info->prefix_node) {
 		status = AE_BAD_PARAMETER;
 		goto cleanup;
 	}
 
 	/*
-	 * Get the actual namespace node for the target object.
-	 * Handles these cases:
-	 *
-	 * 1) Null node, valid pathname from root (absolute path)
-	 * 2) Node and valid pathname (path relative to Node)
-	 * 3) Node, Null pathname
+	 * If there are parameters to be passed to a control method, the external
+	 * objects must all be converted to internal objects
 	 */
-	if ((pathname) && (ACPI_IS_ROOT_PREFIX(pathname[0]))) {
+	if (external_params && external_params->count) {
+		/*
+		 * Allocate a new parameter block for the internal objects
+		 * Add 1 to count to allow for null terminated internal list
+		 */
+		info->parameters = ACPI_ALLOCATE_ZEROED(((acpi_size)
+							 external_params->
+							 count +
+							 1) * sizeof(void *));
+		if (!info->parameters) {
+			status = AE_NO_MEMORY;
+			goto cleanup;
+		}
+
+		/* Convert each external object in the list to an internal object */
+
+		for (i = 0; i < external_params->count; i++) {
+			status =
+			    acpi_ut_copy_eobject_to_iobject(&external_params->
+							    pointer[i],
+							    &info->
+							    parameters[i]);
+			if (ACPI_FAILURE(status)) {
+				goto cleanup;
+			}
+		}
+		info->parameters[external_params->count] = NULL;
+	}
+
+	/*
+	 * Three major cases:
+	 * 1) Fully qualified pathname
+	 * 2) No handle, not fully qualified pathname (error)
+	 * 3) Valid handle
+	 */
+	if ((pathname) && (acpi_ns_valid_root_prefix(pathname[0]))) {
 
 		/* The path is fully qualified, just evaluate by name */
 
 		info->prefix_node = NULL;
+		status = acpi_ns_evaluate(info);
 	} else if (!handle) {
 		/*
 		 * A handle is optional iff a fully qualified pathname is specified.
 		 * Since we've already handled fully qualified names above, this is
-		 * an error.
+		 * an error
 		 */
 		if (!pathname) {
 			ACPI_DEBUG_PRINT((ACPI_DB_INFO,
@@ -228,143 +257,11 @@ acpi_evaluate_object(acpi_handle handle,
 		}
 
 		status = AE_BAD_PARAMETER;
-		goto cleanup;
+	} else {
+		/* We have a namespace a node and a possible relative path */
+
+		status = acpi_ns_evaluate(info);
 	}
-
-	info->relative_pathname = pathname;
-
-	/*
-	 * Convert all external objects passed as arguments to the
-	 * internal version(s).
-	 */
-	if (external_params && external_params->count) {
-		info->param_count = (u16)external_params->count;
-
-		/* Warn on impossible argument count */
-
-		if (info->param_count > ACPI_METHOD_NUM_ARGS) {
-			ACPI_WARN_PREDEFINED((AE_INFO, pathname,
-					      ACPI_WARN_ALWAYS,
-					      "Excess arguments (%u) - using only %u",
-					      info->param_count,
-					      ACPI_METHOD_NUM_ARGS));
-
-			info->param_count = ACPI_METHOD_NUM_ARGS;
-		}
-
-		/*
-		 * Allocate a new parameter block for the internal objects
-		 * Add 1 to count to allow for null terminated internal list
-		 */
-		info->parameters = ACPI_ALLOCATE_ZEROED(((acpi_size) info->
-							 param_count +
-							 1) * sizeof(void *));
-		if (!info->parameters) {
-			status = AE_NO_MEMORY;
-			goto cleanup;
-		}
-
-		/* Convert each external object in the list to an internal object */
-
-		for (i = 0; i < info->param_count; i++) {
-			status =
-			    acpi_ut_copy_eobject_to_iobject(&external_params->
-							    pointer[i],
-							    &info->
-							    parameters[i]);
-			if (ACPI_FAILURE(status)) {
-				goto cleanup;
-			}
-		}
-
-		info->parameters[info->param_count] = NULL;
-	}
-
-#if 0
-
-	/*
-	 * Begin incoming argument count analysis. Check for too few args
-	 * and too many args.
-	 */
-
-	switch (acpi_ns_get_type(info->node)) {
-	case ACPI_TYPE_METHOD:
-
-		/* Check incoming argument count against the method definition */
-
-		if (info->obj_desc->method.param_count > info->param_count) {
-			ACPI_ERROR((AE_INFO,
-				    "Insufficient arguments (%u) - %u are required",
-				    info->param_count,
-				    info->obj_desc->method.param_count));
-
-			status = AE_MISSING_ARGUMENTS;
-			goto cleanup;
-		}
-
-		else if (info->obj_desc->method.param_count < info->param_count) {
-			ACPI_WARNING((AE_INFO,
-				      "Excess arguments (%u) - only %u are required",
-				      info->param_count,
-				      info->obj_desc->method.param_count));
-
-			/* Just pass the required number of arguments */
-
-			info->param_count = info->obj_desc->method.param_count;
-		}
-
-		/*
-		 * Any incoming external objects to be passed as arguments to the
-		 * method must be converted to internal objects
-		 */
-		if (info->param_count) {
-			/*
-			 * Allocate a new parameter block for the internal objects
-			 * Add 1 to count to allow for null terminated internal list
-			 */
-			info->parameters = ACPI_ALLOCATE_ZEROED(((acpi_size)
-								 info->
-								 param_count +
-								 1) *
-								sizeof(void *));
-			if (!info->parameters) {
-				status = AE_NO_MEMORY;
-				goto cleanup;
-			}
-
-			/* Convert each external object in the list to an internal object */
-
-			for (i = 0; i < info->param_count; i++) {
-				status =
-				    acpi_ut_copy_eobject_to_iobject
-				    (&external_params->pointer[i],
-				     &info->parameters[i]);
-				if (ACPI_FAILURE(status)) {
-					goto cleanup;
-				}
-			}
-
-			info->parameters[info->param_count] = NULL;
-		}
-		break;
-
-	default:
-
-		/* Warn if arguments passed to an object that is not a method */
-
-		if (info->param_count) {
-			ACPI_WARNING((AE_INFO,
-				      "%u arguments were passed to a non-method ACPI object",
-				      info->param_count));
-		}
-		break;
-	}
-
-#endif
-
-	/* Now we can evaluate the object */
-
-	status = acpi_ns_evaluate(info);
 
 	/*
 	 * If we are expecting a return value, and all went well above,
@@ -445,7 +342,7 @@ acpi_evaluate_object(acpi_handle handle,
 		acpi_ex_exit_interpreter();
 	}
 
-cleanup:
+      cleanup:
 
 	/* Free the input parameter list (if we created one) */
 
@@ -466,7 +363,7 @@ ACPI_EXPORT_SYMBOL(acpi_evaluate_object)
  *
  * FUNCTION:    acpi_ns_resolve_references
  *
- * PARAMETERS:  info                    - Evaluation info block
+ * PARAMETERS:  Info                    - Evaluation info block
  *
  * RETURN:      Info->return_object is replaced with the dereferenced object
  *
@@ -515,7 +412,6 @@ static void acpi_ns_resolve_references(struct acpi_evaluate_info *info)
 		break;
 
 	default:
-
 		return;
 	}
 
@@ -534,14 +430,11 @@ static void acpi_ns_resolve_references(struct acpi_evaluate_info *info)
  *
  * FUNCTION:    acpi_walk_namespace
  *
- * PARAMETERS:  type                - acpi_object_type to search for
+ * PARAMETERS:  Type                - acpi_object_type to search for
  *              start_object        - Handle in namespace where search begins
  *              max_depth           - Depth to which search is to reach
- *              descending_callback - Called during tree descent
- *                                    when an object of "Type" is found
- *              ascending_callback  - Called during tree ascent
- *                                    when an object of "Type" is found
- *              context             - Passed to user function(s) above
+ *              user_function       - Called when an object of "Type" is found
+ *              Context             - Passed to user function
  *              return_value        - Location where return value of
  *                                    user_function is put if terminated early
  *
@@ -550,16 +443,16 @@ static void acpi_ns_resolve_references(struct acpi_evaluate_info *info)
  *
  * DESCRIPTION: Performs a modified depth-first walk of the namespace tree,
  *              starting (and ending) at the object specified by start_handle.
- *              The callback function is called whenever an object that matches
- *              the type parameter is found. If the callback function returns
+ *              The user_function is called whenever an object that matches
+ *              the type parameter is found.  If the user function returns
  *              a non-zero value, the search is terminated immediately and this
  *              value is returned to the caller.
  *
  *              The point of this procedure is to provide a generic namespace
  *              walk routine that can be called from multiple places to
- *              provide multiple services; the callback function(s) can be
- *              tailored to each task, whether it is a print function,
- *              a compare function, etc.
+ *              provide multiple services;  the User Function can be tailored
+ *              to each task, whether it is a print function, a compare
+ *              function, etc.
  *
  ******************************************************************************/
 
@@ -567,8 +460,7 @@ acpi_status
 acpi_walk_namespace(acpi_object_type type,
 		    acpi_handle start_object,
 		    u32 max_depth,
-		    acpi_walk_callback descending_callback,
-		    acpi_walk_callback ascending_callback,
+		    acpi_walk_callback user_function,
 		    void *context, void **return_value)
 {
 	acpi_status status;
@@ -577,8 +469,7 @@ acpi_walk_namespace(acpi_object_type type,
 
 	/* Parameter validation */
 
-	if ((type > ACPI_TYPE_LOCAL_MAX) ||
-	    (!max_depth) || (!descending_callback && !ascending_callback)) {
+	if ((type > ACPI_TYPE_LOCAL_MAX) || (!max_depth) || (!user_function)) {
 		return_ACPI_STATUS(AE_BAD_PARAMETER);
 	}
 
@@ -595,7 +486,7 @@ acpi_walk_namespace(acpi_object_type type,
 	 */
 	status = acpi_ut_acquire_read_lock(&acpi_gbl_namespace_rw_lock);
 	if (ACPI_FAILURE(status)) {
-		return_ACPI_STATUS(status);
+		return status;
 	}
 
 	/*
@@ -609,22 +500,13 @@ acpi_walk_namespace(acpi_object_type type,
 		goto unlock_and_exit;
 	}
 
-	/* Now we can validate the starting node */
-
-	if (!acpi_ns_validate_handle(start_object)) {
-		status = AE_BAD_PARAMETER;
-		goto unlock_and_exit2;
-	}
-
 	status = acpi_ns_walk_namespace(type, start_object, max_depth,
-					ACPI_NS_WALK_UNLOCK,
-					descending_callback, ascending_callback,
+					ACPI_NS_WALK_UNLOCK, user_function,
 					context, return_value);
 
-unlock_and_exit2:
 	(void)acpi_ut_release_mutex(ACPI_MTX_NAMESPACE);
 
-unlock_and_exit:
+      unlock_and_exit:
 	(void)acpi_ut_release_read_lock(&acpi_gbl_namespace_rw_lock);
 	return_ACPI_STATUS(status);
 }
@@ -653,8 +535,8 @@ acpi_ns_get_device_callback(acpi_handle obj_handle,
 	acpi_status status;
 	struct acpi_namespace_node *node;
 	u32 flags;
-	struct acpi_pnp_device_id *hid;
-	struct acpi_pnp_device_id_list *cid;
+	struct acpica_device_id *hid;
+	struct acpica_device_id_list *cid;
 	u32 i;
 	u8 found;
 	int no_match;
@@ -664,7 +546,7 @@ acpi_ns_get_device_callback(acpi_handle obj_handle,
 		return (status);
 	}
 
-	node = acpi_ns_validate_handle(obj_handle);
+	node = acpi_ns_map_handle_to_node(obj_handle);
 	status = acpi_ut_release_mutex(ACPI_MTX_NAMESPACE);
 	if (ACPI_FAILURE(status)) {
 		return (status);
@@ -672,63 +554,6 @@ acpi_ns_get_device_callback(acpi_handle obj_handle,
 
 	if (!node) {
 		return (AE_BAD_PARAMETER);
-	}
-
-	/*
-	 * First, filter based on the device HID and CID.
-	 *
-	 * 01/2010: For this case where a specific HID is requested, we don't
-	 * want to run _STA until we have an actual HID match. Thus, we will
-	 * not unnecessarily execute _STA on devices for which the caller
-	 * doesn't care about. Previously, _STA was executed unconditionally
-	 * on all devices found here.
-	 *
-	 * A side-effect of this change is that now we will continue to search
-	 * for a matching HID even under device trees where the parent device
-	 * would have returned a _STA that indicates it is not present or
-	 * not functioning (thus aborting the search on that branch).
-	 */
-	if (info->hid != NULL) {
-		status = acpi_ut_execute_HID(node, &hid);
-		if (status == AE_NOT_FOUND) {
-			return (AE_OK);
-		} else if (ACPI_FAILURE(status)) {
-			return (AE_CTRL_DEPTH);
-		}
-
-		no_match = strcmp(hid->string, info->hid);
-		ACPI_FREE(hid);
-
-		if (no_match) {
-			/*
-			 * HID does not match, attempt match within the
-			 * list of Compatible IDs (CIDs)
-			 */
-			status = acpi_ut_execute_CID(node, &cid);
-			if (status == AE_NOT_FOUND) {
-				return (AE_OK);
-			} else if (ACPI_FAILURE(status)) {
-				return (AE_CTRL_DEPTH);
-			}
-
-			/* Walk the CID list */
-
-			found = FALSE;
-			for (i = 0; i < cid->count; i++) {
-				if (strcmp(cid->ids[i].string, info->hid) == 0) {
-
-					/* Found a matching CID */
-
-					found = TRUE;
-					break;
-				}
-			}
-
-			ACPI_FREE(cid);
-			if (!found) {
-				return (AE_OK);
-			}
-		}
 	}
 
 	/* Run _STA to determine if device is present */
@@ -748,7 +573,46 @@ acpi_ns_get_device_callback(acpi_handle obj_handle,
 		return (AE_CTRL_DEPTH);
 	}
 
-	/* We have a valid device, invoke the user function */
+	/* Filter based on device HID & CID */
+
+	if (info->hid != NULL) {
+		status = acpi_ut_execute_HID(node, &hid);
+		if (status == AE_NOT_FOUND) {
+			return (AE_OK);
+		} else if (ACPI_FAILURE(status)) {
+			return (AE_CTRL_DEPTH);
+		}
+
+		no_match = ACPI_STRCMP(hid->string, info->hid);
+		ACPI_FREE(hid);
+
+		if (no_match) {
+			/*
+			 * HID does not match, attempt match within the
+			 * list of Compatible IDs (CIDs)
+			 */
+			status = acpi_ut_execute_CID(node, &cid);
+			if (status == AE_NOT_FOUND) {
+				return (AE_OK);
+			} else if (ACPI_FAILURE(status)) {
+				return (AE_CTRL_DEPTH);
+			}
+
+			/* Walk the CID list */
+
+			found = 0;
+			for (i = 0; i < cid->count; i++) {
+				if (ACPI_STRCMP(cid->ids[i].string, info->hid)
+				    == 0) {
+					found = 1;
+					break;
+				}
+			}
+			ACPI_FREE(cid);
+			if (!found)
+				return (AE_OK);
+		}
+	}
 
 	status = info->user_function(obj_handle, nesting_level, info->context,
 				     return_value);
@@ -761,7 +625,7 @@ acpi_ns_get_device_callback(acpi_handle obj_handle,
  *
  * PARAMETERS:  HID                 - HID to search for. Can be NULL.
  *              user_function       - Called when a matching object is found
- *              context             - Passed to user function
+ *              Context             - Passed to user function
  *              return_value        - Location where return value of
  *                                    user_function is put if terminated early
  *
@@ -771,7 +635,7 @@ acpi_ns_get_device_callback(acpi_handle obj_handle,
  * DESCRIPTION: Performs a modified depth-first walk of the namespace tree,
  *              starting (and ending) at the object specified by start_handle.
  *              The user_function is called whenever an object of type
- *              Device is found. If the user function returns
+ *              Device is found.  If the user function returns
  *              a non-zero value, the search is terminated immediately and this
  *              value is returned to the caller.
  *
@@ -817,8 +681,8 @@ acpi_get_devices(const char *HID,
 
 	status = acpi_ns_walk_namespace(ACPI_TYPE_DEVICE, ACPI_ROOT_OBJECT,
 					ACPI_UINT32_MAX, ACPI_NS_WALK_UNLOCK,
-					acpi_ns_get_device_callback, NULL,
-					&info, return_value);
+					acpi_ns_get_device_callback, &info,
+					return_value);
 
 	(void)acpi_ut_release_mutex(ACPI_MTX_NAMESPACE);
 	return_ACPI_STATUS(status);
@@ -831,8 +695,8 @@ ACPI_EXPORT_SYMBOL(acpi_get_devices)
  * FUNCTION:    acpi_attach_data
  *
  * PARAMETERS:  obj_handle          - Namespace node
- *              handler             - Handler for this attachment
- *              data                - Pointer to data to be attached
+ *              Handler             - Handler for this attachment
+ *              Data                - Pointer to data to be attached
  *
  * RETURN:      Status
  *
@@ -859,7 +723,7 @@ acpi_attach_data(acpi_handle obj_handle,
 
 	/* Convert and validate the handle */
 
-	node = acpi_ns_validate_handle(obj_handle);
+	node = acpi_ns_map_handle_to_node(obj_handle);
 	if (!node) {
 		status = AE_BAD_PARAMETER;
 		goto unlock_and_exit;
@@ -867,7 +731,7 @@ acpi_attach_data(acpi_handle obj_handle,
 
 	status = acpi_ns_attach_data(node, handler, data);
 
-unlock_and_exit:
+      unlock_and_exit:
 	(void)acpi_ut_release_mutex(ACPI_MTX_NAMESPACE);
 	return (status);
 }
@@ -879,7 +743,7 @@ ACPI_EXPORT_SYMBOL(acpi_attach_data)
  * FUNCTION:    acpi_detach_data
  *
  * PARAMETERS:  obj_handle          - Namespace node handle
- *              handler             - Handler used in call to acpi_attach_data
+ *              Handler             - Handler used in call to acpi_attach_data
  *
  * RETURN:      Status
  *
@@ -905,7 +769,7 @@ acpi_detach_data(acpi_handle obj_handle, acpi_object_handler handler)
 
 	/* Convert and validate the handle */
 
-	node = acpi_ns_validate_handle(obj_handle);
+	node = acpi_ns_map_handle_to_node(obj_handle);
 	if (!node) {
 		status = AE_BAD_PARAMETER;
 		goto unlock_and_exit;
@@ -913,7 +777,7 @@ acpi_detach_data(acpi_handle obj_handle, acpi_object_handler handler)
 
 	status = acpi_ns_detach_data(node, handler);
 
-unlock_and_exit:
+      unlock_and_exit:
 	(void)acpi_ut_release_mutex(ACPI_MTX_NAMESPACE);
 	return (status);
 }
@@ -922,22 +786,19 @@ ACPI_EXPORT_SYMBOL(acpi_detach_data)
 
 /*******************************************************************************
  *
- * FUNCTION:    acpi_get_data_full
+ * FUNCTION:    acpi_get_data
  *
  * PARAMETERS:  obj_handle          - Namespace node
- *              handler             - Handler used in call to attach_data
- *              data                - Where the data is returned
- *              callback            - function to execute before returning
+ *              Handler             - Handler used in call to attach_data
+ *              Data                - Where the data is returned
  *
  * RETURN:      Status
  *
- * DESCRIPTION: Retrieve data that was previously attached to a namespace node
- *              and execute a callback before returning.
+ * DESCRIPTION: Retrieve data that was previously attached to a namespace node.
  *
  ******************************************************************************/
 acpi_status
-acpi_get_data_full(acpi_handle obj_handle, acpi_object_handler handler,
-		   void **data, void (*callback)(void *))
+acpi_get_data(acpi_handle obj_handle, acpi_object_handler handler, void **data)
 {
 	struct acpi_namespace_node *node;
 	acpi_status status;
@@ -955,41 +816,17 @@ acpi_get_data_full(acpi_handle obj_handle, acpi_object_handler handler,
 
 	/* Convert and validate the handle */
 
-	node = acpi_ns_validate_handle(obj_handle);
+	node = acpi_ns_map_handle_to_node(obj_handle);
 	if (!node) {
 		status = AE_BAD_PARAMETER;
 		goto unlock_and_exit;
 	}
 
 	status = acpi_ns_get_attached_data(node, handler, data);
-	if (ACPI_SUCCESS(status) && callback) {
-		callback(*data);
-	}
 
-unlock_and_exit:
+      unlock_and_exit:
 	(void)acpi_ut_release_mutex(ACPI_MTX_NAMESPACE);
 	return (status);
-}
-
-ACPI_EXPORT_SYMBOL(acpi_get_data_full)
-
-/*******************************************************************************
- *
- * FUNCTION:    acpi_get_data
- *
- * PARAMETERS:  obj_handle          - Namespace node
- *              handler             - Handler used in call to attach_data
- *              data                - Where the data is returned
- *
- * RETURN:      Status
- *
- * DESCRIPTION: Retrieve data that was previously attached to a namespace node.
- *
- ******************************************************************************/
-acpi_status
-acpi_get_data(acpi_handle obj_handle, acpi_object_handler handler, void **data)
-{
-	return acpi_get_data_full(obj_handle, handler, data, NULL);
 }
 
 ACPI_EXPORT_SYMBOL(acpi_get_data)

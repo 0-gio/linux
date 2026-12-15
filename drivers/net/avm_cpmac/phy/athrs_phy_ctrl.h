@@ -66,14 +66,12 @@
 #define ATHR_PHY_SPEC_STATUS             17
 #define     PHY_SPEC_STATUS_LINK_MASK         (3 << 14)
 #define     PHY_SPEC_STATUS_LINK_SHIFT        14
+#define     PHY_SPEC_STATUS_FULL_DUPLEX       (1 << 13)
+#define     PHY_SPEC_STATUS_LINK_PASS         (1 << 10)
+#define     PHY_SPEC_STATUS_RESOLVED          (1 << 11)
 #define     PHY_SPEC_STATUS_LINK_10M		   0
 #define     PHY_SPEC_STATUS_LINK_100M		   1
 #define     PHY_SPEC_STATUS_LINK_1000M		   2
-#define     PHY_SPEC_STATUS_FULL_DUPLEX       (1 << 13)
-#define     PHY_SPEC_STATUS_RESOLVED          (1 << 11)
-#define     PHY_SPEC_STATUS_LINK_PASS         (1 << 10)
-#define     PHY_SPEC_STATUS_MR_AN_COMPLETE    (1 << 9)      /*--- nur ar8033 ---*/
-#define     PHY_SPEC_STATUS_SYNC              (1 << 8)      /*--- nur ar8033 ---*/
 #define		PHY_SPEC_STATUS_MDIX			  (1 << 6)
 #define     PHY_SPEC_STATUS_SMSPD_DOWN        (1 << 5)
 #define     PHY_SPEC_STATUS_ENRGY_DETECT      (1 << 4)

@@ -47,27 +47,33 @@ static inline int plat_dma_supported(struct device *dev, u64 mask)
 	return 1;
 }
 
+static inline void plat_extra_sync_for_device(struct device *dev)
+{
+	return;
+}
+
+static inline int plat_dma_mapping_error(struct device *dev,
+					 dma_addr_t dma_addr)
+{
+	return 0;
+}
+
 static inline int plat_device_is_coherent(struct device *dev)
 {
-	return coherentio;
-}
-
-#ifndef plat_post_dma_flush
-static inline void plat_post_dma_flush(struct device *dev)
-{
-}
+#ifdef CONFIG_DMA_COHERENT
+	return 1;
 #endif
-
-#ifdef CONFIG_SWIOTLB
-static inline dma_addr_t phys_to_dma(struct device *dev, phys_addr_t paddr)
-{
-	return paddr;
-}
-
-static inline phys_addr_t dma_to_phys(struct device *dev, dma_addr_t daddr)
-{
-	return daddr;
-}
+#ifdef CONFIG_DMA_NONCOHERENT
+	return 0;
 #endif
+}
+
+static inline int plat_addr_is_coherent(unsigned long addr)
+{
+    if((addr & 0xE0000000) == 0xA0000000) {
+        return 1;
+    }
+	return 0;
+}
 
 #endif /* __ASM_MACH_GENERIC_DMA_COHERENCE_H */

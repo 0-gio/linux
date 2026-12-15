@@ -114,7 +114,7 @@
 #define KEEP_MULTICAST_PACKETS          SIOCDEVPRIVATE + 12
 #define DROP_MULTICAST_PACKETS          SIOCDEVPRIVATE + 13
 #define ETH_MAP_PKT_PRIO_TO_Q           SIOCDEVPRIVATE + 14
-#define SCORPION_RESET                  SIOCDEVPRIVATE + 15
+
 
 
 /*
@@ -292,12 +292,6 @@ extern int32_t (*ifx_ppa_drv_datapath_mac_entry_setting)(uint8_t  *mac, uint32_t
 #define ifx_atm_dev_register(_name, _parent, _ops, _no, _flags) ((void)_parent, atm_dev_register(_name, _ops, _no, _flags))
 #else
 #define ifx_atm_dev_register(_name, _parent, _ops, _no, _flags) ((void)_parent, atm_dev_register(_name, _parent, _ops, _no, _flags))
-#endif
-
-#if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 32)
-static inline void *ipv6_addr_copy(void *dst, void *src){
-	return memcpy(dst, src, 16);
-}
 #endif
 
 #endif

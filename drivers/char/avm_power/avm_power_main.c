@@ -5,6 +5,7 @@
 #include <linux/avm_power.h>
 #include "avm_power.h"
 
+DEFINE_SPINLOCK(avmpower_lock);
 struct _power_managment_ressource_info pm_ressourceinfo; /*--- wird auch im Remote-Sourcefall benoetigt ---*/
 
 enum _init_power_type { 
@@ -19,17 +20,23 @@ enum _init_power_type {
     pw_remotesink   = (0x1 << 8),
     pw_remotesource = (0x1 << 9),
     pw_remote_temperature = (0x1 << 10),
-    pw_pm_qos       = (0x1 << 11),
     pw_end          = (0x0),
 };
                         
+#ifdef CONFIG_AVM_POWER_MODULE
+#define functiontabset(typ, init, exit) { type: typ, init_func: init, exit_func: exit}
+#else
 #define functiontabset(typ, init, exit) { type: typ, init_func: init}
+#endif
 /*--------------------------------------------------------------------------------*\
  * Event/Managment-Notifierlist
 \*--------------------------------------------------------------------------------*/
 static const struct _initlist {
     enum _init_power_type type;
     int  (*init_func)(void);
+#ifdef CONFIG_AVM_POWER_MODULE
+    void (*exit_func)(void);
+#endif
 } ginitFunclist[] = {
     functiontabset(pw_wlan,         avm_power_wlan_init,            avm_power_wlan_exit             ),
     functiontabset(pw_usb,          avm_power_usb_init,             avm_power_usb_exit              ),
@@ -38,7 +45,6 @@ static const struct _initlist {
     functiontabset(pw_telefon,      avm_power_telefon_init,         avm_power_telefon_exit          ),
     functiontabset(pw_speedstep,    avm_power_speedstep_init,       avm_power_speedstep_exit        ),
     functiontabset(pw_cpuidle,      avm_power_cpuidle_init,         avm_power_cpuidle_exit          ),
-    functiontabset(pw_pm_qos,       avm_power_pm_qos_init,          avm_power_pm_qos_exit           ),
 #if defined(CONFIG_AVM_POWER_REMOTE_SINK) 
     functiontabset(pw_remotesink,   avm_power_remote_sink_init,     avm_power_remote_sink_exit      ),
 #endif/*--- #if defined(CONFIG_AVM_POWER_REMOTE_SOURCE)  ---*/
@@ -54,13 +60,13 @@ static const struct _initlist {
     functiontabset(pw_end,          NULL,                           NULL                            )
 };
 const unsigned int gInitFuncListMask =
-#if defined(CONFIG_DOCSIS_MODEM) || defined(CONFIG_MACH_PUMA7)
+#if defined(CONFIG_DOCSIS_MODEM)
 /*--------------------------------------------------------------------------------*\
-    new model of F!OS on puma6/puma7
+    new model of F!OS on puma6
 \*--------------------------------------------------------------------------------*/
 #if defined(CONFIG_AVM_POWER_REMOTE_SINK) 
     /*--- x86 ---*/
-    pw_remotesink | pw_usb | pw_dsl | pw_wlan | pw_telefon | pw_pminfo | pw_cpuidle | pw_temperature | pw_pm_qos
+    pw_remotesink | pw_usb | pw_dsl | pw_wlan | pw_telefon | pw_pminfo | pw_cpuidle | pw_temperature
 #elif defined(CONFIG_AVM_POWER_REMOTE_SOURCE)
     /*--- arm ---*/
     pw_remotesource | pw_cpuidle
@@ -78,7 +84,7 @@ const unsigned int gInitFuncListMask =
 /*--------------------------------------------------------------------------------*\
     all boxes without remote-cpus
 \*--------------------------------------------------------------------------------*/
- pw_wlan | pw_usb | pw_dsl | pw_telefon | pw_speedstep | pw_temperature | pw_cpuidle | pw_pminfo | pw_pm_qos
+ pw_wlan | pw_usb | pw_dsl | pw_telefon | pw_speedstep | pw_temperature | pw_cpuidle | pw_pminfo
 #endif
 ;
 /*--------------------------------------------------------------------------------*\
@@ -129,3 +135,18 @@ int __init avm_power_init(void) {
     return 0;
 }
 module_init(avm_power_init);
+#ifdef CONFIG_AVM_POWER_MODULE
+/*-----------------------------------------------------------------------------------------------*\
+\*-----------------------------------------------------------------------------------------------*/
+void __exit avm_power_cleanup(void) {
+    struct _initlist *pinitlist = &ginitFunclist[0];
+    avm_power_file_exit();
+    while(pinitlist->type != pw_end) {
+        if(gInitFuncListMask & pinitlist->type) {
+            pinitlist->exit_func();
+        }
+        pinitlist++;
+    }
+}
+module_exit(avm_power_cleanup);
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/

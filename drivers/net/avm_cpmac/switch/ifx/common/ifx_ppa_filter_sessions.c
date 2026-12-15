@@ -5,7 +5,6 @@
 #include <linux/avm_pa.h>
 #include <linux/simple_proc.h>
 #include <linux/avm_pa_ifx_multiplexer.h>
-#include <linux/ip.h>
 
 #define DO_SNAT_MATCH 0
 #define NR_FILTERS 16
@@ -118,16 +117,15 @@ bool session_matches_rule(struct avm_pa_session *session,
 		u8 tmp_v4[4];
 		u16 tmp_port;
 		struct avm_pa_match_info *p = &session->ingress.match[n];
-		void *hdr = &session->ingress.hdrcopy[p->offset + session->ingress.hdroff];
+		hdrunion_t *hdr = (hdrunion_t *)&session->ingress.hdrcopy[p->offset + session->ingress.hdroff];
 		switch (p->type) {
 
-		case AVM_PA_IPV4: {
-			struct iphdr *iph = hdr;
+		case AVM_PA_IPV4:
 			// src match
 			if (DO_SNAT_MATCH && (session->mod.v4_mod.flags & AVM_PA_V4_MOD_SADDR))
 				memcpy(tmp_v4, &session->mod.v4_mod.saddr, 4);
 			else
-				memcpy(tmp_v4, &iph->saddr, 4);
+				memcpy(tmp_v4, &hdr->iph.saddr, 4);
 
 			if ( ip_v4_match(tmp_v4, rule->src.addr_v4,
 					 rule->src.prefix))
@@ -138,22 +136,20 @@ bool session_matches_rule(struct avm_pa_session *session,
 			if (session->mod.v4_mod.flags & AVM_PA_V4_MOD_DADDR)
 				memcpy(tmp_v4, &session->mod.v4_mod.daddr, 4);
 			else
-				memcpy(tmp_v4, &iph->daddr, 4);
+				memcpy(tmp_v4, &hdr->iph.daddr, 4);
 
 			if ( ip_v4_match(tmp_v4, rule->dst.addr_v4,
 					 rule->dst.prefix))
 				dst_ip_match = true;
 
 			break;
-		}
 
-		case AVM_PA_PORTS: {
-			__be16 *ports = hdr;
+		case AVM_PA_PORTS:
 			// src port match
 			if (DO_SNAT_MATCH && (session->mod.v4_mod.flags & AVM_PA_V4_MOD_SPORT))
 				tmp_port = session->mod.v4_mod.sport;
 			else
-				tmp_port = ntohs(ports[0]);
+				tmp_port = ntohs(hdr->ports[0]);
 
 			if ((rule->src.port == 0) || (rule->src.port == tmp_port)){
 				src_port_match = true;
@@ -164,7 +160,7 @@ bool session_matches_rule(struct avm_pa_session *session,
 			if (session->mod.v4_mod.flags & AVM_PA_V4_MOD_DPORT)
 				tmp_port = session->mod.v4_mod.dport;
 			else
-				tmp_port = ntohs(ports[1]);
+				tmp_port = ntohs(hdr->ports[1]);
 
 			if ((rule->dst.port == 0) || (rule->dst.port == tmp_port)){
 				dst_port_match = true;
@@ -172,7 +168,6 @@ bool session_matches_rule(struct avm_pa_session *session,
 			}
 
 			break;
-		}
 		}
 	}
 

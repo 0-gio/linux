@@ -8,6 +8,23 @@
 #define soc_is_qca956x  is_qca956x
 #endif
 
+#define AVMNET_AR8337_ACL_RULES 96
+enum acl_mac_rule_states_t {
+    ACL_MAC_RULE_STATE_UNUSED  = 0,
+    ACL_MAC_RULE_STATE_INIT    = 1,
+    ACL_MAC_RULE_STATE_PROGRAM = 2,
+    ACL_MAC_RULE_STATE_USED    = 3,
+    ACL_MAC_RULE_STATE_CLEANUP = 4
+};
+
+struct acl_mac_rules {
+    atomic_t      state;
+    unsigned char src_port;
+    unsigned char src_mac[6];
+    unsigned char dst_mac[6];
+    unsigned int  dst_mask;
+};
+
 struct aths17_context {
     avmnet_module_t         *this_module;
     struct task_struct      *kthread;
@@ -26,12 +43,7 @@ struct aths17_context {
     spinlock_t lock_free;
     spinlock_t lock_process;
     spinlock_t lock_active;
-#define AR8337_PORTS 6
-#define AR8337_RMON_COUNTER 42
-    u32 rmon_cache[AR8337_PORTS][AR8337_RMON_COUNTER];
 };
-
-extern struct avmnet_hw_rmon_counter *create_ar8337_rmon_cnt(avmnet_device_t *avm_dev);
 
 /*------------------------------------------------------------------------------------------*\
  * S17 CSR Registers
@@ -110,7 +122,6 @@ extern struct avmnet_hw_rmon_counter *create_ar8337_rmon_cnt(avmnet_device_t *av
 
 #define S17_GLOBAL_INT0_REG             0x0020
 #define S17_GLOBAL_INT0_MASK_REG        0x0028
-#define     S17_INT0_ARLDONE                (1 << 22)
 #define     S17_INT0_VTDONE                 (1 << 20)
 #define S17_GLOBAL_INT1_REG             0x0024
 #define S17_GLOBAL_INT1_MASK_REG        0x002c
@@ -485,7 +496,6 @@ struct acl_rule {
         struct acl_mask_ipv4 ipv4;
     } mask;
     struct acl_action action;
-    uint64_t byte_count;
 };
 
 struct acl_work {
@@ -493,8 +503,6 @@ struct acl_work {
     struct aths17_context *ctx;
     struct acl_rule *acl_rule;
 };
-
-#define AVMNET_AR8337_ACL_RULES         S17_NUMBER_OF_ACL_RULES
 
 #define S17_NUMBER_OF_ACL_RULES         96
 #define S17_ACL_FUNC0_REG               0x0400
@@ -712,24 +720,12 @@ struct acl_work {
 #define S17_Px_HOL_CTRL1(a)                 (S17_PORT0_HOL_CTRL1 + ((a) * 8))
 
 /* Port flow control registers */
-#define S17_P0_FLCTL_THD_REG            0x09b0
-#define S17_P1_FLCTL_THD_REG            0x09b4
-#define S17_P2_FLCTL_THD_REG            0x09b8
-#define S17_P3_FLCTL_THD_REG            0x09bc
-#define S17_P4_FLCTL_THD_REG            0x09c0
-#define S17_P5_FLCTL_THD_REG            0x09c4
-#define S17_P6_FLCTL_THD_REG            0x09c8
-#define S17_Px_FLCTL_THD(a)             (S17_P0_FLCTL_THD_REG + ((a) * 4))
-
-#define AVMNET_AR8337_MAX_ACL_COUNTER   32
-#define S17_ACL_POLICY_MODE_REG         0x09F0
-#define S17_ACL_COUNTER_MODE_REG        0x09F4
-#define S17_ACL_CNT_RESET_REG           0x09F8
-
-#define S17_ACL_COUNTER0_REG            0x1C000
-#define S17_ACL_COUNTER1_REG            0x1C004
-#define S17_ACL_COUNTER0(a)             (S17_ACL_COUNTER0_REG + ((a) * 8))
-#define S17_ACL_COUNTER1(a)             (S17_ACL_COUNTER1_REG + ((a) * 8))
+#define S17_P0_FLCTL_REG		        0x09b0
+#define S17_P1_FLCTL_REG		        0x09b4
+#define S17_P2_FLCTL_REG		        0x09b8
+#define S17_P3_FLCTL_REG		        0x09bc
+#define S17_P4_FLCTL_REG		        0x09c0
+#define S17_P5_FLCTL_REG		        0x09c4
 
 /* Packet Edit registers */
 #define S17_PKT_EDIT_CTRL		        0x0c00

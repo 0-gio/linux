@@ -75,30 +75,30 @@ static inline void do_spidelay(struct spi_device *dev, unsigned nsecs)
   } while (0)
 
 #define EXPAND_BITBANG_TXRX
-#include "spi-bitbang-txrx.h"
+#include <linux/spi/spi_bitbang.h>
 
 static u32 spi_gpio_txrx_mode0(struct spi_device *spi,
 			       unsigned nsecs, u32 word, u8 bits)
 {
-	return bitbang_txrx_be_cpha0(spi, nsecs, 0, 0, word, bits);
+	return bitbang_txrx_be_cpha0(spi, nsecs, 0, word, bits);
 }
 
 static u32 spi_gpio_txrx_mode1(struct spi_device *spi,
 			       unsigned nsecs, u32 word, u8 bits)
 {
-	return bitbang_txrx_be_cpha1(spi, nsecs, 0, 0, word, bits);
+	return bitbang_txrx_be_cpha1(spi, nsecs, 0, word, bits);
 }
 
 static u32 spi_gpio_txrx_mode2(struct spi_device *spi,
 			       unsigned nsecs, u32 word, u8 bits)
 {
-	return bitbang_txrx_be_cpha0(spi, nsecs, 1, 0, word, bits);
+	return bitbang_txrx_be_cpha0(spi, nsecs, 1, word, bits);
 }
 
 static u32 spi_gpio_txrx_mode3(struct spi_device *spi,
 			       unsigned nsecs, u32 word, u8 bits)
 {
-	return bitbang_txrx_be_cpha1(spi, nsecs, 1, 0, word, bits);
+	return bitbang_txrx_be_cpha1(spi, nsecs, 1, word, bits);
 }
 
 static void spi_gpio_chipselect(struct spi_device *dev, int on)
@@ -192,7 +192,7 @@ err_alloc_master:
 	return err;
 }
 
-static int spi_gpio_remove(struct platform_device *pdev)
+static int __devexit spi_gpio_remove(struct platform_device *pdev)
 {
 	struct spi_gpio *sp;
 	struct spi_gpio_platform_data *pdata;
@@ -216,7 +216,7 @@ static struct platform_driver spi_gpio_driver = {
 		.owner	= THIS_MODULE,
 	},
 	.probe		= spi_gpio_probe,
-	.remove		= spi_gpio_remove,
+	.remove		= __devexit_p(spi_gpio_remove),
 };
 
 int spi_gpio_next_id(void)

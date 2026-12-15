@@ -1,4 +1,3 @@
-subdir-y := accounting auxdisplay blackfin connector \
-	filesystems filesystems ia64 laptops misc-devices \
-	networking pcmcia prctl ptp spi timers vDSO video4linux \
-	watchdog
+obj-m := DocBook/ accounting/ auxdisplay/ connector/ \
+	filesystems/configfs/ ia64/ networking/ \
+	pcmcia/ spi/ vm/ watchdog/src/

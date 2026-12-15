@@ -2,25 +2,12 @@
 echo
 echo AVMNET
 echo --------
-echo
-echo RMON Counter Dump
-echo --------
-for i in /proc/driver/avmnet/*/rmon_all;
-do
-	echo "${i}"
-	cat "${i}"
-	echo
-done
-
+cat /proc/driver/avmnet/swi_*/rmon_all 
 cat /proc/driver/ifx_dma/ifx_dma_register 
 
 echo PHY MDIO Register Dump
 echo --------
-for i in /proc/driver/avmnet/*/mdio_regs;
-do
-	echo "${i}" 
-	cat "${i}"
-done 
+cat /proc/driver/avmnet/phy_*/mdio_regs 
 
 echo
 echo IFX PPA 

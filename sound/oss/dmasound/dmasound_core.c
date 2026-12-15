@@ -181,7 +181,7 @@
 #include <linux/init.h>
 #include <linux/soundcard.h>
 #include <linux/poll.h>
-#include <linux/mutex.h>
+#include <linux/smp_lock.h>
 
 #include <asm/uaccess.h>
 
@@ -194,7 +194,6 @@
      *  Declarations
      */
 
-static DEFINE_MUTEX(dmasound_core_mutex);
 int dmasound_catchRadius = 0;
 module_param(dmasound_catchRadius, int, 0);
 
@@ -324,26 +323,22 @@ static struct {
 
 static int mixer_open(struct inode *inode, struct file *file)
 {
-	mutex_lock(&dmasound_core_mutex);
-	if (!try_module_get(dmasound.mach.owner)) {
-		mutex_unlock(&dmasound_core_mutex);
+	if (!try_module_get(dmasound.mach.owner))
 		return -ENODEV;
-	}
 	mixer.busy = 1;
-	mutex_unlock(&dmasound_core_mutex);
 	return 0;
 }
 
 static int mixer_release(struct inode *inode, struct file *file)
 {
-	mutex_lock(&dmasound_core_mutex);
+	lock_kernel();
 	mixer.busy = 0;
 	module_put(dmasound.mach.owner);
-	mutex_unlock(&dmasound_core_mutex);
+	unlock_kernel();
 	return 0;
 }
-
-static int mixer_ioctl(struct file *file, u_int cmd, u_long arg)
+static int mixer_ioctl(struct inode *inode, struct file *file, u_int cmd,
+		       u_long arg)
 {
 	if (_SIOC_DIR(cmd) & _SIOC_WRITE)
 	    mixer.modify_counter++;
@@ -367,22 +362,11 @@ static int mixer_ioctl(struct file *file, u_int cmd, u_long arg)
 	return -EINVAL;
 }
 
-static long mixer_unlocked_ioctl(struct file *file, u_int cmd, u_long arg)
-{
-	int ret;
-
-	mutex_lock(&dmasound_core_mutex);
-	ret = mixer_ioctl(file, cmd, arg);
-	mutex_unlock(&dmasound_core_mutex);
-
-	return ret;
-}
-
 static const struct file_operations mixer_fops =
 {
 	.owner		= THIS_MODULE,
 	.llseek		= no_llseek,
-	.unlocked_ioctl	= mixer_unlocked_ioctl,
+	.ioctl		= mixer_ioctl,
 	.open		= mixer_open,
 	.release	= mixer_release,
 };
@@ -619,26 +603,14 @@ static ssize_t sq_write(struct file *file, const char __user *src, size_t uLeft,
 	}
 
 	while (uLeft) {
-		DEFINE_WAIT(wait);
-
 		while (write_sq.count >= write_sq.max_active) {
-			prepare_to_wait(&write_sq.action_queue, &wait, TASK_INTERRUPTIBLE);
 			sq_play();
-			if (write_sq.non_blocking) {
-				finish_wait(&write_sq.action_queue, &wait);
+			if (write_sq.non_blocking)
 				return uWritten > 0 ? uWritten : -EAGAIN;
-			}
-			if (write_sq.count < write_sq.max_active)
-				break;
-
-			schedule_timeout(HZ);
-			if (signal_pending(current)) {
-				finish_wait(&write_sq.action_queue, &wait);
+			SLEEP(write_sq.action_queue);
+			if (signal_pending(current))
 				return uWritten > 0 ? uWritten : -EINTR;
-			}
 		}
-
-		finish_wait(&write_sq.action_queue, &wait);
 
 		/* Here, we can avoid disabling the interrupt by first
 		 * copying and translating the data, and then updating
@@ -719,8 +691,11 @@ static int sq_open2(struct sound_queue *sq, struct file *file, fmode_t mode,
 			if (file->f_flags & O_NONBLOCK)
 				return rc;
 			rc = -EINTR;
-			if (wait_event_interruptible(sq->open_queue, !sq->busy))
-				return rc;
+			while (sq->busy) {
+				SLEEP(sq->open_queue);
+				if (signal_pending(current))
+					return rc;
+			}
 			rc = 0;
 #else
 			/* OSS manual says we will return EBUSY regardless
@@ -762,11 +737,8 @@ static int sq_open(struct inode *inode, struct file *file)
 {
 	int rc;
 
-	mutex_lock(&dmasound_core_mutex);
-	if (!try_module_get(dmasound.mach.owner)) {
-		mutex_unlock(&dmasound_core_mutex);
+	if (!try_module_get(dmasound.mach.owner))
 		return -ENODEV;
-	}
 
 	rc = write_sq_open(file); /* checks the f_mode */
 	if (rc)
@@ -809,11 +781,10 @@ static int sq_open(struct inode *inode, struct file *file)
 		sound_set_format(AFMT_MU_LAW);
 	}
 #endif
-	mutex_unlock(&dmasound_core_mutex);
+
 	return 0;
  out:
 	module_put(dmasound.mach.owner);
-	mutex_unlock(&dmasound_core_mutex);
 	return rc;
 }
 
@@ -844,7 +815,7 @@ static void sq_reset(void)
 	shared_resources_initialised = 0 ;
 }
 
-static int sq_fsync(void)
+static int sq_fsync(struct file *filp, struct dentry *dentry)
 {
 	int rc = 0;
 	int timeout = 5;
@@ -853,8 +824,7 @@ static int sq_fsync(void)
 	sq_play();	/* there may be an incomplete frame waiting */
 
 	while (write_sq.active) {
-		wait_event_interruptible_timeout(write_sq.sync_queue,
-						 !write_sq.active, HZ);
+		SLEEP(write_sq.sync_queue);
 		if (signal_pending(current)) {
 			/* While waiting for audio output to drain, an
 			 * interrupt occurred.  Stop audio output immediately
@@ -880,11 +850,11 @@ static int sq_release(struct inode *inode, struct file *file)
 {
 	int rc = 0;
 
-	mutex_lock(&dmasound_core_mutex);
+	lock_kernel();
 
 	if (file->f_mode & FMODE_WRITE) {
 		if (write_sq.busy)
-			rc = sq_fsync();
+			rc = sq_fsync(file, file->f_path.dentry);
 
 		sq_reset_output() ; /* make sure dma is stopped and all is quiet */
 		write_sq_release_buffers();
@@ -911,7 +881,7 @@ static int sq_release(struct inode *inode, struct file *file)
 	write_sq_wake_up(file); /* checks f_mode */
 #endif /* blocking open() */
 
-	mutex_unlock(&dmasound_core_mutex);
+	unlock_kernel();
 
 	return rc;
 }
@@ -985,7 +955,8 @@ printk("dmasound_core: tried to set_queue_frags on a locked queue\n") ;
 	return 0 ;
 }
 
-static int sq_ioctl(struct file *file, u_int cmd, u_long arg)
+static int sq_ioctl(struct inode *inode, struct file *file, u_int cmd,
+		    u_long arg)
 {
 	int val, result;
 	u_long fmt;
@@ -1031,11 +1002,11 @@ static int sq_ioctl(struct file *file, u_int cmd, u_long arg)
 	case SNDCTL_DSP_SYNC:
 		/* This call, effectively, has the same behaviour as SNDCTL_DSP_RESET
 		   except that it waits for output to finish before resetting
-		   everything - read, however, is killed immediately.
+		   everything - read, however, is killed imediately.
 		*/
 		result = 0 ;
 		if (file->f_mode & FMODE_WRITE) {
-			result = sq_fsync();
+			result = sq_fsync(file, file->f_path.dentry);
 			sq_reset_output() ;
 		}
 		/* if we are the shared resource owner then release them */
@@ -1143,20 +1114,9 @@ static int sq_ioctl(struct file *file, u_int cmd, u_long arg)
 		return IOCTL_OUT(arg,val);
 
 	default:
-		return mixer_ioctl(file, cmd, arg);
+		return mixer_ioctl(inode, file, cmd, arg);
 	}
 	return -EINVAL;
-}
-
-static long sq_unlocked_ioctl(struct file *file, u_int cmd, u_long arg)
-{
-	int ret;
-
-	mutex_lock(&dmasound_core_mutex);
-	ret = sq_ioctl(file, cmd, arg);
-	mutex_unlock(&dmasound_core_mutex);
-
-	return ret;
 }
 
 static const struct file_operations sq_fops =
@@ -1165,7 +1125,7 @@ static const struct file_operations sq_fops =
 	.llseek		= no_llseek,
 	.write		= sq_write,
 	.poll		= sq_poll,
-	.unlocked_ioctl	= sq_unlocked_ioctl,
+	.ioctl		= sq_ioctl,
 	.open		= sq_open,
 	.release	= sq_release,
 };
@@ -1266,17 +1226,12 @@ static int state_open(struct inode *inode, struct file *file)
 {
 	char *buffer = state.buf;
 	int len = 0;
-	int ret;
 
-	mutex_lock(&dmasound_core_mutex);
-	ret = -EBUSY;
 	if (state.busy)
-		goto out;
+		return -EBUSY;
 
-	ret = -ENODEV;
 	if (!try_module_get(dmasound.mach.owner))
-		goto out;
-
+		return -ENODEV;
 	state.ptr = 0;
 	state.busy = 1;
 
@@ -1338,18 +1293,15 @@ printk("dmasound: stat buffer used %d bytes\n", len) ;
 		printk(KERN_ERR "dmasound_core: stat buffer overflowed!\n");
 
 	state.len = len;
-	ret = 0;
-out:
-	mutex_unlock(&dmasound_core_mutex);
-	return ret;
+	return 0;
 }
 
 static int state_release(struct inode *inode, struct file *file)
 {
-	mutex_lock(&dmasound_core_mutex);
+	lock_kernel();
 	state.busy = 0;
 	module_put(dmasound.mach.owner);
-	mutex_unlock(&dmasound_core_mutex);
+	unlock_kernel();
 	return 0;
 }
 

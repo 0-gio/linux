@@ -49,7 +49,6 @@ ENTRY(_get_core_lock)
 	jump .Lretry_corelock
 .Ldone_corelock:
 	p0 = r1;
-	/* flush core internal write buffer before invalidate dcache */
 	CSYNC(r2);
 	flushinv[p0];
 	SSYNC(r2);
@@ -72,13 +71,6 @@ ENTRY(_get_core_lock_noflush)
 	SSYNC(r2);
 	jump .Lretry_corelock_noflush
 .Ldone_corelock_noflush:
-	/*
-	 * SMP kgdb runs into dead loop without NOP here, when one core
-	 * single steps over get_core_lock_noflush and the other executes
-	 * get_core_lock as a slave node.
-	 */
-	nop;
-	CSYNC(r2);
 	rts;
 ENDPROC(_get_core_lock_noflush)
 
@@ -587,10 +579,10 @@ ENDPROC(___raw_write_unlock_asm)
  * r0 = ptr
  * r1 = value
  *
- * ADD a signed value to a 32bit word and return the new value atomically.
+ * Add a signed value to a 32bit word and return the new value atomically.
  * Clobbers: r3:0, p1:0
  */
-ENTRY(___raw_atomic_add_asm)
+ENTRY(___raw_atomic_update_asm)
 	p1 = r0;
 	r3 = r1;
 	[--sp] = rets;
@@ -603,19 +595,19 @@ ENTRY(___raw_atomic_add_asm)
 	r0 = r3;
 	rets = [sp++];
 	rts;
-ENDPROC(___raw_atomic_add_asm)
+ENDPROC(___raw_atomic_update_asm)
 
 /*
  * r0 = ptr
  * r1 = mask
  *
- * AND the mask bits from a 32bit word and return the old 32bit value
+ * Clear the mask bits from a 32bit word and return the old 32bit value
  * atomically.
  * Clobbers: r3:0, p1:0
  */
-ENTRY(___raw_atomic_and_asm)
+ENTRY(___raw_atomic_clear_asm)
 	p1 = r0;
-	r3 = r1;
+	r3 = ~r1;
 	[--sp] = rets;
 	call _get_core_lock;
 	r2 = [p1];
@@ -627,17 +619,17 @@ ENTRY(___raw_atomic_and_asm)
 	r0 = r3;
 	rets = [sp++];
 	rts;
-ENDPROC(___raw_atomic_and_asm)
+ENDPROC(___raw_atomic_clear_asm)
 
 /*
  * r0 = ptr
  * r1 = mask
  *
- * OR the mask bits into a 32bit word and return the old 32bit value
+ * Set the mask bits into a 32bit word and return the old 32bit value
  * atomically.
  * Clobbers: r3:0, p1:0
  */
-ENTRY(___raw_atomic_or_asm)
+ENTRY(___raw_atomic_set_asm)
 	p1 = r0;
 	r3 = r1;
 	[--sp] = rets;
@@ -651,7 +643,7 @@ ENTRY(___raw_atomic_or_asm)
 	r0 = r3;
 	rets = [sp++];
 	rts;
-ENDPROC(___raw_atomic_or_asm)
+ENDPROC(___raw_atomic_set_asm)
 
 /*
  * r0 = ptr
@@ -693,8 +685,6 @@ ENTRY(___raw_atomic_test_asm)
 	r1 = -L1_CACHE_BYTES;
 	r1 = r0 & r1;
 	p0 = r1;
-	/* flush core internal write buffer before invalidate dcache */
-	CSYNC(r2);
 	flushinv[p0];
 	SSYNC(r2);
 	r0 = [p1];
@@ -787,7 +777,7 @@ ENTRY(___raw_bit_set_asm)
 	r2 = r1;
 	r1 = 1;
 	r1 <<= r2;
-	jump ___raw_atomic_or_asm
+	jump ___raw_atomic_set_asm
 ENDPROC(___raw_bit_set_asm)
 
 /*
@@ -798,10 +788,10 @@ ENDPROC(___raw_bit_set_asm)
  * Clobbers: r3:0, p1:0
  */
 ENTRY(___raw_bit_clear_asm)
-	r2 = 1;
-	r2 <<= r1;
-	r1 = ~r2;
-	jump ___raw_atomic_and_asm
+	r2 = r1;
+	r1 = 1;
+	r1 <<= r2;
+	jump ___raw_atomic_clear_asm
 ENDPROC(___raw_bit_clear_asm)
 
 /*
@@ -917,8 +907,6 @@ ENTRY(___raw_uncached_fetch_asm)
 	r1 = -L1_CACHE_BYTES;
 	r1 = r0 & r1;
 	p0 = r1;
-	/* flush core internal write buffer before invalidate dcache */
-	CSYNC(r2);
 	flushinv[p0];
 	SSYNC(r2);
 	r0 = [p1];

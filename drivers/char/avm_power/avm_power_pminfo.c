@@ -142,7 +142,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
 
     MessureSamples = PM_TIME_DIFF((long)jiffies, (long)pm_info->LastMessureTimeStamp) / HZ;
     if(MessureSamples == 0) {
-        /*--- ein Messpunkt pro Sekunde: wenn rate_.. max. 100: 40 * 10e6 Samples (kein Overflow zu berÃ¼cksichtigen!) ---*/
+        /*--- ein Messpunkt pro Sekunde: wenn rate_.. max. 100: 40 * 10e6 Samples (kein Overflow zu berücksichtigen!) ---*/
         return;
     }
     pm_info->LastMessureTimeStamp = jiffies;
@@ -153,7 +153,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         tail_messure = min(MessureSampleperPeriod - pcum->messure_count, MessureSamples);
 /*--- printk("[%ld j:%ld]Samples: %ld tail_messure: %d act_entry %ld cnt %d\n", pm_info->LastMessureTimeStamp, jiffies, MessureSamples,  tail_messure, pm_info->ActTimeEntry, pcum->messure_count); ---*/
         if(tail_messure) {
-            /*--- die Werte Ã¼ber Restmesspunkte dieses Teilzeitfensters integrieren ---*/
+            /*--- die Werte über Restmesspunkte dieses Teilzeitfensters integrieren ---*/
             pcum->rate_sum          =  PM_CALC_SUM(pcum->rate_sum,    pm_info->stat.rate_sumact,    tail_messure);
             pcum->rate_system       =  PM_CALC_SUM(pcum->rate_system, pm_info->stat.rate_systemact, tail_messure);
             pcum->rate_dsp          =  PM_CALC_SUM(pcum->rate_dsp,    pm_info->stat.rate_dspact,    tail_messure);
@@ -177,7 +177,7 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
         MessureSamples      -= tail_messure;
         pcum->messure_count += tail_messure;
         if(MessureSamples) {
-            /*--- Ã¼berlauf in neues Teilzeitfenster  ---*/
+            /*--- Überlauf in neues Teilzeitfenster  ---*/
             pm_info->ActTimeEntry++;
             if(pm_info->ActTimeEntry >= PM_TIME_ENTRIES) {
                 pm_info->ActTimeEntry = 0;
@@ -218,8 +218,8 @@ static void pm_process_cum(struct _power_managment_ressource_info *pm_info) {
 /*--- printk("intervall: %d\n", intervall); ---*/
     if(intervall) {
         pm_info->stat.rate_sumcum        = (unsigned char)min(100, rate_sumcum     / intervall);  /*--- kumulierter Energieverbrauch in Prozent ---*/
-        pm_info->stat.rate_systemcum     = (unsigned char)min(100, rate_systemcum  / intervall);  /*--- (gewichtete) kumulierte AktivitÃ¤t MIPS, System und idle in Prozent ---*/
-        pm_info->stat.rate_dspcum        = (unsigned char)min(100, rate_dspcum     / intervall);  /*--- kumulierte AktivitÃ¤t DSP in Prozent ---*/
+        pm_info->stat.rate_systemcum     = (unsigned char)min(100, rate_systemcum  / intervall);  /*--- (gewichtete) kumulierte Aktivität MIPS, System und idle in Prozent ---*/
+        pm_info->stat.rate_dspcum        = (unsigned char)min(100, rate_dspcum     / intervall);  /*--- kumulierte Aktivität DSP in Prozent ---*/
         pm_info->stat.rate_wlancum       = (unsigned char)min(100, rate_wlancum    / intervall);  /*--- kumulierter Verbrauch WLAN in Prozent ---*/
         pm_info->stat.rate_ethcum        = (unsigned char)min(100, rate_ethcum     / intervall);  /*--- kumulierter Ethernet-Verbrauch ---*/
         pm_info->stat.rate_abcum         = (unsigned char)min(100, rate_abcum      / intervall);  /*--- kumulierter Nebenstellen-Verbrauch in Prozent ---*/
@@ -295,7 +295,7 @@ int pm_ressourceinfo_limit_set_eth(struct _power_managment_ressource_info *pm_in
 \*--------------------------------------------------------------------------------*/
 static int pm_ressourceinfo_thread( void *data ) {
     struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)data;
-    unsigned int policy, isdn_status =  0;
+    unsigned int policy;
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
     int device, mWatt, norm_p, rate, normmwatt, usbmwatt;
     int activ_ethports, i;
@@ -306,7 +306,7 @@ static int pm_ressourceinfo_thread( void *data ) {
     pm_info->ActTimeEntry = 0;
 #endif/*--- #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE)  ---*/
 	while (!kthread_should_stop()) {
-        if(wait_event_interruptible_timeout(pm_info->wait_queue, pm_info->Changes, 10 * HZ) < 0){
+        if(wait_event_interruptible( pm_info->wait_queue, pm_info->Changes)){
             break;
         }
         pm_info->Changes--;
@@ -320,9 +320,8 @@ static int pm_ressourceinfo_thread( void *data ) {
         }
 #endif/*--- #if defined(CONFIG_AVM_EVENT_20) ---*/
         pm_info->Changes = 0;
-        pm_info->deviceinfo[powerdevice_temperature].power_rate = avm_power_temperature();
 #if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
-        pm_info->stat.act_temperature    = (signed char)pm_info->deviceinfo[powerdevice_temperature].power_rate;
+        pm_info->stat.act_temperature    = (signed char)avm_power_temperature();
         /*--- auf Grundlage der letzten Werte kummulierte Werte ermitteln ---*/
         pm_process_cum(pm_info);
         mWatt = 0;
@@ -346,7 +345,7 @@ static int pm_ressourceinfo_thread( void *data ) {
 /*--- printk("rate: %d norm_p %d\n", rate, norm_p); ---*/
         pm_info->stat.rate_systemact = (rate * 100) / (norm_p | 1);
         pm_info->stat.system_status = 0xFF;  /*--- unbekannt ---*/
-        pm_info->stat.rate_dspact   = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dsl].power_rate);          /*--- aktueller AktivitÃ¤t DSL in Prozent ---*/
+        pm_info->stat.rate_dspact   = PM_GET_RATE(pm_info->deviceinfo[powerdevice_dsl].power_rate);          /*--- aktueller Aktivität DSL in Prozent ---*/
         pm_info->stat.rate_wlanact  = PM_GET_RATE(pm_info->deviceinfo[powerdevice_wlan].power_rate);         /*--- aktueller Verbrauch WLAN in Prozent ---*/
         pm_info->stat.wlan_devices  = PM_WLAN_GET_DEVICES(pm_info->deviceinfo[powerdevice_wlan].power_rate); /*--- angemeldete WLAN-Devices ---*/
         pm_info->stat.wlan_status   = PM_WLAN_GET_ECO(pm_info->deviceinfo[powerdevice_wlan].power_rate);     /*--- WLAN-Status (1= ECO) ---*/
@@ -370,16 +369,6 @@ static int pm_ressourceinfo_thread( void *data ) {
             pm_info->stat.isdn_status |= (PM_E3STATUS(i) & pm_info->deviceinfo[powerdevice_isdnnt].power_rate) ? (4 << ((i-1) * 4)) : 0; /*--- NT E3 ---*/
             pm_info->stat.isdn_status |= (PM_E1STATUS(i) & pm_info->deviceinfo[powerdevice_isdnte].power_rate) ? (1 << ((i-1) * 4)) : 0; /*--- TE-Bit ---*/
         }
-        if(!isdn_status != !pm_info->stat.isdn_status){
-            if(pm_info->stat.isdn_status) {
-                /*--- JZ-33133 (GRX) 200 MHz ist zu lahm ---*/
-                PowerManagmentActivatePowerMode("e1_active");
-            } else {
-                PowerManagmentActivatePowerMode("e1_inactive");
-            }
-            isdn_status = pm_info->stat.isdn_status;
-        } 
-
         pm_info->stat.rate_abact     = (PM_GET_RATE(pm_info->deviceinfo[powerdevice_analog].norm_power_rate) == 0) ? 0 : 
                                        (PM_GET_RATE(pm_info->deviceinfo[powerdevice_analog].power_rate) * 100) / 
                                        (PM_GET_RATE(pm_info->deviceinfo[powerdevice_analog].norm_power_rate)); /*--- aktueller Nebenstellen-Verbrauch in Prozent ---*/
@@ -417,6 +406,7 @@ static int pm_ressourceinfo_thread( void *data ) {
             rate = 0;               
         }
         pm_info->stat.rate_lteact = rate; /*--- aktueller Verbrauch LTE in Prozent ---*/
+        avm_power_speedstep_mode();
         if(avm_power_disp_loadrate & 0x20) {
             printk(KERN_DEBUG"SUM:%d(%d) SYST:%d(%d)-%x DSP:%d(%d) WLAN:%d(%d)-%d-%x ETH:%d(%d)-%x ISDN:%x AB:%d(%d) DECT:%d(%d) USB:%d(%d)-%x LTE:%d(%d) DVBC:%d(%d) TEMP(%d, %d min %d max %d) want:%d\n",
                  pm_info->stat.rate_sumact,     pm_info->stat.rate_sumcum,
@@ -473,9 +463,23 @@ int pm_ressourceinfo_init(void) {
         return -1;
 	}
 #endif
-    PowerManagmentRessourceInfo_Init();
     return 0;
 }
+#ifdef CONFIG_AVM_POWER_MODULE
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void pm_ressourceinfo_exit(void) {
+    if(pm_ressourceinfo.kthread) {
+        kthread_stop((struct task_struct *)pm_ressourceinfo.kthread);
+    }
+#if defined(CONFIG_AVM_EVENT) || defined(CONFIG_AVM_EVENT_MODULE) 
+    if(pm_ressourceinfo.event_handle) { 
+      avm_event_source_release(pm_ressourceinfo.event_handle);
+      pm_ressourceinfo.event_handle = NULL;
+    }
+#endif
+}
+#endif/*--- #ifdef CONFIG_AVM_POWER_MODULE ---*/
 /*--------------------------------------------------------------------------------*\
  * Zeilenaufbau: alle Werte dezimal (line steht hinter '=')
  * PMINFO= device, act_power_rate

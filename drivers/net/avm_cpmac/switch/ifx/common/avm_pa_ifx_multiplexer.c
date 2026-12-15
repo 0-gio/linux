@@ -4,6 +4,7 @@
 #include <net/sock.h>
 #include <linux/avm_pa.h>
 #include <linux/spinlock.h>
+#include <linux/avm_pa_intern.h>
 #include <linux/avm_pa_hw.h>
 #include <linux/avm_pa_ifx_multiplexer.h>
 

@@ -1,6 +1,7 @@
 #ifndef __avm_profile_h__
 #define __avm_profile_h__
 
+#include <linux/avm_profile.h>
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 struct _cpu_nr_to_tc_core {
@@ -21,7 +22,6 @@ struct _cpucore_profile {
 #if defined(__KERNEL__)
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-enum _simple_profile_enable_mode;
 struct _arch_profile_ctrl {
     const struct _cpucore_profile *cpu_profile;
     void (*performance_counter_action)(char *str);                                         /*--- set performance-counter ---*/
@@ -35,13 +35,11 @@ extern struct _arch_profile_ctrl arch_profile_ctrl;
 
 extern int profilestat_category(char *txtbuf, int txtbuf_len, unsigned int core, unsigned int cpu_offset, unsigned int cpus, unsigned int full);
 extern int profilestat_totalcall(char *txtbuf, int txtbuf_len, int core, unsigned int cpu_offset, unsigned int cpus, unsigned int weight);
-extern char *comm_short_cpy(char *txt, unsigned int txt_size, char *comm, unsigned int comm_size, int act_pid);
 extern int get_user_info(char *buf, unsigned int maxbuflen, pid_t pid, unsigned long addr);
 extern int __get_userinfo(char *buf, unsigned int maxbuflen, struct mm_struct *mmm, unsigned long addr);
-void __avm_simple_profiling_code_from_other_context(unsigned int pc, unsigned int lr, struct task_struct *curr_tsk, int cpu_id, int core, int tc_id, unsigned int perfcnt1, unsigned int perfcnt2, unsigned int sp);
+void __avm_simple_profiling_code_from_other_context(unsigned int pc, unsigned int lr, struct task_struct *curr_tsk, int cpu_id, int core, int tc_id, unsigned int perfcnt1, unsigned int perfcnt2);
 extern unsigned long gCycle_per_usec;
 
-void boot_profiling_stop(void);
 #endif/*--- #if defined(__KERNEL__) ---*/
 
 #endif/*--- #ifndef __avm_profile_h__ ---*/

@@ -11,6 +11,11 @@
 #define _LINUX_GENERIC_CT_H
 
 #ifdef __KERNEL__
+
+#ifdef CONFIG_GENERIC_CONNTRACK
+#define CONFIG_AVM_GENERIC_CONNTRACK
+#endif
+
 enum generic_ct_dir {
    GENERIC_CT_DIR_ORIGINAL = 0,
    GENERIC_CT_DIR_REPLY = 1,

@@ -21,7 +21,6 @@
 #include <linux/mount.h>
 #include <linux/statfs.h>
 #include <linux/ctype.h>
-#include <linux/string.h>
 #include <linux/fs_struct.h>
 #include "internal.h"
 
@@ -55,7 +54,6 @@ const struct file_operations cachefiles_daemon_fops = {
 	.read		= cachefiles_daemon_read,
 	.write		= cachefiles_daemon_write,
 	.poll		= cachefiles_daemon_poll,
-	.llseek		= noop_llseek,
 };
 
 struct cachefiles_daemon_cmd {
@@ -259,7 +257,8 @@ static ssize_t cachefiles_daemon_write(struct file *file,
 		if (args == data)
 			goto error;
 		*args = '\0';
-		args = skip_spaces(++args);
+		for (args++; isspace(*args); args++)
+			continue;
 	}
 
 	/* run the appropriate command handler */
@@ -315,7 +314,8 @@ static unsigned int cachefiles_daemon_poll(struct file *file,
 static int cachefiles_daemon_range_error(struct cachefiles_cache *cache,
 					 char *args)
 {
-	pr_err("Free space limits must be in range 0%%<=stop<cull<run<100%%\n");
+	kerror("Free space limits must be in range"
+	       " 0%%<=stop<cull<run<100%%");
 
 	return -EINVAL;
 }
@@ -475,12 +475,12 @@ static int cachefiles_daemon_dir(struct cachefiles_cache *cache, char *args)
 	_enter(",%s", args);
 
 	if (!*args) {
-		pr_err("Empty directory specified\n");
+		kerror("Empty directory specified");
 		return -EINVAL;
 	}
 
 	if (cache->rootdirname) {
-		pr_err("Second cache directory specified\n");
+		kerror("Second cache directory specified");
 		return -EEXIST;
 	}
 
@@ -503,12 +503,12 @@ static int cachefiles_daemon_secctx(struct cachefiles_cache *cache, char *args)
 	_enter(",%s", args);
 
 	if (!*args) {
-		pr_err("Empty security context specified\n");
+		kerror("Empty security context specified");
 		return -EINVAL;
 	}
 
 	if (cache->secctx) {
-		pr_err("Second security context specified\n");
+		kerror("Second security context specified");
 		return -EINVAL;
 	}
 
@@ -531,7 +531,7 @@ static int cachefiles_daemon_tag(struct cachefiles_cache *cache, char *args)
 	_enter(",%s", args);
 
 	if (!*args) {
-		pr_err("Empty tag specified\n");
+		kerror("Empty tag specified");
 		return -EINVAL;
 	}
 
@@ -552,7 +552,8 @@ static int cachefiles_daemon_tag(struct cachefiles_cache *cache, char *args)
  */
 static int cachefiles_daemon_cull(struct cachefiles_cache *cache, char *args)
 {
-	struct path path;
+	struct fs_struct *fs;
+	struct dentry *dir;
 	const struct cred *saved_cred;
 	int ret;
 
@@ -562,36 +563,39 @@ static int cachefiles_daemon_cull(struct cachefiles_cache *cache, char *args)
 		goto inval;
 
 	if (!test_bit(CACHEFILES_READY, &cache->flags)) {
-		pr_err("cull applied to unready cache\n");
+		kerror("cull applied to unready cache");
 		return -EIO;
 	}
 
 	if (test_bit(CACHEFILES_DEAD, &cache->flags)) {
-		pr_err("cull applied to dead cache\n");
+		kerror("cull applied to dead cache");
 		return -EIO;
 	}
 
 	/* extract the directory dentry from the cwd */
-	get_fs_pwd(current->fs, &path);
+	fs = current->fs;
+	read_lock(&fs->lock);
+	dir = dget(fs->pwd.dentry);
+	read_unlock(&fs->lock);
 
-	if (!d_can_lookup(path.dentry))
+	if (!S_ISDIR(dir->d_inode->i_mode))
 		goto notdir;
 
 	cachefiles_begin_secure(cache, &saved_cred);
-	ret = cachefiles_cull(cache, path.dentry, args);
+	ret = cachefiles_cull(cache, dir, args);
 	cachefiles_end_secure(cache, saved_cred);
 
-	path_put(&path);
+	dput(dir);
 	_leave(" = %d", ret);
 	return ret;
 
 notdir:
-	path_put(&path);
-	pr_err("cull command requires dirfd to be a directory\n");
+	dput(dir);
+	kerror("cull command requires dirfd to be a directory");
 	return -ENOTDIR;
 
 inval:
-	pr_err("cull command requires dirfd and filename\n");
+	kerror("cull command requires dirfd and filename");
 	return -EINVAL;
 }
 
@@ -614,7 +618,7 @@ static int cachefiles_daemon_debug(struct cachefiles_cache *cache, char *args)
 	return 0;
 
 inval:
-	pr_err("debug command requires mask\n");
+	kerror("debug command requires mask");
 	return -EINVAL;
 }
 
@@ -624,7 +628,8 @@ inval:
  */
 static int cachefiles_daemon_inuse(struct cachefiles_cache *cache, char *args)
 {
-	struct path path;
+	struct fs_struct *fs;
+	struct dentry *dir;
 	const struct cred *saved_cred;
 	int ret;
 
@@ -634,36 +639,39 @@ static int cachefiles_daemon_inuse(struct cachefiles_cache *cache, char *args)
 		goto inval;
 
 	if (!test_bit(CACHEFILES_READY, &cache->flags)) {
-		pr_err("inuse applied to unready cache\n");
+		kerror("inuse applied to unready cache");
 		return -EIO;
 	}
 
 	if (test_bit(CACHEFILES_DEAD, &cache->flags)) {
-		pr_err("inuse applied to dead cache\n");
+		kerror("inuse applied to dead cache");
 		return -EIO;
 	}
 
 	/* extract the directory dentry from the cwd */
-	get_fs_pwd(current->fs, &path);
+	fs = current->fs;
+	read_lock(&fs->lock);
+	dir = dget(fs->pwd.dentry);
+	read_unlock(&fs->lock);
 
-	if (!d_can_lookup(path.dentry))
+	if (!S_ISDIR(dir->d_inode->i_mode))
 		goto notdir;
 
 	cachefiles_begin_secure(cache, &saved_cred);
-	ret = cachefiles_check_in_use(cache, path.dentry, args);
+	ret = cachefiles_check_in_use(cache, dir, args);
 	cachefiles_end_secure(cache, saved_cred);
 
-	path_put(&path);
+	dput(dir);
 	//_leave(" = %d", ret);
 	return ret;
 
 notdir:
-	path_put(&path);
-	pr_err("inuse command requires dirfd to be a directory\n");
+	dput(dir);
+	kerror("inuse command requires dirfd to be a directory");
 	return -ENOTDIR;
 
 inval:
-	pr_err("inuse command requires dirfd and filename\n");
+	kerror("inuse command requires dirfd and filename");
 	return -EINVAL;
 }
 
@@ -675,10 +683,6 @@ int cachefiles_has_space(struct cachefiles_cache *cache,
 			 unsigned fnr, unsigned bnr)
 {
 	struct kstatfs stats;
-	struct path path = {
-		.mnt	= cache->mnt,
-		.dentry	= cache->mnt->mnt_root,
-	};
 	int ret;
 
 	//_enter("{%llu,%llu,%llu,%llu,%llu,%llu},%u,%u",
@@ -693,7 +697,7 @@ int cachefiles_has_space(struct cachefiles_cache *cache,
 	/* find out how many pages of blockdev are available */
 	memset(&stats, 0, sizeof(stats));
 
-	ret = vfs_statfs(&path, &stats);
+	ret = vfs_statfs(cache->mnt->mnt_root, &stats);
 	if (ret < 0) {
 		if (ret == -EIO)
 			cachefiles_io_error(cache, "statfs failed");

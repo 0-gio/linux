@@ -27,7 +27,7 @@
  * the link between the common hardware parts and the subdrivers (e.g.
  * interrupt handling).
  *
- * The c67x00 has 2 SIE's (serial interface engine) which can be configured
+ * The c67x00 has 2 SIE's (serial interface engine) wich can be configured
  * to be host, device or OTG (with some limitations, E.G. only SIE1 can be OTG).
  *
  * Depending on the platform configuration, the SIE's are created and
@@ -37,8 +37,6 @@
 #include <linux/device.h>
 #include <linux/io.h>
 #include <linux/list.h>
-#include <linux/slab.h>
-#include <linux/module.h>
 #include <linux/usb.h>
 #include <linux/usb/c67x00.h>
 
@@ -116,7 +114,7 @@ static irqreturn_t c67x00_irq(int irq, void *__dev)
 
 /* ------------------------------------------------------------------------- */
 
-static int c67x00_drv_probe(struct platform_device *pdev)
+static int __devinit c67x00_drv_probe(struct platform_device *pdev)
 {
 	struct c67x00_device *c67x00;
 	struct c67x00_platform_data *pdata;
@@ -131,7 +129,7 @@ static int c67x00_drv_probe(struct platform_device *pdev)
 	if (!res2)
 		return -ENODEV;
 
-	pdata = dev_get_platdata(&pdev->dev);
+	pdata = pdev->dev.platform_data;
 	if (!pdata)
 		return -ENODEV;
 
@@ -139,13 +137,13 @@ static int c67x00_drv_probe(struct platform_device *pdev)
 	if (!c67x00)
 		return -ENOMEM;
 
-	if (!request_mem_region(res->start, resource_size(res),
+	if (!request_mem_region(res->start, res->end - res->start + 1,
 				pdev->name)) {
 		dev_err(&pdev->dev, "Memory region busy\n");
 		ret = -EBUSY;
 		goto request_mem_failed;
 	}
-	c67x00->hpi.base = ioremap(res->start, resource_size(res));
+	c67x00->hpi.base = ioremap(res->start, res->end - res->start + 1);
 	if (!c67x00->hpi.base) {
 		dev_err(&pdev->dev, "Unable to map HPI registers\n");
 		ret = -EIO;
@@ -154,7 +152,7 @@ static int c67x00_drv_probe(struct platform_device *pdev)
 
 	spin_lock_init(&c67x00->hpi.lock);
 	c67x00->hpi.regstep = pdata->hpi_regstep;
-	c67x00->pdata = dev_get_platdata(&pdev->dev);
+	c67x00->pdata = pdev->dev.platform_data;
 	c67x00->pdev = pdev;
 
 	c67x00_ll_init(c67x00);
@@ -184,14 +182,14 @@ static int c67x00_drv_probe(struct platform_device *pdev)
  request_irq_failed:
 	iounmap(c67x00->hpi.base);
  map_failed:
-	release_mem_region(res->start, resource_size(res));
+	release_mem_region(res->start, res->end - res->start + 1);
  request_mem_failed:
 	kfree(c67x00);
 
 	return ret;
 }
 
-static int c67x00_drv_remove(struct platform_device *pdev)
+static int __devexit c67x00_drv_remove(struct platform_device *pdev)
 {
 	struct c67x00_device *c67x00 = platform_get_drvdata(pdev);
 	struct resource *res;
@@ -210,7 +208,7 @@ static int c67x00_drv_remove(struct platform_device *pdev)
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (res)
-		release_mem_region(res->start, resource_size(res));
+		release_mem_region(res->start, res->end - res->start + 1);
 
 	kfree(c67x00);
 
@@ -219,15 +217,27 @@ static int c67x00_drv_remove(struct platform_device *pdev)
 
 static struct platform_driver c67x00_driver = {
 	.probe	= c67x00_drv_probe,
-	.remove	= c67x00_drv_remove,
+	.remove	= __devexit_p(c67x00_drv_remove),
 	.driver	= {
+		.owner = THIS_MODULE,
 		.name = "c67x00",
 	},
 };
+MODULE_ALIAS("platform:c67x00");
 
-module_platform_driver(c67x00_driver);
+static int __init c67x00_init(void)
+{
+	return platform_driver_register(&c67x00_driver);
+}
+
+static void __exit c67x00_exit(void)
+{
+	platform_driver_unregister(&c67x00_driver);
+}
+
+module_init(c67x00_init);
+module_exit(c67x00_exit);
 
 MODULE_AUTHOR("Peter Korsgaard, Jan Veldeman, Grant Likely");
 MODULE_DESCRIPTION("Cypress C67X00 USB Controller Driver");
 MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:c67x00");

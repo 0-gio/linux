@@ -207,16 +207,16 @@ void __init isa_init_dma(void)
 		outb(0x32, 0x4d6);
 		outb(0x33, 0x4d6);
 
+		request_dma(DMA_ISA_CASCADE, "cascade");
+
 		for (i = 0; i < ARRAY_SIZE(dma_resources); i++)
 			request_resource(&ioport_resource, dma_resources + i);
 
 		for (chan = 0; chan < 8; chan++) {
 			int ret = isa_dma_add(chan, &isa_dma[chan]);
 			if (ret)
-				pr_err("ISADMA%u: unable to register: %d\n",
-				       chan, ret);
+				printk(KERN_ERR "ISADMA%u: unable to register: %d\n",
+					chan, ret);
 		}
-
-		request_dma(DMA_ISA_CASCADE, "cascade");
 	}
 }

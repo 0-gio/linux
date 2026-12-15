@@ -2,7 +2,7 @@
 # Makefile for the Linux network (ATM) device drivers.
 #
 
-fore_200e-y	:= fore200e.o
+fore_200e-objs	:= fore200e.o
 
 obj-$(CONFIG_ATM_ZATM)		+= zatm.o uPD98402.o
 obj-$(CONFIG_ATM_NICSTAR)	+= nicstar.o
@@ -33,3 +33,7 @@ obj-$(CONFIG_ATM_HE)		+= he.o
 ifeq ($(CONFIG_ATM_HE_USE_SUNI),y)
   obj-$(CONFIG_ATM_HE)		+= suni.o
 endif
+
+ifeq ($(CONFIG_LANTIQ),y)
+-include $(srctree)/drivers/atm/Makefile.ifx
+endif #ifeq ($(CONFIG_LANTIQ),y)
