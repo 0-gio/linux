@@ -3,7 +3,6 @@
 use strict;
 use warnings;
 
-use lib '.';
 use input_enum;
 use input_params;
 use avm_event_generate_enum;
@@ -12,6 +11,13 @@ use avm_event_generate_union;
 use input_struct;
 use avm_event_generate_struct;
 use debug;
+
+# our %types;
+# our %defines;
+# our @defs;
+# our @includes;
+# our @static_defs;
+
 
 
 my @convert_forward = ();
@@ -389,7 +395,9 @@ sub endian_tabelle_erzeugen {
             }
             if(defined($types{$i->{type}}->{typedef}) and ($types{$i->{type}}->{typedef} eq "yes")) {
                 if(($types{$i->{type}}->{type} eq "struct") or ($types{$i->{type}}->{type} eq "union")) {
+#                    print "RRRRRRRRRRRRRRRRR" . " replace type " . $i->{type} . " by ";
                     $i->{type} = $types{$i->{type}}->{type} . " " . $types{$i->{type}}->{ref}->{name};
+#                    print $i->{type} . "\n";
                 }
             }
 
@@ -398,6 +406,7 @@ sub endian_tabelle_erzeugen {
                 $types{$i->{type}}->{type}='';
             }
 
+# print "name=" . $i->{name} . " type=" . $i->{type} . "\n";
             push @perl_name_list, ( { "type" => "\$", "name" => $i->{name}, "init" => "" } );
             my $perl_size_found = 0;
             my $perl_array_loop = 0;
@@ -820,6 +829,14 @@ sub endian_tabelle_erzeugen {
             }
             print $dot $seperator . "<" . $i->{name} . "> " . $i->{type} . ": " . $i->{name};
             $seperator = "|";
+#			if(defined($i->{select})) {
+#				print $handle "\t\t.select_count = " . ($#{$i->{select}} + 1) . "\n";
+#				print $handle "\t\t.select = { ";
+#                foreach my $s ( @{$i->{select}} ) {
+#                    print $handle $s . ", ";
+#                }
+#                print $handle "},\n";
+#			}
             my $select = $count;
             my $select_count_max = 0;
             my $select_count;
@@ -879,9 +896,12 @@ sub endian_tabelle_erzeugen {
                 }
                 if(defined($types{$i->{type}}->{typedef}) and ($types{$i->{type}}->{typedef} eq "yes")) {
                     if(($types{$i->{type}}->{type} eq "struct") or ($types{$i->{type}}->{type} eq "union")) {
+#                    print "RRRRRRRRRRRRRRRRR" . " replace type " . $i->{type} . " by ";
                         $i->{type} = $types{$i->{type}}->{type} . " " . $types{$i->{type}}->{ref}->{name};
+#                    print $i->{type} . "\n";
                     }
                 }
+# print "name=" . $i->{name} . " type=" . $i->{type} . "\n";
                 if(($types{$i->{type}}->{type} eq "native") or ($types{$i->{type}}->{type} eq "enum")) {
                     my $size = 0;
                     if(defined($types{$i->{type}}->{size})) {
@@ -968,7 +988,11 @@ sub prioritaet_erzeugen {
             $d =~ s/struct //g;
             $defines{$d}->{pos} = 0 unless defined $defines{$d}->{pos};
             my $depend_prio = $defines{$d}->{pos};
+#            print "depend_prio='" . $depend_prio . "\n";
+#            print "this_prio='" . $this_prio . "\n";
             if($this_prio <= $depend_prio) {
+#            print "this_prio='" . $this_prio . "' >= ";
+#            print "depend_prio='" . $depend_prio . "' (reduce by " . $reduce . ")\n";
                 $defines{$d}->{pos} = $this_prio - $reduce;
                 $defines{$d}->{pos_update_time} = $pos_update_time++;
                 $changes = "yes";

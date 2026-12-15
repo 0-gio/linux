@@ -572,6 +572,32 @@ static void xfrmi_dev_setup(struct net_device *dev)
 	eth_broadcast_addr(dev->broadcast);
 }
 
+static void xfrmi_avm_pa_transmit(void *arg, struct sk_buff *skb)
+{
+	struct net_device *dev = arg;
+	int err;
+
+	skb->dev = dev;
+	err = dev_queue_xmit(skb);
+	if (err)
+		net_err_ratelimited("%s: %d", __func__, err);
+}
+
+static void xfrmi_avm_pa_register(struct net_device *dev)
+{
+	struct avm_pa_pid_cfg cfg = {0};
+	int err;
+
+	strlcpy(cfg.name, dev->name, sizeof(cfg.name));
+	cfg.tx_func = &xfrmi_avm_pa_transmit;
+	cfg.tx_arg = dev;
+	cfg.default_mtu = ETH_DATA_LEN;
+	cfg.framing = avm_pa_framing_ip;
+	err = avm_pa_dev_pid_register(AVM_PA_DEVINFO(dev), &cfg);
+	if (err < 0)
+		pr_err("%s: register failed: %d\n", __func__, err);
+}
+
 static int xfrmi_dev_init(struct net_device *dev)
 {
 	struct xfrm_if *xi = netdev_priv(dev);
@@ -604,8 +630,7 @@ static int xfrmi_dev_init(struct net_device *dev)
 		eth_broadcast_addr(dev->broadcast);
 	}
 
-	avm_pa_dev_register(dev);
-
+	xfrmi_avm_pa_register(dev);
 	return 0;
 }
 

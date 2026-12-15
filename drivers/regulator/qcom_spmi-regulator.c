@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2012-2015, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -153,8 +153,6 @@ enum spmi_regulator_subtype {
 	SPMI_REGULATOR_SUBTYPE_ULT_HF_CTL2	= 0x0e,
 	SPMI_REGULATOR_SUBTYPE_ULT_HF_CTL3	= 0x0f,
 	SPMI_REGULATOR_SUBTYPE_ULT_HF_CTL4	= 0x10,
-	SPMI_REGULATOR_SUBTYPE_VMPWM_CTL	= 0x0a,
-	SPMI_REGULATOR_SUBTYPE_HT_P150		= 0x35,
 };
 
 enum spmi_common_regulator_registers {
@@ -242,10 +240,6 @@ enum spmi_common_control_register_index {
 #define SPMI_FTSMPS_STEP_CTRL_STEP_SHIFT	3
 #define SPMI_FTSMPS_STEP_CTRL_DELAY_MASK	0x07
 #define SPMI_FTSMPS_STEP_CTRL_DELAY_SHIFT	0
-
-#define SPMI_SMPS_VMPWM_VSET_UB_SHIFT		8
-#define SPMI_SMPS_VMPWM_VSET_UB_MASK		0xf00
-#define SPMI_SMPS_VMPWM_VSET_LB_MASK		0xff
 
 /* Clock rate in kHz of the FTSMPS regulator reference clock. */
 #define SPMI_FTSMPS_CLOCK_RATE		19200
@@ -420,14 +414,8 @@ static struct spmi_voltage_range ln_ldo_ranges[] = {
 };
 
 static struct spmi_voltage_range smps_ranges[] = {
-	SPMI_VOLTAGE_RANGE(2,  670000,  670000, 990000,  990000,  8000),
 	SPMI_VOLTAGE_RANGE(0,  375000,  375000, 1562500, 1562500, 12500),
 	SPMI_VOLTAGE_RANGE(1, 1550000, 1575000, 3125000, 3125000, 25000),
-};
-
-static struct spmi_voltage_range smps_vmpwm_ranges[] = {
-	SPMI_VOLTAGE_RANGE(0,  664000,  664000, 1104000, 1104000, 8000),
-	SPMI_VOLTAGE_RANGE(1,  1104000, 1104000, 3300000, 3300000, 8000),
 };
 
 static struct spmi_voltage_range ftsmps_ranges[] = {
@@ -471,7 +459,6 @@ static DEFINE_SPMI_SET_POINTS(nldo2);
 static DEFINE_SPMI_SET_POINTS(nldo3);
 static DEFINE_SPMI_SET_POINTS(ln_ldo);
 static DEFINE_SPMI_SET_POINTS(smps);
-static DEFINE_SPMI_SET_POINTS(smps_vmpwm);
 static DEFINE_SPMI_SET_POINTS(ftsmps);
 static DEFINE_SPMI_SET_POINTS(ftsmps2p5);
 static DEFINE_SPMI_SET_POINTS(boost);
@@ -653,24 +640,6 @@ spmi_regulator_find_range(struct spmi_regulator *vreg)
 			return range;
 
 	return NULL;
-}
-
-static const struct spmi_voltage_range *
-spmi_regulator_find_uV_range(struct spmi_regulator *vreg, int min, int max)
-{
-	const struct spmi_voltage_range *range, *end;
-
-	if (!vreg->set_points || !vreg->set_points->count)
-		return 0;
-
-	range = vreg->set_points->range;
-	end = range + vreg->set_points->count;
-
-	for (; range < end; range++)
-		if ((range->min_uV <= min) && (range->max_uV >= max))
-			return range;
-
-	return 0;
 }
 
 static int spmi_regulator_select_voltage_same_range(struct spmi_regulator *vreg,
@@ -864,47 +833,6 @@ static int spmi_regulator_ult_lo_smps_get_voltage(struct regulator_dev *rdev)
 		voltage_sel &= ~ULT_SMPS_RANGE_SPLIT;
 
 	return spmi_hw_selector_to_sw(vreg, voltage_sel, range);
-}
-
-static int spmi_regulator_smps_vmpwm_set_vol_uV(struct regulator_dev *rdev,
-				int min_uV, int max_uV, unsigned *selector)
-{
-	struct spmi_regulator *vreg = rdev_get_drvdata(rdev);
-	const struct spmi_voltage_range *range;
-	int req_vol;
-	u8 reg[2];
-
-	range = spmi_regulator_find_uV_range(vreg, min_uV, max_uV);
-	if (!range)
-		return -EINVAL;
-
-	*selector = spmi_regulator_select_voltage(vreg, min_uV, max_uV);
-	req_vol = range->set_point_min_uV + (range->step_uV * (*selector));
-
-	/* Convert uV to mV as the register supports mV */
-	req_vol = req_vol/1000;
-
-	/*
-	 * Voltage set point bits<7:0>. 2-Byte Word (lower byte word)
-	 */
-	reg[0] = req_vol & SPMI_SMPS_VMPWM_VSET_LB_MASK;
-	/*
-	 * Voltage set point bit <11:8>. 2-Byte Word (upper byte word)
-	 */
-	reg[1] = (req_vol & SPMI_SMPS_VMPWM_VSET_UB_MASK)
-			>> SPMI_SMPS_VMPWM_VSET_UB_SHIFT;
-
-	return spmi_vreg_write(vreg, SPMI_COMMON_REG_VOLTAGE_RANGE, reg, 2);
-}
-
-static int spmi_regulator_smps_vmpwm_get_vol_uV(struct regulator_dev *rdev)
-{
-	struct spmi_regulator *vreg = rdev_get_drvdata(rdev);
-	u8 reg[2];
-
-	spmi_vreg_read(vreg, SPMI_COMMON_REG_VOLTAGE_RANGE, reg, 2);
-
-	return ((reg[1] << SPMI_SMPS_VMPWM_VSET_UB_SHIFT) | reg[0]) * 1000;
 }
 
 static int spmi_regulator_common_list_voltage(struct regulator_dev *rdev,
@@ -1121,18 +1049,6 @@ static struct regulator_ops spmi_smps_ops = {
 	.set_pull_down		= spmi_regulator_common_set_pull_down,
 };
 
-static struct regulator_ops spmi_smps_vmpwm_ops = {
-	.enable			= spmi_regulator_common_enable,
-	.disable		= spmi_regulator_common_disable,
-	.is_enabled		= spmi_regulator_common_is_enabled,
-	.set_voltage		= spmi_regulator_smps_vmpwm_set_vol_uV,
-	.get_voltage		= spmi_regulator_smps_vmpwm_get_vol_uV,
-	.map_voltage		= spmi_regulator_common_map_voltage,
-	.list_voltage		= spmi_regulator_common_list_voltage,
-	.set_mode		= spmi_regulator_common_set_mode,
-	.get_mode		= spmi_regulator_common_get_mode,
-};
-
 static struct regulator_ops spmi_ldo_ops = {
 	.enable			= spmi_regulator_common_enable,
 	.disable		= spmi_regulator_common_disable,
@@ -1250,8 +1166,6 @@ static struct regulator_ops spmi_ult_ldo_ops = {
 
 static const struct spmi_regulator_mapping supported_regulators[] = {
 	/*           type subtype dig_min dig_max ltype ops setpoints hpm_min */
-	SPMI_VREG(LDO,  HT_P150, 0, INF, LDO, smps_vmpwm, smps_vmpwm, 0),
-	SPMI_VREG(BUCK,  VMPWM_CTL, 0, INF, SMPS, smps_vmpwm, smps_vmpwm, 0),
 	SPMI_VREG(BUCK,  GP_CTL,   0, INF, SMPS,   smps,   smps,   100000),
 	SPMI_VREG(LDO,   N300,     0, INF, LDO,    ldo,    nldo1,   10000),
 	SPMI_VREG(LDO,   N600,     0,   0, LDO,    ldo,    nldo2,   10000),
@@ -1380,13 +1294,6 @@ static int spmi_regulator_init_slew_rate(struct spmi_regulator *vreg)
 	u8 reg = 0;
 	int step, delay, slew_rate, step_delay;
 	const struct spmi_voltage_range *range;
-
-	/*
-	 * Slew rate need not be initialized if
-	 * set_voltage_time_sel in the ops is not defined.
-	 */
-	if (!vreg->desc.ops->set_voltage_time_sel)
-		return 0;
 
 	ret = spmi_vreg_read(vreg, SPMI_COMMON_REG_STEP_CTRL, &reg, 1);
 	if (ret) {
@@ -1662,30 +1569,61 @@ static const struct spmi_regulator_data pm8916_regulators[] = {
 	{ }
 };
 
-static const struct spmi_regulator_data pmd9655_regulators[] = {
-	{ "s3", 0x1a00, "vdd_s3",},
-	{ "s4", 0x1d00, "vdd_s4",},
-	{ "ldo11", 0x4a00, "vdd_ldo11",},
+static const struct spmi_regulator_data pm8994_regulators[] = {
+	{ "s1", 0x1400, "vdd_s1", },
+	{ "s2", 0x1700, "vdd_s2", },
+	{ "s3", 0x1a00, "vdd_s3", },
+	{ "s4", 0x1d00, "vdd_s4", },
+	{ "s5", 0x2000, "vdd_s5", },
+	{ "s6", 0x2300, "vdd_s6", },
+	{ "s7", 0x2600, "vdd_s7", },
+	{ "s8", 0x2900, "vdd_s8", },
+	{ "s9", 0x2c00, "vdd_s9", },
+	{ "s10", 0x2f00, "vdd_s10", },
+	{ "s11", 0x3200, "vdd_s11", },
+	{ "s12", 0x3500, "vdd_s12", },
+	{ "l1", 0x4000, "vdd_l1", },
+	{ "l2", 0x4100, "vdd_l2_l26_l28", },
+	{ "l3", 0x4200, "vdd_l3_l11", },
+	{ "l4", 0x4300, "vdd_l4_l27_l31", },
+	{ "l5", 0x4400, "vdd_l5_l7", },
+	{ "l6", 0x4500, "vdd_l6_l12_l32", },
+	{ "l7", 0x4600, "vdd_l5_l7", },
+	{ "l8", 0x4700, "vdd_l8_l16_l30", },
+	{ "l9", 0x4800, "vdd_l9_l10_l18_l22", },
+	{ "l10", 0x4900, "vdd_l9_l10_l18_l22", },
+	{ "l11", 0x4a00, "vdd_l3_l11", },
+	{ "l12", 0x4b00, "vdd_l6_l12_l32", },
+	{ "l13", 0x4c00, "vdd_l13_l19_l23_l24", },
+	{ "l14", 0x4d00, "vdd_l14_l15", },
+	{ "l15", 0x4e00, "vdd_l14_l15", },
+	{ "l16", 0x4f00, "vdd_l8_l16_l30", },
+	{ "l17", 0x5000, "vdd_l17_l29", },
+	{ "l18", 0x5100, "vdd_l9_l10_l18_l22", },
+	{ "l19", 0x5200, "vdd_l13_l19_l23_l24", },
+	{ "l20", 0x5300, "vdd_l20_l21", },
+	{ "l21", 0x5400, "vdd_l20_l21", },
+	{ "l22", 0x5500, "vdd_l9_l10_l18_l22", },
+	{ "l23", 0x5600, "vdd_l13_l19_l23_l24", },
+	{ "l24", 0x5700, "vdd_l13_l19_l23_l24", },
+	{ "l25", 0x5800, "vdd_l25", },
+	{ "l26", 0x5900, "vdd_l2_l26_l28", },
+	{ "l27", 0x5a00, "vdd_l4_l27_l31", },
+	{ "l28", 0x5b00, "vdd_l2_l26_l28", },
+	{ "l29", 0x5c00, "vdd_l17_l29", },
+	{ "l30", 0x5d00, "vdd_l8_l16_l30", },
+	{ "l31", 0x5e00, "vdd_l4_l27_l31", },
+	{ "l32", 0x5f00, "vdd_l6_l12_l32", },
+	{ "lvs1", 0x8000, "vdd_lvs_1_2", },
+	{ "lvs2", 0x8100, "vdd_lvs_1_2", },
 	{ }
 };
 
 static const struct of_device_id qcom_spmi_regulator_match[] = {
-	{
-		.compatible = "qcom,pm8841-regulators",
-		.data = &pm8841_regulators
-	},
-	{
-		.compatible = "qcom,pm8916-regulators",
-		.data = &pm8916_regulators
-	},
-	{
-		.compatible = "qcom,pm8941-regulators",
-		.data = &pm8941_regulators
-	},
-	{
-		.compatible = "qcom,pmd9655-regulators",
-		.data = &pmd9655_regulators
-	},
+	{ .compatible = "qcom,pm8841-regulators", .data = &pm8841_regulators },
+	{ .compatible = "qcom,pm8916-regulators", .data = &pm8916_regulators },
+	{ .compatible = "qcom,pm8941-regulators", .data = &pm8941_regulators },
+	{ .compatible = "qcom,pm8994-regulators", .data = &pm8994_regulators },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, qcom_spmi_regulator_match);
