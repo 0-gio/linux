@@ -20,22 +20,22 @@
  * addresses. They must not be used by drivers.
  */
 #ifndef __arch_pfn_to_dma
-static inline dma_addr_t pfn_to_dma(struct device *dev, unsigned long pfn)
+static inline dma_addr_t pfn_to_dma(struct device *dev __maybe_unused, unsigned long pfn)
 {
 	return (dma_addr_t)__pfn_to_bus(pfn);
 }
 
-static inline unsigned long dma_to_pfn(struct device *dev, dma_addr_t addr)
+static inline unsigned long dma_to_pfn(struct device *dev __maybe_unused, dma_addr_t addr)
 {
 	return __bus_to_pfn(addr);
 }
 
-static inline void *dma_to_virt(struct device *dev, dma_addr_t addr)
+static inline void *dma_to_virt(struct device *dev __maybe_unused, dma_addr_t addr)
 {
 	return (void *)__bus_to_virt((unsigned long)addr);
 }
 
-static inline dma_addr_t virt_to_dma(struct device *dev, void *addr)
+static inline dma_addr_t virt_to_dma(struct device *dev __maybe_unused, void *addr)
 {
 	return (dma_addr_t)__virt_to_bus((unsigned long)(addr));
 }
@@ -117,27 +117,31 @@ static inline void __dma_page_dev_to_cpu(struct page *page, unsigned long off,
 
 extern int dma_supported(struct device *, u64);
 extern int dma_set_mask(struct device *, u64);
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
+extern void ___dma_page_cpu_to_dev_flush(struct page *, unsigned long,
+	size_t, enum dma_data_direction);
+#endif
 
 /*
  * DMA errors are defined by all-bits-set in the DMA address.
  */
-static inline int dma_mapping_error(struct device *dev, dma_addr_t dma_addr)
+static inline int dma_mapping_error(struct device *dev __maybe_unused, dma_addr_t dma_addr)
 {
-	return dma_addr == ~0;
+	return dma_addr == ~0U;
 }
 
 /*
  * Dummy noncoherent implementation.  We don't provide a dma_cache_sync
  * function so drivers using this API are highlighted with build warnings.
  */
-static inline void *dma_alloc_noncoherent(struct device *dev, size_t size,
-		dma_addr_t *handle, gfp_t gfp)
+static inline void *dma_alloc_noncoherent(struct device *dev __maybe_unused, size_t size __maybe_unused,
+		dma_addr_t *handle __maybe_unused, gfp_t gfp __maybe_unused)
 {
 	return NULL;
 }
 
-static inline void dma_free_noncoherent(struct device *dev, size_t size,
-		void *cpu_addr, dma_addr_t handle)
+static inline void dma_free_noncoherent(struct device *dev __maybe_unused, size_t size __maybe_unused,
+		void *cpu_addr __maybe_unused, dma_addr_t handle __maybe_unused)
 {
 }
 
@@ -269,14 +273,14 @@ int dmabounce_sync_for_cpu(struct device *, dma_addr_t, unsigned long,
 int dmabounce_sync_for_device(struct device *, dma_addr_t, unsigned long,
 		size_t, enum dma_data_direction);
 #else
-static inline int dmabounce_sync_for_cpu(struct device *d, dma_addr_t addr,
-	unsigned long offset, size_t size, enum dma_data_direction dir)
+static inline int dmabounce_sync_for_cpu(struct device *d __maybe_unused, dma_addr_t addr __maybe_unused,
+	unsigned long offset __maybe_unused, size_t size __maybe_unused, enum dma_data_direction dir __maybe_unused)
 {
 	return 1;
 }
 
-static inline int dmabounce_sync_for_device(struct device *d, dma_addr_t addr,
-	unsigned long offset, size_t size, enum dma_data_direction dir)
+static inline int dmabounce_sync_for_device(struct device *d __maybe_unused, dma_addr_t addr __maybe_unused,
+	unsigned long offset __maybe_unused, size_t size __maybe_unused, enum dma_data_direction dir __maybe_unused)
 {
 	return 1;
 }

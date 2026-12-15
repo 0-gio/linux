@@ -51,6 +51,18 @@ void kmsg_dump(enum kmsg_dump_reason reason);
 int kmsg_dump_register(struct kmsg_dumper *dumper);
 
 int kmsg_dump_unregister(struct kmsg_dumper *dumper);
+
+#ifdef CONFIG_AVM_DEBUG
+asmlinkage __attribute__ ((format (printf, 1, 0)))
+int vprintk_avm(const char *fmt, va_list args);
+
+asmlinkage __attribute__ ((format (printf, 1, 2))) __cold
+int printk_linux(const char *fmt, ...);
+
+int printk_avm_console_bend(unsigned int activate);
+#define  __printk(args...)   printk_linux(args)
+#endif/*--- #ifdef CONFIG_AVM_DEBUG ---*/
+
 #else
 static inline void kmsg_dump(enum kmsg_dump_reason reason)
 {
@@ -65,6 +77,11 @@ static inline int kmsg_dump_unregister(struct kmsg_dumper *dumper)
 {
 	return -EINVAL;
 }
+
+#ifdef CONFIG_AVM_DEBUG
+#define  printk_linux(const char *s, ...)   0
+#endif/*--- #ifdef CONFIG_AVM_DEBUG ---*/
+
 #endif
 
 #endif /* _LINUX_KMSG_DUMP_H */

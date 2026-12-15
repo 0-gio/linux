@@ -171,7 +171,7 @@ static inline int __TestClearPage##uname(struct page *page)		\
 	__SETPAGEFLAG(uname, lname)  __CLEARPAGEFLAG(uname, lname)
 
 #define PAGEFLAG_FALSE(uname) 						\
-static inline int Page##uname(const struct page *page)			\
+static inline int Page##uname(const struct page *page __maybe_unused)	\
 			{ return 0; }
 
 #define TESTSCFLAG(uname, lname)					\
@@ -361,7 +361,11 @@ static inline void ClearPageCompound(struct page *page)
  * pages on the LRU and/or pagecache.
  */
 TESTPAGEFLAG(Compound, compound)
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 __PAGEFLAG(Head, compound)
+#else
+__SETPAGEFLAG(Head, compound)  __CLEARPAGEFLAG(Head, compound)
+#endif
 
 /*
  * PG_reclaim is used in combination with PG_compound to mark the
@@ -373,8 +377,18 @@ __PAGEFLAG(Head, compound)
  * PG_compound & PG_reclaim	=> Tail page
  * PG_compound & ~PG_reclaim	=> Head page
  */
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+#define PG_head_mask ((1L << PG_compound))
+#endif
 #define PG_head_tail_mask ((1L << PG_compound) | (1L << PG_reclaim))
 
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+static inline int PageHead(struct page *page)
+{
+	return ((page->flags & PG_head_tail_mask) == PG_head_mask);
+}
+
+#endif
 static inline int PageTail(struct page *page)
 {
 	return ((page->flags & PG_head_tail_mask) == PG_head_tail_mask);
@@ -437,17 +451,17 @@ static inline int PageTransTail(struct page *page)
 
 #else
 
-static inline int PageTransHuge(struct page *page)
+static inline int PageTransHuge(struct page *page __maybe_unused)
 {
 	return 0;
 }
 
-static inline int PageTransCompound(struct page *page)
+static inline int PageTransCompound(struct page *page __maybe_unused)
 {
 	return 0;
 }
 
-static inline int PageTransTail(struct page *page)
+static inline int PageTransTail(struct page *page __maybe_unused)
 {
 	return 0;
 }

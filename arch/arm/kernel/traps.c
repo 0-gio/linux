@@ -34,10 +34,17 @@
 #include <asm/unwind.h>
 #include <asm/tls.h>
 #include <asm/system_misc.h>
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <mach/avm_fiq_os.h>
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 #include "signal.h"
 
-static const char *handler[]= { "prefetch abort", "data abort", "address exception", "interrupt" };
+static const char *handler[]= { "prefetch abort", "data abort", "address exception", "interrupt"
+#if defined(CONFIG_AVM_FASTIRQ)
+                               ,"undefined instruction"
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+};
 
 void *vectors_page;
 
@@ -253,8 +260,8 @@ static int __die(const char *str, int err, struct thread_info *thread, struct pt
 		TASK_COMM_LEN, tsk->comm, task_pid_nr(tsk), thread + 1);
 
 	if (!user_mode(regs) || in_interrupt()) {
-		dump_mem(KERN_EMERG, "Stack: ", regs->ARM_sp,
-			 THREAD_SIZE + (unsigned long)task_stack_page(tsk));
+		dump_mem(KERN_EMERG, "Stack: ", regs->ARM_sp, 
+                THREAD_SIZE + (unsigned long)task_stack_page(tsk));
 		dump_backtrace(regs, tsk);
 		dump_instr(KERN_EMERG, regs);
 	}
@@ -272,6 +279,10 @@ void die(const char *str, struct pt_regs *regs, int err)
 	struct thread_info *thread = current_thread_info();
 	int ret;
 	enum bug_trap_type bug_type = BUG_TRAP_TYPE_NONE;
+
+#if defined(CONFIG_AVM_FASTIRQ)
+    thread = current_thread_info_depend_on_context(regs);
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 
 	oops_enter();
 
@@ -292,6 +303,11 @@ void die(const char *str, struct pt_regs *regs, int err)
 	raw_spin_unlock_irq(&die_lock);
 	oops_exit();
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    if(panic_oops_on_fiq) {
+        panic("Fatal exception in fastirq");
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	if (in_interrupt())
 		panic("Fatal exception in interrupt");
 	if (panic_on_oops)
@@ -304,10 +320,14 @@ void arm_notify_die(const char *str, struct pt_regs *regs,
 		struct siginfo *info, unsigned long err, unsigned long trap)
 {
 	if (user_mode(regs)) {
-		current->thread.error_code = err;
-		current->thread.trap_no = trap;
+        struct task_struct *tsk = current;
+#if defined(CONFIG_AVM_FASTIRQ)
+        tsk = current_thread_info_depend_on_context(regs)->task;
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+		tsk->thread.error_code = err;
+		tsk->thread.trap_no = trap;
 
-		force_sig_info(info->si_signo, info, current);
+		force_sig_info(info->si_signo, info, tsk);
 	} else {
 		die(str, regs, err);
 	}
@@ -373,10 +393,21 @@ asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 	unsigned int instr;
 	siginfo_t info;
 	void __user *pc;
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    struct pt_regs fregs;
+    prepare_register_for_trap(&fregs, &regs);
+    if(processor_mode(regs) == FIQ_MODE) {
+        panic_oops_on_fiq = 1 + raw_smp_processor_id();
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+    early_printk("%s\n", __func__);
 	pc = (void __user *)instruction_pointer(regs);
 
-	if (processor_mode(regs) == SVC_MODE) {
+	if (processor_mode(regs) == SVC_MODE
+#if defined(CONFIG_AVM_FASTIRQ)
+        || (processor_mode(regs) == FIQ_MODE) 
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+            ) {
 #ifdef CONFIG_THUMB2_KERNEL
 		if (thumb_mode(regs)) {
 			instr = ((u16 *)pc)[0];
@@ -388,6 +419,19 @@ asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 #endif
 			instr = *(u32 *) pc;
 	} else if (thumb_mode(regs)) {
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
+		if (get_user(instr, (u16 __user *)pc))
+			goto die_sig;
+		if (is_wide_instruction(instr)) {
+			unsigned int instr2;
+			if (get_user(instr2, (u16 __user *)pc+1))
+				goto die_sig;
+			instr <<= 16;
+			instr |= instr2;
+		}
+	} else if (get_user(instr, (u32 __user *)pc)) {
+		goto die_sig;
+#else
 		get_user(instr, (u16 __user *)pc);
 		if (is_wide_instruction(instr)) {
 			unsigned int instr2;
@@ -397,15 +441,23 @@ asmlinkage void __exception do_undefinstr(struct pt_regs *regs)
 		}
 	} else {
 		get_user(instr, (u32 __user *)pc);
+#endif /* CONFIG_BCM_KF_ARM_BCM963XX */
 	}
 
 	if (call_undef_hook(regs, instr) == 0)
 		return;
 
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX)
+die_sig:
+#endif
 #ifdef CONFIG_DEBUG_USER
 	if (user_debug & UDBG_UNDEFINED) {
+        struct task_struct *tsk = current;
+#if defined(CONFIG_AVM_FASTIRQ)
+        tsk = current_thread_info_depend_on_context(regs)->task;
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 		printk(KERN_INFO "%s (%d): undefined instruction: pc=%p\n",
-			current->comm, task_pid_nr(current), pc);
+			tsk->comm, task_pid_nr(tsk), pc);
 		dump_instr(KERN_INFO, regs);
 	}
 #endif
@@ -432,10 +484,21 @@ asmlinkage void do_unexp_fiq (struct pt_regs *regs)
  */
 asmlinkage void bad_mode(struct pt_regs *regs, int reason)
 {
+#if defined(CONFIG_AVM_FASTIRQ)
+    struct pt_regs fregs;
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	console_verbose();
 
 	printk(KERN_CRIT "Bad mode in %s handler detected\n", handler[reason]);
-
+#if defined(CONFIG_AVM_FASTIRQ)
+    prepare_register_for_trap(&fregs, &regs);
+    if(processor_mode(regs) == FIQ_MODE) {
+        if(reason == 4 /* BAD_UNDEFINSTR */) {
+            regs->ARM_pc -= thumb_mode(regs) ? 2 : 4; /*--- if undefined instruction so set pc on undefined instruction (so BUG_ON on fastirq possible) ---*/
+        }
+        panic_oops_on_fiq = 1 + raw_smp_processor_id();
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
 	die("Oops - bad mode", regs, 0);
 	local_irq_disable();
 	panic("bad mode");
@@ -713,12 +776,24 @@ baddataabort(int code, unsigned long instr, struct pt_regs *regs)
 	unsigned long addr = instruction_pointer(regs);
 	siginfo_t info;
 
+#if defined(CONFIG_AVM_FASTIRQ)
+    struct pt_regs fregs;
+    prepare_register_for_trap(&fregs, &regs);
+    if(processor_mode(regs) == FIQ_MODE) {
+        panic_oops_on_fiq = 1 + raw_smp_processor_id();
+    }
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
 #ifdef CONFIG_DEBUG_USER
 	if (user_debug & UDBG_BADABORT) {
-		printk(KERN_ERR "[%d] %s: bad data abort: code %d instr 0x%08lx\n",
-			task_pid_nr(current), current->comm, code, instr);
+        struct task_struct *tsk = current;
+#if defined(CONFIG_AVM_FASTIRQ)
+        tsk = current_thread_info_depend_on_context(regs)->task;
+#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+        printk(KERN_ERR "[%d] %s: bad data abort: code %d instr 0x%08lx\n",
+			task_pid_nr(tsk), tsk->comm, code, instr);
 		dump_instr(KERN_ERR, regs);
-		show_pte(current->mm, addr);
+		show_pte(tsk->mm, addr);
 	}
 #endif
 

@@ -83,13 +83,20 @@ struct va_format {
  * gcc's format and side-effect checking.
  */
 static inline __printf(1, 2)
-int no_printk(const char *fmt, ...)
+int no_printk(const char *fmt __maybe_unused, ...)
 {
 	return 0;
 }
 
+#ifdef CONFIG_EARLY_PRINTK
 extern asmlinkage __printf(1, 2)
 void early_printk(const char *fmt, ...);
+extern void printk_kill(void);
+#else
+static inline __printf(1, 2) __cold
+void early_printk(const char *s, ...) { }
+static inline void printk_kill(void) { }
+#endif
 
 extern int printk_needs_cpu(int cpu);
 extern void printk_tick(void);
@@ -99,6 +106,18 @@ asmlinkage __printf(1, 0)
 int vprintk(const char *fmt, va_list args);
 asmlinkage __printf(1, 2) __cold
 int printk(const char *fmt, ...);
+
+#ifdef CONFIG_AVM_ENHANCED
+asmlinkage __printf(1, 2) __cold
+int printk_linux(const char *fmt, ...);
+
+//extern void vprintk_restore(void); /* depreciated: use printk_avm_console_bend() instead */
+//extern int printk_avm_console_bend(unsigned int activate);
+#endif
+
+#if defined(CONFIG_TFFS_PANIC_LOG)
+unsigned long printk_get_buffer(char **p_log_buf, unsigned long *p_log_end, unsigned long *p_anzahl);
+#endif
 
 /*
  * Special printk facility for scheduler use only, _DO_NOT_USE_ !
@@ -114,7 +133,6 @@ extern int __printk_ratelimit(const char *func);
 #define printk_ratelimit() __printk_ratelimit(__func__)
 extern bool printk_timed_ratelimit(unsigned long *caller_jiffies,
 				   unsigned int interval_msec);
-
 extern int printk_delay_msec;
 extern int dmesg_restrict;
 extern int kptr_restrict;
@@ -157,6 +175,10 @@ static inline void setup_log_buf(int early)
 #endif
 
 extern void dump_stack(void) __cold;
+
+#if defined(CONFIG_BCM_KF_EXTRA_DEBUG)
+extern int bcm_printk(const char *fmt, ...);
+#endif
 
 #ifndef pr_fmt
 #define pr_fmt(fmt) fmt

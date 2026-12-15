@@ -38,6 +38,8 @@ ifneq ($(wildcard $(srctree)/arch/$(SRCARCH)/include/asm/kvm_para.h \
 header-y += kvm_para.h
 endif
 
+header-y += bcm_realtime.h
+
 header-y += acct.h
 header-y += adb.h
 header-y += adfs_fs.h
@@ -183,6 +185,8 @@ header-y += if_plip.h
 header-y += if_ppp.h
 header-y += if_pppol2tp.h
 header-y += if_pppox.h
+header-y += if_pppolac.h
+header-y += if_pppopns.h
 header-y += if_slip.h
 header-y += if_strip.h
 header-y += if_team.h
@@ -375,6 +379,7 @@ header-y += tty.h
 header-y += types.h
 header-y += udf_fs_i.h
 header-y += udp.h
+header-y += uhid.h
 header-y += uinput.h
 header-y += uio.h
 header-y += ultrasound.h
@@ -408,3 +413,62 @@ header-y += wireless.h
 header-y += x25.h
 header-y += xattr.h
 header-y += xfrm.h
+
+header-y += ar7wdt.h
+header-y += avm_debug.h
+header-y += avm_event.h
+header-y += avm_hw_config.h
+#header-y += avm_kernel_config.h
+header-y += avm_net_trace.h
+header-y += avm_power.h
+header-y += avm_profile.h
+header-y += avm_reboot_status.h
+header-y += irq_on.h
+header-y += simple_mempool.h
+header-y += capi_oslib.h
+header-y += kconfig.h
+header-y += new_capi.h
+header-y += pcmlink_ul.h
+header-y += simple_proc.h
+header-y += tffs.h
+header-y += zugriff.h
+#header-y += ppa_api.h
+#header-y += ppa_api_common.h
+#header-y += ppa_stack_al.h
+#header-y += gsw_types.h
+#header-y += lantiq_gsw_flow.h
+
+
+# avm_labile_headers contains header files that might not exist
+header-y += rprot_nettty.h
+header-y += ulpcmlink.h
+avm_labile_headers += avm_dect_api.h
+header-y += dio_fpapi.h
+header-y += primitiv.h
+
+# these headers will be header-y, when we are finished 
+# porting avm stack to VRX
+avm_labile_headers += avm_led_event.h
+header-y += avm_net_trace_ioctl.h
+avm_labile_headers += avm_pa.h
+avm_labile_headers += avm_pa_hw.h
+avm_labile_headers += avm_pa_ifx_multiplexer.h
+avm_labile_headers += avm_pa_intern.h
+avm_labile_headers += avm_proc.h
+avm_labile_headers += capi_codec.h
+header-y += capidef.h
+avm_labile_headers += codec_dsp.h
+header-y += import_rtp.h
+avm_labile_headers += pcmlink_audio.h
+header-y += pcmroute.h
+avm_labile_headers += rtp_fastpath.h
+
+
+# Check existence of avm_labile_headers ('wildcard' functions requires complete
+# path, 'header-y' forbids absolute path names).
+header-y += $(patsubst $(srctree)/include/linux/%,%,\
+  $(wildcard \
+     $(addprefix $(srctree)/include/linux/,\
+         $(avm_labile_headers))))
+
+

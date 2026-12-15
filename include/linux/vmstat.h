@@ -29,7 +29,9 @@ DECLARE_PER_CPU(struct vm_event_state, vm_event_states);
 
 static inline void __count_vm_event(enum vm_event_item item)
 {
+	preempt_disable_rt();
 	__this_cpu_inc(vm_event_states.event[item]);
+	preempt_enable_rt();
 }
 
 static inline void count_vm_event(enum vm_event_item item)
@@ -39,7 +41,9 @@ static inline void count_vm_event(enum vm_event_item item)
 
 static inline void __count_vm_events(enum vm_event_item item, long delta)
 {
+	preempt_disable_rt();
 	__this_cpu_add(vm_event_states.event[item], delta);
+	preempt_enable_rt();
 }
 
 static inline void count_vm_events(enum vm_event_item item, long delta)
@@ -48,6 +52,11 @@ static inline void count_vm_events(enum vm_event_item item, long delta)
 }
 
 extern void all_vm_events(unsigned long *);
+
+#if defined(CONFIG_AVM_POWERMETER)
+extern void __all_vm_events(unsigned long *ret);
+#endif/*--- #if defined(CONFIG_AVM_POWERMETER) ---*/
+
 #ifdef CONFIG_HOTPLUG
 extern void vm_events_fold_cpu(int cpu);
 #else
@@ -59,22 +68,22 @@ static inline void vm_events_fold_cpu(int cpu)
 #else
 
 /* Disable counters */
-static inline void count_vm_event(enum vm_event_item item)
+static inline void count_vm_event(enum vm_event_item item __maybe_unused)
 {
 }
-static inline void count_vm_events(enum vm_event_item item, long delta)
+static inline void count_vm_events(enum vm_event_item item __maybe_unused, long delta __maybe_unused)
 {
 }
-static inline void __count_vm_event(enum vm_event_item item)
+static inline void __count_vm_event(enum vm_event_item item __maybe_unused)
 {
 }
-static inline void __count_vm_events(enum vm_event_item item, long delta)
+static inline void __count_vm_events(enum vm_event_item item __maybe_unused, long delta __maybe_unused)
 {
 }
-static inline void all_vm_events(unsigned long *ret)
+static inline void all_vm_events(unsigned long *ret __maybe_unused)
 {
 }
-static inline void vm_events_fold_cpu(int cpu)
+static inline void vm_events_fold_cpu(int cpu __maybe_unused)
 {
 }
 
@@ -159,6 +168,9 @@ static inline unsigned long node_page_state(int node,
 #endif
 #ifdef CONFIG_ZONE_DMA32
 		zone_page_state(&zones[ZONE_DMA32], item) +
+#endif
+#if defined(CONFIG_BCM_KF_ARM_BCM963XX) && defined(CONFIG_BCM_ZONE_ACP)
+		zone_page_state(&zones[ZONE_ACP], item) +
 #endif
 #ifdef CONFIG_HIGHMEM
 		zone_page_state(&zones[ZONE_HIGHMEM], item) +

@@ -38,6 +38,22 @@ struct resource iomem_resource = {
 };
 EXPORT_SYMBOL(iomem_resource);
 
+struct resource gpio_resource = {
+    .name   = "gpio",
+    .start  = 0,
+#    if defined(CONFIG_MACH_PUMA6) || defined(CONFIG_X86)
+    .end   = 133,
+#    elif defined(CONFIG_MIPS_FUSIV)
+    .end    = 31,
+#    elif defined(CONFIG_MACH_BCM963138)
+    .end    = 255,
+#   else /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+    .end    = 64,
+#   endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
+	.flags	= IORESOURCE_IO
+};
+EXPORT_SYMBOL(gpio_resource);
+
 /* constraints to be met while allocating resources */
 struct resource_constraint {
 	resource_size_t min, max, align;
@@ -758,6 +774,9 @@ static void __init __reserve_region_with_split(struct resource *root,
 	struct resource *parent = root;
 	struct resource *conflict;
 	struct resource *res = kzalloc(sizeof(*res), GFP_ATOMIC);
+#if defined(CONFIG_BCM_KF_ANDROID) && defined(CONFIG_BCM_ANDROID)
+	struct resource *next_res = NULL;
+#endif
 
 	if (!res)
 		return;
@@ -767,21 +786,69 @@ static void __init __reserve_region_with_split(struct resource *root,
 	res->end = end;
 	res->flags = IORESOURCE_BUSY;
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	conflict = __request_resource(parent, res);
 	if (!conflict)
 		return;
+#else
+	while (1) {
+#endif
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	/* failed, split and try again */
 	kfree(res);
+#else
+		conflict = __request_resource(parent, res);
+		if (!conflict) {
+			if (!next_res)
+				break;
+			res = next_res;
+			next_res = NULL;
+			continue;
+		}
+#endif
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	/* conflict covered whole area */
 	if (conflict->start <= start && conflict->end >= end)
 		return;
+#else
+		/* conflict covered whole area */
+		if (conflict->start <= res->start &&
+				conflict->end >= res->end) {
+			kfree(res);
+			WARN_ON(next_res);
+			break;
+		}
 
+		/* failed, split and try again */
+		if (conflict->start > res->start) {
+			end = res->end;
+			res->end = conflict->start - 1;
+			if (conflict->end < end) {
+				next_res = kzalloc(sizeof(*next_res),
+						GFP_ATOMIC);
+				if (!next_res) {
+					kfree(res);
+					break;
+				}
+				next_res->name = name;
+				next_res->start = conflict->end + 1;
+				next_res->end = end;
+				next_res->flags = IORESOURCE_BUSY;
+			}
+		} else {
+			res->start = conflict->end + 1;
+		}
+	}
+#endif
+
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 	if (conflict->start > start)
 		__reserve_region_with_split(root, start, conflict->start-1, name);
 	if (conflict->end < end)
 		__reserve_region_with_split(root, conflict->end+1, end, name);
+#endif
 }
 
 void __init reserve_region_with_split(struct resource *root,

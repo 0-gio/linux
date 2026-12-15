@@ -87,7 +87,7 @@ struct inet_bind_bucket {
 	struct hlist_head	owners;
 };
 
-static inline struct net *ib_net(struct inet_bind_bucket *ib)
+static inline struct net *ib_net(struct inet_bind_bucket *ib __maybe_unused)
 {
 	return read_pnet(&ib->ib_net);
 }

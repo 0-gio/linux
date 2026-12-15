@@ -386,11 +386,11 @@ static inline unsigned int dquot_generic_flag(unsigned int flags, int type)
 }
 
 #ifdef CONFIG_QUOTA_NETLINK_INTERFACE
-extern void quota_send_warning(short type, unsigned int id, dev_t dev,
-			       const char warntype);
+extern void quota_send_warning(short type __maybe_unused, unsigned int id __maybe_unused, dev_t dev __maybe_unused,
+			       const char warntype __maybe_unused);
 #else
-static inline void quota_send_warning(short type, unsigned int id, dev_t dev,
-				      const char warntype)
+static inline void quota_send_warning(short type __maybe_unused, unsigned int id __maybe_unused, dev_t dev __maybe_unused,
+				      const char warntype __maybe_unused)
 {
 	return;
 }
@@ -414,10 +414,18 @@ struct quota_module_name {
 	char *qm_mod_name;
 };
 
+#if !defined(CONFIG_BCM_KF_ANDROID) || !defined(CONFIG_BCM_ANDROID)
 #define INIT_QUOTA_MODULE_NAMES {\
 	{QFMT_VFS_OLD, "quota_v1"},\
 	{QFMT_VFS_V0, "quota_v2"},\
 	{0, NULL}}
+#else
+#define INIT_QUOTA_MODULE_NAMES {\
+	{QFMT_VFS_OLD, "quota_v1"},\
+	{QFMT_VFS_V0, "quota_v2"},\
+	{QFMT_VFS_V1, "quota_v2"},\
+	{0, NULL}}
+#endif
 
 #endif /* __KERNEL__ */
 #endif /* _QUOTA_ */
