@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * newport_con.c: Abscon for newport hardware
  * 
@@ -22,8 +21,9 @@
 #include <linux/slab.h>
 
 #include <asm/io.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/page.h>
+#include <asm/pgtable.h>
 #include <asm/gio_device.h>
 
 #include <video/newport.h>
@@ -31,14 +31,17 @@
 #include <linux/linux_logo.h>
 #include <linux/font.h>
 
-#define NEWPORT_LEN	0x10000
-
 #define FONT_DATA ((unsigned char *)font_vga_8x16.data)
+
+/* borrowed from fbcon.c */
+#define REFCOUNT(fd)	(((int *)(fd))[-1])
+#define FNTSIZE(fd)	(((int *)(fd))[-2])
+#define FNTCHARCNT(fd)	(((int *)(fd))[-3])
+#define FONT_EXTRA_WORDS 3
 
 static unsigned char *font_data[MAX_NR_CONSOLES];
 
 static struct newport_regs *npregs;
-static unsigned long newport_addr;
 
 static int logo_active;
 static int topscan;
@@ -125,8 +128,6 @@ static const struct linux_logo *newport_show_logo(void)
 		npregs->go.hostrw0 = *data++ << 24;
 
 	return logo;
-#else
-	return NULL;
 #endif /* CONFIG_LOGO_SGI_CLUT224 */
 }
 
@@ -324,7 +325,7 @@ out_unmap:
 	return NULL;
 }
 
-static void newport_init(struct vc_data *vc, bool init)
+static void newport_init(struct vc_data *vc, int init)
 {
 	int cols, rows;
 
@@ -346,24 +347,24 @@ static void newport_deinit(struct vc_data *c)
 	}
 }
 
-static void newport_clear(struct vc_data *vc, unsigned int sy, unsigned int sx,
-			  unsigned int width)
+static void newport_clear(struct vc_data *vc, int sy, int sx, int height,
+			  int width)
 {
 	int xend = ((sx + width) << 3) - 1;
 	int ystart = ((sy << 4) + topscan) & 0x3ff;
-	int yend = (((sy + 1) << 4) + topscan - 1) & 0x3ff;
+	int yend = (((sy + height) << 4) + topscan - 1) & 0x3ff;
 
 	if (logo_active)
 		return;
 
 	if (ystart < yend) {
 		newport_clear_screen(sx << 3, ystart, xend, yend,
-				     (vc->state.color & 0xf0) >> 4);
+				     (vc->vc_color & 0xf0) >> 4);
 	} else {
 		newport_clear_screen(sx << 3, ystart, xend, 1023,
-				     (vc->state.color & 0xf0) >> 4);
+				     (vc->vc_color & 0xf0) >> 4);
 		newport_clear_screen(sx << 3, 0, xend, yend,
-				     (vc->state.color & 0xf0) >> 4);
+				     (vc->vc_color & 0xf0) >> 4);
 	}
 }
 
@@ -462,7 +463,7 @@ static void newport_cursor(struct vc_data *vc, int mode)
 	}
 }
 
-static bool newport_switch(struct vc_data *vc)
+static int newport_switch(struct vc_data *vc)
 {
 	static int logo_drawn = 0;
 
@@ -476,7 +477,7 @@ static bool newport_switch(struct vc_data *vc)
 		}
 	}
 
-	return true;
+	return 1;
 }
 
 static int newport_blank(struct vc_data *c, int blank, int mode_switch)
@@ -497,7 +498,7 @@ static int newport_blank(struct vc_data *c, int blank, int mode_switch)
 	return 1;
 }
 
-static int newport_set_font(int unit, struct console_font *op, unsigned int vpitch)
+static int newport_set_font(int unit, struct console_font *op)
 {
 	int w = op->width;
 	int h = op->height;
@@ -507,7 +508,7 @@ static int newport_set_font(int unit, struct console_font *op, unsigned int vpit
 
 	/* ladis: when I grow up, there will be a day... and more sizes will
 	 * be supported ;-) */
-	if ((w != 8) || (h != 16) || (vpitch != 32)
+	if ((w != 8) || (h != 16)
 	    || (op->charcount != 256 && op->charcount != 512))
 		return -EINVAL;
 
@@ -518,7 +519,6 @@ static int newport_set_font(int unit, struct console_font *op, unsigned int vpit
 	FNTSIZE(new_data) = size;
 	FNTCHARCNT(new_data) = op->charcount;
 	REFCOUNT(new_data) = 0;	/* usage counter */
-	FNTSUM(new_data) = 0;
 
 	p = new_data;
 	for (i = 0; i < op->charcount; i++) {
@@ -569,14 +569,24 @@ static int newport_font_default(struct vc_data *vc, struct console_font *op, cha
 	return newport_set_def_font(vc->vc_num, op);
 }
 
-static int newport_font_set(struct vc_data *vc, struct console_font *font,
-			    unsigned int vpitch, unsigned int flags)
+static int newport_font_set(struct vc_data *vc, struct console_font *font, unsigned flags)
 {
-	return newport_set_font(vc->vc_num, font, vpitch);
+	return newport_set_font(vc->vc_num, font);
 }
 
-static bool newport_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
-		enum con_scroll dir, unsigned int lines)
+static int newport_set_palette(struct vc_data *vc, unsigned char *table)
+{
+	return -EINVAL;
+}
+
+static int newport_scrolldelta(struct vc_data *vc, int lines)
+{
+	/* there is (nearly) no off-screen memory, so we can't scroll back */
+	return 0;
+}
+
+static int newport_scroll(struct vc_data *vc, int t, int b, int dir,
+			  int lines)
 {
 	int count, x, y;
 	unsigned short *s, *d;
@@ -589,14 +599,14 @@ static bool newport_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
 			topscan = (topscan + (lines << 4)) & 0x3ff;
 			newport_clear_lines(vc->vc_rows - lines,
 					    vc->vc_rows - 1,
-					    (vc->state.color & 0xf0) >> 4);
+					    (vc->vc_color & 0xf0) >> 4);
 		} else {
 			topscan = (topscan + (-lines << 4)) & 0x3ff;
 			newport_clear_lines(0, lines - 1,
-					    (vc->state.color & 0xf0) >> 4);
+					    (vc->vc_color & 0xf0) >> 4);
 		}
 		npregs->cset.topscan = (topscan - 1) & 0x3ff;
-		return false;
+		return 0;
 	}
 
 	count = (b - t - lines) * vc->vc_cols;
@@ -671,10 +681,45 @@ static bool newport_scroll(struct vc_data *vc, unsigned int t, unsigned int b,
 			}
 		}
 	}
-	return true;
+	return 1;
 }
 
-static void newport_save_screen(struct vc_data *vc) { }
+static void newport_bmove(struct vc_data *vc, int sy, int sx, int dy,
+			  int dx, int h, int w)
+{
+	short xs, ys, xe, ye, xoffs, yoffs, tmp;
+
+	xs = sx << 3;
+	xe = ((sx + w) << 3) - 1;
+	/*
+	 * as bmove is only used to move stuff around in the same line
+	 * (h == 1), we don't care about wrap arounds caused by topscan != 0
+	 */
+	ys = ((sy << 4) + topscan) & 0x3ff;
+	ye = (((sy + h) << 4) - 1 + topscan) & 0x3ff;
+	xoffs = (dx - sx) << 3;
+	yoffs = (dy - sy) << 4;
+	if (xoffs > 0) {
+		/* move to the right, exchange starting points */
+		tmp = xe;
+		xe = xs;
+		xs = tmp;
+	}
+	newport_wait(npregs);
+	npregs->set.drawmode0 = (NPORT_DMODE0_S2S | NPORT_DMODE0_BLOCK |
+				 NPORT_DMODE0_DOSETUP | NPORT_DMODE0_STOPX
+				 | NPORT_DMODE0_STOPY);
+	npregs->set.xystarti = (xs << 16) | ys;
+	npregs->set.xyendi = (xe << 16) | ye;
+	npregs->go.xymove = (xoffs << 16) | yoffs;
+}
+
+static int newport_dummy(struct vc_data *c)
+{
+	return 0;
+}
+
+#define DUMMY (void *) newport_dummy
 
 const struct consw newport_con = {
 	.owner		  = THIS_MODULE,
@@ -686,16 +731,21 @@ const struct consw newport_con = {
 	.con_putcs	  = newport_putcs,
 	.con_cursor	  = newport_cursor,
 	.con_scroll	  = newport_scroll,
+	.con_bmove 	  = newport_bmove,
 	.con_switch	  = newport_switch,
 	.con_blank	  = newport_blank,
 	.con_font_set	  = newport_font_set,
 	.con_font_default = newport_font_default,
-	.con_save_screen  = newport_save_screen
+	.con_set_palette  = newport_set_palette,
+	.con_scrolldelta  = newport_scrolldelta,
+	.con_set_origin	  = DUMMY,
+	.con_save_screen  = DUMMY
 };
 
 static int newport_probe(struct gio_device *dev,
 			 const struct gio_device_id *id)
 {
+	unsigned long newport_addr;
 	int err;
 
 	if (!dev->resource.start)
@@ -705,7 +755,7 @@ static int newport_probe(struct gio_device *dev,
 		return -EBUSY; /* we only support one Newport as console */
 
 	newport_addr = dev->resource.start + 0xF0000;
-	if (!request_mem_region(newport_addr, NEWPORT_LEN, "Newport"))
+	if (!request_mem_region(newport_addr, 0x10000, "Newport"))
 		return -ENODEV;
 
 	npregs = (struct newport_regs *)/* ioremap cannot fail */
@@ -713,11 +763,6 @@ static int newport_probe(struct gio_device *dev,
 	console_lock();
 	err = do_take_over_console(&newport_con, 0, MAX_NR_CONSOLES - 1, 1);
 	console_unlock();
-
-	if (err) {
-		iounmap((void *)npregs);
-		release_mem_region(newport_addr, NEWPORT_LEN);
-	}
 	return err;
 }
 
@@ -725,7 +770,6 @@ static void newport_remove(struct gio_device *dev)
 {
 	give_up_console(&newport_con);
 	iounmap((void *)npregs);
-	release_mem_region(newport_addr, NEWPORT_LEN);
 }
 
 static struct gio_device_id newport_ids[] = {
@@ -741,6 +785,18 @@ static struct gio_driver newport_driver = {
 	.probe = newport_probe,
 	.remove = newport_remove,
 };
-module_driver(newport_driver, gio_register_driver, gio_unregister_driver);
+
+int __init newport_console_init(void)
+{
+	return gio_register_driver(&newport_driver);
+}
+
+void __exit newport_console_exit(void)
+{
+	gio_unregister_driver(&newport_driver);
+}
+
+module_init(newport_console_init);
+module_exit(newport_console_exit);
 
 MODULE_LICENSE("GPL");

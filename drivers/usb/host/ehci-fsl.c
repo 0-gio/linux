@@ -1,7 +1,20 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
  * Copyright 2005-2009 MontaVista Software, Inc.
- * Copyright 2008,2012,2015      Freescale Semiconductor, Inc.
+ * Copyright 2008,2012      Freescale Semiconductor, Inc.
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+ * or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public License
+ * for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software Foundation,
+ * Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  *
  * Ported to 834x by Randy Vinson <rvinson@mvista.com> using code provided
  * by Hunter Wu.
@@ -11,47 +24,35 @@
  */
 
 #include <linux/kernel.h>
-#include <linux/module.h>
 #include <linux/types.h>
 #include <linux/delay.h>
 #include <linux/pm.h>
 #include <linux/err.h>
-#include <linux/usb.h>
-#include <linux/usb/ehci_def.h>
-#include <linux/usb/hcd.h>
-#include <linux/usb/otg.h>
 #include <linux/platform_device.h>
 #include <linux/fsl_devices.h>
-#include <linux/of.h>
-#include <linux/io.h>
 
-#include "ehci.h"
 #include "ehci-fsl.h"
-
-#define DRIVER_DESC "Freescale EHCI Host controller driver"
-#define DRV_NAME "fsl-ehci"
-
-static struct hc_driver __read_mostly fsl_ehci_hc_driver;
 
 /* configure so an HC device and id are always provided */
 /* always called with process context; sleeping is OK */
 
-/*
- * fsl_ehci_drv_probe - initialize FSL-based HCDs
+/**
+ * usb_hcd_fsl_probe - initialize FSL-based HCDs
+ * @drvier: Driver to be used for this HCD
  * @pdev: USB Host Controller being probed
- *
- * Context: task context, might sleep
+ * Context: !in_interrupt()
  *
  * Allocates basic resources for this USB host controller.
+ *
  */
-static int fsl_ehci_drv_probe(struct platform_device *pdev)
+static int usb_hcd_fsl_probe(const struct hc_driver *driver,
+			     struct platform_device *pdev)
 {
 	struct fsl_usb2_platform_data *pdata;
 	struct usb_hcd *hcd;
 	struct resource *res;
 	int irq;
 	int retval;
-	u32 tmp;
 
 	pr_debug("initializing FSL-SOC USB Controller\n");
 
@@ -76,25 +77,36 @@ static int fsl_ehci_drv_probe(struct platform_device *pdev)
 		return -ENODEV;
 	}
 
-	irq = platform_get_irq(pdev, 0);
-	if (irq < 0)
-		return irq;
+	res = platform_get_resource(pdev, IORESOURCE_IRQ, 0);
+	if (!res) {
+		dev_err(&pdev->dev,
+			"Found HC with no IRQ. Check %s setup!\n",
+			dev_name(&pdev->dev));
+		return -ENODEV;
+	}
+	irq = res->start;
 
-	hcd = __usb_create_hcd(&fsl_ehci_hc_driver, pdev->dev.parent,
-			       &pdev->dev, dev_name(&pdev->dev), NULL);
+	hcd = usb_create_hcd(driver, &pdev->dev, dev_name(&pdev->dev));
 	if (!hcd) {
 		retval = -ENOMEM;
 		goto err1;
 	}
 
-	hcd->regs = devm_platform_get_and_ioremap_resource(pdev, 0, &res);
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	if (!res) {
+		dev_err(&pdev->dev,
+			"Found HC with no register addr. Check %s setup!\n",
+			dev_name(&pdev->dev));
+		retval = -ENODEV;
+		goto err2;
+	}
+	hcd->rsrc_start = res->start;
+	hcd->rsrc_len = resource_size(res);
+	hcd->regs = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(hcd->regs)) {
 		retval = PTR_ERR(hcd->regs);
 		goto err2;
 	}
-
-	hcd->rsrc_start = res->start;
-	hcd->rsrc_len = resource_size(res);
 
 	pdata->regs = hcd->regs;
 
@@ -110,30 +122,8 @@ static int fsl_ehci_drv_probe(struct platform_device *pdev)
 	}
 
 	/* Enable USB controller, 83xx or 8536 */
-	if (pdata->have_sysif_regs && pdata->controller_ver < FSL_USB_VER_1_6) {
-		tmp = ioread32be(hcd->regs + FSL_SOC_USB_CTRL);
-		tmp &= ~CONTROL_REGISTER_W1C_MASK;
-		tmp |= 0x4;
-		iowrite32be(tmp, hcd->regs + FSL_SOC_USB_CTRL);
-	}
-
-	/* Set USB_EN bit to select ULPI phy for USB controller version 2.5 */
-	if (pdata->controller_ver == FSL_USB_VER_2_5 &&
-	    pdata->phy_mode == FSL_USB2_PHY_ULPI)
-		iowrite32be(USB_CTRL_USB_EN, hcd->regs + FSL_SOC_USB_CTRL);
-
-	/*
-	 * Enable UTMI phy and program PTS field in UTMI mode before asserting
-	 * controller reset for USB Controller version 2.5
-	 */
-	if (pdata->has_fsl_erratum_a007792) {
-		tmp = ioread32be(hcd->regs + FSL_SOC_USB_CTRL);
-		tmp &= ~CONTROL_REGISTER_W1C_MASK;
-		tmp |= CTRL_UTMI_PHY_EN;
-		iowrite32be(tmp, hcd->regs + FSL_SOC_USB_CTRL);
-
-		writel(PORT_PTS_UTMI, hcd->regs + FSL_SOC_USB_PORTSC1);
-	}
+	if (pdata->have_sysif_regs && pdata->controller_ver < FSL_USB_VER_1_6)
+		setbits32(hcd->regs + FSL_SOC_USB_CTRL, 0x4);
 
 	/* Don't need to set host mode here. It will be done by tdi_reset() */
 
@@ -146,15 +136,15 @@ static int fsl_ehci_drv_probe(struct platform_device *pdev)
 	if (pdata->operating_mode == FSL_USB2_DR_OTG) {
 		struct ehci_hcd *ehci = hcd_to_ehci(hcd);
 
-		hcd->usb_phy = usb_get_phy(USB_PHY_TYPE_USB2);
+		hcd->phy = usb_get_phy(USB_PHY_TYPE_USB2);
 		dev_dbg(&pdev->dev, "hcd=0x%p  ehci=0x%p, phy=0x%p\n",
-			hcd, ehci, hcd->usb_phy);
+			hcd, ehci, hcd->phy);
 
-		if (!IS_ERR_OR_NULL(hcd->usb_phy)) {
-			retval = otg_set_host(hcd->usb_phy->otg,
+		if (!IS_ERR_OR_NULL(hcd->phy)) {
+			retval = otg_set_host(hcd->phy->otg,
 					      &ehci_to_hcd(ehci)->self);
 			if (retval) {
-				usb_put_phy(hcd->usb_phy);
+				usb_put_phy(hcd->phy);
 				goto err2;
 			}
 		} else {
@@ -162,8 +152,6 @@ static int fsl_ehci_drv_probe(struct platform_device *pdev)
 			retval = -ENODEV;
 			goto err2;
 		}
-
-		hcd->skip_phy_initialization = 1;
 	}
 #endif
 	return retval;
@@ -177,22 +165,43 @@ static int fsl_ehci_drv_probe(struct platform_device *pdev)
 	return retval;
 }
 
-static bool usb_phy_clk_valid(struct usb_hcd *hcd)
+/* may be called without controller electrically present */
+/* may be called with controller, bus, and devices active */
+
+/**
+ * usb_hcd_fsl_remove - shutdown processing for FSL-based HCDs
+ * @dev: USB Host Controller being removed
+ * Context: !in_interrupt()
+ *
+ * Reverses the effect of usb_hcd_fsl_probe().
+ *
+ */
+static void usb_hcd_fsl_remove(struct usb_hcd *hcd,
+			       struct platform_device *pdev)
 {
-	void __iomem *non_ehci = hcd->regs;
-	bool ret = true;
+	struct fsl_usb2_platform_data *pdata = dev_get_platdata(&pdev->dev);
 
-	if (!(ioread32be(non_ehci + FSL_SOC_USB_CTRL) & PHY_CLK_VALID))
-		ret = false;
+	if (!IS_ERR_OR_NULL(hcd->phy)) {
+		otg_set_host(hcd->phy->otg, NULL);
+		usb_put_phy(hcd->phy);
+	}
 
-	return ret;
+	usb_remove_hcd(hcd);
+
+	/*
+	 * do platform specific un-initialization:
+	 * release iomux pins, disable clock, etc.
+	 */
+	if (pdata->exit)
+		pdata->exit(pdev);
+	usb_put_hcd(hcd);
 }
 
 static int ehci_fsl_setup_phy(struct usb_hcd *hcd,
 			       enum fsl_usb2_phy_modes phy_mode,
 			       unsigned int port_offset)
 {
-	u32 portsc, tmp;
+	u32 portsc;
 	struct ehci_hcd *ehci = hcd_to_ehci(hcd);
 	void __iomem *non_ehci = hcd->regs;
 	struct device *dev = hcd->self.controller;
@@ -210,16 +219,9 @@ static int ehci_fsl_setup_phy(struct usb_hcd *hcd,
 	case FSL_USB2_PHY_ULPI:
 		if (pdata->have_sysif_regs && pdata->controller_ver) {
 			/* controller version 1.6 or above */
-			/* turn off UTMI PHY first */
-			tmp = ioread32be(non_ehci + FSL_SOC_USB_CTRL);
-			tmp &= ~(CONTROL_REGISTER_W1C_MASK | UTMI_PHY_EN);
-			iowrite32be(tmp, non_ehci + FSL_SOC_USB_CTRL);
-
-			/* then turn on ULPI and enable USB controller */
-			tmp = ioread32be(non_ehci + FSL_SOC_USB_CTRL);
-			tmp &= ~CONTROL_REGISTER_W1C_MASK;
-			tmp |= ULPI_PHY_CLK_SEL | USB_CTRL_USB_EN;
-			iowrite32be(tmp, non_ehci + FSL_SOC_USB_CTRL);
+			clrbits32(non_ehci + FSL_SOC_USB_CTRL, UTMI_PHY_EN);
+			setbits32(non_ehci + FSL_SOC_USB_CTRL,
+				ULPI_PHY_CLK_SEL | USB_CTRL_USB_EN);
 		}
 		portsc |= PORT_PTS_ULPI;
 		break;
@@ -228,45 +230,18 @@ static int ehci_fsl_setup_phy(struct usb_hcd *hcd,
 		break;
 	case FSL_USB2_PHY_UTMI_WIDE:
 		portsc |= PORT_PTS_PTW;
-		fallthrough;
+		/* fall through */
 	case FSL_USB2_PHY_UTMI:
-		/* Presence of this node "has_fsl_erratum_a006918"
-		 * in device-tree is used to stop USB controller
-		 * initialization in Linux
-		 */
-		if (pdata->has_fsl_erratum_a006918) {
-			dev_warn(dev, "USB PHY clock invalid\n");
-			return -EINVAL;
-		}
-		fallthrough;
-	case FSL_USB2_PHY_UTMI_DUAL:
-		/* PHY_CLK_VALID bit is de-featured from all controller
-		 * versions below 2.4 and is to be checked only for
-		 * internal UTMI phy
-		 */
-		if (pdata->controller_ver > FSL_USB_VER_2_4 &&
-		    pdata->have_sysif_regs && !usb_phy_clk_valid(hcd)) {
-			dev_err(dev, "USB PHY clock invalid\n");
-			return -EINVAL;
-		}
-
 		if (pdata->have_sysif_regs && pdata->controller_ver) {
 			/* controller version 1.6 or above */
-			tmp = ioread32be(non_ehci + FSL_SOC_USB_CTRL);
-			tmp &= ~CONTROL_REGISTER_W1C_MASK;
-			tmp |= UTMI_PHY_EN;
-			iowrite32be(tmp, non_ehci + FSL_SOC_USB_CTRL);
-
+			setbits32(non_ehci + FSL_SOC_USB_CTRL, UTMI_PHY_EN);
 			mdelay(FSL_UTMI_PHY_DLY);  /* Delay for UTMI PHY CLK to
 						become stable - 10ms*/
 		}
 		/* enable UTMI PHY */
-		if (pdata->have_sysif_regs) {
-			tmp = ioread32be(non_ehci + FSL_SOC_USB_CTRL);
-			tmp &= ~CONTROL_REGISTER_W1C_MASK;
-			tmp |= CTRL_UTMI_PHY_EN;
-			iowrite32be(tmp, non_ehci + FSL_SOC_USB_CTRL);
-		}
+		if (pdata->have_sysif_regs)
+			setbits32(non_ehci + FSL_SOC_USB_CTRL,
+				  CTRL_UTMI_PHY_EN);
 		portsc |= PORT_PTS_UTMI;
 		break;
 	case FSL_USB2_PHY_NONE:
@@ -275,19 +250,20 @@ static int ehci_fsl_setup_phy(struct usb_hcd *hcd,
 
 	if (pdata->have_sysif_regs &&
 	    pdata->controller_ver > FSL_USB_VER_1_6 &&
-	    !usb_phy_clk_valid(hcd)) {
-		dev_warn(hcd->self.controller, "USB PHY clock invalid\n");
-		return -EINVAL;
+	    (phy_mode == FSL_USB2_PHY_ULPI)) {
+		/* check PHY_CLK_VALID to get phy clk valid */
+		if (!(spin_event_timeout(in_be32(non_ehci + FSL_SOC_USB_CTRL) &
+				PHY_CLK_VALID, FSL_USB_PHY_CLK_TIMEOUT, 0) ||
+				in_be32(non_ehci + FSL_SOC_USB_PRICTRL))) {
+			dev_warn(hcd->self.controller, "USB PHY clock invalid\n");
+			return -EINVAL;
+		}
 	}
 
 	ehci_writel(ehci, portsc, &ehci->regs->port_status[port_offset]);
 
-	if (phy_mode != FSL_USB2_PHY_ULPI && pdata->have_sysif_regs) {
-		tmp = ioread32be(non_ehci + FSL_SOC_USB_CTRL);
-		tmp &= ~CONTROL_REGISTER_W1C_MASK;
-		tmp |= USB_CTRL_USB_EN;
-		iowrite32be(tmp, non_ehci + FSL_SOC_USB_CTRL);
-	}
+	if (phy_mode != FSL_USB2_PHY_ULPI && pdata->have_sysif_regs)
+		setbits32(non_ehci + FSL_SOC_USB_CTRL, USB_CTRL_USB_EN);
 
 	return 0;
 }
@@ -308,19 +284,10 @@ static int ehci_fsl_usb_setup(struct ehci_hcd *ehci)
 
 		/* Setup Snooping for all the 4GB space */
 		/* SNOOP1 starts from 0x0, size 2G */
-		iowrite32be(0x0 | SNOOP_SIZE_2GB,
-			    non_ehci + FSL_SOC_USB_SNOOP1);
+		out_be32(non_ehci + FSL_SOC_USB_SNOOP1, 0x0 | SNOOP_SIZE_2GB);
 		/* SNOOP2 starts from 0x80000000, size 2G */
-		iowrite32be(0x80000000 | SNOOP_SIZE_2GB,
-			    non_ehci + FSL_SOC_USB_SNOOP2);
+		out_be32(non_ehci + FSL_SOC_USB_SNOOP2, 0x80000000 | SNOOP_SIZE_2GB);
 	}
-
-	/* Deal with USB erratum A-005275 */
-	if (pdata->has_fsl_erratum_a005275 == 1)
-		ehci->has_fsl_hs_errata = 1;
-
-	if (pdata->has_fsl_erratum_a005697 == 1)
-		ehci->has_fsl_susp_errata = 1;
 
 	if ((pdata->operating_mode == FSL_USB2_DR_HOST) ||
 			(pdata->operating_mode == FSL_USB2_DR_OTG))
@@ -328,9 +295,14 @@ static int ehci_fsl_usb_setup(struct ehci_hcd *ehci)
 			return -EINVAL;
 
 	if (pdata->operating_mode == FSL_USB2_MPH_HOST) {
+		unsigned int chip, rev, svr;
+
+		svr = mfspr(SPRN_SVR);
+		chip = svr >> 16;
+		rev = (svr >> 4) & 0xf;
 
 		/* Deal with USB Erratum #14 on MPC834x Rev 1.0 & 1.1 chips */
-		if (pdata->has_fsl_erratum_14 == 1)
+		if ((rev == 1) && (chip >= 0x8050) && (chip <= 0x8055))
 			ehci->has_fsl_port_bug = 1;
 
 		if (pdata->port_enables & FSL_USB2_PORT0_ENABLED)
@@ -344,13 +316,13 @@ static int ehci_fsl_usb_setup(struct ehci_hcd *ehci)
 
 	if (pdata->have_sysif_regs) {
 #ifdef CONFIG_FSL_SOC_BOOKE
-		iowrite32be(0x00000008, non_ehci + FSL_SOC_USB_PRICTRL);
-		iowrite32be(0x00000080, non_ehci + FSL_SOC_USB_AGECNTTHRSH);
+		out_be32(non_ehci + FSL_SOC_USB_PRICTRL, 0x00000008);
+		out_be32(non_ehci + FSL_SOC_USB_AGECNTTHRSH, 0x00000080);
 #else
-		iowrite32be(0x0000000c, non_ehci + FSL_SOC_USB_PRICTRL);
-		iowrite32be(0x00000040, non_ehci + FSL_SOC_USB_AGECNTTHRSH);
+		out_be32(non_ehci + FSL_SOC_USB_PRICTRL, 0x0000000c);
+		out_be32(non_ehci + FSL_SOC_USB_AGECNTTHRSH, 0x00000040);
 #endif
-		iowrite32be(0x00000001, non_ehci + FSL_SOC_USB_SICTRL);
+		out_be32(non_ehci + FSL_SOC_USB_SICTRL, 0x00000001);
 	}
 
 	return 0;
@@ -381,11 +353,11 @@ static int ehci_fsl_setup(struct usb_hcd *hcd)
 	/* EHCI registers start at offset 0x100 */
 	ehci->caps = hcd->regs + 0x100;
 
-#if defined(CONFIG_PPC_83xx) || defined(CONFIG_PPC_85xx)
+#ifdef CONFIG_PPC_83xx
 	/*
-	 * Deal with MPC834X/85XX that need port power to be cycled
-	 * after the power fault condition is removed. Otherwise the
-	 * state machine does not reflect PORTSC[CSC] correctly.
+	 * Deal with MPC834X that need port power to be cycled after the power
+	 * fault condition is removed. Otherwise the state machine does not
+	 * reflect PORTSC[CSC] correctly.
 	 */
 	ehci->need_oc_pp_cycle = 1;
 #endif
@@ -589,7 +561,7 @@ static int ehci_fsl_drv_suspend(struct device *dev)
 	if (!fsl_deep_sleep())
 		return 0;
 
-	ehci_fsl->usb_ctrl = ioread32be(non_ehci + FSL_SOC_USB_CTRL);
+	ehci_fsl->usb_ctrl = in_be32(non_ehci + FSL_SOC_USB_CTRL);
 	return 0;
 }
 
@@ -612,7 +584,7 @@ static int ehci_fsl_drv_resume(struct device *dev)
 	usb_root_hub_lost_power(hcd->self.root_hub);
 
 	/* Restore USB PHY settings and enable the controller. */
-	iowrite32be(ehci_fsl->usb_ctrl, non_ehci + FSL_SOC_USB_CTRL);
+	out_be32(non_ehci + FSL_SOC_USB_CTRL, ehci_fsl->usb_ctrl);
 
 	ehci_reset(ehci);
 	ehci_fsl_reinit(ehci);
@@ -628,7 +600,7 @@ static int ehci_fsl_drv_restore(struct device *dev)
 	return 0;
 }
 
-static const struct dev_pm_ops ehci_fsl_pm_ops = {
+static struct dev_pm_ops ehci_fsl_pm_ops = {
 	.suspend = ehci_fsl_drv_suspend,
 	.resume = ehci_fsl_drv_resume,
 	.restore = ehci_fsl_drv_restore,
@@ -655,7 +627,7 @@ static int ehci_start_port_reset(struct usb_hcd *hcd, unsigned port)
 	if (!(status & PORT_CONNECT))
 		return -ENODEV;
 
-	/* hub_wq will finish the reset later */
+	/* khubd will finish the reset later */
 	if (ehci_is_TDI(ehci)) {
 		writel(PORT_RESET |
 		       (status & ~(PORT_CSC | PORT_PEC | PORT_OCC)),
@@ -670,72 +642,80 @@ static int ehci_start_port_reset(struct usb_hcd *hcd, unsigned port)
 #define ehci_start_port_reset	NULL
 #endif /* CONFIG_USB_OTG */
 
-static const struct ehci_driver_overrides ehci_fsl_overrides __initconst = {
-	.extra_priv_size = sizeof(struct ehci_fsl),
-	.reset = ehci_fsl_setup,
-};
 
-/**
- * fsl_ehci_drv_remove - shutdown processing for FSL-based HCDs
- * @pdev: USB Host Controller being removed
- *
- * Context: task context, might sleep
- *
- * Reverses the effect of usb_hcd_fsl_probe().
- */
-static void fsl_ehci_drv_remove(struct platform_device *pdev)
-{
-	struct fsl_usb2_platform_data *pdata = dev_get_platdata(&pdev->dev);
-	struct usb_hcd *hcd = platform_get_drvdata(pdev);
-
-	if (!IS_ERR_OR_NULL(hcd->usb_phy)) {
-		otg_set_host(hcd->usb_phy->otg, NULL);
-		usb_put_phy(hcd->usb_phy);
-	}
-
-	usb_remove_hcd(hcd);
+static const struct hc_driver ehci_fsl_hc_driver = {
+	.description = hcd_name,
+	.product_desc = "Freescale On-Chip EHCI Host Controller",
+	.hcd_priv_size = sizeof(struct ehci_fsl),
 
 	/*
-	 * do platform specific un-initialization:
-	 * release iomux pins, disable clock, etc.
+	 * generic hardware linkage
 	 */
-	if (pdata->exit)
-		pdata->exit(pdev);
-	usb_put_hcd(hcd);
-}
+	.irq = ehci_irq,
+	.flags = HCD_USB2 | HCD_MEMORY | HCD_BH,
 
-static struct platform_driver ehci_fsl_driver = {
-	.probe = fsl_ehci_drv_probe,
-	.remove_new = fsl_ehci_drv_remove,
-	.shutdown = usb_hcd_platform_shutdown,
-	.driver = {
-		.name = DRV_NAME,
-		.pm = EHCI_FSL_PM_OPS,
-	},
+	/*
+	 * basic lifecycle operations
+	 */
+	.reset = ehci_fsl_setup,
+	.start = ehci_run,
+	.stop = ehci_stop,
+	.shutdown = ehci_shutdown,
+
+	/*
+	 * managing i/o requests and associated device resources
+	 */
+	.urb_enqueue = ehci_urb_enqueue,
+	.urb_dequeue = ehci_urb_dequeue,
+	.endpoint_disable = ehci_endpoint_disable,
+	.endpoint_reset = ehci_endpoint_reset,
+
+	/*
+	 * scheduling support
+	 */
+	.get_frame_number = ehci_get_frame,
+
+	/*
+	 * root hub support
+	 */
+	.hub_status_data = ehci_hub_status_data,
+	.hub_control = ehci_hub_control,
+	.bus_suspend = ehci_bus_suspend,
+	.bus_resume = ehci_bus_resume,
+	.start_port_reset = ehci_start_port_reset,
+	.relinquish_port = ehci_relinquish_port,
+	.port_handed_over = ehci_port_handed_over,
+
+	.clear_tt_buffer_complete = ehci_clear_tt_buffer_complete,
 };
 
-static int __init ehci_fsl_init(void)
+static int ehci_fsl_drv_probe(struct platform_device *pdev)
 {
 	if (usb_disabled())
 		return -ENODEV;
 
-	ehci_init_driver(&fsl_ehci_hc_driver, &ehci_fsl_overrides);
-
-	fsl_ehci_hc_driver.product_desc =
-			"Freescale On-Chip EHCI Host Controller";
-	fsl_ehci_hc_driver.start_port_reset = ehci_start_port_reset;
-
-
-	return platform_driver_register(&ehci_fsl_driver);
+	/* FIXME we only want one one probe() not two */
+	return usb_hcd_fsl_probe(&ehci_fsl_hc_driver, pdev);
 }
-module_init(ehci_fsl_init);
 
-static void __exit ehci_fsl_cleanup(void)
+static int ehci_fsl_drv_remove(struct platform_device *pdev)
 {
-	platform_driver_unregister(&ehci_fsl_driver);
-}
-module_exit(ehci_fsl_cleanup);
+	struct usb_hcd *hcd = platform_get_drvdata(pdev);
 
-MODULE_DESCRIPTION(DRIVER_DESC);
-MODULE_LICENSE("GPL");
-MODULE_ALIAS("platform:" DRV_NAME);
+	/* FIXME we only want one one remove() not two */
+	usb_hcd_fsl_remove(hcd, pdev);
+	return 0;
+}
+
+MODULE_ALIAS("platform:fsl-ehci");
+
+static struct platform_driver ehci_fsl_driver = {
+	.probe = ehci_fsl_drv_probe,
+	.remove = ehci_fsl_drv_remove,
+	.shutdown = usb_hcd_platform_shutdown,
+	.driver = {
+		.name = "fsl-ehci",
+		.owner	= THIS_MODULE,
+		.pm = EHCI_FSL_PM_OPS,
+	},
+};

@@ -1,16 +1,19 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * PXA27x standby mode
  *
  * Author: David Burrage
  *
- * 2005 (c) MontaVista Software, Inc.
+ * 2005 (c) MontaVista Software, Inc. This file is licensed under
+ * the terms of the GNU General Public License version 2. This program
+ * is licensed "as is" without any warranty of any kind, whether express
+ * or implied.
  */
 
 #include <linux/linkage.h>
 #include <asm/assembler.h>
+#include <mach/hardware.h>
 
-#include "pxa2xx-regs.h"
+#include <mach/pxa2xx-regs.h>
 
 		.text
 
@@ -26,7 +29,7 @@ ENTRY(pxa_cpu_standby)
 	.align	5
 1:	mcr	p14, 0, r2, c7, c0, 0	@ put the system into Standby
 	str	r1, [r0]		@ make sure PSSR_PH/STS are clear
-	ret	lr
+	mov	pc, lr
 
 #endif
 
@@ -105,7 +108,7 @@ ENTRY(pm_enter_standby_start)
 	bic	r0, r0, #0x20000000
 	str	r0, [r1, #PXA3_DMCIER]
 
-	ret	lr
+	mov	pc, lr
 ENTRY(pm_enter_standby_end)
 
 #endif

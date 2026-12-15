@@ -1,9 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * drivers/base/power/main.c - Where the driver meets power management.
  *
  * Copyright (c) 2003 Patrick Mochel
  * Copyright (c) 2003 Open Source Development Lab
+ *
+ * This file is released under the GPLv2
+ *
  *
  * The driver model core calls device_pm_add() when a device is registered.
  * This will initialize the embedded device_pm_info object in the device
@@ -15,34 +17,25 @@
  * subsystem list maintains.
  */
 
-#define pr_fmt(fmt) "PM: " fmt
-#define dev_fmt pr_fmt
-
 #include <linux/device.h>
+#include <linux/kallsyms.h>
 #include <linux/export.h>
 #include <linux/mutex.h>
 #include <linux/pm.h>
 #include <linux/pm_runtime.h>
-#include <linux/pm-trace.h>
-#include <linux/pm_wakeirq.h>
+#include <linux/resume-trace.h>
 #include <linux/interrupt.h>
 #include <linux/sched.h>
-#include <linux/sched/debug.h>
 #include <linux/async.h>
 #include <linux/suspend.h>
 #include <trace/events/power.h>
-#include <linux/cpufreq.h>
-#include <linux/devfreq.h>
+#include <linux/cpuidle.h>
 #include <linux/timer.h>
 
 #include "../base.h"
 #include "power.h"
 
 typedef int (*pm_callback_t)(struct device *);
-
-#define list_for_each_entry_rcu_locked(pos, head, member) \
-	list_for_each_entry_rcu(pos, head, member, \
-			device_links_read_lock_held())
 
 /*
  * The entries in the dpm_list list are in a depth first order, simply
@@ -66,7 +59,7 @@ static pm_message_t pm_transition;
 
 static int async_error;
 
-static const char *pm_verb(int event)
+static char *pm_verb(int event)
 {
 	switch (event) {
 	case PM_EVENT_SUSPEND:
@@ -98,8 +91,6 @@ void device_pm_sleep_init(struct device *dev)
 {
 	dev->power.is_prepared = false;
 	dev->power.is_suspended = false;
-	dev->power.is_noirq_suspended = false;
-	dev->power.is_late_suspended = false;
 	init_completion(&dev->power.completion);
 	complete_all(&dev->power.completion);
 	dev->power.wakeup = NULL;
@@ -128,19 +119,13 @@ void device_pm_unlock(void)
  */
 void device_pm_add(struct device *dev)
 {
-	/* Skip PM setup/initialization. */
-	if (device_pm_not_required(dev))
-		return;
-
-	pr_debug("Adding info for %s:%s\n",
+	pr_debug("PM: Adding info for %s:%s\n",
 		 dev->bus ? dev->bus->name : "No Bus", dev_name(dev));
-	device_pm_check_callbacks(dev);
 	mutex_lock(&dpm_list_mtx);
 	if (dev->parent && dev->parent->power.is_prepared)
 		dev_warn(dev, "parent %s should not be sleeping\n",
 			dev_name(dev->parent));
 	list_add_tail(&dev->power.entry, &dpm_list);
-	dev->power.in_dpm_list = true;
 	mutex_unlock(&dpm_list_mtx);
 }
 
@@ -150,19 +135,14 @@ void device_pm_add(struct device *dev)
  */
 void device_pm_remove(struct device *dev)
 {
-	if (device_pm_not_required(dev))
-		return;
-
-	pr_debug("Removing info for %s:%s\n",
+	pr_debug("PM: Removing info for %s:%s\n",
 		 dev->bus ? dev->bus->name : "No Bus", dev_name(dev));
 	complete_all(&dev->power.completion);
 	mutex_lock(&dpm_list_mtx);
 	list_del_init(&dev->power.entry);
-	dev->power.in_dpm_list = false;
 	mutex_unlock(&dpm_list_mtx);
 	device_wakeup_disable(dev);
 	pm_runtime_remove(dev);
-	device_pm_check_callbacks(dev);
 }
 
 /**
@@ -172,7 +152,7 @@ void device_pm_remove(struct device *dev)
  */
 void device_pm_move_before(struct device *deva, struct device *devb)
 {
-	pr_debug("Moving %s:%s before %s:%s\n",
+	pr_debug("PM: Moving %s:%s before %s:%s\n",
 		 deva->bus ? deva->bus->name : "No Bus", dev_name(deva),
 		 devb->bus ? devb->bus->name : "No Bus", dev_name(devb));
 	/* Delete deva from dpm_list and reinsert before devb. */
@@ -186,7 +166,7 @@ void device_pm_move_before(struct device *deva, struct device *devb)
  */
 void device_pm_move_after(struct device *deva, struct device *devb)
 {
-	pr_debug("Moving %s:%s after %s:%s\n",
+	pr_debug("PM: Moving %s:%s after %s:%s\n",
 		 deva->bus ? deva->bus->name : "No Bus", dev_name(deva),
 		 devb->bus ? devb->bus->name : "No Bus", dev_name(devb));
 	/* Delete deva from dpm_list and reinsert after devb. */
@@ -199,33 +179,41 @@ void device_pm_move_after(struct device *deva, struct device *devb)
  */
 void device_pm_move_last(struct device *dev)
 {
-	pr_debug("Moving %s:%s to end of list\n",
+	pr_debug("PM: Moving %s:%s to end of list\n",
 		 dev->bus ? dev->bus->name : "No Bus", dev_name(dev));
 	list_move_tail(&dev->power.entry, &dpm_list);
 }
 
-static ktime_t initcall_debug_start(struct device *dev, void *cb)
+static ktime_t initcall_debug_start(struct device *dev)
 {
-	if (!pm_print_times_enabled)
-		return 0;
+	ktime_t calltime = ktime_set(0, 0);
 
-	dev_info(dev, "calling %pS @ %i, parent: %s\n", cb,
-		 task_pid_nr(current),
-		 dev->parent ? dev_name(dev->parent) : "none");
-	return ktime_get();
+	if (pm_print_times_enabled) {
+		pr_info("calling  %s+ @ %i, parent: %s\n",
+			dev_name(dev), task_pid_nr(current),
+			dev->parent ? dev_name(dev->parent) : "none");
+		calltime = ktime_get();
+	}
+
+	return calltime;
 }
 
 static void initcall_debug_report(struct device *dev, ktime_t calltime,
-				  void *cb, int error)
+				  int error, pm_message_t state, char *info)
 {
 	ktime_t rettime;
-
-	if (!pm_print_times_enabled)
-		return;
+	s64 nsecs;
 
 	rettime = ktime_get();
-	dev_info(dev, "%pS returned %d after %Ld usecs\n", cb, error,
-		 (unsigned long long)ktime_us_delta(rettime, calltime));
+	nsecs = (s64) ktime_to_ns(ktime_sub(rettime, calltime));
+
+	if (pm_print_times_enabled) {
+		pr_info("call %s+ returned %d after %Ld usecs\n", dev_name(dev),
+			error, (unsigned long long)nsecs >> 10);
+	}
+
+	trace_device_pm_report_time(dev, info, nsecs, pm_verb(state.event),
+				    error);
 }
 
 /**
@@ -253,90 +241,6 @@ static void dpm_wait_for_children(struct device *dev, bool async)
        device_for_each_child(dev, &async, dpm_wait_fn);
 }
 
-static void dpm_wait_for_suppliers(struct device *dev, bool async)
-{
-	struct device_link *link;
-	int idx;
-
-	idx = device_links_read_lock();
-
-	/*
-	 * If the supplier goes away right after we've checked the link to it,
-	 * we'll wait for its completion to change the state, but that's fine,
-	 * because the only things that will block as a result are the SRCU
-	 * callbacks freeing the link objects for the links in the list we're
-	 * walking.
-	 */
-	list_for_each_entry_rcu_locked(link, &dev->links.suppliers, c_node)
-		if (READ_ONCE(link->status) != DL_STATE_DORMANT)
-			dpm_wait(link->supplier, async);
-
-	device_links_read_unlock(idx);
-}
-
-static bool dpm_wait_for_superior(struct device *dev, bool async)
-{
-	struct device *parent;
-
-	/*
-	 * If the device is resumed asynchronously and the parent's callback
-	 * deletes both the device and the parent itself, the parent object may
-	 * be freed while this function is running, so avoid that by reference
-	 * counting the parent once more unless the device has been deleted
-	 * already (in which case return right away).
-	 */
-	mutex_lock(&dpm_list_mtx);
-
-	if (!device_pm_initialized(dev)) {
-		mutex_unlock(&dpm_list_mtx);
-		return false;
-	}
-
-	parent = get_device(dev->parent);
-
-	mutex_unlock(&dpm_list_mtx);
-
-	dpm_wait(parent, async);
-	put_device(parent);
-
-	dpm_wait_for_suppliers(dev, async);
-
-	/*
-	 * If the parent's callback has deleted the device, attempting to resume
-	 * it would be invalid, so avoid doing that then.
-	 */
-	return device_pm_initialized(dev);
-}
-
-static void dpm_wait_for_consumers(struct device *dev, bool async)
-{
-	struct device_link *link;
-	int idx;
-
-	idx = device_links_read_lock();
-
-	/*
-	 * The status of a device link can only be changed from "dormant" by a
-	 * probe, but that cannot happen during system suspend/resume.  In
-	 * theory it can change to "dormant" at that time, but then it is
-	 * reasonable to wait for the target device anyway (eg. if it goes
-	 * away, it's better to wait for it to go away completely and then
-	 * continue instead of trying to continue in parallel with its
-	 * unregistration).
-	 */
-	list_for_each_entry_rcu_locked(link, &dev->links.consumers, s_node)
-		if (READ_ONCE(link->status) != DL_STATE_DORMANT)
-			dpm_wait(link->consumer, async);
-
-	device_links_read_unlock(idx);
-}
-
-static void dpm_wait_for_subordinate(struct device *dev, bool async)
-{
-	dpm_wait_for_children(dev, async);
-	dpm_wait_for_consumers(dev, async);
-}
-
 /**
  * pm_op - Return the PM operation appropriate for given PM event.
  * @ops: PM operations to choose from.
@@ -360,6 +264,7 @@ static pm_callback_t pm_op(const struct dev_pm_ops *ops, pm_message_t state)
 	case PM_EVENT_THAW:
 	case PM_EVENT_RECOVER:
 		return ops->thaw;
+		break;
 	case PM_EVENT_RESTORE:
 		return ops->restore;
 #endif /* CONFIG_HIBERNATE_CALLBACKS */
@@ -436,22 +341,21 @@ static pm_callback_t pm_noirq_op(const struct dev_pm_ops *ops, pm_message_t stat
 	return NULL;
 }
 
-static void pm_dev_dbg(struct device *dev, pm_message_t state, const char *info)
+static void pm_dev_dbg(struct device *dev, pm_message_t state, char *info)
 {
-	dev_dbg(dev, "%s%s%s driver flags: %x\n", info, pm_verb(state.event),
+	dev_dbg(dev, "%s%s%s\n", info, pm_verb(state.event),
 		((state.event & PM_EVENT_SLEEP) && device_may_wakeup(dev)) ?
-		", may wakeup" : "", dev->power.driver_flags);
+		", may wakeup" : "");
 }
 
-static void pm_dev_err(struct device *dev, pm_message_t state, const char *info,
+static void pm_dev_err(struct device *dev, pm_message_t state, char *info,
 			int error)
 {
-	dev_err(dev, "failed to %s%s: error %d\n", pm_verb(state.event), info,
-		error);
+	printk(KERN_ERR "PM: Device %s failed to %s%s: error %d\n",
+		dev_name(dev), pm_verb(state.event), info, error);
 }
 
-static void dpm_show_time(ktime_t starttime, pm_message_t state, int error,
-			  const char *info)
+static void dpm_show_time(ktime_t starttime, pm_message_t state, char *info)
 {
 	ktime_t calltime;
 	u64 usecs64;
@@ -463,15 +367,13 @@ static void dpm_show_time(ktime_t starttime, pm_message_t state, int error,
 	usecs = usecs64;
 	if (usecs == 0)
 		usecs = 1;
-
-	pm_pr_dbg("%s%s%s of devices %s after %ld.%03ld msecs\n",
-		  info ?: "", info ? " " : "", pm_verb(state.event),
-		  error ? "aborted" : "complete",
-		  usecs / USEC_PER_MSEC, usecs % USEC_PER_MSEC);
+	pr_info("PM: %s%s%s of devices complete after %ld.%03ld msecs\n",
+		info ?: "", info ? " " : "", pm_verb(state.event),
+		usecs / USEC_PER_MSEC, usecs % USEC_PER_MSEC);
 }
 
 static int dpm_run_callback(pm_callback_t cb, struct device *dev,
-			    pm_message_t state, const char *info)
+			    pm_message_t state, char *info)
 {
 	ktime_t calltime;
 	int error;
@@ -479,15 +381,13 @@ static int dpm_run_callback(pm_callback_t cb, struct device *dev,
 	if (!cb)
 		return 0;
 
-	calltime = initcall_debug_start(dev, cb);
+	calltime = initcall_debug_start(dev);
 
 	pm_dev_dbg(dev, state, info);
-	trace_device_pm_callback_start(dev, info, state.event);
 	error = cb(dev);
-	trace_device_pm_callback_end(dev, error);
-	suspend_report_result(dev, cb, error);
+	suspend_report_result(cb, error);
 
-	initcall_debug_report(dev, calltime, cb, error);
+	initcall_debug_report(dev, calltime, error, state, info);
 
 	return error;
 }
@@ -504,18 +404,18 @@ struct dpm_watchdog {
 
 /**
  * dpm_watchdog_handler - Driver suspend / resume watchdog handler.
- * @t: The timer that PM watchdog depends on.
+ * @data: Watchdog object address.
  *
  * Called when a driver has timed out suspending or resuming.
  * There's not much we can do here to recover so panic() to
  * capture a crash-dump in pstore.
  */
-static void dpm_watchdog_handler(struct timer_list *t)
+static void dpm_watchdog_handler(unsigned long data)
 {
-	struct dpm_watchdog *wd = from_timer(wd, t, timer);
+	struct dpm_watchdog *wd = (void *)data;
 
 	dev_emerg(wd->dev, "**** DPM device timeout ****\n");
-	show_stack(wd->tsk, NULL, KERN_EMERG);
+	show_stack(wd->tsk, NULL);
 	panic("%s %s: unrecoverable failure\n",
 		dev_driver_string(wd->dev), dev_name(wd->dev));
 }
@@ -532,9 +432,11 @@ static void dpm_watchdog_set(struct dpm_watchdog *wd, struct device *dev)
 	wd->dev = dev;
 	wd->tsk = current;
 
-	timer_setup_on_stack(timer, dpm_watchdog_handler, 0);
+	init_timer_on_stack(timer);
 	/* use same timeout value for both suspend and resume */
 	timer->expires = jiffies + HZ * CONFIG_DPM_WATCHDOG_TIMEOUT;
+	timer->function = dpm_watchdog_handler;
+	timer->data = (unsigned long)wd;
 	add_timer(timer);
 }
 
@@ -558,81 +460,24 @@ static void dpm_watchdog_clear(struct dpm_watchdog *wd)
 /*------------------------- Resume routines -------------------------*/
 
 /**
- * dev_pm_skip_resume - System-wide device resume optimization check.
- * @dev: Target device.
- *
- * Return:
- * - %false if the transition under way is RESTORE.
- * - Return value of dev_pm_skip_suspend() if the transition under way is THAW.
- * - The logical negation of %power.must_resume otherwise (that is, when the
- *   transition under way is RESUME).
- */
-bool dev_pm_skip_resume(struct device *dev)
-{
-	if (pm_transition.event == PM_EVENT_RESTORE)
-		return false;
-
-	if (pm_transition.event == PM_EVENT_THAW)
-		return dev_pm_skip_suspend(dev);
-
-	return !dev->power.must_resume;
-}
-
-/**
- * __device_resume_noirq - Execute a "noirq resume" callback for given device.
+ * device_resume_noirq - Execute an "early resume" callback for given device.
  * @dev: Device to handle.
  * @state: PM transition of the system being carried out.
- * @async: If true, the device is being resumed asynchronously.
  *
  * The driver of @dev will not receive interrupts while this function is being
  * executed.
  */
-static void __device_resume_noirq(struct device *dev, pm_message_t state, bool async)
+static int device_resume_noirq(struct device *dev, pm_message_t state)
 {
 	pm_callback_t callback = NULL;
-	const char *info = NULL;
-	bool skip_resume;
+	char *info = NULL;
 	int error = 0;
 
 	TRACE_DEVICE(dev);
 	TRACE_RESUME(0);
 
-	if (dev->power.syscore || dev->power.direct_complete)
+	if (dev->power.syscore)
 		goto Out;
-
-	if (!dev->power.is_noirq_suspended) {
-		/*
-		 * This means that system suspend has been aborted in the noirq
-		 * phase before invoking the noirq suspend callback for the
-		 * device, so if device_suspend_late() has left it in suspend,
-		 * device_resume_early() should leave it in suspend either in
-		 * case the early resume of it depends on the noirq resume that
-		 * has not run.
-		 */
-		if (dev_pm_skip_suspend(dev))
-			dev->power.must_resume = false;
-
-		goto Out;
-	}
-
-	if (!dpm_wait_for_superior(dev, async))
-		goto Out;
-
-	skip_resume = dev_pm_skip_resume(dev);
-	/*
-	 * If the driver callback is skipped below or by the middle layer
-	 * callback and device_resume_early() also skips the driver callback for
-	 * this device later, it needs to appear as "suspended" to PM-runtime,
-	 * so change its status accordingly.
-	 *
-	 * Otherwise, the device is going to be resumed, so set its PM-runtime
-	 * status to "active", but do that only if DPM_FLAG_SMART_SUSPEND is set
-	 * to avoid confusing drivers that don't use it.
-	 */
-	if (skip_resume)
-		pm_runtime_set_suspended(dev);
-	else if (dev_pm_skip_suspend(dev))
-		pm_runtime_set_active(dev);
 
 	if (dev->pm_domain) {
 		info = "noirq power domain ";
@@ -647,141 +492,73 @@ static void __device_resume_noirq(struct device *dev, pm_message_t state, bool a
 		info = "noirq bus ";
 		callback = pm_noirq_op(dev->bus->pm, state);
 	}
-	if (callback)
-		goto Run;
 
-	if (skip_resume)
-		goto Skip;
-
-	if (dev->driver && dev->driver->pm) {
+	if (!callback && dev->driver && dev->driver->pm) {
 		info = "noirq driver ";
 		callback = pm_noirq_op(dev->driver->pm, state);
 	}
 
-Run:
 	error = dpm_run_callback(callback, dev, state, info);
 
-Skip:
-	dev->power.is_noirq_suspended = false;
-
-Out:
-	complete_all(&dev->power.completion);
+ Out:
 	TRACE_RESUME(error);
-
-	if (error) {
-		suspend_stats.failed_resume_noirq++;
-		dpm_save_failed_step(SUSPEND_RESUME_NOIRQ);
-		dpm_save_failed_dev(dev_name(dev));
-		pm_dev_err(dev, state, async ? " async noirq" : " noirq", error);
-	}
-}
-
-static bool is_async(struct device *dev)
-{
-	return dev->power.async_suspend && pm_async_enabled
-		&& !pm_trace_is_enabled();
-}
-
-static bool dpm_async_fn(struct device *dev, async_func_t func)
-{
-	reinit_completion(&dev->power.completion);
-
-	if (!is_async(dev))
-		return false;
-
-	get_device(dev);
-
-	if (async_schedule_dev_nocall(func, dev))
-		return true;
-
-	put_device(dev);
-
-	return false;
-}
-
-static void async_resume_noirq(void *data, async_cookie_t cookie)
-{
-	struct device *dev = data;
-
-	__device_resume_noirq(dev, pm_transition, true);
-	put_device(dev);
-}
-
-static void device_resume_noirq(struct device *dev)
-{
-	if (dpm_async_fn(dev, async_resume_noirq))
-		return;
-
-	__device_resume_noirq(dev, pm_transition, false);
-}
-
-static void dpm_noirq_resume_devices(pm_message_t state)
-{
-	struct device *dev;
-	ktime_t starttime = ktime_get();
-
-	trace_suspend_resume(TPS("dpm_resume_noirq"), state.event, true);
-	mutex_lock(&dpm_list_mtx);
-	pm_transition = state;
-
-	while (!list_empty(&dpm_noirq_list)) {
-		dev = to_device(dpm_noirq_list.next);
-		get_device(dev);
-		list_move_tail(&dev->power.entry, &dpm_late_early_list);
-
-		mutex_unlock(&dpm_list_mtx);
-
-		device_resume_noirq(dev);
-
-		put_device(dev);
-
-		mutex_lock(&dpm_list_mtx);
-	}
-	mutex_unlock(&dpm_list_mtx);
-	async_synchronize_full();
-	dpm_show_time(starttime, state, 0, "noirq");
-	trace_suspend_resume(TPS("dpm_resume_noirq"), state.event, false);
+	return error;
 }
 
 /**
  * dpm_resume_noirq - Execute "noirq resume" callbacks for all devices.
  * @state: PM transition of the system being carried out.
  *
- * Invoke the "noirq" resume callbacks for all devices in dpm_noirq_list and
- * allow device drivers' interrupt handlers to be called.
+ * Call the "noirq" resume handlers for all devices in dpm_noirq_list and
+ * enable device drivers to receive interrupts.
  */
-void dpm_resume_noirq(pm_message_t state)
+static void dpm_resume_noirq(pm_message_t state)
 {
-	dpm_noirq_resume_devices(state);
+	ktime_t starttime = ktime_get();
 
+	mutex_lock(&dpm_list_mtx);
+	while (!list_empty(&dpm_noirq_list)) {
+		struct device *dev = to_device(dpm_noirq_list.next);
+		int error;
+
+		get_device(dev);
+		list_move_tail(&dev->power.entry, &dpm_late_early_list);
+		mutex_unlock(&dpm_list_mtx);
+
+		error = device_resume_noirq(dev, state);
+		if (error) {
+			suspend_stats.failed_resume_noirq++;
+			dpm_save_failed_step(SUSPEND_RESUME_NOIRQ);
+			dpm_save_failed_dev(dev_name(dev));
+			pm_dev_err(dev, state, " noirq", error);
+		}
+
+		mutex_lock(&dpm_list_mtx);
+		put_device(dev);
+	}
+	mutex_unlock(&dpm_list_mtx);
+	dpm_show_time(starttime, state, "noirq");
 	resume_device_irqs();
-	device_wakeup_disarm_wake_irqs();
+	cpuidle_resume();
 }
 
 /**
- * __device_resume_early - Execute an "early resume" callback for given device.
+ * device_resume_early - Execute an "early resume" callback for given device.
  * @dev: Device to handle.
  * @state: PM transition of the system being carried out.
- * @async: If true, the device is being resumed asynchronously.
  *
  * Runtime PM is disabled for @dev while this function is being executed.
  */
-static void __device_resume_early(struct device *dev, pm_message_t state, bool async)
+static int device_resume_early(struct device *dev, pm_message_t state)
 {
 	pm_callback_t callback = NULL;
-	const char *info = NULL;
+	char *info = NULL;
 	int error = 0;
 
 	TRACE_DEVICE(dev);
 	TRACE_RESUME(0);
 
-	if (dev->power.syscore || dev->power.direct_complete)
-		goto Out;
-
-	if (!dev->power.is_late_suspended)
-		goto Out;
-
-	if (!dpm_wait_for_superior(dev, async))
+	if (dev->power.syscore)
 		goto Out;
 
 	if (dev->pm_domain) {
@@ -797,83 +574,51 @@ static void __device_resume_early(struct device *dev, pm_message_t state, bool a
 		info = "early bus ";
 		callback = pm_late_early_op(dev->bus->pm, state);
 	}
-	if (callback)
-		goto Run;
 
-	if (dev_pm_skip_resume(dev))
-		goto Skip;
-
-	if (dev->driver && dev->driver->pm) {
+	if (!callback && dev->driver && dev->driver->pm) {
 		info = "early driver ";
 		callback = pm_late_early_op(dev->driver->pm, state);
 	}
 
-Run:
 	error = dpm_run_callback(callback, dev, state, info);
 
-Skip:
-	dev->power.is_late_suspended = false;
-
-Out:
+ Out:
 	TRACE_RESUME(error);
 
 	pm_runtime_enable(dev);
-	complete_all(&dev->power.completion);
-
-	if (error) {
-		suspend_stats.failed_resume_early++;
-		dpm_save_failed_step(SUSPEND_RESUME_EARLY);
-		dpm_save_failed_dev(dev_name(dev));
-		pm_dev_err(dev, state, async ? " async early" : " early", error);
-	}
-}
-
-static void async_resume_early(void *data, async_cookie_t cookie)
-{
-	struct device *dev = data;
-
-	__device_resume_early(dev, pm_transition, true);
-	put_device(dev);
-}
-
-static void device_resume_early(struct device *dev)
-{
-	if (dpm_async_fn(dev, async_resume_early))
-		return;
-
-	__device_resume_early(dev, pm_transition, false);
+	return error;
 }
 
 /**
  * dpm_resume_early - Execute "early resume" callbacks for all devices.
  * @state: PM transition of the system being carried out.
  */
-void dpm_resume_early(pm_message_t state)
+static void dpm_resume_early(pm_message_t state)
 {
-	struct device *dev;
 	ktime_t starttime = ktime_get();
 
-	trace_suspend_resume(TPS("dpm_resume_early"), state.event, true);
 	mutex_lock(&dpm_list_mtx);
-	pm_transition = state;
-
 	while (!list_empty(&dpm_late_early_list)) {
-		dev = to_device(dpm_late_early_list.next);
+		struct device *dev = to_device(dpm_late_early_list.next);
+		int error;
+
 		get_device(dev);
 		list_move_tail(&dev->power.entry, &dpm_suspended_list);
-
 		mutex_unlock(&dpm_list_mtx);
 
-		device_resume_early(dev);
-
-		put_device(dev);
+		error = device_resume_early(dev, state);
+		if (error) {
+			suspend_stats.failed_resume_early++;
+			dpm_save_failed_step(SUSPEND_RESUME_EARLY);
+			dpm_save_failed_dev(dev_name(dev));
+			pm_dev_err(dev, state, " early", error);
+		}
 
 		mutex_lock(&dpm_list_mtx);
+		put_device(dev);
 	}
 	mutex_unlock(&dpm_list_mtx);
-	async_synchronize_full();
-	dpm_show_time(starttime, state, 0, "early");
-	trace_suspend_resume(TPS("dpm_resume_early"), state.event, false);
+	dpm_show_time(starttime, state, "early");
 }
 
 /**
@@ -888,15 +633,15 @@ void dpm_resume_start(pm_message_t state)
 EXPORT_SYMBOL_GPL(dpm_resume_start);
 
 /**
- * __device_resume - Execute "resume" callbacks for given device.
+ * device_resume - Execute "resume" callbacks for given device.
  * @dev: Device to handle.
  * @state: PM transition of the system being carried out.
  * @async: If true, the device is being resumed asynchronously.
  */
-static void __device_resume(struct device *dev, pm_message_t state, bool async)
+static int device_resume(struct device *dev, pm_message_t state, bool async)
 {
 	pm_callback_t callback = NULL;
-	const char *info = NULL;
+	char *info = NULL;
 	int error = 0;
 	DECLARE_DPM_WATCHDOG_ON_STACK(wd);
 
@@ -906,20 +651,7 @@ static void __device_resume(struct device *dev, pm_message_t state, bool async)
 	if (dev->power.syscore)
 		goto Complete;
 
-	if (!dev->power.is_suspended)
-		goto Complete;
-
-	dev->power.is_suspended = false;
-
-	if (dev->power.direct_complete) {
-		/* Match the pm_runtime_disable() in __device_suspend(). */
-		pm_runtime_enable(dev);
-		goto Complete;
-	}
-
-	if (!dpm_wait_for_superior(dev, async))
-		goto Complete;
-
+	dpm_wait(dev->parent, async);
 	dpm_watchdog_set(&wd, dev);
 	device_lock(dev);
 
@@ -928,6 +660,9 @@ static void __device_resume(struct device *dev, pm_message_t state, bool async)
 	 * a resumed device, even if the device hasn't been completed yet.
 	 */
 	dev->power.is_prepared = false;
+
+	if (!dev->power.is_suspended)
+		goto Unlock;
 
 	if (dev->pm_domain) {
 		info = "power domain ";
@@ -941,10 +676,16 @@ static void __device_resume(struct device *dev, pm_message_t state, bool async)
 		goto Driver;
 	}
 
-	if (dev->class && dev->class->pm) {
-		info = "class ";
-		callback = pm_op(dev->class->pm, state);
-		goto Driver;
+	if (dev->class) {
+		if (dev->class->pm) {
+			info = "class ";
+			callback = pm_op(dev->class->pm, state);
+			goto Driver;
+		} else if (dev->class->resume) {
+			info = "legacy class ";
+			callback = dev->class->resume;
+			goto End;
+		}
 	}
 
 	if (dev->bus) {
@@ -966,7 +707,9 @@ static void __device_resume(struct device *dev, pm_message_t state, bool async)
 
  End:
 	error = dpm_run_callback(callback, dev, state, info);
+	dev->power.is_suspended = false;
 
+ Unlock:
 	device_unlock(dev);
 	dpm_watchdog_clear(&wd);
 
@@ -975,28 +718,24 @@ static void __device_resume(struct device *dev, pm_message_t state, bool async)
 
 	TRACE_RESUME(error);
 
-	if (error) {
-		suspend_stats.failed_resume++;
-		dpm_save_failed_step(SUSPEND_RESUME);
-		dpm_save_failed_dev(dev_name(dev));
-		pm_dev_err(dev, state, async ? " async" : "", error);
-	}
+	return error;
 }
 
 static void async_resume(void *data, async_cookie_t cookie)
 {
-	struct device *dev = data;
+	struct device *dev = (struct device *)data;
+	int error;
 
-	__device_resume(dev, pm_transition, true);
+	error = device_resume(dev, pm_transition, true);
+	if (error)
+		pm_dev_err(dev, pm_transition, " async", error);
 	put_device(dev);
 }
 
-static void device_resume(struct device *dev)
+static bool is_async(struct device *dev)
 {
-	if (dpm_async_fn(dev, async_resume))
-		return;
-
-	__device_resume(dev, pm_transition, false);
+	return dev->power.async_suspend && pm_async_enabled
+		&& !pm_trace_is_enabled();
 }
 
 /**
@@ -1011,40 +750,45 @@ void dpm_resume(pm_message_t state)
 	struct device *dev;
 	ktime_t starttime = ktime_get();
 
-	trace_suspend_resume(TPS("dpm_resume"), state.event, true);
 	might_sleep();
 
 	mutex_lock(&dpm_list_mtx);
 	pm_transition = state;
 	async_error = 0;
 
+	list_for_each_entry(dev, &dpm_suspended_list, power.entry) {
+		reinit_completion(&dev->power.completion);
+		if (is_async(dev)) {
+			get_device(dev);
+			async_schedule(async_resume, dev);
+		}
+	}
+
 	while (!list_empty(&dpm_suspended_list)) {
 		dev = to_device(dpm_suspended_list.next);
-
 		get_device(dev);
+		if (!is_async(dev)) {
+			int error;
 
-		mutex_unlock(&dpm_list_mtx);
+			mutex_unlock(&dpm_list_mtx);
 
-		device_resume(dev);
+			error = device_resume(dev, state, false);
+			if (error) {
+				suspend_stats.failed_resume++;
+				dpm_save_failed_step(SUSPEND_RESUME);
+				dpm_save_failed_dev(dev_name(dev));
+				pm_dev_err(dev, state, "", error);
+			}
 
-		mutex_lock(&dpm_list_mtx);
-
+			mutex_lock(&dpm_list_mtx);
+		}
 		if (!list_empty(&dev->power.entry))
 			list_move_tail(&dev->power.entry, &dpm_prepared_list);
-
-		mutex_unlock(&dpm_list_mtx);
-
 		put_device(dev);
-
-		mutex_lock(&dpm_list_mtx);
 	}
 	mutex_unlock(&dpm_list_mtx);
 	async_synchronize_full();
-	dpm_show_time(starttime, state, 0, NULL);
-
-	cpufreq_resume();
-	devfreq_resume();
-	trace_suspend_resume(TPS("dpm_resume"), state.event, false);
+	dpm_show_time(starttime, state, NULL);
 }
 
 /**
@@ -1055,10 +799,10 @@ void dpm_resume(pm_message_t state)
 static void device_complete(struct device *dev, pm_message_t state)
 {
 	void (*callback)(struct device *) = NULL;
-	const char *info = NULL;
+	char *info = NULL;
 
 	if (dev->power.syscore)
-		goto out;
+		return;
 
 	device_lock(dev);
 
@@ -1088,7 +832,6 @@ static void device_complete(struct device *dev, pm_message_t state)
 
 	device_unlock(dev);
 
-out:
 	pm_runtime_put(dev);
 }
 
@@ -1103,7 +846,6 @@ void dpm_complete(pm_message_t state)
 {
 	struct list_head list;
 
-	trace_suspend_resume(TPS("dpm_complete"), state.event, true);
 	might_sleep();
 
 	INIT_LIST_HEAD(&list);
@@ -1114,23 +856,15 @@ void dpm_complete(pm_message_t state)
 		get_device(dev);
 		dev->power.is_prepared = false;
 		list_move(&dev->power.entry, &list);
-
 		mutex_unlock(&dpm_list_mtx);
 
-		trace_device_pm_callback_start(dev, "", state.event);
 		device_complete(dev, state);
-		trace_device_pm_callback_end(dev, 0);
-
-		put_device(dev);
 
 		mutex_lock(&dpm_list_mtx);
+		put_device(dev);
 	}
 	list_splice(&list, &dpm_list);
 	mutex_unlock(&dpm_list_mtx);
-
-	/* Allow device probing and trigger re-probing of deferred devices */
-	device_unblock_probing();
-	trace_suspend_resume(TPS("dpm_complete"), state.event, false);
 }
 
 /**
@@ -1171,47 +905,21 @@ static pm_message_t resume_event(pm_message_t sleep_state)
 	return PMSG_ON;
 }
 
-static void dpm_superior_set_must_resume(struct device *dev)
-{
-	struct device_link *link;
-	int idx;
-
-	if (dev->parent)
-		dev->parent->power.must_resume = true;
-
-	idx = device_links_read_lock();
-
-	list_for_each_entry_rcu_locked(link, &dev->links.suppliers, c_node)
-		link->supplier->power.must_resume = true;
-
-	device_links_read_unlock(idx);
-}
-
 /**
- * __device_suspend_noirq - Execute a "noirq suspend" callback for given device.
+ * device_suspend_noirq - Execute a "late suspend" callback for given device.
  * @dev: Device to handle.
  * @state: PM transition of the system being carried out.
- * @async: If true, the device is being suspended asynchronously.
  *
  * The driver of @dev will not receive interrupts while this function is being
  * executed.
  */
-static int __device_suspend_noirq(struct device *dev, pm_message_t state, bool async)
+static int device_suspend_noirq(struct device *dev, pm_message_t state)
 {
 	pm_callback_t callback = NULL;
-	const char *info = NULL;
-	int error = 0;
+	char *info = NULL;
 
-	TRACE_DEVICE(dev);
-	TRACE_SUSPEND(0);
-
-	dpm_wait_for_subordinate(dev, async);
-
-	if (async_error)
-		goto Complete;
-
-	if (dev->power.syscore || dev->power.direct_complete)
-		goto Complete;
+	if (dev->power.syscore)
+		return 0;
 
 	if (dev->pm_domain) {
 		info = "noirq power domain ";
@@ -1226,185 +934,80 @@ static int __device_suspend_noirq(struct device *dev, pm_message_t state, bool a
 		info = "noirq bus ";
 		callback = pm_noirq_op(dev->bus->pm, state);
 	}
-	if (callback)
-		goto Run;
 
-	if (dev_pm_skip_suspend(dev))
-		goto Skip;
-
-	if (dev->driver && dev->driver->pm) {
+	if (!callback && dev->driver && dev->driver->pm) {
 		info = "noirq driver ";
 		callback = pm_noirq_op(dev->driver->pm, state);
 	}
 
-Run:
-	error = dpm_run_callback(callback, dev, state, info);
-	if (error) {
-		async_error = error;
-		goto Complete;
-	}
-
-Skip:
-	dev->power.is_noirq_suspended = true;
-
-	/*
-	 * Devices must be resumed unless they are explicitly allowed to be left
-	 * in suspend, but even in that case skipping the resume of devices that
-	 * were in use right before the system suspend (as indicated by their
-	 * runtime PM usage counters and child counters) would be suboptimal.
-	 */
-	if (!(dev_pm_test_driver_flags(dev, DPM_FLAG_MAY_SKIP_RESUME) &&
-	      dev->power.may_skip_resume) || !pm_runtime_need_not_resume(dev))
-		dev->power.must_resume = true;
-
-	if (dev->power.must_resume)
-		dpm_superior_set_must_resume(dev);
-
-Complete:
-	complete_all(&dev->power.completion);
-	TRACE_SUSPEND(error);
-	return error;
-}
-
-static void async_suspend_noirq(void *data, async_cookie_t cookie)
-{
-	struct device *dev = data;
-	int error;
-
-	error = __device_suspend_noirq(dev, pm_transition, true);
-	if (error) {
-		dpm_save_failed_dev(dev_name(dev));
-		pm_dev_err(dev, pm_transition, " async", error);
-	}
-
-	put_device(dev);
-}
-
-static int device_suspend_noirq(struct device *dev)
-{
-	if (dpm_async_fn(dev, async_suspend_noirq))
-		return 0;
-
-	return __device_suspend_noirq(dev, pm_transition, false);
-}
-
-static int dpm_noirq_suspend_devices(pm_message_t state)
-{
-	ktime_t starttime = ktime_get();
-	int error = 0;
-
-	trace_suspend_resume(TPS("dpm_suspend_noirq"), state.event, true);
-	mutex_lock(&dpm_list_mtx);
-	pm_transition = state;
-	async_error = 0;
-
-	while (!list_empty(&dpm_late_early_list)) {
-		struct device *dev = to_device(dpm_late_early_list.prev);
-
-		get_device(dev);
-		mutex_unlock(&dpm_list_mtx);
-
-		error = device_suspend_noirq(dev);
-
-		mutex_lock(&dpm_list_mtx);
-
-		if (error) {
-			pm_dev_err(dev, state, " noirq", error);
-			dpm_save_failed_dev(dev_name(dev));
-		} else if (!list_empty(&dev->power.entry)) {
-			list_move(&dev->power.entry, &dpm_noirq_list);
-		}
-
-		mutex_unlock(&dpm_list_mtx);
-
-		put_device(dev);
-
-		mutex_lock(&dpm_list_mtx);
-
-		if (error || async_error)
-			break;
-	}
-	mutex_unlock(&dpm_list_mtx);
-	async_synchronize_full();
-	if (!error)
-		error = async_error;
-
-	if (error) {
-		suspend_stats.failed_suspend_noirq++;
-		dpm_save_failed_step(SUSPEND_SUSPEND_NOIRQ);
-	}
-	dpm_show_time(starttime, state, error, "noirq");
-	trace_suspend_resume(TPS("dpm_suspend_noirq"), state.event, false);
-	return error;
+	return dpm_run_callback(callback, dev, state, info);
 }
 
 /**
  * dpm_suspend_noirq - Execute "noirq suspend" callbacks for all devices.
  * @state: PM transition of the system being carried out.
  *
- * Prevent device drivers' interrupt handlers from being called and invoke
- * "noirq" suspend callbacks for all non-sysdev devices.
+ * Prevent device drivers from receiving interrupts and call the "noirq" suspend
+ * handlers for all non-sysdev devices.
  */
-int dpm_suspend_noirq(pm_message_t state)
+static int dpm_suspend_noirq(pm_message_t state)
 {
-	int ret;
+	ktime_t starttime = ktime_get();
+	int error = 0;
 
-	device_wakeup_arm_wake_irqs();
+	cpuidle_pause();
 	suspend_device_irqs();
+	mutex_lock(&dpm_list_mtx);
+	while (!list_empty(&dpm_late_early_list)) {
+		struct device *dev = to_device(dpm_late_early_list.prev);
 
-	ret = dpm_noirq_suspend_devices(state);
-	if (ret)
+		get_device(dev);
+		mutex_unlock(&dpm_list_mtx);
+
+		error = device_suspend_noirq(dev, state);
+
+		mutex_lock(&dpm_list_mtx);
+		if (error) {
+			pm_dev_err(dev, state, " noirq", error);
+			suspend_stats.failed_suspend_noirq++;
+			dpm_save_failed_step(SUSPEND_SUSPEND_NOIRQ);
+			dpm_save_failed_dev(dev_name(dev));
+			put_device(dev);
+			break;
+		}
+		if (!list_empty(&dev->power.entry))
+			list_move(&dev->power.entry, &dpm_noirq_list);
+		put_device(dev);
+
+		if (pm_wakeup_pending()) {
+			error = -EBUSY;
+			break;
+		}
+	}
+	mutex_unlock(&dpm_list_mtx);
+	if (error)
 		dpm_resume_noirq(resume_event(state));
-
-	return ret;
-}
-
-static void dpm_propagate_wakeup_to_parent(struct device *dev)
-{
-	struct device *parent = dev->parent;
-
-	if (!parent)
-		return;
-
-	spin_lock_irq(&parent->power.lock);
-
-	if (device_wakeup_path(dev) && !parent->power.ignore_children)
-		parent->power.wakeup_path = true;
-
-	spin_unlock_irq(&parent->power.lock);
+	else
+		dpm_show_time(starttime, state, "noirq");
+	return error;
 }
 
 /**
- * __device_suspend_late - Execute a "late suspend" callback for given device.
+ * device_suspend_late - Execute a "late suspend" callback for given device.
  * @dev: Device to handle.
  * @state: PM transition of the system being carried out.
- * @async: If true, the device is being suspended asynchronously.
  *
  * Runtime PM is disabled for @dev while this function is being executed.
  */
-static int __device_suspend_late(struct device *dev, pm_message_t state, bool async)
+static int device_suspend_late(struct device *dev, pm_message_t state)
 {
 	pm_callback_t callback = NULL;
-	const char *info = NULL;
-	int error = 0;
-
-	TRACE_DEVICE(dev);
-	TRACE_SUSPEND(0);
+	char *info = NULL;
 
 	__pm_runtime_disable(dev, false);
 
-	dpm_wait_for_subordinate(dev, async);
-
-	if (async_error)
-		goto Complete;
-
-	if (pm_wakeup_pending()) {
-		async_error = -EBUSY;
-		goto Complete;
-	}
-
-	if (dev->power.syscore || dev->power.direct_complete)
-		goto Complete;
+	if (dev->power.syscore)
+		return 0;
 
 	if (dev->pm_domain) {
 		info = "late power domain ";
@@ -1419,109 +1022,57 @@ static int __device_suspend_late(struct device *dev, pm_message_t state, bool as
 		info = "late bus ";
 		callback = pm_late_early_op(dev->bus->pm, state);
 	}
-	if (callback)
-		goto Run;
 
-	if (dev_pm_skip_suspend(dev))
-		goto Skip;
-
-	if (dev->driver && dev->driver->pm) {
+	if (!callback && dev->driver && dev->driver->pm) {
 		info = "late driver ";
 		callback = pm_late_early_op(dev->driver->pm, state);
 	}
 
-Run:
-	error = dpm_run_callback(callback, dev, state, info);
-	if (error) {
-		async_error = error;
-		goto Complete;
-	}
-	dpm_propagate_wakeup_to_parent(dev);
-
-Skip:
-	dev->power.is_late_suspended = true;
-
-Complete:
-	TRACE_SUSPEND(error);
-	complete_all(&dev->power.completion);
-	return error;
-}
-
-static void async_suspend_late(void *data, async_cookie_t cookie)
-{
-	struct device *dev = data;
-	int error;
-
-	error = __device_suspend_late(dev, pm_transition, true);
-	if (error) {
-		dpm_save_failed_dev(dev_name(dev));
-		pm_dev_err(dev, pm_transition, " async", error);
-	}
-	put_device(dev);
-}
-
-static int device_suspend_late(struct device *dev)
-{
-	if (dpm_async_fn(dev, async_suspend_late))
-		return 0;
-
-	return __device_suspend_late(dev, pm_transition, false);
+	return dpm_run_callback(callback, dev, state, info);
 }
 
 /**
  * dpm_suspend_late - Execute "late suspend" callbacks for all devices.
  * @state: PM transition of the system being carried out.
  */
-int dpm_suspend_late(pm_message_t state)
+static int dpm_suspend_late(pm_message_t state)
 {
 	ktime_t starttime = ktime_get();
 	int error = 0;
 
-	trace_suspend_resume(TPS("dpm_suspend_late"), state.event, true);
-	wake_up_all_idle_cpus();
 	mutex_lock(&dpm_list_mtx);
-	pm_transition = state;
-	async_error = 0;
-
 	while (!list_empty(&dpm_suspended_list)) {
 		struct device *dev = to_device(dpm_suspended_list.prev);
 
 		get_device(dev);
-
 		mutex_unlock(&dpm_list_mtx);
 
-		error = device_suspend_late(dev);
+		error = device_suspend_late(dev, state);
 
 		mutex_lock(&dpm_list_mtx);
-
-		if (!list_empty(&dev->power.entry))
-			list_move(&dev->power.entry, &dpm_late_early_list);
-
 		if (error) {
 			pm_dev_err(dev, state, " late", error);
+			suspend_stats.failed_suspend_late++;
+			dpm_save_failed_step(SUSPEND_SUSPEND_LATE);
 			dpm_save_failed_dev(dev_name(dev));
+			put_device(dev);
+			break;
 		}
-
-		mutex_unlock(&dpm_list_mtx);
-
+		if (!list_empty(&dev->power.entry))
+			list_move(&dev->power.entry, &dpm_late_early_list);
 		put_device(dev);
 
-		mutex_lock(&dpm_list_mtx);
-
-		if (error || async_error)
+		if (pm_wakeup_pending()) {
+			error = -EBUSY;
 			break;
+		}
 	}
 	mutex_unlock(&dpm_list_mtx);
-	async_synchronize_full();
-	if (!error)
-		error = async_error;
-	if (error) {
-		suspend_stats.failed_suspend_late++;
-		dpm_save_failed_step(SUSPEND_SUSPEND_LATE);
+	if (error)
 		dpm_resume_early(resume_event(state));
-	}
-	dpm_show_time(starttime, state, error, "late");
-	trace_suspend_resume(TPS("dpm_suspend_late"), state.event, false);
+	else
+		dpm_show_time(starttime, state, "late");
+
 	return error;
 }
 
@@ -1531,20 +1082,17 @@ int dpm_suspend_late(pm_message_t state)
  */
 int dpm_suspend_end(pm_message_t state)
 {
-	ktime_t starttime = ktime_get();
-	int error;
-
-	error = dpm_suspend_late(state);
+	int error = dpm_suspend_late(state);
 	if (error)
-		goto out;
+		return error;
 
 	error = dpm_suspend_noirq(state);
-	if (error)
+	if (error) {
 		dpm_resume_early(resume_event(state));
+		return error;
+	}
 
-out:
-	dpm_show_time(starttime, state, error, "end");
-	return error;
+	return 0;
 }
 EXPORT_SYMBOL_GPL(dpm_suspend_end);
 
@@ -1553,51 +1101,26 @@ EXPORT_SYMBOL_GPL(dpm_suspend_end);
  * @dev: Device to suspend.
  * @state: PM transition of the system being carried out.
  * @cb: Suspend callback to execute.
- * @info: string description of caller.
  */
 static int legacy_suspend(struct device *dev, pm_message_t state,
 			  int (*cb)(struct device *dev, pm_message_t state),
-			  const char *info)
+			  char *info)
 {
 	int error;
 	ktime_t calltime;
 
-	calltime = initcall_debug_start(dev, cb);
+	calltime = initcall_debug_start(dev);
 
-	trace_device_pm_callback_start(dev, info, state.event);
 	error = cb(dev, state);
-	trace_device_pm_callback_end(dev, error);
-	suspend_report_result(dev, cb, error);
+	suspend_report_result(cb, error);
 
-	initcall_debug_report(dev, calltime, cb, error);
+	initcall_debug_report(dev, calltime, error, state, info);
 
 	return error;
 }
 
-static void dpm_clear_superiors_direct_complete(struct device *dev)
-{
-	struct device_link *link;
-	int idx;
-
-	if (dev->parent) {
-		spin_lock_irq(&dev->parent->power.lock);
-		dev->parent->power.direct_complete = false;
-		spin_unlock_irq(&dev->parent->power.lock);
-	}
-
-	idx = device_links_read_lock();
-
-	list_for_each_entry_rcu_locked(link, &dev->links.suppliers, c_node) {
-		spin_lock_irq(&link->supplier->power.lock);
-		link->supplier->power.direct_complete = false;
-		spin_unlock_irq(&link->supplier->power.lock);
-	}
-
-	device_links_read_unlock(idx);
-}
-
 /**
- * __device_suspend - Execute "suspend" callbacks for given device.
+ * device_suspend - Execute "suspend" callbacks for given device.
  * @dev: Device to handle.
  * @state: PM transition of the system being carried out.
  * @async: If true, the device is being suspended asynchronously.
@@ -1605,62 +1128,31 @@ static void dpm_clear_superiors_direct_complete(struct device *dev)
 static int __device_suspend(struct device *dev, pm_message_t state, bool async)
 {
 	pm_callback_t callback = NULL;
-	const char *info = NULL;
+	char *info = NULL;
 	int error = 0;
 	DECLARE_DPM_WATCHDOG_ON_STACK(wd);
 
-	TRACE_DEVICE(dev);
-	TRACE_SUSPEND(0);
+	dpm_wait_for_children(dev, async);
 
-	dpm_wait_for_subordinate(dev, async);
-
-	if (async_error) {
-		dev->power.direct_complete = false;
+	if (async_error)
 		goto Complete;
-	}
 
 	/*
-	 * Wait for possible runtime PM transitions of the device in progress
-	 * to complete and if there's a runtime resume request pending for it,
-	 * resume it before proceeding with invoking the system-wide suspend
-	 * callbacks for it.
-	 *
-	 * If the system-wide suspend callbacks below change the configuration
-	 * of the device, they must disable runtime PM for it or otherwise
-	 * ensure that its runtime-resume callbacks will not be confused by that
-	 * change in case they are invoked going forward.
+	 * If a device configured to wake up the system from sleep states
+	 * has been suspended at run time and there's a resume request pending
+	 * for it, this is equivalent to the device signaling wakeup, so the
+	 * system suspend operation should be aborted.
 	 */
-	pm_runtime_barrier(dev);
+	if (pm_runtime_barrier(dev) && device_may_wakeup(dev))
+		pm_wakeup_event(dev, 0);
 
 	if (pm_wakeup_pending()) {
-		dev->power.direct_complete = false;
 		async_error = -EBUSY;
 		goto Complete;
 	}
 
 	if (dev->power.syscore)
 		goto Complete;
-
-	/* Avoid direct_complete to let wakeup_path propagate. */
-	if (device_may_wakeup(dev) || device_wakeup_path(dev))
-		dev->power.direct_complete = false;
-
-	if (dev->power.direct_complete) {
-		if (pm_runtime_status_suspended(dev)) {
-			pm_runtime_disable(dev);
-			if (pm_runtime_status_suspended(dev)) {
-				pm_dev_dbg(dev, state, "direct-complete ");
-				dev->power.is_suspended = true;
-				goto Complete;
-			}
-
-			pm_runtime_enable(dev);
-		}
-		dev->power.direct_complete = false;
-	}
-
-	dev->power.may_skip_resume = true;
-	dev->power.must_resume = !dev_pm_test_driver_flags(dev, DPM_FLAG_MAY_SKIP_RESUME);
 
 	dpm_watchdog_set(&wd, dev);
 	device_lock(dev);
@@ -1677,10 +1169,17 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
 		goto Run;
 	}
 
-	if (dev->class && dev->class->pm) {
-		info = "class ";
-		callback = pm_op(dev->class->pm, state);
-		goto Run;
+	if (dev->class) {
+		if (dev->class->pm) {
+			info = "class ";
+			callback = pm_op(dev->class->pm, state);
+			goto Run;
+		} else if (dev->class->suspend) {
+			pm_dev_dbg(dev, state, "legacy class ");
+			error = legacy_suspend(dev, state, dev->class->suspend,
+						"legacy class ");
+			goto End;
+		}
 	}
 
 	if (dev->bus) {
@@ -1706,28 +1205,25 @@ static int __device_suspend(struct device *dev, pm_message_t state, bool async)
  End:
 	if (!error) {
 		dev->power.is_suspended = true;
-		if (device_may_wakeup(dev))
-			dev->power.wakeup_path = true;
-
-		dpm_propagate_wakeup_to_parent(dev);
-		dpm_clear_superiors_direct_complete(dev);
+		if (dev->power.wakeup_path
+		    && dev->parent && !dev->parent->power.ignore_children)
+			dev->parent->power.wakeup_path = true;
 	}
 
 	device_unlock(dev);
 	dpm_watchdog_clear(&wd);
 
  Complete:
+	complete_all(&dev->power.completion);
 	if (error)
 		async_error = error;
 
-	complete_all(&dev->power.completion);
-	TRACE_SUSPEND(error);
 	return error;
 }
 
 static void async_suspend(void *data, async_cookie_t cookie)
 {
-	struct device *dev = data;
+	struct device *dev = (struct device *)data;
 	int error;
 
 	error = __device_suspend(dev, pm_transition, true);
@@ -1741,8 +1237,13 @@ static void async_suspend(void *data, async_cookie_t cookie)
 
 static int device_suspend(struct device *dev)
 {
-	if (dpm_async_fn(dev, async_suspend))
+	reinit_completion(&dev->power.completion);
+
+	if (pm_async_enabled && dev->power.async_suspend) {
+		get_device(dev);
+		async_schedule(async_suspend, dev);
 		return 0;
+	}
 
 	return __device_suspend(dev, pm_transition, false);
 }
@@ -1756,11 +1257,7 @@ int dpm_suspend(pm_message_t state)
 	ktime_t starttime = ktime_get();
 	int error = 0;
 
-	trace_suspend_resume(TPS("dpm_suspend"), state.event, true);
 	might_sleep();
-
-	devfreq_suspend();
-	cpufreq_suspend();
 
 	mutex_lock(&dpm_list_mtx);
 	pm_transition = state;
@@ -1769,27 +1266,21 @@ int dpm_suspend(pm_message_t state)
 		struct device *dev = to_device(dpm_prepared_list.prev);
 
 		get_device(dev);
-
 		mutex_unlock(&dpm_list_mtx);
 
 		error = device_suspend(dev);
 
 		mutex_lock(&dpm_list_mtx);
-
 		if (error) {
 			pm_dev_err(dev, state, "", error);
 			dpm_save_failed_dev(dev_name(dev));
-		} else if (!list_empty(&dev->power.entry)) {
-			list_move(&dev->power.entry, &dpm_suspended_list);
+			put_device(dev);
+			break;
 		}
-
-		mutex_unlock(&dpm_list_mtx);
-
+		if (!list_empty(&dev->power.entry))
+			list_move(&dev->power.entry, &dpm_suspended_list);
 		put_device(dev);
-
-		mutex_lock(&dpm_list_mtx);
-
-		if (error || async_error)
+		if (async_error)
 			break;
 	}
 	mutex_unlock(&dpm_list_mtx);
@@ -1799,9 +1290,8 @@ int dpm_suspend(pm_message_t state)
 	if (error) {
 		suspend_stats.failed_suspend++;
 		dpm_save_failed_step(SUSPEND_SUSPEND);
-	}
-	dpm_show_time(starttime, state, error, NULL);
-	trace_suspend_resume(TPS("dpm_suspend"), state.event, false);
+	} else
+		dpm_show_time(starttime, state, NULL);
 	return error;
 }
 
@@ -1816,7 +1306,11 @@ int dpm_suspend(pm_message_t state)
 static int device_prepare(struct device *dev, pm_message_t state)
 {
 	int (*callback)(struct device *) = NULL;
-	int ret = 0;
+	char *info = NULL;
+	int error = 0;
+
+	if (dev->power.syscore)
+		return 0;
 
 	/*
 	 * If a device's parent goes into runtime suspend at the wrong time,
@@ -1826,52 +1320,40 @@ static int device_prepare(struct device *dev, pm_message_t state)
 	 */
 	pm_runtime_get_noresume(dev);
 
-	if (dev->power.syscore)
-		return 0;
-
 	device_lock(dev);
 
-	dev->power.wakeup_path = false;
+	dev->power.wakeup_path = device_may_wakeup(dev);
 
-	if (dev->power.no_pm_callbacks)
-		goto unlock;
-
-	if (dev->pm_domain)
+	if (dev->pm_domain) {
+		info = "preparing power domain ";
 		callback = dev->pm_domain->ops.prepare;
-	else if (dev->type && dev->type->pm)
+	} else if (dev->type && dev->type->pm) {
+		info = "preparing type ";
 		callback = dev->type->pm->prepare;
-	else if (dev->class && dev->class->pm)
+	} else if (dev->class && dev->class->pm) {
+		info = "preparing class ";
 		callback = dev->class->pm->prepare;
-	else if (dev->bus && dev->bus->pm)
+	} else if (dev->bus && dev->bus->pm) {
+		info = "preparing bus ";
 		callback = dev->bus->pm->prepare;
+	}
 
-	if (!callback && dev->driver && dev->driver->pm)
+	if (!callback && dev->driver && dev->driver->pm) {
+		info = "preparing driver ";
 		callback = dev->driver->pm->prepare;
+	}
 
-	if (callback)
-		ret = callback(dev);
+	if (callback) {
+		error = callback(dev);
+		suspend_report_result(callback, error);
+	}
 
-unlock:
 	device_unlock(dev);
 
-	if (ret < 0) {
-		suspend_report_result(dev, callback, ret);
+	if (error)
 		pm_runtime_put(dev);
-		return ret;
-	}
-	/*
-	 * A positive return value from ->prepare() means "this device appears
-	 * to be runtime-suspended and its state is fine, so if it really is
-	 * runtime-suspended, you can leave it in that state provided that you
-	 * will do the same thing with all of its descendants".  This only
-	 * applies to suspend transitions, however.
-	 */
-	spin_lock_irq(&dev->power.lock);
-	dev->power.direct_complete = state.event == PM_EVENT_SUSPEND &&
-		(ret > 0 || dev->power.no_pm_callbacks) &&
-		!dev_pm_test_driver_flags(dev, DPM_FLAG_NO_DIRECT_COMPLETE);
-	spin_unlock_irq(&dev->power.lock);
-	return 0;
+
+	return error;
 }
 
 /**
@@ -1884,56 +1366,36 @@ int dpm_prepare(pm_message_t state)
 {
 	int error = 0;
 
-	trace_suspend_resume(TPS("dpm_prepare"), state.event, true);
 	might_sleep();
 
-	/*
-	 * Give a chance for the known devices to complete their probes, before
-	 * disable probing of devices. This sync point is important at least
-	 * at boot time + hibernation restore.
-	 */
-	wait_for_device_probe();
-	/*
-	 * It is unsafe if probing of devices will happen during suspend or
-	 * hibernation and system behavior will be unpredictable in this case.
-	 * So, let's prohibit device's probing here and defer their probes
-	 * instead. The normal behavior will be restored in dpm_complete().
-	 */
-	device_block_probing();
-
 	mutex_lock(&dpm_list_mtx);
-	while (!list_empty(&dpm_list) && !error) {
+	while (!list_empty(&dpm_list)) {
 		struct device *dev = to_device(dpm_list.next);
 
 		get_device(dev);
-
 		mutex_unlock(&dpm_list_mtx);
 
-		trace_device_pm_callback_start(dev, "", state.event);
 		error = device_prepare(dev, state);
-		trace_device_pm_callback_end(dev, error);
 
 		mutex_lock(&dpm_list_mtx);
-
-		if (!error) {
-			dev->power.is_prepared = true;
-			if (!list_empty(&dev->power.entry))
-				list_move_tail(&dev->power.entry, &dpm_prepared_list);
-		} else if (error == -EAGAIN) {
-			error = 0;
-		} else {
-			dev_info(dev, "not prepared for power transition: code %d\n",
-				 error);
+		if (error) {
+			if (error == -EAGAIN) {
+				put_device(dev);
+				error = 0;
+				continue;
+			}
+			printk(KERN_INFO "PM: Device %s not prepared "
+				"for power transition: code %d\n",
+				dev_name(dev), error);
+			put_device(dev);
+			break;
 		}
-
-		mutex_unlock(&dpm_list_mtx);
-
+		dev->power.is_prepared = true;
+		if (!list_empty(&dev->power.entry))
+			list_move_tail(&dev->power.entry, &dpm_prepared_list);
 		put_device(dev);
-
-		mutex_lock(&dpm_list_mtx);
 	}
 	mutex_unlock(&dpm_list_mtx);
-	trace_suspend_resume(TPS("dpm_prepare"), state.event, false);
 	return error;
 }
 
@@ -1946,7 +1408,6 @@ int dpm_prepare(pm_message_t state)
  */
 int dpm_suspend_start(pm_message_t state)
 {
-	ktime_t starttime = ktime_get();
 	int error;
 
 	error = dpm_prepare(state);
@@ -1955,22 +1416,21 @@ int dpm_suspend_start(pm_message_t state)
 		dpm_save_failed_step(SUSPEND_PREPARE);
 	} else
 		error = dpm_suspend(state);
-	dpm_show_time(starttime, state, error, "start");
 	return error;
 }
 EXPORT_SYMBOL_GPL(dpm_suspend_start);
 
-void __suspend_report_result(const char *function, struct device *dev, void *fn, int ret)
+void __suspend_report_result(const char *function, void *fn, int ret)
 {
 	if (ret)
-		dev_err(dev, "%s(): %pS returns %d\n", function, fn, ret);
+		printk(KERN_ERR "%s(): %pF returns %d\n", function, fn, ret);
 }
 EXPORT_SYMBOL_GPL(__suspend_report_result);
 
 /**
  * device_pm_wait_for_dev - Wait for suspend/resume of a device to complete.
- * @subordinate: Device that needs to wait for @dev.
  * @dev: Device to wait for.
+ * @subordinate: Device that needs to wait for @dev.
  */
 int device_pm_wait_for_dev(struct device *subordinate, struct device *dev)
 {
@@ -2000,40 +1460,3 @@ void dpm_for_each_dev(void *data, void (*fn)(struct device *, void *))
 	device_pm_unlock();
 }
 EXPORT_SYMBOL_GPL(dpm_for_each_dev);
-
-static bool pm_ops_is_empty(const struct dev_pm_ops *ops)
-{
-	if (!ops)
-		return true;
-
-	return !ops->prepare &&
-	       !ops->suspend &&
-	       !ops->suspend_late &&
-	       !ops->suspend_noirq &&
-	       !ops->resume_noirq &&
-	       !ops->resume_early &&
-	       !ops->resume &&
-	       !ops->complete;
-}
-
-void device_pm_check_callbacks(struct device *dev)
-{
-	unsigned long flags;
-
-	spin_lock_irqsave(&dev->power.lock, flags);
-	dev->power.no_pm_callbacks =
-		(!dev->bus || (pm_ops_is_empty(dev->bus->pm) &&
-		 !dev->bus->suspend && !dev->bus->resume)) &&
-		(!dev->class || pm_ops_is_empty(dev->class->pm)) &&
-		(!dev->type || pm_ops_is_empty(dev->type->pm)) &&
-		(!dev->pm_domain || pm_ops_is_empty(&dev->pm_domain->ops)) &&
-		(!dev->driver || (pm_ops_is_empty(dev->driver->pm) &&
-		 !dev->driver->suspend && !dev->driver->resume));
-	spin_unlock_irqrestore(&dev->power.lock, flags);
-}
-
-bool dev_pm_skip_suspend(struct device *dev)
-{
-	return dev_pm_test_driver_flags(dev, DPM_FLAG_SMART_SUSPEND) &&
-		pm_runtime_status_suspended(dev);
-}

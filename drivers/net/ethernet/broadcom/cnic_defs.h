@@ -1,8 +1,7 @@
 
-/* cnic.c: QLogic CNIC core network driver.
+/* cnic.c: Broadcom CNIC core network driver.
  *
  * Copyright (c) 2006-2014 Broadcom Corporation
- * Copyright (c) 2014 QLogic Corporation
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -543,13 +542,13 @@ struct l4_kwq_update_pg {
 #define L4_KWQ_UPDATE_PG_RESERVERD2_SHIFT 2
 #endif
 #if defined(__BIG_ENDIAN)
-	u16 reserved3;
+	u16 reserverd3;
 	u8 da0;
 	u8 da1;
 #elif defined(__LITTLE_ENDIAN)
 	u8 da1;
 	u8 da0;
-	u16 reserved3;
+	u16 reserverd3;
 #endif
 #if defined(__BIG_ENDIAN)
 	u8 da2;

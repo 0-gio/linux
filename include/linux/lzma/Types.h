@@ -4,8 +4,7 @@
 #ifndef __7Z_TYPES_H
 #define __7Z_TYPES_H
 
-#include <linux/stddef.h>
-#include <linux/types.h>
+#include <stddef.h>
 
 #ifdef _WIN32
 #include <windows.h>

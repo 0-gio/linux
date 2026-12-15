@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0+
 /*
  * Access to GPIOs on TWL4030/TPS659x0 chips
  *
@@ -10,6 +9,20 @@
  *
  * Initial Code:
  *	Andy Lowe / Nishanth Menon
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
  */
 
 #include <linux/module.h>
@@ -17,14 +30,12 @@
 #include <linux/interrupt.h>
 #include <linux/kthread.h>
 #include <linux/irq.h>
-#include <linux/gpio/machine.h>
-#include <linux/gpio/driver.h>
-#include <linux/gpio/consumer.h>
+#include <linux/gpio.h>
 #include <linux/platform_device.h>
 #include <linux/of.h>
 #include <linux/irqdomain.h>
 
-#include <linux/mfd/twl.h>
+#include <linux/i2c/twl.h>
 
 /*
  * The GPIO "subchip" supports 18 GPIOs which can be configured as
@@ -64,6 +75,11 @@ struct gpio_twl4030_priv {
 };
 
 /*----------------------------------------------------------------------*/
+
+static inline struct gpio_twl4030_priv *to_gpio_twl4030(struct gpio_chip *chip)
+{
+	return container_of(chip, struct gpio_twl4030_priv, gpio_chip);
+}
 
 /*
  * To configure TWL4030 GPIO module registers
@@ -123,6 +139,7 @@ static u8 cached_leden;
 static void twl4030_led_set_value(int led, int value)
 {
 	u8 mask = LEDEN_LEDAON | LEDEN_LEDAPWM;
+	int status;
 
 	if (led)
 		mask <<= 1;
@@ -131,9 +148,8 @@ static void twl4030_led_set_value(int led, int value)
 		cached_leden &= ~mask;
 	else
 		cached_leden |= mask;
-
-	WARN_ON_ONCE(twl_i2c_write_u8(TWL4030_MODULE_LED, cached_leden,
-				      TWL4030_LED_LEDEN_REG));
+	status = twl_i2c_write_u8(TWL4030_MODULE_LED, cached_leden,
+				  TWL4030_LED_LEDEN_REG);
 }
 
 static int twl4030_set_gpio_direction(int gpio, int is_input)
@@ -154,23 +170,6 @@ static int twl4030_set_gpio_direction(int gpio, int is_input)
 		ret = gpio_twl4030_write(base, reg);
 	}
 	return ret;
-}
-
-static int twl4030_get_gpio_direction(int gpio)
-{
-	u8 d_bnk = gpio >> 3;
-	u8 d_msk = BIT(gpio & 0x7);
-	u8 base = REG_GPIODATADIR1 + d_bnk;
-	int ret = 0;
-
-	ret = gpio_twl4030_read(base);
-	if (ret < 0)
-		return ret;
-
-	if (ret & d_msk)
-		return GPIO_LINE_DIRECTION_OUT;
-
-	return GPIO_LINE_DIRECTION_IN;
 }
 
 static int twl4030_set_gpio_dataout(int gpio, int enable)
@@ -206,7 +205,7 @@ static int twl4030_get_gpio_datain(int gpio)
 
 static int twl_request(struct gpio_chip *chip, unsigned offset)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 	int status = 0;
 
 	mutex_lock(&priv->mutex);
@@ -257,7 +256,7 @@ static int twl_request(struct gpio_chip *chip, unsigned offset)
 		/* optionally have the first two GPIOs switch vMMC1
 		 * and vMMC2 power supplies based on card presence.
 		 */
-		pdata = dev_get_platdata(chip->parent);
+		pdata = dev_get_platdata(chip->dev);
 		if (pdata)
 			value |= pdata->mmc_cd & 0x03;
 
@@ -274,7 +273,7 @@ done:
 
 static void twl_free(struct gpio_chip *chip, unsigned offset)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 
 	mutex_lock(&priv->mutex);
 	if (offset >= TWL4030_GPIO_MAX) {
@@ -294,7 +293,7 @@ out:
 
 static int twl_direction_in(struct gpio_chip *chip, unsigned offset)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 	int ret;
 
 	mutex_lock(&priv->mutex);
@@ -313,7 +312,7 @@ static int twl_direction_in(struct gpio_chip *chip, unsigned offset)
 
 static int twl_get(struct gpio_chip *chip, unsigned offset)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 	int ret;
 	int status = 0;
 
@@ -328,7 +327,7 @@ static int twl_get(struct gpio_chip *chip, unsigned offset)
 	else
 		status = twl4030_get_gpio_datain(offset);
 
-	ret = (status < 0) ? status : !!status;
+	ret = (status <= 0) ? 0 : 1;
 out:
 	mutex_unlock(&priv->mutex);
 	return ret;
@@ -336,7 +335,7 @@ out:
 
 static void twl_set(struct gpio_chip *chip, unsigned offset, int value)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 
 	mutex_lock(&priv->mutex);
 	if (offset < TWL4030_GPIO_MAX)
@@ -354,7 +353,7 @@ static void twl_set(struct gpio_chip *chip, unsigned offset, int value)
 
 static int twl_direction_out(struct gpio_chip *chip, unsigned offset, int value)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 	int ret = 0;
 
 	mutex_lock(&priv->mutex);
@@ -378,46 +377,23 @@ static int twl_direction_out(struct gpio_chip *chip, unsigned offset, int value)
 	return ret;
 }
 
-static int twl_get_direction(struct gpio_chip *chip, unsigned offset)
-{
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
-	/*
-	 * Default GPIO_LINE_DIRECTION_OUT
-	 * LED GPIOs >= TWL4030_GPIO_MAX are always output
-	 */
-	int ret = GPIO_LINE_DIRECTION_OUT;
-
-	mutex_lock(&priv->mutex);
-	if (offset < TWL4030_GPIO_MAX) {
-		ret = twl4030_get_gpio_direction(offset);
-		if (ret) {
-			mutex_unlock(&priv->mutex);
-			return ret;
-		}
-	}
-	mutex_unlock(&priv->mutex);
-
-	return ret;
-}
-
 static int twl_to_irq(struct gpio_chip *chip, unsigned offset)
 {
-	struct gpio_twl4030_priv *priv = gpiochip_get_data(chip);
+	struct gpio_twl4030_priv *priv = to_gpio_twl4030(chip);
 
 	return (priv->irq_base && (offset < TWL4030_GPIO_MAX))
 		? (priv->irq_base + offset)
 		: -EINVAL;
 }
 
-static const struct gpio_chip template_chip = {
+static struct gpio_chip template_chip = {
 	.label			= "twl4030",
 	.owner			= THIS_MODULE,
 	.request		= twl_request,
 	.free			= twl_free,
 	.direction_input	= twl_direction_in,
-	.direction_output	= twl_direction_out,
-	.get_direction		= twl_get_direction,
 	.get			= twl_get,
+	.direction_output	= twl_direction_out,
 	.set			= twl_set,
 	.to_irq			= twl_to_irq,
 	.can_sleep		= true,
@@ -467,13 +443,19 @@ static int gpio_twl4030_debounce(u32 debounce, u8 mmc_cd)
 				REG_GPIO_DEBEN1, 3);
 }
 
-static struct twl4030_gpio_platform_data *of_gpio_twl4030(struct device *dev)
+static int gpio_twl4030_remove(struct platform_device *pdev);
+
+static struct twl4030_gpio_platform_data *of_gpio_twl4030(struct device *dev,
+				struct twl4030_gpio_platform_data *pdata)
 {
 	struct twl4030_gpio_platform_data *omap_twl_info;
 
 	omap_twl_info = devm_kzalloc(dev, sizeof(*omap_twl_info), GFP_KERNEL);
 	if (!omap_twl_info)
 		return NULL;
+
+	if (pdata)
+		*omap_twl_info = *pdata;
 
 	omap_twl_info->use_leds = of_property_read_bool(dev->of_node,
 			"ti,use-leds");
@@ -490,18 +472,9 @@ static struct twl4030_gpio_platform_data *of_gpio_twl4030(struct device *dev)
 	return omap_twl_info;
 }
 
-/* Called from the registered devm action */
-static void gpio_twl4030_power_off_action(void *data)
-{
-	struct gpio_desc *d = data;
-
-	gpiod_unexport(d);
-	gpiochip_free_own_desc(d);
-}
-
 static int gpio_twl4030_probe(struct platform_device *pdev)
 {
-	struct twl4030_gpio_platform_data *pdata;
+	struct twl4030_gpio_platform_data *pdata = dev_get_platdata(&pdev->dev);
 	struct device_node *node = pdev->dev.of_node;
 	struct gpio_twl4030_priv *priv;
 	int ret, irq_base;
@@ -517,8 +490,7 @@ static int gpio_twl4030_probe(struct platform_device *pdev)
 		goto no_irqs;
 	}
 
-	irq_base = devm_irq_alloc_descs(&pdev->dev, -1,
-					0, TWL4030_GPIO_MAX, 0);
+	irq_base = irq_alloc_descs(-1, 0, TWL4030_GPIO_MAX, 0);
 	if (irq_base < 0) {
 		dev_err(&pdev->dev, "Failed to alloc irq_descs\n");
 		return irq_base;
@@ -537,11 +509,13 @@ no_irqs:
 	priv->gpio_chip = template_chip;
 	priv->gpio_chip.base = -1;
 	priv->gpio_chip.ngpio = TWL4030_GPIO_MAX;
-	priv->gpio_chip.parent = &pdev->dev;
+	priv->gpio_chip.dev = &pdev->dev;
 
 	mutex_init(&priv->mutex);
 
-	pdata = of_gpio_twl4030(&pdev->dev);
+	if (node)
+		pdata = of_gpio_twl4030(&pdev->dev, pdata);
+
 	if (pdata == NULL) {
 		dev_err(&pdev->dev, "Platform data is missing\n");
 		return -ENXIO;
@@ -570,39 +544,55 @@ no_irqs:
 	if (pdata->use_leds)
 		priv->gpio_chip.ngpio += 2;
 
-	ret = devm_gpiochip_add_data(&pdev->dev, &priv->gpio_chip, priv);
+	ret = gpiochip_add(&priv->gpio_chip);
 	if (ret < 0) {
 		dev_err(&pdev->dev, "could not register gpiochip, %d\n", ret);
 		priv->gpio_chip.ngpio = 0;
-		return ret;
+		gpio_twl4030_remove(pdev);
+		goto out;
 	}
 
-	/*
-	 * Special quirk for the OMAP3 to hog and export a WLAN power
-	 * GPIO.
-	 */
-	if (IS_ENABLED(CONFIG_ARCH_OMAP3) &&
-	    of_machine_is_compatible("compulab,omap3-sbc-t3730")) {
-		struct gpio_desc *d;
+	platform_set_drvdata(pdev, priv);
 
-		d = gpiochip_request_own_desc(&priv->gpio_chip,
-						 2, "wlan pwr",
-						 GPIO_ACTIVE_HIGH,
-						 GPIOD_OUT_HIGH);
-		if (IS_ERR(d))
-			return dev_err_probe(&pdev->dev, PTR_ERR(d),
-					     "unable to hog wlan pwr GPIO\n");
+	if (pdata && pdata->setup) {
+		int status;
 
-		gpiod_export(d, 0);
-
-		ret = devm_add_action_or_reset(&pdev->dev, gpio_twl4030_power_off_action, d);
-		if (ret)
-			return dev_err_probe(&pdev->dev, ret,
-					     "failed to install power off handler\n");
-
+		status = pdata->setup(&pdev->dev, priv->gpio_chip.base,
+				      TWL4030_GPIO_MAX);
+		if (status)
+			dev_dbg(&pdev->dev, "setup --> %d\n", status);
 	}
 
-	return 0;
+out:
+	return ret;
+}
+
+/* Cannot use as gpio_twl4030_probe() calls us */
+static int gpio_twl4030_remove(struct platform_device *pdev)
+{
+	struct twl4030_gpio_platform_data *pdata = dev_get_platdata(&pdev->dev);
+	struct gpio_twl4030_priv *priv = platform_get_drvdata(pdev);
+	int status;
+
+	if (pdata && pdata->teardown) {
+		status = pdata->teardown(&pdev->dev, priv->gpio_chip.base,
+					 TWL4030_GPIO_MAX);
+		if (status) {
+			dev_dbg(&pdev->dev, "teardown --> %d\n", status);
+			return status;
+		}
+	}
+
+	status = gpiochip_remove(&priv->gpio_chip);
+	if (status < 0)
+		return status;
+
+	if (is_module())
+		return 0;
+
+	/* REVISIT no support yet for deregistering all the IRQs */
+	WARN_ON(1);
+	return -EIO;
 }
 
 static const struct of_device_id twl_gpio_match[] = {
@@ -617,9 +607,11 @@ MODULE_ALIAS("platform:twl4030_gpio");
 static struct platform_driver gpio_twl4030_driver = {
 	.driver = {
 		.name	= "twl4030_gpio",
+		.owner	= THIS_MODULE,
 		.of_match_table = twl_gpio_match,
 	},
 	.probe		= gpio_twl4030_probe,
+	.remove		= gpio_twl4030_remove,
 };
 
 static int __init gpio_twl4030_init(void)

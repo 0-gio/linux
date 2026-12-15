@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/fs/hfs/brec.c
  *
@@ -75,10 +74,9 @@ int hfs_brec_insert(struct hfs_find_data *fd, void *entry, int entry_len)
 	if (!fd->bnode) {
 		if (!tree->root)
 			hfs_btree_inc_height(tree);
-		node = hfs_bnode_find(tree, tree->leaf_head);
-		if (IS_ERR(node))
-			return PTR_ERR(node);
-		fd->bnode = node;
+		fd->bnode = hfs_bnode_find(tree, tree->leaf_head);
+		if (IS_ERR(fd->bnode))
+			return PTR_ERR(fd->bnode);
 		fd->record = -1;
 	}
 	new_node = NULL;
@@ -179,7 +177,6 @@ int hfs_brec_remove(struct hfs_find_data *fd)
 	struct hfs_btree *tree;
 	struct hfs_bnode *node, *parent;
 	int end_off, rec_off, data_off, size;
-	int src, dst, len;
 
 	tree = fd->tree;
 	node = fd->bnode;
@@ -209,13 +206,9 @@ again:
 	}
 	hfs_bnode_write_u16(node, offsetof(struct hfs_bnode_desc, num_recs), node->num_recs);
 
-	size = fd->keylength + fd->entrylength;
-
-	if (rec_off == end_off) {
-		src = fd->keyoffset;
-		hfs_bnode_clear(node, src, size);
+	if (rec_off == end_off)
 		goto skip;
-	}
+	size = fd->keylength + fd->entrylength;
 
 	do {
 		data_off = hfs_bnode_read_u16(node, rec_off);
@@ -224,23 +217,9 @@ again:
 	} while (rec_off >= end_off);
 
 	/* fill hole */
-	dst = fd->keyoffset;
-	src = fd->keyoffset + size;
-	len = data_off - src;
-
-	hfs_bnode_move(node, dst, src, len);
-
-	src = dst + len;
-	len = data_off - src;
-
-	hfs_bnode_clear(node, src, len);
-
+	hfs_bnode_move(node, fd->keyoffset, fd->keyoffset + size,
+		       data_off - fd->keyoffset - size);
 skip:
-	/*
-	 * Remove the obsolete offset to free space.
-	 */
-	hfs_bnode_write_u16(node, end_off, 0);
-
 	hfs_bnode_dump(node);
 	if (!fd->record)
 		hfs_brec_update_parent(fd);
@@ -444,10 +423,6 @@ skip:
 	if (new_node) {
 		__be32 cnid;
 
-		if (!new_node->parent) {
-			hfs_btree_inc_height(tree);
-			new_node->parent = tree->root;
-		}
 		fd->bnode = hfs_bnode_find(tree, new_node->parent);
 		/* create index key and entry */
 		hfs_bnode_read_key(new_node, fd->search_key, 14);
@@ -464,7 +439,6 @@ skip:
 			/* restore search_key */
 			hfs_bnode_read_key(node, fd->search_key, 14);
 		}
-		new_node = NULL;
 	}
 
 	if (!rec && node->parent)

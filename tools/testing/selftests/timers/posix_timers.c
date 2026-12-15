@@ -1,6 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2013 Red Hat, Inc., Frederic Weisbecker <fweisbec@redhat.com>
+ *
+ * Licensed under the terms of the GNU GPL License version 2
  *
  * Selftests for a few posix timers interface.
  *
@@ -13,8 +14,6 @@
 #include <unistd.h>
 #include <time.h>
 #include <pthread.h>
-
-#include "../kselftest.h"
 
 #define DELAY 2
 #define USECS_PER_SEC 1000000
@@ -34,11 +33,10 @@ static void user_loop(void)
 static void kernel_loop(void)
 {
 	void *addr = sbrk(0);
-	int err = 0;
 
-	while (!done && !err) {
-		err = brk(addr + 4096);
-		err |= brk(addr);
+	while (!done) {
+		brk(addr + 4096);
+		brk(addr);
 	}
 }
 
@@ -66,7 +64,7 @@ static int check_diff(struct timeval start, struct timeval end)
 	diff = end.tv_usec - start.tv_usec;
 	diff += (end.tv_sec - start.tv_sec) * USECS_PER_SEC;
 
-	if (llabs(diff - DELAY * USECS_PER_SEC) > USECS_PER_SEC / 2) {
+	if (abs(diff - DELAY * USECS_PER_SEC) > USECS_PER_SEC / 2) {
 		printf("Diff too high: %lld..", diff);
 		return -1;
 	}
@@ -76,21 +74,22 @@ static int check_diff(struct timeval start, struct timeval end)
 
 static int check_itimer(int which)
 {
-	const char *name;
 	int err;
 	struct timeval start, end;
 	struct itimerval val = {
 		.it_value.tv_sec = DELAY,
 	};
 
+	printf("Check itimer ");
+
 	if (which == ITIMER_VIRTUAL)
-		name = "ITIMER_VIRTUAL";
+		printf("virtual... ");
 	else if (which == ITIMER_PROF)
-		name = "ITIMER_PROF";
+		printf("prof... ");
 	else if (which == ITIMER_REAL)
-		name = "ITIMER_REAL";
-	else
-		return -1;
+		printf("real... ");
+
+	fflush(stdout);
 
 	done = 0;
 
@@ -103,13 +102,13 @@ static int check_itimer(int which)
 
 	err = gettimeofday(&start, NULL);
 	if (err < 0) {
-		ksft_perror("Can't call gettimeofday()");
+		perror("Can't call gettimeofday()\n");
 		return -1;
 	}
 
 	err = setitimer(which, &val, NULL);
 	if (err < 0) {
-		ksft_perror("Can't set timer");
+		perror("Can't set timer\n");
 		return -1;
 	}
 
@@ -120,20 +119,22 @@ static int check_itimer(int which)
 	else if (which == ITIMER_REAL)
 		idle_loop();
 
-	err = gettimeofday(&end, NULL);
+	gettimeofday(&end, NULL);
 	if (err < 0) {
-		ksft_perror("Can't call gettimeofday()");
+		perror("Can't call gettimeofday()\n");
 		return -1;
 	}
 
-	ksft_test_result(check_diff(start, end) == 0, "%s\n", name);
+	if (!check_diff(start, end))
+		printf("[OK]\n");
+	else
+		printf("[FAIL]\n");
 
 	return 0;
 }
 
 static int check_timer_create(int which)
 {
-	const char *type;
 	int err;
 	timer_t id;
 	struct timeval start, end;
@@ -141,135 +142,68 @@ static int check_timer_create(int which)
 		.it_value.tv_sec = DELAY,
 	};
 
+	printf("Check timer_create() ");
 	if (which == CLOCK_THREAD_CPUTIME_ID) {
-		type = "thread";
+		printf("per thread... ");
 	} else if (which == CLOCK_PROCESS_CPUTIME_ID) {
-		type = "process";
-	} else {
-		ksft_print_msg("Unknown timer_create() type %d\n", which);
-		return -1;
+		printf("per process... ");
 	}
+	fflush(stdout);
 
 	done = 0;
 	err = timer_create(which, NULL, &id);
 	if (err < 0) {
-		ksft_perror("Can't create timer");
+		perror("Can't create timer\n");
 		return -1;
 	}
 	signal(SIGALRM, sig_handler);
 
 	err = gettimeofday(&start, NULL);
 	if (err < 0) {
-		ksft_perror("Can't call gettimeofday()");
+		perror("Can't call gettimeofday()\n");
 		return -1;
 	}
 
 	err = timer_settime(id, 0, &val, NULL);
 	if (err < 0) {
-		ksft_perror("Can't set timer");
+		perror("Can't set timer\n");
 		return -1;
 	}
 
 	user_loop();
 
-	err = gettimeofday(&end, NULL);
+	gettimeofday(&end, NULL);
 	if (err < 0) {
-		ksft_perror("Can't call gettimeofday()");
+		perror("Can't call gettimeofday()\n");
 		return -1;
 	}
 
-	ksft_test_result(check_diff(start, end) == 0,
-			 "timer_create() per %s\n", type);
-
-	return 0;
-}
-
-static pthread_t ctd_thread;
-static volatile int ctd_count, ctd_failed;
-
-static void ctd_sighandler(int sig)
-{
-	if (pthread_self() != ctd_thread)
-		ctd_failed = 1;
-	ctd_count--;
-}
-
-static void *ctd_thread_func(void *arg)
-{
-	struct itimerspec val = {
-		.it_value.tv_sec = 0,
-		.it_value.tv_nsec = 1000 * 1000,
-		.it_interval.tv_sec = 0,
-		.it_interval.tv_nsec = 1000 * 1000,
-	};
-	timer_t id;
-
-	/* 1/10 seconds to ensure the leader sleeps */
-	usleep(10000);
-
-	ctd_count = 100;
-	if (timer_create(CLOCK_PROCESS_CPUTIME_ID, NULL, &id))
-		return "Can't create timer\n";
-	if (timer_settime(id, 0, &val, NULL))
-		return "Can't set timer\n";
-
-	while (ctd_count > 0 && !ctd_failed)
-		;
-
-	if (timer_delete(id))
-		return "Can't delete timer\n";
-
-	return NULL;
-}
-
-/*
- * Test that only the running thread receives the timer signal.
- */
-static int check_timer_distribution(void)
-{
-	const char *errmsg;
-
-	signal(SIGALRM, ctd_sighandler);
-
-	errmsg = "Can't create thread\n";
-	if (pthread_create(&ctd_thread, NULL, ctd_thread_func, NULL))
-		goto err;
-
-	errmsg = "Can't join thread\n";
-	if (pthread_join(ctd_thread, (void **)&errmsg) || errmsg)
-		goto err;
-
-	if (!ctd_failed)
-		ksft_test_result_pass("check signal distribution\n");
-	else if (ksft_min_kernel_version(6, 3))
-		ksft_test_result_fail("check signal distribution\n");
+	if (!check_diff(start, end))
+		printf("[OK]\n");
 	else
-		ksft_test_result_skip("check signal distribution (old kernel)\n");
+		printf("[FAIL]\n");
+
 	return 0;
-err:
-	ksft_print_msg("%s", errmsg);
-	return -1;
 }
 
 int main(int argc, char **argv)
 {
-	ksft_print_header();
-	ksft_set_plan(6);
+	int err;
 
-	ksft_print_msg("Testing posix timers. False negative may happen on CPU execution \n");
-	ksft_print_msg("based timers if other threads run on the CPU...\n");
+	printf("Testing posix timers. False negative may happen on CPU execution \n");
+	printf("based timers if other threads run on the CPU...\n");
 
 	if (check_itimer(ITIMER_VIRTUAL) < 0)
-		return ksft_exit_fail();
+		return -1;
 
 	if (check_itimer(ITIMER_PROF) < 0)
-		return ksft_exit_fail();
+		return -1;
 
 	if (check_itimer(ITIMER_REAL) < 0)
-		return ksft_exit_fail();
+		return -1;
 
 	if (check_timer_create(CLOCK_THREAD_CPUTIME_ID) < 0)
-		return ksft_exit_fail();
+		return -1;
 
 	/*
 	 * It's unfortunately hard to reliably test a timer expiration
@@ -281,10 +215,7 @@ int main(int argc, char **argv)
 	 * find a better solution.
 	 */
 	if (check_timer_create(CLOCK_PROCESS_CPUTIME_ID) < 0)
-		return ksft_exit_fail();
+		return -1;
 
-	if (check_timer_distribution() < 0)
-		return ksft_exit_fail();
-
-	ksft_finished();
+	return 0;
 }

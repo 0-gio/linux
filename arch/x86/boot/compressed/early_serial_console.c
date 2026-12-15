@@ -1,6 +1,9 @@
 #include "misc.h"
 
-/* This might be accessed before .bss is cleared, so use .data instead. */
-int early_serial_base __section(".data");
+#ifdef CONFIG_EARLY_PRINTK
+
+int early_serial_base;
 
 #include "../early_serial_console.c"
+
+#endif

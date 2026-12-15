@@ -1,4 +1,6 @@
-/*
+/* -*- mode: c; c-basic-offset: 8; -*-
+ * vim: noexpandtab sw=8 ts=8 sts=0:
+ *
  *  linux/cluster/ssi/cfs/symlink.c
  *
  *	This program is free software; you can redistribute it and/or
@@ -52,9 +54,8 @@
 #include "buffer_head_io.h"
 
 
-static int ocfs2_fast_symlink_read_folio(struct file *f, struct folio *folio)
+static int ocfs2_fast_symlink_readpage(struct file *unused, struct page *page)
 {
-	struct page *page = &folio->page;
 	struct inode *inode = page->mapping->host;
 	struct buffer_head *bh = NULL;
 	int status = ocfs2_read_inode_block(inode, &bh);
@@ -65,7 +66,7 @@ static int ocfs2_fast_symlink_read_folio(struct file *f, struct folio *folio)
 
 	if (status < 0) {
 		mlog_errno(status);
-		goto out;
+		return status;
 	}
 
 	fe = (struct ocfs2_dinode *) bh->b_data;
@@ -76,20 +77,24 @@ static int ocfs2_fast_symlink_read_folio(struct file *f, struct folio *folio)
 	memcpy(kaddr, link, len + 1);
 	kunmap_atomic(kaddr);
 	SetPageUptodate(page);
-out:
 	unlock_page(page);
 	brelse(bh);
-	return status;
+	return 0;
 }
 
 const struct address_space_operations ocfs2_fast_symlink_aops = {
-	.read_folio		= ocfs2_fast_symlink_read_folio,
+	.readpage		= ocfs2_fast_symlink_readpage,
 };
 
 const struct inode_operations ocfs2_symlink_inode_operations = {
-	.get_link	= page_get_link,
+	.readlink	= generic_readlink,
+	.follow_link	= page_follow_link_light,
+	.put_link	= page_put_link,
 	.getattr	= ocfs2_getattr,
 	.setattr	= ocfs2_setattr,
+	.setxattr	= generic_setxattr,
+	.getxattr	= generic_getxattr,
 	.listxattr	= ocfs2_listxattr,
+	.removexattr	= generic_removexattr,
 	.fiemap		= ocfs2_fiemap,
 };

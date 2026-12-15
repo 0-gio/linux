@@ -1,4 +1,3 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /*
  *
  * Optimized version of the standard memcpy() function
@@ -14,7 +13,6 @@
  *	Stephane Eranian <eranian@hpl.hp.com>
  *	David Mosberger-Tang <davidm@hpl.hp.com>
  */
-#include <linux/export.h>
 #include <asm/asmmacro.h>
 
 GLOBAL_ENTRY(memcpy)
@@ -301,4 +299,3 @@ GLOBAL_ENTRY(memcpy)
 	COPY(56, 0)
 
 END(memcpy)
-EXPORT_SYMBOL(memcpy)

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Linux driver for TerraTec DMX 6Fire USB
  *
@@ -7,6 +6,11 @@
  * Author:	Torsten Schenk <torsten.schenk@zoho.com>
  * Created:	Jan 01, 2011
  * Copyright:	(C) Torsten Schenk
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
  */
 
 #include "chip.h"
@@ -26,6 +30,7 @@
 MODULE_AUTHOR("Torsten Schenk <torsten.schenk@zoho.com>");
 MODULE_DESCRIPTION("TerraTec DMX 6Fire USB audio driver");
 MODULE_LICENSE("GPL v2");
+MODULE_SUPPORTED_DEVICE("{{TerraTec,DMX 6Fire USB}}");
 
 static int index[SNDRV_CARDS] = SNDRV_DEFAULT_IDX; /* Index 0-max */
 static char *id[SNDRV_CARDS] = SNDRV_DEFAULT_STR; /* Id for card */
@@ -53,13 +58,16 @@ static void usb6fire_chip_abort(struct sfire_chip *chip)
 			usb6fire_comm_abort(chip);
 		if (chip->control)
 			usb6fire_control_abort(chip);
+		if (chip->card) {
+			snd_card_disconnect(chip->card);
+			snd_card_free_when_closed(chip->card);
+			chip->card = NULL;
+		}
 	}
 }
 
-static void usb6fire_card_free(struct snd_card *card)
+static void usb6fire_chip_destroy(struct sfire_chip *chip)
 {
-	struct sfire_chip *chip = card->private_data;
-
 	if (chip) {
 		if (chip->pcm)
 			usb6fire_pcm_destroy(chip);
@@ -69,6 +77,8 @@ static void usb6fire_card_free(struct snd_card *card)
 			usb6fire_comm_destroy(chip);
 		if (chip->control)
 			usb6fire_control_destroy(chip);
+		if (chip->card)
+			snd_card_free(chip->card);
 	}
 }
 
@@ -96,7 +106,7 @@ static int usb6fire_chip_probe(struct usb_interface *intf,
 	}
 	if (regidx < 0) {
 		mutex_unlock(&register_mutex);
-		dev_err(&intf->dev, "too many cards registered.\n");
+		snd_printk(KERN_ERR PREFIX "too many cards registered.\n");
 		return -ENODEV;
 	}
 	devices[regidx] = device;
@@ -111,19 +121,20 @@ static int usb6fire_chip_probe(struct usb_interface *intf,
 
 	/* if we are here, card can be registered in alsa. */
 	if (usb_set_interface(device, 0, 0) != 0) {
-		dev_err(&intf->dev, "can't set first interface.\n");
+		snd_printk(KERN_ERR PREFIX "can't set first interface.\n");
 		return -EIO;
 	}
-	ret = snd_card_new(&intf->dev, index[regidx], id[regidx],
-			   THIS_MODULE, sizeof(struct sfire_chip), &card);
+	ret = snd_card_create(index[regidx], id[regidx], THIS_MODULE,
+			sizeof(struct sfire_chip), &card);
 	if (ret < 0) {
-		dev_err(&intf->dev, "cannot create alsa card.\n");
+		snd_printk(KERN_ERR PREFIX "cannot create alsa card.\n");
 		return ret;
 	}
 	strcpy(card->driver, "6FireUSB");
 	strcpy(card->shortname, "TerraTec DMX6FireUSB");
 	sprintf(card->longname, "%s at %d:%d", card->shortname,
 			device->bus->busnum, device->devnum);
+	snd_card_set_dev(card, &intf->dev);
 
 	chip = card->private_data;
 	chips[regidx] = chip;
@@ -131,35 +142,39 @@ static int usb6fire_chip_probe(struct usb_interface *intf,
 	chip->regidx = regidx;
 	chip->intf_count = 1;
 	chip->card = card;
-	card->private_free = usb6fire_card_free;
 
 	ret = usb6fire_comm_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = usb6fire_midi_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = usb6fire_pcm_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = usb6fire_control_init(chip);
-	if (ret < 0)
-		goto destroy_chip;
+	if (ret < 0) {
+		usb6fire_chip_destroy(chip);
+		return ret;
+	}
 
 	ret = snd_card_register(card);
 	if (ret < 0) {
-		dev_err(&intf->dev, "cannot register card.");
-		goto destroy_chip;
+		snd_printk(KERN_ERR PREFIX "cannot register card.");
+		usb6fire_chip_destroy(chip);
+		return ret;
 	}
 	usb_set_intfdata(intf, chip);
 	return 0;
-
-destroy_chip:
-	snd_card_free(card);
-	return ret;
 }
 
 static void usb6fire_chip_disconnect(struct usb_interface *intf)
@@ -169,6 +184,7 @@ static void usb6fire_chip_disconnect(struct usb_interface *intf)
 
 	chip = usb_get_intfdata(intf);
 	if (chip) { /* if !chip, fw upload has been performed */
+		card = chip->card;
 		chip->intf_count--;
 		if (!chip->intf_count) {
 			mutex_lock(&register_mutex);
@@ -176,24 +192,14 @@ static void usb6fire_chip_disconnect(struct usb_interface *intf)
 			chips[chip->regidx] = NULL;
 			mutex_unlock(&register_mutex);
 
-			/*
-			 * Save card pointer before teardown.
-			 * snd_card_free_when_closed() may free card (and
-			 * the embedded chip) immediately, so it must be
-			 * called last and chip must not be accessed after.
-			 */
-			card = chip->card;
 			chip->shutdown = true;
-			if (card)
-				snd_card_disconnect(card);
 			usb6fire_chip_abort(chip);
-			if (card)
-				snd_card_free_when_closed(card);
+			usb6fire_chip_destroy(chip);
 		}
 	}
 }
 
-static const struct usb_device_id device_table[] = {
+static struct usb_device_id device_table[] = {
 	{
 		.match_flags = USB_DEVICE_ID_MATCH_DEVICE,
 		.idVendor = 0x0ccd,

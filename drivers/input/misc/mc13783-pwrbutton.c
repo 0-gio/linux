@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (C) 2011 Philippe Rétornaz
  *
  * Based on twl4030-pwrbutton driver by:
@@ -258,6 +258,7 @@ static struct platform_driver mc13783_pwrbutton_driver = {
 	.remove		= mc13783_pwrbutton_remove,
 	.driver		= {
 		.name	= "mc13783-pwrbutton",
+		.owner	= THIS_MODULE,
 	},
 };
 

@@ -1,6 +1,9 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
-/*
+/**
  * Copyright (C) 2008, Creative Technology Ltd. All Rights Reserved.
+ *
+ * This source file is released under GPL v2 license (no other versions).
+ * See the COPYING file included in the main directory of this source
+ * distribution for the license terms and conditions.
  *
  * @File	ctdaio.h
  *
@@ -10,6 +13,7 @@
  *
  * @Author	Liu Chun
  * @Date 	May 23 2008
+ *
  */
 
 #ifndef CTDAIO_H
@@ -19,7 +23,6 @@
 #include "ctimap.h"
 #include <linux/spinlock.h>
 #include <linux/list.h>
-#include <sound/core.h>
 
 /* Define the descriptor of a daio resource */
 enum DAIOTYP {
@@ -47,17 +50,17 @@ struct daio {
 
 struct dao {
 	struct daio daio;
-	const struct dao_rsc_ops *ops;	/* DAO specific operations */
+	struct dao_rsc_ops *ops;	/* DAO specific operations */
 	struct imapper **imappers;
 	struct daio_mgr *mgr;
-	struct hw *hw;
+	void *hw;
 	void *ctrl_blk;
 };
 
 struct dai {
 	struct daio daio;
-	const struct dai_rsc_ops *ops;	/* DAI specific operations */
-	struct hw *hw;
+	struct dai_rsc_ops *ops;	/* DAI specific operations */
+	void *hw;
 	void *ctrl_blk;
 };
 
@@ -95,7 +98,6 @@ struct daio_desc {
 
 struct daio_mgr {
 	struct rsc_mgr mgr;	/* Basic resource manager info */
-	struct snd_card *card;	/* pointer to this card */
 	spinlock_t mgr_lock;
 	spinlock_t imap_lock;
 	struct list_head imappers;
@@ -115,7 +117,7 @@ struct daio_mgr {
 };
 
 /* Constructor and destructor of daio resource manager */
-int daio_mgr_create(struct hw *hw, struct daio_mgr **rdaio_mgr);
+int daio_mgr_create(void *hw, struct daio_mgr **rdaio_mgr);
 int daio_mgr_destroy(struct daio_mgr *daio_mgr);
 
 #endif /* CTDAIO_H */

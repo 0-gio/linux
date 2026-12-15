@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2001-2002 Sistina Software (UK) Limited.
  * Copyright (C) 2006-2008 Red Hat GmbH
@@ -8,26 +7,23 @@
 
 #include "dm-exception-store.h"
 
-#include <linux/ctype.h>
 #include <linux/mm.h>
 #include <linux/pagemap.h>
 #include <linux/vmalloc.h>
 #include <linux/export.h>
 #include <linux/slab.h>
 #include <linux/dm-io.h>
-#include <linux/dm-bufio.h>
+#include "dm-bufio.h"
 
 #define DM_MSG_PREFIX "persistent snapshot"
-#define DM_CHUNK_SIZE_DEFAULT_SECTORS 32U	/* 16KB */
+#define DM_CHUNK_SIZE_DEFAULT_SECTORS 32	/* 16KB */
 
 #define DM_PREFETCH_CHUNKS		12
 
-/*
- *---------------------------------------------------------------
+/*-----------------------------------------------------------------
  * Persistent snapshots, by persistent we mean that the snapshot
  * will survive a reboot.
- *---------------------------------------------------------------
- */
+ *---------------------------------------------------------------*/
 
 /*
  * We need to store a record of which parts of the origin have
@@ -95,7 +91,7 @@ struct core_exception {
 };
 
 struct commit_callback {
-	void (*callback)(void *ref, int success);
+	void (*callback)(void *, int success);
 	void *context;
 };
 
@@ -204,11 +200,16 @@ err_area:
 
 static void free_area(struct pstore *ps)
 {
-	vfree(ps->area);
+	if (ps->area)
+		vfree(ps->area);
 	ps->area = NULL;
-	vfree(ps->zero_area);
+
+	if (ps->zero_area)
+		vfree(ps->zero_area);
 	ps->zero_area = NULL;
-	vfree(ps->header_area);
+
+	if (ps->header_area)
+		vfree(ps->header_area);
 	ps->header_area = NULL;
 }
 
@@ -223,13 +224,13 @@ static void do_metadata(struct work_struct *work)
 {
 	struct mdata_req *req = container_of(work, struct mdata_req, work);
 
-	req->result = dm_io(req->io_req, 1, req->where, NULL, IOPRIO_DEFAULT);
+	req->result = dm_io(req->io_req, 1, req->where, NULL);
 }
 
 /*
  * Read or write a chunk aligned and sized block of data from a device.
  */
-static int chunk_io(struct pstore *ps, void *area, chunk_t chunk, blk_opf_t opf,
+static int chunk_io(struct pstore *ps, void *area, chunk_t chunk, int rw,
 		    int metadata)
 {
 	struct dm_io_region where = {
@@ -238,7 +239,7 @@ static int chunk_io(struct pstore *ps, void *area, chunk_t chunk, blk_opf_t opf,
 		.count = ps->store->chunk_size,
 	};
 	struct dm_io_request io_req = {
-		.bi_opf = opf,
+		.bi_rw = rw,
 		.mem.type = DM_IO_VMA,
 		.mem.ptr.vma = area,
 		.client = ps->io_client,
@@ -247,14 +248,14 @@ static int chunk_io(struct pstore *ps, void *area, chunk_t chunk, blk_opf_t opf,
 	struct mdata_req req;
 
 	if (!metadata)
-		return dm_io(&io_req, 1, &where, NULL, IOPRIO_DEFAULT);
+		return dm_io(&io_req, 1, &where, NULL);
 
 	req.where = &where;
 	req.io_req = &io_req;
 
 	/*
 	 * Issue the synchronous I/O from a different thread
-	 * to avoid submit_bio_noacct recursion.
+	 * to avoid generic_make_request recursion.
 	 */
 	INIT_WORK_ONSTACK(&req.work, do_metadata);
 	queue_work(ps->metadata_wq, &req.work);
@@ -276,7 +277,6 @@ static void skip_metadata(struct pstore *ps)
 {
 	uint32_t stride = ps->exceptions_per_area + 1;
 	chunk_t next_free = ps->next_free;
-
 	if (sector_div(next_free, stride) == NUM_SNAPSHOT_HDR_CHUNKS)
 		ps->next_free++;
 }
@@ -285,11 +285,18 @@ static void skip_metadata(struct pstore *ps)
  * Read or write a metadata area.  Remembering to skip the first
  * chunk which holds the header.
  */
-static int area_io(struct pstore *ps, blk_opf_t opf)
+static int area_io(struct pstore *ps, int rw)
 {
-	chunk_t chunk = area_location(ps, ps->current_area);
+	int r;
+	chunk_t chunk;
 
-	return chunk_io(ps, ps->area, chunk, opf, 0);
+	chunk = area_location(ps, ps->current_area);
+
+	r = chunk_io(ps, ps->area, chunk, rw, 0);
+	if (r)
+		return r;
+
+	return 0;
 }
 
 static void zero_memory_area(struct pstore *ps)
@@ -299,15 +306,14 @@ static void zero_memory_area(struct pstore *ps)
 
 static int zero_disk_area(struct pstore *ps, chunk_t area)
 {
-	return chunk_io(ps, ps->zero_area, area_location(ps, area),
-			REQ_OP_WRITE, 0);
+	return chunk_io(ps, ps->zero_area, area_location(ps, area), WRITE, 0);
 }
 
 static int read_header(struct pstore *ps, int *new_snapshot)
 {
 	int r;
 	struct disk_header *dh;
-	unsigned int chunk_size;
+	unsigned chunk_size;
 	int chunk_size_supplied = 1;
 	char *chunk_err;
 
@@ -320,7 +326,7 @@ static int read_header(struct pstore *ps, int *new_snapshot)
 		    bdev_logical_block_size(dm_snap_cow(ps->store->snap)->
 					    bdev) >> 9);
 		ps->store->chunk_mask = ps->store->chunk_size - 1;
-		ps->store->chunk_shift = __ffs(ps->store->chunk_size);
+		ps->store->chunk_shift = ffs(ps->store->chunk_size) - 1;
 		chunk_size_supplied = 0;
 	}
 
@@ -332,7 +338,7 @@ static int read_header(struct pstore *ps, int *new_snapshot)
 	if (r)
 		return r;
 
-	r = chunk_io(ps, ps->header_area, 0, REQ_OP_READ, 1);
+	r = chunk_io(ps, ps->header_area, 0, READ, 1);
 	if (r)
 		goto bad;
 
@@ -358,7 +364,8 @@ static int read_header(struct pstore *ps, int *new_snapshot)
 		return 0;
 
 	if (chunk_size_supplied)
-		DMWARN("chunk size %u in device metadata overrides table chunk size of %u.",
+		DMWARN("chunk size %u in device metadata overrides "
+		       "table chunk size of %u.",
 		       chunk_size, ps->store->chunk_size);
 
 	/* We had a bogus chunk_size. Fix stuff up. */
@@ -392,7 +399,7 @@ static int write_header(struct pstore *ps)
 	dh->version = cpu_to_le32(ps->version);
 	dh->chunk_size = cpu_to_le32(ps->store->chunk_size);
 
-	return chunk_io(ps, ps->header_area, 0, REQ_OP_WRITE, 1);
+	return chunk_io(ps, ps->header_area, 0, WRITE, 1);
 }
 
 /*
@@ -496,7 +503,7 @@ static int read_exceptions(struct pstore *ps,
 
 	client = dm_bufio_client_create(dm_snap_cow(ps->store->snap)->bdev,
 					ps->store->chunk_size << SECTOR_SHIFT,
-					1, 0, NULL, NULL, 0);
+					1, 0, NULL, NULL);
 
 	if (IS_ERR(client))
 		return PTR_ERR(client);
@@ -518,23 +525,20 @@ static int read_exceptions(struct pstore *ps,
 		if (unlikely(prefetch_area < ps->current_area))
 			prefetch_area = ps->current_area;
 
-		if (DM_PREFETCH_CHUNKS) {
-			do {
-				chunk_t pf_chunk = area_location(ps, prefetch_area);
-
-				if (unlikely(pf_chunk >= dm_bufio_get_device_size(client)))
-					break;
-				dm_bufio_prefetch(client, pf_chunk, 1);
-				prefetch_area++;
-				if (unlikely(!prefetch_area))
-					break;
-			} while (prefetch_area <= ps->current_area + DM_PREFETCH_CHUNKS);
-		}
+		if (DM_PREFETCH_CHUNKS) do {
+			chunk_t pf_chunk = area_location(ps, prefetch_area);
+			if (unlikely(pf_chunk >= dm_bufio_get_device_size(client)))
+				break;
+			dm_bufio_prefetch(client, pf_chunk, 1);
+			prefetch_area++;
+			if (unlikely(!prefetch_area))
+				break;
+		} while (prefetch_area <= ps->current_area + DM_PREFETCH_CHUNKS);
 
 		chunk = area_location(ps, ps->current_area);
 
 		area = dm_bufio_read(client, chunk, &bp);
-		if (IS_ERR(area)) {
+		if (unlikely(IS_ERR(area))) {
 			r = PTR_ERR(area);
 			goto ret_destroy_bufio;
 		}
@@ -567,7 +571,7 @@ ret_destroy_bufio:
 
 static struct pstore *get_info(struct dm_exception_store *store)
 {
-	return store->context;
+	return (struct pstore *) store->context;
 }
 
 static void persistent_usage(struct dm_exception_store *store,
@@ -601,7 +605,8 @@ static void persistent_dtr(struct dm_exception_store *store)
 	free_area(ps);
 
 	/* Allocated in persistent_read_metadata */
-	kvfree(ps->callbacks);
+	if (ps->callbacks)
+		vfree(ps->callbacks);
 
 	kfree(ps);
 }
@@ -611,7 +616,7 @@ static int persistent_read_metadata(struct dm_exception_store *store,
 						    chunk_t old, chunk_t new),
 				    void *callback_context)
 {
-	int r, new_snapshot;
+	int r, uninitialized_var(new_snapshot);
 	struct pstore *ps = get_info(store);
 
 	/*
@@ -626,8 +631,8 @@ static int persistent_read_metadata(struct dm_exception_store *store,
 	 */
 	ps->exceptions_per_area = (ps->store->chunk_size << SECTOR_SHIFT) /
 				  sizeof(struct disk_exception);
-	ps->callbacks = kvcalloc(ps->exceptions_per_area,
-				 sizeof(*ps->callbacks), GFP_KERNEL);
+	ps->callbacks = dm_vcalloc(ps->exceptions_per_area,
+				   sizeof(*ps->callbacks));
 	if (!ps->callbacks)
 		return -ENOMEM;
 
@@ -696,7 +701,7 @@ static int persistent_prepare_exception(struct dm_exception_store *store,
 
 static void persistent_commit_exception(struct dm_exception_store *store,
 					struct dm_exception *e, int valid,
-					void (*callback)(void *, int success),
+					void (*callback) (void *, int success),
 					void *callback_context)
 {
 	unsigned int i;
@@ -739,8 +744,7 @@ static void persistent_commit_exception(struct dm_exception_store *store,
 	/*
 	 * Commit exceptions to disk.
 	 */
-	if (ps->valid && area_io(ps, REQ_OP_WRITE | REQ_PREFLUSH | REQ_FUA |
-				 REQ_SYNC))
+	if (ps->valid && area_io(ps, WRITE_FLUSH_FUA))
 		ps->valid = 0;
 
 	/*
@@ -780,7 +784,7 @@ static int persistent_prepare_merge(struct dm_exception_store *store,
 			return 0;
 
 		ps->current_area--;
-		r = area_io(ps, REQ_OP_READ);
+		r = area_io(ps, READ);
 		if (r < 0)
 			return r;
 		ps->current_committed = ps->exceptions_per_area;
@@ -817,7 +821,7 @@ static int persistent_commit_merge(struct dm_exception_store *store,
 	for (i = 0; i < nr_merged; i++)
 		clear_exception(ps, ps->current_committed - 1 - i);
 
-	r = area_io(ps, REQ_OP_WRITE | REQ_PREFLUSH | REQ_FUA);
+	r = area_io(ps, WRITE_FLUSH_FUA);
 	if (r < 0)
 		return r;
 
@@ -848,10 +852,10 @@ static void persistent_drop_snapshot(struct dm_exception_store *store)
 		DMWARN("write header failed");
 }
 
-static int persistent_ctr(struct dm_exception_store *store, char *options)
+static int persistent_ctr(struct dm_exception_store *store,
+			  unsigned argc, char **argv)
 {
 	struct pstore *ps;
-	int r;
 
 	/* allocate the pstore */
 	ps = kzalloc(sizeof(*ps), GFP_KERNEL);
@@ -873,51 +877,27 @@ static int persistent_ctr(struct dm_exception_store *store, char *options)
 
 	ps->metadata_wq = alloc_workqueue("ksnaphd", WQ_MEM_RECLAIM, 0);
 	if (!ps->metadata_wq) {
+		kfree(ps);
 		DMERR("couldn't start header metadata update thread");
-		r = -ENOMEM;
-		goto err_workqueue;
-	}
-
-	if (options) {
-		char overflow = toupper(options[0]);
-
-		if (overflow == 'O')
-			store->userspace_supports_overflow = true;
-		else {
-			DMERR("Unsupported persistent store option: %s", options);
-			r = -EINVAL;
-			goto err_options;
-		}
+		return -ENOMEM;
 	}
 
 	store->context = ps;
 
 	return 0;
-
-err_options:
-	destroy_workqueue(ps->metadata_wq);
-err_workqueue:
-	kfree(ps);
-
-	return r;
 }
 
-static unsigned int persistent_status(struct dm_exception_store *store,
+static unsigned persistent_status(struct dm_exception_store *store,
 				  status_type_t status, char *result,
-				  unsigned int maxlen)
+				  unsigned maxlen)
 {
-	unsigned int sz = 0;
+	unsigned sz = 0;
 
 	switch (status) {
 	case STATUSTYPE_INFO:
 		break;
 	case STATUSTYPE_TABLE:
-		DMEMIT(" %s %llu", store->userspace_supports_overflow ? "PO" : "P",
-		       (unsigned long long)store->chunk_size);
-		break;
-	case STATUSTYPE_IMA:
-		*result = '\0';
-		break;
+		DMEMIT(" P %llu", (unsigned long long)store->chunk_size);
 	}
 
 	return sz;
@@ -965,7 +945,8 @@ int dm_persistent_snapshot_init(void)
 
 	r = dm_exception_store_type_register(&_persistent_compat_type);
 	if (r) {
-		DMERR("Unable to register old-style persistent exception store type");
+		DMERR("Unable to register old-style persistent exception "
+		      "store type");
 		dm_exception_store_type_unregister(&_persistent_type);
 		return r;
 	}

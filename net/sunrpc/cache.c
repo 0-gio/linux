@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * net/sunrpc/cache.c
  *
@@ -6,6 +5,9 @@
  * used by sunrpc clients and servers.
  *
  * Copyright (C) 2002 Neil Brown <neilb@cse.unsw.edu.au>
+ *
+ * Released under terms in GPL version 2.  See COPYING.
+ *
  */
 
 #include <linux/types.h>
@@ -18,8 +20,7 @@
 #include <linux/list.h>
 #include <linux/module.h>
 #include <linux/ctype.h>
-#include <linux/string_helpers.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <linux/poll.h>
 #include <linux/seq_file.h>
 #include <linux/proc_fs.h>
@@ -32,76 +33,46 @@
 #include <linux/sunrpc/cache.h>
 #include <linux/sunrpc/stats.h>
 #include <linux/sunrpc/rpc_pipe_fs.h>
-#include <trace/events/sunrpc.h>
-
 #include "netns.h"
-#include "fail.h"
 
 #define	 RPCDBG_FACILITY RPCDBG_CACHE
 
 static bool cache_defer_req(struct cache_req *req, struct cache_head *item);
 static void cache_revisit_request(struct cache_head *item);
 
-static void cache_init(struct cache_head *h, struct cache_detail *detail)
+static void cache_init(struct cache_head *h)
 {
-	time64_t now = seconds_since_boot();
-	INIT_HLIST_NODE(&h->cache_list);
+	time_t now = seconds_since_boot();
+	h->next = NULL;
 	h->flags = 0;
 	kref_init(&h->ref);
 	h->expiry_time = now + CACHE_NEW_EXPIRY;
-	if (now <= detail->flush_time)
-		/* ensure it isn't already expired */
-		now = detail->flush_time + 1;
 	h->last_refresh = now;
 }
 
-static void cache_fresh_unlocked(struct cache_head *head,
-				struct cache_detail *detail);
-
-static struct cache_head *sunrpc_cache_find_rcu(struct cache_detail *detail,
-						struct cache_head *key,
-						int hash)
+struct cache_head *sunrpc_cache_lookup(struct cache_detail *detail,
+				       struct cache_head *key, int hash)
 {
-	struct hlist_head *head = &detail->hash_table[hash];
-	struct cache_head *tmp;
+	struct cache_head **head,  **hp;
+	struct cache_head *new = NULL, *freeme = NULL;
 
-	rcu_read_lock();
-	hlist_for_each_entry_rcu(tmp, head, cache_list) {
-		if (!detail->match(tmp, key))
-			continue;
-		if (test_bit(CACHE_VALID, &tmp->flags) &&
-		    cache_is_expired(detail, tmp))
-			continue;
-		tmp = cache_get_rcu(tmp);
-		rcu_read_unlock();
-		return tmp;
+	head = &detail->hash_table[hash];
+
+	read_lock(&detail->hash_lock);
+
+	for (hp=head; *hp != NULL ; hp = &(*hp)->next) {
+		struct cache_head *tmp = *hp;
+		if (detail->match(tmp, key)) {
+			if (cache_is_expired(detail, tmp))
+				/* This entry is expired, we will discard it. */
+				break;
+			cache_get(tmp);
+			read_unlock(&detail->hash_lock);
+			return tmp;
+		}
 	}
-	rcu_read_unlock();
-	return NULL;
-}
-
-static void sunrpc_begin_cache_remove_entry(struct cache_head *ch,
-					    struct cache_detail *cd)
-{
-	/* Must be called under cd->hash_lock */
-	hlist_del_init_rcu(&ch->cache_list);
-	set_bit(CACHE_CLEANED, &ch->flags);
-	cd->entries --;
-}
-
-static void sunrpc_end_cache_remove_entry(struct cache_head *ch,
-					  struct cache_detail *cd)
-{
-	cache_fresh_unlocked(ch, cd);
-	cache_put(ch, cd);
-}
-
-static struct cache_head *sunrpc_cache_add_entry(struct cache_detail *detail,
-						 struct cache_head *key,
-						 int hash)
-{
-	struct cache_head *new, *tmp, *freeme = NULL;
-	struct hlist_head *head = &detail->hash_table[hash];
+	read_unlock(&detail->hash_lock);
+	/* Didn't find anything, insert an empty entry */
 
 	new = detail->alloc();
 	if (!new)
@@ -110,63 +81,47 @@ static struct cache_head *sunrpc_cache_add_entry(struct cache_detail *detail,
 	 * we might get lose if we need to
 	 * cache_put it soon.
 	 */
-	cache_init(new, detail);
+	cache_init(new);
 	detail->init(new, key);
 
-	spin_lock(&detail->hash_lock);
+	write_lock(&detail->hash_lock);
 
 	/* check if entry appeared while we slept */
-	hlist_for_each_entry_rcu(tmp, head, cache_list,
-				 lockdep_is_held(&detail->hash_lock)) {
-		if (!detail->match(tmp, key))
-			continue;
-		if (test_bit(CACHE_VALID, &tmp->flags) &&
-		    cache_is_expired(detail, tmp)) {
-			sunrpc_begin_cache_remove_entry(tmp, detail);
-			trace_cache_entry_expired(detail, tmp);
-			freeme = tmp;
-			break;
+	for (hp=head; *hp != NULL ; hp = &(*hp)->next) {
+		struct cache_head *tmp = *hp;
+		if (detail->match(tmp, key)) {
+			if (cache_is_expired(detail, tmp)) {
+				*hp = tmp->next;
+				tmp->next = NULL;
+				detail->entries --;
+				freeme = tmp;
+				break;
+			}
+			cache_get(tmp);
+			write_unlock(&detail->hash_lock);
+			cache_put(new, detail);
+			return tmp;
 		}
-		cache_get(tmp);
-		spin_unlock(&detail->hash_lock);
-		cache_put(new, detail);
-		return tmp;
 	}
-
-	hlist_add_head_rcu(&new->cache_list, head);
+	new->next = *head;
+	*head = new;
 	detail->entries++;
 	cache_get(new);
-	spin_unlock(&detail->hash_lock);
+	write_unlock(&detail->hash_lock);
 
 	if (freeme)
-		sunrpc_end_cache_remove_entry(freeme, detail);
+		cache_put(freeme, detail);
 	return new;
 }
+EXPORT_SYMBOL_GPL(sunrpc_cache_lookup);
 
-struct cache_head *sunrpc_cache_lookup_rcu(struct cache_detail *detail,
-					   struct cache_head *key, int hash)
-{
-	struct cache_head *ret;
-
-	ret = sunrpc_cache_find_rcu(detail, key, hash);
-	if (ret)
-		return ret;
-	/* Didn't find anything, insert an empty entry */
-	return sunrpc_cache_add_entry(detail, key, hash);
-}
-EXPORT_SYMBOL_GPL(sunrpc_cache_lookup_rcu);
 
 static void cache_dequeue(struct cache_detail *detail, struct cache_head *ch);
 
-static void cache_fresh_locked(struct cache_head *head, time64_t expiry,
-			       struct cache_detail *detail)
+static void cache_fresh_locked(struct cache_head *head, time_t expiry)
 {
-	time64_t now = seconds_since_boot();
-	if (now <= detail->flush_time)
-		/* ensure it isn't immediately treated as expired */
-		now = detail->flush_time + 1;
 	head->expiry_time = expiry;
-	head->last_refresh = now;
+	head->last_refresh = seconds_since_boot();
 	smp_wmb(); /* paired with smp_rmb() in cache_is_valid() */
 	set_bit(CACHE_VALID, &head->flags);
 }
@@ -180,25 +135,6 @@ static void cache_fresh_unlocked(struct cache_head *head,
 	}
 }
 
-static void cache_make_negative(struct cache_detail *detail,
-				struct cache_head *h)
-{
-	set_bit(CACHE_NEGATIVE, &h->flags);
-	trace_cache_entry_make_negative(detail, h);
-}
-
-static void cache_entry_update(struct cache_detail *detail,
-			       struct cache_head *h,
-			       struct cache_head *new)
-{
-	if (!test_bit(CACHE_NEGATIVE, &new->flags)) {
-		detail->update(h, new);
-		trace_cache_entry_update(detail, h);
-	} else {
-		cache_make_negative(detail, h);
-	}
-}
-
 struct cache_head *sunrpc_cache_update(struct cache_detail *detail,
 				       struct cache_head *new, struct cache_head *old, int hash)
 {
@@ -206,18 +142,22 @@ struct cache_head *sunrpc_cache_update(struct cache_detail *detail,
 	 * If 'old' is not VALID, we update it directly,
 	 * otherwise we need to replace it
 	 */
+	struct cache_head **head;
 	struct cache_head *tmp;
 
 	if (!test_bit(CACHE_VALID, &old->flags)) {
-		spin_lock(&detail->hash_lock);
+		write_lock(&detail->hash_lock);
 		if (!test_bit(CACHE_VALID, &old->flags)) {
-			cache_entry_update(detail, old, new);
-			cache_fresh_locked(old, new->expiry_time, detail);
-			spin_unlock(&detail->hash_lock);
+			if (test_bit(CACHE_NEGATIVE, &new->flags))
+				set_bit(CACHE_NEGATIVE, &old->flags);
+			else
+				detail->update(old, new);
+			cache_fresh_locked(old, new->expiry_time);
+			write_unlock(&detail->hash_lock);
 			cache_fresh_unlocked(old, detail);
 			return old;
 		}
-		spin_unlock(&detail->hash_lock);
+		write_unlock(&detail->hash_lock);
 	}
 	/* We need to insert a new entry */
 	tmp = detail->alloc();
@@ -225,23 +165,35 @@ struct cache_head *sunrpc_cache_update(struct cache_detail *detail,
 		cache_put(old, detail);
 		return NULL;
 	}
-	cache_init(tmp, detail);
+	cache_init(tmp);
 	detail->init(tmp, old);
+	head = &detail->hash_table[hash];
 
-	spin_lock(&detail->hash_lock);
-	cache_entry_update(detail, tmp, new);
-	hlist_add_head(&tmp->cache_list, &detail->hash_table[hash]);
+	write_lock(&detail->hash_lock);
+	if (test_bit(CACHE_NEGATIVE, &new->flags))
+		set_bit(CACHE_NEGATIVE, &tmp->flags);
+	else
+		detail->update(tmp, new);
+	tmp->next = *head;
+	*head = tmp;
 	detail->entries++;
 	cache_get(tmp);
-	cache_fresh_locked(tmp, new->expiry_time, detail);
-	cache_fresh_locked(old, 0, detail);
-	spin_unlock(&detail->hash_lock);
+	cache_fresh_locked(tmp, new->expiry_time);
+	cache_fresh_locked(old, 0);
+	write_unlock(&detail->hash_lock);
 	cache_fresh_unlocked(tmp, detail);
 	cache_fresh_unlocked(old, detail);
 	cache_put(old, detail);
 	return tmp;
 }
 EXPORT_SYMBOL_GPL(sunrpc_cache_update);
+
+static int cache_make_upcall(struct cache_detail *cd, struct cache_head *h)
+{
+	if (cd->cache_upcall)
+		return cd->cache_upcall(cd, h);
+	return sunrpc_cache_pipe_upcall(cd, h);
+}
 
 static inline int cache_is_valid(struct cache_head *h)
 {
@@ -268,15 +220,14 @@ static int try_to_negate_entry(struct cache_detail *detail, struct cache_head *h
 {
 	int rv;
 
-	spin_lock(&detail->hash_lock);
+	write_lock(&detail->hash_lock);
 	rv = cache_is_valid(h);
 	if (rv == -EAGAIN) {
-		cache_make_negative(detail, h);
-		cache_fresh_locked(h, seconds_since_boot()+CACHE_NEW_EXPIRY,
-				   detail);
+		set_bit(CACHE_NEGATIVE, &h->flags);
+		cache_fresh_locked(h, seconds_since_boot()+CACHE_NEW_EXPIRY);
 		rv = -ENOENT;
 	}
-	spin_unlock(&detail->hash_lock);
+	write_unlock(&detail->hash_lock);
 	cache_fresh_unlocked(h, detail);
 	return rv;
 }
@@ -299,7 +250,7 @@ int cache_check(struct cache_detail *detail,
 		    struct cache_head *h, struct cache_req *rqstp)
 {
 	int rv;
-	time64_t refresh_age, age;
+	long refresh_age, age;
 
 	/* First decide return status as best we can */
 	rv = cache_is_valid(h);
@@ -313,15 +264,17 @@ int cache_check(struct cache_detail *detail,
 			rv = -ENOENT;
 	} else if (rv == -EAGAIN ||
 		   (h->expiry_time != 0 && age > refresh_age/2)) {
-		dprintk("RPC:       Want update, refage=%lld, age=%lld\n",
+		dprintk("RPC:       Want update, refage=%ld, age=%ld\n",
 				refresh_age, age);
-		switch (detail->cache_upcall(detail, h)) {
-		case -EINVAL:
-			rv = try_to_negate_entry(detail, h);
-			break;
-		case -EAGAIN:
-			cache_fresh_unlocked(h, detail);
-			break;
+		if (!test_and_set_bit(CACHE_PENDING, &h->flags)) {
+			switch (cache_make_upcall(detail, h)) {
+			case -EINVAL:
+				rv = try_to_negate_entry(detail, h);
+				break;
+			case -EAGAIN:
+				cache_fresh_unlocked(h, detail);
+				break;
+			}
 		}
 	}
 
@@ -384,19 +337,19 @@ static struct delayed_work cache_cleaner;
 
 void sunrpc_init_cache_detail(struct cache_detail *cd)
 {
-	spin_lock_init(&cd->hash_lock);
+	rwlock_init(&cd->hash_lock);
 	INIT_LIST_HEAD(&cd->queue);
 	spin_lock(&cache_list_lock);
 	cd->nextcheck = 0;
 	cd->entries = 0;
-	atomic_set(&cd->writers, 0);
+	atomic_set(&cd->readers, 0);
 	cd->last_close = 0;
 	cd->last_warn = -1;
 	list_add(&cd->others, &cache_list);
 	spin_unlock(&cache_list_lock);
 
 	/* start the cleaning process */
-	queue_delayed_work(system_power_efficient_wq, &cache_cleaner, 0);
+	schedule_delayed_work(&cache_cleaner, 0);
 }
 EXPORT_SYMBOL_GPL(sunrpc_init_cache_detail);
 
@@ -404,16 +357,24 @@ void sunrpc_destroy_cache_detail(struct cache_detail *cd)
 {
 	cache_purge(cd);
 	spin_lock(&cache_list_lock);
-	spin_lock(&cd->hash_lock);
+	write_lock(&cd->hash_lock);
+	if (cd->entries || atomic_read(&cd->inuse)) {
+		write_unlock(&cd->hash_lock);
+		spin_unlock(&cache_list_lock);
+		goto out;
+	}
 	if (current_detail == cd)
 		current_detail = NULL;
 	list_del_init(&cd->others);
-	spin_unlock(&cd->hash_lock);
+	write_unlock(&cd->hash_lock);
 	spin_unlock(&cache_list_lock);
 	if (list_empty(&cache_list)) {
 		/* module must be being unloaded so its safe to kill the worker */
 		cancel_delayed_work_sync(&cache_cleaner);
 	}
+	return;
+out:
+	printk(KERN_ERR "nfsd: failed to unregister %s cache\n", cd->name);
 }
 EXPORT_SYMBOL_GPL(sunrpc_destroy_cache_detail);
 
@@ -454,41 +415,43 @@ static int cache_clean(void)
 	/* find a non-empty bucket in the table */
 	while (current_detail &&
 	       current_index < current_detail->hash_size &&
-	       hlist_empty(&current_detail->hash_table[current_index]))
+	       current_detail->hash_table[current_index] == NULL)
 		current_index++;
 
 	/* find a cleanable entry in the bucket and clean it, or set to next bucket */
 
 	if (current_detail && current_index < current_detail->hash_size) {
-		struct cache_head *ch = NULL;
+		struct cache_head *ch, **cp;
 		struct cache_detail *d;
-		struct hlist_head *head;
-		struct hlist_node *tmp;
 
-		spin_lock(&current_detail->hash_lock);
+		write_lock(&current_detail->hash_lock);
 
 		/* Ok, now to clean this strand */
 
-		head = &current_detail->hash_table[current_index];
-		hlist_for_each_entry_safe(ch, tmp, head, cache_list) {
+		cp = & current_detail->hash_table[current_index];
+		for (ch = *cp ; ch ; cp = & ch->next, ch = *cp) {
 			if (current_detail->nextcheck > ch->expiry_time)
 				current_detail->nextcheck = ch->expiry_time+1;
 			if (!cache_is_expired(current_detail, ch))
 				continue;
 
-			sunrpc_begin_cache_remove_entry(ch, current_detail);
-			trace_cache_entry_expired(current_detail, ch);
+			*cp = ch->next;
+			ch->next = NULL;
+			current_detail->entries--;
 			rv = 1;
 			break;
 		}
 
-		spin_unlock(&current_detail->hash_lock);
+		write_unlock(&current_detail->hash_lock);
 		d = current_detail;
 		if (!ch)
 			current_index ++;
 		spin_unlock(&cache_list_lock);
-		if (ch)
-			sunrpc_end_cache_remove_entry(ch, d);
+		if (ch) {
+			set_bit(CACHE_CLEANED, &ch->flags);
+			cache_fresh_unlocked(ch, d);
+			cache_put(ch, d);
+		}
 	} else
 		spin_unlock(&cache_list_lock);
 
@@ -500,17 +463,15 @@ static int cache_clean(void)
  */
 static void do_cache_clean(struct work_struct *work)
 {
-	int delay;
-
-	if (list_empty(&cache_list))
-		return;
-
+	int delay = 5;
 	if (cache_clean() == -1)
 		delay = round_jiffies_relative(30*HZ);
-	else
-		delay = 5;
 
-	queue_delayed_work(system_power_efficient_wq, &cache_cleaner, delay);
+	if (list_empty(&cache_list))
+		delay = 0;
+
+	if (delay)
+		schedule_delayed_work(&cache_cleaner, delay);
 }
 
 
@@ -530,29 +491,10 @@ EXPORT_SYMBOL_GPL(cache_flush);
 
 void cache_purge(struct cache_detail *detail)
 {
-	struct cache_head *ch = NULL;
-	struct hlist_head *head = NULL;
-	int i = 0;
-
-	spin_lock(&detail->hash_lock);
-	if (!detail->entries) {
-		spin_unlock(&detail->hash_lock);
-		return;
-	}
-
-	dprintk("RPC: %d entries in %s cache\n", detail->entries, detail->name);
-	for (i = 0; i < detail->hash_size; i++) {
-		head = &detail->hash_table[i];
-		while (!hlist_empty(head)) {
-			ch = hlist_entry(head->first, struct cache_head,
-					 cache_list);
-			sunrpc_begin_cache_remove_entry(ch, detail);
-			spin_unlock(&detail->hash_lock);
-			sunrpc_end_cache_remove_entry(ch, detail);
-			spin_lock(&detail->hash_lock);
-		}
-	}
-	spin_unlock(&detail->hash_lock);
+	detail->flush_time = LONG_MAX;
+	detail->nextcheck = seconds_since_boot();
+	cache_flush();
+	detail->flush_time = 1;
 }
 EXPORT_SYMBOL_GPL(cache_purge);
 
@@ -677,7 +619,7 @@ static void cache_limit_defers(void)
 
 	/* Consider removing either the first or the last */
 	if (cache_defer_cnt > DFR_MAX) {
-		if (get_random_u32_below(2))
+		if (prandom_u32() & 1)
 			discard = list_entry(cache_defer_list.next,
 					     struct cache_deferred_req, recent);
 		else
@@ -690,30 +632,16 @@ static void cache_limit_defers(void)
 		discard->revisit(discard, 1);
 }
 
-#if IS_ENABLED(CONFIG_FAIL_SUNRPC)
-static inline bool cache_defer_immediately(void)
-{
-	return !fail_sunrpc.ignore_cache_wait &&
-		should_fail(&fail_sunrpc.attr, 1);
-}
-#else
-static inline bool cache_defer_immediately(void)
-{
-	return false;
-}
-#endif
-
 /* Return true if and only if a deferred request is queued. */
 static bool cache_defer_req(struct cache_req *req, struct cache_head *item)
 {
 	struct cache_deferred_req *dreq;
 
-	if (!cache_defer_immediately()) {
+	if (req->thread_wait) {
 		cache_wait_req(req, item);
 		if (!test_bit(CACHE_PENDING, &item->flags))
 			return false;
 	}
-
 	dreq = req->defer(req);
 	if (dreq == NULL)
 		return false;
@@ -780,7 +708,7 @@ void cache_clean_deferred(void *owner)
 /*
  * communicate with user-space
  *
- * We have a magic /proc file - /proc/net/rpc/<cachename>/channel.
+ * We have a magic /proc file - /proc/sunrpc/<cachename>/channel.
  * On read, you get a full request, or block.
  * On write, an update request is processed.
  * Poll works if anything to read, and always allows write.
@@ -794,6 +722,7 @@ void cache_clean_deferred(void *owner)
  */
 
 static DEFINE_SPINLOCK(queue_lock);
+static DEFINE_MUTEX(queue_io_mutex);
 
 struct cache_queue {
 	struct list_head	list;
@@ -819,7 +748,7 @@ static int cache_request(struct cache_detail *detail,
 
 	detail->cache_request(detail, crq->item, &bp, &len);
 	if (len < 0)
-		return -E2BIG;
+		return -EAGAIN;
 	return PAGE_SIZE - len;
 }
 
@@ -834,7 +763,7 @@ static ssize_t cache_read(struct file *filp, char __user *buf, size_t count,
 	if (count == 0)
 		return 0;
 
-	inode_lock(inode); /* protect against multiple concurrent
+	mutex_lock(&inode->i_mutex); /* protect against multiple concurrent
 			      * readers on this file */
  again:
 	spin_lock(&queue_lock);
@@ -847,7 +776,7 @@ static ssize_t cache_read(struct file *filp, char __user *buf, size_t count,
 	}
 	if (rp->q.list.next == &cd->queue) {
 		spin_unlock(&queue_lock);
-		inode_unlock(inode);
+		mutex_unlock(&inode->i_mutex);
 		WARN_ON_ONCE(rp->offset);
 		return 0;
 	}
@@ -901,7 +830,7 @@ static ssize_t cache_read(struct file *filp, char __user *buf, size_t count,
 	}
 	if (err == -EAGAIN)
 		goto again;
-	inode_unlock(inode);
+	mutex_unlock(&inode->i_mutex);
 	return err ? err :  count;
 }
 
@@ -921,26 +850,44 @@ static ssize_t cache_do_downcall(char *kaddr, const char __user *buf,
 	return ret;
 }
 
+static ssize_t cache_slow_downcall(const char __user *buf,
+				   size_t count, struct cache_detail *cd)
+{
+	static char write_buf[8192]; /* protected by queue_io_mutex */
+	ssize_t ret = -EINVAL;
+
+	if (count >= sizeof(write_buf))
+		goto out;
+	mutex_lock(&queue_io_mutex);
+	ret = cache_do_downcall(write_buf, buf, count, cd);
+	mutex_unlock(&queue_io_mutex);
+out:
+	return ret;
+}
+
 static ssize_t cache_downcall(struct address_space *mapping,
 			      const char __user *buf,
 			      size_t count, struct cache_detail *cd)
 {
-	char *write_buf;
+	struct page *page;
+	char *kaddr;
 	ssize_t ret = -ENOMEM;
 
-	if (count >= 32768) { /* 32k is max userland buffer, lets check anyway */
-		ret = -EINVAL;
-		goto out;
-	}
+	if (count >= PAGE_CACHE_SIZE)
+		goto out_slow;
 
-	write_buf = kvmalloc(count + 1, GFP_KERNEL);
-	if (!write_buf)
-		goto out;
+	page = find_or_create_page(mapping, 0, GFP_KERNEL);
+	if (!page)
+		goto out_slow;
 
-	ret = cache_do_downcall(write_buf, buf, count, cd);
-	kvfree(write_buf);
-out:
+	kaddr = kmap(page);
+	ret = cache_do_downcall(kaddr, buf, count, cd);
+	kunmap(page);
+	unlock_page(page);
+	page_cache_release(page);
 	return ret;
+out_slow:
+	return cache_slow_downcall(buf, count, cd);
 }
 
 static ssize_t cache_write(struct file *filp, const char __user *buf,
@@ -954,26 +901,26 @@ static ssize_t cache_write(struct file *filp, const char __user *buf,
 	if (!cd->cache_parse)
 		goto out;
 
-	inode_lock(inode);
+	mutex_lock(&inode->i_mutex);
 	ret = cache_downcall(mapping, buf, count, cd);
-	inode_unlock(inode);
+	mutex_unlock(&inode->i_mutex);
 out:
 	return ret;
 }
 
 static DECLARE_WAIT_QUEUE_HEAD(queue_wait);
 
-static __poll_t cache_poll(struct file *filp, poll_table *wait,
+static unsigned int cache_poll(struct file *filp, poll_table *wait,
 			       struct cache_detail *cd)
 {
-	__poll_t mask;
+	unsigned int mask;
 	struct cache_reader *rp = filp->private_data;
 	struct cache_queue *cq;
 
 	poll_wait(filp, &queue_wait, wait);
 
 	/* alway allow write */
-	mask = EPOLLOUT | EPOLLWRNORM;
+	mask = POLLOUT | POLLWRNORM;
 
 	if (!rp)
 		return mask;
@@ -983,7 +930,7 @@ static __poll_t cache_poll(struct file *filp, poll_table *wait,
 	for (cq= &rp->q; &cq->list != &cd->queue;
 	     cq = list_entry(cq->list.next, struct cache_queue, list))
 		if (!cq->reader) {
-			mask |= EPOLLIN | EPOLLRDNORM;
+			mask |= POLLIN | POLLRDNORM;
 			break;
 		}
 	spin_unlock(&queue_lock);
@@ -1035,13 +982,11 @@ static int cache_open(struct inode *inode, struct file *filp,
 		}
 		rp->offset = 0;
 		rp->q.reader = 1;
-
+		atomic_inc(&cd->readers);
 		spin_lock(&queue_lock);
 		list_add(&rp->q.list, &cd->queue);
 		spin_unlock(&queue_lock);
 	}
-	if (filp->f_mode & FMODE_WRITE)
-		atomic_inc(&cd->writers);
 	filp->private_data = rp;
 	return 0;
 }
@@ -1052,25 +997,14 @@ static int cache_release(struct inode *inode, struct file *filp,
 	struct cache_reader *rp = filp->private_data;
 
 	if (rp) {
-		struct cache_request *rq = NULL;
-
 		spin_lock(&queue_lock);
 		if (rp->offset) {
 			struct cache_queue *cq;
-			for (cq = &rp->q; &cq->list != &cd->queue;
-			     cq = list_entry(cq->list.next,
-					     struct cache_queue, list))
+			for (cq= &rp->q; &cq->list != &cd->queue;
+			     cq = list_entry(cq->list.next, struct cache_queue, list))
 				if (!cq->reader) {
-					struct cache_request *cr =
-						container_of(cq,
-						struct cache_request, q);
-					cr->readers--;
-					if (cr->readers == 0 &&
-					    !test_bit(CACHE_PENDING,
-						      &cr->item->flags)) {
-						list_del(&cr->q.list);
-						rq = cr;
-					}
+					container_of(cq, struct cache_request, q)
+						->readers--;
 					break;
 				}
 			rp->offset = 0;
@@ -1078,18 +1012,11 @@ static int cache_release(struct inode *inode, struct file *filp,
 		list_del(&rp->q.list);
 		spin_unlock(&queue_lock);
 
-		if (rq) {
-			cache_put(rq->item, cd);
-			kfree(rq->buf);
-			kfree(rq);
-		}
-
 		filp->private_data = NULL;
 		kfree(rp);
-	}
-	if (filp->f_mode & FMODE_WRITE) {
-		atomic_dec(&cd->writers);
+
 		cd->last_close = seconds_since_boot();
+		atomic_dec(&cd->readers);
 	}
 	module_put(cd->owner);
 	return 0;
@@ -1140,17 +1067,30 @@ void qword_add(char **bpp, int *lp, char *str)
 {
 	char *bp = *bpp;
 	int len = *lp;
-	int ret;
+	char c;
 
 	if (len < 0) return;
 
-	ret = string_escape_str(str, bp, len, ESCAPE_OCTAL, "\\ \n\t");
-	if (ret >= len) {
-		bp += len;
-		len = -1;
-	} else {
-		bp += ret;
-		len -= ret;
+	while ((c=*str++) && len)
+		switch(c) {
+		case ' ':
+		case '\t':
+		case '\n':
+		case '\\':
+			if (len >= 4) {
+				*bp++ = '\\';
+				*bp++ = '0' + ((c & 0300)>>6);
+				*bp++ = '0' + ((c & 0070)>>3);
+				*bp++ = '0' + ((c & 0007)>>0);
+			}
+			len -= 4;
+			break;
+		default:
+			*bp++ = c;
+			len--;
+		}
+	if (c || len <1) len = -1;
+	else {
 		*bp++ = ' ';
 		len--;
 	}
@@ -1197,7 +1137,7 @@ static void warn_no_listener(struct cache_detail *detail)
 
 static bool cache_listeners_exist(struct cache_detail *detail)
 {
-	if (atomic_read(&detail->writers))
+	if (atomic_read(&detail->readers))
 		return true;
 	if (detail->last_close == 0)
 		/* This cache was never opened */
@@ -1218,12 +1158,20 @@ static bool cache_listeners_exist(struct cache_detail *detail)
  *
  * Each request is at most one page long.
  */
-static int cache_pipe_upcall(struct cache_detail *detail, struct cache_head *h)
+int sunrpc_cache_pipe_upcall(struct cache_detail *detail, struct cache_head *h)
 {
+
 	char *buf;
 	struct cache_request *crq;
 	int ret = 0;
 
+	if (!detail->cache_request)
+		return -EINVAL;
+
+	if (!cache_listeners_exist(detail)) {
+		warn_no_listener(detail);
+		return -EINVAL;
+	}
 	if (test_bit(CACHE_CLEANED, &h->flags))
 		/* Too late to make an upcall */
 		return -EAGAIN;
@@ -1246,7 +1194,6 @@ static int cache_pipe_upcall(struct cache_detail *detail, struct cache_head *h)
 	if (test_bit(CACHE_PENDING, &h->flags)) {
 		crq->item = cache_get(h);
 		list_add_tail(&crq->q.list, &detail->queue);
-		trace_cache_entry_upcall(detail, h);
 	} else
 		/* Lost a race, no longer PENDING, so don't enqueue */
 		ret = -EAGAIN;
@@ -1258,26 +1205,7 @@ static int cache_pipe_upcall(struct cache_detail *detail, struct cache_head *h)
 	}
 	return ret;
 }
-
-int sunrpc_cache_pipe_upcall(struct cache_detail *detail, struct cache_head *h)
-{
-	if (test_and_set_bit(CACHE_PENDING, &h->flags))
-		return 0;
-	return cache_pipe_upcall(detail, h);
-}
 EXPORT_SYMBOL_GPL(sunrpc_cache_pipe_upcall);
-
-int sunrpc_cache_pipe_upcall_timeout(struct cache_detail *detail,
-				     struct cache_head *h)
-{
-	if (!cache_listeners_exist(detail)) {
-		warn_no_listener(detail);
-		trace_cache_entry_no_listener(detail, h);
-		return -EINVAL;
-	}
-	return sunrpc_cache_pipe_upcall(detail, h);
-}
-EXPORT_SYMBOL_GPL(sunrpc_cache_pipe_upcall_timeout);
 
 /*
  * parse a message from user-space and pass it
@@ -1348,25 +1276,32 @@ EXPORT_SYMBOL_GPL(qword_get);
 
 
 /*
- * support /proc/net/rpc/$CACHENAME/content
+ * support /proc/sunrpc/cache/$CACHENAME/content
  * as a seqfile.
  * We call ->cache_show passing NULL for the item to
  * get a header, then pass each real item in the cache
  */
 
-static void *__cache_seq_start(struct seq_file *m, loff_t *pos)
+struct handle {
+	struct cache_detail *cd;
+};
+
+static void *c_start(struct seq_file *m, loff_t *pos)
+	__acquires(cd->hash_lock)
 {
 	loff_t n = *pos;
 	unsigned int hash, entry;
 	struct cache_head *ch;
-	struct cache_detail *cd = m->private;
+	struct cache_detail *cd = ((struct handle*)m->private)->cd;
 
+
+	read_lock(&cd->hash_lock);
 	if (!n--)
 		return SEQ_START_TOKEN;
 	hash = n >> 32;
 	entry = n & ((1LL<<32) - 1);
 
-	hlist_for_each_entry_rcu(ch, &cd->hash_table[hash], cache_list)
+	for (ch=cd->hash_table[hash]; ch; ch=ch->next)
 		if (!entry--)
 			return ch;
 	n &= ~((1LL<<32) - 1);
@@ -1374,88 +1309,66 @@ static void *__cache_seq_start(struct seq_file *m, loff_t *pos)
 		hash++;
 		n += 1LL<<32;
 	} while(hash < cd->hash_size &&
-		hlist_empty(&cd->hash_table[hash]));
+		cd->hash_table[hash]==NULL);
 	if (hash >= cd->hash_size)
 		return NULL;
 	*pos = n+1;
-	return hlist_entry_safe(rcu_dereference_raw(
-				hlist_first_rcu(&cd->hash_table[hash])),
-				struct cache_head, cache_list);
+	return cd->hash_table[hash];
 }
 
-static void *cache_seq_next(struct seq_file *m, void *p, loff_t *pos)
+static void *c_next(struct seq_file *m, void *p, loff_t *pos)
 {
 	struct cache_head *ch = p;
 	int hash = (*pos >> 32);
-	struct cache_detail *cd = m->private;
+	struct cache_detail *cd = ((struct handle*)m->private)->cd;
 
 	if (p == SEQ_START_TOKEN)
 		hash = 0;
-	else if (ch->cache_list.next == NULL) {
+	else if (ch->next == NULL) {
 		hash++;
 		*pos += 1LL<<32;
 	} else {
 		++*pos;
-		return hlist_entry_safe(rcu_dereference_raw(
-					hlist_next_rcu(&ch->cache_list)),
-					struct cache_head, cache_list);
+		return ch->next;
 	}
 	*pos &= ~((1LL<<32) - 1);
 	while (hash < cd->hash_size &&
-	       hlist_empty(&cd->hash_table[hash])) {
+	       cd->hash_table[hash] == NULL) {
 		hash++;
 		*pos += 1LL<<32;
 	}
 	if (hash >= cd->hash_size)
 		return NULL;
 	++*pos;
-	return hlist_entry_safe(rcu_dereference_raw(
-				hlist_first_rcu(&cd->hash_table[hash])),
-				struct cache_head, cache_list);
+	return cd->hash_table[hash];
 }
 
-void *cache_seq_start_rcu(struct seq_file *m, loff_t *pos)
-	__acquires(RCU)
+static void c_stop(struct seq_file *m, void *p)
+	__releases(cd->hash_lock)
 {
-	rcu_read_lock();
-	return __cache_seq_start(m, pos);
+	struct cache_detail *cd = ((struct handle*)m->private)->cd;
+	read_unlock(&cd->hash_lock);
 }
-EXPORT_SYMBOL_GPL(cache_seq_start_rcu);
-
-void *cache_seq_next_rcu(struct seq_file *file, void *p, loff_t *pos)
-{
-	return cache_seq_next(file, p, pos);
-}
-EXPORT_SYMBOL_GPL(cache_seq_next_rcu);
-
-void cache_seq_stop_rcu(struct seq_file *m, void *p)
-	__releases(RCU)
-{
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL_GPL(cache_seq_stop_rcu);
 
 static int c_show(struct seq_file *m, void *p)
 {
 	struct cache_head *cp = p;
-	struct cache_detail *cd = m->private;
+	struct cache_detail *cd = ((struct handle*)m->private)->cd;
 
 	if (p == SEQ_START_TOKEN)
 		return cd->cache_show(m, cd, NULL);
 
 	ifdebug(CACHE)
-		seq_printf(m, "# expiry=%lld refcnt=%d flags=%lx\n",
+		seq_printf(m, "# expiry=%ld refcnt=%d flags=%lx\n",
 			   convert_to_wallclock(cp->expiry_time),
-			   kref_read(&cp->ref), cp->flags);
-	if (!cache_get_rcu(cp))
-		return 0;
-
+			   atomic_read(&cp->ref.refcount), cp->flags);
+	cache_get(cp);
 	if (cache_check(cd, cp, NULL))
 		/* cache_check does a cache_put on failure */
-		seq_puts(m, "# ");
+		seq_printf(m, "# ");
 	else {
 		if (cache_is_expired(cd, cp))
-			seq_puts(m, "# ");
+			seq_printf(m, "# ");
 		cache_put(cp, cd);
 	}
 
@@ -1463,36 +1376,33 @@ static int c_show(struct seq_file *m, void *p)
 }
 
 static const struct seq_operations cache_content_op = {
-	.start	= cache_seq_start_rcu,
-	.next	= cache_seq_next_rcu,
-	.stop	= cache_seq_stop_rcu,
+	.start	= c_start,
+	.next	= c_next,
+	.stop	= c_stop,
 	.show	= c_show,
 };
 
 static int content_open(struct inode *inode, struct file *file,
 			struct cache_detail *cd)
 {
-	struct seq_file *seq;
-	int err;
+	struct handle *han;
 
 	if (!cd || !try_module_get(cd->owner))
 		return -EACCES;
-
-	err = seq_open(file, &cache_content_op);
-	if (err) {
+	han = __seq_open_private(file, &cache_content_op, sizeof(*han));
+	if (han == NULL) {
 		module_put(cd->owner);
-		return err;
+		return -ENOMEM;
 	}
 
-	seq = file->private_data;
-	seq->private = cd;
+	han->cd = cd;
 	return 0;
 }
 
 static int content_release(struct inode *inode, struct file *file,
 		struct cache_detail *cd)
 {
-	int ret = seq_release(inode, file);
+	int ret = seq_release_private(inode, file);
 	module_put(cd->owner);
 	return ret;
 }
@@ -1517,11 +1427,20 @@ static ssize_t read_flush(struct file *file, char __user *buf,
 			  struct cache_detail *cd)
 {
 	char tbuf[22];
+	unsigned long p = *ppos;
 	size_t len;
 
-	len = snprintf(tbuf, sizeof(tbuf), "%llu\n",
-			convert_to_wallclock(cd->flush_time));
-	return simple_read_from_buffer(buf, count, ppos, tbuf, len);
+	snprintf(tbuf, sizeof(tbuf), "%lu\n", convert_to_wallclock(cd->flush_time));
+	len = strlen(tbuf);
+	if (p >= len)
+		return 0;
+	len -= p;
+	if (len > count)
+		len = count;
+	if (copy_to_user(buf, (void*)(tbuf+p), len))
+		return -EFAULT;
+	*ppos += len;
+	return len;
 }
 
 static ssize_t write_flush(struct file *file, const char __user *buf,
@@ -1529,8 +1448,7 @@ static ssize_t write_flush(struct file *file, const char __user *buf,
 			   struct cache_detail *cd)
 {
 	char tbuf[20];
-	char *ep;
-	time64_t now;
+	char *bp, *ep;
 
 	if (*ppos || count > sizeof(tbuf)-1)
 		return -EINVAL;
@@ -1540,28 +1458,11 @@ static ssize_t write_flush(struct file *file, const char __user *buf,
 	simple_strtoul(tbuf, &ep, 0);
 	if (*ep && *ep != '\n')
 		return -EINVAL;
-	/* Note that while we check that 'buf' holds a valid number,
-	 * we always ignore the value and just flush everything.
-	 * Making use of the number leads to races.
-	 */
 
-	now = seconds_since_boot();
-	/* Always flush everything, so behave like cache_purge()
-	 * Do this by advancing flush_time to the current time,
-	 * or by one second if it has already reached the current time.
-	 * Newly added cache entries will always have ->last_refresh greater
-	 * that ->flush_time, so they don't get flushed prematurely.
-	 */
-
-	if (cd->flush_time >= now)
-		now = cd->flush_time + 1;
-
-	cd->flush_time = now;
-	cd->nextcheck = now;
+	bp = tbuf;
+	cd->flush_time = get_expiry(&bp);
+	cd->nextcheck = seconds_since_boot();
 	cache_flush();
-
-	if (cd->flush)
-		cd->flush();
 
 	*ppos += count;
 	return count;
@@ -1570,7 +1471,7 @@ static ssize_t write_flush(struct file *file, const char __user *buf,
 static ssize_t cache_read_procfs(struct file *filp, char __user *buf,
 				 size_t count, loff_t *ppos)
 {
-	struct cache_detail *cd = pde_data(file_inode(filp));
+	struct cache_detail *cd = PDE_DATA(file_inode(filp));
 
 	return cache_read(filp, buf, count, ppos, cd);
 }
@@ -1578,14 +1479,14 @@ static ssize_t cache_read_procfs(struct file *filp, char __user *buf,
 static ssize_t cache_write_procfs(struct file *filp, const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
-	struct cache_detail *cd = pde_data(file_inode(filp));
+	struct cache_detail *cd = PDE_DATA(file_inode(filp));
 
 	return cache_write(filp, buf, count, ppos, cd);
 }
 
-static __poll_t cache_poll_procfs(struct file *filp, poll_table *wait)
+static unsigned int cache_poll_procfs(struct file *filp, poll_table *wait)
 {
-	struct cache_detail *cd = pde_data(file_inode(filp));
+	struct cache_detail *cd = PDE_DATA(file_inode(filp));
 
 	return cache_poll(filp, wait, cd);
 }
@@ -1594,66 +1495,67 @@ static long cache_ioctl_procfs(struct file *filp,
 			       unsigned int cmd, unsigned long arg)
 {
 	struct inode *inode = file_inode(filp);
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return cache_ioctl(inode, filp, cmd, arg, cd);
 }
 
 static int cache_open_procfs(struct inode *inode, struct file *filp)
 {
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return cache_open(inode, filp, cd);
 }
 
 static int cache_release_procfs(struct inode *inode, struct file *filp)
 {
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return cache_release(inode, filp, cd);
 }
 
-static const struct proc_ops cache_channel_proc_ops = {
-	.proc_lseek	= no_llseek,
-	.proc_read	= cache_read_procfs,
-	.proc_write	= cache_write_procfs,
-	.proc_poll	= cache_poll_procfs,
-	.proc_ioctl	= cache_ioctl_procfs, /* for FIONREAD */
-	.proc_open	= cache_open_procfs,
-	.proc_release	= cache_release_procfs,
+static const struct file_operations cache_file_operations_procfs = {
+	.owner		= THIS_MODULE,
+	.llseek		= no_llseek,
+	.read		= cache_read_procfs,
+	.write		= cache_write_procfs,
+	.poll		= cache_poll_procfs,
+	.unlocked_ioctl	= cache_ioctl_procfs, /* for FIONREAD */
+	.open		= cache_open_procfs,
+	.release	= cache_release_procfs,
 };
 
 static int content_open_procfs(struct inode *inode, struct file *filp)
 {
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return content_open(inode, filp, cd);
 }
 
 static int content_release_procfs(struct inode *inode, struct file *filp)
 {
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return content_release(inode, filp, cd);
 }
 
-static const struct proc_ops content_proc_ops = {
-	.proc_open	= content_open_procfs,
-	.proc_read	= seq_read,
-	.proc_lseek	= seq_lseek,
-	.proc_release	= content_release_procfs,
+static const struct file_operations content_file_operations_procfs = {
+	.open		= content_open_procfs,
+	.read		= seq_read,
+	.llseek		= seq_lseek,
+	.release	= content_release_procfs,
 };
 
 static int open_flush_procfs(struct inode *inode, struct file *filp)
 {
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return open_flush(inode, filp, cd);
 }
 
 static int release_flush_procfs(struct inode *inode, struct file *filp)
 {
-	struct cache_detail *cd = pde_data(inode);
+	struct cache_detail *cd = PDE_DATA(inode);
 
 	return release_flush(inode, filp, cd);
 }
@@ -1661,7 +1563,7 @@ static int release_flush_procfs(struct inode *inode, struct file *filp)
 static ssize_t read_flush_procfs(struct file *filp, char __user *buf,
 			    size_t count, loff_t *ppos)
 {
-	struct cache_detail *cd = pde_data(file_inode(filp));
+	struct cache_detail *cd = PDE_DATA(file_inode(filp));
 
 	return read_flush(filp, buf, count, ppos, cd);
 }
@@ -1670,62 +1572,83 @@ static ssize_t write_flush_procfs(struct file *filp,
 				  const char __user *buf,
 				  size_t count, loff_t *ppos)
 {
-	struct cache_detail *cd = pde_data(file_inode(filp));
+	struct cache_detail *cd = PDE_DATA(file_inode(filp));
 
 	return write_flush(filp, buf, count, ppos, cd);
 }
 
-static const struct proc_ops cache_flush_proc_ops = {
-	.proc_open	= open_flush_procfs,
-	.proc_read	= read_flush_procfs,
-	.proc_write	= write_flush_procfs,
-	.proc_release	= release_flush_procfs,
-	.proc_lseek	= no_llseek,
+static const struct file_operations cache_flush_operations_procfs = {
+	.open		= open_flush_procfs,
+	.read		= read_flush_procfs,
+	.write		= write_flush_procfs,
+	.release	= release_flush_procfs,
+	.llseek		= no_llseek,
 };
 
-static void remove_cache_proc_entries(struct cache_detail *cd)
+static void remove_cache_proc_entries(struct cache_detail *cd, struct net *net)
 {
-	if (cd->procfs) {
-		proc_remove(cd->procfs);
-		cd->procfs = NULL;
-	}
+	struct sunrpc_net *sn;
+
+	if (cd->u.procfs.proc_ent == NULL)
+		return;
+	if (cd->u.procfs.flush_ent)
+		remove_proc_entry("flush", cd->u.procfs.proc_ent);
+	if (cd->u.procfs.channel_ent)
+		remove_proc_entry("channel", cd->u.procfs.proc_ent);
+	if (cd->u.procfs.content_ent)
+		remove_proc_entry("content", cd->u.procfs.proc_ent);
+	cd->u.procfs.proc_ent = NULL;
+	sn = net_generic(net, sunrpc_net_id);
+	remove_proc_entry(cd->name, sn->proc_net_rpc);
 }
 
+#ifdef CONFIG_PROC_FS
 static int create_cache_proc_entries(struct cache_detail *cd, struct net *net)
 {
 	struct proc_dir_entry *p;
 	struct sunrpc_net *sn;
 
-	if (!IS_ENABLED(CONFIG_PROC_FS))
-		return 0;
-
 	sn = net_generic(net, sunrpc_net_id);
-	cd->procfs = proc_mkdir(cd->name, sn->proc_net_rpc);
-	if (cd->procfs == NULL)
+	cd->u.procfs.proc_ent = proc_mkdir(cd->name, sn->proc_net_rpc);
+	if (cd->u.procfs.proc_ent == NULL)
 		goto out_nomem;
+	cd->u.procfs.channel_ent = NULL;
+	cd->u.procfs.content_ent = NULL;
 
-	p = proc_create_data("flush", S_IFREG | 0600,
-			     cd->procfs, &cache_flush_proc_ops, cd);
+	p = proc_create_data("flush", S_IFREG|S_IRUSR|S_IWUSR,
+			     cd->u.procfs.proc_ent,
+			     &cache_flush_operations_procfs, cd);
+	cd->u.procfs.flush_ent = p;
 	if (p == NULL)
 		goto out_nomem;
 
 	if (cd->cache_request || cd->cache_parse) {
-		p = proc_create_data("channel", S_IFREG | 0600, cd->procfs,
-				     &cache_channel_proc_ops, cd);
+		p = proc_create_data("channel", S_IFREG|S_IRUSR|S_IWUSR,
+				     cd->u.procfs.proc_ent,
+				     &cache_file_operations_procfs, cd);
+		cd->u.procfs.channel_ent = p;
 		if (p == NULL)
 			goto out_nomem;
 	}
 	if (cd->cache_show) {
-		p = proc_create_data("content", S_IFREG | 0400, cd->procfs,
-				     &content_proc_ops, cd);
+		p = proc_create_data("content", S_IFREG|S_IRUSR,
+				cd->u.procfs.proc_ent,
+				&content_file_operations_procfs, cd);
+		cd->u.procfs.content_ent = p;
 		if (p == NULL)
 			goto out_nomem;
 	}
 	return 0;
 out_nomem:
-	remove_cache_proc_entries(cd);
+	remove_cache_proc_entries(cd, net);
 	return -ENOMEM;
 }
+#else /* CONFIG_PROC_FS */
+static int create_cache_proc_entries(struct cache_detail *cd, struct net *net)
+{
+	return 0;
+}
+#endif
 
 void __init cache_initialize(void)
 {
@@ -1746,29 +1669,25 @@ EXPORT_SYMBOL_GPL(cache_register_net);
 
 void cache_unregister_net(struct cache_detail *cd, struct net *net)
 {
-	remove_cache_proc_entries(cd);
+	remove_cache_proc_entries(cd, net);
 	sunrpc_destroy_cache_detail(cd);
 }
 EXPORT_SYMBOL_GPL(cache_unregister_net);
 
-struct cache_detail *cache_create_net(const struct cache_detail *tmpl, struct net *net)
+struct cache_detail *cache_create_net(struct cache_detail *tmpl, struct net *net)
 {
 	struct cache_detail *cd;
-	int i;
 
 	cd = kmemdup(tmpl, sizeof(struct cache_detail), GFP_KERNEL);
 	if (cd == NULL)
 		return ERR_PTR(-ENOMEM);
 
-	cd->hash_table = kcalloc(cd->hash_size, sizeof(struct hlist_head),
+	cd->hash_table = kzalloc(cd->hash_size * sizeof(struct cache_head *),
 				 GFP_KERNEL);
 	if (cd->hash_table == NULL) {
 		kfree(cd);
 		return ERR_PTR(-ENOMEM);
 	}
-
-	for (i = 0; i < cd->hash_size; i++)
-		INIT_HLIST_HEAD(&cd->hash_table[i]);
 	cd->net = net;
 	return cd;
 }
@@ -1797,7 +1716,7 @@ static ssize_t cache_write_pipefs(struct file *filp, const char __user *buf,
 	return cache_write(filp, buf, count, ppos, cd);
 }
 
-static __poll_t cache_poll_pipefs(struct file *filp, poll_table *wait)
+static unsigned int cache_poll_pipefs(struct file *filp, poll_table *wait)
 {
 	struct cache_detail *cd = RPC_I(file_inode(filp))->private;
 
@@ -1905,28 +1824,15 @@ int sunrpc_cache_register_pipefs(struct dentry *parent,
 	struct dentry *dir = rpc_create_cache_dir(parent, name, umode, cd);
 	if (IS_ERR(dir))
 		return PTR_ERR(dir);
-	cd->pipefs = dir;
+	cd->u.pipefs.dir = dir;
 	return 0;
 }
 EXPORT_SYMBOL_GPL(sunrpc_cache_register_pipefs);
 
 void sunrpc_cache_unregister_pipefs(struct cache_detail *cd)
 {
-	if (cd->pipefs) {
-		rpc_remove_cache_dir(cd->pipefs);
-		cd->pipefs = NULL;
-	}
+	rpc_remove_cache_dir(cd->u.pipefs.dir);
+	cd->u.pipefs.dir = NULL;
 }
 EXPORT_SYMBOL_GPL(sunrpc_cache_unregister_pipefs);
 
-void sunrpc_cache_unhash(struct cache_detail *cd, struct cache_head *h)
-{
-	spin_lock(&cd->hash_lock);
-	if (!hlist_unhashed(&h->cache_list)){
-		sunrpc_begin_cache_remove_entry(h, cd);
-		spin_unlock(&cd->hash_lock);
-		sunrpc_end_cache_remove_entry(h, cd);
-	} else
-		spin_unlock(&cd->hash_lock);
-}
-EXPORT_SYMBOL_GPL(sunrpc_cache_unhash);

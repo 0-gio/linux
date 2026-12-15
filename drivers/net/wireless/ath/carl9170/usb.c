@@ -61,10 +61,10 @@ MODULE_ALIAS("arusb_lnx");
  * Note:
  *
  * Always update our wiki's device list (located at:
- * https://wireless.wiki.kernel.org/en/users/Drivers/ar9170/devices ),
+ * http://wireless.kernel.org/en/users/Drivers/ar9170/devices ),
  * whenever you add a new device.
  */
-static const struct usb_device_id carl9170_usb_ids[] = {
+static struct usb_device_id carl9170_usb_ids[] = {
 	/* Atheros 9170 */
 	{ USB_DEVICE(0x0cf3, 0x9170) },
 	/* Atheros TG121N */
@@ -127,8 +127,6 @@ static const struct usb_device_id carl9170_usb_ids[] = {
 	{}
 };
 MODULE_DEVICE_TABLE(usb, carl9170_usb_ids);
-
-static struct usb_driver carl9170_driver;
 
 static void carl9170_usb_submit_data_urb(struct ar9170 *ar)
 {
@@ -377,9 +375,9 @@ void carl9170_usb_handle_tx_err(struct ar9170 *ar)
 	}
 }
 
-static void carl9170_usb_tasklet(struct tasklet_struct *t)
+static void carl9170_usb_tasklet(unsigned long data)
 {
-	struct ar9170 *ar = from_tasklet(ar, t, usb_tasklet);
+	struct ar9170 *ar = (struct ar9170 *) data;
 
 	if (!IS_INITIALIZED(ar))
 		return;
@@ -438,21 +436,14 @@ static void carl9170_usb_rx_complete(struct urb *urb)
 
 		if (atomic_read(&ar->rx_anch_urbs) == 0) {
 			/*
-			 * At this point, either the system is too slow to
-			 * cope with the enormous workload (so we have simply
-			 * run out of active rx urbs and this unfortunately
-			 * leads to an unpredictable device), or the device
-			 * is not fully functional after an unsuccessful
-			 * firmware loading attempts (so it doesn't pass
-			 * ieee80211_register_hw() and there is no internal
-			 * workqueue at all).
+			 * The system is too slow to cope with
+			 * the enormous workload. We have simply
+			 * run out of active rx urbs and this
+			 * unfortunately leads to an unpredictable
+			 * device.
 			 */
 
-			if (ar->registered)
-				ieee80211_queue_work(ar->hw, &ar->ping_work);
-			else
-				pr_warn_once("device %s is not registered\n",
-					     dev_name(&ar->udev->dev));
+			ieee80211_queue_work(ar->hw, &ar->ping_work);
 		}
 	} else {
 		/*
@@ -660,7 +651,6 @@ int carl9170_exec_cmd(struct ar9170 *ar, const enum carl9170_cmd_oids cmd,
 	unsigned int plen, void *payload, unsigned int outlen, void *out)
 {
 	int err = -ENOMEM;
-	unsigned long time_left;
 
 	if (!IS_ACCEPTING_CMD(ar))
 		return -EIO;
@@ -679,12 +669,11 @@ int carl9170_exec_cmd(struct ar9170 *ar, const enum carl9170_cmd_oids cmd,
 	ar->readlen = outlen;
 	spin_unlock_bh(&ar->cmd_lock);
 
-	reinit_completion(&ar->cmd_wait);
 	err = __carl9170_exec_cmd(ar, &ar->cmd, false);
 
 	if (!(cmd & CARL9170_CMD_ASYNC_FLAG)) {
-		time_left = wait_for_completion_timeout(&ar->cmd_wait, HZ);
-		if (time_left == 0) {
+		err = wait_for_completion_timeout(&ar->cmd_wait, HZ);
+		if (err == 0) {
 			err = -ETIMEDOUT;
 			goto err_unbuf;
 		}
@@ -788,7 +777,10 @@ void carl9170_usb_stop(struct ar9170 *ar)
 	spin_lock_bh(&ar->cmd_lock);
 	ar->readlen = 0;
 	spin_unlock_bh(&ar->cmd_lock);
-	complete(&ar->cmd_wait);
+	complete_all(&ar->cmd_wait);
+
+	/* This is required to prevent an early completion on _start */
+	reinit_completion(&ar->cmd_wait);
 
 	/*
 	 * Note:
@@ -975,28 +967,32 @@ err_out:
 
 static void carl9170_usb_firmware_failed(struct ar9170 *ar)
 {
-	/* Store a copies of the usb_interface and usb_device pointer locally.
-	 * This is because release_driver initiates carl9170_usb_disconnect,
-	 * which in turn frees our driver context (ar).
+	struct device *parent = ar->udev->dev.parent;
+	struct usb_device *udev;
+
+	/*
+	 * Store a copy of the usb_device pointer locally.
+	 * This is because device_release_driver initiates
+	 * carl9170_usb_disconnect, which in turn frees our
+	 * driver context (ar).
 	 */
-	struct usb_interface *intf = ar->intf;
-	struct usb_device *udev = ar->udev;
+	udev = ar->udev;
 
 	complete(&ar->fw_load_wait);
-	/* at this point 'ar' could be already freed. Don't use it anymore */
-	ar = NULL;
 
 	/* unbind anything failed */
-	usb_lock_device(udev);
-	usb_driver_release_interface(&carl9170_driver, intf);
-	usb_unlock_device(udev);
+	if (parent)
+		device_lock(parent);
 
-	usb_put_intf(intf);
+	device_release_driver(&udev->dev);
+	if (parent)
+		device_unlock(parent);
+
+	usb_put_dev(udev);
 }
 
 static void carl9170_usb_firmware_finish(struct ar9170 *ar)
 {
-	struct usb_interface *intf = ar->intf;
 	int err;
 
 	err = carl9170_parse_firmware(ar);
@@ -1014,7 +1010,7 @@ static void carl9170_usb_firmware_finish(struct ar9170 *ar)
 		goto err_unrx;
 
 	complete(&ar->fw_load_wait);
-	usb_put_intf(intf);
+	usb_put_dev(ar->udev);
 	return;
 
 err_unrx:
@@ -1057,6 +1053,7 @@ static int carl9170_usb_probe(struct usb_interface *intf,
 		return PTR_ERR(ar);
 
 	udev = interface_to_usbdev(intf);
+	usb_get_dev(udev);
 	ar->udev = udev;
 	ar->intf = intf;
 	ar->features = id->driver_info;
@@ -1076,38 +1073,6 @@ static int carl9170_usb_probe(struct usb_interface *intf,
 			ar->usb_ep_cmd_is_bulk = true;
 	}
 
-	/* Verify that all expected endpoints are present */
-	if (ar->usb_ep_cmd_is_bulk) {
-		u8 bulk_ep_addr[] = {
-			AR9170_USB_EP_RX | USB_DIR_IN,
-			AR9170_USB_EP_TX | USB_DIR_OUT,
-			AR9170_USB_EP_CMD | USB_DIR_OUT,
-			0};
-		u8 int_ep_addr[] = {
-			AR9170_USB_EP_IRQ | USB_DIR_IN,
-			0};
-		if (!usb_check_bulk_endpoints(intf, bulk_ep_addr) ||
-		    !usb_check_int_endpoints(intf, int_ep_addr))
-			err = -ENODEV;
-	} else {
-		u8 bulk_ep_addr[] = {
-			AR9170_USB_EP_RX | USB_DIR_IN,
-			AR9170_USB_EP_TX | USB_DIR_OUT,
-			0};
-		u8 int_ep_addr[] = {
-			AR9170_USB_EP_IRQ | USB_DIR_IN,
-			AR9170_USB_EP_CMD | USB_DIR_OUT,
-			0};
-		if (!usb_check_bulk_endpoints(intf, bulk_ep_addr) ||
-		    !usb_check_int_endpoints(intf, int_ep_addr))
-			err = -ENODEV;
-	}
-
-	if (err) {
-		carl9170_free(ar);
-		return err;
-	}
-
 	usb_set_intfdata(intf, ar);
 	SET_IEEE80211_DEV(ar->hw, &intf->dev);
 
@@ -1121,7 +1086,8 @@ static int carl9170_usb_probe(struct usb_interface *intf,
 	init_completion(&ar->cmd_wait);
 	init_completion(&ar->fw_boot_wait);
 	init_completion(&ar->fw_load_wait);
-	tasklet_setup(&ar->usb_tasklet, carl9170_usb_tasklet);
+	tasklet_init(&ar->usb_tasklet, carl9170_usb_tasklet,
+		     (unsigned long)ar);
 
 	atomic_set(&ar->tx_cmd_urbs, 0);
 	atomic_set(&ar->tx_anch_urbs, 0);
@@ -1129,26 +1095,23 @@ static int carl9170_usb_probe(struct usb_interface *intf,
 	atomic_set(&ar->rx_anch_urbs, 0);
 	atomic_set(&ar->rx_pool_urbs, 0);
 
-	usb_get_intf(intf);
+	usb_get_dev(ar->udev);
 
 	carl9170_set_state(ar, CARL9170_STOPPED);
 
-	err = request_firmware_nowait(THIS_MODULE, 1, CARL9170FW_NAME,
+	return request_firmware_nowait(THIS_MODULE, 1, CARL9170FW_NAME,
 		&ar->udev->dev, GFP_KERNEL, ar, carl9170_usb_firmware_step2);
-	if (err) {
-		usb_put_intf(intf);
-		carl9170_free(ar);
-	}
-	return err;
 }
 
 static void carl9170_usb_disconnect(struct usb_interface *intf)
 {
 	struct ar9170 *ar = usb_get_intfdata(intf);
+	struct usb_device *udev;
 
 	if (WARN_ON(!ar))
 		return;
 
+	udev = ar->udev;
 	wait_for_completion(&ar->fw_load_wait);
 
 	if (IS_INITIALIZED(ar)) {
@@ -1163,6 +1126,7 @@ static void carl9170_usb_disconnect(struct usb_interface *intf)
 
 	carl9170_release_firmware(ar);
 	carl9170_free(ar);
+	usb_put_dev(udev);
 }
 
 #ifdef CONFIG_PM

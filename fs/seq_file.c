@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * linux/fs/seq_file.c
  *
@@ -6,36 +5,29 @@
  * initial implementation -- AV, Oct 2001.
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
-#include <linux/cache.h>
 #include <linux/fs.h>
 #include <linux/export.h>
 #include <linux/seq_file.h>
-#include <linux/vmalloc.h>
 #include <linux/slab.h>
 #include <linux/cred.h>
-#include <linux/mm.h>
-#include <linux/printk.h>
-#include <linux/string_helpers.h>
-#include <linux/uio.h>
 
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
 #include <asm/page.h>
 
-static struct kmem_cache *seq_file_cache __ro_after_init;
+
+/*
+ * seq_files have a buffer which can may overflow. When this happens a larger
+ * buffer is reallocated and all the data will be printed again.
+ * The overflow state is true when m->count == m->size.
+ */
+static bool seq_overflow(struct seq_file *m)
+{
+	return m->count == m->size;
+}
 
 static void seq_set_overflow(struct seq_file *m)
 {
 	m->count = m->size;
-}
-
-static void *seq_buf_alloc(unsigned long size)
-{
-	if (unlikely(size > MAX_RW_COUNT))
-		return NULL;
-
-	return kvmalloc(size, GFP_KERNEL_ACCOUNT);
 }
 
 /**
@@ -51,27 +43,30 @@ static void *seq_buf_alloc(unsigned long size)
  *	ERR_PTR(error).  In the end of sequence they return %NULL. ->show()
  *	returns 0 in case of success and negative number in case of error.
  *	Returning SEQ_SKIP means "discard this element and move on".
- *	Note: seq_open() will allocate a struct seq_file and store its
- *	pointer in @file->private_data. This pointer should not be modified.
  */
 int seq_open(struct file *file, const struct seq_operations *op)
 {
-	struct seq_file *p;
+	struct seq_file *p = file->private_data;
 
-	WARN_ON(file->private_data);
-
-	p = kmem_cache_zalloc(seq_file_cache, GFP_KERNEL);
-	if (!p)
-		return -ENOMEM;
-
-	file->private_data = p;
-
+	if (!p) {
+		p = kmalloc(sizeof(*p), GFP_KERNEL);
+		if (!p)
+			return -ENOMEM;
+		file->private_data = p;
+	}
+	memset(p, 0, sizeof(*p));
 	mutex_init(&p->lock);
 	p->op = op;
+#ifdef CONFIG_USER_NS
+	p->user_ns = file->f_cred->user_ns;
+#endif
 
-	// No refcounting: the lifetime of 'p' is constrained
-	// to the lifetime of the file.
-	p->file = file;
+	/*
+	 * Wrappers around seq_open(e.g. swaps_open) need to be
+	 * aware of this. If they set f_version themselves, they
+	 * should call seq_open first and then set f_version.
+	 */
+	file->f_version = 0;
 
 	/*
 	 * seq_files support lseek() and pread().  They do not implement
@@ -89,21 +84,23 @@ EXPORT_SYMBOL(seq_open);
 
 static int traverse(struct seq_file *m, loff_t offset)
 {
-	loff_t pos = 0;
+	loff_t pos = 0, index;
 	int error = 0;
 	void *p;
 
-	m->index = 0;
+	m->version = 0;
+	index = 0;
 	m->count = m->from = 0;
-	if (!offset)
+	if (!offset) {
+		m->index = index;
 		return 0;
-
+	}
 	if (!m->buf) {
-		m->buf = seq_buf_alloc(m->size = PAGE_SIZE);
+		m->buf = kmalloc(m->size = PAGE_SIZE, GFP_KERNEL);
 		if (!m->buf)
 			return -ENOMEM;
 	}
-	p = m->op->start(m, &m->index);
+	p = m->op->start(m, &index);
 	while (p) {
 		error = PTR_ERR(p);
 		if (IS_ERR(p))
@@ -115,27 +112,32 @@ static int traverse(struct seq_file *m, loff_t offset)
 			error = 0;
 			m->count = 0;
 		}
-		if (seq_has_overflowed(m))
+		if (seq_overflow(m))
 			goto Eoverflow;
-		p = m->op->next(m, p, &m->index);
 		if (pos + m->count > offset) {
 			m->from = offset - pos;
 			m->count -= m->from;
+			m->index = index;
 			break;
 		}
 		pos += m->count;
 		m->count = 0;
-		if (pos == offset)
+		if (pos == offset) {
+			index++;
+			m->index = index;
 			break;
+		}
+		p = m->op->next(m, p, &index);
 	}
 	m->op->stop(m, p);
+	m->index = index;
 	return error;
 
 Eoverflow:
 	m->op->stop(m, p);
-	kvfree(m->buf);
+	kfree(m->buf);
 	m->count = 0;
-	m->buf = seq_buf_alloc(m->size <<= 1);
+	m->buf = kmalloc(m->size <<= 1, GFP_KERNEL);
 	return !m->buf ? -ENOMEM : -EAGAIN;
 }
 
@@ -150,152 +152,146 @@ Eoverflow:
  */
 ssize_t seq_read(struct file *file, char __user *buf, size_t size, loff_t *ppos)
 {
-	struct iovec iov = { .iov_base = buf, .iov_len = size};
-	struct kiocb kiocb;
-	struct iov_iter iter;
-	ssize_t ret;
-
-	init_sync_kiocb(&kiocb, file);
-	iov_iter_init(&iter, ITER_DEST, &iov, 1, size);
-
-	kiocb.ki_pos = *ppos;
-	ret = seq_read_iter(&kiocb, &iter);
-	*ppos = kiocb.ki_pos;
-	return ret;
-}
-EXPORT_SYMBOL(seq_read);
-
-/*
- * Ready-made ->f_op->read_iter()
- */
-ssize_t seq_read_iter(struct kiocb *iocb, struct iov_iter *iter)
-{
-	struct seq_file *m = iocb->ki_filp->private_data;
+	struct seq_file *m = file->private_data;
 	size_t copied = 0;
+	loff_t pos;
 	size_t n;
 	void *p;
 	int err = 0;
 
-	if (!iov_iter_count(iter))
-		return 0;
-
 	mutex_lock(&m->lock);
 
 	/*
-	 * if request is to read from zero offset, reset iterator to first
-	 * record as it might have been already advanced by previous requests
+	 * seq_file->op->..m_start/m_stop/m_next may do special actions
+	 * or optimisations based on the file->f_version, so we want to
+	 * pass the file->f_version to those methods.
+	 *
+	 * seq_file->version is just copy of f_version, and seq_file
+	 * methods can treat it simply as file version.
+	 * It is copied in first and copied out after all operations.
+	 * It is convenient to have it as  part of structure to avoid the
+	 * need of passing another argument to all the seq_file methods.
 	 */
-	if (iocb->ki_pos == 0) {
-		m->index = 0;
-		m->count = 0;
-	}
+	m->version = file->f_version;
 
-	/* Don't assume ki_pos is where we left it */
-	if (unlikely(iocb->ki_pos != m->read_pos)) {
-		while ((err = traverse(m, iocb->ki_pos)) == -EAGAIN)
+	/* Don't assume *ppos is where we left it */
+	if (unlikely(*ppos != m->read_pos)) {
+		while ((err = traverse(m, *ppos)) == -EAGAIN)
 			;
 		if (err) {
 			/* With prejudice... */
 			m->read_pos = 0;
+			m->version = 0;
 			m->index = 0;
 			m->count = 0;
 			goto Done;
 		} else {
-			m->read_pos = iocb->ki_pos;
+			m->read_pos = *ppos;
 		}
 	}
 
 	/* grab buffer if we didn't have one */
 	if (!m->buf) {
-		m->buf = seq_buf_alloc(m->size = PAGE_SIZE);
+		m->buf = kmalloc(m->size = PAGE_SIZE, GFP_KERNEL);
 		if (!m->buf)
 			goto Enomem;
 	}
-	// something left in the buffer - copy it out first
+	/* if not empty - flush it first */
 	if (m->count) {
-		n = copy_to_iter(m->buf + m->from, m->count, iter);
+		n = min(m->count, size);
+		err = copy_to_user(buf, m->buf + m->from, n);
+		if (err)
+			goto Efault;
 		m->count -= n;
 		m->from += n;
+		size -= n;
+		buf += n;
 		copied += n;
-		if (m->count)	// hadn't managed to copy everything
+		if (!m->count)
+			m->index++;
+		if (!size)
 			goto Done;
 	}
-	// get a non-empty record in the buffer
-	m->from = 0;
-	p = m->op->start(m, &m->index);
+	/* we need at least one record in buffer */
+	pos = m->index;
+	p = m->op->start(m, &pos);
 	while (1) {
 		err = PTR_ERR(p);
-		if (!p || IS_ERR(p))	// EOF or an error
+		if (!p || IS_ERR(p))
 			break;
 		err = m->op->show(m, p);
-		if (err < 0)		// hard error
+		if (err < 0)
 			break;
-		if (unlikely(err))	// ->show() says "skip it"
+		if (unlikely(err))
 			m->count = 0;
-		if (unlikely(!m->count)) { // empty record
-			p = m->op->next(m, p, &m->index);
+		if (unlikely(!m->count)) {
+			p = m->op->next(m, p, &pos);
+			m->index = pos;
 			continue;
 		}
-		if (!seq_has_overflowed(m)) // got it
+		if (m->count < m->size)
 			goto Fill;
-		// need a bigger buffer
 		m->op->stop(m, p);
-		kvfree(m->buf);
+		kfree(m->buf);
 		m->count = 0;
-		m->buf = seq_buf_alloc(m->size <<= 1);
+		m->buf = kmalloc(m->size <<= 1, GFP_KERNEL);
 		if (!m->buf)
 			goto Enomem;
-		p = m->op->start(m, &m->index);
+		m->version = 0;
+		pos = m->index;
+		p = m->op->start(m, &pos);
 	}
-	// EOF or an error
 	m->op->stop(m, p);
 	m->count = 0;
 	goto Done;
 Fill:
-	// one non-empty record is in the buffer; if they want more,
-	// try to fit more in, but in any case we need to advance
-	// the iterator once for every record shown.
-	while (1) {
+	/* they want more? let's try to get some more */
+	while (m->count < size) {
 		size_t offs = m->count;
-		loff_t pos = m->index;
-
-		p = m->op->next(m, p, &m->index);
-		if (pos == m->index) {
-			pr_info_ratelimited("buggy .next function %ps did not update position index\n",
-					    m->op->next);
-			m->index++;
+		loff_t next = pos;
+		p = m->op->next(m, p, &next);
+		if (!p || IS_ERR(p)) {
+			err = PTR_ERR(p);
+			break;
 		}
-		if (!p || IS_ERR(p))	// no next record for us
-			break;
-		if (m->count >= iov_iter_count(iter))
-			break;
 		err = m->op->show(m, p);
-		if (err > 0) {		// ->show() says "skip it"
+		if (seq_overflow(m) || err) {
 			m->count = offs;
-		} else if (err || seq_has_overflowed(m)) {
-			m->count = offs;
-			break;
+			if (likely(err <= 0))
+				break;
 		}
+		pos = next;
 	}
 	m->op->stop(m, p);
-	n = copy_to_iter(m->buf, m->count, iter);
+	n = min(m->count, size);
+	err = copy_to_user(buf, m->buf, n);
+	if (err)
+		goto Efault;
 	copied += n;
 	m->count -= n;
-	m->from = n;
+	if (m->count)
+		m->from = n;
+	else
+		pos++;
+	m->index = pos;
 Done:
-	if (unlikely(!copied)) {
-		copied = m->count ? -EFAULT : err;
-	} else {
-		iocb->ki_pos += copied;
+	if (!copied)
+		copied = err;
+	else {
+		*ppos += copied;
 		m->read_pos += copied;
 	}
+	file->f_version = m->version;
 	mutex_unlock(&m->lock);
 	return copied;
 Enomem:
 	err = -ENOMEM;
 	goto Done;
+Efault:
+	err = -EFAULT;
+	goto Done;
 }
-EXPORT_SYMBOL(seq_read_iter);
+EXPORT_SYMBOL(seq_read);
 
 /**
  *	seq_lseek -	->llseek() method for sequential files.
@@ -311,10 +307,10 @@ loff_t seq_lseek(struct file *file, loff_t offset, int whence)
 	loff_t retval = -EINVAL;
 
 	mutex_lock(&m->lock);
+	m->version = file->f_version;
 	switch (whence) {
 	case SEEK_CUR:
 		offset += file->f_pos;
-		fallthrough;
 	case SEEK_SET:
 		if (offset < 0)
 			break;
@@ -326,6 +322,7 @@ loff_t seq_lseek(struct file *file, loff_t offset, int whence)
 				/* with extreme prejudice... */
 				file->f_pos = 0;
 				m->read_pos = 0;
+				m->version = 0;
 				m->index = 0;
 				m->count = 0;
 			} else {
@@ -336,6 +333,7 @@ loff_t seq_lseek(struct file *file, loff_t offset, int whence)
 			file->f_pos = offset;
 		}
 	}
+	file->f_version = m->version;
 	mutex_unlock(&m->lock);
 	return retval;
 }
@@ -352,38 +350,49 @@ EXPORT_SYMBOL(seq_lseek);
 int seq_release(struct inode *inode, struct file *file)
 {
 	struct seq_file *m = file->private_data;
-	kvfree(m->buf);
-	kmem_cache_free(seq_file_cache, m);
+	kfree(m->buf);
+	kfree(m);
 	return 0;
 }
 EXPORT_SYMBOL(seq_release);
 
 /**
- * seq_escape_mem - print data into buffer, escaping some characters
- * @m: target buffer
- * @src: source buffer
- * @len: size of source buffer
- * @flags: flags to pass to string_escape_mem()
- * @esc: set of characters that need escaping
+ *	seq_escape -	print string into buffer, escaping some characters
+ *	@m:	target buffer
+ *	@s:	string
+ *	@esc:	set of characters that need escaping
  *
- * Puts data into buffer, replacing each occurrence of character from
- * given class (defined by @flags and @esc) with printable escaped sequence.
- *
- * Use seq_has_overflowed() to check for errors.
+ *	Puts string into buffer, replacing each occurrence of character from
+ *	@esc with usual octal escape.  Returns 0 in case of success, -1 - in
+ *	case of overflow.
  */
-void seq_escape_mem(struct seq_file *m, const char *src, size_t len,
-		    unsigned int flags, const char *esc)
+int seq_escape(struct seq_file *m, const char *s, const char *esc)
 {
-	char *buf;
-	size_t size = seq_get_buf(m, &buf);
-	int ret;
+	char *end = m->buf + m->size;
+        char *p;
+	char c;
 
-	ret = string_escape_mem(src, len, buf, size, flags, esc);
-	seq_commit(m, ret < size ? ret : -1);
+        for (p = m->buf + m->count; (c = *s) != '\0' && p < end; s++) {
+		if (!strchr(esc, c)) {
+			*p++ = c;
+			continue;
+		}
+		if (p + 3 < end) {
+			*p++ = '\\';
+			*p++ = '0' + ((c & 0300) >> 6);
+			*p++ = '0' + ((c & 070) >> 3);
+			*p++ = '0' + (c & 07);
+			continue;
+		}
+		seq_set_overflow(m);
+		return -1;
+        }
+	m->count = p - m->buf;
+        return 0;
 }
-EXPORT_SYMBOL(seq_escape_mem);
+EXPORT_SYMBOL(seq_escape);
 
-void seq_vprintf(struct seq_file *m, const char *f, va_list args)
+int seq_vprintf(struct seq_file *m, const char *f, va_list args)
 {
 	int len;
 
@@ -391,40 +400,26 @@ void seq_vprintf(struct seq_file *m, const char *f, va_list args)
 		len = vsnprintf(m->buf + m->count, m->size - m->count, f, args);
 		if (m->count + len < m->size) {
 			m->count += len;
-			return;
+			return 0;
 		}
 	}
 	seq_set_overflow(m);
+	return -1;
 }
 EXPORT_SYMBOL(seq_vprintf);
 
-void seq_printf(struct seq_file *m, const char *f, ...)
+int seq_printf(struct seq_file *m, const char *f, ...)
 {
+	int ret;
 	va_list args;
 
 	va_start(args, f);
-	seq_vprintf(m, f, args);
+	ret = seq_vprintf(m, f, args);
 	va_end(args);
+
+	return ret;
 }
 EXPORT_SYMBOL(seq_printf);
-
-#ifdef CONFIG_BINARY_PRINTF
-void seq_bprintf(struct seq_file *m, const char *f, const u32 *binary)
-{
-	int len;
-
-	if (m->count < m->size) {
-		len = bstr_printf(m->buf + m->count, m->size - m->count, f,
-				  binary);
-		if (m->count + len < m->size) {
-			m->count += len;
-			return;
-		}
-	}
-	seq_set_overflow(m);
-}
-EXPORT_SYMBOL(seq_bprintf);
-#endif /* CONFIG_BINARY_PRINTF */
 
 /**
  *	mangle_path -	mangle and copy path to buffer beginning
@@ -487,20 +482,6 @@ int seq_path(struct seq_file *m, const struct path *path, const char *esc)
 }
 EXPORT_SYMBOL(seq_path);
 
-/**
- * seq_file_path - seq_file interface to print a pathname of a file
- * @m: the seq_file handle
- * @file: the struct file to print
- * @esc: set of characters to escape in the output
- *
- * return the absolute path to the file.
- */
-int seq_file_path(struct seq_file *m, struct file *file, const char *esc)
-{
-	return seq_path(m, &file->f_path, esc);
-}
-EXPORT_SYMBOL(seq_file_path);
-
 /*
  * Same as seq_path, but relative to supplied root.
  */
@@ -552,11 +533,42 @@ int seq_dentry(struct seq_file *m, struct dentry *dentry, const char *esc)
 
 	return res;
 }
-EXPORT_SYMBOL(seq_dentry);
 
-void *single_start(struct seq_file *p, loff_t *pos)
+int seq_bitmap(struct seq_file *m, const unsigned long *bits,
+				   unsigned int nr_bits)
 {
-	return *pos ? NULL : SEQ_START_TOKEN;
+	if (m->count < m->size) {
+		int len = bitmap_scnprintf(m->buf + m->count,
+				m->size - m->count, bits, nr_bits);
+		if (m->count + len < m->size) {
+			m->count += len;
+			return 0;
+		}
+	}
+	seq_set_overflow(m);
+	return -1;
+}
+EXPORT_SYMBOL(seq_bitmap);
+
+int seq_bitmap_list(struct seq_file *m, const unsigned long *bits,
+		unsigned int nr_bits)
+{
+	if (m->count < m->size) {
+		int len = bitmap_scnlistprintf(m->buf + m->count,
+				m->size - m->count, bits, nr_bits);
+		if (m->count + len < m->size) {
+			m->count += len;
+			return 0;
+		}
+	}
+	seq_set_overflow(m);
+	return -1;
+}
+EXPORT_SYMBOL(seq_bitmap_list);
+
+static void *single_start(struct seq_file *p, loff_t *pos)
+{
+	return NULL + (*pos == 0);
 }
 
 static void *single_next(struct seq_file *p, void *v, loff_t *pos)
@@ -572,7 +584,7 @@ static void single_stop(struct seq_file *p, void *v)
 int single_open(struct file *file, int (*show)(struct seq_file *, void *),
 		void *data)
 {
-	struct seq_operations *op = kmalloc(sizeof(*op), GFP_KERNEL_ACCOUNT);
+	struct seq_operations *op = kmalloc(sizeof(*op), GFP_KERNEL);
 	int res = -ENOMEM;
 
 	if (op) {
@@ -593,13 +605,13 @@ EXPORT_SYMBOL(single_open);
 int single_open_size(struct file *file, int (*show)(struct seq_file *, void *),
 		void *data, size_t size)
 {
-	char *buf = seq_buf_alloc(size);
+	char *buf = kmalloc(size, GFP_KERNEL);
 	int ret;
 	if (!buf)
 		return -ENOMEM;
 	ret = single_open(file, show, data);
 	if (ret) {
-		kvfree(buf);
+		kfree(buf);
 		return ret;
 	}
 	((struct seq_file *)file->private_data)->buf = buf;
@@ -634,7 +646,7 @@ void *__seq_open_private(struct file *f, const struct seq_operations *ops,
 	void *private;
 	struct seq_file *seq;
 
-	private = kzalloc(psize, GFP_KERNEL_ACCOUNT);
+	private = kzalloc(psize, GFP_KERNEL);
 	if (private == NULL)
 		goto out;
 
@@ -660,162 +672,78 @@ int seq_open_private(struct file *filp, const struct seq_operations *ops,
 }
 EXPORT_SYMBOL(seq_open_private);
 
-void seq_putc(struct seq_file *m, char c)
+int seq_putc(struct seq_file *m, char c)
 {
-	if (m->count >= m->size)
-		return;
-
-	m->buf[m->count++] = c;
+	if (m->count < m->size) {
+		m->buf[m->count++] = c;
+		return 0;
+	}
+	return -1;
 }
 EXPORT_SYMBOL(seq_putc);
 
-void seq_puts(struct seq_file *m, const char *s)
+int seq_puts(struct seq_file *m, const char *s)
 {
 	int len = strlen(s);
-
-	if (m->count + len >= m->size) {
-		seq_set_overflow(m);
-		return;
+	if (m->count + len < m->size) {
+		memcpy(m->buf + m->count, s, len);
+		m->count += len;
+		return 0;
 	}
-	memcpy(m->buf + m->count, s, len);
-	m->count += len;
+	seq_set_overflow(m);
+	return -1;
 }
 EXPORT_SYMBOL(seq_puts);
 
-/**
- * seq_put_decimal_ull_width - A helper routine for putting decimal numbers
- * 			       without rich format of printf().
+/*
+ * A helper routine for putting decimal numbers without rich format of printf().
  * only 'unsigned long long' is supported.
- * @m: seq_file identifying the buffer to which data should be written
- * @delimiter: a string which is printed before the number
- * @num: the number
- * @width: a minimum field width
- *
- * This routine will put strlen(delimiter) + number into seq_filed.
+ * This routine will put one byte delimiter + number into seq_file.
  * This routine is very quick when you show lots of numbers.
  * In usual cases, it will be better to use seq_printf(). It's easier to read.
  */
-void seq_put_decimal_ull_width(struct seq_file *m, const char *delimiter,
-			 unsigned long long num, unsigned int width)
+int seq_put_decimal_ull(struct seq_file *m, char delimiter,
+			unsigned long long num)
 {
 	int len;
 
 	if (m->count + 2 >= m->size) /* we'll write 2 bytes at least */
 		goto overflow;
 
-	if (delimiter && delimiter[0]) {
-		if (delimiter[1] == 0)
-			seq_putc(m, delimiter[0]);
-		else
-			seq_puts(m, delimiter);
-	}
-
-	if (!width)
-		width = 1;
-
-	if (m->count + width >= m->size)
-		goto overflow;
-
-	len = num_to_str(m->buf + m->count, m->size - m->count, num, width);
-	if (!len)
-		goto overflow;
-
-	m->count += len;
-	return;
-
-overflow:
-	seq_set_overflow(m);
-}
-
-void seq_put_decimal_ull(struct seq_file *m, const char *delimiter,
-			 unsigned long long num)
-{
-	return seq_put_decimal_ull_width(m, delimiter, num, 0);
-}
-EXPORT_SYMBOL(seq_put_decimal_ull);
-
-/**
- * seq_put_hex_ll - put a number in hexadecimal notation
- * @m: seq_file identifying the buffer to which data should be written
- * @delimiter: a string which is printed before the number
- * @v: the number
- * @width: a minimum field width
- *
- * seq_put_hex_ll(m, "", v, 8) is equal to seq_printf(m, "%08llx", v)
- *
- * This routine is very quick when you show lots of numbers.
- * In usual cases, it will be better to use seq_printf(). It's easier to read.
- */
-void seq_put_hex_ll(struct seq_file *m, const char *delimiter,
-				unsigned long long v, unsigned int width)
-{
-	unsigned int len;
-	int i;
-
-	if (delimiter && delimiter[0]) {
-		if (delimiter[1] == 0)
-			seq_putc(m, delimiter[0]);
-		else
-			seq_puts(m, delimiter);
-	}
-
-	/* If x is 0, the result of __builtin_clzll is undefined */
-	if (v == 0)
-		len = 1;
-	else
-		len = (sizeof(v) * 8 - __builtin_clzll(v) + 3) / 4;
-
-	if (len < width)
-		len = width;
-
-	if (m->count + len > m->size) {
-		seq_set_overflow(m);
-		return;
-	}
-
-	for (i = len - 1; i >= 0; i--) {
-		m->buf[m->count + i] = hex_asc[0xf & v];
-		v = v >> 4;
-	}
-	m->count += len;
-}
-
-void seq_put_decimal_ll(struct seq_file *m, const char *delimiter, long long num)
-{
-	int len;
-
-	if (m->count + 3 >= m->size) /* we'll write 2 bytes at least */
-		goto overflow;
-
-	if (delimiter && delimiter[0]) {
-		if (delimiter[1] == 0)
-			seq_putc(m, delimiter[0]);
-		else
-			seq_puts(m, delimiter);
-	}
-
-	if (m->count + 2 >= m->size)
-		goto overflow;
-
-	if (num < 0) {
-		m->buf[m->count++] = '-';
-		num = -num;
-	}
+	if (delimiter)
+		m->buf[m->count++] = delimiter;
 
 	if (num < 10) {
 		m->buf[m->count++] = num + '0';
-		return;
+		return 0;
 	}
 
-	len = num_to_str(m->buf + m->count, m->size - m->count, num, 0);
+	len = num_to_str(m->buf + m->count, m->size - m->count, num);
 	if (!len)
 		goto overflow;
-
 	m->count += len;
-	return;
-
+	return 0;
 overflow:
 	seq_set_overflow(m);
+	return -1;
+}
+EXPORT_SYMBOL(seq_put_decimal_ull);
+
+int seq_put_decimal_ll(struct seq_file *m, char delimiter,
+			long long num)
+{
+	if (num < 0) {
+		if (m->count + 3 >= m->size) {
+			seq_set_overflow(m);
+			return -1;
+		}
+		if (delimiter)
+			m->buf[m->count++] = delimiter;
+		num = -num;
+		delimiter = '-';
+	}
+	return seq_put_decimal_ull(m, delimiter, num);
+
 }
 EXPORT_SYMBOL(seq_put_decimal_ll);
 
@@ -847,58 +775,12 @@ EXPORT_SYMBOL(seq_write);
 void seq_pad(struct seq_file *m, char c)
 {
 	int size = m->pad_until - m->count;
-	if (size > 0) {
-		if (size + m->count > m->size) {
-			seq_set_overflow(m);
-			return;
-		}
-		memset(m->buf + m->count, ' ', size);
-		m->count += size;
-	}
+	if (size > 0)
+		seq_printf(m, "%*s", size, "");
 	if (c)
 		seq_putc(m, c);
 }
 EXPORT_SYMBOL(seq_pad);
-
-/* A complete analogue of print_hex_dump() */
-void seq_hex_dump(struct seq_file *m, const char *prefix_str, int prefix_type,
-		  int rowsize, int groupsize, const void *buf, size_t len,
-		  bool ascii)
-{
-	const u8 *ptr = buf;
-	int i, linelen, remaining = len;
-	char *buffer;
-	size_t size;
-	int ret;
-
-	if (rowsize != 16 && rowsize != 32)
-		rowsize = 16;
-
-	for (i = 0; i < len && !seq_has_overflowed(m); i += rowsize) {
-		linelen = min(remaining, rowsize);
-		remaining -= rowsize;
-
-		switch (prefix_type) {
-		case DUMP_PREFIX_ADDRESS:
-			seq_printf(m, "%s%p: ", prefix_str, ptr + i);
-			break;
-		case DUMP_PREFIX_OFFSET:
-			seq_printf(m, "%s%.8x: ", prefix_str, i);
-			break;
-		default:
-			seq_printf(m, "%s", prefix_str);
-			break;
-		}
-
-		size = seq_get_buf(m, &buffer);
-		ret = hex_dump_to_buffer(ptr + i, linelen, rowsize, groupsize,
-					 buffer, size, ascii);
-		seq_commit(m, ret < size ? ret : -1);
-
-		seq_putc(m, '\n');
-	}
-}
-EXPORT_SYMBOL(seq_hex_dump);
 
 struct list_head *seq_list_start(struct list_head *head, loff_t pos)
 {
@@ -930,38 +812,6 @@ struct list_head *seq_list_next(void *v, struct list_head *head, loff_t *ppos)
 	return lh == head ? NULL : lh;
 }
 EXPORT_SYMBOL(seq_list_next);
-
-struct list_head *seq_list_start_rcu(struct list_head *head, loff_t pos)
-{
-	struct list_head *lh;
-
-	list_for_each_rcu(lh, head)
-		if (pos-- == 0)
-			return lh;
-
-	return NULL;
-}
-EXPORT_SYMBOL(seq_list_start_rcu);
-
-struct list_head *seq_list_start_head_rcu(struct list_head *head, loff_t pos)
-{
-	if (!pos)
-		return head;
-
-	return seq_list_start_rcu(head, pos - 1);
-}
-EXPORT_SYMBOL(seq_list_start_head_rcu);
-
-struct list_head *seq_list_next_rcu(void *v, struct list_head *head,
-				    loff_t *ppos)
-{
-	struct list_head *lh;
-
-	lh = list_next_rcu((struct list_head *)v);
-	++*ppos;
-	return lh == head ? NULL : lh;
-}
-EXPORT_SYMBOL(seq_list_next_rcu);
 
 /**
  * seq_hlist_start - start an iteration of a hlist
@@ -1091,7 +941,7 @@ struct hlist_node *seq_hlist_next_rcu(void *v,
 EXPORT_SYMBOL(seq_hlist_next_rcu);
 
 /**
- * seq_hlist_start_percpu - start an iteration of a percpu hlist array
+ * seq_hlist_start_precpu - start an iteration of a percpu hlist array
  * @head: pointer to percpu array of struct hlist_heads
  * @cpu:  pointer to cpu "cursor"
  * @pos:  start position of sequence
@@ -1143,8 +993,3 @@ seq_hlist_next_percpu(void *v, struct hlist_head __percpu *head,
 	return NULL;
 }
 EXPORT_SYMBOL(seq_hlist_next_percpu);
-
-void __init seq_file_init(void)
-{
-	seq_file_cache = KMEM_CACHE(seq_file, SLAB_ACCOUNT|SLAB_PANIC);
-}

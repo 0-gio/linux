@@ -1,13 +1,28 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  *  sbs.c - ACPI Smart Battery System Driver ($Revision: 2.0 $)
  *
  *  Copyright (c) 2007 Alexey Starikovskiy <astarikovskiy@suse.de>
  *  Copyright (c) 2005-2007 Vladimir Lebedev <vladimir.p.lebedev@intel.com>
  *  Copyright (c) 2005 Rich Townsend <rhdt@bartol.udel.edu>
+ *
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License as published by
+ *  the Free Software Foundation; either version 2 of the License, or (at
+ *  your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful, but
+ *  WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ *  General Public License for more details.
+ *
+ *  You should have received a copy of the GNU General Public License along
+ *  with this program; if not, write to the Free Software Foundation, Inc.,
+ *  59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.
+ *
+ * ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
  */
-
-#define pr_fmt(fmt) "ACPI: " fmt
 
 #include <linux/init.h>
 #include <linux/slab.h>
@@ -20,14 +35,18 @@
 #include <linux/jiffies.h>
 #include <linux/delay.h>
 #include <linux/power_supply.h>
-#include <linux/platform_data/x86/apple.h>
-#include <acpi/battery.h>
 
 #include "sbshc.h"
 
+#define PREFIX "ACPI: "
+
 #define ACPI_SBS_CLASS			"sbs"
 #define ACPI_AC_CLASS			"ac_adapter"
+#define ACPI_BATTERY_CLASS		"battery"
 #define ACPI_SBS_DEVICE_NAME		"Smart Battery System"
+#define ACPI_SBS_FILE_INFO		"info"
+#define ACPI_SBS_FILE_STATE		"state"
+#define ACPI_SBS_FILE_ALARM		"alarm"
 #define ACPI_BATTERY_DIR_NAME		"BAT%i"
 #define ACPI_AC_DIR_NAME		"AC0"
 
@@ -52,8 +71,7 @@ static const struct acpi_device_id sbs_device_ids[] = {
 MODULE_DEVICE_TABLE(acpi, sbs_device_ids);
 
 struct acpi_battery {
-	struct power_supply *bat;
-	struct power_supply_desc bat_desc;
+	struct power_supply bat;
 	struct acpi_sbs *sbs;
 	unsigned long update_time;
 	char name[8];
@@ -77,12 +95,13 @@ struct acpi_battery {
 	u16 spec;
 	u8 id;
 	u8 present:1;
+	u8 have_sysfs_alarm:1;
 };
 
-#define to_acpi_battery(x) power_supply_get_drvdata(x)
+#define to_acpi_battery(x) container_of(x, struct acpi_battery, bat)
 
 struct acpi_sbs {
-	struct power_supply *charger;
+	struct power_supply charger;
 	struct acpi_device *device;
 	struct acpi_smb_hc *hc;
 	struct mutex lock;
@@ -90,12 +109,11 @@ struct acpi_sbs {
 	u8 batteries_supported:4;
 	u8 manager_present:1;
 	u8 charger_present:1;
-	u8 charger_exists:1;
 };
 
-#define to_acpi_sbs(x) power_supply_get_drvdata(x)
+#define to_acpi_sbs(x) container_of(x, struct acpi_sbs, charger)
 
-static void acpi_sbs_remove(struct acpi_device *device);
+static int acpi_sbs_remove(struct acpi_device *device);
 static int acpi_battery_get_state(struct acpi_battery *battery);
 
 static inline int battery_scale(int log)
@@ -281,13 +299,6 @@ static enum power_supply_property sbs_energy_battery_props[] = {
 	POWER_SUPPLY_PROP_MANUFACTURER,
 };
 
-static const struct power_supply_desc acpi_sbs_charger_desc = {
-	.name		= "sbs-charger",
-	.type		= POWER_SUPPLY_TYPE_MAINS,
-	.properties	= sbs_ac_props,
-	.num_properties	= ARRAY_SIZE(sbs_ac_props),
-	.get_property	= sbs_get_ac_property,
-};
 
 /* --------------------------------------------------------------------------
                             Smart Battery System Management
@@ -365,7 +376,7 @@ static int acpi_battery_get_state(struct acpi_battery *battery)
 					 state_readers[i].mode,
 					 ACPI_SBS_BATTERY,
 					 state_readers[i].command,
-					 (u8 *)battery +
+				         (u8 *)battery +
 						state_readers[i].offset);
 		if (result)
 			goto end;
@@ -398,11 +409,11 @@ static int acpi_battery_set_alarm(struct acpi_battery *battery)
 		if ((value & 0xf000) != sel) {
 			value &= 0x0fff;
 			value |= sel;
-			ret = acpi_smbus_write(sbs->hc, SMBUS_WRITE_WORD,
+		ret = acpi_smbus_write(sbs->hc, SMBUS_WRITE_WORD,
 					 ACPI_SBS_MANAGER,
 					 0x01, (u8 *)&value, 2);
-			if (ret)
-				goto end;
+		if (ret)
+			goto end;
 		}
 	}
 	ret = acpi_smbus_write(sbs->hc, SMBUS_WRITE_WORD, ACPI_SBS_BATTERY,
@@ -418,23 +429,9 @@ static int acpi_ac_get_present(struct acpi_sbs *sbs)
 
 	result = acpi_smbus_read(sbs->hc, SMBUS_READ_WORD, ACPI_SBS_CHARGER,
 				 0x13, (u8 *) & status);
-
-	if (result)
-		return result;
-
-	/*
-	 * The spec requires that bit 4 always be 1. If it's not set, assume
-	 * that the implementation doesn't support an SBS charger.
-	 *
-	 * And on some MacBooks a status of 0xffff is always returned, no
-	 * matter whether the charger is plugged in or not, which is also
-	 * wrong, so ignore the SBS charger for those too.
-	 */
-	if (!((status >> 4) & 0x1) || status == 0xffff)
-		return -ENODEV;
-
-	sbs->charger_present = (status >> 15) & 0x1;
-	return 0;
+	if (!result)
+		sbs->charger_present = (status >> 15) & 0x1;
+	return result;
 }
 
 static ssize_t acpi_battery_alarm_show(struct device *dev,
@@ -467,55 +464,35 @@ static struct device_attribute alarm_attr = {
 	.store = acpi_battery_alarm_store,
 };
 
-static struct attribute *acpi_battery_attrs[] = {
-	&alarm_attr.attr,
-	NULL
-};
-ATTRIBUTE_GROUPS(acpi_battery);
-
 /* --------------------------------------------------------------------------
                                  Driver Interface
    -------------------------------------------------------------------------- */
 static int acpi_battery_read(struct acpi_battery *battery)
 {
-	int result, saved_present = battery->present;
+	int result = 0, saved_present = battery->present;
 	u16 state;
 
 	if (battery->sbs->manager_present) {
 		result = acpi_smbus_read(battery->sbs->hc, SMBUS_READ_WORD,
 				ACPI_SBS_MANAGER, 0x01, (u8 *)&state);
-		if (result)
-			return result;
-
-		battery->present = state & (1 << battery->id);
-		if (!battery->present)
-			return 0;
-
-		/* Masking necessary for Smart Battery Selectors */
-		state = 0x0fff;
+		if (!result)
+			battery->present = state & (1 << battery->id);
+		state &= 0x0fff;
 		state |= 1 << (battery->id + 12);
 		acpi_smbus_write(battery->sbs->hc, SMBUS_WRITE_WORD,
 				  ACPI_SBS_MANAGER, 0x01, (u8 *)&state, 2);
-	} else {
-		if (battery->id == 0) {
-			battery->present = 1;
-		} else {
-			if (!battery->present)
-				return 0;
-		}
-	}
+	} else if (battery->id == 0)
+		battery->present = 1;
+	if (result || !battery->present)
+		return result;
 
 	if (saved_present != battery->present) {
 		battery->update_time = 0;
 		result = acpi_battery_get_info(battery);
-		if (result) {
-			battery->present = 0;
+		if (result)
 			return result;
-		}
 	}
 	result = acpi_battery_get_state(battery);
-	if (result)
-		battery->present = 0;
 	return result;
 }
 
@@ -523,10 +500,6 @@ static int acpi_battery_read(struct acpi_battery *battery)
 static int acpi_battery_add(struct acpi_sbs *sbs, int id)
 {
 	struct acpi_battery *battery = &sbs->battery[id];
-	struct power_supply_config psy_cfg = {
-		.drv_data = battery,
-		.attr_grp = acpi_battery_groups,
-	};
 	int result;
 
 	battery->id = id;
@@ -536,28 +509,27 @@ static int acpi_battery_add(struct acpi_sbs *sbs, int id)
 		return result;
 
 	sprintf(battery->name, ACPI_BATTERY_DIR_NAME, id);
-	battery->bat_desc.name = battery->name;
-	battery->bat_desc.type = POWER_SUPPLY_TYPE_BATTERY;
+	battery->bat.name = battery->name;
+	battery->bat.type = POWER_SUPPLY_TYPE_BATTERY;
 	if (!acpi_battery_mode(battery)) {
-		battery->bat_desc.properties = sbs_charge_battery_props;
-		battery->bat_desc.num_properties =
+		battery->bat.properties = sbs_charge_battery_props;
+		battery->bat.num_properties =
 		    ARRAY_SIZE(sbs_charge_battery_props);
 	} else {
-		battery->bat_desc.properties = sbs_energy_battery_props;
-		battery->bat_desc.num_properties =
+		battery->bat.properties = sbs_energy_battery_props;
+		battery->bat.num_properties =
 		    ARRAY_SIZE(sbs_energy_battery_props);
 	}
-	battery->bat_desc.get_property = acpi_sbs_battery_get_property;
-	battery->bat = power_supply_register(&sbs->device->dev,
-					&battery->bat_desc, &psy_cfg);
-	if (IS_ERR(battery->bat)) {
-		result = PTR_ERR(battery->bat);
-		battery->bat = NULL;
+	battery->bat.get_property = acpi_sbs_battery_get_property;
+	result = power_supply_register(&sbs->device->dev, &battery->bat);
+	if (result)
 		goto end;
-	}
-
+	result = device_create_file(battery->bat.dev, &alarm_attr);
+	if (result)
+		goto end;
+	battery->have_sysfs_alarm = 1;
       end:
-	pr_info("%s [%s]: Battery Slot [%s] (battery %s)\n",
+	printk(KERN_INFO PREFIX "%s [%s]: Battery Slot [%s] (battery %s)\n",
 	       ACPI_SBS_DEVICE_NAME, acpi_device_bid(sbs->device),
 	       battery->name, battery->present ? "present" : "absent");
 	return result;
@@ -567,37 +539,38 @@ static void acpi_battery_remove(struct acpi_sbs *sbs, int id)
 {
 	struct acpi_battery *battery = &sbs->battery[id];
 
-	if (battery->bat)
-		power_supply_unregister(battery->bat);
+	if (battery->bat.dev) {
+		if (battery->have_sysfs_alarm)
+			device_remove_file(battery->bat.dev, &alarm_attr);
+		power_supply_unregister(&battery->bat);
+	}
 }
 
 static int acpi_charger_add(struct acpi_sbs *sbs)
 {
 	int result;
-	struct power_supply_config psy_cfg = { .drv_data = sbs, };
 
 	result = acpi_ac_get_present(sbs);
 	if (result)
 		goto end;
 
-	sbs->charger_exists = 1;
-	sbs->charger = power_supply_register(&sbs->device->dev,
-					&acpi_sbs_charger_desc, &psy_cfg);
-	if (IS_ERR(sbs->charger)) {
-		result = PTR_ERR(sbs->charger);
-		sbs->charger = NULL;
-	}
-	pr_info("%s [%s]: AC Adapter [%s] (%s)\n",
+	sbs->charger.name = "sbs-charger";
+	sbs->charger.type = POWER_SUPPLY_TYPE_MAINS;
+	sbs->charger.properties = sbs_ac_props;
+	sbs->charger.num_properties = ARRAY_SIZE(sbs_ac_props);
+	sbs->charger.get_property = sbs_get_ac_property;
+	power_supply_register(&sbs->device->dev, &sbs->charger);
+	printk(KERN_INFO PREFIX "%s [%s]: AC Adapter [%s] (%s)\n",
 	       ACPI_SBS_DEVICE_NAME, acpi_device_bid(sbs->device),
 	       ACPI_AC_DIR_NAME, sbs->charger_present ? "on-line" : "off-line");
-end:
+      end:
 	return result;
 }
 
 static void acpi_charger_remove(struct acpi_sbs *sbs)
 {
-	if (sbs->charger)
-		power_supply_unregister(sbs->charger);
+	if (sbs->charger.dev)
+		power_supply_unregister(&sbs->charger);
 }
 
 static void acpi_sbs_callback(void *context)
@@ -607,12 +580,9 @@ static void acpi_sbs_callback(void *context)
 	struct acpi_battery *bat;
 	u8 saved_charger_state = sbs->charger_present;
 	u8 saved_battery_state;
-
-	if (sbs->charger_exists) {
-		acpi_ac_get_present(sbs);
-		if (sbs->charger_present != saved_charger_state)
-			kobject_uevent(&sbs->charger->dev.kobj, KOBJ_CHANGE);
-	}
+	acpi_ac_get_present(sbs);
+	if (sbs->charger_present != saved_charger_state)
+		kobject_uevent(&sbs->charger.dev->kobj, KOBJ_CHANGE);
 
 	if (sbs->manager_present) {
 		for (id = 0; id < MAX_SBS_BAT; ++id) {
@@ -623,7 +593,7 @@ static void acpi_sbs_callback(void *context)
 			acpi_battery_read(bat);
 			if (saved_battery_state == bat->present)
 				continue;
-			kobject_uevent(&bat->bat->dev.kobj, KOBJ_CHANGE);
+			kobject_uevent(&bat->bat.dev->kobj, KOBJ_CHANGE);
 		}
 	}
 }
@@ -642,48 +612,41 @@ static int acpi_sbs_add(struct acpi_device *device)
 
 	mutex_init(&sbs->lock);
 
-	sbs->hc = acpi_driver_data(acpi_dev_parent(device));
+	sbs->hc = acpi_driver_data(device->parent);
 	sbs->device = device;
 	strcpy(acpi_device_name(device), ACPI_SBS_DEVICE_NAME);
 	strcpy(acpi_device_class(device), ACPI_SBS_CLASS);
 	device->driver_data = sbs;
 
 	result = acpi_charger_add(sbs);
-	if (result && result != -ENODEV)
+	if (result)
 		goto end;
 
-	result = 0;
-
-	if (!x86_apple_machine) {
-		result = acpi_manager_get_info(sbs);
-		if (!result) {
-			sbs->manager_present = 1;
-			for (id = 0; id < MAX_SBS_BAT; ++id)
-				if ((sbs->batteries_supported & (1 << id)))
-					acpi_battery_add(sbs, id);
-		}
-	}
-
-	if (!sbs->manager_present)
+	result = acpi_manager_get_info(sbs);
+	if (!result) {
+		sbs->manager_present = 1;
+		for (id = 0; id < MAX_SBS_BAT; ++id)
+			if ((sbs->batteries_supported & (1 << id)))
+				acpi_battery_add(sbs, id);
+	} else
 		acpi_battery_add(sbs, 0);
-
 	acpi_smbus_register_callback(sbs->hc, acpi_sbs_callback, sbs);
-end:
+      end:
 	if (result)
 		acpi_sbs_remove(device);
 	return result;
 }
 
-static void acpi_sbs_remove(struct acpi_device *device)
+static int acpi_sbs_remove(struct acpi_device *device)
 {
 	struct acpi_sbs *sbs;
 	int id;
 
 	if (!device)
-		return;
+		return -EINVAL;
 	sbs = acpi_driver_data(device);
 	if (!sbs)
-		return;
+		return -EINVAL;
 	mutex_lock(&sbs->lock);
 	acpi_smbus_unregister_callback(sbs->hc);
 	for (id = 0; id < MAX_SBS_BAT; ++id)
@@ -692,6 +655,7 @@ static void acpi_sbs_remove(struct acpi_device *device)
 	mutex_unlock(&sbs->lock);
 	mutex_destroy(&sbs->lock);
 	kfree(sbs);
+	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP
@@ -720,4 +684,26 @@ static struct acpi_driver acpi_sbs_driver = {
 		},
 	.drv.pm = &acpi_sbs_pm,
 };
-module_acpi_driver(acpi_sbs_driver);
+
+static int __init acpi_sbs_init(void)
+{
+	int result = 0;
+
+	if (acpi_disabled)
+		return -ENODEV;
+
+	result = acpi_bus_register_driver(&acpi_sbs_driver);
+	if (result < 0)
+		return -ENODEV;
+
+	return 0;
+}
+
+static void __exit acpi_sbs_exit(void)
+{
+	acpi_bus_unregister_driver(&acpi_sbs_driver);
+	return;
+}
+
+module_init(acpi_sbs_init);
+module_exit(acpi_sbs_exit);

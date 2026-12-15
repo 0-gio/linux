@@ -1,7 +1,7 @@
 /* Upcall routine, designed to work as a key type and working through
  * /sbin/request-key to contact userspace when handling DNS queries.
  *
- * See Documentation/networking/dns_resolver.rst
+ * See Documentation/networking/dns_resolver.txt
  *
  *   Copyright (c) 2007 Igor Mammedov
  *   Author(s): Igor Mammedov (niallain@gmail.com)
@@ -37,11 +37,8 @@
 
 #include <linux/module.h>
 #include <linux/slab.h>
-#include <linux/cred.h>
 #include <linux/dns_resolver.h>
 #include <linux/err.h>
-#include <net/net_namespace.h>
-
 #include <keys/dns_resolver-type.h>
 #include <keys/user-type.h>
 
@@ -49,17 +46,15 @@
 
 /**
  * dns_query - Query the DNS
- * @net: The network namespace to operate in.
  * @type: Query type (or NULL for straight host->IP lookup)
  * @name: Name to look up
  * @namelen: Length of name
  * @options: Request options (or NULL if no options)
- * @_result: Where to place the returned data (or NULL)
+ * @_result: Where to place the returned data.
  * @_expiry: Where to store the result expiry time (or NULL)
- * @invalidate: Always invalidate the key after use
  *
- * The data will be returned in the pointer at *result, if provided, and the
- * caller is responsible for freeing it.
+ * The data will be returned in the pointer at *result, and the caller is
+ * responsible for freeing it.
  *
  * The description should be of the form "[<query_type>:]<domain_name>", and
  * the options need to be appropriate for the query type requested.  If no
@@ -71,10 +66,8 @@
  *
  * Returns the size of the result on success, -ve error code otherwise.
  */
-int dns_query(struct net *net,
-	      const char *type, const char *name, size_t namelen,
-	      const char *options, char **_result, time64_t *_expiry,
-	      bool invalidate)
+int dns_query(const char *type, const char *name, size_t namelen,
+	      const char *options, char **_result, time_t *_expiry)
 {
 	struct key *rkey;
 	struct user_key_payload *upayload;
@@ -86,7 +79,7 @@ int dns_query(struct net *net,
 	kenter("%s,%*.*s,%zu,%s",
 	       type, (int)namelen, (int)namelen, name, namelen, options);
 
-	if (!name || namelen == 0)
+	if (!name || namelen == 0 || !_result)
 		return -EINVAL;
 
 	/* construct the query key description as "[<type>:]<name>" */
@@ -99,7 +92,9 @@ int dns_query(struct net *net,
 		desclen += typelen + 1;
 	}
 
-	if (namelen < 3 || namelen > 255)
+	if (!namelen)
+		namelen = strlen(name);
+	if (namelen < 3)
 		return -EINVAL;
 	desclen += namelen + 1;
 
@@ -125,7 +120,7 @@ int dns_query(struct net *net,
 	 * add_key() to preinstall malicious redirections
 	 */
 	saved_cred = override_creds(dns_resolver_cache);
-	rkey = request_key_net(&key_type_dns_resolver, desc, net, options);
+	rkey = request_key(&key_type_dns_resolver, desc, options);
 	revert_creds(saved_cred);
 	kfree(desc);
 	if (IS_ERR(rkey)) {
@@ -134,7 +129,6 @@ int dns_query(struct net *net,
 	}
 
 	down_read(&rkey->sem);
-	set_bit(KEY_FLAG_ROOT_CAN_INVAL, &rkey->flags);
 	rkey->perm |= KEY_USR_VIEW;
 
 	ret = key_validate(rkey);
@@ -142,19 +136,21 @@ int dns_query(struct net *net,
 		goto put;
 
 	/* If the DNS server gave an error, return that to the caller */
-	ret = PTR_ERR(rkey->payload.data[dns_key_error]);
+	ret = rkey->type_data.x[0];
 	if (ret)
 		goto put;
 
-	upayload = user_key_payload_locked(rkey);
+	upayload = rcu_dereference_protected(rkey->payload.data,
+					     lockdep_is_held(&rkey->sem));
 	len = upayload->datalen;
 
-	if (_result) {
-		ret = -ENOMEM;
-		*_result = kmemdup_nul(upayload->data, len, GFP_KERNEL);
-		if (!*_result)
-			goto put;
-	}
+	ret = -ENOMEM;
+	*_result = kmalloc(len + 1, GFP_KERNEL);
+	if (!*_result)
+		goto put;
+
+	memcpy(*_result, upayload->data, len);
+	(*_result)[len] = '\0';
 
 	if (_expiry)
 		*_expiry = rkey->expiry;
@@ -162,8 +158,6 @@ int dns_query(struct net *net,
 	ret = len;
 put:
 	up_read(&rkey->sem);
-	if (invalidate)
-		key_invalidate(rkey);
 	key_put(rkey);
 out:
 	kleave(" = %d", ret);

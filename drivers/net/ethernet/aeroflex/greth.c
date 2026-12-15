@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Aeroflex Gaisler GRETH 10/100/1G Ethernet MAC.
  *
@@ -8,10 +7,15 @@
  * available in the GRLIB VHDL IP core library.
  *
  * Full documentation of both cores can be found here:
- * https://www.gaisler.com/products/grlib/grip.pdf
+ * http://www.gaisler.com/products/grlib/grip.pdf
  *
  * The Gigabit version supports scatter/gather DMA, any alignment of
  * buffers and checksum offloading.
+ *
+ * This program is free software; you can redistribute it and/or modify it
+ * under the terms of the GNU General Public License as published by the
+ * Free Software Foundation; either version 2 of the License, or (at your
+ * option) any later version.
  *
  * Contributors: Kristoffer Glembo
  *               Daniel Hellstrom
@@ -29,9 +33,8 @@
 #include <linux/io.h>
 #include <linux/crc32.h>
 #include <linux/mii.h>
-#include <linux/of.h>
-#include <linux/of_net.h>
-#include <linux/platform_device.h>
+#include <linux/of_device.h>
+#include <linux/of_platform.h>
 #include <linux/slab.h>
 #include <asm/cacheflush.h>
 #include <asm/byteorder.h>
@@ -110,7 +113,7 @@ static void greth_print_tx_packet(struct sk_buff *skb)
 
 		print_hex_dump(KERN_DEBUG, "TX: ", DUMP_PREFIX_OFFSET, 16, 1,
 			       skb_frag_address(&skb_shinfo(skb)->frags[i]),
-			       skb_frag_size(&skb_shinfo(skb)->frags[i]), true);
+			       skb_shinfo(skb)->frags[i].size, true);
 	}
 }
 
@@ -118,12 +121,6 @@ static inline void greth_enable_tx(struct greth_private *greth)
 {
 	wmb();
 	GRETH_REGORIN(greth->regs->control, GRETH_TXEN);
-}
-
-static inline void greth_enable_tx_and_irq(struct greth_private *greth)
-{
-	wmb(); /* BDs must been written to memory before enabling TX */
-	GRETH_REGORIN(greth->regs->control, GRETH_TXEN | GRETH_TXI);
 }
 
 static inline void greth_disable_tx(struct greth_private *greth)
@@ -258,7 +255,6 @@ static int greth_init_rings(struct greth_private *greth)
 			if (dma_mapping_error(greth->dev, dma_addr)) {
 				if (netif_msg_ifup(greth))
 					dev_err(greth->dev, "Could not create initial DMA mapping\n");
-				dev_kfree_skb(skb);
 				goto cleanup;
 			}
 			greth->rx_skbuff[i] = skb;
@@ -451,30 +447,29 @@ out:
 	return err;
 }
 
-static inline u16 greth_num_free_bds(u16 tx_last, u16 tx_next)
-{
-	if (tx_next < tx_last)
-		return (tx_last - tx_next) - 1;
-	else
-		return GRETH_TXBD_NUM - (tx_next - tx_last) - 1;
-}
 
 static netdev_tx_t
 greth_start_xmit_gbit(struct sk_buff *skb, struct net_device *dev)
 {
 	struct greth_private *greth = netdev_priv(dev);
 	struct greth_bd *bdp;
-	u32 status, dma_addr;
+	u32 status = 0, dma_addr, ctrl;
 	int curr_tx, nr_frags, i, err = NETDEV_TX_OK;
 	unsigned long flags;
-	u16 tx_last;
 
 	nr_frags = skb_shinfo(skb)->nr_frags;
-	tx_last = greth->tx_last;
-	rmb(); /* tx_last is updated by the poll task */
 
-	if (greth_num_free_bds(tx_last, greth->tx_next) < nr_frags + 1) {
+	/* Clean TX Ring */
+	greth_clean_tx_gbit(dev);
+
+	if (greth->tx_free < nr_frags + 1) {
+		spin_lock_irqsave(&greth->devlock, flags);/*save from poll/irq*/
+		ctrl = GRETH_REGLOAD(greth->regs->control);
+		/* Enable TX IRQ only if not already in poll() routine */
+		if (ctrl & GRETH_RXI)
+			GRETH_REGSAVE(greth->regs->control, ctrl | GRETH_TXI);
 		netif_stop_queue(dev);
+		spin_unlock_irqrestore(&greth->devlock, flags);
 		err = NETDEV_TX_BUSY;
 		goto out;
 	}
@@ -484,7 +479,7 @@ greth_start_xmit_gbit(struct sk_buff *skb, struct net_device *dev)
 
 	if (unlikely(skb->len > MAX_FRAME_SIZE)) {
 		dev->stats.tx_errors++;
-		goto len_error;
+		goto out;
 	}
 
 	/* Save skb pointer. */
@@ -493,8 +488,6 @@ greth_start_xmit_gbit(struct sk_buff *skb, struct net_device *dev)
 	/* Linear buf */
 	if (nr_frags != 0)
 		status = GRETH_TXBD_MORE;
-	else
-		status = GRETH_BD_IE;
 
 	if (skb->ip_summed == CHECKSUM_PARTIAL)
 		status |= GRETH_TXBD_CSALL;
@@ -552,12 +545,14 @@ greth_start_xmit_gbit(struct sk_buff *skb, struct net_device *dev)
 
 	/* Enable the descriptor chain by enabling the first descriptor */
 	bdp = greth->tx_bd_base + greth->tx_next;
-	greth_write_bd(&bdp->stat,
-		       greth_read_bd(&bdp->stat) | GRETH_BD_EN);
+	greth_write_bd(&bdp->stat, greth_read_bd(&bdp->stat) | GRETH_BD_EN);
+	greth->tx_next = curr_tx;
+	greth->tx_free -= nr_frags + 1;
+
+	wmb();
 
 	spin_lock_irqsave(&greth->devlock, flags); /*save from poll/irq*/
-	greth->tx_next = curr_tx;
-	greth_enable_tx_and_irq(greth);
+	greth_enable_tx(greth);
 	spin_unlock_irqrestore(&greth->devlock, flags);
 
 	return NETDEV_TX_OK;
@@ -575,7 +570,6 @@ frag_map_error:
 map_error:
 	if (net_ratelimit())
 		dev_warn(greth->dev, "Could not create TX DMA mapping\n");
-len_error:
 	dev_kfree_skb(skb);
 out:
 	return err;
@@ -611,6 +605,7 @@ static irqreturn_t greth_interrupt(int irq, void *dev_id)
 		napi_schedule(&greth->napi);
 	}
 
+	mmiowb();
 	spin_unlock(&greth->devlock);
 
 	return retval;
@@ -653,6 +648,7 @@ static void greth_clean_tx(struct net_device *dev)
 	if (greth->tx_free > 0) {
 		netif_wake_queue(dev);
 	}
+
 }
 
 static inline void greth_update_tx_stats(struct net_device *dev, u32 stat)
@@ -674,22 +670,20 @@ static void greth_clean_tx_gbit(struct net_device *dev)
 {
 	struct greth_private *greth;
 	struct greth_bd *bdp, *bdp_last_frag;
-	struct sk_buff *skb = NULL;
+	struct sk_buff *skb;
 	u32 stat;
 	int nr_frags, i;
-	u16 tx_last;
 
 	greth = netdev_priv(dev);
-	tx_last = greth->tx_last;
 
-	while (tx_last != greth->tx_next) {
+	while (greth->tx_free < GRETH_TXBD_NUM) {
 
-		skb = greth->tx_skbuff[tx_last];
+		skb = greth->tx_skbuff[greth->tx_last];
 
 		nr_frags = skb_shinfo(skb)->nr_frags;
 
 		/* We only clean fully completed SKBs */
-		bdp_last_frag = greth->tx_bd_base + SKIP_TX(tx_last, nr_frags);
+		bdp_last_frag = greth->tx_bd_base + SKIP_TX(greth->tx_last, nr_frags);
 
 		GRETH_REGSAVE(greth->regs->status, GRETH_INT_TE | GRETH_INT_TX);
 		mb();
@@ -698,14 +692,14 @@ static void greth_clean_tx_gbit(struct net_device *dev)
 		if (stat & GRETH_BD_EN)
 			break;
 
-		greth->tx_skbuff[tx_last] = NULL;
+		greth->tx_skbuff[greth->tx_last] = NULL;
 
 		greth_update_tx_stats(dev, stat);
 		dev->stats.tx_bytes += skb->len;
 
-		bdp = greth->tx_bd_base + tx_last;
+		bdp = greth->tx_bd_base + greth->tx_last;
 
-		tx_last = NEXT_TX(tx_last);
+		greth->tx_last = NEXT_TX(greth->tx_last);
 
 		dma_unmap_single(greth->dev,
 				 greth_read_bd(&bdp->addr),
@@ -714,26 +708,21 @@ static void greth_clean_tx_gbit(struct net_device *dev)
 
 		for (i = 0; i < nr_frags; i++) {
 			skb_frag_t *frag = &skb_shinfo(skb)->frags[i];
-			bdp = greth->tx_bd_base + tx_last;
+			bdp = greth->tx_bd_base + greth->tx_last;
 
 			dma_unmap_page(greth->dev,
 				       greth_read_bd(&bdp->addr),
 				       skb_frag_size(frag),
 				       DMA_TO_DEVICE);
 
-			tx_last = NEXT_TX(tx_last);
+			greth->tx_last = NEXT_TX(greth->tx_last);
 		}
+		greth->tx_free += nr_frags+1;
 		dev_kfree_skb(skb);
 	}
-	if (skb) { /* skb is set only if the above while loop was entered */
-		wmb();
-		greth->tx_last = tx_last;
 
-		if (netif_queue_stopped(dev) &&
-		    (greth_num_free_bds(tx_last, greth->tx_next) >
-		    (MAX_SKB_FRAGS+1)))
-			netif_wake_queue(dev);
-	}
+	if (netif_queue_stopped(dev) && (greth->tx_free > (MAX_SKB_FRAGS+1)))
+		netif_wake_queue(dev);
 }
 
 static int greth_rx(struct net_device *dev, int limit)
@@ -804,8 +793,7 @@ static int greth_rx(struct net_device *dev, int limit)
 				if (netif_msg_pktdata(greth))
 					greth_print_rx_packet(phys_to_virt(dma_addr), pkt_len);
 
-				skb_put_data(skb, phys_to_virt(dma_addr),
-					     pkt_len);
+				memcpy(skb_put(skb, pkt_len), phys_to_virt(dma_addr), pkt_len);
 
 				skb->protocol = eth_type_trans(skb, dev);
 				dev->stats.rx_bytes += pkt_len;
@@ -977,12 +965,16 @@ static int greth_poll(struct napi_struct *napi, int budget)
 	greth = container_of(napi, struct greth_private, napi);
 
 restart_txrx_poll:
+	if (netif_queue_stopped(greth->netdev)) {
+		if (greth->gbit_mac)
+			greth_clean_tx_gbit(greth->netdev);
+		else
+			greth_clean_tx(greth->netdev);
+	}
+
 	if (greth->gbit_mac) {
-		greth_clean_tx_gbit(greth->netdev);
 		work_done += greth_rx_gbit(greth->netdev, budget - work_done);
 	} else {
-		if (netif_queue_stopped(greth->netdev))
-			greth_clean_tx(greth->netdev);
 		work_done += greth_rx(greth->netdev, budget - work_done);
 	}
 
@@ -991,8 +983,7 @@ restart_txrx_poll:
 		spin_lock_irqsave(&greth->devlock, flags);
 
 		ctrl = GRETH_REGLOAD(greth->regs->control);
-		if ((greth->gbit_mac && (greth->tx_last != greth->tx_next)) ||
-		    (!greth->gbit_mac && netif_queue_stopped(greth->netdev))) {
+		if (netif_queue_stopped(greth->netdev)) {
 			GRETH_REGSAVE(greth->regs->control,
 					ctrl | GRETH_TXI | GRETH_RXI);
 			mask = GRETH_INT_RX | GRETH_INT_RE |
@@ -1007,7 +998,7 @@ restart_txrx_poll:
 			spin_unlock_irqrestore(&greth->devlock, flags);
 			goto restart_txrx_poll;
 		} else {
-			napi_complete_done(napi, work_done);
+			__napi_complete(napi);
 			spin_unlock_irqrestore(&greth->devlock, flags);
 		}
 	}
@@ -1027,7 +1018,7 @@ static int greth_set_mac_add(struct net_device *dev, void *p)
 	if (!is_valid_ether_addr(addr->sa_data))
 		return -EADDRNOTAVAIL;
 
-	eth_hw_addr_set(dev, addr->sa_data);
+	memcpy(dev->dev_addr, addr->sa_data, dev->addr_len);
 	GRETH_REGSAVE(regs->esa_msb, dev->dev_addr[0] << 8 | dev->dev_addr[1]);
 	GRETH_REGSAVE(regs->esa_lsb, dev->dev_addr[2] << 24 | dev->dev_addr[3] << 16 |
 		      dev->dev_addr[4] << 8 | dev->dev_addr[5]);
@@ -1104,6 +1095,27 @@ static void greth_set_msglevel(struct net_device *dev, u32 value)
 	struct greth_private *greth = netdev_priv(dev);
 	greth->msg_enable = value;
 }
+static int greth_get_settings(struct net_device *dev, struct ethtool_cmd *cmd)
+{
+	struct greth_private *greth = netdev_priv(dev);
+	struct phy_device *phy = greth->phy;
+
+	if (!phy)
+		return -ENODEV;
+
+	return phy_ethtool_gset(phy, cmd);
+}
+
+static int greth_set_settings(struct net_device *dev, struct ethtool_cmd *cmd)
+{
+	struct greth_private *greth = netdev_priv(dev);
+	struct phy_device *phy = greth->phy;
+
+	if (!phy)
+		return -ENODEV;
+
+	return phy_ethtool_sset(phy, cmd);
+}
 
 static int greth_get_regs_len(struct net_device *dev)
 {
@@ -1114,9 +1126,13 @@ static void greth_get_drvinfo(struct net_device *dev, struct ethtool_drvinfo *in
 {
 	struct greth_private *greth = netdev_priv(dev);
 
-	strscpy(info->driver, dev_driver_string(greth->dev),
+	strlcpy(info->driver, dev_driver_string(greth->dev),
 		sizeof(info->driver));
-	strscpy(info->bus_info, greth->dev->bus->name, sizeof(info->bus_info));
+	strlcpy(info->version, "revision: 1.0", sizeof(info->version));
+	strlcpy(info->bus_info, greth->dev->bus->name, sizeof(info->bus_info));
+	strlcpy(info->fw_version, "N/A", sizeof(info->fw_version));
+	info->eedump_len = 0;
+	info->regdump_len = sizeof(struct greth_regs);
 }
 
 static void greth_get_regs(struct net_device *dev, struct ethtool_regs *regs, void *p)
@@ -1133,12 +1149,12 @@ static void greth_get_regs(struct net_device *dev, struct ethtool_regs *regs, vo
 static const struct ethtool_ops greth_ethtool_ops = {
 	.get_msglevel		= greth_get_msglevel,
 	.set_msglevel		= greth_set_msglevel,
+	.get_settings		= greth_get_settings,
+	.set_settings		= greth_set_settings,
 	.get_drvinfo		= greth_get_drvinfo,
 	.get_regs_len           = greth_get_regs_len,
 	.get_regs               = greth_get_regs,
 	.get_link		= ethtool_op_get_link,
-	.get_link_ksettings	= phy_ethtool_get_link_ksettings,
-	.set_link_ksettings	= phy_ethtool_set_link_ksettings,
 };
 
 static struct net_device_ops greth_netdev_ops = {
@@ -1197,10 +1213,15 @@ static int greth_mdio_write(struct mii_bus *bus, int phy, int reg, u16 val)
 	return 0;
 }
 
+static int greth_mdio_reset(struct mii_bus *bus)
+{
+	return 0;
+}
+
 static void greth_link_change(struct net_device *dev)
 {
 	struct greth_private *greth = netdev_priv(dev);
-	struct phy_device *phydev = dev->phydev;
+	struct phy_device *phydev = greth->phy;
 	unsigned long flags;
 	int status_change = 0;
 	u32 ctrl;
@@ -1274,24 +1295,33 @@ static int greth_mdio_probe(struct net_device *dev)
 	}
 
 	if (greth->gbit_mac)
-		phy_set_max_speed(phy, SPEED_1000);
+		phy->supported &= PHY_GBIT_FEATURES;
 	else
-		phy_set_max_speed(phy, SPEED_100);
+		phy->supported &= PHY_BASIC_FEATURES;
 
-	linkmode_copy(phy->advertising, phy->supported);
+	phy->advertising = phy->supported;
 
 	greth->link = 0;
 	greth->speed = 0;
 	greth->duplex = -1;
+	greth->phy = phy;
 
 	return 0;
 }
 
+static inline int phy_aneg_done(struct phy_device *phydev)
+{
+	int retval;
+
+	retval = phy_read(phydev, MII_BMSR);
+
+	return (retval < 0) ? retval : (retval & BMSR_ANEGCOMPLETE);
+}
+
 static int greth_mdio_init(struct greth_private *greth)
 {
-	int ret;
+	int ret, phy;
 	unsigned long timeout;
-	struct net_device *ndev = greth->netdev;
 
 	greth->mdio = mdiobus_alloc();
 	if (!greth->mdio) {
@@ -1302,7 +1332,13 @@ static int greth_mdio_init(struct greth_private *greth)
 	snprintf(greth->mdio->id, MII_BUS_ID_SIZE, "%s-%d", greth->mdio->name, greth->irq);
 	greth->mdio->read = greth_mdio_read;
 	greth->mdio->write = greth_mdio_write;
+	greth->mdio->reset = greth_mdio_reset;
 	greth->mdio->priv = greth;
+
+	greth->mdio->irq = greth->mdio_irqs;
+
+	for (phy = 0; phy < PHY_MAX_ADDR; phy++)
+		greth->mdio->irq[phy] = PHY_POLL;
 
 	ret = mdiobus_register(greth->mdio);
 	if (ret) {
@@ -1316,16 +1352,15 @@ static int greth_mdio_init(struct greth_private *greth)
 		goto unreg_mdio;
 	}
 
-	phy_start(ndev->phydev);
+	phy_start(greth->phy);
 
 	/* If Ethernet debug link is used make autoneg happen right away */
 	if (greth->edcl && greth_edcl == 1) {
-		phy_start_aneg(ndev->phydev);
+		phy_start_aneg(greth->phy);
 		timeout = jiffies + 6*HZ;
-		while (!phy_aneg_done(ndev->phydev) &&
-		       time_before(jiffies, timeout)) {
+		while (!phy_aneg_done(greth->phy) && time_before(jiffies, timeout)) {
 		}
-		phy_read_status(ndev->phydev);
+		phy_read_status(greth->phy);
 		greth_link_change(greth->netdev);
 	}
 
@@ -1348,7 +1383,6 @@ static int greth_of_probe(struct platform_device *ofdev)
 	int i;
 	int err;
 	int tmp;
-	u8 addr[ETH_ALEN];
 	unsigned long timeout;
 
 	dev = alloc_etherdev(sizeof(struct greth_private));
@@ -1429,18 +1463,18 @@ static int greth_of_probe(struct platform_device *ofdev)
 	}
 
 	/* Allocate TX descriptor ring in coherent memory */
-	greth->tx_bd_base = dma_alloc_coherent(greth->dev, 1024,
-					       &greth->tx_bd_base_phys,
-					       GFP_KERNEL);
+	greth->tx_bd_base = dma_zalloc_coherent(greth->dev, 1024,
+						&greth->tx_bd_base_phys,
+						GFP_KERNEL);
 	if (!greth->tx_bd_base) {
 		err = -ENOMEM;
 		goto error3;
 	}
 
 	/* Allocate RX descriptor ring in coherent memory */
-	greth->rx_bd_base = dma_alloc_coherent(greth->dev, 1024,
-					       &greth->rx_bd_base_phys,
-					       GFP_KERNEL);
+	greth->rx_bd_base = dma_zalloc_coherent(greth->dev, 1024,
+						&greth->rx_bd_base_phys,
+						GFP_KERNEL);
 	if (!greth->rx_bd_base) {
 		err = -ENOMEM;
 		goto error4;
@@ -1452,8 +1486,11 @@ static int greth_of_probe(struct platform_device *ofdev)
 			break;
 	}
 	if (i == 6) {
-		err = of_get_mac_address(ofdev->dev.of_node, addr);
-		if (!err) {
+		const unsigned char *addr;
+		int len;
+		addr = of_get_property(ofdev->dev.of_node, "local-mac-address",
+					&len);
+		if (addr != NULL && len == 6) {
 			for (i = 0; i < 6; i++)
 				macaddr[i] = (unsigned int) addr[i];
 		} else {
@@ -1465,8 +1502,7 @@ static int greth_of_probe(struct platform_device *ofdev)
 	}
 
 	for (i = 0; i < 6; i++)
-		addr[i] = macaddr[i];
-	eth_hw_addr_set(dev, addr);
+		dev->dev_addr[i] = macaddr[i];
 
 	macaddr[5]++;
 
@@ -1509,7 +1545,7 @@ static int greth_of_probe(struct platform_device *ofdev)
 	}
 
 	/* setup NAPI */
-	netif_napi_add(dev, &greth->napi, greth_poll);
+	netif_napi_add(dev, &greth->napi, greth_poll, 64);
 
 	return 0;
 
@@ -1536,20 +1572,19 @@ static int greth_of_remove(struct platform_device *of_dev)
 
 	dma_free_coherent(&of_dev->dev, 1024, greth->tx_bd_base, greth->tx_bd_base_phys);
 
-	if (ndev->phydev)
-		phy_stop(ndev->phydev);
+	if (greth->phy)
+		phy_stop(greth->phy);
 	mdiobus_unregister(greth->mdio);
 
 	unregister_netdev(ndev);
+	free_netdev(ndev);
 
 	of_iounmap(&of_dev->resource[0], greth->regs, resource_size(&of_dev->resource[0]));
-
-	free_netdev(ndev);
 
 	return 0;
 }
 
-static const struct of_device_id greth_of_match[] = {
+static struct of_device_id greth_of_match[] = {
 	{
 	 .name = "GAISLER_ETHMAC",
 	 },
@@ -1564,6 +1599,7 @@ MODULE_DEVICE_TABLE(of, greth_of_match);
 static struct platform_driver greth_of_driver = {
 	.driver = {
 		.name = "grlib-greth",
+		.owner = THIS_MODULE,
 		.of_match_table = greth_of_match,
 	},
 	.probe = greth_of_probe,

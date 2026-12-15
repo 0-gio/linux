@@ -32,7 +32,6 @@
 #ifndef _UAPI_LINUX_VIRTIO_CONSOLE_H
 #define _UAPI_LINUX_VIRTIO_CONSOLE_H
 #include <linux/types.h>
-#include <linux/virtio_types.h>
 #include <linux/virtio_ids.h>
 #include <linux/virtio_config.h>
 
@@ -45,13 +44,13 @@
 
 struct virtio_console_config {
 	/* colums of the screens */
-	__virtio16 cols;
+	__u16 cols;
 	/* rows of the screens */
-	__virtio16 rows;
+	__u16 rows;
 	/* max. number of ports this device can hold */
-	__virtio32 max_nr_ports;
+	__u32 max_nr_ports;
 	/* emergency write register */
-	__virtio32 emerg_wr;
+	__u32 emerg_wr;
 } __attribute__((packed));
 
 /*
@@ -59,9 +58,9 @@ struct virtio_console_config {
  * particular port.
  */
 struct virtio_console_control {
-	__virtio32 id;		/* Port number */
-	__virtio16 event;	/* The kind of control event (see below) */
-	__virtio16 value;	/* Extra information for the key */
+	__u32 id;		/* Port number */
+	__u16 event;		/* The kind of control event (see below) */
+	__u16 value;		/* Extra information for the key */
 };
 
 /* Some events for control messages */

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 #include <linux/fs.h>
 #include <linux/gfp.h>
 #include <linux/nfs.h>
@@ -8,42 +7,10 @@
 #include <linux/nfsacl.h>
 
 #include "internal.h"
-#include "nfs3_fs.h"
 
 #define NFSDBG_FACILITY	NFSDBG_PROC
 
-/*
- * nfs3_prepare_get_acl, nfs3_complete_get_acl, nfs3_abort_get_acl: Helpers for
- * caching get_acl results in a race-free way.  See fs/posix_acl.c:get_acl()
- * for explanations.
- */
-static void nfs3_prepare_get_acl(struct posix_acl **p)
-{
-	struct posix_acl *sentinel = uncached_acl_sentinel(current);
-
-	/* If the ACL isn't being read yet, set our sentinel. */
-	cmpxchg(p, ACL_NOT_CACHED, sentinel);
-}
-
-static void nfs3_complete_get_acl(struct posix_acl **p, struct posix_acl *acl)
-{
-	struct posix_acl *sentinel = uncached_acl_sentinel(current);
-
-	/* Only cache the ACL if our sentinel is still in place. */
-	posix_acl_dup(acl);
-	if (cmpxchg(p, sentinel, acl) != sentinel)
-		posix_acl_release(acl);
-}
-
-static void nfs3_abort_get_acl(struct posix_acl **p)
-{
-	struct posix_acl *sentinel = uncached_acl_sentinel(current);
-
-	/* Remove our sentinel upon failure. */
-	cmpxchg(p, sentinel, ACL_NOT_CACHED);
-}
-
-struct posix_acl *nfs3_get_acl(struct inode *inode, int type, bool rcu)
+struct posix_acl *nfs3_get_acl(struct inode *inode, int type)
 {
 	struct nfs_server *server = NFS_SERVER(inode);
 	struct page *pages[NFSACL_MAXPAGES] = { };
@@ -61,13 +28,10 @@ struct posix_acl *nfs3_get_acl(struct inode *inode, int type, bool rcu)
 	};
 	int status, count;
 
-	if (rcu)
-		return ERR_PTR(-ECHILD);
-
 	if (!nfs_server_capable(inode, NFS_CAP_ACLS))
 		return ERR_PTR(-EOPNOTSUPP);
 
-	status = nfs_revalidate_inode(inode, NFS_INO_INVALID_CHANGE);
+	status = nfs_revalidate_inode(server, inode);
 	if (status < 0)
 		return ERR_PTR(status);
 
@@ -90,11 +54,6 @@ struct posix_acl *nfs3_get_acl(struct inode *inode, int type, bool rcu)
 	if (res.fattr == NULL)
 		return ERR_PTR(-ENOMEM);
 
-	if (args.mask & NFS_ACL)
-		nfs3_prepare_get_acl(&inode->i_acl);
-	if (args.mask & NFS_DFACL)
-		nfs3_prepare_get_acl(&inode->i_default_acl);
-
 	status = rpc_call_sync(server->client_acl, &msg, 0);
 	dprintk("NFS reply getacl: %d\n", status);
 
@@ -110,10 +69,8 @@ struct posix_acl *nfs3_get_acl(struct inode *inode, int type, bool rcu)
 		case -EPROTONOSUPPORT:
 			dprintk("NFS_V3_ACL extension not supported; disabling\n");
 			server->caps &= ~NFS_CAP_ACLS;
-			fallthrough;
 		case -ENOTSUPP:
 			status = -EOPNOTSUPP;
-			goto getout;
 		default:
 			goto getout;
 	}
@@ -131,12 +88,12 @@ struct posix_acl *nfs3_get_acl(struct inode *inode, int type, bool rcu)
 	}
 
 	if (res.mask & NFS_ACL)
-		nfs3_complete_get_acl(&inode->i_acl, res.acl_access);
+		set_cached_acl(inode, ACL_TYPE_ACCESS, res.acl_access);
 	else
 		forget_cached_acl(inode, ACL_TYPE_ACCESS);
 
 	if (res.mask & NFS_DFACL)
-		nfs3_complete_get_acl(&inode->i_default_acl, res.acl_default);
+		set_cached_acl(inode, ACL_TYPE_DEFAULT, res.acl_default);
 	else
 		forget_cached_acl(inode, ACL_TYPE_DEFAULT);
 
@@ -150,8 +107,6 @@ struct posix_acl *nfs3_get_acl(struct inode *inode, int type, bool rcu)
 	}
 
 getout:
-	nfs3_abort_get_acl(&inode->i_acl);
-	nfs3_abort_get_acl(&inode->i_default_acl);
 	posix_acl_release(res.acl_access);
 	posix_acl_release(res.acl_default);
 	nfs_free_fattr(res.fattr);
@@ -225,13 +180,14 @@ static int __nfs3_proc_setacls(struct inode *inode, struct posix_acl *acl,
 	switch (status) {
 		case 0:
 			status = nfs_refresh_inode(inode, fattr);
+			set_cached_acl(inode, ACL_TYPE_ACCESS, acl);
+			set_cached_acl(inode, ACL_TYPE_DEFAULT, dfacl);
 			break;
 		case -EPFNOSUPPORT:
 		case -EPROTONOSUPPORT:
 			dprintk("NFS_V3_ACL SETACL RPC not supported"
 					"(will not retry)\n");
 			server->caps &= ~NFS_CAP_ACLS;
-			fallthrough;
 		case -ENOTSUPP:
 			status = -EOPNOTSUPP;
 	}
@@ -254,50 +210,46 @@ int nfs3_proc_setacls(struct inode *inode, struct posix_acl *acl,
 
 }
 
-int nfs3_set_acl(struct mnt_idmap *idmap, struct dentry *dentry,
-		 struct posix_acl *acl, int type)
+int nfs3_set_acl(struct inode *inode, struct posix_acl *acl, int type)
 {
-	struct posix_acl *orig = acl, *dfacl = NULL, *alloc;
-	struct inode *inode = d_inode(dentry);
+	struct posix_acl *alloc = NULL, *dfacl = NULL;
 	int status;
 
 	if (S_ISDIR(inode->i_mode)) {
 		switch(type) {
 		case ACL_TYPE_ACCESS:
-			alloc = get_inode_acl(inode, ACL_TYPE_DEFAULT);
+			alloc = dfacl = get_acl(inode, ACL_TYPE_DEFAULT);
 			if (IS_ERR(alloc))
 				goto fail;
-			dfacl = alloc;
 			break;
 
 		case ACL_TYPE_DEFAULT:
-			alloc = get_inode_acl(inode, ACL_TYPE_ACCESS);
+			dfacl = acl;
+			alloc = acl = get_acl(inode, ACL_TYPE_ACCESS);
 			if (IS_ERR(alloc))
 				goto fail;
-			dfacl = acl;
-			acl = alloc;
 			break;
 		}
 	}
 
 	if (acl == NULL) {
-		alloc = posix_acl_from_mode(inode->i_mode, GFP_KERNEL);
+		alloc = acl = posix_acl_from_mode(inode->i_mode, GFP_KERNEL);
 		if (IS_ERR(alloc))
 			goto fail;
-		acl = alloc;
 	}
 	status = __nfs3_proc_setacls(inode, acl, dfacl);
-out:
-	if (acl != orig)
-		posix_acl_release(acl);
-	if (dfacl != orig)
-		posix_acl_release(dfacl);
+	posix_acl_release(alloc);
 	return status;
 
 fail:
-	status = PTR_ERR(alloc);
-	goto out;
+	return PTR_ERR(alloc);
 }
+
+const struct xattr_handler *nfs3_xattr_handlers[] = {
+	&posix_acl_access_xattr_handler,
+	&posix_acl_default_xattr_handler,
+	NULL,
+};
 
 static int
 nfs3_list_one_acl(struct inode *inode, int type, const char *name, void *data,
@@ -306,7 +258,7 @@ nfs3_list_one_acl(struct inode *inode, int type, const char *name, void *data,
 	struct posix_acl *acl;
 	char *p = data + *result;
 
-	acl = get_inode_acl(inode, type);
+	acl = get_acl(inode, type);
 	if (IS_ERR_OR_NULL(acl))
 		return 0;
 
@@ -326,17 +278,17 @@ nfs3_list_one_acl(struct inode *inode, int type, const char *name, void *data,
 ssize_t
 nfs3_listxattr(struct dentry *dentry, char *data, size_t size)
 {
-	struct inode *inode = d_inode(dentry);
+	struct inode *inode = dentry->d_inode;
 	ssize_t result = 0;
 	int error;
 
 	error = nfs3_list_one_acl(inode, ACL_TYPE_ACCESS,
-			XATTR_NAME_POSIX_ACL_ACCESS, data, size, &result);
+			POSIX_ACL_XATTR_ACCESS, data, size, &result);
 	if (error)
 		return error;
 
 	error = nfs3_list_one_acl(inode, ACL_TYPE_DEFAULT,
-			XATTR_NAME_POSIX_ACL_DEFAULT, data, size, &result);
+			POSIX_ACL_XATTR_DEFAULT, data, size, &result);
 	if (error)
 		return error;
 	return result;

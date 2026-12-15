@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (C) 2001 Mike Corrigan & Dave Engebretsen, IBM Corporation
  * 
@@ -7,6 +6,20 @@
  *               and  Ben. Herrenschmidt, IBM Corporation
  *
  * Dynamic DMA mapping support, bus-independent parts.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation; either version 2 of the License, or
+ * (at your option) any later version.
+ * 
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ * 
+ * You should have received a copy of the GNU General Public License
+ * along with this program; if not, write to the Free Software
+ * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
  */
 
 
@@ -25,8 +38,8 @@
 #include <linux/pci.h>
 #include <linux/iommu.h>
 #include <linux/sched.h>
-#include <linux/debugfs.h>
 #include <asm/io.h>
+#include <asm/prom.h>
 #include <asm/iommu.h>
 #include <asm/pci-bridge.h>
 #include <asm/machdep.h>
@@ -34,48 +47,8 @@
 #include <asm/fadump.h>
 #include <asm/vio.h>
 #include <asm/tce.h>
-#include <asm/mmu_context.h>
-#include <asm/ppc-pci.h>
 
 #define DBG(...)
-
-#ifdef CONFIG_IOMMU_DEBUGFS
-static int iommu_debugfs_weight_get(void *data, u64 *val)
-{
-	struct iommu_table *tbl = data;
-	*val = bitmap_weight(tbl->it_map, tbl->it_size);
-	return 0;
-}
-DEFINE_DEBUGFS_ATTRIBUTE(iommu_debugfs_fops_weight, iommu_debugfs_weight_get, NULL, "%llu\n");
-
-static void iommu_debugfs_add(struct iommu_table *tbl)
-{
-	char name[10];
-	struct dentry *liobn_entry;
-
-	sprintf(name, "%08lx", tbl->it_index);
-	liobn_entry = debugfs_create_dir(name, iommu_debugfs_dir);
-
-	debugfs_create_file_unsafe("weight", 0400, liobn_entry, tbl, &iommu_debugfs_fops_weight);
-	debugfs_create_ulong("it_size", 0400, liobn_entry, &tbl->it_size);
-	debugfs_create_ulong("it_page_shift", 0400, liobn_entry, &tbl->it_page_shift);
-	debugfs_create_ulong("it_reserved_start", 0400, liobn_entry, &tbl->it_reserved_start);
-	debugfs_create_ulong("it_reserved_end", 0400, liobn_entry, &tbl->it_reserved_end);
-	debugfs_create_ulong("it_indirect_levels", 0400, liobn_entry, &tbl->it_indirect_levels);
-	debugfs_create_ulong("it_level_size", 0400, liobn_entry, &tbl->it_level_size);
-}
-
-static void iommu_debugfs_del(struct iommu_table *tbl)
-{
-	char name[10];
-
-	sprintf(name, "%08lx", tbl->it_index);
-	debugfs_lookup_and_remove(name, iommu_debugfs_dir);
-}
-#else
-static void iommu_debugfs_add(struct iommu_table *tbl){}
-static void iommu_debugfs_del(struct iommu_table *tbl){}
-#endif
 
 static int novmerge;
 
@@ -154,7 +127,8 @@ static ssize_t fail_iommu_store(struct device *dev,
 	return count;
 }
 
-static DEVICE_ATTR_RW(fail_iommu);
+static DEVICE_ATTR(fail_iommu, S_IRUGO|S_IWUSR, fail_iommu_show,
+		   fail_iommu_store);
 
 static int fail_iommu_bus_notify(struct notifier_block *nb,
 				 unsigned long action, void *data)
@@ -172,28 +146,17 @@ static int fail_iommu_bus_notify(struct notifier_block *nb,
 	return 0;
 }
 
-/*
- * PCI and VIO buses need separate notifier_block structs, since they're linked
- * list nodes.  Sharing a notifier_block would mean that any notifiers later
- * registered for PCI buses would also get called by VIO buses and vice versa.
- */
-static struct notifier_block fail_iommu_pci_bus_notifier = {
+static struct notifier_block fail_iommu_bus_notifier = {
 	.notifier_call = fail_iommu_bus_notify
 };
-
-#ifdef CONFIG_IBMVIO
-static struct notifier_block fail_iommu_vio_bus_notifier = {
-	.notifier_call = fail_iommu_bus_notify
-};
-#endif
 
 static int __init fail_iommu_setup(void)
 {
 #ifdef CONFIG_PCI
-	bus_register_notifier(&pci_bus_type, &fail_iommu_pci_bus_notifier);
+	bus_register_notifier(&pci_bus_type, &fail_iommu_bus_notifier);
 #endif
 #ifdef CONFIG_IBMVIO
-	bus_register_notifier(&vio_bus_type, &fail_iommu_vio_bus_notifier);
+	bus_register_notifier(&vio_bus_type, &fail_iommu_bus_notifier);
 #endif
 
 	return 0;
@@ -222,11 +185,12 @@ static unsigned long iommu_range_alloc(struct device *dev,
 	int largealloc = npages > 15;
 	int pass = 0;
 	unsigned long align_mask;
+	unsigned long boundary_size;
 	unsigned long flags;
 	unsigned int pool_nr;
 	struct iommu_pool *pool;
 
-	align_mask = (1ull << align_order) - 1;
+	align_mask = 0xffffffffffffffffl >> (64 - align_order);
 
 	/* This allocator was derived from x86_64's bit string search */
 
@@ -234,17 +198,17 @@ static unsigned long iommu_range_alloc(struct device *dev,
 	if (unlikely(npages == 0)) {
 		if (printk_ratelimit())
 			WARN_ON(1);
-		return DMA_MAPPING_ERROR;
+		return DMA_ERROR_CODE;
 	}
 
 	if (should_fail_iommu(dev))
-		return DMA_MAPPING_ERROR;
+		return DMA_ERROR_CODE;
 
 	/*
 	 * We don't need to disable preemption here because any CPU can
 	 * safely use any IOMMU pool.
 	 */
-	pool_nr = raw_cpu_read(iommu_pool_hash) & (tbl->nr_pools - 1);
+	pool_nr = __raw_get_cpu_var(iommu_pool_hash) & (tbl->nr_pools - 1);
 
 	if (largealloc)
 		pool = &(tbl->large_pool);
@@ -285,9 +249,15 @@ again:
 		}
 	}
 
+	if (dev)
+		boundary_size = ALIGN(dma_get_seg_boundary(dev) + 1,
+				      1 << tbl->it_page_shift);
+	else
+		boundary_size = ALIGN(1UL << 32, 1 << tbl->it_page_shift);
+	/* 4GB boundary for iseries_hv_alloc and iseries_hv_map */
+
 	n = iommu_area_alloc(tbl->it_map, limit, start, npages, tbl->it_offset,
-			dma_get_seg_boundary_nr_pages(dev, tbl->it_page_shift),
-			align_mask);
+			     boundary_size >> tbl->it_page_shift, align_mask);
 	if (n == -1) {
 		if (likely(pass == 0)) {
 			/* First try the pool from the start */
@@ -305,19 +275,10 @@ again:
 			pass++;
 			goto again;
 
-		} else if (pass == tbl->nr_pools + 1) {
-			/* Last resort: try largepool */
-			spin_unlock(&pool->lock);
-			pool = &tbl->large_pool;
-			spin_lock(&pool->lock);
-			pool->hint = pool->start;
-			pass++;
-			goto again;
-
 		} else {
 			/* Give up */
 			spin_unlock_irqrestore(&(pool->lock), flags);
-			return DMA_MAPPING_ERROR;
+			return DMA_ERROR_CODE;
 		}
 	}
 
@@ -346,38 +307,38 @@ static dma_addr_t iommu_alloc(struct device *dev, struct iommu_table *tbl,
 			      void *page, unsigned int npages,
 			      enum dma_data_direction direction,
 			      unsigned long mask, unsigned int align_order,
-			      unsigned long attrs)
+			      struct dma_attrs *attrs)
 {
 	unsigned long entry;
-	dma_addr_t ret = DMA_MAPPING_ERROR;
+	dma_addr_t ret = DMA_ERROR_CODE;
 	int build_fail;
 
 	entry = iommu_range_alloc(dev, tbl, npages, NULL, mask, align_order);
 
-	if (unlikely(entry == DMA_MAPPING_ERROR))
-		return DMA_MAPPING_ERROR;
+	if (unlikely(entry == DMA_ERROR_CODE))
+		return DMA_ERROR_CODE;
 
 	entry += tbl->it_offset;	/* Offset into real TCE table */
 	ret = entry << tbl->it_page_shift;	/* Set the return dma address */
 
 	/* Put the TCEs in the HW table */
-	build_fail = tbl->it_ops->set(tbl, entry, npages,
+	build_fail = ppc_md.tce_build(tbl, entry, npages,
 				      (unsigned long)page &
 				      IOMMU_PAGE_MASK(tbl), direction, attrs);
 
-	/* tbl->it_ops->set() only returns non-zero for transient errors.
+	/* ppc_md.tce_build() only returns non-zero for transient errors.
 	 * Clean up the table bitmap in this case and return
-	 * DMA_MAPPING_ERROR. For all other errors the functionality is
+	 * DMA_ERROR_CODE. For all other errors the functionality is
 	 * not altered.
 	 */
 	if (unlikely(build_fail)) {
 		__iommu_free(tbl, ret, npages);
-		return DMA_MAPPING_ERROR;
+		return DMA_ERROR_CODE;
 	}
 
 	/* Flush/invalidate TLB caches if necessary */
-	if (tbl->it_ops->flush)
-		tbl->it_ops->flush(tbl);
+	if (ppc_md.tce_flush)
+		ppc_md.tce_flush(tbl);
 
 	/* Make sure updates are seen by hardware */
 	mb();
@@ -447,7 +408,7 @@ static void __iommu_free(struct iommu_table *tbl, dma_addr_t dma_addr,
 	if (!iommu_free_check(tbl, dma_addr, npages))
 		return;
 
-	tbl->it_ops->clear(tbl, entry, npages);
+	ppc_md.tce_free(tbl, entry, npages);
 
 	spin_lock_irqsave(&(pool->lock), flags);
 	bitmap_clear(tbl->it_map, free_entry, npages);
@@ -463,14 +424,14 @@ static void iommu_free(struct iommu_table *tbl, dma_addr_t dma_addr,
 	 * not do an mb() here on purpose, it is not needed on any of
 	 * the current platforms.
 	 */
-	if (tbl->it_ops->flush)
-		tbl->it_ops->flush(tbl);
+	if (ppc_md.tce_flush)
+		ppc_md.tce_flush(tbl);
 }
 
-int ppc_iommu_map_sg(struct device *dev, struct iommu_table *tbl,
-		     struct scatterlist *sglist, int nelems,
-		     unsigned long mask, enum dma_data_direction direction,
-		     unsigned long attrs)
+int iommu_map_sg(struct device *dev, struct iommu_table *tbl,
+		 struct scatterlist *sglist, int nelems,
+		 unsigned long mask, enum dma_data_direction direction,
+		 struct dma_attrs *attrs)
 {
 	dma_addr_t dma_next = 0, dma_addr;
 	struct scatterlist *s, *outs, *segstart;
@@ -482,7 +443,7 @@ int ppc_iommu_map_sg(struct device *dev, struct iommu_table *tbl,
 	BUG_ON(direction == DMA_NONE);
 
 	if ((nelems == 0) || !tbl)
-		return -EINVAL;
+		return 0;
 
 	outs = s = segstart = &sglist[0];
 	outcount = 1;
@@ -517,9 +478,8 @@ int ppc_iommu_map_sg(struct device *dev, struct iommu_table *tbl,
 		DBG("  - vaddr: %lx, size: %lx\n", vaddr, slen);
 
 		/* Handle failure */
-		if (unlikely(entry == DMA_MAPPING_ERROR)) {
-			if (!(attrs & DMA_ATTR_NO_WARN) &&
-			    printk_ratelimit())
+		if (unlikely(entry == DMA_ERROR_CODE)) {
+			if (printk_ratelimit())
 				dev_info(dev, "iommu_alloc failed, tbl %p "
 					 "vaddr %lx npages %lu\n", tbl, vaddr,
 					 npages);
@@ -529,13 +489,13 @@ int ppc_iommu_map_sg(struct device *dev, struct iommu_table *tbl,
 		/* Convert entry to a dma_addr_t */
 		entry += tbl->it_offset;
 		dma_addr = entry << tbl->it_page_shift;
-		dma_addr |= (vaddr & ~IOMMU_PAGE_MASK(tbl));
+		dma_addr |= (s->offset & ~IOMMU_PAGE_MASK(tbl));
 
 		DBG("  - %lu pages, entry: %lx, dma_addr: %lx\n",
 			    npages, entry, dma_addr);
 
 		/* Insert into HW table */
-		build_fail = tbl->it_ops->set(tbl, entry, npages,
+		build_fail = ppc_md.tce_build(tbl, entry, npages,
 					      vaddr & IOMMU_PAGE_MASK(tbl),
 					      direction, attrs);
 		if(unlikely(build_fail))
@@ -574,16 +534,17 @@ int ppc_iommu_map_sg(struct device *dev, struct iommu_table *tbl,
 	}
 
 	/* Flush/invalidate TLB caches if necessary */
-	if (tbl->it_ops->flush)
-		tbl->it_ops->flush(tbl);
+	if (ppc_md.tce_flush)
+		ppc_md.tce_flush(tbl);
 
 	DBG("mapped %d elements:\n", outcount);
 
-	/* For the sake of ppc_iommu_unmap_sg, we clear out the length in the
+	/* For the sake of iommu_unmap_sg, we clear out the length in the
 	 * next entry of the sglist if we didn't fill the list completely
 	 */
 	if (outcount < incount) {
 		outs = sg_next(outs);
+		outs->dma_address = DMA_ERROR_CODE;
 		outs->dma_length = 0;
 	}
 
@@ -601,18 +562,19 @@ int ppc_iommu_map_sg(struct device *dev, struct iommu_table *tbl,
 			npages = iommu_num_pages(s->dma_address, s->dma_length,
 						 IOMMU_PAGE_SIZE(tbl));
 			__iommu_free(tbl, vaddr, npages);
+			s->dma_address = DMA_ERROR_CODE;
 			s->dma_length = 0;
 		}
 		if (s == outs)
 			break;
 	}
-	return -EIO;
+	return 0;
 }
 
 
-void ppc_iommu_unmap_sg(struct iommu_table *tbl, struct scatterlist *sglist,
-			int nelems, enum dma_data_direction direction,
-			unsigned long attrs)
+void iommu_unmap_sg(struct iommu_table *tbl, struct scatterlist *sglist,
+		int nelems, enum dma_data_direction direction,
+		struct dma_attrs *attrs)
 {
 	struct scatterlist *sg;
 
@@ -638,8 +600,8 @@ void ppc_iommu_unmap_sg(struct iommu_table *tbl, struct scatterlist *sglist,
 	 * do not do an mb() here, the affected platforms do not need it
 	 * when freeing.
 	 */
-	if (tbl->it_ops->flush)
-		tbl->it_ops->flush(tbl);
+	if (ppc_md.tce_flush)
+		ppc_md.tce_flush(tbl);
 }
 
 static void iommu_table_clear(struct iommu_table *tbl)
@@ -651,17 +613,17 @@ static void iommu_table_clear(struct iommu_table *tbl)
 	 */
 	if (!is_kdump_kernel() || is_fadump_active()) {
 		/* Clear the table in case firmware left allocations in it */
-		tbl->it_ops->clear(tbl, tbl->it_offset, tbl->it_size);
+		ppc_md.tce_free(tbl, tbl->it_offset, tbl->it_size);
 		return;
 	}
 
 #ifdef CONFIG_CRASH_DUMP
-	if (tbl->it_ops->get) {
+	if (ppc_md.tce_get) {
 		unsigned long index, tceval, tcecount = 0;
 
 		/* Reserve the existing mappings left by the first kernel. */
 		for (index = 0; index < tbl->it_size; index++) {
-			tceval = tbl->it_ops->get(tbl, index + tbl->it_offset);
+			tceval = ppc_md.tce_get(tbl, index + tbl->it_offset);
 			/*
 			 * Freed TCE entry contains 0x7fffffffffffffff on JS20
 			 */
@@ -683,12 +645,27 @@ static void iommu_table_clear(struct iommu_table *tbl)
 #endif
 }
 
-static void iommu_table_reserve_pages(struct iommu_table *tbl,
-		unsigned long res_start, unsigned long res_end)
+/*
+ * Build a iommu_table structure.  This contains a bit map which
+ * is used to manage allocation of the tce space.
+ */
+struct iommu_table *iommu_init_table(struct iommu_table *tbl, int nid)
 {
-	int i;
+	unsigned long sz;
+	static int welcomed = 0;
+	struct page *page;
+	unsigned int i;
+	struct iommu_pool *p;
 
-	WARN_ON_ONCE(res_end < res_start);
+	/* number of bytes needed for the bitmap */
+	sz = BITS_TO_LONGS(tbl->it_size) * sizeof(unsigned long);
+
+	page = alloc_pages_node(nid, GFP_KERNEL, get_order(sz));
+	if (!page)
+		panic("iommu_init_table: Can't allocate %ld bytes\n", sz);
+	tbl->it_map = page_address(page);
+	memset(tbl->it_map, 0, sz);
+
 	/*
 	 * Reserve page 0 so it will not be used for any mappings.
 	 * This avoids buggy drivers that consider page 0 to be invalid
@@ -696,51 +673,6 @@ static void iommu_table_reserve_pages(struct iommu_table *tbl,
 	 */
 	if (tbl->it_offset == 0)
 		set_bit(0, tbl->it_map);
-
-	if (res_start < tbl->it_offset)
-		res_start = tbl->it_offset;
-
-	if (res_end > (tbl->it_offset + tbl->it_size))
-		res_end = tbl->it_offset + tbl->it_size;
-
-	/* Check if res_start..res_end is a valid range in the table */
-	if (res_start >= res_end) {
-		tbl->it_reserved_start = tbl->it_offset;
-		tbl->it_reserved_end = tbl->it_offset;
-		return;
-	}
-
-	tbl->it_reserved_start = res_start;
-	tbl->it_reserved_end = res_end;
-
-	for (i = tbl->it_reserved_start; i < tbl->it_reserved_end; ++i)
-		set_bit(i - tbl->it_offset, tbl->it_map);
-}
-
-/*
- * Build a iommu_table structure.  This contains a bit map which
- * is used to manage allocation of the tce space.
- */
-struct iommu_table *iommu_init_table(struct iommu_table *tbl, int nid,
-		unsigned long res_start, unsigned long res_end)
-{
-	unsigned long sz;
-	static int welcomed = 0;
-	unsigned int i;
-	struct iommu_pool *p;
-
-	BUG_ON(!tbl->it_ops);
-
-	/* number of bytes needed for the bitmap */
-	sz = BITS_TO_LONGS(tbl->it_size) * sizeof(unsigned long);
-
-	tbl->it_map = vzalloc_node(sz, nid);
-	if (!tbl->it_map) {
-		pr_err("%s: Can't allocate %ld bytes\n", __func__, sz);
-		return NULL;
-	}
-
-	iommu_table_reserve_pages(tbl, res_start, res_end);
 
 	/* We only split the IOMMU table if we have 1GB or more of space */
 	if ((tbl->it_size << tbl->it_page_shift) >= (1UL * 1024 * 1024 * 1024))
@@ -773,76 +705,48 @@ struct iommu_table *iommu_init_table(struct iommu_table *tbl, int nid,
 		welcomed = 1;
 	}
 
-	iommu_debugfs_add(tbl);
-
 	return tbl;
 }
 
-bool iommu_table_in_use(struct iommu_table *tbl)
+void iommu_free_table(struct iommu_table *tbl, const char *node_name)
 {
-	unsigned long start = 0, end;
+	unsigned long bitmap_sz;
+	unsigned int order;
 
-	/* ignore reserved bit0 */
-	if (tbl->it_offset == 0)
-		start = 1;
-
-	/* Simple case with no reserved MMIO32 region */
-	if (!tbl->it_reserved_start && !tbl->it_reserved_end)
-		return find_next_bit(tbl->it_map, tbl->it_size, start) != tbl->it_size;
-
-	end = tbl->it_reserved_start - tbl->it_offset;
-	if (find_next_bit(tbl->it_map, end, start) != end)
-		return true;
-
-	start = tbl->it_reserved_end - tbl->it_offset;
-	end = tbl->it_size;
-	return find_next_bit(tbl->it_map, end, start) != end;
-}
-
-static void iommu_table_free(struct kref *kref)
-{
-	struct iommu_table *tbl;
-
-	tbl = container_of(kref, struct iommu_table, it_kref);
-
-	if (tbl->it_ops->free)
-		tbl->it_ops->free(tbl);
-
-	if (!tbl->it_map) {
-		kfree(tbl);
+	if (!tbl || !tbl->it_map) {
+		printk(KERN_ERR "%s: expected TCE map for %s\n", __func__,
+				node_name);
 		return;
 	}
 
-	iommu_debugfs_del(tbl);
+	/*
+	 * In case we have reserved the first bit, we should not emit
+	 * the warning below.
+	 */
+	if (tbl->it_offset == 0)
+		clear_bit(0, tbl->it_map);
+
+#ifdef CONFIG_IOMMU_API
+	if (tbl->it_group) {
+		iommu_group_put(tbl->it_group);
+		BUG_ON(tbl->it_group);
+	}
+#endif
 
 	/* verify that table contains no entries */
-	if (iommu_table_in_use(tbl))
-		pr_warn("%s: Unexpected TCEs\n", __func__);
+	if (!bitmap_empty(tbl->it_map, tbl->it_size))
+		pr_warn("%s: Unexpected TCEs for %s\n", __func__, node_name);
+
+	/* calculate bitmap size in bytes */
+	bitmap_sz = BITS_TO_LONGS(tbl->it_size) * sizeof(unsigned long);
 
 	/* free bitmap */
-	vfree(tbl->it_map);
+	order = get_order(bitmap_sz);
+	free_pages((unsigned long) tbl->it_map, order);
 
 	/* free table */
 	kfree(tbl);
 }
-
-struct iommu_table *iommu_tce_table_get(struct iommu_table *tbl)
-{
-	if (kref_get_unless_zero(&tbl->it_kref))
-		return tbl;
-
-	return NULL;
-}
-EXPORT_SYMBOL_GPL(iommu_tce_table_get);
-
-int iommu_tce_table_put(struct iommu_table *tbl)
-{
-	if (WARN_ON(!tbl))
-		return 0;
-
-	return kref_put(&tbl->it_kref, iommu_table_free);
-}
-EXPORT_SYMBOL_GPL(iommu_tce_table_put);
 
 /* Creates TCEs for a user provided buffer.  The user buffer must be
  * contiguous real kernel storage (not vmalloc).  The address passed here
@@ -852,9 +756,9 @@ EXPORT_SYMBOL_GPL(iommu_tce_table_put);
 dma_addr_t iommu_map_page(struct device *dev, struct iommu_table *tbl,
 			  struct page *page, unsigned long offset, size_t size,
 			  unsigned long mask, enum dma_data_direction direction,
-			  unsigned long attrs)
+			  struct dma_attrs *attrs)
 {
-	dma_addr_t dma_handle = DMA_MAPPING_ERROR;
+	dma_addr_t dma_handle = DMA_ERROR_CODE;
 	void *vaddr;
 	unsigned long uaddr;
 	unsigned int npages, align;
@@ -863,9 +767,9 @@ dma_addr_t iommu_map_page(struct device *dev, struct iommu_table *tbl,
 
 	vaddr = page_address(page) + offset;
 	uaddr = (unsigned long)vaddr;
+	npages = iommu_num_pages(uaddr, size, IOMMU_PAGE_SIZE(tbl));
 
 	if (tbl) {
-		npages = iommu_num_pages(uaddr, size, IOMMU_PAGE_SIZE(tbl));
 		align = 0;
 		if (tbl->it_page_shift < PAGE_SHIFT && size >= PAGE_SIZE &&
 		    ((unsigned long)vaddr & ~PAGE_MASK) == 0)
@@ -874,9 +778,8 @@ dma_addr_t iommu_map_page(struct device *dev, struct iommu_table *tbl,
 		dma_handle = iommu_alloc(dev, tbl, vaddr, npages, direction,
 					 mask >> tbl->it_page_shift, align,
 					 attrs);
-		if (dma_handle == DMA_MAPPING_ERROR) {
-			if (!(attrs & DMA_ATTR_NO_WARN) &&
-			    printk_ratelimit())  {
+		if (dma_handle == DMA_ERROR_CODE) {
+			if (printk_ratelimit())  {
 				dev_info(dev, "iommu_alloc failed, tbl %p "
 					 "vaddr %p npages %d\n", tbl, vaddr,
 					 npages);
@@ -890,7 +793,7 @@ dma_addr_t iommu_map_page(struct device *dev, struct iommu_table *tbl,
 
 void iommu_unmap_page(struct iommu_table *tbl, dma_addr_t dma_handle,
 		      size_t size, enum dma_data_direction direction,
-		      unsigned long attrs)
+		      struct dma_attrs *attrs)
 {
 	unsigned int npages;
 
@@ -916,7 +819,6 @@ void *iommu_alloc_coherent(struct device *dev, struct iommu_table *tbl,
 	unsigned int order;
 	unsigned int nio_pages, io_order;
 	struct page *page;
-	int tcesize = (1 << tbl->it_page_shift);
 
 	size = PAGE_ALIGN(size);
 	order = get_order(size);
@@ -943,17 +845,15 @@ void *iommu_alloc_coherent(struct device *dev, struct iommu_table *tbl,
 	memset(ret, 0, size);
 
 	/* Set up tces to cover the allocated range */
-	nio_pages = IOMMU_PAGE_ALIGN(size, tbl) >> tbl->it_page_shift;
-
+	nio_pages = size >> tbl->it_page_shift;
 	io_order = get_iommu_order(size, tbl);
 	mapping = iommu_alloc(dev, tbl, ret, nio_pages, DMA_BIDIRECTIONAL,
-			      mask >> tbl->it_page_shift, io_order, 0);
-	if (mapping == DMA_MAPPING_ERROR) {
+			      mask >> tbl->it_page_shift, io_order, NULL);
+	if (mapping == DMA_ERROR_CODE) {
 		free_pages((unsigned long)ret, order);
 		return NULL;
 	}
-
-	*dma_handle = mapping | ((u64)ret & (tcesize - 1));
+	*dma_handle = mapping;
 	return ret;
 }
 
@@ -964,27 +864,12 @@ void iommu_free_coherent(struct iommu_table *tbl, size_t size,
 		unsigned int nio_pages;
 
 		size = PAGE_ALIGN(size);
-		nio_pages = IOMMU_PAGE_ALIGN(size, tbl) >> tbl->it_page_shift;
+		nio_pages = size >> tbl->it_page_shift;
 		iommu_free(tbl, dma_handle, nio_pages);
 		size = PAGE_ALIGN(size);
 		free_pages((unsigned long)vaddr, get_order(size));
 	}
 }
-
-unsigned long iommu_direction_to_tce_perm(enum dma_data_direction dir)
-{
-	switch (dir) {
-	case DMA_BIDIRECTIONAL:
-		return TCE_PCI_READ | TCE_PCI_WRITE;
-	case DMA_FROM_DEVICE:
-		return TCE_PCI_WRITE;
-	case DMA_TO_DEVICE:
-		return TCE_PCI_READ;
-	default:
-		return 0;
-	}
-}
-EXPORT_SYMBOL_GPL(iommu_direction_to_tce_perm);
 
 #ifdef CONFIG_IOMMU_API
 /*
@@ -992,12 +877,11 @@ EXPORT_SYMBOL_GPL(iommu_direction_to_tce_perm);
  */
 static void group_release(void *iommu_data)
 {
-	struct iommu_table_group *table_group = iommu_data;
-
-	table_group->group = NULL;
+	struct iommu_table *tbl = iommu_data;
+	tbl->it_group = NULL;
 }
 
-void iommu_register_group(struct iommu_table_group *table_group,
+void iommu_register_group(struct iommu_table *tbl,
 		int pci_domain_number, unsigned long pe_num)
 {
 	struct iommu_group *grp;
@@ -1009,8 +893,8 @@ void iommu_register_group(struct iommu_table_group *table_group,
 				PTR_ERR(grp));
 		return;
 	}
-	table_group->group = grp;
-	iommu_group_set_iommudata(grp, table_group, group_release);
+	tbl->it_group = grp;
+	iommu_group_set_iommudata(grp, tbl, group_release);
 	name = kasprintf(GFP_KERNEL, "domain%d-pe%lx",
 			pci_domain_number, pe_num);
 	if (!name)
@@ -1035,394 +919,256 @@ EXPORT_SYMBOL_GPL(iommu_tce_direction);
 void iommu_flush_tce(struct iommu_table *tbl)
 {
 	/* Flush/invalidate TLB caches if necessary */
-	if (tbl->it_ops->flush)
-		tbl->it_ops->flush(tbl);
+	if (ppc_md.tce_flush)
+		ppc_md.tce_flush(tbl);
 
 	/* Make sure updates are seen by hardware */
 	mb();
 }
 EXPORT_SYMBOL_GPL(iommu_flush_tce);
 
-int iommu_tce_check_ioba(unsigned long page_shift,
-		unsigned long offset, unsigned long size,
-		unsigned long ioba, unsigned long npages)
+int iommu_tce_clear_param_check(struct iommu_table *tbl,
+		unsigned long ioba, unsigned long tce_value,
+		unsigned long npages)
 {
-	unsigned long mask = (1UL << page_shift) - 1;
-
-	if (ioba & mask)
+	/* ppc_md.tce_free() does not support any value but 0 */
+	if (tce_value)
 		return -EINVAL;
 
-	ioba >>= page_shift;
-	if (ioba < offset)
+	if (ioba & ~IOMMU_PAGE_MASK(tbl))
 		return -EINVAL;
 
-	if ((ioba + 1) > (offset + size))
+	ioba >>= tbl->it_page_shift;
+	if (ioba < tbl->it_offset)
+		return -EINVAL;
+
+	if ((ioba + npages) > (tbl->it_offset + tbl->it_size))
 		return -EINVAL;
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(iommu_tce_check_ioba);
+EXPORT_SYMBOL_GPL(iommu_tce_clear_param_check);
 
-int iommu_tce_check_gpa(unsigned long page_shift, unsigned long gpa)
+int iommu_tce_put_param_check(struct iommu_table *tbl,
+		unsigned long ioba, unsigned long tce)
 {
-	unsigned long mask = (1UL << page_shift) - 1;
+	if (!(tce & (TCE_PCI_WRITE | TCE_PCI_READ)))
+		return -EINVAL;
 
-	if (gpa & mask)
+	if (tce & ~(IOMMU_PAGE_MASK(tbl) | TCE_PCI_WRITE | TCE_PCI_READ))
+		return -EINVAL;
+
+	if (ioba & ~IOMMU_PAGE_MASK(tbl))
+		return -EINVAL;
+
+	ioba >>= tbl->it_page_shift;
+	if (ioba < tbl->it_offset)
+		return -EINVAL;
+
+	if ((ioba + 1) > (tbl->it_offset + tbl->it_size))
 		return -EINVAL;
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(iommu_tce_check_gpa);
+EXPORT_SYMBOL_GPL(iommu_tce_put_param_check);
 
-extern long iommu_tce_xchg_no_kill(struct mm_struct *mm,
-		struct iommu_table *tbl,
-		unsigned long entry, unsigned long *hpa,
-		enum dma_data_direction *direction)
+unsigned long iommu_clear_tce(struct iommu_table *tbl, unsigned long entry)
 {
-	long ret;
-	unsigned long size = 0;
+	unsigned long oldtce;
+	struct iommu_pool *pool = get_pool(tbl, entry);
 
-	ret = tbl->it_ops->xchg_no_kill(tbl, entry, hpa, direction);
-	if (!ret && ((*direction == DMA_FROM_DEVICE) ||
-			(*direction == DMA_BIDIRECTIONAL)) &&
-			!mm_iommu_is_devmem(mm, *hpa, tbl->it_page_shift,
-					&size))
-		SetPageDirty(pfn_to_page(*hpa >> PAGE_SHIFT));
+	spin_lock(&(pool->lock));
 
-	return ret;
+	oldtce = ppc_md.tce_get(tbl, entry);
+	if (oldtce & (TCE_PCI_WRITE | TCE_PCI_READ))
+		ppc_md.tce_free(tbl, entry, 1);
+	else
+		oldtce = 0;
+
+	spin_unlock(&(pool->lock));
+
+	return oldtce;
 }
-EXPORT_SYMBOL_GPL(iommu_tce_xchg_no_kill);
+EXPORT_SYMBOL_GPL(iommu_clear_tce);
 
-void iommu_tce_kill(struct iommu_table *tbl,
+int iommu_clear_tces_and_put_pages(struct iommu_table *tbl,
 		unsigned long entry, unsigned long pages)
 {
-	if (tbl->it_ops->tce_kill)
-		tbl->it_ops->tce_kill(tbl, entry, pages);
-}
-EXPORT_SYMBOL_GPL(iommu_tce_kill);
+	unsigned long oldtce;
+	struct page *page;
 
-#if defined(CONFIG_PPC_PSERIES) || defined(CONFIG_PPC_POWERNV)
-static int iommu_take_ownership(struct iommu_table *tbl)
-{
-	unsigned long flags, i, sz = (tbl->it_size + 7) >> 3;
-	int ret = 0;
+	for ( ; pages; --pages, ++entry) {
+		oldtce = iommu_clear_tce(tbl, entry);
+		if (!oldtce)
+			continue;
 
-	/*
-	 * VFIO does not control TCE entries allocation and the guest
-	 * can write new TCEs on top of existing ones so iommu_tce_build()
-	 * must be able to release old pages. This functionality
-	 * requires exchange() callback defined so if it is not
-	 * implemented, we disallow taking ownership over the table.
-	 */
-	if (!tbl->it_ops->xchg_no_kill)
-		return -EINVAL;
-
-	spin_lock_irqsave(&tbl->large_pool.lock, flags);
-	for (i = 0; i < tbl->nr_pools; i++)
-		spin_lock_nest_lock(&tbl->pools[i].lock, &tbl->large_pool.lock);
-
-	if (iommu_table_in_use(tbl)) {
-		pr_err("iommu_tce: it_map is not empty");
-		ret = -EBUSY;
-	} else {
-		memset(tbl->it_map, 0xff, sz);
+		page = pfn_to_page(oldtce >> PAGE_SHIFT);
+		WARN_ON(!page);
+		if (page) {
+			if (oldtce & TCE_PCI_WRITE)
+				SetPageDirty(page);
+			put_page(page);
+		}
 	}
 
-	for (i = 0; i < tbl->nr_pools; i++)
-		spin_unlock(&tbl->pools[i].lock);
-	spin_unlock_irqrestore(&tbl->large_pool.lock, flags);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(iommu_clear_tces_and_put_pages);
+
+/*
+ * hwaddr is a kernel virtual address here (0xc... bazillion),
+ * tce_build converts it to a physical address.
+ */
+int iommu_tce_build(struct iommu_table *tbl, unsigned long entry,
+		unsigned long hwaddr, enum dma_data_direction direction)
+{
+	int ret = -EBUSY;
+	unsigned long oldtce;
+	struct iommu_pool *pool = get_pool(tbl, entry);
+
+	spin_lock(&(pool->lock));
+
+	oldtce = ppc_md.tce_get(tbl, entry);
+	/* Add new entry if it is not busy */
+	if (!(oldtce & (TCE_PCI_WRITE | TCE_PCI_READ)))
+		ret = ppc_md.tce_build(tbl, entry, 1, hwaddr, direction, NULL);
+
+	spin_unlock(&(pool->lock));
+
+	/* if (unlikely(ret))
+		pr_err("iommu_tce: %s failed on hwaddr=%lx ioba=%lx kva=%lx ret=%d\n",
+			__func__, hwaddr, entry << IOMMU_PAGE_SHIFT(tbl),
+				hwaddr, ret); */
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(iommu_tce_build);
 
-static void iommu_release_ownership(struct iommu_table *tbl)
+int iommu_put_tce_user_mode(struct iommu_table *tbl, unsigned long entry,
+		unsigned long tce)
 {
-	unsigned long flags, i, sz = (tbl->it_size + 7) >> 3;
+	int ret;
+	struct page *page = NULL;
+	unsigned long hwaddr, offset = tce & IOMMU_PAGE_MASK(tbl) & ~PAGE_MASK;
+	enum dma_data_direction direction = iommu_tce_direction(tce);
 
-	spin_lock_irqsave(&tbl->large_pool.lock, flags);
-	for (i = 0; i < tbl->nr_pools; i++)
-		spin_lock_nest_lock(&tbl->pools[i].lock, &tbl->large_pool.lock);
+	ret = get_user_pages_fast(tce & PAGE_MASK, 1,
+			direction != DMA_TO_DEVICE, &page);
+	if (unlikely(ret != 1)) {
+		/* pr_err("iommu_tce: get_user_pages_fast failed tce=%lx ioba=%lx ret=%d\n",
+				tce, entry << IOMMU_PAGE_SHIFT(tbl), ret); */
+		return -EFAULT;
+	}
+	hwaddr = (unsigned long) page_address(page) + offset;
 
-	memset(tbl->it_map, 0, sz);
+	ret = iommu_tce_build(tbl, entry, hwaddr, direction);
+	if (ret)
+		put_page(page);
 
-	iommu_table_reserve_pages(tbl, tbl->it_reserved_start,
-			tbl->it_reserved_end);
+	if (ret < 0)
+		pr_err("iommu_tce: %s failed ioba=%lx, tce=%lx, ret=%d\n",
+			__func__, entry << tbl->it_page_shift, tce, ret);
 
-	for (i = 0; i < tbl->nr_pools; i++)
-		spin_unlock(&tbl->pools[i].lock);
-	spin_unlock_irqrestore(&tbl->large_pool.lock, flags);
+	return ret;
 }
-#endif
+EXPORT_SYMBOL_GPL(iommu_put_tce_user_mode);
 
-int iommu_add_device(struct iommu_table_group *table_group, struct device *dev)
+int iommu_take_ownership(struct iommu_table *tbl)
 {
-	/*
-	 * The sysfs entries should be populated before
-	 * binding IOMMU group. If sysfs entries isn't
-	 * ready, we simply bail.
-	 */
-	if (!device_is_registered(dev))
-		return -ENOENT;
+	unsigned long sz = (tbl->it_size + 7) >> 3;
 
-	if (device_iommu_mapped(dev)) {
-		pr_debug("%s: Skipping device %s with iommu group %d\n",
-			 __func__, dev_name(dev),
-			 iommu_group_id(dev->iommu_group));
+	if (tbl->it_offset == 0)
+		clear_bit(0, tbl->it_map);
+
+	if (!bitmap_empty(tbl->it_map, tbl->it_size)) {
+		pr_err("iommu_tce: it_map is not empty");
 		return -EBUSY;
 	}
 
-	pr_debug("%s: Adding %s to iommu group %d\n",
-		 __func__, dev_name(dev),  iommu_group_id(table_group->group));
+	memset(tbl->it_map, 0xff, sz);
+	iommu_clear_tces_and_put_pages(tbl, tbl->it_offset, tbl->it_size);
+
 	/*
-	 * This is still not adding devices via the IOMMU bus notifier because
-	 * of pcibios_init() from arch/powerpc/kernel/pci_64.c which calls
-	 * pcibios_scan_phb() first (and this guy adds devices and triggers
-	 * the notifier) and only then it calls pci_bus_add_devices() which
-	 * configures DMA for buses which also creates PEs and IOMMU groups.
+	 * Disable iommu bypass, otherwise the user can DMA to all of
+	 * our physical memory via the bypass window instead of just
+	 * the pages that has been explicitly mapped into the iommu
 	 */
-	return iommu_probe_device(dev);
+	if (tbl->set_bypass)
+		tbl->set_bypass(tbl, false);
+
+	return 0;
 }
-EXPORT_SYMBOL_GPL(iommu_add_device);
+EXPORT_SYMBOL_GPL(iommu_take_ownership);
 
-#if defined(CONFIG_PPC_PSERIES) || defined(CONFIG_PPC_POWERNV)
-/*
- * A simple iommu_table_group_ops which only allows reusing the existing
- * iommu_table. This handles VFIO for POWER7 or the nested KVM.
- * The ops does not allow creating windows and only allows reusing the existing
- * one if it matches table_group->tce32_start/tce32_size/page_shift.
- */
-static unsigned long spapr_tce_get_table_size(__u32 page_shift,
-					      __u64 window_size, __u32 levels)
+void iommu_release_ownership(struct iommu_table *tbl)
 {
-	unsigned long size;
+	unsigned long sz = (tbl->it_size + 7) >> 3;
 
-	if (levels > 1)
-		return ~0U;
-	size = window_size >> (page_shift - 3);
-	return size;
+	iommu_clear_tces_and_put_pages(tbl, tbl->it_offset, tbl->it_size);
+	memset(tbl->it_map, 0, sz);
+
+	/* Restore bit#0 set by iommu_init_table() */
+	if (tbl->it_offset == 0)
+		set_bit(0, tbl->it_map);
+
+	/* The kernel owns the device now, we can restore the iommu bypass */
+	if (tbl->set_bypass)
+		tbl->set_bypass(tbl, true);
 }
+EXPORT_SYMBOL_GPL(iommu_release_ownership);
 
-static long spapr_tce_create_table(struct iommu_table_group *table_group, int num,
-				   __u32 page_shift, __u64 window_size, __u32 levels,
-				   struct iommu_table **ptbl)
+int iommu_add_device(struct device *dev)
 {
-	struct iommu_table *tbl = table_group->tables[0];
+	struct iommu_table *tbl;
+	int ret = 0;
 
-	if (num > 0)
-		return -EPERM;
+	if (WARN_ON(dev->iommu_group)) {
+		pr_warn("iommu_tce: device %s is already in iommu group %d, skipping\n",
+				dev_name(dev),
+				iommu_group_id(dev->iommu_group));
+		return -EBUSY;
+	}
 
-	if (tbl->it_page_shift != page_shift ||
-	    tbl->it_size != (window_size >> page_shift) ||
-	    tbl->it_indirect_levels != levels - 1)
+	tbl = get_iommu_table_base(dev);
+	if (!tbl || !tbl->it_group) {
+		pr_debug("iommu_tce: skipping device %s with no tbl\n",
+				dev_name(dev));
+		return 0;
+	}
+
+	pr_debug("iommu_tce: adding %s to iommu group %d\n",
+			dev_name(dev), iommu_group_id(tbl->it_group));
+
+	if (PAGE_SIZE < IOMMU_PAGE_SIZE(tbl)) {
+		pr_err("iommu_tce: unsupported iommu page size.");
+		pr_err("%s has not been added\n", dev_name(dev));
 		return -EINVAL;
-
-	*ptbl = iommu_tce_table_get(tbl);
-	return 0;
-}
-
-static long spapr_tce_set_window(struct iommu_table_group *table_group,
-				 int num, struct iommu_table *tbl)
-{
-	return tbl == table_group->tables[num] ? 0 : -EPERM;
-}
-
-static long spapr_tce_unset_window(struct iommu_table_group *table_group, int num)
-{
-	return 0;
-}
-
-static long spapr_tce_take_ownership(struct iommu_table_group *table_group)
-{
-	int i, j, rc = 0;
-
-	for (i = 0; i < IOMMU_TABLE_GROUP_MAX_TABLES; ++i) {
-		struct iommu_table *tbl = table_group->tables[i];
-
-		if (!tbl || !tbl->it_map)
-			continue;
-
-		rc = iommu_take_ownership(tbl);
-		if (!rc)
-			continue;
-
-		for (j = 0; j < i; ++j)
-			iommu_release_ownership(table_group->tables[j]);
-		return rc;
 	}
-	return 0;
-}
 
-static void spapr_tce_release_ownership(struct iommu_table_group *table_group)
-{
-	int i;
-
-	for (i = 0; i < IOMMU_TABLE_GROUP_MAX_TABLES; ++i) {
-		struct iommu_table *tbl = table_group->tables[i];
-
-		if (!tbl)
-			continue;
-
-		iommu_table_clear(tbl);
-		if (tbl->it_map)
-			iommu_release_ownership(tbl);
-	}
-}
-
-struct iommu_table_group_ops spapr_tce_table_group_ops = {
-	.get_table_size = spapr_tce_get_table_size,
-	.create_table = spapr_tce_create_table,
-	.set_window = spapr_tce_set_window,
-	.unset_window = spapr_tce_unset_window,
-	.take_ownership = spapr_tce_take_ownership,
-	.release_ownership = spapr_tce_release_ownership,
-};
-
-/*
- * A simple iommu_ops to allow less cruft in generic VFIO code.
- */
-static int spapr_tce_blocking_iommu_attach_dev(struct iommu_domain *dom,
-					       struct device *dev)
-{
-	struct iommu_group *grp = iommu_group_get(dev);
-	struct iommu_table_group *table_group;
-	int ret = -EINVAL;
-
-	if (!grp)
-		return -ENODEV;
-
-	table_group = iommu_group_get_iommudata(grp);
-	ret = table_group->ops->take_ownership(table_group);
-	iommu_group_put(grp);
+	ret = iommu_group_add_device(tbl->it_group, dev);
+	if (ret < 0)
+		pr_err("iommu_tce: %s has not been added, ret=%d\n",
+				dev_name(dev), ret);
 
 	return ret;
 }
+EXPORT_SYMBOL_GPL(iommu_add_device);
 
-static void spapr_tce_blocking_iommu_set_platform_dma(struct device *dev)
+void iommu_del_device(struct device *dev)
 {
-	struct iommu_group *grp = iommu_group_get(dev);
-	struct iommu_table_group *table_group;
-
-	table_group = iommu_group_get_iommudata(grp);
-	table_group->ops->release_ownership(table_group);
-}
-
-static const struct iommu_domain_ops spapr_tce_blocking_domain_ops = {
-	.attach_dev = spapr_tce_blocking_iommu_attach_dev,
-};
-
-static bool spapr_tce_iommu_capable(struct device *dev, enum iommu_cap cap)
-{
-	switch (cap) {
-	case IOMMU_CAP_CACHE_COHERENCY:
-		return true;
-	default:
-		break;
+	/*
+	 * Some devices might not have IOMMU table and group
+	 * and we needn't detach them from the associated
+	 * IOMMU groups
+	 */
+	if (!dev->iommu_group) {
+		pr_debug("iommu_tce: skipping device %s with no tbl\n",
+			 dev_name(dev));
+		return;
 	}
 
-	return false;
+	iommu_group_remove_device(dev);
 }
-
-static struct iommu_domain *spapr_tce_iommu_domain_alloc(unsigned int type)
-{
-	struct iommu_domain *dom;
-
-	if (type != IOMMU_DOMAIN_BLOCKED)
-		return NULL;
-
-	dom = kzalloc(sizeof(*dom), GFP_KERNEL);
-	if (!dom)
-		return NULL;
-
-	dom->ops = &spapr_tce_blocking_domain_ops;
-
-	return dom;
-}
-
-static struct iommu_device *spapr_tce_iommu_probe_device(struct device *dev)
-{
-	struct pci_dev *pdev;
-	struct pci_controller *hose;
-
-	if (!dev_is_pci(dev))
-		return ERR_PTR(-ENODEV);
-
-	pdev = to_pci_dev(dev);
-	hose = pdev->bus->sysdata;
-
-	return &hose->iommu;
-}
-
-static void spapr_tce_iommu_release_device(struct device *dev)
-{
-}
-
-static struct iommu_group *spapr_tce_iommu_device_group(struct device *dev)
-{
-	struct pci_controller *hose;
-	struct pci_dev *pdev;
-
-	pdev = to_pci_dev(dev);
-	hose = pdev->bus->sysdata;
-
-	if (!hose->controller_ops.device_group)
-		return ERR_PTR(-ENOENT);
-
-	return hose->controller_ops.device_group(hose, pdev);
-}
-
-static const struct iommu_ops spapr_tce_iommu_ops = {
-	.capable = spapr_tce_iommu_capable,
-	.domain_alloc = spapr_tce_iommu_domain_alloc,
-	.probe_device = spapr_tce_iommu_probe_device,
-	.release_device = spapr_tce_iommu_release_device,
-	.device_group = spapr_tce_iommu_device_group,
-	.set_platform_dma_ops = spapr_tce_blocking_iommu_set_platform_dma,
-};
-
-static struct attribute *spapr_tce_iommu_attrs[] = {
-	NULL,
-};
-
-static struct attribute_group spapr_tce_iommu_group = {
-	.name = "spapr-tce-iommu",
-	.attrs = spapr_tce_iommu_attrs,
-};
-
-static const struct attribute_group *spapr_tce_iommu_groups[] = {
-	&spapr_tce_iommu_group,
-	NULL,
-};
-
-void ppc_iommu_register_device(struct pci_controller *phb)
-{
-	iommu_device_sysfs_add(&phb->iommu, phb->parent,
-				spapr_tce_iommu_groups, "iommu-phb%04x",
-				phb->global_number);
-	iommu_device_register(&phb->iommu, &spapr_tce_iommu_ops,
-				phb->parent);
-}
-
-void ppc_iommu_unregister_device(struct pci_controller *phb)
-{
-	iommu_device_unregister(&phb->iommu);
-	iommu_device_sysfs_remove(&phb->iommu);
-}
-
-/*
- * This registers IOMMU devices of PHBs. This needs to happen
- * after core_initcall(iommu_init) + postcore_initcall(pci_driver_init) and
- * before subsys_initcall(iommu_subsys_init).
- */
-static int __init spapr_tce_setup_phb_iommus_initcall(void)
-{
-	struct pci_controller *hose;
-
-	list_for_each_entry(hose, &hose_list, list_node) {
-		ppc_iommu_register_device(hose);
-	}
-	return 0;
-}
-postcore_initcall_sync(spapr_tce_setup_phb_iommus_initcall);
-#endif
+EXPORT_SYMBOL_GPL(iommu_del_device);
 
 #endif /* CONFIG_IOMMU_API */

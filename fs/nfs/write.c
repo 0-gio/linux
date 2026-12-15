@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * linux/fs/nfs/write.c
  *
@@ -22,13 +21,8 @@
 #include <linux/nfs_page.h>
 #include <linux/backing-dev.h>
 #include <linux/export.h>
-#include <linux/freezer.h>
-#include <linux/wait.h>
-#include <linux/iversion.h>
-#include <linux/filelock.h>
 
-#include <linux/uaccess.h>
-#include <linux/sched/mm.h>
+#include <asm/uaccess.h>
 
 #include "delegation.h"
 #include "internal.h"
@@ -44,28 +38,14 @@
 #define MIN_POOL_WRITE		(32)
 #define MIN_POOL_COMMIT		(4)
 
-struct nfs_io_completion {
-	void (*complete)(void *data);
-	void *data;
-	struct kref refcount;
-};
-
 /*
  * Local function declarations
  */
 static void nfs_redirty_request(struct nfs_page *req);
+static const struct rpc_call_ops nfs_write_common_ops;
 static const struct rpc_call_ops nfs_commit_ops;
 static const struct nfs_pgio_completion_ops nfs_async_write_completion_ops;
 static const struct nfs_commit_completion_ops nfs_commit_completion_ops;
-static const struct nfs_rw_ops nfs_rw_write_ops;
-static void nfs_inode_remove_request(struct nfs_page *req);
-static void nfs_clear_request_commit(struct nfs_commit_info *cinfo,
-				     struct nfs_page *req);
-static void nfs_init_cinfo_from_inode(struct nfs_commit_info *cinfo,
-				      struct inode *inode);
-static struct nfs_page *
-nfs_page_search_commits_for_head_request_locked(struct nfs_inode *nfsi,
-						struct folio *folio);
 
 static struct kmem_cache *nfs_wdata_cachep;
 static mempool_t *nfs_wdata_mempool;
@@ -74,16 +54,12 @@ static mempool_t *nfs_commit_mempool;
 
 struct nfs_commit_data *nfs_commitdata_alloc(void)
 {
-	struct nfs_commit_data *p;
+	struct nfs_commit_data *p = mempool_alloc(nfs_commit_mempool, GFP_NOIO);
 
-	p = kmem_cache_zalloc(nfs_cdata_cachep, nfs_io_gfp_mask());
-	if (!p) {
-		p = mempool_alloc(nfs_commit_mempool, GFP_NOWAIT);
-		if (!p)
-			return NULL;
+	if (p) {
 		memset(p, 0, sizeof(*p));
+		INIT_LIST_HEAD(&p->pages);
 	}
-	INIT_LIST_HEAD(&p->pages);
 	return p;
 }
 EXPORT_SYMBOL_GPL(nfs_commitdata_alloc);
@@ -94,268 +70,168 @@ void nfs_commit_free(struct nfs_commit_data *p)
 }
 EXPORT_SYMBOL_GPL(nfs_commit_free);
 
-static struct nfs_pgio_header *nfs_writehdr_alloc(void)
+struct nfs_write_header *nfs_writehdr_alloc(void)
 {
-	struct nfs_pgio_header *p;
+	struct nfs_write_header *p = mempool_alloc(nfs_wdata_mempool, GFP_NOIO);
 
-	p = kmem_cache_zalloc(nfs_wdata_cachep, nfs_io_gfp_mask());
-	if (!p) {
-		p = mempool_alloc(nfs_wdata_mempool, GFP_NOWAIT);
-		if (!p)
-			return NULL;
+	if (p) {
+		struct nfs_pgio_header *hdr = &p->header;
+
 		memset(p, 0, sizeof(*p));
+		INIT_LIST_HEAD(&hdr->pages);
+		INIT_LIST_HEAD(&hdr->rpc_list);
+		spin_lock_init(&hdr->lock);
+		atomic_set(&hdr->refcnt, 0);
+		hdr->verf = &p->verf;
 	}
-	p->rw_mode = FMODE_WRITE;
 	return p;
 }
+EXPORT_SYMBOL_GPL(nfs_writehdr_alloc);
 
-static void nfs_writehdr_free(struct nfs_pgio_header *hdr)
+static struct nfs_write_data *nfs_writedata_alloc(struct nfs_pgio_header *hdr,
+						  unsigned int pagecount)
 {
-	mempool_free(hdr, nfs_wdata_mempool);
-}
+	struct nfs_write_data *data, *prealloc;
 
-static struct nfs_io_completion *nfs_io_completion_alloc(gfp_t gfp_flags)
-{
-	return kmalloc(sizeof(struct nfs_io_completion), gfp_flags);
-}
+	prealloc = &container_of(hdr, struct nfs_write_header, header)->rpc_data;
+	if (prealloc->header == NULL)
+		data = prealloc;
+	else
+		data = kzalloc(sizeof(*data), GFP_KERNEL);
+	if (!data)
+		goto out;
 
-static void nfs_io_completion_init(struct nfs_io_completion *ioc,
-		void (*complete)(void *), void *data)
-{
-	ioc->complete = complete;
-	ioc->data = data;
-	kref_init(&ioc->refcount);
-}
-
-static void nfs_io_completion_release(struct kref *kref)
-{
-	struct nfs_io_completion *ioc = container_of(kref,
-			struct nfs_io_completion, refcount);
-	ioc->complete(ioc->data);
-	kfree(ioc);
-}
-
-static void nfs_io_completion_get(struct nfs_io_completion *ioc)
-{
-	if (ioc != NULL)
-		kref_get(&ioc->refcount);
-}
-
-static void nfs_io_completion_put(struct nfs_io_completion *ioc)
-{
-	if (ioc != NULL)
-		kref_put(&ioc->refcount, nfs_io_completion_release);
-}
-
-static void
-nfs_page_set_inode_ref(struct nfs_page *req, struct inode *inode)
-{
-	if (!test_and_set_bit(PG_INODE_REF, &req->wb_flags)) {
-		kref_get(&req->wb_kref);
-		atomic_long_inc(&NFS_I(inode)->nrequests);
+	if (nfs_pgarray_set(&data->pages, pagecount)) {
+		data->header = hdr;
+		atomic_inc(&hdr->refcnt);
+	} else {
+		if (data != prealloc)
+			kfree(data);
+		data = NULL;
 	}
+out:
+	return data;
 }
 
-static void nfs_cancel_remove_inode(struct nfs_page *req, struct inode *inode)
+void nfs_writehdr_free(struct nfs_pgio_header *hdr)
 {
-	if (test_and_clear_bit(PG_REMOVE, &req->wb_flags))
-		nfs_page_set_inode_ref(req, inode);
+	struct nfs_write_header *whdr = container_of(hdr, struct nfs_write_header, header);
+	mempool_free(whdr, nfs_wdata_mempool);
 }
+EXPORT_SYMBOL_GPL(nfs_writehdr_free);
 
-static struct nfs_page *nfs_folio_private_request(struct folio *folio)
+void nfs_writedata_release(struct nfs_write_data *wdata)
 {
-	return folio_get_private(folio);
-}
+	struct nfs_pgio_header *hdr = wdata->header;
+	struct nfs_write_header *write_header = container_of(hdr, struct nfs_write_header, header);
 
-/**
- * nfs_folio_find_private_request - find head request associated with a folio
- * @folio: pointer to folio
- *
- * must be called while holding the inode lock.
- *
- * returns matching head request with reference held, or NULL if not found.
- */
-static struct nfs_page *nfs_folio_find_private_request(struct folio *folio)
-{
-	struct address_space *mapping = folio_file_mapping(folio);
-	struct nfs_page *req;
-
-	if (!folio_test_private(folio))
-		return NULL;
-	spin_lock(&mapping->private_lock);
-	req = nfs_folio_private_request(folio);
-	if (req) {
-		WARN_ON_ONCE(req->wb_head != req);
-		kref_get(&req->wb_kref);
+	put_nfs_open_context(wdata->args.context);
+	if (wdata->pages.pagevec != wdata->pages.page_array)
+		kfree(wdata->pages.pagevec);
+	if (wdata == &write_header->rpc_data) {
+		wdata->header = NULL;
+		wdata = NULL;
 	}
-	spin_unlock(&mapping->private_lock);
-	return req;
+	if (atomic_dec_and_test(&hdr->refcnt))
+		hdr->completion_ops->completion(hdr);
+	/* Note: we only free the rpc_task after callbacks are done.
+	 * See the comment in rpc_free_task() for why
+	 */
+	kfree(wdata);
+}
+EXPORT_SYMBOL_GPL(nfs_writedata_release);
+
+static void nfs_context_set_write_error(struct nfs_open_context *ctx, int error)
+{
+	ctx->error = error;
+	smp_wmb();
+	set_bit(NFS_CONTEXT_ERROR_WRITE, &ctx->flags);
 }
 
-static struct nfs_page *nfs_folio_find_swap_request(struct folio *folio)
+static struct nfs_page *
+nfs_page_find_request_locked(struct nfs_inode *nfsi, struct page *page)
 {
-	struct inode *inode = folio_file_mapping(folio)->host;
-	struct nfs_inode *nfsi = NFS_I(inode);
 	struct nfs_page *req = NULL;
-	if (!folio_test_swapcache(folio))
-		return NULL;
-	mutex_lock(&nfsi->commit_mutex);
-	if (folio_test_swapcache(folio)) {
-		req = nfs_page_search_commits_for_head_request_locked(nfsi,
-								      folio);
-		if (req) {
-			WARN_ON_ONCE(req->wb_head != req);
-			kref_get(&req->wb_kref);
+
+	if (PagePrivate(page))
+		req = (struct nfs_page *)page_private(page);
+	else if (unlikely(PageSwapCache(page))) {
+		struct nfs_page *freq, *t;
+
+		/* Linearly search the commit list for the correct req */
+		list_for_each_entry_safe(freq, t, &nfsi->commit_info.list, wb_list) {
+			if (freq->wb_page == page) {
+				req = freq;
+				break;
+			}
 		}
 	}
-	mutex_unlock(&nfsi->commit_mutex);
+
+	if (req)
+		kref_get(&req->wb_kref);
+
 	return req;
 }
 
-/**
- * nfs_folio_find_head_request - find head request associated with a folio
- * @folio: pointer to folio
- *
- * returns matching head request with reference held, or NULL if not found.
- */
-static struct nfs_page *nfs_folio_find_head_request(struct folio *folio)
+static struct nfs_page *nfs_page_find_request(struct page *page)
 {
-	struct nfs_page *req;
+	struct inode *inode = page_file_mapping(page)->host;
+	struct nfs_page *req = NULL;
 
-	req = nfs_folio_find_private_request(folio);
-	if (!req)
-		req = nfs_folio_find_swap_request(folio);
+	spin_lock(&inode->i_lock);
+	req = nfs_page_find_request_locked(NFS_I(inode), page);
+	spin_unlock(&inode->i_lock);
 	return req;
 }
 
 /* Adjust the file length if we're writing beyond the end */
-static void nfs_grow_file(struct folio *folio, unsigned int offset,
-			  unsigned int count)
+static void nfs_grow_file(struct page *page, unsigned int offset, unsigned int count)
 {
-	struct inode *inode = folio_file_mapping(folio)->host;
+	struct inode *inode = page_file_mapping(page)->host;
 	loff_t end, i_size;
 	pgoff_t end_index;
 
 	spin_lock(&inode->i_lock);
 	i_size = i_size_read(inode);
-	end_index = ((i_size - 1) >> folio_shift(folio)) << folio_order(folio);
-	if (i_size > 0 && folio_index(folio) < end_index)
+	end_index = (i_size - 1) >> PAGE_CACHE_SHIFT;
+	if (i_size > 0 && page_file_index(page) < end_index)
 		goto out;
-	end = folio_file_pos(folio) + (loff_t)offset + (loff_t)count;
+	end = page_file_offset(page) + ((loff_t)offset+count);
 	if (i_size >= end)
 		goto out;
-	trace_nfs_size_grow(inode, end);
 	i_size_write(inode, end);
-	NFS_I(inode)->cache_validity &= ~NFS_INO_INVALID_SIZE;
 	nfs_inc_stats(inode, NFSIOS_EXTENDWRITE);
 out:
 	spin_unlock(&inode->i_lock);
-	nfs_fscache_invalidate(inode, 0);
 }
 
 /* A writeback failed: mark the page as bad, and invalidate the page cache */
-static void nfs_set_pageerror(struct address_space *mapping)
+static void nfs_set_pageerror(struct page *page)
 {
-	struct inode *inode = mapping->host;
-
-	nfs_zap_mapping(mapping->host, mapping);
-	/* Force file size revalidation */
-	spin_lock(&inode->i_lock);
-	nfs_set_cache_invalid(inode, NFS_INO_REVAL_FORCED |
-					     NFS_INO_INVALID_CHANGE |
-					     NFS_INO_INVALID_SIZE);
-	spin_unlock(&inode->i_lock);
-}
-
-static void nfs_mapping_set_error(struct folio *folio, int error)
-{
-	struct address_space *mapping = folio_file_mapping(folio);
-
-	folio_set_error(folio);
-	filemap_set_wb_err(mapping, error);
-	if (mapping->host)
-		errseq_set(&mapping->host->i_sb->s_wb_err,
-			   error == -ENOSPC ? -ENOSPC : -EIO);
-	nfs_set_pageerror(mapping);
-}
-
-/*
- * nfs_page_group_search_locked
- * @head - head request of page group
- * @page_offset - offset into page
- *
- * Search page group with head @head to find a request that contains the
- * page offset @page_offset.
- *
- * Returns a pointer to the first matching nfs request, or NULL if no
- * match is found.
- *
- * Must be called with the page group lock held
- */
-static struct nfs_page *
-nfs_page_group_search_locked(struct nfs_page *head, unsigned int page_offset)
-{
-	struct nfs_page *req;
-
-	req = head;
-	do {
-		if (page_offset >= req->wb_pgbase &&
-		    page_offset < (req->wb_pgbase + req->wb_bytes))
-			return req;
-
-		req = req->wb_this_page;
-	} while (req != head);
-
-	return NULL;
-}
-
-/*
- * nfs_page_group_covers_page
- * @head - head request of page group
- *
- * Return true if the page group with head @head covers the whole page,
- * returns false otherwise
- */
-static bool nfs_page_group_covers_page(struct nfs_page *req)
-{
-	unsigned int len = nfs_folio_length(nfs_page_to_folio(req));
-	struct nfs_page *tmp;
-	unsigned int pos = 0;
-
-	nfs_page_group_lock(req);
-
-	for (;;) {
-		tmp = nfs_page_group_search_locked(req->wb_head, pos);
-		if (!tmp)
-			break;
-		pos = tmp->wb_pgbase + tmp->wb_bytes;
-	}
-
-	nfs_page_group_unlock(req);
-	return pos >= len;
+	nfs_zap_mapping(page_file_mapping(page)->host, page_file_mapping(page));
 }
 
 /* We can set the PG_uptodate flag if we see that a write request
  * covers the full page.
  */
-static void nfs_mark_uptodate(struct nfs_page *req)
+static void nfs_mark_uptodate(struct page *page, unsigned int base, unsigned int count)
 {
-	struct folio *folio = nfs_page_to_folio(req);
-
-	if (folio_test_uptodate(folio))
+	if (PageUptodate(page))
 		return;
-	if (!nfs_page_group_covers_page(req))
+	if (base != 0)
 		return;
-	folio_mark_uptodate(folio);
+	if (count != nfs_page_length(page))
+		return;
+	SetPageUptodate(page);
 }
 
 static int wb_priority(struct writeback_control *wbc)
 {
-	int ret = 0;
-
-	if (wbc->sync_mode == WB_SYNC_ALL)
-		ret = FLUSH_COND_STABLE;
-	return ret;
+	if (wbc->for_reclaim)
+		return FLUSH_HIGHPRI | FLUSH_STABLE;
+	if (wbc->for_kupdate || wbc->for_background)
+		return FLUSH_LOWPRI | FLUSH_COND_STABLE;
+	return FLUSH_COND_STABLE;
 }
 
 /*
@@ -368,422 +244,173 @@ int nfs_congestion_kb;
 #define NFS_CONGESTION_OFF_THRESH	\
 	(NFS_CONGESTION_ON_THRESH - (NFS_CONGESTION_ON_THRESH >> 2))
 
-static void nfs_folio_set_writeback(struct folio *folio)
+static void nfs_set_page_writeback(struct page *page)
 {
-	struct nfs_server *nfss = NFS_SERVER(folio_file_mapping(folio)->host);
+	struct nfs_server *nfss = NFS_SERVER(page_file_mapping(page)->host);
+	int ret = test_set_page_writeback(page);
 
-	folio_start_writeback(folio);
-	if (atomic_long_inc_return(&nfss->writeback) > NFS_CONGESTION_ON_THRESH)
-		nfss->write_congested = 1;
-}
+	WARN_ON_ONCE(ret != 0);
 
-static void nfs_folio_end_writeback(struct folio *folio)
-{
-	struct nfs_server *nfss = NFS_SERVER(folio_file_mapping(folio)->host);
-
-	folio_end_writeback(folio);
-	if (atomic_long_dec_return(&nfss->writeback) <
-	    NFS_CONGESTION_OFF_THRESH)
-		nfss->write_congested = 0;
-}
-
-static void nfs_page_end_writeback(struct nfs_page *req)
-{
-	if (nfs_page_group_sync_on_bit(req, PG_WB_END)) {
-		nfs_unlock_request(req);
-		nfs_folio_end_writeback(nfs_page_to_folio(req));
-	} else
-		nfs_unlock_request(req);
-}
-
-/*
- * nfs_destroy_unlinked_subrequests - destroy recently unlinked subrequests
- *
- * @destroy_list - request list (using wb_this_page) terminated by @old_head
- * @old_head - the old head of the list
- *
- * All subrequests must be locked and removed from all lists, so at this point
- * they are only "active" in this function, and possibly in nfs_wait_on_request
- * with a reference held by some other context.
- */
-static void
-nfs_destroy_unlinked_subrequests(struct nfs_page *destroy_list,
-				 struct nfs_page *old_head,
-				 struct inode *inode)
-{
-	while (destroy_list) {
-		struct nfs_page *subreq = destroy_list;
-
-		destroy_list = (subreq->wb_this_page == old_head) ?
-				   NULL : subreq->wb_this_page;
-
-		/* Note: lock subreq in order to change subreq->wb_head */
-		nfs_page_set_headlock(subreq);
-		WARN_ON_ONCE(old_head != subreq->wb_head);
-
-		/* make sure old group is not used */
-		subreq->wb_this_page = subreq;
-		subreq->wb_head = subreq;
-
-		clear_bit(PG_REMOVE, &subreq->wb_flags);
-
-		/* Note: races with nfs_page_group_destroy() */
-		if (!kref_read(&subreq->wb_kref)) {
-			/* Check if we raced with nfs_page_group_destroy() */
-			if (test_and_clear_bit(PG_TEARDOWN, &subreq->wb_flags)) {
-				nfs_page_clear_headlock(subreq);
-				nfs_free_request(subreq);
-			} else
-				nfs_page_clear_headlock(subreq);
-			continue;
-		}
-		nfs_page_clear_headlock(subreq);
-
-		nfs_release_request(old_head);
-
-		if (test_and_clear_bit(PG_INODE_REF, &subreq->wb_flags)) {
-			nfs_release_request(subreq);
-			atomic_long_dec(&NFS_I(inode)->nrequests);
-		}
-
-		/* subreq is now totally disconnected from page group or any
-		 * write / commit lists. last chance to wake any waiters */
-		nfs_unlock_and_release_request(subreq);
+	if (atomic_long_inc_return(&nfss->writeback) >
+			NFS_CONGESTION_ON_THRESH) {
+		set_bdi_congested(&nfss->backing_dev_info,
+					BLK_RW_ASYNC);
 	}
 }
 
-/*
- * nfs_join_page_group - destroy subrequests of the head req
- * @head: the page used to lookup the "page group" of nfs_page structures
- * @inode: Inode to which the request belongs.
- *
- * This function joins all sub requests to the head request by first
- * locking all requests in the group, cancelling any pending operations
- * and finally updating the head request to cover the whole range covered by
- * the (former) group.  All subrequests are removed from any write or commit
- * lists, unlinked from the group and destroyed.
- */
-void nfs_join_page_group(struct nfs_page *head, struct nfs_commit_info *cinfo,
-			 struct inode *inode)
+static void nfs_end_page_writeback(struct page *page)
 {
-	struct nfs_page *subreq;
-	struct nfs_page *destroy_list = NULL;
-	unsigned int pgbase, off, bytes;
+	struct inode *inode = page_file_mapping(page)->host;
+	struct nfs_server *nfss = NFS_SERVER(inode);
 
-	pgbase = head->wb_pgbase;
-	bytes = head->wb_bytes;
-	off = head->wb_offset;
-	for (subreq = head->wb_this_page; subreq != head;
-			subreq = subreq->wb_this_page) {
-		/* Subrequests should always form a contiguous range */
-		if (pgbase > subreq->wb_pgbase) {
-			off -= pgbase - subreq->wb_pgbase;
-			bytes += pgbase - subreq->wb_pgbase;
-			pgbase = subreq->wb_pgbase;
-		}
-		bytes = max(subreq->wb_pgbase + subreq->wb_bytes
-				- pgbase, bytes);
-	}
-
-	/* Set the head request's range to cover the former page group */
-	head->wb_pgbase = pgbase;
-	head->wb_bytes = bytes;
-	head->wb_offset = off;
-
-	/* Now that all requests are locked, make sure they aren't on any list.
-	 * Commit list removal accounting is done after locks are dropped */
-	subreq = head;
-	do {
-		nfs_clear_request_commit(cinfo, subreq);
-		subreq = subreq->wb_this_page;
-	} while (subreq != head);
-
-	/* unlink subrequests from head, destroy them later */
-	if (head->wb_this_page != head) {
-		/* destroy list will be terminated by head */
-		destroy_list = head->wb_this_page;
-		head->wb_this_page = head;
-	}
-
-	nfs_destroy_unlinked_subrequests(destroy_list, head, inode);
+	end_page_writeback(page);
+	if (atomic_long_dec_return(&nfss->writeback) < NFS_CONGESTION_OFF_THRESH)
+		clear_bdi_congested(&nfss->backing_dev_info, BLK_RW_ASYNC);
 }
 
-/*
- * nfs_unroll_locks -  unlock all newly locked reqs and wait on @req
- * @head: head request of page group, must be holding head lock
- * @req: request that couldn't lock and needs to wait on the req bit lock
- *
- * This is a helper function for nfs_lock_and_join_requests
- * returns 0 on success, < 0 on error.
- */
-static void
-nfs_unroll_locks(struct nfs_page *head, struct nfs_page *req)
+static struct nfs_page *nfs_find_and_lock_request(struct page *page, bool nonblock)
 {
-	struct nfs_page *tmp;
-
-	/* relinquish all the locks successfully grabbed this run */
-	for (tmp = head->wb_this_page ; tmp != req; tmp = tmp->wb_this_page) {
-		if (!kref_read(&tmp->wb_kref))
-			continue;
-		nfs_unlock_and_release_request(tmp);
-	}
-}
-
-/*
- * nfs_page_group_lock_subreq -  try to lock a subrequest
- * @head: head request of page group
- * @subreq: request to lock
- *
- * This is a helper function for nfs_lock_and_join_requests which
- * must be called with the head request and page group both locked.
- * On error, it returns with the page group unlocked.
- */
-static int
-nfs_page_group_lock_subreq(struct nfs_page *head, struct nfs_page *subreq)
-{
+	struct inode *inode = page_file_mapping(page)->host;
+	struct nfs_page *req;
 	int ret;
 
-	if (!kref_get_unless_zero(&subreq->wb_kref))
-		return 0;
-	while (!nfs_lock_request(subreq)) {
-		nfs_page_group_unlock(head);
-		ret = nfs_wait_on_request(subreq);
-		if (!ret)
-			ret = nfs_page_group_lock(head);
-		if (ret < 0) {
-			nfs_unroll_locks(head, subreq);
-			nfs_release_request(subreq);
-			return ret;
-		}
-	}
-	return 0;
-}
-
-/*
- * nfs_lock_and_join_requests - join all subreqs to the head req
- * @folio: the folio used to lookup the "page group" of nfs_page structures
- *
- * This function joins all sub requests to the head request by first
- * locking all requests in the group, cancelling any pending operations
- * and finally updating the head request to cover the whole range covered by
- * the (former) group.  All subrequests are removed from any write or commit
- * lists, unlinked from the group and destroyed.
- *
- * Returns a locked, referenced pointer to the head request - which after
- * this call is guaranteed to be the only request associated with the page.
- * Returns NULL if no requests are found for @folio, or a ERR_PTR if an
- * error was encountered.
- */
-static struct nfs_page *nfs_lock_and_join_requests(struct folio *folio)
-{
-	struct inode *inode = folio_file_mapping(folio)->host;
-	struct nfs_page *head, *subreq;
-	struct nfs_commit_info cinfo;
-	int ret;
-
-	/*
-	 * A reference is taken only on the head request which acts as a
-	 * reference to the whole page group - the group will not be destroyed
-	 * until the head reference is released.
-	 */
-retry:
-	head = nfs_folio_find_head_request(folio);
-	if (!head)
-		return NULL;
-
-	while (!nfs_lock_request(head)) {
-		ret = nfs_wait_on_request(head);
-		if (ret < 0) {
-			nfs_release_request(head);
+	spin_lock(&inode->i_lock);
+	for (;;) {
+		req = nfs_page_find_request_locked(NFS_I(inode), page);
+		if (req == NULL)
+			break;
+		if (nfs_lock_request(req))
+			break;
+		/* Note: If we hold the page lock, as is the case in nfs_writepage,
+		 *	 then the call to nfs_lock_request() will always
+		 *	 succeed provided that someone hasn't already marked the
+		 *	 request as dirty (in which case we don't care).
+		 */
+		spin_unlock(&inode->i_lock);
+		if (!nonblock)
+			ret = nfs_wait_on_request(req);
+		else
+			ret = -EAGAIN;
+		nfs_release_request(req);
+		if (ret != 0)
 			return ERR_PTR(ret);
-		}
+		spin_lock(&inode->i_lock);
 	}
-
-	ret = nfs_page_group_lock(head);
-	if (ret < 0)
-		goto out_unlock;
-
-	/* Ensure that nobody removed the request before we locked it */
-	if (head != folio->private && !folio_test_swapcache(folio)) {
-		nfs_page_group_unlock(head);
-		nfs_unlock_and_release_request(head);
-		goto retry;
-	}
-
-	nfs_cancel_remove_inode(head, inode);
-
-	/* lock each request in the page group */
-	for (subreq = head->wb_this_page;
-	     subreq != head;
-	     subreq = subreq->wb_this_page) {
-		ret = nfs_page_group_lock_subreq(head, subreq);
-		if (ret < 0)
-			goto out_unlock;
-	}
-
-	nfs_page_group_unlock(head);
-
-	nfs_init_cinfo_from_inode(&cinfo, inode);
-	nfs_join_page_group(head, &cinfo, inode);
-	return head;
-
-out_unlock:
-	nfs_unlock_and_release_request(head);
-	return ERR_PTR(ret);
-}
-
-static void nfs_write_error(struct nfs_page *req, int error)
-{
-	trace_nfs_write_error(nfs_page_to_inode(req), req, error);
-	nfs_mapping_set_error(nfs_page_to_folio(req), error);
-	nfs_inode_remove_request(req);
-	nfs_page_end_writeback(req);
-	nfs_release_request(req);
+	spin_unlock(&inode->i_lock);
+	return req;
 }
 
 /*
  * Find an associated nfs write request, and prepare to flush it out
  * May return an error if the user signalled nfs_wait_on_request().
  */
-static int nfs_page_async_flush(struct folio *folio,
-				struct writeback_control *wbc,
-				struct nfs_pageio_descriptor *pgio)
+static int nfs_page_async_flush(struct nfs_pageio_descriptor *pgio,
+				struct page *page, bool nonblock)
 {
 	struct nfs_page *req;
 	int ret = 0;
 
-	req = nfs_lock_and_join_requests(folio);
+	req = nfs_find_and_lock_request(page, nonblock);
 	if (!req)
 		goto out;
 	ret = PTR_ERR(req);
 	if (IS_ERR(req))
 		goto out;
 
-	nfs_folio_set_writeback(folio);
+	nfs_set_page_writeback(page);
 	WARN_ON_ONCE(test_bit(PG_CLEAN, &req->wb_flags));
-
-	/* If there is a fatal error that covers this write, just exit */
-	ret = pgio->pg_error;
-	if (nfs_error_is_fatal_on_server(ret))
-		goto out_launder;
 
 	ret = 0;
 	if (!nfs_pageio_add_request(pgio, req)) {
-		ret = pgio->pg_error;
-		/*
-		 * Remove the problematic req upon fatal errors on the server
-		 */
-		if (nfs_error_is_fatal_on_server(ret))
-			goto out_launder;
-		if (wbc->sync_mode == WB_SYNC_NONE)
-			ret = AOP_WRITEPAGE_ACTIVATE;
-		folio_redirty_for_writepage(wbc, folio);
 		nfs_redirty_request(req);
-		pgio->pg_error = 0;
-	} else
-		nfs_add_stats(folio_file_mapping(folio)->host,
-			      NFSIOS_WRITEPAGES, 1);
+		ret = pgio->pg_error;
+	}
 out:
 	return ret;
-out_launder:
-	nfs_write_error(req, ret);
-	return 0;
 }
 
-static int nfs_do_writepage(struct folio *folio, struct writeback_control *wbc,
-			    struct nfs_pageio_descriptor *pgio)
+static int nfs_do_writepage(struct page *page, struct writeback_control *wbc, struct nfs_pageio_descriptor *pgio)
 {
-	nfs_pageio_cond_complete(pgio, folio_index(folio));
-	return nfs_page_async_flush(folio, wbc, pgio);
+	struct inode *inode = page_file_mapping(page)->host;
+	int ret;
+
+	nfs_inc_stats(inode, NFSIOS_VFSWRITEPAGE);
+	nfs_add_stats(inode, NFSIOS_WRITEPAGES, 1);
+
+	nfs_pageio_cond_complete(pgio, page_file_index(page));
+	ret = nfs_page_async_flush(pgio, page, wbc->sync_mode == WB_SYNC_NONE);
+	if (ret == -EAGAIN) {
+		redirty_page_for_writepage(wbc, page);
+		ret = 0;
+	}
+	return ret;
 }
 
 /*
  * Write an mmapped page to the server.
  */
-static int nfs_writepage_locked(struct folio *folio,
-				struct writeback_control *wbc)
+static int nfs_writepage_locked(struct page *page, struct writeback_control *wbc)
 {
 	struct nfs_pageio_descriptor pgio;
-	struct inode *inode = folio_file_mapping(folio)->host;
 	int err;
 
-	if (wbc->sync_mode == WB_SYNC_NONE &&
-	    NFS_SERVER(inode)->write_congested) {
-		folio_redirty_for_writepage(wbc, folio);
-		return AOP_WRITEPAGE_ACTIVATE;
-	}
-
-	nfs_inc_stats(inode, NFSIOS_VFSWRITEPAGE);
-	nfs_pageio_init_write(&pgio, inode, 0, false,
-			      &nfs_async_write_completion_ops);
-	err = nfs_do_writepage(folio, wbc, &pgio);
-	pgio.pg_error = 0;
+	NFS_PROTO(page_file_mapping(page)->host)->write_pageio_init(&pgio,
+							  page->mapping->host,
+							  wb_priority(wbc),
+							  &nfs_async_write_completion_ops);
+	err = nfs_do_writepage(page, wbc, &pgio);
 	nfs_pageio_complete(&pgio);
-	return err;
+	if (err < 0)
+		return err;
+	if (pgio.pg_error < 0)
+		return pgio.pg_error;
+	return 0;
 }
 
 int nfs_writepage(struct page *page, struct writeback_control *wbc)
 {
-	struct folio *folio = page_folio(page);
 	int ret;
 
-	ret = nfs_writepage_locked(folio, wbc);
-	if (ret != AOP_WRITEPAGE_ACTIVATE)
-		unlock_page(page);
+	ret = nfs_writepage_locked(page, wbc);
+	unlock_page(page);
 	return ret;
 }
 
-static int nfs_writepages_callback(struct folio *folio,
-				   struct writeback_control *wbc, void *data)
+static int nfs_writepages_callback(struct page *page, struct writeback_control *wbc, void *data)
 {
 	int ret;
 
-	ret = nfs_do_writepage(folio, wbc, data);
-	if (ret != AOP_WRITEPAGE_ACTIVATE)
-		folio_unlock(folio);
+	ret = nfs_do_writepage(page, wbc, data);
+	unlock_page(page);
 	return ret;
-}
-
-static void nfs_io_completion_commit(void *inode)
-{
-	nfs_commit_inode(inode, 0);
 }
 
 int nfs_writepages(struct address_space *mapping, struct writeback_control *wbc)
 {
 	struct inode *inode = mapping->host;
+	unsigned long *bitlock = &NFS_I(inode)->flags;
 	struct nfs_pageio_descriptor pgio;
-	struct nfs_io_completion *ioc = NULL;
-	unsigned int mntflags = NFS_SERVER(inode)->flags;
-	int priority = 0;
 	int err;
 
-	if (wbc->sync_mode == WB_SYNC_NONE &&
-	    NFS_SERVER(inode)->write_congested)
-		return 0;
+	/* Stop dirtying of new pages while we sync */
+	err = wait_on_bit_lock(bitlock, NFS_INO_FLUSHING,
+			nfs_wait_bit_killable, TASK_KILLABLE);
+	if (err)
+		goto out_err;
 
 	nfs_inc_stats(inode, NFSIOS_VFSWRITEPAGES);
 
-	if (!(mntflags & NFS_MOUNT_WRITE_EAGER) || wbc->for_kupdate ||
-	    wbc->for_background || wbc->for_sync || wbc->for_reclaim) {
-		ioc = nfs_io_completion_alloc(GFP_KERNEL);
-		if (ioc)
-			nfs_io_completion_init(ioc, nfs_io_completion_commit,
-					       inode);
-		priority = wb_priority(wbc);
-	}
+	NFS_PROTO(inode)->write_pageio_init(&pgio, inode, wb_priority(wbc), &nfs_async_write_completion_ops);
+	err = write_cache_pages(mapping, wbc, nfs_writepages_callback, &pgio);
+	nfs_pageio_complete(&pgio);
 
-	do {
-		nfs_pageio_init_write(&pgio, inode, priority, false,
-				      &nfs_async_write_completion_ops);
-		pgio.pg_io_completion = ioc;
-		err = write_cache_pages(mapping, wbc, nfs_writepages_callback,
-					&pgio);
-		pgio.pg_error = 0;
-		nfs_pageio_complete(&pgio);
-	} while (err < 0 && !nfs_error_is_fatal(err));
-	nfs_io_completion_put(ioc);
+	clear_bit_unlock(NFS_INO_FLUSHING, bitlock);
+	smp_mb__after_clear_bit();
+	wake_up_bit(bitlock, NFS_INO_FLUSHING);
 
+	if (err < 0)
+		goto out_err;
+	err = pgio.pg_error;
 	if (err < 0)
 		goto out_err;
 	return 0;
@@ -794,35 +421,28 @@ out_err:
 /*
  * Insert a write request into an inode
  */
-static void nfs_inode_add_request(struct nfs_page *req)
+static void nfs_inode_add_request(struct inode *inode, struct nfs_page *req)
 {
-	struct folio *folio = nfs_page_to_folio(req);
-	struct address_space *mapping = folio_file_mapping(folio);
-	struct nfs_inode *nfsi = NFS_I(mapping->host);
-
-	WARN_ON_ONCE(req->wb_this_page != req);
+	struct nfs_inode *nfsi = NFS_I(inode);
 
 	/* Lock the request! */
 	nfs_lock_request(req);
 
+	spin_lock(&inode->i_lock);
+	if (!nfsi->npages && NFS_PROTO(inode)->have_delegation(inode, FMODE_WRITE))
+		inode->i_version++;
 	/*
 	 * Swap-space should not get truncated. Hence no need to plug the race
 	 * with invalidate/truncate.
 	 */
-	spin_lock(&mapping->private_lock);
-	if (likely(!folio_test_swapcache(folio))) {
+	if (likely(!PageSwapCache(req->wb_page))) {
 		set_bit(PG_MAPPED, &req->wb_flags);
-		folio_set_private(folio);
-		folio->private = req;
+		SetPagePrivate(req->wb_page);
+		set_page_private(req->wb_page, (unsigned long)req);
 	}
-	spin_unlock(&mapping->private_lock);
-	atomic_long_inc(&nfsi->nrequests);
-	/* this a head request for a page group - mark it as having an
-	 * extra reference so sub groups can follow suit.
-	 * This flag also informs pgio layer when to bump nrequests when
-	 * adding subrequests. */
-	WARN_ON(test_and_set_bit(PG_INODE_REF, &req->wb_flags));
+	nfsi->npages++;
 	kref_get(&req->wb_kref);
+	spin_unlock(&inode->i_lock);
 }
 
 /*
@@ -830,94 +450,31 @@ static void nfs_inode_add_request(struct nfs_page *req)
  */
 static void nfs_inode_remove_request(struct nfs_page *req)
 {
-	struct nfs_inode *nfsi = NFS_I(nfs_page_to_inode(req));
+	struct inode *inode = req->wb_context->dentry->d_inode;
+	struct nfs_inode *nfsi = NFS_I(inode);
 
-	nfs_page_group_lock(req);
-	if (nfs_page_group_sync_on_bit_locked(req, PG_REMOVE)) {
-		struct folio *folio = nfs_page_to_folio(req->wb_head);
-		struct address_space *mapping = folio_file_mapping(folio);
-
-		spin_lock(&mapping->private_lock);
-		if (likely(folio && !folio_test_swapcache(folio))) {
-			folio->private = NULL;
-			folio_clear_private(folio);
-			clear_bit(PG_MAPPED, &req->wb_head->wb_flags);
-		}
-		spin_unlock(&mapping->private_lock);
+	spin_lock(&inode->i_lock);
+	if (likely(!PageSwapCache(req->wb_page))) {
+		set_page_private(req->wb_page, 0);
+		ClearPagePrivate(req->wb_page);
+		clear_bit(PG_MAPPED, &req->wb_flags);
 	}
-	nfs_page_group_unlock(req);
-
-	if (test_and_clear_bit(PG_INODE_REF, &req->wb_flags)) {
-		atomic_long_dec(&nfsi->nrequests);
-		nfs_release_request(req);
-	}
+	nfsi->npages--;
+	spin_unlock(&inode->i_lock);
+	nfs_release_request(req);
 }
 
-static void nfs_mark_request_dirty(struct nfs_page *req)
+static void
+nfs_mark_request_dirty(struct nfs_page *req)
 {
-	struct folio *folio = nfs_page_to_folio(req);
-	if (folio)
-		filemap_dirty_folio(folio_mapping(folio), folio);
+	__set_page_dirty_nobuffers(req->wb_page);
 }
 
-/*
- * nfs_page_search_commits_for_head_request_locked
- *
- * Search through commit lists on @inode for the head request for @folio.
- * Must be called while holding the inode (which is cinfo) lock.
- *
- * Returns the head request if found, or NULL if not found.
- */
-static struct nfs_page *
-nfs_page_search_commits_for_head_request_locked(struct nfs_inode *nfsi,
-						struct folio *folio)
-{
-	struct nfs_page *freq, *t;
-	struct nfs_commit_info cinfo;
-	struct inode *inode = &nfsi->vfs_inode;
-
-	nfs_init_cinfo_from_inode(&cinfo, inode);
-
-	/* search through pnfs commit lists */
-	freq = pnfs_search_commit_reqs(inode, &cinfo, folio);
-	if (freq)
-		return freq->wb_head;
-
-	/* Linearly search the commit list for the correct request */
-	list_for_each_entry_safe(freq, t, &cinfo.mds->list, wb_list) {
-		if (nfs_page_to_folio(freq) == folio)
-			return freq->wb_head;
-	}
-
-	return NULL;
-}
-
-/**
- * nfs_request_add_commit_list_locked - add request to a commit list
- * @req: pointer to a struct nfs_page
- * @dst: commit list head
- * @cinfo: holds list lock and accounting info
- *
- * This sets the PG_CLEAN bit, updates the cinfo count of
- * number of outstanding requests requiring a commit as well as
- * the MM page stats.
- *
- * The caller must hold NFS_I(cinfo->inode)->commit_mutex, and the
- * nfs_page lock.
- */
-void
-nfs_request_add_commit_list_locked(struct nfs_page *req, struct list_head *dst,
-			    struct nfs_commit_info *cinfo)
-{
-	set_bit(PG_CLEAN, &req->wb_flags);
-	nfs_list_add_request(req, dst);
-	atomic_long_inc(&cinfo->mds->ncommit);
-}
-EXPORT_SYMBOL_GPL(nfs_request_add_commit_list_locked);
-
+#if IS_ENABLED(CONFIG_NFS_V3) || IS_ENABLED(CONFIG_NFS_V4)
 /**
  * nfs_request_add_commit_list - add request to a commit list
  * @req: pointer to a struct nfs_page
+ * @dst: commit list head
  * @cinfo: holds list lock and accounting info
  *
  * This sets the PG_CLEAN bit, updates the cinfo count of
@@ -928,12 +485,21 @@ EXPORT_SYMBOL_GPL(nfs_request_add_commit_list_locked);
  * holding the nfs_page lock.
  */
 void
-nfs_request_add_commit_list(struct nfs_page *req, struct nfs_commit_info *cinfo)
+nfs_request_add_commit_list(struct nfs_page *req, struct list_head *dst,
+			    struct nfs_commit_info *cinfo)
 {
-	mutex_lock(&NFS_I(cinfo->inode)->commit_mutex);
-	nfs_request_add_commit_list_locked(req, &cinfo->mds->list, cinfo);
-	mutex_unlock(&NFS_I(cinfo->inode)->commit_mutex);
-	nfs_folio_mark_unstable(nfs_page_to_folio(req), cinfo);
+	set_bit(PG_CLEAN, &(req)->wb_flags);
+	spin_lock(cinfo->lock);
+	nfs_list_add_request(req, dst);
+	cinfo->mds->ncommit++;
+	spin_unlock(cinfo->lock);
+	if (!cinfo->dreq) {
+		inc_zone_page_state(req->wb_page, NR_UNSTABLE_NFS);
+		inc_bdi_stat(page_file_mapping(req->wb_page)->backing_dev_info,
+			     BDI_RECLAIMABLE);
+		__mark_inode_dirty(req->wb_context->dentry->d_inode,
+				   I_DIRTY_DATASYNC);
+	}
 }
 EXPORT_SYMBOL_GPL(nfs_request_add_commit_list);
 
@@ -955,14 +521,14 @@ nfs_request_remove_commit_list(struct nfs_page *req,
 	if (!test_and_clear_bit(PG_CLEAN, &(req)->wb_flags))
 		return;
 	nfs_list_remove_request(req);
-	atomic_long_dec(&cinfo->mds->ncommit);
+	cinfo->mds->ncommit--;
 }
 EXPORT_SYMBOL_GPL(nfs_request_remove_commit_list);
 
 static void nfs_init_cinfo_from_inode(struct nfs_commit_info *cinfo,
 				      struct inode *inode)
 {
-	cinfo->inode = inode;
+	cinfo->lock = &inode->i_lock;
 	cinfo->mds = &NFS_I(inode)->commit_info;
 	cinfo->ds = pnfs_get_ds_info(inode);
 	cinfo->dreq = NULL;
@@ -985,52 +551,75 @@ EXPORT_SYMBOL_GPL(nfs_init_cinfo);
  */
 void
 nfs_mark_request_commit(struct nfs_page *req, struct pnfs_layout_segment *lseg,
-			struct nfs_commit_info *cinfo, u32 ds_commit_idx)
+			struct nfs_commit_info *cinfo)
 {
-	if (pnfs_mark_request_commit(req, lseg, cinfo, ds_commit_idx))
+	if (pnfs_mark_request_commit(req, lseg, cinfo))
 		return;
-	nfs_request_add_commit_list(req, cinfo);
+	nfs_request_add_commit_list(req, &cinfo->mds->list, cinfo);
 }
 
-static void nfs_folio_clear_commit(struct folio *folio)
+static void
+nfs_clear_page_commit(struct page *page)
 {
-	if (folio) {
-		long nr = folio_nr_pages(folio);
-
-		node_stat_mod_folio(folio, NR_WRITEBACK, -nr);
-		wb_stat_mod(&inode_to_bdi(folio_file_mapping(folio)->host)->wb,
-			    WB_WRITEBACK, -nr);
-	}
+	dec_zone_page_state(page, NR_UNSTABLE_NFS);
+	dec_bdi_stat(page_file_mapping(page)->backing_dev_info, BDI_RECLAIMABLE);
 }
 
-/* Called holding the request lock on @req */
-static void nfs_clear_request_commit(struct nfs_commit_info *cinfo,
-				     struct nfs_page *req)
+static void
+nfs_clear_request_commit(struct nfs_page *req)
 {
 	if (test_bit(PG_CLEAN, &req->wb_flags)) {
-		struct nfs_open_context *ctx = nfs_req_openctx(req);
-		struct inode *inode = d_inode(ctx->dentry);
+		struct inode *inode = req->wb_context->dentry->d_inode;
+		struct nfs_commit_info cinfo;
 
-		mutex_lock(&NFS_I(inode)->commit_mutex);
-		if (!pnfs_clear_request_commit(req, cinfo)) {
-			nfs_request_remove_commit_list(req, cinfo);
+		nfs_init_cinfo_from_inode(&cinfo, inode);
+		if (!pnfs_clear_request_commit(req, &cinfo)) {
+			spin_lock(cinfo.lock);
+			nfs_request_remove_commit_list(req, &cinfo);
+			spin_unlock(cinfo.lock);
 		}
-		mutex_unlock(&NFS_I(inode)->commit_mutex);
-		nfs_folio_clear_commit(nfs_page_to_folio(req));
+		nfs_clear_page_commit(req->wb_page);
 	}
 }
 
-int nfs_write_need_commit(struct nfs_pgio_header *hdr)
+static inline
+int nfs_write_need_commit(struct nfs_write_data *data)
 {
-	if (hdr->verf.committed == NFS_DATA_SYNC)
-		return hdr->lseg == NULL;
-	return hdr->verf.committed != NFS_FILE_SYNC;
+	if (data->verf.committed == NFS_DATA_SYNC)
+		return data->header->lseg == NULL;
+	return data->verf.committed != NFS_FILE_SYNC;
 }
 
-static void nfs_async_write_init(struct nfs_pgio_header *hdr)
+#else
+static void nfs_init_cinfo_from_inode(struct nfs_commit_info *cinfo,
+				      struct inode *inode)
 {
-	nfs_io_completion_get(hdr->io_completion);
 }
+
+void nfs_init_cinfo(struct nfs_commit_info *cinfo,
+		    struct inode *inode,
+		    struct nfs_direct_req *dreq)
+{
+}
+
+void
+nfs_mark_request_commit(struct nfs_page *req, struct pnfs_layout_segment *lseg,
+			struct nfs_commit_info *cinfo)
+{
+}
+
+static void
+nfs_clear_request_commit(struct nfs_page *req)
+{
+}
+
+static inline
+int nfs_write_need_commit(struct nfs_write_data *data)
+{
+	return 0;
+}
+
+#endif
 
 static void nfs_write_completion(struct nfs_pgio_header *hdr)
 {
@@ -1047,37 +636,38 @@ static void nfs_write_completion(struct nfs_pgio_header *hdr)
 		nfs_list_remove_request(req);
 		if (test_bit(NFS_IOHDR_ERROR, &hdr->flags) &&
 		    (hdr->good_bytes < bytes)) {
-			trace_nfs_comp_error(hdr->inode, req, hdr->error);
-			nfs_mapping_set_error(nfs_page_to_folio(req),
-					      hdr->error);
+			nfs_set_pageerror(req->wb_page);
+			nfs_context_set_write_error(req->wb_context, hdr->error);
 			goto remove_req;
 		}
-		if (nfs_write_need_commit(hdr)) {
-			/* Reset wb_nio, since the write was successful. */
-			req->wb_nio = 0;
-			memcpy(&req->wb_verf, &hdr->verf.verifier, sizeof(req->wb_verf));
-			nfs_mark_request_commit(req, hdr->lseg, &cinfo,
-				hdr->pgio_mirror_idx);
+		if (test_bit(NFS_IOHDR_NEED_RESCHED, &hdr->flags)) {
+			nfs_mark_request_dirty(req);
+			goto next;
+		}
+		if (test_bit(NFS_IOHDR_NEED_COMMIT, &hdr->flags)) {
+			memcpy(&req->wb_verf, &hdr->verf->verifier, sizeof(req->wb_verf));
+			nfs_mark_request_commit(req, hdr->lseg, &cinfo);
 			goto next;
 		}
 remove_req:
 		nfs_inode_remove_request(req);
 next:
-		nfs_page_end_writeback(req);
+		nfs_unlock_request(req);
+		nfs_end_page_writeback(req->wb_page);
 		nfs_release_request(req);
 	}
 out:
-	nfs_io_completion_put(hdr->io_completion);
 	hdr->release(hdr);
 }
 
-unsigned long
+#if  IS_ENABLED(CONFIG_NFS_V3) || IS_ENABLED(CONFIG_NFS_V4)
+static unsigned long
 nfs_reqs_to_commit(struct nfs_commit_info *cinfo)
 {
-	return atomic_long_read(&cinfo->mds->ncommit);
+	return cinfo->mds->ncommit;
 }
 
-/* NFS_I(cinfo->inode)->commit_mutex held by caller */
+/* cinfo->lock held by caller */
 int
 nfs_scan_commit_list(struct list_head *src, struct list_head *dst,
 		     struct nfs_commit_info *cinfo, int max)
@@ -1086,22 +676,19 @@ nfs_scan_commit_list(struct list_head *src, struct list_head *dst,
 	int ret = 0;
 
 	list_for_each_entry_safe(req, tmp, src, wb_list) {
-		kref_get(&req->wb_kref);
-		if (!nfs_lock_request(req)) {
-			nfs_release_request(req);
+		if (!nfs_lock_request(req))
 			continue;
-		}
+		kref_get(&req->wb_kref);
+		if (cond_resched_lock(cinfo->lock))
+			list_safe_reset_next(req, tmp, wb_list);
 		nfs_request_remove_commit_list(req, cinfo);
-		clear_bit(PG_COMMIT_TO_DS, &req->wb_flags);
 		nfs_list_add_request(req, dst);
 		ret++;
 		if ((ret == max) && !cinfo->dreq)
 			break;
-		cond_resched();
 	}
 	return ret;
 }
-EXPORT_SYMBOL_GPL(nfs_scan_commit_list);
 
 /*
  * nfs_scan_commit - Scan an inode for commit requests
@@ -1118,19 +705,30 @@ nfs_scan_commit(struct inode *inode, struct list_head *dst,
 {
 	int ret = 0;
 
-	if (!atomic_long_read(&cinfo->mds->ncommit))
-		return 0;
-	mutex_lock(&NFS_I(cinfo->inode)->commit_mutex);
-	if (atomic_long_read(&cinfo->mds->ncommit) > 0) {
+	spin_lock(cinfo->lock);
+	if (cinfo->mds->ncommit > 0) {
 		const int max = INT_MAX;
 
 		ret = nfs_scan_commit_list(&cinfo->mds->list, dst,
 					   cinfo, max);
 		ret += pnfs_scan_commit_lists(inode, cinfo, max - ret);
 	}
-	mutex_unlock(&NFS_I(cinfo->inode)->commit_mutex);
+	spin_unlock(cinfo->lock);
 	return ret;
 }
+
+#else
+static unsigned long nfs_reqs_to_commit(struct nfs_commit_info *cinfo)
+{
+	return 0;
+}
+
+int nfs_scan_commit(struct inode *inode, struct list_head *dst,
+		    struct nfs_commit_info *cinfo)
+{
+	return 0;
+}
+#endif
 
 /*
  * Search for an existing write request, and attempt to update
@@ -1139,30 +737,49 @@ nfs_scan_commit(struct inode *inode, struct list_head *dst,
  * If the attempt fails, then the existing request is flushed out
  * to disk.
  */
-static struct nfs_page *nfs_try_to_update_request(struct folio *folio,
-						  unsigned int offset,
-						  unsigned int bytes)
+static struct nfs_page *nfs_try_to_update_request(struct inode *inode,
+		struct page *page,
+		unsigned int offset,
+		unsigned int bytes)
 {
 	struct nfs_page *req;
 	unsigned int rqend;
 	unsigned int end;
 	int error;
 
+	if (!PagePrivate(page))
+		return NULL;
+
 	end = offset + bytes;
+	spin_lock(&inode->i_lock);
 
-	req = nfs_lock_and_join_requests(folio);
-	if (IS_ERR_OR_NULL(req))
-		return req;
+	for (;;) {
+		req = nfs_page_find_request_locked(NFS_I(inode), page);
+		if (req == NULL)
+			goto out_unlock;
 
-	rqend = req->wb_offset + req->wb_bytes;
-	/*
-	 * Tell the caller to flush out the request if
-	 * the offsets are non-contiguous.
-	 * Note: nfs_flush_incompatible() will already
-	 * have flushed out requests having wrong owners.
-	 */
-	if (offset > rqend || end < req->wb_offset)
-		goto out_flushme;
+		rqend = req->wb_offset + req->wb_bytes;
+		/*
+		 * Tell the caller to flush out the request if
+		 * the offsets are non-contiguous.
+		 * Note: nfs_flush_incompatible() will already
+		 * have flushed out requests having wrong owners.
+		 */
+		if (offset > rqend
+		    || end < req->wb_offset)
+			goto out_flushme;
+
+		if (nfs_lock_request(req))
+			break;
+
+		/* The request is locked, so wait and then retry */
+		spin_unlock(&inode->i_lock);
+		error = nfs_wait_on_request(req);
+		nfs_release_request(req);
+		if (error != 0)
+			goto out_err;
+		spin_lock(&inode->i_lock);
+	}
 
 	/* Okay, the request matches. Update the region */
 	if (offset < req->wb_offset) {
@@ -1173,18 +790,17 @@ static struct nfs_page *nfs_try_to_update_request(struct folio *folio,
 		req->wb_bytes = end - req->wb_offset;
 	else
 		req->wb_bytes = rqend - req->wb_offset;
-	req->wb_nio = 0;
+out_unlock:
+	spin_unlock(&inode->i_lock);
+	if (req)
+		nfs_clear_request_commit(req);
 	return req;
 out_flushme:
-	/*
-	 * Note: we mark the request dirty here because
-	 * nfs_lock_and_join_requests() cannot preserve
-	 * commit flags, so we have to replay the write.
-	 */
-	nfs_mark_request_dirty(req);
-	nfs_unlock_and_release_request(req);
-	error = nfs_wb_folio(folio_file_mapping(folio)->host, folio);
-	return (error < 0) ? ERR_PTR(error) : NULL;
+	spin_unlock(&inode->i_lock);
+	nfs_release_request(req);
+	error = nfs_wb_page(inode, page);
+out_err:
+	return ERR_PTR(error);
 }
 
 /*
@@ -1194,46 +810,43 @@ out_flushme:
  * if we have to add a new request. Also assumes that the caller has
  * already called nfs_flush_incompatible() if necessary.
  */
-static struct nfs_page *nfs_setup_write_request(struct nfs_open_context *ctx,
-						struct folio *folio,
-						unsigned int offset,
-						unsigned int bytes)
+static struct nfs_page * nfs_setup_write_request(struct nfs_open_context* ctx,
+		struct page *page, unsigned int offset, unsigned int bytes)
 {
-	struct nfs_page *req;
+	struct inode *inode = page_file_mapping(page)->host;
+	struct nfs_page	*req;
 
-	req = nfs_try_to_update_request(folio, offset, bytes);
+	req = nfs_try_to_update_request(inode, page, offset, bytes);
 	if (req != NULL)
 		goto out;
-	req = nfs_page_create_from_folio(ctx, folio, offset, bytes);
+	req = nfs_create_request(ctx, inode, page, offset, bytes);
 	if (IS_ERR(req))
 		goto out;
-	nfs_inode_add_request(req);
+	nfs_inode_add_request(inode, req);
 out:
 	return req;
 }
 
-static int nfs_writepage_setup(struct nfs_open_context *ctx,
-			       struct folio *folio, unsigned int offset,
-			       unsigned int count)
+static int nfs_writepage_setup(struct nfs_open_context *ctx, struct page *page,
+		unsigned int offset, unsigned int count)
 {
-	struct nfs_page *req;
+	struct nfs_page	*req;
 
-	req = nfs_setup_write_request(ctx, folio, offset, count);
+	req = nfs_setup_write_request(ctx, page, offset, count);
 	if (IS_ERR(req))
 		return PTR_ERR(req);
 	/* Update file length */
-	nfs_grow_file(folio, offset, count);
-	nfs_mark_uptodate(req);
+	nfs_grow_file(page, offset, count);
+	nfs_mark_uptodate(page, req->wb_pgbase, req->wb_bytes);
 	nfs_mark_request_dirty(req);
 	nfs_unlock_and_release_request(req);
 	return 0;
 }
 
-int nfs_flush_incompatible(struct file *file, struct folio *folio)
+int nfs_flush_incompatible(struct file *file, struct page *page)
 {
 	struct nfs_open_context *ctx = nfs_file_open_context(file);
 	struct nfs_lock_context *l_ctx;
-	struct file_lock_context *flctx = locks_inode_context(file_inode(file));
 	struct nfs_page	*req;
 	int do_flush, status;
 	/*
@@ -1245,21 +858,19 @@ int nfs_flush_incompatible(struct file *file, struct folio *folio)
 	 * dropped page.
 	 */
 	do {
-		req = nfs_folio_find_head_request(folio);
+		req = nfs_page_find_request(page);
 		if (req == NULL)
 			return 0;
 		l_ctx = req->wb_lock_context;
-		do_flush = nfs_page_to_folio(req) != folio ||
-			   !nfs_match_open_context(nfs_req_openctx(req), ctx);
-		if (l_ctx && flctx &&
-		    !(list_empty_careful(&flctx->flc_posix) &&
-		      list_empty_careful(&flctx->flc_flock))) {
-			do_flush |= l_ctx->lockowner != current->files;
+		do_flush = req->wb_page != page || req->wb_context != ctx;
+		if (l_ctx && ctx->dentry->d_inode->i_flock != NULL) {
+			do_flush |= l_ctx->lockowner.l_owner != current->files
+				|| l_ctx->lockowner.l_pid != current->tgid;
 		}
 		nfs_release_request(req);
 		if (!do_flush)
 			return 0;
-		status = nfs_wb_folio(folio_file_mapping(folio)->host, folio);
+		status = nfs_wb_page(page_file_mapping(page)->host, page);
 	} while (status == 0);
 	return status;
 }
@@ -1278,52 +889,17 @@ int
 nfs_key_timeout_notify(struct file *filp, struct inode *inode)
 {
 	struct nfs_open_context *ctx = nfs_file_open_context(filp);
+	struct rpc_auth *auth = NFS_SERVER(inode)->client->cl_auth;
 
-	if (nfs_ctx_key_to_expire(ctx, inode) &&
-	    !rcu_access_pointer(ctx->ll_cred))
-		/* Already expired! */
-		return -EACCES;
-	return 0;
+	return rpcauth_key_timeout_notify(auth, ctx->cred);
 }
 
 /*
  * Test if the open context credential key is marked to expire soon.
  */
-bool nfs_ctx_key_to_expire(struct nfs_open_context *ctx, struct inode *inode)
+bool nfs_ctx_key_to_expire(struct nfs_open_context *ctx)
 {
-	struct rpc_auth *auth = NFS_SERVER(inode)->client->cl_auth;
-	struct rpc_cred *cred, *new, *old = NULL;
-	struct auth_cred acred = {
-		.cred = ctx->cred,
-	};
-	bool ret = false;
-
-	rcu_read_lock();
-	cred = rcu_dereference(ctx->ll_cred);
-	if (cred && !(cred->cr_ops->crkey_timeout &&
-		      cred->cr_ops->crkey_timeout(cred)))
-		goto out;
-	rcu_read_unlock();
-
-	new = auth->au_ops->lookup_cred(auth, &acred, 0);
-	if (new == cred) {
-		put_rpccred(new);
-		return true;
-	}
-	if (IS_ERR_OR_NULL(new)) {
-		new = NULL;
-		ret = true;
-	} else if (new->cr_ops->crkey_timeout &&
-		   new->cr_ops->crkey_timeout(new))
-		ret = true;
-
-	rcu_read_lock();
-	old = rcu_dereference_protected(xchg(&ctx->ll_cred,
-					     RCU_INITIALIZER(new)), 1);
-out:
-	rcu_read_unlock();
-	put_rpccred(old);
-	return ret;
+	return rpcauth_cred_key_to_expire(ctx->cred);
 }
 
 /*
@@ -1331,30 +907,21 @@ out:
  * the PageUptodate() flag. In this case, we will need to turn off
  * write optimisations that depend on the page contents being correct.
  */
-static bool nfs_folio_write_uptodate(struct folio *folio, unsigned int pagelen)
+static bool nfs_write_pageuptodate(struct page *page, struct inode *inode)
 {
-	struct inode *inode = folio_file_mapping(folio)->host;
 	struct nfs_inode *nfsi = NFS_I(inode);
 
 	if (nfs_have_delegated_attributes(inode))
 		goto out;
-	if (nfsi->cache_validity &
-	    (NFS_INO_INVALID_CHANGE | NFS_INO_INVALID_SIZE))
+	if (nfsi->cache_validity & NFS_INO_REVAL_PAGECACHE)
 		return false;
 	smp_rmb();
-	if (test_bit(NFS_INO_INVALIDATING, &nfsi->flags) && pagelen != 0)
+	if (test_bit(NFS_INO_INVALIDATING, &nfsi->flags))
 		return false;
 out:
-	if (nfsi->cache_validity & NFS_INO_INVALID_DATA && pagelen != 0)
+	if (nfsi->cache_validity & NFS_INO_INVALID_DATA)
 		return false;
-	return folio_test_uptodate(folio) != 0;
-}
-
-static bool
-is_whole_file_wrlock(struct file_lock *fl)
-{
-	return fl->fl_start == 0 && fl->fl_end == OFFSET_MAX &&
-			fl->fl_type == F_WRLCK;
+	return PageUptodate(page) != 0;
 }
 
 /* If we know the page is up to date, and we're not using byte range locks (or
@@ -1365,40 +932,19 @@ is_whole_file_wrlock(struct file_lock *fl)
  * If the file is opened for synchronous writes then we can just skip the rest
  * of the checks.
  */
-static int nfs_can_extend_write(struct file *file, struct folio *folio,
-				unsigned int pagelen)
+static int nfs_can_extend_write(struct file *file, struct page *page, struct inode *inode)
 {
-	struct inode *inode = file_inode(file);
-	struct file_lock_context *flctx = locks_inode_context(inode);
-	struct file_lock *fl;
-	int ret;
-
 	if (file->f_flags & O_DSYNC)
 		return 0;
-	if (!nfs_folio_write_uptodate(folio, pagelen))
+	if (!nfs_write_pageuptodate(page, inode))
 		return 0;
 	if (NFS_PROTO(inode)->have_delegation(inode, FMODE_WRITE))
 		return 1;
-	if (!flctx || (list_empty_careful(&flctx->flc_flock) &&
-		       list_empty_careful(&flctx->flc_posix)))
+	if (inode->i_flock == NULL || (inode->i_flock->fl_start == 0 &&
+			inode->i_flock->fl_end == OFFSET_MAX &&
+			inode->i_flock->fl_type != F_RDLCK))
 		return 1;
-
-	/* Check to see if there are whole file write locks */
-	ret = 0;
-	spin_lock(&flctx->flc_lock);
-	if (!list_empty(&flctx->flc_posix)) {
-		fl = list_first_entry(&flctx->flc_posix, struct file_lock,
-					fl_list);
-		if (is_whole_file_wrlock(fl))
-			ret = 1;
-	} else if (!list_empty(&flctx->flc_flock)) {
-		fl = list_first_entry(&flctx->flc_flock, struct file_lock,
-					fl_list);
-		if (fl->fl_type == F_WRLCK)
-			ret = 1;
-	}
-	spin_unlock(&flctx->flc_lock);
-	return ret;
+	return 0;
 }
 
 /*
@@ -1407,33 +953,33 @@ static int nfs_can_extend_write(struct file *file, struct folio *folio,
  * XXX: Keep an eye on generic_file_read to make sure it doesn't do bad
  * things with a page scheduled for an RPC call (e.g. invalidate it).
  */
-int nfs_update_folio(struct file *file, struct folio *folio,
-		     unsigned int offset, unsigned int count)
+int nfs_updatepage(struct file *file, struct page *page,
+		unsigned int offset, unsigned int count)
 {
 	struct nfs_open_context *ctx = nfs_file_open_context(file);
-	struct address_space *mapping = folio_file_mapping(folio);
-	struct inode *inode = mapping->host;
-	unsigned int pagelen = nfs_folio_length(folio);
+	struct inode	*inode = page_file_mapping(page)->host;
 	int		status = 0;
 
 	nfs_inc_stats(inode, NFSIOS_VFSUPDATEPAGE);
 
-	dprintk("NFS:       nfs_update_folio(%pD2 %d@%lld)\n", file, count,
-		(long long)(folio_file_pos(folio) + offset));
+	dprintk("NFS:       nfs_updatepage(%pD2 %d@%lld)\n",
+		file, count, (long long)(page_file_offset(page) + offset));
 
 	if (!count)
 		goto out;
 
-	if (nfs_can_extend_write(file, folio, pagelen)) {
-		count = max(count + offset, pagelen);
+	if (nfs_can_extend_write(file, page, inode)) {
+		count = max(count + offset, nfs_page_length(page));
 		offset = 0;
 	}
 
-	status = nfs_writepage_setup(ctx, folio, offset, count);
+	status = nfs_writepage_setup(ctx, page, offset, count);
 	if (status < 0)
-		nfs_set_pageerror(mapping);
+		nfs_set_pageerror(page);
+	else
+		__set_page_dirty_nobuffers(page);
 out:
-	dprintk("NFS:       nfs_update_folio returns %d (isize %lld)\n",
+	dprintk("NFS:       nfs_updatepage returns %d (isize %lld)\n",
 			status, (long long)i_size_read(inode));
 	return status;
 }
@@ -1449,18 +995,126 @@ static int flush_task_priority(int how)
 	return RPC_PRIORITY_NORMAL;
 }
 
-static void nfs_initiate_write(struct nfs_pgio_header *hdr,
-			       struct rpc_message *msg,
-			       const struct nfs_rpc_ops *rpc_ops,
-			       struct rpc_task_setup *task_setup_data, int how)
+int nfs_initiate_write(struct rpc_clnt *clnt,
+		       struct nfs_write_data *data,
+		       const struct rpc_call_ops *call_ops,
+		       int how, int flags)
 {
+	struct inode *inode = data->header->inode;
 	int priority = flush_task_priority(how);
+	struct rpc_task *task;
+	struct rpc_message msg = {
+		.rpc_argp = &data->args,
+		.rpc_resp = &data->res,
+		.rpc_cred = data->header->cred,
+	};
+	struct rpc_task_setup task_setup_data = {
+		.rpc_client = clnt,
+		.task = &data->task,
+		.rpc_message = &msg,
+		.callback_ops = call_ops,
+		.callback_data = data,
+		.workqueue = nfsiod_workqueue,
+		.flags = RPC_TASK_ASYNC | flags,
+		.priority = priority,
+	};
+	int ret = 0;
 
-	if (IS_SWAPFILE(hdr->inode))
-		task_setup_data->flags |= RPC_TASK_SWAPPER;
-	task_setup_data->priority = priority;
-	rpc_ops->write_setup(hdr, msg, &task_setup_data->rpc_client);
-	trace_nfs_initiate_write(hdr);
+	/* Set up the initial task struct.  */
+	NFS_PROTO(inode)->write_setup(data, &msg);
+
+	dprintk("NFS: %5u initiated write call "
+		"(req %s/%llu, %u bytes @ offset %llu)\n",
+		data->task.tk_pid,
+		inode->i_sb->s_id,
+		(unsigned long long)NFS_FILEID(inode),
+		data->args.count,
+		(unsigned long long)data->args.offset);
+
+	nfs4_state_protect_write(NFS_SERVER(inode)->nfs_client,
+				 &task_setup_data.rpc_client, &msg, data);
+
+	task = rpc_run_task(&task_setup_data);
+	if (IS_ERR(task)) {
+		ret = PTR_ERR(task);
+		goto out;
+	}
+	if (how & FLUSH_SYNC) {
+		ret = rpc_wait_for_completion_task(task);
+		if (ret == 0)
+			ret = task->tk_status;
+	}
+	rpc_put_task(task);
+out:
+	return ret;
+}
+EXPORT_SYMBOL_GPL(nfs_initiate_write);
+
+/*
+ * Set up the argument/result storage required for the RPC call.
+ */
+static void nfs_write_rpcsetup(struct nfs_write_data *data,
+		unsigned int count, unsigned int offset,
+		int how, struct nfs_commit_info *cinfo)
+{
+	struct nfs_page *req = data->header->req;
+
+	/* Set up the RPC argument and reply structs
+	 * NB: take care not to mess about with data->commit et al. */
+
+	data->args.fh     = NFS_FH(data->header->inode);
+	data->args.offset = req_offset(req) + offset;
+	/* pnfs_set_layoutcommit needs this */
+	data->mds_offset = data->args.offset;
+	data->args.pgbase = req->wb_pgbase + offset;
+	data->args.pages  = data->pages.pagevec;
+	data->args.count  = count;
+	data->args.context = get_nfs_open_context(req->wb_context);
+	data->args.lock_context = req->wb_lock_context;
+	data->args.stable  = NFS_UNSTABLE;
+	switch (how & (FLUSH_STABLE | FLUSH_COND_STABLE)) {
+	case 0:
+		break;
+	case FLUSH_COND_STABLE:
+		if (nfs_reqs_to_commit(cinfo))
+			break;
+	default:
+		data->args.stable = NFS_FILE_SYNC;
+	}
+
+	data->res.fattr   = &data->fattr;
+	data->res.count   = count;
+	data->res.verf    = &data->verf;
+	nfs_fattr_init(&data->fattr);
+}
+
+static int nfs_do_write(struct nfs_write_data *data,
+		const struct rpc_call_ops *call_ops,
+		int how)
+{
+	struct inode *inode = data->header->inode;
+
+	return nfs_initiate_write(NFS_CLIENT(inode), data, call_ops, how, 0);
+}
+
+static int nfs_do_multiple_writes(struct list_head *head,
+		const struct rpc_call_ops *call_ops,
+		int how)
+{
+	struct nfs_write_data *data;
+	int ret = 0;
+
+	while (!list_empty(head)) {
+		int ret2;
+
+		data = list_first_entry(head, struct nfs_write_data, list);
+		list_del_init(&data->list);
+		
+		ret2 = nfs_do_write(data, call_ops, how);
+		 if (ret == 0)
+			 ret = ret2;
+	}
+	return ret;
 }
 
 /* If a nfs_flush_* function fails, it should remove reqs from @head and
@@ -1469,74 +1123,194 @@ static void nfs_initiate_write(struct nfs_pgio_header *hdr,
  */
 static void nfs_redirty_request(struct nfs_page *req)
 {
-	struct nfs_inode *nfsi = NFS_I(nfs_page_to_inode(req));
-
-	/* Bump the transmission count */
-	req->wb_nio++;
 	nfs_mark_request_dirty(req);
-	atomic_long_inc(&nfsi->redirtied_pages);
-	nfs_page_end_writeback(req);
+	nfs_unlock_request(req);
+	nfs_end_page_writeback(req->wb_page);
 	nfs_release_request(req);
 }
 
-static void nfs_async_write_error(struct list_head *head, int error)
+static void nfs_async_write_error(struct list_head *head)
 {
 	struct nfs_page	*req;
 
 	while (!list_empty(head)) {
 		req = nfs_list_entry(head->next);
 		nfs_list_remove_request(req);
-		if (nfs_error_is_fatal_on_server(error))
-			nfs_write_error(req, error);
-		else
-			nfs_redirty_request(req);
+		nfs_redirty_request(req);
 	}
 }
 
-static void nfs_async_write_reschedule_io(struct nfs_pgio_header *hdr)
-{
-	nfs_async_write_error(&hdr->pages, 0);
-}
-
 static const struct nfs_pgio_completion_ops nfs_async_write_completion_ops = {
-	.init_hdr = nfs_async_write_init,
 	.error_cleanup = nfs_async_write_error,
 	.completion = nfs_write_completion,
-	.reschedule_io = nfs_async_write_reschedule_io,
+};
+
+static void nfs_flush_error(struct nfs_pageio_descriptor *desc,
+		struct nfs_pgio_header *hdr)
+{
+	set_bit(NFS_IOHDR_REDO, &hdr->flags);
+	while (!list_empty(&hdr->rpc_list)) {
+		struct nfs_write_data *data = list_first_entry(&hdr->rpc_list,
+				struct nfs_write_data, list);
+		list_del(&data->list);
+		nfs_writedata_release(data);
+	}
+	desc->pg_completion_ops->error_cleanup(&desc->pg_list);
+}
+
+/*
+ * Generate multiple small requests to write out a single
+ * contiguous dirty area on one page.
+ */
+static int nfs_flush_multi(struct nfs_pageio_descriptor *desc,
+			   struct nfs_pgio_header *hdr)
+{
+	struct nfs_page *req = hdr->req;
+	struct page *page = req->wb_page;
+	struct nfs_write_data *data;
+	size_t wsize = desc->pg_bsize, nbytes;
+	unsigned int offset;
+	int requests = 0;
+	struct nfs_commit_info cinfo;
+
+	nfs_init_cinfo(&cinfo, desc->pg_inode, desc->pg_dreq);
+
+	if ((desc->pg_ioflags & FLUSH_COND_STABLE) &&
+	    (desc->pg_moreio || nfs_reqs_to_commit(&cinfo) ||
+	     desc->pg_count > wsize))
+		desc->pg_ioflags &= ~FLUSH_COND_STABLE;
+
+
+	offset = 0;
+	nbytes = desc->pg_count;
+	do {
+		size_t len = min(nbytes, wsize);
+
+		data = nfs_writedata_alloc(hdr, 1);
+		if (!data) {
+			nfs_flush_error(desc, hdr);
+			return -ENOMEM;
+		}
+		data->pages.pagevec[0] = page;
+		nfs_write_rpcsetup(data, len, offset, desc->pg_ioflags, &cinfo);
+		list_add(&data->list, &hdr->rpc_list);
+		requests++;
+		nbytes -= len;
+		offset += len;
+	} while (nbytes != 0);
+	nfs_list_remove_request(req);
+	nfs_list_add_request(req, &hdr->pages);
+	desc->pg_rpc_callops = &nfs_write_common_ops;
+	return 0;
+}
+
+/*
+ * Create an RPC task for the given write request and kick it.
+ * The page must have been locked by the caller.
+ *
+ * It may happen that the page we're passed is not marked dirty.
+ * This is the case if nfs_updatepage detects a conflicting request
+ * that has been written but not committed.
+ */
+static int nfs_flush_one(struct nfs_pageio_descriptor *desc,
+			 struct nfs_pgio_header *hdr)
+{
+	struct nfs_page		*req;
+	struct page		**pages;
+	struct nfs_write_data	*data;
+	struct list_head *head = &desc->pg_list;
+	struct nfs_commit_info cinfo;
+
+	data = nfs_writedata_alloc(hdr, nfs_page_array_len(desc->pg_base,
+							   desc->pg_count));
+	if (!data) {
+		nfs_flush_error(desc, hdr);
+		return -ENOMEM;
+	}
+
+	nfs_init_cinfo(&cinfo, desc->pg_inode, desc->pg_dreq);
+	pages = data->pages.pagevec;
+	while (!list_empty(head)) {
+		req = nfs_list_entry(head->next);
+		nfs_list_remove_request(req);
+		nfs_list_add_request(req, &hdr->pages);
+		*pages++ = req->wb_page;
+	}
+
+	if ((desc->pg_ioflags & FLUSH_COND_STABLE) &&
+	    (desc->pg_moreio || nfs_reqs_to_commit(&cinfo)))
+		desc->pg_ioflags &= ~FLUSH_COND_STABLE;
+
+	/* Set up the argument struct */
+	nfs_write_rpcsetup(data, desc->pg_count, 0, desc->pg_ioflags, &cinfo);
+	list_add(&data->list, &hdr->rpc_list);
+	desc->pg_rpc_callops = &nfs_write_common_ops;
+	return 0;
+}
+
+int nfs_generic_flush(struct nfs_pageio_descriptor *desc,
+		      struct nfs_pgio_header *hdr)
+{
+	if (desc->pg_bsize < PAGE_CACHE_SIZE)
+		return nfs_flush_multi(desc, hdr);
+	return nfs_flush_one(desc, hdr);
+}
+EXPORT_SYMBOL_GPL(nfs_generic_flush);
+
+static int nfs_generic_pg_writepages(struct nfs_pageio_descriptor *desc)
+{
+	struct nfs_write_header *whdr;
+	struct nfs_pgio_header *hdr;
+	int ret;
+
+	whdr = nfs_writehdr_alloc();
+	if (!whdr) {
+		desc->pg_completion_ops->error_cleanup(&desc->pg_list);
+		return -ENOMEM;
+	}
+	hdr = &whdr->header;
+	nfs_pgheader_init(desc, hdr, nfs_writehdr_free);
+	atomic_inc(&hdr->refcnt);
+	ret = nfs_generic_flush(desc, hdr);
+	if (ret == 0)
+		ret = nfs_do_multiple_writes(&hdr->rpc_list,
+					     desc->pg_rpc_callops,
+					     desc->pg_ioflags);
+	if (atomic_dec_and_test(&hdr->refcnt))
+		hdr->completion_ops->completion(hdr);
+	return ret;
+}
+
+static const struct nfs_pageio_ops nfs_pageio_write_ops = {
+	.pg_test = nfs_generic_pg_test,
+	.pg_doio = nfs_generic_pg_writepages,
 };
 
 void nfs_pageio_init_write(struct nfs_pageio_descriptor *pgio,
-			       struct inode *inode, int ioflags, bool force_mds,
+			       struct inode *inode, int ioflags,
 			       const struct nfs_pgio_completion_ops *compl_ops)
 {
-	struct nfs_server *server = NFS_SERVER(inode);
-	const struct nfs_pageio_ops *pg_ops = &nfs_pgio_rw_ops;
-
-#ifdef CONFIG_NFS_V4_1
-	if (server->pnfs_curr_ld && !force_mds)
-		pg_ops = server->pnfs_curr_ld->pg_write_ops;
-#endif
-	nfs_pageio_init(pgio, inode, pg_ops, compl_ops, &nfs_rw_write_ops,
-			server->wsize, ioflags);
+	nfs_pageio_init(pgio, inode, &nfs_pageio_write_ops, compl_ops,
+				NFS_SERVER(inode)->wsize, ioflags);
 }
 EXPORT_SYMBOL_GPL(nfs_pageio_init_write);
 
 void nfs_pageio_reset_write_mds(struct nfs_pageio_descriptor *pgio)
 {
-	struct nfs_pgio_mirror *mirror;
-
-	if (pgio->pg_ops && pgio->pg_ops->pg_cleanup)
-		pgio->pg_ops->pg_cleanup(pgio);
-
-	pgio->pg_ops = &nfs_pgio_rw_ops;
-
-	nfs_pageio_stop_mirroring(pgio);
-
-	mirror = &pgio->pg_mirrors[0];
-	mirror->pg_bsize = NFS_SERVER(pgio->pg_inode)->wsize;
+	pgio->pg_ops = &nfs_pageio_write_ops;
+	pgio->pg_bsize = NFS_SERVER(pgio->pg_inode)->wsize;
 }
 EXPORT_SYMBOL_GPL(nfs_pageio_reset_write_mds);
 
+
+void nfs_write_prepare(struct rpc_task *task, void *calldata)
+{
+	struct nfs_write_data *data = calldata;
+	int err;
+	err = NFS_PROTO(data->header->inode)->write_rpc_prepare(task, data);
+	if (err)
+		rpc_exit(task, err);
+}
 
 void nfs_commit_prepare(struct rpc_task *task, void *calldata)
 {
@@ -1545,47 +1319,58 @@ void nfs_commit_prepare(struct rpc_task *task, void *calldata)
 	NFS_PROTO(data->inode)->commit_rpc_prepare(task, data);
 }
 
-static void nfs_writeback_check_extend(struct nfs_pgio_header *hdr,
-		struct nfs_fattr *fattr)
+/*
+ * Handle a write reply that flushes a whole page.
+ *
+ * FIXME: There is an inherent race with invalidate_inode_pages and
+ *	  writebacks since the page->count is kept > 1 for as long
+ *	  as the page has a write request pending.
+ */
+static void nfs_writeback_done_common(struct rpc_task *task, void *calldata)
 {
-	struct nfs_pgio_args *argp = &hdr->args;
-	struct nfs_pgio_res *resp = &hdr->res;
-	u64 size = argp->offset + resp->count;
+	struct nfs_write_data	*data = calldata;
 
-	if (!(fattr->valid & NFS_ATTR_FATTR_SIZE))
-		fattr->size = size;
-	if (nfs_size_to_loff_t(fattr->size) < i_size_read(hdr->inode)) {
-		fattr->valid &= ~NFS_ATTR_FATTR_SIZE;
-		return;
+	nfs_writeback_done(task, data);
+}
+
+static void nfs_writeback_release_common(void *calldata)
+{
+	struct nfs_write_data	*data = calldata;
+	struct nfs_pgio_header *hdr = data->header;
+	int status = data->task.tk_status;
+
+	if ((status >= 0) && nfs_write_need_commit(data)) {
+		spin_lock(&hdr->lock);
+		if (test_bit(NFS_IOHDR_NEED_RESCHED, &hdr->flags))
+			; /* Do nothing */
+		else if (!test_and_set_bit(NFS_IOHDR_NEED_COMMIT, &hdr->flags))
+			memcpy(hdr->verf, &data->verf, sizeof(*hdr->verf));
+		else if (memcmp(hdr->verf, &data->verf, sizeof(*hdr->verf)))
+			set_bit(NFS_IOHDR_NEED_RESCHED, &hdr->flags);
+		spin_unlock(&hdr->lock);
 	}
-	if (size != fattr->size)
-		return;
-	/* Set attribute barrier */
-	nfs_fattr_set_barrier(fattr);
-	/* ...and update size */
-	fattr->valid |= NFS_ATTR_FATTR_SIZE;
+	nfs_writedata_release(data);
 }
 
-void nfs_writeback_update_inode(struct nfs_pgio_header *hdr)
-{
-	struct nfs_fattr *fattr = &hdr->fattr;
-	struct inode *inode = hdr->inode;
+static const struct rpc_call_ops nfs_write_common_ops = {
+	.rpc_call_prepare = nfs_write_prepare,
+	.rpc_call_done = nfs_writeback_done_common,
+	.rpc_release = nfs_writeback_release_common,
+};
 
-	spin_lock(&inode->i_lock);
-	nfs_writeback_check_extend(hdr, fattr);
-	nfs_post_op_update_inode_force_wcc_locked(inode, fattr);
-	spin_unlock(&inode->i_lock);
-}
-EXPORT_SYMBOL_GPL(nfs_writeback_update_inode);
 
 /*
  * This function is called when the WRITE call is complete.
  */
-static int nfs_writeback_done(struct rpc_task *task,
-			      struct nfs_pgio_header *hdr,
-			      struct inode *inode)
+void nfs_writeback_done(struct rpc_task *task, struct nfs_write_data *data)
 {
+	struct nfs_writeargs	*argp = &data->args;
+	struct nfs_writeres	*resp = &data->res;
+	struct inode		*inode = data->header->inode;
 	int status;
+
+	dprintk("NFS: %5u nfs_writeback_done (status %d)\n",
+		task->tk_pid, task->tk_status);
 
 	/*
 	 * ->write_done will attempt to use post-op attributes to detect
@@ -1594,71 +1379,40 @@ static int nfs_writeback_done(struct rpc_task *task,
 	 * another writer had changed the file, but some applications
 	 * depend on tighter cache coherency when writing.
 	 */
-	status = NFS_PROTO(inode)->write_done(task, hdr);
+	status = NFS_PROTO(inode)->write_done(task, data);
 	if (status != 0)
-		return status;
+		return;
+	nfs_add_stats(inode, NFSIOS_SERVERWRITTENBYTES, resp->count);
 
-	nfs_add_stats(inode, NFSIOS_SERVERWRITTENBYTES, hdr->res.count);
-	trace_nfs_writeback_done(task, hdr);
+#if IS_ENABLED(CONFIG_NFS_V3) || IS_ENABLED(CONFIG_NFS_V4)
+	if (resp->verf->committed < argp->stable && task->tk_status >= 0) {
+		/* We tried a write call, but the server did not
+		 * commit data to stable storage even though we
+		 * requested it.
+		 * Note: There is a known bug in Tru64 < 5.0 in which
+		 *	 the server reports NFS_DATA_SYNC, but performs
+		 *	 NFS_FILE_SYNC. We therefore implement this checking
+		 *	 as a dprintk() in order to avoid filling syslog.
+		 */
+		static unsigned long    complain;
 
-	if (task->tk_status >= 0) {
-		enum nfs3_stable_how committed = hdr->res.verf->committed;
-
-		if (committed == NFS_UNSTABLE) {
-			/*
-			 * We have some uncommitted data on the server at
-			 * this point, so ensure that we keep track of that
-			 * fact irrespective of what later writes do.
-			 */
-			set_bit(NFS_IOHDR_UNSTABLE_WRITES, &hdr->flags);
-		}
-
-		if (committed < hdr->args.stable) {
-			/* We tried a write call, but the server did not
-			 * commit data to stable storage even though we
-			 * requested it.
-			 * Note: There is a known bug in Tru64 < 5.0 in which
-			 *	 the server reports NFS_DATA_SYNC, but performs
-			 *	 NFS_FILE_SYNC. We therefore implement this checking
-			 *	 as a dprintk() in order to avoid filling syslog.
-			 */
-			static unsigned long    complain;
-
-			/* Note this will print the MDS for a DS write */
-			if (time_before(complain, jiffies)) {
-				dprintk("NFS:       faulty NFS server %s:"
-					" (committed = %d) != (stable = %d)\n",
-					NFS_SERVER(inode)->nfs_client->cl_hostname,
-					committed, hdr->args.stable);
-				complain = jiffies + 300 * HZ;
-			}
+		/* Note this will print the MDS for a DS write */
+		if (time_before(complain, jiffies)) {
+			dprintk("NFS:       faulty NFS server %s:"
+				" (committed = %d) != (stable = %d)\n",
+				NFS_SERVER(inode)->nfs_client->cl_hostname,
+				resp->verf->committed, argp->stable);
+			complain = jiffies + 300 * HZ;
 		}
 	}
-
-	/* Deal with the suid/sgid bit corner case */
-	if (nfs_should_remove_suid(inode)) {
-		spin_lock(&inode->i_lock);
-		nfs_set_cache_invalid(inode, NFS_INO_INVALID_MODE
-				| NFS_INO_REVAL_FORCED);
-		spin_unlock(&inode->i_lock);
-	}
-	return 0;
-}
-
-/*
- * This function is called when the WRITE call is complete.
- */
-static void nfs_writeback_result(struct rpc_task *task,
-				 struct nfs_pgio_header *hdr)
-{
-	struct nfs_pgio_args	*argp = &hdr->args;
-	struct nfs_pgio_res	*resp = &hdr->res;
-
-	if (resp->count < argp->count) {
+#endif
+	if (task->tk_status < 0)
+		nfs_set_pgio_error(data->header, task->tk_status, argp->offset);
+	else if (resp->count < argp->count) {
 		static unsigned long    complain;
 
 		/* This a short write! */
-		nfs_inc_stats(hdr->inode, NFSIOS_SHORTWRITE);
+		nfs_inc_stats(inode, NFSIOS_SHORTWRITE);
 
 		/* Has the server at least made some progress? */
 		if (resp->count == 0) {
@@ -1668,21 +1422,14 @@ static void nfs_writeback_result(struct rpc_task *task,
 				       argp->count);
 				complain = jiffies + 300 * HZ;
 			}
-			nfs_set_pgio_error(hdr, -EIO, argp->offset);
+			nfs_set_pgio_error(data->header, -EIO, argp->offset);
 			task->tk_status = -EIO;
 			return;
 		}
-
-		/* For non rpc-based layout drivers, retry-through-MDS */
-		if (!task->tk_ops) {
-			hdr->pnfs_error = -EAGAIN;
-			return;
-		}
-
 		/* Was this an NFSv2 write or an NFSv3 stable write? */
 		if (resp->verf->committed != NFS_UNSTABLE) {
 			/* Resend from where the server left off */
-			hdr->mds_offset += resp->count;
+			data->mds_offset += resp->count;
 			argp->offset += resp->count;
 			argp->pgbase += resp->count;
 			argp->count -= resp->count;
@@ -1692,30 +1439,32 @@ static void nfs_writeback_result(struct rpc_task *task,
 			 */
 			argp->stable = NFS_FILE_SYNC;
 		}
-		resp->count = 0;
-		resp->verf->committed = 0;
 		rpc_restart_call_prepare(task);
 	}
 }
 
-static int wait_on_commit(struct nfs_mds_commit_info *cinfo)
+
+#if IS_ENABLED(CONFIG_NFS_V3) || IS_ENABLED(CONFIG_NFS_V4)
+static int nfs_commit_set_lock(struct nfs_inode *nfsi, int may_wait)
 {
-	return wait_var_event_killable(&cinfo->rpcs_out,
-				       !atomic_read(&cinfo->rpcs_out));
+	int ret;
+
+	if (!test_and_set_bit(NFS_INO_COMMIT, &nfsi->flags))
+		return 1;
+	if (!may_wait)
+		return 0;
+	ret = out_of_line_wait_on_bit_lock(&nfsi->flags,
+				NFS_INO_COMMIT,
+				nfs_wait_bit_killable,
+				TASK_KILLABLE);
+	return (ret < 0) ? ret : 1;
 }
 
-void nfs_commit_begin(struct nfs_mds_commit_info *cinfo)
+static void nfs_commit_clear_lock(struct nfs_inode *nfsi)
 {
-	atomic_inc(&cinfo->rpcs_out);
-}
-
-bool nfs_commit_end(struct nfs_mds_commit_info *cinfo)
-{
-	if (atomic_dec_and_test(&cinfo->rpcs_out)) {
-		wake_up_var(&cinfo->rpcs_out);
-		return true;
-	}
-	return false;
+	clear_bit(NFS_INO_COMMIT, &nfsi->flags);
+	smp_mb__after_clear_bit();
+	wake_up_bit(&nfsi->flags, NFS_INO_COMMIT);
 }
 
 void nfs_commitdata_release(struct nfs_commit_data *data)
@@ -1726,7 +1475,6 @@ void nfs_commitdata_release(struct nfs_commit_data *data)
 EXPORT_SYMBOL_GPL(nfs_commitdata_release);
 
 int nfs_initiate_commit(struct rpc_clnt *clnt, struct nfs_commit_data *data,
-			const struct nfs_rpc_ops *nfs_ops,
 			const struct rpc_call_ops *call_ops,
 			int how, int flags)
 {
@@ -1747,15 +1495,13 @@ int nfs_initiate_commit(struct rpc_clnt *clnt, struct nfs_commit_data *data,
 		.flags = RPC_TASK_ASYNC | flags,
 		.priority = priority,
 	};
-
-	if (nfs_server_capable(data->inode, NFS_CAP_MOVEABLE))
-		task_setup_data.flags |= RPC_TASK_MOVEABLE;
-
 	/* Set up the initial task struct.  */
-	nfs_ops->commit_setup(data, &msg, &task_setup_data.rpc_client);
-	trace_nfs_initiate_commit(data);
+	NFS_PROTO(data->inode)->commit_setup(data, &msg);
 
-	dprintk("NFS: initiated commit call\n");
+	dprintk("NFS: %5u initiated commit call\n", data->task.tk_pid);
+
+	nfs4_state_protect(NFS_SERVER(data->inode)->nfs_client,
+		NFS_SP4_MACH_CRED_COMMIT, &task_setup_data.rpc_client, &msg);
 
 	task = rpc_run_task(&task_setup_data);
 	if (IS_ERR(task))
@@ -1767,18 +1513,6 @@ int nfs_initiate_commit(struct rpc_clnt *clnt, struct nfs_commit_data *data,
 }
 EXPORT_SYMBOL_GPL(nfs_initiate_commit);
 
-static loff_t nfs_get_lwb(struct list_head *head)
-{
-	loff_t lwb = 0;
-	struct nfs_page *req;
-
-	list_for_each_entry(req, head, wb_list)
-		if (lwb < (req_offset(req) + req->wb_bytes))
-			lwb = req_offset(req) + req->wb_bytes;
-
-	return lwb;
-}
-
 /*
  * Set up the argument/result storage required for the RPC call.
  */
@@ -1787,26 +1521,17 @@ void nfs_init_commit(struct nfs_commit_data *data,
 		     struct pnfs_layout_segment *lseg,
 		     struct nfs_commit_info *cinfo)
 {
-	struct nfs_page *first;
-	struct nfs_open_context *ctx;
-	struct inode *inode;
+	struct nfs_page *first = nfs_list_entry(head->next);
+	struct inode *inode = first->wb_context->dentry->d_inode;
 
 	/* Set up the RPC argument and reply structs
 	 * NB: take care not to mess about with data->commit et al. */
 
-	if (head)
-		list_splice_init(head, &data->pages);
-
-	first = nfs_list_entry(data->pages.next);
-	ctx = nfs_req_openctx(first);
-	inode = d_inode(ctx->dentry);
+	list_splice_init(head, &data->pages);
 
 	data->inode	  = inode;
-	data->cred	  = ctx->cred;
+	data->cred	  = first->wb_context->cred;
 	data->lseg	  = lseg; /* reference transferred */
-	/* only set lwb for pnfs commit */
-	if (lseg)
-		data->lwb = nfs_get_lwb(&data->pages);
 	data->mds_ops     = &nfs_commit_ops;
 	data->completion_ops = cinfo->completion_ops;
 	data->dreq	  = cinfo->dreq;
@@ -1815,38 +1540,32 @@ void nfs_init_commit(struct nfs_commit_data *data,
 	/* Note: we always request a commit of the entire inode */
 	data->args.offset = 0;
 	data->args.count  = 0;
-	data->context     = get_nfs_open_context(ctx);
+	data->context     = get_nfs_open_context(first->wb_context);
 	data->res.fattr   = &data->fattr;
 	data->res.verf    = &data->verf;
 	nfs_fattr_init(&data->fattr);
-	nfs_commit_begin(cinfo->mds);
 }
 EXPORT_SYMBOL_GPL(nfs_init_commit);
 
 void nfs_retry_commit(struct list_head *page_list,
 		      struct pnfs_layout_segment *lseg,
-		      struct nfs_commit_info *cinfo,
-		      u32 ds_commit_idx)
+		      struct nfs_commit_info *cinfo)
 {
 	struct nfs_page *req;
 
 	while (!list_empty(page_list)) {
 		req = nfs_list_entry(page_list->next);
 		nfs_list_remove_request(req);
-		nfs_mark_request_commit(req, lseg, cinfo, ds_commit_idx);
-		nfs_folio_clear_commit(nfs_page_to_folio(req));
+		nfs_mark_request_commit(req, lseg, cinfo);
+		if (!cinfo->dreq) {
+			dec_zone_page_state(req->wb_page, NR_UNSTABLE_NFS);
+			dec_bdi_stat(page_file_mapping(req->wb_page)->backing_dev_info,
+				     BDI_RECLAIMABLE);
+		}
 		nfs_unlock_and_release_request(req);
 	}
 }
 EXPORT_SYMBOL_GPL(nfs_retry_commit);
-
-static void nfs_commit_resched_write(struct nfs_commit_info *cinfo,
-				     struct nfs_page *req)
-{
-	struct folio *folio = nfs_page_to_folio(req);
-
-	filemap_dirty_folio(folio_mapping(folio), folio);
-}
 
 /*
  * Commit dirty pages
@@ -1856,25 +1575,21 @@ nfs_commit_list(struct inode *inode, struct list_head *head, int how,
 		struct nfs_commit_info *cinfo)
 {
 	struct nfs_commit_data	*data;
-	unsigned short task_flags = 0;
-
-	/* another commit raced with us */
-	if (list_empty(head))
-		return 0;
 
 	data = nfs_commitdata_alloc();
-	if (!data) {
-		nfs_retry_commit(head, NULL, cinfo, -1);
-		return -ENOMEM;
-	}
+
+	if (!data)
+		goto out_bad;
 
 	/* Set up the argument struct */
 	nfs_init_commit(data, head, NULL, cinfo);
-	if (NFS_SERVER(inode)->nfs_client->cl_minorversion)
-		task_flags = RPC_TASK_MOVEABLE;
-	return nfs_initiate_commit(NFS_CLIENT(inode), data, NFS_PROTO(inode),
-				   data->mds_ops, how,
-				   RPC_TASK_CRED_NOREF | task_flags);
+	atomic_inc(&cinfo->mds->rpcs_out);
+	return nfs_initiate_commit(NFS_CLIENT(inode), data, data->mds_ops,
+				   how, 0);
+ out_bad:
+	nfs_retry_commit(head, NULL, cinfo);
+	cinfo->completion_ops->error_cleanup(NFS_I(inode));
+	return -ENOMEM;
 }
 
 /*
@@ -1884,66 +1599,54 @@ static void nfs_commit_done(struct rpc_task *task, void *calldata)
 {
 	struct nfs_commit_data	*data = calldata;
 
+        dprintk("NFS: %5u nfs_commit_done (status %d)\n",
+                                task->tk_pid, task->tk_status);
+
 	/* Call the NFS version-specific code */
 	NFS_PROTO(data->inode)->commit_done(task, data);
-	trace_nfs_commit_done(task, data);
 }
 
 static void nfs_commit_release_pages(struct nfs_commit_data *data)
 {
-	const struct nfs_writeverf *verf = data->res.verf;
 	struct nfs_page	*req;
 	int status = data->task.tk_status;
 	struct nfs_commit_info cinfo;
-	struct nfs_server *nfss;
-	struct folio *folio;
 
 	while (!list_empty(&data->pages)) {
 		req = nfs_list_entry(data->pages.next);
 		nfs_list_remove_request(req);
-		folio = nfs_page_to_folio(req);
-		nfs_folio_clear_commit(folio);
+		nfs_clear_page_commit(req->wb_page);
 
 		dprintk("NFS:       commit (%s/%llu %d@%lld)",
-			nfs_req_openctx(req)->dentry->d_sb->s_id,
-			(unsigned long long)NFS_FILEID(d_inode(nfs_req_openctx(req)->dentry)),
+			req->wb_context->dentry->d_sb->s_id,
+			(unsigned long long)NFS_FILEID(req->wb_context->dentry->d_inode),
 			req->wb_bytes,
 			(long long)req_offset(req));
 		if (status < 0) {
-			if (folio) {
-				trace_nfs_commit_error(data->inode, req,
-						       status);
-				nfs_mapping_set_error(folio, status);
-				nfs_inode_remove_request(req);
-			}
-			dprintk_cont(", error = %d\n", status);
+			nfs_context_set_write_error(req->wb_context, status);
+			nfs_inode_remove_request(req);
+			dprintk(", error = %d\n", status);
 			goto next;
 		}
 
 		/* Okay, COMMIT succeeded, apparently. Check the verifier
 		 * returned by the server against all stored verfs. */
-		if (nfs_write_match_verf(verf, req)) {
+		if (!memcmp(&req->wb_verf, &data->verf.verifier, sizeof(req->wb_verf))) {
 			/* We have a match */
-			if (folio)
-				nfs_inode_remove_request(req);
-			dprintk_cont(" OK\n");
+			nfs_inode_remove_request(req);
+			dprintk(" OK\n");
 			goto next;
 		}
 		/* We have a mismatch. Write the page again */
-		dprintk_cont(" mismatch\n");
+		dprintk(" mismatch\n");
 		nfs_mark_request_dirty(req);
-		atomic_long_inc(&NFS_I(data->inode)->redirtied_pages);
+		set_bit(NFS_CONTEXT_RESEND_WRITES, &req->wb_context->flags);
 	next:
 		nfs_unlock_and_release_request(req);
-		/* Latency breaker */
-		cond_resched();
 	}
-	nfss = NFS_SERVER(data->inode);
-	if (atomic_long_read(&nfss->writeback) < NFS_CONGESTION_OFF_THRESH)
-		nfss->write_congested = 0;
-
 	nfs_init_cinfo(&cinfo, data->inode, data->dreq);
-	nfs_commit_end(cinfo.mds);
+	if (atomic_dec_and_test(&cinfo.mds->rpcs_out))
+		nfs_commit_clear_lock(NFS_I(data->inode));
 }
 
 static void nfs_commit_release(void *calldata)
@@ -1962,7 +1665,7 @@ static const struct rpc_call_ops nfs_commit_ops = {
 
 static const struct nfs_commit_completion_ops nfs_commit_completion_ops = {
 	.completion = nfs_commit_release_pages,
-	.resched_write = nfs_commit_resched_write,
+	.error_cleanup = nfs_commit_clear_lock,
 };
 
 int nfs_generic_commit_list(struct inode *inode, struct list_head *head,
@@ -1976,255 +1679,207 @@ int nfs_generic_commit_list(struct inode *inode, struct list_head *head,
 	return status;
 }
 
-static int __nfs_commit_inode(struct inode *inode, int how,
-		struct writeback_control *wbc)
+int nfs_commit_inode(struct inode *inode, int how)
 {
 	LIST_HEAD(head);
 	struct nfs_commit_info cinfo;
 	int may_wait = how & FLUSH_SYNC;
-	int ret, nscan;
+	int res;
 
-	how &= ~FLUSH_SYNC;
+	res = nfs_commit_set_lock(NFS_I(inode), may_wait);
+	if (res <= 0)
+		goto out_mark_dirty;
 	nfs_init_cinfo_from_inode(&cinfo, inode);
-	nfs_commit_begin(cinfo.mds);
-	for (;;) {
-		ret = nscan = nfs_scan_commit(inode, &head, &cinfo);
-		if (ret <= 0)
-			break;
-		ret = nfs_generic_commit_list(inode, &head, how, &cinfo);
-		if (ret < 0)
-			break;
-		ret = 0;
-		if (wbc && wbc->sync_mode == WB_SYNC_NONE) {
-			if (nscan < wbc->nr_to_write)
-				wbc->nr_to_write -= nscan;
-			else
-				wbc->nr_to_write = 0;
-		}
-		if (nscan < INT_MAX)
-			break;
-		cond_resched();
-	}
-	nfs_commit_end(cinfo.mds);
-	if (ret || !may_wait)
-		return ret;
-	return wait_on_commit(cinfo.mds);
+	res = nfs_scan_commit(inode, &head, &cinfo);
+	if (res) {
+		int error;
+
+		error = nfs_generic_commit_list(inode, &head, how, &cinfo);
+		if (error < 0)
+			return error;
+		if (!may_wait)
+			goto out_mark_dirty;
+		error = wait_on_bit(&NFS_I(inode)->flags,
+				NFS_INO_COMMIT,
+				nfs_wait_bit_killable,
+				TASK_KILLABLE);
+		if (error < 0)
+			return error;
+	} else
+		nfs_commit_clear_lock(NFS_I(inode));
+	return res;
+	/* Note: If we exit without ensuring that the commit is complete,
+	 * we must mark the inode as dirty. Otherwise, future calls to
+	 * sync_inode() with the WB_SYNC_ALL flag set will fail to ensure
+	 * that the data is on the disk.
+	 */
+out_mark_dirty:
+	__mark_inode_dirty(inode, I_DIRTY_DATASYNC);
+	return res;
 }
 
-int nfs_commit_inode(struct inode *inode, int how)
-{
-	return __nfs_commit_inode(inode, how, NULL);
-}
-EXPORT_SYMBOL_GPL(nfs_commit_inode);
-
-int nfs_write_inode(struct inode *inode, struct writeback_control *wbc)
+static int nfs_commit_unstable_pages(struct inode *inode, struct writeback_control *wbc)
 {
 	struct nfs_inode *nfsi = NFS_I(inode);
 	int flags = FLUSH_SYNC;
 	int ret = 0;
 
-	if (wbc->sync_mode == WB_SYNC_NONE) {
-		/* no commits means nothing needs to be done */
-		if (!atomic_long_read(&nfsi->commit_info.ncommit))
-			goto check_requests_outstanding;
+	/* no commits means nothing needs to be done */
+	if (!nfsi->commit_info.ncommit)
+		return ret;
 
+	if (wbc->sync_mode == WB_SYNC_NONE) {
 		/* Don't commit yet if this is a non-blocking flush and there
 		 * are a lot of outstanding writes for this mapping.
 		 */
-		if (mapping_tagged(inode->i_mapping, PAGECACHE_TAG_WRITEBACK))
+		if (nfsi->commit_info.ncommit <= (nfsi->npages >> 1))
 			goto out_mark_dirty;
 
 		/* don't wait for the COMMIT response */
 		flags = 0;
 	}
 
-	ret = __nfs_commit_inode(inode, flags, wbc);
-	if (!ret) {
-		if (flags & FLUSH_SYNC)
-			return 0;
-	} else if (atomic_long_read(&nfsi->commit_info.ncommit))
-		goto out_mark_dirty;
-
-check_requests_outstanding:
-	if (!atomic_read(&nfsi->commit_info.rpcs_out))
-		return ret;
+	ret = nfs_commit_inode(inode, flags);
+	if (ret >= 0) {
+		if (wbc->sync_mode == WB_SYNC_NONE) {
+			if (ret < wbc->nr_to_write)
+				wbc->nr_to_write -= ret;
+			else
+				wbc->nr_to_write = 0;
+		}
+		return 0;
+	}
 out_mark_dirty:
 	__mark_inode_dirty(inode, I_DIRTY_DATASYNC);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(nfs_write_inode);
-
-/*
- * Wrapper for filemap_write_and_wait_range()
- *
- * Needed for pNFS in order to ensure data becomes visible to the
- * client.
- */
-int nfs_filemap_write_and_wait_range(struct address_space *mapping,
-		loff_t lstart, loff_t lend)
+#else
+static int nfs_commit_unstable_pages(struct inode *inode, struct writeback_control *wbc)
 {
-	int ret;
-
-	ret = filemap_write_and_wait_range(mapping, lstart, lend);
-	if (ret == 0)
-		ret = pnfs_sync_inode(mapping->host, true);
-	return ret;
+	return 0;
 }
-EXPORT_SYMBOL_GPL(nfs_filemap_write_and_wait_range);
+#endif
+
+int nfs_write_inode(struct inode *inode, struct writeback_control *wbc)
+{
+	return nfs_commit_unstable_pages(inode, wbc);
+}
+EXPORT_SYMBOL_GPL(nfs_write_inode);
 
 /*
  * flush the inode to disk.
  */
 int nfs_wb_all(struct inode *inode)
 {
+	struct writeback_control wbc = {
+		.sync_mode = WB_SYNC_ALL,
+		.nr_to_write = LONG_MAX,
+		.range_start = 0,
+		.range_end = LLONG_MAX,
+	};
 	int ret;
 
 	trace_nfs_writeback_inode_enter(inode);
 
-	ret = filemap_write_and_wait(inode->i_mapping);
-	if (ret)
-		goto out;
-	ret = nfs_commit_inode(inode, FLUSH_SYNC);
-	if (ret < 0)
-		goto out;
-	pnfs_sync_inode(inode, true);
-	ret = 0;
+	ret = sync_inode(inode, &wbc);
 
-out:
 	trace_nfs_writeback_inode_exit(inode, ret);
 	return ret;
 }
 EXPORT_SYMBOL_GPL(nfs_wb_all);
 
-int nfs_wb_folio_cancel(struct inode *inode, struct folio *folio)
+int nfs_wb_page_cancel(struct inode *inode, struct page *page)
 {
 	struct nfs_page *req;
 	int ret = 0;
 
-	folio_wait_writeback(folio);
-
-	/* blocking call to cancel all requests and join to a single (head)
-	 * request */
-	req = nfs_lock_and_join_requests(folio);
-
-	if (IS_ERR(req)) {
-		ret = PTR_ERR(req);
-	} else if (req) {
-		/* all requests from this folio have been cancelled by
-		 * nfs_lock_and_join_requests, so just remove the head
-		 * request from the inode / page_private pointer and
-		 * release it */
-		nfs_inode_remove_request(req);
-		nfs_unlock_and_release_request(req);
+	for (;;) {
+		wait_on_page_writeback(page);
+		req = nfs_page_find_request(page);
+		if (req == NULL)
+			break;
+		if (nfs_lock_request(req)) {
+			nfs_clear_request_commit(req);
+			nfs_inode_remove_request(req);
+			/*
+			 * In case nfs_inode_remove_request has marked the
+			 * page as being dirty
+			 */
+			cancel_dirty_page(page, PAGE_CACHE_SIZE);
+			nfs_unlock_and_release_request(req);
+			break;
+		}
+		ret = nfs_wait_on_request(req);
+		nfs_release_request(req);
+		if (ret < 0)
+			break;
 	}
-
 	return ret;
 }
 
-/**
- * nfs_wb_folio_reclaim - Write back all requests on one page
- * @inode: pointer to page
- * @folio: pointer to folio
- *
- * Assumes that the folio has been locked by the caller
+/*
+ * Write back all requests on one page - we do this before reading it.
  */
-int nfs_wb_folio_reclaim(struct inode *inode, struct folio *folio)
+int nfs_wb_page(struct inode *inode, struct page *page)
 {
-	loff_t range_start = folio_pos(folio);
-	size_t len = folio_size(folio);
+	loff_t range_start = page_file_offset(page);
+	loff_t range_end = range_start + (loff_t)(PAGE_CACHE_SIZE - 1);
 	struct writeback_control wbc = {
 		.sync_mode = WB_SYNC_ALL,
 		.nr_to_write = 0,
 		.range_start = range_start,
-		.range_end = range_start + len - 1,
-		.for_sync = 1,
+		.range_end = range_end,
 	};
 	int ret;
 
-	if (folio_test_writeback(folio))
-		return -EBUSY;
-	if (folio_clear_dirty_for_io(folio)) {
-		trace_nfs_writeback_folio_reclaim(inode, range_start, len);
-		ret = nfs_writepage_locked(folio, &wbc);
-		trace_nfs_writeback_folio_reclaim_done(inode, range_start, len,
-						       ret);
-		return ret;
-	}
-	nfs_commit_inode(inode, 0);
-	return 0;
-}
-
-/**
- * nfs_wb_folio - Write back all requests on one page
- * @inode: pointer to page
- * @folio: pointer to folio
- *
- * Assumes that the folio has been locked by the caller, and will
- * not unlock it.
- */
-int nfs_wb_folio(struct inode *inode, struct folio *folio)
-{
-	loff_t range_start = folio_pos(folio);
-	size_t len = folio_size(folio);
-	struct writeback_control wbc = {
-		.sync_mode = WB_SYNC_ALL,
-		.nr_to_write = 0,
-		.range_start = range_start,
-		.range_end = range_start + len - 1,
-	};
-	int ret;
-
-	trace_nfs_writeback_folio(inode, range_start, len);
+	trace_nfs_writeback_page_enter(inode);
 
 	for (;;) {
-		folio_wait_writeback(folio);
-		if (folio_clear_dirty_for_io(folio)) {
-			ret = nfs_writepage_locked(folio, &wbc);
+		wait_on_page_writeback(page);
+		if (clear_page_dirty_for_io(page)) {
+			ret = nfs_writepage_locked(page, &wbc);
 			if (ret < 0)
 				goto out_error;
 			continue;
 		}
 		ret = 0;
-		if (!folio_test_private(folio))
+		if (!PagePrivate(page))
 			break;
 		ret = nfs_commit_inode(inode, FLUSH_SYNC);
 		if (ret < 0)
 			goto out_error;
 	}
 out_error:
-	trace_nfs_writeback_folio_done(inode, range_start, len, ret);
+	trace_nfs_writeback_page_exit(inode, ret);
 	return ret;
 }
 
 #ifdef CONFIG_MIGRATION
-int nfs_migrate_folio(struct address_space *mapping, struct folio *dst,
-		struct folio *src, enum migrate_mode mode)
+int nfs_migrate_page(struct address_space *mapping, struct page *newpage,
+		struct page *page, enum migrate_mode mode)
 {
 	/*
-	 * If the private flag is set, the folio is currently associated with
+	 * If PagePrivate is set, then the page is currently associated with
 	 * an in-progress read or write request. Don't try to migrate it.
 	 *
 	 * FIXME: we could do this in principle, but we'll need a way to ensure
 	 *        that we can safely release the inode reference while holding
-	 *        the folio lock.
+	 *        the page lock.
 	 */
-	if (folio_test_private(src))
+	if (PagePrivate(page))
 		return -EBUSY;
 
-	if (folio_test_fscache(src)) {
-		if (mode == MIGRATE_ASYNC)
-			return -EBUSY;
-		folio_wait_fscache(src);
-	}
+	if (!nfs_fscache_release_page(page, GFP_KERNEL))
+		return -EBUSY;
 
-	return migrate_folio(mapping, dst, src, mode);
+	return migrate_page(mapping, newpage, page, mode);
 }
 #endif
 
 int __init nfs_init_writepagecache(void)
 {
 	nfs_wdata_cachep = kmem_cache_create("nfs_write_data",
-					     sizeof(struct nfs_pgio_header),
+					     sizeof(struct nfs_write_header),
 					     0, SLAB_HWCACHE_ALIGN,
 					     NULL);
 	if (nfs_wdata_cachep == NULL)
@@ -2263,7 +1918,7 @@ int __init nfs_init_writepagecache(void)
 	 * This allows larger machines to have larger/more transfers.
 	 * Limit the default to 256M
 	 */
-	nfs_congestion_kb = (16*int_sqrt(totalram_pages())) << (PAGE_SHIFT-10);
+	nfs_congestion_kb = (16*int_sqrt(totalram_pages)) << (PAGE_SHIFT-10);
 	if (nfs_congestion_kb > 256*1024)
 		nfs_congestion_kb = 256*1024;
 
@@ -2286,10 +1941,3 @@ void nfs_destroy_writepagecache(void)
 	kmem_cache_destroy(nfs_wdata_cachep);
 }
 
-static const struct nfs_rw_ops nfs_rw_write_ops = {
-	.rw_alloc_header	= nfs_writehdr_alloc,
-	.rw_free_header		= nfs_writehdr_free,
-	.rw_done		= nfs_writeback_done,
-	.rw_result		= nfs_writeback_result,
-	.rw_initiate		= nfs_initiate_write,
-};

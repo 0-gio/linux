@@ -1,8 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * arch/arm/mm/cache-feroceon-l2.c - Feroceon L2 cache controller support
  *
  * Copyright (C) 2008 Marvell Semiconductor
+ *
+ * This file is licensed under the terms of the GNU General Public
+ * License version 2.  This program is licensed "as is" without any
+ * warranty of any kind, whether express or implied.
  *
  * References:
  * - Unified Layer 2 Cache for Feroceon CPU Cores,
@@ -10,15 +13,10 @@
  */
 
 #include <linux/init.h>
-#include <linux/of.h>
-#include <linux/of_address.h>
 #include <linux/highmem.h>
-#include <linux/io.h>
 #include <asm/cacheflush.h>
 #include <asm/cp15.h>
-#include <asm/hardware/cache-feroceon-l2.h>
-
-#define L2_WRITETHROUGH_KIRKWOOD	BIT(4)
+#include <plat/cache-feroceon-l2.h>
 
 /*
  * Low-level cache maintenance operations.
@@ -310,7 +308,7 @@ static void __init disable_l2_prefetch(void)
 	 */
 	u = read_extra_features();
 	if (!(u & 0x01000000)) {
-		pr_info("Feroceon L2: Disabling L2 prefetch.\n");
+		printk(KERN_INFO "Feroceon L2: Disabling L2 prefetch.\n");
 		write_extra_features(u | 0x01000000);
 	}
 }
@@ -323,7 +321,7 @@ static void __init enable_l2(void)
 	if (!(u & 0x00400000)) {
 		int i, d;
 
-		pr_info("Feroceon L2: Enabling L2\n");
+		printk(KERN_INFO "Feroceon L2: Enabling L2\n");
 
 		d = flush_and_disable_dcache();
 		i = invalidate_and_disable_icache();
@@ -333,9 +331,7 @@ static void __init enable_l2(void)
 			enable_icache();
 		if (d)
 			enable_dcache();
-	} else
-		pr_err(FW_BUG
-		       "Feroceon L2: bootloader left the L2 cache on!\n");
+	}
 }
 
 void __init feroceon_l2_init(int __l2_wt_override)
@@ -347,43 +343,10 @@ void __init feroceon_l2_init(int __l2_wt_override)
 	outer_cache.inv_range = feroceon_l2_inv_range;
 	outer_cache.clean_range = feroceon_l2_clean_range;
 	outer_cache.flush_range = feroceon_l2_flush_range;
+	outer_cache.inv_all = l2_inv_all;
 
 	enable_l2();
 
-	pr_info("Feroceon L2: Cache support initialised%s.\n",
+	printk(KERN_INFO "Feroceon L2: Cache support initialised%s.\n",
 			 l2_wt_override ? ", in WT override mode" : "");
 }
-#ifdef CONFIG_OF
-static const struct of_device_id feroceon_ids[] __initconst = {
-	{ .compatible = "marvell,kirkwood-cache"},
-	{ .compatible = "marvell,feroceon-cache"},
-	{}
-};
-
-int __init feroceon_of_init(void)
-{
-	struct device_node *node;
-	void __iomem *base;
-	bool l2_wt_override = false;
-
-#if defined(CONFIG_CACHE_FEROCEON_L2_WRITETHROUGH)
-	l2_wt_override = true;
-#endif
-
-	node = of_find_matching_node(NULL, feroceon_ids);
-	if (node && of_device_is_compatible(node, "marvell,kirkwood-cache")) {
-		base = of_iomap(node, 0);
-		if (!base)
-			return -ENOMEM;
-
-		if (l2_wt_override)
-			writel(readl(base) | L2_WRITETHROUGH_KIRKWOOD, base);
-		else
-			writel(readl(base) & ~L2_WRITETHROUGH_KIRKWOOD, base);
-	}
-
-	feroceon_l2_init(l2_wt_override);
-
-	return 0;
-}
-#endif

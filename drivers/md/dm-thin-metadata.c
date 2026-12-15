@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2011-2012 Red Hat, Inc.
  *
@@ -15,8 +14,7 @@
 #include <linux/device-mapper.h>
 #include <linux/workqueue.h>
 
-/*
- *--------------------------------------------------------------------------
+/*--------------------------------------------------------------------------
  * As far as the metadata goes, there is:
  *
  * - A superblock in block zero, taking up fewer than 512 bytes for
@@ -30,7 +28,7 @@
  *
  * - A hierarchical btree, with 2 levels which effectively maps (thin
  *   dev id, virtual block) -> block_time.  Block time is a 64-bit
- *   field holding the time in the low 24 bits, and block in the top 40
+ *   field holding the time in the low 24 bits, and block in the top 48
  *   bits.
  *
  * BTrees consist solely of btree_nodes, that fill a block.  Some are
@@ -72,25 +70,21 @@
  *
  * All metadata io is in THIN_METADATA_BLOCK_SIZE sized/aligned chunks
  * from the block manager.
- *--------------------------------------------------------------------------
- */
+ *--------------------------------------------------------------------------*/
 
 #define DM_MSG_PREFIX   "thin metadata"
 
 #define THIN_SUPERBLOCK_MAGIC 27022010
 #define THIN_SUPERBLOCK_LOCATION 0
 #define THIN_VERSION 2
+#define THIN_METADATA_CACHE_SIZE 64
 #define SECTOR_TO_BLOCK_SHIFT 3
 
 /*
- * For btree insert:
  *  3 for btree insert +
  *  2 for btree lookup used within space map
- * For btree remove:
- *  2 for shadow spine +
- *  4 for rebalance 3 child node
  */
-#define THIN_MAX_CONCURRENT_LOCKS 6
+#define THIN_MAX_CONCURRENT_LOCKS 5
 
 /* This should be plenty */
 #define SPACE_MAP_ROOT_SIZE 128
@@ -190,21 +184,7 @@ struct dm_pool_metadata {
 	uint64_t trans_id;
 	unsigned long flags;
 	sector_t data_block_size;
-
-	/*
-	 * Pre-commit callback.
-	 *
-	 * This allows the thin provisioning target to run a callback before
-	 * the metadata are committed.
-	 */
-	dm_pool_pre_commit_fn pre_commit_fn;
-	void *pre_commit_context;
-
-	/*
-	 * We reserve a section of the metadata for commit overhead.
-	 * All reported space does *not* include this.
-	 */
-	dm_block_t metadata_reserve;
+	bool read_only:1;
 
 	/*
 	 * Set if a transaction has to be aborted but the attempt to roll back
@@ -212,13 +192,6 @@ struct dm_pool_metadata {
 	 * operation possible in this state is the closing of the device.
 	 */
 	bool fail_io:1;
-
-	/*
-	 * Set once a thin-pool has been accessed through one of the interfaces
-	 * that imply the pool is in-service (e.g. thin devices created/deleted,
-	 * thin-pool message, metadata snapshots, etc).
-	 */
-	bool in_service:1;
 
 	/*
 	 * Reading the space map roots can fail, so we read it into these
@@ -242,11 +215,10 @@ struct dm_thin_device {
 	uint32_t snapshotted_time;
 };
 
-/*
- *--------------------------------------------------------------
+/*----------------------------------------------------------------
  * superblock validator
- *--------------------------------------------------------------
- */
+ *--------------------------------------------------------------*/
+
 #define SUPERBLOCK_CSUM_XOR 160774
 
 static void sb_prepare_for_write(struct dm_block_validator *v,
@@ -269,15 +241,15 @@ static int sb_check(struct dm_block_validator *v,
 	__le32 csum_le;
 
 	if (dm_block_location(b) != le64_to_cpu(disk_super->blocknr)) {
-		DMERR("%s failed: blocknr %llu: wanted %llu",
-		      __func__, le64_to_cpu(disk_super->blocknr),
+		DMERR("sb_check failed: blocknr %llu: "
+		      "wanted %llu", le64_to_cpu(disk_super->blocknr),
 		      (unsigned long long)dm_block_location(b));
 		return -ENOTBLK;
 	}
 
 	if (le64_to_cpu(disk_super->magic) != THIN_SUPERBLOCK_MAGIC) {
-		DMERR("%s failed: magic %llu: wanted %llu",
-		      __func__, le64_to_cpu(disk_super->magic),
+		DMERR("sb_check failed: magic %llu: "
+		      "wanted %llu", le64_to_cpu(disk_super->magic),
 		      (unsigned long long)THIN_SUPERBLOCK_MAGIC);
 		return -EILSEQ;
 	}
@@ -286,8 +258,8 @@ static int sb_check(struct dm_block_validator *v,
 					     block_size - sizeof(__le32),
 					     SUPERBLOCK_CSUM_XOR));
 	if (csum_le != disk_super->csum) {
-		DMERR("%s failed: csum %u: wanted %u",
-		      __func__, le32_to_cpu(csum_le), le32_to_cpu(disk_super->csum));
+		DMERR("sb_check failed: csum %u: wanted %u",
+		      le32_to_cpu(csum_le), le32_to_cpu(disk_super->csum));
 		return -EILSEQ;
 	}
 
@@ -300,11 +272,10 @@ static struct dm_block_validator sb_validator = {
 	.check = sb_check
 };
 
-/*
- *--------------------------------------------------------------
+/*----------------------------------------------------------------
  * Methods for the btree value types
- *--------------------------------------------------------------
- */
+ *--------------------------------------------------------------*/
+
 static uint64_t pack_block_time(dm_block_t b, uint32_t t)
 {
 	return (b << 24) | t;
@@ -316,53 +287,28 @@ static void unpack_block_time(uint64_t v, dm_block_t *b, uint32_t *t)
 	*t = v & ((1 << 24) - 1);
 }
 
-/*
- * It's more efficient to call dm_sm_{inc,dec}_blocks as few times as
- * possible.  'with_runs' reads contiguous runs of blocks, and calls the
- * given sm function.
- */
-typedef int (*run_fn)(struct dm_space_map *, dm_block_t, dm_block_t);
-
-static void with_runs(struct dm_space_map *sm, const __le64 *value_le, unsigned int count, run_fn fn)
+static void data_block_inc(void *context, const void *value_le)
 {
-	uint64_t b, begin, end;
+	struct dm_space_map *sm = context;
+	__le64 v_le;
+	uint64_t b;
 	uint32_t t;
-	bool in_run = false;
-	unsigned int i;
 
-	for (i = 0; i < count; i++, value_le++) {
-		/* We know value_le is 8 byte aligned */
-		unpack_block_time(le64_to_cpu(*value_le), &b, &t);
-
-		if (in_run) {
-			if (b == end) {
-				end++;
-			} else {
-				fn(sm, begin, end);
-				begin = b;
-				end = b + 1;
-			}
-		} else {
-			in_run = true;
-			begin = b;
-			end = b + 1;
-		}
-	}
-
-	if (in_run)
-		fn(sm, begin, end);
+	memcpy(&v_le, value_le, sizeof(v_le));
+	unpack_block_time(le64_to_cpu(v_le), &b, &t);
+	dm_sm_inc_block(sm, b);
 }
 
-static void data_block_inc(void *context, const void *value_le, unsigned int count)
+static void data_block_dec(void *context, const void *value_le)
 {
-	with_runs((struct dm_space_map *) context,
-		  (const __le64 *) value_le, count, dm_sm_inc_blocks);
-}
+	struct dm_space_map *sm = context;
+	__le64 v_le;
+	uint64_t b;
+	uint32_t t;
 
-static void data_block_dec(void *context, const void *value_le, unsigned int count)
-{
-	with_runs((struct dm_space_map *) context,
-		  (const __le64 *) value_le, count, dm_sm_dec_blocks);
+	memcpy(&v_le, value_le, sizeof(v_le));
+	unpack_block_time(le64_to_cpu(v_le), &b, &t);
+	dm_sm_dec_block(sm, b);
 }
 
 static int data_block_equal(void *context, const void *value1_le, const void *value2_le)
@@ -379,60 +325,36 @@ static int data_block_equal(void *context, const void *value1_le, const void *va
 	return b1 == b2;
 }
 
-static void subtree_inc(void *context, const void *value, unsigned int count)
+static void subtree_inc(void *context, const void *value)
 {
 	struct dm_btree_info *info = context;
-	const __le64 *root_le = value;
-	unsigned int i;
+	__le64 root_le;
+	uint64_t root;
 
-	for (i = 0; i < count; i++, root_le++)
-		dm_tm_inc(info->tm, le64_to_cpu(*root_le));
+	memcpy(&root_le, value, sizeof(root_le));
+	root = le64_to_cpu(root_le);
+	dm_tm_inc(info->tm, root);
 }
 
-static void subtree_dec(void *context, const void *value, unsigned int count)
+static void subtree_dec(void *context, const void *value)
 {
 	struct dm_btree_info *info = context;
-	const __le64 *root_le = value;
-	unsigned int i;
+	__le64 root_le;
+	uint64_t root;
 
-	for (i = 0; i < count; i++, root_le++)
-		if (dm_btree_del(info, le64_to_cpu(*root_le)))
-			DMERR("btree delete failed");
+	memcpy(&root_le, value, sizeof(root_le));
+	root = le64_to_cpu(root_le);
+	if (dm_btree_del(info, root))
+		DMERR("btree delete failed\n");
 }
 
 static int subtree_equal(void *context, const void *value1_le, const void *value2_le)
 {
 	__le64 v1_le, v2_le;
-
 	memcpy(&v1_le, value1_le, sizeof(v1_le));
 	memcpy(&v2_le, value2_le, sizeof(v2_le));
 
 	return v1_le == v2_le;
-}
-
-/*----------------------------------------------------------------*/
-
-/*
- * Variant that is used for in-core only changes or code that
- * shouldn't put the pool in service on its own (e.g. commit).
- */
-static inline void pmd_write_lock_in_core(struct dm_pool_metadata *pmd)
-	__acquires(pmd->root_lock)
-{
-	down_write(&pmd->root_lock);
-}
-
-static inline void pmd_write_lock(struct dm_pool_metadata *pmd)
-{
-	pmd_write_lock_in_core(pmd);
-	if (unlikely(!pmd->in_service))
-		pmd->in_service = true;
-}
-
-static inline void pmd_write_unlock(struct dm_pool_metadata *pmd)
-	__releases(pmd->root_lock)
-{
-	up_write(&pmd->root_lock);
 }
 
 /*----------------------------------------------------------------*/
@@ -454,10 +376,10 @@ static int superblock_lock(struct dm_pool_metadata *pmd,
 static int __superblock_all_zeroes(struct dm_block_manager *bm, int *result)
 {
 	int r;
-	unsigned int i;
+	unsigned i;
 	struct dm_block *b;
 	__le64 *data_le, zero = cpu_to_le64(0);
-	unsigned int block_size = dm_bm_block_size(bm) / sizeof(__le64);
+	unsigned block_size = dm_bm_block_size(bm) / sizeof(__le64);
 
 	/*
 	 * We can't use a validator here - it may be all zeroes.
@@ -475,9 +397,7 @@ static int __superblock_all_zeroes(struct dm_block_manager *bm, int *result)
 		}
 	}
 
-	dm_bm_unlock(b);
-
-	return 0;
+	return dm_bm_unlock(b);
 }
 
 static void __setup_btree_details(struct dm_pool_metadata *pmd)
@@ -555,7 +475,7 @@ static int __write_initial_superblock(struct dm_pool_metadata *pmd)
 	int r;
 	struct dm_block *sblock;
 	struct thin_disk_superblock *disk_super;
-	sector_t bdev_size = bdev_nr_sectors(pmd->bdev);
+	sector_t bdev_size = i_size_read(pmd->bdev->bd_inode) >> SECTOR_SHIFT;
 
 	if (bdev_size > THIN_METADATA_MAX_SECTORS)
 		bdev_size = THIN_METADATA_MAX_SECTORS;
@@ -564,11 +484,11 @@ static int __write_initial_superblock(struct dm_pool_metadata *pmd)
 	if (r < 0)
 		return r;
 
-	r = dm_tm_pre_commit(pmd->tm);
+	r = save_sm_roots(pmd);
 	if (r < 0)
 		return r;
 
-	r = save_sm_roots(pmd);
+	r = dm_tm_pre_commit(pmd->tm);
 	if (r < 0)
 		return r;
 
@@ -603,8 +523,6 @@ static int __format_metadata(struct dm_pool_metadata *pmd)
 	r = dm_tm_create_with_sm(pmd->bm, THIN_SUPERBLOCK_LOCATION,
 				 &pmd->tm, &pmd->metadata_sm);
 	if (r < 0) {
-		pmd->tm = NULL;
-		pmd->metadata_sm = NULL;
 		DMERR("tm_create_with_sm failed");
 		return r;
 	}
@@ -613,7 +531,6 @@ static int __format_metadata(struct dm_pool_metadata *pmd)
 	if (IS_ERR(pmd->data_sm)) {
 		DMERR("sm_disk_create failed");
 		r = PTR_ERR(pmd->data_sm);
-		pmd->data_sm = NULL;
 		goto bad_cleanup_tm;
 	}
 
@@ -644,15 +561,11 @@ static int __format_metadata(struct dm_pool_metadata *pmd)
 
 bad_cleanup_nb_tm:
 	dm_tm_destroy(pmd->nb_tm);
-	pmd->nb_tm = NULL;
 bad_cleanup_data_sm:
 	dm_sm_destroy(pmd->data_sm);
-	pmd->data_sm = NULL;
 bad_cleanup_tm:
 	dm_tm_destroy(pmd->tm);
-	pmd->tm = NULL;
 	dm_sm_destroy(pmd->metadata_sm);
-	pmd->metadata_sm = NULL;
 
 	return r;
 }
@@ -672,7 +585,7 @@ static int __check_incompat_features(struct thin_disk_superblock *disk_super,
 	/*
 	 * Check for read-only metadata to skip the following RDWR checks.
 	 */
-	if (bdev_read_only(pmd->bdev))
+	if (get_disk_ro(pmd->bdev->bd_disk))
 		return 0;
 
 	features = le32_to_cpu(disk_super->compat_ro_flags) & ~THIN_FEATURE_COMPAT_RO_SUPP;
@@ -718,8 +631,6 @@ static int __open_metadata(struct dm_pool_metadata *pmd)
 			       sizeof(disk_super->metadata_space_map_root),
 			       &pmd->tm, &pmd->metadata_sm);
 	if (r < 0) {
-		pmd->tm = NULL;
-		pmd->metadata_sm = NULL;
 		DMERR("tm_open_with_sm failed");
 		goto bad_unlock_sblock;
 	}
@@ -729,7 +640,6 @@ static int __open_metadata(struct dm_pool_metadata *pmd)
 	if (IS_ERR(pmd->data_sm)) {
 		DMERR("sm_disk_open failed");
 		r = PTR_ERR(pmd->data_sm);
-		pmd->data_sm = NULL;
 		goto bad_cleanup_tm;
 	}
 
@@ -740,28 +650,14 @@ static int __open_metadata(struct dm_pool_metadata *pmd)
 		goto bad_cleanup_data_sm;
 	}
 
-	/*
-	 * For pool metadata opening process, root setting is redundant
-	 * because it will be set again in __begin_transaction(). But dm
-	 * pool aborting process really needs to get last transaction's
-	 * root to avoid accessing broken btree.
-	 */
-	pmd->root = le64_to_cpu(disk_super->data_mapping_root);
-	pmd->details_root = le64_to_cpu(disk_super->device_details_root);
-
 	__setup_btree_details(pmd);
-	dm_bm_unlock(sblock);
-
-	return 0;
+	return dm_bm_unlock(sblock);
 
 bad_cleanup_data_sm:
 	dm_sm_destroy(pmd->data_sm);
-	pmd->data_sm = NULL;
 bad_cleanup_tm:
 	dm_tm_destroy(pmd->tm);
-	pmd->tm = NULL;
 	dm_sm_destroy(pmd->metadata_sm);
-	pmd->metadata_sm = NULL;
 bad_unlock_sblock:
 	dm_bm_unlock(sblock);
 
@@ -787,36 +683,27 @@ static int __create_persistent_data_objects(struct dm_pool_metadata *pmd, bool f
 	int r;
 
 	pmd->bm = dm_block_manager_create(pmd->bdev, THIN_METADATA_BLOCK_SIZE << SECTOR_SHIFT,
+					  THIN_METADATA_CACHE_SIZE,
 					  THIN_MAX_CONCURRENT_LOCKS);
 	if (IS_ERR(pmd->bm)) {
 		DMERR("could not create block manager");
-		r = PTR_ERR(pmd->bm);
-		pmd->bm = NULL;
-		return r;
+		return PTR_ERR(pmd->bm);
 	}
 
 	r = __open_or_format_metadata(pmd, format_device);
-	if (r) {
+	if (r)
 		dm_block_manager_destroy(pmd->bm);
-		pmd->bm = NULL;
-	}
 
 	return r;
 }
 
-static void __destroy_persistent_data_objects(struct dm_pool_metadata *pmd,
-					      bool destroy_bm)
+static void __destroy_persistent_data_objects(struct dm_pool_metadata *pmd)
 {
 	dm_sm_destroy(pmd->data_sm);
-	pmd->data_sm = NULL;
 	dm_sm_destroy(pmd->metadata_sm);
-	pmd->metadata_sm = NULL;
 	dm_tm_destroy(pmd->nb_tm);
-	pmd->nb_tm = NULL;
 	dm_tm_destroy(pmd->tm);
-	pmd->tm = NULL;
-	if (destroy_bm)
-		dm_block_manager_destroy(pmd->bm);
+	dm_block_manager_destroy(pmd->bm);
 }
 
 static int __begin_transaction(struct dm_pool_metadata *pmd)
@@ -871,7 +758,7 @@ static int __write_changed_details(struct dm_pool_metadata *pmd)
 			return r;
 
 		if (td->open_count)
-			td->changed = false;
+			td->changed = 0;
 		else {
 			list_del(&td->list);
 			kfree(td);
@@ -884,6 +771,7 @@ static int __write_changed_details(struct dm_pool_metadata *pmd)
 static int __commit_transaction(struct dm_pool_metadata *pmd)
 {
 	int r;
+	size_t metadata_len, data_len;
 	struct thin_disk_superblock *disk_super;
 	struct dm_block *sblock;
 
@@ -891,18 +779,6 @@ static int __commit_transaction(struct dm_pool_metadata *pmd)
 	 * We need to know if the thin_disk_superblock exceeds a 512-byte sector.
 	 */
 	BUILD_BUG_ON(sizeof(struct thin_disk_superblock) > 512);
-	BUG_ON(!rwsem_is_locked(&pmd->root_lock));
-
-	if (unlikely(!pmd->in_service))
-		return 0;
-
-	if (pmd->pre_commit_fn) {
-		r = pmd->pre_commit_fn(pmd->pre_commit_context);
-		if (r < 0) {
-			DMERR("pre-commit callback failed");
-			return r;
-		}
-	}
 
 	r = __write_changed_details(pmd);
 	if (r < 0)
@@ -913,6 +789,14 @@ static int __commit_transaction(struct dm_pool_metadata *pmd)
 		return r;
 
 	r = dm_tm_pre_commit(pmd->tm);
+	if (r < 0)
+		return r;
+
+	r = dm_sm_root_size(pmd->metadata_sm, &metadata_len);
+	if (r < 0)
+		return r;
+
+	r = dm_sm_root_size(pmd->data_sm, &data_len);
 	if (r < 0)
 		return r;
 
@@ -936,20 +820,6 @@ static int __commit_transaction(struct dm_pool_metadata *pmd)
 	return dm_tm_commit(pmd->tm, sblock);
 }
 
-static void __set_metadata_reserve(struct dm_pool_metadata *pmd)
-{
-	int r;
-	dm_block_t total;
-	dm_block_t max_blocks = 4096; /* 16M */
-
-	r = dm_sm_get_nr_blocks(pmd->metadata_sm, &total);
-	if (r) {
-		DMERR("could not get size of metadata device");
-		pmd->metadata_reserve = max_blocks;
-	} else
-		pmd->metadata_reserve = min(max_blocks, div_u64(total, 10));
-}
-
 struct dm_pool_metadata *dm_pool_metadata_open(struct block_device *bdev,
 					       sector_t data_block_size,
 					       bool format_device)
@@ -966,12 +836,10 @@ struct dm_pool_metadata *dm_pool_metadata_open(struct block_device *bdev,
 	init_rwsem(&pmd->root_lock);
 	pmd->time = 0;
 	INIT_LIST_HEAD(&pmd->thin_devices);
+	pmd->read_only = false;
 	pmd->fail_io = false;
-	pmd->in_service = false;
 	pmd->bdev = bdev;
 	pmd->data_block_size = data_block_size;
-	pmd->pre_commit_fn = NULL;
-	pmd->pre_commit_context = NULL;
 
 	r = __create_persistent_data_objects(pmd, format_device);
 	if (r) {
@@ -986,15 +854,13 @@ struct dm_pool_metadata *dm_pool_metadata_open(struct block_device *bdev,
 		return ERR_PTR(r);
 	}
 
-	__set_metadata_reserve(pmd);
-
 	return pmd;
 }
 
 int dm_pool_metadata_close(struct dm_pool_metadata *pmd)
 {
 	int r;
-	unsigned int open_devices = 0;
+	unsigned open_devices = 0;
 	struct dm_thin_device *td, *tmp;
 
 	down_read(&pmd->root_lock);
@@ -1014,15 +880,15 @@ int dm_pool_metadata_close(struct dm_pool_metadata *pmd)
 		return -EBUSY;
 	}
 
-	pmd_write_lock_in_core(pmd);
-	if (!pmd->fail_io && !dm_bm_is_read_only(pmd->bm)) {
+	if (!pmd->read_only && !pmd->fail_io) {
 		r = __commit_transaction(pmd);
 		if (r < 0)
 			DMWARN("%s: __commit_transaction() failed, error = %d",
 			       __func__, r);
 	}
-	pmd_write_unlock(pmd);
-	__destroy_persistent_data_objects(pmd, true);
+
+	if (!pmd->fail_io)
+		__destroy_persistent_data_objects(pmd);
 
 	kfree(pmd);
 	return 0;
@@ -1107,11 +973,12 @@ static int __create_thin(struct dm_pool_metadata *pmd,
 	int r;
 	dm_block_t dev_root;
 	uint64_t key = dev;
+	struct disk_device_details details_le;
 	struct dm_thin_device *td;
 	__le64 value;
 
 	r = dm_btree_lookup(&pmd->details_info, pmd->details_root,
-			    &key, NULL);
+			    &key, &details_le);
 	if (!r)
 		return -EEXIST;
 
@@ -1148,10 +1015,10 @@ int dm_pool_create_thin(struct dm_pool_metadata *pmd, dm_thin_id dev)
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __create_thin(pmd, dev);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1167,7 +1034,7 @@ static int __set_snapshot_details(struct dm_pool_metadata *pmd,
 	if (r)
 		return r;
 
-	td->changed = true;
+	td->changed = 1;
 	td->snapshotted_time = time;
 
 	snap->mapped_blocks = td->mapped_blocks;
@@ -1184,11 +1051,12 @@ static int __create_snap(struct dm_pool_metadata *pmd,
 	dm_block_t origin_root;
 	uint64_t key = origin, dev_key = dev;
 	struct dm_thin_device *td;
+	struct disk_device_details details_le;
 	__le64 value;
 
 	/* check this device is unused */
 	r = dm_btree_lookup(&pmd->details_info, pmd->details_root,
-			    &dev_key, NULL);
+			    &dev_key, &details_le);
 	if (!r)
 		return -EEXIST;
 
@@ -1238,10 +1106,10 @@ int dm_pool_create_snap(struct dm_pool_metadata *pmd,
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __create_snap(pmd, dev, origin);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1281,10 +1149,10 @@ int dm_pool_delete_thin_device(struct dm_pool_metadata *pmd,
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __delete_device(pmd, dev);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1295,7 +1163,7 @@ int dm_pool_set_metadata_transaction_id(struct dm_pool_metadata *pmd,
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 
 	if (pmd->fail_io)
 		goto out;
@@ -1309,7 +1177,7 @@ int dm_pool_set_metadata_transaction_id(struct dm_pool_metadata *pmd,
 	r = 0;
 
 out:
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1340,12 +1208,7 @@ static int __reserve_metadata_snap(struct dm_pool_metadata *pmd)
 	 * We commit to ensure the btree roots which we increment in a
 	 * moment are up to date.
 	 */
-	r = __commit_transaction(pmd);
-	if (r < 0) {
-		DMWARN("%s: __commit_transaction() failed, error = %d",
-		       __func__, r);
-		return r;
-	}
+	__commit_transaction(pmd);
 
 	/*
 	 * Copy the superblock.
@@ -1403,10 +1266,10 @@ int dm_pool_reserve_metadata_snap(struct dm_pool_metadata *pmd)
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __reserve_metadata_snap(pmd);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1442,19 +1305,17 @@ static int __release_metadata_snap(struct dm_pool_metadata *pmd)
 	dm_btree_del(&pmd->details_info, le64_to_cpu(disk_super->device_details_root));
 	dm_sm_dec_block(pmd->metadata_sm, held_root);
 
-	dm_tm_unlock(pmd->tm, copy);
-
-	return 0;
+	return dm_tm_unlock(pmd->tm, copy);
 }
 
 int dm_pool_release_metadata_snap(struct dm_pool_metadata *pmd)
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __release_metadata_snap(pmd);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1474,9 +1335,7 @@ static int __get_metadata_snap(struct dm_pool_metadata *pmd,
 	disk_super = dm_block_data(sblock);
 	*result = le64_to_cpu(disk_super->held_root);
 
-	dm_bm_unlock(sblock);
-
-	return 0;
+	return dm_bm_unlock(sblock);
 }
 
 int dm_pool_get_metadata_snap(struct dm_pool_metadata *pmd,
@@ -1497,19 +1356,19 @@ int dm_pool_open_thin_device(struct dm_pool_metadata *pmd, dm_thin_id dev,
 {
 	int r = -EINVAL;
 
-	pmd_write_lock_in_core(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __open_device(pmd, dev, 0, td);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
 
 int dm_pool_close_thin_device(struct dm_thin_device *td)
 {
-	pmd_write_lock_in_core(td->pmd);
+	down_write(&td->pmd->root_lock);
 	__close_device(td);
-	pmd_write_unlock(td->pmd);
+	up_write(&td->pmd->root_lock);
 
 	return 0;
 }
@@ -1530,134 +1389,42 @@ static bool __snapshotted_since(struct dm_thin_device *td, uint32_t time)
 	return td->snapshotted_time > time;
 }
 
-static void unpack_lookup_result(struct dm_thin_device *td, __le64 value,
-				 struct dm_thin_lookup_result *result)
+int dm_thin_find_block(struct dm_thin_device *td, dm_block_t block,
+		       int can_block, struct dm_thin_lookup_result *result)
 {
+	int r = -EINVAL;
 	uint64_t block_time = 0;
-	dm_block_t exception_block;
-	uint32_t exception_time;
-
-	block_time = le64_to_cpu(value);
-	unpack_block_time(block_time, &exception_block, &exception_time);
-	result->block = exception_block;
-	result->shared = __snapshotted_since(td, exception_time);
-}
-
-static int __find_block(struct dm_thin_device *td, dm_block_t block,
-			int can_issue_io, struct dm_thin_lookup_result *result)
-{
-	int r;
 	__le64 value;
 	struct dm_pool_metadata *pmd = td->pmd;
 	dm_block_t keys[2] = { td->id, block };
 	struct dm_btree_info *info;
 
-	if (can_issue_io)
+	if (can_block) {
+		down_read(&pmd->root_lock);
 		info = &pmd->info;
-	else
+	} else if (down_read_trylock(&pmd->root_lock))
 		info = &pmd->nb_info;
+	else
+		return -EWOULDBLOCK;
+
+	if (pmd->fail_io)
+		goto out;
 
 	r = dm_btree_lookup(info, pmd->root, keys, &value);
 	if (!r)
-		unpack_lookup_result(td, value, result);
+		block_time = le64_to_cpu(value);
 
-	return r;
-}
-
-int dm_thin_find_block(struct dm_thin_device *td, dm_block_t block,
-		       int can_issue_io, struct dm_thin_lookup_result *result)
-{
-	int r;
-	struct dm_pool_metadata *pmd = td->pmd;
-
-	down_read(&pmd->root_lock);
-	if (pmd->fail_io) {
-		up_read(&pmd->root_lock);
-		return -EINVAL;
-	}
-
-	r = __find_block(td, block, can_issue_io, result);
-
+out:
 	up_read(&pmd->root_lock);
-	return r;
-}
 
-static int __find_next_mapped_block(struct dm_thin_device *td, dm_block_t block,
-					  dm_block_t *vblock,
-					  struct dm_thin_lookup_result *result)
-{
-	int r;
-	__le64 value;
-	struct dm_pool_metadata *pmd = td->pmd;
-	dm_block_t keys[2] = { td->id, block };
-
-	r = dm_btree_lookup_next(&pmd->info, pmd->root, keys, vblock, &value);
-	if (!r)
-		unpack_lookup_result(td, value, result);
-
-	return r;
-}
-
-static int __find_mapped_range(struct dm_thin_device *td,
-			       dm_block_t begin, dm_block_t end,
-			       dm_block_t *thin_begin, dm_block_t *thin_end,
-			       dm_block_t *pool_begin, bool *maybe_shared)
-{
-	int r;
-	dm_block_t pool_end;
-	struct dm_thin_lookup_result lookup;
-
-	if (end < begin)
-		return -ENODATA;
-
-	r = __find_next_mapped_block(td, begin, &begin, &lookup);
-	if (r)
-		return r;
-
-	if (begin >= end)
-		return -ENODATA;
-
-	*thin_begin = begin;
-	*pool_begin = lookup.block;
-	*maybe_shared = lookup.shared;
-
-	begin++;
-	pool_end = *pool_begin + 1;
-	while (begin != end) {
-		r = __find_block(td, begin, true, &lookup);
-		if (r) {
-			if (r == -ENODATA)
-				break;
-
-			return r;
-		}
-
-		if ((lookup.block != pool_end) ||
-		    (lookup.shared != *maybe_shared))
-			break;
-
-		pool_end++;
-		begin++;
+	if (!r) {
+		dm_block_t exception_block;
+		uint32_t exception_time;
+		unpack_block_time(block_time, &exception_block,
+				  &exception_time);
+		result->block = exception_block;
+		result->shared = __snapshotted_since(td, exception_time);
 	}
-
-	*thin_end = begin;
-	return 0;
-}
-
-int dm_thin_find_mapped_range(struct dm_thin_device *td,
-			      dm_block_t begin, dm_block_t end,
-			      dm_block_t *thin_begin, dm_block_t *thin_end,
-			      dm_block_t *pool_begin, bool *maybe_shared)
-{
-	int r = -EINVAL;
-	struct dm_pool_metadata *pmd = td->pmd;
-
-	down_read(&pmd->root_lock);
-	if (!pmd->fail_io) {
-		r = __find_mapped_range(td, begin, end, thin_begin, thin_end,
-					pool_begin, maybe_shared);
-	}
-	up_read(&pmd->root_lock);
 
 	return r;
 }
@@ -1678,7 +1445,7 @@ static int __insert(struct dm_thin_device *td, dm_block_t block,
 	if (r)
 		return r;
 
-	td->changed = true;
+	td->changed = 1;
 	if (inserted)
 		td->mapped_blocks++;
 
@@ -1690,122 +1457,52 @@ int dm_thin_insert_block(struct dm_thin_device *td, dm_block_t block,
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(td->pmd);
+	down_write(&td->pmd->root_lock);
 	if (!td->pmd->fail_io)
 		r = __insert(td, block, data_block);
-	pmd_write_unlock(td->pmd);
+	up_write(&td->pmd->root_lock);
 
 	return r;
 }
 
-static int __remove_range(struct dm_thin_device *td, dm_block_t begin, dm_block_t end)
+static int __remove(struct dm_thin_device *td, dm_block_t block)
 {
 	int r;
-	unsigned int count, total_count = 0;
 	struct dm_pool_metadata *pmd = td->pmd;
-	dm_block_t keys[1] = { td->id };
-	__le64 value;
-	dm_block_t mapping_root;
+	dm_block_t keys[2] = { td->id, block };
 
-	/*
-	 * Find the mapping tree
-	 */
-	r = dm_btree_lookup(&pmd->tl_info, pmd->root, keys, &value);
+	r = dm_btree_remove(&pmd->info, pmd->root, keys, &pmd->root);
 	if (r)
 		return r;
 
-	/*
-	 * Remove from the mapping tree, taking care to inc the
-	 * ref count so it doesn't get deleted.
-	 */
-	mapping_root = le64_to_cpu(value);
-	dm_tm_inc(pmd->tm, mapping_root);
-	r = dm_btree_remove(&pmd->tl_info, pmd->root, keys, &pmd->root);
-	if (r)
-		return r;
+	td->mapped_blocks--;
+	td->changed = 1;
 
-	/*
-	 * Remove leaves stops at the first unmapped entry, so we have to
-	 * loop round finding mapped ranges.
-	 */
-	while (begin < end) {
-		r = dm_btree_lookup_next(&pmd->bl_info, mapping_root, &begin, &begin, &value);
-		if (r == -ENODATA)
-			break;
-
-		if (r)
-			return r;
-
-		if (begin >= end)
-			break;
-
-		r = dm_btree_remove_leaves(&pmd->bl_info, mapping_root, &begin, end, &mapping_root, &count);
-		if (r)
-			return r;
-
-		total_count += count;
-	}
-
-	td->mapped_blocks -= total_count;
-	td->changed = true;
-
-	/*
-	 * Reinsert the mapping tree.
-	 */
-	value = cpu_to_le64(mapping_root);
-	__dm_bless_for_disk(&value);
-	return dm_btree_insert(&pmd->tl_info, pmd->root, keys, &value, &pmd->root);
+	return 0;
 }
 
-int dm_thin_remove_range(struct dm_thin_device *td,
-			 dm_block_t begin, dm_block_t end)
+int dm_thin_remove_block(struct dm_thin_device *td, dm_block_t block)
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(td->pmd);
+	down_write(&td->pmd->root_lock);
 	if (!td->pmd->fail_io)
-		r = __remove_range(td, begin, end);
-	pmd_write_unlock(td->pmd);
+		r = __remove(td, block);
+	up_write(&td->pmd->root_lock);
 
 	return r;
 }
 
-int dm_pool_block_is_shared(struct dm_pool_metadata *pmd, dm_block_t b, bool *result)
+int dm_pool_block_is_used(struct dm_pool_metadata *pmd, dm_block_t b, bool *result)
 {
-	int r = -EINVAL;
+	int r;
 	uint32_t ref_count;
 
 	down_read(&pmd->root_lock);
-	if (!pmd->fail_io) {
-		r = dm_sm_get_count(pmd->data_sm, b, &ref_count);
-		if (!r)
-			*result = (ref_count > 1);
-	}
+	r = dm_sm_get_count(pmd->data_sm, b, &ref_count);
+	if (!r)
+		*result = (ref_count != 0);
 	up_read(&pmd->root_lock);
-
-	return r;
-}
-
-int dm_pool_inc_data_range(struct dm_pool_metadata *pmd, dm_block_t b, dm_block_t e)
-{
-	int r = -EINVAL;
-
-	pmd_write_lock(pmd);
-	if (!pmd->fail_io)
-		r = dm_sm_inc_blocks(pmd->data_sm, b, e);
-	pmd_write_unlock(pmd);
-
-	return r;
-}
-
-int dm_pool_dec_data_range(struct dm_pool_metadata *pmd, dm_block_t b, dm_block_t e)
-{
-	int r = -EINVAL;
-
-	pmd_write_lock(pmd);
-	if (!pmd->fail_io)
-		r = dm_sm_dec_blocks(pmd->data_sm, b, e);
-	pmd_write_unlock(pmd);
 
 	return r;
 }
@@ -1853,10 +1550,10 @@ int dm_pool_alloc_data_block(struct dm_pool_metadata *pmd, dm_block_t *result)
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = dm_sm_new_block(pmd->data_sm, result);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -1865,16 +1562,12 @@ int dm_pool_commit_metadata(struct dm_pool_metadata *pmd)
 {
 	int r = -EINVAL;
 
-	/*
-	 * Care is taken to not have commit be what
-	 * triggers putting the thin-pool in-service.
-	 */
-	pmd_write_lock_in_core(pmd);
+	down_write(&pmd->root_lock);
 	if (pmd->fail_io)
 		goto out;
 
 	r = __commit_transaction(pmd);
-	if (r < 0)
+	if (r <= 0)
 		goto out;
 
 	/*
@@ -1882,7 +1575,7 @@ int dm_pool_commit_metadata(struct dm_pool_metadata *pmd)
 	 */
 	r = __begin_transaction(pmd);
 out:
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 	return r;
 }
 
@@ -1898,28 +1591,19 @@ int dm_pool_abort_metadata(struct dm_pool_metadata *pmd)
 {
 	int r = -EINVAL;
 
-	/* fail_io is double-checked with pmd->root_lock held below */
-	if (unlikely(pmd->fail_io))
-		return r;
+	down_write(&pmd->root_lock);
+	if (pmd->fail_io)
+		goto out;
 
-	pmd_write_lock(pmd);
-	if (pmd->fail_io) {
-		pmd_write_unlock(pmd);
-		return r;
-	}
 	__set_abort_with_changes_flags(pmd);
-
-	/* destroy data_sm/metadata_sm/nb_tm/tm */
-	__destroy_persistent_data_objects(pmd, false);
-
-	/* reset bm */
-	dm_block_manager_reset(pmd->bm);
-
-	/* rebuild data_sm/metadata_sm/nb_tm/tm */
-	r = __open_or_format_metadata(pmd, false);
+	__destroy_persistent_data_objects(pmd);
+	r = __create_persistent_data_objects(pmd, false);
 	if (r)
 		pmd->fail_io = true;
-	pmd_write_unlock(pmd);
+
+out:
+	up_write(&pmd->root_lock);
+
 	return r;
 }
 
@@ -1943,13 +1627,6 @@ int dm_pool_get_free_metadata_block_count(struct dm_pool_metadata *pmd,
 	down_read(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = dm_sm_get_nr_free(pmd->metadata_sm, result);
-
-	if (!r) {
-		if (*result < pmd->metadata_reserve)
-			*result = 0;
-		else
-			*result -= pmd->metadata_reserve;
-	}
 	up_read(&pmd->root_lock);
 
 	return r;
@@ -1966,6 +1643,15 @@ int dm_pool_get_metadata_dev_size(struct dm_pool_metadata *pmd,
 	up_read(&pmd->root_lock);
 
 	return r;
+}
+
+int dm_pool_get_data_block_size(struct dm_pool_metadata *pmd, sector_t *result)
+{
+	down_read(&pmd->root_lock);
+	*result = pmd->data_block_size;
+	up_read(&pmd->root_lock);
+
+	return 0;
 }
 
 int dm_pool_get_data_dev_size(struct dm_pool_metadata *pmd, dm_block_t *result)
@@ -2049,10 +1735,10 @@ int dm_pool_resize_data_dev(struct dm_pool_metadata *pmd, dm_block_t new_count)
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
+	down_write(&pmd->root_lock);
 	if (!pmd->fail_io)
 		r = __resize_space_map(pmd->data_sm, new_count);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
@@ -2061,29 +1747,28 @@ int dm_pool_resize_metadata_dev(struct dm_pool_metadata *pmd, dm_block_t new_cou
 {
 	int r = -EINVAL;
 
-	pmd_write_lock(pmd);
-	if (!pmd->fail_io) {
+	down_write(&pmd->root_lock);
+	if (!pmd->fail_io)
 		r = __resize_space_map(pmd->metadata_sm, new_count);
-		if (!r)
-			__set_metadata_reserve(pmd);
-	}
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
 
 void dm_pool_metadata_read_only(struct dm_pool_metadata *pmd)
 {
-	pmd_write_lock_in_core(pmd);
+	down_write(&pmd->root_lock);
+	pmd->read_only = true;
 	dm_bm_set_read_only(pmd->bm);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 }
 
 void dm_pool_metadata_read_write(struct dm_pool_metadata *pmd)
 {
-	pmd_write_lock_in_core(pmd);
+	down_write(&pmd->root_lock);
+	pmd->read_only = false;
 	dm_bm_set_read_write(pmd->bm);
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 }
 
 int dm_pool_register_metadata_threshold(struct dm_pool_metadata *pmd,
@@ -2091,43 +1776,27 @@ int dm_pool_register_metadata_threshold(struct dm_pool_metadata *pmd,
 					dm_sm_threshold_fn fn,
 					void *context)
 {
-	int r = -EINVAL;
+	int r;
 
-	pmd_write_lock_in_core(pmd);
-	if (!pmd->fail_io) {
-		r = dm_sm_register_threshold_callback(pmd->metadata_sm,
-						      threshold, fn, context);
-	}
-	pmd_write_unlock(pmd);
+	down_write(&pmd->root_lock);
+	r = dm_sm_register_threshold_callback(pmd->metadata_sm, threshold, fn, context);
+	up_write(&pmd->root_lock);
 
 	return r;
 }
 
-void dm_pool_register_pre_commit_callback(struct dm_pool_metadata *pmd,
-					  dm_pool_pre_commit_fn fn,
-					  void *context)
-{
-	pmd_write_lock_in_core(pmd);
-	pmd->pre_commit_fn = fn;
-	pmd->pre_commit_context = context;
-	pmd_write_unlock(pmd);
-}
-
 int dm_pool_metadata_set_needs_check(struct dm_pool_metadata *pmd)
 {
-	int r = -EINVAL;
+	int r;
 	struct dm_block *sblock;
 	struct thin_disk_superblock *disk_super;
 
-	pmd_write_lock(pmd);
-	if (pmd->fail_io)
-		goto out;
-
+	down_write(&pmd->root_lock);
 	pmd->flags |= THIN_METADATA_NEEDS_CHECK_FLAG;
 
 	r = superblock_lock(pmd, &sblock);
 	if (r) {
-		DMERR("couldn't lock superblock");
+		DMERR("couldn't read superblock");
 		goto out;
 	}
 
@@ -2136,7 +1805,7 @@ int dm_pool_metadata_set_needs_check(struct dm_pool_metadata *pmd)
 
 	dm_bm_unlock(sblock);
 out:
-	pmd_write_unlock(pmd);
+	up_write(&pmd->root_lock);
 	return r;
 }
 
@@ -2149,12 +1818,4 @@ bool dm_pool_metadata_needs_check(struct dm_pool_metadata *pmd)
 	up_read(&pmd->root_lock);
 
 	return needs_check;
-}
-
-void dm_pool_issue_prefetches(struct dm_pool_metadata *pmd)
-{
-	down_read(&pmd->root_lock);
-	if (!pmd->fail_io)
-		dm_tm_issue_prefetches(pmd->tm);
-	up_read(&pmd->root_lock);
 }

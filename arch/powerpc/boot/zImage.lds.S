@@ -1,11 +1,4 @@
-/* SPDX-License-Identifier: GPL-2.0 */
-#include <asm-generic/vmlinux.lds.h>
-
-#ifdef CONFIG_PPC64_BOOT_WRAPPER
-OUTPUT_ARCH(powerpc:common64)
-#else
 OUTPUT_ARCH(powerpc:common)
-#endif
 ENTRY(_zimage_start)
 EXTERN(_zimage_start)
 SECTIONS
@@ -23,9 +16,7 @@ SECTIONS
     *(.rodata*)
     *(.data*)
     *(.sdata*)
-#ifndef CONFIG_PPC64_BOOT_WRAPPER
     *(.got2)
-#endif
   }
   .dynsym : { *(.dynsym) }
   .dynstr : { *(.dynstr) }
@@ -34,23 +25,9 @@ SECTIONS
     __dynamic_start = .;
     *(.dynamic)
   }
-
-#ifdef CONFIG_PPC64_BOOT_WRAPPER
-  .got : ALIGN(256)
-  {
-    *(.got .toc)
-  }
-#endif
-
   .hash : { *(.hash) }
   .interp : { *(.interp) }
-  .rela.dyn :
-  {
-#ifdef CONFIG_PPC64_BOOT_WRAPPER
-    __rela_dyn_start = .;
-#endif
-    *(.rela*)
-  }
+  .rela.dyn : { *(.rela*) }
 
   . = ALIGN(8);
   .kernel:dtb :
@@ -74,14 +51,6 @@ SECTIONS
     _initrd_start =  .;
     *(.kernel:initrd)
     _initrd_end =  .;
-  }
-
-  . = ALIGN(4096);
-  .kernel:esm_blob :
-  {
-    _esm_blob_start =  .;
-    *(.kernel:esm_blob)
-    _esm_blob_end =  .;
   }
 
   . = ALIGN(4096);

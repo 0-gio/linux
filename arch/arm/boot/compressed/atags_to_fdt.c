@@ -1,8 +1,5 @@
-// SPDX-License-Identifier: GPL-2.0
-#include <linux/libfdt_env.h>
 #include <asm/setup.h>
 #include <libfdt.h>
-#include "misc.h"
 
 #if defined(CONFIG_ARM_ATAG_DTB_COMPAT_CMDLINE_EXTEND)
 #define do_extend_cmdline 1
@@ -10,19 +7,16 @@
 #define do_extend_cmdline 0
 #endif
 
-#define NR_BANKS 16
-
 static int node_offset(void *fdt, const char *node_path)
 {
 	int offset = fdt_path_offset(fdt, node_path);
 	if (offset == -FDT_ERR_NOTFOUND)
-		/* Add the node to root if not found, dropping the leading '/' */
-		offset = fdt_add_subnode(fdt, 0, node_path + 1);
+		offset = fdt_add_subnode(fdt, 0, node_path);
 	return offset;
 }
 
 static int setprop(void *fdt, const char *node_path, const char *property,
-		   void *val_array, int size)
+		   uint32_t *val_array, int size)
 {
 	int offset = node_offset(fdt, node_path);
 	if (offset < 0)
@@ -63,7 +57,7 @@ static uint32_t get_cell_size(const void *fdt)
 {
 	int len;
 	uint32_t cell_size = 1;
-	const __be32 *size_len =  getprop(fdt, "/", "#size-cells", &len);
+	const uint32_t *size_len =  getprop(fdt, "/", "#size-cells", &len);
 
 	if (size_len)
 		cell_size = fdt32_to_cpu(*size_len);
@@ -101,28 +95,10 @@ static void merge_fdt_bootargs(void *fdt, const char *fdt_cmdline)
 	setprop_string(fdt, "/chosen", "bootargs", cmdline);
 }
 
-static void hex_str(char *out, uint32_t value)
-{
-	uint32_t digit;
-	int idx;
-
-	for (idx = 7; idx >= 0; idx--) {
-		digit = value >> 28;
-		value <<= 4;
-		digit &= 0xf;
-		if (digit < 10)
-			digit += '0';
-		else
-			digit += 'A'-10;
-		*out++ = digit;
-	}
-	*out = '\0';
-}
-
 /*
  * Convert and fold provided ATAGs into the provided FDT.
  *
- * Return values:
+ * REturn values:
  *    = 0 -> pretend success
  *    = 1 -> bad ATAG (may retry with another possible ATAG pointer)
  *    < 0 -> error from libfdt
@@ -132,7 +108,7 @@ int atags_to_fdt(void *atag_list, void *fdt, int total_space)
 	struct tag *atag = atag_list;
 	/* In the case of 64 bits memory size, need to reserve 2 cells for
 	 * address and size for each bank */
-	__be32 mem_reg_property[2 * 2 * NR_BANKS];
+	uint32_t mem_reg_property[2 * 2 * NR_BANKS];
 	int memcount = 0;
 	int ret, memsize;
 
@@ -141,7 +117,7 @@ int atags_to_fdt(void *atag_list, void *fdt, int total_space)
 		return 1;
 
 	/* if we get a DTB here we're done already */
-	if (*(__be32 *)atag_list == cpu_to_fdt32(FDT_MAGIC))
+	if (*(u32 *)atag_list == fdt32_to_cpu(FDT_MAGIC))
 	       return 0;
 
 	/* validate the ATAG */
@@ -180,8 +156,8 @@ int atags_to_fdt(void *atag_list, void *fdt, int total_space)
 				/* if memsize is 2, that means that
 				 * each data needs 2 cells of 32 bits,
 				 * so the data are 64 bits */
-				__be64 *mem_reg_prop64 =
-					(__be64 *)mem_reg_property;
+				uint64_t *mem_reg_prop64 =
+					(uint64_t *)mem_reg_property;
 				mem_reg_prop64[memcount++] =
 					cpu_to_fdt64(atag->u.mem.start);
 				mem_reg_prop64[memcount++] =
@@ -201,11 +177,6 @@ int atags_to_fdt(void *atag_list, void *fdt, int total_space)
 					initrd_start);
 			setprop_cell(fdt, "/chosen", "linux,initrd-end",
 					initrd_start + initrd_size);
-		} else if (atag->hdr.tag == ATAG_SERIAL) {
-			char serno[16+2];
-			hex_str(serno, atag->u.serialnr.high);
-			hex_str(serno+8, atag->u.serialnr.low);
-			setprop_string(fdt, "/", "serial-number", serno);
 		}
 	}
 

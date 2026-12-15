@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * linux/kernel/capability.c
  *
@@ -8,8 +7,6 @@
  * 30 May 2002:	Cleanup, Robert M. Love <rml@tech9.net>
  */
 
-#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
-
 #include <linux/audit.h>
 #include <linux/capability.h>
 #include <linux/mm.h>
@@ -18,7 +15,15 @@
 #include <linux/syscalls.h>
 #include <linux/pid_namespace.h>
 #include <linux/user_namespace.h>
-#include <linux/uaccess.h>
+#include <asm/uaccess.h>
+
+/*
+ * Leveraged for setting/resetting capabilities
+ */
+
+const kernel_cap_t __cap_empty_set = CAP_EMPTY_SET;
+
+EXPORT_SYMBOL(__cap_empty_set);
 
 int file_caps_enabled = 1;
 
@@ -29,7 +34,6 @@ static int __init file_caps_disable(char *str)
 }
 __setup("no_file_caps", file_caps_disable);
 
-#ifdef CONFIG_MULTIUSER
 /*
  * More recent versions of libcap are available from:
  *
@@ -38,10 +42,15 @@ __setup("no_file_caps", file_caps_disable);
 
 static void warn_legacy_capability_use(void)
 {
-	char name[sizeof(current->comm)];
+	static int warned;
+	if (!warned) {
+		char name[sizeof(current->comm)];
 
-	pr_info_once("warning: `%s' uses 32-bit capabilities (legacy support in use)\n",
-		     get_task_comm(name, current));
+		printk(KERN_INFO "warning: `%s' uses 32-bit capabilities"
+		       " (legacy support in use)\n",
+		       get_task_comm(name, current));
+		warned = 1;
+	}
 }
 
 /*
@@ -62,10 +71,16 @@ static void warn_legacy_capability_use(void)
 
 static void warn_deprecated_v2(void)
 {
-	char name[sizeof(current->comm)];
+	static int warned;
 
-	pr_info_once("warning: `%s' uses deprecated v2 capabilities in a way that may be insecure\n",
-		     get_task_comm(name, current));
+	if (!warned) {
+		char name[sizeof(current->comm)];
+
+		printk(KERN_INFO "warning: `%s' uses deprecated v2"
+		       " capabilities in a way that may be insecure.\n",
+		       get_task_comm(name, current));
+		warned = 1;
+	}
 }
 
 /*
@@ -86,7 +101,9 @@ static int cap_validate_magic(cap_user_header_t header, unsigned *tocopy)
 		break;
 	case _LINUX_CAPABILITY_VERSION_2:
 		warn_deprecated_v2();
-		fallthrough;	/* v3 is otherwise equivalent to v2 */
+		/*
+		 * fall through - v3 is otherwise equivalent to v2.
+		 */
 	case _LINUX_CAPABILITY_VERSION_3:
 		*tocopy = _LINUX_CAPABILITY_U32S_3;
 		break;
@@ -112,7 +129,7 @@ static inline int cap_get_target_pid(pid_t pid, kernel_cap_t *pEp,
 	int ret;
 
 	if (pid && (pid != task_pid_vnr(current))) {
-		const struct task_struct *target;
+		struct task_struct *target;
 
 		rcu_read_lock();
 
@@ -144,7 +161,6 @@ SYSCALL_DEFINE2(capget, cap_user_header_t, header, cap_user_data_t, dataptr)
 	pid_t pid;
 	unsigned tocopy;
 	kernel_cap_t pE, pI, pP;
-	struct __user_cap_data_struct kdata[2];
 
 	ret = cap_validate_magic(header, &tocopy);
 	if ((dataptr == NULL) || (ret != 0))
@@ -157,46 +173,42 @@ SYSCALL_DEFINE2(capget, cap_user_header_t, header, cap_user_data_t, dataptr)
 		return -EINVAL;
 
 	ret = cap_get_target_pid(pid, &pE, &pI, &pP);
-	if (ret)
-		return ret;
+	if (!ret) {
+		struct __user_cap_data_struct kdata[_KERNEL_CAPABILITY_U32S];
+		unsigned i;
 
-	/*
-	 * Annoying legacy format with 64-bit capabilities exposed
-	 * as two sets of 32-bit fields, so we need to split the
-	 * capability values up.
-	 */
-	kdata[0].effective   = pE.val; kdata[1].effective   = pE.val >> 32;
-	kdata[0].permitted   = pP.val; kdata[1].permitted   = pP.val >> 32;
-	kdata[0].inheritable = pI.val; kdata[1].inheritable = pI.val >> 32;
+		for (i = 0; i < tocopy; i++) {
+			kdata[i].effective = pE.cap[i];
+			kdata[i].permitted = pP.cap[i];
+			kdata[i].inheritable = pI.cap[i];
+		}
 
-	/*
-	 * Note, in the case, tocopy < _KERNEL_CAPABILITY_U32S,
-	 * we silently drop the upper capabilities here. This
-	 * has the effect of making older libcap
-	 * implementations implicitly drop upper capability
-	 * bits when they perform a: capget/modify/capset
-	 * sequence.
-	 *
-	 * This behavior is considered fail-safe
-	 * behavior. Upgrading the application to a newer
-	 * version of libcap will enable access to the newer
-	 * capabilities.
-	 *
-	 * An alternative would be to return an error here
-	 * (-ERANGE), but that causes legacy applications to
-	 * unexpectedly fail; the capget/modify/capset aborts
-	 * before modification is attempted and the application
-	 * fails.
-	 */
-	if (copy_to_user(dataptr, kdata, tocopy * sizeof(kdata[0])))
-		return -EFAULT;
+		/*
+		 * Note, in the case, tocopy < _KERNEL_CAPABILITY_U32S,
+		 * we silently drop the upper capabilities here. This
+		 * has the effect of making older libcap
+		 * implementations implicitly drop upper capability
+		 * bits when they perform a: capget/modify/capset
+		 * sequence.
+		 *
+		 * This behavior is considered fail-safe
+		 * behavior. Upgrading the application to a newer
+		 * version of libcap will enable access to the newer
+		 * capabilities.
+		 *
+		 * An alternative would be to return an error here
+		 * (-ERANGE), but that causes legacy applications to
+		 * unexpectidly fail; the capget/modify/capset aborts
+		 * before modification is attempted and the application
+		 * fails.
+		 */
+		if (copy_to_user(dataptr, kdata, tocopy
+				 * sizeof(struct __user_cap_data_struct))) {
+			return -EFAULT;
+		}
+	}
 
-	return 0;
-}
-
-static kernel_cap_t mk_kernel_cap(u32 low, u32 high)
-{
-	return (kernel_cap_t) { (low | ((u64)high << 32)) & CAP_VALID_MASK };
+	return ret;
 }
 
 /**
@@ -219,8 +231,8 @@ static kernel_cap_t mk_kernel_cap(u32 low, u32 high)
  */
 SYSCALL_DEFINE2(capset, cap_user_header_t, header, const cap_user_data_t, data)
 {
-	struct __user_cap_data_struct kdata[2] = { { 0, }, };
-	unsigned tocopy, copybytes;
+	struct __user_cap_data_struct kdata[_KERNEL_CAPABILITY_U32S];
+	unsigned i, tocopy, copybytes;
 	kernel_cap_t inheritable, permitted, effective;
 	struct cred *new;
 	int ret;
@@ -244,9 +256,21 @@ SYSCALL_DEFINE2(capset, cap_user_header_t, header, const cap_user_data_t, data)
 	if (copy_from_user(&kdata, data, copybytes))
 		return -EFAULT;
 
-	effective   = mk_kernel_cap(kdata[0].effective,   kdata[1].effective);
-	permitted   = mk_kernel_cap(kdata[0].permitted,   kdata[1].permitted);
-	inheritable = mk_kernel_cap(kdata[0].inheritable, kdata[1].inheritable);
+	for (i = 0; i < tocopy; i++) {
+		effective.cap[i] = kdata[i].effective;
+		permitted.cap[i] = kdata[i].permitted;
+		inheritable.cap[i] = kdata[i].inheritable;
+	}
+	while (i < _KERNEL_CAPABILITY_U32S) {
+		effective.cap[i] = 0;
+		permitted.cap[i] = 0;
+		inheritable.cap[i] = 0;
+		i++;
+	}
+
+	effective.cap[CAP_LAST_U32] &= CAP_LAST_U32_VALID_MASK;
+	permitted.cap[CAP_LAST_U32] &= CAP_LAST_U32_VALID_MASK;
+	inheritable.cap[CAP_LAST_U32] &= CAP_LAST_U32_VALID_MASK;
 
 	new = prepare_creds();
 	if (!new)
@@ -283,7 +307,7 @@ bool has_ns_capability(struct task_struct *t,
 	int ret;
 
 	rcu_read_lock();
-	ret = security_capable(__task_cred(t), ns, cap, CAP_OPT_NONE);
+	ret = security_capable(__task_cred(t), ns, cap);
 	rcu_read_unlock();
 
 	return (ret == 0);
@@ -303,7 +327,6 @@ bool has_capability(struct task_struct *t, int cap)
 {
 	return has_ns_capability(t, &init_user_ns, cap);
 }
-EXPORT_SYMBOL(has_capability);
 
 /**
  * has_ns_capability_noaudit - Does a task have a capability (unaudited)
@@ -324,7 +347,7 @@ bool has_ns_capability_noaudit(struct task_struct *t,
 	int ret;
 
 	rcu_read_lock();
-	ret = security_capable(__task_cred(t), ns, cap, CAP_OPT_NOAUDIT);
+	ret = security_capable_noaudit(__task_cred(t), ns, cap);
 	rcu_read_unlock();
 
 	return (ret == 0);
@@ -346,26 +369,6 @@ bool has_capability_noaudit(struct task_struct *t, int cap)
 {
 	return has_ns_capability_noaudit(t, &init_user_ns, cap);
 }
-EXPORT_SYMBOL(has_capability_noaudit);
-
-static bool ns_capable_common(struct user_namespace *ns,
-			      int cap,
-			      unsigned int opts)
-{
-	int capable;
-
-	if (unlikely(!cap_valid(cap))) {
-		pr_crit("capable() called with invalid cap=%u\n", cap);
-		BUG();
-	}
-
-	capable = security_capable(current_cred(), ns, cap, opts);
-	if (capable == 0) {
-		current->flags |= PF_SUPERPRIV;
-		return true;
-	}
-	return false;
-}
 
 /**
  * ns_capable - Determine if the current task has a superior capability in effect
@@ -380,46 +383,42 @@ static bool ns_capable_common(struct user_namespace *ns,
  */
 bool ns_capable(struct user_namespace *ns, int cap)
 {
-	return ns_capable_common(ns, cap, CAP_OPT_NONE);
+	if (unlikely(!cap_valid(cap))) {
+		printk(KERN_CRIT "capable() called with invalid cap=%u\n", cap);
+		BUG();
+	}
+
+	if (security_capable(current_cred(), ns, cap) == 0) {
+		current->flags |= PF_SUPERPRIV;
+		return true;
+	}
+	return false;
 }
 EXPORT_SYMBOL(ns_capable);
 
 /**
- * ns_capable_noaudit - Determine if the current task has a superior capability
- * (unaudited) in effect
+ * file_ns_capable - Determine if the file's opener had a capability in effect
+ * @file:  The file we want to check
  * @ns:  The usernamespace we want the capability in
  * @cap: The capability to be tested for
  *
- * Return true if the current task has the given superior capability currently
- * available for use, false if not.
+ * Return true if task that opened the file had a capability in effect
+ * when the file was opened.
  *
- * This sets PF_SUPERPRIV on the task if the capability is available on the
- * assumption that it's about to be used.
+ * This does not set PF_SUPERPRIV because the caller may not
+ * actually be privileged.
  */
-bool ns_capable_noaudit(struct user_namespace *ns, int cap)
+bool file_ns_capable(const struct file *file, struct user_namespace *ns, int cap)
 {
-	return ns_capable_common(ns, cap, CAP_OPT_NOAUDIT);
-}
-EXPORT_SYMBOL(ns_capable_noaudit);
+	if (WARN_ON_ONCE(!cap_valid(cap)))
+		return false;
 
-/**
- * ns_capable_setid - Determine if the current task has a superior capability
- * in effect, while signalling that this check is being done from within a
- * setid or setgroups syscall.
- * @ns:  The usernamespace we want the capability in
- * @cap: The capability to be tested for
- *
- * Return true if the current task has the given superior capability currently
- * available for use, false if not.
- *
- * This sets PF_SUPERPRIV on the task if the capability is available on the
- * assumption that it's about to be used.
- */
-bool ns_capable_setid(struct user_namespace *ns, int cap)
-{
-	return ns_capable_common(ns, cap, CAP_OPT_INSETID);
+	if (security_capable(file->f_cred, ns, cap) == 0)
+		return true;
+
+	return false;
 }
-EXPORT_SYMBOL(ns_capable_setid);
+EXPORT_SYMBOL(file_ns_capable);
 
 /**
  * capable - Determine if the current task has a superior capability in effect
@@ -436,53 +435,9 @@ bool capable(int cap)
 	return ns_capable(&init_user_ns, cap);
 }
 EXPORT_SYMBOL(capable);
-#endif /* CONFIG_MULTIUSER */
-
-/**
- * file_ns_capable - Determine if the file's opener had a capability in effect
- * @file:  The file we want to check
- * @ns:  The usernamespace we want the capability in
- * @cap: The capability to be tested for
- *
- * Return true if task that opened the file had a capability in effect
- * when the file was opened.
- *
- * This does not set PF_SUPERPRIV because the caller may not
- * actually be privileged.
- */
-bool file_ns_capable(const struct file *file, struct user_namespace *ns,
-		     int cap)
-{
-
-	if (WARN_ON_ONCE(!cap_valid(cap)))
-		return false;
-
-	if (security_capable(file->f_cred, ns, cap, CAP_OPT_NONE) == 0)
-		return true;
-
-	return false;
-}
-EXPORT_SYMBOL(file_ns_capable);
-
-/**
- * privileged_wrt_inode_uidgid - Do capabilities in the namespace work over the inode?
- * @ns: The user namespace in question
- * @idmap: idmap of the mount @inode was found from
- * @inode: The inode in question
- *
- * Return true if the inode uid and gid are within the namespace.
- */
-bool privileged_wrt_inode_uidgid(struct user_namespace *ns,
-				 struct mnt_idmap *idmap,
-				 const struct inode *inode)
-{
-	return vfsuid_has_mapping(ns, i_uid_into_vfsuid(idmap, inode)) &&
-	       vfsgid_has_mapping(ns, i_gid_into_vfsgid(idmap, inode));
-}
 
 /**
  * capable_wrt_inode_uidgid - Check nsown_capable and uid and gid mapped
- * @idmap: idmap of the mount @inode was found from
  * @inode: The inode in question
  * @cap: The capability in question
  *
@@ -490,34 +445,11 @@ bool privileged_wrt_inode_uidgid(struct user_namespace *ns,
  * its own user namespace and that the given inode's uid and gid are
  * mapped into the current user namespace.
  */
-bool capable_wrt_inode_uidgid(struct mnt_idmap *idmap,
-			      const struct inode *inode, int cap)
+bool capable_wrt_inode_uidgid(const struct inode *inode, int cap)
 {
 	struct user_namespace *ns = current_user_ns();
 
-	return ns_capable(ns, cap) &&
-	       privileged_wrt_inode_uidgid(ns, idmap, inode);
+	return ns_capable(ns, cap) && kuid_has_mapping(ns, inode->i_uid) &&
+		kgid_has_mapping(ns, inode->i_gid);
 }
 EXPORT_SYMBOL(capable_wrt_inode_uidgid);
-
-/**
- * ptracer_capable - Determine if the ptracer holds CAP_SYS_PTRACE in the namespace
- * @tsk: The task that may be ptraced
- * @ns: The user namespace to search for CAP_SYS_PTRACE in
- *
- * Return true if the task that is ptracing the current task had CAP_SYS_PTRACE
- * in the specified user namespace.
- */
-bool ptracer_capable(struct task_struct *tsk, struct user_namespace *ns)
-{
-	int ret = 0;  /* An absent tracer adds no restrictions */
-	const struct cred *cred;
-
-	rcu_read_lock();
-	cred = rcu_dereference(tsk->ptracer_cred);
-	if (cred)
-		ret = security_capable(cred, ns, CAP_SYS_PTRACE,
-				       CAP_OPT_NOAUDIT);
-	rcu_read_unlock();
-	return (ret == 0);
-}

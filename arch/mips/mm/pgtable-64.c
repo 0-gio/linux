@@ -6,27 +6,25 @@
  * Copyright (C) 1999, 2000 by Silicon Graphics
  * Copyright (C) 2003 by Ralf Baechle
  */
-#include <linux/export.h>
 #include <linux/init.h>
 #include <linux/mm.h>
 #include <asm/fixmap.h>
+#include <asm/pgtable.h>
 #include <asm/pgalloc.h>
 #include <asm/tlbflush.h>
 
-void pgd_init(void *addr)
+void pgd_init(unsigned long page)
 {
 	unsigned long *p, *end;
 	unsigned long entry;
 
-#if !defined(__PAGETABLE_PUD_FOLDED)
-	entry = (unsigned long)invalid_pud_table;
-#elif !defined(__PAGETABLE_PMD_FOLDED)
-	entry = (unsigned long)invalid_pmd_table;
-#else
+#ifdef __PAGETABLE_PMD_FOLDED
 	entry = (unsigned long)invalid_pte_table;
+#else
+	entry = (unsigned long)invalid_pmd_table;
 #endif
 
-	p = (unsigned long *) addr;
+	p = (unsigned long *) page;
 	end = p + PTRS_PER_PGD;
 
 	do {
@@ -43,12 +41,11 @@ void pgd_init(void *addr)
 }
 
 #ifndef __PAGETABLE_PMD_FOLDED
-void pmd_init(void *addr)
+void pmd_init(unsigned long addr, unsigned long pagetable)
 {
 	unsigned long *p, *end;
-	unsigned long pagetable = (unsigned long)invalid_pte_table;
 
-	p = (unsigned long *)addr;
+	p = (unsigned long *) addr;
 	end = p + PTRS_PER_PMD;
 
 	do {
@@ -63,37 +60,27 @@ void pmd_init(void *addr)
 		p[-1] = pagetable;
 	} while (p != end);
 }
-EXPORT_SYMBOL_GPL(pmd_init);
 #endif
 
-#ifndef __PAGETABLE_PUD_FOLDED
-void pud_init(void *addr)
+#ifdef CONFIG_TRANSPARENT_HUGEPAGE
+
+void pmdp_splitting_flush(struct vm_area_struct *vma,
+			 unsigned long address,
+			 pmd_t *pmdp)
 {
-	unsigned long *p, *end;
-	unsigned long pagetable = (unsigned long)invalid_pmd_table;
-
-	p = (unsigned long *)addr;
-	end = p + PTRS_PER_PUD;
-
-	do {
-		p[0] = pagetable;
-		p[1] = pagetable;
-		p[2] = pagetable;
-		p[3] = pagetable;
-		p[4] = pagetable;
-		p += 8;
-		p[-3] = pagetable;
-		p[-2] = pagetable;
-		p[-1] = pagetable;
-	} while (p != end);
+	if (!pmd_trans_splitting(*pmdp)) {
+		pmd_t pmd = pmd_mksplitting(*pmdp);
+		set_pmd_at(vma->vm_mm, address, pmdp, pmd);
+	}
 }
+
 #endif
 
 pmd_t mk_pmd(struct page *page, pgprot_t prot)
 {
 	pmd_t pmd;
 
-	pmd_val(pmd) = (page_to_pfn(page) << PFN_PTE_SHIFT) | pgprot_val(prot);
+	pmd_val(pmd) = (page_to_pfn(page) << _PFN_SHIFT) | pgprot_val(prot);
 
 	return pmd;
 }
@@ -102,6 +89,7 @@ void set_pmd_at(struct mm_struct *mm, unsigned long addr,
 		pmd_t *pmdp, pmd_t pmd)
 {
 	*pmdp = pmd;
+	flush_tlb_all();
 }
 
 void __init pagetable_init(void)
@@ -110,12 +98,9 @@ void __init pagetable_init(void)
 	pgd_t *pgd_base;
 
 	/* Initialize the entire pgd.  */
-	pgd_init(swapper_pg_dir);
-#ifndef __PAGETABLE_PUD_FOLDED
-	pud_init(invalid_pud_table);
-#endif
+	pgd_init((unsigned long)swapper_pg_dir);
 #ifndef __PAGETABLE_PMD_FOLDED
-	pmd_init(invalid_pmd_table);
+	pmd_init((unsigned long)invalid_pmd_table, (unsigned long)invalid_pte_table);
 #endif
 	pgd_base = swapper_pg_dir;
 	/*

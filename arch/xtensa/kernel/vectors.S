@@ -43,11 +43,10 @@
  */
 
 #include <linux/linkage.h>
-#include <linux/pgtable.h>
-#include <asm/asmmacro.h>
 #include <asm/ptrace.h>
 #include <asm/current.h>
 #include <asm/asm-offsets.h>
+#include <asm/pgtable.h>
 #include <asm/processor.h>
 #include <asm/page.h>
 #include <asm/thread_info.h>
@@ -88,7 +87,7 @@ ENDPROC(_UserExceptionVector)
  * Kernel exception vector. (Exceptions with PS.UM == 0, PS.EXCM == 0)
  *
  * We get this exception when we were already in kernel space.
- * We decrement the current stack pointer (kernel) by PT_KERNEL_SIZE and
+ * We decrement the current stack pointer (kernel) by PT_SIZE and
  * jump to the first-level handler associated with the exception cause.
  *
  * Note: we need to preserve space for the spill region.
@@ -100,7 +99,7 @@ ENTRY(_KernelExceptionVector)
 
 	xsr	a3, excsave1		# save a3, and get dispatch table
 	wsr	a2, depc		# save a2
-	addi	a2, a1, -16 - PT_KERNEL_SIZE	# adjust stack pointer
+	addi	a2, a1, -16-PT_SIZE	# adjust stack pointer
 	s32i	a0, a2, PT_AREG0	# save a0 to ESF
 	rsr	a0, exccause		# retrieve exception cause
 	s32i	a0, a2, PT_DEPC		# mark it as a regular exception
@@ -206,6 +205,9 @@ ENDPROC(_KernelExceptionVector)
  */
 
 	.section .DoubleExceptionVector.text, "ax"
+	.begin literal_prefix .DoubleExceptionVector
+	.globl _DoubleExceptionVector_WindowUnderflow
+	.globl _DoubleExceptionVector_WindowOverflow
 
 ENTRY(_DoubleExceptionVector)
 
@@ -215,18 +217,13 @@ ENTRY(_DoubleExceptionVector)
 	/* Check for kernel double exception (usually fatal). */
 
 	rsr	a2, ps
-	_bbsi.l	a2, PS_UM_BIT, 1f
-	j	.Lksp
+	_bbci.l	a2, PS_UM_BIT, .Lksp
 
-	.align	4
-	.literal_position
-1:
 	/* Check if we are currently handling a window exception. */
 	/* Note: We don't need to indicate that we enter a critical section. */
 
 	xsr	a0, depc		# get DEPC, save a0
 
-#ifdef SUPPORT_WINDOWED
 	movi	a2, WINDOW_VECTORS_VADDR
 	_bltu	a0, a2, .Lfixup
 	addi	a2, a2, WINDOW_VECTORS_SIZE
@@ -276,10 +273,6 @@ _DoubleExceptionVector_WindowUnderflow:
 	l32i	a0, a0, EXC_TABLE_FAST_USER
 	jx	a0
 
-#else
-	j	.Lfixup
-#endif
-
 	/*
 	 * We only allow the ITLB miss exception if we are in kernel space.
 	 * All other exceptions are unexpected and thus unrecoverable!
@@ -311,7 +304,8 @@ _DoubleExceptionVector_WindowUnderflow:
 .Lunrecoverable:
 	rsr	a3, excsave1
 	wsr	a0, excsave1
-	call0	unrecoverable_exception
+	movi	a0, unrecoverable_exception
+	callx0	a0
 
 .Lfixup:/* Check for a fixup handler or if we were in a critical section. */
 
@@ -348,7 +342,6 @@ _DoubleExceptionVector_WindowUnderflow:
 	l32i	a0, a0, EXC_TABLE_FAST_USER
 	jx	a0
 
-#ifdef SUPPORT_WINDOWED
 	/*
 	 * Restart window OVERFLOW exception.
 	 * Currently:
@@ -461,14 +454,8 @@ _DoubleExceptionVector_WindowOverflow:
 	s32i	a0, a2, PT_DEPC
 
 _DoubleExceptionVector_handle_exception:
-	addi	a0, a0, -EXCCAUSE_UNALIGNED
-	beqz	a0, 2f
 	addx4	a0, a0, a3
-	l32i	a0, a0, EXC_TABLE_FAST_USER + 4 * EXCCAUSE_UNALIGNED
-	xsr	a3, excsave1
-	jx	a0
-2:
-	movi	a0, user_exception
+	l32i	a0, a0, EXC_TABLE_FAST_USER
 	xsr	a3, excsave1
 	jx	a0
 
@@ -481,11 +468,9 @@ _DoubleExceptionVector_handle_exception:
 	rsr	a0, depc
 	rotw	-3
 	j	1b
-#endif
+
 
 ENDPROC(_DoubleExceptionVector)
-
-#ifdef SUPPORT_WINDOWED
 
 /*
  * Fixup handler for TLB miss in double exception handler for window owerflow.
@@ -513,9 +498,6 @@ ENDPROC(_DoubleExceptionVector)
  * a2: trashed, original value in EXC_TABLE_DOUBLE_SAVE
  * a3: exctable, original value in excsave1
  */
-
-	__XTENSA_HANDLER
-	.literal_position
 
 ENTRY(window_overflow_restore_a0_fixup)
 
@@ -599,8 +581,7 @@ ENTRY(window_overflow_restore_a0_fixup)
 
 ENDPROC(window_overflow_restore_a0_fixup)
 
-#endif
-
+	.end literal_prefix
 /*
  * Debug interrupt vector
  *
@@ -612,9 +593,7 @@ ENDPROC(window_overflow_restore_a0_fixup)
 
 ENTRY(_DebugInterruptVector)
 
-	xsr	a3, SREG_EXCSAVE + XCHAL_DEBUGLEVEL
-	s32i	a0, a3, DT_DEBUG_SAVE
-	l32i	a0, a3, DT_DEBUG_EXCEPTION
+	xsr	a0, SREG_EXCSAVE + XCHAL_DEBUGLEVEL
 	jx	a0
 
 ENDPROC(_DebugInterruptVector)
@@ -642,11 +621,7 @@ ENTRY(_Level\level\()InterruptVector)
 	wsr	a0, excsave2
 	rsr	a0, epc\level
 	wsr	a0, epc1
-	.if	\level <= LOCKLEVEL
 	movi	a0, EXCCAUSE_LEVEL1_INTERRUPT
-	.else
-	movi	a0, EXCCAUSE_MAPPED_NMI
-	.endif
 	wsr	a0, exccause
 	rsr	a0, eps\level
 					# branch to user or kernel vector
@@ -660,25 +635,6 @@ ENTRY(_Level\level\()InterruptVector)
 	irq_entry_level 4
 	irq_entry_level 5
 	irq_entry_level 6
-
-#if XCHAL_EXCM_LEVEL >= 2
-	/*
-	 *  Continuation of medium priority interrupt dispatch code.
-	 *  On entry here, a0 contains PS, and EPC2 contains saved a0:
-	 */
-	__XTENSA_HANDLER
-	.align 4
-_SimulateUserKernelVectorException:
-	addi	a0, a0, (1 << PS_EXCM_BIT)
-#if !XTENSA_FAKE_NMI
-	wsr	a0, ps
-#endif
-	bbsi.l	a0, PS_UM_BIT, 1f	# branch if user mode
-	xsr	a0, excsave2		# restore a0
-	j	_KernelExceptionVector	# simulate kernel vector exception
-1:	xsr	a0, excsave2		# restore a0
-	j	_UserExceptionVector	# simulate user vector exception
-#endif
 
 
 /* Window overflow and underflow handlers.
@@ -698,8 +654,6 @@ _SimulateUserKernelVectorException:
 	.section		.WindowVectors.text, "ax"
 
 
-#ifdef SUPPORT_WINDOWED
-
 /* 4-Register Window Overflow Vector (Handler) */
 
 ENTRY_ALIGN64(_WindowOverflow4)
@@ -711,6 +665,25 @@ ENTRY_ALIGN64(_WindowOverflow4)
 	rfwo
 
 ENDPROC(_WindowOverflow4)
+
+
+#if XCHAL_EXCM_LEVEL >= 2
+	/*  Not a window vector - but a convenient location
+	 *  (where we know there's space) for continuation of
+	 *  medium priority interrupt dispatch code.
+	 *  On entry here, a0 contains PS, and EPC2 contains saved a0:
+	 */
+	.align 4
+_SimulateUserKernelVectorException:
+	addi	a0, a0, (1 << PS_EXCM_BIT)
+	wsr	a0, ps
+	bbsi.l	a0, PS_UM_BIT, 1f	# branch if user mode
+	rsr	a0, excsave2		# restore a0
+	j	_KernelExceptionVector	# simulate kernel vector exception
+1:	rsr	a0, excsave2		# restore a0
+	j	_UserExceptionVector	# simulate user vector exception
+#endif
+
 
 /* 4-Register Window Underflow Vector (Handler) */
 
@@ -799,7 +772,5 @@ ENTRY_ALIGN64(_WindowUnderflow12)
 	rfwu
 
 ENDPROC(_WindowUnderflow12)
-
-#endif
 
 	.text

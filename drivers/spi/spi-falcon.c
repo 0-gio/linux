@@ -1,5 +1,7 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
+ *  This program is free software; you can redistribute it and/or modify it
+ *  under the terms of the GNU General Public License version 2 as published
+ *  by the Free Software Foundation.
  *
  *  Copyright (C) 2012 Thomas Langer <thomas.langer@lantiq.com>
  */
@@ -9,6 +11,7 @@
 #include <linux/platform_device.h>
 #include <linux/spi/spi.h>
 #include <linux/delay.h>
+#include <linux/workqueue.h>
 #include <linux/of.h>
 #include <linux/of_platform.h>
 
@@ -91,14 +94,14 @@
 
 struct falcon_sflash {
 	u32 sfcmd; /* for caching of opcode, direction, ... */
-	struct spi_controller *host;
+	struct spi_master *master;
 };
 
 int falcon_sflash_xfer(struct spi_device *spi, struct spi_transfer *t,
 		unsigned long flags)
 {
 	struct device *dev = &spi->dev;
-	struct falcon_sflash *priv = spi_controller_get_devdata(spi->controller);
+	struct falcon_sflash *priv = spi_master_get_devdata(spi->master);
 	const u8 *txp = t->tx_buf;
 	u8 *rxp = t->rx_buf;
 	unsigned int bytelen = ((8 * t->len + 7) / 8);
@@ -131,7 +134,7 @@ int falcon_sflash_xfer(struct spi_device *spi, struct spi_transfer *t,
 				 * especially alen and dumlen.
 				 */
 
-				priv->sfcmd = ((spi_get_chipselect(spi, 0)
+				priv->sfcmd = ((spi->chip_select
 						<< SFCMD_CS_OFFSET)
 					       & SFCMD_CS_MASK);
 				priv->sfcmd |= SFCMD_KEEP_CS_KEEP_SELECTED;
@@ -309,6 +312,9 @@ static int falcon_sflash_setup(struct spi_device *spi)
 	unsigned int i;
 	unsigned long flags;
 
+	if (spi->chip_select > 0)
+		return -ENODEV;
+
 	spin_lock_irqsave(&ebu_lock, flags);
 
 	if (spi->max_speed_hz >= CLOCK_100M) {
@@ -351,10 +357,20 @@ static int falcon_sflash_setup(struct spi_device *spi)
 	return 0;
 }
 
-static int falcon_sflash_xfer_one(struct spi_controller *host,
+static int falcon_sflash_prepare_xfer(struct spi_master *master)
+{
+	return 0;
+}
+
+static int falcon_sflash_unprepare_xfer(struct spi_master *master)
+{
+	return 0;
+}
+
+static int falcon_sflash_xfer_one(struct spi_master *master,
 					struct spi_message *m)
 {
-	struct falcon_sflash *priv = spi_controller_get_devdata(host);
+	struct falcon_sflash *priv = spi_master_get_devdata(master);
 	struct spi_transfer *t;
 	unsigned long spi_flags;
 	unsigned long flags;
@@ -377,12 +393,12 @@ static int falcon_sflash_xfer_one(struct spi_controller *host,
 
 		m->actual_length += t->len;
 
-		WARN_ON(t->delay.value || t->cs_change);
+		WARN_ON(t->delay_usecs || t->cs_change);
 		spi_flags = 0;
 	}
 
 	m->status = ret;
-	spi_finalize_current_message(host);
+	spi_finalize_current_message(master);
 
 	return 0;
 }
@@ -390,25 +406,36 @@ static int falcon_sflash_xfer_one(struct spi_controller *host,
 static int falcon_sflash_probe(struct platform_device *pdev)
 {
 	struct falcon_sflash *priv;
-	struct spi_controller *host;
+	struct spi_master *master;
 	int ret;
 
-	host = spi_alloc_host(&pdev->dev, sizeof(*priv));
-	if (!host)
+	if (ltq_boot_select() != BS_SPI) {
+		dev_err(&pdev->dev, "invalid bootstrap options\n");
+		return -ENODEV;
+	}
+
+	master = spi_alloc_master(&pdev->dev, sizeof(*priv));
+	if (!master)
 		return -ENOMEM;
 
-	priv = spi_controller_get_devdata(host);
-	priv->host = host;
+	priv = spi_master_get_devdata(master);
+	priv->master = master;
 
-	host->mode_bits = SPI_MODE_3;
-	host->flags = SPI_CONTROLLER_HALF_DUPLEX;
-	host->setup = falcon_sflash_setup;
-	host->transfer_one_message = falcon_sflash_xfer_one;
-	host->dev.of_node = pdev->dev.of_node;
+	master->mode_bits = SPI_MODE_3;
+	master->num_chipselect = 1;
+	master->flags = SPI_MASTER_HALF_DUPLEX;
+	master->bus_num = -1;
+	master->setup = falcon_sflash_setup;
+	master->prepare_transfer_hardware = falcon_sflash_prepare_xfer;
+	master->transfer_one_message = falcon_sflash_xfer_one;
+	master->unprepare_transfer_hardware = falcon_sflash_unprepare_xfer;
+	master->dev.of_node = pdev->dev.of_node;
 
-	ret = devm_spi_register_controller(&pdev->dev, host);
+	platform_set_drvdata(pdev, priv);
+
+	ret = devm_spi_register_master(&pdev->dev, master);
 	if (ret)
-		spi_controller_put(host);
+		spi_master_put(master);
 	return ret;
 }
 
@@ -422,6 +449,7 @@ static struct platform_driver falcon_sflash_driver = {
 	.probe	= falcon_sflash_probe,
 	.driver = {
 		.name	= DRV_NAME,
+		.owner	= THIS_MODULE,
 		.of_match_table = falcon_sflash_match,
 	}
 };

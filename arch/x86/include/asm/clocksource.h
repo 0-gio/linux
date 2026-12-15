@@ -1,21 +1,19 @@
-/* SPDX-License-Identifier: GPL-2.0 */
 /* x86-specific clocksource additions */
 
 #ifndef _ASM_X86_CLOCKSOURCE_H
 #define _ASM_X86_CLOCKSOURCE_H
 
-#include <asm/vdso/clocksource.h>
+#ifdef CONFIG_X86_64
 
-extern unsigned int vclocks_used;
+#define VCLOCK_NONE 0  /* No vDSO clock available.	*/
+#define VCLOCK_TSC  1  /* vDSO should use vread_tsc.	*/
+#define VCLOCK_HPET 2  /* vDSO should use vread_hpet.	*/
+#define VCLOCK_PVCLOCK 3 /* vDSO should use vread_pvclock. */
 
-static inline bool vclock_was_used(int vclock)
-{
-	return READ_ONCE(vclocks_used) & (1U << vclock);
-}
+struct arch_clocksource_data {
+	int vclock_mode;
+};
 
-static inline void vclocks_set_used(unsigned int which)
-{
-	WRITE_ONCE(vclocks_used, READ_ONCE(vclocks_used) | (1 << which));
-}
+#endif /* CONFIG_X86_64 */
 
 #endif /* _ASM_X86_CLOCKSOURCE_H */

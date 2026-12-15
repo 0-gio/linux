@@ -1,8 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /* -*- linux-c -*- ------------------------------------------------------- *
  *
  *   Copyright (C) 1991, 1992 Linus Torvalds
  *   Copyright 2007-2008 rPath, Inc. - All Rights Reserved
+ *
+ *   This file is part of the Linux kernel, and is made available under
+ *   the terms of the GNU General Public License version 2.
  *
  * ----------------------------------------------------------------------- */
 
@@ -17,13 +19,13 @@
 #include "video.h"
 #include "vesa.h"
 
-#include <uapi/asm/boot.h>
-
 /*
  * Common variables
  */
-int adapter;		/* 0=CGA/MDA/HGC, 1=EGA, 2=VGA+ */
+int adapter;			/* 0=CGA/MDA/HGC, 1=EGA, 2=VGA+ */
+u16 video_segment;
 int force_x, force_y;	/* Don't query the BIOS for cols/rows */
+
 int do_restore;		/* Screen contents changed during mode flip */
 int graphic_mode;	/* Graphic mode with linear frame buffer */
 

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * kdb helper for dumping the ftrace buffer
  *
@@ -17,58 +16,60 @@
 #include "trace.h"
 #include "trace_output.h"
 
-static struct trace_iterator iter;
-static struct ring_buffer_iter *buffer_iter[CONFIG_NR_CPUS];
-
-static void ftrace_dump_buf(int skip_entries, long cpu_file)
+static void ftrace_dump_buf(int skip_lines, long cpu_file)
 {
-	struct trace_array *tr;
+	/* use static because iter can be a bit big for the stack */
+	static struct trace_iterator iter;
 	unsigned int old_userobj;
 	int cnt = 0, cpu;
 
-	tr = iter.tr;
+	trace_init_global_iter(&iter);
 
-	old_userobj = tr->trace_flags;
+	for_each_tracing_cpu(cpu) {
+		atomic_inc(&per_cpu_ptr(iter.trace_buffer->data, cpu)->disabled);
+	}
+
+	old_userobj = trace_flags;
 
 	/* don't look at user memory in panic mode */
-	tr->trace_flags &= ~TRACE_ITER_SYM_USEROBJ;
+	trace_flags &= ~TRACE_ITER_SYM_USEROBJ;
 
 	kdb_printf("Dumping ftrace buffer:\n");
-	if (skip_entries)
-		kdb_printf("(skipping %d entries)\n", skip_entries);
 
-	trace_iterator_reset(&iter);
+	/* reset all but tr, trace, and overruns */
+	memset(&iter.seq, 0,
+		   sizeof(struct trace_iterator) -
+		   offsetof(struct trace_iterator, seq));
 	iter.iter_flags |= TRACE_FILE_LAT_FMT;
+	iter.pos = -1;
 
 	if (cpu_file == RING_BUFFER_ALL_CPUS) {
 		for_each_tracing_cpu(cpu) {
 			iter.buffer_iter[cpu] =
-			ring_buffer_read_prepare(iter.array_buffer->buffer,
-						 cpu, GFP_ATOMIC);
+			ring_buffer_read_prepare(iter.trace_buffer->buffer, cpu);
 			ring_buffer_read_start(iter.buffer_iter[cpu]);
 			tracing_iter_reset(&iter, cpu);
 		}
 	} else {
 		iter.cpu_file = cpu_file;
 		iter.buffer_iter[cpu_file] =
-			ring_buffer_read_prepare(iter.array_buffer->buffer,
-						 cpu_file, GFP_ATOMIC);
+			ring_buffer_read_prepare(iter.trace_buffer->buffer, cpu_file);
 		ring_buffer_read_start(iter.buffer_iter[cpu_file]);
 		tracing_iter_reset(&iter, cpu_file);
 	}
-
-	while (trace_find_next_entry_inc(&iter)) {
+	if (!trace_empty(&iter))
+		trace_find_next_entry_inc(&iter);
+	while (!trace_empty(&iter)) {
 		if (!cnt)
 			kdb_printf("---------------------------------\n");
 		cnt++;
 
-		if (!skip_entries) {
+		if (trace_find_next_entry_inc(&iter) != NULL && !skip_lines)
 			print_trace_line(&iter);
+		if (!skip_lines)
 			trace_printk_seq(&iter.seq);
-		} else {
-			skip_entries--;
-		}
-
+		else
+			skip_lines--;
 		if (KDB_FLAG(CMD_INTERRUPT))
 			goto out;
 	}
@@ -79,14 +80,15 @@ static void ftrace_dump_buf(int skip_entries, long cpu_file)
 		kdb_printf("---------------------------------\n");
 
 out:
-	tr->trace_flags = old_userobj;
+	trace_flags = old_userobj;
 
 	for_each_tracing_cpu(cpu) {
-		if (iter.buffer_iter[cpu]) {
-			ring_buffer_read_finish(iter.buffer_iter[cpu]);
-			iter.buffer_iter[cpu] = NULL;
-		}
+		atomic_dec(&per_cpu_ptr(iter.trace_buffer->data, cpu)->disabled);
 	}
+
+	for_each_tracing_cpu(cpu)
+		if (iter.buffer_iter[cpu])
+			ring_buffer_read_finish(iter.buffer_iter[cpu]);
 }
 
 /*
@@ -94,19 +96,17 @@ out:
  */
 static int kdb_ftdump(int argc, const char **argv)
 {
-	int skip_entries = 0;
+	int skip_lines = 0;
 	long cpu_file;
 	char *cp;
-	int cnt;
-	int cpu;
 
 	if (argc > 2)
 		return KDB_ARGCOUNT;
 
 	if (argc) {
-		skip_entries = simple_strtol(argv[1], &cp, 0);
+		skip_lines = simple_strtol(argv[1], &cp, 0);
 		if (*cp)
-			skip_entries = 0;
+			skip_lines = 0;
 	}
 
 	if (argc == 2) {
@@ -119,45 +119,16 @@ static int kdb_ftdump(int argc, const char **argv)
 	}
 
 	kdb_trap_printk++;
-
-	trace_init_global_iter(&iter);
-	iter.buffer_iter = buffer_iter;
-
-	for_each_tracing_cpu(cpu) {
-		atomic_inc(&per_cpu_ptr(iter.array_buffer->data, cpu)->disabled);
-	}
-
-	/* A negative skip_entries means skip all but the last entries */
-	if (skip_entries < 0) {
-		if (cpu_file == RING_BUFFER_ALL_CPUS)
-			cnt = trace_total_entries(NULL);
-		else
-			cnt = trace_total_entries_cpu(NULL, cpu_file);
-		skip_entries = max(cnt + skip_entries, 0);
-	}
-
-	ftrace_dump_buf(skip_entries, cpu_file);
-
-	for_each_tracing_cpu(cpu) {
-		atomic_dec(&per_cpu_ptr(iter.array_buffer->data, cpu)->disabled);
-	}
-
+	ftrace_dump_buf(skip_lines, cpu_file);
 	kdb_trap_printk--;
 
 	return 0;
 }
 
-static kdbtab_t ftdump_cmd = {
-	.name = "ftdump",
-	.func = kdb_ftdump,
-	.usage = "[skip_#entries] [cpu]",
-	.help = "Dump ftrace log; -skip dumps last #entries",
-	.flags = KDB_ENABLE_ALWAYS_SAFE,
-};
-
 static __init int kdb_ftrace_register(void)
 {
-	kdb_register(&ftdump_cmd);
+	kdb_register_repeat("ftdump", kdb_ftdump, "[skip_#lines] [cpu]",
+			    "Dump ftrace log", 0, KDB_REPEAT_NONE);
 	return 0;
 }
 

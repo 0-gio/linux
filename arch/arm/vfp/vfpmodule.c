@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  linux/arch/arm/vfp/vfpmodule.c
  *
  *  Copyright (C) 2004 ARM Limited.
  *  Written by Deep Blue Solutions Limited.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 #include <linux/types.h>
 #include <linux/cpu.h>
@@ -12,37 +15,37 @@
 #include <linux/kernel.h>
 #include <linux/notifier.h>
 #include <linux/signal.h>
-#include <linux/sched/signal.h>
+#include <linux/sched.h>
 #include <linux/smp.h>
 #include <linux/init.h>
 #include <linux/uaccess.h>
 #include <linux/user.h>
 #include <linux/export.h>
-#include <linux/perf_event.h>
 
 #include <asm/cp15.h>
 #include <asm/cputype.h>
 #include <asm/system_info.h>
 #include <asm/thread_notify.h>
-#include <asm/traps.h>
 #include <asm/vfp.h>
-#include <asm/neon.h>
 
 #include "vfpinstr.h"
 #include "vfp.h"
 
-static bool have_vfp __ro_after_init;
+/*
+ * Our undef handlers (in entry.S)
+ */
+void vfp_testing_entry(void);
+void vfp_support_entry(void);
+void vfp_null_entry(void);
+
+void (*vfp_vector)(void) = vfp_null_entry;
 
 /*
  * Dual-use variable.
  * Used in startup: set to non-zero if VFP checks fail
  * After startup, holds VFP architecture
  */
-static unsigned int VFP_arch;
-
-#ifdef CONFIG_CPU_FEROCEON
-extern unsigned int VFP_arch_feroceon __alias(VFP_arch);
-#endif
+unsigned int VFP_arch;
 
 /*
  * The pointer to the vfpstate structure of the thread which currently
@@ -153,6 +156,10 @@ static void vfp_thread_copy(struct thread_info *thread)
  *   - we could be preempted if tree preempt rcu is enabled, so
  *	it is unsafe to use thread->cpu.
  *  THREAD_NOTIFY_EXIT
+ *   - the thread (v) will be running on the local CPU, so
+ *	v === current_thread_info()
+ *   - thread->cpu is the local CPU number at the time it is accessed,
+ *	but may change at any time.
  *   - we could be preempted if tree preempt rcu is enabled, so
  *	it is unsafe to use thread->cpu.
  */
@@ -213,6 +220,14 @@ static struct notifier_block vfp_notifier_block = {
  */
 static void vfp_raise_sigfpe(unsigned int sicode, struct pt_regs *regs)
 {
+	siginfo_t info;
+
+	memset(&info, 0, sizeof(info));
+
+	info.si_signo = SIGFPE;
+	info.si_code = sicode;
+	info.si_addr = (void __user *)(instruction_pointer(regs) - 4);
+
 	/*
 	 * This is the same as NWFPE, because it's not clear what
 	 * this is used for
@@ -220,9 +235,7 @@ static void vfp_raise_sigfpe(unsigned int sicode, struct pt_regs *regs)
 	current->thread.error_code = 0;
 	current->thread.trap_no = 6;
 
-	send_sig_fault(SIGFPE, sicode,
-		       (void __user *)(instruction_pointer(regs) - 4),
-		       current);
+	send_sig_info(SIGFPE, &info, current);
 }
 
 static void vfp_panic(char *reason, u32 inst)
@@ -248,7 +261,7 @@ static void vfp_raise_exceptions(u32 exceptions, u32 inst, u32 fpscr, struct pt_
 
 	if (exceptions == VFP_EXCEPTION_ERROR) {
 		vfp_panic("unhandled bounce", inst);
-		vfp_raise_sigfpe(FPE_FLTINV, regs);
+		vfp_raise_sigfpe(0, regs);
 		return;
 	}
 
@@ -314,14 +327,13 @@ static u32 vfp_emulate_instruction(u32 inst, u32 fpscr, struct pt_regs *regs)
 		 * emulate it.
 		 */
 	}
-	perf_sw_event(PERF_COUNT_SW_EMULATION_FAULTS, 1, regs, regs->ARM_pc);
 	return exceptions & ~VFP_NAN_FLAG;
 }
 
 /*
  * Package up a bounce condition.
  */
-static void VFP_bounce(u32 trigger, u32 fpexc, struct pt_regs *regs)
+void VFP_bounce(u32 trigger, u32 fpexc, struct pt_regs *regs)
 {
 	u32 fpscr, orig_fpscr, fpsid, exceptions;
 
@@ -357,12 +369,14 @@ static void VFP_bounce(u32 trigger, u32 fpexc, struct pt_regs *regs)
 	}
 
 	if (fpexc & FPEXC_EX) {
+#ifndef CONFIG_CPU_FEROCEON
 		/*
 		 * Asynchronous exception. The instruction is read from FPINST
 		 * and the interrupted instruction has to be restarted.
 		 */
 		trigger = fmrx(FPINST);
 		regs->ARM_pc -= 4;
+#endif
 	} else if (!(fpexc & FPEXC_DEX)) {
 		/*
 		 * Illegal combination of bits. It can be caused by an
@@ -370,7 +384,7 @@ static void VFP_bounce(u32 trigger, u32 fpexc, struct pt_regs *regs)
 		 * on VFP subarch 1.
 		 */
 		 vfp_raise_exceptions(VFP_EXCEPTION_ERROR, trigger, fpscr, regs);
-		return;
+		goto exit;
 	}
 
 	/*
@@ -401,7 +415,7 @@ static void VFP_bounce(u32 trigger, u32 fpexc, struct pt_regs *regs)
 	 * the FPEXC.FP2V bit is valid only if FPEXC.EX is 1.
 	 */
 	if ((fpexc & (FPEXC_EX | FPEXC_FP2V)) != (FPEXC_EX | FPEXC_FP2V))
-		return;
+		goto exit;
 
 	/*
 	 * The barrier() here prevents fpinst2 being read
@@ -414,6 +428,8 @@ static void VFP_bounce(u32 trigger, u32 fpexc, struct pt_regs *regs)
 	exceptions = vfp_emulate_instruction(trigger, orig_fpscr, regs);
 	if (exceptions)
 		vfp_raise_exceptions(exceptions, trigger, orig_fpscr, regs);
+ exit:
+	preempt_enable();
 }
 
 static void vfp_enable(void *unused)
@@ -427,19 +443,6 @@ static void vfp_enable(void *unused)
 	 * Enable full access to VFP (cp10 and cp11)
 	 */
 	set_copro_access(access | CPACC_FULL(10) | CPACC_FULL(11));
-}
-
-/* Called by platforms on which we want to disable VFP because it may not be
- * present on all CPUs within a SMP complex. Needs to be called prior to
- * vfp_init().
- */
-void __init vfp_disable(void)
-{
-	if (VFP_arch) {
-		pr_debug("%s: should be called prior to vfp_init\n", __func__);
-		return;
-	}
-	VFP_arch = 1;
 }
 
 #ifdef CONFIG_CPU_PM
@@ -514,8 +517,6 @@ void vfp_sync_hwstate(struct thread_info *thread)
 {
 	unsigned int cpu = get_cpu();
 
-	local_bh_disable();
-
 	if (vfp_state_in_hw(cpu, thread)) {
 		u32 fpexc = fmrx(FPEXC);
 
@@ -527,7 +528,6 @@ void vfp_sync_hwstate(struct thread_info *thread)
 		fmxr(FPEXC, fpexc);
 	}
 
-	local_bh_enable();
 	put_cpu();
 }
 
@@ -545,11 +545,12 @@ void vfp_flush_hwstate(struct thread_info *thread)
  * Save the current VFP state into the provided structures and prepare
  * for entry into a new function (signal handler).
  */
-int vfp_preserve_user_clear_hwstate(struct user_vfp *ufp,
-				    struct user_vfp_exc *ufp_exc)
+int vfp_preserve_user_clear_hwstate(struct user_vfp __user *ufp,
+				    struct user_vfp_exc __user *ufp_exc)
 {
 	struct thread_info *thread = current_thread_info();
 	struct vfp_hard_struct *hwstate = &thread->vfpstate.hard;
+	int err = 0;
 
 	/* Ensure that the saved hwstate is up-to-date. */
 	vfp_sync_hwstate(thread);
@@ -558,19 +559,22 @@ int vfp_preserve_user_clear_hwstate(struct user_vfp *ufp,
 	 * Copy the floating point registers. There can be unused
 	 * registers see asm/hwcap.h for details.
 	 */
-	memcpy(&ufp->fpregs, &hwstate->fpregs, sizeof(hwstate->fpregs));
-
+	err |= __copy_to_user(&ufp->fpregs, &hwstate->fpregs,
+			      sizeof(hwstate->fpregs));
 	/*
 	 * Copy the status and control register.
 	 */
-	ufp->fpscr = hwstate->fpscr;
+	__put_user_error(hwstate->fpscr, &ufp->fpscr, err);
 
 	/*
 	 * Copy the exception registers.
 	 */
-	ufp_exc->fpexc = hwstate->fpexc;
-	ufp_exc->fpinst = hwstate->fpinst;
-	ufp_exc->fpinst2 = hwstate->fpinst2;
+	__put_user_error(hwstate->fpexc, &ufp_exc->fpexc, err);
+	__put_user_error(hwstate->fpinst, &ufp_exc->fpinst, err);
+	__put_user_error(hwstate->fpinst2, &ufp_exc->fpinst2, err);
+
+	if (err)
+		return -EFAULT;
 
 	/* Ensure that VFP is disabled. */
 	vfp_flush_hwstate(thread);
@@ -584,11 +588,13 @@ int vfp_preserve_user_clear_hwstate(struct user_vfp *ufp,
 }
 
 /* Sanitise and restore the current VFP state from the provided structures. */
-int vfp_restore_user_hwstate(struct user_vfp *ufp, struct user_vfp_exc *ufp_exc)
+int vfp_restore_user_hwstate(struct user_vfp __user *ufp,
+			     struct user_vfp_exc __user *ufp_exc)
 {
 	struct thread_info *thread = current_thread_info();
 	struct vfp_hard_struct *hwstate = &thread->vfpstate.hard;
 	unsigned long fpexc;
+	int err = 0;
 
 	/* Disable VFP to avoid corrupting the new thread state. */
 	vfp_flush_hwstate(thread);
@@ -597,16 +603,17 @@ int vfp_restore_user_hwstate(struct user_vfp *ufp, struct user_vfp_exc *ufp_exc)
 	 * Copy the floating point registers. There can be unused
 	 * registers see asm/hwcap.h for details.
 	 */
-	memcpy(&hwstate->fpregs, &ufp->fpregs, sizeof(hwstate->fpregs));
+	err |= __copy_from_user(&hwstate->fpregs, &ufp->fpregs,
+				sizeof(hwstate->fpregs));
 	/*
 	 * Copy the status and control register.
 	 */
-	hwstate->fpscr = ufp->fpscr;
+	__get_user_error(hwstate->fpscr, &ufp->fpscr, err);
 
 	/*
 	 * Sanitise and restore the exception registers.
 	 */
-	fpexc = ufp_exc->fpexc;
+	__get_user_error(fpexc, &ufp_exc->fpexc, err);
 
 	/* Ensure the VFP is enabled. */
 	fpexc |= FPEXC_EN;
@@ -615,10 +622,10 @@ int vfp_restore_user_hwstate(struct user_vfp *ufp, struct user_vfp_exc *ufp_exc)
 	fpexc &= ~(FPEXC_EX | FPEXC_FP2V);
 	hwstate->fpexc = fpexc;
 
-	hwstate->fpinst = ufp_exc->fpinst;
-	hwstate->fpinst2 = ufp_exc->fpinst2;
+	__get_user_error(hwstate->fpinst, &ufp_exc->fpinst, err);
+	__get_user_error(hwstate->fpinst2, &ufp_exc->fpinst2, err);
 
-	return 0;
+	return err ? -EFAULT : 0;
 }
 
 /*
@@ -627,22 +634,22 @@ int vfp_restore_user_hwstate(struct user_vfp *ufp, struct user_vfp_exc *ufp_exc)
  * hardware state at every thread switch.  We clear our held state when
  * a CPU has been killed, indicating that the VFP hardware doesn't contain
  * a threads VFP state.  When a CPU starts up, we re-enable access to the
- * VFP hardware. The callbacks below are called on the CPU which
+ * VFP hardware.
+ *
+ * Both CPU_DYING and CPU_STARTING are called on the CPU which
  * is being offlined/onlined.
  */
-static int vfp_dying_cpu(unsigned int cpu)
+static int vfp_hotplug(struct notifier_block *b, unsigned long action,
+	void *hcpu)
 {
-	vfp_current_hw_state[cpu] = NULL;
-	return 0;
+	if (action == CPU_DYING || action == CPU_DYING_FROZEN)
+		vfp_current_hw_state[(long)hcpu] = NULL;
+	else if (action == CPU_STARTING || action == CPU_STARTING_FROZEN)
+		vfp_enable(NULL);
+	return NOTIFY_OK;
 }
 
-static int vfp_starting_cpu(unsigned int unused)
-{
-	vfp_enable(NULL);
-	return 0;
-}
-
-static int vfp_kmode_exception(struct pt_regs *regs, unsigned int instr)
+void vfp_kmode_exception(void)
 {
 	/*
 	 * If we reach this point, a floating point exception has been raised
@@ -660,153 +667,7 @@ static int vfp_kmode_exception(struct pt_regs *regs, unsigned int instr)
 		pr_crit("BUG: unsupported FP instruction in kernel mode\n");
 	else
 		pr_crit("BUG: FP instruction issued in kernel mode with FP unit disabled\n");
-	pr_crit("FPEXC == 0x%08x\n", fmrx(FPEXC));
-	return 1;
 }
-
-/*
- * vfp_support_entry - Handle VFP exception
- *
- * @regs:	pt_regs structure holding the register state at exception entry
- * @trigger:	The opcode of the instruction that triggered the exception
- *
- * Returns 0 if the exception was handled, or an error code otherwise.
- */
-static int vfp_support_entry(struct pt_regs *regs, u32 trigger)
-{
-	struct thread_info *ti = current_thread_info();
-	u32 fpexc;
-
-	if (unlikely(!have_vfp))
-		return -ENODEV;
-
-	if (!user_mode(regs))
-		return vfp_kmode_exception(regs, trigger);
-
-	local_bh_disable();
-	fpexc = fmrx(FPEXC);
-
-	/*
-	 * If the VFP unit was not enabled yet, we have to check whether the
-	 * VFP state in the CPU's registers is the most recent VFP state
-	 * associated with the process. On UP systems, we don't save the VFP
-	 * state eagerly on a context switch, so we may need to save the
-	 * VFP state to memory first, as it may belong to another process.
-	 */
-	if (!(fpexc & FPEXC_EN)) {
-		/*
-		 * Enable the VFP unit but mask the FP exception flag for the
-		 * time being, so we can access all the registers.
-		 */
-		fpexc |= FPEXC_EN;
-		fmxr(FPEXC, fpexc & ~FPEXC_EX);
-
-		/*
-		 * Check whether or not the VFP state in the CPU's registers is
-		 * the most recent VFP state associated with this task. On SMP,
-		 * migration may result in multiple CPUs holding VFP states
-		 * that belong to the same task, but only the most recent one
-		 * is valid.
-		 */
-		if (!vfp_state_in_hw(ti->cpu, ti)) {
-			if (!IS_ENABLED(CONFIG_SMP) &&
-			    vfp_current_hw_state[ti->cpu] != NULL) {
-				/*
-				 * This CPU is currently holding the most
-				 * recent VFP state associated with another
-				 * task, and we must save that to memory first.
-				 */
-				vfp_save_state(vfp_current_hw_state[ti->cpu],
-					       fpexc);
-			}
-
-			/*
-			 * We can now proceed with loading the task's VFP state
-			 * from memory into the CPU registers.
-			 */
-			fpexc = vfp_load_state(&ti->vfpstate);
-			vfp_current_hw_state[ti->cpu] = &ti->vfpstate;
-#ifdef CONFIG_SMP
-			/*
-			 * Record that this CPU is now the one holding the most
-			 * recent VFP state of the task.
-			 */
-			ti->vfpstate.hard.cpu = ti->cpu;
-#endif
-		}
-
-		if (fpexc & FPEXC_EX)
-			/*
-			 * Might as well handle the pending exception before
-			 * retrying branch out before setting an FPEXC that
-			 * stops us reading stuff.
-			 */
-			goto bounce;
-
-		/*
-		 * No FP exception is pending: just enable the VFP and
-		 * replay the instruction that trapped.
-		 */
-		fmxr(FPEXC, fpexc);
-	} else {
-		/* Check for synchronous or asynchronous exceptions */
-		if (!(fpexc & (FPEXC_EX | FPEXC_DEX))) {
-			u32 fpscr = fmrx(FPSCR);
-
-			/*
-			 * On some implementations of the VFP subarch 1,
-			 * setting FPSCR.IXE causes all the CDP instructions to
-			 * be bounced synchronously without setting the
-			 * FPEXC.EX bit
-			 */
-			if (!(fpscr & FPSCR_IXE)) {
-				if (!(fpscr & FPSCR_LENGTH_MASK)) {
-					pr_debug("not VFP\n");
-					local_bh_enable();
-					return -ENOEXEC;
-				}
-				fpexc |= FPEXC_DEX;
-			}
-		}
-bounce:		regs->ARM_pc += 4;
-		VFP_bounce(trigger, fpexc, regs);
-	}
-
-	local_bh_enable();
-	return 0;
-}
-
-static struct undef_hook neon_support_hook[] = {{
-	.instr_mask	= 0xfe000000,
-	.instr_val	= 0xf2000000,
-	.cpsr_mask	= PSR_T_BIT,
-	.cpsr_val	= 0,
-	.fn		= vfp_support_entry,
-}, {
-	.instr_mask	= 0xff100000,
-	.instr_val	= 0xf4000000,
-	.cpsr_mask	= PSR_T_BIT,
-	.cpsr_val	= 0,
-	.fn		= vfp_support_entry,
-}, {
-	.instr_mask	= 0xef000000,
-	.instr_val	= 0xef000000,
-	.cpsr_mask	= PSR_T_BIT,
-	.cpsr_val	= PSR_T_BIT,
-	.fn		= vfp_support_entry,
-}, {
-	.instr_mask	= 0xff100000,
-	.instr_val	= 0xf9000000,
-	.cpsr_mask	= PSR_T_BIT,
-	.cpsr_val	= PSR_T_BIT,
-	.fn		= vfp_support_entry,
-}};
-
-static struct undef_hook vfp_support_hook = {
-	.instr_mask	= 0x0c000e00,
-	.instr_val	= 0x0c000a00,
-	.fn		= vfp_support_entry,
-};
 
 #ifdef CONFIG_KERNEL_MODE_NEON
 
@@ -819,15 +680,13 @@ void kernel_neon_begin(void)
 	unsigned int cpu;
 	u32 fpexc;
 
-	local_bh_disable();
-
 	/*
-	 * Kernel mode NEON is only allowed outside of hardirq context with
-	 * preemption and softirq processing disabled. This will make sure that
-	 * the kernel mode NEON register contents never need to be preserved.
+	 * Kernel mode NEON is only allowed outside of interrupt context
+	 * with preemption disabled. This will make sure that the kernel
+	 * mode NEON register contents never need to be preserved.
 	 */
-	BUG_ON(in_hardirq());
-	cpu = __smp_processor_id();
+	BUG_ON(in_interrupt());
+	cpu = get_cpu();
 
 	fpexc = fmrx(FPEXC) | FPEXC_EN;
 	fmxr(FPEXC, fpexc);
@@ -850,26 +709,11 @@ void kernel_neon_end(void)
 {
 	/* Disable the NEON/VFP unit. */
 	fmxr(FPEXC, fmrx(FPEXC) & ~FPEXC_EN);
-	local_bh_enable();
+	put_cpu();
 }
 EXPORT_SYMBOL(kernel_neon_end);
 
 #endif /* CONFIG_KERNEL_MODE_NEON */
-
-static int __init vfp_detect(struct pt_regs *regs, unsigned int instr)
-{
-	VFP_arch = UINT_MAX;	/* mark as not present */
-	regs->ARM_pc += 4;
-	return 0;
-}
-
-static struct undef_hook vfp_detect_hook __initdata = {
-	.instr_mask	= 0x0c000e00,
-	.instr_val	= 0x0c000a00,
-	.cpsr_mask	= MODE_MASK,
-	.cpsr_val	= SVC_MODE,
-	.fn		= vfp_detect,
-};
 
 /*
  * VFP support code initialisation.
@@ -878,12 +722,7 @@ static int __init vfp_init(void)
 {
 	unsigned int vfpsid;
 	unsigned int cpu_arch = cpu_architecture();
-	unsigned int isar6;
 
-	/*
-	 * Enable the access to the VFP on all online CPUs so the
-	 * following test on FPSID will succeed.
-	 */
 	if (cpu_arch >= CPU_ARCH_ARMv6)
 		on_each_cpu(vfp_enable, NULL, 1);
 
@@ -892,11 +731,11 @@ static int __init vfp_init(void)
 	 * The handler is already setup to just log calls, so
 	 * we just need to read the VFPSID register.
 	 */
-	register_undef_hook(&vfp_detect_hook);
+	vfp_vector = vfp_testing_entry;
 	barrier();
 	vfpsid = fmrx(FPSID);
 	barrier();
-	unregister_undef_hook(&vfp_detect_hook);
+	vfp_vector = vfp_null_entry;
 
 	pr_info("VFP support v0.3: ");
 	if (VFP_arch) {
@@ -913,11 +752,8 @@ static int __init vfp_init(void)
 		 * for NEON if the hardware has the MVFR registers.
 		 */
 		if (IS_ENABLED(CONFIG_NEON) &&
-		    (fmrx(MVFR1) & 0x000fff00) == 0x00011100) {
+		   (fmrx(MVFR1) & 0x000fff00) == 0x00011100)
 			elf_hwcap |= HWCAP_NEON;
-			for (int i = 0; i < ARRAY_SIZE(neon_support_hook); i++)
-				register_undef_hook(&neon_support_hook[i]);
-		}
 
 		if (IS_ENABLED(CONFIG_VFPv3)) {
 			u32 mvfr0 = fmrx(MVFR0);
@@ -938,38 +774,7 @@ static int __init vfp_init(void)
 
 			if ((fmrx(MVFR1) & 0xf0000000) == 0x10000000)
 				elf_hwcap |= HWCAP_VFPv4;
-			if (((fmrx(MVFR1) & MVFR1_ASIMDHP_MASK) >> MVFR1_ASIMDHP_BIT) == 0x2)
-				elf_hwcap |= HWCAP_ASIMDHP;
-			if (((fmrx(MVFR1) & MVFR1_FPHP_MASK) >> MVFR1_FPHP_BIT) == 0x3)
-				elf_hwcap |= HWCAP_FPHP;
 		}
-
-		/*
-		 * Check for the presence of Advanced SIMD Dot Product
-		 * instructions.
-		 */
-		isar6 = read_cpuid_ext(CPUID_EXT_ISAR6);
-		if (cpuid_feature_extract_field(isar6, 4) == 0x1)
-			elf_hwcap |= HWCAP_ASIMDDP;
-		/*
-		 * Check for the presence of Advanced SIMD Floating point
-		 * half-precision multiplication instructions.
-		 */
-		if (cpuid_feature_extract_field(isar6, 8) == 0x1)
-			elf_hwcap |= HWCAP_ASIMDFHM;
-		/*
-		 * Check for the presence of Advanced SIMD Bfloat16
-		 * floating point instructions.
-		 */
-		if (cpuid_feature_extract_field(isar6, 20) == 0x1)
-			elf_hwcap |= HWCAP_ASIMDBF16;
-		/*
-		 * Check for the presence of Advanced SIMD and floating point
-		 * Int8 matrix multiplication instructions instructions.
-		 */
-		if (cpuid_feature_extract_field(isar6, 24) == 0x1)
-			elf_hwcap |= HWCAP_I8MM;
-
 	/* Extract the architecture version on pre-cpuid scheme */
 	} else {
 		if (vfpsid & FPSID_NODOUBLE) {
@@ -980,13 +785,10 @@ static int __init vfp_init(void)
 		VFP_arch = (vfpsid & FPSID_ARCH_MASK) >> FPSID_ARCH_BIT;
 	}
 
-	cpuhp_setup_state_nocalls(CPUHP_AP_ARM_VFP_STARTING,
-				  "arm/vfp:starting", vfp_starting_cpu,
-				  vfp_dying_cpu);
+	hotcpu_notifier(vfp_hotplug, 0);
 
-	have_vfp = true;
+	vfp_vector = vfp_support_entry;
 
-	register_undef_hook(&vfp_support_hook);
 	thread_register_notifier(&vfp_notifier_block);
 	vfp_pm_init();
 

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *  linux/fs/hfsplus/wrapper.c
  *
@@ -12,6 +11,7 @@
 #include <linux/fs.h>
 #include <linux/blkdev.h>
 #include <linux/cdrom.h>
+#include <linux/genhd.h>
 #include <asm/unaligned.h>
 
 #include "hfsplus_fs.h"
@@ -24,14 +24,13 @@ struct hfsplus_wd {
 	u16 embed_count;
 };
 
-/**
- * hfsplus_submit_bio - Perform block I/O
+/*
+ * hfsplus_submit_bio - Perfrom block I/O
  * @sb: super block of volume for I/O
  * @sector: block to read or write, for blocks of HFSPLUS_SECTOR_SIZE bytes
  * @buf: buffer for I/O
  * @data: output pointer for location of requested data
- * @op: direction of I/O
- * @op_flags: request op flags
+ * @rw: direction of I/O
  *
  * The unit of I/O is hfsplus_min_io_size(sb), which may be bigger than
  * HFSPLUS_SECTOR_SIZE, and @buf must be sized accordingly. On reads
@@ -45,9 +44,8 @@ struct hfsplus_wd {
  * will work correctly.
  */
 int hfsplus_submit_bio(struct super_block *sb, sector_t sector,
-		       void *buf, void **data, blk_opf_t opf)
+		void *buf, void **data, int rw)
 {
-	const enum req_op op = opf & REQ_OP_MASK;
 	struct bio *bio;
 	int ret = 0;
 	u64 io_size;
@@ -64,10 +62,11 @@ int hfsplus_submit_bio(struct super_block *sb, sector_t sector,
 	offset = start & (io_size - 1);
 	sector &= ~((io_size >> HFSPLUS_SECTOR_SHIFT) - 1);
 
-	bio = bio_alloc(sb->s_bdev, 1, opf, GFP_NOIO);
+	bio = bio_alloc(GFP_NOIO, 1);
 	bio->bi_iter.bi_sector = sector;
+	bio->bi_bdev = sb->s_bdev;
 
-	if (op != REQ_OP_WRITE && data)
+	if (!(rw & WRITE) && data)
 		*data = (u8 *)buf + offset;
 
 	while (io_size > 0) {
@@ -84,7 +83,7 @@ int hfsplus_submit_bio(struct super_block *sb, sector_t sector,
 		buf = (u8 *)buf + len;
 	}
 
-	ret = submit_bio_wait(bio);
+	ret = submit_bio_wait(rw, bio);
 out:
 	bio_put(bio);
 	return ret < 0 ? ret : 0;
@@ -125,34 +124,31 @@ static int hfsplus_read_mdb(void *bufptr, struct hfsplus_wd *wd)
 static int hfsplus_get_last_session(struct super_block *sb,
 				    sector_t *start, sector_t *size)
 {
-	struct cdrom_device_info *cdi = disk_to_cdi(sb->s_bdev->bd_disk);
+	struct cdrom_multisession ms_info;
+	struct cdrom_tocentry te;
+	int res;
 
 	/* default values */
 	*start = 0;
-	*size = bdev_nr_sectors(sb->s_bdev);
+	*size = sb->s_bdev->bd_inode->i_size >> 9;
 
 	if (HFSPLUS_SB(sb)->session >= 0) {
-		struct cdrom_tocentry te;
-
-		if (!cdi)
-			return -EINVAL;
-
 		te.cdte_track = HFSPLUS_SB(sb)->session;
 		te.cdte_format = CDROM_LBA;
-		if (cdrom_read_tocentry(cdi, &te) ||
-		    (te.cdte_ctrl & CDROM_DATA_TRACK) != 4) {
-			pr_err("invalid session number or type of track\n");
-			return -EINVAL;
+		res = ioctl_by_bdev(sb->s_bdev,
+			CDROMREADTOCENTRY, (unsigned long)&te);
+		if (!res && (te.cdte_ctrl & CDROM_DATA_TRACK) == 4) {
+			*start = (sector_t)te.cdte_addr.lba << 2;
+			return 0;
 		}
-		*start = (sector_t)te.cdte_addr.lba << 2;
-	} else if (cdi) {
-		struct cdrom_multisession ms_info;
-
-		ms_info.addr_format = CDROM_LBA;
-		if (cdrom_multisession(cdi, &ms_info) == 0 && ms_info.xa_flag)
-			*start = (sector_t)ms_info.addr.lba << 2;
+		pr_err("invalid session number or type of track\n");
+		return -EINVAL;
 	}
-
+	ms_info.addr_format = CDROM_LBA;
+	res = ioctl_by_bdev(sb->s_bdev, CDROMMULTISESSION,
+		(unsigned long)&ms_info);
+	if (!res && ms_info.xa_flag)
+		*start = (sector_t)ms_info.addr.lba << 2;
 	return 0;
 }
 
@@ -171,8 +167,6 @@ int hfsplus_read_wrapper(struct super_block *sb)
 	if (!blocksize)
 		goto out;
 
-	sbi->min_io_size = blocksize;
-
 	if (hfsplus_get_last_session(sb, &part_start, &part_size))
 		goto out;
 
@@ -187,7 +181,7 @@ int hfsplus_read_wrapper(struct super_block *sb)
 reread:
 	error = hfsplus_submit_bio(sb, part_start + HFSPLUS_VOLHEAD_SECTOR,
 				   sbi->s_vhdr_buf, (void **)&sbi->s_vhdr,
-				   REQ_OP_READ);
+				   READ);
 	if (error)
 		goto out_free_backup_vhdr;
 
@@ -195,7 +189,7 @@ reread:
 	switch (sbi->s_vhdr->signature) {
 	case cpu_to_be16(HFSPLUS_VOLHEAD_SIGX):
 		set_bit(HFSPLUS_SB_HFSX, &sbi->flags);
-		fallthrough;
+		/*FALLTHRU*/
 	case cpu_to_be16(HFSPLUS_VOLHEAD_SIG):
 		break;
 	case cpu_to_be16(HFSP_WRAP_MAGIC):
@@ -219,7 +213,7 @@ reread:
 
 	error = hfsplus_submit_bio(sb, part_start + part_size - 2,
 				   sbi->s_backup_vhdr_buf,
-				   (void **)&sbi->s_backup_vhdr, REQ_OP_READ);
+				   (void **)&sbi->s_backup_vhdr, READ);
 	if (error)
 		goto out_free_backup_vhdr;
 
@@ -237,8 +231,10 @@ reread:
 	if (blocksize < HFSPLUS_SECTOR_SIZE || ((blocksize - 1) & blocksize))
 		goto out_free_backup_vhdr;
 	sbi->alloc_blksz = blocksize;
-	sbi->alloc_blksz_shift = ilog2(blocksize);
-	blocksize = min_t(u32, sbi->alloc_blksz, PAGE_SIZE);
+	sbi->alloc_blksz_shift = 0;
+	while ((blocksize >>= 1) != 0)
+		sbi->alloc_blksz_shift++;
+	blocksize = min(sbi->alloc_blksz, (u32)PAGE_SIZE);
 
 	/*
 	 * Align block size to block offset.

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * linux/arch/arm/mach-mmp/time.c
  *
@@ -13,13 +12,16 @@
  * The timers module actually includes three timers, each timer with up to
  * three match comparators. Timer #0 is used here in free-running mode as
  * the clock source, and match comparator #1 used as clock event device.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/init.h>
 #include <linux/kernel.h>
 #include <linux/interrupt.h>
 #include <linux/clockchips.h>
-#include <linux/clk.h>
 
 #include <linux/io.h>
 #include <linux/irq.h>
@@ -27,32 +29,36 @@
 #include <linux/of_address.h>
 #include <linux/of_irq.h>
 #include <linux/sched_clock.h>
+
+#include <mach/addr-map.h>
+#include <mach/regs-timers.h>
+#include <mach/regs-apbc.h>
+#include <mach/irqs.h>
+#include <mach/cputype.h>
 #include <asm/mach/time.h>
 
-#include "regs-timers.h"
-#include <linux/soc/mmp/cputype.h>
+#include "clock.h"
+
+#define TIMERS_VIRT_BASE	TIMERS1_VIRT_BASE
 
 #define MAX_DELTA		(0xfffffffe)
 #define MIN_DELTA		(16)
 
-static void __iomem *mmp_timer_base;
+static void __iomem *mmp_timer_base = TIMERS_VIRT_BASE;
 
 /*
- * Read the timer through the CVWR register. Delay is required after requesting
- * a read. The CR register cannot be directly read due to metastability issues
- * documented in the PXA168 software manual.
+ * FIXME: the timer needs some delay to stablize the counter capture
  */
 static inline uint32_t timer_read(void)
 {
-	uint32_t val;
-	int delay = 3;
+	int delay = 100;
 
 	__raw_writel(1, mmp_timer_base + TMR_CVWR(1));
 
 	while (delay--)
-		val = __raw_readl(mmp_timer_base + TMR_CVWR(1));
+		cpu_relax();
 
-	return val;
+	return __raw_readl(mmp_timer_base + TMR_CVWR(1));
 }
 
 static u64 notrace mmp_read_sched_clock(void)
@@ -112,28 +118,35 @@ static int timer_set_next_event(unsigned long delta,
 	return 0;
 }
 
-static int timer_set_shutdown(struct clock_event_device *evt)
+static void timer_set_mode(enum clock_event_mode mode,
+			   struct clock_event_device *dev)
 {
 	unsigned long flags;
 
 	local_irq_save(flags);
-	/* disable the matching interrupt */
-	__raw_writel(0x00, mmp_timer_base + TMR_IER(0));
+	switch (mode) {
+	case CLOCK_EVT_MODE_ONESHOT:
+	case CLOCK_EVT_MODE_UNUSED:
+	case CLOCK_EVT_MODE_SHUTDOWN:
+		/* disable the matching interrupt */
+		__raw_writel(0x00, mmp_timer_base + TMR_IER(0));
+		break;
+	case CLOCK_EVT_MODE_RESUME:
+	case CLOCK_EVT_MODE_PERIODIC:
+		break;
+	}
 	local_irq_restore(flags);
-
-	return 0;
 }
 
 static struct clock_event_device ckevt = {
-	.name			= "clockevent",
-	.features		= CLOCK_EVT_FEAT_ONESHOT,
-	.rating			= 200,
-	.set_next_event		= timer_set_next_event,
-	.set_state_shutdown	= timer_set_shutdown,
-	.set_state_oneshot	= timer_set_shutdown,
+	.name		= "clockevent",
+	.features	= CLOCK_EVT_FEAT_ONESHOT,
+	.rating		= 200,
+	.set_next_event	= timer_set_next_event,
+	.set_mode	= timer_set_mode,
 };
 
-static u64 clksrc_read(struct clocksource *cs)
+static cycle_t clksrc_read(struct clocksource *cs)
 {
 	return timer_read();
 }
@@ -152,8 +165,7 @@ static void __init timer_config(void)
 
 	__raw_writel(0x0, mmp_timer_base + TMR_CER); /* disable */
 
-	ccr &= (cpu_is_mmp2() || cpu_is_mmp3()) ?
-		(TMR_CCR_CS_0(0) | TMR_CCR_CS_1(0)) :
+	ccr &= (cpu_is_mmp2()) ? (TMR_CCR_CS_0(0) | TMR_CCR_CS_1(0)) :
 		(TMR_CCR_CS_0(3) | TMR_CCR_CS_1(3));
 	__raw_writel(ccr, mmp_timer_base + TMR_CCR);
 
@@ -172,50 +184,58 @@ static void __init timer_config(void)
 	__raw_writel(0x2, mmp_timer_base + TMR_CER);
 }
 
-static void __init mmp_timer_init(int irq, unsigned long rate)
+static struct irqaction timer_irq = {
+	.name		= "timer",
+	.flags		= IRQF_DISABLED | IRQF_TIMER | IRQF_IRQPOLL,
+	.handler	= timer_interrupt,
+	.dev_id		= &ckevt,
+};
+
+void __init timer_init(int irq)
 {
 	timer_config();
 
-	sched_clock_register(mmp_read_sched_clock, 32, rate);
+	sched_clock_register(mmp_read_sched_clock, 32, CLOCK_TICK_RATE);
 
 	ckevt.cpumask = cpumask_of(0);
 
-	if (request_irq(irq, timer_interrupt, IRQF_TIMER | IRQF_IRQPOLL,
-			"timer", &ckevt))
-		pr_err("Failed to request irq %d (timer)\n", irq);
+	setup_irq(irq, &timer_irq);
 
-	clocksource_register_hz(&cksrc, rate);
-	clockevents_config_and_register(&ckevt, rate, MIN_DELTA, MAX_DELTA);
+	clocksource_register_hz(&cksrc, CLOCK_TICK_RATE);
+	clockevents_config_and_register(&ckevt, CLOCK_TICK_RATE,
+					MIN_DELTA, MAX_DELTA);
 }
 
-static int __init mmp_dt_init_timer(struct device_node *np)
-{
-	struct clk *clk;
-	int irq, ret;
-	unsigned long rate;
+#ifdef CONFIG_OF
+static struct of_device_id mmp_timer_dt_ids[] = {
+	{ .compatible = "mrvl,mmp-timer", },
+	{}
+};
 
-	clk = of_clk_get(np, 0);
-	if (!IS_ERR(clk)) {
-		ret = clk_prepare_enable(clk);
-		if (ret)
-			return ret;
-		rate = clk_get_rate(clk);
-	} else if (cpu_is_pj4()) {
-		rate = 6500000;
-	} else {
-		rate = 3250000;
+void __init mmp_dt_init_timer(void)
+{
+	struct device_node *np;
+	int irq, ret;
+
+	np = of_find_matching_node(NULL, mmp_timer_dt_ids);
+	if (!np) {
+		ret = -ENODEV;
+		goto out;
 	}
 
 	irq = irq_of_parse_and_map(np, 0);
-	if (!irq)
-		return -EINVAL;
-
+	if (!irq) {
+		ret = -EINVAL;
+		goto out;
+	}
 	mmp_timer_base = of_iomap(np, 0);
-	if (!mmp_timer_base)
-		return -ENOMEM;
-
-	mmp_timer_init(irq, rate);
-	return 0;
+	if (!mmp_timer_base) {
+		ret = -ENOMEM;
+		goto out;
+	}
+	timer_init(irq);
+	return;
+out:
+	pr_err("Failed to get timer from device tree with error:%d\n", ret);
 }
-
-TIMER_OF_DECLARE(mmp_timer, "mrvl,mmp-timer", mmp_dt_init_timer);
+#endif

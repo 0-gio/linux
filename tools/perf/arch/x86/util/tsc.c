@@ -1,91 +1,59 @@
-// SPDX-License-Identifier: GPL-2.0
-#include <linux/types.h>
-#include <math.h>
-#include <string.h>
-#include <stdlib.h>
+#include <stdbool.h>
+#include <errno.h>
 
-#include "../../../util/debug.h"
-#include "../../../util/tsc.h"
-#include "cpuid.h"
+#include <linux/perf_event.h>
 
-u64 rdtsc(void)
+#include "../../perf.h"
+#include "../../util/types.h"
+#include "../../util/debug.h"
+#include "tsc.h"
+
+u64 perf_time_to_tsc(u64 ns, struct perf_tsc_conversion *tc)
 {
-	unsigned int low, high;
+	u64 t, quot, rem;
 
-	asm volatile("rdtsc" : "=a" (low), "=d" (high));
-
-	return low | ((u64)high) << 32;
+	t = ns - tc->time_zero;
+	quot = t / tc->time_mult;
+	rem  = t % tc->time_mult;
+	return (quot << tc->time_shift) +
+	       (rem << tc->time_shift) / tc->time_mult;
 }
 
-/*
- * Derive the TSC frequency in Hz from the /proc/cpuinfo, for example:
- * ...
- * model name      : Intel(R) Xeon(R) Gold 6154 CPU @ 3.00GHz
- * ...
- * will return 3000000000.
- */
-static double cpuinfo_tsc_freq(void)
+u64 tsc_to_perf_time(u64 cyc, struct perf_tsc_conversion *tc)
 {
-	double result = 0;
-	FILE *cpuinfo;
-	char *line = NULL;
-	size_t len = 0;
+	u64 quot, rem;
 
-	cpuinfo = fopen("/proc/cpuinfo", "r");
-	if (!cpuinfo) {
-		pr_err("Failed to read /proc/cpuinfo for TSC frequency");
-		return NAN;
-	}
-	while (getline(&line, &len, cpuinfo) > 0) {
-		if (!strncmp(line, "model name", 10)) {
-			char *pos = strstr(line + 11, " @ ");
+	quot = cyc >> tc->time_shift;
+	rem  = cyc & ((1 << tc->time_shift) - 1);
+	return tc->time_zero + quot * tc->time_mult +
+	       ((rem * tc->time_mult) >> tc->time_shift);
+}
 
-			if (pos && sscanf(pos, " @ %lfGHz", &result) == 1) {
-				result *= 1000000000;
-				goto out;
-			}
+int perf_read_tsc_conversion(const struct perf_event_mmap_page *pc,
+			     struct perf_tsc_conversion *tc)
+{
+	bool cap_user_time_zero;
+	u32 seq;
+	int i = 0;
+
+	while (1) {
+		seq = pc->lock;
+		rmb();
+		tc->time_mult = pc->time_mult;
+		tc->time_shift = pc->time_shift;
+		tc->time_zero = pc->time_zero;
+		cap_user_time_zero = pc->cap_user_time_zero;
+		rmb();
+		if (pc->lock == seq && !(seq & 1))
+			break;
+		if (++i > 10000) {
+			pr_debug("failed to get perf_event_mmap_page lock\n");
+			return -EINVAL;
 		}
 	}
-out:
-	if (fpclassify(result) == FP_ZERO)
-		pr_err("Failed to find TSC frequency in /proc/cpuinfo");
 
-	free(line);
-	fclose(cpuinfo);
-	return result;
-}
+	if (!cap_user_time_zero)
+		return -EOPNOTSUPP;
 
-double arch_get_tsc_freq(void)
-{
-	unsigned int a, b, c, d, lvl;
-	static bool cached;
-	static double tsc;
-	char vendor[16];
-
-	if (cached)
-		return tsc;
-
-	cached = true;
-	get_cpuid_0(vendor, &lvl);
-	if (!strstr(vendor, "Intel"))
-		return 0;
-
-	/*
-	 * Don't support Time Stamp Counter and
-	 * Nominal Core Crystal Clock Information Leaf.
-	 */
-	if (lvl < 0x15) {
-		tsc = cpuinfo_tsc_freq();
-		return tsc;
-	}
-
-	cpuid(0x15, 0, &a, &b, &c, &d);
-	/* TSC frequency is not enumerated */
-	if (!a || !b || !c) {
-		tsc = cpuinfo_tsc_freq();
-		return tsc;
-	}
-
-	tsc = (double)c * (double)b / (double)a;
-	return tsc;
+	return 0;
 }

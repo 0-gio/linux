@@ -1,42 +1,37 @@
-/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2013, Sony Mobile Communications AB.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 #ifndef __PINCTRL_MSM_H__
 #define __PINCTRL_MSM_H__
 
-#include <linux/pm.h>
-#include <linux/types.h>
-
-#include <linux/pinctrl/pinctrl.h>
-
-struct platform_device;
-
 struct pinctrl_pin_desc;
 
-#define APQ_PIN_FUNCTION(fname)					\
-	[APQ_MUX_##fname] = PINCTRL_PINFUNCTION(#fname,		\
-					fname##_groups,		\
-					ARRAY_SIZE(fname##_groups))
-
-#define IPQ_PIN_FUNCTION(fname)					\
-	[IPQ_MUX_##fname] = PINCTRL_PINFUNCTION(#fname,		\
-					fname##_groups,		\
-					ARRAY_SIZE(fname##_groups))
-
-#define MSM_PIN_FUNCTION(fname) 				\
-	[msm_mux_##fname] = PINCTRL_PINFUNCTION(#fname,		\
-					fname##_groups,		\
-					ARRAY_SIZE(fname##_groups))
-
-#define QCA_PIN_FUNCTION(fname)					\
-	[qca_mux_##fname] = PINCTRL_PINFUNCTION(#fname,		\
-					fname##_groups,		\
-					ARRAY_SIZE(fname##_groups))
+/**
+ * struct msm_function - a pinmux function
+ * @name:    Name of the pinmux function.
+ * @groups:  List of pingroups for this function.
+ * @ngroups: Number of entries in @groups.
+ */
+struct msm_function {
+	const char *name;
+	const char * const *groups;
+	unsigned ngroups;
+};
 
 /**
  * struct msm_pingroup - Qualcomm pingroup definition
- * @grp:                  Generic data of the pin group (name and pins)
+ * @name:                 Name of the pingroup.
+ * @pins:	          A list of pins assigned to this pingroup.
+ * @npins:	          Number of entries in @pins.
  * @funcs:                A list of pinmux functions that can be selected for
  *                        this group. The index of the selected function is used
  *                        for programming the function selector.
@@ -51,15 +46,14 @@ struct pinctrl_pin_desc;
  * @mux_bit:              Offset in @ctl_reg for the pinmux function selection.
  * @pull_bit:             Offset in @ctl_reg for the bias configuration.
  * @drv_bit:              Offset in @ctl_reg for the drive strength configuration.
- * @od_bit:               Offset in @ctl_reg for controlling open drain.
  * @oe_bit:               Offset in @ctl_reg for controlling output enable.
  * @in_bit:               Offset in @io_reg for the input bit value.
  * @out_bit:              Offset in @io_reg for the output bit value.
+ * @od_bit:               Offset in @io_reg for controlling open drain.
  * @intr_enable_bit:      Offset in @intr_cfg_reg for enabling the interrupt for this group.
  * @intr_status_bit:      Offset in @intr_status_reg for reading and acking the interrupt
  *                        status.
  * @intr_target_bit:      Offset in @intr_target_reg for configuring the interrupt routing.
- * @intr_target_width:    Number of bits used for specifying interrupt routing target.
  * @intr_target_kpss_val: Value in @intr_target_bit for specifying that the interrupt from
  *                        this gpio should get routed to the KPSS processor.
  * @intr_raw_status_bit:  Offset in @intr_cfg_reg for the raw status bit.
@@ -70,7 +64,9 @@ struct pinctrl_pin_desc;
  *                        otherwise 1.
  */
 struct msm_pingroup {
-	struct pingroup grp;
+	const char *name;
+	const unsigned *pins;
+	unsigned npins;
 
 	unsigned *funcs;
 	unsigned nfuncs;
@@ -81,27 +77,23 @@ struct msm_pingroup {
 	u32 intr_status_reg;
 	u32 intr_target_reg;
 
-	unsigned int tile:2;
-
 	unsigned mux_bit:5;
 
 	unsigned pull_bit:5;
 	unsigned drv_bit:5;
-	unsigned i2c_pull_bit:5;
 
-	unsigned od_bit:5;
-	unsigned egpio_enable:5;
-	unsigned egpio_present:5;
 	unsigned oe_bit:5;
 	unsigned in_bit:5;
 	unsigned out_bit:5;
+	unsigned od_bit:5;
+	unsigned vm_bit:5;
+	unsigned pull_res:5;
 
 	unsigned intr_enable_bit:5;
 	unsigned intr_status_bit:5;
 	unsigned intr_ack_high:1;
 
 	unsigned intr_target_bit:5;
-	unsigned intr_target_width:5;
 	unsigned intr_target_kpss_val:5;
 	unsigned intr_raw_status_bit:5;
 	unsigned intr_polarity_bit:5;
@@ -110,62 +102,68 @@ struct msm_pingroup {
 };
 
 /**
- * struct msm_gpio_wakeirq_map - Map of GPIOs and their wakeup pins
- * @gpio:          The GPIOs that are wakeup capable
- * @wakeirq:       The interrupt at the always-on interrupt controller
+ * struct msm_pinctrl_gpio_pull - pinctrl pull value bit field descriptor
  */
-struct msm_gpio_wakeirq_map {
-	unsigned int gpio;
-	unsigned int wakeirq;
+struct msm_pinctrl_gpio_pull {
+	unsigned no_pull;
+	unsigned pull_down;
+	unsigned pull_up;
+	unsigned keeper;
 };
 
 /**
  * struct msm_pinctrl_soc_data - Qualcomm pin controller driver configuration
- * @pins:	    An array describing all pins the pin controller affects.
- * @npins:	    The number of entries in @pins.
- * @functions:	    An array describing all mux functions the SoC supports.
- * @nfunctions:	    The number of entries in @functions.
- * @groups:	    An array describing all pin groups the pin SoC supports.
- * @ngroups:	    The numbmer of entries in @groups.
- * @ngpio:	    The number of pingroups the driver should expose as GPIOs.
- * @pull_no_keeper: The SoC does not support keeper bias.
- * @wakeirq_map:    The map of wakeup capable GPIOs and the pin at PDC/MPM
- * @nwakeirq_map:   The number of entries in @wakeirq_map
- * @wakeirq_dual_edge_errata: If true then GPIOs using the wakeirq_map need
- *                            to be aware that their parent can't handle dual
- *                            edge interrupts.
- * @gpio_func: Which function number is GPIO (usually 0).
- * @egpio_func: If non-zero then this SoC supports eGPIO. Even though in
- *              hardware this is a mux 1-level above the TLMM, we'll treat
- *              it as if this is just another mux state of the TLMM. Since
- *              it doesn't really map to hardware, we'll allocate a virtual
- *              function number for eGPIO and any time we see that function
- *              number used we'll treat it as a request to mux away from
- *              our TLMM towards another owner.
+ * @pins:       An array describing all pins the pin controller affects.
+ * @npins:      The number of entries in @pins.
+ * @functions:  An array describing all mux functions the SoC supports.
+ * @nfunctions: The number of entries in @functions.
+ * @groups:     An array describing all pin groups the pin SoC supports.
+ * @ngroups:    The numbmer of entries in @groups.
+ * @ngpio:      The number of pingroups the driver should expose as GPIOs.
+ * @gpio_pull_val: The pull value bit field descriptor.
  */
 struct msm_pinctrl_soc_data {
 	const struct pinctrl_pin_desc *pins;
 	unsigned npins;
-	const struct pinfunction *functions;
+	const struct msm_function *functions;
 	unsigned nfunctions;
 	const struct msm_pingroup *groups;
 	unsigned ngroups;
 	unsigned ngpios;
-	bool pull_no_keeper;
-	const char *const *tiles;
-	unsigned int ntiles;
-	const int *reserved_gpios;
-	const struct msm_gpio_wakeirq_map *wakeirq_map;
-	unsigned int nwakeirq_map;
-	bool wakeirq_dual_edge_errata;
-	unsigned int gpio_func;
-	unsigned int egpio_func;
+	const struct msm_pinctrl_gpio_pull *gpio_pull;
 };
 
-extern const struct dev_pm_ops msm_pinctrl_dev_pm_ops;
+static const struct msm_pinctrl_gpio_pull msm_gpio_pull = {
+	.no_pull = 0,
+	.pull_down = 1,
+	.keeper = 2,
+	.pull_up = 3,
+};
+
+#define DRV_TYPE_D		0
+#define DRV_TYPE_C		1
+#define DRV_TYPE_B		3
+#define DRV_TYPE_A		7
+
+enum drv_cap {
+	DRV_CAP_HIGH,
+	DRV_CAP_HALF,
+	DRV_CAP_QUARTER,
+};
+
+enum pull_res {
+	RES_10_KOHM,
+	RES_1_5_KOHM,
+	RES_35_KOHM,
+	RES_20_KOHM,
+};
+
+#define HP_1_8V		1
+#define HP_2_8V		0
+#define HP_3_3V		0
 
 int msm_pinctrl_probe(struct platform_device *pdev,
 		      const struct msm_pinctrl_soc_data *soc_data);
-void msm_pinctrl_remove(struct platform_device *pdev);
+int msm_pinctrl_remove(struct platform_device *pdev);
 
 #endif

@@ -1,9 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ALSA SoC driver for
  *    Asahi Kasei AK5386 Single-ended 24-Bit 192kHz delta-sigma ADC
  *
  * (c) 2013 Daniel Mack <zonque@gmail.com>
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 as
+ * published by the Free Software Foundation.
  */
 
 #include <linux/module.h>
@@ -11,18 +14,12 @@
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/of_device.h>
-#include <linux/regulator/consumer.h>
 #include <sound/soc.h>
 #include <sound/pcm.h>
 #include <sound/initval.h>
 
-static const char * const supply_names[] = {
-	"va", "vd"
-};
-
 struct ak5386_priv {
 	int reset_gpio;
-	struct regulator_bulk_data supplies[ARRAY_SIZE(supply_names)];
 };
 
 static const struct snd_soc_dapm_widget ak5386_dapm_widgets[] = {
@@ -35,59 +32,22 @@ static const struct snd_soc_dapm_route ak5386_dapm_routes[] = {
 	{ "Capture", NULL, "AINR" },
 };
 
-static int ak5386_soc_probe(struct snd_soc_component *component)
-{
-	struct ak5386_priv *priv = snd_soc_component_get_drvdata(component);
-	return regulator_bulk_enable(ARRAY_SIZE(priv->supplies), priv->supplies);
-}
-
-static void ak5386_soc_remove(struct snd_soc_component *component)
-{
-	struct ak5386_priv *priv = snd_soc_component_get_drvdata(component);
-	regulator_bulk_disable(ARRAY_SIZE(priv->supplies), priv->supplies);
-}
-
-#ifdef CONFIG_PM
-static int ak5386_soc_suspend(struct snd_soc_component *component)
-{
-	struct ak5386_priv *priv = snd_soc_component_get_drvdata(component);
-	regulator_bulk_disable(ARRAY_SIZE(priv->supplies), priv->supplies);
-	return 0;
-}
-
-static int ak5386_soc_resume(struct snd_soc_component *component)
-{
-	struct ak5386_priv *priv = snd_soc_component_get_drvdata(component);
-	return regulator_bulk_enable(ARRAY_SIZE(priv->supplies), priv->supplies);
-}
-#else
-#define ak5386_soc_suspend	NULL
-#define ak5386_soc_resume	NULL
-#endif /* CONFIG_PM */
-
-static const struct snd_soc_component_driver soc_component_ak5386 = {
-	.probe			= ak5386_soc_probe,
-	.remove			= ak5386_soc_remove,
-	.suspend		= ak5386_soc_suspend,
-	.resume			= ak5386_soc_resume,
-	.dapm_widgets		= ak5386_dapm_widgets,
-	.num_dapm_widgets	= ARRAY_SIZE(ak5386_dapm_widgets),
-	.dapm_routes		= ak5386_dapm_routes,
-	.num_dapm_routes	= ARRAY_SIZE(ak5386_dapm_routes),
-	.idle_bias_on		= 1,
-	.use_pmdown_time	= 1,
-	.endianness		= 1,
+static struct snd_soc_codec_driver soc_codec_ak5386 = {
+	.dapm_widgets = ak5386_dapm_widgets,
+	.num_dapm_widgets = ARRAY_SIZE(ak5386_dapm_widgets),
+	.dapm_routes = ak5386_dapm_routes,
+	.num_dapm_routes = ARRAY_SIZE(ak5386_dapm_routes),
 };
 
 static int ak5386_set_dai_fmt(struct snd_soc_dai *codec_dai,
 			      unsigned int format)
 {
-	struct snd_soc_component *component = codec_dai->component;
+	struct snd_soc_codec *codec = codec_dai->codec;
 
 	format &= SND_SOC_DAIFMT_FORMAT_MASK;
 	if (format != SND_SOC_DAIFMT_LEFT_J &&
 	    format != SND_SOC_DAIFMT_I2S) {
-		dev_err(component->dev, "Invalid DAI format\n");
+		dev_err(codec->dev, "Invalid DAI format\n");
 		return -EINVAL;
 	}
 
@@ -98,8 +58,8 @@ static int ak5386_hw_params(struct snd_pcm_substream *substream,
 			    struct snd_pcm_hw_params *params,
 			    struct snd_soc_dai *dai)
 {
-	struct snd_soc_component *component = dai->component;
-	struct ak5386_priv *priv = snd_soc_component_get_drvdata(component);
+	struct snd_soc_codec *codec = dai->codec;
+	struct ak5386_priv *priv = snd_soc_codec_get_drvdata(codec);
 
 	/*
 	 * From the datasheet:
@@ -120,8 +80,8 @@ static int ak5386_hw_params(struct snd_pcm_substream *substream,
 static int ak5386_hw_free(struct snd_pcm_substream *substream,
 			  struct snd_soc_dai *dai)
 {
-	struct snd_soc_component *component = dai->component;
-	struct ak5386_priv *priv = snd_soc_component_get_drvdata(component);
+	struct snd_soc_codec *codec = dai->codec;
+	struct ak5386_priv *priv = snd_soc_codec_get_drvdata(codec);
 
 	if (gpio_is_valid(priv->reset_gpio))
 		gpio_set_value(priv->reset_gpio, 0);
@@ -162,7 +122,6 @@ static int ak5386_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct ak5386_priv *priv;
-	int ret, i;
 
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
@@ -170,14 +129,6 @@ static int ak5386_probe(struct platform_device *pdev)
 
 	priv->reset_gpio = -EINVAL;
 	dev_set_drvdata(dev, priv);
-
-	for (i = 0; i < ARRAY_SIZE(supply_names); i++)
-		priv->supplies[i].supply = supply_names[i];
-
-	ret = devm_regulator_bulk_get(dev, ARRAY_SIZE(priv->supplies),
-				      priv->supplies);
-	if (ret < 0)
-		return ret;
 
 	if (of_match_device(of_match_ptr(ak5386_dt_ids), dev))
 		priv->reset_gpio = of_get_named_gpio(dev->of_node,
@@ -189,14 +140,22 @@ static int ak5386_probe(struct platform_device *pdev)
 					  "AK5386 Reset"))
 			priv->reset_gpio = -EINVAL;
 
-	return devm_snd_soc_register_component(dev, &soc_component_ak5386,
+	return snd_soc_register_codec(dev, &soc_codec_ak5386,
 				      &ak5386_dai, 1);
+}
+
+static int ak5386_remove(struct platform_device *pdev)
+{
+	snd_soc_unregister_codec(&pdev->dev);
+	return 0;
 }
 
 static struct platform_driver ak5386_driver = {
 	.probe		= ak5386_probe,
+	.remove		= ak5386_remove,
 	.driver		= {
 		.name	= "ak5386",
+		.owner	= THIS_MODULE,
 		.of_match_table = of_match_ptr(ak5386_dt_ids),
 	},
 };

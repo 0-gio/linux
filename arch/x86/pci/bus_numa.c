@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 #include <linux/init.h>
 #include <linux/pci.h>
 #include <linux/range.h>
@@ -11,6 +10,9 @@ static struct pci_root_info *x86_find_pci_root_info(int bus)
 {
 	struct pci_root_info *info;
 
+	if (list_empty(&pci_root_infos))
+		return NULL;
+
 	list_for_each_entry(info, &pci_root_infos, list)
 		if (info->busn.start == bus)
 			return info;
@@ -18,21 +20,11 @@ static struct pci_root_info *x86_find_pci_root_info(int bus)
 	return NULL;
 }
 
-int x86_pci_root_bus_node(int bus)
-{
-	struct pci_root_info *info = x86_find_pci_root_info(bus);
-
-	if (!info)
-		return NUMA_NO_NODE;
-
-	return info->node;
-}
-
 void x86_pci_root_bus_resources(int bus, struct list_head *resources)
 {
 	struct pci_root_info *info = x86_find_pci_root_info(bus);
 	struct pci_root_res *root_res;
-	struct resource_entry *window;
+	struct pci_host_bridge_window *window;
 	bool found = false;
 
 	if (!info)
@@ -42,7 +34,7 @@ void x86_pci_root_bus_resources(int bus, struct list_head *resources)
 	       bus);
 
 	/* already added by acpi ? */
-	resource_list_for_each_entry(window, resources)
+	list_for_each_entry(window, resources, list)
 		if (window->res->flags & IORESOURCE_BUS) {
 			found = true;
 			break;
@@ -51,9 +43,18 @@ void x86_pci_root_bus_resources(int bus, struct list_head *resources)
 	if (!found)
 		pci_add_resource(resources, &info->busn);
 
-	list_for_each_entry(root_res, &info->resources, list)
-		pci_add_resource(resources, &root_res->res);
+	list_for_each_entry(root_res, &info->resources, list) {
+		struct resource *res;
+		struct resource *root;
 
+		res = &root_res->res;
+		pci_add_resource(resources, res);
+		if (res->flags & IORESOURCE_IO)
+			root = &ioport_resource;
+		else
+			root = &iomem_resource;
+		insert_resource(root, res);
+	}
 	return;
 
 default_resources:
@@ -101,7 +102,7 @@ void update_res(struct pci_root_info *info, resource_size_t start,
 	if (start > end)
 		return;
 
-	if (start == RESOURCE_SIZE_MAX)
+	if (start == MAX_RESOURCE)
 		return;
 
 	if (!merge)

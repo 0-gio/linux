@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2006-2009 Red Hat, Inc.
  *
@@ -7,7 +6,6 @@
 
 #include <linux/bio.h>
 #include <linux/slab.h>
-#include <linux/jiffies.h>
 #include <linux/dm-dirty-log.h>
 #include <linux/device-mapper.h>
 #include <linux/dm-log-userspace.h>
@@ -18,9 +16,7 @@
 
 #define DM_LOG_USERSPACE_VSN "1.3.0"
 
-#define FLUSH_ENTRY_POOL_SIZE 16
-
-struct dm_dirty_log_flush_entry {
+struct flush_entry {
 	int type;
 	region_t region;
 	struct list_head list;
@@ -37,14 +33,22 @@ struct dm_dirty_log_flush_entry {
 struct log_c {
 	struct dm_target *ti;
 	struct dm_dev *log_dev;
-
-	char *usr_argv_str;
-	uint32_t usr_argc;
-
 	uint32_t region_size;
 	region_t region_count;
 	uint64_t luid;
 	char uuid[DM_UUID_LEN];
+
+	char *usr_argv_str;
+	uint32_t usr_argc;
+
+	/*
+	 * in_sync_hint gets set when doing is_remote_recovering.  It
+	 * represents the first region that needs recovery.  IOW, the
+	 * first zero bit of sync_bits.  This can be useful for to limit
+	 * traffic for calls like is_remote_recovering and get_resync_work,
+	 * but be take care in its use for anything else.
+	 */
+	uint64_t in_sync_hint;
 
 	/*
 	 * Mark and clear requests are held until a flush is issued
@@ -57,15 +61,6 @@ struct log_c {
 	struct list_head clear_list;
 
 	/*
-	 * in_sync_hint gets set when doing is_remote_recovering.  It
-	 * represents the first region that needs recovery.  IOW, the
-	 * first zero bit of sync_bits.  This can be useful for to limit
-	 * traffic for calls like is_remote_recovering and get_resync_work,
-	 * but be take care in its use for anything else.
-	 */
-	uint64_t in_sync_hint;
-
-	/*
 	 * Workqueue for flush of clear region requests.
 	 */
 	struct workqueue_struct *dmlog_wq;
@@ -76,11 +71,19 @@ struct log_c {
 	 * Combine userspace flush and mark requests for efficiency.
 	 */
 	uint32_t integrated_flush;
-
-	mempool_t flush_entry_pool;
 };
 
-static struct kmem_cache *_flush_entry_cache;
+static mempool_t *flush_entry_pool;
+
+static void *flush_entry_alloc(gfp_t gfp_mask, void *pool_data)
+{
+	return kmalloc(sizeof(struct flush_entry), gfp_mask);
+}
+
+static void flush_entry_free(void *element, void *pool_data)
+{
+	kfree(element);
+}
 
 static int userspace_do_request(struct log_c *lc, const char *uuid,
 				int request_type, char *data, size_t data_size,
@@ -124,7 +127,7 @@ retry:
 }
 
 static int build_constructor_string(struct dm_target *ti,
-				    unsigned int argc, char **argv,
+				    unsigned argc, char **argv,
 				    char **ctr_str)
 {
 	int i, str_size;
@@ -189,7 +192,7 @@ static void do_flush(struct work_struct *work)
  * to the userspace ctr function.
  */
 static int userspace_ctr(struct dm_dirty_log *log, struct dm_target *ti,
-			 unsigned int argc, char **argv)
+			 unsigned argc, char **argv)
 {
 	int r = 0;
 	int str_size;
@@ -250,13 +253,6 @@ static int userspace_ctr(struct dm_dirty_log *log, struct dm_target *ti,
 		goto out;
 	}
 
-	r = mempool_init_slab_pool(&lc->flush_entry_pool, FLUSH_ENTRY_POOL_SIZE,
-				   _flush_entry_cache);
-	if (r) {
-		DMERR("Failed to create flush_entry_pool");
-		goto out;
-	}
-
 	/*
 	 * Send table string and get back any opened device.
 	 */
@@ -313,7 +309,6 @@ static int userspace_ctr(struct dm_dirty_log *log, struct dm_target *ti,
 out:
 	kfree(devices_rdata);
 	if (r) {
-		mempool_exit(&lc->flush_entry_pool);
 		kfree(lc);
 		kfree(ctr_str);
 	} else {
@@ -342,10 +337,10 @@ static void userspace_dtr(struct dm_dirty_log *log)
 	if (lc->log_dev)
 		dm_put_device(lc->ti, lc->log_dev);
 
-	mempool_exit(&lc->flush_entry_pool);
-
 	kfree(lc->usr_argv_str);
 	kfree(lc);
+
+	return;
 }
 
 static int userspace_presuspend(struct dm_dirty_log *log)
@@ -465,7 +460,7 @@ static int userspace_in_sync(struct dm_dirty_log *log, region_t region,
 static int flush_one_by_one(struct log_c *lc, struct list_head *flush_list)
 {
 	int r = 0;
-	struct dm_dirty_log_flush_entry *fe;
+	struct flush_entry *fe;
 
 	list_for_each_entry(fe, flush_list, list) {
 		r = userspace_do_request(lc, lc->uuid, fe->type,
@@ -485,7 +480,7 @@ static int flush_by_group(struct log_c *lc, struct list_head *flush_list,
 	int r = 0;
 	int count;
 	uint32_t type = 0;
-	struct dm_dirty_log_flush_entry *fe, *tmp_fe;
+	struct flush_entry *fe, *tmp_fe;
 	LIST_HEAD(tmp_list);
 	uint64_t group[MAX_FLUSH_GROUP_COUNT];
 
@@ -567,8 +562,7 @@ static int userspace_flush(struct dm_dirty_log *log)
 	LIST_HEAD(clear_list);
 	int mark_list_is_empty;
 	int clear_list_is_empty;
-	struct dm_dirty_log_flush_entry *fe, *tmp_fe;
-	mempool_t *flush_entry_pool = &lc->flush_entry_pool;
+	struct flush_entry *fe, *tmp_fe;
 
 	spin_lock_irqsave(&lc->flush_lock, flags);
 	list_splice_init(&lc->mark_list, &mark_list);
@@ -648,10 +642,10 @@ static void userspace_mark_region(struct dm_dirty_log *log, region_t region)
 {
 	unsigned long flags;
 	struct log_c *lc = log->context;
-	struct dm_dirty_log_flush_entry *fe;
+	struct flush_entry *fe;
 
 	/* Wait for an allocation, but _never_ fail */
-	fe = mempool_alloc(&lc->flush_entry_pool, GFP_NOIO);
+	fe = mempool_alloc(flush_entry_pool, GFP_NOIO);
 	BUG_ON(!fe);
 
 	spin_lock_irqsave(&lc->flush_lock, flags);
@@ -659,6 +653,8 @@ static void userspace_mark_region(struct dm_dirty_log *log, region_t region)
 	fe->region = region;
 	list_add(&fe->list, &lc->mark_list);
 	spin_unlock_irqrestore(&lc->flush_lock, flags);
+
+	return;
 }
 
 /*
@@ -675,7 +671,7 @@ static void userspace_clear_region(struct dm_dirty_log *log, region_t region)
 {
 	unsigned long flags;
 	struct log_c *lc = log->context;
-	struct dm_dirty_log_flush_entry *fe;
+	struct flush_entry *fe;
 
 	/*
 	 * If we fail to allocate, we skip the clearing of
@@ -683,7 +679,7 @@ static void userspace_clear_region(struct dm_dirty_log *log, region_t region)
 	 * to cause the region to be resync'ed when the
 	 * device is activated next time.
 	 */
-	fe = mempool_alloc(&lc->flush_entry_pool, GFP_ATOMIC);
+	fe = mempool_alloc(flush_entry_pool, GFP_ATOMIC);
 	if (!fe) {
 		DMERR("Failed to allocate memory to clear region.");
 		return;
@@ -694,6 +690,8 @@ static void userspace_clear_region(struct dm_dirty_log *log, region_t region)
 	fe->region = region;
 	list_add(&fe->list, &lc->clear_list);
 	spin_unlock_irqrestore(&lc->flush_lock, flags);
+
+	return;
 }
 
 /*
@@ -734,6 +732,7 @@ static int userspace_get_resync_work(struct dm_dirty_log *log, region_t *region)
 static void userspace_set_region_sync(struct dm_dirty_log *log,
 				      region_t region, int in_sync)
 {
+	int r;
 	struct log_c *lc = log->context;
 	struct {
 		region_t r;
@@ -743,13 +742,14 @@ static void userspace_set_region_sync(struct dm_dirty_log *log,
 	pkg.r = region;
 	pkg.i = (int64_t)in_sync;
 
-	(void) userspace_do_request(lc, lc->uuid, DM_ULOG_SET_REGION_SYNC,
-				    (char *)&pkg, sizeof(pkg), NULL, NULL);
+	r = userspace_do_request(lc, lc->uuid, DM_ULOG_SET_REGION_SYNC,
+				 (char *)&pkg, sizeof(pkg), NULL, NULL);
 
 	/*
 	 * It would be nice to be able to report failures.
-	 * However, it is easy enough to detect and resolve.
+	 * However, it is easy emough to detect and resolve.
 	 */
+	return;
 }
 
 /*
@@ -786,7 +786,7 @@ static region_t userspace_get_sync_count(struct dm_dirty_log *log)
  * Returns: amount of space consumed
  */
 static int userspace_status(struct dm_dirty_log *log, status_type_t status_type,
-			    char *result, unsigned int maxlen)
+			    char *result, unsigned maxlen)
 {
 	int r = 0;
 	char *table_args;
@@ -814,9 +814,6 @@ static int userspace_status(struct dm_dirty_log *log, status_type_t status_type,
 			DMEMIT("integrated_flush ");
 		DMEMIT("%s ", table_args);
 		break;
-	case STATUSTYPE_IMA:
-		*result = '\0';
-		break;
 	}
 	return (r) ? 0 : (int)sz;
 }
@@ -832,7 +829,7 @@ static int userspace_is_remote_recovering(struct dm_dirty_log *log,
 	int r;
 	uint64_t region64 = region;
 	struct log_c *lc = log->context;
-	static unsigned long limit;
+	static unsigned long long limit;
 	struct {
 		int64_t is_recovering;
 		uint64_t in_sync_hint;
@@ -848,7 +845,7 @@ static int userspace_is_remote_recovering(struct dm_dirty_log *log,
 	 */
 	if (region < lc->in_sync_hint)
 		return 0;
-	else if (time_after(limit, jiffies))
+	else if (jiffies < limit)
 		return 1;
 
 	limit = jiffies + (HZ / 4);
@@ -888,16 +885,18 @@ static int __init userspace_dirty_log_init(void)
 {
 	int r = 0;
 
-	_flush_entry_cache = KMEM_CACHE(dm_dirty_log_flush_entry, 0);
-	if (!_flush_entry_cache) {
-		DMWARN("Unable to create flush_entry_cache: No memory.");
+	flush_entry_pool = mempool_create(100, flush_entry_alloc,
+					  flush_entry_free, NULL);
+
+	if (!flush_entry_pool) {
+		DMWARN("Unable to create flush_entry_pool:  No memory.");
 		return -ENOMEM;
 	}
 
 	r = dm_ulog_tfr_init();
 	if (r) {
 		DMWARN("Unable to initialize userspace log communications");
-		kmem_cache_destroy(_flush_entry_cache);
+		mempool_destroy(flush_entry_pool);
 		return r;
 	}
 
@@ -905,7 +904,7 @@ static int __init userspace_dirty_log_init(void)
 	if (r) {
 		DMWARN("Couldn't register userspace dirty log type");
 		dm_ulog_tfr_exit();
-		kmem_cache_destroy(_flush_entry_cache);
+		mempool_destroy(flush_entry_pool);
 		return r;
 	}
 
@@ -917,9 +916,10 @@ static void __exit userspace_dirty_log_exit(void)
 {
 	dm_dirty_log_type_unregister(&_userspace_type);
 	dm_ulog_tfr_exit();
-	kmem_cache_destroy(_flush_entry_cache);
+	mempool_destroy(flush_entry_pool);
 
 	DMINFO("version " DM_LOG_USERSPACE_VSN " unloaded");
+	return;
 }
 
 module_init(userspace_dirty_log_init);

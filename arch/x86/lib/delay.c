@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  *	Precise Delay Loops for i386
  *
@@ -12,7 +11,7 @@
  *	we have to worry about.
  */
 
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/sched.h>
 #include <linux/timex.h>
 #include <linux/preempt.h>
@@ -21,26 +20,14 @@
 #include <asm/processor.h>
 #include <asm/delay.h>
 #include <asm/timer.h>
-#include <asm/mwait.h>
 
 #ifdef CONFIG_SMP
 # include <asm/smp.h>
 #endif
 
-static void delay_loop(u64 __loops);
-
-/*
- * Calibration and selection of the delay mechanism happens only once
- * during boot.
- */
-static void (*delay_fn)(u64) __ro_after_init = delay_loop;
-static void (*delay_halt_fn)(u64 start, u64 cycles) __ro_after_init;
-
 /* simple loop based delay: */
-static void delay_loop(u64 __loops)
+static void delay_loop(unsigned long loops)
 {
-	unsigned long loops = (unsigned long)__loops;
-
 	asm volatile(
 		"	test %0,%0	\n"
 		"	jz 3f		\n"
@@ -54,23 +41,25 @@ static void delay_loop(u64 __loops)
 		"	jnz 2b		\n"
 		"3:	dec %0		\n"
 
-		: "+a" (loops)
-		:
+		: /* we don't need output */
+		:"a" (loops)
 	);
 }
 
 /* TSC based delay: */
-static void delay_tsc(u64 cycles)
+static void delay_tsc(unsigned long __loops)
 {
-	u64 bclock, now;
+	u32 bclock, now, loops = __loops;
 	int cpu;
 
 	preempt_disable();
 	cpu = smp_processor_id();
-	bclock = rdtsc_ordered();
+	rdtsc_barrier();
+	rdtscl(bclock);
 	for (;;) {
-		now = rdtsc_ordered();
-		if ((now - bclock) >= cycles)
+		rdtsc_barrier();
+		rdtscl(now);
+		if ((now - bclock) >= loops)
 			break;
 
 		/* Allow RT tasks to run */
@@ -88,111 +77,30 @@ static void delay_tsc(u64 cycles)
 		 * counter for this CPU.
 		 */
 		if (unlikely(cpu != smp_processor_id())) {
-			cycles -= (now - bclock);
+			loops -= (now - bclock);
 			cpu = smp_processor_id();
-			bclock = rdtsc_ordered();
+			rdtsc_barrier();
+			rdtscl(bclock);
 		}
 	}
 	preempt_enable();
 }
 
 /*
- * On Intel the TPAUSE instruction waits until any of:
- * 1) the TSC counter exceeds the value provided in EDX:EAX
- * 2) global timeout in IA32_UMWAIT_CONTROL is exceeded
- * 3) an external interrupt occurs
+ * Since we calibrate only once at boot, this
+ * function should be set once at boot and not changed
  */
-static void delay_halt_tpause(u64 start, u64 cycles)
+static void (*delay_fn)(unsigned long) = delay_loop;
+
+void use_tsc_delay(void)
 {
-	u64 until = start + cycles;
-	u32 eax, edx;
-
-	eax = lower_32_bits(until);
-	edx = upper_32_bits(until);
-
-	/*
-	 * Hard code the deeper (C0.2) sleep state because exit latency is
-	 * small compared to the "microseconds" that usleep() will delay.
-	 */
-	__tpause(TPAUSE_C02_STATE, edx, eax);
-}
-
-/*
- * On some AMD platforms, MWAITX has a configurable 32-bit timer, that
- * counts with TSC frequency. The input value is the number of TSC cycles
- * to wait. MWAITX will also exit when the timer expires.
- */
-static void delay_halt_mwaitx(u64 unused, u64 cycles)
-{
-	u64 delay;
-
-	delay = min_t(u64, MWAITX_MAX_WAIT_CYCLES, cycles);
-	/*
-	 * Use cpu_tss_rw as a cacheline-aligned, seldomly accessed per-cpu
-	 * variable as the monitor target.
-	 */
-	 __monitorx(raw_cpu_ptr(&cpu_tss_rw), 0, 0);
-
-	/*
-	 * AMD, like Intel, supports the EAX hint and EAX=0xf means, do not
-	 * enter any deep C-state and we use it here in delay() to minimize
-	 * wakeup latency.
-	 */
-	__mwaitx(MWAITX_DISABLE_CSTATES, delay, MWAITX_ECX_TIMER_ENABLE);
-}
-
-/*
- * Call a vendor specific function to delay for a given amount of time. Because
- * these functions may return earlier than requested, check for actual elapsed
- * time and call again until done.
- */
-static void delay_halt(u64 __cycles)
-{
-	u64 start, end, cycles = __cycles;
-
-	/*
-	 * Timer value of 0 causes MWAITX to wait indefinitely, unless there
-	 * is a store on the memory monitored by MONITORX.
-	 */
-	if (!cycles)
-		return;
-
-	start = rdtsc_ordered();
-
-	for (;;) {
-		delay_halt_fn(start, cycles);
-		end = rdtsc_ordered();
-
-		if (cycles <= end - start)
-			break;
-
-		cycles -= end - start;
-		start = end;
-	}
-}
-
-void __init use_tsc_delay(void)
-{
-	if (delay_fn == delay_loop)
-		delay_fn = delay_tsc;
-}
-
-void __init use_tpause_delay(void)
-{
-	delay_halt_fn = delay_halt_tpause;
-	delay_fn = delay_halt;
-}
-
-void use_mwaitx_delay(void)
-{
-	delay_halt_fn = delay_halt_mwaitx;
-	delay_fn = delay_halt;
+	delay_fn = delay_tsc;
 }
 
 int read_current_timer(unsigned long *timer_val)
 {
 	if (delay_fn == delay_tsc) {
-		*timer_val = rdtsc();
+		rdtscll(*timer_val);
 		return 0;
 	}
 	return -1;
@@ -204,15 +112,15 @@ void __delay(unsigned long loops)
 }
 EXPORT_SYMBOL(__delay);
 
-noinline void __const_udelay(unsigned long xloops)
+inline void __const_udelay(unsigned long xloops)
 {
-	unsigned long lpj = this_cpu_read(cpu_info.loops_per_jiffy) ? : loops_per_jiffy;
 	int d0;
 
 	xloops *= 4;
 	asm("mull %%edx"
 		:"=d" (xloops), "=&a" (d0)
-		:"1" (xloops), "0" (lpj * (HZ / 4)));
+		:"1" (xloops), "0"
+		(this_cpu_read(cpu_info.loops_per_jiffy) * (HZ/4)));
 
 	__delay(++xloops);
 }

@@ -4,7 +4,7 @@
  * Arasan Compact Flash host controller source file
  *
  * Copyright (C) 2011 ST Microelectronics
- * Viresh Kumar <vireshk@kernel.org>
+ * Viresh Kumar <viresh.linux@gmail.com>
  *
  * This file is licensed under the terms of the GNU General Public
  * License version 2. This program is licensed "as is" without any
@@ -39,7 +39,6 @@
 #include <linux/spinlock.h>
 #include <linux/types.h>
 #include <linux/workqueue.h>
-#include <trace/events/libata.h>
 
 #define DRIVER_NAME	"arasan_cf"
 #define TIMEOUT		msecs_to_jiffies(3000)
@@ -218,8 +217,9 @@ struct arasan_cf_dev {
 	struct ata_queued_cmd *qc;
 };
 
-static const struct scsi_host_template arasan_cf_sht = {
+static struct scsi_host_template arasan_cf_sht = {
 	ATA_BASE_SHT(DRIVER_NAME),
+	.sg_tablesize = SG_NONE,
 	.dma_boundary = 0xFFFFFFFFUL,
 };
 
@@ -356,7 +356,7 @@ static void cf_exit(struct arasan_cf_dev *acdev)
 
 static void dma_callback(void *dev)
 {
-	struct arasan_cf_dev *acdev = dev;
+	struct arasan_cf_dev *acdev = (struct arasan_cf_dev *) dev;
 
 	complete(&acdev->dma_completion);
 }
@@ -420,7 +420,7 @@ dma_xfer(struct arasan_cf_dev *acdev, dma_addr_t src, dma_addr_t dest, u32 len)
 
 	/* Wait for DMA to complete */
 	if (!wait_for_completion_timeout(&acdev->dma_completion, TIMEOUT)) {
-		dmaengine_terminate_all(chan);
+		chan->device->device_control(chan, DMA_TERMINATE_ALL, 0);
 		dev_err(acdev->host->dev, "wait_for_completion_timeout\n");
 		return -ETIMEDOUT;
 	}
@@ -527,11 +527,9 @@ static void data_xfer(struct work_struct *work)
 
 	/* request dma channels */
 	/* dma_request_channel may sleep, so calling from process context */
-	acdev->dma_chan = dma_request_chan(acdev->host->dev, "data");
-	if (IS_ERR(acdev->dma_chan)) {
-		dev_err_probe(acdev->host->dev, PTR_ERR(acdev->dma_chan),
-			      "Unable to get dma_chan\n");
-		acdev->dma_chan = NULL;
+	acdev->dma_chan = dma_request_slave_channel(acdev->host->dev, "data");
+	if (!acdev->dma_chan) {
+		dev_err(acdev->host->dev, "Unable to get dma_chan\n");
 		goto chan_request_fail;
 	}
 
@@ -542,7 +540,6 @@ static void data_xfer(struct work_struct *work)
 	}
 
 	dma_release_channel(acdev->dma_chan);
-	acdev->dma_chan = NULL;
 
 	/* data xferred successfully */
 	if (!ret) {
@@ -568,7 +565,7 @@ chan_request_fail:
 	qc->ap->hsm_task_state = HSM_ST_ERR;
 
 	cf_ctrl_reset(acdev);
-	spin_unlock_irqrestore(&acdev->host->lock, flags);
+	spin_unlock_irqrestore(qc->ap->lock, flags);
 sff_intr:
 	dma_complete(acdev);
 }
@@ -705,11 +702,9 @@ static unsigned int arasan_cf_qc_issue(struct ata_queued_cmd *qc)
 	case ATA_PROT_DMA:
 		WARN_ON_ONCE(qc->tf.flags & ATA_TFLAG_POLLING);
 
-		trace_ata_tf_load(ap, &qc->tf);
 		ap->ops->sff_tf_load(ap, &qc->tf);
 		acdev->dma_status = 0;
 		acdev->qc = qc;
-		trace_ata_bmdma_start(ap, &qc->tf, qc->tag);
 		arasan_cf_dma_start(acdev);
 		ap->hsm_task_state = HSM_ST_LAST;
 		break;
@@ -801,7 +796,7 @@ static int arasan_cf_probe(struct platform_device *pdev)
 	struct resource *res;
 	u32 quirk;
 	irq_handler_t irq_handler = NULL;
-	int ret;
+	int ret = 0;
 
 	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 	if (!res)
@@ -814,37 +809,32 @@ static int arasan_cf_probe(struct platform_device *pdev)
 	}
 
 	acdev = devm_kzalloc(&pdev->dev, sizeof(*acdev), GFP_KERNEL);
-	if (!acdev)
+	if (!acdev) {
+		dev_warn(&pdev->dev, "kzalloc fail\n");
 		return -ENOMEM;
+	}
 
 	if (pdata)
 		quirk = pdata->quirk;
 	else
 		quirk = CF_BROKEN_UDMA; /* as it is on spear1340 */
 
-	/*
-	 * If there's an error getting IRQ (or we do get IRQ0),
-	 * support only PIO
-	 */
-	ret = platform_get_irq(pdev, 0);
-	if (ret > 0) {
-		acdev->irq = ret;
+	/* if irq is 0, support only PIO */
+	acdev->irq = platform_get_irq(pdev, 0);
+	if (acdev->irq)
 		irq_handler = arasan_cf_interrupt;
-	} else	if (ret == -EPROBE_DEFER) {
-		return ret;
-	} else	{
+	else
 		quirk |= CF_BROKEN_MWDMA | CF_BROKEN_UDMA;
-	}
 
 	acdev->pbase = res->start;
-	acdev->vbase = devm_ioremap(&pdev->dev, res->start,
+	acdev->vbase = devm_ioremap_nocache(&pdev->dev, res->start,
 			resource_size(res));
 	if (!acdev->vbase) {
 		dev_warn(&pdev->dev, "ioremap fail\n");
 		return -ENOMEM;
 	}
 
-	acdev->clk = devm_clk_get(&pdev->dev, NULL);
+	acdev->clk = clk_get(&pdev->dev, NULL);
 	if (IS_ERR(acdev->clk)) {
 		dev_warn(&pdev->dev, "Clock not found\n");
 		return PTR_ERR(acdev->clk);
@@ -853,8 +843,9 @@ static int arasan_cf_probe(struct platform_device *pdev)
 	/* allocate host */
 	host = ata_host_alloc(&pdev->dev, 1);
 	if (!host) {
+		ret = -ENOMEM;
 		dev_warn(&pdev->dev, "alloc host fail\n");
-		return -ENOMEM;
+		goto free_clk;
 	}
 
 	ap = host->ports[0];
@@ -903,27 +894,28 @@ static int arasan_cf_probe(struct platform_device *pdev)
 
 	ret = cf_init(acdev);
 	if (ret)
-		return ret;
+		goto free_clk;
 
 	cf_card_detect(acdev, 0);
 
-	ret = ata_host_activate(host, acdev->irq, irq_handler, 0,
-				&arasan_cf_sht);
-	if (!ret)
-		return 0;
+	return ata_host_activate(host, acdev->irq, irq_handler, 0,
+			&arasan_cf_sht);
 
-	cf_exit(acdev);
-
+free_clk:
+	clk_put(acdev->clk);
 	return ret;
 }
 
-static void arasan_cf_remove(struct platform_device *pdev)
+static int arasan_cf_remove(struct platform_device *pdev)
 {
 	struct ata_host *host = platform_get_drvdata(pdev);
 	struct arasan_cf_dev *acdev = host->ports[0]->private_data;
 
 	ata_host_detach(host);
 	cf_exit(acdev);
+	clk_put(acdev->clk);
+
+	return 0;
 }
 
 #ifdef CONFIG_PM_SLEEP
@@ -933,11 +925,11 @@ static int arasan_cf_suspend(struct device *dev)
 	struct arasan_cf_dev *acdev = host->ports[0]->private_data;
 
 	if (acdev->dma_chan)
-		dmaengine_terminate_all(acdev->dma_chan);
+		acdev->dma_chan->device->device_control(acdev->dma_chan,
+				DMA_TERMINATE_ALL, 0);
 
 	cf_exit(acdev);
-	ata_host_suspend(host, PMSG_SUSPEND);
-	return 0;
+	return ata_host_suspend(host, PMSG_SUSPEND);
 }
 
 static int arasan_cf_resume(struct device *dev)
@@ -964,9 +956,10 @@ MODULE_DEVICE_TABLE(of, arasan_cf_id_table);
 
 static struct platform_driver arasan_cf_driver = {
 	.probe		= arasan_cf_probe,
-	.remove_new	= arasan_cf_remove,
+	.remove		= arasan_cf_remove,
 	.driver		= {
 		.name	= DRIVER_NAME,
+		.owner	= THIS_MODULE,
 		.pm	= &arasan_cf_pm_ops,
 		.of_match_table = of_match_ptr(arasan_cf_id_table),
 	},
@@ -974,7 +967,7 @@ static struct platform_driver arasan_cf_driver = {
 
 module_platform_driver(arasan_cf_driver);
 
-MODULE_AUTHOR("Viresh Kumar <vireshk@kernel.org>");
+MODULE_AUTHOR("Viresh Kumar <viresh.linux@gmail.com>");
 MODULE_DESCRIPTION("Arasan ATA Compact Flash driver");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:" DRIVER_NAME);

@@ -1,4 +1,4 @@
-/*
+/**
  * \file drm_dma.c
  * DMA IOCTL and function support
  *
@@ -34,18 +34,13 @@
  */
 
 #include <linux/export.h>
-#include <linux/pci.h>
-
-#include <drm/drm_drv.h>
-#include <drm/drm_print.h>
-
-#include "drm_legacy.h"
+#include <drm/drmP.h>
 
 /**
- * drm_legacy_dma_setup() - Initialize the DMA data.
+ * Initialize the DMA data.
  *
- * @dev: DRM device.
- * Return: zero on success or a negative value on failure.
+ * \param dev DRM device.
+ * \return zero on success or a negative value on failure.
  *
  * Allocate and initialize a drm_device_dma structure.
  */
@@ -54,8 +49,9 @@ int drm_legacy_dma_setup(struct drm_device *dev)
 	int i;
 
 	if (!drm_core_check_feature(dev, DRIVER_HAVE_DMA) ||
-	    !drm_core_check_feature(dev, DRIVER_LEGACY))
+	    drm_core_check_feature(dev, DRIVER_MODESET)) {
 		return 0;
+	}
 
 	dev->buf_use = 0;
 	atomic_set(&dev->buf_alloc, 0);
@@ -71,9 +67,9 @@ int drm_legacy_dma_setup(struct drm_device *dev)
 }
 
 /**
- * drm_legacy_dma_takedown() - Cleanup the DMA resources.
+ * Cleanup the DMA resources.
  *
- * @dev: DRM device.
+ * \param dev DRM device.
  *
  * Free all pages associated with DMA buffers, the buffers and pages lists, and
  * finally the drm_device::dma structure itself.
@@ -81,12 +77,12 @@ int drm_legacy_dma_setup(struct drm_device *dev)
 void drm_legacy_dma_takedown(struct drm_device *dev)
 {
 	struct drm_device_dma *dma = dev->dma;
-	drm_dma_handle_t *dmah;
 	int i, j;
 
 	if (!drm_core_check_feature(dev, DRIVER_HAVE_DMA) ||
-	    !drm_core_check_feature(dev, DRIVER_LEGACY))
+	    drm_core_check_feature(dev, DRIVER_MODESET)) {
 		return;
+	}
 
 	if (!dma)
 		return;
@@ -101,12 +97,7 @@ void drm_legacy_dma_takedown(struct drm_device *dev)
 				  dma->bufs[i].seg_count);
 			for (j = 0; j < dma->bufs[i].seg_count; j++) {
 				if (dma->bufs[i].seglist[j]) {
-					dmah = dma->bufs[i].seglist[j];
-					dma_free_coherent(dev->dev,
-							  dmah->size,
-							  dmah->vaddr,
-							  dmah->busaddr);
-					kfree(dmah);
+					drm_pci_free(dev, dma->bufs[i].seglist[j]);
 				}
 			}
 			kfree(dma->bufs[i].seglist);
@@ -126,14 +117,14 @@ void drm_legacy_dma_takedown(struct drm_device *dev)
 }
 
 /**
- * drm_legacy_free_buffer() - Free a buffer.
+ * Free a buffer.
  *
- * @dev: DRM device.
- * @buf: buffer to free.
+ * \param dev DRM device.
+ * \param buf buffer to free.
  *
  * Resets the fields of \p buf.
  */
-void drm_legacy_free_buffer(struct drm_device *dev, struct drm_buf * buf)
+void drm_free_buffer(struct drm_device *dev, struct drm_buf * buf)
 {
 	if (!buf)
 		return;
@@ -145,15 +136,14 @@ void drm_legacy_free_buffer(struct drm_device *dev, struct drm_buf * buf)
 }
 
 /**
- * drm_legacy_reclaim_buffers() - Reclaim the buffers.
+ * Reclaim the buffers.
  *
- * @dev: DRM device.
- * @file_priv: DRM file private.
+ * \param file_priv DRM file private.
  *
  * Frees each buffer associated with \p file_priv not already on the hardware.
  */
-void drm_legacy_reclaim_buffers(struct drm_device *dev,
-				struct drm_file *file_priv)
+void drm_core_reclaim_buffers(struct drm_device *dev,
+			      struct drm_file *file_priv)
 {
 	struct drm_device_dma *dma = dev->dma;
 	int i;
@@ -164,7 +154,7 @@ void drm_legacy_reclaim_buffers(struct drm_device *dev,
 		if (dma->buflist[i]->file_priv == file_priv) {
 			switch (dma->buflist[i]->list) {
 			case DRM_LIST_NONE:
-				drm_legacy_free_buffer(dev, dma->buflist[i]);
+				drm_free_buffer(dev, dma->buflist[i]);
 				break;
 			case DRM_LIST_WAIT:
 				dma->buflist[i]->list = DRM_LIST_RECLAIM;
@@ -176,3 +166,5 @@ void drm_legacy_reclaim_buffers(struct drm_device *dev,
 		}
 	}
 }
+
+EXPORT_SYMBOL(drm_core_reclaim_buffers);
