@@ -42,15 +42,14 @@
 #else
 #define is_yield_context()  0
 #endif
-#include <linux/avm_debug.h>
 #include <linux/simple_mempool.h>
+#include <linux/avm_debug.h>
 #include <asm/mach_avm.h>
 #include <asm/sections.h>
 #include <asm/page.h>
 #include <linux/kallsyms.h>
 #include <linux/mm_types.h>
 #include <linux/pfn.h>
-#include <linux/avm_kernel_config.h>
 
 #define snprintf_add(ptxt, txtlen, args...) if(ptxt == NULL) printk(args); else { int local_add_len;\
                                             if((local_add_len = snprintf(ptxt, txtlen, args)) > 0) { \
@@ -62,25 +61,16 @@ extern void show_backtrace(struct task_struct *task, const struct pt_regs *regs)
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void print_cp0_status(unsigned int cp0_status) {
-	if (current_cpu_data.isa_level == MIPS_CPU_ISA_I) {
-        printk(KERN_ERR"Status:  %08x %s%s%s%s%s\n", cp0_status, 
-                                                    (cp0_status & ST0_KUO) ? "KUo " : "",
-                                                    (cp0_status & ST0_IEO) ? "IEo " : "",
-                                                    (cp0_status & ST0_KUP) ? "KUp " : "",
-                                                    (cp0_status & ST0_IEP) ? "IEp " : "",
-                                                    (cp0_status & ST0_IEC) ? "IEc " : "");
-	} else {
-        printk(KERN_ERR"Status:  %08x %s%s%s%s%s%s%s\n", cp0_status, 
-                                                        (cp0_status & ST0_KX) ? "KX " : "",
-                                                        (cp0_status & ST0_SX) ? "SX " : "",
-                                                        (cp0_status & ST0_UX) ? "UX " : "",
-                                                        (cp0_status & ST0_KSU) == KSU_USER       ? "USER "       : 
-                                                        (cp0_status & ST0_KSU) == KSU_SUPERVISOR ? "SUPERVISOR " : 
-                                                        (cp0_status & ST0_KSU) == KSU_KERNEL     ? "KERNEL "     : "BAD MODE ",
-                                                        (cp0_status & ST0_ERL) ? "ERL " : "",
-                                                        (cp0_status & ST0_EXL) ? "EXL " : "",
-                                                        (cp0_status & ST0_IE)  ? "IE"  : "");
-	}
+	printk(KERN_ERR"Status:  %08x %s%s%s%s%s%s%s\n", cp0_status, 
+											(cp0_status & ST0_KX) ? "KX " : "",
+											(cp0_status & ST0_SX) ? "SX " : "",
+											(cp0_status & ST0_UX) ? "UX " : "",
+											(cp0_status & ST0_KSU) == KSU_USER       ? "USER "       : 
+											(cp0_status & ST0_KSU) == KSU_SUPERVISOR ? "SUPERVISOR " : 
+											(cp0_status & ST0_KSU) == KSU_KERNEL     ? "KERNEL "     : "BAD MODE ",
+											(cp0_status & ST0_ERL) ? "ERL " : "",
+											(cp0_status & ST0_EXL) ? "EXL " : "",
+											(cp0_status & ST0_IE)  ? "IE"  : "");
 }
 #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
 extern unsigned long kernelsp[NR_CPUS];
@@ -201,7 +191,7 @@ char *get_user_symbol(char *txt, unsigned int maxttxlen, unsigned long gp, unsig
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-bool arch_trigger_all_cpu_backtrace(cpumask_t *cpu_mask) {
+bool arch_trigger_all_cpu_backtrace(void) {
 #if defined(CONFIG_MIPS_MT_SMP) || defined(CONFIG_MIPS_MT_SMTC)
     struct task_struct *task = NULL;
 	char txtbuf[2][64];
@@ -222,10 +212,6 @@ bool arch_trigger_all_cpu_backtrace(cpumask_t *cpu_mask) {
         if(cur_tc == 0) {
             gp = pregs->regs[28]; /*--- kseg0-gp ermitteln ---*/
             if(tc < NR_CPUS) {
-				if(cpu_mask && (cpumask_test_cpu(tc, cpu_mask) == 0)) {
-					tc++;
-					continue;
-				}
                 printk(KERN_ERR"CPU_ID=%u TC%u ----- (LINUX)\n", tc, tc);
                 print_cp0_status(pregs->cp0_status);
             } else {
@@ -442,11 +428,11 @@ static struct page *memory_page_classifier(unsigned long addr) {
 static char *print_vmflags(char *txt, unsigned int txtlen, unsigned long vm_flags) {
 	char *txt_start = txt;
 	txt[0] = 0;
-	if (vm_flags & VM_IOREMAP){snprintf_add(txt, txtlen, "ioremap ")};
-	if (vm_flags & VM_ALLOC)  {snprintf_add(txt, txtlen, "vmalloc ")};
-	if (vm_flags & VM_MAP)	  {snprintf_add(txt, txtlen, "vmap ")};
-	if (vm_flags & VM_USERMAP){snprintf_add(txt, txtlen, "user ")};
-	if (vm_flags & VM_VPAGES) {snprintf_add(txt, txtlen, "vpages ")};
+	if (vm_flags & VM_IOREMAP) {snprintf_add(txt, txtlen, "ioremap ")};
+	if (vm_flags & VM_ALLOC)   {snprintf_add(txt, txtlen, "vmalloc ")};
+	if (vm_flags & VM_MAP)	   {snprintf_add(txt, txtlen, "vmap ")};
+	if (vm_flags & VM_USERMAP) {snprintf_add(txt, txtlen, "user ")};
+	if (vm_flags & VM_VPAGES)  {snprintf_add(txt, txtlen, "vpages ")};
 	return txt_start;
 }
 /**
@@ -480,6 +466,12 @@ char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long
 			if(modname) {
 				snprintf_add(txt, txtlen, " [%s]", modname);
 			}
+#else
+#if defined(CONFIG_AVM_BOOTMEM)
+			if(!IS_ERR(module_alloc_find_module_name)) {
+				module_alloc_find_module_name(txt, txt + txtlen, addr);
+			}
+#endif /*--- #if defined(CONFIG_AVM_BOOTMEM) ---*/
 #endif
 			return txt_start;
 		case IS_VMALLOC_ADDR:
@@ -581,15 +573,9 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 	unsigned long data_hist[40];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int start = 0, limit = 0;
-	unsigned long stackdata;
-	unsigned long __user *sp;
-	mm_segment_t old_fs;
-
-	if(pregs == NULL) {
-		return;
-	}
-	old_fs = get_fs();
-	sp = (unsigned long __user *)pregs->regs[29];
+	long stackdata;
+	unsigned long __user *sp = (unsigned long __user *)pregs->regs[29];
+	mm_segment_t old_fs = get_fs();
 
 	while ((unsigned long) sp & (PAGE_SIZE - 1)) {
 		if (limit > 39) {
@@ -612,8 +598,8 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 			if(start == 0) {
 				printk(KERN_ERR"Classified pointer on stack:\n");
 			}
-			printk(KERN_ERR"%08lx %s\n", stackdata, txt);
 			start++;
+			printk(KERN_ERR"%08lx %s\n", stackdata, txt);
 		}
 		set_fs(old_fs);
 		limit++;
@@ -621,13 +607,9 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 }
 /**
  */
-void arch_show_register_memoryclassifier(const struct pt_regs *pregs) {
+void arch_show_register_memory_classifier(const struct pt_regs *pregs) {
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int i, start = 0;
-
-	if(pregs == NULL) {
-		return;
-	}
 	for (i = 0; i < ARRAY_SIZE(pregs->regs); i++) {
 		print_memory_classifier(txt, sizeof(txt), pregs->regs[i], 0);
 		if(txt[0]) {
@@ -701,9 +683,6 @@ static int ai_kernelmode =  UNALIGNED_ACTION_FIXUP
 		    		      /*--- | UNALIGNED_WARN ---*/
                                 ;
 
-static int developer_ai_usermode;
-static int developer_ai_kernelmode;
-#define DEVELOPER_WARNING_THRESHOLD	0x100
 
 static struct _ai_info {
     unsigned long ai_count;
@@ -763,13 +742,13 @@ static unsigned short cpy_code_range(unsigned int __user *pc, unsigned int userm
     for(i = left_offset; i < right_offset; i++) {
         unsigned int pc_value;
 
-	if(usermode) {
-		if(!unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
-			return ret;
-		}
-		if(__get_user(pc_value, (unsigned int __user *)access_addr)) {
-			return ret;
-		}
+        if(usermode) {
+            if(!unlikely(access_ok(VERIFY_READ, access_addr, 4))) {
+            return ret;
+        }
+        if(__get_user(pc_value, (unsigned int __user *)access_addr)) {
+            return ret;
+            }
         } else {
             pc_value = *((unsigned int *)access_addr);
         }
@@ -825,7 +804,7 @@ table_settings:
     table[ts_idx].pc         = pc;
     table[ts_idx].ts         = jiffies;
     table[ts_idx].pid        = task_pid_nr(current);
-    table[ts_idx].mips16     = (usermode & 0x2) ? 1 : 0;
+    table[ts_idx].mips16     = usermode & 0x2 ? 1 : 0;
     table[ts_idx].caddr_of   = cpy_code_range(pc, usermode, table[ts_idx].code, ARRAY_SIZE(table[ts_idx].code), 
                                                                                                     -LEFT_CODE_OFFSET);
     strncpy(table[ts_idx].shortcomm, current->comm, sizeof(table[ts_idx].shortcomm));
@@ -962,8 +941,7 @@ int show_unaligned_position(struct pt_regs *regs){
 
 	if(ai_usermode & UNALIGNED_WARN) {
 		int ret;
-		printk(KERN_ERR"Alignment trap %lu: %s (%d) PC=0x%p Address=0x%08lx\n", ai_user, 
-																			current->comm, task_pid_nr(current), pc, 
+		printk(KERN_ERR"Alignment trap: %s (%d) PC=0x%p Address=0x%08lx\n", current->comm, task_pid_nr(current), pc, 
                                                                             regs->cp0_badvaddr);
 		ret = print_code_range(NULL, "kernel-unaligned", pc, regs->cp0_epc & 0x1, user_mode(regs), -2, 3, &addr);
 		if(ret) {
@@ -973,14 +951,6 @@ int show_unaligned_position(struct pt_regs *regs){
 			print_mem_config(current->mm, (unsigned long)pc);
 		}
 		/*--- show_registers(regs); ---*/
-	}
-	if(unlikely(developer_ai_usermode && (ai_user > DEVELOPER_WARNING_THRESHOLD))) {
-		ai_usermode |= developer_ai_usermode;
-		developer_ai_usermode = 0; /*--- switch on only one time ---*/
-	}
-	if(unlikely(developer_ai_kernelmode && (ai_sys > DEVELOPER_WARNING_THRESHOLD))) {
-		ai_kernelmode |= developer_ai_kernelmode;
-		developer_ai_kernelmode = 0; /*--- switch on only one time ---*/
 	}
 	return (ai_usermode & UNALIGNED_ACTION_SIGNAL) ? -2 : 0;
 }
@@ -1105,12 +1075,12 @@ static int unalignment_proc_write(char *cmd, void *ref __maybe_unused) {
                         mode == '7' ? UNALIGNED_ACTION_FIXUP_WARN : UNALIGNED_ACTION_FIXUP_WARN_BT;
 		printk(KERN_ERR "set kernel unaligned-mode: %s\n", map_mode(ai_kernelmode));
 	} else {
-		printk(KERN_ERR "parameter: user   '2' %s '3' %s '4' %s '5' %s \n", map_mode(UNALIGNED_ACTION_FIXUP),
-                                                                            map_mode(UNALIGNED_ACTION_FIXUP_WARN),
-                                                                            map_mode(UNALIGNED_ACTION_SIGNAL),
+		printk(KERN_ERR "parameter: user   '2' %s '3' %s '4' %s '5' %s \n", map_mode(UNALIGNED_ACTION_FIXUP), 
+                                                                            map_mode(UNALIGNED_ACTION_FIXUP_WARN), 
+                                                                            map_mode(UNALIGNED_ACTION_SIGNAL), 
                                                                             map_mode(UNALIGNED_ACTION_SIGNAL_WARN));
-		printk(KERN_ERR "           system '6' %s '7' %s '8' %s\n", map_mode(UNALIGNED_ACTION_FIXUP),
-                                                                    map_mode(UNALIGNED_ACTION_FIXUP_WARN),
+		printk(KERN_ERR "           system '6' %s '7' %s '8' %s\n", map_mode(UNALIGNED_ACTION_FIXUP), 
+                                                                    map_mode(UNALIGNED_ACTION_FIXUP_WARN), 
                                                                     map_mode(UNALIGNED_ACTION_FIXUP_WARN_BT));
 	}
 	return 0;
@@ -1125,15 +1095,6 @@ static int __init alignment_init(void) {
 			unalignment_proc_write,
 			unalignment_proc_read,
 			NULL);
-
-    if(avm_kernel_version_info) {
-        int len;
-        len = strlen(avm_kernel_version_info->firmwarestring);
-        if(len && avm_kernel_version_info->firmwarestring[len-1] == 'M'){
-			developer_ai_usermode   = UNALIGNED_WARN;
-			developer_ai_kernelmode = UNALIGNED_WARN;
-        }
-    }
 	return ret;
 }
 __initcall(alignment_init);

@@ -345,7 +345,7 @@ struct avm_pa_pkt_match {
    u16                         pktlen;
    u16                         vlan_tci;
 #ifdef AVM_PA_SKBUFF_HAS_VLAN_PROTO
-   u16                         vlan_proto;
+   __be16                      vlan_proto;
 #endif
 };
 
@@ -434,6 +434,7 @@ struct avm_pa_mod_rec {
 struct avm_pa_macaddr {
    struct avm_pa_macaddr *link;
    unsigned char          mac[ETH_ALEN];
+   u16                    vlan_id;
    avm_pid_handle         pid_handle;
    /* 1 byte hole */
    unsigned long          refcount;
@@ -508,10 +509,11 @@ struct avm_pa_session_list {
    unsigned short                  maxsessions;
 };
 
+#define AVM_PA_BSESSION_STRUCT 2 /* increase if struct avm_pa_bsession changes */
 struct avm_pa_bsession {
    struct hlist_node       hash_list;
+   struct vlan_ethhdr     *hdr;
    u32                     hash;
-   struct ethhdr           ethh;
    avm_session_handle      session_handle;
 };
 

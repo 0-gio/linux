@@ -39,6 +39,7 @@
 #include <linux/sched.h>
 #include <linux/irq.h>
 #include <linux/interrupt.h>
+#include <linux/semaphore.h>
 
 #include <linux/mtd/mtd.h>
 #include <linux/mtd/nand.h>
@@ -47,9 +48,9 @@
 #include <linux/mtd/physmap.h>
 
 #include <asm/cacheflush.h>
-#include <atheros.h>
+#include <avm_atheros.h>
 
-#include <atheros_nand.h>
+#include <avm_nand.h>
 
 #define DRV_NAME	"ath-avmnand"
 #define DRV_VERSION	"1.0"
@@ -188,7 +189,7 @@ typedef struct {
 \*------------------------------------------------------------------------------------------*/
 static ath_nand_sc_t *ath_nand_sc;
 
-static DECLARE_MUTEX(ath_nand_sem);
+static DEFINE_SEMAPHORE(ath_nand_sem);
 
 #define	nid	__id.__details
 #define	bid	__id.byte_id
@@ -201,14 +202,14 @@ static const char *part_probes[] __initdata = { "cmdlinepart", "RedBoot", NULL }
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int __devinit ath_nand_probe(struct platform_device *dev);
+static int ath_nand_probe(struct platform_device *dev);
 static int ath_nand_remove(struct platform_device *dev);
 
 static struct platform_driver ath_avmnand_driver = {
     .probe  = ath_nand_probe,
     .remove = ath_nand_remove,
     .driver = {
-          .name = DRV_NAME,              
+          .name = DRV_NAME,
               },
 };
 
@@ -359,7 +360,7 @@ static unsigned int ath_nand_eccstatus(struct nand_chip *chip) {
     for (i = 0; i < 4; i++) {
         eccstatus = Nand->read_status.Bits.status & 0xFF;
         if (eccstatus) {
-            printk(KERN_ERR "[%s] %d Bit-Errors Block %d\n", __func__, (eccstatus >> 4) + 1, eccstatus & 0xF); 
+            printk(KERN_ERR "[%s] %d Bit-Errors Block %d\n", __func__, (eccstatus >> 4) + 1, eccstatus & 0xF);
             corrected_bits += eccstatus & 0xF;
         }
     }
@@ -383,7 +384,7 @@ static void ath_nand_command(enum ath_nand_cmd cmd, int page, unsigned char *buf
     wmb();
 
 #if 0
-    if ((cmd > 3) && (cmd != 9)) 
+    if ((cmd > 3) && (cmd != 9))
         printk(KERN_ERR "{%s} cmd %d page 0x%x len %d\n", __func__, cmd, page, len);
 #endif
 
@@ -508,7 +509,7 @@ static void ath_nand_command(enum ath_nand_cmd cmd, int page, unsigned char *buf
 /*------------------------------------------------------------------------------------------*\
  * we read a page from Toshiba BENAND
 \*------------------------------------------------------------------------------------------*/
-static int ath_nand_read_page(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page) {
+static int ath_nand_read_page(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int oob_required, int page) {
 
     ath_nand_sc_t *sc = (ath_nand_sc_t *)chip->priv;
     uint8_t *pa;
@@ -540,11 +541,11 @@ static int ath_nand_read_page(struct mtd_info *mtd, struct nand_chip *chip, uint
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static int ath_nand_read_oob(struct mtd_info *mtd, struct nand_chip *chip, int page, int sndcmd __attribute__((unused))) {
+static int ath_nand_read_oob(struct mtd_info *mtd, struct nand_chip *chip, int page) {
 
     ath_nand_sc_t *sc = (ath_nand_sc_t *)chip->priv;
 	uint8_t *pa;
-       
+
     pa = (uint8_t *)dma_map_single(NULL, chip->oob_poi, mtd->oobsize, DMA_FROM_DEVICE);
     ath_nand_command(ATH_NAND_CMD_READOOB, page, pa, mtd->oobsize, sc);
     dma_unmap_single(NULL, (dma_addr_t)pa, mtd->oobsize, DMA_FROM_DEVICE);
@@ -564,12 +565,12 @@ static uint8_t *ath_nand_transfer_oob(struct nand_chip *chip, uint8_t *oob, stru
 
     switch(ops->mode) {
 
-        case MTD_OOB_PLACE:
-        case MTD_OOB_RAW:
+        case MTD_OPS_PLACE_OOB:
+        case MTD_OPS_RAW:
             memcpy(oob, chip->oob_poi + ops->ooboffs, len);
             return oob + len;
 
-        case MTD_OOB_AUTO: 
+        case MTD_OPS_AUTO_OOB:
             {
                 struct nand_oobfree *free = chip->ecc.layout->oobfree;
                 uint32_t boffs = 0, roffs = ops->ooboffs;
@@ -628,7 +629,7 @@ static int ath_nand_do_read_ops(struct mtd_info *mtd, loff_t from, struct mtd_oo
 
         bufpoi = aligned ? buf : chip->buffers->databuf;
 
-        ret = chip->ecc.read_page(mtd, chip, bufpoi, page);
+        ret = chip->ecc.read_page(mtd, chip, bufpoi, 0, page);
         if (ret < 0)
             break;
 
@@ -641,10 +642,10 @@ static int ath_nand_do_read_ops(struct mtd_info *mtd, loff_t from, struct mtd_oo
 
         if (unlikely(oob)) {
             /* Raw mode does data:oob:data:oob */
-            if (ops->mode != MTD_OOB_RAW) {
+            if (ops->mode != MTD_OPS_RAW) {
                 int toread = min(oobreadlen, chip->ecc.layout->oobavail);
                 if (toread) {
-                    oob = ath_nand_transfer_oob(chip, oob, ops, toread); 
+                    oob = ath_nand_transfer_oob(chip, oob, ops, toread);
                     oobreadlen -= toread;
                 }
             } else
@@ -686,7 +687,7 @@ static int ath_nand_do_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oo
 	int len;
 	uint8_t *buf = ops->oobbuf;
 
-	if (ops->mode == MTD_OOB_AUTO)
+	if (ops->mode == MTD_OPS_AUTO_OOB)
 		len = chip->ecc.layout->oobavail;
 	else
 		len = mtd->oobsize;
@@ -707,7 +708,7 @@ static int ath_nand_do_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_oo
 	page = realpage & chip->pagemask;
 
 	while(1) {
-		sndcmd = chip->ecc.read_oob(mtd, chip, page, sndcmd);
+		sndcmd = chip->ecc.read_oob(mtd, chip, page);
 
 		len = min(len, readlen);
 		buf = ath_nand_transfer_oob(chip, buf, ops, len);
@@ -742,9 +743,9 @@ static int ath_nand_mtd_read_oob(struct mtd_info *mtd, loff_t from, struct mtd_o
     ath_get_device(mtd, FL_READING);
 
 	switch(ops->mode) {
-	    case MTD_OOB_PLACE:
-	    case MTD_OOB_AUTO:
-	    case MTD_OOB_RAW:
+	    case MTD_OPS_PLACE_OOB:
+	    case MTD_OPS_AUTO_OOB:
+	    case MTD_OPS_RAW:
             break;
         default:
             goto out;
@@ -778,12 +779,12 @@ static uint8_t *ath_nand_fill_oob(struct nand_chip *chip, uint8_t *oob, struct m
 
     switch(ops->mode) {
 
-        case MTD_OOB_PLACE:
-        case MTD_OOB_RAW:
+        case MTD_OPS_PLACE_OOB:
+        case MTD_OPS_RAW:
             memcpy(chip->oob_poi + ops->ooboffs, oob, len);
             return oob + len;
 
-        case MTD_OOB_AUTO: 
+        case MTD_OPS_AUTO_OOB:
             {
                 struct nand_oobfree *free = chip->ecc.layout->oobfree;
                 uint32_t boffs = 0, woffs = ops->ooboffs;
@@ -832,19 +833,20 @@ static int ath_nand_write_oob(struct mtd_info *mtd, struct nand_chip *chip, int 
 	return status & NAND_STATUS_FAIL ? -EIO : 0;
 }
 
+#ifdef CONFIG_MTD_NAND_VERIFY_WRITE
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int ath_nand_verify_buf(struct mtd_info *mtd, struct nand_chip *chip, uint8_t *buf, int page) {
 
     ath_nand_sc_t *sc = (ath_nand_sc_t *)chip->priv;
 	uint8_t *pa, *tmpbuffer = sc->tmpbuffer;
-   
+
     pa = (uint8_t *)dma_map_single(NULL, tmpbuffer, mtd->writesize, DMA_FROM_DEVICE);
     ath_nand_command(ATH_NAND_CMD_READ, page, pa, mtd->writesize, sc);
 	dma_unmap_single(NULL, (dma_addr_t)pa, mtd->writesize, DMA_FROM_DEVICE);
 
     if (memcmp(buf, tmpbuffer, mtd->writesize) ) {
-        unsigned int i; 
+        unsigned int i;
 
         printk(KERN_ERR "[%s] verify failed on page 0x%x\n", __func__, page);
 
@@ -858,6 +860,7 @@ static int ath_nand_verify_buf(struct mtd_info *mtd, struct nand_chip *chip, uin
     }
     return 0;
 }
+#endif
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
@@ -945,7 +948,7 @@ static int ath_nand_do_write_ops(struct mtd_info *mtd, loff_t to, struct mtd_oob
 			wbuf = chip->buffers->databuf;
 		}
 
-		if (unlikely(oob)) 
+		if (unlikely(oob))
 			oob = ath_nand_fill_oob(chip, oob, ops);
 
 		ret = ath_nand_write_page(mtd, chip, wbuf, page, oob);
@@ -978,7 +981,7 @@ static int ath_nand_do_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oob
 
 	iodbg("{%s}: to = 0x%08x, len = %i\n", __func__, (unsigned int)to, (int)ops->ooblen);
 
-	if (ops->mode == MTD_OOB_AUTO)
+	if (ops->mode == MTD_OPS_AUTO_OOB)
 		len = chip->ecc.layout->oobavail;
 	else
 		len = mtd->oobsize;
@@ -1038,9 +1041,9 @@ static int ath_nand_mtd_write_oob(struct mtd_info *mtd, loff_t to, struct mtd_oo
     ath_get_device(mtd, FL_WRITING);
 
 	switch(ops->mode) {
-	    case MTD_OOB_PLACE:
-	    case MTD_OOB_AUTO:
-	    case MTD_OOB_RAW:
+	    case MTD_OPS_PLACE_OOB:
+	    case MTD_OPS_AUTO_OOB:
+	    case MTD_OPS_RAW:
             break;
         default:
             goto out;
@@ -1060,8 +1063,7 @@ out:
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int ath_nand_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *retlen, const u_char *buf) {
-
-	struct nand_chip *chip = mtd->priv;
+    struct mtd_oob_ops ops;
 	int ret;
 
 	/* Do not allow reads past end of device */
@@ -1073,13 +1075,13 @@ static int ath_nand_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *r
 	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_WRITING);
 
-	chip->ops.len = len;
-	chip->ops.datbuf = (uint8_t *)buf;
-	chip->ops.oobbuf = NULL;
+	ops.len = len;
+	ops.datbuf = (uint8_t *)buf;
+	ops.oobbuf = NULL;
 
-	ret = ath_nand_do_write_ops(mtd, to, &chip->ops);
+	ret = ath_nand_do_write_ops(mtd, to, &ops);
 
-	*retlen = chip->ops.retlen;
+	*retlen = ops.retlen;
 
 	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
@@ -1090,8 +1092,7 @@ static int ath_nand_write(struct mtd_info *mtd, loff_t to, size_t len, size_t *r
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static int ath_nand_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen, u_char *buf) {
-
-	struct nand_chip *chip = mtd->priv;
+    struct mtd_oob_ops ops;
 	int ret;
 
 	/* Do not allow reads past end of device */
@@ -1103,13 +1104,13 @@ static int ath_nand_read(struct mtd_info *mtd, loff_t from, size_t len, size_t *
 	/*--- down(&ath_nand_sem); ---*/
     ath_get_device(mtd, FL_READING);
 
-	chip->ops.len = len;
-	chip->ops.datbuf = buf;
-	chip->ops.oobbuf = NULL;
+	ops.len = len;
+	ops.datbuf = buf;
+	ops.oobbuf = NULL;
 
-	ret = ath_nand_do_read_ops(mtd, from, &chip->ops);
+	ret = ath_nand_do_read_ops(mtd, from, &ops);
 
-	*retlen = chip->ops.retlen;
+	*retlen = ops.retlen;
 
 	/*--- up(&ath_nand_sem); ---*/
     ath_release_device(mtd);
@@ -1193,7 +1194,7 @@ static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs) {
 	unsigned char		oob[128];
 	unsigned		bs, i;
 	struct mtd_oob_ops	ops = {
-		.mode	= MTD_OOB_RAW,
+		.mode	= MTD_OPS_RAW,
 		/*
 		 * Read just 128 bytes. assuming Bad Block Marker
 		 * is available in the initial few bytes.
@@ -1289,11 +1290,11 @@ static int ath_nand_block_isbad(struct mtd_info *mtd, loff_t ofs) {
 static int ath_nand_block_markbad(struct mtd_info *mtd, loff_t ofs) {
 	unsigned char oob[128];
 	struct mtd_oob_ops	ops = {
-		.mode	= MTD_OOB_RAW,
+		.mode	= MTD_OPS_RAW,
 		.ooblen	= mtd->oobsize,
 		.oobbuf	= oob,
-	}; 
-    
+	};
+
     pr_debug("{%s} 0x%llx\n", __func__, ofs);
 
     memset(oob, 0xff, sizeof(oob));
@@ -1311,12 +1312,8 @@ static int ath_nand_block_markbad(struct mtd_info *mtd, loff_t ofs) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-static unsigned long __devinit ath_parse_read_id(ath_nand_sc_t *sc) {
-
+static unsigned long ath_parse_read_id(ath_nand_sc_t *sc) {
 	int	i;
-
-	extern struct nand_manufacturers nand_manuf_ids[];
-	extern struct nand_flash_dev nand_flash_ids[];
 
 #if 0
 	iodbg(	"____ %s _____\n"
@@ -1331,16 +1328,16 @@ static unsigned long __devinit ath_parse_read_id(ath_nand_sc_t *sc) {
 			sc->nid.res2);
 #endif
 
-	for (i = 0; i < nand_manuf_ids[i].id; i++) {
+	for (i = 0; nand_manuf_ids[i].id != 0x0; i++) {
 		if (nand_manuf_ids[i].id == sc->nid.vid) {
 			printk(nand_manuf_ids[i].name);
 			break;
 		}
 	}
 
-	for (i = 0; i < nand_flash_ids[i].id; i++) {
-		if (nand_flash_ids[i].id == sc->nid.did) {
-			printk(" %s [%luMB]\n", nand_flash_ids[i].name, nand_flash_ids[i].chipsize);
+	for (i = 0; nand_flash_ids[i].dev_id != 0x0; i++) {
+		if (nand_flash_ids[i].dev_id == sc->nid.did) {
+			printk(" %s [%uMB]\n", nand_flash_ids[i].name, nand_flash_ids[i].chipsize);
 			return nand_flash_ids[i].chipsize;
 		}
 	}
@@ -1386,7 +1383,7 @@ static inline void ath_nand_onfi_endian_convert(uint8_t *buf) {
 int ath_nand_get_onfi(ath_nand_sc_t *sc, uint8_t *buf, unsigned count) {
 
 	uint8_t	*pa;
-       
+
     pa = (uint8_t *)dma_map_single(NULL, buf, count, DMA_FROM_DEVICE);
     ath_nand_command(ATH_NAND_CMD_READONFI, 0, pa, count, sc);
 	dma_unmap_single(NULL, (dma_addr_t)pa, count, DMA_FROM_DEVICE);
@@ -1407,7 +1404,7 @@ static loff_t ath_nand_hw_init(ath_nand_sc_t *sc, void *p) {
     struct ath_nand *const Nand = (struct ath_nand *)&(*(volatile unsigned int *)(KSEG1ADDR(ATH_NAND_FLASH_BASE)));
     struct mtd_info  *mtd = &sc->mtd;
 
-    unsigned int rddata, i; 
+    unsigned int rddata, i;
     loff_t flashsize;
 
     // Put into reset
@@ -1530,24 +1527,6 @@ static struct nand_ecclayout oobinfo_ath_4bit = {
 };
 
 /*------------------------------------------------------------------------------------------*\
- * Device management interface
-\*------------------------------------------------------------------------------------------*/
-static int __devinit ath_nand_add_partition(ath_nand_sc_t *sc, struct physmap_flash_data *ath_nand_data) {
-
-	struct mtd_info *mtd = &sc->mtd;
-
-#ifdef CONFIG_MTD_PARTITIONS
-    struct mtd_partition *mtd_parts = NULL;
-    unsigned int nr_partitions;
-
-	nr_partitions = parse_mtd_partitions(mtd, ath_nand_data->probes, &mtd_parts, 0);
-	return add_mtd_partitions(mtd, mtd_parts, nr_partitions);
-#else
-	return add_mtd_device(mtd);
-#endif
-}
-
-/*------------------------------------------------------------------------------------------*\
  * ath_nand_probe
  *
  * called by device layer when it finds a device matching
@@ -1555,7 +1534,7 @@ static int __devinit ath_nand_add_partition(ath_nand_sc_t *sc, struct physmap_fl
  * it can allocate all necessary resources then calls the
  * nand layer to look for devices
 \*------------------------------------------------------------------------------------------*/
-static int __devinit ath_nand_probe(struct platform_device *pdev) {
+static int ath_nand_probe(struct platform_device *pdev) {
 
     struct physmap_flash_data *ath_nand_data = pdev->dev.platform_data;
     struct mtd_info  *mtd;
@@ -1584,16 +1563,16 @@ static int __devinit ath_nand_probe(struct platform_device *pdev) {
 
     chip = (struct nand_chip *)(&ath_nand_sc[1]);
 
-	init_MUTEX(&ath_nand_sem);
+	sema_init(&ath_nand_sem, 1);
 
 #if defined(ATH_USE_IRQ)
-    result = request_irq(ATH_MISC_IRQ_NANDF, ath_nand_intr_handler, IRQF_DISABLED, "ath_nand", ath_nand_sc);
+    result = request_irq(ATH_MISC_IRQ_NANDF, ath_nand_intr_handler, 0, "ath_nand", ath_nand_sc);
     if(result < 0) {
         printk("[%s] ERROR: request irq failed\n", __func__);
         err = -EINTR;
         goto out_err_hw_init;
     }
-    init_waitqueue_head(&ath_nand_sc->wait_q);	
+    init_waitqueue_head(&ath_nand_sc->wait_q);
 #endif
 
     /* initialise the hardware */
@@ -1619,12 +1598,16 @@ static int __devinit ath_nand_probe(struct platform_device *pdev) {
 
 	chip->bbt_erase_shift = chip->phys_erase_shift = mtd->erasesize_shift;
 
-    chip->buffers = kmalloc(sizeof(*chip->buffers), GFP_KERNEL);
+    chip->buffers = kmalloc(sizeof(*chip->buffers) + mtd->writesize + mtd->oobsize * 3, GFP_KERNEL);
     if ( ! chip->buffers) {
         printk(KERN_ERR "[%s] ERROR: no memory for flash\n", __func__);
         err = -ENOMEM;
         goto out_err_hw_init;
     }
+    chip->buffers->ecccalc = (uint8_t *)(chip->buffers + 1);
+    chip->buffers->ecccode = chip->buffers->ecccalc + mtd->oobsize;
+	chip->buffers->databuf = chip->buffers->ecccode + mtd->oobsize;
+
     chip->oob_poi = chip->buffers->databuf + mtd->writesize;
 
     ath_nand_sc->tmpbuffer = kmalloc(mtd->writesize, GFP_KERNEL);
@@ -1640,16 +1623,16 @@ static int __devinit ath_nand_probe(struct platform_device *pdev) {
 
     chip->ecc.write_oob = ath_nand_write_oob;
 
-    mtd->read		    = ath_nand_read;
-    mtd->write		    = ath_nand_write;
-    mtd->erase		    = ath_nand_erase;
-	mtd->sync           = ath_nand_sync;
+    mtd->_read		    = ath_nand_read;
+    mtd->_write		    = ath_nand_write;
+    mtd->_erase		    = ath_nand_erase;
+	mtd->_sync           = ath_nand_sync;
 
-    mtd->read_oob		= ath_nand_mtd_read_oob;
-    mtd->write_oob		= ath_nand_mtd_write_oob;
+    mtd->_read_oob		= ath_nand_mtd_read_oob;
+    mtd->_write_oob		= ath_nand_mtd_write_oob;
 
-    mtd->block_isbad	= ath_nand_block_isbad;
-    mtd->block_markbad	= ath_nand_block_markbad;
+    mtd->_block_isbad	= ath_nand_block_isbad;
+    mtd->_block_markbad	= ath_nand_block_markbad;
 
     chip->controller = &chip->hwcontrol;
     spin_lock_init(&chip->controller->lock);
@@ -1666,10 +1649,11 @@ static int __devinit ath_nand_probe(struct platform_device *pdev) {
         goto out_err_hw_init;
     }
 
-    ath_nand_add_partition(ath_nand_sc, ath_nand_data);     /* add NAND partition */
+	mtd_device_parse_register(mtd, ath_nand_data->part_probe_types, NULL,
+				  ath_nand_data->parts, ath_nand_data->nr_parts);
 
     printk(	"====== NAND Parameters ======\n"
-            "ath_nand_sc = 0x%p bbt = 0x%p bbt_size = 0x%x page = 0x%x block = 0x%x oob = 0x%x\n", 
+            "ath_nand_sc = 0x%p bbt = 0x%p bbt_size = 0x%x page = 0x%x block = 0x%x oob = 0x%x\n",
             ath_nand_sc, ath_nand_sc->bbt, bbt_size, mtd->writesize, mtd->erasesize, mtd->oobsize);
 
     return 0;
