@@ -55,7 +55,9 @@ static struct xhci_segment *xhci_segment_alloc(struct xhci_hcd *xhci,
 	/* If the cycle state is 0, set the cycle bit to 1 for all the TRBs */
 	if (cycle_state == 0) {
 		for (i = 0; i < TRBS_PER_SEGMENT; i++)
-			seg->trbs[i].link.control |= TRB_CYCLE;
+			/* 20160627 AVM/WK Endianess bug fixed, taken from kernel 3.14 */
+			// seg->trbs[i].link.control |= TRB_CYCLE;
+			seg->trbs[i].link.control |= le32_to_cpu(TRB_CYCLE);
 	}
 	seg->dma = dma;
 	seg->next = NULL;
@@ -306,7 +308,9 @@ static void xhci_reinit_cached_ring(struct xhci_hcd *xhci,
 				sizeof(union xhci_trb)*TRBS_PER_SEGMENT);
 		if (cycle_state == 0) {
 			for (i = 0; i < TRBS_PER_SEGMENT; i++)
-				seg->trbs[i].link.control |= TRB_CYCLE;
+				/* 20160627 AVM/WK Endianess bug fixed, taken from kernel 3.14 */
+				// seg->trbs[i].link.control |= TRB_CYCLE;
+				seg->trbs[i].link.control |= le32_to_cpu(TRB_CYCLE);
 		}
 		/* All endpoint rings have link TRBs */
 		xhci_link_segments(xhci, seg, seg->next, type);
@@ -1795,7 +1799,7 @@ void xhci_mem_cleanup(struct xhci_hcd *xhci)
 	}
 
 	num_ports = HCS_MAX_PORTS(xhci->hcs_params1);
-	for (i = 0; i < num_ports; i++) {
+	for (i = 0; i < num_ports && xhci->rh_bw; i++) {
 		struct xhci_interval_bw_table *bwt = &xhci->rh_bw[i].bw_table;
 		for (j = 0; j < XHCI_MAX_INTERVAL; j++) {
 			struct list_head *ep = &bwt->interval_bw[j].endpoints;

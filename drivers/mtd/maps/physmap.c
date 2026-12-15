@@ -107,6 +107,8 @@ static int physmap_flash_probe(struct platform_device *dev)
 	if (physmap_data == NULL)
 		return -ENODEV;
 
+	printk("[%s] line=%d, doing probes\n" ,__FUNCTION__, __LINE__);
+
 	info = devm_kzalloc(&dev->dev, sizeof(struct physmap_flash_info),
 			    GFP_KERNEL);
 	if (info == NULL) {
@@ -256,6 +258,7 @@ static int __init physmap_init(void)
 		if (err)
 			platform_driver_unregister(&physmap_flash_driver);
 	}
+	printk("[%s] compat registriert \n", __func__);
 #endif
 
 	return err;
