@@ -16,14 +16,6 @@
 
 #include <linux/platform_device.h>
 
-struct irq_domain;
-
-/* Matches ACPI PNP id, either _HID or _CID, or ACPI _ADR */
-struct mfd_cell_acpi_match {
-	const char			*pnpid;
-	const unsigned long long	adr;
-};
-
 /*
  * This struct describes the MFD part ("cell").
  * After registration the copy of this structure will become the platform data
@@ -41,17 +33,8 @@ struct mfd_cell {
 	int			(*suspend)(struct platform_device *dev);
 	int			(*resume)(struct platform_device *dev);
 
-	/* platform data passed to the sub devices drivers */
-	void			*platform_data;
-	size_t			pdata_size;
-	/*
-	 * Device Tree compatible string
-	 * See: Documentation/devicetree/usage-model.txt Chapter 2.2 for details
-	 */
-	const char		*of_compatible;
-
-	/* Matches ACPI */
-	const struct mfd_cell_acpi_match	*acpi_match;
+	/* mfd_data can be used to pass data to client drivers */
+	void			*mfd_data;
 
 	/*
 	 * These resources can be specified relative to the parent device.
@@ -68,12 +51,6 @@ struct mfd_cell {
 	 * pm_runtime_no_callbacks().
 	 */
 	bool			pm_runtime_no_callbacks;
-
-	/* A list of regulator supplies that should be mapped to the MFD
-	 * device rather than the child device when requested
-	 */
-	const char * const	*parent_supplies;
-	int			num_parent_supplies;
 };
 
 /*
@@ -112,17 +89,28 @@ static inline const struct mfd_cell *mfd_get_cell(struct platform_device *pdev)
 	return pdev->mfd_cell;
 }
 
-extern int mfd_add_devices(struct device *parent, int id,
-			   const struct mfd_cell *cells, int n_devs,
-			   struct resource *mem_base,
-			   int irq_base, struct irq_domain *irq_domain);
-
-static inline int mfd_add_hotplug_devices(struct device *parent,
-		const struct mfd_cell *cells, int n_devs)
+/*
+ * Given a platform device that's been created by mfd_add_devices(), fetch
+ * the .mfd_data entry from the mfd_cell that created it.
+ * Otherwise just return the platform_data pointer.
+ * This maintains compatibility with platform drivers whose devices aren't
+ * created by the mfd layer, and expect platform_data to contain what would've
+ * otherwise been in mfd_data.
+ */
+static inline void *mfd_get_data(struct platform_device *pdev)
 {
-	return mfd_add_devices(parent, PLATFORM_DEVID_AUTO, cells, n_devs,
-			NULL, 0, NULL);
+	const struct mfd_cell *cell = mfd_get_cell(pdev);
+
+	if (cell)
+		return cell->mfd_data;
+	else
+		return pdev->dev.platform_data;
 }
+
+extern int mfd_add_devices(struct device *parent, int id,
+			   struct mfd_cell *cells, int n_devs,
+			   struct resource *mem_base,
+			   int irq_base);
 
 extern void mfd_remove_devices(struct device *parent);
 

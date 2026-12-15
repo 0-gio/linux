@@ -476,11 +476,12 @@ struct ntfs_inode *ntfs_inode_open(struct ntfs_volume *vol, const MFT_REF mref,
 	 * acts as a cache for files like 'FILE_LOGFILE' etc.
 	 */
 	inode = ANTFS_I(ni);
-	err = antfs_inode_init(inode);
-	if (err) {
-		iget_failed(inode);
+	err = antfs_inode_init(&inode, ANTFS_INODE_INIT_REPLACE);
+	/* Inode may have changed here. */
+	if (err)
 		ni = ERR_PTR(err);
-	}
+	else
+		ni = ANTFS_NI(inode);
 out:
 	antfs_log_leave("ret: %d", IS_ERR(ni) ? (int)PTR_ERR(ni) : 0);
 	return ni;
@@ -631,16 +632,25 @@ struct ntfs_inode *ntfs_extent_inode_open(struct ntfs_inode *base_ni,
 	}
 	err = ntfs_file_record_read(base_ni->vol, le64_to_cpu(mref), &ni->mrec,
 				  NULL);
-	if (err)
-		goto err_out;
+	inode = ANTFS_I(ni);
+	if (err) {
+		/* Shut up unlock_new_inode in iget_failed. */
+		inode->i_state |= I_NEW;
+		iget_failed(inode);
+		goto out;
+	}
 
 	ni->mft_no = mft_no;
 	ni->nr_extents = -1;
 	ni->base_ni = base_ni;
 
-	err = antfs_inode_init(ANTFS_I(ni));
+	/* We really should not get a colliding inode here. Go berserk on
+	 * errors.
+	 */
+	err = antfs_inode_init(&inode, ANTFS_INODE_INIT_DISCARD);
 	if (err)
-		goto err_out;
+		goto out;
+	/* Inode should not have changed here. */
 
 attach:
 	/* Attach extent inode to base inode, reallocating memory if needed. */
@@ -649,8 +659,12 @@ attach:
 
 		extent_nis = ntfs_malloc(i);
 		if (!extent_nis) {
+			/* If we cannot attach the extent to base, close the
+			 * extent and error out.
+			 */
 			err = -ENOMEM;
-			goto err_out;
+			iput(inode);
+			goto out;
 		}
 		if (base_ni->nr_extents) {
 			memcpy(extent_nis, base_ni->extent_nis,
@@ -665,9 +679,6 @@ out:
 		ni = ERR_PTR(err);
 	antfs_log_leave("Exit: %d", err);
 	return ni;
-err_out:
-	iget_failed(ANTFS_I(ni));
-	goto out;
 }
 
 /**
@@ -856,7 +867,7 @@ static int ntfs_inode_sync_file_name(struct ntfs_inode *ni,
 				err = PTR_ERR(index_ni);
 			antfs_log_error("Failed to open inode %lld with index",
 					(long long)
-					le64_to_cpu(fn->parent_directory));
+					MREF_LE(fn->parent_directory));
 			continue;
 		}
 		if (ni != index_ni &&  !dir_ni) {

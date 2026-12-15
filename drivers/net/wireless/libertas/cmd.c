@@ -1,14 +1,12 @@
-/*
- * This file contains the handling of command.
- * It prepares command and sends it to firmware when it is ready.
- */
+/**
+  * This file contains the handling of command.
+  * It prepares command and sends it to firmware when it is ready.
+  */
 
-#include <linux/hardirq.h>
 #include <linux/kfifo.h>
 #include <linux/sched.h>
 #include <linux/slab.h>
 #include <linux/if_arp.h>
-#include <linux/export.h>
 
 #include "decl.h"
 #include "cfg.h"
@@ -18,14 +16,14 @@
 #define CAL_RSSI(snr, nf)	((s32)((s32)(snr) + CAL_NF(nf)))
 
 /**
- * lbs_cmd_copyback - Simple callback that copies response back into command
+ *  @brief Simple callback that copies response back into command
  *
- * @priv:	A pointer to &struct lbs_private structure
- * @extra:	A pointer to the original command structure for which
- *		'resp' is a response
- * @resp:	A pointer to the command response
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param extra  	A pointer to the original command structure for which
+ *                      'resp' is a response
+ *  @param resp         A pointer to the command response
  *
- * returns:	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_cmd_copyback(struct lbs_private *priv, unsigned long extra,
 		     struct cmd_header *resp)
@@ -40,15 +38,15 @@ int lbs_cmd_copyback(struct lbs_private *priv, unsigned long extra,
 EXPORT_SYMBOL_GPL(lbs_cmd_copyback);
 
 /**
- *  lbs_cmd_async_callback - Simple callback that ignores the result.
- *  Use this if you just want to send a command to the hardware, but don't
+ *  @brief Simple callback that ignores the result. Use this if
+ *  you just want to send a command to the hardware, but don't
  *  care for the result.
  *
- *  @priv:	ignored
- *  @extra:	ignored
- *  @resp:	ignored
+ *  @param priv         ignored
+ *  @param extra        ignored
+ *  @param resp         ignored
  *
- *  returns:	0 for success
+ *  @return 	   	0 for success
  */
 static int lbs_cmd_async_callback(struct lbs_private *priv, unsigned long extra,
 		     struct cmd_header *resp)
@@ -58,11 +56,10 @@ static int lbs_cmd_async_callback(struct lbs_private *priv, unsigned long extra,
 
 
 /**
- *  is_command_allowed_in_ps - tests if a command is allowed in Power Save mode
+ *  @brief Checks whether a command is allowed in Power Save mode
  *
- *  @cmd:	the command ID
- *
- *  returns:	1 if allowed, 0 if not allowed
+ *  @param command the command ID
+ *  @return 	   1 if allowed, 0 if not allowed
  */
 static u8 is_command_allowed_in_ps(u16 cmd)
 {
@@ -78,12 +75,11 @@ static u8 is_command_allowed_in_ps(u16 cmd)
 }
 
 /**
- *  lbs_update_hw_spec - Updates the hardware details like MAC address
- *  and regulatory region
+ *  @brief Updates the hardware details like MAC address and regulatory region
  *
- *  @priv:	A pointer to &struct lbs_private structure
+ *  @param priv    	A pointer to struct lbs_private structure
  *
- *  returns:	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_update_hw_spec(struct lbs_private *priv)
 {
@@ -112,7 +108,7 @@ int lbs_update_hw_spec(struct lbs_private *priv)
 	 * CF card    firmware 5.0.16p0:   cap 0x00000303
 	 * USB dongle firmware 5.110.17p2: cap 0x00000303
 	 */
-	netdev_info(priv->dev, "%pM, fw %u.%u.%up%u, cap 0x%08x\n",
+	lbs_pr_info("%pM, fw %u.%u.%up%u, cap 0x%08x\n",
 		cmd.permanentaddr,
 		priv->fwrelease >> 24 & 0xff,
 		priv->fwrelease >> 16 & 0xff,
@@ -143,8 +139,7 @@ int lbs_update_hw_spec(struct lbs_private *priv)
 	/* if it's unidentified region code, use the default (USA) */
 	if (i >= MRVDRV_MAX_REGION_CODE) {
 		priv->regioncode = 0x10;
-		netdev_info(priv->dev,
-			    "unidentified region code; using the default (USA)\n");
+		lbs_pr_info("unidentified region code; using the default (USA)\n");
 	}
 
 	if (priv->current_addr[0] == 0xff)
@@ -214,7 +209,7 @@ int lbs_host_sleep_cfg(struct lbs_private *priv, uint32_t criteria,
 					(uint8_t *)&cmd_config.wol_conf,
 					sizeof(struct wol_config));
 	} else {
-		netdev_info(priv->dev, "HOST_SLEEP_CFG failed %d\n", ret);
+		lbs_pr_info("HOST_SLEEP_CFG failed %d\n", ret);
 	}
 
 	return ret;
@@ -222,14 +217,14 @@ int lbs_host_sleep_cfg(struct lbs_private *priv, uint32_t criteria,
 EXPORT_SYMBOL_GPL(lbs_host_sleep_cfg);
 
 /**
- *  lbs_set_ps_mode - Sets the Power Save mode
+ *  @brief Sets the Power Save mode
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @cmd_action: The Power Save operation (PS_MODE_ACTION_ENTER_PS or
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param cmd_action	The Power Save operation (PS_MODE_ACTION_ENTER_PS or
  *                         PS_MODE_ACTION_EXIT_PS)
- *  @block:	Whether to block on a response or not
+ *  @param block	Whether to block on a response or not
  *
- *  returns:	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_set_ps_mode(struct lbs_private *priv, u16 cmd_action, bool block)
 {
@@ -317,7 +312,7 @@ static int lbs_wait_for_ds_awake(struct lbs_private *priv)
 	if (priv->is_deep_sleep) {
 		if (!wait_event_interruptible_timeout(priv->ds_awake_q,
 					!priv->is_deep_sleep, (10 * HZ))) {
-			netdev_err(priv->dev, "ds_awake_q: timer expired\n");
+			lbs_pr_err("ds_awake_q: timer expired\n");
 			ret = -1;
 		}
 	}
@@ -342,7 +337,7 @@ int lbs_set_deep_sleep(struct lbs_private *priv, int deep_sleep)
 				netif_carrier_off(priv->dev);
 			}
 		} else {
-			netdev_err(priv->dev, "deep sleep: already enabled\n");
+			lbs_pr_err("deep sleep: already enabled\n");
 		}
 	} else {
 		if (priv->is_deep_sleep) {
@@ -352,8 +347,8 @@ int lbs_set_deep_sleep(struct lbs_private *priv, int deep_sleep)
 			if (!ret) {
 				ret = lbs_wait_for_ds_awake(priv);
 				if (ret)
-					netdev_err(priv->dev,
-						   "deep sleep: wakeup failed\n");
+					lbs_pr_err("deep sleep: wakeup"
+							"failed\n");
 			}
 		}
 	}
@@ -387,9 +382,8 @@ int lbs_set_host_sleep(struct lbs_private *priv, int host_sleep)
 			ret = lbs_host_sleep_cfg(priv, priv->wol_criteria,
 					(struct wol_config *)NULL);
 			if (ret) {
-				netdev_info(priv->dev,
-					    "Host sleep configuration failed: %d\n",
-					    ret);
+				lbs_pr_info("Host sleep configuration failed: "
+						"%d\n", ret);
 				return ret;
 			}
 			if (priv->psstate == PS_STATE_FULL_POWER) {
@@ -399,21 +393,19 @@ int lbs_set_host_sleep(struct lbs_private *priv, int host_sleep)
 						sizeof(cmd),
 						lbs_ret_host_sleep_activate, 0);
 				if (ret)
-					netdev_info(priv->dev,
-						    "HOST_SLEEP_ACTIVATE failed: %d\n",
-						    ret);
+					lbs_pr_info("HOST_SLEEP_ACTIVATE "
+							"failed: %d\n", ret);
 			}
 
 			if (!wait_event_interruptible_timeout(
 						priv->host_sleep_q,
 						priv->is_host_sleep_activated,
 						(10 * HZ))) {
-				netdev_err(priv->dev,
-					   "host_sleep_q: timer expired\n");
+				lbs_pr_err("host_sleep_q: timer expired\n");
 				ret = -1;
 			}
 		} else {
-			netdev_err(priv->dev, "host sleep: already enabled\n");
+			lbs_pr_err("host sleep: already enabled\n");
 		}
 	} else {
 		if (priv->is_host_sleep_activated)
@@ -425,13 +417,13 @@ int lbs_set_host_sleep(struct lbs_private *priv, int host_sleep)
 }
 
 /**
- *  lbs_set_snmp_mib - Set an SNMP MIB value
+ *  @brief Set an SNMP MIB value
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @oid:	The OID to set in the firmware
- *  @val:	Value to set the OID to
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param oid  	The OID to set in the firmware
+ *  @param val  	Value to set the OID to
  *
- *  returns: 	   	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_set_snmp_mib(struct lbs_private *priv, u32 oid, u16 val)
 {
@@ -475,13 +467,13 @@ out:
 }
 
 /**
- *  lbs_get_snmp_mib - Get an SNMP MIB value
+ *  @brief Get an SNMP MIB value
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @oid:	The OID to retrieve from the firmware
- *  @out_val:	Location for the returned value
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param oid  	The OID to retrieve from the firmware
+ *  @param out_val  	Location for the returned value
  *
- *  returns:	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_get_snmp_mib(struct lbs_private *priv, u32 oid, u16 *out_val)
 {
@@ -518,14 +510,14 @@ out:
 }
 
 /**
- *  lbs_get_tx_power - Get the min, max, and current TX power
+ *  @brief Get the min, max, and current TX power
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @curlevel:	Current power level in dBm
- *  @minlevel:	Minimum supported power level in dBm (optional)
- *  @maxlevel:	Maximum supported power level in dBm (optional)
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param curlevel  	Current power level in dBm
+ *  @param minlevel  	Minimum supported power level in dBm (optional)
+ *  @param maxlevel  	Maximum supported power level in dBm (optional)
  *
- *  returns:	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_get_tx_power(struct lbs_private *priv, s16 *curlevel, s16 *minlevel,
 		     s16 *maxlevel)
@@ -553,12 +545,12 @@ int lbs_get_tx_power(struct lbs_private *priv, s16 *curlevel, s16 *minlevel,
 }
 
 /**
- *  lbs_set_tx_power - Set the TX power
+ *  @brief Set the TX power
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @dbm:	The desired power level in dBm
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param dbm  	The desired power level in dBm
  *
- *  returns: 	   	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_set_tx_power(struct lbs_private *priv, s16 dbm)
 {
@@ -581,13 +573,12 @@ int lbs_set_tx_power(struct lbs_private *priv, s16 dbm)
 }
 
 /**
- *  lbs_set_monitor_mode - Enable or disable monitor mode
- *  (only implemented on OLPC usb8388 FW)
+ *  @brief Enable or disable monitor mode (only implemented on OLPC usb8388 FW)
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @enable:	1 to enable monitor mode, 0 to disable
+ *  @param priv        A pointer to struct lbs_private structure
+ *  @param enable      1 to enable monitor mode, 0 to disable
  *
- *  returns:	0 on success, error on failure
+ *  @return            0 on success, error on failure
  */
 int lbs_set_monitor_mode(struct lbs_private *priv, int enable)
 {
@@ -613,11 +604,11 @@ int lbs_set_monitor_mode(struct lbs_private *priv, int enable)
 }
 
 /**
- *  lbs_get_channel - Get the radio channel
+ *  @brief Get the radio channel
  *
- *  @priv:	A pointer to &struct lbs_private structure
+ *  @param priv    	A pointer to struct lbs_private structure
  *
- *  returns:	The channel on success, error on failure
+ *  @return 	   	The channel on success, error on failure
  */
 static int lbs_get_channel(struct lbs_private *priv)
 {
@@ -659,12 +650,12 @@ int lbs_update_channel(struct lbs_private *priv)
 }
 
 /**
- *  lbs_set_channel - Set the radio channel
+ *  @brief Set the radio channel
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *  @channel:	The desired channel, or 0 to clear a locked channel
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param channel  	The desired channel, or 0 to clear a locked channel
  *
- *  returns:	0 on success, error on failure
+ *  @return 	   	0 on success, error on failure
  */
 int lbs_set_channel(struct lbs_private *priv, u8 channel)
 {
@@ -695,13 +686,12 @@ out:
 }
 
 /**
- * lbs_get_rssi - Get current RSSI and noise floor
+ *  @brief Get current RSSI and noise floor
  *
- * @priv:	A pointer to &struct lbs_private structure
- * @rssi:	On successful return, signal level in mBm
- * @nf:		On successful return, Noise floor
+ *  @param priv		A pointer to struct lbs_private structure
+ *  @param rssi		On successful return, signal level in mBm
  *
- * returns:	The channel on success, error on failure
+ *  @return 	   	The channel on success, error on failure
  */
 int lbs_get_rssi(struct lbs_private *priv, s8 *rssi, s8 *nf)
 {
@@ -729,17 +719,18 @@ int lbs_get_rssi(struct lbs_private *priv, s8 *rssi, s8 *nf)
 }
 
 /**
- *  lbs_set_11d_domain_info - Send regulatory and 802.11d domain information
- *  to the firmware
+ *  @brief Send regulatory and 802.11d domain information to the firmware
  *
- *  @priv:	pointer to &struct lbs_private
+ *  @param priv		pointer to struct lbs_private
+ *  @param request	cfg80211 regulatory request structure
+ *  @param bands	the device's supported bands and channels
  *
- *  returns:	0 on success, error code on failure
+ *  @return		0 on success, error code on failure
 */
-int lbs_set_11d_domain_info(struct lbs_private *priv)
+int lbs_set_11d_domain_info(struct lbs_private *priv,
+			    struct regulatory_request *request,
+			    struct ieee80211_supported_band **bands)
 {
-	struct wiphy *wiphy = priv->wdev->wiphy;
-	struct ieee80211_supported_band **bands = wiphy->bands;
 	struct cmd_ds_802_11d_domain_info cmd;
 	struct mrvl_ie_domain_param_set *domain = &cmd.domain;
 	struct ieee80211_country_ie_triplet *t;
@@ -750,23 +741,21 @@ int lbs_set_11d_domain_info(struct lbs_private *priv)
 	u8 first_channel = 0, next_chan = 0, max_pwr = 0;
 	u8 i, flag = 0;
 	size_t triplet_size;
-	int ret = 0;
+	int ret;
 
 	lbs_deb_enter(LBS_DEB_11D);
-	if (!priv->country_code[0])
-		goto out;
 
 	memset(&cmd, 0, sizeof(cmd));
 	cmd.action = cpu_to_le16(CMD_ACT_SET);
 
 	lbs_deb_11d("Setting country code '%c%c'\n",
-		    priv->country_code[0], priv->country_code[1]);
+		    request->alpha2[0], request->alpha2[1]);
 
 	domain->header.type = cpu_to_le16(TLV_TYPE_DOMAIN);
 
 	/* Set country code */
-	domain->country_code[0] = priv->country_code[0];
-	domain->country_code[1] = priv->country_code[1];
+	domain->country_code[0] = request->alpha2[0];
+	domain->country_code[1] = request->alpha2[1];
 	domain->country_code[2] = ' ';
 
 	/* Now set up the channel triplets; firmware is somewhat picky here
@@ -848,21 +837,20 @@ int lbs_set_11d_domain_info(struct lbs_private *priv)
 
 	ret = lbs_cmd_with_response(priv, CMD_802_11D_DOMAIN_INFO, &cmd);
 
-out:
 	lbs_deb_leave_args(LBS_DEB_11D, "ret %d", ret);
 	return ret;
 }
 
 /**
- *  lbs_get_reg - Read a MAC, Baseband, or RF register
+ *  @brief Read a MAC, Baseband, or RF register
  *
- *  @priv:	pointer to &struct lbs_private
- *  @reg:	register command, one of CMD_MAC_REG_ACCESS,
- *		CMD_BBP_REG_ACCESS, or CMD_RF_REG_ACCESS
- *  @offset:	byte offset of the register to get
- *  @value:	on success, the value of the register at 'offset'
+ *  @param priv		pointer to struct lbs_private
+ *  @param cmd		register command, one of CMD_MAC_REG_ACCESS,
+ *                        CMD_BBP_REG_ACCESS, or CMD_RF_REG_ACCESS
+ *  @param offset       byte offset of the register to get
+ *  @param value        on success, the value of the register at 'offset'
  *
- *  returns:	0 on success, error code on failure
+ *  @return		0 on success, error code on failure
 */
 int lbs_get_reg(struct lbs_private *priv, u16 reg, u16 offset, u32 *value)
 {
@@ -876,7 +864,6 @@ int lbs_get_reg(struct lbs_private *priv, u16 reg, u16 offset, u32 *value)
 	memset(&cmd, 0, sizeof(cmd));
 	cmd.hdr.size = cpu_to_le16(sizeof(cmd));
 	cmd.action = cpu_to_le16(CMD_ACT_GET);
-	cmd.offset = cpu_to_le16(offset);
 
 	if (reg != CMD_MAC_REG_ACCESS &&
 	    reg != CMD_BBP_REG_ACCESS &&
@@ -886,7 +873,7 @@ int lbs_get_reg(struct lbs_private *priv, u16 reg, u16 offset, u32 *value)
 	}
 
 	ret = lbs_cmd_with_response(priv, reg, &cmd);
-	if (!ret) {
+	if (ret) {
 		if (reg == CMD_BBP_REG_ACCESS || reg == CMD_RF_REG_ACCESS)
 			*value = cmd.value.bbp_rf;
 		else if (reg == CMD_MAC_REG_ACCESS)
@@ -899,15 +886,15 @@ out:
 }
 
 /**
- *  lbs_set_reg - Write a MAC, Baseband, or RF register
+ *  @brief Write a MAC, Baseband, or RF register
  *
- *  @priv:	pointer to &struct lbs_private
- *  @reg:	register command, one of CMD_MAC_REG_ACCESS,
- *		CMD_BBP_REG_ACCESS, or CMD_RF_REG_ACCESS
- *  @offset:	byte offset of the register to set
- *  @value:	the value to write to the register at 'offset'
+ *  @param priv		pointer to struct lbs_private
+ *  @param cmd		register command, one of CMD_MAC_REG_ACCESS,
+ *                        CMD_BBP_REG_ACCESS, or CMD_RF_REG_ACCESS
+ *  @param offset       byte offset of the register to set
+ *  @param value        the value to write to the register at 'offset'
  *
- *  returns:	0 on success, error code on failure
+ *  @return		0 on success, error code on failure
 */
 int lbs_set_reg(struct lbs_private *priv, u16 reg, u16 offset, u32 value)
 {
@@ -919,7 +906,6 @@ int lbs_set_reg(struct lbs_private *priv, u16 reg, u16 offset, u32 value)
 	memset(&cmd, 0, sizeof(cmd));
 	cmd.hdr.size = cpu_to_le16(sizeof(cmd));
 	cmd.action = cpu_to_le16(CMD_ACT_SET);
-	cmd.offset = cpu_to_le16(offset);
 
 	if (reg == CMD_BBP_REG_ACCESS || reg == CMD_RF_REG_ACCESS)
 		cmd.value.bbp_rf = (u8) (value & 0xFF);
@@ -999,8 +985,6 @@ static void lbs_submit_command(struct lbs_private *priv,
 	cmd = cmdnode->cmdbuf;
 
 	spin_lock_irqsave(&priv->driver_lock, flags);
-	priv->seqnum++;
-	cmd->seqnum = cpu_to_le16(priv->seqnum);
 	priv->cur_cmd = cmdnode;
 	spin_unlock_irqrestore(&priv->driver_lock, flags);
 
@@ -1018,11 +1002,10 @@ static void lbs_submit_command(struct lbs_private *priv,
 	ret = priv->hw_host_to_card(priv, MVMS_CMD, (u8 *) cmd, cmdsize);
 
 	if (ret) {
-		netdev_info(priv->dev, "DNLD_CMD: hw_host_to_card failed: %d\n",
-			    ret);
-		/* Reset dnld state machine, report failure */
-		priv->dnld_sent = DNLD_RES_RECEIVED;
-		lbs_complete_command(priv, cmdnode, ret);
+		lbs_pr_info("DNLD_CMD: hw_host_to_card failed: %d\n", ret);
+		/* Let the timer kick in and retry, and potentially reset
+		   the whole thing if the condition persists */
+		timeo = HZ/4;
 	}
 
 	if (command == CMD_802_11_DEEP_SLEEP) {
@@ -1040,7 +1023,7 @@ static void lbs_submit_command(struct lbs_private *priv,
 	lbs_deb_leave(LBS_DEB_HOST);
 }
 
-/*
+/**
  *  This function inserts command node to cmdfreeq
  *  after cleans it. Requires priv->driver_lock held.
  */
@@ -1072,34 +1055,16 @@ static void lbs_cleanup_and_insert_cmd(struct lbs_private *priv,
 	spin_unlock_irqrestore(&priv->driver_lock, flags);
 }
 
-void __lbs_complete_command(struct lbs_private *priv, struct cmd_ctrl_node *cmd,
-			    int result)
+void lbs_complete_command(struct lbs_private *priv, struct cmd_ctrl_node *cmd,
+			  int result)
 {
-	/*
-	 * Normally, commands are removed from cmdpendingq before being
-	 * submitted. However, we can arrive here on alternative codepaths
-	 * where the command is still pending. Make sure the command really
-	 * isn't part of a list at this point.
-	 */
-	list_del_init(&cmd->list);
-
 	cmd->result = result;
 	cmd->cmdwaitqwoken = 1;
-	wake_up(&cmd->cmdwait_q);
+	wake_up_interruptible(&cmd->cmdwait_q);
 
 	if (!cmd->callback || cmd->callback == lbs_cmd_async_callback)
 		__lbs_cleanup_and_insert_cmd(priv, cmd);
 	priv->cur_cmd = NULL;
-	wake_up(&priv->waitq);
-}
-
-void lbs_complete_command(struct lbs_private *priv, struct cmd_ctrl_node *cmd,
-			  int result)
-{
-	unsigned long flags;
-	spin_lock_irqsave(&priv->driver_lock, flags);
-	__lbs_complete_command(priv, cmd, result);
-	spin_unlock_irqrestore(&priv->driver_lock, flags);
 }
 
 int lbs_set_radio(struct lbs_private *priv, u8 preamble, u8 radio_on)
@@ -1111,7 +1076,6 @@ int lbs_set_radio(struct lbs_private *priv, u8 preamble, u8 radio_on)
 
 	cmd.hdr.size = cpu_to_le16(sizeof(cmd));
 	cmd.action = cpu_to_le16(CMD_ACT_SET);
-	cmd.control = 0;
 
 	/* Only v8 and below support setting the preamble */
 	if (priv->fwrelease < 0x09000000) {
@@ -1160,29 +1124,12 @@ void lbs_set_mac_control(struct lbs_private *priv)
 	lbs_deb_leave(LBS_DEB_CMD);
 }
 
-int lbs_set_mac_control_sync(struct lbs_private *priv)
-{
-	struct cmd_ds_mac_control cmd;
-	int ret = 0;
-
-	lbs_deb_enter(LBS_DEB_CMD);
-
-	cmd.hdr.size = cpu_to_le16(sizeof(cmd));
-	cmd.action = cpu_to_le16(priv->mac_control);
-	cmd.reserved = 0;
-	ret = lbs_cmd_with_response(priv, CMD_MAC_CONTROL, &cmd);
-
-	lbs_deb_leave(LBS_DEB_CMD);
-	return ret;
-}
-
 /**
- *  lbs_allocate_cmd_buffer - allocates the command buffer and links
- *  it to command free queue
+ *  @brief This function allocates the command buffer and link
+ *  it to command free queue.
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *
- *  returns:	0 for success or -1 on error
+ *  @param priv		A pointer to struct lbs_private structure
+ *  @return 		0 or -1
  */
 int lbs_allocate_cmd_buffer(struct lbs_private *priv)
 {
@@ -1224,11 +1171,10 @@ done:
 }
 
 /**
- *  lbs_free_cmd_buffer - free the command buffer
+ *  @brief This function frees the command buffer.
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *
- *  returns:	0 for success
+ *  @param priv		A pointer to struct lbs_private structure
+ *  @return 		0 or -1
  */
 int lbs_free_cmd_buffer(struct lbs_private *priv)
 {
@@ -1265,13 +1211,11 @@ done:
 }
 
 /**
- *  lbs_get_free_cmd_node - gets a free command node if available in
- *  command free queue
+ *  @brief This function gets a free command node if available in
+ *  command free queue.
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *
- *  returns:	A pointer to &cmd_ctrl_node structure on success
- *		or %NULL on error
+ *  @param priv		A pointer to struct lbs_private structure
+ *  @return cmd_ctrl_node A pointer to cmd_ctrl_node structure or NULL
  */
 static struct cmd_ctrl_node *lbs_get_free_cmd_node(struct lbs_private *priv)
 {
@@ -1288,7 +1232,7 @@ static struct cmd_ctrl_node *lbs_get_free_cmd_node(struct lbs_private *priv)
 	if (!list_empty(&priv->cmdfreeq)) {
 		tempnode = list_first_entry(&priv->cmdfreeq,
 					    struct cmd_ctrl_node, list);
-		list_del_init(&tempnode->list);
+		list_del(&tempnode->list);
 	} else {
 		lbs_deb_host("GET_CMD_NODE: cmd_ctrl_node is not available\n");
 		tempnode = NULL;
@@ -1301,12 +1245,12 @@ static struct cmd_ctrl_node *lbs_get_free_cmd_node(struct lbs_private *priv)
 }
 
 /**
- *  lbs_execute_next_command - execute next command in command
- *  pending queue. Will put firmware back to PS mode if applicable.
+ *  @brief This function executes next command in command
+ *  pending queue. It will put firmware back to PS mode
+ *  if applicable.
  *
- *  @priv:	A pointer to &struct lbs_private structure
- *
- *  returns:	0 on success or -1 on error
+ *  @param priv     A pointer to struct lbs_private structure
+ *  @return 	   0 or -1
  */
 int lbs_execute_next_command(struct lbs_private *priv)
 {
@@ -1323,8 +1267,7 @@ int lbs_execute_next_command(struct lbs_private *priv)
 	spin_lock_irqsave(&priv->driver_lock, flags);
 
 	if (priv->cur_cmd) {
-		netdev_alert(priv->dev,
-			     "EXEC_NEXT_CMD: already processing command!\n");
+		lbs_pr_alert( "EXEC_NEXT_CMD: already processing command!\n");
 		spin_unlock_irqrestore(&priv->driver_lock, flags);
 		ret = -1;
 		goto done;
@@ -1396,7 +1339,10 @@ int lbs_execute_next_command(struct lbs_private *priv)
 				    cpu_to_le16(PS_MODE_ACTION_EXIT_PS)) {
 					lbs_deb_host(
 					       "EXEC_NEXT_CMD: ignore ENTER_PS cmd\n");
+					spin_lock_irqsave(&priv->driver_lock, flags);
+					list_del(&cmdnode->list);
 					lbs_complete_command(priv, cmdnode, 0);
+					spin_unlock_irqrestore(&priv->driver_lock, flags);
 
 					ret = 0;
 					goto done;
@@ -1406,7 +1352,10 @@ int lbs_execute_next_command(struct lbs_private *priv)
 				    (priv->psstate == PS_STATE_PRE_SLEEP)) {
 					lbs_deb_host(
 					       "EXEC_NEXT_CMD: ignore EXIT_PS cmd in sleep\n");
+					spin_lock_irqsave(&priv->driver_lock, flags);
+					list_del(&cmdnode->list);
 					lbs_complete_command(priv, cmdnode, 0);
+					spin_unlock_irqrestore(&priv->driver_lock, flags);
 					priv->needtowakeup = 1;
 
 					ret = 0;
@@ -1418,7 +1367,7 @@ int lbs_execute_next_command(struct lbs_private *priv)
 			}
 		}
 		spin_lock_irqsave(&priv->driver_lock, flags);
-		list_del_init(&cmdnode->list);
+		list_del(&cmdnode->list);
 		spin_unlock_irqrestore(&priv->driver_lock, flags);
 		lbs_deb_host("EXEC_NEXT_CMD: sending command 0x%04x\n",
 			    le16_to_cpu(cmd->command));
@@ -1482,7 +1431,7 @@ static void lbs_send_confirmsleep(struct lbs_private *priv)
 	ret = priv->hw_host_to_card(priv, MVMS_CMD, (u8 *) &confirm_sleep,
 		sizeof(confirm_sleep));
 	if (ret) {
-		netdev_alert(priv->dev, "confirm_sleep failed\n");
+		lbs_pr_alert("confirm_sleep failed\n");
 		goto out;
 	}
 
@@ -1507,12 +1456,12 @@ out:
 }
 
 /**
- * lbs_ps_confirm_sleep - checks condition and prepares to
- * send sleep confirm command to firmware if ok
+ *  @brief This function checks condition and prepares to
+ *  send sleep confirm command to firmware if ok.
  *
- * @priv:	A pointer to &struct lbs_private structure
- *
- * returns:	n/a
+ *  @param priv    	A pointer to struct lbs_private structure
+ *  @param psmode  	Power Saving mode
+ *  @return 	   	n/a
  */
 void lbs_ps_confirm_sleep(struct lbs_private *priv)
 {
@@ -1552,16 +1501,16 @@ void lbs_ps_confirm_sleep(struct lbs_private *priv)
 
 
 /**
- * lbs_set_tpc_cfg - Configures the transmission power control functionality
+ * @brief Configures the transmission power control functionality.
  *
- * @priv:	A pointer to &struct lbs_private structure
- * @enable:	Transmission power control enable
- * @p0:		Power level when link quality is good (dBm).
- * @p1:		Power level when link quality is fair (dBm).
- * @p2:		Power level when link quality is poor (dBm).
- * @usesnr:	Use Signal to Noise Ratio in TPC
+ * @param priv		A pointer to struct lbs_private structure
+ * @param enable	Transmission power control enable
+ * @param p0		Power level when link quality is good (dBm).
+ * @param p1		Power level when link quality is fair (dBm).
+ * @param p2		Power level when link quality is poor (dBm).
+ * @param usesnr	Use Signal to Noise Ratio in TPC
  *
- * returns:	0 on success
+ * @return 0 on success
  */
 int lbs_set_tpc_cfg(struct lbs_private *priv, int enable, int8_t p0, int8_t p1,
 		int8_t p2, int usesnr)
@@ -1584,15 +1533,15 @@ int lbs_set_tpc_cfg(struct lbs_private *priv, int enable, int8_t p0, int8_t p1,
 }
 
 /**
- * lbs_set_power_adapt_cfg - Configures the power adaptation settings
+ * @brief Configures the power adaptation settings.
  *
- * @priv:	A pointer to &struct lbs_private structure
- * @enable:	Power adaptation enable
- * @p0:		Power level for 1, 2, 5.5 and 11 Mbps (dBm).
- * @p1:		Power level for 6, 9, 12, 18, 22, 24 and 36 Mbps (dBm).
- * @p2:		Power level for 48 and 54 Mbps (dBm).
+ * @param priv		A pointer to struct lbs_private structure
+ * @param enable	Power adaptation enable
+ * @param p0		Power level for 1, 2, 5.5 and 11 Mbps (dBm).
+ * @param p1		Power level for 6, 9, 12, 18, 22, 24 and 36 Mbps (dBm).
+ * @param p2		Power level for 48 and 54 Mbps (dBm).
  *
- * returns:	0 on Success
+ * @return 0 on Success
  */
 
 int lbs_set_power_adapt_cfg(struct lbs_private *priv, int enable, int8_t p0,
@@ -1646,7 +1595,7 @@ struct cmd_ctrl_node *__lbs_cmd_async(struct lbs_private *priv,
 		lbs_deb_host("PREP_CMD: cmdnode is NULL\n");
 
 		/* Wake up main thread to execute next command */
-		wake_up(&priv->waitq);
+		wake_up_interruptible(&priv->waitq);
 		cmdnode = ERR_PTR(-ENOBUFS);
 		goto done;
 	}
@@ -1657,16 +1606,18 @@ struct cmd_ctrl_node *__lbs_cmd_async(struct lbs_private *priv,
 	/* Copy the incoming command to the buffer */
 	memcpy(cmdnode->cmdbuf, in_cmd, in_cmd_size);
 
-	/* Set command, clean result, move to buffer */
+	/* Set sequence number, clean result, move to buffer */
+	priv->seqnum++;
 	cmdnode->cmdbuf->command = cpu_to_le16(command);
 	cmdnode->cmdbuf->size    = cpu_to_le16(in_cmd_size);
+	cmdnode->cmdbuf->seqnum  = cpu_to_le16(priv->seqnum);
 	cmdnode->cmdbuf->result  = 0;
 
 	lbs_deb_host("PREP_CMD: command 0x%04x\n", command);
 
 	cmdnode->cmdwaitqwoken = 0;
 	lbs_queue_cmd(priv, cmdnode);
-	wake_up(&priv->waitq);
+	wake_up_interruptible(&priv->waitq);
 
  done:
 	lbs_deb_leave_args(LBS_DEB_HOST, "ret %p", cmdnode);
@@ -1701,18 +1652,12 @@ int __lbs_cmd(struct lbs_private *priv, uint16_t command,
 	}
 
 	might_sleep();
-
-	/*
-	 * Be careful with signals here. A signal may be received as the system
-	 * goes into suspend or resume. We do not want this to interrupt the
-	 * command, so we perform an uninterruptible sleep.
-	 */
-	wait_event(cmdnode->cmdwait_q, cmdnode->cmdwaitqwoken);
+	wait_event_interruptible(cmdnode->cmdwait_q, cmdnode->cmdwaitqwoken);
 
 	spin_lock_irqsave(&priv->driver_lock, flags);
 	ret = cmdnode->result;
 	if (ret)
-		netdev_info(priv->dev, "PREP_CMD: command 0x%04x failed: %d\n",
+		lbs_pr_info("PREP_CMD: command 0x%04x failed: %d\n",
 			    command, ret);
 
 	__lbs_cleanup_and_insert_cmd(priv, cmdnode);

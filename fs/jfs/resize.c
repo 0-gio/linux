@@ -80,7 +80,7 @@ int jfs_extendfs(struct super_block *sb, s64 newLVSize, int newLogSize)
 	int log_formatted = 0;
 	struct inode *iplist[1];
 	struct jfs_superblock *j_sb, *j_sb2;
-	s64 old_agsize;
+	uint old_agsize;
 	int agsizechanged = 0;
 	struct buffer_head *bh, *bh2;
 
@@ -530,7 +530,7 @@ int jfs_extendfs(struct super_block *sb, s64 newLVSize, int newLogSize)
 	goto resume;
 
       error_out:
-	jfs_error(sb, "\n");
+	jfs_error(sb, "jfs_extendfs");
 
       resume:
 	/*

@@ -378,7 +378,7 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 {
     struct athphy_context *phy = (struct athphy_context *) this->priv;
     avmnet_linkstatus_t status;
-    uint16_t phyStatus, phyHwStatus, phyControl;
+    uint16_t phyStatus, phyHwStatus, phyControl, phyHwStatusFlag = PHY_SPEC_STATUS_LINK_PASS;
     unsigned long flags;
 
     status.Status = 0;
@@ -397,11 +397,18 @@ static avmnet_linkstatus_t get_status(avmnet_module_t *this)
 
     AVMNET_TRC("{%s} %s Control 0x%x Status 0x%x HWStatus 0x%x\n", __func__, this->name, phyControl, phyStatus, phyHwStatus);
 
+#if defined(CONFIG_VR9)
+    /*------------------------------------------------------------------------------------------*\
+       der Linkstatus vom Fiberanschluss wird nicht immer richtig erkannt, deshalb dieser Umweg
+    \*------------------------------------------------------------------------------------------*/
+    if (this->poll == avmnet_hw223_fiber_poll) 
+        phyHwStatusFlag = PHY_SPEC_STATUS_SYNC;
+#endif
     // first check that  phy is not in power-down mode
     if(!(phyControl & MDIO_CONTROL_POWERDOWN)){
         status.Details.powerup = 1;
 
-        if( (phyHwStatus & PHY_SPEC_STATUS_LINK_PASS) && 
+        if( (phyHwStatus & phyHwStatusFlag) && 
            ((phy->config.autoneg == AUTONEG_DISABLE) || (phyHwStatus & PHY_SPEC_STATUS_RESOLVED)))
         {
             status.Details.link = 1;
@@ -889,15 +896,13 @@ static int setup_phy(avmnet_module_t *this)
         mdelay(100);
 
         i = 0;
-        while (i < 10) {
-            unsigned short phyid = avmnet_mdio_read(this, MDIO_PHY_ID1);
-            if ((phyid != 0xFFFF) && (phyid != 0))
-                break;
-            i++;
+        while((avmnet_mdio_read(this, MDIO_PHY_ID1) == 0xFFFF) && (i < 10)){
+            ++i;
+            AVMNET_WARN("[%s] Waiting for PHY %s\n", __func__, this->name);
             mdelay(1000);
         }
 
-        if (i >= 10) {
+        if((i >= 10) || ( ! avmnet_mdio_read(this, ATHR_PHY_ID1))) {
             AVMNET_ERR("[%s] Giving up on hanging PHY %s\n", __func__, this->name);
             return -EFAULT;
         }

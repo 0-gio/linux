@@ -11,7 +11,6 @@
 
 #include <linux/usb/input.h>
 #include <linux/slab.h>
-#include <linux/module.h>
 
 #define DRIVER_DESC    "ATI/Philips USB RF remote driver"
 #define DRIVER_VERSION "0.3"
@@ -42,13 +41,13 @@ static int ati_remote2_set_mask(const char *val,
 				const struct kernel_param *kp,
 				unsigned int max)
 {
-	unsigned int mask;
+	unsigned long mask;
 	int ret;
 
 	if (!val)
 		return -EINVAL;
 
-	ret = kstrtouint(val, 0, &mask);
+	ret = strict_strtoul(val, 0, &mask);
 	if (ret)
 		return ret;
 
@@ -94,7 +93,7 @@ static int ati_remote2_get_mode_mask(char *buffer,
 
 static unsigned int channel_mask = ATI_REMOTE2_MAX_CHANNEL_MASK;
 #define param_check_channel_mask(name, p) __param_check(name, p, unsigned int)
-static const struct kernel_param_ops param_ops_channel_mask = {
+static struct kernel_param_ops param_ops_channel_mask = {
 	.set = ati_remote2_set_channel_mask,
 	.get = ati_remote2_get_channel_mask,
 };
@@ -103,7 +102,7 @@ MODULE_PARM_DESC(channel_mask, "Bitmask of channels to accept <15:Channel16>...<
 
 static unsigned int mode_mask = ATI_REMOTE2_MAX_MODE_MASK;
 #define param_check_mode_mask(name, p) __param_check(name, p, unsigned int)
-static const struct kernel_param_ops param_ops_mode_mask = {
+static struct kernel_param_ops param_ops_mode_mask = {
 	.set = ati_remote2_set_mode_mask,
 	.get = ati_remote2_get_mode_mask,
 };
@@ -720,12 +719,11 @@ static ssize_t ati_remote2_store_channel_mask(struct device *dev,
 	struct usb_device *udev = to_usb_device(dev);
 	struct usb_interface *intf = usb_ifnum_to_if(udev, 0);
 	struct ati_remote2 *ar2 = usb_get_intfdata(intf);
-	unsigned int mask;
+	unsigned long mask;
 	int r;
 
-	r = kstrtouint(buf, 0, &mask);
-	if (r)
-		return r;
+	if (strict_strtoul(buf, 0, &mask))
+		return -EINVAL;
 
 	if (mask & ~ATI_REMOTE2_MAX_CHANNEL_MASK)
 		return -EINVAL;
@@ -739,17 +737,14 @@ static ssize_t ati_remote2_store_channel_mask(struct device *dev,
 
 	mutex_lock(&ati_remote2_mutex);
 
-	if (mask != ar2->channel_mask) {
-		r = ati_remote2_setup(ar2, mask);
-		if (!r)
-			ar2->channel_mask = mask;
-	}
+	if (mask != ar2->channel_mask && !ati_remote2_setup(ar2, mask))
+		ar2->channel_mask = mask;
 
 	mutex_unlock(&ati_remote2_mutex);
 
 	usb_autopm_put_interface(ar2->intf[0]);
 
-	return r ? r : count;
+	return count;
 }
 
 static ssize_t ati_remote2_show_mode_mask(struct device *dev,
@@ -770,12 +765,10 @@ static ssize_t ati_remote2_store_mode_mask(struct device *dev,
 	struct usb_device *udev = to_usb_device(dev);
 	struct usb_interface *intf = usb_ifnum_to_if(udev, 0);
 	struct ati_remote2 *ar2 = usb_get_intfdata(intf);
-	unsigned int mask;
-	int err;
+	unsigned long mask;
 
-	err = kstrtouint(buf, 0, &mask);
-	if (err)
-		return err;
+	if (strict_strtoul(buf, 0, &mask))
+		return -EINVAL;
 
 	if (mask & ~ATI_REMOTE2_MAX_MODE_MASK)
 		return -EINVAL;
@@ -817,49 +810,26 @@ static int ati_remote2_probe(struct usb_interface *interface, const struct usb_d
 
 	ar2->udev = udev;
 
-	/* Sanity check, first interface must have an endpoint */
-	if (alt->desc.bNumEndpoints < 1 || !alt->endpoint) {
-		dev_err(&interface->dev,
-			"%s(): interface 0 must have an endpoint\n", __func__);
-		r = -ENODEV;
-		goto fail1;
-	}
 	ar2->intf[0] = interface;
 	ar2->ep[0] = &alt->endpoint[0].desc;
 
-	/* Sanity check, the device must have two interfaces */
 	ar2->intf[1] = usb_ifnum_to_if(udev, 1);
-	if ((udev->actconfig->desc.bNumInterfaces < 2) || !ar2->intf[1]) {
-		dev_err(&interface->dev, "%s(): need 2 interfaces, found %d\n",
-			__func__, udev->actconfig->desc.bNumInterfaces);
-		r = -ENODEV;
-		goto fail1;
-	}
-
 	r = usb_driver_claim_interface(&ati_remote2_driver, ar2->intf[1], ar2);
 	if (r)
 		goto fail1;
-
-	/* Sanity check, second interface must have an endpoint */
 	alt = ar2->intf[1]->cur_altsetting;
-	if (alt->desc.bNumEndpoints < 1 || !alt->endpoint) {
-		dev_err(&interface->dev,
-			"%s(): interface 1 must have an endpoint\n", __func__);
-		r = -ENODEV;
-		goto fail2;
-	}
 	ar2->ep[1] = &alt->endpoint[0].desc;
 
 	r = ati_remote2_urb_init(ar2);
 	if (r)
-		goto fail3;
+		goto fail2;
 
 	ar2->channel_mask = channel_mask;
 	ar2->mode_mask = mode_mask;
 
 	r = ati_remote2_setup(ar2, ar2->channel_mask);
 	if (r)
-		goto fail3;
+		goto fail2;
 
 	usb_make_path(udev, ar2->phys, sizeof(ar2->phys));
 	strlcat(ar2->phys, "/input0", sizeof(ar2->phys));
@@ -868,11 +838,11 @@ static int ati_remote2_probe(struct usb_interface *interface, const struct usb_d
 
 	r = sysfs_create_group(&udev->dev.kobj, &ati_remote2_attr_group);
 	if (r)
-		goto fail3;
+		goto fail2;
 
 	r = ati_remote2_input_init(ar2);
 	if (r)
-		goto fail4;
+		goto fail3;
 
 	usb_set_intfdata(interface, ar2);
 
@@ -880,11 +850,10 @@ static int ati_remote2_probe(struct usb_interface *interface, const struct usb_d
 
 	return 0;
 
- fail4:
-	sysfs_remove_group(&udev->dev.kobj, &ati_remote2_attr_group);
  fail3:
-	ati_remote2_urb_cleanup(ar2);
+	sysfs_remove_group(&udev->dev.kobj, &ati_remote2_attr_group);
  fail2:
+	ati_remote2_urb_cleanup(ar2);
 	usb_driver_release_interface(&ati_remote2_driver, ar2->intf[1]);
  fail1:
 	kfree(ar2);
@@ -1037,4 +1006,23 @@ static int ati_remote2_post_reset(struct usb_interface *interface)
 	return r;
 }
 
-module_usb_driver(ati_remote2_driver);
+static int __init ati_remote2_init(void)
+{
+	int r;
+
+	r = usb_register(&ati_remote2_driver);
+	if (r)
+		printk(KERN_ERR "ati_remote2: usb_register() = %d\n", r);
+	else
+		printk(KERN_INFO "ati_remote2: " DRIVER_DESC " " DRIVER_VERSION "\n");
+
+	return r;
+}
+
+static void __exit ati_remote2_exit(void)
+{
+	usb_deregister(&ati_remote2_driver);
+}
+
+module_init(ati_remote2_init);
+module_exit(ati_remote2_exit);

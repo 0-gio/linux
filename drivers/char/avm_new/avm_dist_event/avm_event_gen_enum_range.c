@@ -98,7 +98,6 @@ uint32_t avm_event_check_enum_range__avm_event_push_button_key(enum _avm_event_p
 		case avm_event_push_button_dect_on_off:
 		case avm_event_push_button_dect_standby:
 		case avm_event_push_button_power_set_factory:
-		case avm_event_push_button_power_set_factory_kernel:
 		case avm_event_push_button_power_on_off:
 		case avm_event_push_button_power_standby:
 		case avm_event_push_button_power_socket_on_off:
@@ -583,6 +582,130 @@ uint32_t avm_event_check_enum_range_wlan_sm_states(enum wlan_sm_states E) {
 }
 
 /*------------------------------------------------------------------------------------------*\
+ * Endian check für : 'union avm_event_powermanagment_remote_union'
+\*------------------------------------------------------------------------------------------*/
+int check_enum_for_union_avm_event_powermanagment_remote_union (enum avm_event_powermanagment_remote_action E, unsigned int version __attribute__((unused))) {
+	switch(E) {
+		case avm_event_powermanagment_ressourceinfo:
+			return 0;
+		case avm_event_powermanagment_activatepowermode:
+			return 0;
+		default:
+			return 1;
+	}
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Endian check für : 'union avm_event_wlan_client_status_u3'
+\*------------------------------------------------------------------------------------------*/
+int check_enum_for_union_avm_event_wlan_client_status_u3 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
+	switch(E) {
+		case INPUT_RADAR:
+			return 0;
+		case INPUT_AUTH_1_OS_A:
+			return 0;
+		default:
+			return 1;
+	}
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Endian check für : 'union wlan_event_data'
+\*------------------------------------------------------------------------------------------*/
+int check_enum_for_union_wlan_event_data (enum wlan_event_id E, unsigned int version __attribute__((unused))) {
+	switch(E) {
+		case CLIENT_STATE_CHANGE:
+			return 0;
+		case CLIENT_CONNECT_INFO:
+			return 0;
+		case WLAN_EVENT_SCAN:
+			return 0;
+		case CLIENT_STATE_IDLE:
+			return 0;
+		case WLAN_RADIO_RECOVERY:
+			return 0;
+		default:
+			return 1;
+	}
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Endian check für : 'union avm_event_tffs_call_union'
+\*------------------------------------------------------------------------------------------*/
+int check_enum_for_union_avm_event_tffs_call_union (enum avm_event_tffs_call_type E, unsigned int version __attribute__((unused))) {
+	switch(E) {
+		case avm_event_tffs_call_open:
+			return 0;
+		case avm_event_tffs_call_close:
+			return 0;
+		case avm_event_tffs_call_read:
+			return 0;
+		case avm_event_tffs_call_write:
+			return 0;
+		case avm_event_tffs_call_cleanup:
+			return 0;
+		case avm_event_tffs_call_reindex:
+			return 0;
+		case avm_event_tffs_call_info:
+			return 0;
+		case avm_event_tffs_call_init:
+			return 0;
+		case avm_event_tffs_call_deinit:
+			return 0;
+		case avm_event_tffs_call_notify:
+			return 0;
+		case avm_event_tffs_call_paniclog:
+			return 0;
+		default:
+			return 1;
+	}
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Endian check für : 'union _avm_event_cmd_param'
+\*------------------------------------------------------------------------------------------*/
+int check_enum_for_union__avm_event_cmd_param (enum __avm_event_cmd E, unsigned int version __attribute__((unused))) {
+	switch(E) {
+		case avm_event_cmd_register:
+			return 0;
+		case avm_event_cmd_release:
+			return 0;
+		case avm_event_cmd_trigger:
+			return 0;
+		case avm_event_cmd_source_register:
+			return 0;
+		case avm_event_cmd_source_trigger:
+			return 0;
+		default:
+			return 1;
+	}
+}
+
+
+/*------------------------------------------------------------------------------------------*\
+ * Endian check für : 'union avm_event_wlan_client_status_u2'
+\*------------------------------------------------------------------------------------------*/
+int check_enum_for_union_avm_event_wlan_client_status_u2 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
+	switch(E) {
+		case INPUT_RADAR:
+			return 0;
+		case INPUT_RADAR_DFS_WAIT_PRECAC:
+			return 0;
+		case INPUT_AUTH_1_D:
+			return 0;
+		case INPUT_AUTH_1_OS_A:
+			return 0;
+		default:
+			return 1;
+	}
+}
+
+
+/*------------------------------------------------------------------------------------------*\
  * Endian check für : 'union avm_event_internet_new_ip_param'
 \*------------------------------------------------------------------------------------------*/
 int check_enum_for_union_avm_event_internet_new_ip_param (enum avm_event_internet_new_ip_param_sel E, unsigned int version __attribute__((unused))) {
@@ -598,21 +721,39 @@ int check_enum_for_union_avm_event_internet_new_ip_param (enum avm_event_interne
 
 
 /*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union avm_event_message_union'
+ * Endian check für : 'union avm_event_wlan_client_status_u1'
 \*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_avm_event_message_union (enum avm_event_msg_type E, unsigned int version __attribute__((unused))) {
+int check_enum_for_union_avm_event_wlan_client_status_u1 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
 	switch(E) {
-		case avm_event_source_register_type:
+		case INPUT_RADAR_DFS_WAIT:
 			return 0;
-		case avm_event_source_unregister_type:
+		case INPUT_MAC_AUTHORIZE:
 			return 0;
-		case avm_event_source_notifier_type:
+		case INPUT_EAP_AUTHORIZED:
 			return 0;
-		case avm_event_remote_source_trigger_request_type:
+		case INPUT_MADWIFI_WRONG_PSK:
 			return 0;
-		case avm_event_ping_type:
+		case INPUT_AUTH_EXPIRED:
 			return 0;
-		case avm_event_tffs_type:
+		case INPUT_STA:
+			return 0;
+		case INPUT_WDS_LINK_UP:
+			return 0;
+		case INPUT_WDS_LINK_DOWN:
+			return 0;
+		case INPUT_RADAR:
+			return 0;
+		case INPUT_RADAR_DFS_WAIT_PRECAC:
+			return 0;
+		case INPUT_GREENAP_PS:
+			return 0;
+		case INPUT_COEXIST_SWITCH:
+			return 0;
+		case INPUT_MAX_NODE_REACHED:
+			return 0;
+		case INPUT_INTERFERENCE_CHAN_CHANGE:
+			return 0;
+		case INPUT_AUTH_1_OS_A:
 			return 0;
 		default:
 			return 1;
@@ -730,122 +871,6 @@ int check_enum_for_union_avm_event_data_union (enum _avm_event_id E, unsigned in
 
 
 /*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union __powermanagment_status_union'
-\*------------------------------------------------------------------------------------------*/
-int check_enum_for_union___powermanagment_status_union (enum _powermanagment_status_type E, unsigned int version __attribute__((unused))) {
-	switch(E) {
-		case dsl_status:
-			return 0;
-		default:
-			return 1;
-	}
-}
-
-
-/*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union avm_event_powermanagment_remote_union'
-\*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_avm_event_powermanagment_remote_union (enum avm_event_powermanagment_remote_action E, unsigned int version __attribute__((unused))) {
-	switch(E) {
-		case avm_event_powermanagment_ressourceinfo:
-			return 0;
-		case avm_event_powermanagment_activatepowermode:
-			return 0;
-		default:
-			return 1;
-	}
-}
-
-
-/*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union avm_event_wlan_client_status_u3'
-\*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_avm_event_wlan_client_status_u3 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
-	switch(E) {
-		case INPUT_RADAR:
-			return 0;
-		case INPUT_AUTH_1_OS_A:
-			return 0;
-		default:
-			return 1;
-	}
-}
-
-
-/*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union avm_event_tffs_call_union'
-\*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_avm_event_tffs_call_union (enum avm_event_tffs_call_type E, unsigned int version __attribute__((unused))) {
-	switch(E) {
-		case avm_event_tffs_call_open:
-			return 0;
-		case avm_event_tffs_call_close:
-			return 0;
-		case avm_event_tffs_call_read:
-			return 0;
-		case avm_event_tffs_call_write:
-			return 0;
-		case avm_event_tffs_call_cleanup:
-			return 0;
-		case avm_event_tffs_call_reindex:
-			return 0;
-		case avm_event_tffs_call_info:
-			return 0;
-		case avm_event_tffs_call_init:
-			return 0;
-		case avm_event_tffs_call_deinit:
-			return 0;
-		case avm_event_tffs_call_notify:
-			return 0;
-		case avm_event_tffs_call_paniclog:
-			return 0;
-		default:
-			return 1;
-	}
-}
-
-
-/*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union _avm_event_cmd_param'
-\*------------------------------------------------------------------------------------------*/
-int check_enum_for_union__avm_event_cmd_param (enum __avm_event_cmd E, unsigned int version __attribute__((unused))) {
-	switch(E) {
-		case avm_event_cmd_register:
-			return 0;
-		case avm_event_cmd_release:
-			return 0;
-		case avm_event_cmd_trigger:
-			return 0;
-		case avm_event_cmd_source_register:
-			return 0;
-		case avm_event_cmd_source_trigger:
-			return 0;
-		default:
-			return 1;
-	}
-}
-
-
-/*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union avm_event_wlan_client_status_u2'
-\*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_avm_event_wlan_client_status_u2 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
-	switch(E) {
-		case INPUT_RADAR:
-			return 0;
-		case INPUT_RADAR_DFS_WAIT_PRECAC:
-			return 0;
-		case INPUT_AUTH_1_D:
-			return 0;
-		case INPUT_AUTH_1_OS_A:
-			return 0;
-		default:
-			return 1;
-	}
-}
-
-
-/*------------------------------------------------------------------------------------------*\
  * Endian check für : 'union avm_event_telephony_call_params'
 \*------------------------------------------------------------------------------------------*/
 int check_enum_for_union_avm_event_telephony_call_params (enum avm_event_telephony_param_sel E, unsigned int version __attribute__((unused))) {
@@ -875,39 +900,11 @@ int check_enum_for_union_avm_event_telephony_call_params (enum avm_event_telepho
 
 
 /*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union avm_event_wlan_client_status_u1'
+ * Endian check für : 'union __powermanagment_status_union'
 \*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_avm_event_wlan_client_status_u1 (enum wlan_event_sel E, unsigned int version __attribute__((unused))) {
+int check_enum_for_union___powermanagment_status_union (enum _powermanagment_status_type E, unsigned int version __attribute__((unused))) {
 	switch(E) {
-		case INPUT_RADAR_DFS_WAIT:
-			return 0;
-		case INPUT_MAC_AUTHORIZE:
-			return 0;
-		case INPUT_EAP_AUTHORIZED:
-			return 0;
-		case INPUT_MADWIFI_WRONG_PSK:
-			return 0;
-		case INPUT_AUTH_EXPIRED:
-			return 0;
-		case INPUT_STA:
-			return 0;
-		case INPUT_WDS_LINK_UP:
-			return 0;
-		case INPUT_WDS_LINK_DOWN:
-			return 0;
-		case INPUT_RADAR:
-			return 0;
-		case INPUT_RADAR_DFS_WAIT_PRECAC:
-			return 0;
-		case INPUT_GREENAP_PS:
-			return 0;
-		case INPUT_COEXIST_SWITCH:
-			return 0;
-		case INPUT_MAX_NODE_REACHED:
-			return 0;
-		case INPUT_INTERFERENCE_CHAN_CHANGE:
-			return 0;
-		case INPUT_AUTH_1_OS_A:
+		case dsl_status:
 			return 0;
 		default:
 			return 1;
@@ -916,19 +913,21 @@ int check_enum_for_union_avm_event_wlan_client_status_u1 (enum wlan_event_sel E,
 
 
 /*------------------------------------------------------------------------------------------*\
- * Endian check für : 'union wlan_event_data'
+ * Endian check für : 'union avm_event_message_union'
 \*------------------------------------------------------------------------------------------*/
-int check_enum_for_union_wlan_event_data (enum wlan_event_id E, unsigned int version __attribute__((unused))) {
+int check_enum_for_union_avm_event_message_union (enum avm_event_msg_type E, unsigned int version __attribute__((unused))) {
 	switch(E) {
-		case CLIENT_STATE_CHANGE:
+		case avm_event_source_register_type:
 			return 0;
-		case CLIENT_CONNECT_INFO:
+		case avm_event_source_unregister_type:
 			return 0;
-		case WLAN_EVENT_SCAN:
+		case avm_event_source_notifier_type:
 			return 0;
-		case CLIENT_STATE_IDLE:
+		case avm_event_remote_source_trigger_request_type:
 			return 0;
-		case WLAN_RADIO_RECOVERY:
+		case avm_event_ping_type:
+			return 0;
+		case avm_event_tffs_type:
 			return 0;
 		default:
 			return 1;

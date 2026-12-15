@@ -109,13 +109,4 @@ config AVM_NET_EVENT
             generic event source (hardware independent) for AVM_EVENT, AVM_LED and AVM_POWER
             generic ethernet port handler for AVM_POWER. This driver relays on ethtool_ops.
 
-config AVM_KPI
-        bool "KPI Subsystem"
-	depends on AVM_SAMMEL
-	depends on SYSFS
-	default y
-	help
-	    This allows creating key performance indicators from kernel
-	    space. They are exposed at /sys/kernel/kpi. Consult
-	    include/linux/avm_kpi.h for usage information.
 endmenu

@@ -53,17 +53,13 @@
 /*------------------------------------------------------------------------------------------*\
  * IP needs 16 bit alignment. But RX DMA needs 4 bit alignment. We sacrifice IP
  * Plus Reserve extra head room for wmac
- *
- * (ETH_FRAME_LEN + VLAN_ETH_HLEN + ETH_FCS_LEN) 
- * (1514 + 18 + 4)
- *
- * (ATHR_GMAC_RX_RESERVE + ATHR_GMAC_RX_PACKET_SIZE + NET_SKB_PAD + NET_IP_ALIGN + ATHR_GMAC_CACHE_ALIGN)
- * (128 + 1536 + 2 + ATHR_GMAC_CACHE_ALIGN) % (1<<CONFIG_MIPS_L1_CACHE_SHIFT) = 0
 \*------------------------------------------------------------------------------------------*/
-#define ATHR_GMAC_CACHE_ALIGN			30
-#define ATHR_GMAC_RX_RESERVE           (128)         /*--- Plus Reserve extra head room for wmac ---*/
-#define ATHR_GMAC_RX_PACKET_SIZE	(ETH_FRAME_LEN + VLAN_ETH_HLEN + ETH_FCS_LEN)
-#define ATHR_GMAC_RX_BUF_SIZE		(ATHR_GMAC_RX_RESERVE + ATHR_GMAC_RX_PACKET_SIZE + NET_IP_ALIGN + ATHR_GMAC_CACHE_ALIGN)
+#define ETHERNET_FCS_SIZE               4
+/*--- #define ATHR_GMAC_RX_RESERVE           (64) ---*/         /*--- wird schon mit NET_SKB_PAD_ALLOC erledigt ---*/
+/*--- #define ATHR_GMAC_RX_BUF_SIZE      (ATHR_GMAC_RX_RESERVE + ETH_HLEN + ETH_FRAME_LEN + ETHERNET_FCS_SIZE) ---*/
+#define ATHR_GMAC_RX_BUF_SIZE       (ETH_HLEN + ETH_FRAME_LEN + ETHERNET_FCS_SIZE)
+
+
 
 #define ATHR_GMAC_TX_FIFO_LEN          2048
 #define ATHR_GMAC_TX_MIN_DS_LEN        128
@@ -167,7 +163,7 @@ switch(ac) {                               \
 #define ATHR_GMAC_INTR_MASK    (   ATHR_GMAC_INTR_RX            \
                                  | ATHR_GMAC_INTR_RX_BUS_ERROR  \
                                  | ATHR_GMAC_INTR_TX_BUS_ERROR  \
-                                 /*--- | ATHR_GMAC_INTR_RX_OVF \ ---*/ \
+                                 | ATHR_GMAC_INTR_RX_OVF \
                                  /*--- | ATHR_GMAC_INTR_TX_URN ---*/ \
                                  /*--- | ATHR_GMAC_INTR_TX ---*/ \
                                 )
@@ -221,12 +217,6 @@ switch(ac) {                               \
 
 #define athr_gmac_intr_enable_recv(_mac_base)                                   \
     athr_gmac_reg_rmw_set(_mac_base, ATHR_GMAC_DMA_INTR_MASK, ATHR_GMAC_INTR_RX);
-
-#define athr_gmac_intr_enable_poll(_mac_base)                                   \
-    athr_gmac_reg_rmw_set(_mac_base, ATHR_GMAC_DMA_INTR_MASK, ATHR_GMAC_INTR_RX | ATHR_GMAC_INTR_TX | ATHR_GMAC_INTR_RX_OVF);
-
-#define athr_gmac_intr_disable_rxtx(_mac_base)                                   \
-    athr_gmac_reg_rmw_clear(_mac_base, ATHR_GMAC_DMA_INTR_MASK, ATHR_GMAC_INTR_RX | ATHR_GMAC_INTR_TX);
 
 #if defined(CONFIG_CPU_BIG_ENDIAN)
 #define addr_to_words(addr, w1, w2)  {                                 \
@@ -326,39 +316,42 @@ typedef athr_special_tx_header_t *p_athr_special_tx_header_t;
  * h/w descriptor
 \*------------------------------------------------------------------------------------------*/
 typedef union _athr_mac_packet_ {
-    volatile uint32_t Register;
+    uint32_t Register;
     struct _packet_ {
-        volatile uint32_t    is_empty       :  1;
-        volatile uint32_t    res1           :  6;
-        volatile uint32_t    more           :  1;
-        volatile uint32_t    res2           :  3;
-        volatile uint32_t    ftpp_override  :  5;
-        volatile uint32_t    res3           :  2;
-        volatile uint32_t    pkt_size       : 14;
+        uint32_t    is_empty       :  1;
+        uint32_t    res1           :  6;
+        uint32_t    more           :  1;
+        uint32_t    res2           :  3;
+        uint32_t    ftpp_override  :  5;
+        uint32_t    res3           :  2;
+        uint32_t    pkt_size       : 14;
     } Bits;
 } athr_mac_packet;
 
 #define ATHR_TX_EMPTY   (1<<31)
 
 typedef struct {
-    volatile uint32_t        pkt_start_addr;
+    uint32_t        pkt_start_addr;
+
     athr_mac_packet packet;
-    volatile uint32_t        next_desc;
+
+    uint32_t        next_desc;
+
     struct sk_buff  *pskb;       /*--- ptr to skb ---*/
-} __attribute__((aligned(4))) athr_gmac_desc_t;
+    uint32_t        pad[4];
+}athr_gmac_desc_t;
 
 /*------------------------------------------------------------------------------------------*\
  * Tx and Rx descriptor rings;
 \*------------------------------------------------------------------------------------------*/
 typedef struct {
     athr_gmac_desc_t   *ring_desc;          /* hardware descriptors */
-    athr_mac_packet_header_t *mac_txheader;
     dma_addr_t         ring_desc_dma;       /* dma addresses of desc*/
+    athr_mac_packet_header_t *mac_txheader;
     dma_addr_t         txheader_dma;        /* dma addresses of desc*/
     unsigned int       ring_head;           /* producer index       */
     unsigned int       ring_tail;           /* consumer index       */
     unsigned int       ring_nelem;          /* nelements            */
-    unsigned int              pad;                 /*--- align to cachesize ---*/
 }athr_gmac_ring_t;
 
 
@@ -377,30 +370,28 @@ struct athr_rmon_cache {
 };
 
 struct athmac_context {
-    athr_gmac_ring_t        mac_rxring;
-    athr_gmac_ring_t        mac_txring;
-
-    void (*tx_reap)(struct athmac_context *mac, unsigned int sent);
+    avmnet_module_t         *this_module;
     unsigned int            BaseAddress;
     unsigned int            BaseAddressMdio;
-
-    unsigned int            num_tx_desc;
-    unsigned int            num_rx_desc;
-    struct net_device       *device;
-#if defined(ATHR_USE_NAPI)
-    struct napi_struct      napi;
-#else
-    struct tasklet_struct   irqtasklet;
-#endif
-
     unsigned int            reset;
     unsigned int            irq;
-
     enum ath_mac_unit       mac_unit;
+
+    struct net_device       *device;
+    struct napi_struct      napi;
+
+    unsigned int            mac_noacs;
+    athr_gmac_ring_t        mac_txring[4];
+    athr_gmac_ring_t        mac_rxring;
+
     unsigned char           txdma_acked;
     unsigned char           dma_stopped;
     unsigned char           dma_reset;
+    /*--- struct ath_qops         *qos; ---*/
 
+    unsigned int            num_tx_desc;
+    unsigned int            num_rx_desc;
+    unsigned int            reap_thresh;
     unsigned int            qstart_thresh;
 
     struct timer_list       txreaptimer;
@@ -410,7 +401,7 @@ struct athmac_context {
     struct semaphore        lock;
     avmnet_device_t         *devices_lookup[GMAC_MAX_ETH_DEVS];
 
-    avmnet_module_t         *this_module;
+    void (*tx_reap)(struct athmac_context *mac, unsigned int sent);
     struct athr_rmon_cache rmon_cache;
 };
 

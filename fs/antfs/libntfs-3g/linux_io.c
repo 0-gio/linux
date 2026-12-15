@@ -250,7 +250,7 @@ struct buffer_head *ntfs_load_bitmap_attr(struct ntfs_volume *vol,
 		}
 	}
 	if (rl->lcn < 0) {
-		antfs_log_debug("Unmapped/sparse cluster (%lld)!?", rl->lcn);
+		antfs_log_error("Unmapped/sparse cluster (%lld)!?", rl->lcn);
 		return ERR_PTR(-EIO);
 	}
 

@@ -1,6 +1,6 @@
 /*
  *  Asihpi soundcard
- *  Copyright (c) by AudioScience Inc <support@audioscience.com>
+ *  Copyright (c) by AudioScience Inc <alsa@audioscience.com>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of version 2 of the GNU General Public License as
@@ -23,18 +23,16 @@
  */
 
 #include "hpi_internal.h"
-#include "hpi_version.h"
 #include "hpimsginit.h"
 #include "hpioctl.h"
-#include "hpicmn.h"
 
 #include <linux/pci.h>
+#include <linux/version.h>
 #include <linux/init.h>
 #include <linux/jiffies.h>
 #include <linux/slab.h>
 #include <linux/time.h>
 #include <linux/wait.h>
-#include <linux/module.h>
 #include <sound/core.h>
 #include <sound/control.h>
 #include <sound/pcm.h>
@@ -46,8 +44,7 @@
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("AudioScience inc. <support@audioscience.com>");
-MODULE_DESCRIPTION("AudioScience ALSA ASI5xxx ASI6xxx ASI87xx ASI89xx "
-			HPI_VER_STRING);
+MODULE_DESCRIPTION("AudioScience ALSA ASI5000 ASI6000 ASI87xx ASI89xx");
 
 #if defined CONFIG_SND_DEBUG_VERBOSE
 /**
@@ -61,13 +58,13 @@ MODULE_DESCRIPTION("AudioScience ALSA ASI5xxx ASI6xxx ASI87xx ASI89xx "
 #define snd_printddd(format, args...) \
 	__snd_printk(3, __FILE__, __LINE__, format, ##args)
 #else
-#define snd_printddd(format, args...) do { } while (0)
+#define snd_printddd(format, args...)	do { } while (0)
 #endif
 
 static int index[SNDRV_CARDS] = SNDRV_DEFAULT_IDX;	/* index 0-MAX */
 static char *id[SNDRV_CARDS] = SNDRV_DEFAULT_STR;	/* ID for this card */
-static bool enable[SNDRV_CARDS] = SNDRV_DEFAULT_ENABLE_PNP;
-static bool enable_hpi_hwdep = 1;
+static int enable[SNDRV_CARDS] = SNDRV_DEFAULT_ENABLE_PNP;
+static int enable_hpi_hwdep = 1;
 
 module_param_array(index, int, NULL, S_IRUGO);
 MODULE_PARM_DESC(index, "ALSA index value for AudioScience soundcard.");
@@ -86,11 +83,11 @@ MODULE_PARM_DESC(enable_hpi_hwdep,
 #ifdef KERNEL_ALSA_BUILD
 static char *build_info = "Built using headers from kernel source";
 module_param(build_info, charp, S_IRUGO);
-MODULE_PARM_DESC(build_info, "Built using headers from kernel source");
+MODULE_PARM_DESC(build_info, "built using headers from kernel source");
 #else
 static char *build_info = "Built within ALSA source";
 module_param(build_info, charp, S_IRUGO);
-MODULE_PARM_DESC(build_info, "Built within ALSA source");
+MODULE_PARM_DESC(build_info, "built within ALSA source");
 #endif
 
 /* set to 1 to dump every control from adapter to log */
@@ -104,12 +101,19 @@ static int adapter_fs = DEFAULT_SAMPLERATE;
 #define PERIOD_BYTES_MIN  2048
 #define BUFFER_BYTES_MAX (512 * 1024)
 
+/* convert stream to character */
+#define SCHR(s) ((s == SNDRV_PCM_STREAM_PLAYBACK) ? 'P' : 'C')
+
+/*#define TIMER_MILLISECONDS 20
+#define FORCE_TIMER_JIFFIES ((TIMER_MILLISECONDS * HZ + 999)/1000)
+*/
+
 #define MAX_CLOCKSOURCES (HPI_SAMPLECLOCK_SOURCE_LAST + 1 + 7)
 
 struct clk_source {
 	int source;
 	int index;
-	const char *name;
+	char *name;
 };
 
 struct clk_cache {
@@ -122,29 +126,22 @@ struct clk_cache {
 struct snd_card_asihpi {
 	struct snd_card *card;
 	struct pci_dev *pci;
-	struct hpi_adapter *hpi;
-
-	/* In low latency mode there is only one stream, a pointer to its
-	 * private data is stored here on trigger and cleared on stop.
-	 * The interrupt handler uses it as a parameter when calling
-	 * snd_card_asihpi_timer_function().
-	 */
-	struct snd_card_asihpi_pcm *llmode_streampriv;
-	struct tasklet_struct t;
-	void (*pcm_start)(struct snd_pcm_substream *substream);
-	void (*pcm_stop)(struct snd_pcm_substream *substream);
+	u16 adapter_index;
+	u32 serial_number;
+	u16 type;
+	u16 version;
+	u16 num_outstreams;
+	u16 num_instreams;
 
 	u32 h_mixer;
 	struct clk_cache cc;
 
-	u16 can_dma;
+	u16 support_mmap;
 	u16 support_grouping;
 	u16 support_mrx;
 	u16 update_interval_frames;
 	u16 in_max_chans;
 	u16 out_max_chans;
-	u16 in_min_chans;
-	u16 out_min_chans;
 };
 
 /* Per stream data */
@@ -158,7 +155,6 @@ struct snd_card_asihpi_pcm {
 	unsigned int pcm_buf_host_rw_ofs; /* Host R/W pos */
 	unsigned int pcm_buf_dma_ofs;	/* DMA R/W offset in buffer */
 	unsigned int pcm_buf_elapsed_dma_ofs;	/* DMA R/W offset in buffer */
-	unsigned int drained_count;
 	struct snd_pcm_substream *substream;
 	u32 h_stream;
 	struct hpi_format format;
@@ -292,23 +288,19 @@ static u16 handle_error(u16 err, int line, char *filename)
 #define hpi_handle_error(x)  handle_error(x, __LINE__, __FILE__)
 
 /***************************** GENERAL PCM ****************/
-
-static void print_hwparams(struct snd_pcm_substream *substream,
-				struct snd_pcm_hw_params *p)
+static void print_hwparams(struct snd_pcm_hw_params *p)
 {
-	char name[16];
-	snd_pcm_debug_name(substream, name, sizeof(name));
-	snd_printdd("%s HWPARAMS\n", name);
-	snd_printdd(" samplerate=%dHz channels=%d format=%d subformat=%d\n",
-		params_rate(p), params_channels(p),
-		params_format(p), params_subformat(p));
-	snd_printdd(" buffer=%dB period=%dB period_size=%dB periods=%d\n",
-		params_buffer_bytes(p), params_period_bytes(p),
-		params_period_size(p), params_periods(p));
-	snd_printdd(" buffer_size=%d access=%d data_rate=%dB/s\n",
-		params_buffer_size(p), params_access(p),
-		params_rate(p) * params_channels(p) *
-		snd_pcm_format_width(params_format(p)) / 8);
+	snd_printd("HWPARAMS \n");
+	snd_printd("samplerate %d \n", params_rate(p));
+	snd_printd("Channels %d \n", params_channels(p));
+	snd_printd("Format %d \n", params_format(p));
+	snd_printd("subformat %d \n", params_subformat(p));
+	snd_printd("Buffer bytes %d \n", params_buffer_bytes(p));
+	snd_printd("Period bytes %d \n", params_period_bytes(p));
+	snd_printd("access %d \n", params_access(p));
+	snd_printd("period_size %d \n", params_period_size(p));
+	snd_printd("periods %d \n", params_periods(p));
+	snd_printd("buffer_size %d \n", params_buffer_size(p));
 }
 
 static snd_pcm_format_t hpi_to_alsa_formats[] = {
@@ -380,7 +372,7 @@ static void snd_card_asihpi_pcm_samplerates(struct snd_card_asihpi *asihpi,
 					  HPI_SOURCENODE_CLOCK_SOURCE, 0, 0, 0,
 					  HPI_CONTROL_SAMPLECLOCK, &h_control);
 		if (err) {
-			dev_err(&asihpi->pci->dev,
+			snd_printk(KERN_ERR
 				"No local sampleclock, err %d\n", err);
 		}
 
@@ -459,13 +451,17 @@ static int snd_card_asihpi_pcm_hw_params(struct snd_pcm_substream *substream,
 	int width;
 	unsigned int bytes_per_sec;
 
-	print_hwparams(substream, params);
+	print_hwparams(params);
 	err = snd_pcm_lib_malloc_pages(substream, params_buffer_bytes(params));
 	if (err < 0)
 		return err;
 	err = snd_card_asihpi_format_alsa2hpi(params_format(params), &format);
 	if (err)
 		return err;
+
+	snd_printdd("format %d, %d chans, %d_hz\n",
+				format, params_channels(params),
+				params_rate(params));
 
 	hpi_handle_error(hpi_format_create(&dpcm->format,
 			params_channels(params),
@@ -481,12 +477,13 @@ static int snd_card_asihpi_pcm_hw_params(struct snd_pcm_substream *substream,
 	}
 
 	dpcm->hpi_buffer_attached = 0;
-	if (card->can_dma) {
+	if (card->support_mmap) {
+
 		err = hpi_stream_host_buffer_attach(dpcm->h_stream,
 			params_buffer_bytes(params),  runtime->dma_addr);
 		if (err == 0) {
 			snd_printdd(
-				"stream_host_buffer_attach success %u %lu\n",
+				"stream_host_buffer_attach succeeded %u %lu\n",
 				params_buffer_bytes(params),
 				(unsigned long)runtime->dma_addr);
 		} else {
@@ -496,7 +493,11 @@ static int snd_card_asihpi_pcm_hw_params(struct snd_pcm_substream *substream,
 		}
 
 		err = hpi_stream_get_info_ex(dpcm->h_stream, NULL,
-				&dpcm->hpi_buffer_attached, NULL, NULL, NULL);
+						&dpcm->hpi_buffer_attached,
+						NULL, NULL, NULL);
+
+		snd_printdd("stream_host_buffer_attach status 0x%x\n",
+				dpcm->hpi_buffer_attached);
 	}
 	bytes_per_sec = params_rate(params) * params_channels(params);
 	width = snd_pcm_format_width(params_format(params));
@@ -508,6 +509,8 @@ static int snd_card_asihpi_pcm_hw_params(struct snd_pcm_substream *substream,
 	dpcm->bytes_per_sec = bytes_per_sec;
 	dpcm->buffer_bytes = params_buffer_bytes(params);
 	dpcm->period_bytes = params_period_bytes(params);
+	snd_printdd("buffer_bytes=%d, period_bytes=%d, bps=%d\n",
+			dpcm->buffer_bytes, dpcm->period_bytes, bytes_per_sec);
 
 	return 0;
 }
@@ -538,10 +541,11 @@ static void snd_card_asihpi_pcm_timer_start(struct snd_pcm_substream *
 	int expiry;
 
 	expiry = HZ / 200;
-
+	/*? (dpcm->period_bytes * HZ / dpcm->bytes_per_sec); */
 	expiry = max(expiry, 1); /* don't let it be zero! */
-	mod_timer(&dpcm->timer, jiffies + expiry);
+	dpcm->timer.expires = jiffies + expiry;
 	dpcm->respawn_timer = 1;
+	add_timer(&dpcm->timer);
 }
 
 static void snd_card_asihpi_pcm_timer_stop(struct snd_pcm_substream *substream)
@@ -553,48 +557,6 @@ static void snd_card_asihpi_pcm_timer_stop(struct snd_pcm_substream *substream)
 	del_timer(&dpcm->timer);
 }
 
-static void snd_card_asihpi_pcm_int_start(struct snd_pcm_substream *substream)
-{
-	struct snd_card_asihpi_pcm *dpcm;
-	struct snd_card_asihpi *card;
-
-	BUG_ON(!substream);
-
-	dpcm = (struct snd_card_asihpi_pcm *)substream->runtime->private_data;
-	card = snd_pcm_substream_chip(substream);
-
-	BUG_ON(in_interrupt());
-	tasklet_disable(&card->t);
-	card->llmode_streampriv = dpcm;
-	tasklet_enable(&card->t);
-
-	hpi_handle_error(hpi_adapter_set_property(card->hpi->adapter->index,
-		HPI_ADAPTER_PROPERTY_IRQ_RATE,
-		card->update_interval_frames, 0));
-}
-
-static void snd_card_asihpi_pcm_int_stop(struct snd_pcm_substream *substream)
-{
-	struct snd_card_asihpi_pcm *dpcm;
-	struct snd_card_asihpi *card;
-
-	BUG_ON(!substream);
-
-	dpcm = (struct snd_card_asihpi_pcm *)substream->runtime->private_data;
-	card = snd_pcm_substream_chip(substream);
-
-	hpi_handle_error(hpi_adapter_set_property(card->hpi->adapter->index,
-		HPI_ADAPTER_PROPERTY_IRQ_RATE, 0, 0));
-
-	if (in_interrupt())
-		card->llmode_streampriv = NULL;
-	else {
-		tasklet_disable(&card->t);
-		card->llmode_streampriv = NULL;
-		tasklet_enable(&card->t);
-	}
-}
-
 static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 					   int cmd)
 {
@@ -602,13 +564,11 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 	struct snd_card_asihpi *card = snd_pcm_substream_chip(substream);
 	struct snd_pcm_substream *s;
 	u16 e;
-	char name[16];
 
-	snd_pcm_debug_name(substream, name, sizeof(name));
-
+	snd_printdd("%c%d trigger\n",
+			SCHR(substream->stream), substream->number);
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
-		snd_printdd("%s trigger start\n", name);
 		snd_pcm_group_for_each_entry(s, substream) {
 			struct snd_pcm_runtime *runtime = s->runtime;
 			struct snd_card_asihpi_pcm *ds = runtime->private_data;
@@ -620,8 +580,8 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 			if (substream->stream != s->stream)
 				continue;
 
-			ds->drained_count = 0;
-			if (s->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+			if ((s->stream == SNDRV_PCM_STREAM_PLAYBACK) &&
+				(card->support_mmap)) {
 				/* How do I know how much valid data is present
 				* in buffer? Must be at least one period!
 				* Guessing 2 periods, but if
@@ -629,7 +589,7 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 				* data??
 				*/
 				unsigned int preload = ds->period_bytes * 1;
-				snd_printddd("%d preload %d\n", s->number, preload);
+				snd_printddd("%d preload x%x\n", s->number, preload);
 				hpi_handle_error(hpi_outstream_write_buf(
 						ds->h_stream,
 						&runtime->dma_area[0],
@@ -639,7 +599,9 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 			}
 
 			if (card->support_grouping) {
-				snd_printdd("%d group\n", s->number);
+				snd_printdd("\t%c%d group\n",
+						SCHR(s->stream),
+						s->number);
 				e = hpi_stream_group_add(
 					dpcm->h_stream,
 					ds->h_stream);
@@ -652,16 +614,16 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 			} else
 				break;
 		}
+		snd_printdd("start\n");
 		/* start the master stream */
-		card->pcm_start(substream);
+		snd_card_asihpi_pcm_timer_start(substream);
 		if ((substream->stream == SNDRV_PCM_STREAM_CAPTURE) ||
-			!card->can_dma)
+			!card->support_mmap)
 			hpi_handle_error(hpi_stream_start(dpcm->h_stream));
 		break;
 
 	case SNDRV_PCM_TRIGGER_STOP:
-		snd_printdd("%s trigger stop\n", name);
-		card->pcm_stop(substream);
+		snd_card_asihpi_pcm_timer_stop(substream);
 		snd_pcm_group_for_each_entry(s, substream) {
 			if (snd_pcm_substream_chip(s) != card)
 				continue;
@@ -674,11 +636,14 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 			s->runtime->status->state = SNDRV_PCM_STATE_SETUP;
 
 			if (card->support_grouping) {
-				snd_printdd("%d group\n", s->number);
+				snd_printdd("\t%c%d group\n",
+				SCHR(s->stream),
+					s->number);
 				snd_pcm_trigger_done(s, substream);
 			} else
 				break;
 		}
+		snd_printdd("stop\n");
 
 		/* _prepare and _hwparams reset the stream */
 		hpi_handle_error(hpi_stream_stop(dpcm->h_stream));
@@ -691,13 +656,13 @@ static int snd_card_asihpi_trigger(struct snd_pcm_substream *substream,
 		break;
 
 	case SNDRV_PCM_TRIGGER_PAUSE_RELEASE:
-		snd_printdd("%s trigger pause release\n", name);
-		card->pcm_start(substream);
+		snd_printdd("pause release\n");
 		hpi_handle_error(hpi_stream_start(dpcm->h_stream));
+		snd_card_asihpi_pcm_timer_start(substream);
 		break;
 	case SNDRV_PCM_TRIGGER_PAUSE_PUSH:
-		snd_printdd("%s trigger pause push\n", name);
-		card->pcm_stop(substream);
+		snd_printdd("pause\n");
+		snd_card_asihpi_pcm_timer_stop(substream);
 		hpi_handle_error(hpi_stream_stop(dpcm->h_stream));
 		break;
 	default:
@@ -767,10 +732,9 @@ static void snd_card_asihpi_timer_function(unsigned long data)
 	int loops = 0;
 	u16 state;
 	u32 buffer_size, bytes_avail, samples_played, on_card_bytes;
-	char name[16];
 
-
-	snd_pcm_debug_name(substream, name, sizeof(name));
+	snd_printdd("%c%d snd_card_asihpi_timer_function\n",
+				SCHR(substream->stream), substream->number);
 
 	/* find minimum newdata and buffer pos in group */
 	snd_pcm_group_for_each_entry(s, substream) {
@@ -792,27 +756,19 @@ static void snd_card_asihpi_timer_function(unsigned long data)
 		/* number of bytes in on-card buffer */
 		runtime->delay = on_card_bytes;
 
-		if (!card->can_dma)
-			on_card_bytes = bytes_avail;
-
 		if (s->stream == SNDRV_PCM_STREAM_PLAYBACK) {
 			pcm_buf_dma_ofs = ds->pcm_buf_host_rw_ofs - bytes_avail;
 			if (state == HPI_STATE_STOPPED) {
-				if (bytes_avail == 0) {
+				if ((bytes_avail == 0) &&
+				    (on_card_bytes < ds->pcm_buf_host_rw_ofs)) {
 					hpi_handle_error(hpi_stream_start(ds->h_stream));
 					snd_printdd("P%d start\n", s->number);
-					ds->drained_count = 0;
 				}
 			} else if (state == HPI_STATE_DRAINED) {
 				snd_printd(KERN_WARNING "P%d drained\n",
 						s->number);
-				ds->drained_count++;
-				if (ds->drained_count > 20) {
-					snd_pcm_stop_xrun(s);
-					continue;
-				}
-			} else {
-				ds->drained_count = 0;
+				/*snd_pcm_stop(s, SNDRV_PCM_STATE_XRUN);
+				continue; */
 			}
 		} else
 			pcm_buf_dma_ofs = bytes_avail + ds->pcm_buf_host_rw_ofs;
@@ -830,21 +786,17 @@ static void snd_card_asihpi_timer_function(unsigned long data)
 				newdata);
 		}
 
-		snd_printddd(
-			"timer1, %s, %d, S=%d, elap=%d, rw=%d, dsp=%d, left=%d, aux=%d, space=%d, hw_ptr=%ld, appl_ptr=%ld\n",
-			name, s->number, state,
-			ds->pcm_buf_elapsed_dma_ofs,
-			ds->pcm_buf_host_rw_ofs,
-			pcm_buf_dma_ofs,
-			(int)bytes_avail,
-
-			(int)on_card_bytes,
-			buffer_size-bytes_avail,
+		snd_printdd("hw_ptr x%04lX, appl_ptr x%04lX\n",
 			(unsigned long)frames_to_bytes(runtime,
 						runtime->status->hw_ptr),
 			(unsigned long)frames_to_bytes(runtime,
-						runtime->control->appl_ptr)
-		);
+						runtime->control->appl_ptr));
+
+		snd_printdd("%d %c%d S=%d, rw=%04X, dma=x%04X, left=x%04X,"
+			" aux=x%04X space=x%04X\n",
+			loops, SCHR(s->stream),	s->number,
+			state,	ds->pcm_buf_host_rw_ofs, pcm_buf_dma_ofs, (int)bytes_avail,
+			(int)on_card_bytes, buffer_size-bytes_avail);
 		loops++;
 	}
 	pcm_buf_dma_ofs = min_buf_pos;
@@ -862,115 +814,56 @@ static void snd_card_asihpi_timer_function(unsigned long data)
 
 	next_jiffies = max(next_jiffies, 1U);
 	dpcm->timer.expires = jiffies + next_jiffies;
-	snd_printddd("timer2, jif=%d, buf_pos=%d, newdata=%d, xfer=%d\n",
+	snd_printdd("jif %d buf pos x%04X newdata x%04X xfer x%04X\n",
 			next_jiffies, pcm_buf_dma_ofs, newdata, xfercount);
 
 	snd_pcm_group_for_each_entry(s, substream) {
 		struct snd_card_asihpi_pcm *ds = s->runtime->private_data;
-		runtime = s->runtime;
 
 		/* don't link Cap and Play */
 		if (substream->stream != s->stream)
 			continue;
 
-		/* Store dma offset for use by pointer callback */
 		ds->pcm_buf_dma_ofs = pcm_buf_dma_ofs;
 
-		if (xfercount &&
-			/* Limit use of on card fifo for playback */
-			((on_card_bytes <= ds->period_bytes) ||
-			(s->stream == SNDRV_PCM_STREAM_CAPTURE)))
-
-		{
-
-			unsigned int buf_ofs = ds->pcm_buf_host_rw_ofs % ds->buffer_bytes;
-			unsigned int xfer1, xfer2;
-			char *pd = &s->runtime->dma_area[buf_ofs];
-
-			if (card->can_dma) { /* buffer wrap is handled at lower level */
-				xfer1 = xfercount;
-				xfer2 = 0;
-			} else {
-				xfer1 = min(xfercount, ds->buffer_bytes - buf_ofs);
-				xfer2 = xfercount - xfer1;
-			}
-
-			if (s->stream == SNDRV_PCM_STREAM_PLAYBACK) {
-				snd_printddd("write1, P=%d, xfer=%d, buf_ofs=%d\n",
-					s->number, xfer1, buf_ofs);
-				hpi_handle_error(
-					hpi_outstream_write_buf(
-						ds->h_stream, pd, xfer1,
-						&ds->format));
-
-				if (xfer2) {
-					pd = s->runtime->dma_area;
-
-					snd_printddd("write2, P=%d, xfer=%d, buf_ofs=%d\n",
+		if (xfercount && (on_card_bytes <= ds->period_bytes)) {
+			if (card->support_mmap) {
+				if (s->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+					snd_printddd("P%d write x%04x\n",
 							s->number,
-							xfercount - xfer1, buf_ofs);
+							ds->period_bytes);
 					hpi_handle_error(
 						hpi_outstream_write_buf(
-							ds->h_stream, pd,
-							xfercount - xfer1,
+							ds->h_stream,
+							&s->runtime->
+								dma_area[0],
+							xfercount,
 							&ds->format));
-				}
-			} else {
-				snd_printddd("read1, C=%d, xfer=%d\n",
-					s->number, xfer1);
-				hpi_handle_error(
-					hpi_instream_read_buf(
-						ds->h_stream,
-						pd, xfer1));
-				if (xfer2) {
-					pd = s->runtime->dma_area;
-					snd_printddd("read2, C=%d, xfer=%d\n",
-						s->number, xfer2);
+				} else {
+					snd_printddd("C%d read x%04x\n",
+						s->number,
+						xfercount);
 					hpi_handle_error(
 						hpi_instream_read_buf(
 							ds->h_stream,
-							pd, xfer2));
+							NULL, xfercount));
 				}
-			}
-			/* ? host_rw_ofs always ahead of elapsed_dma_ofs by preload size? */
-			ds->pcm_buf_host_rw_ofs += xfercount;
-			ds->pcm_buf_elapsed_dma_ofs += xfercount;
+				ds->pcm_buf_host_rw_ofs = ds->pcm_buf_host_rw_ofs + xfercount;
+			} /* else R/W will be handled by read/write callbacks */
+			ds->pcm_buf_elapsed_dma_ofs = pcm_buf_dma_ofs;
 			snd_pcm_period_elapsed(s);
 		}
 	}
 
-	if (!card->hpi->interrupt_mode && dpcm->respawn_timer)
+	if (dpcm->respawn_timer)
 		add_timer(&dpcm->timer);
-}
-
-static void snd_card_asihpi_int_task(unsigned long data)
-{
-	struct hpi_adapter *a = (struct hpi_adapter *)data;
-	struct snd_card_asihpi *asihpi;
-
-	WARN_ON(!a || !a->snd_card || !a->snd_card->private_data);
-	asihpi = (struct snd_card_asihpi *)a->snd_card->private_data;
-	if (asihpi->llmode_streampriv)
-		snd_card_asihpi_timer_function(
-			(unsigned long)asihpi->llmode_streampriv);
-}
-
-static void snd_card_asihpi_isr(struct hpi_adapter *a)
-{
-	struct snd_card_asihpi *asihpi;
-
-	WARN_ON(!a || !a->snd_card || !a->snd_card->private_data);
-	asihpi = (struct snd_card_asihpi *)a->snd_card->private_data;
-	tasklet_schedule(&asihpi->t);
 }
 
 /***************************** PLAYBACK OPS ****************/
 static int snd_card_asihpi_playback_ioctl(struct snd_pcm_substream *substream,
 					  unsigned int cmd, void *arg)
 {
-	char name[16];
-	snd_pcm_debug_name(substream, name, sizeof(name));
-	snd_printddd(KERN_INFO "%s ioctl %d\n", name, cmd);
+	snd_printdd(KERN_INFO "Playback ioctl %d\n", cmd);
 	return snd_pcm_lib_ioctl(substream, cmd, arg);
 }
 
@@ -980,7 +873,7 @@ static int snd_card_asihpi_playback_prepare(struct snd_pcm_substream *
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_card_asihpi_pcm *dpcm = runtime->private_data;
 
-	snd_printdd("P%d prepare\n", substream->number);
+	snd_printdd("playback prepare %d\n", substream->number);
 
 	hpi_handle_error(hpi_outstream_reset(dpcm->h_stream));
 	dpcm->pcm_buf_host_rw_ofs = 0;
@@ -995,23 +888,21 @@ snd_card_asihpi_playback_pointer(struct snd_pcm_substream *substream)
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_card_asihpi_pcm *dpcm = runtime->private_data;
 	snd_pcm_uframes_t ptr;
-	char name[16];
-	snd_pcm_debug_name(substream, name, sizeof(name));
 
 	ptr = bytes_to_frames(runtime, dpcm->pcm_buf_dma_ofs  % dpcm->buffer_bytes);
-	snd_printddd("%s, pointer=%ld\n", name, (unsigned long)ptr);
+	snd_printddd("playback_pointer=x%04lx\n", (unsigned long)ptr);
 	return ptr;
 }
 
-static u64 snd_card_asihpi_playback_formats(struct snd_card_asihpi *asihpi,
-						u32 h_stream)
+static void snd_card_asihpi_playback_format(struct snd_card_asihpi *asihpi,
+						u32 h_stream,
+						struct snd_pcm_hardware *pcmhw)
 {
 	struct hpi_format hpi_format;
 	u16 format;
 	u16 err;
 	u32 h_control;
 	u32 sample_rate = 48000;
-	u64 formats = 0;
 
 	/* on cards without SRC, must query at valid rate,
 	* maybe set by external sync
@@ -1026,29 +917,41 @@ static u64 snd_card_asihpi_playback_formats(struct snd_card_asihpi *asihpi,
 
 	for (format = HPI_FORMAT_PCM8_UNSIGNED;
 	     format <= HPI_FORMAT_PCM24_SIGNED; format++) {
-		err = hpi_format_create(&hpi_format, asihpi->out_max_chans,
-					format, sample_rate, 128000, 0);
+		err = hpi_format_create(&hpi_format,
+					2, format, sample_rate, 128000, 0);
 		if (!err)
-			err = hpi_outstream_query_format(h_stream, &hpi_format);
+			err = hpi_outstream_query_format(h_stream,
+							&hpi_format);
 		if (!err && (hpi_to_alsa_formats[format] != -1))
-			formats |= pcm_format_to_bits(hpi_to_alsa_formats[format]);
+			pcmhw->formats |=
+				(1ULL << hpi_to_alsa_formats[format]);
 	}
-	return formats;
 }
+
+static struct snd_pcm_hardware snd_card_asihpi_playback = {
+	.channels_min = 1,
+	.channels_max = 2,
+	.buffer_bytes_max = BUFFER_BYTES_MAX,
+	.period_bytes_min = PERIOD_BYTES_MIN,
+	.period_bytes_max = BUFFER_BYTES_MAX / PERIODS_MIN,
+	.periods_min = PERIODS_MIN,
+	.periods_max = BUFFER_BYTES_MAX / PERIOD_BYTES_MIN,
+	.fifo_size = 0,
+};
 
 static int snd_card_asihpi_playback_open(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_card_asihpi_pcm *dpcm;
 	struct snd_card_asihpi *card = snd_pcm_substream_chip(substream);
-	struct snd_pcm_hardware snd_card_asihpi_playback;
 	int err;
 
 	dpcm = kzalloc(sizeof(*dpcm), GFP_KERNEL);
 	if (dpcm == NULL)
 		return -ENOMEM;
 
-	err = hpi_outstream_open(card->hpi->adapter->index,
+	err =
+	    hpi_outstream_open(card->adapter_index,
 			      substream->number, &dpcm->h_stream);
 	hpi_handle_error(err);
 	if (err)
@@ -1063,34 +966,19 @@ static int snd_card_asihpi_playback_open(struct snd_pcm_substream *substream)
 	    If internal and other stream playing, can't switch
 	*/
 
-	setup_timer(&dpcm->timer, snd_card_asihpi_timer_function,
-		    (unsigned long) dpcm);
+	init_timer(&dpcm->timer);
+	dpcm->timer.data = (unsigned long) dpcm;
+	dpcm->timer.function = snd_card_asihpi_timer_function;
 	dpcm->substream = substream;
 	runtime->private_data = dpcm;
 	runtime->private_free = snd_card_asihpi_runtime_free;
 
-	memset(&snd_card_asihpi_playback, 0, sizeof(snd_card_asihpi_playback));
-	if (!card->hpi->interrupt_mode) {
-		snd_card_asihpi_playback.buffer_bytes_max = BUFFER_BYTES_MAX;
-		snd_card_asihpi_playback.period_bytes_min = PERIOD_BYTES_MIN;
-		snd_card_asihpi_playback.period_bytes_max = BUFFER_BYTES_MAX / PERIODS_MIN;
-		snd_card_asihpi_playback.periods_min = PERIODS_MIN;
-		snd_card_asihpi_playback.periods_max = BUFFER_BYTES_MAX / PERIOD_BYTES_MIN;
-	} else {
-		size_t pbmin = card->update_interval_frames *
-			card->out_max_chans;
-		snd_card_asihpi_playback.buffer_bytes_max = BUFFER_BYTES_MAX;
-		snd_card_asihpi_playback.period_bytes_min = pbmin;
-		snd_card_asihpi_playback.period_bytes_max = BUFFER_BYTES_MAX / PERIODS_MIN;
-		snd_card_asihpi_playback.periods_min = PERIODS_MIN;
-		snd_card_asihpi_playback.periods_max = BUFFER_BYTES_MAX / pbmin;
-	}
-
-	/* snd_card_asihpi_playback.fifo_size = 0; */
 	snd_card_asihpi_playback.channels_max = card->out_max_chans;
-	snd_card_asihpi_playback.channels_min = card->out_min_chans;
-	snd_card_asihpi_playback.formats =
-			snd_card_asihpi_playback_formats(card, dpcm->h_stream);
+	/*?snd_card_asihpi_playback.period_bytes_min =
+	card->out_max_chans * 4096; */
+
+	snd_card_asihpi_playback_format(card, dpcm->h_stream,
+					&snd_card_asihpi_playback);
 
 	snd_card_asihpi_pcm_samplerates(card,  &snd_card_asihpi_playback);
 
@@ -1098,19 +986,19 @@ static int snd_card_asihpi_playback_open(struct snd_pcm_substream *substream)
 					SNDRV_PCM_INFO_DOUBLE |
 					SNDRV_PCM_INFO_BATCH |
 					SNDRV_PCM_INFO_BLOCK_TRANSFER |
-					SNDRV_PCM_INFO_PAUSE |
-					SNDRV_PCM_INFO_MMAP |
-					SNDRV_PCM_INFO_MMAP_VALID;
+					SNDRV_PCM_INFO_PAUSE;
 
-	if (card->support_grouping) {
+	if (card->support_mmap)
+		snd_card_asihpi_playback.info |= SNDRV_PCM_INFO_MMAP |
+						SNDRV_PCM_INFO_MMAP_VALID;
+
+	if (card->support_grouping)
 		snd_card_asihpi_playback.info |= SNDRV_PCM_INFO_SYNC_START;
-		snd_pcm_set_sync(substream);
-	}
 
 	/* struct is copied, so can create initializer dynamically */
 	runtime->hw = snd_card_asihpi_playback;
 
-	if (card->can_dma)
+	if (card->support_mmap)
 		err = snd_pcm_hw_constraint_pow2(runtime, 0,
 					SNDRV_PCM_HW_PARAM_BUFFER_BYTES);
 	if (err < 0)
@@ -1120,7 +1008,9 @@ static int snd_card_asihpi_playback_open(struct snd_pcm_substream *substream)
 		card->update_interval_frames);
 
 	snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_PERIOD_SIZE,
-		card->update_interval_frames, UINT_MAX);
+		card->update_interval_frames * 2, UINT_MAX);
+
+	snd_pcm_set_sync(substream);
 
 	snd_printdd("playback open\n");
 
@@ -1137,6 +1027,58 @@ static int snd_card_asihpi_playback_close(struct snd_pcm_substream *substream)
 
 	return 0;
 }
+
+static int snd_card_asihpi_playback_copy(struct snd_pcm_substream *substream,
+					int channel,
+					snd_pcm_uframes_t pos,
+					void __user *src,
+					snd_pcm_uframes_t count)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	struct snd_card_asihpi_pcm *dpcm = runtime->private_data;
+	unsigned int len;
+
+	len = frames_to_bytes(runtime, count);
+
+	if (copy_from_user(runtime->dma_area, src, len))
+		return -EFAULT;
+
+	snd_printddd("playback copy%d %u bytes\n",
+			substream->number, len);
+
+	hpi_handle_error(hpi_outstream_write_buf(dpcm->h_stream,
+				runtime->dma_area, len, &dpcm->format));
+
+	dpcm->pcm_buf_host_rw_ofs += len;
+
+	return 0;
+}
+
+static int snd_card_asihpi_playback_silence(struct snd_pcm_substream *
+					    substream, int channel,
+					    snd_pcm_uframes_t pos,
+					    snd_pcm_uframes_t count)
+{
+	/* Usually writes silence to DMA buffer, which should be overwritten
+	by real audio later.  Our fifos cannot be overwritten, and are not
+	free-running DMAs. Silence is output on fifo underflow.
+	This callback is still required to allow the copy callback to be used.
+	*/
+	return 0;
+}
+
+static struct snd_pcm_ops snd_card_asihpi_playback_ops = {
+	.open = snd_card_asihpi_playback_open,
+	.close = snd_card_asihpi_playback_close,
+	.ioctl = snd_card_asihpi_playback_ioctl,
+	.hw_params = snd_card_asihpi_pcm_hw_params,
+	.hw_free = snd_card_asihpi_hw_free,
+	.prepare = snd_card_asihpi_playback_prepare,
+	.trigger = snd_card_asihpi_trigger,
+	.pointer = snd_card_asihpi_playback_pointer,
+	.copy = snd_card_asihpi_playback_copy,
+	.silence = snd_card_asihpi_playback_silence,
+};
 
 static struct snd_pcm_ops snd_card_asihpi_playback_mmap_ops = {
 	.open = snd_card_asihpi_playback_open,
@@ -1155,10 +1097,9 @@ snd_card_asihpi_capture_pointer(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_card_asihpi_pcm *dpcm = runtime->private_data;
-	char name[16];
-	snd_pcm_debug_name(substream, name, sizeof(name));
 
-	snd_printddd("%s, pointer=%d\n", name, dpcm->pcm_buf_dma_ofs);
+	snd_printddd("capture pointer %d=%d\n",
+			substream->number, dpcm->pcm_buf_dma_ofs);
 	/* NOTE Unlike playback can't use actual samples_played
 		for the capture position, because those samples aren't yet in
 		the local buffer available for reading.
@@ -1186,15 +1127,17 @@ static int snd_card_asihpi_capture_prepare(struct snd_pcm_substream *substream)
 	return 0;
 }
 
-static u64 snd_card_asihpi_capture_formats(struct snd_card_asihpi *asihpi,
-					u32 h_stream)
+
+
+static void snd_card_asihpi_capture_format(struct snd_card_asihpi *asihpi,
+					u32 h_stream,
+					 struct snd_pcm_hardware *pcmhw)
 {
   struct hpi_format hpi_format;
 	u16 format;
 	u16 err;
 	u32 h_control;
 	u32 sample_rate = 48000;
-	u64 formats = 0;
 
 	/* on cards without SRC, must query at valid rate,
 		maybe set by external sync */
@@ -1209,22 +1152,34 @@ static u64 snd_card_asihpi_capture_formats(struct snd_card_asihpi *asihpi,
 	for (format = HPI_FORMAT_PCM8_UNSIGNED;
 		format <= HPI_FORMAT_PCM24_SIGNED; format++) {
 
-		err = hpi_format_create(&hpi_format, asihpi->in_max_chans,
-					format, sample_rate, 128000, 0);
+		err = hpi_format_create(&hpi_format, 2, format,
+				sample_rate, 128000, 0);
 		if (!err)
-			err = hpi_instream_query_format(h_stream, &hpi_format);
-		if (!err && (hpi_to_alsa_formats[format] != -1))
-			formats |= pcm_format_to_bits(hpi_to_alsa_formats[format]);
+			err = hpi_instream_query_format(h_stream,
+					    &hpi_format);
+		if (!err)
+			pcmhw->formats |=
+				(1ULL << hpi_to_alsa_formats[format]);
 	}
-	return formats;
 }
+
+
+static struct snd_pcm_hardware snd_card_asihpi_capture = {
+	.channels_min = 1,
+	.channels_max = 2,
+	.buffer_bytes_max = BUFFER_BYTES_MAX,
+	.period_bytes_min = PERIOD_BYTES_MIN,
+	.period_bytes_max = BUFFER_BYTES_MAX / PERIODS_MIN,
+	.periods_min = PERIODS_MIN,
+	.periods_max = BUFFER_BYTES_MAX / PERIOD_BYTES_MIN,
+	.fifo_size = 0,
+};
 
 static int snd_card_asihpi_capture_open(struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct snd_card_asihpi *card = snd_pcm_substream_chip(substream);
 	struct snd_card_asihpi_pcm *dpcm;
-	struct snd_pcm_hardware snd_card_asihpi_capture;
 	int err;
 
 	dpcm = kzalloc(sizeof(*dpcm), GFP_KERNEL);
@@ -1232,10 +1187,10 @@ static int snd_card_asihpi_capture_open(struct snd_pcm_substream *substream)
 		return -ENOMEM;
 
 	snd_printdd("capture open adapter %d stream %d\n",
-			card->hpi->adapter->index, substream->number);
+		   card->adapter_index, substream->number);
 
 	err = hpi_handle_error(
-	    hpi_instream_open(card->hpi->adapter->index,
+	    hpi_instream_open(card->adapter_index,
 			     substream->number, &dpcm->h_stream));
 	if (err)
 		kfree(dpcm);
@@ -1244,44 +1199,30 @@ static int snd_card_asihpi_capture_open(struct snd_pcm_substream *substream)
 	if (err)
 		return -EIO;
 
-	setup_timer(&dpcm->timer, snd_card_asihpi_timer_function,
-		    (unsigned long) dpcm);
+
+	init_timer(&dpcm->timer);
+	dpcm->timer.data = (unsigned long) dpcm;
+	dpcm->timer.function = snd_card_asihpi_timer_function;
 	dpcm->substream = substream;
 	runtime->private_data = dpcm;
 	runtime->private_free = snd_card_asihpi_runtime_free;
 
-	memset(&snd_card_asihpi_capture, 0, sizeof(snd_card_asihpi_capture));
-	if (!card->hpi->interrupt_mode) {
-		snd_card_asihpi_capture.buffer_bytes_max = BUFFER_BYTES_MAX;
-		snd_card_asihpi_capture.period_bytes_min = PERIOD_BYTES_MIN;
-		snd_card_asihpi_capture.period_bytes_max = BUFFER_BYTES_MAX / PERIODS_MIN;
-		snd_card_asihpi_capture.periods_min = PERIODS_MIN;
-		snd_card_asihpi_capture.periods_max = BUFFER_BYTES_MAX / PERIOD_BYTES_MIN;
-	} else {
-		size_t pbmin = card->update_interval_frames *
-			card->out_max_chans;
-		snd_card_asihpi_capture.buffer_bytes_max = BUFFER_BYTES_MAX;
-		snd_card_asihpi_capture.period_bytes_min = pbmin;
-		snd_card_asihpi_capture.period_bytes_max = BUFFER_BYTES_MAX / PERIODS_MIN;
-		snd_card_asihpi_capture.periods_min = PERIODS_MIN;
-		snd_card_asihpi_capture.periods_max = BUFFER_BYTES_MAX / pbmin;
-	}
-	/* snd_card_asihpi_capture.fifo_size = 0; */
 	snd_card_asihpi_capture.channels_max = card->in_max_chans;
-	snd_card_asihpi_capture.channels_min = card->in_min_chans;
-	snd_card_asihpi_capture.formats =
-		snd_card_asihpi_capture_formats(card, dpcm->h_stream);
+	snd_card_asihpi_capture_format(card, dpcm->h_stream,
+				       &snd_card_asihpi_capture);
 	snd_card_asihpi_pcm_samplerates(card,  &snd_card_asihpi_capture);
-	snd_card_asihpi_capture.info = SNDRV_PCM_INFO_INTERLEAVED |
-					SNDRV_PCM_INFO_MMAP |
-					SNDRV_PCM_INFO_MMAP_VALID;
+	snd_card_asihpi_capture.info = SNDRV_PCM_INFO_INTERLEAVED;
+
+	if (card->support_mmap)
+		snd_card_asihpi_capture.info |= SNDRV_PCM_INFO_MMAP |
+						SNDRV_PCM_INFO_MMAP_VALID;
 
 	if (card->support_grouping)
 		snd_card_asihpi_capture.info |= SNDRV_PCM_INFO_SYNC_START;
 
 	runtime->hw = snd_card_asihpi_capture;
 
-	if (card->can_dma)
+	if (card->support_mmap)
 		err = snd_pcm_hw_constraint_pow2(runtime, 0,
 					SNDRV_PCM_HW_PARAM_BUFFER_BYTES);
 	if (err < 0)
@@ -1290,7 +1231,7 @@ static int snd_card_asihpi_capture_open(struct snd_pcm_substream *substream)
 	snd_pcm_hw_constraint_step(runtime, 0, SNDRV_PCM_HW_PARAM_PERIOD_SIZE,
 		card->update_interval_frames);
 	snd_pcm_hw_constraint_minmax(runtime, SNDRV_PCM_HW_PARAM_PERIOD_SIZE,
-		card->update_interval_frames, UINT_MAX);
+		card->update_interval_frames * 2, UINT_MAX);
 
 	snd_pcm_set_sync(substream);
 
@@ -1305,6 +1246,28 @@ static int snd_card_asihpi_capture_close(struct snd_pcm_substream *substream)
 	return 0;
 }
 
+static int snd_card_asihpi_capture_copy(struct snd_pcm_substream *substream,
+				int channel, snd_pcm_uframes_t pos,
+				void __user *dst, snd_pcm_uframes_t count)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	struct snd_card_asihpi_pcm *dpcm = runtime->private_data;
+	u32 len;
+
+	len = frames_to_bytes(runtime, count);
+
+	snd_printddd("capture copy%d %d bytes\n", substream->number, len);
+	hpi_handle_error(hpi_instream_read_buf(dpcm->h_stream,
+				runtime->dma_area, len));
+
+	dpcm->pcm_buf_host_rw_ofs = dpcm->pcm_buf_host_rw_ofs + len;
+
+	if (copy_to_user(dst, runtime->dma_area, len))
+		return -EFAULT;
+
+	return 0;
+}
+
 static struct snd_pcm_ops snd_card_asihpi_capture_mmap_ops = {
 	.open = snd_card_asihpi_capture_open,
 	.close = snd_card_asihpi_capture_close,
@@ -1316,27 +1279,41 @@ static struct snd_pcm_ops snd_card_asihpi_capture_mmap_ops = {
 	.pointer = snd_card_asihpi_capture_pointer,
 };
 
-static int snd_card_asihpi_pcm_new(struct snd_card_asihpi *asihpi, int device)
+static struct snd_pcm_ops snd_card_asihpi_capture_ops = {
+	.open = snd_card_asihpi_capture_open,
+	.close = snd_card_asihpi_capture_close,
+	.ioctl = snd_card_asihpi_capture_ioctl,
+	.hw_params = snd_card_asihpi_pcm_hw_params,
+	.hw_free = snd_card_asihpi_hw_free,
+	.prepare = snd_card_asihpi_capture_prepare,
+	.trigger = snd_card_asihpi_trigger,
+	.pointer = snd_card_asihpi_capture_pointer,
+	.copy = snd_card_asihpi_capture_copy
+};
+
+static int __devinit snd_card_asihpi_pcm_new(struct snd_card_asihpi *asihpi,
+				      int device, int substreams)
 {
 	struct snd_pcm *pcm;
 	int err;
-	u16 num_instreams, num_outstreams, x16;
-	u32 x32;
-
-	err = hpi_adapter_get_info(asihpi->hpi->adapter->index,
-			&num_outstreams, &num_instreams,
-			&x16, &x32, &x16);
 
 	err = snd_pcm_new(asihpi->card, "Asihpi PCM", device,
-			num_outstreams,	num_instreams, &pcm);
+			 asihpi->num_outstreams, asihpi->num_instreams,
+			 &pcm);
 	if (err < 0)
 		return err;
-
 	/* pointer to ops struct is stored, dont change ops afterwards! */
-	snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_PLAYBACK,
-			&snd_card_asihpi_playback_mmap_ops);
-	snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_CAPTURE,
-			&snd_card_asihpi_capture_mmap_ops);
+	if (asihpi->support_mmap) {
+		snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_PLAYBACK,
+				&snd_card_asihpi_playback_mmap_ops);
+		snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_CAPTURE,
+				&snd_card_asihpi_capture_mmap_ops);
+	} else {
+		snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_PLAYBACK,
+				&snd_card_asihpi_playback_ops);
+		snd_pcm_set_ops(pcm, SNDRV_PCM_STREAM_CAPTURE,
+				&snd_card_asihpi_capture_ops);
+	}
 
 	pcm->private_data = asihpi;
 	pcm->info_flags = 0;
@@ -1360,7 +1337,7 @@ struct hpi_control {
 	u16 dst_node_type;
 	u16 dst_node_index;
 	u16 band;
-	char name[SNDRV_CTL_ELEM_ID_NAME_MAXLEN]; /* copied to snd_ctl_elem_id.name[44]; */
+	char name[44]; /* copied to snd_ctl_elem_id.name[44]; */
 };
 
 static const char * const asihpi_tuner_band_names[] = {
@@ -1374,9 +1351,8 @@ static const char * const asihpi_tuner_band_names[] = {
 	"TV PAL I",
 	"TV PAL DK",
 	"TV SECAM",
-	"TV DAB",
 };
-/* Number of strings must match the enumerations for HPI_TUNER_BAND in hpi.h */
+
 compile_time_assert(
 	(ARRAY_SIZE(asihpi_tuner_band_names) ==
 		(HPI_TUNER_BAND_LAST+1)),
@@ -1391,16 +1367,12 @@ static const char * const asihpi_src_names[] = {
 	"RF",
 	"Clock",
 	"Bitstream",
-	"Mic",
-	"Net",
+	"Microphone",
+	"Cobranet",
 	"Analog",
 	"Adapter",
-	"RTP",
-	"Internal",
-	"AVB",
-	"BLU-Link"
 };
-/* Number of strings must match the enumerations for HPI_SOURCENODES in hpi.h */
+
 compile_time_assert(
 	(ARRAY_SIZE(asihpi_src_names) ==
 		(HPI_SOURCENODE_LAST_INDEX-HPI_SOURCENODE_NONE+1)),
@@ -1413,14 +1385,10 @@ static const char * const asihpi_dst_names[] = {
 	"Digital",
 	"RF",
 	"Speaker",
-	"Net",
-	"Analog",
-	"RTP",
-	"AVB",
-	"Internal",
-	"BLU-Link"
+	"Cobranet Out",
+	"Analog"
 };
-/* Number of strings must match the enumerations for HPI_DESTNODES in hpi.h */
+
 compile_time_assert(
 	(ARRAY_SIZE(asihpi_dst_names) ==
 		(HPI_DESTNODE_LAST_INDEX-HPI_DESTNODE_NONE+1)),
@@ -1435,7 +1403,7 @@ static inline int ctl_add(struct snd_card *card, struct snd_kcontrol_new *ctl,
 	if (err < 0)
 		return err;
 	else if (mixer_dump)
-		dev_info(&asihpi->pci->dev, "added %s(%d)\n", ctl->name, ctl->index);
+		snd_printk(KERN_INFO "added %s(%d)\n", ctl->name, ctl->index);
 
 	return 0;
 }
@@ -1445,16 +1413,14 @@ static void asihpi_ctl_init(struct snd_kcontrol_new *snd_control,
 				struct hpi_control *hpi_ctl,
 				char *name)
 {
-	char *dir;
+	char *dir = "";
 	memset(snd_control, 0, sizeof(*snd_control));
 	snd_control->name = hpi_ctl->name;
 	snd_control->private_value = hpi_ctl->h_control;
 	snd_control->iface = SNDRV_CTL_ELEM_IFACE_MIXER;
 	snd_control->index = 0;
 
-	if (hpi_ctl->src_node_type + HPI_SOURCENODE_NONE == HPI_SOURCENODE_CLOCK_SOURCE)
-		dir = ""; /* clock is neither capture nor playback */
-	else if (hpi_ctl->dst_node_type + HPI_DESTNODE_NONE == HPI_DESTNODE_ISTREAM)
+	if (hpi_ctl->dst_node_type + HPI_DESTNODE_NONE == HPI_DESTNODE_ISTREAM)
 		dir = "Capture ";  /* On or towards a PCM capture destination*/
 	else if ((hpi_ctl->src_node_type + HPI_SOURCENODE_NONE != HPI_SOURCENODE_OSTREAM) &&
 		(!hpi_ctl->dst_node_type))
@@ -1467,7 +1433,7 @@ static void asihpi_ctl_init(struct snd_kcontrol_new *snd_control,
 		dir = "Playback "; /* PCM Playback source, or  output node */
 
 	if (hpi_ctl->src_node_type && hpi_ctl->dst_node_type)
-		sprintf(hpi_ctl->name, "%s %d %s %d %s%s",
+		sprintf(hpi_ctl->name, "%s%d %s%d %s%s",
 			asihpi_src_names[hpi_ctl->src_node_type],
 			hpi_ctl->src_node_index,
 			asihpi_dst_names[hpi_ctl->dst_node_type],
@@ -1496,7 +1462,6 @@ static int snd_asihpi_volume_info(struct snd_kcontrol *kcontrol,
 				  struct snd_ctl_elem_info *uinfo)
 {
 	u32 h_control = kcontrol->private_value;
-	u32 count;
 	u16 err;
 	/* native gains are in millibels */
 	short min_gain_mB;
@@ -1511,12 +1476,8 @@ static int snd_asihpi_volume_info(struct snd_kcontrol *kcontrol,
 		step_gain_mB = VOL_STEP_mB;
 	}
 
-	err = hpi_meter_query_channels(h_control, &count);
-	if (err)
-		count = HPI_MAX_CHANNELS;
-
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
-	uinfo->count = count;
+	uinfo->count = 2;
 	uinfo->value.integer.min = min_gain_mB / VOL_STEP_mB;
 	uinfo->value.integer.max = max_gain_mB / VOL_STEP_mB;
 	uinfo->value.integer.step = step_gain_mB / VOL_STEP_mB;
@@ -1557,40 +1518,11 @@ static int snd_asihpi_volume_put(struct snd_kcontrol *kcontrol,
 
 static const DECLARE_TLV_DB_SCALE(db_scale_100, -10000, VOL_STEP_mB, 0);
 
-#define snd_asihpi_volume_mute_info	snd_ctl_boolean_mono_info
-
-static int snd_asihpi_volume_mute_get(struct snd_kcontrol *kcontrol,
-				 struct snd_ctl_elem_value *ucontrol)
-{
-	u32 h_control = kcontrol->private_value;
-	u32 mute;
-
-	hpi_handle_error(hpi_volume_get_mute(h_control, &mute));
-	ucontrol->value.integer.value[0] = mute ? 0 : 1;
-
-	return 0;
-}
-
-static int snd_asihpi_volume_mute_put(struct snd_kcontrol *kcontrol,
-				 struct snd_ctl_elem_value *ucontrol)
-{
-	u32 h_control = kcontrol->private_value;
-	int change = 1;
-	/* HPI currently only supports all or none muting of multichannel volume
-	ALSA Switch element has opposite sense to HPI mute: on==unmuted, off=muted
-	*/
-	int mute =  ucontrol->value.integer.value[0] ? 0 : HPI_BITMASK_ALL_CHANNELS;
-	hpi_handle_error(hpi_volume_set_mute(h_control, mute));
-	return change;
-}
-
-static int snd_asihpi_volume_add(struct snd_card_asihpi *asihpi,
-				 struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_volume_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
-	int err;
-	u32 mute;
 
 	asihpi_ctl_init(&snd_control, hpi_ctl, "Volume");
 	snd_control.access = SNDRV_CTL_ELEM_ACCESS_READWRITE |
@@ -1600,19 +1532,7 @@ static int snd_asihpi_volume_add(struct snd_card_asihpi *asihpi,
 	snd_control.put = snd_asihpi_volume_put;
 	snd_control.tlv.p = db_scale_100;
 
-	err = ctl_add(card, &snd_control, asihpi);
-	if (err)
-		return err;
-
-	if (hpi_volume_get_mute(hpi_ctl->h_control, &mute) == 0) {
-		asihpi_ctl_init(&snd_control, hpi_ctl, "Switch");
-		snd_control.access = SNDRV_CTL_ELEM_ACCESS_READWRITE;
-		snd_control.info = snd_asihpi_volume_mute_info;
-		snd_control.get = snd_asihpi_volume_mute_get;
-		snd_control.put = snd_asihpi_volume_mute_put;
-		err = ctl_add(card, &snd_control, asihpi);
-	}
-	return err;
+	return ctl_add(card, &snd_control, asihpi);
 }
 
 /*------------------------------------------------------------
@@ -1680,8 +1600,8 @@ static int snd_asihpi_level_put(struct snd_kcontrol *kcontrol,
 
 static const DECLARE_TLV_DB_SCALE(db_scale_level, -1000, 100, 0);
 
-static int snd_asihpi_level_add(struct snd_card_asihpi *asihpi,
-				struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_level_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -1709,7 +1629,18 @@ static const char * const asihpi_aesebu_format_names[] = {
 static int snd_asihpi_aesebu_format_info(struct snd_kcontrol *kcontrol,
 				  struct snd_ctl_elem_info *uinfo)
 {
-	return snd_ctl_enum_info(uinfo, 1, 3, asihpi_aesebu_format_names);
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
+	uinfo->count = 1;
+	uinfo->value.enumerated.items = 3;
+
+	if (uinfo->value.enumerated.item >= uinfo->value.enumerated.items)
+		uinfo->value.enumerated.item =
+			uinfo->value.enumerated.items - 1;
+
+	strcpy(uinfo->value.enumerated.name,
+		asihpi_aesebu_format_names[uinfo->value.enumerated.item]);
+
+	return 0;
 }
 
 static int snd_asihpi_aesebu_format_get(struct snd_kcontrol *kcontrol,
@@ -1791,8 +1722,8 @@ static int snd_asihpi_aesebu_rxstatus_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int snd_asihpi_aesebu_rx_add(struct snd_card_asihpi *asihpi,
-				    struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_aesebu_rx_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -1829,8 +1760,8 @@ static int snd_asihpi_aesebu_tx_format_put(struct snd_kcontrol *kcontrol,
 }
 
 
-static int snd_asihpi_aesebu_tx_add(struct snd_card_asihpi *asihpi,
-				    struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_aesebu_tx_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -1936,7 +1867,22 @@ static int snd_asihpi_tuner_band_info(struct snd_kcontrol *kcontrol,
 	if (num_bands < 0)
 		return num_bands;
 
-	return snd_ctl_enum_info(uinfo, 1, num_bands, asihpi_tuner_band_names);
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
+	uinfo->count = 1;
+	uinfo->value.enumerated.items = num_bands;
+
+	if (num_bands > 0) {
+		if (uinfo->value.enumerated.item >=
+					uinfo->value.enumerated.items)
+			uinfo->value.enumerated.item =
+				uinfo->value.enumerated.items - 1;
+
+		strcpy(uinfo->value.enumerated.name,
+			asihpi_tuner_band_names[
+				tuner_bands[uinfo->value.enumerated.item]]);
+
+	}
+	return 0;
 }
 
 static int snd_asihpi_tuner_band_get(struct snd_kcontrol *kcontrol,
@@ -1972,7 +1918,6 @@ static int snd_asihpi_tuner_band_put(struct snd_kcontrol *kcontrol,
 	struct snd_card_asihpi *asihpi = snd_kcontrol_chip(kcontrol);
 	*/
 	u32 h_control = kcontrol->private_value;
-	unsigned int idx;
 	u16 band;
 	u16 tuner_bands[HPI_TUNER_BAND_LAST];
 	u32 num_bands = 0;
@@ -1980,10 +1925,7 @@ static int snd_asihpi_tuner_band_put(struct snd_kcontrol *kcontrol,
 	num_bands = asihpi_tuner_band_query(kcontrol, tuner_bands,
 			HPI_TUNER_BAND_LAST);
 
-	idx = ucontrol->value.enumerated.item[0];
-	if (idx >= ARRAY_SIZE(tuner_bands))
-		idx = ARRAY_SIZE(tuner_bands) - 1;
-	band = tuner_bands[idx];
+	band = tuner_bands[ucontrol->value.enumerated.item[0]];
 	hpi_handle_error(hpi_tuner_set_band(h_control, band));
 
 	return 1;
@@ -2061,8 +2003,8 @@ static int snd_asihpi_tuner_freq_put(struct snd_kcontrol *kcontrol,
 }
 
 /* Tuner control group initializer  */
-static int snd_asihpi_tuner_add(struct snd_card_asihpi *asihpi,
-				struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_tuner_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -2102,15 +2044,8 @@ static int snd_asihpi_tuner_add(struct snd_card_asihpi *asihpi,
 static int snd_asihpi_meter_info(struct snd_kcontrol *kcontrol,
 				 struct snd_ctl_elem_info *uinfo)
 {
-	u32 h_control = kcontrol->private_value;
-	u32 count;
-	u16 err;
-	err = hpi_meter_query_channels(h_control, &count);
-	if (err)
-		count = HPI_MAX_CHANNELS;
-
 	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
-	uinfo->count = count;
+	uinfo->count = HPI_MAX_CHANNELS;
 	uinfo->value.integer.min = 0;
 	uinfo->value.integer.max = 0x7FFFFFFF;
 	return 0;
@@ -2165,8 +2100,8 @@ static int snd_asihpi_meter_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int snd_asihpi_meter_add(struct snd_card_asihpi *asihpi,
-				struct hpi_control *hpi_ctl, int subidx)
+static int __devinit snd_asihpi_meter_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl, int subidx)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -2279,8 +2214,8 @@ static int snd_asihpi_mux_put(struct snd_kcontrol *kcontrol,
 }
 
 
-static int  snd_asihpi_mux_add(struct snd_card_asihpi *asihpi,
-			       struct hpi_control *hpi_ctl)
+static int  __devinit snd_asihpi_mux_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -2311,7 +2246,7 @@ static int snd_asihpi_cmode_info(struct snd_kcontrol *kcontrol,
 	u32 h_control = kcontrol->private_value;
 	u16 mode;
 	int i;
-	const char *mapped_names[6];
+	u16 mode_map[6];
 	int valid_modes = 0;
 
 	/* HPI channel mode values can be from 1 to 6
@@ -2320,14 +2255,21 @@ static int snd_asihpi_cmode_info(struct snd_kcontrol *kcontrol,
 	for (i = 0; i < HPI_CHANNEL_MODE_LAST; i++)
 		if (!hpi_channel_mode_query_mode(
 			h_control, i, &mode)) {
-			mapped_names[valid_modes] = mode_names[mode];
+			mode_map[valid_modes] = mode;
 			valid_modes++;
 			}
 
-	if (!valid_modes)
-		return -EINVAL;
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_ENUMERATED;
+	uinfo->count = 1;
+	uinfo->value.enumerated.items = valid_modes;
 
-	return snd_ctl_enum_info(uinfo, 1, valid_modes, mapped_names);
+	if (uinfo->value.enumerated.item >= valid_modes)
+		uinfo->value.enumerated.item = valid_modes - 1;
+
+	strcpy(uinfo->value.enumerated.name,
+	       mode_names[mode_map[uinfo->value.enumerated.item]]);
+
+	return 0;
 }
 
 static int snd_asihpi_cmode_get(struct snd_kcontrol *kcontrol,
@@ -2358,8 +2300,8 @@ static int snd_asihpi_cmode_put(struct snd_kcontrol *kcontrol,
 }
 
 
-static int snd_asihpi_cmode_add(struct snd_card_asihpi *asihpi,
-				struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_cmode_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
 	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
@@ -2376,17 +2318,12 @@ static int snd_asihpi_cmode_add(struct snd_card_asihpi *asihpi,
 /*------------------------------------------------------------
    Sampleclock source  controls
  ------------------------------------------------------------*/
-static const char * const sampleclock_sources[] = {
+static char *sampleclock_sources[MAX_CLOCKSOURCES] = {
 	"N/A", "Local PLL", "Digital Sync", "Word External", "Word Header",
 	"SMPTE", "Digital1", "Auto", "Network", "Invalid",
-	"Prev Module", "BLU-Link",
+	"Prev Module",
 	"Digital2", "Digital3", "Digital4", "Digital5",
 	"Digital6", "Digital7", "Digital8"};
-
-	/* Number of strings must match expected enumerated values */
-	compile_time_assert(
-		(ARRAY_SIZE(sampleclock_sources) == MAX_CLOCKSOURCES),
-		assert_sampleclock_sources_size);
 
 static int snd_asihpi_clksrc_info(struct snd_kcontrol *kcontrol,
 				  struct snd_ctl_elem_info *uinfo)
@@ -2441,8 +2378,7 @@ static int snd_asihpi_clksrc_put(struct snd_kcontrol *kcontrol,
 	struct snd_card_asihpi *asihpi =
 			(struct snd_card_asihpi *)(kcontrol->private_data);
 	struct clk_cache *clkcache = &asihpi->cc;
-	unsigned int item;
-	int change;
+	int change, item;
 	u32 h_control = kcontrol->private_value;
 
 	change = 1;
@@ -2532,22 +2468,18 @@ static int snd_asihpi_clkrate_get(struct snd_kcontrol *kcontrol,
 	return 0;
 }
 
-static int snd_asihpi_sampleclock_add(struct snd_card_asihpi *asihpi,
-				      struct hpi_control *hpi_ctl)
+static int __devinit snd_asihpi_sampleclock_add(struct snd_card_asihpi *asihpi,
+					struct hpi_control *hpi_ctl)
 {
-	struct snd_card *card;
+	struct snd_card *card = asihpi->card;
 	struct snd_kcontrol_new snd_control;
 
-	struct clk_cache *clkcache;
+	struct clk_cache *clkcache = &asihpi->cc;
 	u32 hSC =  hpi_ctl->h_control;
 	int has_aes_in = 0;
 	int i, j;
 	u16 source;
 
-	if (snd_BUG_ON(!asihpi))
-		return -EINVAL;
-	card = asihpi->card;
-	clkcache = &asihpi->cc;
 	snd_control.private_value = hpi_ctl->h_control;
 
 	clkcache->has_local = 0;
@@ -2613,9 +2545,9 @@ static int snd_asihpi_sampleclock_add(struct snd_card_asihpi *asihpi,
    Mixer
  ------------------------------------------------------------*/
 
-static int snd_card_asihpi_mixer_new(struct snd_card_asihpi *asihpi)
+static int __devinit snd_card_asihpi_mixer_new(struct snd_card_asihpi *asihpi)
 {
-	struct snd_card *card;
+	struct snd_card *card = asihpi->card;
 	unsigned int idx = 0;
 	unsigned int subindex = 0;
 	int err;
@@ -2623,11 +2555,10 @@ static int snd_card_asihpi_mixer_new(struct snd_card_asihpi *asihpi)
 
 	if (snd_BUG_ON(!asihpi))
 		return -EINVAL;
-	card = asihpi->card;
 	strcpy(card->mixername, "Asihpi Mixer");
 
 	err =
-	    hpi_mixer_open(asihpi->hpi->adapter->index,
+	    hpi_mixer_open(asihpi->adapter_index,
 			  &asihpi->h_mixer);
 	hpi_handle_error(err);
 	if (err)
@@ -2649,7 +2580,7 @@ static int snd_card_asihpi_mixer_new(struct snd_card_asihpi *asihpi)
 		if (err) {
 			if (err == HPI_ERROR_CONTROL_DISABLED) {
 				if (mixer_dump)
-					dev_info(&asihpi->pci->dev,
+					snd_printk(KERN_INFO
 						   "Disabled HPI Control(%d)\n",
 						   idx);
 				continue;
@@ -2714,8 +2645,9 @@ static int snd_card_asihpi_mixer_new(struct snd_card_asihpi *asihpi)
 		case HPI_CONTROL_COMPANDER:
 		default:
 			if (mixer_dump)
-				dev_info(&asihpi->pci->dev,
-					"Untranslated HPI Control (%d) %d %d %d %d %d\n",
+				snd_printk(KERN_INFO
+					"Untranslated HPI Control"
+					"(%d) %d %d %d %d %d\n",
 					idx,
 					hpi_ctl.control_type,
 					hpi_ctl.src_node_type,
@@ -2723,14 +2655,14 @@ static int snd_card_asihpi_mixer_new(struct snd_card_asihpi *asihpi)
 					hpi_ctl.dst_node_type,
 					hpi_ctl.dst_node_index);
 			continue;
-		}
+		};
 		if (err < 0)
 			return err;
 	}
 	if (HPI_ERROR_INVALID_OBJ_INDEX != err)
 		hpi_handle_error(err);
 
-	dev_info(&asihpi->pci->dev, "%d mixer controls found\n", idx);
+	snd_printk(KERN_INFO "%d mixer controls found\n", idx);
 
 	return 0;
 }
@@ -2744,33 +2676,24 @@ snd_asihpi_proc_read(struct snd_info_entry *entry,
 			struct snd_info_buffer *buffer)
 {
 	struct snd_card_asihpi *asihpi = entry->private_data;
+	u16 version;
 	u32 h_control;
 	u32 rate = 0;
 	u16 source = 0;
-
-	u16 num_outstreams;
-	u16 num_instreams;
-	u16 version;
-	u32 serial_number;
-	u16 type;
-
 	int err;
 
 	snd_iprintf(buffer, "ASIHPI driver proc file\n");
-
-	hpi_handle_error(hpi_adapter_get_info(asihpi->hpi->adapter->index,
-			&num_outstreams, &num_instreams,
-			&version, &serial_number, &type));
-
 	snd_iprintf(buffer,
-			"Adapter type ASI%4X\nHardware Index %d\n"
-			"%d outstreams\n%d instreams\n",
-			type, asihpi->hpi->adapter->index,
-			num_outstreams, num_instreams);
+		"adapter ID=%4X\n_index=%d\n"
+		"num_outstreams=%d\n_num_instreams=%d\n",
+		asihpi->type, asihpi->adapter_index,
+		asihpi->num_outstreams, asihpi->num_instreams);
 
+	version = asihpi->version;
 	snd_iprintf(buffer,
-		"Serial#%d\nHardware version %c%d\nDSP code version %03d\n",
-		serial_number, ((version >> 3) & 0xf) + 'A', version & 0x7,
+		"serial#=%d\n_hw version %c%d\nDSP code version %03d\n",
+		asihpi->serial_number, ((version >> 3) & 0xf) + 'A',
+		version & 0x7,
 		((version >> 13) * 100) + ((version >> 7) & 0x3f));
 
 	err = hpi_mixer_get_control(asihpi->h_mixer,
@@ -2778,16 +2701,19 @@ snd_asihpi_proc_read(struct snd_info_entry *entry,
 				  HPI_CONTROL_SAMPLECLOCK, &h_control);
 
 	if (!err) {
-		err = hpi_sample_clock_get_sample_rate(h_control, &rate);
+		err = hpi_sample_clock_get_sample_rate(
+					h_control, &rate);
 		err += hpi_sample_clock_get_source(h_control, &source);
 
 		if (!err)
-			snd_iprintf(buffer, "Sample Clock %dHz, source %s\n",
+			snd_iprintf(buffer, "sample_clock=%d_hz, source %s\n",
 			rate, sampleclock_sources[source]);
 	}
+
 }
 
-static void snd_asihpi_proc_init(struct snd_card_asihpi *asihpi)
+
+static void __devinit snd_asihpi_proc_init(struct snd_card_asihpi *asihpi)
 {
 	struct snd_info_entry *entry;
 
@@ -2829,11 +2755,14 @@ static int snd_asihpi_hpi_ioctl(struct snd_hwdep *hw, struct file *file,
 /* results in /dev/snd/hwC#D0 file for each card with index #
    also /proc/asound/hwdep will contain '#-00: asihpi (HPI) for each card'
 */
-static int snd_asihpi_hpi_new(struct snd_card_asihpi *asihpi, int device)
+static int __devinit snd_asihpi_hpi_new(struct snd_card_asihpi *asihpi,
+	int device, struct snd_hwdep **rhwdep)
 {
 	struct snd_hwdep *hw;
 	int err;
 
+	if (rhwdep)
+		*rhwdep = NULL;
 	err = snd_hwdep_new(asihpi->card, "HPI", device, &hw);
 	if (err < 0)
 		return err;
@@ -2843,102 +2772,121 @@ static int snd_asihpi_hpi_new(struct snd_card_asihpi *asihpi, int device)
 	hw->ops.ioctl = snd_asihpi_hpi_ioctl;
 	hw->ops.release = snd_asihpi_hpi_release;
 	hw->private_data = asihpi;
+	if (rhwdep)
+		*rhwdep = hw;
 	return 0;
 }
 
 /*------------------------------------------------------------
    CARD
  ------------------------------------------------------------*/
-static int snd_asihpi_probe(struct pci_dev *pci_dev,
-			    const struct pci_device_id *pci_id)
+static int __devinit snd_asihpi_probe(struct pci_dev *pci_dev,
+				       const struct pci_device_id *pci_id)
 {
 	int err;
-	struct hpi_adapter *hpi;
+
+	u16 version;
+	int pcm_substreams;
+
+	struct hpi_adapter *hpi_card;
 	struct snd_card *card;
 	struct snd_card_asihpi *asihpi;
 
 	u32 h_control;
 	u32 h_stream;
-	u32 adapter_index;
 
 	static int dev;
 	if (dev >= SNDRV_CARDS)
 		return -ENODEV;
 
-	/* Should this be enable[hpi->index] ? */
+	/* Should this be enable[hpi_card->index] ? */
 	if (!enable[dev]) {
 		dev++;
 		return -ENOENT;
 	}
 
-	/* Initialise low-level HPI driver */
 	err = asihpi_adapter_probe(pci_dev, pci_id);
 	if (err < 0)
 		return err;
 
-	hpi = pci_get_drvdata(pci_dev);
-	adapter_index = hpi->adapter->index;
+	hpi_card = pci_get_drvdata(pci_dev);
 	/* first try to give the card the same index as its hardware index */
-	err = snd_card_new(&pci_dev->dev, adapter_index, id[adapter_index],
-			   THIS_MODULE, sizeof(struct snd_card_asihpi), &card);
+	err = snd_card_create(hpi_card->index,
+			      id[hpi_card->index], THIS_MODULE,
+			      sizeof(struct snd_card_asihpi),
+			      &card);
 	if (err < 0) {
 		/* if that fails, try the default index==next available */
-		err = snd_card_new(&pci_dev->dev, index[dev], id[dev],
-				   THIS_MODULE, sizeof(struct snd_card_asihpi),
-				   &card);
+		err =
+		    snd_card_create(index[dev], id[dev],
+				    THIS_MODULE,
+				    sizeof(struct snd_card_asihpi),
+				    &card);
 		if (err < 0)
 			return err;
-		dev_warn(&pci_dev->dev, "Adapter index %d->ALSA index %d\n",
-			adapter_index, card->number);
+		snd_printk(KERN_WARNING
+			"**** WARNING **** Adapter index %d->ALSA index %d\n",
+			hpi_card->index, card->number);
 	}
 
-	asihpi = card->private_data;
+	snd_card_set_dev(card, &pci_dev->dev);
+
+	asihpi = (struct snd_card_asihpi *) card->private_data;
 	asihpi->card = card;
 	asihpi->pci = pci_dev;
-	asihpi->hpi = hpi;
-	hpi->snd_card = card;
+	asihpi->adapter_index = hpi_card->index;
+	hpi_handle_error(hpi_adapter_get_info(
+				 asihpi->adapter_index,
+				 &asihpi->num_outstreams,
+				 &asihpi->num_instreams,
+				 &asihpi->version,
+				 &asihpi->serial_number, &asihpi->type));
 
-	err = hpi_adapter_get_property(adapter_index,
+	version = asihpi->version;
+	snd_printk(KERN_INFO "adapter ID=%4X index=%d num_outstreams=%d "
+			"num_instreams=%d S/N=%d\n"
+			"Hw Version %c%d DSP code version %03d\n",
+			asihpi->type, asihpi->adapter_index,
+			asihpi->num_outstreams,
+			asihpi->num_instreams, asihpi->serial_number,
+			((version >> 3) & 0xf) + 'A',
+			version & 0x7,
+			((version >> 13) * 100) + ((version >> 7) & 0x3f));
+
+	pcm_substreams = asihpi->num_outstreams;
+	if (pcm_substreams < asihpi->num_instreams)
+		pcm_substreams = asihpi->num_instreams;
+
+	err = hpi_adapter_get_property(asihpi->adapter_index,
 		HPI_ADAPTER_PROPERTY_CAPS1,
 		NULL, &asihpi->support_grouping);
 	if (err)
 		asihpi->support_grouping = 0;
 
-	err = hpi_adapter_get_property(adapter_index,
+	err = hpi_adapter_get_property(asihpi->adapter_index,
 		HPI_ADAPTER_PROPERTY_CAPS2,
 		&asihpi->support_mrx, NULL);
 	if (err)
 		asihpi->support_mrx = 0;
 
-	err = hpi_adapter_get_property(adapter_index,
+	err = hpi_adapter_get_property(asihpi->adapter_index,
 		HPI_ADAPTER_PROPERTY_INTERVAL,
 		NULL, &asihpi->update_interval_frames);
 	if (err)
 		asihpi->update_interval_frames = 512;
 
-	if (hpi->interrupt_mode) {
-		asihpi->pcm_start = snd_card_asihpi_pcm_int_start;
-		asihpi->pcm_stop = snd_card_asihpi_pcm_int_stop;
-		tasklet_init(&asihpi->t, snd_card_asihpi_int_task,
-			(unsigned long)hpi);
-		hpi->interrupt_callback = snd_card_asihpi_isr;
-	} else {
-		asihpi->pcm_start = snd_card_asihpi_pcm_timer_start;
-		asihpi->pcm_stop = snd_card_asihpi_pcm_timer_stop;
-	}
+	if (!asihpi->support_mmap)
+		asihpi->update_interval_frames *= 2;
 
-	hpi_handle_error(hpi_instream_open(adapter_index,
+	hpi_handle_error(hpi_instream_open(asihpi->adapter_index,
 			     0, &h_stream));
 
 	err = hpi_instream_host_buffer_free(h_stream);
-	asihpi->can_dma = (!err);
+	asihpi->support_mmap = (!err);
 
 	hpi_handle_error(hpi_instream_close(h_stream));
 
-	if (!asihpi->can_dma)
-		asihpi->update_interval_frames *= 2;
-
-	err = hpi_adapter_get_property(adapter_index,
+	err = hpi_adapter_get_property(asihpi->adapter_index,
 		HPI_ADAPTER_PROPERTY_CURCHANNELS,
 		&asihpi->in_max_chans, &asihpi->out_max_chans);
 	if (err) {
@@ -2946,30 +2894,20 @@ static int snd_asihpi_probe(struct pci_dev *pci_dev,
 		asihpi->out_max_chans = 2;
 	}
 
-	if (asihpi->out_max_chans > 2) { /* assume LL mode */
-		asihpi->out_min_chans = asihpi->out_max_chans;
-		asihpi->in_min_chans = asihpi->in_max_chans;
-		asihpi->support_grouping = 0;
-	} else {
-		asihpi->out_min_chans = 1;
-		asihpi->in_min_chans = 1;
-	}
-
-	dev_info(&pci_dev->dev, "Has dma:%d, grouping:%d, mrx:%d, uif:%d\n",
-			asihpi->can_dma,
+	snd_printk(KERN_INFO "supports mmap:%d grouping:%d mrx:%d\n",
+			asihpi->support_mmap,
 			asihpi->support_grouping,
-			asihpi->support_mrx,
-			asihpi->update_interval_frames
+			asihpi->support_mrx
 	      );
 
-	err = snd_card_asihpi_pcm_new(asihpi, 0);
+	err = snd_card_asihpi_pcm_new(asihpi, 0, pcm_substreams);
 	if (err < 0) {
-		dev_err(&pci_dev->dev, "pcm_new failed\n");
+		snd_printk(KERN_ERR "pcm_new failed\n");
 		goto __nodev;
 	}
 	err = snd_card_asihpi_mixer_new(asihpi);
 	if (err < 0) {
-		dev_err(&pci_dev->dev, "mixer_new failed\n");
+		snd_printk(KERN_ERR "mixer_new failed\n");
 		goto __nodev;
 	}
 
@@ -2985,46 +2923,40 @@ static int snd_asihpi_probe(struct pci_dev *pci_dev,
 
 	/* always create, can be enabled or disabled dynamically
 	    by enable_hwdep  module param*/
-	snd_asihpi_hpi_new(asihpi, 0);
+	snd_asihpi_hpi_new(asihpi, 0, NULL);
 
-	strcpy(card->driver, "ASIHPI");
+	if (asihpi->support_mmap)
+		strcpy(card->driver, "ASIHPI-MMAP");
+	else
+		strcpy(card->driver, "ASIHPI");
 
-	sprintf(card->shortname, "AudioScience ASI%4X",
-			asihpi->hpi->adapter->type);
+	sprintf(card->shortname, "AudioScience ASI%4X", asihpi->type);
 	sprintf(card->longname, "%s %i",
-			card->shortname, adapter_index);
+			card->shortname, asihpi->adapter_index);
 	err = snd_card_register(card);
 
 	if (!err) {
+		hpi_card->snd_card_asihpi = card;
 		dev++;
 		return 0;
 	}
 __nodev:
 	snd_card_free(card);
-	dev_err(&pci_dev->dev, "snd_asihpi_probe error %d\n", err);
+	snd_printk(KERN_ERR "snd_asihpi_probe error %d\n", err);
 	return err;
 
 }
 
-static void snd_asihpi_remove(struct pci_dev *pci_dev)
+static void __devexit snd_asihpi_remove(struct pci_dev *pci_dev)
 {
-	struct hpi_adapter *hpi = pci_get_drvdata(pci_dev);
-	struct snd_card_asihpi *asihpi = hpi->snd_card->private_data;
+	struct hpi_adapter *hpi_card = pci_get_drvdata(pci_dev);
 
-	/* Stop interrupts */
-	if (hpi->interrupt_mode) {
-		hpi->interrupt_callback = NULL;
-		hpi_handle_error(hpi_adapter_set_property(hpi->adapter->index,
-			HPI_ADAPTER_PROPERTY_IRQ_RATE, 0, 0));
-		tasklet_kill(&asihpi->t);
-	}
-
-	snd_card_free(hpi->snd_card);
-	hpi->snd_card = NULL;
+	snd_card_free(hpi_card->snd_card_asihpi);
+	hpi_card->snd_card_asihpi = NULL;
 	asihpi_adapter_remove(pci_dev);
 }
 
-static const struct pci_device_id asihpi_pci_tbl[] = {
+static DEFINE_PCI_DEVICE_TABLE(asihpi_pci_tbl) = {
 	{HPI_PCI_VENDOR_ID_TI, HPI_PCI_DEV_ID_DSP6205,
 		HPI_PCI_VENDOR_ID_AUDIOSCIENCE, PCI_ANY_ID, 0, 0,
 		(kernel_ulong_t)HPI_6205},
@@ -3036,10 +2968,14 @@ static const struct pci_device_id asihpi_pci_tbl[] = {
 MODULE_DEVICE_TABLE(pci, asihpi_pci_tbl);
 
 static struct pci_driver driver = {
-	.name = KBUILD_MODNAME,
+	.name = "asihpi",
 	.id_table = asihpi_pci_tbl,
 	.probe = snd_asihpi_probe,
-	.remove = snd_asihpi_remove,
+	.remove = __devexit_p(snd_asihpi_remove),
+#ifdef CONFIG_PM
+/*	.suspend = snd_asihpi_suspend,
+	.resume = snd_asihpi_resume, */
+#endif
 };
 
 static int __init snd_asihpi_init(void)

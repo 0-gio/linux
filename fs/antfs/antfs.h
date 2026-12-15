@@ -173,8 +173,10 @@ extern struct _logger_priv *global_logger;
 #include "inode.h"
 #include "lcnalloc.h"
 
-/** Do not allocate MFT records smaller than 24. They are special... */
-#define RESERVED_MFT_RECORDS   24
+/** Do not allocate MFT records smaller than 32. Up to 24 are special inodes.
+ *  Keep the next 16 records free as a reserve for windows.
+ */
+#define RESERVED_MFT_RECORDS   32
 /** If we need to extend MFT $DATA, allocate 1 << this number of MFT records at
  *  once. This is to reduce MFT fragmentation.
  *
@@ -182,6 +184,11 @@ extern struct _logger_priv *global_logger;
  *        @ntfs_mft_data_extend_allocation.
  */
 #define MFT_DATA_BURST_ALLOC_SHIFT   7
+
+/** leave a few clusters free, so windows can use them for chkdsk logs and
+ *  other stuff
+ */
+#define ANTFS_RESERVED_MEMORY (1<<21)
 
 #define IN_KERNEL_VERSION(a, b) ( \
 	(LINUX_VERSION_CODE >= KERNEL_VERSION(a, b, 0)) && \
@@ -309,7 +316,7 @@ void antfs_inode_init_symlink(struct inode *inode);
 
 void antfs_parse_options(struct antfs_sb_info *sbi, char *data);
 
-int antfs_inode_init(struct inode *inode);
+int antfs_inode_init(struct inode **inode, enum antfs_inode_init_mode create);
 
 void antfs_sbi_destroy(struct antfs_sb_info *sbi);
 
@@ -336,4 +343,11 @@ static inline void set_nlink(struct inode *inode, unsigned int nlink)
 }
 #endif
 
+static inline s64 antfs_reserved_clusters(struct ntfs_volume *vol)
+{
+	if (vol->cluster_size >= ANTFS_RESERVED_MEMORY)
+		return 1;
+	else
+		return ANTFS_RESERVED_MEMORY >> vol->cluster_size_bits;
+}
 #endif /* _FS_NTFSAVM_H */

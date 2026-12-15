@@ -44,31 +44,31 @@
 #endif /*--- #else ---*/ /*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
 
 struct _ar7wdt_command_queue {
-	unsigned int rd, wr;
-	unsigned char cmd[8];
+    unsigned int rd, wr;
+    unsigned char cmd[8];
 };
 
 struct _ar7wdt_appl_data {
-	char Name[MAX_WDT_NAME_LEN + 1];
-	unsigned int default_time;
+    char Name[MAX_WDT_NAME_LEN + 1];
+    unsigned int default_time;
 	struct timer_list Timer;
-	unsigned int *pf_owner;
-	struct fasync_struct *fasync;
+    unsigned int *pf_owner;
+    struct fasync_struct *fasync;
 	wait_queue_head_t wait_queue;
 	unsigned int  wait_condition;
-	unsigned long req_jiffies;
-	unsigned long avg_trigger;
-	unsigned long pagefaults;
-	unsigned int  crashflag;
+    unsigned long req_jiffies;
+    unsigned long avg_trigger;
+    unsigned long pagefaults;
+    unsigned int  crashflag;
 };
 
 struct _ar7wdt_data {
-	volatile unsigned int mask;
-	volatile unsigned int triggered;
-	volatile unsigned int requested;
-	volatile unsigned int states; /*--- timer schon einmal erfolglos abgelaufen ---*/
-	volatile unsigned int last_hw_wd_trigger;
-	struct _ar7wdt_appl_data appl[MAX_WDT_APPLS + 1];
+    volatile unsigned int mask;
+    volatile unsigned int triggered;
+    volatile unsigned int requested;
+    volatile unsigned int states; /*--- timer schon einmal erfolglos abgelaufen ---*/
+    volatile unsigned int last_hw_wd_trigger;
+    struct _ar7wdt_appl_data appl[MAX_WDT_APPLS + 1];
 #if MAX_WDT_APPLS > 31
 #error MAX_WDT_APPLS darf maximal 31 sein
 #endif
