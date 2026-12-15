@@ -1,4 +1,7 @@
-/* Copyright (c) 2013-2017, The Linux Foundation. All rights reserved.
+/*
+ * Copyright (c) 2013-2017, The Linux Foundation. All rights reserved.
+ *
+ * Copyright (c) 2023 Qualcomm Innovation Center, Inc. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -23,7 +26,6 @@
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <linux/kmemcheck.h>
 #include <linux/mm.h>
 #include <linux/interrupt.h>
 #include <linux/in.h>
@@ -40,9 +42,9 @@
 #include <linux/prefetch.h>
 #include <linux/if.h>
 
-#define SKB_RECYCLE_SIZE	2304
+#define SKB_RECYCLE_SIZE	CONFIG_SKB_RECYCLE_SIZE
 #define SKB_RECYCLE_MIN_SIZE	SKB_RECYCLE_SIZE
-#define SKB_RECYCLE_MAX_SIZE	(3904 - NET_SKB_PAD)
+#define SKB_RECYCLE_MAX_SIZE	SKB_RECYCLE_SIZE
 #define SKB_RECYCLE_MAX_SKBS	1024
 
 #define SKB_RECYCLE_SPARE_MAX_SKBS		256
@@ -127,6 +129,9 @@ static inline bool consume_skb_can_recycle(const struct sk_buff *skb,
 	if (unlikely(skb_shinfo(skb)->tx_flags & SKBTX_DEV_ZEROCOPY))
 		return false;
 
+	if (unlikely(skb->head_frag))
+		return false;
+
 	if (unlikely(skb_is_nonlinear(skb)))
 		return false;
 
@@ -153,18 +158,25 @@ static inline bool consume_skb_can_recycle(const struct sk_buff *skb,
 	if (unlikely(skb_pfmemalloc(skb)))
 		return false;
 
+	if (skb->active_extensions)
+		return false;
+
 	return true;
 }
 
 #ifdef CONFIG_SKB_RECYCLER
 void __init skb_recycler_init(void);
-struct sk_buff *skb_recycler_alloc(struct net_device *dev, unsigned int length);
+struct sk_buff *skb_recycler_alloc(struct net_device *dev, unsigned int length, bool reset_skb);
 bool skb_recycler_consume(struct sk_buff *skb);
+bool skb_recycler_consume_list_fast(struct sk_buff_head *skb_list);
 void skb_recycler_print_all_lists(void);
+void skb_recycler_clear_flags(struct sk_buff *skb);
 #else
 #define skb_recycler_init()  {}
-#define skb_recycler_alloc(dev, len) NULL
+#define skb_recycler_alloc(dev, len, reset_skb) NULL
 #define skb_recycler_consume(skb) false
+#define skb_recycler_consume_list_fast(skb_list) false
 #define skb_recycler_print_all_lists() false
+#define skb_recycler_clear_flags(skb) {}
 #endif
 #endif

@@ -1,4 +1,5 @@
-/* Copyright (c) 2015, The Linux Foundation. All rights reserved.
+/*
+ * Copyright (c) 2015, The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -30,9 +31,11 @@ void _skbuff_debugobj_sum_validate(struct sk_buff *skb, const char *var,
 				   const char *src, int line, const char *fxn);
 void skbuff_debugobj_sum_update(struct sk_buff *skb);
 void skbuff_debugobj_print_skb(const struct sk_buff *skb);
+
 void skbuff_debugobj_print_skb_list(const struct sk_buff *skb_list,
 				    const char *list_title, int cpu);
 void skbuff_debugobj_register_callback(void);
+
 #else
 static inline void skbuff_debugobj_init_and_activate(struct sk_buff *skb) { }
 static inline void skbuff_debugobj_activate(struct sk_buff *skb) { }
@@ -41,6 +44,8 @@ static inline void skbuff_debugobj_destroy(struct sk_buff *skb) { }
 static inline void skbuff_debugobj_sum_validate(struct sk_buff *skb) { }
 static inline void skbuff_debugobj_sum_update(struct sk_buff *skb) { }
 static inline void skbuff_debugobj_print_skb(const struct sk_buff *skb) { }
+
+
 static inline void skbuff_debugobj_print_skb_list
 	(const struct sk_buff *skb_list, const char *list_title, int cpu) { }
 static inline void skbuff_debugobj_register_callback(void) { }

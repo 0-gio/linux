@@ -20,9 +20,9 @@
 #include "ipq-mbox.h"
 #include "ipq-adss.h"
 
-#define NUM_BUFFERS(hw)		(hw == IPQ4019 ? 2 : 40)
-#define LOOPBACK_SKIP_COUNT(hw)	\
-		(ipq_get_mbox_descs_duplicate(NUM_BUFFERS(hw)) * 3)
+#define NUM_BUFFERS		40
+#define LOOPBACK_SKIP_COUNT	\
+		(ipq_get_mbox_descs_duplicate(NUM_BUFFERS) * 3)
 
 #define IPQ_PCM_SAMPLES_PER_10MS(rate) ((rate / 1000) * 10)
 
@@ -33,7 +33,6 @@
  * unused. So in this case too, So the number of bytes is 4
  */
 #define IPQ8074_PCM_BYTES_PER_SAMPLE(bw) (bw == 8 ? 2 : 4)
-#define IPQ4019_PCM_BYTES_PER_SAMPLE(bit_width) (4)
 #define IPQ_PCM_BYTES_PER_SAMPLE_MAX	4
 
 #define IPQ_PCM_MAX_SLOTS	4

@@ -1,14 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2012-2014, The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 and
- * only version 2 as published by the Free Software Foundation.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
+ * Copyright (c) 2012-2014, 2021 The Linux Foundation. All rights reserved.
  */
 
 #include <linux/dmaengine.h>
@@ -32,10 +24,10 @@ void qce_clear_bam_transaction(struct qce_device *qce)
 }
 
 static int qce_dma_prep_cmd_sg(struct qce_device *qce, struct dma_chan *chan,
-				struct qcom_bam_sgl *qce_bam_sgl,
-			   int qce_sgl_cnt, unsigned long flags,
-			   enum dma_transfer_direction dir,
-			   dma_async_tx_callback cb, void *cb_param)
+				struct scatterlist *qce_bam_sgl,
+				int qce_sgl_cnt, unsigned long flags,
+				enum dma_transfer_direction dir,
+				dma_async_tx_callback cb, void *cb_param)
 {
 	struct dma_async_tx_descriptor *dma_desc;
 	dma_cookie_t cookie;
@@ -46,26 +38,22 @@ static int qce_dma_prep_cmd_sg(struct qce_device *qce, struct dma_chan *chan,
 	if (!qce_bam_sgl || !qce_sgl_cnt)
 		return -EINVAL;
 
-	if (!qcom_bam_map_sg(qce->dev, qce_bam_sgl,
+	if (!dma_map_sg(qce->dev, qce_bam_sgl,
 				qce_sgl_cnt, dir)) {
 		dev_err(qce->dev, "failure in mapping sgl for cmd desc\n");
 		return -ENOMEM;
 	}
 
-	desc->bam_desc_data.dir = dir;
-	desc->bam_desc_data.sgl_cnt = qce_sgl_cnt;
-	desc->bam_desc_data.bam_sgl = qce_bam_sgl;
-
-	dma_desc = dmaengine_prep_dma_custom_mapping(chan, &desc->bam_desc_data, flags);
+	dma_desc = dmaengine_prep_slave_sg(chan, qce_bam_sgl, qce_sgl_cnt,
+						dir, flags);
 	if (!dma_desc) {
 		pr_err("%s:failure in prep cmd desc\n",__func__);
-		qcom_bam_unmap_sg(qce->dev, qce_bam_sgl, qce_sgl_cnt, dir);
+		dma_unmap_sg(qce->dev, qce_bam_sgl, qce_sgl_cnt, dir);
 		kfree(desc);
 		return -EINVAL;
 	}
 
 	desc->dma_desc = dma_desc;
-
 	desc->dma_desc->callback = cb;
 	desc->dma_desc->callback_param = cb_param;
 
@@ -74,23 +62,38 @@ static int qce_dma_prep_cmd_sg(struct qce_device *qce, struct dma_chan *chan,
 	return dma_submit_error(cookie);
 }
 
-int qce_submit_cmd_desc(struct qce_device *qce)
+int qce_submit_cmd_desc(struct qce_device *qce, unsigned long flags)
 {
 	struct qce_bam_transaction *qce_bam_txn = qce->dma.qce_bam_txn;
-	struct dma_chan *rxchan = qce->dma.rxchan;
+	struct dma_chan *chan = qce->dma.rxchan;
+	unsigned long desc_flags;
 	int ret = 0;
+
+	if(flags & QCE_DMA_DESC_FLAG_LOCK)
+		desc_flags = DMA_PREP_CMD | DMA_PREP_LOCK;
+	else if (flags & QCE_DMA_DESC_FLAG_UNLOCK)
+		desc_flags = DMA_PREP_CMD | DMA_PREP_UNLOCK;
+	else
+		desc_flags = DMA_PREP_CMD;
 
 	/* For command descriptor always use consumer pipe
 	 * it recomended as per HPG
 	 */
+
 	if (qce_bam_txn->qce_read_sgl_cnt) {
-		ret = qce_dma_prep_cmd_sg(qce, rxchan, qce_bam_txn->qce_reg_read_sgl,
-				qce_bam_txn->qce_read_sgl_cnt, 0, DMA_DEV_TO_MEM, NULL, NULL);
+		ret = qce_dma_prep_cmd_sg(qce, chan,
+					qce_bam_txn->qce_reg_read_sgl,
+					qce_bam_txn->qce_read_sgl_cnt,
+					desc_flags, DMA_DEV_TO_MEM,
+					NULL, NULL);
 	}
 
 	if (qce_bam_txn->qce_write_sgl_cnt) {
-		ret = qce_dma_prep_cmd_sg(qce, rxchan, qce_bam_txn->qce_reg_write_sgl,
-				qce_bam_txn->qce_write_sgl_cnt, 0, DMA_MEM_TO_DEV, NULL, NULL);
+		ret = qce_dma_prep_cmd_sg(qce, chan,
+					qce_bam_txn->qce_reg_write_sgl,
+					qce_bam_txn->qce_write_sgl_cnt,
+					desc_flags, DMA_MEM_TO_DEV,
+					NULL, NULL);
 	}
 
 	if (ret) {
@@ -103,24 +106,26 @@ int qce_submit_cmd_desc(struct qce_device *qce)
 	return ret;
 }
 
-static void qce_prep_dma_command_desc(struct qce_device *qce, struct qce_dma_data *dma,
-		bool read, unsigned int addr, void *buff, int size, int flags)
+static void qce_prep_dma_command_desc(struct qce_device *qce,
+		struct qce_dma_data *dma, bool read, unsigned int addr,
+		void *buff, int size)
 {
-	int qce_bam_ce_size;
+	int qce_bam_ce_size, cnt, index;
 	struct bam_cmd_element *qce_bam_ce_buffer;
 	struct qce_bam_transaction *qce_bam_txn = dma->qce_bam_txn;
 
-	qce_bam_ce_buffer = &qce_bam_txn->qce_bam_ce[qce_bam_txn->qce_bam_ce_index];
-	if (read) {
-		qcom_prep_bam_ce(qce_bam_ce_buffer, addr, BAM_READ_COMMAND,
-				QCE_REG_BUF_DMA_ADDR(qce, (unsigned int *)buff));
+	index = qce_bam_txn->qce_bam_ce_index;
+	qce_bam_ce_buffer = &qce_bam_txn->qce_bam_ce[index];
+	if (read)
+		bam_prep_ce(qce_bam_ce_buffer, addr, BAM_READ_COMMAND,
+				QCE_REG_BUF_DMA_ADDR(qce,
+					(unsigned int *)buff));
+	else
+		bam_prep_ce_le32(qce_bam_ce_buffer, addr, BAM_WRITE_COMMAND,
+				 *((__le32 *)buff));
 
-	} else {
-		qcom_prep_bam_ce(qce_bam_ce_buffer, addr, BAM_WRITE_COMMAND,
-				*(unsigned int *)buff);
-	}
-
 	if (read) {
+		cnt = qce_bam_txn->qce_read_sgl_cnt;
 		qce_bam_ce_buffer = &qce_bam_txn->qce_bam_ce
 			[qce_bam_txn->qce_pre_bam_ce_index];
 		qce_bam_txn->qce_bam_ce_index += size;
@@ -128,23 +133,15 @@ static void qce_prep_dma_command_desc(struct qce_device *qce, struct qce_dma_dat
 				qce_bam_txn->qce_pre_bam_ce_index) *
 			sizeof(struct bam_cmd_element);
 
-		sg_set_buf(&qce_bam_txn->qce_reg_read_sgl[qce_bam_txn->qce_read_sgl_cnt].sgl,
+		sg_set_buf(&qce_bam_txn->qce_reg_read_sgl[cnt],
 				qce_bam_ce_buffer,
 				qce_bam_ce_size);
-		if (flags & QCE_DMA_DESC_FLAG_LOCK) {
-			qce_bam_txn->qce_reg_read_sgl[qce_bam_txn->qce_read_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD | DESC_FLAG_LOCK;
-		} else if (flags & QCE_DMA_DESC_FLAG_UNLOCK) {
-			qce_bam_txn->qce_reg_read_sgl[qce_bam_txn->qce_read_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD | DESC_FLAG_UNLOCK;
-		} else {
-			qce_bam_txn->qce_reg_read_sgl[qce_bam_txn->qce_read_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD;
-		}
 
-		qce_bam_txn->qce_read_sgl_cnt++;
-		qce_bam_txn->qce_pre_bam_ce_index = qce_bam_txn->qce_bam_ce_index;
+		++qce_bam_txn->qce_read_sgl_cnt;
+		qce_bam_txn->qce_pre_bam_ce_index =
+					qce_bam_txn->qce_bam_ce_index;
 	} else {
+		cnt = qce_bam_txn->qce_write_sgl_cnt;
 		qce_bam_ce_buffer = &qce_bam_txn->qce_bam_ce
 			[qce_bam_txn->qce_pre_bam_ce_index];
 		qce_bam_txn->qce_bam_ce_index += size;
@@ -152,43 +149,34 @@ static void qce_prep_dma_command_desc(struct qce_device *qce, struct qce_dma_dat
 				qce_bam_txn->qce_pre_bam_ce_index) *
 			sizeof(struct bam_cmd_element);
 
-		sg_set_buf(&qce_bam_txn->qce_reg_write_sgl[qce_bam_txn->qce_write_sgl_cnt].sgl,
+		sg_set_buf(&qce_bam_txn->qce_reg_write_sgl[cnt],
 				qce_bam_ce_buffer,
 				qce_bam_ce_size);
-		if (flags & QCE_DMA_DESC_FLAG_LOCK) {
-			qce_bam_txn->qce_reg_write_sgl[qce_bam_txn->qce_write_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD | DESC_FLAG_LOCK;
-		} else if (flags & QCE_DMA_DESC_FLAG_UNLOCK) {
-			qce_bam_txn->qce_reg_write_sgl[qce_bam_txn->qce_write_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD | DESC_FLAG_UNLOCK;
-		} else {
-			qce_bam_txn->qce_reg_write_sgl[qce_bam_txn->qce_write_sgl_cnt].dma_flags =
-				DESC_FLAG_CMD;
-		}
 
-		qce_bam_txn->qce_write_sgl_cnt++;
-		qce_bam_txn->qce_pre_bam_ce_index = qce_bam_txn->qce_bam_ce_index;
+		++qce_bam_txn->qce_write_sgl_cnt;
+		qce_bam_txn->qce_pre_bam_ce_index =
+					qce_bam_txn->qce_bam_ce_index;
 	}
 }
 
 int qce_write_reg_dma(struct qce_device *qce,
-		unsigned int offset, u32 val, int cnt, int flag)
+		unsigned int offset, u32 val, int cnt)
 {
 	void *buff = &val;
 	unsigned int reg_addr = ((unsigned int)(qce->base_dma) + offset);
 
-	qce_prep_dma_command_desc(qce, &qce->dma, false, reg_addr, buff, cnt, flag);
+	qce_prep_dma_command_desc(qce, &qce->dma, false, reg_addr, buff, cnt);
 
 	return 0;
 }
 
 int qce_read_reg_dma(struct qce_device *qce,
-		unsigned int offset, void *buff, int cnt, int flag)
+		unsigned int offset, void *buff, int cnt)
 {
 	unsigned int reg_addr = ((unsigned int)(qce->base_dma) + offset);
 	void *vaddr = qce->reg_read_buf;
 
-	qce_prep_dma_command_desc(qce, &qce->dma, true, reg_addr, vaddr, cnt, flag);
+	qce_prep_dma_command_desc(qce, &qce->dma, true, reg_addr, vaddr, cnt);
 
 	memcpy(buff, vaddr, 4);
 
@@ -203,12 +191,16 @@ struct qce_bam_transaction *qce_alloc_bam_txn(struct qce_dma_data *dma)
 	if (!dma->qce_bam_txn)
 		return NULL;
 
-	dma->qce_bam_txn->qce_desc = kzalloc(sizeof(struct qce_desc_info), GFP_KERNEL);
+	dma->qce_bam_txn->qce_desc = kzalloc(sizeof(struct qce_desc_info),
+						GFP_KERNEL);
 	if (!dma->qce_bam_txn->qce_desc)
 		return NULL;
 
-	qcom_bam_sg_init_table(dma->qce_bam_txn->qce_reg_write_sgl, QCE_BAM_CMD_SGL_SIZE);
-	qcom_bam_sg_init_table(dma->qce_bam_txn->qce_reg_read_sgl, QCE_BAM_CMD_SGL_SIZE);
+	sg_init_table(dma->qce_bam_txn->qce_reg_write_sgl,
+			QCE_BAM_CMD_SGL_SIZE);
+
+	sg_init_table(dma->qce_bam_txn->qce_reg_read_sgl,
+			QCE_BAM_CMD_SGL_SIZE);
 
 	qce_bam_txn = dma->qce_bam_txn;
 
@@ -220,11 +212,11 @@ int qce_dma_request(struct device *dev, struct qce_dma_data *dma)
 	int ret;
 	struct qce_device *qce = container_of(dma, struct qce_device, dma);
 
-	dma->txchan = dma_request_slave_channel_reason(dev, "tx");
+	dma->txchan = dma_request_chan(dev, "tx");
 	if (IS_ERR(dma->txchan))
 		return PTR_ERR(dma->txchan);
 
-	dma->rxchan = dma_request_slave_channel_reason(dev, "rx");
+	dma->rxchan = dma_request_chan(dev, "rx");
 	if (IS_ERR(dma->rxchan)) {
 		ret = PTR_ERR(dma->rxchan);
 		goto error_rx;
@@ -242,15 +234,18 @@ int qce_dma_request(struct device *dev, struct qce_dma_data *dma)
 	if (qce->qce_cmd_desc_enable) {
 		dma->qce_bam_txn = qce_alloc_bam_txn(dma);
 		if (!dma->qce_bam_txn) {
-			pr_err("%s Failed to allocate bam transaction\n",__func__);
+			pr_err("%s Failed to allocate bam transaction\n",
+				__func__);
 			return -ENOMEM;
 		}
 
-		qce->reg_read_buf = dmam_alloc_coherent(qce->dev, QCE_MAX_REG_READ *
+		qce->reg_read_buf = dmam_alloc_coherent(qce->dev,
+					QCE_MAX_REG_READ *
 					sizeof(*qce->reg_read_buf),
 					&qce->reg_read_buf_phys, GFP_KERNEL);
 		if (!qce->reg_read_buf) {
-			pr_err("%s: Failed to allocate reg_read_buf\n",__func__);
+			pr_err("%s: Failed to allocate reg_read_buf\n",
+				__func__);
 			return -ENOMEM;
 		}
 	}
@@ -283,9 +278,11 @@ void qce_dma_release(struct qce_dma_data *dma)
 }
 
 struct scatterlist *
-qce_sgtable_add(struct sg_table *sgt, struct scatterlist *new_sgl)
+qce_sgtable_add(struct sg_table *sgt, struct scatterlist *new_sgl,
+		unsigned int max_len)
 {
 	struct scatterlist *sg = sgt->sgl, *sg_last = NULL;
+	unsigned int new_len;
 
 	while (sg) {
 		if (!sg_page(sg))
@@ -296,13 +293,17 @@ qce_sgtable_add(struct sg_table *sgt, struct scatterlist *new_sgl)
 	if (!sg)
 		return ERR_PTR(-EINVAL);
 
-	while (new_sgl && sg) {
-		sg_set_page(sg, sg_page(new_sgl), new_sgl->length,
-			    new_sgl->offset);
+	while (new_sgl && sg && max_len) {
+		new_len = new_sgl->length > max_len ? max_len : new_sgl->length;
+		sg_set_page(sg, sg_page(new_sgl), new_len, new_sgl->offset);
 		sg_last = sg;
 		sg = sg_next(sg);
 		new_sgl = sg_next(new_sgl);
+		max_len -= new_len;
 	}
+
+	if (!sg_last)
+		return ERR_PTR(-EINVAL);
 
 	return sg_last;
 }

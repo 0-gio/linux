@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
+
+#include <arm64/qcom/Fritz_Box_HW303.dts>
+
+/ {
+	model = "FRITZ!Box 7632";
+
+	avm-hw-revision {
+		compatible = "avm,avm_hw_revision";
+		revision = "303";
+		subrevision = "2";
+	};
+};

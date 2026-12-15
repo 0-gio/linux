@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 #
 # 802.1d Ethernet Bridging
 #
@@ -17,7 +18,7 @@ config BRIDGE
 	  other third party bridge products.
 
 	  In order to use the Ethernet bridge, you'll need the bridge
-	  configuration tools; see <file:Documentation/networking/bridge.txt>
+	  configuration tools; see <file:Documentation/networking/bridge.rst>
 	  for location. Please read the Bridge mini-HOWTO for more
 	  information.
 
@@ -35,7 +36,6 @@ config BRIDGE
 
 config AVM_BRIDGE_FLOOD_RATELIMITER
 	bool "Port flood rate limiting"
-	depends on AVM_ENHANCED
 	depends on BRIDGE
 	default y
 	---help---
@@ -91,22 +91,3 @@ config BRIDGE_DEFAULT_FDB_MAX_LEARNED
 	  The default of 0 disables the limit.
 
 	  If unsure, say 0.
-
-config AVM_BRIDGE_ISOLATION
-	bool "Isolate bridge ports from each other"
-	depends on BRIDGE
-	depends on NETFILTER
-	depends on SYSFS
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	  AVM extension
-
-	  This feature allows to create isolated bridge ports pairs, so that clients
-	  connected through an isolated port cannot communicate with clients
-	  behind other isolated ports. Traffic flowing from/to non-isolated ports
-	  is not affected.
-
-	  This is implemented in a bridge netfilter hook, therefore
-	  at least one of net.bridge.br-nf-call-* sysctl must be enabled.
-	  net.bridge.br-nf-call-custom is sufficient.

@@ -5,16 +5,7 @@
 #include <linux/mtd/map.h>
 #include <linux/slab.h>
 #include <linux/version.h>
-
-#define HAVE_BOOTMEM \
-	(LINUX_VERSION_CODE < KERNEL_VERSION(4, 20, 0))
-#define USE_MEMBLOCK \
-	(!HAVE_BOOTMEM || IS_ENABLED(CONFIG_NO_BOOTMEM))
-
 #include <linux/memblock.h>
-#if HAVE_BOOTMEM
-# include <linux/bootmem.h>
-#endif
 
 #define MAX_AVM_MTD_NAME_LENGTH 64
 #define AVM_MTDRAM1_NAME "update-image.0"
@@ -31,14 +22,6 @@ struct avm_mtdram_info {
 	struct map_info  map;
 	struct mtd_info *mtd;
 };
-
-#ifdef __mips__
-/* ar7-manager builds virtual mtdram addresses assuming a fixed KSEG0 membase */
-#define AVM_QUIRK_MEMBASE_KSEG0 0x80000000
-
-#define QUIRKY_CPHYSADDR(a) \
-	((a) - AVM_QUIRK_MEMBASE_KSEG0 + PHYS_OFFSET)
-#endif
 
 static void __init _mtdram_setup(char *p, char *name)
 {
@@ -73,11 +56,6 @@ static void __init _mtdram_setup(char *p, char *name)
 	if (kstrtoul(p, 0, &end))
 		return;
 
-#ifdef CONFIG_MTD_AVM_MTDRAM_KSEG0
-	start = QUIRKY_CPHYSADDR(start);
-	end   = QUIRKY_CPHYSADDR(end);
-#endif
-
 	if (start >= end) {
 		pr_err("%s: ignoring mtdram '%s' with end address before start address\n",
 				__func__, name);
@@ -91,12 +69,6 @@ static void __init _mtdram_setup(char *p, char *name)
 	next_mtdram_slot++;
 }
 
-#if USE_MEMBLOCK
-#  define __memreserve(addr, size) memblock_reserve(addr, size)
-#else
-#  define __memreserve(addr, size) reserve_bootmem(addr, size, BOOTMEM_EXCLUSIVE)
-#endif
-
 int __init avm_mtdram_mem_reserve(void)
 {
 	unsigned int i;
@@ -107,7 +79,7 @@ int __init avm_mtdram_mem_reserve(void)
 
 		param = &avm_mtdram_params[i];
 
-		ret = __memreserve(param->base, param->size);
+		ret = memblock_reserve(param->base, param->size);
 		if (ret) {
 			pr_err("%s: Error reserving memory for mtdram %s: %d\n",
 					__func__, param->name, ret);

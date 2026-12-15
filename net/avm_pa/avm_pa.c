@@ -982,7 +982,7 @@ static int pa_set_pkt_match(enum avm_pa_framing framing,
        * RFC1042_SNAP 0x00,0x00,0x00
        * BTEP_SNAP    0x00,0x00,0xf8
        */
-      if (llc == 0x03AAAA)
+      if (llc == 0xAAAA03)
          goto handle_llc_snap;
       goto err_bypass;
    default:
@@ -2435,13 +2435,10 @@ static void pa_calc_modify(struct avm_pa_session *session,
                                              HDRCOPY(ingress)+ingress->ip_offset,
                                              HDRCOPY(mod)+egress->ip_offset);
       } else {
-         struct iphdr *iph = (struct iphdr *) (HDRCOPY(mod) + egress->ip_offset);
          mod->modflags = pa_set_v6v4_mod_rec(&mod->v4_mod,
                                              test_bit(PA_S_ROUTED, &session->flags),
                                              HDRCOPY(ingress)+ingress->ip_offset,
                                              HDRCOPY(mod)+egress->ip_offset);
-         /* JZ-170217 (see below for more detail) */
-         iph->frag_off &= htons(IP_DF);
       }
       return;
    }
@@ -2492,15 +2489,6 @@ static void pa_calc_modify(struct avm_pa_session *session,
          mod->outer_ipversion = AVM_PA_PKTTYPE_IPENCAP_VERSION(egress->pkttype);
          mod->push_encap_len = egress->ip_offset - egress->encap_offset;
          mod->push_l2_len = egress->encap_offset;
-      }
-      /* JZ-170217: clear mf/frag_off from outer IP header which is pushed verbatim
-       * to the egress (inner header is not copied verbatim does not use flags from the
-       * mod record).
-       */
-      if (mod->push_encap_len && mod->outer_ipversion == 4) {
-         struct iphdr *iph = (struct iphdr *) (HDRCOPY(mod) + mod->push_l2_len);
-
-         iph->frag_off &= htons(IP_DF);
       }
    }
 
