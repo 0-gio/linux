@@ -20,6 +20,7 @@
 
 #undef DEBUG
 
+#include <linux/extable.h>
 #include <linux/moduleloader.h>
 #include <linux/elf.h>
 #include <linux/mm.h>
@@ -33,13 +34,6 @@
 #include <linux/jump_label.h>
 
 #include <asm/pgtable.h>	/* MODULE_START */
-#if defined(CONFIG_AVM_ENHANCED)
-#include <avm/capi_oslib/zugriff.h>
-#include <asm/avm_enh/avm_enh.h>
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
-#include <avm/enh/fw_info.h>
-#include <avm/enh/module_mem.h>
 
 struct mips_hi16 {
 	struct mips_hi16 *next;
@@ -50,257 +44,12 @@ struct mips_hi16 {
 static LIST_HEAD(dbe_list);
 static DEFINE_SPINLOCK(dbe_lock);
 
-/*
- * Get the potential max trampolines size required of the init and
- * non-init sections. Only used if we cannot find enough contiguous
- * physically mapped memory to put the module into.
- */
-static unsigned int
-get_plt_size(const Elf_Ehdr *hdr, const Elf_Shdr *sechdrs,
-             const char *secstrings, unsigned int symindex, bool is_init)
-{
-	unsigned long ret = 0;
-	unsigned int i, j;
-	Elf_Sym *syms;
-
-	/* Everything marked ALLOC (this includes the exported symbols) */
-	for (i = 1; i < hdr->e_shnum; ++i) {
-		unsigned int info = sechdrs[i].sh_info;
-
-		if (sechdrs[i].sh_type != SHT_REL
-		    && sechdrs[i].sh_type != SHT_RELA)
-			continue;
-
-		/* Not a valid relocation section? */
-		if (info >= hdr->e_shnum)
-			continue;
-
-		/* Don't bother with non-allocated sections */
-		if (!(sechdrs[info].sh_flags & SHF_ALLOC))
-			continue;
-
-		/* If it's called *.init*, and we're not init, we're
-                   not interested */
-		if ((strstr(secstrings + sechdrs[i].sh_name, ".init") != 0)
-		    != is_init)
-			continue;
-
-		syms = (Elf_Sym *) sechdrs[symindex].sh_addr;
-		if (sechdrs[i].sh_type == SHT_REL) {
-			Elf_Mips_Rel *rel = (void *) sechdrs[i].sh_addr;
-			unsigned int size = sechdrs[i].sh_size / sizeof(*rel);
-
-			for (j = 0; j < size; ++j) {
-				Elf_Sym *sym;
-
-				if (ELF_MIPS_R_TYPE(rel[j]) != R_MIPS_26)
-					continue;
-
-				sym = syms + ELF_MIPS_R_SYM(rel[j]);
-				if (!is_init && sym->st_shndx != SHN_UNDEF)
-					continue;
-
-				ret += 4 * sizeof(int);
-			}
-		} else {
-			Elf_Mips_Rela *rela = (void *) sechdrs[i].sh_addr;
-			unsigned int size = sechdrs[i].sh_size / sizeof(*rela);
-
-			for (j = 0; j < size; ++j) {
-				Elf_Sym *sym;
-
-				if (ELF_MIPS_R_TYPE(rela[j]) != R_MIPS_26)
-					continue;
-
-				sym = syms + ELF_MIPS_R_SYM(rela[j]);
-				if (!is_init && sym->st_shndx != SHN_UNDEF)
-					continue;
-
-				ret += 4 * sizeof(int);
-			}
-		}
-	}
-
-	return ret;
-}
-
-#ifndef MODULE_START
-static void *alloc_phys(unsigned long size)
-{
-	unsigned order;
-	struct page *page;
-	struct page *p;
-
-	size = PAGE_ALIGN(size);
-	order = get_order(size);
-
-	page = alloc_pages(GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN |
-			__GFP_THISNODE, order);
-	if (!page)
-		return NULL;
-
-	split_page(page, order);
-
-	/* mark all pages except for the last one */
-	for (p = page; p + 1 < page + (size >> PAGE_SHIFT); ++p)
-		set_bit(PG_owner_priv_1, &p->flags);
-
-	for (p = page + (size >> PAGE_SHIFT); p < page + (1 << order); ++p)
-		__free_page(p);
-
-	return page_address(page);
-}
-#endif
-
-static void free_phys(void *ptr)
-{
-	struct page *page;
-	bool free;
-
-	page = virt_to_page(ptr);
-	do {
-		free = test_and_clear_bit(PG_owner_priv_1, &page->flags);
-		__free_page(page);
-		page++;
-	} while (free);
-}
-
-
+#ifdef MODULE_START
 void *module_alloc(unsigned long size)
 {
-#ifdef MODULE_START
 	return __vmalloc_node_range(size, 1, MODULE_START, MODULE_END,
 				GFP_KERNEL, PAGE_KERNEL, 0, NUMA_NO_NODE,
 				__builtin_return_address(0));
-#else
-	void *ptr;
-
-	if (size == 0)
-		return NULL;
-
-	ptr = alloc_phys(size);
-
-	/* If we failed to allocate physically contiguous memory,
-	 * fall back to regular vmalloc. The module loader code will
-	 * create jump tables to handle long jumps */
-	if (!ptr)
-		return vmalloc(size);
-
-	return ptr;
-}
-#endif
-
-static inline bool is_phys_addr(void *ptr)
-{
-#ifdef CONFIG_64BIT
-	return (KSEGX((unsigned long)ptr) == CKSEG0);
-#else
-	return (KSEGX(ptr) == KSEG0);
-#endif
-}
-
-void module_memfree(void *module_region)
-{
-	if (is_phys_addr(module_region))
-		free_phys(module_region);
-	else
-		vfree(module_region);
-}
-
-#if !defined(CONFIG_AVM_MODULE_MEM)
-static void *__module_alloc(int size, bool phys)
-{
-	void *ptr;
-
-	if (phys)
-		ptr = kmalloc(size, GFP_KERNEL);
-	else
-		ptr = vmalloc(size);
-	return ptr;
-}
-
-static void __module_free(void *ptr)
-{
-	if (is_phys_addr(ptr))
-		kfree(ptr);
-	else
-		vfree(ptr);
-}
-
-int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
-			      char *secstrings, struct module *mod)
-{
-	unsigned int symindex = 0;
-	unsigned int core_size, init_size;
-	int i;
-
-	mod->arch.phys_plt_offset = 0;
-	mod->arch.virt_plt_offset = 0;
-	mod->arch.phys_plt_tbl = NULL;
-	mod->arch.virt_plt_tbl = NULL;
-
-	if (IS_ENABLED(CONFIG_64BIT))
-		return 0;
-
-	for (i = 1; i < hdr->e_shnum; i++)
-		if (sechdrs[i].sh_type == SHT_SYMTAB)
-			symindex = i;
-
-	core_size = get_plt_size(hdr, sechdrs, secstrings, symindex, false);
-	init_size = get_plt_size(hdr, sechdrs, secstrings, symindex, true);
-
-	if ((core_size + init_size) == 0)
-		return 0;
-
-	mod->arch.phys_plt_tbl = __module_alloc(core_size + init_size, 1);
-	if (!mod->arch.phys_plt_tbl)
-		return -ENOMEM;
-
-	mod->arch.virt_plt_tbl = __module_alloc(core_size + init_size, 0);
-	if (!mod->arch.virt_plt_tbl) {
-		__module_free(mod->arch.phys_plt_tbl);
-		mod->arch.phys_plt_tbl = NULL;
-		return -ENOMEM;
-	}
-
-	return 0;
-}
-#else
-int module_frob_arch_sections(Elf_Ehdr *hdr, Elf_Shdr *sechdrs,
-			      char *secstrings, struct module *mod)
-{
-	unsigned int symindex = 0;
-	unsigned int core_size, init_size;
-	int i;
-
-	mod->arch.phys_plt_offset = 0;
-	mod->arch.virt_plt_offset = 0;
-	mod->arch.phys_plt_tbl = NULL;
-	mod->arch.virt_plt_tbl = NULL;
-
-	if (IS_ENABLED(CONFIG_64BIT))
-		return 0;
-
-	for (i = 1; i < hdr->e_shnum; i++)
-		if (sechdrs[i].sh_type == SHT_SYMTAB)
-			symindex = i;
-
-	core_size = get_plt_size(hdr, sechdrs, secstrings, symindex, false);
-	init_size = get_plt_size(hdr, sechdrs, secstrings, symindex, true);
-
-	if ((core_size + init_size) == 0)
-		return 0;
-
-	/* no physical mapping is used, therefore phys_plt_tbl does not need to be
-	 * allocated */
-
-	mod->arch.virt_plt_tbl = avm_module_mem_alloc(mod, core_size + init_size, avm_module_mem_type_init);
-	if (!mod->arch.virt_plt_tbl) {
-		mod->arch.phys_plt_tbl = NULL;
-		return -ENOMEM;
-	}
-
-	return 0;
 }
 #endif
 
@@ -311,59 +60,13 @@ int apply_r_mips_none(struct module *me, u32 *location, Elf_Addr v)
 
 static int apply_r_mips_32_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-#if defined(CONFIG_AVM_ENHANCED)
-	if((u32)location & 0x3) {
-		/*--- supress unaligned trap-handling ---*/
-		u32 tmp = extract_unaligned_dword(location);
-		set_unaligned_dword(location, tmp + v);
-	} else {
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-		*location += v;
-#if defined(CONFIG_AVM_ENHANCED)
-	}
-#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+	*location += v;
 
 	return 0;
 }
 
-static Elf_Addr add_plt_entry_to(unsigned *plt_offset,
-				 void *start, Elf_Addr v)
-{
-	unsigned *tramp = start + *plt_offset;
-	*plt_offset += 4 * sizeof(int);
-
-	/* adjust carry for addiu */
-	if (v & 0x00008000)
-		v += 0x10000;
-
-	tramp[0] = 0x3c190000 | (v >> 16);      /* lui t9, hi16 */
-	tramp[1] = 0x27390000 | (v & 0xffff);   /* addiu t9, t9, lo16 */
-	tramp[2] = 0x03200008;                  /* jr t9 */
-	tramp[3] = 0x00000000;                  /* nop */
-
-	return (Elf_Addr) tramp;
-}
-
-static Elf_Addr add_plt_entry(struct module *me, void *location, Elf_Addr v)
-{
-	if (is_phys_addr(location)) {
-#if !defined(CONFIG_AVM_ENHANCED)
-		return add_plt_entry_to(&me->arch.phys_plt_offset,
-				me->arch.phys_plt_tbl, v);
-#else
-		printk(KERN_ERR "physcial relocation is not supported.");
-		BUG_ON(1);
-		return 0;
-#endif
-	} else
-		return add_plt_entry_to(&me->arch.virt_plt_offset,
-				me->arch.virt_plt_tbl, v);
-}
-
 static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 {
-	u32 ofs = *location & 0x03ffffff;
-
 	if (v % 4) {
 		pr_err("module %s: dangerous R_MIPS_26 REL relocation\n",
 		       me->name);
@@ -371,17 +74,13 @@ static int apply_r_mips_26_rel(struct module *me, u32 *location, Elf_Addr v)
 	}
 
 	if ((v & 0xf0000000) != (((unsigned long)location + 4) & 0xf0000000)) {
-		v = add_plt_entry(me, location, v + (ofs << 2));
-		if (!v) {
-			printk(KERN_ERR
-				"module %s: relocation overflow\n", me->name);
-			return -ENOEXEC;
-		}
-		ofs = 0;
+		pr_err("module %s: relocation overflow\n",
+		       me->name);
+		return -ENOEXEC;
 	}
 
 	*location = (*location & ~0x03ffffff) |
-		    ((ofs + (v >> 2)) & 0x03ffffff);
+		    ((*location + (v >> 2)) & 0x03ffffff);
 
 	return 0;
 }
@@ -484,13 +183,62 @@ out_danger:
 	return -ENOEXEC;
 }
 
+static int apply_r_mips_pc_rel(struct module *me, u32 *location, Elf_Addr v,
+			       unsigned bits)
+{
+	unsigned long mask = GENMASK(bits - 1, 0);
+	unsigned long se_bits;
+	long offset;
+
+	if (v % 4) {
+		pr_err("module %s: dangerous R_MIPS_PC%u REL relocation\n",
+		       me->name, bits);
+		return -ENOEXEC;
+	}
+
+	/* retrieve & sign extend implicit addend */
+	offset = *location & mask;
+	offset |= (offset & BIT(bits - 1)) ? ~mask : 0;
+
+	offset += ((long)v - (long)location) >> 2;
+
+	/* check the sign bit onwards are identical - ie. we didn't overflow */
+	se_bits = (offset & BIT(bits - 1)) ? ~0ul : 0;
+	if ((offset & ~mask) != (se_bits & ~mask)) {
+		pr_err("module %s: relocation overflow\n", me->name);
+		return -ENOEXEC;
+	}
+
+	*location = (*location & ~mask) | (offset & mask);
+
+	return 0;
+}
+
+static int apply_r_mips_pc16_rel(struct module *me, u32 *location, Elf_Addr v)
+{
+	return apply_r_mips_pc_rel(me, location, v, 16);
+}
+
+static int apply_r_mips_pc21_rel(struct module *me, u32 *location, Elf_Addr v)
+{
+	return apply_r_mips_pc_rel(me, location, v, 21);
+}
+
+static int apply_r_mips_pc26_rel(struct module *me, u32 *location, Elf_Addr v)
+{
+	return apply_r_mips_pc_rel(me, location, v, 26);
+}
+
 static int (*reloc_handlers_rel[]) (struct module *me, u32 *location,
 				Elf_Addr v) = {
 	[R_MIPS_NONE]		= apply_r_mips_none,
 	[R_MIPS_32]		= apply_r_mips_32_rel,
 	[R_MIPS_26]		= apply_r_mips_26_rel,
 	[R_MIPS_HI16]		= apply_r_mips_hi16_rel,
-	[R_MIPS_LO16]		= apply_r_mips_lo16_rel
+	[R_MIPS_LO16]		= apply_r_mips_lo16_rel,
+	[R_MIPS_PC16]		= apply_r_mips_pc16_rel,
+	[R_MIPS_PC21_S2]	= apply_r_mips_pc21_rel,
+	[R_MIPS_PC26_S2]	= apply_r_mips_pc26_rel,
 };
 
 int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
@@ -498,9 +246,10 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		   struct module *me)
 {
 	Elf_Mips_Rel *rel = (void *) sechdrs[relsec].sh_addr;
+	int (*handler)(struct module *me, u32 *location, Elf_Addr v);
 	Elf_Sym *sym;
 	u32 *location;
-	unsigned int i;
+	unsigned int i, type;
 	Elf_Addr v;
 	int res;
 
@@ -515,18 +264,30 @@ int apply_relocate(Elf_Shdr *sechdrs, const char *strtab,
 		/* This is the symbol it is referring to */
 		sym = (Elf_Sym *)sechdrs[symindex].sh_addr
 			+ ELF_MIPS_R_SYM(rel[i]);
-		if (IS_ERR_VALUE(sym->st_value)) {
+		if (sym->st_value >= -MAX_ERRNO) {
 			/* Ignore unresolved weak symbol */
 			if (ELF_ST_BIND(sym->st_info) == STB_WEAK)
 				continue;
-			printk(KERN_WARNING "%s: Unknown symbol %s\n",
-			       me->name, strtab + sym->st_name);
+			pr_warn("%s: Unknown symbol %s\n",
+				me->name, strtab + sym->st_name);
 			return -ENOENT;
 		}
 
-		v = sym->st_value;
+		type = ELF_MIPS_R_TYPE(rel[i]);
 
-		res = reloc_handlers_rel[ELF_MIPS_R_TYPE(rel[i])](me, location, v);
+		if (type < ARRAY_SIZE(reloc_handlers_rel))
+			handler = reloc_handlers_rel[type];
+		else
+			handler = NULL;
+
+		if (!handler) {
+			pr_err("%s: Unknown relocation type %u\n",
+			       me->name, type);
+			return -EINVAL;
+		}
+
+		v = sym->st_value;
+		res = handler(me, location, v);
 		if (res)
 			return res;
 	}
@@ -588,48 +349,7 @@ int module_finalize(const Elf_Ehdr *hdr,
 		list_add(&me->arch.dbe_list, &dbe_list);
 		spin_unlock_irq(&dbe_lock);
 	}
-
-#if !defined(CONFIG_AVM_MODULE_MEM)
-	/* Get rid of the fixup trampoline if we're running the module
-	 * from physically mapped address space */
-	if (me->arch.phys_plt_offset == 0) {
-		__module_free(me->arch.phys_plt_tbl);
-		me->arch.phys_plt_tbl = NULL;
-	}
-	if (me->arch.virt_plt_offset == 0) {
-		__module_free(me->arch.virt_plt_tbl);
-		me->arch.virt_plt_tbl = NULL;
-	}
-#else
-	if (me->arch.virt_plt_offset == 0) {
-		avm_module_mem_free(me->arch.virt_plt_tbl);
-		me->arch.virt_plt_tbl = NULL;
-	}
-#endif
-
 	return 0;
-}
-
-void module_arch_freeing_init(struct module *mod)
-{
-#if !defined(CONFIG_AVM_MODULE_MEM)
-	if (mod->state == MODULE_STATE_LIVE)
-		return;
-
-	if (mod->arch.phys_plt_tbl) {
-		__module_free(mod->arch.phys_plt_tbl);
-		mod->arch.phys_plt_tbl = NULL;
-	}
-	if (mod->arch.virt_plt_tbl) {
-		__module_free(mod->arch.virt_plt_tbl);
-		mod->arch.virt_plt_tbl = NULL;
-	}
-#else
-	if (mod->arch.virt_plt_tbl) {
-		avm_module_mem_free(mod->arch.virt_plt_tbl);
-		mod->arch.virt_plt_tbl = NULL;
-	}
-#endif
 }
 
 void module_arch_cleanup(struct module *mod)

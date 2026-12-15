@@ -31,24 +31,12 @@
 #include <ifx_rcu.h>
 #include <ifx_dma_core.h>
 #include <ifx_gpio.h>
-#include <avm/net/ifx_ppa_api.h>
+#include <net/ifx_ppa_api.h>
 
 #ifdef CONFIG_AVM_PA
-#if __has_include(<avm/pa/pa.h>)
-#include <avm/pa/pa.h>
-#else
 #include <linux/avm_pa.h>
-#endif
-#if __has_include(<avm/pa/hw.h>)
-#include <avm/pa/hw.h>
-#else
 #include <linux/avm_pa_hw.h>
-#endif
-#if __has_include(<avm/pa/ifx_multiplexer.h>)
-#include <avm/pa/ifx_multiplexer.h>
-#else
 #include <linux/avm_pa_ifx_multiplexer.h>
-#endif
 #endif
 
 #include <avmnet_module.h>

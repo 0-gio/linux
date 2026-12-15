@@ -592,7 +592,7 @@ struct avm_pa_global {
    .dbgprioacktrace = 0,
    .dbgstats = 0,
    .bsession_allowed = 1,
-   .tcp_timeout_secs = 30,
+   .tcp_timeout_secs = 10,
    .udp_timeout_secs = 10,
    .echo_timeout_secs = 3,
    .bridge_timeout_secs = 30,
@@ -9400,6 +9400,25 @@ static ssize_t avm_pa_write_cmds(struct file *file,
          } else {
             pr_err("avm_pa: %s: not enough parameters\n", argv[0]);
          }
+      } else if (!strcmp(argv[0], "timeout")) {
+         unsigned int val;
+
+         if (!argv[1] || !argv[2])
+            return -EINVAL;
+
+         val = simple_strtoul(argv[2], 0, 0);
+         if (!strcmp(argv[1], "tcp"))
+            ctx->tcp_timeout_secs = val;
+         else if (!strcmp(argv[1], "udp"))
+            ctx->udp_timeout_secs = val;
+         else if (!strcmp(argv[1], "echo"))
+            ctx->echo_timeout_secs = val;
+         else if (!strcmp(argv[1], "bridge"))
+            ctx->bridge_timeout_secs = val;
+         else
+            return -EINVAL;
+
+         pr_info("avm_pa: setting timeout for %s to %u seconds\n", argv[1], val);
       } else if (!strcmp(argv[0], "debug")) {
          if (argv[1] && !strcmp(argv[1], "unreg-hw-pa")) {
             int ret;

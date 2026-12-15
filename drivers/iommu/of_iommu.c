@@ -111,6 +111,7 @@ void of_iommu_set_ops(struct device_node *np, const struct iommu_ops *ops)
 	if (WARN_ON(!iommu))
 		return;
 
+	of_node_get(np);
 	INIT_LIST_HEAD(&iommu->list);
 	iommu->np = np;
 	iommu->ops = ops;
@@ -181,7 +182,7 @@ const struct iommu_ops *of_iommu_configure(struct device *dev,
 	struct of_phandle_args iommu_spec;
 	struct device_node *np;
 	const struct iommu_ops *ops = NULL;
-	int idx = 0, err;
+	int idx = 0;
 
 	if (dev_is_pci(dev))
 		return of_pci_iommu_configure(to_pci_dev(dev), master_np);
@@ -206,19 +207,6 @@ const struct iommu_ops *of_iommu_configure(struct device *dev,
 		idx++;
 	}
 
-	/*
-	 * If we have reason to believe the IOMMU driver missed the initial
-	 * add_device callback for dev, replay it to get things in order.
-	 */
-	if (ops && ops->add_device && dev->bus && !dev->iommu_group) {
-		err = ops->add_device(dev);
-		if (err) {
-			pr_err("IOMMU add device failed for device %s, ret = %d\n",
-							dev_name(dev), err);
-			goto err_put_node;
-		}
-	}
-
 	return ops;
 
 err_put_node:
@@ -226,7 +214,7 @@ err_put_node:
 	return NULL;
 }
 
-void __init of_iommu_init(void)
+static int __init of_iommu_init(void)
 {
 	struct device_node *np;
 	const struct of_device_id *match, *matches = &__iommu_of_table;
@@ -238,4 +226,7 @@ void __init of_iommu_init(void)
 			pr_err("Failed to initialise IOMMU %s\n",
 				of_node_full_name(np));
 	}
+
+	return 0;
 }
+postcore_initcall_sync(of_iommu_init);

@@ -12,7 +12,6 @@
 #include <linux/cpumask.h>
 #include <linux/init.h>
 #include <linux/llist.h>
-#include <linux/preempt.h>
 
 typedef void (*smp_call_func_t)(void *info);
 struct call_single_data {
@@ -53,6 +52,7 @@ int smp_call_function_single_async(int cpu, struct call_single_data *csd);
 
 #ifdef CONFIG_SMP
 
+#include <linux/preempt.h>
 #include <linux/kernel.h>
 #include <linux/compiler.h>
 #include <linux/thread_info.h>
@@ -195,5 +195,13 @@ extern void arch_enable_nonboot_cpus_begin(void);
 extern void arch_enable_nonboot_cpus_end(void);
 
 void smp_setup_processor_id(void);
+
+int smp_call_on_cpu(unsigned int cpu, int (*func)(void *), void *par,
+		    bool phys);
+
+/* SMP core functions */
+int smpcfd_prepare_cpu(unsigned int cpu);
+int smpcfd_dead_cpu(unsigned int cpu);
+int smpcfd_dying_cpu(unsigned int cpu);
 
 #endif /* __LINUX_SMP_H */

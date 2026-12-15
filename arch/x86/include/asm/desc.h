@@ -36,14 +36,14 @@ static inline void fill_ldt(struct desc_struct *desc, const struct user_desc *in
 
 extern struct desc_ptr idt_descr;
 extern gate_desc idt_table[];
-extern struct desc_ptr debug_idt_descr;
+extern const struct desc_ptr debug_idt_descr;
 extern gate_desc debug_idt_table[];
 
 struct gdt_page {
 	struct desc_struct gdt[GDT_ENTRIES];
 } __attribute__((aligned(PAGE_SIZE)));
 
-DECLARE_PER_CPU_PAGE_ALIGNED(struct gdt_page, gdt_page);
+DECLARE_PER_CPU_PAGE_ALIGNED_USER_MAPPED(struct gdt_page, gdt_page);
 
 static inline struct desc_struct *get_cpu_gdt_table(unsigned int cpu)
 {
@@ -69,7 +69,7 @@ static inline void pack_gate(gate_desc *gate, unsigned type, unsigned long func,
 
 #else
 static inline void pack_gate(gate_desc *gate, unsigned char type,
-			     unsigned long base, unsigned dpl, unsigned flags,
+			     unsigned long base, unsigned dpl, unsigned flags __maybe_unused,
 			     unsigned short seg)
 {
 	gate->a = (seg << 16) | (base & 0xffff);
@@ -105,11 +105,11 @@ static inline int desc_empty(const void *ptr)
 #define write_gdt_entry(dt, entry, desc, type)	native_write_gdt_entry(dt, entry, desc, type)
 #define write_idt_entry(dt, entry, g)		native_write_idt_entry(dt, entry, g)
 
-static inline void paravirt_alloc_ldt(struct desc_struct *ldt, unsigned entries)
+static inline void paravirt_alloc_ldt(struct desc_struct *ldt __maybe_unused, unsigned entries __maybe_unused)
 {
 }
 
-static inline void paravirt_free_ldt(struct desc_struct *ldt, unsigned entries)
+static inline void paravirt_free_ldt(struct desc_struct *ldt __maybe_unused, unsigned entries __maybe_unused)
 {
 }
 #endif	/* CONFIG_PARAVIRT */

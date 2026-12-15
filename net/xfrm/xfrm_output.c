@@ -99,6 +99,9 @@ static int xfrm_output_one(struct sk_buff *skb, int err)
 
 		skb_dst_force(skb);
 
+		/* Inner headers are invalid now. */
+		skb->encapsulation = 0;
+
 		err = x->type->output(x, skb);
 		if (err == -EINPROGRESS)
 			goto out;
@@ -135,6 +138,13 @@ int xfrm_output_resume(struct sk_buff *skb, int err)
 
 	while (likely((err = xfrm_output_one(skb, err)) == 0)) {
 		nf_reset_no_generic_ct(skb);
+
+#ifdef CONFIG_AVM_PA
+		/* Now encrypted. Must prevent later avm_pa_dev_snoop_transmit() calls
+		 * from re-creating the session based that new PID.
+		 */
+		AVM_PKT_INFO(skb)->ingress_pid_handle = 0;
+#endif
 
 		err = skb_dst(skb)->ops->local_out(net, skb->sk, skb);
 		if (unlikely(err != 1))

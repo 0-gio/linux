@@ -17,11 +17,7 @@
 
 #ifndef _AVMNET_MGMT_H_
 #define _AVMNET_MGMT_H_
-#if __has_include(<avm/event/event.h>)
-#include <avm/event/event.h>
-#else
 #include <linux/avm_event.h>
-#endif
 #include <avmnet_module.h>
 
 /*------------------------------------------------------------------------------------------*\

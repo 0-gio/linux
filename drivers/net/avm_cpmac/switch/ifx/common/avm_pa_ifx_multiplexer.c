@@ -2,22 +2,10 @@
 #include <linux/kernel.h>
 #include <linux/types.h>
 #include <net/sock.h>
-#if __has_include(<avm/pa/pa.h>)
-#include <avm/pa/pa.h>
-#else
 #include <linux/avm_pa.h>
-#endif
 #include <linux/spinlock.h>
-#if __has_include(<avm/pa/hw.h>)
-#include <avm/pa/hw.h>
-#else
 #include <linux/avm_pa_hw.h>
-#endif
-#if __has_include(<avm/pa/ifx_multiplexer.h>)
-#include <avm/pa/ifx_multiplexer.h>
-#else
 #include <linux/avm_pa_ifx_multiplexer.h>
-#endif
 
 #include <avmnet_config.h>
 

@@ -52,6 +52,10 @@ struct kmsg_dumper {
 	u64 next_seq;
 };
 
+#if defined(CONFIG_AVM_DEBUG)
+bool kmsg_dump_get_buffer_nocontext(bool syslog, char *buf, size_t size, size_t *len);
+#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
+
 #ifdef CONFIG_PRINTK
 void kmsg_dump(enum kmsg_dump_reason reason);
 
@@ -63,14 +67,6 @@ bool kmsg_dump_get_line(struct kmsg_dumper *dumper, bool syslog,
 
 bool kmsg_dump_get_buffer(struct kmsg_dumper *dumper, bool syslog,
 			  char *buf, size_t size, size_t *len);
-
-#if defined(CONFIG_AVM_DEBUG)
-bool kmsg_dump_get_buffer_nocontext(bool syslog, char *buf, size_t size, size_t *len);
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
-
-#if defined(CONFIG_AVM_DEBUG)
-bool kmsg_dump_get_buffer_nocontext(bool syslog, char *buf, size_t size, size_t *len);
-#endif/*--- #if defined(CONFIG_AVM_DEBUG) ---*/
 
 void kmsg_dump_rewind_nolock(struct kmsg_dumper *dumper);
 

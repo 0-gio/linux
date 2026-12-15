@@ -1,3 +1,1 @@
-#ifdef __KERNEL__
-#include <avm/net/net.h>
-#endif
+../../drivers/net/avm_cpmac/include/linux_avmnet.h
