@@ -5,6 +5,11 @@
 #include <linux/export.h>
 #include "vlan.h"
 
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+u16 (*iptv_handle_frame_hook)(struct sk_buff *skb, u16 vlan_tci, int flag) __read_mostly;
+EXPORT_SYMBOL_GPL(iptv_handle_frame_hook);
+#endif
+
 bool vlan_do_receive(struct sk_buff **skbp, bool last_handler)
 {
 	struct sk_buff *skb = *skbp;
@@ -102,8 +107,11 @@ EXPORT_SYMBOL(vlan_dev_vlan_id);
 
 static struct sk_buff *vlan_reorder_header(struct sk_buff *skb)
 {
-	if (skb_cow(skb, skb_headroom(skb)) < 0)
+	if (skb_cow(skb, skb_headroom(skb)) < 0) {
+                kfree_skb(skb);
 		return NULL;
+	}
+
 	memmove(skb->data - ETH_HLEN, skb->data - VLAN_ETH_HLEN, 2 * ETH_ALEN);
 	skb->mac_header += VLAN_HLEN;
 	skb_reset_mac_len(skb);
@@ -114,6 +122,7 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 {
 	struct vlan_hdr *vhdr;
 	u16 vlan_tci;
+	u16 tmp_tci;
 
 	if (unlikely(vlan_tx_tag_present(skb))) {
 		/* vlan_tci is already set-up so leave this for another time */
@@ -129,6 +138,14 @@ struct sk_buff *vlan_untag(struct sk_buff *skb)
 
 	vhdr = (struct vlan_hdr *) skb->data;
 	vlan_tci = ntohs(vhdr->h_vlan_TCI);
+#ifdef CONFIG_VLAN_MULTICAST_IPTV
+	if (iptv_handle_frame_hook)
+	{
+		tmp_tci  = iptv_handle_frame_hook(skb, vlan_tci, 0);
+		vlan_tci = tmp_tci?tmp_tci:vlan_tci;
+	}
+#endif
+	/*add by huluyao: no vlan_tci, just get port number*/
 	__vlan_hwaccel_put_tag(skb, vlan_tci);
 
 	skb_pull_rcsum(skb, VLAN_HLEN);

@@ -118,6 +118,44 @@
 
 #include <linux/netfilter_arp.h>
 
+#undef IDONTRECEIVEMYOWNPACKETSBACK 
+#define HBUFFERLEN 30
+
+#define GARP_SND_INTERVAL (1)	/* Interval to send garp packet. */
+
+/* Add by yangnaijun, 25Jan2013 
+ * Limit the number of replies to bellow arp packets per seconds:
+ * 1. IP conflict garp packets.
+ * When receive such arp packets(in arp_process), we start a timer. The timer 
+ * reset the replay count(int arp_count) every ARP_RESP_INTERVAL. 
+ */
+#define ARP_COUNT_LIMIT 10		/* Limit in every interval. */
+#define ARP_RESP_INTERVAL (HZ * 2)	/* Interval to reset arp_count. */
+
+static struct timer_list arp_timer;
+static int arp_timer_on = 0;
+static int arp_count = 0;
+
+static void arp_timer_handle(unsigned long data)
+{
+	arp_count = 0;
+	mod_timer(&arp_timer, jiffies + ARP_RESP_INTERVAL);
+}
+
+static void arp_timer_start(void)
+{
+	if(arp_timer_on)
+	{
+		return;
+	}
+
+	init_timer(&arp_timer);
+	arp_timer.function = (void *)arp_timer_handle;
+	arp_timer.expires = jiffies + ARP_COUNT_LIMIT;
+	add_timer(&arp_timer);
+
+	arp_timer_on = 1;
+}
 /*
  *	Interface to generic neighbour cache.
  */
@@ -719,6 +757,21 @@ void arp_send(int type, int ptype, __be32 dest_ip,
 EXPORT_SYMBOL(arp_send);
 
 /*
+ *	Check if an IP is belonged to the dev
+ */
+
+static int ip_belong_to_dev(u32 ip, struct in_device* in_dev)
+{
+	struct in_ifaddr *ifa_list = in_dev->ifa_list;
+	for (;ifa_list != NULL;ifa_list = ifa_list->ifa_next)
+	{
+		if (ifa_list->ifa_address == ip)
+			return 1;
+	}
+	return 0;
+}
+
+/*
  *	Process an arp request.
  */
 
@@ -826,6 +879,60 @@ static int arp_process(struct sk_buff *skb)
  *  and in the case of requests for us we add the requester to the arp
  *  cache.
  */
+/* The patch initially checked for duplicate IPs, but it's easy to check
+	 * for duplicate MACs at the same time too.  -- Marc */
+	if (!memcmp(sha,dev->dev_addr,dev->addr_len)) {
+		if (ip_route_input(skb, sip, tip, 0, dev) == 0)
+		{
+			rt = (struct rtable*)skb_dst(skb);
+			addr_type = rt->rt_type;
+
+			if (addr_type == RTN_LOCAL)
+			{
+#ifdef IDONTRECEIVEMYOWNPACKETSBACK
+/* This is an attempt at detecting that someone stole your MAC and your IP, but
+* in some network configurations and with some switches, you will get your
+* own packets back, so this warning would be triggered by error for too many
+* people.
+* It's disabled by default but I have left it there in case it's useful to 
+* someone -- Marc <marcsoft@merlins.org> */
+				if (net_ratelimit()) {
+					printk(KERN_WARNING "We either got one of our ARP packets back because of a switch"
+						" or the network configuration, or some machine is using our MAC address %s and"
+						" our IP address %s\n",mac2asc(hbuffer,sha,dev->addr_len),in_ntoa(sip));
+				}
+#endif
+				goto gotdupemac;
+			}
+		}
+	#if 0	/* del by lsz, no necessary to do this, 2009.03.11*/
+		if (!ip_belong_to_dev(sip, in_dev))
+		{
+			if (net_ratelimit())
+			{
+				printk(KERN_WARNING "Uh Oh, I received an ARP packet claiming to be from our MAC address %s,"
+					" but with an IP I don't own (%s). Someone has apparently stolen our MAC address\n",
+					mac2asc(hbuffer,sha,dev->addr_len),in_ntoa(sip));
+			}
+		}
+	#endif
+	}
+	else if (ip_belong_to_dev(sip, in_dev)) 		/* sender ip is our IP */					
+	{
+		arp_timer_start();
+
+		if (arp_count < ARP_COUNT_LIMIT)
+		{
+			arp_count++;
+			/* reply to this bad boy */
+			arp_send(ARPOP_REPLY,ETH_P_ARP,sip,dev,sip,sha,dev->dev_addr,sha);
+			/* tell everyone I am the owner of this IP */
+			arp_send(ARPOP_REQUEST,ETH_P_ARP,sip,dev,sip,NULL,dev->dev_addr,NULL);
+			goto out;	
+		}
+	}
+	
+gotdupemac:
 
 	/* Special case: IPv4 duplicate address detection packet (RFC2131) */
 	if (sip == 0) {
@@ -858,7 +965,7 @@ static int arp_process(struct sk_buff *skb)
 					neigh_release(n);
 				}
 			}
-			goto out;
+			//goto out;	/* del by lsz 090610, we should check the sender */
 		} else if (IN_DEV_FORWARD(in_dev)) {
 			if (addr_type == RTN_UNICAST  &&
 			    (arp_fwd_proxy(in_dev, dev, rt) ||
@@ -904,6 +1011,28 @@ static int arp_process(struct sk_buff *skb)
 	if (n) {
 		int state = NUD_REACHABLE;
 		int override;
+		struct timespec now;
+
+		/* if we already have a permanent entry and the source mac addr
+		 * is not same as in entry, reply it and broadcast GARP, dont update.
+		 * lsz 09.04.23
+		 */
+		if ((n->nud_state & NUD_PERMANENT) && memcmp(sha, n->ha, ETH_ALEN))
+		{
+			now = current_kernel_time();
+			if (((now.tv_sec - n->lasttime.tv_sec) > GARP_SND_INTERVAL) || !n->lasttime.tv_sec)
+			{
+				/* reply */
+				arp_send(ARPOP_REPLY,ETH_P_ARP,sip,dev,sip,sha,n->ha,sha);
+				/* tell everyone */
+				arp_send(ARPOP_REQUEST,ETH_P_ARP,sip,dev,sip,NULL,n->ha,NULL);
+
+				n->lasttime = now;
+			}
+
+			neigh_release(n);
+			goto out;
+		}
 
 		/* If several different ARP replies follows back-to-back,
 		   use the FIRST one. It is possible, if several proxy

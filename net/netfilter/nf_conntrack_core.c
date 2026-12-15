@@ -46,6 +46,10 @@
 #include <net/netfilter/nf_conntrack_timestamp.h>
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/nf_nat_core.h>
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+	#include <net/netfilter/nf_conntrack_app.h>
+	#include <net/netfilter/nf_conntrack_spf.h>
+#endif
 
 #define NF_CONNTRACK_VERSION	"0.5.0"
 
@@ -68,6 +72,27 @@ EXPORT_PER_CPU_SYMBOL(nf_conntrack_untracked);
 
 unsigned int nf_conntrack_hash_rnd __read_mostly;
 EXPORT_SYMBOL_GPL(nf_conntrack_hash_rnd);
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+static struct nf_ct_ext_type nf_ct_app_extend  __read_mostly = {
+    .destroy    = nf_ct_appidntfy_destroy,
+    .len    = sizeof(struct nf_conntrack_app),
+    .align  = __alignof__(struct nf_conntrack_app),
+    .id = NF_CT_EXT_APP,
+};
+#endif
+
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+static struct nf_ct_ext_type nf_ct_app_analysis_extend __read_mostly = {
+    .len    = sizeof(nf_app_log),
+    .align  = __alignof__(nf_app_log),
+    .id = NF_CT_EXT_APP_ANALYSIS,
+};
+#endif
+
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+nf_conntrack_app_handler_t *nf_ct_app_handler = NULL;
+EXPORT_SYMBOL(nf_ct_app_handler);
+#endif
 
 static u32 hash_conntrack_raw(const struct nf_conntrack_tuple *tuple, u16 zone)
 {
@@ -213,6 +238,14 @@ destroy_conntrack(struct nf_conntrack *nfct)
 	 * before connection is in the list, so we need to clean here,
 	 * too. */
 	nf_ct_remove_expectations(ct);
+
+	#if defined(CONFIG_NETFILTER_XT_MATCH_LAYER7) || defined(CONFIG_NETFILTER_XT_MATCH_LAYER7_MODULE)
+	if(ct->layer7.app_proto)
+		kfree(ct->layer7.app_proto);
+	if(ct->layer7.app_data)
+	kfree(ct->layer7.app_data);
+	#endif
+
 
 	/* We overload first tuple to link into unconfirmed list. */
 	if (!nf_ct_is_confirmed(ct)) {
@@ -715,6 +748,9 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	/* Don't set timer yet: wait for confirmation */
 	setup_timer(&ct->timeout, death_by_timeout, (unsigned long)ct);
 	write_pnet(&ct->ct_net, net);
+#ifdef CONFIG_ATHRS17_HNAT
+	ct->in_hnat = 0;
+#endif
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	if (zone) {
 		struct nf_conntrack_zone *nf_ct_zone;
@@ -725,6 +761,25 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 		nf_ct_zone->id = zone;
 	}
 #endif
+
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+        struct nf_conntrack_app *nf_ct_app;
+
+        nf_ct_app = nf_ct_ext_add(ct, NF_CT_EXT_APP, GFP_ATOMIC);
+        if (!nf_ct_app)
+            goto out_free;
+        nf_ct_app->app_flow_stat = NULL;
+        nf_ct_app->appidntfy_fast_entry = NULL;
+        nf_ct_app->appidntfy_flag[IP_CT_DIR_ORIGINAL].app_id_index = APP_ID_CHECKING;
+        nf_ct_app->appidntfy_flag[IP_CT_DIR_REPLY].app_id_index = APP_ID_CHECKING;
+        nf_ct_app->appprio_flag = 0;
+        nf_ct_app->appprio_version = 0;
+        nf_ct_app->appidntfy_ext = kmalloc(sizeof(struct nf_conntrack_app_ext), GFP_ATOMIC);
+        nf_ct_appidntfy_ext_init(nf_ct_app);
+
+    nf_app_log *nf_ct_app_analysis;
+    nf_ct_app_analysis = nf_ct_ext_add(ct, NF_CT_EXT_APP_ANALYSIS, GFP_ATOMIC);
+#endif
 	/*
 	 * changes to lookup keys must be done before setting refcnt to 1
 	 */
@@ -732,11 +787,12 @@ __nf_conntrack_alloc(struct net *net, u16 zone,
 	atomic_set(&ct->ct_general.use, 1);
 	return ct;
 
-#ifdef CONFIG_NF_CONNTRACK_ZONES
 out_free:
+#if defined(CONFIG_NF_CONNTRACK_TP_APP)	|| defined(CONFIG_NF_CONNTRACK_ZONES)
+	atomic_dec(&net->ct.count);
 	kmem_cache_free(net->ct.nf_conntrack_cachep, ct);
-	return ERR_PTR(-ENOMEM);
 #endif
+	return ERR_PTR(-ENOMEM);
 }
 
 struct nf_conn *nf_conntrack_alloc(struct net *net, u16 zone,
@@ -751,6 +807,10 @@ EXPORT_SYMBOL_GPL(nf_conntrack_alloc);
 void nf_conntrack_free(struct nf_conn *ct)
 {
 	struct net *net = nf_ct_net(ct);
+
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    nf_ct_app_conn_clear(ct);
+#endif
 
 	nf_ct_ext_destroy(ct);
 	atomic_dec(&net->ct.count);
@@ -794,6 +854,9 @@ init_conntrack(struct net *net, struct nf_conn *tmpl,
 
 	nf_ct_acct_ext_add(ct, GFP_ATOMIC);
 	nf_ct_tstamp_ext_add(ct, GFP_ATOMIC);
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    nf_ct_spf_ext_add(ct, GFP_ATOMIC);
+#endif
 
 	ecache = tmpl ? nf_ct_ecache_find(tmpl) : NULL;
 	nf_ct_ecache_ext_add(ct, ecache ? ecache->ctmask : 0,
@@ -1261,6 +1324,21 @@ static int kill_all(struct nf_conn *i, void *data)
 	return 1;
 }
 
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+void nf_conntrack_cleanup_app(void)
+{
+    struct net *net;
+
+    rtnl_lock();
+    spin_lock_bh(&nf_conntrack_lock);
+    for_each_net(net)
+        __nf_conntrack_cleanup_app(net);
+    spin_unlock_bh(&nf_conntrack_lock);
+    rtnl_unlock();
+}
+EXPORT_SYMBOL(nf_conntrack_cleanup_app);
+#endif
+
 void nf_ct_free_hashtable(void *hash, unsigned int size)
 {
 	if (is_vmalloc_addr(hash))
@@ -1318,6 +1396,10 @@ static void nf_conntrack_cleanup_init_net(void)
 #ifdef CONFIG_NF_CONNTRACK_ZONES
 	nf_ct_extend_unregister(&nf_ct_zone_extend);
 #endif
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    nf_ct_extend_unregister(&nf_ct_app_extend);
+    nf_ct_extend_unregister(&nf_ct_app_analysis_extend);
+#endif
 }
 
 static void nf_conntrack_cleanup_net(struct net *net)
@@ -1335,6 +1417,9 @@ static void nf_conntrack_cleanup_net(struct net *net)
 	nf_conntrack_tstamp_fini(net);
 	nf_conntrack_acct_fini(net);
 	nf_conntrack_expect_fini(net);
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    nf_conntrack_spf_fini(net);
+#endif
 	kmem_cache_destroy(net->ct.nf_conntrack_cachep);
 	kfree(net->ct.slabname);
 	free_percpu(net->ct.stat);
@@ -1489,6 +1574,17 @@ static int nf_conntrack_init_init_net(void)
 	if (ret < 0)
 		goto err_extend;
 #endif
+
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    ret = nf_ct_extend_register(&nf_ct_app_extend);
+    if (ret < 0)
+        goto err_extend;
+
+    ret = nf_ct_extend_register(&nf_ct_app_analysis_extend);
+    if (ret < 0)
+        goto err_extend;
+#endif
+
 	/* Set up fake conntrack: to never be deleted, not in any hashes */
 	for_each_possible_cpu(cpu) {
 		struct nf_conn *ct = &per_cpu(nf_conntrack_untracked, cpu);
@@ -1499,8 +1595,11 @@ static int nf_conntrack_init_init_net(void)
 	nf_ct_untracked_status_or(IPS_CONFIRMED | IPS_UNTRACKED);
 	return 0;
 
-#ifdef CONFIG_NF_CONNTRACK_ZONES
 err_extend:
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    nf_conntrack_helper_fini();
+#endif
+#ifdef CONFIG_NF_CONNTRACK_ZONES
 	nf_conntrack_helper_fini();
 #endif
 err_helper:
@@ -1562,9 +1661,18 @@ static int nf_conntrack_init_net(struct net *net)
 	ret = nf_conntrack_ecache_init(net);
 	if (ret < 0)
 		goto err_ecache;
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+    ret = nf_conntrack_spf_init(net);
+    if (ret < 0)
+        goto err_spf;
+#endif
 
 	return 0;
 
+#ifdef CONFIG_NF_CONNTRACK_TP_APP
+err_spf:
+    nf_conntrack_spf_fini(net);
+#endif
 err_ecache:
 	nf_conntrack_tstamp_fini(net);
 err_tstamp:

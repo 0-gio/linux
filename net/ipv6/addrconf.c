@@ -172,7 +172,7 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_redirects	= 1,
 	.autoconf		= 1,
 	.force_mld_version	= 0,
-	.dad_transmits		= 1,
+	.dad_transmits		= 3,
 	.rtr_solicits		= MAX_RTR_SOLICITATIONS,
 	.rtr_solicit_interval	= RTR_SOLICITATION_INTERVAL,
 	.rtr_solicit_delay	= MAX_RTR_SOLICITATION_DELAY,
@@ -197,6 +197,11 @@ static struct ipv6_devconf ipv6_devconf __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	.ndisc_mbit = -1,
+	.ndisc_obit = -1,
+#endif
+	.default_gateway = "",
 };
 
 static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
@@ -206,7 +211,7 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_ra		= 1,
 	.accept_redirects	= 1,
 	.autoconf		= 1,
-	.dad_transmits		= 1,
+	.dad_transmits		= 3,
 	.rtr_solicits		= MAX_RTR_SOLICITATIONS,
 	.rtr_solicit_interval	= RTR_SOLICITATION_INTERVAL,
 	.rtr_solicit_delay	= MAX_RTR_SOLICITATION_DELAY,
@@ -231,6 +236,16 @@ static struct ipv6_devconf ipv6_devconf_dflt __read_mostly = {
 	.accept_source_route	= 0,	/* we do not accept RH0 by default. */
 	.disable_ipv6		= 0,
 	.accept_dad		= 1,
+
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+	.ndisc_mbit = -1,
+	.ndisc_obit = -1,
+#endif
+	/*  by Huangwenzhong, 03Apr14 */
+#if 1
+	.slaac_addr = "",
+#endif
+	.default_gateway = "",
 };
 
 /* IPv6 Wildcard Address and Loopback Address defined by RFC2553 */
@@ -1103,7 +1118,7 @@ out:
 	return ret;
 }
 
-int ipv6_dev_get_saddr(struct net *net, struct net_device *dst_dev,
+static int __ipv6_dev_get_saddr(struct net *net, struct net_device *dst_dev,
 		       const struct in6_addr *daddr, unsigned int prefs,
 		       struct in6_addr *saddr)
 {
@@ -1228,7 +1243,6 @@ try_nextdev:
 	in6_ifa_put(hiscore->ifa);
 	return 0;
 }
-EXPORT_SYMBOL(ipv6_dev_get_saddr);
 
 int ipv6_get_lladdr(struct net_device *dev, struct in6_addr *addr,
 		    unsigned char banned_flags)
@@ -1957,6 +1971,12 @@ ok:
 				in6_dev_put(in6_dev);
 				return;
 			}
+
+			/*  by Huangwenzhong, 03Apr14 */
+#if 1
+			sprintf(in6_dev->cnf.slaac_addr, "%pI6 %d %pI6", &addr, pinfo->prefix_len, &(pinfo->prefix));
+#endif
+			/* end */
 
 			update_lft = create = 1;
 			ifp->cstamp = jiffies;
@@ -3919,6 +3939,10 @@ static inline void ipv6_store_devconf(struct ipv6_devconf *cnf,
 	array[DEVCONF_DISABLE_IPV6] = cnf->disable_ipv6;
 	array[DEVCONF_ACCEPT_DAD] = cnf->accept_dad;
 	array[DEVCONF_FORCE_TLLAO] = cnf->force_tllao;
+#ifdef IPV6_EXPORT_NDISC_MOBIT	
+	array[DEVCONF_NDISC_MBIT] = cnf->ndisc_mbit;
+	array[DEVCONF_NDISC_OBIT] = cnf->ndisc_obit;
+#endif
 }
 
 static inline size_t inet6_ifla6_size(void)
@@ -4589,6 +4613,39 @@ static struct addrconf_sysctl_table
 			.mode           = 0644,
 			.proc_handler   = proc_dointvec
 		},
+#ifdef IPV6_EXPORT_NDISC_MOBIT
+		{
+			.procname   =	"ndisc_mbit",
+			.data 		=	&ipv6_devconf.ndisc_mbit,
+			.maxlen 	=	sizeof(int),
+			.mode 		= 	0644,
+			.proc_handler 	= proc_dointvec
+		},
+		{
+			.procname   =	"ndisc_obit",
+			.data 		=	&ipv6_devconf.ndisc_obit,
+			.maxlen 	=	sizeof(int),
+			.mode 		= 	0644,
+			.proc_handler 	= proc_dointvec
+		},
+#endif	
+#if 1	/*  by Huangwenzhong, 03Apr14 */
+		{
+			//.ctl_name =	CTL_UNNUMBERED,
+			.procname	=	"slaac_addr",
+			.data		=	&ipv6_devconf.slaac_addr,
+			.maxlen 	=	128,
+			.mode		=	0644,
+			.proc_handler	=	proc_dostring,
+		},
+#endif
+		{
+			.procname	=	"default_gateway",
+			.data		=	&ipv6_devconf.default_gateway,
+			.maxlen 	=	128,
+			.mode		=	0644,
+			.proc_handler	=	proc_dostring,
+		},
 		{
 			/* sentinel */
 		}
@@ -4840,6 +4897,9 @@ int __init addrconf_init(void)
 
 	ipv6_addr_label_rtnl_register();
 
+	BUG_ON(ipv6_dev_get_saddr_hook != NULL);
+	rcu_assign_pointer(ipv6_dev_get_saddr_hook, __ipv6_dev_get_saddr);
+
 	return 0;
 errout:
 	rtnl_af_unregister(&inet6_ops);
@@ -4857,6 +4917,9 @@ void addrconf_cleanup(void)
 {
 	struct net_device *dev;
 	int i;
+
+	rcu_assign_pointer(ipv6_dev_get_saddr_hook, NULL);
+	synchronize_rcu();
 
 	unregister_netdevice_notifier(&ipv6_dev_notf);
 	unregister_pernet_subsys(&addrconf_ops);

@@ -26,6 +26,9 @@
 #define NETLINK_ECRYPTFS	19
 #define NETLINK_RDMA		20
 #define NETLINK_CRYPTO		21	/* Crypto layer */
+#define NETLINK_APPDIST     22
+#define NETLINK_GAMEIPC     23
+#define NETLINK_IPTV        24
 
 #define NETLINK_INET_DIAG	NETLINK_SOCK_DIAG
 
