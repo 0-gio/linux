@@ -94,7 +94,6 @@ struct resource {
 /* PnP I/O specific bits (IORESOURCE_BITS) */
 #define IORESOURCE_IO_16BIT_ADDR	(1<<0)
 #define IORESOURCE_IO_FIXED		(1<<1)
-#define IORESOURCE_IO_SPARSE		(1<<2)
 
 /* PCI ROM control bits (IORESOURCE_BITS) */
 #define IORESOURCE_ROM_ENABLE		(1<<0)	/* ROM is enabled, same as PCI_ROM_ADDRESS_ENABLE */
@@ -138,22 +137,6 @@ struct resource {
 /* PC/ISA/whatever - the normal PC address spaces: IO and memory */
 extern struct resource ioport_resource;
 extern struct resource iomem_resource;
-
-#ifdef CONFIG_AVM_ENHANCED
-extern struct resource sflash_resource;
-extern struct resource nand_flash_resource;
-extern struct resource gpio_resource;
-
-#ifdef CONFIG_MIPS_UR8
-extern struct resource nwss_tx_queue_resource;
-extern struct resource nwss_tx_completion_queue_resource;
-extern struct resource nwss_rx_queue_resource;
-extern struct resource nwss_free_buffer_queue_resource;
-extern struct resource nwss_free_packet_queue_resource;
-extern struct resource gpio_resource;
-extern struct resource timer_resource;
-#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
-#endif
 
 extern struct resource *request_resource_conflict(struct resource *root, struct resource *new);
 extern int request_resource(struct resource *root, struct resource *new);
@@ -213,14 +196,22 @@ extern struct resource * __request_region(struct resource *,
 
 /* Compatibility cruft */
 #define release_region(start,n)	__release_region(&ioport_resource, (start), (n))
+#define check_mem_region(start,n)	__check_region(&iomem_resource, (start), (n))
 #define release_mem_region(start,n)	__release_region(&iomem_resource, (start), (n))
 
+extern int __check_region(struct resource *, resource_size_t, resource_size_t);
 extern void __release_region(struct resource *, resource_size_t,
 				resource_size_t);
 #ifdef CONFIG_MEMORY_HOTREMOVE
 extern int release_mem_region_adjustable(struct resource *, resource_size_t,
 				resource_size_t);
 #endif
+
+static inline int __deprecated check_region(resource_size_t s,
+						resource_size_t n)
+{
+	return __check_region(&ioport_resource, s, n);
+}
 
 /* Wrappers for managed devices */
 struct device;

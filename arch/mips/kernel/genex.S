@@ -7,6 +7,9 @@
  * Copyright (C) 1999, 2000 Silicon Graphics, Inc.
  * Copyright (C) 2002, 2007  Maciej W. Rozycki
  * Copyright (C) 2001, 2012 MIPS Technologies, Inc.  All rights reserved.
+ *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2013 Tony Wu (tonywu@realtek.com)
  */
 #include <linux/init.h>
 
@@ -45,66 +48,6 @@ NESTED(except_vec3_generic, 0, sp)
 	.set	pop
 	END(except_vec3_generic)
 
-/*
- * General exception handler for CPUs with virtual coherency exception.
- *
- * Be careful when changing this, it has to be at most 256 (as a special
- * exception) bytes to fit into space reserved for the exception handler.
- */
-NESTED(except_vec3_r4000, 0, sp)
-	.set	push
-	.set	mips64r2
-	.set	noat
-	mfc0	k1, CP0_CAUSE
-	li	k0, 31<<2
-	andi	k1, k1, 0x7c
-	.set	push
-	.set	noreorder
-	.set	nomacro
-	beq	k1, k0, handle_vced
-	 li	k0, 14<<2
-	beq	k1, k0, handle_vcei
-#ifdef CONFIG_64BIT
-	 dsll	k1, k1, 1
-#endif
-	.set	pop
-	PTR_L	k0, exception_handlers(k1)
-	jr	k0
-
-	/*
-	 * Big shit, we now may have two dirty primary cache lines for the same
-	 * physical address.  We can safely invalidate the line pointed to by
-	 * c0_badvaddr because after return from this exception handler the
-	 * load / store will be re-executed.
-	 */
-handle_vced:
-	MFC0	k0, CP0_BADVADDR
-	li	k1, -4					# Is this ...
-	and	k0, k1					# ... really needed?
-	mtc0	zero, CP0_TAGLO
-	cache	Index_Store_Tag_D, (k0)
-	cache	Hit_Writeback_Inv_SD, (k0)
-#ifdef CONFIG_PROC_FS
-	PTR_LA	k0, vced_count
-	lw	k1, (k0)
-	addiu	k1, 1
-	sw	k1, (k0)
-#endif
-	eret
-
-handle_vcei:
-	MFC0	k0, CP0_BADVADDR
-	cache	Hit_Writeback_Inv_SD, (k0)		# also cleans pi
-#ifdef CONFIG_PROC_FS
-	PTR_LA	k0, vcei_count
-	lw	k1, (k0)
-	addiu	k1, 1
-	sw	k1, (k0)
-#endif
-	eret
-	.set	pop
-	END(except_vec3_r4000)
-
 	__FINIT
 
 	.align	5	/* 32 byte rollback region */
@@ -125,7 +68,7 @@ LEAF(__r4k_wait)
 	nop
 	nop
 #endif
-	.set	MIPS_ISA_ARCH_LEVEL_RAW
+	.set	arch=r4000
 	wait
 	/* end of rollback region (the region size must be power of two) */
 1:
@@ -134,6 +77,7 @@ LEAF(__r4k_wait)
 	.set	pop
 	END(__r4k_wait)
 
+#ifndef CONFIG_CPU_RLX
 	.macro	BUILD_ROLLBACK_PROLOGUE handler
 	FEXPORT(rollback_\handler)
 	.set	push
@@ -142,10 +86,15 @@ LEAF(__r4k_wait)
 	PTR_LA	k1, __r4k_wait
 	ori	k0, 0x1f	/* 32 byte rollback region */
 	xori	k0, 0x1f
-	bne	k0, k1, \handler
+	bne	k0, k1, 9f
 	MTC0	k0, CP0_EPC
+9:
 	.set pop
 	.endm
+#else
+	.macro	BUILD_ROLLBACK_PROLOGUE handler
+	.endm
+#endif
 
 	.align	5
 BUILD_ROLLBACK_PROLOGUE handle_int
@@ -164,7 +113,7 @@ NESTED(handle_int, PT_SIZE, sp)
 	.set	push
 	.set	noat
 	mfc0	k0, CP0_STATUS
-#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX)
+#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX) || defined(CONFIG_CPU_RLX)
 	and	k0, ST0_IEP
 	bnez	k0, 1f
 
@@ -187,51 +136,55 @@ NESTED(handle_int, PT_SIZE, sp)
 
 	LONG_L	s0, TI_REGS($28)
 	LONG_S	sp, TI_REGS($28)
-
-	/*
-	 * SAVE_ALL ensures we are using a valid kernel stack for the thread.
-	 * Check if we are already using the IRQ stack.
-	 */
-	move	s1, sp # Preserve the sp
-
-	/* Get IRQ stack for this CPU */
-	ASM_CPUID_MFC0	k0, ASM_SMP_CPUID_REG
-#if defined(CONFIG_32BIT) || defined(KBUILD_64BIT_SYM32)
-	lui	k1, %hi(irq_stack)
+	PTR_LA	ra, ret_from_irq
+#ifdef CONFIG_RTK_RLX
+	PTR_LA  v0, bsp_irq_dispatch
 #else
-	lui	k1, %highest(irq_stack)
-	daddiu	k1, %higher(irq_stack)
-	dsll	k1, 16
-	daddiu	k1, %hi(irq_stack)
-	dsll	k1, 16
+	PTR_LA  v0, plat_irq_dispatch
 #endif
-	LONG_SRL	k0, SMP_CPUID_PTRSHIFT
-	LONG_ADDU	k1, k0
-	LONG_L	t0, %lo(irq_stack)(k1)
-
-	# Check if already on IRQ stack
-	PTR_LI	t1, ~(_THREAD_SIZE-1)
-	and	t1, t1, sp
-	beq	t0, t1, 2f
-
-	/* Switch to IRQ stack */
-	li	t1, _IRQ_STACK_START
-	PTR_ADD sp, t0, t1
-
-	/* Save task's sp on IRQ stack so that unwinding can follow it */
-	LONG_S	s1, 0(sp)
-2:
-	jal	plat_irq_dispatch
-
-	/* Restore sp */
-	move	sp, s1
-
-	j	ret_from_irq
+	jr	v0
 #ifdef CONFIG_CPU_MICROMIPS
 	nop
 #endif
 	END(handle_int)
 
+#ifdef CONFIG_CPU_RLX
+	.align	6
+NESTED(handle_vec, PT_SIZE, sp)
+	.set push
+	.set noreorder
+	b	9f
+	 li	k0, 0
+	b	9f
+	 li	k0, 1
+	b	9f
+	 li	k0, 2
+	b	9f
+	 li	k0, 3
+	b	9f
+	 li	k0, 4
+	b	9f
+	 li	k0, 5
+	b	9f
+	 li	k0, 6
+	b	9f
+	 li	k0, 7
+	.set pop
+
+9:	mtlxc0	k0, LXCP0_TR1
+	SAVE_ALL
+	CLI
+	TRACE_IRQS_OFF
+
+	LONG_L	s0, TI_REGS($28)
+	LONG_S	sp, TI_REGS($28)
+	PTR_LA	ra, ret_from_irq
+	mflxc0	a0, LXCP0_TR1
+	j	mips_do_lopi_IRQ
+	END(handle_vec)
+#endif
+
+#ifndef CONFIG_CPU_RLX
 	__INIT
 
 /*
@@ -267,6 +220,7 @@ NESTED(except_vec_ejtag_debug, 0, sp)
  * This prototype is copied to ebase + n*IntCtl.VS and patched
  * to invoke the handler
  */
+#ifdef CONFIG_CPU_MIPSR2_IRQ_VI
 BUILD_ROLLBACK_PROLOGUE except_vec_vi
 NESTED(except_vec_vi, 0, sp)
 	SAVE_SOME
@@ -274,7 +228,6 @@ NESTED(except_vec_vi, 0, sp)
 	.set	push
 	.set	noreorder
 	PTR_LA	v1, except_vec_vi_handler
-	move	a0, sp		/* AVM: Pass pt_regs to plat_irq_dispatch() */
 FEXPORT(except_vec_vi_lui)
 	lui	v0, 0		/* Patched */
 	jr	v1
@@ -300,47 +253,10 @@ NESTED(except_vec_vi_handler, 0, sp)
 
 	LONG_L	s0, TI_REGS($28)
 	LONG_S	sp, TI_REGS($28)
-
-	/*
-	 * SAVE_ALL ensures we are using a valid kernel stack for the thread.
-	 * Check if we are already using the IRQ stack.
-	 */
-	move	s1, sp # Preserve the sp
-
-	/* Get IRQ stack for this CPU */
-	ASM_CPUID_MFC0	k0, ASM_SMP_CPUID_REG
-#if defined(CONFIG_32BIT) || defined(KBUILD_64BIT_SYM32)
-	lui	k1, %hi(irq_stack)
-#else
-	lui	k1, %highest(irq_stack)
-	daddiu	k1, %higher(irq_stack)
-	dsll	k1, 16
-	daddiu	k1, %hi(irq_stack)
-	dsll	k1, 16
-#endif
-	LONG_SRL	k0, SMP_CPUID_PTRSHIFT
-	LONG_ADDU	k1, k0
-	LONG_L	t0, %lo(irq_stack)(k1)
-
-	# Check if already on IRQ stack
-	PTR_LI	t1, ~(_THREAD_SIZE-1)
-	and	t1, t1, sp
-	beq	t0, t1, 2f
-
-	/* Switch to IRQ stack */
-	li	t1, _IRQ_STACK_START
-	PTR_ADD sp, t0, t1
-
-	/* Save task's sp on IRQ stack so that unwinding can follow it */
-	LONG_S	s1, 0(sp)
-2:
-	jalr	v0
-
-	/* Restore sp */
-	move	sp, s1
-
-	j	ret_from_irq
+	PTR_LA	ra, ret_from_irq
+	jr	v0
 	END(except_vec_vi_handler)
+#endif
 
 /*
  * EJTAG debug exception handler.
@@ -365,7 +281,7 @@ NESTED(ejtag_debug_handler, PT_SIZE, sp)
 
 ejtag_return:
 	MFC0	k0, CP0_DESAVE
-	.set	mips64r2
+	.set	mips32
 	deret
 	.set pop
 	END(ejtag_debug_handler)
@@ -388,26 +304,11 @@ EXPORT(ejtag_debug_buffer)
  * unconditional jump to this vector.
  */
 NESTED(except_vec_nmi, 0, sp)
-#ifdef CONFIG_QCA_NMI_RESERVE
-	/*
-	 * The following code will be linked in the kseg0 (0x8xxx_xxxx) range.
-	 * However, it will get executed from kseg2 (0xCxxx_xxxx) range. Hence,
-	 * this has to be position independent.
-	 */
-	MTC0	k0,	CP0_DESAVE	/* Save k0 for nmi_handler */
-	la	k0,	nmi_handler
-	j	k0
-	nop
-#else
 	j	nmi_handler
 #ifdef CONFIG_CPU_MICROMIPS
 	 nop
 #endif
-#endif
 	END(except_vec_nmi)
-#ifdef CONFIG_QCA_NMI_RESERVE
-EXPORT(except_vec_nmi_end)
-#endif
 
 	__FINIT
 
@@ -424,15 +325,13 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	and     k0, k0, k1
 	mtc0    k0, CP0_STATUS
 	_ehb
-#ifdef CONFIG_QCA_NMI_RESERVE
-   MFC0    k0, CP0_DESAVE      /* Restore k0 saved by except_vec_nmi */
-#endif
 	SAVE_ALL
 	move	a0, sp
 	jal	nmi_exception_handler
 	/* nmi_exception_handler never returns */
 	.set	pop
 	END(nmi_handler)
+#endif
 
 	.macro	__build_clear_none
 	.endm
@@ -447,22 +346,21 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	TRACE_IRQS_OFF
 	.endm
 
+#ifdef CONFIG_CPU_HAS_FPU
 	.macro	__build_clear_fpe
-	CLI
-	TRACE_IRQS_OFF
 	.set	push
 	/* gas fails to assemble cfc1 for some archs (octeon).*/ \
-	.set	mips64r2
+	.set	mips1
 	SET_HARDFLOAT
 	cfc1	a1, fcr31
+	li	a2, ~(0x3f << 12)
+	and	a2, a1
+	ctc1	a2, fcr31
 	.set	pop
+	TRACE_IRQS_ON
+	STI
 	.endm
-
-	.macro	__build_clear_msa_fpe
-	CLI
-	TRACE_IRQS_OFF
-	_cfcmsa	a1, MSA_CSR
-	.endm
+#endif
 
 	.macro	__build_clear_ade
 	MFC0	t0, CP0_BADVADDR
@@ -500,7 +398,7 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	.set	noat
 	SAVE_ALL
 	FEXPORT(handle_\exception\ext)
-	__build_clear_\clear
+	__BUILD_clear_\clear
 	.set	at
 	__BUILD_\verbose \exception
 	move	a0, sp
@@ -521,48 +419,42 @@ NESTED(nmi_handler, PT_SIZE, sp)
 	BUILD_HANDLER ri ri sti silent			/* #10 */
 	BUILD_HANDLER cpu cpu sti silent		/* #11 */
 	BUILD_HANDLER ov ov sti silent			/* #12 */
+#ifndef CONFIG_CPU_RLX
 	BUILD_HANDLER tr tr sti silent			/* #13 */
-	BUILD_HANDLER msa_fpe msa_fpe msa_fpe silent	/* #14 */
+#endif
+#ifdef CONFIG_CPU_HAS_MSA
+	BUILD_HANDLER msa_fpe msa_fpe sti silent	/* #14 */
+#endif
+#ifdef CONFIG_CPU_HAS_FPU
 	BUILD_HANDLER fpe fpe fpe silent		/* #15 */
+#endif
+#ifndef CONFIG_CPU_RLX
 	BUILD_HANDLER ftlb ftlb none silent		/* #16 */
+#ifdef CONFIG_CPU_HAS_MSA
 	BUILD_HANDLER msa msa sti silent		/* #21 */
+#endif
 	BUILD_HANDLER mdmx mdmx sti silent		/* #22 */
-#ifdef	CONFIG_HARDWARE_WATCHPOINTS
+#endif
+#ifdef CONFIG_HARDWARE_WATCHPOINTS
 	/*
 	 * For watch, interrupts will be enabled after the watch
 	 * registers are read.
 	 */
 	BUILD_HANDLER watch watch cli silent		/* #23 */
-#else
-	BUILD_HANDLER watch watch sti verbose		/* #23 */
 #endif
+#ifndef CONFIG_CPU_RLX
 	BUILD_HANDLER mcheck mcheck cli verbose		/* #24 */
+#endif
+#ifdef CONFIG_MIPS_MT
 	BUILD_HANDLER mt mt sti silent			/* #25 */
+#endif
+#ifdef CONFIG_CPU_HAS_DSP
 	BUILD_HANDLER dsp dsp sti silent		/* #26 */
+#endif
 	BUILD_HANDLER reserved reserved sti verbose	/* others */
 
+#if !defined(CONFIG_CPU_HAS_TLS) && !defined(CONFIG_CPU_RLX)
 	.align	5
-	LEAF(handle_ri_rdhwr_vivt)
-	.set	push
-	.set	noat
-	.set	noreorder
-	/* check if TLB contains a entry for EPC */
-	MFC0	k1, CP0_ENTRYHI
-	andi	k1, 0xff	/* ASID_MASK */
-	MFC0	k0, CP0_EPC
-	PTR_SRL k0, _PAGE_SHIFT + 1
-	PTR_SLL k0, _PAGE_SHIFT + 1
-	or	k1, k0
-	MTC0	k1, CP0_ENTRYHI
-	mtc0_tlbw_hazard
-	tlbp
-	tlb_probe_hazard
-	mfc0	k1, CP0_INDEX
-	.set	pop
-	bltz	k1, handle_ri	/* slow path */
-	/* fall thru */
-	END(handle_ri_rdhwr_vivt)
-
 	LEAF(handle_ri_rdhwr)
 	.set	push
 	.set	noat
@@ -620,12 +512,13 @@ isrdhwr:
 	ori	k1, _THREAD_MASK
 	xori	k1, _THREAD_MASK
 	LONG_L	v1, TI_TP_VALUE(k1)
-	.set	mips64r2
+	.set	arch=r4000
 	eret
 	.set	mips0
 #endif
 	.set	pop
 	END(handle_ri_rdhwr)
+#endif
 
 #ifdef CONFIG_64BIT
 /* A temporary overflow handler used by check_daddi(). */

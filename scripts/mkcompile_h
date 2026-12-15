@@ -58,6 +58,9 @@ CONFIG_FLAGS=""
 if [ -n "$SMP" ] ; then CONFIG_FLAGS="SMP"; fi
 if [ -n "$PREEMPT" ] ; then CONFIG_FLAGS="$CONFIG_FLAGS PREEMPT"; fi
 UTS_VERSION="$UTS_VERSION $CONFIG_FLAGS $TIMESTAMP"
+SDK_VER= ; [ -f sdk_ver ] && SDK_VER=`head -n 1 sdk_ver`
+if [ -n "$SDK_VER" ] ; then SDK_VER="[SDK $SDK_VER]"; fi
+UTS_VERSION="$UTS_VERSION $SDK_VER"
 
 # Truncate to maximum length
 

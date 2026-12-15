@@ -136,29 +136,32 @@ static void pppoatm_pop(struct atm_vcc *atmvcc, struct sk_buff *skb)
 {
 	struct pppoatm_vcc *pvcc = atmvcc_to_pvcc(atmvcc);
 
-	pvcc->old_pop(atmvcc, skb);
-	atomic_dec(&pvcc->inflight);
+	if(pvcc)
+	{
+		pvcc->old_pop(atmvcc, skb);
+		atomic_dec(&pvcc->inflight);
 
-	/*
-	 * We always used to run the wakeup tasklet unconditionally here, for
-	 * fear of race conditions where we clear the BLOCKED flag just as we
-	 * refuse another packet in pppoatm_send(). This was quite inefficient.
-	 *
-	 * In fact it's OK. The PPP core will only ever call pppoatm_send()
-	 * while holding the channel->downl lock. And ppp_output_wakeup() as
-	 * called by the tasklet will *also* grab that lock. So even if another
-	 * CPU is in pppoatm_send() right now, the tasklet isn't going to race
-	 * with it. The wakeup *will* happen after the other CPU is safely out
-	 * of pppoatm_send() again.
-	 *
-	 * So if the CPU in pppoatm_send() has already set the BLOCKED bit and
-	 * it about to return, that's fine. We trigger a wakeup which will
-	 * happen later. And if the CPU in pppoatm_send() *hasn't* set the
-	 * BLOCKED bit yet, that's fine too because of the double check in
-	 * pppoatm_may_send() which is commented there.
-	 */
-	if (test_and_clear_bit(BLOCKED, &pvcc->blocked))
-		tasklet_schedule(&pvcc->wakeup_tasklet);
+		/*
+		 * We always used to run the wakeup tasklet unconditionally here, for
+		 * fear of race conditions where we clear the BLOCKED flag just as we
+		 * refuse another packet in pppoatm_send(). This was quite inefficient.
+		 *
+		 * In fact it's OK. The PPP core will only ever call pppoatm_send()
+		 * while holding the channel->downl lock. And ppp_output_wakeup() as
+		 * called by the tasklet will *also* grab that lock. So even if another
+		 * CPU is in pppoatm_send() right now, the tasklet isn't going to race
+		 * with it. The wakeup *will* happen after the other CPU is safely out
+		 * of pppoatm_send() again.
+		 *
+		 * So if the CPU in pppoatm_send() has already set the BLOCKED bit and
+		 * it about to return, that's fine. We trigger a wakeup which will
+		 * happen later. And if the CPU in pppoatm_send() *hasn't* set the
+		 * BLOCKED bit yet, that's fine too because of the double check in
+		 * pppoatm_may_send() which is commented there.
+		 */
+		if (test_and_clear_bit(BLOCKED, &pvcc->blocked))
+			tasklet_schedule(&pvcc->wakeup_tasklet);
+	}
 }
 
 /*
@@ -435,6 +438,33 @@ static int pppoatm_assign_vcc(struct atm_vcc *atmvcc, void __user *arg)
 	__module_get(THIS_MODULE);
 	atmvcc->owner = THIS_MODULE;
 
+#if defined(CONFIG_ATM_REALTEK)
+        fops_get (atmvcc->dev->ops);
+        if (atmvcc->dev->ops->ioctl) {
+                struct SAR_IOCTL_CFG    cfg;
+
+                cfg.vpi = atmvcc->vpi;
+                cfg.vci = atmvcc->vci;
+                switch(be.encaps) {
+                        case PPPOATM_ENCAPS_VC:
+                                cfg.rfc = RFC2364;
+                                cfg.framing = VC_MUX;
+                                break;
+                        case PPPOATM_ENCAPS_LLC:
+                                cfg.rfc = RFC2364;
+                                cfg.framing = LLC_SNAP;
+                                break;
+                        default:
+                                break;
+                }
+                err = atmvcc->dev->ops->ioctl(atmvcc->dev, SAR_SET_ENCAPS, &cfg);
+                if (err) {
+                        fops_put (atmvcc->dev->ops);
+                        printk("WARNNING!! Set encapsulation failed!\n");
+                        //return err;
+                }
+        }
+#endif
 	/* re-process everything received between connection setup and
 	   backend setup */
 	vcc_process_recv_queue(atmvcc);

@@ -36,6 +36,12 @@ extern unsigned int vced_count, vcei_count;
  */
 #define HAVE_ARCH_PICK_MMAP_LAYOUT 1
 
+/*
+ * A special page (the vdso) is mapped into all processes at the very
+ * top of the virtual memory space.
+ */
+#define SPECIAL_PAGES_SIZE PAGE_SIZE
+
 #ifdef CONFIG_32BIT
 #ifdef CONFIG_KVM_GUEST
 /* User space process size is limited to 1GB in KVM Guest Mode */
@@ -45,10 +51,12 @@ extern unsigned int vced_count, vcei_count;
  * User space process size: 2GB. This is hardcoded into a few places,
  * so don't change it unless you know what you are doing.
  */
-#define TASK_SIZE	0x80000000UL
+#define TASK_SIZE	0x7fff8000UL
 #endif
 
+#ifdef __KERNEL__
 #define STACK_TOP_MAX	TASK_SIZE
+#endif
 
 #define TASK_IS_32BIT_ADDR 1
 
@@ -65,7 +73,11 @@ extern unsigned int vced_count, vcei_count;
 #define TASK_SIZE32	0x7fff8000UL
 #define TASK_SIZE64	0x10000000000UL
 #define TASK_SIZE (test_thread_flag(TIF_32BIT_ADDR) ? TASK_SIZE32 : TASK_SIZE64)
+
+#ifdef __KERNEL__
 #define STACK_TOP_MAX	TASK_SIZE64
+#endif
+
 
 #define TASK_SIZE_OF(tsk)						\
 	(test_tsk_thread_flag(tsk, TIF_32BIT_ADDR) ? TASK_SIZE32 : TASK_SIZE64)
@@ -74,7 +86,7 @@ extern unsigned int vced_count, vcei_count;
 
 #endif
 
-#define STACK_TOP	(TASK_SIZE & PAGE_MASK)
+#define STACK_TOP	((TASK_SIZE & PAGE_MASK) - SPECIAL_PAGES_SIZE)
 
 /*
  * This decides where the kernel will search for a free chunk of vm
@@ -99,7 +111,7 @@ union fpureg {
 #ifdef CONFIG_CPU_LITTLE_ENDIAN
 # define FPR_IDX(width, idx)	(idx)
 #else
-# define FPR_IDX(width, idx)	((idx) ^ ((64 / (width)) - 1))
+# define FPR_IDX(width, idx)	((FPU_REG_WIDTH / (width)) - 1 - (idx))
 #endif
 
 #define BUILD_FPR_ACCESS(width) \
@@ -131,7 +143,7 @@ struct mips_fpu_struct {
 
 #define NUM_DSP_REGS   6
 
-typedef unsigned long dspreg_t;
+typedef __u32 dspreg_t;
 
 struct mips_dsp_state {
 	dspreg_t	dspr[NUM_DSP_REGS];
@@ -142,6 +154,14 @@ struct mips_dsp_state {
 	{0,} \
 }
 
+#define NUM_RADIAX_REGS    26
+
+typedef __u32 radiaxreg_t;
+
+struct mips_radiax_struct {
+	radiaxreg_t radiaxr[NUM_RADIAX_REGS];
+};
+
 struct mips3264_watch_reg_state {
 	/* The width of watchlo is 32 in a 32 bit kernel and 64 in a
 	   64 bit kernel.  We use unsigned long as it has the same
@@ -149,6 +169,10 @@ struct mips3264_watch_reg_state {
 	unsigned long watchlo[NUM_WATCH_REGS];
 	/* Only the mask and IRW bits from watchhi. */
 	u16 watchhi[NUM_WATCH_REGS];
+#if defined(CONFIG_CPU_RLX)
+	unsigned long wmpxmask[NUM_WATCH_REGS];
+	unsigned long wmpvaddr;
+#endif
 };
 
 union mips_watch_reg_state {
@@ -199,8 +223,6 @@ struct octeon_cop2_state {
 	unsigned long	cop2_gfm_poly;
 	/* DMFC2 rt, 0x025A; DMFC2 rt, 0x025B - Pass2 */
 	unsigned long	cop2_gfm_result[2];
-	/* DMFC2 rt, 0x24F, DMFC2 rt, 0x50, OCTEON III */
-	unsigned long	cop2_sha3[2];
 };
 #define COP2_INIT						\
 	.cp2			= {0,},
@@ -265,11 +287,15 @@ struct thread_struct {
 	/* Saved watch register state, if available. */
 	union mips_watch_reg_state watch;
 
+#ifdef CONFIG_CPU_HAS_RADIAX
+	/* Saved radiax register state, if available. */
+	struct mips_radiax_struct radiax;
+#endif
+
 	/* Other stuff associated with the thread. */
 	unsigned long cp0_badvaddr;	/* Last user fault */
 	unsigned long cp0_baduaddr;	/* Last kernel fault accessing USEG */
 	unsigned long error_code;
-	unsigned long trap_nr;
 #ifdef CONFIG_CPU_CAVIUM_OCTEON
 	struct octeon_cop2_state cp2 __attribute__ ((__aligned__(128)));
 	struct octeon_cvmseg_state cvmseg __attribute__ ((__aligned__(128)));
@@ -287,6 +313,12 @@ struct thread_struct {
 #else
 #define FPAFF_INIT
 #endif /* CONFIG_MIPS_MT_FPAFF */
+
+#ifdef CONFIG_CPU_HAS_RADIAX
+#define RADIAX_INIT	.radiax = {{0,},},
+#else
+#define RADIAX_INIT
+#endif
 
 #define INIT_THREAD  {						\
 	/*							\
@@ -330,13 +362,13 @@ struct thread_struct {
 	 * saved watch register stuff				\
 	 */							\
 	.watch = {{{0,},},},					\
+	RADIAX_INIT						\
 	/*							\
 	 * Other stuff associated with the process		\
 	 */							\
 	.cp0_badvaddr		= 0,				\
 	.cp0_baduaddr		= 0,				\
 	.error_code		= 0,				\
-	.trap_nr		= 0,				\
 	/*							\
 	 * Platform specific cop2 registers(null if no COP2)	\
 	 */							\
@@ -390,16 +422,5 @@ unsigned long get_wchan(struct task_struct *p);
 #define prefetchw(x) __builtin_prefetch((x), 1, 1)
 
 #endif
-
-/*
- * Functions & macros implementing the PR_GET_FP_MODE & PR_SET_FP_MODE options
- * to the prctl syscall.
- */
-extern int mips_get_process_fp_mode(struct task_struct *task);
-extern int mips_set_process_fp_mode(struct task_struct *task,
-				    unsigned int value);
-
-#define GET_FP_MODE(task)		mips_get_process_fp_mode(task)
-#define SET_FP_MODE(task,value)		mips_set_process_fp_mode(task, value)
 
 #endif /* _ASM_PROCESSOR_H */

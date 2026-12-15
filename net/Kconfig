@@ -25,12 +25,6 @@ menuconfig NET
 
 if NET
 
-config ETHERNET_PACKET_MANGLE
-	bool
-	help
-	  This option can be selected by phy drivers that need to mangle
-	  packets going in or out of an ethernet device.
-
 config WANT_COMPAT_NETLINK_MESSAGES
 	bool
 	help
@@ -51,45 +45,12 @@ config COMPAT_NETLINK_MESSAGES
 	  Newly written code should NEVER need this option but do
 	  compat-independent messages instead!
 
-config NET_INGRESS
-	bool
-
 menu "Networking options"
 
-source "net/avm_pa/Kconfig"
 source "net/packet/Kconfig"
 source "net/unix/Kconfig"
 source "net/xfrm/Kconfig"
 source "net/iucv/Kconfig"
-
-config NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging"
-	default n
-	help
-		Track last user of the SKBs, by looking into /proc/skbuff_last_user
-
-config AVM_RECV_HOOKS
-	bool "Module hooks in for received packets (AVM)"
-	depends on AVM_ENHANCED
-
-config AVM_NET_SKB_INPUT_DEV
-	bool "Store input device in skb"
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	  AVM extension
-
-	  Stores the lowest-level input device in skb, because iif gets overwritten as
-	  the skb travels through the networking stack
-
-config AVM_SKB_RECYCLER
-	bool "Recycling mechanism for skbs (AVM)"
-	depends on !SKB_RECYCLER
-	default n
-	help
-	  This options adds a mechanism, which allows to recycle skbs. Recycling
-	  skbs can be much more efficient than allocating and freeing skbs over
-	  and over again, leading to higher network througput rates.
 
 config INET
 	bool "TCP/IP networking"
@@ -122,9 +83,6 @@ source "net/netlabel/Kconfig"
 
 endif # if INET
 
-config SOCK_DIAG
-	bool
-
 config NETWORK_SECMARK
 	bool "Security Marking"
 	help
@@ -144,7 +102,6 @@ config NETWORK_PHY_TIMESTAMPING
 	  overhead in the transmit and receive paths.
 
 	  If you are unsure how to answer this question, answer N.
-
 
 menuconfig NETFILTER
 	bool "Network packet filtering framework (Netfilter)"
@@ -271,24 +228,20 @@ source "net/vmw_vsock/Kconfig"
 source "net/netlink/Kconfig"
 source "net/mpls/Kconfig"
 source "net/hsr/Kconfig"
-source "net/switchdev/Kconfig"
-source "net/l3mdev/Kconfig"
-source "net/rmnet_data/Kconfig"
-source "net/qrtr/Kconfig"
 
 config RPS
-	bool
+	boolean
 	depends on SMP && SYSFS
 	default y
 
 config RFS_ACCEL
-	bool
+	boolean
 	depends on RPS
 	select CPU_RMAP
 	default y
 
 config XPS
-	bool
+	boolean
 	depends on SMP
 	default y
 
@@ -300,18 +253,18 @@ config CGROUP_NET_PRIO
 	  a per-interface basis.
 
 config CGROUP_NET_CLASSID
-	bool "Network classid cgroup"
+	boolean "Network classid cgroup"
 	depends on CGROUPS
 	---help---
 	  Cgroup subsystem for use as general purpose socket classid marker that is
 	  being used in cls_cgroup and for netfilter matching.
 
 config NET_RX_BUSY_POLL
-	bool
+	boolean
 	default y
 
 config BQL
-	bool
+	boolean
 	depends on SYSFS
 	select DQL
 	default y
@@ -328,7 +281,7 @@ config BPF_JIT
 	  this feature changing /proc/sys/net/core/bpf_jit_enable
 
 config NET_FLOW_LIMIT
-	bool
+	boolean
 	depends on RPS
 	default y
 	---help---
@@ -338,45 +291,6 @@ config NET_FLOW_LIMIT
 	  maintain capacity for the other flows. This feature provides servers
 	  with many clients some protection against DoS by a single (spoofed)
 	  flow that greatly exceeds average workload.
-
-config SKB_RECYCLER
-	bool "Generic skb recycling"
-	default y
-	---help---
-	  SKB_RECYCLER is used to implement RX-to-RX skb recycling.
-	  This config enables the recycling scheme for bridging and
-	  routing workloads. It can reduce skbuff freeing or
-	  reallocation overhead.
-
-config SKB_RECYCLER_MULTI_CPU
-	bool "Cross-CPU recycling for CPU-locked workloads"
-	depends on SMP && SKB_RECYCLER
-	default n
-
-config SKB_RECYCLER_PREALLOC
-	bool "Enable preallocation of SKBs"
-	depends on SKB_RECYCLER
-	default n
-	---help---
-	 Preallocates SKBs in recycling lists and the number of
-	 SKBs are configured through CONFIG_SKB_RECYCLE_MAX_PREALLOC_SKBS.
-	 This needs SKB_RECYCLER to be enabled.
-	 The number of preallocated SKBs can be passed using
-	 SKB_RECYCLE_MAX_PREALLOC_SKBS.
-
-config SKB_RECYCLE_MAX_PREALLOC_SKBS
-	int "Number of SKBs to be preallocated"
-	depends on SKB_RECYCLER_PREALLOC
-	default 16384
-	---help---
-	 Number of SKBs each of 4K size to be preallocated for recycling
-
-config ALLOC_SKB_PAGE_FRAG_DISABLE
-	bool "Disable page fragment based skbuff payload allocations"
-	depends on !SKB_RECYCLER
-	default n
-	---help---
-	 Disable page fragment based allocations for skbuff payloads.
 
 menu "Network testing"
 
@@ -456,30 +370,6 @@ source "net/caif/Kconfig"
 source "net/ceph/Kconfig"
 source "net/nfc/Kconfig"
 
-config LWTUNNEL
-	bool "Network light weight tunnels"
-	---help---
-	  This feature provides an infrastructure to support light weight
-	  tunnels like mpls. There is no netdevice associated with a light
-	  weight tunnel endpoint. Tunnel encapsulation parameters are stored
-	  with light weight tunnel state associated with fib routes.
-
-source "drivers/soc/qcom/ipc_router/Kconfig"
-
-config AVM_SK_TC_INDEX
-	bool "Store tc_index in struct sock"
-	depends on AVM_ENHANCED
-	default y
-	---help---
-	This allows applications to store a tc_index in the socket via SIOCSET_TC_INDEX.
-	SKBs arriving on this socket will inherit this.
-	We need this to automatically give voice traffic better priority.
-
-	Say y
-
-config DST_CACHE
-	bool
-	default n
 
 endif   # if NET
 
@@ -487,5 +377,3 @@ endif   # if NET
 config HAVE_BPF_JIT
 	bool
 
-config HAVE_EBPF_JIT
-	bool

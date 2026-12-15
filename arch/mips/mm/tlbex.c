@@ -11,6 +11,9 @@
  * Copyright (C) 2008, 2009 Cavium Networks, Inc.
  * Copyright (C) 2011  MIPS Technologies, Inc.
  *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2012 Tony Wu (tonywu@realtek.com)
+ *
  * ... and the days got worse and worse and now you see
  * I've gone completly out of my mind.
  *
@@ -34,17 +37,6 @@
 #include <asm/war.h>
 #include <asm/uasm.h>
 #include <asm/setup.h>
-
-static int mips_xpa_disabled;
-
-static int __init xpa_disable(char *s)
-{
-	mips_xpa_disabled = 1;
-
-	return 1;
-}
-
-__setup("noxpa", xpa_disable);
 
 /*
  * TLB load/store/modify handlers.
@@ -242,14 +234,14 @@ static void output_pgtable_bits_defines(void)
 	pr_define("_PAGE_HUGE_SHIFT %d\n", _PAGE_HUGE_SHIFT);
 	pr_define("_PAGE_SPLITTING_SHIFT %d\n", _PAGE_SPLITTING_SHIFT);
 #endif
-#if defined(CONFIG_CPU_MIPSR2) || defined(CONFIG_CPU_MIPSR6)
 	if (cpu_has_rixi) {
 #ifdef _PAGE_NO_EXEC_SHIFT
 		pr_define("_PAGE_NO_EXEC_SHIFT %d\n", _PAGE_NO_EXEC_SHIFT);
+#endif
+#ifdef _PAGE_NO_READ_SHIFT
 		pr_define("_PAGE_NO_READ_SHIFT %d\n", _PAGE_NO_READ_SHIFT);
 #endif
 	}
-#endif
 	pr_define("_PAGE_GLOBAL_SHIFT %d\n", _PAGE_GLOBAL_SHIFT);
 	pr_define("_PAGE_VALID_SHIFT %d\n", _PAGE_VALID_SHIFT);
 	pr_define("_PAGE_DIRTY_SHIFT %d\n", _PAGE_DIRTY_SHIFT);
@@ -311,9 +303,8 @@ static struct uasm_label labels[128];
 static struct uasm_reloc relocs[128];
 
 static int check_for_high_segbits;
-static bool fill_includes_sw_bits;
 
-static unsigned int kscratch_used_mask;
+static unsigned int kscratch_used_mask __maybe_unused;
 
 static inline int __maybe_unused c0_kscratch(void)
 {
@@ -328,6 +319,9 @@ static inline int __maybe_unused c0_kscratch(void)
 
 static int allocate_kscratch(void)
 {
+#ifdef CONFIG_CPU_RLX
+	return -1;
+#else
 	int r;
 	unsigned int a = cpu_data[0].kscratch_mask & ~kscratch_used_mask;
 
@@ -341,6 +335,7 @@ static int allocate_kscratch(void)
 	kscratch_used_mask |= (1 << r);
 
 	return r;
+#endif
 }
 
 static int scratch_reg;
@@ -406,22 +401,50 @@ static void build_restore_work_registers(u32 **p)
 extern unsigned long pgd_current[];
 
 /*
+ * TMP and PTR are scratch.
+ * TMP will be clobbered, PTR will hold the pgd entry.
+ */
+static void __maybe_unused
+build_get_pgde32_r3000(u32 **p, unsigned int tmp, unsigned int ptr)
+{
+	long pgdc = (long)pgd_current;
+
+#ifdef CONFIG_SMP
+	/*
+	 * 32 bit SMP has smp_processor_id() stored in CONTEXT.
+	 *
+	 * smp_processor_id() << (PTEBASE_SHIFT + 2) is stored in CONTEXT.
+	 *
+	 * If CONTEXT >> PTEBASE_SHIFT, we get smp_processor_id() << 2,
+	 * which equals to (smp_processor_id() * 4), add this to pgdc to
+	 * get faulting cpu's pgd_current.
+         */
+	uasm_i_mfc0(p, ptr, SMP_CPUID_REG);
+	UASM_i_LA_mostly(p, tmp, pgdc); /* lui %hi(pgdc) */
+	uasm_i_srl(p, ptr, ptr, SMP_CPUID_PTRSHIFT); /* pgd_current + ix4 */
+	uasm_i_addu(p, ptr, tmp, ptr);
+#else
+	UASM_i_LA_mostly(p, ptr, pgdc);
+#endif
+	uasm_i_mfc0(p, tmp, C0_BADVADDR); /* get faulting address */
+	uasm_i_lw(p, ptr, uasm_rel_lo(pgdc), ptr);
+	uasm_i_srl(p, tmp, tmp, PGDIR_SHIFT); /* get pgd only bits */
+	uasm_i_sll(p, tmp, tmp, PGD_T_LOG2);
+	uasm_i_addu(p, ptr, ptr, tmp); /* add in pgd offset */
+}
+
+/*
  * The R3000 TLB handler is simple.
  */
 static void build_r3000_tlb_refill_handler(void)
 {
-	long pgdc = (long)pgd_current;
 	u32 *p;
 
 	memset(tlb_handler, 0, sizeof(tlb_handler));
 	p = tlb_handler;
 
-	uasm_i_mfc0(&p, K0, C0_BADVADDR);
-	uasm_i_lui(&p, K1, uasm_rel_hi(pgdc)); /* cp0 delay */
-	uasm_i_lw(&p, K1, uasm_rel_lo(pgdc), K1);
-	uasm_i_srl(&p, K0, K0, 22); /* load delay */
-	uasm_i_sll(&p, K0, K0, 2);
-	uasm_i_addu(&p, K1, K1, K0);
+	build_get_pgde32_r3000(&p, K0, K1); /* get pgd in K1 */
+
 	uasm_i_mfc0(&p, K0, C0_CONTEXT);
 	uasm_i_lw(&p, K1, 0, K1); /* cp0 delay */
 	uasm_i_andi(&p, K0, K0, 0xffc); /* load delay */
@@ -513,9 +536,25 @@ static void build_tlb_write_entry(u32 **p, struct uasm_label **l,
 	case tlb_indexed: tlbw = uasm_i_tlbwi; break;
 	}
 
-	if (cpu_has_mips_r2_r6) {
-		if (cpu_has_mips_r2_exec_hazard)
+	if (cpu_has_mips_r2) {
+		/*
+		 * The architecture spec says an ehb is required here,
+		 * but a number of cores do not have the hazard and
+		 * using an ehb causes an expensive pipeline stall.
+		 */
+		switch (current_cpu_type()) {
+		case CPU_M14KC:
+		case CPU_74K:
+		case CPU_1074K:
+		case CPU_PROAPTIV:
+		case CPU_P5600:
+		case CPU_M5150:
+			break;
+
+		default:
 			uasm_i_ehb(p);
+			break;
+		}
 		tlbw(p);
 		return;
 	}
@@ -564,7 +603,6 @@ static void build_tlb_write_entry(u32 **p, struct uasm_label **l,
 	case CPU_R10000:
 	case CPU_R12000:
 	case CPU_R14000:
-	case CPU_R16000:
 	case CPU_4KC:
 	case CPU_4KEC:
 	case CPU_M14KC:
@@ -631,16 +669,10 @@ static void build_tlb_write_entry(u32 **p, struct uasm_label **l,
 static __maybe_unused void build_convert_pte_to_entrylo(u32 **p,
 							unsigned int reg)
 {
-	if (cpu_has_rixi && _PAGE_NO_EXEC) {
-		if (fill_includes_sw_bits) {
-			UASM_i_ROTR(p, reg, reg, ilog2(_PAGE_GLOBAL));
-		} else {
-			UASM_i_SRL(p, reg, reg, ilog2(_PAGE_NO_EXEC));
-			UASM_i_ROTR(p, reg, reg,
-				    ilog2(_PAGE_GLOBAL) - ilog2(_PAGE_NO_EXEC));
-		}
+	if (cpu_has_rixi) {
+		UASM_i_ROTR(p, reg, reg, ilog2(_PAGE_GLOBAL));
 	} else {
-#ifdef CONFIG_PHYS_ADDR_T_64BIT
+#ifdef CONFIG_64BIT_PHYS_ADDR
 		uasm_i_dsrl_safe(p, reg, reg, ilog2(_PAGE_GLOBAL));
 #else
 		UASM_i_SRL(p, reg, reg, ilog2(_PAGE_GLOBAL));
@@ -757,8 +789,7 @@ static void build_huge_update_entries(u32 **p, unsigned int pte,
 static void build_huge_handler_tail(u32 **p, struct uasm_reloc **r,
 				    struct uasm_label **l,
 				    unsigned int pte,
-				    unsigned int ptr,
-				    unsigned int flush)
+				    unsigned int ptr)
 {
 #ifdef CONFIG_SMP
 	UASM_i_SC(p, pte, 0, ptr);
@@ -767,22 +798,6 @@ static void build_huge_handler_tail(u32 **p, struct uasm_reloc **r,
 #else
 	UASM_i_SW(p, pte, 0, ptr);
 #endif
-	if (cpu_has_ftlb && flush) {
-		BUG_ON(!cpu_has_tlbinv);
-
-		UASM_i_MFC0(p, ptr, C0_ENTRYHI);
-		uasm_i_ori(p, ptr, ptr, MIPS_ENTRYHI_EHINV);
-		UASM_i_MTC0(p, ptr, C0_ENTRYHI);
-		build_tlb_write_entry(p, l, r, tlb_indexed);
-
-		uasm_i_xori(p, ptr, ptr, MIPS_ENTRYHI_EHINV);
-		UASM_i_MTC0(p, ptr, C0_ENTRYHI);
-		build_huge_update_entries(p, pte, ptr);
-		build_huge_tlb_write_entry(p, l, r, pte, tlb_random, 0);
-
-		return;
-	}
-
 	build_huge_update_entries(p, pte, ptr);
 	build_huge_tlb_write_entry(p, l, r, pte, tlb_indexed, 0);
 }
@@ -1029,47 +1044,54 @@ static void build_update_entries(u32 **p, unsigned int tmp, unsigned int ptep)
 	 * 64bit address support (36bit on a 32bit CPU) in a 32bit
 	 * Kernel is a special case. Only a few CPUs use it.
 	 */
-	if (config_enabled(CONFIG_PHYS_ADDR_T_64BIT) && !cpu_has_64bits) {
+#ifdef CONFIG_64BIT_PHYS_ADDR
+	if (cpu_has_64bits) {
+		uasm_i_ld(p, tmp, 0, ptep); /* get even pte */
+		uasm_i_ld(p, ptep, sizeof(pte_t), ptep); /* get odd pte */
+		if (cpu_has_rixi) {
+			UASM_i_ROTR(p, tmp, tmp, ilog2(_PAGE_GLOBAL));
+			UASM_i_MTC0(p, tmp, C0_ENTRYLO0); /* load it */
+			UASM_i_ROTR(p, ptep, ptep, ilog2(_PAGE_GLOBAL));
+		} else {
+			uasm_i_dsrl_safe(p, tmp, tmp, ilog2(_PAGE_GLOBAL)); /* convert to entrylo0 */
+			UASM_i_MTC0(p, tmp, C0_ENTRYLO0); /* load it */
+			uasm_i_dsrl_safe(p, ptep, ptep, ilog2(_PAGE_GLOBAL)); /* convert to entrylo1 */
+		}
+		UASM_i_MTC0(p, ptep, C0_ENTRYLO1); /* load it */
+	} else {
 		int pte_off_even = sizeof(pte_t) / 2;
 		int pte_off_odd = pte_off_even + sizeof(pte_t);
-#ifdef CONFIG_XPA
-		const int scratch = 1; /* Our extra working register */
 
-		uasm_i_addu(p, scratch, 0, ptep);
-#endif
-		uasm_i_lw(p, tmp, pte_off_even, ptep); /* even pte */
-		uasm_i_lw(p, ptep, pte_off_odd, ptep); /* odd pte */
-		UASM_i_ROTR(p, tmp, tmp, ilog2(_PAGE_GLOBAL));
-		UASM_i_ROTR(p, ptep, ptep, ilog2(_PAGE_GLOBAL));
-		UASM_i_MTC0(p, tmp, C0_ENTRYLO0);
-		UASM_i_MTC0(p, ptep, C0_ENTRYLO1);
-#ifdef CONFIG_XPA
-		uasm_i_lw(p, tmp, 0, scratch);
-		uasm_i_lw(p, ptep, sizeof(pte_t), scratch);
-		uasm_i_lui(p, scratch, 0xff);
-		uasm_i_ori(p, scratch, scratch, 0xffff);
-		uasm_i_and(p, tmp, scratch, tmp);
-		uasm_i_and(p, ptep, scratch, ptep);
-		uasm_i_mthc0(p, tmp, C0_ENTRYLO0);
-		uasm_i_mthc0(p, ptep, C0_ENTRYLO1);
-#endif
-		return;
+		/* The pte entries are pre-shifted */
+		uasm_i_lw(p, tmp, pte_off_even, ptep); /* get even pte */
+		UASM_i_MTC0(p, tmp, C0_ENTRYLO0); /* load it */
+		uasm_i_lw(p, ptep, pte_off_odd, ptep); /* get odd pte */
+		UASM_i_MTC0(p, ptep, C0_ENTRYLO1); /* load it */
 	}
-
+#else
 	UASM_i_LW(p, tmp, 0, ptep); /* get even pte */
 	UASM_i_LW(p, ptep, sizeof(pte_t), ptep); /* get odd pte */
 	if (r45k_bvahwbug())
 		build_tlb_probe_entry(p);
-	build_convert_pte_to_entrylo(p, tmp);
-	if (r4k_250MHZhwbug())
-		UASM_i_MTC0(p, 0, C0_ENTRYLO0);
-	UASM_i_MTC0(p, tmp, C0_ENTRYLO0); /* load it */
-	build_convert_pte_to_entrylo(p, ptep);
-	if (r45k_bvahwbug())
-		uasm_i_mfc0(p, tmp, C0_INDEX);
+	if (cpu_has_rixi) {
+		UASM_i_ROTR(p, tmp, tmp, ilog2(_PAGE_GLOBAL));
+		if (r4k_250MHZhwbug())
+			UASM_i_MTC0(p, 0, C0_ENTRYLO0);
+		UASM_i_MTC0(p, tmp, C0_ENTRYLO0); /* load it */
+		UASM_i_ROTR(p, ptep, ptep, ilog2(_PAGE_GLOBAL));
+	} else {
+		UASM_i_SRL(p, tmp, tmp, ilog2(_PAGE_GLOBAL)); /* convert to entrylo0 */
+		if (r4k_250MHZhwbug())
+			UASM_i_MTC0(p, 0, C0_ENTRYLO0);
+		UASM_i_MTC0(p, tmp, C0_ENTRYLO0); /* load it */
+		UASM_i_SRL(p, ptep, ptep, ilog2(_PAGE_GLOBAL)); /* convert to entrylo1 */
+		if (r45k_bvahwbug())
+			uasm_i_mfc0(p, tmp, C0_INDEX);
+	}
 	if (r4k_250MHZhwbug())
 		UASM_i_MTC0(p, 0, C0_ENTRYLO1);
 	UASM_i_MTC0(p, ptep, C0_ENTRYLO1); /* load it */
+#endif
 }
 
 struct mips_huge_tlb_info {
@@ -1523,14 +1545,14 @@ static void
 iPTE_LW(u32 **p, unsigned int pte, unsigned int ptr)
 {
 #ifdef CONFIG_SMP
-# ifdef CONFIG_PHYS_ADDR_T_64BIT
+# ifdef CONFIG_64BIT_PHYS_ADDR
 	if (cpu_has_64bits)
 		uasm_i_lld(p, pte, 0, ptr);
 	else
 # endif
 		UASM_i_LL(p, pte, 0, ptr);
 #else
-# ifdef CONFIG_PHYS_ADDR_T_64BIT
+# ifdef CONFIG_64BIT_PHYS_ADDR
 	if (cpu_has_64bits)
 		uasm_i_ld(p, pte, 0, ptr);
 	else
@@ -1543,19 +1565,13 @@ static void
 iPTE_SW(u32 **p, struct uasm_reloc **r, unsigned int pte, unsigned int ptr,
 	unsigned int mode)
 {
-#ifdef CONFIG_PHYS_ADDR_T_64BIT
+#ifdef CONFIG_64BIT_PHYS_ADDR
 	unsigned int hwmode = mode & (_PAGE_VALID | _PAGE_DIRTY);
-
-	if (!cpu_has_64bits) {
-		const int scratch = 1; /* Our extra working register */
-
-		uasm_i_lui(p, scratch, (mode >> 16));
-		uasm_i_or(p, pte, pte, scratch);
-	} else
 #endif
+
 	uasm_i_ori(p, pte, pte, mode);
 #ifdef CONFIG_SMP
-# ifdef CONFIG_PHYS_ADDR_T_64BIT
+# ifdef CONFIG_64BIT_PHYS_ADDR
 	if (cpu_has_64bits)
 		uasm_i_scd(p, pte, 0, ptr);
 	else
@@ -1567,7 +1583,7 @@ iPTE_SW(u32 **p, struct uasm_reloc **r, unsigned int pte, unsigned int ptr,
 	else
 		uasm_il_beqz(p, r, pte, label_smp_pgtable_change);
 
-# ifdef CONFIG_PHYS_ADDR_T_64BIT
+# ifdef CONFIG_64BIT_PHYS_ADDR
 	if (!cpu_has_64bits) {
 		/* no uasm_i_nop needed */
 		uasm_i_ll(p, pte, sizeof(pte_t) / 2, ptr);
@@ -1582,14 +1598,14 @@ iPTE_SW(u32 **p, struct uasm_reloc **r, unsigned int pte, unsigned int ptr,
 	uasm_i_nop(p);
 # endif
 #else
-# ifdef CONFIG_PHYS_ADDR_T_64BIT
+# ifdef CONFIG_64BIT_PHYS_ADDR
 	if (cpu_has_64bits)
 		uasm_i_sd(p, pte, 0, ptr);
 	else
 # endif
 		UASM_i_SW(p, pte, 0, ptr);
 
-# ifdef CONFIG_PHYS_ADDR_T_64BIT
+# ifdef CONFIG_64BIT_PHYS_ADDR
 	if (!cpu_has_64bits) {
 		uasm_i_lw(p, pte, sizeof(pte_t) / 2, ptr);
 		uasm_i_ori(p, pte, pte, hwmode);
@@ -1610,32 +1626,21 @@ build_pte_present(u32 **p, struct uasm_reloc **r,
 		  int pte, int ptr, int scratch, enum label_id lid)
 {
 	int t = scratch >= 0 ? scratch : pte;
-	int cur = pte;
 
 	if (cpu_has_rixi) {
 		if (use_bbit_insns()) {
 			uasm_il_bbit0(p, r, pte, ilog2(_PAGE_PRESENT), lid);
 			uasm_i_nop(p);
 		} else {
-			if (_PAGE_PRESENT_SHIFT) {
-				uasm_i_srl(p, t, cur, _PAGE_PRESENT_SHIFT);
-				cur = t;
-			}
-			uasm_i_andi(p, t, cur, 1);
+			uasm_i_andi(p, t, pte, _PAGE_PRESENT);
 			uasm_il_beqz(p, r, t, lid);
 			if (pte == t)
 				/* You lose the SMP race :-(*/
 				iPTE_LW(p, pte, ptr);
 		}
 	} else {
-		if (_PAGE_PRESENT_SHIFT) {
-			uasm_i_srl(p, t, cur, _PAGE_PRESENT_SHIFT);
-			cur = t;
-		}
-		uasm_i_andi(p, t, cur,
-			(_PAGE_PRESENT | _PAGE_READ) >> _PAGE_PRESENT_SHIFT);
-		uasm_i_xori(p, t, t,
-			(_PAGE_PRESENT | _PAGE_READ) >> _PAGE_PRESENT_SHIFT);
+		uasm_i_andi(p, t, pte, _PAGE_PRESENT | _PAGE_READ);
+		uasm_i_xori(p, t, t, _PAGE_PRESENT | _PAGE_READ);
 		uasm_il_bnez(p, r, t, lid);
 		if (pte == t)
 			/* You lose the SMP race :-(*/
@@ -1663,16 +1668,9 @@ build_pte_writable(u32 **p, struct uasm_reloc **r,
 		   enum label_id lid)
 {
 	int t = scratch >= 0 ? scratch : pte;
-	int cur = pte;
 
-	if (_PAGE_PRESENT_SHIFT) {
-		uasm_i_srl(p, t, cur, _PAGE_PRESENT_SHIFT);
-		cur = t;
-	}
-	uasm_i_andi(p, t, cur,
-		    (_PAGE_PRESENT | _PAGE_WRITE) >> _PAGE_PRESENT_SHIFT);
-	uasm_i_xori(p, t, t,
-		    (_PAGE_PRESENT | _PAGE_WRITE) >> _PAGE_PRESENT_SHIFT);
+	uasm_i_andi(p, t, pte, _PAGE_PRESENT | _PAGE_WRITE);
+	uasm_i_xori(p, t, t, _PAGE_PRESENT | _PAGE_WRITE);
 	uasm_il_bnez(p, r, t, lid);
 	if (pte == t)
 		/* You lose the SMP race :-(*/
@@ -1708,8 +1706,7 @@ build_pte_modifiable(u32 **p, struct uasm_reloc **r,
 		uasm_i_nop(p);
 	} else {
 		int t = scratch >= 0 ? scratch : pte;
-		uasm_i_srl(p, t, pte, _PAGE_WRITE_SHIFT);
-		uasm_i_andi(p, t, t, 1);
+		uasm_i_andi(p, t, pte, _PAGE_WRITE);
 		uasm_il_beqz(p, r, t, lid);
 		if (pte == t)
 			/* You lose the SMP race :-(*/
@@ -1731,8 +1728,11 @@ build_pte_modifiable(u32 **p, struct uasm_reloc **r,
 static void
 build_r3000_pte_reload_tlbwi(u32 **p, unsigned int pte, unsigned int tmp)
 {
-	uasm_i_mtc0(p, pte, C0_ENTRYLO0); /* cp0 delay */
+#ifdef CONFIG_SMP
+	UASM_i_LW(p, pte, 0, tmp);
+#endif
 	uasm_i_mfc0(p, tmp, C0_EPC); /* cp0 delay */
+	uasm_i_mtc0(p, pte, C0_ENTRYLO0); /* cp0 delay */
 	uasm_i_tlbwi(p);
 	uasm_i_jr(p, tmp);
 	uasm_i_rfe(p); /* branch delay */
@@ -1749,6 +1749,9 @@ build_r3000_tlb_reload_write(u32 **p, struct uasm_label **l,
 			     struct uasm_reloc **r, unsigned int pte,
 			     unsigned int tmp)
 {
+#ifdef CONFIG_SMP
+	UASM_i_LW(p, pte, 0, tmp);
+#endif
 	uasm_i_mfc0(p, tmp, C0_INDEX);
 	uasm_i_mtc0(p, pte, C0_ENTRYLO0); /* cp0 delay */
 	uasm_il_bltz(p, r, tmp, label_r3000_write_probe_fail); /* cp0 delay */
@@ -1763,21 +1766,18 @@ build_r3000_tlb_reload_write(u32 **p, struct uasm_label **l,
 }
 
 static void
-build_r3000_tlbchange_handler_head(u32 **p, unsigned int pte,
-				   unsigned int ptr)
+build_r3000_tlbchange_handler_head(u32 **p, struct uasm_label **l,
+				   unsigned int pte, unsigned int ptr)
 {
-	long pgdc = (long)pgd_current;
+	build_get_pgde32_r3000(p, pte, ptr); /* get pgd in ptr */
 
-	uasm_i_mfc0(p, pte, C0_BADVADDR);
-	uasm_i_lui(p, ptr, uasm_rel_hi(pgdc)); /* cp0 delay */
-	uasm_i_lw(p, ptr, uasm_rel_lo(pgdc), ptr);
-	uasm_i_srl(p, pte, pte, 22); /* load delay */
-	uasm_i_sll(p, pte, pte, 2);
-	uasm_i_addu(p, ptr, ptr, pte);
 	uasm_i_mfc0(p, pte, C0_CONTEXT);
 	uasm_i_lw(p, ptr, 0, ptr); /* cp0 delay */
 	uasm_i_andi(p, pte, pte, 0xffc); /* load delay */
 	uasm_i_addu(p, ptr, ptr, pte);
+#ifdef CONFIG_SMP
+	uasm_l_smp_pgtable_change(l, *p);
+#endif
 	uasm_i_lw(p, pte, 0, ptr);
 	uasm_i_tlbp(p); /* load delay */
 }
@@ -1793,7 +1793,7 @@ static void build_r3000_tlb_load_handler(void)
 	memset(labels, 0, sizeof(labels));
 	memset(relocs, 0, sizeof(relocs));
 
-	build_r3000_tlbchange_handler_head(&p, K0, K1);
+	build_r3000_tlbchange_handler_head(&p, &l, K0, K1);
 	build_pte_present(&p, &r, K0, K1, -1, label_nopage_tlbl);
 	uasm_i_nop(&p); /* load delay */
 	build_make_valid(&p, &r, K0, K1);
@@ -1824,7 +1824,7 @@ static void build_r3000_tlb_store_handler(void)
 	memset(labels, 0, sizeof(labels));
 	memset(relocs, 0, sizeof(relocs));
 
-	build_r3000_tlbchange_handler_head(&p, K0, K1);
+	build_r3000_tlbchange_handler_head(&p, &l, K0, K1);
 	build_pte_writable(&p, &r, K0, K1, -1, label_nopage_tlbs);
 	uasm_i_nop(&p); /* load delay */
 	build_make_write(&p, &r, K0, K1);
@@ -1855,7 +1855,7 @@ static void build_r3000_tlb_modify_handler(void)
 	memset(labels, 0, sizeof(labels));
 	memset(relocs, 0, sizeof(relocs));
 
-	build_r3000_tlbchange_handler_head(&p, K0, K1);
+	build_r3000_tlbchange_handler_head(&p, &l, K0, K1);
 	build_pte_modifiable(&p, &r, K0, K1,  -1, label_nopage_tlbm);
 	uasm_i_nop(&p); /* load delay */
 	build_make_write(&p, &r, K0, K1);
@@ -1990,7 +1990,7 @@ static void build_r4000_tlb_load_handler(void)
 
 		switch (current_cpu_type()) {
 		default:
-			if (cpu_has_mips_r2_exec_hazard) {
+			if (cpu_has_mips_r2) {
 				uasm_i_ehb(&p);
 
 		case CPU_CAVIUM_OCTEON:
@@ -2057,7 +2057,7 @@ static void build_r4000_tlb_load_handler(void)
 
 		switch (current_cpu_type()) {
 		default:
-			if (cpu_has_mips_r2_exec_hazard) {
+			if (cpu_has_mips_r2) {
 				uasm_i_ehb(&p);
 
 		case CPU_CAVIUM_OCTEON:
@@ -2099,7 +2099,7 @@ static void build_r4000_tlb_load_handler(void)
 		uasm_l_tlbl_goaround2(&l, p);
 	}
 	uasm_i_ori(&p, wr.r1, wr.r1, (_PAGE_ACCESSED | _PAGE_VALID));
-	build_huge_handler_tail(&p, &r, &l, wr.r1, wr.r2, 1);
+	build_huge_handler_tail(&p, &r, &l, wr.r1, wr.r2);
 #endif
 
 	uasm_l_nopage_tlbl(&l, p);
@@ -2154,7 +2154,7 @@ static void build_r4000_tlb_store_handler(void)
 	build_tlb_probe_entry(&p);
 	uasm_i_ori(&p, wr.r1, wr.r1,
 		   _PAGE_ACCESSED | _PAGE_MODIFIED | _PAGE_VALID | _PAGE_DIRTY);
-	build_huge_handler_tail(&p, &r, &l, wr.r1, wr.r2, 1);
+	build_huge_handler_tail(&p, &r, &l, wr.r1, wr.r2);
 #endif
 
 	uasm_l_nopage_tlbs(&l, p);
@@ -2210,7 +2210,7 @@ static void build_r4000_tlb_modify_handler(void)
 	build_tlb_probe_entry(&p);
 	uasm_i_ori(&p, wr.r1, wr.r1,
 		   _PAGE_ACCESSED | _PAGE_MODIFIED | _PAGE_VALID | _PAGE_DIRTY);
-	build_huge_handler_tail(&p, &r, &l, wr.r1, wr.r2, 0);
+	build_huge_handler_tail(&p, &r, &l, wr.r1, wr.r2);
 #endif
 
 	uasm_l_nopage_tlbm(&l, p);
@@ -2301,10 +2301,6 @@ static void config_htw_params(void)
 	/* re-initialize the PTI field including the even/odd bit */
 	pwfield &= ~MIPS_PWFIELD_PTI_MASK;
 	pwfield |= PAGE_SHIFT << MIPS_PWFIELD_PTI_SHIFT;
-	if (CONFIG_PGTABLE_LEVELS >= 3) {
-		pwfield &= ~MIPS_PWFIELD_MDI_MASK;
-		pwfield |= PMD_SHIFT << MIPS_PWFIELD_MDI_SHIFT;
-	}
 	/* Set the PTEI right shift */
 	ptei = _PAGE_GLOBAL_SHIFT << MIPS_PWFIELD_PTEI_SHIFT;
 	pwfield |= ptei;
@@ -2326,11 +2322,6 @@ static void config_htw_params(void)
 
 	pwsize = ilog2(PTRS_PER_PGD) << MIPS_PWSIZE_GDW_SHIFT;
 	pwsize |= ilog2(PTRS_PER_PTE) << MIPS_PWSIZE_PTW_SHIFT;
-	if (CONFIG_PGTABLE_LEVELS >= 3)
-		pwsize |= ilog2(PTRS_PER_PMD) << MIPS_PWSIZE_MDW_SHIFT;
-
-	pwsize |= ilog2(sizeof(pte_t)/4) << MIPS_PWSIZE_PTEW_SHIFT;
-
 	write_c0_pwsize(pwsize);
 
 	/* Make sure everything is set before we enable the HTW */
@@ -2344,63 +2335,6 @@ static void config_htw_params(void)
 	print_htw_config();
 }
 
-static void config_xpa_params(void)
-{
-#ifdef CONFIG_XPA
-	unsigned int pagegrain;
-
-	if (mips_xpa_disabled) {
-		pr_info("Extended Physical Addressing (XPA) disabled\n");
-		return;
-	}
-
-	pagegrain = read_c0_pagegrain();
-	write_c0_pagegrain(pagegrain | PG_ELPA);
-	back_to_back_c0_hazard();
-	pagegrain = read_c0_pagegrain();
-
-	if (pagegrain & PG_ELPA)
-		pr_info("Extended Physical Addressing (XPA) enabled\n");
-	else
-		panic("Extended Physical Addressing (XPA) disabled");
-#endif
-}
-
-static void check_pabits(void)
-{
-	unsigned long entry;
-	unsigned pabits, fillbits;
-
-	if (!cpu_has_rixi || !_PAGE_NO_EXEC) {
-		/*
-		 * We'll only be making use of the fact that we can rotate bits
-		 * into the fill if the CPU supports RIXI, so don't bother
-		 * probing this for CPUs which don't.
-		 */
-		return;
-	}
-
-	write_c0_entrylo0(~0ul);
-	back_to_back_c0_hazard();
-	entry = read_c0_entrylo0();
-
-	/* clear all non-PFN bits */
-	entry &= ~((1 << MIPS_ENTRYLO_PFN_SHIFT) - 1);
-	entry &= ~(MIPS_ENTRYLO_RI | MIPS_ENTRYLO_XI);
-
-	/* find a lower bound on PABITS, and upper bound on fill bits */
-	pabits = fls_long(entry) + 6;
-	fillbits = max_t(int, (int)BITS_PER_LONG - pabits, 0);
-
-	/* minus the RI & XI bits */
-	fillbits -= min_t(unsigned, fillbits, 2);
-
-	if (fillbits >= ilog2(_PAGE_NO_EXEC))
-		fill_includes_sw_bits = true;
-
-	pr_debug("Entry* registers contain %u fill bits\n", fillbits);
-}
-
 void build_tlb_refill_handler(void)
 {
 	/*
@@ -2411,21 +2345,11 @@ void build_tlb_refill_handler(void)
 	static int run_once = 0;
 
 	output_pgtable_bits_defines();
-	check_pabits();
 
 #ifdef CONFIG_64BIT
 	check_for_high_segbits = current_cpu_data.vmbits > (PGDIR_SHIFT + PGD_ORDER + PAGE_SHIFT - 3);
 #endif
-
-	switch (current_cpu_type()) {
-	case CPU_R2000:
-	case CPU_R3000:
-	case CPU_R3000A:
-	case CPU_R3081E:
-	case CPU_TX3912:
-	case CPU_TX3922:
-	case CPU_TX3927:
-#ifndef CONFIG_MIPS_PGD_C0_CONTEXT
+	if (cpu_has_3kex) {
 		if (cpu_has_local_ebase)
 			build_r3000_tlb_refill_handler();
 		if (!run_once) {
@@ -2438,21 +2362,7 @@ void build_tlb_refill_handler(void)
 			flush_tlb_handlers();
 			run_once++;
 		}
-#else
-		panic("No R3000 TLB refill handler");
-#endif
-		break;
-
-	case CPU_R6000:
-	case CPU_R6000A:
-		panic("No R6000 TLB refill handler yet");
-		break;
-
-	case CPU_R8000:
-		panic("No R8000 TLB refill handler yet");
-		break;
-
-	default:
+	} else {
 		if (!run_once) {
 			scratch_reg = allocate_kscratch();
 			build_setup_pgd();
@@ -2466,9 +2376,8 @@ void build_tlb_refill_handler(void)
 		}
 		if (cpu_has_local_ebase)
 			build_r4000_tlb_refill_handler();
-		if (cpu_has_xpa)
-			config_xpa_params();
 		if (cpu_has_htw)
 			config_htw_params();
+
 	}
 }

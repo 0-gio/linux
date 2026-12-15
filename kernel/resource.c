@@ -22,7 +22,6 @@
 #include <linux/device.h>
 #include <linux/pfn.h>
 #include <linux/mm.h>
-#include <linux/resource_ext.h>
 #include <asm/io.h>
 
 
@@ -41,89 +40,6 @@ struct resource iomem_resource = {
 	.flags	= IORESOURCE_MEM,
 };
 EXPORT_SYMBOL(iomem_resource);
-
-#ifdef CONFIG_AVM_ENHANCED
-#ifdef CONFIG_MIPS_UR8
-struct resource nwss_tx_queue_resource = {
-    .name   = "NWSS Tx Queue",
-    .start  = 0,
-    .end    = 17,
-    .flags  = IORESOURCE_DMA
-};
-EXPORT_SYMBOL(nwss_tx_queue_resource);
-
-struct resource nwss_tx_completion_queue_resource = {
-    .name   = "NWSS Tx Completion Queue",
-    .start  = 0,
-    .end    = 3,
-    .flags  = IORESOURCE_DMA
-};
-EXPORT_SYMBOL(nwss_tx_completion_queue_resource);
-
-struct resource nwss_rx_queue_resource = {
-    .name   = "NWSS Rx Queue",
-    .start  = 0,
-    .end    = 7,
-    .flags  = IORESOURCE_DMA
-};
-EXPORT_SYMBOL(nwss_rx_queue_resource);
-
-struct resource nwss_free_buffer_queue_resource = {
-    .name   = "NWSS Free Buffer Descriptor Queue",
-    .start  = 0,
-    .end    = 3,
-    .flags  = IORESOURCE_DMA
-};
-EXPORT_SYMBOL(nwss_free_buffer_queue_resource);
-
-struct resource nwss_free_packet_queue_resource = {
-    .name   = "NWSS Free Packet Descriptor Queue",
-    .start  = 0,
-    .end    = 1,
-    .flags  = IORESOURCE_DMA
-};
-EXPORT_SYMBOL(nwss_free_packet_queue_resource);
-
-struct resource timer_resource = {
-    .name   = "timer",
-    .start  = 0,
-    .end    = 3,
-    .flags  = IORESOURCE_IO
-};
-EXPORT_SYMBOL(timer_resource);
-#endif /*--- #ifdef CONFIG_MIPS_UR8 ---*/
-
-struct resource sflash_resource = {
-    .name   = "SFLASH",
-    .start  = 0,
-    .end    = 1024*1024,
-    .flags  = IORESOURCE_MEM,
-};
-EXPORT_SYMBOL(sflash_resource);
-
-struct resource nand_flash_resource = {
-    .name   = "NAND",
-    .start  = 0,
-    .end    = 1024*1024, /*--- Angaben in MByte ---*/ 
-    .flags  = IORESOURCE_MEM,
-};
-EXPORT_SYMBOL(nand_flash_resource);
-
-struct resource gpio_resource = {
-    .name   = "gpio",
-    .start  = 0,
-#   if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) || defined (CONFIG_SOC_QCA953X)
-    .end    = 116, /*--- 0..22, Shiftregister: 101..116 ---*/
-#   elif defined (CONFIG_ARCH_IPQ806X_DT)
-    .end    = 69,
-#   else /*--- #if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) ---*/
-    .end    = 64,
-#   endif /*--- #else ---*/ /*--- #if defined (CONFIG_SOC_QCA955X) || defined(CONFIG_SOC_AR934X) ---*/
-    .flags  = IORESOURCE_IO
-};
-EXPORT_SYMBOL(gpio_resource);
-
-#endif /* CONFIG_AVM_ENHANCED */
 
 /* constraints to be met while allocating resources */
 struct resource_constraint {
@@ -188,25 +104,16 @@ static int r_show(struct seq_file *m, void *v)
 {
 	struct resource *root = m->private;
 	struct resource *r = v, *p;
-	unsigned long long start, end;
 	int width = root->end < 0x10000 ? 4 : 8;
 	int depth;
 
 	for (depth = 0, p = r; depth < MAX_IORES_LEVEL; depth++, p = p->parent)
 		if (p->parent == root)
 			break;
-
-	if (file_ns_capable(m->file, &init_user_ns, CAP_SYS_ADMIN)) {
-		start = r->start;
-		end = r->end;
-	} else {
-		start = end = 0;
-	}
-
 	seq_printf(m, "%*s%0*llx-%0*llx : %s\n",
 			depth * 2, "",
-			width, start,
-			width, end,
+			width, (unsigned long long) r->start,
+			width, (unsigned long long) r->end,
 			r->name ? r->name : "<BAD>");
 	return 0;
 }
@@ -252,66 +159,15 @@ static const struct file_operations proc_iomem_operations = {
 	.release	= seq_release,
 };
 
-#ifdef CONFIG_AVM_ENHANCED
-static int iogpio_open(struct inode *inode, struct file *file)
-{
-	int res = seq_open(file, &resource_op);
-	if (!res) {
-		struct seq_file *m = file->private_data;
-		m->private = &gpio_resource;
-	}
-	return res;
-}
-
-static struct file_operations proc_gpio_operations = {
-	.open		= iogpio_open,
-	.read		= seq_read,
-	.llseek		= seq_lseek,
-	.release	= seq_release,
-};
-#endif /* CONFIG_AVM_ENHANCED */
-
 static int __init ioresources_init(void)
 {
 	proc_create("ioports", 0, NULL, &proc_ioports_operations);
-	proc_create("iomem", S_IRUSR, NULL, &proc_iomem_operations);
-#ifdef CONFIG_AVM_ENHANCED
-	proc_create("gpio", 0, NULL, &proc_gpio_operations);
-#endif
-
+	proc_create("iomem", 0, NULL, &proc_iomem_operations);
 	return 0;
 }
 __initcall(ioresources_init);
 
 #endif /* CONFIG_PROC_FS */
-
-#ifdef CONFIG_AVM_ENHANCED
-void print_resource_tree(struct resource *root __attribute__ ((unused)), unsigned int level __attribute__ ((unused)))
-{
-#if defined(DEBUG_RESOURCE)
-	static const char *indent[] = {
-		"  ",
-		"    ",
-		"      ",
-		"        ",
-		"          ",
-		"            ",
-		"              ",
-		"                "
-	};
-
-	if (level == 0)
-		printk(KERN_ERR "[resource-tree] ");
-	while (root) {
-		printk(KERN_ERR "%d:%s[%s] (0x%x - 0x%x)\n", level, indent[level], root->name, root->start, root->end);
-		if (root->child) {
-			print_resource_tree(root->child, level + 1);
-		}
-		root = root->sibling;
-	}
-#endif /*--- #if defined(DEBUG_RESOURCE) ---*/
-}
-#endif
 
 static void free_resource(struct resource *res)
 {
@@ -353,30 +209,13 @@ static struct resource * __request_resource(struct resource *root, struct resour
 	resource_size_t start = new->start;
 	resource_size_t end = new->end;
 	struct resource *tmp, **p;
-#if defined(CONFIG_AVM_ENHANCED) && defined(DEBUG_RESOURCE)
-	const int debug_resource = 1;
-#else
-	const int debug_resource = 0;
-#endif
 
-	if (end < start) {
-		if (debug_resource)
-			pr_err("[request_resource] %s: end 0x%x < start "
-			       "0x%x\n", new->name, end, start);
+	if (end < start)
 		return root;
-	}
-	if (start < root->start) {
-		if (debug_resource)
-			pr_err("[request_resource] %s: start 0x%x < root->start "
-			       "0x%x\n", new->name, start, root->start);
+	if (start < root->start)
 		return root;
-	}
-	if (end > root->end) {
-		if (debug_resource)
-			pr_err("[request_resource] %s: end 0x%x > root->end "
-			       "0x%x\n", new->name, end, root->end);
+	if (end > root->end)
 		return root;
-	}
 	p = &root->child;
 	for (;;) {
 		tmp = *p;
@@ -602,7 +441,6 @@ int walk_system_ram_res(u64 start, u64 end, void *arg,
 	}
 	return ret;
 }
-EXPORT_SYMBOL_GPL(walk_system_ram_res);
 
 #if !defined(CONFIG_ARCH_HAS_WALK_MEMORY)
 
@@ -653,51 +491,40 @@ int __weak page_is_ram(unsigned long pfn)
 }
 EXPORT_SYMBOL_GPL(page_is_ram);
 
-/**
- * region_intersects() - determine intersection of region with known resources
- * @start: region start address
- * @size: size of region
- * @name: name of resource (in iomem_resource)
+/*
+ * Search for a resouce entry that fully contains the specified region.
+ * If found, return 1 if it is RAM, 0 if not.
+ * If not found, or region is not fully contained, return -1
  *
- * Check if the specified region partially overlaps or fully eclipses a
- * resource identified by @name.  Return REGION_DISJOINT if the region
- * does not overlap @name, return REGION_MIXED if the region overlaps
- * @type and another resource, and return REGION_INTERSECTS if the
- * region overlaps @type and no other defined resource. Note, that
- * REGION_INTERSECTS is also returned in the case when the specified
- * region overlaps RAM and undefined memory holes.
- *
- * region_intersect() is used by memory remapping functions to ensure
- * the user is not remapping RAM and is a vast speed up over walking
- * through the resource table page by page.
+ * Used by the ioremap functions to ensure the user is not remapping RAM and is
+ * a vast speed up over walking through the resource table page by page.
  */
-int region_intersects(resource_size_t start, size_t size, const char *name)
+int region_is_ram(resource_size_t start, unsigned long size)
 {
-	unsigned long flags = IORESOURCE_MEM | IORESOURCE_BUSY;
-	resource_size_t end = start + size - 1;
-	int type = 0; int other = 0;
 	struct resource *p;
+	resource_size_t end = start + size - 1;
+	int flags = IORESOURCE_MEM | IORESOURCE_BUSY;
+	const char *name = "System RAM";
+	int ret = -1;
 
 	read_lock(&resource_lock);
 	for (p = iomem_resource.child; p ; p = p->sibling) {
-		bool is_type = strcmp(p->name, name) == 0 && p->flags == flags;
+		if (end < p->start)
+			continue;
 
-		if (start >= p->start && start <= p->end)
-			is_type ? type++ : other++;
-		if (end >= p->start && end <= p->end)
-			is_type ? type++ : other++;
-		if (p->start >= start && p->end <= end)
-			is_type ? type++ : other++;
+		if (p->start <= start && end <= p->end) {
+			/* resource fully contains region */
+			if ((p->flags != flags) || strcmp(p->name, name))
+				ret = 0;
+			else
+				ret = 1;
+			break;
+		}
+		if (p->end < start)
+			break;	/* not found */
 	}
 	read_unlock(&resource_lock);
-
-	if (other == 0)
-		return type ? REGION_INTERSECTS : REGION_DISJOINT;
-
-	if (type)
-		return REGION_MIXED;
-
-	return REGION_DISJOINT;
+	return ret;
 }
 
 void __weak arch_remove_reservations(struct resource *avail)
@@ -733,7 +560,6 @@ static int __find_resource(struct resource *root, struct resource *old,
 	struct resource *this = root->child;
 	struct resource tmp = *new, avail, alloc;
 
-	tmp.flags = new->flags;
 	tmp.start = root->start;
 	/*
 	 * Skip past an allocated resource that starts at 0, since the assignment
@@ -764,8 +590,7 @@ static int __find_resource(struct resource *root, struct resource *old,
 			alloc.start = constraint->alignf(constraint->alignf_data, &avail,
 					size, constraint->align);
 			alloc.end = alloc.start + size - 1;
-			if (alloc.start <= alloc.end &&
-			    resource_contains(&avail, &alloc)) {
+			if (resource_contains(&avail, &alloc)) {
 				new->start = alloc.start;
 				new->end = alloc.end;
 				return 0;
@@ -1208,6 +1033,8 @@ resource_size_t resource_alignment(struct resource *res)
  *
  * request_region creates a new busy region.
  *
+ * check_region returns non-zero if the area is already busy.
+ *
  * release_region releases a matching busy region.
  */
 
@@ -1246,10 +1073,9 @@ struct resource * __request_region(struct resource *parent,
 		if (!conflict)
 			break;
 		if (conflict != parent) {
-			if (!(conflict->flags & IORESOURCE_BUSY)) {
-				parent = conflict;
+			parent = conflict;
+			if (!(conflict->flags & IORESOURCE_BUSY))
 				continue;
-			}
 		}
 		if (conflict->flags & flags & IORESOURCE_MUXED) {
 			add_wait_queue(&muxed_resource_wait, &wait);
@@ -1269,6 +1095,36 @@ struct resource * __request_region(struct resource *parent,
 	return res;
 }
 EXPORT_SYMBOL(__request_region);
+
+/**
+ * __check_region - check if a resource region is busy or free
+ * @parent: parent resource descriptor
+ * @start: resource start address
+ * @n: resource region size
+ *
+ * Returns 0 if the region is free at the moment it is checked,
+ * returns %-EBUSY if the region is busy.
+ *
+ * NOTE:
+ * This function is deprecated because its use is racy.
+ * Even if it returns 0, a subsequent call to request_region()
+ * may fail because another driver etc. just allocated the region.
+ * Do NOT use it.  It will be removed from the kernel.
+ */
+int __check_region(struct resource *parent, resource_size_t start,
+			resource_size_t n)
+{
+	struct resource * res;
+
+	res = __request_region(parent, start, n, "check-region", 0);
+	if (!res)
+		return -EBUSY;
+
+	release_resource(res);
+	free_resource(res);
+	return 0;
+}
+EXPORT_SYMBOL(__check_region);
 
 /**
  * __release_region - release a previously reserved resource region
@@ -1672,30 +1528,6 @@ int iomem_is_exclusive(u64 addr)
 
 	return err;
 }
-
-struct resource_entry *resource_list_create_entry(struct resource *res,
-						  size_t extra_size)
-{
-	struct resource_entry *entry;
-
-	entry = kzalloc(sizeof(*entry) + extra_size, GFP_KERNEL);
-	if (entry) {
-		INIT_LIST_HEAD(&entry->node);
-		entry->res = res ? res : &entry->__res;
-	}
-
-	return entry;
-}
-EXPORT_SYMBOL(resource_list_create_entry);
-
-void resource_list_free(struct list_head *head)
-{
-	struct resource_entry *entry, *tmp;
-
-	list_for_each_entry_safe(entry, tmp, head, node)
-		resource_list_destroy_entry(entry);
-}
-EXPORT_SYMBOL(resource_list_free);
 
 static int __init strict_iomem(char *str)
 {

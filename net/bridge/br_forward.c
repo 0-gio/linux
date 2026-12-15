@@ -21,8 +21,6 @@
 #include <linux/netfilter_bridge.h>
 #include "br_private.h"
 
-#include <avm/pa/avm_pa.h>
-
 static int deliver_clone(const struct net_bridge_port *prev,
 			 struct sk_buff *skb,
 			 void (*__packet_hook)(const struct net_bridge_port *p,
@@ -32,48 +30,51 @@ static int deliver_clone(const struct net_bridge_port *prev,
 static inline int should_deliver(const struct net_bridge_port *p,
 				 const struct sk_buff *skb)
 {
-	struct net_bridge_vlan_group *vg;
-
-	vg = nbp_vlan_group_rcu(p);
 	return ((p->flags & BR_HAIRPIN_MODE) || skb->dev != p->dev) &&
-		br_allowed_egress(vg, skb) && p->state == BR_STATE_FORWARDING;
+		br_allowed_egress(p->br, nbp_get_vlan_info(p), skb) &&
+		p->state == BR_STATE_FORWARDING;
 }
 
-int br_dev_queue_push_xmit(struct net *net, struct sock *sk, struct sk_buff *skb)
+
+int br_dev_queue_push_xmit(struct sk_buff *skb)
 {
-	skb_push(skb, ETH_HLEN);
+	/* ip_fragment doesn't copy the MAC header */
+	if (nf_bridge_maybe_copy_header(skb) ||
+	    !is_skb_forwardable(skb->dev, skb)) {
+		kfree_skb(skb);
+	} else {
+		skb_push(skb, ETH_HLEN);
+		br_drop_fake_rtable(skb);
 
-	if (!is_skb_forwardable(skb->dev, skb))
-		goto drop;
+#if 0 //FIXME: portmapping checking may need to be done
+#ifdef CONFIG_RTL_MULTI_WAN
+       		if ( skb->dev && alias_name_are_eq(skb->dev->name,ALIASNAME_NAS,ALIASNAME_MWNAS)
+                     && skb->from_dev && (skb->from_dev->priv_flags&(IFF_DOMAIN_ELAN|IFF_DOMAIN_WLAN))) {
+                                if (!smuxUpstreamPortmappingCheck(skb)) {
+                                        kfree_skb(skb);
+                                        return 0;
+                                }
+               	}
+#endif
+#endif
 
-	br_drop_fake_rtable(skb);
-	skb_sender_cpu_clear(skb);
+#ifdef CONFIG_RTK_FASTBRIDGE
+		//Kevin, there exists unicast arp request , it should not add into bridge shortcut
+                //ref: http://serverfault.com/questions/81651/strange-why-does-linux-respond-to-ping-with-arp-request-after-last-ping-reply
+		if(skb->protocol != ETH_P_ARP)
+			brgScLearnDestItf(skb, skb->dev);
+#endif
 
-	if (skb->ip_summed == CHECKSUM_PARTIAL &&
-	    (skb->protocol == htons(ETH_P_8021Q) ||
-	     skb->protocol == htons(ETH_P_8021AD))) {
-		int depth;
-
-		if (!__vlan_get_protocol(skb, skb->protocol, &depth))
-			goto drop;
-
-		skb_set_network_header(skb, depth);
+		dev_queue_xmit(skb);
 	}
 
-	dev_queue_xmit(skb);
-
-	return 0;
-
-drop:
-	kfree_skb(skb);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(br_dev_queue_push_xmit);
 
-int br_forward_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+int br_forward_finish(struct sk_buff *skb)
 {
-	return BR_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING,
-		       net, sk, skb, NULL, skb->dev,
+	return NF_HOOK(NFPROTO_BRIDGE, NF_BR_POST_ROUTING, skb, NULL, skb->dev,
 		       br_dev_queue_push_xmit);
 
 }
@@ -81,32 +82,28 @@ EXPORT_SYMBOL_GPL(br_forward_finish);
 
 static void __br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 {
-	struct net_bridge_vlan_group *vg;
-
-	vg = nbp_vlan_group_rcu(to);
-	skb = br_handle_vlan(to->br, vg, skb);
+	skb = br_handle_vlan(to->br, nbp_get_vlan_info(to), skb);
 	if (!skb)
 		return;
 
 	skb->dev = to->dev;
 
 	if (unlikely(netpoll_tx_running(to->br->dev))) {
-		skb_push(skb, ETH_HLEN);
 		if (!is_skb_forwardable(skb->dev, skb))
 			kfree_skb(skb);
-		else
+		else {
+			skb_push(skb, ETH_HLEN);
 			br_netpoll_send_skb(to, skb);
+		}
 		return;
 	}
 
-	BR_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT,
-		dev_net(skb->dev), NULL, skb,NULL, skb->dev,
+	NF_HOOK(NFPROTO_BRIDGE, NF_BR_LOCAL_OUT, skb, NULL, skb->dev,
 		br_forward_finish);
 }
 
 static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 {
-	struct net_bridge_vlan_group *vg;
 	struct net_device *indev;
 
 	if (skb_warn_if_lro(skb)) {
@@ -114,8 +111,7 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 		return;
 	}
 
-	vg = nbp_vlan_group_rcu(to);
-	skb = br_handle_vlan(to->br, vg, skb);
+	skb = br_handle_vlan(to->br, nbp_get_vlan_info(to), skb);
 	if (!skb)
 		return;
 
@@ -123,8 +119,7 @@ static void __br_forward(const struct net_bridge_port *to, struct sk_buff *skb)
 	skb->dev = to->dev;
 	skb_forward_csum(skb);
 
-	BR_HOOK(NFPROTO_BRIDGE, NF_BR_FORWARD,
-		dev_net(indev), NULL, skb, indev, skb->dev,
+	NF_HOOK(NFPROTO_BRIDGE, NF_BR_FORWARD, skb, indev, skb->dev,
 		br_forward_finish);
 }
 
@@ -138,11 +133,12 @@ void br_deliver(const struct net_bridge_port *to, struct sk_buff *skb)
 
 	kfree_skb(skb);
 }
+EXPORT_SYMBOL_GPL(br_deliver);
 
 /* called with rcu_read_lock */
 void br_forward(const struct net_bridge_port *to, struct sk_buff *skb, struct sk_buff *skb0)
 {
-	if (to && should_deliver(to, skb) && !(to->flags & BR_ISOLATE_MODE)) {
+	if (should_deliver(to, skb)) {
 		if (skb0)
 			deliver_clone(to, skb, __br_forward);
 		else
@@ -198,49 +194,27 @@ static void br_flood(struct net_bridge *br, struct sk_buff *skb,
 		     struct sk_buff *skb0,
 		     void (*__packet_hook)(const struct net_bridge_port *p,
 					   struct sk_buff *skb),
-		     				bool unicast, bool forward)
+		     bool unicast)
 {
 	struct net_bridge_port *p;
 	struct net_bridge_port *prev;
-	enum br_pkt_type pkt_type = BR_PKT_UNICAST;
-	const unsigned char *dest;
 
-	dest = eth_hdr(skb)->h_dest;
-	if (is_broadcast_ether_addr(dest))
-		pkt_type = BR_PKT_BROADCAST;
-	else if (is_multicast_ether_addr(dest))
-		pkt_type = BR_PKT_MULTICAST;
-
+#ifdef CONFIG_RTK_FASTBRIDGE     
+    	int dir = DIR_LAN;
+        if (skb->dev) {
+		//WAN
+		if (skb->dev->priv_flags & IFF_DOMAIN_WAN)
+			dir = DIR_WAN;
+                
+		brgScEntryDelete(eth_hdr(skb)->h_source,eth_hdr(skb)->h_dest,dir);
+        }
+#endif	
 	prev = NULL;
-
+	
 	list_for_each_entry_rcu(p, &br->port_list, list) {
-		if (forward && (p->flags & BR_ISOLATE_MODE))
+		/* Do not flood unicast traffic to ports that turn it off */
+		if (unicast && !(p->flags & BR_FLOOD))
 			continue;
-		/* Do not flood unicast traffic to ports that turn it off, nor
-		 * other traffic if flood off, except for traffic we originate
-		 */
-		switch (pkt_type) {
-		case BR_PKT_UNICAST:
-			if (!(p->flags & BR_FLOOD))
-				continue;
-			break;
-		case BR_PKT_MULTICAST:
-			if (!(p->flags & BR_MCAST_FLOOD) && skb->dev != br->dev)
-				continue;
-			break;
-		case BR_PKT_BROADCAST:
-			if (!(p->flags & BR_BCAST_FLOOD) && skb->dev != br->dev)
-				continue;
-			break;
-		}
-
-		/* Do not flood to ports that enable proxy ARP */
-		if (p->flags & BR_PROXYARP)
-			continue;
-		if ((p->flags & BR_PROXYARP_WIFI) &&
-		    BR_INPUT_SKB_CB(skb)->proxyarp_replied)
-			continue;
-
 		prev = maybe_deliver(prev, p, skb, __packet_hook);
 		if (IS_ERR(prev))
 			goto out;
@@ -264,54 +238,17 @@ out:
 /* called with rcu_read_lock */
 void br_flood_deliver(struct net_bridge *br, struct sk_buff *skb, bool unicast)
 {
-	/* FIXME: Try to accelerate */
-	avm_pa_do_not_accelerate(skb);
-	br_flood(br, skb, NULL, __br_deliver, unicast, false);
+	br_flood(br, skb, NULL, __br_deliver, unicast);
 }
-EXPORT_SYMBOL_GPL(br_deliver);
 
 /* called under bridge lock */
 void br_flood_forward(struct net_bridge *br, struct sk_buff *skb,
 		      struct sk_buff *skb2, bool unicast)
 {
-	/* FIXME: Try to accelerate */
-	avm_pa_do_not_accelerate(skb);
-	if (br_flood_rl(br, skb, skb->dev))
-		br_flood(br, skb, skb2, __br_forward, unicast, true);
-	else if (!skb2)
-		kfree_skb(skb);
+	br_flood(br, skb, skb2, __br_forward, unicast);
 }
-EXPORT_SYMBOL_GPL(br_forward);
 
 #ifdef CONFIG_BRIDGE_IGMP_SNOOPING
-
-static void maybe_deliver_addr(struct net_bridge_port *p, struct sk_buff *skb,
-			       const unsigned char *addr,
-			       void (*__packet_hook)(const struct net_bridge_port *p,
-						     struct sk_buff *skb))
-{
-	struct net_device *dev = BR_INPUT_SKB_CB(skb)->brdev;
-	const unsigned char *src = eth_hdr(skb)->h_source;
-
-	if (!should_deliver(p, skb))
-		return;
-
-	/* Even with hairpin, no soliloquies - prevent breaking IPv6 DAD */
-	if (skb->dev == p->dev && ether_addr_equal(src, addr))
-		return;
-
-	skb = skb_copy(skb, GFP_ATOMIC);
-	if (!skb) {
-		dev->stats.tx_dropped++;
-		return;
-	}
-
-	if (!is_broadcast_ether_addr(addr))
-		memcpy(eth_hdr(skb)->h_dest, addr, ETH_ALEN);
-
-	__packet_hook(p, skb);
-}
-
 /* called with rcu_read_lock */
 static void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 			       struct sk_buff *skb, struct sk_buff *skb0,
@@ -334,20 +271,10 @@ static void br_multicast_flood(struct net_bridge_mdb_entry *mdst,
 		rport = rp ? hlist_entry(rp, struct net_bridge_port, rlist) :
 			     NULL;
 
-		if ((unsigned long)lport > (unsigned long)rport) {
-			port = lport;
-
-			if (port->flags & BR_MULTICAST_TO_UNICAST) {
-				maybe_deliver_addr(lport, skb, p->eth_addr,
-						   __packet_hook);
-				goto delivered;
-			}
-		} else {
-			port = rport;
-		}
+		port = (unsigned long)lport > (unsigned long)rport ?
+		       lport : rport;
 
 		prev = maybe_deliver(prev, port, skb, __packet_hook);
-delivered:
 		if (IS_ERR(prev))
 			goto out;
 
@@ -385,3 +312,59 @@ void br_multicast_forward(struct net_bridge_mdb_entry *mdst,
 	br_multicast_flood(mdst, skb, skb2, __br_forward);
 }
 #endif
+#ifdef CONFIG_RTL_IGMP_SNOOPING 
+static void ___br_multicast(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone, 
+		  void (*__packet_hook)(const struct net_bridge_port *p, struct sk_buff *skb))
+{
+//	char i;
+	struct net_bridge_port *prev;
+	struct net_bridge_port *p, *n;
+	unsigned short port_bitmask=0;
+        if (clone) {
+                struct sk_buff *skb2;
+                                                                                                                                              
+                if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+                        br->dev->stats.tx_dropped++;
+                        return;
+                }
+                                                                                                                                              
+                skb = skb2;
+        }
+                                                                                                                                              
+	prev = NULL;
+	
+	list_for_each_entry_safe(p, n, &br->port_list, list) {
+		port_bitmask = (1 << p->port_no);
+                if ((port_bitmask & fwdPortMask) && should_deliver(p, skb)) {
+                        if (prev != NULL) {
+                                struct sk_buff *skb2;
+                                                                                                                                 
+                                if ((skb2 = skb_clone(skb, GFP_ATOMIC)) == NULL) {
+                                        br->dev->stats.tx_dropped++;
+                                        kfree_skb(skb);
+                                        return;
+                                }
+                                        
+                                __packet_hook(prev, skb2);
+                        }
+                                                                                                                       
+                        prev = p;
+                }
+	}
+
+        if (prev != NULL) {
+                __packet_hook(prev, skb);
+                return;
+        }
+
+	kfree_skb(skb);
+}
+void rtl_br_multicast_deliver(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone)
+{
+	___br_multicast(br, fwdPortMask, skb, clone, __br_deliver);
+}
+void rtl_br_multicast_forward(struct net_bridge *br, unsigned int fwdPortMask, struct sk_buff *skb, int clone)
+{
+	___br_multicast(br, fwdPortMask, skb, clone, __br_forward);
+}
+#endif 

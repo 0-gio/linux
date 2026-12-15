@@ -65,37 +65,6 @@ ENTRY(cpu_v7_switch_mm)
 	ret	lr
 ENDPROC(cpu_v7_switch_mm)
 
-/*
- * Qualcomm Technologies Inc. Krait processors - require bp invalidation
- */
-ENTRY(cpu_krait_switch_mm)
-/* Sanitize link stack
- * The below instrucitons will cause lr to be loaded with a value
- * which will never be used, thus nullyfying branch prediction based
- * attacks
- */
-	push	{lr}
-	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	bl	1f
-1:	mov     lr, #0
-	mcr     p15, 0, lr, c7, c5, 6   @ BPIALL
-	isb
-#ifdef CONFIG_MMU
-	mmid	r2, r2
-	asid	r2, r2
-	orr	rpgdh, rpgdh, r2, lsl #(48 - 32)	@ upper 32-bits of pgd
-	mcrr	p15, 0, rpgdl, rpgdh, c2		@ set TTB 0
-	isb
-#endif
-	pop	{pc}
-ENDPROC(cpu_krait_switch_mm)
-
 #ifdef __ARMEB__
 #define rl r3
 #define rh r2
@@ -157,10 +126,11 @@ ENDPROC(cpu_v7_set_pte_ext)
 	 * Macro for setting up the TTBRx and TTBCR registers.
 	 * - \ttbr1 updated.
 	 */
-	.macro	v7_ttb_setup, zero, ttbr0l, ttbr0h, ttbr1, tmp
+	.macro	v7_ttb_setup, zero, ttbr0, ttbr1, tmp
 	ldr	\tmp, =swapper_pg_dir		@ swapper_pg_dir virtual address
-	cmp	\ttbr1, \tmp, lsr #12		@ PHYS_OFFSET > PAGE_OFFSET?
-	mrc	p15, 0, \tmp, c2, c0, 2		@ TTB control egister
+	mov	\tmp, \tmp, lsr #ARCH_PGD_SHIFT
+	cmp	\ttbr1, \tmp			@ PHYS_OFFSET > PAGE_OFFSET?
+	mrc	p15, 0, \tmp, c2, c0, 2		@ TTB control register
 	orr	\tmp, \tmp, #TTB_EAE
 	ALT_SMP(orr	\tmp, \tmp, #TTB_FLAGS_SMP)
 	ALT_UP(orr	\tmp, \tmp, #TTB_FLAGS_UP)
@@ -173,10 +143,13 @@ ENDPROC(cpu_v7_set_pte_ext)
 	 */
 	orrls	\tmp, \tmp, #TTBR1_SIZE				@ TTBCR.T1SZ
 	mcr	p15, 0, \tmp, c2, c0, 2				@ TTBCR
-	mov	\tmp, \ttbr1, lsr #20
-	mov	\ttbr1, \ttbr1, lsl #12
+	mov	\tmp, \ttbr1, lsr #(32 - ARCH_PGD_SHIFT)	@ upper bits
+	mov	\ttbr1, \ttbr1, lsl #ARCH_PGD_SHIFT		@ lower bits
 	addls	\ttbr1, \ttbr1, #TTBR1_OFFSET
 	mcrr	p15, 1, \ttbr1, \tmp, c2			@ load TTBR1
+	mov	\tmp, \ttbr0, lsr #(32 - ARCH_PGD_SHIFT)	@ upper bits
+	mov	\ttbr0, \ttbr0, lsl #ARCH_PGD_SHIFT		@ lower bits
+	mcrr	p15, 0, \ttbr0, \tmp, c2			@ load TTBR0
 	.endm
 
 	/*

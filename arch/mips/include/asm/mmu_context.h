@@ -56,6 +56,15 @@ do {									\
  */
 extern unsigned long pgd_current[];
 
+/*
+ * to speed up, we use PTEBASE in CP0_CONTEXT for smp processor id
+ * it is left-shifted 2 bits so that it can be directly added to
+ * smp variables such as pgd_current and kernelsp
+ *
+ * i.e. kernelsp + (context_ptebase) = kernelsp + cpu * 4;
+ *
+ * PTEBASE_SHIFT = 21, so we store (smp_processor_id() << 23) in context;
+ */
 #define TLBMISS_HANDLER_RESTORE()					\
 	write_c0_context((unsigned long) smp_processor_id() <<		\
 			 SMP_CPUID_REGSHIFT)
@@ -65,7 +74,7 @@ extern unsigned long pgd_current[];
 	back_to_back_c0_hazard();					\
 	TLBMISS_HANDLER_SETUP_PGD(swapper_pg_dir)
 #endif /* CONFIG_MIPS_PGD_C0_CONTEXT*/
-#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX)
+#if defined(CONFIG_CPU_R3000) || defined(CONFIG_CPU_TX39XX) || defined(CONFIG_CPU_RLX)
 
 #define ASID_INC	0x40
 #define ASID_MASK	0xfc0
@@ -130,8 +139,6 @@ init_new_context(struct task_struct *tsk, struct mm_struct *mm)
 
 	for_each_possible_cpu(i)
 		cpu_context(i, mm) = 0;
-
-	atomic_set(&mm->context.fp_mode_switching, 0);
 
 	return 0;
 }

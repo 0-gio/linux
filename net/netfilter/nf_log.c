@@ -19,9 +19,6 @@
 static struct nf_logger __rcu *loggers[NFPROTO_NUMPROTO][NF_LOG_TYPE_MAX] __read_mostly;
 static DEFINE_MUTEX(nf_log_mutex);
 
-#define nft_log_dereference(logger) \
-	rcu_dereference_protected(logger, lockdep_is_held(&nf_log_mutex))
-
 static struct nf_logger *__find_logger(int pf, const char *str_logger)
 {
 	struct nf_logger *log;
@@ -31,7 +28,8 @@ static struct nf_logger *__find_logger(int pf, const char *str_logger)
 		if (loggers[pf][i] == NULL)
 			continue;
 
-		log = nft_log_dereference(loggers[pf][i]);
+		log = rcu_dereference_protected(loggers[pf][i],
+						lockdep_is_held(&nf_log_mutex));
 		if (!strncasecmp(str_logger, log->name, strlen(log->name)))
 			return log;
 	}
@@ -47,7 +45,8 @@ void nf_log_set(struct net *net, u_int8_t pf, const struct nf_logger *logger)
 		return;
 
 	mutex_lock(&nf_log_mutex);
-	log = nft_log_dereference(net->nf.nf_loggers[pf]);
+	log = rcu_dereference_protected(net->nf.nf_loggers[pf],
+					lockdep_is_held(&nf_log_mutex));
 	if (log == NULL)
 		rcu_assign_pointer(net->nf.nf_loggers[pf], logger);
 
@@ -62,7 +61,8 @@ void nf_log_unset(struct net *net, const struct nf_logger *logger)
 
 	mutex_lock(&nf_log_mutex);
 	for (i = 0; i < NFPROTO_NUMPROTO; i++) {
-		log = nft_log_dereference(net->nf.nf_loggers[i]);
+		log = rcu_dereference_protected(net->nf.nf_loggers[i],
+				lockdep_is_held(&nf_log_mutex));
 		if (log == logger)
 			RCU_INIT_POINTER(net->nf.nf_loggers[i], NULL);
 	}
@@ -75,7 +75,6 @@ EXPORT_SYMBOL(nf_log_unset);
 int nf_log_register(u_int8_t pf, struct nf_logger *logger)
 {
 	int i;
-	int ret = 0;
 
 	if (pf >= ARRAY_SIZE(init_net.nf.nf_loggers))
 		return -EINVAL;
@@ -83,41 +82,27 @@ int nf_log_register(u_int8_t pf, struct nf_logger *logger)
 	mutex_lock(&nf_log_mutex);
 
 	if (pf == NFPROTO_UNSPEC) {
-		for (i = NFPROTO_UNSPEC; i < NFPROTO_NUMPROTO; i++) {
-			if (rcu_access_pointer(loggers[i][logger->type])) {
-				ret = -EEXIST;
-				goto unlock;
-			}
-		}
 		for (i = NFPROTO_UNSPEC; i < NFPROTO_NUMPROTO; i++)
 			rcu_assign_pointer(loggers[i][logger->type], logger);
 	} else {
-		if (rcu_access_pointer(loggers[pf][logger->type])) {
-			ret = -EEXIST;
-			goto unlock;
-		}
+		/* register at end of list to honor first register win */
 		rcu_assign_pointer(loggers[pf][logger->type], logger);
 	}
 
-unlock:
 	mutex_unlock(&nf_log_mutex);
-	return ret;
+
+	return 0;
 }
 EXPORT_SYMBOL(nf_log_register);
 
 void nf_log_unregister(struct nf_logger *logger)
 {
-	const struct nf_logger *log;
 	int i;
 
 	mutex_lock(&nf_log_mutex);
-	for (i = 0; i < NFPROTO_NUMPROTO; i++) {
-		log = nft_log_dereference(loggers[i][logger->type]);
-		if (log == logger)
-			RCU_INIT_POINTER(loggers[i][logger->type], NULL);
-	}
+	for (i = 0; i < NFPROTO_NUMPROTO; i++)
+		RCU_INIT_POINTER(loggers[i][logger->type], NULL);
 	mutex_unlock(&nf_log_mutex);
-	synchronize_rcu();
 }
 EXPORT_SYMBOL(nf_log_unregister);
 
@@ -159,7 +144,8 @@ int nf_logger_find_get(int pf, enum nf_log_type type)
 	struct nf_logger *logger;
 	int ret = -ENOENT;
 
-	if (rcu_access_pointer(loggers[pf][type]) == NULL)
+	logger = loggers[pf][type];
+	if (logger == NULL)
 		request_module("nf-logger-%u-%u", pf, type);
 
 	rcu_read_lock();
@@ -216,30 +202,6 @@ void nf_log_packet(struct net *net,
 	rcu_read_unlock();
 }
 EXPORT_SYMBOL(nf_log_packet);
-
-void nf_log_trace(struct net *net,
-		  u_int8_t pf,
-		  unsigned int hooknum,
-		  const struct sk_buff *skb,
-		  const struct net_device *in,
-		  const struct net_device *out,
-		  const struct nf_loginfo *loginfo, const char *fmt, ...)
-{
-	va_list args;
-	char prefix[NF_LOG_PREFIXLEN];
-	const struct nf_logger *logger;
-
-	rcu_read_lock();
-	logger = rcu_dereference(net->nf.nf_loggers[pf]);
-	if (logger) {
-		va_start(args, fmt);
-		vsnprintf(prefix, sizeof(prefix), fmt, args);
-		va_end(args);
-		logger->logfn(net, pf, hooknum, skb, in, out, loginfo, prefix);
-	}
-	rcu_read_unlock();
-}
-EXPORT_SYMBOL(nf_log_trace);
 
 #define S_SIZE (1024 - (sizeof(unsigned int) + 1))
 
@@ -332,37 +294,37 @@ static int seq_show(struct seq_file *s, void *v)
 {
 	loff_t *pos = v;
 	const struct nf_logger *logger;
-	int i;
+	int i, ret;
 	struct net *net = seq_file_net(s);
 
-	logger = nft_log_dereference(net->nf.nf_loggers[*pos]);
+	logger = rcu_dereference_protected(net->nf.nf_loggers[*pos],
+					   lockdep_is_held(&nf_log_mutex));
 
 	if (!logger)
-		seq_printf(s, "%2lld NONE (", *pos);
+		ret = seq_printf(s, "%2lld NONE (", *pos);
 	else
-		seq_printf(s, "%2lld %s (", *pos, logger->name);
+		ret = seq_printf(s, "%2lld %s (", *pos, logger->name);
 
-	if (seq_has_overflowed(s))
-		return -ENOSPC;
+	if (ret < 0)
+		return ret;
 
 	for (i = 0; i < NF_LOG_TYPE_MAX; i++) {
 		if (loggers[*pos][i] == NULL)
 			continue;
 
-		logger = nft_log_dereference(loggers[*pos][i]);
-		seq_printf(s, "%s", logger->name);
-		if (i == 0 && loggers[*pos][i + 1] != NULL)
-			seq_printf(s, ",");
-
-		if (seq_has_overflowed(s))
-			return -ENOSPC;
+		logger = rcu_dereference_protected(loggers[*pos][i],
+					   lockdep_is_held(&nf_log_mutex));
+		ret = seq_printf(s, "%s", logger->name);
+		if (ret < 0)
+			return ret;
+		if (i == 0 && loggers[*pos][i + 1] != NULL) {
+			ret = seq_printf(s, ",");
+			if (ret < 0)
+				return ret;
+		}
 	}
 
-	seq_printf(s, ")\n");
-
-	if (seq_has_overflowed(s))
-		return -ENOSPC;
-	return 0;
+	return seq_printf(s, ")\n");
 }
 
 static const struct seq_operations nflog_seq_ops = {
@@ -401,7 +363,7 @@ static int nf_log_proc_dostring(struct ctl_table *table, int write,
 	size_t size = *lenp;
 	int r = 0;
 	int tindex = (unsigned long)table->extra1;
-	struct net *net = table->extra2;
+	struct net *net = current->nsproxy->net_ns;
 
 	if (write) {
 		if (size > sizeof(buf))
@@ -422,17 +384,15 @@ static int nf_log_proc_dostring(struct ctl_table *table, int write,
 		rcu_assign_pointer(net->nf.nf_loggers[tindex], logger);
 		mutex_unlock(&nf_log_mutex);
 	} else {
-		struct ctl_table tmp = *table;
-
-		tmp.data = buf;
 		mutex_lock(&nf_log_mutex);
-		logger = nft_log_dereference(net->nf.nf_loggers[tindex]);
+		logger = rcu_dereference_protected(net->nf.nf_loggers[tindex],
+						   lockdep_is_held(&nf_log_mutex));
 		if (!logger)
-			strlcpy(buf, "NONE", sizeof(buf));
+			table->data = "NONE";
 		else
-			strlcpy(buf, logger->name, sizeof(buf));
+			table->data = logger->name;
+		r = proc_dostring(table, write, buffer, lenp, ppos);
 		mutex_unlock(&nf_log_mutex);
-		r = proc_dostring(&tmp, write, buffer, lenp, ppos);
 	}
 
 	return r;
@@ -456,7 +416,9 @@ static int netfilter_log_sysctl_init(struct net *net)
 				 3, "%d", i);
 			nf_log_sysctl_table[i].procname	=
 				nf_log_sysctl_fnames[i];
-			nf_log_sysctl_table[i].maxlen = NFLOGGER_NAME_LEN;
+			nf_log_sysctl_table[i].data = NULL;
+			nf_log_sysctl_table[i].maxlen =
+				NFLOGGER_NAME_LEN * sizeof(char);
 			nf_log_sysctl_table[i].mode = 0644;
 			nf_log_sysctl_table[i].proc_handler =
 				nf_log_proc_dostring;
@@ -464,9 +426,6 @@ static int netfilter_log_sysctl_init(struct net *net)
 				(void *)(unsigned long) i;
 		}
 	}
-
-	for (i = NFPROTO_UNSPEC; i < NFPROTO_NUMPROTO; i++)
-		table[i].extra2 = net;
 
 	net->nf.nf_log_dir_header = register_net_sysctl(net,
 						"net/netfilter/nf_log",

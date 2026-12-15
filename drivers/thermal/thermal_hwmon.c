@@ -69,7 +69,7 @@ static DEVICE_ATTR(name, 0444, name_show, NULL);
 static ssize_t
 temp_input_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
-	int temperature;
+	long temperature;
 	int ret;
 	struct thermal_hwmon_attr *hwmon_attr
 			= container_of(attr, struct thermal_hwmon_attr, attr);
@@ -83,7 +83,7 @@ temp_input_show(struct device *dev, struct device_attribute *attr, char *buf)
 	if (ret)
 		return ret;
 
-	return sprintf(buf, "%d\n", temperature);
+	return sprintf(buf, "%ld\n", temperature);
 }
 
 static ssize_t
@@ -95,14 +95,14 @@ temp_crit_show(struct device *dev, struct device_attribute *attr, char *buf)
 			= container_of(hwmon_attr, struct thermal_hwmon_temp,
 				       temp_crit);
 	struct thermal_zone_device *tz = temp->tz;
-	int temperature;
+	long temperature;
 	int ret;
 
-	ret = tz->ops->get_crit_temp(tz, &temperature);
+	ret = tz->ops->get_trip_temp(tz, 0, &temperature);
 	if (ret)
 		return ret;
 
-	return sprintf(buf, "%d\n", temperature);
+	return sprintf(buf, "%ld\n", temperature);
 }
 
 
@@ -142,7 +142,7 @@ thermal_hwmon_lookup_temp(const struct thermal_hwmon_device *hwmon,
 
 static bool thermal_zone_crit_temp_valid(struct thermal_zone_device *tz)
 {
-	int temp;
+	unsigned long temp;
 	return tz->ops->get_crit_temp && !tz->ops->get_crit_temp(tz, &temp);
 }
 
@@ -270,32 +270,3 @@ void thermal_remove_hwmon_sysfs(struct thermal_zone_device *tz)
 	hwmon_device_unregister(hwmon->device);
 	kfree(hwmon);
 }
-EXPORT_SYMBOL_GPL(thermal_remove_hwmon_sysfs);
-
-static void devm_thermal_hwmon_release(struct device *dev, void *res)
-{
-	thermal_remove_hwmon_sysfs(*(struct thermal_zone_device **)res);
-}
-
-int devm_thermal_add_hwmon_sysfs(struct thermal_zone_device *tz)
-{
-	struct thermal_zone_device **ptr;
-	int ret;
-
-	ptr = devres_alloc(devm_thermal_hwmon_release, sizeof(*ptr),
-			   GFP_KERNEL);
-	if (!ptr)
-		return -ENOMEM;
-
-	ret = thermal_add_hwmon_sysfs(tz);
-	if (ret) {
-		devres_free(ptr);
-		return ret;
-	}
-
-	*ptr = tz;
-	devres_add(&tz->device, ptr);
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(devm_thermal_add_hwmon_sysfs);

@@ -54,8 +54,7 @@
 		.align	2;				\
 		.type	symbol, @function;		\
 		.ent	symbol, 0;			\
-symbol:		.frame	sp, 0, ra;			\
-		.insn
+symbol:		.frame	sp, 0, ra
 
 /*
  * NESTED - declare nested routine entry point
@@ -64,9 +63,8 @@ symbol:		.frame	sp, 0, ra;			\
 		.globl	symbol;				\
 		.align	2;				\
 		.type	symbol, @function;		\
-		.ent	symbol, 0;			\
-symbol:		.frame	sp, framesize, rpc;		\
-		.insn
+		.ent	symbol, 0;			 \
+symbol:		.frame	sp, framesize, rpc
 
 /*
  * END - mark end of function
@@ -88,7 +86,7 @@ symbol:
 #define FEXPORT(symbol)					\
 		.globl	symbol;				\
 		.type	symbol, @function;		\
-symbol:		.insn
+symbol:
 
 /*
  * ABS - export absolute symbol
@@ -176,7 +174,7 @@ symbol		=	value
 /*
  * MIPS ISA IV/V movn/movz instructions and equivalents for older CPUs.
  */
-#if (_MIPS_ISA == _MIPS_ISA_MIPS1)
+#if (_MIPS_ISA == _MIPS_ISA_MIPS1) && !defined(CONFIG_CPU_RLX)
 #define MOVN(rd, rs, rt)				\
 		.set	push;				\
 		.set	reorder;			\
@@ -209,7 +207,8 @@ symbol		=	value
 9:
 #endif /* (_MIPS_ISA == _MIPS_ISA_MIPS2) || (_MIPS_ISA == _MIPS_ISA_MIPS3) */
 #if (_MIPS_ISA == _MIPS_ISA_MIPS4 ) || (_MIPS_ISA == _MIPS_ISA_MIPS5) || \
-    (_MIPS_ISA == _MIPS_ISA_MIPS32) || (_MIPS_ISA == _MIPS_ISA_MIPS64)
+    (_MIPS_ISA == _MIPS_ISA_MIPS32) || (_MIPS_ISA == _MIPS_ISA_MIPS64) || \
+    defined(CONFIG_CPU_RLX)
 #define MOVN(rd, rs, rt)				\
 		movn	rd, rs, rt
 #define MOVZ(rd, rs, rt)				\

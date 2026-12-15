@@ -13,7 +13,6 @@ obj-$(CONFIG_MTD_NAND_AMS_DELTA)	+= ams-delta.o
 obj-$(CONFIG_MTD_NAND_DENALI)		+= denali.o
 obj-$(CONFIG_MTD_NAND_DENALI_PCI)	+= denali_pci.o
 obj-$(CONFIG_MTD_NAND_DENALI_DT)	+= denali_dt.o
-obj-$(CONFIG_MTD_NAND_AR934X)		+= ar934x_nfc.o
 obj-$(CONFIG_MTD_NAND_AU1550)		+= au1550nd.o
 obj-$(CONFIG_MTD_NAND_BF5XX)		+= bf5xx_nand.o
 obj-$(CONFIG_MTD_NAND_S3C2410)		+= s3c2410.o
@@ -27,16 +26,12 @@ obj-$(CONFIG_MTD_NAND_CS553X)		+= cs553x_nand.o
 obj-$(CONFIG_MTD_NAND_NDFC)		+= ndfc.o
 obj-$(CONFIG_MTD_NAND_ATMEL)		+= atmel_nand.o
 obj-$(CONFIG_MTD_NAND_GPIO)		+= gpio.o
-omap2_nand-objs := omap2.o
-obj-$(CONFIG_MTD_NAND_OMAP2) 		+= omap2_nand.o
+obj-$(CONFIG_MTD_NAND_OMAP2) 		+= omap2.o
 obj-$(CONFIG_MTD_NAND_OMAP_BCH_BUILD)	+= omap_elm.o
 obj-$(CONFIG_MTD_NAND_CM_X270)		+= cmx270_nand.o
 obj-$(CONFIG_MTD_NAND_PXA3xx)		+= pxa3xx_nand.o
 obj-$(CONFIG_MTD_NAND_TMIO)		+= tmio_nand.o
 obj-$(CONFIG_MTD_NAND_PLATFORM)		+= plat_nand.o
-obj-$(CONFIG_MTD_NAND_RB4XX)		+= rb4xx_nand.o
-obj-$(CONFIG_MTD_NAND_RB750)		+= rb750_nand.o
-obj-$(CONFIG_MTD_NAND_RB91X)		+= rb91x_nand.o
 obj-$(CONFIG_MTD_NAND_PASEMI)		+= pasemi_nand.o
 obj-$(CONFIG_MTD_NAND_ORION)		+= orion_nand.o
 obj-$(CONFIG_MTD_NAND_FSL_ELBC)		+= fsl_elbc_nand.o
@@ -50,18 +45,28 @@ obj-$(CONFIG_MTD_NAND_SOCRATES)		+= socrates_nand.o
 obj-$(CONFIG_MTD_NAND_TXX9NDFMC)	+= txx9ndfmc.o
 obj-$(CONFIG_MTD_NAND_NUC900)		+= nuc900_nand.o
 obj-$(CONFIG_MTD_NAND_MPC5121_NFC)	+= mpc5121_nfc.o
-obj-$(CONFIG_MTD_NAND_VF610_NFC)	+= vf610_nfc.o
 obj-$(CONFIG_MTD_NAND_RICOH)		+= r852.o
 obj-$(CONFIG_MTD_NAND_JZ4740)		+= jz4740_nand.o
 obj-$(CONFIG_MTD_NAND_GPMI_NAND)	+= gpmi-nand/
 obj-$(CONFIG_MTD_NAND_XWAY)		+= xway_nand.o
 obj-$(CONFIG_MTD_NAND_BCM47XXNFLASH)	+= bcm47xxnflash/
-obj-$(CONFIG_MTD_NAND_SUNXI)		+= sunxi_nand.o
-obj-$(CONFIG_MTD_NAND_HISI504)	        += hisi504_nand.o
-obj-$(CONFIG_MTD_NAND_BRCMNAND)		+= brcmnand/
-obj-$(CONFIG_MTD_NAND_QCOM)		+= qcom_nandc.o
-obj-$(CONFIG_MTD_NAND_ATH79)            += ath79_spinand.o
-obj-$(CONFIG_MTD_NAND_ATH79)		+= ath79_nand.o
-obj-$(CONFIG_MTD_NAND_AVM)		+= ath_avmnand.o
+obj-$(CONFIG_RTK_PARALLEL_NAND)		+= rtk_nand.o
+obj-$(CONFIG_MTD_NAND_LUNA)		+= luna_nand.o
 
-nand-objs := nand_base.o nand_bbt.o nand_timings.o
+ifeq ($(CONFIG_RTK_SPI_NAND_GEN1),y)
+	obj-$(CONFIG_MTD_SPI_NAND_LUNA)		+= luna_spi_nand/
+else ifeq ($(CONFIG_RTK_SPI_NAND_GEN3),y)
+	obj-$(CONFIG_MTD_SPI_NAND_LUNA)		+= luna_mtd_nand/
+else
+	obj-$(CONFIG_MTD_SPI_NAND_LUNA)		+= luna_spi_nand/
+endif
+
+subdir-ccflags-y += -D__LUNA_KERNEL__
+
+ifeq ($(CONFIG_RTK_PARALLEL_NAND),y)
+	nand-objs := nand_base.o nand_timings.o
+else ifeq ($(CONFIG_MTD_SPI_NAND_LUNA),y)
+	nand-objs := nand_base.o nand_bbt.o
+else
+	nand-objs := nand_base.o nand_bbt.o nand_timings.o
+endif

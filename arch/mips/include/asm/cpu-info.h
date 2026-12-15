@@ -49,8 +49,6 @@ struct cpuinfo_mips {
 	unsigned int		udelay_val;
 	unsigned int		processor_id;
 	unsigned int		fpu_id;
-	unsigned int		fpu_csr31;
-	unsigned int		fpu_msk31;
 	unsigned int		msa_id;
 	unsigned int		cputype;
 	int			isa_level;
@@ -80,6 +78,10 @@ struct cpuinfo_mips {
 	unsigned int		watch_reg_use_cnt; /* Usable by ptrace */
 #define NUM_WATCH_REGS 4
 	u16			watch_reg_masks[NUM_WATCH_REGS];
+#ifdef CONFIG_CPU_RLX
+	unsigned int		watch_mode;   /* WMPCTL:mode_switch */
+	unsigned int            watch_kernel; /* WMPCTL:kernel_enable */
+#endif
 	unsigned int		kscratch_mask; /* Usable KScratch mask. */
 	/*
 	 * Cache Coherency attribute for write-combine memory writes.

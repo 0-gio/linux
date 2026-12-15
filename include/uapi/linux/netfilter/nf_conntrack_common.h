@@ -91,6 +91,34 @@ enum ip_conntrack_status {
 	/* Conntrack got a helper explicitly attached via CT target. */
 	IPS_HELPER_BIT = 13,
 	IPS_HELPER = (1 << IPS_HELPER_BIT),
+
+
+#if defined(CONFIG_RTK_FASTPATH)
+	/* Both direction have passed  firewall's check */
+	IPS_FASTPATH_FIREWALL_BIT = 14,
+	IPS_FASTPATH_FIREWALL = (1 << IPS_FASTPATH_FIREWALL_BIT),
+
+	/* Connection has been check whether to add fastpath  */
+	IPS_FASTPATH_DONE_BIT = 15,
+	IPS_FASTPATH_DONE = (1 << IPS_FASTPATH_DONE_BIT),
+
+#ifdef CONFIG_RTL_ADV_FAST_PATH
+/* Connection has been check whether to add TCP entry  */
+	IPS_FASTPATH_TCP_DONE_BIT = 16,
+	IPS_FASTPATH_TCP_DONE= (1 << IPS_FASTPATH_TCP_DONE_BIT),
+#endif /* CONFIG_RTL_ADV_FAST_PATH */
+#endif
+
+#ifdef CONFIG_RTL_HARDWARE_NAT
+	/* Connection is set into 0412 asic napt table */
+	IPS_8676HW_NAPT_BIT = 17,
+	IPS_8676HW_NAPT= (1 << IPS_8676HW_NAPT_BIT),
+
+	/* Connection has been check whether to add hw-acc  */
+	IPS_8676HW_NAPT_DONE_BIT = 18,
+	IPS_8676HW_NAPT_DONE= (1 << IPS_8676HW_NAPT_DONE_BIT),
+#endif
+
 };
 
 /* Connection tracking event types */

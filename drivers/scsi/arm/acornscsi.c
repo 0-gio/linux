@@ -850,13 +850,13 @@ static void acornscsi_done(AS_Host *host, struct scsi_cmnd **SCpntp,
 			break;
 
 		    default:
-			scmd_printk(KERN_ERR, SCpnt,
-				    "incomplete data transfer detected: "
-				    "result=%08X", SCpnt->result);
-			scsi_print_command(SCpnt);
+			printk(KERN_ERR "scsi%d.H: incomplete data transfer detected: result=%08X command=",
+				host->host->host_no, SCpnt->result);
+			__scsi_print_command(SCpnt->cmnd);
 			acornscsi_dumpdma(host, "done");
-			acornscsi_dumplog(host, SCpnt->device->id);
-			set_host_byte(SCpnt, DID_ERROR);
+		 	acornscsi_dumplog(host, SCpnt->device->id);
+			SCpnt->result &= 0xffff;
+			SCpnt->result |= DID_ERROR << 16;
 		    }
 		}
 	}
@@ -2912,10 +2912,8 @@ static int acornscsi_probe(struct expansion_card *ec, const struct ecard_id *id)
 
 	ashost->base = ecardm_iomap(ec, ECARD_RES_MEMC, 0, 0);
 	ashost->fast = ecardm_iomap(ec, ECARD_RES_IOCFAST, 0, 0);
-	if (!ashost->base || !ashost->fast) {
-		ret = -ENOMEM;
+	if (!ashost->base || !ashost->fast)
 		goto out_put;
-	}
 
 	host->irq = ec->irq;
 	ashost->host = host;

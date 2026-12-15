@@ -33,6 +33,12 @@ MODULE_DESCRIPTION("ftp connection tracking helper");
 MODULE_ALIAS("ip_conntrack_ftp");
 MODULE_ALIAS_NFCT_HELPER("ftp");
 
+// Mason Yu. alg_onoff_20110509
+#ifdef  CONFIG_IP_NF_ALG_ONOFF
+#define PROCFS_NAME "algonoff_ftp"
+ALGONOFF_INIT(ftp);
+#endif
+
 /* This is slow, but it's simple. --RR */
 static char *ftp_buffer;
 
@@ -334,7 +340,7 @@ static int find_pattern(const char *data, size_t dlen,
 		i++;
 	}
 
-	pr_debug("Skipped up to 0x%hhx delimiter!\n", skip);
+	pr_debug("Skipped up to `%c'!\n", skip);
 
 	*numoff = i;
 	*numlen = getnum(data + i, dlen - i, cmd, term, numoff);
@@ -402,6 +408,14 @@ static int help(struct sk_buff *skb,
 	unsigned int i;
 	int found = 0, ends_in_nl;
 	typeof(nf_nat_ftp_hook) nf_nat_ftp;
+
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_ftp) {
+		printk("ACCEPT ftp PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
 
 	/* Until there's been traffic both ways, don't look in packets. */
 	if (ctinfo != IP_CT_ESTABLISHED &&
@@ -599,6 +613,11 @@ static void nf_conntrack_ftp_fini(void)
 static int __init nf_conntrack_ftp_init(void)
 {
 	int i, j = -1, ret = 0;
+
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	Alg_OnOff_init_ftp();
+#endif
 
 	ftp_buffer = kmalloc(65536, GFP_KERNEL);
 	if (!ftp_buffer)

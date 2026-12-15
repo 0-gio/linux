@@ -34,6 +34,12 @@
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_h323.h>
 
+// Mason Yu. alg_onoff_20110509
+#ifdef  CONFIG_IP_NF_ALG_ONOFF
+#define PROCFS_NAME "algonoff_h323"
+ALGONOFF_INIT(h323);
+#endif
+
 /* Parameters */
 static unsigned int default_rrq_ttl __read_mostly = 300;
 module_param(default_rrq_ttl, uint, 0600);
@@ -588,6 +594,14 @@ static int h245_help(struct sk_buff *skb, unsigned int protoff,
 	int dataoff;
 	int ret;
 
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_h323) {
+		printk("ACCEPT H245 PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
+
 	/* Until there's been traffic both ways, don't look in packets. */
 	if (ctinfo != IP_CT_ESTABLISHED && ctinfo != IP_CT_ESTABLISHED_REPLY)
 		return NF_ACCEPT;
@@ -728,8 +742,7 @@ static int expect_h245(struct sk_buff *skb, struct nf_conn *ct,
 
 /* If the calling party is on the same side of the forward-to party,
  * we don't need to track the second call */
-static int callforward_do_filter(struct net *net,
-				 const union nf_inet_addr *src,
+static int callforward_do_filter(const union nf_inet_addr *src,
 				 const union nf_inet_addr *dst,
 				 u_int8_t family)
 {
@@ -751,9 +764,9 @@ static int callforward_do_filter(struct net *net,
 
 		memset(&fl2, 0, sizeof(fl2));
 		fl2.daddr = dst->ip;
-		if (!afinfo->route(net, (struct dst_entry **)&rt1,
+		if (!afinfo->route(&init_net, (struct dst_entry **)&rt1,
 				   flowi4_to_flowi(&fl1), false)) {
-			if (!afinfo->route(net, (struct dst_entry **)&rt2,
+			if (!afinfo->route(&init_net, (struct dst_entry **)&rt2,
 					   flowi4_to_flowi(&fl2), false)) {
 				if (rt_nexthop(rt1, fl1.daddr) ==
 				    rt_nexthop(rt2, fl2.daddr) &&
@@ -775,12 +788,12 @@ static int callforward_do_filter(struct net *net,
 
 		memset(&fl2, 0, sizeof(fl2));
 		fl2.daddr = dst->in6;
-		if (!afinfo->route(net, (struct dst_entry **)&rt1,
+		if (!afinfo->route(&init_net, (struct dst_entry **)&rt1,
 				   flowi6_to_flowi(&fl1), false)) {
-			if (!afinfo->route(net, (struct dst_entry **)&rt2,
+			if (!afinfo->route(&init_net, (struct dst_entry **)&rt2,
 					   flowi6_to_flowi(&fl2), false)) {
-				if (ipv6_addr_equal(rt6_nexthop(rt1, &fl1.daddr),
-						    rt6_nexthop(rt2, &fl2.daddr)) &&
+				if (ipv6_addr_equal(rt6_nexthop(rt1),
+						    rt6_nexthop(rt2)) &&
 				    rt1->dst.dev == rt2->dst.dev)
 					ret = 1;
 				dst_release(&rt2->dst);
@@ -808,7 +821,6 @@ static int expect_callforwarding(struct sk_buff *skb,
 	__be16 port;
 	union nf_inet_addr addr;
 	struct nf_conntrack_expect *exp;
-	struct net *net = nf_ct_net(ct);
 	typeof(nat_callforwarding_hook) nat_callforwarding;
 
 	/* Read alternativeAddress */
@@ -818,7 +830,7 @@ static int expect_callforwarding(struct sk_buff *skb,
 	/* If the calling party is on the same side of the forward-to party,
 	 * we don't need to track the second call */
 	if (callforward_filter &&
-	    callforward_do_filter(net, &addr, &ct->tuplehash[!dir].tuple.src.u3,
+	    callforward_do_filter(&addr, &ct->tuplehash[!dir].tuple.src.u3,
 				  nf_ct_l3num(ct))) {
 		pr_debug("nf_ct_q931: Call Forwarding not tracked\n");
 		return 0;
@@ -1165,6 +1177,14 @@ static int q931_help(struct sk_buff *skb, unsigned int protoff,
 	int dataoff;
 	int ret;
 
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_h323) {
+		printk("ACCEPT Q931 PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
+
 	/* Until there's been traffic both ways, don't look in packets. */
 	if (ctinfo != IP_CT_ESTABLISHED && ctinfo != IP_CT_ESTABLISHED_REPLY)
 		return NF_ACCEPT;
@@ -1225,7 +1245,6 @@ static struct nf_conntrack_helper nf_conntrack_helper_q931[] __read_mostly = {
 	{
 		.name			= "Q.931",
 		.me			= THIS_MODULE,
-		.data_len		= sizeof(struct nf_ct_h323_master),
 		.tuple.src.l3num	= AF_INET6,
 		.tuple.src.u.tcp.port	= cpu_to_be16(Q931_PORT),
 		.tuple.dst.protonum	= IPPROTO_TCP,
@@ -1769,6 +1788,14 @@ static int ras_help(struct sk_buff *skb, unsigned int protoff,
 	int datalen = 0;
 	int ret;
 
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_h323) {
+		printk("ACCEPT RAS PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
+
 	pr_debug("nf_ct_ras: skblen = %u\n", skb->len);
 
 	spin_lock_bh(&nf_h323_lock);
@@ -1848,6 +1875,11 @@ static void __exit nf_conntrack_h323_fini(void)
 static int __init nf_conntrack_h323_init(void)
 {
 	int ret;
+
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	Alg_OnOff_init_h323();
+#endif
 
 	h323_buffer = kmalloc(65536, GFP_KERNEL);
 	if (!h323_buffer)

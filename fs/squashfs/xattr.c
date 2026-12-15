@@ -39,7 +39,7 @@ static const struct xattr_handler *squashfs_xattr_handler(int);
 ssize_t squashfs_listxattr(struct dentry *d, char *buffer,
 	size_t buffer_size)
 {
-	struct inode *inode = d_inode(d);
+	struct inode *inode = d->d_inode;
 	struct super_block *sb = inode->i_sb;
 	struct squashfs_sb_info *msblk = sb->s_fs_info;
 	u64 start = SQUASHFS_XATTR_BLK(squashfs_i(inode)->xattr)
@@ -65,11 +65,11 @@ ssize_t squashfs_listxattr(struct dentry *d, char *buffer,
 		if (err < 0)
 			goto failed;
 
-		name_size = squash_le16_to_cpu(entry.size);
-		handler = squashfs_xattr_handler(squash_le16_to_cpu(entry.type));
+		name_size = le16_to_cpu(entry.size);
+		handler = squashfs_xattr_handler(le16_to_cpu(entry.type));
 		if (handler)
-			prefix_size = handler->list(handler, d, buffer, rest,
-						    NULL, name_size);
+			prefix_size = handler->list(d, buffer, rest, NULL,
+				name_size, handler->flags);
 		if (prefix_size) {
 			if (buffer) {
 				if (prefix_size + name_size + 1 > rest) {
@@ -103,7 +103,7 @@ ssize_t squashfs_listxattr(struct dentry *d, char *buffer,
 			goto failed;
 
 		err = squashfs_read_metadata(sb, NULL, &start, &offset,
-						squash_le32_to_cpu(val.vsize));
+						le32_to_cpu(val.vsize));
 		if (err < 0)
 			goto failed;
 	}
@@ -141,8 +141,8 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 		if (err < 0)
 			goto failed;
 
-		name_size = squash_le16_to_cpu(entry.size);
-		type = squash_le16_to_cpu(entry.type);
+		name_size = le16_to_cpu(entry.size);
+		type = le16_to_cpu(entry.type);
 		prefix = type & SQUASHFS_XATTR_PREFIX_MASK;
 
 		if (prefix == name_index && name_size == name_len)
@@ -169,7 +169,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 					&start, &offset, sizeof(xattr_val));
 				if (err < 0)
 					goto failed;
-				xattr = squash_le64_to_cpu(xattr_val);
+				xattr = le64_to_cpu(xattr_val);
 				start = SQUASHFS_XATTR_BLK(xattr) +
 							msblk->xattr_table;
 				offset = SQUASHFS_XATTR_OFFSET(xattr);
@@ -180,7 +180,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 			if (err < 0)
 				goto failed;
 
-			vsize = squash_le32_to_cpu(val.vsize);
+			vsize = le32_to_cpu(val.vsize);
 			if (buffer) {
 				if (vsize > buffer_size) {
 					err = -ERANGE;
@@ -200,7 +200,7 @@ static int squashfs_xattr_get(struct inode *inode, int name_index,
 		if (err < 0)
 			goto failed;
 		err = squashfs_read_metadata(sb, NULL, &start, &offset,
-						squash_le32_to_cpu(val.vsize));
+						le32_to_cpu(val.vsize));
 		if (err < 0)
 			goto failed;
 	}
@@ -212,68 +212,88 @@ failed:
 }
 
 
-static size_t squashfs_xattr_handler_list(const struct xattr_handler *handler,
-					  struct dentry *d, char *list,
-					  size_t list_size, const char *name,
-					  size_t name_len)
+/*
+ * User namespace support
+ */
+static size_t squashfs_user_list(struct dentry *d, char *list, size_t list_size,
+	const char *name, size_t name_len, int type)
 {
-	int len = strlen(handler->prefix);
-
-	if (list && len <= list_size)
-		memcpy(list, handler->prefix, len);
-	return len;
+	if (list && XATTR_USER_PREFIX_LEN <= list_size)
+		memcpy(list, XATTR_USER_PREFIX, XATTR_USER_PREFIX_LEN);
+	return XATTR_USER_PREFIX_LEN;
 }
 
-static int squashfs_xattr_handler_get(const struct xattr_handler *handler,
-				      struct dentry *d, const char *name,
-				      void *buffer, size_t size)
+static int squashfs_user_get(struct dentry *d, const char *name, void *buffer,
+	size_t size, int type)
 {
 	if (name[0] == '\0')
 		return  -EINVAL;
 
-	return squashfs_xattr_get(d_inode(d), handler->flags, name,
+	return squashfs_xattr_get(d->d_inode, SQUASHFS_XATTR_USER, name,
 		buffer, size);
 }
 
-/*
- * User namespace support
- */
 static const struct xattr_handler squashfs_xattr_user_handler = {
 	.prefix	= XATTR_USER_PREFIX,
-	.flags	= SQUASHFS_XATTR_USER,
-	.list	= squashfs_xattr_handler_list,
-	.get	= squashfs_xattr_handler_get
+	.list	= squashfs_user_list,
+	.get	= squashfs_user_get
 };
 
 /*
  * Trusted namespace support
  */
-static size_t squashfs_trusted_xattr_handler_list(const struct xattr_handler *handler,
-						  struct dentry *d, char *list,
-						  size_t list_size, const char *name,
-						  size_t name_len)
+static size_t squashfs_trusted_list(struct dentry *d, char *list,
+	size_t list_size, const char *name, size_t name_len, int type)
 {
 	if (!capable(CAP_SYS_ADMIN))
 		return 0;
-	return squashfs_xattr_handler_list(handler, d, list, list_size, name,
-					   name_len);
+
+	if (list && XATTR_TRUSTED_PREFIX_LEN <= list_size)
+		memcpy(list, XATTR_TRUSTED_PREFIX, XATTR_TRUSTED_PREFIX_LEN);
+	return XATTR_TRUSTED_PREFIX_LEN;
+}
+
+static int squashfs_trusted_get(struct dentry *d, const char *name,
+	void *buffer, size_t size, int type)
+{
+	if (name[0] == '\0')
+		return  -EINVAL;
+
+	return squashfs_xattr_get(d->d_inode, SQUASHFS_XATTR_TRUSTED, name,
+		buffer, size);
 }
 
 static const struct xattr_handler squashfs_xattr_trusted_handler = {
 	.prefix	= XATTR_TRUSTED_PREFIX,
-	.flags	= SQUASHFS_XATTR_TRUSTED,
-	.list	= squashfs_trusted_xattr_handler_list,
-	.get	= squashfs_xattr_handler_get
+	.list	= squashfs_trusted_list,
+	.get	= squashfs_trusted_get
 };
 
 /*
  * Security namespace support
  */
+static size_t squashfs_security_list(struct dentry *d, char *list,
+	size_t list_size, const char *name, size_t name_len, int type)
+{
+	if (list && XATTR_SECURITY_PREFIX_LEN <= list_size)
+		memcpy(list, XATTR_SECURITY_PREFIX, XATTR_SECURITY_PREFIX_LEN);
+	return XATTR_SECURITY_PREFIX_LEN;
+}
+
+static int squashfs_security_get(struct dentry *d, const char *name,
+	void *buffer, size_t size, int type)
+{
+	if (name[0] == '\0')
+		return  -EINVAL;
+
+	return squashfs_xattr_get(d->d_inode, SQUASHFS_XATTR_SECURITY, name,
+		buffer, size);
+}
+
 static const struct xattr_handler squashfs_xattr_security_handler = {
 	.prefix	= XATTR_SECURITY_PREFIX,
-	.flags	= SQUASHFS_XATTR_SECURITY,
-	.list	= squashfs_xattr_handler_list,
-	.get	= squashfs_xattr_handler_get
+	.list	= squashfs_security_list,
+	.get	= squashfs_security_get
 };
 
 static const struct xattr_handler *squashfs_xattr_handler(int type)

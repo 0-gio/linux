@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2012 IBM Corporation
  *
- * Author: Ashley Lai <ashleydlai@gmail.com>
+ * Author: Ashley Lai <adlai@us.ibm.com>
  *
  * Maintained by: <tpmdd-devel@lists.sourceforge.net>
  *
@@ -31,7 +31,6 @@ struct ibmvtpm_crq_queue {
 	struct ibmvtpm_crq *crq_addr;
 	u32 index;
 	u32 num_entry;
-	wait_queue_head_t wq;
 };
 
 struct ibmvtpm_dev {

@@ -12,9 +12,17 @@ struct nf_queue_entry {
 	unsigned int		id;
 
 	struct nf_hook_ops	*elem;
-	struct nf_hook_state	state;
+	u_int8_t		pf;
 	u16			size; /* sizeof(entry) + saved route keys */
+	unsigned int		hook;
+	struct net_device	*indev;
+	struct net_device	*outdev;
+	int			(*okfn)(struct sk_buff *);
 
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+	int         (*next_outfn)(struct nf_queue_entry *entry, unsigned int queuenum);
+	unsigned int        next_queuenum;
+#endif
 	/* extra space to store route keys */
 };
 
@@ -28,11 +36,18 @@ struct nf_queue_handler {
 						struct nf_hook_ops *ops);
 };
 
-void nf_register_queue_handler(struct net *net, const struct nf_queue_handler *qh);
-void nf_unregister_queue_handler(struct net *net);
+void nf_register_queue_handler(const struct nf_queue_handler *qh);
+void nf_unregister_queue_handler(void);
 void nf_reinject(struct nf_queue_entry *entry, unsigned int verdict);
+void nf_queue_entry_release_refs(struct nf_queue_entry *entry);
 
-void nf_queue_entry_get_refs(struct nf_queue_entry *entry);
+#if defined(CONFIG_IMQ) || defined(CONFIG_IMQ_MODULE)
+void nf_register_queue_imq_handler(const struct nf_queue_handler *qh);
+void nf_unregister_queue_imq_handler(void);
+#endif
+
+
+bool nf_queue_entry_get_refs(struct nf_queue_entry *entry);
 void nf_queue_entry_release_refs(struct nf_queue_entry *entry);
 
 static inline void init_hashrandom(u32 *jhash_initval)

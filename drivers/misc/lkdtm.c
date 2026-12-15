@@ -330,10 +330,9 @@ static void do_overwritten(void)
 static noinline void corrupt_stack(void)
 {
 	/* Use default char array length that triggers stack protection. */
-	volatile char data[8];
+	char data[8];
+
 	memset((void *)data, 0, 64);
-	/* print data so that compiler wouldn't optimize the code */
-	pr_info("print data[0]:%c\n", data[0]);
 }
 
 static void execute_location(void *dst)
@@ -473,7 +472,7 @@ static void lkdtm_do_action(enum ctype which)
 		break;
 	}
 	case CT_ACCESS_USERSPACE: {
-		unsigned long user_addr, tmp = 0;
+		unsigned long user_addr, tmp;
 		unsigned long *ptr;
 
 		user_addr = vm_mmap(NULL, 0, PAGE_SIZE,
@@ -481,12 +480,6 @@ static void lkdtm_do_action(enum ctype which)
 				    MAP_ANONYMOUS | MAP_PRIVATE, 0);
 		if (user_addr >= TASK_SIZE) {
 			pr_warn("Failed to allocate user memory\n");
-			return;
-		}
-
-		if (copy_to_user((void __user *)user_addr, &tmp, sizeof(tmp))) {
-			pr_warn("copy_to_user failed\n");
-			vm_munmap(user_addr, PAGE_SIZE);
 			return;
 		}
 

@@ -4,12 +4,12 @@
 subdir-ccflags-y := -Werror
 
 # platform specific definitions
-include arch/mips/Kbuild.platforms
-obj-y := $(platform-y)
+#include arch/mips/Kbuild.platforms
+#obj-y := $(platform-y)
 
 # make clean traverses $(obj-) without having included .config, so
 # everything ends up here
-obj- := $(platform-)
+#obj- := $(platform-)
 
 # mips object files
 # The object files are linked as core-y files would be linked
@@ -17,7 +17,6 @@ obj- := $(platform-)
 obj-y += kernel/
 obj-y += mm/
 obj-y += net/
-obj-y += vdso/
 
 ifdef CONFIG_KVM
 obj-y += kvm/

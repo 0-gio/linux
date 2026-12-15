@@ -3,39 +3,26 @@
 # subsystems should select the appropriate symbols.
 
 config REGMAP
+	default y if (REGMAP_I2C || REGMAP_SPI || REGMAP_SPMI || REGMAP_MMIO || REGMAP_IRQ)
 	select LZO_COMPRESS
 	select LZO_DECOMPRESS
 	select IRQ_DOMAIN if REGMAP_IRQ
-	tristate "Regmap"
-
-config REGMAP_AC97
-	select REGMAP
-	tristate
+	bool
 
 config REGMAP_I2C
-	tristate "Regmap I2C"
-	select REGMAP
+	tristate
 	depends on I2C
 
 config REGMAP_SPI
-	tristate "Regmap SPI"
-	select REGMAP
-	depends on SPI_MASTER
+	tristate
 	depends on SPI
 
 config REGMAP_SPMI
-	select REGMAP
 	tristate
 	depends on SPMI
 
 config REGMAP_MMIO
-	tristate "Regmap MMIO"
-	select REGMAP
+	tristate
 
 config REGMAP_IRQ
-	select REGMAP
 	bool
-
-config REGMAP_ALLOW_WRITE_DEBUGFS
-	depends on REGMAP && DEBUG_FS
-	bool "Allow REGMAP debugfs write"

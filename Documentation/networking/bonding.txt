@@ -51,7 +51,6 @@ Table of Contents
 3.4	Configuring Bonding Manually via Sysfs
 3.5	Configuration with Interfaces Support
 3.6	Overriding Configuration for Special Cases
-3.7 Configuring LACP for 802.3ad mode in a more secure way
 
 4. Querying Bonding Configuration
 4.1	Bonding Configuration
@@ -179,27 +178,6 @@ active_slave
 	active slave, or the empty string if there is no active slave or
 	the current mode does not use an active slave.
 
-ad_actor_sys_prio
-
-	In an AD system, this specifies the system priority. The allowed range
-	is 1 - 65535. If the value is not specified, it takes 65535 as the
-	default value.
-
-	This parameter has effect only in 802.3ad mode and is available through
-	SysFs interface.
-
-ad_actor_system
-
-	In an AD system, this specifies the mac-address for the actor in
-	protocol packet exchanges (LACPDUs). The value cannot be NULL or
-	multicast. It is preferred to have the local-admin bit set for this
-	mac but driver does not enforce it. If the value is not given then
-	system defaults to using the masters' mac address as actors' system
-	address.
-
-	This parameter has effect only in 802.3ad mode and is available through
-	SysFs interface.
-
 ad_select
 
 	Specifies the 802.3ad aggregation selection logic to use.  The
@@ -241,21 +219,6 @@ ad_select
 	(either in bandwidth or in number of ports) active at all times.
 
 	This option was added in bonding version 3.4.0.
-
-ad_user_port_key
-
-	In an AD system, the port-key has three parts as shown below -
-
-	   Bits   Use
-	   00     Duplex
-	   01-05  Speed
-	   06-15  User-defined
-
-	This defines the upper 10 bits of the port key. The values can be
-	from 0 - 1023. If not given, the system defaults to 0.
-
-	This parameter has effect only in 802.3ad mode and is available through
-	SysFs interface.
 
 all_slaves_active
 
@@ -698,106 +661,6 @@ mode
 		curr_active_slave fails its hardware address is
 		swapped with the new curr_active_slave that was
 		chosen.
-
-	l2da or 7
-
-		L2 Destination Address (L2DA) based mode allows bonding to
-		send packets using different slaves according to L2 Destination
-		Address of the packets.
-
-		In L2DA mode, the bonding maintains a default slave and
-		DA/slave map.
-
-		Upon a packet transmission, the bonding examines the DA of the
-		packet and searches for a slave assigned to the DA within the
-		DA/slave map. If such mapping exists, the bonding uses this
-		slave for sending of the packet.Otherwise, it uses default
-		slave.
-
-		For multicast packet, if BOND_L2DA_OPT_DUP_MC_TX is set,
-		L2DA mode duplicates it to all slaves upon transmission.
-
-		For RX packets, if BOND_L2DA_OPT_DEDUP_RX is set, L2DA examines
-		L2 source address and search for slave interface assigned to
-		the transmitting STA. L2DA then implements following logic based
-		on the interface that the packet was received on:
-		1. RX EAPOLs are unconditionally allowed
-		2. if DA/slave map has an entry for the transmitting STA, allow
-		the RX packet if received from the assigned slave interface.
-		Drop the RX packet if received from other interface.
-		3. else (no slave interface assigned to the transmitting STA),
-		if default slave configured (l2da_default_slave), allow the Rx
-		packet if it was received from it.
-		4. else (slave interface not assigned and default slave not
-		configured), allow the RX packet unconditionally.
-
-		In case BOND_L2DA_OPT_DEDUP_RX is not set, L2DA allows all Rx packets.
-
-		L2DA mode implements packet forwarding for received packets
-		according to the following logic:
-		1. for Rx multicast packets: clone and send to all slaves
-		(except the one it came from) and also deliver to local network
-		stack.
-		2. for Rx unicast packets: search packet's destination address
-		in L2DA map. If found, send the packet to the corresponding
-		slave; otherwise - deliver to local network stack.
-		L2DA packet forwarding functionality is disabled by default and
-		can be enabled with BOND_L2DA_OPT_FORWARD_RX bond L2DA option.
-
-		In case BOND_OPT_L2DA_MULTIMAC parameter is set, bond slaves can have
-		different MAC addresses.
-
-		In case BOND_L2DA_OPT_REPLACE_MAC option set, source MAC on TX and dest
-		MAC on RX in ETH header will be replaced. In case of ARP packet,
-		replace in payload as well.
-
-		In case active or default slave has been modified and
-		BOND_L2DA_OPT_AUTO_ARP_ANNOUNCE option is set, ARP announcement will
-		be sent.
-
-		New sysfs entries added - l2da_default_slave, l2da_table and
-		l2da_opts. Here is their usage:
-
-		l2da_default_slave entry - set an interface as default:
-		echo interface_name > l2da_default_slave
-
-		l2da_default_slave entry - show the default interface:
-		cat l2da_default_slave
-
-		l2da_table entry - add a new entry into the table:
-		echo "+xx:xx:xx:xx:xx:xx@interface_name" > l2da_table
-
-		l2da_table entry - remove an entry from the table:
-		echo "-xx:xx:xx:xx:xx:xx" > l2da_table
-
-		l2da_table entry - remove all entries from the table:
-		echo "-*" > l2da_table
-
-		l2da_table entry - show the table:
-		cat l2da_table
-
-		l2da_opts entry - set options:
-		echo options > l2da_opts
-
-		l2da_opts entry - show enabled options:
-		cat l2da_opts
-
-		l2da_multimac - show multimac status:
-		cat l2da_multimac
-
-		New bonding specific GENL family ("bond") added. It can be used
-		to add custom GENL commands (rather than extend the standard
-		rtnl_link_ops's changelink and fill_info callbacks).
-
-		Following list of GENL commands introduced for L2DA:
-		BOND_GENL_CMD_L2DA_SET_DEFAULT
-		BOND_GENL_CMD_L2DA_GET_DEFAULT
-		BOND_GENL_CMD_L2DA_ADD_MAP_ENTRY
-		BOND_GENL_CMD_L2DA_DEL_MAP_ENTRY
-		BOND_GENL_CMD_L2DA_GET_MAP_ENTRY
-		BOND_GENL_CMD_L2DA_RESET_MAP
-		BOND_GENL_CMD_L2DA_SET_OPTS
-		BOND_GENL_CMD_L2DA_GET_OPTS
 
 num_grat_arp
 num_unsol_na
@@ -1759,53 +1622,6 @@ output port selection.
 This feature first appeared in bonding driver version 3.7.0 and support for
 output slave selection was limited to round-robin and active-backup modes.
 
-3.7 Configuring LACP for 802.3ad mode in a more secure way
-----------------------------------------------------------
-
-When using 802.3ad bonding mode, the Actor (host) and Partner (switch)
-exchange LACPDUs.  These LACPDUs cannot be sniffed, because they are
-destined to link local mac addresses (which switches/bridges are not
-supposed to forward).  However, most of the values are easily predictable
-or are simply the machine's MAC address (which is trivially known to all
-other hosts in the same L2).  This implies that other machines in the L2
-domain can spoof LACPDU packets from other hosts to the switch and potentially
-cause mayhem by joining (from the point of view of the switch) another
-machine's aggregate, thus receiving a portion of that hosts incoming
-traffic and / or spoofing traffic from that machine themselves (potentially
-even successfully terminating some portion of flows). Though this is not
-a likely scenario, one could avoid this possibility by simply configuring
-few bonding parameters:
-
-   (a) ad_actor_system : You can set a random mac-address that can be used for
-       these LACPDU exchanges. The value can not be either NULL or Multicast.
-       Also it's preferable to set the local-admin bit. Following shell code
-       generates a random mac-address as described above.
-
-       # sys_mac_addr=$(printf '%02x:%02x:%02x:%02x:%02x:%02x' \
-                                $(( (RANDOM & 0xFE) | 0x02 )) \
-                                $(( RANDOM & 0xFF )) \
-                                $(( RANDOM & 0xFF )) \
-                                $(( RANDOM & 0xFF )) \
-                                $(( RANDOM & 0xFF )) \
-                                $(( RANDOM & 0xFF )))
-       # echo $sys_mac_addr > /sys/class/net/bond0/bonding/ad_actor_system
-
-   (b) ad_actor_sys_prio : Randomize the system priority. The default value
-       is 65535, but system can take the value from 1 - 65535. Following shell
-       code generates random priority and sets it.
-
-       # sys_prio=$(( 1 + RANDOM + RANDOM ))
-       # echo $sys_prio > /sys/class/net/bond0/bonding/ad_actor_sys_prio
-
-   (c) ad_user_port_key : Use the user portion of the port-key. The default
-       keeps this empty. These are the upper 10 bits of the port-key and value
-       ranges from 0 - 1023. Following shell code generates these 10 bits and
-       sets it.
-
-       # usr_port_key=$(( RANDOM & 0x3FF ))
-       # echo $usr_port_key > /sys/class/net/bond0/bonding/ad_user_port_key
-
-
 4 Querying Bonding Configuration
 =================================
 
@@ -2414,8 +2230,11 @@ balance-rr: This mode is the only mode that will permit a single
 
 	It is possible to adjust TCP/IP's congestion limits by
 	altering the net.ipv4.tcp_reordering sysctl parameter.  The
-	usual default value is 3. But keep in mind TCP stack is able
-	to automatically increase this when it detects reorders.
+	usual default value is 3, and the maximum useful value is 127.
+	For a four interface balance-rr bond, expect that a single
+	TCP/IP stream will utilize no more than approximately 2.3
+	interface's worth of throughput, even after adjusting
+	tcp_reordering.
 
 	Note that the fraction of packets that will be delivered out of
 	order is highly variable, and is unlikely to be zero.  The level

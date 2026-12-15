@@ -141,29 +141,7 @@ static struct proto vcc_proto = {
 	.release_cb = vcc_release_cb,
 };
 
-#ifdef CONFIG_LTQ_OAM
-int (*push_oam_pfn)(struct atm_vcc *atmvcc, void *cell) = NULL;
-EXPORT_SYMBOL(push_oam_pfn);
-
-int ifx_push_oam(struct atm_vcc *atmvcc, void *cell)
-{
-       if (push_oam_pfn != NULL)
-               return push_oam_pfn(atmvcc, cell);
-       return -1;
-}
-EXPORT_SYMBOL(ifx_push_oam);
-#endif
-
-#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
-	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE) || IS_ENABLED(CONFIG_VRX518)
-void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *) = NULL;
-EXPORT_SYMBOL(atm_hook_mpoa_setup);
-#else
-void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int) = NULL;
-EXPORT_SYMBOL(ppa_hook_mpoa_setup);
-#endif
-
-int vcc_create(struct net *net, struct socket *sock, int protocol, int family, int kern)
+int vcc_create(struct net *net, struct socket *sock, int protocol, int family)
 {
 	struct sock *sk;
 	struct atm_vcc *vcc;
@@ -171,7 +149,7 @@ int vcc_create(struct net *net, struct socket *sock, int protocol, int family, i
 	sock->sk = NULL;
 	if (sock->type == SOCK_STREAM)
 		return -EINVAL;
-	sk = sk_alloc(net, family, GFP_KERNEL, &vcc_proto, kern);
+	sk = sk_alloc(net, family, GFP_KERNEL, &vcc_proto);
 	if (!sk)
 		return -ENOMEM;
 	sock_init_data(sock, sk);
@@ -187,11 +165,8 @@ int vcc_create(struct net *net, struct socket *sock, int protocol, int family, i
 	atomic_set(&sk->sk_rmem_alloc, 0);
 	vcc->push = NULL;
 	vcc->pop = NULL;
-#ifdef CONFIG_LTQ_OAM
-	vcc->push_oam = ifx_push_oam;
-#else
+	vcc->owner = NULL;
 	vcc->push_oam = NULL;
-#endif
 	vcc->release_cb = NULL;
 	vcc->vpi = vcc->vci = 0; /* no VCI/VPI yet */
 	vcc->atm_options = vcc->aal_options = 0;
@@ -516,8 +491,12 @@ int vcc_connect(struct socket *sock, int itf, short vpi, int vci)
 		 vcc->qos.aal == ATM_AAL5 ? "" :
 		 vcc->qos.aal == ATM_AAL0 ? "" : " ??? code ",
 		 vcc->qos.aal == ATM_AAL0 ? 0 : vcc->qos.aal);
-	if (!test_bit(ATM_VF_HASQOS, &vcc->flags))
-		return -EBADFD;
+		 
+	/* Modified by Mason Yu for modify snmp agent */
+	if (vpi!=0 && vci!=16) {
+		if (!test_bit(ATM_VF_HASQOS, &vcc->flags))
+			return -EBADFD;
+	}
 	if (vcc->qos.txtp.traffic_class == ATM_ANYCLASS ||
 	    vcc->qos.rxtp.traffic_class == ATM_ANYCLASS)
 		return -EINVAL;
@@ -548,8 +527,8 @@ int vcc_connect(struct socket *sock, int itf, short vpi, int vci)
 	return 0;
 }
 
-int vcc_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
-		int flags)
+int vcc_recvmsg(struct kiocb *iocb, struct socket *sock, struct msghdr *msg,
+		size_t size, int flags)
 {
 	struct sock *sk = sock->sk;
 	struct atm_vcc *vcc;
@@ -579,7 +558,7 @@ int vcc_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 		msg->msg_flags |= MSG_TRUNC;
 	}
 
-	error = skb_copy_datagram_msg(skb, 0, msg, copied);
+	error = skb_copy_datagram_iovec(skb, 0, msg->msg_iov, copied);
 	if (error)
 		return error;
 	sock_recv_ts_and_drops(msg, sk, skb);
@@ -594,13 +573,16 @@ int vcc_recvmsg(struct socket *sock, struct msghdr *msg, size_t size,
 	return copied;
 }
 
-int vcc_sendmsg(struct socket *sock, struct msghdr *m, size_t size)
+int vcc_sendmsg(struct kiocb *iocb, struct socket *sock, struct msghdr *m,
+		size_t total_len)
 {
 	struct sock *sk = sock->sk;
 	DEFINE_WAIT(wait);
 	struct atm_vcc *vcc;
 	struct sk_buff *skb;
 	int eff, error;
+	const void __user *buff;
+	int size;
 
 	lock_sock(sk);
 	if (sock->state != SS_CONNECTED) {
@@ -611,6 +593,12 @@ int vcc_sendmsg(struct socket *sock, struct msghdr *m, size_t size)
 		error = -EISCONN;
 		goto out;
 	}
+	if (m->msg_iovlen != 1) {
+		error = -ENOSYS; /* fix this later @@@ */
+		goto out;
+	}
+	buff = m->msg_iov->iov_base;
+	size = m->msg_iov->iov_len;
 	vcc = ATM_SD(sock);
 	if (test_bit(ATM_VF_RELEASED, &vcc->flags) ||
 	    test_bit(ATM_VF_CLOSE, &vcc->flags) ||
@@ -623,7 +611,7 @@ int vcc_sendmsg(struct socket *sock, struct msghdr *m, size_t size)
 		error = 0;
 		goto out;
 	}
-	if (size > vcc->qos.txtp.max_sdu) {
+	if (size < 0 || size > vcc->qos.txtp.max_sdu) {
 		error = -EMSGSIZE;
 		goto out;
 	}
@@ -655,7 +643,7 @@ int vcc_sendmsg(struct socket *sock, struct msghdr *m, size_t size)
 		goto out;
 	skb->dev = NULL; /* for paths shared with net_device interfaces */
 	ATM_SKB(skb)->atm_options = vcc->atm_options;
-	if (copy_from_iter(skb_put(skb, size), size, &m->msg_iter) != size) {
+	if (copy_from_user(skb_put(skb, size), buff, size)) {
 		kfree_skb(skb);
 		error = -EFAULT;
 		goto out;

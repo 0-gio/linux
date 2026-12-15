@@ -10,22 +10,109 @@
 
 #include <asm/addrspace.h>
 
+/*
+ * read_barrier_depends - Flush all pending reads that subsequents reads
+ * depend on.
+ *
+ * No data-dependent reads from memory-like regions are ever reordered
+ * over this barrier.  All reads preceding this primitive are guaranteed
+ * to access memory (but not necessarily other CPUs' caches) before any
+ * reads following this primitive that depend on the data return by
+ * any of the preceding reads.  This primitive is much lighter weight than
+ * rmb() on most CPUs, and is never heavier weight than is
+ * rmb().
+ *
+ * These ordering constraints are respected by both the local CPU
+ * and the compiler.
+ *
+ * Ordering is not guaranteed by anything other than these primitives,
+ * not even by data dependencies.  See the documentation for
+ * memory_barrier() for examples and URLs to more information.
+ *
+ * For example, the following code would force ordering (the initial
+ * value of "a" is zero, "b" is one, and "p" is "&a"):
+ *
+ * <programlisting>
+ *	CPU 0				CPU 1
+ *
+ *	b = 2;
+ *	memory_barrier();
+ *	p = &b;				q = p;
+ *					read_barrier_depends();
+ *					d = *q;
+ * </programlisting>
+ *
+ * because the read of "*q" depends on the read of "p" and these
+ * two reads are separated by a read_barrier_depends().  However,
+ * the following code, with the same initial values for "a" and "b":
+ *
+ * <programlisting>
+ *	CPU 0				CPU 1
+ *
+ *	a = 2;
+ *	memory_barrier();
+ *	b = 3;				y = b;
+ *					read_barrier_depends();
+ *					x = a;
+ * </programlisting>
+ *
+ * does not enforce ordering, since there is no data dependency between
+ * the read of "a" and the read of "b".  Therefore, on some CPUs, such
+ * as Alpha, "y" could be set to 3 and "x" to 0.  Use rmb()
+ * in cases like this where there are no data dependencies.
+ */
+
 #define read_barrier_depends()		do { } while(0)
 #define smp_read_barrier_depends()	do { } while(0)
 
 #ifdef CONFIG_CPU_HAS_SYNC
+#ifdef CONFIG_RTK_MIPS
+/* RTK for MIPS SYNC instruction */
+/* sync     : If coherence is enabled, this will be mapped to either a type 0x2 or 0x3 based on the value of the SYNCCTL bit in the CM Control GCR.
+ * sync 0x2 : Intervention SYNC. When coherence is enabled, this SYNC will generate a CoherentSync request.
+ *            The CoherenceManager will respond to the SYNC when the interventions for
+ *            all older coherent requests have been completed. If coherence is not enabled, will default to stype 0x0.
+ * sync 0x3 : Memory SYNC. When coherence is enabled, this SYNC will also generate a CoherentSync request.
+ *            When interventions for all older coherent requests have completed, the sync will be sent to memory interface unit.auto
+ *            All pending transactions will be sent out. If the next level device (L2 or system) supports legacy SYNC transactions,
+ *            as indicated by SI_CM_SyncTxEn = 1, and CM_SYNC_TX_DISABLE in the CM Control GCR is 0, an external SYNC request will also be generated.
+ *            The CM will send a response to the CPU when all prior requests have completed and a SYNC response is received (if it was externalized).
+ *            If coherence is not enabled, will default to stype 0x0.
+  */
+#define __sync_mem()				\
+	__asm__ __volatile__(			\
+		".set	push\n\t"		\
+		".set	noreorder\n\t"		\
+		"sync 0x3\n\t"			\
+		".set	pop"			\
+		: /* no output */		\
+		: /* no input */		\
+		: "memory")
+
+#define __sync_inter()				\
+	__asm__ __volatile__(			\
+		".set	push\n\t"		\
+		".set	noreorder\n\t"		\
+		"sync 0x2\n\t"			\
+		".set	pop"			\
+		: /* no output */		\
+		: /* no input */		\
+		: "memory")
+#endif
+
 #define __sync()				\
 	__asm__ __volatile__(			\
 		".set	push\n\t"		\
 		".set	noreorder\n\t"		\
-		".set	"MIPS_ISA_LEVEL"\n\t"		\
 		"sync\n\t"			\
 		".set	pop"			\
 		: /* no output */		\
 		: /* no input */		\
 		: "memory")
 #else
-#define __sync()	do { } while(0)
+#define __sync_mem()    __asm__ __volatile__("" : : : "memory")
+#define __sync_inter()	__asm__ __volatile__("" : : : "memory")
+#define __sync()	__asm__ __volatile__("" : : : "memory")
 #endif
 
 #define __fast_iob()				\
@@ -75,20 +162,19 @@
 
 #include <asm/wbflush.h>
 
+#define wmb()		fast_wmb()
+#define rmb()		fast_rmb()
 #define mb()		wbflush()
 #define iob()		wbflush()
 
 #else /* !CONFIG_CPU_HAS_WB */
 
+#define wmb()		fast_wmb()
+#define rmb()		fast_rmb()
 #define mb()		fast_mb()
 #define iob()		fast_iob()
 
 #endif /* !CONFIG_CPU_HAS_WB */
-
-#define wmb()		fast_wmb()
-#define rmb()		fast_rmb()
-#define dma_wmb()	fast_wmb()
-#define dma_rmb()	fast_rmb()
 
 #if defined(CONFIG_WEAK_ORDERING) && defined(CONFIG_SMP)
 # ifdef CONFIG_CPU_CAVIUM_OCTEON
@@ -112,8 +198,8 @@
 #define __WEAK_LLSC_MB		"		\n"
 #endif
 
-#define smp_store_mb(var, value) \
-	do { WRITE_ONCE(var, value); smp_mb(); } while (0)
+#define set_mb(var, value) \
+	do { var = value; smp_mb(); } while (0)
 
 #define smp_llsc_mb()	__asm__ __volatile__(__WEAK_LLSC_MB : : :"memory")
 
@@ -133,12 +219,12 @@
 do {									\
 	compiletime_assert_atomic_type(*p);				\
 	smp_mb();							\
-	WRITE_ONCE(*p, v);						\
+	ACCESS_ONCE(*p) = (v);						\
 } while (0)
 
 #define smp_load_acquire(p)						\
 ({									\
-	typeof(*p) ___p1 = READ_ONCE(*p);				\
+	typeof(*p) ___p1 = ACCESS_ONCE(*p);				\
 	compiletime_assert_atomic_type(*p);				\
 	smp_mb();							\
 	___p1;								\

@@ -25,7 +25,6 @@
 #include <linux/regset.h>
 #include <linux/smp.h>
 #include <linux/security.h>
-#include <linux/stddef.h>
 #include <linux/tracehook.h>
 #include <linux/audit.h>
 #include <linux/seccomp.h>
@@ -33,7 +32,6 @@
 
 #include <asm/byteorder.h>
 #include <asm/cpu.h>
-#include <asm/cpu-info.h>
 #include <asm/dsp.h>
 #include <asm/fpu.h>
 #include <asm/mipsregs.h>
@@ -48,24 +46,199 @@
 #define CREATE_TRACE_POINTS
 #include <trace/events/syscalls.h>
 
-static void init_fp_ctx(struct task_struct *target)
+#if defined(CONFIG_CPU_RLX4281) || defined(CONFIG_CPU_RLX5281)
+struct mips3264_watch_reg_state kwatch;
+
+static int ptrace_wmpu_find_slot(void)
 {
-	/* If FP has been used then the target already has context */
-	if (tsk_used_math(target))
-		return;
+	struct cpuinfo_mips *c = &current_cpu_data;
+	unsigned long wmpctl;
+	unsigned long mask = 0x10;
+	int num;
 
-	/* Begin with data registers set to all 1s... */
-	memset(&target->thread.fpu.fpr, ~0, sizeof(target->thread.fpu.fpr));
+	wmpctl = read_lxc0_wmpctl();
+	wmpctl = wmpctl >> 16;
 
-	/* FCSR has been preset by `mips_set_personality_nan'.  */
+	/* Return a usable register index in kernel space */
+	for (num = c->watch_reg_use_cnt; num < c->watch_reg_count; num++) {
+		if ((wmpctl & mask) == 0x0) {
+			return num;
+		}
+		mask = mask << 1;
+	}
+
+	return -1;
+}
+
+static int ptrace_wmpu_calc_mask(unsigned long start, unsigned long end,
+				 int *wmpuhi, int *wmpxmask)
+{
+	unsigned long boundary = end;
+	unsigned int mask_bit = 0x1;
+	int size;
+	int shift = 1;
+
+	if (start > end)
+		return -EIO;
+
+	size = end - start;
+	size = size >> 3;
+
+	/* Set shift = 0 if size < 8 bytes */
+	if (mask_bit > size)
+		shift = 0;
+	else {
+		while (mask_bit <= size) {
+			mask_bit = mask_bit << 1;
+			shift++;
+		}
+	}
+
+	/* Make sure that wmpu can cover all the range */
+	boundary = boundary | (mask_bit -1);
+	if (boundary < end)
+		shift++;
+
+	if (shift <= 9)
+		*wmpuhi = *wmpuhi | (mask_bit - 1);
+	else {
+		*wmpuhi = 0xff8;
+		*wmpxmask |= ((mask_bit << 3) - 1);
+	}
+
+	return 0;
+}
+
+int ptrace_wmpu_set(unsigned long start, unsigned long end,
+		    unsigned char attr, unsigned char mode)
+{
+	struct cpuinfo_mips *c = &current_cpu_data;
+	unsigned int wmpuhi = 0x000;
+	unsigned int wmpxmask = 0x00000000;
+	unsigned int wmpctl = 0x0;
+	int err, slot, idx;
+
+	slot = ptrace_wmpu_find_slot();
+	if (slot < 0) {
+		printk(KERN_ERR "wmpu: unable to find free slot!\n");
+		BUG();
+	}
+
+	err = ptrace_wmpu_calc_mask(start, end, &wmpuhi, &wmpxmask);
+	if (err !=0) {
+		printk(KERN_ERR "wmpu: unable to set mask!\n");
+		BUG();
+	}
 
 	/*
-	 * Record that the target has "used" math, such that the context
-	 * just initialised, and any modifications made by the caller,
-	 * aren't discarded.
+	 * Set lo, hi, and wmpxmask register
+	 *
+	 * wmpu entries are either 0, 4, or 8.
+	 *
+	 * We assume half of the wmpu entries are reserved for kernel, so there
+	 * are at most 4 entries reserved for kernel, and we use a global kwatch
+	 * to hold those kernel wmpu entries.
+	 *
+	 * The mapping is tricky, but straightforward:
+	 *
+	 * if wmpu entries == 4: kwatch[0,1] => slot 2 and 3
+	 * if wmpu entries == 8: kwatch[0,1,2,3] => slot 4, 5, 6 and 7
 	 */
-	set_stopped_child_used_math(target);
+
+	idx = slot % (c->watch_reg_use_cnt);
+
+	kwatch.watchhi[idx] = wmpuhi << 3;
+	kwatch.watchlo[idx] = (start & 0xfffffff8) | attr;
+	kwatch.wmpxmask[idx] = wmpxmask;
+
+	switch (slot) {
+	case 2:
+		write_c0_watchlo2(kwatch.watchlo[0]);
+		write_c0_watchhi2(0x40000000 | kwatch.watchhi[0]);
+		write_lxc0_wmpxmask2(wmpxmask);
+		break;
+	case 3:
+		write_c0_watchlo3(kwatch.watchlo[1]);
+		write_c0_watchhi3(0x40000000 | kwatch.watchhi[1]);
+		write_lxc0_wmpxmask3(wmpxmask);
+		break;
+	case 4:
+		write_c0_watchlo4(kwatch.watchlo[0]);
+		write_c0_watchhi4(0x40000000 | kwatch.watchhi[0]);
+		write_lxc0_wmpxmask4(wmpxmask);
+		break;
+	case 5:
+		write_c0_watchlo5(kwatch.watchlo[1]);
+		write_c0_watchhi5(0x40000000 | kwatch.watchhi[1]);
+		write_lxc0_wmpxmask5(wmpxmask);
+		break;
+	case 6:
+		write_c0_watchlo6(kwatch.watchlo[2]);
+		write_c0_watchhi6(0x40000000 | kwatch.watchhi[2]);
+		write_lxc0_wmpxmask6(wmpxmask);
+		break;
+	case 7:
+		write_c0_watchlo7(kwatch.watchlo[3]);
+		write_c0_watchhi7(0x40000000 | kwatch.watchhi[3]);
+		write_lxc0_wmpxmask7(wmpxmask);
+		break;
+	default:
+		BUG();
+		break;
+	}
+
+	/* Set wmpu ctrl register */
+	wmpctl |= (0x1 << (slot + 16)) | 0x2 | mode;
+	set_lxc0_wmpctl(wmpctl);
+	return slot;
 }
+
+void ptrace_wmpu_clear(int slot)
+{
+	switch (slot) {
+	case 2:
+		write_c0_watchlo2(0);
+		write_c0_watchhi2(0);
+		write_lxc0_wmpxmask2(0);
+		clear_lxc0_wmpctl(WMPCTLF_EE2);
+		break;
+	case 3:
+		write_c0_watchlo3(0);
+		write_c0_watchhi3(0);
+		write_lxc0_wmpxmask3(0);
+		clear_lxc0_wmpctl(WMPCTLF_EE3);
+		break;
+	case 4:
+		write_c0_watchlo4(0);
+		write_c0_watchhi4(0);
+		write_lxc0_wmpxmask4(0);
+		clear_lxc0_wmpctl(WMPCTLF_EE4);
+		break;
+	case 5:
+		write_c0_watchlo5(0);
+		write_c0_watchhi5(0);
+		write_lxc0_wmpxmask5(0);
+		clear_lxc0_wmpctl(WMPCTLF_EE5);
+		break;
+	case 6:
+		write_c0_watchlo6(0);
+		write_c0_watchhi6(0);
+		write_lxc0_wmpxmask6(0);
+		clear_lxc0_wmpctl(WMPCTLF_EE6);
+		break;
+	case 7:
+		write_c0_watchlo7(0);
+		write_c0_watchhi7(0);
+		write_lxc0_wmpxmask7(0);
+		clear_lxc0_wmpctl(WMPCTLF_EE7);
+		break;
+	default:
+		printk(KERN_ERR "wmpu: clear wmpu fail!\n");
+		BUG();
+		break;
+	}
+}
+#endif
 
 /*
  * Called by kernel/ptrace.c when detaching..
@@ -76,21 +249,6 @@ void ptrace_disable(struct task_struct *child)
 {
 	/* Don't load the watchpoint registers for the ex-child. */
 	clear_tsk_thread_flag(child, TIF_LOAD_WATCH);
-}
-
-/*
- * Poke at FCSR according to its mask.  Set the Cause bits even
- * if a corresponding Enable bit is set.  This will be noticed at
- * the time the thread is switched to and SIGFPE thrown accordingly.
- */
-static void ptrace_setfcr31(struct task_struct *child, u32 value)
-{
-	u32 fcr31;
-	u32 mask;
-
-	fcr31 = child->thread.fpu.fcr31;
-	mask = boot_cpu_data.fpu_msk31;
-	child->thread.fpu.fcr31 = (value & ~mask) | (fcr31 & mask);
 }
 
 /*
@@ -173,13 +331,11 @@ int ptrace_setfpregs(struct task_struct *child, __u32 __user *data)
 {
 	union fpureg *fregs;
 	u64 fpr_val;
-	u32 value;
 	int i;
 
 	if (!access_ok(VERIFY_READ, data, 33 * 8))
 		return -EIO;
 
-	init_fp_ctx(child);
 	fregs = get_fpu_regs(child);
 
 	for (i = 0; i < 32; i++) {
@@ -187,8 +343,8 @@ int ptrace_setfpregs(struct task_struct *child, __u32 __user *data)
 		set_fpr64(&fregs[i], 0, fpr_val);
 	}
 
-	__get_user(value, data + 64);
-	ptrace_setfcr31(child, value);
+	__get_user(child->thread.fpu.fcr31, data + 64);
+	child->thread.fpu.fcr31 &= ~FPU_CSR_ALL_X;
 
 	/* FIR may not be written.  */
 
@@ -438,38 +594,25 @@ static int gpr64_set(struct task_struct *target,
 
 #endif /* CONFIG_64BIT */
 
-/*
- * Copy the floating-point context to the supplied NT_PRFPREG buffer,
- * !CONFIG_CPU_HAS_MSA variant.  FP context's general register slots
- * correspond 1:1 to buffer slots.  Only general registers are copied.
- */
-static int fpr_get_fpa(struct task_struct *target,
-		       unsigned int *pos, unsigned int *count,
-		       void **kbuf, void __user **ubuf)
+static int fpr_get(struct task_struct *target,
+		   const struct user_regset *regset,
+		   unsigned int pos, unsigned int count,
+		   void *kbuf, void __user *ubuf)
 {
-	return user_regset_copyout(pos, count, kbuf, ubuf,
-				   &target->thread.fpu,
-				   0, NUM_FPU_REGS * sizeof(elf_fpreg_t));
-}
-
-/*
- * Copy the floating-point context to the supplied NT_PRFPREG buffer,
- * CONFIG_CPU_HAS_MSA variant.  Only lower 64 bits of FP context's
- * general register slots are copied to buffer slots.  Only general
- * registers are copied.
- */
-static int fpr_get_msa(struct task_struct *target,
-		       unsigned int *pos, unsigned int *count,
-		       void **kbuf, void __user **ubuf)
-{
-	unsigned int i;
-	u64 fpr_val;
+	unsigned i;
 	int err;
+	u64 fpr_val;
 
-	BUILD_BUG_ON(sizeof(fpr_val) != sizeof(elf_fpreg_t));
+	/* XXX fcr31  */
+
+	if (sizeof(target->thread.fpu.fpr[i]) == sizeof(elf_fpreg_t))
+		return user_regset_copyout(&pos, &count, &kbuf, &ubuf,
+					   &target->thread.fpu,
+					   0, sizeof(elf_fpregset_t));
+
 	for (i = 0; i < NUM_FPU_REGS; i++) {
 		fpr_val = get_fpr64(&target->thread.fpu.fpr[i], 0);
-		err = user_regset_copyout(pos, count, kbuf, ubuf,
+		err = user_regset_copyout(&pos, &count, &kbuf, &ubuf,
 					  &fpr_val, i * sizeof(elf_fpreg_t),
 					  (i + 1) * sizeof(elf_fpreg_t));
 		if (err)
@@ -479,71 +622,24 @@ static int fpr_get_msa(struct task_struct *target,
 	return 0;
 }
 
-/*
- * Copy the floating-point context to the supplied NT_PRFPREG buffer.
- * Choose the appropriate helper for general registers, and then copy
- * the FCSR and FIR registers separately.
- */
-static int fpr_get(struct task_struct *target,
+static int fpr_set(struct task_struct *target,
 		   const struct user_regset *regset,
 		   unsigned int pos, unsigned int count,
-		   void *kbuf, void __user *ubuf)
+		   const void *kbuf, const void __user *ubuf)
 {
-	const int fcr31_pos = NUM_FPU_REGS * sizeof(elf_fpreg_t);
-	const int fir_pos = fcr31_pos + sizeof(u32);
+	unsigned i;
 	int err;
-
-	if (sizeof(target->thread.fpu.fpr[0]) == sizeof(elf_fpreg_t))
-		err = fpr_get_fpa(target, &pos, &count, &kbuf, &ubuf);
-	else
-		err = fpr_get_msa(target, &pos, &count, &kbuf, &ubuf);
-	if (err)
-		return err;
-
-	err = user_regset_copyout(&pos, &count, &kbuf, &ubuf,
-				  &target->thread.fpu.fcr31,
-				  fcr31_pos, fcr31_pos + sizeof(u32));
-	if (err)
-		return err;
-
-	err = user_regset_copyout(&pos, &count, &kbuf, &ubuf,
-				  &boot_cpu_data.fpu_id,
-				  fir_pos, fir_pos + sizeof(u32));
-
-	return err;
-}
-
-/*
- * Copy the supplied NT_PRFPREG buffer to the floating-point context,
- * !CONFIG_CPU_HAS_MSA variant.   Buffer slots correspond 1:1 to FP
- * context's general register slots.  Only general registers are copied.
- */
-static int fpr_set_fpa(struct task_struct *target,
-		       unsigned int *pos, unsigned int *count,
-		       const void **kbuf, const void __user **ubuf)
-{
-	return user_regset_copyin(pos, count, kbuf, ubuf,
-				  &target->thread.fpu,
-				  0, NUM_FPU_REGS * sizeof(elf_fpreg_t));
-}
-
-/*
- * Copy the supplied NT_PRFPREG buffer to the floating-point context,
- * CONFIG_CPU_HAS_MSA variant.  Buffer slots are copied to lower 64
- * bits only of FP context's general register slots.  Only general
- * registers are copied.
- */
-static int fpr_set_msa(struct task_struct *target,
-		       unsigned int *pos, unsigned int *count,
-		       const void **kbuf, const void __user **ubuf)
-{
-	unsigned int i;
 	u64 fpr_val;
-	int err;
 
-	BUILD_BUG_ON(sizeof(fpr_val) != sizeof(elf_fpreg_t));
-	for (i = 0; i < NUM_FPU_REGS && *count > 0; i++) {
-		err = user_regset_copyin(pos, count, kbuf, ubuf,
+	/* XXX fcr31  */
+
+	if (sizeof(target->thread.fpu.fpr[i]) == sizeof(elf_fpreg_t))
+		return user_regset_copyin(&pos, &count, &kbuf, &ubuf,
+					  &target->thread.fpu,
+					  0, sizeof(elf_fpregset_t));
+
+	for (i = 0; i < NUM_FPU_REGS; i++) {
+		err = user_regset_copyin(&pos, &count, &kbuf, &ubuf,
 					 &fpr_val, i * sizeof(elf_fpreg_t),
 					 (i + 1) * sizeof(elf_fpreg_t));
 		if (err)
@@ -554,148 +650,10 @@ static int fpr_set_msa(struct task_struct *target,
 	return 0;
 }
 
-/*
- * Copy the supplied NT_PRFPREG buffer to the floating-point context.
- * Choose the appropriate helper for general registers, and then copy
- * the FCSR register separately.  Ignore the incoming FIR register
- * contents though, as the register is read-only.
- *
- * We optimize for the case where `count % sizeof(elf_fpreg_t) == 0',
- * which is supposed to have been guaranteed by the kernel before
- * calling us, e.g. in `ptrace_regset'.  We enforce that requirement,
- * so that we can safely avoid preinitializing temporaries for
- * partial register writes.
- */
-static int fpr_set(struct task_struct *target,
-		   const struct user_regset *regset,
-		   unsigned int pos, unsigned int count,
-		   const void *kbuf, const void __user *ubuf)
-{
-	const int fcr31_pos = NUM_FPU_REGS * sizeof(elf_fpreg_t);
-	const int fir_pos = fcr31_pos + sizeof(u32);
-	u32 fcr31;
-	int err;
-
-	BUG_ON(count % sizeof(elf_fpreg_t));
-
-	if (pos + count > sizeof(elf_fpregset_t))
-		return -EIO;
-
-	init_fp_ctx(target);
-
-	if (sizeof(target->thread.fpu.fpr[0]) == sizeof(elf_fpreg_t))
-		err = fpr_set_fpa(target, &pos, &count, &kbuf, &ubuf);
-	else
-		err = fpr_set_msa(target, &pos, &count, &kbuf, &ubuf);
-	if (err)
-		return err;
-
-	if (count > 0) {
-		err = user_regset_copyin(&pos, &count, &kbuf, &ubuf,
-					 &fcr31,
-					 fcr31_pos, fcr31_pos + sizeof(u32));
-		if (err)
-			return err;
-
-		ptrace_setfcr31(target, fcr31);
-	}
-
-	if (count > 0)
-		err = user_regset_copyin_ignore(&pos, &count, &kbuf, &ubuf,
-						fir_pos,
-						fir_pos + sizeof(u32));
-
-	return err;
-}
-
 enum mips_regset {
 	REGSET_GPR,
 	REGSET_FPR,
 };
-
-struct pt_regs_offset {
-	const char *name;
-	int offset;
-};
-
-#define REG_OFFSET_NAME(reg, r) {					\
-	.name = #reg,							\
-	.offset = offsetof(struct pt_regs, r)				\
-}
-
-#define REG_OFFSET_END {						\
-	.name = NULL,							\
-	.offset = 0							\
-}
-
-static const struct pt_regs_offset regoffset_table[] = {
-	REG_OFFSET_NAME(r0, regs[0]),
-	REG_OFFSET_NAME(r1, regs[1]),
-	REG_OFFSET_NAME(r2, regs[2]),
-	REG_OFFSET_NAME(r3, regs[3]),
-	REG_OFFSET_NAME(r4, regs[4]),
-	REG_OFFSET_NAME(r5, regs[5]),
-	REG_OFFSET_NAME(r6, regs[6]),
-	REG_OFFSET_NAME(r7, regs[7]),
-	REG_OFFSET_NAME(r8, regs[8]),
-	REG_OFFSET_NAME(r9, regs[9]),
-	REG_OFFSET_NAME(r10, regs[10]),
-	REG_OFFSET_NAME(r11, regs[11]),
-	REG_OFFSET_NAME(r12, regs[12]),
-	REG_OFFSET_NAME(r13, regs[13]),
-	REG_OFFSET_NAME(r14, regs[14]),
-	REG_OFFSET_NAME(r15, regs[15]),
-	REG_OFFSET_NAME(r16, regs[16]),
-	REG_OFFSET_NAME(r17, regs[17]),
-	REG_OFFSET_NAME(r18, regs[18]),
-	REG_OFFSET_NAME(r19, regs[19]),
-	REG_OFFSET_NAME(r20, regs[20]),
-	REG_OFFSET_NAME(r21, regs[21]),
-	REG_OFFSET_NAME(r22, regs[22]),
-	REG_OFFSET_NAME(r23, regs[23]),
-	REG_OFFSET_NAME(r24, regs[24]),
-	REG_OFFSET_NAME(r25, regs[25]),
-	REG_OFFSET_NAME(r26, regs[26]),
-	REG_OFFSET_NAME(r27, regs[27]),
-	REG_OFFSET_NAME(r28, regs[28]),
-	REG_OFFSET_NAME(r29, regs[29]),
-	REG_OFFSET_NAME(r30, regs[30]),
-	REG_OFFSET_NAME(r31, regs[31]),
-	REG_OFFSET_NAME(c0_status, cp0_status),
-	REG_OFFSET_NAME(hi, hi),
-	REG_OFFSET_NAME(lo, lo),
-#ifdef CONFIG_CPU_HAS_SMARTMIPS
-	REG_OFFSET_NAME(acx, acx),
-#endif
-	REG_OFFSET_NAME(c0_badvaddr, cp0_badvaddr),
-	REG_OFFSET_NAME(c0_cause, cp0_cause),
-	REG_OFFSET_NAME(c0_epc, cp0_epc),
-#ifdef CONFIG_CPU_CAVIUM_OCTEON
-	REG_OFFSET_NAME(mpl0, mpl[0]),
-	REG_OFFSET_NAME(mpl1, mpl[1]),
-	REG_OFFSET_NAME(mpl2, mpl[2]),
-	REG_OFFSET_NAME(mtp0, mtp[0]),
-	REG_OFFSET_NAME(mtp1, mtp[1]),
-	REG_OFFSET_NAME(mtp2, mtp[2]),
-#endif
-	REG_OFFSET_END,
-};
-
-/**
- * regs_query_register_offset() - query register offset from its name
- * @name:       the name of a register
- *
- * regs_query_register_offset() returns the offset of a register in struct
- * pt_regs from its name. If the name is invalid, this returns -EINVAL;
- */
-int regs_query_register_offset(const char *name)
-{
-        const struct pt_regs_offset *roff;
-        for (roff = regoffset_table; roff->name != NULL; roff++)
-                if (!strcmp(roff->name, name))
-                        return roff->offset;
-        return -EINVAL;
-}
 
 #if defined(CONFIG_32BIT) || defined(CONFIG_MIPS32_O32)
 
@@ -757,19 +715,6 @@ static const struct user_regset_view user_mips64_view = {
 	.n		= ARRAY_SIZE(mips64_regsets),
 };
 
-#ifdef CONFIG_MIPS32_N32
-
-static const struct user_regset_view user_mipsn32_view = {
-	.name		= "mipsn32",
-	.e_flags	= EF_MIPS_ABI2,
-	.e_machine	= ELF_ARCH,
-	.ei_osabi	= ELF_OSABI,
-	.regsets	= mips64_regsets,
-	.n		= ARRAY_SIZE(mips64_regsets),
-};
-
-#endif /* CONFIG_MIPS32_N32 */
-
 #endif /* CONFIG_64BIT */
 
 const struct user_regset_view *task_user_regset_view(struct task_struct *task)
@@ -780,10 +725,6 @@ const struct user_regset_view *task_user_regset_view(struct task_struct *task)
 #ifdef CONFIG_MIPS32_O32
 	if (test_tsk_thread_flag(task, TIF_32BIT_REGS))
 		return &user_mips_view;
-#endif
-#ifdef CONFIG_MIPS32_N32
-	if (test_tsk_thread_flag(task, TIF_32BIT_ADDR))
-		return &user_mipsn32_view;
 #endif
 	return &user_mips64_view;
 #endif
@@ -826,7 +767,7 @@ long arch_ptrace(struct task_struct *child, long request,
 			fregs = get_fpu_regs(child);
 
 #ifdef CONFIG_32BIT
-			if (test_tsk_thread_flag(child, TIF_32BIT_FPREGS)) {
+			if (test_thread_flag(TIF_32BIT_FPREGS)) {
 				/*
 				 * The odd registers are actually the high
 				 * order bits of the values stored in the even
@@ -837,7 +778,7 @@ long arch_ptrace(struct task_struct *child, long request,
 				break;
 			}
 #endif
-			tmp = get_fpr64(&fregs[addr - FPR_BASE], 0);
+			tmp = get_fpr32(&fregs[addr - FPR_BASE], 0);
 			break;
 		case PC:
 			tmp = regs->cp0_epc;
@@ -875,7 +816,7 @@ long arch_ptrace(struct task_struct *child, long request,
 				goto out;
 			}
 			dregs = __get_dsp_regs(child);
-			tmp = dregs[addr - DSP_BASE];
+			tmp = (unsigned long) (dregs[addr - DSP_BASE]);
 			break;
 		}
 		case DSP_CONTROL:
@@ -913,9 +854,14 @@ long arch_ptrace(struct task_struct *child, long request,
 		case FPR_BASE ... FPR_BASE + 31: {
 			union fpureg *fregs = get_fpu_regs(child);
 
-			init_fp_ctx(child);
+			if (!tsk_used_math(child)) {
+				/* FP not yet used  */
+				memset(&child->thread.fpu, ~0,
+				       sizeof(child->thread.fpu));
+				child->thread.fpu.fcr31 = 0;
+			}
 #ifdef CONFIG_32BIT
-			if (test_tsk_thread_flag(child, TIF_32BIT_FPREGS)) {
+			if (test_thread_flag(TIF_32BIT_FPREGS)) {
 				/*
 				 * The odd registers are actually the high
 				 * order bits of the values stored in the even
@@ -944,7 +890,7 @@ long arch_ptrace(struct task_struct *child, long request,
 			break;
 #endif
 		case FPC_CSR:
-			ptrace_setfcr31(child, data);
+			child->thread.fpu.fcr31 = data & ~FPU_CSR_ALL_X;
 			break;
 		case DSP_BASE ... DSP_BASE + 5: {
 			dspreg_t *dregs;
@@ -971,7 +917,7 @@ long arch_ptrace(struct task_struct *child, long request,
 			break;
 		}
 		break;
-		}
+	}
 
 	case PTRACE_GETREGS:
 		ret = ptrace_getregs(child, datavp);
@@ -998,6 +944,12 @@ long arch_ptrace(struct task_struct *child, long request,
 		break;
 
 	case PTRACE_SET_WATCH_REGS:
+#if defined(CONFIG_CPU_RLX4281) || defined(CONFIG_CPU_RLX5281)
+		if (read_lxc0_wmpctl() & 0x1) {
+			ret = -EIO;
+			goto out;
+		}
+#endif
 		ret = ptrace_set_watch_regs(child, addrp);
 		break;
 
@@ -1051,7 +1003,7 @@ asmlinkage void syscall_trace_leave(struct pt_regs *regs)
 	audit_syscall_exit(regs);
 
 	if (unlikely(test_thread_flag(TIF_SYSCALL_TRACEPOINT)))
-		trace_sys_exit(regs, regs_return_value(regs));
+		trace_sys_exit(regs, regs->regs[2]);
 
 	if (test_thread_flag(TIF_SYSCALL_TRACE))
 		tracehook_report_syscall_exit(regs, 0);

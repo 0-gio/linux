@@ -605,12 +605,6 @@ int netlbl_catmap_getlong(struct netlbl_lsm_catmap *catmap,
 	if ((off & (BITS_PER_LONG - 1)) != 0)
 		return -EINVAL;
 
-	/* a null catmap is equivalent to an empty one */
-	if (!catmap) {
-		*offset = (u32)-1;
-		return 0;
-	}
-
 	if (off < catmap->startbit) {
 		off = catmap->startbit;
 		*offset = off;
@@ -830,11 +824,7 @@ socket_setattr_return:
  */
 void netlbl_sock_delattr(struct sock *sk)
 {
-	switch (sk->sk_family) {
-	case AF_INET:
-		cipso_v4_sock_delattr(sk);
-		break;
-	}
+	cipso_v4_sock_delattr(sk);
 }
 
 /**
@@ -997,11 +987,7 @@ req_setattr_return:
 */
 void netlbl_req_delattr(struct request_sock *req)
 {
-	switch (req->rsk_ops->family) {
-	case AF_INET:
-		cipso_v4_req_delattr(req);
-		break;
-	}
+	cipso_v4_req_delattr(req);
 }
 
 /**

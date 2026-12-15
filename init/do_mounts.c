@@ -35,6 +35,9 @@
 
 #include "do_mounts.h"
 
+#if defined(CONFIG_RTK_PARALLEL_NAND) || defined(CONFIG_RTK_SPI)
+#include <asm/bootinfo.h>
+#endif /* CONFIG_RTK_PARALLEL_NAND */
 int __initdata rd_doload;	/* 1 = load RAM disk, 0 = don't load */
 
 int root_mountflags = MS_RDONLY | MS_SILENT;
@@ -207,7 +210,7 @@ done:
  *	bangs.
  */
 
-dev_t name_to_dev_t(const char *name)
+dev_t name_to_dev_t(char *name)
 {
 	char s[32];
 	char *p;
@@ -225,11 +228,9 @@ dev_t name_to_dev_t(const char *name)
 #endif
 
 	if (strncmp(name, "/dev/", 5) != 0) {
-		unsigned maj, min, offset;
-		char dummy;
+		unsigned maj, min;
 
-		if ((sscanf(name, "%u:%u%c", &maj, &min, &dummy) == 2) ||
-		    (sscanf(name, "%u:%u:%u:%c", &maj, &min, &offset, &dummy) == 3)) {
+		if (sscanf(name, "%u:%u", &maj, &min) == 2) {
 			res = MKDEV(maj, min);
 			if (maj != MAJOR(res) || min != MINOR(res))
 				goto fail;
@@ -288,13 +289,22 @@ fail:
 done:
 	return res;
 }
-EXPORT_SYMBOL_GPL(name_to_dev_t);
 
-/* this isn't static anymore, as we need to have this function available for
- * mtdram1= param parsing in our mtd code -PHU*/
-int __init root_dev_setup(char *line)
+static int __init root_dev_setup(char *line)
 {
 	strlcpy(saved_root_name, line, sizeof(saved_root_name));
+
+#ifdef CONFIG_RTK_PARALLEL_NAND
+	printk("%s line %d fw_arg0 %d\n", __FUNCTION__, __LINE__, fw_arg0);
+    if(fw_arg0) //RUN backup image!
+		saved_root_name[3]++;
+#else	/* CONFIG_RTK_PARALLEL_NAND */
+#if defined(CONFIG_RTK_SPI) && defined(CONFIG_DOUBLE_IMAGE)
+	if (fw_arg2) // get bootinfo from bootcode for dual-image support
+		saved_root_name[3]++;
+#endif
+#endif
+
 	return 1;
 }
 
@@ -400,6 +410,8 @@ retry:
 			case 0:
 				goto out;
 			case -EACCES:
+				flags |= MS_RDONLY;
+				goto retry;
 			case -EINVAL:
 				continue;
 		}
@@ -422,10 +434,6 @@ retry:
 #endif
 		panic("VFS: Unable to mount root fs on %s", b);
 	}
-	if (!(flags & MS_RDONLY)) {
-		flags |= MS_RDONLY;
-		goto retry;
-	}
 
 	printk("List of all partitions:\n");
 	printk_all_partitions();
@@ -440,7 +448,7 @@ retry:
 out:
 	put_page(page);
 }
-
+ 
 #ifdef CONFIG_ROOT_NFS
 
 #define NFSROOT_TIMEOUT_MIN	5
@@ -535,13 +543,8 @@ void __init mount_root(void)
 	}
 #endif
 #ifdef CONFIG_BLOCK
-	{
-		int err = create_dev("/dev/root", ROOT_DEV);
-
-		if (err < 0)
-			pr_emerg("Failed to create /dev/root: %d\n", err);
-		mount_block_root("/dev/root", root_mountflags);
-	}
+	create_dev("/dev/root", ROOT_DEV);
+	mount_block_root("/dev/root", root_mountflags);
 #endif
 }
 
@@ -585,31 +588,12 @@ void __init prepare_namespace(void)
 		goto out;
 
 	/* wait for any asynchronous scanning to complete */
-	if ((ROOT_DEV == 0) && root_wait && saved_root_name[0]) {
+	if ((ROOT_DEV == 0) && root_wait) {
 		printk(KERN_INFO "Waiting for root device %s...\n",
 			saved_root_name);
 		while (driver_probe_done() != 0 ||
 			(ROOT_DEV = name_to_dev_t(saved_root_name)) == 0)
 			msleep(100);
-
-		async_synchronize_full();
-	} else if (config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV) &&
-			(ROOT_DEV == 0) && root_wait) {
-		pr_info(KERN_INFO "Waiting for root device ...\n");
-		/*
-		 * Though MMC devices get detected before kernel
-		 * reaches here, GPT partition table parsing happens
-		 * later. Since we assume the GPT partition "rootfs",
-		 * as the device to mount the Root FS from, the
-		 * "root=xxx" command line option might not be
-		 * present resulting in 'saved_root_name' being NULL.
-		 * Hence, don't try to do 'name_to_dev_t' on it.
-		 * Eventually, ROOT_DEV will get updated by the GPT
-		 * parsing code and we will break out of this loop.
-		 */
-		while (driver_probe_done() != 0 || ROOT_DEV == 0)
-			msleep(100);
-
 		async_synchronize_full();
 	}
 
@@ -654,7 +638,6 @@ int __init init_rootfs(void)
 	if (err)
 		return err;
 
-#if 0
 	if (IS_ENABLED(CONFIG_TMPFS) && !saved_root_name[0] &&
 		(!root_fs_names || strstr(root_fs_names, "tmpfs"))) {
 		err = shmem_init();
@@ -662,9 +645,6 @@ int __init init_rootfs(void)
 	} else {
 		err = init_ramfs_fs();
 	}
-#else
-	err = init_ramfs_fs();
-#endif
 
 	if (err)
 		unregister_filesystem(&rootfs_fs_type);

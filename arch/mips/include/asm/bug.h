@@ -4,10 +4,6 @@
 #include <linux/compiler.h>
 #include <asm/sgidefs.h>
 
-#if defined(CONFIG_AVM_ENHANCED) && defined(CONFIG_BUG_EXTRA_INFO)
-#include <asm/avm_enh/bugtable.h>
-#else /*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
-
 #ifdef CONFIG_BUG
 
 #include <asm/break.h>
@@ -42,7 +38,6 @@ static inline void  __BUG_ON(unsigned long condition)
 
 #endif
 
-#endif/*--- #else  ---*//*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 #include <asm-generic/bug.h>
 
 #endif /* __ASM_BUG_H */

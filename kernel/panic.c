@@ -23,31 +23,16 @@
 #include <linux/sysrq.h>
 #include <linux/init.h>
 #include <linux/nmi.h>
-#include <linux/console.h>
-
-#define CREATE_TRACE_POINTS
-#include <trace/events/exception.h>
-
-#if defined(CONFIG_AVM_FASTIRQ)
-#include <asm/avm_enh/avm_gic.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
-#endif
-#include <asm/avm_enh/avm_crash_handling.h>
-#include <avm/enh/reboot_status.h>
 
 #define PANIC_TIMER_STEP 100
 #define PANIC_BLINK_SPD 18
-
-// Enable for debugging...
-// #define AVM_PANIC_DEBUG
 
 int panic_on_oops = CONFIG_PANIC_ON_OOPS_VALUE;
 static unsigned long tainted_mask;
 static int pause_on_oops;
 static int pause_on_oops_flag;
 static DEFINE_SPINLOCK(pause_on_oops_lock);
-bool crash_kexec_post_notifiers;
-int panic_on_warn __read_mostly;
+static bool crash_kexec_post_notifiers;
 
 int panic_timeout = CONFIG_PANIC_TIMEOUT;
 EXPORT_SYMBOL_GPL(panic_timeout);
@@ -89,34 +74,7 @@ void panic(const char *fmt, ...)
 	va_list args;
 	long i, i_next = 0;
 	int state = 0;
-	struct pt_regs *pregs = NULL;
 
-	avm_set_reset_status(RS_PANIC);
-
-#if defined(CONFIG_AVM_FASTIRQ)
-	if (avm_is_rte_crash_handling_enabled()) {
-		va_start(args, fmt);
-		vsnprintf(buf, sizeof(buf), fmt, args);
-		va_end(args);
-		switch (avm_rte_panic(buf)) {
-		case AVM_RTE_DIE_CALL_DIE:
-			pregs = collect_pregs();
-			die(buf, pregs, 0);
-			break;
-		case AVM_RTE_DIE_TRIGGER_WD:
-			__set_ICDISPR(get_wdt_int(), 1, 0);
-			while (1)
-				;
-			break;
-		case AVM_RTE_DIE_CONTINUE:
-			break;
-		}
-	}
-#endif
-
-	/* kernel crash handling */
-
-	trace_kernel_panic(0);
 	/*
 	 * Disable local interrupts. This will prevent panic_smp_self_stop
 	 * from deadlocking the first cpu that invokes the panic, since
@@ -124,7 +82,6 @@ void panic(const char *fmt, ...)
 	 * after the panic_lock is acquired) from invoking panic again.
 	 */
 	local_irq_disable();
-	preempt_disable_notrace();
 
 	/*
 	 * It's possible to come here directly from a panic-assertion and
@@ -162,18 +119,6 @@ void panic(const char *fmt, ...)
 	if (!crash_kexec_post_notifiers)
 		crash_kexec(NULL);
 
-#if defined(AVM_PANIC_DEBUG)
-	/*--- der notifier will auch noch was dumpen! ---*/
-	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
-	kmsg_dump(KMSG_DUMP_PANIC);
-
-	/*
-	 * Note smp_send_stop is the usual smp shutdown function, which
-	 * unfortunately means it may not be hardened to work in a panic
-	 * situation.
-	 */
-	smp_send_stop();
-#else
 	/*
 	 * Note smp_send_stop is the usual smp shutdown function, which
 	 * unfortunately means it may not be hardened to work in a panic
@@ -188,7 +133,6 @@ void panic(const char *fmt, ...)
 	atomic_notifier_call_chain(&panic_notifier_list, 0, buf);
 
 	kmsg_dump(KMSG_DUMP_PANIC);
-#endif/*--- #if defined(AVM_PANIC_DEBUG) ---*/
 
 	/*
 	 * If you doubt kdump always works fine in any situation,
@@ -197,21 +141,9 @@ void panic(const char *fmt, ...)
 	 * Note: since some panic_notifiers can make crashed kernel
 	 * more unstable, it can increase risks of the kdump failure too.
 	 */
-	if (crash_kexec_post_notifiers)
-		crash_kexec(NULL);
+	crash_kexec(NULL);
 
 	bust_spinlocks(0);
-
-	/*
-	 * We may have ended up stopping the CPU holding the lock (in
-	 * smp_send_stop()) while still having some valuable data in the console
-	 * buffer.  Try to acquire the lock then release it regardless of the
-	 * result.  The release will also print the buffers out.  Locks debug
-	 * should be disabled to avoid reporting bad unlock balance when
-	 * panic() is not being called from OOPS.
-	 */
-	debug_locks_off();
-	console_flush_on_panic();
 
 	if (!panic_blink)
 		panic_blink = no_blink;
@@ -221,7 +153,7 @@ void panic(const char *fmt, ...)
 		 * Delay timeout seconds before rebooting the machine.
 		 * We can't use the "normal" timers since we just panicked.
 		 */
-		pr_emerg("Rebooting in %d seconds..\n", panic_timeout);
+		pr_emerg("Rebooting in %d seconds..", panic_timeout);
 
 		for (i = 0; i < panic_timeout * 1000; i += PANIC_TIMER_STEP) {
 			touch_nmi_watchdog();
@@ -232,9 +164,6 @@ void panic(const char *fmt, ...)
 			mdelay(PANIC_TIMER_STEP);
 		}
 	}
-
-	trace_kernel_panic_late(0);
-
 	if (panic_timeout != 0) {
 		/*
 		 * This will not be a clean reboot, with everything
@@ -260,6 +189,10 @@ void panic(const char *fmt, ...)
 	}
 #endif
 	pr_emerg("---[ end Kernel panic - not syncing: %s\n", buf);
+	do { /* shutdown wlan */
+		extern void force_stop_wlan_hw(void);
+		force_stop_wlan_hw();
+	} while (0);
 	local_irq_enable();
 	for (i = 0; ; i += PANIC_TIMER_STEP) {
 		touch_softlockup_watchdog();
@@ -296,7 +229,6 @@ static const struct tnt tnts[] = {
 	{ TAINT_OOT_MODULE,		'O', ' ' },
 	{ TAINT_UNSIGNED_MODULE,	'E', ' ' },
 	{ TAINT_SOFTLOCKUP,		'L', ' ' },
-	{ TAINT_LIVEPATCH,		'K', ' ' },
 };
 
 /**
@@ -317,7 +249,6 @@ static const struct tnt tnts[] = {
  *  'O' - Out-of-tree module has been loaded.
  *  'E' - Unsigned module has been loaded.
  *  'L' - A soft lockup has previously occurred.
- *  'K' - Kernel has been live patched.
  *
  *	The string is overwritten by the next call to print_tainted().
  */
@@ -501,17 +432,6 @@ static void warn_slowpath_common(const char *file, int line, void *caller,
 	if (args)
 		vprintk(args->fmt, args->args);
 
-	if (panic_on_warn) {
-		/*
-		 * This thread may hit another WARN() in the panic path.
-		 * Resetting this prevents additional WARN() from panicking the
-		 * system on this thread.  Other threads are blocked by the
-		 * panic_mutex in panic().
-		 */
-		panic_on_warn = 0;
-		panic("panic_on_warn set ...\n");
-	}
-
 	print_modules();
 	dump_stack();
 	print_oops_end_marker();
@@ -560,9 +480,6 @@ EXPORT_SYMBOL(warn_slowpath_null);
  */
 __visible void __stack_chk_fail(void)
 {
-#ifdef CONFIG_CC_STACKPROTECTOR_BUG_ON_FAIL
-	BUG();
-#endif
 	panic("stack-protector: Kernel stack is corrupted in: %p\n",
 		__builtin_return_address(0));
 }
@@ -572,7 +489,6 @@ EXPORT_SYMBOL(__stack_chk_fail);
 
 core_param(panic, panic_timeout, int, 0644);
 core_param(pause_on_oops, pause_on_oops, int, 0644);
-core_param(panic_on_warn, panic_on_warn, int, 0644);
 
 static int __init setup_crash_kexec_post_notifiers(char *s)
 {

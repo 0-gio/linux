@@ -293,9 +293,7 @@ static int sp8870_set_frontend_parameters(struct dvb_frontend *fe)
 	sp8870_writereg(state, 0xc05, reg0xc05);
 
 	// read status reg in order to clear pending irqs
-	err = sp8870_readreg(state, 0x200);
-	if (err < 0)
-		return err;
+	sp8870_readreg(state, 0x200);
 
 	// system controller start
 	sp8870_microcontroller_start(state);
@@ -352,8 +350,7 @@ static int sp8870_init (struct dvb_frontend* fe)
 	return 0;
 }
 
-static int sp8870_read_status(struct dvb_frontend *fe,
-			      enum fe_status *fe_status)
+static int sp8870_read_status (struct dvb_frontend* fe, fe_status_t * fe_status)
 {
 	struct sp8870_state* state = fe->demodulator_priv;
 	int status;

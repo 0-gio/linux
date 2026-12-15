@@ -147,10 +147,10 @@ static int run_dir(const char *d, const char *perf)
 	if (verbose)
 		vcnt++;
 
-	scnprintf(cmd, 3*PATH_MAX, PYTHON " %s/attr.py -d %s/attr/ -p %s %.*s",
-		  d, d, perf, vcnt, v);
+	snprintf(cmd, 3*PATH_MAX, PYTHON " %s/attr.py -d %s/attr/ -p %s %.*s",
+		 d, d, perf, vcnt, v);
 
-	return system(cmd) ? TEST_FAIL : TEST_OK;
+	return system(cmd);
 }
 
 int test__attr(void)
@@ -171,5 +171,6 @@ int test__attr(void)
 	    !lstat(path_perf, &st))
 		return run_dir(path_dir, path_perf);
 
-	return TEST_SKIP;
+	fprintf(stderr, " (omitted)");
+	return 0;
 }

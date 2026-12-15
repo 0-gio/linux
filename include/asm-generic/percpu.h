@@ -17,11 +17,7 @@
 #ifndef __per_cpu_offset
 extern unsigned long __per_cpu_offset[NR_CPUS];
 
-#ifdef __KLOCWORK__
-#define per_cpu_offset(x) ((x < NR_CPUS) ? __per_cpu_offset[x] : 0)
-#else
 #define per_cpu_offset(x) (__per_cpu_offset[x])
-#endif
 #endif
 
 /*
@@ -109,32 +105,12 @@ do {									\
 	(__ret);							\
 })
 
-#define __this_cpu_generic_read_nopreempt(pcp)				\
-({									\
-	typeof(pcp) __ret;						\
-	preempt_disable();						\
-	__ret = READ_ONCE(*raw_cpu_ptr(&(pcp)));			\
-	preempt_enable();						\
-	__ret;								\
-})
-
-#define __this_cpu_generic_read_noirq(pcp)				\
-({									\
-	typeof(pcp) __ret;						\
-	unsigned long __flags;						\
-	raw_local_irq_save(__flags);					\
-	__ret = *raw_cpu_ptr(&(pcp));					\
-	raw_local_irq_restore(__flags);					\
-	__ret;								\
-})
-
 #define this_cpu_generic_read(pcp)					\
 ({									\
 	typeof(pcp) __ret;						\
-	if (__native_word(pcp))						\
-		__ret = __this_cpu_generic_read_nopreempt(pcp);		\
-	else								\
-		__ret = __this_cpu_generic_read_noirq(pcp);		\
+	preempt_disable();						\
+	__ret = *this_cpu_ptr(&(pcp));					\
+	preempt_enable();						\
 	__ret;								\
 })
 

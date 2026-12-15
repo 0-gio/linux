@@ -55,10 +55,6 @@ struct erase_info {
 	u_long priv;
 	u_char state;
 	struct erase_info *next;
-
-	u8 *erase_buf;
-	u32 erase_buf_ofs;
-	bool partial_start;
 };
 
 struct mtd_erase_region_info {
@@ -231,7 +227,6 @@ struct mtd_info {
 	int (*_block_markbad) (struct mtd_info *mtd, loff_t ofs);
 	int (*_suspend) (struct mtd_info *mtd);
 	void (*_resume) (struct mtd_info *mtd);
-	void (*_reboot) (struct mtd_info *mtd);
 	/*
 	 * If the driver is something smart, like UBI, it may need to maintain
 	 * its own reference counting. The below functions are only for driver.
@@ -257,17 +252,6 @@ struct mtd_info {
 	struct device dev;
 	int usecount;
 };
-
-static inline void mtd_set_of_node(struct mtd_info *mtd,
-				   struct device_node *np)
-{
-	mtd->dev.of_node = np;
-}
-
-static inline struct device_node *mtd_get_of_node(struct mtd_info *mtd)
-{
-	return mtd->dev.of_node;
-}
 
 int mtd_erase(struct mtd_info *mtd, struct erase_info *instr);
 int mtd_point(struct mtd_info *mtd, loff_t from, size_t len, size_t *retlen,
@@ -349,24 +333,6 @@ static inline uint32_t mtd_mod_by_eb(uint64_t sz, struct mtd_info *mtd)
 	return do_div(sz, mtd->erasesize);
 }
 
-static inline uint64_t mtd_roundup_to_eb(uint64_t sz, struct mtd_info *mtd)
-{
-	if (mtd_mod_by_eb(sz, mtd) == 0)
-		return sz;
-
-	/* Round up to next erase block */
-	return (mtd_div_by_eb(sz, mtd) + 1) * mtd->erasesize;
-}
-
-static inline uint64_t mtd_rounddown_to_eb(uint64_t sz, struct mtd_info *mtd)
-{
-	if (mtd_mod_by_eb(sz, mtd) == 0)
-		return sz;
-
-	/* Round down to the start of the current erase block */
-	return (mtd_div_by_eb(sz, mtd)) * mtd->erasesize;
-}
-
 static inline uint32_t mtd_div_by_ws(uint64_t sz, struct mtd_info *mtd)
 {
 	if (mtd->writesize_shift)
@@ -441,7 +407,5 @@ static inline int mtd_is_eccerr(int err) {
 static inline int mtd_is_bitflip_or_eccerr(int err) {
 	return mtd_is_bitflip(err) || mtd_is_eccerr(err);
 }
-
-unsigned mtd_mmap_capabilities(struct mtd_info *mtd);
 
 #endif /* __MTD_MTD_H__ */

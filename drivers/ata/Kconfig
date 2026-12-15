@@ -46,25 +46,9 @@ config ATA_VERBOSE_ERROR
 
 	  If unsure, say Y.
 
-config ARCH_WANT_LIBATA_LEDS
-	bool
-
-config ATA_LEDS
-	bool "support ATA port LED triggers"
-	depends on ARCH_WANT_LIBATA_LEDS
-	select NEW_LEDS
-	select LEDS_CLASS
-	select LEDS_TRIGGERS
-	default y
-	help
-	  This option adds a LED trigger for each registered ATA port.
-	  It is used to drive disk activity leds connected via GPIO.
-
-	  If unsure, say N.
-
 config ATA_ACPI
 	bool "ATA ACPI Support"
-	depends on ACPI
+	depends on ACPI && PCI
 	default y
 	help
 	  This option adds support for ATA-related ACPI objects.
@@ -77,7 +61,7 @@ config ATA_ACPI
 
 config SATA_ZPODD
 	bool "SATA Zero Power Optical Disc Drive (ZPODD) support"
-	depends on ATA_ACPI && PM
+	depends on ATA_ACPI && PM_RUNTIME
 	default n
 	help
 	  This option adds support for SATA Zero Power Optical Disc
@@ -114,15 +98,6 @@ config SATA_AHCI_PLATFORM
 
 	  If unsure, say N.
 
-config AHCI_BRCMSTB
-	tristate "Broadcom STB AHCI SATA support"
-	depends on ARCH_BRCMSTB
-	help
-	  This option enables support for the AHCI SATA3 controller found on
-	  STB SoC's.
-
-	  If unsure, say N.
-
 config AHCI_DA850
 	tristate "DaVinci DA850 AHCI SATA support"
 	depends on ARCH_DAVINCI_DA850
@@ -146,23 +121,6 @@ config AHCI_IMX
 	help
 	  This option enables support for the Freescale i.MX SoC's
 	  onboard AHCI SATA.
-
-	  If unsure, say N.
-
-config AHCI_IPQ
-	tristate "Qualcomm Atheros IPQ806X AHCI SATA support"
-	help
-	  This option enables support for the IPQ806X SoC's
-	  onboard AHCI SATA.
-
-	  If unsure, say N.
-
-config AHCI_CEVA
-	tristate "CEVA AHCI SATA support"
-	depends on OF
-	help
-	  This option enables support for the CEVA AHCI SATA.
-	  It can be found on the Xilinx Zynq UltraScale+ MPSoC.
 
 	  If unsure, say N.
 
@@ -198,15 +156,6 @@ config AHCI_XGENE
 	depends on PHY_XGENE
 	help
 	 This option enables support for APM X-Gene SoC SATA host controller.
-
-config AHCI_QORIQ
-	tristate "Freescale QorIQ AHCI SATA support"
-	depends on OF
-	help
-	  This option enables support for the Freescale QorIQ AHCI SoC's
-	  onboard AHCI SATA.
-
-	  If unsure, say N.
 
 config SATA_FSL
 	tristate "Freescale 3.0Gbps SATA support"
@@ -296,7 +245,6 @@ config SATA_SX4
 
 config ATA_BMDMA
 	bool "ATA BMDMA support"
-	depends on HAS_DMA
 	default y
 	help
 	  This option adds support for SFF ATA controllers with BMDMA
@@ -322,7 +270,6 @@ config ATA_PIIX
 config SATA_DWC
 	tristate "DesignWare Cores SATA support"
 	depends on 460EX
-	select DW_DMAC
 	help
 	  This option enables support for the on-chip SATA controller of the
 	  AppliedMicro processor 460EX.
@@ -343,7 +290,6 @@ config SATA_DWC_VDEBUG
 
 config SATA_HIGHBANK
 	tristate "Calxeda Highbank SATA support"
-	depends on HAS_DMA
 	depends on ARCH_HIGHBANK || COMPILE_TEST
 	help
 	  This option enables support for the Calxeda Highbank SoC's
@@ -353,7 +299,6 @@ config SATA_HIGHBANK
 
 config SATA_MV
 	tristate "Marvell SATA support"
-	depends on HAS_DMA
 	depends on PCI || ARCH_DOVE || ARCH_MV78XX0 || \
 		   ARCH_MVEBU || ARCH_ORION5X || COMPILE_TEST
 	select GENERIC_PHY
@@ -781,6 +726,15 @@ config PATA_SC1200
 	help
 	  This option enables support for the NatSemi/AMD SC1200 SoC
 	  companion chip used with the Geode processor family.
+
+	  If unsure, say N.
+
+config PATA_SCC
+	tristate "Toshiba's Cell Reference Set IDE support"
+	depends on PCI && PPC_CELLEB
+	help
+	  This option enables support for the built-in IDE controller on
+	  Toshiba Cell Reference Board.
 
 	  If unsure, say N.
 

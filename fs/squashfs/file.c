@@ -47,7 +47,6 @@
 #include <linux/string.h>
 #include <linux/pagemap.h>
 #include <linux/mutex.h>
-#include <linux/ratelimit.h>
 
 #include "squashfs_fs.h"
 #include "squashfs_fs_sb.h"
@@ -189,17 +188,13 @@ static long long read_indexes(struct super_block *sb, int n,
 		err = squashfs_read_metadata(sb, blist, start_block,
 				offset, blocks << 2);
 		if (err < 0) {
-			ERROR_RATELIMITED("read_indexes: reading block [%llx:%x]\n",
+			ERROR("read_indexes: reading block [%llx:%x]\n",
 				*start_block, *offset);
 			goto failure;
 		}
 
 		for (i = 0; i < blocks; i++) {
-			int size = squashfs_block_size(blist[i]);
-			if (size < 0) {
-				err = size;
-				goto failure;
-			}
+			int size = le32_to_cpu(blist[i]);
 			block += SQUASHFS_COMPRESSED_SIZE_BLOCK(size);
 		}
 		n -= blocks;
@@ -225,11 +220,11 @@ failure:
  * If the skip factor is limited in this way then the file will use multiple
  * slots.
  */
-static inline int calculate_skip(u64 blocks)
+static inline int calculate_skip(int blocks)
 {
-	u64 skip = blocks / ((SQUASHFS_META_ENTRIES + 1)
+	int skip = blocks / ((SQUASHFS_META_ENTRIES + 1)
 		 * SQUASHFS_META_INDEXES);
-	return min((u64) SQUASHFS_CACHED_BLKS - 1, skip + 1);
+	return min(SQUASHFS_CACHED_BLKS - 1, skip + 1);
 }
 
 
@@ -372,7 +367,7 @@ static int read_blocklist(struct inode *inode, int index, u64 *block)
 			sizeof(size));
 	if (res < 0)
 		return res;
-	return squashfs_block_size(size);
+	return le32_to_cpu(size);
 }
 
 /* Copy data into page cache  */
@@ -431,7 +426,7 @@ static int squashfs_readpage_fragment(struct page *page)
 	int res = buffer->error;
 
 	if (res)
-		ERROR_RATELIMITED("Unable to read page, block %llx, size %x\n",
+		ERROR("Unable to read page, block %llx, size %x\n",
 			squashfs_i(inode)->fragment_block,
 			squashfs_i(inode)->fragment_size);
 	else

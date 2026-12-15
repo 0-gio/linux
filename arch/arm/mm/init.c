@@ -22,14 +22,13 @@
 #include <linux/memblock.h>
 #include <linux/dma-contiguous.h>
 #include <linux/sizes.h>
-#include <linux/stop_machine.h>
+
 #include <asm/cp15.h>
 #include <asm/mach-types.h>
 #include <asm/memblock.h>
 #include <asm/prom.h>
 #include <asm/sections.h>
 #include <asm/setup.h>
-#include <asm/system_info.h>
 #include <asm/tlb.h>
 #include <asm/fixmap.h>
 
@@ -68,7 +67,7 @@ early_param("initrd", early_initrd);
 
 static int __init parse_tag_initrd(const struct tag *tag)
 {
-	pr_warn("ATAG_INITRD is deprecated; "
+	printk(KERN_WARNING "ATAG_INITRD is deprecated; "
 		"please update your bootloader.\n");
 	phys_initrd_start = __virt_to_phys(tag->u.initrd.start);
 	phys_initrd_size = tag->u.initrd.size;
@@ -85,6 +84,55 @@ static int __init parse_tag_initrd2(const struct tag *tag)
 }
 
 __tagtable(ATAG_INITRD2, parse_tag_initrd2);
+
+/*
+ * This keeps memory configuration data used by a couple memory
+ * initialization functions, as well as show_mem() for the skipping
+ * of holes in the memory map.  It is populated by arm_add_memory().
+ */
+void show_mem(unsigned int filter)
+{
+	int free = 0, total = 0, reserved = 0;
+	int shared = 0, cached = 0, slab = 0;
+	struct memblock_region *reg;
+
+	printk("Mem-info:\n");
+	show_free_areas(filter);
+
+	for_each_memblock (memory, reg) {
+		unsigned int pfn1, pfn2;
+		struct page *page, *end;
+
+		pfn1 = memblock_region_memory_base_pfn(reg);
+		pfn2 = memblock_region_memory_end_pfn(reg);
+
+		page = pfn_to_page(pfn1);
+		end  = pfn_to_page(pfn2 - 1) + 1;
+
+		do {
+			total++;
+			if (PageReserved(page))
+				reserved++;
+			else if (PageSwapCache(page))
+				cached++;
+			else if (PageSlab(page))
+				slab++;
+			else if (!page_count(page))
+				free++;
+			else
+				shared += page_count(page) - 1;
+			pfn1++;
+			page = pfn_to_page(pfn1);
+		} while (pfn1 < pfn2);
+	}
+
+	printk("%d pages of RAM\n", total);
+	printk("%d free pages\n", free);
+	printk("%d reserved pages\n", reserved);
+	printk("%d slab pages\n", slab);
+	printk("%d pages shared\n", shared);
+	printk("%d pages swap cached\n", cached);
+}
 
 static void __init find_limits(unsigned long *min, unsigned long *max_low,
 			       unsigned long *max_high)
@@ -151,8 +199,7 @@ static void __init zone_sizes_init(unsigned long min, unsigned long max_low,
 	 */
 	zone_size[0] = max_low - min;
 #ifdef CONFIG_HIGHMEM
-	if (max_high >= max_low)
-		zone_size[ZONE_HIGHMEM] = max_high - max_low;
+	zone_size[ZONE_HIGHMEM] = max_high - max_low;
 #endif
 
 	/*
@@ -262,16 +309,19 @@ void __init arm_memblock_init(const struct machine_desc *mdesc)
 		initrd_end = initrd_start + phys_initrd_size;
 	}
 #endif
+
 	arm_mm_memblock_reserve();
 
 	/* reserve any platform specific memblock areas */
 	if (mdesc->reserve)
 		mdesc->reserve();
 
-	early_init_fdt_reserve_self();
 	early_init_fdt_scan_reserved_mem();
 
-	/* reserve memory for DMA contiguous allocations */
+	/*
+	 * reserve memory for DMA contigouos allocations,
+	 * must come from DMA area inside low memory
+	 */
 	dma_contiguous_reserve(arm_dma_limit);
 
 	arm_memblock_steal_permitted = false;
@@ -286,9 +336,6 @@ void __init bootmem_init(void)
 	max_low = max_high = 0;
 
 	find_limits(&min, &max_low, &max_high);
-
-	early_memtest((phys_addr_t)min << PAGE_SHIFT,
-		      (phys_addr_t)max_low << PAGE_SHIFT);
 
 	/*
 	 * Sparsemem tries to allocate bootmem in memory_present(),
@@ -472,7 +519,6 @@ static void __init free_highpages(void)
  */
 void __init mem_init(void)
 {
-
 #ifdef CONFIG_HAVE_TCM
 	/* These pointers are filled in on TCM detection */
 	extern u32 dtcm_end;
@@ -498,7 +544,7 @@ void __init mem_init(void)
 #define MLM(b, t) b, t, ((t) - (b)) >> 20
 #define MLK_ROUNDUP(b, t) b, t, DIV_ROUND_UP(((t) - (b)), SZ_1K)
 
-	pr_notice("Virtual kernel memory layout:\n"
+	printk(KERN_NOTICE "Virtual kernel memory layout:\n"
 			"    vector  : 0x%08lx - 0x%08lx   (%4ld kB)\n"
 #ifdef CONFIG_HAVE_TCM
 			"    DTCM    : 0x%08lx - 0x%08lx   (%4ld kB)\n"
@@ -524,7 +570,7 @@ void __init mem_init(void)
 			MLK(DTCM_OFFSET, (unsigned long) dtcm_end),
 			MLK(ITCM_OFFSET, (unsigned long) itcm_end),
 #endif
-			MLK(FIXADDR_START, FIXADDR_END),
+			MLK(FIXADDR_START, FIXADDR_TOP),
 			MLM(VMALLOC_START, VMALLOC_END),
 			MLM(PAGE_OFFSET, (unsigned long)high_memory),
 #ifdef CONFIG_HIGHMEM
@@ -567,208 +613,15 @@ void __init mem_init(void)
 		 */
 		sysctl_overcommit_memory = OVERCOMMIT_ALWAYS;
 	}
-
 }
 
-#ifdef CONFIG_ARM_KERNMEM_PERMS
-struct section_perm {
-	unsigned long start;
-	unsigned long end;
-	pmdval_t mask;
-	pmdval_t prot;
-	pmdval_t clear;
-};
-
-static struct section_perm nx_perms[] = {
-	/* Make pages tables, etc before _stext RW (set NX). */
-	{
-		.start	= PAGE_OFFSET,
-		.end	= (unsigned long)_stext,
-		.mask	= ~PMD_SECT_XN,
-		.prot	= PMD_SECT_XN,
-	},
-	/* Make init RW (set NX). */
-	{
-		.start	= (unsigned long)__init_begin,
-		.end	= (unsigned long)_sdata,
-		.mask	= ~PMD_SECT_XN,
-		.prot	= PMD_SECT_XN,
-	},
-#ifdef CONFIG_DEBUG_RODATA
-	/* Make rodata NX (set RO in ro_perms below). */
-	{
-		.start  = (unsigned long)__start_rodata,
-		.end    = (unsigned long)__init_begin,
-		.mask   = ~PMD_SECT_XN,
-		.prot   = PMD_SECT_XN,
-	},
-#endif
-};
-
-#ifdef CONFIG_DEBUG_RODATA
-static struct section_perm ro_perms[] = {
-	/* Make kernel code and rodata RX (set RO). */
-	{
-		.start  = (unsigned long)_stext,
-		.end    = (unsigned long)__init_begin,
-#ifdef CONFIG_ARM_LPAE
-		.mask   = ~(L_PMD_SECT_RDONLY | PMD_SECT_AP2),
-		.prot   = L_PMD_SECT_RDONLY | PMD_SECT_AP2,
-#else
-		.mask   = ~(PMD_SECT_APX | PMD_SECT_AP_WRITE),
-		.prot   = PMD_SECT_APX | PMD_SECT_AP_WRITE,
-		.clear  = PMD_SECT_AP_WRITE,
-#endif
-	},
-};
-#endif
-
-/*
- * Updates section permissions only for the current mm (sections are
- * copied into each mm). During startup, this is the init_mm. Is only
- * safe to be called with preemption disabled, as under stop_machine().
- */
-static inline void section_update(unsigned long addr, pmdval_t mask,
-				  pmdval_t prot, struct mm_struct *mm)
-{
-	pmd_t *pmd;
-
-	pmd = pmd_offset(pud_offset(pgd_offset(mm, addr), addr), addr);
-
-#ifdef CONFIG_ARM_LPAE
-	pmd[0] = __pmd((pmd_val(pmd[0]) & mask) | prot);
-#else
-	if (addr & SECTION_SIZE)
-		pmd[1] = __pmd((pmd_val(pmd[1]) & mask) | prot);
-	else
-		pmd[0] = __pmd((pmd_val(pmd[0]) & mask) | prot);
-#endif
-	flush_pmd_entry(pmd);
-	local_flush_tlb_kernel_range(addr, addr + SECTION_SIZE);
-}
-
-/* Make sure extended page tables are in use. */
-static inline bool arch_has_strict_perms(void)
-{
-	if (cpu_architecture() < CPU_ARCH_ARMv6)
-		return false;
-
-	return !!(get_cr() & CR_XP);
-}
-
-void set_section_perms(struct section_perm *perms, int n, bool set,
-			struct mm_struct *mm)
-{
-	size_t i;
-	unsigned long addr;
-
-	if (!arch_has_strict_perms())
-		return;
-
-	for (i = 0; i < n; i++) {
-		if (!IS_ALIGNED(perms[i].start, SECTION_SIZE) ||
-		    !IS_ALIGNED(perms[i].end, SECTION_SIZE)) {
-			pr_err("BUG: section %lx-%lx not aligned to %lx\n",
-				perms[i].start, perms[i].end,
-				SECTION_SIZE);
-			continue;
-		}
-
-		for (addr = perms[i].start;
-		     addr < perms[i].end;
-		     addr += SECTION_SIZE)
-			section_update(addr, perms[i].mask,
-				set ? perms[i].prot : perms[i].clear, mm);
-	}
-
-}
-
-static void update_sections_early(struct section_perm perms[], int n)
-{
-	struct task_struct *t, *s;
-
-	read_lock(&tasklist_lock);
-	for_each_process(t) {
-		if (t->flags & PF_KTHREAD)
-			continue;
-		for_each_thread(t, s)
-			if (s->mm)
-				set_section_perms(perms, n, true, s->mm);
-	}
-	read_unlock(&tasklist_lock);
-	set_section_perms(perms, n, true, current->active_mm);
-	set_section_perms(perms, n, true, &init_mm);
-}
-
-int __fix_kernmem_perms(void *unused)
-{
-	update_sections_early(nx_perms, ARRAY_SIZE(nx_perms));
-	return 0;
-}
-
-void fix_kernmem_perms(void)
-{
-	stop_machine(__fix_kernmem_perms, NULL, NULL);
-}
-
-#ifdef CONFIG_DEBUG_RODATA
-int __mark_rodata_ro(void *unused)
-{
-	update_sections_early(ro_perms, ARRAY_SIZE(ro_perms));
-	return 0;
-}
-
-static int kernel_set_to_readonly __read_mostly;
-
-void mark_rodata_ro(void)
-{
-	kernel_set_to_readonly = 1;
-	stop_machine(__mark_rodata_ro, NULL, NULL);
-}
-
-void set_kernel_text_rw(void)
-{
-	if (!kernel_set_to_readonly)
-		return;
-
-	set_section_perms(ro_perms, ARRAY_SIZE(ro_perms), false,
-				current->active_mm);
-}
-
-void set_kernel_text_ro(void)
-{
-	if (!kernel_set_to_readonly)
-		return;
-
-	set_section_perms(ro_perms, ARRAY_SIZE(ro_perms), true,
-				current->active_mm);
-}
-#endif /* CONFIG_DEBUG_RODATA */
-
-#else
-static inline void fix_kernmem_perms(void) { }
-#endif /* CONFIG_ARM_KERNMEM_PERMS */
-
-void free_tcmmem(void)
+void free_initmem(void)
 {
 #ifdef CONFIG_HAVE_TCM
 	extern char __tcm_start, __tcm_end;
 
 	poison_init_mem(&__tcm_start, &__tcm_end - &__tcm_start);
 	free_reserved_area(&__tcm_start, &__tcm_end, -1, "TCM link");
-#endif
-}
-
-#if defined(CONFIG_AVM_ENHANCED)
-void __init avm_mtd_cleanup(void);
-#endif
-void free_initmem(void)
-{
-	fix_kernmem_perms();
-	free_tcmmem();
-
-#if defined(CONFIG_AVM_ENHANCED)
-    avm_mtd_cleanup();
 #endif
 
 	poison_init_mem(__init_begin, __init_end - __init_begin);
@@ -800,13 +653,4 @@ static int __init keepinitrd_setup(char *__unused)
 }
 
 __setup("keepinitrd", keepinitrd_setup);
-#endif
-
-#ifdef CONFIG_QCA_MINIDUMP
-/* Get base address of PGD.*/
-void minidump_get_pgd_info(uint64_t *pt_start, uint64_t *pt_len)
-{
-	*pt_start = (uintptr_t)swapper_pg_dir;
-	*pt_len = SZ_16K;
-}
 #endif

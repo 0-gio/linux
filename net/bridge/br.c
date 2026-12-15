@@ -19,7 +19,6 @@
 #include <linux/llc.h>
 #include <net/llc.h>
 #include <net/stp.h>
-#include <net/switchdev.h>
 
 #include "br_private.h"
 
@@ -52,7 +51,7 @@ static int br_device_event(struct notifier_block *unused, unsigned long event, v
 
 	switch (event) {
 	case NETDEV_CHANGEMTU:
-		br_mtu_auto_adjust(br);
+		dev_set_mtu(br->dev, br_min_mtu(br));
 		break;
 
 	case NETDEV_CHANGEADDR:
@@ -121,47 +120,6 @@ static struct notifier_block br_device_notifier = {
 	.notifier_call = br_device_event
 };
 
-/* called with RTNL */
-static int br_switchdev_event(struct notifier_block *unused,
-			      unsigned long event, void *ptr)
-{
-	struct net_device *dev = switchdev_notifier_info_to_dev(ptr);
-	struct net_bridge_port *p;
-	struct net_bridge *br;
-	struct switchdev_notifier_fdb_info *fdb_info;
-	int err = NOTIFY_DONE;
-
-	p = br_port_get_rtnl(dev);
-	if (!p)
-		goto out;
-
-	br = p->br;
-
-	switch (event) {
-	case SWITCHDEV_FDB_ADD:
-		fdb_info = ptr;
-		err = br_fdb_external_learn_add(br, p, fdb_info->addr,
-						fdb_info->vid);
-		if (err)
-			err = notifier_from_errno(err);
-		break;
-	case SWITCHDEV_FDB_DEL:
-		fdb_info = ptr;
-		err = br_fdb_external_learn_del(br, p, fdb_info->addr,
-						fdb_info->vid);
-		if (err)
-			err = notifier_from_errno(err);
-		break;
-	}
-
-out:
-	return err;
-}
-
-static struct notifier_block br_switchdev_notifier = {
-	.notifier_call = br_switchdev_event,
-};
-
 static void __net_exit br_net_exit(struct net *net)
 {
 	struct net_device *dev;
@@ -188,9 +146,13 @@ static const struct stp_proto br_stp_proto = {
 static int __init br_init(void)
 {
 	int err;
-
-	BUILD_BUG_ON(sizeof(struct br_input_skb_cb) > FIELD_SIZEOF(struct sk_buff, cb));
-
+	#ifdef CONFIG_RTL_IGMP_SNOOPING
+	do {
+		extern int rtl_igmpsnoop_init(void);
+		rtl_igmpsnoop_init();
+	} while (0);
+	#endif 
+	
 	err = stp_proto_register(&br_stp_proto);
 	if (err < 0) {
 		pr_err("bridge: can't register sap for STP\n");
@@ -213,19 +175,11 @@ static int __init br_init(void)
 	if (err)
 		goto err_out3;
 
-	err = register_switchdev_notifier(&br_switchdev_notifier);
+	err = br_netlink_init();
 	if (err)
 		goto err_out4;
 
-	err = br_netlink_init();
-	if (err)
-		goto err_out5;
-
 	brioctl_set(br_ioctl_deviceless_stub);
-
-	err = br_flood_rl_init();
-	if (err)
-		goto err_out6;
 
 #if IS_ENABLED(CONFIG_ATM_LANE)
 	br_fdb_test_addr_hook = br_fdb_test_addr;
@@ -237,10 +191,6 @@ static int __init br_init(void)
 
 	return 0;
 
-err_out6:
-	br_netlink_fini();
-err_out5:
-	unregister_switchdev_notifier(&br_switchdev_notifier);
 err_out4:
 	unregister_netdevice_notifier(&br_device_notifier);
 err_out3:
@@ -257,9 +207,7 @@ err_out:
 static void __exit br_deinit(void)
 {
 	stp_proto_unregister(&br_stp_proto);
-	br_flood_rl_fini();
 	br_netlink_fini();
-	unregister_switchdev_notifier(&br_switchdev_notifier);
 	unregister_netdevice_notifier(&br_device_notifier);
 	brioctl_set(NULL);
 	unregister_pernet_subsys(&br_net_ops);
@@ -272,10 +220,6 @@ static void __exit br_deinit(void)
 #endif
 	br_fdb_fini();
 }
-
-/* Hook for bridge event notifications */
-br_notify_hook_t __rcu *br_notify_hook __read_mostly;
-EXPORT_SYMBOL_GPL(br_notify_hook);
 
 module_init(br_init)
 module_exit(br_deinit)

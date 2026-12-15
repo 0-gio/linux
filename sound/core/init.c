@@ -34,8 +34,6 @@
 #include <sound/control.h>
 #include <sound/info.h>
 
-#define SND_CARD_STATE_MAX_LEN 16
-
 /* monitor files for graceful shutdown (hotplug) */
 struct snd_monitor_file {
 	struct file *file;
@@ -102,69 +100,35 @@ int (*snd_mixer_oss_notify_callback)(struct snd_card *card, int free_flag);
 EXPORT_SYMBOL(snd_mixer_oss_notify_callback);
 #endif
 
-#ifdef CONFIG_SND_PROC_FS
+#ifdef CONFIG_PROC_FS
 static void snd_card_id_read(struct snd_info_entry *entry,
 			     struct snd_info_buffer *buffer)
 {
 	snd_iprintf(buffer, "%s\n", entry->card->id);
 }
 
-static ssize_t snd_card_state_read(struct snd_info_entry *entry,
-			       void *file_private_data, struct file *file,
-			       char __user *buf, size_t count, loff_t pos)
+static inline int init_info_for_card(struct snd_card *card)
 {
-	int len;
-	char buffer[SND_CARD_STATE_MAX_LEN];
+	int err;
+	struct snd_info_entry *entry;
 
-	/* make sure offline is updated prior to wake up */
-	rmb();
-	len = snprintf(buffer, sizeof(buffer), "%s\n",
-		       entry->card->offline ? "OFFLINE" : "ONLINE");
-	return simple_read_from_buffer(buf, count, &pos, buffer, len);
-}
-
-static unsigned int snd_card_state_poll(struct snd_info_entry *entry,
-					void *private_data, struct file *file,
-					poll_table *wait)
-{
-	poll_wait(file, &entry->card->offline_poll_wait, wait);
-	if (xchg(&entry->card->offline_change, 0))
-		return POLLIN | POLLPRI | POLLRDNORM;
-	else
-		return 0;
-}
-
-static struct snd_info_entry_ops snd_card_state_proc_ops = {
-	.read = snd_card_state_read,
-	.poll = snd_card_state_poll,
-};
-
-static int init_info_for_card(struct snd_card *card)
-{
-	struct snd_info_entry *entry, *entry_state;
-
-	entry = snd_info_create_card_entry(card, "id", card->proc_root);
-	if (!entry) {
+	if ((err = snd_info_card_register(card)) < 0) {
+		dev_dbg(card->dev, "unable to create card info\n");
+		return err;
+	}
+	if ((entry = snd_info_create_card_entry(card, "id", card->proc_root)) == NULL) {
 		dev_dbg(card->dev, "unable to create card entry\n");
-		return -ENOMEM;
+		return err;
 	}
 	entry->c.text.read = snd_card_id_read;
-	card->proc_id = entry;
-
-	entry_state = snd_info_create_card_entry(card, "state",
-						 card->proc_root);
-	if (!entry_state) {
-		dev_dbg(card->dev, "unable to create card entry state\n");
-		card->proc_id = NULL;
-		return -ENOMEM;
+	if (snd_info_register(entry) < 0) {
+		snd_info_free_entry(entry);
+		entry = NULL;
 	}
-	entry_state->size = SND_CARD_STATE_MAX_LEN;
-	entry_state->content = SNDRV_INFO_CONTENT_DATA;
-	entry_state->c.ops = &snd_card_state_proc_ops;
-
-	return snd_info_card_register(card);
+	card->proc_id = entry;
+	return 0;
 }
-#else /* !CONFIG_SND_PROC_FS */
+#else /* !CONFIG_PROC_FS */
 #define init_info_for_card(card)
 #endif
 
@@ -193,31 +157,8 @@ static int get_slot_from_bitmask(int mask, int (*check)(struct module *, int),
 	return mask; /* unchanged */
 }
 
-/* the default release callback set in snd_device_initialize() below;
- * this is just NOP for now, as almost all jobs are already done in
- * dev_free callback of snd_device chain instead.
- */
-static void default_release(struct device *dev)
-{
-}
-
-/**
- * snd_device_initialize - Initialize struct device for sound devices
- * @dev: device to initialize
- * @card: card to assign, optional
- */
-void snd_device_initialize(struct device *dev, struct snd_card *card)
-{
-	device_initialize(dev);
-	if (card)
-		dev->parent = &card->card_dev;
-	dev->class = sound_class;
-	dev->release = default_release;
-}
-EXPORT_SYMBOL_GPL(snd_device_initialize);
-
 static int snd_card_do_free(struct snd_card *card);
-static const struct attribute_group card_dev_attr_group;
+static const struct attribute_group *card_dev_attr_groups[];
 
 static void release_card_device(struct device *dev)
 {
@@ -301,13 +242,11 @@ int snd_card_new(struct device *parent, int idx, const char *xid,
 	init_waitqueue_head(&card->power_sleep);
 #endif
 
-	init_waitqueue_head(&card->offline_poll_wait);
 	device_initialize(&card->card_dev);
 	card->card_dev.parent = parent;
 	card->card_dev.class = sound_class;
 	card->card_dev.release = release_card_device;
-	card->card_dev.groups = card->dev_groups;
-	card->dev_groups[0] = &card_dev_attr_group;
+	card->card_dev.groups = card_dev_attr_groups;
 	err = kobject_set_name(&card->card_dev.kobj, "card%d", idx);
 	if (err < 0)
 		goto __error;
@@ -437,6 +376,7 @@ static const struct file_operations snd_shutdown_f_ops =
 int snd_card_disconnect(struct snd_card *card)
 {
 	struct snd_monitor_file *mfile;
+	int err;
 
 	if (!card)
 		return -EINVAL;
@@ -447,8 +387,17 @@ int snd_card_disconnect(struct snd_card *card)
 		return 0;
 	}
 	card->shutdown = 1;
+	spin_unlock(&card->files_lock);
 
-	/* replace file->f_op with special dummy operations */
+	/* phase 1: disable fops (user space) operations for ALSA API */
+	mutex_lock(&snd_card_mutex);
+	snd_cards[card->number] = NULL;
+	clear_bit(card->number, snd_cards_lock);
+	mutex_unlock(&snd_card_mutex);
+	
+	/* phase 2: replace file->f_op with special dummy operations */
+	
+	spin_lock(&card->files_lock);
 	list_for_each_entry(mfile, &card->files_list, list) {
 		/* it's critical part, use endless loop */
 		/* we have no room to fail */
@@ -463,7 +412,7 @@ int snd_card_disconnect(struct snd_card *card)
 	}
 	spin_unlock(&card->files_lock);	
 
-	/* notify all connected devices about disconnection */
+	/* phase 3: notify all connected devices about disconnection */
 	/* at this point, they cannot respond to any calls except release() */
 
 #if IS_ENABLED(CONFIG_SND_MIXER_OSS)
@@ -472,20 +421,15 @@ int snd_card_disconnect(struct snd_card *card)
 #endif
 
 	/* notify all devices that we are disconnected */
-	snd_device_disconnect_all(card);
+	err = snd_device_disconnect_all(card);
+	if (err < 0)
+		dev_err(card->dev, "not all devices for card %i can be disconnected\n", card->number);
 
 	snd_info_card_disconnect(card);
 	if (card->registered) {
 		device_del(&card->card_dev);
 		card->registered = false;
 	}
-
-	/* disable fops (user space) operations for ALSA API */
-	mutex_lock(&snd_card_mutex);
-	snd_cards[card->number] = NULL;
-	clear_bit(card->number, snd_cards_lock);
-	mutex_unlock(&snd_card_mutex);
-
 #ifdef CONFIG_PM
 	wake_up(&card->power_sleep);
 #endif
@@ -494,6 +438,17 @@ int snd_card_disconnect(struct snd_card *card)
 
 EXPORT_SYMBOL(snd_card_disconnect);
 
+/**
+ *  snd_card_free - frees given soundcard structure
+ *  @card: soundcard structure
+ *
+ *  This function releases the soundcard structure and the all assigned
+ *  devices automatically.  That is, you don't have to release the devices
+ *  by yourself.
+ *
+ *  Return: Zero. Frees all associated devices and frees the control
+ *  interface associated to given soundcard.
+ */
 static int snd_card_do_free(struct snd_card *card)
 {
 #if IS_ENABLED(CONFIG_SND_MIXER_OSS)
@@ -514,15 +469,6 @@ static int snd_card_do_free(struct snd_card *card)
 	return 0;
 }
 
-/**
- * snd_card_free_when_closed - Disconnect the card, free it later eventually
- * @card: soundcard structure
- *
- * Unlike snd_card_free(), this function doesn't try to release the card
- * resource immediately, but tries to disconnect at first.  When the card
- * is still in use, the function returns before freeing the resources.
- * The card resources will be freed when the refcount gets to zero.
- */
 int snd_card_free_when_closed(struct snd_card *card)
 {
 	int ret = snd_card_disconnect(card);
@@ -533,19 +479,6 @@ int snd_card_free_when_closed(struct snd_card *card)
 }
 EXPORT_SYMBOL(snd_card_free_when_closed);
 
-/**
- * snd_card_free - frees given soundcard structure
- * @card: soundcard structure
- *
- * This function releases the soundcard structure and the all assigned
- * devices automatically.  That is, you don't have to release the devices
- * by yourself.
- *
- * This function waits until the all resources are properly released.
- *
- * Return: Zero. Frees all associated devices and frees the control
- * interface associated to given soundcard.
- */
 int snd_card_free(struct snd_card *card)
 {
 	struct completion released;
@@ -733,32 +666,14 @@ static struct attribute *card_dev_attrs[] = {
 	NULL
 };
 
-static const struct attribute_group card_dev_attr_group = {
+static struct attribute_group card_dev_attr_group = {
 	.attrs	= card_dev_attrs,
 };
 
-/**
- * snd_card_add_dev_attr - Append a new sysfs attribute group to card
- * @card: card instance
- * @group: attribute group to append
- */
-int snd_card_add_dev_attr(struct snd_card *card,
-			  const struct attribute_group *group)
-{
-	int i;
-
-	/* loop for (arraysize-1) here to keep NULL at the last entry */
-	for (i = 0; i < ARRAY_SIZE(card->dev_groups) - 1; i++) {
-		if (!card->dev_groups[i]) {
-			card->dev_groups[i] = group;
-			return 0;
-		}
-	}
-
-	dev_err(card->dev, "Too many groups assigned\n");
-	return -ENOSPC;
+static const struct attribute_group *card_dev_attr_groups[] = {
+	&card_dev_attr_group,
+	NULL
 };
-EXPORT_SYMBOL_GPL(snd_card_add_dev_attr);
 
 /**
  *  snd_card_register - register the soundcard
@@ -791,7 +706,7 @@ int snd_card_register(struct snd_card *card)
 	if (snd_cards[card->number]) {
 		/* already registered */
 		mutex_unlock(&snd_card_mutex);
-		return snd_info_card_register(card); /* register pending info */
+		return 0;
 	}
 	if (*card->id) {
 		/* make a unique id name from the given string */
@@ -817,7 +732,9 @@ int snd_card_register(struct snd_card *card)
 
 EXPORT_SYMBOL(snd_card_register);
 
-#ifdef CONFIG_SND_PROC_FS
+#ifdef CONFIG_PROC_FS
+static struct snd_info_entry *snd_card_info_entry;
+
 static void snd_card_info_read(struct snd_info_entry *entry,
 			       struct snd_info_buffer *buffer)
 {
@@ -843,6 +760,7 @@ static void snd_card_info_read(struct snd_info_entry *entry,
 }
 
 #ifdef CONFIG_SND_OSSEMUL
+
 void snd_card_info_read_oss(struct snd_info_buffer *buffer)
 {
 	int idx, count;
@@ -864,6 +782,7 @@ void snd_card_info_read_oss(struct snd_info_buffer *buffer)
 #endif
 
 #ifdef MODULE
+static struct snd_info_entry *snd_card_module_info_entry;
 static void snd_card_module_info_read(struct snd_info_entry *entry,
 				      struct snd_info_buffer *buffer)
 {
@@ -888,21 +807,36 @@ int __init snd_card_info_init(void)
 	if (! entry)
 		return -ENOMEM;
 	entry->c.text.read = snd_card_info_read;
-	if (snd_info_register(entry) < 0)
-		return -ENOMEM; /* freed in error path */
+	if (snd_info_register(entry) < 0) {
+		snd_info_free_entry(entry);
+		return -ENOMEM;
+	}
+	snd_card_info_entry = entry;
 
 #ifdef MODULE
 	entry = snd_info_create_module_entry(THIS_MODULE, "modules", NULL);
-	if (!entry)
-		return -ENOMEM;
-	entry->c.text.read = snd_card_module_info_read;
-	if (snd_info_register(entry) < 0)
-		return -ENOMEM; /* freed in error path */
+	if (entry) {
+		entry->c.text.read = snd_card_module_info_read;
+		if (snd_info_register(entry) < 0)
+			snd_info_free_entry(entry);
+		else
+			snd_card_module_info_entry = entry;
+	}
 #endif
 
 	return 0;
 }
-#endif /* CONFIG_SND_PROC_FS */
+
+int __exit snd_card_info_done(void)
+{
+	snd_info_free_entry(snd_card_info_entry);
+#ifdef MODULE
+	snd_info_free_entry(snd_card_module_info_entry);
+#endif
+	return 0;
+}
+
+#endif /* CONFIG_PROC_FS */
 
 /**
  *  snd_component_add - add a component string
@@ -1013,35 +947,6 @@ int snd_card_file_remove(struct snd_card *card, struct file *file)
 }
 
 EXPORT_SYMBOL(snd_card_file_remove);
-
-/**
- * snd_card_change_online_state - mark card's online/offline state
- * @card: Card to mark
- * @online: whether online of offline
- *
- * Mutes the DAI DAC.
- */
-void snd_card_change_online_state(struct snd_card *card, int online)
-{
-	snd_printd("snd card %s state change %d -> %d\n",
-		   card->shortname, !card->offline, online);
-	card->offline = !online;
-	/* make sure offline is updated prior to wake up */
-	wmb();
-	xchg(&card->offline_change, 1);
-	wake_up_interruptible(&card->offline_poll_wait);
-}
-EXPORT_SYMBOL(snd_card_change_online_state);
-
-/**
- * snd_card_is_online_state - return true if card is online state
- * @card: Card to query
- */
-bool snd_card_is_online_state(struct snd_card *card)
-{
-	return !card->offline;
-}
-EXPORT_SYMBOL(snd_card_is_online_state);
 
 #ifdef CONFIG_PM
 /**

@@ -10,7 +10,6 @@
 #include <linux/of_net.h>
 #include <linux/phy.h>
 #include <linux/export.h>
-#include <linux/mtd/mtd.h>
 
 /**
  * of_get_phy_mode - Get phy mode for given device_node
@@ -39,15 +38,6 @@ int of_get_phy_mode(struct device_node *np)
 }
 EXPORT_SYMBOL_GPL(of_get_phy_mode);
 
-static const void *of_get_mac_addr(struct device_node *np, const char *name)
-{
-	struct property *pp = of_find_property(np, name, NULL);
-
-	if (pp && pp->length == ETH_ALEN && is_valid_ether_addr(pp->value))
-		return pp->value;
-	return NULL;
-}
-
 /**
  * Search the device tree for the best MAC address to use.  'mac-address' is
  * checked first, because that is supposed to contain to "most recent" MAC
@@ -68,58 +58,20 @@ static const void *of_get_mac_addr(struct device_node *np, const char *name)
 */
 const void *of_get_mac_address(struct device_node *np)
 {
-	const void *addr;
+	struct property *pp;
 
-	addr = of_get_mac_addr(np, "mac-address");
-	if (addr)
-		return addr;
+	pp = of_find_property(np, "mac-address", NULL);
+	if (pp && (pp->length == 6) && is_valid_ether_addr(pp->value))
+		return pp->value;
 
-	addr = of_get_mac_addr(np, "local-mac-address");
-	if (addr)
-		return addr;
+	pp = of_find_property(np, "local-mac-address", NULL);
+	if (pp && (pp->length == 6) && is_valid_ether_addr(pp->value))
+		return pp->value;
 
-	return of_get_mac_addr(np, "address");
+	pp = of_find_property(np, "address", NULL);
+	if (pp && (pp->length == 6) && is_valid_ether_addr(pp->value))
+		return pp->value;
+
+	return NULL;
 }
 EXPORT_SYMBOL(of_get_mac_address);
-
-#ifdef CONFIG_MTD
-int of_get_mac_address_mtd(struct device_node *np, unsigned char *mac)
-{
-	struct device_node *mtd_np = NULL;
-	size_t retlen;
-	int size, ret;
-	struct mtd_info *mtd;
-	const char *part;
-	const __be32 *list;
-	phandle phandle;
-	u32 mac_inc = 0;
-
-	list = of_get_property(np, "mtd-mac-address", &size);
-	if (!list || (size != (2 * sizeof(*list))))
-		return -ENOENT;
-
-	phandle = be32_to_cpup(list++);
-	if (phandle)
-		mtd_np = of_find_node_by_phandle(phandle);
-
-	if (!mtd_np)
-		return -ENOENT;
-
-	part = of_get_property(mtd_np, "label", NULL);
-	if (!part)
-		part = mtd_np->name;
-
-	mtd = get_mtd_device_nm(part);
-	if (IS_ERR(mtd))
-		return PTR_ERR(mtd);
-
-	ret = mtd_read(mtd, be32_to_cpup(list), 6, &retlen, mac);
-	put_mtd_device(mtd);
-
-	if (!of_property_read_u32(np, "mtd-mac-address-increment", &mac_inc))
-		mac[5] += mac_inc;
-
-	return ret;
-}
-EXPORT_SYMBOL_GPL(of_get_mac_address_mtd);
-#endif

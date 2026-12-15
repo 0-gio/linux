@@ -31,6 +31,23 @@
 #include <net/netfilter/ipv4/nf_defrag_ipv4.h>
 #include <net/netfilter/nf_log.h>
 
+#if defined(CONFIG_RTK_FASTPATH)
+#include "../../../realtek/fastpath/ipv4/fastpath_core.h"
+#if defined(CONFIG_RTL_ADV_FAST_PATH)
+#include <net/dsfield.h>
+#include <linux/netfilter/xt_dscp.h>
+#include <linux/netfilter_bridge/ebt_ftos_t.h>
+#define XT_DSCP_MASK    		0xfc    /* 11111100 */
+#define XT_DSCP_SHIFT   		2
+#define XT_DSCP_MAX 			0x3f    /* 00111111 */
+#define XT_DSCP_EN              0x1000000
+#define XT_DSCP_TYPE_SHIFT      16
+#endif
+#endif
+// fastpath works for bi-direction streamming;
+// enable this allow uni-direction UDP stream to enter fastpath.
+#define SUPPORT_UDP_UNI_DIRECTION
+
 static bool ipv4_pkt_to_tuple(const struct sk_buff *skb, unsigned int nhoff,
 			      struct nf_conntrack_tuple *tuple)
 {
@@ -56,11 +73,11 @@ static bool ipv4_invert_tuple(struct nf_conntrack_tuple *tuple,
 	return true;
 }
 
-static void ipv4_print_tuple(struct seq_file *s,
+static int ipv4_print_tuple(struct seq_file *s,
 			    const struct nf_conntrack_tuple *tuple)
 {
-	seq_printf(s, "src=%pI4 dst=%pI4 ",
-		   &tuple->src.u3.ip, &tuple->dst.u3.ip);
+	return seq_printf(s, "src=%pI4 dst=%pI4 ",
+			  &tuple->src.u3.ip, &tuple->dst.u3.ip);
 }
 
 static int ipv4_get_l4proto(const struct sk_buff *skb, unsigned int nhoff,
@@ -92,9 +109,11 @@ static int ipv4_get_l4proto(const struct sk_buff *skb, unsigned int nhoff,
 	return NF_ACCEPT;
 }
 
-static unsigned int ipv4_helper(void *priv,
+static unsigned int ipv4_helper(const struct nf_hook_ops *ops,
 				struct sk_buff *skb,
-				const struct nf_hook_state *state)
+				const struct net_device *in,
+				const struct net_device *out,
+				int (*okfn)(struct sk_buff *))
 {
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
@@ -119,10 +138,17 @@ static unsigned int ipv4_helper(void *priv,
 			    ct, ctinfo);
 }
 
-static unsigned int ipv4_confirm(void *priv,
+static unsigned int ipv4_confirm(const struct nf_hook_ops *ops,
 				 struct sk_buff *skb,
-				 const struct nf_hook_state *state)
+				 const struct net_device *in,
+				 const struct net_device *out,
+				 int (*okfn)(struct sk_buff *))
 {
+#if defined(CONFIG_RTL_ADV_FAST_PATH)
+	extern int isWanDevice(struct net_device *dev);
+	u_int8_t dscp;
+#endif
+
 	struct nf_conn *ct;
 	enum ip_conntrack_info ctinfo;
 
@@ -139,30 +165,179 @@ static unsigned int ipv4_confirm(void *priv,
 		}
 	}
 out:
+
+#if !defined(CONFIG_RTL_EVENT_TRIGGER_HWNAT)
+#if (defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)) || defined(CONFIG_RTK_FASTPATH)
+	if(ct && nf_ct_l3num(ct)==PF_INET)
+	{		
+		const struct nf_conn_help *help;
+		enum ip_conntrack_dir dir = CTINFO2DIR(ctinfo);
+		help = nfct_help(ct);		
+
+		/* udp fastpath is allowed to be built on uni direction, 
+		   and other fastpath is needed to be built when kernel conntrack status is assued */
+		if((!test_bit(IPS_ASSURED_BIT, &ct->status)) && 
+		   ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_UDP)
+			goto FINISH;
+
+		if(test_bit(IPS_SEEN_REPLY_BIT, &ct->status) && dir == IP_CT_DIR_REPLY 
+								&& !test_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status))
+			set_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status);
+			ct->m_1p=skb->mark;
+			#if defined(CONFIG_RTL_ADV_FAST_PATH)		
+			if (skb->dev && isWanDevice(skb->dev)){
+				ct->qosmark=skb->mark;
+				/* Fill the mdscp */
+				dscp = ipv4_get_dsfield(ip_hdr(skb)) >> XT_DSCP_SHIFT;
+
+				if(dscp){
+				//printk("[%s] dscp = 0x%X\n",__func__,dscp);
+					skb->mdscp = (XT_DSCP_EN | (FTOS_SETFTOS << XT_DSCP_TYPE_SHIFT)
+								| (dscp << XT_DSCP_SHIFT) );
+				}
+			}
+			#endif  /* CONFIG_RTL_ADV_FAST_PATH */
+
+		if (!(help && help->helper) &&
+			(
+				// uni-direction UDP stream to go fastpath
+				#ifdef SUPPORT_UDP_UNI_DIRECTION
+				(ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_UDP)
+				#endif
+				|| test_bit(IPS_FASTPATH_FIREWALL_BIT, &ct->status)
+			)
+			&&( ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum != IPPROTO_ICMP )
+			#if (defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)) || defined(CONFIG_RTL867X_IPTABLES_FAST_PATH)
+			&&  ((skb->from_dev && (skb->from_dev->priv_flags&(IFF_DOMAIN_ELAN|IFF_DOMAIN_WLAN))) ||
+				((skb->dev && (skb->dev->priv_flags&IFF_DOMAIN_WAN))))
+			#endif
+	                && (ops->hooknum==NF_INET_POST_ROUTING)
+		   )
+		{	
+			#ifdef CONFIG_RTL_ADV_FAST_PATH
+			if((ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple.dst.protonum == IPPROTO_TCP) &&
+			  (ct->proto.tcp.state==TCP_CONNTRACK_ESTABLISHED) &&
+			  !test_bit(IPS_FASTPATH_TCP_DONE_BIT, &ct->status) )
+			{
+				/*  After establishing the TCP connection,
+					bypass the first LAN to WAN packet due to unclear DSCP mark */
+				set_bit(IPS_FASTPATH_TCP_DONE_BIT, &ct->status);
+				goto FINISH;
+			}
+			#endif /* CONFIG_RTL_ADV_FAST_PATH */
+			#ifdef CONFIG_RTK_FASTPATH
+			if (!test_bit(IPS_FASTPATH_DONE_BIT, &ct->status) && FastPath_Enabled())
+			{
+				int ret;			 
+				ret = fastpath_addRoutedNaptConnection(skb,ct,ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple,
+					ct->tuplehash[IP_CT_DIR_REPLY].tuple, NP_NONE,1);
+
+				#if defined(SIP_LIMIT_CHECK)
+				ct->stream_num=0;
+				#endif
+				if(ret==LR_SUCCESS) {
+					set_bit(IPS_FASTPATH_DONE_BIT, &ct->status);
+				}
+			}
+			#endif
+
+			#if !defined(TRAFFIC_MONITOR)
+			#if defined(CONFIG_RTL_HARDWARE_NAT) && defined(CONFIG_RTL8676_Dynamic_ACL)
+			#if defined(CONFIG_RTL_LAYERED_DRIVER) && defined(CONFIG_RTL_LAYERED_DRIVER_L2)
+			if(!test_bit(IPS_8676HW_NAPT_DONE_BIT, &ct->status) && skb->dst && skb->dst->neighbour)
+			{
+				/*QL 20111223 : L2 header will be determinated in ip_finish_ouput, 
+				  here it is uncertain, so we should check if l2 header is retrievable here?*/
+				if (skb_mac_header_was_set(skb) 
+				&& (SUCCESS == rtl865x_Lookup_L2_by_MAC(eth_hdr(skb)->h_source)) 
+				&& (strncmp(skb->dst->dev->name,"lo",2)!=0) 
+				/* ysleu@20140612:Does not support HWNAT on "    lo" interface. */)
+				{
+					int ret;
+					u32 upstream_nexthop_ip;
+					read_lock_bh(&skb->dst->neighbour->lock);
+					upstream_nexthop_ip = *(u32*)skb->dst->neighbour->primary_key;
+					read_unlock_bh(&skb->dst->neighbour->lock);
+					#ifdef CONFIG_RTL_HW_QOS_SUPPORT
+					{
+						struct smux_dev_info *dev_info;
+						struct net_device *master_dev=NULL;
+						rtl865x_netif_local_t *slave_netif, *master_n    etif=NULL;
+						//ysleu: Get master device while dest. interface is PPP.
+						if(strncmp(skb->dst->dev->name,"ppp",3)==0)
+						{
+							slave_netif = _rtl865x_getSWNetifByName(skb->dst->dev->name);
+							if (!slave_netif)
+								goto FINISH;
+							master_netif = slave_netif->master;
+							if(master_netif)
+								master_dev = dev_get_by_name(    &init_net,master_netif->name);
+						}
+						if(master_dev){
+							dev_info = SMUX_DEV_INFO(master_dev);
+							dev_put(master_dev);
+						}
+						else
+							dev_info = SMUX_DEV_INFO(skb->dst->dev);
+						if(dev_info && dev_info->m_1p!=0)
+						{
+							if((ct->m_1p&0xffff)>>8>=1)
+							{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+										skb->dst->dev->name,1,0,ct->m_1p&0x7,0);
+							}
+							else
+							{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+										skb->dst->dev->name,1,0,dev_info->m_1p-1,0);
+							}
+						}
+						else{
+								ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+										skb->dst->dev->name,0,0,0,0);
+						}
+					}
+					#else
+					 ret = rtl8676_add_L34Unicast_hwacc_ct(ct,upstream_nexthop_ip,
+							skb->dst->dev->name);
+					#endif
+					if(ret==SUCCESS)
+						set_bit(IPS_8676HW_NAPT_BIT, &ct->status);
+				}
+				set_bit(IPS_8676HW_NAPT_DONE_BIT, &ct->status);
+			}
+			#endif
+			#endif
+			#endif
+		}
+	}
+#endif
+#endif
+FINISH:
 	/* We've seen it coming out the other side: confirm it */
 	return nf_conntrack_confirm(skb);
 }
 
-static unsigned int ipv4_conntrack_in(void *priv,
+static unsigned int ipv4_conntrack_in(const struct nf_hook_ops *ops,
 				      struct sk_buff *skb,
-				      const struct nf_hook_state *state)
+				      const struct net_device *in,
+				      const struct net_device *out,
+				      int (*okfn)(struct sk_buff *))
 {
-	return nf_conntrack_in(state->net, PF_INET, state->hook, skb);
+	return nf_conntrack_in(dev_net(in), PF_INET, ops->hooknum, skb);
 }
 
-static unsigned int ipv4_conntrack_local(void *priv,
+static unsigned int ipv4_conntrack_local(const struct nf_hook_ops *ops,
 					 struct sk_buff *skb,
-					 const struct nf_hook_state *state)
+					 const struct net_device *in,
+					 const struct net_device *out,
+					 int (*okfn)(struct sk_buff *))
 {
 	/* root is playing with raw sockets. */
 	if (skb->len < sizeof(struct iphdr) ||
 	    ip_hdrlen(skb) < sizeof(struct iphdr))
 		return NF_ACCEPT;
-
-	if (ip_is_fragment(ip_hdr(skb))) /* IP_NODEFRAG setsockopt set */
-		return NF_ACCEPT;
-
-	return nf_conntrack_in(state->net, PF_INET, state->hook, skb);
+	return nf_conntrack_in(dev_net(out), PF_INET, ops->hooknum, skb);
 }
 
 /* Connection tracking may drop packets, but never alters them, so
@@ -170,36 +345,42 @@ static unsigned int ipv4_conntrack_local(void *priv,
 static struct nf_hook_ops ipv4_conntrack_ops[] __read_mostly = {
 	{
 		.hook		= ipv4_conntrack_in,
+		.owner		= THIS_MODULE,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_PRE_ROUTING,
 		.priority	= NF_IP_PRI_CONNTRACK,
 	},
 	{
 		.hook		= ipv4_conntrack_local,
+		.owner		= THIS_MODULE,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_LOCAL_OUT,
 		.priority	= NF_IP_PRI_CONNTRACK,
 	},
 	{
 		.hook		= ipv4_helper,
+		.owner		= THIS_MODULE,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_POST_ROUTING,
 		.priority	= NF_IP_PRI_CONNTRACK_HELPER,
 	},
 	{
 		.hook		= ipv4_confirm,
+		.owner		= THIS_MODULE,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_POST_ROUTING,
 		.priority	= NF_IP_PRI_CONNTRACK_CONFIRM,
 	},
 	{
 		.hook		= ipv4_helper,
+		.owner		= THIS_MODULE,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_LOCAL_IN,
 		.priority	= NF_IP_PRI_CONNTRACK_HELPER,
 	},
 	{
 		.hook		= ipv4_confirm,
+		.owner		= THIS_MODULE,
 		.pf		= NFPROTO_IPV4,
 		.hooknum	= NF_INET_LOCAL_IN,
 		.priority	= NF_IP_PRI_CONNTRACK_CONFIRM,
@@ -259,19 +440,15 @@ getorigdst(struct sock *sk, int optval, void __user *user, int *len)
 	struct nf_conntrack_tuple tuple;
 
 	memset(&tuple, 0, sizeof(tuple));
-
-	lock_sock(sk);
 	tuple.src.u3.ip = inet->inet_rcv_saddr;
 	tuple.src.u.tcp.port = inet->inet_sport;
 	tuple.dst.u3.ip = inet->inet_daddr;
 	tuple.dst.u.tcp.port = inet->inet_dport;
 	tuple.src.l3num = PF_INET;
 	tuple.dst.protonum = sk->sk_protocol;
-	release_sock(sk);
 
 	/* We only do TCP and SCTP at the moment: is there a better way? */
-	if (tuple.dst.protonum != IPPROTO_TCP &&
-	    tuple.dst.protonum != IPPROTO_SCTP) {
+	if (sk->sk_protocol != IPPROTO_TCP && sk->sk_protocol != IPPROTO_SCTP) {
 		pr_debug("SO_ORIGINAL_DST: Not a TCP/SCTP socket\n");
 		return -ENOPROTOOPT;
 	}
@@ -282,7 +459,7 @@ getorigdst(struct sock *sk, int optval, void __user *user, int *len)
 		return -EINVAL;
 	}
 
-	h = nf_conntrack_find_get(sock_net(sk), &nf_ct_zone_dflt, &tuple);
+	h = nf_conntrack_find_get(sock_net(sk), NF_CT_DEFAULT_ZONE, &tuple);
 	if (h) {
 		struct sockaddr_in sin;
 		struct nf_conn *ct = nf_ct_tuplehash_to_ctrack(h);
@@ -316,8 +493,8 @@ getorigdst(struct sock *sk, int optval, void __user *user, int *len)
 static int ipv4_tuple_to_nlattr(struct sk_buff *skb,
 				const struct nf_conntrack_tuple *tuple)
 {
-	if (nla_put_in_addr(skb, CTA_IP_V4_SRC, tuple->src.u3.ip) ||
-	    nla_put_in_addr(skb, CTA_IP_V4_DST, tuple->dst.u3.ip))
+	if (nla_put_be32(skb, CTA_IP_V4_SRC, tuple->src.u3.ip) ||
+	    nla_put_be32(skb, CTA_IP_V4_DST, tuple->dst.u3.ip))
 		goto nla_put_failure;
 	return 0;
 
@@ -336,8 +513,8 @@ static int ipv4_nlattr_to_tuple(struct nlattr *tb[],
 	if (!tb[CTA_IP_V4_SRC] || !tb[CTA_IP_V4_DST])
 		return -EINVAL;
 
-	t->src.u3.ip = nla_get_in_addr(tb[CTA_IP_V4_SRC]);
-	t->dst.u3.ip = nla_get_in_addr(tb[CTA_IP_V4_DST]);
+	t->src.u3.ip = nla_get_be32(tb[CTA_IP_V4_SRC]);
+	t->dst.u3.ip = nla_get_be32(tb[CTA_IP_V4_DST]);
 
 	return 0;
 }

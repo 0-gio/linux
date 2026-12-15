@@ -1,19 +1,3 @@
-/*
- **************************************************************************
- * Copyright (c) 2016, 2020 The Linux Foundation.  All rights reserved.
- * Permission to use, copy, modify, and/or distribute this software for
- * any purpose with or without fee is hereby granted, provided that the
- * above copyright notice and this permission notice appear in all copies.
- * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
- * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
- * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
- * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
- * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
- * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
- * OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
- **************************************************************************
- */
-
 /** -*- linux-c -*- ***********************************************************
  * Linux PPP over Ethernet (PPPoX/PPPoE) Sockets
  *
@@ -83,7 +67,6 @@
 #include <linux/inetdevice.h>
 #include <linux/etherdevice.h>
 #include <linux/skbuff.h>
-#include <linux/if_arp.h>
 #include <linux/init.h>
 #include <linux/if_ether.h>
 #include <linux/if_pppox.h>
@@ -109,7 +92,7 @@
 static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb);
 
 static const struct proto_ops pppoe_ops;
-static const struct pppoe_channel_ops pppoe_chan_ops;
+/*static const*/ struct ppp_channel_ops pppoe_chan_ops;
 
 /* per-net private data for this module */
 static int pppoe_net_id __read_mostly;
@@ -330,6 +313,7 @@ static void pppoe_flush_dev(struct net_device *dev)
 			if (po->pppoe_dev == dev &&
 			    sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND | PPPOX_ZOMBIE)) {
 				pppox_unbind_sock(sk);
+				sk->sk_state = PPPOX_ZOMBIE;
 				sk->sk_state_change(sk);
 				po->pppoe_dev = NULL;
 				dev_put(dev);
@@ -396,9 +380,6 @@ static int pppoe_rcv_core(struct sock *sk, struct sk_buff *skb)
 	 * can't change.
 	 */
 
-	if (skb->pkt_type == PACKET_OTHERHOST)
-		goto abort_kfree;
-
 	if (sk->sk_state & PPPOX_BOUND) {
 		ppp_input(&po->chan, skb);
 	} else if (sk->sk_state & PPPOX_RELAY) {
@@ -412,8 +393,6 @@ static int pppoe_rcv_core(struct sock *sk, struct sk_buff *skb)
 
 		if (!__pppoe_xmit(sk_pppox(relay_po), skb))
 			goto abort_put;
-
-		sock_put(sk_pppox(relay_po));
 	} else {
 		if (sock_queue_rcv_skb(sk, skb))
 			goto abort_kfree;
@@ -428,6 +407,81 @@ abort_kfree:
 	kfree_skb(skb);
 	return NET_RX_DROP;
 }
+
+
+#ifdef CONFIG_RTK_FASTPATH
+extern int ppp_fastpath(struct ppp_channel *chan, struct sk_buff *skb);
+
+static struct pppox_sock *__get_item_without_ifindex(struct pppoe_net *pn, __be16 sid,
+				unsigned char *addr)
+{
+	int hash = hash_item(sid, addr);
+	struct pppox_sock *ret;
+
+	ret = pn->hash_table[hash];
+	while (ret) {
+		if (cmp_addr(&ret->pppoe_pa, sid, addr) )
+			return ret;
+
+		ret = ret->next;
+	}
+
+	return NULL;
+}
+
+static inline struct pppox_sock *get_item_without_ifindex(struct pppoe_net *pn, __be16 sid,
+					unsigned char *addr)
+{
+	struct pppox_sock *po;
+
+	read_lock_bh(&pn->hash_lock);
+	po = __get_item_without_ifindex(pn, sid, addr );	
+	if (po)
+		sock_hold(sk_pppox(po));
+	read_unlock_bh(&pn->hash_lock);
+
+	return po;
+}
+
+int pppoe_fastpath(struct sk_buff *skb)
+{
+	//struct pppoe_hdr *ph = (struct pppoe_hdr *) skb->nh.raw;
+	struct pppoe_hdr *ph;
+	struct pppox_sock *po;
+	struct sock *sk ;
+	struct ppp_channel *pch;
+	int ret;
+	struct pppoe_net *pn;
+
+	ph = (struct pppoe_hdr *)skb_network_header(skb);
+#if 0
+	/*linux-2.6.19*/
+	//po = get_item(pn, (unsigned long) ph->sid, eth_hdr(skb)->h_source);
+	//if(!po) return -1;
+#else
+	pn = net_generic(&init_net, pppoe_net_id);
+	if(pn==NULL)
+	{
+		//printk( "<%s> ERROR pn==NULL after calling net_generic()\n",  __FUNCTION__ );
+		return -1;
+	}	
+	po = get_item_without_ifindex(pn, (unsigned long) ph->sid, eth_hdr(skb)->h_source);
+	if(po==NULL)
+	{
+		//printk( "<%s> FIXME call get_item_without_ifindex() done, po=%x\n",  __FUNCTION__, po );
+		return -1;
+	}
+#endif
+	sk = sk_pppox(po);
+	if (sock_owned_by_user(sk)) return -2;	
+	bh_lock_sock(sk);	
+	pch = &(po->chan);
+	ret = ppp_fastpath(pch, skb);
+	bh_unlock_sock(sk);
+	sock_put(sk);
+	return ret;
+}
+#endif
 
 /************************************************************************
  *
@@ -459,7 +513,6 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	if (pskb_trim_rcsum(skb, len))
 		goto drop;
 
-	ph = pppoe_hdr(skb);
 	pn = pppoe_pernet(dev_net(dev));
 
 	/* Note that get_item does a sock_hold(), so sk_pppox(po)
@@ -475,22 +528,6 @@ drop:
 	kfree_skb(skb);
 out:
 	return NET_RX_DROP;
-}
-
-static void pppoe_unbind_sock_work(struct work_struct *work)
-{
-	struct pppox_sock *po = container_of(work, struct pppox_sock,
-					     proto.pppoe.padt_work);
-	struct sock *sk = sk_pppox(po);
-
-	lock_sock(sk);
-	if (po->pppoe_dev) {
-		dev_put(po->pppoe_dev);
-		po->pppoe_dev = NULL;
-	}
-	pppox_unbind_sock(sk);
-	release_sock(sk);
-	sock_put(sk);
 }
 
 /************************************************************************
@@ -510,9 +547,6 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 	skb = skb_share_check(skb, GFP_ATOMIC);
 	if (!skb)
 		goto out;
-
-	if (skb->pkt_type != PACKET_HOST)
-		goto abort;
 
 	if (!pskb_may_pull(skb, sizeof(struct pppoe_hdr)))
 		goto abort;
@@ -541,8 +575,7 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 		}
 
 		bh_unlock_sock(sk);
-		if (!schedule_work(&po->proto.pppoe.padt_work))
-			sock_put(sk);
+		sock_put(sk);
 	}
 
 abort:
@@ -572,11 +605,11 @@ static struct proto pppoe_sk_proto __read_mostly = {
  * Initialize a new struct sock.
  *
  **********************************************************************/
-static int pppoe_create(struct net *net, struct socket *sock, int kern)
+static int pppoe_create(struct net *net, struct socket *sock)
 {
 	struct sock *sk;
 
-	sk = sk_alloc(net, PF_PPPOX, GFP_KERNEL, &pppoe_sk_proto, kern);
+	sk = sk_alloc(net, PF_PPPOX, GFP_KERNEL, &pppoe_sk_proto);
 	if (!sk)
 		return -ENOMEM;
 
@@ -590,9 +623,6 @@ static int pppoe_create(struct net *net, struct socket *sock, int kern)
 	sk->sk_type		= SOCK_STREAM;
 	sk->sk_family		= PF_PPPOX;
 	sk->sk_protocol		= PX_PROTO_OE;
-
-	INIT_WORK(&pppox_sk(sk)->proto.pppoe.padt_work,
-		  pppoe_unbind_sock_work);
 
 	return 0;
 }
@@ -615,7 +645,10 @@ static int pppoe_release(struct socket *sock)
 
 	po = pppox_sk(sk);
 
+	// Mason Yu. spppd restart may cause NULL pointer deference
+	//if (sk->sk_state & (PPPOX_CONNECTED | PPPOX_BOUND | PPPOX_ZOMBIE)) {
 	if (po->pppoe_dev) {
+
 		dev_put(po->pppoe_dev);
 		po->pppoe_dev = NULL;
 	}
@@ -645,6 +678,9 @@ static int pppoe_release(struct socket *sock)
 	return 0;
 }
 
+#ifdef CONFIG_RTL_PPPOE_HWACC
+extern void ppp_channel_pppoe(struct ppp_channel *chan);
+#endif
 static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 		  int sockaddr_len, int flags)
 {
@@ -659,10 +695,6 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 	lock_sock(sk);
 
 	error = -EINVAL;
-
-	if (sockaddr_len != sizeof(struct sockaddr_pppox))
-		goto end;
-
 	if (sp->sa_protocol != PX_PROTO_OE)
 		goto end;
 
@@ -684,7 +716,6 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 	if (stage_session(po->pppoe_pa.sid)) {
 		pppox_unbind_sock(sk);
 		pn = pppoe_pernet(sock_net(sk));
-
 		delete_item(pn, po->pppoe_pa.sid,
 			    po->pppoe_pa.remote, po->pppoe_ifindex);
 		if (po->pppoe_dev) {
@@ -692,13 +723,8 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 			po->pppoe_dev = NULL;
 		}
 
-		po->pppoe_ifindex = 0;
-		memset(&po->pppoe_pa, 0, sizeof(po->pppoe_pa));
-		memset(&po->pppoe_relay, 0, sizeof(po->pppoe_relay));
-		memset(&po->chan, 0, sizeof(po->chan));
-		po->next = NULL;
-		po->num = 0;
-
+		memset(sk_pppox(po) + 1, 0,
+		       sizeof(struct pppox_sock) - sizeof(struct sock));
 		sk->sk_state = PPPOX_NONE;
 	}
 
@@ -732,7 +758,7 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 
 		po->chan.mtu = dev->mtu - sizeof(struct pppoe_hdr) - 2;
 		po->chan.private = sk;
-		po->chan.ops = (struct ppp_channel_ops *)&pppoe_chan_ops;
+		po->chan.ops = &pppoe_chan_ops;
 
 		error = ppp_register_net_channel(dev_net(dev), &po->chan);
 		if (error) {
@@ -740,7 +766,9 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 				    po->pppoe_pa.remote, po->pppoe_ifindex);
 			goto err_put;
 		}
-
+#ifdef CONFIG_RTL_PPPOE_HWACC
+                ppp_channel_pppoe(&po->chan);
+#endif
 		sk->sk_state = PPPOX_CONNECTED;
 	}
 
@@ -875,8 +903,8 @@ static int pppoe_ioctl(struct socket *sock, unsigned int cmd,
 	return err;
 }
 
-static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
-			 size_t total_len)
+static int pppoe_sendmsg(struct kiocb *iocb, struct socket *sock,
+		  struct msghdr *m, size_t total_len)
 {
 	struct sk_buff *skb;
 	struct sock *sk = sock->sk;
@@ -886,7 +914,6 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	struct pppoe_hdr *ph;
 	struct net_device *dev;
 	char *start;
-	int hlen;
 
 	lock_sock(sk);
 	if (sock_flag(sk, SOCK_DEAD) || !(sk->sk_state & PPPOX_CONNECTED)) {
@@ -905,16 +932,16 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	if (total_len > (dev->mtu + dev->hard_header_len))
 		goto end;
 
-	hlen = LL_RESERVED_SPACE(dev);
-	skb = sock_wmalloc(sk, hlen + sizeof(*ph) + total_len +
-			   dev->needed_tailroom, 0, GFP_KERNEL);
+
+	skb = sock_wmalloc(sk, total_len + dev->hard_header_len + 32,
+			   0, GFP_KERNEL);
 	if (!skb) {
 		error = -ENOMEM;
 		goto end;
 	}
 
 	/* Reserve space for headers. */
-	skb_reserve(skb, hlen);
+	skb_reserve(skb, dev->hard_header_len);
 	skb_reset_network_header(skb);
 
 	skb->dev = dev;
@@ -925,7 +952,7 @@ static int pppoe_sendmsg(struct socket *sock, struct msghdr *m,
 	ph = (struct pppoe_hdr *)skb_put(skb, total_len + sizeof(struct pppoe_hdr));
 	start = (char *)&ph->tag[0];
 
-	error = memcpy_from_msg(start, m, total_len);
+	error = memcpy_fromiovec(start, m->msg_iov, total_len);
 	if (error < 0) {
 		kfree_skb(skb);
 		goto end;
@@ -975,7 +1002,7 @@ static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb)
 	/* Copy the data if there is no space for the header or if it's
 	 * read-only.
 	 */
-	if (skb_cow_head(skb, LL_RESERVED_SPACE(dev) + sizeof(*ph)))
+	if (skb_cow_head(skb, sizeof(*ph) + dev->hard_header_len))
 		goto abort;
 
 	__skb_push(skb, sizeof(*ph));
@@ -1014,83 +1041,12 @@ static int pppoe_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	return __pppoe_xmit(sk, skb);
 }
 
-/************************************************************************
- *
- * function called by generic PPP driver to hold channel
- *
- ***********************************************************************/
-static void pppoe_hold_chan(struct ppp_channel *chan)
-{
-	struct sock *sk = (struct sock *)chan->private;
-
-	sock_hold(sk);
-}
-
-/************************************************************************
- *
- * function called by generic PPP driver to release channel
- *
- ***********************************************************************/
-static void pppoe_release_chan(struct ppp_channel *chan)
-{
-	struct sock *sk = (struct sock *)chan->private;
-
-	sock_put(sk);
-}
-
-/************************************************************************
- *
- * function called to get the channel protocol type
- *
- ***********************************************************************/
-static int pppoe_get_channel_protocol(struct ppp_channel *chan)
-{
-	return PX_PROTO_OE;
-}
-
-/************************************************************************
- *
- * function called to get the PPPoE channel addressing
- * NOTE: This function returns a HOLD to the netdevice
- *
- ***********************************************************************/
-static int pppoe_get_addressing(struct ppp_channel *chan,
-				 struct pppoe_opt *addressing)
-{
-	struct sock *sk = (struct sock *)chan->private;
-	struct pppox_sock *po = pppox_sk(sk);
-	int err = 0;
-
-	*addressing = po->proto.pppoe;
-	if (!addressing->dev)
-		return -ENODEV;
-
-	dev_hold(addressing->dev);
-	return err;
-}
-
-/* pppoe_channel_addressing_get()
- *	Return PPPoE channel specific addressing information.
- */
-int pppoe_channel_addressing_get(struct ppp_channel *chan,
-				  struct pppoe_opt *addressing)
-{
-	return pppoe_get_addressing(chan, addressing);
-}
-EXPORT_SYMBOL(pppoe_channel_addressing_get);
-
-static const struct pppoe_channel_ops pppoe_chan_ops = {
-	/* PPPoE specific channel ops */
-	.get_addressing = pppoe_get_addressing,
-	/* General ppp channel ops */
-	.ops.start_xmit = pppoe_xmit,
-	.ops.get_channel_protocol = pppoe_get_channel_protocol,
-	.ops.hold = pppoe_hold_chan,
-	.ops.release = pppoe_release_chan,
+/*static const*/ struct ppp_channel_ops pppoe_chan_ops = {
+	.start_xmit = pppoe_xmit,
 };
 
-static int pppoe_recvmsg(struct socket *sock, struct msghdr *m,
-			 size_t total_len, int flags)
+static int pppoe_recvmsg(struct kiocb *iocb, struct socket *sock,
+		  struct msghdr *m, size_t total_len, int flags)
 {
 	struct sock *sk = sock->sk;
 	struct sk_buff *skb;
@@ -1108,7 +1064,7 @@ static int pppoe_recvmsg(struct socket *sock, struct msghdr *m,
 
 	if (skb) {
 		total_len = min_t(size_t, total_len, skb->len);
-		error = skb_copy_datagram_msg(skb, 0, m, total_len);
+		error = skb_copy_datagram_iovec(skb, 0, m->msg_iov, total_len);
 		if (error == 0) {
 			consume_skb(skb);
 			return total_len;
@@ -1244,9 +1200,6 @@ static const struct proto_ops pppoe_ops = {
 	.recvmsg	= pppoe_recvmsg,
 	.mmap		= sock_no_mmap,
 	.ioctl		= pppox_ioctl,
-#ifdef CONFIG_COMPAT
-	.compat_ioctl	= pppox_compat_ioctl,
-#endif
 };
 
 static const struct pppox_proto pppoe_proto = {

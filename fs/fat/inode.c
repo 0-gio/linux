@@ -11,14 +11,22 @@
  */
 
 #include <linux/module.h>
+#include <linux/init.h>
+#include <linux/time.h>
+#include <linux/slab.h>
+#include <linux/seq_file.h>
 #include <linux/pagemap.h>
 #include <linux/mpage.h>
+#include <linux/buffer_head.h>
+#include <linux/mount.h>
+#include <linux/aio.h>
 #include <linux/vfs.h>
-#include <linux/seq_file.h>
 #include <linux/parser.h>
 #include <linux/uio.h>
+#include <linux/writeback.h>
+#include <linux/log2.h>
+#include <linux/hash.h>
 #include <linux/blkdev.h>
-#include <linux/backing-dev.h>
 #include <asm/unaligned.h>
 #include "fat.h"
 
@@ -238,7 +246,8 @@ static int fat_write_end(struct file *file, struct address_space *mapping,
 	return err;
 }
 
-static ssize_t fat_direct_IO(struct kiocb *iocb, struct iov_iter *iter,
+static ssize_t fat_direct_IO(int rw, struct kiocb *iocb,
+			     struct iov_iter *iter,
 			     loff_t offset)
 {
 	struct file *file = iocb->ki_filp;
@@ -247,7 +256,7 @@ static ssize_t fat_direct_IO(struct kiocb *iocb, struct iov_iter *iter,
 	size_t count = iov_iter_count(iter);
 	ssize_t ret;
 
-	if (iov_iter_rw(iter) == WRITE) {
+	if (rw == WRITE) {
 		/*
 		 * FIXME: blockdev_direct_IO() doesn't use ->write_begin(),
 		 * so we need to update the ->mmu_private to block boundary.
@@ -266,8 +275,8 @@ static ssize_t fat_direct_IO(struct kiocb *iocb, struct iov_iter *iter,
 	 * FAT need to use the DIO_LOCKING for avoiding the race
 	 * condition of fat_get_block() and ->truncate().
 	 */
-	ret = blockdev_direct_IO(iocb, inode, iter, offset, fat_get_block);
-	if (ret < 0 && iov_iter_rw(iter) == WRITE)
+	ret = blockdev_direct_IO(rw, iocb, inode, iter, offset, fat_get_block);
+	if (ret < 0 && (rw & WRITE))
 		fat_write_failed(mapping, offset + count);
 
 	return ret;
@@ -283,18 +292,6 @@ static sector_t _fat_bmap(struct address_space *mapping, sector_t block)
 	up_read(&MSDOS_I(mapping->host)->truncate_lock);
 
 	return blocknr;
-}
-
-/*
- * fat_block_truncate_page() zeroes out a mapping from file offset `from'
- * up to the end of the block which corresponds to `from'.
- * This is required during truncate to physically zeroout the tail end
- * of that block so it doesn't yield old data if the file is later grown.
- * Also, avoid causing failure from fsx for cases of "data past EOF"
- */
-int fat_block_truncate_page(struct inode *inode, loff_t from)
-{
-	return block_truncate_page(inode->i_mapping, from, fat_get_block);
 }
 
 static const struct address_space_operations fat_aops = {
@@ -571,7 +568,7 @@ static void fat_set_state(struct super_block *sb,
 {
 	struct buffer_head *bh;
 	struct fat_boot_sector *b;
-	struct msdos_sb_info *sbi = MSDOS_SB(sb);
+	struct msdos_sb_info *sbi = sb->s_fs_info;
 
 	/* do not change any thing if mounted read only */
 	if ((sb->s_flags & MS_RDONLY) && !force)
@@ -613,21 +610,13 @@ static void fat_set_state(struct super_block *sb,
 	brelse(bh);
 }
 
-static void fat_reset_iocharset(struct fat_mount_options *opts)
-{
-	if (opts->iocharset != fat_default_iocharset) {
-		/* Note: opts->iocharset can be NULL here */
-		kfree(opts->iocharset);
-		opts->iocharset = fat_default_iocharset;
-	}
-}
-
 static void delayed_free(struct rcu_head *p)
 {
 	struct msdos_sb_info *sbi = container_of(p, struct msdos_sb_info, rcu);
 	unload_nls(sbi->nls_disk);
 	unload_nls(sbi->nls_io);
-	fat_reset_iocharset(&sbi->options);
+	if (sbi->options.iocharset != fat_default_iocharset)
+		kfree(sbi->options.iocharset);
 	kfree(sbi);
 }
 
@@ -653,13 +642,6 @@ static struct inode *fat_alloc_inode(struct super_block *sb)
 		return NULL;
 
 	init_rwsem(&ei->truncate_lock);
-	/* Zeroing to allow iput() even if partial initialized inode. */
-	ei->mmu_private = 0;
-	ei->i_start = 0;
-	ei->i_logstart = 0;
-	ei->i_attrs = 0;
-	ei->i_pos = 0;
-
 	return &ei->vfs_inode;
 }
 
@@ -1049,7 +1031,7 @@ static int parse_options(struct super_block *sb, char *options, int is_vfat,
 	opts->fs_fmask = opts->fs_dmask = current_umask();
 	opts->allow_utime = -1;
 	opts->codepage = fat_default_codepage;
-	fat_reset_iocharset(opts);
+	opts->iocharset = fat_default_iocharset;
 	if (is_vfat) {
 		opts->shortname = VFAT_SFN_DISPLAY_WINNT|VFAT_SFN_CREATE_WIN95;
 		opts->rodir = 0;
@@ -1199,7 +1181,8 @@ static int parse_options(struct super_block *sb, char *options, int is_vfat,
 
 		/* vfat specific */
 		case Opt_charset:
-			fat_reset_iocharset(opts);
+			if (opts->iocharset != fat_default_iocharset)
+				kfree(opts->iocharset);
 			iocharset = match_strdup(&args[0]);
 			if (!iocharset)
 				return -ENOMEM;
@@ -1285,7 +1268,8 @@ out:
 
 static int fat_read_root(struct inode *inode)
 {
-	struct msdos_sb_info *sbi = MSDOS_SB(inode->i_sb);
+	struct super_block *sb = inode->i_sb;
+	struct msdos_sb_info *sbi = MSDOS_SB(sb);
 	int error;
 
 	MSDOS_I(inode)->i_pos = MSDOS_ROOT_INO;
@@ -1419,12 +1403,6 @@ static int fat_read_bpb(struct super_block *sb, struct fat_boot_sector *b,
 		if (!silent)
 			fat_msg(sb, KERN_ERR, "bogus sectors per cluster %u",
 				(unsigned)bpb->fat_sec_per_clus);
-		goto out;
-	}
-
-	if (bpb->fat_fat_length == 0 && bpb->fat32_length == 0) {
-		if (!silent)
-			fat_msg(sb, KERN_ERR, "bogus number of FAT sectors");
 		goto out;
 	}
 
@@ -1733,6 +1711,7 @@ int fat_fill_super(struct super_block *sb, void *data, int silent, int isvfat,
 	fat_inode = new_inode(sb);
 	if (!fat_inode)
 		goto out_fail;
+	MSDOS_I(fat_inode)->i_pos = 0;
 	sbi->fat_inode = fat_inode;
 
 	fsinfo_inode = new_inode(sb);
@@ -1784,7 +1763,8 @@ out_fail:
 		iput(fat_inode);
 	unload_nls(sbi->nls_io);
 	unload_nls(sbi->nls_disk);
-	fat_reset_iocharset(&sbi->options);
+	if (sbi->options.iocharset != fat_default_iocharset)
+		kfree(sbi->options.iocharset);
 	sb->s_fs_info = NULL;
 	kfree(sbi);
 	return error;

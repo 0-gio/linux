@@ -22,6 +22,30 @@
 #include <net/netfilter/nf_nat.h>
 #include <net/netfilter/ipv4/nf_nat_masquerade.h>
 
+#ifdef CONFIG_RTL_HARDWARE_NAT
+#include <net/rtl/rtl867x_hwnat_api.h>
+
+/*2007-12-19*/
+#ifdef CONFIG_RTL_LAYERED_DRIVER_L3
+#include <net/rtl/rtl865x_ip_api.h>
+#endif
+
+#ifdef CONFIG_RTL_LAYERED_DRIVER_L4
+#include <net/rtl/rtl865x_nat.h>
+#endif
+
+//#ifndef CONFIG_RTL_MULTI_ETH_WAN
+//extern char masq_if[IFNAMSIZ];
+//#else
+//#include "rtl865x_ip.h"
+//extern char masq_if[IP_NUMBER][IFNAMSIZ];
+//#endif
+
+extern unsigned int hw_napt_ip;
+#endif
+
+
+
 unsigned int
 nf_nat_masquerade_ipv4(struct sk_buff *skb, unsigned int hooknum,
 		       const struct nf_nat_range *range,
@@ -108,19 +132,21 @@ static int masq_inet_event(struct notifier_block *this,
 			   unsigned long event,
 			   void *ptr)
 {
-	struct in_device *idev = ((struct in_ifaddr *)ptr)->ifa_dev;
+	struct net_device *dev = ((struct in_ifaddr *)ptr)->ifa_dev->dev;
 	struct netdev_notifier_info info;
 
-	/* The masq_dev_notifier will catch the case of the device going
-	 * down.  So if the inetdev is dead and being destroyed we have
-	 * no work to do.  Otherwise this is an individual address removal
-	 * and we have to perform the flush.
-	 */
-	if (idev->dead)
-		return NOTIFY_DONE;
+	netdev_notifier_info_init(&info, dev);
 
-	netdev_notifier_info_init(&info, idev->dev);
+#if !defined(CONFIG_RTL_EVENT_TRIGGER_HWNAT)
+#if defined(CONFIG_RTL_HARDWARE_NAT  ) && defined(CONFIG_RTL_LAYERED_DRIVER_L3) && defined(CONFIG_RTL_FLOW_BASE_HWNAT) && !defined(CONFIG_RTL_FLOW_BASE_HWNAT_ADVANCE)
+	if(rtl8676_napt_extip_handle(dev->name, event, ((struct in_ifaddr *)ptr)->ifa_local)!=0){
+		printk("[WARNING] extip process failed! name:%s event:%d ip:%x \n", dev->name, (unsigned int)event, (unsigned int)((struct in_ifaddr *)ptr)->ifa_local);
+	}
+#endif
+#endif
+
 	return masq_device_event(this, event, &info);
+
 }
 
 static struct notifier_block masq_dev_notifier = {

@@ -30,7 +30,7 @@
 #include <asm/local.h>
 #include <asm/processor.h>
 
-#ifdef CONFIG_MIPS_FPU_EMULATOR
+#if defined(CONFIG_MIPS_FPU_EMULATOR) || defined(CONFIG_CPU_HAS_EMU)
 #ifdef CONFIG_DEBUG_FS
 
 struct mips_fpu_emulator_stats {
@@ -45,7 +45,6 @@ struct mips_fpu_emulator_stats {
 	unsigned long ieee754_overflow;
 	unsigned long ieee754_zerodiv;
 	unsigned long ieee754_invalidop;
-	unsigned long ds_emul;
 };
 
 DECLARE_PER_CPU(struct mips_fpu_emulator_stats, fpuemustats);
@@ -67,7 +66,9 @@ extern int do_dsemulret(struct pt_regs *xcp);
 extern int fpu_emulator_cop1Handler(struct pt_regs *xcp,
 				    struct mips_fpu_struct *ctx, int has_fpu,
 				    void *__user *fault_addr);
+int process_fpemu_return(int sig, void __user *fault_addr);
 #else	/* no CONFIG_MIPS_FPU_EMULATOR */
+#ifdef CONFIG_RTK_RLX
 static inline int do_dsemulret(struct pt_regs *xcp)
 {
 	return 0;	/* 0 means error, should never get here anyway */
@@ -75,20 +76,40 @@ static inline int do_dsemulret(struct pt_regs *xcp)
 
 static inline int fpu_emulator_cop1Handler(struct pt_regs *xcp,
 				struct mips_fpu_struct *ctx, int has_fpu,
-				void *__user *fault_addr)
+					   void *__user *fault_addr)
 {
-	*fault_addr = NULL;
 	return SIGILL;	/* we don't speak MIPS FPU */
 }
-#endif	/* CONFIG_MIPS_FPU_EMULATOR */
 
-void force_fcr31_sig(unsigned long fcr31, void __user *fault_addr,
-		     struct task_struct *tsk);
-int process_fpemu_return(int sig, void __user *fault_addr,
-			 unsigned long fcr31);
+int process_fpemu_return(int sig, void __user *fault_addr);
 int mm_isBranchInstr(struct pt_regs *regs, struct mm_decoded_insn dec_insn,
 		     unsigned long *contpc);
+#else
+static inline int mips_dsemul(struct pt_regs *regs, mips_instruction ir,
+			      unsigned long cpc)
+{
+	return 0;
+}
 
+static inline int do_dsemulret(struct pt_regs *xcp)
+{
+	return 0;
+}
+
+static inline int fpu_emulator_cop1Handler(struct pt_regs *xcp,
+					   struct mips_fpu_struct *ctx,
+					   int has_fpu,
+					   void *__user *fault_addr)
+{
+	return 0;
+}
+
+static inline int process_fpemu_return(int sig, void __user *fault_addr)
+{
+	return -EINVAL;
+}
+#endif /*RTK_RLX*/
+#endif /*CONFIG_MIPS_FPU_EMULATOR || CONFIG_CPU_HAS_EMU*/
 /*
  * Instruction inserted following the badinst to further tag the sequence
  */
@@ -106,19 +127,10 @@ static inline void fpu_emulator_init_fpu(void)
 	struct task_struct *t = current;
 	int i;
 
+	t->thread.fpu.fcr31 = 0;
+
 	for (i = 0; i < 32; i++)
 		set_fpr64(&t->thread.fpu.fpr[i], 0, SIGNALLING_NAN);
-}
-
-/*
- * Mask the FCSR Cause bits according to the Enable bits, observing
- * that Unimplemented is always enabled.
- */
-static inline unsigned long mask_fcr31_x(unsigned long fcr31)
-{
-	return fcr31 & (FPU_CSR_UNI_X |
-			((fcr31 & FPU_CSR_ALL_E) <<
-			 (ffs(FPU_CSR_ALL_X) - ffs(FPU_CSR_ALL_E))));
 }
 
 #endif /* _ASM_FPU_EMULATOR_H */

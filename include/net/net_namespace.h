@@ -26,10 +26,6 @@
 #endif
 #include <net/netns/nftables.h>
 #include <net/netns/xfrm.h>
-#include <net/netns/mpls.h>
-#include <linux/ns_common.h>
-#include <linux/idr.h>
-#include <linux/skbuff.h>
 
 struct user_namespace;
 struct proc_dir_entry;
@@ -40,14 +36,6 @@ struct net_generic;
 struct sock;
 struct netns_ipvs;
 
-/* Do not include avm_pa.h to avoid include cycle. Since we can't determine
- * the size here we reserve some space, including some extra space for future
- * extensions without having to rebuild the world.
- *
- * avm_pa contains a BUILD_BUG_ON() in case the reserve is too small.
- */
-#define AVM_PA_DEV_INFO_NET_RESERVE 8
-struct avm_pa_dev_info;
 
 #define NETDEV_HASHBITS    8
 #define NETDEV_HASHENTRIES (1 << NETDEV_HASHBITS)
@@ -59,20 +47,20 @@ struct net {
 	atomic_t		count;		/* To decided when the network
 						 *  namespace should be shut down.
 						 */
+#ifdef NETNS_REFCNT_DEBUG
+	atomic_t		use_count;	/* To track references we
+						 * destroy on demand
+						 */
+#endif
 	spinlock_t		rules_mod_lock;
-
-	u32			hash_mix;
-	atomic64_t		cookie_gen;
 
 	struct list_head	list;		/* list of network namespaces */
 	struct list_head	cleanup_list;	/* namespaces on death row */
 	struct list_head	exit_list;	/* Use only net_mutex */
 
 	struct user_namespace   *user_ns;	/* Owning user namespace */
-	spinlock_t		nsid_lock;
-	struct idr		netns_ids;
 
-	struct ns_common	ns;
+	unsigned int		proc_inum;
 
 	struct proc_dir_entry 	*proc_net;
 	struct proc_dir_entry 	*proc_net_stat;
@@ -124,13 +112,9 @@ struct net {
 #endif
 #if IS_ENABLED(CONFIG_NF_DEFRAG_IPV6)
 	struct netns_nf_frag	nf_frag;
-	struct ctl_table_header *nf_frag_frags_hdr;
 #endif
 	struct sock		*nfnl;
 	struct sock		*nfnl_stash;
-#if IS_ENABLED(CONFIG_NETFILTER_NETLINK_ACCT)
-	struct list_head        nfnl_acct_list;
-#endif
 #endif
 #ifdef CONFIG_WEXT_CORE
 	struct sk_buff_head	wext_nlevents;
@@ -143,18 +127,6 @@ struct net {
 #endif
 #if IS_ENABLED(CONFIG_IP_VS)
 	struct netns_ipvs	*ipvs;
-#endif
-#if IS_ENABLED(CONFIG_MPLS)
-	struct netns_mpls	mpls;
-#endif
-#if IS_ENABLED(CONFIG_AVM_PA)
-	u8				avm_pa[AVM_PA_DEV_INFO_NET_RESERVE * 2];
-#define AVM_PA_NET_IP_DEVINFO(net)	((struct avm_pa_dev_info *) &(net)->avm_pa[0])
-#define AVM_PA_NET_IP6_DEVINFO(net)	((struct avm_pa_dev_info *) (IS_ENABLED(CONFIG_IPV6) ? \
-		&(net)->avm_pa[AVM_PA_DEV_INFO_NET_RESERVE] : ((void)(net), NULL)))
-#else
-#define AVM_PA_NET_IP_DEVINFO(net)	((struct avm_pa_dev_info *) ((void)(net), NULL))
-#define AVM_PA_NET_IP6_DEVINFO(net)	((struct avm_pa_dev_info *) ((void)(net), NULL))
 #endif
 	struct sock		*diag_nlsk;
 	atomic_t		fnhe_genid;
@@ -228,11 +200,6 @@ int net_eq(const struct net *net1, const struct net *net2)
 	return net1 == net2;
 }
 
-static inline int check_net(const struct net *net)
-{
-	return atomic_read(&net->count) != 0;
-}
-
 void net_drop_ns(void *);
 
 #else
@@ -257,36 +224,52 @@ int net_eq(const struct net *net1, const struct net *net2)
 	return 1;
 }
 
-static inline int check_net(const struct net *net)
-{
-	return 1;
-}
-
 #define net_drop_ns NULL
 #endif
 
 
-typedef struct {
-#ifdef CONFIG_NET_NS
-	struct net *net;
-#endif
-} possible_net_t;
-
-static inline void write_pnet(possible_net_t *pnet, struct net *net)
+#ifdef NETNS_REFCNT_DEBUG
+static inline struct net *hold_net(struct net *net)
 {
-#ifdef CONFIG_NET_NS
-	pnet->net = net;
-#endif
+	if (net)
+		atomic_inc(&net->use_count);
+	return net;
 }
 
-static inline struct net *read_pnet(const possible_net_t *pnet)
+static inline void release_net(struct net *net)
 {
-#ifdef CONFIG_NET_NS
-	return pnet->net;
+	if (net)
+		atomic_dec(&net->use_count);
+}
 #else
-	return &init_net;
-#endif
+static inline struct net *hold_net(struct net *net)
+{
+	return net;
 }
+
+static inline void release_net(struct net *net)
+{
+}
+#endif
+
+#ifdef CONFIG_NET_NS
+
+static inline void write_pnet(struct net **pnet, struct net *net)
+{
+	*pnet = net;
+}
+
+static inline struct net *read_pnet(struct net * const *pnet)
+{
+	return *pnet;
+}
+
+#else
+
+#define write_pnet(pnet, net)	do { (void)(net);} while (0)
+#define read_pnet(pnet)		(&init_net)
+
+#endif
 
 #define for_each_net(VAR)				\
 	list_for_each_entry(VAR, &net_namespace_list, list)
@@ -305,11 +288,6 @@ static inline struct net *read_pnet(const possible_net_t *pnet)
 #define __net_initdata	__initdata
 #define __net_initconst	__initconst
 #endif
-
-int peernet2id_alloc(struct net *net, struct net *peer);
-int peernet2id(struct net *net, struct net *peer);
-bool peernet_has_id(struct net *net, struct net *peer);
-struct net *get_net_ns_by_id(struct net *net, int id);
 
 struct pernet_operations {
 	struct list_head list;

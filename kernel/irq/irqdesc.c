@@ -15,61 +15,13 @@
 #include <linux/radix-tree.h>
 #include <linux/bitmap.h>
 #include <linux/irqdomain.h>
-#include <linux/module.h>
-#ifdef CONFIG_STOPWATCH_HARD_IRQ
-#define __STOPWATCH_USE__
-#endif
-#include <linux/stopwatch.h>
 
 #include "internals.h"
-
-DEFINE_STOPWATCH_ARRAY(hardirq, NR_IRQS + 2);
 
 /*
  * lockdep: we want to handle all irq_desc locks as a single lock-class:
  */
 static struct lock_class_key irq_desc_lock_class;
-
-#ifdef __STOPWATCH_USE__
-int stopwatch_hardirq_show(struct seq_file *f, void *v)
-{
-	struct irqaction *ap;
-	int irq = *((loff_t *) v);
-	struct irq_desc *desc = irq_to_desc(irq);
-	int cpu;
-
-	if (irq == 0)
-		seq_printf(f, "%20s\tCPU\tmin(us)\tavg(us)\tmax(us)\n\n", "");
-
-	if (irq == (NR_IRQS + 1))
-		seq_printf(f, "%-20s", "softirq");
-	else {
-		ap = desc->action;
-		if (!ap || (desc->handle_irq == handle_bad_irq))
-			return 0;
-		else
-			seq_printf(f, "%3d:%-17s", irq, ap->name);
-	}
-
-	for_each_cpu(cpu, cpu_online_mask) {
-		if (!cpu)
-			seq_printf(f, "\t%d", cpu);
-		else
-			seq_printf(f, "%20s\t%d", "", cpu);
-		stopwatch_show(&STOPWATCH_INSTANCE_CPU(hardirq[irq], cpu), f, STOPWATCH_MICRO);
-		seq_printf(f, "\n");
-	}
-	seq_printf(f, "\n");
-	return 0;
-}
-
-static int __init hardirq_stopwatch_init(void)
-{
-	INIT_STOPWATCH_ARRAY(hardirq, NR_IRQS + 2);
-	return stopwatch_register("hardirq", NR_IRQS + 2, stopwatch_hardirq_show);
-}
-module_init(hardirq_stopwatch_init)
-#endif
 
 #if defined(CONFIG_SMP)
 static void __init init_irq_default_affinity(void)
@@ -86,13 +38,12 @@ static void __init init_irq_default_affinity(void)
 #ifdef CONFIG_SMP
 static int alloc_masks(struct irq_desc *desc, gfp_t gfp, int node)
 {
-	if (!zalloc_cpumask_var_node(&desc->irq_common_data.affinity,
-				     gfp, node))
+	if (!zalloc_cpumask_var_node(&desc->irq_data.affinity, gfp, node))
 		return -ENOMEM;
 
 #ifdef CONFIG_GENERIC_PENDING_IRQ
 	if (!zalloc_cpumask_var_node(&desc->pending_mask, gfp, node)) {
-		free_cpumask_var(desc->irq_common_data.affinity);
+		free_cpumask_var(desc->irq_data.affinity);
 		return -ENOMEM;
 	}
 #endif
@@ -101,19 +52,23 @@ static int alloc_masks(struct irq_desc *desc, gfp_t gfp, int node)
 
 static void desc_smp_init(struct irq_desc *desc, int node)
 {
-	cpumask_copy(desc->irq_common_data.affinity, irq_default_affinity);
+	desc->irq_data.node = node;
+	cpumask_copy(desc->irq_data.affinity, irq_default_affinity);
 #ifdef CONFIG_GENERIC_PENDING_IRQ
 	cpumask_clear(desc->pending_mask);
 #endif
-#ifdef CONFIG_NUMA
-	desc->irq_common_data.node = node;
-#endif
+}
+
+static inline int desc_node(struct irq_desc *desc)
+{
+	return desc->irq_data.node;
 }
 
 #else
 static inline int
 alloc_masks(struct irq_desc *desc, gfp_t gfp, int node) { return 0; }
 static inline void desc_smp_init(struct irq_desc *desc, int node) { }
+static inline int desc_node(struct irq_desc *desc) { return 0; }
 #endif
 
 static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
@@ -121,13 +76,11 @@ static void desc_set_defaults(unsigned int irq, struct irq_desc *desc, int node,
 {
 	int cpu;
 
-	desc->irq_common_data.handler_data = NULL;
-	desc->irq_common_data.msi_desc = NULL;
-
-	desc->irq_data.common = &desc->irq_common_data;
 	desc->irq_data.irq = irq;
 	desc->irq_data.chip = &no_irq_chip;
 	desc->irq_data.chip_data = NULL;
+	desc->irq_data.handler_data = NULL;
+	desc->irq_data.msi_desc = NULL;
 	irq_settings_clr_and_set(desc, ~0, _IRQ_DEFAULT_INIT_FLAGS);
 	irqd_set(&desc->irq_data, IRQD_IRQ_DISABLED);
 	desc->handle_irq = handle_bad_irq;
@@ -173,7 +126,7 @@ static void free_masks(struct irq_desc *desc)
 #ifdef CONFIG_GENERIC_PENDING_IRQ
 	free_cpumask_var(desc->pending_mask);
 #endif
-	free_cpumask_var(desc->irq_common_data.affinity);
+	free_cpumask_var(desc->irq_data.affinity);
 }
 #else
 static inline void free_masks(struct irq_desc *desc) { }
@@ -346,7 +299,7 @@ static void free_desc(unsigned int irq)
 	unsigned long flags;
 
 	raw_spin_lock_irqsave(&desc->lock, flags);
-	desc_set_defaults(irq, desc, irq_desc_get_node(desc), NULL);
+	desc_set_defaults(irq, desc, desc_node(desc), NULL);
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
 }
 
@@ -395,7 +348,7 @@ int generic_handle_irq(unsigned int irq)
 
 	if (!desc)
 		return -EINVAL;
-	generic_handle_irq_desc(desc);
+	generic_handle_irq_desc(irq, desc);
 	return 0;
 }
 EXPORT_SYMBOL_GPL(generic_handle_irq);
@@ -432,24 +385,10 @@ int __handle_domain_irq(struct irq_domain *domain, unsigned int hwirq,
 		ack_bad_irq(irq);
 		ret = -EINVAL;
 	} else {
-#ifndef __STOPWATCH_USE__
 		generic_handle_irq(irq);
-#else
-		if (irq > NR_IRQS) {
-			STOPWATCH_START(hardirq[NR_IRQS]);
-			generic_handle_irq(irq);
-			STOPWATCH_STOP(hardirq[NR_IRQS]);
-		} else {
-			STOPWATCH_START(hardirq[irq]);
-			generic_handle_irq(irq);
-			STOPWATCH_STOP(hardirq[irq]);
-		}
-#endif
 	}
 
-	STOPWATCH_START(hardirq[NR_IRQS + 1]);
 	irq_exit();
-	STOPWATCH_STOP(hardirq[NR_IRQS + 1]);
 	set_irq_regs(old_regs);
 	return ret;
 }
@@ -648,7 +587,7 @@ int irq_set_percpu_devid(unsigned int irq)
 
 void kstat_incr_irq_this_cpu(unsigned int irq)
 {
-	kstat_incr_irqs_this_cpu(irq_to_desc(irq));
+	kstat_incr_irqs_this_cpu(irq, irq_to_desc(irq));
 }
 
 /**
@@ -680,7 +619,7 @@ unsigned int kstat_irqs(unsigned int irq)
 {
 	struct irq_desc *desc = irq_to_desc(irq);
 	int cpu;
-	unsigned int sum = 0;
+	int sum = 0;
 
 	if (!desc || !desc->kstat_irqs)
 		return 0;
@@ -700,7 +639,7 @@ unsigned int kstat_irqs(unsigned int irq)
  */
 unsigned int kstat_irqs_usr(unsigned int irq)
 {
-	unsigned int sum;
+	int sum;
 
 	irq_lock_sparse();
 	sum = kstat_irqs(irq);

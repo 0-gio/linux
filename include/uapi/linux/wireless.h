@@ -344,7 +344,11 @@
 
 /* The first and the last (range) */
 #define SIOCIWFIRST	0x8B00
+#ifdef CONFIG_RTL8192CD
+#define SIOCIWLAST	0x9100		/* 0x9100 */
+#else
 #define SIOCIWLAST	SIOCIWLASTPRIV		/* 0x8BFF */
+#endif
 #define IW_IOCTL_IDX(cmd)	((cmd) - SIOCIWFIRST)
 #define IW_HANDLER(id, func)			\
 	[IW_IOCTL_IDX(id)] = func
@@ -553,7 +557,7 @@
 #define IW_CUSTOM_MAX		256	/* In bytes */
 
 /* Generic information element */
-#define IW_GENERIC_IE_MAX	2048
+#define IW_GENERIC_IE_MAX	1024
 
 /* MLME requests (SIOCSIWMLME / struct iw_mlme) */
 #define IW_MLME_DEAUTH		0

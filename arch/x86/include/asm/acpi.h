@@ -32,10 +32,6 @@
 #include <asm/mpspec.h>
 #include <asm/realmode.h>
 
-#ifdef CONFIG_ACPI_APEI
-# include <asm/pgtable_types.h>
-#endif
-
 #ifdef CONFIG_ACPI
 extern int acpi_lapic;
 extern int acpi_ioapic;
@@ -54,7 +50,6 @@ void acpi_pic_sci_set_trigger(unsigned int, u16);
 
 extern int (*__acpi_register_gsi)(struct device *dev, u32 gsi,
 				  int trigger, int polarity);
-extern void (*__acpi_unregister_gsi)(u32 gsi);
 
 static inline void disable_acpi(void)
 {
@@ -92,7 +87,7 @@ static inline unsigned int acpi_processor_cstate_check(unsigned int max_cstate)
 	if (boot_cpu_data.x86 == 0x0F &&
 	    boot_cpu_data.x86_vendor == X86_VENDOR_AMD &&
 	    boot_cpu_data.x86_model <= 0x05 &&
-	    boot_cpu_data.x86_stepping < 0x0A)
+	    boot_cpu_data.x86_mask < 0x0A)
 		return 1;
 	else if (amd_e400_c1e_detected)
 		return 1;
@@ -150,24 +145,5 @@ extern int x86_acpi_numa_init(void);
 #endif /* CONFIG_ACPI_NUMA */
 
 #define acpi_unlazy_tlb(x)	leave_mm(x)
-
-#ifdef CONFIG_ACPI_APEI
-static inline pgprot_t arch_apei_get_mem_attribute(phys_addr_t addr)
-{
-	/*
-	 * We currently have no way to look up the EFI memory map
-	 * attributes for a region in a consistent way, because the
-	 * memmap is discarded after efi_free_boot_services(). So if
-	 * you call efi_mem_attributes() during boot and at runtime,
-	 * you could theoretically see different attributes.
-	 *
-	 * Since we are yet to see any x86 platforms that require
-	 * anything other than PAGE_KERNEL (some arm64 platforms
-	 * require the equivalent of PAGE_KERNEL_NOCACHE), return that
-	 * until we know differently.
-	 */
-	 return PAGE_KERNEL;
-}
-#endif
 
 #endif /* _ASM_X86_ACPI_H */

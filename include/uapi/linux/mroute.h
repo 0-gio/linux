@@ -79,6 +79,8 @@ struct vifctl {
  
 struct mfcctl {
 	struct in_addr mfcc_origin;		/* Origin of mcast	*/
+	// Kaohj --- special case, keep the subscriber IP
+	struct in_addr mfcc_subscriber;		/* Address of the mcast subscriber      */
 	struct in_addr mfcc_mcastgrp;		/* Group in question	*/
 	vifi_t	mfcc_parent;			/* Where it arrived	*/
 	unsigned char mfcc_ttls[MAXVIFS];	/* Where it is going	*/

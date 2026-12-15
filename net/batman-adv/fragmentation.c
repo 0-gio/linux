@@ -1,4 +1,4 @@
-/* Copyright (C) 2013-2015 B.A.T.M.A.N. contributors:
+/* Copyright (C) 2013-2014 B.A.T.M.A.N. contributors:
  *
  * Martin Hundebøll <martin@hundeboll.net>
  *
@@ -15,30 +15,14 @@
  * along with this program; if not, see <http://www.gnu.org/licenses/>.
  */
 
-#include "fragmentation.h"
 #include "main.h"
-
-#include <linux/atomic.h>
-#include <linux/byteorder/generic.h>
-#include <linux/etherdevice.h>
-#include <linux/fs.h>
-#include <linux/if_ether.h>
-#include <linux/jiffies.h>
-#include <linux/kernel.h>
-#include <linux/lockdep.h>
-#include <linux/netdevice.h>
-#include <linux/pkt_sched.h>
-#include <linux/skbuff.h>
-#include <linux/slab.h>
-#include <linux/spinlock.h>
-#include <linux/string.h>
-
-#include "hard-interface.h"
-#include "originator.h"
-#include "packet.h"
-#include "routing.h"
+#include "fragmentation.h"
 #include "send.h"
+#include "originator.h"
+#include "routing.h"
+#include "hard-interface.h"
 #include "soft-interface.h"
+
 
 /**
  * batadv_frag_clear_chain - delete entries in the fragment buffer chain
@@ -67,7 +51,7 @@ void batadv_frag_purge_orig(struct batadv_orig_node *orig_node,
 			    bool (*check_cb)(struct batadv_frag_table_entry *))
 {
 	struct batadv_frag_table_entry *chain;
-	u8 i;
+	uint8_t i;
 
 	for (i = 0; i < BATADV_FRAG_BUFFER_COUNT; i++) {
 		chain = &orig_node->fragments[i];
@@ -111,10 +95,8 @@ static int batadv_frag_size_limit(void)
  * without searching for the right position.
  */
 static bool batadv_frag_init_chain(struct batadv_frag_table_entry *chain,
-				   u16 seqno)
+				   uint16_t seqno)
 {
-	lockdep_assert_held(&chain->lock);
-
 	if (chain->seqno == seqno)
 		return false;
 
@@ -148,8 +130,8 @@ static bool batadv_frag_insert_packet(struct batadv_orig_node *orig_node,
 	struct batadv_frag_list_entry *frag_entry_new = NULL, *frag_entry_curr;
 	struct batadv_frag_list_entry *frag_entry_last = NULL;
 	struct batadv_frag_packet *frag_packet;
-	u8 bucket;
-	u16 seqno, hdr_size = sizeof(struct batadv_frag_packet);
+	uint8_t bucket;
+	uint16_t seqno, hdr_size = sizeof(struct batadv_frag_packet);
 	bool ret = false;
 
 	/* Linearize packet to avoid linearizing 16 packets in a row when doing
@@ -180,7 +162,6 @@ static bool batadv_frag_insert_packet(struct batadv_orig_node *orig_node,
 		hlist_add_head(&frag_entry_new->list, &chain->head);
 		chain->size = skb->len - hdr_size;
 		chain->timestamp = jiffies;
-		chain->total_size = ntohs(frag_packet->total_size);
 		ret = true;
 		goto out;
 	}
@@ -215,11 +196,9 @@ static bool batadv_frag_insert_packet(struct batadv_orig_node *orig_node,
 
 out:
 	if (chain->size > batadv_frag_size_limit() ||
-	    chain->total_size != ntohs(frag_packet->total_size) ||
-	    chain->total_size > batadv_frag_size_limit()) {
+	    ntohs(frag_packet->total_size) > batadv_frag_size_limit()) {
 		/* Clear chain if total size of either the list or the packet
-		 * exceeds the maximum size of one merged packet. Don't allow
-		 * packets to have different total_size.
+		 * exceeds the maximum size of one merged packet.
 		 */
 		batadv_frag_clear_chain(&chain->head);
 		chain->size = 0;
@@ -233,10 +212,8 @@ err_unlock:
 	spin_unlock_bh(&chain->lock);
 
 err:
-	if (!ret) {
+	if (!ret)
 		kfree(frag_entry_new);
-		kfree_skb(skb);
-	}
 
 	return ret;
 }
@@ -252,12 +229,18 @@ err:
  * Returns the merged skb or NULL on error.
  */
 static struct sk_buff *
-batadv_frag_merge_packets(struct hlist_head *chain)
+batadv_frag_merge_packets(struct hlist_head *chain, struct sk_buff *skb)
 {
 	struct batadv_frag_packet *packet;
 	struct batadv_frag_list_entry *entry;
 	struct sk_buff *skb_out = NULL;
 	int size, hdr_size = sizeof(struct batadv_frag_packet);
+
+	/* Make sure incoming skb has non-bogus data. */
+	packet = (struct batadv_frag_packet *)skb->data;
+	size = ntohs(packet->total_size);
+	if (size > batadv_frag_size_limit())
+		goto free;
 
 	/* Remove first entry, as this is the destination for the rest of the
 	 * fragments.
@@ -266,9 +249,6 @@ batadv_frag_merge_packets(struct hlist_head *chain)
 	hlist_del(&entry->list);
 	skb_out = entry->skb;
 	kfree(entry);
-
-	packet = (struct batadv_frag_packet *)skb_out->data;
-	size = ntohs(packet->total_size) + hdr_size;
 
 	/* Make room for the rest of the fragments. */
 	if (pskb_expand_head(skb_out, 0, size - skb_out->len, GFP_ATOMIC) < 0) {
@@ -280,8 +260,7 @@ batadv_frag_merge_packets(struct hlist_head *chain)
 	/* Move the existing MAC header to just before the payload. (Override
 	 * the fragment header.)
 	 */
-	skb_pull(skb_out, hdr_size);
-	skb_out->ip_summed = CHECKSUM_NONE;
+	skb_pull_rcsum(skb_out, hdr_size);
 	memmove(skb_out->data - ETH_HLEN, skb_mac_header(skb_out), ETH_HLEN);
 	skb_set_mac_header(skb_out, -ETH_HLEN);
 	skb_reset_network_header(skb_out);
@@ -326,14 +305,14 @@ bool batadv_frag_skb_buffer(struct sk_buff **skb,
 	if (hlist_empty(&head))
 		goto out;
 
-	skb_out = batadv_frag_merge_packets(&head);
+	skb_out = batadv_frag_merge_packets(&head, *skb);
 	if (!skb_out)
 		goto out_err;
 
 out:
+	*skb = skb_out;
 	ret = true;
 out_err:
-	*skb = skb_out;
 	return ret;
 }
 
@@ -357,7 +336,7 @@ bool batadv_frag_skb_fwd(struct sk_buff *skb,
 	struct batadv_orig_node *orig_node_dst = NULL;
 	struct batadv_neigh_node *neigh_node = NULL;
 	struct batadv_frag_packet *packet;
-	u16 total_size;
+	uint16_t total_size;
 	bool ret = false;
 
 	packet = (struct batadv_frag_packet *)skb->data;
@@ -480,10 +459,6 @@ bool batadv_frag_send_packet(struct sk_buff *skb,
 
 	/* Eat and send fragments from the tail of skb */
 	while (skb->len > max_fragment_size) {
-		/* The initial check in this function should cover this case */
-		if (frag_header.no == BATADV_FRAG_MAX_FRAGMENTS - 1)
-			goto out_err;
-
 		skb_fragment = batadv_frag_create(skb, &frag_header, mtu);
 		if (!skb_fragment)
 			goto out_err;
@@ -494,6 +469,10 @@ bool batadv_frag_send_packet(struct sk_buff *skb,
 		batadv_send_skb_packet(skb_fragment, neigh_node->if_incoming,
 				       neigh_node->addr);
 		frag_header.no++;
+
+		/* The initial check in this function should cover this case */
+		if (frag_header.no == BATADV_FRAG_MAX_FRAGMENTS - 1)
+			goto out_err;
 	}
 
 	/* Make room for the fragment header. */

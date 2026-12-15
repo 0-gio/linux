@@ -32,6 +32,12 @@ MODULE_DESCRIPTION("SIP connection tracking helper");
 MODULE_ALIAS("ip_conntrack_sip");
 MODULE_ALIAS_NFCT_HELPER("sip");
 
+// Mason Yu. alg_onoff_20110509
+#ifdef  CONFIG_IP_NF_ALG_ONOFF
+#define PROCFS_NAME "algonoff_sip"
+ALGONOFF_INIT(sip);
+#endif
+
 #define MAX_PORTS	8
 static unsigned short ports[MAX_PORTS];
 static unsigned int ports_c;
@@ -1061,11 +1067,8 @@ static int process_sdp(struct sk_buff *skb, unsigned int protoff,
 					    &rtp_addr, htons(port), t->class,
 					    mediaoff, medialen);
 		if (ret != NF_ACCEPT) {
-			if (net_ratelimit()) {
-				nf_ct_helper_log(skb, ct,
+			nf_ct_helper_log(skb, ct,
 					 "cannot add expectation for voice");
-			}
-
 			return ret;
 		}
 
@@ -1262,10 +1265,7 @@ static int process_register_request(struct sk_buff *skb, unsigned int protoff,
 				    exp, matchoff, matchlen);
 	else {
 		if (nf_ct_expect_related(exp) != 0) {
-			if (net_ratelimit()) {
-				nf_ct_helper_log(skb, ct, "cannot add expectation");
-			}
-
+			nf_ct_helper_log(skb, ct, "cannot add expectation");
 			ret = NF_DROP;
 		} else
 			ret = NF_ACCEPT;
@@ -1440,11 +1440,8 @@ static int process_sip_request(struct sk_buff *skb, unsigned int protoff,
 		handler = &sip_handlers[i];
 		if (handler->request == NULL)
 			continue;
-		if (*datalen < handler->len + 2 ||
+		if (*datalen < handler->len ||
 		    strncasecmp(*dptr, handler->method, handler->len))
-			continue;
-		if ((*dptr)[handler->len] != ' ' ||
-		    !isalpha((*dptr)[handler->len+1]))
 			continue;
 
 		if (ct_sip_get_header(ct, *dptr, 0, *datalen, SIP_HDR_CSEQ,
@@ -1499,6 +1496,14 @@ static int sip_help_tcp(struct sk_buff *skb, unsigned int protoff,
 	s16 diff, tdiff = 0;
 	int ret = NF_ACCEPT;
 	bool term;
+
+// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	if(!algonoff_sip) {
+		printk("ACCEPT SIP PACKET!!!\n");
+		return NF_ACCEPT;
+	}
+#endif
 
 	if (ctinfo != IP_CT_ESTABLISHED &&
 	    ctinfo != IP_CT_ESTABLISHED_REPLY)
@@ -1637,6 +1642,11 @@ static void nf_conntrack_sip_fini(void)
 static int __init nf_conntrack_sip_init(void)
 {
 	int i, j, ret;
+
+	// Mason Yu. alg_onoff_20110509
+#ifdef CONFIG_IP_NF_ALG_ONOFF
+	Alg_OnOff_init_sip();
+#endif
 
 	if (ports_c == 0)
 		ports[ports_c++] = SIP_PORT;

@@ -11,22 +11,50 @@
 
 struct device;
 
+#if defined(CONFIG_HIGHMEM) 
+#include <bspmem.h>
+static inline dma_addr_t cpu_to_baddr(unsigned long cpu_addr){
+	if(cpu_addr >= ZONE2_BASE){          
+		return (cpu_addr - ZONE2_PHY);
+	}
+	else{
+		return cpu_addr;
+	}
+}
+static inline unsigned long baddr_to_cpu(dma_addr_t dma_addr){
+	if(dma_addr >= ZONE2_PHY){	
+		return (dma_addr + ZONE2_PHY);
+	}
+	else{
+		return dma_addr;
+	}
+}
+#else
+static inline dma_addr_t cpu_to_baddr(unsigned long cpu_addr){
+	return cpu_addr;
+}
+static inline unsigned long baddr_to_cpu(dma_addr_t dma_addr){
+	return dma_addr;	
+}
+#endif 
+
+
 static inline dma_addr_t plat_map_dma_mem(struct device *dev, void *addr,
 	size_t size)
 {
-	return virt_to_phys(addr);
+	return cpu_to_baddr(virt_to_phys(addr));
 }
 
 static inline dma_addr_t plat_map_dma_mem_page(struct device *dev,
 	struct page *page)
 {
-	return page_to_phys(page);
+	return cpu_to_baddr(page_to_phys(page));
 }
 
 static inline unsigned long plat_dma_addr_to_phys(struct device *dev,
 	dma_addr_t dma_addr)
 {
-	return dma_addr;
+	return baddr_to_cpu(dma_addr);
 }
 
 static inline void plat_unmap_dma_mem(struct device *dev, dma_addr_t dma_addr,
@@ -51,12 +79,6 @@ static inline int plat_device_is_coherent(struct device *dev)
 {
 	return coherentio;
 }
-
-#ifndef plat_post_dma_flush
-static inline void plat_post_dma_flush(struct device *dev)
-{
-}
-#endif
 
 #ifdef CONFIG_SWIOTLB
 static inline dma_addr_t phys_to_dma(struct device *dev, phys_addr_t paddr)

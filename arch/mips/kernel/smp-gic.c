@@ -12,16 +12,31 @@
  * option) any later version.
  */
 
-#include <linux/irqchip/mips-gic.h>
 #include <linux/printk.h>
 
+#include <asm/gic.h>
 #include <asm/mips-cpc.h>
 #include <asm/smp-ops.h>
+
+static void ipi_call_function(unsigned int cpu)
+{
+	pr_debug("CPU%d: %s cpu %d status %08x\n",
+		 smp_processor_id(), __func__, cpu, read_c0_status());
+
+	gic_send_ipi(GIC_IPI_CALL(cpu));
+}
+
+static void ipi_resched(unsigned int cpu)
+{
+	pr_debug("CPU%d: %s cpu %d status %08x\n",
+		 smp_processor_id(), __func__, cpu, read_c0_status());
+
+	gic_send_ipi(GIC_IPI_RESCHED(cpu));
+}
 
 void gic_send_ipi_single(int cpu, unsigned int action)
 {
 	unsigned long flags;
-	unsigned int intr;
 	unsigned int core = cpu_data[cpu].core;
 
 	pr_debug("CPU%d: %s cpu %d action %u status %08x\n",
@@ -31,26 +46,22 @@ void gic_send_ipi_single(int cpu, unsigned int action)
 
 	switch (action) {
 	case SMP_CALL_FUNCTION:
-		intr = plat_ipi_call_int_xlate(cpu);
+		ipi_call_function(cpu);
 		break;
 
 	case SMP_RESCHEDULE_YOURSELF:
-		intr = plat_ipi_resched_int_xlate(cpu);
+		ipi_resched(cpu);
 		break;
 
 	default:
 		BUG();
 	}
 
-	gic_send_ipi(intr);
-
 	if (mips_cpc_present() && (core != current_cpu_data.core)) {
 		while (!cpumask_test_cpu(cpu, &cpu_coherent_mask)) {
-			mips_cm_lock_other(core, 0);
 			mips_cpc_lock_other(core);
 			write_cpc_co_cmd(CPC_Cx_CMD_PWRUP);
 			mips_cpc_unlock_other();
-			mips_cm_unlock_other();
 		}
 	}
 

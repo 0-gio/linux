@@ -21,7 +21,6 @@
 #include <asm/cpu-type.h>
 #include <asm/idle.h>
 #include <asm/mipsregs.h>
-#include <avm/power/power.h>
 
 /*
  * Not all of the MIPS CPUs have the "wait" instruction available. Moreover,
@@ -47,12 +46,18 @@ static void r39xx_wait(void)
 	local_irq_enable();
 }
 
+#ifdef CONFIG_CMU
+void __weak arch_wait(void) {
+}
+#endif
+
 void r4k_wait(void)
 {
+#ifdef CONFIG_CMU
+	arch_wait();
+#endif
 	local_irq_enable();
-	avm_cpu_wait_start();
 	__r4k_wait();
-	avm_cpu_wait_info();
 }
 
 /*
@@ -64,17 +69,29 @@ void r4k_wait(void)
  */
 void r4k_wait_irqoff(void)
 {
-	avm_cpu_wait_start();
 	if (!need_resched())
+#ifdef CONFIG_CMU
+		arch_wait();
+#endif
 		__asm__(
 		"	.set	push		\n"
-		"	.set	"MIPS_ISA_ARCH_LEVEL"	\n"
+		"	.set	arch=r4000	\n"
 		"	wait			\n"
 		"	.set	pop		\n");
-	avm_cpu_wait_end();
 	local_irq_enable();
-	avm_cpu_wait_info();
 }
+
+#ifdef CONFIG_CPU_HAS_SLEEP
+static void taroko_wait(void)
+{
+	local_irq_enable();
+	__asm__(
+	"	.set push		\n"
+	"	.set noreorder		\n"
+	"	sleep			\n"
+	"	.set pop		\n");
+}
+#endif
 
 /*
  * The RM7000 variant has to handle erratum 38.	 The workaround is to not
@@ -85,7 +102,7 @@ static void rm7k_wait_irqoff(void)
 	if (!need_resched())
 		__asm__(
 		"	.set	push					\n"
-		"	.set	"MIPS_ISA_ARCH_LEVEL"				\n"
+		"	.set	arch=r4000				\n"
 		"	.set	noat					\n"
 		"	mfc0	$1, $12					\n"
 		"	sync						\n"
@@ -106,7 +123,7 @@ static void au1k_wait(void)
 	unsigned long c0status = read_c0_status() | 1;	/* irqs on */
 
 	__asm__(
-	"	.set	"MIPS_ISA_ARCH_LEVEL"			\n"
+	"	.set	arch=r4000			\n"
 	"	cache	0x14, 0(%0)		\n"
 	"	cache	0x14, 32(%0)		\n"
 	"	sync				\n"
@@ -140,16 +157,6 @@ void __init check_wait(void)
 		return;
 	}
 
-	/*
-	 * MIPSr6 specifies that masked interrupts should unblock an executing
-	 * wait instruction, and thus that it is safe for us to use
-	 * r4k_wait_irqoff. Yippee!
-	 */
-	if (cpu_has_mips_r6) {
-		cpu_wait = r4k_wait_irqoff;
-		return;
-	}
-
 	switch (current_cpu_type()) {
 	case CPU_R3081:
 	case CPU_R3081E:
@@ -171,12 +178,12 @@ void __init check_wait(void)
 	case CPU_4KEC:
 	case CPU_4KSC:
 	case CPU_5KC:
-	case CPU_5KE:
 	case CPU_25KF:
 	case CPU_PR4450:
 	case CPU_BMIPS3300:
 	case CPU_BMIPS4350:
 	case CPU_BMIPS4380:
+	case CPU_BMIPS5000:
 	case CPU_CAVIUM_OCTEON:
 	case CPU_CAVIUM_OCTEON_PLUS:
 	case CPU_CAVIUM_OCTEON2:
@@ -187,24 +194,11 @@ void __init check_wait(void)
 	case CPU_XLP:
 		cpu_wait = r4k_wait;
 		break;
-	case CPU_BMIPS5000:
-		cpu_wait = r4k_wait_irqoff;
-		break;
+
 	case CPU_RM7000:
 		cpu_wait = rm7k_wait_irqoff;
 		break;
 
-	case CPU_PROAPTIV:
-	case CPU_P5600:
-		/*
-		 * Incoming Fast Debug Channel (FDC) data during a wait
-		 * instruction causes the wait never to resume, even if an
-		 * interrupt is received. Avoid using wait at all if FDC data is
-		 * likely to be received.
-		 */
-		if (IS_ENABLED(CONFIG_MIPS_EJTAG_FDC_TTY))
-			break;
-		/* fall through */
 	case CPU_M14KC:
 	case CPU_M14KEC:
 	case CPU_24K:
@@ -212,8 +206,9 @@ void __init check_wait(void)
 	case CPU_1004K:
 	case CPU_1074K:
 	case CPU_INTERAPTIV:
+	case CPU_PROAPTIV:
+	case CPU_P5600:
 	case CPU_M5150:
-	case CPU_QEMU_GENERIC:
 		cpu_wait = r4k_wait;
 		if (read_c0_config7() & MIPS_CONF7_WII)
 			cpu_wait = r4k_wait_irqoff;
@@ -248,6 +243,14 @@ void __init check_wait(void)
 		 * disable the use of WAIT for 20Kc entirely.
 		   cpu_wait = r4k_wait;
 		 */
+		break;
+	case CPU_RLX4181:
+	case CPU_RLX5181:
+	case CPU_RLX4281:
+	case CPU_RLX5281:
+#ifdef CONFIG_CPU_HAS_SLEEP
+		cpu_wait = taroko_wait;
+#endif
 		break;
 	default:
 		break;

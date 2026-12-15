@@ -46,25 +46,7 @@
  *
  * 1 NOR Flash with 2 partitions, 1 NAND with one
  * edb7312-nor:256k(ARMboot)ro,-(root);edb7312-nand:-(home)
- *
- * ==========================================================================
- * AVM extensions
- * --------------
- *
- *  A new command line parameter 'mtdparts_ext' was introduced with
- *  same format as 'mtdparts' above.
- *
- *  The semantics of 'mtdparts' force a complete override of previously
- *  given parameters in case another 'mtdparts' entry is found.
- *
- *  All 'mtdparts_ext' entries however are appended.
- *  When the parser kicks in the first time, the kernel's 'mtdparts'
- *  is appended to the 'mtdparts_ext' collection, so that the system is fed
- *  with the complete information.
- * ==========================================================================
  */
-
-#define pr_fmt(fmt)	"mtd: " fmt
 
 #include <linux/kernel.h>
 #include <linux/slab.h>
@@ -72,6 +54,9 @@
 #include <linux/mtd/partitions.h>
 #include <linux/module.h>
 #include <linux/err.h>
+
+/* error message prefix */
+#define ERRP "mtd: "
 
 /* debug macro */
 #if 0
@@ -99,9 +84,6 @@ static struct cmdline_mtd_partition *partitions;
 static char *mtdparts;
 static char *cmdline;
 static int cmdline_parsed;
-#define AVM_MAX_MTDPARTS_EXT 64
-static const char *avm_cmdline_ext[AVM_MAX_MTDPARTS_EXT + 1] __maybe_unused;
-static unsigned int num_avm_cmdline_ext __maybe_unused;
 
 /*
  * Parse one partition definition for an MTD. Since there can be many
@@ -133,8 +115,9 @@ static struct mtd_partition * newpart(char *s,
 		s++;
 	} else {
 		size = memparse(s, &s);
-		if (!size) {
-			pr_err("partition has size 0\n");
+		if (size < PAGE_SIZE) {
+			printk(KERN_ERR ERRP "partition size too small (%llx)\n",
+			       size);
 			return ERR_PTR(-EINVAL);
 		}
 	}
@@ -159,7 +142,7 @@ static struct mtd_partition * newpart(char *s,
 		name = ++s;
 		p = strchr(name, delim);
 		if (!p) {
-			pr_err("no closing %c found in partition name\n", delim);
+			printk(KERN_ERR ERRP "no closing %c found in partition name\n", delim);
 			return ERR_PTR(-EINVAL);
 		}
 		name_len = p - name;
@@ -187,7 +170,7 @@ static struct mtd_partition * newpart(char *s,
 	/* test if more partitions are following */
 	if (*s == ',') {
 		if (size == SIZE_REMAINING) {
-			pr_err("no partitions allowed after a fill-up partition\n");
+			printk(KERN_ERR ERRP "no partitions allowed after a fill-up partition\n");
 			return ERR_PTR(-EINVAL);
 		}
 		/* more partitions follow, parse them */
@@ -235,51 +218,6 @@ static struct mtd_partition * newpart(char *s,
 	return parts;
 }
 
-#ifdef CONFIG_MTD_CMDLINE_PARTS_EXT
-static char *mtdpart_ext_build_cmdline(void)
-{
-	char *cmdline_joined;
-	unsigned int arg_n;
-	size_t len;
-
-	if (cmdline)
-		avm_cmdline_ext[num_avm_cmdline_ext++] = cmdline;
-
-	if (num_avm_cmdline_ext == 0)
-		return NULL;
-
-	len = 0;
-	for (arg_n = 0; arg_n < num_avm_cmdline_ext; ++arg_n)
-		len += strlen(avm_cmdline_ext[arg_n]);
-
-	/* Reserve room for added ';' */
-	len += num_avm_cmdline_ext - 1;
-
-	cmdline_joined = kzalloc(len + 1, GFP_KERNEL);
-	if (!cmdline_joined)
-		return ERR_PTR(-ENOMEM);
-
-	for (arg_n = 0; arg_n < num_avm_cmdline_ext; ++arg_n) {
-		if (arg_n)
-			strcat(cmdline_joined, ";");
-		strcat(cmdline_joined, avm_cmdline_ext[arg_n]);
-	}
-
-	return cmdline_joined;
-}
-
-static int __init mtdpart_setup_ext(char *s)
-{
-	if (num_avm_cmdline_ext < AVM_MAX_MTDPARTS_EXT)
-		avm_cmdline_ext[num_avm_cmdline_ext++] = s;
-	else
-		pr_err("Too many mtdparts_ext arguments, discarding arg \"%s\"\n",
-				s);
-	return 1;
-}
-__setup("mtdparts_ext=", mtdpart_setup_ext);
-#endif
-
 /*
  * Parse the command line.
  */
@@ -292,43 +230,14 @@ static int mtdpart_setup_real(char *s)
 		struct cmdline_mtd_partition *this_mtd;
 		struct mtd_partition *parts;
 		int mtd_id_len, num_parts;
-		char *p, *mtd_id, *semicol, *open_parenth;
-
-		/*
-		 * Replace the first ';' by a NULL char so strrchr can work
-		 * properly.
-		 */
-		semicol = strchr(s, ';');
-		if (semicol)
-			*semicol = '\0';
-
-		/*
-		 * make sure that part-names with ":" will not be handled as
-		 * part of the mtd-id with an ":"
-		 */
-		open_parenth = strchr(s, '(');
-		if (open_parenth)
-			*open_parenth = '\0';
+		char *p, *mtd_id;
 
 		mtd_id = s;
 
-		/*
-		 * fetch <mtd-id>. We use strrchr to ignore all ':' that could
-		 * be present in the MTD name, only the last one is interpreted
-		 * as an <mtd-id>/<part-definition> separator.
-		 */
-		p = strrchr(s, ':');
-
-		/* Restore the '(' now. */
-		if (open_parenth)
-			*open_parenth = '(';
-
-		/* Restore the ';' now. */
-		if (semicol)
-			*semicol = ';';
-
+		/* fetch <mtd-id> */
+		p = strchr(s, ':');
 		if (!p) {
-			pr_err("no mtd-id\n");
+			printk(KERN_ERR ERRP "no mtd-id\n");
 			return -EINVAL;
 		}
 		mtd_id_len = p - mtd_id;
@@ -380,7 +289,7 @@ static int mtdpart_setup_real(char *s)
 
 		/* does another spec follow? */
 		if (*s != ';') {
-			pr_err("bad character after partition (%c)\n", *s);
+			printk(KERN_ERR ERRP "bad character after partition (%c)\n", *s);
 			return -EINVAL;
 		}
 		s++;
@@ -407,18 +316,7 @@ static int parse_cmdline_partitions(struct mtd_info *master,
 
 	/* parse command line */
 	if (!cmdline_parsed) {
-		char *ext_cmdline = cmdline;
-
-#ifdef CONFIG_MTD_CMDLINE_PARTS_EXT
-		ext_cmdline = mtdpart_ext_build_cmdline();
-		if (IS_ERR(ext_cmdline))
-			return PTR_ERR(ext_cmdline);
-#endif
-		err = mtdpart_setup_real(ext_cmdline);
-
-		if (ext_cmdline != cmdline)
-			kfree(ext_cmdline);
-
+		err = mtdpart_setup_real(cmdline);
 		if (err)
 			return err;
 	}
@@ -445,15 +343,17 @@ static int parse_cmdline_partitions(struct mtd_info *master,
 			part->parts[i].size = master->size - offset;
 
 		if (offset + part->parts[i].size > master->size) {
-			pr_warn("%s: partitioning exceeds flash size, truncating\n",
-				part->mtd_id);
+			printk(KERN_WARNING ERRP
+			       "%s: partitioning exceeds flash size, truncating\n",
+			       part->mtd_id);
 			part->parts[i].size = master->size - offset;
 		}
 		offset += part->parts[i].size;
 
 		if (part->parts[i].size == 0) {
-			pr_warn("%s: skipping zero sized partition\n",
-				part->mtd_id);
+			printk(KERN_WARNING ERRP
+			       "%s: skipping zero sized partition\n",
+			       part->mtd_id);
 			part->num_parts--;
 			memmove(&part->parts[i], &part->parts[i + 1],
 				sizeof(*part->parts) * (part->num_parts - i));
@@ -482,6 +382,7 @@ static int __init mtdpart_setup(char *s)
 	cmdline = s;
 	return 1;
 }
+
 __setup("mtdparts=", mtdpart_setup);
 
 static struct mtd_part_parser cmdline_parser = {

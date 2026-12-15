@@ -11,10 +11,6 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <elf.h>
-#include <fcntl.h>
-#include <link.h>
-#include <sys/stat.h>
 
 #include "subunit.h"
 #include "utils.h"
@@ -85,13 +81,13 @@ wait:
 	return status;
 }
 
-static void sig_handler(int signum)
+static void alarm_handler(int signum)
 {
-	/* Just wake us up from waitpid */
+	/* Jut wake us up from waitpid */
 }
 
-static struct sigaction sig_action = {
-	.sa_handler = sig_handler,
+static struct sigaction alarm_action = {
+	.sa_handler = alarm_handler,
 };
 
 int test_harness(int (test_function)(void), char *name)
@@ -101,69 +97,18 @@ int test_harness(int (test_function)(void), char *name)
 	test_start(name);
 	test_set_git_version(GIT_VERSION);
 
-	if (sigaction(SIGINT, &sig_action, NULL)) {
-		perror("sigaction (sigint)");
-		test_error(name);
-		return 1;
-	}
-
-	if (sigaction(SIGALRM, &sig_action, NULL)) {
-		perror("sigaction (sigalrm)");
+	if (sigaction(SIGALRM, &alarm_action, NULL)) {
+		perror("sigaction");
 		test_error(name);
 		return 1;
 	}
 
 	rc = run_test(test_function, name);
 
-	if (rc == MAGIC_SKIP_RETURN_VALUE) {
+	if (rc == MAGIC_SKIP_RETURN_VALUE)
 		test_skip(name);
-		/* so that skipped test is not marked as failed */
-		rc = 0;
-	} else
+	else
 		test_finish(name, rc);
 
 	return rc;
-}
-
-static char auxv[4096];
-
-void *get_auxv_entry(int type)
-{
-	ElfW(auxv_t) *p;
-	void *result;
-	ssize_t num;
-	int fd;
-
-	fd = open("/proc/self/auxv", O_RDONLY);
-	if (fd == -1) {
-		perror("open");
-		return NULL;
-	}
-
-	result = NULL;
-
-	num = read(fd, auxv, sizeof(auxv));
-	if (num < 0) {
-		perror("read");
-		goto out;
-	}
-
-	if (num > sizeof(auxv)) {
-		printf("Overflowed auxv buffer\n");
-		goto out;
-	}
-
-	p = (ElfW(auxv_t) *)auxv;
-
-	while (p->a_type != AT_NULL) {
-		if (p->a_type == type) {
-			result = (void *)p->a_un.a_val;
-			break;
-		}
-
-		p++;
-	}
-out:
-	close(fd);
-	return result;
 }

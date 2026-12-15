@@ -15,61 +15,12 @@
 
 #include <linux/compiler.h>
 #include <linux/stringify.h>
-#include <asm/compiler.h>
 #include <asm/hazards.h>
 
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-#include <avm/profile/profile.h>
+#ifdef CONFIG_CPU_MIPSR2
 
-#define  _local_RET_IP_	((unsigned long)__builtin_return_address(0))
-#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)  ---*/
-
-
-#if defined(CONFIG_CPU_MIPSR2) || defined (CONFIG_CPU_MIPSR6)
-
-static inline unsigned long arch_local_irq_save(void)
-{
-	unsigned long flags;
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	unsigned long pc_addr;
-
-	asm __volatile__(
-	"	.set	push						\n"
-	"	.set	reorder						\n"
-	"	.set	noat						\n"
-	"	la %[pc_addr],  1f				        \n"
-	"1:	di	%[flags]					\n"
-	"	andi	%[flags], 1					\n"
-	"	" __stringify(__irq_disable_hazard) "			\n"
-	"	.set	pop						\n"
-	: [flags] "=r" (flags), [pc_addr] "=r" (pc_addr)
-	: /* no inputs */
-	: "memory");
-
-	avm_simple_profiling_irq_disabled(pc_addr, _local_RET_IP_,
-					  !flags,  /* old-disable-status */
-					  0x1	   /* new-disable-status */);
-#else
-	asm __volatile__(
-	"	.set	push						\n"
-	"	.set	reorder						\n"
-	"	.set	noat						\n"
-	"	di	%[flags]					\n"
-	"	andi	%[flags], 1					\n"
-	"	" __stringify(__irq_disable_hazard) "			\n"
-	"	.set	pop						\n"
-	: [flags] "=r" (flags)
-	: /* no inputs */
-	: "memory");
-#endif
-	return flags;
-}
 static inline void arch_local_irq_disable(void)
 {
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	arch_local_irq_save();
-	return;
-#endif/*--- #if defined(CONFIG_ENABLE_IRQ_PROFILING_HOOKS) ---*/
 	__asm__ __volatile__(
 	"	.set	push						\n"
 	"	.set	noat						\n"
@@ -81,21 +32,34 @@ static inline void arch_local_irq_disable(void)
 	: "memory");
 }
 
+static inline unsigned long arch_local_irq_save(void)
+{
+	unsigned long flags;
+
+	asm __volatile__(
+	"	.set	push						\n"
+	"	.set	reorder						\n"
+	"	.set	noat						\n"
+	"	di	%[flags]					\n"
+	"	andi	%[flags], 1					\n"
+	"	" __stringify(__irq_disable_hazard) "			\n"
+	"	.set	pop						\n"
+	: [flags] "=r" (flags)
+	: /* no inputs */
+	: "memory");
+
+	return flags;
+}
+
 static inline void arch_local_irq_restore(unsigned long flags)
 {
 	unsigned long __tmp1;
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
-					  0x1,		 /* old-disable-status */
-					  !(flags & 0x1) /* new-disable-status */);
-here:
-#endif
 
 	__asm__ __volatile__(
 	"	.set	push						\n"
 	"	.set	noreorder					\n"
 	"	.set	noat						\n"
-#if defined(CONFIG_IRQ_MIPS_CPU)
+#if defined(CONFIG_IRQ_CPU)
 	/*
 	 * Slow, but doesn't suffer from a relatively unlikely race
 	 * condition we're having since days 1.
@@ -121,17 +85,11 @@ here:
 
 static inline void __arch_local_irq_restore(unsigned long flags)
 {
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
-					  0x1,	         /* old-disable-status */
-					  !(flags & 0x1) /* new-disable-status */);
-here:
-#endif
 	__asm__ __volatile__(
 	"	.set	push						\n"
 	"	.set	noreorder					\n"
 	"	.set	noat						\n"
-#if defined(CONFIG_IRQ_MIPS_CPU)
+#if defined(CONFIG_IRQ_CPU)
 	/*
 	 * Slow, but doesn't suffer from a relatively unlikely race
 	 * condition we're having since days 1.
@@ -160,7 +118,28 @@ void arch_local_irq_disable(void);
 unsigned long arch_local_irq_save(void);
 void arch_local_irq_restore(unsigned long flags);
 void __arch_local_irq_restore(unsigned long flags);
-#endif /* CONFIG_CPU_MIPSR2 || CONFIG_CPU_MIPSR6 */
+#endif /* CONFIG_CPU_MIPSR2 */
+
+static inline void arch_local_irq_enable(void)
+{
+	__asm__ __volatile__(
+	"	.set	push						\n"
+	"	.set	reorder						\n"
+	"	.set	noat						\n"
+#if   defined(CONFIG_CPU_MIPSR2)
+	"	ei							\n"
+#else
+	"	mfc0	$1,$12						\n"
+	"	ori	$1,0x1f						\n"
+	"	xori	$1,0x1e						\n"
+	"	mtc0	$1,$12						\n"
+#endif
+	"	" __stringify(__irq_enable_hazard) "			\n"
+	"	.set	pop						\n"
+	: /* no outputs */
+	: /* no inputs */
+	: "memory");
+}
 
 static inline unsigned long arch_local_save_flags(void)
 {
@@ -174,35 +153,6 @@ static inline unsigned long arch_local_save_flags(void)
 	: [flags] "=r" (flags));
 
 	return flags;
-}
-
-static inline void arch_local_irq_enable(void)
-{
-#if IS_ENABLED(CONFIG_ENABLE_IRQ_PROFILING_HOOKS)
-	unsigned long flags = arch_local_save_flags();
-
-	avm_simple_profiling_irq_disabled((unsigned long)&&here, _local_RET_IP_,
-					  !(flags & 1), /* old-disable-status */
-					  0x0		/* new-disable-status */);
-here:
-#endif
-	__asm__ __volatile__(
-	"	.set	push						\n"
-	"	.set	reorder						\n"
-	"	.set	noat						\n"
-#if   defined(CONFIG_CPU_MIPSR2) || defined(CONFIG_CPU_MIPSR6)
-	"	ei							\n"
-#else
-	"	mfc0	$1,$12						\n"
-	"	ori	$1,0x1f						\n"
-	"	xori	$1,0x1e						\n"
-	"	mtc0	$1,$12						\n"
-#endif
-	"	" __stringify(__irq_enable_hazard) "			\n"
-	"	.set	pop						\n"
-	: /* no outputs */
-	: /* no inputs */
-	: "memory");
 }
 
 

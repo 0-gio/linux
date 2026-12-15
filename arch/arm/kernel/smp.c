@@ -21,16 +21,13 @@
 #include <linux/cpu.h>
 #include <linux/seq_file.h>
 #include <linux/irq.h>
-#include <linux/nmi.h>
 #include <linux/percpu.h>
 #include <linux/clockchips.h>
 #include <linux/completion.h>
 #include <linux/cpufreq.h>
 #include <linux/irq_work.h>
-#include <linux/slab.h>
 
 #include <linux/atomic.h>
-#include <asm/bugs.h>
 #include <asm/smp.h>
 #include <asm/cacheflush.h>
 #include <asm/cpu.h>
@@ -41,7 +38,6 @@
 #include <asm/mmu_context.h>
 #include <asm/pgtable.h>
 #include <asm/pgalloc.h>
-#include <asm/procinfo.h>
 #include <asm/processor.h>
 #include <asm/sections.h>
 #include <asm/tlbflush.h>
@@ -53,12 +49,6 @@
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/ipi.h>
-
-#if defined(CONFIG_AVM_FASTIRQ)
-// Fuer 'bool avm_trigger_all_cpu_backtrace(struct pt_regs *exception_regs);'
-#include <asm/avm_enh/avm_fiq.h>
-#include <avm/rte/ipi.h>
-#endif
 
 /*
  * as from 2.5, kernels no longer have an init_tasks structure
@@ -82,14 +72,13 @@ enum ipi_msg_type {
 	IPI_CPU_STOP,
 	IPI_IRQ_WORK,
 	IPI_COMPLETION,
-	IPI_CPU_BACKTRACE = 15,
 };
 
 static DECLARE_COMPLETION(cpu_running);
 
 static struct smp_operations smp_ops;
 
-void __init smp_set_ops(const struct smp_operations *ops)
+void __init smp_set_ops(struct smp_operations *ops)
 {
 	if (ops)
 		smp_ops = *ops;
@@ -97,36 +86,10 @@ void __init smp_set_ops(const struct smp_operations *ops)
 
 static unsigned long get_arch_pgd(pgd_t *pgd)
 {
-#ifdef CONFIG_ARM_LPAE
-	return __phys_to_pfn(virt_to_phys(pgd));
-#else
-	return virt_to_phys(pgd);
-#endif
+	phys_addr_t pgdir = virt_to_idmap(pgd);
+	BUG_ON(pgdir & ARCH_PGD_MASK);
+	return pgdir >> ARCH_PGD_SHIFT;
 }
-
-#if defined(CONFIG_BIG_LITTLE) && defined(CONFIG_HARDEN_BRANCH_PREDICTOR)
-static int secondary_biglittle_prepare(unsigned int cpu)
-{
-	if (!cpu_vtable[cpu])
-		cpu_vtable[cpu] = kzalloc(sizeof(*cpu_vtable[cpu]), GFP_KERNEL);
-
-	return cpu_vtable[cpu] ? 0 : -ENOMEM;
-}
-
-static void secondary_biglittle_init(void)
-{
-	init_proc_vtable(lookup_processor(read_cpuid_id())->proc);
-}
-#else
-static int secondary_biglittle_prepare(unsigned int cpu)
-{
-	return 0;
-}
-
-static void secondary_biglittle_init(void)
-{
-}
-#endif
 
 int __cpu_up(unsigned int cpu, struct task_struct *idle)
 {
@@ -134,10 +97,6 @@ int __cpu_up(unsigned int cpu, struct task_struct *idle)
 
 	if (!smp_ops.smp_boot_secondary)
 		return -ENOSYS;
-
-	ret = secondary_biglittle_prepare(cpu);
-	if (ret)
-		return ret;
 
 	/*
 	 * We need to tell the secondary core where to find
@@ -149,7 +108,7 @@ int __cpu_up(unsigned int cpu, struct task_struct *idle)
 #endif
 
 #ifdef CONFIG_MMU
-	secondary_data.pgdir = virt_to_phys(idmap_pgd);
+	secondary_data.pgdir = get_arch_pgd(idmap_pgd);
 	secondary_data.swapper_pg_dir = get_arch_pgd(swapper_pg_dir);
 #endif
 	sync_cache_w(&secondary_data);
@@ -186,11 +145,6 @@ void __init smp_init_cpus(void)
 		smp_ops.smp_init_cpus();
 }
 
-int platform_can_secondary_boot(void)
-{
-	return !!smp_ops.smp_boot_secondary;
-}
-
 int platform_can_cpu_hotplug(void)
 {
 #ifdef CONFIG_HOTPLUG_CPU
@@ -214,26 +168,13 @@ static int platform_cpu_disable(unsigned int cpu)
 	if (smp_ops.cpu_disable)
 		return smp_ops.cpu_disable(cpu);
 
-	return 0;
-}
-
-int platform_can_hotplug_cpu(unsigned int cpu)
-{
-	/* cpu_die must be specified to support hotplug */
-	if (!smp_ops.cpu_die)
-		return 0;
-
-	if (smp_ops.cpu_can_disable)
-		return smp_ops.cpu_can_disable(cpu);
-
 	/*
 	 * By default, allow disabling all CPUs except the first one,
 	 * since this is special on a lot of platforms, e.g. because
 	 * of clock tick interrupts.
 	 */
-	return cpu != 0;
+	return cpu == 0 ? -EPERM : 0;
 }
-
 /*
  * __cpu_disable runs on the processor to be shutdown.
  */
@@ -255,7 +196,7 @@ int __cpu_disable(void)
 	/*
 	 * OK - migrate IRQs away from this CPU
 	 */
-	irq_migrate_all_off_this_cpu();
+	migrate_irqs();
 
 	/*
 	 * Flush user cache and TLB mappings, and then remove this CPU
@@ -284,7 +225,7 @@ void __cpu_die(unsigned int cpu)
 		pr_err("CPU%u: cpu didn't die\n", cpu);
 		return;
 	}
-	pr_notice("CPU%u: shutdown\n", cpu);
+	printk(KERN_NOTICE "CPU%u: shutdown\n", cpu);
 
 	/*
 	 * platform_cpu_kill() is generally expected to do the powering off
@@ -294,7 +235,7 @@ void __cpu_die(unsigned int cpu)
 	 * the requesting CPU and the dying CPU actually losing power.
 	 */
 	if (!platform_cpu_kill(cpu))
-		pr_err("CPU%u: unable to kill\n", cpu);
+		printk("CPU%u: unable to kill\n", cpu);
 }
 
 /*
@@ -305,7 +246,7 @@ void __cpu_die(unsigned int cpu)
  * of the other hotplug-cpu capable cores, so presumably coming
  * out of idle fixes this.
  */
-void arch_cpu_idle_dead(void)
+void __ref cpu_die(void)
 {
 	unsigned int cpu = smp_processor_id();
 
@@ -390,8 +331,6 @@ asmlinkage void secondary_start_kernel(void)
 	struct mm_struct *mm = &init_mm;
 	unsigned int cpu;
 
-	secondary_biglittle_init();
-
 	/*
 	 * The identity mapping is uncached (strongly ordered), so
 	 * switch away from it before attempting any exclusive accesses.
@@ -412,7 +351,7 @@ asmlinkage void secondary_start_kernel(void)
 
 	cpu_init();
 
-	pr_debug("CPU%u: Booted secondary processor\n", cpu);
+	printk("CPU%u: Booted secondary processor\n", cpu);
 
 	preempt_disable();
 	trace_hardirqs_off();
@@ -435,14 +374,10 @@ asmlinkage void secondary_start_kernel(void)
 	 * before we continue - which happens after __cpu_up returns.
 	 */
 	set_cpu_online(cpu, true);
-
-	check_other_bugs();
-
 	complete(&cpu_running);
 
 	local_irq_enable();
 	local_fiq_enable();
-	local_abt_enable();
 
 	/*
 	 * OK, it's off to the idle thread for us
@@ -542,10 +477,6 @@ void show_ipi_list(struct seq_file *p, int prec)
 
 		seq_printf(p, " %s\n", ipi_types[i]);
 	}
-
-#if defined(CONFIG_AVM_FASTIRQ)
-	avm_rte_ipi_show_list(p, prec, false);
-#endif
 }
 
 u64 smp_irq_stat_cpu(unsigned int cpu)
@@ -599,7 +530,7 @@ static void ipi_cpu_stop(unsigned int cpu)
 	if (system_state == SYSTEM_BOOTING ||
 	    system_state == SYSTEM_RUNNING) {
 		raw_spin_lock(&stop_lock);
-		pr_crit("CPU%u: stopping\n", cpu);
+		printk(KERN_CRIT "CPU%u: stopping\n", cpu);
 		dump_stack();
 		raw_spin_unlock(&stop_lock);
 	}
@@ -609,10 +540,8 @@ static void ipi_cpu_stop(unsigned int cpu)
 	local_fiq_disable();
 	local_irq_disable();
 
-	while (1) {
+	while (1)
 		cpu_relax();
-		wfe();
-	}
 }
 
 static DEFINE_PER_CPU(struct completion *, cpu_completion);
@@ -642,7 +571,7 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 	struct pt_regs *old_regs = set_irq_regs(regs);
 
 	if ((unsigned)ipinr < NR_IPI) {
-		trace_ipi_entry_rcuidle(ipi_types[ipinr]);
+		trace_ipi_entry(ipi_types[ipinr]);
 		__inc_irq_stat(cpu, ipi_irqs[ipinr]);
 	}
 
@@ -694,23 +623,14 @@ void handle_IPI(int ipinr, struct pt_regs *regs)
 		irq_exit();
 		break;
 
-	case IPI_CPU_BACKTRACE:
-		irq_enter();
-		nmi_cpu_backtrace(regs);
-		irq_exit();
-		break;
-
 	default:
-#if defined(CONFIG_AVM_FASTIRQ)
-		if (avm_rte_ipi_handle(ipinr, regs) != IRQ_HANDLED)
-			pr_crit("CPU%u: Unknown IPI message 0x%x\n",
-					cpu, ipinr);
-#endif
+		printk(KERN_CRIT "CPU%u: Unknown IPI message 0x%x\n",
+		       cpu, ipinr);
 		break;
 	}
 
 	if ((unsigned)ipinr < NR_IPI)
-		trace_ipi_exit_rcuidle(ipi_types[ipinr]);
+		trace_ipi_exit(ipi_types[ipinr]);
 	set_irq_regs(old_regs);
 }
 
@@ -736,21 +656,6 @@ void smp_send_stop(void)
 
 	if (num_online_cpus() > 1)
 		pr_warn("SMP: failed to stop secondary CPUs\n");
-}
-
-/* In case panic() and panic() called at the same time on CPU1 and CPU2,
- * and CPU 1 calls panic_smp_self_stop() before crash_smp_send_stop()
- * CPU1 can't receive the ipi irqs from CPU2, CPU1 will be always online,
- * kdump fails. So split out the panic_smp_self_stop() and add
- * set_cpu_online(smp_processor_id(), false).
- */
-void panic_smp_self_stop(void)
-{
-	pr_debug("CPU %u will stop doing anything useful since another CPU has paniced\n",
-	         smp_processor_id());
-	set_cpu_online(smp_processor_id(), false);
-	while (1)
-		cpu_relax();
 }
 
 /*
@@ -812,28 +717,3 @@ static int __init register_cpufreq_notifier(void)
 core_initcall(register_cpufreq_notifier);
 
 #endif
-
-#if !defined(CONFIG_AVM_FASTIRQ)
-static void raise_nmi(cpumask_t *mask)
-{
-	/*
-	 * Generate the backtrace directly if we are running in a calling
-	 * context that is not preemptible by the backtrace IPI. Note
-	 * that nmi_cpu_backtrace() automatically removes the current cpu
-	 * from mask.
-	 */
-	if (cpumask_test_cpu(smp_processor_id(), mask) && irqs_disabled())
-		nmi_cpu_backtrace(NULL);
-
-	smp_cross_call(mask, IPI_CPU_BACKTRACE);
-}
-#endif
-
-void arch_trigger_all_cpu_backtrace(bool include_self)
-{
-#if defined(CONFIG_AVM_FASTIRQ)
-        (void)avm_trigger_all_cpu_backtrace(NULL, NULL);
-#else
-        nmi_trigger_all_cpu_backtrace(include_self, raise_nmi);
-#endif
-}

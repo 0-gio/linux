@@ -1,7 +1,6 @@
 #ifndef _UAPI_IPV6_H
 #define _UAPI_IPV6_H
 
-#include <linux/libc-compat.h>
 #include <linux/types.h>
 #include <linux/in6.h>
 #include <asm/byteorder.h>
@@ -16,19 +15,16 @@
  *	*under construction*
  */
 
-#if __UAPI_DEF_IN6_PKTINFO
+
 struct in6_pktinfo {
 	struct in6_addr	ipi6_addr;
 	int		ipi6_ifindex;
 };
-#endif
 
-#if __UAPI_DEF_IP6_MTUINFO
 struct ip6_mtuinfo {
 	struct sockaddr_in6	ip6m_addr;
 	__u32			ip6m_mtu;
 };
-#endif
 
 struct in6_ifreq {
 	struct in6_addr	ifr6_addr;
@@ -102,7 +98,7 @@ struct ipv6_destopt_hao {
 	__u8			type;
 	__u8			length;
 	struct in6_addr		addr;
-} __attribute__((packed, aligned(2)));
+} __attribute__((packed));
 
 /*
  *	IPv6 fixed header
@@ -168,13 +164,6 @@ enum {
 	DEVCONF_MLDV2_UNSOLICITED_REPORT_INTERVAL,
 	DEVCONF_SUPPRESS_FRAG_NDISC,
 	DEVCONF_ACCEPT_RA_FROM_LOCAL,
-	DEVCONF_USE_OPTIMISTIC,
-	DEVCONF_ACCEPT_RA_MTU,
-	DEVCONF_STABLE_SECRET,
-	DEVCONF_USE_OIF_ADDRS_ONLY,
-	DEVCONF_ACCEPT_RA_MIN_HOP_LIMIT,
-	DEVCONF_IGNORE_ROUTES_WITH_LINKDOWN,
-	DEVCONF_ADDR_GEN_MODE,
 	DEVCONF_MAX
 };
 

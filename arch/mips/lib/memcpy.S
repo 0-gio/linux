@@ -12,6 +12,9 @@
  * Copyright (C) 2007  Maciej W. Rozycki
  * Copyright (C) 2014 Imagination Technologies Ltd.
  *
+ * Modified for RLX processors
+ * Copyright (C) 2008-2011 Tony Wu (tonywu@realtek.com)
+ *
  * Mnemonic names for arguments to memcpy/__copy_user
  */
 
@@ -62,33 +65,6 @@
  # ensure that all of the destination buffer is overwritten to prevent
  * leaking information to user mode programs.
  */
-
-/**
- * AVM: mbahr:
- * Grosses Problem:
- * fuer memcpy und copy_from_user wird gleiche Funktion verwendet
- * die Load-Befehle werden mit Fixup-Exception-Handler "abgefangen"
- * diese duerfen aber nur bei User-Copy zuschlagen - und erfordern ein gesetztes
- * AT (entspricht src+len). Ein memcpy kann also je nach AT grosse Bereiche des Kernels zerschreiben,
- * ohne das es sofort auffaellt.
- * Absicherung:
- * Als Indicator wird bei memcpy() initial AT auf zero gesetzt und dann ein
- * BUG ausgeloest, wenn im Fixup-Exceptionhandler AT==zero
- */
-
-	.data
-bug_text1: .ascii __FILE__"\0"
-bug_text2: .ascii "memcpy\0"
-bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
-	.previous
-
-#define BUG_MEMCPY(dst, src, reg, line)  \
-	movz a0, dst, reg; \
-	movz a1, src, reg; \
-1:	teq zero, reg, 12; \
-	.section __bug_debug_table,"a";\
-	PTR	1b, bug_text1, line, bug_text2, bug_text3;\
-	.previous
 
 /*
  * Implementation
@@ -320,14 +296,9 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 	 and	t0, src, ADDRMASK
 	PREFS(	0, 2*32(src) )
 	PREFD(	1, 2*32(dst) )
-#ifndef CONFIG_CPU_MIPSR6
 	bnez	t1, .Ldst_unaligned\@
 	 nop
 	bnez	t0, .Lsrc_unaligned_dst_aligned\@
-#else
-	or	t0, t0, t1
-	bnez	t0, .Lcopy_unaligned_bytes\@
-#endif
 	/*
 	 * use delay slot for fall-through
 	 * src and dst are aligned; need to compute rem
@@ -408,7 +379,6 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 	bne	rem, len, 1b
 	.set	noreorder
 
-#ifndef CONFIG_CPU_MIPSR6
 	/*
 	 * src and dst are aligned, need to copy rem bytes (rem < NBYTES)
 	 * A loop would do only a byte at a time with possible branch
@@ -510,7 +480,6 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 	bne	len, rem, 1b
 	.set	noreorder
 
-#endif /* !CONFIG_CPU_MIPSR6 */
 .Lcopy_bytes_checklen\@:
 	beqz	len, .Ldone\@
 	 nop
@@ -538,22 +507,6 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 .Ldone\@:
 	jr	ra
 	 nop
-
-#ifdef CONFIG_CPU_MIPSR6
-.Lcopy_unaligned_bytes\@:
-1:
-	COPY_BYTE(0)
-	COPY_BYTE(1)
-	COPY_BYTE(2)
-	COPY_BYTE(3)
-	COPY_BYTE(4)
-	COPY_BYTE(5)
-	COPY_BYTE(6)
-	COPY_BYTE(7)
-	ADD	src, src, 8
-	b	1b
-	 ADD	dst, dst, 8
-#endif /* CONFIG_CPU_MIPSR6 */
 	.if __memcpy == 1
 	END(memcpy)
 	.set __memcpy, 0
@@ -588,7 +541,6 @@ bug_text3: .ascii "invalid src-addr see: dst=a0 src=a1\0"
 	LOADK	t0, THREAD_BUADDR(t0)	# t0 is just past last good address
 	 nop
 	SUB	len, AT, t0		# len number of uncopied bytes
-	BUG_MEMCPY(dst, src, AT, __LINE__)
 	bnez	t6, .Ldone\@	/* Skip the zeroing part if inatomic */
 	/*
 	 * Here's where we rely on src and dst being incremented in tandem,
@@ -716,7 +668,6 @@ LEAF(__copy_user_inatomic)
 LEAF(memcpy)					/* a0=dst a1=src a2=len */
 	move	v0, dst				/* return value */
 .L__memcpy:
-	move    AT, zero			/* AVM: mbahr: kernel space-indicator */
 FEXPORT(__copy_user)
 	li	t6, 0	/* not inatomic */
 __copy_user_common:

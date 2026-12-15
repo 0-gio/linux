@@ -19,8 +19,6 @@
  *	YOSHIFUJI Hideaki @USAGI: Remove ipv6_parse_exthdrs().
  */
 
-#define pr_fmt(fmt) "IPv6: " fmt
-
 #include <linux/errno.h>
 #include <linux/types.h>
 #include <linux/socket.h>
@@ -47,11 +45,9 @@
 #include <net/addrconf.h>
 #include <net/xfrm.h>
 #include <net/inet_ecn.h>
-#include <net/dst_metadata.h>
 
-#include <avm/pa/avm_pa.h>
 
-int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+int ip6_rcv_finish(struct sk_buff *skb)
 {
 	if (sysctl_ip_early_demux && !skb_dst(skb) && skb->sk == NULL) {
 		const struct inet6_protocol *ipprot;
@@ -60,7 +56,7 @@ int ip6_rcv_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
 		if (ipprot && ipprot->early_demux)
 			ipprot->early_demux(skb);
 	}
-	if (!skb_valid_dst(skb))
+	if (!skb_dst(skb))
 		ip6_route_input(skb);
 
 	return dst_input(skb);
@@ -103,7 +99,7 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	 * arrived via the sending interface (ethX), because of the
 	 * nature of scoping architecture. --yoshfuji
 	 */
-	IP6CB(skb)->iif = skb_valid_dst(skb) ? ip6_dst_idev(skb_dst(skb))->dev->ifindex : dev->ifindex;
+	IP6CB(skb)->iif = skb_dst(skb) ? ip6_dst_idev(skb_dst(skb))->dev->ifindex : dev->ifindex;
 
 	if (unlikely(!pskb_may_pull(skb, sizeof(*hdr))))
 		goto err;
@@ -113,7 +109,7 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	if (hdr->version != 6)
 		goto err;
 
-	IP6_ADD_STATS_BH(net, idev,
+	IP6_ADD_STATS_BH(dev_net(dev), idev,
 			 IPSTATS_MIB_NOECTPKTS +
 				(ipv6_get_dsfield(hdr) & INET_ECN_MASK),
 			 max_t(unsigned short, 1, skb_shinfo(skb)->gso_segs));
@@ -187,8 +183,7 @@ int ipv6_rcv(struct sk_buff *skb, struct net_device *dev, struct packet_type *pt
 	/* Must drop socket now because of tproxy. */
 	skb_orphan(skb);
 
-	return NF_HOOK(NFPROTO_IPV6, NF_INET_PRE_ROUTING,
-		       net, NULL, skb, dev, NULL,
+	return NF_HOOK(NFPROTO_IPV6, NF_INET_PRE_ROUTING, skb, dev, NULL,
 		       ip6_rcv_finish);
 err:
 	IP6_INC_STATS_BH(net, idev, IPSTATS_MIB_INHDRERRORS);
@@ -203,8 +198,9 @@ drop:
  */
 
 
-static int ip6_input_finish(struct net *net, struct sock *sk, struct sk_buff *skb)
+static int ip6_input_finish(struct sk_buff *skb)
 {
+	struct net *net = dev_net(skb_dst(skb)->dev);
 	const struct inet6_protocol *ipprot;
 	struct inet6_dev *idev;
 	unsigned int nhoff;
@@ -224,8 +220,7 @@ resubmit:
 	nexthdr = skb_network_header(skb)[nhoff];
 
 	raw = raw6_local_deliver(skb, nexthdr);
-	ipprot = rcu_dereference(inet6_protos[nexthdr]);
-	if (ipprot) {
+	if ((ipprot = rcu_dereference(inet6_protos[nexthdr])) != NULL) {
 		int ret;
 
 		if (ipprot->flags & INET6_PROTO_FINAL) {
@@ -281,8 +276,7 @@ discard:
 
 int ip6_input(struct sk_buff *skb)
 {
-	return NF_HOOK(NFPROTO_IPV6, NF_INET_LOCAL_IN,
-		       dev_net(skb->dev), NULL, skb, skb->dev, NULL,
+	return NF_HOOK(NFPROTO_IPV6, NF_INET_LOCAL_IN, skb, skb->dev, NULL,
 		       ip6_input_finish);
 }
 
@@ -335,10 +329,10 @@ int ip6_mc_input(struct sk_buff *skb)
 				if (offset < 0)
 					goto out;
 
-				if (ipv6_is_mld(skb, nexthdr, offset))
-					deliver = true;
+				if (!ipv6_is_mld(skb, nexthdr, offset))
+					goto out;
 
-				goto out;
+				deliver = true;
 			}
 			/* unknown RA - process it normally */
 		}
@@ -364,45 +358,4 @@ out:
 	}
 
 	return 0;
-}
-
-static void ip6_avm_pa_transmit(void *arg, struct sk_buff *skb)
-{
-	/* We can safely pass NULL as sk parameter, it is just required
-	 * to be a valid netfilter hook. The initiator, ip6_input()
-	 * passes a NULL sock because it doesn't even know the socket yet.
-	 */
-	ip6_input_finish((struct net *) arg, NULL, skb);
-}
-
-static void __init ip6_avm_pa_register(void)
-{
-	struct avm_pa_dev_info *ip6_dev = AVM_PA_NET_IP6_DEVINFO(&init_net);
-	struct avm_pa_pid_cfg cfg = {0};
-	struct avm_pa_pid_ecfg ecfg = {0};
-
-	if (!ip6_dev)
-		return;
-
-	strlcpy(cfg.name, "ipv6", sizeof(cfg.name));
-	cfg.framing = avm_pa_framing_ipdev;
-	cfg.default_mtu = 0xffff;
-	cfg.tx_func = &ip6_avm_pa_transmit;
-	cfg.tx_arg = &init_net;
-
-	if (avm_pa_dev_pid_register(ip6_dev, &cfg) < 0) {
-		pr_err("failed to register avm_pa pid %s\n", cfg.name);
-		return;
-	}
-
-	/* ip6_input_finish() needs a valid IP6CB */
-	ecfg.version = AVM_PA_PID_ECFG_VERSION;
-	ecfg.cb_start = 0;
-	ecfg.cb_len = sizeof(struct inet6_skb_parm);
-	avm_pa_pid_set_ecfg(ip6_dev->pid_handle, &ecfg);
-}
-
-void __init ip6_input_init(void)
-{
-	ip6_avm_pa_register();
 }

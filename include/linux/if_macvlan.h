@@ -29,15 +29,10 @@ struct macvtap_queue;
  * Maximum times a macvtap device can be opened. This can be used to
  * configure the number of receive queue, e.g. for multiqueue virtio.
  */
-#define MAX_MACVTAP_QUEUES	256
+#define MAX_MACVTAP_QUEUES	16
 
 #define MACVLAN_MC_FILTER_BITS	8
 #define MACVLAN_MC_FILTER_SZ	(1 << MACVLAN_MC_FILTER_BITS)
-
-/*
- * Callback for updating interface statistics for macvlan flows offloaded from host CPU.
- */
-typedef void (*macvlan_offload_stats_update_cb_t)(struct net_device *dev, struct rtnl_link_stats64 *stats, bool update_mcast_rx_stats);
 
 struct macvlan_dev {
 	struct net_device	*dev;
@@ -66,7 +61,6 @@ struct macvlan_dev {
 	struct netpoll		*netpoll;
 #endif
 	unsigned int		macaddr_count;
-	macvlan_offload_stats_update_cb_t	offload_stats_update;
 };
 
 static inline void macvlan_count_rx(const struct macvlan_dev *vlan,
@@ -76,14 +70,13 @@ static inline void macvlan_count_rx(const struct macvlan_dev *vlan,
 	if (likely(success)) {
 		struct vlan_pcpu_stats *pcpu_stats;
 
-		pcpu_stats = get_cpu_ptr(vlan->pcpu_stats);
+		pcpu_stats = this_cpu_ptr(vlan->pcpu_stats);
 		u64_stats_update_begin(&pcpu_stats->syncp);
 		pcpu_stats->rx_packets++;
 		pcpu_stats->rx_bytes += len;
 		if (multicast)
 			pcpu_stats->rx_multicast++;
 		u64_stats_update_end(&pcpu_stats->syncp);
-		put_cpu_ptr(vlan->pcpu_stats);
 	} else {
 		this_cpu_inc(vlan->pcpu_stats->rx_errors);
 	}
@@ -103,24 +96,6 @@ extern void macvlan_dellink(struct net_device *dev, struct list_head *head);
 extern int macvlan_link_register(struct rtnl_link_ops *ops);
 
 #if IS_ENABLED(CONFIG_MACVLAN)
-static inline void
-macvlan_offload_stats_update(struct net_device *dev,
-			     struct rtnl_link_stats64 *stats,
-			     bool update_mcast_rx_stats)
-{
-	struct macvlan_dev *macvlan = netdev_priv(dev);
-
-	macvlan->offload_stats_update(dev, stats, update_mcast_rx_stats);
-}
-
-static inline enum macvlan_mode
-macvlan_get_mode(struct net_device *dev)
-{
-	struct macvlan_dev *macvlan = netdev_priv(dev);
-
-	return macvlan->mode;
-}
-
 static inline struct net_device *
 macvlan_dev_real_dev(const struct net_device *dev)
 {
