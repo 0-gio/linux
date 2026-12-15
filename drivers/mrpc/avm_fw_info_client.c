@@ -2,7 +2,7 @@
 /* Copyright (C) 2022 AVM GmbH <fritzbox_info@avm.de> */
 
 #define pr_fmt(fmt) "mrpc fwinfo client: " fmt
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 #include <asm/byteorder.h>
 #include "avm_fw_info.h"
 

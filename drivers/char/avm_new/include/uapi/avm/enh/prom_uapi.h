@@ -31,6 +31,8 @@ enum avm_prom_config_type {
 	AVM_PROM_DTB_OVERLAY 	= 22,
 	AVM_PROM_FIBER 		= 23,
 	AVM_PROM_FIBER_ZIP 	= 24,
+	AVM_PROM_WLAN4 		= 25,
+	AVM_PROM_WLAN4_ZIP 	= 26,
 	AVM_PROM_MAX_TYPE,
 };
 

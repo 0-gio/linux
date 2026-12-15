@@ -36,6 +36,8 @@
 #define DTB_OVERLAY 		AVM_PROM_DTB_OVERLAY
 #define FIBER 			AVM_PROM_FIBER
 #define FIBER_ZIP 		AVM_PROM_FIBER_ZIP
+#define WLAN4 			AVM_PROM_WLAN4
+#define WLAN4_ZIP 		AVM_PROM_WLAN4_ZIP
 #define AVM_PROM_NUM_TYPES 	AVM_PROM_MAX_TYPE
 
 // While this was the on disk format, this struct is now explicitly different from the

@@ -6,7 +6,7 @@
 #include "avm_crashlog_mrpc.h"
 #include <linux/semaphore.h>
 #include <linux/module.h>
-#include <linux/mrpc/mrpc.h>
+#include <linux/mrpc.h>
 #include <avm/watchdog/watchdog.h>
 #include <avm/tffs/tffs.h>
 
@@ -67,7 +67,7 @@ static struct mrpc_procinfo crashlog_server_procs[] = {
 #endif
 };
 
-static int crashlog_server_init(void)
+static int __init crashlog_server_init(void)
 {
 	struct mrpc_server *server;
 

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # vim: set autoread filetype=make:
 #
-# Auto-generated at 1.157.1.10-release_smart24p2-v1.157.10
-# while generating for armp7
+# Auto-generated at 1.157.1.14-release_smart24p2-v1.157.14
+# while generating for atomp7
 #
-ARCH = arm
+ARCH = x86
 export ARCH
 
 # Use (cached) CC and CROSS_COMPILE from AVM's build system by default.  May be
 # overridden via command line.
-CC = armeb-buildroot-linux-gnueabi-gcc
+CC = i686-buildroot-linux-gnu-gcc
 export CC
-CROSS_COMPILE = armeb-buildroot-linux-gnueabi-
+CROSS_COMPILE = i686-buildroot-linux-gnu-
 export CROSS_COMPILE
 CONFIG_CROSS_COMPILE = $(CROSS_COMPILE)
 export CONFIG_CROSS_COMPILE
@@ -30,7 +30,7 @@ export INSTALL_HDR_PATH INSTALL_MOD_PATH
 
 EXTRA_CFLAGS = 
 
-export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.armp7
+export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.atomp7
 
 # Enable reproducibility by setting 'reproducibility' to any nonempty value;
 # defaults of KBUILD_BUILD_* and SOURCE_DATE_EPOCH match the variables that
@@ -38,20 +38,14 @@ export AVM_KCONFIG_CONFIG = avm/conf/linux-5.15.armp7
 #reproducibility = yes
 
 ifneq ($(reproducibility),)
-export SOURCE_DATE_EPOCH = 1762458712
+export SOURCE_DATE_EPOCH = 1768494417
 export KBUILD_BUILD_USER = kbuild-team
 export KBUILD_BUILD_HOST = core.avm.de
-export KBUILD_BUILD_TIMESTAMP = 2025-11-06
+export KBUILD_BUILD_TIMESTAMP = 2026-01-15
 endif
 
 # Disable diffconfig output by default.  Re-enable by un-commenting the
 # following line.
 #kgw_enable_diffconfig_output = y
-# DOCSIS_SOC is exported because it is included in $(kernelvariables_extra)
-override DOCSIS_SOC := PUMA7
-export DOCSIS_SOC
-
-# KCFLAGS is exported because it is included in $(kernelvariables_extra)
-override KCFLAGS := -mno-unaligned-access
-export KCFLAGS
+# No variables exported via $(kernelvariables_extra)
 
