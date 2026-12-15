@@ -1,4 +1,4 @@
-/*
+/* 
  * RTSP extension for IP connection tracking.
  * (C) 2003 by Tom Marshall <tmarshall at real.com>
  * based on ip_conntrack_irc.h
@@ -11,21 +11,21 @@
  * 2013-03-04: Il'inykh Sergey <sergeyi at inango-sw.com>. Inango Systems Ltd
  *	- conditional compilation for kernel 3.7
  *	- port mapping improvements
- */
+*/
 #ifndef _IP_CONNTRACK_RTSP_H
 #define _IP_CONNTRACK_RTSP_H
 
 #include <linux/version.h>
 
-// #define IP_NF_RTSP_DEBUG 1
+//#define IP_NF_RTSP_DEBUG 1
 #define IP_NF_RTSP_VERSION "0.7"
 
 #ifdef __KERNEL__
 /* port block types */
 typedef enum {
-	pb_single, /* client_port=x */
-	pb_range, /* client_port=x-y */
-	pb_discon /* client_port=x/y (rtspbis) */
+    pb_single,  /* client_port=x */
+    pb_range,   /* client_port=x-y */
+    pb_discon   /* client_port=x/y (rtspbis) */
 } portblock_t;
 
 /* We record seq number and length of rtsp headers here, all in host order. */
@@ -42,11 +42,12 @@ typedef enum {
  * multiple times in a message.  We must treat two Transport headers the
  * same as one Transport header with two entries.
  */
-struct ip_ct_rtsp_expect {
-	u_int32_t len; /* length of header block */
-	portblock_t pbtype; /* Type of port block that was requested */
-	u_int16_t loport; /* Port that was requested, low or first */
-	u_int16_t hiport; /* Port that was requested, high or second */
+struct ip_ct_rtsp_expect
+{
+    u_int32_t   len;        /* length of header block */
+    portblock_t pbtype;     /* Type of port block that was requested */
+    u_int16_t   loport;     /* Port that was requested, low or first */
+    u_int16_t   hiport;     /* Port that was requested, high or second */
 #if 0
     uint        method;     /* RTSP method */
     uint        cseq;       /* CSeq from request */
@@ -55,22 +56,18 @@ struct ip_ct_rtsp_expect {
 
 extern unsigned int (*nf_nat_rtsp_hook)(struct sk_buff *skb,
 					enum ip_conntrack_info ctinfo,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3,7,0)
 					unsigned int protoff,
+#endif
 					unsigned int matchoff,
 					unsigned int matchlen,
 					struct ip_ct_rtsp_expect *prtspexp,
 					struct nf_conntrack_expect *rtp_exp,
 					struct nf_conntrack_expect *rtcp_exp);
 
-extern unsigned int (*nf_nat_rtp_hook)(struct sk_buff *skb,
-				       struct nf_conn *ct,
-				       enum ip_conntrack_info ctinfo,
-				       __be32 rtpip,
-				       u_int16_t rtp_srcport);
-
-#define RTSP_PORT 554
-#define RTSP_PORT1 8554
+#define RTSP_PORT   554
 
 #endif /* __KERNEL__ */
 
 #endif /* _IP_CONNTRACK_RTSP_H */
+

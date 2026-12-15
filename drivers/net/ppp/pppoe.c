@@ -25,7 +25,7 @@
  *		in pppoe_release.
  * 051000 :	Initialization cleanup.
  * 111100 :	Fix recvmsg.
- * 050101 :	Fix PADT procesing.
+ * 050101 :	Fix PADT processing.
  * 140501 :	Use pppoe_rcv_core to handle all backlog. (Alexey)
  * 170701 :	Do not lock_sock with rwlock held. (DaveM)
  *		Ignore discovery frames if user has socket
@@ -51,6 +51,10 @@
  *
  * License:
  */
+/* 
+ * Includes Intel Corporation's changes/modifications dated: [11/07/2011].
+* Changed/modified portions - Copyright © [2011], Intel Corporation.
+*/
 
 #include <linux/string.h>
 #include <linux/module.h>
@@ -84,6 +88,11 @@
 #define PPPOE_HASH_SIZE (1 << PPPOE_HASH_BITS)
 #define PPPOE_HASH_MASK	(PPPOE_HASH_SIZE - 1)
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+int ti_pp_ppp_vpid_info = 0;
+int ti_pp_ppp_sid = 0;
+#endif //CONFIG_TI_PACKET_PROCESSOR
+
 static int __pppoe_xmit(struct sock *sk, struct sk_buff *skb);
 
 static const struct proto_ops pppoe_ops;
@@ -96,7 +105,7 @@ struct pppoe_net {
 	 * we could use _single_ hash table for all
 	 * nets by injecting net id into the hash but
 	 * it would increase hash chains and add
-	 * a few additional math comparations messy
+	 * a few additional math comparisons messy
 	 * as well, moreover in case of SMP less locking
 	 * controversy here
 	 */
@@ -119,8 +128,6 @@ static inline bool stage_session(__be16 sid)
 
 static inline struct pppoe_net *pppoe_pernet(struct net *net)
 {
-	BUG_ON(!net);
-
 	return net_generic(net, pppoe_net_id);
 }
 
@@ -440,10 +447,6 @@ static int pppoe_rcv(struct sk_buff *skb, struct net_device *dev,
 	if (pskb_trim_rcsum(skb, len))
 		goto drop;
 
-	/*drop packect not for onu when pppoe-relay is on and session id is the same as ppp wan*/
-	if (strstr(dev->name, "nas") && memcmp(dev->dev_addr, eth_hdr(skb)->h_dest, ETH_ALEN))
-		goto drop;
-
 	ph = pppoe_hdr(skb);
 	pn = pppoe_pernet(dev_net(dev));
 
@@ -504,10 +507,6 @@ static int pppoe_disc_rcv(struct sk_buff *skb, struct net_device *dev,
 
 	ph = pppoe_hdr(skb);
 	if (ph->code != PADT_CODE)
-		goto abort;
-
-	/*drop PADT packect not for onu which will cause sock state ZOMBIE when pppoe-relay is on and session id is the same as ppp wan*/
-	if (strstr(dev->name, "nas") && memcmp(dev->dev_addr, eth_hdr(skb)->h_dest, ETH_ALEN))
 		goto abort;
 
 	pn = pppoe_pernet(dev_net(dev));
@@ -680,6 +679,14 @@ static int pppoe_connect(struct socket *sock, struct sockaddr *uservaddr,
 		if (!dev)
 			goto err_put;
 
+#ifdef CONFIG_TI_PACKET_PROCESSOR
+        /* Save the VPID information block from the Parent PID. This
+         * will be used for creating the VPID by the Packet Processor
+         * when the PPPoX interface is actually created. Also save the PPP 
+         * session id so that it can be communicated to the HIL PP for its use. */
+        ti_pp_ppp_vpid_info = (int)&dev->vpid_block;       
+        ti_pp_ppp_sid = sp->sa_addr.pppoe.sid;
+#endif //CONFIG_TI_PACKET_PROCESSOR
 		po->pppoe_dev = dev;
 		po->pppoe_ifindex = dev->ifindex;
 		pn = pppoe_pernet(net);
@@ -982,8 +989,32 @@ static int pppoe_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	return __pppoe_xmit(sk, skb);
 }
 
+static int pppoe_fill_forward_path(struct net_device_path_ctx *ctx,
+				   struct net_device_path *path,
+				   const struct ppp_channel *chan)
+{
+	struct sock *sk = (struct sock *)chan->private;
+	struct pppox_sock *po = pppox_sk(sk);
+	struct net_device *dev = po->pppoe_dev;
+
+	if (sock_flag(sk, SOCK_DEAD) ||
+	    !(sk->sk_state & PPPOX_CONNECTED) || !dev)
+		return -1;
+
+	path->type = DEV_PATH_PPPOE;
+	path->encap.proto = htons(ETH_P_PPP_SES);
+	path->encap.id = be16_to_cpu(po->num);
+	memcpy(path->encap.h_dest, po->pppoe_pa.remote, ETH_ALEN);
+	memcpy(ctx->daddr, po->pppoe_pa.remote, ETH_ALEN);
+	path->dev = ctx->dev;
+	ctx->dev = dev;
+
+	return 0;
+}
+
 static const struct ppp_channel_ops pppoe_chan_ops = {
 	.start_xmit = pppoe_xmit,
+	.fill_forward_path = pppoe_fill_forward_path,
 };
 
 static int pppoe_recvmsg(struct socket *sock, struct msghdr *m,
@@ -1120,8 +1151,6 @@ static const struct proto_ops pppoe_ops = {
 	.poll		= datagram_poll,
 	.listen		= sock_no_listen,
 	.shutdown	= sock_no_shutdown,
-	.setsockopt	= sock_no_setsockopt,
-	.getsockopt	= sock_no_getsockopt,
 	.sendmsg	= pppoe_sendmsg,
 	.recvmsg	= pppoe_recvmsg,
 	.mmap		= sock_no_mmap,

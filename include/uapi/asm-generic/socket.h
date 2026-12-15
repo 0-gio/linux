@@ -119,9 +119,12 @@
 
 #define SO_DETACH_REUSEPORT_BPF 68
 
-#define SO_TYPE_TRAFFIC (69)
+#define SO_PREFER_BUSY_POLL	69
+#define SO_BUSY_POLL_BUDGET	70
 
-#define SO_TYPE_COPY_SKB_MARK (70)
+#define SO_NETNS_COOKIE		71
+
+#define SO_BUF_LOCK		72
 
 #if !defined(__KERNEL__)
 

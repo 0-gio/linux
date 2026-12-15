@@ -11,7 +11,7 @@ config MTD_CFI
 	  AMD and other flash manufactures that provides a universal method
 	  for probing the capabilities of flash devices. If you wish to
 	  support any device that is CFI-compliant, you need to enable this
-	  option. Visit <http://www.amd.com/products/nvd/overview/cfi.html>
+	  option. Visit <https://www.amd.com/products/nvd/overview/cfi.html>
 	  for more information on CFI.
 
 config MTD_JEDECPROBE
@@ -208,12 +208,6 @@ config MTD_CFI_STAA
 
 config MTD_CFI_UTIL
 	tristate
-
-config MTD_SPIFLASH
-	tristate "Support for SPIFLASH on TC3162/TC3262/ECONET"
-	depends on (MIPS_TC3162 || MIPS_TC3162U || MIPS_TC3262 || ARCH_ECONET)
-	help
-	  This option enables basic support for SPIFLASH on TC3162 chip.
 
 config MTD_RAM
 	tristate "Support for RAM chips in bus mapping"

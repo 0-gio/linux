@@ -26,7 +26,6 @@
 #include <net/netfilter/nf_conntrack_helper.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include <linux/netfilter/nf_conntrack_sip.h>
-#include "ecnt_netfilter.h"
 
 #define HELPER_NAME "sip"
 
@@ -51,7 +50,7 @@ module_param(sip_direct_signalling, int, 0600);
 MODULE_PARM_DESC(sip_direct_signalling, "expect incoming calls from registrar "
 					"only (default 1)");
 
-static int sip_direct_media __read_mostly = 0;
+static int sip_direct_media __read_mostly = 1;
 module_param(sip_direct_media, int, 0600);
 MODULE_PARM_DESC(sip_direct_media, "Expect Media streams between signalling "
 				   "endpoints only (default 1)");
@@ -1541,9 +1540,6 @@ static int sip_help_tcp(struct sk_buff *skb, unsigned int protoff,
 	    ctinfo != IP_CT_ESTABLISHED_REPLY)
 		return NF_ACCEPT;
 
-	if (ECNT_RETURN == ecnt_nf_conntrack_sip_help_tcp_inline_hook(skb, ct))
-		return NF_ACCEPT;
-
 	/* No Data ? */
 	th = skb_header_pointer(skb, protoff, sizeof(_tcph), &_tcph);
 	if (th == NULL)
@@ -1621,9 +1617,6 @@ static int sip_help_udp(struct sk_buff *skb, unsigned int protoff,
 	/* No Data ? */
 	dataoff = protoff + sizeof(struct udphdr);
 	if (dataoff >= skb->len)
-		return NF_ACCEPT;
-
-	if (ECNT_RETURN == ecnt_nf_conntrack_sip_help_udp_inline_hook(skb, ct))
 		return NF_ACCEPT;
 
 	nf_ct_refresh(ct, skb, sip_timeout * HZ);

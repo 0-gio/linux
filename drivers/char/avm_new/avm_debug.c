@@ -40,7 +40,6 @@
 
 #include <avm/compat/misc.h>
 #include <avm/sammel/debug.h>
-#include <avm/enh/cycles.h> /* avm_get_cycles() */
 
 #if defined(CONFIG_SMP) && defined(CONFIG_MIPS)
 #include <asm/yield_context.h>
@@ -50,6 +49,7 @@
 #include <linux/kmsg_dump.h>
 
 #include <linux/cdev.h>
+#include <asm/mach_avm.h>
 
 #include "avm_sammel.h"
 #include "avm_debug.h"

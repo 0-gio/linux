@@ -859,11 +859,6 @@ static __avm_reset_init int get_reboot_status(const struct avm_pltfm_reset_statu
 			goto no_mailbox;
 		return 0;
 	}
-	if (ret == -ENOENT) {
-		pr_notice("No mailbox with reboot status found, defaulting to RS_POWERON\n");
-		ri = get_reboot_info_struct(RS_POWERON);
-		goto rs_poweron;
-	}
 	if (ret) {
 		pr_err("Error reading reboot status: %d\n", ret);
 		return ret;

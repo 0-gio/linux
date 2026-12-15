@@ -13,43 +13,13 @@ obj-$(CONFIG_USB_DWC3)		+= dwc3/
 obj-$(CONFIG_USB_DWC2)		+= dwc2/
 obj-$(CONFIG_USB_ISP1760)	+= isp1760/
 
+obj-$(CONFIG_USB_CDNS_SUPPORT)	+= cdns3/
 obj-$(CONFIG_USB_CDNS3)		+= cdns3/
+obj-$(CONFIG_USB_CDNSP_PCI)	+= cdns3/
 
 obj-$(CONFIG_USB_MON)		+= mon/
 obj-$(CONFIG_USB_MTU3)		+= mtu3/
 
-ifneq ($(strip $(CONFIG_TCSUPPORT_MUH_TEST)),)
-ifneq ($(strip $(CONFIG_TCSUPPORT_CPU_EN7581)),)
-obj-$(CONFIG_USB_XHCI_HCD)  += ../../../$(KERNEL_USB_EXT_DIR)/drivers/usb_ext/host/mtk_test/
-else
-obj-$(CONFIG_USB_XHCI_HCD)  += host/mtk_test/
-endif
-else
-ifneq ($(strip $(CONFIG_TCSUPPORT_USBHOST)),)
-ifneq ($(strip $(CONFIG_TCSUPPORT_CPU_EN7580) $(CONFIG_TCSUPPORT_CPU_EN7528) $(CONFIG_TCSUPPORT_CPU_EN7523)),)
-MTK_DR_M3U_HCD = ../usb_ext
-obj-$(CONFIG_PCI)       += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_EHCI_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_ISP116X_HCD)   += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_OHCI_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_UHCI_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_FHCI_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_XHCI_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_SL811_HCD) += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_ISP1362_HCD)   += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_U132_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_R8A66597_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_HWA_HCD)   += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_ISP1760_HCD)   += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_IMX21_HCD) += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_FSL_MPH_DR_OF) += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_FUSBH200_HCD)  += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_FOTG210_HCD)   += $(MTK_DR_M3U_HCD)/mu3h/
-obj-$(CONFIG_USB_MAX3421_HCD)   += $(MTK_DR_M3U_HCD)/mu3h/
-#ifeq ($(strip $(CONFIG_TCSUPPORT_CPU_ARMV8)),)
-# obj-$(CONFIG_USB)       += $(MTK_DR_M3U_HCD)/mu3_phy/
-#endif
-else
 obj-$(CONFIG_USB_PCI)		+= host/
 obj-$(CONFIG_USB_EHCI_HCD)	+= host/
 obj-$(CONFIG_USB_ISP116X_HCD)	+= host/
@@ -61,17 +31,9 @@ obj-$(CONFIG_USB_SL811_HCD)	+= host/
 obj-$(CONFIG_USB_ISP1362_HCD)	+= host/
 obj-$(CONFIG_USB_U132_HCD)	+= host/
 obj-$(CONFIG_USB_R8A66597_HCD)	+= host/
-obj-$(CONFIG_USB_HWA_HCD)	+= host/
-obj-$(CONFIG_USB_IMX21_HCD)	+= host/
 obj-$(CONFIG_USB_FSL_USB2)	+= host/
 obj-$(CONFIG_USB_FOTG210_HCD)	+= host/
 obj-$(CONFIG_USB_MAX3421_HCD)	+= host/
-endif
-else
-MTK_DR_M3U_HCD = ../usb_ext
-obj-y += $(MTK_DR_M3U_HCD)/mu3_phy/mtk-phy_hook_patch.o
-endif
-endif
 
 obj-$(CONFIG_USB_C67X00_HCD)	+= c67x00/
 
