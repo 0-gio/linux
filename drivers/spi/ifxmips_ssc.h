@@ -33,36 +33,16 @@
 #include <linux/interrupt.h>
 #include <linux/sched.h>
 #include <linux/completion.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,26)
 #include <linux/semaphore.h>
+#else
+#include <asm/semaphore.h>
+#endif
 #include <common_routines.h>
 #include <ifx_ssc.h>
 
 #define IFX_SSC_WAKELIST_INIT(queue) \
     init_waitqueue_head(&queue)
-
-#define IFX_SSC_WAIT_EVENT_TIMEOUT(queue, event, flags, timeout) \
-    do {                                                         \
-        wait_event_interruptible_timeout((queue),                \
-            test_bit((event), &(flags)), (timeout));            \
-        clear_bit((event), &(flags));                            \
-    }while (0)
-
-/* Wait queue has no address symbol in this macro 
- * interruptible_sleep_on() possibly cause lost-wakeup issue
- * wait_event_interruptible is robust for multiple events
- */
-#define IFX_SSC_WAIT_EVENT(queue, event, flags)       \
-    do {                                              \
-        wait_event_interruptible((queue),            \
-            test_bit((event), &(flags)));            \
-        clear_bit((event), &(flags));                \
-    }while (0)
-
-#define IFX_SSC_WAKEUP_EVENT(queue, event, flags)     \
-    do {                                              \
-        set_bit((event), &(flags));                   \
-        wake_up_interruptible(&(queue));              \
-    }while (0)
 
 #define IFX_SSC_IRQ_LOCK_INIT(port, _name)        spin_lock_init(&((port)->ssc_irq_lock))                    
 #define IFX_SSC_IRQ_LOCK_DESTROY(port)
@@ -75,7 +55,7 @@
 
 
 #define IFX_SSC_SEM_INIT(sem)   \
-    init_MUTEX(&(sem))
+    sema_init(&sem, 1)
 
 #define IFX_SSC_SEM_LOCK(sem)   \
     down(&(sem))
@@ -193,14 +173,14 @@ struct ifx_ssc_statistics {
     u32 txUnErr;     /*!< TX Underrun error */
     u32 rxOvErr;     /*!< RX Overflow error */
     u32 rxUnErr;     /*!< RX Underrun error */
-    u32 rxBytes;     /*!< Received bytes */
-    u32 txBytes;     /*!< Transmitted bytes */
-    u32 txFifo;      /*!< Transmit transactions in FIFO */
-    u32 txDma;       /*!< Transmit transactions in DMA */
-    u32 txDmaBytes;  /*!< Transmit bytes in DMA mode */
-    u32 rxFifo;      /*!< Receive transactions in FIFO */
-    u32 rxDma;       /*!< Receive transactions in FIFO */
-    u32 rxDmaBytes;  /*!< Receive bytes in DMA mode */
+    u64 rxBytes;     /*!< Received bytes */
+    u64 txBytes;     /*!< Transmitted bytes */
+    u64 txFifo;      /*!< Transmit transactions in FIFO */
+    u64 txDma;       /*!< Transmit transactions in DMA */
+    u64 txDmaBytes;  /*!< Transmit bytes in DMA mode */
+    u64 rxFifo;      /*!< Receive transactions in FIFO */
+    u64 rxDma;       /*!< Receive transactions in FIFO */
+    u64 rxDmaBytes;  /*!< Receive bytes in DMA mode */
 };
 
 
@@ -237,23 +217,24 @@ struct ssc_device;
 */
 typedef struct IFX_SSC_QUEUE {
     struct ssc_device *dev;         /*!< Back pointer to SSC client device */
-    int               request_lock; /*!< Indicates this queue locked or not */
-    atomic_t          isqueued;     /*!< Only one entry is allowed per device 
+    atomic_t          is_handled;     /*!< Only one entry is allowed per device 
                                         shared between tasklet and kernel thread
                                     */
     char              *txbuf;       /*!< Transmission buffer snapshot */
-    int               txsize;       /*!< Transmission size snaphot */
+    unsigned           txsize;      /*!< Transmission size snaphot */
     char              *rxbuf;       /*!< Reception buffer snapshot */
-    int               rxsize;       /*!< Receptin size snapshot */
-    int               exchange_bytes; /*!< Transmit/Received bytes for callback function */
+    unsigned           rxsize;      /*!< Receptin size snapshot */
     IFX_SSC_HANDL_TYPE_t       handle_type; /*!< Sync/Async handle type */
-    IFX_SSC_ASYNC_CALLBACK_t   callback;    /*!< Async API callback function */
-    TAILQ_ENTRY(IFX_SSC_QUEUE) q_next;      /*!< Used if it works as queue header */
+    int is_last;
+    struct chain_queue_head *chain;
+    struct list_head list;
+    struct semaphore sync_sema;
 }IFX_SSC_QUEUE_t;
 /* @} */
 enum {
     IFX_SSC_DIR_RX = 0,
     IFX_SSC_DIR_TX,
+    IFX_SSC_DIR_TXRX,
 };
 
 enum {
@@ -265,14 +246,15 @@ enum {
   \brief SSC bus device statistics
  */
 struct ifx_ssc_device_stats {
-    u32 rxBytes;      /*!< Received bytes */
-    u32 txBytes;      /*!< Transmitted bytes */
+    u64 rxBytes;      /*!< Received bytes */
+    u64 txBytes;      /*!< Transmitted bytes */
     u32 dup_qentries; /*!< Duplicated qentry error */
     u32 context_err;  /*!< Context error */
     u32 frag_err;     /*!< Fragment error */
     u32 handler_err;  /*!< Handler error */
-    u32 enqueue;      /*!< enqueue times */
-    u32 dequeue;      /*!< dequeue times */
+    u32 dlx_err;      /*!< Duplex error */
+    u64 enqueue;      /*!< enqueue times */
+    u64 dequeue;      /*!< dequeue times */
     /* More ... */
 };
 
@@ -280,7 +262,8 @@ struct ifx_ssc_device_stats {
     \brief ssc device structure defintion
 */
 typedef struct ssc_device {
-    char                            dev_name[IFX_SSC_MAX_DEVNAME]; 
+    char                            dev_name[IFX_SSC_MAX_DEVNAME];
+    int                             duplex;
     struct ifx_ssc_port             *port;     /* back pointer */
     TAILQ_ENTRY(ssc_device)         dev_entry;
     IFX_SSC_CONFIGURE_t             conn_id;
@@ -300,13 +283,28 @@ typedef struct ssc_device {
 
 typedef TAILQ_HEAD( ,ssc_device) ssc_devq_t;
 
-typedef TAILQ_HEAD(, IFX_SSC_QUEUE) ssc_dataq_t;
+
+/* Structure for transmit word */
+typedef union ifx_ssc_txd {
+    struct {
+        u8 byte[4];
+    }txd_byte;
+    u32 txd_word;
+}ifx_ssc_txd_t;
+
+/* Structure for receive word */
+typedef union ifx_ssc_rxd {
+    struct {
+        unsigned char byte[4];
+    }rxd_byte;
+    unsigned int rxd_word;
+}ifx_ssc_rxd_t;
 
 /*!
   \brief SSC Hardware logical port
  */
 struct ifx_ssc_port {
-    unsigned char __iomem	  *membase;  /* Virtual */
+    unsigned char __iomem     *membase;  /* Virtual */
     unsigned long             mapbase;   /* Physical */
     struct ifx_ssc_hwopts     opts;
     struct ifx_ssc_statistics stats;
@@ -345,20 +343,17 @@ struct ifx_ssc_port {
                                        * big memory in reception
                                        */
 
-    IFX_SSC_QUEUE_t      *lock_qentry; /* XXX, protection? */
-    IFX_SSC_QUEUE_t      *serve_qentry;/* Only in its own tasklet or kernel thread */
-    ssc_dataq_t          ssc_asyncq;   /* Async queue header */
-    ssc_dataq_t          ssc_syncq[IFX_SSC_PRIO_MAX]; /* Sync queue header */
+    TAILQ_HEAD(, chain_queue_head) ssc_syncq[IFX_SSC_PRIO_MAX];	/* Sync queue header */
     spinlock_t           q_lock;        /* on three queues */
     int                  ssc_thread;
     int                  ssc_fake_irq;
     spinlock_t           ssc_irq_lock;
     atomic_t             dma_wait_state;
-    wait_queue_head_t    ssc_thread_wait;
+    struct semaphore kthread_sema;
+	struct task_struct  *ssc_kthread;
     struct completion    thread_done;
 #define IFX_SSC_THREAD_EVENT       1
 
-    pid_t                ssc_pid;
     int                  ssc_cs_locked;  /* Done in the same tasklet or thread only */
     struct tasklet_struct ssc_txrxq;
     /* HW WAR DMA buffer */
@@ -370,10 +365,37 @@ struct ifx_ssc_port {
     struct ctl_table_header    *port_sysctl_header;
     struct ctl_table           *port_sysctls;
 #endif  /* CONFIG_SYSCTL */
-    u32                  tx_fifo_size;
-    u32                  rx_fifo_size;
+    u32                  tx_fifo_size_words; /* in dwords */
+    u32                  rx_fifo_size_words; /* in dwords */
+    u32                  tx_fifo_size_bytes;
+    u32                  rx_fifo_size_bytes;
+    u32                  dma_is_in_half_duplex;
 };
 
+enum ifx_ssc_commands {
+	IFX_SSC_CMD_READ = 0x03,
+	IFX_SSC_CMD_FAST_READ  = 0x0b,
+	IFX_SSC_CMD_RDID = 0x9f,
+	IFX_SSC_CMD_WREN = 0x06,
+	IFX_SSC_CMD_WRDI = 0x04,
+	IFX_SSC_CMD_BE4K = 0x20,    // AVM/TKL: 4k sector erase
+	IFX_SSC_CMD_SE = 0xd8,
+	IFX_SSC_CMD_BE = 0xc7,
+	IFX_SSC_CMD_PP = 0x02,
+	IFX_SSC_CMD_RDSR = 0x05,
+	IFX_SSC_CMD_WRSR = 0x01,
+	IFX_SSC_CMD_DP = 0xb9,
+	IFX_SSC_CMD_RES = 0xab,
+};
+
+enum ifx_ssc_status_register {
+	IFX_SSC_STATUS_REG_SRWD = 1 << 7,
+	IFX_SSC_STATUS_REG_BP2 = 1 << 4,
+	IFX_SSC_STATUS_REG_BP1 = 1 << 3,
+	IFX_SSC_STATUS_REG_BP0 = 1 << 2,
+	IFX_SSC_STATUS_REG_WEL = 1 << 1,
+	IFX_SSC_STATUS_REG_WIP = 1 << 0,
+};
 
 #endif /* IFXMIPS_SSC_H */
 

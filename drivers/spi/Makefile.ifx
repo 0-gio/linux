@@ -1,8 +1,13 @@
-obj-$(CONFIG_IFX_SPI)               += ifxmips_ssc_drv.o
-ifxmips_ssc_drv-objs :=             ifxmips_ssc.o
-ifxmips_ssc_drv-$(CONFIG_IFX_PMCU)   += ifxmips_ssc_pm.o
+$(obj)/%.o: KBUILD_CFLAGS += -Wextra
+
+# AVM HSC: 14.07.15
+#obj-$(CONFIG_IFX_SPI)               += ifxmips_ssc_drv.o
+#ifxmips_ssc_drv-objs :=             ifxmips_ssc.o
+#ifxmips_ssc_drv-$(CONFIG_IFX_PMCU)   += ifxmips_ssc_pm.o
+obj-$(CONFIG_IFX_PMCU)              += ifxmips_ssc_pm.o
 obj-$(CONFIG_IFX_SPI_EEPROM)        += ifxmips_eeprom.o
-obj-$(CONFIG_IFX_SPI_FLASH)         += ifxmips_sflash.o
+#obj-$(CONFIG_IFX_SPI_FLASH)         += ifxmips_sflash.o
+obj-$(CONFIG_IFX_SPI_FLASH)         += ifxmips_avm_sflash.o
 obj-$(CONFIG_IFX_SPI_AT45_FLASH)    += ifxmips_sflash_at45.o
 
 obj-$(CONFIG_IFX_USIF_SPI)          += ifxmips_usif_spi_drv.o

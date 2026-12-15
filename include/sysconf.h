@@ -1,1 +1,0 @@
-../fusiv_src/kernel/ap_code/inc/sysconf.h

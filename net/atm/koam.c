@@ -1,8 +1,9 @@
-/* 06/02/2008 MK Fixed F4 oam. Modified ifx_find_atm_vcc() */
+/* 06/02/2008 MK Fixed F4 oam. Modified find_atm_vcc() */
 /* 06/19/2008 CZ Fixed oam infinite loop if DSL conn is down */
 
 
-#include <linux/autoconf.h>
+#include <generated/autoconf.h>
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kmod.h>
 #include <linux/net.h>		/* struct socket, struct proto_ops */
@@ -23,13 +24,13 @@
 #include <asm/atomic.h>
 #include <asm/poll.h>
 
-struct ifx_koam_cell {
+struct koam_cell {
 	unsigned char cell[52];
 	unsigned int pid;
 };
-#define IFX_KOAM_CELL_SIZE	sizeof(struct ifx_koam_cell)
+#define KOAM_CELL_SIZE	sizeof(struct koam_cell)
 
-struct ifx_atm_cell_header {
+struct atm_cell_header {
 #ifdef CONFIG_CPU_LITTLE_ENDIAN
 	struct {
 		u32 clp 	:1;	// Cell Loss Priority
@@ -50,16 +51,16 @@ struct ifx_atm_cell_header {
 
 };
 
-#define KOAM_CELL_HEADER_SIZE	sizeof(struct ifx_atm_cell_header)
+#define KOAM_CELL_HEADER_SIZE	sizeof(struct atm_cell_header)
 #define OAM_TYPE_FN             (KOAM_CELL_HEADER_SIZE+0)
 
-static struct sock *ifx_koam_sock = NULL;
-static unsigned int ifx_koam_upid = 0;
+static struct sock *koam_sock = NULL;
+static unsigned int koam_upid = 0;
 
-static int ifx_push_oam_internal(struct atm_vcc *atmvcc, void *cell);
-static int ifx_oam_failure(void *cell, int cmdId);
+static int push_oam_internal(struct atm_vcc *atmvcc, void *cell);
+static int oam_failure(void *cell, int cmdId);
 
-static struct atm_vcc *ifx_find_atm_vcc(u32 vpi, u32 vci)
+static struct atm_vcc *find_atm_vcc(u32 vpi, u32 vci)
 {
 	struct atm_vcc *vcc = NULL;
 	struct sock *atm_sock = NULL;
@@ -98,105 +99,100 @@ static struct atm_vcc *ifx_find_atm_vcc(u32 vpi, u32 vci)
 	return atm_sk(atm_sock);
 }
 
-static void ifx_koam_rcv(struct sk_buff *skb)
+static void koam_rcv_skb(struct sk_buff *skb)
 {
-	struct ifx_koam_cell *pCell;
-	struct ifx_atm_cell_header *cell_header;
+	struct koam_cell *pCell;
+	struct atm_cell_header *cell_header;
 	struct atm_vcc *vcc;
-	u32 vpi, pti;
+	u32 vpi;
 	u32 vci;
 
-	pCell = (struct ifx_koam_cell *) skb->data;
-	cell_header = (struct ifx_atm_cell_header*) pCell->cell;
+	pCell = (struct koam_cell *)skb->data;
+	cell_header = (struct atm_cell_header*)pCell->cell;
 
 	vpi = (u32)(cell_header->bit.vpi);
 	vci = (u32)(cell_header->bit.vci);
-	pti = (u32)(cell_header->bit.pti);
-
-	ifx_koam_upid = pCell->pid;
-	if (vpi == 0 && vci == 0)
-	{
-		return;
+	
+	koam_upid = pCell->pid;
+	if (vpi == 0 && vci == 0) {
+		printk(KERN_ERR "userspace registering PID\n");
+		goto SEND_OAM_END;
 	}
-	vcc = ifx_find_atm_vcc(vpi, vci);
-	if (!vcc)
-	{
-		if (ifx_oam_failure(pCell, 8))
-		{ /* cmdId 8: No vcc */
+	vcc =find_atm_vcc(vpi, vci);
+	if(!vcc){
+		if (oam_failure(pCell, 8)) { /* cmdId 8: No vcc */
 			printk(KERN_ERR "oam error: No vcc for vpi=%d, vci=%d\n", vpi, vci);
 		}
-		return;
+		goto SEND_OAM_END;
 	}
-	if(vcc->dev->ops->send_oam(vcc, pCell->cell, 0))
-	{
-		if (ifx_oam_failure(pCell, 7))
-		{ /* cmdId 7: No ppe conn */
+	if(vcc->dev->ops->send_oam(vcc, pCell->cell, 0)){
+		if (oam_failure(pCell, 7)) { /* cmdId 7: No ppe conn */
 			printk(KERN_ERR "oam error: send driver fail \n");
-			return;
 		}
 	}
-
+SEND_OAM_END:
 	return;
 }
 
-static int ifx_push_oam_internal(struct atm_vcc *atmvcc, void *cell)
+static int push_oam_internal(struct atm_vcc *atmvcc, void *cell)
 {
 	struct sk_buff *skb;
 	int status=0;
 
-	if(!ifx_koam_upid){
-		return -1;
-	}
-	if(!find_task_by_vpid(ifx_koam_upid)){
+	if(!koam_upid){
 		return -1;
 	}
 
-	skb = alloc_skb(IFX_KOAM_CELL_SIZE, GFP_ATOMIC);
+	skb = alloc_skb(KOAM_CELL_SIZE, GFP_ATOMIC);
+	if (!skb){
+		printk(KERN_ERR "[%s] skb alloc failed \n", __func__);
+		return -1;
+	}
 
-	skb_put(skb, IFX_KOAM_CELL_SIZE);
-	memcpy(skb->data, (u8 *)cell, IFX_KOAM_CELL_SIZE);
+	skb_put(skb, KOAM_CELL_SIZE);
+	memcpy(skb->data, (u8 *)cell, KOAM_CELL_SIZE);
 
-	status = netlink_unicast(ifx_koam_sock, skb, ifx_koam_upid, MSG_DONTWAIT);
+	status = netlink_unicast(koam_sock, skb, koam_upid, MSG_DONTWAIT);
 	if (status < 0){
 		printk(KERN_ERR " koam send fail \n");
-		kfree_skb(skb);
 		return -1;
 	}
-	
 	return 0;
 }
 
-extern int (*ifx_push_oam_pfn)(struct atm_vcc *atmvcc, void *cell);
+extern int (*push_oam_pfn)(struct atm_vcc *atmvcc, void *cell);
 
-static __init int ifx_koam_init(void)
+static __init int koam_init(void)
 {
-	
-	printk("Initializing koam module\n");
-	
-	netlink_set_nonroot(NETLINK_USERSOCK, NL_NONROOT_RECV);
-	ifx_koam_sock = netlink_kernel_create(&init_net, NETLINK_USERSOCK, 0, ifx_koam_rcv, NULL, THIS_MODULE);
-	if (!ifx_koam_sock) {
-		printk("ERROR: could not initialize koam\n");
+	struct netlink_kernel_cfg cfg = {
+		.groups         = 0, 
+		.input          = koam_rcv_skb,
+		.cb_mutex       = NULL,
+		.flags          = NL_CFG_F_NONROOT_RECV,
+	};
+	koam_sock = netlink_kernel_create(&init_net, NETLINK_USERSOCK, &cfg);
+	if (!koam_sock) {
 		return -1;
 	}
-	ifx_push_oam_pfn = ifx_push_oam_internal;
+	push_oam_pfn = push_oam_internal;
+	printk("KOAM is loaded successfully.\n");
 	return 0;
 }
 
-static __exit void ifx_koam_exit(void)
+static __exit void koam_exit(void)
 {
-	sock_release(ifx_koam_sock->sk_socket);
-	ifx_push_oam_pfn = NULL;
+	sock_release(koam_sock->sk_socket);
+	push_oam_pfn = NULL;
 	return;
 }
 
-static int ifx_oam_failure(void *cell, int cmdId)
+static int oam_failure(void *cell, int cmdId)
 {
-	struct ifx_koam_cell *pCell;
-	struct ifx_atm_cell_header *cell_header;
+	struct koam_cell *pCell;
+	struct atm_cell_header *cell_header;
 		
-	pCell = (struct ifx_koam_cell *)cell;
-	cell_header = (struct ifx_atm_cell_header*)pCell->cell;
+	pCell = (struct koam_cell *)cell;
+	cell_header = (struct atm_cell_header*)pCell->cell;
    			    
 	/* construct command failure */
 	pCell->cell[OAM_TYPE_FN] = 0x18; /* oam cell */
@@ -207,13 +203,13 @@ static int ifx_oam_failure(void *cell, int cmdId)
 
 	cell_header->bit.vci = 0; /* 0 for command */
 
-	if (ifx_push_oam_internal(NULL, (void *)pCell)) {
+	if (push_oam_internal(NULL, (void *)pCell)) {
 		printk(KERN_ERR "oam error: could not send failure\n");
 		return -1;
 	}
 	return 0;
 }
 
-module_init(ifx_koam_init);
-module_exit(ifx_koam_exit);
+module_init(koam_init);
+module_exit(koam_exit);
 MODULE_LICENSE("GPL");

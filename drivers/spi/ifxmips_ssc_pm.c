@@ -35,14 +35,11 @@
 #ifndef EXPORT_SYMTAB
 #define EXPORT_SYMTAB
 #endif
-#ifndef AUTOCONF_INCLUDED
-#include <linux/config.h>
-#endif /* AUTOCONF_INCLUDED */
+#include <linux/kconfig.h>
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/kernel.h>
-#include <asm/system.h>
 
 /* Project header */
 #include <ifx_types.h>
@@ -50,6 +47,7 @@
 #include <common_routines.h>
 #include <ifx_pmcu.h>
 #include "ifxmips_ssc.h"
+#include "ifxmips_ssc_pm.h"
 
 /** 
  * \fn static IFX_PMCU_RETURN_t ifx_ssc_pmcu_state_change(IFX_PMCU_STATE_t pmcuState)
@@ -92,7 +90,7 @@ ifx_ssc_pmcu_state_change(IFX_PMCU_STATE_t pmcuState)
  * \ingroup IFX_SSC_PM
  */
 static IFX_PMCU_RETURN_t 
-ifx_ssc_pmcu_state_get(IFX_PMCU_STATE_t *pmcuState)
+ifx_ssc_pmcu_state_get(IFX_PMCU_STATE_t *pmcuState __maybe_unused)
 {
     return IFX_PMCU_RETURN_SUCCESS;
 }
@@ -109,7 +107,9 @@ ifx_ssc_pmcu_state_get(IFX_PMCU_STATE_t *pmcuState)
  * \ingroup IFX_SSC_PM
  */
 static IFX_PMCU_RETURN_t 
-ifx_ssc_pmcu_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
+ifx_ssc_pmcu_prechange(IFX_PMCU_MODULE_t pmcuModule __maybe_unused,
+		       IFX_PMCU_STATE_t newState __maybe_unused,
+		       IFX_PMCU_STATE_t oldState __maybe_unused)
 {
     return IFX_PMCU_RETURN_SUCCESS;
 }
@@ -126,7 +126,9 @@ ifx_ssc_pmcu_prechange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, 
  * \ingroup IFX_SSC_PM
  */
 static IFX_PMCU_RETURN_t 
-ifx_ssc_pmcu_postchange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState, IFX_PMCU_STATE_t oldState)
+ifx_ssc_pmcu_postchange(IFX_PMCU_MODULE_t pmcuModule __maybe_unused,
+			IFX_PMCU_STATE_t newState __maybe_unused,
+			IFX_PMCU_STATE_t oldState __maybe_unused)
 {
     return IFX_PMCU_RETURN_SUCCESS;
 }
@@ -139,8 +141,7 @@ ifx_ssc_pmcu_postchange(IFX_PMCU_MODULE_t pmcuModule, IFX_PMCU_STATE_t newState,
  * \return none
  * \ingroup IFX_SSC_PM
  */
-void
-ifx_ssc_pmcu_init(struct ifx_ssc_port *port)
+void ifx_ssc_pmcu_init(struct ifx_ssc_port *port __maybe_unused)
 {
     IFX_PMCU_REGISTER_t pmcuRegister;
 
@@ -166,8 +167,7 @@ ifx_ssc_pmcu_init(struct ifx_ssc_port *port)
  * \return none
  * \ingroup IFX_SSC_PM
  */
-void
-ifx_ssc_pmcu_exit(struct ifx_ssc_port *port)
+void ifx_ssc_pmcu_exit(struct ifx_ssc_port *port __maybe_unused)
 {
     IFX_PMCU_REGISTER_t pmcuUnRegister;
 

@@ -1,3 +1,12 @@
+/**
+ * Copyright (C) 2006-2014 Ikanos Communications.
+ * 
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation. 
+ */
+
+
 EXPORT_FUNC(get_version0)
 EXPORT_FUNC(getc0)
 EXPORT_FUNC(tstc0)

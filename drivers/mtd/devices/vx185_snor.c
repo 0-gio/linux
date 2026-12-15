@@ -28,6 +28,10 @@
 #include <asm/unaligned.h>
 #include <asm/mach-fusiv/vx185_snor.h>
 
+#if defined(CONFIG_TFFS_DEV_LEGACY) || defined(CONFIG_TFFS_DEV_MTDNOR)
+#include <avm/tffs/tffs.h>
+#endif
+
 #define DRIVER_DESC     "Ikanos VX185 SPI NOR Flash driver"
 #define DRIVER_NAME		"vx185_snor"
 #define DRIVER_VERSION  "0.0.1"
@@ -35,7 +39,8 @@
 #define RX_FIFO_SIZE    64
 #define TX_FIFO_SIZE    64
 
-struct flash_layout {
+struct flash_layout
+{
     unsigned int size;
     unsigned int block_size;
     unsigned int sector_size;
@@ -46,23 +51,24 @@ struct flash_layout {
 #define MANUFACT_ID_SPANSION 0x01
 
 struct flash_layout layout_macronix = {
-        .size           = 16 << 20,
-        .block_size     = 64 << 10,
-        .sector_size    = 4 << 10,
-        .page_size      = 256
+    .size = 16 << 20,
+    .block_size = 64 << 10,
+    .sector_size = 4 << 10,
+    .page_size = 256
 };
 
 struct flash_layout layout_spansion = {
-        .size           = 4 << 20,
-        .block_size     = 64 << 10,
-        .sector_size    = 64 << 10,
-        .page_size      = 256
+    .size = 4 << 20,
+    .block_size = 64 << 10,
+    .sector_size = 64 << 10,
+    .page_size = 256
 };
 
 struct flash_layout *layout;
 
 /* serial flash command table */
-struct sflash_cmd_table {
+struct sflash_cmd_table
+{
     unsigned char r; /* read */
     unsigned char fr; /* fast read */
     unsigned char dfr; /* dual fast read */
@@ -83,42 +89,42 @@ struct sflash_cmd_table {
 
 /* default serial flash command table */
 static const struct sflash_cmd_table macronix_cmd_table =
-{
-    .r      = 0x03,
-    .fr     = 0x0b,
-    .dfr    = 0x0b, /* No dual read support */
-    .rdid   = 0x9f,
-    .wren   = 0x06,
-    .wrdi   = 0x04,
-    .se     = 0x20,
-    .be     = 0xd8,
-    .ce     = 0xc7,
-    .pp     = 0x02,
-    .rdsr   = 0x05,
-    .wrsr   = 0x01,
-    .dp     = 0xb9,
-    .rd     = 0xab,
-    .res    = 0xab
-};
+        {
+            .r = 0x03,
+            .fr = 0x0b,
+            .dfr = 0x0b, /* No dual read support */
+            .rdid = 0x9f,
+            .wren = 0x06,
+            .wrdi = 0x04,
+            .se = 0x20,
+            .be = 0xd8,
+            .ce = 0xc7,
+            .pp = 0x02,
+            .rdsr = 0x05,
+            .wrsr = 0x01,
+            .dp = 0xb9,
+            .rd = 0xab,
+            .res = 0xab
+        };
 
 static const struct sflash_cmd_table spansion_cmd_table =
-{
-    .r      = 0x03,
-    .fr     = 0x0b,
-    .dfr    = 0x0b,    /* No dual read support */
-    .rdid   = 0x9f,
-    .wren   = 0x06,
-    .wrdi   = 0x04,
-    .se     = 0xd8,
-    .be     = 0xd8,
-    .ce     = 0xc7,
-    .pp     = 0x02,
-    .rdsr   = 0x05,
-    .wrsr   = 0x01,
-    .dp     = 0xb9,
-    .rd     = 0xab,
-    .res    = 0xab
-};
+        {
+            .r = 0x03,
+            .fr = 0x0b,
+            .dfr = 0x0b, /* No dual read support */
+            .rdid = 0x9f,
+            .wren = 0x06,
+            .wrdi = 0x04,
+            .se = 0xd8,
+            .be = 0xd8,
+            .ce = 0xc7,
+            .pp = 0x02,
+            .rdsr = 0x05,
+            .wrsr = 0x01,
+            .dp = 0xb9,
+            .rd = 0xab,
+            .res = 0xab
+        };
 
 static const struct sflash_cmd_table *cmd_table;
 
@@ -128,26 +134,55 @@ static struct resource *spi_tx_fifo;
 static void __iomem *registers_ptr;
 static void __iomem *rx_ptr;
 static void __iomem *tx_ptr;
+static struct vx185_snor_ctx ctx;
 
 static void vx185_snor_wait(void);
 static int vx185_snor_sector_erase(u_int32_t addr, unsigned char cmd);
 static int vx185_snor_wren(void);
 static int vx185_snor_rdsr(unsigned int *sr);
 
-static DECLARE_MUTEX(vx185_snor_sem);
-static unsigned int panic_mode = 0;
+static DEFINE_SEMAPHORE(vx185_snor_sem);
+
+#if defined(CONFIG_TFFS_DEV_LEGACY) || defined (CONFIG_TFFS_DEV_MTDNOR)
+
+static struct mtd_info *panic_reinit(struct mtd_info *mtd)
+{
+    struct mtd_info *tmp, *master;
+
+    if(mtd == NULL || ctx.mtd == NULL){
+        return NULL;
+    }
+
+    pr_err("[%s]Called for mtd %s\n", __func__, mtd->name);
+
+    tmp = mtd;
+    do{
+        master = tmp;
+        tmp = get_mtd_part_master(master);
+    }while(tmp != NULL);
+
+    if(master == NULL || master != ctx.mtd){
+        return NULL;
+    }
+
+    ctx.panic_mode = 1;
+
+    return mtd;
+}
+
+#endif
 
 /* GLOBAL FUNCTIONS */
 static void vx185_snor_spi_down(void)
 {
-    if(!panic_mode){
+    if(ctx.panic_mode == 0){
         down(&vx185_snor_sem);
     }
 }
 
 static void vx185_snor_spi_up(void)
 {
-    if(!panic_mode){
+    if(ctx.panic_mode == 0){
         up(&vx185_snor_sem);
     }
 }
@@ -164,7 +199,8 @@ static int vx185_snor_rdsr(unsigned int *sr)
     reg &= ~SPI0_GLOB_CONFIG_PD;
     iowrite32(reg, registers_ptr + VX185_SPI0_GLOB_CONFIG_OFF);
 
-    iowrite32((cmd_table->rdsr & SPI0_SPI_INSTR_MASK), registers_ptr + VX185_SPI0_SPI_INSTR_OFF);
+    iowrite32((cmd_table->rdsr & SPI0_SPI_INSTR_MASK),
+              registers_ptr + VX185_SPI0_SPI_INSTR_OFF);
 
     iowrite32(1, registers_ptr + VX185_SPI0_BLOCK_SIZE_OFF);
 
@@ -188,7 +224,7 @@ static int vx185_snor_rdsr(unsigned int *sr)
     if(ioread32(registers_ptr + VX185_SPI0_INT_STATUS_OFF) & SPI0_INT_TRNF_ERR){
         status = -EFAULT;
         pr_err("[%s] Reading RSR failed!\n", __func__);
-    } else {
+    }else{
         *sr = ioread32(registers_ptr + VX185_SPI0_DEV_RSR_OFF) & 0xff;
     }
 
@@ -209,7 +245,7 @@ static void vx185_snor_reset_fifos(void)
 
     while(!(ioread32(registers_ptr + VX185_SPI0_STATUS_OFF) & SPI0_STATUS_RF_RST_DONE)){
 //        pr_err("[%s] Waiting for RX_FIFO reset completion\n", __func__);
-        if(!panic_mode){
+        if(ctx.panic_mode == 0){
             schedule();
         }
     }
@@ -228,7 +264,7 @@ static void vx185_snor_reset_fifos(void)
 
     while(!(ioread32(registers_ptr + VX185_SPI0_STATUS_OFF) & SPI0_STATUS_TF_RST_DONE)){
 //        pr_err("[%s] Waiting for TX_FIFO reset completion\n", __func__);
-        if(!panic_mode){
+        if(ctx.panic_mode == 0){
             schedule();
         }
     }
@@ -249,9 +285,9 @@ static int vx185_snor_erase(struct mtd_info *mtd, struct erase_info *instr)
     end = start + instr->len - 1;
 
     // we need to erase whole sectors
-    end |= (layout->sector_size -1);
+    end |= (layout->sector_size - 1);
 
-    if (end >= mtd->size){
+    if(end >= mtd->size){
         return -EINVAL;
     }
 
@@ -259,9 +295,8 @@ static int vx185_snor_erase(struct mtd_info *mtd, struct erase_info *instr)
     instr->state = MTD_ERASING;
     instr->fail_addr = MTD_FAIL_ADDR_UNKNOWN;
 
-
-    do {
-        sec_start = start & ~(layout->sector_size -1);
+    do{
+        sec_start = start & ~(layout->sector_size - 1);
         blk_start = start & ~(layout->block_size - 1);
         blk_end = blk_start | (layout->block_size - 1);
 
@@ -270,7 +305,7 @@ static int vx185_snor_erase(struct mtd_info *mtd, struct erase_info *instr)
             pr_debug("[%s] Erasing Block %#x\n", __func__, blk_start);
             status = vx185_snor_sector_erase(blk_start, cmd_table->be);
             start += layout->block_size;
-        } else {
+        }else{
             pr_debug("[%s] Erasing Sector %#x\n", __func__, sec_start);
             status = vx185_snor_sector_erase(sec_start, cmd_table->se);
             start += layout->sector_size;
@@ -279,7 +314,7 @@ static int vx185_snor_erase(struct mtd_info *mtd, struct erase_info *instr)
             instr->fail_addr = sec_start;
             instr->state = MTD_ERASE_FAILED;
         }
-    } while (start < end && status == 0);
+    }while(start < end && status == 0);
 
     if(status == 0){
         instr->state = MTD_ERASE_DONE;
@@ -287,18 +322,17 @@ static int vx185_snor_erase(struct mtd_info *mtd, struct erase_info *instr)
 
     vx185_snor_spi_up();
 
-    if (instr->callback) {
+    if(instr->callback){
         instr->callback(instr);
     }
 
     return 0;
 }
 
-
 static int vx185_snor_read_real(struct mtd_info *mtd, loff_t from, size_t len,
-                                size_t *retlen ,u_char *buf)
+        size_t *retlen, u_char *buf)
 {
-    u_int32_t mybuf[RX_FIFO_SIZE / sizeof(u_int32_t)] __attribute__ ((aligned (__BIGGEST_ALIGNMENT__))) ;
+    u_int32_t mybuf[RX_FIFO_SIZE / sizeof(u_int32_t)] __attribute__ ((aligned (__BIGGEST_ALIGNMENT__)));
     volatile u_int32_t reg, int_status, received;
 
     if(len > RX_FIFO_SIZE){
@@ -313,7 +347,6 @@ static int vx185_snor_read_real(struct mtd_info *mtd, loff_t from, size_t len,
     reg &= ~(SPI0_GLOB_CONFIG_PD | SPI0_GLOB_CONFIG_AHB_RESP_CTRL_MASK);
     reg |= (SPI0_GLOB_CONFIG_CE | SPI0_GLOB_CONFIG_SPI_CLK_POL);
     iowrite32(reg, registers_ptr + VX185_SPI0_GLOB_CONFIG_OFF);
-
 
     vx185_snor_reset_fifos();
 
@@ -352,31 +385,44 @@ static int vx185_snor_read_real(struct mtd_info *mtd, loff_t from, size_t len,
         return -EIO;
     }
 
-
     received = 0;
-    while(!(ioread32(registers_ptr + VX185_SPI0_INT_STATUS_OFF) & SPI0_INT_RF_EMPTY) && (received < ARRAY_SIZE(mybuf))){
+    while(!(ioread32(registers_ptr + VX185_SPI0_INT_STATUS_OFF) & SPI0_INT_RF_EMPTY)
+            && (received < ARRAY_SIZE(mybuf))){
+#if 0
+        if(received % 16 == 0){
+            pr_err("[%s] ", __func__);
+        }
+#endif
         mybuf[received] = ioread32(rx_ptr);
+#if 0
+        pr_err("%08x ", mybuf[received]);
+        if(received % 16 == 15){
+            pr_err("\n");
+        }
+#endif
         ++received;
     }
+#if 0
+    pr_err("\n");
+#endif
 
     if(received > 0){
         memcpy(buf, &(mybuf[0]), len);
     }
-
 
     *retlen = len;
     return 0;
 }
 
 static int vx185_snor_read(struct mtd_info *mtd, loff_t from, size_t len,
-                            size_t *retlen ,u_char *buf)
+        size_t *retlen, u_char *buf)
 {
     int result;
     size_t chunkread, chunk, remainder, done;
 
     *retlen = 0;
 
-    if (len == 0){
+    if(len == 0){
         return 0;
     }
 
@@ -415,8 +461,7 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
     size_t total, chunksize;
     int result;
     u_int32_t reg, int_status, sent, padding, rdsr;
-    u_int32_t mybuf[TX_FIFO_SIZE  / sizeof(u_int32_t)] __attribute__ ((aligned (__BIGGEST_ALIGNMENT__))) ;
-
+    u_int32_t mybuf[TX_FIFO_SIZE / sizeof(u_int32_t)] __attribute__ ((aligned (__BIGGEST_ALIGNMENT__)));
 
     *retlen = 0;
 
@@ -424,9 +469,7 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
 
     do{
         result = vx185_snor_rdsr(&rdsr);
-    } while(result == 0 && (rdsr & SPI0_DEV_RSR_WIP));
-
-//    pr_err("[%s] rdsr: %#x\n", __func__, rdsr);
+    }while(result == 0 && (rdsr & SPI0_DEV_RSR_WIP));
 
     if(rdsr < 0){
         return result;
@@ -442,7 +485,6 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
     vx185_snor_wait();
 
     result = vx185_snor_rdsr(&rdsr);
-//    pr_err("[%s] rdsr: %#x\n", __func__, rdsr);
 
     vx185_snor_wait();
 
@@ -466,7 +508,6 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
 
     vx185_snor_reset_fifos();
 
-
     iowrite32((SPI0_INT_TRNF_ERR | SPI0_INT_TF_FULL), registers_ptr + VX185_SPI0_INT_EN_OFF);
 
     total = 0;
@@ -476,14 +517,14 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
     if(sizeof(mybuf) <= (len - total)){
         chunksize = ARRAY_SIZE(mybuf);
         padding = 0;
-    } else {
+    }else{
         // round up size to the next complete word
         chunksize = (len - total) / sizeof(mybuf[0]);
         padding = (len - total) % sizeof(mybuf[0]);
         if(padding != 0){
             ++chunksize;
             padding = sizeof(mybuf[0]) - padding;
-//            pr_err("[%s] padding: %d\n", __func__, padding);
+            pr_debug("[%s] padding: %d\n", __func__, padding);
         }
     }
 
@@ -492,10 +533,23 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
     iowrite32(0, registers_ptr + VX185_SPI0_STATUS_OFF);
     iowrite32(0, registers_ptr + VX185_SPI0_INT_STATUS_OFF);
     sent = 0;
-    while(sent < chunksize && !(ioread32(registers_ptr + VX185_SPI0_INT_STATUS_OFF) & SPI0_INT_TF_FULL)){
+    while(sent < chunksize
+            && !(ioread32(registers_ptr + VX185_SPI0_INT_STATUS_OFF) & SPI0_INT_TF_FULL)){
+#if 0
+        if(sent % 16 == 0){
+            pr_err("[%s] ", __func__);
+        }
+        pr_err("%08x ", mybuf[sent]);
+        if(sent % 16 == 15){
+            pr_err("\n");
+        }
+#endif
         iowrite32(mybuf[sent], tx_ptr);
         ++sent;
     }
+#if 0
+    pr_err("\n");
+#endif
 
     reg = ioread32(registers_ptr + VX185_SPI0_PORT_CONFIG_OFF);
     reg |= SPI0_PORT_CONFIG_START;
@@ -516,7 +570,7 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
 
     do{
         result = vx185_snor_rdsr(&rdsr);
-    } while(result == 0 && (rdsr & (SPI0_DEV_RSR_WIP | SPI0_DEV_RSR_WEL)));
+    }while(result == 0 && (rdsr & (SPI0_DEV_RSR_WIP | SPI0_DEV_RSR_WEL)));
 
     if(rdsr & SPI0_DEV_RSR_WEL){
         return -EAGAIN;
@@ -527,14 +581,13 @@ static int vx185_snor_write_page(loff_t to, size_t len, size_t *retlen, const u_
     return result;
 }
 
-static int vx185_snor_write (struct mtd_info *mtd, loff_t to, size_t len,
-                             size_t *retlen, const u_char *buf)
+static int vx185_snor_write(struct mtd_info *mtd, loff_t to, size_t len,
+        size_t *retlen, const u_char *buf)
 {
     int total, chunksize, result, tries;
     size_t written;
     u_int32_t addr, page_offset;
     u_char *mem;
-    u_char foo[TX_FIFO_SIZE];
 
     if(to + len >= mtd->size){
         return -EINVAL;
@@ -544,9 +597,9 @@ static int vx185_snor_write (struct mtd_info *mtd, loff_t to, size_t len,
     result = 0;
     total = 0;
     tries = 0;
-    while(total < len && result == 0 && tries < 3) {
-        mem       = (u_char *)(buf + total);
-        addr      = to  + total;
+    while(total < len && result == 0 && tries < 3){
+        mem = (u_char *) (buf + total);
+        addr = to + total;
 
         page_offset = addr & (layout->page_size - 1);
         chunksize = min((layout->page_size - page_offset), (len - total));
@@ -573,14 +626,12 @@ static int vx185_snor_write (struct mtd_info *mtd, loff_t to, size_t len,
     return result;
 }
 
-static void vx185_snor_wait()
+static void vx185_snor_wait(void)
 {
-    unsigned int status, port_cfg;
-
     while(   (ioread32(registers_ptr + VX185_SPI0_STATUS_OFF) & SPI0_STATUS_BUSY)
           || (ioread32(registers_ptr + VX185_SPI0_PORT_CONFIG_OFF) & SPI0_PORT_CONFIG_START))
     {
-        if(!panic_mode){
+        if(ctx.panic_mode == 0){
             schedule();
         }
     }
@@ -600,7 +651,8 @@ static int vx185_snor_wren(void)
     reg &= ~SPI0_GLOB_CONFIG_PD;
     iowrite32(reg, registers_ptr + VX185_SPI0_GLOB_CONFIG_OFF);
 
-    iowrite32((cmd_table->wren & SPI0_SPI_INSTR_MASK), registers_ptr + VX185_SPI0_SPI_INSTR_OFF);
+    iowrite32((cmd_table->wren & SPI0_SPI_INSTR_MASK),
+              registers_ptr + VX185_SPI0_SPI_INSTR_OFF);
 
     iowrite32(0, registers_ptr + VX185_SPI0_BLOCK_SIZE_OFF);
 
@@ -713,7 +765,9 @@ static int vx185_snor_sector_erase(u_int32_t addr, unsigned char cmd)
     vx185_snor_wait();
 
     do{
-        msleep(1);
+        if(ctx.panic_mode == 0){
+            msleep(1);
+        }
         status = vx185_snor_rdsr(&rdsr);
     }while(status == 0 && (rdsr & SPI0_DEV_RSR_WIP));
 
@@ -725,34 +779,34 @@ static int vx185_snor_sector_erase(u_int32_t addr, unsigned char cmd)
     return status;
 }
 
-static int __init vx185_snor_init (void);
+static int __init vx185_snor_init(void);
 static void __exit vx185_snor_exit(void);
-static int __devinit vx185_snor_probe(struct platform_device *pdev);
-static int __devexit vx185_snor_remove(struct platform_device *pdev);
+static int vx185_snor_probe(struct platform_device *pdev);
+static int vx185_snor_remove(struct platform_device *pdev);
 
 /* driver device registration */
 static struct platform_driver vx185_snor_driver = {
-    .probe      = vx185_snor_probe,
-    .remove     = __devexit_p(vx185_snor_remove),
-    .driver     = {
-        .name   = DRIVER_NAME,
-        .owner  = THIS_MODULE,
+    .probe = vx185_snor_probe,
+    .remove = vx185_snor_remove,
+    .driver = {
+        .name = DRIVER_NAME,
+        .owner = THIS_MODULE,
     },
 };
 
-static int __init vx185_snor_init (void)
+static int __init vx185_snor_init(void)
 {
-    u_int32_t gpio_func;
-
     pr_info("%s, Version %s (c) 2012 AVM GmbH.\n", DRIVER_DESC, DRIVER_VERSION);
 
-    spi_registers = request_mem_region(VX185_SPI0_BASE, sizeof(struct __vx185_spi0_regs), "vx185_snor_io");
+    spi_registers = request_mem_region(VX185_SPI0_BASE, sizeof(struct __vx185_spi0_regs),
+                                       "vx185_snor_io");
     if(spi_registers == NULL){
         pr_err("[%s] request_mem_region for spi_rx_fifo failed!\n", __func__);
         return -EFAULT;
     }
 
-    registers_ptr = ioremap_nocache(spi_registers->start, (spi_registers->end - spi_registers->start + 1));
+    registers_ptr = ioremap_nocache(spi_registers->start,
+                                    (spi_registers->end - spi_registers->start + 1));
     if(registers_ptr == NULL){
         pr_err("[%s] ioremap_nocache for registers_ptr failed!\n", __func__);
         release_mem_region(VX185_SPI0_BASE, sizeof(struct __vx185_spi0_regs));
@@ -797,23 +851,9 @@ static int __init vx185_snor_init (void)
         return -EFAULT;
     }
 
+    vx185_snor_reset_fifos();
 
-    pr_err("[%s] regs: %p rx_ptr: %p tx_ptr: %p\n", __func__, registers_ptr, rx_ptr, tx_ptr);
-
-#if 0
-    gpio_func = IKS_REG_R32(VX185_GPIO_MODE1);
-    gpio_func &= ~((VX185_GPIO_MODE_OS << 0) | (VX185_GPIO_MODE_OS << 2) | (VX185_GPIO_MODE_OS << 4));
-    gpio_func |= (VX185_GPIO_MODE_OD << 0) | (VX185_GPIO_MODE_OD << 2)| (VX185_GPIO_MODE_OD << 4);
-    IKS_REG_W32(gpio_func, VX185_GPIO_MODE1);
-
-    gpio_func = IKS_REG_R32(VX185_GPIO_ALTFUNC_VAL);
-    gpio_func |= 1 << 3;
-    IKS_REG_W32(gpio_func, VX185_GPIO_ALTFUNC_VAL);
-
-    gpio_func = IKS_REG_R32(VX185_GPIO_ALTFUNC_SEL);
-    gpio_func |= (VX185_GPIO_ALTFUNC_SFLASH_CS | VX185_GPIO_ALTFUNC_SFLASH_HOLD | VX185_GPIO_ALTFUNC_SFLASH_WP);
-    IKS_REG_W32(gpio_func, VX185_GPIO_ALTFUNC_SEL);
-#endif
+    pr_debug("[%s] regs: %p rx_ptr: %p tx_ptr: %p\n", __func__, registers_ptr, rx_ptr, tx_ptr);
 
     return platform_driver_register(&vx185_snor_driver);
 
@@ -824,7 +864,7 @@ static void __exit vx185_snor_exit(void)
     platform_driver_unregister(&vx185_snor_driver);
 }
 
-static int __devexit vx185_snor_remove(struct platform_device *pdev __attribute__ ((unused)))
+static int vx185_snor_remove(struct platform_device *pdev __attribute__ ((unused)))
 {
     /*
      * nothing to do
@@ -833,7 +873,8 @@ static int __devexit vx185_snor_remove(struct platform_device *pdev __attribute_
     return 0;
 }
 
-static int __devinit vx185_snor_probe(struct platform_device *pdev)
+
+static int vx185_snor_probe(struct platform_device *pdev)
 {
     struct vx185_snor_platform *plat;
     struct mtd_info *mtd = NULL;
@@ -851,7 +892,7 @@ static int __devinit vx185_snor_probe(struct platform_device *pdev)
     case MANUFACT_ID_SPANSION:
         if(flash_id == 0x00010215){
             pr_err("[%s] found 4MB Spansion flash.\n", __func__);
-        } else {
+        }else{
             pr_err("[%s] found unknown Spansion flash, assuming 4MB.\n", __func__);
         }
         layout = &layout_spansion;
@@ -873,6 +914,10 @@ static int __devinit vx185_snor_probe(struct platform_device *pdev)
 
     plat = (struct vx185_snor_platform *) pdev->dev.platform_data;
     mtd = kzalloc(sizeof(struct mtd_info), GFP_KERNEL);
+    if(mtd == NULL){
+        pr_err("[%s] Error allocating memory.\n", __func__);
+        return -ENOMEM;
+    }
 
     mtd->name = pdev->name;
     mtd->type = MTD_NORFLASH;
@@ -882,40 +927,31 @@ static int __devinit vx185_snor_probe(struct platform_device *pdev)
     mtd->eraseregions = NULL;
     mtd->size = layout->size;
     mtd->writesize = 1;
-    mtd->read = vx185_snor_read;
-    mtd->write = vx185_snor_write;
-    mtd->erase = vx185_snor_erase;
+    mtd->_read = vx185_snor_read;
+    mtd->_write = vx185_snor_write;
+    mtd->_erase = vx185_snor_erase;
     mtd->erasesize = layout->sector_size;
     mtd->writesize = 1;
 
-    if (plat != NULL && plat->nr_partitions > 0) {
-        status = add_mtd_partitions(mtd, plat->partitions, plat->nr_partitions);
-    } else {
-        status = add_mtd_device(mtd);
-    }
+    status = mtd_device_parse_register(mtd, NULL, NULL, plat->partitions, plat->nr_partitions);
 
     if(status != 0){
         kfree(mtd);
+        mtd = NULL;
         status = -ENODEV;
     }
+#if defined(CONFIG_TFFS_DEV_LEGACY) || defined(CONFIG_TFFS_DEV_MTDNOR)
+    else {
+        TFFS3_Register_Panic_CB(mtd, panic_reinit);
+    }
+#endif
+
+
+    ctx.mtd = mtd;
+    ctx.panic_mode = 0;
 
     return status;
 }
-
-int vx185_snor_panic_reinit(void)
-{
-    int result = 0;
-
-    if(down_trylock(&vx185_snor_sem)){
-        result = -EBUSY;
-    } else {
-        panic_mode = 1;
-    }
-
-    return result;
-}
-
-EXPORT_SYMBOL(vx185_snor_panic_reinit);
 
 module_init(vx185_snor_init);
 module_exit(vx185_snor_exit);

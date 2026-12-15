@@ -18,10 +18,24 @@ enum _env_location {
     ENV_LOCATION_PHY_RAM = 1,
     ENV_LOCATION_VIRT_RAM = 2
 };
+
+#if IS_ENABLED(CONFIG_AVM_PROM_ENVIRONMENT)
+
 extern void env_init(int *penv, enum _env_location );
-extern char *prom_getenv(char *name);
+extern char *prom_getenv(char *envname);
 extern char *getcmdline(void);
 
-int prom_c55_get_base_memory(unsigned int *base, unsigned int *len);
+#else
+#warning AVM PROM environment support is NOT enabled!
+#endif
+
+#include <avm/enh/prom_config_legacy.h>
+
+#if IS_ENABLED(CONFIG_AVM_ENHANCED)
+#if IS_ENABLED(CONFIG_MIPS)
+#include <asm/prealloc_memory.h>
+#endif
+#endif
+
 #endif
 

@@ -18,6 +18,12 @@
  *
  */
 
+/**
+ * Some part of this file is modified by Ikanos Communications. 
+ *
+ * Copyright (C) 2013-2014 Ikanos Communications.
+ */
+
 /* This driver handles only L2TP data frames; control frames are handled by a
  * userspace application.
  *
@@ -84,7 +90,7 @@
 #include <net/sock.h>
 #include <linux/ppp_channel.h>
 #include <linux/ppp_defs.h>
-#include <linux/if_ppp.h>
+#include <linux/ppp-ioctl.h>
 #include <linux/file.h>
 #include <linux/hash.h>
 #include <linux/sort.h>
@@ -97,9 +103,10 @@
 #include <net/ip.h>
 #include <net/udp.h>
 #include <net/xfrm.h>
+#include <net/inet_common.h>
 
 #include <asm/byteorder.h>
-#include <asm/atomic.h>
+#include <linux/atomic.h>
 
 #include "l2tp_core.h"
 
@@ -130,6 +137,13 @@ struct pppol2tp_session {
 };
 
 static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb);
+
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+extern void (*buildL2TPFastPathInfo_ptr)(struct sk_buff *skb, struct l2tp_session *session,__u8 direction);
+#endif
+#endif
+
 
 static const struct ppp_channel_ops pppol2tp_chan_ops = {
 	.start_xmit =  pppol2tp_xmit,
@@ -196,8 +210,6 @@ static int pppol2tp_recvmsg(struct kiocb *iocb, struct socket *sock,
 	if (sk->sk_state & PPPOX_BOUND)
 		goto end;
 
-	msg->msg_namelen = 0;
-
 	err = 0;
 	skb = skb_recv_datagram(sk, flags & ~MSG_DONTWAIT,
 				flags & MSG_DONTWAIT, &err);
@@ -233,9 +245,16 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 	if (sk->sk_state & PPPOX_BOUND) {
 		struct pppox_sock *po;
 		l2tp_dbg(session, PPPOL2TP_MSG_DATA,
-		       "%s: recv %d byte data frame, passing to ppp\n",
-		       session->name, data_len);
+			 "%s: recv %d byte data frame, passing to ppp\n",
+			 session->name, data_len);
 
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#if IS_ENABLED(CONFIG_L2TP_AP_SUPPORT) && !IS_ENABLED(CONFIG_IPSEC_AP_SUPPORT)
+               if(skb->sp) {
+                  skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
+               }
+#endif
+#endif
 		/* We need to forget all info related to the L2TP packet
 		 * gathered in the skb as we are going to reuse the same
 		 * skb for the inner packet.
@@ -253,6 +272,21 @@ static void pppol2tp_recv(struct l2tp_session *session, struct sk_buff *skb, int
 		nf_reset(skb);
 
 		po = pppox_sk(sk);
+#if IS_ENABLED(CONFIG_FUSIV_KERNEL_AP_2_AP)
+#ifdef CONFIG_L2TP_AP_SUPPORT
+		//printk("\r\n %s %d \n",__func__,__LINE__);
+		if(buildL2TPFastPathInfo_ptr) {
+                   if (skb->apFlowData.encap_protocol != PROCESS_L2TP_SLOW_PATH) {
+	                buildL2TPFastPathInfo_ptr(skb,session,PROCESS_L2TP_DECAP);
+                   }
+                } else {
+                    skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
+                }
+#else
+                /* Don't add fast path entry when fast path l2tp disabled */
+		skb->apFlowData.encap_protocol = PROCESS_L2TP_SLOW_PATH;
+#endif
+#endif
 		ppp_input(&po->chan, skb);
 	} else {
 		l2tp_info(session, PPPOL2TP_MSG_DATA, "%s: socket not bound\n",
@@ -345,19 +379,21 @@ static int pppol2tp_sendmsg(struct kiocb *iocb, struct socket *sock, struct msgh
 	skb_put(skb, 2);
 
 	/* Copy user data into skb */
-	error = memcpy_fromiovec(skb->data, m->msg_iov, total_len);
+	error = memcpy_fromiovec(skb_put(skb, total_len), m->msg_iov,
+				 total_len);
 	if (error < 0) {
 		kfree_skb(skb);
 		goto error_put_sess_tun;
 	}
-	skb_put(skb, total_len);
 
+	local_bh_disable();
 	l2tp_xmit_skb(session, skb, session->hdr_len);
+	local_bh_enable();
 
 	sock_put(ps->tunnel_sock);
 	sock_put(sk);
 
-	return error;
+	return total_len;
 
 error_put_sess_tun:
 	sock_put(ps->tunnel_sock);
@@ -421,7 +457,9 @@ static int pppol2tp_xmit(struct ppp_channel *chan, struct sk_buff *skb)
 	skb->data[0] = ppph[0];
 	skb->data[1] = ppph[1];
 
+	local_bh_disable();
 	l2tp_xmit_skb(session, skb, session->hdr_len);
+	local_bh_enable();
 
 	sock_put(sk_tun);
 	sock_put(sk);
@@ -456,7 +494,7 @@ static void pppol2tp_session_close(struct l2tp_session *session)
 		inet_shutdown(sock, 2);
 		/* Don't let the session go away before our socket does */
 		l2tp_session_inc_refcount(session);
-		}
+	}
 	return;
 }
 
@@ -751,9 +789,10 @@ static int pppol2tp_connect(struct socket *sock, struct sockaddr *uservaddr,
 	session->deref = pppol2tp_session_sock_put;
 
 	/* If PMTU discovery was enabled, use the MTU that was discovered */
-	dst = sk_dst_get(sk);
+	dst = sk_dst_get(tunnel->sock);
 	if (dst != NULL) {
-		u32 pmtu = dst_mtu(__sk_dst_get(sk));
+		u32 pmtu = dst_mtu(dst);
+
 		if (pmtu != 0)
 			session->mtu = session->mru = pmtu -
 				PPPOL2TP_HEADER_OVERHEAD;
@@ -902,7 +941,7 @@ static int pppol2tp_getname(struct socket *sock, struct sockaddr *uaddr,
 		sp.pppol2tp.addr.sin_port = inet->inet_dport;
 		sp.pppol2tp.addr.sin_addr.s_addr = inet->inet_daddr;
 		memcpy(uaddr, &sp, len);
-#ifdef CONFIG_IPV6
+#if IS_ENABLED(CONFIG_IPV6)
 	} else if ((tunnel->version == 2) &&
 		   (tunnel->sock->sk_family == AF_INET6)) {
 		struct ipv6_pinfo *np = inet6_sk(tunnel->sock);
@@ -1009,8 +1048,8 @@ static int pppol2tp_session_ioctl(struct l2tp_session *session,
 	struct pppol2tp_ioc_stats stats;
 
 	l2tp_dbg(session, PPPOL2TP_MSG_CONTROL,
-	       "%s: pppol2tp_session_ioctl(cmd=%#x, arg=%#lx)\n",
-	       session->name, cmd, arg);
+		 "%s: pppol2tp_session_ioctl(cmd=%#x, arg=%#lx)\n",
+		 session->name, cmd, arg);
 
 	sk = ps->sock;
 	sock_hold(sk);
@@ -1139,8 +1178,8 @@ static int pppol2tp_tunnel_ioctl(struct l2tp_tunnel *tunnel,
 	struct pppol2tp_ioc_stats stats;
 
 	l2tp_dbg(tunnel, PPPOL2TP_MSG_CONTROL,
-	       "%s: pppol2tp_tunnel_ioctl(cmd=%#x, arg=%#lx)\n",
-	       tunnel->name, cmd, arg);
+		 "%s: pppol2tp_tunnel_ioctl(cmd=%#x, arg=%#lx)\n",
+		 tunnel->name, cmd, arg);
 
 	sk = tunnel->sock;
 	sock_hold(sk);
@@ -1362,7 +1401,7 @@ static int pppol2tp_setsockopt(struct socket *sock, int level, int optname,
 	int err;
 
 	if (level != SOL_PPPOL2TP)
-		return udp_prot.setsockopt(sk, level, optname, optval, optlen);
+		return -EINVAL;
 
 	if (optlen < sizeof(int))
 		return -EINVAL;
@@ -1438,19 +1477,19 @@ static int pppol2tp_session_getsockopt(struct sock *sk,
 	case PPPOL2TP_SO_RECVSEQ:
 		*val = session->recv_seq;
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-		       "%s: get recv_seq=%d\n", session->name, *val);
+			  "%s: get recv_seq=%d\n", session->name, *val);
 		break;
 
 	case PPPOL2TP_SO_SENDSEQ:
 		*val = session->send_seq;
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-		       "%s: get send_seq=%d\n", session->name, *val);
+			  "%s: get send_seq=%d\n", session->name, *val);
 		break;
 
 	case PPPOL2TP_SO_LNSMODE:
 		*val = session->lns_mode;
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-		       "%s: get lns_mode=%d\n", session->name, *val);
+			  "%s: get lns_mode=%d\n", session->name, *val);
 		break;
 
 	case PPPOL2TP_SO_DEBUG:
@@ -1462,7 +1501,7 @@ static int pppol2tp_session_getsockopt(struct sock *sk,
 	case PPPOL2TP_SO_REORDERTO:
 		*val = (int) jiffies_to_msecs(session->reorder_timeout);
 		l2tp_info(session, PPPOL2TP_MSG_CONTROL,
-		       "%s: get reorder_timeout=%d\n", session->name, *val);
+			  "%s: get reorder_timeout=%d\n", session->name, *val);
 		break;
 
 	default:
@@ -1488,7 +1527,7 @@ static int pppol2tp_getsockopt(struct socket *sock, int level, int optname,
 	struct pppol2tp_session *ps;
 
 	if (level != SOL_PPPOL2TP)
-		return udp_prot.getsockopt(sk, level, optname, optval, optlen);
+		return -EINVAL;
 
 	if (get_user(len, optlen))
 		return -EFAULT;
@@ -1572,7 +1611,7 @@ static void pppol2tp_next_tunnel(struct net *net, struct pppol2tp_seq_data *pd)
 
 static void pppol2tp_next_session(struct net *net, struct pppol2tp_seq_data *pd)
 {
-	pd->session = l2tp_session_find_nth(pd->tunnel, pd->session_idx);
+	pd->session = l2tp_session_get_nth(pd->tunnel, pd->session_idx, true);
 	pd->session_idx++;
 
 	if (pd->session == NULL) {
@@ -1699,10 +1738,14 @@ static int pppol2tp_seq_show(struct seq_file *m, void *v)
 
 	/* Show the tunnel or session context.
 	 */
-	if (pd->session == NULL)
+	if (!pd->session) {
 		pppol2tp_seq_tunnel_show(m, pd->tunnel);
-	else
+	} else {
 		pppol2tp_seq_session_show(m, pd->session);
+		if (pd->session->deref)
+			pd->session->deref(pd->session);
+		l2tp_session_dec_refcount(pd->session);
+	}
 
 out:
 	return 0;
@@ -1744,7 +1787,8 @@ static __net_init int pppol2tp_init_net(struct net *net)
 	struct proc_dir_entry *pde;
 	int err = 0;
 
-	pde = proc_net_fops_create(net, "pppol2tp", S_IRUGO, &pppol2tp_proc_fops);
+	pde = proc_create("pppol2tp", S_IRUGO, net->proc_net,
+			  &pppol2tp_proc_fops);
 	if (!pde) {
 		err = -ENOMEM;
 		goto out;
@@ -1756,12 +1800,13 @@ out:
 
 static __net_exit void pppol2tp_exit_net(struct net *net)
 {
-	proc_net_remove(net, "pppol2tp");
+	remove_proc_entry("pppol2tp", net->proc_net);
 }
 
 static struct pernet_operations pppol2tp_net_ops = {
 	.init = pppol2tp_init_net,
 	.exit = pppol2tp_exit_net,
+	.id   = &pppol2tp_net_id,
 };
 
 /*****************************************************************************
@@ -1790,7 +1835,8 @@ static const struct proto_ops pppol2tp_ops = {
 
 static const struct pppox_proto pppol2tp_proto = {
 	.create		= pppol2tp_create,
-	.ioctl		= pppol2tp_ioctl
+	.ioctl		= pppol2tp_ioctl,
+	.owner		= THIS_MODULE,
 };
 
 #ifdef CONFIG_L2TP_V3
@@ -1806,7 +1852,7 @@ static int __init pppol2tp_init(void)
 {
 	int err;
 
-	err = register_pernet_gen_device(&pppol2tp_net_id, &pppol2tp_net_ops);
+	err = register_pernet_device(&pppol2tp_net_ops);
 	if (err)
 		goto out;
 
@@ -1836,7 +1882,7 @@ out_unregister_pppox:
 out_unregister_pppol2tp_proto:
 	proto_unregister(&pppol2tp_sk_proto);
 out_unregister_pppol2tp_pernet:
-	unregister_pernet_gen_device(pppol2tp_net_id, &pppol2tp_net_ops);
+	unregister_pernet_device(&pppol2tp_net_ops);
 	goto out;
 }
 
@@ -1847,7 +1893,7 @@ static void __exit pppol2tp_exit(void)
 #endif
 	unregister_pppox_proto(PX_PROTO_OL2TP);
 	proto_unregister(&pppol2tp_sk_proto);
-	unregister_pernet_gen_device(pppol2tp_net_id, &pppol2tp_net_ops);
+	unregister_pernet_device(&pppol2tp_net_ops);
 }
 
 module_init(pppol2tp_init);
@@ -1857,3 +1903,4 @@ MODULE_AUTHOR("James Chapman <jchapman@katalix.com>");
 MODULE_DESCRIPTION("PPP over L2TP over UDP");
 MODULE_LICENSE("GPL");
 MODULE_VERSION(PPPOL2TP_DRV_VERSION);
+MODULE_ALIAS("pppox-proto-" __stringify(PX_PROTO_OL2TP));

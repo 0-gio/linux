@@ -1,19 +1,14 @@
-/*
- * Copyright (C) 2006  Ikanos Communications. All rights reserved.
- * The information and source code contained herein is the property
- * of Ikanos Communications. 
+/**
+ * Copyright (C) 2006-2014 Ikanos Communications.
+ * 
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation. 
  *
- *  This program is free software; you can redistribute  it and/or modify it
- *  under  the terms of  the GNU General  Public License as published by the
- *  Free Software Foundation;  either version 2 of the  License, or (at your
- *  option) any later version.
+ * File Name	:	$RCSfile: fusivpci.h,v $
+ * Info   	:	Provide a simple interface to the PCI bus on Fusiv CPU
+ * CVS ID	:	$Id: fusivpci.h,v 1.2 2009/06/30 08:25:45 kcsk Exp $
  */
-
-//======================================================================
-// File Name	:	$RCSfile: fusivpci.h,v $
-// Description	:	Provide a simple interface to the PCI bus on Fusiv CPU
-// CVS ID	:	$Id: fusivpci.h,v 1.2 2009/06/30 08:25:45 kcsk Exp $
-//======================================================================
 
 #ifndef _FUSIVPCI_H_
 #define _FUSIVPCI_H_

@@ -141,16 +141,29 @@
 #define GPIO_MASK_WLAN_BUTTON    (1 << 29)
 #define GPIO_MASK_DYING_GASP     (1 << 30)
 #define GPIO_MASK_VOIP_IRQ       (1 << 31)
+
+#define GPIO_MODE_MASK           (0x3)
+#define GPIO_PIN_SHIFT(pin)      (2 * (pin))
+#define GPIO_MODE_VAL(pin, mode)    (((mode) & GPIO_MODE_MASK) << GPIO_PIN_SHIFT(pin))
+#define GPIO_COUNT                32
 #endif // if defined(CONFIG_FUSIV_VX180) elif defined(CONFIG_FUSIV_VX185)
+
+enum _hw_gpio_mode {
+    GPIO_MODE_INPUT  = 0x00,
+    GPIO_MODE_OUTPUT = 0x01,
+    GPIO_MODE_OD     = 0x02,
+    GPIO_MODE_OS     = 0x03,
+    GPIO_MODE_LAST   = GPIO_MODE_OS,
+};
 
 enum _hw_gpio_direction {
     GPIO_OUTPUT_PIN = 0,
-    GPIO_INPUT_PIN  = 1
+    GPIO_INPUT_PIN  = 1,
 };
 
 enum _hw_gpio_function {
+    FUNCTION_PIN = 0,
     GPIO_PIN     = 1,
-    FUNCTION_PIN = 0
 };
 
 enum _hw_gpio_polarity {
@@ -178,6 +191,15 @@ struct _hw_gpio_irqhandle {
     int (*func)(unsigned int mask);
     struct _hw_gpio_irqhandle *next;
 };
+
+struct ikanos_gpio_config {
+    unsigned int valid;
+    unsigned int dir;
+    unsigned int mode;
+    unsigned int func_sel;
+    unsigned int func_val;
+};
+
 
 #endif /*--- #ifndef _hw_gpio_h_ ---*/
 

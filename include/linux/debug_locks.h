@@ -2,11 +2,19 @@
 #define __LINUX_DEBUG_LOCKING_H
 
 #include <linux/kernel.h>
+#include <linux/atomic.h>
+#include <linux/bug.h>
 
 struct task_struct;
 
 extern int debug_locks;
 extern int debug_locks_silent;
+
+
+static inline int __debug_locks_off(void)
+{
+	return xchg(&debug_locks, 0);
+}
 
 /*
  * Generic 'turn off all lock debugging' function:
@@ -17,9 +25,9 @@ extern int debug_locks_off(void);
 ({									\
 	int __ret = 0;							\
 									\
-	if (unlikely(c)) {						\
+	if (!oops_in_progress && unlikely(c)) {				\
 		if (debug_locks_off() && !debug_locks_silent)		\
-			WARN_ON(1);					\
+			WARN(1, "DEBUG_LOCKS_WARN_ON(%s)", #c);		\
 		__ret = 1;						\
 	}								\
 	__ret;								\
@@ -41,7 +49,6 @@ struct task_struct;
 
 #ifdef CONFIG_LOCKDEP
 extern void debug_show_all_locks(void);
-extern void __debug_show_held_locks(struct task_struct *task);
 extern void debug_show_held_locks(struct task_struct *task);
 extern void debug_check_no_locks_freed(const void *from, unsigned long len);
 extern void debug_check_no_locks_held(struct task_struct *task);
@@ -50,21 +57,17 @@ static inline void debug_show_all_locks(void)
 {
 }
 
-static inline void __debug_show_held_locks(struct task_struct *task __attribute__ ((unused)))
-{
-}
-
-static inline void debug_show_held_locks(struct task_struct *task __attribute__ ((unused)))
+static inline void debug_show_held_locks(struct task_struct *task __attribute__((unused)))
 {
 }
 
 static inline void
-debug_check_no_locks_freed(const void *from __attribute__ ((unused)), unsigned long len __attribute__ ((unused)))
+debug_check_no_locks_freed(const void *from __attribute__((unused)), unsigned long len __attribute__((unused)))
 {
 }
 
 static inline void
-debug_check_no_locks_held(struct task_struct *task __attribute__ ((unused)))
+debug_check_no_locks_held(struct task_struct *task __attribute__((unused)))
 {
 }
 #endif

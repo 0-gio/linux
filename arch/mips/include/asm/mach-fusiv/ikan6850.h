@@ -1,12 +1,10 @@
-/*
- * Copyright (C) 2006  Ikanos Communications. All rights reserved.
- * The information and source code contained herein is the property
- * of Ikanos Communications.
- *  This program is free software; you can redistribute  it and/or modify it
- *  under  the terms of  the GNU General  Public License as published by the
- *  Free Software Foundation;  either version 2 of the  License, or (at your
- *  option) any later version.
-*/
+/**
+ * Copyright (C) 2006-2014 Ikanos Communications.
+ * 
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation. 
+ */
 
 #ifndef _IKAN6850_H_
 #define _IKAN6850_H_
@@ -64,7 +62,7 @@ typedef struct {
 #define VDSL_PHY_INT         26
 #define DBUSC_INT        27
 #define SPA_INT       28
-#define UART2_INT           29
+#define UART2           29
 #define WAP_GIGE_INT        30
 #define BMU_GIGE_INT   31
 #define AP_DMA_INT      32
@@ -75,9 +73,6 @@ typedef struct {
 #define VDSL_AP_INT       36
 #define MIPS_PC_INT       37
 #define ADI_6843_MAX_INTS       38
-
-#define ADI_6843_UART0_ADDR	KSEG1ADDR(0xb9020000)
-#define ADI_6843_UART1_ADDR	KSEG1ADDR(0xb90A0000)
 
 //DDR AHB Arbiter Controller Register configurations
 #define ARB_AMBA                *(volatile UINT32*)0xb9250080   //DDR AHD Arbiter Controller Register
@@ -94,7 +89,7 @@ typedef struct {
 #define ARB_STPRI3_xDSL         (1 << 13)  //Bit 13- Enables Static Priority 3 for xDSL-DBUS
 #define ARB_STPRI3_MIPS         (1 << 12)  //Bit 12- Enables Static Priority 3 for MIPS-DBUS
 
-#if defined(CONFIG_FUSIV_AT300) && (CONFIG_FUSIV_AT300)
+#if CONFIG_FUSIV_AT300
 typedef struct {
         unsigned long   ipc_id;         /* Interrupt controller ID */
         unsigned long   pad1[0x3f];     /* Reserved */
@@ -137,7 +132,7 @@ typedef struct {
 #define EMAC3_INT       26
 #define ARB3_INT        27
 #define SPORT2_RX_INT   28
-#define UART2_INT       29
+#define UART2           29
 #define SPA_INT		30
 #define BMU_INT         31
 #define AP_DMA_INT      32

@@ -1,31 +1,23 @@
+ccflags-y += -D__CAPI_OSLIB__
 
-TARGET		 := "isdn_oslib"
+ccflags-$(if $(CONFIG_CAPI_OSLIB_DEBUG),n,y)) += -DNDEBUG
+ccflags-$(CONFIG_CAPI_OSLIB_DEBUG)+= -DDEBUG
 
-EXTRA_CFLAGS += -D__CAPI_OSLIB__ -Wall -Wextra
-
-ifneq ($(CONFIG_CAPI_OSLIB_DEBUG),y)
-EXTRA_CFLAGS		+= -DNDEBUG 
-else
-EXTRA_CFLAGS 		+= -g -ggdb 
-EXTRA_CFLAGS		+= -DDEBUG 
-endif
-
-capi_oslib-objs		+= \
-						appl.o \
-						ca.o \
-						ca_mem.o \
-						ca_sched.o \
-						ca_timer.o \
-						local_capi.o \
-						capi.o \
-						capi_events.o \
-						capi_pipe.o \
-						host.o \
-						main.o \
-						transparent.o \
-						file.o \
-						memmap.o \
-						debug.o \
-						socket_if.o
+capi_oslib-objs += appl.o
+capi_oslib-objs += ca.o
+capi_oslib-objs += ca_mem.o
+capi_oslib-objs += ca_sched.o
+capi_oslib-objs += ca_timer.o
+capi_oslib-objs += local_capi.o
+capi_oslib-objs += capi.o
+capi_oslib-objs += capi_events.o
+capi_oslib-objs += capi_pipe.o
+capi_oslib-objs += host.o
+capi_oslib-objs += main.o
+capi_oslib-objs += transparent.o
+capi_oslib-objs += file.o
+capi_oslib-objs += memmap.o
+capi_oslib-objs += debug.o
+capi_oslib-objs += socket_if.o
 
 obj-$(CONFIG_CAPI_OSLIB) += capi_oslib.o

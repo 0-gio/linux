@@ -21,19 +21,19 @@
 #include <linux/version.h>
 #include <linux/module.h>
 #include <linux/time.h>
-#include <linux/avm_net_trace.h>
-#include <linux/avm_net_trace_ioctl.h>
 #include <linux/skbuff.h>
 #include <linux/usb.h>
 
-#include "avmusbtrace.h"
-#include "hcd.h"
+#include <linux/usb/hcd.h>
+
+#include <avm/net_trace/net_trace.h>
+#include <avm/net_trace/ioctl.h>
 
 #if defined (AVM_USB_TRACE)
 /*--------------------------------------------------------*\
 \*--------------------------------------------------------*/
 #define SETUP_PACKET_LEN 8
-#define MAX_DATA_TRACE_LEN 1024
+#define MAX_DATA_TRACE_LEN (2048 - 128) // More than a TCP packet, less than 2 K
 
 #define PCAP_ENCAP_USB_189 189
 #define PCAP_ENCAP_USB_220 220
@@ -90,6 +90,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 	usb_hdr->ts_usec = tv.tv_usec;
 	usb_hdr->status = status;
 
+	memset(&usb_hdr->setup, 0, sizeof (usb_hdr->setup));
 	if (type == 'S') {
 		ant_dir = AVM_NET_TRACE_DIRECTION_OUTGOING;
 		usb_hdr->len_urb = urb->transfer_buffer_length;
@@ -109,7 +110,6 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		if (usb_urb_dir_in(urb) && (type == 'C')) {
 			usb_hdr->len_cap = usb_hdr->len_urb;
 		}
-		memset(&usb_hdr->setup, 0, sizeof (usb_hdr->setup));
 	}
 
 	if (usb_hdr->len_cap) {
@@ -117,13 +117,24 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		if (usb_hdr->len_cap > MAX_DATA_TRACE_LEN) {
 			usb_hdr->len_cap = MAX_DATA_TRACE_LEN;
 		}
-		data = skb_put(skb, usb_hdr->len_cap);
-		memcpy(data, urb->transfer_buffer, usb_hdr->len_cap);
-		usb_hdr->flag_data = 0;
+		if (urb->num_sgs == 0) {
+			if (urb->transfer_buffer == NULL) {
+				usb_hdr->len_cap = 0;
+			} else {
+				data = skb_put(skb, usb_hdr->len_cap);
+				memcpy(data, urb->transfer_buffer, usb_hdr->len_cap);
+				usb_hdr->flag_data = 0;
+			}
+		} else {
+			data = skb_put(skb, usb_hdr->len_cap);
+			usb_hdr->len_cap = 
+				sg_copy_to_buffer(urb->sg, urb->num_sgs, data, usb_hdr->len_cap);
+			usb_hdr->flag_data = 0;
+		}
 	}
 
 	if (avm_net_trace_func (hcd->avm_ntd, skb, AVM_NET_TRACE_USE_SKB, ant_dir) < 0)
-		kfree_skb (skb);
+		kfree_skb(skb);
 }
 
 /*--------------------------------------------------------*\
@@ -132,8 +143,10 @@ int avm_usb_register_trace_device (struct usb_hcd *hcd) {
 
 	struct avm_net_trace_device *ntd = hcd->avm_ntd;
 	if (ntd != NULL) {
-		printk (KERN_ERR "Net trace device (%s:%s) already registered.\n", ntd->name, hcd->self.bus_name);
-		return -1;
+		dev_err(hcd->self.controller,
+			"Net trace device (%s:%s) already registered.\n",
+			ntd->name, hcd->self.bus_name);
+		return -EEXIST;
 	}
 
 	ntd = (struct avm_net_trace_device*) kzalloc (sizeof (struct avm_net_trace_device), GFP_KERNEL);
@@ -142,16 +155,30 @@ int avm_usb_register_trace_device (struct usb_hcd *hcd) {
 		return -ENOMEM;
 	}
 
-	ntd->minor = 160 + hcd->self.busnum;
+	ntd->minor = AVM_NET_TRACE_ID_BASE_USB + hcd->self.busnum;
 	ntd->iface = 0;
 	ntd->type  = AVM_NET_TRACE_TYPE_USB;
 	ntd->pcap_encap = PCAP_ENCAP_USB_189;
 	ntd->pcap_protocol = PCAP_ENCAP_USB_189;
 	snprintf (ntd->name, AVM_NET_TRACE_IFNAMSIZ, "usb%u", hcd->self.busnum);
+
+	if (ntd->minor > AVM_NET_TRACE_ID_MAX_USB) {
+		dev_err(hcd->self.controller,
+			"Register net trace device '(%s:%s)' failed! Minor ID %d is greater than ID_MAX_USB %d.\n",
+			ntd->name,
+			hcd->self.bus_name,
+			ntd->minor,
+			AVM_NET_TRACE_ID_MAX_USB);
+		kfree(ntd);
+		return -EINVAL;
+	}
+
 	if (register_avm_net_trace_device (ntd) < 0) {
-		printk (KERN_ERR "Register net trace device '(%s:%s)' failed!\n", ntd->name, hcd->self.bus_name);
-		kfree (ntd);
-		return -1;
+		dev_err(hcd->self.controller,
+			"Register net trace device '(%s:%s)' failed!\n",
+			ntd->name, hcd->self.bus_name);
+		kfree(ntd);
+		return -EPERM;
 	}
 
 	hcd->avm_ntd = ntd;
@@ -170,5 +197,5 @@ void avm_usb_deregister_trace_device (struct usb_hcd *hcd) {
 	}
 }
 
-#endif /* (AVM_NET_TRACE_VERSION >= 2) && defined (AVM_USB_TRACE) */
+#endif /* defined (AVM_USB_TRACE) */
 #endif /* CONFIG_AVM_NET_TRACE */

@@ -6,12 +6,10 @@
 
 #include <linux/spinlock.h>
 
-//#define SMTC_IPI_DEBUG
-
-#ifdef SMTC_IPI_DEBUG
+#ifdef CONFIG_MIPS_MT_SMTC_IPI_DEBUG
 #include <asm/mipsregs.h>
 #include <asm/mipsmtregs.h>
-#endif /* SMTC_IPI_DEBUG */
+#endif /* CONFIG_MIPS_MT_SMTC_IPI_DEBUG */
 
 /*
  * An IPI "message"
@@ -22,10 +20,10 @@ struct smtc_ipi {
 	int type;
 	void *arg;
 	int dest;
-#ifdef	SMTC_IPI_DEBUG
+#ifdef	CONFIG_MIPS_MT_SMTC_IPI_DEBUG
 	int sender;
 	long stamp;
-#endif /* SMTC_IPI_DEBUG */
+#endif /* CONFIG_MIPS_MT_SMTC_IPI_DEBUG */
 };
 
 /*
@@ -41,10 +39,11 @@ struct smtc_ipi {
  */
 
 struct smtc_ipi_q {
-	struct smtc_ipi *head;
+	volatile struct smtc_ipi *head;
 	spinlock_t lock;
-	struct smtc_ipi *tail;
-	int depth;
+	volatile struct smtc_ipi *tail;
+	volatile int depth;
+	atomic_t resched_flag;	/* reschedule already queued */
 };
 
 static inline void smtc_ipi_nq(struct smtc_ipi_q *q, struct smtc_ipi *p)
@@ -59,10 +58,10 @@ static inline void smtc_ipi_nq(struct smtc_ipi_q *q, struct smtc_ipi *p)
 	p->flink = NULL;
 	q->tail = p;
 	q->depth++;
-#ifdef	SMTC_IPI_DEBUG
+#ifdef	CONFIG_MIPS_MT_SMTC_IPI_DEBUG
 	p->sender = read_c0_tcbind();
 	p->stamp = read_c0_count();
-#endif /* SMTC_IPI_DEBUG */
+#endif /* CONFIG_MIPS_MT_SMTC_IPI_DEBUG */
 	spin_unlock_irqrestore(&q->lock, flags);
 }
 
@@ -73,7 +72,7 @@ static inline struct smtc_ipi *__smtc_ipi_dq(struct smtc_ipi_q *q)
 	if (q->head == NULL)
 		p = NULL;
 	else {
-		p = q->head;
+		p = (struct smtc_ipi *)q->head;
 		q->head = q->head->flink;
 		q->depth--;
 		/* Arguably unnecessary, but leaves queue cleaner */
@@ -105,7 +104,7 @@ static inline void smtc_ipi_req(struct smtc_ipi_q *q, struct smtc_ipi *p)
 		q->head = q->tail = p;
 		p->flink = NULL;
 	} else {
-		p->flink = q->head;
+		p->flink = (struct smtc_ipi *)q->head;
 		q->head = p;
 	}
 	q->depth++;

@@ -5,13 +5,17 @@
 
 #include <linux/string.h>
 
-enum _avm_hw_param {
-    avm_hw_param_no_param                   = 0,
+#include <linux/avm_hw_config_def.h>
 
-    avm_hw_param_gpio_out_active_low        = 10,
-    avm_hw_param_gpio_out_active_high       = 11,
-    avm_hw_param_gpio_in_active_low         = 12,
-    avm_hw_param_gpio_in_active_high        = 13,
+enum _avm_hw_param {
+    avm_hw_param_no_param                   = AVM_DEF_HW_PARAM_NO_PARAM,
+
+    avm_hw_param_gpio_out_active_low        = AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_LOW,
+    avm_hw_param_gpio_out_active_high       = AVM_DEF_HW_PARAM_GPIO_OUT_ACTIVE_HIGH,
+    avm_hw_param_gpio_in_active_low         = AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_LOW,
+    avm_hw_param_gpio_in_active_high        = AVM_DEF_HW_PARAM_GPIO_IN_ACTIVE_HIGH,
+    avm_hw_param_s17_out_active_low             = AVM_DEF_HW_PARAM_S17_OUT_ACTIVE_LOW,
+    avm_hw_param_s17_out_active_high             = AVM_DEF_HW_PARAM_S17_OUT_ACTIVE_HIGH,
 
     avm_hw_param_last_param
 };
@@ -26,13 +30,10 @@ struct _avm_hw_config {
             unsigned int config;     /*!< input, config flags */
         } manufactor_lantiq_gpio_config;
         struct _manufactor_ikanos_gpio_config {
-            unsigned int dir;
-#if defined(CONFIG_FUSIV_VX185)
-            unsigned int mode;
-#endif
-            volatile unsigned int *func_reg;
-            unsigned int func_set;
-            unsigned int func_mask;
+            uint32_t dir;
+            uint32_t mode;
+            uint32_t func_sel;
+            uint32_t func_val;
         } manufactor_ikanos_gpio_config;
     } manufactor_hw_config;
 };
@@ -43,13 +44,14 @@ struct _avm_hw_config_table {
     struct _avm_hw_config *table;
 };
 
-extern struct _avm_hw_config_table avm_hw_config_tables[];
 
 extern struct _avm_hw_config *avm_current_hw_config;
 
 
 struct _avm_hw_config *avm_get_hw_config_table(void);
     
+int init_gpio_config(void);
+
 /*------------------------------------------------------------------------------------------*\
  * Config-Wert name nicht gefunden:
  *  return -1, p_value & p_param nicht gültig
@@ -66,9 +68,8 @@ static inline int avm_get_hw_config(unsigned int version, const char *name, int 
         return -2;
 
     if(!avm_current_hw_config) {
-        avm_current_hw_config = avm_get_hw_config_table();
-        if(!avm_current_hw_config)
-            return -1;
+        pr_err("[%s] ERROR: avm_current_hw_config not set\n", __func__);
+        return -1;
     }
 
     for(i = 0; avm_current_hw_config[i].name; i++) {

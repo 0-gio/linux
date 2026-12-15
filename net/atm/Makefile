@@ -2,6 +2,9 @@
 # Makefile for the ATM Protocol Families.
 #
 
+# AVM/TKL: MERGE fixed relative include paths
+LINUXINCLUDE += -Ifusiv_src/ikanos/fusiv_include/ap_code/inc/
+
 atm-y		:= addr.o pvc.o signaling.o svc.o ioctl.o common.o atm_misc.o raw.o resources.o atm_sysfs.o
 mpoa-objs	:= mpc.o mpoa_caches.o mpoa_proc.o
 
@@ -13,4 +16,6 @@ atm-$(CONFIG_PROC_FS) += proc.o
 obj-$(CONFIG_ATM_LANE) += lec.o
 obj-$(CONFIG_ATM_MPOA) += mpoa.o
 obj-$(CONFIG_PPPOATM) += pppoatm.o
-include $(TOPDIR)//net/atm/Makefile.ifx
+
+#AVMbk merged from F14 Makefile.ifx
+obj-$(CONFIG_LTQ_OAM) += koam.o

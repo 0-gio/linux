@@ -93,10 +93,11 @@
                                      }while(0)
 #endif
 
-#define VX185_GPIO_MODE_INPUT   0x0
-#define VX185_GPIO_MODE_OUTPUT  0x1
-#define VX185_GPIO_MODE_OD      0x2
-#define VX185_GPIO_MODE_OS      0x3
+#define VX185_GPIO_MODE_INPUT   0x00
+#define VX185_GPIO_MODE_OUTPUT  0x01
+#define VX185_GPIO_MODE_OD      0x02
+#define VX185_GPIO_MODE_OS      0x03
+#define VX185_GPIO_MODE_ALTFUNC 0x10
 
 /*------------------------------------------------------------------------------------------*\
  * UART

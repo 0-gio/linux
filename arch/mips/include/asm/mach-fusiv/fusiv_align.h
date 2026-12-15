@@ -1,7 +1,15 @@
+/**
+ * Copyright (C) 2006-2014 Ikanos Communications.
+ * 
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation. 
+ */
+
 #ifndef _FUSIV_ALIGN_H
 #define _FUSIV_ALIGN_H
 
-#if defined(CONFIG_FUSIV_VX185) && defined(CONFIG_FUSIV_ALIGNMENT_FIXUPS)
+#if (defined(CONFIG_FUSIV_VX185) || defined(CONFIG_FUSIV_VX585)) && defined(CONFIG_FUSIV_ALIGNMENT_FIXUPS)
 #define RD16(x) (((unsigned long)*(unsigned short *)&(x) << 16) | (unsigned long)*((unsigned short *)&(x) + 1))
 #define WR16(a, d) {*(unsigned short *)&(a) = (unsigned short)((d) >> 16); *((unsigned short *)&(a) + 1) = (unsigned short)(d);}
 #define TCP_DOFF(h) (*((unsigned char *)h + 12) >> 4)

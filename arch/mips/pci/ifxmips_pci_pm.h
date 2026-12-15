@@ -22,7 +22,7 @@
 *******************************************************************************/
 /*!
  \file ifxmips_pci_pm.h
- \ingroup IFX_PCI 
+ \ingroup IFX_PCI
  \brief header file for PCI Host controller Power Management
 */
 
@@ -33,4 +33,3 @@ void ifx_pci_pmcu_init(void);
 void ifx_pci_pmcu_exit(void);
 
 #endif /* IFXMIPS_PCI_PM_H  */
-

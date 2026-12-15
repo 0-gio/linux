@@ -1,9 +1,11 @@
-/*
- * Fusiv - NAND flash controller platfrom_device info
+/**
+ * Copyright (C) 2006-2014 Ikanos Communications.
+ * 
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation. 
  *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
+ * Info : Fusiv - NAND flash controller platfrom_device info
  */
 
 /* struct fusiv_nand_platform
@@ -70,19 +72,6 @@ struct fusiv_nand_platform {
 	struct mtd_partition    *partitions;
 };
 
-#define NFC_MODE_NORMAL     0
-#define NFC_MODE_READID     2
-#define NFC_MODE_STATUS     3
-
-struct fusiv_nand_state {
-    unsigned int mode;
-    unsigned int hardware_ecc;
-    unsigned int addr_latched;
-    unsigned int next_addr;
-    unsigned char addr[5];
-    unsigned int readid_off;
-};
-
 /* KSEG1 uncached address of NFC NAND controller */
 #define NFC_BASEADDR                0xB9090000
 
@@ -118,15 +107,7 @@ struct fusiv_nand_state {
 #define INTS_RSEW		    (1 << 2)
 #define NFC_INT                     0x8038
 #define NFC_GENERIC_CMD             0x803C
-#define GCMD_CE_MASK        (0xf << 0)
-#define GCMD_ALE            (0x1 << 4)
-#define GCMD_CLE            (0x1 << 5)
-#define GCMD_MODE           (0x1 << 6)
 #define NFC_GENERIC_STATUS          0x8040
-#define GCS_CB_MASK         (0xf << 0)
-#define GCS_RB_MASK         (0xf << 4)
-#define GCS_GNT             (0x1 << 8)
-#define GCS_IDLE_MASK       (0x7 << 9)
 #define NFC_GENERIC_DATA            0x8044
 #define NFC_EXT_INDEX               0x8048
 #define NFC_TIMING_0                0x804C
@@ -139,12 +120,23 @@ struct fusiv_nand_state {
 #define NAND_CMD_CALC_ECC	0x23
 #define NAND_CMD_CE_OFF		0xEE
 
+#if defined(CONFIG_FUSIV_VX185)
 #define NFC_SECTx_SYNDROMEy(x, y)   (NFC_SECT0_SYNDROME12 + ((x) * 0x10) + ((y) * 4))
 
 #define NR_SYNDROMES                    (8)
+#elif defined(CONFIG_FUSIV_VX585)
+#define NFC_SECTx_SYNDROMEy(x, y)   (NFC_SECT0_SYNDROME12 + ((x) * 0x20) + ((y) * 4))
+
+#define NR_SYNDROMES                    (16)
+#endif
 #define MAX_FIXABLE_ERRS                (NR_SYNDROMES / 2)
 
 #define BCH_SECTION_SIZE	512
+
+#define NAND_ECC_BYTE4          4
+#define NAND_ECC_BYTE5          5
+#define NAND_MAX_COUNT_ZERO     12
+#define NAND_MIN_COUNT_ZERO     8 
 
 #define NFC_SECT0_SYNDROME12        0x8080
 #define NFC_SECT0_SYNDROME34        0x8084
@@ -204,4 +196,14 @@ struct fusiv_nand_state {
 #define C_WPR(x) (((x) & 0x1) << 10)
 #define C_RAC(x) (((x) & 0x1) << 12)
 
+#define NAND_PAGE_SIZE_4KB	4096
+#define NAND_ECC_64          	64
+#define NAND_ECC_128          	128
+#define NAND_PAGE_SHIFT_4KB	13
+#define NAND_PAGE_SIZE_2KB	2048
+#define NAND_ECC_32		32
+#define NAND_PAGE_SHIFT_2KB	12
+
+#define NAND_OOB_224		224
+#define NAND_BLOCKSIZE_512KB	524288
 #endif
