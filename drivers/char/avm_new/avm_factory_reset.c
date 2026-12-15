@@ -1,4 +1,4 @@
-/*------------------------------------------------------------------------------------------*\
+/**
  *
  *   Copyright (C) 2018 AVM GmbH <fritzbox_info@avm.de>
  *
@@ -15,14 +15,14 @@
  *   You should have received a copy of the GNU General Public License
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
-\*------------------------------------------------------------------------------------------*/
+ */
 #include <linux/reboot.h>
 #include <linux/kmod.h>
 #include "avm_event.h"
 
 static void *factory_reset_kernel_handle;
 
-static void factory_reset_received(void *context, unsigned char *buf, unsigned int len)
+static void factory_reset_received(void *context __always_unused, unsigned char *buf, unsigned int len __always_unused)
 {
 	struct _avm_event_push_button *event = (struct _avm_event_push_button *)buf;
 

@@ -129,7 +129,7 @@ static inline struct _logger_priv *get_logger_handle(void *handle)
  */
 static void free_logger(struct _logger_priv *plogpriv)
 {
-	if (plogpriv == NULL) 
+	if (plogpriv == NULL)
 		return;
 	plogpriv->magic = 0;
 	if (*plogpriv->log_name)
@@ -656,7 +656,7 @@ static asmlinkage int avmlogger_vprintk(struct _logger_priv *plogpriv, const cha
 	__BUILD_AVM_CONTEXT_FUNC(spin_lock_irqsave) (&plogpriv->lock, flags);
 	text_len = vscnprintf(plogpriv->textbuf, sizeof(plogpriv->textbuf), fmt, args);
 	if ((plogpriv->logger_flag & logger_no_printk_trace) == 0) {
-		printk("%s", plogpriv->textbuf);
+		pr_info("%s", plogpriv->textbuf);
 	}
 	text = printk_skip_level(plogpriv->textbuf);
 	text_len -= text - plogpriv->textbuf;
@@ -693,9 +693,14 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *f
 	 * in addition to the one that will be printed by
 	 * the entity that is holding the lock already:
 	 */
-	if (!__BUILD_AVM_CONTEXT_FUNC(raw_spin_trylock_irqsave) (&rs->lock, flags))
-		return 0;
 
+#if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
+	if (!__BUILD_AVM_CONTEXT_FUNC(spin_trylock_irqsave)(&rs->lock, flags))
+		return 0;
+#else
+	if (!__BUILD_AVM_CONTEXT_FUNC(raw_spin_trylock_irqsave)(&rs->lock, flags))
+		return 0;
+#endif
 	if (!rs->begin)
 		rs->begin = jiffies;
 
@@ -713,8 +718,11 @@ int avm_logger_ratelimit(void *handle, struct ratelimit_state *rs, const char *f
 		rs->missed++;
 		ret = 0;
 	}
-	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore) (&rs->lock, flags);
-
+#if KERNEL_VERSION(3, 2, 0) >= LINUX_VERSION_CODE
+	__BUILD_AVM_CONTEXT_FUNC(spin_unlock_irqrestore)(&rs->lock, flags);
+#else
+	__BUILD_AVM_CONTEXT_FUNC(raw_spin_unlock_irqrestore)(&rs->lock, flags);
+#endif
 	return ret;
 }
 EXPORT_SYMBOL(avm_logger_ratelimit);

@@ -20,33 +20,42 @@
 #include "avm_sammel.h"
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 9, 0)
-static inline bool pgdat_is_empty(pg_data_t *pgdat) {
+static inline bool pgdat_is_empty(pg_data_t *pgdat)
+{
 	return !pgdat->node_start_pfn && !pgdat->node_spanned_pages;
 }
 #endif/*--- #if LINUX_VERSION_CODE < KERNEL_VERSION(3, 6, 0) ---*/
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 6, 0)
+static inline int page_ref_count(struct page *page) {
+	return atomic_read(&page->_count);
+}
+#endif
+
 
 /*--- #define DEBUG_PAGE_STATISTIC ---*/
 #if defined(DEBUG_PAGE_STATISTIC)
 #define DBG_TRC(args...)    pr_info(args)
 #else/*--- #if defined(DEBUG_PAGE_STATISTIC) ---*/
 #define DBG_TRC(args...)
-#endif/*--- #else ---*//*--- #if defined(DEBUG_PAGE_STATISTIC) ---*/
+#endif	/*--- #else ---*/	       /*--- #if defined(DEBUG_PAGE_STATISTIC) ---*/
 
 static atomic_t lock_memstat;
+
 #define MAX_MEMORY_FREE_STATISTIC       (1 << (MAX_ORDER + 1))
 
 #if defined(CONFIG_AVM_PAGE_TRACE)
 #if defined(CONFIG_PAGEFLAGS_EXTENDED)
-#  define PGFLAGS_IGNORE_MASK BIT(PG_head)
+#define PGFLAGS_IGNORE_MASK BIT(PG_head)
 #else
-#  define PGFLAGS_IGNORE_MASK 0
+#define PGFLAGS_IGNORE_MASK 0
 #endif
 #define MAX_SCORELIST_ENRIES          32
 #define MAX_SCORETABLE                 2
 #else/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 #define MAX_SCORELIST_ENRIES           1
 #define MAX_SCORETABLE                 1
-#endif/*--- #else ---*//*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
+#endif	/*--- #else ---*/	       /*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
 
 struct _avm_pagealloc_score {
 	unsigned long current_pc;
@@ -68,7 +77,8 @@ static struct _scorelist {
 	unsigned int follow;
 } scorelist[MAX_SCORETABLE + 1] = {
 #if defined(CONFIG_AVM_PAGE_TRACE)
-	{.prefix = "non-classified ", .mask = NON_CLASSIFIED_PAGEMASK, .result = 0, .follow = 0 },
+	{
+	.prefix = "non-classified ", .mask = NON_CLASSIFIED_PAGEMASK, .result = 0, .follow = 0},
 #define SCORELISTENTRY(a) .prefix = #a" ",    .mask = BIT(PG_##a),          .result = BIT(PG_##a), .follow = 1
 	/*--- { SCORELISTENTRY(mlocked)      },  ---*/
 	/*--- { SCORELISTENTRY(slab)         },  ---*/
@@ -77,10 +87,12 @@ static struct _scorelist {
 	/*--- { SCORELISTENTRY(uptodate)     },  ---*/
 	/*--- { SCORELISTENTRY(mappedtodisk) },  ---*/
 	/*--- { SCORELISTENTRY(active)       },  ---*/
-	{ SCORELISTENTRY(dirty)        },
+	{
+	SCORELISTENTRY(dirty)},
 	/*--- { SCORELISTENTRY(lru)          },  ---*/
 #endif/*--- #if defined(CONFIG_AVM_PAGE_TRACE) ---*/
-	{.prefix = NULL,              },    /*--- END-Marker ---*/
+	{
+	.prefix = NULL,},		    /*--- END-Marker ---*/
 };
 
 #if defined(CONFIG_AVM_PAGE_TRACE)
@@ -88,28 +100,33 @@ struct _page_extension {
 	unsigned long pc;
 };
 static struct _node_extension_table {
-	struct pglist_data     *pgdat;
+	struct pglist_data *pgdat;
 	struct _page_extension *page_ext;
 } node_extension_table[2];
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-int __init avm_alloc_page_extension(void) {
+
+/**
+ */
+int __init avm_alloc_page_extension(void)
+{
 	pg_data_t *pgdat;
-	for (pgdat = first_online_pgdat(); pgdat ; pgdat = next_online_pgdat(pgdat)) {
+
+	for (pgdat = first_online_pgdat(); pgdat; pgdat = next_online_pgdat(pgdat)) {
 		unsigned int alloc_size;
-		if(pgdat_is_empty(pgdat)) {
+
+		if (pgdat_is_empty(pgdat)) {
 			continue;
 		}
-		if(pgdat->node_id >= (int)ARRAY_SIZE(node_extension_table)) {
-			pr_err("%s error node_id %u exceed node_extension_table \n", __func__, pgdat->node_id);
+		if (pgdat->node_id >= (int)ARRAY_SIZE(node_extension_table)) {
+			pr_err("%s error node_id %u exceed node_extension_table\n", __func__, pgdat->node_id);
 			continue;
 		}
 		alloc_size = sizeof(struct _page_extension) * pgdat->node_spanned_pages;
-		if(node_extension_table[pgdat->node_id].page_ext == NULL) {
+		if (node_extension_table[pgdat->node_id].page_ext == NULL) {
 			struct _page_extension *pg_ext = alloc_pages_exact(alloc_size, GFP_KERNEL | __GFP_ZERO);
-			if(pg_ext) {
+
+			if (pg_ext) {
 				node_extension_table[pgdat->node_id].page_ext = pg_ext;
-				node_extension_table[pgdat->node_id].pgdat    = pgdat;
+				node_extension_table[pgdat->node_id].pgdat = pgdat;
 				mb();
 			}
 			pr_err("%s node_extension_table[%u] entries=%lu (size=%u) %s alloced\n", __func__,
@@ -119,43 +136,53 @@ int __init avm_alloc_page_extension(void) {
 	}
 	return 0;
 }
+
 arch_initcall(avm_alloc_page_extension);
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-static struct _page_extension *get_page_extension(struct page *page) {
+
+/**
+ */
+static struct _page_extension *get_page_extension(struct page *page)
+{
 	struct _page_extension *pg_exttab;
 	pg_data_t *pgdat;
 	unsigned long pfn;
 	unsigned int nid = page_to_nid(page);
-	if(unlikely(nid >= ARRAY_SIZE(node_extension_table))) {
+
+	if (unlikely(nid >= ARRAY_SIZE(node_extension_table))) {
 		/*--- pr_err("%s: error1 nid=%u pfn=%lu\n", __func__, nid, page_to_pfn(page)); ---*/
 		return NULL;
 	}
 	pgdat = node_extension_table[nid].pgdat;
-	if(unlikely(pgdat == NULL)) {
+	if (unlikely(pgdat == NULL)) {
 		return NULL;
 	}
 	pfn = page_to_pfn(page) - pgdat->node_start_pfn;
-	if(unlikely(pfn >= pgdat->node_spanned_pages)) {
+	if (unlikely(pfn >= pgdat->node_spanned_pages)) {
 		/*--- pr_err("%s: error2 nid=%u pfn=%lu\n", __func__, nid, page_to_pfn(page)); ---*/
 		return NULL;
 	}
 	pg_exttab = node_extension_table[nid].page_ext;
 	return &pg_exttab[pfn];
 }
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-void avm_set_page_current_pc(struct page *page, unsigned long pc) {
+
+/**
+ */
+void avm_set_page_current_pc(struct page *page, unsigned long pc)
+{
 	struct _page_extension *pg_ext = get_page_extension(page);
-	if(pg_ext) {
+
+	if (pg_ext) {
 		pg_ext->pc = pc;
 	}
 }
-/**--------------------------------------------------------------------------------**\
-\**--------------------------------------------------------------------------------**/
-unsigned long avm_get_page_current_pc(struct page *page) {
+
+/**
+ */
+unsigned long avm_get_page_current_pc(struct page *page)
+{
 	struct _page_extension *pg_ext = get_page_extension(page);
-	if(pg_ext) {
+
+	if (pg_ext) {
 		return pg_ext->pc;
 	}
 	return 0;
@@ -167,7 +194,7 @@ unsigned long avm_get_page_current_pc(struct page *page) {
 #if defined(CONFIG_MIPS) && !defined(CONFIG_SOC_GRX500)
 /*--- unsere MIPS-Boxen auszer GRX haben max. 256 MByte (max. 65 k Pages) ---*/
 typedef unsigned short mem_count_t;
-#else/*--- #endif ---*//*--- #if defined(CONFIG_MIPS) ---*/
+#else	/*--- #endif ---*/	       /*--- #if defined(CONFIG_MIPS) ---*/
 typedef unsigned int mem_count_t;
 #endif/*--- #if defined(CONFIG_MIPS) ---*/
 
@@ -350,7 +377,7 @@ static void dislay_page_all_scorelist(struct avm_oom_info_data *info) {
 static inline int is_free_page(struct page *page) {
 	if ((page_mapcount(page) |
 		(page->mapping != NULL)  |
-		(atomic_read(&page->_count) != 0) |
+		(page_ref_count(page) != 0) |
 		(page->flags & PAGE_FLAGS_CHECK_AT_FREE))) {
 		return 0;
 	}
@@ -378,7 +405,7 @@ int save_page_cmp(struct page *dst __maybe_unused, unsigned long *last_pc __mayb
 	unsigned long act_pc = avm_get_page_current_pc(act);
 	if((dst->flags == act->flags) &&
 	   (compound_order(dst) == compound_order(act)) &&
-	   (atomic_read(&dst->_count) == atomic_read(&act->_count)) &&
+	   (page_ref_count(dst) == page_ref_count(act)) &&
 	   (*last_pc == act_pc)) {
 		   ret = 0;
 	}
@@ -440,9 +467,11 @@ static int check_memmap_page_reserved(void) {
 	return 0;
 }
 #endif/*--- #if defined(DEBUG_PAGE_STATISTIC) ---*/
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_complete){
+
+/**
+ */
+static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_complete)
+{
 	struct _avm_memory_statistic *pmemstat = &avm_memory_statistic;
 	char txt[256];
 	unsigned int page_flags, order;
@@ -457,20 +486,20 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 	unsigned long current_pc, last_pc = 0;
 	int point_flag = 0, gap_flag = 0;
 
-	if(atomic_add_return(1, &lock_memstat) > 1) {
+	if (atomic_add_return(1, &lock_memstat) > 1) {
 		return;
 	}
 	memset(&last_page, -1, sizeof(last_page));
 	memset(pagealloc_score_table, 0, sizeof(pagealloc_score_table));
 	memset(pmemstat, 0, sizeof(struct _avm_memory_statistic));
 	lru_free_pages = 0;
-	free_pages     = 0;
-	sum_pages      = 0;
-	for (pgdat = first_online_pgdat(); pgdat ; pgdat = next_online_pgdat(pgdat)) {
+	free_pages = 0;
+	sum_pages = 0;
+	for (pgdat = first_online_pgdat(); pgdat; pgdat = next_online_pgdat(pgdat)) {
 		unsigned int is_free = 0;
 		unsigned int is_lru_free = 0;
 
-		if(pgdat_is_empty(pgdat)) {
+		if (pgdat_is_empty(pgdat)) {
 			pr_err("[%s] pgdat 0x%lx is empty\n", __func__, (unsigned long)pgdat);
 			continue;
 		}
@@ -483,16 +512,16 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 				pgdat->node_start_pfn,
 				pgdat_page_nr(pgdat, 0),
 				pgdat->node_present_pages,
-				pgdat->node_spanned_pages);
+			    pgdat->node_spanned_pages);
 
-		for(page_count = 0; page_count < pgdat->node_spanned_pages; page_count++) {
+		for (page_count = 0; page_count < pgdat->node_spanned_pages; page_count++) {
 			page = pgdat_page_nr(pgdat, page_count);
 
-			if(!pfn_valid(page_to_pfn(page))) {
+			if (!pfn_valid(page_to_pfn(page))) {
 				/*--- es kann gaps in der page struct-Table geben, da auch der memory gaps enthalten kann ! ---*/
-				if(gap_flag == 0) {
+				if (gap_flag == 0) {
 					DBG_TRC("gaps page=0x%p pfn=%lu\n", page, page_to_pfn(page));
-				} else if(gap_flag == 1) {
+				} else if (gap_flag == 1) {
 					DBG_TRC("...\n");
 				}
 				gap_flag++;
@@ -550,7 +579,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 								page_flags);
 					continue;
 				}
-				if((_count = atomic_read(&page->_count)) == 0) {
+				if((_count = page_ref_count(page)) == 0) {
 					pr_info("obscure head: page=0x%p pfn=%lu (addr=0x%p) order %2u invalid _count=%u %s (0x%08x) %pS\n",
 								page,
 								page_to_pfn(page),
@@ -560,7 +589,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 								(void *)current_pc);
 				}
 			}
-			if((_count = atomic_read(&page->_count))) {
+			if((_count = page_ref_count(page))) {
 				order = compound_order(page);
 				/*--- hier alle nicht klassifizierten Pages tracen: ---*/
 				if(point_flag == 0) {
@@ -579,7 +608,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 			}
 			if(PageReserved(page)) {
 				order = compound_order(page);
-				_count = atomic_read(&page->_count);
+				_count = page_ref_count(page);
 				spin_unlock_irqrestore(&zone->lock, flags);
 				if(point_flag == 0) {
 					DBG_TRC("reserved: page=0x%p pfn=%lu (addr=0x%p) order=%2u _count=%u %s (0x%08x) %pS\n",
@@ -601,7 +630,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 
 			if(PageHead(page)) {
 				order = compound_order(page);
-				_count = atomic_read(&page->_count);
+				_count = page_ref_count(page);
 				spin_unlock_irqrestore(&zone->lock, flags);
 				DBG_TRC("head: page=%p pfn=%lu (addr=0x%p) order=%2u _count=%u %s (0x%08x) %pS\n",
 								page,
@@ -616,7 +645,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 				continue;
 			}
 			if(is_free_page(page)) {
-				_count = atomic_read(&page->_count);
+				_count = page_ref_count(page);
 				spin_unlock_irqrestore(&zone->lock, flags);
 				if(point_flag == 0) {
 					DBG_TRC("free-page: page=0x%p pfn=%lu (addr=0x%p) _count=%u %s (0x%08x) %pS\n",
@@ -636,8 +665,8 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 			spin_unlock_irqrestore(&zone->lock, flags);
 			is_free = mark_continues_free(is_free, pmemstat->free_statistic);
 
-			if(page_flags & (1 << PG_lru)) {
-				if(!(page_flags & (1 << PG_dirty))) {
+			if (page_flags & (1 << PG_lru)) {
+				if (!(page_flags & (1 << PG_dirty))) {
 					lru_free_pages++;
 					is_lru_free++;
 					continue;
@@ -645,21 +674,26 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 			}
 			is_lru_free = mark_continues_free(is_lru_free, pmemstat->lru_free_statistic);
 		}
-		is_free     = mark_continues_free(is_free, pmemstat->free_statistic);
+		is_free = mark_continues_free(is_free, pmemstat->free_statistic);
 		is_lru_free = mark_continues_free(is_lru_free, pmemstat->lru_free_statistic);
 		sum_pages += pgdat->node_spanned_pages;
 	}
 	/*------------ Ausgabe -------------*/
-	if(_complete) { local_print(info, "Free pages statistic\n"); }
-	if(_complete) { local_print(info, "Count([KiB]): on-LRU   free    Buddy Sum( max)  \n"); }
+	if (_complete) {
+		local_print(info, "Free pages statistic\n");
+	}
+	if (_complete) {
+		local_print(info, "Count([KiB]): on-LRU   free    Buddy Sum( max)\n");
+	}
 	buddy_pages = 0;
-	for(i = 1 ; i < MAX_MEMORY_FREE_STATISTIC ; i++) {
-		n_order = (i & ~((1 << ffs(i)) - 1)) == 0  ? ffs(i) : 0;
+	for (i = 1; i < MAX_MEMORY_FREE_STATISTIC; i++) {
+		n_order = (i & ~((1 << ffs(i)) - 1)) == 0 ? ffs(i) : 0;
 		if(pmemstat->lru_free_statistic[i] ||
 			pmemstat->free_statistic[i] ||
 			(n_order)) {
 			unsigned int buddy = n_order ? pmemstat->buddy_free_statistic[n_order - 1] : 0;
-			if(_complete) {
+
+			if (_complete) {
 				local_print(info, "%4u (%5u): %5u   %5u   %5u    %5u%s\n",
 					i, i * 4,
 					pmemstat->lru_free_statistic[i], pmemstat->free_statistic[i], buddy,
@@ -719,7 +753,7 @@ static void avm_page_statistic_print(struct avm_oom_info_data *info, void *_comp
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
-static int oom_printf(struct avm_oom_info_data *data, const char *f, ...) {
+static int oom_printf(struct avm_oom_info_data *data __always_unused, const char *f, ...) {
 	int ret;
 	va_list args;
 	struct va_format fmt;
@@ -734,7 +768,8 @@ static int oom_printf(struct avm_oom_info_data *data, const char *f, ...) {
 
 void show_avm_page_statistic(int complete) {
 	struct avm_oom_info_data data = {
-		.printf = oom_printf
+		.printf = oom_printf,
+		.flags  = GFP_ATOMIC
 	};
 
 	avm_page_statistic_print(&data, (void *)complete);
@@ -761,10 +796,12 @@ struct avm_oom_file_info_data {
 	struct seq_file *file;
 };
 
-static int file_printf(struct avm_oom_info_data *_data, const char *f, ...) {
-	struct avm_oom_file_info_data *data = (struct avm_oom_file_info_data*)_data;
+static int file_printf(struct avm_oom_info_data *_data, const char *f, ...)
+{
+	struct avm_oom_file_info_data *data = (struct avm_oom_file_info_data *)_data;
 	va_list args;
 	struct va_format fmt;
+
 	va_start(args, f);
 
 	fmt.fmt = f;
@@ -775,16 +812,17 @@ static int file_printf(struct avm_oom_info_data *_data, const char *f, ...) {
 	return 0;
 }
 
-static void avm_proc_page_statistic(struct seq_file *file, void *priv) {
+static void avm_proc_page_statistic(struct seq_file *file, void *priv __always_unused) {
 	struct avm_oom_file_info_data data = {
 		.data.printf = file_printf,
+		.data.flags  = GFP_KERNEL,
 		.file = file
 	};
 
 	avm_page_statistic_print(&data.data, (void*)1);
 }
 
-static int dump_task_memory(struct notifier_block *block, unsigned long event, void *_data) {
+static int dump_task_memory(struct notifier_block *block __always_unused, unsigned long event __always_unused, void *_data) {
 	struct avm_oom_info_data *oom_data = _data;
 
 	avm_page_statistic_print(oom_data, (void*)0);
@@ -796,14 +834,15 @@ static struct notifier_block page_statistic_block = {
 	.notifier_call = dump_task_memory
 };
 
-/*--------------------------------------------------------------------------------*\
- registrieren:
-\*--------------------------------------------------------------------------------*/
-int __init init_avm_page_statistic(void) {
+/**
+ * registrieren:
+ */
+int __init init_avm_page_statistic(void)
+{
 	DBG_TRC("%s: memory-sizes: avm_memory_statistic=%u pagealloc_score_table=%u page-size=%u\n", __func__,
-			sizeof(struct _avm_memory_statistic), sizeof(pagealloc_score_table), sizeof(struct page));
+		sizeof(struct _avm_memory_statistic), sizeof(pagealloc_score_table), sizeof(struct page));
 	init_scorelist();
-	add_simple_proc_file( "avm/page_statistic", NULL, avm_proc_page_statistic, NULL);
+	add_simple_proc_file("avm/page_statistic", NULL, avm_proc_page_statistic, NULL);
 	avm_oom_info_chain_register(&page_statistic_block);
 
 #if defined(DEBUG_PAGE_STATISTIC)
@@ -813,4 +852,5 @@ int __init init_avm_page_statistic(void) {
 
 	return 0;
 }
+
 late_initcall(init_avm_page_statistic);

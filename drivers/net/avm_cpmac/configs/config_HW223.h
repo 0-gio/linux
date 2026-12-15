@@ -201,7 +201,8 @@ avmnet_device_t hw223_avmnet_avm_device_5 =
    .sizeof_priv       = sizeof(avmnet_netdev_priv_t),
    .device_setup      = ifx_ppa_setup_eth,
    .device_setup_priv = ifx_ppa_setup_priv,
-   .flags		  	  = AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK | AVMNET_DEVICE_FLAG_NO_MCFW,
+   .flags             = AVMNET_DEVICE_IFXPPA_ETH_LAN | AVMNET_DEVICE_FLAG_PHYS_OFFLOAD_LINK | AVMNET_DEVICE_FLAG_NO_MCFW,
+   .offload_mac       = {0xba,0xdb,0xad,0xc0,0xff,0xee},
    .mac_module        = &hw223_avmnet_mac_7port_5,
    .etht_stat         = {
                             DEFAULT_HW_STATS,

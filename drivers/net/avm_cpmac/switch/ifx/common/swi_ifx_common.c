@@ -798,9 +798,9 @@ int avmnet_set_wan_tx_rate_shaping( unsigned int kbps ){
     PPE_QOS_ENABLE_CFG *enable_cfg;
     PPA_QOS_STATUS *qos_state;
 
-    rate_cfg = kzalloc(sizeof(PPE_QOS_RATE_SHAPING_CFG), GFP_KERNEL);
-    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_KERNEL);
-    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_KERNEL);
+    rate_cfg = kzalloc(sizeof(PPE_QOS_RATE_SHAPING_CFG), GFP_ATOMIC);
+    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_ATOMIC);
+    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_ATOMIC);
 
     if ((!rate_cfg ) || (!enable_cfg) || (!qos_state)){
         res = IFX_FAILURE;
@@ -885,8 +885,8 @@ int avmnet_disable_wan_tx_rate_shaping(void){
     unsigned int wan_portid = 0;
     int res = IFX_SUCCESS;
 
-    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_KERNEL);
-    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_KERNEL);
+    enable_cfg = kzalloc(sizeof(PPE_QOS_ENABLE_CFG), GFP_ATOMIC);
+    qos_state = kzalloc(sizeof(PPA_QOS_STATUS), GFP_ATOMIC);
 
     if ((!enable_cfg) || (!qos_state)){
         res = IFX_FAILURE;

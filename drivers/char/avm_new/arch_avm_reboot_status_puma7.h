@@ -30,13 +30,14 @@
 #define SOFT_REBOOT_STATUS_TEXT \
 		_repeat3concat("(c) AVM 2016, Reboot Status is: Software-Reboot", "")
 
-static inline char *arch_get_mailbox(void) {
+static inline char *arch_get_mailbox(void)
+{
 	return NULL;
 }
 
-static inline void arch_flush_mailbox(char *mbox __maybe_unused,
-				      unsigned int len __maybe_unused)
-{ }
+static inline void arch_flush_mailbox(char *mbox __maybe_unused, unsigned int len __maybe_unused)
+{
+}
 
 #endif
 

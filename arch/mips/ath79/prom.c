@@ -19,6 +19,7 @@
 #include <linux/env.h>
 
 #include <linux/of_fdt.h>
+#include <linux/avm_kernel_config.h>
 
 #include <asm/bootinfo.h>
 #include <asm/addrspace.h>
@@ -26,18 +27,13 @@
 #include <asm/cacheflush.h>
 #include <asm/prom.h>
 
+#include "machtypes.h"
 #include "common.h"
 
-#ifdef CONFIG_EARLY_PRINTK
-extern void serial_print(char *fmt, ...) ;
-#else
-#define serial_print(fmt, ...)
-#endif
-
-/*--- #define DEBUG_ATH_PROM ---*/
+/* --- #define DEBUG_ATH_PROM --- */
 
 #if defined(DEBUG_ATH_PROM)
-#define ath_prom_print(arg...)      serial_print(arg)
+#define ath_prom_print(arg...)      printk(arg)
 #else
 #define ath_prom_print(arg...)   
 #endif
@@ -56,7 +52,7 @@ static __init void ath79_prom_init_cmdline(int argc, char **argv) {
 
 	int i;
 
-    serial_print("\n");     /*--- damit es schön aussieht ---*/
+    ath_prom_print("\n");     /*--- damit es schön aussieht ---*/
     ath_prom_print("[%s]:\n", __func__);
     ath_prom_print("[%s]: argv[0] = '%s'\n", __func__, argv[0]);
     ath_prom_print("[%s]: argv[1] = '%s'\n", __func__, argv[1]);
@@ -98,37 +94,36 @@ static void __init mips_nmi_setup(void) {
 
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
-void __init device_tree_init(void)
-{
-	unsigned long base, size;
-
-	if (!initial_boot_params)
-		return;
-
-	base = virt_to_phys((void *)initial_boot_params);
-	size = be32_to_cpu(initial_boot_params->totalsize);
-
-	/* Before we do anything, lets reserve the dt blob */
-	reserve_bootmem(base, size, BOOTMEM_DEFAULT);
-
-	unflatten_device_tree();
-}
-
-/*------------------------------------------------------------------------------------------*\
-\*------------------------------------------------------------------------------------------*/
 void __init prom_init(void) {
+    /* No Env from Urlader, load from AVM Config space */
+    if(avm_kernel_urlader_env) {
+        /* === Search for kernel_args_tmp in urlader_env === */
+        struct _avm_kernel_urlader_env * env_var = avm_kernel_urlader_env;
+        while(env_var->name[0]){
+            if(strncmp(env_var->name, "kernel_args_tmp", 64) == 0){
+                strlcat(arcs_cmdline, " ", sizeof(arcs_cmdline));
+    			strlcat(arcs_cmdline, env_var->value, sizeof(arcs_cmdline));
+                break;
+            }
+            env_var++;
+        }
+ 
+        /* == Init Env with config content == */
+        ath_prom_print("[%s]: call env_init\n", __func__);
+        env_init((int *)avm_kernel_urlader_env, ENV_LOCATION_AVM_CONF);
 
-    ath_prom_print("[%s]:\n", __func__);
-	ath79_prom_init_cmdline(fw_arg0, (char **)fw_arg1);
-    ath_prom_print("[%s]: call env_init\n", __func__);
-    env_init((int *)fw_arg2, ENV_LOCATION_FLASH);
+        board_nmi_handler_setup = NULL;
+    } else {
+        ath_prom_print("[%s]:\n", __func__);
+        ath79_prom_init_cmdline(fw_arg0, (char **)fw_arg1);
+        ath_prom_print("[%s]: call env_init\n", __func__);
+        env_init((int *)fw_arg2, ENV_LOCATION_FLASH);
 
-    ath_prom_print("[%s]: call set_wlan_dect_config_address\n", __func__);
-    set_wlan_dect_config_address((unsigned int *)fw_arg3);
-    mips_machtype  = MACH_GROUP_ATHEROS;
+        ath_prom_print("[%s]: call set_wlan_dect_config_address\n", __func__);
+        set_wlan_dect_config_address((unsigned int *)fw_arg3);
 
-	board_nmi_handler_setup = mips_nmi_setup;
-
+	    board_nmi_handler_setup = mips_nmi_setup;
+    }
     ath_prom_print("[%s]: done\n", __func__);
 }
 

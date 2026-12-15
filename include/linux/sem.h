@@ -21,6 +21,7 @@ struct sem_array {
 	struct list_head	list_id;	/* undo requests on this array */
 	int			sem_nsems;	/* no. of semaphores in array */
 	int			complex_count;	/* pending complex operations */
+	bool			complex_mode;	/* no parallel simple ops */
 };
 
 #ifdef CONFIG_SYSVIPC
@@ -38,13 +39,12 @@ struct sysv_sem {
 	/* empty */
 };
 
-static inline int copy_semundo(unsigned long clone_flags __maybe_unused,
-			       struct task_struct *tsk __maybe_unused)
+static inline int copy_semundo(unsigned long clone_flags, struct task_struct *tsk)
 {
 	return 0;
 }
 
-static inline void exit_sem(struct task_struct *tsk __maybe_unused)
+static inline void exit_sem(struct task_struct *tsk)
 {
 	return;
 }
