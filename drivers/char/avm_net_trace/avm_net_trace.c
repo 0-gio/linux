@@ -43,6 +43,14 @@ int __avm_net_trace_func (
 		PACKET_OUTGOING : PACKET_HOST;
 	skb->protocol = ant->ntd->pcap_protocol;
 	skb_queue_tail (&ant->recvqueue, skb);
+
+	if ((ant->rbuf_size > 0) && (skb_queue_len (&ant->recvqueue) > ant->rbuf_size)) {
+		struct sk_buff * skb_del = skb_dequeue (&ant->recvqueue);
+		if (NULL != skb_del) {
+			kfree_skb (skb_del);
+		}
+	}
+
 	wake_up_interruptible (&ant->recvwait);
 
 	return 0;
@@ -280,10 +288,9 @@ static int avm_net_device_open(struct inode *inode, struct file *file) {
 	}
 
 	ant->is_open = 1;
+	ant->do_trace = 1;
 	ant->got_header = 0;
 	ant->dropped = 0;
-	init_waitqueue_head (&ant->recvwait);
-	skb_queue_head_init (&ant->recvqueue);
 
 	file->private_data = (void *) ant;
 
@@ -316,6 +323,9 @@ static int avm_net_device_release(struct inode *inode, struct file *file) {
 
 	file->private_data = NULL;
 	ant->is_open = 0;
+	if (ant->rbuf_size <= 0) {
+		ant->do_trace = 0;
+	}
 
 	printk (KERN_DEBUG "avm_net_trace: Stopping trace on device '%s' (%lu pakets dropped).\n", 
 			ant->ntd->name, ant->dropped);
@@ -349,6 +359,11 @@ static struct file_operations avm_net_trace_fops = {
 
 
 int register_avm_net_trace_device (struct avm_net_trace_device *ntd) {
+	return register_avm_net_trace_device_permanent (ntd, -1);
+}
+EXPORT_SYMBOL(register_avm_net_trace_device);
+
+int register_avm_net_trace_device_permanent (struct avm_net_trace_device *ntd, int rbuf_size) {
 
 	int i;
 	DEFINE_SPINLOCK(lock);
@@ -392,9 +407,14 @@ int register_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 		return -ENFILE;
 	}
 
+	skb_queue_head_init (&ant->recvqueue);
+	init_waitqueue_head (&ant->recvwait);
+
 	ant->ntd = ntd;
 	ant->is_open = 0;
+	ant->do_trace = (rbuf_size > 0);
 	ant->ant_state_change = NULL;
+	ant->rbuf_size = rbuf_size;
 	ntd->ant = ant;
 
 	printk (KERN_INFO "avm_net_trace: New net trace device '%s' registered with minor %d.\n",
@@ -404,7 +424,7 @@ int register_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 
 	return 0;
 }
-EXPORT_SYMBOL(register_avm_net_trace_device);
+EXPORT_SYMBOL(register_avm_net_trace_device_permanent);
 
 void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 
@@ -421,6 +441,10 @@ void deregister_avm_net_trace_device (struct avm_net_trace_device *ntd) {
 	if (avm_net_trace[ntd->minor].ntd != ntd) {
 		spin_unlock_irqrestore (&lock, flags);
 		return;
+	}
+
+	if ((NULL != ntd->ant) && (ntd->ant->rbuf_size > 0)) {
+		skb_queue_purge(&ntd->ant->recvqueue);
 	}
 
 	avm_net_trace[ntd->minor].ntd = NULL;

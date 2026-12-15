@@ -3,6 +3,7 @@
 
 
 #include <linux/autoconf.h>
+#include <linux/version.h>
 #include <linux/module.h>
 #include <linux/kmod.h>
 #include <linux/net.h>		/* struct socket, struct proto_ops */
@@ -98,7 +99,7 @@ static struct atm_vcc *ifx_find_atm_vcc(u32 vpi, u32 vci)
 	return atm_sk(atm_sock);
 }
 
-static void ifx_koam_rcv(struct sk_buff *skb)
+static void ifx_koam_rcv_skb(struct sk_buff *skb)
 {
 	struct ifx_koam_cell *pCell;
 	struct ifx_atm_cell_header *cell_header;
@@ -106,48 +107,70 @@ static void ifx_koam_rcv(struct sk_buff *skb)
 	u32 vpi, pti;
 	u32 vci;
 
-	pCell = (struct ifx_koam_cell *) skb->data;
-	cell_header = (struct ifx_atm_cell_header*) pCell->cell;
+	pCell = (struct ifx_koam_cell *)skb->data;
+	cell_header = (struct ifx_atm_cell_header*)pCell->cell;
 
 	vpi = (u32)(cell_header->bit.vpi);
 	vci = (u32)(cell_header->bit.vci);
 	pti = (u32)(cell_header->bit.pti);
-
+	
 	ifx_koam_upid = pCell->pid;
-	if (vpi == 0 && vci == 0)
-	{
-		return;
+	if (vpi == 0 && vci == 0) {
+		printk(KERN_ERR "userspace registering PID\n");
+		goto SEND_OAM_END;
 	}
-	vcc = ifx_find_atm_vcc(vpi, vci);
-	if (!vcc)
-	{
-		if (ifx_oam_failure(pCell, 8))
-		{ /* cmdId 8: No vcc */
+	vcc =ifx_find_atm_vcc(vpi, vci);
+	if(!vcc){
+		if (ifx_oam_failure(pCell, 8)) { /* cmdId 8: No vcc */
 			printk(KERN_ERR "oam error: No vcc for vpi=%d, vci=%d\n", vpi, vci);
 		}
-		return;
+		goto SEND_OAM_END;
 	}
-	if(vcc->dev->ops->send_oam(vcc, pCell->cell, 0))
-	{
-		if (ifx_oam_failure(pCell, 7))
-		{ /* cmdId 7: No ppe conn */
+	if(vcc->dev->ops->send_oam(vcc, pCell->cell, 0)){
+		if (ifx_oam_failure(pCell, 7)) { /* cmdId 7: No ppe conn */
 			printk(KERN_ERR "oam error: send driver fail \n");
-			return;
 		}
 	}
-
+SEND_OAM_END:
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,30)
+	kfree_skb(skb);
+#endif
 	return;
 }
 
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,30)
+static void ifx_koam_rcv_sk(struct sock *sk, int len)
+{
+	struct sk_buff *skb;
+
+	do {
+		while((skb = skb_dequeue(&sk->sk_receive_queue)) !=NULL)
+		{
+			ifx_koam_rcv_skb(skb);
+		}
+	} while (ifx_koam_sock && ifx_koam_sock->sk_receive_queue.qlen);
+
+	return;
+}
+#endif
+
 static int ifx_push_oam_internal(struct atm_vcc *atmvcc, void *cell)
 {
+	struct task_struct *task;
 	struct sk_buff *skb;
 	int status=0;
 
 	if(!ifx_koam_upid){
 		return -1;
 	}
-	if(!find_task_by_vpid(ifx_koam_upid)){
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,24)
+	task = find_task_by_pid(ifx_koam_upid);
+#elif LINUX_VERSION_CODE < KERNEL_VERSION(2,6,30)
+	task = find_task_by_vpid(ifx_koam_upid);
+#else
+	task = pid_task(find_vpid(ifx_koam_upid), PIDTYPE_PID);
+#endif
+	if(!task){
 		return -1;
 	}
 
@@ -162,7 +185,6 @@ static int ifx_push_oam_internal(struct atm_vcc *atmvcc, void *cell)
 		kfree_skb(skb);
 		return -1;
 	}
-	
 	return 0;
 }
 
@@ -170,16 +192,17 @@ extern int (*ifx_push_oam_pfn)(struct atm_vcc *atmvcc, void *cell);
 
 static __init int ifx_koam_init(void)
 {
-	
-	printk("Initializing koam module\n");
-	
 	netlink_set_nonroot(NETLINK_USERSOCK, NL_NONROOT_RECV);
-	ifx_koam_sock = netlink_kernel_create(&init_net, NETLINK_USERSOCK, 0, ifx_koam_rcv, NULL, THIS_MODULE);
+#if LINUX_VERSION_CODE < KERNEL_VERSION(2,6,30)
+	ifx_koam_sock = netlink_kernel_create(NETLINK_USERSOCK, 0, ifx_koam_rcv_sk, THIS_MODULE);
+#else
+	ifx_koam_sock = netlink_kernel_create(&init_net, NETLINK_USERSOCK, 0, ifx_koam_rcv_skb, NULL, THIS_MODULE);
+#endif
 	if (!ifx_koam_sock) {
-		printk("ERROR: could not initialize koam\n");
 		return -1;
 	}
 	ifx_push_oam_pfn = ifx_push_oam_internal;
+	printk("KOAM is loaded successfully.\n");
 	return 0;
 }
 

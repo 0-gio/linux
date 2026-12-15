@@ -5,19 +5,19 @@
 #include <linux/module.h>
 #include <asm/prom.h>
 
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned int c55_mem_start = 0;
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
+#if defined(CONFIG_AR9VR9_C55_MEMORY_SIZE) && (CONFIG_AR9VR9_C55_MEMORY_SIZE != 0) && defined(CONFIG_AR9VR9_C55_MEMORY_START)
 static int var_is_in_area(unsigned long test, unsigned long range_min, unsigned long range_max) {
     if((test >= range_min) && (test < range_max)) {
         return 1;
     }
     return 0;
 }
+#endif
 
+#ifdef HAVE_prom_c55_get_base_memory
+static unsigned int c55_mem_start = 0;
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
 int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
@@ -26,6 +26,7 @@ int prom_c55_get_base_memory(unsigned int *base, unsigned int *len) {
     return 0;
 }
 EXPORT_SYMBOL(prom_c55_get_base_memory);
+#endif
 
 /*--------------------------------------------------------------------------------*\
  * keine Ueberschneidung mit Kernel!
@@ -35,7 +36,7 @@ EXPORT_SYMBOL(prom_c55_get_base_memory);
  *
  *     +---+ 16MB aligned (0xXX000000)  ^ (oberes Ende)
  *     |   |                            |
- *     |   |                   CONFIG_C44_MEMORY_SIZE
+ *     |   |                   CONFIG_C55_MEMORY_SIZE
  *     |   |                            |
  *     +---+ CONFIG_C55_MEMORY_START    v
  *     |   |
@@ -79,3 +80,15 @@ struct resource *ar9vr9_alloc_c55_code(unsigned long ramstart, unsigned long ram
     return NULL;
 }
 
+extern void __ifx_fill_lock_icache(void *addr, u32 size);
+extern void __ifx_unlock_icache(void *addr, u32 size);
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void ifx_fill_lock_icache(void *addr, u32 size){
+    __ifx_fill_lock_icache(addr, size);
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+void ifx_unlock_icache(void *addr, u32 size){
+    __ifx_unlock_icache(addr, size);
+}

@@ -37,7 +37,6 @@
  * - bidirect [port]    - Bidirect UDP traffic (default Port 4712)
  * - nobidirect         - Stop bidirectional traffic
  * - reset              - Reset stats
- *
  * 
  * Show stats (Received Bytes, BPS, AVG BPS):
  *
@@ -74,10 +73,6 @@
 #include <linux/tcp.h>
 #include <net/sock.h>
 #include <net/tcp_states.h>
-
-#ifdef CONFIG_TI_PACKET_PROCESSOR
-#include <linux/ti_hil.h>
-#endif
 
 #define DEFAULT_UDP_PORT 4711
 #define DEFAULT_UDP_BIDIRECT_PORT 4712
@@ -448,7 +443,7 @@ static int udp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 	  struct sk_buff_head *rcvq = &sock->sk->sk_receive_queue;
 	  struct sk_buff *skb;
 
-	  spin_lock_bh(rcvq->lock);
+	  spin_lock_bh(&rcvq->lock);
 	  while ((skb = skb_peek(rcvq)) != NULL) {
 #ifdef CONFIG_TI_PACKET_PROCESSOR
 		   // create null vpid
@@ -471,7 +466,7 @@ static int udp_receive(struct socket* sock, struct sockaddr_in6* addr, unsigned 
 		   __skb_unlink(skb, rcvq);
 		   kfree_skb(skb);
 	   }
-	   spin_unlock_bh(rcvq->lock);
+	   spin_unlock_bh(&rcvq->lock);
    }
    return size;
 }
@@ -754,7 +749,7 @@ static int kspeedtest_tcp_thread(void)
 
 	while (err >= 0) {
 	    struct socket *client_sock;
-		struct socket_list **pp;
+		struct socket_list **pp, *p;
 
 		if (signal_pending(current)) 
 			break;
@@ -779,13 +774,14 @@ static int kspeedtest_tcp_thread(void)
 		for (pp = &tcp_thread->clients; *pp; pp = &(*pp)->next)
 		   ;
 
-	    *pp = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
-		(*pp)->sock = client_sock;
-		(*pp)->next = 0;
+	    p = kmalloc(sizeof(struct socket_list), GFP_KERNEL);
+		p->sock = client_sock;
+		p->next = 0;
 
 		printk(KERN_ERR MODULE_NAME"(tcp_thread): accept new connection \n");
 		err = tcp_thread->sock->ops->accept(tcp_thread->sock, client_sock, O_NONBLOCK);
 
+		*pp = p;
 	}
 
 close_and_out:

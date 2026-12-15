@@ -90,7 +90,6 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
     struct _NCCIData *N;
     unsigned int      Count;
     unsigned int      n;
-    int               Status;
 
     /*--- DEB_INFO("CA_NEW_NCCI: MapperId=%u NCCI=%x WindowSize=%u BlockSize=%d (unused): start\n", MapperId, NCCI, WindowSize, BlockSize); ---*/
 
@@ -105,8 +104,7 @@ unsigned int CA_NEW_NCCI(unsigned int MapperId, unsigned int NCCI, unsigned int 
         return 0; /*--- ACHTUNG hier gilt 0 als Fehler ---*/
     }
         
-    Status = down_interruptible(&A->Sema);
-    SYSTEM_ERROR("optain semaphore A->Sema failed", 0);
+    down(&A->Sema);
     if(A->InUse == _entry_not_used_) {
         up(&A->Sema);
         DEB_ERR("CA_NEW_NCCI: MapperId %d not registered (released)\n", MapperId);
@@ -187,7 +185,6 @@ EXPORT_SYMBOL(CA_NEW_NCCI);
 void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
     struct _ApplData *A;
     struct _NCCIData *N;
-    int               Status;
     unsigned int      ApplId;
     unsigned int      CapiSource;
 
@@ -213,8 +210,7 @@ void CA_FREE_NCCI(unsigned int MapperId, unsigned int NCCI) {
     } else {
         int n;
         
-        Status = down_interruptible(&A->Sema);
-        SYSTEM_ERROR_VOID("optain semaphore A->Sema failed");
+        down(&A->Sema);
         if(A->InUse == _entry_not_used_) {
             up(&A->Sema);
             DEB_WARN("CA_FREE_NCCI: MapperId %d not registered (released)\n", MapperId);
@@ -278,7 +274,6 @@ EXPORT_SYMBOL(CA_FREE_NCCI);
 unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsigned int Index) {
     struct _ApplData *A;
     struct _NCCIData *N;
-    int               Status;
     unsigned char    *Buffer;
 
     /*--- DEB_INFO("CA_NEW_DATA_B3_IND: start "); ---*/
@@ -294,8 +289,7 @@ unsigned char *CA_NEW_DATA_B3_IND(unsigned int MapperId, unsigned int NCCI, unsi
         return NULL;
     }
         
-    Status = down_interruptible(&A->Sema);
-    SYSTEM_ERROR("optain semaphore A->Sema failed", NULL);
+    down(&A->Sema);
     if(A->InUse == _entry_not_used_) {
         up(&A->Sema);
         DEB_ERR("CA_NEW_DATA_B3_IND: MapperId %d not registered (released)\n", MapperId);
@@ -331,7 +325,6 @@ EXPORT_SYMBOL(CA_NEW_DATA_B3_IND);
 unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
     struct _ApplData *A;
     struct _NCCIData *N;
-    int               Status;
     unsigned char    *Buffer;
     unsigned int      Index;
 
@@ -348,8 +341,7 @@ unsigned char *CA_NEW_DATA_B3_REQ(unsigned int MapperId, unsigned int NCCI) {
         return NULL;
     }
         
-    Status = down_interruptible(&A->Sema);
-    SYSTEM_ERROR("optain semaphore A->Sema failed", NULL);
+    down(&A->Sema);
     if(A->InUse == _entry_not_used_) {
         up(&A->Sema);
         DEB_WARN("CA_NEW_DATA_B3_REQ: MapperId %d not registered (released)\n", MapperId);
@@ -396,7 +388,6 @@ EXPORT_SYMBOL(CA_NEW_DATA_B3_REQ);
 void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data) {
     struct _ApplData *A;
     struct _NCCIData *N;
-    int               Status;
     unsigned int      Count;
     unsigned int      n;
     struct _critical  C;
@@ -414,8 +405,7 @@ void CA_FREE_DATA_B3_IND(unsigned int MapperId, unsigned char *Data) {
         return;
     }
         
-    Status = down_interruptible(&A->Sema);
-    SYSTEM_ERROR_VOID("optain semaphore A->Sema failed");
+    down(&A->Sema);
     if(A->InUse == _entry_not_used_) {
         up(&A->Sema);
         DEB_ERR("CA_FREE_DATA_B3_IND: MapperId %d not registered (released)\n", MapperId);
@@ -448,7 +438,6 @@ EXPORT_SYMBOL(CA_FREE_DATA_B3_IND);
 void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
     struct _ApplData *A;
     struct _NCCIData *N;
-    int               Status;
     unsigned int      Count;
     unsigned int      n;
 
@@ -465,8 +454,7 @@ void CA_FREE_DATA_B3_REQ(unsigned int MapperId, unsigned char *Data) {
         return;
     }
         
-    Status = down_interruptible(&A->Sema);
-    SYSTEM_ERROR_VOID("optain semaphore A->Sema failed\n");
+    down(&A->Sema);
     if(A->InUse == _entry_not_used_) {
         up(&A->Sema);
         DEB_ERR("CA_FREE_DATA_B3_REQ: MapperId %d not registered (released)\n", MapperId);

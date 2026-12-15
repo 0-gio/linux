@@ -1,6 +1,6 @@
 #############################################
 # Makefile: automaticly genereated by ./init_avm
-#           Di 14. Mai 17:12:57 CEST 2013
+#           Fr 18. Okt 12:12:51 CEST 2013
 #############################################
 
 #####################################################################################
@@ -95,7 +95,7 @@ ifeq ($(CONFIG_ARCH_PUMA5),y)
 	avm-objs     += ar7wdt_hw_26.o
 endif
 ifeq ($(CONFIG_MACH_PUMA6),y)
-	avm-objs     += ar7wdt_hw_26.o
+	avm-objs     += ar7wdt_hw_puma.o
 endif
 ifeq ($(CONFIG_MIPS_FUSIV),y)
 	avm-objs     += ikan_wdt.o
@@ -122,4 +122,4 @@ obj-$(CONFIG_AVM_SAMMEL) += avm.o
 
 EXTRA_CFLAGS	+= -Wall -Wextra
 # EXTRA_CFLAGS	+= -g -ggdb -save-temps
-EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 156 191 171 137 168 197 139 145 167 141 144 170 175 177 181 183 196 185 193 192 198 189 179 188 180 96 184 195 190 194 200 172 173 \""
+EXTRA_CFLAGS	+= -DAVM_NEW_HWREV_LIST="\" 156 191 171 137 168 197 139 145 167 141 144 170 175 177 181 183 196 202 203 185 193 192 198 189 179 188 180 96 184 195 190 201 194 200 205 172 173 \""

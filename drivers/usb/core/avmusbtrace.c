@@ -90,6 +90,7 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 	usb_hdr->ts_usec = tv.tv_usec;
 	usb_hdr->status = status;
 
+	memset(&usb_hdr->setup, 0, sizeof (usb_hdr->setup));
 	if (type == 'S') {
 		ant_dir = AVM_NET_TRACE_DIRECTION_OUTGOING;
 		usb_hdr->len_urb = urb->transfer_buffer_length;
@@ -109,7 +110,6 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		if (usb_urb_dir_in(urb) && (type == 'C')) {
 			usb_hdr->len_cap = usb_hdr->len_urb;
 		}
-		memset(&usb_hdr->setup, 0, sizeof (usb_hdr->setup));
 	}
 
 	if (usb_hdr->len_cap) {
@@ -117,9 +117,20 @@ void __avm_usb_trace (char type, struct usb_hcd *hcd, struct urb *urb, int statu
 		if (usb_hdr->len_cap > MAX_DATA_TRACE_LEN) {
 			usb_hdr->len_cap = MAX_DATA_TRACE_LEN;
 		}
-		data = skb_put(skb, usb_hdr->len_cap);
-		memcpy(data, urb->transfer_buffer, usb_hdr->len_cap);
-		usb_hdr->flag_data = 0;
+		if (urb->num_sgs == 0) {
+			if (urb->transfer_buffer == NULL) {
+				usb_hdr->len_cap = 0;
+			} else {
+				data = skb_put(skb, usb_hdr->len_cap);
+				memcpy(data, urb->transfer_buffer, usb_hdr->len_cap);
+				usb_hdr->flag_data = 0;
+			}
+		} else {
+			data = skb_put(skb, usb_hdr->len_cap);
+			usb_hdr->len_cap = 
+				sg_copy_to_buffer(urb->sg->sg, urb->num_sgs, data, usb_hdr->len_cap);
+			usb_hdr->flag_data = 0;
+		}
 	}
 
 	if (avm_net_trace_func (hcd->avm_ntd, skb, AVM_NET_TRACE_USE_SKB, ant_dir) < 0)

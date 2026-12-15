@@ -94,8 +94,11 @@ struct _debugstack {
 \*------------------------------------------------------------------------------------------*/
 static struct _avm_debug {
     unsigned int init;
-    spinlock_t lock;
+    spinlock_t write_lock;
+    /*--- spinlock_t read_lock; ---*/
+    spinlock_t client_lock;
     spinlock_t synclock;
+    atomic_t   open_flag;
              unsigned char *buffer;
     volatile unsigned int read;
     volatile unsigned int write;
@@ -264,7 +267,9 @@ int __init avm_debug_init(void) {
         DEB_ERR("[avm_debug] cdev_alloc failed!\n");
         return -ERESTARTSYS;
     }
-    spin_lock_init(&avm_debug.lock);
+    spin_lock_init(&avm_debug.client_lock);
+    /*--- spin_lock_init(&avm_debug.read_lock); ---*/
+    spin_lock_init(&avm_debug.write_lock);
     spin_lock_init(&avm_debug.synclock);
     init_waitqueue_head(&avm_debug.recvwait);
 
@@ -274,7 +279,7 @@ int __init avm_debug_init(void) {
 		
     avm_debug.size = 64 * 1024;
     /*--- avm_debug.size = 1024; ---*/
-    avm_debug.buffer = vmalloc(avm_debug.size + (MAX_DEBUG_STACK * MAX_DEBUG_MESSAGE_LEN));
+    avm_debug.buffer = kmalloc(avm_debug.size + (MAX_DEBUG_STACK * MAX_DEBUG_MESSAGE_LEN), GFP_KERNEL);
     if(avm_debug.buffer == NULL) {
         DEB_ERR("[avm_debug] Could not allocate debug buffer space!\n");
         return -ENOMEM;
@@ -305,6 +310,7 @@ int __init avm_debug_init(void) {
     init_waitqueue_head(&avm_debug.wait_queue);
     init_completion(&avm_debug.on_exit);
 	kernel_thread(avmdebug_thread, (void *) &avm_debug, CLONE_SIGHAND);
+    atomic_set(&avm_debug.open_flag, 0);
     avm_debug.init = 1;
     return 0;
 }
@@ -336,9 +342,14 @@ static int avm_debug_open(struct inode *inode, struct file *filp) {
     int minor = MINOR(inode->i_rdev);
     filp->private_data = (void *)minor;
 
-    if(avm_debug_open_minor[minor])
+    if(avm_debug_open_minor[minor]) {
         return (*avm_debug_open_minor[minor])(inode, filp);
-     
+    }
+    if(filp->f_mode & FMODE_READ){
+        if(atomic_add_return(1, &avm_debug.open_flag) > 1) {
+            return -EBUSY;
+        }
+    }
     DEB_INFO("[avm_debug]: avm_debug_open:\n");
     return 0;
 }
@@ -348,11 +359,12 @@ static int avm_debug_close(struct inode *inode, struct file *filp) {
     unsigned int minor = (unsigned int)filp->private_data;
     DEB_INFO("[avm_debug]: avm_debug_close:\n");
 
-    if(avm_debug_close_minor[minor])
+    if(avm_debug_close_minor[minor]) {
         return (*avm_debug_close_minor[minor])(inode, filp);
+    }
+    atomic_set(&avm_debug.open_flag, 0);
     return 0;
 }
-
 /*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static long avm_debug_ioctl(struct file *filp, unsigned cmd, unsigned long args) {
@@ -438,15 +450,16 @@ static ssize_t avm_debug_write(struct file *filp, const char *write_buffer, size
         val = (*p == '1') ? 1 : 0;
         avm_debug.eof_sync = val;
         if(avm_debug.eof_sync) {
-            unsigned long flags;
+            /*--- unsigned long flags; ---*/
             /*--- Debugbuffer nochmal reaktivieren ---*/
-            avmdebug_lock(&avm_debug.lock, &flags);
+            /*--- read_lock nutzen weil der 'read' Poiner manipuliert werden soll ---*/
+            /*--- avmdebug_lock(&avm_debug.read_lock, &flags); ---*/
             if(avm_debug.written >= avm_debug.size) {
                 avm_debug.read = inc_idx(avm_debug.write, avm_debug.size);
             } else {
                 avm_debug.read = 0;
             }
-            avmdebug_unlock(&avm_debug.lock, flags);
+            /*--- avmdebug_unlock(&avm_debug.read_lock, flags); ---*/
             printk(KERN_ERR"---> reanimated debugbuffer: read=%d write=%d, written=%d <---\n", avm_debug.read, avm_debug.write, avm_debug.written);
         }
         /*--- printk(KERN_ERR"\n[avm_debug]eofsync %d\n", avm_debug.eof_sync); ---*/
@@ -477,16 +490,16 @@ static struct _debug_client *find_dbgclient_by_prefix(char *prefix){
     struct _debug_client *pdbg;
     unsigned long flags;
 
-    avmdebug_lock(&avm_debug.lock, &flags);
+    avmdebug_lock(&avm_debug.client_lock, &flags);
     pdbg = avm_debug.dbg_clientAnker;
     while(pdbg) {
         if(strncmp(prefix, pdbg->prefix, strlen(pdbg->prefix)) == 0) {
-            avmdebug_unlock(&avm_debug.lock, flags);
+            avmdebug_unlock(&avm_debug.client_lock, flags);
             return pdbg;
         }
         pdbg = pdbg->next;
     }
-    avmdebug_unlock(&avm_debug.lock, flags);
+    avmdebug_unlock(&avm_debug.client_lock, flags);
     return NULL;
 }
 /*--------------------------------------------------------------------------------*\
@@ -503,10 +516,10 @@ static struct _debug_client *add_dbgclient(char *prefix, void (*CallBackDebug)(c
     pdbg->prefix        = (char *)pdbg + sizeof(struct _debug_client);
     strcpy(pdbg->prefix, prefix);
     pdbg->next = NULL;
-    avmdebug_lock(&avm_debug.lock, &flags);
+    avmdebug_lock(&avm_debug.client_lock, &flags);
     pdbg->next                = avm_debug.dbg_clientAnker;
     avm_debug.dbg_clientAnker = pdbg;
-    avmdebug_unlock(&avm_debug.lock, flags);
+    avmdebug_unlock(&avm_debug.client_lock, flags);
     return pdbg;
 }
 /*-------------------------------------------------------------------------------------*\
@@ -542,7 +555,7 @@ void avm_DebugCallUnRegister(void *handle){
     struct _debug_client *pdbg, *prev = NULL;
     unsigned long flags;
     DEB_INFO("[avm_debug]avm_DebugCallUnRegister: %p done\n", handle);
-    avmdebug_lock(&avm_debug.lock, &flags);
+    avmdebug_lock(&avm_debug.client_lock, &flags);
     pdbg = avm_debug.dbg_clientAnker;
     while(pdbg) {
         if(pdbg == handle) {
@@ -551,7 +564,7 @@ void avm_DebugCallUnRegister(void *handle){
             } else {
                 prev->next = pdbg->next;
             }
-            avmdebug_unlock(&avm_debug.lock, flags);
+            avmdebug_unlock(&avm_debug.client_lock, flags);
             kfree(pdbg);
             DEB_INFO("[avm_debug]avm_DebugCallUnRegister: %p done\n", pdbg);
             return;
@@ -559,7 +572,7 @@ void avm_DebugCallUnRegister(void *handle){
         prev = pdbg;
         pdbg = pdbg->next;
     }
-    avmdebug_unlock(&avm_debug.lock, flags);
+    avmdebug_unlock(&avm_debug.client_lock, flags);
     DEB_ERR("[avm_debug]avm_DebugCallUnRegister: error: no handle for %p found\n", pdbg);
 }
 EXPORT_SYMBOL(avm_DebugCallUnRegister);
@@ -578,41 +591,11 @@ static unsigned int avm_debug_poll(struct file *file, poll_table * wait) {
 #define AVM_DBGWRAP_STR "[AVMDBG_OVR]"
 
 /*------------------------------------------------------------------------------------------*\
- * wir können nur auf physikalischen Speicher zugreifen, also müssen wir direkt aus der
- * Page schreiben - max. 4k
-\*------------------------------------------------------------------------------------------*/
-void vmalloc_memcpy(char *dest, char *src, unsigned int len) {
-
-	struct page *page;
-    unsigned int offset, bytes = 0;
-    char *address;
-
-    while (len) {
-	    page = vmalloc_to_page(src + bytes);
-        if (page) {
-            address = (char *)lowmem_page_address(page);
-            offset = (unsigned int)(src + bytes) % PAGE_SIZE;
-    
-            if ((offset + len) > PAGE_SIZE) {
-                bytes = PAGE_SIZE - offset;
-            } else {
-                bytes = len;
-            }
-
-            memcpy(dest, address + offset, bytes);
-            len -= bytes;
-        } else {    /*--- keine Page gefunden ---*/
-            len = 0;
-        }
-    }
-}
-
-/*------------------------------------------------------------------------------------------*\
 \*------------------------------------------------------------------------------------------*/
 static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_read_length, loff_t *read_pos) {
     unsigned int copy_length = 0, wrap_length = 0;
     unsigned int local_read, local_write;
-    unsigned long flags, locked = 0;
+    /*--- unsigned long flags, locked = 0; ---*/
 
     if(filp) {
         unsigned int minor = (unsigned int)filp->private_data;
@@ -630,16 +613,15 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
                 return -EPIPE;
             }
             if (filp->f_flags & O_NONBLOCK) {
-               return -EAGAIN;
+                return -EAGAIN;
             }
             interruptible_sleep_on(&avm_debug.recvwait);
             if (signal_pending(current)) {
-               return -ERESTARTNOHAND;
+                return -ERESTARTNOHAND;
             }
             continue;
         }
-        avmdebug_lock(&avm_debug.lock, &flags);
-        locked = 1;
+        /*--- avmdebug_lock(&avm_debug.read_lock, &flags); ---*/
         local_read = avm_debug.read;
         local_write = avm_debug.write;
 
@@ -648,6 +630,8 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
         } else {
             copy_length = avm_debug.size - local_read;
         }
+        /*--- avmdebug_unlock(&avm_debug.read_lock, flags); ---*/
+
         if(avm_debug.wrap) {
             avm_debug.wrap = 0;
             if(max_read_length >= sizeof(AVM_DBGWRAP_STR) - 1) {
@@ -655,8 +639,6 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
                 if(filp == NULL) {
                     if(read_buffer)memcpy(read_buffer, AVM_DBGWRAP_STR, wrap_length);
                 } else {
-                    locked = 0;
-                    avmdebug_unlock(&avm_debug.lock, flags);
                     if(copy_to_user(read_buffer, AVM_DBGWRAP_STR, wrap_length)) {
                         return -EFAULT;
                     }
@@ -670,30 +652,20 @@ static ssize_t avm_debug_read(struct file *filp, char *read_buffer, size_t max_r
         }
         if(filp == NULL) {
             if (read_buffer) {
-                if (oops_in_progress) {
-                    vmalloc_memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
-                } else {
-                    memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
-                }
+                memcpy(read_buffer, avm_debug.buffer + local_read, copy_length);
             }
         } else {
-            if(locked) {
-                locked = 0;
-                avmdebug_unlock(&avm_debug.lock, flags);
-            }
             if(copy_to_user(read_buffer, avm_debug.buffer + local_read, copy_length)) {
                 /*--- DEB_ERR("[avm_debug]: copy_to_user failed (read_pos %llu / copy length %u)\n", read_pos ? *read_pos : 0, copy_length); ---*/
                 return -EFAULT;
             }
         }
-        if(locked == 0) {
-            avmdebug_lock(&avm_debug.lock, &flags);
-        }
-        if(local_read + copy_length >= avm_debug.size)
+        /*--- avmdebug_lock(&avm_debug.read_lock, &flags); ---*/
+        if(avm_debug.read + copy_length >= avm_debug.size)
             avm_debug.read = 0;
         else
-            avm_debug.read = local_read + copy_length;
-        avmdebug_unlock(&avm_debug.lock, flags);
+            avm_debug.read += copy_length;
+        /*--- avmdebug_unlock(&avm_debug.read_lock, flags); ---*/
         break;
     }
     if(read_pos)*read_pos += copy_length + wrap_length;
@@ -726,7 +698,7 @@ int DebugPrintf_Puts(char *DebugData, unsigned int length) {
        *(DebugData+length-1) == '\n' ) {
         ret = 1;
     }
-    avmdebug_lock(&avm_debug.lock, &flags);
+    avmdebug_lock(&avm_debug.write_lock, &flags);
     local_write = avm_debug.write;
     local_read  = avm_debug.read;
     avm_debug.written += length;
@@ -742,13 +714,8 @@ int DebugPrintf_Puts(char *DebugData, unsigned int length) {
         avm_debug.wrap = wrap;
     }
     avm_debug.write = local_write;
-#if defined(CONFIG_SMP)
-    __wake_up_locked(&avm_debug.recvwait, TASK_INTERRUPTIBLE); /*--- sonst Gefahr eines SPINLOCK lockup deadlock bei SMP, wenn aus Irq-Kontext ---*/
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-    avmdebug_unlock(&avm_debug.lock, flags);
-#if !defined(CONFIG_SMP)
-    wake_up_interruptible(&avm_debug.recvwait);
-#endif/*--- #if !defined(CONFIG_SMP) ---*/
+    avmdebug_unlock(&avm_debug.write_lock, flags);
+    wake_up(&avm_debug.recvwait);
     return ret;
 }
 /*------------------------------------------------------------------------------------------*\
@@ -869,11 +836,10 @@ struct _avmdebug_datahandler {
     char SetSign;
 };
 
-#define STATIC 
 /*-------------------------------------------------------------------------------------*\
   %[0-+ #:*][prec/len][l]d
 \*-------------------------------------------------------------------------------------*/
-STATIC const char *avmdebug_parse_percent(const char *format, struct _avmdebug_datahandler *pud, va_list *marker) {
+static const char *avmdebug_parse_percent(const char *format, struct _avmdebug_datahandler *pud, va_list *marker) {
     format++;
     pud->field_length = 0;
     pud->field_prec   = 0; 
@@ -971,7 +937,7 @@ STATIC const char *avmdebug_parse_percent(const char *format, struct _avmdebug_d
 /*-------------------------------------------------------------------------------------*\
  * auch für bin, octal
 \*-------------------------------------------------------------------------------------*/
-STATIC void avmdebug_set_uint(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker, unsigned int mode) {
+static void avmdebug_set_uint(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker, unsigned int mode) {
     int Len;
     unsigned int Value;
     char Data[66];
@@ -1014,7 +980,7 @@ STATIC void avmdebug_set_uint(char *DebugData, struct _avmdebug_datahandler *pud
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-STATIC void avmdebug_set_int(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker) {
+static void avmdebug_set_int(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker) {
     int Len;
     char Data[66];
     int Variable;
@@ -1056,10 +1022,11 @@ STATIC void avmdebug_set_int(char *DebugData, struct _avmdebug_datahandler *pud,
        pud->Pos += Len;
    }
 }
+extern char *module_alloc_find_module_name(char *buff, char *end, unsigned long addr) __attribute__ ((weak));
 /*-------------------------------------------------------------------------------------*\
  * auch für hex, pointer (mode = 1)
 \*-------------------------------------------------------------------------------------*/
-STATIC void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker, unsigned int mode) {
+static void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker, unsigned int mode) {
     char Data[16 + 1]; /*--- maximale Stellen einer 64 Bit hexzahl + 2 ---*/
     int Len;
     unsigned int Val = 0;
@@ -1077,7 +1044,6 @@ STATIC void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud,
         }
     }
     if(mode == 1) {
-#ifdef CONFIG_KALLSYMS
         char *modname;
         const char *name;
         unsigned long offset, size;
@@ -1088,6 +1054,7 @@ STATIC void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud,
                 /*--- Val = dereference_function_descriptor(Val); ---*/
                 /*--- kein break; ---*/
             case name_of_text_symbol:
+#ifdef CONFIG_KALLSYMS
                 name = kallsyms_lookup(Val, &size, &offset, &modname, tmp);
                 if(!name) {
                     break;
@@ -1097,6 +1064,14 @@ STATIC void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud,
                 }else {
                     Len = snprintf(tmp, sizeof(tmp), "%s+%#lx/%#lx", name, offset, size);
                 }
+#else
+                if(!IS_ERR(module_alloc_find_module_name)) {
+                    name = module_alloc_find_module_name(tmp, tmp + sizeof(tmp), Val);
+                } else {
+                    break;
+                }
+                Len = name - tmp;
+#endif
                 avm_LimitOut(Len + 1);
                 strcpy((unsigned char *)(DebugData + pud->Pos), (unsigned char *)tmp);
                 pud->Pos += Len;
@@ -1110,7 +1085,6 @@ STATIC void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud,
             default:
                 break;
         }
-#endif
     }
     Len = strlen(Data);
     if((pud->Leftjust == TRUE) || (pud->field_length <= Len)) { /*--- linksbuendig ---*/
@@ -1153,12 +1127,40 @@ STATIC void avmdebug_set_hex(char *DebugData, struct _avmdebug_datahandler *pud,
         pud->Pos += Len;
     }
 }
-
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static int check_memory_pointer(void *addr){
+    int ret = 0;
+#if defined(CONFIG_MIPS_UR8)
+    if((((unsigned int)addr < 0x94000000) || ((unsigned int)addr >= 0x98000000)) &&
+       (((unsigned int)addr < 0xA4000000) || ((unsigned int)addr >= 0xA4008000))) {
+        if(vmalloc_to_page(addr) == NULL) {
+            ret = 1;
+        }
+    }
+#elif defined(CONFIG_MIPS)
+    if((((unsigned int)addr < 0x80000000))) {
+        if(vmalloc_to_page(addr) == NULL) {
+            ret = 1;
+        }
+    }
+#elif defined(CONFIG_ARM) /*--- #if defined(CONFIG_MIPS) ---*/
+    if((unsigned int)addr < TASK_SIZE) {
+        ret = 1;
+    } else if(((unsigned int)addr >= VMALLOC_START) && ((unsigned int)addr < VMALLOC_END)) {
+        if(vmalloc_to_page(addr) == NULL) {
+            ret = 1;
+        }
+    }
+#endif/*--- #elif defined(CONFIG_ARM)  ---*//*--- #if defined(CONFIG_MIPS) ---*/
+    return ret;
+}
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker) {
+static void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker) {
     unsigned char *B;
     char Hex[] = "0123456789ABCDEF";
+    char tmp[32];
 
     B = (va_arg(*marker, unsigned char *));
     if (pud->field_length == 0) {
@@ -1171,22 +1173,10 @@ STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler 
         pud->Pos += sizeof("(null)") - 1;
         return;
     }
-#if !defined(CONFIG_MACH_ATHEROS)
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_LANTIQ)
-    if((((unsigned int)B < 0x80000000))) {
-#elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-    if((((unsigned int)B < 0x94000000) || ((unsigned int)B >= 0x98000000)) &&
-       (((unsigned int)B < 0xA4000000) || ((unsigned int)B >= 0xA4008000))) {
-#else/*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-    {
-#endif/*--- #else ---*//*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-        if(vmalloc_to_page(B) == NULL) {
-            char tmp[32];
-            sprintf(tmp, "(inval=0x%x)", (unsigned int)B);
-            B = tmp;
-        }
+    if(check_memory_pointer(B)){
+        sprintf(tmp, "(inval=0x%x)", (unsigned int)B);
+        B = tmp;
     }
-#endif/*--- #if !defined(CONFIG_MACH_ATHEROS) ---*/
     if(pud->Leftjust == TRUE) { /*--- reverse ---*/
         B += pud->field_length - 1;
     }
@@ -1214,29 +1204,18 @@ STATIC void avmdebug_set_hexfield(char *DebugData, struct _avmdebug_datahandler 
 
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
-STATIC void avmdebug_set_string(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker) {
+static void avmdebug_set_string(char *DebugData, struct _avmdebug_datahandler *pud, va_list *marker) {
+    char tmp[32];
     unsigned int Len = 0;
     char *pstring = (va_arg(*marker, char *)), *ptmp;
 
     if(pstring == NULL) {
         pstring = "(null)";
     }
-#if !defined(CONFIG_MACH_ATHEROS)
-#if defined(CONFIG_MIPS_FUSIV) || defined(CONFIG_ARCH_PUMA5) || defined(CONFIG_LANTIQ)
-    if((((unsigned int)pstring < 0x80000000))) {
-#elif defined(CONFIG_MIPS)/*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-    if((((unsigned int)pstring < 0x94000000) || ((unsigned int)pstring >= 0x98000000)) &&
-       (((unsigned int)pstring < 0xA4000000) || ((unsigned int)pstring >= 0xA4008000))) {
-#else/*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-    {
-#endif/*--- #else ---*//*--- #else ---*//*--- #if defined(CONFIG_MIPS_FUSIV) ---*/
-        if(vmalloc_to_page(pstring) == NULL) {
-            char tmp[32];
-            sprintf(tmp, "(inval=0x%x)", (unsigned int)pstring);
-            pstring = tmp;
-        }
+    if(check_memory_pointer(pstring)){
+        sprintf(tmp, "(inval=0x%x)", (unsigned int)pstring);
+        pstring = tmp;
     }
-#endif/*--- #if !defined(CONFIG_MACH_ATHEROS) ---*/
     if (pud->field_prec == 0) {
         pud->field_prec = MAX_DEBUG_MESSAGE_LEN - pud->Pos - 2;
     }
@@ -1289,14 +1268,14 @@ unsigned char *alloc_debugstack(unsigned int **used) {
     unsigned long flags;
     unsigned int i;
     for(i = 0; i < MAX_DEBUG_STACK; i++) { 
-        avmdebug_lock(&avm_debug.lock, &flags);
+        avmdebug_lock(&avm_debug.write_lock, &flags);
         if(avm_debug.debugstack[i].used == 0) {
             avm_debug.debugstack[i].used = 1;
-            avmdebug_unlock(&avm_debug.lock, flags);
+            avmdebug_unlock(&avm_debug.write_lock, flags);
             *used = (unsigned int *)&avm_debug.debugstack[i].used;
             return avm_debug.debugstack[i].buf;
         } else {
-            avmdebug_unlock(&avm_debug.lock, flags);
+            avmdebug_unlock(&avm_debug.write_lock, flags);
         }
     }
     return NULL;
@@ -1319,6 +1298,7 @@ unsigned char *alloc_debugstack(unsigned int **used) {
 #endif
 /*-------------------------------------------------------------------------------------*\
  * Mode: in: 0x1 print timestamp
+ *       in: 0x2 verodert: Aufruf von AVM_DebugPrintf() -> Support von %*B aber nicht aller Kernel-Format
  *       out: 0x1 last was \r bzw. \n
 \*-------------------------------------------------------------------------------------*/
 int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker) {
@@ -1347,7 +1327,7 @@ int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker) {
         }
         avm_debug.lost = 0;
     }
-    if(Mode && (*Mode == 1)) {
+    if(Mode && (*Mode & 0x1)) {
 #if defined(CONFIG_PRINTK_TIME)
         /* Follow the token with the time */
 		unsigned long clk_rem;
@@ -1362,135 +1342,144 @@ int avm_DebugvPrintf(unsigned *Mode, const char *format, va_list marker) {
     } else {
         pud->Sum        = 0;
     }
-    pud->Pos        = 0;
-    pud->NextIsLong = FALSE;
-    pud->p_ext = no_extension;
-    while(*format) {
-        avm_LimitOut(MAX_DEBUG_MESSAGE_LEN - 66);
-        switch(*format) {
-            case '\b':
-                if(pud->Pos) pud->Pos--;
-                break;
-            case '\t':  /*--- tab size 4 ---*/
-                while(pud->Pos & 0x03)
-                    *(DebugData + pud->Pos++) = ' ';
-                break;
-            case '%':
-                /*---------------------------------------------------------------------*\
-                    %[0]4[l]d
-                \*---------------------------------------------------------------------*/
-                format = avmdebug_parse_percent(format, pud, &marker);
-                switch(*format) {
-                    case '\0':
-                        /*--- printk("--- erzeugte Fehler: %x\n", *(format+1)); ---*/
-                        continue;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case '%':
-                        *(DebugData + pud->Pos) = '%';
-                        pud->Pos++;
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'n':
-                        *((unsigned int *)(va_arg(marker, void *))) = pud->Pos;
-                        format++;
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'c':
-                        *(DebugData + pud->Pos) = (unsigned char)(va_arg(marker, int));
-                        pud->Pos++;
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'u':
-                        avmdebug_set_uint(DebugData, pud, &marker, 10);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'i':
-                    case 'd':
-                        avmdebug_set_int(DebugData, pud, &marker);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'b':
-                        avmdebug_set_uint(DebugData, pud, &marker, 2);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'o':
-                        avmdebug_set_uint(DebugData, pud, &marker, 8);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                        unsigned char Bytes[Count] Count default = 1
-                    \*-----------------------------------------------------------------*/
-                    case 'B': 
-                        avmdebug_set_hexfield(DebugData, pud, &marker);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 's':
-                        avmdebug_set_string(DebugData, pud, &marker);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'p':
-                    case 'P':
-                        switch(*(format+1)) {
-                            case 'S':
-                            case 'F':
-                            case 'f':
-                            case 'R':
-                                pud->p_ext = *(format+1);
-                                format++;
-                                break;
-                            case 'B':
-                                avmdebug_set_hexfield(DebugData, pud, &marker);
-                                pud->p_ext = *(format+1);
-                                format++;
-                                break;
-                            default:
-                                pud->p_ext = no_extension;
-                        }
-                        avmdebug_set_hex(DebugData, pud, &marker, 1);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 'x':
-                    case 'X':
-                        avmdebug_set_hex(DebugData, pud, &marker, 0);
-                        break;
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    case 't': 
-                        {
-                            unsigned int Time = va_arg(marker, int);
-                            *(DebugData + pud->Pos++) = (char)0xAB;
-                            *(DebugData + pud->Pos++) = (char)(Time >> 0);
-                            *(DebugData + pud->Pos++) = (char)(Time >> 8);
-                            *(DebugData + pud->Pos++) = (char)(Time >> 16);
-                            *(DebugData + pud->Pos++) = (char)(Time >> 24);
-                            *(DebugData + pud->Pos++) = (char)0xBA;
-                        }
-                        break;
+#ifdef CONFIG_KALLSYMS
+   if(Mode && (*Mode & 0x2)) {
+#else
+       /*--- wir benoetigen Modul-Textaufloesung: ---*/
+#endif/*--- #ifdef CONFIG_KALLSYMS ---*/
+        pud->Pos        = 0;
+        pud->NextIsLong = FALSE;
+        pud->p_ext = no_extension;
+        while(*format) {
+            avm_LimitOut(MAX_DEBUG_MESSAGE_LEN - 66);
+            switch(*format) {
+                case '\b':
+                    if(pud->Pos) pud->Pos--;
+                    break;
+                case '\t':  /*--- tab size 4 ---*/
+                    while(pud->Pos & 0x03)
+                        *(DebugData + pud->Pos++) = ' ';
+                    break;
+                case '%':
+                    /*---------------------------------------------------------------------*\
+                        %[0]4[l]d
+                    \*---------------------------------------------------------------------*/
+                    format = avmdebug_parse_percent(format, pud, &marker);
+                    switch(*format) {
+                        case '\0':
+                            /*--- printk("--- erzeugte Fehler: %x\n", *(format+1)); ---*/
+                            continue;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case '%':
+                            *(DebugData + pud->Pos) = '%';
+                            pud->Pos++;
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'n':
+                            *((unsigned int *)(va_arg(marker, void *))) = pud->Pos;
+                            format++;
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'c':
+                            *(DebugData + pud->Pos) = (unsigned char)(va_arg(marker, int));
+                            pud->Pos++;
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'u':
+                            avmdebug_set_uint(DebugData, pud, &marker, 10);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'i':
+                        case 'd':
+                            avmdebug_set_int(DebugData, pud, &marker);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'b':
+                            avmdebug_set_uint(DebugData, pud, &marker, 2);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'o':
+                            avmdebug_set_uint(DebugData, pud, &marker, 8);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                            unsigned char Bytes[Count] Count default = 1
+                        \*-----------------------------------------------------------------*/
+                        case 'B': 
+                            avmdebug_set_hexfield(DebugData, pud, &marker);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 's':
+                            avmdebug_set_string(DebugData, pud, &marker);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'p':
+                        case 'P':
+                            switch(*(format+1)) {
+                                case 'S':
+                                case 'F':
+                                case 'f':
+                                case 'R':
+                                    pud->p_ext = *(format+1);
+                                    format++;
+                                    break;
+                                case 'B':
+                                    avmdebug_set_hexfield(DebugData, pud, &marker);
+                                    pud->p_ext = *(format+1);
+                                    format++;
+                                    break;
+                                default:
+                                    pud->p_ext = no_extension;
+                            }
+                            avmdebug_set_hex(DebugData, pud, &marker, 1);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 'x':
+                        case 'X':
+                            avmdebug_set_hex(DebugData, pud, &marker, 0);
+                            break;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        case 't': 
+                            {
+                                unsigned int Time = va_arg(marker, int);
+                                *(DebugData + pud->Pos++) = (char)0xAB;
+                                *(DebugData + pud->Pos++) = (char)(Time >> 0);
+                                *(DebugData + pud->Pos++) = (char)(Time >> 8);
+                                *(DebugData + pud->Pos++) = (char)(Time >> 16);
+                                *(DebugData + pud->Pos++) = (char)(Time >> 24);
+                                *(DebugData + pud->Pos++) = (char)0xBA;
+                            }
+                            break;
 
-                    /*-----------------------------------------------------------------*\
-                    \*-----------------------------------------------------------------*/
-                    default:
-                        *(DebugData + pud->Pos) = *format;
-                        pud->Pos++;
-                }
-                pud->NextIsLong = FALSE;
-                break;
-            default:
-                *(DebugData + pud->Pos) = *format;
-                pud->Pos++;
+                        /*-----------------------------------------------------------------*\
+                        \*-----------------------------------------------------------------*/
+                        default:
+                            *(DebugData + pud->Pos) = *format;
+                            pud->Pos++;
+                    }
+                    pud->NextIsLong = FALSE;
+                    break;
+                default:
+                    *(DebugData + pud->Pos) = *format;
+                    pud->Pos++;
+            }
+            format++;        
         }
-        format++;        
+#ifdef CONFIG_KALLSYMS
+    } else {
+        pud->Pos = vsnprintf(DebugData, MAX_DEBUG_MESSAGE_LEN, format, marker);
     }
-
+#endif/*--- #ifdef CONFIG_KALLSYMS ---*/
     if(pud->Pos == 0) {
         *used = 0;
         if(Mode) *Mode = cr;
@@ -1507,7 +1496,7 @@ EXPORT_SYMBOL(avm_DebugvPrintf);
 /*-------------------------------------------------------------------------------------*\
 \*-------------------------------------------------------------------------------------*/
 void avm_DebugPrintf(const char *format, ...) {
-    int print_time = 1;
+    int print_time = 0x1| 0x2;
     va_list marker;
     va_start(marker,format);
     if(avm_debug.init) {
@@ -1524,7 +1513,7 @@ static char syncbuf[257];
  * avm_DebugPrintf -> printk
  * aber nur das letzte 1 Kbyte
 \*--------------------------------------------------------------------------------*/
-#define OUTPUT_LASTBUFFER       4096
+#define OUTPUT_LASTBUFFER       (4096 * 2)
 static void avmdebug_sync(void) {
     int start = 0;
     unsigned long flags;
@@ -1605,7 +1594,7 @@ static int avm_kernelprintk(const char *format, ...) {
                         last_was_nl = DebugPrintf_Puts("\n", 1);
                     }
 #if defined(CONFIG_PRINTK_TIME)
-                    print_time = 1;
+                    print_time = 0x1;
 #endif /*--- #if defined(CONFIG_PRINTK_TIME) ---*/
                 /* Fallthrough - skip the loglevel */
                 case 'c': /* KERN_CONT */
@@ -1636,21 +1625,18 @@ EXPORT_SYMBOL(avm_DebugPrintf);
 
 /*--------------------------------------------------------------------------------*\
  * signal 0 .. 31
+ * signal: 0 -> pushmail 2
+ * signal: 1 -> crashreport
 \*--------------------------------------------------------------------------------*/
 void avm_DebugSignal(unsigned int signal){
     if(avm_debug.init) {
         unsigned long flags;
         avm_DebugPrintf("%s: %x %s %d\n", __func__, signal & 0x1F, signal & 0x80000000 ? "user pid:" : "kernel info:", (signal & ~0x80000000) >> 8);
         signal &= 0x1F;
-        avmdebug_lock(&avm_debug.lock, &flags);
+        avmdebug_lock(&avm_debug.client_lock, &flags);
         avm_debug.signal |= 0x1 << signal;
-#if defined(CONFIG_SMP)
-        __wake_up_locked(&avm_debug.wait_queue, TASK_INTERRUPTIBLE); /*--- sonst Gefahr eines SPINLOCK lockup deadlock bei SMP, wenn aus Irq-Kontext ---*/
-#endif/*--- #if defined(CONFIG_SMP) ---*/
-        avmdebug_unlock(&avm_debug.lock, flags);
-#if !defined(CONFIG_SMP)
+        avmdebug_unlock(&avm_debug.client_lock, flags);
         wake_up_interruptible(&avm_debug.wait_queue);
-#endif/*--- #if !defined(CONFIG_SMP) ---*/
     }
 }
 EXPORT_SYMBOL(avm_DebugSignal);
@@ -1697,16 +1683,22 @@ static int send_buf(struct socket *sock, struct sockaddr_un *paddr, unsigned cha
     set_fs(oldfs);
     return length;
 }
-#define PUSHMAIL       "pushmail 2"
-#define PUSHMAIL_SIZE  sizeof(PUSHMAIL)
+#define ARRAY_EL(a) (sizeof(a) / sizeof((a)[0]))
+#define PUSHMSG(a) { str: "\x80"a, size: sizeof(a) + 1 }
+static struct _pushmsg {
+    char *str;
+    int size;
+}  pushmsg[] =  {
+    PUSHMSG("pushmail 2"),
+    PUSHMSG("crashreport")
+}; 
 /*--------------------------------------------------------------------------------*\
- * aus dem Thread-Kontext "pushmail 2" an den ctrlmgr
+ * aus dem Thread-Kontext pushmsg an den ctrlmgr
 \*--------------------------------------------------------------------------------*/
-static void push_mail(struct _avm_debug *pdbg) {
+static void push_mail(struct _avm_debug *pdbg, unsigned int mode) {
     struct sockaddr_un addr;
     int err;
 
-    avm_DebugPrintf("[avmdebug] push supportdata\n");
     memset(&addr, 0x0, sizeof(addr));
     if(pdbg->s_push == NULL) {
         if((err = sock_create(AF_UNIX, SOCK_DGRAM, 0, &pdbg->s_push)) < 0) {
@@ -1722,10 +1714,14 @@ static void push_mail(struct _avm_debug *pdbg) {
             return;
         }
     }
+    if(mode >= ARRAY_EL(pushmsg)) {
+        mode = 0;
+    }
+    avm_DebugPrintf("[avmdebug] push: %s\n", pushmsg[mode].str + 1);
     addr.sun_family = AF_UNIX;
     sprintf(addr.sun_path, "/var/tmp/me_ctlmgr.ctl");
 
-   if((err = send_buf(pdbg->s_push, &addr, PUSHMAIL, PUSHMAIL_SIZE, 1)) != PUSHMAIL_SIZE) {
+   if((err = send_buf(pdbg->s_push, &addr, pushmsg[mode].str, pushmsg[mode].size, 1)) != pushmsg[mode].size) {
       avm_DebugPrintf("[avmdebug]%s: failed with ret=%d\n", __func__, err);
    }
 }
@@ -1774,16 +1770,16 @@ static int avmdebug_thread( void *data ) {
             /* interrupted by signal -> exit */ 
             break;
         }
-        avmdebug_lock(&avm_debug.lock, &flags);
+        avmdebug_lock(&avm_debug.client_lock, &flags);
         sig = pdbg->signal | timeoutsignal;
         pdbg->signal = 0;
-        avmdebug_unlock(&avm_debug.lock, flags);
+        avmdebug_unlock(&avm_debug.client_lock, flags);
         /*--- avm_DebugPrintf("[avmdebug]sig %lx tsig %lx timeout %ld\n", sig, timeoutsignal, timeout); ---*/
         while(sig) {
             switch(sig){
                 case 0x1 << 0:
                     if(TIME_DIFF(jiffies, pushmail_lastjiffies) > PUSHMAIL_RETRIGGER) {
-                        push_mail(pdbg);
+                        push_mail(pdbg, 0);
                         timeout = AVMDEBUGTHREAD_WAKE_UP;
                         timeoutsignal &= ~0x1 << 0;
                         pushmail_lastjiffies = jiffies;
@@ -1793,7 +1789,11 @@ static int avmdebug_thread( void *data ) {
                         /*--- avm_DebugPrintf("[avmdebug]trigger too early: wait %d sec", timeout / HZ); ---*/
                     }
                     sig &= ~(0x1 << 0);
-                    break; 
+                    break;
+                case 0x1 << 1:
+                    push_mail(pdbg, 1); /*--- Crashreport ---*/
+                    sig &= ~(0x1 << 1);
+                    break;
                 default:
                     sig = 0;
                     break; 

@@ -42,11 +42,17 @@ config IFX_PCI_CLOCK_DELAY_TENTH_NANO_SECOND
 	---help--- 
 	  Select the  pci clock delay in unit of 0.1ns. Range is 0.0ns ~ 0.7ns.
 	  0.0ns works for most cases. This is for fine-tuned only.
-      
+	  
+config IFX_PCI_DANUBE_EBU_LED_RST
+    bool "Danube V3 EBU LED Reset"
+    depends on IFX_PCI && DANUBE
+    default n
+    ---help---
+      Danube V3 uses EBU LED for external PCI device reset. Other versions and platforms still use
+      GPIO 21 as reset pin
+            
 config IFX_DUAL_MINI_PCI
 	bool "IFX Dual Mini-PCI Support"
 	depends on IFX_PCI
 	default n
-
-
 

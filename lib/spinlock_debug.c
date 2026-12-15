@@ -113,16 +113,20 @@ static void __spin_lock_debug(spinlock_t *lock)
 		}
 		/* lockup suspected: */
 		if (print_once) {
-            /*--- extern spinlock_t logbuf_lock; ---*/
+		    struct task_struct *owner = NULL;
+
+		    if (lock->owner && lock->owner != SPINLOCK_OWNER_INIT)
+			    owner = lock->owner;
 			print_once = 0;
-            /*--- if(lock == &logbuf_lock) { ---*/
-                /*--- spin_unlock(lock); ---*/
-            /*--- } ---*/
             restore_printk();
 			printk(KERN_EMERG "BUG: spinlock lockup on CPU#%d, "
 					"%s/%d, %p\n",
 				raw_smp_processor_id(), current->comm,
 				task_pid_nr(current), lock);
+	        printk(KERN_EMERG " .owner: %s/%d, .owner_cpu: %d\n",
+		        owner ? owner->comm : "<none>",
+		        owner ? task_pid_nr(owner) : -1,
+		        lock->owner_cpu);
 			dump_stack();
 #ifdef CONFIG_SMP
 			trigger_all_cpu_backtrace();

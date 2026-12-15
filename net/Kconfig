@@ -4,6 +4,7 @@
 
 menuconfig NET
 	bool "Networking support"
+	select NLATTR
 	---help---
 	  Unless you really know what you are doing, you should say Y here.
 	  The reason is that some programs need kernel networking support even
@@ -22,16 +23,6 @@ menuconfig NET
 
 if NET
 
-menu "Networking options"
-
-config NET_NS
-	bool "Network namespace support"
-	default n
-	depends on EXPERIMENTAL && !SYSFS && NAMESPACES
-	help
-	  Allow user space to create what appear to be multiple instances
-	  of the network stack.
-
 config NET_DEV_LOAD
 	bool "Automatic load of network device modules"
 	help
@@ -39,17 +30,27 @@ config NET_DEV_LOAD
 	  will trigger automatic module load for the network device.
 	  For desktop systems: say Y.
 
-config DEV_REFCNT_DEBUG
-	bool "Device Reference Counter Debug"
-	default n
+config WANT_COMPAT_NETLINK_MESSAGES
+	bool
 	help
-	  Debug Messages when Reference Counters change
+	  This option can be selected by other options that need compat
+	  netlink messages.
 
-config NET_DEBUG_SKBUFF_LEAK
-	bool "SKB leak debugging"
-	default n
+config COMPAT_NETLINK_MESSAGES
+	def_bool y
+	depends on COMPAT
+	depends on WIRELESS_EXT || WANT_COMPAT_NETLINK_MESSAGES
 	help
-		"Track last user of the SKBs"
+	  This option makes it possible to send different netlink messages
+	  to tasks depending on whether the task is a compat task or not. To
+	  achieve this, you need to set skb_shinfo(skb)->frag_list to the
+	  compat skb before sending the skb, the netlink code will sort out
+	  which message to actually pass to the task.
+
+	  Newly written code should NEVER need this option but do
+	  compat-independent messages instead!
+
+menu "Networking options"
 
 source "net/avm_pa/Kconfig"
 source "net/avm_rtp_timestamp/Kconfig"
@@ -81,38 +82,53 @@ config INET
 
 	  Short answer: say Y.
 
-config IFX_ADDON
-	bool "IFX Networking enhancements"
-	depends on IFX && INET
-	help
-	  Enables all network related config options and features added by IFX.
+config IFX_IPQOS
+        bool "IPQOS support"
+        help
+                Infineon IPQOS support
 
-config IFX_UDP_REDIRECT
-	bool "IFX Kernel Packet Interface for UDP re-direction"
-	depends on IFX_ADDON
-	help
-	  You can say Y here if you want to use hooks from kernel for
-	  UDP re-direction
+config LTQ_ADDON
+       bool "LTQ Networking enhancements "
+       depends on LTQ && INET
+       help
+         Enables all network related config options and features added by LTQ.
+
+config LTQ_UDP_REDIRECT
+        bool "LTQ Kernel Packet Interface for UDP re-direction"
+        depends on LTQ_ADDON
+        help
+          You can say Y here if you want to use hooks from kernel for
+          UDP re-direction
 
 if INET
 source "net/ipv4/Kconfig"
 source "net/ipv6/Kconfig"
 source "net/netlabel/Kconfig"
-
-if LANTIQ
-#IFX plaform specific
 source "net/Kconfig.ifx"
-endif
 
 endif # if INET
 
+config MAPPING
+       bool "IVI(test only)"
+	   depends on MACH_ATHEROS
+       ---help---
+          This option enables the IVI function of the kernel.
+          It may introduce unstable factors to your system.
+          Please use mroute and mroute6 programs for configuration.
+          Recommended to read detailed information, available from
+          <http://www.ipivi.org>
+          Annotation:
+          This guard is needed, because e.g. the generic net code contains some
+          fragments which are possible dangerous for other architectures and
+          need a carefully examination before removing this dependency.
+
 config GENERIC_CONNTRACK
-	bool "Generic connection tracking interface (AVM)"
-	help
-	  This allows the use of a connection tracking with
-	  a generic interface to access the connection tracking
-	  entries. Do not use together with NETFILTER connection
-	  tracking.
+    bool "Generic connection tracking interface (AVM)"
+    help
+      This allows the use of a connection tracking with
+      a generic interface to access the connection tracking
+      entries. Do not use together with NETFILTER connection
+      tracking.
 
 config NETWORK_SECMARK
 	bool "Security Marking"
@@ -174,12 +190,6 @@ menuconfig NETFILTER
 	  <file:Documentation/Changes> under "iptables" for the location of
 	  these packages.
 
-	  Make sure to say N to "Fast switching" below if you intend to say Y
-	  here, as Fast switching currently bypasses netfilter.
-
-	  Chances are that you should say Y here if you compile a kernel which
-	  will run as a router and N for regular hosts. If unsure, say N.
-
 if NETFILTER
 
 config NETFILTER_DEBUG
@@ -195,18 +205,19 @@ config NETFILTER_ADVANCED
 	default y
 	help
 	  If you say Y here you can select between all the netfilter modules.
-	  If you say N the more ununsual ones will not be shown and the
+	  If you say N the more unusual ones will not be shown and the
 	  basic ones needed by most people will default to 'M'.
 
 	  If unsure, say Y.
 
-config IFX_NETFILTER_PROCFS
-	bool"IFX netfilter procfs configurability"
-	depends on NETFILTER && IFX_ADDON && SYSCTL 
-	help
-	  If chosen, several hooks will be added to procfs for
-	  selecting / deselecting netfilter chains at runtime.
-	  It is recommended to be always on.
+config LTQ_NETFILTER_PROCFS
+       bool"LTQ netfilter procfs configurability"
+       depends on NETFILTER_ADVANCED && LTQ_ADDON && SYSCTL
+       help
+         If chosen, several hooks will be added to procfs for
+         selecting / deselecting netfilter chains at runtime.
+         It is recommended to be always on.
+
 
 config BRIDGE_NETFILTER
 	bool "Bridged IP/ARP packets filtering"
@@ -232,8 +243,10 @@ endif
 
 source "net/dccp/Kconfig"
 source "net/sctp/Kconfig"
+source "net/rds/Kconfig"
 source "net/tipc/Kconfig"
 source "net/atm/Kconfig"
+source "net/l2tp/Kconfig"
 source "net/802/Kconfig"
 source "net/bridge/Kconfig"
 source "net/dsa/Kconfig"
@@ -246,7 +259,10 @@ source "net/x25/Kconfig"
 source "net/lapb/Kconfig"
 source "net/econet/Kconfig"
 source "net/wanrouter/Kconfig"
+source "net/phonet/Kconfig"
+source "net/ieee802154/Kconfig"
 source "net/sched/Kconfig"
+source "net/dcb/Kconfig"
 
 menu "Network testing"
 
@@ -280,6 +296,17 @@ config NET_TCPPROBE
 	To compile this code as a module, choose M here: the
 	module will be called tcp_probe.
 
+config NET_DROP_MONITOR
+	boolean "Network packet drop alerting service"
+	depends on INET && EXPERIMENTAL && TRACEPOINTS
+	---help---
+	This feature provides an alerting service to userspace in the
+	event that packets are discarded in the network stack.  Alerts
+	are broadcast via netlink socket to any listening user space
+	process.  If you don't need network drop alerts, or if you are ok
+	just checking the various proc files and other utilities for
+	drop statistics, say N here.
+
 endmenu
 
 endmenu
@@ -289,7 +316,6 @@ source "net/can/Kconfig"
 source "net/irda/Kconfig"
 source "net/bluetooth/Kconfig"
 source "net/rxrpc/Kconfig"
-source "net/phonet/Kconfig"
 
 config FIB_RULES
 	bool
@@ -303,16 +329,12 @@ if WIRELESS
 
 source "net/wireless/Kconfig"
 source "net/mac80211/Kconfig"
-source "net/ieee80211/Kconfig"
 
 endif # WIRELESS
 
+source "net/wimax/Kconfig"
+
 source "net/rfkill/Kconfig"
 source "net/9p/Kconfig"
-
-if ARCH_PUMA5
-# TI Specific Networking Extensions
-source "net/ti.Kconfig"
-endif # if ARCH_PUMA5
 
 endif   # if NET

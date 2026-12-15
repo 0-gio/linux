@@ -25,12 +25,6 @@ struct _avm_hw_config {
             int          module_id;  /*!< input, module ID */
             unsigned int config;     /*!< input, config flags */
         } manufactor_lantiq_gpio_config;
-        struct _manufactor_ikanos_gpio_config {
-            unsigned int dir;
-            volatile unsigned int *func_reg;
-            unsigned int func_set;
-            unsigned int func_mask;
-        } manufactor_ikanos_gpio_config;
     } manufactor_hw_config;
 };
 

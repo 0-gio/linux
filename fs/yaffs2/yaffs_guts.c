@@ -249,12 +249,16 @@ static void yaffs_handle_chunk_update(struct yaffs_dev *dev, int nand_chunk,
 }
 
 void yaffs_handle_chunk_error(struct yaffs_dev *dev,
-			      struct yaffs_block_info *bi)
+                              struct yaffs_block_info *bi,
+                              enum yaffs_ecc_result ecc_result)
 {
 	if (!bi->gc_prioritise) {
 		bi->gc_prioritise = 1;
 		dev->has_pending_prioritised_gc = 1;
-		bi->chunk_error_strikes++;
+
+        if(ecc_result == YAFFS_ECC_RESULT_UNFIXED) {
+            bi->chunk_error_strikes++;
+        }
 
 		if (bi->chunk_error_strikes > 3) {
 			bi->needs_retiring = 1;	/* Too many stikes, so retire */
@@ -266,12 +270,13 @@ void yaffs_handle_chunk_error(struct yaffs_dev *dev,
 }
 
 static void yaffs_handle_chunk_wr_error(struct yaffs_dev *dev, int nand_chunk,
-					int erased_ok)
+                                        int erased_ok,
+                                        enum yaffs_ecc_result ecc_result)
 {
 	int flash_block = nand_chunk / dev->param.chunks_per_block;
 	struct yaffs_block_info *bi = yaffs_get_block_info(dev, flash_block);
 
-	yaffs_handle_chunk_error(dev, bi);
+	yaffs_handle_chunk_error(dev, bi, ecc_result);
 
 	if (erased_ok) {
 		/* Was an actual write failure,
@@ -595,7 +600,7 @@ static int yaffs_write_new_chunk(struct yaffs_dev *dev,
 		if (write_ok != YAFFS_OK) {
 			/* Clean up aborted write, skip to next block and
 			 * try another chunk */
-			yaffs_handle_chunk_wr_error(dev, chunk, erased_ok);
+			yaffs_handle_chunk_wr_error(dev, chunk, erased_ok, tags->ecc_result);
 			continue;
 		}
 
@@ -4259,6 +4264,24 @@ static void yaffs_fix_hanging_objs(struct yaffs_dev *dev)
 			if (yaffs_has_null_parent(dev, obj)) {
 				/* These directories are not hanging */
 				hanging = 0;
+			} else if (   obj
+                       && (obj->variant_type == YAFFS_OBJECT_TYPE_HARDLINK)
+                       && (obj->variant.hardlink_variant.equiv_obj == 0)) {
+                /**
+                 * <hbl>
+                 * Here is an open hardlink end -> not so good
+                 *
+                 * This yaffs version has a problem with hardlinks.
+                 * It can be, that a hardlinked file will lose its source/target.
+                 * So its link directs to a NULL object -> and this is NOT handled in this *** code.
+                 * To clean up this 'one-sides' hardlinked file, it will be moved into the lost+found dir.
+                 */
+                static YCHAR obj_name[YAFFS_MAX_NAME_LENGTH + 1];
+
+                yaffs_get_obj_name(obj, obj_name,YAFFS_MAX_NAME_LENGTH + 1);
+                printk(KERN_ERR "detected hardlink with open end (inode=%u, name='%s') -> move to 'lost+found'", obj->obj_id, obj_name);
+
+                hanging = 1;
 			} else if (!parent ||
 				   parent->variant_type !=
 				   YAFFS_OBJECT_TYPE_DIRECTORY) {
@@ -4382,9 +4405,13 @@ struct yaffs_obj *yaffs_find_by_name(struct yaffs_obj *directory,
 struct yaffs_obj *yaffs_get_equivalent_obj(struct yaffs_obj *obj)
 {
 	if (obj && obj->variant_type == YAFFS_OBJECT_TYPE_HARDLINK) {
-		obj = obj->variant.hardlink_variant.equiv_obj;
-		yaffs_check_obj_details_loaded(obj);
-	}
+        if (obj->variant.hardlink_variant.equiv_obj) {
+            obj = obj->variant.hardlink_variant.equiv_obj;
+            yaffs_check_obj_details_loaded(obj);
+        } else {
+            printk(KERN_ERR "!!!! HARDLINK-FAILURE: obj->obj_id=%u", obj->obj_id);
+        }
+    }
 	return obj;
 }
 

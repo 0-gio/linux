@@ -82,15 +82,15 @@
 #endif /* CONFIG_IFX_PMCU */
 
 #define IFX_USIF_UART_VER_MAJOR          1
-#define IFX_USIF_UART_VER_MID            0
-#define IFX_USIF_UART_VER_MINOR          9
+#define IFX_USIF_UART_VER_MID            1
+#define IFX_USIF_UART_VER_MINOR          0
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(2,6,32)
 #define UART_PORT_TO_TTY(port)  ((port)->state->port.tty)
 #define UART_PORT_TO_XMIT(port) &((port)->state->xmit)
 #define UART_PORT_TO_MSR(port)  ((port)->state->port.delta_msr_wait)
 #else
-#define UART_PORT_TO_TTY(port)  (port)->info->tty
+#define UART_PORT_TO_TTY(port)  ((port)->info->tty)
 #define UART_PORT_TO_XMIT(port) &((port)->info->xmit)
 #define UART_PORT_TO_MSR(port)  ((port)->info->delta_msr_wait)
 #endif
@@ -2148,6 +2148,7 @@ static inline void
 ifx_usif_uart_pm_enable(void)
 {
     USIF_PMU_SETUP(IFX_PMU_ENABLE);
+    AHBM_PMU_SETUP(IFX_PMU_ENABLE);
 }
 
 /**
@@ -2161,6 +2162,7 @@ static inline void
 ifx_usif_uart_pm_disable(void)
 {
     USIF_PMU_SETUP(IFX_PMU_DISABLE);
+    AHBM_PMU_SETUP(IFX_PMU_DISABLE);
 }
 
 /**
