@@ -9,7 +9,7 @@
 #include <linux/module.h>
 #include <linux/netdevice.h>
 #include <linux/rtnetlink.h>
-#include <linux/env.h>
+#include <avm/enh/prom_env.h>
 #include <linux/of.h>
 
 #if defined(CONFIG_AVM_POWER)
@@ -26,7 +26,7 @@
 #endif
 
 #if defined(CONFIG_AVM_LED_EVENTS)
-#include <linux/avm_led_event.h>
+#include <avm/event/led.h>
 #if ((LED_EVENT_VERSION <= 2) && (LED_EVENT_SUBVERSION < 12))
 #error we dont support legacy led events
 #endif
@@ -164,9 +164,8 @@ static void avm_event_handler(void *context, enum _avm_event_id id)
 	if (id != avm_event_id_ethernet_connect_status)
 		return;
 	if (!avm_event_source_check_id(event_handle,
-				       avm_event_id_ethernet_connect_status)) {
+				       avm_event_id_ethernet_connect_status))
 		return;
-	}
 	pr_debug("connection status requested\n");
 	avm_event_trigger(event_handle);
 }
@@ -188,7 +187,7 @@ static int avm_pwrmgmnt_set_phy_state(int state)
 	port = pstate.Bits.port;
 
 	if (port >= avmnet_linkstate_cache_size) {
-		pr_debug("port=%d, setup_ports=%d\n", port,
+		pr_debug("port=%d, setup_ports=%zd\n", port,
 			 avmnet_linkstate_cache_size);
 		return -ENXIO;
 	}
@@ -252,14 +251,13 @@ static struct _avmnet_linkstate_cache *lookup_cache(struct net_device *netdev)
 	size_t i;
 
 	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-		if (avmnet_linkstate_cache[i].netdev == netdev) {
+		if (avmnet_linkstate_cache[i].netdev == netdev)
 			return &avmnet_linkstate_cache[i];
-		}
 	}
 	for (i = 0; i < avmnet_linkstate_cache_size; i++) {
 		if (strncmp(avmnet_linkstate_cache[i].netdev_name, netdev->name,
 			    IFNAMSIZ) == 0) {
-			pr_debug("setup cache for netdev \"%s\" on %d\n",
+			pr_debug("setup cache for netdev \"%s\" on %zu\n",
 				 netdev->name, i);
 			avmnet_linkstate_cache[i].netdev = netdev;
 			return &avmnet_linkstate_cache[i];
@@ -301,7 +299,7 @@ static void notify_avm_listeners(struct _avmnet_linkstate_cache *cache_entry)
 #endif
 
 #if defined(CONFIG_AVM_POWER)
-	pr_debug("reporting %d%% for port %d\n", cache_entry->power_percent,
+	pr_debug("reporting %u%% for port %zu\n", cache_entry->power_percent,
 		 cache_entry->avm_portnum);
 	PowerManagmentRessourceInfo(
 		powerdevice_ethernet,
@@ -435,18 +433,14 @@ static int
 avmnet_netdev_event_handler(struct notifier_block *ev_block,
 			    unsigned long event, void *ptr)
 {
-#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
-	struct net_device *dev = ptr;
-#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
-#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
 
-	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
-		 __func__, event, (unsigned int)dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%p; dev->name: \"%s\"\n",
+		 __func__, event, dev, dev->name);
 
 	switch (event) {
 	case NETDEV_UP:
@@ -455,9 +449,8 @@ avmnet_netdev_event_handler(struct notifier_block *ev_block,
 		struct _avmnet_linkstate_cache *cache_entry =
 			update_cache_for_dev(dev);
 
-		if (cache_entry) {
+		if (cache_entry)
 			notify_avm_listeners(cache_entry);
-		}
 		break;
 	}
 	case NETDEV_UNREGISTER:
@@ -474,12 +467,8 @@ static int
 avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 				unsigned long event, void *ptr)
 {
-#if KERNEL_VERSION(3, 14, 0) > LINUX_VERSION_CODE
-	struct net_device *dev = ptr;
-#else
 	const struct netdev_notifier_info *info = ptr;
 	struct net_device *dev = netdev_notifier_info_to_dev(info);
-#endif
 
 	if (!dev)
 		return NOTIFY_DONE;
@@ -487,8 +476,8 @@ avmnet_netdev_plc_event_handler(struct notifier_block *ev_block,
 	if (strcmp(dev->name, "plc"))
 		return NOTIFY_DONE;
 
-	pr_debug("[%s] called; event=0x%lx, dev: 0x%08x; dev->name: \"%s\"\n",
-		 __func__, event, (unsigned int)dev, dev->name);
+	pr_debug("[%s] called; event=0x%lx, dev: 0x%p; dev->name: \"%s\"\n",
+		 __func__, event, dev, dev->name);
 
 	if (plc_reset_gpio == -1) {
 		pr_err("[%s] Cannot reset plc as plc_reset_gpio is not set\n",
@@ -527,9 +516,8 @@ avmnet_module_event_handler(struct notifier_block *self,
 		 * led module is up.
 		 */
 		for (i = 0; i < avmnet_linkstate_cache_size; i++) {
-			if (avmnet_linkstate_cache[i].led_event_pending) {
+			if (avmnet_linkstate_cache[i].led_event_pending)
 				notify_led(&avmnet_linkstate_cache[i]);
-			}
 		}
 	}
 	return 0;
@@ -554,10 +542,10 @@ static void setup_device_mapping(struct map_avmport_netdev map[], size_t size)
 
 	avmnet_linkstate_cache_size = size;
 	pr_debug("[%s]\n", __func__);
-	avmnet_linkstate_cache = kzalloc(
-		size * sizeof(struct _avmnet_linkstate_cache), GFP_KERNEL);
-	if (!avmnet_linkstate_cache)
-		BUG();
+	avmnet_linkstate_cache = kcalloc(size,
+					 sizeof(struct _avmnet_linkstate_cache),
+					 GFP_KERNEL);
+	BUG_ON(!avmnet_linkstate_cache);
 
 	for (i = 0; i < size; i++) {
 		strncpy(avmnet_linkstate_cache[i].avmdev_name,
@@ -627,9 +615,8 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	node = of_find_compatible_node(node, NULL, of_compatible);
-	if (node) {
+	if (node)
 		result = of_get_child_count(node);
-	}
 	if (result == 0) {
 		pr_debug("[%s] Compatible node %s not found.\n", __func__,
 			 of_compatible);
@@ -638,7 +625,7 @@ static int map_avmport_netdev_from_dt(struct map_avmport_netdev **map)
 	}
 
 	*map = kmalloc_array(result, sizeof(**map), GFP_KERNEL);
-	if (*map == NULL) {
+	if (!*map) {
 		result = -ENOMEM;
 		goto err_out;
 	}

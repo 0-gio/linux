@@ -1,14 +1,7 @@
-/* IA64-specific clocksource additions */
+/* SPDX-License-Identifier: GPL-2.0 */
+#ifndef _ASM_CLOCKSOURCE_H
+#define _ASM_CLOCKSOURCE_H
 
-#ifndef _ASM_ARM_CLOCKSOURCE_H
-#define _ASM_ARM_CLOCKSOURCE_H
+#include <asm/vdso/clocksource.h>
 
-struct arch_clocksource_data {
-#if defined(CONFIG_CLKSRC_QCOM)
-	void __iomem *base;
-	void __iomem *cpu0_base;
-	void __iomem *cpu1_base;
-#endif
-};
-
-#endif /* _ASM_ARM_CLOCKSOURCE_H */
+#endif /* _ASM_CLOCKSOURCE_H */

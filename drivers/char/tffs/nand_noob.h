@@ -81,7 +81,7 @@ struct TFFS_NAND_Entry {
 	size_t padded_len; // real length in flash without bad pages
 	uint32_t ID;
 	uint32_t Length;
-	time_t timestamp;
+	uint32_t timestamp;
 	uint32_t revision;
 	uint32_t segment_nr;
 	uint32_t next_segment;

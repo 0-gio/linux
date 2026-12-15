@@ -107,7 +107,6 @@ static unsigned long get_symbol_pos(unsigned long addr)
 	return addr - symbol_start;
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 101)
 /**
  */
 static const char *symname(struct mod_kallsyms *kallsyms, unsigned int symnum)
@@ -151,30 +150,6 @@ static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
 
 	return addr - kallsyms->symtab[best].st_value;
 }
-#else
-static unsigned long get_ksymbol(struct module *mod, unsigned long addr)
-{
-	unsigned int i, best = 0;
-
-	/* Scan for closest preceding symbol. (ELF starts real symbols at 1). */
-	for (i = 1; i < mod->num_symtab; i++) {
-		if (mod->symtab[i].st_shndx == SHN_UNDEF)
-			continue;
-
-		/* We ignore unnamed symbols: they're uninformative and inserted at a whim. */
-		if (mod->symtab[i].st_value <= addr &&
-		    mod->symtab[i].st_value > mod->symtab[best].st_value &&
-		    *(mod->strtab + mod->symtab[i].st_name) != '\0')
-			// && !is_arm_mapping_symbol(mod->strtab + mod->symtab[i].st_name))
-			best = i;
-	}
-
-	if (!best)
-		return 0;
-
-	return addr - mod->symtab[best].st_value;
-}
-#endif
 
 /**
  * ORIGINAL: kallsyms_lookup_size_offset [kernel/kallsyms.c +274]
@@ -258,9 +233,8 @@ static int get_frame_info(struct mips_frame_info *info)
 		if (is_jump_ins(ip))
 			break;
 		if (!info->frame_size) {
-			if (is_sp_move_ins(ip)) {
+			if (is_sp_move_ins(ip))
 				info->frame_size = -ip->i_format.simmediate;
-			}
 			continue;
 		}
 		if (info->pc_offset == -1 && is_ra_save_ins(ip)) {

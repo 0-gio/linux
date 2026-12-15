@@ -306,11 +306,7 @@ static int calc_median(const kpi_attribute_data *data, size_t data_num,
 	int (*cmp_fn)(const void *lhr, const void *rhs) = 0;
 	kpi_attribute_data *copy;
 
-#if KERNEL_VERSION(3, 3, 0) <= LINUX_VERSION_CODE
 	copy = kmalloc_array(data_num, sizeof(kpi_attribute_data), GFP_KERNEL);
-#else
-	copy = kmalloc(data_num * sizeof(kpi_attribute_data), GFP_KERNEL);
-#endif
 	if (!copy)
 		return -ENOMEM;
 
@@ -596,7 +592,7 @@ static void collect_samples_worker(struct work_struct *work)
 		(sampler->next_sample + 1) % sampler->window.num_samples;
 
 	sampler->num_valid_samples = min(sampler->num_valid_samples + 1,
-					 sampler->window.num_samples);
+					 (size_t)sampler->window.num_samples);
 
 	mutex_unlock(&sampler->collect_lock);
 
@@ -612,7 +608,7 @@ EXPORT_SYMBOL(destroy_kpi_node);
 static int init_attribute(struct kpi_attribute *attr, const char *name,
 			  struct kpi_node *parent, kpi_show_fn show_fn)
 {
-	strlcpy(attr->name, name, sizeof(attr->name));
+	strscpy(attr->name, name, sizeof(attr->name));
 
 	attr->node = parent;
 	attr->show = show_fn;

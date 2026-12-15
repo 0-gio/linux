@@ -131,18 +131,33 @@ char *CAPI_MESSAGE_NAME(unsigned char Command, unsigned char SubCommand)
 /**
  */
 #if defined(OSLIB_DEBUG)
-void CapiTrace(unsigned char *Msg, int (*print)(const char *, ...))
+
+#define snprintf_add(ptxt, txtlen, args...)					\
+	{									\
+		ssize_t local_add_len;						\
+		local_add_len = snprintf(ptxt, txtlen, args);			\
+		if (local_add_len > 0) {					\
+			ssize_t tail = min_t(ssize_t, txtlen, local_add_len);	\
+			(ptxt) += tail, (txtlen) -= tail;			\
+		}								\
+	}
+
+void CapiTrace(unsigned char *Msg)
 {
 #if defined(OSLIB_MSGDEBUG)
+	char text[512], *p;
+	size_t text_len = sizeof(text);
 	int len = Msg[0] + (Msg[1] << 8), i;
 	unsigned char test = 0;
 
-	print("[%u %s:", Msg[2] | (Msg[3] << 8), CAPI_MESSAGE_NAME(Msg[4], Msg[5]) + 1);
-	print("len=%u Nr.=%u", Msg[0] | (Msg[1] << 8), Msg[6] | (Msg[7] << 8));
+	p = text;
+	text_len = sizeof(text);
+	snprintf_add(p, text_len, "[%u %s:", Msg[2] | (Msg[3] << 8), CAPI_MESSAGE_NAME(Msg[4], Msg[5]) + 1);
+	snprintf_add(p, text_len, "len=%u Nr.=%u", Msg[0] | (Msg[1] << 8), Msg[6] | (Msg[7] << 8));
 	if (Msg[4] == CAPI_DATA_B3 && (Msg[5] == CAPI_CONF || Msg[5] == CAPI_RESP)) {
-		print(" NCCI=%x Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  Msg[12] | (Msg[13] << 8));
+		snprintf_add(p, text_len, " NCCI=%x Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  Msg[12] | (Msg[13] << 8));
 	} else if (Msg[4] == CAPI_DATA_B3 && (Msg[5] == CAPI_IND || Msg[5] == CAPI_REQ)) {
-		print(" NCCI=%x len=%u Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  /* NCCI */
+		snprintf_add(p, text_len, " NCCI=%x len=%u Hdl=%x", Msg[8] | (Msg[9] << 8) | (Msg[10] << 16) | (Msg[11] << 24),  /* NCCI */
 									   Msg[16] | (Msg[17] << 8),  /* Data len */ Msg[18] | (Msg[19] << 8));
 	}
 	if ((Msg[4] == CAPI_DATA_B3) && ((Msg[5] == CAPI_IND) || (Msg[5] == CAPI_REQ))) {
@@ -153,22 +168,30 @@ void CapiTrace(unsigned char *Msg, int (*print)(const char *, ...))
 			test |= data[i];
 		}
 		if (test) {
-			print("]\nData(%d)[", datalen);
+			pr_info("%s]\n", text);
+
+			p = text;
+			text_len = sizeof(text);
+			snprintf_add(p, text_len, "Data(%d)[", datalen);
 			if (datalen > 80)
 				datalen = 80;
 			while (datalen--) {
-				print("0x%02x ", *data++);
+				snprintf_add(p, text_len, "0x%02x ", *data++);
 			}
-			print("]\n");
+			pr_info("%s]\n", text);
 		}
 	}
-	print("]\nMsg[");
+	pr_info("%s]\n", text);
+
+	p = text;
+	text_len = sizeof(text);
+	snprintf_add(p, text_len, "Msg[");
 	if (len > 80)
 		len = 80;
 	while (len--) {
-		print("0x%02x ", *Msg++);
+		snprintf_add(p, text_len, "0x%02x ", *Msg++);
 	}
-	print("]\n");
+	pr_info("%s]\n", text);
 #endif/*--- #if defined(OSLIB_MSGDEBUG) ---*/
 }
 #endif /*--- #if defined(OSLIB_DEBUG) ---*/
@@ -315,87 +338,4 @@ void capi_oslib_release_open_data(struct _capi_oslib_open_data *open_data)
 		open_data->next->prev = open_data->prev; /* kann null sein */
 	}
 /*--- capi_oslib_dump_open_data_list("release done"); ---*/
-}
-
-
-/**
- */
-int capi_oslib_dump_open_data(struct file *filp __attribute__((unused)), char *read_buffer,
-			      size_t max_read_length, loff_t *read_pos)
-{
-	static struct _capi_oslib_open_data *O;
-	static char Buffer[1024];
-	int len;
-	unsigned int maxlen = sizeof(Buffer);
-	char *p = Buffer;
-
-	if (*read_pos == (loff_t)0) {
-		extern struct capi_pipe CapiReceivePipe;
-
-		O = first_open_data;
-		DEB_INFO("[dump] first (0x%p)\n", O);
-		len = snprintf(p, maxlen, "[Capi] Pipe=%s\n", Capi_Pipe_Status(&CapiReceivePipe));
-		if (len > 0) {
-			p += len, maxlen -= len;
-		}
-		goto copy_to_user_appl;
-	}
-
-	if (O == NULL) {
-		*read_pos = (loff_t)0;
-		DEB_INFO("[dump] last\n");
-		return 0;
-	}
-
-	DEB_INFO("[dump] ApplId %d\n", O->ApplId);
-
-	Buffer[0] = '\0';
-
-	if (O->ApplId == 0) {
-		DEB_ERR("illegal applid 0\n");
-		Buffer[0] = '\0';
-	} else {
-		struct _ApplData *A;
-		unsigned int MapperId = Appl_Find_ApplId(O->mode, O->ApplId);
-
-		len = snprintf(p, maxlen, "O->ApplId %u ---> MapperId %u\n", O->ApplId, MapperId);
-		if (len > 0) {
-			p += len, maxlen -= len;
-		}
-		if (MapperId) {
-			A = &ApplData[MapperId - 1];
-			len = snprintf(p, maxlen, "%s\n", Appl_PrintOneAppl(A));
-			if (len > 0) {
-				p += len, maxlen -= len;
-			}
-		}
-	}
-
-	len = snprintf(p, maxlen,
-			"[ApplId %u] LastErr %s Mode=%s Pipe=%s\n"
-			"B3BlockSize=%u B3WindowSize=%u MaxNCCIs=%u MessageBufferSize=%u\n",
-			O->ApplId,
-			capi_oslib_capi_error_name(O->last_error),
-			capi_source_name[O->mode],
-			O->read_pipe ?  Capi_Pipe_Status(O->read_pipe) : "no pipe",
-			O->B3BlockSize, O->B3WindowSize, O->MaxNCCIs, O->MessageBufferSize);
-	if (len > 0) {
-		p += len, maxlen -= len;
-	}
-	DEB_INFO("O(%p) -> next (%p)\n", O, O->next);
-
-	O = O->next;
-
-copy_to_user_appl:
-
-	len = p - Buffer;
-	len = min_t(size_t, max_read_length, len);
-
-	len -= copy_to_user(read_buffer, Buffer, len);
-
-	*read_pos += (loff_t)len;
-
-	DEB_INFO("[dump] %u bytes\n", len);
-
-	return len;
 }

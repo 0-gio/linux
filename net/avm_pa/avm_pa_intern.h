@@ -35,12 +35,30 @@
 #ifndef _LINUX_AVM_PA_INTERN
 #define _LINUX_AVM_PA_INTERN
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
+#include <linux/processor.h> /* spin_until_cond */
+#endif
 #include <net/ip.h>
 #include <net/ipv6.h>
 #include <net/icmp.h>
+#include <net/inet_ecn.h>
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 13, 0)
+/* We must compile against recent mainline kernels without additional AVM dependencies,
+ * this external compat headers are only permitted for older kernels (that are only
+ * relevant inside AVM).
+ *
+ * Also means we can only use compat helper that map new interfaces to old ones
+ * on old kernels, no explicit compat_* helpers or the like.
+ */
+#ifdef CONFIG_AVM_SAMMEL
+#include <avm/compat/proc_fs.h>
+#endif
+#endif
 
 #define AVM_PA_AVOID_UNALIGNED    1
 #if AVM_PA_AVOID_UNALIGNED
+#define PA_IPVERSION(iph)       (((((u8 *)iph)[0])&0xf0)>>4)
 #define PA_IPHLEN(iph)          (((((u8 *)iph)[0])&0xf)<<2)
 #define PA_IPTOTLEN(iph)        (((u16 *)iph)[1])
 #define PA_TCP_FIN(tcph)        (((u8 *)tcph)[13]&0x01)
@@ -48,9 +66,9 @@
 #define PA_TCP_RST(tcph)        (((u8 *)tcph)[13]&0x04)
 #define PA_TCP_ACK(tcph)        (((u8 *)tcph)[13]&0x10)
 #define PA_TCP_FIN_OR_RST(tcph) (((u8 *)tcph)[13]&0x05)
-#define PA_TCP_DOFF(tcph)       (((((u8 *)tcph)[12]&0xf0)>>4)*4)
 #define PA_IP6_PAYLOADLEN(ip6h) (((u16 *)ip6h)[2])
 #else
+#define PA_IPVERSION(iph)       ((iph)->version)
 #define PA_IPHLEN(iph)          ((iph)->ihl<<2)
 #define PA_IPTOTLEN(iph)        ((iph)->tot_len)
 #define PA_TCP_FIN(tcph)        ((tcph)->fin)
@@ -58,7 +76,6 @@
 #define PA_TCP_RST(tcph)        ((tcph)->rst)
 #define PA_TCP_ACK(tcph)        ((tcph)->ack)
 #define PA_TCP_FIN_OR_RST(tcph) ((tcph)->fin || (tcph)->rst)
-#define PA_TCP_DOFF(tcph)       (((((tcph)->doff)&0xf000)>>12)*4)
 #define PA_IP6_PAYLOADLEN(ip6h) ((ip6h)->payload_len)
 #endif
 
@@ -69,7 +86,7 @@
 
 /* ------------------------------------------------------------------------ */
 
-typedef int pa_fprintf(void *, const char *, ...)
+typedef void pa_fprintf(void *, const char *, ...)
 #ifdef __GNUC__
         __attribute__ ((__format__(__printf__, 2, 3)))
 #endif
@@ -132,12 +149,15 @@ struct tlb_grehdr { /* GRE Header for Transparent LAN Bridging */
 /* ------------------------------------------------------------------------ */
 
 union hdrunion {
-   struct ethhdr   ethh;
-   struct vlanhdr  vlanh;
+   u8                 raw;
+   struct ethhdr      ethh;
+   struct vlanhdr     vlanh;
+   struct vlan_ethhdr vlanethh;
    struct pppoehdr pppoeh;
-   u8              ppph[1];
+   __be16          pppproto;
    struct iphdr    iph;
    struct ipv6hdr  ipv6h;
+   struct ipv6fraghdr fragh;
    u32             ipv6_vpfl; /* Version, Priority and Flow Label */
    u16             ports[2];
    struct tcphdr   tcph;
@@ -152,15 +172,12 @@ union hdrunion {
 
 typedef union hdrunion hdrunion_t;
 
+#define IPV6_VPFL_TC_OFFSET 20
+
 #define LISP_DATAHDR_SIZE     8
 
 #define AVM_PA_MAX_HASH (CONFIG_AVM_PA_MAX_SESSION > 2048 ? 2048 : CONFIG_AVM_PA_MAX_SESSION)
 #define AVM_PA_MAX_MACADDR (CONFIG_AVM_PA_MAX_SESSION)
-
-struct avm_pa_prio_map {
-   int enabled;
-   unsigned int prios[AVM_PA_MAX_PRIOS];
-};
 
 struct avm_pa_pid {
    /* avm_pa_pid is reference counted, and may be unregistered lazily. */
@@ -188,27 +205,12 @@ struct avm_pa_pid {
                               rx_channel_activated:1,
                               tx_channel_activated:1,
                               rx_channel_stopped:1;
-
-   /* Provide an array of avm_pa_prio_map structs to store multiple priority
-    * maps which allow us to specificy per priority in which upstream queue
-    * classified TCP ACK (tack) and HTTP-GET (tget; JAZZ 10051) traffic should
-    * be enqueued. This enables us to configure the upstream prioritization in
-    * such way that tack traffic for priority 7 will not be enqeued in
-    * queue 5 (important) but in queue 7 (low). This is a prerequisite for the
-    * downstream regulation to work properly.
-    */
-#define AVM_PA_COUNT_PRIO_MAPS  2 /* tack and tget */
-   struct avm_pa_prio_map     prio_maps[AVM_PA_COUNT_PRIO_MAPS];
-   unsigned                   prioack_acks;
-   unsigned                   prioack_accl_acks;
-
+   atomic_t vlan_pid_changes_disabled;
    /* stats */
    u32                        tx_pkts;
-};
-
-struct avm_pa_vpid {
-   struct avm_pa_vpid_cfg           cfg;
-   avm_vpid_handle                  vpid_handle;
+#ifdef CONFIG_AVM_PA_RPS
+   u8                         next_rps_cpu;
+#endif
 };
 
 /**
@@ -240,29 +242,6 @@ int avm_pa_pid_put(avm_pid_handle pid_handle);
 
 /**
  * @internal
- * Given a vpid_handle, return the corresponnding @c avm_pa_vpid.
- *
- * If the vpid is not registered, NULL is returned. @c avm_pa_vpid is not actually
- * reference counted yet, but use this is provided as an interface similar to pids.
- *
- * @param vpid_handle Handle to the wanted @c avm_pa_vpid.
- * @return The @c avm_pa_vpid, should be released after use with @ref avm_pa_vpid_put.
- */
-struct avm_pa_vpid *avm_pa_vpid_get_vpid(avm_vpid_handle vpid_handle);
-
-/**
- * @internal
- * Release one reference to a avm_pa_vpid.
- *
- * @c avm_pa_vpid is not actually reference counted yet, so this doesn't do anything.
- * But use this to be future proof.
- *
- * @return 1 if the vpid_handle was removed, otherwise 0. @see kref_put()
- */
-int avm_pa_vpid_put(avm_vpid_handle vpid_handle);
-
-/**
- * @internal
  * Perform fragmentation on skb according to the egress MTU.
  *
  * Returns a list of skbs or the original skb if fragmentation
@@ -291,14 +270,15 @@ void avm_pa_selector_clear_for_pid(struct list_head *selector_list, avm_pid_hand
 
 /**
  * @internal
- * Clear selectors for a given vpid.
+ * Clear selectors for a given node.
  *
- * If a vpid is removed, the corresponding selectors must be removed as well.
+ * If a node is removed, the corresponding selectors must be removed as well.
  *
  * @param selector_list The list containing applicable selectors
- * @param vpid handle of the vpid being removed
+ * @param handle handle of the node being removed
  */
-void avm_pa_selector_clear_for_vpid(struct list_head *selector_list, avm_vpid_handle vpid);
+void avm_pa_selector_clear_for_node(struct list_head *selector_list, avm_pa_node_handle handle);
+
 /**
  * @internal
  * Dump selector list into buffer, in humand-readable and machine-parsable format.
@@ -369,6 +349,163 @@ struct avm_pa_data {
 
 extern struct avm_pa_data pa_data;
 
+/* ----- avm_pa_node - previously known as vpids -------------------------- */
+struct avm_pa_node {
+   struct hlist_node      list;
+   avm_pa_node_handle     handle;
+   char                   name[IFNAMSIZ];
+   struct avm_pa_node_cfg cfg;
+};
+
+/** @internal
+ *
+ * Register a node (internal).
+ *
+ * This is the internal node allocation function.
+ * For what a node is about, @see avm_pa_dev_node_register().
+ *
+ * If the node was previously registered (matching the name),
+ * then the same handle will be returned.
+ *
+ * @param name The name for this node
+ * @param cfg Additional configuration
+ *
+ * @return The node handle, or <0 on error.
+ *
+ */
+int avm_pa_node_register(const char *name, struct avm_pa_node_cfg *cfg, gfp_t gfp_mask);
+
+/** @internal
+ *
+ * Unegister a node (internal).
+ *
+ * This is the internal node de-allocation function. The node is moved
+ * to a free list where it can be restored from. It is not truly freed.
+ * This implements the promise to return the same handle on
+ * re-registration.
+ *
+ * For what a node is about, @see avm_pa_dev_node_register().
+ *
+ * @param name The name for this node
+ * @param cfg Additional configuration
+ *
+ * @return The node handle, or <0 on error.
+ *
+ */
+void avm_pa_node_unregister(avm_pa_node_handle handle);
+
+/** @internal
+ *
+ * Lookup a node by name
+ *
+ * @param name The name to look for
+ *
+ * @return Pointer to the node, or @c NULL if no node could be found.
+ *
+ */
+struct avm_pa_node *avm_pa_node_lookup(const char *name);
+
+/** @internal
+ *
+ * Lookup a node by handle
+ *
+ * @param handle The handle to look for
+ *
+ * @return  Pointer to the node, or @c NULL if no node could be found.
+ */
+struct avm_pa_node *avm_pa_node_lookup_handle(avm_pa_node_handle handle);
+
+
+/** @internal
+ *
+ * Get the handle of the most-recently recorded node. May use that
+ * to check for duplicates before adding a new node to the path.
+ *
+ * @note If the path is empty the handle will be 0 which is not a valid
+ * node handle.
+ *
+ * @param info The packet info
+ * @return The handle of the most recently added node.
+ */
+avm_pa_node_handle avm_pa_path_get_last_node(struct avm_pa_pkt_info *info);
+
+/** @internal
+ *
+ * Remember the node, identified by its handle, in the packet info.
+ *
+ * The series of nodes as travelled by the packet in the describes its "slow path".
+ * Thus, an array of nodes forms a path.
+ *
+ * They are stored in an array (info->nodes) that can be copied out
+ * later using avm_pa_path_copy()
+ *
+ *
+ * @param info The packet info
+ * @param handle The node handle to remember
+ *
+ * @return The count of total nodes in the packet info, including this one.
+ */
+int avm_pa_path_add_node(struct avm_pa_pkt_info *info, avm_pa_node_handle handle);
+
+/** @internal
+ *
+ * Copy out the nodes that have been marked by avm_pa_node_mark().
+ *
+ * The @p handles buffer must be sufficiently large to possibly hold the
+ * maximum number of nodes in the packet info.
+ *
+ * @param info The packet info
+ * @param[out] path The path buffer
+ * @param num_handles The size of the path buffer
+ *
+ * @return The count of total nodes in the packet info.
+ */
+int avm_pa_path_copy(struct avm_pa_pkt_info *info, avm_pa_node_handle *path, size_t num_handles);
+
+/** @internal
+ *
+ * Calculate the effective MTU by the given path stored in the packet info.
+ *
+ * Not all nodes should be included in the calculation, if they are known to be
+ * ingress nodes. Therefore nodes can be exempted from the calculation by the
+ * @p mask parameter.
+ *
+ * @param path The buffer containng the path
+ * @param The number of handles on the path buffer.
+ * @param ipversion Whether to calculate IPv4 or IPv6 MTU
+ * @param mask
+ * @param[out] MTU is stored here.
+ *
+ * @retval 0 Success.
+ */
+int avm_pa_path_calc_min_mtu(avm_pa_node_handle *path, size_t num_handles, int ipversion, u32 mask, u16 *mtu);
+
+/** @internal
+ *
+ * Format the path suitable for printk and similar.
+ *
+ * @param path The buffer containng the path
+ * @param The number of handles on the path buffer.
+ * @param[out] buf Pointer to the destination string
+ * @param bufsize Size of the destination buffer
+ *
+ * @retval 0 Success
+ */
+int avm_pa_path_format(avm_pa_node_handle *path, size_t num_handles, char *buf, size_t bufsize);
+
+/** @internal
+ *
+ * Initialize the path module.
+ *
+ * @retval 0 Success
+ */
+int avm_pa_path_init(void);
+
+#ifdef CONFIG_PROC_FS
+void avm_pa_path_proc_init(struct proc_dir_entry *dir_entry);
+void avm_pa_path_proc_exit(struct proc_dir_entry *dir_entry);
+#endif
+
 /**
  * Validate a session.
  *
@@ -384,17 +521,32 @@ static inline bool avm_pa_session_valid(struct avm_pa_session *session)
    return (which != AVM_PA_LIST_FREE && which < AVM_PA_LIST_MAX) && session->session_handle != 0;
 }
 
+/**
+ * @internal
+ * Flush sessions that hold a device reference in the ergress.
+ *
+ * For use in NETDEV_UNREGISTER handlers.
+ */
+void avm_pa_flush_sessions_for_egress_netdev(struct net_device *dev);
+
 enum avm_pa_session_flags {
+   PA_S_CREATING,     /* To serialize creation in face of multiple egress */
+   PA_S_CHANGING,     /* Ditto */
    PA_S_FLUSHED,
    PA_S_IN_HW,
+   PA_S_HW_BOUND,     /* Only if PA_S_IN_HW is set */
+   PA_S_HW_UNBOUND,   /* Only if PA_S_IN_HW is set */
+   PA_S_HW_VOID,      /* Only if PA_S_IN_HW is set */
+   PA_S_HW_LOCAL,     /* Only if PA_S_IN_HW is set */
+   PA_S_HW_ASYNC,     /* */
    PA_S_NO_HW,
    PA_S_ROUTED,
    PA_S_REALTIME,
-   PA_S_PRIOACK_CHECK,
-   PA_S_PRIOACK_DONE,
-   PA_S_PRIOACK_ACK,
 };
 
+enum pa_egress_flags {
+   PA_EG_GSO_OK,
+};
 
 /* ------------------------------------------------------------------------ */
 
@@ -476,20 +628,10 @@ void avm_pa_sg_exit(void);
 
 int avm_pa_netdev_init(void);
 
-/* ------------------------------------------------------------------------ */
+int __init pa_dev_init(void);
+void __exit pa_dev_exit(void);
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 10, 0)
-#define file_inode(file) (file->f_path.dentry->d_inode)
-#define PDE_DATA(_inode) (PDE(_inode)->data)
-static inline void kfree_skb_list(struct sk_buff *skb)
-{
-   while (skb) {
-      struct sk_buff *nskb = skb->next;
-      kfree_skb(skb);
-      skb = nskb;
-   }
-}
-#endif
+/* ------------------------------------------------------------------------ */
 
 #if LINUX_VERSION_CODE <= KERNEL_VERSION(3, 17, 0)
 /* See mainline commits:
@@ -620,28 +762,40 @@ static inline int ktime_compare(const ktime_t cmp1, const ktime_t cmp2)
 #define ALIGN_DOWN(x, a)       __ALIGN_KERNEL((x) - ((a) - 1), (a))
 #endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 6, 0)
-/* See mainline commits:
- * commit 97a32539b956 proc: convert everything to "struct proc_ops"
- * commit d56c0d45f0e2 proc: decouple proc from VFS with "struct proc_ops"
- *
- * proc_ops replaces file_operations and must be passed to proc_* interfaces.
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 19, 0)
+/* See mainline commit:
+ * commit bfc18e389c7a atomics/treewide: Rename __atomic_add_unless() => atomic_fetch_add_unless()
  */
-struct proc_ops {
-#define proc_open    _fops.open
-#define proc_read    _fops.read
-#define proc_write   _fops.write
-#define proc_lseek   _fops.llseek
-#define proc_release _fops.release
-	struct file_operations _fops;
-};
+#define atomic_fetch_add_unless(a,b,c) __atomic_add_unless(a,b,c)
+#endif
 
-#define proc_create_data(name, mode, proc_dir, proc_ops, data) \
-	proc_create_data(name, mode, proc_dir, &(proc_ops)->_fops, data)
+#ifndef fallthrough /* Linux << v5.4 */
+#define fallthrough __attribute__((__fallthrough__))
+#endif
 
-#define proc_create(name, mode, proc_dir, proc_ops) \
-	proc_create(name, mode, proc_dir, &(proc_ops)->_fops)
 
+#ifndef spin_until_cond
+#define spin_until_cond(cond) while(unlikely(!(cond))) { cpu_relax(); }
+#endif
+
+#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 9, 0)
+static inline void skb_gso_reset(struct sk_buff *skb)
+{
+	skb_shinfo(skb)->gso_size = 0;
+	skb_shinfo(skb)->gso_segs = 0;
+	skb_shinfo(skb)->gso_type = 0;
+}
+
+static inline bool eth_type_vlan(__be16 ethertype)
+{
+	switch (ethertype) {
+	case htons(ETH_P_8021Q):
+	case htons(ETH_P_8021AD):
+		return true;
+	default:
+		return false;
+	}
+}
 #endif
 
 #endif /* _LINUX_AVM_PA_INTERN */

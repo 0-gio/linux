@@ -22,13 +22,14 @@ struct efi_sync_work {
 
 static void tffs_efi_sync_work_func(struct work_struct *work)
 {
+	char val[URLADER_ENV_VALUE_MAX] = "";
 	struct efi_sync_work *es_work;
-	char *var, *val;
+	const char *var;
 	size_t len;
 	int result;
 
 	result	= 0;
-	val	= NULL;
+	len     = 0;
 	var	= NULL;
 	es_work = container_of(work, struct efi_sync_work, work);
 
@@ -39,7 +40,7 @@ static void tffs_efi_sync_work_func(struct work_struct *work)
 							       "unknown");
 
 	/* Lookup idx in nametable first. */
-	var = avm_urlader_env_get_id_name(es_work->id);
+	var = avm_urlader_getenv_name(es_work->id);
 	pr_debug("[%s] env_get_variable=%s\n", __func__, var ? var : "(NULL)");
 	if (var == NULL) {
 		goto err_out;
@@ -49,13 +50,15 @@ static void tffs_efi_sync_work_func(struct work_struct *work)
 		/* We don't know what was written/updated here so we need to read it
 		 * from TFFS again.
 		 */
-		val = avm_urlader_env_get_value_by_id(es_work->id);
+		result = avm_urlader_getenv_by_id(es_work->id, val, sizeof(val));
+		if (result)
+			goto err_out;
+		len = strlen(val) + 1;
 	}
 
 	if (es_work->event == tffs3_notify_update || es_work->event == tffs3_notify_clear) {
 		pr_debug("[%s] sync id %x, var=%s, val=%s\n", __func__, es_work->id, var, val);
 
-		len    = val ? strlen(val) + 1 : 0;
 		result = avm_efivar_set_one(var, val, len);
 		if (result != 0) {
 			pr_err("[%s] EFI sync failed for \"%s\"=\"%s\"; result=%d\n", __func__, var,
@@ -64,8 +67,6 @@ static void tffs_efi_sync_work_func(struct work_struct *work)
 	}
 
 err_out:
-	kfree(var);
-	kfree(val);
 	kfree(es_work);
 }
 

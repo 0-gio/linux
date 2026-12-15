@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /*
  *  linux/include/asm/setup.h
  *
@@ -8,7 +9,7 @@
  * published by the Free Software Foundation.
  *
  *  Structure passed to kernel to tell it about the
- *  hardware it's running on.  See Documentation/arm/Setup
+ *  hardware it's running on.  See Documentation/arm/setup.rst
  *  for more info.
  */
 #ifndef _UAPI__ASMARM_SETUP_H
@@ -143,20 +144,6 @@ struct tag_memclk {
 	__u32 fmemclk;
 };
 
-/*--- AVM environment ---*/
-#define ATAG_ENVP   0x41000403
-
-struct tag_envp {
-    u32 envp;
-};
-
-/*--- AVM environment ---*/
-#define ATAG_WLAN_DECT_CONF   0x41000404
-
-struct tag_wlan_dect_conf {
-    u32 address;
-};
-
 struct tag {
 	struct tag_header hdr;
 	union {
@@ -169,8 +156,6 @@ struct tag {
 		struct tag_revision	revision;
 		struct tag_videolfb	videolfb;
 		struct tag_cmdline	cmdline;
-        struct tag_envp     envp;
-        struct tag_wlan_dect_conf wlan_dect;
 
 		/*
 		 * Acorn specific

@@ -75,6 +75,13 @@ struct avm_pa_virt_tx_dev {
    unsigned long    hw_pkt_tx_session_lookup_failed;
 };
 
+struct avm_pa_session_hw_stats {
+   u64 bytes;     /** absolute count of hardware bytes for a session */
+   u64 pkts;      /** absolute count of hardware packets for a session */
+   u16 byte_bits; /** size of the byte counter to detect overflow (initialized to 64)*/
+   u16 pkt_bits;  /** size of the packet counter to detect overflow (initialized to 64) */
+};
+
 struct avm_hardware_pa {
 #define AVM_HW_F_NO_BSESSION (1<<0)
 #define AVM_HW_F_ALL         (AVM_HW_F_NO_BSESSION)
@@ -82,32 +89,179 @@ struct avm_hardware_pa {
 #define AVM_PA_HARDWARE_PA_HAS_PROBE_SESSION
    /** Probe if a session is accelerable by hardware or not
     *
-    * This doesn't add a session but evaluates if it could be added,
+    * This doesn't add a session but evaluates if it could be offloaded,
     * thus providing an indication if the session would violate the
     * hardware constraints.
     *
     * This will be called before activating a session. In this context there
-    * may be race conditions w.r.t. to probing the same session concurrently
-    * as the race is decided by activating one of them. In particular, one of
-    * those session might be in add_session() already.
+    * may be race conditions w.r.t. to probing the same session concurrently,
+    * if two packets are processed by avm_pa concurrently, as the race is
+    * decided after probe_session(), by activating one of them. In particular,
+    * one of those session might be in or past bind_session() already.
     *
-    * add_session is likely called following this but it can't be guaruanteed (see
-    * discussion about possibly races above).You may use avm_pa_set_hw_session() to stash
-    * some data to add_session() but care must be taked to not leak resources if
-    * add_session isn't called. If dynamic memory is needed here you may use RCU to free.
+    * On success, bind_session is typically called following this but it can't be
+    * guaranteed (see discussion about possible races above). You may use
+    * avm_pa_set_hw_session() to stash some data for bind_session().
+    * You may free data in remove_session, which is always called following a OK
+    * return here, regardless of bind_session().
+    *
+    * If the vendor APIs require a suitable SKB, for example with a certain
+    * field set by the hardware, and the SKB doesn't meet that requirement,
+    * then the special return code AVM_HW_PROBE_BYPASS can be used to indicate that.
+    * As a result, avm_pa will not accelerate the session yet, not even in software.
+    * avm_pa will retry with later SKBs. Be careful to not enter a systematic bypass
+    * condition: only return it if later SKBs for the same type of traffic will
+    * meet the requirement, otherwise let avm_pa do it in software.
     *
     * @param session the session to be probed
+    * @param skb the SKB that triggers the session (on egress)
     *
-    * @retval AVM_PA_TX_SESSION_ADDED if the session is OK to offload
-    * @retval AVM_PA_TX_SESSION_EXISTS if the session is already offloaded (by race)
-    * @retval AVM_PA_TX_SESSION_BUSY if the session is OK to offload but resource outage doesn't permit
-    * @retval AVM_PA_TX_ERROR_SESSION if the session cannot be offloaded
+    * @retval AVM_HW_PROBE_OK if the session is OK to offload
+    * @retval AVM_HW_PROBE_LOCAL if the session terminates locally and needs to be exempted from anti-DoS ratelimiting
+    * @retval AVM_HW_PROBE_ERR if the offload is not possible (more specific reasons below)
+    * @retval AVM_HW_PROBE_BUSY if the session is OK to offload but resource outage doesn't permit
+    * @retval AVM_HW_PROBE_NOTSUP if the type of traffic isn't offloadable in general
+    * @retval AVM_HW_PROBE_BYPASS if offload may work OK but not for this skb.
+    * @retval AVM_HW_PROBE_ALREADY if the session is already offloaded (by race)
     */
-   int (*probe_session)( struct avm_pa_session *avm_session );
-   int (*add_session)( struct avm_pa_session *avm_session );
-   int (*change_session)( struct avm_pa_session *avm_session );
-   int (*remove_session)( struct avm_pa_session *avm_session );
-   const char *(*session_state)( struct avm_pa_session *avm_session );
+   int (*probe_session)(struct avm_pa_session *s, struct sk_buff *skb);
+#define AVM_HW_PROBE_LOCAL        2
+#define AVM_HW_PROBE_OK           0
+#define AVM_HW_PROBE_ERR         -1
+#define AVM_HW_PROBE_BUSY        -2
+#define AVM_HW_PROBE_NOTSUP      -3
+#define AVM_HW_PROBE_BYPASS      -4
+#define AVM_HW_PROBE_ALREADY     -5
+
+   /** Bind a session to the hardware, making offload effective.
+    *
+    * Following a successful probe_session, this will be called to make
+    * the offload effective.
+    *
+    * This will be called after activating a session. This context is race-free w.r.t.
+    * to other sessions for the same flow, i.e. only one of multiple concurrent sessions
+    * for the same flow can possibly become active. And bind_session is called
+    * exactly once (or not at all) for a given avm_pa_session. Therefore, bind_session
+    * does not need to be concerned with race conditions.
+    *
+    * While race conditions carefully avoided, avm_pa can still call this
+    * for the same flow, if the original session is flushed. Typically this results
+    * in a new session (for a subsequent ingress packet) before the original session
+    * is unbound via unbind_session, because of a grace period after flushing.
+    *
+    * Session binding can still fail, in which case the avm_pa will continue with
+    * the software fast path (temporary resource outage should be indicated by
+    * a preceding probe_session()).
+    *
+    * Session binding can be asynchronous, it doesn't really matter for avm_pa.
+    * If asynchronous completion is required return AVM_HW_BIND_ASYNC (which is an
+    * alias for AVM_HW_BIND_OK) and do the actual binding in the background. In the
+    * meantime, avm_pa would simply use the fast path for further packets.
+    *
+    * @param s the session to be offloaded
+    * @param skb the SKB that triggers the session (on egress)
+    *
+    * @retval AVM_HW_BIND_OK on success (offload established)
+    * @retval AVM_HW_BIND_ASYNC indicate that actual bind is done in the background (assume success)
+    * @retval AVM_HW_BIND_ERR session not bound (no retry -> no offload)
+    */
+   int (*bind_session)(struct avm_pa_session *s, struct sk_buff *skb);
+#define AVM_HW_BIND_OK       0
+#define AVM_HW_BIND_ASYNC    AVM_HW_BIND_OK
+#define AVM_HW_BIND_ERR      -1
+
+   /** Unbind a sesion from the hardware.
+    *
+    * this will be called if, and only if, bind_session() was successful at some point
+    * to reverse that operation. The call may be repeated until success is returned.
+    *
+    * The purpose is really just to cancel the offload. The session is still "owned"
+    * by the hardware_pa and avm_pa will not delete it until a successful
+    * remove_session.
+    *
+    * If AVM_HW_UNBIND_STATS is returned, then other callbacks can still be called as
+    * for the session. Most prominently this includes session_stats() to retrieve
+    * final counters for the session. Otherwise, all further callbacks (except
+    * remove_sessions) are supressed.
+    *
+    * Like for bind_session(), the operation can be asynchronous, which is currently
+    * not handled differently.
+    *
+    * @param s session to cancel offload for
+    * 
+    * @retval AVM_HW_UNBIND_OK session unbound successfully
+    * @retval AVM_HW_UNBIND_STATS session unbound but statistics are dated (call session_stats)
+    * @retval AVM_HW_UNBIND_ASYNC indicate that actual unbind is done in the background (assume success)
+    * @retval AVM_HW_UNBIND_ERR session not unbound, retry
+    */
+   int (*unbind_session)(struct avm_pa_session *s);
+#define AVM_HW_UNBIND_ASYNC    2
+#define AVM_HW_UNBIND_STATS    1
+#define AVM_HW_UNBIND_OK       0
+#define AVM_HW_UNBIND_ERR      -1
+   /** Change an existing session to add an egress.
+    *
+    * This optional callback is only ever invoked for multicast sessions to add one
+    * egress. The session is still initially offloaded by bind_session().
+    *
+    * If the change cannot be made it is expected that the session becomes unbound.
+    * That is, avm_pa will only call remove_session but not unbind_session().
+    *
+    * If the callback is not provided, unbind_session() will be called directly.
+    *
+    * Either way, remove_session() will be called as soon as possible to allow freeing
+    * hardware resources. However, the session will remain active in the software fastpath.
+    *
+    * @retval AVM_HW_CHANGE_OK on success (egress added)
+    * @retval AVM_HW_CHANGE_ERR egress not added, session now unbound (no retry!)
+    */
+   int (*change_session)(struct avm_pa_session *s, struct sk_buff *skb);
+#define AVM_HW_CHANGE_OK          0
+#define AVM_HW_CHANGE_ERR        -1
+
+   /** Remove a session from the hardware_pa supervision.
+    *
+    * Following a successful probe_session, this will be called to release
+    * session resources in the hardware_pa as well as references in the hardware.
+    *
+    * It will be called even if bind_session() failed or wasn't called at all.
+    *
+    * The purpose is two-fold: First, if the hardware_pa aquires resources
+    * during probe_session(), this is the place to release them. Second, if
+    * the hardware still has a handle to the flow after an effective offload,
+    * this is the place to tell it to let loose. For example, avm_pa will
+    * still attempt to get counters after unbind_session(), among other things.
+    * On the other hand, remove_session() is the very last hardware_pa call.
+    *
+    * This is called typically from the internal timer, once a session reaches
+    * its timeout. As a special case, this is also called from the datapath
+    * when adding an egress to a multicast session and change_session() is not
+    * implemented.
+    *
+    * Also, this is called repeatedly unless it returns success. Typically, this means
+    * it's called exactly once. But for some return codes avm_pa will retry:
+    * For AVM_HW_REM_ERR, avm_pa assumes the session is in an error condition and will
+    * avoid calling any other callback. For AVM_HW_REM_AGAIN, on the other hand, avm_pa
+    * will continue to poll statistics through session_stats() (until something else is
+    * returned).
+    *
+    * Like for bind_session(), the operation can be asynchronous, which is currently
+    * not handled differently.
+    *
+    * @param s the session to be removed
+    *
+    * @retval AVM_HW_REM_OK session removed successfully
+    * @retval AVM_HW_REM_ASYNC indicate that actual removal is deferred (check hw_session for completion)
+    * @retval AVM_HW_REM_AGAIN session not removed, retry while still collecting statistics
+    * @retval AVM_HW_REM_ERR session not removed, retry without any other callbacks
+    */
+   int (*remove_session)(struct avm_pa_session *s);
+#define AVM_HW_REM_ASYNC    2
+#define AVM_HW_REM_AGAIN    1
+#define AVM_HW_REM_OK       0
+#define AVM_HW_REM_ERR      -1
+
+   const char *(*session_state)(struct avm_pa_session *avm_session, char *buf, size_t sz);
 
    /* virtual device handling */
    int  (*alloc_rx_channel)(avm_pid_handle pid_handle);
@@ -140,30 +294,66 @@ struct avm_hardware_pa {
     */
    int  (*try_to_accelerate)(avm_pid_handle pid_handle, struct sk_buff *skb);
 
-   /* hardware statistic, values since last call */
-#define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS
-   int  (*session_stats)(struct avm_pa_session *avm_session,
-                         struct avm_pa_session_stats *ingress);
-#define AVM_PA_HARDWARE_PA_HAS_ADD_SESSION_SKB
-   int  (*add_session_skb)(struct avm_pa_session *avm_session, struct sk_buff *skb);
+   /** Retrieve counters for offloaded sessions
+    *
+    * The counters are assumed to correspond to ingress traffic, i.e. bytes are
+    * accounted for packets at the ingress. avm_pa will perform adjustment
+    * when egress counters are requested via session group counters
+    * (see @ref avm_pa_sg_set_count_egress() und @ref avm_pa_sg_get_stats()).
+    *
+    * Both flavors, relative and absolute counters are supported. To support
+    * relative counters, avm_pa fills the previous counter values in @a stats.
+    * Then the new counter values can be added. For absolute counters simply
+    * overwrite the values. Don't touch the counters if the they can't be provided,
+    * but potentially AVM_HW_STAT_HIT explicitly, as avm_pa will deduce timeout
+    * without packet progress.
+    *
+    * The return code indicates what avm_pa should do with the session. AVM_HW_STAT_OK
+    * indicates that everything is normal and avm_pa shall detect session timeout
+    * just based on the traffic counters. AVM_HW_STAT_HIT can be returned to indicate
+    * ongoing offload even if the counters woud suggest no progress. Use this if
+    * the HW cannot provide valid counters but has a indication for traffic progress.
+    *
+    * Effectively, AVM_HW_STAT_HIT prevents session timeout for as long as this is
+    * returned, while AVM_HW_STAT_OK allows for the normal, counter-based timeout mechanism.
+    *
+    * @param s session to get byte and packet counters for
+    * @param stats statistic struct to fill with counters
+    *
+    * @retval AVM_HW_STAT_OK Everything normal, session timeout based on packet counters
+    * @retval AVM_HW_STAT_HIT Explicit hit flag, session will not timeout
+    */
+#define AVM_PA_HARDWARE_PA_HAS_SESSION_STATS 2
+   int  (*session_stats)(struct avm_pa_session *s,
+                         struct avm_pa_session_hw_stats *stats);
+#define AVM_HW_STAT_OK  0
+#define AVM_HW_STAT_HIT 1
 
 #define AVM_PA_HARDWARE_PA_HAS_CHECK_SESSION
    /** Check if hardware session is still valid.
     *
     * Not implementing this is equivalent to always returning AVM_HW_CHK_OK.
     */
-   unsigned int (*check_session)(struct avm_pa_session *avm_session);
+   int (*check_session)(struct avm_pa_session *avm_session);
    /** AVM_HW_CHK_OK: hardware session remains valid
     * (but can still timeout via session_stats callback)
     */
-#define AVM_HW_CHK_OK    0x0
+#define AVM_HW_CHK_OK     0
    /** AVM_HW_CHK_FLUSH: hardware session became invalid, request
     * session to be flushed (including the software session). Return
     * this is if the session must be replaced by a new one.
     *
     * Beware that avm_pa will collect stats one last time for that session.
     */
-#define AVM_HW_CHK_FLUSH 0x1
+#define AVM_HW_CHK_FLUSH  1
+#define AVM_HW_CHK_ERR   -1
+   /** Called in situation that require debug informations in the kernel log.
+    *
+    * Use KERN_CRIT to ensure synchronous, unbuffered output, preceding any panic(),
+    */
+   void (*debug)(int loc);
+#define DEBUG_LOC_PID_UNREGISTER 1 /**< BUG() in avm_pa_dev_unregister_sync() */
+#define DEBUG_LOC_PID_UNREGISTER_SHORT 2 /**< periodic before BUG() in avm_pa_dev_unregister_sync() */
 };
 
 #ifdef CONFIG_AVM_PA
@@ -239,6 +429,10 @@ static inline void avm_pa_set_hw_session( struct avm_pa_session *session,
    smp_wmb();
 }
 
+void avm_pa_hw_async_bind_complete(struct avm_pa_session *session, int rc);
+void avm_pa_hw_async_unbind_complete(struct avm_pa_session *session, int rc);
+void avm_pa_hw_async_remove_complete(struct avm_pa_session *session, int rc);
+
 /** Modify and forward a packet directly
  *
  * If the session can be looked up by the hardware_pa, then this function
@@ -255,12 +449,40 @@ static inline void avm_pa_set_hw_session( struct avm_pa_session *session,
 int avm_pa_pid_session_receive(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb);
 #define AVM_PA_PID_SESSION_RECEIVE 1
 
+/** Peek if a session can be looked up
+ *
+ * This can be used to get an early indication whether a packet could be accelerated.
+ *
+ * Due to layer 2 forwarding this may indicate a session without fully parsing the
+ * packet.
+ *
+ * The packet still needs to be passed to one of the receive hooks for acceleration.
+ * And there may additional restriction that prevent acceleration (e.g. the session
+ * may timeout in the meantime).
+ *
+ * @note if you intend to pass the peeked session to avm_pa_pid_session_receive(),
+ * without any other means to ensure the session handle remains valid,
+ * it's strongly recommend to make both calls within a RCU reader section.
+ *
+ * @param pid_handle ingress pid
+ * @param skb the packet to forward
+ * @param[out] session_handle session handle output
+ *
+ * @return AVM_PA_RX_OK if the packet could be accelerated, otherwise one of the
+ *         other AVM_PA_RX_* values (except AVM_PA_RX_STOLEN or
+ *         AVM_PA_RX_ACCELERATED).
+ */
+int avm_pa_peek_session(avm_pid_handle pid_handle,
+                        struct sk_buff *skb,
+                        avm_session_handle *sess_out);
+#define AVM_PA_PARSE_SKB 1
 #else
 /* TODO: add stubs for !CONFIG_AVM_PA when necessasry */
 static inline int avm_pa_pid_session_receive(avm_pid_handle pid_handle, avm_session_handle session_handle, struct sk_buff *skb)
 {
    return AVM_PA_RX_OK;
 }
+static inline int avm_pa_peek_session(avm_pid_handle pid_handle, struct sk_buff *skb, avm_session_handle *sess_out) { *sess_out = 0; return AVM_PA_RX_OK; }
 #endif
 
 /* ------------------------------------------------------------------------ */

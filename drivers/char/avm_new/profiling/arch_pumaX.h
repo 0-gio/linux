@@ -18,7 +18,7 @@ struct _perfcount_options {
 	enum _norm_factor norm_factor;
 };
 
-#if defined(CONFIG_AVM_FIQ_PUMA6) || defined(CONFIG_AVM_FIQ_PUMA7)
+#if defined(CONFIG_AVM_FIQ_PUMA7)
 #define PROFILING_IN_FIQ
 #define PROFILING_MAX_PERF_REGISTER                                            \
 	(2 + 1) /* we treat the cycle counter like a performance counter */
@@ -47,7 +47,7 @@ struct _roundrobin_perf_ctrlstat {
 
 extern const struct _roundrobin_perf_ctrlstat roundrobin_performance[];
 unsigned int array_size_roundrobin_performance(void);
-#endif /* CONFIG_AVM_FIQ_PUMA6 || CONFIG_AVM_FIQ_PUMA7 */
+#endif /* CONFIG_AVM_FIQ_PUMA7 */
 
 extern const struct _perfcount_options
 	performance_counter_options[PM_EVENT_LAST];
@@ -174,7 +174,7 @@ static inline void arch_set_next_trigger(unsigned int next_us, int id)
 	if (id < 0) {
 		return;
 	}
-	/*--- printk(KERN_INFO"%s: id=%x -> timerid=%u\n", __func__, id, timerid); ---*/
+	/*--- pr_info("%s: id=%x -> timerid=%u\n", __func__, id, timerid); ---*/
 	timer_clk = PAL_sysClkcGetFreq(PAL_SYS_CLKC_TIMER1);
 	PAL_sysTimer16Ctrl(AVALANCHE_TIMER1_BASE, TIMER16_CTRL_STOP);
 	PAL_sysTimer16SetParams(AVALANCHE_TIMER1_BASE, timer_clk,

@@ -1,12 +1,8 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note */
 /* atmclip.h - Classical IP over ATM */
  
 /* Written 1995-1998 by Werner Almesberger, EPFL LRC/ICA */
  
-/**
- * Some part of this file is modified by Ikanos Communications. 
- *
- * Copyright (C) 2013-2014 Ikanos Communications.
- */  
 
 #ifndef LINUX_ATMCLIP_H
 #define LINUX_ATMCLIP_H
@@ -22,9 +18,5 @@
 #define CLIP_CHECK_INTERVAL	 10	/* check every ten seconds */
 
 #define	SIOCMKCLIP	_IO('a',ATMIOC_CLIP)	/* create IP interface */
-
-#if defined(CONFIG_MACH_FUSIV)
-#define	SIOCDLCLIP	_IO('d',ATMIOC_CLIP)	/* delete IP interface -FUSIV */
-#endif
 
 #endif

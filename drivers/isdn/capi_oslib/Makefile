@@ -16,7 +16,6 @@ capi_oslib-objs += host.o
 capi_oslib-objs += main.o
 capi_oslib-objs += transparent.o
 capi_oslib-objs += file.o
-capi_oslib-objs += memmap.o
 capi_oslib-objs += debug.o
 capi_oslib-objs += socket_if.o
 

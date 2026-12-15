@@ -1,10 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-only
 if X86
 source "drivers/platform/x86/Kconfig"
 endif
-if GOLDFISH
-source "drivers/platform/goldfish/Kconfig"
+if MIPS
+source "drivers/platform/mips/Kconfig"
 endif
 
-if ARCH_QCOM
-source "drivers/platform/msm/Kconfig"
-endif
+source "drivers/platform/goldfish/Kconfig"
+
+source "drivers/platform/chrome/Kconfig"
+
+source "drivers/platform/mellanox/Kconfig"
+
+source "drivers/platform/olpc/Kconfig"
+
+source "drivers/platform/surface/Kconfig"
+
+source "drivers/platform/puma7/Kconfig"

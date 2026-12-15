@@ -26,7 +26,7 @@
 #include <linux/smp.h>
 #include <linux/interrupt.h>
 #include <asm/atomic.h>
-#include <asm/mach_avm.h>
+#include <avm/enh/cycles.h>
 
 #define LOAD_CONTROL_REDUCEMASK  0xF
 #define LOAD_CONTROL_REDUCE(a)  ((a) & LOAD_CONTROL_REDUCEMASK)

@@ -1,10 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
 config FSNOTIFY
 	def_bool n
-
-config FSNOTIFY_RECURSIVE
-	bool "Recursive FSNOTIFY support"
-	depends on FSNOTIFY
-	default n
+	select SRCU
 
 source "fs/notify/dnotify/Kconfig"
 source "fs/notify/inotify/Kconfig"

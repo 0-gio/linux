@@ -19,6 +19,8 @@
 #include <asm/cacheflush.h>
 #include <linux/list.h>
 #include <linux/crc32.h>
+#include <avm/sammel/helpers.h>
+#include <avm/enh/reboot_status.h>
 #include "local.h"
 #include "remote.h"
 
@@ -84,6 +86,7 @@ struct tffs_remote_ctx {
 	atomic_t handle_seq;
 	void *notify_priv;
 	tffs3_notify_fn notify_cb;
+	struct device dev;
 };
 
 #if 0
@@ -125,17 +128,17 @@ static int plaintext_to_sha1(uint8_t *plaintext, unsigned int plen, uint8_t *has
 
 static void tffs_dump_block(unsigned char *p, unsigned int len) {
 	int i, ii;
-	printk("[dump] 0x%8p (%u bytes)\n", p, len);
+	pr_debug("[dump] 0x%8p (%u bytes)\n", p, len);
 	for(i = 0 ; i < len ; i += 16, p += 16) {
-		printk("\t0x%8p: ", p);
+		pr_debug("\t0x%8p: ", p);
 		for(ii = 0 ; ii < 16 && (i + ii) < len ; ii++)
-			printk("0x%02x ", p[ii]);
+			pr_cont("0x%02x ", p[ii]);
 		for( ; ii < 16 ; ii++ )
-			printk("     ");
-		printk(" : ");
+			pr_cont("     ");
+		pr_cont(" : ");
 		for(ii = 0 ; ii < 16 && (i + ii) < len ; ii++)
-			printk("%c ", p[ii] > ' ' ? p[ii] : '.');
-		printk("\n");
+			pr_cont("%c ", p[ii] > ' ' ? p[ii] : '.');
+		pr_cont("\n");
 	}
 }
 
@@ -143,7 +146,7 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 	int i;
 #define dump_buffer_block_size 128
 	for(i = 0 ; i < len ; i += dump_buffer_block_size) {
-		printk("%s(%u bytes): 0x%x: % *B\n",
+		pr_debug("%s(%u bytes): 0x%x: % *B\n",
 			text,
 			len,
 			len,
@@ -151,7 +154,7 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 			buffer + i);
 	}
 }
-#endif /*--- #if defined(TFFS_DEBUG) ---*/
+#endif
 
 static void release_connection(struct kref *refcnt)
 {
@@ -704,8 +707,8 @@ static int write_paniclog(struct tffs_remote_ctx *ctx, const uint8_t *data_buf, 
 	memcpy(ctx->panic_buff, data_buf, data_len);
 
 	flush_cache(ctx->panic_buff, data_len, flush_write);
-	dma_addr = dma_map_single(NULL, ctx->panic_buff, data_len, DMA_TO_DEVICE);
-	if (unlikely(dma_mapping_error(NULL, dma_addr))) {
+	dma_addr = dma_map_single(&ctx->dev, ctx->panic_buff, data_len, DMA_TO_DEVICE);
+	if (unlikely(dma_mapping_error(&ctx->dev, dma_addr))) {
 		pr_err("[%s] mapping data buffer failed!\n", __func__);
 		result = -EIO;
 		goto err_out;
@@ -721,12 +724,16 @@ static int write_paniclog(struct tffs_remote_ctx *ctx, const uint8_t *data_buf, 
 	snd_msg->src_id			 = ctx->node_id;
 	snd_msg->call.paniclog.buff_addr = dma_addr;
 	snd_msg->call.paniclog.len	 = data_len;
+	snd_msg->call.paniclog.reboot_status = avm_next_reset_status();
 
 	result = avm_event_tffs_call(ctx->node_priv, snd_msg);
 
 	if (result == 0) {
 		conn->seq_nr++;
 	}
+
+	pr_crit("TFFS panic log sent to remote\n");
+
 
 err_out:
 	/* we do not know when the buffer will be read on the other side, so we can not
@@ -812,8 +819,8 @@ static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, const uint
 
 		dma_buf = (void *)data_buf;
 		flush_cache(dma_buf, data_len, flush_write);
-		dma_addr = dma_map_single(NULL, dma_buf, data_len, DMA_TO_DEVICE);
-		if (unlikely(dma_mapping_error(NULL, dma_addr))) {
+		dma_addr = dma_map_single(&ctx->dev, dma_buf, data_len, DMA_TO_DEVICE);
+		if (unlikely(dma_mapping_error(&ctx->dev, dma_addr))) {
 			pr_err("[%s] mapping data buffer failed!\n", __func__);
 			dma_addr = 0;
 			result	 = -EIO;
@@ -863,7 +870,7 @@ static int TFFS3_REMOTE_Write(struct tffs_module *this, void *handle, const uint
 
 err_out:
 	if (dma_addr != 0) {
-		dma_unmap_single(NULL, dma_addr, data_len, DMA_TO_DEVICE);
+		dma_unmap_single(&ctx->dev, dma_addr, data_len, DMA_TO_DEVICE);
 	}
 
 	up(&conn->lock);
@@ -938,8 +945,8 @@ static int TFFS3_REMOTE_Read(struct tffs_module *this, void *handle, uint8_t *re
 
 	buffer_len = *read_length;
 	flush_cache(read_buffer, buffer_len, flush_write);
-	dma_addr = dma_map_single(NULL, read_buffer, buffer_len, DMA_FROM_DEVICE);
-	if (unlikely(dma_mapping_error(NULL, dma_addr))) {
+	dma_addr = dma_map_single(&ctx->dev, read_buffer, buffer_len, DMA_FROM_DEVICE);
+	if (unlikely(dma_mapping_error(&ctx->dev, dma_addr))) {
 		pr_err("[%s] mapping data buffer failed!\n", __func__);
 		dma_addr = 0;
 		result	 = -EIO;
@@ -1009,7 +1016,7 @@ err_out:
 	}
 
 	if (dma_addr != 0) {
-		dma_unmap_single(NULL, dma_addr, buffer_len, DMA_FROM_DEVICE);
+		dma_unmap_single(&ctx->dev, dma_addr, buffer_len, DMA_FROM_DEVICE);
 		flush_cache(read_buffer, buffer_len, flush_read);
 	}
 
@@ -1128,7 +1135,7 @@ static int TFFS3_REMOTE_Info(struct tffs_module *this, unsigned int *Fill)
 	return 0;
 }
 
-static void event_established_cb(void *priv, unsigned int param1, unsigned int param2)
+static void event_established_callback(void *priv, unsigned int param1, unsigned int param2)
 {
 	struct tffs_remote_ctx *ctx;
 
@@ -1274,7 +1281,7 @@ static int TFFS3_REMOTE_Setup(struct tffs_module *this)
 	BUG_ON(ctx == NULL);
 
 	ctx->state = tffs_remote_wait_node;
-	result	   = avm_event_node_established(event_established_cb, ctx, 0, 0);
+	result	   = avm_event_node_established(event_established_callback, ctx, 0, 0);
 	if (result != 0) {
 		pr_err("[%s] installing event node callback failed\n", __func__);
 		goto err_out;
@@ -1368,6 +1375,13 @@ int TFFS3_REMOTE_Configure(struct tffs_module *this, unsigned int node_id)
 		pr_err("[TFFS3-REMOTE] Out of memory during configuration\n");
 		result = -ENOMEM;
 		goto err_out;
+	}
+
+	result = register_simple_dma_device(&ctx->dev, "tffs_remote_client");
+	if (result) {
+		pr_err("Error registering dma device: %d\n", result);
+		kfree(ctx);
+		return result;
 	}
 
 	this->priv = ctx;

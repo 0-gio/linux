@@ -24,7 +24,6 @@
 #include <linux/bitops.h>
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-/*--- #define TFFS_DEBUG ---*/
 #include <avm/tffs/tffs.h>
 #include <linux/efi.h>
 #include "local.h"
@@ -45,7 +44,7 @@ static void send_notification(struct tffs_efi_ctx *ctx, enum _tffs_id Id,
 
 static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_State *state)
 {
-	const struct _TFFS_Name_Table *nametable;
+	const struct _TFFS_Name_Table *nametable = TFFS_Name_Table;
 	const char *name;
 	int result;
 
@@ -59,7 +58,6 @@ static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_Stat
 		name = "dummy";
 		break;
 	default:
-		nametable = avm_urlader_get_nametable();
 		while (nametable != NULL && nametable->id != 0) {
 			if (nametable->id == state->id && nametable->Name[0]) {
 				name = nametable->Name;
@@ -74,7 +72,7 @@ static noinline int TFFS_get_name(struct tffs_efi_ctx *ctx, struct TFFS_EFI_Stat
 		avm_efivar_resource_attach_var(state->res, name);
 		result = 0;
 	} else {
-		pr_debug("[%s-%d] avm_urlader_env_get_variable() failed.\n", __func__, __LINE__);
+		pr_debug("[%s-%d] avm_urlader_getenv() failed.\n", __func__, __LINE__);
 	}
 
 	return result;
@@ -140,11 +138,9 @@ err_out:
 \*-----------------------------------------------------------------------------------------------*/
 static int TFFS3_EFI_Close(struct tffs_module *this, void *handle)
 {
-	struct tffs_efi_ctx *ctx;
 	struct TFFS_EFI_State *state;
 
 	//    pr_err("[%s-%d] Called.\n", __func__, __LINE__);
-	ctx   = (struct tffs_efi_ctx *)this->priv;
 	state = (struct TFFS_EFI_State *)handle;
 
 	avm_efivar_resource_destroy(state->res);
@@ -294,10 +290,6 @@ err_out:
 \*-----------------------------------------------------------------------------------------------*/
 static int TFFS3_EFI_Info(struct tffs_module *this, unsigned int *Fill)
 {
-	struct tffs_efi_ctx *ctx;
-
-	ctx = (struct tffs_efi_ctx *)this->priv;
-
 	tffs_write_statistic(FLASH_FS_ID_SKIP, sizeof(struct _TFFS_Entry), 0,
 			     0); /*--- internal read ---*/
 
@@ -351,7 +343,6 @@ static int TFFS3_EFI_Remove_Notify(struct tffs_module *this, void *notify_priv,
 \*-----------------------------------------------------------------------------------------------*/
 static int TFFS3_EFI_Setup(struct tffs_module *this)
 {
-	struct tffs_efi_ctx *ctx;
 	int result;
 
 	result = 0;
@@ -360,7 +351,6 @@ static int TFFS3_EFI_Setup(struct tffs_module *this)
 		result = -EINVAL;
 		goto err_out;
 	}
-	ctx = (struct tffs_efi_ctx *)this->priv;
 
 err_out:
 	return result;
@@ -374,7 +364,6 @@ int TFFS3_EFI_Configure(struct tffs_module *this)
 	int result;
 
 	result = -EINVAL;
-	ctx    = NULL;
 
 	if (!efi_enabled(EFI_BOOT)) {
 		pr_err("[%s] EFI services not available\n", __func__);
@@ -408,10 +397,6 @@ int TFFS3_EFI_Configure(struct tffs_module *this)
 	result = 0;
 
 err_out:
-	if (result != 0 && !IS_ERR_OR_NULL(ctx)) {
-		kfree(ctx);
-	}
-
 	return result;
 }
 EXPORT_SYMBOL(TFFS3_EFI_Configure);

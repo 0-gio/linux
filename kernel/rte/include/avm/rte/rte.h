@@ -10,6 +10,13 @@
 #include <linux/spinlock.h>
 #include <linux/semaphore.h>
 #include <linux/types.h>
+#include <linux/version.h>
+#include <linux/interrupt.h>
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4,10,0)
+#include <linux/sched/clock.h>
+#endif
+
 #include <avm/sammel/simple_mempool.h>
 
 #ifndef CONFIG_HAVE_AVM_RTE
@@ -17,13 +24,24 @@
 #elif defined(__mips__)
 #  include <asm/yield_context.h>
 #  define ___rte_func(func) yield_##func
-#elif defined(__arm__) || defined(__aarch64__)
-#  if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#elif defined(__arm__)
+#  if defined(CONFIG_AVM_GENERIC_RTE)
+#    include <avm/rte/avm_fiq.h>
+#    include <avm/rte/avm_fiq_groups.h>
+#    include <avm/rte/avm_fiq_os.h>
+#    include <avm/rte/avm_gic_fiq.h>
+#    include <avm/rte/avm_gic.h>
+#    include <avm/rte/rte_work.h>
+#  elif defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
 #    include <asm/avm_enh/avm_fiq_os.h>
 #  else
 #    include <mach/avm_fiq_os.h>
 #  endif
 #  define ___rte_func(func) firq_##func
+#elif defined(__aarch64__) && defined(CONFIG_ARM64_PSEUDO_NMI)
+#  include <avm/rte/rte_work.h>
+#  include <avm/rte/rte_pseudo_nmi.h>
+#  define ___rte_func(func) rte_pnmi_##func
 #else
 #  error Broken kernel config!
 #endif
@@ -186,6 +204,22 @@ static inline bool is_rte_context(void)
 }
 
 /**
+ * rte_request_interrupt() - Request a real time interrupt (fastirq, nmi)
+ *
+ * Return: 0 if success, error code otherwise
+ */
+int rte_request_interrupt(int irq, const struct cpumask *mask,
+			  irq_handler_t handler, const char *name,
+			  void *dev_id);
+
+/**
+ * rte_free_interrupt() - Frees a real time interrupt (fastirq, nmi)
+ *
+ * Return: 0 if success, error code otherwise
+ */
+int rte_free_interrupt(int irq, void *dev_id);
+
+/**
  * rte_mempool_create() - Create a memory-pool for rte-safe memory allocations.
  * @pool_name: A name for the memory pool
  * @pool_size: Pool total size. This is fixed after the pool is created.
@@ -263,6 +297,11 @@ static inline void rte_kfree(struct mempool_handle *unused, void *ptr)
 	kfree(ptr);
 }
 
+static inline void rte_work_run(void)
+{
+
+}
+
 #endif /* !RTE */
 
 /*
@@ -292,6 +331,8 @@ static inline void rte_kfree(struct mempool_handle *unused, void *ptr)
 #define __raw_rte_raw_spin_lock_init     ___rte_func(raw_spin_lock_init)
 #define __raw_rte_raw_spin_lock          ___rte_func(raw_spin_lock)
 #define __raw_rte_raw_spin_unlock        ___rte_func(raw_spin_unlock)
+#define __raw_rte_raw_spin_lock_irq      ___rte_func(raw_spin_lock_irq)
+#define __raw_rte_raw_spin_unlock_irq    ___rte_func(raw_spin_unlock_irq)
 #define __raw_rte_raw_spin_lock_irqsave  ___rte_func(raw_spin_lock_irqsave)
 #define __raw_rte_raw_spin_trylock_irqsave    ___rte_func(raw_spin_trylock_irqsave)
 #define __raw_rte_raw_spin_unlock_irqrestore  ___rte_func(raw_spin_unlock_irqrestore)

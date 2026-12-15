@@ -64,7 +64,6 @@ struct nf_conn;
 #define PKT struct sk_buff
 
 /* ------------------------------------------------------------------------ */
-#define AVM_PA_HAS_LISP_SUPPORT
 #define AVM_PA_RTP_SESSION_AVAILABLE
 
 /* ------------------------------------------------------------------------ */
@@ -84,13 +83,10 @@ struct avm_pa_stats {
    u32 rx_broadcast;
    u32 rx_search;
    u32 rx_match;
-   u32 rx_lispchanged;
    u32 rx_df;
    u32 rx_mod;
    u32 rx_overlimit;
    u32 rx_dropped;
-   u32 rx_irq;
-   u32 rx_irqdropped;
    u32 rx_too_small;
    u32 rx_headroom_too_small;
    u32 rx_frag_list;
@@ -104,6 +100,7 @@ struct avm_pa_stats {
    u32 tx_local;
    u32 tx_loopback;
    u32 tx_already;
+   u32 tx_abort;
    u32 tx_bypass;
    u32 tx_sess_error;
    u32 tx_sess_ok;
@@ -144,6 +141,7 @@ struct avm_pa_stats {
    u32 rxfw_pkts;
    u32 rxfw_bypass;
    u32 tx_channel_dropped;
+   u32 ct_counter_exceptions;
    /* cputime per second */
    u32 userms;
    u32 idlems;
@@ -161,6 +159,7 @@ enum avm_pa_framing {
 };
 
 #define AVM_PA_MAX_NAME 32
+#define AVM_PA_MAX_NODE 256
 
 struct avm_pa_pid_cfg {
    char                   name[AVM_PA_MAX_NAME];
@@ -179,6 +178,10 @@ struct avm_pa_pid_ecfg {
 #define AVM_PA_PID_FLAG_NO_PID_CHANGED_CHECK  0x00000001
 #define AVM_PA_PID_FLAG_HSTART_ON_INGRESS     0x00000002
 #define AVM_PA_PID_FLAG_HSTART_ON_EGRESS      0x00000004
+#define AVM_PA_PID_FLAG_GSO_CAPABLE           0x00000008
+#define AVM_PA_PID_FLAG_NO_DEV_RX             0x00000010
+#define AVM_PA_PID_FLAG_NO_DEV_SNOOP          0x00000020
+#define AVM_PA_PID_FLAG_NO_DEV_HOOKS          0x00000030
    unsigned long flags;
    /* version 1 */
    unsigned int  cb_start;
@@ -191,8 +194,7 @@ struct avm_pa_pid_ecfg {
    int   pid_group;
 };
 
-struct avm_pa_vpid_cfg {
-   char                name[AVM_PA_MAX_NAME];
+struct avm_pa_node_cfg {
    u16                 v4_mtu;
    u16                 v6_mtu;
 };
@@ -200,8 +202,6 @@ struct avm_pa_vpid_cfg {
 #define AVM_PA_IS_UNICAST    0 /* ((u32 *)(&stats->rx_unicast_pkt))[0] */
 #define AVM_PA_IS_MULTICAST  1 /* ((u32 *)(&stats->rx_unicast_pkt))[1] */
 #define AVM_PA_IS_BROADCAST  2 /* ((u32 *)(&stats->rx_unicast_pkt))[2] */
-
-#define AVM_PA_MAX_PRIOS       10
 
 struct avm_pa_traffic_stats {
    u64 bytes;
@@ -235,7 +235,7 @@ struct avm_pa_sessiongroupids { /* in skb */
 /* ------------------------------------------------------------------------ */
 
 typedef unsigned char  avm_pid_handle;     /* 1 - AVM_PA_MAX_PID */
-typedef unsigned char  avm_vpid_handle;    /* 1 - AVM_PA_MAX_VPID */
+typedef unsigned char  avm_pa_node_handle; /* 1 - AVM_PA_MAX_NODE */
 typedef unsigned short avm_session_handle; /* 1 - AVM_PA_MAX_SESSION */
 
 #define AVM_PA_MAX_HEADER 128 /* maximum bytes save from header */
@@ -253,7 +253,6 @@ enum avm_pa_match_type {
    AVM_PA_ICMPV4,
    AVM_PA_ICMPV6,
    AVM_PA_LLC_SNAP,
-   AVM_PA_LISP,
    AVM_PA_L2TP,
    AVM_PA_GRE,
    AVM_PA_ESP,
@@ -289,7 +288,7 @@ struct avm_pa_match_info {
 #define AVM_PA_PKTTYPE_PROTO_MASK    0x00FF
 #define AVM_PA_PKTTYPE_IPPROTO(t)    ((t) & AVM_PA_PKTTYPE_PROTO_MASK)
 #define AVM_PA_PKTTYPE_NONE          0x0000
-#define AVM_PA_PKTTYPE_LISP          0x0100
+/*                     FREE          0x0100 */
 /*  used               IPBIT1        0x0200 */
 /*  used               IPBIT2        0x0400 */
 #define AVM_PA_PKTTYPE_L2TP          0x0800
@@ -331,7 +330,6 @@ struct avm_pa_pkt_match {
    unsigned char               hdrlen;
    unsigned char               pppoe_offset; /* offset of pppoe header */
    unsigned char               encap_offset; /* offset of tunnel header */
-   unsigned char               lisp_offset;  /* offset of lisp data header */
    unsigned char               ip_offset;    /* offset of (inner) ip header */
    unsigned char               l4_offset;    /* offset of (inner) layer 4 header */
    unsigned char               full_hdrlen;  /* hdrlen including bytes not stored in hdrcopy */
@@ -343,28 +341,25 @@ struct avm_pa_pkt_match {
 struct avm_pa_pkt_info {
    unsigned long               uniq_id;
    avm_pid_handle              ingress_pid_handle;
-   avm_vpid_handle             ingress_vpid_handle;
-   avm_vpid_handle             egress_vpid_handle;
    avm_pid_handle              egress_pid_handle;
-   avm_pid_handle              ptype_pid_handle;
    avm_session_handle          session_handle;
+#define AVM_PA_PATH_MAX_NODES 8
+   avm_pa_node_handle          slow_path[AVM_PA_PATH_MAX_NODES];
+   u8                          egress_nodes; /* 1 bit per element in slow_path buffer */
    u8                          reset;
    u8                          seen;
    u8                          routed;
    u8                          do_not_accelerate;
    u8                          is_accelerated;
-   u8                          prioack_result;
-#define PRIOACK_UNKOWN 0
-#define PRIOACK_NORMAL 1
-#define PRIOACK_ACK 2
    u8                          already_modified;
-   u8                          tcp_nodata;
    /* Use bits field for less used fields to save space */
+#define AVM_PA_PKT_INFO_SHAPED 1 /* temporary, shaped is going to be removed */
    u8                          shaped : 1,
                                use_protocol_specific : 1,
                                no_hw : 1,
                                rps_override : 1,
-                               realtime : 1;
+                               realtime : 1,
+                               flush : 1;
 #ifdef CONFIG_AVM_PA_RPS
    u8                          rps_done;
    struct cpumask              rps_allowed_mask;
@@ -382,25 +377,30 @@ struct avm_pa_pkt_info {
 };
 
 struct avm_pa_dev_info {
-   avm_pid_handle  pid_handle;
-   avm_vpid_handle vpid_handle;
+   avm_pid_handle     pid_handle;
+   avm_pa_node_handle node_handle;
 };
 
 
 /* ------------------------------------------------------------------------ */
 
 /* Layer 3 modifications */
-#define AVM_PA_MOD_SADDR            0x0001
-#define AVM_PA_MOD_DADDR            0x0002
-#define AVM_PA_MOD_TOS              0x0004
-#define AVM_PA_MOD_TTL              0x0008
+#define AVM_PA_MOD_SADDR              0x0001
+#define AVM_PA_MOD_DADDR              0x0002
+#define AVM_PA_MOD_TOS                0x0004
+#define AVM_PA_MOD_TTL                0x0008
 /* Layer 4 modifications */
-#define AVM_PA_MOD_SPORT            0x0020
-#define AVM_PA_MOD_DPORT            0x0040
-#define AVM_PA_MOD_ICMPID           0x0080
-#define AVM_PA_MOD_L4_CSUM          0x0100
+#define AVM_PA_MOD_SPORT              0x0020
+#define AVM_PA_MOD_DPORT              0x0040
+#define AVM_PA_MOD_ICMPID             0x0080
+#define AVM_PA_MOD_L4_CSUM            0x0100
 /* IPv4 only modifications */
-#define AVM_PA_MOD_IP4_CSUM         0x1000
+#define AVM_PA_MOD_IP4_CSUM           0x1000
+/* MAP-T (xlat) modifications */
+#define AVM_PA_MOD_XLAT_4TO6          0x2000
+#define AVM_PA_MOD_XLAT_6TO4          0x4000
+#define AVM_PA_MOD_XLAT               0x6000
+#define AVM_PA_MOD_XLAT_IS_ICMP       0x8000
 
 #define AVM_PA_MOD_ADDRS            (AVM_PA_MOD_SADDR|AVM_PA_MOD_DADDR)
 #define AVM_PA_MOD_PORTS            (AVM_PA_MOD_SPORT|AVM_PA_MOD_DPORT)
@@ -410,13 +410,12 @@ struct avm_pa_v4_mod_rec {
    u32 daddr;
    u8  tos;
    u8  iphlen;
-   u16 l3crc_update;  /* iphdr checksum */
-   union {
-      u16 sport;
-      u16 id;
-   };
-   u16 dport;
+   u16 l3crc_update; /* iphdr checksum */
+   u16 sport;        /* sport or type & code (xlat) */
+   u16 dport;        /* dport */
+   u16 id;           /* icmp or icmpv6 id */
    u16 l4crc_update; /* tcp|udp checksum */
+   u16 l4crc_update_part; /* tcp|udp partial checksum (only ip addrs) */
    u16 l4crc_offset; /* offsetof(struct udp|tcphdr, check) */
 };
 
@@ -432,7 +431,6 @@ struct avm_pa_mod_rec {
    /* outer ip version if push_encap_len is set, otherwise inner ip version */
    unsigned char            outer_ipversion;
    unsigned char            push_encap_len;  /* to add tunnel header */
-   unsigned char            push_udpoffset;  /* if lisp */
    unsigned char            push_l2_len;
 };
 
@@ -447,11 +445,8 @@ struct avm_pa_macaddr {
    /* 3 byte pad */
 };
 
-#define AVM_PA_SESSION_STATS_VALID_HIT      0x01
-#define AVM_PA_SESSION_STATS_VALID_PKTS     0x02
-#define AVM_PA_SESSION_STATS_VALID_BYTES    0x04
 struct avm_pa_session_stats {
-   unsigned      validflags;
+   bool          hit;
    u32           tx_pkts;
    u64           tx_bytes;
 };
@@ -473,12 +468,13 @@ struct avm_pa_egress {
    struct hlist_node               egress_list;
    struct avm_pa_pkt_match         match;
    avm_pid_handle                  pid_handle;
-   avm_vpid_handle                 vpid_handle;
+   avm_pa_node_handle              slow_path[AVM_PA_PATH_MAX_NODES];
    unsigned char                   push_l2_len;
    unsigned char                   pppoe_offset;
    unsigned char                   pppoe_hdrlen; /* L2 up to PPPoE payload */
    enum avm_pa_egresstype          type;
    u16                             mtu;
+   u16                             flags; /* see pa_egress_flags */
    u8                              cb[48];
    union {
       struct avm_pa_outputinfo {
@@ -517,12 +513,8 @@ struct avm_pa_egress {
 
    struct avm_pa_macaddr          *destmac;
    /* statistic */
-   struct avm_pa_session_stats     last_sw_stats;
    struct avm_pa_session_stats     sw_stats;
    struct avm_pa_session_stats     hw_stats;
-   /* TCP ACK .... */
-   u32                             tx_pkts;
-   u32                             tcpack_pkts;
 };
 
 struct avm_pa_session_list {
@@ -583,13 +575,12 @@ struct avm_pa_session {
    unsigned short                  timeout;
    unsigned char                   negress;
 #ifdef CONFIG_AVM_PA_RPS
-   unsigned char                   rps_cpu; /* CPU+1, 0 means not set */
+   s8                              rps_cpu; /* CPU, -1 means not set */
 #endif
    u8                              on_list;
    u8                              needed_headroom;
-   u8                              ingress_priority;
    avm_pid_handle                  ingress_pid_handle;
-   avm_vpid_handle                 ingress_vpid_handle;
+   struct kref                     ref;
 };
 
 
@@ -699,6 +690,33 @@ int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
                             struct avm_pa_pid_cfg *cfg);
 
 /**
+ * Queue an skb on device for transmission
+ *
+ * A thin dev_queue_xmit() wrapper for use as tx_func for PIDs. As
+ * such the skb goes through queueing disciplines.
+ *
+ * skb may actually be a list of skbs (chained on skb->next).
+ *
+ * @param dev the device to transmit on
+ * @param skb packet to transmit
+ */
+void avm_pa_dev_queue_xmit(struct net_device *dev, struct sk_buff *skb);
+
+/**
+ * Transmit an skb on device
+ *
+ * This hands over the skb to the device, after missing offload
+ * capabilities in software, as needed (determined by the device
+ * features flags).
+ *
+ * skb may actually be a list of skbs (chained on skb->next).
+ *
+ * @param dev the device to transmit on
+ * @param skb packet to transmit
+ */
+void avm_pa_dev_start_xmit(struct net_device *dev, struct sk_buff *skb);
+
+/**
  * Register a pid for a net_device
  *
  * A pid is an abstract endpoint for the accelerated data path. Commonly,
@@ -715,7 +733,7 @@ int avm_pa_dev_pid_register(struct avm_pa_dev_info *devinfo,
  * @return @see avm_pa_dev_pid_register_with_ingress
  */
 int avm_pa_dev_register(struct net_device *dev);
-#define AVM_PA_DEV_REGISTER 1
+#define AVM_PA_DEV_REGISTER 2
 
 /**
  * Register a pid for a net_device
@@ -749,8 +767,68 @@ int avm_pa_dev_register(struct net_device *dev);
  * @return @see avm_pa_dev_pid_register_with_ingress
  */
 int avm_pa_dev_register_ll(struct net_device *dev);
-#define AVM_PA_DEV_REGISTER_LL 1
+#define AVM_PA_DEV_REGISTER_LL 2
 
+/**
+ * Skip GRO processing if necessary
+ *
+ * avm_pa cannot handle skb lists created by GRO yet, therefore GRO processing
+ * is skipped. Call this from netif_elide_gro(), or in the same call-sites.
+ * (if netif_elide_gro() is an inline function in netdevice.h, then avm_pa.h cannot
+ *  be included).
+ *
+ * @param devinfo structure indicating the pid to be removed.
+ * @param skb sk_buff that's possibly fed into gro.
+ *
+ * @return true if GRO shall be skipped, otherwise false. *
+ */
+static inline bool avm_pa_dev_elide_gro(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
+{
+   return devinfo->pid_handle > 0;
+}
+#define AVM_PA_DEV_ELIDE_GRO 1
+
+/**
+ * Copy packet information for segmentation
+ *
+ * gso creates multiple sk_buffs from a single, large head. The newly created sk_buffs
+ * must carry packet information such that session creation and management is not
+ * confused down the road (in either slow or fast path).
+ *
+ * @param new newly created skb
+ * @param old original head skb
+ */
+static inline void avm_pa_copy_gso(struct sk_buff *new, const struct sk_buff *head)
+{
+   struct avm_pa_pkt_info *new_info = AVM_PKT_INFO(new);
+   struct avm_pa_pkt_info *head_info = AVM_PKT_INFO(head);
+
+   /* We avoid copying most of the packet info because the assumption is that the
+    * head skb has all the bits to create the session in the slow path. The segments
+    * then bypass snoop_transmit because that would erroneously add egress to the
+    * session (because they share the same uniq_id).
+    *
+    * In the fast path we don't need the packet info either because the packet already
+    * left pa_transmit() (on puma7 is_accelerated is checked in the driver so it's
+    * good do have that anyway.
+    */
+   new_info->is_accelerated = head_info->is_accelerated;
+}
+#define AVM_PA_COPY_GSO 1
+
+/**
+ * Test if this packet is accelerated by avm_pa.
+ *
+ * @param skb The packet
+ *
+ * @return true if accelerated, false in the slow path.
+ *
+ */
+static inline bool avm_pa_skb_is_accelerated(struct sk_buff *skb)
+{
+   return AVM_PKT_INFO(skb)->is_accelerated;
+}
+#define AVM_PA_SKB_IS_ACCELERATED 1
 
 #ifdef CONFIG_AVM_PA_TX_NAPI
 /*
@@ -826,6 +904,44 @@ int avm_pa_pid_set_framing(avm_pid_handle pid_handle,
  */
 bool avm_pa_pid_set_bridging(avm_pid_handle pid_handle, bool bridging_ok);
 #define AVM_PA_PID_SET_BRIDGING 1
+
+enum vlan_pid_change_handling {
+   VLAN_PID_CHANGE_HANDLING_DISABLE,
+   VLAN_PID_CHANGE_HANDLING_REENABLE,
+};
+
+/**
+ * Disable or re-enable VLAN pid change handling on an ingress pid
+ *
+ * You may want to disable VLAN pid change handling, when the pid
+ * may observe MAC addresses in multiple VLANs. In that context the
+ * internal "pid change" detection logic would cause excessive
+ * flushing.
+ *
+ * Internally a counter tracks the number of active disable calls,
+ * allowing multiple callers to disable or re-enable VLAN pid change
+ * handling independently. As long as a single caller has disabled
+ * VLAN pid change handling and has not re-enabled it yet,
+ * it will stay disabled.
+ *
+ * @note Re-enable VLAN pid change handling after disabling,
+ * as soon as you don't need it to be disabled anymore.
+ *
+ * @warning Only re-enable VLAN pid change handling, if you have
+ * previously successfully disabled it.
+ *
+ * @param pid_handle the pid which is to be configured
+ * @param handling disable or re-enable VLAN pid change handling
+ * @returns -EINVAL @if handling is not VLAN_PID_CHANGE_HANDLING_DISABLE
+ *                  or VLAN_PID_CHANGE_HANDLING_REENABLE
+ * @returns -ESRCH @if the corresponding ingress pid could not be found
+ * @returns -ERANGE @if incrementing would overflow the internal counter
+ * @returns -ERANGE @if decrementing would underflow the internal counter
+ * @returns 0 otherwise, indicating that the counter was successfully changed.
+ */
+int avm_pa_pid_set_vlan_pid_change_handling(avm_pid_handle pid_handle, enum vlan_pid_change_handling handling);
+
+#define AVM_PA_PID_VLAN_PID_CHANGE 1
 
 /*
  * avm_pa_dev_pid_set_hwinfo()
@@ -953,124 +1069,13 @@ struct avm_pa_pid_hwinfo *avm_pa_pid_get_hwinfo(avm_pid_handle pid_handle);
  */
 int avm_pa_pid_activate_hw_accelaration(avm_pid_handle pid_handle);
 
-#define AVM_PA_PRIO_MAP_TACK 0x0000
-#define AVM_PA_PRIO_MAP_TGET 0x0001
-
-#define AVM_PA_PID_HAS_PRIO_MAP_INTERFACE
-
-/*
-* avm_pa_pid_prio_map_enable()
-*   enable or disable a priority map attached to a pid
-* returns:
-*       0: prio_map enabled/disabled
-*      -1: pid_handle not registered
-*      -2: prio_map does not exist
-*/
-int avm_pa_pid_prio_map_enable(avm_pid_handle pid_handle, unsigned short prio_map, int enable);
-
-/*
-* avm_pa_pid_prio_map_reset()
-*   resets a priority map attached to a pid
-* returns:
-*       0: prio_map resetted
-*      -1: pid_handle not registered
-*      -2: prio_map does not exist
-*/
-int avm_pa_pid_prio_map_reset(avm_pid_handle pid_handle, unsigned short prio_map);
-
-/*
- * avm_pa_pid_prio_map_set_prio_per_queue()
- *   sets the priority for a queue in a priority map attached to a pid
- * returns:
- *       0: priority set successfully
- *      -1: pid_handle not registered
- *      -2: prio_map does not exist
- *      -3: prio_map queue out of bounds
- */
-int avm_pa_pid_prio_map_set_prio_per_queue(avm_pid_handle pid_handle, unsigned short prio_map, unsigned int queue, unsigned int prio);
-
-/*
- * avm_pa_pid_activate_tcpackprio
- *    enable tcpackprio handling for a pid
- * returns:
- *       0: prioack enabled
- *      -1: pid_handle not registered
- */
-#define AVM_PA_PID_ACTIVATE_TCPACKPRIO
-int avm_pa_pid_activate_tcpackprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
-
-/*
- * avm_pa_pid_activate_tgetprio
- *    enable tget (turbo http-get) handling for a pid
- * returns:
- *       0: tget enabled
- *      -1: pid_handle not registered
- */
-#define AVM_PA_PID_ACTIVATE_TGETPRIO
-int avm_pa_pid_activate_tgetprio(avm_pid_handle pid_handle, int enable, unsigned int prio);
-
-/*
- * avm_pa_dev_vpid_register()
- *    register a vpid for dev
- * returns:
- *    0: vpid registered
- *   <0: no handle left to register vpid
- */
-int avm_pa_dev_vpid_register(struct avm_pa_dev_info *devinfo,
-                             struct avm_pa_vpid_cfg *cfg);
-
-/*
- * avm_pa_dev_vpid_register_with_tx_func()
- *    register a vpid for dev
- * returns:
- *    0: vpid registered
- *   <0: no handle left to register vpid
- */
-int avm_pa_dev_vpid_register_with_tx_func(struct avm_pa_dev_info *devinfo,
-                                          struct avm_pa_vpid_cfg *cfg,
-                                          void (*tx_func)(void *arg, PKT *pkt),
-                                          void *tx_arg);
-
-/*
- * avm_pa_dev_vpidhandle_register()
- *    register a vpid for dev, use fixed vpid_handle
- * returns:
- *    vpid_handle != 0
- *       0: vpid_handle registered
- *      <0: different vpid_handle already registered for devinfo
- *    vpid_handle == 0
- *       0: vpid_handle registered
- *      <0: no handle left to register vpid
- */
-int avm_pa_dev_vpidhandle_register(struct avm_pa_dev_info *devinfo,
-                                   avm_vpid_handle vpid_handle,
-                                   struct avm_pa_vpid_cfg *cfg);
-
-/*
- * avm_pa_dev_vpidhandle_register_with_tx_func()
- *    register a vpid for dev, use fixed vpid_handle
- * returns:
- *    vpid_handle != 0
- *       0: vpid_handle registered
- *      <0: different vpid_handle already registered for devinfo
- *    vpid_handle == 0
- *       0: vpid_handle registered
- *      <0: no handle left to register vpid
- */
-int avm_pa_dev_vpidhandle_register_with_tx_func(
-                                    struct avm_pa_dev_info *devinfo,
-                                    avm_vpid_handle vpid_handle,
-                                    struct avm_pa_vpid_cfg *cfg,
-                                    void (*tx_func)(void *arg, PKT *pkt),
-                                    void *tx_arg);
-
 /**
  * De-register a pid via avm_pa_dev_info
  *
  * De-regsiters a pid previously registered with one of the avm_pa_dev_register
  * functions.
  *
- * If any vpid is associated, it is de-registered as well.
+ * If any node is associated, it is de-registered as well.
  *
  * The function returns immediately, without blocking, but the effect may be delayed.
  * Iff 0 is returned you can use the completion to get signalled appropriately.
@@ -1102,29 +1107,77 @@ int avm_pa_dev_unregister(struct avm_pa_dev_info *devinfo, struct completion *do
 int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo);
 #define AVM_PA_DEV_UNREGISTER_SYNC 1
 
-/*
- * avm_pa_vpid_set_ipv4_mtu
- *    set mtu for ipv4
+/**
+ * Register a node.
+ *
+ * A node is a point in the data path. The purpose of nodes is to
+ * add restrictions to resulting sessions that are not observable from
+ * the traditional pid-to-pid session learning.
+ *
+ * One such example is MTU: Intermediate devices, such as bridges, may impose
+ * further restriction on the MTU. These lower MTU is not visible on the
+ * egress PID. Session learning would ignore the MTU. As a result, avm_pa may
+ * forward big packets instead of performing fragmentation.
+ *
+ * Normally nodes are automatically created for PIDs and also for some
+ * special kinds of interfaces (like bridges). However some data paths
+ * require manual node registration because there is no network device
+ * involved.
+ *
+ * @param devinfo Structure where the node handle is stored
+ * @param name The name for this node
+ * @param cfg Additional configuration
+ * @param gfp_mask gfp mask to use for allocations
+ *
+ * @retval 0 Success.
+ * @retval -EEXIST Node with the same name is already registered
+ * @retval -ENOMEM Out of memory.
+ * @retval -EOVERFLOW Maximum number of nodes reached.
  */
-void avm_pa_dev_set_ipv4_mtu(struct avm_pa_dev_info *devinfo, u16 mtu);
+int avm_pa_dev_node_register(struct avm_pa_dev_info *devinfo,
+                             const char *name,
+                             struct avm_pa_node_cfg *cfg,
+                             gfp_t gfp_mask);
+#define AVM_PA_DEV_NODE_REGISTER 1
 
-/*
- * avm_pa_vpid_set_ipv6_mtu
- *    set mtu for ipv6
+/**
+ * Unregister a node.
+ *
+ * All corresponding sessions will be flushed.
+ *
+ * Be aware that unregistering a node does not prevent sessions
+ * on the same data path. The node will just not be included
+ * in resulting sessions anymore.
+ *
+ * For what a node is about, @see avm_pa_dev_node_register().
  */
-void avm_pa_dev_set_ipv6_mtu(struct avm_pa_dev_info *devinfo, u16 mtu);
+void avm_pa_dev_node_unregister(struct avm_pa_dev_info *devinfo);
+
+/**
+ * Set IPv4 and IPv6 MTU for a device info
+ *
+ * The MTUs are stored in the node associated with the devinfo, if any.
+ * The default MTU of the PID is not changed.
+ *
+ * IPv4 and IPv6 MTUs can be changed individually. Pass 0 to leave the current
+ * value unchanged. Pass 0xffff to effectively restore the PIDs default MTU
+ * as the MTUs are capped by the PID.
+ *
+ * @param devinfo structure indicating device to change
+ * @param v4_mtu The MTU for transmitted IPv4 packets
+ * @param v4_mtu The MTU for transmitted IPv6 packets
+ * 
+ * @retval 0 Success.
+ * @retval -ENODEV No node associated in the devinfo
+ */
+int avm_pa_dev_set_mtu(struct avm_pa_dev_info *devinfo, u16 v4_mtu, u16 v6_mtu);
+#define AVM_PA_DEV_SET_MTU 1
 
 /*
  * avm_pa_flush_sessions()
  *    flushes all sessions
  */
 void avm_pa_flush_sessions(void);
-
-/*
- * avm_pa_flush_lispencap_sessions()
- *    flushes lisp encap sessions
- */
-void avm_pa_flush_lispencap_sessions(void);
 
 /*
  * avm_pa_flush_rtp_session()
@@ -1144,12 +1197,7 @@ void avm_pa_flush_multicast_sessions(void);
  */
 void avm_pa_flush_multicast_sessions_for_group(u32 group);
 
-/*
- * avm_pa_flush_sessions_for_vpid()
- *    flushes all sessions having vpid as ingress or egress
- */
-void avm_pa_flush_sessions_for_vpid(avm_vpid_handle vpid_handle);
-
+void avm_pa_flush_sessions_for_dev(struct avm_pa_dev_info *devinfo);
 /*
  * avm_pa_flush_sessions_for_pid()
  *    flushes all sessions having pid as ingress or egress
@@ -1226,12 +1274,6 @@ int avm_pa_dev_receive(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
  * should be called when pid may have rx channel handling
  */
 int avm_pa_dev_pid_receive(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
-
-/*
- * avm_pa_dev_vpid_snoop_receive()
- *   if vpid set: remember ingress vpid, for statistics
- */
-void avm_pa_dev_vpid_snoop_receive(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
 
 /**
  * Grab and accelerate a packet
@@ -1322,6 +1364,7 @@ void avm_pa_do_not_accelerate(PKT *pkt);
  */
 void avm_pa_set_hstart(PKT *pkt, unsigned int hstart);
 
+#define AVM_PA_TX_SESSION_ABORTED   6  /* session creation aborted midway */
 #define AVM_PA_TX_SESSION_BUSY      5  /* temporary resource outage */
 #define AVM_PA_TX_BYPASS            4  /* packet cannot be accelerated */
 #define AVM_PA_TX_SESSION_EXISTS    3  /* session already exists */
@@ -1331,7 +1374,20 @@ void avm_pa_set_hstart(PKT *pkt, unsigned int hstart);
 #define AVM_PA_TX_ERROR_SESSION    -1  /* session creation failed */
 #define AVM_PA_TX_ERROR_EGRESS     -2  /* egress creation failed */
 
+
+/**
+ * Check if a session of a software accelerated skb should be flushed
+ *
+ * This function is specifically for cake to allow HW offload
+ * after TCP-ACK classification phase.
+ * Do not use without without consultation.
+ *
+ * @param skb which holds session information *
+ */
+void avm_pa_cake_flush_session(struct sk_buff *skb);
+
 int _avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
+int _avm_pa_dev_pid_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb);
 /*
  * avm_pa_dev_snoop_transmit()
  *   if vpid set: remember egress vpid, for statistics
@@ -1354,11 +1410,29 @@ static inline int avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, str
    return _avm_pa_dev_snoop_transmit(devinfo, skb);
 }
 
-/*
- * avm_pa_dev_vpid_snoop_transmit()
- *   if vpid set: remember egress vpid, for statistics
+/**
+ * Evaluate packet for acceleration
+ *
+ * This function may create a bypass session for the flow.
+ *
+ * @note In contrast to avm_pa_dev_snoop_transmit(), this is meant for low-level
+ * integration into network drivers.
+ *
+ * @param devinfo devinfo for the pid
+ * @param skb the packet
+ *
+ * @return see AVM_PA_TX_*
+ *
  */
-void avm_pa_dev_vpid_snoop_transmit(struct avm_pa_dev_info *devinfo, PKT *pkt);
+static inline int avm_pa_dev_pid_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
+{
+   struct avm_pa_pkt_info *info = AVM_PKT_INFO(skb);
+
+   if (likely(info->is_accelerated))
+      return AVM_PA_TX_OK;
+
+   return _avm_pa_dev_pid_snoop_transmit(devinfo, skb);
+}
 
 /* This was moved from skbuff.h; the declarations are guarded
  * with transitional defines to allow build against older kernel tags
@@ -1375,9 +1449,6 @@ void _avm_pa_add_local_session(struct avm_pa_dev_info *devinfo, struct sk_buff *
  * lcoally, i.e. is send out to a socket for user space. The socket is
  * not truly necessary, dependening on the actual egress associated with
  * the pid.
- *
- * The pid is specified by setting AVM_PKT_INFO(pkt)->ptype_pid_handle
- * before calling this function.
  *
  * @param devinfo structure indicating the local pid
  * @param skb the packet on egress
@@ -1452,12 +1523,6 @@ void avm_pa_filter_packet(PKT *pkt);
  */
 void avm_pa_telefon_state(int state);
 
-/*
- * avm_pa_rtp_running()
- * check whether there is an active rtp session
- */
-bool avm_pa_rtp_running(void);
-
 #define AVM_PA_SELECTOR_INTERFACES 2 /* increment when interfaces are added or removed */
 /**
  * Whether or not a session is selected by the selector list.
@@ -1529,17 +1594,36 @@ void avm_pa_selector_free(struct list_head *selector_list);
 /**
  * Alloc a session group by it's session group id
  *
+ * A session group is rather large, therefore GFP_KERNEL should
+ * be passed if possible.
+ *
  * @param groupid id of session group
+ * @param gfp passed down to kmalloc
  * @return 0 if alloc was successfull, or < 0 no error
  */
-int avm_pa_sg_alloc_by_groupid(unsigned short groupid);
+int avm_pa_sg_alloc_by_groupid(unsigned short groupid, gfp_t gfp);
 
 /**
- * Alloc a session group
+ * Alloc a session group (legacy)
  *
  * @return groupid if alloc was successfull, or 0 no error
  */
-unsigned short avm_pa_sg_alloc(void);
+unsigned short avm_pa_sg_alloc_old(void);
+
+/**
+ * Allocate a session group
+ *
+ * A session group is rather large, therefore GFP_KERNEL should
+ * be passed if possible.
+ *
+ * @param gfp passed down to kmalloc
+ * @return groupid if alloc was successfull, or <0 on error or oom
+ */
+int avm_pa_sg_alloc_gfp(gfp_t gfp);
+
+/* temporary once callers use the gfp-argument version */
+#define GET_CALL(_0, _1, NAME, ...) NAME
+#define avm_pa_sg_alloc(...) GET_CALL(_0, ##__VA_ARGS__, avm_pa_sg_alloc_gfp, avm_pa_sg_alloc_old)(__VA_ARGS__)
 
 /**
  * free a session group
@@ -1613,6 +1697,23 @@ static inline int avm_pa_dev_unregister_sync(struct avm_pa_dev_info *devinfo)
    return 0;
 }
 
+static inline int avm_pa_dev_node_register(struct avm_pa_dev_info *devinfo,
+                             const char *name,
+                             struct avm_pa_node_cfg *cfg,
+                             gfp_t gfp_mask)
+{
+   return 0;
+}
+static inline void avm_pa_dev_node_unregister(struct avm_pa_dev_info *devinfo) {}
+
+static inline int avm_pa_dev_set_mtu(struct avm_pa_dev_info *devinfo, u16 v4_mtu, u16 v6_mtu)
+{
+   return 0;
+}
+
+static inline void avm_pa_dev_queue_xmit(struct net_device *dev, struct sk_buff *skb) {}
+static inline void avm_pa_dev_start_xmit(struct net_device *dev, struct sk_buff *skb) {}
+
 static inline int avm_pa_dev_register(struct net_device *net)
 {
    return 0;
@@ -1621,6 +1722,17 @@ static inline int avm_pa_dev_register(struct net_device *net)
 static inline int avm_pa_dev_register_ll(struct net_device *net)
 {
    return 0;
+}
+
+static inline bool avm_pa_dev_elide_gro(struct avm_pa_dev_info *devinfo, struct sk_buff *skb)
+{
+   return false;
+}
+
+static inline void avm_pa_copy_gso(struct sk_buff *new, const struct sk_buff *old) {}
+static inline bool avm_pa_skb_is_accelerated(struct sk_buff *skb)
+{
+   return false;
 }
 
 static inline int avm_pa_pid_set_ecfg(avm_pid_handle pid_handle,
@@ -1651,6 +1763,8 @@ static inline int avm_pa_dev_local_out(struct avm_pa_dev_info *devinfo, struct s
    return AVM_PA_RX_OK;
 }
 
+static inline void avm_pa_cake_flush_session(struct sk_buff *skb) {}
+
 static inline void avm_pa_dev_snoop_transmit(struct avm_pa_dev_info *devinfo, struct sk_buff *skb) {}
 static inline void avm_pa_add_local_session(struct avm_pa_dev_info *devinfo, struct sk_buff *skb, struct sock *sk) {}
 static inline void avm_pa_add_xfrm_session(struct avm_pa_dev_info *devinfo, struct sk_buff *skb, struct xfrm_state *x) {}
@@ -1662,11 +1776,10 @@ static inline void avm_pa_mark_routed(struct sk_buff *skb) {}
 static inline void avm_pa_reset_skb(struct sk_buff *skb) {}
 
 static inline void avm_pa_flush_sessions(void) {}
-static inline void avm_pa_flush_lispencap_sessions(void) {}
 static inline void avm_pa_flush_rtp_session(struct sock *sk) {}
 static inline void avm_pa_flush_multicast_sessions(void) {}
 static inline void avm_pa_flush_multicast_sessions_for_group(u32 group) {}
-static inline void avm_pa_flush_sessions_for_vpid(avm_vpid_handle vpid_handle) {}
+static inline void avm_pa_flush_sessions_for_dev(struct avm_pa_dev_info *devinfo) {}
 static inline void avm_pa_flush_sessions_for_pid(avm_pid_handle pid_handle) {}
 static inline void avm_pa_flush_sessions_for_sg(unsigned short groupid) {}
 static inline void avm_pa_flush_sessions_for_mac(const unsigned char mac[ETH_ALEN]) {}

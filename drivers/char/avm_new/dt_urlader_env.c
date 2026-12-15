@@ -48,17 +48,6 @@ static struct ctl_table sysctl_urlader[] = {
 	{ },
 };
 
-static struct ctl_table sysctl_root[] = {
-	{
-		.procname = "urlader",
-		.data = NULL,
-		.maxlen = 0,
-		.mode = 0555,
-		.child = sysctl_urlader,
-	},
-	{ },
-};
-
 static int probe(struct platform_device *pdev)
 {
 	struct device_node *np = pdev->dev.of_node;
@@ -76,12 +65,16 @@ static int probe(struct platform_device *pdev)
 	ctx.env_string = NULL;
 
 	of_chosen = of_find_node_by_path("/chosen");
-	if (!of_chosen)
+	if (!of_chosen) {
+		dev_err(&pdev->dev, "No /chosen node found in DTB\n");
 		return -EINVAL;
+	}
 
 	nenv = of_property_count_strings(np, "avm,urlader-env-names");
-	if (nenv < 0)
+	if (nenv < 0) {
+		dev_err(&pdev->dev, "No entry for urlader environment variables in DTB\n");
 		return -EINVAL;
+	}
 
 	len = 0;
 	for (i = 0; i < nenv; ++i) {
@@ -168,7 +161,7 @@ static int probe(struct platform_device *pdev)
 	sysctl_urlader[ENVIRONMENT_SLOT].data = ctx.env_string;
 	sysctl_urlader[ENVIRONMENT_SLOT].maxlen = cur - ctx.env_string;
 
-	ctx.ctl_table = register_sysctl_table(sysctl_root);
+	ctx.ctl_table = register_sysctl("urlader", sysctl_urlader);
 	if (!ctx.ctl_table) {
 		pr_err("failed to register \"/sys/urlader\"");
 		ret = -ENODEV;

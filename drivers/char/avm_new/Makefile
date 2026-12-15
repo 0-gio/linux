@@ -3,7 +3,7 @@
 #
 #   vim: noexpandtab
 
-ccflags-y += -I$(src)
+subdir-ccflags-y += -I$(srctree)/$(src)
 
 obj-$(CONFIG_AVM_SAMMEL) += avm.o
 
@@ -11,20 +11,20 @@ obj-$(CONFIG_AVM_SAMMEL) += avm.o
 # which implies ordering of initcalls.
 
 avm-objs  = avm_sammel.o
-avm-objs += avm_factory_reset.o
+avm-objs-$(CONFIG_AVM_EVENT) += avm_factory_reset.o
 avm-objs += avm_helpers.o
-avm-objs += avm_irq_on.o
-avm-objs += avm_oom_status.o
-avm-objs += avm_page_statistic.o
-obj-$(CONFIG_AVM_SAMMEL) += reboot_status/
-avm-objs += avm_stack_usage.o
+avm-objs-$(CONFIG_AVM_OOM_STATUS) += avm_oom_status.o
+avm-objs-$(CONFIG_AVM_PAGE_STATISTICS) += page-statistics.o
+avm-objs-$(CONFIG_AVM_PAGE_TRACE) += page-trace.o
+obj-$(CONFIG_AVM_REBOOT_STATUS) += reboot_status/
+avm-objs-$(CONFIG_AVM_STACK_USAGE) += avm_stack_usage.o
 avm-$(CONFIG_AVM_RTE) += simple_mempool.o
 avm-objs += simple_proc.o
-avm-objs += prom_config_procfs.o
-avm-objs += prom_config.o
+avm-$(CONFIG_AVM_PROM_ENV_SAMMEL) += prom_env.o
+avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config_procfs.o
+avm-$(CONFIG_AVM_PROM_CONFIG) += prom_config.o
+avm-objs += compat.o
 avm-objs += $(avm-objs-y)
-
-export IS_BRCM := $(if $(CONFIG_BCM_CHIP_NUMBER),y)
 
 ### AVM Simple Profiling
 obj-$(CONFIG_AVM_SIMPLE_PROFILING) += profiling/
@@ -32,22 +32,14 @@ obj-$(CONFIG_AVM_SIMPLE_PROFILING) += profiling/
 ### AVM Event
 obj-$(CONFIG_AVM_EVENT) += event/
 
-# FIXME: remotecpu_irq.o should probably depend on something else
-avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA6) += remotecpu_irq.o
-avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA7) += remotecpu_irq.o
-
-avm-objs-$(IS_BRCM) += avm_dma_device.o
-
 # Must follow the event code in linking order, since it depends on it.
 obj-$(CONFIG_AVM_WATCHDOG) += watchdog/
 
 avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA7) += checkpoint_proc.o
-avm-objs-$(CONFIG_AVM_EVENTNODE_PUMA6) += checkpoint_proc.o
 
 
 ### AVM Debug
 avm-objs-$(CONFIG_AVM_DEBUG) += avm_debug.o avm_logger.o
-avm-objs-$(CONFIG_AVM_DEBUG_CONSOLE) += avm_console.o
 
 
 ### AVM Net Event
@@ -60,11 +52,12 @@ obj-$(if $(CONFIG_AVM_KPI),m) += avm_kpi_test.o
 
 ifeq ($(CONFIG_AVM_KPI),y)
 avm-objs-$(CONFIG_ARCH_IPQ40XX) += arch_dakota_kpi.o
+avm-objs-$(CONFIG_ARCH_IPQ8074) += arch_dakota_kpi.o
 endif
 
 ### AVM Core Debug
 avm_core_debug-objs = avm_proc_call.o
-obj-$(if $(CONFIG_AVM_SAMMEL),m) += avm_core_debug.o
+obj-$(CONFIG_AVM_CORE_DEBUG) += avm_core_debug.o
 
 ### AVM Companion CPU Panic via GPIO
 avm-objs-$(CONFIG_AVM_COMPANION_PANIC) += avm_companion_panic.o
@@ -72,4 +65,12 @@ avm-objs-$(CONFIG_AVM_COMPANION_PANIC) += avm_companion_panic.o
 ### AVM Devicetree Urlader Environment
 avm-objs-$(CONFIG_AVM_DT_URLADER_ENV) += dt_urlader_env.o
 
+### AVM Device Tree overlays from the command line
+avm-objs-$(CONFIG_AVM_OF_OVERLAY_CMDLINE) += avm_of_overlay_cmdline.o
+
+### AVM system load logging
+obj-$(CONFIG_AVM_SYSTEM_LOAD) += avm_system_load.o
+
 obj-y += enh/
+
+obj-y += mac_address.o

@@ -3,6 +3,10 @@
 #ifndef _uapi_tffs_h_
 #define _uapi_tffs_h_
 
+#include <linux/types.h>
+
+#define TFFS_ROOT_DIR "tffs.d"
+
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/
 enum _tffs_id {
@@ -17,6 +21,10 @@ enum _tffs_id {
 	 * Minor ID's  (0x0001 - 0x00FF)
 	\*-------------------------------------------------------------------------------------*/
 	/*--- 0x0050 bis 0x005A ist reserviert ---*/
+	FLASH_FS_ID_FWATTRIB	     = 0x0057,
+	/*-------------------------------------------------------------------------------------*\
+	 * Bei Werkseinstellungen werden alle IDs von 0x5B - 0xFF geloescht
+	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_USER2_LOG	     = 0x005B,
 	FLASH_FS_ID_USER_LOG	     = 0x005C,
 	FLASH_FS_ID_CRASH2_LOG	     = 0x005D,
@@ -27,11 +35,8 @@ enum _tffs_id {
 	FLASH_FS_ID_RC_USER	     = 0x0062,
 	FLASH_FS_ID_TEL_DEFAULT	     = 0x0063, /*--- /var/flash/fx_def ---*/
 
-	/*-------------------------------------------------------------------------------------*\
-	 * Beim Werkseinstellungen werden alle IDs von 0x64 - 0xFF geloescht
-	\*-------------------------------------------------------------------------------------*/
-	FLASH_FS_ID_TICFG = 0x0064,
-	/*--- FLASH_FS_ID_SHUTDOWN          = 0x0065, ---*/
+	FLASH_FS_ID_TICFG	     = 0x0064,
+	FLASH_FS_ID_UART2_LOG        = 0x0065,
 
 	FLASH_FS_ID_PROVIDERADD_0 =
 		0x001D, /*--- /var/flash/provider-additive/? (konfig des nachladbaren Internetanbieters, nicht durch WE geloescht) ---*/
@@ -203,13 +208,17 @@ enum _tffs_id {
 	FLASH_FS_ID_DVBCFG    = 0xDB, /* /var/flash/dvb.cfg, Konfig fuer DVB: Senderliste und Konfig fuer TV */
 	FLASH_FS_ID_LRWPAN    = 0xDC, /* /var/flash/lrwpan.cfg Konfig SMART-HOME-Gateway */
 	FLASH_FS_ID_MOVETRACE = 0xDD, /* /var/flash/movetrace.cfg, Boxwechsel-Reporting */
+	FLASH_FS_ID_IPBLOCKLIST = 0xDE, /* /var/flash/ipblocklist.cfg */
+	FLASH_FS_ID_AUTODETECT = 0xDF,  /* /var/flash/autodetect.cfg */
+	FLASH_FS_ID_DNSFILTER  = 0x93,  /*--- /var/flash/dnsfilter.cfg ---*/
+	FLASH_FS_ID_LANCFG  = 0x94,  /*--- /var/flash/lan.cfg ---*/
 
 	/*-------------------------------------------------------------------------------------*\
-	 * Home automation, 
+	 * Home automation,
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_SMART_METER_CFG = 0xE0, /* /var/flash/SmartMeterCfg, Konfiguration fuer EWTEL Projekt */
 	/*-------------------------------------------------------------------------------------*\
-	 * Home automation, AHA 
+	 * Home automation, AHA
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_ID_AHACFG         = 0xE1, /* /var/flash/aha.cfg, Allgemeine Konfig fuer AHA -Basis- */
 	FLASH_FS_ID_AHAUSRCFG      = 0xE2, /* /var/flash/ahausr.cfg, Konfig fuer Google-Kalender, Benutzerdaten -Networking- */
@@ -316,43 +325,13 @@ enum _tffs_id {
 	FLASH_FS_HWFEATURES	       = 0x01CB,
 	FLASH_FS_SWFEATURES	       = 0x01CC,
 	FLASH_FS_LINUX_FS_STATUS       = 0x01CD,
+	FLASH_FS_COMPANION_KERNEL_ARGS = 0x01CE,
+	FLASH_FS_DTBSUFFIX             = 0x01CF,
+	FLASH_FS_MESHSET_ID	       = 0x01D0,
 
 	FLASH_FS_URLADER_VERSION = 0x01FD,
 	FLASH_FS_TABLE_VERSION   = 0x01FE, /*--- eintrag in wirklichkeit nicht vorhanden, nur id reserviert ---*/
 	FLASH_FS_NAME_TABLE = 0x01FF,
-
-	FLASH_FS_BB0  = 0x0200,
-	FLASH_FS_BB1  = 0x0201,
-	FLASH_FS_BB2  = 0x0202,
-	FLASH_FS_BB3  = 0x0203,
-	FLASH_FS_BB4  = 0x0204,
-	FLASH_FS_BB5  = 0x0205,
-	FLASH_FS_BB6  = 0x0206,
-	FLASH_FS_BB7  = 0x0207,
-	FLASH_FS_BB8  = 0x0208,
-	FLASH_FS_BB9  = 0x0209,
-	FLASH_FS_BB10 = 0x020a,
-	FLASH_FS_BB11 = 0x020b,
-	FLASH_FS_BB12 = 0x020c,
-	FLASH_FS_BB13 = 0x020d,
-	FLASH_FS_BB14 = 0x020e,
-	FLASH_FS_BB15 = 0x020f,
-	FLASH_FS_BB16 = 0x0210,
-	FLASH_FS_BB17 = 0x0211,
-	FLASH_FS_BB18 = 0x0212,
-	FLASH_FS_BB19 = 0x0213,
-	FLASH_FS_BB20 = 0x0214,
-	FLASH_FS_BB21 = 0x0215,
-	FLASH_FS_BB22 = 0x0216,
-	FLASH_FS_BB23 = 0x0217,
-	FLASH_FS_BB24 = 0x0218,
-	FLASH_FS_BB25 = 0x0219,
-	FLASH_FS_BB26 = 0x021a,
-	FLASH_FS_BB27 = 0x021b,
-	FLASH_FS_BB28 = 0x021c,
-	FLASH_FS_BB29 = 0x021d,
-	FLASH_FS_BB30 = 0x021e,
-	FLASH_FS_BB31 = 0x021f,
 
 	/*-------------------------------------------------------------------------------------*\
 	 * Zaehler
@@ -367,7 +346,7 @@ enum _tffs_id {
 	FLASH_FS_VERSION_COUNTER  = 0x0407,
 
 	/*-------------------------------------------------------------------------------------*\
-	 * AVM dropable data 
+	 * AVM dropable data
 	\*-------------------------------------------------------------------------------------*/
 	FLASH_FS_DROPABLE_DATA = 0x4000,
 
@@ -487,21 +466,37 @@ static inline int provider_default_mapping(int id)
 	}
 }
 
-#define TFFS_MAX_ENV_ENTRY 256
+#define TFFS_MAX_ENV_ENTRY    256   /* Maximum number of environment entries */
+#define URLADER_ENV_NAME_MAX  64    /* Maximum size of an env variable name, including nul */
+#define TFFS_NAME_MAX         64    /* Maximum size of a tffs (device) filename */
+#define URLADER_ENV_VALUE_MAX 256   /* Maximum size of an env entry, including nul */
+
 struct _TFFS_Name_Table {
 	unsigned int id;
-	char Name[64];
+	char Name[URLADER_ENV_NAME_MAX];
 };
 
-/*
- * The AVM Urlader is not exactly userspace, but it needs a copy of the
- * initial nametable, so we provide it here.
- */
+struct tffs_name_table {
+	unsigned int id;
+	const char *name;
+};
+
+struct tffs_name_table_ondisk {
+	__be32 id;
+	char name[];
+} __packed;
+
+struct __tffs_name_table_ondisk_storage {
+	__be32 id;
+	char name[URLADER_ENV_NAME_MAX];
+} __packed;
+
+/* Nametable of Urlader environment variables. */
 #define TFFS_NAMETABLE_INITIALIZER							\
 	/*--- !!! alphabetisch sortiert -> !!! ---*/					\
 	{										\
 		/*--- neuer Versionseintrag ---*/					\
-		{ FLASH_FS_TABLE_VERSION,		"@N"			},	\
+		{ FLASH_FS_TABLE_VERSION,		"@Q"			},	\
 											\
 		/*--- grosser erster Buchstaben ---*/	\
 		{ FLASH_FS_AUTO_MDIX,			"AutoMDIX"		},	\
@@ -516,23 +511,15 @@ struct _TFFS_Name_Table {
 		/*--- kleiner erster Buchstaben ---*/					\
 		{ FLASH_FS_ANNEX,			"annex"			},	\
 		{ FLASH_FS_AUTOLOAD,			"autoload"		},	\
-		{ FLASH_FS_BB0,				"bb0"			},	\
-		{ FLASH_FS_BB1,				"bb1"			},	\
-		{ FLASH_FS_BB2,				"bb2"			},	\
-		{ FLASH_FS_BB3,				"bb3"			},	\
-		{ FLASH_FS_BB4,				"bb4"			},	\
-		{ FLASH_FS_BB5,				"bb5"			},	\
-		{ FLASH_FS_BB6,				"bb6"			},	\
-		{ FLASH_FS_BB7,				"bb7"			},	\
-		{ FLASH_FS_BB8,				"bb8"			},	\
-		{ FLASH_FS_BB9,				"bb9"			},	\
 		{ FLASH_FS_BOOTLOADERvERSION,		"bootloaderVersion"	},	\
 		{ FLASH_FS_BOOTSERPORT,			"bootserport"		},	\
 		{ FLASH_FS_BLUETOOTH_KEY,		"bluetooth_key"		},	\
 		{ FLASH_FS_MAC_BLUETOOTH,		"bluetooth"		},	\
+		{ FLASH_FS_COMPANION_KERNEL_ARGS,	"companion_kernel_args"	},	\
 		{ FLASH_FS_COUNTRY,			"country"		},	\
 		{ FLASH_FS_CPUFREQUENCY,		"cpufrequency"		},	\
 		{ FLASH_FS_CRASH,			"crash"			},	\
+		{ FLASH_FS_DTBSUFFIX,			"dtbsuffix"		},	\
 		/* { FLASH_FS_ETHADDR,		"ethaddr"			}, */	\
 		{ FLASH_FS_FIRSTFREEADDRESS,		"firstfreeaddress"	},	\
 		{ FLASH_FS_FIRMWARE_INFO,		"firmware_info"		},	\
@@ -555,6 +542,7 @@ struct _TFFS_Name_Table {
 		{ FLASH_FS_MAC_WLAN3,			"macwlan3"		},	\
 		{ FLASH_FS_MAC_DSL,			"macdsl"		},	\
 		{ FLASH_FS_MEMSIZE,			"memsize"		},	\
+		{ FLASH_FS_MESHSET_ID,			"mesh_id"		},	\
 		{ FLASH_FS_MODETTY0,			"modetty0"		},	\
 		{ FLASH_FS_MODETTY1,			"modetty1"		},	\
 		/* { FLASH_FS_MODULATION,		"modulation"		}, */	\
@@ -603,16 +591,118 @@ struct _TFFS_Name_Table {
 											\
 		/*--- ende ---*/							\
 											\
-		{ 0,					"zuende"		}	\
-											\
 		/*--- !!! <- alphabetisch sortiert !!!!! ---*/				\
 }
+
+/* Environment entry count for the current kernel, as per nametable */
+#define URLADER_ENV_NAMETABLE_SIZE						\
+	(sizeof((struct _TFFS_Name_Table[]) TFFS_NAMETABLE_INITIALIZER) /	\
+	 sizeof(struct _TFFS_Name_Table))
+
+/* Nametable of devices exposed in /var/flash (sorted by ID) */
+#define TFFS_FS_NAMETABLE_INITIALIZER {										\
+	{ /* 0x1c */ FLASH_FS_ID_PROV_CONFIG_16,		"provider_default/tr369.cfg.diff"	},	\
+	{ /* 0x1d */ FLASH_FS_ID_PROVIDERADD_0,			"provideradditive.tar"			},	\
+	{ /* 0x1f */ FLASH_FS_ID_PROV_CONFIG_1,			"provider_default/ar7.cfg.diff"		},	\
+	{ /* 0x22 */ FLASH_FS_ID_PROV_CONFIG_2,			"provider_default/voip.cfg.diff"	},	\
+	{ /* 0x23 */ FLASH_FS_ID_PROV_CONFIG_3,			"provider_default/wlan.cfg.diff"	},	\
+	{ /* 0x26 */ FLASH_FS_ID_PROV_CONFIG_6,			"provider_default/vpn.cfg.diff"		},	\
+	{ /* 0x27 */ FLASH_FS_ID_PROV_CONFIG_7,			"provider_default/tr069.cfg.diff"	},	\
+	{ /* 0x28 */ FLASH_FS_ID_PROV_CONFIG_8,			"provider_default/user.cfg.diff"	},	\
+	{ /* 0x29 */ FLASH_FS_ID_PROV_CONFIG_9,			"provider_default/userstat.cfg.diff"	},	\
+	{ /* 0x31 */ FLASH_FS_ID_PROV_TEL_CONFIG,		"provider_default/fx_conf"		},	\
+	{ /* 0x32 */ FLASH_FS_ID_PROV_TEL_LCR,			"provider_default/fx_lcr"		},	\
+	{ /* 0x34 */ FLASH_FS_ID_PROV_TEL_CG,			"provider_default/fx_cg"		},	\
+	{ /* 0x35 */ FLASH_FS_ID_PROV_TELCFG_MISC,		"provider_default/telefon_misc"		},	\
+	{ /* 0x3d */ FLASH_FS_ID_PROV_TEL_CALLLOG,		"provider_default/calllog"		},	\
+	{ /* 0x3e */ FLASH_FS_ID_PROV_TEL_PHONEBOOK,		"provider_default/phonebook"		},	\
+	{ /* 0x3f */ FLASH_FS_ID_PROV_TEL_FONCTRL,		"provider_default/fonctrl"		},	\
+	{ /* 0x44 */ FLASH_FS_ID_PROV_DECT_MISC,  		"provider_default/dect_misc"		},	\
+	{ /* 0x45 */ FLASH_FS_ID_PROV_DECT_EEPROM,		"provider_default/dect_eeprom"		},	\
+	{ /* 0x46 */ FLASH_FS_ID_PROV_DECT_HANDSET_USER,	"provider_default/dmgr_handset_user"	},	\
+	{ /* 0x4a */ FLASH_FS_ID_PROV_USBCFG,			"provider_default/usb.cfg.diff"		},	\
+	{ /* 0x4b */ FLASH_FS_ID_PROV_XDSLMODE,			"provider_default/broadband.cfg.diff"	},	\
+	{ /* 0x4c */ FLASH_FS_ID_PROV_UMTSCFG,			"provider_default/umts.cfg"		},	\
+	{ /* 0x4f */ FLASH_FS_ID_PROV_CONFIGD,			"provider_default/configd"		},	\
+	{ /* 0x57 */ FLASH_FS_ID_FWATTRIB,			"fw_attrib"				},	\
+	{ /* 0x5b */ FLASH_FS_ID_USER2_LOG,			"user2.log"				},	\
+	{ /* 0x5d */ FLASH_FS_ID_CRASH2_LOG,			"crash2.log"				},	\
+	{ /* 0x5e */ FLASH_FS_ID_PANIC2_LOG,			"panic2.log"				},	\
+	{ /* 0x70 */ FLASH_FS_ID_CONFIG_0,			"multid.leases"				},	\
+	{ /* 0x71 */ FLASH_FS_ID_CONFIG_1,			"ar7.cfg"				},	\
+	{ /* 0x72 */ FLASH_FS_ID_CONFIG_2,			"voip.cfg"				},	\
+	{ /* 0x73 */ FLASH_FS_ID_CONFIG_3,			"wlan.cfg"				},	\
+	{ /* 0x74 */ FLASH_FS_ID_CONFIG_4,			"stat.cfg"				},	\
+	{ /* 0x75 */ FLASH_FS_ID_CONFIG_5,			"net.update"				},	\
+	{ /* 0x76 */ FLASH_FS_ID_CONFIG_6,			"vpn.cfg"				},	\
+	{ /* 0x77 */ FLASH_FS_ID_CONFIG_7,			"tr069.cfg"				},	\
+	{ /* 0x78 */ FLASH_FS_ID_CONFIG_8,			"user.cfg"				},	\
+	{ /* 0x79 */ FLASH_FS_ID_CONFIG_9,			"userstat.cfg"				},	\
+	{ /* 0x7a */ FLASH_FS_ID_CONFIG_10,			"voipd_call_stat"			},	\
+	{ /* 0x7b */ FLASH_FS_ID_CONFIG_11,			"rext.cfg"				},	\
+	{ /* 0x7c */ FLASH_FS_ID_CONFIG_12,			"nlr.cfg"				},	\
+	{ /* 0x81 */ FLASH_FS_ID_TEL_CONFIG,			"fx_conf"				},	\
+	{ /* 0x82 */ FLASH_FS_ID_TEL_LCR,			"fx_lcr"				},	\
+	{ /* 0x83 */ FLASH_FS_ID_TEL_MOH,			"fx_moh"				},	\
+	{ /* 0x84 */ FLASH_FS_ID_TEL_CG,			"fx_cg"					},	\
+	{ /* 0x85 */ FLASH_FS_ID_TELCFG_MISC,			"telefon_misc"				},	\
+	{ /* 0x8d */ FLASH_FS_ID_TEL_CALLLOG,			"calllog"				},	\
+	{ /* 0x8e */ FLASH_FS_ID_TEL_PHONEBOOK,			"phonebook"				},	\
+	{ /* 0x8f */ FLASH_FS_ID_TEL_FONCTRL,			"fonctrl"				},	\
+	{ /* 0x91 */ FLASH_FS_ID_TAM_CONFIG,			"tamconf"				},	\
+	{ /* 0x92 */ FLASH_FS_ID_CONFIG_16,			"tr369.cfg"				},	\
+	{ /* 0x93 */ FLASH_FS_ID_DNSFILTER,			"dnsfilter.cfg"				},	\
+	{ /* 0x94 */ FLASH_FS_ID_LANCFG,			"lan.cfg"				},	\
+	{ /* 0xa0 */ FLASH_FS_ID_AURA_USB,			"aura-usb"				},	\
+	{ /* 0xa1 */ FLASH_FS_ID_CONFIGD,			"configd"				},	\
+	{ /* 0xa2 */ FLASH_FS_ID_EWNWSTATUS,			"ewnwstatus.cfg"			},	\
+	{ /* 0xa3 */ FLASH_FS_ID_FWUPDATETRACE,			"fwupdatetrace.cfg"			},	\
+	{ /* 0xa8 */ FLASH_FS_ID_BROWSER_DATA,			"browser-data"				},	\
+	{ /* 0xb0 */ FLASH_FS_ID_DECT_MISC,			"dect_misc"				},	\
+	{ /* 0xb1 */ FLASH_FS_ID_DECT_EEPROM,			"dect_eeprom"				},	\
+	{ /* 0xb2 */ FLASH_FS_ID_DECT_HANDSET_USER,		"dmgr_handset_user"			},	\
+	{ /* 0xc9 */ FLASH_FS_ID_TR064,				"websrv_ssl_key.pem"			},	\
+	{ /* 0xca */ FLASH_FS_ID_ZERTIFIKAT,			"websrv_ssl_cert.pem"			},	\
+	{ /* 0xcb */ FLASH_FS_ID_LETSENCRYPT_KEY,		"letsencrypt_key.pem"			},	\
+	{ /* 0xcc */ FLASH_FS_ID_LETSENCRYPT_CERT,		"letsencrypt_cert.pem"			},	\
+	{ /* 0xcd */ FLASH_FS_ID_AVMNEXUS,			"avmnexus.cfg"				},	\
+	{ /* 0xce */ FLASH_FS_ID_MESHD,				"meshd.cfg"				},	\
+	{ /* 0xd0 */ FLASH_FS_ID_CERTCFG,			"cert.cfg"				},	\
+	{ /* 0xd1 */ FLASH_FS_ID_USBCFG,			"usb.cfg"				},	\
+	{ /* 0xd2 */ FLASH_FS_ID_XDSLMODE,			"broadband.cfg"				},	\
+	{ /* 0xd3 */ FLASH_FS_ID_UMTSCFG,			"umts.cfg"				},	\
+	{ /* 0xd4 */ FLASH_FS_ID_MAILDXML,			"maild.xml"				},	\
+	{ /* 0xd5 */ FLASH_FS_ID_TIMEPROFILECFG,		"timeprofile.cfg"			},	\
+	{ /* 0xd7 */ FLASH_FS_ID_FEATOVLCFG,			"featovl.cfg"				},	\
+	{ /* 0xd8 */ FLASH_FS_ID_USBGSMCFG,			"usbgsm.cfg"				},	\
+	{ /* 0xd9 */ FLASH_FS_ID_PLCPIB,			"plc.pib"				},	\
+	{ /* 0xda */ FLASH_FS_ID_MODULE_MEMORY,			"modulemem"				},	\
+	{ /* 0xdb */ FLASH_FS_ID_DVBCFG,			"dvb.cfg"				},	\
+	{ /* 0xdc */ FLASH_FS_ID_LRWPAN,			"lrwpan.cfg"				},	\
+	{ /* 0xdd */ FLASH_FS_ID_MOVETRACE,			"movetrace.cfg"				},	\
+	{ /* 0xde */ FLASH_FS_ID_IPBLOCKLIST,			"ipblocklist.cfg"			},	\
+	{ /* 0xdf */ FLASH_FS_ID_AUTODETECT,			"autodetect.cfg"			},	\
+	{ /* 0xe0 */ FLASH_FS_ID_SMART_METER_CFG,		"smartmeter.cfg"			},	\
+	{ /* 0xe1 */ FLASH_FS_ID_AHACFG,			"aha.cfg"				},	\
+	{ /* 0xe2 */ FLASH_FS_ID_AHAUSRCFG,			"ahausr.cfg"				},	\
+	{ /* 0xe3 */ FLASH_FS_ID_AHASTATCFG,			"ahastat.cfg"				},	\
+	{ /* 0xe4 */ FLASH_FS_ID_AHADECTCFG,			"ahadect.cfg"				},	\
+	{ /* 0xe5 */ FLASH_FS_ID_AHANETCFG,			"ahanet.cfg"				},	\
+	{ /* 0xe6 */ FLASH_FS_ID_AHAGLOBALCFG,			"ahaglobal.cfg"				},	\
+	{ /* 0xe7 */ FLASH_FS_ID_AHAPUSHMAILCFG,		"ahapushmail.cfg"			},	\
+	{ /* 0xf0 */ FLASH_FS_ID_ASEC,				"asec"					},	\
+	{ /* 0xf1 */ FLASH_FS_ID_ASEC_IMPORT_TMP,		"import_asec.tmp"			},	\
+}
+
+#define TFFS_FS_NAMETABLE_SIZE							\
+	(sizeof((struct tffs_name_table[]) TFFS_FS_NAMETABLE_INITIALIZER) /	\
+	 sizeof(struct tffs_name_table))
 
 /*-----------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------*/
 struct _tffs_cmd {
 	enum _tffs_id id;
-	unsigned int size;
+	__kernel_size_t size;
 	unsigned int status;
 	void *buffer;
 };
@@ -645,7 +735,7 @@ struct _tffs_cmd {
 	_IOC(_IOC_READ | _IOC_WRITE, _TFFS_TYPE_RAW, _TFFS_CLEANUP, sizeof(struct _tffs_cmd))
 #define TFFS_INFO _IOC(_IOC_READ | _IOC_WRITE, _TFFS_TYPE_RAW, _TFFS_INFO, sizeof(struct _tffs_cmd))
 #define TFFS_WERKSEINSTELLUNG \
-	_IOC(_IOC_READ | _IOC_WRITE, _TFFS_WERKSEINSTELLUNG, _TFFS_INFO, sizeof(struct _tffs_cmd))
+	_IOC(_IOC_READ | _IOC_WRITE, _TFFS_TYPE_RAW, _TFFS_WERKSEINSTELLUNG, sizeof(struct _tffs_cmd))
 
 #define MAX_MINOR_100_BLOCK_SIZE (32 * 1024)
 

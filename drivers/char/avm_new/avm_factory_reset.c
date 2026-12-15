@@ -25,7 +25,7 @@ static void factory_reset_received(void *context,
 		pr_info("Trigger factory reset using usermodehelper\n");
 
 		call_usermodehelper(argv[0], argv, envp, UMH_WAIT_PROC);
-		printk_avm_console_bend(0);
+		console_verbose();
 		pr_emerg("Restart for factory reset\n");
 		kernel_restart(NULL);
 	}
@@ -40,7 +40,7 @@ void __init avm_factory_reset_init(void)
 		"factory_reset_kernel",
 		avm_event_build_id_mask(&id_mask, 1, avm_event_id_push_button),
 		factory_reset_received, NULL);
-	if (factory_reset_kernel_handle == NULL) {
+	if (!factory_reset_kernel_handle) {
 		pr_err("%s factory_reset_kernel event sink not registered\n",
 		       __func__);
 	}

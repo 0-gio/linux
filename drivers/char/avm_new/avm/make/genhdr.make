@@ -1,7 +1,7 @@
 avm-autogen-headers-y += include/generated/uapi/avm/event/gen-types.h
 
 define filechk_event_gen_types
-	$(srctree)/$(src)/event/generate-event-types "$(srctree)/$(src)"
+	$(srctree)/$(src)/event/generate-event-types
 endef
 
 include/generated/uapi/avm/event/gen-types.h: /dev/null FORCE

@@ -61,7 +61,7 @@
  * echo ip > /proc/net/avm_pa/xsession
  * echo port 80 > /proc/net/avm_pa/xsession
  * echo ip6 dst port 25  > /proc/net/avm_pa/xsession
- * echo not vpid internet > /proc/net/avm_pa/xsession
+ * echo not node internet > /proc/net/avm_pa/xsession
  *
  * /proc/net/avm_pa/sessions will show only sessions matching the criterea.
  * Other sessions are hidden, but still exist (and packets of hidden sessions
@@ -161,7 +161,11 @@ struct port_selector_data {
 
 struct pid_selector_data {
 	int               dir;
-	u32               pid; /* can be either pid or vpid */
+	u32               pid;
+};
+
+struct node_selector_data {
+	avm_pa_node_handle node_handle;
 };
 
 struct group_selector_data {
@@ -188,6 +192,7 @@ struct state_selector_data {
 union pa_selector_union {
 	struct port_selector_data    port_data;
 	struct pid_selector_data     pid_data;
+	struct node_selector_data    node_data;
 	struct host_selector_data    host_data;
 	struct state_selector_data   state_data;
 	struct group_selector_data   group_data;
@@ -258,18 +263,17 @@ avm_pa_session_is_selected(struct list_head *selector_list,
 EXPORT_SYMBOL(avm_pa_session_is_selected);
 
 #ifdef CONFIG_PROC_FS
-/* Used to kill the pid/vpid selectors when the actual pid/vpid is unregistered
+/* Used to kill the pid/node selectors when the actual pid/node is unregistered
  * at runtime.
  */
-static void
-clear_filters_for_pid(struct list_head *selector_list,
-		      avm_pid_handle pid,
-		      const char *label)
+void
+avm_pa_selector_clear_for_pid(struct list_head *selector_list,
+			      avm_pid_handle pid)
 {
 	struct pa_selector_entry *sel, *temp;
 
 	list_for_each_entry_safe(sel, temp, selector_list, list) {
-		if (!strcmp(sel->selector->label, label)
+		if (!strcmp(sel->selector->label, "pid")
 		    && sel->data.pid_data.pid == pid) {
 			list_del(&sel->list);
 			kfree(sel);
@@ -277,20 +281,19 @@ clear_filters_for_pid(struct list_head *selector_list,
 	}
 }
 
-
 void
-avm_pa_selector_clear_for_pid(struct list_head *selector_list,
-			      avm_pid_handle pid)
+avm_pa_selector_clear_for_node(struct list_head *selector_list,
+			       avm_pa_node_handle handle)
 {
-	clear_filters_for_pid(selector_list, pid, "pid");
-}
+	struct pa_selector_entry *sel, *temp;
 
-
-void
-avm_pa_selector_clear_for_vpid(struct list_head *selector_list,
-			       avm_vpid_handle vpid)
-{
-	clear_filters_for_pid(selector_list, vpid, "vpid");
+	list_for_each_entry_safe(sel, temp, selector_list, list) {
+		if (!strcmp(sel->selector->label, "node")
+		    && sel->data.node_data.node_handle == handle) {
+			list_del(&sel->list);
+			kfree(sel);
+		}
+	}
 }
 #endif
 
@@ -357,6 +360,26 @@ dslite_selector_check(struct pa_selector_entry *sel,
 }
 static DEFINE_SELECTOR_OPS_SINGLE(dslite);
 
+static int
+mapt_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	return sess->mod.modflags & AVM_PA_MOD_XLAT;
+}
+static DEFINE_SELECTOR_OPS_SINGLE(mapt);
+
+static int
+mapt4to6_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	return sess->mod.modflags & AVM_PA_MOD_XLAT_4TO6;
+}
+static DEFINE_SELECTOR_OPS_SINGLE(mapt4to6);
+
+static int
+mapt6to4_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	return sess->mod.modflags & AVM_PA_MOD_XLAT_6TO4;
+}
+static DEFINE_SELECTOR_OPS_SINGLE(mapt6to4);
 
 static int
 gre_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
@@ -378,18 +401,6 @@ l2tp_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
 	return ((i_pkttype|o_pkttype) & AVM_PA_PKTTYPE_L2TP) != 0;
 }
 static DEFINE_SELECTOR_OPS_SINGLE(l2tp);
-
-
-static int
-lisp_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
-{
-	u16 i_pkttype = sess->ingress.pkttype;
-	u16 o_pkttype = avm_pa_first_egress(sess)->match.pkttype;
-
-	return ((i_pkttype|o_pkttype) & AVM_PA_PKTTYPE_LISP) != 0;
-}
-static DEFINE_SELECTOR_OPS_SINGLE(lisp);
-
 
 static int
 port_selector_setup(struct pa_selector_entry *sel,
@@ -608,12 +619,7 @@ pid_selector_setup(struct pa_selector_entry *sel,
 {
 	const char *pidname;
 	unsigned long pid_l;
-	int isvpid, n;
-	size_t max_pid;
-
-	/* This function is shared between pid and vpid selectors */
-	isvpid = sel->selector->label[0] == 'v';
-	max_pid = isvpid ? CONFIG_AVM_PA_MAX_VPID : CONFIG_AVM_PA_MAX_PID;
+	int n;
 
 	if (argc < 2)
 		return -EINVAL;
@@ -622,7 +628,7 @@ pid_selector_setup(struct pa_selector_entry *sel,
 	/* PID may be specified by id */
 	if (isdigit(*pidname)) {
 		if (kstrtoul(pidname, 10, &pid_l) < 0
-		    || pid_l > max_pid
+		    || pid_l > CONFIG_AVM_PA_MAX_PID
 		    || pid_l == 0)
 			return -ENODEV;
 		pidname = 0;
@@ -631,28 +637,16 @@ pid_selector_setup(struct pa_selector_entry *sel,
 	sel->data.pid_data.pid = 0;
 	sel->data.pid_data.dir = prefix_to_dir(prefix);
 
-	for (n = 1; n < max_pid; n++) {
-		if (isvpid) {
-			struct avm_pa_vpid *vpid = avm_pa_vpid_get_vpid(n);
+	for (n = 1; n < CONFIG_AVM_PA_MAX_PID; n++) {
+		struct avm_pa_pid *pid = avm_pa_pid_get_pid(n);
 
-			if (!vpid)
-				continue;
-			if (pidname && 0 == strcmp(vpid->cfg.name, pidname))
-				sel->data.pid_data.pid = vpid->vpid_handle;
-			else if (!pidname && pid_l == vpid->vpid_handle)
-				sel->data.pid_data.pid = vpid->vpid_handle;
-			avm_pa_vpid_put(n);
-		} else {
-			struct avm_pa_pid *pid = avm_pa_pid_get_pid(n);
-
-			if (!pid)
-				continue;
-			if (pidname && 0 == strcmp(pid->cfg.name, pidname))
-				sel->data.pid_data.pid = pid->pid_handle;
-			else if (!pidname && pid_l == pid->pid_handle)
-				sel->data.pid_data.pid = pid->pid_handle;
-			avm_pa_pid_put(n);
-		}
+		if (!pid)
+			continue;
+		if (pidname && 0 == strcmp(pid->cfg.name, pidname))
+			sel->data.pid_data.pid = pid->pid_handle;
+		else if (!pidname && pid_l == pid->pid_handle)
+			sel->data.pid_data.pid = pid->pid_handle;
+		avm_pa_pid_put(n);
 
 		if (sel->data.pid_data.pid > 0)
 			return 0;
@@ -692,11 +686,8 @@ pid_selector_show(struct pa_selector_entry *sel, char *buf, size_t bufsz)
 	avm_pid_handle n = sel->data.pid_data.pid;
 	const char *pdir;
 	const char *name;
-	int isvpid;
 	const char *label = sel->selector->label;
-
-	/* This function is shared between pid and vpid selectors */
-	isvpid = label[0] == 'v';
+	struct avm_pa_pid *pid;
 
 	if (dir == -1)
 		pdir = "ingress ";
@@ -705,24 +696,12 @@ pid_selector_show(struct pa_selector_entry *sel, char *buf, size_t bufsz)
 	else
 		pdir = "";
 
-	if (isvpid) {
-		struct avm_pa_vpid *vpid = avm_pa_vpid_get_vpid(n);
-
-		if (vpid) {
-			name = vpid->cfg.name;
-			avm_pa_vpid_put(n);
-		} else {
-			name = "(null vpid)";
-		}
+	pid = avm_pa_pid_get_pid(n);
+	if (pid) {
+		name = pid->cfg.name;
+		avm_pa_pid_put(n);
 	} else {
-		struct avm_pa_pid *pid = avm_pa_pid_get_pid(n);
-
-		if (pid) {
-			name = pid->cfg.name;
-			avm_pa_pid_put(n);
-		} else {
-			name = "(null pid)";
-		}
+		name = "(null pid)";
 	}
 
 	return snprintf(buf, bufsz, "%s%s %s", pdir, label, name);
@@ -730,44 +709,64 @@ pid_selector_show(struct pa_selector_entry *sel, char *buf, size_t bufsz)
 static DEFINE_SELECTOR_OPS(pid);
 
 static int
-vpid_selector_setup(struct pa_selector_entry *sel,
-		    int argc,
-		    const char **argv,
+node_selector_setup(struct pa_selector_entry *sel,
+		    int argc, const char **argv,
 		    const char *prefix)
 {
-	return pid_selector_setup(sel, argc, argv, prefix);
-}
+	struct node_selector_data *data = &sel->data.node_data;
+	struct avm_pa_node *node;
+	unsigned long h_l;
+	const char *name = argv[1];
 
-
-static int
-vpid_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
-{
-	int dir = sel->data.pid_data.dir;
-	avm_vpid_handle vpid = sel->data.pid_data.pid;
-	struct avm_pa_egress *egress;
-
-	if (dir & DIR_INGRESS) {
-		if (vpid == sess->ingress_vpid_handle)
-			return 1;
+	/* node may be specified by id */
+	if (isdigit(*name)) {
+		if (kstrtoul(name, 10, &h_l) < 0
+		    || h_l > AVM_PA_MAX_NODE
+		    || h_l == 0)
+			return -ENODEV;
+		node = avm_pa_node_lookup_handle(h_l);
+	} else {
+		node = avm_pa_node_lookup(name);
 	}
 
-	if (dir & DIR_EGRESS) {
-		hlist_for_each_entry_rcu_bh(egress, &sess->egress_head, egress_list) {
-		if (vpid == egress->vpid_handle)
-			return 1;
+	if (!node)
+		return -ENODEV;
+
+	data->node_handle = node->handle;
+	return 0;
+}
+
+static int
+node_selector_check(struct pa_selector_entry *sel, struct avm_pa_session *sess)
+{
+	struct node_selector_data *data = &sel->data.node_data;
+	struct avm_pa_egress *egress;
+	int i;
+
+	avm_pa_for_each_egress(egress, sess) {
+		for (i = 0; i < ARRAY_SIZE(egress->slow_path); i++) {
+			if (egress->slow_path[i] == 0)
+				break;
+			if (egress->slow_path[i] == data->node_handle)
+				return 1;
 		}
 	}
 
 	return 0;
 }
 
-
 static ssize_t
-vpid_selector_show(struct pa_selector_entry *sel, char *buf, size_t bufsz)
+node_selector_show(struct pa_selector_entry *sel, char *buf, size_t bufsz)
 {
-	return pid_selector_show(sel, buf, bufsz);
+	struct node_selector_data *data = &sel->data.node_data;
+	const char *label = sel->selector->label;
+	struct avm_pa_node *node;
+
+	node = avm_pa_node_lookup_handle(data->node_handle);
+
+	return snprintf(buf, bufsz, "%s %s", label, node ? node->name:"(null)");
 }
-static DEFINE_SELECTOR_OPS(vpid);
+static DEFINE_SELECTOR_OPS(node);
 
 static int
 group_selector_setup(struct pa_selector_entry *sel,
@@ -892,9 +891,11 @@ static struct pa_selector all_selectors[] = {
 	{ "",          "icmp",           0, &icmp_ops },
 	{ "",          "esp",            0, &esp_ops },
 	{ "",          "dslite",         0, &dslite_ops },
+	{ "",          "mapt",           0, &mapt_ops },
+	{ "",          "mapt4to6",       0, &mapt4to6_ops },
+	{ "",          "mapt6to4",       0, &mapt6to4_ops },
 	{ "",          "gre",            0, &gre_ops },
 	{ "",          "l2tp",           0, &l2tp_ops },
-	{ "",          "lisp",           0, &lisp_ops },
 	{ "src",       "port",           1, &port_ops },
 	{ "dst",       "port",           1, &port_ops },
 	{ "",          "port",           1, &port_ops },
@@ -904,9 +905,7 @@ static struct pa_selector all_selectors[] = {
 	{ "ingress",   "pid",            1, &pid_ops },
 	{ "egress",    "pid",            1, &pid_ops },
 	{ "",          "pid",            1, &pid_ops },
-	{ "ingress",   "vpid",           1, &vpid_ops },
-	{ "egress",    "vpid",           1, &vpid_ops },
-	{ "",          "vpid",           1, &vpid_ops },
+	{ "",          "node",           1, &node_ops },
 	{ "",          "group",          1, &group_ops },
 	/* Do not use state selector for session filtering,
 	 * no sessions will be created (see state_selector_check).
@@ -953,7 +952,7 @@ find_selector(const char *label, const char *prefix)
 
 #define MAX_SELECTOR_STRING_SIZE 1024
 
-static int
+static ssize_t
 parse_selectors(struct list_head *list,
 		int argc, const char **argv,
 		gfp_t gfp_mask)
@@ -1025,7 +1024,7 @@ out:
 	return ret;
 }
 
-int
+ssize_t
 avm_pa_parse_selector(struct list_head *selector_list,
 		      const char *buffer, gfp_t gfp_mask)
 {

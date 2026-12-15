@@ -72,13 +72,11 @@ sub union_erzeugen {
 					}
 					$buffer = $buffer . ";";
 					if(not defined($::types{$i->{type}})) {
-						print "WARNING: type '" . $i->{type} . "' in unknown in 'union " . $U->{name} . "' !\n";
+						print STDERR "WARNING: type '" . $i->{type} . "' in unknown in 'union " . $U->{name} . "' !\n";
 					}
                     if(defined($::types{$i->{type}}->{typedef}) and ($::types{$i->{type}}->{typedef} eq "yes")) {
                         if(($::types{$i->{type}}->{type} eq "struct") or ($::types{$i->{type}}->{type} eq "union")) {
-#                    print "rrrrrrrrrrrrrrrrr UNION: " . $U->{name} . ": replace type '" . $i->{type} . "' by '";
                             $i->{type} = $::types{$i->{type}}->{type} . " " . $::types{$i->{type}}->{ref}->{name};
-#                    print $i->{type} . "'\n";
                         }
                     }
                     if(($i->{type} =~ /struct /) or ($i->{type} =~ /union /)) {
@@ -96,7 +94,6 @@ sub union_erzeugen {
 			$buffer = $buffer . "typedef union " . $U->{name} . " " . $U->{typedef} . ";\n";
 		}
 		$buffer = $buffer . "\n";
-#		print $handle $buffer;
         $::defines{$U->{name}}->{buffer} = $buffer;
         if(defined($U->{print})) {
             $::defines{$U->{name}}->{print} = $U->{print};

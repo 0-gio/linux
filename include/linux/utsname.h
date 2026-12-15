@@ -1,10 +1,11 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef _LINUX_UTSNAME_H
 #define _LINUX_UTSNAME_H
 
 
 #include <linux/sched.h>
-#include <linux/kref.h>
 #include <linux/nsproxy.h>
+#include <linux/ns_common.h>
 #include <linux/err.h>
 #include <uapi/linux/utsname.h>
 
@@ -20,43 +21,50 @@ struct user_namespace;
 extern struct user_namespace init_user_ns;
 
 struct uts_namespace {
-	struct kref kref;
 	struct new_utsname name;
 	struct user_namespace *user_ns;
-	unsigned int proc_inum;
-};
+	struct ucounts *ucounts;
+	struct ns_common ns;
+} __randomize_layout;
 extern struct uts_namespace init_uts_ns;
 
 #ifdef CONFIG_UTS_NS
 static inline void get_uts_ns(struct uts_namespace *ns)
 {
-	kref_get(&ns->kref);
+	refcount_inc(&ns->ns.count);
 }
 
 extern struct uts_namespace *copy_utsname(unsigned long flags,
 	struct user_namespace *user_ns, struct uts_namespace *old_ns);
-extern void free_uts_ns(struct kref *kref);
+extern void free_uts_ns(struct uts_namespace *ns);
 
 static inline void put_uts_ns(struct uts_namespace *ns)
 {
-	kref_put(&ns->kref, free_uts_ns);
+	if (refcount_dec_and_test(&ns->ns.count))
+		free_uts_ns(ns);
 }
+
+void uts_ns_init(void);
 #else
-static inline void get_uts_ns(struct uts_namespace *ns __maybe_unused)
+static inline void get_uts_ns(struct uts_namespace *ns)
 {
 }
 
-static inline void put_uts_ns(struct uts_namespace *ns __maybe_unused)
+static inline void put_uts_ns(struct uts_namespace *ns)
 {
 }
 
 static inline struct uts_namespace *copy_utsname(unsigned long flags,
-	struct user_namespace *user_ns __maybe_unused, struct uts_namespace *old_ns)
+	struct user_namespace *user_ns, struct uts_namespace *old_ns)
 {
 	if (flags & CLONE_NEWUTS)
 		return ERR_PTR(-EINVAL);
 
 	return old_ns;
+}
+
+static inline void uts_ns_init(void)
+{
 }
 #endif
 

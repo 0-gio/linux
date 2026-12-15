@@ -23,13 +23,14 @@
 #include <avm/event/event.h>
 #include "event/internal.h"
 
+#include <avm/enh/cycles.h>
+
 #if defined(CONFIG_MIPS)
 #include <asm/prom.h>
 #else
 #include <asm/setup.h>
 #endif /*--- #if defined(CONFIG_MIPS) ---*/
 #include "avm_sammel.h"
-#include <avm/event/event.h>
 #include "avm_debug.h"
 
 #define MODULE_NAME "avm"
@@ -41,7 +42,7 @@ MODULE_LICENSE("GPL");
 extern void avm_checkpoint_init(void);
 int __init avm_sammel_init(void)
 {
-	int ret __maybe_unused;
+	int ret;
 	/*--------------------------------------------------------------------------------------*\
 	\*--------------------------------------------------------------------------------------*/
 	printk("[avm] configured: "
@@ -80,9 +81,16 @@ int __init avm_sammel_init(void)
 		return ret;
 	}
 #endif /*--- #if (CONFIG_AVM_DEBUG == 1) || (CONFIG_AVM_DEBUG_MODULE == 1) ---*/
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 	avm_checkpoint_init();
-#endif /*--- defined(CONFIG_AVM_EVENTNODE_PUMA6) ---*/
+#endif
+
+	ret = avm_cycles_init();
+	if (ret) {
+		printk("[avm]: avm_cycles_init: failed\n");
+		return ret;
+	}
+
 	return 0;
 }
 
@@ -90,13 +98,16 @@ int __init avm_sammel_init(void)
 \*------------------------------------------------------------------------------------------*/
 module_init(avm_sammel_init);
 
-#if defined(CONFIG_ARCH_IPQ806X_DT) || defined(CONFIG_ARCH_IPQ40XX) || defined(CONFIG_ARCH_IPQ5018)
+#if defined(CONFIG_ARCH_IPQ40XX) || \
+    defined(CONFIG_ARCH_IPQ5018) || \
+    defined(CONFIG_ARCH_IPQ8074)
 // Dakota: Funktioniert nicht - cycle counter werden irgendwo wieder ausgeschaltet?
 /*--------------------------------------------------------------------------------*\
  * actually used for get_cycles()
 \*--------------------------------------------------------------------------------*/
 static void initialize_perfcounter(void *dummy)
 {
+#ifndef CONFIG_ARM64
 	unsigned int val;
 
 	/*---  initialize c9, Performance Monitor Control Register ---*/
@@ -116,6 +127,7 @@ static void initialize_perfcounter(void *dummy)
 	/*--- asm volatile("mrc p15, 0, %0, c9, c12, 1" : "=r"(val)); ---*/
 	val = 1 << 31; /* Enable cycle counter */
 	asm volatile("mcr p15, 0, %0, c9, c12, 1" : : "r"(val)); /* write */
+#endif
 }
 /*--------------------------------------------------------------------------------*\
 \*--------------------------------------------------------------------------------*/
@@ -125,7 +137,7 @@ int __init avm_cycle_count_enable(void)
 	return 0;
 }
 arch_initcall(avm_cycle_count_enable);
-#endif /*--- #if defined(CONFIG_ARCH_IPQ806X_DT) ---*/
+#endif
 
 /*--------------------------------------------------------------------------------*\
  * neccessary: early install the '/proc/avm' directory
@@ -145,9 +157,6 @@ fs_initcall(early_avm_proc_init);
 #if defined(AVM_SAMMEL_MODULE)
 int avm_sammel_deinit(void)
 {
-#if (CONFIG_AVM_EVENT_MODULE == 1)
-	avm_event_cleanup();
-#endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/
 #if (CONFIG_AVM_EVENT_MODULE == 1)
 	avm_event_cleanup();
 #endif /*--- #if (CONFIG_AVM_EVENT_MODULE == 1) ---*/

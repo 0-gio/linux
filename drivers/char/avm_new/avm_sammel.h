@@ -3,7 +3,9 @@
 #ifndef _AVM_SAMMEL_H_
 #define _AVM_SAMMEL_H_
 
+#include <linux/swap.h>
 #include <linux/version.h>
+#include <avm/compat/misc.h>
 #include <avm/rte/rte.h>
 
 /*--- #define AVM_LED_DEBUG ---*/
@@ -21,11 +23,6 @@ void avm_factory_reset_init(void);
 void set_watchdog_in_progress(void);
 
 /**
- * avm_page_statistic.c
- */
-void show_avm_page_statistic(int complete);
-
-/**
  * avm_oom_status.c
  */
 
@@ -37,7 +34,11 @@ void show_avm_page_statistic(int complete);
  */
 #define AVM_OOM_MEMSTAT_ONCE 1
 #define AVM_OOM_MEMSTAT_ALL  2
+#if IS_ENABLED(CONFIG_AVM_OOM_STATUS)
 void avm_oom_show_memstat(unsigned int force);
+#else
+static inline void avm_oom_show_memstat(unsigned int force) { }
+#endif
 
 /**
  * @brief mmput() with none-forced might_sleep()
@@ -50,15 +51,44 @@ void mmput_avm_context(struct mm_struct *mm);
  * @brief stack checking
  * @param task == NULL over all threads
  */
+#if IS_ENABLED(CONFIG_AVM_STACK_USAGE)
 void avm_stack_check(struct task_struct *task);
+#else
+static inline void avm_stack_check(struct task_struct *task) { };
+#endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
-#define _oom_score(task, totalpages) oom_badness(task, NULL, NULL, totalpages)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-#define _oom_score(task, totalpages)                                           \
-	((oom_badness(task, NULL, NULL, totalpages) * 1000) / totalpages)
-#else /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
-#define _oom_score(task, totalpages) oom_badness(task, NULL, NULL, totalpages)
-#endif /*--- #else ---*/ /*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
+/*
+ * Handle varying return values of oom_badness, depending on Linux version.
+ * Mainline normalizes in proc_oom_score().
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+/* oom_badness() may return LONG_MIN, or a range of (-totalpages,  2 * totalpages) */
+#define _oom_normalize(badness, totalpages)			\
+	((badness) == LONG_MIN ? 0 :					\
+	 ((1000 + (badness) * 1000 / (long)(totalpages)) * 2 / 3))
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3, 5, 0)
+/* oom_badness() returns a range of [1,  2 * totalpages) */
+#define _oom_normalize(badness, totalpages) \
+	((badness) * 1000 / (totalpages))
+#else
+/* oom_badness() returns a normalized value of [1, 2000) */
+#define _oom_normalize(badness, totalpages) (badness)
+#endif
+
+/*
+ * Handle varying arguments of oom_badness, depending on Linux version
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+#define _oom_score(task, totalpages) \
+	_oom_normalize(oom_badness(task, totalpages), totalpages)
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(5, 3, 0)
+#define _oom_score(task, totalpages) \
+	_oom_normalize(oom_badness(task, totalpages), totalpages)
+#else
+#define _oom_score(task, totalpages) \
+	_oom_normalize(oom_badness(task, NULL, NULL, totalpages), totalpages)
+#endif
+
+#define oom_score(task) _oom_score(task, totalram_pages() + total_swap_pages)
 
 #endif /*--- #ifmdef _AVM_SAMMEL_H_ ---*/

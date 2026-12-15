@@ -54,8 +54,8 @@ EXPORT_SYMBOL(CA_TIMER_DELETE);
 /**
  * Achtung wird auch aus Irq/Yield-Kontext getriggert
  */
-unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, unsigned int _Param,
-			    enum CA_RESTARTTIMER (*_Func)(unsigned int param))
+unsigned int CA_TIMER_START(unsigned int index, unsigned int TimeoutValue, size_t _Param,
+			    enum CA_RESTARTTIMER (*_Func)(size_t param))
 {
 	unsigned long flags;
 
@@ -97,8 +97,8 @@ void CA_TIMER_POLL(void)
 	unsigned int i;
 	struct capi_timer *T;
 	unsigned int TimerValue;
-	enum CA_RESTARTTIMER (*tfunc)(unsigned int param);
-	unsigned int tparam;
+	enum CA_RESTARTTIMER (*tfunc)(size_t param);
+	size_t tparam;
 
 	if (CA_TIMERS == NULL)
 		return;

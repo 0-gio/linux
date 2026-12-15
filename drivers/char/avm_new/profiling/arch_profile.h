@@ -7,21 +7,15 @@
 /*--- GRX ---*/
 #include "arch_grx.h"
 
-#elif defined(CONFIG_VR9)
-/*--- VR9 ---*/
-#include "arch_vr9.h"
-#elif defined(CONFIG_AR10)
-/*--- AR10 ---*/
-#include "arch_ar10.h"
 #elif defined(CONFIG_ARCH_IPQ40XX)
 /*--- IPQ40XX ---*/
 #include "arch_cortexa9.h"
-#elif defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178)
+#elif defined(CONFIG_MACH_BCM963138) || defined(CONFIG_BCM963178) || defined(CONFIG_BCM96764) || defined(CONFIG_BCM96766)
 /*--- Broadcom ---*/
 #include "arch_brcma.h"
 #elif defined(CONFIG_X86)
 #include "arch_x86.h"
-#elif defined(CONFIG_MACH_PUMA6) || defined(CONFIG_MACH_PUMA7)
+#elif defined(CONFIG_MACH_PUMA7)
 #include "arch_pumaX.h"
 #elif defined(CONFIG_MIPS)
 #if defined(ARCH_MIPS_PROFILE_C)

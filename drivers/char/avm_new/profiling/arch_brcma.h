@@ -37,16 +37,13 @@ struct _perfcount_options {
 #define PROFILING_TRIGGER_MASK                                                 \
 	((1 << PROFILING_TRIGGER_SHIFT) - 1) /*--- Range: 512 us ---*/
 
-#if defined(CONFIG_AVM_FASTIRQ_ARCH_ARM_COMMON)
+#if defined(CONFIG_AVM_GENERIC_RTE)
+#include <avm/rte/rte.h>
+#else
 #include <asm/avm_enh/avm_fiq_groups.h>
 #include <asm/avm_enh/avm_fiq_os.h>
 #include <asm/avm_enh/avm_gic_fiq.h>
 #include <asm/avm_enh/avm_gic.h>
-#else
-#include <mach/avm_fiq_groups.h>
-#include <mach/avm_fiq_os.h>
-#include <mach/avm_gic_fiq.h>
-#include <mach/avm_gic.h>
 #endif
 
 /**
@@ -94,6 +91,10 @@ static const struct _cpucore_profile arm_cpu_config[NR_CPUS] = {
 #elif NR_CPUS == 3
 	{ .cpu_nr_offset = 1, .vpe_nr = 1, .next_core = &arm_cpu_config[2] },
 	{ .cpu_nr_offset = 2, .vpe_nr = 1, .next_core = NULL },
+#elif NR_CPUS == 4
+	{ .cpu_nr_offset = 1, .vpe_nr = 1, .next_core = &arm_cpu_config[2] },
+	{ .cpu_nr_offset = 2, .vpe_nr = 1, .next_core = &arm_cpu_config[3] },
+	{ .cpu_nr_offset = 3, .vpe_nr = 1, .next_core = NULL },
 #else
 #error missing configuration
 #endif

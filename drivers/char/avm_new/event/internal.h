@@ -126,24 +126,49 @@ struct event_node_stats {
 	unsigned int dropped;
 };
 
+static inline bool avm_event_valid(enum _avm_event_id id)
+{
+	return id >= 0 && id < avm_event_last;
+}
+
 #define AVM_EVENT_MASK_BITS (sizeof(avm_event_mask_fieldentry) * 8)
 #define AVM_EVENT_MASK_BITMASK (AVM_EVENT_MASK_BITS - 1)
 
 #define AVM_EVENT_MASK_IDX(id) ((id) / AVM_EVENT_MASK_BITS)
 #define AVM_EVENT_MASK_BIT(id) ((id)&AVM_EVENT_MASK_BITMASK)
-/**
- */
-static inline int check_id_mask_with_id(struct _avm_event_id_mask *id_mask,
+
+static inline bool avm_event_mask_test_id(enum _avm_event_id id,
+					  const struct _avm_event_id_mask *id_mask)
+{
+	return avm_event_valid(id) ?
+		id_mask->mask[BIT_ULL_WORD(id)] & BIT_ULL_MASK(id) :
+		false;
+}
+
+static inline void avm_event_mask_clear_id(enum _avm_event_id id,
+					   struct _avm_event_id_mask *id_mask)
+{
+	if (avm_event_valid(id))
+		id_mask->mask[BIT_ULL_WORD(id)] &= ~BIT_ULL_MASK(id);
+}
+
+static inline bool avm_event_mask_empty(const struct _avm_event_id_mask *id_mask)
+{
+	return bitmap_empty((const unsigned long *)&id_mask->mask,
+			    avm_event_mask_fieldentries);
+}
+
+static inline void avm_event_mask_copy(struct _avm_event_id_mask *dst,
+				       const struct _avm_event_id_mask *src)
+{
+	memcpy(dst->mask, src->mask, sizeof(src->mask));
+}
+
+/* Old interface */
+static inline int check_id_mask_with_id(const struct _avm_event_id_mask *id_mask,
 					enum _avm_event_id id)
 {
-	if (id >= avm_event_last) {
-		pr_err("%s:fatal error: illegal event_id: %d\n", __func__, id);
-		return 0;
-	}
-	return (id_mask->mask[AVM_EVENT_MASK_IDX(id)] &
-		((avm_event_mask_fieldentry)1 << AVM_EVENT_MASK_BIT(id))) ?
-		       1 :
-		       0;
+	return avm_event_mask_test_id(id, id_mask);
 }
 
 /**
@@ -163,7 +188,7 @@ int node_event_established_callback(
 				     unsigned int param2),
 	void *context, unsigned int param1, unsigned int param2);
 
-#if defined(CONFIG_AVM_EVENTNODE_PUMA6) || defined(CONFIG_AVM_EVENTNODE_PUMA7)
+#if defined(CONFIG_AVM_EVENTNODE_PUMA7)
 const struct event_node_stats *event_node_get_stats(void);
 #else
 static inline const struct event_node_stats *event_node_get_stats(void)
@@ -198,4 +223,5 @@ struct _avm_event_item *avm_event_alloc_item(void);
 void avm_event_free_item(struct _avm_event_item *I);
 void avm_event_proc_init(void);
 void avm_event_proc_exit(void);
+
 #endif /*--- #ifndef __avm_event_intern_h__ ---*/

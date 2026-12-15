@@ -29,12 +29,11 @@ sub enums_range_erzeugen {
     foreach my $e ( sort keys %enum ) {
         my $E = $enum{$e};
         if(not defined($E->{name}) or (length($E->{name}) < 1)) {
-            print "INTERNAL ERROR: enum with no name\n";
+            print STDERR "INTERNAL ERROR: enum with no name\n";
             next;
         }
 
         print $hfile "extern uint32_t " . $prefix . "check_enum_range_" . $E->{name} . "(enum " . $E->{name} . " E);\n";
-#        print $hfile "extern uint32_t " . $prefix . "check_enum_range_" . $E->{name} . "(enum " . $E->{name} . " E) __attribute__ ((weak));\n";
         print $handle "\nuint32_t " . $prefix . "check_enum_range_" . $E->{name} . "(enum " . $E->{name} . " E) {\n";
         print $handle "\tswitch(E) {\n";
         foreach my $i ( @{$E->{enum}} ) {
@@ -63,10 +62,9 @@ sub enums_erzeugen {
             next;
         }
         if(not defined($E->{name}) or (length($E->{name}) < 1)) {
-            print "INTERNAL ERROR: enum with no name\n";
+            print STDERR "INTERNAL ERROR: enum with no name\n";
             next;
         }
-#        print "create enum '". $E->{name} . "' ..\n";
 
 		print $handle "enum " . $E->{name} . " {\n";
 		foreach my $i ( @{$E->{enum}} ) {

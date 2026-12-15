@@ -1,21 +1,17 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
- *  This program is free software; you can redistribute it and/or modify it
- *  under the terms of the GNU General Public License version 2 as published
- *  by the Free Software Foundation.
  *
- * Copyright (C) 2010 John Crispin <blogic@openwrt.org>
+ * Copyright (C) 2010 John Crispin <john@phrozen.org>
  */
 
 #include <linux/export.h>
 #include <linux/clk.h>
-#include <linux/bootmem.h>
-#include <linux/of_platform.h>
+#include <linux/memblock.h>
 #include <linux/of_fdt.h>
-
-#include <linux/avm_kernel_config.h>
 
 #include <asm/bootinfo.h>
 #include <asm/time.h>
+#include <asm/prom.h>
 
 #include <lantiq.h>
 
@@ -37,11 +33,12 @@ const char *get_system_type(void)
 	return soc_info.sys_type;
 }
 
-void prom_free_prom_memory(void)
+int ltq_soc_type(void)
 {
+	return soc_info.type;
 }
 
-void __init prom_init_cmdline(void)
+static void __init prom_init_cmdline(void)
 {
 	int argc = fw_arg0;
 	char **argv = (char **) KSEG1ADDR(fw_arg1);
@@ -61,6 +58,8 @@ void __init prom_init_cmdline(void)
 
 void __init plat_mem_setup(void)
 {
+	void *dtb;
+
 	ioport_resource.start = IOPORT_RESOURCE_START;
 	ioport_resource.end = IOPORT_RESOURCE_END;
 	iomem_resource.start = IOMEM_RESOURCE_START;
@@ -68,60 +67,20 @@ void __init plat_mem_setup(void)
 
 	set_io_port_base((unsigned long) KSEG1);
 
+	dtb = get_fdt();
+	if (dtb == NULL)
+		panic("no dtb found");
+
 	/*
-	 * Load the builtin devicetree. This causes the chosen node to be
+	 * Load the devicetree. This causes the chosen node to be
 	 * parsed resulting in our memory appearing
 	 */
-
-	if (IS_ENABLED(CONFIG_AVM_ENHANCED)) {
-		char *subrev_str;
-		int subrev = 0;
-
-		subrev_str = prom_getenv("HWSubRevision");
-		if (subrev_str) {
-			if (sscanf(subrev_str, "%u", &subrev) != 1)
-				subrev_str = NULL;
-		}
-		if (!subrev_str) {
-			pr_emerg("%s: Unable to read AVM hardware "
-				 "subrevision! Identity crisis... who am I?",
-				 __func__);
-		}
-
-		pr_emerg("%s: AVM hardware subrevision %d\n", __func__,
-			 subrev);
-
-		if (subrev > avm_subrev_max) {
-			pr_emerg("%s: Too many hardware subrevisions!\n", __func__);
-			panic();
-		}
-
-		__dtb_start = avm_kernel_config_device_tree[subrev];
-
-		if (!__dtb_start) {
-			pr_emerg("%s: Missing device-tree for AVM hardware "
-				 "subrevision %d\n", __func__, subrev);
-			panic();
-		}
-	}
-
-	__dt_setup_arch(&__dtb_start);
+	__dt_setup_arch(dtb);
 }
 
 void __init device_tree_init(void)
 {
-	unsigned long base, size;
-
-	if (!initial_boot_params)
-		return;
-
-	base = virt_to_phys((void *)initial_boot_params);
-	size = be32_to_cpu(initial_boot_params->totalsize);
-
-	/* Before we do anything, lets reserve the dt blob */
-	reserve_bootmem(base, size, BOOTMEM_DEFAULT);
-
-	unflatten_device_tree();
+	unflatten_and_copy_device_tree();
 }
 
 void __init prom_init(void)
@@ -139,19 +98,3 @@ void __init prom_init(void)
 		panic("failed to register_vsmp_smp_ops()");
 #endif
 }
-
-int __init plat_of_setup(void)
-{
-	static struct of_device_id of_ids[3];
-
-	if (!of_have_populated_dt())
-		panic("device tree not present");
-
-	strncpy(of_ids[0].compatible, soc_info.compatible,
-		sizeof(of_ids[0].compatible));
-	strncpy(of_ids[1].compatible, "simple-bus",
-		sizeof(of_ids[1].compatible));
-	return of_platform_populate(NULL, of_ids, NULL, NULL);
-}
-
-arch_initcall(plat_of_setup);

@@ -3,6 +3,8 @@
 use strict;
 use warnings;
 
+use FindBin;
+use lib "$FindBin::Bin";
 use input_enum;
 use input_params;
 use avm_event_generate_enum;
@@ -11,13 +13,6 @@ use avm_event_generate_union;
 use input_struct;
 use avm_event_generate_struct;
 use debug;
-
-# our %types;
-# our %defines;
-# our @defs;
-# our @includes;
-# our @static_defs;
-
 
 
 my @convert_forward = ();
@@ -211,7 +206,7 @@ sub endian_tabelle_erzeugen {
     push @convert_forward_defs, ( "\tunsigned char bit_offset; \n" );
     push @convert_forward_defs, ( "\tuint32_t size; \n" );
     push @convert_forward_defs, ( "\tstruct _endian_convert *substruct; \n" );
-    push @convert_forward_defs, ( "\tuint32_t (*enum_check_function )(uint32_t, unsigned int E); \n" );
+    push @convert_forward_defs, ( "\tuint32_t (*enum_check_function )(unsigned int); \n" );
     push @convert_forward_defs, ( "\tuint32_t ab_version;  /* 0 immer gültig */\n" );
     push @convert_forward_defs, ( "\tuint32_t bis_version;  /* 0 immer gültig */\n" );
     push @convert_forward_defs, ( "\tuint32_t default_value;  /* wird auf type des feldes gecarstet */\n" );
@@ -395,9 +390,7 @@ sub endian_tabelle_erzeugen {
             }
             if(defined($types{$i->{type}}->{typedef}) and ($types{$i->{type}}->{typedef} eq "yes")) {
                 if(($types{$i->{type}}->{type} eq "struct") or ($types{$i->{type}}->{type} eq "union")) {
-#                    print "RRRRRRRRRRRRRRRRR" . " replace type " . $i->{type} . " by ";
                     $i->{type} = $types{$i->{type}}->{type} . " " . $types{$i->{type}}->{ref}->{name};
-#                    print $i->{type} . "\n";
                 }
             }
 
@@ -406,7 +399,6 @@ sub endian_tabelle_erzeugen {
                 $types{$i->{type}}->{type}='';
             }
 
-# print "name=" . $i->{name} . " type=" . $i->{type} . "\n";
             push @perl_name_list, ( { "type" => "\$", "name" => $i->{name}, "init" => "" } );
             my $perl_size_found = 0;
             my $perl_array_loop = 0;
@@ -681,8 +673,7 @@ sub endian_tabelle_erzeugen {
                 my $substruct = $i->{type};
                 $substruct =~ s/ /_/g;
                 $that_dot =~ s/ /_/g;
-                print $handle "\t\t.enum_check_function = (uint32_t (*)(uint32_t,uint32_t))" .
-                        "check_enum_for_" . $substruct . ",\n";
+                print $handle "\t\t.enum_check_function = check_enum_for_" . $substruct . ",\n";
                 $substruct = "convert_message_" . $substruct;
                 print $handle "\t\t.substruct = " . $substruct . ",\n";
                 push @convert_forward, ("extern struct _endian_convert " . $substruct . "[];" );
@@ -717,7 +708,7 @@ sub endian_tabelle_erzeugen {
                 # check_enum_range Funktionen generieren, aber nur wenn keine Enum-Maske
                 print $handle "\t\t.enum_check_function = ";
                 if(defined($i->{selectkey}) && $i->{selectkey} eq "set") {
-                  print $handle "(uint32_t (*)(uint32_t,uint32_t))" . $prefix . "check_enum_range_" . $enumName;
+                  print $handle $prefix . "check_enum_range_" . $enumName;
                 } else {
                   print $handle "NULL // enum field, but possibly a mask, so not check function";
                 }
@@ -814,13 +805,13 @@ sub endian_tabelle_erzeugen {
             $U->{selecttype} = "int";
         }
         print $enum_range_h
-            "extern int check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E, unsigned int version __attribute__((unused)));\n";
+            "extern uint32_t check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E);\n";
 
         print $enum_range
             "\n/*------------------------------------------------------------------------------------------*\\\n" .
             " * Endian check für : 'union " . $U->{name} . "'\n" .
             "\\*------------------------------------------------------------------------------------------*/\n" .
-            "int check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E, unsigned int version __attribute__((unused))) {\n" .
+            "uint32_t check_enum_for_union_" . $U->{name} . " (" . $U->{selecttype} . " E) {\n" .
             "\tswitch(E) {\n";
 
         foreach my $i ( @{$U->{union}} ) {
@@ -829,14 +820,6 @@ sub endian_tabelle_erzeugen {
             }
             print $dot $seperator . "<" . $i->{name} . "> " . $i->{type} . ": " . $i->{name};
             $seperator = "|";
-#			if(defined($i->{select})) {
-#				print $handle "\t\t.select_count = " . ($#{$i->{select}} + 1) . "\n";
-#				print $handle "\t\t.select = { ";
-#                foreach my $s ( @{$i->{select}} ) {
-#                    print $handle $s . ", ";
-#                }
-#                print $handle "},\n";
-#			}
             my $select = $count;
             my $select_count_max = 0;
             my $select_count;
@@ -896,12 +879,9 @@ sub endian_tabelle_erzeugen {
                 }
                 if(defined($types{$i->{type}}->{typedef}) and ($types{$i->{type}}->{typedef} eq "yes")) {
                     if(($types{$i->{type}}->{type} eq "struct") or ($types{$i->{type}}->{type} eq "union")) {
-#                    print "RRRRRRRRRRRRRRRRR" . " replace type " . $i->{type} . " by ";
                         $i->{type} = $types{$i->{type}}->{type} . " " . $types{$i->{type}}->{ref}->{name};
-#                    print $i->{type} . "\n";
                     }
                 }
-# print "name=" . $i->{name} . " type=" . $i->{type} . "\n";
                 if(($types{$i->{type}}->{type} eq "native") or ($types{$i->{type}}->{type} eq "enum")) {
                     my $size = 0;
                     if(defined($types{$i->{type}}->{size})) {
@@ -988,11 +968,7 @@ sub prioritaet_erzeugen {
             $d =~ s/struct //g;
             $defines{$d}->{pos} = 0 unless defined $defines{$d}->{pos};
             my $depend_prio = $defines{$d}->{pos};
-#            print "depend_prio='" . $depend_prio . "\n";
-#            print "this_prio='" . $this_prio . "\n";
             if($this_prio <= $depend_prio) {
-#            print "this_prio='" . $this_prio . "' >= ";
-#            print "depend_prio='" . $depend_prio . "' (reduce by " . $reduce . ")\n";
                 $defines{$d}->{pos} = $this_prio - $reduce;
                 $defines{$d}->{pos_update_time} = $pos_update_time++;
                 $changes = "yes";

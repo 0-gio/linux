@@ -4,13 +4,36 @@
 
 config AVM_PA
 	bool "AVM Packet acceleration"
-	depends on AVM_ENHANCED
 	depends on (L2TP || L2TP=n)
 	help
 	  The AVM Packet acceleration can be used to let packets travel
 	  directly from input device to output device.
 
 	  If unsure, say N.
+
+config AVM_PA_NAPI_WEIGHT
+	int "NAPI queueing weight"
+	default 64
+	depends on AVM_PA
+	help
+	  Strongly suggest to keep it at 64, the typical NAPI weight used throughout
+	  all drivers even for 10Gbps and faster speeds.
+
+	  Some vendor drivers use higher budgets and may overfill the receive queue
+	  in avm_pa. Adapting to those higher budgets avoids packet drops.
+
+config AVM_PA_NAPI_MAX_BACKLOG
+	int "NAPI queueing backlog limit"
+	default 500
+	depends on AVM_PA
+	help
+	  Limit applied to queues that are processed via NAPI. Queue limits should
+	  normally not be reached but exist as a safety net against OOM.
+
+	  Realtime session bypass any queueing and therefore not subject to the
+	  backlog limit.
+
+	  Keep at 500 without strong evidence that a higher limit actually helps.
 
 config AVM_PA_RPS
 	bool "AVM PA Receive Packet Steering"
@@ -44,16 +67,6 @@ config AVM_PA_MAX_PID
 	  allowed range:     8 - 256
 	  reasonable range:  8 -  64
 
-config AVM_PA_MAX_VPID
-	int "AVM Packet acceleration max VPIDs"
-	depends on AVM_PA
-	range 8 256
-	default 32
-	help
-	  Max number of virtual interfaces supported by AVM_PA
-	  allowed range:     8 - 256
-	  reasonable range:  8 -  64
-
 config AVM_PA_MAX_SESSION
 	int "AVM Packet acceleration max Sessions"
 	depends on AVM_PA
@@ -79,7 +92,6 @@ config AVM_PA_SCH_LLQ
 	tristate "LLQ Queue (CBWFQ with strict priorities)"
 	depends on NET_SCHED
 	depends on !(NET_SCH_LLQ=m || NET_SCH_LLQ=y)
-	depends on AVM_ENHANCED
 	default m
 	help
 	  If you say Y here, you will be able to schedule packets
@@ -90,22 +102,8 @@ config AVM_PA_SCH_LLQ
 	  To compile this code as a module, choose M here: the
 	  module will be called sch_llq.
 
-config AVM_PA_SCH_TACK
-	tristate "Ack compression accelerator (Turbo ACK)"
-	depends on NET_SCHED
-	default n
-	help
-	  Say Y here if you want to use the turbo ack accelerator which
-	  accelerates TCP traffic by merging TCP ACK packets on egress.
-
-	  To compile this driver as a module, choose M here: the module
-	  will be called sch_tack.
-
-	  If unsure, say N.
-
 config AVM_PA_GENERIC_CT
 	bool "AVM generic connection tracking interface"
-	depends on AVM_ENHANCED
 	depends on !AVM_GENERIC_CONNTRACK
 	default n
 	help
@@ -123,5 +121,12 @@ config AVM_PA_GENERIC_CT_PP_SUPPORT
 	  running together. This allows the connection tracking with
 	  generic interface to distinguish between AVM_PA and vendor sessions.
           If unsure, say N.
+
+config AVM_PA_SKB_TRACE
+	bool "Packet tracing framework using dynamic network interfaces"
+	default y
+	help
+	  This packet tracing framework spawns dynamic network interfaces
+	  that can be used with tcpdump and other general infrastructure.
 
 source "net/avm_pa/sch_cake/Kconfig"

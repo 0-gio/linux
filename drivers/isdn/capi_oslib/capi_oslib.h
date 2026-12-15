@@ -8,21 +8,6 @@
 
 /**
  */
-struct _adr_map {
-	unsigned int size;  /* 4K Blocks */
-	unsigned int len;   /* bytes of memory area */
-	void *user;         /* user space base adr */
-	struct _adr_map_pages {
-		enum _entry_use InUse;
-		struct page *P;
-		void *user;
-		void *kernel;
-		unsigned int len;
-	} pages[1];
-};
-
-/**
- */
 struct _capi_oslib_open_data {
 	struct _capi_oslib_open_data *next;
 	struct _capi_oslib_open_data *prev;
@@ -70,12 +55,6 @@ void LeaveCritical(unsigned long flags);
 void EnterCritical(void);
 void LeaveCritical(void);
 #endif/*--- #else ---*/
-
-/**
- */
-int capi_oslib_register_user_space_blocks(struct _capi_oslib_open_data *open_data, void *user, unsigned int len, unsigned int MaxNCCIs, unsigned int WindowSize, unsigned int B3BlockSize);
-void capi_oslib_map_addr(struct _capi_oslib_open_data *open_data, void *msg);
-unsigned int capi_oslib_get_data_b3_ind_buffer_size(unsigned int MaxNCCIs, unsigned int B3BlockSize, unsigned int WindowSize);
 
 /**
  */

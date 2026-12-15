@@ -8,4 +8,3 @@
 
 #endif /*--- #ifndef _consts_h_ ---*/
 #include <avm/rte/rte.h>
-#include <avm/rte/pcmlink_ul_compat.h>

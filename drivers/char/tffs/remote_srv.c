@@ -22,6 +22,9 @@
 #include <linux/slab.h>
 #include <linux/kthread.h>
 #include <linux/crc32.h>
+#include <linux/delay.h>
+#include <linux/reboot.h>
+
 #include <avm/enh/reboot_status.h>
 #include "local.h"
 #include "remote.h"
@@ -42,6 +45,13 @@
 
 #define CONN_TIMEOUT (5 * 60 * HZ) // 5 minutes
 #define CLOSE_WAIT   (30 * HZ) // 30 seconds
+
+#ifdef DEBUG
+static int remote_paniclog_wait_secs;
+module_param(remote_paniclog_wait_secs, int, 0600);
+#else
+#define remote_paniclog_wait_secs 0
+#endif
 
 enum tffs_srv_state {
 	tffs_srv_none,
@@ -138,7 +148,7 @@ struct node_permissions node_perm_tbl[] = {
 	{AVM_EVENT_TFFS_NODE_PRIMARY,  FLASH_FS_ID_CRASH_LOG,  FLASH_FS_ID_PANIC_LOG,  NODE_PERM_READ | NODE_PERM_WRITE },
 	{AVM_EVENT_TFFS_NODE_PRIMARY, FLASH_FS_ID_USER_LOG, FLASH_FS_ID_USER_LOG, NODE_PERM_READ | NODE_PERM_WRITE },
 
-#if defined(CONFIG_TFFS_DEV_REMOTE_LIMITED)
+#if defined(CONFIG_TFFS_DEV_SERVER_RESTRICTED)
 	/* read-only on everything else */
 	{AVM_EVENT_TFFS_NODE_ATOM, FLASH_FS_ID_SEGMENT + 1, FLASH_FS_ID_LAST, NODE_PERM_READ },
 	{AVM_EVENT_TFFS_NODE_ARM,  FLASH_FS_ID_SEGMENT + 1, FLASH_FS_ID_LAST, NODE_PERM_READ },
@@ -188,17 +198,17 @@ static int plaintext_to_sha1(uint8_t *plaintext, unsigned int plen, uint8_t *has
 
 static void tffs_dump_block(unsigned char *p, unsigned int len) {
 	int i, ii;
-	printk("[dump] 0x%8p (%u bytes)\n", p, len);
+	pr_debug("[dump] 0x%8p (%u bytes)\n", p, len);
 	for(i = 0 ; i < len ; i += 16, p += 16) {
-		printk("\t0x%8p: ", p);
+		pr_debug("\t0x%8p: ", p);
 		for(ii = 0 ; ii < 16 && (i + ii) < len ; ii++)
-			printk("0x%02x ", p[ii]);
+			pr_cont("0x%02x ", p[ii]);
 		for( ; ii < 16 ; ii++ )
-			printk("     ");
-		printk(" : ");
+			pr_cont("     ");
+		pr_cont(" : ");
 		for(ii = 0 ; ii < 16 && (i + ii) < len ; ii++)
-			printk("%c ", p[ii] > ' ' ? p[ii] : '.');
-		printk("\n");
+			pr_cont("%c ", p[ii] > ' ' ? p[ii] : '.');
+		pr_cont("\n");
 	}
 }
 
@@ -206,7 +216,7 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 	int i;
 #define dump_buffer_block_size 128
 	for(i = 0 ; i < len ; i += dump_buffer_block_size) {
-		printk("%s(%u bytes): 0x%x: % *B\n",
+		pr_debug("%s(%u bytes): 0x%x: % *B\n",
 			text,
 			len,
 			len,
@@ -214,7 +224,7 @@ static void dump_buffer(char *text, unsigned int len, unsigned char *buffer) {
 			buffer + i);
 	}
 }
-#endif /*--- #if defined(TFFS_DEBUG) ---*/
+#endif
 
 enum flush_type {
 	flush_read,
@@ -243,7 +253,7 @@ static void flush_cache(void *addr, size_t len, enum flush_type type)
 	mb();
 }
 
-static void event_established_cb(void *priv, unsigned int param1, unsigned int param2)
+static void event_established_callback(void *priv, unsigned int param1, unsigned int param2)
 {
 	struct tffs_srv_ctx *ctx;
 
@@ -661,7 +671,7 @@ static void handle_read(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 			goto send_err;
 		}
 #endif
-		buff = (unsigned char *)ioremap_nocache(io_addr - REMOTE_MEM_OFFSET,
+		buff = (unsigned char *)ioremap(io_addr - REMOTE_MEM_OFFSET,
 							msg->call.read.len);
 		if (buff == NULL) {
 			pr_err("[%s] mapping remote buffer at 0x%08lx failed!\n", __func__,
@@ -771,7 +781,7 @@ static void handle_write(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 	buff = NULL;
 	if (io_addr != 0) {
 		// map foreign buffer
-		buff = (unsigned char *)ioremap_nocache(io_addr - REMOTE_MEM_OFFSET, write_len);
+		buff = (unsigned char *)ioremap(io_addr - REMOTE_MEM_OFFSET, write_len);
 		if (buff == NULL) {
 			pr_err("[%s] mapping remote buffer failed!\n", __func__);
 			result = -EIO;
@@ -999,7 +1009,7 @@ static void handle_info(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg)
 	int result;
 	struct tffs_client_conn *conn;
 	struct avm_event_tffs *snd_msg;
-	unsigned int fill;
+	unsigned int fill = 0;
 
 	//    pr_err("[%s] Called\n", __func__);
 
@@ -1033,12 +1043,12 @@ send_err:
 }
 
 #if IS_ENABLED(CONFIG_AVM_TFFS_REMOTE_RESET_STATUS_HACK)
-static void avm_set_reset_status_on_remote_panic(void)
+static void avm_set_reset_status_on_remote_panic(const struct avm_event_tffs_paniclog *pl)
 {
-	avm_set_reset_status(RS_PANIC);
+	avm_set_reset_status(pl->reboot_status);
 }
 #else
-static void avm_set_reset_status_on_remote_panic(void)
+static void avm_set_reset_status_on_remote_panic(const struct avm_event_tffs_paniclog *pl)
 {
 }
 #endif
@@ -1058,7 +1068,15 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 
 	BUG_ON(msg->type != avm_event_tffs_call_paniclog);
 
-	avm_set_reset_status_on_remote_panic();
+	console_verbose();
+	/*
+	 * Output warning, starting a new line (which separates our message
+	 * from an existing, incomplete line, and if terminal output is
+	 * timestamped, results in a correct timestamp).
+	 */
+	pr_crit("\nReceiving remote panic log!\n");
+
+	avm_set_reset_status_on_remote_panic(&msg->call.paniclog);
 
 	result	= 0;
 	io_addr = (uintptr_t)msg->call.read.buff_addr;
@@ -1097,6 +1115,9 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 		goto err_out;
 	}
 
+	if (remote_paniclog_wait_secs > 0)
+		ssleep(remote_paniclog_wait_secs);
+
 	loc_handle = TFFS3_Open(log_id, tffs3_mode_write);
 
 	if (IS_ERR_OR_NULL(loc_handle)) {
@@ -1109,7 +1130,7 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 
 	// map foreign buffer
 	buff_len = msg->call.paniclog.len;
-	buff = ioremap_nocache(io_addr - REMOTE_MEM_OFFSET, buff_len);
+	buff = ioremap(io_addr - REMOTE_MEM_OFFSET, buff_len);
 
 	if (buff == NULL) {
 		pr_err("[%s] mapping remote buffer failed!\n", __func__);
@@ -1130,12 +1151,13 @@ static void handle_paniclog(struct tffs_srv_ctx *ctx, struct avm_event_tffs *msg
 		written += partlen;
 	} while (!result && buff_len > written);
 
+	pr_notice("Remote paniclog written\n");
+
 	if (result) {
 		pr_err("[%s] Writing paniclog from source 0x%x failed with error %d\n",
 			__func__, msg->src_id, result);
 	}
 	iounmap(buff);
-
 err_out:
 	return;
 }
@@ -1243,7 +1265,7 @@ static int TFFS3_SERVER_thread(void *data)
 
 	ctx = (struct tffs_srv_ctx *)data;
 
-	result = avm_event_node_established(event_established_cb, ctx, 0, 0);
+	result = avm_event_node_established(event_established_callback, ctx, 0, 0);
 	if (result != 0) {
 		pr_err("[%s] installing event node callback failed\n", __func__);
 		goto err_out;

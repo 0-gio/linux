@@ -43,13 +43,6 @@ int ar7wdt_hw_is_wdt_running(void)
 	return p_wdtimer->disable != 0;
 }
 
-/**
- * dummy
- */
-void ar7wdt_hw_secure_wdt_disable(void)
-{
-}
-
 #if defined(CONFIG_MACH_PUMA7)
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
@@ -80,7 +73,6 @@ static void die_with_mode_switch(const char *str, struct pt_regs *regs, int err)
 #define priv_err err
 #endif
 	console_verbose();
-	printk_avm_console_bend(0);
 	pr_emerg("continuing in SVC\n");
 	die(priv_str, priv_regs, priv_err);
 }
@@ -105,6 +97,7 @@ static irqreturn_t avm_wdt_bark (int irq, void *ref)
 		// stop timer
 		PAL_sysTimer16Ctrl(AVALANCHE_TIMER1_BASE, TIMER16_CTRL_STOP);
 
+		bust_spinlocks(1);
 		avm_set_reset_status(RS_NMIWATCHDOG);
 		str = "HardwareWatchDog - NMI taken";
 
@@ -144,7 +137,7 @@ static int prepare_wdt_bark(void)
 	irqid = AVALANCHE_TIMER_2_INT;
 	return avm_request_fiq_on(cpumask_of(0), irqid, avm_wdt_bark, 0, "WDTimer bark/0", (void *)0xDEADDEAD);
 	{
-		printk(KERN_ERR "[%s] Watchdog timer bark setup failed, aborting!\n", __func__);
+		pr_err("[%s] Watchdog timer bark setup failed, aborting!\n", __func__);
 		return 0;
 	}
 
@@ -173,7 +166,7 @@ void ar7wdt_hw_init(void)
 #if defined(CONFIG_MACH_PUMA7)
 	if(prepare_wdt_bark())
 	{
-		printk(KERN_ERR "[%s] Watchdog timer bark setup failed, aborting!\n", __func__);
+		pr_err("[%s] Watchdog timer bark setup failed, aborting!\n", __func__);
 		goto wdt_set_err;
 	}
 #endif
@@ -206,9 +199,8 @@ void ar7wdt_hw_init(void)
 	}
 	// start watchdog by kicking it
 	result = PAL_sysWdtimerKick();
-	if (result) {
+	if (result)
 		pr_err("[%s] Kicking the watchdog timer failed!\n", __func__);
-	}
 
 #if defined(CONFIG_MACH_PUMA7)
 	// Initialize WD sync/count
@@ -232,17 +224,8 @@ void ar7wdt_hw_deinit(void)
 	DBG("stopping WDT\n");
 
 	result = PAL_sysWdtimerCtrl(AVALANCHE_WDT_DISABLE_VALUE);
-	if (result) {
+	if (result)
 		pr_err("[%s] Disabling watchdog failed!\n", __func__);
-	}
-}
-
-/**
- */
-void ar7wdt_hw_reboot(void)
-{
-	DBG("%s!!\n", __func__);
-	panic("%s: watchdog expired\n", __func__);
 }
 
 /**
@@ -251,18 +234,16 @@ void ar7wdt_hw_trigger(void)
 {
 	int result;
 
-	if (!ar7wdt_hw_is_wdt_running()) {
+	if (!ar7wdt_hw_is_wdt_running())
 		return;
-	}
 #if defined(CONFIG_MACH_PUMA7)
 	DBG("%s, bark count = %d\n", __func__, atomic_read(&wd_count));
 #else
 	DBG("%s !!\n", __func__);
 #endif
 	result = PAL_sysWdtimerKick();
-	if (result) {
+	if (result)
 		pr_err("[%s] Kicking the watchdog failed!\n", __func__);
-	}
 
 #if defined(CONFIG_MACH_PUMA7)
 	// WDTimer bark sync

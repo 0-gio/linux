@@ -61,7 +61,9 @@ static int companion_self_panic_notify(struct notifier_block *nb,
 		 */
 		for (i = 0; i < ctx->sync && !gpiod_get_value(ctx->gpio_in); ++i)
 			udelay(1000);
-		WARN_ON(i == ctx->sync);
+		if (i == ctx->sync)
+			pr_err("%s: WARNING: Companion SoC could not be reached to sync panic! Going down without regard for its state!\n",
+			       __func__);
 	}
 
 	return NOTIFY_DONE;
@@ -143,7 +145,7 @@ static int companion_panic_probe(struct platform_device *pdev)
 
 	irq = gpiod_to_irq(ctx->gpio_in);
 	if (irq < 0)
-		return rv;
+		return irq;
 
 	rv = devm_request_irq(dev, irq, companion_other_panic_irq_handler,
 			      IRQF_TRIGGER_RISING | IRQF_SHARED, pdev->name,
@@ -175,4 +177,4 @@ module_platform_driver(plat_driver);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Johannes Nixdorf <j.nixdorf@avm.de>");
-MODULE_DESCRIPTION("Synchroize panics between companion CPUs via GPIOs.");
+MODULE_DESCRIPTION("Synchronize panics between companion CPUs via GPIOs.");

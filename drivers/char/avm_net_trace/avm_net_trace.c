@@ -12,7 +12,8 @@
 #include <linux/sched.h>
 #include <linux/poll.h>
 #include <linux/interrupt.h>
-#include <asm/mach_avm.h>
+#include <linux/device.h>
+#include <avm/compat/misc.h>
 
 struct avm_net_trace avm_net_trace[MAX_AVM_NET_TRACE_DEVICES];
 DEFINE_SPINLOCK(avm_net_trace_lock);
@@ -150,6 +151,9 @@ static long _device_ioctl_buffer_size_set(
 	static const int BUFFER_SIZE_MAX = 5000;
 	int buffer_size = 0;
 
+	if (!ant)
+		return -EINVAL;
+
 	if (-1 == ant->rbuf_size) {
 		/* not a permanent trace point */
 		return -EPERM;
@@ -180,6 +184,9 @@ static long _device_ioctl_buffer_size_get(
 		struct avm_net_trace * ant,
 		unsigned long          arg)
 {
+	if (!ant)
+		return -EINVAL;
+
 	if (-1 == ant->rbuf_size) {
 		/* not a permanent trace point */
 		return -EPERM;
@@ -341,7 +348,11 @@ static ssize_t avm_net_device_read (
 		}
 #if LINUX_VERSION_CODE > KERNEL_VERSION(2, 6, 18)
 		{
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 0, 0)
+			struct __kernel_old_timeval stamp;
+#else
 			struct timeval stamp;
+#endif
 			skb_get_timestamp(skb, &stamp);
 			hdr.hdr.ts_sec = stamp.tv_sec;
 	  		hdr.hdr.ts_usec = stamp.tv_usec;
@@ -460,6 +471,10 @@ static unsigned int avm_net_device_poll(struct file *file, poll_table * wait) {
 
 	struct avm_net_trace *ant = (struct avm_net_trace *) file->private_data;
 	unsigned int mask = 0;
+
+	if (!ant) {
+		return mask;
+	}
 
 	poll_wait (file, &ant->recvwait, wait);
 

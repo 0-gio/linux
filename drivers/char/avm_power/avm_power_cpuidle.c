@@ -13,10 +13,6 @@
 #	define NR_ANON_MAPPED NR_ANON_PAGES
 #endif
 
-#if KERNEL_VERSION(4, 14, 0) <= LINUX_VERSION_CODE
-#define global_page_state(a) global_zone_page_state(a)
-#endif
-
 #if IS_ENABLED(CONFIG_AVM_EVENT)
 static void *cpu_idle_eventhandle;
 
@@ -27,9 +23,9 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id)
 	struct _power_managment_ressource_info *pm_info = (struct _power_managment_ressource_info *)context;
 	struct _avm_event_cpu_idle *event;
 	struct sysinfo meminfo;
-	unsigned long active;
+	unsigned long active = 0;
 	unsigned long free;
-	unsigned long hard_mem;
+	unsigned long hard_mem = 0;
 	int handled;
 
 	if (id != avm_event_id_cpu_idle) {
@@ -51,17 +47,38 @@ static void avmevent_cpu_idle_notify(void *context, enum _avm_event_id id)
 							0 : 100 - pm_info->deviceinfo[powerdevice_dsp_loadrate].power_rate;
 	event->voice_dsp_idle = pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate > 100 ?
 							0 : 100 - pm_info->deviceinfo[powerdevice_vdsp_loadrate].power_rate;
-	free     = global_page_state(NR_FREE_PAGES);
-	/*--- inactive = global_page_state(NR_INACTIVE_ANON) + global_page_state(NR_INACTIVE_FILE); ---*/
-	active   = global_page_state(NR_ACTIVE_ANON) + global_page_state(NR_ACTIVE_FILE);
 
 	si_meminfo(&meminfo);
 	si_swapinfo(&meminfo);
 
 	event->mem_physfree = (unsigned char)((meminfo.freeram * 100) / (meminfo.totalram|1));
-	hard_mem = global_page_state(NR_FILE_DIRTY) + global_page_state(NR_WRITEBACK) + global_page_state(NR_FILE_MAPPED) +
-			   global_page_state(NR_SLAB_UNRECLAIMABLE) +
-			   global_page_state(NR_ANON_MAPPED);
+
+	free = meminfo.freeram;
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 8, 0)
+	hard_mem += global_node_page_state(NR_FILE_DIRTY);
+	hard_mem += global_node_page_state(NR_WRITEBACK);
+	hard_mem += global_node_page_state(NR_FILE_MAPPED);
+	hard_mem += global_node_page_state(NR_ANON_MAPPED);
+	active   += global_node_page_state(NR_ACTIVE_ANON);
+	active   += global_node_page_state(NR_ACTIVE_FILE);
+#else
+	hard_mem += global_page_state(NR_FILE_DIRTY);
+	hard_mem += global_page_state(NR_WRITEBACK);
+	hard_mem += global_page_state(NR_FILE_MAPPED);
+	hard_mem += global_page_state(NR_ANON_MAPPED);
+	active   += global_page_state(NR_ACTIVE_ANON);
+	active   += global_page_state(NR_ACTIVE_FILE);
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+	hard_mem += global_node_page_state_pages(NR_SLAB_UNRECLAIMABLE_B);
+#elif LINUX_VERSION_CODE >= KERNEL_VERSION(4, 13, 0)
+	hard_mem += global_node_page_state(NR_SLAB_UNRECLAIMABLE);
+#else
+	hard_mem += global_page_state(NR_SLAB_UNRECLAIMABLE);
+#endif
+
 	if (active > hard_mem)
 		hard_mem = active;
 
