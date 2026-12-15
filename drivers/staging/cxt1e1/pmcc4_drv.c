@@ -1,3 +1,8 @@
+/*
+ * $Id: pmcc4_drv.c,v 3.1 2007/08/15 23:32:17 rickd PMCC4_3_1B $
+ */
+
+
 /*-----------------------------------------------------------------------------
  * pmcc4_drv.c -
  *
@@ -17,10 +22,74 @@
  * For further information, contact via email: support@onestopsystems.com
  * One Stop Systems, Inc.  Escondido, California  U.S.A.
  *-----------------------------------------------------------------------------
+ * RCS info:
+ * RCS revision: $Revision: 3.1 $
+ * Last changed on $Date: 2007/08/15 23:32:17 $
+ * Changed by $Author: rickd $
+ *-----------------------------------------------------------------------------
+ * $Log: pmcc4_drv.c,v $
+ * Revision 3.1  2007/08/15 23:32:17  rickd
+ * Use 'if 0' instead of GNU comment delimeter to avoid line wrap induced compiler errors.
+ *
+ * Revision 3.0  2007/08/15 22:19:55  rickd
+ * Correct sizeof() castings and pi->regram to support 64bit compatibility.
+ *
+ * Revision 2.10  2006/04/21 00:56:40  rickd
+ * workqueue files now prefixed with <sbecom> prefix.
+ *
+ * Revision 2.9  2005/11/01 19:22:49  rickd
+ * Add sanity checks against max_port for ioctl functions.
+ *
+ * Revision 2.8  2005/10/27 18:59:25  rickd
+ * Code cleanup.  Default channel config to HDLC_FCS16.
+ *
+ * Revision 2.7  2005/10/18 18:16:30  rickd
+ * Further NCOMM code repairs - (1) interrupt matrix usage inconsistant
+ * for indexing into nciInterrupt[][], code missing double parameters.
+ * (2) check input of ncomm interrupt registration cardID for correct
+ * boundary values.
+ *
+ * Revision 2.6  2005/10/17 23:55:28  rickd
+ * Initial port of NCOMM support patches from original work found
+ * in pmc_c4t1e1 as updated by NCOMM.  Ref: CONFIG_SBE_PMCC4_NCOMM.
+ * Corrected NCOMMs wanpmcC4T1E1_getBaseAddress() to correctly handle
+ * multiple boards.
+ *
+ * Revision 2.5  2005/10/13 23:01:28  rickd
+ * Correct panic for illegal address reference w/in get_brdinfo on
+ * first_if/last_if name acquistion under Linux 2.6
+ *
+ * Revision 2.4  2005/10/13 21:20:19  rickd
+ * Correction of c4_cleanup() wherein next should be acquired before
+ * ci_t structure is free'd.
+ *
+ * Revision 2.3  2005/10/13 19:20:10  rickd
+ * Correct driver removal cleanup code for multiple boards.
+ *
+ * Revision 2.2  2005/10/11 18:34:04  rickd
+ * New routine added to determine number of ports (comets) on board.
+ *
+ * Revision 2.1  2005/10/05 00:48:13  rickd
+ * Add some RX activation trace code.
+ *
+ * Revision 2.0  2005/09/28 00:10:06  rickd
+ * Implement 2.6 workqueue for TX/RX restart.  Correction to
+ * hardware register boundary checks allows expanded access of MUSYCC.
+ * Implement new musycc reg&bits namings.
+ *
+ *-----------------------------------------------------------------------------
  */
+
+char        OSSIid_pmcc4_drvc[] =
+"@(#)pmcc4_drv.c - $Revision: 3.1 $   (c) Copyright 2002-2007 One Stop Systems, Inc.";
 
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
+#if defined (__FreeBSD__) || defined (__NetBSD__)
+#include <sys/param.h>
+#include <sys/systm.h>
+#include <sys/errno.h>
+#else
 #include <linux/types.h>
 #include "pmcc4_sysdep.h"
 #include <linux/errno.h>
@@ -28,7 +97,8 @@
 #include <linux/sched.h>        /* include for timer */
 #include <linux/timer.h>        /* include for timer */
 #include <linux/hdlc.h>
-#include <linux/io.h>
+#include <asm/io.h>
+#endif
 
 #include "sbecom_inline_linux.h"
 #include "libsbew.h"
@@ -38,6 +108,13 @@
 #include "musycc.h"
 #include "comet.h"
 #include "sbe_bid.h"
+
+#ifdef SBE_INCLUDE_SYMBOLS
+#define STATIC
+#else
+#define STATIC  static
+#endif
+
 
 #define KERN_WARN KERN_WARNING
 
@@ -58,9 +135,9 @@ void        musycc_serv_req (mpi_t *, u_int32_t);
 void        musycc_update_timeslots (mpi_t *);
 
 extern void musycc_update_tx_thp (mch_t *);
-extern int  cxt1e1_log_level;
-extern int  cxt1e1_max_mru;
-extern int  cxt1e1_max_mtu;
+extern int  log_level;
+extern int  max_mru;
+extern int  max_mtu;
 extern int  max_rxdesc_used, max_rxdesc_default;
 extern int  max_txdesc_used, max_txdesc_default;
 
@@ -70,7 +147,7 @@ extern void *memset (void *s, int c, size_t n);
 #endif
 
 int         drvr_state = SBE_DRVR_INIT;
-ci_t       *c4_list = NULL;
+ci_t       *c4_list = 0;
 ci_t       *CI;                 /* dummy pointer to board ZEROE's data -
                                  * DEBUG USAGE */
 
@@ -91,12 +168,12 @@ sbecom_set_loglevel (int d)
                                                          * for card 0 only */
     } else
     {
-        if (cxt1e1_log_level != d)
+        if (log_level != d)
         {
-            pr_info("log level changed from %d to %d\n", cxt1e1_log_level, d);
-            cxt1e1_log_level = d;          /* set new */
+            pr_info("log level changed from %d to %d\n", log_level, d);
+            log_level = d;          /* set new */
         } else
-            pr_info("log level is %d\n", cxt1e1_log_level);
+            pr_info("log level is %d\n", log_level);
     }
 }
 
@@ -116,10 +193,10 @@ c4_find_chan (int channum)
                 {
                     if ((ch->state != UNASSIGNED) &&
                         (ch->channum == channum))
-                        return ch;
+                        return (ch);
                 }
             }
-    return NULL;
+    return 0;
 }
 
 
@@ -145,7 +222,7 @@ c4_new (void *hi)
         pr_warning("failed CI malloc, size %u.\n",
                    (unsigned int) sizeof (ci_t));
 
-    if (!CI)
+    if (CI == 0)
         CI = ci;                    /* DEBUG, only board 0 usage */
     return ci;
 }
@@ -186,7 +263,7 @@ c4_new (void *hi)
 #define COMET_LBCMD_READ  0x80  /* read only (do not set, return read value) */
 
 void
-checkPorts (ci_t *ci)
+checkPorts (ci_t * ci)
 {
 #ifndef CONFIG_SBE_PMCC4_NCOMM
     /*
@@ -194,7 +271,7 @@ checkPorts (ci_t *ci)
      * alarms conflicts with NCOMM's interrupt servicing implementation.
      */
 
-    struct s_comet_reg    *comet;
+    comet_t    *comet;
     volatile u_int32_t value;
     u_int32_t   copyVal, LEDval;
 
@@ -436,7 +513,7 @@ checkPorts (ci_t *ci)
             if ((value == 0x1c) || (value == 0x19) || (value == 0x12))
                 c4_loop_port (ci, portnum, COMET_MDIAG_LBOFF);  /* take port out of any
                                                                  * loopbk mode */
-            if (cxt1e1_log_level >= LOG_DEBUG)
+            if (log_level >= LOG_DEBUG)
                 if (value != 0x3f)
                     pr_warning("%s: BOC value = %x on Port %d\n",
                                ci->devname, value, portnum);
@@ -451,12 +528,12 @@ checkPorts (ci_t *ci)
 }
 
 
-static void
-c4_watchdog (ci_t *ci)
+STATIC void
+c4_watchdog (ci_t * ci)
 {
     if (drvr_state != SBE_DRVR_AVAILABLE)
     {
-        if (cxt1e1_log_level >= LOG_MONITOR)
+        if (log_level >= LOG_MONITOR)
             pr_info("drvr not available (%x)\n", drvr_state);
         return;
     }
@@ -505,9 +582,9 @@ c4_cleanup (void)
  */
 
 int
-c4_get_portcfg (ci_t *ci)
+c4_get_portcfg (ci_t * ci)
 {
-    struct s_comet_reg    *comet;
+    comet_t    *comet;
     int         portnum, mask;
     u_int32_t   wdata, rdata;
 
@@ -529,7 +606,7 @@ c4_get_portcfg (ci_t *ci)
 /* nothing herein should generate interrupts */
 
 status_t    __init
-c4_init (ci_t *ci, u_char *func0, u_char *func1)
+c4_init (ci_t * ci, u_char *func0, u_char *func1)
 {
     mpi_t      *pi;
     mch_t      *ch;
@@ -561,7 +638,7 @@ c4_init (ci_t *ci, u_char *func0, u_char *func1)
         for (portnum = 0; portnum < MUSYCC_NPORTS; portnum++)
         {
             pi = &ci->port[portnum];
-            pi->cometbase = (struct s_comet_reg *) ((u_int32_t *) (func1 + COMET_OFFSET (portnum)));
+            pi->cometbase = (comet_t *) ((u_int32_t *) (func1 + COMET_OFFSET (portnum)));
             pi->reg = (struct musycc_globalr *) ((u_char *) ci->reg + (portnum * 0x800));
             pi->portnum = portnum;
             pi->p.portnum = portnum;
@@ -663,7 +740,7 @@ c4_init (ci_t *ci, u_char *func0, u_char *func1)
 /* better be fully setup to handle interrupts when you call this */
 
 status_t    __init
-c4_init2 (ci_t *ci)
+c4_init2 (ci_t * ci)
 {
     status_t    ret;
 
@@ -691,9 +768,9 @@ c4_init2 (ci_t *ci)
 /* This function sets the loopback mode (or clears it, as the case may be). */
 
 int
-c4_loop_port (ci_t *ci, int portnum, u_int8_t cmd)
+c4_loop_port (ci_t * ci, int portnum, u_int8_t cmd)
 {
-    struct s_comet_reg    *comet;
+    comet_t    *comet;
     volatile u_int32_t loopValue;
 
     comet = ci->port[portnum].cometbase;
@@ -717,19 +794,19 @@ c4_loop_port (ci_t *ci, int portnum, u_int8_t cmd)
         }
 
         pci_write_32 ((u_int32_t *) &comet->mdiag, cmd);
-        if (cxt1e1_log_level >= LOG_WARN)
+        if (log_level >= LOG_WARN)
             pr_info("%s: loopback mode changed to %2x from %2x on Port %d\n",
                     ci->devname, cmd, loopValue, portnum);
         loopValue = pci_read_32 ((u_int32_t *) &comet->mdiag) & COMET_MDIAG_LBMASK;
         if (loopValue != cmd)
         {
-            if (cxt1e1_log_level >= LOG_ERROR)
+            if (log_level >= LOG_ERROR)
                 pr_info("%s: write to loop register failed, unknown state for Port %d\n",
                         ci->devname, portnum);
         }
     } else
     {
-        if (cxt1e1_log_level >= LOG_WARN)
+        if (log_level >= LOG_WARN)
             pr_info("%s: loopback already in that mode (%2x)\n",
                     ci->devname, loopValue);
     }
@@ -750,9 +827,9 @@ c4_loop_port (ci_t *ci, int portnum, u_int8_t cmd)
  */
 
 status_t
-c4_frame_rw (ci_t *ci, struct sbecom_port_param *pp)
+c4_frame_rw (ci_t * ci, struct sbecom_port_param * pp)
 {
-    struct s_comet_reg    *comet;
+    comet_t    *comet;
     volatile u_int32_t data;
 
     if (pp->portnum >= ci->max_port)/* sanity check */
@@ -789,7 +866,7 @@ c4_frame_rw (ci_t *ci, struct sbecom_port_param *pp)
  */
 
 status_t
-c4_pld_rw (ci_t *ci, struct sbecom_port_param *pp)
+c4_pld_rw (ci_t * ci, struct sbecom_port_param * pp)
 {
     volatile u_int32_t *regaddr;
     volatile u_int32_t data;
@@ -827,11 +904,11 @@ c4_pld_rw (ci_t *ci, struct sbecom_port_param *pp)
  */
 
 status_t
-c4_musycc_rw (ci_t *ci, struct c4_musycc_param *mcp)
+c4_musycc_rw (ci_t * ci, struct c4_musycc_param * mcp)
 {
     mpi_t      *pi;
     volatile u_int32_t *dph;    /* hardware implemented register */
-    u_int32_t *dpr = NULL;	/* RAM image of registers for group command
+    u_int32_t  *dpr = 0;        /* RAM image of registers for group command
                                  * usage */
     int         offset = mcp->offset % 0x800;   /* group relative address
                                                  * offset, mcp->portnum is
@@ -891,7 +968,7 @@ c4_musycc_rw (ci_t *ci, struct c4_musycc_param *mcp)
 }
 
 status_t
-c4_get_port (ci_t *ci, int portnum)
+c4_get_port (ci_t * ci, int portnum)
 {
     if (portnum >= ci->max_port)    /* sanity check */
         return ENXIO;
@@ -906,7 +983,7 @@ c4_get_port (ci_t *ci, int portnum)
 }
 
 status_t
-c4_set_port (ci_t *ci, int portnum)
+c4_set_port (ci_t * ci, int portnum)
 {
     mpi_t      *pi;
     struct sbecom_port_param *pp;
@@ -920,7 +997,7 @@ c4_set_port (ci_t *ci, int portnum)
     pi = &ci->port[portnum];
     pp = &ci->port[portnum].p;
     e1mode = IS_FRAME_ANY_E1 (pp->port_mode);
-    if (cxt1e1_log_level >= LOG_MONITOR2)
+    if (log_level >= LOG_MONITOR2)
     {
         pr_info("%s: c4_set_port[%d]:  entered, e1mode = %x, openchans %d.\n",
                 ci->devname,
@@ -935,7 +1012,7 @@ c4_set_port (ci_t *ci, int portnum)
 
         if ((ret = c4_wq_port_init (pi)))       /* create/init
                                                  * workqueue_struct */
-            return ret;
+            return (ret);
     }
 
     init_comet (ci, pi->cometbase, pp->port_mode, 1 /* clockmaster == true */ , pp->portP);
@@ -970,7 +1047,7 @@ c4_set_port (ci_t *ci, int portnum)
                                 MUSYCC_PCD_RXDATA_RISING);
 
     /* Message length descriptor */
-       pi->regram->mld = __constant_cpu_to_le32 (cxt1e1_max_mru | (cxt1e1_max_mru << 16));
+    pi->regram->mld = __constant_cpu_to_le32 (max_mru | (max_mru << 16));
 
     /* tsm algorithm */
     for (i = 0; i < 32; i++)
@@ -1011,7 +1088,7 @@ c4_set_port (ci_t *ci, int portnum)
 unsigned int max_int = 0;
 
 status_t
-c4_new_chan (ci_t *ci, int portnum, int channum, void *user)
+c4_new_chan (ci_t * ci, int portnum, int channum, void *user)
 {
     mpi_t      *pi;
     mch_t      *ch;
@@ -1060,7 +1137,7 @@ c4_new_chan (ci_t *ci, int portnum, int channum, void *user)
     }
 
     /* save off interface assignments which bound a board */
-    if (!ci->first_if)		/* first channel registered is assumed to
+    if (ci->first_if == 0)          /* first channel registered is assumed to
                                      * be the lowest channel */
     {
         ci->first_if = ci->last_if = user;
@@ -1104,7 +1181,7 @@ c4_del_chan_stats (int channum)
 
 
 status_t
-c4_set_chan (int channum, struct sbecom_chan_param *p)
+c4_set_chan (int channum, struct sbecom_chan_param * p)
 {
     mch_t      *ch;
     int         i, x = 0;
@@ -1155,7 +1232,7 @@ c4_set_chan (int channum, struct sbecom_chan_param *p)
 
 
 status_t
-c4_get_chan (int channum, struct sbecom_chan_param *p)
+c4_get_chan (int channum, struct sbecom_chan_param * p)
 {
     mch_t      *ch;
 
@@ -1166,7 +1243,7 @@ c4_get_chan (int channum, struct sbecom_chan_param *p)
 }
 
 status_t
-c4_get_chan_stats (int channum, struct sbecom_chan_stats *p)
+c4_get_chan_stats (int channum, struct sbecom_chan_stats * p)
 {
     mch_t      *ch;
 
@@ -1177,8 +1254,8 @@ c4_get_chan_stats (int channum, struct sbecom_chan_stats *p)
     return 0;
 }
 
-static int
-c4_fifo_alloc (mpi_t *pi, int chan, int *len)
+STATIC int
+c4_fifo_alloc (mpi_t * pi, int chan, int *len)
 {
     int         i, l = 0, start = 0, max = 0, maxstart = 0;
 
@@ -1201,12 +1278,12 @@ c4_fifo_alloc (mpi_t *pi, int chan, int *len)
     }
     if (max != *len)
     {
-        if (cxt1e1_log_level >= LOG_WARN)
+        if (log_level >= LOG_WARN)
             pr_info("%s: wanted to allocate %d fifo space, but got only %d\n",
                     pi->up->devname, *len, max);
         *len = max;
     }
-    if (cxt1e1_log_level >= LOG_DEBUG)
+    if (log_level >= LOG_DEBUG)
         pr_info("%s: allocated %d fifo at %d for channel %d/%d\n",
                 pi->up->devname, max, start, chan, pi->p.portnum);
     for (i = maxstart; i < (maxstart + max); i++)
@@ -1215,11 +1292,11 @@ c4_fifo_alloc (mpi_t *pi, int chan, int *len)
 }
 
 void
-c4_fifo_free (mpi_t *pi, int chan)
+c4_fifo_free (mpi_t * pi, int chan)
 {
     int         i;
 
-    if (cxt1e1_log_level >= LOG_DEBUG)
+    if (log_level >= LOG_DEBUG)
         pr_info("%s: deallocated fifo for channel %d/%d\n",
                 pi->up->devname, chan, pi->p.portnum);
     for (i = 0; i < 32; i++)
@@ -1229,7 +1306,7 @@ c4_fifo_free (mpi_t *pi, int chan)
 
 
 status_t
-c4_chan_up (ci_t *ci, int channum)
+c4_chan_up (ci_t * ci, int channum)
 {
     mpi_t      *pi;
     mch_t      *ch;
@@ -1244,7 +1321,7 @@ c4_chan_up (ci_t *ci, int channum)
         return ENOENT;
     if (ch->state == UP)
     {
-        if (cxt1e1_log_level >= LOG_MONITOR)
+        if (log_level >= LOG_MONITOR)
             pr_info("%s: channel already UP, graceful early exit\n",
                     ci->devname);
         return 0;
@@ -1257,7 +1334,7 @@ c4_chan_up (ci_t *ci, int channum)
     {
         if (ch->p.bitmask[i] & pi->tsm[i])
         {
-            if (1 || cxt1e1_log_level >= LOG_WARN)
+            if (1 || log_level >= LOG_WARN)
             {
                 pr_info("%s: c4_chan_up[%d] EINVAL (attempt to cfg in-use or unavailable TimeSlot[%d])\n",
                         ci->devname, channum, i);
@@ -1274,7 +1351,7 @@ c4_chan_up (ci_t *ci, int channum)
     nbuf = nts / 8 ? nts / 8 : 1;
     if (!nbuf)
     {
-        /* if( cxt1e1_log_level >= LOG_WARN)  */
+        /* if( log_level >= LOG_WARN)  */
         pr_info("%s: c4_chan_up[%d] ENOBUFS (no TimeSlots assigned)\n",
                 ci->devname, channum);
         return ENOBUFS;             /* this should not happen */
@@ -1343,7 +1420,7 @@ c4_chan_up (ci_t *ci, int channum)
 
 #if 0
     /* DEBUG INFO */
-    if (cxt1e1_log_level >= LOG_MONITOR)
+    if (log_level >= LOG_MONITOR)
         pr_info("%s: mode %x rxnum %d (rxused %d def %d) txnum %d (txused %d def %d)\n",
                 ci->devname, ch->p.chan_mode,
                 rxnum, max_rxdesc_used, max_rxdesc_default,
@@ -1357,9 +1434,9 @@ c4_chan_up (ci_t *ci, int channum)
     ch->mdr = OS_kmalloc (sizeof (struct mdesc) * rxnum);
     ch->mdt = OS_kmalloc (sizeof (struct mdesc) * txnum);
     if (ch->p.chan_mode == CFG_CH_PROTO_TRANS)
-               tmp = __constant_cpu_to_le32 (cxt1e1_max_mru | EOBIRQ_ENABLE);
+        tmp = __constant_cpu_to_le32 (max_mru | EOBIRQ_ENABLE);
     else
-               tmp = __constant_cpu_to_le32 (cxt1e1_max_mru);
+        tmp = __constant_cpu_to_le32 (max_mru);
 
     for (i = 0, md = ch->mdr; i < rxnum; i++, md++)
     {
@@ -1372,11 +1449,11 @@ c4_chan_up (ci_t *ci, int channum)
         }
         md->next = cpu_to_le32 (OS_vtophys (md->snext));
 
-               if (!(m = OS_mem_token_alloc (cxt1e1_max_mru)))
+        if (!(m = OS_mem_token_alloc (max_mru)))
         {
-            if (cxt1e1_log_level >= LOG_MONITOR)
+            if (log_level >= LOG_MONITOR)
                 pr_info("%s: c4_chan_up[%d] - token alloc failure, size = %d.\n",
-                                               ci->devname, channum, cxt1e1_max_mru);
+                        ci->devname, channum, max_mru);
             goto errfree;
         }
         md->mem_token = m;
@@ -1392,7 +1469,7 @@ c4_chan_up (ci_t *ci, int channum)
         md->status = HOST_TX_OWNED; /* Host owns TX descriptor ** CODING
                                      * NOTE: HOST_TX_OWNED = 0 so no need to
                                      * byteSwap */
-        md->mem_token = NULL;
+        md->mem_token = 0;
         md->data = 0;
         if (i == (txnum - 1))
         {
@@ -1448,10 +1525,10 @@ errfree:
         OS_mem_token_free (ch->mdr[i].mem_token);
     }
     OS_kfree (ch->mdt);
-    ch->mdt = NULL;
+    ch->mdt = 0;
     ch->txd_num = 0;
     OS_kfree (ch->mdr);
-    ch->mdr = NULL;
+    ch->mdr = 0;
     ch->rxd_num = 0;
     ch->state = DOWN;
     return ENOBUFS;
@@ -1460,7 +1537,7 @@ errfree:
 /* stop the hardware from servicing & interrupting */
 
 void
-c4_stopwd (ci_t *ci)
+c4_stopwd (ci_t * ci)
 {
     OS_stop_watchdog (&ci->wd);
     SD_SEM_TAKE (&ci->sem_wdbusy, "_stop_");    /* ensure WD not running */
@@ -1469,7 +1546,7 @@ c4_stopwd (ci_t *ci)
 
 
 void
-sbecom_get_brdinfo (ci_t *ci, struct sbe_brd_info *bip, u_int8_t *bsn)
+sbecom_get_brdinfo (ci_t * ci, struct sbe_brd_info * bip, u_int8_t *bsn)
 {
     char       *np;
     u_int32_t   sn = 0;
@@ -1478,7 +1555,7 @@ sbecom_get_brdinfo (ci_t *ci, struct sbe_brd_info *bip, u_int8_t *bsn)
     bip->brdno = ci->brdno;         /* our board number */
     bip->brd_id = ci->brd_id;
     bip->brd_hdw_id = ci->hdw_bid;
-    bip->brd_chan_cnt = MUSYCC_NCHANS *ci->max_port;   /* number of channels
+    bip->brd_chan_cnt = MUSYCC_NCHANS * ci->max_port;   /* number of channels
                                                          * being used */
     bip->brd_port_cnt = ci->max_port;   /* number of ports being used */
     bip->brd_pci_speed = BINFO_PCI_SPEED_unk;   /* PCI speed not yet
@@ -1528,7 +1605,7 @@ sbecom_get_brdinfo (ci_t *ci, struct sbe_brd_info *bip, u_int8_t *bsn)
 
 
 status_t
-c4_get_iidinfo (ci_t *ci, struct sbe_iid_info *iip)
+c4_get_iidinfo (ci_t * ci, struct sbe_iid_info * iip)
 {
     struct net_device *dev;
     char       *np;
@@ -1538,7 +1615,6 @@ c4_get_iidinfo (ci_t *ci, struct sbe_iid_info *iip)
 
     np = dev->name;
     strncpy (iip->iname, np, CHNM_STRLEN - 1);
-    iip->iname[CHNM_STRLEN - 1] = '\0';
     return 0;
 }
 
@@ -1617,7 +1693,7 @@ wanpmcC4T1E1_getBaseAddress (int cardID, int deviceID)
         }
         ci = ci->next;              /* next board, if any */
     }
-    return base;
+    return (base);
 }
 
 #endif                          /*** CONFIG_SBE_PMCC4_NCOMM ***/

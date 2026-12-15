@@ -18,10 +18,7 @@
 
 #include <net/flow.h>
 #include <linux/seq_file.h>
-#include <linux/rcupdate.h>
 #include <net/fib_rules.h>
-#include <net/inetpeer.h>
-#include <linux/percpu.h>
 
 struct fib_config {
 	u8			fc_dst_len;
@@ -47,47 +44,22 @@ struct fib_config {
  };
 
 struct fib_info;
-struct rtable;
-
-struct fib_nh_exception {
-	struct fib_nh_exception __rcu	*fnhe_next;
-	int				fnhe_genid;
-	__be32				fnhe_daddr;
-	u32				fnhe_pmtu;
-	__be32				fnhe_gw;
-	unsigned long			fnhe_expires;
-	struct rtable __rcu		*fnhe_rth_input;
-	struct rtable __rcu		*fnhe_rth_output;
-	unsigned long			fnhe_stamp;
-};
-
-struct fnhe_hash_bucket {
-	struct fib_nh_exception __rcu	*chain;
-};
-
-#define FNHE_HASH_SIZE		2048
-#define FNHE_RECLAIM_DEPTH	5
 
 struct fib_nh {
 	struct net_device	*nh_dev;
 	struct hlist_node	nh_hash;
 	struct fib_info		*nh_parent;
-	unsigned int		nh_flags;
+	unsigned		nh_flags;
 	unsigned char		nh_scope;
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 	int			nh_weight;
 	int			nh_power;
 #endif
-#ifdef CONFIG_IP_ROUTE_CLASSID
+#ifdef CONFIG_NET_CLS_ROUTE
 	__u32			nh_tclassid;
 #endif
 	int			nh_oif;
 	__be32			nh_gw;
-	__be32			nh_saddr;
-	int			nh_saddr_genid;
-	struct rtable __rcu * __percpu *nh_pcpu_rth_output;
-	struct rtable __rcu	*nh_rth_input;
-	struct fnhe_hash_bucket	*nh_exceptions;
 };
 
 /*
@@ -100,14 +72,12 @@ struct fib_info {
 	struct net		*fib_net;
 	int			fib_treeref;
 	atomic_t		fib_clntref;
-	unsigned int		fib_flags;
-	unsigned char		fib_dead;
-	unsigned char		fib_protocol;
-	unsigned char		fib_scope;
-	unsigned char		fib_type;
+	int			fib_dead;
+	unsigned		fib_flags;
+	int			fib_protocol;
 	__be32			fib_prefsrc;
 	u32			fib_priority;
-	u32			*fib_metrics;
+	u32			fib_metrics[RTAX_MAX];
 #define fib_mtu fib_metrics[RTAX_MTU-1]
 #define fib_window fib_metrics[RTAX_WINDOW-1]
 #define fib_rtt fib_metrics[RTAX_RTT-1]
@@ -116,7 +86,6 @@ struct fib_info {
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
 	int			fib_power;
 #endif
-	struct rcu_head		rcu;
 	struct fib_nh		fib_nh[0];
 #define fib_dev		fib_nh[0].nh_dev
 };
@@ -126,16 +95,15 @@ struct fib_info {
 struct fib_rule;
 #endif
 
-struct fib_table;
 struct fib_result {
 	unsigned char	prefixlen;
 	unsigned char	nh_sel;
 	unsigned char	type;
 	unsigned char	scope;
-	u32		tclassid;
 	struct fib_info *fi;
-	struct fib_table *table;
-	struct list_head *fa_head;
+#ifdef CONFIG_IP_MULTIPLE_TABLES
+	struct fib_rule	*r;
+#endif
 };
 
 struct fib_result_nl {
@@ -154,48 +122,41 @@ struct fib_result_nl {
 };
 
 #ifdef CONFIG_IP_ROUTE_MULTIPATH
+
 #define FIB_RES_NH(res)		((res).fi->fib_nh[(res).nh_sel])
+
+#define FIB_TABLE_HASHSZ 2
+
 #else /* CONFIG_IP_ROUTE_MULTIPATH */
+
 #define FIB_RES_NH(res)		((res).fi->fib_nh[0])
+
+#define FIB_TABLE_HASHSZ 256
+
 #endif /* CONFIG_IP_ROUTE_MULTIPATH */
 
-#ifdef CONFIG_IP_MULTIPLE_TABLES
-#define FIB_TABLE_HASHSZ 256
-#else
-#define FIB_TABLE_HASHSZ 2
-#endif
-
-__be32 fib_info_update_nh_saddr(struct net *net, struct fib_nh *nh);
-
-#define FIB_RES_SADDR(net, res)				\
-	((FIB_RES_NH(res).nh_saddr_genid ==		\
-	  atomic_read(&(net)->ipv4.dev_addr_genid)) ?	\
-	 FIB_RES_NH(res).nh_saddr :			\
-	 fib_info_update_nh_saddr((net), &FIB_RES_NH(res)))
+#define FIB_RES_PREFSRC(res)		((res).fi->fib_prefsrc ? : __fib_res_prefsrc(&res))
 #define FIB_RES_GW(res)			(FIB_RES_NH(res).nh_gw)
 #define FIB_RES_DEV(res)		(FIB_RES_NH(res).nh_dev)
 #define FIB_RES_OIF(res)		(FIB_RES_NH(res).nh_oif)
 
-#define FIB_RES_PREFSRC(net, res)	((res).fi->fib_prefsrc ? : \
-					 FIB_RES_SADDR(net, res))
-
 struct fib_table {
-	struct hlist_node	tb_hlist;
-	u32			tb_id;
-	int			tb_default;
-	int			tb_num_default;
-	unsigned long		tb_data[0];
+	struct hlist_node tb_hlist;
+	u32		tb_id;
+	int		tb_default;
+	unsigned char	tb_data[0];
 };
 
-int fib_table_lookup(struct fib_table *tb, const struct flowi4 *flp,
-		     struct fib_result *res, int fib_flags);
-int fib_table_insert(struct fib_table *, struct fib_config *);
-int fib_table_delete(struct fib_table *, struct fib_config *);
-int fib_table_dump(struct fib_table *table, struct sk_buff *skb,
-		   struct netlink_callback *cb);
-int fib_table_flush(struct fib_table *table);
-void fib_free_table(struct fib_table *tb);
-
+extern int fib_table_lookup(struct fib_table *tb, const struct flowi *flp,
+			    struct fib_result *res);
+extern int fib_table_insert(struct fib_table *, struct fib_config *);
+extern int fib_table_delete(struct fib_table *, struct fib_config *);
+extern int fib_table_dump(struct fib_table *table, struct sk_buff *skb,
+			  struct netlink_callback *cb);
+extern int fib_table_flush(struct fib_table *table);
+extern void fib_table_select_default(struct fib_table *table,
+				     const struct flowi *flp,
+				     struct fib_result *res);
 
 
 #ifndef CONFIG_IP_MULTIPLE_TABLES
@@ -218,94 +179,66 @@ static inline struct fib_table *fib_new_table(struct net *net, u32 id)
 	return fib_get_table(net, id);
 }
 
-static inline int fib_lookup(struct net *net, const struct flowi4 *flp,
+static inline int fib_lookup(struct net *net, const struct flowi *flp,
 			     struct fib_result *res)
 {
 	struct fib_table *table;
 
 	table = fib_get_table(net, RT_TABLE_LOCAL);
-	if (!fib_table_lookup(table, flp, res, FIB_LOOKUP_NOREF))
+	if (!fib_table_lookup(table, flp, res))
 		return 0;
 
 	table = fib_get_table(net, RT_TABLE_MAIN);
-	if (!fib_table_lookup(table, flp, res, FIB_LOOKUP_NOREF))
+	if (!fib_table_lookup(table, flp, res))
 		return 0;
 	return -ENETUNREACH;
 }
 
 #else /* CONFIG_IP_MULTIPLE_TABLES */
-int __net_init fib4_rules_init(struct net *net);
-void __net_exit fib4_rules_exit(struct net *net);
+extern int __net_init fib4_rules_init(struct net *net);
+extern void __net_exit fib4_rules_exit(struct net *net);
 
-struct fib_table *fib_new_table(struct net *net, u32 id);
-struct fib_table *fib_get_table(struct net *net, u32 id);
+#ifdef CONFIG_NET_CLS_ROUTE
+extern u32 fib_rules_tclass(struct fib_result *res);
+#endif
 
-int __fib_lookup(struct net *net, struct flowi4 *flp, struct fib_result *res);
+extern int fib_lookup(struct net *n, struct flowi *flp, struct fib_result *res);
 
-static inline int fib_lookup(struct net *net, struct flowi4 *flp,
-			     struct fib_result *res)
-{
-	if (!net->ipv4.fib_has_custom_rules) {
-		res->tclassid = 0;
-		if (net->ipv4.fib_local &&
-		    !fib_table_lookup(net->ipv4.fib_local, flp, res,
-				      FIB_LOOKUP_NOREF))
-			return 0;
-		if (net->ipv4.fib_main &&
-		    !fib_table_lookup(net->ipv4.fib_main, flp, res,
-				      FIB_LOOKUP_NOREF))
-			return 0;
-		if (net->ipv4.fib_default &&
-		    !fib_table_lookup(net->ipv4.fib_default, flp, res,
-				      FIB_LOOKUP_NOREF))
-			return 0;
-		return -ENETUNREACH;
-	}
-	return __fib_lookup(net, flp, res);
-}
+extern struct fib_table *fib_new_table(struct net *net, u32 id);
+extern struct fib_table *fib_get_table(struct net *net, u32 id);
 
 #endif /* CONFIG_IP_MULTIPLE_TABLES */
 
 /* Exported by fib_frontend.c */
 extern const struct nla_policy rtm_ipv4_policy[];
-void ip_fib_init(void);
-__be32 fib_compute_spec_dst(struct sk_buff *skb);
-int fib_validate_source(struct sk_buff *skb, __be32 src, __be32 dst,
-			u8 tos, int oif, struct net_device *dev,
-			struct in_device *idev, u32 *itag);
-void fib_select_default(struct fib_result *res);
-#ifdef CONFIG_IP_ROUTE_CLASSID
-static inline int fib_num_tclassid_users(struct net *net)
-{
-	return net->ipv4.fib_num_tclassid_users;
-}
-#else
-static inline int fib_num_tclassid_users(struct net *net)
-{
-	return 0;
-}
-#endif
+extern void		ip_fib_init(void);
+extern int fib_validate_source(__be32 src, __be32 dst, u8 tos, int oif,
+			       struct net_device *dev, __be32 *spec_dst,
+			       u32 *itag, u32 mark);
+extern void fib_select_default(struct net *net, const struct flowi *flp,
+			       struct fib_result *res);
 
 /* Exported by fib_semantics.c */
-int ip_fib_check_default(__be32 gw, struct net_device *dev);
-int fib_sync_down_dev(struct net_device *dev, int force);
-int fib_sync_down_addr(struct net *net, __be32 local);
-int fib_sync_up(struct net_device *dev);
-void fib_select_multipath(struct fib_result *res);
+extern int ip_fib_check_default(__be32 gw, struct net_device *dev);
+extern int fib_sync_down_dev(struct net_device *dev, int force);
+extern int fib_sync_down_addr(struct net *net, __be32 local);
+extern int fib_sync_up(struct net_device *dev);
+extern __be32  __fib_res_prefsrc(struct fib_result *res);
+extern void fib_select_multipath(const struct flowi *flp, struct fib_result *res);
 
-/* Exported by fib_trie.c */
-void fib_trie_init(void);
-struct fib_table *fib_trie_table(u32 id);
+/* Exported by fib_{hash|trie}.c */
+extern void fib_hash_init(void);
+extern struct fib_table *fib_hash_table(u32 id);
 
-static inline void fib_combine_itag(u32 *itag, const struct fib_result *res)
+static inline void fib_combine_itag(u32 *itag, struct fib_result *res)
 {
-#ifdef CONFIG_IP_ROUTE_CLASSID
+#ifdef CONFIG_NET_CLS_ROUTE
 #ifdef CONFIG_IP_MULTIPLE_TABLES
 	u32 rtag;
 #endif
 	*itag = FIB_RES_NH(*res).nh_tclassid<<16;
 #ifdef CONFIG_IP_MULTIPLE_TABLES
-	rtag = res->tclassid;
+	rtag = fib_rules_tclass(res);
 	if (*itag == 0)
 		*itag = (rtag<<16);
 	*itag |= (rtag>>16);
@@ -313,7 +246,7 @@ static inline void fib_combine_itag(u32 *itag, const struct fib_result *res)
 #endif
 }
 
-void free_fib_info(struct fib_info *fi);
+extern void free_fib_info(struct fib_info *fi);
 
 static inline void fib_info_put(struct fib_info *fi)
 {
@@ -321,9 +254,19 @@ static inline void fib_info_put(struct fib_info *fi)
 		free_fib_info(fi);
 }
 
+static inline void fib_res_put(struct fib_result *res)
+{
+	if (res->fi)
+		fib_info_put(res->fi);
+#ifdef CONFIG_IP_MULTIPLE_TABLES
+	if (res->r)
+		fib_rule_put(res->r);
+#endif
+}
+
 #ifdef CONFIG_PROC_FS
-int __net_init fib_proc_init(struct net *net);
-void __net_exit fib_proc_exit(struct net *net);
+extern int __net_init  fib_proc_init(struct net *net);
+extern void __net_exit fib_proc_exit(struct net *net);
 #else
 static inline int fib_proc_init(struct net *net)
 {

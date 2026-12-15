@@ -12,21 +12,17 @@
  * published by the Free Software Foundation.
  */
 
-/*
- * NOTE: Code in this file is not used when booting with Device Tree support.
- */
-
 #include <linux/kernel.h>
-#include <linux/syscore_ops.h>
+#include <linux/sysdev.h>
 #include <linux/interrupt.h>
 #include <linux/serial_core.h>
 #include <linux/irq.h>
 #include <linux/io.h>
-#include <linux/of.h>
 
 #include <mach/map.h>
 
 #include <plat/regs-serial.h>
+#include <plat/regs-timer.h>
 #include <mach/regs-gpio.h>
 #include <plat/cpu.h>
 #include <plat/pm.h>
@@ -47,6 +43,7 @@ static struct sleep_save irq_save[] = {
 	SAVE_ITEM(S3C64XX_EINT0FLTCON2),
 	SAVE_ITEM(S3C64XX_EINT0FLTCON3),
 	SAVE_ITEM(S3C64XX_EINT0MASK),
+	SAVE_ITEM(S3C64XX_TINT_CSTAT),
 };
 
 static struct irq_grp_save {
@@ -57,7 +54,7 @@ static struct irq_grp_save {
 
 static u32 irq_uart_mask[CONFIG_SERIAL_SAMSUNG_UARTS];
 
-static int s3c64xx_irq_pm_suspend(void)
+static int s3c64xx_irq_pm_suspend(struct sys_device *dev, pm_message_t state)
 {
 	struct irq_grp_save *grp = eint_grp_save;
 	int i;
@@ -78,7 +75,7 @@ static int s3c64xx_irq_pm_suspend(void)
 	return 0;
 }
 
-static void s3c64xx_irq_pm_resume(void)
+static int s3c64xx_irq_pm_resume(struct sys_device *dev)
 {
 	struct irq_grp_save *grp = eint_grp_save;
 	int i;
@@ -97,22 +94,18 @@ static void s3c64xx_irq_pm_resume(void)
 	}
 
 	S3C_PMDBG("%s: IRQ configuration restored\n", __func__);
+	return 0;
 }
 
-static struct syscore_ops s3c64xx_irq_syscore_ops = {
+static struct sysdev_driver s3c64xx_irq_driver = {
 	.suspend = s3c64xx_irq_pm_suspend,
 	.resume	 = s3c64xx_irq_pm_resume,
 };
 
-static __init int s3c64xx_syscore_init(void)
+static int __init s3c64xx_irq_pm_init(void)
 {
-	/* Appropriate drivers (pinctrl, uart) handle this when using DT. */
-	if (of_have_populated_dt())
-		return 0;
-
-	register_syscore_ops(&s3c64xx_irq_syscore_ops);
-
-	return 0;
+	return sysdev_driver_register(&s3c64xx_sysclass, &s3c64xx_irq_driver);
 }
 
-core_initcall(s3c64xx_syscore_init);
+arch_initcall(s3c64xx_irq_pm_init);
+

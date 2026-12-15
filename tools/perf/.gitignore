@@ -1,3 +1,4 @@
+PERF-BUILD-OPTIONS
 PERF-CFLAGS
 PERF-GUI-VARS
 PERF-VERSION-FILE
@@ -13,14 +14,9 @@ perf*.html
 common-cmds.h
 perf.data
 perf.data.old
-output.svg
 perf-archive
 tags
 TAGS
 cscope*
 config.mak
 config.mak.autogen
-*-bison.*
-*-flex.*
-*.pyc
-*.pyo

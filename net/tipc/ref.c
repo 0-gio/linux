@@ -43,6 +43,7 @@
  * @lock: spinlock controlling access to object
  * @ref: reference value for object (combines instance & array index info)
  */
+
 struct reference {
 	void *object;
 	spinlock_t lock;
@@ -59,6 +60,7 @@ struct reference {
  * @index_mask: bitmask for array index portion of reference values
  * @start_mask: initial value for instance value portion of reference values
  */
+
 struct ref_table {
 	struct reference *entries;
 	u32 capacity;
@@ -87,13 +89,14 @@ struct ref_table {
  * have a reference value of 0 (although this is unlikely).
  */
 
-static struct ref_table tipc_ref_table;
+static struct ref_table tipc_ref_table = { NULL };
 
 static DEFINE_RWLOCK(ref_table_lock);
 
 /**
  * tipc_ref_table_init - create reference table for objects
  */
+
 int tipc_ref_table_init(u32 requested_size, u32 start)
 {
 	struct reference *table;
@@ -106,7 +109,9 @@ int tipc_ref_table_init(u32 requested_size, u32 start)
 		/* do nothing */ ;
 
 	/* allocate table & mark all entries as uninitialized */
-	table = vzalloc(actual_size * sizeof(struct reference));
+
+	table = __vmalloc(actual_size * sizeof(struct reference),
+			  GFP_KERNEL | __GFP_HIGHMEM | __GFP_ZERO, PAGE_KERNEL);
 	if (table == NULL)
 		return -ENOMEM;
 
@@ -124,8 +129,12 @@ int tipc_ref_table_init(u32 requested_size, u32 start)
 /**
  * tipc_ref_table_stop - destroy reference table for objects
  */
+
 void tipc_ref_table_stop(void)
 {
+	if (!tipc_ref_table.entries)
+		return;
+
 	vfree(tipc_ref_table.entries);
 	tipc_ref_table.entries = NULL;
 }
@@ -141,6 +150,7 @@ void tipc_ref_table_stop(void)
  * register a partially initialized object, without running the risk that
  * the object will be accessed before initialization is complete.
  */
+
 u32 tipc_ref_acquire(void *object, spinlock_t **lock)
 {
 	u32 index;
@@ -150,15 +160,16 @@ u32 tipc_ref_acquire(void *object, spinlock_t **lock)
 	struct reference *entry = NULL;
 
 	if (!object) {
-		pr_err("Attempt to acquire ref. to non-existent obj\n");
+		err("Attempt to acquire reference to non-existent object\n");
 		return 0;
 	}
 	if (!tipc_ref_table.entries) {
-		pr_err("Ref. table not found in acquisition attempt\n");
+		err("Reference table not found during acquisition attempt\n");
 		return 0;
 	}
 
 	/* take a free entry, if available; otherwise initialize a new entry */
+
 	write_lock_bh(&ref_table_lock);
 	if (tipc_ref_table.first_free) {
 		index = tipc_ref_table.first_free;
@@ -167,12 +178,14 @@ u32 tipc_ref_acquire(void *object, spinlock_t **lock)
 		next_plus_upper = entry->ref;
 		tipc_ref_table.first_free = next_plus_upper & index_mask;
 		ref = (next_plus_upper & ~index_mask) + index;
-	} else if (tipc_ref_table.init_point < tipc_ref_table.capacity) {
+	}
+	else if (tipc_ref_table.init_point < tipc_ref_table.capacity) {
 		index = tipc_ref_table.init_point++;
 		entry = &(tipc_ref_table.entries[index]);
 		spin_lock_init(&entry->lock);
 		ref = tipc_ref_table.start_mask + index;
-	} else {
+	}
+	else {
 		ref = 0;
 	}
 	write_unlock_bh(&ref_table_lock);
@@ -201,6 +214,7 @@ u32 tipc_ref_acquire(void *object, spinlock_t **lock)
  * Disallow future references to an object and free up the entry for re-use.
  * Note: The entry's spin_lock may still be busy after discard
  */
+
 void tipc_ref_discard(u32 ref)
 {
 	struct reference *entry;
@@ -208,7 +222,7 @@ void tipc_ref_discard(u32 ref)
 	u32 index_mask;
 
 	if (!tipc_ref_table.entries) {
-		pr_err("Ref. table not found during discard attempt\n");
+		err("Reference table not found during discard attempt\n");
 		return;
 	}
 
@@ -219,11 +233,11 @@ void tipc_ref_discard(u32 ref)
 	write_lock_bh(&ref_table_lock);
 
 	if (!entry->object) {
-		pr_err("Attempt to discard ref. to non-existent obj\n");
+		err("Attempt to discard reference to non-existent object\n");
 		goto exit;
 	}
 	if (entry->ref != ref) {
-		pr_err("Attempt to discard non-existent reference\n");
+		err("Attempt to discard non-existent reference\n");
 		goto exit;
 	}
 
@@ -231,10 +245,12 @@ void tipc_ref_discard(u32 ref)
 	 * mark entry as unused; increment instance part of entry's reference
 	 * to invalidate any subsequent references
 	 */
+
 	entry->object = NULL;
 	entry->ref = (ref & ~index_mask) + (index_mask + 1);
 
 	/* append entry to free entry list */
+
 	if (tipc_ref_table.first_free == 0)
 		tipc_ref_table.first_free = index;
 	else
@@ -248,6 +264,7 @@ exit:
 /**
  * tipc_ref_lock - lock referenced object and return pointer to it
  */
+
 void *tipc_ref_lock(u32 ref)
 {
 	if (likely(tipc_ref_table.entries)) {
@@ -265,10 +282,28 @@ void *tipc_ref_lock(u32 ref)
 	return NULL;
 }
 
+/**
+ * tipc_ref_unlock - unlock referenced object
+ */
+
+void tipc_ref_unlock(u32 ref)
+{
+	if (likely(tipc_ref_table.entries)) {
+		struct reference *entry;
+
+		entry = &tipc_ref_table.entries[ref &
+						tipc_ref_table.index_mask];
+		if (likely((entry->ref == ref) && (entry->object)))
+			spin_unlock_bh(&entry->lock);
+		else
+			err("Attempt to unlock non-existent reference\n");
+	}
+}
 
 /**
  * tipc_ref_deref - return pointer referenced object (without locking it)
  */
+
 void *tipc_ref_deref(u32 ref)
 {
 	if (likely(tipc_ref_table.entries)) {
@@ -281,3 +316,4 @@ void *tipc_ref_deref(u32 ref)
 	}
 	return NULL;
 }
+

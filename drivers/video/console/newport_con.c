@@ -6,7 +6,7 @@
  * 
  * This driver is based on sgicons.c and cons_newport.
  * 
- * Copyright (C) 1996 David S. Miller (davem@davemloft.net)
+ * Copyright (C) 1996 David S. Miller (dm@engr.sgi.com)
  * Copyright (C) 1997 Miguel de Icaza (miguel@nuclecu.unam.mx)
  */
 #include <linux/init.h>
@@ -22,14 +22,16 @@
 
 #include <asm/io.h>
 #include <asm/uaccess.h>
+#include <asm/system.h>
 #include <asm/page.h>
 #include <asm/pgtable.h>
-#include <asm/gio_device.h>
-
 #include <video/newport.h>
 
 #include <linux/linux_logo.h>
 #include <linux/font.h>
+
+
+extern unsigned long sgi_gfxaddr;
 
 #define FONT_DATA ((unsigned char *)font_vga_8x16.data)
 
@@ -297,11 +299,17 @@ static void newport_exit(void)
 		newport_set_def_font(i, NULL);
 }
 
-/* Can't be __init, do_take_over_console may call it later */
+/* Can't be __init, take_over_console may call it later */
 static const char *newport_startup(void)
 {
 	int i;
 
+	if (!sgi_gfxaddr)
+		return NULL;
+
+	if (!npregs)
+		npregs = (struct newport_regs *)/* ioremap cannot fail */
+			ioremap(sgi_gfxaddr, sizeof(struct newport_regs));
 	npregs->cset.config = NPORT_CFG_GD0;
 
 	if (newport_wait(npregs))
@@ -327,16 +335,9 @@ out_unmap:
 
 static void newport_init(struct vc_data *vc, int init)
 {
-	int cols, rows;
-
-	cols = newport_xsize / 8;
-	rows = newport_ysize / 16;
+	vc->vc_cols = newport_xsize / 8;
+	vc->vc_rows = newport_ysize / 16;
 	vc->vc_can_do_color = 1;
-	if (init) {
-		vc->vc_cols = cols;
-		vc->vc_rows = rows;
-	} else
-		vc_resize(vc, cols, rows);
 }
 
 static void newport_deinit(struct vc_data *c)
@@ -742,61 +743,26 @@ const struct consw newport_con = {
 	.con_save_screen  = DUMMY
 };
 
-static int newport_probe(struct gio_device *dev,
-			 const struct gio_device_id *id)
+#ifdef MODULE
+static int __init newport_console_init(void)
 {
-	unsigned long newport_addr;
-	int err;
+	if (!sgi_gfxaddr)
+		return 0;
 
-	if (!dev->resource.start)
-		return -EINVAL;
+	if (!npregs)
+		npregs = (struct newport_regs *)/* ioremap cannot fail */
+			ioremap(sgi_gfxaddr, sizeof(struct newport_regs));
 
-	if (npregs)
-		return -EBUSY; /* we only support one Newport as console */
-
-	newport_addr = dev->resource.start + 0xF0000;
-	if (!request_mem_region(newport_addr, 0x10000, "Newport"))
-		return -ENODEV;
-
-	npregs = (struct newport_regs *)/* ioremap cannot fail */
-		ioremap(newport_addr, sizeof(struct newport_regs));
-	console_lock();
-	err = do_take_over_console(&newport_con, 0, MAX_NR_CONSOLES - 1, 1);
-	console_unlock();
-	return err;
+	return take_over_console(&newport_con, 0, MAX_NR_CONSOLES - 1, 1);
 }
+module_init(newport_console_init);
 
-static void newport_remove(struct gio_device *dev)
+static void __exit newport_console_exit(void)
 {
 	give_up_console(&newport_con);
 	iounmap((void *)npregs);
 }
-
-static struct gio_device_id newport_ids[] = {
-	{ .id = 0x7e },
-	{ .id = 0xff }
-};
-
-MODULE_ALIAS("gio:7e");
-
-static struct gio_driver newport_driver = {
-	.name = "newport",
-	.id_table = newport_ids,
-	.probe = newport_probe,
-	.remove = newport_remove,
-};
-
-int __init newport_console_init(void)
-{
-	return gio_register_driver(&newport_driver);
-}
-
-void __exit newport_console_exit(void)
-{
-	gio_unregister_driver(&newport_driver);
-}
-
-module_init(newport_console_init);
 module_exit(newport_console_exit);
+#endif
 
 MODULE_LICENSE("GPL");

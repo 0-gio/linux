@@ -36,20 +36,19 @@
 #include <linux/io.h>
 #include <linux/platform_device.h>
 #include <acpi/apei.h>
-#include <asm/mce.h>
 
 #include "apei-internal.h"
 
 #define HEST_PFX "HEST: "
 
-bool hest_disable;
+int hest_disable;
 EXPORT_SYMBOL_GPL(hest_disable);
 
 /* HEST table parsing */
 
-static struct acpi_table_hest *__read_mostly hest_tab;
+static struct acpi_table_hest *hest_tab;
 
-static const int hest_esrc_len_tab[ACPI_HEST_TYPE_RESERVED] = {
+static int hest_esrc_len_tab[ACPI_HEST_TYPE_RESERVED] = {
 	[ACPI_HEST_TYPE_IA32_CHECK] = -1,	/* need further calculation */
 	[ACPI_HEST_TYPE_IA32_CORRECTED_CHECK] = -1,
 	[ACPI_HEST_TYPE_IA32_NMI] = sizeof(struct acpi_hest_ia_nmi),
@@ -90,7 +89,7 @@ int apei_hest_parse(apei_hest_func_t func, void *data)
 	struct acpi_hest_header *hest_hdr;
 	int i, rc, len;
 
-	if (hest_disable || !hest_tab)
+	if (hest_disable)
 		return -EINVAL;
 
 	hest_hdr = (struct acpi_hest_header *)(hest_tab + 1);
@@ -122,47 +121,12 @@ int apei_hest_parse(apei_hest_func_t func, void *data)
 }
 EXPORT_SYMBOL_GPL(apei_hest_parse);
 
-/*
- * Check if firmware advertises firmware first mode. We need FF bit to be set
- * along with a set of MC banks which work in FF mode.
- */
-static int __init hest_parse_cmc(struct acpi_hest_header *hest_hdr, void *data)
-{
-#ifdef CONFIG_X86_MCE
-	int i;
-	struct acpi_hest_ia_corrected *cmc;
-	struct acpi_hest_ia_error_bank *mc_bank;
-
-	if (hest_hdr->type != ACPI_HEST_TYPE_IA32_CORRECTED_CHECK)
-		return 0;
-
-	cmc = (struct acpi_hest_ia_corrected *)hest_hdr;
-	if (!cmc->enabled)
-		return 0;
-
-	/*
-	 * We expect HEST to provide a list of MC banks that report errors
-	 * in firmware first mode. Otherwise, return non-zero value to
-	 * indicate that we are done parsing HEST.
-	 */
-	if (!(cmc->flags & ACPI_HEST_FIRMWARE_FIRST) || !cmc->num_hardware_banks)
-		return 1;
-
-	pr_info(HEST_PFX "Enabling Firmware First mode for corrected errors.\n");
-
-	mc_bank = (struct acpi_hest_ia_error_bank *)(cmc + 1);
-	for (i = 0; i < cmc->num_hardware_banks; i++, mc_bank++)
-		mce_disable_bank(mc_bank->bank_number);
-#endif
-	return 1;
-}
-
 struct ghes_arr {
 	struct platform_device **ghes_devs;
 	unsigned int count;
 };
 
-static int __init hest_parse_ghes_count(struct acpi_hest_header *hest_hdr, void *data)
+static int hest_parse_ghes_count(struct acpi_hest_header *hest_hdr, void *data)
 {
 	int *count = data;
 
@@ -171,27 +135,17 @@ static int __init hest_parse_ghes_count(struct acpi_hest_header *hest_hdr, void 
 	return 0;
 }
 
-static int __init hest_parse_ghes(struct acpi_hest_header *hest_hdr, void *data)
+static int hest_parse_ghes(struct acpi_hest_header *hest_hdr, void *data)
 {
 	struct platform_device *ghes_dev;
 	struct ghes_arr *ghes_arr = data;
-	int rc, i;
+	int rc;
 
 	if (hest_hdr->type != ACPI_HEST_TYPE_GENERIC_ERROR)
 		return 0;
 
 	if (!((struct acpi_hest_generic *)hest_hdr)->enabled)
 		return 0;
-	for (i = 0; i < ghes_arr->count; i++) {
-		struct acpi_hest_header *hdr;
-		ghes_dev = ghes_arr->ghes_devs[i];
-		hdr = *(struct acpi_hest_header **)ghes_dev->dev.platform_data;
-		if (hdr->source_id == hest_hdr->source_id) {
-			pr_warning(FW_WARN HEST_PFX "Duplicated hardware error source ID: %d.\n",
-				   hdr->source_id);
-			return -EIO;
-		}
-	}
 	ghes_dev = platform_device_alloc("GHES", hest_hdr->source_id);
 	if (!ghes_dev)
 		return -ENOMEM;
@@ -211,7 +165,7 @@ err:
 	return rc;
 }
 
-static int __init hest_ghes_dev_register(unsigned int ghes_count)
+static int hest_ghes_dev_register(unsigned int ghes_count)
 {
 	int rc, i;
 	struct ghes_arr ghes_arr;
@@ -241,42 +195,46 @@ static int __init setup_hest_disable(char *str)
 
 __setup("hest_disable", setup_hest_disable);
 
-void __init acpi_hest_init(void)
+static int __init hest_init(void)
 {
 	acpi_status status;
 	int rc = -ENODEV;
 	unsigned int ghes_count = 0;
 
+	if (acpi_disabled)
+		goto err;
+
 	if (hest_disable) {
-		pr_info(HEST_PFX "Table parsing disabled.\n");
-		return;
+		pr_info(HEST_PFX "HEST tabling parsing is disabled.\n");
+		goto err;
 	}
 
 	status = acpi_get_table(ACPI_SIG_HEST, 0,
 				(struct acpi_table_header **)&hest_tab);
-	if (status == AE_NOT_FOUND)
+	if (status == AE_NOT_FOUND) {
+		pr_info(HEST_PFX "Table is not found!\n");
 		goto err;
-	else if (ACPI_FAILURE(status)) {
+	} else if (ACPI_FAILURE(status)) {
 		const char *msg = acpi_format_exception(status);
 		pr_err(HEST_PFX "Failed to get table, %s\n", msg);
 		rc = -EINVAL;
 		goto err;
 	}
 
-	if (!acpi_disable_cmcff)
-		apei_hest_parse(hest_parse_cmc, NULL);
+	rc = apei_hest_parse(hest_parse_ghes_count, &ghes_count);
+	if (rc)
+		goto err;
 
-	if (!ghes_disable) {
-		rc = apei_hest_parse(hest_parse_ghes_count, &ghes_count);
-		if (rc)
-			goto err;
-		rc = hest_ghes_dev_register(ghes_count);
-		if (rc)
-			goto err;
-	}
+	rc = hest_ghes_dev_register(ghes_count);
+	if (rc)
+		goto err;
 
-	pr_info(HEST_PFX "Table parsing has been initialized.\n");
-	return;
+	pr_info(HEST_PFX "HEST table parsing is initialized.\n");
+
+	return 0;
 err:
 	hest_disable = 1;
+	return rc;
 }
+
+subsys_initcall(hest_init);

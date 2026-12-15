@@ -14,10 +14,9 @@
 #include <linux/kernel.h>
 #include <linux/kdebug.h>
 #include <linux/mutex.h>
-#include <linux/init.h>
 
 #include <asm/hwrpb.h>
-#include <linux/atomic.h>
+#include <asm/atomic.h>
 #include <asm/irq.h>
 #include <asm/irq_regs.h>
 #include <asm/pal.h>
@@ -83,8 +82,6 @@ struct alpha_pmu_t {
 	long pmc_left[3];
 	 /* Subroutine for allocation of PMCs.  Enforces constraints. */
 	int (*check_constraints)(struct perf_event **, unsigned long *, int);
-	/* Subroutine for checking validity of a raw event for this PMU. */
-	int (*raw_event_valid)(u64 config);
 };
 
 /*
@@ -205,12 +202,6 @@ success:
 }
 
 
-static int ev67_raw_event_valid(u64 config)
-{
-	return config >= EV67_CYCLES && config < EV67_LAST_ET;
-};
-
-
 static const struct alpha_pmu_t ev67_pmu = {
 	.event_map = ev67_perfmon_event_map,
 	.max_events = ARRAY_SIZE(ev67_perfmon_event_map),
@@ -219,8 +210,7 @@ static const struct alpha_pmu_t ev67_pmu = {
 	.pmc_count_mask = {EV67_PCTR_0_COUNT_MASK,  EV67_PCTR_1_COUNT_MASK,  0},
 	.pmc_max_period = {(1UL<<20) - 1, (1UL<<20) - 1, 0},
 	.pmc_left = {16, 4, 0},
-	.check_constraints = ev67_check_constraints,
-	.raw_event_valid = ev67_raw_event_valid,
+	.check_constraints = ev67_check_constraints
 };
 
 
@@ -317,7 +307,7 @@ again:
 			     new_raw_count) != prev_raw_count)
 		goto again;
 
-	delta = (new_raw_count - (prev_raw_count & alpha_pmu->pmc_count_mask[idx])) + ovf;
+	delta = (new_raw_count  - (prev_raw_count & alpha_pmu->pmc_count_mask[idx])) + ovf;
 
 	/* It is possible on very rare occasions that the PMC has overflowed
 	 * but the interrupt is yet to come.  Detect and fix this situation.
@@ -412,13 +402,14 @@ static void maybe_change_configuration(struct cpu_hw_events *cpuc)
 		struct hw_perf_event *hwc = &pe->hw;
 		int idx = hwc->idx;
 
-		if (cpuc->current_idx[j] == PMC_NO_INDEX) {
-			alpha_perf_event_set_period(pe, hwc, idx);
-			cpuc->current_idx[j] = idx;
+		if (cpuc->current_idx[j] != PMC_NO_INDEX) {
+			cpuc->idx_mask |= (1<<cpuc->current_idx[j]);
+			continue;
 		}
 
-		if (!(hwc->state & PERF_HES_STOPPED))
-			cpuc->idx_mask |= (1<<cpuc->current_idx[j]);
+		alpha_perf_event_set_period(pe, hwc, idx);
+		cpuc->current_idx[j] = idx;
+		cpuc->idx_mask |= (1<<cpuc->current_idx[j]);
 	}
 	cpuc->config = cpuc->event[0]->hw.config_base;
 }
@@ -429,13 +420,12 @@ static void maybe_change_configuration(struct cpu_hw_events *cpuc)
  *  - this function is called from outside this module via the pmu struct
  *    returned from perf event initialisation.
  */
-static int alpha_pmu_add(struct perf_event *event, int flags)
+static int alpha_pmu_enable(struct perf_event *event)
 {
 	struct cpu_hw_events *cpuc = &__get_cpu_var(cpu_hw_events);
-	struct hw_perf_event *hwc = &event->hw;
 	int n0;
 	int ret;
-	unsigned long irq_flags;
+	unsigned long flags;
 
 	/*
 	 * The Sparc code has the IRQ disable first followed by the perf
@@ -445,8 +435,8 @@ static int alpha_pmu_add(struct perf_event *event, int flags)
 	 * nevertheless we disable the PMCs first to enable a potential
 	 * final PMI to occur before we disable interrupts.
 	 */
-	perf_pmu_disable(event->pmu);
-	local_irq_save(irq_flags);
+	perf_disable();
+	local_irq_save(flags);
 
 	/* Default to error to be returned */
 	ret = -EAGAIN;
@@ -465,12 +455,8 @@ static int alpha_pmu_add(struct perf_event *event, int flags)
 		}
 	}
 
-	hwc->state = PERF_HES_UPTODATE;
-	if (!(flags & PERF_EF_START))
-		hwc->state |= PERF_HES_STOPPED;
-
-	local_irq_restore(irq_flags);
-	perf_pmu_enable(event->pmu);
+	local_irq_restore(flags);
+	perf_enable();
 
 	return ret;
 }
@@ -481,15 +467,15 @@ static int alpha_pmu_add(struct perf_event *event, int flags)
  *  - this function is called from outside this module via the pmu struct
  *    returned from perf event initialisation.
  */
-static void alpha_pmu_del(struct perf_event *event, int flags)
+static void alpha_pmu_disable(struct perf_event *event)
 {
 	struct cpu_hw_events *cpuc = &__get_cpu_var(cpu_hw_events);
 	struct hw_perf_event *hwc = &event->hw;
-	unsigned long irq_flags;
+	unsigned long flags;
 	int j;
 
-	perf_pmu_disable(event->pmu);
-	local_irq_save(irq_flags);
+	perf_disable();
+	local_irq_save(flags);
 
 	for (j = 0; j < cpuc->n_events; j++) {
 		if (event == cpuc->event[j]) {
@@ -515,8 +501,8 @@ static void alpha_pmu_del(struct perf_event *event, int flags)
 		}
 	}
 
-	local_irq_restore(irq_flags);
-	perf_pmu_enable(event->pmu);
+	local_irq_restore(flags);
+	perf_enable();
 }
 
 
@@ -528,44 +514,13 @@ static void alpha_pmu_read(struct perf_event *event)
 }
 
 
-static void alpha_pmu_stop(struct perf_event *event, int flags)
+static void alpha_pmu_unthrottle(struct perf_event *event)
 {
 	struct hw_perf_event *hwc = &event->hw;
 	struct cpu_hw_events *cpuc = &__get_cpu_var(cpu_hw_events);
-
-	if (!(hwc->state & PERF_HES_STOPPED)) {
-		cpuc->idx_mask &= ~(1UL<<hwc->idx);
-		hwc->state |= PERF_HES_STOPPED;
-	}
-
-	if ((flags & PERF_EF_UPDATE) && !(hwc->state & PERF_HES_UPTODATE)) {
-		alpha_perf_event_update(event, hwc, hwc->idx, 0);
-		hwc->state |= PERF_HES_UPTODATE;
-	}
-
-	if (cpuc->enabled)
-		wrperfmon(PERFMON_CMD_DISABLE, (1UL<<hwc->idx));
-}
-
-
-static void alpha_pmu_start(struct perf_event *event, int flags)
-{
-	struct hw_perf_event *hwc = &event->hw;
-	struct cpu_hw_events *cpuc = &__get_cpu_var(cpu_hw_events);
-
-	if (WARN_ON_ONCE(!(hwc->state & PERF_HES_STOPPED)))
-		return;
-
-	if (flags & PERF_EF_RELOAD) {
-		WARN_ON_ONCE(!(hwc->state & PERF_HES_UPTODATE));
-		alpha_perf_event_set_period(event, hwc, hwc->idx);
-	}
-
-	hwc->state = 0;
 
 	cpuc->idx_mask |= 1UL<<hwc->idx;
-	if (cpuc->enabled)
-		wrperfmon(PERFMON_CMD_ENABLE, (1UL<<hwc->idx));
+	wrperfmon(PERFMON_CMD_ENABLE, (1UL<<hwc->idx));
 }
 
 
@@ -618,9 +573,7 @@ static int __hw_perf_event_init(struct perf_event *event)
 	} else if (attr->type == PERF_TYPE_HW_CACHE) {
 		return -EOPNOTSUPP;
 	} else if (attr->type == PERF_TYPE_RAW) {
-		if (!alpha_pmu->raw_event_valid(attr->config))
-			return -EINVAL;
-		ev = attr->config;
+		ev = attr->config & 0xff;
 	} else {
 		return -EOPNOTSUPP;
 	}
@@ -689,40 +642,39 @@ static int __hw_perf_event_init(struct perf_event *event)
 	return 0;
 }
 
+static const struct pmu pmu = {
+	.enable		= alpha_pmu_enable,
+	.disable	= alpha_pmu_disable,
+	.read		= alpha_pmu_read,
+	.unthrottle	= alpha_pmu_unthrottle,
+};
+
+
 /*
  * Main entry point to initialise a HW performance event.
  */
-static int alpha_pmu_event_init(struct perf_event *event)
+const struct pmu *hw_perf_event_init(struct perf_event *event)
 {
 	int err;
 
-	/* does not support taken branch sampling */
-	if (has_branch_stack(event))
-		return -EOPNOTSUPP;
-
-	switch (event->attr.type) {
-	case PERF_TYPE_RAW:
-	case PERF_TYPE_HARDWARE:
-	case PERF_TYPE_HW_CACHE:
-		break;
-
-	default:
-		return -ENOENT;
-	}
-
 	if (!alpha_pmu)
-		return -ENODEV;
+		return ERR_PTR(-ENODEV);
 
 	/* Do the real initialisation work. */
 	err = __hw_perf_event_init(event);
 
-	return err;
+	if (err)
+		return ERR_PTR(err);
+
+	return &pmu;
 }
+
+
 
 /*
  * Main entry point - enable HW performance counters.
  */
-static void alpha_pmu_enable(struct pmu *pmu)
+void hw_perf_enable(void)
 {
 	struct cpu_hw_events *cpuc = &__get_cpu_var(cpu_hw_events);
 
@@ -748,7 +700,7 @@ static void alpha_pmu_enable(struct pmu *pmu)
  * Main entry point - disable HW performance counters.
  */
 
-static void alpha_pmu_disable(struct pmu *pmu)
+void hw_perf_disable(void)
 {
 	struct cpu_hw_events *cpuc = &__get_cpu_var(cpu_hw_events);
 
@@ -760,17 +712,6 @@ static void alpha_pmu_disable(struct pmu *pmu)
 
 	wrperfmon(PERFMON_CMD_DISABLE, cpuc->idx_mask);
 }
-
-static struct pmu pmu = {
-	.pmu_enable	= alpha_pmu_enable,
-	.pmu_disable	= alpha_pmu_disable,
-	.event_init	= alpha_pmu_event_init,
-	.add		= alpha_pmu_add,
-	.del		= alpha_pmu_del,
-	.start		= alpha_pmu_start,
-	.stop		= alpha_pmu_stop,
-	.read		= alpha_pmu_read,
-};
 
 
 /*
@@ -825,7 +766,7 @@ static void alpha_perf_event_irq_handler(unsigned long la_ptr,
 	wrperfmon(PERFMON_CMD_DISABLE, cpuc->idx_mask);
 
 	/* la_ptr is the counter that overflowed. */
-	if (unlikely(la_ptr >= alpha_pmu->num_pmcs)) {
+	if (unlikely(la_ptr >= perf_max_events)) {
 		/* This should never occur! */
 		irq_err_count++;
 		pr_warning("PMI: silly index %ld\n", la_ptr);
@@ -835,6 +776,7 @@ static void alpha_perf_event_irq_handler(unsigned long la_ptr,
 
 	idx = la_ptr;
 
+	perf_sample_data_init(&data, 0);
 	for (j = 0; j < cpuc->n_events; j++) {
 		if (cpuc->current_idx[j] == idx)
 			break;
@@ -858,14 +800,14 @@ static void alpha_perf_event_irq_handler(unsigned long la_ptr,
 
 	hwc = &event->hw;
 	alpha_perf_event_update(event, hwc, idx, alpha_pmu->pmc_max_period[idx]+1);
-	perf_sample_data_init(&data, 0, hwc->last_period);
+	data.period = event->hw.last_period;
 
 	if (alpha_perf_event_set_period(event, hwc, idx)) {
-		if (perf_event_overflow(event, &data, regs)) {
+		if (perf_event_overflow(event, 1, &data, regs)) {
 			/* Interrupts coming too quickly; "throttle" the
 			 * counter, i.e., disable it for a little while.
 			 */
-			alpha_pmu_stop(event, 0);
+			cpuc->idx_mask &= ~(1UL<<idx);
 		}
 	}
 	wrperfmon(PERFMON_CMD_ENABLE, cpuc->idx_mask);
@@ -878,13 +820,13 @@ static void alpha_perf_event_irq_handler(unsigned long la_ptr,
 /*
  * Init call to initialise performance events at kernel startup.
  */
-int __init init_hw_perf_events(void)
+void __init init_hw_perf_events(void)
 {
 	pr_info("Performance events: ");
 
 	if (!supported_cpu()) {
 		pr_cont("No support for your CPU.\n");
-		return 0;
+		return;
 	}
 
 	pr_cont("Supported CPU type!\n");
@@ -895,9 +837,6 @@ int __init init_hw_perf_events(void)
 
 	/* And set up PMU specification */
 	alpha_pmu = &ev67_pmu;
-
-	perf_pmu_register(&pmu, "cpu", PERF_TYPE_RAW);
-
-	return 0;
+	perf_max_events = alpha_pmu->num_pmcs;
 }
-early_initcall(init_hw_perf_events);
+

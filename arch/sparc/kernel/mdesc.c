@@ -11,13 +11,11 @@
 #include <linux/mm.h>
 #include <linux/miscdevice.h>
 #include <linux/bootmem.h>
-#include <linux/export.h>
 
 #include <asm/cpudata.h>
 #include <asm/hypervisor.h>
 #include <asm/mdesc.h>
 #include <asm/prom.h>
-#include <asm/uaccess.h>
 #include <asm/oplib.h>
 #include <asm/smp.h>
 
@@ -109,7 +107,7 @@ static struct mdesc_handle * __init mdesc_memblock_alloc(unsigned int mdesc_size
 	return hp;
 }
 
-static void __init mdesc_memblock_free(struct mdesc_handle *hp)
+static void mdesc_memblock_free(struct mdesc_handle *hp)
 {
 	unsigned int alloc_size;
 	unsigned long start;
@@ -510,8 +508,6 @@ const char *mdesc_node_name(struct mdesc_handle *hp, u64 node)
 }
 EXPORT_SYMBOL(mdesc_node_name);
 
-static u64 max_cpus = 64;
-
 static void __init report_platform_properties(void)
 {
 	struct mdesc_handle *hp = mdesc_grab();
@@ -547,10 +543,8 @@ static void __init report_platform_properties(void)
 	if (v)
 		printk("PLATFORM: watchdog-max-timeout [%llu ms]\n", *v);
 	v = mdesc_get_property(hp, pn, "max-cpus", NULL);
-	if (v) {
-		max_cpus = *v;
-		printk("PLATFORM: max-cpus [%llu]\n", max_cpus);
-	}
+	if (v)
+		printk("PLATFORM: max-cpus [%llu]\n", *v);
 
 #ifdef CONFIG_SMP
 	{
@@ -571,7 +565,9 @@ static void __init report_platform_properties(void)
 	mdesc_release(hp);
 }
 
-static void fill_in_one_cache(cpuinfo_sparc *c, struct mdesc_handle *hp, u64 mp)
+static void __cpuinit fill_in_one_cache(cpuinfo_sparc *c,
+					struct mdesc_handle *hp,
+					u64 mp)
 {
 	const u64 *level = mdesc_get_property(hp, mp, "level", NULL);
 	const u64 *size = mdesc_get_property(hp, mp, "size", NULL);
@@ -614,7 +610,7 @@ static void fill_in_one_cache(cpuinfo_sparc *c, struct mdesc_handle *hp, u64 mp)
 	}
 }
 
-static void mark_core_ids(struct mdesc_handle *hp, u64 mp, int core_id)
+static void __cpuinit mark_core_ids(struct mdesc_handle *hp, u64 mp, int core_id)
 {
 	u64 a;
 
@@ -647,7 +643,7 @@ static void mark_core_ids(struct mdesc_handle *hp, u64 mp, int core_id)
 	}
 }
 
-static void set_core_ids(struct mdesc_handle *hp)
+static void __cpuinit set_core_ids(struct mdesc_handle *hp)
 {
 	int idx;
 	u64 mp;
@@ -672,7 +668,7 @@ static void set_core_ids(struct mdesc_handle *hp)
 	}
 }
 
-static void mark_proc_ids(struct mdesc_handle *hp, u64 mp, int proc_id)
+static void __cpuinit mark_proc_ids(struct mdesc_handle *hp, u64 mp, int proc_id)
 {
 	u64 a;
 
@@ -691,7 +687,7 @@ static void mark_proc_ids(struct mdesc_handle *hp, u64 mp, int proc_id)
 	}
 }
 
-static void __set_proc_ids(struct mdesc_handle *hp, const char *exec_unit_name)
+static void __cpuinit __set_proc_ids(struct mdesc_handle *hp, const char *exec_unit_name)
 {
 	int idx;
 	u64 mp;
@@ -712,14 +708,14 @@ static void __set_proc_ids(struct mdesc_handle *hp, const char *exec_unit_name)
 	}
 }
 
-static void set_proc_ids(struct mdesc_handle *hp)
+static void __cpuinit set_proc_ids(struct mdesc_handle *hp)
 {
 	__set_proc_ids(hp, "exec_unit");
 	__set_proc_ids(hp, "exec-unit");
 }
 
-static void get_one_mondo_bits(const u64 *p, unsigned int *mask,
-			       unsigned long def, unsigned long max)
+static void __cpuinit get_one_mondo_bits(const u64 *p, unsigned int *mask,
+					 unsigned char def)
 {
 	u64 val;
 
@@ -730,9 +726,6 @@ static void get_one_mondo_bits(const u64 *p, unsigned int *mask,
 	if (!val || val >= 64)
 		goto use_default;
 
-	if (val > max)
-		val = max;
-
 	*mask = ((1U << val) * 64U) - 1U;
 	return;
 
@@ -740,34 +733,25 @@ use_default:
 	*mask = ((1U << def) * 64U) - 1U;
 }
 
-static void get_mondo_data(struct mdesc_handle *hp, u64 mp,
-			   struct trap_per_cpu *tb)
+static void __cpuinit get_mondo_data(struct mdesc_handle *hp, u64 mp,
+				     struct trap_per_cpu *tb)
 {
-	static int printed;
 	const u64 *val;
 
 	val = mdesc_get_property(hp, mp, "q-cpu-mondo-#bits", NULL);
-	get_one_mondo_bits(val, &tb->cpu_mondo_qmask, 7, ilog2(max_cpus * 2));
+	get_one_mondo_bits(val, &tb->cpu_mondo_qmask, 7);
 
 	val = mdesc_get_property(hp, mp, "q-dev-mondo-#bits", NULL);
-	get_one_mondo_bits(val, &tb->dev_mondo_qmask, 7, 8);
+	get_one_mondo_bits(val, &tb->dev_mondo_qmask, 7);
 
 	val = mdesc_get_property(hp, mp, "q-resumable-#bits", NULL);
-	get_one_mondo_bits(val, &tb->resum_qmask, 6, 7);
+	get_one_mondo_bits(val, &tb->resum_qmask, 6);
 
 	val = mdesc_get_property(hp, mp, "q-nonresumable-#bits", NULL);
-	get_one_mondo_bits(val, &tb->nonresum_qmask, 2, 2);
-	if (!printed++) {
-		pr_info("SUN4V: Mondo queue sizes "
-			"[cpu(%u) dev(%u) r(%u) nr(%u)]\n",
-			tb->cpu_mondo_qmask + 1,
-			tb->dev_mondo_qmask + 1,
-			tb->resum_qmask + 1,
-			tb->nonresum_qmask + 1);
-	}
+	get_one_mondo_bits(val, &tb->nonresum_qmask, 2);
 }
 
-static void *mdesc_iterate_over_cpus(void *(*func)(struct mdesc_handle *, u64, int, void *), void *arg, cpumask_t *mask)
+static void * __cpuinit mdesc_iterate_over_cpus(void *(*func)(struct mdesc_handle *, u64, int, void *), void *arg, cpumask_t *mask)
 {
 	struct mdesc_handle *hp = mdesc_grab();
 	void *ret = NULL;
@@ -784,7 +768,7 @@ static void *mdesc_iterate_over_cpus(void *(*func)(struct mdesc_handle *, u64, i
 			       cpuid, NR_CPUS);
 			continue;
 		}
-		if (!cpumask_test_cpu(cpuid, mask))
+		if (!cpu_isset(cpuid, *mask))
 			continue;
 #endif
 
@@ -797,8 +781,7 @@ out:
 	return ret;
 }
 
-static void *record_one_cpu(struct mdesc_handle *hp, u64 mp, int cpuid,
-			    void *arg)
+static void * __cpuinit record_one_cpu(struct mdesc_handle *hp, u64 mp, int cpuid, void *arg)
 {
 	ncpus_probed++;
 #ifdef CONFIG_SMP
@@ -807,7 +790,7 @@ static void *record_one_cpu(struct mdesc_handle *hp, u64 mp, int cpuid,
 	return NULL;
 }
 
-void mdesc_populate_present_mask(cpumask_t *mask)
+void __cpuinit mdesc_populate_present_mask(cpumask_t *mask)
 {
 	if (tlb_type != hypervisor)
 		return;
@@ -816,32 +799,7 @@ void mdesc_populate_present_mask(cpumask_t *mask)
 	mdesc_iterate_over_cpus(record_one_cpu, NULL, mask);
 }
 
-static void * __init check_one_pgsz(struct mdesc_handle *hp, u64 mp, int cpuid, void *arg)
-{
-	const u64 *pgsz_prop = mdesc_get_property(hp, mp, "mmu-page-size-list", NULL);
-	unsigned long *pgsz_mask = arg;
-	u64 val;
-
-	val = (HV_PGSZ_MASK_8K | HV_PGSZ_MASK_64K |
-	       HV_PGSZ_MASK_512K | HV_PGSZ_MASK_4MB);
-	if (pgsz_prop)
-		val = *pgsz_prop;
-
-	if (!*pgsz_mask)
-		*pgsz_mask = val;
-	else
-		*pgsz_mask &= val;
-	return NULL;
-}
-
-void __init mdesc_get_page_sizes(cpumask_t *mask, unsigned long *pgsz_mask)
-{
-	*pgsz_mask = 0;
-	mdesc_iterate_over_cpus(check_one_pgsz, pgsz_mask, mask);
-}
-
-static void *fill_in_one_cpu(struct mdesc_handle *hp, u64 mp, int cpuid,
-			     void *arg)
+static void * __cpuinit fill_in_one_cpu(struct mdesc_handle *hp, u64 mp, int cpuid, void *arg)
 {
 	const u64 *cfreq = mdesc_get_property(hp, mp, "clock-frequency", NULL);
 	struct trap_per_cpu *tb;
@@ -890,7 +848,7 @@ static void *fill_in_one_cpu(struct mdesc_handle *hp, u64 mp, int cpuid,
 	return NULL;
 }
 
-void mdesc_fill_in_cpu_data(cpumask_t *mask)
+void __cpuinit mdesc_fill_in_cpu_data(cpumask_t *mask)
 {
 	struct mdesc_handle *hp;
 
@@ -932,7 +890,6 @@ static ssize_t mdesc_read(struct file *file, char __user *buf,
 static const struct file_operations mdesc_fops = {
 	.read	= mdesc_read,
 	.owner	= THIS_MODULE,
-	.llseek = noop_llseek,
 };
 
 static struct miscdevice mdesc_misc = {

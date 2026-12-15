@@ -38,14 +38,10 @@
 #include <linux/inetdevice.h>
 #include <linux/ip.h>
 #include <linux/tcp.h>
-#include <linux/if_vlan.h>
 
 #include <net/neighbour.h>
 #include <net/netevent.h>
 #include <net/route.h>
-#include <net/tcp.h>
-#include <net/ip6_route.h>
-#include <net/addrconf.h>
 
 #include "iw_cxgb4.h"
 
@@ -65,17 +61,9 @@ static char *states[] = {
 	NULL,
 };
 
-static int nocong;
-module_param(nocong, int, 0644);
-MODULE_PARM_DESC(nocong, "Turn of congestion control (default=0)");
-
-static int enable_ecn;
-module_param(enable_ecn, int, 0644);
-MODULE_PARM_DESC(enable_ecn, "Enable ECN (default=0/disabled)");
-
-static int dack_mode = 1;
+static int dack_mode;
 module_param(dack_mode, int, 0644);
-MODULE_PARM_DESC(dack_mode, "Delayed ack mode (default=1)");
+MODULE_PARM_DESC(dack_mode, "Delayed ack mode (default=0)");
 
 int c4iw_max_read_depth = 8;
 module_param(c4iw_max_read_depth, int, 0644);
@@ -115,8 +103,7 @@ MODULE_PARM_DESC(ep_timeout_secs, "CM Endpoint operation timeout "
 static int mpa_rev = 1;
 module_param(mpa_rev, int, 0644);
 MODULE_PARM_DESC(mpa_rev, "MPA Revision, 0 supports amso1100, "
-		"1 is RFC0544 spec compliant, 2 is IETF MPA Peer Connect Draft"
-		" compliant (default=1)");
+		 "1 is spec compliant. (default=1)");
 
 static int markers_enabled;
 module_param(markers_enabled, int, 0644);
@@ -130,9 +117,9 @@ static int rcv_win = 256 * 1024;
 module_param(rcv_win, int, 0644);
 MODULE_PARM_DESC(rcv_win, "TCP receive window in bytes (default=256KB)");
 
-static int snd_win = 128 * 1024;
+static int snd_win = 32 * 1024;
 module_param(snd_win, int, 0644);
-MODULE_PARM_DESC(snd_win, "TCP send window in bytes (default=128KB)");
+MODULE_PARM_DESC(snd_win, "TCP send window in bytes (default=32KB)");
 
 static struct workqueue_struct *workq;
 
@@ -145,28 +132,14 @@ static void connect_reply_upcall(struct c4iw_ep *ep, int status);
 static LIST_HEAD(timeout_list);
 static spinlock_t timeout_lock;
 
-static void deref_qp(struct c4iw_ep *ep)
-{
-	c4iw_qp_rem_ref(&ep->com.qp->ibqp);
-	clear_bit(QP_REFERENCED, &ep->com.flags);
-}
-
-static void ref_qp(struct c4iw_ep *ep)
-{
-	set_bit(QP_REFERENCED, &ep->com.flags);
-	c4iw_qp_add_ref(&ep->com.qp->ibqp);
-}
-
 static void start_ep_timer(struct c4iw_ep *ep)
 {
 	PDBG("%s ep %p\n", __func__, ep);
 	if (timer_pending(&ep->timer)) {
-		pr_err("%s timer already started! ep %p\n",
-		       __func__, ep);
-		return;
-	}
-	clear_bit(TIMEOUT, &ep->com.flags);
-	c4iw_get_ep(&ep->com);
+		PDBG("%s stopped / restarted timer ep %p\n", __func__, ep);
+		del_timer_sync(&ep->timer);
+	} else
+		c4iw_get_ep(&ep->com);
 	ep->timer.expires = jiffies + ep_timeout_secs * HZ;
 	ep->timer.data = (unsigned long)ep;
 	ep->timer.function = ep_timeout;
@@ -175,10 +148,15 @@ static void start_ep_timer(struct c4iw_ep *ep)
 
 static void stop_ep_timer(struct c4iw_ep *ep)
 {
-	PDBG("%s ep %p stopping\n", __func__, ep);
+	PDBG("%s ep %p\n", __func__, ep);
+	if (!timer_pending(&ep->timer)) {
+		printk(KERN_ERR "%s timer stopped when its not running! "
+		       "ep %p state %u\n", __func__, ep, ep->com.state);
+		WARN_ON(1);
+		return;
+	}
 	del_timer_sync(&ep->timer);
-	if (!test_and_set_bit(TIMEOUT, &ep->com.flags))
-		c4iw_put_ep(&ep->com);
+	c4iw_put_ep(&ep->com);
 }
 
 static int c4iw_l2t_send(struct c4iw_rdev *rdev, struct sk_buff *skb,
@@ -194,7 +172,7 @@ static int c4iw_l2t_send(struct c4iw_rdev *rdev, struct sk_buff *skb,
 	error = cxgb4_l2t_send(rdev->lldi.ports[0], skb, l2e);
 	if (error < 0)
 		kfree_skb(skb);
-	return error < 0 ? error : 0;
+	return error;
 }
 
 int c4iw_ofld_send(struct c4iw_rdev *rdev, struct sk_buff *skb)
@@ -209,7 +187,7 @@ int c4iw_ofld_send(struct c4iw_rdev *rdev, struct sk_buff *skb)
 	error = cxgb4_ofld_send(rdev->lldi.ports[0], skb);
 	if (error < 0)
 		kfree_skb(skb);
-	return error < 0 ? error : 0;
+	return error;
 }
 
 static void release_tid(struct c4iw_rdev *rdev, u32 hwtid, struct sk_buff *skb)
@@ -241,11 +219,12 @@ static void set_emss(struct c4iw_ep *ep, u16 opt)
 
 static enum c4iw_ep_state state_read(struct c4iw_ep_common *epc)
 {
+	unsigned long flags;
 	enum c4iw_ep_state state;
 
-	mutex_lock(&epc->mutex);
+	spin_lock_irqsave(&epc->lock, flags);
 	state = epc->state;
-	mutex_unlock(&epc->mutex);
+	spin_unlock_irqrestore(&epc->lock, flags);
 	return state;
 }
 
@@ -256,10 +235,12 @@ static void __state_set(struct c4iw_ep_common *epc, enum c4iw_ep_state new)
 
 static void state_set(struct c4iw_ep_common *epc, enum c4iw_ep_state new)
 {
-	mutex_lock(&epc->mutex);
+	unsigned long flags;
+
+	spin_lock_irqsave(&epc->lock, flags);
 	PDBG("%s - %s -> %s\n", __func__, states[epc->state], states[new]);
 	__state_set(epc, new);
-	mutex_unlock(&epc->mutex);
+	spin_unlock_irqrestore(&epc->lock, flags);
 	return;
 }
 
@@ -270,8 +251,8 @@ static void *alloc_ep(int size, gfp_t gfp)
 	epc = kzalloc(size, gfp);
 	if (epc) {
 		kref_init(&epc->kref);
-		mutex_init(&epc->mutex);
-		c4iw_init_wr_wait(&epc->wr_wait);
+		spin_lock_init(&epc->lock);
+		init_waitqueue_head(&epc->waitq);
 	}
 	PDBG("%s alloc ep %p\n", __func__, epc);
 	return epc;
@@ -283,10 +264,7 @@ void _c4iw_free_ep(struct kref *kref)
 
 	ep = container_of(kref, struct c4iw_ep, com.kref);
 	PDBG("%s ep %p state %s\n", __func__, ep, states[state_read(&ep->com)]);
-	if (test_bit(QP_REFERENCED, &ep->com.flags))
-		deref_qp(ep);
 	if (test_bit(RELEASE_RESOURCES, &ep->com.flags)) {
-		remove_handle(ep->com.dev, &ep->com.dev->hwtid_idr, ep->hwtid);
 		cxgb4_remove_tid(ep->com.dev->rdev.lldi.tids, 0, ep->hwtid);
 		dst_release(ep->dst);
 		cxgb4_l2t_release(ep->l2t);
@@ -332,80 +310,33 @@ static struct sk_buff *get_skb(struct sk_buff *skb, int len, gfp_t gfp)
 	} else {
 		skb = alloc_skb(len, gfp);
 	}
-	t4_set_arp_err_handler(skb, NULL, NULL);
 	return skb;
 }
 
-static struct net_device *get_real_dev(struct net_device *egress_dev)
-{
-	struct net_device *phys_dev = egress_dev;
-	if (egress_dev->priv_flags & IFF_802_1Q_VLAN)
-		phys_dev = vlan_dev_real_dev(egress_dev);
-	return phys_dev;
-}
-
-static int our_interface(struct c4iw_dev *dev, struct net_device *egress_dev)
-{
-	int i;
-
-	egress_dev = get_real_dev(egress_dev);
-	for (i = 0; i < dev->rdev.lldi.nports; i++)
-		if (dev->rdev.lldi.ports[i] == egress_dev)
-			return 1;
-	return 0;
-}
-
-static struct dst_entry *find_route6(struct c4iw_dev *dev, __u8 *local_ip,
-				     __u8 *peer_ip, __be16 local_port,
-				     __be16 peer_port, u8 tos,
-				     __u32 sin6_scope_id)
-{
-	struct dst_entry *dst = NULL;
-
-	if (IS_ENABLED(CONFIG_IPV6)) {
-		struct flowi6 fl6;
-
-		memset(&fl6, 0, sizeof(fl6));
-		memcpy(&fl6.daddr, peer_ip, 16);
-		memcpy(&fl6.saddr, local_ip, 16);
-		if (ipv6_addr_type(&fl6.daddr) & IPV6_ADDR_LINKLOCAL)
-			fl6.flowi6_oif = sin6_scope_id;
-		dst = ip6_route_output(&init_net, NULL, &fl6);
-		if (!dst)
-			goto out;
-		if (!our_interface(dev, ip6_dst_idev(dst)->dev) &&
-		    !(ip6_dst_idev(dst)->dev->flags & IFF_LOOPBACK)) {
-			dst_release(dst);
-			dst = NULL;
-		}
-	}
-
-out:
-	return dst;
-}
-
-static struct dst_entry *find_route(struct c4iw_dev *dev, __be32 local_ip,
+static struct rtable *find_route(struct c4iw_dev *dev, __be32 local_ip,
 				 __be32 peer_ip, __be16 local_port,
 				 __be16 peer_port, u8 tos)
 {
 	struct rtable *rt;
-	struct flowi4 fl4;
-	struct neighbour *n;
+	struct flowi fl = {
+		.oif = 0,
+		.nl_u = {
+			 .ip4_u = {
+				   .daddr = peer_ip,
+				   .saddr = local_ip,
+				   .tos = tos}
+			 },
+		.proto = IPPROTO_TCP,
+		.uli_u = {
+			  .ports = {
+				    .sport = local_port,
+				    .dport = peer_port}
+			  }
+	};
 
-	rt = ip_route_output_ports(&init_net, &fl4, NULL, peer_ip, local_ip,
-				   peer_port, local_port, IPPROTO_TCP,
-				   tos, 0);
-	if (IS_ERR(rt))
+	if (ip_route_output_flow(&init_net, &rt, &fl, NULL, 0))
 		return NULL;
-	n = dst_neigh_lookup(&rt->dst, &peer_ip);
-	if (!n)
-		return NULL;
-	if (!our_interface(dev, n->dev)) {
-		dst_release(&rt->dst);
-		return NULL;
-	}
-	neigh_release(n);
-	return &rt->dst;
+	return rt;
 }
 
 static void arp_failure_discard(void *handle, struct sk_buff *skb)
@@ -452,7 +383,7 @@ static void send_flowc(struct c4iw_ep *ep, struct sk_buff *skb)
 					  16)) | FW_WR_FLOWID(ep->hwtid));
 
 	flowc->mnemval[0].mnemonic = FW_FLOWC_MNEM_PFNVFN;
-	flowc->mnemval[0].val = cpu_to_be32(PCI_FUNC(ep->com.dev->rdev.lldi.pdev->devfn) << 8);
+	flowc->mnemval[0].val = cpu_to_be32(0);
 	flowc->mnemval[1].mnemonic = FW_FLOWC_MNEM_CH;
 	flowc->mnemval[1].val = cpu_to_be32(ep->tx_chan);
 	flowc->mnemval[2].mnemonic = FW_FLOWC_MNEM_PORT;
@@ -527,29 +458,12 @@ static int send_abort(struct c4iw_ep *ep, struct sk_buff *skb, gfp_t gfp)
 static int send_connect(struct c4iw_ep *ep)
 {
 	struct cpl_act_open_req *req;
-	struct cpl_t5_act_open_req *t5_req;
-	struct cpl_act_open_req6 *req6;
-	struct cpl_t5_act_open_req6 *t5_req6;
 	struct sk_buff *skb;
 	u64 opt0;
 	u32 opt2;
 	unsigned int mtu_idx;
 	int wscale;
-	int wrlen;
-	int sizev4 = is_t4(ep->com.dev->rdev.lldi.adapter_type) ?
-				sizeof(struct cpl_act_open_req) :
-				sizeof(struct cpl_t5_act_open_req);
-	int sizev6 = is_t4(ep->com.dev->rdev.lldi.adapter_type) ?
-				sizeof(struct cpl_act_open_req6) :
-				sizeof(struct cpl_t5_act_open_req6);
-	struct sockaddr_in *la = (struct sockaddr_in *)&ep->com.local_addr;
-	struct sockaddr_in *ra = (struct sockaddr_in *)&ep->com.remote_addr;
-	struct sockaddr_in6 *la6 = (struct sockaddr_in6 *)&ep->com.local_addr;
-	struct sockaddr_in6 *ra6 = (struct sockaddr_in6 *)&ep->com.remote_addr;
-
-	wrlen = (ep->com.remote_addr.ss_family == AF_INET) ?
-			roundup(sizev4, 16) :
-			roundup(sizev6, 16);
+	int wrlen = roundup(sizeof *req, 16);
 
 	PDBG("%s ep %p atid %u\n", __func__, ep, ep->atid);
 
@@ -563,8 +477,7 @@ static int send_connect(struct c4iw_ep *ep)
 
 	cxgb4_best_mtu(ep->com.dev->rdev.lldi.mtus, ep->mtu, &mtu_idx);
 	wscale = compute_wscale(rcv_win);
-	opt0 = (nocong ? NO_CONG(1) : 0) |
-	       KEEP_ALIVE(1) |
+	opt0 = KEEP_ALIVE(1) |
 	       DELACK(1) |
 	       WND_SCALE(wscale) |
 	       MSS_IDX(mtu_idx) |
@@ -572,10 +485,8 @@ static int send_connect(struct c4iw_ep *ep)
 	       TX_CHAN(ep->tx_chan) |
 	       SMAC_SEL(ep->smac_idx) |
 	       DSCP(ep->tos) |
-	       ULP_MODE(ULP_MODE_TCPDDP) |
 	       RCV_BUFSIZ(rcv_win>>10);
 	opt2 = RX_CHANNEL(0) |
-	       CCTRL_ECN(enable_ecn) |
 	       RSS_QUEUE_VALID | RSS_QUEUE(ep->rss_qid);
 	if (enable_tcp_timestamps)
 		opt2 |= TSTAMPS_EN(1);
@@ -585,108 +496,31 @@ static int send_connect(struct c4iw_ep *ep)
 		opt2 |= WND_SCALE_EN(1);
 	t4_set_arp_err_handler(skb, NULL, act_open_req_arp_failure);
 
-	if (is_t4(ep->com.dev->rdev.lldi.adapter_type)) {
-		if (ep->com.remote_addr.ss_family == AF_INET) {
-			req = (struct cpl_act_open_req *) skb_put(skb, wrlen);
-			INIT_TP_WR(req, 0);
-			OPCODE_TID(req) = cpu_to_be32(
-					MK_OPCODE_TID(CPL_ACT_OPEN_REQ,
-					((ep->rss_qid << 14) | ep->atid)));
-			req->local_port = la->sin_port;
-			req->peer_port = ra->sin_port;
-			req->local_ip = la->sin_addr.s_addr;
-			req->peer_ip = ra->sin_addr.s_addr;
-			req->opt0 = cpu_to_be64(opt0);
-			req->params = cpu_to_be32(cxgb4_select_ntuple(
-						ep->com.dev->rdev.lldi.ports[0],
-						ep->l2t));
-			req->opt2 = cpu_to_be32(opt2);
-		} else {
-			req6 = (struct cpl_act_open_req6 *)skb_put(skb, wrlen);
-
-			INIT_TP_WR(req6, 0);
-			OPCODE_TID(req6) = cpu_to_be32(
-					   MK_OPCODE_TID(CPL_ACT_OPEN_REQ6,
-					   ((ep->rss_qid<<14)|ep->atid)));
-			req6->local_port = la6->sin6_port;
-			req6->peer_port = ra6->sin6_port;
-			req6->local_ip_hi = *((__be64 *)
-						(la6->sin6_addr.s6_addr));
-			req6->local_ip_lo = *((__be64 *)
-						(la6->sin6_addr.s6_addr + 8));
-			req6->peer_ip_hi = *((__be64 *)
-						(ra6->sin6_addr.s6_addr));
-			req6->peer_ip_lo = *((__be64 *)
-						(ra6->sin6_addr.s6_addr + 8));
-			req6->opt0 = cpu_to_be64(opt0);
-			req6->params = cpu_to_be32(cxgb4_select_ntuple(
-						ep->com.dev->rdev.lldi.ports[0],
-						ep->l2t));
-			req6->opt2 = cpu_to_be32(opt2);
-		}
-	} else {
-		if (ep->com.remote_addr.ss_family == AF_INET) {
-			t5_req = (struct cpl_t5_act_open_req *)
-				 skb_put(skb, wrlen);
-			INIT_TP_WR(t5_req, 0);
-			OPCODE_TID(t5_req) = cpu_to_be32(
-					MK_OPCODE_TID(CPL_ACT_OPEN_REQ,
-					((ep->rss_qid << 14) | ep->atid)));
-			t5_req->local_port = la->sin_port;
-			t5_req->peer_port = ra->sin_port;
-			t5_req->local_ip = la->sin_addr.s_addr;
-			t5_req->peer_ip = ra->sin_addr.s_addr;
-			t5_req->opt0 = cpu_to_be64(opt0);
-			t5_req->params = cpu_to_be64(V_FILTER_TUPLE(
-						     cxgb4_select_ntuple(
-					     ep->com.dev->rdev.lldi.ports[0],
-					     ep->l2t)));
-			t5_req->opt2 = cpu_to_be32(opt2);
-		} else {
-			t5_req6 = (struct cpl_t5_act_open_req6 *)
-				  skb_put(skb, wrlen);
-			INIT_TP_WR(t5_req6, 0);
-			OPCODE_TID(t5_req6) = cpu_to_be32(
-					      MK_OPCODE_TID(CPL_ACT_OPEN_REQ6,
-					      ((ep->rss_qid<<14)|ep->atid)));
-			t5_req6->local_port = la6->sin6_port;
-			t5_req6->peer_port = ra6->sin6_port;
-			t5_req6->local_ip_hi = *((__be64 *)
-						(la6->sin6_addr.s6_addr));
-			t5_req6->local_ip_lo = *((__be64 *)
-						(la6->sin6_addr.s6_addr + 8));
-			t5_req6->peer_ip_hi = *((__be64 *)
-						(ra6->sin6_addr.s6_addr));
-			t5_req6->peer_ip_lo = *((__be64 *)
-						(ra6->sin6_addr.s6_addr + 8));
-			t5_req6->opt0 = cpu_to_be64(opt0);
-			t5_req6->params = (__force __be64)cpu_to_be32(
-							cxgb4_select_ntuple(
-						ep->com.dev->rdev.lldi.ports[0],
-						ep->l2t));
-			t5_req6->opt2 = cpu_to_be32(opt2);
-		}
-	}
-
-	set_bit(ACT_OPEN_REQ, &ep->com.history);
+	req = (struct cpl_act_open_req *) skb_put(skb, wrlen);
+	INIT_TP_WR(req, 0);
+	OPCODE_TID(req) = cpu_to_be32(
+		MK_OPCODE_TID(CPL_ACT_OPEN_REQ, ((ep->rss_qid<<14)|ep->atid)));
+	req->local_port = ep->com.local_addr.sin_port;
+	req->peer_port = ep->com.remote_addr.sin_port;
+	req->local_ip = ep->com.local_addr.sin_addr.s_addr;
+	req->peer_ip = ep->com.remote_addr.sin_addr.s_addr;
+	req->opt0 = cpu_to_be64(opt0);
+	req->params = 0;
+	req->opt2 = cpu_to_be32(opt2);
 	return c4iw_l2t_send(&ep->com.dev->rdev, skb, ep->l2t);
 }
 
-static void send_mpa_req(struct c4iw_ep *ep, struct sk_buff *skb,
-		u8 mpa_rev_to_use)
+static void send_mpa_req(struct c4iw_ep *ep, struct sk_buff *skb)
 {
 	int mpalen, wrlen;
 	struct fw_ofld_tx_data_wr *req;
 	struct mpa_message *mpa;
-	struct mpa_v2_conn_params mpa_v2_params;
 
 	PDBG("%s ep %p tid %u pd_len %d\n", __func__, ep, ep->hwtid, ep->plen);
 
 	BUG_ON(skb_cloned(skb));
 
 	mpalen = sizeof(*mpa) + ep->plen;
-	if (mpa_rev_to_use == 2)
-		mpalen += sizeof(struct mpa_v2_conn_params);
 	wrlen = roundup(mpalen + sizeof *req, 16);
 	skb = get_skb(skb, wrlen, GFP_KERNEL);
 	if (!skb) {
@@ -712,41 +546,12 @@ static void send_mpa_req(struct c4iw_ep *ep, struct sk_buff *skb,
 	mpa = (struct mpa_message *)(req + 1);
 	memcpy(mpa->key, MPA_KEY_REQ, sizeof(mpa->key));
 	mpa->flags = (crc_enabled ? MPA_CRC : 0) |
-		     (markers_enabled ? MPA_MARKERS : 0) |
-		     (mpa_rev_to_use == 2 ? MPA_ENHANCED_RDMA_CONN : 0);
+		     (markers_enabled ? MPA_MARKERS : 0);
 	mpa->private_data_size = htons(ep->plen);
-	mpa->revision = mpa_rev_to_use;
-	if (mpa_rev_to_use == 1) {
-		ep->tried_with_mpa_v1 = 1;
-		ep->retry_with_mpa_v1 = 0;
-	}
+	mpa->revision = mpa_rev;
 
-	if (mpa_rev_to_use == 2) {
-		mpa->private_data_size = htons(ntohs(mpa->private_data_size) +
-					       sizeof (struct mpa_v2_conn_params));
-		mpa_v2_params.ird = htons((u16)ep->ird);
-		mpa_v2_params.ord = htons((u16)ep->ord);
-
-		if (peer2peer) {
-			mpa_v2_params.ird |= htons(MPA_V2_PEER2PEER_MODEL);
-			if (p2p_type == FW_RI_INIT_P2PTYPE_RDMA_WRITE)
-				mpa_v2_params.ord |=
-					htons(MPA_V2_RDMA_WRITE_RTR);
-			else if (p2p_type == FW_RI_INIT_P2PTYPE_READ_REQ)
-				mpa_v2_params.ord |=
-					htons(MPA_V2_RDMA_READ_RTR);
-		}
-		memcpy(mpa->private_data, &mpa_v2_params,
-		       sizeof(struct mpa_v2_conn_params));
-
-		if (ep->plen)
-			memcpy(mpa->private_data +
-			       sizeof(struct mpa_v2_conn_params),
-			       ep->mpa_pkt + sizeof(*mpa), ep->plen);
-	} else
-		if (ep->plen)
-			memcpy(mpa->private_data,
-					ep->mpa_pkt + sizeof(*mpa), ep->plen);
+	if (ep->plen)
+		memcpy(mpa->private_data, ep->mpa_pkt + sizeof(*mpa), ep->plen);
 
 	/*
 	 * Reference the mpa skb.  This ensures the data area
@@ -770,13 +575,10 @@ static int send_mpa_reject(struct c4iw_ep *ep, const void *pdata, u8 plen)
 	struct fw_ofld_tx_data_wr *req;
 	struct mpa_message *mpa;
 	struct sk_buff *skb;
-	struct mpa_v2_conn_params mpa_v2_params;
 
 	PDBG("%s ep %p tid %u pd_len %d\n", __func__, ep, ep->hwtid, ep->plen);
 
 	mpalen = sizeof(*mpa) + plen;
-	if (ep->mpa_attr.version == 2 && ep->mpa_attr.enhanced_rdma_conn)
-		mpalen += sizeof(struct mpa_v2_conn_params);
 	wrlen = roundup(mpalen + sizeof *req, 16);
 
 	skb = get_skb(NULL, wrlen, GFP_KERNEL);
@@ -804,31 +606,10 @@ static int send_mpa_reject(struct c4iw_ep *ep, const void *pdata, u8 plen)
 	memset(mpa, 0, sizeof(*mpa));
 	memcpy(mpa->key, MPA_KEY_REP, sizeof(mpa->key));
 	mpa->flags = MPA_REJECT;
-	mpa->revision = ep->mpa_attr.version;
+	mpa->revision = mpa_rev;
 	mpa->private_data_size = htons(plen);
-
-	if (ep->mpa_attr.version == 2 && ep->mpa_attr.enhanced_rdma_conn) {
-		mpa->flags |= MPA_ENHANCED_RDMA_CONN;
-		mpa->private_data_size = htons(ntohs(mpa->private_data_size) +
-					       sizeof (struct mpa_v2_conn_params));
-		mpa_v2_params.ird = htons(((u16)ep->ird) |
-					  (peer2peer ? MPA_V2_PEER2PEER_MODEL :
-					   0));
-		mpa_v2_params.ord = htons(((u16)ep->ord) | (peer2peer ?
-					  (p2p_type ==
-					   FW_RI_INIT_P2PTYPE_RDMA_WRITE ?
-					   MPA_V2_RDMA_WRITE_RTR : p2p_type ==
-					   FW_RI_INIT_P2PTYPE_READ_REQ ?
-					   MPA_V2_RDMA_READ_RTR : 0) : 0));
-		memcpy(mpa->private_data, &mpa_v2_params,
-		       sizeof(struct mpa_v2_conn_params));
-
-		if (ep->plen)
-			memcpy(mpa->private_data +
-			       sizeof(struct mpa_v2_conn_params), pdata, plen);
-	} else
-		if (plen)
-			memcpy(mpa->private_data, pdata, plen);
+	if (plen)
+		memcpy(mpa->private_data, pdata, plen);
 
 	/*
 	 * Reference the mpa skb again.  This ensures the data area
@@ -849,13 +630,10 @@ static int send_mpa_reply(struct c4iw_ep *ep, const void *pdata, u8 plen)
 	struct fw_ofld_tx_data_wr *req;
 	struct mpa_message *mpa;
 	struct sk_buff *skb;
-	struct mpa_v2_conn_params mpa_v2_params;
 
 	PDBG("%s ep %p tid %u pd_len %d\n", __func__, ep, ep->hwtid, ep->plen);
 
 	mpalen = sizeof(*mpa) + plen;
-	if (ep->mpa_attr.version == 2 && ep->mpa_attr.enhanced_rdma_conn)
-		mpalen += sizeof(struct mpa_v2_conn_params);
 	wrlen = roundup(mpalen + sizeof *req, 16);
 
 	skb = get_skb(NULL, wrlen, GFP_KERNEL);
@@ -884,36 +662,10 @@ static int send_mpa_reply(struct c4iw_ep *ep, const void *pdata, u8 plen)
 	memcpy(mpa->key, MPA_KEY_REP, sizeof(mpa->key));
 	mpa->flags = (ep->mpa_attr.crc_enabled ? MPA_CRC : 0) |
 		     (markers_enabled ? MPA_MARKERS : 0);
-	mpa->revision = ep->mpa_attr.version;
+	mpa->revision = mpa_rev;
 	mpa->private_data_size = htons(plen);
-
-	if (ep->mpa_attr.version == 2 && ep->mpa_attr.enhanced_rdma_conn) {
-		mpa->flags |= MPA_ENHANCED_RDMA_CONN;
-		mpa->private_data_size = htons(ntohs(mpa->private_data_size) +
-					       sizeof (struct mpa_v2_conn_params));
-		mpa_v2_params.ird = htons((u16)ep->ird);
-		mpa_v2_params.ord = htons((u16)ep->ord);
-		if (peer2peer && (ep->mpa_attr.p2p_type !=
-					FW_RI_INIT_P2PTYPE_DISABLED)) {
-			mpa_v2_params.ird |= htons(MPA_V2_PEER2PEER_MODEL);
-
-			if (p2p_type == FW_RI_INIT_P2PTYPE_RDMA_WRITE)
-				mpa_v2_params.ord |=
-					htons(MPA_V2_RDMA_WRITE_RTR);
-			else if (p2p_type == FW_RI_INIT_P2PTYPE_READ_REQ)
-				mpa_v2_params.ord |=
-					htons(MPA_V2_RDMA_READ_RTR);
-		}
-
-		memcpy(mpa->private_data, &mpa_v2_params,
-		       sizeof(struct mpa_v2_conn_params));
-
-		if (ep->plen)
-			memcpy(mpa->private_data +
-			       sizeof(struct mpa_v2_conn_params), pdata, plen);
-	} else
-		if (plen)
-			memcpy(mpa->private_data, pdata, plen);
+	if (plen)
+		memcpy(mpa->private_data, pdata, plen);
 
 	/*
 	 * Reference the mpa skb.  This ensures the data area
@@ -945,7 +697,6 @@ static int act_establish(struct c4iw_dev *dev, struct sk_buff *skb)
 	/* setup the hwtid for this connection */
 	ep->hwtid = tid;
 	cxgb4_insert_tid(t, ep, tid);
-	insert_handle(dev, &dev->hwtid_idr, ep, ep->hwtid);
 
 	ep->snd_seq = be32_to_cpu(req->snd_isn);
 	ep->rcv_seq = be32_to_cpu(req->rcv_isn);
@@ -953,16 +704,11 @@ static int act_establish(struct c4iw_dev *dev, struct sk_buff *skb)
 	set_emss(ep, ntohs(req->tcp_opt));
 
 	/* dealloc the atid */
-	remove_handle(ep->com.dev, &ep->com.dev->atid_idr, atid);
 	cxgb4_free_atid(t, atid);
-	set_bit(ACT_ESTAB, &ep->com.history);
 
 	/* start MPA negotiation */
 	send_flowc(ep, NULL);
-	if (ep->retry_with_mpa_v1)
-		send_mpa_req(ep, skb, 1);
-	else
-		send_mpa_req(ep, skb, mpa_rev);
+	send_mpa_req(ep, skb);
 
 	return 0;
 }
@@ -980,7 +726,7 @@ static void close_complete_upcall(struct c4iw_ep *ep)
 		ep->com.cm_id->event_handler(ep->com.cm_id, &event);
 		ep->com.cm_id->rem_ref(ep->com.cm_id);
 		ep->com.cm_id = NULL;
-		set_bit(CLOSE_UPCALL, &ep->com.history);
+		ep->com.qp = NULL;
 	}
 }
 
@@ -989,7 +735,6 @@ static int abort_connection(struct c4iw_ep *ep, struct sk_buff *skb, gfp_t gfp)
 	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
 	close_complete_upcall(ep);
 	state_set(&ep->com, ABORTING);
-	set_bit(ABORT_CONN, &ep->com.history);
 	return send_abort(ep, skb, gfp);
 }
 
@@ -1004,7 +749,6 @@ static void peer_close_upcall(struct c4iw_ep *ep)
 		PDBG("peer close delivered ep %p cm_id %p tid %u\n",
 		     ep, ep->com.cm_id, ep->hwtid);
 		ep->com.cm_id->event_handler(ep->com.cm_id, &event);
-		set_bit(DISCONN_UPCALL, &ep->com.history);
 	}
 }
 
@@ -1022,7 +766,7 @@ static void peer_abort_upcall(struct c4iw_ep *ep)
 		ep->com.cm_id->event_handler(ep->com.cm_id, &event);
 		ep->com.cm_id->rem_ref(ep->com.cm_id);
 		ep->com.cm_id = NULL;
-		set_bit(ABORT_UPCALL, &ep->com.history);
+		ep->com.qp = NULL;
 	}
 }
 
@@ -1034,35 +778,22 @@ static void connect_reply_upcall(struct c4iw_ep *ep, int status)
 	memset(&event, 0, sizeof(event));
 	event.event = IW_CM_EVENT_CONNECT_REPLY;
 	event.status = status;
-	memcpy(&event.local_addr, &ep->com.local_addr,
-	       sizeof(ep->com.local_addr));
-	memcpy(&event.remote_addr, &ep->com.remote_addr,
-	       sizeof(ep->com.remote_addr));
+	event.local_addr = ep->com.local_addr;
+	event.remote_addr = ep->com.remote_addr;
 
 	if ((status == 0) || (status == -ECONNREFUSED)) {
-		if (!ep->tried_with_mpa_v1) {
-			/* this means MPA_v2 is used */
-			event.private_data_len = ep->plen -
-				sizeof(struct mpa_v2_conn_params);
-			event.private_data = ep->mpa_pkt +
-				sizeof(struct mpa_message) +
-				sizeof(struct mpa_v2_conn_params);
-		} else {
-			/* this means MPA_v1 is used */
-			event.private_data_len = ep->plen;
-			event.private_data = ep->mpa_pkt +
-				sizeof(struct mpa_message);
-		}
+		event.private_data_len = ep->plen;
+		event.private_data = ep->mpa_pkt + sizeof(struct mpa_message);
 	}
 
 	PDBG("%s ep %p tid %u status %d\n", __func__, ep,
 	     ep->hwtid, status);
-	set_bit(CONN_RPL_UPCALL, &ep->com.history);
 	ep->com.cm_id->event_handler(ep->com.cm_id, &event);
 
 	if (status < 0) {
 		ep->com.cm_id->rem_ref(ep->com.cm_id);
 		ep->com.cm_id = NULL;
+		ep->com.qp = NULL;
 	}
 }
 
@@ -1073,33 +804,17 @@ static void connect_request_upcall(struct c4iw_ep *ep)
 	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
 	memset(&event, 0, sizeof(event));
 	event.event = IW_CM_EVENT_CONNECT_REQUEST;
-	memcpy(&event.local_addr, &ep->com.local_addr,
-	       sizeof(ep->com.local_addr));
-	memcpy(&event.remote_addr, &ep->com.remote_addr,
-	       sizeof(ep->com.remote_addr));
+	event.local_addr = ep->com.local_addr;
+	event.remote_addr = ep->com.remote_addr;
+	event.private_data_len = ep->plen;
+	event.private_data = ep->mpa_pkt + sizeof(struct mpa_message);
 	event.provider_data = ep;
-	if (!ep->tried_with_mpa_v1) {
-		/* this means MPA_v2 is used */
-		event.ord = ep->ord;
-		event.ird = ep->ird;
-		event.private_data_len = ep->plen -
-			sizeof(struct mpa_v2_conn_params);
-		event.private_data = ep->mpa_pkt + sizeof(struct mpa_message) +
-			sizeof(struct mpa_v2_conn_params);
-	} else {
-		/* this means MPA_v1 is used. Send max supported */
-		event.ord = c4iw_max_read_depth;
-		event.ird = c4iw_max_read_depth;
-		event.private_data_len = ep->plen;
-		event.private_data = ep->mpa_pkt + sizeof(struct mpa_message);
-	}
 	if (state_read(&ep->parent_ep->com) != DEAD) {
 		c4iw_get_ep(&ep->com);
 		ep->parent_ep->com.cm_id->event_handler(
 						ep->parent_ep->com.cm_id,
 						&event);
 	}
-	set_bit(CONNREQ_UPCALL, &ep->com.history);
 	c4iw_put_ep(&ep->parent_ep->com);
 	ep->parent_ep = NULL;
 }
@@ -1111,12 +826,9 @@ static void established_upcall(struct c4iw_ep *ep)
 	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
 	memset(&event, 0, sizeof(event));
 	event.event = IW_CM_EVENT_ESTABLISHED;
-	event.ird = ep->ird;
-	event.ord = ep->ord;
 	if (ep->com.cm_id) {
 		PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
 		ep->com.cm_id->event_handler(ep->com.cm_id, &event);
-		set_bit(ESTAB_UPCALL, &ep->com.history);
 	}
 }
 
@@ -1149,10 +861,7 @@ static int update_rx_credits(struct c4iw_ep *ep, u32 credits)
 static void process_mpa_reply(struct c4iw_ep *ep, struct sk_buff *skb)
 {
 	struct mpa_message *mpa;
-	struct mpa_v2_conn_params *mpa_v2_params;
 	u16 plen;
-	u16 resp_ird, resp_ord;
-	u8 rtr_mismatch = 0, insuff_ird = 0;
 	struct c4iw_qp_attributes attrs;
 	enum c4iw_qp_attr_mask mask;
 	int err;
@@ -1192,9 +901,7 @@ static void process_mpa_reply(struct c4iw_ep *ep, struct sk_buff *skb)
 	mpa = (struct mpa_message *) ep->mpa_pkt;
 
 	/* Validate MPA header. */
-	if (mpa->revision > mpa_rev) {
-		printk(KERN_ERR MOD "%s MPA version mismatch. Local = %d,"
-		       " Received = %d\n", __func__, mpa_rev, mpa->revision);
+	if (mpa->revision != mpa_rev) {
 		err = -EPROTO;
 		goto err;
 	}
@@ -1244,66 +951,13 @@ static void process_mpa_reply(struct c4iw_ep *ep, struct sk_buff *skb)
 	ep->mpa_attr.crc_enabled = (mpa->flags & MPA_CRC) | crc_enabled ? 1 : 0;
 	ep->mpa_attr.recv_marker_enabled = markers_enabled;
 	ep->mpa_attr.xmit_marker_enabled = mpa->flags & MPA_MARKERS ? 1 : 0;
-	ep->mpa_attr.version = mpa->revision;
-	ep->mpa_attr.p2p_type = FW_RI_INIT_P2PTYPE_DISABLED;
-
-	if (mpa->revision == 2) {
-		ep->mpa_attr.enhanced_rdma_conn =
-			mpa->flags & MPA_ENHANCED_RDMA_CONN ? 1 : 0;
-		if (ep->mpa_attr.enhanced_rdma_conn) {
-			mpa_v2_params = (struct mpa_v2_conn_params *)
-				(ep->mpa_pkt + sizeof(*mpa));
-			resp_ird = ntohs(mpa_v2_params->ird) &
-				MPA_V2_IRD_ORD_MASK;
-			resp_ord = ntohs(mpa_v2_params->ord) &
-				MPA_V2_IRD_ORD_MASK;
-
-			/*
-			 * This is a double-check. Ideally, below checks are
-			 * not required since ird/ord stuff has been taken
-			 * care of in c4iw_accept_cr
-			 */
-			if ((ep->ird < resp_ord) || (ep->ord > resp_ird)) {
-				err = -ENOMEM;
-				ep->ird = resp_ord;
-				ep->ord = resp_ird;
-				insuff_ird = 1;
-			}
-
-			if (ntohs(mpa_v2_params->ird) &
-					MPA_V2_PEER2PEER_MODEL) {
-				if (ntohs(mpa_v2_params->ord) &
-						MPA_V2_RDMA_WRITE_RTR)
-					ep->mpa_attr.p2p_type =
-						FW_RI_INIT_P2PTYPE_RDMA_WRITE;
-				else if (ntohs(mpa_v2_params->ord) &
-						MPA_V2_RDMA_READ_RTR)
-					ep->mpa_attr.p2p_type =
-						FW_RI_INIT_P2PTYPE_READ_REQ;
-			}
-		}
-	} else if (mpa->revision == 1)
-		if (peer2peer)
-			ep->mpa_attr.p2p_type = p2p_type;
-
+	ep->mpa_attr.version = mpa_rev;
+	ep->mpa_attr.p2p_type = peer2peer ? p2p_type :
+					    FW_RI_INIT_P2PTYPE_DISABLED;
 	PDBG("%s - crc_enabled=%d, recv_marker_enabled=%d, "
-	     "xmit_marker_enabled=%d, version=%d p2p_type=%d local-p2p_type = "
-	     "%d\n", __func__, ep->mpa_attr.crc_enabled,
-	     ep->mpa_attr.recv_marker_enabled,
-	     ep->mpa_attr.xmit_marker_enabled, ep->mpa_attr.version,
-	     ep->mpa_attr.p2p_type, p2p_type);
-
-	/*
-	 * If responder's RTR does not match with that of initiator, assign
-	 * FW_RI_INIT_P2PTYPE_DISABLED in mpa attributes so that RTR is not
-	 * generated when moving QP to RTS state.
-	 * A TERM message will be sent after QP has moved to RTS state
-	 */
-	if ((ep->mpa_attr.version == 2) && peer2peer &&
-			(ep->mpa_attr.p2p_type != p2p_type)) {
-		ep->mpa_attr.p2p_type = FW_RI_INIT_P2PTYPE_DISABLED;
-		rtr_mismatch = 1;
-	}
+	     "xmit_marker_enabled=%d, version=%d\n", __func__,
+	     ep->mpa_attr.crc_enabled, ep->mpa_attr.recv_marker_enabled,
+	     ep->mpa_attr.xmit_marker_enabled, ep->mpa_attr.version);
 
 	attrs.mpa_attr = ep->mpa_attr;
 	attrs.max_ird = ep->ird;
@@ -1320,39 +974,6 @@ static void process_mpa_reply(struct c4iw_ep *ep, struct sk_buff *skb)
 			     ep->com.qp, mask, &attrs, 1);
 	if (err)
 		goto err;
-
-	/*
-	 * If responder's RTR requirement did not match with what initiator
-	 * supports, generate TERM message
-	 */
-	if (rtr_mismatch) {
-		printk(KERN_ERR "%s: RTR mismatch, sending TERM\n", __func__);
-		attrs.layer_etype = LAYER_MPA | DDP_LLP;
-		attrs.ecode = MPA_NOMATCH_RTR;
-		attrs.next_state = C4IW_QP_STATE_TERMINATE;
-		err = c4iw_modify_qp(ep->com.qp->rhp, ep->com.qp,
-				C4IW_QP_ATTR_NEXT_STATE, &attrs, 0);
-		err = -ENOMEM;
-		goto out;
-	}
-
-	/*
-	 * Generate TERM if initiator IRD is not sufficient for responder
-	 * provided ORD. Currently, we do the same behaviour even when
-	 * responder provided IRD is also not sufficient as regards to
-	 * initiator ORD.
-	 */
-	if (insuff_ird) {
-		printk(KERN_ERR "%s: Insufficient IRD, sending TERM\n",
-				__func__);
-		attrs.layer_etype = LAYER_MPA | DDP_LLP;
-		attrs.ecode = MPA_INSUFF_IRD;
-		attrs.next_state = C4IW_QP_STATE_TERMINATE;
-		err = c4iw_modify_qp(ep->com.qp->rhp, ep->com.qp,
-				C4IW_QP_ATTR_NEXT_STATE, &attrs, 0);
-		err = -ENOMEM;
-		goto out;
-	}
 	goto out;
 err:
 	state_set(&ep->com, ABORTING);
@@ -1365,7 +986,6 @@ out:
 static void process_mpa_request(struct c4iw_ep *ep, struct sk_buff *skb)
 {
 	struct mpa_message *mpa;
-	struct mpa_v2_conn_params *mpa_v2_params;
 	u16 plen;
 
 	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
@@ -1406,16 +1026,12 @@ static void process_mpa_request(struct c4iw_ep *ep, struct sk_buff *skb)
 	/*
 	 * Validate MPA Header.
 	 */
-	if (mpa->revision > mpa_rev) {
-		printk(KERN_ERR MOD "%s MPA version mismatch. Local = %d,"
-		       " Received = %d\n", __func__, mpa_rev, mpa->revision);
-		stop_ep_timer(ep);
+	if (mpa->revision != mpa_rev) {
 		abort_connection(ep, skb, GFP_KERNEL);
 		return;
 	}
 
 	if (memcmp(mpa->key, MPA_KEY_REQ, sizeof(mpa->key))) {
-		stop_ep_timer(ep);
 		abort_connection(ep, skb, GFP_KERNEL);
 		return;
 	}
@@ -1426,7 +1042,6 @@ static void process_mpa_request(struct c4iw_ep *ep, struct sk_buff *skb)
 	 * Fail if there's too much private data.
 	 */
 	if (plen > MPA_MAX_PRIVATE_DATA) {
-		stop_ep_timer(ep);
 		abort_connection(ep, skb, GFP_KERNEL);
 		return;
 	}
@@ -1435,7 +1050,6 @@ static void process_mpa_request(struct c4iw_ep *ep, struct sk_buff *skb)
 	 * If plen does not account for pkt size
 	 */
 	if (ep->mpa_pkt_len > (sizeof(*mpa) + plen)) {
-		stop_ep_timer(ep);
 		abort_connection(ep, skb, GFP_KERNEL);
 		return;
 	}
@@ -1455,37 +1069,9 @@ static void process_mpa_request(struct c4iw_ep *ep, struct sk_buff *skb)
 	ep->mpa_attr.crc_enabled = (mpa->flags & MPA_CRC) | crc_enabled ? 1 : 0;
 	ep->mpa_attr.recv_marker_enabled = markers_enabled;
 	ep->mpa_attr.xmit_marker_enabled = mpa->flags & MPA_MARKERS ? 1 : 0;
-	ep->mpa_attr.version = mpa->revision;
-	if (mpa->revision == 1)
-		ep->tried_with_mpa_v1 = 1;
-	ep->mpa_attr.p2p_type = FW_RI_INIT_P2PTYPE_DISABLED;
-
-	if (mpa->revision == 2) {
-		ep->mpa_attr.enhanced_rdma_conn =
-			mpa->flags & MPA_ENHANCED_RDMA_CONN ? 1 : 0;
-		if (ep->mpa_attr.enhanced_rdma_conn) {
-			mpa_v2_params = (struct mpa_v2_conn_params *)
-				(ep->mpa_pkt + sizeof(*mpa));
-			ep->ird = ntohs(mpa_v2_params->ird) &
-				MPA_V2_IRD_ORD_MASK;
-			ep->ord = ntohs(mpa_v2_params->ord) &
-				MPA_V2_IRD_ORD_MASK;
-			if (ntohs(mpa_v2_params->ird) & MPA_V2_PEER2PEER_MODEL)
-				if (peer2peer) {
-					if (ntohs(mpa_v2_params->ord) &
-							MPA_V2_RDMA_WRITE_RTR)
-						ep->mpa_attr.p2p_type =
-						FW_RI_INIT_P2PTYPE_RDMA_WRITE;
-					else if (ntohs(mpa_v2_params->ord) &
-							MPA_V2_RDMA_READ_RTR)
-						ep->mpa_attr.p2p_type =
-						FW_RI_INIT_P2PTYPE_READ_REQ;
-				}
-		}
-	} else if (mpa->revision == 1)
-		if (peer2peer)
-			ep->mpa_attr.p2p_type = p2p_type;
-
+	ep->mpa_attr.version = mpa_rev;
+	ep->mpa_attr.p2p_type = peer2peer ? p2p_type :
+					    FW_RI_INIT_P2PTYPE_DISABLED;
 	PDBG("%s - crc_enabled=%d, recv_marker_enabled=%d, "
 	     "xmit_marker_enabled=%d, version=%d p2p_type=%d\n", __func__,
 	     ep->mpa_attr.crc_enabled, ep->mpa_attr.recv_marker_enabled,
@@ -1506,39 +1092,36 @@ static int rx_data(struct c4iw_dev *dev, struct sk_buff *skb)
 	unsigned int dlen = ntohs(hdr->len);
 	unsigned int tid = GET_TID(hdr);
 	struct tid_info *t = dev->rdev.lldi.tids;
-	__u8 status = hdr->status;
 
 	ep = lookup_tid(t, tid);
 	PDBG("%s ep %p tid %u dlen %u\n", __func__, ep, ep->hwtid, dlen);
 	skb_pull(skb, sizeof(*hdr));
 	skb_trim(skb, dlen);
 
+	ep->rcv_seq += dlen;
+	BUG_ON(ep->rcv_seq != (ntohl(hdr->seq) + dlen));
+
 	/* update RX credits */
 	update_rx_credits(ep, dlen);
 
 	switch (state_read(&ep->com)) {
 	case MPA_REQ_SENT:
-		ep->rcv_seq += dlen;
 		process_mpa_reply(ep, skb);
 		break;
 	case MPA_REQ_WAIT:
-		ep->rcv_seq += dlen;
 		process_mpa_request(ep, skb);
 		break;
-	case FPDU_MODE: {
-		struct c4iw_qp_attributes attrs;
-		BUG_ON(!ep->com.qp);
-		if (status)
-			pr_err("%s Unexpected streaming data." \
-			       " qpid %u ep %p state %d tid %u status %d\n",
-			       __func__, ep->com.qp->wq.sq.qid, ep,
-			       state_read(&ep->com), ep->hwtid, status);
-		attrs.next_state = C4IW_QP_STATE_TERMINATE;
-		c4iw_modify_qp(ep->com.qp->rhp, ep->com.qp,
-			       C4IW_QP_ATTR_NEXT_STATE, &attrs, 0);
+	case MPA_REP_SENT:
 		break;
-	}
 	default:
+		printk(KERN_ERR MOD "%s Unexpected streaming data."
+		       " ep %p state %d tid %u\n",
+		       __func__, ep, state_read(&ep->com), ep->hwtid);
+
+		/*
+		 * The ep will timeout and inform the ULP of the failure.
+		 * See ep_timeout().
+		 */
 		break;
 	}
 	return 0;
@@ -1548,20 +1131,17 @@ static int abort_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 {
 	struct c4iw_ep *ep;
 	struct cpl_abort_rpl_rss *rpl = cplhdr(skb);
+	unsigned long flags;
 	int release = 0;
 	unsigned int tid = GET_TID(rpl);
 	struct tid_info *t = dev->rdev.lldi.tids;
 
 	ep = lookup_tid(t, tid);
-	if (!ep) {
-		printk(KERN_WARNING MOD "Abort rpl to freed endpoint\n");
-		return 0;
-	}
 	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
-	mutex_lock(&ep->com.mutex);
+	BUG_ON(!ep);
+	spin_lock_irqsave(&ep->com.lock, flags);
 	switch (ep->com.state) {
 	case ABORTING:
-		c4iw_wake_up(&ep->com.wr_wait, -ECONNRESET);
 		__state_set(&ep->com, DEAD);
 		release = 1;
 		break;
@@ -1570,72 +1150,11 @@ static int abort_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 		     __func__, ep, ep->com.state);
 		break;
 	}
-	mutex_unlock(&ep->com.mutex);
+	spin_unlock_irqrestore(&ep->com.lock, flags);
 
 	if (release)
 		release_ep_resources(ep);
 	return 0;
-}
-
-static void send_fw_act_open_req(struct c4iw_ep *ep, unsigned int atid)
-{
-	struct sk_buff *skb;
-	struct fw_ofld_connection_wr *req;
-	unsigned int mtu_idx;
-	int wscale;
-	struct sockaddr_in *sin;
-
-	skb = get_skb(NULL, sizeof(*req), GFP_KERNEL);
-	req = (struct fw_ofld_connection_wr *)__skb_put(skb, sizeof(*req));
-	memset(req, 0, sizeof(*req));
-	req->op_compl = htonl(V_WR_OP(FW_OFLD_CONNECTION_WR));
-	req->len16_pkd = htonl(FW_WR_LEN16(DIV_ROUND_UP(sizeof(*req), 16)));
-	req->le.filter = cpu_to_be32(cxgb4_select_ntuple(
-				     ep->com.dev->rdev.lldi.ports[0],
-				     ep->l2t));
-	sin = (struct sockaddr_in *)&ep->com.local_addr;
-	req->le.lport = sin->sin_port;
-	req->le.u.ipv4.lip = sin->sin_addr.s_addr;
-	sin = (struct sockaddr_in *)&ep->com.remote_addr;
-	req->le.pport = sin->sin_port;
-	req->le.u.ipv4.pip = sin->sin_addr.s_addr;
-	req->tcb.t_state_to_astid =
-			htonl(V_FW_OFLD_CONNECTION_WR_T_STATE(TCP_SYN_SENT) |
-			V_FW_OFLD_CONNECTION_WR_ASTID(atid));
-	req->tcb.cplrxdataack_cplpassacceptrpl =
-			htons(F_FW_OFLD_CONNECTION_WR_CPLRXDATAACK);
-	req->tcb.tx_max = (__force __be32) jiffies;
-	req->tcb.rcv_adv = htons(1);
-	cxgb4_best_mtu(ep->com.dev->rdev.lldi.mtus, ep->mtu, &mtu_idx);
-	wscale = compute_wscale(rcv_win);
-	req->tcb.opt0 = (__force __be64) (TCAM_BYPASS(1) |
-		(nocong ? NO_CONG(1) : 0) |
-		KEEP_ALIVE(1) |
-		DELACK(1) |
-		WND_SCALE(wscale) |
-		MSS_IDX(mtu_idx) |
-		L2T_IDX(ep->l2t->idx) |
-		TX_CHAN(ep->tx_chan) |
-		SMAC_SEL(ep->smac_idx) |
-		DSCP(ep->tos) |
-		ULP_MODE(ULP_MODE_TCPDDP) |
-		RCV_BUFSIZ(rcv_win >> 10));
-	req->tcb.opt2 = (__force __be32) (PACE(1) |
-		TX_QUEUE(ep->com.dev->rdev.lldi.tx_modq[ep->tx_chan]) |
-		RX_CHANNEL(0) |
-		CCTRL_ECN(enable_ecn) |
-		RSS_QUEUE_VALID | RSS_QUEUE(ep->rss_qid));
-	if (enable_tcp_timestamps)
-		req->tcb.opt2 |= (__force __be32) TSTAMPS_EN(1);
-	if (enable_tcp_sack)
-		req->tcb.opt2 |= (__force __be32) SACK_EN(1);
-	if (wscale && enable_tcp_window_scaling)
-		req->tcb.opt2 |= (__force __be32) WND_SCALE_EN(1);
-	req->tcb.opt0 = cpu_to_be64((__force u64) req->tcb.opt0);
-	req->tcb.opt2 = cpu_to_be32((__force u32) req->tcb.opt2);
-	set_wr_txq(skb, CPL_PRIORITY_CONTROL, ep->ctrlq_idx);
-	set_bit(ACT_OFLD_CONN, &ep->com.history);
-	c4iw_l2t_send(&ep->com.dev->rdev, skb, ep->l2t);
 }
 
 /*
@@ -1647,172 +1166,6 @@ static inline int act_open_has_tid(int status)
 	       status != CPL_ERR_ARP_MISS;
 }
 
-#define ACT_OPEN_RETRY_COUNT 2
-
-static int import_ep(struct c4iw_ep *ep, int iptype, __u8 *peer_ip,
-		     struct dst_entry *dst, struct c4iw_dev *cdev,
-		     bool clear_mpa_v1)
-{
-	struct neighbour *n;
-	int err, step;
-	struct net_device *pdev;
-
-	n = dst_neigh_lookup(dst, peer_ip);
-	if (!n)
-		return -ENODEV;
-
-	rcu_read_lock();
-	err = -ENOMEM;
-	if (n->dev->flags & IFF_LOOPBACK) {
-		if (iptype == 4)
-			pdev = ip_dev_find(&init_net, *(__be32 *)peer_ip);
-		else if (IS_ENABLED(CONFIG_IPV6))
-			for_each_netdev(&init_net, pdev) {
-				if (ipv6_chk_addr(&init_net,
-						  (struct in6_addr *)peer_ip,
-						  pdev, 1))
-					break;
-			}
-		else
-			pdev = NULL;
-
-		if (!pdev) {
-			err = -ENODEV;
-			goto out;
-		}
-		ep->l2t = cxgb4_l2t_get(cdev->rdev.lldi.l2t,
-					n, pdev, 0);
-		if (!ep->l2t)
-			goto out;
-		ep->mtu = pdev->mtu;
-		ep->tx_chan = cxgb4_port_chan(pdev);
-		ep->smac_idx = (cxgb4_port_viid(pdev) & 0x7F) << 1;
-		step = cdev->rdev.lldi.ntxq /
-			cdev->rdev.lldi.nchan;
-		ep->txq_idx = cxgb4_port_idx(pdev) * step;
-		step = cdev->rdev.lldi.nrxq /
-			cdev->rdev.lldi.nchan;
-		ep->ctrlq_idx = cxgb4_port_idx(pdev);
-		ep->rss_qid = cdev->rdev.lldi.rxq_ids[
-			cxgb4_port_idx(pdev) * step];
-		dev_put(pdev);
-	} else {
-		pdev = get_real_dev(n->dev);
-		ep->l2t = cxgb4_l2t_get(cdev->rdev.lldi.l2t,
-					n, pdev, 0);
-		if (!ep->l2t)
-			goto out;
-		ep->mtu = dst_mtu(dst);
-		ep->tx_chan = cxgb4_port_chan(n->dev);
-		ep->smac_idx = (cxgb4_port_viid(n->dev) & 0x7F) << 1;
-		step = cdev->rdev.lldi.ntxq /
-			cdev->rdev.lldi.nchan;
-		ep->txq_idx = cxgb4_port_idx(n->dev) * step;
-		ep->ctrlq_idx = cxgb4_port_idx(n->dev);
-		step = cdev->rdev.lldi.nrxq /
-			cdev->rdev.lldi.nchan;
-		ep->rss_qid = cdev->rdev.lldi.rxq_ids[
-			cxgb4_port_idx(n->dev) * step];
-
-		if (clear_mpa_v1) {
-			ep->retry_with_mpa_v1 = 0;
-			ep->tried_with_mpa_v1 = 0;
-		}
-	}
-	err = 0;
-out:
-	rcu_read_unlock();
-
-	neigh_release(n);
-
-	return err;
-}
-
-static int c4iw_reconnect(struct c4iw_ep *ep)
-{
-	int err = 0;
-	struct sockaddr_in *laddr = (struct sockaddr_in *)
-				    &ep->com.cm_id->local_addr;
-	struct sockaddr_in *raddr = (struct sockaddr_in *)
-				    &ep->com.cm_id->remote_addr;
-	struct sockaddr_in6 *laddr6 = (struct sockaddr_in6 *)
-				      &ep->com.cm_id->local_addr;
-	struct sockaddr_in6 *raddr6 = (struct sockaddr_in6 *)
-				      &ep->com.cm_id->remote_addr;
-	int iptype;
-	__u8 *ra;
-
-	PDBG("%s qp %p cm_id %p\n", __func__, ep->com.qp, ep->com.cm_id);
-	init_timer(&ep->timer);
-
-	/*
-	 * Allocate an active TID to initiate a TCP connection.
-	 */
-	ep->atid = cxgb4_alloc_atid(ep->com.dev->rdev.lldi.tids, ep);
-	if (ep->atid == -1) {
-		pr_err("%s - cannot alloc atid.\n", __func__);
-		err = -ENOMEM;
-		goto fail2;
-	}
-	insert_handle(ep->com.dev, &ep->com.dev->atid_idr, ep, ep->atid);
-
-	/* find a route */
-	if (ep->com.cm_id->local_addr.ss_family == AF_INET) {
-		ep->dst = find_route(ep->com.dev, laddr->sin_addr.s_addr,
-				     raddr->sin_addr.s_addr, laddr->sin_port,
-				     raddr->sin_port, 0);
-		iptype = 4;
-		ra = (__u8 *)&raddr->sin_addr;
-	} else {
-		ep->dst = find_route6(ep->com.dev, laddr6->sin6_addr.s6_addr,
-				      raddr6->sin6_addr.s6_addr,
-				      laddr6->sin6_port, raddr6->sin6_port, 0,
-				      raddr6->sin6_scope_id);
-		iptype = 6;
-		ra = (__u8 *)&raddr6->sin6_addr;
-	}
-	if (!ep->dst) {
-		pr_err("%s - cannot find route.\n", __func__);
-		err = -EHOSTUNREACH;
-		goto fail3;
-	}
-	err = import_ep(ep, iptype, ra, ep->dst, ep->com.dev, false);
-	if (err) {
-		pr_err("%s - cannot alloc l2e.\n", __func__);
-		goto fail4;
-	}
-
-	PDBG("%s txq_idx %u tx_chan %u smac_idx %u rss_qid %u l2t_idx %u\n",
-	     __func__, ep->txq_idx, ep->tx_chan, ep->smac_idx, ep->rss_qid,
-	     ep->l2t->idx);
-
-	state_set(&ep->com, CONNECTING);
-	ep->tos = 0;
-
-	/* send connect request to rnic */
-	err = send_connect(ep);
-	if (!err)
-		goto out;
-
-	cxgb4_l2t_release(ep->l2t);
-fail4:
-	dst_release(ep->dst);
-fail3:
-	remove_handle(ep->com.dev, &ep->com.dev->atid_idr, ep->atid);
-	cxgb4_free_atid(ep->com.dev->rdev.lldi.tids, ep->atid);
-fail2:
-	/*
-	 * remember to send notification to upper layer.
-	 * We are in here so the upper layer is not aware that this is
-	 * re-connect attempt and so, upper layer is still waiting for
-	 * response of 1st connect request.
-	 */
-	connect_reply_upcall(ep, -ECONNRESET);
-	c4iw_put_ep(&ep->com);
-out:
-	return err;
-}
-
 static int act_open_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 {
 	struct c4iw_ep *ep;
@@ -1821,16 +1174,8 @@ static int act_open_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 					ntohl(rpl->atid_status)));
 	struct tid_info *t = dev->rdev.lldi.tids;
 	int status = GET_AOPEN_STATUS(ntohl(rpl->atid_status));
-	struct sockaddr_in *la;
-	struct sockaddr_in *ra;
-	struct sockaddr_in6 *la6;
-	struct sockaddr_in6 *ra6;
 
 	ep = lookup_atid(t, atid);
-	la = (struct sockaddr_in *)&ep->com.local_addr;
-	ra = (struct sockaddr_in *)&ep->com.remote_addr;
-	la6 = (struct sockaddr_in6 *)&ep->com.local_addr;
-	ra6 = (struct sockaddr_in6 *)&ep->com.remote_addr;
 
 	PDBG("%s ep %p atid %u status %u errno %d\n", __func__, ep, atid,
 	     status, status2errno(status));
@@ -1841,61 +1186,12 @@ static int act_open_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 		return 0;
 	}
 
-	set_bit(ACT_OPEN_RPL, &ep->com.history);
-
-	/*
-	 * Log interesting failures.
-	 */
-	switch (status) {
-	case CPL_ERR_CONN_RESET:
-	case CPL_ERR_CONN_TIMEDOUT:
-		break;
-	case CPL_ERR_TCAM_FULL:
-		mutex_lock(&dev->rdev.stats.lock);
-		dev->rdev.stats.tcam_full++;
-		mutex_unlock(&dev->rdev.stats.lock);
-		if (ep->com.local_addr.ss_family == AF_INET &&
-		    dev->rdev.lldi.enable_fw_ofld_conn) {
-			send_fw_act_open_req(ep,
-					     GET_TID_TID(GET_AOPEN_ATID(
-					     ntohl(rpl->atid_status))));
-			return 0;
-		}
-		break;
-	case CPL_ERR_CONN_EXIST:
-		if (ep->retry_count++ < ACT_OPEN_RETRY_COUNT) {
-			set_bit(ACT_RETRY_INUSE, &ep->com.history);
-			remove_handle(ep->com.dev, &ep->com.dev->atid_idr,
-					atid);
-			cxgb4_free_atid(t, atid);
-			dst_release(ep->dst);
-			cxgb4_l2t_release(ep->l2t);
-			c4iw_reconnect(ep);
-			return 0;
-		}
-		break;
-	default:
-		if (ep->com.local_addr.ss_family == AF_INET) {
-			pr_info("Active open failure - atid %u status %u errno %d %pI4:%u->%pI4:%u\n",
-				atid, status, status2errno(status),
-				&la->sin_addr.s_addr, ntohs(la->sin_port),
-				&ra->sin_addr.s_addr, ntohs(ra->sin_port));
-		} else {
-			pr_info("Active open failure - atid %u status %u errno %d %pI6:%u->%pI6:%u\n",
-				atid, status, status2errno(status),
-				la6->sin6_addr.s6_addr, ntohs(la6->sin6_port),
-				ra6->sin6_addr.s6_addr, ntohs(ra6->sin6_port));
-		}
-		break;
-	}
-
 	connect_reply_upcall(ep, status2errno(status));
 	state_set(&ep->com, DEAD);
 
 	if (status && act_open_has_tid(status))
 		cxgb4_remove_tid(ep->com.dev->rdev.lldi.tids, 0, GET_TID(rpl));
 
-	remove_handle(ep->com.dev, &ep->com.dev->atid_idr, atid);
 	cxgb4_free_atid(t, atid);
 	dst_release(ep->dst);
 	cxgb4_l2t_release(ep->l2t);
@@ -1912,15 +1208,37 @@ static int pass_open_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 	struct c4iw_listen_ep *ep = lookup_stid(t, stid);
 
 	if (!ep) {
-		PDBG("%s stid %d lookup failure!\n", __func__, stid);
-		goto out;
+		printk(KERN_ERR MOD "stid %d lookup failure!\n", stid);
+		return 0;
 	}
 	PDBG("%s ep %p status %d error %d\n", __func__, ep,
 	     rpl->status, status2errno(rpl->status));
-	c4iw_wake_up(&ep->com.wr_wait, status2errno(rpl->status));
+	ep->com.rpl_err = status2errno(rpl->status);
+	ep->com.rpl_done = 1;
+	wake_up(&ep->com.waitq);
 
-out:
 	return 0;
+}
+
+static int listen_stop(struct c4iw_listen_ep *ep)
+{
+	struct sk_buff *skb;
+	struct cpl_close_listsvr_req *req;
+
+	PDBG("%s ep %p\n", __func__, ep);
+	skb = get_skb(NULL, sizeof(*req), GFP_KERNEL);
+	if (!skb) {
+		printk(KERN_ERR MOD "%s - failed to alloc skb\n", __func__);
+		return -ENOMEM;
+	}
+	req = (struct cpl_close_listsvr_req *) skb_put(skb, sizeof(*req));
+	INIT_TP_WR(req, 0);
+	OPCODE_TID(req) = cpu_to_be32(MK_OPCODE_TID(CPL_CLOSE_LISTSRV_REQ,
+						    ep->stid));
+	req->reply_ctrl = cpu_to_be16(
+			  QUEUENO(ep->com.dev->rdev.lldi.rxq_ids[0]));
+	set_wr_txq(skb, CPL_PRIORITY_SETUP, 0);
+	return c4iw_ofld_send(&ep->com.dev->rdev, skb);
 }
 
 static int close_listsrv_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
@@ -1931,11 +1249,13 @@ static int close_listsrv_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 	struct c4iw_listen_ep *ep = lookup_stid(t, stid);
 
 	PDBG("%s ep %p\n", __func__, ep);
-	c4iw_wake_up(&ep->com.wr_wait, status2errno(rpl->status));
+	ep->com.rpl_err = status2errno(rpl->status);
+	ep->com.rpl_done = 1;
+	wake_up(&ep->com.waitq);
 	return 0;
 }
 
-static void accept_cr(struct c4iw_ep *ep, struct sk_buff *skb,
+static void accept_cr(struct c4iw_ep *ep, __be32 peer_ip, struct sk_buff *skb,
 		      struct cpl_pass_accept_req *req)
 {
 	struct cpl_pass_accept_rpl *rpl;
@@ -1950,16 +1270,14 @@ static void accept_cr(struct c4iw_ep *ep, struct sk_buff *skb,
 	skb_get(skb);
 	cxgb4_best_mtu(ep->com.dev->rdev.lldi.mtus, ep->mtu, &mtu_idx);
 	wscale = compute_wscale(rcv_win);
-	opt0 = (nocong ? NO_CONG(1) : 0) |
-	       KEEP_ALIVE(1) |
+	opt0 = KEEP_ALIVE(1) |
 	       DELACK(1) |
 	       WND_SCALE(wscale) |
 	       MSS_IDX(mtu_idx) |
 	       L2T_IDX(ep->l2t->idx) |
 	       TX_CHAN(ep->tx_chan) |
 	       SMAC_SEL(ep->smac_idx) |
-	       DSCP(ep->tos >> 2) |
-	       ULP_MODE(ULP_MODE_TCPDDP) |
+	       DSCP(ep->tos) |
 	       RCV_BUFSIZ(rcv_win>>10);
 	opt2 = RX_CHANNEL(0) |
 	       RSS_QUEUE_VALID | RSS_QUEUE(ep->rss_qid);
@@ -1970,15 +1288,6 @@ static void accept_cr(struct c4iw_ep *ep, struct sk_buff *skb,
 		opt2 |= SACK_EN(1);
 	if (wscale && enable_tcp_window_scaling)
 		opt2 |= WND_SCALE_EN(1);
-	if (enable_ecn) {
-		const struct tcphdr *tcph;
-		u32 hlen = ntohl(req->hdr_len);
-
-		tcph = (const void *)(req + 1) + G_ETH_HDR_LEN(hlen) +
-			G_IP_HDR_LEN(hlen);
-		if (tcph->ece && tcph->cwr)
-			opt2 |= CCTRL_ECN(1);
-	}
 
 	rpl = cplhdr(skb);
 	INIT_TP_WR(rpl, ep->hwtid);
@@ -1987,15 +1296,16 @@ static void accept_cr(struct c4iw_ep *ep, struct sk_buff *skb,
 	rpl->opt0 = cpu_to_be64(opt0);
 	rpl->opt2 = cpu_to_be32(opt2);
 	set_wr_txq(skb, CPL_PRIORITY_SETUP, ep->ctrlq_idx);
-	t4_set_arp_err_handler(skb, NULL, arp_failure_discard);
 	c4iw_l2t_send(&ep->com.dev->rdev, skb, ep->l2t);
 
 	return;
 }
 
-static void reject_cr(struct c4iw_dev *dev, u32 hwtid, struct sk_buff *skb)
+static void reject_cr(struct c4iw_dev *dev, u32 hwtid, __be32 peer_ip,
+		      struct sk_buff *skb)
 {
-	PDBG("%s c4iw_dev %p tid %u\n", __func__, dev, hwtid);
+	PDBG("%s c4iw_dev %p tid %u peer_ip %x\n", __func__, dev, hwtid,
+	     peer_ip);
 	BUG_ON(skb_cloned(skb));
 	skb_trim(skb, sizeof(struct cpl_tid_release));
 	skb_get(skb);
@@ -2003,32 +1313,22 @@ static void reject_cr(struct c4iw_dev *dev, u32 hwtid, struct sk_buff *skb)
 	return;
 }
 
-static void get_4tuple(struct cpl_pass_accept_req *req, int *iptype,
-		       __u8 *local_ip, __u8 *peer_ip,
+static void get_4tuple(struct cpl_pass_accept_req *req,
+		       __be32 *local_ip, __be32 *peer_ip,
 		       __be16 *local_port, __be16 *peer_port)
 {
 	int eth_len = G_ETH_HDR_LEN(be32_to_cpu(req->hdr_len));
 	int ip_len = G_IP_HDR_LEN(be32_to_cpu(req->hdr_len));
 	struct iphdr *ip = (struct iphdr *)((u8 *)(req + 1) + eth_len);
-	struct ipv6hdr *ip6 = (struct ipv6hdr *)((u8 *)(req + 1) + eth_len);
 	struct tcphdr *tcp = (struct tcphdr *)
 			     ((u8 *)(req + 1) + eth_len + ip_len);
 
-	if (ip->version == 4) {
-		PDBG("%s saddr 0x%x daddr 0x%x sport %u dport %u\n", __func__,
-		     ntohl(ip->saddr), ntohl(ip->daddr), ntohs(tcp->source),
-		     ntohs(tcp->dest));
-		*iptype = 4;
-		memcpy(peer_ip, &ip->saddr, 4);
-		memcpy(local_ip, &ip->daddr, 4);
-	} else {
-		PDBG("%s saddr %pI6 daddr %pI6 sport %u dport %u\n", __func__,
-		     ip6->saddr.s6_addr, ip6->daddr.s6_addr, ntohs(tcp->source),
-		     ntohs(tcp->dest));
-		*iptype = 6;
-		memcpy(peer_ip, ip6->saddr.s6_addr, 16);
-		memcpy(local_ip, ip6->daddr.s6_addr, 16);
-	}
+	PDBG("%s saddr 0x%x daddr 0x%x sport %u dport %u\n", __func__,
+	     ntohl(ip->saddr), ntohl(ip->daddr), ntohs(tcp->source),
+	     ntohs(tcp->dest));
+
+	*peer_ip = ip->saddr;
+	*local_ip = ip->daddr;
 	*peer_port = tcp->source;
 	*local_port = tcp->dest;
 
@@ -2037,23 +1337,27 @@ static void get_4tuple(struct cpl_pass_accept_req *req, int *iptype,
 
 static int pass_accept_req(struct c4iw_dev *dev, struct sk_buff *skb)
 {
-	struct c4iw_ep *child_ep = NULL, *parent_ep;
+	struct c4iw_ep *child_ep, *parent_ep;
 	struct cpl_pass_accept_req *req = cplhdr(skb);
 	unsigned int stid = GET_POPEN_TID(ntohl(req->tos_stid));
 	struct tid_info *t = dev->rdev.lldi.tids;
 	unsigned int hwtid = GET_TID(req);
 	struct dst_entry *dst;
-	__u8 local_ip[16], peer_ip[16];
+	struct l2t_entry *l2t;
+	struct rtable *rt;
+	__be32 local_ip, peer_ip;
 	__be16 local_port, peer_port;
-	int err;
-	u16 peer_mss = ntohs(req->tcpopt.mss);
-	int iptype;
+	struct net_device *pdev;
+	u32 tx_chan, smac_idx;
+	u16 rss_qid;
+	u32 mtu;
+	int step;
+	int txq_idx, ctrlq_idx;
 
 	parent_ep = lookup_stid(t, stid);
-	if (!parent_ep) {
-		PDBG("%s connect request on invalid stid %d\n", __func__, stid);
-		goto reject;
-	}
+	PDBG("%s parent ep %p tid %u\n", __func__, parent_ep, hwtid);
+
+	get_4tuple(req, &local_ip, &peer_ip, &local_port, &peer_port);
 
 	if (state_read(&parent_ep->com) != LISTEN) {
 		printk(KERN_ERR "%s - listening ep not in LISTEN\n",
@@ -2061,30 +1365,46 @@ static int pass_accept_req(struct c4iw_dev *dev, struct sk_buff *skb)
 		goto reject;
 	}
 
-	get_4tuple(req, &iptype, local_ip, peer_ip, &local_port, &peer_port);
-
 	/* Find output route */
-	if (iptype == 4)  {
-		PDBG("%s parent ep %p hwtid %u laddr %pI4 raddr %pI4 lport %d rport %d peer_mss %d\n"
-		     , __func__, parent_ep, hwtid,
-		     local_ip, peer_ip, ntohs(local_port),
-		     ntohs(peer_port), peer_mss);
-		dst = find_route(dev, *(__be32 *)local_ip, *(__be32 *)peer_ip,
-				 local_port, peer_port,
-				 GET_POPEN_TOS(ntohl(req->tos_stid)));
-	} else {
-		PDBG("%s parent ep %p hwtid %u laddr %pI6 raddr %pI6 lport %d rport %d peer_mss %d\n"
-		     , __func__, parent_ep, hwtid,
-		     local_ip, peer_ip, ntohs(local_port),
-		     ntohs(peer_port), peer_mss);
-		dst = find_route6(dev, local_ip, peer_ip, local_port, peer_port,
-				  PASS_OPEN_TOS(ntohl(req->tos_stid)),
-				  ((struct sockaddr_in6 *)
-				  &parent_ep->com.local_addr)->sin6_scope_id);
-	}
-	if (!dst) {
+	rt = find_route(dev, local_ip, peer_ip, local_port, peer_port,
+			GET_POPEN_TOS(ntohl(req->tos_stid)));
+	if (!rt) {
 		printk(KERN_ERR MOD "%s - failed to find dst entry!\n",
 		       __func__);
+		goto reject;
+	}
+	dst = &rt->dst;
+	if (dst->neighbour->dev->flags & IFF_LOOPBACK) {
+		pdev = ip_dev_find(&init_net, peer_ip);
+		BUG_ON(!pdev);
+		l2t = cxgb4_l2t_get(dev->rdev.lldi.l2t, dst->neighbour,
+				    pdev, 0);
+		mtu = pdev->mtu;
+		tx_chan = cxgb4_port_chan(pdev);
+		smac_idx = (cxgb4_port_viid(pdev) & 0x7F) << 1;
+		step = dev->rdev.lldi.ntxq / dev->rdev.lldi.nchan;
+		txq_idx = cxgb4_port_idx(pdev) * step;
+		ctrlq_idx = cxgb4_port_idx(pdev);
+		step = dev->rdev.lldi.nrxq / dev->rdev.lldi.nchan;
+		rss_qid = dev->rdev.lldi.rxq_ids[cxgb4_port_idx(pdev) * step];
+		dev_put(pdev);
+	} else {
+		l2t = cxgb4_l2t_get(dev->rdev.lldi.l2t, dst->neighbour,
+					dst->neighbour->dev, 0);
+		mtu = dst_mtu(dst);
+		tx_chan = cxgb4_port_chan(dst->neighbour->dev);
+		smac_idx = (cxgb4_port_viid(dst->neighbour->dev) & 0x7F) << 1;
+		step = dev->rdev.lldi.ntxq / dev->rdev.lldi.nchan;
+		txq_idx = cxgb4_port_idx(dst->neighbour->dev) * step;
+		ctrlq_idx = cxgb4_port_idx(dst->neighbour->dev);
+		step = dev->rdev.lldi.nrxq / dev->rdev.lldi.nchan;
+		rss_qid = dev->rdev.lldi.rxq_ids[
+			  cxgb4_port_idx(dst->neighbour->dev) * step];
+	}
+	if (!l2t) {
+		printk(KERN_ERR MOD "%s - failed to allocate l2t entry!\n",
+		       __func__);
+		dst_release(dst);
 		goto reject;
 	}
 
@@ -2092,63 +1412,41 @@ static int pass_accept_req(struct c4iw_dev *dev, struct sk_buff *skb)
 	if (!child_ep) {
 		printk(KERN_ERR MOD "%s - failed to allocate ep entry!\n",
 		       __func__);
+		cxgb4_l2t_release(l2t);
 		dst_release(dst);
 		goto reject;
 	}
-
-	err = import_ep(child_ep, iptype, peer_ip, dst, dev, false);
-	if (err) {
-		printk(KERN_ERR MOD "%s - failed to allocate l2t entry!\n",
-		       __func__);
-		dst_release(dst);
-		kfree(child_ep);
-		goto reject;
-	}
-
-	if (peer_mss && child_ep->mtu > (peer_mss + 40))
-		child_ep->mtu = peer_mss + 40;
-
 	state_set(&child_ep->com, CONNECTING);
 	child_ep->com.dev = dev;
 	child_ep->com.cm_id = NULL;
-	if (iptype == 4) {
-		struct sockaddr_in *sin = (struct sockaddr_in *)
-			&child_ep->com.local_addr;
-		sin->sin_family = PF_INET;
-		sin->sin_port = local_port;
-		sin->sin_addr.s_addr = *(__be32 *)local_ip;
-		sin = (struct sockaddr_in *)&child_ep->com.remote_addr;
-		sin->sin_family = PF_INET;
-		sin->sin_port = peer_port;
-		sin->sin_addr.s_addr = *(__be32 *)peer_ip;
-	} else {
-		struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)
-			&child_ep->com.local_addr;
-		sin6->sin6_family = PF_INET6;
-		sin6->sin6_port = local_port;
-		memcpy(sin6->sin6_addr.s6_addr, local_ip, 16);
-		sin6 = (struct sockaddr_in6 *)&child_ep->com.remote_addr;
-		sin6->sin6_family = PF_INET6;
-		sin6->sin6_port = peer_port;
-		memcpy(sin6->sin6_addr.s6_addr, peer_ip, 16);
-	}
+	child_ep->com.local_addr.sin_family = PF_INET;
+	child_ep->com.local_addr.sin_port = local_port;
+	child_ep->com.local_addr.sin_addr.s_addr = local_ip;
+	child_ep->com.remote_addr.sin_family = PF_INET;
+	child_ep->com.remote_addr.sin_port = peer_port;
+	child_ep->com.remote_addr.sin_addr.s_addr = peer_ip;
 	c4iw_get_ep(&parent_ep->com);
 	child_ep->parent_ep = parent_ep;
 	child_ep->tos = GET_POPEN_TOS(ntohl(req->tos_stid));
+	child_ep->l2t = l2t;
 	child_ep->dst = dst;
 	child_ep->hwtid = hwtid;
+	child_ep->tx_chan = tx_chan;
+	child_ep->smac_idx = smac_idx;
+	child_ep->rss_qid = rss_qid;
+	child_ep->mtu = mtu;
+	child_ep->txq_idx = txq_idx;
+	child_ep->ctrlq_idx = ctrlq_idx;
 
 	PDBG("%s tx_chan %u smac_idx %u rss_qid %u\n", __func__,
-	     child_ep->tx_chan, child_ep->smac_idx, child_ep->rss_qid);
+	     tx_chan, smac_idx, rss_qid);
 
 	init_timer(&child_ep->timer);
 	cxgb4_insert_tid(t, child_ep, hwtid);
-	insert_handle(dev, &dev->hwtid_idr, child_ep, child_ep->hwtid);
-	accept_cr(child_ep, skb, req);
-	set_bit(PASS_ACCEPT_REQ, &child_ep->com.history);
+	accept_cr(child_ep, peer_ip, skb, req);
 	goto out;
 reject:
-	reject_cr(dev, hwtid, skb);
+	reject_cr(dev, hwtid, peer_ip, skb);
 out:
 	return 0;
 }
@@ -2165,16 +1463,12 @@ static int pass_establish(struct c4iw_dev *dev, struct sk_buff *skb)
 	ep->snd_seq = be32_to_cpu(req->snd_isn);
 	ep->rcv_seq = be32_to_cpu(req->rcv_isn);
 
-	PDBG("%s ep %p hwtid %u tcp_opt 0x%02x\n", __func__, ep, tid,
-	     ntohs(req->tcp_opt));
-
 	set_emss(ep, ntohs(req->tcp_opt));
 
 	dst_confirm(ep->dst);
 	state_set(&ep->com, MPA_REQ_WAIT);
 	start_ep_timer(ep);
 	send_flowc(ep, skb);
-	set_bit(PASS_ESTAB, &ep->com.history);
 
 	return 0;
 }
@@ -2184,18 +1478,18 @@ static int peer_close(struct c4iw_dev *dev, struct sk_buff *skb)
 	struct cpl_peer_close *hdr = cplhdr(skb);
 	struct c4iw_ep *ep;
 	struct c4iw_qp_attributes attrs;
+	unsigned long flags;
 	int disconnect = 1;
 	int release = 0;
+	int closing = 0;
 	struct tid_info *t = dev->rdev.lldi.tids;
 	unsigned int tid = GET_TID(hdr);
-	int ret;
 
 	ep = lookup_tid(t, tid);
 	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
 	dst_confirm(ep->dst);
 
-	set_bit(PEER_CLOSE, &ep->com.history);
-	mutex_lock(&ep->com.mutex);
+	spin_lock_irqsave(&ep->com.lock, flags);
 	switch (ep->com.state) {
 	case MPA_REQ_WAIT:
 		__state_set(&ep->com, CLOSING);
@@ -2213,24 +1507,23 @@ static int peer_close(struct c4iw_dev *dev, struct sk_buff *skb)
 		 * in rdma connection migration (see c4iw_accept_cr()).
 		 */
 		__state_set(&ep->com, CLOSING);
+		ep->com.rpl_done = 1;
+		ep->com.rpl_err = -ECONNRESET;
 		PDBG("waking up ep %p tid %u\n", ep, ep->hwtid);
-		c4iw_wake_up(&ep->com.wr_wait, -ECONNRESET);
+		wake_up(&ep->com.waitq);
 		break;
 	case MPA_REP_SENT:
 		__state_set(&ep->com, CLOSING);
+		ep->com.rpl_done = 1;
+		ep->com.rpl_err = -ECONNRESET;
 		PDBG("waking up ep %p tid %u\n", ep, ep->hwtid);
-		c4iw_wake_up(&ep->com.wr_wait, -ECONNRESET);
+		wake_up(&ep->com.waitq);
 		break;
 	case FPDU_MODE:
 		start_ep_timer(ep);
 		__state_set(&ep->com, CLOSING);
-		attrs.next_state = C4IW_QP_STATE_CLOSING;
-		ret = c4iw_modify_qp(ep->com.qp->rhp, ep->com.qp,
-				       C4IW_QP_ATTR_NEXT_STATE, &attrs, 1);
-		if (ret != -ECONNRESET) {
-			peer_close_upcall(ep);
-			disconnect = 1;
-		}
+		closing = 1;
+		peer_close_upcall(ep);
 		break;
 	case ABORTING:
 		disconnect = 0;
@@ -2257,7 +1550,12 @@ static int peer_close(struct c4iw_dev *dev, struct sk_buff *skb)
 	default:
 		BUG_ON(1);
 	}
-	mutex_unlock(&ep->com.mutex);
+	spin_unlock_irqrestore(&ep->com.lock, flags);
+	if (closing) {
+		attrs.next_state = C4IW_QP_STATE_CLOSING;
+		c4iw_modify_qp(ep->com.qp->rhp, ep->com.qp,
+			       C4IW_QP_ATTR_NEXT_STATE, &attrs, 1);
+	}
 	if (disconnect)
 		c4iw_ep_disconnect(ep, 0, GFP_KERNEL);
 	if (release)
@@ -2283,6 +1581,7 @@ static int peer_abort(struct c4iw_dev *dev, struct sk_buff *skb)
 	struct c4iw_qp_attributes attrs;
 	int ret;
 	int release = 0;
+	unsigned long flags;
 	struct tid_info *t = dev->rdev.lldi.tids;
 	unsigned int tid = GET_TID(req);
 
@@ -2292,19 +1591,9 @@ static int peer_abort(struct c4iw_dev *dev, struct sk_buff *skb)
 		     ep->hwtid);
 		return 0;
 	}
+	spin_lock_irqsave(&ep->com.lock, flags);
 	PDBG("%s ep %p tid %u state %u\n", __func__, ep, ep->hwtid,
 	     ep->com.state);
-	set_bit(PEER_ABORT, &ep->com.history);
-
-	/*
-	 * Wake up any threads in rdma_init() or rdma_fini().
-	 * However, this is not needed if com state is just
-	 * MPA_REQ_SENT
-	 */
-	if (ep->com.state != MPA_REQ_SENT)
-		c4iw_wake_up(&ep->com.wr_wait, -ECONNRESET);
-
-	mutex_lock(&ep->com.mutex);
 	switch (ep->com.state) {
 	case CONNECTING:
 		break;
@@ -2313,25 +1602,26 @@ static int peer_abort(struct c4iw_dev *dev, struct sk_buff *skb)
 		break;
 	case MPA_REQ_SENT:
 		stop_ep_timer(ep);
-		if (mpa_rev == 1 || (mpa_rev == 2 && ep->tried_with_mpa_v1))
-			connect_reply_upcall(ep, -ECONNRESET);
-		else {
-			/*
-			 * we just don't send notification upwards because we
-			 * want to retry with mpa_v1 without upper layers even
-			 * knowing it.
-			 *
-			 * do some housekeeping so as to re-initiate the
-			 * connection
-			 */
-			PDBG("%s: mpa_rev=%d. Retrying with mpav1\n", __func__,
-			     mpa_rev);
-			ep->retry_with_mpa_v1 = 1;
-		}
+		connect_reply_upcall(ep, -ECONNRESET);
 		break;
 	case MPA_REP_SENT:
+		ep->com.rpl_done = 1;
+		ep->com.rpl_err = -ECONNRESET;
+		PDBG("waking up ep %p\n", ep);
+		wake_up(&ep->com.waitq);
 		break;
 	case MPA_REQ_RCVD:
+
+		/*
+		 * We're gonna mark this puppy DEAD, but keep
+		 * the reference on it until the ULP accepts or
+		 * rejects the CR. Also wake up anyone waiting
+		 * in rdma connection migration (see c4iw_accept_cr()).
+		 */
+		ep->com.rpl_done = 1;
+		ep->com.rpl_err = -ECONNRESET;
+		PDBG("waking up ep %p tid %u\n", ep, ep->hwtid);
+		wake_up(&ep->com.waitq);
 		break;
 	case MORIBUND:
 	case CLOSING:
@@ -2354,7 +1644,7 @@ static int peer_abort(struct c4iw_dev *dev, struct sk_buff *skb)
 		break;
 	case DEAD:
 		PDBG("%s PEER_ABORT IN DEAD STATE!!!!\n", __func__);
-		mutex_unlock(&ep->com.mutex);
+		spin_unlock_irqrestore(&ep->com.lock, flags);
 		return 0;
 	default:
 		BUG_ON(1);
@@ -2363,11 +1653,9 @@ static int peer_abort(struct c4iw_dev *dev, struct sk_buff *skb)
 	dst_confirm(ep->dst);
 	if (ep->com.state != ABORTING) {
 		__state_set(&ep->com, DEAD);
-		/* we don't release if we want to retry with mpa_v1 */
-		if (!ep->retry_with_mpa_v1)
-			release = 1;
+		release = 1;
 	}
-	mutex_unlock(&ep->com.mutex);
+	spin_unlock_irqrestore(&ep->com.lock, flags);
 
 	rpl_skb = get_skb(skb, sizeof(*rpl), GFP_KERNEL);
 	if (!rpl_skb) {
@@ -2385,14 +1673,6 @@ static int peer_abort(struct c4iw_dev *dev, struct sk_buff *skb)
 out:
 	if (release)
 		release_ep_resources(ep);
-	else if (ep->retry_with_mpa_v1) {
-		remove_handle(ep->com.dev, &ep->com.dev->hwtid_idr, ep->hwtid);
-		cxgb4_remove_tid(ep->com.dev->rdev.lldi.tids, 0, ep->hwtid);
-		dst_release(ep->dst);
-		cxgb4_l2t_release(ep->l2t);
-		c4iw_reconnect(ep);
-	}
-
 	return 0;
 }
 
@@ -2401,6 +1681,7 @@ static int close_con_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 	struct c4iw_ep *ep;
 	struct c4iw_qp_attributes attrs;
 	struct cpl_close_con_rpl *rpl = cplhdr(skb);
+	unsigned long flags;
 	int release = 0;
 	struct tid_info *t = dev->rdev.lldi.tids;
 	unsigned int tid = GET_TID(rpl);
@@ -2411,7 +1692,7 @@ static int close_con_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 	BUG_ON(!ep);
 
 	/* The cm_id may be null if we failed to connect */
-	mutex_lock(&ep->com.mutex);
+	spin_lock_irqsave(&ep->com.lock, flags);
 	switch (ep->com.state) {
 	case CLOSING:
 		__state_set(&ep->com, MORIBUND);
@@ -2436,7 +1717,7 @@ static int close_con_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 		BUG_ON(1);
 		break;
 	}
-	mutex_unlock(&ep->com.mutex);
+	spin_unlock_irqrestore(&ep->com.lock, flags);
 	if (release)
 		release_ep_resources(ep);
 	return 0;
@@ -2444,24 +1725,23 @@ static int close_con_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 
 static int terminate(struct c4iw_dev *dev, struct sk_buff *skb)
 {
-	struct cpl_rdma_terminate *rpl = cplhdr(skb);
-	struct tid_info *t = dev->rdev.lldi.tids;
-	unsigned int tid = GET_TID(rpl);
 	struct c4iw_ep *ep;
-	struct c4iw_qp_attributes attrs;
+	struct cpl_rdma_terminate *term = cplhdr(skb);
+	struct tid_info *t = dev->rdev.lldi.tids;
+	unsigned int tid = GET_TID(term);
 
 	ep = lookup_tid(t, tid);
-	BUG_ON(!ep);
 
-	if (ep && ep->com.qp) {
-		printk(KERN_WARNING MOD "TERM received tid %u qpid %u\n", tid,
-		       ep->com.qp->wq.sq.qid);
-		attrs.next_state = C4IW_QP_STATE_TERMINATE;
-		c4iw_modify_qp(ep->com.qp->rhp, ep->com.qp,
-			       C4IW_QP_ATTR_NEXT_STATE, &attrs, 1);
-	} else
-		printk(KERN_WARNING MOD "TERM received tid %u no ep/qp\n", tid);
+	if (state_read(&ep->com) != FPDU_MODE)
+		return 0;
 
+	PDBG("%s ep %p tid %u\n", __func__, ep, ep->hwtid);
+	skb_pull(skb, sizeof *term);
+	PDBG("%s saving %d bytes of term msg\n", __func__, skb->len);
+	skb_copy_from_linear_data(skb, ep->com.qp->attr.terminate_buffer,
+				  skb->len);
+	ep->com.qp->attr.terminate_msg_len = skb->len;
+	ep->com.qp->attr.is_terminate_local = 0;
 	return 0;
 }
 
@@ -2482,8 +1762,8 @@ static int fw4_ack(struct c4iw_dev *dev, struct sk_buff *skb)
 	ep = lookup_tid(t, tid);
 	PDBG("%s ep %p tid %u credits %u\n", __func__, ep, ep->hwtid, credits);
 	if (credits == 0) {
-		PDBG("%s 0 credit ack ep %p tid %u state %u\n",
-		     __func__, ep, ep->hwtid, state_read(&ep->com));
+		PDBG(KERN_ERR "%s 0 credit ack ep %p tid %u state %u\n",
+			__func__, ep, ep->hwtid, state_read(&ep->com));
 		return 0;
 	}
 
@@ -2508,7 +1788,6 @@ int c4iw_reject_cr(struct iw_cm_id *cm_id, const void *pdata, u8 pdata_len)
 		c4iw_put_ep(&ep->com);
 		return -ECONNRESET;
 	}
-	set_bit(ULP_REJECT, &ep->com.history);
 	BUG_ON(state_read(&ep->com) != MPA_REQ_RCVD);
 	if (mpa_rev == 0)
 		abort_connection(ep, NULL, GFP_KERNEL);
@@ -2538,7 +1817,6 @@ int c4iw_accept_cr(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 	BUG_ON(state_read(&ep->com) != MPA_REQ_RCVD);
 	BUG_ON(!qp);
 
-	set_bit(ULP_ACCEPT, &ep->com.history);
 	if ((conn_param->ord > c4iw_max_read_depth) ||
 	    (conn_param->ird > c4iw_max_read_depth)) {
 		abort_connection(ep, NULL, GFP_KERNEL);
@@ -2546,40 +1824,17 @@ int c4iw_accept_cr(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 		goto err;
 	}
 
-	if (ep->mpa_attr.version == 2 && ep->mpa_attr.enhanced_rdma_conn) {
-		if (conn_param->ord > ep->ird) {
-			ep->ird = conn_param->ird;
-			ep->ord = conn_param->ord;
-			send_mpa_reject(ep, conn_param->private_data,
-					conn_param->private_data_len);
-			abort_connection(ep, NULL, GFP_KERNEL);
-			err = -ENOMEM;
-			goto err;
-		}
-		if (conn_param->ird > ep->ord) {
-			if (!ep->ord)
-				conn_param->ird = 1;
-			else {
-				abort_connection(ep, NULL, GFP_KERNEL);
-				err = -ENOMEM;
-				goto err;
-			}
-		}
-
-	}
-	ep->ird = conn_param->ird;
-	ep->ord = conn_param->ord;
-
-	if (ep->mpa_attr.version != 2)
-		if (peer2peer && ep->ird == 0)
-			ep->ird = 1;
-
-	PDBG("%s %d ird %d ord %d\n", __func__, __LINE__, ep->ird, ep->ord);
-
 	cm_id->add_ref(cm_id);
 	ep->com.cm_id = cm_id;
 	ep->com.qp = qp;
-	ref_qp(ep);
+
+	ep->ird = conn_param->ird;
+	ep->ord = conn_param->ord;
+
+	if (peer2peer && ep->ird == 0)
+		ep->ird = 1;
+
+	PDBG("%s %d ird %d ord %d\n", __func__, __LINE__, ep->ird, ep->ord);
 
 	/* bind QP to EP and move to RTS */
 	attrs.mpa_attr = ep->mpa_attr;
@@ -2610,85 +1865,21 @@ int c4iw_accept_cr(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 	return 0;
 err1:
 	ep->com.cm_id = NULL;
+	ep->com.qp = NULL;
 	cm_id->rem_ref(cm_id);
 err:
 	c4iw_put_ep(&ep->com);
 	return err;
 }
 
-static int pick_local_ipaddrs(struct c4iw_dev *dev, struct iw_cm_id *cm_id)
-{
-	struct in_device *ind;
-	int found = 0;
-	struct sockaddr_in *laddr = (struct sockaddr_in *)&cm_id->local_addr;
-	struct sockaddr_in *raddr = (struct sockaddr_in *)&cm_id->remote_addr;
-
-	ind = in_dev_get(dev->rdev.lldi.ports[0]);
-	if (!ind)
-		return -EADDRNOTAVAIL;
-	for_primary_ifa(ind) {
-		laddr->sin_addr.s_addr = ifa->ifa_address;
-		raddr->sin_addr.s_addr = ifa->ifa_address;
-		found = 1;
-		break;
-	}
-	endfor_ifa(ind);
-	in_dev_put(ind);
-	return found ? 0 : -EADDRNOTAVAIL;
-}
-
-static int get_lladdr(struct net_device *dev, struct in6_addr *addr,
-		      unsigned char banned_flags)
-{
-	struct inet6_dev *idev;
-	int err = -EADDRNOTAVAIL;
-
-	rcu_read_lock();
-	idev = __in6_dev_get(dev);
-	if (idev != NULL) {
-		struct inet6_ifaddr *ifp;
-
-		read_lock_bh(&idev->lock);
-		list_for_each_entry(ifp, &idev->addr_list, if_list) {
-			if (ifp->scope == IFA_LINK &&
-			    !(ifp->flags & banned_flags)) {
-				memcpy(addr, &ifp->addr, 16);
-				err = 0;
-				break;
-			}
-		}
-		read_unlock_bh(&idev->lock);
-	}
-	rcu_read_unlock();
-	return err;
-}
-
-static int pick_local_ip6addrs(struct c4iw_dev *dev, struct iw_cm_id *cm_id)
-{
-	struct in6_addr uninitialized_var(addr);
-	struct sockaddr_in6 *la6 = (struct sockaddr_in6 *)&cm_id->local_addr;
-	struct sockaddr_in6 *ra6 = (struct sockaddr_in6 *)&cm_id->remote_addr;
-
-	if (get_lladdr(dev->rdev.lldi.ports[0], &addr, IFA_F_TENTATIVE)) {
-		memcpy(la6->sin6_addr.s6_addr, &addr, 16);
-		memcpy(ra6->sin6_addr.s6_addr, &addr, 16);
-		return 0;
-	}
-	return -EADDRNOTAVAIL;
-}
-
 int c4iw_connect(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 {
+	int err = 0;
 	struct c4iw_dev *dev = to_c4iw_dev(cm_id->device);
 	struct c4iw_ep *ep;
-	int err = 0;
-	struct sockaddr_in *laddr = (struct sockaddr_in *)&cm_id->local_addr;
-	struct sockaddr_in *raddr = (struct sockaddr_in *)&cm_id->remote_addr;
-	struct sockaddr_in6 *laddr6 = (struct sockaddr_in6 *)&cm_id->local_addr;
-	struct sockaddr_in6 *raddr6 = (struct sockaddr_in6 *)
-				      &cm_id->remote_addr;
-	__u8 *ra;
-	int iptype;
+	struct rtable *rt;
+	struct net_device *pdev;
+	int step;
 
 	if ((conn_param->ord > c4iw_max_read_depth) ||
 	    (conn_param->ird > c4iw_max_read_depth)) {
@@ -2716,12 +1907,7 @@ int c4iw_connect(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 	ep->com.dev = dev;
 	ep->com.cm_id = cm_id;
 	ep->com.qp = get_qhp(dev, conn_param->qpn);
-	if (!ep->com.qp) {
-		PDBG("%s qpn 0x%x not found!\n", __func__, conn_param->qpn);
-		err = -EINVAL;
-		goto fail2;
-	}
-	ref_qp(ep);
+	BUG_ON(!ep->com.qp);
 	PDBG("%s qpn 0x%x qp %p cm_id %p\n", __func__, conn_param->qpn,
 	     ep->com.qp, cm_id);
 
@@ -2734,60 +1920,66 @@ int c4iw_connect(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 		err = -ENOMEM;
 		goto fail2;
 	}
-	insert_handle(dev, &dev->atid_idr, ep, ep->atid);
 
-	if (cm_id->remote_addr.ss_family == AF_INET) {
-		iptype = 4;
-		ra = (__u8 *)&raddr->sin_addr;
+	PDBG("%s saddr 0x%x sport 0x%x raddr 0x%x rport 0x%x\n", __func__,
+	     ntohl(cm_id->local_addr.sin_addr.s_addr),
+	     ntohs(cm_id->local_addr.sin_port),
+	     ntohl(cm_id->remote_addr.sin_addr.s_addr),
+	     ntohs(cm_id->remote_addr.sin_port));
 
-		/*
-		 * Handle loopback requests to INADDR_ANY.
-		 */
-		if ((__force int)raddr->sin_addr.s_addr == INADDR_ANY) {
-			err = pick_local_ipaddrs(dev, cm_id);
-			if (err)
-				goto fail2;
-		}
-
-		/* find a route */
-		PDBG("%s saddr %pI4 sport 0x%x raddr %pI4 rport 0x%x\n",
-		     __func__, &laddr->sin_addr, ntohs(laddr->sin_port),
-		     ra, ntohs(raddr->sin_port));
-		ep->dst = find_route(dev, laddr->sin_addr.s_addr,
-				     raddr->sin_addr.s_addr, laddr->sin_port,
-				     raddr->sin_port, 0);
-	} else {
-		iptype = 6;
-		ra = (__u8 *)&raddr6->sin6_addr;
-
-		/*
-		 * Handle loopback requests to INADDR_ANY.
-		 */
-		if (ipv6_addr_type(&raddr6->sin6_addr) == IPV6_ADDR_ANY) {
-			err = pick_local_ip6addrs(dev, cm_id);
-			if (err)
-				goto fail2;
-		}
-
-		/* find a route */
-		PDBG("%s saddr %pI6 sport 0x%x raddr %pI6 rport 0x%x\n",
-		     __func__, laddr6->sin6_addr.s6_addr,
-		     ntohs(laddr6->sin6_port),
-		     raddr6->sin6_addr.s6_addr, ntohs(raddr6->sin6_port));
-		ep->dst = find_route6(dev, laddr6->sin6_addr.s6_addr,
-				      raddr6->sin6_addr.s6_addr,
-				      laddr6->sin6_port, raddr6->sin6_port, 0,
-				      raddr6->sin6_scope_id);
-	}
-	if (!ep->dst) {
+	/* find a route */
+	rt = find_route(dev,
+			cm_id->local_addr.sin_addr.s_addr,
+			cm_id->remote_addr.sin_addr.s_addr,
+			cm_id->local_addr.sin_port,
+			cm_id->remote_addr.sin_port, 0);
+	if (!rt) {
 		printk(KERN_ERR MOD "%s - cannot find route.\n", __func__);
 		err = -EHOSTUNREACH;
 		goto fail3;
 	}
+	ep->dst = &rt->dst;
 
-	err = import_ep(ep, iptype, ra, ep->dst, ep->com.dev, true);
-	if (err) {
+	/* get a l2t entry */
+	if (ep->dst->neighbour->dev->flags & IFF_LOOPBACK) {
+		PDBG("%s LOOPBACK\n", __func__);
+		pdev = ip_dev_find(&init_net,
+				   cm_id->remote_addr.sin_addr.s_addr);
+		ep->l2t = cxgb4_l2t_get(ep->com.dev->rdev.lldi.l2t,
+					ep->dst->neighbour,
+					pdev, 0);
+		ep->mtu = pdev->mtu;
+		ep->tx_chan = cxgb4_port_chan(pdev);
+		ep->smac_idx = (cxgb4_port_viid(pdev) & 0x7F) << 1;
+		step = ep->com.dev->rdev.lldi.ntxq /
+		       ep->com.dev->rdev.lldi.nchan;
+		ep->txq_idx = cxgb4_port_idx(pdev) * step;
+		step = ep->com.dev->rdev.lldi.nrxq /
+		       ep->com.dev->rdev.lldi.nchan;
+		ep->ctrlq_idx = cxgb4_port_idx(pdev);
+		ep->rss_qid = ep->com.dev->rdev.lldi.rxq_ids[
+			      cxgb4_port_idx(pdev) * step];
+		dev_put(pdev);
+	} else {
+		ep->l2t = cxgb4_l2t_get(ep->com.dev->rdev.lldi.l2t,
+					ep->dst->neighbour,
+					ep->dst->neighbour->dev, 0);
+		ep->mtu = dst_mtu(ep->dst);
+		ep->tx_chan = cxgb4_port_chan(ep->dst->neighbour->dev);
+		ep->smac_idx = (cxgb4_port_viid(ep->dst->neighbour->dev) &
+				0x7F) << 1;
+		step = ep->com.dev->rdev.lldi.ntxq /
+		       ep->com.dev->rdev.lldi.nchan;
+		ep->txq_idx = cxgb4_port_idx(ep->dst->neighbour->dev) * step;
+		ep->ctrlq_idx = cxgb4_port_idx(ep->dst->neighbour->dev);
+		step = ep->com.dev->rdev.lldi.nrxq /
+		       ep->com.dev->rdev.lldi.nchan;
+		ep->rss_qid = ep->com.dev->rdev.lldi.rxq_ids[
+			      cxgb4_port_idx(ep->dst->neighbour->dev) * step];
+	}
+	if (!ep->l2t) {
 		printk(KERN_ERR MOD "%s - cannot alloc l2e.\n", __func__);
+		err = -ENOMEM;
 		goto fail4;
 	}
 
@@ -2797,10 +1989,8 @@ int c4iw_connect(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 
 	state_set(&ep->com, CONNECTING);
 	ep->tos = 0;
-	memcpy(&ep->com.local_addr, &cm_id->local_addr,
-	       sizeof(ep->com.local_addr));
-	memcpy(&ep->com.remote_addr, &cm_id->remote_addr,
-	       sizeof(ep->com.remote_addr));
+	ep->com.local_addr = cm_id->local_addr;
+	ep->com.remote_addr = cm_id->remote_addr;
 
 	/* send connect request to rnic */
 	err = send_connect(ep);
@@ -2811,7 +2001,6 @@ int c4iw_connect(struct iw_cm_id *cm_id, struct iw_cm_conn_param *conn_param)
 fail4:
 	dst_release(ep->dst);
 fail3:
-	remove_handle(ep->com.dev, &ep->com.dev->atid_idr, ep->atid);
 	cxgb4_free_atid(ep->com.dev->rdev.lldi.tids, ep->atid);
 fail2:
 	cm_id->rem_ref(cm_id);
@@ -2820,65 +2009,12 @@ out:
 	return err;
 }
 
-static int create_server6(struct c4iw_dev *dev, struct c4iw_listen_ep *ep)
-{
-	int err;
-	struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)&ep->com.local_addr;
-
-	c4iw_init_wr_wait(&ep->com.wr_wait);
-	err = cxgb4_create_server6(ep->com.dev->rdev.lldi.ports[0],
-				   ep->stid, &sin6->sin6_addr,
-				   sin6->sin6_port,
-				   ep->com.dev->rdev.lldi.rxq_ids[0]);
-	if (!err)
-		err = c4iw_wait_for_reply(&ep->com.dev->rdev,
-					  &ep->com.wr_wait,
-					  0, 0, __func__);
-	if (err)
-		pr_err("cxgb4_create_server6/filter failed err %d stid %d laddr %pI6 lport %d\n",
-		       err, ep->stid,
-		       sin6->sin6_addr.s6_addr, ntohs(sin6->sin6_port));
-	return err;
-}
-
-static int create_server4(struct c4iw_dev *dev, struct c4iw_listen_ep *ep)
-{
-	int err;
-	struct sockaddr_in *sin = (struct sockaddr_in *)&ep->com.local_addr;
-
-	if (dev->rdev.lldi.enable_fw_ofld_conn) {
-		do {
-			err = cxgb4_create_server_filter(
-				ep->com.dev->rdev.lldi.ports[0], ep->stid,
-				sin->sin_addr.s_addr, sin->sin_port, 0,
-				ep->com.dev->rdev.lldi.rxq_ids[0], 0, 0);
-			if (err == -EBUSY) {
-				set_current_state(TASK_UNINTERRUPTIBLE);
-				schedule_timeout(usecs_to_jiffies(100));
-			}
-		} while (err == -EBUSY);
-	} else {
-		c4iw_init_wr_wait(&ep->com.wr_wait);
-		err = cxgb4_create_server(ep->com.dev->rdev.lldi.ports[0],
-				ep->stid, sin->sin_addr.s_addr, sin->sin_port,
-				0, ep->com.dev->rdev.lldi.rxq_ids[0]);
-		if (!err)
-			err = c4iw_wait_for_reply(&ep->com.dev->rdev,
-						  &ep->com.wr_wait,
-						  0, 0, __func__);
-	}
-	if (err)
-		pr_err("cxgb4_create_server/filter failed err %d stid %d laddr %pI4 lport %d\n"
-		       , err, ep->stid,
-		       &sin->sin_addr, ntohs(sin->sin_port));
-	return err;
-}
-
 int c4iw_create_listen(struct iw_cm_id *cm_id, int backlog)
 {
 	int err = 0;
 	struct c4iw_dev *dev = to_c4iw_dev(cm_id->device);
 	struct c4iw_listen_ep *ep;
+
 
 	might_sleep();
 
@@ -2893,37 +2029,42 @@ int c4iw_create_listen(struct iw_cm_id *cm_id, int backlog)
 	ep->com.cm_id = cm_id;
 	ep->com.dev = dev;
 	ep->backlog = backlog;
-	memcpy(&ep->com.local_addr, &cm_id->local_addr,
-	       sizeof(ep->com.local_addr));
+	ep->com.local_addr = cm_id->local_addr;
 
 	/*
 	 * Allocate a server TID.
 	 */
-	if (dev->rdev.lldi.enable_fw_ofld_conn &&
-	    ep->com.local_addr.ss_family == AF_INET)
-		ep->stid = cxgb4_alloc_sftid(dev->rdev.lldi.tids,
-					     cm_id->local_addr.ss_family, ep);
-	else
-		ep->stid = cxgb4_alloc_stid(dev->rdev.lldi.tids,
-					    cm_id->local_addr.ss_family, ep);
-
+	ep->stid = cxgb4_alloc_stid(dev->rdev.lldi.tids, PF_INET, ep);
 	if (ep->stid == -1) {
 		printk(KERN_ERR MOD "%s - cannot alloc stid.\n", __func__);
 		err = -ENOMEM;
 		goto fail2;
 	}
-	insert_handle(dev, &dev->stid_idr, ep, ep->stid);
+
 	state_set(&ep->com, LISTEN);
-	if (ep->com.local_addr.ss_family == AF_INET)
-		err = create_server4(dev, ep);
-	else
-		err = create_server6(dev, ep);
+	err = cxgb4_create_server(ep->com.dev->rdev.lldi.ports[0], ep->stid,
+				  ep->com.local_addr.sin_addr.s_addr,
+				  ep->com.local_addr.sin_port,
+				  ep->com.dev->rdev.lldi.rxq_ids[0]);
+	if (err)
+		goto fail3;
+
+	/* wait for pass_open_rpl */
+	wait_event_timeout(ep->com.waitq, ep->com.rpl_done, C4IW_WR_TO);
+	if (ep->com.rpl_done)
+		err = ep->com.rpl_err;
+	else {
+		printk(KERN_ERR MOD "Device %s not responding!\n",
+		       pci_name(ep->com.dev->rdev.lldi.pdev));
+		ep->com.dev->rdev.flags = T4_FATAL_ERROR;
+		err = -EIO;
+	}
 	if (!err) {
 		cm_id->provider_data = ep;
 		goto out;
 	}
-	cxgb4_free_stid(ep->com.dev->rdev.lldi.tids, ep->stid,
-			ep->com.local_addr.ss_family);
+fail3:
+	cxgb4_free_stid(ep->com.dev->rdev.lldi.tids, ep->stid, PF_INET);
 fail2:
 	cm_id->rem_ref(cm_id);
 	c4iw_put_ep(&ep->com);
@@ -2941,24 +2082,21 @@ int c4iw_destroy_listen(struct iw_cm_id *cm_id)
 
 	might_sleep();
 	state_set(&ep->com, DEAD);
-	if (ep->com.dev->rdev.lldi.enable_fw_ofld_conn &&
-	    ep->com.local_addr.ss_family == AF_INET) {
-		err = cxgb4_remove_server_filter(
-			ep->com.dev->rdev.lldi.ports[0], ep->stid,
-			ep->com.dev->rdev.lldi.rxq_ids[0], 0);
-	} else {
-		c4iw_init_wr_wait(&ep->com.wr_wait);
-		err = cxgb4_remove_server(
-				ep->com.dev->rdev.lldi.ports[0], ep->stid,
-				ep->com.dev->rdev.lldi.rxq_ids[0], 0);
-		if (err)
-			goto done;
-		err = c4iw_wait_for_reply(&ep->com.dev->rdev, &ep->com.wr_wait,
-					  0, 0, __func__);
+	ep->com.rpl_done = 0;
+	ep->com.rpl_err = 0;
+	err = listen_stop(ep);
+	if (err)
+		goto done;
+	wait_event_timeout(ep->com.waitq, ep->com.rpl_done, C4IW_WR_TO);
+	if (ep->com.rpl_done)
+		err = ep->com.rpl_err;
+	else {
+		printk(KERN_ERR MOD "Device %s not responding!\n",
+		       pci_name(ep->com.dev->rdev.lldi.pdev));
+		ep->com.dev->rdev.flags = T4_FATAL_ERROR;
+		err = -EIO;
 	}
-	remove_handle(ep->com.dev, &ep->com.dev->stid_idr, ep->stid);
-	cxgb4_free_stid(ep->com.dev->rdev.lldi.tids, ep->stid,
-			ep->com.local_addr.ss_family);
+	cxgb4_free_stid(ep->com.dev->rdev.lldi.tids, ep->stid, PF_INET);
 done:
 	cm_id->rem_ref(cm_id);
 	c4iw_put_ep(&ep->com);
@@ -2968,11 +2106,12 @@ done:
 int c4iw_ep_disconnect(struct c4iw_ep *ep, int abrupt, gfp_t gfp)
 {
 	int ret = 0;
+	unsigned long flags;
 	int close = 0;
 	int fatal = 0;
 	struct c4iw_rdev *rdev;
 
-	mutex_lock(&ep->com.mutex);
+	spin_lock_irqsave(&ep->com.lock, flags);
 
 	PDBG("%s ep %p state %s, abrupt %d\n", __func__, ep,
 	     states[ep->com.state], abrupt);
@@ -3019,363 +2158,18 @@ int c4iw_ep_disconnect(struct c4iw_ep *ep, int abrupt, gfp_t gfp)
 		break;
 	}
 
+	spin_unlock_irqrestore(&ep->com.lock, flags);
 	if (close) {
-		if (abrupt) {
-			set_bit(EP_DISC_ABORT, &ep->com.history);
-			close_complete_upcall(ep);
-			ret = send_abort(ep, NULL, gfp);
-		} else {
-			set_bit(EP_DISC_CLOSE, &ep->com.history);
+		if (abrupt)
+			ret = abort_connection(ep, NULL, gfp);
+		else
 			ret = send_halfclose(ep, gfp);
-		}
 		if (ret)
 			fatal = 1;
 	}
-	mutex_unlock(&ep->com.mutex);
 	if (fatal)
 		release_ep_resources(ep);
 	return ret;
-}
-
-static void active_ofld_conn_reply(struct c4iw_dev *dev, struct sk_buff *skb,
-			struct cpl_fw6_msg_ofld_connection_wr_rpl *req)
-{
-	struct c4iw_ep *ep;
-	int atid = be32_to_cpu(req->tid);
-
-	ep = (struct c4iw_ep *)lookup_atid(dev->rdev.lldi.tids,
-					   (__force u32) req->tid);
-	if (!ep)
-		return;
-
-	switch (req->retval) {
-	case FW_ENOMEM:
-		set_bit(ACT_RETRY_NOMEM, &ep->com.history);
-		if (ep->retry_count++ < ACT_OPEN_RETRY_COUNT) {
-			send_fw_act_open_req(ep, atid);
-			return;
-		}
-	case FW_EADDRINUSE:
-		set_bit(ACT_RETRY_INUSE, &ep->com.history);
-		if (ep->retry_count++ < ACT_OPEN_RETRY_COUNT) {
-			send_fw_act_open_req(ep, atid);
-			return;
-		}
-		break;
-	default:
-		pr_info("%s unexpected ofld conn wr retval %d\n",
-		       __func__, req->retval);
-		break;
-	}
-	pr_err("active ofld_connect_wr failure %d atid %d\n",
-	       req->retval, atid);
-	mutex_lock(&dev->rdev.stats.lock);
-	dev->rdev.stats.act_ofld_conn_fails++;
-	mutex_unlock(&dev->rdev.stats.lock);
-	connect_reply_upcall(ep, status2errno(req->retval));
-	state_set(&ep->com, DEAD);
-	remove_handle(dev, &dev->atid_idr, atid);
-	cxgb4_free_atid(dev->rdev.lldi.tids, atid);
-	dst_release(ep->dst);
-	cxgb4_l2t_release(ep->l2t);
-	c4iw_put_ep(&ep->com);
-}
-
-static void passive_ofld_conn_reply(struct c4iw_dev *dev, struct sk_buff *skb,
-			struct cpl_fw6_msg_ofld_connection_wr_rpl *req)
-{
-	struct sk_buff *rpl_skb;
-	struct cpl_pass_accept_req *cpl;
-	int ret;
-
-	rpl_skb = (struct sk_buff *)(unsigned long)req->cookie;
-	BUG_ON(!rpl_skb);
-	if (req->retval) {
-		PDBG("%s passive open failure %d\n", __func__, req->retval);
-		mutex_lock(&dev->rdev.stats.lock);
-		dev->rdev.stats.pas_ofld_conn_fails++;
-		mutex_unlock(&dev->rdev.stats.lock);
-		kfree_skb(rpl_skb);
-	} else {
-		cpl = (struct cpl_pass_accept_req *)cplhdr(rpl_skb);
-		OPCODE_TID(cpl) = htonl(MK_OPCODE_TID(CPL_PASS_ACCEPT_REQ,
-					(__force u32) htonl(
-					(__force u32) req->tid)));
-		ret = pass_accept_req(dev, rpl_skb);
-		if (!ret)
-			kfree_skb(rpl_skb);
-	}
-	return;
-}
-
-static int deferred_fw6_msg(struct c4iw_dev *dev, struct sk_buff *skb)
-{
-	struct cpl_fw6_msg *rpl = cplhdr(skb);
-	struct cpl_fw6_msg_ofld_connection_wr_rpl *req;
-
-	switch (rpl->type) {
-	case FW6_TYPE_CQE:
-		c4iw_ev_dispatch(dev, (struct t4_cqe *)&rpl->data[0]);
-		break;
-	case FW6_TYPE_OFLD_CONNECTION_WR_RPL:
-		req = (struct cpl_fw6_msg_ofld_connection_wr_rpl *)rpl->data;
-		switch (req->t_state) {
-		case TCP_SYN_SENT:
-			active_ofld_conn_reply(dev, skb, req);
-			break;
-		case TCP_SYN_RECV:
-			passive_ofld_conn_reply(dev, skb, req);
-			break;
-		default:
-			pr_err("%s unexpected ofld conn wr state %d\n",
-			       __func__, req->t_state);
-			break;
-		}
-		break;
-	}
-	return 0;
-}
-
-static void build_cpl_pass_accept_req(struct sk_buff *skb, int stid , u8 tos)
-{
-	u32 l2info;
-	u16 vlantag, len, hdr_len, eth_hdr_len;
-	u8 intf;
-	struct cpl_rx_pkt *cpl = cplhdr(skb);
-	struct cpl_pass_accept_req *req;
-	struct tcp_options_received tmp_opt;
-	struct c4iw_dev *dev;
-
-	dev = *((struct c4iw_dev **) (skb->cb + sizeof(void *)));
-	/* Store values from cpl_rx_pkt in temporary location. */
-	vlantag = (__force u16) cpl->vlan;
-	len = (__force u16) cpl->len;
-	l2info  = (__force u32) cpl->l2info;
-	hdr_len = (__force u16) cpl->hdr_len;
-	intf = cpl->iff;
-
-	__skb_pull(skb, sizeof(*req) + sizeof(struct rss_header));
-
-	/*
-	 * We need to parse the TCP options from SYN packet.
-	 * to generate cpl_pass_accept_req.
-	 */
-	memset(&tmp_opt, 0, sizeof(tmp_opt));
-	tcp_clear_options(&tmp_opt);
-	tcp_parse_options(skb, &tmp_opt, 0, NULL);
-
-	req = (struct cpl_pass_accept_req *)__skb_push(skb, sizeof(*req));
-	memset(req, 0, sizeof(*req));
-	req->l2info = cpu_to_be16(V_SYN_INTF(intf) |
-			 V_SYN_MAC_IDX(G_RX_MACIDX(
-			 (__force int) htonl(l2info))) |
-			 F_SYN_XACT_MATCH);
-	eth_hdr_len = is_t4(dev->rdev.lldi.adapter_type) ?
-			    G_RX_ETHHDR_LEN((__force int) htonl(l2info)) :
-			    G_RX_T5_ETHHDR_LEN((__force int) htonl(l2info));
-	req->hdr_len = cpu_to_be32(V_SYN_RX_CHAN(G_RX_CHAN(
-					(__force int) htonl(l2info))) |
-				   V_TCP_HDR_LEN(G_RX_TCPHDR_LEN(
-					(__force int) htons(hdr_len))) |
-				   V_IP_HDR_LEN(G_RX_IPHDR_LEN(
-					(__force int) htons(hdr_len))) |
-				   V_ETH_HDR_LEN(G_RX_ETHHDR_LEN(eth_hdr_len)));
-	req->vlan = (__force __be16) vlantag;
-	req->len = (__force __be16) len;
-	req->tos_stid = cpu_to_be32(PASS_OPEN_TID(stid) |
-				    PASS_OPEN_TOS(tos));
-	req->tcpopt.mss = htons(tmp_opt.mss_clamp);
-	if (tmp_opt.wscale_ok)
-		req->tcpopt.wsf = tmp_opt.snd_wscale;
-	req->tcpopt.tstamp = tmp_opt.saw_tstamp;
-	if (tmp_opt.sack_ok)
-		req->tcpopt.sack = 1;
-	OPCODE_TID(req) = htonl(MK_OPCODE_TID(CPL_PASS_ACCEPT_REQ, 0));
-	return;
-}
-
-static void send_fw_pass_open_req(struct c4iw_dev *dev, struct sk_buff *skb,
-				  __be32 laddr, __be16 lport,
-				  __be32 raddr, __be16 rport,
-				  u32 rcv_isn, u32 filter, u16 window,
-				  u32 rss_qid, u8 port_id)
-{
-	struct sk_buff *req_skb;
-	struct fw_ofld_connection_wr *req;
-	struct cpl_pass_accept_req *cpl = cplhdr(skb);
-
-	req_skb = alloc_skb(sizeof(struct fw_ofld_connection_wr), GFP_KERNEL);
-	req = (struct fw_ofld_connection_wr *)__skb_put(req_skb, sizeof(*req));
-	memset(req, 0, sizeof(*req));
-	req->op_compl = htonl(V_WR_OP(FW_OFLD_CONNECTION_WR) | FW_WR_COMPL(1));
-	req->len16_pkd = htonl(FW_WR_LEN16(DIV_ROUND_UP(sizeof(*req), 16)));
-	req->le.version_cpl = htonl(F_FW_OFLD_CONNECTION_WR_CPL);
-	req->le.filter = (__force __be32) filter;
-	req->le.lport = lport;
-	req->le.pport = rport;
-	req->le.u.ipv4.lip = laddr;
-	req->le.u.ipv4.pip = raddr;
-	req->tcb.rcv_nxt = htonl(rcv_isn + 1);
-	req->tcb.rcv_adv = htons(window);
-	req->tcb.t_state_to_astid =
-		 htonl(V_FW_OFLD_CONNECTION_WR_T_STATE(TCP_SYN_RECV) |
-			V_FW_OFLD_CONNECTION_WR_RCV_SCALE(cpl->tcpopt.wsf) |
-			V_FW_OFLD_CONNECTION_WR_ASTID(
-			GET_PASS_OPEN_TID(ntohl(cpl->tos_stid))));
-
-	/*
-	 * We store the qid in opt2 which will be used by the firmware
-	 * to send us the wr response.
-	 */
-	req->tcb.opt2 = htonl(V_RSS_QUEUE(rss_qid));
-
-	/*
-	 * We initialize the MSS index in TCB to 0xF.
-	 * So that when driver sends cpl_pass_accept_rpl
-	 * TCB picks up the correct value. If this was 0
-	 * TP will ignore any value > 0 for MSS index.
-	 */
-	req->tcb.opt0 = cpu_to_be64(V_MSS_IDX(0xF));
-	req->cookie = (unsigned long)skb;
-
-	set_wr_txq(req_skb, CPL_PRIORITY_CONTROL, port_id);
-	cxgb4_ofld_send(dev->rdev.lldi.ports[0], req_skb);
-}
-
-/*
- * Handler for CPL_RX_PKT message. Need to handle cpl_rx_pkt
- * messages when a filter is being used instead of server to
- * redirect a syn packet. When packets hit filter they are redirected
- * to the offload queue and driver tries to establish the connection
- * using firmware work request.
- */
-static int rx_pkt(struct c4iw_dev *dev, struct sk_buff *skb)
-{
-	int stid;
-	unsigned int filter;
-	struct ethhdr *eh = NULL;
-	struct vlan_ethhdr *vlan_eh = NULL;
-	struct iphdr *iph;
-	struct tcphdr *tcph;
-	struct rss_header *rss = (void *)skb->data;
-	struct cpl_rx_pkt *cpl = (void *)skb->data;
-	struct cpl_pass_accept_req *req = (void *)(rss + 1);
-	struct l2t_entry *e;
-	struct dst_entry *dst;
-	struct c4iw_ep *lep;
-	u16 window;
-	struct port_info *pi;
-	struct net_device *pdev;
-	u16 rss_qid, eth_hdr_len;
-	int step;
-	u32 tx_chan;
-	struct neighbour *neigh;
-
-	/* Drop all non-SYN packets */
-	if (!(cpl->l2info & cpu_to_be32(F_RXF_SYN)))
-		goto reject;
-
-	/*
-	 * Drop all packets which did not hit the filter.
-	 * Unlikely to happen.
-	 */
-	if (!(rss->filter_hit && rss->filter_tid))
-		goto reject;
-
-	/*
-	 * Calculate the server tid from filter hit index from cpl_rx_pkt.
-	 */
-	stid = (__force int) cpu_to_be32((__force u32) rss->hash_val);
-
-	lep = (struct c4iw_ep *)lookup_stid(dev->rdev.lldi.tids, stid);
-	if (!lep) {
-		PDBG("%s connect request on invalid stid %d\n", __func__, stid);
-		goto reject;
-	}
-
-	eth_hdr_len = is_t4(dev->rdev.lldi.adapter_type) ?
-			    G_RX_ETHHDR_LEN(htonl(cpl->l2info)) :
-			    G_RX_T5_ETHHDR_LEN(htonl(cpl->l2info));
-	if (eth_hdr_len == ETH_HLEN) {
-		eh = (struct ethhdr *)(req + 1);
-		iph = (struct iphdr *)(eh + 1);
-	} else {
-		vlan_eh = (struct vlan_ethhdr *)(req + 1);
-		iph = (struct iphdr *)(vlan_eh + 1);
-		skb->vlan_tci = ntohs(cpl->vlan);
-	}
-
-	if (iph->version != 0x4)
-		goto reject;
-
-	tcph = (struct tcphdr *)(iph + 1);
-	skb_set_network_header(skb, (void *)iph - (void *)rss);
-	skb_set_transport_header(skb, (void *)tcph - (void *)rss);
-	skb_get(skb);
-
-	PDBG("%s lip 0x%x lport %u pip 0x%x pport %u tos %d\n", __func__,
-	     ntohl(iph->daddr), ntohs(tcph->dest), ntohl(iph->saddr),
-	     ntohs(tcph->source), iph->tos);
-
-	dst = find_route(dev, iph->daddr, iph->saddr, tcph->dest, tcph->source,
-			 iph->tos);
-	if (!dst) {
-		pr_err("%s - failed to find dst entry!\n",
-		       __func__);
-		goto reject;
-	}
-	neigh = dst_neigh_lookup_skb(dst, skb);
-
-	if (!neigh) {
-		pr_err("%s - failed to allocate neigh!\n",
-		       __func__);
-		goto free_dst;
-	}
-
-	if (neigh->dev->flags & IFF_LOOPBACK) {
-		pdev = ip_dev_find(&init_net, iph->daddr);
-		e = cxgb4_l2t_get(dev->rdev.lldi.l2t, neigh,
-				    pdev, 0);
-		pi = (struct port_info *)netdev_priv(pdev);
-		tx_chan = cxgb4_port_chan(pdev);
-		dev_put(pdev);
-	} else {
-		pdev = get_real_dev(neigh->dev);
-		e = cxgb4_l2t_get(dev->rdev.lldi.l2t, neigh,
-					pdev, 0);
-		pi = (struct port_info *)netdev_priv(pdev);
-		tx_chan = cxgb4_port_chan(pdev);
-	}
-	if (!e) {
-		pr_err("%s - failed to allocate l2t entry!\n",
-		       __func__);
-		goto free_dst;
-	}
-
-	neigh_release(neigh);
-	step = dev->rdev.lldi.nrxq / dev->rdev.lldi.nchan;
-	rss_qid = dev->rdev.lldi.rxq_ids[pi->port_id * step];
-	window = (__force u16) htons((__force u16)tcph->window);
-
-	/* Calcuate filter portion for LE region. */
-	filter = (__force unsigned int) cpu_to_be32(cxgb4_select_ntuple(
-						    dev->rdev.lldi.ports[0],
-						    e));
-
-	/*
-	 * Synthesize the cpl_pass_accept_req. We have everything except the
-	 * TID. Once firmware sends a reply with TID we update the TID field
-	 * in cpl and pass it through the regular cpl_pass_accept_req path.
-	 */
-	build_cpl_pass_accept_req(skb, stid, iph->tos);
-	send_fw_pass_open_req(dev, skb, iph->daddr, tcph->dest, iph->saddr,
-			      tcph->source, ntohl(tcph->seq), filter, window,
-			      rss_qid, pi->port_id);
-	cxgb4_l2t_release(e);
-free_dst:
-	dst_release(dst);
-reject:
-	return 0;
 }
 
 /*
@@ -3396,9 +2190,7 @@ static c4iw_handler_func work_handlers[NUM_CPL_CMDS] = {
 	[CPL_ABORT_REQ_RSS] = peer_abort,
 	[CPL_CLOSE_CON_RPL] = close_con_rpl,
 	[CPL_RDMA_TERMINATE] = terminate,
-	[CPL_FW4_ACK] = fw4_ack,
-	[CPL_FW6_MSG] = deferred_fw6_msg,
-	[CPL_RX_PKT] = rx_pkt
+	[CPL_FW4_ACK] = fw4_ack
 };
 
 static void process_timeout(struct c4iw_ep *ep)
@@ -3406,10 +2198,9 @@ static void process_timeout(struct c4iw_ep *ep)
 	struct c4iw_qp_attributes attrs;
 	int abort = 1;
 
-	mutex_lock(&ep->com.mutex);
+	spin_lock_irq(&ep->com.lock);
 	PDBG("%s ep %p tid %u state %d\n", __func__, ep, ep->hwtid,
 	     ep->com.state);
-	set_bit(TIMEDOUT, &ep->com.history);
 	switch (ep->com.state) {
 	case MPA_REQ_SENT:
 		__state_set(&ep->com, ABORTING);
@@ -3429,11 +2220,12 @@ static void process_timeout(struct c4iw_ep *ep)
 		__state_set(&ep->com, ABORTING);
 		break;
 	default:
-		WARN(1, "%s unexpected state ep %p tid %u state %u\n",
+		printk(KERN_ERR "%s unexpected state ep %p tid %u state %u\n",
 			__func__, ep, ep->hwtid, ep->com.state);
+		WARN_ON(1);
 		abort = 0;
 	}
-	mutex_unlock(&ep->com.mutex);
+	spin_unlock_irq(&ep->com.lock);
 	if (abort)
 		abort_connection(ep, NULL, GFP_KERNEL);
 	c4iw_put_ep(&ep->com);
@@ -3483,16 +2275,11 @@ static DECLARE_WORK(skb_work, process_work);
 static void ep_timeout(unsigned long arg)
 {
 	struct c4iw_ep *ep = (struct c4iw_ep *)arg;
-	int kickit = 0;
 
 	spin_lock(&timeout_lock);
-	if (!test_and_set_bit(TIMEOUT, &ep->com.flags)) {
-		list_add_tail(&ep->entry, &timeout_list);
-		kickit = 1;
-	}
+	list_add_tail(&ep->entry, &timeout_list);
 	spin_unlock(&timeout_lock);
-	if (kickit)
-		queue_work(workq, &skb_work);
+	queue_work(workq, &skb_work);
 }
 
 /*
@@ -3522,7 +2309,6 @@ static int set_tcb_rpl(struct c4iw_dev *dev, struct sk_buff *skb)
 		printk(KERN_ERR MOD "Unexpected SET_TCB_RPL status %u "
 		       "for tid %u\n", rpl->status, GET_TID(rpl));
 	}
-	kfree_skb(skb);
 	return 0;
 }
 
@@ -3535,61 +2321,24 @@ static int fw6_msg(struct c4iw_dev *dev, struct sk_buff *skb)
 	PDBG("%s type %u\n", __func__, rpl->type);
 
 	switch (rpl->type) {
-	case FW6_TYPE_WR_RPL:
+	case 1:
 		ret = (int)((be64_to_cpu(rpl->data[0]) >> 8) & 0xff);
-		wr_waitp = (struct c4iw_wr_wait *)(__force unsigned long) rpl->data[1];
+		wr_waitp = (__force struct c4iw_wr_wait *)rpl->data[1];
 		PDBG("%s wr_waitp %p ret %u\n", __func__, wr_waitp, ret);
-		if (wr_waitp)
-			c4iw_wake_up(wr_waitp, ret ? -ret : 0);
-		kfree_skb(skb);
+		if (wr_waitp) {
+			wr_waitp->ret = ret;
+			wr_waitp->done = 1;
+			wake_up(&wr_waitp->wait);
+		}
 		break;
-	case FW6_TYPE_CQE:
-	case FW6_TYPE_OFLD_CONNECTION_WR_RPL:
-		sched(dev, skb);
+	case 2:
+		c4iw_ev_dispatch(dev, (struct t4_cqe *)&rpl->data[0]);
 		break;
 	default:
 		printk(KERN_ERR MOD "%s unexpected fw6 msg type %u\n", __func__,
 		       rpl->type);
-		kfree_skb(skb);
 		break;
 	}
-	return 0;
-}
-
-static int peer_abort_intr(struct c4iw_dev *dev, struct sk_buff *skb)
-{
-	struct cpl_abort_req_rss *req = cplhdr(skb);
-	struct c4iw_ep *ep;
-	struct tid_info *t = dev->rdev.lldi.tids;
-	unsigned int tid = GET_TID(req);
-
-	ep = lookup_tid(t, tid);
-	if (!ep) {
-		printk(KERN_WARNING MOD
-		       "Abort on non-existent endpoint, tid %d\n", tid);
-		kfree_skb(skb);
-		return 0;
-	}
-	if (is_neg_adv_abort(req->status)) {
-		PDBG("%s neg_adv_abort ep %p tid %u\n", __func__, ep,
-		     ep->hwtid);
-		kfree_skb(skb);
-		return 0;
-	}
-	PDBG("%s ep %p tid %u state %u\n", __func__, ep, ep->hwtid,
-	     ep->com.state);
-
-	/*
-	 * Wake up any threads in rdma_init() or rdma_fini().
-	 * However, if we are on MPAv2 and want to retry with MPAv1
-	 * then, don't wake up yet.
-	 */
-	if (mpa_rev == 2 && !ep->tried_with_mpa_v1) {
-		if (ep->com.state != MPA_REQ_SENT)
-			c4iw_wake_up(&ep->com.wr_wait, -ECONNRESET);
-	} else
-		c4iw_wake_up(&ep->com.wr_wait, -ECONNRESET);
-	sched(dev, skb);
 	return 0;
 }
 
@@ -3609,12 +2358,11 @@ c4iw_handler_func c4iw_handlers[NUM_CPL_CMDS] = {
 	[CPL_PASS_ESTABLISH] = sched,
 	[CPL_PEER_CLOSE] = sched,
 	[CPL_CLOSE_CON_RPL] = sched,
-	[CPL_ABORT_REQ_RSS] = peer_abort_intr,
+	[CPL_ABORT_REQ_RSS] = sched,
 	[CPL_RDMA_TERMINATE] = sched,
 	[CPL_FW4_ACK] = sched,
 	[CPL_SET_TCB_RPL] = set_tcb_rpl,
-	[CPL_FW6_MSG] = fw6_msg,
-	[CPL_RX_PKT] = sched
+	[CPL_FW6_MSG] = fw6_msg
 };
 
 int __init c4iw_cm_init(void)

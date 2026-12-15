@@ -10,15 +10,11 @@
 #include <linux/mm.h>
 #include <linux/pagemap.h>
 #include <linux/vmalloc.h>
-#include <linux/export.h>
 #include <linux/slab.h>
 #include <linux/dm-io.h>
-#include "dm-bufio.h"
 
 #define DM_MSG_PREFIX "persistent snapshot"
 #define DM_CHUNK_SIZE_DEFAULT_SECTORS 32	/* 16KB */
-
-#define DM_PREFETCH_CHUNKS		12
 
 /*-----------------------------------------------------------------
  * Persistent snapshots, by persistent we mean that the snapshot
@@ -62,30 +58,25 @@
 #define NUM_SNAPSHOT_HDR_CHUNKS 1
 
 struct disk_header {
-	__le32 magic;
+	uint32_t magic;
 
 	/*
 	 * Is this snapshot valid.  There is no way of recovering
 	 * an invalid snapshot.
 	 */
-	__le32 valid;
+	uint32_t valid;
 
 	/*
 	 * Simple, incrementing version. no backward
 	 * compatibility.
 	 */
-	__le32 version;
+	uint32_t version;
 
 	/* In sectors */
-	__le32 chunk_size;
-} __packed;
+	uint32_t chunk_size;
+};
 
 struct disk_exception {
-	__le64 old_chunk;
-	__le64 new_chunk;
-} __packed;
-
-struct core_exception {
 	uint64_t old_chunk;
 	uint64_t new_chunk;
 };
@@ -163,6 +154,11 @@ struct pstore {
 	struct workqueue_struct *metadata_wq;
 };
 
+static unsigned sectors_to_pages(unsigned sectors)
+{
+	return DIV_ROUND_UP(sectors, PAGE_SIZE >> 9);
+}
+
 static int alloc_area(struct pstore *ps)
 {
 	int r = -ENOMEM;
@@ -178,9 +174,10 @@ static int alloc_area(struct pstore *ps)
 	if (!ps->area)
 		goto err_area;
 
-	ps->zero_area = vzalloc(len);
+	ps->zero_area = vmalloc(len);
 	if (!ps->zero_area)
 		goto err_zero_area;
+	memset(ps->zero_area, 0, len);
 
 	ps->header_area = vmalloc(len);
 	if (!ps->header_area)
@@ -257,10 +254,9 @@ static int chunk_io(struct pstore *ps, void *area, chunk_t chunk, int rw,
 	 * Issue the synchronous I/O from a different thread
 	 * to avoid generic_make_request recursion.
 	 */
-	INIT_WORK_ONSTACK(&req.work, do_metadata);
+	INIT_WORK_ON_STACK(&req.work, do_metadata);
 	queue_work(ps->metadata_wq, &req.work);
 	flush_workqueue(ps->metadata_wq);
-	destroy_work_on_stack(&req.work);
 
 	return req.result;
 }
@@ -271,14 +267,6 @@ static int chunk_io(struct pstore *ps, void *area, chunk_t chunk, int rw,
 static chunk_t area_location(struct pstore *ps, chunk_t area)
 {
 	return NUM_SNAPSHOT_HDR_CHUNKS + ((ps->exceptions_per_area + 1) * area);
-}
-
-static void skip_metadata(struct pstore *ps)
-{
-	uint32_t stride = ps->exceptions_per_area + 1;
-	chunk_t next_free = ps->next_free;
-	if (sector_div(next_free, stride) == NUM_SNAPSHOT_HDR_CHUNKS)
-		ps->next_free++;
 }
 
 /*
@@ -330,7 +318,8 @@ static int read_header(struct pstore *ps, int *new_snapshot)
 		chunk_size_supplied = 0;
 	}
 
-	ps->io_client = dm_io_client_create();
+	ps->io_client = dm_io_client_create(sectors_to_pages(ps->store->
+							     chunk_size));
 	if (IS_ERR(ps->io_client))
 		return PTR_ERR(ps->io_client);
 
@@ -379,6 +368,11 @@ static int read_header(struct pstore *ps, int *new_snapshot)
 		return r;
 	}
 
+	r = dm_io_client_resize(sectors_to_pages(ps->store->chunk_size),
+				ps->io_client);
+	if (r)
+		return r;
+
 	r = alloc_area(ps);
 	return r;
 
@@ -405,41 +399,40 @@ static int write_header(struct pstore *ps)
 /*
  * Access functions for the disk exceptions, these do the endian conversions.
  */
-static struct disk_exception *get_exception(struct pstore *ps, void *ps_area,
-					    uint32_t index)
+static struct disk_exception *get_exception(struct pstore *ps, uint32_t index)
 {
 	BUG_ON(index >= ps->exceptions_per_area);
 
-	return ((struct disk_exception *) ps_area) + index;
+	return ((struct disk_exception *) ps->area) + index;
 }
 
-static void read_exception(struct pstore *ps, void *ps_area,
-			   uint32_t index, struct core_exception *result)
+static void read_exception(struct pstore *ps,
+			   uint32_t index, struct disk_exception *result)
 {
-	struct disk_exception *de = get_exception(ps, ps_area, index);
+	struct disk_exception *e = get_exception(ps, index);
 
 	/* copy it */
-	result->old_chunk = le64_to_cpu(de->old_chunk);
-	result->new_chunk = le64_to_cpu(de->new_chunk);
+	result->old_chunk = le64_to_cpu(e->old_chunk);
+	result->new_chunk = le64_to_cpu(e->new_chunk);
 }
 
 static void write_exception(struct pstore *ps,
-			    uint32_t index, struct core_exception *e)
+			    uint32_t index, struct disk_exception *de)
 {
-	struct disk_exception *de = get_exception(ps, ps->area, index);
+	struct disk_exception *e = get_exception(ps, index);
 
 	/* copy it */
-	de->old_chunk = cpu_to_le64(e->old_chunk);
-	de->new_chunk = cpu_to_le64(e->new_chunk);
+	e->old_chunk = cpu_to_le64(de->old_chunk);
+	e->new_chunk = cpu_to_le64(de->new_chunk);
 }
 
 static void clear_exception(struct pstore *ps, uint32_t index)
 {
-	struct disk_exception *de = get_exception(ps, ps->area, index);
+	struct disk_exception *e = get_exception(ps, index);
 
 	/* clear it */
-	de->old_chunk = 0;
-	de->new_chunk = 0;
+	e->old_chunk = 0;
+	e->new_chunk = 0;
 }
 
 /*
@@ -447,7 +440,7 @@ static void clear_exception(struct pstore *ps, uint32_t index)
  * 'full' is filled in to indicate if the area has been
  * filled.
  */
-static int insert_exceptions(struct pstore *ps, void *ps_area,
+static int insert_exceptions(struct pstore *ps,
 			     int (*callback)(void *callback_context,
 					     chunk_t old, chunk_t new),
 			     void *callback_context,
@@ -455,13 +448,13 @@ static int insert_exceptions(struct pstore *ps, void *ps_area,
 {
 	int r;
 	unsigned int i;
-	struct core_exception e;
+	struct disk_exception de;
 
 	/* presume the area is full */
 	*full = 1;
 
 	for (i = 0; i < ps->exceptions_per_area; i++) {
-		read_exception(ps, ps_area, i, &e);
+		read_exception(ps, i, &de);
 
 		/*
 		 * If the new_chunk is pointing at the start of
@@ -469,7 +462,7 @@ static int insert_exceptions(struct pstore *ps, void *ps_area,
 		 * is we know that we've hit the end of the
 		 * exceptions.  Therefore the area is not full.
 		 */
-		if (e.new_chunk == 0LL) {
+		if (de.new_chunk == 0LL) {
 			ps->current_committed = i;
 			*full = 0;
 			break;
@@ -478,13 +471,13 @@ static int insert_exceptions(struct pstore *ps, void *ps_area,
 		/*
 		 * Keep track of the start of the free chunks.
 		 */
-		if (ps->next_free <= e.new_chunk)
-			ps->next_free = e.new_chunk + 1;
+		if (ps->next_free <= de.new_chunk)
+			ps->next_free = de.new_chunk + 1;
 
 		/*
 		 * Otherwise we add the exception to the snapshot.
 		 */
-		r = callback(callback_context, e.old_chunk, e.new_chunk);
+		r = callback(callback_context, de.old_chunk, de.new_chunk);
 		if (r)
 			return r;
 	}
@@ -498,75 +491,24 @@ static int read_exceptions(struct pstore *ps,
 			   void *callback_context)
 {
 	int r, full = 1;
-	struct dm_bufio_client *client;
-	chunk_t prefetch_area = 0;
-
-	client = dm_bufio_client_create(dm_snap_cow(ps->store->snap)->bdev,
-					ps->store->chunk_size << SECTOR_SHIFT,
-					1, 0, NULL, NULL);
-
-	if (IS_ERR(client))
-		return PTR_ERR(client);
-
-	/*
-	 * Setup for one current buffer + desired readahead buffers.
-	 */
-	dm_bufio_set_minimum_buffers(client, 1 + DM_PREFETCH_CHUNKS);
 
 	/*
 	 * Keeping reading chunks and inserting exceptions until
 	 * we find a partially full area.
 	 */
 	for (ps->current_area = 0; full; ps->current_area++) {
-		struct dm_buffer *bp;
-		void *area;
-		chunk_t chunk;
+		r = area_io(ps, READ);
+		if (r)
+			return r;
 
-		if (unlikely(prefetch_area < ps->current_area))
-			prefetch_area = ps->current_area;
-
-		if (DM_PREFETCH_CHUNKS) do {
-			chunk_t pf_chunk = area_location(ps, prefetch_area);
-			if (unlikely(pf_chunk >= dm_bufio_get_device_size(client)))
-				break;
-			dm_bufio_prefetch(client, pf_chunk, 1);
-			prefetch_area++;
-			if (unlikely(!prefetch_area))
-				break;
-		} while (prefetch_area <= ps->current_area + DM_PREFETCH_CHUNKS);
-
-		chunk = area_location(ps, ps->current_area);
-
-		area = dm_bufio_read(client, chunk, &bp);
-		if (unlikely(IS_ERR(area))) {
-			r = PTR_ERR(area);
-			goto ret_destroy_bufio;
-		}
-
-		r = insert_exceptions(ps, area, callback, callback_context,
-				      &full);
-
-		if (!full)
-			memcpy(ps->area, area, ps->store->chunk_size << SECTOR_SHIFT);
-
-		dm_bufio_release(bp);
-
-		dm_bufio_forget(client, chunk);
-
-		if (unlikely(r))
-			goto ret_destroy_bufio;
+		r = insert_exceptions(ps, callback, callback_context, &full);
+		if (r)
+			return r;
 	}
 
 	ps->current_area--;
 
-	skip_metadata(ps);
-
-	r = 0;
-
-ret_destroy_bufio:
-	dm_bufio_client_destroy(client);
-
-	return r;
+	return 0;
 }
 
 static struct pstore *get_info(struct dm_exception_store *store)
@@ -632,7 +574,7 @@ static int persistent_read_metadata(struct dm_exception_store *store,
 	ps->exceptions_per_area = (ps->store->chunk_size << SECTOR_SHIFT) /
 				  sizeof(struct disk_exception);
 	ps->callbacks = dm_vcalloc(ps->exceptions_per_area,
-				   sizeof(*ps->callbacks));
+			sizeof(*ps->callbacks));
 	if (!ps->callbacks)
 		return -ENOMEM;
 
@@ -680,6 +622,8 @@ static int persistent_prepare_exception(struct dm_exception_store *store,
 					struct dm_exception *e)
 {
 	struct pstore *ps = get_info(store);
+	uint32_t stride;
+	chunk_t next_free;
 	sector_t size = get_dev_size(dm_snap_cow(store->snap)->bdev);
 
 	/* Is there enough room ? */
@@ -692,29 +636,28 @@ static int persistent_prepare_exception(struct dm_exception_store *store,
 	 * Move onto the next free pending, making sure to take
 	 * into account the location of the metadata chunks.
 	 */
-	ps->next_free++;
-	skip_metadata(ps);
+	stride = (ps->exceptions_per_area + 1);
+	next_free = ++ps->next_free;
+	if (sector_div(next_free, stride) == 1)
+		ps->next_free++;
 
 	atomic_inc(&ps->pending_count);
 	return 0;
 }
 
 static void persistent_commit_exception(struct dm_exception_store *store,
-					struct dm_exception *e, int valid,
+					struct dm_exception *e,
 					void (*callback) (void *, int success),
 					void *callback_context)
 {
 	unsigned int i;
 	struct pstore *ps = get_info(store);
-	struct core_exception ce;
+	struct disk_exception de;
 	struct commit_callback *cb;
 
-	if (!valid)
-		ps->valid = 0;
-
-	ce.old_chunk = e->old_chunk;
-	ce.new_chunk = e->new_chunk;
-	write_exception(ps, ps->current_committed++, &ce);
+	de.old_chunk = e->old_chunk;
+	de.new_chunk = e->new_chunk;
+	write_exception(ps, ps->current_committed++, &de);
 
 	/*
 	 * Add the callback to the back of the array.  This code
@@ -738,13 +681,13 @@ static void persistent_commit_exception(struct dm_exception_store *store,
 	 * If we completely filled the current area, then wipe the next one.
 	 */
 	if ((ps->current_committed == ps->exceptions_per_area) &&
-	    zero_disk_area(ps, ps->current_area + 1))
+	     zero_disk_area(ps, ps->current_area + 1))
 		ps->valid = 0;
 
 	/*
 	 * Commit exceptions to disk.
 	 */
-	if (ps->valid && area_io(ps, WRITE_FLUSH_FUA))
+	if (ps->valid && area_io(ps, WRITE_BARRIER))
 		ps->valid = 0;
 
 	/*
@@ -769,7 +712,7 @@ static int persistent_prepare_merge(struct dm_exception_store *store,
 				    chunk_t *last_new_chunk)
 {
 	struct pstore *ps = get_info(store);
-	struct core_exception ce;
+	struct disk_exception de;
 	int nr_consecutive;
 	int r;
 
@@ -790,9 +733,9 @@ static int persistent_prepare_merge(struct dm_exception_store *store,
 		ps->current_committed = ps->exceptions_per_area;
 	}
 
-	read_exception(ps, ps->area, ps->current_committed - 1, &ce);
-	*last_old_chunk = ce.old_chunk;
-	*last_new_chunk = ce.new_chunk;
+	read_exception(ps, ps->current_committed - 1, &de);
+	*last_old_chunk = de.old_chunk;
+	*last_new_chunk = de.new_chunk;
 
 	/*
 	 * Find number of consecutive chunks within the current area,
@@ -800,10 +743,10 @@ static int persistent_prepare_merge(struct dm_exception_store *store,
 	 */
 	for (nr_consecutive = 1; nr_consecutive < ps->current_committed;
 	     nr_consecutive++) {
-		read_exception(ps, ps->area,
-			       ps->current_committed - 1 - nr_consecutive, &ce);
-		if (ce.old_chunk != *last_old_chunk - nr_consecutive ||
-		    ce.new_chunk != *last_new_chunk - nr_consecutive)
+		read_exception(ps, ps->current_committed - 1 - nr_consecutive,
+			       &de);
+		if (de.old_chunk != *last_old_chunk - nr_consecutive ||
+		    de.new_chunk != *last_new_chunk - nr_consecutive)
 			break;
 	}
 
@@ -821,7 +764,7 @@ static int persistent_commit_merge(struct dm_exception_store *store,
 	for (i = 0; i < nr_merged; i++)
 		clear_exception(ps, ps->current_committed - 1 - i);
 
-	r = area_io(ps, WRITE_FLUSH_FUA);
+	r = area_io(ps, WRITE);
 	if (r < 0)
 		return r;
 
@@ -875,7 +818,7 @@ static int persistent_ctr(struct dm_exception_store *store,
 	atomic_set(&ps->pending_count, 0);
 	ps->callbacks = NULL;
 
-	ps->metadata_wq = alloc_workqueue("ksnaphd", WQ_MEM_RECLAIM, 0);
+	ps->metadata_wq = create_singlethread_workqueue("ksnaphd");
 	if (!ps->metadata_wq) {
 		kfree(ps);
 		DMERR("couldn't start header metadata update thread");

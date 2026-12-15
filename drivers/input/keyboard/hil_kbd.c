@@ -36,6 +36,7 @@
 #include <linux/serio.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/init.h>
 #include <linux/completion.h>
 #include <linux/slab.h>
 #include <linux/pci_ids.h>
@@ -569,8 +570,6 @@ static struct serio_device_id hil_dev_ids[] = {
 	{ 0 }
 };
 
-MODULE_DEVICE_TABLE(serio, hil_dev_ids);
-
 static struct serio_driver hil_serio_drv = {
 	.driver		= {
 		.name	= "hil_dev",
@@ -582,4 +581,15 @@ static struct serio_driver hil_serio_drv = {
 	.interrupt	= hil_dev_interrupt
 };
 
-module_serio_driver(hil_serio_drv);
+static int __init hil_dev_init(void)
+{
+	return serio_register_driver(&hil_serio_drv);
+}
+
+static void __exit hil_dev_exit(void)
+{
+	serio_unregister_driver(&hil_serio_drv);
+}
+
+module_init(hil_dev_init);
+module_exit(hil_dev_exit);

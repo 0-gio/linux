@@ -29,9 +29,11 @@
 #include <linux/blkdev.h>
 #include <linux/blkpg.h>
 #include <linux/spinlock.h>
+#include <linux/smp_lock.h>
 #include <linux/hdreg.h>
 #include <linux/init.h>
 #include <linux/mutex.h>
+#include <linux/kthread.h>
 #include <asm/uaccess.h>
 
 #include "mtdcore.h"
@@ -39,7 +41,7 @@
 static LIST_HEAD(blktrans_majors);
 static DEFINE_MUTEX(blktrans_ref_mutex);
 
-static void blktrans_dev_release(struct kref *kref)
+void blktrans_dev_release(struct kref *kref)
 {
 	struct mtd_blktrans_dev *dev =
 		container_of(kref, struct mtd_blktrans_dev, ref);
@@ -66,7 +68,7 @@ unlock:
 	return dev;
 }
 
-static void blktrans_dev_put(struct mtd_blktrans_dev *dev)
+void blktrans_dev_put(struct mtd_blktrans_dev *dev)
 {
 	mutex_lock(&blktrans_ref_mutex);
 	kref_put(&dev->ref, blktrans_dev_release);
@@ -118,42 +120,23 @@ static int do_blktrans_request(struct mtd_blktrans_ops *tr,
 	}
 }
 
-int mtd_blktrans_cease_background(struct mtd_blktrans_dev *dev)
+static int mtd_blktrans_thread(void *arg)
 {
-	return dev->bg_stop;
-}
-EXPORT_SYMBOL_GPL(mtd_blktrans_cease_background);
-
-static void mtd_blktrans_work(struct work_struct *work)
-{
-	struct mtd_blktrans_dev *dev =
-		container_of(work, struct mtd_blktrans_dev, work);
-	struct mtd_blktrans_ops *tr = dev->tr;
+	struct mtd_blktrans_dev *dev = arg;
 	struct request_queue *rq = dev->rq;
 	struct request *req = NULL;
-	int background_done = 0;
 
 	spin_lock_irq(rq->queue_lock);
 
-	while (1) {
+	while (!kthread_should_stop()) {
 		int res;
 
-		dev->bg_stop = false;
 		if (!req && !(req = blk_fetch_request(rq))) {
-			if (tr->background && !background_done) {
-				spin_unlock_irq(rq->queue_lock);
-				mutex_lock(&dev->lock);
-				tr->background(dev);
-				mutex_unlock(&dev->lock);
-				spin_lock_irq(rq->queue_lock);
-				/*
-				 * Do background processing just once per idle
-				 * period.
-				 */
-				background_done = !dev->bg_stop;
-				continue;
-			}
-			break;
+			set_current_state(TASK_INTERRUPTIBLE);
+			spin_unlock_irq(rq->queue_lock);
+			schedule();
+			spin_lock_irq(rq->queue_lock);
+			continue;
 		}
 
 		spin_unlock_irq(rq->queue_lock);
@@ -166,14 +149,14 @@ static void mtd_blktrans_work(struct work_struct *work)
 
 		if (!__blk_end_request_cur(req, res))
 			req = NULL;
-
-		background_done = 0;
 	}
 
 	if (req)
 		__blk_end_request_all(req, -EIO);
 
 	spin_unlock_irq(rq->queue_lock);
+
+	return 0;
 }
 
 static void mtd_blktrans_request(struct request_queue *rq)
@@ -187,84 +170,61 @@ static void mtd_blktrans_request(struct request_queue *rq)
 		while ((req = blk_fetch_request(rq)) != NULL)
 			__blk_end_request_all(req, -ENODEV);
 	else
-		queue_work(dev->wq, &dev->work);
+		wake_up_process(dev->thread);
 }
 
 static int blktrans_open(struct block_device *bdev, fmode_t mode)
 {
 	struct mtd_blktrans_dev *dev = blktrans_dev_get(bdev->bd_disk);
-	int ret = 0;
+	int ret;
 
 	if (!dev)
 		return -ERESTARTSYS; /* FIXME: busy loop! -arnd*/
 
+	lock_kernel();
 	mutex_lock(&dev->lock);
-	mutex_lock(&mtd_table_mutex);
 
-	if (dev->open)
+	if (!dev->mtd) {
+		ret = -ENXIO;
 		goto unlock;
+	}
 
-	kref_get(&dev->ref);
-	__module_get(dev->tr->owner);
+	ret = !dev->open++ && dev->tr->open ? dev->tr->open(dev) : 0;
+
+	/* Take another reference on the device so it won't go away till
+		last release */
+	if (!ret)
+		kref_get(&dev->ref);
+unlock:
+	mutex_unlock(&dev->lock);
+	blktrans_dev_put(dev);
+	unlock_kernel();
+	return ret;
+}
+
+static int blktrans_release(struct gendisk *disk, fmode_t mode)
+{
+	struct mtd_blktrans_dev *dev = blktrans_dev_get(disk);
+	int ret = -ENXIO;
+
+	if (!dev)
+		return ret;
+
+	lock_kernel();
+	mutex_lock(&dev->lock);
+
+	/* Release one reference, we sure its not the last one here*/
+	kref_put(&dev->ref, blktrans_dev_release);
 
 	if (!dev->mtd)
 		goto unlock;
 
-	if (dev->tr->open) {
-		ret = dev->tr->open(dev);
-		if (ret)
-			goto error_put;
-	}
-
-	ret = __get_mtd_device(dev->mtd);
-	if (ret)
-		goto error_release;
-	dev->file_mode = mode;
-
+	ret = !--dev->open && dev->tr->release ? dev->tr->release(dev) : 0;
 unlock:
-	dev->open++;
-	mutex_unlock(&mtd_table_mutex);
 	mutex_unlock(&dev->lock);
 	blktrans_dev_put(dev);
+	unlock_kernel();
 	return ret;
-
-error_release:
-	if (dev->tr->release)
-		dev->tr->release(dev);
-error_put:
-	module_put(dev->tr->owner);
-	kref_put(&dev->ref, blktrans_dev_release);
-	mutex_unlock(&mtd_table_mutex);
-	mutex_unlock(&dev->lock);
-	blktrans_dev_put(dev);
-	return ret;
-}
-
-static void blktrans_release(struct gendisk *disk, fmode_t mode)
-{
-	struct mtd_blktrans_dev *dev = blktrans_dev_get(disk);
-
-	if (!dev)
-		return;
-
-	mutex_lock(&dev->lock);
-	mutex_lock(&mtd_table_mutex);
-
-	if (--dev->open)
-		goto unlock;
-
-	kref_put(&dev->ref, blktrans_dev_release);
-	module_put(dev->tr->owner);
-
-	if (dev->mtd) {
-		if (dev->tr->release)
-			dev->tr->release(dev);
-		__put_mtd_device(dev->mtd);
-	}
-unlock:
-	mutex_unlock(&mtd_table_mutex);
-	mutex_unlock(&dev->lock);
-	blktrans_dev_put(dev);
 }
 
 static int blktrans_getgeo(struct block_device *bdev, struct hd_geometry *geo)
@@ -296,6 +256,7 @@ static int blktrans_ioctl(struct block_device *bdev, fmode_t mode,
 	if (!dev)
 		return ret;
 
+	lock_kernel();
 	mutex_lock(&dev->lock);
 
 	if (!dev->mtd)
@@ -310,11 +271,12 @@ static int blktrans_ioctl(struct block_device *bdev, fmode_t mode,
 	}
 unlock:
 	mutex_unlock(&dev->lock);
+	unlock_kernel();
 	blktrans_dev_put(dev);
 	return ret;
 }
 
-static const struct block_device_operations mtd_block_ops = {
+static const struct block_device_operations mtd_blktrans_ops = {
 	.owner		= THIS_MODULE,
 	.open		= blktrans_open,
 	.release	= blktrans_release,
@@ -390,7 +352,7 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 	gd->private_data = new;
 	gd->major = tr->major;
 	gd->first_minor = (new->devnum) << tr->part_bits;
-	gd->fops = &mtd_block_ops;
+	gd->fops = &mtd_blktrans_ops;
 
 	if (tr->part_bits)
 		if (new->devnum < 26)
@@ -417,22 +379,23 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 	new->rq->queuedata = new;
 	blk_queue_logical_block_size(new->rq, tr->blksize);
 
-	queue_flag_set_unlocked(QUEUE_FLAG_NONROT, new->rq);
-
-	if (tr->discard) {
-		queue_flag_set_unlocked(QUEUE_FLAG_DISCARD, new->rq);
-		new->rq->limits.max_discard_sectors = UINT_MAX;
-	}
+	if (tr->discard)
+		queue_flag_set_unlocked(QUEUE_FLAG_DISCARD,
+					new->rq);
 
 	gd->queue = new->rq;
 
-	/* Create processing workqueue */
-	new->wq = alloc_workqueue("%s%d", 0, 0,
-				  tr->name, new->mtd->index);
-	if (!new->wq)
-		goto error4;
-	INIT_WORK(&new->work, mtd_blktrans_work);
+	__get_mtd_device(new->mtd);
+	__module_get(tr->owner);
 
+	/* Create processing thread */
+	/* TODO: workqueue ? */
+	new->thread = kthread_run(mtd_blktrans_thread, new,
+			"%s%d", tr->name, new->mtd->index);
+	if (IS_ERR(new->thread)) {
+		ret = PTR_ERR(new->thread);
+		goto error4;
+	}
 	gd->driverfs_dev = &new->mtd->dev;
 
 	if (new->readonly)
@@ -447,12 +410,15 @@ int add_mtd_blktrans_dev(struct mtd_blktrans_dev *new)
 	}
 	return 0;
 error4:
+	module_put(tr->owner);
+	__put_mtd_device(new->mtd);
 	blk_cleanup_queue(new->rq);
 error3:
 	put_disk(new->disk);
 error2:
 	list_del(&new->list);
 error1:
+	kfree(new);
 	return ret;
 }
 
@@ -472,8 +438,9 @@ int del_mtd_blktrans_dev(struct mtd_blktrans_dev *old)
 	/* Stop new requests to arrive */
 	del_gendisk(old->disk);
 
-	/* Stop workqueue. This will perform any pending request. */
-	destroy_workqueue(old->wq);
+
+	/* Stop the thread */
+	kthread_stop(old->thread);
 
 	/* Kill current requests */
 	spin_lock_irqsave(&old->queue_lock, flags);
@@ -481,15 +448,17 @@ int del_mtd_blktrans_dev(struct mtd_blktrans_dev *old)
 	blk_start_queue(old->rq);
 	spin_unlock_irqrestore(&old->queue_lock, flags);
 
-	/* If the device is currently open, tell trans driver to close it,
-		then put mtd device, and don't touch it again */
+	/* Ask trans driver for release to the mtd device */
 	mutex_lock(&old->lock);
-	if (old->open) {
-		if (old->tr->release)
-			old->tr->release(old);
-		__put_mtd_device(old->mtd);
+	if (old->open && old->tr->release) {
+		old->tr->release(old);
+		old->open = 0;
 	}
 
+	__put_mtd_device(old->mtd);
+	module_put(old->tr->owner);
+
+	/* At that point, we don't touch the mtd anymore */
 	old->mtd = NULL;
 
 	mutex_unlock(&old->lock);
@@ -539,15 +508,12 @@ int register_mtd_blktrans(struct mtd_blktrans_ops *tr)
 	mutex_lock(&mtd_table_mutex);
 
 	ret = register_blkdev(tr->major, tr->name);
-	if (ret < 0) {
+	if (ret) {
 		printk(KERN_WARNING "Unable to register %s block device on major %d: %d\n",
 		       tr->name, tr->major, ret);
 		mutex_unlock(&mtd_table_mutex);
 		return ret;
 	}
-
-	if (ret)
-		tr->major = ret;
 
 	tr->blkshift = ffs(tr->blksize) - 1;
 

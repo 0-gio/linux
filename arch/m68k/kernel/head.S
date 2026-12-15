@@ -23,7 +23,7 @@
 ** 98/04/25 Phil Blundell: added HP300 support
 ** 1998/08/30 David Kilzer: Added support for font_desc structures
 **            for linux-2.1.115
-** 1999/02/11  Richard Zidlicky: added Q40 support (initial version 99/01/01)
+** 9/02/11  Richard Zidlicky: added Q40 support (initial vesion 99/01/01)
 ** 2004/05/13 Kars de Jong: Finalised HP300 support
 **
 ** This file is subject to the terms and conditions of the GNU General Public
@@ -134,7 +134,7 @@
  *	Thanks to a small helping routine enabling the mmu got quite simple
  * and there is only one way left. mmu_engage makes a complete a new mapping
  * that only includes the absolute necessary to be able to jump to the final
- * position and to restore the original mapping.
+ * postion and to restore the original mapping.
  * As this code doesn't need a transparent translation register anymore this
  * means all registers are free to be used by machines that needs them for
  * other purposes.
@@ -250,19 +250,14 @@
  * USE_MFP:	Use the ST-MFP port (Modem1) for serial debug.
  *
  * Macintosh constants:
- * MAC_USE_SCC_A: Use SCC port A (modem) for serial debug and early console.
- * MAC_USE_SCC_B: Use SCC port B (printer) for serial debug and early console.
+ * MAC_SERIAL_DEBUG:	Turns on serial debug output for the Macintosh.
+ * MAC_USE_SCC_A:	Use the SCC port A (modem) for serial debug.
+ * MAC_USE_SCC_B:	Use the SCC port B (printer) for serial debug (default).
  */
 
 #include <linux/linkage.h>
 #include <linux/init.h>
 #include <asm/bootinfo.h>
-#include <asm/bootinfo-amiga.h>
-#include <asm/bootinfo-atari.h>
-#include <asm/bootinfo-hp300.h>
-#include <asm/bootinfo-mac.h>
-#include <asm/bootinfo-q40.h>
-#include <asm/bootinfo-vme.h>
 #include <asm/setup.h>
 #include <asm/entry.h>
 #include <asm/pgtable.h>
@@ -273,25 +268,33 @@
 
 #include <asm/machw.h>
 
+/*
+ * Macintosh console support
+ */
+
 #ifdef CONFIG_FRAMEBUFFER_CONSOLE
 #define CONSOLE
 #define CONSOLE_PENGUIN
 #endif
 
-#ifdef CONFIG_EARLY_PRINTK
-#define SERIAL_DEBUG
-#else
-#undef SERIAL_DEBUG
-#endif
+/*
+ * Macintosh serial debug support; outputs boot info to the printer
+ *   and/or modem serial ports
+ */
+#undef MAC_SERIAL_DEBUG
 
-#else /* !CONFIG_MAC */
+/*
+ * Macintosh serial debug port selection; define one or both;
+ *   requires MAC_SERIAL_DEBUG to be defined
+ */
+#define MAC_USE_SCC_A		/* Macintosh modem serial port */
+#define MAC_USE_SCC_B		/* Macintosh printer serial port */
 
-#define SERIAL_DEBUG
-
-#endif /* !CONFIG_MAC */
+#endif	/* CONFIG_MAC */
 
 #undef MMU_PRINT
 #undef MMU_NOCACHE_KERNEL
+#define SERIAL_DEBUG
 #undef DEBUG
 
 /*
@@ -652,11 +655,11 @@ ENTRY(__start)
 	lea	%pc@(L(mac_rowbytes)),%a1
 	movel	%a0@,%a1@
 
-#ifdef SERIAL_DEBUG
+#ifdef MAC_SERIAL_DEBUG
 	get_bi_record	BI_MAC_SCCBASE
 	lea	%pc@(L(mac_sccbase)),%a1
 	movel	%a0@,%a1@
-#endif
+#endif /* MAC_SERIAL_DEBUG */
 
 #if 0
 	/*
@@ -966,7 +969,7 @@ L(mmu_init_amiga):
 	is_not_040_or_060(1f)
 
 	/*
-	 * 040: Map the 16Meg range physical 0x0 up to logical 0x8000.0000
+	 * 040: Map the 16Meg range physical 0x0 upto logical 0x8000.0000
 	 */
 	mmu_map		#0x80000000,#0,#0x01000000,#_PAGE_NOCACHE_S
 	/*
@@ -979,7 +982,7 @@ L(mmu_init_amiga):
 
 1:
 	/*
-	 * 030:	Map the 32Meg range physical 0x0 up to logical 0x8000.0000
+	 * 030:	Map the 32Meg range physical 0x0 upto logical 0x8000.0000
 	 */
 	mmu_map		#0x80000000,#0,#0x02000000,#_PAGE_NOCACHE030
 	mmu_map_tt	#1,#0x40000000,#0x20000000,#_PAGE_NOCACHE030
@@ -1071,7 +1074,7 @@ L(notq40):
 	is_040(1f)
 
 	/*
-	 * 030: Map the 32Meg range physical 0x0 up to logical 0xf000.0000
+	 * 030: Map the 32Meg range physical 0x0 upto logical 0xf000.0000
 	 */
 	mmu_map	#0xf0000000,#0,#0x02000000,#_PAGE_NOCACHE030
 
@@ -1079,7 +1082,7 @@ L(notq40):
 
 1:
 	/*
-	 * 040: Map the 16Meg range physical 0x0 up to logical 0xf000.0000
+	 * 040: Map the 16Meg range physical 0x0 upto logical 0xf000.0000
 	 */
 	mmu_map #0xf0000000,#0,#0x01000000,#_PAGE_NOCACHE_S
 
@@ -1424,7 +1427,7 @@ L(mmu_fixup_done):
 	subl	%d0,L(console_font)
 	subl	%d0,L(console_font_data)
 #endif
-#ifdef SERIAL_DEBUG
+#ifdef MAC_SERIAL_DEBUG
 	orl	#0x50000000,L(mac_sccbase)
 #endif
 1:
@@ -1538,7 +1541,7 @@ L(cache_done):
 
 /*
  * Find a tag record in the bootinfo structure
- * The bootinfo structure is located right after the kernel
+ * The bootinfo structure is located right after the kernel bss
  * Returns: d0: size (-1 if not found)
  *          a0: data pointer (end-of-records if not found)
  */
@@ -1914,7 +1917,7 @@ mmu_030_print:
 	jbne	30b
 
 mmu_print_done:
-	puts	"\n"
+	puts	"\n\n"
 
 func_return	mmu_print
 
@@ -2758,12 +2761,14 @@ func_return	get_new_page
 #ifdef CONFIG_MAC
 
 L(scc_initable_mac):
+	.byte	9,12		/* Reset */
 	.byte	4,0x44		/* x16, 1 stopbit, no parity */
 	.byte	3,0xc0		/* receiver: 8 bpc */
 	.byte	5,0xe2		/* transmitter: 8 bpc, assert dtr/rts */
+	.byte	9,0		/* no interrupts */
 	.byte	10,0		/* NRZ */
 	.byte	11,0x50		/* use baud rate generator */
-	.byte	12,1,13,0	/* 38400 baud */
+	.byte	12,10,13,0	/* 9600 baud */
 	.byte	14,1		/* Baud rate generator enable */
 	.byte	3,0xc1		/* enable receiver */
 	.byte	5,0xea		/* enable transmitter */
@@ -2901,35 +2906,18 @@ func_start	serial_init,%d0/%d1/%a0/%a1
 #endif
 #ifdef CONFIG_MAC
 	is_not_mac(L(serial_init_not_mac))
-
-#ifdef SERIAL_DEBUG
-
-/* You may define either or both of these. */
-#define MAC_USE_SCC_A /* Modem port */
-#define MAC_USE_SCC_B /* Printer port */
-
+#ifdef MAC_SERIAL_DEBUG
+#if !defined(MAC_USE_SCC_A) && !defined(MAC_USE_SCC_B)
+#define MAC_USE_SCC_B
+#endif
 #define mac_scc_cha_b_ctrl_offset	0x0
 #define mac_scc_cha_a_ctrl_offset	0x2
 #define mac_scc_cha_b_data_offset	0x4
 #define mac_scc_cha_a_data_offset	0x6
 
-#if defined(MAC_USE_SCC_A) || defined(MAC_USE_SCC_B)
-	movel	%pc@(L(mac_sccbase)),%a0
-	/* Reset SCC register pointer */
-	moveb	%a0@(mac_scc_cha_a_ctrl_offset),%d0
-	/* Reset SCC device: write register pointer then register value */
-	moveb	#9,%a0@(mac_scc_cha_a_ctrl_offset)
-	moveb	#0xc0,%a0@(mac_scc_cha_a_ctrl_offset)
-	/* Wait for 5 PCLK cycles, which is about 68 CPU cycles */
-	/* 5 / 3.6864 MHz = approx. 1.36 us = 68 / 50 MHz */
-	movel	#35,%d0
-5:
-	subq	#1,%d0
-	jne	5b
-#endif
-
 #ifdef MAC_USE_SCC_A
 	/* Initialize channel A */
+	movel	%pc@(L(mac_sccbase)),%a0
 	lea	%pc@(L(scc_initable_mac)),%a1
 5:	moveb	%a1@+,%d0
 	jmi	6f
@@ -2941,6 +2929,9 @@ func_start	serial_init,%d0/%d1/%a0/%a1
 
 #ifdef MAC_USE_SCC_B
 	/* Initialize channel B */
+#ifndef MAC_USE_SCC_A	/* Load mac_sccbase only if needed */
+	movel	%pc@(L(mac_sccbase)),%a0
+#endif	/* MAC_USE_SCC_A */
 	lea	%pc@(L(scc_initable_mac)),%a1
 7:	moveb	%a1@+,%d0
 	jmi	8f
@@ -2949,8 +2940,7 @@ func_start	serial_init,%d0/%d1/%a0/%a1
 	jra	7b
 8:
 #endif	/* MAC_USE_SCC_B */
-
-#endif	/* SERIAL_DEBUG */
+#endif	/* MAC_SERIAL_DEBUG */
 
 	jra	L(serial_init_done)
 L(serial_init_not_mac):
@@ -3021,25 +3011,25 @@ func_start	serial_putc,%d0/%d1/%a0/%a1
 #ifdef CONFIG_MAC
 	is_not_mac(5f)
 
-#ifdef SERIAL_DEBUG
-
-#if defined(MAC_USE_SCC_A) || defined(MAC_USE_SCC_B)
-	movel	%pc@(L(mac_sccbase)),%a1
-#endif
+#ifdef MAC_SERIAL_DEBUG
 
 #ifdef MAC_USE_SCC_A
+	movel	%pc@(L(mac_sccbase)),%a1
 3:	btst	#2,%a1@(mac_scc_cha_a_ctrl_offset)
 	jeq	3b
 	moveb	%d0,%a1@(mac_scc_cha_a_data_offset)
 #endif	/* MAC_USE_SCC_A */
 
 #ifdef MAC_USE_SCC_B
+#ifndef MAC_USE_SCC_A	/* Load mac_sccbase only if needed */
+	movel	%pc@(L(mac_sccbase)),%a1
+#endif	/* MAC_USE_SCC_A */
 4:	btst	#2,%a1@(mac_scc_cha_b_ctrl_offset)
 	jeq	4b
 	moveb	%d0,%a1@(mac_scc_cha_b_data_offset)
 #endif	/* MAC_USE_SCC_B */
 
-#endif	/* SERIAL_DEBUG */
+#endif	/* MAC_SERIAL_DEBUG */
 
 	jra	L(serial_putc_done)
 5:
@@ -3088,7 +3078,7 @@ func_start	serial_putc,%d0/%d1/%a0/%a1
 	/*
 	 * If the loader gave us a board type then we can use that to
 	 * select an appropriate output routine; otherwise we just use
-	 * the Bug code.  If we have to use the Bug that means the Bug
+	 * the Bug code.  If we haev to use the Bug that means the Bug
 	 * workspace has to be valid, which means the Bug has to use
 	 * the SRAM, which is non-standard.
 	 */
@@ -3258,39 +3248,33 @@ func_return	putn
 
 #ifdef CONFIG_MAC
 /*
- *	mac_early_print
+ *	mac_serial_print
  *
  *	This routine takes its parameters on the stack.  It then
- *	turns around and calls the internal routines.  This routine
- *	is used by the boot console.
+ *	turns around and calls the internal routine.  This routine
+ *	is used until the Linux console driver initializes itself.
  *
  *	The calling parameters are:
- *		void mac_early_print(const char *str, unsigned length);
+ *		void mac_serial_print(const char *str);
  *
  *	This routine does NOT understand variable arguments only
  *	simple strings!
  */
-ENTRY(mac_early_print)
-	moveml	%d0/%d1/%a0,%sp@-
-	movew	%sr,%sp@-
+ENTRY(mac_serial_print)
+	moveml	%d0/%a0,%sp@-
+#if 1
+	move	%sr,%sp@-
 	ori	#0x0700,%sr
-	movel	%sp@(18),%a0		/* fetch parameter */
-	movel	%sp@(22),%d1		/* fetch parameter */
+#endif
+	movel	%sp@(10),%a0		/* fetch parameter */
 	jra	2f
-1:
-#ifdef CONSOLE
-	console_putc	%d0
-#endif
-#ifdef SERIAL_DEBUG
-	serial_putc	%d0
-#endif
-	subq	#1,%d1
-2:	jeq	3f
-	moveb	%a0@+,%d0
+1:	serial_putc	%d0
+2:	moveb	%a0@+,%d0
 	jne	1b
-3:
-	movew	%sp@+,%sr
-	moveml	%sp@+,%d0/%d1/%a0
+#if 1
+	move	%sp@+,%sr
+#endif
+	moveml	%sp@+,%d0/%a0
 	rts
 #endif /* CONFIG_MAC */
 
@@ -3425,10 +3409,10 @@ func_start	console_put_stats,%a0/%d7
 	 *		a0 = pointer to boot_info
 	 *		d7 = value of boot_info fields
 	 */
-	puts	"\nMacLinux\n"
+	puts	"\nMacLinux\n\n"
 
 #ifdef SERIAL_DEBUG
-	puts	"\n vidaddr:"
+	puts	" vidaddr:"
 	putn	%pc@(L(mac_videobase))		/* video addr. */
 
 	puts	"\n  _stext:"
@@ -3439,20 +3423,18 @@ func_start	console_put_stats,%a0/%d7
 	lea	%pc@(_end),%a0
 	putn	%a0
 
-	puts	"\n   cpuid:"
+	puts	"\ncpuid:"
 	putn	%pc@(L(cputype))
+	putc	'\n'
 
-#  ifdef CONFIG_MAC
-	puts	"\n sccbase:"
+#ifdef MAC_SERIAL_DEBUG
 	putn	%pc@(L(mac_sccbase))
-#  endif
-#  ifdef MMU_PRINT
 	putc	'\n'
+#endif
+#  if defined(MMU_PRINT)
 	jbsr	mmu_print_machine_cpu_types
-#  endif
+#  endif /* MMU_PRINT */
 #endif /* SERIAL_DEBUG */
-
-	putc	'\n'
 
 func_return	console_put_stats
 
@@ -3904,6 +3886,8 @@ BVME_SCC_DATA_A	= 0xffb0000f
 #endif
 
 #if defined(CONFIG_MAC)
+L(mac_booter_data):
+	.long	0
 L(mac_videobase):
 	.long	0
 L(mac_videodepth):
@@ -3912,11 +3896,11 @@ L(mac_dimensions):
 	.long	0
 L(mac_rowbytes):
 	.long	0
-#ifdef SERIAL_DEBUG
+#ifdef MAC_SERIAL_DEBUG
 L(mac_sccbase):
 	.long	0
+#endif /* MAC_SERIAL_DEBUG */
 #endif
-#endif /* CONFIG_MAC */
 
 #if defined (CONFIG_APOLLO)
 LSRB0        = 0x10412

@@ -28,8 +28,6 @@ modules.builtin
 *.gz
 *.bz2
 *.lzma
-*.xz
-*.lz4
 *.lzo
 *.patch
 *.gcno
@@ -47,11 +45,6 @@ modules.builtin
 /Module.symvers
 
 #
-# Debian directory (make deb-pkg)
-#
-/debian/
-
-#
 # git files that we don't want to ignore even it they are dot-files
 #
 !.gitignore
@@ -61,8 +54,8 @@ modules.builtin
 # Generated include files
 #
 include/config
+include/linux/version.h
 include/generated
-arch/*/include/generated
 
 # stgit generated dirs
 patches-*
@@ -84,14 +77,3 @@ GTAGS
 *.orig
 *~
 \#*#
-
-#
-# Leavings from module signing
-#
-extra_certificates
-signing_key.priv
-signing_key.x509
-x509.genkey
-
-# Kconfig presets
-all.config

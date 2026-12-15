@@ -11,23 +11,27 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
 */
-#include <linux/gpio.h>
+
 #include <linux/kernel.h>
 #include <linux/init.h>
 #include <linux/platform_device.h>
 #include <linux/input.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
-#include <linux/device.h>
+#include <linux/sysdev.h>
 
 #include <linux/delay.h>
 
+#include <asm/gpio.h>
 #include <mach/hardware.h>
 #include <asm/mach-types.h>
 #include <asm/mach/arch.h>
 #include <asm/mach/map.h>
 #include <asm/mach/flash.h>
+#include <asm/system.h>
+#include <mach/system.h>
 #include <mach/vreg.h>
+#include <mach/board.h>
 
 #include <asm/io.h>
 #include <asm/delay.h>
@@ -40,7 +44,6 @@
 #include "board-sapphire.h"
 #include "proc_comm.h"
 #include "devices.h"
-#include "common.h"
 
 void msm_init_irq(void);
 void msm_init_gpio(void);
@@ -53,7 +56,7 @@ static struct platform_device *devices[] __initdata = {
 	&msm_device_uart3,
 };
 
-void msm_timer_init(void);
+extern struct sys_timer msm_timer;
 
 static void __init sapphire_init_irq(void)
 {
@@ -74,8 +77,8 @@ static struct map_desc sapphire_io_desc[] __initdata = {
 	}
 };
 
-static void __init sapphire_fixup(struct tag *tags, char **cmdline,
-				  struct meminfo *mi)
+static void __init sapphire_fixup(struct machine_desc *desc, struct tag *tags,
+				  char **cmdline, struct meminfo *mi)
 {
 	int smi_sz = parse_tag_smi((const struct tag *)tags);
 
@@ -100,18 +103,16 @@ static void __init sapphire_map_io(void)
 	msm_clock_init();
 }
 
-static void __init sapphire_init_late(void)
-{
-	smd_debugfs_init();
-}
-
 MACHINE_START(SAPPHIRE, "sapphire")
 /* Maintainer: Brian Swetland <swetland@google.com> */
-	.atag_offset    = 0x100,
+#ifdef CONFIG_MSM_DEBUG_UART
+	.phys_io        = MSM_DEBUG_UART_PHYS,
+	.io_pg_offst    = ((MSM_DEBUG_UART_BASE) >> 18) & 0xfffc,
+#endif
+	.boot_params    = PHYS_OFFSET + 0x100,
 	.fixup          = sapphire_fixup,
 	.map_io         = sapphire_map_io,
 	.init_irq       = sapphire_init_irq,
 	.init_machine   = sapphire_init,
-	.init_late      = sapphire_init_late,
-	.init_time	= msm_timer_init,
+	.timer          = &msm_timer,
 MACHINE_END

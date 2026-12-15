@@ -13,7 +13,6 @@
  */
 #include <linux/clk.h>
 #include <linux/err.h>
-#include <linux/export.h>
 #include <linux/device.h>
 #include <linux/string.h>
 #include <linux/list.h>
@@ -36,30 +35,22 @@ void at32_clk_register(struct clk *clk)
 	spin_unlock(&clk_list_lock);
 }
 
-static struct clk *__clk_get(struct device *dev, const char *id)
-{
-	struct clk *clk;
-
-	list_for_each_entry(clk, &at32_clock_list, list) {
-		if (clk->dev == dev && strcmp(id, clk->name) == 0) {
-			return clk;
-		}
-	}
-
-	return ERR_PTR(-ENOENT);
-}
-
 struct clk *clk_get(struct device *dev, const char *id)
 {
 	struct clk *clk;
 
 	spin_lock(&clk_list_lock);
-	clk = __clk_get(dev, id);
+
+	list_for_each_entry(clk, &at32_clock_list, list) {
+		if (clk->dev == dev && strcmp(id, clk->name) == 0) {
+			spin_unlock(&clk_list_lock);
+			return clk;
+		}
+	}
+
 	spin_unlock(&clk_list_lock);
-
-	return clk;
+	return ERR_PTR(-ENOENT);
 }
-
 EXPORT_SYMBOL(clk_get);
 
 void clk_put(struct clk *clk)
@@ -79,9 +70,6 @@ static void __clk_enable(struct clk *clk)
 int clk_enable(struct clk *clk)
 {
 	unsigned long flags;
-
-	if (!clk)
-		return 0;
 
 	spin_lock_irqsave(&clk_lock, flags);
 	__clk_enable(clk);
@@ -109,9 +97,6 @@ void clk_disable(struct clk *clk)
 {
 	unsigned long flags;
 
-	if (IS_ERR_OR_NULL(clk))
-		return;
-
 	spin_lock_irqsave(&clk_lock, flags);
 	__clk_disable(clk);
 	spin_unlock_irqrestore(&clk_lock, flags);
@@ -122,9 +107,6 @@ unsigned long clk_get_rate(struct clk *clk)
 {
 	unsigned long flags;
 	unsigned long rate;
-
-	if (!clk)
-		return 0;
 
 	spin_lock_irqsave(&clk_lock, flags);
 	rate = clk->get_rate(clk);
@@ -137,9 +119,6 @@ EXPORT_SYMBOL(clk_get_rate);
 long clk_round_rate(struct clk *clk, unsigned long rate)
 {
 	unsigned long flags, actual_rate;
-
-	if (!clk)
-		return 0;
 
 	if (!clk->set_rate)
 		return -ENOSYS;
@@ -157,9 +136,6 @@ int clk_set_rate(struct clk *clk, unsigned long rate)
 	unsigned long flags;
 	long ret;
 
-	if (!clk)
-		return 0;
-
 	if (!clk->set_rate)
 		return -ENOSYS;
 
@@ -176,9 +152,6 @@ int clk_set_parent(struct clk *clk, struct clk *parent)
 	unsigned long flags;
 	int ret;
 
-	if (!clk)
-		return 0;
-
 	if (!clk->set_parent)
 		return -ENOSYS;
 
@@ -192,7 +165,7 @@ EXPORT_SYMBOL(clk_set_parent);
 
 struct clk *clk_get_parent(struct clk *clk)
 {
-	return !clk ? NULL : clk->parent;
+	return clk->parent;
 }
 EXPORT_SYMBOL(clk_get_parent);
 
@@ -284,15 +257,15 @@ static int clk_show(struct seq_file *s, void *unused)
 	spin_lock(&clk_list_lock);
 
 	/* show clock tree as derived from the three oscillators */
-	clk = __clk_get(NULL, "osc32k");
+	clk = clk_get(NULL, "osc32k");
 	dump_clock(clk, &r);
 	clk_put(clk);
 
-	clk = __clk_get(NULL, "osc0");
+	clk = clk_get(NULL, "osc0");
 	dump_clock(clk, &r);
 	clk_put(clk);
 
-	clk = __clk_get(NULL, "osc1");
+	clk = clk_get(NULL, "osc1");
 	dump_clock(clk, &r);
 	clk_put(clk);
 

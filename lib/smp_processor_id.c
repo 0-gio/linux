@@ -3,15 +3,16 @@
  *
  * DEBUG_PREEMPT variant of smp_processor_id().
  */
-#include <linux/export.h>
+#include <linux/module.h>
 #include <linux/kallsyms.h>
 #include <linux/sched.h>
 
 notrace unsigned int debug_smp_processor_id(void)
 {
+	unsigned long preempt_count = preempt_count();
 	int this_cpu = raw_smp_processor_id();
 
-	if (likely(preempt_count()))
+	if (likely(preempt_count))
 		goto out;
 
 	if (irqs_disabled())
@@ -21,7 +22,7 @@ notrace unsigned int debug_smp_processor_id(void)
 	 * Kernel threads bound to a single CPU can safely use
 	 * smp_processor_id():
 	 */
-	if (cpumask_equal(tsk_cpus_allowed(current), cpumask_of(this_cpu)))
+	if (cpumask_equal(&current->cpus_allowed, cpumask_of(this_cpu)))
 		goto out;
 
 	/*

@@ -1,8 +1,8 @@
 /*
  * net/tipc/bearer.h: Include file for TIPC bearer code
  *
- * Copyright (c) 1996-2006, 2013, Ericsson AB
- * Copyright (c) 2005, 2010-2011, Wind River Systems
+ * Copyright (c) 1996-2006, Ericsson AB
+ * Copyright (c) 2005, Wind River Systems
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -37,163 +37,122 @@
 #ifndef _TIPC_BEARER_H
 #define _TIPC_BEARER_H
 
+#include "core.h"
 #include "bcast.h"
 
-#define MAX_BEARERS	2
-#define MAX_MEDIA	2
+#define MAX_BEARERS 8
+#define MAX_MEDIA 4
 
-/*
- * Identifiers associated with TIPC message header media address info
- *
- * - address info field is 20 bytes long
- * - media type identifier located at offset 3
- * - remaining bytes vary according to media type
- */
-#define TIPC_MEDIA_ADDR_SIZE	20
-#define TIPC_MEDIA_TYPE_OFFSET	3
-
-/*
- * Identifiers of supported TIPC media types
- */
-#define TIPC_MEDIA_TYPE_ETH	1
-#define TIPC_MEDIA_TYPE_IB	2
 
 /**
- * struct tipc_media_addr - destination address used by TIPC bearers
- * @value: address info (format defined by media)
- * @media_id: TIPC media type identifier
- * @broadcast: non-zero if address is a broadcast address
- */
-struct tipc_media_addr {
-	u8 value[TIPC_MEDIA_ADDR_SIZE];
-	u8 media_id;
-	u8 broadcast;
-};
-
-struct tipc_bearer;
-
-/**
- * struct tipc_media - Media specific info exposed to generic bearer layer
+ * struct media - TIPC media information available to internal users
  * @send_msg: routine which handles buffer transmission
- * @enable_media: routine which enables a media
- * @disable_media: routine which disables a media
- * @addr2str: routine which converts media address to string
- * @addr2msg: routine which converts media address to protocol message area
- * @msg2addr: routine which converts media address from protocol message area
+ * @enable_bearer: routine which enables a bearer
+ * @disable_bearer: routine which disables a bearer
+ * @addr2str: routine which converts bearer's address to string form
+ * @bcast_addr: media address used in broadcasting
+ * @bcast: non-zero if media supports broadcasting [currently mandatory]
  * @priority: default link (and bearer) priority
  * @tolerance: default time (in ms) before declaring link failure
  * @window: default window (in packets) before declaring link congestion
- * @type_id: TIPC media identifier
- * @hwaddr_len: TIPC media address len
+ * @type_id: TIPC media identifier [defined in tipc_bearer.h]
  * @name: media name
  */
-struct tipc_media {
+
+struct media {
 	int (*send_msg)(struct sk_buff *buf,
 			struct tipc_bearer *b_ptr,
 			struct tipc_media_addr *dest);
-	int (*enable_media)(struct tipc_bearer *b_ptr);
-	void (*disable_media)(struct tipc_bearer *b_ptr);
-	int (*addr2str)(struct tipc_media_addr *a, char *str_buf, int str_size);
-	int (*addr2msg)(struct tipc_media_addr *a, char *msg_area);
-	int (*msg2addr)(const struct tipc_bearer *b_ptr,
-			struct tipc_media_addr *a, char *msg_area);
+	int (*enable_bearer)(struct tipc_bearer *b_ptr);
+	void (*disable_bearer)(struct tipc_bearer *b_ptr);
+	char *(*addr2str)(struct tipc_media_addr *a,
+			  char *str_buf, int str_size);
+	struct tipc_media_addr bcast_addr;
+	int bcast;
 	u32 priority;
 	u32 tolerance;
 	u32 window;
 	u32 type_id;
-	u32 hwaddr_len;
 	char name[TIPC_MAX_MEDIA_NAME];
 };
 
 /**
- * struct tipc_bearer - Generic TIPC bearer structure
- * @dev: ptr to associated network device
- * @usr_handle: pointer to additional media-specific information about bearer
- * @mtu: max packet size bearer can support
- * @lock: spinlock for controlling access to bearer
- * @addr: media-specific address associated with bearer
- * @name: bearer name (format = media:interface)
+ * struct bearer - TIPC bearer information available to internal users
+ * @publ: bearer information available to privileged users
  * @media: ptr to media structure associated with bearer
- * @bcast_addr: media address used in broadcasting
  * @priority: default link priority for bearer
- * @window: default window size for bearer
- * @tolerance: default link tolerance for bearer
+ * @detect_scope: network address mask used during automatic link creation
  * @identity: array index of this bearer within TIPC bearer array
  * @link_req: ptr to (optional) structure making periodic link setup requests
  * @links: list of non-congested links associated with bearer
+ * @cong_links: list of congested links associated with bearer
+ * @continue_count: # of times bearer has resumed after congestion or blocking
  * @active: non-zero if bearer structure is represents a bearer
  * @net_plane: network plane ('A' through 'H') currently associated with bearer
  * @nodes: indicates which nodes in cluster can be reached through bearer
- *
- * Note: media-specific code is responsible for initialization of the fields
- * indicated below when a bearer is enabled; TIPC's generic bearer code takes
- * care of initializing all other fields.
  */
-struct tipc_bearer {
-	void *media_ptr;			/* initalized by media */
-	u32 mtu;				/* initalized by media */
-	struct tipc_media_addr addr;		/* initalized by media */
-	char name[TIPC_MAX_BEARER_NAME];
-	spinlock_t lock;
-	struct tipc_media *media;
-	struct tipc_media_addr bcast_addr;
+
+struct bearer {
+	struct tipc_bearer publ;
+	struct media *media;
 	u32 priority;
-	u32 window;
-	u32 tolerance;
+	u32 detect_scope;
 	u32 identity;
-	struct tipc_link_req *link_req;
+	struct link_req *link_req;
 	struct list_head links;
+	struct list_head cong_links;
+	u32 continue_count;
 	int active;
 	char net_plane;
 	struct tipc_node_map nodes;
 };
 
-struct tipc_bearer_names {
+struct bearer_name {
 	char media_name[TIPC_MAX_MEDIA_NAME];
 	char if_name[TIPC_MAX_IF_NAME];
 };
 
-struct tipc_link;
+struct link;
 
-extern struct tipc_bearer tipc_bearers[];
+extern struct bearer tipc_bearers[];
 
-/*
- * TIPC routines available to supported media types
- */
-
-void tipc_rcv(struct sk_buff *buf, struct tipc_bearer *tb_ptr);
-int tipc_enable_bearer(const char *bearer_name, u32 disc_domain, u32 priority);
-int tipc_disable_bearer(const char *name);
-
-/*
- * Routines made available to TIPC by supported media types
- */
-extern struct tipc_media eth_media_info;
-
-#ifdef CONFIG_TIPC_MEDIA_IB
-extern struct tipc_media ib_media_info;
-#endif
-
-int tipc_media_set_priority(const char *name, u32 new_value);
-int tipc_media_set_window(const char *name, u32 new_value);
-void tipc_media_addr_printf(char *buf, int len, struct tipc_media_addr *a);
+void tipc_media_addr_printf(struct print_buf *pb, struct tipc_media_addr *a);
 struct sk_buff *tipc_media_get_names(void);
-void tipc_l2_media_addr_set(const struct tipc_bearer *b,
-			    struct tipc_media_addr *a, char *mac);
-int tipc_enable_l2_media(struct tipc_bearer *b);
-void tipc_disable_l2_media(struct tipc_bearer *b);
-int tipc_l2_send_msg(struct sk_buff *buf, struct tipc_bearer *b,
-		     struct tipc_media_addr *dest);
 
 struct sk_buff *tipc_bearer_get_names(void);
-void tipc_bearer_add_dest(struct tipc_bearer *b_ptr, u32 dest);
-void tipc_bearer_remove_dest(struct tipc_bearer *b_ptr, u32 dest);
-struct tipc_bearer *tipc_bearer_find(const char *name);
-struct tipc_media *tipc_media_find(const char *name);
-int tipc_bearer_setup(void);
-void tipc_bearer_cleanup(void);
+void tipc_bearer_add_dest(struct bearer *b_ptr, u32 dest);
+void tipc_bearer_remove_dest(struct bearer *b_ptr, u32 dest);
+void tipc_bearer_schedule(struct bearer *b_ptr, struct link *l_ptr);
+struct bearer *tipc_bearer_find_interface(const char *if_name);
+int tipc_bearer_resolve_congestion(struct bearer *b_ptr, struct link *l_ptr);
+int tipc_bearer_congested(struct bearer *b_ptr, struct link *l_ptr);
+int tipc_bearer_init(void);
 void tipc_bearer_stop(void);
-void tipc_bearer_send(struct tipc_bearer *b, struct sk_buff *buf,
-		      struct tipc_media_addr *dest);
+void tipc_bearer_lock_push(struct bearer *b_ptr);
+
+
+/**
+ * tipc_bearer_send- sends buffer to destination over bearer
+ *
+ * Returns true (1) if successful, or false (0) if unable to send
+ *
+ * IMPORTANT:
+ * The media send routine must not alter the buffer being passed in
+ * as it may be needed for later retransmission!
+ *
+ * If the media send routine returns a non-zero value (indicating that
+ * it was unable to send the buffer), it must:
+ *   1) mark the bearer as blocked,
+ *   2) call tipc_continue() once the bearer is able to send again.
+ * Media types that are unable to meet these two critera must ensure their
+ * send routine always returns success -- even if the buffer was not sent --
+ * and let TIPC's link code deal with the undelivered message.
+ */
+
+static inline int tipc_bearer_send(struct bearer *b_ptr, struct sk_buff *buf,
+				   struct tipc_media_addr *dest)
+{
+	return !b_ptr->media->send_msg(buf, &b_ptr->publ, dest);
+}
 
 #endif	/* _TIPC_BEARER_H */

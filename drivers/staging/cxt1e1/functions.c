@@ -14,7 +14,7 @@
 #define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
 
 #include <linux/slab.h>
-#include <linux/io.h>
+#include <asm/io.h>
 #include <asm/byteorder.h>
 #include <linux/netdevice.h>
 #include <linux/delay.h>
@@ -23,6 +23,13 @@
 #include "sbecom_inline_linux.h"
 #include "libsbew.h"
 #include "pmcc4.h"
+
+
+#ifdef SBE_INCLUDE_SYMBOLS
+#define STATIC
+#else
+#define STATIC  static
+#endif
 
 #if defined(CONFIG_SBE_HDLC_V7) || defined(CONFIG_SBE_WAN256T3_HDLC_V7) || \
     defined(CONFIG_SBE_HDLC_V7_MODULE) || defined(CONFIG_SBE_WAN256T3_HDLC_V7_MODULE)
@@ -47,7 +54,7 @@ static int  dummy = 0;
 
 #endif
 
-extern int  cxt1e1_log_level;
+extern int  log_level;
 extern int  drvr_state;
 
 
@@ -60,7 +67,7 @@ pci_read_32 (u_int32_t *p)
 
     FLUSH_PCI_READ ();
     v = le32_to_cpu (*p);
-    if (cxt1e1_log_level >= LOG_DEBUG)
+    if (log_level >= LOG_DEBUG)
         pr_info("pci_read : %x = %x\n", (u_int32_t) p, v);
     return v;
 #else
@@ -73,7 +80,7 @@ void
 pci_write_32 (u_int32_t *p, u_int32_t v)
 {
 #ifdef FLOW_DEBUG
-    if (cxt1e1_log_level >= LOG_DEBUG)
+    if (log_level >= LOG_DEBUG)
         pr_info("pci_write: %x = %x\n", (u_int32_t) p, v);
 #endif
     *p = cpu_to_le32 (v);
@@ -90,7 +97,7 @@ pci_write_32 (u_int32_t *p, u_int32_t v)
 
 
 void
-pci_flush_write (ci_t *ci)
+pci_flush_write (ci_t * ci)
 {
     volatile u_int32_t v;
 
@@ -104,14 +111,14 @@ pci_flush_write (ci_t *ci)
 }
 
 
-static void
+STATIC void
 watchdog_func (unsigned long arg)
 {
     struct watchdog *wd = (void *) arg;
 
     if (drvr_state != SBE_DRVR_AVAILABLE)
     {
-        if (cxt1e1_log_level >= LOG_MONITOR)
+        if (log_level >= LOG_MONITOR)
             pr_warning("%s: drvr not available (%x)\n", __func__, drvr_state);
         return;
     }
@@ -177,10 +184,10 @@ OS_sem_init (void *sem, int state)
     switch (state)
     {
         case SEM_TAKEN:
-		sema_init((struct semaphore *) sem, 0);
+        init_MUTEX_LOCKED ((struct semaphore *) sem);
         break;
     case SEM_AVAILABLE:
-	    sema_init((struct semaphore *) sem, 1);
+        init_MUTEX ((struct semaphore *) sem);
         break;
     default:                        /* otherwise, set sem.count to state's
                                      * value */
@@ -195,7 +202,7 @@ sd_line_is_ok (void *user)
 {
     struct net_device *ndev = (struct net_device *) user;
 
-    return netif_carrier_ok (ndev);
+    return (netif_carrier_ok (ndev));
 }
 
 void
@@ -239,7 +246,7 @@ sd_queue_stopped (void *user)
 {
     struct net_device *ndev = (struct net_device *) user;
 
-    return netif_queue_stopped (ndev);
+    return (netif_queue_stopped (ndev));
 }
 
 void sd_recv_consume(void *token, size_t len, void *user)
@@ -272,9 +279,9 @@ VMETRO_TRACE (void *x)
 
 
 void
-VMETRO_TRIGGER (ci_t *ci, int x)
+VMETRO_TRIGGER (ci_t * ci, int x)
 {
-    struct s_comet_reg    *comet;
+    comet_t    *comet;
     volatile u_int32_t data;
 
     comet = ci->port[0].cometbase;  /* default to COMET # 0 */

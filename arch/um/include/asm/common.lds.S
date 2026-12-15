@@ -42,7 +42,7 @@
 	INIT_SETUP(0)
   }
 
-  PERCPU_SECTION(32)
+  PERCPU(32)
 	
   .initcall.init : {
 	INIT_CALLS
@@ -57,6 +57,7 @@
 	*(.uml.initcall.init)
 	__uml_initcall_end = .;
   }
+  __init_end = .;
 
   SECURITY_INIT
 

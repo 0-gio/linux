@@ -32,6 +32,7 @@
 #include <linux/types.h>
 #include <linux/slab.h>
 #include <linux/pci.h>
+#include <linux/workqueue.h>
 #include "../pci.h"
 #include "pciehp.h"
 
@@ -49,7 +50,7 @@ static int queue_interrupt_event(struct slot *p_slot, u32 event_type)
 	info->p_slot = p_slot;
 	INIT_WORK(&info->work, interrupt_event_handler);
 
-	queue_work(p_slot->wq, &info->work);
+	schedule_work(&info->work);
 
 	return 0;
 }
@@ -158,8 +159,11 @@ static void set_slot_off(struct controller *ctrl, struct slot * pslot)
 {
 	/* turn off slot, turn on Amber LED, turn off Green LED if supported*/
 	if (POWER_CTRL(ctrl)) {
-		pciehp_power_off_slot(pslot);
-
+		if (pciehp_power_off_slot(pslot)) {
+			ctrl_err(ctrl,
+				 "Issue of Slot Power Off command failed\n");
+			return;
+		}
 		/*
 		 * After turning power off, we must wait for at least 1 second
 		 * before taking any action that relies on power having been
@@ -168,8 +172,16 @@ static void set_slot_off(struct controller *ctrl, struct slot * pslot)
 		msleep(1000);
 	}
 
-	pciehp_green_led_off(pslot);
-	pciehp_set_attention_status(pslot, 1);
+	if (PWR_LED(ctrl))
+		pciehp_green_led_off(pslot);
+
+	if (ATTN_LED(ctrl)) {
+		if (pciehp_set_attention_status(pslot, 1)) {
+			ctrl_err(ctrl,
+				 "Issue of Set Attention Led command failed\n");
+			return;
+		}
+	}
 }
 
 /**
@@ -192,7 +204,8 @@ static int board_added(struct slot *p_slot)
 			return retval;
 	}
 
-	pciehp_green_led_blink(p_slot);
+	if (PWR_LED(ctrl))
+		pciehp_green_led_blink(p_slot);
 
 	/* Check link training status */
 	retval = pciehp_check_link_status(ctrl);
@@ -215,7 +228,9 @@ static int board_added(struct slot *p_slot)
 		goto err_exit;
 	}
 
-	pciehp_green_led_on(p_slot);
+	if (PWR_LED(ctrl))
+		pciehp_green_led_on(p_slot);
+
 	return 0;
 
 err_exit:
@@ -229,7 +244,7 @@ err_exit:
  */
 static int remove_board(struct slot *p_slot)
 {
-	int retval;
+	int retval = 0;
 	struct controller *ctrl = p_slot->ctrl;
 
 	retval = pciehp_unconfigure_device(p_slot);
@@ -237,8 +252,13 @@ static int remove_board(struct slot *p_slot)
 		return retval;
 
 	if (POWER_CTRL(ctrl)) {
-		pciehp_power_off_slot(p_slot);
-
+		/* power off slot */
+		retval = pciehp_power_off_slot(p_slot);
+		if (retval) {
+			ctrl_err(ctrl,
+				 "Issue of Slot Disable command failed\n");
+			return retval;
+		}
 		/*
 		 * After turning power off, we must wait for at least 1 second
 		 * before taking any action that relies on power having been
@@ -248,7 +268,9 @@ static int remove_board(struct slot *p_slot)
 	}
 
 	/* turn off Green LED */
-	pciehp_green_led_off(p_slot);
+	if (PWR_LED(ctrl))
+		pciehp_green_led_off(p_slot);
+
 	return 0;
 }
 
@@ -284,7 +306,7 @@ static void pciehp_power_thread(struct work_struct *work)
 		break;
 	case POWERON_STATE:
 		mutex_unlock(&p_slot->lock);
-		if (pciehp_enable_slot(p_slot))
+		if (pciehp_enable_slot(p_slot) && PWR_LED(p_slot->ctrl))
 			pciehp_green_led_off(p_slot);
 		mutex_lock(&p_slot->lock);
 		p_slot->state = STATIC_STATE;
@@ -323,7 +345,7 @@ void pciehp_queue_pushbutton_work(struct work_struct *work)
 		kfree(info);
 		goto out;
 	}
-	queue_work(p_slot->wq, &info->work);
+	queue_work(pciehp_wq, &info->work);
  out:
 	mutex_unlock(&p_slot->lock);
 }
@@ -351,9 +373,12 @@ static void handle_button_press_event(struct slot *p_slot)
 				  "press.\n", slot_name(p_slot));
 		}
 		/* blink green LED and turn off amber */
-		pciehp_green_led_blink(p_slot);
-		pciehp_set_attention_status(p_slot, 0);
-		queue_delayed_work(p_slot->wq, &p_slot->work, 5*HZ);
+		if (PWR_LED(ctrl))
+			pciehp_green_led_blink(p_slot);
+		if (ATTN_LED(ctrl))
+			pciehp_set_attention_status(p_slot, 0);
+
+		schedule_delayed_work(&p_slot->work, 5*HZ);
 		break;
 	case BLINKINGOFF_STATE:
 	case BLINKINGON_STATE:
@@ -365,11 +390,14 @@ static void handle_button_press_event(struct slot *p_slot)
 		ctrl_info(ctrl, "Button cancel on Slot(%s)\n", slot_name(p_slot));
 		cancel_delayed_work(&p_slot->work);
 		if (p_slot->state == BLINKINGOFF_STATE) {
-			pciehp_green_led_on(p_slot);
+			if (PWR_LED(ctrl))
+				pciehp_green_led_on(p_slot);
 		} else {
-			pciehp_green_led_off(p_slot);
+			if (PWR_LED(ctrl))
+				pciehp_green_led_off(p_slot);
 		}
-		pciehp_set_attention_status(p_slot, 0);
+		if (ATTN_LED(ctrl))
+			pciehp_set_attention_status(p_slot, 0);
 		ctrl_info(ctrl, "PCI slot #%s - action canceled "
 			  "due to button press\n", slot_name(p_slot));
 		p_slot->state = STATIC_STATE;
@@ -412,7 +440,7 @@ static void handle_surprise_event(struct slot *p_slot)
 	else
 		p_slot->state = POWERON_STATE;
 
-	queue_work(p_slot->wq, &info->work);
+	queue_work(pciehp_wq, &info->work);
 }
 
 static void interrupt_event_handler(struct work_struct *work)
@@ -429,8 +457,10 @@ static void interrupt_event_handler(struct work_struct *work)
 	case INT_POWER_FAULT:
 		if (!POWER_CTRL(ctrl))
 			break;
-		pciehp_set_attention_status(p_slot, 1);
-		pciehp_green_led_off(p_slot);
+		if (ATTN_LED(ctrl))
+			pciehp_set_attention_status(p_slot, 1);
+		if (PWR_LED(ctrl))
+			pciehp_green_led_off(p_slot);
 		break;
 	case INT_PRESENCE_ON:
 	case INT_PRESENCE_OFF:
@@ -453,14 +483,14 @@ int pciehp_enable_slot(struct slot *p_slot)
 	int rc;
 	struct controller *ctrl = p_slot->ctrl;
 
-	pciehp_get_adapter_status(p_slot, &getstatus);
-	if (!getstatus) {
+	rc = pciehp_get_adapter_status(p_slot, &getstatus);
+	if (rc || !getstatus) {
 		ctrl_info(ctrl, "No adapter on slot(%s)\n", slot_name(p_slot));
 		return -ENODEV;
 	}
 	if (MRL_SENS(p_slot->ctrl)) {
-		pciehp_get_latch_status(p_slot, &getstatus);
-		if (getstatus) {
+		rc = pciehp_get_latch_status(p_slot, &getstatus);
+		if (rc || getstatus) {
 			ctrl_info(ctrl, "Latch open on slot(%s)\n",
 				  slot_name(p_slot));
 			return -ENODEV;
@@ -468,8 +498,8 @@ int pciehp_enable_slot(struct slot *p_slot)
 	}
 
 	if (POWER_CTRL(p_slot->ctrl)) {
-		pciehp_get_power_status(p_slot, &getstatus);
-		if (getstatus) {
+		rc = pciehp_get_power_status(p_slot, &getstatus);
+		if (rc || getstatus) {
 			ctrl_info(ctrl, "Already enabled on slot(%s)\n",
 				  slot_name(p_slot));
 			return -EINVAL;
@@ -489,14 +519,15 @@ int pciehp_enable_slot(struct slot *p_slot)
 int pciehp_disable_slot(struct slot *p_slot)
 {
 	u8 getstatus = 0;
+	int ret = 0;
 	struct controller *ctrl = p_slot->ctrl;
 
 	if (!p_slot->ctrl)
 		return 1;
 
 	if (!HP_SUPR_RM(p_slot->ctrl)) {
-		pciehp_get_adapter_status(p_slot, &getstatus);
-		if (!getstatus) {
+		ret = pciehp_get_adapter_status(p_slot, &getstatus);
+		if (ret || !getstatus) {
 			ctrl_info(ctrl, "No adapter on slot(%s)\n",
 				  slot_name(p_slot));
 			return -ENODEV;
@@ -504,8 +535,8 @@ int pciehp_disable_slot(struct slot *p_slot)
 	}
 
 	if (MRL_SENS(p_slot->ctrl)) {
-		pciehp_get_latch_status(p_slot, &getstatus);
-		if (getstatus) {
+		ret = pciehp_get_latch_status(p_slot, &getstatus);
+		if (ret || getstatus) {
 			ctrl_info(ctrl, "Latch open on slot(%s)\n",
 				  slot_name(p_slot));
 			return -ENODEV;
@@ -513,8 +544,8 @@ int pciehp_disable_slot(struct slot *p_slot)
 	}
 
 	if (POWER_CTRL(p_slot->ctrl)) {
-		pciehp_get_power_status(p_slot, &getstatus);
-		if (!getstatus) {
+		ret = pciehp_get_power_status(p_slot, &getstatus);
+		if (ret || !getstatus) {
 			ctrl_info(ctrl, "Already disabled on slot(%s)\n",
 				  slot_name(p_slot));
 			return -EINVAL;

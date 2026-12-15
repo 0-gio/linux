@@ -42,34 +42,9 @@ extern void fpsave(unsigned long *fpregs, unsigned long *fsr,
 extern void fpload(unsigned long *fpregs, unsigned long *fsr);
 
 #else /* CONFIG_SPARC32 */
-
-#include <asm/trap_block.h>
-
-struct popc_3insn_patch_entry {
-	unsigned int	addr;
-	unsigned int	insns[3];
-};
-extern struct popc_3insn_patch_entry __popc_3insn_patch,
-	__popc_3insn_patch_end;
-
-struct popc_6insn_patch_entry {
-	unsigned int	addr;
-	unsigned int	insns[6];
-};
-extern struct popc_6insn_patch_entry __popc_6insn_patch,
-	__popc_6insn_patch_end;
-
-struct pause_patch_entry {
-	unsigned int	addr;
-	unsigned int	insns[3];
-};
-extern struct pause_patch_entry __pause_3insn_patch,
-	__pause_3insn_patch_end;
-
-extern void sun4v_patch_1insn_range(struct sun4v_1insn_patch_entry *,
-				    struct sun4v_1insn_patch_entry *);
-extern void sun4v_patch_2insn_range(struct sun4v_2insn_patch_entry *,
-				    struct sun4v_2insn_patch_entry *);
+extern void __init per_cpu_patch(void);
+extern void __init sun4v_patch(void);
+extern void __init boot_cpu_id_too_large(int cpu);
 extern unsigned int dcache_parity_tl1_occurred;
 extern unsigned int icache_parity_tl1_occurred;
 
@@ -85,6 +60,7 @@ extern asmlinkage void syscall_trace_leave(struct pt_regs *regs);
 
 extern void bad_trap_tl1(struct pt_regs *regs, long lvl);
 
+extern void do_fpe_common(struct pt_regs *regs);
 extern void do_fpieee(struct pt_regs *regs);
 extern void do_fpother(struct pt_regs *regs);
 extern void do_tof(struct pt_regs *regs);
@@ -237,8 +213,8 @@ extern struct cheetah_err_info *cheetah_error_log;
 struct ino_bucket {
 /*0x00*/unsigned long __irq_chain_pa;
 
-	/* Interrupt number assigned to this INO.  */
-/*0x08*/unsigned int __irq;
+	/* Virtual interrupt number assigned to this INO.  */
+/*0x08*/unsigned int __virt_irq;
 /*0x0c*/unsigned int __pad;
 };
 
@@ -246,7 +222,7 @@ extern struct ino_bucket *ivector_table;
 extern unsigned long ivector_table_pa;
 
 extern void init_irqwork_curcpu(void);
-extern void sun4v_register_mondo_queues(int this_cpu);
+extern void __cpuinit sun4v_register_mondo_queues(int this_cpu);
 
 #endif /* CONFIG_SPARC32 */
 #endif /* _ENTRY_H */

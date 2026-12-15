@@ -31,7 +31,13 @@
 #include "sbeproc.h"
 #endif
 
-extern int  cxt1e1_log_level;
+#ifdef SBE_INCLUDE_SYMBOLS
+#define STATIC
+#else
+#define STATIC  static
+#endif
+
+extern int  log_level;
 extern int  error_flag;
 extern int  drvr_state;
 
@@ -44,7 +50,7 @@ struct s_hdw_info hdw_info[MAX_BOARDS];
 
 
 void        __init
-show_two (hdw_info_t *hi, int brdno)
+show_two (hdw_info_t * hi, int brdno)
 {
     ci_t       *ci;
     struct pci_dev *pdev;
@@ -96,7 +102,7 @@ show_two (hdw_info_t *hi, int brdno)
 
 
 void        __init
-hdw_sn_get (hdw_info_t *hi, int brdno)
+hdw_sn_get (hdw_info_t * hi, int brdno)
 {
     /* obtain hardware EEPROM information */
     long        addr;
@@ -137,7 +143,7 @@ hdw_sn_get (hdw_info_t *hi, int brdno)
     if ((hi->promfmt = pmc_verify_cksum (&hi->mfg_info.data)) == PROM_FORMAT_Unk)
     {
         /* bad crc, data is suspect */
-        if (cxt1e1_log_level >= LOG_WARN)
+        if (log_level >= LOG_WARN)
             pr_info("%s: EEPROM cksum error\n", hi->devname);
         hi->mfg_info_sts = EEPROM_CRCERR;
     } else
@@ -157,7 +163,7 @@ prep_hdw_info (void)
         hi->pci_slot = 0xff;
         hi->pci_pin[0] = 0;
         hi->pci_pin[1] = 0;
-        hi->ndev = NULL;
+        hi->ndev = 0;
         hi->addr[0] = 0L;
         hi->addr[1] = 0L;
         hi->addr_mapped[0] = 0L;
@@ -215,8 +221,8 @@ cleanup_devs (void)
 }
 
 
-static int  __init
-c4_hdw_init (struct pci_dev *pdev, int found)
+STATIC int  __init
+c4_hdw_init (struct pci_dev * pdev, int found)
 {
     hdw_info_t *hi;
     int         i;
@@ -309,16 +315,16 @@ c4hw_attach_all (void)
     if (!found)
     {
         pr_warning("No boards found\n");
-        return -ENODEV;
+        return ENODEV;
     }
-    /* sanity check for consistent hardware found */
+    /* sanity check for consistant hardware found */
     for (i = 0, hi = hdw_info; i < MAX_BOARDS; i++, hi++)
     {
         if (hi->pci_slot != 0xff && (!hi->addr[0] || !hi->addr[1]))
         {
             pr_warning("%s: something very wrong with pci_get_device\n",
                        hi->devname);
-            return -EIO;
+            return EIO;
         }
     }
     /* bring board's memory regions on/line */
@@ -328,12 +334,12 @@ c4hw_attach_all (void)
             break;
         for (j = 0; j < 2; j++)
         {
-	    if (!request_mem_region (hi->addr[j], hi->len[j], hi->devname))
+            if (request_mem_region (hi->addr[j], hi->len[j], hi->devname) == 0)
             {
                 pr_warning("%s: memory in use, addr=0x%lx, len=0x%lx ?\n",
                            hi->devname, hi->addr[j], hi->len[j]);
                 cleanup_ioremap ();
-                return -ENOMEM;
+                return ENOMEM;
             }
             hi->addr_mapped[j] = (unsigned long) ioremap (hi->addr[j], hi->len[j]);
             if (!hi->addr_mapped[j])
@@ -341,7 +347,7 @@ c4hw_attach_all (void)
                 pr_warning("%s: ioremap fails, addr=0x%lx, len=0x%lx ?\n",
                            hi->devname, hi->addr[j], hi->len[j]);
                 cleanup_ioremap ();
-                return -ENOMEM;
+                return ENOMEM;
             }
 #ifdef SBE_MAP_DEBUG
             pr_warning("%s: io remapped from phys %x to virt %x\n",
@@ -365,7 +371,7 @@ c4hw_attach_all (void)
                        hi->devname, i, hi->pci_slot);
             cleanup_devs ();
             cleanup_ioremap ();
-            return -EIO;
+            return EIO;
         }
         pci_set_master (hi->pdev[0]);
         pci_set_master (hi->pdev[1]);

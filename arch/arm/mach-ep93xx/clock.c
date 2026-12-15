@@ -19,13 +19,12 @@
 #include <linux/string.h>
 #include <linux/io.h>
 #include <linux/spinlock.h>
-#include <linux/clkdev.h>
 
 #include <mach/hardware.h>
 
+#include <asm/clkdev.h>
 #include <asm/div64.h>
 
-#include "soc.h"
 
 struct clk {
 	struct clk	*parent;
@@ -212,7 +211,7 @@ static struct clk_lookup clocks[] = {
 	INIT_CK(NULL,			"hclk",		&clk_h),
 	INIT_CK(NULL,			"apb_pclk",	&clk_p),
 	INIT_CK(NULL,			"pll2",		&clk_pll2),
-	INIT_CK("ohci-platform",	NULL,		&clk_usb_host),
+	INIT_CK("ep93xx-ohci",		NULL,		&clk_usb_host),
 	INIT_CK("ep93xx-keypad",	NULL,		&clk_keypad),
 	INIT_CK("ep93xx-fb",		NULL,		&clk_video),
 	INIT_CK("ep93xx-spi.0",		NULL,		&clk_spi),
@@ -359,7 +358,8 @@ static int calc_clk_div(struct clk *clk, unsigned long rate,
 	int i, found = 0, __div = 0, __pdiv = 0;
 
 	/* Don't exceed the maximum rate */
-	max_rate = max3(clk_pll1.rate / 4, clk_pll2.rate / 4, clk_xtali.rate / 4);
+	max_rate = max(max(clk_pll1.rate / 4, clk_pll2.rate / 4),
+		       clk_xtali.rate / 4);
 	rate = min(rate, max_rate);
 
 	/*
