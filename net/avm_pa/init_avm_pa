@@ -1,9 +1,0 @@
-#!/bin/sh
-
-cd ../../include/linux
-ln -fs ../../net/avm_pa/avm_pa.h                 avm_pa.h
-ln -fs ../../net/avm_pa/avm_pa_hw.h              avm_pa_hw.h
-ln -fs ../../net/avm_pa/avm_pa_ifx_multiplexer.h avm_pa_ifx_multiplexer.h
-ln -fs ../../net/avm_pa/avm_pa_intern.h          avm_pa_intern.h
-
-exit 0

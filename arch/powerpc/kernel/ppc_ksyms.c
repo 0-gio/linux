@@ -1,4 +1,4 @@
-#include <linux/module.h>
+#include <linux/export.h>
 #include <linux/threads.h>
 #include <linux/smp.h>
 #include <linux/sched.h>
@@ -18,7 +18,7 @@
 #include <asm/cacheflush.h>
 #include <asm/uaccess.h>
 #include <asm/io.h>
-#include <asm/atomic.h>
+#include <linux/atomic.h>
 #include <asm/checksum.h>
 #include <asm/pgtable.h>
 #include <asm/tlbflush.h>
@@ -26,7 +26,6 @@
 #include <linux/cuda.h>
 #include <linux/pmu.h>
 #include <asm/prom.h>
-#include <asm/system.h>
 #include <asm/pci-bridge.h>
 #include <asm/irq.h>
 #include <asm/pmac_feature.h>
@@ -43,6 +42,8 @@
 #include <asm/signal.h>
 #include <asm/dcr.h>
 #include <asm/ftrace.h>
+#include <asm/switch_to.h>
+#include <asm/epapr_hcalls.h>
 
 #ifdef CONFIG_PPC32
 extern void transfer_to_handler(void);
@@ -54,7 +55,6 @@ extern void single_step_exception(struct pt_regs *regs);
 extern int sys_sigreturn(struct pt_regs *regs);
 
 EXPORT_SYMBOL(clear_pages);
-EXPORT_SYMBOL(copy_page);
 EXPORT_SYMBOL(ISA_DMA_THRESHOLD);
 EXPORT_SYMBOL(DMA_MODE_READ);
 EXPORT_SYMBOL(DMA_MODE_WRITE);
@@ -86,22 +86,15 @@ EXPORT_SYMBOL(csum_tcpudp_magic);
 
 EXPORT_SYMBOL(__copy_tofrom_user);
 EXPORT_SYMBOL(__clear_user);
-EXPORT_SYMBOL(__strncpy_from_user);
-EXPORT_SYMBOL(__strnlen_user);
-#ifdef CONFIG_PPC64
-EXPORT_SYMBOL(copy_4K_page);
-#endif
+EXPORT_SYMBOL(copy_page);
 
 #if defined(CONFIG_PCI) && defined(CONFIG_PPC32)
 EXPORT_SYMBOL(isa_io_base);
 EXPORT_SYMBOL(isa_mem_base);
 EXPORT_SYMBOL(pci_dram_offset);
-EXPORT_SYMBOL(pci_alloc_consistent);
-EXPORT_SYMBOL(pci_free_consistent);
 #endif /* CONFIG_PCI */
 
 EXPORT_SYMBOL(start_thread);
-EXPORT_SYMBOL(kernel_thread);
 
 EXPORT_SYMBOL(giveup_fpu);
 #ifdef CONFIG_ALTIVEC
@@ -109,6 +102,7 @@ EXPORT_SYMBOL(giveup_altivec);
 #endif /* CONFIG_ALTIVEC */
 #ifdef CONFIG_VSX
 EXPORT_SYMBOL(giveup_vsx);
+EXPORT_SYMBOL_GPL(__giveup_vsx);
 #endif /* CONFIG_VSX */
 #ifdef CONFIG_SPE
 EXPORT_SYMBOL(giveup_spe);
@@ -149,7 +143,8 @@ EXPORT_SYMBOL(__lshrdi3);
 int __ucmpdi2(unsigned long long, unsigned long long);
 EXPORT_SYMBOL(__ucmpdi2);
 #endif
-
+long long __bswapdi2(long long);
+EXPORT_SYMBOL(__bswapdi2);
 EXPORT_SYMBOL(memcpy);
 EXPORT_SYMBOL(memset);
 EXPORT_SYMBOL(memmove);
@@ -162,7 +157,6 @@ EXPORT_SYMBOL(screen_info);
 
 #ifdef CONFIG_PPC32
 EXPORT_SYMBOL(timer_interrupt);
-EXPORT_SYMBOL(irq_desc);
 EXPORT_SYMBOL(tb_ticks_per_jiffy);
 EXPORT_SYMBOL(cacheable_memcpy);
 EXPORT_SYMBOL(cacheable_memzero);
@@ -189,113 +183,17 @@ EXPORT_SYMBOL(__mfdcr);
 #endif
 EXPORT_SYMBOL(empty_zero_page);
 
-#if defined(CONFIG_PPC32) && defined(CONFIG_CC_OPTIMIZE_FOR_SIZE)
-void _savegpr_14(void);
-void _savegpr_15(void);
-void _savegpr_16(void);
-void _savegpr_17(void);
-void _savegpr_18(void);
-void _savegpr_19(void);
-void _savegpr_20(void);
-void _savegpr_21(void);
-void _savegpr_22(void);
-void _savegpr_23(void);
-void _savegpr_24(void);
-void _savegpr_25(void);
-void _savegpr_26(void);
-void _savegpr_27(void);
-void _savegpr_28(void);
-void _savegpr_29(void);
-void _savegpr_30(void);
-void _savegpr_31(void);
-void _restgpr_14(void);
-void _restgpr_15(void);
-void _restgpr_16(void);
-void _restgpr_17(void);
-void _restgpr_18(void);
-void _restgpr_19(void);
-void _restgpr_20(void);
-void _restgpr_21(void);
-void _restgpr_22(void);
-void _restgpr_23(void);
-void _restgpr_24(void);
-void _restgpr_25(void);
-void _restgpr_26(void);
-void _restgpr_27(void);
-void _restgpr_28(void);
-void _restgpr_29(void);
-void _restgpr_30(void);
-void _restgpr_31(void);
-void _restgpr_14_x(void);
-void _restgpr_15_x(void);
-void _restgpr_16_x(void);
-void _restgpr_17_x(void);
-void _restgpr_18_x(void);
-void _restgpr_19_x(void);
-void _restgpr_20_x(void);
-void _restgpr_21_x(void);
-void _restgpr_22_x(void);
-void _restgpr_23_x(void);
-void _restgpr_24_x(void);
-void _restgpr_25_x(void);
-void _restgpr_26_x(void);
-void _restgpr_27_x(void);
-void _restgpr_28_x(void);
-void _restgpr_29_x(void);
-void _restgpr_30_x(void);
-void _restgpr_31_x(void);
-EXPORT_SYMBOL(_savegpr_14);
-EXPORT_SYMBOL(_savegpr_15);
-EXPORT_SYMBOL(_savegpr_16);
-EXPORT_SYMBOL(_savegpr_17);
-EXPORT_SYMBOL(_savegpr_18);
-EXPORT_SYMBOL(_savegpr_19);
-EXPORT_SYMBOL(_savegpr_20);
-EXPORT_SYMBOL(_savegpr_21);
-EXPORT_SYMBOL(_savegpr_22);
-EXPORT_SYMBOL(_savegpr_23);
-EXPORT_SYMBOL(_savegpr_24);
-EXPORT_SYMBOL(_savegpr_25);
-EXPORT_SYMBOL(_savegpr_26);
-EXPORT_SYMBOL(_savegpr_27);
-EXPORT_SYMBOL(_savegpr_28);
-EXPORT_SYMBOL(_savegpr_29);
-EXPORT_SYMBOL(_savegpr_30);
-EXPORT_SYMBOL(_savegpr_31);
-EXPORT_SYMBOL(_restgpr_14);
-EXPORT_SYMBOL(_restgpr_15);
-EXPORT_SYMBOL(_restgpr_16);
-EXPORT_SYMBOL(_restgpr_17);
-EXPORT_SYMBOL(_restgpr_18);
-EXPORT_SYMBOL(_restgpr_19);
-EXPORT_SYMBOL(_restgpr_20);
-EXPORT_SYMBOL(_restgpr_21);
-EXPORT_SYMBOL(_restgpr_22);
-EXPORT_SYMBOL(_restgpr_23);
-EXPORT_SYMBOL(_restgpr_24);
-EXPORT_SYMBOL(_restgpr_25);
-EXPORT_SYMBOL(_restgpr_26);
-EXPORT_SYMBOL(_restgpr_27);
-EXPORT_SYMBOL(_restgpr_28);
-EXPORT_SYMBOL(_restgpr_29);
-EXPORT_SYMBOL(_restgpr_30);
-EXPORT_SYMBOL(_restgpr_31);
-EXPORT_SYMBOL(_restgpr_14_x);
-EXPORT_SYMBOL(_restgpr_15_x);
-EXPORT_SYMBOL(_restgpr_16_x);
-EXPORT_SYMBOL(_restgpr_17_x);
-EXPORT_SYMBOL(_restgpr_18_x);
-EXPORT_SYMBOL(_restgpr_19_x);
-EXPORT_SYMBOL(_restgpr_20_x);
-EXPORT_SYMBOL(_restgpr_21_x);
-EXPORT_SYMBOL(_restgpr_22_x);
-EXPORT_SYMBOL(_restgpr_23_x);
-EXPORT_SYMBOL(_restgpr_24_x);
-EXPORT_SYMBOL(_restgpr_25_x);
-EXPORT_SYMBOL(_restgpr_26_x);
-EXPORT_SYMBOL(_restgpr_27_x);
-EXPORT_SYMBOL(_restgpr_28_x);
-EXPORT_SYMBOL(_restgpr_29_x);
-EXPORT_SYMBOL(_restgpr_30_x);
-EXPORT_SYMBOL(_restgpr_31_x);
-#endif /* CONFIG_PPC32 && CONFIG_CC_OPTIMIZE_FOR_SIZE */
+#ifdef CONFIG_PPC64
+EXPORT_SYMBOL(__arch_hweight8);
+EXPORT_SYMBOL(__arch_hweight16);
+EXPORT_SYMBOL(__arch_hweight32);
+EXPORT_SYMBOL(__arch_hweight64);
+#endif
+
+#ifdef CONFIG_PPC_BOOK3S_64
+EXPORT_SYMBOL_GPL(mmu_psize_defs);
+#endif
+
+#ifdef CONFIG_EPAPR_PARAVIRT
+EXPORT_SYMBOL(epapr_hypercall_start);
+#endif
