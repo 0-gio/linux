@@ -278,12 +278,9 @@ static ssize_t pnp_show_current_resources(struct device *dmdev,
 		switch (pnp_resource_type(res)) {
 		case IORESOURCE_IO:
 		case IORESOURCE_MEM:
-		case IORESOURCE_BUS:
-			pnp_printf(buffer, " %#llx-%#llx%s\n",
+			pnp_printf(buffer, " %#llx-%#llx\n",
 				   (unsigned long long) res->start,
-				   (unsigned long long) res->end,
-				   res->flags & IORESOURCE_WINDOW ?
-					" window" : "");
+				   (unsigned long long) res->end);
 			break;
 		case IORESOURCE_IRQ:
 		case IORESOURCE_DMA:
@@ -298,39 +295,6 @@ static ssize_t pnp_show_current_resources(struct device *dmdev,
 	return ret;
 }
 
-static char *pnp_get_resource_value(char *buf,
-				    unsigned long type,
-				    resource_size_t *start,
-				    resource_size_t *end,
-				    unsigned long *flags)
-{
-	if (start)
-		*start = 0;
-	if (end)
-		*end = 0;
-	if (flags)
-		*flags = 0;
-
-	/* TBD: allow for disabled resources */
-
-	buf = skip_spaces(buf);
-	if (start) {
-		*start = simple_strtoull(buf, &buf, 0);
-		if (end) {
-			buf = skip_spaces(buf);
-			if (*buf == '-') {
-				buf = skip_spaces(buf + 1);
-				*end = simple_strtoull(buf, &buf, 0);
-			} else
-				*end = *start;
-		}
-	}
-
-	/* TBD: allow for additional flags, e.g., IORESOURCE_WINDOW */
-
-	return buf;
-}
-
 static ssize_t pnp_set_current_resources(struct device *dmdev,
 					 struct device_attribute *attr,
 					 const char *ubuf, size_t count)
@@ -338,6 +302,7 @@ static ssize_t pnp_set_current_resources(struct device *dmdev,
 	struct pnp_dev *dev = to_pnp_dev(dmdev);
 	char *buf = (void *)ubuf;
 	int retval = 0;
+	resource_size_t start, end;
 
 	if (dev->status & PNP_ATTACHED) {
 		retval = -EBUSY;
@@ -345,7 +310,8 @@ static ssize_t pnp_set_current_resources(struct device *dmdev,
 		goto done;
 	}
 
-	buf = skip_spaces(buf);
+	while (isspace(*buf))
+		++buf;
 	if (!strnicmp(buf, "disable", 7)) {
 		retval = pnp_disable_dev(dev);
 		goto done;
@@ -381,49 +347,65 @@ static ssize_t pnp_set_current_resources(struct device *dmdev,
 		goto done;
 	}
 	if (!strnicmp(buf, "set", 3)) {
-		resource_size_t start;
-		resource_size_t end;
-		unsigned long flags;
-
 		if (dev->active)
 			goto done;
 		buf += 3;
 		pnp_init_resources(dev);
 		mutex_lock(&pnp_res_mutex);
 		while (1) {
-			buf = skip_spaces(buf);
+			while (isspace(*buf))
+				++buf;
 			if (!strnicmp(buf, "io", 2)) {
-				buf = pnp_get_resource_value(buf + 2,
-							     IORESOURCE_IO,
-							     &start, &end,
-							     &flags);
-				pnp_add_io_resource(dev, start, end, flags);
-			} else if (!strnicmp(buf, "mem", 3)) {
-				buf = pnp_get_resource_value(buf + 3,
-							     IORESOURCE_MEM,
-							     &start, &end,
-							     &flags);
-				pnp_add_mem_resource(dev, start, end, flags);
-			} else if (!strnicmp(buf, "irq", 3)) {
-				buf = pnp_get_resource_value(buf + 3,
-							     IORESOURCE_IRQ,
-							     &start, NULL,
-							     &flags);
-				pnp_add_irq_resource(dev, start, flags);
-			} else if (!strnicmp(buf, "dma", 3)) {
-				buf = pnp_get_resource_value(buf + 3,
-							     IORESOURCE_DMA,
-							     &start, NULL,
-							     &flags);
-				pnp_add_dma_resource(dev, start, flags);
-			} else if (!strnicmp(buf, "bus", 3)) {
-				buf = pnp_get_resource_value(buf + 3,
-							     IORESOURCE_BUS,
-							     &start, &end,
-							     NULL);
-				pnp_add_bus_resource(dev, start, end);
-			} else
-				break;
+				buf += 2;
+				while (isspace(*buf))
+					++buf;
+				start = simple_strtoul(buf, &buf, 0);
+				while (isspace(*buf))
+					++buf;
+				if (*buf == '-') {
+					buf += 1;
+					while (isspace(*buf))
+						++buf;
+					end = simple_strtoul(buf, &buf, 0);
+				} else
+					end = start;
+				pnp_add_io_resource(dev, start, end, 0);
+				continue;
+			}
+			if (!strnicmp(buf, "mem", 3)) {
+				buf += 3;
+				while (isspace(*buf))
+					++buf;
+				start = simple_strtoul(buf, &buf, 0);
+				while (isspace(*buf))
+					++buf;
+				if (*buf == '-') {
+					buf += 1;
+					while (isspace(*buf))
+						++buf;
+					end = simple_strtoul(buf, &buf, 0);
+				} else
+					end = start;
+				pnp_add_mem_resource(dev, start, end, 0);
+				continue;
+			}
+			if (!strnicmp(buf, "irq", 3)) {
+				buf += 3;
+				while (isspace(*buf))
+					++buf;
+				start = simple_strtoul(buf, &buf, 0);
+				pnp_add_irq_resource(dev, start, 0);
+				continue;
+			}
+			if (!strnicmp(buf, "dma", 3)) {
+				buf += 3;
+				while (isspace(*buf))
+					++buf;
+				start = simple_strtoul(buf, &buf, 0);
+				pnp_add_dma_resource(dev, start, 0);
+				continue;
+			}
+			break;
 		}
 		mutex_unlock(&pnp_res_mutex);
 		goto done;

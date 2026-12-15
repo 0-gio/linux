@@ -1,63 +1,77 @@
 #
-# Makefile for LANTIQ USB Host Controller Driver
+# for USB OTG silicon based on Mentor Graphics INVENTRA designs
 #
 
-	ltqusb_host-objs    := ltqusb_driver.o
-	ltqusb_host-objs    += ltqusb_ctl.o
-	ltqusb_host-objs    += ltqusb_cif_h.o
-	ltqusb_host-objs    += ltqhcd.o
-	ltqusb_host-objs    += ltqhcd_es.o
-	ltqusb_host-objs    += ltqhcd_intr.o
-	ltqusb_host-objs    += ltqhcd_queue.o
+musb_hdrc-objs := musb_core.o
 
+obj-$(CONFIG_USB_MUSB_HDRC)	+= musb_hdrc.o
 
-	EXTRA_CFLAGS  += -Dlinux -D__LINUX__
-	EXTRA_CFLAGS  += -D__KERNEL__
-	#EXTRA_CFLAGS  += -D__DEBUG__
-	#EXTRA_CFLAGS  += -D__ENABLE_DUMP__
-
-ifeq ($(CONFIG_USB_HOST_LTQ_FORCE_USB11),y)
-	EXTRA_CFLAGS  += -D__FORCE_USB11__
-endif
-ifeq ($(CONFIG_USB_HOST_LTQ_WITH_HS_ELECT_TST),y)
-	EXTRA_CFLAGS  += -D__WITH_HS_ELECT_TST__
-endif
-ifeq ($(CONFIG_USB_HOST_LTQ_WITH_ISO),y)
-	EXTRA_CFLAGS  += -D__EN_ISOC__
-endif
-ifeq ($(CONFIG_USB_HOST_LTQ_UNALIGNED_ADJ),y)
-	EXTRA_CFLAGS  += -D__UNALIGNED_BUF_ADJ__
-#	EXTRA_CFLAGS  += -D__UNALIGNED_BUF_BURST__
-endif
-ifeq ($(CONFIG_USB_HOST_LTQ_UNALIGNED_CHK),y)
-	EXTRA_CFLAGS  += -D__UNALIGNED_BUF_CHK__
-#	EXTRA_CFLAGS  += -D__UNALIGNED_BUF_BURST__
-endif
-ifeq ($(CONFIG_USB_HOST_LTQ_COC),y)
-#	EXTRA_CFLAGS  += -D__HOST_COC__
+ifeq ($(CONFIG_ARCH_DAVINCI),y)
+	musb_hdrc-objs	+= davinci.o
 endif
 
-	EXTRA_CFLAGS  += -D__NEW_COC__
-
-ifneq ($(CONFIG_USB_HOST_IFX_AVM_YIELD),y)
-	EXTRA_CFLAGS  += -D__DYN_SOF_INTR__
+ifeq ($(CONFIG_USB_TUSB6010),y)
+	musb_hdrc-objs	+= tusb6010.o
 endif
 
-# 	EXTRA_CFLAGS  += -D__USE_XFER_STOPPER__
+ifeq ($(CONFIG_ARCH_OMAP2430),y)
+	musb_hdrc-objs	+= omap2430.o
+endif
 
-#	EXTRA_CFLAGS  += -D__EN_ISOC__
-#	EXTRA_CFLAGS  += -D__EN_ISOC_SPLIT__
-#	EXTRA_CFLAGS  += -D__EPQD_DESTROY_TIMEOUT__
+ifeq ($(CONFIG_ARCH_OMAP3430),y)
+	musb_hdrc-objs	+= omap2430.o
+endif
 
-	EXTRA_CFLAGS  += -D__PHY_LONG_PREEMP__
+ifeq ($(CONFIG_BF54x),y)
+	musb_hdrc-objs	+= blackfin.o
+endif
 
-	EXTRA_CFLAGS  += -D__INTRNAKRETRY__
-	EXTRA_CFLAGS  += -D__INTRINCRETRY__
+ifeq ($(CONFIG_BF52x),y)
+	musb_hdrc-objs	+= blackfin.o
+endif
 
-	EXTRA_CFLAGS  += -D__BURST_XFER__
-#	EXTRA_CFLAGS  += -D__SINGLE_XACT__
+ifeq ($(CONFIG_USB_GADGET_MUSB_HDRC),y)
+	musb_hdrc-objs		+= musb_gadget_ep0.o musb_gadget.o
+endif
 
-obj-$(CONFIG_USB_HOST_LTQ)	+= ltqusb_host.o
+ifeq ($(CONFIG_USB_MUSB_HDRC_HCD),y)
+	musb_hdrc-objs		+= musb_virthub.o musb_host.o
+endif
+
+# the kconfig must guarantee that only one of the
+# possible I/O schemes will be enabled at a time ...
+# PIO only, or DMA (several potential schemes).
+# though PIO is always there to back up DMA, and for ep0
+
+ifneq ($(CONFIG_MUSB_PIO_ONLY),y)
+
+  ifeq ($(CONFIG_USB_INVENTRA_DMA),y)
+    musb_hdrc-objs		+= musbhsdma.o
+
+  else
+    ifeq ($(CONFIG_USB_TI_CPPI_DMA),y)
+      musb_hdrc-objs		+= cppi_dma.o
+
+    else
+      ifeq ($(CONFIG_USB_TUSB_OMAP_DMA),y)
+        musb_hdrc-objs		+= tusb6010_omap.o
+
+      endif
+    endif
+  endif
+endif
 
 
+################################################################################
 
+# FIXME remove all these extra "-DMUSB_* things, stick to CONFIG_*
+
+ifeq ($(CONFIG_USB_INVENTRA_MUSB_HAS_AHB_ID),y)
+	EXTRA_CFLAGS += -DMUSB_AHB_ID
+endif
+
+# Debugging
+
+ifeq ($(CONFIG_USB_MUSB_DEBUG),y)
+	EXTRA_CFLAGS += -DDEBUG
+endif

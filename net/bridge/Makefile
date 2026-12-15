@@ -12,10 +12,4 @@ bridge-$(CONFIG_SYSFS) += br_sysfs_if.o br_sysfs_br.o
 
 bridge-$(CONFIG_BRIDGE_NETFILTER) += br_netfilter.o
 
-bridge-$(CONFIG_BRIDGE_IGMP_SNOOPING) += br_multicast.o br_mdb.o
-
-bridge-$(CONFIG_BRIDGE_VLAN_FILTERING) += br_vlan.o
-
-bridge-$(CONFIG_AVM_BRIDGE_ISOLATION) += br_isolation.o
-
 obj-$(CONFIG_BRIDGE_NF_EBTABLES) += netfilter/

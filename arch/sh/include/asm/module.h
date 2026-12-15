@@ -1,14 +1,17 @@
 #ifndef _ASM_SH_MODULE_H
 #define _ASM_SH_MODULE_H
 
-#include <asm-generic/module.h>
+/*
+ * This file contains the SH architecture specific module code.
+ */
 
-#ifdef CONFIG_DWARF_UNWINDER
 struct mod_arch_specific {
-	struct list_head fde_list;
-	struct list_head cie_list;
+	/* Nothing to see here .. */
 };
-#endif
+
+#define Elf_Shdr		Elf32_Shdr
+#define Elf_Sym			Elf32_Sym
+#define Elf_Ehdr		Elf32_Ehdr
 
 #ifdef CONFIG_CPU_LITTLE_ENDIAN
 # ifdef CONFIG_CPU_SH2
