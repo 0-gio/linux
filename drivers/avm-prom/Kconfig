@@ -1,2 +1,0 @@
-config AVM_PROM_CONFIG
-	bool
