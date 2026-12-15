@@ -79,7 +79,10 @@ struct usbnet {
 #		define EVENT_RX_KILL	10
 #		define EVENT_LINK_CHANGE	11
 #		define EVENT_SET_RX_MODE	12
-#		define EVENT_NO_IP_ALIGN	13
+#ifdef CONFIG_AVM_PA
+	struct avm_pa_pid_cfg pid_cfg;
+	struct avm_pa_vpid_cfg vpid_cfg;
+#endif
 };
 
 static inline struct usb_driver *driver_of(struct usb_interface *intf)

@@ -47,7 +47,7 @@
 #include <linux/syscalls.h>
 #include <linux/of.h>
 #include <linux/rcupdate.h>
-#include <asm/yield_context.h>
+
 #include <asm/ptrace.h>
 #include <asm/irq_regs.h>
 
@@ -133,12 +133,6 @@ static void sysrq_handle_crash(int key)
 {
 	char *killer = NULL;
 
-	/* we need to release the RCU read lock here,
-	 * otherwise we get an annoying
-	 * 'BUG: sleeping function called from invalid context'
-	 * complaint from the kernel before the panic.
-	 */
-	rcu_read_unlock();
 	panic_on_oops = 1;	/* force panic */
 	wmb();
 	*killer = 1;
@@ -243,10 +237,8 @@ static void sysrq_handle_showallcpus(int key)
 	 * architecture has no support for it:
 	 */
 	if (!trigger_all_cpu_backtrace()) {
-		struct pt_regs *regs = NULL;
+		struct pt_regs *regs = get_irq_regs();
 
-		if (in_irq())
-			regs = get_irq_regs();
 		if (regs) {
 			pr_info("CPU%d:\n", smp_processor_id());
 			show_regs(regs);
@@ -262,40 +254,13 @@ static struct sysrq_key_op sysrq_showallcpus_op = {
 	.enable_mask	= SYSRQ_ENABLE_DUMP,
 };
 #endif
-#if defined(CONFIG_AVM_YIELD)
-static DEFINE_SPINLOCK(reg_lock);
-static void per_cpu_sysrq_handle_showregs(void *dummy __maybe_unused)
-{
-	struct pt_regs *regs = get_irq_regs();
-	if (regs) {
-		spin_lock(&reg_lock);
-		show_regs(regs);
-		perf_event_print_debug();
-		spin_unlock(&reg_lock);
-	}
-}
-#endif /*--- #if defined(CONFIG_AVM_YIELD) ---*/
 
 static void sysrq_handle_showregs(int key)
 {
-	struct pt_regs *regs = NULL;
-
-	if (in_irq())
-		regs = get_irq_regs();
+	struct pt_regs *regs = get_irq_regs();
 	if (regs)
 		show_regs(regs);
 	perf_event_print_debug();
-#if defined(CONFIG_AVM_YIELD)
-	{
-		int cpu;
-		for_each_online_cpu (cpu) {
-			if (cpu != smp_processor_id()) {
-				yield_call(cpu, per_cpu_sysrq_handle_showregs,
-					   NULL);
-			}
-		}
-	}
-#endif /*--- #if defined(CONFIG_AVM_YIELD) ---*/
 }
 static struct sysrq_key_op sysrq_showregs_op = {
 	.handler	= sysrq_handle_showregs,
@@ -392,7 +357,6 @@ static void moom_callback(struct work_struct *ignored)
 	struct oom_control oc = {
 		.zonelist = node_zonelist(first_memory_node, gfp_mask),
 		.nodemask = NULL,
-		.memcg = NULL,
 		.gfp_mask = gfp_mask,
 		.order = -1,
 	};

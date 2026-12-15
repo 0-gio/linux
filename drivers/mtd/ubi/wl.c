@@ -580,7 +580,7 @@ static int erase_worker(struct ubi_device *ubi, struct ubi_work *wl_wrk,
  * failure.
  */
 static int schedule_erase(struct ubi_device *ubi, struct ubi_wl_entry *e,
-			  int vol_id, int lnum, int torture, bool nested)
+			  int vol_id, int lnum, int torture)
 {
 	struct ubi_work *wl_wrk;
 
@@ -599,10 +599,7 @@ static int schedule_erase(struct ubi_device *ubi, struct ubi_wl_entry *e,
 	wl_wrk->lnum = lnum;
 	wl_wrk->torture = torture;
 
-	if (nested)
-		__schedule_ubi_work(ubi, wl_wrk);
-	else
-		schedule_ubi_work(ubi, wl_wrk);
+	schedule_ubi_work(ubi, wl_wrk);
 	return 0;
 }
 
@@ -631,7 +628,6 @@ static int do_sync_erase(struct ubi_device *ubi, struct ubi_wl_entry *e,
 	return __erase_worker(ubi, &wl_wrk);
 }
 
-static int ensure_wear_leveling(struct ubi_device *ubi, int nested);
 /**
  * wear_leveling_worker - wear-leveling worker function.
  * @ubi: UBI device description object
@@ -652,21 +648,16 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 	int anchor = wrk->anchor;
 #endif
 	struct ubi_wl_entry *e1, *e2;
-	struct ubi_vid_io_buf *vidb;
 	struct ubi_vid_hdr *vid_hdr;
-	int dst_leb_clean = 0;
 
 	kfree(wrk);
 	if (shutdown)
 		return 0;
 
-	vidb = ubi_alloc_vid_buf(ubi, GFP_NOFS);
-	if (!vidb)
+	vid_hdr = ubi_zalloc_vid_hdr(ubi, GFP_NOFS);
+	if (!vid_hdr)
 		return -ENOMEM;
 
-	vid_hdr = ubi_get_vid_hdr(vidb);
-
-	down_read(&ubi->fm_eba_sem);
 	mutex_lock(&ubi->move_mutex);
 	spin_lock(&ubi->wl_lock);
 	ubi_assert(!ubi->move_from && !ubi->move_to);
@@ -760,9 +751,8 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 	 * which is being moved was unmapped.
 	 */
 
-	err = ubi_io_read_vid_hdr(ubi, e1->pnum, vidb, 0);
+	err = ubi_io_read_vid_hdr(ubi, e1->pnum, vid_hdr, 0);
 	if (err && err != UBI_IO_BITFLIPS) {
-		dst_leb_clean = 1;
 		if (err == UBI_IO_FF) {
 			/*
 			 * We are trying to move PEB without a VID header. UBI
@@ -807,7 +797,7 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 	vol_id = be32_to_cpu(vid_hdr->vol_id);
 	lnum = be32_to_cpu(vid_hdr->lnum);
 
-	err = ubi_eba_copy_leb(ubi, e1->pnum, e2->pnum, vidb);
+	err = ubi_eba_copy_leb(ubi, e1->pnum, e2->pnum, vid_hdr);
 	if (err) {
 		if (err == MOVE_CANCEL_RACE) {
 			/*
@@ -818,12 +808,10 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 			 * protection queue.
 			 */
 			protect = 1;
-			dst_leb_clean = 1;
 			goto out_not_moved;
 		}
 		if (err == MOVE_RETRY) {
 			scrubbing = 1;
-			dst_leb_clean = 1;
 			goto out_not_moved;
 		}
 		if (err == MOVE_TARGET_BITFLIPS || err == MOVE_TARGET_WR_ERR ||
@@ -850,7 +838,6 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 					ubi->erroneous_peb_count);
 				goto out_error;
 			}
-			dst_leb_clean = 1;
 			erroneous = 1;
 			goto out_not_moved;
 		}
@@ -865,7 +852,7 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 	if (scrubbing)
 		ubi_msg(ubi, "scrubbed PEB %d (LEB %d:%d), data moved to PEB %d",
 			e1->pnum, vol_id, lnum, e2->pnum);
-	ubi_free_vid_buf(vidb);
+	ubi_free_vid_hdr(ubi, vid_hdr);
 
 	spin_lock(&ubi->wl_lock);
 	if (!ubi->move_to_put) {
@@ -897,7 +884,6 @@ static int wear_leveling_worker(struct ubi_device *ubi, struct ubi_work *wrk,
 
 	dbg_wl("done");
 	mutex_unlock(&ubi->move_mutex);
-	up_read(&ubi->fm_eba_sem);
 	return 0;
 
 	/*
@@ -922,24 +908,15 @@ out_not_moved:
 		wl_tree_add(e1, &ubi->scrub);
 	else if (keep)
 		wl_tree_add(e1, &ubi->used);
-	if (dst_leb_clean) {
-		wl_tree_add(e2, &ubi->free);
-		ubi->free_count++;
-	}
-
 	ubi_assert(!ubi->move_to_put);
 	ubi->move_from = ubi->move_to = NULL;
 	ubi->wl_scheduled = 0;
 	spin_unlock(&ubi->wl_lock);
 
-	ubi_free_vid_buf(vidb);
-	if (dst_leb_clean) {
-		ensure_wear_leveling(ubi, 1);
-	} else {
-		err = do_sync_erase(ubi, e2, vol_id, lnum, torture);
-		if (err)
-			goto out_ro;
-	}
+	ubi_free_vid_hdr(ubi, vid_hdr);
+	err = do_sync_erase(ubi, e2, vol_id, lnum, torture);
+	if (err)
+		goto out_ro;
 
 	if (erase) {
 		err = do_sync_erase(ubi, e1, vol_id, lnum, 1);
@@ -948,7 +925,6 @@ out_not_moved:
 	}
 
 	mutex_unlock(&ubi->move_mutex);
-	up_read(&ubi->fm_eba_sem);
 	return 0;
 
 out_error:
@@ -963,14 +939,13 @@ out_error:
 	ubi->move_to_put = ubi->wl_scheduled = 0;
 	spin_unlock(&ubi->wl_lock);
 
-	ubi_free_vid_buf(vidb);
+	ubi_free_vid_hdr(ubi, vid_hdr);
 	wl_entry_destroy(ubi, e1);
 	wl_entry_destroy(ubi, e2);
 
 out_ro:
 	ubi_ro_mode(ubi);
 	mutex_unlock(&ubi->move_mutex);
-	up_read(&ubi->fm_eba_sem);
 	ubi_assert(err != 0);
 	return err < 0 ? err : -EIO;
 
@@ -978,8 +953,7 @@ out_cancel:
 	ubi->wl_scheduled = 0;
 	spin_unlock(&ubi->wl_lock);
 	mutex_unlock(&ubi->move_mutex);
-	up_read(&ubi->fm_eba_sem);
-	ubi_free_vid_buf(vidb);
+	ubi_free_vid_hdr(ubi, vid_hdr);
 	return 0;
 }
 
@@ -1101,7 +1075,7 @@ static int __erase_worker(struct ubi_device *ubi, struct ubi_work *wl_wrk)
 		int err1;
 
 		/* Re-schedule the LEB for erasure */
-		err1 = schedule_erase(ubi, e, vol_id, lnum, 0, false);
+		err1 = schedule_erase(ubi, e, vol_id, lnum, 0);
 		if (err1) {
 			wl_entry_destroy(ubi, e);
 			err = err1;
@@ -1282,7 +1256,7 @@ retry:
 	}
 	spin_unlock(&ubi->wl_lock);
 
-	err = schedule_erase(ubi, e, vol_id, lnum, torture, false);
+	err = schedule_erase(ubi, e, vol_id, lnum, torture);
 	if (err) {
 		spin_lock(&ubi->wl_lock);
 		wl_tree_add(e, &ubi->used);
@@ -1505,7 +1479,6 @@ int ubi_thread(void *u)
 	}
 
 	dbg_wl("background thread \"%s\" is killed", ubi->bgt_name);
-	ubi->thread_enabled = 0;
 	return 0;
 }
 
@@ -1515,6 +1488,9 @@ int ubi_thread(void *u)
  */
 static void shutdown_work(struct ubi_device *ubi)
 {
+#ifdef CONFIG_MTD_UBI_FASTMAP
+	flush_work(&ubi->fm_work);
+#endif
 	while (!list_empty(&ubi->works)) {
 		struct ubi_work *wrk;
 
@@ -1524,46 +1500,6 @@ static void shutdown_work(struct ubi_device *ubi)
 		ubi->works_count -= 1;
 		ubi_assert(ubi->works_count >= 0);
 	}
-}
-
-/**
- * erase_aeb - erase a PEB given in UBI attach info PEB
- * @ubi: UBI device description object
- * @aeb: UBI attach info PEB
- * @sync: If true, erase synchronously. Otherwise schedule for erasure
- */
-static int erase_aeb(struct ubi_device *ubi, struct ubi_ainf_peb *aeb, bool sync)
-{
-	struct ubi_wl_entry *e;
-	int err;
-
-	e = kmem_cache_alloc(ubi_wl_entry_slab, GFP_KERNEL);
-	if (!e)
-		return -ENOMEM;
-
-	e->pnum = aeb->pnum;
-	e->ec = aeb->ec;
-	ubi->lookuptbl[e->pnum] = e;
-
-	if (sync) {
-		err = sync_erase(ubi, e, false);
-		if (err)
-			goto out_free;
-
-		wl_tree_add(e, &ubi->free);
-		ubi->free_count++;
-	} else {
-		err = schedule_erase(ubi, e, aeb->vol_id, aeb->lnum, 0, false);
-		if (err)
-			goto out_free;
-	}
-
-	return 0;
-
-out_free:
-	wl_entry_destroy(ubi, e);
-
-	return err;
 }
 
 /**
@@ -1600,25 +1536,31 @@ int ubi_wl_init(struct ubi_device *ubi, struct ubi_attach_info *ai)
 		INIT_LIST_HEAD(&ubi->pq[i]);
 	ubi->pq_head = 0;
 
-	ubi->free_count = 0;
 	list_for_each_entry_safe(aeb, tmp, &ai->erase, u.list) {
 		cond_resched();
 
-		err = erase_aeb(ubi, aeb, false);
-		if (err)
+		e = kmem_cache_alloc(ubi_wl_entry_slab, GFP_KERNEL);
+		if (!e)
 			goto out_free;
+
+		e->pnum = aeb->pnum;
+		e->ec = aeb->ec;
+		ubi->lookuptbl[e->pnum] = e;
+		if (schedule_erase(ubi, e, aeb->vol_id, aeb->lnum, 0)) {
+			wl_entry_destroy(ubi, e);
+			goto out_free;
+		}
 
 		found_pebs++;
 	}
 
+	ubi->free_count = 0;
 	list_for_each_entry(aeb, &ai->free, u.list) {
 		cond_resched();
 
 		e = kmem_cache_alloc(ubi_wl_entry_slab, GFP_KERNEL);
-		if (!e) {
-			err = -ENOMEM;
+		if (!e)
 			goto out_free;
-		}
 
 		e->pnum = aeb->pnum;
 		e->ec = aeb->ec;
@@ -1637,10 +1579,8 @@ int ubi_wl_init(struct ubi_device *ubi, struct ubi_attach_info *ai)
 			cond_resched();
 
 			e = kmem_cache_alloc(ubi_wl_entry_slab, GFP_KERNEL);
-			if (!e) {
-				err = -ENOMEM;
+			if (!e)
 				goto out_free;
-			}
 
 			e->pnum = aeb->pnum;
 			e->ec = aeb->ec;
@@ -1660,49 +1600,19 @@ int ubi_wl_init(struct ubi_device *ubi, struct ubi_attach_info *ai)
 		}
 	}
 
-	list_for_each_entry(aeb, &ai->fastmap, u.list) {
-		cond_resched();
-
-		e = ubi_find_fm_block(ubi, aeb->pnum);
-
-		if (e) {
-			ubi_assert(!ubi->lookuptbl[e->pnum]);
-			ubi->lookuptbl[e->pnum] = e;
-		} else {
-			bool sync = false;
-
-			/*
-			 * Usually old Fastmap PEBs are scheduled for erasure
-			 * and we don't have to care about them but if we face
-			 * an power cut before scheduling them we need to
-			 * take care of them here.
-			 */
-			if (ubi->lookuptbl[aeb->pnum])
-				continue;
-
-			/*
-			 * The fastmap update code might not find a free PEB for
-			 * writing the fastmap anchor to and then reuses the
-			 * current fastmap anchor PEB. When this PEB gets erased
-			 * and a power cut happens before it is written again we
-			 * must make sure that the fastmap attach code doesn't
-			 * find any outdated fastmap anchors, hence we erase the
-			 * outdated fastmap anchor PEBs synchronously here.
-			 */
-			if (aeb->vol_id == UBI_FM_SB_VOLUME_ID)
-				sync = true;
-
-			err = erase_aeb(ubi, aeb, sync);
-			if (err)
-				goto out_free;
-		}
-
-		found_pebs++;
-	}
-
 	dbg_wl("found %i PEBs", found_pebs);
 
-	ubi_assert(ubi->good_peb_count == found_pebs);
+	if (ubi->fm) {
+		ubi_assert(ubi->good_peb_count ==
+			   found_pebs + ubi->fm->used_blocks);
+
+		for (i = 0; i < ubi->fm->used_blocks; i++) {
+			e = ubi->fm->e[i];
+			ubi->lookuptbl[e->pnum] = e;
+		}
+	}
+	else
+		ubi_assert(ubi->good_peb_count == found_pebs);
 
 	reserved_pebs = WL_RESERVED_PEBS;
 	ubi_fastmap_init(ubi, &reserved_pebs);

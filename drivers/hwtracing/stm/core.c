@@ -15,7 +15,6 @@
  * as defined in MIPI STPv2 specification.
  */
 
-#include <linux/pm_runtime.h>
 #include <linux/uaccess.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -27,7 +26,6 @@
 #include <linux/stm.h>
 #include <linux/fs.h>
 #include <linux/mm.h>
-#include <linux/vmalloc.h>
 #include "stm.h"
 
 #include <uapi/linux/stm.h>
@@ -69,24 +67,9 @@ static ssize_t channels_show(struct device *dev,
 
 static DEVICE_ATTR_RO(channels);
 
-static ssize_t hw_override_show(struct device *dev,
-				struct device_attribute *attr,
-				char *buf)
-{
-	struct stm_device *stm = to_stm_device(dev);
-	int ret;
-
-	ret = sprintf(buf, "%u\n", stm->data->hw_override);
-
-	return ret;
-}
-
-static DEVICE_ATTR_RO(hw_override);
-
 static struct attribute *stm_attrs[] = {
 	&dev_attr_masters.attr,
 	&dev_attr_channels.attr,
-	&dev_attr_hw_override.attr,
 	NULL,
 };
 
@@ -130,7 +113,6 @@ struct stm_device *stm_find_device(const char *buf)
 
 	stm = to_stm_device(dev);
 	if (!try_module_get(stm->owner)) {
-		/* matches class_find_device() above */
 		put_device(dev);
 		return NULL;
 	}
@@ -143,7 +125,7 @@ struct stm_device *stm_find_device(const char *buf)
  * @stm:	stm device, previously acquired by stm_find_device()
  *
  * This drops the module reference and device reference taken by
- * stm_find_device() or stm_char_open().
+ * stm_find_device().
  */
 void stm_put_device(struct stm_device *stm)
 {
@@ -203,9 +185,6 @@ static void stm_output_claim(struct stm_device *stm, struct stm_output *output)
 {
 	struct stp_master *master = stm_master(stm, output->master);
 
-	lockdep_assert_held(&stm->mc_lock);
-	lockdep_assert_held(&output->lock);
-
 	if (WARN_ON_ONCE(master->nr_free < output->nr_chans))
 		return;
 
@@ -220,14 +199,11 @@ stm_output_disclaim(struct stm_device *stm, struct stm_output *output)
 {
 	struct stp_master *master = stm_master(stm, output->master);
 
-	lockdep_assert_held(&stm->mc_lock);
-	lockdep_assert_held(&output->lock);
-
 	bitmap_release_region(&master->chan_map[0], output->channel,
 			      ilog2(output->nr_chans));
 
-	master->nr_free += output->nr_chans;
 	output->nr_chans = 0;
+	master->nr_free += output->nr_chans;
 }
 
 /*
@@ -252,15 +228,12 @@ static int find_free_channels(unsigned long *bitmap, unsigned int start,
 			;
 		if (i == width)
 			return pos;
-
-		/* step over [pos..pos+i) to continue search */
-		pos += i;
 	}
 
 	return -1;
 }
 
-static int
+static unsigned int
 stm_find_master_chan(struct stm_device *stm, unsigned int width,
 		     unsigned int *mstart, unsigned int mend,
 		     unsigned int *cstart, unsigned int cend)
@@ -315,13 +288,12 @@ static int stm_output_assign(struct stm_device *stm, unsigned int width,
 	}
 
 	spin_lock(&stm->mc_lock);
-	spin_lock(&output->lock);
 	/* output is already assigned -- shouldn't happen */
 	if (WARN_ON_ONCE(output->nr_chans))
 		goto unlock;
 
 	ret = stm_find_master_chan(stm, width, &midx, mend, &cidx, cend);
-	if (ret < 0)
+	if (ret)
 		goto unlock;
 
 	output->master = midx;
@@ -332,7 +304,6 @@ static int stm_output_assign(struct stm_device *stm, unsigned int width,
 
 	ret = 0;
 unlock:
-	spin_unlock(&output->lock);
 	spin_unlock(&stm->mc_lock);
 
 	return ret;
@@ -341,16 +312,9 @@ unlock:
 static void stm_output_free(struct stm_device *stm, struct stm_output *output)
 {
 	spin_lock(&stm->mc_lock);
-	spin_lock(&output->lock);
 	if (output->nr_chans)
 		stm_output_disclaim(stm, output);
-	spin_unlock(&output->lock);
 	spin_unlock(&stm->mc_lock);
-}
-
-static void stm_output_init(struct stm_output *output)
-{
-	spin_lock_init(&output->lock);
 }
 
 static int major_match(struct device *dev, const void *data)
@@ -365,7 +329,7 @@ static int stm_char_open(struct inode *inode, struct file *file)
 	struct stm_file *stmf;
 	struct device *dev;
 	unsigned int major = imajor(inode);
-	int err = -ENOMEM;
+	int err = -ENODEV;
 
 	dev = class_find_device(&stm_class, NULL, &major, major_match);
 	if (!dev)
@@ -373,10 +337,8 @@ static int stm_char_open(struct inode *inode, struct file *file)
 
 	stmf = kzalloc(sizeof(*stmf), GFP_KERNEL);
 	if (!stmf)
-		goto err_put_device;
+		return -ENOMEM;
 
-	err = -ENODEV;
-	stm_output_init(&stmf->output);
 	stmf->stm = to_stm_device(dev);
 
 	if (!try_module_get(stmf->stm->owner))
@@ -388,9 +350,6 @@ static int stm_char_open(struct inode *inode, struct file *file)
 
 err_free:
 	kfree(stmf);
-err_put_device:
-	/* matches class_find_device() above */
-	put_device(dev);
 
 	return err;
 }
@@ -398,19 +357,9 @@ err_put_device:
 static int stm_char_release(struct inode *inode, struct file *file)
 {
 	struct stm_file *stmf = file->private_data;
-	struct stm_device *stm = stmf->stm;
 
-	if (stm->data->unlink)
-		stm->data->unlink(stm->data, stmf->output.master,
-				  stmf->output.channel);
-
-	stm_output_free(stm, &stmf->output);
-
-	/*
-	 * matches the stm_char_open()'s
-	 * class_find_device() + try_module_get()
-	 */
-	stm_put_device(stm);
+	stm_output_free(stmf->stm, &stmf->output);
+	stm_put_device(stmf->stm);
 	kfree(stmf);
 
 	return 0;
@@ -431,8 +380,8 @@ static int stm_file_assign(struct stm_file *stmf, char *id, unsigned int width)
 	return ret;
 }
 
-static ssize_t stm_write(struct stm_data *data, unsigned int master,
-			  unsigned int channel, const char *buf, size_t count)
+static void stm_write(struct stm_data *data, unsigned int master,
+		      unsigned int channel, const char *buf, size_t count)
 {
 	unsigned int flags = STP_PACKET_TIMESTAMPED;
 	const unsigned char *p = buf, nil = 0;
@@ -444,14 +393,9 @@ static ssize_t stm_write(struct stm_data *data, unsigned int master,
 		sz = data->packet(data, master, channel, STP_PACKET_DATA, flags,
 				  sz, p);
 		flags = 0;
-
-		if (sz < 0)
-			break;
 	}
 
 	data->packet(data, master, channel, STP_PACKET_FLAG, 0, 0, &nil);
-
-	return pos;
 }
 
 static ssize_t stm_char_write(struct file *file, const char __user *buf,
@@ -461,9 +405,6 @@ static ssize_t stm_char_write(struct file *file, const char __user *buf,
 	struct stm_device *stm = stmf->stm;
 	char *kbuf;
 	int err;
-
-	if (count + 1 > PAGE_SIZE)
-		count = PAGE_SIZE - 1;
 
 	/*
 	 * if no m/c have been assigned to this writer up to this
@@ -489,39 +430,13 @@ static ssize_t stm_char_write(struct file *file, const char __user *buf,
 		return -EFAULT;
 	}
 
-	pm_runtime_get_sync(&stm->dev);
+	stm_write(stm->data, stmf->output.master, stmf->output.channel, kbuf,
+		  count);
 
-	count = stm_write(stm->data, stmf->output.master, stmf->output.channel,
-			  kbuf, count);
-
-	pm_runtime_mark_last_busy(&stm->dev);
-	pm_runtime_put_autosuspend(&stm->dev);
 	kfree(kbuf);
 
 	return count;
 }
-
-static void stm_mmap_open(struct vm_area_struct *vma)
-{
-	struct stm_file *stmf = vma->vm_file->private_data;
-	struct stm_device *stm = stmf->stm;
-
-	pm_runtime_get(&stm->dev);
-}
-
-static void stm_mmap_close(struct vm_area_struct *vma)
-{
-	struct stm_file *stmf = vma->vm_file->private_data;
-	struct stm_device *stm = stmf->stm;
-
-	pm_runtime_mark_last_busy(&stm->dev);
-	pm_runtime_put_autosuspend(&stm->dev);
-}
-
-static const struct vm_operations_struct stm_mmap_vmops = {
-	.open	= stm_mmap_open,
-	.close	= stm_mmap_close,
-};
 
 static int stm_char_mmap(struct file *file, struct vm_area_struct *vma)
 {
@@ -547,11 +462,8 @@ static int stm_char_mmap(struct file *file, struct vm_area_struct *vma)
 	if (!phys)
 		return -EINVAL;
 
-	pm_runtime_get_sync(&stm->dev);
-
 	vma->vm_page_prot = pgprot_noncached(vma->vm_page_prot);
 	vma->vm_flags |= VM_IO | VM_DONTEXPAND | VM_DONTDUMP;
-	vma->vm_ops = &stm_mmap_vmops;
 	vm_iomap_memory(vma, phys, size);
 
 	return 0;
@@ -561,7 +473,7 @@ static int stm_char_policy_set_ioctl(struct stm_file *stmf, void __user *arg)
 {
 	struct stm_device *stm = stmf->stm;
 	struct stp_policy_id *id;
-	int ret = -EINVAL, wlimit = 1;
+	int ret = -EINVAL;
 	u32 size;
 
 	if (stmf->output.nr_chans)
@@ -589,22 +501,24 @@ static int stm_char_policy_set_ioctl(struct stm_file *stmf, void __user *arg)
 	if (id->__reserved_0 || id->__reserved_1)
 		goto err_free;
 
-	if (stm->data->sw_mmiosz)
-		wlimit = PAGE_SIZE / stm->data->sw_mmiosz;
-
-	if (id->width < 1 || id->width > wlimit)
+	if (id->width < 1 ||
+	    id->width > PAGE_SIZE / stm->data->sw_mmiosz)
 		goto err_free;
 
 	ret = stm_file_assign(stmf, id->id, id->width);
 	if (ret)
 		goto err_free;
 
+	ret = 0;
+
 	if (stm->data->link)
 		ret = stm->data->link(stm->data, stmf->output.master,
 				      stmf->output.channel);
 
-	if (ret)
+	if (ret) {
 		stm_output_free(stmf->stm, &stmf->output);
+		stm_put_device(stmf->stm);
+	}
 
 err_free:
 	kfree(id);
@@ -688,7 +602,7 @@ static void stm_device_release(struct device *dev)
 {
 	struct stm_device *stm = to_stm_device(dev);
 
-	vfree(stm);
+	kfree(stm);
 }
 
 int stm_register_device(struct device *parent, struct stm_data *stm_data,
@@ -704,8 +618,8 @@ int stm_register_device(struct device *parent, struct stm_data *stm_data,
 	if (!stm_data->packet || !stm_data->sw_nchannels)
 		return -EINVAL;
 
-	nmasters = stm_data->sw_end - stm_data->sw_start + 1;
-	stm = vzalloc(sizeof(*stm) + nmasters * sizeof(void *));
+	nmasters = stm_data->sw_end - stm_data->sw_start;
+	stm = kzalloc(sizeof(*stm) + nmasters * sizeof(void *), GFP_KERNEL);
 	if (!stm)
 		return -ENOMEM;
 
@@ -719,18 +633,6 @@ int stm_register_device(struct device *parent, struct stm_data *stm_data,
 	stm->dev.parent = parent;
 	stm->dev.release = stm_device_release;
 
-	mutex_init(&stm->link_mutex);
-	spin_lock_init(&stm->link_lock);
-	INIT_LIST_HEAD(&stm->link_list);
-
-	/* initialize the object before it is accessible via sysfs */
-	spin_lock_init(&stm->mc_lock);
-	mutex_init(&stm->policy_mutex);
-	stm->sw_nmasters = nmasters;
-	stm->owner = owner;
-	stm->data = stm_data;
-	stm_data->stm = stm;
-
 	err = kobject_set_name(&stm->dev.kobj, "%s", stm_data->name);
 	if (err)
 		goto err_device;
@@ -739,56 +641,41 @@ int stm_register_device(struct device *parent, struct stm_data *stm_data,
 	if (err)
 		goto err_device;
 
-	/*
-	 * Use delayed autosuspend to avoid bouncing back and forth
-	 * on recurring character device writes, with the initial
-	 * delay time of 2 seconds.
-	 */
-	pm_runtime_no_callbacks(&stm->dev);
-	pm_runtime_use_autosuspend(&stm->dev);
-	pm_runtime_set_autosuspend_delay(&stm->dev, 2000);
-	pm_runtime_set_suspended(&stm->dev);
-	pm_runtime_enable(&stm->dev);
+	spin_lock_init(&stm->link_lock);
+	INIT_LIST_HEAD(&stm->link_list);
+
+	spin_lock_init(&stm->mc_lock);
+	mutex_init(&stm->policy_mutex);
+	stm->sw_nmasters = nmasters;
+	stm->owner = owner;
+	stm->data = stm_data;
+	stm_data->stm = stm;
 
 	return 0;
 
 err_device:
-	unregister_chrdev(stm->major, stm_data->name);
-
-	/* matches device_initialize() above */
 	put_device(&stm->dev);
 err_free:
-	vfree(stm);
+	kfree(stm);
 
 	return err;
 }
 EXPORT_SYMBOL_GPL(stm_register_device);
 
-static int __stm_source_link_drop(struct stm_source_device *src,
-				  struct stm_device *stm);
+static void __stm_source_link_drop(struct stm_source_device *src,
+				   struct stm_device *stm);
 
 void stm_unregister_device(struct stm_data *stm_data)
 {
 	struct stm_device *stm = stm_data->stm;
 	struct stm_source_device *src, *iter;
-	int i, ret;
+	int i;
 
-	pm_runtime_dont_use_autosuspend(&stm->dev);
-	pm_runtime_disable(&stm->dev);
-
-	mutex_lock(&stm->link_mutex);
+	spin_lock(&stm->link_lock);
 	list_for_each_entry_safe(src, iter, &stm->link_list, link_entry) {
-		ret = __stm_source_link_drop(src, stm);
-		/*
-		 * src <-> stm link must not change under the same
-		 * stm::link_mutex, so complain loudly if it has;
-		 * also in this situation ret!=0 means this src is
-		 * not connected to this stm and it should be otherwise
-		 * safe to proceed with the tear-down of stm.
-		 */
-		WARN_ON_ONCE(ret);
+		__stm_source_link_drop(src, stm);
 	}
-	mutex_unlock(&stm->link_mutex);
+	spin_unlock(&stm->link_lock);
 
 	synchronize_srcu(&stm_source_srcu);
 
@@ -799,24 +686,13 @@ void stm_unregister_device(struct stm_data *stm_data)
 		stp_policy_unbind(stm->policy);
 	mutex_unlock(&stm->policy_mutex);
 
-	for (i = stm->data->sw_start; i <= stm->data->sw_end; i++)
+	for (i = 0; i < stm->sw_nmasters; i++)
 		stp_master_free(stm, i);
 
 	device_unregister(&stm->dev);
 	stm_data->stm = NULL;
 }
 EXPORT_SYMBOL_GPL(stm_unregister_device);
-
-/*
- * stm::link_list access serialization uses a spinlock and a mutex; holding
- * either of them guarantees that the list is stable; modification requires
- * holding both of them.
- *
- * Lock ordering is as follows:
- *   stm::link_mutex
- *     stm::link_lock
- *       src::link_lock
- */
 
 /**
  * stm_source_link_add() - connect an stm_source device to an stm device
@@ -834,7 +710,6 @@ static int stm_source_link_add(struct stm_source_device *src,
 	char *id;
 	int err;
 
-	mutex_lock(&stm->link_mutex);
 	spin_lock(&stm->link_lock);
 	spin_lock(&src->link_lock);
 
@@ -844,7 +719,6 @@ static int stm_source_link_add(struct stm_source_device *src,
 
 	spin_unlock(&src->link_lock);
 	spin_unlock(&stm->link_lock);
-	mutex_unlock(&stm->link_mutex);
 
 	id = kstrdup(src->data->name, GFP_KERNEL);
 	if (id) {
@@ -879,9 +753,9 @@ static int stm_source_link_add(struct stm_source_device *src,
 
 fail_free_output:
 	stm_output_free(stm, &src->output);
+	stm_put_device(stm);
 
 fail_detach:
-	mutex_lock(&stm->link_mutex);
 	spin_lock(&stm->link_lock);
 	spin_lock(&src->link_lock);
 
@@ -890,7 +764,6 @@ fail_detach:
 
 	spin_unlock(&src->link_lock);
 	spin_unlock(&stm->link_lock);
-	mutex_unlock(&stm->link_mutex);
 
 	return err;
 }
@@ -903,57 +776,28 @@ fail_detach:
  * If @stm is @src::link, disconnect them from one another and put the
  * reference on the @stm device.
  *
- * Caller must hold stm::link_mutex.
+ * Caller must hold stm::link_lock.
  */
-static int __stm_source_link_drop(struct stm_source_device *src,
-				  struct stm_device *stm)
+static void __stm_source_link_drop(struct stm_source_device *src,
+				   struct stm_device *stm)
 {
 	struct stm_device *link;
-	int ret = 0;
 
-	lockdep_assert_held(&stm->link_mutex);
-
-	/* for stm::link_list modification, we hold both mutex and spinlock */
-	spin_lock(&stm->link_lock);
 	spin_lock(&src->link_lock);
 	link = srcu_dereference_check(src->link, &stm_source_srcu, 1);
-
-	/*
-	 * The linked device may have changed since we last looked, because
-	 * we weren't holding the src::link_lock back then; if this is the
-	 * case, tell the caller to retry.
-	 */
-	if (link != stm) {
-		ret = -EAGAIN;
-		goto unlock;
+	if (WARN_ON_ONCE(link != stm)) {
+		spin_unlock(&src->link_lock);
+		return;
 	}
 
 	stm_output_free(link, &src->output);
+	/* caller must hold stm::link_lock */
 	list_del_init(&src->link_entry);
-	pm_runtime_mark_last_busy(&link->dev);
-	pm_runtime_put_autosuspend(&link->dev);
 	/* matches stm_find_device() from stm_source_link_store() */
 	stm_put_device(link);
 	rcu_assign_pointer(src->link, NULL);
 
-unlock:
 	spin_unlock(&src->link_lock);
-	spin_unlock(&stm->link_lock);
-
-	/*
-	 * Call the unlink callbacks for both source and stm, when we know
-	 * that we have actually performed the unlinking.
-	 */
-	if (!ret) {
-		if (src->data->unlink)
-			src->data->unlink(src->data);
-
-		if (stm->data->unlink)
-			stm->data->unlink(stm->data, src->output.master,
-					  src->output.channel);
-	}
-
-	return ret;
 }
 
 /**
@@ -969,29 +813,21 @@ unlock:
 static void stm_source_link_drop(struct stm_source_device *src)
 {
 	struct stm_device *stm;
-	int idx, ret;
+	int idx;
 
-retry:
 	idx = srcu_read_lock(&stm_source_srcu);
-	/*
-	 * The stm device will be valid for the duration of this
-	 * read section, but the link may change before we grab
-	 * the src::link_lock in __stm_source_link_drop().
-	 */
 	stm = srcu_dereference(src->link, &stm_source_srcu);
 
-	ret = 0;
 	if (stm) {
-		mutex_lock(&stm->link_mutex);
-		ret = __stm_source_link_drop(src, stm);
-		mutex_unlock(&stm->link_mutex);
+		if (src->data->unlink)
+			src->data->unlink(src->data);
+
+		spin_lock(&stm->link_lock);
+		__stm_source_link_drop(src, stm);
+		spin_unlock(&stm->link_lock);
 	}
 
 	srcu_read_unlock(&stm_source_srcu, idx);
-
-	/* if it did change, retry */
-	if (ret == -EAGAIN)
-		goto retry;
 }
 
 static ssize_t stm_source_link_show(struct device *dev,
@@ -1025,14 +861,9 @@ static ssize_t stm_source_link_store(struct device *dev,
 	if (!link)
 		return -EINVAL;
 
-	pm_runtime_get(&link->dev);
-
 	err = stm_source_link_add(src, link);
-	if (err) {
-		pm_runtime_put_autosuspend(&link->dev);
-		/* matches the stm_find_device() above */
+	if (err)
 		stm_put_device(link);
-	}
 
 	return err ? : count;
 }
@@ -1090,14 +921,10 @@ int stm_source_register_device(struct device *parent,
 	if (err)
 		goto err;
 
-	pm_runtime_no_callbacks(&src->dev);
-	pm_runtime_forbid(&src->dev);
-
 	err = device_add(&src->dev);
 	if (err)
 		goto err;
 
-	stm_output_init(&src->output);
 	spin_lock_init(&src->link_lock);
 	INIT_LIST_HEAD(&src->link_entry);
 	src->data = data;
@@ -1107,6 +934,7 @@ int stm_source_register_device(struct device *parent,
 
 err:
 	put_device(&src->dev);
+	kfree(src);
 
 	return err;
 }
@@ -1124,7 +952,7 @@ void stm_source_unregister_device(struct stm_source_data *data)
 
 	stm_source_link_drop(src);
 
-	device_unregister(&src->dev);
+	device_destroy(&stm_source_class, src->dev.devt);
 }
 EXPORT_SYMBOL_GPL(stm_source_unregister_device);
 
@@ -1145,9 +973,9 @@ int stm_source_write(struct stm_source_data *data, unsigned int chan,
 
 	stm = srcu_dereference(src->link, &stm_source_srcu);
 	if (stm)
-		count = stm_write(stm->data, src->output.master,
-				  src->output.channel + chan,
-				  buf, count);
+		stm_write(stm->data, src->output.master,
+			  src->output.channel + chan,
+			  buf, count);
 	else
 		count = -ENODEV;
 

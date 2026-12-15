@@ -26,15 +26,12 @@
 #include <linux/kallsyms.h>
 #include <linux/random.h>
 #include <linux/prctl.h>
-#include <linux/nmi.h>
 
 #include <asm/asm.h>
 #include <asm/bootinfo.h>
 #include <asm/cpu.h>
-#include <asm/dsemul.h>
 #include <asm/dsp.h>
 #include <asm/fpu.h>
-#include <asm/irq.h>
 #include <asm/msa.h>
 #include <asm/pgtable.h>
 #include <asm/mipsregs.h>
@@ -48,13 +45,12 @@
 #include <asm/stacktrace.h>
 #include <asm/irq_regs.h>
 
-#pragma GCC push_options
-#pragma GCC diagnostic ignored "-Wunused-function"
-
 #ifdef CONFIG_HOTPLUG_CPU
 void arch_cpu_idle_dead(void)
 {
-	play_dead();
+	/* What the heck is this check doing ? */
+	if (!cpumask_test_cpu(smp_processor_id(), &cpu_callin_map))
+		play_dead();
 }
 #endif
 
@@ -69,23 +65,22 @@ void start_thread(struct pt_regs * regs, unsigned long pc, unsigned long sp)
 	status = regs->cp0_status & ~(ST0_CU0|ST0_CU1|ST0_FR|KU_MASK);
 	status |= KU_USER;
 	regs->cp0_status = status;
-	lose_fpu(0);
-	clear_thread_flag(TIF_MSA_CTX_LIVE);
 	clear_used_math();
-	atomic_set(&current->thread.bd_emu_frame, BD_EMUFRAME_NONE);
+	clear_fpu_owner();
 	init_dsp();
+	clear_thread_flag(TIF_USEDMSA);
+	clear_thread_flag(TIF_MSA_CTX_LIVE);
+	disable_msa();
 	regs->cp0_epc = pc;
 	regs->regs[29] = sp;
 }
 
-void exit_thread(struct task_struct *tsk)
+void exit_thread(void)
 {
-	/*
-	 * User threads may have allocated a delay slot emulation frame.
-	 * If so, clean up that allocation.
-	 */
-	if (!(current->flags & PF_KTHREAD))
-		dsemul_thread_cleanup(tsk);
+}
+
+void flush_thread(void)
+{
 }
 
 int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
@@ -121,6 +116,7 @@ int copy_thread(unsigned long clone_flags, unsigned long usp,
 	struct thread_info *ti = task_thread_info(p);
 	struct pt_regs *childregs, *regs = current_pt_regs();
 	unsigned long childksp;
+	p->set_child_tid = p->clear_child_tid = NULL;
 
 	childksp = (unsigned long)task_stack_page(p) + THREAD_SIZE - 32;
 
@@ -173,12 +169,66 @@ int copy_thread(unsigned long clone_flags, unsigned long usp,
 	clear_tsk_thread_flag(p, TIF_FPUBOUND);
 #endif /* CONFIG_MIPS_MT_FPAFF */
 
-	atomic_set(&p->thread.bd_emu_frame, BD_EMUFRAME_NONE);
-
 	if (clone_flags & CLONE_SETTLS)
 		ti->tp_value = regs->regs[7];
 
 	return 0;
+}
+
+/* Fill in the fpu structure for a core dump.. */
+int dump_fpu(struct pt_regs *regs, elf_fpregset_t *r)
+{
+	int i;
+
+	for (i = 0; i < NUM_FPU_REGS; i++)
+		memcpy(&r[i], &current->thread.fpu.fpr[i], sizeof(*r));
+
+	memcpy(&r[NUM_FPU_REGS], &current->thread.fpu.fcr31,
+	       sizeof(current->thread.fpu.fcr31));
+
+	return 1;
+}
+
+void elf_dump_regs(elf_greg_t *gp, struct pt_regs *regs)
+{
+	int i;
+
+	for (i = 0; i < EF_R0; i++)
+		gp[i] = 0;
+	gp[EF_R0] = 0;
+	for (i = 1; i <= 31; i++)
+		gp[EF_R0 + i] = regs->regs[i];
+	gp[EF_R26] = 0;
+	gp[EF_R27] = 0;
+	gp[EF_LO] = regs->lo;
+	gp[EF_HI] = regs->hi;
+	gp[EF_CP0_EPC] = regs->cp0_epc;
+	gp[EF_CP0_BADVADDR] = regs->cp0_badvaddr;
+	gp[EF_CP0_STATUS] = regs->cp0_status;
+	gp[EF_CP0_CAUSE] = regs->cp0_cause;
+#ifdef EF_UNUSED0
+	gp[EF_UNUSED0] = 0;
+#endif
+}
+EXPORT_SYMBOL_GPL(elf_dump_regs);
+
+int dump_task_regs(struct task_struct *tsk, elf_gregset_t *regs)
+{
+	elf_dump_regs(*regs, task_pt_regs(tsk));
+	return 1;
+}
+
+int dump_task_fpu(struct task_struct *t, elf_fpregset_t *fpr)
+{
+	int i;
+
+	for (i = 0; i < NUM_FPU_REGS; i++)
+		memcpy(&fpr[i], &t->thread.fpu.fpr[i], sizeof(*fpr));
+
+	memcpy(&fpr[NUM_FPU_REGS], &t->thread.fpu.fcr31,
+	       sizeof(t->thread.fpu.fcr31));
+
+	return 1;
 }
 
 #ifdef CONFIG_CC_STACKPROTECTOR
@@ -215,7 +265,7 @@ static inline int is_ra_save_ins(union mips_instruction *ip, int *poff)
 			if (ip->mm16_r5_format.rt != 31)
 				return 0;
 
-			*poff = ip->mm16_r5_format.imm;
+			*poff = ip->mm16_r5_format.simmediate;
 			*poff = (*poff << 2) / sizeof(ulong);
 			return 1;
 
@@ -347,9 +397,8 @@ static inline int is_sp_move_ins(union mips_instruction *ip)
 static int get_frame_info(struct mips_frame_info *info)
 {
 	bool is_mmips = IS_ENABLED(CONFIG_CPU_MICROMIPS);
-	union mips_instruction insn, *ip;
+	union mips_instruction insn, *ip, *ip_end;
 	const unsigned int max_insns = 128;
-	unsigned int last_insn_size = 0;
 	unsigned int i;
 
 	info->pc_offset = -1;
@@ -359,20 +408,17 @@ static int get_frame_info(struct mips_frame_info *info)
 	if (!ip)
 		goto err;
 
-	for (i = 0; i < max_insns; i++) {
-		ip = (void *)ip + last_insn_size;
+	ip_end = (void *)ip + info->func_size;
 
+	for (i = 0; i < max_insns && ip < ip_end; i++, ip++) {
 		if (is_mmips && mm_insn_16bit(ip->halfword[0])) {
 			insn.halfword[0] = 0;
 			insn.halfword[1] = ip->halfword[0];
-			last_insn_size = 2;
 		} else if (is_mmips) {
 			insn.halfword[0] = ip->halfword[1];
 			insn.halfword[1] = ip->halfword[0];
-			last_insn_size = 4;
 		} else {
 			insn.word = ip->word;
-			last_insn_size = 4;
 		}
 
 		if (is_jump_ins(&insn))
@@ -394,6 +440,8 @@ static int get_frame_info(struct mips_frame_info *info)
 						tmp = (ip->halfword[0] >> 1);
 						info->frame_size = -(signed short)(tmp & 0xf);
 					}
+					ip = (void *) &ip->halfword[1];
+					ip--;
 				} else
 #endif
 				info->frame_size = - ip->i_format.simmediate;
@@ -408,7 +456,7 @@ static int get_frame_info(struct mips_frame_info *info)
 		return 0;
 	if (info->pc_offset < 0) /* leaf */
 		return 1;
-	/* prologue seems bogus... */
+	/* prologue seems boggus... */
 err:
 	return -1;
 }
@@ -490,52 +538,31 @@ unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 					      unsigned long pc,
 					      unsigned long *ra)
 {
-	unsigned long low, high, irq_stack_high;
 	struct mips_frame_info info;
 	unsigned long size, ofs;
-	struct pt_regs *regs;
 	int leaf;
+	extern void ret_from_irq(void);
+	extern void ret_from_exception(void);
 
 	if (!stack_page)
 		return 0;
 
 	/*
-	 * IRQ stacks start at IRQ_STACK_START
-	 * task stacks at THREAD_SIZE - 32
+	 * If we reached the bottom of interrupt context,
+	 * return saved pc in pt_regs.
 	 */
-	low = stack_page;
-	if (!preemptible() && on_irq_stack(raw_smp_processor_id(), *sp)) {
-		high = stack_page + IRQ_STACK_START;
-		irq_stack_high = high;
-	} else {
-		high = stack_page + THREAD_SIZE - 32;
-		irq_stack_high = 0;
-	}
-
-	/*
-	 * If we reached the top of the interrupt stack, start unwinding
-	 * the interrupted task stack.
-	 */
-	if (unlikely(*sp == irq_stack_high)) {
-		unsigned long task_sp = *(unsigned long *)*sp;
-
-		/*
-		 * Check that the pointer saved in the IRQ stack head points to
-		 * something within the stack of the current task
-		 */
-		if (!object_is_on_stack((void *)task_sp))
-			return 0;
-
-		/*
-		 * Follow pointer to tasks kernel stack frame where interrupted
-		 * state was saved.
-		 */
-		regs = (struct pt_regs *)task_sp;
-		pc = regs->cp0_epc;
-		if (!user_mode(regs) && __kernel_text_address(pc)) {
-			*sp = regs->regs[29];
-			*ra = regs->regs[31];
-			return pc;
+	if (pc == (unsigned long)ret_from_irq ||
+	    pc == (unsigned long)ret_from_exception) {
+		struct pt_regs *regs;
+		if (*sp >= stack_page &&
+		    *sp + sizeof(*regs) <= stack_page + THREAD_SIZE - 32) {
+			regs = (struct pt_regs *)*sp;
+			pc = regs->cp0_epc;
+			if (!user_mode(regs) && __kernel_text_address(pc)) {
+				*sp = regs->regs[29];
+				*ra = regs->regs[31];
+				return pc;
+			}
 		}
 		return 0;
 	}
@@ -556,7 +583,8 @@ unsigned long notrace unwind_stack_by_address(unsigned long stack_page,
 	if (leaf < 0)
 		return 0;
 
-	if (*sp < low || *sp + info.frame_size > high)
+	if (*sp < stack_page ||
+	    *sp + info.frame_size > stack_page + THREAD_SIZE - 32)
 		return 0;
 
 	if (leaf)
@@ -580,19 +608,7 @@ EXPORT_SYMBOL(unwind_stack_by_address);
 unsigned long unwind_stack(struct task_struct *task, unsigned long *sp,
 			   unsigned long pc, unsigned long *ra)
 {
-	unsigned long stack_page = 0;
-	int cpu;
-
-	for_each_possible_cpu(cpu) {
-		if (on_irq_stack(cpu, *sp)) {
-			stack_page = (unsigned long)irq_stack[cpu];
-			break;
-		}
-	}
-
-	if (!stack_page)
-		stack_page = (unsigned long)task_stack_page(task);
-
+	unsigned long stack_page = (unsigned long)task_stack_page(task);
 	return unwind_stack_by_address(stack_page, sp, pc, ra);
 }
 #endif
@@ -638,55 +654,24 @@ unsigned long arch_align_stack(unsigned long sp)
 	return sp & ALMASK;
 }
 
-static DEFINE_PER_CPU(struct call_single_data, backtrace_csd);
-static struct cpumask backtrace_csd_busy;
-
-static void handle_backtrace(void *info)
+#if !defined(CONFIG_AVM_ENHANCED)
+static void arch_dump_stack(void *info)
 {
-	nmi_cpu_backtrace(get_irq_regs());
-	cpumask_clear_cpu(smp_processor_id(), &backtrace_csd_busy);
+	struct pt_regs *regs;
+
+	regs = get_irq_regs();
+
+	if (regs)
+		show_regs(regs);
+
+	dump_stack();
 }
 
-static void raise_backtrace(cpumask_t *mask)
+void arch_trigger_all_cpu_backtrace(bool include_self)
 {
-	struct call_single_data *csd;
-	int cpu;
-
-	for_each_cpu(cpu, mask) {
-		/*
-		 * If we previously sent an IPI to the target CPU & it hasn't
-		 * cleared its bit in the busy cpumask then it didn't handle
-		 * our previous IPI & it's not safe for us to reuse the
-		 * call_single_data_t.
-		 */
-		if (cpumask_test_and_set_cpu(cpu, &backtrace_csd_busy)) {
-			pr_warn("Unable to send backtrace IPI to CPU%u - perhaps it hung?\n",
-				cpu);
-			continue;
-		}
-
-		csd = &per_cpu(backtrace_csd, cpu);
-		csd->func = handle_backtrace;
-		smp_call_function_single_async(cpu, csd);
-	}
+	smp_call_function(arch_dump_stack, NULL, 1);
 }
-
-void arch_trigger_cpumask_backtrace(const cpumask_t *mask, bool exclude_self)
-{
-#if defined(CONFIG_AVM_ENHANCED)
-	cpumask_t local_cpu_mask;
-	if (exclude_self) {
-		int act_cpu = smp_processor_id();
-
-		cpumask_copy(&local_cpu_mask, mask);
-		cpumask_clear_cpu(act_cpu, &local_cpu_mask);
-		mask = &local_cpu_mask;
-	}
-	arch_trigger_all_cpu_backtrace(mask);
-#else
-	nmi_trigger_cpumask_backtrace(mask, exclude_self, raise_backtrace);
-#endif
-}
+#endif/*--- #if !defined(CONFIG_AVM_ENHANCED) ---*/
 
 int mips_get_process_fp_mode(struct task_struct *task)
 {
@@ -700,38 +685,14 @@ int mips_get_process_fp_mode(struct task_struct *task)
 	return value;
 }
 
-static void prepare_for_fp_mode_switch(void *info)
-{
-	struct mm_struct *mm = info;
-
-	if (current->mm == mm)
-		lose_fpu(1);
-}
-
 int mips_set_process_fp_mode(struct task_struct *task, unsigned int value)
 {
 	const unsigned int known_bits = PR_FP_MODE_FR | PR_FP_MODE_FRE;
+	unsigned long switch_count;
 	struct task_struct *t;
-	int max_users;
-
-	/* If nothing to change, return right away, successfully.  */
-	if (value == mips_get_process_fp_mode(task))
-		return 0;
-
-	/* Only accept a mode change if 64-bit FP enabled for o32.  */
-	if (!IS_ENABLED(CONFIG_MIPS_O32_FP64_SUPPORT))
-		return -EOPNOTSUPP;
-
-	/* And only for o32 tasks.  */
-	if (IS_ENABLED(CONFIG_64BIT) && !test_thread_flag(TIF_32BIT_REGS))
-		return -EOPNOTSUPP;
 
 	/* Check the value is valid */
 	if (value & ~known_bits)
-		return -EOPNOTSUPP;
-
-	/* Setting FRE without FR is not supported.  */
-	if ((value & (PR_FP_MODE_FR | PR_FP_MODE_FRE)) == PR_FP_MODE_FRE)
 		return -EOPNOTSUPP;
 
 	/* Avoid inadvertently triggering emulation */
@@ -757,17 +718,31 @@ int mips_set_process_fp_mode(struct task_struct *task, unsigned int value)
 	smp_mb__after_atomic();
 
 	/*
-	 * If there are multiple online CPUs then force any which are running
-	 * threads in this process to lose their FPU context, which they can't
-	 * regain until fp_mode_switching is cleared later.
+	 * If there are multiple online CPUs then wait until all threads whose
+	 * FP mode is about to change have been context switched. This approach
+	 * allows us to only worry about whether an FP mode switch is in
+	 * progress when FP is first used in a tasks time slice. Pretty much all
+	 * of the mode switch overhead can thus be confined to cases where mode
+	 * switches are actually occuring. That is, to here. However for the
+	 * thread performing the mode switch it may take a while...
 	 */
 	if (num_online_cpus() > 1) {
-		/* No need to send an IPI for the local CPU */
-		max_users = (task->mm == current->mm) ? 1 : 0;
+		spin_lock_irq(&task->sighand->siglock);
 
-		if (atomic_read(&current->mm->mm_users) > max_users)
-			smp_call_function(prepare_for_fp_mode_switch,
-					  (void *)current->mm, 1);
+		for_each_thread(task, t) {
+			if (t == current)
+				continue;
+
+			switch_count = t->nvcsw + t->nivcsw;
+
+			do {
+				spin_unlock_irq(&task->sighand->siglock);
+				cond_resched();
+				spin_lock_irq(&task->sighand->siglock);
+			} while ((t->nvcsw + t->nivcsw) == switch_count);
+		}
+
+		spin_unlock_irq(&task->sighand->siglock);
 	}
 
 	/*
@@ -796,5 +771,3 @@ int mips_set_process_fp_mode(struct task_struct *task, unsigned int value)
 
 	return 0;
 }
-
-#pragma GCC pop_options

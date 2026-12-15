@@ -15,8 +15,10 @@
 #include <linux/interrupt.h>
 #include <linux/types.h>
 #include <crypto/aes.h>
+#include <crypto/algapi.h>
 #include <crypto/des.h>
-#include <crypto/internal/skcipher.h>
+#include <linux/cache.h>
+#include <linux/qcom_scm.h>
 
 #include "cipher.h"
 
@@ -83,14 +85,6 @@ qce_ablkcipher_async_req_handle(struct crypto_async_request *async_req)
 		rctx->dst_nents = sg_nents_for_len(req->dst, req->nbytes);
 	else
 		rctx->dst_nents = rctx->src_nents;
-	if (rctx->src_nents < 0) {
-		dev_err(qce->dev, "Invalid numbers of src SG.\n");
-		return rctx->src_nents;
-	}
-	if (rctx->dst_nents < 0) {
-		dev_err(qce->dev, "Invalid numbers of dst SG.\n");
-		return -rctx->dst_nents;
-	}
 
 	rctx->dst_nents += 1;
 
@@ -157,6 +151,46 @@ error_free:
 	return ret;
 }
 
+static int qce_setkey_sec(unsigned int keylen)
+{
+	struct qce_config_key_sec *key;
+	struct kmem_cache *qce_cache;
+	int ret;
+
+	qce_cache = kmem_cache_create("qce_sec_key", max(L1_CACHE_BYTES,
+				sizeof(struct qce_config_key_sec)),
+			L1_CACHE_BYTES, SLAB_PANIC, NULL);
+	if (!qce_cache) {
+		pr_info("%s: Error in creating cache\n",__func__);
+		return -ENOMEM;
+	}
+
+	key = kmem_cache_alloc(qce_cache, GFP_KERNEL);
+	if (!key) {
+		pr_info("%s: Error in alloacting cache.\n",__func__);
+		ret = -ENOMEM;
+		goto destroy;
+	}
+
+	/*update the key length value */
+	key->keylen = keylen;
+
+	ret = qcom_set_qcekey_sec(key, sizeof(struct qce_config_key_sec));
+	if (ret) {
+		pr_err("%s: qce key configuration fail\n", __func__);
+		ret = -EINVAL;
+		goto free;
+	}
+
+free:
+	kmem_cache_free(qce_cache, key);
+
+destroy:
+	kmem_cache_destroy(qce_cache);
+
+	return ret;
+}
+
 static int qce_ablkcipher_setkey(struct crypto_ablkcipher *ablk, const u8 *key,
 				 unsigned int keylen)
 {
@@ -185,11 +219,19 @@ static int qce_ablkcipher_setkey(struct crypto_ablkcipher *ablk, const u8 *key,
 			goto weakkey;
 	}
 
+	if (use_fixed_key) {
+		ret = qce_setkey_sec(keylen);
+		if (ret){
+			pr_err("%s: qce key configuration fail\n", __func__);
+			return ret;
+		}
+	}
+
 	ctx->enc_keylen = keylen;
 	memcpy(ctx->enc_key, key, keylen);
 	return 0;
 fallback:
-	ret = crypto_skcipher_setkey(ctx->fallback, key, keylen);
+	ret = crypto_ablkcipher_setkey(ctx->fallback, key, keylen);
 	if (!ret)
 		ctx->enc_keylen = keylen;
 	return ret;
@@ -212,16 +254,10 @@ static int qce_ablkcipher_crypt(struct ablkcipher_request *req, int encrypt)
 
 	if (IS_AES(rctx->flags) && ctx->enc_keylen != AES_KEYSIZE_128 &&
 	    ctx->enc_keylen != AES_KEYSIZE_256) {
-		SKCIPHER_REQUEST_ON_STACK(subreq, ctx->fallback);
-
-		skcipher_request_set_tfm(subreq, ctx->fallback);
-		skcipher_request_set_callback(subreq, req->base.flags,
-					      NULL, NULL);
-		skcipher_request_set_crypt(subreq, req->src, req->dst,
-					   req->nbytes, req->info);
-		ret = encrypt ? crypto_skcipher_encrypt(subreq) :
-				crypto_skcipher_decrypt(subreq);
-		skcipher_request_zero(subreq);
+		ablkcipher_request_set_tfm(req, ctx->fallback);
+		ret = encrypt ? crypto_ablkcipher_encrypt(req) :
+				crypto_ablkcipher_decrypt(req);
+		ablkcipher_request_set_tfm(req, __crypto_ablkcipher_cast(tfm));
 		return ret;
 	}
 
@@ -245,9 +281,10 @@ static int qce_ablkcipher_init(struct crypto_tfm *tfm)
 	memset(ctx, 0, sizeof(*ctx));
 	tfm->crt_ablkcipher.reqsize = sizeof(struct qce_cipher_reqctx);
 
-	ctx->fallback = crypto_alloc_skcipher(crypto_tfm_alg_name(tfm), 0,
-					      CRYPTO_ALG_ASYNC |
-					      CRYPTO_ALG_NEED_FALLBACK);
+	ctx->fallback = crypto_alloc_ablkcipher(crypto_tfm_alg_name(tfm),
+						CRYPTO_ALG_TYPE_ABLKCIPHER,
+						CRYPTO_ALG_ASYNC |
+						CRYPTO_ALG_NEED_FALLBACK);
 	if (IS_ERR(ctx->fallback))
 		return PTR_ERR(ctx->fallback);
 
@@ -258,7 +295,7 @@ static void qce_ablkcipher_exit(struct crypto_tfm *tfm)
 {
 	struct qce_cipher_ctx *ctx = crypto_tfm_ctx(tfm);
 
-	crypto_free_skcipher(ctx->fallback);
+	crypto_free_ablkcipher(ctx->fallback);
 }
 
 struct qce_ablkcipher_def {

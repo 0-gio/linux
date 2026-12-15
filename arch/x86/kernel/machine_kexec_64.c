@@ -37,11 +37,8 @@ static struct kexec_file_ops *kexec_file_loaders[] = {
 static void free_transition_pgtable(struct kimage *image)
 {
 	free_page((unsigned long)image->arch.pud);
-	image->arch.pud = NULL;
 	free_page((unsigned long)image->arch.pmd);
-	image->arch.pmd = NULL;
 	free_page((unsigned long)image->arch.pte);
-	image->arch.pte = NULL;
 }
 
 static int init_transition_pgtable(struct kimage *image, pgd_t *pgd)
@@ -82,6 +79,7 @@ static int init_transition_pgtable(struct kimage *image, pgd_t *pgd)
 	set_pte(pte, pfn_pte(paddr >> PAGE_SHIFT, PAGE_KERNEL_EXEC));
 	return 0;
 err:
+	free_transition_pgtable(image);
 	return result;
 }
 
@@ -339,9 +337,6 @@ void arch_crash_save_vmcoreinfo(void)
 #endif
 	vmcoreinfo_append_str("KERNELOFFSET=%lx\n",
 			      kaslr_offset());
-	VMCOREINFO_PAGE_OFFSET(PAGE_OFFSET);
-	VMCOREINFO_VMALLOC_START(VMALLOC_START);
-	VMCOREINFO_VMEMMAP_START(VMEMMAP_START);
 }
 
 /* arch-dependent functionality related to kexec file-based syscall */
@@ -390,7 +385,6 @@ int arch_kimage_file_post_load_cleanup(struct kimage *image)
 	return image->fops->cleanup(image->image_loader_data);
 }
 
-#ifdef CONFIG_KEXEC_VERIFY_SIG
 int arch_kexec_kernel_verify_sig(struct kimage *image, void *kernel,
 				 unsigned long kernel_len)
 {
@@ -401,7 +395,6 @@ int arch_kexec_kernel_verify_sig(struct kimage *image, void *kernel,
 
 	return image->fops->verify_sig(kernel, kernel_len);
 }
-#endif
 
 /*
  * Apply purgatory relocations.
@@ -526,7 +519,6 @@ int arch_kexec_apply_relocations_add(const Elf64_Ehdr *ehdr,
 				goto overflow;
 			break;
 		case R_X86_64_PC32:
-		case R_X86_64_PLT32:
 			value -= (u64)address;
 			*(u32 *)location = value;
 			break;
@@ -544,48 +536,3 @@ overflow:
 	return -ENOEXEC;
 }
 #endif /* CONFIG_KEXEC_FILE */
-
-static int
-kexec_mark_range(unsigned long start, unsigned long end, bool protect)
-{
-	struct page *page;
-	unsigned int nr_pages;
-
-	/*
-	 * For physical range: [start, end]. We must skip the unassigned
-	 * crashk resource with zero-valued "end" member.
-	 */
-	if (!end || start > end)
-		return 0;
-
-	page = pfn_to_page(start >> PAGE_SHIFT);
-	nr_pages = (end >> PAGE_SHIFT) - (start >> PAGE_SHIFT) + 1;
-	if (protect)
-		return set_pages_ro(page, nr_pages);
-	else
-		return set_pages_rw(page, nr_pages);
-}
-
-static void kexec_mark_crashkres(bool protect)
-{
-	unsigned long control;
-
-	kexec_mark_range(crashk_low_res.start, crashk_low_res.end, protect);
-
-	/* Don't touch the control code page used in crash_kexec().*/
-	control = PFN_PHYS(page_to_pfn(kexec_crash_image->control_code_page));
-	/* Control code page is located in the 2nd page. */
-	kexec_mark_range(crashk_res.start, control + PAGE_SIZE - 1, protect);
-	control += KEXEC_CONTROL_PAGE_SIZE;
-	kexec_mark_range(control, crashk_res.end, protect);
-}
-
-void arch_kexec_protect_crashkres(void)
-{
-	kexec_mark_crashkres(true);
-}
-
-void arch_kexec_unprotect_crashkres(void)
-{
-	kexec_mark_crashkres(false);
-}

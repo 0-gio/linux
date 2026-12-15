@@ -9,14 +9,6 @@
 #include <linux/net.h>
 #include <linux/poll.h> /* for poll_table */
 
-#if defined(ATM_MPOA_INTEL_DSL_PHY_SUPPORT)
-#undef ATM_MPOA_INTEL_DSL_PHY_SUPPORT
-#endif
-#if IS_ENABLED(CONFIG_VRX518_TC) || IS_ENABLED(CONFIG_ATM_MPOA_INTEL_DSL_PHY_SUPPORT)
-#define ATM_MPOA_INTEL_DSL_PHY_SUPPORT 1
-#else
-#define ATM_MPOA_INTEL_DSL_PHY_SUPPORT 0
-#endif
 
 int vcc_create(struct net *net, struct socket *sock, int protocol, int family, int kern);
 int vcc_release(struct socket *sock);
@@ -59,10 +51,15 @@ static inline void atm_proc_exit(void)
 int svc_change_qos(struct atm_vcc *vcc,struct atm_qos *qos);
 
 void atm_dev_release_vccs(struct atm_dev *dev);
-#ifdef CONFIG_ATM_OAM
-int push_oam(struct atm_vcc *atmvcc, void *cell);
+#ifdef CONFIG_LTQ_OAM
+int ifx_push_oam(struct atm_vcc *atmvcc, void *cell);
+#endif
+#if defined(CONFIG_VRX318_DATAPATH) || defined(CONFIG_VRX318_DATAPATH_MODULE) || \
+	defined(CONFIG_VRX518_TC) || defined(CONFIG_VRX518_TC_MODULE) || IS_ENABLED(CONFIG_VRX518)
+extern void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *);
+#else
+extern void (*ppa_hook_mpoa_setup)(struct atm_vcc *, int, int);
 #endif
 
-extern void (*atm_hook_mpoa_setup)(struct atm_vcc *, int, int, struct net_device *);
 
 #endif

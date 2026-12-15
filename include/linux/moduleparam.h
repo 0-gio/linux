@@ -17,9 +17,8 @@
 #define MAX_PARAM_PREFIX_LEN (64 - sizeof(unsigned long))
 
 /* This struct is here for syntactic coherency, it is not used */
-#define __MODULE_INFO_DISABLED(name) \
-	struct __UNIQUE_ID(name) {   \
-	}
+#define __MODULE_INFO_DISABLED(name)					  \
+  struct __UNIQUE_ID(name) {}
 
 #ifdef CONFIG_MODULE_STRIPPED
 #define __MODULE_INFO_STRIP(tag, name, info) __MODULE_INFO_DISABLED(name)

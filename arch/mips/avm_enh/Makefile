@@ -1,7 +1,10 @@
 lib-$(CONFIG_AVM_ENHANCED) += bug_table.o
+obj-$(CONFIG_AVM_ENHANCED) += avm_watch.o
 lib-$(CONFIG_AVM_ENHANCED) += bthelper.o
-obj-$(CONFIG_AVM_ENHANCED) += avm_led.o
-lib-$(CONFIG_AVM_WP) += avm_watch.o
-obj-$(CONFIG_AVM_WP) += expression.o
-obj-y += check_cpu_features.o
-obj-$(CONFIG_AVM_YIELD) += avm_yieldconfig.o
+lib-$(CONFIG_AVM_ENHANCED) += avm_writeprotect.o
+lib-$(CONFIG_AVM_ENHANCED) += expression.o
+
+obj-$(CONFIG_AVM_ENHANCED) += check_cpu_features.o
+ifdef CONFIG_LANTIQ 
+obj-$(CONFIG_AVM_ENHANCED) += avm_cpu_temperature.o
+endif

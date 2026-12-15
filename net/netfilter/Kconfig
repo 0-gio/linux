@@ -136,6 +136,21 @@ config NF_CONNTRACK_TIMEOUT
 
 	  If unsure, say `N'.
 
+config NF_CONNTRACK_DSCPREMARK_EXT
+	bool  'Connection tracking extension for dscp remark target'
+	depends on NETFILTER_ADVANCED
+	help
+	  This option enables support for connection tracking extension
+	  for dscp remark.
+
+config NF_CONNTRACK_CHAIN_EVENTS
+	bool "Register multiple callbacks to ct events"
+	depends on NF_CONNTRACK_EVENTS
+	help
+	  Support multiple registrations.
+
+	  If unsure, say `N'.
+
 config NF_CONNTRACK_TIMESTAMP
 	bool  'Connection tracking timestamping'
 	depends on NETFILTER_ADVANCED
@@ -431,6 +446,15 @@ config NF_NAT_TFTP
 	depends on NF_CONNTRACK && NF_NAT
 	default NF_NAT && NF_CONNTRACK_TFTP
 
+config NF_NAT_TRY_NEXT_RULE
+	tristate
+	depends on NF_CONNTRACK && NF_NAT
+	default n
+	help
+	  If this option is enabled, the iptables will move on to the
+	  next rule in the chain if a unique tuple is not found for
+	  translation from the current matched rule.
+
 config NF_NAT_REDIRECT
         tristate "IPv4/IPv6 redirect support"
 	depends on NF_NAT
@@ -485,12 +509,6 @@ config NFT_META
 	  This option adds the "meta" expression that you can use to match and
 	  to set packet metainformation such as the packet mark.
 
-config NFT_NUMGEN
-	tristate "Netfilter nf_tables number generator module"
-	help
-	  This option adds the number generator expression used to perform
-	  incremental counting and random numbers bound to a upper limit.
-
 config NFT_CT
 	depends on NF_CONNTRACK
 	tristate "Netfilter nf_tables conntrack module"
@@ -498,13 +516,13 @@ config NFT_CT
 	  This option adds the "meta" expression that you can use to match
 	  connection tracking information such as the flow state.
 
-config NFT_SET_RBTREE
+config NFT_RBTREE
 	tristate "Netfilter nf_tables rbtree set module"
 	help
 	  This option adds the "rbtree" set type (Red Black tree) that is used
 	  to build interval-based sets.
 
-config NFT_SET_HASH
+config NFT_HASH
 	tristate "Netfilter nf_tables hash set module"
 	help
 	  This option adds the "hash" set type that is used to build one-way
@@ -559,12 +577,6 @@ config NFT_QUEUE
 	  This is required if you intend to use the userspace queueing
 	  infrastructure (also known as NFQUEUE) from nftables.
 
-config NFT_QUOTA
-	tristate "Netfilter nf_tables quota module"
-	help
-	  This option adds the "quota" expression that you can use to match
-	  enforce bytes quotas.
-
 config NFT_REJECT
 	default m if NETFILTER_ADVANCED=n
 	tristate "Netfilter nf_tables reject support"
@@ -585,34 +597,6 @@ config NFT_COMPAT
 	  This is required if you intend to use any of existing
 	  x_tables match/target extensions over the nf_tables
 	  framework.
-
-config NFT_HASH
-	tristate "Netfilter nf_tables hash module"
-	help
-	  This option adds the "hash" expression that you can use to perform
-	  a hash operation on registers.
-
-if NF_TABLES_NETDEV
-
-config NF_DUP_NETDEV
-	tristate "Netfilter packet duplication support"
-	help
-	  This option enables the generic packet duplication infrastructure
-	  for Netfilter.
-
-config NFT_DUP_NETDEV
-	tristate "Netfilter nf_tables netdev packet duplication support"
-	select NF_DUP_NETDEV
-	help
-	  This option enables packet duplication for the "netdev" family.
-
-config NFT_FWD_NETDEV
-	tristate "Netfilter nf_tables netdev packet forwarding support"
-	select NF_DUP_NETDEV
-	help
-	  This option enables packet forwarding for the "netdev" family.
-
-endif # NF_TABLES_NETDEV
 
 endif # NF_TABLES
 
@@ -638,14 +622,9 @@ config NETFILTER_XT_MARK
 	The target allows you to create rules in the "mangle" table which alter
 	the netfilter mark (nfmark) field associated with the packet.
 
-	Prior to routing, the nfmark can influence the routing method and can
-	also be used by other subsystems to change their behavior.
-
-config NETFILTER_XT_EXTMARK
-	tristate 'extended nfmark target and match support'
-	default m if NETFILTER_ADVANCED=n
-	---help---
-	This option adds the "EXTMARK" target and "extmark" match.
+	Prior to routing, the nfmark can influence the routing method (see
+	"Use netfilter MARK value as routing key") and can also be used by
+	other subsystems to change their behavior.
 
 config NETFILTER_XT_CONNMARK
 	tristate 'ctmark target and match support'
@@ -787,8 +766,9 @@ config NETFILTER_XT_TARGET_HMARK
 
 	The target allows you to create rules in the "raw" and "mangle" tables
 	which set the skbuff mark by means of hash calculation within a given
-	range. The nfmark can influence the routing method and can also be used
-	by other subsystems to change their behaviour.
+	range. The nfmark can influence the routing method (see "Use netfilter
+	MARK value as routing key") and can also be used by other subsystems to
+	change their behaviour.
 
 	To compile it as a module, choose M here. If unsure, say N.
 
@@ -857,15 +837,6 @@ config NETFILTER_XT_NAT
 
 	To compile it as a module, choose M here. If unsure, say N.
 
-config NETFILTER_XT_TARGET_EXTMARK
-	tristate '"EXTMARK" target support'
-	depends on NETFILTER_ADVANCED
-	select NETFILTER_XT_EXTMARK
-	---help---
-	This is a backwards-compat option for the user's convenience
-	(e.g. when running oldconfig). It selects
-	CONFIG_NETFILTER_XT_EXTMARK (combined mark/MARK module).
-
 config NETFILTER_XT_TARGET_NETMAP
 	tristate '"NETMAP" target support'
 	depends on NF_NAT
@@ -933,7 +904,7 @@ config NETFILTER_XT_TARGET_TEE
 	depends on IPV6 || IPV6=n
 	depends on !NF_CONNTRACK || NF_CONNTRACK
 	select NF_DUP_IPV4
-	select NF_DUP_IPV6 if IPV6
+	select NF_DUP_IPV6 if IP6_NF_IPTABLES != n
 	---help---
 	This option adds a "TEE" target with which a packet can be cloned and
 	this clone be rerouted to another nexthop.
@@ -1233,6 +1204,13 @@ config NETFILTER_XT_MATCH_IPCOMP
 
 	  To compile it as a module, choose M here.  If unsure, say N.
 
+config NETFILTER_XT_MATCH_ID
+	tristate '"id" match support'
+	depends on NETFILTER_ADVANCED
+	---help---
+	This option adds a `id' dummy-match, which allows you to put
+	numeric IDs into your iptables ruleset.
+
 config NETFILTER_XT_MATCH_IPRANGE
 	tristate '"iprange" address range match support'
 	depends on NETFILTER_ADVANCED
@@ -1299,15 +1277,6 @@ config NETFILTER_XT_MATCH_MARK
 	This is a backwards-compat option for the user's convenience
 	(e.g. when running oldconfig). It selects
 	CONFIG_NETFILTER_XT_MARK (combined mark/MARK module).
-
-config NETFILTER_XT_MATCH_EXTMARK
-	tristate '"extmark" match support'
-	depends on NETFILTER_ADVANCED
-	select NETFILTER_XT_EXTMARK
-	---help---
-	This is a backwards-compat option for the user's convenience
-	(e.g. when running oldconfig). It selects
-	CONFIG_NETFILTER_XT_EXTMARK (combined mark/MARK module).
 
 config NETFILTER_XT_MATCH_MULTIPORT
 	tristate '"multiport" Multiple port match support'

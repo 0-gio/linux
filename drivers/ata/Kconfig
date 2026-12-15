@@ -114,12 +114,12 @@ config SATA_AHCI_PLATFORM
 
 	  If unsure, say N.
 
-config AHCI_BRCM
-	tristate "Broadcom AHCI SATA support"
-	depends on ARCH_BRCMSTB || BMIPS_GENERIC || ARCH_BCM_NSP
+config AHCI_BRCMSTB
+	tristate "Broadcom STB AHCI SATA support"
+	depends on ARCH_BRCMSTB
 	help
 	  This option enables support for the AHCI SATA3 controller found on
-	  Broadcom SoC's.
+	  STB SoC's.
 
 	  If unsure, say N.
 
@@ -149,6 +149,14 @@ config AHCI_IMX
 
 	  If unsure, say N.
 
+config AHCI_IPQ
+	tristate "Qualcomm Atheros IPQ806X AHCI SATA support"
+	help
+	  This option enables support for the IPQ806X SoC's
+	  onboard AHCI SATA.
+
+	  If unsure, say N.
+
 config AHCI_CEVA
 	tristate "CEVA AHCI SATA support"
 	depends on OF
@@ -164,15 +172,6 @@ config AHCI_MVEBU
 	help
 	  This option enables support for the Marvebu EBU SoC's
 	  onboard AHCI SATA.
-
-	  If unsure, say N.
-
-config AHCI_OCTEON
-	tristate "Cavium Octeon Soc Serial ATA"
-	depends on SATA_AHCI_PLATFORM && CAVIUM_OCTEON_SOC
-	default y
-	help
-	  This option enables support for Cavium Octeon SoC Serial ATA.
 
 	  If unsure, say N.
 
@@ -217,14 +216,6 @@ config SATA_FSL
 	  It can be found on MPC837x and MPC8315.
 
 	  If unsure, say N.
-
-config SATA_AHCI_SEATTLE
-	tristate "AMD Seattle 6.0Gbps AHCI SATA host controller support"
-	depends on ARCH_SEATTLE
-	help
-	 This option enables support for AMD Seattle SATA host controller.
-
-	 If unsure, say N
 
 config SATA_INIC162X
 	tristate "Initio 162x SATA support (Very Experimental)"
@@ -305,7 +296,6 @@ config SATA_SX4
 
 config ATA_BMDMA
 	bool "ATA BMDMA support"
-	depends on HAS_DMA
 	default y
 	help
 	  This option adds support for SFF ATA controllers with BMDMA
@@ -330,22 +320,13 @@ config ATA_PIIX
 
 config SATA_DWC
 	tristate "DesignWare Cores SATA support"
-	depends on DMADEVICES
-	select GENERIC_PHY
+	depends on 460EX
+	select DW_DMAC
 	help
 	  This option enables support for the on-chip SATA controller of the
 	  AppliedMicro processor 460EX.
 
 	  If unsure, say N.
-
-config SATA_DWC_OLD_DMA
-	bool "Support old device trees"
-	depends on SATA_DWC
-	select DW_DMAC_CORE
-	default y if 460EX
-	help
-	  This option enables support for old device trees without the
-	  "dmas" property.
 
 config SATA_DWC_DEBUG
 	bool "Debugging driver version"
@@ -361,7 +342,6 @@ config SATA_DWC_VDEBUG
 
 config SATA_HIGHBANK
 	tristate "Calxeda Highbank SATA support"
-	depends on HAS_DMA
 	depends on ARCH_HIGHBANK || COMPILE_TEST
 	help
 	  This option enables support for the Calxeda Highbank SoC's
@@ -371,7 +351,6 @@ config SATA_HIGHBANK
 
 config SATA_MV
 	tristate "Marvell SATA support"
-	depends on HAS_DMA
 	depends on PCI || ARCH_DOVE || ARCH_MV78XX0 || \
 		   ARCH_MVEBU || ARCH_ORION5X || COMPILE_TEST
 	select GENERIC_PHY
@@ -400,7 +379,7 @@ config SATA_PROMISE
 
 config SATA_RCAR
 	tristate "Renesas R-Car SATA support"
-	depends on ARCH_RENESAS || COMPILE_TEST
+	depends on ARCH_SHMOBILE || COMPILE_TEST
 	help
 	  This option enables support for Renesas R-Car Serial ATA.
 

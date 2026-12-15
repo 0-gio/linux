@@ -40,12 +40,11 @@ struct kmem_cache *kmem_cache;
  * Set of flags that will prevent slab merging
  */
 #define SLAB_NEVER_MERGE (SLAB_RED_ZONE | SLAB_POISON | \
-		SLAB_STORE_USER | SLAB_STORE_USER_LITE | \
+			  SLAB_STORE_USER | SLAB_STORE_USER_LITE | \
 		SLAB_TRACE | SLAB_DESTROY_BY_RCU | SLAB_NOLEAKTRACE | \
-		SLAB_FAILSLAB | SLAB_KASAN)
+		SLAB_FAILSLAB)
 
-#define SLAB_MERGE_SAME (SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | \
-			 SLAB_NOTRACK | SLAB_ACCOUNT)
+#define SLAB_MERGE_SAME (SLAB_RECLAIM_ACCOUNT | SLAB_CACHE_DMA | SLAB_NOTRACK)
 
 /*
  * Merge control. If this is set then no merging of slab caches will occur.
@@ -116,12 +115,8 @@ void __kmem_cache_free_bulk(struct kmem_cache *s, size_t nr, void **p)
 {
 	size_t i;
 
-	for (i = 0; i < nr; i++) {
-		if (s)
-			kmem_cache_free(s, p[i]);
-		else
-			kfree(p[i]);
-	}
+	for (i = 0; i < nr; i++)
+		kmem_cache_free(s, p[i]);
 }
 
 int __kmem_cache_alloc_bulk(struct kmem_cache *s, gfp_t flags, size_t nr,
@@ -139,7 +134,7 @@ int __kmem_cache_alloc_bulk(struct kmem_cache *s, gfp_t flags, size_t nr,
 	return i;
 }
 
-#if defined(CONFIG_MEMCG) && !defined(CONFIG_SLOB)
+#ifdef CONFIG_MEMCG_KMEM
 void slab_init_memcg_params(struct kmem_cache *s)
 {
 	s->memcg_params.is_root_cache = true;
@@ -232,7 +227,7 @@ static inline int init_memcg_params(struct kmem_cache *s,
 static inline void destroy_memcg_params(struct kmem_cache *s)
 {
 }
-#endif /* CONFIG_MEMCG && !CONFIG_SLOB */
+#endif /* CONFIG_MEMCG_KMEM */
 
 /*
  * Find a mergeable slab cache
@@ -262,7 +257,7 @@ struct kmem_cache *find_mergeable(size_t size, size_t align,
 {
 	struct kmem_cache *s;
 
-	if (slab_nomerge)
+	if (slab_nomerge || (flags & SLAB_NEVER_MERGE))
 		return NULL;
 
 	if (ctor)
@@ -272,9 +267,6 @@ struct kmem_cache *find_mergeable(size_t size, size_t align,
 	align = calculate_alignment(flags, align, size);
 	size = ALIGN(size, align);
 	flags = kmem_cache_flags(size, flags, name, NULL);
-
-	if (flags & SLAB_NEVER_MERGE)
-		return NULL;
 
 	list_for_each_entry_reverse(s, &slab_caches, list) {
 		if (slab_unmergeable(s))
@@ -452,7 +444,7 @@ out_unlock:
 			panic("kmem_cache_create: Failed to create slab '%s'. Error %d\n",
 				name, err);
 		else {
-			pr_warn("kmem_cache_create(%s) failed with error %d\n",
+			printk(KERN_WARNING "kmem_cache_create(%s) failed with error %d",
 				name, err);
 			dump_stack();
 		}
@@ -491,7 +483,7 @@ static void release_caches(struct list_head *release, bool need_rcu_barrier)
 	}
 }
 
-#if defined(CONFIG_MEMCG) && !defined(CONFIG_SLOB)
+#ifdef CONFIG_MEMCG_KMEM
 /*
  * memcg_create_kmem_cache - Create a cache for a memory cgroup.
  * @memcg: The memory cgroup the new cache is for.
@@ -517,10 +509,10 @@ void memcg_create_kmem_cache(struct mem_cgroup *memcg,
 	mutex_lock(&slab_mutex);
 
 	/*
-	 * The memory cgroup could have been offlined while the cache
+	 * The memory cgroup could have been deactivated while the cache
 	 * creation work was pending.
 	 */
-	if (memcg->kmem_state != KMEM_ONLINE)
+	if (!memcg_kmem_is_active(memcg))
 		goto out_unlock;
 
 	idx = memcg_cache_id(memcg);
@@ -543,8 +535,8 @@ void memcg_create_kmem_cache(struct mem_cgroup *memcg,
 
 	s = create_cache(cache_name, root_cache->object_size,
 			 root_cache->size, root_cache->align,
-			 root_cache->flags & CACHE_CREATE_MASK,
-			 root_cache->ctor, memcg, root_cache);
+			 root_cache->flags, root_cache->ctor,
+			 memcg, root_cache);
 	/*
 	 * If we could not create a memcg cache, do not complain, because
 	 * that's not critical at all as we can always proceed with the root
@@ -583,29 +575,6 @@ void memcg_deactivate_kmem_caches(struct mem_cgroup *memcg)
 	get_online_cpus();
 	get_online_mems();
 
-#ifdef CONFIG_SLUB
-	/*
-	 * In case of SLUB, we need to disable empty slab caching to
-	 * avoid pinning the offline memory cgroup by freeable kmem
-	 * pages charged to it. SLAB doesn't need this, as it
-	 * periodically purges unused slabs.
-	 */
-	mutex_lock(&slab_mutex);
-	list_for_each_entry(s, &slab_caches, list) {
-		c = is_root_cache(s) ? cache_from_memcg_idx(s, idx) : NULL;
-		if (c) {
-			c->cpu_partial = 0;
-			c->min_partial = 0;
-		}
-	}
-	mutex_unlock(&slab_mutex);
-	/*
-	 * kmem_cache->cpu_partial is checked locklessly (see
-	 * put_cpu_partial()). Make sure the change is visible.
-	 */
-	synchronize_sched();
-#endif
-
 	mutex_lock(&slab_mutex);
 	list_for_each_entry(s, &slab_caches, list) {
 		if (!is_root_cache(s))
@@ -617,7 +586,7 @@ void memcg_deactivate_kmem_caches(struct mem_cgroup *memcg)
 		if (!c)
 			continue;
 
-		__kmem_cache_shrink(c);
+		__kmem_cache_shrink(c, true);
 		arr->entries[idx] = NULL;
 	}
 	mutex_unlock(&slab_mutex);
@@ -726,11 +695,10 @@ static inline int shutdown_memcg_caches(struct kmem_cache *s,
 {
 	return 0;
 }
-#endif /* CONFIG_MEMCG && !CONFIG_SLOB */
+#endif /* CONFIG_MEMCG_KMEM */
 
 void slab_kmem_cache_release(struct kmem_cache *s)
 {
-	__kmem_cache_release(s);
 	destroy_memcg_params(s);
 	kfree_const(s->name);
 	kmem_cache_free(kmem_cache, s);
@@ -748,7 +716,6 @@ void kmem_cache_destroy(struct kmem_cache *s)
 	get_online_cpus();
 	get_online_mems();
 
-	kasan_cache_destroy(s);
 	mutex_lock(&slab_mutex);
 
 	s->refcount--;
@@ -760,8 +727,8 @@ void kmem_cache_destroy(struct kmem_cache *s)
 		err = shutdown_cache(s, &release, &need_rcu_barrier);
 
 	if (err) {
-		pr_err("kmem_cache_destroy %s: Slab cache still has objects\n",
-		       s->name);
+		pr_err("kmem_cache_destroy %s: "
+		       "Slab cache still has objects\n", s->name);
 		dump_stack();
 	}
 out_unlock:
@@ -787,8 +754,7 @@ int kmem_cache_shrink(struct kmem_cache *cachep)
 
 	get_online_cpus();
 	get_online_mems();
-	kasan_cache_shrink(cachep);
-	ret = __kmem_cache_shrink(cachep);
+	ret = __kmem_cache_shrink(cachep, false);
 	put_online_mems();
 	put_online_cpus();
 	return ret;
@@ -890,18 +856,18 @@ struct kmem_cache *kmalloc_slab(size_t size, gfp_t flags)
 {
 	int index;
 
+	if (unlikely(size > KMALLOC_MAX_SIZE)) {
+		WARN_ON_ONCE(!(flags & __GFP_NOWARN));
+		return NULL;
+	}
+
 	if (size <= 192) {
 		if (!size)
 			return ZERO_SIZE_PTR;
 
 		index = size_index[size_index_elem(size)];
-	} else {
-		if (unlikely(size > KMALLOC_MAX_CACHE_SIZE)) {
-			WARN_ON(1);
-			return NULL;
-		}
+	} else
 		index = fls(size - 1);
-	}
 
 #ifdef CONFIG_ZONE_DMA
 	if (unlikely((flags & GFP_DMA)))
@@ -1038,86 +1004,34 @@ void __init create_kmalloc_caches(unsigned long flags)
  * To avoid unnecessary overhead, we pass through large allocation requests
  * directly to the page allocator. We use __GFP_COMP, because we will need to
  * know the allocation order to free the pages properly in kfree.
- *
- * avm: use as inline to force __RET_IP__ before kmalloc_order_trace
  */
-static inline void *__kmalloc_order(size_t size, gfp_t flags, unsigned int order)
+void *kmalloc_order(size_t size, gfp_t flags, unsigned int order)
 {
 	void *ret;
 	struct page *page;
 
 	flags |= __GFP_COMP;
-	page = alloc_pages(flags, order);
+	page = alloc_kmem_pages(flags, order);
 	ret = page ? page_address(page) : NULL;
+#if defined(CONFIG_AVM_PAGE_TRACE)
+	if (likely(page))
+		avm_set_page_current_pc(page, _RET_IP_);
+#endif
 	kmemleak_alloc(ret, size, 1, flags);
-	kasan_kmalloc_large(ret, size, flags);
+	kasan_kmalloc_large(ret, size);
 	return ret;
-}
-
-/*
- */
-void *kmalloc_order(size_t size, gfp_t flags, unsigned int order)
-{
-	return __kmalloc_order(size, flags, order);
 }
 EXPORT_SYMBOL(kmalloc_order);
 
 #ifdef CONFIG_TRACING
 void *kmalloc_order_trace(size_t size, gfp_t flags, unsigned int order)
 {
-	void *ret = __kmalloc_order(size, flags, order);
+	void *ret = kmalloc_order(size, flags, order);
 	trace_kmalloc(_RET_IP_, ret, size, PAGE_SIZE << order, flags);
 	return ret;
 }
 EXPORT_SYMBOL(kmalloc_order_trace);
 #endif
-
-#ifdef CONFIG_SLAB_FREELIST_RANDOM
-/* Randomize a generic freelist */
-static void freelist_randomize(struct rnd_state *state, unsigned int *list,
-			size_t count)
-{
-	size_t i;
-	unsigned int rand;
-
-	for (i = 0; i < count; i++)
-		list[i] = i;
-
-	/* Fisher-Yates shuffle */
-	for (i = count - 1; i > 0; i--) {
-		rand = prandom_u32_state(state);
-		rand %= (i + 1);
-		swap(list[i], list[rand]);
-	}
-}
-
-/* Create a random sequence per cache */
-int cache_random_seq_create(struct kmem_cache *cachep, unsigned int count,
-				    gfp_t gfp)
-{
-	struct rnd_state state;
-
-	if (count < 2 || cachep->random_seq)
-		return 0;
-
-	cachep->random_seq = kcalloc(count, sizeof(unsigned int), gfp);
-	if (!cachep->random_seq)
-		return -ENOMEM;
-
-	/* Get best entropy at this stage of boot */
-	prandom_seed_state(&state, get_random_long());
-
-	freelist_randomize(&state, cachep->random_seq, count);
-	return 0;
-}
-
-/* Destroy the per-cache random freelist sequence */
-void cache_random_seq_destroy(struct kmem_cache *cachep)
-{
-	kfree(cachep->random_seq);
-	cachep->random_seq = NULL;
-}
-#endif /* CONFIG_SLAB_FREELIST_RANDOM */
 
 #ifdef CONFIG_SLABINFO
 
@@ -1138,11 +1052,13 @@ static void print_slabinfo_header(struct seq_file *m)
 #else
 	seq_puts(m, "slabinfo - version: 2.1\n");
 #endif
-	seq_puts(m, "# name            <active_objs> <num_objs> <objsize> <objperslab> <pagesperslab>");
+	seq_puts(m, "# name            <active_objs> <num_objs> <objsize> "
+		 "<objperslab> <pagesperslab>");
 	seq_puts(m, " : tunables <limit> <batchcount> <sharedfactor>");
 	seq_puts(m, " : slabdata <active_slabs> <num_slabs> <sharedavail>");
 #ifdef CONFIG_DEBUG_SLAB
-	seq_puts(m, " : globalstat <listallocs> <maxobjs> <grown> <reaped> <error> <maxfreeable> <nodeallocs> <remotefrees> <alienoverflow>");
+	seq_puts(m, " : globalstat <listallocs> <maxobjs> <grown> <reaped> "
+		 "<error> <maxfreeable> <nodeallocs> <remotefrees> <alienoverflow>");
 	seq_puts(m, " : cpustat <allochit> <allocmiss> <freehit> <freemiss>");
 #endif
 	seq_putc(m, '\n');
@@ -1185,25 +1101,6 @@ memcg_accumulate_slabinfo(struct kmem_cache *s, struct slabinfo *info)
 	}
 }
 
-#if defined(CONFIG_SLUB_AVM_ALLOC_LIST)
-/**
- * @brief
- * deliver active objects for kmem_cache-pool s
- * @param s	cachepool
- * @return active_objs
- */
-unsigned int kmem_cache_active_objects(struct kmem_cache *s)
-{
-	struct slabinfo sinfo;
-
-	memset(&sinfo, 0, sizeof(sinfo));
-	get_slabinfo(s, &sinfo);
-
-	memcg_accumulate_slabinfo(s, &sinfo);
-	return sinfo.active_objs;
-}
-#endif/*--- #if defined(CONFIG_SLUB_AVM_ALLOC_LIST) ---*/
-
 static void cache_show(struct kmem_cache *s, struct seq_file *m)
 {
 	struct slabinfo sinfo;
@@ -1236,7 +1133,7 @@ static int slab_show(struct seq_file *m, void *p)
 	return 0;
 }
 
-#if defined(CONFIG_MEMCG) && !defined(CONFIG_SLOB)
+#ifdef CONFIG_MEMCG_KMEM
 int memcg_slab_show(struct seq_file *m, void *p)
 {
 	struct kmem_cache *s = list_entry(p, struct kmem_cache, list);
@@ -1302,7 +1199,7 @@ static __always_inline void *__do_krealloc(const void *p, size_t new_size,
 		ks = ksize(p);
 
 	if (ks >= new_size) {
-		kasan_krealloc((void *)p, new_size, flags);
+		kasan_krealloc((void *)p, new_size);
 		return (void *)p;
 	}
 
@@ -1404,7 +1301,7 @@ static char *human_time(char *buf, int len, unsigned long secs)
 	secs /= 60;
 	minutes = secs % 60;
 	secs /= 60;
-	hours	= secs % 24;
+	hours = secs % 24;
 	if (hours) {
 		snprintf(buf, len, "%lu h %2lu min %2lu s", hours, minutes,
 			 seconds);
@@ -1441,28 +1338,35 @@ static void show_cache_toplist(struct kmem_cache *cachep, struct seq_file *m,
 
 	cache_avm_topalloc_list(toplist, cachep, 0);
 	if ((toplist->sum_count == 0) ||
-	    ((toplist->sum_count * cachep->object_size) < threshsize))
+	    ((toplist->sum_count * cachep->object_size) < threshsize)) {
 		return;
-
-	local_print(m, "%s: %5lu KiB (%lu)\n", cachep->name,
-		    (cachep->object_size * toplist->sum_count) >> 10,
-		    toplist->sum_count);
-	for (i = 0; i < toplist->entries; i++) {
+	}
+	for (i = 0; i < ARRAY_SIZE(toplist->entry); i++) {
 		struct _slab_avm_alloc_entry *p = &toplist->entry[i];
 		unsigned long long avg = p->sum_time;
 
-		if ((p->count * cachep->object_size) > threshsize / ARRAY_SIZE(toplist->entry)) {
+		if ((i == 0) ||
+		    (p->count * cachep->object_size) > threshsize / 4) {
+			if (i == 0) {
+				local_print(m, "%s: %5lu KiB\n", cachep->name,
+					    (cachep->object_size * toplist->sum_count) >> 10);
+			}
 			do_div(avg, (p->count * HZ));
 			local_print(m, " \t%6u entries (%5u KiB - avg-time %s) %pS\n",
-				    p->count,
-				    (cachep->object_size * p->count) >> 10,
+				p->count,
+				(cachep->object_size * p->count) >> 10,
 				    human_time(tmp, sizeof(tmp), (unsigned long)avg),
-				    (void *)p->caller);
+				(void *)p->caller);
+		} else {
+			break;
 		}
 	}
-	if (toplist->ignored && toplist->entries)
-		local_print(m, "... but %d callers ignored (too much different callers)\n",
-			    toplist->ignored);
+	if (toplist->ignored) {
+		if (i) {
+			local_print(m, "... but %d callers ignored (too much different callers)\n",
+				toplist->ignored);
+		}
+	}
 }
 /**
  * @brief show all memory-usage-caller
@@ -1472,7 +1376,7 @@ static void show_cache_toplist(struct kmem_cache *cachep, struct seq_file *m,
  */
 static void proc_show_slab_allocator(struct seq_file *m,
 				     struct _slab_avm_topalloclist *ptoplist,
-				     unsigned long threshsize)
+					  unsigned long threshsize)
 {
 	struct kmem_cache *cachep = NULL;
 	struct slabinfo sinfo;
@@ -1581,12 +1485,12 @@ static void lproc_slab_allocators(struct seq_file *m, void *priv __maybe_unused)
 	ptoplist = kzalloc(sizeof(struct _slab_avm_topalloclist), GFP_KERNEL);
 	if (ptoplist == NULL) {
 		return;
-	}
-	mutex_lock(&slab_mutex);
+		}
+		mutex_lock(&slab_mutex);
 	proc_show_slab_allocator(m, ptoplist, 0);
-	mutex_unlock(&slab_mutex);
+		mutex_unlock(&slab_mutex);
 	kfree(ptoplist);
-}
+	}
 
 
 /**
@@ -1601,7 +1505,7 @@ static void slab_allocator_on(unsigned long data __maybe_unused)
 static DEFINE_TIMER(slab_allocator_timer, slab_allocator_on, 0, 0);
 /**
  * @brief install /proc/slab_allocators
- * return 0
+ * return 0 
  */
 int __init avm_proc_slaballocator(void)
 {
