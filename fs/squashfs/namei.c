@@ -1,22 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Squashfs - a compressed read only filesystem for Linux
  *
  * Copyright (c) 2002, 2003, 2004, 2005, 2006, 2007, 2008
  * Phillip Lougher <phillip@squashfs.org.uk>
- *
- * This program is free software; you can redistribute it and/or
- * modify it under the terms of the GNU General Public License
- * as published by the Free Software Foundation; either version 2,
- * or (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
  *
  * namei.c
  */
@@ -103,7 +90,7 @@ static int get_dir_index_using_name(struct super_block *sb,
 			break;
 
 
-		size = squash_le32_to_cpu(index->size) + 1;
+		size = le32_to_cpu(index->size) + 1;
 		if (size > SQUASHFS_NAME_LEN)
 			break;
 
@@ -117,8 +104,8 @@ static int get_dir_index_using_name(struct super_block *sb,
 		if (strcmp(index->name, str) > 0)
 			break;
 
-		length = squash_le32_to_cpu(index->index);
-		*next_block = squash_le32_to_cpu(index->start_block) +
+		length = le32_to_cpu(index->index);
+		*next_block = le32_to_cpu(index->start_block) +
 					msblk->directory_table;
 	}
 
@@ -179,7 +166,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 
 		length += sizeof(dirh);
 
-		dir_count = squash_le32_to_cpu(dirh.count) + 1;
+		dir_count = le32_to_cpu(dirh.count) + 1;
 
 		if (dir_count > SQUASHFS_DIR_COUNT)
 			goto data_error;
@@ -193,7 +180,7 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 			if (err < 0)
 				goto read_failure;
 
-			size = squash_le16_to_cpu(dire->size) + 1;
+			size = le16_to_cpu(dire->size) + 1;
 
 			/* size should never be larger than SQUASHFS_NAME_LEN */
 			if (size > SQUASHFS_NAME_LEN)
@@ -212,10 +199,10 @@ static struct dentry *squashfs_lookup(struct inode *dir, struct dentry *dentry,
 			if (len == size && !strncmp(name, dire->name, len)) {
 				unsigned int blk, off, ino_num;
 				long long ino;
-				blk = squash_le32_to_cpu(dirh.start_block);
-				off = squash_le16_to_cpu(dire->offset);
-				ino_num = squash_le32_to_cpu(dirh.inode_number) +
-					(short) squash_le16_to_cpu(dire->inode_number);
+				blk = le32_to_cpu(dirh.start_block);
+				off = le16_to_cpu(dire->offset);
+				ino_num = le32_to_cpu(dirh.inode_number) +
+					(short) le16_to_cpu(dire->inode_number);
 				ino = SQUASHFS_MKINODE(blk, off);
 
 				TRACE("calling squashfs_iget for directory "
@@ -247,6 +234,5 @@ failed:
 
 const struct inode_operations squashfs_dir_inode_ops = {
 	.lookup = squashfs_lookup,
-	.getxattr = generic_getxattr,
 	.listxattr = squashfs_listxattr
 };

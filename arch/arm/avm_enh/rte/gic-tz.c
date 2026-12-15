@@ -62,7 +62,8 @@ void rte_gicc_write(uint32_t offset, uint32_t data)
 			__asmeq("%2", "r2")
 			".arch_extension sec\n"
 			"smc	#0	@ switch to secure world\n"
-			: "=r" (r0), "=r" (r1), "=r" (r2) : "r" (r0), "r" (r1), "r" (r2) : "r3", "cc"
+			: "=r" (r0), "=r" (r1), "=r" (r2) : "r" (r0),
+			"r" (r1), "r" (r2) : "r3", "cc"
 			);
 }
 
@@ -78,6 +79,7 @@ void rte_gicd_write(uint32_t offset, uint32_t data)
 			__asmeq("%2", "r2")
 			".arch_extension sec\n"
 			"smc	#0	@ switch to secure world\n"
-			: "=r" (r0), "=r" (r1), "=r" (r2) : "r" (r0), "r" (r1), "r" (r2) : "r3", "cc"
+			: "=r" (r0), "=r" (r1), "=r" (r2) : "r" (r0),
+			"r" (r1), "r" (r2) : "r3", "cc"
 			);
 }

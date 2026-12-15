@@ -11,6 +11,7 @@
 #include <linux/blkdev.h>
 
 #include <asm/prom.h>
+#include <asm/setup.h>
 
 #include <avm/enh/fw_info.h>
 
@@ -90,19 +91,6 @@ void print_env(char **myenv)
 	}
 }
 
-#if defined(CONFIG_MIPS)
-void print_cmdline(int argc, char **argv)
-{
-
-	int i = 0;
-
-	PROM_PRINTK("argc=%d argv=%p\n", argc, argv);
-	for (i = 0; i < argc; i++) {
-		PROM_PRINTK("[%d]: %s\n", i, argv[i]);
-	}
-}
-#include <asm/bootinfo.h>
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
 #endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
 
 void __init env_init(int *fw_arg2, enum _env_location env_location)
@@ -128,9 +116,6 @@ void __init env_init(int *fw_arg2, enum _env_location env_location)
 
 #if defined(DEBUG_PROM_INIT)
 		print_env((char **)_prom_envp);
-#if defined(CONFIG_MIPS)
-		print_cmdline(fw_arg0, (char **)fw_arg1);
-#endif /*--- #if defined(CONFIG_MIPS) ---*/
 #endif /*--- #if defined(DEBUG_PROM_INIT) ---*/
 
 		PROM_PRINTK("[prom_init] 0\n");

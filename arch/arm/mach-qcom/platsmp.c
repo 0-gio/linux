@@ -1,12 +1,9 @@
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  *  Copyright (C) 2002 ARM Ltd.
  *  All Rights Reserved
  *  Copyright (c) 2010, Code Aurora Forum. All rights reserved.
  *  Copyright (c) 2014 The Linux Foundation. All rights reserved.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 2 as
- * published by the Free Software Foundation.
  */
 
 #include <linux/init.h>
@@ -46,23 +43,12 @@
 
 extern void secondary_startup_arm(void);
 
-static DEFINE_SPINLOCK(boot_lock);
-
 #ifdef CONFIG_HOTPLUG_CPU
 static void qcom_cpu_die(unsigned int cpu)
 {
 	wfi();
 }
 #endif
-
-static void qcom_secondary_init(unsigned int cpu)
-{
-	/*
-	 * Synchronise with the boot thread.
-	 */
-	spin_lock(&boot_lock);
-	spin_unlock(&boot_lock);
-}
 
 static inline void a53ss_unclamp_cpu(void __iomem *reg)
 {
@@ -171,53 +157,6 @@ static int scss_release_secondary(unsigned int cpu)
 	mb();
 	iounmap(base);
 
-	return 0;
-}
-
-static int a7ss_release_secondary(unsigned int cpu)
-{
-	struct device_node *node;
-	void __iomem *base;
-	struct resource res;
-
-	node = of_find_compatible_node(NULL, NULL, "qcom,arm-cortex-a7acc");
-	if (!node) {
-		pr_err("%s: can't find node\n", __func__);
-		return -ENXIO;
-	}
-
-	if (of_address_to_resource(node, 0, &res)) {
-		of_node_put(node);
-		return -ENXIO;
-	}
-
-	res.start += cpu * 0x10000;
-
-	base = ioremap(res.start, 0x1000);
-	of_node_put(node);
-
-	if (!base)
-		return -ENOMEM;
-
-	/* Enable Clamp signal and assert core reset */
-	writel_relaxed(0x00000033, base + 0x04);
-	mb(); /* barrier */
-
-	/* Set GDHS and delay counter */
-	writel_relaxed(0x20000001, base + 0x14);
-	mb(); /* barrier */
-
-	udelay(2);
-
-	/* Enable Core memory HS */
-	writel_relaxed(0x00020008, base + 0x04);
-	mb(); /* barrier */
-
-	/* Report that the CPU is powered up */
-	writel_relaxed(0x00020088, base + 0x04);
-	mb(); /* barrier */
-
-	iounmap(base);
 	return 0;
 }
 
@@ -413,23 +352,11 @@ static int qcom_boot_secondary(unsigned int cpu, int (*func)(unsigned int))
 	}
 
 	/*
-	 * set synchronisation state between this boot processor
-	 * and the secondary one
-	 */
-	spin_lock(&boot_lock);
-
-	/*
 	 * Send the secondary CPU a soft interrupt, thereby causing
 	 * the boot monitor to read the system wide flags register,
 	 * and branch to the address found there.
 	 */
 	arch_send_wakeup_ipi_mask(cpumask_of(cpu));
-
-	/*
-	 * now the secondary core is starting up let it run its
-	 * calibrations, then wait for it to finish
-	 */
-	spin_unlock(&boot_lock);
 
 	return ret;
 }
@@ -442,11 +369,6 @@ static int a53ss_boot_secondary(unsigned int cpu, struct task_struct *idle)
 static int msm8660_boot_secondary(unsigned int cpu, struct task_struct *idle)
 {
 	return qcom_boot_secondary(cpu, scss_release_secondary);
-}
-
-static int a7ss_boot_secondary(unsigned int cpu, struct task_struct *idle)
-{
-	return qcom_boot_secondary(cpu, a7ss_release_secondary);
 }
 
 static int kpssv1_boot_secondary(unsigned int cpu, struct task_struct *idle)
@@ -474,9 +396,8 @@ static void __init qcom_smp_prepare_cpus(unsigned int max_cpus)
 	}
 }
 
-static struct smp_operations smp_a53ss_ops __initdata = {
+static const struct smp_operations smp_a53ss_ops __initconst = {
 	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
-	.smp_secondary_init	= qcom_secondary_init,
 	.smp_boot_secondary	= a53ss_boot_secondary,
 #ifdef CONFIG_HOTPLUG_CPU
 	.cpu_die		= qcom_cpu_die,
@@ -484,9 +405,8 @@ static struct smp_operations smp_a53ss_ops __initdata = {
 };
 CPU_METHOD_OF_DECLARE(qcom_smp_a53ss, "qcom,arm-cortex-acc", &smp_a53ss_ops);
 
-static struct smp_operations smp_msm8660_ops __initdata = {
+static const struct smp_operations smp_msm8660_ops __initconst = {
 	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
-	.smp_secondary_init	= qcom_secondary_init,
 	.smp_boot_secondary	= msm8660_boot_secondary,
 #ifdef CONFIG_HOTPLUG_CPU
 	.cpu_die		= qcom_cpu_die,
@@ -494,9 +414,8 @@ static struct smp_operations smp_msm8660_ops __initdata = {
 };
 CPU_METHOD_OF_DECLARE(qcom_smp, "qcom,gcc-msm8660", &smp_msm8660_ops);
 
-static struct smp_operations qcom_smp_kpssv1_ops __initdata = {
+static const struct smp_operations qcom_smp_kpssv1_ops __initconst = {
 	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
-	.smp_secondary_init	= qcom_secondary_init,
 	.smp_boot_secondary	= kpssv1_boot_secondary,
 #ifdef CONFIG_HOTPLUG_CPU
 	.cpu_die		= qcom_cpu_die,
@@ -504,22 +423,11 @@ static struct smp_operations qcom_smp_kpssv1_ops __initdata = {
 };
 CPU_METHOD_OF_DECLARE(qcom_smp_kpssv1, "qcom,kpss-acc-v1", &qcom_smp_kpssv1_ops);
 
-static struct smp_operations qcom_smp_kpssv2_ops __initdata = {
+static const struct smp_operations qcom_smp_kpssv2_ops __initconst = {
 	.smp_prepare_cpus	= qcom_smp_prepare_cpus,
-	.smp_secondary_init	= qcom_secondary_init,
 	.smp_boot_secondary	= kpssv2_boot_secondary,
 #ifdef CONFIG_HOTPLUG_CPU
 	.cpu_die		= qcom_cpu_die,
 #endif
 };
 CPU_METHOD_OF_DECLARE(qcom_smp_kpssv2, "qcom,kpss-acc-v2", &qcom_smp_kpssv2_ops);
-
-static struct smp_operations qcom_smp_a7ss_ops __initdata = {
-	.smp_prepare_cpus       = qcom_smp_prepare_cpus,
-	.smp_secondary_init     = qcom_secondary_init,
-	.smp_boot_secondary     = a7ss_boot_secondary,
-#ifdef CONFIG_HOTPLUG_CPU
-	.cpu_die                = qcom_cpu_die,
-#endif
-};
-CPU_METHOD_OF_DECLARE(qcom_smp_a7ss, "qcom,arm-cortex-a7acc", &qcom_smp_a7ss_ops);

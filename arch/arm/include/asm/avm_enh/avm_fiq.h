@@ -1,21 +1,4 @@
-/*
- *
- *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
- *
- *   This program is free software; you can redistribute it and/or modify
- *   it under the terms of the GNU General Public License as published by
- *   the Free Software Foundation; either version 2 of the License, or
- *   (at your option) any later version.
- *
- *   This program is distributed in the hope that it will be useful,
- *   but WITHOUT ANY WARRANTY; without even the implied warranty of
- *   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- *   GNU General Public License for more details.
- *
- *   You should have received a copy of the GNU General Public License
- *   along with this program; if not, write to the Free Software
- *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
- */
+// SPDX-License-Identifier: GPL-2.0+
 
 #ifndef _AVM_FIQ_H_
 #define _AVM_FIQ_H_
@@ -34,15 +17,15 @@
 #define READ_PRIO_FROM_CSPR(flags)	((flags & PSR_r) >> 6)
 #define WRITE_PRIO_TO_CSPR(flags)	((flags & 0xF0) << 6)
 #define CLEAR_PSR_r(flags)		(flags & ~PSR_r)
-#define READ_PRIO_FROM_CSPR_v7(flags)	((flags & PSR_r_v7) >> 16)
-#define WRITE_PRIO_TO_CSPR_v7(flags)	((flags & 0xF0) << 16)
-#define CLEAR_PSR_r_v7(flags)		(flags & ~PSR_r_v7)
 
 #include <linux/irqreturn.h>
 #include <linux/threads.h>
 #include <linux/percpu.h>
 
-extern void avm_mask_all_fiqs_down(unsigned int fiq_prio, unsigned long *restore_PMR, unsigned long flags);
+struct avm_fiq_registration_entry_t *
+avm_fiq_get_registration_by_name(const char *name, int cpu);
+extern void avm_mask_all_fiqs_down(unsigned int fiq_prio, unsigned long *restore_PMR,
+				    unsigned long flags);
 extern void avm_unmask_all_fiqs_up(unsigned long restore_PMR, unsigned long flags);
 extern void avm_bust_mask(unsigned int mask, unsigned long flags);
 
@@ -56,7 +39,7 @@ DECLARE_PER_CPU(unsigned int, spurious_count);
  */
 #define AVM_CHANGE_MODE(_mode)						\
 	do {								\
-	asm volatile( 							\
+		asm volatile(						\
 			"nop					\n"	\
 			"nop					\n"	\
 			"nop					\n"	\
@@ -80,7 +63,7 @@ DECLARE_PER_CPU(unsigned int, spurious_count);
 			:						\
 			: [mode] "n"(_mode)				\
 			: "memory", "cc", "r0"				\
-			);						\
+		);							\
 	} while (0)
 
 /*
@@ -161,13 +144,8 @@ static inline void avm_raw_local_fiq_and_iq_restore(unsigned long flags)
  */
 static inline void avm_arch_local_fiq_restore(unsigned long flags)
 {
-#ifndef CONFIG_ARCH_IPQ5018
-	unsigned long avm_rte_prio = READ_PRIO_FROM_CSPR_v7(flags);
-	unsigned long real_flags = CLEAR_PSR_r_v7(flags);
-#else
 	unsigned long avm_rte_prio = READ_PRIO_FROM_CSPR(flags);
 	unsigned long real_flags = CLEAR_PSR_r(flags);
-#endif
 	/*
 	 * At this point we do not need to remember the current I&F status.
 	 *
@@ -208,11 +186,7 @@ static inline unsigned long avm_arch_local_fiq_and_iq_save(void)
 	 */
 	avm_raw_local_fiq_and_iq_restore(flags | PSR_I_BIT);
 
-#ifndef CONFIG_ARCH_IPQ5018
-	return CLEAR_PSR_r_v7(flags) | WRITE_PRIO_TO_CSPR_v7(restore_PMR);
-#else
 	return CLEAR_PSR_r(flags) | WRITE_PRIO_TO_CSPR(restore_PMR);
-#endif
 }
 
 /**

@@ -1,4 +1,5 @@
-/* Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
+/*
+ * Copyright (c) 2015-2016, 2020 The Linux Foundation. All rights reserved.
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -70,17 +71,19 @@ static void skbuff_debugobj_get_stack(void **ret)
 	struct skbuff_debugobj_walking w = {0, ret};
 	void *p = &w;
 
-	frame.fp = (unsigned long)__builtin_frame_address(0);
-	frame.sp = current_sp;
-
 #ifdef CONFIG_ARM
+	frame.fp = (unsigned long)__builtin_frame_address(0);
 	frame.lr = (unsigned long)__builtin_return_address(0);
+	frame.sp = current_sp;
+	frame.pc = (unsigned long)skbuff_debugobj_get_stack;
 #endif
 
-	frame.pc = (unsigned long)skbuff_debugobj_get_stack;
-
+#ifdef CONFIG_ARM64
+	start_backtrace(&frame, (unsigned long)__builtin_frame_address(0), (unsigned long)skbuff_debugobj_get_stack);
+	walk_stackframe(current, &frame, skbuff_debugobj_walkstack, p);
+#else
 	walk_stackframe(&frame, skbuff_debugobj_walkstack, p);
-
+#endif
 	ret[w.pos] = NULL;
 }
 #else
@@ -140,7 +143,7 @@ EXPORT_SYMBOL(skbuff_debugobj_print_skb);
  *	Called when an error is detected in the state machine for
  *	the objects
  */
-static int skbuff_debugobj_fixup(void *addr, enum debug_obj_state state)
+static bool skbuff_debugobj_fixup(void *addr, enum debug_obj_state state)
 {
 	struct sk_buff *skb = (struct sk_buff *)addr;
 	ftrace_dump(DUMP_ALL);
@@ -148,7 +151,7 @@ static int skbuff_debugobj_fixup(void *addr, enum debug_obj_state state)
 	     state, skb, skb->sum, skbuff_debugobj_sum(skb));
 	skb_recycler_notifier_send_event(SKB_RECYCLER_NOTIFIER_FSM, skb);
 
-	return 0;
+	return true;
 }
 
 static struct debug_obj_descr skbuff_debug_descr = {
@@ -287,15 +290,17 @@ void skbuff_debugobj_print_skb_list(const struct sk_buff *skb_list,
 				sum_i = 0;
 				sum_now = 0;
 			}
-			pr_emerg("skb_debug: [%02d] skb 0x%p, next 0x%p, prev 0x%p, state %d (%s), sum %d (now %d)\n",
-				 count, skb_i, skb_i->next, skb_i->prev,
-				 obj_state, skbuff_debugobj_state_name(skb_i),
-				 sum_i, sum_now);
+			if (sum_i != sum_now) {
+				pr_emerg("skb_debug: [%02d] skb 0x%p, next 0x%p, prev 0x%p, state %d (%s), sum %d (now %d)\n",
+					 count, skb_i, skb_i->next, skb_i->prev,
+					 obj_state, skbuff_debugobj_state_name(skb_i),
+					 sum_i, sum_now);
+			}
 			skb_i = skb_i->next;
 			count++;
 		} while (skb_list != skb_i);
 	}
-	pr_emerg("skb_debug: end skb list '%s'\n", list_title);
+	pr_emerg("skb_debug: end skb list '%s'. In total %d skbs iterated.\n", list_title, count);
 }
 
 void skbuff_debugobj_register_callback(void)
