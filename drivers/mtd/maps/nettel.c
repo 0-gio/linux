@@ -383,30 +383,22 @@ static int __init nettel_init(void)
 		/* No BIOS regions when AMD boot */
 		num_intel_partitions -= 2;
 	}
-	rc = mtd_device_register(intel_mtd, nettel_intel_partitions,
-				 num_intel_partitions);
-	if (rc)
-		goto out_map_destroy;
+	rc = add_mtd_partitions(intel_mtd, nettel_intel_partitions,
+		num_intel_partitions);
 #endif
 
 	if (amd_mtd) {
-		rc = mtd_device_register(amd_mtd, nettel_amd_partitions,
-					 num_amd_partitions);
-		if (rc)
-			goto out_mtd_unreg;
+		rc = add_mtd_partitions(amd_mtd, nettel_amd_partitions,
+			num_amd_partitions);
 	}
 
 #ifdef CONFIG_MTD_CFI_INTELEXT
 	register_reboot_notifier(&nettel_notifier_block);
 #endif
 
-	return rc;
+	return(rc);
 
-out_mtd_unreg:
 #ifdef CONFIG_MTD_CFI_INTELEXT
-	mtd_device_unregister(intel_mtd);
-out_map_destroy:
-	map_destroy(intel_mtd);
 out_unmap1:
 	iounmap(nettel_intel_map.virt);
 #endif
@@ -415,7 +407,8 @@ out_unmap2:
 	iounmap(nettel_mmcrp);
 	iounmap(nettel_amd_map.virt);
 
-	return rc;
+	return(rc);
+
 }
 
 /****************************************************************************/
@@ -426,7 +419,7 @@ static void __exit nettel_cleanup(void)
 	unregister_reboot_notifier(&nettel_notifier_block);
 #endif
 	if (amd_mtd) {
-		mtd_device_unregister(amd_mtd);
+		del_mtd_partitions(amd_mtd);
 		map_destroy(amd_mtd);
 	}
 	if (nettel_mmcrp) {
@@ -439,7 +432,7 @@ static void __exit nettel_cleanup(void)
 	}
 #ifdef CONFIG_MTD_CFI_INTELEXT
 	if (intel_mtd) {
-		mtd_device_unregister(intel_mtd);
+		del_mtd_partitions(intel_mtd);
 		map_destroy(intel_mtd);
 	}
 	if (nettel_intel_map.virt) {

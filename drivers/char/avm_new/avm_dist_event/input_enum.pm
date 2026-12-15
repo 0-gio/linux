@@ -127,7 +127,6 @@ $enum{_avm_event_push_button_key} = {
         { "name" => "avm_event_push_button_dect_on_off", "value" => "42" },
         { "name" => "avm_event_push_button_dect_standby", "value" => "43" },
         { "name" => "avm_event_push_button_power_set_factory", "value" => "7" },
-        { "name" => "avm_event_push_button_power_set_factory_kernel", "value" => "8" },
         { "name" => "avm_event_push_button_power_on_off", "value" => "51" },
         { "name" => "avm_event_push_button_power_standby", "value" => "52" },
         { "name" => "avm_event_push_button_power_socket_on_off", "value" => "53" },

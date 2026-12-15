@@ -962,7 +962,7 @@ static struct task_struct *watchdog_task_list(int notrigger_idx) {
 		idx = handle - 1;
 		handle_mask |= (1 << idx);
 		if(thread_group_leader(p)) {
-			oom_score = _oom_score(p, totalpages);
+			oom_score = _oom_score(current, totalpages);
 			printk(KERN_EMERG "  hdl=%2u %-13s pid %4d triggered before: %s(avg %s) state %c cpu%x"
 					" pgfault %lu oom_score %lu\n", handle,
 					ar7wdt_data.appl[idx].Name, p->pid,

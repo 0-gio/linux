@@ -40,18 +40,17 @@
 #include <linux/init.h>
 #include <linux/interrupt.h>
 #include <linux/device.h>
-#include <linux/syscore_ops.h>
+#include <linux/sysdev.h>
 #include <linux/freezer.h>
 #include <linux/syscalls.h>
 #include <linux/suspend.h>
 #include <linux/cpu.h>
 #include <linux/compat.h>
-#include <linux/of_address.h>
-#include <linux/of_irq.h>
 #include <asm/prom.h>
 #include <asm/machdep.h>
 #include <asm/io.h>
 #include <asm/pgtable.h>
+#include <asm/system.h>
 #include <asm/sections.h>
 #include <asm/irq.h>
 #include <asm/pmac_feature.h>
@@ -329,11 +328,10 @@ int __init find_via_pmu(void)
 				gaddr = of_translate_address(gpiop, reg);
 			if (gaddr != OF_BAD_ADDR)
 				gpio_reg = ioremap(gaddr, 0x10);
-			of_node_put(gpiop);
 		}
 		if (gpio_reg == NULL) {
 			printk(KERN_ERR "via-pmu: Can't find GPIO reg !\n");
-			goto fail;
+			goto fail_gpio;
 		}
 	} else
 		pmu_kind = PMU_UNKNOWN;
@@ -341,7 +339,7 @@ int __init find_via_pmu(void)
 	via = ioremap(taddr, 0x2000);
 	if (via == NULL) {
 		printk(KERN_ERR "via-pmu: Can't map address !\n");
-		goto fail_via_remap;
+		goto fail;
 	}
 	
 	out_8(&via[IER], IER_CLR | 0x7f);	/* disable all intrs */
@@ -349,8 +347,10 @@ int __init find_via_pmu(void)
 
 	pmu_state = idle;
 
-	if (!init_pmu())
-		goto fail_init;
+	if (!init_pmu()) {
+		via = NULL;
+		return 0;
+	}
 
 	printk(KERN_INFO "PMU driver v%d initialized for %s, firmware: %02x\n",
 	       PMU_DRIVER_VERSION, pbook_type[pmu_kind], pmu_version);
@@ -358,15 +358,11 @@ int __init find_via_pmu(void)
 	sys_ctrler = SYS_CTRLER_PMU;
 	
 	return 1;
-
- fail_init:
-	iounmap(via);
-	via = NULL;
- fail_via_remap:
-	iounmap(gpio_reg);
-	gpio_reg = NULL;
  fail:
 	of_node_put(vias);
+	iounmap(gpio_reg);
+	gpio_reg = NULL;
+ fail_gpio:
 	vias = NULL;
 	return 0;
 }
@@ -755,9 +751,8 @@ done_battery_state_smart(struct adb_request* req)
 				voltage = (req->reply[8] << 8) | req->reply[9];
 				break;
 			default:
-				pr_warn("pmu.c: unrecognized battery info, "
-					"len: %d, %4ph\n", req->reply_len,
-							   req->reply);
+				printk(KERN_WARNING "pmu.c : unrecognized battery info, len: %d, %02x %02x %02x %02x\n",
+					req->reply_len, req->reply[0], req->reply[1], req->reply[2], req->reply[3]);
 				break;
 		}
 	}
@@ -875,7 +870,7 @@ static int pmu_battery_proc_show(struct seq_file *m, void *v)
 
 static int pmu_battery_proc_open(struct inode *inode, struct file *file)
 {
-	return single_open(file, pmu_battery_proc_show, PDE_DATA(inode));
+	return single_open(file, pmu_battery_proc_show, PDE(inode)->data);
 }
 
 static const struct file_operations pmu_battery_proc_fops = {
@@ -2112,7 +2107,7 @@ pmu_read(struct file *file, char __user *buf,
 
 	spin_lock_irqsave(&pp->lock, flags);
 	add_wait_queue(&pp->wait, &wait);
-	set_current_state(TASK_INTERRUPTIBLE);
+	current->state = TASK_INTERRUPTIBLE;
 
 	for (;;) {
 		ret = -EAGAIN;
@@ -2141,7 +2136,7 @@ pmu_read(struct file *file, char __user *buf,
 		schedule();
 		spin_lock_irqsave(&pp->lock, flags);
 	}
-	__set_current_state(TASK_RUNNING);
+	current->state = TASK_RUNNING;
 	remove_wait_queue(&pp->wait, &wait);
 	spin_unlock_irqrestore(&pp->lock, flags);
 	
@@ -2532,9 +2527,12 @@ void pmu_blink(int n)
 #if defined(CONFIG_SUSPEND) && defined(CONFIG_PPC32)
 int pmu_sys_suspended;
 
-static int pmu_syscore_suspend(void)
+static int pmu_sys_suspend(struct sys_device *sysdev, pm_message_t state)
 {
-	/* Suspend PMU event interrupts */
+	if (state.event != PM_EVENT_SUSPEND || pmu_sys_suspended)
+		return 0;
+
+	/* Suspend PMU event interrupts */\
 	pmu_suspend();
 	pmu_sys_suspended = 1;
 
@@ -2546,12 +2544,12 @@ static int pmu_syscore_suspend(void)
 	return 0;
 }
 
-static void pmu_syscore_resume(void)
+static int pmu_sys_resume(struct sys_device *sysdev)
 {
 	struct adb_request req;
 
 	if (!pmu_sys_suspended)
-		return;
+		return 0;
 
 	/* Tell PMU we are ready */
 	pmu_request(&req, NULL, 2, PMU_SYSTEM_READY, 2);
@@ -2564,21 +2562,50 @@ static void pmu_syscore_resume(void)
 	/* Resume PMU event interrupts */
 	pmu_resume();
 	pmu_sys_suspended = 0;
-}
-
-static struct syscore_ops pmu_syscore_ops = {
-	.suspend = pmu_syscore_suspend,
-	.resume = pmu_syscore_resume,
-};
-
-static int pmu_syscore_register(void)
-{
-	register_syscore_ops(&pmu_syscore_ops);
 
 	return 0;
 }
-subsys_initcall(pmu_syscore_register);
+
 #endif /* CONFIG_SUSPEND && CONFIG_PPC32 */
+
+static struct sysdev_class pmu_sysclass = {
+	.name = "pmu",
+};
+
+static struct sys_device device_pmu = {
+	.cls		= &pmu_sysclass,
+};
+
+static struct sysdev_driver driver_pmu = {
+#if defined(CONFIG_SUSPEND) && defined(CONFIG_PPC32)
+	.suspend	= &pmu_sys_suspend,
+	.resume		= &pmu_sys_resume,
+#endif /* CONFIG_SUSPEND && CONFIG_PPC32 */
+};
+
+static int __init init_pmu_sysfs(void)
+{
+	int rc;
+
+	rc = sysdev_class_register(&pmu_sysclass);
+	if (rc) {
+		printk(KERN_ERR "Failed registering PMU sys class\n");
+		return -ENODEV;
+	}
+	rc = sysdev_register(&device_pmu);
+	if (rc) {
+		printk(KERN_ERR "Failed registering PMU sys device\n");
+		return -ENODEV;
+	}
+	rc = sysdev_driver_register(&pmu_sysclass, &driver_pmu);
+	if (rc) {
+		printk(KERN_ERR "Failed registering PMU sys driver\n");
+		return -ENODEV;
+	}
+	return 0;
+}
+
+subsys_initcall(init_pmu_sysfs);
 
 EXPORT_SYMBOL(pmu_request);
 EXPORT_SYMBOL(pmu_queue_request);

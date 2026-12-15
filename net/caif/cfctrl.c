@@ -1,6 +1,6 @@
 /*
  * Copyright (C) ST-Ericsson AB 2010
- * Author:	Sjur Brendeland
+ * Author:	Sjur Brendeland/sjur.brandeland@stericsson.com
  * License terms: GNU General Public License (GPL) version 2
  */
 
@@ -9,7 +9,6 @@
 #include <linux/stddef.h>
 #include <linux/spinlock.h>
 #include <linux/slab.h>
-#include <linux/pkt_sched.h>
 #include <net/caif/caif_layer.h>
 #include <net/caif/cfpkt.h>
 #include <net/caif/cfctrl.h>
@@ -18,14 +17,15 @@
 #define UTILITY_NAME_LENGTH 16
 #define CFPKT_CTRL_PKT_LEN 20
 
+
 #ifdef CAIF_NO_LOOP
 static int handle_loop(struct cfctrl *ctrl,
-		       int cmd, struct cfpkt *pkt){
+			      int cmd, struct cfpkt *pkt){
 	return -1;
 }
 #else
 static int handle_loop(struct cfctrl *ctrl,
-		       int cmd, struct cfpkt *pkt);
+		int cmd, struct cfpkt *pkt);
 #endif
 static int cfctrl_recv(struct cflayer *layr, struct cfpkt *pkt);
 static void cfctrl_ctrlcmd(struct cflayer *layr, enum caif_ctrlcmd ctrl,
@@ -36,43 +36,29 @@ struct cflayer *cfctrl_create(void)
 {
 	struct dev_info dev_info;
 	struct cfctrl *this =
-		kzalloc(sizeof(struct cfctrl), GFP_ATOMIC);
-	if (!this)
+		kmalloc(sizeof(struct cfctrl), GFP_ATOMIC);
+	if (!this) {
+		pr_warn("Out of memory\n");
 		return NULL;
+	}
 	caif_assert(offsetof(struct cfctrl, serv.layer) == 0);
 	memset(&dev_info, 0, sizeof(dev_info));
 	dev_info.id = 0xff;
+	memset(this, 0, sizeof(*this));
 	cfsrvl_init(&this->serv, 0, &dev_info, false);
 	atomic_set(&this->req_seq_no, 1);
 	atomic_set(&this->rsp_seq_no, 1);
 	this->serv.layer.receive = cfctrl_recv;
 	sprintf(this->serv.layer.name, "ctrl");
 	this->serv.layer.ctrlcmd = cfctrl_ctrlcmd;
-#ifndef CAIF_NO_LOOP
 	spin_lock_init(&this->loop_linkid_lock);
-	this->loop_linkid = 1;
-#endif
 	spin_lock_init(&this->info_list_lock);
 	INIT_LIST_HEAD(&this->list);
+	this->loop_linkid = 1;
 	return &this->serv.layer;
 }
 
-void cfctrl_remove(struct cflayer *layer)
-{
-	struct cfctrl_request_info *p, *tmp;
-	struct cfctrl *ctrl = container_obj(layer);
-
-	spin_lock_bh(&ctrl->info_list_lock);
-	list_for_each_entry_safe(p, tmp, &ctrl->list, list) {
-		list_del(&p->list);
-		kfree(p);
-	}
-	spin_unlock_bh(&ctrl->info_list_lock);
-	kfree(layer);
-}
-
-static bool param_eq(const struct cfctrl_link_param *p1,
-		     const struct cfctrl_link_param *p2)
+static bool param_eq(struct cfctrl_link_param *p1, struct cfctrl_link_param *p2)
 {
 	bool eq =
 	    p1->linktype == p2->linktype &&
@@ -114,8 +100,8 @@ static bool param_eq(const struct cfctrl_link_param *p1,
 	return false;
 }
 
-static bool cfctrl_req_eq(const struct cfctrl_request_info *r1,
-			  const struct cfctrl_request_info *r2)
+bool cfctrl_req_eq(struct cfctrl_request_info *r1,
+		   struct cfctrl_request_info *r2)
 {
 	if (r1->cmd != r2->cmd)
 		return false;
@@ -126,22 +112,23 @@ static bool cfctrl_req_eq(const struct cfctrl_request_info *r1,
 }
 
 /* Insert request at the end */
-static void cfctrl_insert_req(struct cfctrl *ctrl,
+void cfctrl_insert_req(struct cfctrl *ctrl,
 			      struct cfctrl_request_info *req)
 {
-	spin_lock_bh(&ctrl->info_list_lock);
+	spin_lock(&ctrl->info_list_lock);
 	atomic_inc(&ctrl->req_seq_no);
 	req->sequence_no = atomic_read(&ctrl->req_seq_no);
 	list_add_tail(&req->list, &ctrl->list);
-	spin_unlock_bh(&ctrl->info_list_lock);
+	spin_unlock(&ctrl->info_list_lock);
 }
 
 /* Compare and remove request */
-static struct cfctrl_request_info *cfctrl_remove_req(struct cfctrl *ctrl,
-						struct cfctrl_request_info *req)
+struct cfctrl_request_info *cfctrl_remove_req(struct cfctrl *ctrl,
+					      struct cfctrl_request_info *req)
 {
 	struct cfctrl_request_info *p, *tmp, *first;
 
+	spin_lock(&ctrl->info_list_lock);
 	first = list_first_entry(&ctrl->list, struct cfctrl_request_info, list);
 
 	list_for_each_entry_safe(p, tmp, &ctrl->list, list) {
@@ -157,6 +144,7 @@ static struct cfctrl_request_info *cfctrl_remove_req(struct cfctrl *ctrl,
 	}
 	p = NULL;
 out:
+	spin_unlock(&ctrl->info_list_lock);
 	return p;
 }
 
@@ -164,6 +152,16 @@ struct cfctrl_rsp *cfctrl_get_respfuncs(struct cflayer *layer)
 {
 	struct cfctrl *this = container_obj(layer);
 	return &this->res;
+}
+
+void cfctrl_set_dnlayer(struct cflayer *this, struct cflayer *dn)
+{
+	this->dn = dn;
+}
+
+void cfctrl_set_uplayer(struct cflayer *this, struct cflayer *up)
+{
+	this->up = up;
 }
 
 static void init_info(struct caif_payload_info *info, struct cfctrl *cfctrl)
@@ -175,30 +173,30 @@ static void init_info(struct caif_payload_info *info, struct cfctrl *cfctrl)
 
 void cfctrl_enum_req(struct cflayer *layer, u8 physlinkid)
 {
-	struct cfpkt *pkt;
 	struct cfctrl *cfctrl = container_obj(layer);
-	struct cflayer *dn = cfctrl->serv.layer.dn;
-
-	if (!dn) {
-		pr_debug("not able to send enum request\n");
+	int ret;
+	struct cfpkt *pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
+	if (!pkt) {
+		pr_warn("Out of memory\n");
 		return;
 	}
-	pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
-	if (!pkt)
-		return;
 	caif_assert(offsetof(struct cfctrl, serv.layer) == 0);
 	init_info(cfpkt_info(pkt), cfctrl);
 	cfpkt_info(pkt)->dev_info->id = physlinkid;
 	cfctrl->serv.dev_info.id = physlinkid;
 	cfpkt_addbdy(pkt, CFCTRL_CMD_ENUM);
 	cfpkt_addbdy(pkt, physlinkid);
-	cfpkt_set_prio(pkt, TC_PRIO_CONTROL);
-	dn->transmit(dn, pkt);
+	ret =
+	    cfctrl->serv.layer.dn->transmit(cfctrl->serv.layer.dn, pkt);
+	if (ret < 0) {
+		pr_err("Could not transmit enum message\n");
+		cfpkt_destroy(pkt);
+	}
 }
 
 int cfctrl_linkup_request(struct cflayer *layer,
-			  struct cfctrl_link_param *param,
-			  struct cflayer *user_layer)
+			   struct cfctrl_link_param *param,
+			   struct cflayer *user_layer)
 {
 	struct cfctrl *cfctrl = container_obj(layer);
 	u32 tmp32;
@@ -207,27 +205,14 @@ int cfctrl_linkup_request(struct cflayer *layer,
 	struct cfctrl_request_info *req;
 	int ret;
 	char utility_name[16];
-	struct cfpkt *pkt;
-	struct cflayer *dn = cfctrl->serv.layer.dn;
-
-	if (!dn) {
-		pr_debug("not able to send linkup request\n");
-		return -ENODEV;
-	}
-
-	if (cfctrl_cancel_req(layer, user_layer) > 0) {
-		/* Slight Paranoia, check if already connecting */
-		pr_err("Duplicate connect request for same client\n");
-		WARN_ON(1);
-		return -EALREADY;
-	}
-
-	pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
-	if (!pkt)
+	struct cfpkt *pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
+	if (!pkt) {
+		pr_warn("Out of memory\n");
 		return -ENOMEM;
+	}
 	cfpkt_addbdy(pkt, CFCTRL_CMD_LINK_SETUP);
-	cfpkt_addbdy(pkt, (param->chtype << 4) | param->linktype);
-	cfpkt_addbdy(pkt, (param->priority << 3) | param->phyid);
+	cfpkt_addbdy(pkt, (param->chtype << 4) + param->linktype);
+	cfpkt_addbdy(pkt, (param->priority << 3) + param->phyid);
 	cfpkt_addbdy(pkt, param->endpoint & 0x03);
 
 	switch (param->linktype) {
@@ -272,8 +257,10 @@ int cfctrl_linkup_request(struct cflayer *layer,
 		return -EINVAL;
 	}
 	req = kzalloc(sizeof(*req), GFP_KERNEL);
-	if (!req)
+	if (!req) {
+		pr_warn("Out of memory\n");
 		return -ENOMEM;
+	}
 	req->client_layer = user_layer;
 	req->cmd = CFCTRL_CMD_LINK_SETUP;
 	req->param = *param;
@@ -285,66 +272,105 @@ int cfctrl_linkup_request(struct cflayer *layer,
 	 *	might arrive with the newly allocated channel ID.
 	 */
 	cfpkt_info(pkt)->dev_info->id = param->phyid;
-	cfpkt_set_prio(pkt, TC_PRIO_CONTROL);
 	ret =
-	    dn->transmit(dn, pkt);
+	    cfctrl->serv.layer.dn->transmit(cfctrl->serv.layer.dn, pkt);
 	if (ret < 0) {
-		int count;
-
-		count = cfctrl_cancel_req(&cfctrl->serv.layer,
-						user_layer);
-		if (count != 1) {
-			pr_err("Could not remove request (%d)", count);
-			return -ENODEV;
-		}
+		pr_err("Could not transmit linksetup request\n");
+		cfpkt_destroy(pkt);
+		return -ENODEV;
 	}
 	return 0;
 }
 
 int cfctrl_linkdown_req(struct cflayer *layer, u8 channelid,
-			struct cflayer *client)
+				struct cflayer *client)
 {
 	int ret;
-	struct cfpkt *pkt;
 	struct cfctrl *cfctrl = container_obj(layer);
-	struct cflayer *dn = cfctrl->serv.layer.dn;
-
-	if (!dn) {
-		pr_debug("not able to send link-down request\n");
-		return -ENODEV;
-	}
-	pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
-	if (!pkt)
+	struct cfpkt *pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
+	if (!pkt) {
+		pr_warn("Out of memory\n");
 		return -ENOMEM;
+	}
 	cfpkt_addbdy(pkt, CFCTRL_CMD_LINK_DESTROY);
 	cfpkt_addbdy(pkt, channelid);
 	init_info(cfpkt_info(pkt), cfctrl);
-	cfpkt_set_prio(pkt, TC_PRIO_CONTROL);
 	ret =
-	    dn->transmit(dn, pkt);
-#ifndef CAIF_NO_LOOP
-	cfctrl->loop_linkused[channelid] = 0;
-#endif
+	    cfctrl->serv.layer.dn->transmit(cfctrl->serv.layer.dn, pkt);
+	if (ret < 0) {
+		pr_err("Could not transmit link-down request\n");
+		cfpkt_destroy(pkt);
+	}
 	return ret;
 }
 
-int cfctrl_cancel_req(struct cflayer *layr, struct cflayer *adap_layer)
+void cfctrl_sleep_req(struct cflayer *layer)
+{
+	int ret;
+	struct cfctrl *cfctrl = container_obj(layer);
+	struct cfpkt *pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
+	if (!pkt) {
+		pr_warn("Out of memory\n");
+		return;
+	}
+	cfpkt_addbdy(pkt, CFCTRL_CMD_SLEEP);
+	init_info(cfpkt_info(pkt), cfctrl);
+	ret =
+	    cfctrl->serv.layer.dn->transmit(cfctrl->serv.layer.dn, pkt);
+	if (ret < 0)
+		cfpkt_destroy(pkt);
+}
+
+void cfctrl_wake_req(struct cflayer *layer)
+{
+	int ret;
+	struct cfctrl *cfctrl = container_obj(layer);
+	struct cfpkt *pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
+	if (!pkt) {
+		pr_warn("Out of memory\n");
+		return;
+	}
+	cfpkt_addbdy(pkt, CFCTRL_CMD_WAKE);
+	init_info(cfpkt_info(pkt), cfctrl);
+	ret =
+	    cfctrl->serv.layer.dn->transmit(cfctrl->serv.layer.dn, pkt);
+	if (ret < 0)
+		cfpkt_destroy(pkt);
+}
+
+void cfctrl_getstartreason_req(struct cflayer *layer)
+{
+	int ret;
+	struct cfctrl *cfctrl = container_obj(layer);
+	struct cfpkt *pkt = cfpkt_create(CFPKT_CTRL_PKT_LEN);
+	if (!pkt) {
+		pr_warn("Out of memory\n");
+		return;
+	}
+	cfpkt_addbdy(pkt, CFCTRL_CMD_START_REASON);
+	init_info(cfpkt_info(pkt), cfctrl);
+	ret =
+	    cfctrl->serv.layer.dn->transmit(cfctrl->serv.layer.dn, pkt);
+	if (ret < 0)
+		cfpkt_destroy(pkt);
+}
+
+
+void cfctrl_cancel_req(struct cflayer *layr, struct cflayer *adap_layer)
 {
 	struct cfctrl_request_info *p, *tmp;
 	struct cfctrl *ctrl = container_obj(layr);
-	int found = 0;
-	spin_lock_bh(&ctrl->info_list_lock);
+	spin_lock(&ctrl->info_list_lock);
 
 	list_for_each_entry_safe(p, tmp, &ctrl->list, list) {
 		if (p->client_layer == adap_layer) {
+			pr_debug("cancel req :%d\n", p->sequence_no);
 			list_del(&p->list);
 			kfree(p);
-			found++;
 		}
 	}
 
-	spin_unlock_bh(&ctrl->info_list_lock);
-	return found;
+	spin_unlock(&ctrl->info_list_lock);
 }
 
 static int cfctrl_recv(struct cflayer *layer, struct cfpkt *pkt)
@@ -363,8 +389,7 @@ static int cfctrl_recv(struct cflayer *layer, struct cfpkt *pkt)
 	cfpkt_extr_head(pkt, &cmdrsp, 1);
 	cmd = cmdrsp & CFCTRL_CMD_MASK;
 	if (cmd != CFCTRL_CMD_LINK_ERR
-	    && CFCTRL_RSP_BIT != (CFCTRL_RSP_BIT & cmdrsp)
-		&& CFCTRL_ERR_BIT != (CFCTRL_ERR_BIT & cmdrsp)) {
+	    && CFCTRL_RSP_BIT != (CFCTRL_RSP_BIT & cmdrsp)) {
 		if (handle_loop(cfctrl, cmd, pkt) != 0)
 			cmdrsp |= CFCTRL_ERR_BIT;
 	}
@@ -490,20 +515,18 @@ static int cfctrl_recv(struct cflayer *layer, struct cfpkt *pkt)
 				cfpkt_extr_head(pkt, &param, len);
 				break;
 			default:
-				pr_warn("Request setup, invalid type (%d)\n",
+				pr_warn("Request setup - invalid link type (%d)\n",
 					serv);
 				goto error;
 			}
 
 			rsp.cmd = cmd;
 			rsp.param = linkparam;
-			spin_lock_bh(&cfctrl->info_list_lock);
 			req = cfctrl_remove_req(cfctrl, &rsp);
 
 			if (CFCTRL_ERR_BIT == (CFCTRL_ERR_BIT & cmdrsp) ||
 				cfpkt_erroneous(pkt)) {
-				pr_err("Invalid O/E bit or parse error "
-						"on CAIF control channel\n");
+				pr_err("Invalid O/E bit or parse error on CAIF control channel\n");
 				cfctrl->res.reject_rsp(cfctrl->serv.layer.up,
 						       0,
 						       req ? req->client_layer
@@ -516,9 +539,8 @@ static int cfctrl_recv(struct cflayer *layer, struct cfpkt *pkt)
 							  client_layer : NULL);
 			}
 
-			kfree(req);
-
-			spin_unlock_bh(&cfctrl->info_list_lock);
+			if (req != NULL)
+				kfree(req);
 		}
 		break;
 	case CFCTRL_CMD_LINK_DESTROY:
@@ -547,6 +569,7 @@ static int cfctrl_recv(struct cflayer *layer, struct cfpkt *pkt)
 	default:
 		pr_err("Unrecognized Control Frame\n");
 		goto error;
+		break;
 	}
 	ret = 0;
 error:
@@ -555,34 +578,18 @@ error:
 }
 
 static void cfctrl_ctrlcmd(struct cflayer *layr, enum caif_ctrlcmd ctrl,
-			   int phyid)
+			int phyid)
 {
 	struct cfctrl *this = container_obj(layr);
 	switch (ctrl) {
 	case _CAIF_CTRLCMD_PHYIF_FLOW_OFF_IND:
 	case CAIF_CTRLCMD_FLOW_OFF_IND:
-		spin_lock_bh(&this->info_list_lock);
-		if (!list_empty(&this->list))
+		spin_lock(&this->info_list_lock);
+		if (!list_empty(&this->list)) {
 			pr_debug("Received flow off in control layer\n");
-		spin_unlock_bh(&this->info_list_lock);
-		break;
-	case _CAIF_CTRLCMD_PHYIF_DOWN_IND: {
-		struct cfctrl_request_info *p, *tmp;
-
-		/* Find all connect request and report failure */
-		spin_lock_bh(&this->info_list_lock);
-		list_for_each_entry_safe(p, tmp, &this->list, list) {
-			if (p->param.phyid == phyid) {
-				list_del(&p->list);
-				p->client_layer->ctrlcmd(p->client_layer,
-						CAIF_CTRLCMD_INIT_FAIL_RSP,
-						phyid);
-				kfree(p);
-			}
 		}
-		spin_unlock_bh(&this->info_list_lock);
+		spin_unlock(&this->info_list_lock);
 		break;
-	}
 	default:
 		break;
 	}
@@ -592,33 +599,27 @@ static void cfctrl_ctrlcmd(struct cflayer *layr, enum caif_ctrlcmd ctrl,
 static int handle_loop(struct cfctrl *ctrl, int cmd, struct cfpkt *pkt)
 {
 	static int last_linkid;
-	static int dec;
 	u8 linkid, linktype, tmp;
 	switch (cmd) {
 	case CFCTRL_CMD_LINK_SETUP:
-		spin_lock_bh(&ctrl->loop_linkid_lock);
-		if (!dec) {
-			for (linkid = last_linkid + 1; linkid < 254; linkid++)
-				if (!ctrl->loop_linkused[linkid])
-					goto found;
-		}
-		dec = 1;
-		for (linkid = last_linkid - 1; linkid > 1; linkid--)
+		spin_lock(&ctrl->loop_linkid_lock);
+		for (linkid = last_linkid + 1; linkid < 255; linkid++)
 			if (!ctrl->loop_linkused[linkid])
 				goto found;
-		spin_unlock_bh(&ctrl->loop_linkid_lock);
-		return -1;
+		for (linkid = last_linkid - 1; linkid > 0; linkid--)
+			if (!ctrl->loop_linkused[linkid])
+				goto found;
+		spin_unlock(&ctrl->loop_linkid_lock);
+		pr_err("Out of link-ids\n");
+		return -EINVAL;
 found:
-		if (linkid < 10)
-			dec = 0;
-
 		if (!ctrl->loop_linkused[linkid])
 			ctrl->loop_linkused[linkid] = 1;
 
 		last_linkid = linkid;
 
 		cfpkt_add_trail(pkt, &linkid, 1);
-		spin_unlock_bh(&ctrl->loop_linkid_lock);
+		spin_unlock(&ctrl->loop_linkid_lock);
 		cfpkt_peek_head(pkt, &linktype, 1);
 		if (linktype ==  CFCTRL_SRV_UTIL) {
 			tmp = 0x01;
@@ -628,10 +629,10 @@ found:
 		break;
 
 	case CFCTRL_CMD_LINK_DESTROY:
-		spin_lock_bh(&ctrl->loop_linkid_lock);
+		spin_lock(&ctrl->loop_linkid_lock);
 		cfpkt_peek_head(pkt, &linkid, 1);
 		ctrl->loop_linkused[linkid] = 0;
-		spin_unlock_bh(&ctrl->loop_linkid_lock);
+		spin_unlock(&ctrl->loop_linkid_lock);
 		break;
 	default:
 		break;

@@ -6,10 +6,8 @@
  *  GK 2/5/95  -  Changed to support mounting root fs via NFS
  *  Added initrd & change_root: Werner Almesberger & Hans Lermen, Feb '96
  *  Moan early if gcc is old, avoiding bogus kernels - Paul Gortmaker, May '96
- *  Simplified starting of init:  Michael A. Griffith <grif@acm.org>
+ *  Simplified starting of init:  Michael A. Griffith <grif@acm.org> 
  */
-
-#define DEBUG		/* Enable initcall_debug */
 
 #include <linux/types.h>
 #include <linux/module.h>
@@ -51,7 +49,7 @@
 #include <linux/mempolicy.h>
 #include <linux/key.h>
 #include <linux/buffer_head.h>
-#include <linux/page_ext.h>
+#include <linux/page_cgroup.h>
 #include <linux/debug_locks.h>
 #include <linux/debugobjects.h>
 #include <linux/lockdep.h>
@@ -70,17 +68,6 @@
 #include <linux/shmem_fs.h>
 #include <linux/slab.h>
 #include <linux/perf_event.h>
-#include <linux/file.h>
-#include <linux/ptrace.h>
-#include <linux/blkdev.h>
-#include <linux/elevator.h>
-#include <linux/sched_clock.h>
-#include <linux/context_tracking.h>
-#include <linux/random.h>
-#include <linux/list.h>
-#include <linux/integrity.h>
-#include <linux/proc_ns.h>
-#include <linux/io.h>
 
 #include <asm/io.h>
 #include <asm/bugs.h>
@@ -88,18 +75,25 @@
 #include <asm/sections.h>
 #include <asm/cacheflush.h>
 
-#ifdef CONFIG_QCA_NMI_RESERVE
-#include <avm_atheros.h>
-#include <asm/tlbmisc.h>
+#ifdef CONFIG_X86_LOCAL_APIC
+#include <asm/smp.h>
 #endif
 
 static int kernel_init(void *);
 
 extern void init_IRQ(void);
-extern void fork_init(void);
+extern void fork_init(unsigned long);
+extern void mca_init(void);
+extern void sbus_init(void);
+extern void prio_tree_init(void);
 extern void radix_tree_init(void);
+extern void free_initmem(void);
 #ifndef CONFIG_DEBUG_RODATA
 static inline void mark_rodata_ro(void) { }
+#endif
+
+#ifdef CONFIG_TC
+extern void tc_init(void);
 #endif
 
 /*
@@ -123,6 +117,7 @@ EXPORT_SYMBOL(system_state);
 extern void time_init(void);
 /* Default late time init is NULL. archs can override this later. */
 void (*__initdata late_time_init)(void);
+extern void softirq_init(void);
 
 /* Untouched command line saved by arch-specific code. */
 char __initdata boot_command_line[COMMAND_LINE_SIZE];
@@ -130,18 +125,9 @@ char __initdata boot_command_line[COMMAND_LINE_SIZE];
 char *saved_command_line;
 /* Command line for parameter parsing */
 static char *static_command_line;
-/* Command line for per-initcall parameter parsing */
-static char *initcall_command_line;
 
 static char *execute_command;
 static char *ramdisk_execute_command;
-
-/*
- * Used to generate warnings if static_key manipulation functions are used
- * before jump_label_init is called.
- */
-bool static_key_initialized __read_mostly;
-EXPORT_SYMBOL_GPL(static_key_initialized);
 
 /*
  * If set, this is an indication to the drivers that reset the underlying
@@ -149,7 +135,7 @@ EXPORT_SYMBOL_GPL(static_key_initialized);
  * rely on the BIOS and skip the reset operation.
  *
  * This is useful if kernel is booting in an unreliable environment.
- * For ex. kdump situation where previous kernel has crashed, BIOS has been
+ * For ex. kdump situaiton where previous kernel has crashed, BIOS has been
  * skipped and devices will be in unknown state.
  */
 unsigned int reset_devices;
@@ -163,8 +149,8 @@ static int __init set_reset_devices(char *str)
 
 __setup("reset_devices", set_reset_devices);
 
-static const char *argv_init[MAX_INIT_ARGS+2] = { "init", NULL, };
-const char *envp_init[MAX_INIT_ENVS+2] = { "HOME=/", "TERM=linux", NULL, };
+static const char * argv_init[MAX_INIT_ARGS+2] = { "init", NULL, };
+const char * envp_init[MAX_INIT_ENVS+2] = { "HOME=/", "TERM=linux", NULL, };
 static const char *panic_later, *panic_param;
 
 extern const struct obs_kernel_param __setup_start[], __setup_end[];
@@ -177,7 +163,7 @@ static int __init obsolete_checksetup(char *line)
 	p = __setup_start;
 	do {
 		int n = strlen(p->str);
-		if (parameqn(line, p->str, n)) {
+		if (!strncmp(line, p->str, n)) {
 			if (p->early) {
 				/* Already done in parse_early_param?
 				 * (Needs exact match on param part).
@@ -186,8 +172,8 @@ static int __init obsolete_checksetup(char *line)
 				if (line[n] == '\0' || line[n] == '=')
 					had_early_param = 1;
 			} else if (!p->setup_func) {
-				pr_warn("Parameter %s is obsolete, ignored\n",
-					p->str);
+				printk(KERN_WARNING "Parameter %s is obsolete,"
+				       " ignored\n", p->str);
 				return 1;
 			} else if (p->setup_func(line + n))
 				return 1;
@@ -203,17 +189,18 @@ static int __init obsolete_checksetup(char *line)
  * still work even if initially too large, it will just take slightly longer
  */
 unsigned long loops_per_jiffy = (1<<12);
+
 EXPORT_SYMBOL(loops_per_jiffy);
 
 static int __init debug_kernel(char *str)
 {
-	console_loglevel = CONSOLE_LOGLEVEL_DEBUG;
+	console_loglevel = 10;
 	return 0;
 }
 
 static int __init quiet_kernel(char *str)
 {
-	console_loglevel = CONSOLE_LOGLEVEL_QUIET;
+	console_loglevel = 4;
 	return 0;
 }
 
@@ -222,27 +209,19 @@ early_param("quiet", quiet_kernel);
 
 static int __init loglevel(char *str)
 {
-	int newlevel;
-
-	/*
-	 * Only update loglevel value when a correct setting was passed,
-	 * to prevent blind crashes (when loglevel being set to 0) that
-	 * are quite hard to debug
-	 */
-	if (get_option(&str, &newlevel)) {
-		console_loglevel = newlevel;
-		return 0;
-	}
-
-	return -EINVAL;
+	get_option(&str, &console_loglevel);
+	return 0;
 }
 
 early_param("loglevel", loglevel);
 
-/* Change NUL term back to "=", to make "param" the whole string. */
-static int __init repair_env_string(char *param, char *val,
-				    const char *unused, void *arg)
+/*
+ * Unknown boot options get handed to init, unless they look like
+ * unused parameters (modprobe will find them in /proc/cmdline).
+ */
+static int __init unknown_bootoption(char *param, char *val)
 {
+	/* Change NUL term back to "=", to make "param" the whole string. */
 	if (val) {
 		/* param=val or param="val"? */
 		if (val == param+strlen(param)+1)
@@ -254,39 +233,6 @@ static int __init repair_env_string(char *param, char *val,
 		} else
 			BUG();
 	}
-	return 0;
-}
-
-/* Anything after -- gets handed straight to init. */
-static int __init set_init_arg(char *param, char *val,
-			       const char *unused, void *arg)
-{
-	unsigned int i;
-
-	if (panic_later)
-		return 0;
-
-	repair_env_string(param, val, unused, NULL);
-
-	for (i = 0; argv_init[i]; i++) {
-		if (i == MAX_INIT_ARGS) {
-			panic_later = "init";
-			panic_param = param;
-			return 0;
-		}
-	}
-	argv_init[i] = param;
-	return 0;
-}
-
-/*
- * Unknown boot options get handed to init, unless they look like
- * unused parameters (modprobe will find them in /proc/cmdline).
- */
-static int __init unknown_bootoption(char *param, char *val,
-				     const char *unused, void *arg)
-{
-	repair_env_string(param, val, unused, NULL);
 
 	/* Handle obsolete-style parameters */
 	if (obsolete_checksetup(param))
@@ -304,7 +250,7 @@ static int __init unknown_bootoption(char *param, char *val,
 		unsigned int i;
 		for (i = 0; envp_init[i]; i++) {
 			if (i == MAX_INIT_ENVS) {
-				panic_later = "env";
+				panic_later = "Too many boot env vars at `%s'";
 				panic_param = param;
 			}
 			if (!strncmp(param, envp_init[i], val - param))
@@ -316,7 +262,7 @@ static int __init unknown_bootoption(char *param, char *val,
 		unsigned int i;
 		for (i = 0; argv_init[i]; i++) {
 			if (i == MAX_INIT_ARGS) {
-				panic_later = "init";
+				panic_later = "Too many boot init vars at `%s'";
 				panic_param = param;
 			}
 		}
@@ -324,6 +270,10 @@ static int __init unknown_bootoption(char *param, char *val,
 	}
 	return 0;
 }
+
+#ifdef CONFIG_DEBUG_PAGEALLOC
+int __read_mostly debug_pagealloc_enabled = 0;
+#endif
 
 static int __init init_setup(char *str)
 {
@@ -356,31 +306,17 @@ __setup("rdinit=", rdinit_setup);
 
 #ifndef CONFIG_SMP
 static const unsigned int setup_max_cpus = NR_CPUS;
-static inline void setup_nr_cpu_ids(void) { }
-static inline void smp_prepare_cpus(unsigned int maxcpus) { }
-#endif
-
-#ifdef CONFIG_MANGLE_BOOTARGS
-static void __init mangle_bootargs(char *command_line)
+#ifdef CONFIG_X86_LOCAL_APIC
+static void __init smp_init(void)
 {
-	char *rootdev;
-	char *rootfs;
-
-	rootdev = strstr(command_line, "root=/dev/mtdblock");
-
-	if (rootdev)
-		strncpy(rootdev, "mangled_rootblock=", 18);
-
-	rootfs = strstr(command_line, "rootfstype");
-
-	if (rootfs)
-		strncpy(rootfs, "mangled_fs", 10);
-
+	APIC_init_uniprocessor();
 }
 #else
-static void __init mangle_bootargs(char *command_line)
-{
-}
+#define smp_init()	do { } while (0)
+#endif
+
+static inline void setup_nr_cpu_ids(void) { }
+static inline void smp_prepare_cpus(unsigned int maxcpus) { }
 #endif
 
 /*
@@ -391,13 +327,10 @@ static void __init mangle_bootargs(char *command_line)
  */
 static void __init setup_command_line(char *command_line)
 {
-	saved_command_line =
-		memblock_virt_alloc(strlen(boot_command_line) + 1, 0);
-	initcall_command_line =
-		memblock_virt_alloc(strlen(boot_command_line) + 1, 0);
-	static_command_line = memblock_virt_alloc(strlen(command_line) + 1, 0);
-	strcpy(saved_command_line, boot_command_line);
-	strcpy(static_command_line, command_line);
+	saved_command_line = alloc_bootmem(strlen (boot_command_line)+1);
+	static_command_line = alloc_bootmem(strlen (command_line)+1);
+	strcpy (saved_command_line, boot_command_line);
+	strcpy (static_command_line, command_line);
 }
 
 /*
@@ -416,13 +349,12 @@ static noinline void __init_refok rest_init(void)
 	int pid;
 
 	rcu_scheduler_starting();
-	smpboot_thread_init();
 	/*
 	 * We need to spawn init first so that it obtains pid 1, however
 	 * the init task will end up wanting to create kthreads, which, if
 	 * we schedule it before we create kthreadd, will OOPS.
 	 */
-	kernel_thread(kernel_init, NULL, CLONE_FS);
+	kernel_thread(kernel_init, NULL, CLONE_FS | CLONE_SIGHAND);
 	numa_default_policy();
 	pid = kernel_thread(kthreadd, NULL, CLONE_FS | CLONE_FILES);
 	rcu_read_lock();
@@ -435,24 +367,27 @@ static noinline void __init_refok rest_init(void)
 	 * at least once to get things moving:
 	 */
 	init_idle_bootup_task(current);
-	schedule_preempt_disabled();
+	preempt_enable_no_resched();
+	schedule();
+	preempt_disable();
+
 	/* Call into cpu_idle with preempt disabled */
-	cpu_startup_entry(CPUHP_ONLINE);
+	cpu_idle();
 }
 
 /* Check for early params. */
-static int __init do_early_param(char *param, char *val,
-				 const char *unused, void *arg)
+static int __init do_early_param(char *param, char *val)
 {
 	const struct obs_kernel_param *p;
 
 	for (p = __setup_start; p < __setup_end; p++) {
-		if ((p->early && parameq(param, p->str)) ||
+		if ((p->early && strcmp(param, p->str) == 0) ||
 		    (strcmp(param, "console") == 0 &&
 		     strcmp(p->str, "earlycon") == 0)
 		) {
 			if (p->setup_func(val) != 0)
-				pr_warn("Malformed early option '%s'\n", param);
+				printk(KERN_WARNING
+				       "Malformed early option '%s'\n", param);
 		}
 	}
 	/* We accept everything at this stage. */
@@ -461,15 +396,14 @@ static int __init do_early_param(char *param, char *val,
 
 void __init parse_early_options(char *cmdline)
 {
-	parse_args("early options", cmdline, NULL, 0, 0, 0, NULL,
-		   do_early_param);
+	parse_args("early options", cmdline, NULL, 0, do_early_param);
 }
 
 /* Arch code calls this early on, or if not, just before other parsing. */
 void __init parse_early_param(void)
 {
-	static int done __initdata;
-	static char tmp_cmdline[COMMAND_LINE_SIZE] __initdata;
+	static __initdata int done = 0;
+	static __initdata char tmp_cmdline[COMMAND_LINE_SIZE];
 
 	if (done)
 		return;
@@ -498,131 +432,9 @@ void __init __weak smp_setup_processor_id(void)
 {
 }
 
-# if THREAD_SIZE >= PAGE_SIZE
 void __init __weak thread_info_cache_init(void)
 {
 }
-#endif
-
-#ifdef CONFIG_QCA_NMI_RESERVE
-/*
- * WARNING:
- *	This will turn off memory mapped SPI flash access.
- */
-
-#define ENTRY_LO_MASK		(~((1ul << 26) - 1))
-#define ENTRY_LO_V		0x2
-#define ENTRY_LO_G		0x1
-#define ENTRY_LO_C(x)		(((x) & CONF_CM_CMASK) << 2)
-
-extern void local_flush_tlb_all(void);
-extern void except_vec_nmi(void);
-
-static void *nmi_reserve;
-
-static __init bool use_nmi_relocation(void) {
-	int ret;
-	u32 relocation;
-
-	ret = of_property_read_u32(of_root, "nmi-relocation", &relocation);
-
-	if (ret != 0) {
-		return false;
-	}
-
-	return relocation == 1;
-}
-
-static __init int copy_nmi_trampoline(void)
-{
-	mm_segment_t old_fs;
-	extern char except_vec_nmi_end;
-
-	if (!nmi_reserve)
-		return -1;
-
-	memset(nmi_reserve, 0, PAGE_SIZE);
-
-	memcpy(nmi_reserve, except_vec_nmi,
-		&except_vec_nmi_end - (char *)except_vec_nmi);
-
-	old_fs = get_fs();	/* refer load_module() */
-	set_fs(KERNEL_DS);
-
-	/*
-	 * This might not be needed as the region is marked as
-	 * CONF_CM_UNCACHED. Better safe than sorry! (if that gets changed)
-	 */
-	local_flush_icache_range((unsigned long)nmi_reserve, (unsigned long)nmi_reserve + 256);
-	local_flush_data_cache_page(nmi_reserve);
-
-	set_fs(old_fs);
-
-	pr_info("[nmi] %s done\n", __func__);
-
-	return 0;
-}
-
-static __init void nmi_reserve_memory(void)
-{
-	unsigned long pa, lo0;
-
-	nmi_reserve = vmalloc(PAGE_SIZE);
-
-	if (!nmi_reserve) {
-		pr_err("[nmi] %s: ENOMEM\n", __func__);
-		return;
-	}
-
-	if ((u32)nmi_reserve != (u32)VMALLOC_START) {
-		pr_err("[nmi] %s: NMI handler reserve area (%p) != %p\n",
-			__func__, nmi_reserve, (void*)VMALLOC_START);
-		vfree(nmi_reserve);
-		nmi_reserve = NULL;
-		return;
-	}
-
-	/*
-	 * When the CPU receives the NMI, it uses the reset TLB.
-	 * Hence the 'vmalloc' mapping would not be available
-	 * temporarily. Hence, wire that TLB entry
-	 */
-	pa = virt_to_phys(nmi_reserve);
-
-	lo0 = (pa >> 12) << 6;		// PFN
-	lo0 &= ~ENTRY_LO_MASK;
-
-	lo0 |= ENTRY_LO_V | ENTRY_LO_G;
-
-	lo0 |= ENTRY_LO_C(CONF_CM_UNCACHED);	// Caching attributes
-
-	/*
-	 * TLB could already have the mapping for VMALLOC_START. Ideally, only
-	 * that entry should be removed, but don't have the patience to figure
-	 * it out :( And, since this is a one time operation during early boot,
-	 * cleaning everything should be ok.
-	 */
-	local_flush_tlb_all();
-
-	add_wired_entry(lo0, lo0, (unsigned long)nmi_reserve, PM_4K);
-
-	pr_info("[nmi] VA:PA %p:%p wired at entry 0x%x\n",
-		nmi_reserve, (void*)pa, read_c0_wired());
-}
-
-/*
- * Probably should use 'board_nmi_handler_setup', but this works
- */
-late_initcall(copy_nmi_trampoline);
-
-#if !defined(CONFIG_MTD_ATH_FLASH)
-void ath_spi_disable_mm(void) {
-	ath_reg_wr_nf(ATH_SPI_FS, 1);
-}
-#endif
-
-#endif /* CONFIG_QCA_NMI_RESERVE */
-
 
 /*
  * Set up kernel memory allocators
@@ -630,37 +442,31 @@ void ath_spi_disable_mm(void) {
 static void __init mm_init(void)
 {
 	/*
-	 * page_ext requires contiguous pages,
-	 * bigger than MAX_ORDER unless SPARSEMEM.
+	 * page_cgroup requires countinous pages as memmap
+	 * and it's bigger than MAX_ORDER unless SPARSEMEM.
 	 */
-	page_ext_init_flatmem();
+	page_cgroup_init_flatmem();
 	mem_init();
 	kmem_cache_init();
 	percpu_init_late();
-	pgtable_init();
+	pgtable_cache_init();
 	vmalloc_init();
-#ifdef CONFIG_QCA_NMI_RESERVE
-	if (use_nmi_relocation()) {
-		// Enable SPI soft access (and in turn disable memory mapped spi)
-		ath_spi_disable_mm();
-		nmi_reserve_memory();
-	}
-#endif
-	ioremap_huge_init();
 }
 
-asmlinkage __visible void __init start_kernel(void)
+asmlinkage void __init start_kernel(void)
 {
-	char *command_line;
-	char *after_dashes;
+	char * command_line;
+	extern const struct kernel_param __start___param[], __stop___param[];
+
+printk("[start_kernel] Start\n");
+
+	smp_setup_processor_id();
 
 	/*
 	 * Need to run as early as possible, to initialize the
 	 * lockdep hash:
 	 */
 	lockdep_init();
-	set_task_stack_end_magic(&init_task);
-	smp_setup_processor_id();
 	debug_objects_early_init();
 
 	/*
@@ -677,43 +483,34 @@ asmlinkage __visible void __init start_kernel(void)
  * Interrupts are still disabled. Do necessary setups, then
  * enable them
  */
+	tick_init();
 	boot_cpu_init();
 	page_address_init();
-	pr_notice("%s", linux_banner);
+	printk(KERN_NOTICE "%s", linux_banner);
 	setup_arch(&command_line);
-	mm_init_cpumask(&init_mm);
-	mangle_bootargs(command_line);
+	mm_init_owner(&init_mm, &init_task);
 	setup_command_line(command_line);
 	setup_nr_cpu_ids();
 	setup_per_cpu_areas();
 	smp_prepare_boot_cpu();	/* arch-specific boot-cpu hooks */
 
-	build_all_zonelists(NULL, NULL);
+	build_all_zonelists(NULL);
 	page_alloc_init();
 
-	pr_notice("Kernel command line: %s\n", boot_command_line);
+	printk(KERN_NOTICE "Kernel command line: %s\n", boot_command_line);
 	parse_early_param();
-	after_dashes = parse_args("Booting kernel",
-				  static_command_line, __start___param,
-				  __stop___param - __start___param,
-				  -1, -1, NULL, &unknown_bootoption);
-	if (!IS_ERR_OR_NULL(after_dashes))
-		parse_args("Setting init args", after_dashes, NULL, 0, -1, -1,
-			   NULL, set_init_arg);
-
-	jump_label_init();
-
+	parse_args("Booting kernel", static_command_line, __start___param,
+		   __stop___param - __start___param,
+		   &unknown_bootoption);
 	/*
 	 * These use large bootmem allocations and must precede
 	 * kmem_cache_init()
 	 */
-	setup_log_buf(0);
 	pidhash_init();
 	vfs_caches_init_early();
 	sort_main_extable();
 	trap_init();
 	mm_init();
-
 	/*
 	 * Set up the scheduler prior starting any interrupts (such as the
 	 * timer interrupt). Full topology setup happens at smp_init()
@@ -725,34 +522,33 @@ asmlinkage __visible void __init start_kernel(void)
 	 * fragile until we cpu_idle() for the first time.
 	 */
 	preempt_disable();
-	if (WARN(!irqs_disabled(),
-		 "Interrupts were enabled *very* early, fixing it\n"))
+	if (!irqs_disabled()) {
+		printk(KERN_WARNING "start_kernel(): bug: interrupts were "
+				"enabled *very* early, fixing it\n");
 		local_irq_disable();
+	}
 	idr_init_cache();
+	perf_event_init();
 	rcu_init();
-
-	/* trace_printk() and trace points may be used after this */
-	trace_init();
-
-	context_tracking_init();
 	radix_tree_init();
 	/* init some links before init_ISA_irqs() */
 	early_irq_init();
 	init_IRQ();
-	tick_init();
-	rcu_init_nohz();
+	prio_tree_init();
 	init_timers();
 	hrtimers_init();
 	softirq_init();
 	timekeeping_init();
 	time_init();
-	sched_clock_postinit();
-	perf_event_init();
 	profile_init();
-	call_function_init();
-	WARN(!irqs_disabled(), "Interrupts were enabled early\n");
+	if (!irqs_disabled())
+		printk(KERN_CRIT "start_kernel(): bug: interrupts were "
+				 "enabled early\n");
 	early_boot_irqs_disabled = false;
 	local_irq_enable();
+
+	/* Interrupts are enabled now so all GFP allocations are safe. */
+	gfp_allowed_mask = __GFP_BITS_MASK;
 
 	kmem_cache_init_late();
 
@@ -763,8 +559,7 @@ asmlinkage __visible void __init start_kernel(void)
 	 */
 	console_init();
 	if (panic_later)
-		panic("Too many boot %s vars at `%s'", panic_later,
-		      panic_param);
+		panic(panic_later, panic_param);
 
 	lockdep_info();
 
@@ -778,13 +573,15 @@ asmlinkage __visible void __init start_kernel(void)
 #ifdef CONFIG_BLK_DEV_INITRD
 	if (initrd_start && !initrd_below_start_ok &&
 	    page_to_pfn(virt_to_page((void *)initrd_start)) < min_low_pfn) {
-		pr_crit("initrd overwritten (0x%08lx < 0x%08lx) - disabling it.\n",
+		printk(KERN_CRIT "initrd overwritten (0x%08lx < 0x%08lx) - "
+		    "disabling it.\n",
 		    page_to_pfn(virt_to_page((void *)initrd_start)),
 		    min_low_pfn);
 		initrd_start = 0;
 	}
 #endif
-	page_ext_init();
+	page_cgroup_init();
+	enable_debug_pagealloc();
 	debug_objects_mem_init();
 	kmemleak_init();
 	setup_per_cpu_pageset();
@@ -795,43 +592,34 @@ asmlinkage __visible void __init start_kernel(void)
 	calibrate_delay();
 	pidmap_init();
 	anon_vma_init();
-	acpi_early_init();
 #ifdef CONFIG_X86
-	if (efi_enabled(EFI_RUNTIME_SERVICES))
+	if (efi_enabled)
 		efi_enter_virtual_mode();
-#endif
-#ifdef CONFIG_X86_ESPFIX64
-	/* Should be run before the first non-init thread is created */
-	init_espfix_bsp();
 #endif
 	thread_info_cache_init();
 	cred_init();
-	fork_init();
+	fork_init(totalram_pages);
 	proc_caches_init();
 	buffer_init();
 	key_init();
 	security_init();
 	dbg_late_init();
-	vfs_caches_init();
+	vfs_caches_init(totalram_pages);
 	signals_init();
 	/* rootfs populating might need page-writeback */
 	page_writeback_init();
+#ifdef CONFIG_PROC_FS
 	proc_root_init();
-	nsfs_init();
-	cpuset_init();
+#endif
 	cgroup_init();
+	cpuset_init();
 	taskstats_init_early();
 	delayacct_init();
 
 	check_bugs();
 
-	acpi_subsystem_init();
+	acpi_early_init(); /* before LAPIC and SMP init */
 	sfi_init_late();
-
-	if (efi_enabled(EFI_RUNTIME_SERVICES)) {
-		efi_late_init();
-		efi_free_boot_services();
-	}
 
 	ftrace_init();
 
@@ -850,72 +638,10 @@ static void __init do_ctors(void)
 #endif
 }
 
-bool initcall_debug;
+int initcall_debug;
 core_param(initcall_debug, initcall_debug, bool, 0644);
 
-#ifdef CONFIG_KALLSYMS
-struct blacklist_entry {
-	struct list_head next;
-	char *buf;
-};
-
-static __initdata_or_module LIST_HEAD(blacklisted_initcalls);
-
-static int __init initcall_blacklist(char *str)
-{
-	char *str_entry;
-	struct blacklist_entry *entry;
-
-	/* str argument is a comma-separated list of functions */
-	do {
-		str_entry = strsep(&str, ",");
-		if (str_entry) {
-			pr_debug("blacklisting initcall %s\n", str_entry);
-			entry = alloc_bootmem(sizeof(*entry));
-			entry->buf = alloc_bootmem(strlen(str_entry) + 1);
-			strcpy(entry->buf, str_entry);
-			list_add(&entry->next, &blacklisted_initcalls);
-		}
-	} while (str_entry);
-
-	return 0;
-}
-
-static bool __init_or_module initcall_blacklisted(initcall_t fn)
-{
-	struct list_head *tmp;
-	struct blacklist_entry *entry;
-	char *fn_name;
-
-	fn_name = kasprintf(GFP_KERNEL, "%pf", fn);
-	if (!fn_name)
-		return false;
-
-	list_for_each(tmp, &blacklisted_initcalls) {
-		entry = list_entry(tmp, struct blacklist_entry, next);
-		if (!strcmp(fn_name, entry->buf)) {
-			pr_debug("initcall %s blacklisted\n", fn_name);
-			kfree(fn_name);
-			return true;
-		}
-	}
-
-	kfree(fn_name);
-	return false;
-}
-#else
-static int __init initcall_blacklist(char *str)
-{
-	pr_warn("initcall_blacklist requires CONFIG_KALLSYMS\n");
-	return 0;
-}
-
-static bool __init_or_module initcall_blacklisted(initcall_t fn)
-{
-	return false;
-}
-#endif
-__setup("initcall_blacklist=", initcall_blacklist);
+static char msgbuf[64];
 
 static int __init_or_module do_one_initcall_debug(initcall_t fn)
 {
@@ -929,8 +655,8 @@ static int __init_or_module do_one_initcall_debug(initcall_t fn)
 	rettime = ktime_get();
 	delta = ktime_sub(rettime, calltime);
 	duration = (unsigned long long) ktime_to_ns(delta) >> 10;
-	printk(KERN_DEBUG "initcall %pF returned %d after %lld usecs\n",
-		 fn, ret, duration);
+	printk(KERN_DEBUG "initcall %pF returned %d after %lld usecs\n", fn,
+		ret, duration);
 
 	return ret;
 }
@@ -939,10 +665,6 @@ int __init_or_module do_one_initcall(initcall_t fn)
 {
 	int count = preempt_count();
 	int ret;
-	char msgbuf[64];
-
-	if (initcall_blacklisted(fn))
-		return -EPERM;
 
 	if (initcall_debug)
 		ret = do_one_initcall_debug(fn);
@@ -951,76 +673,33 @@ int __init_or_module do_one_initcall(initcall_t fn)
 
 	msgbuf[0] = 0;
 
+	if (ret && ret != -ENODEV && initcall_debug)
+		sprintf(msgbuf, "error code %d ", ret);
+
 	if (preempt_count() != count) {
-		sprintf(msgbuf, "preemption imbalance ");
-		preempt_count_set(count);
+		strlcat(msgbuf, "preemption imbalance ", sizeof(msgbuf));
+		preempt_count() = count;
 	}
 	if (irqs_disabled()) {
 		strlcat(msgbuf, "disabled interrupts ", sizeof(msgbuf));
 		local_irq_enable();
 	}
-	WARN(msgbuf[0], "initcall %pF returned with %s\n", fn, msgbuf);
+	if (msgbuf[0]) {
+		printk("initcall %pF returned with %s\n", fn, msgbuf);
+	}
 
 	return ret;
 }
 
 
-extern initcall_t __initcall_start[];
-extern initcall_t __initcall0_start[];
-extern initcall_t __initcall1_start[];
-extern initcall_t __initcall2_start[];
-extern initcall_t __initcall3_start[];
-extern initcall_t __initcall4_start[];
-extern initcall_t __initcall5_start[];
-extern initcall_t __initcall6_start[];
-extern initcall_t __initcall7_start[];
-extern initcall_t __initcall_end[];
-
-static initcall_t *initcall_levels[] __initdata = {
-	__initcall0_start,
-	__initcall1_start,
-	__initcall2_start,
-	__initcall3_start,
-	__initcall4_start,
-	__initcall5_start,
-	__initcall6_start,
-	__initcall7_start,
-	__initcall_end,
-};
-
-/* Keep these in sync with initcalls in include/linux/init.h */
-static char *initcall_level_names[] __initdata = {
-	"early",
-	"core",
-	"postcore",
-	"arch",
-	"subsys",
-	"fs",
-	"device",
-	"late",
-};
-
-static void __init do_initcall_level(int level)
-{
-	initcall_t *fn;
-
-	strcpy(initcall_command_line, saved_command_line);
-	parse_args(initcall_level_names[level],
-		   initcall_command_line, __start___param,
-		   __stop___param - __start___param,
-		   level, level,
-		   NULL, &repair_env_string);
-
-	for (fn = initcall_levels[level]; fn < initcall_levels[level+1]; fn++)
-		do_one_initcall(*fn);
-}
+extern initcall_t __initcall_start[], __initcall_end[], __early_initcall_end[];
 
 static void __init do_initcalls(void)
 {
-	int level;
+	initcall_t *fn;
 
-	for (level = 0; level < ARRAY_SIZE(initcall_levels) - 1; level++)
-		do_initcall_level(level);
+	for (fn = __early_initcall_end; fn < __initcall_end; fn++)
+		do_one_initcall(*fn);
 }
 
 /*
@@ -1033,63 +712,33 @@ static void __init do_initcalls(void)
 static void __init do_basic_setup(void)
 {
 	cpuset_init_smp();
-	shmem_init();
+	usermodehelper_init();
+	init_tmpfs();
 	driver_init();
 	init_irq_proc();
 	do_ctors();
-	usermodehelper_enable();
 	do_initcalls();
-	random_int_secret_init();
 }
 
 static void __init do_pre_smp_initcalls(void)
 {
 	initcall_t *fn;
 
-	for (fn = __initcall_start; fn < __initcall0_start; fn++)
+	for (fn = __initcall_start; fn < __early_initcall_end; fn++)
 		do_one_initcall(*fn);
 }
 
-/*
- * This function requests modules which should be loaded by default and is
- * called twice right after initrd is mounted and right before init is
- * exec'd.  If such modules are on either initrd or rootfs, they will be
- * loaded before control is passed to userland.
- */
-void __init load_default_modules(void)
-{
-	load_default_elevator_module();
-}
-
-static int run_init_process(const char *init_filename)
+static void run_init_process(const char *init_filename)
 {
 	argv_init[0] = init_filename;
-	return do_execve(getname_kernel(init_filename),
-		(const char __user *const __user *)argv_init,
-		(const char __user *const __user *)envp_init);
+	kernel_execve(init_filename, argv_init, envp_init);
 }
 
-static int try_to_run_init_process(const char *init_filename)
+/* This is a non __init function. Force it to be noinline otherwise gcc
+ * makes it inline to init() and it becomes part of init.text section
+ */
+static noinline int init_post(void)
 {
-	int ret;
-
-	ret = run_init_process(init_filename);
-
-	if (ret && ret != -ENOENT) {
-		pr_err("Starting init: %s exists but couldn't execute it (error %d)\n",
-		       init_filename, ret);
-	}
-
-	return ret;
-}
-
-static noinline void __init kernel_init_freeable(void);
-
-static int __ref kernel_init(void *unused)
-{
-	int ret;
-
-	kernel_init_freeable();
 	/* need to finish all async __init code before freeing the memory */
 	async_synchronize_full();
 	free_initmem();
@@ -1097,14 +746,13 @@ static int __ref kernel_init(void *unused)
 	system_state = SYSTEM_RUNNING;
 	numa_default_policy();
 
-	flush_delayed_fput();
+
+	current->signal->flags |= SIGNAL_UNKILLABLE;
 
 	if (ramdisk_execute_command) {
-		ret = run_init_process(ramdisk_execute_command);
-		if (!ret)
-			return 0;
-		pr_err("Failed to execute %s (error %d)\n",
-		       ramdisk_execute_command, ret);
+		run_init_process(ramdisk_execute_command);
+		printk(KERN_WARNING "Failed to execute %s\n",
+				ramdisk_execute_command);
 	}
 
 	/*
@@ -1114,37 +762,29 @@ static int __ref kernel_init(void *unused)
 	 * trying to recover a really broken machine.
 	 */
 	if (execute_command) {
-		ret = run_init_process(execute_command);
-		if (!ret)
-			return 0;
-		panic("Requested init %s failed (error %d).",
-		      execute_command, ret);
+		run_init_process(execute_command);
+		printk(KERN_WARNING "Failed to execute %s.  Attempting "
+					"defaults...\n", execute_command);
 	}
-	if (!try_to_run_init_process("/etc/preinit") ||
-	    !try_to_run_init_process("/sbin/init") ||
-	    !try_to_run_init_process("/etc/init") ||
-	    !try_to_run_init_process("/bin/init") ||
-	    !try_to_run_init_process("/bin/sh"))
-		return 0;
+	run_init_process("/sbin/init");
+	run_init_process("/etc/init");
+	run_init_process("/bin/init");
+	run_init_process("/bin/sh");
 
-	panic("No working init found.  Try passing init= option to kernel. "
+	panic("No init found.  Try passing init= option to kernel. "
 	      "See Linux Documentation/init.txt for guidance.");
 }
 
-static noinline void __init kernel_init_freeable(void)
+static int __init kernel_init(void * unused)
 {
 	/*
 	 * Wait until kthreadd is all set-up.
 	 */
 	wait_for_completion(&kthreadd_done);
-
-	/* Now the scheduler is fully set up and can do blocking allocations */
-	gfp_allowed_mask = __GFP_BITS_MASK;
-
 	/*
 	 * init can allocate pages on any node
 	 */
-	set_mems_allowed(node_states[N_MEMORY]);
+	set_mems_allowed(node_states[N_HIGH_MEMORY]);
 	/*
 	 * init can run on any cpu.
 	 */
@@ -1160,13 +800,11 @@ static noinline void __init kernel_init_freeable(void)
 	smp_init();
 	sched_init_smp();
 
-	page_alloc_init_late();
-
 	do_basic_setup();
 
 	/* Open the /dev/console on the rootfs, this should never fail */
 	if (sys_open((const char __user *) "/dev/console", O_RDWR, 0) < 0)
-		pr_err("Warning: unable to open an initial console.\n");
+		printk(KERN_WARNING "Warning: unable to open an initial console.\n");
 
 	(void) sys_dup(0);
 	(void) sys_dup(0);
@@ -1187,11 +825,8 @@ static noinline void __init kernel_init_freeable(void)
 	 * Ok, we have completed the initial bootup, and
 	 * we're essentially up and running. Get rid of the
 	 * initmem segments and start the user-mode stuff..
-	 *
-	 * rootfs is available now, try loading the public keys
-	 * and default modules
 	 */
 
-	integrity_load_keys();
-	load_default_modules();
+	init_post();
+	return 0;
 }

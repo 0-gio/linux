@@ -266,12 +266,13 @@ static struct bio *bio_chain_clone(struct bio *old_chain, gfp_t gfpmask)
 	struct bio *tmp, *new_chain = NULL, *tail = NULL;
 
 	while (old_chain) {
-		tmp = bio_clone_kmalloc(old_chain, gfpmask);
+		tmp = bio_kmalloc(gfpmask, old_chain->bi_max_vecs);
 		if (!tmp)
 			goto err_out;
 
+		__bio_clone(tmp, old_chain);
 		tmp->bi_bdev = NULL;
-		gfpmask &= ~__GFP_DIRECT_RECLAIM;
+		gfpmask &= ~__GFP_WAIT;
 		tmp->bi_next = NULL;
 
 		if (!new_chain)
@@ -423,7 +424,7 @@ static int osdblk_init_disk(struct osdblk_device *osdev)
 	}
 
 	/* switch queue to TCQ mode; allocate tag map */
-	rc = blk_queue_init_tags(q, OSDBLK_MAX_REQ, NULL, BLK_TAG_ALLOC_FIFO);
+	rc = blk_queue_init_tags(q, OSDBLK_MAX_REQ, NULL);
 	if (rc) {
 		blk_cleanup_queue(q);
 		put_disk(disk);
@@ -598,7 +599,7 @@ static ssize_t class_osdblk_remove(struct class *c,
 	unsigned long ul;
 	struct list_head *tmp;
 
-	rc = kstrtoul(buf, 10, &ul);
+	rc = strict_strtoul(buf, 10, &ul);
 	if (rc)
 		return rc;
 

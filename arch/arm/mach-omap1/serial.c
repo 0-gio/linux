@@ -7,7 +7,7 @@
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
  */
-#include <linux/gpio.h>
+
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/init.h>
@@ -22,10 +22,12 @@
 
 #include <asm/mach-types.h>
 
-#include <mach/mux.h>
+#include <plat/board.h>
+#include <plat/mux.h>
+#include <mach/gpio.h>
+#include <plat/fpga.h>
 
 #include "pm.h"
-#include "soc.h"
 
 static struct clk * uart1_ck;
 static struct clk * uart2_ck;
@@ -236,7 +238,7 @@ static void __init omap_serial_set_port_wakeup(int gpio_nr)
 	enable_irq_wake(gpio_to_irq(gpio_nr));
 }
 
-int __init omap_serial_wakeup_init(void)
+static int __init omap_serial_wakeup_init(void)
 {
 	if (!cpu_is_omap16xx())
 		return 0;
@@ -250,6 +252,7 @@ int __init omap_serial_wakeup_init(void)
 
 	return 0;
 }
+late_initcall(omap_serial_wakeup_init);
 
 #endif	/* CONFIG_OMAP_SERIAL_WAKE */
 

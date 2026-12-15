@@ -53,12 +53,6 @@
 #define AVM_EVENT_DEBUG
 
 /**
- * avm_factory_reset.c
- */
-void avm_factory_reset_init(void);
-
-
-/**
  * ar7wdt_main.c
  */
 void set_watchdog_in_progress(void);
@@ -93,9 +87,7 @@ void mmput_avm_context(struct mm_struct *mm);
  */
 void avm_stack_check(struct task_struct *task);
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 4, 0)
-#define _oom_score(task, totalpages) oom_badness(task, NULL, NULL, totalpages)
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
 #define _oom_score(task, totalpages) (oom_badness(task, NULL, NULL, totalpages) * 1000) / totalpages
 #else/*--- #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0) ---*/
 #define _oom_score(task, totalpages) oom_badness(task, NULL, NULL, totalpages)

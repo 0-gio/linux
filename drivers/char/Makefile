@@ -1,23 +1,23 @@
 #
 # Makefile for the kernel character device drivers.
 #
-obj-$(CONFIG_AVM_POWER)		+= avm_power/
-obj-$(CONFIG_UBIK2)			+= ubik2/
-obj-$(CONFIG_AVM_DECT_IO)	+= dect_io/
-obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
 
-obj-y				+= mem.o random.o
+obj-y				        += mem.o random.o
+obj-$(CONFIG_ARCH_GEN3)   += devmem.o iosf/ aep/
 obj-$(CONFIG_TTY_PRINTK)	+= ttyprintk.o
 obj-y				+= misc.o
 obj-$(CONFIG_ATARI_DSP56K)	+= dsp56k.o
 obj-$(CONFIG_VIRTIO_CONSOLE)	+= virtio_console.o
 obj-$(CONFIG_RAW_DRIVER)	+= raw.o
 obj-$(CONFIG_SGI_SNSC)		+= snsc.o snsc_event.o
+obj-$(CONFIG_MSM_SMD_PKT)	+= msm_smd_pkt.o
 obj-$(CONFIG_MSPEC)		+= mspec.o
 obj-$(CONFIG_MMTIMER)		+= mmtimer.o
 obj-$(CONFIG_UV_MMTIMER)	+= uv_mmtimer.o
+obj-$(CONFIG_VIOTAPE)		+= viotape.o
 obj-$(CONFIG_IBM_BSR)		+= bsr.o
 obj-$(CONFIG_SGI_MBCS)		+= mbcs.o
+obj-$(CONFIG_BRIQ_PANEL)	+= briq_panel.o
 obj-$(CONFIG_BFIN_OTP)		+= bfin-otp.o
 
 obj-$(CONFIG_PRINTER)		+= lp.o
@@ -39,6 +39,7 @@ else
   obj-$(CONFIG_NVRAM)	+= nvram.o
 endif
 obj-$(CONFIG_TOSHIBA)		+= toshiba.o
+obj-$(CONFIG_I8K)		+= i8k.o
 obj-$(CONFIG_DS1620)		+= ds1620.o
 obj-$(CONFIG_HW_RANDOM)		+= hw_random/
 obj-$(CONFIG_PPDEV)		+= ppdev.o
@@ -51,39 +52,28 @@ obj-$(CONFIG_GPIO_TB0219)	+= tb0219.o
 obj-$(CONFIG_TELCLOCK)		+= tlclk.o
 
 obj-$(CONFIG_MWAVE)		+= mwave/
-obj-y				+= agp/
+obj-$(CONFIG_AGP)		+= agp/
 obj-$(CONFIG_PCMCIA)		+= pcmcia/
-
+obj-$(CONFIG_IPMI_HANDLER)	+= ipmi/
+obj-$(CONFIG_ARM_AVALANCHE_LCD) += avalanche_lcd/
+obj-$(CONFIG_ARM_AVALANCHE_COLORED_LED) += avalanche_led/
+obj-$(CONFIG_ARM_AVALANCHE_KEYPAD) += avalanche_keypad/
 obj-$(CONFIG_HANGCHECK_TIMER)	+= hangcheck-timer.o
-# AVM SAMMEL Beginn
-obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
-# AVM SAMMEL Ende
-
-# AVM TFFS Beginn
-obj-$(CONFIG_TFFS)		+= tffs/
-# AVM TFFS Ende
-
-# AVM NET-TRACE Beginn
-obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
-#AVM NET-TRACE Ende
-
+obj-$(CONFIG_ARM_AVALANCHE_VLYNQ) += avalanche_vlynq/
 obj-$(CONFIG_TCG_TPM)		+= tpm/
 
+obj-$(CONFIG_AVM_NET_TRACE)	+= avm_net_trace/
+obj-$(CONFIG_TFFS)          += tffs/
+obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
+obj-$(CONFIG_AVM_PIGLET_NOEMIF)    += Piglet_noemif/
+obj-$(CONFIG_AVM_DECT_IO)    += dect_io/
+obj-$(CONFIG_AVM_SAMMEL)    += avm_new/
+obj-$(CONFIG_AVM_POWER)     += avm_power/
+obj-$(CONFIG_AVM_RCAPI)     += rcapi/
+obj-$(CONFIG_UBIK2)    += ubik2/
+
 obj-$(CONFIG_PS3_FLASH)		+= ps3flash.o
+obj-$(CONFIG_RAMOOPS)		+= ramoops.o
 
 obj-$(CONFIG_JS_RTC)		+= js-rtc.o
 js-rtc-y = rtc.o
-
-obj-$(CONFIG_TILE_SROM)		+= tile-srom.o
-obj-$(CONFIG_DIAG_CHAR)		+= diag/
-obj-$(CONFIG_XILLYBUS)		+= xillybus/
-
-# AVM(begin)
-obj-$(CONFIG_AVM_SAMMEL)	+= avm_new/
-obj-$(CONFIG_TFFS)			+= tffs/
-obj-$(CONFIG_AVM_FLASH_UPDATE)	+= flash_update/
-obj-$(CONFIG_AVM_PIGLET_NOEMIF)	+= Piglet_noemif/
-obj-$(CONFIG_UBIK2)				+= ubik2/
-obj-$(CONFIG_AVM_POWER)         += avm_power/
-obj-$(CONFIG_AVM_DECT_IO)		+= dect_io/
-# AVM(end)

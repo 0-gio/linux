@@ -46,8 +46,8 @@ int is_kernel_module_addr(unsigned long addr);
 char *arch_print_memory_classifier(char *txt, unsigned int txtlen, unsigned long addr, int include_addr_prefix);
 #define print_memory_classifier arch_print_memory_classifier
 
-void arch_show_register_memory_classifier(const struct pt_regs *pregs);
-#define show_register_memory_classifier arch_show_register_memory_classifier
+void arch_show_register_memoryclassifier(const struct pt_regs *pregs);
+#define show_register_memoryclassifier arch_show_register_memoryclassifier
 void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs);
 #define show_stacktrace_memoryclassifier arch_show_stacktrace_memoryclassifier
 /**

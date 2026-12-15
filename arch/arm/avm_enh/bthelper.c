@@ -1,6 +1,6 @@
 /*------------------------------------------------------------------------------------------*\
  *
- *   Copyright (C) 2016 AVM GmbH <fritzbox_info@avm.de>
+ *   Copyright (C) 2018 AVM GmbH <fritzbox_info@avm.de>
  *
  *   This program is free software; you can redistribute it and/or modify
  *   it under the terms of the GNU General Public License as published by
@@ -16,20 +16,14 @@
  *   along with this program; if not, write to the Free Software
  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
  *
- *   backtrace-helper-functions for stackdump on smp etc.
 \*------------------------------------------------------------------------------------------*/
 
-#if defined(CONFIG_AVM_FASTIRQ)
 
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/percpu.h>
 #include <linux/init.h>
 #include <linux/init_task.h>
-#include <asm/thread_info.h>
-#include <asm/traps.h>
-#include <asm/cacheflush.h>
-#include <asm/cp15.h>
 #include <linux/spinlock.h>
 #include <linux/mutex.h>
 #include <linux/slab.h>
@@ -37,15 +31,10 @@
 #include <linux/irq_on.h>
 #include <linux/delay.h>
 #include <linux/mm_types.h>
-
-#include <asm/avm_enh/avm_fiq_os.h>
-#include <asm/mach_avm.h>
-#include <asm/avm_enh/avm_gic.h>
-#include <asm/avm_enh/avm_gic_fiq.h>
-#include <asm/avm_enh/avm_enh.h>
-#include <asm/irq_regs.h>
-#include <asm/unwind.h>
+#include <linux/vmalloc.h>
 #include <asm/sections.h>
+
+#include <asm/avm_enh/avm_enh.h>
 
 #include <linux/string.h>
 #include <linux/errno.h>
@@ -58,6 +47,18 @@
                                                 (ptxt) += tail, (txtlen) -= tail;          \
                                             }                                              \
                                           }                                                 
+#if defined(CONFIG_AVM_FASTIRQ)
+#include <asm/thread_info.h>
+#include <asm/traps.h>
+#include <asm/cacheflush.h>
+#include <asm/cp15.h>
+#include <asm/avm_enh/avm_fiq_os.h>
+#include <asm/mach_avm.h>
+#include <asm/avm_enh/avm_gic.h>
+#include <asm/avm_enh/avm_gic_fiq.h>
+#include <asm/irq_regs.h>
+#include <asm/unwind.h>
+
 enum _monitor_ipi_type {
     monitor_nop                = 0x0,
     monitor_bt                 = 0x1,
@@ -226,128 +227,6 @@ static void dump_instr(const char *lvl, struct pt_regs *regs) {
 	set_fs(fs);
 }
 
-#define UNALIGNED_MAX_SCORE_ENTRIES       8
-#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-struct _unaligned_access_score_entry {
-    unsigned long unaligneds;
-    unsigned long ts;
-    char comm[TASK_COMM_LEN];                  /*--- Name mal sichern falls beendet ---*/
-    pid_t pid;
-    unsigned long pc;
-};
-/*--------------------------------------------------------------------------------*\
- * usermode: 0 Kernel
-\*--------------------------------------------------------------------------------*/
-static void add_unaligned_access_to_table(unsigned long pc, struct _unaligned_access_score_entry table[],
-                                                    unsigned int table_entries, unsigned int usermode) {
-    unsigned int ts_idx = 0, ts_score = 0;
-    unsigned int i;
-    for(i = 0; i < table_entries; i++) {
-        if(table[i].unaligneds) {
-            if(usermode) {
-                if(task_pid_nr(current) != table[i].pid) {
-                    continue;
-                }
-            }
-            if(pc == table[i].pc) {
-                table[i].unaligneds++;
-                /*--- printk(KERN_ERR "%s:[%u]add %s %s pid=%u pc=0x%lx %lu\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, table[i].pid, pc, table[i].unaligneds); ---*/
-                return;
-            }
-            continue;
-        }
-        /*--- printk(KERN_ERR "%s:[%u]initial %s %s pc=0x%lx pid=%u\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, pc, table[i].pid); ---*/
-        ts_idx = i;
-        goto table_settings;
-    }
-    /*--- alle besetzt: bewerte per unaligneds / per time ---*/
-    for(i = 0; i < table_entries; i++) {
-        unsigned long diff = jiffies - table[i].ts;
-        unsigned int score = diff / (table[i].unaligneds | 0x1);
-        /*--- printk(KERN_ERR "%s:[%u]score %d diff %u unaligneds=%lu ts_score %u idx=%u\n", __func__,  i, score, diff, table[i].unaligneds, ts_score, ts_idx); ---*/
-        if(score > ts_score) {
-            ts_score = score;
-            ts_idx = i;
-        }
-    }
-    /*--- printk(KERN_ERR "%s:[%u]replace %s old: unaligneds=%lu pc=0x%lx pid=%u ts_score=%u new=%s pc=0x%lx\n", __func__, ts_idx, usermode ? "USER" : "KERNEL", table[ts_idx].unaligneds, table[ts_idx].pc, table[ts_idx].pid, ts_score, current->comm, pc); ---*/
-table_settings:
-    table[ts_idx].unaligneds = 1;
-    table[ts_idx].pc         = pc;
-    table[ts_idx].ts         = jiffies;
-    table[ts_idx].pid        = task_pid_nr(current);
-    memcpy(table[ts_idx].comm, current->comm, sizeof(table[ts_idx].comm));
-}
-/**--------------------------------------------------------------------------------**\
- * die Normierung erfolgt entsprechend des Zeitfensters
-\**--------------------------------------------------------------------------------**/
-static const char *norm_ai(unsigned long *ai, unsigned int sec) {
-    if(sec >= 60 * 60) {
-        *ai *= 60 * 60;
-        return "h";
-    }
-    if(sec >= 60) {
-        *ai *= 60;
-        return "min";
-    }
-    return "s";
-}
-/*--------------------------------------------------------------------------------*\
-\*--------------------------------------------------------------------------------*/
-static unsigned long show_unaligned_access_table(struct seq_file *seq, struct _unaligned_access_score_entry table[], 
-                                                 unsigned int table_entries, unsigned int usermode) {
-    unsigned int i;
-    unsigned long sum = 0;
-
-    if(table[0].unaligneds) {
-        seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n", usermode ? "User-Scorelist" : "System-Scorelist");
-    }
-    for(i = 0; i < table_entries; i++) {
-        if(table[i].unaligneds) {
-            unsigned long ai_per_time = table[i].unaligneds;
-            unsigned long sec = (jiffies - table[i].ts) / HZ;
-            const char *post_fix = norm_ai(&ai_per_time, sec);
-            sum += table[i].unaligneds;
-            if(sec == 0) sec = 1;
-            if(usermode) {
-                struct pid *ppid;
-                struct task_struct *tsk;
-                char *pcomm; 
-                if((ppid = find_get_pid(table[i].pid)) && (tsk = get_pid_task(ppid, PIDTYPE_PID))) {
-                    pcomm = tsk->comm;
-                } else {
-                    pcomm = table[i].comm;
-                    tsk = NULL;
-                }
-                seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t %s(%u) pc=0x%lx ",
-                                                        table[i].unaligneds,
-                                                        ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
-                                                        post_fix,
-                                                        pcomm, 
-                                                        table[i].pid, table[i].pc);
-                if(tsk) {
-                    put_task_struct(tsk);
-                }
-                if(ppid) {
-                    put_pid(ppid);
-                }
-                seq_printf(seq, "\n");
-            } else {
-                seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t 0x%lx(%pS) ", table[i].unaligneds,
-                                                               ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
-                                                               post_fix,
-                                                               table[i].pc, (void *)table[i].pc);
-                seq_printf(seq, "\n");
-            }
-        }
-    }
-    return sum;
-}
-static struct _unaligned_access_score_entry user_score_table[UNALIGNED_MAX_SCORE_ENTRIES], 
-                                            sys_score_table[UNALIGNED_MAX_SCORE_ENTRIES];
-#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
 
 /**--------------------------------------------------------------------------------**\
  * Dump memory
@@ -574,7 +453,7 @@ static void bt_show_regs(int cpu, struct _monitor_bt *pbt, struct thread_info *p
 #endif
 		printk("Control: %08lx%s\n", pbt->ctrl, buf);
 #endif
-	arch_show_register_memory_classifier(regs);
+	arch_show_register_memoryclassifier(regs);
     firq_local_irq_restore(flag);
 }
 /**--------------------------------------------------------------------------------**\
@@ -656,16 +535,162 @@ static int monitor_ipi_init(void) {
     return 0;
 }
 late_initcall(monitor_ipi_init);
+#else
+#define is_fiq_context()	0
 #endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
+
+#define UNALIGNED_MAX_SCORE_ENTRIES       8
+#if defined(UNALIGNED_MAX_SCORE_ENTRIES)
+/**
+ */
+struct _unaligned_access_score_entry {
+	unsigned long unaligneds;
+	unsigned long ts;
+	char comm[TASK_COMM_LEN];                  /*--- Name mal sichern falls beendet ---*/
+	pid_t pid;
+	unsigned long pc;
+};
+
+/**
+ */
+static struct _ai_info {
+    unsigned long ai_count;
+    unsigned long last_pc;
+    char          last_comm[TASK_COMM_LEN];
+} ai_info[2];
+
+#define AI_SYS  0
+#define AI_USER 1
+/**
+ */
+static inline void inc_ai_info(int ai_idx, unsigned long pc) {
+	ai_info[ai_idx].ai_count++;
+	ai_info[ai_idx].last_pc = pc;
+	memcpy(ai_info[ai_idx].last_comm, current->comm, TASK_COMM_LEN);
+}
+/*--------------------------------------------------------------------------------*\
+ * usermode: 0 Kernel
+\*--------------------------------------------------------------------------------*/
+static void add_unaligned_access_to_table(unsigned long pc, struct _unaligned_access_score_entry table[],
+                                                    unsigned int table_entries, unsigned int usermode) {
+    unsigned int ts_idx = 0, ts_score = 0;
+    unsigned int i;
+    for(i = 0; i < table_entries; i++) {
+        if(table[i].unaligneds) {
+            if(usermode) {
+                if(task_pid_nr(current) != table[i].pid) {
+                    continue;
+                }
+            }
+            if(pc == table[i].pc) {
+                table[i].unaligneds++;
+                /*--- printk(KERN_ERR "%s:[%u]add %s %s pid=%u pc=0x%lx %lu\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, table[i].pid, pc, table[i].unaligneds); ---*/
+                return;
+            }
+            continue;
+        }
+        /*--- printk(KERN_ERR "%s:[%u]initial %s %s pc=0x%lx pid=%u\n", __func__, i, usermode ? "USER" : "KERNEL",  current->comm, pc, table[i].pid); ---*/
+        ts_idx = i;
+        goto table_settings;
+    }
+    /*--- alle besetzt: bewerte per unaligneds / per time ---*/
+    for(i = 0; i < table_entries; i++) {
+        unsigned long diff = jiffies - table[i].ts;
+        unsigned int score = diff / (table[i].unaligneds | 0x1);
+        /*--- printk(KERN_ERR "%s:[%u]score %d diff %u unaligneds=%lu ts_score %u idx=%u\n", __func__,  i, score, diff, table[i].unaligneds, ts_score, ts_idx); ---*/
+        if(score > ts_score) {
+            ts_score = score;
+            ts_idx = i;
+        }
+    }
+    /*--- printk(KERN_ERR "%s:[%u]replace %s old: unaligneds=%lu pc=0x%lx pid=%u ts_score=%u new=%s pc=0x%lx\n", __func__, ts_idx, usermode ? "USER" : "KERNEL", table[ts_idx].unaligneds, table[ts_idx].pc, table[ts_idx].pid, ts_score, current->comm, pc); ---*/
+table_settings:
+    table[ts_idx].unaligneds = 1;
+    table[ts_idx].pc         = pc;
+    table[ts_idx].ts         = jiffies;
+    table[ts_idx].pid        = task_pid_nr(current);
+    memcpy(table[ts_idx].comm, current->comm, sizeof(table[ts_idx].comm));
+}
+/**--------------------------------------------------------------------------------**\
+ * die Normierung erfolgt entsprechend des Zeitfensters
+\**--------------------------------------------------------------------------------**/
+static const char *norm_ai(unsigned long *ai, unsigned int sec) {
+    if(sec >= 60 * 60) {
+        *ai *= 60 * 60;
+        return "h";
+    }
+    if(sec >= 60) {
+        *ai *= 60;
+        return "min";
+    }
+    return "s";
+}
+/*--------------------------------------------------------------------------------*\
+\*--------------------------------------------------------------------------------*/
+static unsigned long show_unaligned_access_table(struct seq_file *seq, struct _unaligned_access_score_entry table[], 
+                                                 unsigned int table_entries, unsigned int usermode) {
+    unsigned int i;
+    unsigned long sum = 0;
+
+    if(table[0].unaligneds) {
+        seq_printf(seq, "%s:\nunaligneds\t unaligneds/time\t\n", usermode ? "User-Scorelist" : "System-Scorelist");
+    }
+    for(i = 0; i < table_entries; i++) {
+        if(table[i].unaligneds) {
+            unsigned long ai_per_time = table[i].unaligneds;
+            unsigned long sec = (jiffies - table[i].ts) / HZ;
+            const char *post_fix = norm_ai(&ai_per_time, sec);
+            sum += table[i].unaligneds;
+            if(sec == 0) sec = 1;
+            if(usermode) {
+                struct pid *ppid;
+                struct task_struct *tsk;
+                char *pcomm; 
+                if((ppid = find_get_pid(table[i].pid)) && (tsk = get_pid_task(ppid, PIDTYPE_PID))) {
+                    pcomm = tsk->comm;
+                } else {
+                    pcomm = table[i].comm;
+                    tsk = NULL;
+                }
+                seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t %s(%u) pc=0x%lx ",
+                                                        table[i].unaligneds,
+                                                        ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
+                                                        post_fix,
+                                                        pcomm, 
+                                                        table[i].pid, table[i].pc);
+                if(tsk) {
+                    put_task_struct(tsk);
+                }
+                if(ppid) {
+                    put_pid(ppid);
+                }
+                seq_printf(seq, "\n");
+            } else {
+                seq_printf(seq, "%10lu \t%5lu.%02lu/%s \t 0x%lx(%pS) ", table[i].unaligneds,
+                                                               ai_per_time / sec, ((ai_per_time * 100) / sec) % 100,
+                                                               post_fix,
+                                                               table[i].pc, (void *)table[i].pc);
+                seq_printf(seq, "\n");
+            }
+        }
+    }
+    return sum;
+}
+static struct _unaligned_access_score_entry user_score_table[UNALIGNED_MAX_SCORE_ENTRIES], 
+                                            sys_score_table[UNALIGNED_MAX_SCORE_ENTRIES];
+#endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
+
 
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 void ai_add_to_scorelist(unsigned long pc, int user) {
 #if defined(UNALIGNED_MAX_SCORE_ENTRIES)
     if(user) {
+        inc_ai_info(AI_USER, (unsigned long)pc);
         add_unaligned_access_to_table(pc, user_score_table, UNALIGNED_MAX_SCORE_ENTRIES, 1);
         return;
     }
+    inc_ai_info(AI_SYS, (unsigned long)pc);
     add_unaligned_access_to_table(pc, sys_score_table, UNALIGNED_MAX_SCORE_ENTRIES, 0);
 #endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
 }   
@@ -680,6 +705,18 @@ unsigned long ai_show_scorelist(struct seq_file *seq, int user) {
 #else
     return 0;
 #endif/*--- #if defined(UNALIGNED_MAX_SCORE_ENTRIES) ---*/
+}
+/**--------------------------------------------------------------------------------**\
+ * \\brief: 
+ * Liefere Unaligned-Daten 
+ * user: 0 Kernel 1 Userland
+ * ret: Zeiger auf last_comm des Userprozesses
+\**--------------------------------------------------------------------------------**/
+const char *get_last_unaligned_info(unsigned long *ai_count, unsigned long *last_pc, int user) {
+    int idx = user ? AI_USER : AI_SYS;
+    if(ai_count) *ai_count = ai_info[idx].ai_count;
+    if(last_pc)  *last_pc  = ai_info[idx].last_pc;
+    return ai_info[idx].last_comm;
 }
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
@@ -905,6 +942,9 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 	unsigned long stackdata;
 	int fs;
 
+	if(pregs == NULL) {
+		return;
+	}
 	if(user_mode(pregs)) {
 		return;
 	}
@@ -943,11 +983,13 @@ void arch_show_stacktrace_memoryclassifier(const struct pt_regs *pregs) {
 static char *reg_name[] = {"r0 ","r1 ","r2 ","r3 ","r4 ","r5 ","r6 ","r7 ","r8 ", "r9 ", "r10", "ip ", "fp " };
 /**
  */
-void arch_show_register_memory_classifier(const struct pt_regs *regs) {
+void arch_show_register_memoryclassifier(const struct pt_regs *regs) {
 	unsigned long reg[13];
 	char txt[KSYM_SYMBOL_LEN];
 	unsigned int i, start = 0;
-
+	if(regs == NULL) {
+		return;
+	}
 	if(user_mode(regs)) {
 		return;
 	}

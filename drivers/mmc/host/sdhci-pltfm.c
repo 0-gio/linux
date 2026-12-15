@@ -2,12 +2,6 @@
  * sdhci-pltfm.c Support for SDHCI platform devices
  * Copyright (c) 2009 Intel Corporation
  *
- * Copyright (c) 2007, 2011 Freescale Semiconductor, Inc.
- * Copyright (c) 2009 MontaVista Software, Inc.
- *
- * Authors: Xiaobo Xie <X.Xie@freescale.com>
- *	    Anton Vorontsov <avorontsov@ru.mvista.com>
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 as
  * published by the Free Software Foundation.
@@ -27,128 +21,143 @@
  *
  * Inspired by sdhci-pci.c, by Pierre Ossman
  */
+/* 
+ * Includes Intel Corporation's changes/modifications dated: 2012. 
+ * Changed/modified portions - Copyright © 2012 , Intel Corporation.
+ */ 
 
-#include <linux/err.h>
-#include <linux/module.h>
-#include <linux/of.h>
-#ifdef CONFIG_PPC
-#include <asm/machdep.h>
-#endif
+#include <linux/delay.h>
+#include <linux/highmem.h>
+#include <linux/mod_devicetable.h>
+#include <linux/platform_device.h>
+
+#include <linux/mmc/host.h>
+
+#include <linux/io.h>
+#include <linux/mmc/sdhci-pltfm.h>
+
+#include "sdhci.h"
 #include "sdhci-pltfm.h"
 
-unsigned int sdhci_pltfm_clk_get_max_clock(struct sdhci_host *host)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+#if defined(CONFIG_ARCH_GEN3_MMC)
+#include <arch-avalanche/puma6/hw_mutex_ctrl.h>
+#include <arch-avalanche/puma6/arm_atom_mbx.h>
+#include <arch-avalanche/puma6/puma6_aep.h>
+#include <arch-avalanche/puma6/sram_api.h>
+#include <arch-avalanche/puma6/docsis_ip_boot_params.h>
+#endif
 
-	return clk_get_rate(pltfm_host->clk);
-}
-EXPORT_SYMBOL_GPL(sdhci_pltfm_clk_get_max_clock);
+/*****************************************************************************\
+ *                                                                           *
+ * SDHCI core callbacks                                                      *
+ *                                                                           *
+\*****************************************************************************/
 
-static const struct sdhci_ops sdhci_pltfm_ops = {
-	.set_clock = sdhci_set_clock,
-	.set_bus_width = sdhci_set_bus_width,
-	.reset = sdhci_reset,
-	.set_uhs_signaling = sdhci_set_uhs_signaling,
+static struct sdhci_ops sdhci_pltfm_ops = {
 };
 
-#ifdef CONFIG_OF
-static bool sdhci_of_wp_inverted(struct device_node *np)
+/*****************************************************************************\
+ *                                                                           *
+ * Device probing/removal                                                    *
+ *                                                                           *
+\*****************************************************************************/
+
+static int __devinit sdhci_pltfm_probe(struct platform_device *pdev)
 {
-	if (of_get_property(np, "sdhci,wp-inverted", NULL) ||
-	    of_get_property(np, "wp-inverted", NULL))
-		return true;
-
-	/* Old device trees don't have the wp-inverted property. */
-#ifdef CONFIG_PPC
-	return machine_is(mpc837x_rdb) || machine_is(mpc837x_mds);
-#else
-	return false;
-#endif /* CONFIG_PPC */
-}
-
-void sdhci_get_of_property(struct platform_device *pdev)
-{
-	struct device_node *np = pdev->dev.of_node;
-	struct sdhci_host *host = platform_get_drvdata(pdev);
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	u32 bus_width;
-
-	if (of_get_property(np, "sdhci,auto-cmd12", NULL))
-		host->quirks |= SDHCI_QUIRK_MULTIBLOCK_READ_ACMD12;
-
-	if (of_get_property(np, "sdhci,1-bit-only", NULL) ||
-	    (of_property_read_u32(np, "bus-width", &bus_width) == 0 &&
-	    bus_width == 1))
-		host->quirks |= SDHCI_QUIRK_FORCE_1_BIT_DATA;
-
-	if (sdhci_of_wp_inverted(np))
-		host->quirks |= SDHCI_QUIRK_INVERTED_WRITE_PROTECT;
-
-	if (of_get_property(np, "broken-cd", NULL))
-		host->quirks |= SDHCI_QUIRK_BROKEN_CARD_DETECTION;
-
-	if (of_get_property(np, "no-1-8-v", NULL))
-		host->quirks2 |= SDHCI_QUIRK2_NO_1_8_V;
-
-	if (of_device_is_compatible(np, "fsl,p2020-rev1-esdhc"))
-		host->quirks |= SDHCI_QUIRK_BROKEN_DMA;
-
-	if (of_device_is_compatible(np, "fsl,p2020-esdhc") ||
-	    of_device_is_compatible(np, "fsl,p1010-esdhc") ||
-	    of_device_is_compatible(np, "fsl,t4240-esdhc") ||
-	    of_device_is_compatible(np, "fsl,mpc8536-esdhc"))
-		host->quirks |= SDHCI_QUIRK_BROKEN_TIMEOUT_VAL;
-
-	of_property_read_u32(np, "clock-frequency", &pltfm_host->clock);
-
-	if (of_find_property(np, "keep-power-in-suspend", NULL))
-		host->mmc->pm_caps |= MMC_PM_KEEP_POWER;
-
-	if (of_find_property(np, "enable-sdio-wakeup", NULL))
-		host->mmc->pm_caps |= MMC_PM_WAKE_SDIO_IRQ;
-}
-#else
-void sdhci_get_of_property(struct platform_device *pdev) {}
-#endif /* CONFIG_OF */
-EXPORT_SYMBOL_GPL(sdhci_get_of_property);
-
-struct sdhci_host *sdhci_pltfm_init(struct platform_device *pdev,
-				    const struct sdhci_pltfm_data *pdata,
-				    size_t priv_size)
-{
+	const struct platform_device_id *platid = platform_get_device_id(pdev);
+	struct sdhci_pltfm_data *pdata;
 	struct sdhci_host *host;
+	struct sdhci_pltfm_host *pltfm_host;
 	struct resource *iomem;
 	int ret;
+#if defined(CONFIG_ARCH_GEN3_MMC)
+	int res = 0;
+	int loops = 5;
+#endif
 
+#ifdef CONFIG_ARCH_GEN3
+    unsigned int np_only_mode = 0;
+#endif
+
+	if (platid && platid->driver_data)
+		pdata = (void *)platid->driver_data;
+	else
+		pdata = pdev->dev.platform_data;
+
+#ifdef CONFIG_ARCH_GEN3_MMC
+	/* Select Host controller base address to use Phisical or Virtual AEP*/
+    if (aep_is_active() != 0)
+	{
+		// Use AEP virtual host controller
+		// printk("[PowerOn] sdhci_alloc_host() Use AEP virtual host controller. \n");
+		iomem = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	}
+    else
+	{
+#endif
+		// Use physical host controller
+		// printk("[PowerOn] sdhci_alloc_host() Use physical host controller. \n");
 	iomem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+#ifdef CONFIG_ARCH_GEN3_MMC
+	}
+#endif
+
+    
 	if (!iomem) {
 		ret = -ENOMEM;
 		goto err;
 	}
+    // printk("[PowerOn] sdhci_pltfm_probe iomem->start = %p\n",iomem->start); 
 
 	if (resource_size(iomem) < 0x100)
-		dev_err(&pdev->dev, "Invalid iomem size!\n");
+		dev_err(&pdev->dev, "Invalid iomem size. You may "
+			"experience problems.\n");
 
-	host = sdhci_alloc_host(&pdev->dev,
-		sizeof(struct sdhci_pltfm_host) + priv_size);
+	/* Some PCI-based MFD need the parent here */
+	if (pdev->dev.parent != &platform_bus)
+    {
+ 		host = sdhci_alloc_host(pdev->dev.parent, sizeof(*pltfm_host));
+    }
+	else
+    {
+		host = sdhci_alloc_host(&pdev->dev, sizeof(*pltfm_host));
+    }
+#ifdef CONFIG_ARCH_GEN3_MMC
+	if (aep_is_active() != 0)
+		host->flags |= SDHCI_USE_AEP;
+#endif
+
 
 	if (IS_ERR(host)) {
 		ret = PTR_ERR(host);
 		goto err;
 	}
 
-	host->hw_name = dev_name(&pdev->dev);
+	pltfm_host = sdhci_priv(host);
+
+	host->hw_name = "platform";
 	if (pdata && pdata->ops)
 		host->ops = pdata->ops;
 	else
 		host->ops = &sdhci_pltfm_ops;
-	if (pdata) {
+	if (pdata)
 		host->quirks = pdata->quirks;
-		host->quirks2 = pdata->quirks2;
-	}
-
 	host->irq = platform_get_irq(pdev, 0);
 
+#if defined(CONFIG_MACH_PUMA6)
+	/*
+      in Puma6 we do not use ioremap, ioumap, request_mem_region and release_mem_region - virtual addresses are
+      predefined.
+     */
+
+	/* Get virtual address */
+    host->ioaddr = (unsigned int __iomem *)(iomem->start);
+	if (!host->ioaddr) {
+		dev_err(&pdev->dev, "failed to map registers\n");
+		ret = -ENOMEM;
+		goto err_remap;
+	}
+#else
 	if (!request_mem_region(iomem->start, resource_size(iomem),
 		mmc_hostname(host->mmc))) {
 		dev_err(&pdev->dev, "cannot request region\n");
@@ -162,111 +171,188 @@ struct sdhci_host *sdhci_pltfm_init(struct platform_device *pdev,
 		ret = -ENOMEM;
 		goto err_remap;
 	}
+#endif
 
-	/*
-	 * Some platforms need to probe the controller to be able to
-	 * determine which caps should be used.
-	 */
-	if (host->ops && host->ops->platform_init)
-		host->ops->platform_init(host);
+#if defined(CONFIG_MACH_PUMA6)
+#if defined(CONFIG_ARCH_GEN3_MMC)
+    // TEMP REMOVED    host->flags |= SDHCI_SUPPORT_DDR;       /* Support Dual Data Rate - eMMC 4.4 only*/
+    host->flags |= SDHCI_SUPPORT_HW_MUTEX;  /* Support HW Mutex       */
+#endif
+
+    /* OMER - Copy from sdhci-pci.c - not sure if necessary */
+    host->mmc->pm_caps = MMC_PM_KEEP_POWER | MMC_PM_WAKE_SDIO_IRQ;
+#endif
+
+	if (pdata && pdata->init) {
+		ret = pdata->init(host, pdata);
+		if (ret)
+			goto err_plat_init;
+	}
+
+#if defined(CONFIG_ARCH_GEN3_MMC)
+    printk(KERN_INFO"NP-CPU MBX waits for 'eMMC advance mode ready' notification from APP-CPU ...\n");
+	do
+	{
+		res = arm_atom_mbx_receive_event_notification(ATOM_EVENT_EMMC_ADVANCE_EXIT,NULL);
+		if (res)
+			printk(KERN_INFO"[%s] NP-CPU MBOX  -  did not get event 'eMMC advance mode ready' notification from APP-CPU, retrying ... \n", __FUNCTION__);
+		loops--;
+	}while ((res != 0) && loops);
+
+	if (res != 0)
+	{
+		printk(KERN_ERR" NP-CPU MBOX error  -  did not get event 'eMMC advance mode ready' notification from APP-CPU \n\n");
+		printk(KERN_INFO"  +----------------------------------------------------------------------------+  \n");
+		printk(KERN_INFO"  | Detected ARM only boot - waited 15 seconds for Atom, boot continued ...    |  \n");
+		printk(KERN_INFO"  +----------------------------------------------------------------------------+  \n\n");
+	}
+	else
+	{
+		printk(KERN_INFO"NP-CPU MBX received 'eMMC advance mode ready' notification from APP-CPU.\n");
+	}
+    //printk("[PowerOn] sdhci_pltfm_probe: Taking HW-MUTEX...\n");
+	LOCK_EMMC_HW_MUTEX(host->mmc);
+    //printk("[PowerOn] sdhci_pltfm_probe: Got HW-MUTEX\n");
+
+	ret = sdhci_add_host(host);
+
+    // printk("[PowerOn] sdhci_pltfm_probe: Release HW-MUTEX\n");
+    UNLOCK_EMMC_HW_MUTEX(host->mmc);
+#else // defined(CONFIG_ARCH_GEN3_MMC)
+    ret = sdhci_add_host(host);
+#endif
+
+	if (ret)
+		goto err_add_host;
 
 	platform_set_drvdata(pdev, host);
 
-	return host;
+	// FIXME: find another way to make sure the eMMC has been detected
+	mdelay(300);
+
+	return 0;
+
+err_add_host:
+	if (pdata && pdata->exit)
+		pdata->exit(host);
+
+err_plat_init:
+#if !defined(CONFIG_MACH_PUMA6)
+	iounmap(host->ioaddr);
+#endif
 
 err_remap:
+#if !defined(CONFIG_MACH_PUMA6)
 	release_mem_region(iomem->start, resource_size(iomem));
+#endif
+
 err_request:
 	sdhci_free_host(host);
+
 err:
-	dev_err(&pdev->dev, "%s failed %d\n", __func__, ret);
-	return ERR_PTR(ret);
-}
-EXPORT_SYMBOL_GPL(sdhci_pltfm_init);
-
-void sdhci_pltfm_free(struct platform_device *pdev)
-{
-	struct sdhci_host *host = platform_get_drvdata(pdev);
-	struct resource *iomem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
-
-	iounmap(host->ioaddr);
-	release_mem_region(iomem->start, resource_size(iomem));
-	sdhci_free_host(host);
-}
-EXPORT_SYMBOL_GPL(sdhci_pltfm_free);
-
-int sdhci_pltfm_register(struct platform_device *pdev,
-			const struct sdhci_pltfm_data *pdata,
-			size_t priv_size)
-{
-	struct sdhci_host *host;
-	int ret = 0;
-
-	host = sdhci_pltfm_init(pdev, pdata, priv_size);
-	if (IS_ERR(host))
-		return PTR_ERR(host);
-
-	sdhci_get_of_property(pdev);
-
-	ret = sdhci_add_host(host);
-	if (ret)
-		sdhci_pltfm_free(pdev);
-
+	printk(KERN_ERR"Probing of sdhci-pltfm failed: %d\n", ret);
 	return ret;
 }
-EXPORT_SYMBOL_GPL(sdhci_pltfm_register);
 
-int sdhci_pltfm_unregister(struct platform_device *pdev)
+static int __devexit sdhci_pltfm_remove(struct platform_device *pdev)
 {
+	struct sdhci_pltfm_data *pdata = pdev->dev.platform_data;
 	struct sdhci_host *host = platform_get_drvdata(pdev);
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	int dead = (readl(host->ioaddr + SDHCI_INT_STATUS) == 0xffffffff);
+	int dead;
+	u32 scratch;
+#if !defined(CONFIG_MACH_PUMA6)
+	struct resource *iomem = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+#endif
+
+	dead = 0;
+	scratch = readl(host->ioaddr + SDHCI_INT_STATUS);
+	if (scratch == (u32)-1)
+		dead = 1;
 
 	sdhci_remove_host(host, dead);
-	clk_disable_unprepare(pltfm_host->clk);
-	sdhci_pltfm_free(pdev);
+	if (pdata && pdata->exit)
+		pdata->exit(host);
+#if !defined(CONFIG_MACH_PUMA6)
+	iounmap(host->ioaddr);
+	release_mem_region(iomem->start, resource_size(iomem));
+#endif
+	sdhci_free_host(host);
+	platform_set_drvdata(pdev, NULL);
 
 	return 0;
 }
-EXPORT_SYMBOL_GPL(sdhci_pltfm_unregister);
+
+static const struct platform_device_id sdhci_pltfm_ids[] = {
+	{ "sdhci", },
+#ifdef CONFIG_MMC_SDHCI_CNS3XXX
+	{ "sdhci-cns3xxx", (kernel_ulong_t)&sdhci_cns3xxx_pdata },
+#endif
+#ifdef CONFIG_MMC_SDHCI_ESDHC_IMX
+	{ "sdhci-esdhc-imx", (kernel_ulong_t)&sdhci_esdhc_imx_pdata },
+#endif
+#ifdef CONFIG_MMC_SDHCI_DOVE
+	{ "sdhci-dove", (kernel_ulong_t)&sdhci_dove_pdata },
+#endif
+#ifdef CONFIG_MMC_SDHCI_TEGRA
+	{ "sdhci-tegra", (kernel_ulong_t)&sdhci_tegra_pdata },
+#endif
+#ifdef CONFIG_MMC_SDHCI_PUMA6
+	{ "sdhci-puma6", (kernel_ulong_t)&sdhci_puma6_pdata },
+#endif
+	{ },
+};
+MODULE_DEVICE_TABLE(platform, sdhci_pltfm_ids);
 
 #ifdef CONFIG_PM
-int sdhci_pltfm_suspend(struct device *dev)
+static int sdhci_pltfm_suspend(struct platform_device *dev, pm_message_t state)
 {
-	struct sdhci_host *host = dev_get_drvdata(dev);
+	struct sdhci_host *host = platform_get_drvdata(dev);
 
-	return sdhci_suspend_host(host);
+	return sdhci_suspend_host(host, state);
 }
-EXPORT_SYMBOL_GPL(sdhci_pltfm_suspend);
 
-int sdhci_pltfm_resume(struct device *dev)
+static int sdhci_pltfm_resume(struct platform_device *dev)
 {
-	struct sdhci_host *host = dev_get_drvdata(dev);
+	struct sdhci_host *host = platform_get_drvdata(dev);
 
 	return sdhci_resume_host(host);
 }
-EXPORT_SYMBOL_GPL(sdhci_pltfm_resume);
+#else
+#define sdhci_pltfm_suspend	NULL
+#define sdhci_pltfm_resume	NULL
+#endif	/* CONFIG_PM */
 
-const struct dev_pm_ops sdhci_pltfm_pmops = {
+static struct platform_driver sdhci_pltfm_driver = {
+	.driver = {
+		.name	= "sdhci",
+		.owner	= THIS_MODULE,
+	},
+	.probe		= sdhci_pltfm_probe,
+	.remove		= __devexit_p(sdhci_pltfm_remove),
+	.id_table	= sdhci_pltfm_ids,
 	.suspend	= sdhci_pltfm_suspend,
 	.resume		= sdhci_pltfm_resume,
 };
-EXPORT_SYMBOL_GPL(sdhci_pltfm_pmops);
-#endif	/* CONFIG_PM */
 
-static int __init sdhci_pltfm_drv_init(void)
+/*****************************************************************************\
+ *                                                                           *
+ * Driver init/exit                                                          *
+ *                                                                           *
+\*****************************************************************************/
+
+static int __init sdhci_drv_init(void)
 {
-	pr_info("sdhci-pltfm: SDHCI platform and OF driver helper\n");
-
-	return 0;
+	return platform_driver_register(&sdhci_pltfm_driver);
 }
-module_init(sdhci_pltfm_drv_init);
 
-static void __exit sdhci_pltfm_drv_exit(void)
+static void __exit sdhci_drv_exit(void)
 {
+	platform_driver_unregister(&sdhci_pltfm_driver);
 }
-module_exit(sdhci_pltfm_drv_exit);
 
-MODULE_DESCRIPTION("SDHCI platform and OF driver helper");
-MODULE_AUTHOR("Intel Corporation");
+module_init(sdhci_drv_init);
+module_exit(sdhci_drv_exit);
+
+MODULE_DESCRIPTION("Secure Digital Host Controller Interface platform driver");
+MODULE_AUTHOR("Mocean Laboratories <info@mocean-labs.com>");
 MODULE_LICENSE("GPL v2");

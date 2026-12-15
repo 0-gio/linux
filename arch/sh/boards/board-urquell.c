@@ -20,7 +20,6 @@
 #include <linux/gpio.h>
 #include <linux/irq.h>
 #include <linux/clk.h>
-#include <linux/sh_intc.h>
 #include <mach/urquell.h>
 #include <cpu/sh7786.h>
 #include <asm/heartbeat.h>
@@ -79,7 +78,7 @@ static struct resource smc91x_eth_resources[] = {
 		.flags  = IORESOURCE_MEM,
 	},
 	[1] = {
-		.start  = evt2irq(0x360),
+		.start  = 11,
 		.flags  = IORESOURCE_IRQ,
 	},
 };
@@ -191,7 +190,7 @@ static int urquell_clk_init(void)
 		return -EINVAL;
 
 	clk = clk_get(NULL, "extal");
-	if (IS_ERR(clk))
+	if (!clk || IS_ERR(clk))
 		return PTR_ERR(clk);
 	ret = clk_set_rate(clk, 33333333);
 	clk_put(clk);

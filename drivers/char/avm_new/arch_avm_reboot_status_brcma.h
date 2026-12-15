@@ -1,13 +1,6 @@
 #ifndef __arch_avm_reboot_status_brcma_h__
 #define __arch_avm_reboot_status_brcma_h__
 
-#include <linux/of_reserved_mem.h>
-#include <linux/avm_hw_config.h>
-#include <linux/avm_kernel_config.h>
-#include <asm/mach_avm.h>
-#include <asm/avm_enh/avm_enh.h>
-#include <asm/cacheflush.h>
-
 #define UPDATE_REBOOT_STATUS_TEXT       "(c) AVM 2015, Reboot Status is: Firmware-Update" \
                                         "(c) AVM 2015, Reboot Status is: Firmware-Update" \
                                         "(c) AVM 2015, Reboot Status is: Firmware-Update"
@@ -53,37 +46,17 @@ static int fastirq_dump_once = 0;
 /**--------------------------------------------------------------------------------**\
 \**--------------------------------------------------------------------------------**/
 static int arch_brcma_die_notifier(struct notifier_block *self __maybe_unused, unsigned long cmd, void *ptr) {
-    int this_cpu;
-    cpumask_t cpu_mask;
     struct die_args *args = (struct die_args *)ptr;
     struct pt_regs *regs = args->regs;
+    /*--- struct thread_info *thread = (struct thread_info *)((unsigned int)regs & (unsigned int)(~(THREAD_SIZE - 1))); ---*/
+    /*--- struct task_struct *tsk = thread->task; ---*/
     if(cmd == DIE_OOPS) {
-        struct task_struct *tsk = current;
-#if defined(CONFIG_AVM_FASTIRQ)
-        tsk = current_thread_info_depend_on_context(regs)->task;
-#endif/*--- #if defined(CONFIG_AVM_FASTIRQ) ---*/
-        this_cpu = get_cpu();
-        cpumask_clear(&cpu_mask);
-        cpumask_set_cpu(this_cpu, &cpu_mask);
-        put_cpu();
-
-        avm_stack_check(tsk);
-        print_modules();
-
-        pr_emerg("Process %.*s (pid: %d, stack limit = 0x%p)\n",
-                 TASK_COMM_LEN, tsk->comm, task_pid_nr(tsk), end_of_stack(tsk));
-        avm_trigger_all_cpu_backtrace(regs, &cpu_mask); /*--- this cpu ---*/
-        print_code_range(NULL, "Code:", instruction_pointer(regs), thumb_mode(regs));
-
         fastirq_dump_once = 1;
         avm_fiq_dump_stat();
-        printk(KERN_ERR"\nBacktrace of all other CPU's:");
-        cpumask_setall(&cpu_mask);
-        cpumask_clear_cpu(this_cpu, &cpu_mask);
-        avm_trigger_all_cpu_backtrace(regs, &cpu_mask); /*--- all other cpus ---*/
-        printk(KERN_ERR"\nBacktrace of all other CPU's done\n\n");
-        avm_oom_show_memstat(0x1); /*--- oops_exit triggers kmsg_dump() -> last chance to get infos for panic-log ---*/
-        return NOTIFY_STOP;
+        printk(KERN_ERR"\nBacktrace of all CPU's:");
+        avm_trigger_all_cpu_backtrace(regs);
+        printk(KERN_ERR"\nBacktrace of all CPU's done\n\n");
+        panic("Fatal exception");
     }
     return NOTIFY_OK;
 }
