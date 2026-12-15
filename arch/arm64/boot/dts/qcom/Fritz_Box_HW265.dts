@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq5018.dtsi"
-#include "ipq5018-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq5018.dtsi"
+#include "qcom-ipq5018-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ! Smart Home Gateway 1";
@@ -41,11 +54,6 @@
 	chosen {
 		bootargs-append = " swiotlb=1";
 		stdout-path = "serial0";
-	};
-
-	avm-module-mem {
-		compatible = "avm,module-mem";
-		whitelist = "";
 	};
 
 	reserved-memory {
@@ -125,7 +133,7 @@
 			};
 		};
 
-		q6v5_wcss@CD00000 {
+		qcom_q6v5_wcss@CD00000 {
 			memory-region = <&q6_region>, <&q6_etr_region>;
 		};
 
@@ -168,23 +176,6 @@
                 };
 
 		qcom,test@0 {
-			status = "ok";
-		};
-
-		lpass: lpass@0xA000000{
-			status = "ok";
-		};
-		pcm: pcm@0xA3C0000 {
-			capture_memory = "ddr";
-			playback_memory = "ddr";
-			status = "disabled";
-		};
-		pcm_avm: pcm_avm@0xA3C0000 {
-			pinctrl-0 = <&audio_pins>;
-			pinctrl-names = "default";
-			status = "ok";
-		};
-		pcm_lb: pcm_lb@0 {
 			status = "ok";
 		};
 	};
@@ -260,57 +251,6 @@
 			};
 	};
 
-	audio_pins: audio_pinmux {
-		mux_1 {
-			pins = "gpio24";
-			function = "audio_rxbclk";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_2 {
-			pins = "gpio25";
-			function = "audio_rxfsync";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_3 {
-			pins = "gpio26";
-			function = "audio_rxd";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_4 {
-			pins = "gpio27";
-			function = "audio_txmclk";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_5 {
-			pins = "gpio28";
-			function = "audio_txbclk";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_6 {
-			pins = "gpio29";
-			function = "audio_txfsync";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_7 {
-			pins = "gpio30";
-			function = "audio_txd";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-	};
-
 };
 
 &pcie_x1 {
@@ -346,8 +286,8 @@
 };
 
 &pcie_x1_rp {
-	#address-cells = <5>;
-	#size-cells = <0>;
+    #address-cells = <5>;
+    #size-cells = <0>;
 	mhi_0: qcom,mhi@0 {
 		reg = <0 0 0 0 0 >;
 	};
@@ -361,7 +301,6 @@
 	status = "ok";
 };
 
-/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -369,9 +308,8 @@
 &qgic_msi_1 {
 	status = "ok";
 };
-*/
 
-&q6v5_wcss {
+&qcom_q6v5_wcss {
 	qcom,nosecure;
 	/* IPQ5018 */
 	q6v5_wcss_userpd1 {

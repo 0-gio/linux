@@ -35,6 +35,7 @@
 \*------------------------------------------------------------------------------------------*/
 //MODULE_PARM_DESC (tffs_mtd, "MTD device used for tiny flash file system with double buffering");
 MODULE_DESCRIPTION("TFFS 'tiny flash file system with double buffering' driver version 2.2");
+MODULE_SUPPORTED_DEVICE("MTD[0..n]");
 MODULE_LICENSE("GPL");
 #define TFFS3_MODULE_VERSION "3.0"
 MODULE_VERSION(TFFS3_MODULE_VERSION);
@@ -103,18 +104,24 @@ static int tffs_thread(void *data)
 
 /*-----------------------------------------------------------------------------------------------*\
 \*-----------------------------------------------------------------------------------------------*/
-void tffs_send_event(unsigned long event)
+void tffs_send_event(unsigned int event)
 {
-	unsigned int i;
+	unsigned int i = 0;
 
-	pr_debug("[%s] Called with event 0x%08lx\n", __func__, event);
+	pr_debug("[%s] Called with event 0x%08x\n", __func__, event);
 
-	event &= ~TFFS_EVENT_TRIGGER;
-	if (!event)
+	event &= ~(TFFS_EVENT_TRIGGER);
+	if (event == 0) {
 		return;
+	}
 
-	for_each_set_bit(i, &event, BITS_PER_LONG)
-		set_bit(i, &tffs.pending_events);
+	do {
+		i = ffs(event);
+		set_bit(i - 1, &tffs.pending_events);
+		event >>= i;
+	} while (event);
+
+	mb();
 	set_bit(TFFS_EVENT_BIT_TRIGGER, &tffs.pending_events);
 
 	// call wake.._sync so caller won't be scheduled out immediately
@@ -129,11 +136,6 @@ static void tffs_init_cleanup(void)
 #if defined(CONFIG_PROC_FS)
 	tffs_proc_remove(&tffs);
 #endif /*--- #if defined(CONFIG_PROC_FS) ---*/
-
-	device_destroy(tffs.osclass, tffs.device);
-	device_destroy(tffs.osclass, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_PANIC_LOG));
-	device_destroy(tffs.osclass, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_USER_LOG));
-	class_destroy(tffs.osclass);
 
 	if (tffs.cdev_ticfg) {
 		kobject_put(&tffs.cdev_ticfg->kobj);
@@ -219,11 +221,6 @@ static int __tffs_init tffs_do_init(void)
 		avm_prom_tffs_sync();
 	}
 #endif
-
-	tffs.osclass = class_create(THIS_MODULE, "tffs");
-	device_create(tffs.osclass, NULL, tffs.device, NULL, "tffs");
-	device_create(tffs.osclass, NULL, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_PANIC_LOG), NULL, "tffs_panic");
-	device_create(tffs.osclass, NULL, MKDEV(MAJOR(tffs.device), FLASH_FS_ID_USER_LOG), NULL, "tffs_userlog");
 
 	return 0;
 }

@@ -1,4 +1,3 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * drivers/usb/generic.c - generic driver for USB devices (not interfaces)
  *
@@ -16,30 +15,27 @@
  *		(usb_device_id matching changes by Adam J. Richter)
  *	(C) Copyright Greg Kroah-Hartman 2002-2003
  *
- * Released under the GPLv2 only.
  */
 
 #include <linux/usb.h>
 #include <linux/usb/hcd.h>
-#include <uapi/linux/usb/audio.h>
 #include "usb.h"
-
-/* == 20160301 AVM/VGJ - CHANGESET: AVM Power Meter  == */
+/* == 20160301 AVM/VGJ - CHANGESET: AVM Power Meter  == */ 
 #ifdef CONFIG_AVM_POWERMETER
-#include <linux/avm_power.h>
+#include <avm/power/power.h>
 #include <linux/avm_hw_config.h>
 #endif /*--- #ifdef CONFIG_AVM_POWERMETER ---*/
 
-#if defined(CONFIG_AVM_USB_PM)
+#if defined (CONFIG_AVM_USB_PM)
 #include <linux/moduleparam.h>
 
 static struct avm_usb_pm_blacklist avm_usb_pm_blacklist_devs[AVM_USB_PM_MAX_BLACKLIST_SIZE];
 
-static unsigned int avm_usb_pm_blacklist_size;
+static unsigned int avm_usb_pm_blacklist_size = 0;
 module_param_named(suspend_blacklist_size, avm_usb_pm_blacklist_size, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(suspend_blacklist_size, "Count of blacklisted devices");
 
-int suspend_error_count;
+int suspend_error_count = 0;
 module_param(suspend_error_count, int, S_IRUGO | S_IWUSR);
 MODULE_PARM_DESC(suspend_error_count, "Count of failed suspends");
 
@@ -79,7 +75,7 @@ void avm_usb_pm_add_to_blacklist(struct usb_device *udev)
 		return;
 	}
 
-	mutex_lock(&usb_bus_idr_lock);
+	mutex_lock(&usb_bus_list_lock);
 
 	// Add device to blacklist
 	if (avm_usb_pm_blacklist_size < AVM_USB_PM_MAX_BLACKLIST_SIZE) {
@@ -90,12 +86,12 @@ void avm_usb_pm_add_to_blacklist(struct usb_device *udev)
 		avm_usb_pm_blacklist_size++;
 	}
 
-	mutex_unlock(&usb_bus_idr_lock);
+	mutex_unlock(&usb_bus_list_lock);
 
-	dev_info(&udev->dev, "USB device %04x:%04x:%04x added to suspend blacklist\n",
-				le16_to_cpu(udev->descriptor.idVendor),
-				le16_to_cpu(udev->descriptor.idProduct),
-				le16_to_cpu(udev->descriptor.bcdDevice));
+	printk (KERN_INFO "USB device %04x:%04x:%04x added to suspend blacklist\n",
+						le16_to_cpu(udev->descriptor.idVendor),
+						le16_to_cpu(udev->descriptor.idProduct),
+						le16_to_cpu(udev->descriptor.bcdDevice));
 }
 EXPORT_SYMBOL_GPL(avm_usb_pm_add_to_blacklist);
 #endif
@@ -117,16 +113,6 @@ static int is_activesync(struct usb_interface_descriptor *desc)
 	return desc->bInterfaceClass == USB_CLASS_MISC
 		&& desc->bInterfaceSubClass == 1
 		&& desc->bInterfaceProtocol == 1;
-}
-
-static bool is_audio(struct usb_interface_descriptor *desc)
-{
-	return desc->bInterfaceClass == USB_CLASS_AUDIO;
-}
-
-static bool is_uac3_config(struct usb_interface_descriptor *desc)
-{
-	return desc->bInterfaceProtocol == UAC_VERSION_3;
 }
 
 int usb_choose_configuration(struct usb_device *udev)
@@ -193,16 +179,15 @@ int usb_choose_configuration(struct usb_device *udev)
 			insufficient_power++;
 			continue;
 		}
-
 /* == 20160301 AVM/VGJ - CHANGESET: AVM Power Meter for DWC3 USB Controller == */
-#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST)
+#if defined(CONFIG_AVM_POWERMETER) && defined(CONFIG_USB_DWC3_HOST) 
 		if (udev->level == 1) {
-			unsigned int nextmA;
-			unsigned int avm_powerdevice;
+			unsigned nextmA;
+			unsigned avm_powerdevice;
 
 			if (udev->speed == USB_SPEED_SUPER) {
 				nextmA = (c->desc.bMaxPower * 8);
-				if (nextmA <= 150) {
+				if (nextmA <= 150) { 
 					nextmA = 150;
 				}
 			} else {
@@ -212,40 +197,13 @@ int usb_choose_configuration(struct usb_device *udev)
 					nextmA = 100;
 				}
 			}
-
-			// Buses 1 and 2 belong to one port and buses 3 and 4 to the other
-			avm_powerdevice = (udev->bus->busnum < 3) ? powerdevice_usb_host : powerdevice_usb_host2;
-			dev_info(&udev->dev, "Bus#%u disconnect: AVM Powermeter changed to %u mA\n",
-					udev->bus->busnum, nextmA);
+			
+			// Buses 1 and 2 belong to one port and buses 3 and 4 to the other 
+			avm_powerdevice = (udev->bus->busnum < 3)? powerdevice_usb_host : powerdevice_usb_host2;
+			printk (KERN_INFO "Bus#%u config: AVM Powermeter changed to %u mA\n", udev->bus->busnum, nextmA);
 			PowerManagmentRessourceInfo(avm_powerdevice, nextmA);
 		}
 #endif // CONFIG_AVM_POWERMETER
-
-		/*
-		 * Select first configuration as default for audio so that
-		 * devices that don't comply with UAC3 protocol are supported.
-		 * But, still iterate through other configurations and
-		 * select UAC3 compliant config if present.
-		 */
-		if (desc && is_audio(desc)) {
-			/* Always prefer the first found UAC3 config */
-			if (is_uac3_config(desc)) {
-				best = c;
-				break;
-			}
-
-			/* If there is no UAC3 config, prefer the first config */
-			else if (i == 0)
-				best = c;
-
-			/* Unconditional continue, because the rest of the code
-			 * in the loop is irrelevant for audio devices, and
-			 * because it can reassign best, which for audio devices
-			 * we don't want.
-			 */
-			continue;
-		}
-
 		/* When the first config's first interface is one of Microsoft's
 		 * pet nonstandard Ethernet-over-USB protocols, ignore it unless
 		 * this kernel has enabled the necessary host side driver.
@@ -307,8 +265,7 @@ static int generic_probe(struct usb_device *udev)
 	 */
 	if (udev->authorized == 0)
 		dev_err(&udev->dev, "Device is not authorized for usage\n");
-#if defined(CONFIG_AVM_ENHANCED)
-	/* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
+#if 1 /* == 2016022 AVM/VGJ - CHANGESET: noprobe Extension for AURA == */
 	else if (udev->noprobe)
 		dev_err(&udev->dev, "Probing is disabled for this device\n");
 #endif
@@ -366,7 +323,7 @@ static int generic_suspend(struct usb_device *udev, pm_message_t msg)
 		rc = usb_port_suspend(udev, msg);
 
 /* == 20171115 AVM/VGJ Some devices are disconnected while suspending == */
-#if defined(CONFIG_AVM_USB_PM)
+#if defined (CONFIG_AVM_USB_PM)
 		if (udev->state == USB_STATE_NOTATTACHED) {
 			suspend_error_count++;
 			avm_usb_pm_add_to_blacklist(udev);
@@ -374,8 +331,6 @@ static int generic_suspend(struct usb_device *udev, pm_message_t msg)
 #endif
 	}
 
-	if (rc == 0)
-		usbfs_notify_suspend(udev);
 	return rc;
 }
 
@@ -392,9 +347,6 @@ static int generic_resume(struct usb_device *udev, pm_message_t msg)
 		rc = hcd_bus_resume(udev, msg);
 	else
 		rc = usb_port_resume(udev, msg);
-
-	if (rc == 0)
-		usbfs_notify_resume(udev);
 	return rc;
 }
 

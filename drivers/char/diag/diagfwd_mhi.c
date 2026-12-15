@@ -16,7 +16,6 @@
 #include <linux/diagchar.h>
 #include <linux/sched.h>
 #include <linux/err.h>
-#include <linux/kmemleak.h>
 #include <linux/ratelimit.h>
 #include <linux/workqueue.h>
 #include <linux/pm_runtime.h>
@@ -64,8 +63,8 @@ struct diag_mhi_info diag_mhi[NUM_MHI_DEV] = {
 	},
 	{
 		.id = MHI_2,
-		.dev_id = DIAGFWD_MDM_2,
-		.name = "MDM_2",
+		.dev_id = DIAGFWD_MDM2,
+		.name = "MDM2",
 		.enabled = 0,
 		.num_read = 0,
 		.mempool = POOL_TYPE_MDM2,
@@ -79,26 +78,9 @@ struct diag_mhi_info diag_mhi[NUM_MHI_DEV] = {
 			.type = TYPE_MHI_WRITE_CH,
 		}
 	},
+#ifdef CONFIG_MHI_DCI
 	{
-                .id = MHI_3,
-                .dev_id = DIAGFWD_MDM_3,
-                .name = "MDM_3",
-                .enabled = 0,
-                .num_read = 0,
-                .mempool = POOL_TYPE_MDM3,
-                .mempool_init = 0,
-                .mhi_wq = NULL,
-                .mhi_dev = NULL,
-                .read_ch = {
-                        .type = TYPE_MHI_READ_CH,
-                },
-                .write_ch = {
-                        .type = TYPE_MHI_WRITE_CH,
-                }
-        },
-
-#ifdef	CONFIG_MHI_DCI
-	{
+		.id = MHI_DCI_1,
 		.dev_id = DIAGFWD_MDM_DCI,
 		.name = "MDM_DCI",
 		.enabled = 0,
@@ -113,13 +95,14 @@ struct diag_mhi_info diag_mhi[NUM_MHI_DEV] = {
 		.write_ch = {
 			.type = TYPE_MHI_WRITE_CH,
 		}
-	},
+	}
 #endif
 };
 
 static int mhi_buf_tbl_add(struct diag_mhi_info *mhi_info, int type,
 			   void *buf, int len)
 {
+	unsigned long flags;
 	struct diag_mhi_buf_tbl_t *item;
 	struct diag_mhi_ch_t *ch = NULL;
 
@@ -139,16 +122,17 @@ static int mhi_buf_tbl_add(struct diag_mhi_info *mhi_info, int type,
 		return -EINVAL;
 	}
 
-	item = kzalloc(sizeof(*item), GFP_ATOMIC);
-	if (!item)
+	item = kzalloc(sizeof(struct diag_mhi_buf_tbl_t), GFP_KERNEL);
+	if (!item) {
 		return -ENOMEM;
+	}
 	kmemleak_not_leak(item);
 
+	spin_lock_irqsave(&ch->lock, flags);
 	item->buf = buf;
-	DIAG_LOG(DIAG_DEBUG_MHI,
-		 "buffer %pK added to table of ch: %s\n", buf, mhi_info->name);
 	item->len = len;
 	list_add_tail(&item->link, &ch->buf_tbl);
+	spin_unlock_irqrestore(&ch->lock, flags);
 
 	return 0;
 }
@@ -184,11 +168,8 @@ static void mhi_buf_tbl_remove(struct diag_mhi_info *mhi_info, int type,
 		if (item->buf != buf)
 			continue;
 		list_del(&item->link);
-		if (type == TYPE_MHI_READ_CH) {
-			DIAG_LOG(DIAG_DEBUG_MHI,
-			"Callback received on buffer:%pK from mhi\n", buf);
+		if (type == TYPE_MHI_READ_CH)
 			diagmem_free(driver, item->buf, mhi_info->mempool);
-		}
 		kfree(item);
 		found = 1;
 	}
@@ -205,9 +186,7 @@ static void mhi_buf_tbl_clear(struct diag_mhi_info *mhi_info)
 	unsigned long flags;
 	struct list_head *start, *temp;
 	struct diag_mhi_buf_tbl_t *item = NULL;
-	struct diag_mhi_buf_tbl_t *tp = NULL, *tp_temp = NULL;
 	struct diag_mhi_ch_t *ch = NULL;
-	unsigned char *buf;
 
 	if (!mhi_info || !mhi_info->enabled)
 		return;
@@ -221,20 +200,9 @@ static void mhi_buf_tbl_clear(struct diag_mhi_info *mhi_info)
 			item = list_entry(start, struct diag_mhi_buf_tbl_t,
 					  link);
 			list_del(&item->link);
-			buf = item->buf;
-			list_for_each_entry_safe(tp, tp_temp,
-				&mhi_info->read_done_list, link) {
-				if (tp->buf == buf) {
-					DIAG_LOG(DIAG_DEBUG_MHI,
-						"buffer:%pK removed from table for ch:%s\n",
-						buf, mhi_info->name);
-					list_del(&tp->link);
-					kfree(tp);
-					tp = NULL;
-				}
-			}
 			diagmem_free(driver, item->buf, mhi_info->mempool);
 			kfree(item);
+
 		}
 		spin_unlock_irqrestore(&ch->lock, flags);
 	}
@@ -268,13 +236,13 @@ static int __mhi_close(struct diag_mhi_info *mhi_info, int close_flag)
 	atomic_set(&(mhi_info->read_ch.opened), 0);
 	atomic_set(&(mhi_info->write_ch.opened), 0);
 
+	cancel_work_sync(&mhi_info->read_work);
+	cancel_work_sync(&mhi_info->read_done_work);
 	flush_workqueue(mhi_info->mhi_wq);
 
-	if (close_flag == CLOSE_CHANNELS) {
-		mutex_lock(&mhi_info->ch_mutex);
+	if (close_flag == CLOSE_CHANNELS)
 		mhi_unprepare_from_transfer(mhi_info->mhi_dev);
-		mutex_unlock(&mhi_info->ch_mutex);
-	}
+
 	mhi_buf_tbl_clear(mhi_info);
 	diag_remote_dev_close(mhi_info->dev_id);
 	return 0;
@@ -323,9 +291,7 @@ static int __mhi_open(struct diag_mhi_info *mhi_info, int open_flag)
 		if ((atomic_read(&(mhi_info->read_ch.opened))) &&
 			(atomic_read(&(mhi_info->write_ch.opened))))
 			return 0;
-		mutex_lock(&mhi_info->ch_mutex);
 		err = mhi_prepare_for_transfer(mhi_info->mhi_dev);
-		mutex_unlock(&mhi_info->ch_mutex);
 		if (err) {
 			pr_err("diag: In %s, unable to open ch, err: %d\n",
 				__func__, err);
@@ -355,8 +321,6 @@ fail:
 
 static int mhi_open(int id)
 {
-	int err = 0;
-
 	if (id < 0 || id >= NUM_MHI_DEV) {
 		pr_err("diag: In %s, invalid index %d\n", __func__, id);
 		return -EINVAL;
@@ -367,9 +331,7 @@ static int mhi_open(int id)
 	 * explicitly by Diag. Open both the read and write channels (denoted by
 	 * OPEN_CHANNELS flag)
 	 */
-	err = __mhi_open(&diag_mhi[id], OPEN_CHANNELS);
-	if (err)
-		return err;
+	__mhi_open(&diag_mhi[id], OPEN_CHANNELS);
 	diag_remote_dev_open(diag_mhi[id].dev_id);
 	queue_work(diag_mhi[id].mhi_wq, &(diag_mhi[id].read_work));
 
@@ -408,9 +370,9 @@ static void mhi_read_done_work_fn(struct work_struct *work)
 	do {
 		if (!(atomic_read(&(mhi_info->read_ch.opened))))
 			break;
-		spin_lock_irqsave(&mhi_info->read_ch.lock, flags);
+		spin_lock_irqsave(&mhi_info->lock, flags);
 		if (list_empty(&mhi_info->read_done_list)) {
-			spin_unlock_irqrestore(&mhi_info->read_ch.lock, flags);
+			spin_unlock_irqrestore(&mhi_info->lock, flags);
 			break;
 		}
 		tp = list_first_entry(&mhi_info->read_done_list,
@@ -419,7 +381,7 @@ static void mhi_read_done_work_fn(struct work_struct *work)
 		buf = tp->buf;
 		len = tp->len;
 		kfree(tp);
-		spin_unlock_irqrestore(&mhi_info->read_ch.lock, flags);
+		spin_unlock_irqrestore(&mhi_info->lock, flags);
 		if (!buf)
 			break;
 		DIAG_LOG(DIAG_DEBUG_BRIDGE,
@@ -433,21 +395,12 @@ static void mhi_read_done_work_fn(struct work_struct *work)
 		if ((atomic_read(&(mhi_info->read_ch.opened)))) {
 			err = diag_remote_dev_read_done(mhi_info->dev_id, buf,
 						  len);
-			if (err) {
-				DIAG_LOG(DIAG_DEBUG_MHI,
-				"diag: remove buf entry %pK for failing flush to sink\n",
-				buf);
+			if (err)
 				mhi_buf_tbl_remove(mhi_info, TYPE_MHI_READ_CH,
 					buf, len);
-				break;
-			}
 		} else {
-			DIAG_LOG(DIAG_DEBUG_MHI,
-			"diag: remove buf entry %pK if channel is closed\n",
-				buf);
 			mhi_buf_tbl_remove(mhi_info, TYPE_MHI_READ_CH, buf,
 					   len);
-			break;
 		}
 	} while (buf);
 }
@@ -456,7 +409,7 @@ static void mhi_read_work_fn(struct work_struct *work)
 {
 	int err = 0;
 	unsigned char *buf = NULL;
-	enum mhi_flags mhi_flags = MHI_EOT;
+	enum MHI_FLAGS mhi_flags = MHI_EOT;
 	struct diag_mhi_ch_t *read_ch = NULL;
 	unsigned long flags;
 	struct diag_mhi_info *mhi_info = container_of(work,
@@ -469,30 +422,23 @@ static void mhi_read_work_fn(struct work_struct *work)
 	do {
 		if (!(atomic_read(&(read_ch->opened))))
 			break;
-
 		spin_lock_irqsave(&read_ch->lock, flags);
 		buf = diagmem_alloc(driver, DIAG_MDM_BUF_SIZE,
 				    mhi_info->mempool);
-		if (!buf) {
-			spin_unlock_irqrestore(&read_ch->lock, flags);
+		spin_unlock_irqrestore(&read_ch->lock, flags);
+		if (!buf)
 			break;
-		}
-		DIAG_LOG(DIAG_DEBUG_MHI,
-			 "Allocated buffer %pK, ch: %s\n", buf, mhi_info->name);
 
 		err = mhi_buf_tbl_add(mhi_info, TYPE_MHI_READ_CH, buf,
 				      DIAG_MDM_BUF_SIZE);
-		if (err) {
-			diagmem_free(driver, buf, mhi_info->mempool);
-			spin_unlock_irqrestore(&read_ch->lock, flags);
+		if (err)
 			goto fail;
-		}
 
 		DIAG_LOG(DIAG_DEBUG_BRIDGE,
 			 "queueing a read buf %pK, ch: %s\n",
 			 buf, mhi_info->name);
-
-		err = mhi_queue_buf(mhi_info->mhi_dev, DMA_FROM_DEVICE,
+		spin_lock_irqsave(&read_ch->lock, flags);
+		err = mhi_queue_transfer(mhi_info->mhi_dev, DMA_FROM_DEVICE,
 					buf, DIAG_MDM_BUF_SIZE, mhi_flags);
 		spin_unlock_irqrestore(&read_ch->lock, flags);
 		if (err) {
@@ -504,8 +450,6 @@ static void mhi_read_work_fn(struct work_struct *work)
 
 	return;
 fail:
-	DIAG_LOG(DIAG_DEBUG_MHI,
-		"diag: remove buf entry %pK for error\n", buf);
 	mhi_buf_tbl_remove(mhi_info, TYPE_MHI_READ_CH, buf, DIAG_MDM_BUF_SIZE);
 	queue_work(mhi_info->mhi_wq, &mhi_info->read_work);
 }
@@ -524,7 +468,7 @@ static int mhi_queue_read(int id)
 static int mhi_write(int id, unsigned char *buf, int len, int ctxt)
 {
 	int err = 0;
-	enum mhi_flags mhi_flags = MHI_EOT;
+	enum MHI_FLAGS mhi_flags = MHI_EOT;
 	unsigned long flags;
 	struct diag_mhi_ch_t *ch = NULL;
 
@@ -553,21 +497,18 @@ static int mhi_write(int id, unsigned char *buf, int len, int ctxt)
 		return -EIO;
 	}
 
-	spin_lock_irqsave(&ch->lock, flags);
 	err = mhi_buf_tbl_add(&diag_mhi[id], TYPE_MHI_WRITE_CH, buf,
 			      len);
-	if (err) {
-		spin_unlock_irqrestore(&ch->lock, flags);
+	if (err)
 		goto fail;
-	}
 
-	err = mhi_queue_buf(diag_mhi[id].mhi_dev, DMA_TO_DEVICE, buf,
+	spin_lock_irqsave(&ch->lock, flags);
+	err = mhi_queue_transfer(diag_mhi[id].mhi_dev, DMA_TO_DEVICE, buf,
 				len, mhi_flags);
 	spin_unlock_irqrestore(&ch->lock, flags);
 	if (err) {
-		DIAG_LOG(DIAG_DEBUG_MHI,
-			"Cannot write to MHI channel %s, len %d, err: %d\n",
-			  diag_mhi[id].name, len, err);
+		pr_err_ratelimited("diag: In %s, cannot write to MHI channel %s, len %d, err: %d\n",
+				   __func__, diag_mhi[id].name, len, err);
 		mhi_buf_tbl_remove(&diag_mhi[id], TYPE_MHI_WRITE_CH, buf, len);
 		goto fail;
 	}
@@ -588,17 +529,14 @@ static int mhi_fwd_complete(int id, unsigned char *buf, int len, int ctxt)
 	if (!buf)
 		return -EINVAL;
 
-	DIAG_LOG(DIAG_DEBUG_MHI,
-		"Remove buffer from mhi read table after write completion %pK len:%d\n",
-		buf, len);
 	mhi_buf_tbl_remove(&diag_mhi[id], TYPE_MHI_READ_CH, buf, len);
 	queue_work(diag_mhi[id].mhi_wq, &(diag_mhi[id].read_work));
 	return 0;
 }
 
-static int mhi_remote_proc_check(int index)
+static int mhi_remote_proc_check(int i)
 {
-	return diag_mhi[index].enabled;
+	return diag_mhi[i].enabled;
 }
 
 static struct diag_mhi_info *diag_get_mhi_info(struct mhi_device *mhi_dev)
@@ -616,12 +554,10 @@ static struct diag_mhi_info *diag_get_mhi_info(struct mhi_device *mhi_dev)
 static void diag_mhi_read_cb(struct mhi_device *mhi_dev,
 				struct mhi_result *result)
 {
-	struct diag_mhi_info *mhi_info = NULL;
-	struct diag_mhi_buf_tbl_t *item = NULL;
-	struct diag_mhi_buf_tbl_t *tp = NULL, *temp = NULL;
-	unsigned long flags;
 	void *buf = NULL;
-	uint8_t queue_read = 0;
+	struct diag_mhi_info *mhi_info = NULL;
+	struct diag_mhi_buf_tbl_t *tp;
+	unsigned long flags;
 
 	if (!mhi_dev)
 		return;
@@ -634,36 +570,19 @@ static void diag_mhi_read_cb(struct mhi_device *mhi_dev,
 		return;
 	if (atomic_read(&mhi_info->read_ch.opened) &&
 	    result->transaction_status != -ENOTCONN) {
-		spin_lock_irqsave(&mhi_info->read_ch.lock, flags);
 		tp = kmalloc(sizeof(*tp), GFP_ATOMIC);
 		if (!tp) {
 			DIAG_LOG(DIAG_DEBUG_BRIDGE,
 			"no mem for list\n");
-			spin_unlock_irqrestore(&mhi_info->read_ch.lock, flags);
 			return;
 		}
-		list_for_each_entry_safe(item, temp,
-				&mhi_info->read_ch.buf_tbl, link) {
-			if (item->buf == buf) {
-				DIAG_LOG(DIAG_DEBUG_MHI,
-				"Callback received on buffer:%pK from mhi\n",
-					buf);
-				tp->buf = buf;
-				tp->len = result->bytes_xferd;
-				list_add_tail(&tp->link,
-					&mhi_info->read_done_list);
-				queue_read = 1;
-				break;
-			}
-		}
-		spin_unlock_irqrestore(&mhi_info->read_ch.lock, flags);
-		if (queue_read)
-			queue_work(mhi_info->mhi_wq,
-			&(mhi_info->read_done_work));
+		tp->buf = buf;
+		tp->len = result->bytes_xferd;
+		spin_lock_irqsave(&mhi_info->lock, flags);
+		list_add_tail(&tp->link, &mhi_info->read_done_list);
+		spin_unlock_irqrestore(&mhi_info->lock, flags);
+		queue_work(mhi_info->mhi_wq, &(mhi_info->read_done_work));
 	} else {
-		DIAG_LOG(DIAG_DEBUG_MHI,
-		"Removing buf entry from read table if ch is not open %pK\n",
-		buf);
 		mhi_buf_tbl_remove(mhi_info, TYPE_MHI_READ_CH, buf,
 					result->bytes_xferd);
 	}
@@ -714,21 +633,14 @@ static void diag_mhi_remove(struct mhi_device *mhi_dev)
 static int diag_mhi_probe(struct mhi_device *mhi_dev,
 			const struct mhi_device_id *id)
 {
-	int index;
+	int index = id->driver_data;
 	int ret = 0;
 	unsigned long flags;
-	struct diag_mhi_info *mhi_info;
+	struct diag_mhi_info *mhi_info = &diag_mhi[index];
 
-	DIAG_LOG(DIAG_DEBUG_BRIDGE, "received probe\n");
-	for (index = 0; index < NUM_MHI_DEV; index++) {
-		if (!diag_mhi[index].enabled)
-			break;
-	}
-
-	if (index == NUM_MHI_DEV)
-		return -ENODEV;
-
-	mhi_info = &diag_mhi[index];
+	DIAG_LOG(DIAG_DEBUG_BRIDGE,
+		"received probe for %d\n",
+		index);
 	diag_mhi[index].mhi_dev = mhi_dev;
 	DIAG_LOG(DIAG_DEBUG_BRIDGE,
 		"diag: mhi device is ready to open\n");
@@ -764,7 +676,7 @@ static void diag_mhi_dev_exit(int dev)
 		diagmem_exit(driver, mhi_info->mempool);
 }
 
-int diag_mhi_init(void)
+int diag_mhi_init()
 {
 	int i;
 	int err = 0;
@@ -776,7 +688,6 @@ int diag_mhi_init(void)
 		spin_lock_init(&mhi_info->lock);
 		spin_lock_init(&mhi_info->read_ch.lock);
 		spin_lock_init(&mhi_info->write_ch.lock);
-		mutex_init(&mhi_info->ch_mutex);
 		INIT_LIST_HEAD(&mhi_info->read_ch.buf_tbl);
 		INIT_LIST_HEAD(&mhi_info->write_ch.buf_tbl);
 		atomic_set(&(mhi_info->read_ch.opened), 0);
@@ -786,8 +697,8 @@ int diag_mhi_init(void)
 		INIT_WORK(&(mhi_info->read_done_work), mhi_read_done_work_fn);
 		INIT_WORK(&(mhi_info->open_work), mhi_open_work_fn);
 		INIT_WORK(&(mhi_info->close_work), mhi_close_work_fn);
-		strlcpy(wq_name, "diag_mhi_", sizeof(wq_name));
-		strlcat(wq_name, mhi_info->name, sizeof(wq_name));
+		strlcpy(wq_name, "diag_mhi_", DIAG_MHI_STRING_SZ);
+		strlcat(wq_name, mhi_info->name, sizeof(mhi_info->name));
 		diagmem_init(driver, mhi_info->mempool);
 		mhi_info->mempool_init = 1;
 		mhi_info->mhi_wq = create_singlethread_workqueue(wq_name);
@@ -809,7 +720,7 @@ fail:
 	return -ENOMEM;
 }
 
-void diag_mhi_exit(void)
+void diag_mhi_exit()
 {
 	int i;
 
@@ -819,7 +730,8 @@ void diag_mhi_exit(void)
 }
 
 static const struct mhi_device_id diag_mhi_match_table[] = {
-	{ .chan = "DIAG", .driver_data = MHI_1 },
+	{ .chan = "DIAG", .driver_data = MHI_1, },
+	{ .chan = "DIAG2", .driver_data = MHI_2, },
 #ifdef CONFIG_MHI_DCI
 	{ .chan = "DCI", .driver_data = MHI_DCI_1 },
 #endif
@@ -843,11 +755,14 @@ void diag_register_with_mhi(void)
 	int ret = 0;
 
 	ret = diag_remote_init();
-	if (ret)
-		return;
-
-	ret = diag_mhi_init();
 	if (ret) {
+		diag_remote_exit();
+		return;
+	}
+
+	ret = diagfwd_bridge_init();
+	if (ret) {
+		diagfwd_bridge_exit();
 		diag_remote_exit();
 		return;
 	}
@@ -858,6 +773,7 @@ void diag_register_with_mhi(void)
 void diag_unregister_mhi(void)
 {
 	mhi_driver_unregister(&diag_mhi_driver);
+	diagfwd_bridge_exit();
 	diag_mhi_exit();
 	diag_remote_exit();
 }

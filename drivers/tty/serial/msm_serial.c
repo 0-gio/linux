@@ -1,10 +1,18 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Driver for msm7k serial device and console
  *
  * Copyright (C) 2007 Google, Inc.
  * Author: Robert Love <rlove@google.com>
  * Copyright (c) 2011, Code Aurora Forum. All rights reserved.
+ *
+ * This software is licensed under the terms of the GNU General Public
+ * License version 2, as published by the Free Software Foundation, and
+ * may be copied, distributed, and modified under those terms.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
  */
 
 #if defined(CONFIG_SERIAL_MSM_CONSOLE) && defined(CONFIG_MAGIC_SYSRQ)
@@ -31,7 +39,6 @@
 #include <linux/of.h>
 #include <linux/of_device.h>
 #include <linux/wait.h>
-#include <linux/pinctrl/consumer.h>
 
 #define UART_MR1			0x0000
 
@@ -191,6 +198,17 @@ struct msm_port {
 	atomic_t reflink;
 #endif
 };
+
+#if defined(CONFIG_AVM_ENHANCED)
+#include "msm_dectuart.h"
+
+static int msm_serial_dectuart_get_char(void);
+static void msm_serial_dectuart_put_char(unsigned char ch);
+static void msm_serial_dectuart_init(unsigned int baud, int mode);
+static void msm_serial_dectuart_exit(void);
+static void msm_serial_console_stop(void);
+static void msm_serial_console_start(void);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 #define UART_TO_MSM(uart_port)	container_of(uart_port, struct msm_port, uart)
 
@@ -416,6 +434,11 @@ static void msm_start_tx(struct uart_port *port)
 	struct msm_port *msm_port = UART_TO_MSM(port);
 	struct msm_dma *dma = &msm_port->tx_dma;
 
+#if defined(CONFIG_AVM_ENHANCED)
+	if ((msm_dectuart.port == port) && msm_dectuart_is_busy(&msm_dectuart)) {
+		return;
+	}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	/* Already started in DMA mode */
 	if (dma->count)
 		return;
@@ -589,6 +612,13 @@ static void msm_complete_rx_dma(void *args)
 		if (!(port->read_status_mask & UART_SR_RX_BREAK))
 			flag = TTY_NORMAL;
 
+#if defined(CONFIG_AVM_ENHANCED)
+			if ((msm_dectuart.port == port) && msm_dectuart_is_busy(&msm_dectuart)) {
+				msm_dectuart_pipe_enqueue(&msm_dectuart, dma->virt[i]);
+				continue;
+			}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 		spin_unlock_irqrestore(&port->lock, flags);
 		sysrq = uart_handle_sysrq_char(port, dma->virt[i]);
 		spin_lock_irqsave(&port->lock, flags);
@@ -610,9 +640,6 @@ static void msm_start_rx_dma(struct msm_port *msm_port)
 	struct uart_port *uart = &msm_port->uart;
 	u32 val;
 	int ret;
-
-	if (IS_ENABLED(CONFIG_CONSOLE_POLL))
-		return;
 
 	if (!dma->chan)
 		return;
@@ -747,6 +774,13 @@ static void msm_handle_rx_dm(struct uart_port *port, unsigned int misr)
 			if (!(port->read_status_mask & UART_SR_RX_BREAK))
 				flag = TTY_NORMAL;
 
+#if defined(CONFIG_AVM_ENHANCED)
+			if ((msm_dectuart.port == port) && msm_dectuart_is_busy(&msm_dectuart)) {
+				msm_dectuart_pipe_enqueue(&msm_dectuart, buf[i]);
+				continue;
+			}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 			spin_unlock(&port->lock);
 			sysrq = uart_handle_sysrq_char(port, buf[i]);
 			spin_lock(&port->lock);
@@ -879,6 +913,11 @@ static void msm_handle_tx(struct uart_port *port)
 	void __iomem *tf;
 	int err = 0;
 
+#if defined(CONFIG_AVM_ENHANCED)
+	if ((msm_dectuart.port == port) && msm_dectuart_is_busy(&msm_dectuart)) {
+		return;
+	}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 	if (port->x_char) {
 		if (msm_port->is_uartdm)
 			tf = port->membase + UARTDM_TF;
@@ -960,7 +999,13 @@ static irqreturn_t msm_uart_irq(int irq, void *dev_id)
 			 * Flush DMA input fifo to memory, this will also
 			 * trigger DMA RX completion
 			 */
-			dmaengine_terminate_all(dma->chan);
+			if (msm_port->is_uartdm >= UARTDM_1P4) {
+				dmaengine_terminate_all(dma->chan);
+			} else if (dmaengine_tx_status(dma->chan, dma->cookie,
+				   NULL) != DMA_COMPLETE) {
+				dmaengine_terminate_all_graceful(dma->chan,
+								 true);
+			}
 		} else if (msm_port->is_uartdm) {
 			msm_handle_rx_dm(port, misr);
 		} else {
@@ -991,7 +1036,6 @@ static unsigned int msm_get_mctrl(struct uart_port *port)
 static void msm_reset(struct uart_port *port, bool reset_tx)
 {
 	struct msm_port *msm_port = UART_TO_MSM(port);
-	struct device *dev = msm_port->uart.dev;
 	unsigned int mr;
 
 	/* reset everything */
@@ -1003,15 +1047,10 @@ static void msm_reset(struct uart_port *port, bool reset_tx)
 	msm_write(port, UART_CR_CMD_RESET_ERR, UART_CR);
 	msm_write(port, UART_CR_CMD_RESET_BREAK_INT, UART_CR);
 	msm_write(port, UART_CR_CMD_RESET_CTS, UART_CR);
-
-	if (of_find_property(dev->of_node, "qca,bt-rfr-fixup", NULL)) {
-		msm_write(port, UART_CR_CMD_SET_RFR, UART_CR);
-	} else {
-		msm_write(port, UART_CR_CMD_RESET_RFR, UART_CR);
-		mr = msm_read(port, UART_MR1);
-		mr &= ~UART_MR1_RX_RDY_CTL;
-		msm_write(port, mr, UART_MR1);
-	}
+	msm_write(port, UART_CR_CMD_RESET_RFR, UART_CR);
+	mr = msm_read(port, UART_MR1);
+	mr &= ~UART_MR1_RX_RDY_CTL;
+	msm_write(port, mr, UART_MR1);
 
 	/* Disable DM modes */
 	if (msm_port->is_uartdm)
@@ -1056,27 +1095,26 @@ msm_find_best_baud(struct uart_port *port, unsigned int baud,
 	unsigned int divisor, result;
 	unsigned long target, old, best_rate = 0, diff, best_diff = ULONG_MAX;
 	const struct msm_baud_map *entry, *end, *best;
-
 	static const struct msm_baud_map table[] = {
-		{1, 0xff, 31},
-		{2, 0xee, 16},
-		{3, 0xdd, 8},
-		{4, 0xcc, 6},
-		{6, 0xbb, 6},
-		{8, 0xaa, 6},
-		{12, 0x99, 6},
-		{16, 0x88, 1},
-		{24, 0x77, 1},
-		{32, 0x66, 1},
-		{48, 0x55, 1},
-		{96, 0x44, 1},
-		{192, 0x33, 1},
-		{384, 0x22, 1},
-		{768, 0x11, 1},
-		{1536, 0x00, 1},
+		{    1, 0xff, 31 },
+		{    2, 0xee, 16 },
+		{    3, 0xdd,  8 },
+		{    4, 0xcc,  6 },
+		{    6, 0xbb,  6 },
+		{    8, 0xaa,  6 },
+		{   12, 0x99,  6 },
+		{   16, 0x88,  1 },
+		{   24, 0x77,  1 },
+		{   32, 0x66,  1 },
+		{   48, 0x55,  1 },
+		{   96, 0x44,  1 },
+		{  192, 0x33,  1 },
+		{  384, 0x22,  1 },
+		{  768, 0x11,  1 },
+		{ 1536, 0x00,  1 },
 	};
 
-	best = table;		/* Default to smallest divider */
+	best = table; /* Default to smallest divider */
 	target = clk_round_rate(msm_port->clk, 16 * baud);
 	divisor = DIV_ROUND_CLOSEST(target, 16 * baud);
 
@@ -1124,9 +1162,9 @@ static int msm_set_baud_rate(struct uart_port *port, unsigned int baud,
 	unsigned int rxstale, watermark, mask;
 	struct msm_port *msm_port = UART_TO_MSM(port);
 	const struct msm_baud_map *entry;
-	unsigned long flags, rate;
 	struct device *dev = msm_port->uart.dev;
 	u32 tx_watermark = 10;
+	unsigned long flags, rate;
 
 	flags = *saved_flags;
 	spin_unlock_irqrestore(&port->lock, flags);
@@ -1159,12 +1197,6 @@ static int msm_set_baud_rate(struct uart_port *port, unsigned int baud,
 	watermark = (port->fifosize * 3) / 4;
 	msm_write(port, watermark, UART_RFWR);
 
-#if defined(CONFIG_AVM_ENHANCED)
-	/* JZ-114474: fix: tx_watermark should be zero
-	 * if tx-irq too early we waste much time in msm_wait_for_xmitr()
-	 */
-	tx_watermark = 0;
-#endif
 	/* set TX watermark */
 	of_property_read_u32(dev->of_node, "tx-watermark", &tx_watermark);
 	msm_write(port, tx_watermark, UART_TFWR);
@@ -1223,6 +1255,11 @@ static int msm_startup(struct uart_port *port)
 	snprintf(msm_port->name, sizeof(msm_port->name),
 		 "msm_serial%d", port->line);
 
+	ret = request_irq(port->irq, msm_uart_irq, IRQF_TRIGGER_HIGH,
+			  msm_port->name, port);
+	if (unlikely(ret))
+		return ret;
+
 	msm_init_clock(port);
 
 	if (likely(port->fifosize > 12))
@@ -1249,21 +1286,7 @@ static int msm_startup(struct uart_port *port)
 		msm_request_rx_dma(msm_port, msm_port->uart.mapbase);
 	}
 
-	ret = request_irq(port->irq, msm_uart_irq, IRQF_TRIGGER_HIGH,
-			  msm_port->name, port);
-	if (unlikely(ret))
-		goto err_irq;
-
 	return 0;
-
-err_irq:
-	if (msm_port->is_uartdm)
-		msm_release_dma(msm_port);
-
-	clk_disable_unprepare(msm_port->pclk);
-	clk_disable_unprepare(msm_port->clk);
-
-	return ret;
 }
 
 static void msm_shutdown(struct uart_port *port)
@@ -1482,11 +1505,6 @@ static int msm_poll_get_char_dm(struct uart_port *port)
 	static u32 slop;
 	static int count;
 	unsigned char *sp = (unsigned char *)&slop;
-	/*UARTDM_DMRX: Initializes RX transfer and configures maximal length in bytes
-	 * of the transfer.
-	 * Is needed for polling with irq disabled in order to receive bytes correctly.
-	 */
-	msm_write(port, 0xFFFFFF, UARTDM_DMRX);
 
 	/* Check if a previous read had more than one char */
 	if (count) {
@@ -1545,7 +1563,7 @@ static int msm_poll_get_char(struct uart_port *port)
 #endif
 
 #if defined(CONFIG_CONSOLE_POLL) || defined(CONFIG_AVM_ENHANCED)
-static __maybe_unused void msm_poll_put_char(struct uart_port *port, unsigned char c)
+static void msm_poll_put_char(struct uart_port *port, unsigned char c)
 {
 	u32 imr;
 	struct msm_port *msm_port = UART_TO_MSM(port);
@@ -1666,7 +1684,6 @@ static void __msm_console_write(struct uart_port *port, const char *s,
 				unsigned int count, bool is_uartdm,
 				bool is_early)
 {
-	unsigned long flags;
 	int i;
 	int num_newlines = 0;
 	bool replaced = false;
@@ -1691,8 +1708,6 @@ static void __msm_console_write(struct uart_port *port, const char *s,
 			num_newlines++;
 	count += num_newlines;
 
-	local_irq_save(flags);
-
 	if (port->sysrq)
 		locked = 0;
 	else if (oops_in_progress)
@@ -1700,14 +1715,13 @@ static void __msm_console_write(struct uart_port *port, const char *s,
 	else
 		spin_lock(&port->lock);
 
+
 	/*
 	 * If any TX DMA operation is ongoing in BAM DMA then console write
 	 * can not be used since it uses the FIFO mode.
 	 */
-	if ((!is_early) && (dma->count)) {
-		spin_unlock(&port->lock);
-		return;
-	}
+	if ((!is_early) && (dma->count)) 
+		goto out;
 
 	if (is_uartdm)
 		msm_reset_dm_count(port, count);
@@ -1744,11 +1758,9 @@ static void __msm_console_write(struct uart_port *port, const char *s,
 		iowrite32_rep(tf, buf, 1);
 		i += num_chars;
 	}
-
+out:
 	if (locked)
 		spin_unlock(&port->lock);
-
-	local_irq_restore(flags);
 }
 
 static void msm_console_write(struct console *co, const char *s,
@@ -1765,7 +1777,7 @@ static void msm_console_write(struct console *co, const char *s,
 	__msm_console_write(port, s, count, msm_port->is_uartdm, false);
 }
 
-static int msm_console_setup(struct console *co, char *options)
+static int __init msm_console_setup(struct console *co, char *options)
 {
 	struct uart_port *port;
 	int baud = 115200;
@@ -1868,6 +1880,39 @@ static const struct of_device_id msm_uartdm_table[] = {
 	{}
 };
 
+#if defined(CONFIG_AVM_ENHANCED)
+/**
+ */
+static void msm_dectuart_probe(struct uart_port *port, int line)
+{
+	struct device_node *np;
+
+	np = of_find_compatible_node(NULL, NULL, "avm,dectstub_uart");
+
+	if (np) {
+		u32 uart_line = 0;
+
+		of_property_read_u32(np, "line", &uart_line);
+
+		if (uart_line == line) {
+			msm_dectuart.port = port;
+		}
+	} else if (msm_dectuart.port == NULL) {
+		/*--- fallback: 7530/7520: no devicetree-entry ---*/
+		msm_dectuart.port = port;
+	}
+	if (msm_dectuart.port == port) {
+		pr_info("%s: set dectuart_port to ttyMSM%d\n", __func__, line);
+		msm_dectuart.msm_dectuart_get_char = msm_serial_dectuart_get_char;
+		msm_dectuart.msm_dectuart_put_char = msm_serial_dectuart_put_char;
+		msm_dectuart.msm_dectuart_init = msm_serial_dectuart_init;
+		msm_dectuart.msm_console_stop = msm_serial_console_stop;
+		msm_dectuart.msm_console_start = msm_serial_console_start;
+		msm_dectuart.msm_dectuart_exit = msm_serial_dectuart_exit;
+	}
+}
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
+
 static ssize_t avm_rx_only_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
@@ -1965,7 +2010,9 @@ static int msm_serial_probe(struct platform_device *pdev)
 	struct resource *resource;
 	struct uart_port *port;
 	const struct of_device_id *id;
-	int irq, line, ret;
+	int irq, line;
+	u32 serial_clk;
+	int ret;
 
 	if (pdev->dev.of_node)
 		line = of_alias_get_id(pdev->dev.of_node, "serial");
@@ -1983,6 +2030,9 @@ static int msm_serial_probe(struct platform_device *pdev)
 	port = msm_get_port_from_line(line);
 	port->dev = &pdev->dev;
 	msm_port = UART_TO_MSM(port);
+#if defined(CONFIG_AVM_ENHANCED)
+	msm_dectuart_probe(port, line);
+#endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 
 	id = of_match_device(msm_uartdm_table, &pdev->dev);
 	if (id)
@@ -1998,6 +2048,17 @@ static int msm_serial_probe(struct platform_device *pdev)
 		msm_port->pclk = devm_clk_get(&pdev->dev, "iface");
 		if (IS_ERR(msm_port->pclk))
 			return PTR_ERR(msm_port->pclk);
+	}
+
+	/* Setting the clock only if defined in the dts */
+	if (!of_property_read_u32(pdev->dev.of_node, "serial_clk",
+			&serial_clk)) {
+		ret = clk_set_rate(msm_port->clk, serial_clk);
+		if (ret) {
+			dev_err(&pdev->dev, "clk set rate failed (%d) for %u\n",
+				ret, serial_clk);
+			return ret;
+		}
 	}
 
 	port->uartclk = clk_get_rate(msm_port->clk);
@@ -2039,36 +2100,13 @@ static const struct of_device_id msm_match_table[] = {
 };
 MODULE_DEVICE_TABLE(of, msm_match_table);
 
-static int __maybe_unused msm_serial_suspend(struct device *dev)
-{
-	struct msm_port *port = dev_get_drvdata(dev);
-
-	uart_suspend_port(&msm_uart_driver, &port->uart);
-
-	return 0;
-}
-
-static int __maybe_unused msm_serial_resume(struct device *dev)
-{
-	struct msm_port *port = dev_get_drvdata(dev);
-
-	uart_resume_port(&msm_uart_driver, &port->uart);
-
-	return 0;
-}
-
-static const struct dev_pm_ops msm_serial_dev_pm_ops = {
-	SET_SYSTEM_SLEEP_PM_OPS(msm_serial_suspend, msm_serial_resume)
-};
-
 static struct platform_driver msm_platform_driver = {
 	.remove = msm_serial_remove,
 	.probe = msm_serial_probe,
 	.driver = {
-		.name = "msm_serial",
-		.pm = &msm_serial_dev_pm_ops,
-		.of_match_table = msm_match_table,
-	},
+		   .name = "msm_serial",
+		   .of_match_table = msm_match_table,
+		   },
 };
 
 static int __init msm_serial_init(void)
@@ -2119,6 +2157,186 @@ static __maybe_unused void dump_msm_regs(const char *prefix, struct uart_port *p
 	pr_info("NCF:  %08x\n", ncf);
 	pr_info("RXFS: %08x\n", rxfs);
 	pr_info("TS:   %08x\n", ts);
+}
+
+/**
+ */
+static void msm_dectuart_dm_save(struct _msm_dectuart *pdectuart)
+{
+	struct uart_port *port = pdectuart->port;
+	struct msm_port *msm_port = UART_TO_MSM(port);
+
+	/*--- dump_msm_regs(__func__, port); ---*/
+	pdectuart->mr1  = msm_read(port, UART_MR1);
+	pdectuart->mr2  = msm_read(port, UART_MR2);
+	pdectuart->imr	= msm_port->imr; /*--- save actual imr-Status ---*/
+	/* switch of all interrupts */
+	msm_port->imr = 0;
+	msm_write(port, msm_port->imr, UART_IMR);
+}
+
+/**
+ */
+static void msm_dectuart_dm_restore(struct _msm_dectuart *pdectuart)
+{
+	struct uart_port *port = pdectuart->port;
+	struct msm_port *msm_port = UART_TO_MSM(port);
+
+	/*--- pr_info("%s\n", __func__); ---*/
+	msm_port->imr = pdectuart->imr;
+	msm_write(port, pdectuart->mr1, UART_MR1);
+	msm_write(port, pdectuart->mr2, UART_MR2);
+	msm_write(port, msm_port->imr, UART_IMR);
+}
+
+/**
+ *	8-N-1 configuration: 8 data bits - No parity - 1 stop bit
+ *	an no hw-flowcontrol
+ */
+static void msm_dectuart_dm_init(struct _msm_dectuart *pdectuart)
+{
+	struct uart_port *port = pdectuart->port;
+	unsigned int mr;
+
+	/*--- pr_info("%s\n", __func__); ---*/
+	/* no Hardware flow control */
+	mr = msm_read(port, UART_MR1);
+	mr &= ~(UART_MR1_CTS_CTL | UART_MR1_RX_RDY_CTL);
+	msm_write(port, mr, UART_MR1);
+
+	mr = msm_read(port, UART_MR2);
+	/* no parity */
+	mr &= ~UART_MR2_PARITY_MODE;
+	/* CS8 */
+	mr &= ~UART_MR2_BITS_PER_CHAR;
+	mr |= UART_MR2_BITS_PER_CHAR_8;
+	/* 1 stop bits */
+	mr &= ~(UART_MR2_STOP_BIT_LEN_ONE | UART_MR2_STOP_BIT_LEN_TWO);
+	mr |= UART_MR2_STOP_BIT_LEN_ONE;
+
+	/* set parity, bits per char, and stop bit */
+	msm_write(port, mr, UART_MR2);
+}
+
+/**
+ */
+static int msm_serial_dectuart_get_char(void)
+{
+	struct _msm_dectuart *pdectuart = &msm_dectuart;
+	int c;
+
+	if (!pdectuart->port) {
+		return -ENXIO;
+	}
+	c = msm_dectuart_pipe_dequeue(pdectuart);
+	if (c == -1) {
+		return -EAGAIN;
+	}
+	return c;
+}
+
+/**
+ */
+static void msm_serial_dectuart_put_char(unsigned char ch)
+{
+	struct uart_port *port = msm_dectuart.port;
+
+	if (port == NULL) {
+		return;
+	}
+	msm_poll_put_char(port, ch);
+}
+
+/**
+ * mode: != 0  Tx/Rx-Irq an
+ */
+static void msm_serial_dectuart_init(unsigned int baud, int mode)
+{
+	struct _msm_dectuart *pdectuart = &msm_dectuart;
+	struct uart_port *port = pdectuart->port;
+	unsigned long flags;
+
+	if (port == NULL) {
+		return;
+	}
+
+	/*--- pr_info("%s: dect_baud=%u %s\n", __func__, baud, !mode ? "pollmode" : ""); ---*/
+/*--- dump_msm_regs(__func__, port); ---*/
+	if (mode == 0) {
+		struct msm_dma *dma;
+		struct msm_port *msm_port = UART_TO_MSM(port);
+
+		if (atomic_inc_return(&pdectuart->busy) > 1) {
+			msm_shutdown(pdectuart->port);
+		}
+		msm_startup(port);
+		spin_lock_irqsave(&port->lock, flags);
+		atomic_inc(&pdectuart->busy);
+		msm_dectuart_dm_init(pdectuart);
+		msm_set_baud_rate(port, baud, &flags);
+		msm_dectuart_pipe_flush(pdectuart);
+		msm_stop_tx(port);
+
+		dma = &msm_port->rx_dma;
+		if (dma->chan) {	/* Terminate if any */
+			msm_stop_dma(port, dma);
+		}
+		dma = &msm_port->tx_dma;
+		if (dma->chan) {
+			msm_stop_dma(port, dma);
+		}
+		spin_unlock_irqrestore(&port->lock, flags);
+	}
+}
+
+/**
+ */
+static void msm_serial_console_stop(void)
+{
+	unsigned long flags;
+	struct _msm_dectuart *pdectuart = &msm_dectuart;
+	struct uart_port *port = pdectuart->port;
+
+	if (port) {
+		spin_lock_irqsave(&port->lock, flags);
+		atomic_set(&pdectuart->busy, 1);
+		msm_dectuart_dm_save(pdectuart);
+		spin_unlock_irqrestore(&port->lock, flags);
+		console_stop(port->cons);
+	}
+}
+
+/**
+ */
+static void msm_serial_console_start(void)
+{
+	unsigned long flags;
+	struct _msm_dectuart *pdectuart = &msm_dectuart;
+	struct uart_port *port = pdectuart->port;
+
+	if (port) {
+		struct msm_port *msm_port = UART_TO_MSM(port);
+		spin_lock_irqsave(&port->lock, flags);
+		/*--- msm_set_baud_rate(port, 115200, &flags); ---*/
+		msm_dectuart_dm_restore(pdectuart);
+		atomic_set(&pdectuart->busy, 0);
+		msm_start_rx_dma(msm_port);
+		msm_start_tx(port);
+		spin_unlock_irqrestore(&port->lock, flags);
+		console_start(port->cons);
+	}
+}
+
+/**
+ */
+static void msm_serial_dectuart_exit(void)
+{
+	struct _msm_dectuart *pdectuart = &msm_dectuart;
+
+	if (atomic_xchg(&pdectuart->busy, 0)) {
+		msm_shutdown(pdectuart->port);
+	}
+	pr_info("%s\n", __func__);
 }
 #endif/*--- #if defined(CONFIG_AVM_ENHANCED) ---*/
 

@@ -111,7 +111,7 @@ int __init capi_oslib_file_init(void)
 #if defined(CAPIOSLIB_UDEV)
 	/*--- Geraetedatei anlegen: ---*/
 	capi_oslib.osclass = class_create(THIS_MODULE, "capi_oslib");
-	device_create(capi_oslib.osclass, NULL, capi_oslib.device, NULL, "capi_oslib");
+	device_create(capi_oslib.osclass, NULL, 1, NULL, "%s%d", "capi", 0);
 #endif/*--- #if defined(CAPIOSLIB_UDEV) ---*/
 	return 0;
 }
@@ -126,7 +126,7 @@ void capi_oslib_file_cleanup(void)
 	capi_oslib_push_button_deinit();
 #endif /*--- #if defined(CONFIG_AVM_PUSH_BUTTON) ---*/
 #if defined(CAPIOSLIB_UDEV)
-	device_destroy(capi_oslib.osclass, capi_oslib.device);
+	device_destroy(capi_oslib.osclass, 1);
 	class_destroy(capi_oslib.osclass);
 #endif/*--- #if defined(CAPIOSLIB_UDEV) ---*/
 	cdev_del(capi_oslib.cdev); /* Delete char device */

@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq5018.dtsi"
-#include "ipq5018-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq5018.dtsi"
+#include "qcom-ipq5018-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 #include <dt-bindings/pwm/pwm.h>
 
 / {
@@ -16,20 +29,6 @@
 
 	/delete-property/ MP_256;
 	MP_512;
-
-	dect_gpio: dect-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 44 GPIO_ACTIVE_HIGH>,
-				<&tlmm 12 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "DECT_RST", "DECT_RD";
-	};
-	/* measure clock and fs from tdm-interface (piglet, pcmlink) */
-	tdmclkfs_gpio: tdmclkfs-gpio {
-		compatible = "avm,gpio-aggregator";
-		gpios = <&tlmm 25 GPIO_ACTIVE_HIGH>,
-			<&tlmm 24 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "TDM_FS", "TDM_CLK";
-	};
 
 	avm_netdev_map {
 		compatible = "avm,port_netdev";
@@ -163,15 +162,7 @@
 			status = "ok";
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
-			phy-reset-gpio = <&tlmm 1 GPIO_ACTIVE_HIGH>;
-
-			/*
-			 * reduce mdio clock rate as early designs do not
-			 * support higher rates. Starting with HWSubrev 4
-			 * we can remove this rate reducton. We also have to do
-			 * so as we see telephony issues with a reduced mdio
-			 * clock rate.
-			 */
+			phy-reset-gpio = <&tlmm 1 GPIO_ACTIVE_LOW>;
 			avm,speed_div = <0x3>;
 
 			ethernet-phy@0 {
@@ -265,7 +256,7 @@
 			};
 		};
 
-		q6v5_wcss@CD00000 {
+		qcom_q6v5_wcss@CD00000 {
 			memory-region = <&q6_mem_regions>;
 		};
 
@@ -273,7 +264,7 @@
 			avm,mem-profile-medium;
 		};
 
-		dp1: dp1 {
+		dp1 {
 			device_type = "network";
 			compatible = "qcom,nss-dp";
 			clocks = <&gcc GCC_SNOC_GMAC0_AXI_CLK>;
@@ -287,8 +278,8 @@
 			mdio-bus = <&mdio0>;
 			local-mac-address = [000000000000];
 			phy-mode = "sgmii";
-			devname = "eth3";
-			macname = "usb_board_mac";
+			devname = "eth0";
+			macname = "maca";
 		};
 
 		dp2 {
@@ -308,12 +299,12 @@
 			avm,portid;
 		};
 
-		virt_dp1: virt-dp1 {
+		virt-dp1 {
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth0";
-			macname = "maca";
+			devname = "eth1";
+			macname = "macb";
 			identifier = <1>;
 			gmac_id = <1>;
 			port_id = <1>;
@@ -322,12 +313,12 @@
 			phy_addr = <0>;
 		};
 
-		virt_dp2: virt-dp2 {
+		virt-dp2 {
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth1";
-			macname = "macb";
+			devname = "eth2";
+			macname = "usb_board_mac";
 			identifier = <2>;
 			gmac_id = <1>;
 			port_id = <3>;
@@ -336,11 +327,11 @@
 			phy_addr = <2>;
 		};
 
-		virt_dp3: virt-dp3 {
+		virt-dp3 {
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth2";
+			devname = "eth3";
 			macname = "usb_rndis_mac";
 			identifier = <3>;
 			gmac_id = <1>;
@@ -353,45 +344,6 @@
 		qcom,test@0 {
 			status = "ok";
 		};
-
-		audio_mclk {
-			compatible = "avm,gpio-aggregator";
-			pinctrl-names = "default";
-			pinctrl-0 = <&audio_mclk_pins>;
-
-			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>,
-					<&tlmm 27 GPIO_ACTIVE_HIGH>;
-			gpio-line-names = "rxmclk_disabled", "txmclk_disabled";
-		};
-
-		lpass: lpass@0xA000000{
-				status = "ok";
-		};
-
-		pcm: pcm@0xA3C0000 {
-				capture_memory = "ddr";
-				playback_memory = "ddr";
-				status = "disabled";
-		};
-
-		pcm_avm: pcm_avm@0xA3C0000 {
-				pinctrl-0 = <&audio_pins>;
-				pinctrl-names = "default";
-				status = "ok";
-		};
-
-		pcm_lb: pcm_lb@0 {
-				status = "ok";
-		};
-	};
-
-	avm-usb-en-gpio {
-		compatible = "avm,gpio-aggregator";
-		pinctrl-0 = <&usb_pw_en_pins>;
-		pinctrl-names = "default";
-
-		gpios = <&tlmm 45 GPIO_ACTIVE_HIGH>;
-		gpio-line-names = "usb-pwr-en";
 	};
 };
 
@@ -426,23 +378,6 @@
 		};
 	};
 
-	audio_mclk_pins: audio_mclk_pins {
-		audio_rxmclk {
-			pins = "gpio23";
-			function = "gpio";
-			output-low;
-			drive-strength = <2>;
-			bias-disable;
-		};
-		audio_txmclk {
-			pins = "gpio27";
-			function = "gpio";
-			output-low;
-			drive-strength = <2>;
-			bias-disable;
-		};
-	};
-
 	qspi_nand_pins: qspi_nand_pins {
 		qspi_clock {
 				pins = "gpio9";
@@ -450,17 +385,33 @@
 				drive-strength = <8>;
 				bias-disable;
 			};
-
 		qspi_cs {
 				pins = "gpio8";
 				function = "qspi_cs";
 				drive-strength = <8>;
 				bias-disable;
 			};
-
-		qspi_data {
-				pins = "gpio4", "gpio5", "gpio6", "gpio7";
-				function = "qspi_data";
+		qspi_data_0 {
+				pins = "gpio7";
+				function = "qspi0";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_1 {
+				pins = "gpio6";
+				function = "qspi1";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_2 {
+				pins = "gpio5";
+				function = "qspi2";
+				drive-strength = <8>;
+				bias-disable;
+			};
+		qspi_data_3 {
+				pins = "gpio4";
+				function = "qspi3";
 				drive-strength = <8>;
 				bias-disable;
 			};
@@ -481,64 +432,6 @@
 			bias-pull-up;
 		};
 	};
-
-	usb_pw_en_pins: usb_pwr_en_pinmux {
-		pins = "gpio45";
-		function = "gpio";
-		drive-strength = <8>;
-		bias-disable;
-	};
-
-	audio_pins: audio_pinmux {
-		mux_1 {
-			pins = "gpio24";
-			function = "audio_rxbclk";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_2 {
-			pins = "gpio25";
-			function = "audio_rxfsync";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_3 {
-			pins = "gpio26";
-			function = "audio_rxd";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_4 {
-			pins = "gpio27";
-			function = "audio_txmclk";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_5 {
-			pins = "gpio28";
-			function = "audio_txbclk";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_6 {
-			pins = "gpio29";
-			function = "audio_txfsync";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-
-		mux_7 {
-			pins = "gpio30";
-			function = "audio_txd";
-			drive-strength = <8>;
-			bias-pull-down;
-		};
-	};
 };
 
 &pcie_x1phy {
@@ -557,6 +450,13 @@
 	status = "ok";
 	perst-gpio = <&tlmm 3 GPIO_ACTIVE_LOW>;
 	avm,host_magic;
+
+	/* Following properties are for vrx518 support. */
+	interrupts = <GIC_SPI 52 IRQ_TYPE_NONE>;
+	interrupt-names = "msi";
+	/delete-property/ qcom,msi-gicm-addr;
+	/delete-property/ qcom,msi-gicm-base;
+
 };
 
 &eud {
@@ -578,8 +478,8 @@
 };
 
 &pcie_x1_rp {
-	#address-cells = <5>;
-	#size-cells = <0>;
+    #address-cells = <5>;
+    #size-cells = <0>;
 	mhi_0: qcom,mhi@0 {
 		reg = <0 0 0 0 0 >;
 	};
@@ -593,7 +493,6 @@
 	status = "ok";
 };
 
-/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -601,9 +500,8 @@
 &qgic_msi_1 {
 	status = "ok";
 };
-*/
 
-&q6v5_wcss {
+&qcom_q6v5_wcss {
 	qcom,nosecure;
 	qcom,multipd_arch;
 	memory-region = <&q6_mem_regions>;

@@ -228,7 +228,7 @@ void avm_checkpoint_init(void)
 
 	memset(&local_node, 0x0, sizeof(local_node));
 
-#if defined(CONFIG_ARCH_AVALANCHE)
+#if defined(CONFIG_MACH_PUMA6) || defined(CONFIG_ARCH_AVALANCHE)
 	local_node.node_id = AVM_EVENT_CHKPNT_ID_ARM;
 	strlcpy(local_node.name, "NODE_ARM", sizeof(local_node.name));
 #else

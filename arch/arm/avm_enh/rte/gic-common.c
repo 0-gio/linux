@@ -260,7 +260,7 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 		       unsigned int mode)
 {
 	unsigned long flags;
-	unsigned int val = 0;
+	unsigned int cpu, val = 0;
 
 	raw_spin_lock_irqsave(&irq_controller_lock, flags);
 	pr_debug("irq=%u cpumask=%*pbl prio=%u config=%u mode=%u\n",
@@ -269,7 +269,8 @@ void avm_gic_fiq_configure(unsigned int pinNr, const struct cpumask *cpumask,
 	set_ICDICER(pinNr, 1, IS_ATOMIC);
 	udelay(5);
 
-	val = cpumask_bits(cpumask)[0];
+	for_each_cpu(cpu, cpumask)
+		val = cpumask_bits(cpumask)[0];
 
 	set_ICDIPTR(pinNr, val, IS_ATOMIC);
 	set_ICDIPR(pinNr, prio, IS_ATOMIC);

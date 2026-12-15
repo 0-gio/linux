@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2015, 2017-2018 The Linux Foundation. All rights reserved.
+ * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -10,10 +10,8 @@
  * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
  * GNU General Public License for more details.
  */
-#include <linux/moduleparam.h>
-#include "sdhci-msm-ice.h"
 
-static int per_part_dun;
+#include "sdhci-msm-ice.h"
 
 static void sdhci_msm_ice_error_cb(void *host_ctrl, u32 error)
 {
@@ -64,7 +62,7 @@ static
 void sdhci_msm_enable_ice_hci(struct sdhci_host *host, bool enable)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	u32 config = 0;
 	u32 ice_cap = 0;
 
@@ -110,7 +108,7 @@ int sdhci_msm_ice_get_dev(struct sdhci_host *host)
 {
 	struct device *sdhc_dev;
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 
 	if (!msm_host || !msm_host->pdev) {
 		pr_err("%s: invalid msm_host %p or msm_host->pdev\n",
@@ -178,7 +176,7 @@ out:
 int sdhci_msm_ice_init(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int err = 0;
 
 	if (msm_host->ice.vops->init) {
@@ -214,40 +212,8 @@ void sdhci_msm_ice_cfg_reset(struct sdhci_host *host, u32 slot)
 }
 
 static
-int sdhci_msm_ice_get_cfg(struct sdhci_msm_host *msm_host, struct request *req,
-			unsigned int *bypass, short *key_index)
-{
-	int err = 0;
-	struct ice_data_setting ice_set;
-
-	memset(&ice_set, 0, sizeof(struct ice_data_setting));
-	if (msm_host->ice.vops->config_start) {
-		err = msm_host->ice.vops->config_start(
-						msm_host->ice.pdev,
-						req, &ice_set, false);
-		if (err) {
-			pr_err("%s: ice config failed %d\n",
-					mmc_hostname(msm_host->mmc), err);
-			return err;
-		}
-	}
-	/* if writing data command */
-	if (rq_data_dir(req) == WRITE)
-		*bypass = ice_set.encr_bypass ?
-				SDHCI_MSM_ICE_ENABLE_BYPASS :
-				SDHCI_MSM_ICE_DISABLE_BYPASS;
-	/* if reading data command */
-	else if (rq_data_dir(req) == READ)
-		*bypass = ice_set.decr_bypass ?
-				SDHCI_MSM_ICE_ENABLE_BYPASS :
-				SDHCI_MSM_ICE_DISABLE_BYPASS;
-	*key_index = ice_set.crypto_data.key_index;
-	return err;
-}
-
-static
-void sdhci_msm_ice_update_cfg(struct sdhci_host *host, u64 lba, u32 slot,
-		unsigned int bypass, short key_index, u32 cdu_sz)
+void sdhci_msm_ice_update_cfg(struct sdhci_host *host, u64 lba,
+			u32 slot, unsigned int bypass, short key_index)
 {
 	unsigned int ctrl_info_val = 0;
 
@@ -259,7 +225,7 @@ void sdhci_msm_ice_update_cfg(struct sdhci_host *host, u64 lba, u32 slot,
 
 	/* Configure data unit size of transfer request */
 	ctrl_info_val |=
-		(cdu_sz &
+		(SDHCI_MSM_ICE_TR_DATA_UNIT_512_B &
 		 MASK_SDHCI_MSM_ICE_CTRL_INFO_CDU)
 		 << OFFSET_SDHCI_MSM_ICE_CTRL_INFO_CDU;
 
@@ -278,30 +244,12 @@ void sdhci_msm_ice_update_cfg(struct sdhci_host *host, u64 lba, u32 slot,
 	mb();
 }
 
-static inline
-void sdhci_msm_ice_hci_update_cmdq_cfg(u64 dun, unsigned int bypass,
-				short key_index, u64 *ice_ctx)
-{
-	/*
-	 * The naming convention got changed between ICE2.0 and ICE3.0
-	 * registers fields. Below is the equivalent names for
-	 * ICE3.0 Vs ICE2.0:
-	 *   Data Unit Number(DUN) == Logical Base address(LBA)
-	 *   Crypto Configuration index (CCI) == Key Index
-	 *   Crypto Enable (CE) == !BYPASS
-	 */
-	if (ice_ctx)
-		*ice_ctx = DATA_UNIT_NUM(dun) |
-			CRYPTO_CONFIG_INDEX(key_index) |
-			CRYPTO_ENABLE(!bypass);
-}
-
 static
 void sdhci_msm_ice_hci_update_noncq_cfg(struct sdhci_host *host,
 		u64 dun, unsigned int bypass, short key_index)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	unsigned int crypto_params = 0;
 	/*
 	 * The naming convention got changed between ICE2.0 and ICE3.0
@@ -313,7 +261,7 @@ void sdhci_msm_ice_hci_update_noncq_cfg(struct sdhci_host *host,
 	 */
 	/* Configure ICE bypass mode */
 	crypto_params |=
-		((!bypass) & MASK_SDHCI_MSM_ICE_HCI_PARAM_CE)
+		(!bypass & MASK_SDHCI_MSM_ICE_HCI_PARAM_CE)
 			<< OFFSET_SDHCI_MSM_ICE_HCI_PARAM_CE;
 	/* Configure Crypto Configure Index (CCI) */
 	crypto_params |= (key_index &
@@ -334,74 +282,12 @@ int sdhci_msm_ice_cfg(struct sdhci_host *host, struct mmc_request *mrq,
 			u32 slot)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int err = 0;
-	short key_index = 0;
-	u64 dun = 0;
-	unsigned int bypass = SDHCI_MSM_ICE_ENABLE_BYPASS;
-	u32 cdu_sz = SDHCI_MSM_ICE_TR_DATA_UNIT_512_B;
-	struct request *req;
-
-	if (msm_host->ice.state != SDHCI_MSM_ICE_STATE_ACTIVE) {
-		pr_err("%s: ice is in invalid state %d\n",
-			mmc_hostname(host->mmc), msm_host->ice.state);
-		return -EINVAL;
-	}
-
-	WARN_ON(!mrq);
-	if (!mrq)
-		return -EINVAL;
-	req = mrq->req;
-	if (req && req->bio) {
-#ifdef CONFIG_PFK
-		if (bio_dun(req->bio)) {
-			dun = bio_dun(req->bio);
-			cdu_sz = SDHCI_MSM_ICE_TR_DATA_UNIT_4_KB;
-		} else {
-			dun = req->__sector;
-		}
-#else
-#ifdef MMC_SDHCI_MSM_ICE_PER_PART_DUN
-		dun = (req->__sector - req->part->start_sect);
-#else
-		if (per_part_dun == 1)
-			dun = (req->__sector - req->part->start_sect);
-		else
-			dun = req->__sector;
-#endif
-#endif
-		err = sdhci_msm_ice_get_cfg(msm_host, req, &bypass, &key_index);
-		if (err)
-			return err;
-		pr_debug("%s: %s: slot %d bypass %d key_index %d\n",
-				mmc_hostname(host->mmc),
-				(rq_data_dir(req) == WRITE) ? "WRITE" : "READ",
-				slot, bypass, key_index);
-	}
-
-	if (msm_host->ice_hci_support) {
-		/* For ICE HCI / ICE3.0 */
-		sdhci_msm_ice_hci_update_noncq_cfg(host, dun, bypass,
-						key_index);
-	} else {
-		/* For ICE versions earlier to ICE3.0 */
-		sdhci_msm_ice_update_cfg(host, dun, slot, bypass, key_index,
-					cdu_sz);
-	}
-	return 0;
-}
-
-int sdhci_msm_ice_cmdq_cfg(struct sdhci_host *host,
-			struct mmc_request *mrq, u32 slot, u64 *ice_ctx)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	int err = 0;
-	short key_index = 0;
-	u64 dun = 0;
+	struct ice_data_setting ice_set;
+	sector_t lba = 0;
 	unsigned int bypass = SDHCI_MSM_ICE_ENABLE_BYPASS;
 	struct request *req;
-	u32 cdu_sz = SDHCI_MSM_ICE_TR_DATA_UNIT_512_B;
 
 	if (msm_host->ice.state != SDHCI_MSM_ICE_STATE_ACTIVE) {
 		pr_err("%s: ice is in invalid state %d\n",
@@ -409,77 +295,55 @@ int sdhci_msm_ice_cmdq_cfg(struct sdhci_host *host,
 		return -EINVAL;
 	}
 
-	WARN_ON(!mrq);
-	if (!mrq)
-		return -EINVAL;
-	req = mrq->req;
-	if (req && req->bio) {
-#ifdef CONFIG_PFK
-		if (bio_dun(req->bio)) {
-			dun = bio_dun(req->bio);
-			cdu_sz = SDHCI_MSM_ICE_TR_DATA_UNIT_4_KB;
-		} else {
-			dun = req->__sector;
-		}
-#else
-		dun = req->__sector;
-#endif
-		err = sdhci_msm_ice_get_cfg(msm_host, req, &bypass, &key_index);
-		if (err)
-			return err;
-		pr_debug("%s: %s: slot %d bypass %d key_index %d\n",
-				mmc_hostname(host->mmc),
-				(rq_data_dir(req) == WRITE) ? "WRITE" : "READ",
-				slot, bypass, key_index);
-	}
-
-	if (msm_host->ice_hci_support) {
-		/* For ICE HCI / ICE3.0 */
-		sdhci_msm_ice_hci_update_cmdq_cfg(dun, bypass, key_index,
-						ice_ctx);
-	} else {
-		/* For ICE versions earlier to ICE3.0 */
-		sdhci_msm_ice_update_cfg(host, dun, slot, bypass, key_index,
-					cdu_sz);
-	}
-	return 0;
-}
-
-int sdhci_msm_ice_cfg_end(struct sdhci_host *host, struct mmc_request *mrq)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
-	int err = 0;
-	struct request *req;
-
-	if (!host->is_crypto_en)
-		return 0;
-
-	if (msm_host->ice.state != SDHCI_MSM_ICE_STATE_ACTIVE) {
-		pr_err("%s: ice is in invalid state %d\n",
-			mmc_hostname(host->mmc), msm_host->ice.state);
-		return -EINVAL;
-	}
-
+	BUG_ON(!mrq);
+	memset(&ice_set, 0, sizeof(struct ice_data_setting));
 	req = mrq->req;
 	if (req) {
-		if (msm_host->ice.vops->config_end) {
-			err = msm_host->ice.vops->config_end(req);
+		lba = req->__sector;
+		if (msm_host->ice.vops->config_start) {
+			err = msm_host->ice.vops->config_start(
+							msm_host->ice.pdev,
+							req, &ice_set, false);
 			if (err) {
-				pr_err("%s: ice config end failed %d\n",
+				pr_err("%s: ice config failed %d\n",
 						mmc_hostname(host->mmc), err);
 				return err;
 			}
 		}
+		/* if writing data command */
+		if (rq_data_dir(req) == WRITE)
+			bypass = ice_set.encr_bypass ?
+					SDHCI_MSM_ICE_ENABLE_BYPASS :
+					SDHCI_MSM_ICE_DISABLE_BYPASS;
+		/* if reading data command */
+		else if (rq_data_dir(req) == READ)
+			bypass = ice_set.decr_bypass ?
+					SDHCI_MSM_ICE_ENABLE_BYPASS :
+					SDHCI_MSM_ICE_DISABLE_BYPASS;
+		pr_debug("%s: %s: slot %d encr_bypass %d bypass %d decr_bypass %d key_index %d\n",
+				mmc_hostname(host->mmc),
+				(rq_data_dir(req) == WRITE) ? "WRITE" : "READ",
+				slot, ice_set.encr_bypass, bypass,
+				ice_set.decr_bypass,
+				ice_set.crypto_data.key_index);
 	}
 
+	if (msm_host->ice_hci_support) {
+		/* For ICE HCI / ICE3.0 */
+		sdhci_msm_ice_hci_update_noncq_cfg(host, lba, bypass,
+						ice_set.crypto_data.key_index);
+	} else {
+		/* For ICE versions earlier to ICE3.0 */
+		sdhci_msm_ice_update_cfg(host, lba, slot, bypass,
+						ice_set.crypto_data.key_index);
+	}
 	return 0;
 }
 
 int sdhci_msm_ice_reset(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int err = 0;
 
 	if (msm_host->ice.state != SDHCI_MSM_ICE_STATE_ACTIVE) {
@@ -513,7 +377,7 @@ int sdhci_msm_ice_reset(struct sdhci_host *host)
 int sdhci_msm_ice_resume(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int err = 0;
 
 	if (msm_host->ice.state !=
@@ -539,7 +403,7 @@ int sdhci_msm_ice_resume(struct sdhci_host *host)
 int sdhci_msm_ice_suspend(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int err = 0;
 
 	if (msm_host->ice.state !=
@@ -564,7 +428,7 @@ int sdhci_msm_ice_suspend(struct sdhci_host *host)
 int sdhci_msm_ice_get_status(struct sdhci_host *host, int *ice_status)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 	int stat = -EINVAL;
 
 	if (msm_host->ice.state != SDHCI_MSM_ICE_STATE_ACTIVE) {
@@ -589,10 +453,8 @@ int sdhci_msm_ice_get_status(struct sdhci_host *host, int *ice_status)
 void sdhci_msm_ice_print_regs(struct sdhci_host *host)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct sdhci_msm_host *msm_host = sdhci_pltfm_priv(pltfm_host);
+	struct sdhci_msm_host *msm_host = pltfm_host->priv;
 
 	if (msm_host->ice.vops->debug)
 		msm_host->ice.vops->debug(msm_host->ice.pdev);
 }
-
-module_param(per_part_dun, int, 0);

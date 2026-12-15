@@ -86,7 +86,6 @@ $union{avm_event_data_union} = {
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_tam_call", "select" => [ "avm_event_id_telephony_tam_call"]  },
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_fax_received", "select" => [ "avm_event_id_telephony_fax_received"]  },
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_incoming_call", "select" => [ "avm_event_id_telephony_incoming_call"]  },
-            { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_outgoing_call", "select" => [ "avm_event_id_telephony_outgoing_call"]  },
             { "type" => "struct avm_event_telephony_missed_call", "name" => "telephony_call_finished", "select" => [ "avm_event_id_telephony_call_finished"]  },
             { "type" => "struct avm_event_firmware_update_available", "name" => "firmware_update_available", "select" => [ "avm_event_id_firmware_update_available"]  },
             { "type" => "struct avm_event_internet_new_ip", "name" => "internet_new_ip", "select" => [ "avm_event_id_internet_new_ip"]  },
@@ -209,7 +208,6 @@ $union{wlan_event_data} = {
         { "type" => "struct wlan_event_data_channel_change"     , "name" => "channel_change"     , "select" => [ "WLAN_CHAN_CHANGE"     ] },
         { "type" => "struct wlan_event_data_radar_block"        , "name" => "radar_block"        , "select" => [ "WLAN_RADAR_BLOCK"     ] },
         { "type" => "struct wlan_event_data_radar_block_end"    , "name" => "radar_block_end "   , "select" => [ "WLAN_RADAR_BLOCK_END" ] },
-        { "type" => "struct wlan_event_data_airtime_push"       , "name" => "airtime_push "      , "select" => [ "WLAN_AIRTIME_PUSH"    ] },
     ]
 };
 ##########################################################################################

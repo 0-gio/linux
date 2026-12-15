@@ -1,9 +1,22 @@
-// SPDX-License-Identifier: (GPL-2.0+ OR BSD-3-Clause)
-
 /dts-v1/;
-
-#include "ipq5018.dtsi"
-#include "ipq5018-avm-common.dtsi"
+/*
+ * Copyright (c) 2017, The Linux Foundation. All rights reserved.
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
+#include "qcom-ipq5018.dtsi"
+#include "qcom-ipq5018-avm-common.dtsi"
+#include "../../../../include/linux/avm_hw_config_def.h"
 
 / {
 	model = "AVM FRITZ!Powerline 1240 AX";
@@ -103,7 +116,7 @@
 			pinctrl-0 = <&mdio1_pins>;
 			pinctrl-names = "default";
 			phy-reset-gpio = <&tlmm 16 1>;
-			avm,speed_div = <0xF>;
+			avm,speed_div = <0x3>;
 
 			ethernet-phy@0 {
 				reg = <8>;
@@ -211,8 +224,8 @@
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth1";
-			macname = "macb";
+			devname = "eth0";
+			macname = "maca";
 			identifier = <1>;
 			gmac_id = <1>;
 			port_id = <2>;
@@ -225,8 +238,8 @@
 			compatible = "avm,nss-virtifmgr";
 			status = "ok";
 			phy-mode = "sgmii";
-			devname = "eth0";
-			macname = "maca";
+			devname = "eth1";
+			macname = "macb";
 			identifier = <2>;
 			gmac_id = <1>;
 			port_id = <3>;
@@ -330,24 +343,14 @@
 
 	avm_led_pins: avm_led_pins {
 		mux {
-			pins = "gpio13", "gpio19", "gpio27", "gpio28", "gpio29";
+			pins = "gpio19", "gpio28", "gpio29", "gpio13";
 			function = "gpio";
 			drive-strength = <8>;
 			bias-disable;
 		};
 	};
 
-	avm_plc_pins: avm_plc_pins {
-		plc_reset {
-			pins = "gpio17";
-			function = "gpio";
-			drive-strength = <8>;
-			output-low;
-		};
-	};
-
-/*
-	phy_pins: phy_pins {
+	/*phy_pins: phy_pins {
 		phy_reset {
 			pins = "gpio16";
 			function = "gpio";
@@ -355,8 +358,7 @@
 			bias-pull-up;
 			output-low;
 		};
-	};
-*/
+	};*/
 
 };
 
@@ -402,7 +404,6 @@
 	status = "ok";
 };
 
-/*
 &qgic_msi_0 {
 	status = "ok";
 };
@@ -410,9 +411,8 @@
 &qgic_msi_1 {
 	status = "ok";
 };
-*/
 
-&q6v5_wcss {
+&qcom_q6v5_wcss {
 	qcom,nosecure;
 	/* IPQ5018 */
 	q6v5_wcss_userpd1 {

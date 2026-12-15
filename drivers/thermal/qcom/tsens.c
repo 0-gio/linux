@@ -1,6 +1,15 @@
-// SPDX-License-Identifier: GPL-2.0
 /*
  * Copyright (c) 2015, The Linux Foundation. All rights reserved.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 2 and
+ * only version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
  */
 
 #include <linux/err.h>
@@ -10,35 +19,34 @@
 #include <linux/pm.h>
 #include <linux/slab.h>
 #include <linux/thermal.h>
-#include "../thermal_hwmon.h"
 #include "tsens.h"
 
 static int tsens_panic_notify(void *data)
 {
 	const struct tsens_sensor *s = data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_device *tmdev = s->tmdev;
 
-	if (priv->ops->panic_notify)
-		return priv->ops->panic_notify(priv, s->id);
+	if (tmdev->ops->panic_notify)
+		tmdev->ops->panic_notify(tmdev, s->id);
 
-	return -ENOTSUPP;
+	return 0;
 }
 
 static int tsens_get_temp(void *data, int *temp)
 {
 	const struct tsens_sensor *s = data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_device *tmdev = s->tmdev;
 
-	return priv->ops->get_temp(priv, s->id, temp);
+	return tmdev->ops->get_temp(tmdev, s->id, temp);
 }
 
-static int tsens_get_trend(void *data, int trip, enum thermal_trend *trend)
+static int tsens_get_trend(void *p, int trip, enum thermal_trend *trend)
 {
-	struct tsens_sensor *s = data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_sensor *s = p;
+	struct tsens_device *tmdev = s->tmdev;
 
-	if (priv->ops->get_trend)
-		return priv->ops->get_trend(priv, s->id, trend);
+	if (tmdev->ops->get_trend)
+		return  tmdev->ops->get_trend(tmdev, s->id, trend);
 
 	return -ENOTSUPP;
 }
@@ -46,10 +54,10 @@ static int tsens_get_trend(void *data, int trip, enum thermal_trend *trend)
 static int  __maybe_unused tsens_suspend(struct device *data)
 {
 	struct tsens_sensor *s = (struct tsens_sensor *)data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_device *tmdev = s->tmdev;
 
-	if (priv->ops && priv->ops->suspend)
-		return priv->ops->suspend(priv);
+	if (tmdev->ops && tmdev->ops->suspend)
+		return tmdev->ops->suspend(tmdev);
 
 	return 0;
 }
@@ -57,10 +65,10 @@ static int  __maybe_unused tsens_suspend(struct device *data)
 static int __maybe_unused tsens_resume(struct device *data)
 {
 	struct tsens_sensor *s = (struct tsens_sensor *)data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_device *tmdev = s->tmdev;
 
-	if (priv->ops && priv->ops->resume)
-		return priv->ops->resume(priv);
+	if (tmdev->ops && tmdev->ops->resume)
+		return tmdev->ops->resume(tmdev);
 
 	return 0;
 }
@@ -68,10 +76,10 @@ static int __maybe_unused tsens_resume(struct device *data)
 static int  __maybe_unused tsens_set_trip_temp(void *data, int trip, int temp)
 {
 	struct tsens_sensor *s = data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_device *tmdev = s->tmdev;
 
-	if (priv->ops && priv->ops->set_trip_temp)
-		return priv->ops->set_trip_temp(s, trip, temp);
+	if (tmdev->ops && tmdev->ops->set_trip_temp)
+		return tmdev->ops->set_trip_temp(s, trip, temp);
 
 	return 0;
 }
@@ -80,39 +88,27 @@ static int __maybe_unused tsens_activate_trip_type(void *data, int trip,
 					enum thermal_trip_activation_mode mode)
 {
 	struct tsens_sensor *s = data;
-	struct tsens_priv *priv = s->priv;
+	struct tsens_device *tmdev = s->tmdev;
 
-	if (priv->ops && priv->ops->set_trip_activate)
-		return priv->ops->set_trip_activate(s, trip, mode);
-
-	return 0;
-}
-
-static int __maybe_unused tsens_set_trips(void *data, int low, int high)
-{
-	struct tsens_sensor *s = data;
-	struct tsens_priv *priv = s->priv;
-
-	if (priv->ops && priv->ops->set_temp_trips)
-		return priv->ops->set_temp_trips(s, low, high);
+	if (tmdev->ops && tmdev->ops->set_trip_activate)
+		return tmdev->ops->set_trip_activate(s, trip, mode);
 
 	return 0;
 }
+
 
 static SIMPLE_DEV_PM_OPS(tsens_pm_ops, tsens_suspend, tsens_resume);
 
 static const struct of_device_id tsens_table[] = {
 	{
 		.compatible = "qcom,msm8916-tsens",
-		.data = &data_8916,
 	}, {
 		.compatible = "qcom,msm8974-tsens",
-		.data = &data_8974,
 	}, {
-		.compatible = "qcom,msm8996-tsens",
-		.data = &data_8996,
+		.compatible = "qcom,ipq8064-tsens",
+		.data = &data_ipq8064,
 	}, {
-		.compatible = "qcom,ipq8074-tsens",
+		.compatible = "qcom,ipq807x-tsens",
 		.data = &data_ipq807x,
 	}, {
 		.compatible = "qcom,ipq6018-tsens",
@@ -120,18 +116,6 @@ static const struct of_device_id tsens_table[] = {
 	}, {
 		.compatible = "qcom,ipq5018-tsens",
 		.data = &data_ipq5018,
-	}, {
-		.compatible = "qcom,ipq9574-tsens",
-		.data = &data_ipq807x,
-	}, {
-		.compatible = "qcom,ipq5332-tsens",
-		.data = &data_ipq807x,
-	}, {
-		.compatible = "qcom,tsens-v1",
-		.data = &data_tsens_v1,
-	}, {
-		.compatible = "qcom,tsens-v2",
-		.data = &data_tsens_v2,
 	},
 	{}
 };
@@ -143,29 +127,29 @@ static const struct thermal_zone_of_device_ops tsens_of_ops = {
 	.get_trend = tsens_get_trend,
 	.set_trip_temp = tsens_set_trip_temp,
 	.set_trip_activate = tsens_activate_trip_type,
-	.set_trips = tsens_set_trips,
 };
 
-static int tsens_register(struct tsens_priv *priv)
+static int tsens_register(struct tsens_device *tmdev)
 {
 	int i;
 	struct thermal_zone_device *tzd;
+	u32 *hw_id, n = tmdev->num_sensors;
 
-	for (i = 0;  i < priv->num_sensors; i++) {
-		priv->sensor[i].priv = priv;
-		priv->sensor[i].id = i;
-		tzd = devm_thermal_zone_of_sensor_register(priv->dev, i,
-							   &priv->sensor[i],
+	hw_id = devm_kcalloc(tmdev->dev, n, sizeof(u32), GFP_KERNEL);
+	if (!hw_id)
+		return -ENOMEM;
+
+	for (i = 0;  i < tmdev->num_sensors; i++) {
+		tmdev->sensor[i].tmdev = tmdev;
+		tmdev->sensor[i].id = i;
+		tzd = devm_thermal_zone_of_sensor_register(tmdev->dev, i,
+							   &tmdev->sensor[i],
 							   &tsens_of_ops);
 		if (IS_ERR(tzd))
 			continue;
-		priv->sensor[i].tzd = tzd;
-		if (priv->ops->enable)
-			priv->ops->enable(priv, i);
-
-		if (devm_thermal_add_hwmon_sysfs(tzd))
-			dev_warn(priv->dev,
-				 "Failed to add hwmon sysfs attributes\n");
+		tmdev->sensor[i].tzd = tzd;
+		if (tmdev->ops->enable)
+			tmdev->ops->enable(tmdev, i);
 	}
 	return 0;
 }
@@ -175,10 +159,10 @@ static int tsens_probe(struct platform_device *pdev)
 	int ret, i;
 	struct device *dev;
 	struct device_node *np;
-	struct tsens_priv *priv;
-	const struct tsens_plat_data *data;
+	struct tsens_sensor *s;
+	struct tsens_device *tmdev;
+	const struct tsens_data *data;
 	const struct of_device_id *id;
-	u32 num_sensors;
 
 	if (pdev->dev.of_node)
 		dev = &pdev->dev;
@@ -193,69 +177,59 @@ static int tsens_probe(struct platform_device *pdev)
 	else
 		return -EINVAL;
 
-	num_sensors = data->num_sensors;
-
-	if (np)
-		of_property_read_u32(np, "#qcom,sensors", &num_sensors);
-
-	if (num_sensors <= 0) {
+	if (data->num_sensors <= 0) {
 		dev_err(dev, "invalid number of sensors\n");
 		return -EINVAL;
 	}
 
-	priv = devm_kzalloc(dev,
-			     struct_size(priv, sensor, num_sensors),
-			     GFP_KERNEL);
-	if (!priv)
+	tmdev = devm_kzalloc(dev, sizeof(*tmdev) +
+			     data->num_sensors * sizeof(*s), GFP_KERNEL);
+	if (!tmdev)
 		return -ENOMEM;
 
-	priv->dev = dev;
-	priv->num_sensors = num_sensors;
-	priv->ops = data->ops;
+	tmdev->dev = dev;
+	tmdev->num_sensors = data->num_sensors;
+	tmdev->ops = data->ops;
 
-	priv->tsens_irq = platform_get_irq(pdev, 0);
+	tmdev->tsens_irq = platform_get_irq(pdev, 0);
 
-	for (i = 0;  i < priv->num_sensors; i++) {
+	for (i = 0;  i < tmdev->num_sensors; i++) {
 		if (data->hw_ids)
-			priv->sensor[i].hw_id = data->hw_ids[i];
+			tmdev->sensor[i].hw_id = data->hw_ids[i];
 		else
-			priv->sensor[i].hw_id = i;
+			tmdev->sensor[i].hw_id = i;
 	}
-	priv->feat = data->feat;
-	priv->fields = data->fields;
 
-	if (!priv->ops || !priv->ops->init || !priv->ops->get_temp)
+	if (!tmdev->ops || !tmdev->ops->init || !tmdev->ops->get_temp)
 		return -EINVAL;
 
-	ret = priv->ops->init(priv);
+	ret = tmdev->ops->init(tmdev);
 	if (ret < 0) {
-		if (ret != -EPROBE_DEFER)
-			dev_err(dev, "tsens init failed\n");
+		dev_err(dev, "tsens init failed\n");
 		return ret;
 	}
 
-	if (priv->ops->calibrate) {
-		ret = priv->ops->calibrate(priv);
+	if (tmdev->ops->calibrate) {
+		ret = tmdev->ops->calibrate(tmdev);
 		if (ret < 0) {
-			if (ret != -EPROBE_DEFER)
-				dev_err(dev, "tsens calibration failed\n");
+			dev_err(dev, "tsens calibration failed\n");
 			return ret;
 		}
 	}
 
-	ret = tsens_register(priv);
+	ret = tsens_register(tmdev);
 
-	platform_set_drvdata(pdev, priv);
+	platform_set_drvdata(pdev, tmdev);
 
 	return ret;
 }
 
 static int tsens_remove(struct platform_device *pdev)
 {
-	struct tsens_priv *priv = platform_get_drvdata(pdev);
+	struct tsens_device *tmdev = platform_get_drvdata(pdev);
 
-	if (priv->ops->disable)
-		priv->ops->disable(priv);
+	if (tmdev->ops->disable)
+		tmdev->ops->disable(tmdev);
 
 	return 0;
 }

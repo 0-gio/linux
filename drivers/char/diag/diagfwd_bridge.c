@@ -1,4 +1,4 @@
-/* Copyright (c) 2012-2020, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2012-2019, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -18,18 +18,25 @@
 #include <linux/workqueue.h>
 #include <linux/ratelimit.h>
 #include <linux/platform_device.h>
+#ifdef USB_QCOM_DIAG_BRIDGE
+#include <linux/smux.h>
+#endif
 #include "diag_mux.h"
 #include "diagfwd_bridge.h"
+#ifdef USB_QCOM_DIAG_BRIDGE
 #include "diagfwd_hsic.h"
+#include "diagfwd_smux.h"
+#endif
 #include "diagfwd_mhi.h"
 #include "diag_dci.h"
-#include "diag_ipc_logging.h"
-#include <linux/of.h>
+
+#ifdef CONFIG_MHI_BUS
+#define diag_mdm_init		diag_mhi_init
+#else
+#define diag_mdm_init		diag_hsic_init
+#endif
 
 #define BRIDGE_TO_MUX(x)	(x + DIAG_MUX_BRIDGE_BASE)
-
-/* variable to identify which interface is selected to bridging with mdm */
-static bool hsic_interface_active;
 
 struct diagfwd_bridge_info bridge_info[NUM_REMOTE_DEV] = {
 	{
@@ -45,7 +52,7 @@ struct diagfwd_bridge_info bridge_info[NUM_REMOTE_DEV] = {
 		.dci_wq = NULL,
 	},
 	{
-		.id = DIAGFWD_MDM_2,
+		.id = DIAGFWD_MDM2,
 		.type = DIAG_DATA_TYPE,
 		.name = "MDM2",
 		.inited = 0,
@@ -57,17 +64,17 @@ struct diagfwd_bridge_info bridge_info[NUM_REMOTE_DEV] = {
 		.dci_wq = NULL,
 	},
 	{
-                .id = DIAGFWD_MDM_3,
-                .type = DIAG_DATA_TYPE,
-                .name = "MDM3",
-                .inited = 0,
-                .ctxt = 0,
-                .dev_ops = NULL,
-                .dci_read_ptr = NULL,
-                .dci_read_buf = NULL,
-                .dci_read_len = 0,
-                .dci_wq = NULL,
-        },
+		.id = DIAGFWD_SMUX,
+		.type = DIAG_DATA_TYPE,
+		.name = "SMUX",
+		.inited = 0,
+		.ctxt = 0,
+		.dci_read_ptr = NULL,
+		.dev_ops = NULL,
+		.dci_read_buf = NULL,
+		.dci_read_len = 0,
+		.dci_wq = NULL,
+	},
 	{
 		.id = DIAGFWD_MDM_DCI,
 		.type = DIAG_DCI_TYPE,
@@ -86,6 +93,8 @@ static int diagfwd_bridge_mux_connect(int id, int mode)
 {
 	if (id < 0 || id >= NUM_REMOTE_DEV)
 		return -EINVAL;
+	if (bridge_info[id].dev_ops && bridge_info[id].dev_ops->open)
+		bridge_info[id].dev_ops->open(bridge_info[id].ctxt);
 	return 0;
 }
 
@@ -110,12 +119,8 @@ static int diagfwd_bridge_mux_write_done(unsigned char *buf, int len,
 	if (id < 0 || id >= NUM_REMOTE_DEV)
 		return -EINVAL;
 	ch = &bridge_info[buf_ctx];
-	if (ch->dev_ops && ch->dev_ops->fwd_complete) {
-		DIAG_LOG(DIAG_DEBUG_MHI,
-		"Write done completion received for buf %pK len:%d\n",
-			buf, len);
+	if (ch->dev_ops && ch->dev_ops->fwd_complete)
 		ch->dev_ops->fwd_complete(ch->ctxt, buf, len, 0);
-	}
 	return 0;
 }
 
@@ -170,8 +175,8 @@ int diagfwd_bridge_register(int id, int ctxt, struct diag_remote_dev_ops *ops)
 		if (!ch->dci_read_buf)
 			return -ENOMEM;
 		ch->dci_read_len = 0;
-		strlcpy(wq_name, "diag_dci_", sizeof(wq_name));
-		strlcat(wq_name, ch->name, sizeof(wq_name));
+		strlcpy(wq_name, "diag_dci_", 10);
+		strlcat(wq_name, ch->name, sizeof(ch->name));
 		INIT_WORK(&(ch->dci_read_work), bridge_dci_read_work_fn);
 		ch->dci_wq = create_singlethread_workqueue(wq_name);
 		if (!ch->dci_wq) {
@@ -202,12 +207,7 @@ int diag_remote_dev_open(int id)
 
 void diag_remote_dev_close(int id)
 {
-
-	if (id < 0 || id >= NUM_REMOTE_DEV)
-		return;
-
-	diag_mux_close_device(BRIDGE_TO_MUX(id));
-
+	return;
 }
 
 int diag_remote_dev_read_done(int id, unsigned char *buf, int len)
@@ -244,18 +244,12 @@ int diag_remote_dev_read_done(int id, unsigned char *buf, int len)
 int diag_remote_dev_write_done(int id, unsigned char *buf, int len, int ctxt)
 {
 	int err = 0;
-
 	if (id < 0 || id >= NUM_REMOTE_DEV)
 		return -EINVAL;
 
 	if (bridge_info[id].type == DIAG_DATA_TYPE) {
 		if (buf == driver->hdlc_encode_buf)
 			driver->hdlc_encode_buf_len = 0;
-		/*
-		 * For remote processor, the token offset is stripped from the
-		 * buffer. Account for the token offset while checking against
-		 * the original buffer
-		 */
 		if (buf == (driver->user_space_data_buf + sizeof(int)))
 			driver->user_space_data_busy = 0;
 		err = diag_mux_queue_read(BRIDGE_TO_MUX(id));
@@ -263,6 +257,33 @@ int diag_remote_dev_write_done(int id, unsigned char *buf, int len, int ctxt)
 		err = diag_dci_write_done_bridge(id, buf, len);
 	}
 	return err;
+}
+
+int diagfwd_bridge_init()
+{
+	int err = 0;
+
+	err = diag_mdm_init();
+	if (err)
+		goto fail;
+#ifdef USB_QCOM_DIAG_BRIDGE
+	err = diag_smux_init();
+	if (err)
+		goto fail;
+#endif
+	return 0;
+
+fail:
+	pr_err("diag: Unable to initialze diagfwd bridge, err: %d\n", err);
+	return err;
+}
+
+void diagfwd_bridge_exit()
+{
+#ifdef USB_QCOM_DIAG_BRIDGE
+	diag_hsic_exit();
+	diag_smux_exit();
+#endif
 }
 
 int diagfwd_bridge_close(int id)
@@ -285,7 +306,7 @@ int diagfwd_bridge_write(int id, unsigned char *buf, int len)
 	return 0;
 }
 
-uint16_t diag_get_remote_device_mask(void)
+uint16_t diag_get_remote_device_mask()
 {
 	int i;
 	uint16_t remote_dev = 0;
@@ -302,34 +323,3 @@ uint16_t diag_get_remote_device_mask(void)
 	return remote_dev;
 }
 
-void diag_register_with_bridge(void)
-{
-	struct device_node *dev_node;
-
-	if (IS_ENABLED(CONFIG_USB_QTI_DIAG_BRIDGE) &&
-	    IS_ENABLED(CONFIG_MHI_BUS)) {
-		dev_node = of_find_node_by_name(NULL, "qcom,diag");
-		if (dev_node) {
-			hsic_interface_active = of_property_read_bool(dev_node,
-				"qcom,usb-enabled");
-			if (hsic_interface_active) {
-				diag_register_with_hsic();
-				return;
-			}
-		}
-		diag_register_with_mhi();
-	} else if (IS_ENABLED(CONFIG_USB_QTI_DIAG_BRIDGE)) {
-		hsic_interface_active = true;
-		diag_register_with_hsic();
-	} else if (IS_ENABLED(CONFIG_MHI_BUS))
-		diag_register_with_mhi();
-}
-
-void diag_unregister_bridge(void)
-{
-	if (hsic_interface_active)
-		diag_unregister_hsic();
-	else if (IS_ENABLED(CONFIG_MHI_BUS))
-		diag_unregister_mhi();
-}
-EXPORT_SYMBOL_GPL(diag_unregister_bridge);

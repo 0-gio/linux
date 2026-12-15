@@ -1,4 +1,4 @@
-/* Copyright (c) 2012-2015, 2017-2018, 2021, The Linux Foundation. All rights reserved.
+/* Copyright (c) 2012-2015, The Linux Foundation. All rights reserved.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 2 and
@@ -74,44 +74,23 @@ static int debug_log(struct ipc_log_context *ilctxt,
 static ssize_t debug_read_helper(struct file *file, char __user *buff,
 				 size_t count, loff_t *ppos, int cont)
 {
-	struct ipc_log_context *ilctxt;
-	struct dentry *d = file->f_path.dentry;
+	struct ipc_log_context *ilctxt = file->private_data;
 	char *buffer;
 	int bsize;
-	int r;
-
-	r = debugfs_file_get(d);
-	if (r)
-		return r;
-
-	ilctxt = file->private_data;
-	r = kref_get_unless_zero(&ilctxt->refcount) ? 0 : -EIO;
-	if (r) {
-		debugfs_file_put(d);
-		return r;
-	}
 
 	buffer = kmalloc(count, GFP_KERNEL);
-	if (!buffer) {
-		bsize = -ENOMEM;
-		goto done;
-	}
+	if (!buffer)
+		return -ENOMEM;
 
 	bsize = debug_log(ilctxt, buffer, count, cont);
-
 	if (bsize > 0) {
 		if (copy_to_user(buff, buffer, bsize)) {
-			bsize = -EFAULT;
 			kfree(buffer);
-			goto done;
+			return -EFAULT;
 		}
 		*ppos += bsize;
 	}
 	kfree(buffer);
-
-done:
-	ipc_log_context_put(ilctxt);
-	debugfs_file_put(d);
 	return bsize;
 }
 
@@ -127,14 +106,20 @@ static ssize_t debug_read_cont(struct file *file, char __user *buff,
 	return debug_read_helper(file, buff, count, ppos, 1);
 }
 
+static int debug_open(struct inode *inode, struct file *file)
+{
+	file->private_data = inode->i_private;
+	return 0;
+}
+
 static const struct file_operations debug_ops = {
 	.read = debug_read,
-	.open = simple_open,
+	.open = debug_open,
 };
 
 static const struct file_operations debug_ops_cont = {
 	.read = debug_read_cont,
-	.open = simple_open,
+	.open = debug_open,
 };
 
 static void debug_create(const char *name, mode_t mode,
@@ -142,7 +127,7 @@ static void debug_create(const char *name, mode_t mode,
 			 struct ipc_log_context *ilctxt,
 			 const struct file_operations *fops)
 {
-	debugfs_create_file_unsafe(name, mode, dent, ilctxt, fops);
+	debugfs_create_file(name, mode, dent, ilctxt, fops);
 }
 
 static void dfunc_string(struct encode_context *ectxt,
@@ -166,7 +151,7 @@ void check_and_create_debugfs(void)
 {
 	mutex_lock(&ipc_log_debugfs_init_lock);
 	if (!root_dent) {
-		root_dent = debugfs_create_dir("ipc_logging", NULL);
+		root_dent = debugfs_create_dir("ipc_logging", 0);
 
 		if (IS_ERR(root_dent)) {
 			pr_err("%s: unable to create debugfs %ld\n",

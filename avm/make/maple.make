@@ -14,7 +14,7 @@ ADD_FILE_HELPER := $(wildcard scripts/add-file-helper/*)
 	grep '[TA] _text' $< | sed -e's/[a-fA-F0-9][a-fA-F0-9]\(.*\) [TA] .*/0x41\1/g' | tr '\n' ' ' >> $@
 
 	echo -e "-e \c" >> $@
-	grep 'T stext' $< | sed -e's/[a-fA-F0-9][a-fA-F0-9]\(.*\) T .*/0x41\1/g' | tr '\n' ' ' >> $@
+	grep 'T kernel_entry' $< | sed -e's/[a-fA-F0-9][a-fA-F0-9]\(.*\) T .*/0x41\1/g' | tr '\n' ' ' >> $@
 
 $(FILESYSTEM)/$(KERNEL_IMG_NAME): $(LINUX_KERNEL_BUILDDIR)/vmlinux
 	@echo "  OBJCOPY $(notdir $<) -> $@"

@@ -15,8 +15,6 @@
 #include <linux/slab.h>
 #include <avm/sammel/dt_urlader_env.h>
 
-extern int tffs_mtd[];  /* TFFS-MTDs für den TFFS_LGCY-Treiber */
-
 /*
  * Container-Aufbau:
  * (mtd-nand "ubi" (ubivol "avm_filesys_0" (mtd-gluebi "filesystem"), ... ))
@@ -202,6 +200,16 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 		if (strcmp(mtd->name, "rootfs_ram") == 0)
 			root_from_ramfs = 1;
 #if defined(CONFIG_TFFS)
+#if defined(CONFIG_TFFS_DEV_LEGACY)
+	} else if (strcmp(mtd->name, "tffs (1)") == 0) {
+		tffs_mtd[0] = mtd->index;
+		pr_debug("[%s] mtd%d[%s] set tffs mtd 0\n", __func__, mtd->index,
+				mtd->name);
+	} else if (strcmp(mtd->name, "tffs (2)") == 0) {
+		tffs_mtd[1] = mtd->index;
+		pr_debug("[%s] mtd%d[%s] set tffs mtd 1\n", __func__, mtd->index,
+				mtd->name);
+#endif
 	} else if (!strcmp(mtd->name, "nand-tffs")) {
 		if (!avm_dt_urlader_env_is_enabled()) {
 			TFFS3_Register_NAND(mtd);
@@ -225,7 +233,7 @@ void __init mtd_add_handler(struct mtd_info *mtd)
 	}
 
 	if (!strcmp(mtd->name, "filesystem") &&
-		IS_ENABLED(CONFIG_MTD_ROOTFS_ROOT_DEV)) {
+		config_enabled(CONFIG_MTD_ROOTFS_ROOT_DEV)) {
 		pr_notice("mtd: device %d (%s) set to be root filesystem\n",
 			  mtd->index, mtd->name);
 		ROOT_DEV = MKDEV(MTD_BLOCK_MAJOR, mtd->index);
